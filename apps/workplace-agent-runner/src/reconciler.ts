@@ -39,14 +39,17 @@ import {
   buildMovedSweepPod,
   collectLeftovers,
   workNodeById,
+  leftoverMarks,
   LEFTOVER_LABEL,
   leftoverName,
   movedName,
   planLeftovers,
   planMovedNodes,
   sweepPodName,
+  SWEEP_PENDING_WAIT_MS,
   type Leftover,
   type LeftoverAction,
+  type LeftoverMarks,
 } from './leftover.js';
 import {
   duCommand,
@@ -453,6 +456,18 @@ export class Reconciler {
   /** 「기록을 둡니다」 로그를 이미 남긴 AI(WP-3002) — 기록을 두는 동안 회차마다 같은 로그가 쌓이지 않게 AI 마다 한 번만. 기록 ConfigMap 을 지우면 뺀다(메모리만). */
   private readonly keptRecordLogged = new Set<number>();
   /**
+   * 총 기한을 넘겨 정리를 포기한 AI → 그때 기록에 있던 옛 노드(WP-3015 리뷰 3). ensureSecret 이 Secret 에 남은 옛 고정을 비우고,
+   * Pod 가 그 옛 노드에서 물러날 때(없어짐·지워짐·다른 노드)까지 비운다 — 기록은 이미 지웠으니 새 Pod 가 반쯤 지워진 폴더에 앉지 않게.
+   * 메모리뿐이라 runner 재시작 시 사라진다(재시작하면 기록도 없어 고정을 이어 잇지 않는다).
+   */
+  private readonly sweepGiveUp = new Map<number, string>();
+  /**
+   * AI 가 desired 로 (다시) 처음 본 시각(WP-3015 리뷰 7) — 정리 포기(giveUp) 기한을 「첫 증거로부터 1시간」이 아니라
+   * 「증거·돌아온 시각 중 늦은 쪽부터 1시간」으로 잰다. 오래 떠있었다가 방금 돌아온 AI 를 바로 버리지 않기 위해서다.
+   * 메모리뿐이라 runner 재시작 시 사라진다 — 재시작하면 돌아온 시각을 처음부터 다시 세므로 기한이 길어질 뿐 짧아지지 않는다.
+   */
+  private readonly desiredSince = new Map<number, Date>();
+  /**
    * 조정이 지운 「임시 저장소 때문에 쫓겨난 Pod」 기록(WP-2361) — 키 `<노드>|<AI id>`. 조정은 끝난 Pod 를 곧바로 지우고 다시 만들어
    * 60초 관찰 보고가 Evicted Pod 를 보지 못하고 지나가는 일이 잦다. 그래서 지우기 직전에 여기 남기고, 다음 관찰 보고가 PRESSURE 로 싣고
    * 첫 묶음이 받아들여진 뒤에 지운다(보내지 못하면 다음 보고에 다시 싣는다). 메모리뿐이라 runner 재시작 시 사라진다.
@@ -532,6 +547,12 @@ export class Reconciler {
     this.trackFinishLoops(desired.agents, actual, round.now);
     // desired 에서 빠진 AI 의 접속 감시 기억도 버린다(WP-3034)
     this.connectionWatch.retain(desiredById);
+    // 정리를 포기한 AI 도 desired 에서 빠지면 기억을 버린다 — 떠나는 동안에는 비울 고정이 없고(이미 비워 뒀다), 돌아와도 기록이 없어 옛 노드를 잇지 않는다(WP-3015 리뷰 3)
+    for (const id of [...this.sweepGiveUp.keys()]) if (!desiredById.has(id)) this.sweepGiveUp.delete(id);
+    // desired 로 처음 본 시각을 적어 두고(돌아온 시각 — giveUp 기한의 기점, 리뷰 7), desired 에서 빠지면 지운다 — 다음에 다시 돌아오면
+    // 그때를 다시 센다(떠 있는 동안 세던 기한을 이어가지 않는다)
+    for (const id of [...this.desiredSince.keys()]) if (!desiredById.has(id)) this.desiredSince.delete(id);
+    for (const id of desiredById.keys()) if (!this.desiredSince.has(id)) this.desiredSince.set(id, this.now());
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
     const seen = new Set<number>();
@@ -550,7 +571,7 @@ export class Reconciler {
     const actualIds = new Set(round.actualById.keys());
     // 끊긴 회차는 새 일(정리·AI 별 할 일·STOPPED 보고)을 시작하지 않는다(WP-2409)
     signal?.throwIfAborted();
-    const sweep = await this.sweepLeftovers(desired.locationId, resources, collected, new Set(desiredById.keys()), actualIds, workNodeById(actual), signal);
+    const sweep = await this.sweepLeftovers(desired.locationId, resources, collected, round.leftovers, new Set(desiredById.keys()), actualIds, workNodeById(actual), signal);
     // Gemini 계정 모델 목록 받기(WP-3014) — AI 와 상관없는 일회성 Pod 라 정리 다음에 따로 돈다. 끊김 말고는 던지지 않고, 도는 중인 받기가 있으면 곧 다시 보자는 힌트를 낸다
     signal?.throwIfAborted();
     const probeRetry = await reconcileModelProbes({
@@ -921,6 +942,9 @@ export class Reconciler {
       claudeVersion: secret.claudeVersion,
       loginVersion: secret.loginVersion,
       workNode: secret.workNode,
+      // 정리를 포기한 옛 노드는 친화에서 뺀다(WP-3015 리뷰 2·6) — 반쯤 지워진 옛 폴더가 같은 경로에 남아 있다.
+      // workNode(고정)가 있으면 그쪽이 이기고(위 buildAgentResources 도 같은 우선순위) 여기서는 뺀다
+      excludeNode: secret.workNode ? undefined : this.sweepGiveUp.get(id),
       repos: secret.repos,
       workDisk: this.diskFor(current),
     });
@@ -1130,10 +1154,28 @@ export class Reconciler {
       delete ann[ANN_WORK_NODE];
     }
 
+    // 정리를 포기한 AI(WP-3015 리뷰 3 — 총 기한 초과) — 기록 ConfigMap 은 이미 지웠으니 Secret 에 남은 옛 고정도 비운다.
+    // Pod 가 아직 그 옛 노드에 있으면 아래에서 같은 노드로 다시 적으므로(고정된 Pod 는 그 노드에만 뜬다), Pod 가 물러날 때까지
+    // 비운 상태를 유지한다. 친화 제한(excludeNode)도 Pod 가 **다른 노드에 앉은 것을 확실히** 확인했을 때만 푼다 — Pod 가 없거나
+    // 지우는 중이라 여기서 지우면 같은 회차에 아래(947)에서 만드는 Pod 가 제한 없이 옛 노드에 앉아 반쯤 지워진 폴더를 다시 쓴다
+    // (WP-3015 리뷰 1). 제한이 풀린 회차에는 그 Pod 노드를 같은 회차 아래(1175)가 Secret 에 기록한다. 넘겨 둔 옮긴 기록이
+    // 사라지면 sweepLeftovers 맨 루프(다음 회차)가 먼저 푼다
+    const giveUpNode = this.sweepGiveUp.get(id);
+    if (giveUpNode !== undefined) {
+      if (ann[ANN_WORK_NODE]) this.log.info('작업 폴더 고정을 지웠습니다 — 고정 없이 새 작업 폴더로 뜹니다', { agentUserId: id, node: ann[ANN_WORK_NODE] });
+      delete ann[ANN_WORK_NODE];
+      // 아직 노드에 앉지 않은 Pod(Pending — nodeName 없음)는 옛 노드에 앉을 수 있어 물러간 것으로 보지 않는다 — 고정된 쪽(pinnedNode)을
+      // 먼저 본다(WP-3015 리뷰 5). 지우는 중(deleting) 도 곧 그 자리에서 다시 만드는 Pod 가 되니 물러난 것으로 보지 않는다.
+      // 물러난 것으로 보는 것은 다른 노드가 확실히 아닐 때뿐이다(고정 없는 Pending 은 아래 친화 제한(excludeNode)이 옛 노드를 막는다)
+      const podNode = current.pod?.pinnedNode ?? current.pod?.nodeName;
+      if (podNode !== undefined && podNode !== giveUpNode && !current.pod?.deleting) this.sweepGiveUp.delete(id);
+    }
+
     // hostPath 작업 디스크 노드 — Pod 가 처음 배치되면 그 노드를 적어 둔다. 다시 만들 때(generation·모델 연결 교체) 같은 노드에
     // 고정해 작업 폴더를 잃지 않게. 이미 적힌 값은 바꾸지 않는다(고정된 Pod 는 그 노드에만 뜨므로 같은 값이다).
     // 출처 우선순위: Secret 기존 값 → 떠 있는 Pod 의 nodeName → 떠난 기록의 노드(끄고 곧바로 켠 AI 가 옛 폴더가 있는 노드에 붙게, WP-3002).
-    if (this.cfg.workDiskType === 'hostPath' && !ann[ANN_WORK_NODE]) {
+    // 정리를 포기한 AI(위 sweepGiveUp)는 Pod 가 물러날 때까지 어느 쪽도 잇지 않는다 — 옛 폴더로 되돌아가지 않게(WP-3015 리뷰 3)
+    if (this.cfg.workDiskType === 'hostPath' && !ann[ANN_WORK_NODE] && this.sweepGiveUp.get(id) === undefined) {
       if (current.pod?.nodeName && !current.pod.deleting) {
         ann[ANN_WORK_NODE] = current.pod.nodeName;
         this.log.info('작업 디스크 노드를 기록했습니다', { agentUserId: id, node: current.pod.nodeName });
@@ -1224,29 +1266,35 @@ export class Reconciler {
     if (!node) return;
     const id = a.agentUserId;
     if (await this.cluster.exists('ConfigMap', leftoverName(id), signal)) return;
-    await this.writeLeftover(id, locationId, node, this.now(), signal);
+    await this.writeLeftover(id, locationId, node, this.now(), undefined, signal);
     this.log.info('작업 폴더 정리 대상으로 기록했습니다', { agentUserId: id, node, graceDays: this.cfg.workSweepGraceDays });
   }
 
-  /** 떠난 기록 ConfigMap 을 쓴다 — 처음 기록(recordLeftover)과 돌아온 AI 의 기록 갱신(sweepLeftovers 의 cancel)이 같은 모양으로 쓴다. */
-  private async writeLeftover(id: number, locationId: number, node: string, leftAt: Date, signal?: AbortSignal): Promise<void> {
-    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, leftAt), signal);
+  /**
+   * 떠난 기록 ConfigMap 을 쓴다 — 처음 기록(recordLeftover)·keepRecord 의 left-at 갱신·정리 표시(sweep-started·sweep-ran) 갱신이
+   * 같은 모양으로 쓴다. 표시(marks)를 넘기지 않으면 표시가 없는 기록이 되니, 이미 있는 기록을 다시 쓸 때는 {@link leftoverMarks} 로
+   * 기존 표시를 그대로 넘겨 잃지 않게 한다. 새로 만든 객체라 목록에서 읽은 서버 메타데이터(managedFields·resourceVersion)가 섞이지 않는다.
+   */
+  private async writeLeftover(id: number, locationId: number, node: string, leftAt: Date, marks?: LeftoverMarks, signal?: AbortSignal): Promise<void> {
+    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, leftAt, marks), signal);
   }
 
   /**
    * 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — 기록(ConfigMap)마다 {@link planLeftovers} 가 정한 일을 한다.
    * 판정은 이번 회차 처음에 읽은 목록 기준이고 AI 조정보다 먼저 돈다(이유는 reconcileOnce). AI 의 Pod·Secret 등 runner 리소스가 하나라도 남아 있으면 정리하지 않는다 —
    * 아직 끄는 중이거나 되살아나는 중이라 폴더를 쓰고 있을 수 있어서다(판정은 planLeftovers 가 한다).
-   * 한 건의 실패(ClusterError 등)는 다른 건을 막지 않고 로그만 남긴다. 돌려주는 값: 정리 Pod 가 만들어졌거나 돌고 있으면 'wait'(끝남을 보러 곧 다시),
-   * 'wait' 는 정리 Pod 가 Running 일 때만 — 시작 전(Pending)이거나 만들기·지우기가 실패한 경우에 짧은 힌트를 주면 풀리지 않는 동안 조정이 계속 돌므로
-   * 그때는 힌트 없이 경고만 남기고 다음 주기(desired 의 pollIntervalSeconds)에 다시 한다(관리자가 기록 ConfigMap 과 Pod 를 지울 수 있다).
-   * 예외는 desired 에 있는 AI 의 정리 Pod 를 치우는 중(held)인 경우 — Pod 가 사라지기만 기다리면 되는 짧은 일이라 'soon' 을 돌려주고,
-   * 부르는 쪽이 held 인 AI 를 이번 회차 조정에서 뺀다. 던지지 않는다.
+   * 한 건의 실패(ClusterError 등)는 다른 건을 막지 않고 로그만 남긴다. 돌려주는 값: 돌고 있는(Running) 정리 Pod 의 끝남을 'wait'(15초)로,
+   * 지우는 중(deleting)인 Pod 을 **desired(돌아온) AI 일 때에만** 'soon'(5초)으로 다시 보러 온다 — 떠난 AI 의 죽은 노드 정리 Pod 는
+   * 5초마다 전체 조정을 돌리지 않게 주기 조회에 맡긴다(WP-3015 리뷰 2). **이번 회차에 정리 Pod 를 지운 held(돌아온) 도 'soon'** — 지우는 결과를
+   * 확인하러 곧 다시 본다(WP-3015 리뷰 6). 시작 전(Pending)·실패 뒤 대기·재시도 간격처럼 길게 기다리는 일은
+   * 힌트를 내지 않고 다음 주기(desired 의 pollIntervalSeconds)에 맡긴다 — 풀리지 않는 동안 조정이 계속 돌지 않게(WP-3015 리뷰 5).
+   * 힌트와 무관하게 held 인 AI 는 이번 회차 조정에서 뺀다(부르는 쪽이 알아서 빼고, 던지지 않는다).
    */
   private async sweepLeftovers(
     locationId: number,
     resources: ManagedResources,
     collected: ReturnType<typeof collectLeftovers>,
+    leftoverById: Map<number, Leftover>,
     desiredIds: Set<number>,
     actualIds: Set<number>,
     workNodeMap: Map<number, string>,
@@ -1255,11 +1303,18 @@ export class Reconciler {
     const held = new Set<number>();
     if (!this.sweepEnabled()) return { retry: undefined, held };
     const { sweeps, moved: movedRecords, movedSweeps } = collected;
-    const leftoverById = new Map(collected.leftovers.map((l) => [l.agentUserId, l] as const));
+    // 기록 맵은 회차의 `round.leftovers` 를 그대로 쓴다 — 같은 회차의 ensureSecret 도 그 맵을 보기 때문에, 여기서 기록을 빼면(giveUp)
+    // 같은 회차에 옛 노드를 잇지 않는다. 따로 새로 만들면 빈 자리가 보이지 않아 옛 고정이 이어진다(WP-3015 리뷰 3)
     const leftovers = collected.leftovers;
     const known = new Set(leftovers.map((l) => l.agentUserId));
     // 이번 회차 목록에 있는 옮긴 기록 이름 — 같은 회차에 쓴 것은 더한다(클러스터에 다시 묻지 않는다)
     const movedNames = new Set(movedRecords.map((r) => r.name));
+    // 정리를 포기한 옛 노드의 친화 제한(excludeNode) — giveUp 이 넘겨 둔 **옮긴 기록이 남아 있는 동안만** 지킨다(그 옛 폴더가 아직
+    // 거기 있기 때문). 기록이 사라지면 옛 폴더는 이미 지워진 것이니 제한도 풀어 그 노드를 다시 쓰게 한다(WP-3015 리뷰 2·6).
+    // giveUp 은 기록을 넘긴 뒤에만 제한을 걸어(같은 회차) 다음 회차 목록에 기록이 없을 리 없다
+    for (const [id, node] of this.sweepGiveUp) {
+      if (!movedRecords.some((r) => r.agentUserId === id && r.node === node)) this.sweepGiveUp.delete(id);
+    }
     // 다른 길로(관리자 삭제 등) 사라진 기록의 로그 표시는 버린다 — 묵은 id 가 쌓이지 않게
     for (const id of this.keptRecordLogged) if (!known.has(id)) this.keptRecordLogged.delete(id);
     // desired 에 있는 AI 의 정리 Pod 는 기록이 있든 없든 폴더를 비우는 중일 수 있다 — 사라질 때까지 그 AI 는 조정하지 않는다
@@ -1273,13 +1328,39 @@ export class Reconciler {
     if (invalid.length > 0) this.log.warn('읽을 수 없는 작업 폴더 정리 기록이 있습니다', { names: invalid });
 
     const graceMs = this.cfg.workSweepGraceDays * 86_400_000;
-    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, workNodeIds: new Set(workNodeMap.keys()), now: this.now(), graceMs });
+    // 정리 Pod 를 Running·Failed 로 **본 적 있음**을 기록에 적는다(sweep-ran) — rm 이 돌았다는 유일한 증거다.
+    // Pod 를 만들기 직후에 적는 sweep-started 와 달리, 이 표시가 있어야 Pod 가 지워진 뒤에도 「다시 정리할지(증거 있음) 폴더를 남길지
+    // (증거 없음)」를 가릴 수 있다(WP-3015 리뷰 3). 시작 전(Pending) Pod 는 아직 rm 이 돌지 않았으니 적지 않는다.
+    // 기록이 이미 표시를 가졌으면 쓰지 않는다 — 회차마다 apply 가 쌓이지 않게.
+    // 판정(planLeftovers)보다 **먼저** 적는다 — 표시를 쓴 뒤에야 Pod 를 지우는 판정(retry)을 내릴 수 있다. 표시 쓰기가 실패하면
+    // 기록에 증거가 없으니 plan 은 Pod 를 지우지 않고(wait) 다음 회차에 다시 시도한다(WP-3015 리뷰 4).
+    // 지우는 중(deleting)인 Running·Failed 도 증거로 적는다 — rm 이 돌다 끝나는 Pod 는 취소·재시도가 지운 것이어도 rm 이 돌았다는
+    // 사실이 변하지 않고, 증거가 없으면 그 폴더가 keepRecord 로 다시 이어져 반쯤 지워진 폴더에 고정된다(WP-3015 7차 리뷰 4).
+    // 취소와의 경합은 여기가 아니라 취소의 Pod 삭제 전제 조건(resourceVersion → 409 를 다음 회차로 미룸)이 맡는다(WP-3016)
+    for (const [id, sweep] of sweeps) {
+      const record = leftoverById.get(id);
+      if (!record || record.sweepRan) continue;
+      if (sweep.phase !== 'running' && sweep.phase !== 'failed') continue;
+      try {
+        const stamp = this.now();
+        await this.writeLeftover(id, locationId, record.node, record.leftAt, { ...leftoverMarks(record), sweepRan: stamp }, signal);
+        // 방금 쓴 표시를 같은 회차의 판정이 보게 기록에도 싣는다(writeLeftover 는 클러스터만 바꾼다)
+        record.sweepRan = stamp;
+      } catch (e) {
+        // 표시를 못 써도 이번 회차의 판정은 그대로 진행한다 — 다음 회차가 Pod 를 다시 보고 다시 적는다
+        if (signal?.aborted) throw e;
+        this.log.warn('정리를 시작했다는 표시를 쓰지 못했습니다 — 다음 조정 때 다시 합니다', { agentUserId: id, error: errMessage(e) });
+      }
+    }
+    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, workNodeIds: new Set(workNodeMap.keys()), desiredSince: this.desiredSince, now: this.now(), graceMs });
     const tasks: ({ id: number; kind: SweepTaskKind; run: () => Promise<Retry | undefined> } & SweepTaskOpts)[] = [];
     // 한 건의 할 일을 묶음에 넣는다 — 힌트를 내지 않는 일은 run 이 undefined 를 돌려준다
     const addTask = (id: number, kind: SweepTaskKind, run: () => Promise<Retry | undefined>, opts: SweepTaskOpts = {}): void => {
       tasks.push({ id, kind, run, ...opts });
     };
 
+    // 이번 회차에 정리 Pod 를 지운 AI — held 와 함께 곧(5초) 다시 보러 온다(아래 반환부, WP-3015 리뷰 6)
+    const dropped = new Set<number>();
     for (const action of actions) {
       const id = action.agentUserId;
       const sweep = sweeps.get(id);
@@ -1290,7 +1371,23 @@ export class Reconciler {
             // 목록을 읽은 뒤 정리 Pod 가 Running(rm 시작)이 됐을 수 있다 — 목록 때의 resourceVersion 을 전제 조건으로 걸어 바뀌었으면 서버가 409 로
             // 거절하게 한다(WP-3016). 거절되면 뒤 ConfigMap 삭제까지 가지 않아 기록이 남고, 아래 공용 catch 가 다음 회차로 미룬다
             const dropSweepPod = async () => {
-              if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal, { resourceVersion: sweep.resourceVersion });
+              if (sweep && !sweep.deleting) {
+                // 목록 때 resourceVersion 전제 조건 — 그사이 Pod 가 바뀌었으면 409 로 지우지 않는다(WP-3016)
+                await this.cluster.delete('Pod', sweepPodName(id), signal, { resourceVersion: sweep.resourceVersion });
+                dropped.add(id);
+                // 시작 전(Pending) Pod 를 지우는 순간 — 영영 시작 못 하는 Pod(고정 노드 사라짐·cordon·이미지 받기 실패)가
+                // 돌아온 AI 를 계속 붙들지 않게 경고로 남긴다(WP-3015 리뷰 1). delete 가 성공한 뒤에 남긴다 — 409 로 미뤄지면
+                // 로그와 실제가 어긋나고(WP-3015 리뷰 6), 문구는 기한(sweep-started)을 실제로 쟀는지에 따라 고른다
+                if (sweep.phase === 'pending') {
+                  // 기한(SWEEP_PENDING_WAIT_MS)을 실제로 쟀을 때만 기한 문구를 쓴다 — 증거 없는 취소(리뷰 1)는 기다림이 없어
+                  // 표시만 있다고 「기한 초과」로 적으면 로그가 실제와 어긋난다(WP-3015 리뷰 6)
+                  const started = leftoverById.get(id)?.sweepStarted?.getTime();
+                  const waitedOut = started !== undefined && this.now().getTime() - started >= SWEEP_PENDING_WAIT_MS;
+                  this.log.warn(waitedOut ? '정리 Pod 가 기한 안에 시작되지 않아 지우고 정리를 취소합니다' : '아직 시작하지 않은 정리 Pod 를 지우고 정리를 취소합니다', {
+                    agentUserId: id,
+                  });
+                }
+              }
             };
             if (action.keepRecord) {
               await dropSweepPod();
@@ -1298,10 +1395,17 @@ export class Reconciler {
               // 그동안 AI 는 돌아와 있으니 left-at 을 지금으로 새로 한다 — 옛 시각이 남으면 Secret 에 잇기 전에 다시 떠날 때
               // 유예가 이미 지났다고 보고 바로 정리해 새 작업을 지우고, 이어 적지 못한 채 오래 머물러도 마찬가지다. 노드는 그대로 둔다.
               // 다만 회차마다 쓰면 apply 가 쌓이므로 left-at 이 KEEP_RECORD_REFRESH_MS 이상 묵었을 때만 다시 쓴다(유예 일 단위라 1시간 오차는 무해).
+              // 이 취소는 「폴더를 손대지 않았다」는 뜻이라 옛 정리 표시(sweep-started)는 함께 지운다 — 남기면 AI 가 다시 떠날 때
+              // 유예(7일)를 건너뛰고 10분 뒤 바로 정리된다(WP-3015 리뷰 5). rm 증거(sweep-ran)는 남긴다(그 폴더는 다시 정리해야 한다)
               const record = leftoverById.get(id);
               const now = this.now();
-              if (record && now.getTime() - record.leftAt.getTime() >= KEEP_RECORD_REFRESH_MS) {
-                await this.writeLeftover(id, locationId, record.node, now, signal);
+              const stale = record ? now.getTime() - record.leftAt.getTime() >= KEEP_RECORD_REFRESH_MS : false;
+              const marks = record?.sweepRan ? { sweepRan: record.sweepRan } : {};
+              const hasOldMark = Boolean(record?.sweepStarted);
+              if (record && (stale || hasOldMark)) {
+                // 표시만 지우는 쓰기일 때는 left-at 을 건드리지 않는다 — 유예의 시작점이 1시간도 안 됐는데 앞으로 밀리지 않게
+                await this.writeLeftover(id, locationId, record.node, stale ? now : record.leftAt, marks, signal);
+                if (hasOldMark) delete record.sweepStarted;
               }
               // 로그는 AI 마다 한 번만 — 기록을 두는 동안 회차마다 같은 줄이 쌓이지 않게
               if (!this.keptRecordLogged.has(id)) {
@@ -1340,6 +1444,15 @@ export class Reconciler {
               await this.cluster.delete('ConfigMap', leftoverName(id), signal);
               if (swept) await dropSweepPod();
               this.keptRecordLogged.delete(id);
+              // 이미 떠 있는(실제 리소스가 남은) 돌아온 AI — 지울 주체가 없어 기다려도 풀리지 않으므로 기록만 지우고 정상 조정으로
+              // 돌린다. 폴더는 그 AI 가 지금 쓰고 있어 그대로 두고, 사람이 볼 수 있게 경고로 남긴다(WP-3015 리뷰 2).
+              // 회차의 leftovers 에서도 함께 뺀다 — 기록을 지우고 맵에 남기면 같은 회차의 ensureSecret 이 그 기록 노드를 Secret 에
+              // 이어 적어 새 Pod 를 반쯤 지워진 폴더 노드에 고정한다(로그는 「폴더는 그대로」 — 증거 있는 기록은 고정에 쓰지 않는다,
+              // WP-3015 리뷰 3. giveUp 과 같은 처리)
+              if (action.warn) {
+                leftoverById.delete(id);
+                this.log.warn('돌아온 AI 가 이미 그 작업 폴더를 쓰고 있어 정리 기록을 취소했습니다 — 폴더는 그대로 둡니다', { agentUserId: id });
+              }
               this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             }
             return undefined;
@@ -1347,7 +1460,17 @@ export class Reconciler {
           break;
         case 'sweep':
           addTask(id, action.kind, async () => {
+            // apply 전에 먼저 붙든다 — 표시 쓰기 실패는 물론 Pod 생성이 거절(quota·PodSecurity·5xx)돼도 그 AI 를 이번 회차에
+            // 만들지 않는다: 기록에 증거(sweep-ran)가 있는 폴더는 정리가 끝날 때까지 앉아 있을 수 없다(WP-3015 리뷰 3)
+            if (desiredIds.has(id)) held.add(id);
+            // Pod 를 만든 다음에 표시를 적는다 — 만들지 못하면(quota·PodSecurity·검증) 표시만 남아 10 분 뒤로 밀리지 않고
+            // 다음 주기에 곧바로 다시 시도한다(WP-3015 리뷰 7). 간격을 다시 시작하려 매번 새 시각을 적고, 이미 적힌 표시(sweep-ran)는
+            // 남긴다. 노드는 기록 어노테이션을 다시 읽지 않고 action.node 를 쓴다(목록 때 값과 어긋나지 않게)
             await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node), signal);
+            const record = leftoverById.get(id);
+            if (record) {
+              await this.writeLeftover(id, locationId, action.node, record.leftAt, { ...leftoverMarks(record), sweepStarted: this.now() }, signal);
+            }
             this.log.info('작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: action.node });
             return undefined;
           });
@@ -1372,16 +1495,63 @@ export class Reconciler {
           });
           break;
         case 'retry':
-          // 실패한 정리 Pod 만 지운다 — 기록이 남아 있어 사라진 뒤 다음 회차에 새로 만든다
+          // 실패한 정리 Pod 만 지운다 — 기록이 남아 있어 사라진 뒤 다음 회차에 새로 만든다.
+          // 돌아온 AI 의 재시도 — 새 정리 Pod 가 폴더를 지우는 동안 AI 를 만들지 않는다(held)
           addTask(id, action.kind, async () => {
-            await this.cluster.delete('Pod', sweepPodName(id), signal);
-            this.log.info('실패한 작업 폴더 정리 Pod 를 지웁니다 — 다시 만듭니다', { agentUserId: id });
+            // 지우기 전에 먼저 붙든다 — 삭제가 실패해도(Pod 가 그대로 있어도) 기록에 증거(sweep-ran)가 있는 그 폴더는
+            // 반쯤 지워졌을 수 있어 AI 를 앉힐 수 없다(WP-3015 리뷰 3)
+            if (desiredIds.has(id)) held.add(id);
+            // 목록 때 resourceVersion 전제 조건 — 기한을 넘긴 시작 전 Pod 가 그사이 시작(Succeeded·Running, rm 시작)됐으면 409 로
+            // 지우지 않고 다음 회차의 새 목록으로 다시 판정한다(WP-3016 과 같은 막다름 — 취소가 아니라 재시도여도 멈춰야 한다)
+            await this.cluster.delete('Pod', sweepPodName(id), signal, sweep && !sweep.deleting ? { resourceVersion: sweep.resourceVersion } : undefined);
+            // 시작 전(Pending) 은 실패가 아니라 기한 초과 재시도다 — 로그가 실패만 찾지 않게 구분하고 상태를 함께 남긴다
+            this.log.info(sweep?.phase === 'pending' ? '정리 Pod 가 기한 안에 시작되지 않아 지웁니다 — 다시 만듭니다' : '실패한 작업 폴더 정리 Pod 를 지웁니다 — 다시 만듭니다', {
+              agentUserId: id,
+              phase: sweep?.phase,
+            });
+            dropped.add(id);
             return undefined;
-          });
+          }, { holdOnFailure: () => desiredIds.has(id), podPrecondition: true });
+          break;
+        case 'giveUp':
+          // 총 기한을 넘긴 정리 — 기록과 옛 고정을 버려 고정 없이 새 폴더로 뜨게 한다(WP-3015 리뷰 3·5 — 정리 Pod 는 없는 회차에만 온다).
+          // held 로 잡지 않는다 — 기다려도 끝나지 않는 기록이 그 AI 를 영영 조정하지 못하게 붙들어 두기 때문이다.
+          // 정리 Pod 를 지우는 갈래는 없다 — planLeftovers 는 정리 Pod 가 없을 때만 이 결과를 내므로(증거가 있고 Pod 없는 회차),
+          // Pod 삭제·dropped 는 이 자리에서 할 수 없다(WP-3015 리뷰 5 — 늘 거짓이던 죽은 갈래를 지움)
+          addTask(id, action.kind, async () => {
+            const record = leftoverById.get(id);
+            // 기록을 지우기 전에 **옮긴 노드 기록으로 넘긴다** — 떠난 기록을 통째로 지우면 아무도 옛 폴더를 지우지 않아 디스크가 샌다
+            // (WP-3015 리뷰 3). 넘긴 기록은 main 의 planMovedNodes·moved 정리 Pod 가 유예(7일) 뒤 옛 노드 폴더를 지우고, 그동안
+            // ensureSecret 이 옛 노드를 잇지 않아(sweepGiveUp) 옛 폴더를 다시 쓰지 않는다. 쓰기가 실패하면 기록도 지우지 않고
+            // 다음 회차에 다시 시도한다 — 기록만 지워지면 되돌릴 수 없다
+            if (record) {
+              const movedRecordName = movedName(id, record.node);
+              if (!movedNames.has(movedRecordName)) {
+                await this.cluster.apply(buildMovedConfigMap(id, locationId, this.cfg.namespace, record.node, this.now()), signal);
+                movedNames.add(movedRecordName);
+              }
+            }
+            await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+            // 같은 회차의 ensureSecret 이 옛 노드를 잇지 않게 기록부터 뺀다(round.leftovers 는 이 맵과 같다)
+            leftoverById.delete(id);
+            this.keptRecordLogged.delete(id);
+            // Secret 에 이미 옛 노드가 적혀 있으면(앞 회차가 잇고 난 뒤에 증거가 생긴 경우) 고정까지 비운다 — 옛 노드를 함께
+            // 기억해 Pod 가 그 노드에서 물러날 때까지 ensureSecret 이 다시 잇지 않게 한다
+            if (record) this.sweepGiveUp.set(id, record.node);
+            this.log.warn('작업 폴더 정리가 기한을 넘겨 기록을 버렸습니다 — 고정 없이 새 작업 폴더로 뜹니다', { agentUserId: id });
+            return undefined;
+          }); // Pod 없는 회차에만 나오므로 전제 조건(podPrecondition)이 없다 — 리뷰 5
           break;
         case 'wait':
-          // 돌고 있는(Running) 정리 Pod 만 끝나기를 곧 다시 보러 온다 — 시작 전(Pending)·지우는 중·실패 뒤 대기는 주기 조회에 맡긴다(시작이 영영 안 되면 힌트가 끝없이 돈다)
-          if (sweep?.phase === 'running' && !sweep.deleting) addTask(id, action.kind, async () => 'wait');
+          // 돌고 있는(Running) 정리 Pod 만 끝나기를 곧 다시 보러 온다('wait', 15초). 지우는 중(deleting)은 곧 사라지니 짧게('soon', 5초) 다시 본다 —
+          // 단 desired(돌아온) AI 일 때만: 떠난 AI 의 죽은 노드에서 Terminating 에 멈춘 정리 Pod 하나가 5초마다 전체 조정을 끝없이
+          // 돌리는 일이 없도록 주기 조회에 맡긴다(WP-3015 리뷰 2). deleting 은 phase 와 무관하게 여기서 먼저 가른다(지우는 중 Running 도
+          // 아직 'running' 이다). 시작 전(Pending)·실패 뒤 대기·재시도 간격처럼 길게 기다리는 일은 힌트를 내지 않는다(리뷰 5)
+          if (sweep?.deleting) {
+            if (desiredIds.has(id)) addTask(id, action.kind, async () => 'soon');
+          } else if (sweep?.phase === 'running') addTask(id, action.kind, async () => 'wait');
+          // desired 에 돌아온 AI 의 'wait' 는 폴더를 지우지 않고 기다리는 것 — 그 AI 는 이번 회차에 조정하지 않는다(반쯤 지워진 폴더를 새로 만드는 사고를 막는다)
+          if (desiredIds.has(id)) held.add(id);
           break;
       }
     }
@@ -1508,6 +1678,7 @@ export class Reconciler {
         async () => {
           this.log.warn('기록 없는 정리 Pod 를 지웁니다', { agentUserId: id });
           await this.cluster.delete('Pod', sweepPodName(id), signal);
+          dropped.add(id);
           return undefined;
         },
         { holdOnFailure: () => desiredIds.has(id) },
@@ -1525,17 +1696,28 @@ export class Reconciler {
         // 취소·고아 정리 Pod 삭제가 실패하면 그 AI 는 이번 회차에 만들지 않는다(정리 Pod 가 아직 돌 수 있다). 재시도 힌트는 아래 held 한 곳에서만 낸다
         // 옮긴 노드 정리 Pod 를 지우는 일도 같다(409 포함) — 노드가 겹칠 수 있는 AI 만(WP-3081)
         if (task.holdOnFailure?.()) held.add(task.id);
-        // 취소의 전제 조건(목록 때 resourceVersion)이 어긋난 409 는 실패가 아니라 목록 뒤 정리 Pod 가 바뀐 것 — 끊으면 반쯤 지운 폴더가 남으니 기록을 둔 채
-        // 다음 회차에 새 목록으로 다시 판정한다(WP-3016). 경고 대신 알림 로그만 남긴다
+        // 취소·재시도의 전제 조건(목록 때 resourceVersion)이 어긋난 409 는 실패가 아니라 목록 뒤 정리 Pod 가 바뀐 것 —
+        // 끊으면 반쯤 지운 폴더가 남으니 기록을 둔 채 다음 회차에 새 목록으로 다시 판정한다(WP-3016). 경고 대신 알림 로그만 남기고,
+        // 문구는 그 회차가 미룬 일(취소·재시도)에 맞춘다(WP-3015 리뷰 6 — 로그와 실제가 어긋나지 않는다. giveUp 은 Pod 없는
+        // 회차에만 나와 podPrecondition 이 없으므로 이 분기에 오지 않는다 — 리뷰 5)
         if (task.podPrecondition && e instanceof ClusterError && e.status === 409) {
-          this.log.info('정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다', { agentUserId: task.id });
+          const deferred =
+            task.kind === 'retry'
+              ? '정리 Pod 상태가 바뀌어 재시도를 다음 회차로 미룹니다'
+              : '정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다';
+          this.log.info(deferred, { agentUserId: task.id });
           return undefined;
         }
         this.log.warn('작업 폴더 정리 실패 — 다음 조정 때 다시 합니다', { agentUserId: task.id, action: task.kind, error: errMessage(e) });
         return undefined;
       }
     });
-    return { retry: sooner(results.reduce(sooner, undefined), held.size > 0 ? 'soon' : undefined), held };
+    // held 라고 곧 다시 보자는 힌트를 내지는 않는다 — Pending 대기·재시도 간격처럼 길게 기다리는 동안은 주기 조회에 맡긴다(WP-3015 리뷰 5).
+    // 짧게 기다리는 일은 위 할 일이 각각 'soon'·'wait' 로 스스로 말하고, 여기서는 **이번 회차에 정리 Pod 를 지운** held(돌아온) AI 만
+    // 곧(5초) 그 결과를 다시 보러 가게 한다 — 지우는 중(deleting)의 'soon' 은 wait 할 일이 이미 낸다(desired AI — WP-3015 리뷰 6·2)
+    let retry = results.reduce(sooner, undefined);
+    if ([...held].some((id) => dropped.has(id))) retry = sooner(retry, 'soon');
+    return { retry, held };
   }
 
   /**

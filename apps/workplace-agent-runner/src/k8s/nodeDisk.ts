@@ -89,11 +89,14 @@ export interface PressureAgent {
 /** 노드를 아직 모르는 Pending Pod 의 키. */
 const NO_NODE_KEY = '(배치 전)';
 
-/** required nodeAffinity 의 metadata.name 고정 값(work-node 고정) — 없으면 undefined. */
+/**
+ * required nodeAffinity 의 metadata.name 고정 값(work-node 고정) — `In` 만 고정으로 본다.
+ * `NotIn`(친화 제한 excludeNode) 은 고정이 아니므로 디스크 판정에도 섞지 않는다(WP-3015 리뷰 1)
+ */
 function pinnedNode(pod: V1Pod): string | undefined {
   const terms = pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms ?? [];
   for (const t of terms) {
-    const f = t.matchFields?.find((x) => x.key === 'metadata.name');
+    const f = t.matchFields?.find((x) => x.key === 'metadata.name' && x.operator === 'In');
     if (f?.values?.[0]) return f.values[0];
   }
   return undefined;

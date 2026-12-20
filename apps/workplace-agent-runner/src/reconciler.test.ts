@@ -5,7 +5,7 @@ import { abortLater, ClusterCheck, ReconcileLoop, RETRY_ON_ERROR_MS, Reconciler,
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
 import { duCommand } from './k8s/nodeDisk.js';
-import { buildLeftoverConfigMap, buildMovedConfigMap, buildMovedSweepPod, buildSweepPod, movedName, movedSweepPodName } from './leftover.js';
+import { ANN_SWEEP_RAN, buildLeftoverConfigMap, buildMovedConfigMap, buildMovedSweepPod, buildSweepPod, movedName, movedSweepPodName, SWEEP_GIVE_UP_MS, SWEEP_PENDING_WAIT_MS, SWEEP_RETRY_MS, type LeftoverMarks } from './leftover.js';
 import { podRequests } from './k8s/quota.js';
 import { formatNoticeTime, RESTART_NOTICE_MS } from './observe.js';
 import { FakeCluster, FakePodCommand, FakeWorks } from './testing/fakes.js';
@@ -683,14 +683,15 @@ describe('Reconciler', () => {
         const cluster = new FakeCluster();
         cluster.instantPodDelete = true;
         seedUnpinnedPending(cluster, SPREAD_MSG, 4);
-        // 첫 읽기만 Pending 6분째, 그 뒤 읽기는 4분째 — 회차 안에서 시각을 두 번 읽으면 두 판정이 어긋난다
+        // 앞의 세 읽기(생성자 시작 시각·접속 감시 기준 시각·목록 읽기 시각)는 회차 시각이 아니다 — 회차 시각만 6분째, 그 뒤 읽기는 4분째로
+        // 두 판정(조정·디스크 예약 생략)이 같은 시각을 봤는지 가른다: 회차 안에서 시각을 두 번 읽으면 어긋난다(WP-3015 — main 병합으로 접속 감시 읽기가 늘어 인덱스 갱신)
         let reads = 0;
         const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
         const r = new Reconciler({
           cluster,
           works: new FakeWorks(desired([desiredAgent()])),
           cfg: diskCfg(),
-          now: () => new Date(reads++ === 0 ? NOW.getTime() + 2 * 60_000 : NOW.getTime()),
+          now: () => new Date(reads++ < 4 ? NOW.getTime() + 2 * 60_000 : NOW.getTime()),
           log,
         });
         await r.reconcileOnce();
@@ -2505,9 +2506,9 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     clock.now = new Date(NOW.getTime() + ms);
   };
 
-  /** 떠난 AI 의 기록 ConfigMap 을 넣는다. */
-  function seedRecord(cluster: FakeCluster, id: number, node: string, leftAt: Date) {
-    cluster.seed(buildLeftoverConfigMap(id, ctx.locationId, 'agents', node, leftAt));
+  /** 떠난 AI 의 기록 ConfigMap 을 넣는다 — 정리 표시(sweep-started·sweep-ran)도 함께 넣을 수 있다. */
+  function seedRecord(cluster: FakeCluster, id: number, node: string, leftAt: Date, marks: LeftoverMarks = {}) {
+    cluster.seed(buildLeftoverConfigMap(id, ctx.locationId, 'agents', node, leftAt, marks));
   }
 
   /** 정리 Pod 를 넣는다 — status 로 상태(Running·Succeeded·Failed)를 만든다. */
@@ -2799,7 +2800,8 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
 
     advance(clock, 7 * DAY + 60_000);
     const late = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    // Pod 를 만든 뒤에 시작 표시(sweep-started)를 기록에 적는다 — 만들지 못하면 표시만 남지 않게(WP-3015 리뷰 7)
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42', 'apply ConfigMap/agent-42-leftover']);
     expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.spec?.nodeName).toBe('n1');
     // 만든 직후(Pending)에는 짧은 재시도 힌트를 주지 않는다 — 다음 조정(주기 조회)이 끝남을 본다
     expect(late.retry).toBeUndefined();
@@ -2814,6 +2816,23 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
 
     cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = { phase: 'Running' };
     expect((await reconciler.reconcileOnce()).retry).toBe('wait');
+  });
+
+  it('리소스를 다 잃은 돌아온 AI 의 기록은 남기고 정리 Pod 는 만들지 않는다(실상태)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 리소스는 하나도 없는 실상태 — Pod·Secret·ConfigMap 전부 없고, 기록은 떠난 노드에 남았다
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+    // 증거(sweep-ran)가 없어 폴더를 지우지 않는다 — 기록만 남고(Secret 에 노드를 잇기 전) 정리 Pod 는 만들지 않는다
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
+    // 정리 Pod 가 없어 held 가 아니므로 이 회차에 기록 노드로 AI 를 다시 띄운다
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n1'));
   });
 
   it('유예 안에 AI 가 desired 로 돌아오면 정리 Pod 는 없고, Secret 에 노드가 없으면 기록은 남는다', async () => {
@@ -2833,7 +2852,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
     const agent = desiredAgent();
-    seedRunningAgent(cluster, agent);
+    // 폴더는 한 번도 뜨지 않은 노드(n1)를 기록한 채 시작 전(Pending) 정리 Pod 가 아직 있다 — 돌아온 AI 다
     seedRecord(cluster, 42, 'n1', NOW);
     seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
@@ -2842,9 +2861,103 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
     // 돌아온 AI 의 Secret 에 노드가 아직 없어 기록은 남는다(WP-3002)
     expect(recordOf(cluster)).toBeDefined();
+    expect(logs).toContainEqual(['warn', '아직 시작하지 않은 정리 Pod 를 지우고 정리를 취소합니다', { agentUserId: 42 }]);
     expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: 42 }]);
   });
 
+  it('증거 없는 시작 전(Pending) 정리 Pod 는 기다리지 않고 바로 취소한다 — Pod 가 떠 rm 이 끝날 시간을 주지 않는다(WP-3015 리뷰 1)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 표시(sweep-started)는 이미 적혀 있지만 증거(sweep-ran)는 없다 — Pod 는 아직 rm 을 돌리지 않았다
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    await reconciler.reconcileOnce();
+    // 기한을 기다리지 않고 첫 회차에 바로 지우고 취소한다(main 동작) — 기록은 Secret 에 노드가 올 때까지 남는다(WP-3002)
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: 42 }]);
+    // 표시(sweep-started)는 있어도 기한을 기다린 적이 없으니 「기한 안에 시작되지 않아」가 아니다(WP-3015 리뷰 6)
+    expect(logs).toContainEqual(['warn', '아직 시작하지 않은 정리 Pod 를 지우고 정리를 취소합니다', { agentUserId: 42 }]);
+    // 첫 회차는 목록에 아직 정리 Pod 가 남아 있어 held(그 회차에 AI 를 만들지 않는다) — 다음 회차에는 기록 노드를 잇고 정상 조정으로 간다
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Pod', 'agent-42')).toBeDefined();
+    expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.['genia.works/work-node']).toBe('n1');
+    expect(logs.some((l) => l[1] === '떠나기 전 작업 디스크 노드를 이어 적었습니다')).toBe(true);
+  });
+
+  it('증거 있는 시작 전(Pending) 정리 Pod 는 기한 안에는 기다리고, 지나면 Pod 를 지워 다시 만든다(WP-3015 리뷰 1·4)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 표시(sweep-started)와 증거(sweep-ran)가 모두 있는 기록 — 폴더는 반쯤 지워졌을 수 있다
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    // 기한 안 — 끊지 않고 끝나기를 기다린다. 긴 대기는 힌트를 내지 않는다(WP-3015 리뷰 5)
+    const first = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(recordOf(cluster)).toBeDefined();
+    expect(first.retry).toBeUndefined();
+
+    // 기한이 지나면 기록을 남긴 채 Pod 만 지워 간격 뒤 다시 만든다(retry) — 취소로 기록을 잃지 않는다(WP-3015 리뷰 2)
+    advance(clock, SWEEP_PENDING_WAIT_MS + 60_000);
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
+    expect(recordOf(cluster)).toBeDefined();
+    expect(recordOf(cluster)?.metadata?.annotations).toHaveProperty(ANN_SWEEP_RAN);
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    expect(logs).toContainEqual(['info', '정리 Pod 가 기한 안에 시작되지 않아 지웁니다 — 다시 만듭니다', { agentUserId: 42, phase: 'pending' }]);
+  });
+
+  it('실패한 정리 Pod 는 취소 대신 기록된 노드에 다시 만든다 — 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 폴더는 한 번도 뜨지 않은 노드(n1)를 기록한 채 실패한 정리 Pod 가 아직 있다 — 돌아온 AI 다
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', failedAt(NOW));
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+
+    // 실패한 정리 Pod 는 지운다 — 새 정리 Pod 는 재시도 간격 뒤에 만들고, 그 AI 는 이 회차에 만들지 않는다(held)
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+
+    // 재시도 간격이 지나면 증거(sweep-ran)를 본 기록을 그대로 두고 기록된 노드에 새 정리 Pod 를 만든다 — 반쯤 지운 폴더를 처음부터 다시 정리한다(WP-3015 리뷰 2)
+    cluster.calls.length = 0;
+    advance(clock, 8 * DAY + SWEEP_RETRY_MS + 60_000);
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.spec?.nodeName).toBe('n1');
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+
+    // 새로 만든 정리 Pod 가 시작 전(Pending)인 동안에는 기록도 안 건드리고 재시도 힌트도 없다
+    cluster.calls.length = 0;
+    const pending = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(pending.retry).toBeUndefined();
+
+    // 정리가 끝나면 기록과 정리 Pod 를 함께 지우고, 그다음 회차에 AI 를 만든다 — 새 Secret 은 work-node 없이 만들어진다
+    seedSweep(cluster, 42, 'n1', succeeded('2048'));
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.['genia.works/work-node']).toBeUndefined();
+  });
   it('정리 Pod 가 이미 Running(폴더 삭제 중)일 때 AI 가 돌아오면 끊지 않고 끝나기를 기다린 뒤 취소한다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
@@ -2853,15 +2966,16 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     seedSweep(cluster, 42, 'n1', { phase: 'Running' });
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
 
-    // Pod 를 끊으면 반쯤 지운 폴더가 남는다 — 지우지 않고, 그 AI 는 만들지 않고, 끝남을 곧 다시 보러 온다
+    // Pod 를 끊으면 반쯤 지운 폴더가 남는다 — 지우지 않고, 그 AI 는 만들지 않는다. 먼저 rm 이 돌았다는 증거(sweep-ran)를 기록에 적는다
     const first = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover']);
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
     expect(recordOf(cluster)).toBeDefined();
-    expect(first.retry).toBe('soon');
+    expect(first.retry).toBe('wait'); // 끝나기를 곧 다시 보러 온다
 
     // 폴더를 다 비우고 끝나면 정리 Pod·기록을 지우고, 그다음 회차에 AI 를 만든다
     cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
+    cluster.calls.length = 0;
     await reconciler.reconcileOnce();
     // 폴더를 비운 뒤라 잇을 노드가 없다 — 기록을 먼저, 정리 Pod 를 나중에 지운다(WP-3002)
     expect(cluster.calls).toEqual(['delete ConfigMap/agent-42-leftover', 'delete Pod/agent-sweep-42']);
@@ -2894,17 +3008,21 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')).toBeDefined();
     expect(recordOf(cluster)).toBeDefined();
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
-    expect(first.retry).toBe('soon');
+    // 409 로 지우지 못한 것은 실패가 아니라 목록 뒤 상태 변화 — 긴 대기와 같으니 힌트를 내지 않는다(WP-3015 리뷰 5)
+    expect(first.retry).toBeUndefined();
     expect(logs).toContainEqual(['info', '정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다', { agentUserId: 42 }]);
     expect(logs.filter((l) => l[1] === '작업 폴더 정리 실패 — 다음 조정 때 다시 합니다')).toEqual([]);
+    // delete 가 실패했으니 「지우고 정리를 취소합니다」 경고도 남지 않는다 — 로그가 실제와 어긋나지 않는다(WP-3015 리뷰 6)
+    expect(logs.filter((l) => String(l[1]).includes('정리 Pod 를 지우고 정리를 취소합니다'))).toEqual([]);
 
-    // 감싸기를 풀면 다음 회차는 Running 이라 wait — 여전히 지우지 않는다
+    // 감싸기를 풀면 다음 회차는 Running — 지우지 않고, 그제야 돌았다는 증거를 기록에 적는다
     cluster.listManaged = realList;
     cluster.calls.length = 0;
-    await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
-    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')).toBeDefined();
+    const second = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover']);
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
     expect(recordOf(cluster)).toBeDefined();
+    expect(second.retry).toBe('wait');
   });
 
   it('목록 뒤 바뀌지 않았으면 취소가 전제 조건을 걸고 지운다', async () => {
@@ -2916,9 +3034,12 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
 
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    // 전제 조건을 건 Pod 삭제만 성공했다 — Secret 에 노드가 아직 없어 기록은 남고(WP-3002), 그 AI 는 만들지 않는다
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
     expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.metadata?.deletionTimestamp).toBeDefined();
-    expect(recordOf(cluster)).toBeUndefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
   });
 
   it('돌아온 AI 는 정리 Pod 가 완전히 사라진 뒤 회차에야 만든다', async () => {
@@ -2929,18 +3050,18 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
 
+    // 시작 전(Pending)이고 증거(sweep-ran)가 없으면 기다리지 않고 바로 취소한다(main 동작, 리뷰 1) — 끝나지 않는 Pod 에 AI 가 붙들리지 않게
     const first = await reconciler.reconcileOnce();
     expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'apply ConfigMap/agent-42-leftover']);
     expect(recordOf(cluster)).toBeDefined();
-    // 이 회차에는 AI 의 리소스를 만들지 않고 곧 다시 본다
+    // 이 회차에는 AI 의 리소스를 만들지 않는다(held) — 이번 회차에 정리 Pod 를 지웠으니 결과를 확인하러 'soon'(5초) 으로 다시 본다(WP-3015 리뷰 6)
     expect(first.retry).toBe('soon');
 
-    // 정리 Pod 가 지우는 중인 동안에도 만들지 않는다
+    // 정리 Pod 가 지우는 중인 동안에도 만들지 않는다 — 짧게('soon') 다시 보러 온다
     cluster.calls.length = 0;
     const second = await reconciler.reconcileOnce();
     expect(cluster.calls).toEqual([]); // 기록의 left-at 은 첫 회차에 새로 했으니 다시 쓰지 않는다
     expect(second.retry).toBe('soon');
-
     cluster.finishPodDeletion('agent-sweep-42');
     const third = await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('apply Pod/agent-42');
@@ -2958,6 +3079,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
     const first = await reconciler.reconcileOnce();
     expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
+    // 고아 정리 Pod 를 지운 held — 결과를 확인하러 'soon'(5초) 으로 다시 본다(WP-3015 리뷰 6). Pod 를 지우지 못한 held 만 주기 조회에 맡긴다
     expect(first.retry).toBe('soon');
 
     cluster.finishPodDeletion('agent-sweep-42');
@@ -2983,7 +3105,8 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     advance(clock, 8 * DAY);
 
     const first = await reconciler.reconcileOnce();
-    expect(first.retry).toBe('soon');
+    // 지우기가 실패한 회차 — 힌트 없이 경고 로그만 남고 다음 조정 주기에 다시 본다(WP-3015 리뷰 5)
+    expect(first.retry).toBeUndefined();
     // 정리 Pod 가 아직 돌 수 있으니 기록을 남기고 AI 의 Pod·Secret 은 만들지 않는다
     expect(recordOf(cluster)).toBeDefined();
     expect(cluster.calls.some((c) => c.startsWith('apply Pod/agent-42') || c.startsWith('apply Secret/agent-42'))).toBe(false);
@@ -3035,10 +3158,10 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     await reconciler.reconcileOnce();
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
 
-    // 모두 사라진 다음 회차에야 정리 Pod
+    // 모두 사라진 다음 회차에야 정리 Pod — Pod 를 만든 뒤에 시작 표시를 적는다
     cluster.calls.length = 0;
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42', 'apply ConfigMap/agent-42-leftover']);
   });
 
   it('정리 Pod 가 끝나면 Pod·기록을 지우고 다음 관찰 보고에 STOPPED 와 노드·크기를 싣는다', async () => {
@@ -3131,6 +3254,27 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(works.reportObserved.mock.calls.at(-1)?.[0]?.[0]?.message).toBe('작업 폴더를 정리했습니다 — n1');
   });
 
+  it('연속 회차 — 표시가 남은 채 10 분이 지난 뒤 새 정리 Pod 를 만들고 표시 시각을 다시 적는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    // 기록이 이미 정리를 시작한 상태 — 10 분 지나면 새 정리 Pod 를 만든다
+    cluster.objects.set('ConfigMap/agent-42-leftover', {
+      ...cluster.objects.get('ConfigMap/agent-42-leftover')!,
+      metadata: {
+        ...cluster.objects.get('ConfigMap/agent-42-leftover')!.metadata!,
+        annotations: { ...cluster.objects.get('ConfigMap/agent-42-leftover')!.metadata!.annotations, 'genia.works/sweep-started': new Date(NOW.getTime() - SWEEP_RETRY_MS - 1).toISOString() },
+      },
+    });
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+    advance(clock, 7 * DAY);
+    await reconciler.reconcileOnce();
+    // 새 정리 Pod 를 만들고, 표시는 이번 회차의 시각으로 다시 적는다
+    expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+    const marked = cluster.objects.get('ConfigMap/agent-42-leftover')?.metadata?.annotations?.['genia.works/sweep-started'];
+    expect(marked).toBe(clock.now.toISOString());
+  });
+
   it('실패한 정리 Pod 는 10 분이 지난 뒤에만 지워 다시 만든다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
@@ -3139,17 +3283,19 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
     advance(clock, 8 * DAY);
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
+    // 실패를 처음 본 회차 — 먼저 돌았다는 증거(sweep-ran)만 기록에 적고 Pod 는 아직 지우지 않는다(재시도 간격 전)
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover']);
 
     advance(clock, 8 * DAY + 6 * 60_000); // 실패한 지 11 분
+    cluster.calls.length = 0;
     await reconciler.reconcileOnce();
     expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
     expect(recordOf(cluster)).toBeDefined();
 
-    // 다음 회차에 다시 만들어진다
+    // 다음 회차에 다시 만들어진다 — Pod 를 만든 뒤에 시작 표시를 적는다
     cluster.calls.length = 0;
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42', 'apply ConfigMap/agent-42-leftover']);
   });
 
   it('기능이 꺼진 설정이면 기존 기록·정리 Pod 가 있어도 아무것도 하지 않는다', async () => {
@@ -3174,7 +3320,8 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     seedSweep(cluster, 42, 'n1', { phase: 'Running' });
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
     const result = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
+    // 정리 Pod 가 돌고 있음을 기록에 적는다(sweep-ran) — Pod 가 지워져도 폴더를 다시 정리할지 가릴 수 있는 유일한 증거(WP-3015 리뷰 3)
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover']);
     // 정리 Pod 가 도는 동안은 끝나기를 기다리러 곧 다시 온다
     expect(result.retry).toBe('wait');
   });
@@ -3225,6 +3372,308 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect((await second.reconciler.reconcileOnce()).retry).toBeUndefined();
     alone.rejectApply = () => new ClusterError('apply', 'Pod', 'agent-sweep-42', 500, 'InternalError');
     expect((await second.reconciler.reconcileOnce()).retry).toBeUndefined();
+  });
+
+  it('돌아온 AI 의 정리 Pod 만들기가 거절돼도 apply 전에 붙들어 그 회차에 AI 를 만들지 않는다(WP-3015 리뷰 3)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 증거(sweep-ran)가 있는 기록 — 폴더는 반쯤 지워졌을 수 있어 정리를 마칠 때까지 그 AI 는 앉아 있을 수 없다
+    seedRecord(cluster, 42, 'n1', NOW, { sweepRan: NOW });
+    cluster.rejectApply = (obj) =>
+      obj.metadata?.name === 'agent-sweep-42' ? new ClusterError('apply', 'Pod', 'agent-sweep-42', 403, 'Forbidden') : undefined;
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 재시도 간격은 지났지만 총 기한(SWEEP_GIVE_UP_MS) 안 — 기한이 넘으면 포기(giveUp)가 판정을 이긴다(WP-3015 리뷰 3)
+    advance(clock, SWEEP_RETRY_MS + 60_000);
+
+    const first = await reconciler.reconcileOnce();
+    // Pod 생성이 거절됐어도 held — 같은 회차에 AI Pod 를 만들지 않는다(apply 전에 붙들기 전엔 표시 쓰기 실패 때와 같이 틈이 났다)
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    expect(logs.some((l) => l[0] === 'warn' && String(l[1]).startsWith('작업 폴더 정리 실패'))).toBe(true);
+    // 정리 Pod 만들기 실패는 짧은 힌트를 만들지 않는다 — 다음 주기에 다시 한다(WP-3015 리뷰 5)
+    expect(first.retry).toBeUndefined();
+  });
+
+  it('sweep-ran 표시를 쓰지 못하면 같은 회차에 실패한 정리 Pod 를 지우지 않는다(WP-3015 리뷰 4)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 증거 표시가 아직 없는 실패 정리 Pod — 표시 쓰기가 실패하면 그 Failed Pod 가 유일한 증거라 이번 회차에 지우면 안 된다
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', failedAt(NOW));
+    cluster.rejectApply = (obj) =>
+      obj.metadata?.name === 'agent-42-leftover' ? new ClusterError('apply', 'ConfigMap', 'agent-42-leftover', 500, 'InternalError') : undefined;
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+
+    await reconciler.reconcileOnce();
+    // 기록에 증거가 없으니 Pod 를 지우지 않는다(wait) — 다음 회차가 표시를 다시 쓴다
+    expect(cluster.calls).not.toContain('delete Pod/agent-sweep-42');
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(logs.some((l) => l[0] === 'warn' && String(l[1]).startsWith('정리를 시작했다는 표시를 쓰지 못했습니다'))).toBe(true);
+    // 원인 없는 증거 기록과 무관하게 desired AI 는 held — 그 회차에 만들지 않는다
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+  });
+
+  it('정리 Pod 를 Running 으로 보면 증거(sweep-ran)를 적는다 — 지우는 중(deleting)도 rm 이 돌았기 때문에 증거다(WP-3015 리뷰 4)', async () => {
+    // 도는 중 — rm 이 돌았다는 유일한 증거라 기록에 먼저 적는다(판정보다 먼저, 리뷰 4)
+    const ran = new FakeCluster();
+    seedRecord(ran, 42, 'n1', NOW);
+    seedSweep(ran, 42, 'n1', { phase: 'Running' });
+    const { reconciler, clock } = makeSweeper(ran, new FakeWorks(desired([])));
+    advance(clock, 60_000);
+    await reconciler.reconcileOnce();
+    expect(recordOf(ran)?.metadata?.annotations).toHaveProperty(ANN_SWEEP_RAN);
+
+    // 지우는 중(deleting)인 Running 도 증거다 — 취소·재시도의 DELETE 가 받아들여진 뒤 kubelet 이 rm 을 시작한 Pod 라,
+    // 여기서 빼면 증거 없는 기록이 되어 keepRecord 로 다시 이어지고 반쯤 지워진 폴더에 고정될 수 있다(리뷰 4).
+    // 취소와의 경합은 여기가 아니라 취소의 Pod 삭제 resourceVersion 전제 조건(409 → 다음 회차로 미룸)이 맡는다
+    const deleting = new FakeCluster();
+    seedRecord(deleting, 42, 'n1', NOW);
+    seedSweep(deleting, 42, 'n1', { phase: 'Running' });
+    deleting.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.deletionTimestamp = NOW;
+    const { reconciler: r2, clock: clock2 } = makeSweeper(deleting, new FakeWorks(desired([])));
+    advance(clock2, 60_000);
+    await r2.reconcileOnce();
+    expect(recordOf(deleting)?.metadata?.annotations).toHaveProperty(ANN_SWEEP_RAN);
+  });
+
+  it('떠난 AI 의 지우는 중 정리 Pod 는 5초 soon 힌트를 내지 않는다 — 주기 조회에 맡긴다(WP-3015 리뷰 2)', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW, { sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    // 죽은 노드에서 Terminating 에 멈춘 떠난 AI 의 정리 Pod — desired 가 아니면 힌트를 주면 5초마다 전체 조정이 끝없이 돈다
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.deletionTimestamp = NOW;
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+    const first = await reconciler.reconcileOnce();
+    expect(first.retry).toBeUndefined();
+
+    // desired(돌아온) AI 는 곧 사라지는 Pod 를 확인하러 짧게('soon') 다시 본다 — 기존 동작 유지
+    const same = new FakeCluster();
+    seedRecord(same, 42, 'n1', NOW, { sweepRan: NOW });
+    seedSweep(same, 42, 'n1', { phase: 'Running' });
+    same.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.deletionTimestamp = NOW;
+    const { reconciler: r2 } = makeSweeper(same, new FakeWorks(desired([desiredAgent()])));
+    const second = await r2.reconcileOnce();
+    expect(second.retry).toBe('soon');
+  });
+
+  it('정리 Pod 재시도 삭제가 실패해도 그 회차에 AI 를 만들지 않는다(WP-3015 리뷰 3)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 증거(sweep-ran)가 기록에 있는 실패 정리 Pod — 지우기가 실패해도 폴더는 반쯤 지워졌을 수 있다
+    seedRecord(cluster, 42, 'n1', NOW, { sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', failedAt(NOW));
+    const original = cluster.delete.bind(cluster);
+    cluster.delete = async (kind, name) => {
+      if (kind === 'Pod' && name === 'agent-sweep-42') {
+        cluster.calls.push(`delete ${kind}/${name}`);
+        throw new ClusterError('delete', 'Pod', name, 500, 'InternalError');
+      }
+      return original(kind, name);
+    };
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+
+    const first = await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    // 지우기 전에 붙들었으므로 삭제가 실패해도 AI Pod 을 만들지 않는다
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    // 일시 오류는 힌트 없이 경고만 — 다음 주기에 다시 한다
+    expect(first.retry).toBeUndefined();
+    expect(logs.some((l) => l[0] === 'warn' && String(l[1]).startsWith('작업 폴더 정리 실패'))).toBe(true);
+  });
+
+  it('증거가 있는 돌아온 AI 는 실제 리소스가 남아 있는 동안 정리 Pod 를 만들지 않고 기록을 취소한다(WP-3015 리뷰 2)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // AI Pod 가 아직 살아 있고(sweepRan 기록) — 그 리소스가 지금 그 폴더를 쓴다
+    seedRunningAgent(cluster, agent);
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 재시도 간격은 지났지만 총 기한 안 — 지울 주체가 없어 기다려도 풀리지 않으므로 기록을 취소한다
+    advance(clock, SWEEP_RETRY_MS + 60_000);
+
+    const first = await reconciler.reconcileOnce();
+    // 새 정리 Pod 를 만들지 않는다 — 만들면 그 Pod 가 지금 쓰는 폴더를 지운다
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+    // held 가 아니라 기록만 지우고 정상 조정으로 돌린다 — 영영 조정되지 않는 AI 를 막는다
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['warn', '돌아온 AI 가 이미 그 작업 폴더를 쓰고 있어 정리 기록을 취소했습니다 — 폴더는 그대로 둡니다', { agentUserId: 42 }]);
+    expect(first.retry).toBeUndefined();
+  });
+
+  it('경고 취소는 회차의 기록 맵에서도 빼 같은 회차가 Secret 에 기록 노드를 이어 적지 않는다(WP-3015 리뷰 3)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // Pod 없이 Secret 만 남은 AI — 실제 리소스(Secret)가 남아 지울 주체가 없는 상태(경고 취소 갈래)
+    cluster.seed(buildAgentSecret(42, ctx.locationId, 'agents', { 'agent-key': 'ak_old' }, {}));
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 재시도 간격은 지났지만 총 기한(SWEEP_GIVE_UP_MS) 안 — giveUp 이 아니라 경고 취소로 간다
+    advance(clock, SWEEP_RETRY_MS + 60_000);
+
+    const first = await reconciler.reconcileOnce();
+    // 기록 ConfigMap 을 지우면서 회차의 기록 맵(leftoverById)에서도 뺀다 — 남기면 같은 회차의 ensureSecret 이 기록 노드를
+    // Secret 에 이어 적어(옛 코드) 새 Pod 를 반쯤 지워진 폴더 노드에 고정한다(리뷰 3)
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(workNodeOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['warn', '돌아온 AI 가 이미 그 작업 폴더를 쓰고 있어 정리 기록을 취소했습니다 — 폴더는 그대로 둡니다', { agentUserId: 42 }]);
+    // held 가 아니므로 그 회차에 정상 조정으로 AI Pod 를 만든다
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(first.retry).toBeUndefined();
+  });
+
+  it('정리가 총 기한(SWEEP_GIVE_UP_MS)을 넘으면 기록·정리 Pod 를 버리고 held 하지 않는다(WP-3015 리뷰 3·7)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 증거만 있고 시작 표시·정리 Pod 가 없는 기록 — 첫 증거로부터 기한이 이미 지난 상태
+    seedRecord(cluster, 42, 'n1', NOW, { sweepRan: NOW });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 첫 회차 — desired 로 처음 본 시각을 적어 둔다(기한은 증거·돌아온 시각 중 늦은 쪽부터 잰다, 리뷰 7).
+    // 이 회차는 기한이 안 지나 기록을 그대로 두고 기다린다
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    logs.length = 0;
+    advance(clock, SWEEP_GIVE_UP_MS + 60_000);
+
+    await reconciler.reconcileOnce();
+    // 기록을 버린다 — ensureSecret 이 옛 노드를 잇지 않아 고정 없이 새 폴더로 뜬다
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['warn', '작업 폴더 정리가 기한을 넘겨 기록을 버렸습니다 — 고정 없이 새 작업 폴더로 뜹니다', { agentUserId: 42 }]);
+    // held 로 잡지 않는다 — 기록이 없어 옛 노드를 잇지 않고 그 회차에 정상 조정으로 뜬다(기록 없는 고정)
+    expect(logs.some((l) => l[1] === '떠나기 전 작업 디스크 노드를 이어 적었습니다')).toBe(false);
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(cluster.calls).not.toContain('apply ConfigMap/agent-42-leftover');
+  });
+
+  it('giveUp 회차에 Pod 가 없어도 옛 노드 친화 제한(excludeNode)을 지킨다 — 제한 없이 옛 노드에 앉지 않는다(WP-3015 리뷰 1)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 증거만 있고 Pod 는 없는 기록 — giveUp 은 정리 Pod 가 없는 회차에 난다
+    seedRecord(cluster, 42, 'n1', NOW, { sweepRan: NOW });
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 첫 회차 — 기한이 안 지나 기록을 그대로 두고(held), Pod 를 만들지 않는다
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    advance(clock, SWEEP_GIVE_UP_MS + 60_000);
+
+    // giveUp 회차 — Pod 가 없어 ensureSecret 이 지나가는데, 그래도 같은 회차에 만드는 Pod 는 옛 노드(n1)에서만 뜨지 않아야 한다.
+    // Pod 없음을 이유로 제한을 풀면(옛 코드) 그 Pod 가 제한 없이 n1 에 앉아 반쯤 지워진 같은 hostPath 를 다시 쓴다(리뷰 1)
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(termsOf(cluster)).toEqual([{ matchFields: [{ key: 'metadata.name', operator: 'NotIn', values: ['n1'] }] }]);
+    expect(workNodeOf(cluster)).toBeUndefined();
+
+    // 다음 회차 — Pod 가 아직 노드를 모르면(Pending) 제한을 풀지 않는다(그 노드에 앉을 수 있다)
+    await reconciler.reconcileOnce();
+    expect(termsOf(cluster)).toEqual([{ matchFields: [{ key: 'metadata.name', operator: 'NotIn', values: ['n1'] }] }]);
+    expect(workNodeOf(cluster)).toBeUndefined();
+
+    // 다른 노드에 앉은 것(지우는 중 아님)을 확인하는 회차 — 기록이 아닌 **다른 해제 경로**(리뷰 1): 친화 제한과 옛 고정 비움을
+    // 동시에 푼다. 풀리지 않으면 옛 고정 비움이 매 회차 되풀이되어 work-node 가 적히지 않는다
+    cluster.get<V1Pod>('Pod', 'agent-42')!.spec!.nodeName = 'n2';
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBe('n2');
+
+    // 풀린 뒤 새로 만드는 Pod 는 옛 노드 제한이 없고 고정(n2)으로만 간다 — n1 은 영영 뜨지 않는다
+    await cluster.delete('Pod', 'agent-42');
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(termsOf(cluster)).toEqual([{ matchFields: [{ key: 'metadata.name', operator: 'In', values: ['n2'] }] }]);
+  });
+
+  it('총 기한을 넘긴 정리가 Secret 에 이미 적힌 옛 고정도 비운다(WP-3015 리뷰 1·3·7)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    seedRunningAgent(cluster, agent);
+    // 앞 회차가 옛 노드를 Secret 에 잇고 난 뒤 증거가 생겨 기한이 지난 기록 + 아직 시작 전(Pending)인 정리 Pod
+    const secret = cluster.get<V1Secret>('Secret', 'agent-42')!;
+    secret.metadata!.annotations = { ...secret.metadata!.annotations, 'genia.works/work-node': 'n1' };
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 첫 회차 — desired 로 처음 본 시각을 적어 둔다(리뷰 7 — 기한은 돌아온 시각부터 잰다). 정리 Pod 가 있어 기록은 그대로 둔다
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    logs.length = 0;
+    advance(clock, SWEEP_GIVE_UP_MS + 60_000);
+
+    // 정리 Pod 가 있는 회차는 기록을 버리지 않는다(리뷰 1) — 기한 초과 재시도로 Pod 만 지운다
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+
+    // Pod 가 없어 마침내 포기한다 — 기록을 넘긴 옮긴 노드 기록도 함께 쓰고(리뷰 3 — 옛 폴더가 미정리로 남지 않게),
+    // Secret 에 적힌 옛 고정까지 비운다
+    logs.length = 0;
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.get<V1Secret>('Secret', 'agent-42')!.metadata!.annotations).not.toHaveProperty('genia.works/work-node');
+    expect(logs.some((l) => l[1] === '작업 폴더 고정을 지웠습니다 — 고정 없이 새 작업 폴더로 뜹니다')).toBe(true);
+    expect(cluster.get('ConfigMap', movedName(42, 'n1'))).toBeDefined();
+  });
+
+  it('총 기한을 넘긴 정리는 Pod 가 있는 회차에 Pod 만 지우고, Pod 없는 다음 회차에 기록을 버린다 — held 없이 그 회차에 AI 를 띄운다(WP-3015 리뷰 1·3·5)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    // 증거가 있고 시작 전(Pending) 정리 Pod 가 아직 남은 기록 — 첫 증거부터 기한이 지난 상태
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    // 첫 회차 — desired 시각을 적고 Pod 가 있어 기록을 버리지 않는다(리뷰 1: rm 이 도는 Pod 를 그대로 둔다)
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    logs.length = 0;
+    advance(clock, SWEEP_GIVE_UP_MS + 60_000);
+
+    // 기한이 지나도 Pod 가 있으면 버리지 않는다 — 기한 초과 재시도(retry)로 **Pod 만** 지우고 기록은 남긴다(리뷰 1)
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    expect(logs).not.toContainEqual(['warn', '작업 폴더 정리가 기한을 넘겨 기록을 버렸습니다 — 고정 없이 새 작업 폴더로 뜹니다', { agentUserId: 42 }]);
+
+    // 다음 회차 — Pod 가 없어 마침내 기록을 버린다(giveUp). giveUp 은 정리 Pod 가 없는 회차에만 나므로(리뷰 5) held·`soon` 없이
+    // 그 회차에 정상 조정으로 뜬다(기록 없는 고정)
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['warn', '작업 폴더 정리가 기한을 넘겨 기록을 버렸습니다 — 고정 없이 새 작업 폴더로 뜹니다', { agentUserId: 42 }]);
+    expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations).not.toHaveProperty('genia.works/work-node');
+  });
+
+  it('재시도가 목록 뒤 바뀐 정리 Pod 를 resourceVersion 전제 조건으로 미룬다(WP-3016·리뷰)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 기한이 지난 시작 전(Pending) 정리 Pod + 증거(sweep-ran) — 판정은 기록을 남긴 채 Pod 만 지우는 retry
+    seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: new Date(NOW.getTime() - SWEEP_PENDING_WAIT_MS - 60_000), sweepRan: NOW });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.resourceVersion = '1';
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    // 목록을 돌려준 직후(판정 뒤, 삭제 전) 정리 Pod 가 바뀐 것처럼(그사이 시작될 수 있다) 만든다
+    const realList = cluster.listManaged.bind(cluster);
+    cluster.listManaged = async (signal) => {
+      const snapshot = await realList(signal);
+      cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.resourceVersion = '2';
+      return snapshot;
+    };
+    const first = await reconciler.reconcileOnce();
+    // 전제 조건이 어긋나 지우지 않았다 — 기록·Pod 는 그대로, AI 는 만들지 않고, 경고 대신 알림만 남긴다
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    expect(logs).toContainEqual(['info', '정리 Pod 상태가 바뀌어 재시도를 다음 회차로 미룹니다', { agentUserId: 42 }]);
+    expect(logs.filter((l) => l[1] === '작업 폴더 정리 실패 — 다음 조정 때 다시 합니다')).toEqual([]);
+    expect(first.retry).toBeUndefined();
   });
 
   it('정리 Pod 가 skip(다른 위치의 폴더)으로 끝나면 알림 없이 Pod·기록만 지운다', async () => {
@@ -3407,8 +3856,9 @@ describe('옮긴 노드 정리(WP-3081)', () => {
     const first = await reconciler.reconcileOnce();
     expect(cluster.get('Pod', MPOD1())).toBeDefined();
     expect(cluster.get('ConfigMap', MV1())).toBeDefined();
-    // 노드가 겹치는 AI 를 held 로 잡아 곧(soon) 다시 본다
-    expect(first.retry).toBe('soon');
+    // 노드가 겹치는 AI 를 held 로 잡고, 그 옛 노드의 정리 Pod 가 끝나기를 기다린다 — 'wait'(15초).
+    // held 만으로 5초 'soon' 을 내지 않는다(정리 Pod 를 이번 회차에 지운 경우가 아니라면 — WP-3015 리뷰 5)
+    expect(first.retry).toBe('wait');
     cluster.get<V1Pod>('Pod', MPOD1())!.status = succeeded('10');
     cluster.calls.length = 0;
     await reconciler.reconcileOnce();
@@ -3598,8 +4048,8 @@ describe('옮긴 노드 정리(WP-3081)', () => {
     const result = await makeSweeper(cluster, new FakeWorks(desired([desiredAgent()]))).reconciler.reconcileOnce();
     expect(cluster.calls).not.toContain(`delete Pod/${MPOD1()}`);
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
-    // held 라 곧(soon) 다시 본다
-    expect(result.retry).toBe('soon');
+    // held 라 정리 Pod 를 기다리며 'wait'(15초) 로 다시 본다 — held 만으로 5초 'soon' 을 내지 않는다(WP-3015 리뷰 5)
+    expect(result.retry).toBe('wait');
   });
 
   it('취소의 정리 Pod 삭제가 409 면 그 회차에 AI 를 held 로 둔다', async () => {
