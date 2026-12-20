@@ -55,6 +55,21 @@ class HolidayRepositoryTest extends IntegrationTestBase {
         .containsExactly(h("2027-07-19", "대체공휴일(제헌절)", HolidayKind.SUBSTITUTE));
   }
 
+  /** 한 날짜에 공휴일이 둘이어도 올해 공휴일 「일」 수는 하루로 센다. */
+  @Test
+  void summarizeBetween_countsDistinctDates() {
+    repo.replaceYear(
+        2027,
+        List.of(
+            h("2027-05-05", "어린이날", HolidayKind.PUBLIC),
+            h("2027-05-05", "부처님오신날", HolidayKind.PUBLIC),
+            h("2027-06-06", "현충일", HolidayKind.PUBLIC)),
+        "KASI");
+
+    var summary = repo.summarizeBetween(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31));
+    assertThat(summary.count()).isEqualTo(2);
+  }
+
   @Test
   void seed_counts() {
     assertThat(count(2026)).isEqualTo(22);

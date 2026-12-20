@@ -18,11 +18,14 @@ export function useAddCompanyHoliday() {
   })
 }
 
-/** 회사 휴무일 삭제 — 성공하면 목록을 다시 읽는다. */
+/**
+ * 회사 휴무일 삭제 — 끝나면 성공·실패 모두 목록을 다시 읽는다.
+ * 다른 관리자가 먼저 지워 404 가 나도 화면에 지워진 행이 남지 않게 한다.
+ */
 export function useDeleteCompanyHoliday() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => companyHolidaysApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
   })
 }

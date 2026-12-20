@@ -127,6 +127,30 @@ class CompanyHolidayApiTest extends IntegrationTestBase {
         .andExpect(status().isConflict());
   }
 
+  /** 이름은 앞뒤 공백(전각 공백 포함)을 뺀 뒤 1~50자로 검사하고, 뺀 이름으로 저장한다. */
+  @Test
+  void 이름은_앞뒤_공백을_뺀_뒤_검사하고_저장한다() throws Exception {
+    // 전각 공백만 있으면 빈 이름이라 400
+    call(post(PATH).content(body("2027-03-04", "\u3000", false)), adminId)
+        .andExpect(status().isBadRequest());
+    // 앞뒤 공백 때문에 50자를 넘어도 뺀 뒤 50자면 저장된다
+    String fifty = "가".repeat(50);
+    call(post(PATH).content(body("2027-03-05", "  " + fifty + "  ", false)), adminId)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.name").value(fifty));
+    // 뺀 뒤 51자면 400
+    call(post(PATH).content(body("2027-03-06", " " + "가".repeat(51) + " ", false)), adminId)
+        .andExpect(status().isBadRequest());
+    // 줄바꿈 없는 공백(U+00A0)만이어도 빈 이름이라 400
+    call(post(PATH).content(body("2027-03-07", "\u00A0\u00A0", false)), adminId)
+        .andExpect(status().isBadRequest());
+    // 길이는 글자(코드 포인트)로 센다 — 이모지가 섞인 50글자는 저장된다
+    String withEmoji = "가".repeat(45) + "😀".repeat(5);
+    call(post(PATH).content(body("2027-03-08", withEmoji, false)), adminId)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.name").value(withEmoji));
+  }
+
   @Test
   void 날짜나_이름이_비면_400() throws Exception {
     call(post(PATH).content("{\"name\":\"이름\",\"yearly\":false}"), adminId)
