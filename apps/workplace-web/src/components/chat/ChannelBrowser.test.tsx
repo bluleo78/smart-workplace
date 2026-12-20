@@ -39,10 +39,10 @@ function BrowserWithTrigger() {
   )
 }
 
-/** 채널 화면 자리 — 새 채널 주소로 바뀌면 메시지 입력창이 마운트되며 자동 초점을 받는 것을 흉내 낸다(같은 주소면 다시 마운트되지 않는다). */
+/** 채널 화면 자리 — 실제 채널 화면처럼 입력창이 마운트돼도 자동 초점을 받지 않는다(ChannelPage 는 「작성」을 눌렀을 때만 입력창에 초점). */
 function ChannelPageStub() {
   const { pathname } = useLocation()
-  return pathname.startsWith('/chat/channels/') ? <input key={pathname} aria-label="메시지 입력" autoFocus /> : null
+  return pathname.startsWith('/chat/channels/') ? <input key={pathname} aria-label="메시지 입력" /> : null
 }
 
 function renderBrowser(handler: ReturnType<typeof discoverHandler>) {
@@ -259,6 +259,19 @@ describe('ChannelBrowser 행 이동', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  // 접근 이름은 채널 이름만이고 인원 수·「참여 중」은 설명으로 읽힌다 — 화면의 「참여 중」 상태가 읽기 도구에도 전해진다(WP-3104 리뷰 후속).
+  test('참여 중 행 링크의 설명에 인원 수와 「참여 중」이 들어 있다', async () => {
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true, memberCount: 3 })])],
+    })
+
+    const link = await screen.findByTestId('channel-browser-open-7')
+
+    expect(link).toHaveAccessibleName('일반')
+    expect(link).toHaveAccessibleDescription('3명 참여 중')
+  })
+
   // 미참여 공개 채널은 메시지 조회가 403 이라 열어도 깨진 화면만 보인다 — 링크 없이 「참여」 단추만 둔다.
   test('미참여 행에는 링크가 없고 「참여」 단추만 있다', async () => {
     renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
@@ -323,8 +336,8 @@ describe('ChannelBrowser 행 이동', () => {
     expect(location()).toBe('/chat/channels/7')
   })
 
-  // 링크로 닫으면 초점을 여는 단추로 돌리지 않는다 — 돌리면 새 채널 화면 입력창의 자동 초점을 덮는다.
-  test('링크로 이동해 닫히면 초점이 여는 단추로 돌아가지 않고 새 채널 입력창에 남는다', async () => {
+  // 실제 채널 화면은 입력창을 자동으로 띄우지 않으므로(「작성」을 눌러야 초점) 링크로 이동해 닫혀도 초점은 여는 단추로 돌아간다 — body 로 떨어지지 않는다.
+  test('링크로 이동해 닫히면 초점이 여는 단추로 돌아간다', async () => {
     const { user, location } = renderScreen(<BrowserWithTrigger />, {
       path: '/chat',
       handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
@@ -336,8 +349,7 @@ describe('ChannelBrowser 행 이동', () => {
 
     expect(location()).toBe('/chat/channels/7')
     await waitFor(() => expect(screen.queryByTestId('channel-browser')).toBeNull())
-    await waitFor(() => expect(screen.getByRole('textbox', { name: '메시지 입력' })).toHaveFocus())
-    expect(trigger).not.toHaveFocus()
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   // 이미 연 채널을 다시 누르면 화면이 다시 그려지지 않아 입력창이 초점을 받지 않는다 — 그때는 여는 단추로 돌린다(초점이 body 로 떨어지지 않게).
