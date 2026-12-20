@@ -1,9 +1,11 @@
 // AI 위임 작업 「AI별」 보기 본문(WP-1201) — 상태별 칩 + AI 명단(데스크톱 표 / 모바일 카드).
 // 범위(나와 관련·전체)는 이슈별 보기와 같은 URL 값(scope)을, 상태 필터는 roster 값을 쓴다.
+import { Bot, SearchX } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
+import { ListEmptyState } from '@/components/issue/ListEmptyState'
 import { ListLoadingSkeleton } from '@/components/issue/ListLoadingSkeleton'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useAiAgents } from '@/hooks/queries/useAiAgents'
@@ -42,6 +44,13 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
     setParams(next, { replace: true })
   }
 
+  // 「나와 관련」 범위가 비었을 때 view=agents 등 기존 쿼리 파라미터를 유지한 채 전체 범위로 전환한다.
+  const switchToAllScope = () => {
+    const next = new URLSearchParams(params)
+    next.set('scope', 'all')
+    setParams(next, { replace: true })
+  }
+
   return (
     <>
       {failedWithoutData(query) ? (
@@ -57,13 +66,12 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
         <>
           <AiRosterChips state={filter} counts={counts} onChange={setFilter} />
           {shown.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground" data-testid="ai-agents-empty">
-              {filter
-                ? '이 상태의 AI가 없습니다.'
-                : scope === 'mine'
-                  ? '내 관련 이슈를 진행 중인 AI가 없습니다. 「전체」에서 모든 AI를 볼 수 있습니다.'
-                  : 'AI 구성원이 없습니다.'}
-            </p>
+            <AiAgentsEmptyState
+              filtered={filter != null}
+              scope={scope}
+              onResetFilter={() => setFilter(null)}
+              onSwitchToAll={switchToAllScope}
+            />
           ) : isMobile ? (
             <AiRosterMobileList rows={shown} now={now} />
           ) : (
@@ -72,5 +80,55 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
         </>
       )}
     </>
+  )
+}
+
+/**
+ * AI별 보기 빈 상태를 공용 ListEmptyState 4요소 규격(아이콘·제목·설명·액션)으로 그린다(WP-3107).
+ *
+ * 상태 필터 적용 중 → 필터 지우기, 나와 관련 범위 비어 있음 → 전체 보기, 전체 범위 비어 있음 → 안내만 노출한다.
+ */
+function AiAgentsEmptyState({
+  filtered,
+  scope,
+  onResetFilter,
+  onSwitchToAll,
+}: {
+  filtered: boolean
+  scope: 'mine' | 'all'
+  onResetFilter: () => void
+  onSwitchToAll: () => void
+}) {
+  if (filtered) {
+    return (
+      <ListEmptyState
+        icon={SearchX}
+        title="이 상태의 AI가 없습니다"
+        description="다른 상태 필터를 고르거나 필터를 지워 보세요."
+        action={{ label: '필터 지우기', onClick: onResetFilter, testId: 'ai-agents-empty-reset' }}
+        testId="ai-agents-empty"
+      />
+    )
+  }
+
+  if (scope === 'mine') {
+    return (
+      <ListEmptyState
+        icon={Bot}
+        title="내 관련 이슈를 진행 중인 AI가 없습니다"
+        description="「전체」에서 모든 AI를 볼 수 있습니다."
+        action={{ label: '전체 보기', onClick: onSwitchToAll, testId: 'ai-agents-empty-all' }}
+        testId="ai-agents-empty"
+      />
+    )
+  }
+
+  return (
+    <ListEmptyState
+      icon={Bot}
+      title="AI 구성원이 없습니다"
+      description="워크스페이스에 AI 구성원이 추가되면 여기에 표시됩니다."
+      testId="ai-agents-empty"
+    />
   )
 }
