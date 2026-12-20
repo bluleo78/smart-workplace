@@ -145,12 +145,12 @@ function ChannelBrowserBody({ onClose }: { onClose: () => void }) {
             return c.member ? (
               <div key={c.id} data-channel-row data-testid={`channel-browser-row-${c.id}`}>
                 {/* 대화상자는 사이드바에 남아 이동해도 저절로 닫히지 않아 직접 닫는다 — 수식 키(새 탭·창)는 닫지 않는다.
-                    접근 이름은 채널 이름만, 인원 수는 설명으로 읽힌다. */}
+                    접근 이름은 채널 이름만, 인원 수·「참여 중」은 설명으로 읽힌다. */}
                 <Link
                   to={chatConversationPath(c.id, false)}
                   data-testid={`channel-browser-open-${c.id}`}
                   aria-label={name}
-                  aria-describedby={`channel-browser-count-${c.id}`}
+                  aria-describedby={`channel-browser-count-${c.id} channel-browser-joined-${c.id}`}
                   onClick={(e) => {
                     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return
                     onClose()
@@ -158,7 +158,7 @@ function ChannelBrowserBody({ onClose }: { onClose: () => void }) {
                   className={`${rowClass} hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                 >
                   {label}
-                  <span className="text-xs text-muted-foreground">참여 중</span>
+                  <span id={`channel-browser-joined-${c.id}`} className="text-xs text-muted-foreground">참여 중</span>
                 </Link>
               </div>
             ) : (
