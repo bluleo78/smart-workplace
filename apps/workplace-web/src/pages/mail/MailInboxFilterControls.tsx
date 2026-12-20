@@ -144,7 +144,7 @@ export function MailListActions({
           onClick={onMarkAll}
           aria-label="모두 읽음"
           className={cn(
-            // 모바일은 아이콘만 둔 원형 버튼(시각 36px + after 사방 4px 확장 = 터치 44px) — 360px 에서도 필터 줄이 넘치지 않게.
+            // 모바일은 아이콘만 둔 원형 버튼(시각 36px + after 사방 5px 확장 = 터치 44px) — 360px 에서도 필터 줄이 넘치지 않게.
             // WP-3102 데스크톱 h-9(36px)로 토글·새로고침과 한 높이. 터치 확장은 새로고침과 같은 상수(터치 포인터면 lg 이상도).
             'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
             'max-lg:w-9 max-lg:justify-center max-lg:px-0',

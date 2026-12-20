@@ -19,3 +19,10 @@ export const ROW_ICON_BUTTON_CLASS =
  */
 export const ROW_HOVER_ACTIONS_CLASS =
   '-mt-3.5 -mb-0.5 flex w-0 shrink-0 items-center gap-1 overflow-hidden pt-2 opacity-0 group-hover:w-auto group-hover:opacity-100 focus-within:w-auto focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:opacity-100 pointer-coarse:pointer-events-none'
+
+/**
+ * 받은편지함 행용 묶음 — 첫 줄이 별표·읽음 전환 단추(ROW_ICON_BUTTON_CLASS, 순높이 24px)로 24px 높이라, 묶음도 순높이 24px(-mt-2 만)로 둬
+ * 안의 단추 윗선이 읽음 전환 단추와 같다(위 임시보관함용은 줄이 16px 라 -mt-3.5·-mb-0.5 로 16px 만 잡는다 — 그대로 쓰면 이동 단추가 2px 높게 떴다, 후속 리뷰 지적).
+ */
+export const ROW_HOVER_ACTIONS_INBOX_CLASS =
+  '-mt-2 flex w-0 shrink-0 items-center gap-1 overflow-hidden pt-2 opacity-0 group-hover:w-auto group-hover:opacity-100 focus-within:w-auto focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:opacity-100 pointer-coarse:pointer-events-none'

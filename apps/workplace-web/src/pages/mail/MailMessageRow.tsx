@@ -19,7 +19,7 @@ import { useMailRowDrag } from '../../components/mail/MailDnd'
 import { MailMoveMenu } from '../../components/mail/MailMoveMenu'
 import { MailRowContextMenu, type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
 import type { EmailMessageSummary, MailCategory } from '../../types/mailMessage'
-import { ROW_HOVER_ACTIONS_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
+import { ROW_HOVER_ACTIONS_INBOX_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
 
 /**
  * WP-962 목록 행 hover 작업(데스크톱) — 보관 · 옮기기(메뉴) · 삭제(휴지통 보기는 되살리기만, WP-1681). 읽음 전환 버튼 왼쪽에 둔다. 평소에는 폭 0 으로 접어 자리를
@@ -31,7 +31,7 @@ function MailRowMoveActions({ testKey, actions }: { testKey: string; actions: Ma
   return (
     <span
       data-testid={`mail-row-move-actions-${testKey}`}
-      className={ROW_HOVER_ACTIONS_CLASS}
+      className={ROW_HOVER_ACTIONS_INBOX_CLASS}
       onClick={(e) => e.stopPropagation()}
     >
       {actions.avail.archive && (
