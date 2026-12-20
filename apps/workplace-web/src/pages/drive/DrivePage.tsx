@@ -1310,40 +1310,44 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         mobileShare={folderShareTarget && <ShareSheetButton target={folderShareTarget} />}
         actions={
           <>
-            {!isMobile && folderShareTarget && <CopyLinkButton target={folderShareTarget} />}
+            {/* WP-3100 헤더 단추 높이 통일 — 링크 복사는 className size-8 이 twMerge 로 기본 size-9(36px) 를 덮고, 새 폴더·업로드·휴지통은 원시 button(30·28px) 대신
+                공용 Button(sm)=h-8(32px) 를 쓴다. 업로드만 variant 를 넘기지 않아 기본 유색(bg-primary) 을 유지한다. */}
+            {!isMobile && folderShareTarget && <CopyLinkButton target={folderShareTarget} className="size-8" />}
             {canCreateHere && (
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={onNewFolder}
                 data-testid="drive-new-folder"
                 disabled={!!space?.archived}
-                className="rounded border px-2 py-1 text-sm hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 새 폴더
-              </button>
+              </Button>
             )}
             {/* 업로드 중엔 휴지통 화면이어도 진행 표시를 남긴다 — 패널의 「취소」가 무엇을 취소하는지 보이게(WP-1101). 올리는 중이라 눌리지 않는다.
                 진행률·취소는 오른쪽 아래 업로드 패널이 맡는다(WP-1531). */}
             {(canCreateHere || uploadQueue.busy) && (
-              <button
+              <Button
                 type="button"
+                size="sm"
                 onClick={openUploadPicker}
                 data-testid="drive-upload"
                 disabled={uploadQueue.busy || !!space?.archived}
-                className="rounded bg-primary px-2 py-1 text-sm text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {uploadQueue.busy ? '업로드 중…' : '업로드'}
-              </button>
+              </Button>
             )}
             <input ref={fileInput} type="file" multiple hidden onChange={onUpload} data-testid="file-input" />
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={trash != null ? closeTrash : openTrash}
-              className="rounded border px-2 py-1 text-sm hover:bg-accent/50"
               data-testid="trash-toggle"
             >
               {trash != null ? '← 드라이브' : '휴지통'}
-            </button>
+            </Button>
           </>
         }
       />
