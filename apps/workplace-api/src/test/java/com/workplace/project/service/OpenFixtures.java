@@ -59,6 +59,7 @@ public final class OpenFixtures {
             null,
             null,
             false,
+            false,
             "H2");
 
     return new FixtureResult(row);

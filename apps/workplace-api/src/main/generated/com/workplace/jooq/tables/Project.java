@@ -164,6 +164,11 @@ public class Project extends TableImpl<ProjectRecord> {
      */
     public final TableField<ProjectRecord, String> STATUS_SUMMARY_INTERVAL = createField(DSL.name("status_summary_interval"), SQLDataType.CLOB.nullable(false).defaultValue(DSL.field(DSL.raw("'H2'::text"), SQLDataType.CLOB)), this, "");
 
+    /**
+     * The column <code>public.project.viewer_comment</code>.
+     */
+    public final TableField<ProjectRecord, Boolean> VIEWER_COMMENT = createField(DSL.name("viewer_comment"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
     private Project(Name alias, Table<ProjectRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

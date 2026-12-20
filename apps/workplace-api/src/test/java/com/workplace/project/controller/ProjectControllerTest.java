@@ -91,6 +91,7 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
         null,
         null,
         false,
+        false,
         "H2",
         false);
   }
@@ -135,6 +136,7 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
             "OWNER",
             null,
             null,
+            false,
             false,
             "H2",
             false);
@@ -264,7 +266,8 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        new UpdateProjectRequest("Updated", "new", null, null, null, null, null))))
+                        new UpdateProjectRequest(
+                            "Updated", "new", null, null, null, null, null, null))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.key").value("WP"));
   }

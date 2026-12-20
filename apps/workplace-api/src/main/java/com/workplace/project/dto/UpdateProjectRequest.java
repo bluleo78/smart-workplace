@@ -23,6 +23,8 @@ public record UpdateProjectRequest(
         String repositoryBranch,
     // 접수함(OPEN) 프로젝트에서 비멤버의 댓글 허용(WP-1495) — null 이면 변경 없음. OPEN 이 아닌 프로젝트에 true 를 보내면 서비스가 거절한다.
     Boolean nonMemberComment,
+    // 보기 전용 멤버의 댓글·반응 허용(WP-3067) — null 이면 변경 없음. 소유자만 바꿀 수 있고 유형은 가리지 않는다.
+    Boolean viewerComment,
     // 개요 「프로젝트 상태」 AI 요약 간격(WP-1479) — null 이면 변경 없음. H1|H2|H4|DAILY 외에는 400.
     @Pattern(regexp = "H1|H2|H4|DAILY", message = "상태 요약 간격은 H1, H2, H4, DAILY 중 하나여야 합니다.")
         String statusSummaryInterval) {

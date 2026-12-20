@@ -55,6 +55,8 @@ public class ChatEventDispatcher {
   public void onChatMessageCreated(ChatMessageCreatedEvent e) {
     if (!props.enabled()) return;
     if (UserKind.isAgent(e.actor().kind())) return;
+    // WP-3067: 보기 전용 멤버(댓글 설정으로 글만 쓰는 사람)의 글은 AI 를 깨우지 않는다 — 댓글 경로의 actorCanWriteContent 와 같은 보호.
+    if (!e.actorCanWriteContent()) return;
     // WP-371: 서버가 실행할 (INTERNAL) 에이전트 멘션이 하나도 없으면 발사하지 않는다 — 외부 에이전트는 자기 API 키로 직접 일한다.
     // WP-417: 정지된 에이전트를 빼려면 워크스페이스가 필요하다 — aiAgentEventExecutor 의 TenantContextTaskDecorator 가 발행
     // 스레드의 테넌트를

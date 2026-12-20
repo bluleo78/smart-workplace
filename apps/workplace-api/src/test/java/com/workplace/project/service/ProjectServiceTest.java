@@ -575,7 +575,9 @@ class ProjectServiceTest extends IntegrationTestBase {
 
     ProjectResponse updated =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest("새이름", null, null, null, null, null, null));
+            ownerId,
+            key,
+            new UpdateProjectRequest("새이름", null, null, null, null, null, null, null));
 
     assertThat(updated.name()).isEqualTo("새이름");
     assertThat(updated.description()).isEqualTo("원래설명");
@@ -589,13 +591,15 @@ class ProjectServiceTest extends IntegrationTestBase {
 
     ProjectResponse described =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest(null, "새설명", null, null, null, null, null));
+            ownerId,
+            key,
+            new UpdateProjectRequest(null, "새설명", null, null, null, null, null, null));
     assertThat(described.name()).isEqualTo("이름");
     assertThat(described.description()).isEqualTo("새설명");
 
     ProjectResponse cleared =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest(null, null, true, null, null, null, null));
+            ownerId, key, new UpdateProjectRequest(null, null, true, null, null, null, null, null));
     assertThat(cleared.name()).isEqualTo("이름");
     assertThat(cleared.description()).isNull();
   }
@@ -611,7 +615,14 @@ class ProjectServiceTest extends IntegrationTestBase {
             ownerId,
             key,
             new UpdateProjectRequest(
-                null, null, null, " https://github.com/acme/app.git ", "develop", null, null));
+                null,
+                null,
+                null,
+                " https://github.com/acme/app.git ",
+                "develop",
+                null,
+                null,
+                null));
     assertThat(linked.repositoryUrl()).isEqualTo("https://github.com/acme/app.git");
     assertThat(linked.repositoryBranch()).isEqualTo("develop");
     assertThat(linked.name()).isEqualTo("이름");
@@ -619,14 +630,16 @@ class ProjectServiceTest extends IntegrationTestBase {
 
     ProjectResponse renamed =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest("새이름", null, null, null, null, null, null));
+            ownerId,
+            key,
+            new UpdateProjectRequest("새이름", null, null, null, null, null, null, null));
     assertThat(renamed.repositoryUrl()).isEqualTo("https://github.com/acme/app.git");
     assertThat(projectService.get(ownerId, key).repositoryBranch()).isEqualTo("develop");
 
     // 주소만 지워도 브랜치가 함께 지워진다 — 다음에 다른 저장소를 연결할 때 옛 브랜치가 따라붙지 않게.
     ProjectResponse cleared =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest(null, null, null, "", null, null, null));
+            ownerId, key, new UpdateProjectRequest(null, null, null, "", null, null, null, null));
     assertThat(cleared.repositoryUrl()).isNull();
     assertThat(cleared.repositoryBranch()).isNull();
   }
@@ -641,7 +654,7 @@ class ProjectServiceTest extends IntegrationTestBase {
 
     ProjectResponse updated =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, true, null));
+            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, true, null, null));
 
     assertThat(updated.nonMemberComment()).isTrue();
   }
@@ -658,7 +671,7 @@ class ProjectServiceTest extends IntegrationTestBase {
                 projectService.update(
                     otherUserId,
                     key,
-                    new UpdateProjectRequest(null, null, null, null, null, true, null)))
+                    new UpdateProjectRequest(null, null, null, null, null, true, null, null)))
         .isInstanceOf(ProjectAccessDeniedException.class);
   }
 
@@ -673,7 +686,7 @@ class ProjectServiceTest extends IntegrationTestBase {
                 projectService.update(
                     ownerId,
                     key,
-                    new UpdateProjectRequest(null, null, null, null, null, true, null)))
+                    new UpdateProjectRequest(null, null, null, null, null, true, null, null)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("접수함 프로젝트에서만 켤 수 있습니다.");
   }
@@ -684,13 +697,77 @@ class ProjectServiceTest extends IntegrationTestBase {
     String key = uniqueKey("NK");
     projectService.create(ownerId, new CreateProjectRequest(key, "접수함", null, "OPEN"));
     projectService.update(
-        ownerId, key, new UpdateProjectRequest(null, null, null, null, null, true, null));
+        ownerId, key, new UpdateProjectRequest(null, null, null, null, null, true, null, null));
 
     ProjectResponse renamed =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest("새이름", null, null, null, null, null, null));
+            ownerId,
+            key,
+            new UpdateProjectRequest("새이름", null, null, null, null, null, null, null));
 
     assertThat(renamed.nonMemberComment()).isTrue();
+  }
+
+  /** WP-3067 — 보기 전용 멤버 댓글 설정은 기본 꺼짐이고, 소유자는 팀 프로젝트에서 켤 수 있다. */
+  @Test
+  void owner_can_turn_on_viewer_comment() {
+    String key = uniqueKey("VC");
+    ProjectResponse created =
+        projectService.create(ownerId, new CreateProjectRequest(key, "팀", null, "TEAM"));
+    assertThat(created.viewerComment()).isFalse();
+
+    ProjectResponse updated =
+        projectService.update(
+            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, null, true, null));
+
+    assertThat(updated.viewerComment()).isTrue();
+    assertThat(projectService.get(ownerId, key).viewerComment()).isTrue();
+  }
+
+  /** WP-3067 — 일반 멤버는 설정을 바꿀 수 없다(프로젝트 수정은 OWNER 만). */
+  @Test
+  void member_cannot_change_viewer_comment() {
+    String key = uniqueKey("VM");
+    projectService.create(ownerId, new CreateProjectRequest(key, "팀", null, "TEAM"));
+    projectService.addMember(ownerId, key, new AddMemberRequest(otherUserId, "MEMBER"));
+
+    assertThatThrownBy(
+            () ->
+                projectService.update(
+                    otherUserId,
+                    key,
+                    new UpdateProjectRequest(null, null, null, null, null, null, true, null)))
+        .isInstanceOf(ProjectAccessDeniedException.class);
+  }
+
+  /** WP-3067 — 플래그를 보내지 않는 수정(이름만)은 켜 둔 값을 그대로 둔다. */
+  @Test
+  void update_without_flag_keeps_viewer_comment() {
+    String key = uniqueKey("VK");
+    projectService.create(ownerId, new CreateProjectRequest(key, "팀", null, "TEAM"));
+    projectService.update(
+        ownerId, key, new UpdateProjectRequest(null, null, null, null, null, null, true, null));
+
+    ProjectResponse renamed =
+        projectService.update(
+            ownerId,
+            key,
+            new UpdateProjectRequest("새이름", null, null, null, null, null, null, null));
+
+    assertThat(renamed.viewerComment()).isTrue();
+  }
+
+  /** WP-3067 — 접수함(OPEN)도 이 설정을 받아 저장한다(거절하지 않는다). */
+  @Test
+  void open_project_accepts_viewer_comment() {
+    String key = uniqueKey("VO");
+    projectService.create(ownerId, new CreateProjectRequest(key, "접수함", null, "OPEN"));
+
+    ProjectResponse updated =
+        projectService.update(
+            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, null, true, null));
+
+    assertThat(updated.viewerComment()).isTrue();
   }
 
   /** WP-1479 — 기본 간격은 H2, 소유자가 H1 로 바꾸면 응답에 반영된다. */
@@ -703,7 +780,7 @@ class ProjectServiceTest extends IntegrationTestBase {
 
     ProjectResponse updated =
         projectService.update(
-            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, null, "H1"));
+            ownerId, key, new UpdateProjectRequest(null, null, null, null, null, null, null, "H1"));
 
     assertThat(updated.statusSummaryInterval()).isEqualTo("H1");
     assertThat(projectService.get(ownerId, key).statusSummaryInterval()).isEqualTo("H1");
@@ -721,7 +798,7 @@ class ProjectServiceTest extends IntegrationTestBase {
                 projectService.update(
                     otherUserId,
                     key,
-                    new UpdateProjectRequest(null, null, null, null, null, null, "H1")))
+                    new UpdateProjectRequest(null, null, null, null, null, null, null, "H1")))
         .isInstanceOf(ProjectAccessDeniedException.class);
   }
 }

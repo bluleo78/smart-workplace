@@ -39,6 +39,26 @@ public class ChatThreadAccess {
     return accessGuard.canWriteContent(projectId, reporterId, userId);
   }
 
+  /**
+   * 글쓰기·자기 글 고치기 판정(WP-3067) — {@link #canWriteContent} 에 「보기 전용 멤버 댓글」이 켜진 보기 전용 멤버를 더한다. 첨부·멤버
+   * 관리는 이 판정이 아니라 {@link #canWriteContent}/{@link #ensureCanWrite} 를 그대로 쓴다.
+   */
+  public boolean canPost(long projectId, Long reporterId, long userId) {
+    return accessGuard.canPostChat(projectId, reporterId, userId);
+  }
+
+  /**
+   * 글쓴이가 AI 를 깨우거나 AI 작업을 재개해도 되는 쓰기 주체인지(WP-3067) — 거짓이면 「보기 전용 멤버 댓글」로 글만 쓰는 사람(보기 전용 멤버)이다. AI
+   * 글쓴이는 늘 true 다: 프로젝트 비멤버지만 스레드 멤버로 글을 쓰는 AI(멘션 AGENT)가 다른 AI 를 멘션해 스레드에 넣던 기존 동작을 막지 않는다. 스레드를 못
+   * 찾으면 true.
+   */
+  public boolean actorCanWriteContent(long threadId, long userId) {
+    var ctx = contextResolver.resolve(threadId);
+    return ctx == null
+        || lookup.isAgentUser(userId)
+        || canWriteContent(ctx.projectId(), ctx.reporterId(), userId);
+  }
+
   /** 읽기 권한 규칙 — 프로젝트 조회 규칙(OPEN·멤버·ADMIN). 스레드 조회(getOrCreate)와 메시지 목록이 이 한 규칙을 공유한다. */
   public boolean canRead(long projectId, long userId) {
     return accessGuard.canRead(projectId, userId);
@@ -56,8 +76,24 @@ public class ChatThreadAccess {
    * @return 이미 스레드 멤버면 null, 아니면 {@link #join} 에 넘길 스레드 컨텍스트(참여가 필요한 쓰기 권한자)
    */
   public ChatThreadContextResolver.Context ensureCanWrite(long threadId, long userId) {
+    return ensureAllowed(threadId, userId, false);
+  }
+
+  /**
+   * 글쓰기·자기 글 고치기·타이핑 권한 확인(WP-3067) — {@link #ensureCanWrite} 와 같되 「보기 전용 멤버 댓글」이 켜진 보기 전용 멤버도
+   * 통과한다. 대화 참여 규칙은 같다(스레드 멤버가 아니면 보내는 순간 {@link #join}). 첨부·멤버 관리 경로는 이것을 쓰지 않는다.
+   */
+  public ChatThreadContextResolver.Context ensureCanPost(long threadId, long userId) {
+    return ensureAllowed(threadId, userId, true);
+  }
+
+  private ChatThreadContextResolver.Context ensureAllowed(
+      long threadId, long userId, boolean viewerCommentOpens) {
     var ctx = contextResolver.resolve(threadId);
-    if (ctx != null && canWriteContent(ctx.projectId(), ctx.reporterId(), userId)) {
+    if (ctx != null
+        && (viewerCommentOpens
+            ? canPost(ctx.projectId(), ctx.reporterId(), userId)
+            : canWriteContent(ctx.projectId(), ctx.reporterId(), userId))) {
       return memberRepo.isMember(threadId, userId) ? null : ctx;
     }
     if (isAgentThreadMember(threadId, userId)) return null;

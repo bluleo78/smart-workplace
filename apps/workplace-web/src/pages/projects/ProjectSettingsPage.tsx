@@ -210,8 +210,8 @@ export default function ProjectSettingsPage() {
           {/* key — 다른 프로젝트로 옮기면 새로 띄워, 저장하지 않은 입력이 그 프로젝트로 넘어가지 않게(둘 다 빈 저장소면 값이 같아 맞추지 않는다). */}
           {project.data && <RepositorySettings key={project.data.key} project={project.data} canManage={canManage} />}
 
-          {/* 댓글(WP-1495) — 접수함(OPEN) 프로젝트만: 비멤버가 댓글을 달 수 있는지. */}
-          {project.data?.type === 'OPEN' && (
+          {/* 댓글(WP-1495·WP-3067) — 개인 프로젝트가 아니면: 보기 전용 멤버(팀·접수함), 비멤버(접수함만)의 댓글 허용. */}
+          {!isPersonal && project.data && (
             <CommentPermissionSettings key={project.data.key} project={project.data} canManage={canManage} />
           )}
 

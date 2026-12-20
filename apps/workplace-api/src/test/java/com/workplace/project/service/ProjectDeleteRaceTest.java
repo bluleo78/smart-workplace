@@ -108,7 +108,8 @@ class ProjectDeleteRaceTest extends IntegrationTestBase {
    */
   @Test
   void 삭제에_밀린_수정도_키_대신_안내_문구로_404() throws Exception {
-    UpdateProjectRequest req = new UpdateProjectRequest("새 이름", null, null, null, null, null, null);
+    UpdateProjectRequest req =
+        new UpdateProjectRequest("새 이름", null, null, null, null, null, null, null);
     Object r = raceAgainstDelete(() -> projectService.update(owner, key, req));
 
     assertHidden(r);

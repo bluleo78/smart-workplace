@@ -344,6 +344,7 @@ public class ProjectService {
         req.repositoryUrl(),
         req.repositoryBranch(),
         req.nonMemberComment(),
+        req.viewerComment(), // WP-3067 — 보기 전용 멤버 댓글, 위 OWNER 확인을 이미 통과했고 접수함도 허용
         req.statusSummaryInterval());
     // 간격을 바꾸면 다음 요약 시각을 새 간격 안으로 당긴다(WP-1479) — 간격을 줄였는데 옛 긴 간격이 끝나길 기다리지 않게.
     if (req.statusSummaryInterval() != null) {

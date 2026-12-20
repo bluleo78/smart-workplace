@@ -24,6 +24,7 @@ public record ProjectResponse(
     String repositoryUrl, // 연결된 저장소 주소(WP-1011) — AI 가 이 프로젝트 이슈를 처리할 때 clone. 없으면 null
     String repositoryBranch, // 연결된 저장소의 기본 브랜치 — 없으면 저장소의 기본 브랜치
     boolean nonMemberComment, // OPEN 프로젝트에서 비멤버도 이슈에 댓글을 달 수 있는지(WP-1495)
+    boolean viewerComment, // 보기 전용 멤버도 이슈 댓글·반응을 쓸 수 있는지(WP-3067)
     String statusSummaryInterval, // 개요 상태 요약 갱신 간격 H1|H2|H4|DAILY(WP-1479)
     boolean viewerCanManageVersions) { // 요청자가 버전을 만들고 고칠 수 있는지(WP-2264) — 서버 판정, 버전 화면 버튼 게이트
 
@@ -65,6 +66,7 @@ public record ProjectResponse(
         row.repositoryUrl(),
         row.repositoryBranch(),
         row.nonMemberComment(),
+        row.viewerComment(),
         row.statusSummaryInterval(),
         viewerCanManageVersions);
   }

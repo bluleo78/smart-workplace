@@ -230,6 +230,20 @@ public class ProjectRecord extends UpdatableRecordImpl<ProjectRecord> {
         return (String) get(14);
     }
 
+    /**
+     * Setter for <code>public.project.viewer_comment</code>.
+     */
+    public void setViewerComment(Boolean value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.project.viewer_comment</code>.
+     */
+    public Boolean getViewerComment() {
+        return (Boolean) get(15);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -253,7 +267,7 @@ public class ProjectRecord extends UpdatableRecordImpl<ProjectRecord> {
     /**
      * Create a detached, initialised ProjectRecord
      */
-    public ProjectRecord(Long id, String key, String name, String description, Long ownerId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt, String type, Boolean isDefault, Long tenantId, String repositoryUrl, String repositoryBranch, Boolean nonMemberComment, String statusSummaryInterval) {
+    public ProjectRecord(Long id, String key, String name, String description, Long ownerId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime deletedAt, String type, Boolean isDefault, Long tenantId, String repositoryUrl, String repositoryBranch, Boolean nonMemberComment, String statusSummaryInterval, Boolean viewerComment) {
         super(Project.PROJECT);
 
         setId(id);
@@ -271,6 +285,7 @@ public class ProjectRecord extends UpdatableRecordImpl<ProjectRecord> {
         setRepositoryBranch(repositoryBranch);
         setNonMemberComment(nonMemberComment);
         setStatusSummaryInterval(statusSummaryInterval);
+        setViewerComment(viewerComment);
         resetTouchedOnNotNull();
     }
 }

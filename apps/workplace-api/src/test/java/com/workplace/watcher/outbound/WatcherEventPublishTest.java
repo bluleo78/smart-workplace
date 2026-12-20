@@ -77,6 +77,7 @@ class WatcherEventPublishTest {
             null,
             null,
             false,
+            false,
             "H2");
     IssueRow issue =
         new IssueRow(

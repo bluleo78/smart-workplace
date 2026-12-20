@@ -81,15 +81,57 @@ function renderSettings(project: ProjectResponse) {
   )
 }
 
-test('OPEN 프로젝트 설정에는 댓글 섹션이 있고, TEAM 프로젝트에는 없다', async () => {
-  const openView = renderSettings(createProject({ type: 'OPEN' }))
+test('접수함 설정에는 두 토글이 다 있다', async () => {
+  renderSettings(createProject({ type: 'OPEN' }))
   expect(await screen.findByText('멤버가 아니어도 댓글 달기')).toBeInTheDocument()
-  openView.unmount()
+  expect(screen.getByText('보기 전용 멤버 댓글')).toBeInTheDocument()
+})
 
+test('팀 프로젝트 설정에는 댓글 섹션이 보이되 「멤버가 아니어도 댓글 달기」는 없다', async () => {
   renderSettings(createProject({ type: 'TEAM' }))
+  expect(await screen.findByText('보기 전용 멤버 댓글')).toBeInTheDocument()
+  expect(screen.queryByText('멤버가 아니어도 댓글 달기')).not.toBeInTheDocument()
+})
+
+test('개인 프로젝트 설정에는 댓글 섹션이 없다', async () => {
+  renderSettings(createProject({ type: 'PERSONAL' }))
   expect(await screen.findByRole('heading', { name: '프로젝트 설정' })).toBeInTheDocument()
   expect(await screen.findByText('연결된 저장소')).toBeInTheDocument()
-  expect(screen.queryByText('멤버가 아니어도 댓글 달기')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-comment-permission')).not.toBeInTheDocument()
+})
+
+test('보기 전용 멤버 댓글을 켜면 viewerComment true 를 PATCH 하고 토스트를 띄운다', async () => {
+  const { user, bodies } = open(createProject({ type: 'TEAM', viewerComment: false }))
+  const sw = screen.getByRole('switch', { name: '보기 전용 멤버 댓글' })
+  expect(sw).not.toBeChecked()
+  await user.click(sw)
+
+  expect(await screen.findByText('보기 전용 멤버도 댓글을 달 수 있어요')).toBeInTheDocument()
+  expect(bodies).toEqual([{ viewerComment: true }])
+  expect(screen.getByRole('switch', { name: '보기 전용 멤버 댓글' })).toBeChecked()
+})
+
+test('보기 전용 멤버 댓글이 켜진 값으로 열면 끄기가 false 를 보낸다', async () => {
+  const { user, bodies } = open(createProject({ type: 'TEAM', viewerComment: true }))
+  const sw = screen.getByRole('switch', { name: '보기 전용 멤버 댓글' })
+  expect(sw).toBeChecked()
+  await user.click(sw)
+
+  expect(await screen.findByText('보기 전용 멤버는 댓글을 달 수 없어요')).toBeInTheDocument()
+  expect(bodies).toEqual([{ viewerComment: false }])
+})
+
+test('소유자가 아니면 보기 전용 멤버 댓글 토글이 비활성이다', async () => {
+  const { user, bodies } = open(createProject({ type: 'TEAM', viewerComment: false }), false)
+  const sw = screen.getByRole('switch', { name: '보기 전용 멤버 댓글' })
+  expect(sw).toBeDisabled()
+  await user.click(sw)
+  expect(bodies).toEqual([])
+})
+
+test('팀 프로젝트 섹션에는 「멤버가 아니어도 댓글 달기」가 없다', () => {
+  open(createProject({ type: 'TEAM' }))
+  expect(screen.queryByRole('switch', { name: '멤버가 아니어도 댓글 달기' })).not.toBeInTheDocument()
 })
 
 test('댓글 입력을 잠그면 입력 대신 안내를 보이고, 아니면 입력을 보인다', async () => {

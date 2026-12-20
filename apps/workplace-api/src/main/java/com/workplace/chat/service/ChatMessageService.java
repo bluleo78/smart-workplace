@@ -138,7 +138,13 @@ public class ChatMessageService {
       ChatMessageOrigin origin,
       List<String> options) {
     // 거부될 요청(권한 없음·삭제된 이슈·빈 메시지)으로는 대화에 참여시키지 않도록 쓰기 권한부터 확인하고, 참여는 검증을 모두 통과한 뒤 한다.
-    var joinCtx = threadAccess.ensureCanWrite(threadId, callerId);
+    var joinCtx = threadAccess.ensureCanPost(threadId, callerId);
+    // 첨부·드라이브 링크가 든 글은 내용 쓰기 권한자만 — 「보기 전용 멤버 댓글」로 열린 보기 전용 멤버는 글만 쓴다(WP-3067).
+    if (!req.fileIds().isEmpty() || !req.driveFileIds().isEmpty()) {
+      threadAccess.ensureCanWrite(threadId, callerId);
+    }
+    // WP-3067: 보기 전용 멤버(설정으로 글만 쓰는 사람)면 AI 를 깨우거나 AI 작업을 재개하지 않는다 — 댓글 경로(actorCanWrite)와 같은 보호.
+    boolean actorCanWrite = threadAccess.actorCanWriteContent(threadId, callerId);
     // #621: 원본 이슈가 소프트삭제됐으면 스레드가 남아있어도 메시지 전송을 막는다.
     if (issueLookup.isIssueDeletedByThreadId(threadId)) {
       throw new ChatThreadIssueDeletedException(threadId);
@@ -164,7 +170,7 @@ public class ChatMessageService {
             .filter(u -> !AgentUsernames.isOthersPersonalAssistant(u.username(), callerId))
             .map(UserSummary::id)
             .toList();
-    if (!agentMentionIds.isEmpty()) {
+    if (!agentMentionIds.isEmpty() && actorCanWrite) {
       memberRepo.insertIgnoreConflict(threadId, agentMentionIds);
     }
 
@@ -191,7 +197,7 @@ public class ChatMessageService {
     // 둘째부터도 같은 글의 멘션 응답으로 또 깨우지 않게 깨운 AI 전부를 이벤트(workflowWokenAgentIds)에 함께 싣는다.
     Long followUpAgentId = null;
     WorkflowAnswer workflowAnswer = WorkflowAnswer.NOT_ANSWER;
-    if (humanReply) {
+    if (humanReply && actorCanWrite) {
       workflowAnswer = workflowAnswers.answer(context.issueId(), messageId, callerId, req.body());
       if (!workflowAnswer.consumed()) {
         var woken = recurringAnswers.answer(context.issueId(), messageId, callerId, req.body());
@@ -204,6 +210,7 @@ public class ChatMessageService {
     // 규칙만 쓴다(사람끼리 멘션 대화에 AI 가 끼지 않게). 이어 처리가 있으면 그 처리로만 답한다(같은 글에 이중 실행 금지).
     Long implicitAgentId = null;
     if (humanReply
+        && actorCanWrite
         && !workflowAnswer.consumed()
         && mentionUserIds.isEmpty()
         && followUpAgentId == null) {
@@ -235,13 +242,14 @@ public class ChatMessageService {
             origin,
             followUpAgentId,
             workflowAnswer.wokenAgentIds(),
-            implicitAgentId));
+            implicitAgentId,
+            actorCanWrite));
     // WP-377: 사람이 올린 글이면 답변 필요로 멈춘 AI 구성원 작업을 작업 중으로 되돌리도록 알린다. 보고 경로의 글은 제외(WP-373).
     // WP-1377: 멘션 없이 답할 담당 AI 도 멘션된 AI 처럼 뺀다 — 이 글로 이미 chat.message.posted 로 깨우므로, 답변 필요로 멈춰 있던 그
     // AI 를
     // 재개 알림(AgentsResumedByChatReply)으로 또 깨우지 않게. implicitAgentId 는 멘션이 없을 때만 실리므로 둘 중 하나만 있다.
     // WP-2093: 워크플로우 답 이동이 깨운 AI 도 모두 뺀다 — 노드 진입이 이미 깨웠다.
-    if (humanReply) {
+    if (humanReply && actorCanWrite) {
       List<Long> alreadyWoken =
           Stream.concat(
                   (implicitAgentId == null ? mentionUserIds : List.of(implicitAgentId)).stream(),
@@ -269,7 +277,7 @@ public class ChatMessageService {
             .orElseThrow(() -> new ChatMessageNotFoundException(messageId));
     if (authorId != callerId) throw new ChatMessageAuthorMismatchException(messageId, callerId);
     // 작성자여도 지금 쓰기 권한이 있어야 한다 — 프로젝트에서 빠진 뒤 옛 글을 고치지 못하게(WP-475).
-    threadAccess.ensureCanWrite(threadId, callerId);
+    threadAccess.ensureCanPost(threadId, callerId);
     List<Long> keep = req.keepFileIdsDistinct();
     List<Long> removed = List.of();
     String body = req.body();
@@ -355,7 +363,7 @@ public class ChatMessageService {
             .orElseThrow(() -> new ChatMessageNotFoundException(messageId));
     if (authorId != callerId) throw new ChatMessageAuthorMismatchException(messageId, callerId);
     // 작성자여도 지금 쓰기 권한이 있어야 한다(WP-475).
-    threadAccess.ensureCanWrite(threadId, callerId);
+    threadAccess.ensureCanPost(threadId, callerId);
     // 이미 삭제된 메시지면 아무것도 하지 않는다(멱등 — 삭제 시각·이벤트를 다시 만들지 않음).
     if (messageRepo.softDelete(messageId) == 0) return;
     publisher.publishEvent(new ChatMessageDeletedEvent(threadId, messageId));
@@ -415,7 +423,7 @@ public class ChatMessageService {
   @Transactional(readOnly = true)
   public void notifyTyping(long callerId, long threadId) {
     // 쓰기 권한만 확인하고 참여시키지는 않는다 — 입력만 하고 보내지 않을 수 있다(WP-213).
-    threadAccess.ensureCanWrite(threadId, callerId);
+    threadAccess.ensureCanPost(threadId, callerId);
     publisher.publishEvent(new ChatThreadTypingEvent(threadId, hydrator.summaryOf(callerId)));
   }
 
@@ -502,7 +510,8 @@ public class ChatMessageService {
       ChatMessageOrigin origin,
       Long followUpAgentId,
       List<Long> workflowWokenAgentIds,
-      Long implicitAgentId) {
+      Long implicitAgentId,
+      boolean actorCanWrite) {
     List<UserSummary> mentions = hydrator.summariesOf(mentionUserIds);
     // 이 글로 이미 깨운 AI 집합(반복 이어 처리 + 워크플로우 답 이동 — WP-1312·WP-2093). 이벤트를 만들기 전에 판정해야 해서
     // dispatcher 가 쓰는 이벤트의 alreadyWokenAgentIds() 와 같은 한 곳(ChatMessageCreatedEvent.alreadyWoken)으로
@@ -511,7 +520,8 @@ public class ChatMessageService {
         ChatMessageCreatedEvent.alreadyWoken(followUpAgentId, workflowWokenAgentIds);
     // WP-1375: 반복 요약은 ai-agent 로 나갈 글(dispatcher 와 같은 판정)일 때만 읽는다 — 나머지 글은 이 값을 쓰지 않아 매 글마다 읽지
     // 않는다. 쓰기 트랜잭션 안에서 읽어 테넌트(RLS)가 맞다(after-commit 비동기 dispatcher 는 트랜잭션이 없다).
-    boolean mayWakeAgent = mayWakeAgent(actor, mentions, alreadyWoken, implicitAgentId);
+    boolean mayWakeAgent =
+        actorCanWrite && mayWakeAgent(actor, mentions, alreadyWoken, implicitAgentId);
     var recurrence = mayWakeAgent ? recurrenceSummaries.find(context.issueId()).orElse(null) : null;
     return new ChatMessageCreatedEvent(
         threadId,
@@ -535,7 +545,8 @@ public class ChatMessageService {
         recurrence,
         implicitAgentId,
         saved.options(),
-        workflowWokenAgentIds);
+        workflowWokenAgentIds,
+        actorCanWrite);
   }
 
   /**
