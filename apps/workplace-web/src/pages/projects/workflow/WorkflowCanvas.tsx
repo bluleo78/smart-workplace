@@ -101,10 +101,10 @@ export function FloatingPanel({ position, testId, className, bare, children }: {
 export function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void }) {
   const { zoomIn, zoomOut } = useReactFlow()
   const { zoom } = useViewport()
-  // WP-3113: 배율 단추도 왼쪽 도구(TOOL_BUTTON_CLASS)와 같은 40px→32px 로 맞추고, 패널 안쪽 여백·테두리를 없애 단추 윗선·아랫선이 도구 줄과 같게 한다(24px 는 최소 32×32 타깃에 못 미쳤다)
+  // WP-3113: 배율 단추도 왼쪽 도구(TOOL_BUTTON_CLASS)와 같은 40px→32px 로 맞추고, 넓은 편집기(@3xl/editor 이상)에서만 패널 안쪽 여백·테두리를 없애 단추 윗선·아랫선이 도구 줄과 같게 한다 — 좁은 편집기는 도구와 한 줄이 아니라 오른쪽 아래에 있어 테두리·여백을 그대로 둔다(24px 는 최소 32×32 타깃에 못 미쳤다)
   // 좁은 편집기(@3xl/editor 미만 — 캔버스 폭이 아니라 편집기 폭, 서랍을 열어도 그대로)에서는 왼쪽 위 도구와 겹치지 않게 오른쪽 아래로 내린다. keydown 은 ReactFlow 로 올리지 않는다(단추의 Space 가 이동 켜짐으로 읽히지 않게)
   return (
-    <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs p-0 border-0 !top-auto !bottom-0 @3xl/editor:!top-0 @3xl/editor:!bottom-auto">
+    <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs !top-auto !bottom-0 @3xl/editor:!top-0 @3xl/editor:!bottom-auto @3xl/editor:p-0 @3xl/editor:border-0">
       <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-8" aria-label="축소" onClick={() => { if (zoom > MIN_ZOOM) onZoom(); void zoomOut() }}><Minus /></Button>
       <span className="w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
       <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-8" aria-label="확대" onClick={() => { if (zoom < MAX_ZOOM) onZoom(); void zoomIn() }}><Plus /></Button>
