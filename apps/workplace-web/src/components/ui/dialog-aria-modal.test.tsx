@@ -34,6 +34,18 @@ function Plain({ modal, contentProps }: { modal?: boolean; contentProps?: Record
   )
 }
 
+// WP-3115: 닫기(X) 클릭 영역은 최소 32×32(size-8) — 아이콘은 size-4 그대로라 보이는 모양은 같다
+describe('DialogContent 닫기 단추 크기', () => {
+  it('closeButton_hasMin32pxTarget', () => {
+    render(<Plain />)
+    const close = screen.getByRole('button', { name: '닫기' })
+    expect(close).toHaveClass('size-8')
+    expect(close).not.toHaveClass('size-6')
+    // 24px 상자 중심(top-4 right-4 + 12px)을 지키려면 32px 상자는 top-3 right-3
+    expect(close).toHaveClass('top-3', 'right-3')
+  })
+})
+
 function AiAware() {
   const { modal } = useAiPanelAwareDialog({ open: true, size: 'default' })
   return <Plain modal={modal} />

@@ -8,6 +8,7 @@ import { mockApi } from '../fixtures/api-mock'
 import { createIssueSearchResponse, createIssue } from '../factories/issue.factory'
 import { createProject } from '../factories/project.factory'
 import { systemTypes } from '../factories/issueType.factory'
+import { stubChat } from '../fixtures/mobile.fixture'
 
 const PROJECT_KEY = 'WP'
 
@@ -93,3 +94,50 @@ test('이슈 초안을 닫는 모든 경로에서 계속 작성하거나 버릴 
     })
   }
 })
+
+// WP-3115 — 닫기(X) 단추를 32x32 로 키우되 아이콘 중심은 예전 자리(대화상자 테두리 안쪽 오른쪽 위에서 28px)에
+// 그대로 둔다. 실제 박스라 jsdom 이 못 재므로 데스크톱·모바일 폭 둘 다 브라우저에서 잰다(@layout).
+// 모바일(390)의 새 이슈 창은 닫기 단추가 없는 시트라 공용 DialogContent 인 새 소식 창(tabbar-overlap.spec 과 같은 방식)으로 연다.
+for (const { viewport, label } of [
+  { viewport: { width: 1440, height: 900 }, label: '1440x900' },
+  { viewport: { width: 390, height: 844 }, label: '390x844' },
+]) {
+  test(`dialogClose_hasMin32pxTarget_keepsIconCenter (${label})`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize(viewport)
+    let dialog
+    if (viewport.width < 768) {
+      await stubChat(page)
+      await page.goto('/apps')
+      await page.getByTestId('apps-account').click()
+      await page.getByTestId('apps-whats-new').click()
+      dialog = page.getByTestId('whats-new-dialog')
+    } else {
+      await stubProjectPage(page)
+      await page.goto(`/projects/${PROJECT_KEY}`)
+      await page.getByRole('button', { name: '+ 새 이슈' }).click()
+      dialog = page.getByRole('dialog', { name: '새 이슈' })
+    }
+    await expect(dialog).toBeVisible()
+
+    const dialogBox = await dialog.boundingBox()
+    const closeBox = await dialog.locator('[data-slot="dialog-close"]').boundingBox()
+    expect(dialogBox).not.toBeNull()
+    expect(closeBox).not.toBeNull()
+    if (!dialogBox || !closeBox) return
+
+    // 누르기 쉬운 최소 크기 32x32.
+    expect(closeBox.width).toBeGreaterThanOrEqual(32)
+    expect(closeBox.height).toBeGreaterThanOrEqual(32)
+
+    // 단추가 대화상자 상자 밖으로 삐져나가지 않는다(오른쪽·위 가장자리 안쪽).
+    expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width + 0.5)
+    expect(closeBox.y).toBeGreaterThanOrEqual(dialogBox.y - 0.5)
+
+    // 중심이 오른쪽 위 모서리에서 안쪽·아래로 29px(= 대화상자 테두리 1px + right-3/top-3 12px + 단추 절반 16px)
+    // — 예전 size-6 + top-4/right-4(1+16+12)와 같은 자리라 아이콘이 제자리에 남는다. 절대 위치는 테두리 안쪽 기준이라 1px 이 더해진다.
+    const centerX = closeBox.x + closeBox.width / 2
+    const centerY = closeBox.y + closeBox.height / 2
+    expect(dialogBox.x + dialogBox.width - centerX).toBeCloseTo(29, 0)
+    expect(centerY - dialogBox.y).toBeCloseTo(29, 0)
+  })
+}
