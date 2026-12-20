@@ -105,8 +105,10 @@ function MailRowStar({ testKey, flagged, onToggle }: { testKey: string; flagged:
         onToggle()
       }}
       className={cn(
-        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-        'pointer-coarse:-my-2.5 pointer-coarse:-ml-2.5 pointer-coarse:size-11',
+        // WP-3102 32px 타깃 — 음수 여백으로 차지하는 자리를 예전 24px 그대로 두어 행 높이·아이콘·뒤 글자 자리가 바뀌지 않는다.
+        // 세로로 늘린 8px 는 위 6px·아래 2px(행 단추 공통 ROW_ICON_BUTTON_CLASS 와 같은 나눔) — 아래 제목 줄을 덮지 않게(리뷰 지적). pt-1 로 아이콘은 글줄 가운데.
+        'inline-flex size-8 -mx-1 -mt-1.5 -mb-0.5 pt-1 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+        'pointer-coarse:-my-2.5 pointer-coarse:-ml-2.5 pointer-coarse:mr-0 pointer-coarse:size-11 pointer-coarse:pt-0',
         flagged ? 'text-warning' : 'text-muted-foreground hover:text-foreground',
       )}
     >
@@ -357,7 +359,12 @@ export function MessageRow({
                 e.stopPropagation()
                 onToggleRead()
               }}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100 pointer-coarse:pointer-events-none"
+              // WP-3102 공통 32px 모양(ROW_ICON_BUTTON_CLASS)을 재사용하고, 이 단추만 평소 숨김·hover 노출 클래스를 더한다.
+              // 평소에도 자리를 차지하므로(opacity 로만 숨김) -mx-1 로 가로 자리를 예전 24px 로 두어 보내는 사람 칸이 좁아지지 않게 한다.
+              className={cn(
+                ROW_ICON_BUTTON_CLASS,
+                '-mx-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:pointer-events-none',
+              )}
             >
               {!unread ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
             </button>

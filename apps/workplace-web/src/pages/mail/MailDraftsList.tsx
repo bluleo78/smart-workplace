@@ -56,9 +56,9 @@ function DraftRow({
       trailing={
         <>
           {/* 행 hover 휴지통 — 받은편지함 행 hover 묶음과 같은 모양. 행 열기와 분리하려고 클릭을 멈춘다.
-              24px 단추가 첫 줄(글자 줄)보다 높아 접혀 있어도 행이 4px 늘던 것을 ⋯ 단추처럼 -my-1 로 막는다. */}
+              32px 단추 묶음(WP-3102)은 폭 0 으로 접혀도 높이가 있어, 공용 ROW_HOVER_ACTIONS_CLASS 의 -my-2 가 행 높이에 16px 만 잡히게 해 행이 늘지 않는다. */}
           {showTrash && (
-            <span data-testid={`mail-draft-actions-${d.id}`} className={cn(ROW_HOVER_ACTIONS_CLASS, '-my-1')} onClick={(e) => e.stopPropagation()}>
+            <span data-testid={`mail-draft-actions-${d.id}`} className={ROW_HOVER_ACTIONS_CLASS} onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 data-testid={`mail-draft-trash-${d.id}`}
