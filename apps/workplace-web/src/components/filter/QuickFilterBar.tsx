@@ -117,6 +117,7 @@ function QuickChip({
         // WP-3110: 테두리(border)는 안쪽 너비를 1px 씩 먹어 트리거·✕ 가 30px 였다 — outline 은 레이아웃을 먹지 않고
         // 자식 위에 그려져 모양은 같고 트리거가 32px 를 다 채운다(-outline-offset-1 로 안쪽에 그린다).
         className={cn(
+          // 테두리는 레이아웃에 참여하면 안 된다(WP-3095·WP-3110) — outline 은 박스를 재지 않아 컨테이너·트리거 모두 32px 이다.
           'inline-flex h-8 items-center rounded-md text-sm outline outline-1 -outline-offset-1',
           active ? 'outline-primary/40 bg-primary/10 font-medium text-primary' : 'bg-background outline-border',
         )}
@@ -144,7 +145,12 @@ function QuickChip({
             type="button"
             aria-label={`${facet.label} 필터 제거`}
             data-testid={`quick-filter-${facet.key}-remove`}
-            className={cn('inline-flex h-full items-center rounded-md px-1.5 hover:bg-primary/15', FILTER_FOCUS_RING)}
+            className={cn(
+              // 최소 32×32 타겟(WP-3095) — 아이콘 14px+좌우 12px 인 26px 폭은 그 기준에 못 미쳤다.
+              // min-w-8 로 폭을 32 로 고정하고 justify-center 로 아이콘을 가운데 둔다(칩 폭은 6px 넓어진다).
+              'inline-flex h-full min-w-8 items-center justify-center rounded-md px-1.5 hover:bg-primary/15',
+              FILTER_FOCUS_RING,
+            )}
             onClick={onClear}
           >
             <X className="size-3.5" />

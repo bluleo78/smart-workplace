@@ -192,7 +192,13 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
             onReplace={f.forceApplyTemplate}
             replaceDisabled={f.uploading}
           />
-          <div className="space-y-1">
+          {/* 라벨→입력 간격은 이 폼 전체에서 `space-y-2`(8px) 로 한 값이다(WP-3095) — FormField(제목) 가
+              쓰는 값과 같아야 한다. 예전엔 이 자리만 `space-y-1`(4px) 이라 같은 폼 안에서 4px/8px 이 섞였다.
+              본문·유형·우선순위·시작일·마감일·부모 칸과 함께 쓰는 프로젝트·라벨·템플릿·담당 AI 칸도 같은 값.
+              더하여 라벨을 직접 자식으로 두는 칸에는 `block` 을 준다 — `<label>` 은 기본이 `inline` 인데
+              인라인 박스는 세로 여백을 무시해 space-y 가 눈으로 보이지 않고(실측 3px) 제목(FormField·flex 라벨)만
+              8px 로 어긋나기 때문이다. block 이 돼야 여백이 적용돼 간격이 실제로 8px 로 맞는다. */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               {/* 편집칸은 contenteditable 이라 <label htmlFor> 로 이어지지 않는다 — 이름은 편집칸의 ariaLabel 로 준다. */}
               <span className="text-sm font-medium">본문</span>
@@ -246,8 +252,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           <div className={personal ? 'grid grid-cols-3 gap-3' : 'grid grid-cols-2 gap-3'}>
             {/* 개인 프로젝트는 TASK 단일 유형(#226) — 유형 select 를 숨긴다(typeId 는 effect 가 TASK 로 채움). */}
             {!personal && (
-              <div className="space-y-1">
-                <label className="text-sm font-medium" htmlFor="issue-type">유형</label>
+              <div className="space-y-2">
+                <label className="block text-sm font-medium" htmlFor="issue-type">유형</label>
                 {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
                 {/* shadcn Select — value 는 항상 string 이어야 controlled 유지(undefined 면 mount→로드 사이 uncontrolled→controlled 전환 경고, #364). 미선택은 '' 로 표현. */}
                 <Select
@@ -274,8 +280,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
                 </Select>
               </div>
             )}
-            <div className="space-y-1">
-              <label className="text-sm font-medium" htmlFor="issue-priority">우선순위</label>
+            <div className="space-y-2">
+              <label className="block text-sm font-medium" htmlFor="issue-priority">우선순위</label>
               {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
               <Select
                 value={watch('priority') ?? 'MID'}
@@ -293,8 +299,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium" htmlFor="issue-start">시작일</label>
+            <div className="space-y-2">
+              <label className="block text-sm font-medium" htmlFor="issue-start">시작일</label>
               <Input
                 id="issue-start"
                 type="date"
@@ -310,8 +316,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
                 </p>
               )}
             </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium" htmlFor="issue-due">마감일</label>
+            <div className="space-y-2">
+              <label className="block text-sm font-medium" htmlFor="issue-due">마감일</label>
               <Input
                 id="issue-due"
                 type="date"
@@ -340,8 +346,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           {/* SUBTASK 선택 시에만 부모 number 입력 노출 (Phase 4a).
               valueAsNumber 로 number 변환 — 빈 값은 NaN 이 되어 송신 시 undefined. */}
           {isSubtaskSelected && (
-            <div className="space-y-1">
-              <label className="text-sm font-medium" htmlFor="create-parent-number">
+            <div className="space-y-2">
+              <label className="block text-sm font-medium" htmlFor="create-parent-number">
                 부모 이슈 번호
               </label>
               <Input
