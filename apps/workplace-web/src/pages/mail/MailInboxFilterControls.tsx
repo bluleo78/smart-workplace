@@ -7,6 +7,7 @@ import { CheckCheck, RefreshCw } from 'lucide-react'
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDateTime, formatRelativeTime } from '@/lib/formatters'
+import { HIT_AREA_TOOLBAR_TOUCH } from '@/lib/hitArea'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
@@ -48,7 +49,12 @@ export function MailSyncControls({
                 aria-label={label}
                 onClick={onSync}
                 disabled={busy}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50 @max-2xl:h-10 @max-2xl:w-10"
+                // WP-3102 36px(size-9) — 옆 필터 입력(h-9)·토글·모두 읽음과 한 높이. 예전 28px + 좁은 칸 @max-2xl:40px 는 줄마다 높이가 달랐다.
+                // 모바일·터치 포인터(태블릿 가로 등 lg 이상 포함)는 HIT_AREA_TOOLBAR_TOUCH 로 사방 5px 넓혀 터치 44px 를 지킨다.
+                className={cn(
+                  'flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
+                  HIT_AREA_TOOLBAR_TOUCH,
+                )}
               >
                 <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
               </button>
@@ -116,9 +122,12 @@ export function MailListActions({
           aria-pressed={unreadOnly}
           onClick={onToggleUnread}
           className={cn(
-            // 모바일: 시각 h-9 + after 히트 영역 확장으로 터치 44px 확보. 포커스 링은 디자인 시스템 규칙.
-            'relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40',
-            "max-lg:h-9 max-lg:px-4 max-lg:text-sm max-lg:after:absolute max-lg:after:-inset-y-1 max-lg:after:inset-x-0 max-lg:after:content-['']",
+            // WP-3102 데스크톱도 h-9(36px) — 필터 입력·새로고침과 한 높이(예전 py-1 은 26px). 모바일은 after 히트 영역 확장으로 터치 44px. 포커스 링은 디자인 시스템 규칙.
+            'relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40',
+            "max-lg:px-4 max-lg:text-sm max-lg:after:absolute max-lg:after:-inset-y-1 max-lg:after:inset-x-0 max-lg:after:content-['']",
+            // 터치 포인터는 lg 이상(태블릿 가로)도 위아래로 넓혀 44px — 새로고침·모두 읽음(HIT_AREA_TOOLBAR_TOUCH)과 맞춘다(WP-3102 리뷰 지적).
+            // ::after inset 은 테두리 안쪽(34px) 기준이라 5px 넓혀야 44px 다.
+            "pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0 pointer-coarse:after:content-['']",
             unreadOnly ? cn(TOGGLE_ON_CLASS, 'font-semibold') : 'text-foreground hover:bg-accent/50',
           )}
         >
@@ -136,8 +145,10 @@ export function MailListActions({
           aria-label="모두 읽음"
           className={cn(
             // 모바일은 아이콘만 둔 원형 버튼(시각 36px + after 사방 4px 확장 = 터치 44px) — 360px 에서도 필터 줄이 넘치지 않게.
-            'relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
-            "max-lg:h-9 max-lg:w-9 max-lg:justify-center max-lg:px-0 max-lg:after:absolute max-lg:after:-inset-1 max-lg:after:content-['']",
+            // WP-3102 데스크톱 h-9(36px)로 토글·새로고침과 한 높이. 터치 확장은 새로고침과 같은 상수(터치 포인터면 lg 이상도).
+            'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
+            'max-lg:w-9 max-lg:justify-center max-lg:px-0',
+            HIT_AREA_TOOLBAR_TOUCH,
           )}
         >
           <CheckCheck aria-hidden className="h-3.5 w-3.5 max-lg:h-4 max-lg:w-4" />

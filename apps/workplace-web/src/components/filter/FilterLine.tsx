@@ -60,7 +60,8 @@ export function FilterLine({
   // wrap 여부에 따른 클래스 묶음 — 한 번 정해 두고 아래 JSX 에서는 이름으로만 쓴다(출력은 wrap 별로 고정).
   // 둘째 줄 영역: wrap 은 스크롤 대신 줄바꿈(스크롤바 숨김도 필요 없다)
   const restCls = cn(
-    'flex min-w-0 items-center gap-2 px-0.5 py-0.5 @2xl:contents',
+    // py-[5px] -my-[3px] — 안쪽 터치 영역(::after 사방 5px, WP-3102)이 스크롤 영역에 잘려 세로 스크롤이 생기지 않게 안쪽 여백을 5px 로 두고, 바깥 여백(-3px)으로 줄 높이는 예전 py-0.5 와 같게 한다.
+    'flex min-w-0 items-center gap-2 px-0.5 py-[5px] -my-[3px] @2xl:contents',
     wrap ? 'flex-wrap' : cn('overflow-x-auto', HIDE_SCROLLBAR),
   );
   // chips 바깥(넓은 폭: 칩의 자연 폭을 지키는 relative 래퍼)
@@ -69,7 +70,7 @@ export function FilterLine({
   // 직계 자식 [&>*]:flex-nowrap 은 QuickFilterBar 같은 wrap 칩 묶음이 칩 줄 안에서 줄바꿈하지 않게 한다(규칙 5). wrap: 좁은 폭에서 칩이 줄바꿈한다(넓은 폭은 기존 스크롤 그대로).
   // wrap 일 때 자식 규칙은 @2xl 이상에만 건다 — 계약은 위 JSDoc 의 wrap 항목.
   const chipsScrollCls = cn(
-    'flex items-center gap-2 @2xl:min-w-0 @2xl:shrink @2xl:overflow-x-auto @2xl:px-0.5 @2xl:py-0.5 @2xl:no-scrollbar',
+    'flex items-center gap-2 @2xl:min-w-0 @2xl:shrink @2xl:overflow-x-auto @2xl:px-0.5 @2xl:py-[5px] @2xl:-my-[3px] @2xl:no-scrollbar',
     wrap
       ? 'min-w-0 flex-wrap @2xl:flex-nowrap [&>*]:min-w-0 @2xl:[&>*]:flex-nowrap @2xl:[&>*]:shrink-0'
       : 'shrink-0 [&>*]:flex-nowrap [&>*]:shrink-0',

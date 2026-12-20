@@ -148,7 +148,10 @@ export function ResizableSidebar({
         />
       )}
       {/* 접기/펼치기 단추 하나 — 상태에 따라 아이콘·이름·위치만 바꿔 같은 요소를 유지한다(포커스 보존). */}
-      {/* 펼침: 오른쪽 경계에 걸친 24px 원형(WCAG 2.2 SC 2.5.8 최소 타깃 크기, WP-2766). 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다). */}
+      {/* 펼침: 오른쪽 경계에 걸친 24px 원형(WCAG 2.2 SC 2.5.8, WP-2766). 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다).
+          WP-3102 누르는 영역만 32px — 공용 부품이라 보이는 크기를 키우면 모든 앱에서 사이드바·본문 가장자리를 더 덮었다(리뷰 지적).
+          펼침은 ::after 를 안쪽(사이드바)으로는 넓히지 않고 바깥(본문) 쪽 10px·위아래 5px 로만 넓혀(32×32) 사이드바 첫 줄(계정 고르기 ▾·스레드 배지)을 덮지 않는다(2차 리뷰 지적), 접힘은 12px 띠 밖 레일·본문으로 더 넘치지 않게 위아래로만(24×32) 넓힌다.
+          ::after 의 inset 은 테두리 안쪽(22px) 기준이라 10px(위아래는 5px씩, 가로 접힘은 1px) 넓혀야 32px 가 된다. 넓힌 영역은 투명하게 본문 가장자리 약 9px 를 덮는다(의도한 절충). */}
       {collapsible && (
         <button
           ref={toggleButtonRef}
@@ -159,8 +162,8 @@ export function ResizableSidebar({
           title={`${collapsed ? '보조 패널 펼치기' : '보조 패널 접기'} (${isMacLike() ? '⌘' : 'Ctrl'}+\\)`}
           onClick={toggleCollapsed}
           className={cn(
-            'absolute top-16 z-10 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-            collapsed ? 'left-1/2 -translate-x-1/2' : '-right-1.5',
+            "absolute top-16 z-10 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring after:absolute after:rounded-full after:content-['']",
+            collapsed ? 'left-1/2 -translate-x-1/2 after:-inset-x-px after:-inset-y-[5px]' : '-right-1.5 after:left-0 after:-right-2.5 after:-inset-y-[5px]',
           )}
         >
           {collapsed ? <ChevronsRight className="size-3" aria-hidden /> : <ChevronsLeft className="size-3" aria-hidden />}

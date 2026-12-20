@@ -94,4 +94,26 @@ test.describe('메일 임시저장', () => {
     await expect(page.getByTestId('mail-draft-row-open-7')).toBeFocused()
     expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none')
   })
+
+  // WP-3102 — hover 휴지통 묶음(폭 0)도 높이는 있어, 단추를 32px 로 키운 뒤 세로 여백을 잘못 두면 접힌 채로도 행이 늘어난다.
+  test('임시보관함 행은 단추를 키워도 높이가 그대로다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const DRAFT_ROW_HEIGHT_BEFORE = 85 // 단추를 키우기 전(9707b1f3a) 1440x900 측정값
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockDraftServer(page, [draftDetail({ id: 7, subject: 'Re: 원문 회의' })], { 7: '참석합니다' })
+    await page.goto('/mail/1?folder=drafts')
+    const row = page.getByTestId('mail-draft-row-7')
+    await expect(row).toBeVisible()
+    const h = (await row.boundingBox())!.height
+    expect(Math.abs(h - DRAFT_ROW_HEIGHT_BEFORE)).toBeLessThanOrEqual(0.5)
+    // 2차 리뷰 — hover 휴지통·⋯ 단추가 둘째 줄 제목을 덮으면 제목을 눌러도 메일이 열리지 않는다. 단추 아랫선이 제목 윗선을 넘지 않는다.
+    await row.hover()
+    const trash = page.getByTestId('mail-draft-trash-7')
+    await expect(trash).toBeVisible()
+    await expect.poll(async () => (await trash.boundingBox())?.width ?? 0).toBeCloseTo(32, 0)
+    const subjectTop = (await row.getByText('Re: 원문 회의').first().boundingBox())!.y
+    for (const btn of [trash, page.getByTestId('mail-draft-menu-7')]) {
+      const bb = (await btn.boundingBox())!
+      expect(bb.y + bb.height, 'bottom').toBeLessThanOrEqual(subjectTop + 0.5)
+    }
+  })
 })

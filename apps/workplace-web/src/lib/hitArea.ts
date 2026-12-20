@@ -16,3 +16,8 @@ export const HIT_AREA_COARSE_TIGHT =
 // 줄지어 놓인 칩(일정 폼 참석자·태그의 「＋」 점선 칩, WP-801)용 — 터치에서만 위아래 12px 넓혀 22px 칩이 44px 넘게 눌리고, 좌우는 2px 만 넓혀 옆 칩을 덮지 않는다.
 export const HIT_AREA_CHIP_COARSE =
   "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-0.5 pointer-coarse:after:-inset-y-3 pointer-coarse:after:content-['']";
+// 툴바 36px 단추(메일 목록 새로고침·모두 읽음, WP-3102)용 — 사방 5px 넓혀 터치 44px 이상.
+// ::after inset 은 테두리 안쪽 기준이라 테두리 있는 모두 읽음(안쪽 34px)도 44px 가 되게 5px(테두리 없는 새로고침은 46px). 좁은 화면(lg 미만)과
+// 터치 포인터(태블릿 가로처럼 lg 이상인 터치 화면 포함) 둘 다에서 넓힌다. 둘을 한 곳에 묶어 단추마다 어긋나지 않게 한다.
+export const HIT_AREA_TOOLBAR_TOUCH =
+  "relative max-lg:after:absolute max-lg:after:-inset-[5px] max-lg:after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-[5px] pointer-coarse:after:content-['']";

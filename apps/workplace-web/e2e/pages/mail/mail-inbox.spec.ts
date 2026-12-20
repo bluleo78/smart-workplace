@@ -389,4 +389,80 @@ test.describe('받은편지함', () => {
     const listBox = await page.getByTestId('mail-list').boundingBox()
     expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(listBox!.x + listBox!.width - 12)
   })
+
+  // WP-3102 — 툴바 단추 높이 통일. 새로고침(예전 28px, 좁은 칸 40px)·토글·모두 읽음(26px)이 36px 한 줄로 맞는다.
+  test('목록 툴바 새로고침·토글·모두 읽음이 36px 한 높이이고 하단이 맞는다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+    await stubMessages(page)
+    await page.goto('/mail/1')
+    const boxes = []
+    for (const id of ['mail-sync', 'mail-unread-toggle', 'mail-mark-all-read']) {
+      const box = await page.getByTestId(id).boundingBox()
+      expect(box, id).not.toBeNull()
+      expect(Math.abs(box!.height - 36), id).toBeLessThanOrEqual(0.5)
+      boxes.push(box!)
+    }
+    const bottoms = boxes.map((b) => b.y + b.height)
+    expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1)
+  })
+
+  // WP-3102 2차 리뷰 — 접기 단추의 넓힌 누름 영역이 사이드바 안쪽으로 번져 첫 줄(계정 고르기)을 가로채면 안 된다.
+  test('보조 패널 접기 단추의 누름 영역이 계정 고르기를 덮지 않는다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+    await stubMessages(page)
+    await page.goto('/mail/1')
+    const sw = (await page.getByTestId('mail-account-switcher').boundingBox())!
+    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'), { x: sw.x + sw.width - 3, y: sw.y + sw.height / 2 })
+    expect(hit).not.toMatch(/-collapse$/)
+  })
+
+  // WP-3102 2차 리뷰 — 터치 영역(::after 사방 5px)이 필터 줄 스크롤 영역에 잘려 세로 스크롤이 생기면 안 된다(가로 태블릿 폭).
+  test('필터 줄 스크롤 영역에 세로 넘침이 없다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+      await stubMessages(page)
+      await page.goto('/mail/1')
+      const over = await page.getByTestId('mail-unread-toggle').evaluate((el) => {
+        const out: number[] = []
+        for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+          if (getComputedStyle(n).overflowX === 'auto') out.push(n.scrollHeight - n.clientHeight)
+        }
+        return out
+      })
+      for (const o of over) expect(o, `${width}px`).toBeLessThanOrEqual(0)
+    }
+  })
+
+  // WP-3102 — 행 액션 단추 32×32. 단추를 키워도 음수 세로 여백으로 행 높이는 그대로다(고치기 전 측정값 89px).
+  // 받은편지함 행에는 더보기 메뉴(MailListRowShell)가 없어 별표·안 읽음 전환·hover 묶음(이동 단추)만 잰다.
+  // hover 묶음(span)은 overflow-hidden 이라 32px 단추가 span 보다 크면 위아래가 잘린다 — boundingBox 는 잘림을
+  // 반영하지 않으니 span 이 단추를 세로로 온전히 담는지 따로 본다.
+  test('행 액션 단추는 32×32 이고 잘리지 않으며 행 높이는 그대로다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const ROW_HEIGHT_BEFORE = 89
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+    await stubMessages(page)
+    await page.goto('/mail/1')
+    const row = page.getByTestId('mail-row-10')
+    await row.hover()
+    const span = page.getByTestId('mail-row-move-actions-10')
+    const targets = [page.getByTestId('mail-row-star-10'), page.getByTestId('mail-row-toggle-read-10'), span.getByRole('button').first()]
+    for (const btn of targets) {
+      await expect(btn).toBeVisible()
+      // hover 때 폭이 펼쳐지는 단추라 전환이 끝난 뒤 크기를 잰다.
+      await expect.poll(async () => (await btn.boundingBox())?.width ?? 0).toBeCloseTo(32, 0)
+      expect(Math.abs((await btn.boundingBox())!.height - 32)).toBeLessThanOrEqual(0.5)
+    }
+    const b = (await targets[2].boundingBox())!
+    const s = (await span.boundingBox())!
+    expect(s.y).toBeLessThanOrEqual(b.y + 0.5)
+    expect(s.y + s.height).toBeGreaterThanOrEqual(b.y + b.height - 0.5)
+    expect(Math.abs((await row.boundingBox())!.height - ROW_HEIGHT_BEFORE)).toBeLessThanOrEqual(0.5)
+    // 리뷰 지적 — 늘린 영역이 아래 제목 줄을 덮으면 제목을 눌러도 메일이 열리지 않는다. 단추 아랫선이 제목 윗선을 넘지 않는다.
+    const subjectTop = (await row.getByTitle('프로젝트 회의 안내').boundingBox())!.y
+    for (const btn of targets) expect((await btn.boundingBox())!.y + 32, 'bottom').toBeLessThanOrEqual(subjectTop + 0.5)
+  })
 })
