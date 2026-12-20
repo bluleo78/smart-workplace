@@ -123,13 +123,17 @@ public class RunnerModelProbes implements RunnerModelProbeSource {
   }
 
   /**
-   * 보고된 사용량을 거르고 저장한다 — 남는 창이 없으면 저장하지 않는다. 저장은 받기 결과와 같은 트랜잭션의 savepoint(NESTED) 안에서 한다: 저장 실패(락
-   * 대기·SQL 오류)는 savepoint 까지만 되돌려 이미 쓴 모델 결과를 지키고, 커밋 콜백·새 트랜잭션처럼 두 번째 커넥션을 빌리지 않아 동시 보고가 커넥션 풀을 막지
-   * 않는다. 실패는 probeId 만 로그에 남기고 삼킨다(값·원문은 싣지 않는다).
+   * 보고된 사용량을 거르고 저장한다 — 남는 창이 없으면 저장하지 않는다(버려진 창이 있으면 지난 주기의 옛 창만 지운다). 저장은 받기 결과와 같은 트랜잭션의
+   * savepoint(NESTED) 안에서 한다: 저장 실패(락 대기·SQL 오류)는 savepoint 까지만 되돌려 이미 쓴 모델 결과를 지키고, 커밋 콜백·새 트랜잭션처럼
+   * 두 번째 커넥션을 빌리지 않아 동시 보고가 커넥션 풀을 막지 않는다. 실패는 probeId 만 로그에 남기고 삼킨다(값·원문은 싣지 않는다).
    *
    * <p>보고된 창이 범위 밖·모양 틀림으로 버려졌으면 저장된 창을 갈아 끼우지 않는다 — 버려진 창의 옛 값이 지워지지 않게 남은 창만 덮어쓴다. 다만 그 옛 값이 지난
    * 주기의 것이면 저장 쪽이 지운다(리뷰 후속 — {@link AgentAccountUsageCollector#saveReported}). 버린 창이 없으면 Pod 보고와
    * 같이 보고에 없는 창의 옛 값을 지운다(보고는 그때 있는 창 전부다).
+   *
+   * <p>남는 창이 없어도 보고된 창이 모두 버려졌다면(WP-3099) 저장은 하지 않되 옛 창 정리만 한다({@link
+   * AgentAccountUsageCollector#pruneStaleReported}) — 그렇지 않으면 지난 주기의 옛 창이 영영 남는다. 보고에 창이 하나도
+   * 없었다면(버린 창도 없음) 아무것도 건드리지 않는다. 정리도 같은 savepoint·실패 삼킴 안에서 한다.
    */
   private void saveUsage(ModelProbeRow row, long probeId, JsonNode usage) {
     if (!usage.isObject()) return;
@@ -139,16 +143,25 @@ public class RunnerModelProbes implements RunnerModelProbeSource {
     List<UsageSnapshot> windows = new ArrayList<>();
     boolean fiveHourKept = addWindow(windows, UsageWindow.FIVE_HOUR, usage.get("fiveHour"), now);
     boolean weeklyKept = addWindow(windows, UsageWindow.WEEKLY, usage.get("weekly"), now);
-    if (windows.isEmpty()) return;
-    boolean replaceWindows = fiveHourKept && weeklyKept;
+    boolean nothingDropped = fiveHourKept && weeklyKept;
+    // 창이 하나도 없는 보고(버린 창도 없음)는 건드릴 것이 없다.
+    if (windows.isEmpty() && nothingDropped) return;
     UsageReading reading = new UsageReading(windows, false);
     try {
-      savepoint.executeWithoutResult(
-          s ->
-              usageCollector.saveReported(
-                  tenantId, row.accountId(), row.secretVersion(), reading, replaceWindows));
+      savepoint.executeWithoutResult(s -> saveOrPrune(tenantId, row, reading, nothingDropped));
     } catch (RuntimeException e) {
       log.warn("받기 결과 사용량 저장 실패: probeId={}", probeId, e);
+    }
+  }
+
+  /** 받은 창이 있으면 저장하고(버린 창이 있으면 갈아 끼우지 않는다), 보고된 창이 모두 버려졌으면 저장 없이 지난 주기의 옛 창만 지운다(WP-3099). */
+  private void saveOrPrune(
+      long tenantId, ModelProbeRow row, UsageReading reading, boolean nothingDropped) {
+    if (reading.windows().isEmpty()) {
+      usageCollector.pruneStaleReported(tenantId, row.accountId(), row.secretVersion());
+    } else {
+      usageCollector.saveReported(
+          tenantId, row.accountId(), row.secretVersion(), reading, nothingDropped);
     }
   }
 

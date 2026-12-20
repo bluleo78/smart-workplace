@@ -554,6 +554,41 @@ class RunnerModelProbeApiTest extends IntegrationTestBase {
     assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
   }
 
+  /**
+   * 보고된 창이 모두 버려져 저장할 창이 없어도 지난 주기의 옛 창은 지운다(WP-3099) — 초기화 시각 없이 한 주기보다 오래 관측된 옛 100% 창이 영영 남아 계정을
+   * 「한도 도달」에 묶지 않게.
+   */
+  @Test
+  void result_allWindowsDropped_oldStoredWindowDeleted() throws Exception {
+    // 100 으로 심으면 한도 알림이 생겨 정리 단계가 사용자 행 삭제에 걸리므로 90 으로 심는다(알림은 이 테스트의 관심사가 아니다).
+    seedWeekly(new BigDecimal("90"), null, Instant.now().minus(Duration.ofDays(8)));
+    putResultCommitted(okWithUsage("{\"fiveHour\":{},\"weekly\":{\"usedPercent\":100.5}}"));
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 모두 버려진 보고여도 아직 같은 주기의 옛 창(초기화 시각이 미래)은 남긴다(WP-3099). */
+  @Test
+  void result_allWindowsDropped_sameCycleStoredWindowKept() throws Exception {
+    seedWeekly(
+        new BigDecimal("42"),
+        Instant.now().plus(Duration.ofDays(1)),
+        Instant.now().minus(Duration.ofDays(8)));
+    putResultCommitted(okWithUsage("{\"fiveHour\":{},\"weekly\":{\"usedPercent\":100.5}}"));
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
+  }
+
+  /** 보고에 창이 하나도 없으면(버린 창도 없음) 저장된 창은 8일 전 것이어도 그대로다 — 정리는 버린 창이 있을 때만(WP-3099). */
+  @Test
+  void result_noWindowsAtAll_storedWindowUntouched() throws Exception {
+    seedWeekly(new BigDecimal("90"), null, Instant.now().minus(Duration.ofDays(8)));
+    putResultCommitted(okWithUsage("{}"));
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("90.00");
+  }
+
   /** 저장된 주간 창 하나를 심는다 — 버린 창 판정 테스트의 옛 값. */
   private void seedWeekly(BigDecimal used, Instant resetsAt, Instant observedAt) throws Exception {
     ModelProbeRow before = row();
