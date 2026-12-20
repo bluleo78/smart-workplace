@@ -75,7 +75,7 @@ public record MoveViolation(int status, String code, String message, Map<String,
    * 않으므로 같은 코드에 조치에 맞는 문구를 싣는다(코드로 가르는 클라이언트는 그대로 동작한다).
    */
   public static MoveViolation recoverQuestionRequired() {
-    return new MoveViolation(422, "WORKFLOW_COMMENT_REQUIRED", "질문 단계로 옮기려면 질문을 적어 주세요.", Map.of());
+    return new MoveViolation(422, "WORKFLOW_COMMENT_REQUIRED", "질문 단계로 가려면 질문을 적어 주세요.", Map.of());
   }
 
   /**

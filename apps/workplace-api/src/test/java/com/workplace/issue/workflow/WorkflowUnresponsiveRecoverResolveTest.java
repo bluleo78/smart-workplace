@@ -127,7 +127,8 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
     suspendUnresponsive(issue);
     assertThat(unreadUnresponsive(issue)).isPositive();
 
-    ok(recover(issue, "ON_ERROR", null, null, runRevision(issue)), lead);
+    // onError 대상이 질문 경로 노드(work_ask)라 질문이 필요하다(WP-3098).
+    ok(recover(issue, "ON_ERROR", null, "어느 쪽으로 할까요?", runRevision(issue)), lead);
 
     assertThat(oneResumed(issue).nodeKey()).isEqualTo("work_ask");
     runResolveListener(issue);
