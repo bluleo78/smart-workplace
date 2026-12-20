@@ -175,12 +175,13 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
             e.stopPropagation()
             onToggle(id)
           }}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
+          // 클릭·터치 타깃 최소 32px(size-8) 확보를 위해 펼치기/접기 단추와 빈 자리(placeholder)를 맞춘다(WP-3096).
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         >
           {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
       ) : (
-        <span className="h-6 w-6 shrink-0" />
+        <span className="size-8 shrink-0" />
       )}
       <button
         type="button"
@@ -190,7 +191,8 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
         data-open-page={id}
         aria-current={selected ? 'page' : undefined}
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-accent',
+          // 행 최소 높이를 32px 이상(min-h-8 py-1.5)으로 맞춰 세로 클릭 타깃을 확보한다(WP-3096).
+          'flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded px-2 py-1.5 text-left text-sm hover:bg-accent',
           selected && SELECTED_ROW_CLASS,
         )}
       >
@@ -240,7 +242,8 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
               e.stopPropagation()
               onAddChild(id)
             }}
-            className="flex h-6 w-6 items-center justify-center rounded bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+            // 호버 액션 단추도 32px(size-8)·rounded-md 로 통일한다(WP-3096).
+            className="flex size-8 items-center justify-center rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -248,7 +251,7 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
             <DropdownMenuTrigger
               aria-label={`${label} 페이지 메뉴`}
               onClick={(e) => e.stopPropagation()}
-              className="flex h-6 w-6 items-center justify-center rounded bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex size-8 items-center justify-center rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </DropdownMenuTrigger>

@@ -34,9 +34,9 @@ export function WikiGroupRow({
         aria-label={`${label} ${count}개 페이지`}
         data-testid={`wiki-tree-group-${groupKey}`}
         onClick={() => onToggle(groupKey, open)}
-        className="flex w-full min-w-0 items-center rounded text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="flex min-h-8 w-full min-w-0 items-center rounded text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
       >
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+        <span className="flex size-8 shrink-0 items-center justify-center">
           {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
         </span>
         <span className="min-w-0 flex-1 truncate px-1 py-1">{label}</span>
