@@ -9,12 +9,14 @@ import {
   ANN_LEFT_AT,
   ANN_MOVED_AT,
   ANN_SWEEP_RAN,
+  ANN_SWEEP_PENDING_TRIES,
   ANN_SWEEP_STARTED,
   LEFTOVER_LABEL,
   MOVED_LABEL,
   MOVED_SWEEP_LABEL,
   SWEEP_GIVE_UP_MS,
   SWEEP_LABEL,
+  SWEEP_PENDING_MAX_TRIES,
   SWEEP_PENDING_WAIT_MS,
   SWEEP_RETRY_MS,
   SWEEP_SCRIPT,
@@ -23,6 +25,7 @@ import {
   buildMovedSweepPod,
   buildSweepPod,
   collectLeftovers,
+  leftoverMarks,
   leftoverName,
   movedName,
   movedSweepPodName,
@@ -78,6 +81,21 @@ describe('buildLeftoverConfigMap', () => {
     // 표시를 넘기지 않은 기록 다시 쓰기는 표시를 지운다 — 이미 있는 기록은 leftoverMarks 로 표시를 그대로 넘겨야 한다
     expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_STARTED);
     expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_RAN);
+  });
+});
+
+describe('buildLeftoverConfigMap — 시작 전 시도 횟수(WP-3094)', () => {
+  it('marks.sweepPendingTries 를 어노테이션에 적고 leftoverMarks 가 되돌려준다', () => {
+    const cm = buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT, { sweepPendingTries: 2 });
+    expect(cm.metadata?.annotations?.[ANN_SWEEP_PENDING_TRIES]).toBe('2');
+    // 없거나 양의 정수가 아니면 어노테이션을 두지 않는다
+    expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_PENDING_TRIES);
+    expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT, { sweepPendingTries: 0 }).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_PENDING_TRIES);
+    // 기록을 다시 쓸 때 횟수를 잃지 않게 leftoverMarks 가 돌려준다 — 없거나 0 이면 키가 없다
+    const base: Leftover = { agentUserId: 7, node: 'node-a', leftAt: LEFT_AT };
+    expect(leftoverMarks({ ...base, sweepPendingTries: 2 })).toEqual({ sweepPendingTries: 2 });
+    expect(leftoverMarks(base)).toEqual({});
+    expect(leftoverMarks({ ...base, sweepPendingTries: 0 })).toEqual({});
   });
 });
 
@@ -288,6 +306,20 @@ describe('collectLeftovers', () => {
     // 표시가 하나뿐이면 그 칸만 채운다
     expect(leftovers[1]).toEqual({ agentUserId: 2, node: 'node-a', leftAt: LEFT_AT, sweepStarted: new Date(started) });
     expect(leftovers[2]).toEqual({ agentUserId: 3, node: 'node-a', leftAt: LEFT_AT });
+  });
+
+  it('sweep-pending-tries 어노테이션은 양의 정수일 때만 읽는다(WP-3094)', () => {
+    const tries = (v: string) =>
+      collectLeftovers({
+        pods: [],
+        pvcs: [],
+        secrets: [],
+        configMaps: [cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, { ...goodAnn, [ANN_SWEEP_PENDING_TRIES]: v })],
+      }).leftovers[0];
+    expect(tries('2')?.sweepPendingTries).toBe(2);
+    for (const bad of ['0', '-1', 'abc', '1.5', '02', '']) expect(tries(bad)).not.toHaveProperty('sweepPendingTries');
+    // 어노테이션이 없으면 키도 없다
+    expect(collectLeftovers({ pods: [], pvcs: [], secrets: [], configMaps: [cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, goodAnn)] }).leftovers[0]).not.toHaveProperty('sweepPendingTries');
   });
 
   it('정리 Pod 의 세 상태·지운 용량·끝난 시각을 읽는다', () => {
@@ -572,6 +604,67 @@ describe('planLeftovers', () => {
     expect(plan([{ ...left(1, old) }], [sweep(1, { phase: 'running' })], [1], [])[0]?.kind).toBe('wait');
     // 떠난(비desired) AI 는 기한과 무관하다 — 그대로 정리를 마친다
     expect(plan([expired], [sweep(1, { phase: 'running' })])[0]?.kind).toBe('wait');
+  });
+
+  // 떠난(desired 아님) AI 의 시작 전(Pending) 정리 Pod — 기한(SWEEP_PENDING_WAIT_MS)·시도 상한(SWEEP_PENDING_MAX_TRIES)(WP-3094)
+  describe('떠난 AI 의 시작 전 정리 Pod', () => {
+    const pending = (createdAt?: Date) => sweep(1, { phase: 'pending', ...(createdAt ? { createdAt } : {}) });
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const withMarks = (extra: Partial<Leftover>): Leftover => ({ ...left(1, old), ...extra });
+
+    it('떠난 AI 의 시작 전 정리 Pod 는 기한(SWEEP_PENDING_WAIT_MS) 안에는 기다린다', () => {
+      const l = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS - 1) });
+      expect(plan([l], [pending()])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep pod pending' });
+    });
+
+    it('기한을 넘기고 횟수가 상한 미만이면 retry', () => {
+      for (const tries of [0, 2]) {
+        const l = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS), sweepPendingTries: tries });
+        expect(plan([l], [pending()])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
+      }
+      // 횟수 표시가 아예 없는 기록도 0 으로 본다
+      expect(plan([withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS) })], [pending()])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
+    });
+
+    it('횟수가 상한에 닿았으면 abandon(노드·횟수 포함)', () => {
+      const l = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS), sweepPendingTries: SWEEP_PENDING_MAX_TRIES });
+      expect(plan([l], [pending()])[0]).toEqual({ kind: 'abandon', agentUserId: 1, node: 'node-a', tries: 3 });
+      // 상한을 넘은 값도 같다
+      const over = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS), sweepPendingTries: SWEEP_PENDING_MAX_TRIES + 2 });
+      expect(plan([over], [pending()])[0]).toEqual({ kind: 'abandon', agentUserId: 1, node: 'node-a', tries: 5 });
+      // 상한에 닿았어도 기한 안이면 기다린다
+      const within = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS - 1), sweepPendingTries: SWEEP_PENDING_MAX_TRIES });
+      expect(plan([within], [pending()])[0]?.kind).toBe('wait');
+    });
+
+    it('기점은 sweepStarted 와 Pod 생성 시각 중 늦은 쪽, 둘 다 없으면 leftAt', () => {
+      // ① sweepStarted 가 기한 밖이어도 Pod 생성 시각이 기한 안이면 기다린다
+      const l = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS + 1000) });
+      expect(plan([l], [pending(ago(1000))])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep pod pending' });
+      // 반대로 Pod 생성 시각이 기한 밖이어도 sweepStarted 가 기한 안이면 기다린다
+      const l2 = withMarks({ sweepStarted: ago(1000) });
+      expect(plan([l2], [pending(ago(SWEEP_PENDING_WAIT_MS + 1000))])[0]?.kind).toBe('wait');
+      // ② 둘 다 없고 leftAt 이 기한 밖이면 retry
+      expect(plan([left(1, old)], [pending()])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
+      // 둘 다 없고 leftAt 이 기한 안이면 기다린다
+      expect(plan([left(1, ago(1000))], [pending()])[0]?.kind).toBe('wait');
+    });
+
+    it('AI 리소스가 아직 남았으면(actualIds) 기한이 지나도 Pending 판정 전에 기다린다', () => {
+      const l = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS * 3), sweepPendingTries: SWEEP_PENDING_MAX_TRIES });
+      expect(plan([l], [pending()], [], [1])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'agent resources still present' });
+    });
+
+    it('Running·Failed·deleting 정리 Pod 는 횟수와 무관하게 기존 판정(wait/retry)', () => {
+      const maxed = withMarks({ sweepStarted: ago(SWEEP_PENDING_WAIT_MS * 3), sweepPendingTries: SWEEP_PENDING_MAX_TRIES });
+      expect(plan([maxed], [sweep(1, { phase: 'running' })])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep pod running' });
+      expect(plan([maxed], [sweep(1, { phase: 'running', deleting: true })])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep pod terminating' });
+      // 시작 전이어도 지우는 중이면 기존대로 기다린다
+      expect(plan([maxed], [sweep(1, { phase: 'pending', deleting: true })])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep pod terminating' });
+      // 증거 있는 Failed — 10분이 지났으면 횟수와 무관하게 retry
+      const failedL = { ...maxed, sweepRan: ago(SWEEP_RETRY_MS + 1) };
+      expect(plan([failedL], [sweep(1, { phase: 'failed', finishedAt: ago(SWEEP_RETRY_MS) })])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
+    });
   });
 
   it('정리 Pod 가 없으면 유예가 지난 뒤에만 sweep', () => {

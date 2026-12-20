@@ -5,7 +5,7 @@ import { abortLater, ClusterCheck, ReconcileLoop, RETRY_ON_ERROR_MS, Reconciler,
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
 import { duCommand } from './k8s/nodeDisk.js';
-import { ANN_SWEEP_RAN, buildLeftoverConfigMap, buildMovedConfigMap, buildMovedSweepPod, buildSweepPod, movedName, movedSweepPodName, SWEEP_GIVE_UP_MS, SWEEP_PENDING_WAIT_MS, SWEEP_RETRY_MS, type LeftoverMarks } from './leftover.js';
+import { ANN_SWEEP_PENDING_TRIES, ANN_SWEEP_RAN, buildLeftoverConfigMap, buildMovedConfigMap, buildMovedSweepPod, buildSweepPod, movedName, movedSweepPodName, SWEEP_GIVE_UP_MS, SWEEP_PENDING_MAX_TRIES, SWEEP_PENDING_WAIT_MS, SWEEP_RETRY_MS, type LeftoverMarks } from './leftover.js';
 import { podRequests } from './k8s/quota.js';
 import { formatNoticeTime, RESTART_NOTICE_MS } from './observe.js';
 import { FakeCluster, FakePodCommand, FakeWorks } from './testing/fakes.js';
@@ -2913,6 +2913,115 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(recordOf(cluster)?.metadata?.annotations).toHaveProperty(ANN_SWEEP_RAN);
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
     expect(logs).toContainEqual(['info', '정리 Pod 가 기한 안에 시작되지 않아 지웁니다 — 다시 만듭니다', { agentUserId: 42, phase: 'pending' }]);
+  });
+
+  describe('떠난 AI 의 시작 전(Pending) 정리 Pod 기한(WP-3094)', () => {
+    const left = () => new Date(NOW.getTime() - 8 * DAY);
+    const triesOf = (cluster: FakeCluster) => recordOf(cluster)?.metadata?.annotations?.[ANN_SWEEP_PENDING_TRIES];
+
+    it('기한을 넘기면 횟수를 1 올리고 Pod 를 지운 뒤 간격 뒤 다시 만든다', async () => {
+      const cluster = new FakeCluster();
+      cluster.instantPodDelete = true;
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: NOW });
+      seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+      const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+      advance(clock, SWEEP_PENDING_WAIT_MS + 60_000);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+      expect(triesOf(cluster)).toBe('1');
+      // 다른 표시(sweep-started)는 그대로다
+      expect(recordOf(cluster)?.metadata?.annotations?.['genia.works/sweep-started']).toBe(NOW.toISOString());
+      expect(logs).toContainEqual(['info', '정리 Pod 가 기한 안에 시작되지 않아 지웁니다 — 다시 만듭니다', { agentUserId: 42, phase: 'pending' }]);
+
+      cluster.calls.length = 0;
+      advance(clock, SWEEP_PENDING_WAIT_MS + SWEEP_RETRY_MS + 120_000);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+      expect(triesOf(cluster)).toBe('1'); // 다시 만들어도 횟수는 보존된다
+    });
+
+    it('상한에 닿은 뒤 또 기한을 넘기면 Pod 와 기록을 지우고 경고를 남긴다', async () => {
+      const cluster = new FakeCluster();
+      cluster.instantPodDelete = true;
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: NOW, sweepPendingTries: SWEEP_PENDING_MAX_TRIES });
+      seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+      const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+      advance(clock, SWEEP_PENDING_WAIT_MS + 60_000);
+      await reconciler.reconcileOnce();
+      expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+      expect(recordOf(cluster)).toBeUndefined();
+      expect(logs).toContainEqual([
+        'warn',
+        '기한 안에 시작하지 못하는 정리 Pod 를 포기하고 기록을 지웁니다 — 노드의 작업 폴더는 직접 지워야 합니다',
+        { agentUserId: 42, node: 'n1', tries: SWEEP_PENDING_MAX_TRIES },
+      ]);
+    });
+
+    it('기한 안의 Pending 정리 Pod 는 건드리지 않는다', async () => {
+      const cluster = new FakeCluster();
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: NOW });
+      seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+      const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+      advance(clock, SWEEP_PENDING_WAIT_MS - 60_000);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toEqual([]);
+    });
+
+    it('정리 Pod 가 Running 이 돼 증거(sweep-ran)를 적으면 시도 횟수를 버린다', async () => {
+      const cluster = new FakeCluster();
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: NOW, sweepPendingTries: 2 });
+      seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+      const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+      await reconciler.reconcileOnce();
+      expect(recordOf(cluster)?.metadata?.annotations).toHaveProperty(ANN_SWEEP_RAN);
+      expect(recordOf(cluster)?.metadata?.annotations).not.toHaveProperty(ANN_SWEEP_PENDING_TRIES);
+    });
+
+    it('정리 Pod 를 다시 만들 때(sweep) 시도 횟수를 보존한다', async () => {
+      const cluster = new FakeCluster();
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: new Date(NOW.getTime() - 2 * SWEEP_RETRY_MS), sweepPendingTries: 2 });
+      const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+      expect(triesOf(cluster)).toBe('2');
+    });
+
+    it('횟수를 쓰지 못하면 Pod 를 지우지 않고 다음 회차에 다시 한다 — 횟수가 쌓이지 않은 채 되풀이되지 않게', async () => {
+      const cluster = new FakeCluster();
+      cluster.instantPodDelete = true;
+      seedRecord(cluster, 42, 'n1', left(), { sweepStarted: NOW });
+      seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+      const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+      advance(clock, SWEEP_PENDING_WAIT_MS + 60_000);
+
+      cluster.rejectApply = (obj) => (obj.kind === 'ConfigMap' ? new ClusterError('apply', 'ConfigMap', 'agent-42-leftover', 500, 'InternalError') : undefined);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).not.toContain('delete Pod/agent-sweep-42');
+      expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+
+      cluster.rejectApply = undefined;
+      await reconciler.reconcileOnce();
+      expect(triesOf(cluster)).toBe('1');
+      expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    });
+
+    it('돌아온 AI 의 Pending retry 는 횟수 표시를 적지 않는다(WP-3015 그대로)', async () => {
+      const cluster = new FakeCluster();
+      cluster.instantPodDelete = true;
+      seedRecord(cluster, 42, 'n1', NOW, { sweepStarted: NOW, sweepRan: NOW });
+      seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+      const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+
+      advance(clock, SWEEP_PENDING_WAIT_MS + 60_000);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+      expect(recordOf(cluster)?.metadata?.annotations).not.toHaveProperty(ANN_SWEEP_PENDING_TRIES);
+    });
   });
 
   it('실패한 정리 Pod 는 취소 대신 기록된 노드에 다시 만든다 — 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {

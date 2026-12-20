@@ -1343,9 +1343,13 @@ export class Reconciler {
       if (sweep.phase !== 'running' && sweep.phase !== 'failed') continue;
       try {
         const stamp = this.now();
-        await this.writeLeftover(id, locationId, record.node, record.leftAt, { ...leftoverMarks(record), sweepRan: stamp }, signal);
+        // 정리 Pod 가 Running·Failed 까지 갔으니 시작 전(Pending) 기한을 넘겨 다시 만든 횟수(WP-3094)는 의미를 잃는다 — 표시를 쓸 때 함께 버린다
+        const marks = { ...leftoverMarks(record), sweepRan: stamp };
+        delete marks.sweepPendingTries;
+        await this.writeLeftover(id, locationId, record.node, record.leftAt, marks, signal);
         // 방금 쓴 표시를 같은 회차의 판정이 보게 기록에도 싣는다(writeLeftover 는 클러스터만 바꾼다)
         record.sweepRan = stamp;
+        delete record.sweepPendingTries;
       } catch (e) {
         // 표시를 못 써도 이번 회차의 판정은 그대로 진행한다 — 다음 회차가 Pod 를 다시 보고 다시 적는다
         if (signal?.aborted) throw e;
@@ -1400,6 +1404,7 @@ export class Reconciler {
               const record = leftoverById.get(id);
               const now = this.now();
               const stale = record ? now.getTime() - record.leftAt.getTime() >= KEEP_RECORD_REFRESH_MS : false;
+              // 돌아온 AI 의 기록이라 시작 전 정리 Pod 의 시도 횟수(sweepPendingTries)는 일부러 잇지 않는다 — 다시 떠나면 0 부터 센다(WP-3094)
               const marks = record?.sweepRan ? { sweepRan: record.sweepRan } : {};
               const hasOldMark = Boolean(record?.sweepStarted);
               if (record && (stale || hasOldMark)) {
@@ -1501,6 +1506,17 @@ export class Reconciler {
             // 지우기 전에 먼저 붙든다 — 삭제가 실패해도(Pod 가 그대로 있어도) 기록에 증거(sweep-ran)가 있는 그 폴더는
             // 반쯤 지워졌을 수 있어 AI 를 앉힐 수 없다(WP-3015 리뷰 3)
             if (desiredIds.has(id)) held.add(id);
+            // 떠난(desired 아님) AI 의 시작 전(Pending) 기한 초과 — 다시 만든 횟수를 먼저 1 올려 기록에 남긴다(WP-3094). 횟수를 올린 뒤에야 Pod 를
+            // 지운다: 거꾸로면 쓰기가 실패하는 회차마다 Pod 만 지워져 횟수가 안 쌓이고 영영 되풀이된다. 쓰기가 던지면 Pod 는 그대로 두고
+            // 공용 catch 로 간다(다음 회차에 다시). 돌아온 AI 는 총 기한(SWEEP_GIVE_UP_MS)이 끊어 횟수를 적지 않는다
+            if (!desiredIds.has(id) && sweep?.phase === 'pending') {
+              const record = leftoverById.get(id);
+              if (record) {
+                const tries = (record.sweepPendingTries ?? 0) + 1;
+                await this.writeLeftover(id, locationId, record.node, record.leftAt, { ...leftoverMarks(record), sweepPendingTries: tries }, signal);
+                record.sweepPendingTries = tries;
+              }
+            }
             // 목록 때 resourceVersion 전제 조건 — 기한을 넘긴 시작 전 Pod 가 그사이 시작(Succeeded·Running, rm 시작)됐으면 409 로
             // 지우지 않고 다음 회차의 새 목록으로 다시 판정한다(WP-3016 과 같은 막다름 — 취소가 아니라 재시도여도 멈춰야 한다)
             await this.cluster.delete('Pod', sweepPodName(id), signal, sweep && !sweep.deleting ? { resourceVersion: sweep.resourceVersion } : undefined);
@@ -1512,6 +1528,25 @@ export class Reconciler {
             dropped.add(id);
             return undefined;
           }, { holdOnFailure: () => desiredIds.has(id), podPrecondition: true });
+          break;
+        case 'abandon':
+          // 떠난 AI 의 시작 전(Pending) 정리 Pod 가 기한을 넘기고 다시 만든 횟수도 상한에 닿았다(WP-3094) — 기록 노드가 사라지는 등으로
+          // 영영 시작하지 못하는 Pod 와 기록을 버린다. 기록은 떠난 AI 의 것이라 옮긴 노드 기록으로 넘기지 않는다(그 노드의 폴더는 사람이 지운다).
+          // Pod 를 먼저 지운다 — Pod 삭제가 실패하면 기록이 남아 다음 회차에 같은 판정을 다시 하고, 기록을 먼저 지우면 기록 없는 정리 Pod 만 남는다.
+          // 목록 때 resourceVersion 전제 조건 — 그사이 Pod 가 시작됐으면 409 로 미루고 다음 회차에 새 목록으로 다시 판정한다.
+          // 떠난 AI 만 오므로 held 로 붙들지 않는다
+          addTask(id, action.kind, async () => {
+            await this.cluster.delete('Pod', sweepPodName(id), signal, sweep && !sweep.deleting ? { resourceVersion: sweep.resourceVersion } : undefined);
+            await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+            leftoverById.delete(id);
+            this.keptRecordLogged.delete(id);
+            this.log.warn('기한 안에 시작하지 못하는 정리 Pod 를 포기하고 기록을 지웁니다 — 노드의 작업 폴더는 직접 지워야 합니다', {
+              agentUserId: id,
+              node: action.node,
+              tries: action.tries,
+            });
+            return undefined;
+          }, { podPrecondition: true });
           break;
         case 'giveUp':
           // 총 기한을 넘긴 정리 — 기록과 옛 고정을 버려 고정 없이 새 폴더로 뜨게 한다(WP-3015 리뷰 3·5 — 정리 Pod 는 없는 회차에만 온다).
@@ -1701,11 +1736,8 @@ export class Reconciler {
         // 문구는 그 회차가 미룬 일(취소·재시도)에 맞춘다(WP-3015 리뷰 6 — 로그와 실제가 어긋나지 않는다. giveUp 은 Pod 없는
         // 회차에만 나와 podPrecondition 이 없으므로 이 분기에 오지 않는다 — 리뷰 5)
         if (task.podPrecondition && e instanceof ClusterError && e.status === 409) {
-          const deferred =
-            task.kind === 'retry'
-              ? '정리 Pod 상태가 바뀌어 재시도를 다음 회차로 미룹니다'
-              : '정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다';
-          this.log.info(deferred, { agentUserId: task.id });
+          const what = task.kind === 'retry' ? '재시도' : task.kind === 'abandon' ? '포기' : '취소';
+          this.log.info(`정리 Pod 상태가 바뀌어 ${what}를 다음 회차로 미룹니다`, { agentUserId: task.id });
           return undefined;
         }
         this.log.warn('작업 폴더 정리 실패 — 다음 조정 때 다시 합니다', { agentUserId: task.id, action: task.kind, error: errMessage(e) });

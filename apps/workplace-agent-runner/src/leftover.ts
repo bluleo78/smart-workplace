@@ -32,15 +32,28 @@ export const ANN_SWEEP_STARTED = 'genia.works/sweep-started';
  * sweep-started 는 Pod 를 만들기 전/직후에 적어 그 자체로는 증거가 아니다(시작 전 Pod 만 지워진 기록이 멀쩡한 폴더를 지우지 않게).
  */
 export const ANN_SWEEP_RAN = 'genia.works/sweep-ran';
+/**
+ * 떠난 AI 의 시작 전(Pending) 정리 Pod 를 기한(SWEEP_PENDING_WAIT_MS) 넘겨 지우고 다시 만든 횟수(WP-3094) — Pod 가 지워져도 남는다.
+ * 상한(SWEEP_PENDING_MAX_TRIES)에 닿으면 더 다시 만들지 않고 기록·Pod 를 버린다(abandon).
+ */
+export const ANN_SWEEP_PENDING_TRIES = 'genia.works/sweep-pending-tries';
 /** 정리 Pod 가 실패했을 때 다시 만들기까지 기다리는 시간(10분) — 실패가 반복돼도 클러스터를 두드리지 않게. */
 export const SWEEP_RETRY_MS = 600_000;
 /**
  * 시작 전(Pending) 정리 Pod 를 기다리는 최대 시간(10분) — 고정 노드 사라짐·cordon·이미지 받기 실패로 영영 시작 못 하는 Pod 가
- * 돌아온 AI 를 끝없이 붙들지 않게. 증거(sweep-ran)가 있는 기록에만 쓴다(증거 없으면 기다리지 않고 바로 취소 — 리뷰 1).
+ * 돌아온 AI 를 끝없이 붙들지 않게. 돌아온 AI 갈래는 증거(sweep-ran)가 있는 기록에만 쓴다(증거 없으면 기다리지 않고 바로 취소 — 리뷰 1).
+ * 떠난(desired 아님) AI 갈래는 증거와 무관하게 이 기한을 쓰고, 넘으면 다시 만든 횟수(sweep-pending-tries)가 상한(SWEEP_PENDING_MAX_TRIES)
+ * 미만일 때 retry·닿았으면 abandon 한다(WP-3094).
  * 기준 시각은 sweep-started(Pod 를 만든 때), 그 표시가 없으면(표시 쓰기 실패) Pod 생성 시각, 그것도 없으면 증거 시각(WP-3015 리뷰 4) —
  * 기점이 없어 매 회차 「기한 지남」으로 보여 Pod 를 지우고 다시 만드는 일이 없게 한다.
  */
 export const SWEEP_PENDING_WAIT_MS = 600_000;
+/**
+ * 떠난 AI 의 시작 전(Pending) 정리 Pod 를 기한 넘겨 다시 만드는 최대 횟수(WP-3094) — 기록 노드가 사라져 영영 시작하지 못하는 Pod 를
+ * 10분마다 지우고 다시 만드는 일이 끝없이 되풀이되지 않게 한다. 이 횟수만큼 다시 만든 뒤 기한을 또 넘기면 abandon 한다.
+ * 돌아온(desired) AI 갈래에는 쓰지 않는다 — 그쪽은 총 기한(SWEEP_GIVE_UP_MS)이 끊는다.
+ */
+export const SWEEP_PENDING_MAX_TRIES = 3;
 /**
  * 돌아온 AI 정리의 총 기한(1시간) — 증거(sweep-ran)가 있는 정리는 정리가 끝날 때까지 기다리지만(그동안 held),
  * 이 시간이 넘도록 끝나지 않으면 기록·고정을 버리고 고정 없이 새 폴더로 뜨게 한다 — 기록 노드가 사라졌거나 rm 이 계속 실패하는
@@ -92,12 +105,14 @@ export const SWEEP_SCRIPT = [
   'printf \'%s\' "$kib" > "$out"',
 ].join('\n');
 
-/** 정리 표시 두 개 — 기록을 다시 쓸 때(sweep-started 갱신·keepRecord 의 left-at 갱신) 표시가 잃지 않게 넘겨 준다. */
+/** 정리 표시 — 기록을 다시 쓸 때(sweep-started 갱신·keepRecord 의 left-at 갱신) 표시가 잃지 않게 넘겨 준다. */
 export interface LeftoverMarks {
   /** Pod 를 만든 때 — 간격·시작 전 대기의 시계. */
   sweepStarted?: Date;
   /** Pod 를 Running·Failed 로 본 때 — rm 이 돌았다는 증거. */
   sweepRan?: Date;
+  /** 시작 전 정리 Pod 를 기한 넘겨 다시 만든 횟수(WP-3094) — 양의 정수일 때만 적는다. */
+  sweepPendingTries?: number;
 }
 
 /** 기록 ConfigMap 의 data 는 비어 있다 — 노드·떠난 시각은 어노테이션에만 둔다(Secret 이 지워진 뒤에도 남는 유일한 기록). */
@@ -107,7 +122,7 @@ export function buildLeftoverConfigMap(id: number, locationId: number, namespace
 
 /**
  * 기록 ConfigMap 공용 몸통 — 이름·id 라벨·시각 어노테이션 키만 떠난/옮긴 기록이 다르다.
- * 정리 표시(sweep-started·sweep-ran)는 떠난 기록에만 쓴다 — 옮긴 기록(WP-3081)은 증거·포기 규칙이 없는 판정이라 표시를 싣지 않는다.
+ * 정리 표시(sweep-started·sweep-ran·sweep-pending-tries)는 떠난 기록에만 쓴다 — 옮긴 기록(WP-3081)은 증거·포기 규칙이 없는 판정이라 표시를 싣지 않는다.
  */
 function recordConfigMap(name: string, idLabel: string, atKey: string, id: number, locationId: number, namespace: string, node: string, at: Date, marks: LeftoverMarks = {}): V1ConfigMap {
   return {
@@ -122,6 +137,9 @@ function recordConfigMap(name: string, idLabel: string, atKey: string, id: numbe
         [atKey]: at.toISOString(),
         ...(marks.sweepStarted ? { [ANN_SWEEP_STARTED]: marks.sweepStarted.toISOString() } : {}),
         ...(marks.sweepRan ? { [ANN_SWEEP_RAN]: marks.sweepRan.toISOString() } : {}),
+        ...(Number.isInteger(marks.sweepPendingTries) && (marks.sweepPendingTries as number) > 0
+          ? { [ANN_SWEEP_PENDING_TRIES]: String(marks.sweepPendingTries) }
+          : {}),
       },
     },
   };
@@ -202,11 +220,17 @@ export interface Leftover {
   sweepStarted?: Date;
   /** 정리 Pod 를 Running·Failed 로 본 때 — rm 이 돌았다는 증거. 없으면 폴더를 아직 건드리지 않은 것으로 본다. */
   sweepRan?: Date;
+  /** 시작 전 정리 Pod 를 기한 넘겨 다시 만든 횟수(WP-3094) — 기록 어노테이션에서 읽는다. 없으면 0 으로 본다. */
+  sweepPendingTries?: number;
 }
 
 /** 기록에 적힌 정리 표시 — 기록을 다시 쓸 때 그대로 넘겨 표시가 잃지 않게 한다. */
 export function leftoverMarks(l: Leftover): LeftoverMarks {
-  return { ...(l.sweepStarted ? { sweepStarted: l.sweepStarted } : {}), ...(l.sweepRan ? { sweepRan: l.sweepRan } : {}) };
+  return {
+    ...(l.sweepStarted ? { sweepStarted: l.sweepStarted } : {}),
+    ...(l.sweepRan ? { sweepRan: l.sweepRan } : {}),
+    ...(l.sweepPendingTries ? { sweepPendingTries: l.sweepPendingTries } : {}),
+  };
 }
 
 /** 클러스터에서 읽은 정리 Pod 한 개의 상태. */
@@ -334,7 +358,17 @@ export function collectLeftovers(res: ManagedResources): {
     if (!node || !leftAt) continue;
     const sweepStarted = toDate(cm.metadata?.annotations?.[ANN_SWEEP_STARTED]);
     const sweepRan = toDate(cm.metadata?.annotations?.[ANN_SWEEP_RAN]);
-    leftovers.push({ agentUserId: id, node, leftAt, ...(sweepStarted ? { sweepStarted } : {}), ...(sweepRan ? { sweepRan } : {}) });
+    // 횟수는 양의 정수 문자열일 때만 읽는다 — 손으로 고친 값(0·음수·소수·글자)은 없는 것으로 본다
+    const triesText = cm.metadata?.annotations?.[ANN_SWEEP_PENDING_TRIES];
+    const sweepPendingTries = triesText !== undefined && /^[1-9]\d*$/.test(triesText) ? Number(triesText) : undefined;
+    leftovers.push({
+      agentUserId: id,
+      node,
+      leftAt,
+      ...(sweepStarted ? { sweepStarted } : {}),
+      ...(sweepRan ? { sweepRan } : {}),
+      ...(sweepPendingTries !== undefined ? { sweepPendingTries } : {}),
+    });
   }
   const sweeps = new Map<number, SweepPod>();
   const movedSweeps = new Map<string, SweepPod>();
@@ -364,7 +398,9 @@ export type LeftoverAction =
   | { kind: 'retry'; agentUserId: number }
   | { kind: 'wait'; agentUserId: number; reason: string }
   /** 총 기한(SWEEP_GIVE_UP_MS)을 넘긴 정리 — 기록·고정을 버려 고정 없이 새 폴더로 뜨게 한다(WP-3015 리뷰 3) */
-  | { kind: 'giveUp'; agentUserId: number };
+  | { kind: 'giveUp'; agentUserId: number }
+  /** 떠난 AI 의 시작 전 정리 Pod 가 기한(SWEEP_PENDING_WAIT_MS)을 넘기고 다시 만든 횟수도 상한(SWEEP_PENDING_MAX_TRIES)에 닿았다 — 기록·Pod 를 지운다(WP-3094) */
+  | { kind: 'abandon'; agentUserId: number; node: string; tries: number };
 
 /** 정리 Pod 상태 사다리의 결과 — 떠난 기록·옮긴 기록이 각자의 모양으로 옮겨 담는다. */
 type SweepStep =
@@ -423,6 +459,7 @@ function sweepStep(sweep: SweepPod | undefined, since: Date, now: Date, graceMs:
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
  * 3. 정리 Pod 가 지우는 중 → wait — 상태가 곧 사라지므로 판단을 미룬다.
  * 4. 정리 Pod 가 있음 → 끝났으면 finish(기록 정리), 실패면 간격 뒤 retry, 도는 중이면 wait.
+ *    단 떠난 AI 의 시작 전(Pending) 정리 Pod 는 기한(SWEEP_PENDING_WAIT_MS) 안에는 wait, 넘으면 retry, 다시 만든 횟수가 상한(SWEEP_PENDING_MAX_TRIES)에 닿았으면 abandon(WP-3094).
  * 5. 정리 Pod 없음 → 떠난 AI 는 정리 표시(sweep-started)가 있으면 간격 뒤 다시 정리하고, 없으면 유예(graceMs)가 지났을 때 정리, 아니면 wait.
  * 결과는 agentUserId 오름차순 — 로그·테스트가 안정적이도록.
  */
@@ -509,6 +546,18 @@ export function planLeftovers(input: {
     // 떠난(desired 아님) 기록 — 정리를 시작한 기록(sweep-started)이 있으면 그 표시를 기점으로 10분(SWEEP_RETRY_MS) 간격을 다시 잡아
     // 정리 Pod 가 지워져도 표시만 남아 있으면 다시 정리하고, 표시가 없으면 유예(graceMs, left-at 부터)가 지난 뒤 정리한다.
     // 판정 자체는 떠난·옮긴 기록이 함께 쓰는 사다리(sweepStep)로 — Failed 증거 규칙(evidence)만 떠난 기록에 붙는다(WP-3015 리뷰 4)
+    // 시작 전(Pending)이고 지우는 중이 아닌 정리 Pod 는 기한·시도 상한을 둔다(WP-3094) — 기록 노드가 사라지는 등으로 영영 시작하지 못하는
+    // Pod 가 기록·Pod 를 끝없이 붙들지 않게. 기점은 sweep-started 와 Pod 생성 시각 중 늦은 쪽(지난 Pod 가 남긴 표시일 수 있어서),
+    // 둘 다 없으면 left-at. 증거(sweep-ran)와 무관하다 — 떠난 AI 는 지켜야 할 돌아온 AI 폴더가 없다.
+    // 기한 안이면 wait, 넘으면 횟수가 상한 미만일 때 retry(Pod 만 지우고 횟수를 늘리는 것은 reconciler), 상한이면 abandon.
+    const pendingSweep = sweeps.get(id);
+    if (pendingSweep && pendingSweep.phase === 'pending' && !pendingSweep.deleting) {
+      const starts = [l.sweepStarted?.getTime(), pendingSweep.createdAt?.getTime()].filter((t): t is number => t !== undefined);
+      const startedAt = starts.length > 0 ? Math.max(...starts) : l.leftAt.getTime();
+      if (now.getTime() - startedAt < SWEEP_PENDING_WAIT_MS) return { kind: 'wait', agentUserId: id, reason: 'sweep pod pending' };
+      const tries = l.sweepPendingTries ?? 0;
+      return tries >= SWEEP_PENDING_MAX_TRIES ? { kind: 'abandon', agentUserId: id, node: l.node, tries } : { kind: 'retry', agentUserId: id };
+    }
     const since = l.sweepStarted ?? l.leftAt;
     const step = sweepStep(sweeps.get(id), since, now, l.sweepStarted ? SWEEP_RETRY_MS : graceMs, { ran: l.sweepRan });
     switch (step.kind) {
