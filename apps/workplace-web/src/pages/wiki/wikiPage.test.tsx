@@ -193,7 +193,10 @@ describe('공간 첫 화면', () => {
       ],
     })
     const empty = await screen.findByTestId('wiki-empty-state')
-    expect(await screen.findByRole('heading', { level: 1, name: '노트 — 내 위키' })).toBeInTheDocument()
+    const heading = await screen.findByRole('heading', { level: 1, name: '노트 — 내 위키' })
+    expect(heading).toBeInTheDocument()
+    // WP-3101: 빈 상태 숨은 h1에도 섹션 타이틀 규격(15px·font-bold)이 적용되는지 검증한다.
+    expect(heading).toHaveClass('sr-only', 'text-[15px]', 'font-bold')
     const icon = empty.querySelector('svg.lucide-book-open')
     expect(icon).not.toBeNull()
     // WP-1924: 아이콘은 /50 투명도 없이 text-muted-foreground, 제목·설명은 빈 상태 규격.

@@ -8,6 +8,7 @@ import { Route, Routes } from 'react-router-dom'
 import { expect, test } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
+import { Page } from '@/components/layout/Page'
 import IssueDetailPage from '@/pages/projects/IssueDetailPage'
 import ProjectListPage from '@/pages/projects/ProjectListPage'
 import { issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
@@ -66,4 +67,11 @@ test('이슈 상세: 헤더엔 브레드크럼(키)+watch/삭제 액션, 본문�
   const watch = within(header).getByTestId('watch-toggle')
   expect(watch).toHaveAttribute('aria-pressed', 'false')
   expect(within(header).getByTestId('issue-delete')).toBeInTheDocument()
+})
+
+// srTitle 전용 헤더(드라이브 등) — 숨김 h1 도 다른 화면의 h1 과 같은 15px/700 타이포 규격을 유지한다(WP-3101).
+test('srTitle 만 있는 헤더의 숨김 h1 도 페이지 제목 타이포 클래스를 가진다', () => {
+  renderScreen(<Page.Header srTitle="드라이브 — 내 드라이브" />)
+  const heading = screen.getByRole('heading', { level: 1, name: '드라이브 — 내 드라이브' })
+  expect(heading).toHaveClass('sr-only', 'text-[15px]', 'font-bold')
 })
