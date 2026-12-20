@@ -192,6 +192,9 @@ public class AgentAccountUsageCollector {
   /**
    * 결과를 저장하고 계정 상태를 옮긴다(트랜잭션 안). 계정 행을 잠가 다시 읽어 폐기·원문 교체 경합을 막는다 — 폐기·교체와 이 저장이 차례로 선다.
    *
+   * <p>조회 응답에 빠진 창의 옛 값은 갈아 끼우지 않고 두되, 지난 주기의 것이면 지운다(WP-3099 — {@link #applySuccess}). 안 그러면 초기화
+   * 시각 없는 100% 옛 창이 계정을 「한도 도달」에 묶는다.
+   *
    * @return 저장했으면 true, 결과를 버렸으면 false
    */
   private boolean save(long tenantId, AgentAccountRow probed, Outcome outcome) {
@@ -215,10 +218,19 @@ public class AgentAccountUsageCollector {
 
   /**
    * 성공한 결과를 저장하고 한도 전환 알림을 내며 계정 상태를 되돌린다(트랜잭션 안, 계정 행을 이미 잠가 확인한 뒤). 서버 조회({@link #save})와 Pod
-   * 보고({@link #saveReported})가 같이 쓴다.
+   * 보고({@link #saveReported})가 같이 쓴다. {@code replaceWindows=false} 면 받지 못한 창 중 지난 주기의 옛 값을 먼저 지운다.
    */
   private void applySuccess(
       long tenantId, AgentAccountRow account, UsageReading reading, boolean replaceWindows) {
+    if (!replaceWindows) {
+      // 갈아 끼우지 않는 저장(서버 조회·일부가 버려진 받기 보고)은 받지 못한 창의 옛 값을 남긴다 — 다만 아직 같은 주기의 것일 때만 둔다
+      // (받은 창은 곧 덮어쓰므로 건드리지 않는다). 영영 남은 초기화 시각 없는 100% 옛 창이 계정을 「한도 도달」에 묶지 않게(WP-3099). 저장 앞에서
+      // 지워 한도 알림의 이전 판정이 곧 지울 옛 창을 보지 않게 한다.
+      usage.deleteStaleWindowsExcept(
+          account.id(),
+          reading.windows().stream().map(w -> w.window().key()).toList(),
+          Instant.now());
+    }
     // 이전 판정은 저장 전 값으로 해야 하므로 알림 준비는 저장 앞에서, 이벤트 발행은 저장·상태 갱신 뒤 맨 끝에 한다 — 알림 준비 실패가 사용량 저장을 되돌리지 않게.
     Optional<AiLimitWaitNoticeEvent> notice = prepareLimitNotice(tenantId, account, reading);
     usage.saveSuccess(account.id(), reading.windows(), reading.limitReached(), replaceWindows);
@@ -274,17 +286,27 @@ public class AgentAccountUsageCollector {
                 return false;
               }
               // Pod 보고는 그때 있는 창 전부라 보통 창을 갈아 끼운다 — 빠진 창의 옛 값이 판정에 남지 않게(일부가 버려진 보고는 호출자가 끈다).
-              if (!replaceWindows) {
-                // 버린 창의 옛 값은 아직 같은 주기의 것일 때만 남긴다(받은 창은 곧 덮어쓰므로 건드리지 않는다). 저장 앞에서 지워 한도 알림의
-                // 이전 판정이 곧 지울 옛 창을 보지 않게 한다.
-                usage.deleteStaleWindowsExcept(
-                    accountId,
-                    reading.windows().stream().map(w -> w.window().key()).toList(),
-                    Instant.now());
-              }
+              // 갈아 끼우지 않을 때 지난 주기의 옛 창을 지우는 일은 applySuccess 가 한다.
               applySuccess(tenantId, current.get(), reading, replaceWindows);
               return true;
             }));
+  }
+
+  /**
+   * 받기 보고의 창이 모두 버려져 저장할 값이 없을 때, 저장된 창 중 지난 주기의 옛 값만 지운다(WP-3099) — 초기화 시각 없는 100% 옛 창이 영영 남아 계정을
+   * 「한도 도달」에 묶지 않게. {@link #saveReported} 와 같이 트랜잭션 안에서 계정 행을 잠가 폐기됐거나 {@code secretVersion} 이 지금
+   * 버전과 다르면 아무것도 하지 않는다. 저장·상태 변경·한도 알림·조회 기록 갱신은 하지 않는다(받은 값이 없으니 확인 기록을 성공으로 덮지 않는다). 받은 창이 없으므로
+   * 모든 창이 지울 후보이고, 아직 같은 주기의 창은 {@link AgentAccountUsageRepository#deleteStaleWindowsExcept} 가 남긴다.
+   *
+   * <p>현재 테넌트(TenantContext)가 tenantId 로 서 있어야 한다.
+   */
+  public void pruneStaleReported(long tenantId, long accountId, long secretVersion) {
+    tx.executeWithoutResult(
+        s -> {
+          Optional<AgentAccountRow> current = accounts.findActiveForUpdate(accountId);
+          if (current.isEmpty() || current.get().secretVersion() != secretVersion) return;
+          usage.deleteStaleWindowsExcept(accountId, List.of(), Instant.now());
+        });
   }
 
   /**

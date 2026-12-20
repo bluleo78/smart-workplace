@@ -395,6 +395,31 @@ class AgentAccountUsageCollectorTest extends IntegrationTestBase {
     assertThat(collector.saveReported(1L, id, version, reading("60.00"))).isFalse();
   }
 
+  /** WP-3099: 받기 보고의 창이 모두 버려졌을 때의 정리 — 원문 버전이 다르면 옛 창을 건드리지 않고, 맞으면 지난 주기의 옛 창만 지운다. */
+  @Test
+  void pruneStaleReported_versionMismatch_doesNothing() {
+    long id = account("gemini", "gemini-prune", "ACTIVE");
+    long version = accounts.findActive(id).orElseThrow().secretVersion();
+    usage.saveSuccess(
+        id,
+        List.of(
+            UsageSnapshot.reported(
+                UsageWindow.WEEKLY,
+                new BigDecimal("100.00"),
+                null,
+                null,
+                null,
+                Instant.now().minus(Duration.ofDays(8)))),
+        false,
+        false);
+
+    collector.pruneStaleReported(1L, id, version + 1);
+    assertThat(usage.findSnapshots(List.of(id)).get(id)).hasSize(1);
+
+    collector.pruneStaleReported(1L, id, version);
+    assertThat(usage.findSnapshots(List.of(id))).doesNotContainKey(id);
+  }
+
   @Test
   void networkFailure_retriedOnceInSameRound() {
     long id = account("anthropic", "tok-retry", "ACTIVE");
@@ -694,6 +719,44 @@ class AgentAccountUsageCollectorTest extends IntegrationTestBase {
     handlers.put("tok-d", AgentAccountUsageCollectorTest::limited);
     collector.collectAccount(1L, id);
     assertThat(notices()).hasSize(1);
+  }
+
+  /** 주간 창 하나를 시드한다 — 서버 조회가 5시간 창만 돌려주는 상황에서 빠진 창의 옛 값이 어떻게 되는지 보려는 것. */
+  private void seedWeekly(long id, Instant resetsAt, Instant observedAt) {
+    usage.saveSuccess(
+        id,
+        List.of(
+            new UsageSnapshot(
+                UsageWindow.WEEKLY, new BigDecimal("90.00"), resetsAt, null, observedAt)),
+        false);
+  }
+
+  private List<String> windowKeys(long id) {
+    return usage.findSnapshots(List.of(id)).getOrDefault(id, List.of()).stream()
+        .map(s -> s.window().key())
+        .toList();
+  }
+
+  @Test
+  void serverRead_missingWindowOldWithoutReset_deleted() {
+    // 서버 조회가 5시간 창만 돌려줘도, 초기화 시각 없이 관측이 8일 전인 주간 창은 지난 주기의 값이라 지운다(WP-3099).
+    long id = account("anthropic", "tok-stale", "ACTIVE");
+    seedWeekly(id, null, Instant.now().minus(Duration.ofDays(8)));
+    ageCheck(id);
+    collector.collectAccount(1L, id);
+    assertThat(windowKeys(id)).containsExactly(UsageWindow.FIVE_HOUR.key());
+  }
+
+  @Test
+  void serverRead_missingWindowSamePeriod_kept() {
+    // 초기화 시각이 미래면 아직 같은 주기의 값이라 빠진 창이어도 남긴다.
+    long id = account("anthropic", "tok-same", "ACTIVE");
+    Instant now = Instant.now();
+    seedWeekly(id, now.plus(Duration.ofDays(2)), now.minus(Duration.ofDays(1)));
+    ageCheck(id);
+    collector.collectAccount(1L, id);
+    assertThat(windowKeys(id))
+        .containsExactlyInAnyOrder(UsageWindow.FIVE_HOUR.key(), UsageWindow.WEEKLY.key());
   }
 
   @Test
