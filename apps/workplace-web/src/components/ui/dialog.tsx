@@ -109,8 +109,9 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            // 클릭 영역을 size-6(24px)로 확장 — 아이콘 자체는 size-4 유지, WCAG 2.5.8 Target Size 충족(#706).
-            className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 flex size-6 items-center justify-center rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            // 클릭 영역을 size-8(32px)로 확장 — 아이콘 자체는 size-4 유지. 프로젝트 최소 클릭 타깃 32×32 충족(WP-3115, 앞서 #706 의 24px 는 못 미쳤다).
+            // 아이콘 중심이 그대로 있게 top-3 right-3(= 예전 top-4 right-4 + 24px 상자 중심과 같은 자리).
+            className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-3 right-3 flex size-8 items-center justify-center rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
             <span className="sr-only">닫기</span>

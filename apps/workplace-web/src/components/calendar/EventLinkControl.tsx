@@ -17,10 +17,10 @@ export function EventLinkControl({ eventId, title }: { eventId: number; title: s
   )
   // 일정 창은 화면 위에 뜨는 대화상자(overlay) — 아래 상세 화면보다 늘 이긴다.
   useRegisterShareTarget(target, 'overlay')
-  // DialogContent 기준 절대 배치 — ✕(top-4 right-4, 24px) 바로 왼쪽에 세로 가운데를 맞춘다. 머리는 두 단추 폭만큼 오른쪽 여백(pr-16)을 둔다.
+  // DialogContent 기준 절대 배치 — ✕(top-3 right-3, 32px — WP-3115 로 24px 에서 넓어져 왼쪽 가장자리가 오른쪽에서 44px) 바로 왼쪽에 세로 가운데를 맞춘다. 머리는 두 단추 폭만큼 오른쪽 여백(pr-[4.25rem])을 둔다.
   return isMobile ? (
-    <ShareSheetButton target={target} className="absolute top-1.5 right-10 z-10" />
+    <ShareSheetButton target={target} className="absolute top-1.5 right-11 z-10" />
   ) : (
-    <CopyLinkButton target={target} className="absolute top-2.5 right-11 z-10" />
+    <CopyLinkButton target={target} className="absolute top-2.5 right-12 z-10" />
   )
 }

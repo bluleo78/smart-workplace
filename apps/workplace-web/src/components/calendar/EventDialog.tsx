@@ -678,7 +678,7 @@ export function EventDialog({
         ) : (
           <>
             {/* 머리 — 다이얼로그 이름은 작게(제목 칸이 주인공). 닫기(✕)·링크가 오른쪽 위 절대 배치라 오른쪽 여백 */}
-            <DialogHeader className={cn('text-left', isEdit ? 'pr-16' : 'pr-8')}>
+            <DialogHeader className={cn('text-left', isEdit ? 'pr-[4.25rem]' : 'pr-8')}>
               <DialogTitle className="text-sm font-medium text-muted-foreground">{dialogTitle}</DialogTitle>
               <DialogDescription className="sr-only">{dialogTitle}</DialogDescription>
             </DialogHeader>
