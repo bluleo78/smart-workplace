@@ -186,6 +186,7 @@ export function WikiPageHeader({
   /**
    * AI 버튼 본체. 아이콘 간격은 Button cva 가 자동 적용하므로 gap 유틸을 직접 붙이지 않는다
    * (디자인시스템 07 아이콘 규격). AI 마커는 직접 조립하지 않고 AiLabel 프리미티브를 쓴다(07 재사용 의무).
+   * 기본 크기(h-9 = 36px, rounded-md = 8px)를 써서 이웃 아이콘 단추(즐겨찾기·링크 복사·페이지 메뉴)와 높이를 통일한다(WP-3096).
    *
    * disabled 대신 aria-disabled 를 쓰는 이유: 진짜 disabled 는 pointer-events-none + tab 제외라
    * 사유 툴팁이 hover·focus 어느 경로로도 열리지 않는다. 포커스 가능 상태를 유지하고
@@ -197,7 +198,6 @@ export function WikiPageHeader({
     <Button
       type="button"
       variant="outline"
-      size="sm"
       aria-disabled={disabledReason != null || aiBusy}
       className={
         disabledReason != null || aiBusy
@@ -260,11 +260,11 @@ export function WikiPageHeader({
   // 만료된 공유는 링크가 열리지 않으므로 흐린 「공유 만료」로 — 설정은 남아 공유 창에서 만료를 미루면 다시 열린다(WP-1086).
   const shareState: ShareState = shared ? 'live' : shareExpired ? 'expired' : 'none'
   const shareUi = SHARE_UI[shareState]
+  // 공유 버튼도 기본 크기(h-9, rounded-md)로 맞춰 헤더 액션 높이를 통일한다(WP-3096).
   const shareButton = onShare && !isAccessLost(syncStatus) && (
     <Button
       type="button"
       variant="outline"
-      size="sm"
       onClick={onShare}
       data-testid="wiki-share-button"
       className={shareUi.className}
@@ -297,7 +297,8 @@ export function WikiPageHeader({
         // 모바일 병합 헤더에선 44px 터치 타깃, 데스크톱은 이웃(즐겨찾기·링크 복사)과 같은 36px(WP-2845).
         // 터치 태블릿(데스크톱 배치·굵은 포인터)에선 이웃 즐겨찾기처럼 44px 로 맞춘다.
         className={cn(
-          'flex shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground',
+          // 데스크톱 이웃 단추(Button)와 라운드(rounded-md)를 맞춘다(WP-3096).
+          'flex shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground',
           isMobile ? 'h-11 w-11' : 'size-9 pointer-coarse:size-11',
         )}
       >

@@ -312,3 +312,67 @@ test('노트 아이콘 단추 — 새 페이지·새로 만들 종류 32px, 페�
     expect(Math.abs(m.y + m.height / 2 - (f.y + f.height / 2))).toBeLessThanOrEqual(1)
   }).toPass()
 })
+
+// WP-3096: 데스크톱 헤더 액션 행 단추는 높이 36px·라운드 8px 로 통일하고,
+// 트리 행 액션·제목 단추와 사이드바 접기 단추는 최소 32px 클릭 타겟을 보장한다.
+test('노트 헤더 액션·트리 행·사이드바 단추 규격 및 최소 타겟 검증 (WP-3096)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await setupRoutes(page)
+  await page.goto(`/wiki/spaces/${SPACE_ID}/pages/2`)
+
+  const header = page.getByTestId('wiki-page-header')
+  // 헤더 우측 액션 행의 모든 단추가 같은 높이(36px)·모서리(8px)로 정렬되어야 한다.
+  const headerActions = [
+    { label: '공유', locator: header.getByTestId('wiki-share-button') },
+    { label: '즐겨찾기', locator: header.getByTestId('wiki-star-button') },
+    { label: '링크 복사', locator: header.getByTestId('copy-link-button') },
+    { label: 'AI', locator: header.getByTestId('wiki-ai-header-button') },
+    { label: '페이지 메뉴', locator: header.getByTestId('wiki-page-menu') },
+  ]
+  for (const { locator } of headerActions) {
+    await expect(locator).toBeVisible()
+  }
+
+  await expect(async () => {
+    for (const { label, locator } of headerActions) {
+      const metrics = await locator.evaluate((el) => ({
+        height: el.getBoundingClientRect().height,
+        borderRadius: getComputedStyle(el).borderRadius,
+      }))
+      expect(Math.abs(metrics.height - 36), `${label} 높이(${metrics.height})`).toBeLessThanOrEqual(0.5)
+      expect(metrics.borderRadius, `${label} borderRadius`).toBe('8px')
+    }
+  }).toPass()
+
+  const treeRow = page.getByTestId('wiki-tree-row-1')
+  await expect(treeRow).toBeVisible()
+  // 호버 시 노출되는 트리 행 액션 단추까지 가시 상태에서 실측한다.
+  await treeRow.hover()
+
+  const minTargetButtons = [
+    { label: '트리 제목 링크', locator: treeRow.getByTestId('wiki-tree-open-1'), square: false },
+    { label: '트리 펼치기/접기', locator: treeRow.getByRole('button', { name: '제품 문서 접기' }), square: true },
+    { label: '하위 페이지 추가', locator: treeRow.getByRole('button', { name: '제품 문서 하위 페이지 추가' }), square: true },
+    { label: '트리 페이지 메뉴', locator: treeRow.getByRole('button', { name: '제품 문서 페이지 메뉴' }), square: true },
+    { label: '보조 패널 접기', locator: page.getByRole('button', { name: '보조 패널 접기' }), square: true },
+  ]
+  for (const { locator } of minTargetButtons) {
+    await expect(locator).toBeVisible()
+  }
+
+  await expect(async () => {
+    for (const { label, locator, square } of minTargetButtons) {
+      const box = await locator.evaluate((el) => {
+        const { width, height } = el.getBoundingClientRect()
+        return { width, height }
+      })
+      expect(box.height, `${label} 높이(${box.height}) < 32px`).toBeGreaterThanOrEqual(32)
+      if (square) {
+        expect(box.width, `${label} 너비(${box.width}) < 32px`).toBeGreaterThanOrEqual(32)
+      }
+    }
+  }).toPass()
+})
+

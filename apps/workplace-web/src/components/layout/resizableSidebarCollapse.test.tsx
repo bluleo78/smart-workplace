@@ -249,16 +249,17 @@ describe('ResizableSidebar 접기', () => {
     expect(frame().style.width).toBe('224px')
   })
 
-  it('접기 단추는 최소 타깃 크기 24×24 를 만족한다(WP-2766, SC 2.5.8)', () => {
+  it('접기·펼치기 단추는 32×32(size-8) 타깃 크기와 펼친 위치 -right-2 를 가진다(WP-3096)', () => {
     renderSidebar()
     const collapse = screen.getByTestId('sidebar-collapse')
-    expect(collapse.className).toContain('size-6')
-    expect(collapse.className).not.toContain('size-5')
-    expect(collapse.className).toContain('-right-1.5')
+    // 사이드바 접기·펼치기 단추는 32px(size-8) 타깃을 확보하고 펼친 상태에서 -right-2 로 경계에 걸친다.
+    expect(collapse.className).toContain('size-8')
+    expect(collapse.className).not.toContain('size-6')
+    expect(collapse.className).toContain('-right-2')
     fireEvent.click(collapse)
     const expand = screen.getByTestId('sidebar-expand')
-    expect(expand.className).toContain('size-6')
-    expect(expand.className).not.toContain('size-5')
+    expect(expand.className).toContain('size-8')
+    expect(expand.className).not.toContain('size-6')
   })
 })
 

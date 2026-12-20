@@ -183,3 +183,20 @@ describe('WikiPageHeader AI 버튼 비활성(#733)', () => {
     await waitFor(() => expect(onAiAction).toHaveBeenCalledWith('continue'))
   })
 })
+
+describe('WikiPageHeader 데스크톱 단추 크기·라운드 통일(WP-3096)', () => {
+  it('데스크톱 헤더에서 공유·AI 단추는 h-9(36px)이고 페이지 메뉴는 size-9·rounded-md 를 가진다', () => {
+    renderHeader({ onShare: () => {} })
+    // 공유·AI 단추는 기본 Button 크기(h-9)를 써서 이웃 아이콘 단추(size-9)와 높이를 맞춘다.
+    const shareButton = screen.getByTestId('wiki-share-button')
+    expect(shareButton).toHaveClass('h-9')
+    expect(shareButton).not.toHaveClass('h-8')
+
+    const aiButton = screen.getByTestId('wiki-ai-header-button')
+    expect(aiButton).toHaveClass('h-9')
+    expect(aiButton).not.toHaveClass('h-8')
+
+    const pageMenu = screen.getByTestId('wiki-page-menu')
+    expect(pageMenu).toHaveClass('size-9', 'rounded-md')
+  })
+})
