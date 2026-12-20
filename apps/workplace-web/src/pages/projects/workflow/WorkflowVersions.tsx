@@ -1,5 +1,7 @@
+import { History } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { EmptyState } from '@/components/layout/EmptyState'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -40,7 +42,17 @@ export function WorkflowVersions({
       버전 목록을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void versions.refetch()}>다시 불러오기</Button>
     </p>
   )
-  if (versions.data.length === 0) return <p className="text-sm text-muted-foreground">게시한 버전이 없습니다.</p>
+  // 게시 이력 0건 — 로딩·오류가 아닌 빈 상태라 공용 4요소로 통일한다(WP-3114).
+  if (versions.data.length === 0) return (
+    <EmptyState
+      icon={History}
+      title="아직 게시한 버전이 없습니다"
+      description="워크플로우를 게시하면 여기에 버전이 쌓입니다."
+      grouped
+      testId="versions-empty"
+      className="gap-3 px-4 py-8"
+    />
+  )
 
   return (
     <div className="space-y-4">

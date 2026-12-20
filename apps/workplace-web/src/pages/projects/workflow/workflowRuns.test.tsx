@@ -1,9 +1,10 @@
 // 워크플로우 실행 보기 — 목록 | 그래프 | 이동 기록 세 칸(WP-2237). 글자 탭·노드 칩이 요청 쿼리로 가는지, 다음 쪽·줄 선택이 주소와 맞물리는지(WP-1991).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeAll, expect, it, vi } from 'vitest'
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
+import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -204,6 +205,45 @@ it('runs_noFilterNoRuns_showsEmptyMessage', async () => {
   expect(await screen.findByText('조건에 맞는 실행이 없습니다')).toBeVisible()
   await user.click(screen.getByRole('button', { name: '전체' }))
   expect(await screen.findByText('아직 실행이 없습니다')).toBeVisible()
+})
+
+// WP-3114: counts 합계가 0(실행 자체가 없음)이면 글자 탭이 「진행 중」이어도 「아직 실행이 없습니다」 — 필터 결과 0건과 갈라 둔다.
+it('runs_noRunsTotal_showsNoRunsCopyEvenWhenFiltered', async () => {
+  const { user } = setup(() => ({ items: [], nextCursor: null }), {
+    counts: { counts: {}, byStatus: { RUNNING: 0, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } },
+  })
+  const empty = await screen.findByTestId('runs-empty')
+  expect(within(empty).getByText('아직 실행이 없습니다')).toBeVisible()
+  expect(within(empty).queryByText('조건에 맞는 실행이 없습니다')).toBeNull()
+  // 「전체」 탭으로 바꿔도 실행은 0건이므로 같은 문구여야 한다.
+  await user.click(screen.getByRole('button', { name: '전체' }))
+  const allEmpty = await screen.findByTestId('runs-empty')
+  expect(within(allEmpty).getByText('아직 실행이 없습니다')).toBeVisible()
+  expect(within(allEmpty).queryByText('조건에 맞는 실행이 없습니다')).toBeNull()
+})
+
+// WP-3114: 실행은 있는데(합 7) 글자 탭 필터 결과만 없으면 「조건에 맞는 실행이 없습니다」.
+it('runs_hasRunsButFilteredEmpty_showsNoMatchCopy', async () => {
+  setup(() => ({ items: [], nextCursor: null }), {
+    counts: { counts: {}, byStatus: { RUNNING: 2, WAITING: 0, SUSPENDED: 0, COMPLETED: 5, CANCELED: 0 } },
+  })
+  const empty = await screen.findByTestId('runs-empty')
+  expect(within(empty).getByText('조건에 맞는 실행이 없습니다')).toBeVisible()
+  expect(within(empty).queryByText('아직 실행이 없습니다')).toBeNull()
+})
+
+// WP-3114: counts 가 아직 오지 않으면(로딩) 합계를 모를 땐 지금 규칙(글자 탭)을 그대로 쓴다 — 필터 문구가 로딩 중에 달라지지 않는다.
+it('runs_countsLoading_keepsTabBasedCopy', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  setup(() => ({ items: [], nextCursor: null }))
+  server.use(http.get(base + '/workflows/42/run-counts', async () => {
+    await hold.promise
+    return HttpResponse.json({ counts: {}, byStatus: { RUNNING: 2, WAITING: 0, SUSPENDED: 0, COMPLETED: 5, CANCELED: 0 } })
+  }))
+  const empty = await screen.findByTestId('runs-empty')
+  expect(within(empty).getByText('조건에 맞는 실행이 없습니다')).toBeVisible()
+  expect(within(empty).queryByText('아직 실행이 없습니다')).toBeNull()
 })
 
 it('runs_nextPage_appendsWithCursor', async () => {

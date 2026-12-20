@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Workflow } from 'lucide-react'
+import { History, Plus, Workflow } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -1167,7 +1167,17 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
   // WP-2565: 읽기 전용 YAML 편집기도 첫 페인트 뒤에 붙인다(이 컴포넌트는 해당 보기일 때만 마운트된다).
   // 그래프 보기에서는 편집기가 없으니 켜지 않는다 — 쓸모없는 프레임 대기와 다시 그리기를 막는다.
   const editorReady = useMountAfterPaint(mode === 'yaml')
-  if (!hasVersion) return <p className="text-sm text-muted-foreground">게시한 버전이 없습니다.</p>
+  // 게시 버전 없는 자리는 로딩·오류가 아니라 빈 상태라 공용 4요소로 통일한다(WP-3114).
+  if (!hasVersion) return (
+    <EmptyState
+      icon={History}
+      title="아직 게시한 버전이 없습니다"
+      description="게시 버전이 생기면 그래프와 YAML 이 여기에 보입니다."
+      grouped
+      testId="published-empty"
+      className="gap-3 px-4 py-8"
+    />
+  )
   if (published.isPending) return <p className="text-sm text-muted-foreground">게시 버전을 불러오는 중…</p>
   if (!published.data) return (
     <p role="alert" className="text-sm">

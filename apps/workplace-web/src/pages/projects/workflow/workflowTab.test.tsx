@@ -973,7 +973,8 @@ it('tab_viewParamOpensRunsPanel', async () => {
   )
   renderWorkflow({ search: '?view=runs' })
   expect(await screen.findByRole('tab', { name: /^실행/, selected: true })).toBeVisible()
-  expect(await screen.findByText('조건에 맞는 실행이 없습니다')).toBeVisible()
+  // WP-3114: 실행 수가 0이면(기본 counts 도 전부 0) 글자 탭이 「진행 중」이어도 「아직 실행이 없습니다」 — 필터 결과 0건과 갈라 둔다.
+  expect(await screen.findByText('아직 실행이 없습니다')).toBeVisible()
   // 문구는 글자 탭으로 대체(WP-2157) — 목록 머리에 탭이 보인다.
   expect(await screen.findByRole('button', { name: /^진행 중/ })).toBeVisible()
 })
@@ -1434,6 +1435,35 @@ it('empty_manager_showsBodyEmptyStateWithLabeledCreate', async () => {
   expect(create).not.toHaveFocus()
   await userEvent.click(create)
   expect(await screen.findByRole('dialog', { name: '워크플로우 만들기' })).toBeVisible()
+})
+
+// WP-3114 — 게시 이력 0건: 안내 한 줄이 아니라 공용 EmptyState 4요소(아이콘·제목·설명·묶음)로 그린다.
+it('versions_emptyState_showsSharedFourElements', async () => {
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', () => HttpResponse.json([]))],
+  })
+  const empty = await screen.findByTestId('versions-empty')
+  const title = within(empty).getByText('아직 게시한 버전이 없습니다')
+  const description = within(empty).getByText('워크플로우를 게시하면 여기에 버전이 쌓입니다.')
+  expect(title).toBeVisible()
+  expect(description).toBeVisible()
+  // 아이콘(제목·설명만 한 줄로 나오던 옛 <p> 와의 차이)
+  expect(empty.querySelector('svg')).not.toBeNull()
+  // 제목·설명이 각자 흩어진 <p> 가 아니라 space-y 묶음 안에 있는 4요소다.
+  expect(title.parentElement).toHaveClass('space-y-1')
+  expect(title.parentElement).toContainElement(description)
+})
+
+// WP-3114 — 게시 버전이 없는 읽기 전용 그래프/YAML 자리도 같은 제목의 공용 4요소.
+it('publishedEmpty_showsSharedEmptyState', async () => {
+  renderWorkflow({
+    manager: false,
+    handlers: [http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null }))],
+  })
+  const empty = await screen.findByTestId('published-empty')
+  expect(within(empty).getByText('아직 게시한 버전이 없습니다')).toBeVisible()
+  expect(within(empty).getByText('게시 버전이 생기면 그래프와 YAML 이 여기에 보입니다.')).toBeVisible()
 })
 
 // WP-2180 — 진행 중 실행이 있으면 409 — 토스트로 알리고 「실행 보기」로 실행 보기로 넘어간다. 워크플로우는 그대로

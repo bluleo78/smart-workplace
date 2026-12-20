@@ -2,10 +2,11 @@
 // 고른 실행은 주소 `?run=<id>`, 노드 거르기는 `?node=` 로 둬 공유·뒤로 가기가 되게 한다. 탭은 화면 상태다(주소 아님).
 // 좁은 폭(@3xl/runs 미만)은 한 칸씩 — 실행을 고르기 전에는 목록만, 고르면 목록을 숨기고 상세(그래프 위, 이동 기록 아래)만 보인다.
 import { useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
+import { History, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
+import { EmptyState } from '@/components/layout/EmptyState'
 import { ResultStatus } from '@/components/ResultStatus'
 import { Button } from '@/components/ui/button'
 import { invalidateRunListAndCounts, useWorkflowRun, useWorkflowRunCounts, useWorkflowRuns } from '@/hooks/queries/useWorkflowRuns'
@@ -68,6 +69,18 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
   // 상세와 같은 쿼리 키라 요청이 늘지 않는다 — 열림 안내 문구(이슈 키)를 얻으려고 읽는다(WP-2053).
   const runQuery = useWorkflowRun(runId)
   const items = useMemo(() => runs.data?.pages.flatMap((p) => p.items) ?? [], [runs.data])
+  // 빈 상태(WP-3114) — 실행 0건(아직 없음)과 필터 결과 0건(조건에 맞는)을 갈라 둔다.
+  // counts 로딩·오류라 합계를 모를 때만 예전 규칙(글자 탭·노드 거르기)으로 돌아가 로딩 중 필터 문구가 달라지지 않게 한다.
+  const total = byStatus ? Object.values(byStatus).reduce((sum, n) => sum + n, 0) : null
+  const filtered = nodeFilter !== null || tab !== 'ALL'
+  const noRuns = total === 0 || (total === null && !filtered)
+  const emptyTitle = noRuns ? '아직 실행이 없습니다' : '조건에 맞는 실행이 없습니다'
+  // 설명은 제목에 맞춰 한 문장 — 노드 거르기가 있을 때만 노드 풀기 조언을 덧붙인다(없으면 탭 조언만).
+  const emptyDescription = noRuns
+    ? '이 워크플로우에서 실행이 시작되면 여기에 모입니다.'
+    : nodeFilter !== null
+      ? '글자 탭을 「전체」로 바꾸거나 노드 거르기를 풀어 보세요.'
+      : '글자 탭을 「전체」로 바꾸세요.'
 
   /** 주소 검색값 하나를 바꾼다(push — 뒤로 가기가 이전 선택으로 돌아가게). */
   function setParam(name: string, value: string | null) {
@@ -127,7 +140,7 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
           ) : runs.isPending ? (
             <p className="text-sm text-muted-foreground">실행을 불러오는 중…</p>
           ) : items.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{nodeFilter !== null || tab !== 'ALL' ? '조건에 맞는 실행이 없습니다' : '아직 실행이 없습니다'}</p>
+            <EmptyState icon={History} title={emptyTitle} description={emptyDescription} grouped testId="runs-empty" className="gap-3 px-4 py-8" />
           ) : (
             <ul className="divide-y">
               {items.map((item) => (
