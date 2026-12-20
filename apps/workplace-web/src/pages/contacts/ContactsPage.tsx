@@ -755,11 +755,11 @@ export function ContactsPage() {
             )}
           </div>
 
-          {/* 상세 (디테일) — 좁은 화면은 선택 시 전체폭 */}
+          {/* 상세 (디테일) — 좁은 화면은 선택 시 전체폭. 상단 바는 고정하고 본문 래퍼만 스크롤되도록 flex-col + min-h-0 을 준다(WP-3088). */}
           <div
             className={cn(
-              'min-w-0 flex-1',
-              selected == null ? 'hidden lg:block' : 'flex flex-col lg:block',
+              'flex min-h-0 min-w-0 flex-1 flex-col',
+              selected == null && 'hidden lg:flex',
             )}
             data-testid="contact-detail"
           >
@@ -770,7 +770,11 @@ export function ContactsPage() {
             {isMobile && selected != null && (
               <MobileDetailBar data-testid="contact-back" title={detailName} titleVisible={!hideBarTitle} onBack={contactParam.close} />
             )}
-            <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} titleRef={setDetailTitleEl} />
+            {/* 좁은 폭·긴 메모 등에서 상세 본문만 스크롤되도록 독립 스크롤 컨테이너를 둔다(MobileDetailBar 는 상단 고정).
+                overflow-y-auto 를 가진 이 요소가 findScrollRoot 가 찾는 가장 가까운 스크롤 조상이 되어 본문 제목 교차 판정(useDetailTitleInView)과도 연동된다(WP-3088). */}
+            <div data-testid="contact-detail-scroll" className="min-h-0 flex-1 overflow-y-auto">
+              <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} titleRef={setDetailTitleEl} />
+            </div>
           </div>
         </Page.Body>
       </Page>

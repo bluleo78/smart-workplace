@@ -79,3 +79,60 @@ test('390px 구성원 상세의 사람 단추 셋이 한 줄에 들어간다', {
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(scrollWidth).toBeLessThanOrEqual(390)
 })
+
+// WP-3088: 좁은 폭에서 긴 메모가 있는 연락처 상세는 본문 영역만 스크롤되고, 상단 바는 고정된 채 제목이 교차 판정에 맞춰 나타난다.
+test('390px 긴 메모 외부 연락처 상세를 끝까지 스크롤하면 상단 제목이 나타나고 마지막 줄이 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const longNotes = Array.from({ length: 40 }, (_, i) => `메모 줄 ${String(i + 1).padStart(2, '0')}`).join('\n')
+  await page.route((u) => u.pathname === '/api/v1/contacts', (r) =>
+    r.fulfill({ json: makePage([external()]) }))
+  await mockApi(page, 'GET', '/api/v1/contacts/external/100', externalDetail({ notes: longNotes }))
+
+  await page.goto('/contacts')
+  await page.getByTestId('contact-row-EXTERNAL-100').getByRole('button').first().click()
+  const detail = page.getByTestId('contact-detail-external')
+  await expect(detail).toBeVisible()
+
+  const scroller = page.getByTestId('contact-detail-scroll')
+  const backBar = page.getByTestId('contact-back')
+  const backTitle = backBar.getByTestId('mobile-back-title')
+
+  // 스크롤 영역이 실제로 세로 스크롤 가능해야 긴 메모 끝까지 내릴 수 있다.
+  const metrics = await scroller.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }))
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight)
+
+  // 상단 뒤로가기 바는 화면 맨 위에 고정되고, 초기에는 본문 제목과 겹치지 않게 상단 제목을 숨긴다.
+  const initialBarBox = await backBar.boundingBox()
+  expect(initialBarBox).not.toBeNull()
+  expect(initialBarBox!.y).toBe(0)
+  await expect(backTitle).toHaveAttribute('aria-hidden', 'true')
+
+  // 끝까지 스크롤하면 상단 바는 그대로 상단에 남고, 본문 제목이 화면 밖으로 나가 상단 제목이 다시 보인다.
+  await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await expect(backTitle).not.toHaveAttribute('aria-hidden', /.*/)
+  await expect.poll(() => backTitle.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0)
+  const scrolledBarBox = await backBar.boundingBox()
+  expect(scrolledBarBox).not.toBeNull()
+  expect(scrolledBarBox!.y).toBe(0)
+
+  // 마지막 메모 줄이 상단 바 아래쪽 ~ 뷰포트 하단(844px) 안에 온전히 들어와야 한다.
+  const lastLineRect = await detail.evaluate((root, target) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text
+      const idx = node.data.indexOf(target)
+      if (idx !== -1) {
+        const range = document.createRange()
+        range.setStart(node, idx)
+        range.setEnd(node, idx + target.length)
+        const rect = range.getBoundingClientRect()
+        return { top: rect.top, bottom: rect.bottom }
+      }
+    }
+    return null
+  }, '메모 줄 40')
+  expect(lastLineRect).not.toBeNull()
+  expect(lastLineRect!.top).toBeGreaterThanOrEqual(scrolledBarBox!.y + scrolledBarBox!.height)
+  expect(lastLineRect!.bottom).toBeLessThanOrEqual(844)
+})
