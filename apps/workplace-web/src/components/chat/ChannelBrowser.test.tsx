@@ -3,7 +3,9 @@
 // 「검색어 지우기」가 입력칸을 비우고 전체 목록을 다시 보여 주는 것을 MSW 로 본다.
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { describe, expect, test, vi } from 'vitest'
 
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
@@ -21,6 +23,26 @@ function discoverHandler(byQuery: ChannelResponse[], withoutQuery: ChannelRespon
     seenQueries.push(q)
     return HttpResponse.json(q ? byQuery : withoutQuery)
   })
+}
+
+/** 여는 단추가 있는 채널 탐색 — 닫힌 뒤 초점이 어디로 가는지, 다시 열었을 때 검색어가 남는지 본다(사이드바 「탐색」 단추와 같은 모양). */
+function BrowserWithTrigger() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        탐색 열기
+      </button>
+      <ChannelBrowser open={open} onOpenChange={setOpen} />
+      <ChannelPageStub />
+    </>
+  )
+}
+
+/** 채널 화면 자리 — 새 채널 주소로 바뀌면 메시지 입력창이 마운트되며 자동 초점을 받는 것을 흉내 낸다(같은 주소면 다시 마운트되지 않는다). */
+function ChannelPageStub() {
+  const { pathname } = useLocation()
+  return pathname.startsWith('/chat/channels/') ? <input key={pathname} aria-label="메시지 입력" autoFocus /> : null
 }
 
 function renderBrowser(handler: ReturnType<typeof discoverHandler>) {
@@ -133,27 +155,56 @@ describe('ChannelBrowser 조회 실패', () => {
     expect(screen.queryByTestId('channel-browser-error')).not.toBeInTheDocument()
   })
 
-  // 다시 시도 성공 뒤 초점(WP-2568 리뷰 후속) — 초점 받을 조작 요소가 없으면 body 로 떨어지지 않고 검색 칸으로 간다.
-  test('다시 시도 성공 뒤 참여할 채널이 있으면 첫 「참여」로, 모두 참여 중이면 검색 칸으로 초점이 간다', async () => {
+  // 다시 시도 성공 뒤 초점(WP-2568 리뷰 후속, WP-3104 갱신) — 참여 중 행이 링크가 되어 목록이 있으면 첫 조작 요소는 첫 행의 채널 링크다.
+  // 초점 받을 조작 요소가 하나도 없는 0건(검색어 없음)일 때만 body 로 떨어지지 않고 검색 칸으로 간다.
+  test('다시 시도 성공 뒤 목록이 있으면 첫 행의 채널 링크로 초점이 간다', async () => {
     let calls = 0
     const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
       handlers: [
         http.get(DISCOVER, () => {
           calls += 1
-          if (calls === 1 || calls === 3) return HttpResponse.json({ message: 'boom' }, { status: 500 })
-          if (calls === 2) return HttpResponse.json([createChannel({ id: 7, name: '일반', member: false })])
-          return HttpResponse.json([createChannel({ id: 8, name: '공지', member: true })])
+          return calls === 1
+            ? HttpResponse.json({ message: 'boom' }, { status: 500 })
+            : HttpResponse.json([createChannel({ id: 8, name: '공지', member: true }), createChannel({ id: 7, name: '일반', member: false })])
+        }),
+      ],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-error-retry'))
+    // 첫 행이 참여 중이면 그 행의 링크가, 「참여」 단추보다 먼저 초점을 받는다.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('channel-browser-open-8')))
+  })
+
+  test('다시 시도 성공 뒤 미참여 행만 있으면 첫 「참여」 단추로 초점이 간다', async () => {
+    let calls = 0
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, () => {
+          calls += 1
+          return calls === 1
+            ? HttpResponse.json({ message: 'boom' }, { status: 500 })
+            : HttpResponse.json([createChannel({ id: 7, name: '일반', member: false })])
         }),
       ],
     })
 
     await user.click(await screen.findByTestId('channel-browser-error-retry'))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('channel-browser-join-7')))
+  })
 
-    // 새 검색어로 다시 실패 → 다시 시도 → 모두 「참여 중」이라 조작 요소가 없다
-    fireEvent.change(screen.getByTestId('channel-browser-search'), { target: { value: '공지' } })
+  test('다시 시도 성공 뒤 0건이면 검색 칸으로 초점이 간다', async () => {
+    let calls = 0
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, () => {
+          calls += 1
+          return calls === 1 ? HttpResponse.json({ message: 'boom' }, { status: 500 }) : HttpResponse.json([])
+        }),
+      ],
+    })
+
     await user.click(await screen.findByTestId('channel-browser-error-retry'))
-    await screen.findByTestId('channel-browser-row-8')
+    await screen.findByTestId('channel-browser-empty')
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('channel-browser-search')))
   })
 
@@ -189,5 +240,216 @@ describe('ChannelBrowser 긴 채널 이름 툴팁', () => {
     const name = row.querySelector('span.truncate') as HTMLElement
     expect(name.textContent).toContain('긴채널이름')
     expect(name).toHaveAttribute('title', name.textContent)
+  })
+})
+
+// 행 이동(WP-3104) — 호버 배경이 있는 행인데 눌러도 아무 일이 없던 것을, 이름 영역을 링크로 만들어 그 채널로 가게 한다.
+// 「참여」 단추는 링크 밖 형제라 눌러도 이동하지 않고 참여 요청만 보낸다(중첩 대화형 요소 금지).
+describe('ChannelBrowser 행 이동', () => {
+  test('참여 중 행의 이름을 누르면 그 채널로 가고 대화상자를 닫는다', async () => {
+    const onOpenChange = vi.fn()
+    const { user, location } = renderScreen(<ChannelBrowser open onOpenChange={onOpenChange} />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-open-7'))
+
+    expect(location()).toBe('/chat/channels/7')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  // 미참여 공개 채널은 메시지 조회가 403 이라 열어도 깨진 화면만 보인다 — 링크 없이 「참여」 단추만 둔다.
+  test('미참여 행에는 링크가 없고 「참여」 단추만 있다', async () => {
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 8, name: '공지', member: false })])],
+    })
+
+    expect(await screen.findByTestId('channel-browser-join-8')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-browser-open-8')).toBeNull()
+    expect(screen.queryByRole('link', { name: '공지' })).toBeNull()
+    // 이름은 링크 없이도 그대로 보인다.
+    expect(screen.getByTestId('channel-browser-row-8')).toHaveTextContent('공지')
+  })
+
+  test('참여가 성공하면 그 행이 링크가 된다', async () => {
+    let joined = false
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [
+        http.get(DISCOVER, () => HttpResponse.json([createChannel({ id: 8, name: '공지', member: joined })])),
+        http.post('/api/v1/messaging/channels/8/join', () => {
+          joined = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-join-8'))
+
+    const link = await screen.findByTestId('channel-browser-open-8')
+    expect(link).toHaveAttribute('href', '/chat/channels/8')
+    expect(screen.queryByTestId('channel-browser-join-8')).toBeNull()
+    // 「참여」 단추가 사라져도 초점이 body 로 떨어지지 않고 그 행 링크로 간다.
+    await waitFor(() => expect(link).toHaveFocus())
+  })
+
+  test.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(
+    '수식 키로 링크를 누르면(새 탭·창) 이 화면에서 이동하지 않고 대화상자를 닫지 않는다 — %o',
+    async (init) => {
+      const onOpenChange = vi.fn()
+      const { location } = renderScreen(<ChannelBrowser open onOpenChange={onOpenChange} />, {
+        path: '/chat',
+        handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+      })
+
+      fireEvent.click(await screen.findByTestId('channel-browser-open-7'), init)
+
+      expect(location()).toBe('/chat')
+      expect(onOpenChange).not.toHaveBeenCalled()
+    },
+  )
+
+  // 줄 전체가 칠해지므로 「참여 중」 글자를 눌러도 이름을 누른 것과 같아야 한다 — 눌리는 척만 하는 곳이 없게(WP-3104 리뷰).
+  test('참여 중 행의 「참여 중」 글자를 눌러도 그 채널로 간다', async () => {
+    const { user, location } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+
+    await user.click(await screen.findByText('참여 중'))
+
+    expect(location()).toBe('/chat/channels/7')
+  })
+
+  // 링크로 닫으면 초점을 여는 단추로 돌리지 않는다 — 돌리면 새 채널 화면 입력창의 자동 초점을 덮는다.
+  test('링크로 이동해 닫히면 초점이 여는 단추로 돌아가지 않고 새 채널 입력창에 남는다', async () => {
+    const { user, location } = renderScreen(<BrowserWithTrigger />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+    const trigger = screen.getByRole('button', { name: '탐색 열기' })
+
+    await user.click(trigger)
+    await user.click(await screen.findByTestId('channel-browser-open-7'))
+
+    expect(location()).toBe('/chat/channels/7')
+    await waitFor(() => expect(screen.queryByTestId('channel-browser')).toBeNull())
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '메시지 입력' })).toHaveFocus())
+    expect(trigger).not.toHaveFocus()
+  })
+
+  // 이미 연 채널을 다시 누르면 화면이 다시 그려지지 않아 입력창이 초점을 받지 않는다 — 그때는 여는 단추로 돌린다(초점이 body 로 떨어지지 않게).
+  test('지금 연 채널을 눌러 닫히면 받은 곳이 없어 초점이 여는 단추로 돌아간다', async () => {
+    const { user } = renderScreen(<BrowserWithTrigger />, {
+      path: '/chat/channels/7',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+    const trigger = screen.getByRole('button', { name: '탐색 열기' })
+
+    await user.click(trigger)
+    await user.click(await screen.findByTestId('channel-browser-open-7'))
+
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  test('참여 응답 전에 닫으면 다시 열어 입력하는 동안 초점을 빼앗지 않는다', async () => {
+    let releaseJoin: () => void = () => {}
+    let joined = false
+    let discoverCalls = 0
+    const { user } = renderScreen(<BrowserWithTrigger />, {
+      path: '/chat',
+      handlers: [
+        http.get(DISCOVER, () => {
+          discoverCalls += 1
+          return HttpResponse.json([createChannel({ id: 8, name: '공지', member: joined })])
+        }),
+        http.post('/api/v1/messaging/channels/8/join', async () => {
+          await new Promise<void>((resolve) => {
+            releaseJoin = resolve
+          })
+          joined = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+
+    await user.click(screen.getByRole('button', { name: '탐색 열기' }))
+    await user.click(await screen.findByTestId('channel-browser-join-8'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('channel-browser')).toBeNull())
+    releaseJoin()
+    await user.click(screen.getByRole('button', { name: '탐색 열기' }))
+    const search = await screen.findByTestId('channel-browser-search')
+    await user.click(search)
+    // 입력하면 목록을 다시 받는다 — 남은 참여 초점이 있으면 이때 링크로 초점을 빼앗는다.
+    const seen = discoverCalls
+    await user.type(search, '공')
+    await waitFor(() => expect(discoverCalls).toBeGreaterThan(seen))
+    await screen.findByTestId('channel-browser-open-8')
+
+    expect(search).toHaveFocus()
+  })
+
+  test('Esc 로 닫으면 초점이 여는 단추로 돌아간다', async () => {
+    const { user } = renderScreen(<BrowserWithTrigger />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+    const trigger = screen.getByRole('button', { name: '탐색 열기' })
+
+    await user.click(trigger)
+    await screen.findByTestId('channel-browser-open-7')
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  test('닫았다 다시 열면 검색어가 비어 있다', async () => {
+    const { user } = renderScreen(<BrowserWithTrigger />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+
+    await user.click(screen.getByRole('button', { name: '탐색 열기' }))
+    await user.type(await screen.findByTestId('channel-browser-search'), '공지')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('channel-browser')).toBeNull())
+    await user.click(screen.getByRole('button', { name: '탐색 열기' }))
+
+    expect(await screen.findByTestId('channel-browser-search')).toHaveValue('')
+  })
+
+  test('「참여」를 누르면 참여 요청만 하고 이동하지 않는다', async () => {
+    const onOpenChange = vi.fn()
+    let joinCalls = 0
+    const { user, location } = renderScreen(<ChannelBrowser open onOpenChange={onOpenChange} />, {
+      path: '/chat',
+      handlers: [
+        discoverHandler([], [createChannel({ id: 8, name: '공지', member: false })]),
+        http.post('/api/v1/messaging/channels/8/join', () => {
+          joinCalls += 1
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-join-8'))
+
+    await waitFor(() => expect(joinCalls).toBe(1))
+    expect(location()).toBe('/chat')
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  test('링크는 채널 이름을 접근 이름으로 갖는다', async () => {
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [discoverHandler([], [createChannel({ id: 7, name: '일반', member: true })])],
+    })
+
+    // 접근 이름은 아이콘·인원 수가 아니라 채널 이름이다 — 이름 span 의 title 이 아니라 글자로 계산돼 정확히 일치해야 한다.
+    const link = await screen.findByRole('link', { name: '일반' })
+    expect(link).toHaveAttribute('href', '/chat/channels/7')
   })
 })
