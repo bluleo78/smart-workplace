@@ -3,7 +3,7 @@
 // 본문 인라인 이미지 cid: → data URI 치환·첨부 목록 제외는 mailInbox.test.tsx 로 옮겼다(이미지 실제 디코딩(naturalWidth)은 jsdom 이 못 재 더 보지 않는다 — 다크 테스트가 data URI src 만 함께 본다).
 // 목록·검색(디바운스)·계정 안내·딥링크·계정 전환·읽음 반영·동기화·보기/안 읽은 메일만·빈 상태는
 // src/pages/mail/mailInbox.test.tsx(vitest, WP-984)가 지킨다.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import type { EmailMessageDetail } from '../../../src/types/mailMessage'
 import { conversationSummary, detail, mailAccount, summary } from '../../factories/mail.factory'
@@ -413,9 +413,17 @@ test.describe('받은편지함', () => {
     await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
     await stubMessages(page)
     await page.goto('/mail/1')
+    const hitAt = (x: number, y: number) =>
+      page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'), { x, y })
     const sw = (await page.getByTestId('mail-account-switcher').boundingBox())!
-    const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'), { x: sw.x + sw.width - 3, y: sw.y + sw.height / 2 })
-    expect(hit).not.toMatch(/-collapse$/)
+    expect(await hitAt(sw.x + sw.width - 3, sw.y + sw.height / 2), 'switcher').not.toMatch(/-collapse$/)
+    // 접기 단추 자신: 보이는 24×24 위·아래 5px 띠는 누르는 영역이고, 안쪽(사이드바) 3px 밖은 아니다.
+    const btn = (await page.getByTestId('sidebar-collapse').boundingBox())!
+    const cx = btn.x + btn.width / 2
+    expect(await hitAt(cx, btn.y - 3), '위 띠').toMatch(/-collapse$/)
+    expect(await hitAt(cx, btn.y + btn.height + 3), '아래 띠').toMatch(/-collapse$/)
+    // 보이는 단추의 안쪽(왼쪽) 가장자리 밖은 위·아래 띠 높이까지 포함해 어느 점도 접기 단추가 아니다 — 누르는 영역을 안쪽으로 넓히지 않았다.
+    for (const dy of [-4, 0, btn.height / 2, btn.height, btn.height + 4]) expect(await hitAt(btn.x - 3, btn.y + dy), `안쪽 밖 dy=${dy}`).not.toMatch(/-collapse$/)
   })
 
   // WP-3102 2차 리뷰 — 터치 영역(::after 사방 5px)이 필터 줄 스크롤 영역에 잘려 세로 스크롤이 생기면 안 된다(가로 태블릿 폭).
@@ -464,5 +472,14 @@ test.describe('받은편지함', () => {
     // 리뷰 지적 — 늘린 영역이 아래 제목 줄을 덮으면 제목을 눌러도 메일이 열리지 않는다. 단추 아랫선이 제목 윗선을 넘지 않는다.
     const subjectTop = (await row.getByTitle('프로젝트 회의 안내').boundingBox())!.y
     for (const btn of targets) expect((await btn.boundingBox())!.y + 32, 'bottom').toBeLessThanOrEqual(subjectTop + 0.5)
+    // 후속 리뷰 — hover 묶음의 이동 단추가 읽음 전환 단추와 윗선·아이콘 중심이 같다(한 줄에서 2px 어긋나 보이지 않게).
+    const toggleBox = (await targets[1].boundingBox())!
+    const moveBox = (await targets[2].boundingBox())!
+    expect(Math.abs(moveBox.y - toggleBox.y), '윗선').toBeLessThanOrEqual(0.5)
+    const center = async (btn: Locator) => {
+      const svg = (await btn.locator('svg').first().boundingBox())!
+      return svg.y + svg.height / 2
+    }
+    expect(Math.abs((await center(targets[2])) - (await center(targets[1]))), '아이콘 중심').toBeLessThanOrEqual(0.5)
   })
 })
