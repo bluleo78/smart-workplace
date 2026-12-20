@@ -1593,11 +1593,13 @@ it('graphTools_touchSize', () => {
   for (const name of ['축소', '확대']) {
     const b = within(zoom).getByRole('button', { name })
     expect(b.classList.contains('size-10')).toBe(true)
-    expect(b.classList.contains('@3xl/editor:size-6')).toBe(true)
+    expect(b.classList.contains('@3xl/editor:size-8')).toBe(true) // WP-3113: 최소 32×32 타깃, 도구 단추와 같은 높이
   }
   const fit = within(zoom).getByRole('button', { name: '맞춤' })
   expect(fit.classList.contains('h-10')).toBe(true)
-  expect(fit.classList.contains('@3xl/editor:h-6')).toBe(true)
+  expect(fit.classList.contains('@3xl/editor:h-8')).toBe(true)
+  // 패널 여백·테두리가 없어야 단추 윗선·아랫선이 도구 줄과 같다
+  expect(zoom).toHaveClass('p-0', 'border-0')
 })
 
 // WP-2091·WP-2179 — 노드 서랍 머리: 종류 아이콘·이름 제목, 탭 셋(설정·흐름·실행). 닫기 단추와 Esc 로 닫힌다

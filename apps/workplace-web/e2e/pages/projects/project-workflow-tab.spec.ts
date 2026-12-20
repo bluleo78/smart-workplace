@@ -1575,6 +1575,41 @@ test('workflowGraph_wideDrawerOpen_zoomStaysTopRight_minimapShown_1440', { tag: 
   expect(zoomBox.height).toBeLessThanOrEqual(40)
 })
 
+/**
+ * 그래프 툴바 배율 단추(축소·확대·맞춤) 크기·정렬(WP-3113) — 1440·1280 에서 모든 단추 높이 ≥ 32, 축소·확대 폭 ≥ 32,
+ * 배율 단추의 윗선·아랫선이 왼쪽 도구 단추와 ±1px 이내다. 단추가 작거나 패널 여백 때문에 어긋나면 한 줄 툴바가 들쭉날쭉해 눌러 맞추기 어려워 계측으로 고정한다.
+ */
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 820 }]) {
+  test(`workflowGraph_zoomButtons_sizeAndAlignWithTools_${viewport.width}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page)
+    await page.setViewportSize(viewport)
+    await page.goto('/projects/WP/workflow')
+    await expect(page.locator('.react-flow__node').first()).toBeVisible()
+
+    const zoom = page.getByTestId('workflow-graph-zoom')
+    // .all() 은 기다리지 않으므로 툴바 단추가 그려진 뒤에 모은다(노드보다 늦게 그려져도 흔들리지 않게)
+    await expect(page.getByTestId('workflow-graph-tools').getByRole('button').first()).toBeVisible()
+    const toolButtons = await page.getByTestId('workflow-graph-tools').getByRole('button').all()
+    expect(toolButtons.length).toBeGreaterThan(0)
+    const toolBoxes: Box[] = []
+    for (const button of toolButtons) toolBoxes.push((await button.boundingBox())!)
+    const zoomBoxes: Box[] = []
+    for (const name of ['축소', '확대', '맞춤']) zoomBoxes.push((await zoom.getByRole('button', { name }).boundingBox())!)
+
+    // 모든 단추 높이 ≥ 32, 축소·확대는 폭도 ≥ 32(맞춤은 글자 단추라 폭은 따로 재지 않는다)
+    for (const box of [...toolBoxes, ...zoomBoxes]) expect(box.height).toBeGreaterThanOrEqual(32)
+    expect(zoomBoxes[0].width).toBeGreaterThanOrEqual(32)
+    expect(zoomBoxes[1].width).toBeGreaterThanOrEqual(32)
+
+    // 윗선·아랫선 — 왼쪽 도구의 첫 단추 기준으로 배율 단추 셋이 모두 ±1px 이내
+    const reference = toolBoxes[0]
+    for (const box of zoomBoxes) {
+      expect(Math.abs(box.y - reference.y)).toBeLessThanOrEqual(1)
+      expect(Math.abs(box.y + box.height - (reference.y + reference.height))).toBeLessThanOrEqual(1)
+    }
+  })
+}
+
 /** 공통 복구 안내가 붙는 흐름 — 세 노드의 onError 가 모두 triage 로 가고, triage 는 시작 규칙으로도 닿는다(카드에 안내 한 줄이 더해져 넓어진다). */
 const RECOVERY_YAML = `schema: genia/workflow@1
 name: 복구 흐름
