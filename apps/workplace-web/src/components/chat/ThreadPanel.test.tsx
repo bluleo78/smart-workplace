@@ -164,6 +164,22 @@ describe('ThreadPanel — 화면 낭독기 식별(WP-2518)', () => {
   })
 })
 
+// WP-3103: 데스크톱 스레드 패널 닫기 단추도 최소 32px 클릭 타겟(size-8)을 확보한다.
+describe('ThreadPanel — 닫기 단추 타겟 크기 (WP-3103)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+  })
+
+  it('닫기 단추는 size-8 이고 h-6·w-6 이 아니다', () => {
+    renderPanel()
+    const closeBtn = screen.getByTestId('thread-close')
+    expect(closeBtn).toHaveClass('size-8')
+    expect(closeBtn).not.toHaveClass('h-6')
+    expect(closeBtn).not.toHaveClass('w-6')
+  })
+})
+
 describe('ThreadPanel — 열린 채 답글 도착 시 스레드 읽음 처리(WP-1470)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

@@ -215,6 +215,7 @@ export function MessageRow({
       data-message-toolbar=""
       className={`${toolbarPosition} ${MESSAGE_TOOLBAR_CLASS}`}
     >
+      {/* 데스크톱 hover 툴바 단추는 최소 클릭 타겟 32px(size-8) 로 통일한다 — 터치 기기는 MESSAGE_TOOLBAR_CLASS 가 44px 로 덮는다(WP-3103). */}
       {/* 낙관적 미확정 메시지(id<0)엔 리액션 불가 — 음수 id 로 POST 하면 실패하므로 숨김. 삭제된 메시지도 서버가 새 리액션을 거절한다(WP-665). */}
       {showEmoji && (
         <EmojiPicker
@@ -228,7 +229,7 @@ export function MessageRow({
         <Button
           size="icon"
           variant="ghost"
-          className="h-6 w-6"
+          className="size-8"
           aria-label="반응한 사람 보기"
           title="반응한 사람 보기"
           data-testid={`message-reactors-${m.id}`}
@@ -242,7 +243,7 @@ export function MessageRow({
         <Button
           size="icon"
           variant="ghost"
-          className="h-6 w-6"
+          className="size-8"
           aria-label="스레드"
           data-testid={`message-reply-${m.id}`}
           onClick={() => onOpenThread(m.id)}
@@ -256,7 +257,7 @@ export function MessageRow({
             ref={editButtonRef}
             size="icon"
             variant="ghost"
-            className="h-6 w-6"
+            className="size-8"
             aria-label={itemActionLabel(stripChatMarkdown(m.body), '메시지', '수정')}
             data-testid={`message-edit-${m.id}`}
             onClick={onStartEdit}
@@ -266,7 +267,7 @@ export function MessageRow({
           <Button
             size="icon"
             variant="ghost"
-            className="h-6 w-6"
+            className="size-8"
             aria-label={itemActionLabel(stripChatMarkdown(m.body), '메시지', '삭제')}
             data-testid={`message-delete-${m.id}`}
             onClick={onDelete}
@@ -279,7 +280,7 @@ export function MessageRow({
         <Button
           size="icon"
           variant="ghost"
-          className="h-6 w-6"
+          className="size-8"
           aria-label="더 보기"
           title="더 보기"
           aria-haspopup="menu"

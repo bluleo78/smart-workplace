@@ -241,3 +241,35 @@ describe('삭제된 메시지의 스레드 진입 (WP-2716)', () => {
     expect(screen.getByTestId('message-toolbar-11')).toBeInTheDocument()
   })
 })
+
+// WP-3103: hover 툴바의 모든 단추는 최소 32px 클릭 타겟(size-8)을 확보한다 — 터치 44px 덮어쓰기 규칙(pointer-coarse)도 함께 유지한다.
+describe('메시지 hover 툴바 단추 타겟 크기 (WP-3103)', () => {
+  test('이모지·반응한 사람·스레드·수정·삭제·더 보기 단추는 size-8 이고 h-6·w-6 이 아니다', () => {
+    renderRow({
+      id: 11,
+      authorId: 1,
+      currentUserId: 1,
+      onOpenThread: vi.fn(),
+      messageOverride: {
+        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }] as never,
+      },
+    })
+    const toolbar = screen.getByTestId('message-toolbar-11')
+    expect(toolbar).toHaveClass('pointer-coarse:[&_button]:size-11')
+
+    const actionIds = [
+      'message-11-react',
+      'message-reactors-11',
+      'message-reply-11',
+      'message-edit-11',
+      'message-delete-11',
+      'message-more-11',
+    ]
+    for (const testId of actionIds) {
+      const btn = screen.getByTestId(testId)
+      expect(btn).toHaveClass('size-8')
+      expect(btn).not.toHaveClass('h-6')
+      expect(btn).not.toHaveClass('w-6')
+    }
+  })
+})

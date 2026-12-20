@@ -102,10 +102,11 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         <div data-testid="thread-panel-header" className={subPaneHeaderClass}>
           {/* WP-2518: 제목 탐색용 h2 — 글자 스타일은 부모 subPaneHeaderClass 가 준다 */}
           <h2>스레드</h2>
+          {/* 데스크톱 최소 클릭 타겟 32px(size-8) 확보 — hover 툴바 액션과 닫기 버튼 크기를 맞춘다(WP-3103). */}
           <Button
             size="icon"
             variant="ghost"
-            className="h-6 w-6"
+            className="size-8"
             aria-label="스레드 닫기"
             data-testid="thread-close"
             onClick={onClose}
