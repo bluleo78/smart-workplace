@@ -240,7 +240,8 @@ function DesktopPageHeader({
           {icon != null && <div className="flex shrink-0 items-center">{icon}</div>}
           {leading}
           {title != null && <h1 className={cn(appTitleTextClass, 'truncate')}>{title}</h1>}
-          {title == null && srTitle && <h1 className="sr-only">{srTitle}</h1>}
+          {/* 숨김 h1 도 다른 화면의 h1 과 같은 페이지 제목 타이포 규격(15px/700)을 유지해 getComputedStyle 일관성을 지킨다(WP-3101). */}
+          {title == null && srTitle && <h1 className={cn(appTitleTextClass, 'sr-only')}>{srTitle}</h1>}
           {meta}
         </div>
         {/* 상단 가운데 단추 자리(WP-1611) — 제목 자리가 모자라면 TopCenterSlot 이 AI 동그라미·검색·「?」 상자를 여기로 옮긴다(다시 마운트 없이 — 포커스·검색 팔레트 유지).
