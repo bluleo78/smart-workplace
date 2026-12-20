@@ -20,6 +20,7 @@ import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses'
 import { useVersions } from '../../../hooks/queries/useVersions';
 import { useCanManageProjectOf } from '../../../hooks/useCanManageProject';
 import { parseFilters } from '../../../lib/issueFilters';
+import { canEditIssuesIn } from '../../../lib/projectPermissions';
 import type { IssueFilters } from '../../../types/issue';
 import type { MilestoneResponse } from '../../../types/milestone';
 import { ProjectStatusesGate } from '../components/ProjectStatusesGate';
@@ -89,7 +90,7 @@ export default function TimelinePage() {
   const issues = useMemo(() => (search.data?.pages ?? []).flatMap((p) => p.items), [search.data]);
   // 모바일 = 아젠다(WP-197), 데스크톱 = 간트 본문(TimelineGanttBody) — 간트 전용 조회·계산은 그 본문 안에서만 돈다.
   const isMobile = useIsMobile();
-  const readOnly = !(project.viewerIsMember ?? false);
+  const readOnly = !canEditIssuesIn(project);
   // 마일스톤 추가·수정·삭제는 버전·사이클처럼 프로젝트 OWNER(·ADMIN)만(WP-1008) — 이슈 막대 편집(멤버)과 따로 판정한다.
   const canManageMilestones = useCanManageProjectOf(key, project);
   // 기간을 바꾸면 간트를 새 기간 시작일로 옮긴다 — 새 기간이 화면 밖일 수 있어서. 전체(null)면 그대로.

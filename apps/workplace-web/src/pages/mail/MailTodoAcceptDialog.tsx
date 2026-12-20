@@ -17,8 +17,8 @@ import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
 import { ASSIGNEE_SECTION_HEADING_CLASS } from '@/lib/assigneeSections'
 import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
+import { canHoldMailTodo } from '@/lib/projectPermissions'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
-import type { ProjectResponse } from '@/types/project'
 
 import { isStaleMailTodoAcceptError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
 import { useAllProjects } from '../../hooks/queries/useProjects'
@@ -33,14 +33,6 @@ function buildAcceptBody(item: MailTodoSuggestion, projectKey: string, title: st
   // 이미 끝낸 일 — 켠 때만 싣는다(끄면 기존 요청과 같다, WP-2973).
   if (done) body.done = true
   return body
-}
-
-/**
- * 담을 수 있는 프로젝트인가 — 실제 멤버 역할(viewerRole, 부서 멤버 포함)이 있어야 한다. viewerIsMember 는 ADMIN 우회가 있어 쓰지 않는다.
- * viewerRole 을 모르는(undefined) 옛 응답은 viewerIsMember 로 본다(allIssuesParams 와 같은 대체 기준 — 서버가 담기 때 다시 검사한다).
- */
-function canHoldMailTodo(p: Pick<ProjectResponse, 'viewerRole' | 'viewerIsMember'>): boolean {
-  return p.viewerRole !== undefined ? p.viewerRole !== null : p.viewerIsMember
 }
 
 export function MailTodoAcceptDialog({

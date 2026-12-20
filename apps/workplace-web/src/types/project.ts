@@ -25,8 +25,8 @@ export interface ProjectResponse {
   // 현재 로그인 사용자가 이 프로젝트의 멤버(MEMBER/OWNER) 또는 ADMIN 인지 — 서버 계산 플래그.
   // 보드 drag-to-change-status, 이슈 생성 버튼 노출 게이트에 사용. 재파생 금지.
   viewerIsMember: boolean;
-  // 실제 멤버 역할(OWNER/MEMBER, 아니면 null) — viewerIsMember 와 달리 ADMIN 우회가 없다(WP-1011, 외부 AI 가 맡을 프로젝트 고르기).
-  viewerRole?: 'OWNER' | 'MEMBER' | null;
+  // 실제 멤버 역할(OWNER/MEMBER/VIEWER, 아니면 null) — viewerIsMember 와 달리 ADMIN 우회가 없다(WP-1011, 외부 AI 가 맡을 프로젝트 고르기).
+  viewerRole?: ProjectMemberRole | null;
   // 이 사용자가 프로젝트 버전을 만들고·고치고·출시할 수 있는지(WP-2264) — 서버 판정(테넌트 ADMIN·OWNER+project:manage·version:manage 멤버). 재파생 금지.
   // 구버전 서버는 undefined → 읽기 전용으로 본다.
   viewerCanManageVersions?: boolean;
@@ -42,7 +42,8 @@ export interface ProjectResponse {
 /** 상태 요약 간격(WP-1479) — 화면 「1시간」「2시간」「4시간」「하루 한 번」. */
 export type StatusSummaryInterval = 'H1' | 'H2' | 'H4' | 'DAILY';
 
-export type ProjectMemberRole = 'OWNER' | 'MEMBER';
+// VIEWER = 보기 전용(WP-3066) — 사람 멤버만 가질 수 있다.
+export type ProjectMemberRole = 'OWNER' | 'MEMBER' | 'VIEWER';
 
 export interface MemberResponse {
   userId: number;

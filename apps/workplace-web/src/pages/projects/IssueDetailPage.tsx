@@ -67,7 +67,7 @@ import { buildIssueDetailContext } from '../../lib/aiScreenContext/builders/issu
 import { extractApiError, isNotFoundOrForbiddenError } from '../../lib/api-error';
 import { issueDeleteChildrenWarning, issueDeleteEntityName } from '../../lib/issueDeleteText';
 import { releasesParentType } from '../../lib/issueTypeParentLink';
-import { isProjectOwner, workflowLockedNotice } from '../../lib/projectPermissions';
+import { isProjectOwner, isViewerOnly, viewerLockCopy, workflowLockedNotice } from '../../lib/projectPermissions';
 import { eulReul } from '../../lib/utils';
 import type { UpdateIssueRequest } from '../../types/issue';
 import { IssueChatButton } from './components/chat/IssueChatButton';
@@ -352,7 +352,12 @@ export default function IssueDetailPage() {
     ? { projectKey: key, issueNumber: issueNumber, currentUserId: user?.id, isOpenProject: project.data?.type === 'OPEN' }
     : undefined;
   // 워크플로 필드가 권한으로 막혔을 때 안내(WP-503) — 제목 아래 속성 줄 끝엔 짧은 표시(누르면 문구), 모바일 「속성」 시트 맨 위엔 문구 한 줄.
-  const lockedNotice = workflowLockedNotice(canEditWorkflow, canEditContent);
+  // 보기 전용 멤버(WP-3066)면 잠김 문구·힌트 글자·댓글 안내를 보기 전용 문구로 바꾼다(접수함 VIEWER 는 기존 그대로).
+  const viewerOnly = isViewerOnly(project.data);
+  const baseLockedNotice = workflowLockedNotice(canEditWorkflow, canEditContent);
+  const lockedNotice = baseLockedNotice && viewerOnly ? viewerLockCopy.notice : baseLockedNotice;
+  const lockedLabel = viewerOnly ? viewerLockCopy.hint : undefined;
+  const commentLockedMessage = viewerOnly ? viewerLockCopy.comment : undefined;
 
   // 삭제 — cascade soft-delete. childCount > 0 이면 AlertDialog 경고 문구에 자식 수 포함.
   // 성공 시 프로젝트 이슈 목록(이슈 탭)으로 이동 — 기본 탭이 개요라도(WP-1478) 목록으로 돌아가게 이슈 탭 표시를 싣는다. 권한(첨부자/OWNER) 검증은 백엔드가 수행.
@@ -698,7 +703,7 @@ export default function IssueDetailPage() {
                         ⛔ 차단됨
                       </span>
                     )}
-                    {lockedNotice && <WorkflowLockedHint message={lockedNotice} variant="inline" />}
+                    {lockedNotice && <WorkflowLockedHint message={lockedNotice} variant="inline" label={lockedLabel} />}
                   </div>
                 )}
               </div>
@@ -824,6 +829,7 @@ export default function IssueDetailPage() {
                 canReact={canComment}
                 hideComposer={isMobile}
                 commentLocked={!canComment}
+                commentLockedMessage={commentLockedMessage}
                 scrollToCommentId={postedCommentId}
                 onScrolledToComment={() => setPostedCommentId(null)}
                 linkedCommentId={linkedCommentId}
@@ -851,7 +857,7 @@ export default function IssueDetailPage() {
           {/* 편집 바가 떠 있는 동안에도 작성창은 언마운트하지 않고 숨긴다 — 쓰던 코멘트 초안·이탈 경고 상태 보존. */}
           <div hidden={editControls != null}>
             {!canComment ? (
-              <CommentLockedNotice />
+              <CommentLockedNotice message={commentLockedMessage} />
             ) : (
               <IssueCommentComposer
                 projectKey={key}

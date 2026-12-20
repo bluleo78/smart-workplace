@@ -24,7 +24,7 @@ import { useEpicPanelOpen } from '../../hooks/useEpicPanelOpen';
 import { useIssueGroupBy } from '../../hooks/useIssueGroupBy';
 import { buildIssueListContext } from '../../lib/aiScreenContext/builders/issue';
 import { parseFilters, parseView, toClientGroupBy, withDefaultIssueScope, withListOrder } from '../../lib/issueFilters';
-import { canCreateIssueIn, canManageProject, isProjectOwner } from '../../lib/projectPermissions';
+import { canCreateIssueIn, canEditIssuesIn, canManageProject, isProjectOwner } from '../../lib/projectPermissions';
 import type { ProjectResponse } from '../../types/project';
 import { EpicSidePanel } from './components/EpicSidePanel';
 import { IgnoredFilterNotice } from './components/IgnoredFilterNotice';
@@ -67,7 +67,7 @@ function TeamIssuesTab({ projectKey, project }: { projectKey: string; project: P
   const canCreateIssue = canCreateIssueIn(project);
   // 모바일은 드래그 대신 길게 누르기 액션(WP-193) — dnd-kit PointerSensor(distance 5)가 터치 스크롤과 충돌한다.
   // 길게 누르기 액션 권한은 드래그가 아니라 멤버 여부(isMember)다.
-  const isMember = project.viewerIsMember ?? false;
+  const isMember = canEditIssuesIn(project);
   const canDragStatus = isMember && !isMobile;
 
   return (

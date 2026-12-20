@@ -4,11 +4,15 @@ import { describe, expect, it } from 'vitest'
 import {
   canCreateIssueIn,
   canDeleteSavedView,
+  canEditIssuesIn,
+  canHoldMailTodo,
   canManageProject,
   copySourceProjects,
   isIntakeOnly,
   isProjectOwner,
+  isViewerOnly,
   selectableCreateProjects,
+  viewerLockCopy,
   workflowLockedNotice,
 } from './projectPermissions'
 
@@ -137,5 +141,44 @@ describe('copySourceProjects (WP-2976)', () => {
     const list = [p('나', 'TEAM', true), p('가', 'TEAM', true)]
     expect(copySourceProjects(list, false).map((x) => x.name)).toEqual(['가', '나'])
     expect(copySourceProjects(undefined, false)).toEqual([])
+  })
+})
+
+describe('보기 전용 판정 (WP-3066)', () => {
+  it('canEditIssuesIn — viewerIsMember 를 따르고 프로젝트 미로드면 false', () => {
+    expect(canEditIssuesIn({ viewerIsMember: true })).toBe(true)
+    expect(canEditIssuesIn({ viewerIsMember: false })).toBe(false)
+    expect(canEditIssuesIn(undefined)).toBe(false)
+  })
+
+  it('canCreateIssueIn — TEAM 의 비멤버(보기 전용 포함)는 false', () => {
+    expect(canCreateIssueIn({ type: 'TEAM', viewerIsMember: false })).toBe(false)
+    expect(canCreateIssueIn({ type: 'TEAM', viewerIsMember: true })).toBe(true)
+    expect(canCreateIssueIn({ type: 'OPEN', viewerIsMember: false })).toBe(true)
+  })
+
+  it('isViewerOnly — 접수함이 아닌 곳의 VIEWER 만 true(OPEN·MEMBER 는 false)', () => {
+    expect(isViewerOnly({ type: 'TEAM', viewerRole: 'VIEWER' })).toBe(true)
+    expect(isViewerOnly({ type: 'OPEN', viewerRole: 'VIEWER' })).toBe(false)
+    // viewerRole 은 ADMIN 우회가 없는 멤버 행 역할이라 VIEWER 행을 가진 회사 ADMIN 도 true 다(문구는 서버 플래그가 잠갔을 때만 쓴다).
+    expect(isViewerOnly({ type: 'TEAM', viewerRole: 'VIEWER' })).toBe(true)
+    expect(isViewerOnly({ type: 'TEAM', viewerRole: 'MEMBER' })).toBe(false)
+    expect(isViewerOnly(undefined)).toBe(false)
+  })
+
+  it('viewerLockCopy — 문구 고정', () => {
+    expect(viewerLockCopy).toEqual({
+      hint: '보기 전용',
+      notice: '보기 전용 멤버는 이슈를 바꿀 수 없습니다.',
+      comment: '보기 전용 멤버는 댓글을 달 수 없습니다',
+      chat: '보기 전용 멤버는 이 대화에 글을 쓸 수 없습니다.',
+    })
+  })
+
+  it('canHoldMailTodo — VIEWER 제외, 역할 모르면 viewerIsMember', () => {
+    expect(canHoldMailTodo({ viewerRole: 'VIEWER', viewerIsMember: false })).toBe(false)
+    expect(canHoldMailTodo({ viewerRole: 'MEMBER', viewerIsMember: true })).toBe(true)
+    expect(canHoldMailTodo({ viewerRole: null, viewerIsMember: false })).toBe(false)
+    expect(canHoldMailTodo({ viewerRole: undefined, viewerIsMember: true })).toBe(true)
   })
 })

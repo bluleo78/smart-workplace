@@ -18,7 +18,7 @@ import type { ChatMessageResponse, ChatThreadResponse } from '@/types/chat'
 
 import { createChatMember, createChatMessage, createChatThread } from '../../../e2e/factories/chat.factory'
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
-import { createAgentMember, createMember } from '../../../e2e/factories/project.factory'
+import { createAgentMember, createMember, createProject } from '../../../e2e/factories/project.factory'
 
 const THREAD_ID = 100
 const ME_ID = 1
@@ -142,6 +142,21 @@ describe('수정·권한', () => {
       '이 대화는 프로젝트 멤버와 이슈를 등록한 사람만 쓸 수 있습니다.',
     )
     expect(screen.queryByTestId('chat-composer')).not.toBeInTheDocument()
+  })
+
+  // WP-3066: 보기 전용 멤버(접수함이 아닌 프로젝트의 VIEWER)는 전용 안내를, OPEN 의 VIEWER 는 기존 안내를 본다.
+  test('canPost=false + TEAM VIEWER 면 보기 전용 안내를 보인다', async () => {
+    await openChat(thread({ canPost: false }), {
+      handlers: [http.get('/api/v1/projects/WP', () => HttpResponse.json(createProject({ type: 'TEAM', viewerRole: 'VIEWER', viewerIsMember: false })))],
+    })
+    expect(await screen.findByTestId('chat-composer-readonly')).toHaveTextContent('보기 전용 멤버는 이 대화에 글을 쓸 수 없습니다.')
+  })
+
+  test('canPost=false + OPEN VIEWER 면 기존 안내를 유지한다', async () => {
+    await openChat(thread({ canPost: false }), {
+      handlers: [http.get('/api/v1/projects/WP', () => HttpResponse.json(createProject({ type: 'OPEN', viewerRole: 'VIEWER', viewerIsMember: false })))],
+    })
+    expect(await screen.findByTestId('chat-composer-readonly')).toHaveTextContent('이 대화는 프로젝트 멤버와 이슈를 등록한 사람만 쓸 수 있습니다.')
   })
 })
 
