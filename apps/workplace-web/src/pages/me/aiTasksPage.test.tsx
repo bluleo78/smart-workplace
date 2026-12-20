@@ -706,8 +706,11 @@ describe('AI 위임 작업 AI별 보기', () => {
     expect(screen.getByTestId('ai-roster-chip-needs')).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(screen.getByTestId('ai-roster-chip-blocked'))
-    await screen.findByTestId('ai-agents-empty')
-    expect(screen.getByTestId('ai-agents-empty')).toHaveTextContent('이 상태의 AI가 없습니다.')
+    const empty = await screen.findByTestId('ai-agents-empty')
+    expect(empty.querySelector('svg')).not.toBeNull()
+    expect(empty).toHaveTextContent('이 상태의 AI가 없습니다')
+    expect(empty).toHaveTextContent('다른 상태 필터를 고르거나 필터를 지워 보세요.')
+    expect(screen.getByTestId('ai-agents-empty-reset')).toHaveTextContent('필터 지우기')
 
     await user.click(screen.getByTestId('ai-roster-chip-blocked'))
     await waitFor(() => expect(new URL(location(), 'http://x').searchParams.has('roster')).toBe(false))
@@ -738,9 +741,46 @@ describe('AI 위임 작업 AI별 보기', () => {
     expect(screen.getByTestId('ai-roster-count-working')).toHaveTextContent(/^1$/)
   })
 
-  test('나와 관련에 AI가 없으면 전체로 안내, 실패는 오류 안내', async () => {
-    renderAgents('/me/ai-tasks?view=agents', [])
-    expect(await screen.findByTestId('ai-agents-empty')).toHaveTextContent('「전체」에서 모든 AI를 볼 수 있습니다')
+  test('상태 필터 0건 빈 상태에서 「필터 지우기」를 누르면 roster 파라미터를 지우고 목록을 복구한다 (WP-3107)', async () => {
+    const { user, location } = renderAgents('/me/ai-tasks?view=agents&scope=all&roster=blocked')
+    const empty = await screen.findByTestId('ai-agents-empty')
+    expect(empty.querySelector('svg')).not.toBeNull()
+    expect(empty).toHaveTextContent('이 상태의 AI가 없습니다')
+    expect(empty).toHaveTextContent('다른 상태 필터를 고르거나 필터를 지워 보세요.')
+
+    await user.click(screen.getByTestId('ai-agents-empty-reset'))
+    await waitFor(() => {
+      const sp = new URL(location(), 'http://x').searchParams
+      expect(sp.has('roster')).toBe(false)
+      expect(sp.get('view')).toBe('agents')
+      expect(sp.get('scope')).toBe('all')
+    })
+    expect(rowOrder(document.body, /^ai-agent-\d+$/)).toHaveLength(4)
+  })
+
+  test('나와 관련에 AI가 없으면 4요소 안내와 「전체 보기」 버튼으로 scope=all 전환 (WP-3107)', async () => {
+    const { user, location, seen } = renderAgents('/me/ai-tasks?view=agents', [])
+    const empty = await screen.findByTestId('ai-agents-empty')
+    expect(empty.querySelector('svg')).not.toBeNull()
+    expect(empty).toHaveTextContent('내 관련 이슈를 진행 중인 AI가 없습니다')
+    expect(empty).toHaveTextContent('「전체」에서 모든 AI를 볼 수 있습니다.')
+
+    await user.click(screen.getByTestId('ai-agents-empty-all'))
+    await waitFor(() => {
+      const sp = new URL(location(), 'http://x').searchParams
+      expect(sp.get('scope')).toBe('all')
+      expect(sp.get('view')).toBe('agents')
+    })
+    await waitFor(() => expect(seen.at(-1)?.get('scope')).toBe('ALL'))
+  })
+
+  test('전체 범위에서도 AI 구성원이 없으면 버튼 없이 안내만 보인다 (WP-3107)', async () => {
+    renderAgents('/me/ai-tasks?view=agents&scope=all', [])
+    const empty = await screen.findByTestId('ai-agents-empty')
+    expect(empty.querySelector('svg')).not.toBeNull()
+    expect(empty).toHaveTextContent('AI 구성원이 없습니다')
+    expect(empty).toHaveTextContent('워크스페이스에 AI 구성원이 추가되면 여기에 표시됩니다.')
+    expect(within(empty).queryByRole('button')).not.toBeInTheDocument()
   })
 
   test('불러오기 실패는 오류 안내', async () => {
