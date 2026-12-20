@@ -37,6 +37,7 @@ public class ProjectRepository {
           PROJECT.REPOSITORY_URL,
           PROJECT.REPOSITORY_BRANCH,
           PROJECT.NON_MEMBER_COMMENT,
+          PROJECT.VIEWER_COMMENT,
           PROJECT.STATUS_SUMMARY_INTERVAL);
 
   /** 공통 매핑: SELECT 결과 → {@link ProjectRow}. OffsetDateTime → Instant 변환. */
@@ -56,6 +57,7 @@ public class ProjectRepository {
         r.get(PROJECT.REPOSITORY_URL),
         r.get(PROJECT.REPOSITORY_BRANCH),
         Boolean.TRUE.equals(r.get(PROJECT.NON_MEMBER_COMMENT)),
+        Boolean.TRUE.equals(r.get(PROJECT.VIEWER_COMMENT)),
         r.get(PROJECT.STATUS_SUMMARY_INTERVAL));
   }
 
@@ -264,6 +266,7 @@ public class ProjectRepository {
       String repositoryUrl,
       String repositoryBranch,
       Boolean nonMemberComment,
+      Boolean viewerComment,
       String statusSummaryInterval) {
     var step = dsl.update(PROJECT).set(PROJECT.UPDATED_AT, OffsetDateTime.now());
     if (name != null) step = step.set(PROJECT.NAME, name);
@@ -281,6 +284,10 @@ public class ProjectRepository {
     }
     if (nonMemberComment != null) {
       step = step.set(PROJECT.NON_MEMBER_COMMENT, nonMemberComment);
+    }
+    // 보기 전용 멤버 댓글(WP-3067) — null 이면 그대로 둔다.
+    if (viewerComment != null) {
+      step = step.set(PROJECT.VIEWER_COMMENT, viewerComment);
     }
     // 상태 요약 간격(WP-1479) — null 이면 그대로 둔다.
     if (statusSummaryInterval != null) {

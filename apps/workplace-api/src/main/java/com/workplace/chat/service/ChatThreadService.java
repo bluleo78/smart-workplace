@@ -61,7 +61,7 @@ public class ChatThreadService {
     var threadRow = threadRepo.findByIssueId(issue.id()).orElseThrow();
     // 댓글과 같은 쓰기 권한(보내면 자동 참여). 스레드 멤버십만으로는 쓸 수 없다 — 프로젝트에서 빠진 사람도 남아 있을 수 있다(WP-475).
     // 이 경로는 canRead 를 통과한 호출자만 오므로 멘션 AGENT 예외는 따로 보지 않는다(AGENT 는 화면을 쓰지 않는다).
-    boolean canPost = threadAccess.canWriteContent(issue.projectId(), issue.reporterId(), callerId);
+    boolean canPost = threadAccess.canPost(issue.projectId(), issue.reporterId(), callerId);
     UserSummary externalAgent = lookup.findFirstExternalAgent(issue.id()).orElse(null);
     return new ChatThreadResponse(
         threadId,

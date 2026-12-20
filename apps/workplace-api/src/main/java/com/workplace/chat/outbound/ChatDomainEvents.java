@@ -63,7 +63,60 @@ public final class ChatDomainEvents {
       // WP-1569: AI 질문 글에 보고와 함께 저장한 답 선택지(2~4개). 없으면 null — 질문이면 커밋 뒤 서버가 뽑아 채운다.
       List<String> options,
       // WP-2093: 이 글이 워크플로우 질문의 답이라 answered 이동이 돌아간 AI 노드에서 깨운 AI 담당 전부. 없으면 빈 목록.
-      List<Long> workflowWokenAgentIds) {
+      List<Long> workflowWokenAgentIds,
+      // WP-3067: 글쓴이가 내용 쓰기 권한자인지 — 「보기 전용 멤버 댓글」로 글만 쓰게 열린 보기 전용 멤버면 false. false 면 AI 를 깨우지
+      // 않는다(댓글 이벤트의 actorCanWriteContent 와 같은 뜻 — 챗으로 AI 에게 일을 시켜 이슈를 간접 변경하지 못하게).
+      boolean actorCanWriteContent) {
+
+    /** 글쓴이를 쓰기 권한자로 보는 기존 호출용 — 보기 전용 멤버가 아닌 모든 발행처(기존 시험 포함). */
+    public ChatMessageCreatedEvent(
+        long threadId,
+        long messageId,
+        long issueId,
+        String projectKey,
+        String issueKey,
+        String issueTitle,
+        String issueStatus,
+        String issueStatusName,
+        String issueBody,
+        UserSummary actor,
+        String body,
+        List<UserSummary> mentions,
+        List<ChatMessageAttachmentResponse> attachments,
+        List<DriveLinkResponse> driveLinks,
+        boolean question,
+        ChatMessageOrigin origin,
+        Instant occurredAt,
+        Long followUpAgentId,
+        IssueRecurrenceSummary recurrence,
+        Long implicitAgentId,
+        List<String> options,
+        List<Long> workflowWokenAgentIds) {
+      this(
+          threadId,
+          messageId,
+          issueId,
+          projectKey,
+          issueKey,
+          issueTitle,
+          issueStatus,
+          issueStatusName,
+          issueBody,
+          actor,
+          body,
+          mentions,
+          attachments,
+          driveLinks,
+          question,
+          origin,
+          occurredAt,
+          followUpAgentId,
+          recurrence,
+          implicitAgentId,
+          options,
+          workflowWokenAgentIds,
+          true);
+    }
 
     public ChatMessageCreatedEvent {
       // null 로 만들어도(테스트·다른 발행처) 빈 목록으로 맞춘다 — 판정 쪽이 null 검사 없이 쓰게.

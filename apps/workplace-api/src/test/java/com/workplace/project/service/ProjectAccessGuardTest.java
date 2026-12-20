@@ -223,6 +223,43 @@ class ProjectAccessGuardTest extends IntegrationTestBase {
     assertThat(accessGuard.isMemberOrAdmin(row, f.owner())).isTrue();
   }
 
+  /** 켠 프로젝트에서 VIEWER 멤버는 canComment 가 true — 내용 쓰기(canWriteContent)는 그대로 false(WP-3067). */
+  @Test
+  void viewer_on_canComment_true() {
+    var f = teamWithViewer();
+    setViewerComment(f.project().id(), true);
+    ProjectRow row = accessGuard.resolve(f.project().key());
+    assertThat(accessGuard.canComment(row, null, f.viewer())).isTrue();
+    assertThat(accessGuard.canWriteContent(row, null, f.viewer())).isFalse();
+  }
+
+  /** 끈(기본) 프로젝트에서 VIEWER 멤버는 canComment 가 false 다. */
+  @Test
+  void viewer_off_canComment_false() {
+    var f = teamWithViewer();
+    ProjectRow row = accessGuard.resolve(f.project().key());
+    assertThat(accessGuard.canComment(row, null, f.viewer())).isFalse();
+  }
+
+  /** 켜도 VIEWER 가 아닌 사람 판정은 그대로 — 소유자는 true, 멤버가 아닌 사람은 false. */
+  @Test
+  void non_viewer_unaffected() {
+    var f = teamWithViewer();
+    Long stranger = createUser("stranger");
+    setViewerComment(f.project().id(), true);
+    ProjectRow row = accessGuard.resolve(f.project().key());
+    assertThat(accessGuard.canComment(row, null, f.owner())).isTrue();
+    assertThat(accessGuard.canComment(row, null, stranger)).isFalse();
+  }
+
+  /** 시험에서 칸을 직접 바꾼다(서비스 경로는 ProjectServiceTest 가 검증). */
+  private void setViewerComment(Long projectId, boolean value) {
+    dsl.update(com.workplace.jooq.Tables.PROJECT)
+        .set(com.workplace.jooq.Tables.PROJECT.VIEWER_COMMENT, value)
+        .where(com.workplace.jooq.Tables.PROJECT.ID.eq(projectId))
+        .execute();
+  }
+
   /** viewerRole 은 VIEWER 를 그대로 돌려준다. */
   @Test
   void viewerRoleReturnsViewer() {

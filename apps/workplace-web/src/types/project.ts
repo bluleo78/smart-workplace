@@ -35,6 +35,8 @@ export interface ProjectResponse {
   repositoryBranch?: string | null;
   // 접수함(OPEN) 프로젝트에서 멤버가 아닌 사람도 이슈에 댓글을 달 수 있는지(WP-1495). 구버전 서버는 undefined.
   nonMemberComment?: boolean;
+  /** 보기 전용 멤버도 댓글·반응을 쓸 수 있는지(WP-3067). 구버전 서버는 없음. */
+  viewerComment?: boolean;
   // 개요 「프로젝트 상태」 AI 요약 갱신 간격(WP-1479). 구버전 서버는 undefined(서버 기본 H2).
   statusSummaryInterval?: StatusSummaryInterval;
 }
@@ -102,6 +104,8 @@ export interface UpdateProjectRequest {
   repositoryBranch?: string;
   // 비멤버 댓글 허용(WP-1495) — 소유자·ADMIN 만, OPEN 프로젝트만 켤 수 있다.
   nonMemberComment?: boolean;
+  /** 보기 전용 멤버도 댓글·반응을 쓸 수 있는지(WP-3067). 구버전 서버는 없음. */
+  viewerComment?: boolean;
   // 상태 요약 간격(WP-1479) — 소유자·ADMIN 만.
   statusSummaryInterval?: StatusSummaryInterval;
 }

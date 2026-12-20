@@ -34,6 +34,7 @@ class IssueChangeNotifierTest {
             null,
             null,
             false,
+            false,
             "H2");
 
     notifier.deleted(project, 21, 39L, 1L);
@@ -67,6 +68,7 @@ class IssueChangeNotifierTest {
             Instant.now(),
             null,
             null,
+            false,
             false,
             "H2");
 

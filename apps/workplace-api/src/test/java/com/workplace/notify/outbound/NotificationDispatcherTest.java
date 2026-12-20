@@ -325,6 +325,54 @@ class NotificationDispatcherTest {
             eq(NotificationType.ISSUE_CHAT_MENTION), eq(List.of(9L)), eq(1L), eq(20L), eq(null));
   }
 
+  /** WP-3067: 보기 전용 멤버(actorCanWriteContent=false)의 글은 AI 멘션 알림을 빼고 사람 멘션 알림은 그대로 낸다. */
+  @Test
+  void onChatMessageCreated_viewerPost_dropsAgentMentionKeepsHuman() {
+    dispatcher.onChatMessageCreated(
+        viewerOnly(
+            chatEvent(HUMAN_ACTOR, List.of(ASSIGNEE_B, AGENT_ACTOR), ChatMessageOrigin.USER)));
+
+    verify(service)
+        .createAndFanOut(
+            eq(NotificationType.ISSUE_CHAT_MENTION), eq(List.of(3L)), eq(1L), eq(20L), eq(null));
+  }
+
+  /** WP-3067: 보기 전용 멤버가 AI 만 멘션하면 알림 자체가 없다. */
+  @Test
+  void onChatMessageCreated_viewerPost_agentOnlyMention_noNotification() {
+    dispatcher.onChatMessageCreated(
+        viewerOnly(chatEvent(HUMAN_ACTOR, List.of(AGENT_ACTOR), ChatMessageOrigin.USER)));
+
+    verify(service, never()).createAndFanOut(any(), any(), any(), Mockito.anyLong(), any());
+  }
+
+  private static ChatMessageCreatedEvent viewerOnly(ChatMessageCreatedEvent e) {
+    return new ChatMessageCreatedEvent(
+        e.threadId(),
+        e.messageId(),
+        e.issueId(),
+        e.projectKey(),
+        e.issueKey(),
+        e.issueTitle(),
+        e.issueStatus(),
+        e.issueStatusName(),
+        e.issueBody(),
+        e.actor(),
+        e.body(),
+        e.mentions(),
+        e.attachments(),
+        e.driveLinks(),
+        e.question(),
+        e.origin(),
+        e.occurredAt(),
+        e.followUpAgentId(),
+        e.recurrence(),
+        e.implicitAgentId(),
+        e.options(),
+        e.workflowWokenAgentIds(),
+        false);
+  }
+
   /** 사람의 챗 글로 답변 필요에서 되돌린 AI 에게 ISSUE_CHAT_MENTION — 작성자를 행위자로(WP-1067). */
   @Test
   void onAgentsResumedByChatReply_notifiesResumedAgents() {

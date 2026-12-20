@@ -138,6 +138,7 @@ public final class OpenScenario {
         null,
         null,
         false,
+        false,
         "H2");
   }
 

@@ -308,10 +308,21 @@ public class NotificationDispatcher {
         case REPORT_QUESTION ->
             service.createAiQuestionAndFanOut(e.issueId(), mentioned, actorId(e.actor()));
         case USER -> {
-          if (!mentioned.isEmpty())
+          // WP-3067: 「보기 전용 멤버 댓글」로 글만 쓰는 보기 전용 멤버의 글은 AI 멘션 알림을 내지 않는다 — 외부 AI 는 이 알림으로 깨어나 일을
+          // 하므로, 알림을 내면 챗 글로 AI 를 시켜 이슈를 간접 변경하게 된다(ChatEventDispatcher 의 서버 AI 차단과 같은 보호). 사람 멘션은
+          // 그대로.
+          List<Long> targets =
+              e.actorCanWriteContent() || e.mentions() == null
+                  ? mentioned
+                  : e.mentions().stream()
+                      .filter(u -> !"AGENT".equals(u.kind()))
+                      .map(UserSummary::id)
+                      .distinct()
+                      .toList();
+          if (!targets.isEmpty())
             service.createAndFanOut(
                 NotificationType.ISSUE_CHAT_MENTION,
-                mentioned,
+                targets,
                 actorId(e.actor()),
                 e.issueId(),
                 null);

@@ -386,7 +386,33 @@ public class ProjectAccessGuard {
    */
   public boolean canComment(ProjectRow project, Long reporterId, Long callerId) {
     // 메모리 값 판정을 먼저 — 설정이 켜진 OPEN 이면 멤버십 조회 없이 끝난다.
-    return project.allowsNonMemberComment() || canWriteContent(project, reporterId, callerId);
+    return project.allowsNonMemberComment()
+        || canWriteContent(project, reporterId, callerId)
+        || viewerMayComment(project, callerId);
+  }
+
+  /**
+   * 「보기 전용 멤버 댓글」 설정(WP-3067)이 켜진 프로젝트의 보기 전용(VIEWER) 멤버인가. 쓰기 권한(canWriteContent·isMemberOrAdmin)은
+   * 건드리지 않고 댓글·반응·이슈 챗 글쓰기 판정에만 더하는 한 항이다 — 이슈 본문·상태·담당자·첨부는 계속 막힌다.
+   */
+  public boolean viewerMayComment(ProjectRow project, Long callerId) {
+    return project.allowsViewerComment() && isViewerMember(project.id(), callerId);
+  }
+
+  /**
+   * 이슈 챗 글쓰기·자기 글 고치기 판정(WP-3067) — 내용 쓰기 권한이 있거나 「보기 전용 멤버 댓글」이 켜진 보기 전용 멤버. 챗 첨부·멤버 관리는 이 판정이 아니라
+   * {@link #canWriteContent} 를 그대로 쓴다.
+   */
+  public boolean canPostChat(ProjectRow project, Long reporterId, Long callerId) {
+    return canWriteContent(project, reporterId, callerId) || viewerMayComment(project, callerId);
+  }
+
+  /** projectId 로 프로젝트를 찾아 {@link #canPostChat(ProjectRow, Long, Long)} 판정. 프로젝트가 없으면 false. */
+  public boolean canPostChat(long projectId, Long reporterId, Long callerId) {
+    return projectRepository
+        .findById(projectId)
+        .map(project -> canPostChat(project, reporterId, callerId))
+        .orElse(false);
   }
 
   /** {@link #canComment} 가 거짓이면 던진다 — 볼 수 없으면 404(숨김), 볼 수 있는데 자격이 없으면 403. */

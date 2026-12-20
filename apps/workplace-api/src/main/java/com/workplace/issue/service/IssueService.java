@@ -1274,7 +1274,12 @@ public class IssueService {
     boolean canWorkflow = memberOrAdmin;
     boolean canContent = memberOrAdmin || ("OPEN".equals(project.type()) && isReporter);
     // 댓글 = 내용 쓰기 권한 또는 설정을 켠 OPEN(WP-1495) — 위에서 계산한 canContent 를 재사용해 중복 조회를 피한다.
-    boolean canComment = canContent || project.allowsNonMemberComment();
+    // 보기 전용 멤버 댓글 설정(WP-3067)이 켜졌으면 VIEWER 도 true — 서버 판정 canComment 와 같은 항이다(ADMIN 은 이미
+    // memberOrAdmin).
+    boolean canComment =
+        canContent
+            || project.allowsNonMemberComment()
+            || (project.allowsViewerComment() && "VIEWER".equals(viewerRole));
     // 보기 전용 멤버는 접수함(OPEN) 밖에서 자기 이슈도 지울 수 없다(WP-3065).
     boolean blockedViewer = ProjectAccessGuard.isViewerBlockedAs(project, viewerRole);
     boolean canDelete =

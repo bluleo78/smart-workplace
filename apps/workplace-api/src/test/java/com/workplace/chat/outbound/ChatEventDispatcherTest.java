@@ -66,6 +66,59 @@ class ChatEventDispatcherTest {
         .pickActingAgent(any(), any());
   }
 
+  /**
+   * WP-3067: 보기 전용 멤버(actorCanWriteContent=false)의 글은 AI 를 멘션해도 발사하지 않고, 쓰기 권한자의 같은 글은 발사한다(회귀).
+   */
+  @Test
+  void 보기_전용_멤버의_글은_AI_를_깨우지_않는다() {
+    var base = event(HUMAN, List.of(AGENT));
+    dispatcher.onChatMessageCreated(withWriter(base, false));
+    verify(client, never()).publish(any());
+
+    dispatcher.onChatMessageCreated(withWriter(base, true));
+    verify(client, times(1)).publish(any());
+  }
+
+  /** 멘션 없이 암묵 응답 AI 만 있는 글도 보기 전용 멤버면 깨우지 않는다. */
+  @Test
+  void 보기_전용_멤버의_글은_암묵_응답_AI_도_깨우지_않는다() {
+    internalAgents(AGENT.id());
+    when(resolver.pickActingAgentId(any(), any())).thenReturn(AGENT.id());
+    var base = implicitEvent(HUMAN, null, AGENT.id());
+    dispatcher.onChatMessageCreated(withWriter(base, false));
+    verify(client, never()).publish(any());
+
+    dispatcher.onChatMessageCreated(withWriter(base, true));
+    verify(client, times(1)).publish(any());
+  }
+
+  private static ChatMessageCreatedEvent withWriter(ChatMessageCreatedEvent e, boolean writer) {
+    return new ChatMessageCreatedEvent(
+        e.threadId(),
+        e.messageId(),
+        e.issueId(),
+        e.projectKey(),
+        e.issueKey(),
+        e.issueTitle(),
+        e.issueStatus(),
+        e.issueStatusName(),
+        e.issueBody(),
+        e.actor(),
+        e.body(),
+        e.mentions(),
+        e.attachments(),
+        e.driveLinks(),
+        e.question(),
+        e.origin(),
+        e.occurredAt(),
+        e.followUpAgentId(),
+        e.recurrence(),
+        e.implicitAgentId(),
+        e.options(),
+        e.workflowWokenAgentIds(),
+        writer);
+  }
+
   /** WP-386: 이슈 채팅 이벤트에 조직 + 그 프로젝트 공용 메모리를 싣는다. */
   @Test
   void 공용_메모리를_payload_에_싣는다() {
