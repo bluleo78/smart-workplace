@@ -427,7 +427,7 @@ export default function App() {
                   <Route path="settings/tokens" element={<TokenSettingsPage />} />
                   <Route path="settings/my-shares" element={<MySharesPage />} />
 
-                  {/* 워크스페이스 관리 — AdminRoute 가 ADMIN 역할 검증 후 통과 */}
+                  {/* 워크스페이스 관리 — AdminRoute 가 ADMIN 역할이거나 화면별 권한(lib/adminAccess 표)이 있을 때 통과, 아니면 「권한 없음」 안내(WP-3108) */}
                   <Route element={<AdminRoute />}>
                     <Route path="settings/users" element={<UserListPage />} />
                     <Route path="settings/users/:id" element={<UserDetailPage />} />
@@ -436,10 +436,9 @@ export default function App() {
                     <Route path="settings/sso" element={<SsoSettingsPage />} />
                     {/* WP-3037 회사 휴무일 */}
                     <Route path="settings/holidays" element={<HolidaySettingsPage />} />
-                    {/* 앱 설정(WP-887) — 앱마다 한 화면. 옛 노트 공유 주소는 새 주소로 보낸다. */}
+                    {/* 앱 설정(WP-887) — 앱마다 한 화면. 옛 노트 공유 주소의 리다이렉트는 아래 「호환 리다이렉트」에 있다. */}
                     <Route path="settings/apps/work" element={<WorkAppSettingsPage />} />
                     <Route path="settings/apps/wiki" element={<WikiSharingPage />} />
-                    <Route path="settings/wiki-sharing" element={<Navigate to="/settings/apps/wiki" replace />} />
                     <Route path="settings/audit-logs" element={<AuditLogListPage />} />
                     <Route path="settings/help-metrics" element={<HelpMetricsPage />} />
                     <Route path="settings/ai-status" element={<AiStatusOverviewPage />} />
@@ -449,12 +448,14 @@ export default function App() {
                     <Route path="settings/agents/locations" element={<AgentManagementPage />} />
                     <Route path="settings/agents/accounts" element={<AgentManagementPage />} />
                     <Route path="settings/agents/:id" element={<AgentDetailPage />} />
-                    <Route path="settings/agent-locations" element={<Navigate to="/settings/agents/locations" replace />} />
                   </Route>
                 </Route>
 
                 {/* 호환 리다이렉트 — 구 경로 흡수 */}
                 <Route path="profile" element={<Navigate to="/settings/profile" replace />} />
+                {/* 관리 화면의 옛 주소 — 리다이렉트 자체는 가드가 필요 없고 도착지 화면이 AdminRoute 로 가드한다(WP-3108). */}
+                <Route path="settings/wiki-sharing" element={<Navigate to="/settings/apps/wiki" replace />} />
+                <Route path="settings/agent-locations" element={<Navigate to="/settings/agents/locations" replace />} />
                 <Route path="admin/*" element={<AdminRedirect />} />
 
                 {/* 없는 주소 — 앱 셸(사이드바·헤더·main) 안에서 그려 다른 메뉴로 바로 갈 수 있게 한다(WP-924).
