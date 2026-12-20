@@ -1087,3 +1087,26 @@ test('폭이 바뀌면 본문 제목 관찰을 다시 건다 (WP-3070 리뷰 후
   expect(liveAfter[0]).not.toBe(liveBefore[0])
   expect(liveBefore[0].observed.size).toBe(0)
 })
+
+// ── 좁은 폭 상세 스크롤 영역(WP-3088) ─────────────────────────────
+// 좁은 폭(모바일)에서 상세 카드가 길 때 상단 뒤로가기 바(MobileDetailBar)는 고정하고
+// 상세 본문(ContactDetailPanel)만 세로 스크롤되도록 독립 스크롤 컨테이너를 둔다.
+test('좁은 폭 상세에서는 MobileDetailBar 밖에 두고 본문만 스크롤 영역에 담는다 (WP-3088)', async () => {
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=external:100', [
+    emptyTree(),
+    listHandler([]),
+    http.get('/api/v1/contacts/external/100', () => HttpResponse.json(externalDetail())),
+  ])
+  const externalCard = await screen.findByTestId('contact-detail-external')
+  const detail = screen.getByTestId('contact-detail')
+  const backBar = screen.getByTestId('contact-back')
+  const scroll = screen.getByTestId('contact-detail-scroll')
+
+  // 상세 칸 자체가 flex-col + min-h-0 이어야 자식 스크롤 영역이 높이를 넘기지 않고 줄어든다.
+  expect(detail).toHaveClass('min-h-0', 'flex-col')
+  // 상단 바(contact-back)는 스크롤 영역 밖에 고정되고, 상세 카드만 스크롤 영역 안에 들어간다.
+  expect(scroll).not.toContainElement(backBar)
+  expect(scroll).toHaveClass('overflow-y-auto', 'flex-1', 'min-h-0')
+  expect(scroll).toContainElement(externalCard)
+})
