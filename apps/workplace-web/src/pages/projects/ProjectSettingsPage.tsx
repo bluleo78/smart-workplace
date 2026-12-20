@@ -208,11 +208,11 @@ export default function ProjectSettingsPage() {
 
           {/* 연결된 저장소(WP-1011) — AI 가 이슈를 처리할 코드 저장소. 기본 정보와 같은 권한으로 고친다. */}
           {/* key — 다른 프로젝트로 옮기면 새로 띄워, 저장하지 않은 입력이 그 프로젝트로 넘어가지 않게(둘 다 빈 저장소면 값이 같아 맞추지 않는다). */}
-          {project.data && <RepositorySettings key={project.data.key} project={project.data} canManage={canManage} />}
+          {project.data && <RepositorySettings key={`repo-${project.data.key}`} project={project.data} canManage={canManage} />}
 
-          {/* 댓글(WP-1495·WP-3067) — 개인 프로젝트가 아니면: 보기 전용 멤버(팀·접수함), 비멤버(접수함만)의 댓글 허용. */}
+          {/* 댓글(WP-1495·WP-3067) — key 는 저장소 구역과 같은 형제라 접두어로 구분한다(같은 키면 옮길 때 구역이 겹쳐 그려진다). 개인 프로젝트가 아니면: 보기 전용 멤버(팀·접수함), 비멤버(접수함만)의 댓글 허용. */}
           {!isPersonal && project.data && (
-            <CommentPermissionSettings key={project.data.key} project={project.data} canManage={canManage} />
+            <CommentPermissionSettings key={`comment-${project.data.key}`} project={project.data} canManage={canManage} />
           )}
 
           {/* WP-386: 공용 AI 메모리 — 설정 › AI 비서 › 메모리 「공용 메모리」에서 관리(개인 프로젝트는 공유 대상이 아니라 숨김). */}
