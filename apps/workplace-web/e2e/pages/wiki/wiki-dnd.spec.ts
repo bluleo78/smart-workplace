@@ -47,13 +47,15 @@ async function dragRowTo(
   if (!sourceBox) throw new Error(`${sourceName} bounding box 없음`)
   const box = await target.boundingBox()
   if (!box) throw new Error(`${targetName} bounding box 없음`)
-  await source.hover()
+  // 행 오른쪽의 호버 액션 단추(size-8, WP-3096)가 가운데를 덮을 수 있어 왼쪽(제목 글자 쪽)을 잡는다.
+  const startX = 24
+  await source.hover({ position: { x: startX, y: Math.min(12, sourceBox.height / 2) } })
   await page.mouse.down()
   await page.mouse.move(0, 0)
-  // 가로는 시작점(source 중앙) 기준으로 dx 만큼만 이동한다 — delta.x 가 정확히 dx 가 되어야
+  // 가로는 시작점(source 왼쪽 잡은 자리 startX) 기준으로 dx 만큼만 이동한다 — delta.x 가 정확히 dx 가 되어야
   // 들여쓰기 깊이가 예측 가능하다(대상 행 중앙 기준으로 잡으면 행마다 다른 들여쓰기가 섞인다).
   // 세로는 대상 행 상단 근처(약간 위)로 — 그 행 위치에 드롭되도록.
-  await page.mouse.move(sourceBox.x + sourceBox.width / 2 + dx, box.y + 2, { steps: 12 })
+  await page.mouse.move(sourceBox.x + startX + dx, box.y + 2, { steps: 12 })
   await dropDnd(page)
 }
 
@@ -343,7 +345,8 @@ test('위키 사이드바 — 날짜 묶음 안 페이지: 같은 부모 안 재
   const dateRow = page.getByRole('button', { name: '2026-12-08', exact: true })
   const dateBox = await dateRow.boundingBox()
   if (!dateBox) throw new Error('2026-12-08 bounding box 없음')
-  await dateRow.hover()
+  // 행 오른쪽의 호버 액션 단추(size-8, WP-3096)가 가운데를 덮을 수 있어 왼쪽(제목 글자 쪽)을 잡는다.
+  await dateRow.hover({ position: { x: 24, y: Math.min(12, dateBox.height / 2) } })
   await page.mouse.down()
   await page.mouse.move(dateBox.x + dateBox.width / 2, dateBox.y + dateBox.height / 2 - 40, { steps: 8 })
   await expect(page.locator('[data-testid^="wiki-tree-group-"]')).toHaveCount(0)

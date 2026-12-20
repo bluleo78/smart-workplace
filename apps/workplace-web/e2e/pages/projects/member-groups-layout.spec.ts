@@ -10,7 +10,8 @@ import { mockProjectSettings } from '../../fixtures/project-settings-mocks'
 const LONG_DEPT = '디지털전환추진본부 클라우드플랫폼사업부 인프라운영팀 차세대데이터센터구축TF 운영지원파트'
 
 test.describe('조직 행', () => {
-  test.use({ viewport: { width: 1440, height: 900 } })
+  // 높이 1400 — 설정 화면에 댓글 설정(WP-3067)이 더해져 길어져 멤버 표가 900px 밖으로 밀리지 않게 한다.
+  test.use({ viewport: { width: 1440, height: 1400 } })
 
   test('이름이 아주 긴 조직이 있어도 멤버 표가 칸을 넘지 않고 모든 행의 제거가 화면 안에 보인다 (WP-1130)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await mockProjectSettings(page, [

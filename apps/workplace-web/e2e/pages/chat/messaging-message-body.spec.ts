@@ -481,8 +481,8 @@ test.describe('메시지 좌/우 분리', () => {
     await page.getByTestId('message-30').hover()
     await expect(page.getByTestId('message-edit-30')).toBeVisible()
     await expect(page.getByTestId('message-delete-30')).toBeVisible()
-    // 마우스(fine 포인터)에서는 버튼이 기존 24px 그대로다(44px 는 터치 전용).
-    expect((await box(page, 'message-edit-30')).height).toBe(24)
+    // 마우스(fine 포인터)에서는 버튼이 최소 클릭 타겟 32px(size-8, WP-3103)이다(44px 는 터치 전용).
+    expect((await box(page, 'message-edit-30')).height).toBe(32)
   })
 
   // 같은 채널 setup 의 읽기 위주 단언(반응 칩 정렬·수정됨/삭제됨·수정 에디터 폭)을 한 테스트로 본다 — 단계마다 soft 로 실패 위치가 드러난다(WP-2419).
