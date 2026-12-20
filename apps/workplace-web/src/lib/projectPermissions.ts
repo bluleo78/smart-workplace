@@ -8,7 +8,40 @@ import type { SavedViewResponse } from '../types/savedView'
  */
 export function canCreateIssueIn(project: Pick<ProjectResponse, 'type' | 'viewerIsMember'> | undefined): boolean {
   if (!project) return false
-  return project.type === 'OPEN' || project.viewerIsMember
+  return project.type === 'OPEN' || canEditIssuesIn(project)
+}
+
+/**
+ * 이 프로젝트의 이슈를 바꿀 수 있는가(WP-3066) — 서버 플래그 viewerIsMember 하나로 판정한다.
+ * 보기 전용(VIEWER) 멤버는 서버가 false 를 내리므로 보드 드래그·행 메뉴·타임라인 편집이 함께 잠긴다. 프로젝트 미로드면 false.
+ */
+export function canEditIssuesIn(project: Pick<ProjectResponse, 'viewerIsMember'> | undefined): boolean {
+  return project?.viewerIsMember ?? false
+}
+
+/**
+ * 보기 전용 멤버로 보고 있는가(WP-3066) — 접수함(OPEN)이 아닌 프로젝트에서 viewerRole 이 VIEWER 일 때만.
+ * OPEN 의 VIEWER 는 기존 「멤버만」 문구를 그대로 쓴다. 프로젝트 응답의 viewerRole 은 ADMIN 우회가 없는 멤버 행 역할이라
+ * 회사 ADMIN 도 VIEWER 행이 있으면 true 다 — 보기 전용 문구는 서버가 해당 동작을 잠갔을 때(viewerCan*=false·canPost=false)만 쓰므로 ADMIN 에게는 보이지 않아 무해하다.
+ */
+export function isViewerOnly(project: Pick<ProjectResponse, 'type' | 'viewerRole'> | undefined): boolean {
+  return project != null && project.type !== 'OPEN' && project.viewerRole === 'VIEWER'
+}
+
+/** 보기 전용 잠금 문구(WP-3066) — 잠김 표시·팝오버·댓글 안내·챗 안내가 같은 글을 쓴다. */
+export const viewerLockCopy = {
+  hint: '보기 전용',
+  notice: '보기 전용 멤버는 이슈를 바꿀 수 없습니다.',
+  comment: '보기 전용 멤버는 댓글을 달 수 없습니다',
+  chat: '보기 전용 멤버는 이 대화에 글을 쓸 수 없습니다.',
+} as const
+
+/**
+ * 메일 할 일을 담을 수 있는 프로젝트인가 — 실제 멤버 역할(viewerRole, 부서 멤버 포함)이 있어야 한다. viewerIsMember 는 ADMIN 우회가 있어 쓰지 않는다.
+ * 보기 전용(VIEWER)은 이슈를 만들 수 없어 뺀다(WP-3066). viewerRole 을 모르는(undefined) 옛 응답은 viewerIsMember 로 본다.
+ */
+export function canHoldMailTodo(p: Pick<ProjectResponse, 'viewerRole' | 'viewerIsMember'>): boolean {
+  return p.viewerRole !== undefined ? p.viewerRole != null && p.viewerRole !== 'VIEWER' : p.viewerIsMember
 }
 
 /**

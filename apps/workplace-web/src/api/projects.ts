@@ -1,6 +1,7 @@
 // 프로젝트 / 멤버 API 클라이언트.
 
 import type { PageResponse } from '../types/common';
+import type { IssueSearchResponse } from '../types/issue';
 import type {
   AddMemberRequest,
   CreateProjectRequest,
@@ -31,6 +32,14 @@ export const projectsApi = {
   // 멤버가 담당 중인 이슈 수 — 제거 확인창의 영향 안내(WP-488).
   memberAssignedIssueCount: (key: string, userId: number) =>
     client.get<{ count: number }>(`/projects/${key}/members/${userId}/assigned-issue-count`).then((r) => r.data.count),
+  // 멤버가 지금 담당 중인 열린(TODO·IN_PROGRESS) 이슈 수 — 「보기 전용으로 바꾸기」 확인창의 영향 안내(WP-3066).
+  // 한 쪽(50개)만 받아 세고, 더 있으면 more=true 로 「50개 넘게」 라고 알린다(정확한 수는 필요 없다).
+  memberOpenAssignedIssues: (key: string, userId: number) =>
+    client
+      .get<IssueSearchResponse>(`/projects/${key}/issues`, {
+        params: { assignee: userId, status: 'TODO,IN_PROGRESS', size: 50 },
+      })
+      .then((r) => ({ count: r.data.items.length, more: r.data.hasMore })),
 
   // 멤버로 둔 조직도 부서(WP-1057) — 팀 프로젝트(TEAM·OPEN)만. 역할은 MEMBER 고정이라 역할 변경 API 는 없다.
   listMemberGroups: (key: string) => client.get<ProjectMemberGroup[]>(`/projects/${key}/member-groups`),

@@ -4,6 +4,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useProject } from '@/hooks/queries/useProjects'
+import { projectRoleLabel } from '@/lib/projectRoles'
 import { showsLoadError } from '@/lib/queryFailure'
 
 import { WidgetError } from './WidgetError'
@@ -95,7 +96,7 @@ function ProjectDetailContent({ projectKey }: { projectKey: string }) {
                   <span className="text-xs font-medium">{m.name}</span>
                   {/* 역할 */}
                   <span className="text-xs text-muted-foreground">
-                    {m.role === 'OWNER' ? '소유자' : '멤버'}
+                    {projectRoleLabel(m.role)}
                   </span>
                 </li>
               ))}

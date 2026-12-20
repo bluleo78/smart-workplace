@@ -449,10 +449,11 @@ function CommentAppLinkCards({ commentId, body }: { commentId: number; body: str
 }
 
 /** 댓글 입력이 잠겼을 때 입력 대신 보이는 안내(WP-1495) — 데스크톱 목록 아래와 모바일 하단 막대가 함께 쓴다(문구 한 곳). */
-export function CommentLockedNotice() {
+// WP-3066: message 로 보기 전용 멤버에게 다른 문구를 보인다(기본은 지금 문구).
+export function CommentLockedNotice({ message = '이 프로젝트 멤버만 댓글을 달 수 있습니다' }: { message?: string }) {
   return (
     <p className="text-sm text-muted-foreground" data-testid="comment-locked-notice">
-      이 프로젝트 멤버만 댓글을 달 수 있습니다
+      {message}
     </p>
   );
 }
@@ -531,6 +532,7 @@ export function IssueCommentList({
   canReact,
   hideComposer = false,
   commentLocked = false,
+  commentLockedMessage,
   order = DEFAULT_ACTIVITY_ORDER,
   scrollToCommentId = null,
   onScrolledToComment,
@@ -548,6 +550,8 @@ export function IssueCommentList({
   hideComposer?: boolean;
   /** 댓글 권한이 없을 때(WP-1495) — 참이면 작성창 대신 안내를 그린다. */
   commentLocked?: boolean;
+  /** 잠김 안내 문구 — 보기 전용 멤버용(WP-3066). 없으면 기본 문구. */
+  commentLockedMessage?: string;
   /** 보이는 순서(WP-1016) — comments 는 늘 오래된 순으로 받는다. */
   order?: ActivityOrder;
   /** 모바일 하단 작성창으로 방금 쓴 코멘트 id — 목록에 나타나면 그리로 스크롤한다(WP-1016). */
@@ -719,7 +723,7 @@ export function IssueCommentList({
   const composer = !hideComposer && (
     <div key="composer" className="space-y-2">
       {commentLocked
-        ? <CommentLockedNotice />
+        ? <CommentLockedNotice message={commentLockedMessage} />
         : <IssueCommentComposer projectKey={projectKey} issueNumber={issueNumber} issueId={issueId} onBodyPosted={handleBodyPosted} />}
     </div>
   );

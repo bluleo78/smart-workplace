@@ -20,6 +20,7 @@ import { useDeleteChatMessage } from '../../../../hooks/queries/useDeleteChatMes
 import { useIssue } from '../../../../hooks/queries/useIssue';
 import { useMarkChatRead } from '../../../../hooks/queries/useMarkChatRead';
 import { useProjectMembers } from '../../../../hooks/queries/useProjectMembers';
+import { useProject } from '../../../../hooks/queries/useProjects';
 import { useUpdateChatMessage } from '../../../../hooks/queries/useUpdateChatMessage';
 import { useAiWorkingBubbles } from '../../../../hooks/useAiWorkingBubbles';
 import { useAuth } from '../../../../hooks/useAuth';
@@ -27,6 +28,7 @@ import { onChatTyping, onThreadProgress } from '../../../../hooks/useChatStream'
 import { useIsTouchShell } from '../../../../hooks/useIsTouchShell';
 import { agentQuestionWorks } from '../../../../lib/agentWork';
 import { deleteMessageWithUndo } from '../../../../lib/deleteWithUndo';
+import { isViewerOnly, viewerLockCopy } from '../../../../lib/projectPermissions';
 import { failedWithoutData } from '../../../../lib/queryFailure';
 import { ChatComposer } from './ChatComposer';
 import { ChatMessageEditor } from './ChatMessageEditor';
@@ -133,6 +135,8 @@ function IssueChatSectionBody({
   // WP-1492: @ 후보 = 스레드 참여자 + 이 프로젝트의 AI 구성원 — 아직 대화에 없는 AI 도 멘션하면 서버가 스레드에 넣고 깨운다.
   // 프로젝트 멤버는 이슈 상세와 같은 쿼리 키라 캐시를 공유한다. 받기 전·실패면 참여자만 후보다.
   const projectMembersQ = useProjectMembers(projectKey);
+  // 보기 전용 멤버(WP-3066)면 글쓰기 불가 안내를 전용 문구로 바꾼다 — 프로젝트는 이슈 상세와 같은 쿼리 키라 캐시를 공유한다.
+  const viewerOnly = isViewerOnly(useProject(projectKey).data);
   const threadMembers = threadQ.data?.members;
   const projectMembers = projectMembersQ.data;
   const meId = me?.id ?? 0;
@@ -356,7 +360,7 @@ function IssueChatSectionBody({
           className="border-t p-3 text-sm text-muted-foreground"
           data-testid="chat-composer-readonly"
         >
-          이 대화는 프로젝트 멤버와 이슈를 등록한 사람만 쓸 수 있습니다.
+          {viewerOnly ? viewerLockCopy.chat : '이 대화는 프로젝트 멤버와 이슈를 등록한 사람만 쓸 수 있습니다.'}
         </p>
       ) : (
         <>

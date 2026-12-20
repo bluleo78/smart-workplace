@@ -10,9 +10,9 @@ import { MOBILE_CHIP } from './mobile/chipStyles';
 
 /**
  * variant — inline: 데스크톱 유형 배지 옆 「멤버만 변경」, chip: 모바일 칩 줄 끝 자물쇠 칩(둘 다 누르면 팝오버),
- * line: 모바일 「속성」 시트 맨 위에 문구를 펼친 한 줄(시트는 공간이 넉넉하다).
+ * (WP-3066: label 은 inline 글자 — 보기 전용 멤버는 「보기 전용」) line: 모바일 「속성」 시트 맨 위에 문구를 펼친 한 줄(시트는 공간이 넉넉하다).
  */
-export function WorkflowLockedHint({ message, variant }: { message: string; variant: 'inline' | 'chip' | 'line' }) {
+export function WorkflowLockedHint({ message, variant, label = '멤버만 변경' }: { message: string; variant: 'inline' | 'chip' | 'line'; label?: string }) {
   if (variant === 'line') {
     return (
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground break-keep" data-testid="issue-workflow-locked-notice">
@@ -36,7 +36,7 @@ export function WorkflowLockedHint({ message, variant }: { message: string; vari
           }
         >
           <Lock className={variant === 'chip' ? 'size-4' : 'size-3'} aria-hidden />
-          {variant === 'inline' && '멤버만 변경'}
+          {variant === 'inline' && label}
         </button>
       </PopoverTrigger>
       <PopoverContent aria-label="변경 권한 안내" className="w-64 p-3 text-sm break-keep" data-testid="issue-workflow-locked-popover">

@@ -39,6 +39,13 @@ describe('assigneeCandidates (WP-487)', () => {
     expect(assigneeCandidates(both, [5]).map((m) => m.userId)).toEqual([5]);
   });
 
+  // WP-3066 — 서버가 보기 전용(VIEWER) 멤버에 assignable=false 를 내린다. 새 담당 후보에서 빠지고 기존 담당만 남긴다.
+  it('보기 전용 멤버(assignable=false)는 후보에서 빠지고 keepIds 면 남는다', () => {
+    const viewer = [{ userId: 1, active: true }, { userId: 6, active: true, assignable: false }];
+    expect(assigneeCandidates(viewer).map((m) => m.userId)).toEqual([1]);
+    expect(assigneeCandidates(viewer, [6]).map((m) => m.userId)).toEqual([1, 6]);
+  });
+
   it('로딩 중이면 빈 목록', () => {
     expect(assigneeCandidates(undefined)).toEqual([]);
   });

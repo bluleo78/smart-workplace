@@ -42,7 +42,9 @@ import {
 import type { MemberPickerCandidate } from '../../../hooks/queries/useUserSearch';
 import { handleApiError } from '../../../lib/api-error';
 import { deletionImpactNote } from '../../../lib/deletionImpact';
+import { projectRoleLabel, roleOptionsFor } from '../../../lib/projectRoles';
 import type { ProjectMemberRole } from '../../../types/project';
+import type { UserKind } from '../../../types/user';
 import { MemberSearchPopover } from './MemberSearchPopover';
 
 interface MemberManagementProps {
@@ -197,6 +199,28 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     }
   };
 
+  // 보기 전용 전환 확인(WP-3066) — 사람 행을 VIEWER 로 바꾸기 전에 영향(이슈 만들기·고치기 불가, 담당자 후보 제외)을 알린다.
+  const [confirmViewer, setConfirmViewer] = useState<{ userId: number; name: string } | null>(null);
+  // 확인창이 열렸을 때만 그 멤버가 담당 중인 열린 이슈 수를 받는다 — 실패·로딩이면 영향 줄 없이 확인창은 그대로 쓸 수 있다.
+  const viewerImpact = useQuery({
+    queryKey: ['projects', projectKey, 'members', confirmViewer?.userId, 'open-assigned-issues'],
+    queryFn: () => projectsApi.memberOpenAssignedIssues(projectKey, confirmViewer!.userId),
+    enabled: confirmViewer != null,
+    retry: false,
+  });
+  const viewerImpactNote = viewerImpact.data && viewerImpact.data.count > 0
+    ? `지금 담당 중인 열린 이슈 ${viewerImpact.data.more ? '50개 넘게' : `${viewerImpact.data.count}개`}는 담당이 그대로 남습니다.`
+    : null;
+
+  // 역할 변경 — 사람 행을 보기 전용으로 바꿀 때만 확인창을 거치고, 나머지(보기 전용 → 멤버 포함)는 바로 저장한다.
+  const requestRoleChange = (member: { userId: number; name: string; kind: UserKind; role: ProjectMemberRole }, role: ProjectMemberRole) => {
+    if (role === 'VIEWER' && member.role !== 'VIEWER' && member.kind !== 'AGENT') {
+      setConfirmViewer({ userId: member.userId, name: member.name });
+      return;
+    }
+    void onChangeRole(member.userId, role);
+  };
+
   const onChangeRole = async (userId: number, role: ProjectMemberRole) => {
     try {
       await updateRole.mutateAsync({ userId, data: { role } });
@@ -268,8 +292,10 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="MEMBER">멤버</SelectItem>
-                <SelectItem value="OWNER">소유자</SelectItem>
+                {/* 추가 역할 — 보기 전용은 사람에게만 줄 수 있어 고르면 아래 고르기 창에서 AI 를 뺀다. */}
+                {(['MEMBER', 'VIEWER', 'OWNER'] as const).map((r) => (
+                  <SelectItem key={r} value={r}>{projectRoleLabel(r)}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -301,7 +327,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
           onSelectPerson={(userId) => void onPickPerson(userId)}
           onSelectDepartment={(g) => void onPickDepartment(g)}
           onSelectPersonalGroup={(g) => void onPickPersonalGroup(g)}
-          includeAgents
+          includeAgents={newRole !== 'VIEWER'}
           testIdPrefix="project-member-picker"
           trigger={
             <Button type="button" data-testid="member-add-trigger">
@@ -402,18 +428,19 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
                   {/* 관리 권한이 없거나 개인 프로젝트(역할 고정 — 주인 = 소유자, AI = 멤버, WP-856)면 역할은 글자로만(WP-479).
                       shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
                   {!canManage || agentOnly ? (
-                    <span data-testid={`member-role-${m.userId}`}>{m.role === 'OWNER' ? '소유자' : '멤버'}</span>
+                    <span data-testid={`member-role-${m.userId}`}>{projectRoleLabel(m.role)}</span>
                   ) : (
                   <Select
                     value={m.role}
-                    onValueChange={(v) => onChangeRole(m.userId, v as ProjectMemberRole)}
+                    onValueChange={(v) => requestRoleChange(m, v as ProjectMemberRole)}
                   >
                     <SelectTrigger aria-label={`${m.name} 역할`} size="sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="MEMBER">멤버</SelectItem>
-                      <SelectItem value="OWNER">소유자</SelectItem>
+                      {roleOptionsFor(m.kind).map((r) => (
+                        <SelectItem key={r} value={r}>{projectRoleLabel(r)}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                   )}
@@ -475,6 +502,30 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
         <AlertDialogFooter>
           <AlertDialogCancel>취소</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={onRemoveConfirm}>제거</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    {/* 보기 전용 전환 확인(WP-3066) — 사람 행을 VIEWER 로 바꿀 때만. 「바꾸기」를 눌러야 PATCH 가 나간다. */}
+    <AlertDialog open={!!confirmViewer} onOpenChange={(open) => !open && setConfirmViewer(null)}>
+      <AlertDialogContent data-help={dataHelp}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>보기 전용으로 바꾸기</AlertDialogTitle>
+          <AlertDialogDescription>
+            {confirmViewer?.name}님은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.
+          </AlertDialogDescription>
+          {viewerImpactNote && (
+            <p className="text-sm font-medium text-foreground" data-testid="member-viewer-impact">{viewerImpactNote}</p>
+          )}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>취소</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              if (confirmViewer) void onChangeRole(confirmViewer.userId, 'VIEWER');
+            }}
+          >
+            바꾸기
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -46,6 +46,7 @@ export function IssueBodyTabs({
   canReact,
   hideComposer = false,
   commentLocked,
+  commentLockedMessage,
   scrollToCommentId,
   onScrolledToComment,
   linkedCommentId = null,
@@ -65,6 +66,8 @@ export function IssueBodyTabs({
   hideComposer?: boolean;
   /** 댓글 권한이 없을 때 작성창 대신 안내를 그린다(WP-1495). */
   commentLocked?: boolean;
+  /** 댓글 잠김 안내 문구(WP-3066 보기 전용). */
+  commentLockedMessage?: string;
   /** 모바일 하단 작성창으로 방금 쓴 코멘트 — 코멘트 목록이 그리로 스크롤한다(WP-1016). */
   scrollToCommentId?: number | null;
   onScrolledToComment?: () => void;
@@ -132,6 +135,7 @@ export function IssueBodyTabs({
               canReact={canReact}
               hideComposer={hideComposer}
               commentLocked={commentLocked}
+              commentLockedMessage={commentLockedMessage}
               order={order}
               scrollToCommentId={scrollToCommentId}
               onScrolledToComment={onScrolledToComment}
