@@ -20,10 +20,11 @@ export function EmojiPicker({ onPick, testIdPrefix }: EmojiPickerProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
+        {/* 데스크톱 최소 클릭 타겟 32px(size-8) 확보 — hover 툴바의 다른 액션과 높이를 맞춘다(WP-3103). */}
         <Button
           size="icon"
           variant="ghost"
-          className="h-6 w-6"
+          className="size-8"
           aria-label="이모지 추가"
           data-testid={`${testIdPrefix}-react`}
           // 반응 컨트롤 표식 — 칩이 모두 사라지면 포커스가 여기로 온다(useReactionFocusRestore, WP-830).
