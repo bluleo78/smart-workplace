@@ -115,8 +115,9 @@ test('마크다운 링크를 붙여넣으면 링크로 들어가고 저장본에
   await expect.poll(() => savedMarkdown(page, PAGE_ID)).toContain('참고: [설계 문서](https://example.com/spec)')
 })
 
-test('맨 URL 을 붙여넣으면 자동 링크가 되지 않고 글자로 남는다 (WP-300)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  // 링크 마크를 들이면서 저장 마크다운이 `<url>` 로 바뀌지 않게 자동 링크(autolink·붙여넣기 규칙)를 껐다.
+test('맨 URL 을 붙여넣으면 자동 링크 마크가 붙지 않고 화면 데코레이션 링크로만 보인다 (WP-300·WP-3121)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 링크 마크를 들이면서 저장 마크다운이 `<url>` 로 바뀌지 않게 자동 링크(autolink·붙여넣기 규칙)를 껐고,
+  // 화면에는 맨 주소 데코레이션(data-plain-link)으로만 링크가 보인다(WP-3121).
   await setup(page, '')
   await open(page)
 
@@ -124,7 +125,8 @@ test('맨 URL 을 붙여넣으면 자동 링크가 되지 않고 글자로 남�
   await pastePlainText(page, 'https://example.com/plain')
 
   await expect(page.locator('.ProseMirror p')).toHaveText('https://example.com/plain')
-  await expect(page.locator('.ProseMirror a')).toHaveCount(0)
+  await expect(page.locator('.ProseMirror a:not([data-plain-link])')).toHaveCount(0)
+  await expect(page.locator('.ProseMirror a[data-plain-link][href="https://example.com/plain"]').first()).toBeVisible()
   await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('https://example.com/plain')
 })
 
