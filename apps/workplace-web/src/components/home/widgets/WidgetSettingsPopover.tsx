@@ -24,6 +24,7 @@ import type { DashboardWidgetConfig } from '@/types/dashboard'
 import type { AccessibleSavedView } from '@/types/savedView'
 
 import type { CatalogWidget } from './catalogRegistry'
+import { normalizeAllowedCsv } from './normalizeAllowedCsv'
 
 /** 위젯 표시 이름 최대 길이 — 서버 DashboardService.MAX_LABEL_LENGTH 와 맞춘다(WP-519). */
 const WIDGET_LABEL_MAX_LENGTH = 40
@@ -57,8 +58,12 @@ export function WidgetSettingsPopover({
     ...(cfg.params ?? {}),
   })
 
+  // 필드별 값 오류 문구(key → 문구) — 적용 시도에서 채우고, 입력을 바꾸거나 다시 열면 비운다.
+  const [errors, setErrors] = useState<Record<string, string>>({})
+
   function handleOpenChange(next: boolean) {
     if (next) {
+      setErrors({})
       // 열 때마다 현재 저장된 값으로 폼을 리셋(이전 편집 취소 상태가 남지 않도록).
       setLabel(cfg.label ?? '')
       setValues({ ...catalogDef.defaultParams, ...(cfg.params ?? {}) })
@@ -81,6 +86,8 @@ export function WidgetSettingsPopover({
 
   // 저장한 뷰 선택 변경 — 표시 이름이 앞서 고른 뷰 이름(자동 채움)과 같으면 새 뷰 이름으로 바꾸고, 「없음」이면 비운다. 직접 쓴 이름은 건드리지 않는다.
   function handleViewChange(key: string, v: string) {
+    // 뷰를 고르면 개별 조건 칸이 숨겨지므로 묵은 값 오류도 비운다.
+    setErrors({})
     const prevView = findView(values[key])
     if (prevView && label === viewLabel(prevView)) {
       const nextView = findView(v)
@@ -102,7 +109,29 @@ export function WidgetSettingsPopover({
       const picked = findView(values.savedViewId)
       if (picked) nextLabel = viewLabel(picked)
     }
-    onApply({ params: values, label: nextLabel ? nextLabel : null })
+    // 허용 목록이 있는 text 칸을 검사한다 — 보이는 칸만(저장한 뷰로 숨겨진 칸은 쓰이지 않으므로 건너뜀). values 는 고치지 않고 복사본에 정규화 값을 담는다.
+    const nextParams = { ...values }
+    const nextErrors: Record<string, string> = {}
+    for (const field of catalogDef.fields) {
+      if (field.kind !== 'text' || !field.allowed) continue
+      if (field.hideWhenSet && values[field.hideWhenSet]) continue
+      const result = normalizeAllowedCsv(String(values[field.key] ?? ''), field.allowed)
+      // 정규화로 값이 달라질 때만 덮어쓴다 — 빈 칸에 `''` 를 새로 써 넣으면 바꾼 것 없이 적용해도 params 가 달라져 되돌리기 단계가 남는다(WP-1762).
+      if (result.ok) {
+        if (result.value !== String(values[field.key] ?? '')) nextParams[field.key] = result.value
+      }
+      else nextErrors[field.key] = `'${result.bad.join(', ')}' 은(는) 없는 값입니다. 사용 가능: ${field.allowed.join(', ')}`
+    }
+    setErrors(nextErrors)
+    // 오류가 있으면 적용하지 않고 팝오버(시트)를 열어 둔다 — 막힌 이유가 화면 밖에 있지 않게 첫 잘못된 칸으로 포커스·스크롤한다.
+    const firstBad = Object.keys(nextErrors)[0]
+    if (firstBad) {
+      const el = document.getElementById(`widget-field-${cfg.id}-${firstBad}`)
+      el?.focus()
+      el?.scrollIntoView?.({ block: 'nearest' })
+      return
+    }
+    onApply({ params: nextParams, label: nextLabel ? nextLabel : null })
     setOpen(false)
   }
 
@@ -195,10 +224,29 @@ export function WidgetSettingsPopover({
                     data-testid={`widget-settings-field-${field.key}`}
                     placeholder={field.placeholder}
                     value={String(values[field.key] ?? '')}
-                    onChange={(e) =>
+                    aria-invalid={errors[field.key] ? true : undefined}
+                    aria-describedby={errors[field.key] ? `widget-field-${cfg.id}-${field.key}-error` : undefined}
+                    onChange={(e) => {
                       setValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                    }
+                      // 값을 고치기 시작하면 그 칸의 오류는 거둔다.
+                      setErrors((prev) => {
+                        if (!prev[field.key]) return prev
+                        const rest = { ...prev }
+                        delete rest[field.key]
+                        return rest
+                      })
+                    }}
                   />
+                )}
+                {field.kind === 'text' && errors[field.key] && (
+                  <p
+                    id={`widget-field-${cfg.id}-${field.key}-error`}
+                    role="alert"
+                    className="text-xs text-destructive"
+                    data-testid={`widget-settings-error-${field.key}`}
+                  >
+                    {errors[field.key]}
+                  </p>
                 )}
               </>
             )}

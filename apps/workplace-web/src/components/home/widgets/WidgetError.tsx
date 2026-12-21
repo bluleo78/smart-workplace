@@ -10,12 +10,25 @@ export function WidgetError({
   onRetry,
   retrying,
   testId,
+  hint,
 }: {
   message?: string;
   onRetry: () => void;
   /** 다시 부르는 중 — 버튼을 잠근다(연타가 같은 요청을 거듭 보내지 않게). */
   retrying?: boolean;
   testId: string;
+  /** 사용자가 직접 풀 수 있는 원인일 때 붙이는 안내 한 줄(예: 설정에서 값을 바꾸라는 말). */
+  hint?: string;
 }) {
-  return <LoadErrorState variant="inline" title={message} onRetry={onRetry} retrying={retrying} className="px-4 py-6" testId={testId} />;
+  return (
+    <LoadErrorState
+      variant="inline"
+      title={message}
+      onRetry={onRetry}
+      retrying={retrying}
+      className="px-4 py-6"
+      testId={testId}
+      action={hint ? <p className="text-xs text-muted-foreground">{hint}</p> : undefined}
+    />
+  );
 }

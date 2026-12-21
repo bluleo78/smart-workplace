@@ -270,3 +270,21 @@ test('모든 이슈 뷰를 바꾸면 새 뷰의 선택지가 오기 전에는 �
   expect(xyzSearches.every((s) => s.afterRelease)).toBe(true)
   expect(xyzSearches.every((s) => s.url.searchParams.get('label') === 'Defect')).toBe(true)
 })
+
+test('필터 값이 잘못돼 400 이 나면 사유와 함께 설정에서 값을 바꾸라는 안내가 보인다 (WP-3126)', async () => {
+  const handlers = [
+    http.get(`${API}/me/issues`, () =>
+      HttpResponse.json({ message: "상태 'DONEE' 은(는) 없는 값입니다" }, { status: 400 }),
+    ),
+  ]
+  renderScreen(<IssueListWidget params={{ assignee: 'me', status: 'DONEE' }} />, { handlers })
+  const box = await screen.findByTestId('issuelist-error')
+  expect(box).toHaveTextContent('홈 위의 「편집」을 누른 뒤 위젯 머리의 톱니바퀴(설정)에서 값을 바꿔 주세요')
+})
+
+test('5xx 오류에는 설정 안내를 붙이지 않는다 (WP-3126)', async () => {
+  const handlers = [http.get(`${API}/me/issues`, () => new HttpResponse(null, { status: 500 }))]
+  renderScreen(<IssueListWidget params={{ assignee: 'me' }} />, { handlers })
+  const box = await screen.findByTestId('issuelist-error')
+  expect(box).not.toHaveTextContent('톱니바퀴')
+})

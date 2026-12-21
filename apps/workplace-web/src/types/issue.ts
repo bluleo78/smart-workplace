@@ -13,7 +13,9 @@ import type { MentionResponse, ReactionResponse } from './messaging';
 import type { UserSummary } from './user';
 import type { VersionSummary } from './version';
 
-export type IssueStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELED';
+/** 이슈 상태 값 — 위젯 설정 값 검증 등 허용 목록이 필요한 곳은 이 배열에서 파생한다(WP-3126). */
+export const ISSUE_STATUSES = ['TODO', 'IN_PROGRESS', 'DONE', 'CANCELED'] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 /**
  * 이슈 우선순위 값 — 표시 순서(매우 높음 → 매우 낮음)로 둔다(WP-886). 모든 프로젝트 공통 고정 5단계이고 서버 IssuePriorities.ORDER·DB CHECK(V211) 와 같다.
  * Jira 이전(Highest·Lowest)과 긴급 결함을 「높음」과 따로 거르려 3단계에서 HIGHEST·LOWEST 를 더했다. 선택지·필터·정렬 순위는 이 배열에서 파생한다.
