@@ -128,7 +128,7 @@ export function ResizableSidebar({
         width: collapsible && collapsed ? SIDEBAR_COLLAPSED_WIDTH : width,
       }}
       // [&>aside]: 사이드바 루트 <aside> 의 w-56 을 틀 폭으로 덮는다(자식 선택자라 .w-56 보다 우선).
-      // 단추 위치 top-16: 앱 상단 헤더(h-14, z-[45], 전체 폭)가 y 0~56 을 덮어 그보다 위의 단추는 클릭이 가로채인다 — 헤더 아래에 둔다.
+      // 단추 위치 top-15(원형 top-16): 앱 상단 헤더(h-14, z-[45], 전체 폭)가 y 0~56 을 덮어 그보다 위의 단추는 클릭이 가로채인다 — 헤더 아래에 둔다.
       // 틀에는 z-index 를 두지 않는다 — stacking context 를 만들면 본문의 오버레이가 사이드바 아래로 가려진다. 대신 접기 단추에만 z-10(WP-2270).
       // 접힌 12px 띠는 aside 가 숨겨져 페이지와 구별되지 않으므로 border-r·bg-sidebar/40(다른 사이드바와 같은 토큰)을 준다(WP-2270).
       // max-w-[40%]: 틀의 부모(부모 flex 줄 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section)의 40% — SIDEBAR_MAX_RATIO 와 같은 값.
@@ -149,9 +149,9 @@ export function ResizableSidebar({
       )}
       {/* 접기/펼치기 단추 하나 — 상태에 따라 아이콘·이름·위치만 바꿔 같은 요소를 유지한다(포커스 보존). */}
       {/* 펼침: 오른쪽 경계에 걸친 24px 원형(WCAG 2.2 SC 2.5.8, WP-2766). 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다).
-          WP-3102 누르는 영역만 32px — 공용 부품이라 보이는 크기를 키우면 모든 앱에서 사이드바·본문 가장자리를 더 덮었다(리뷰 지적).
-          펼침은 ::after 를 안쪽(사이드바)으로는 넓히지 않고 바깥(본문) 쪽 10px·위아래 5px 로만 넓혀(32×32) 사이드바 첫 줄(계정 고르기 ▾·스레드 배지)을 덮지 않는다(2차 리뷰 지적), 접힘은 12px 띠 밖 레일·본문으로 더 넘치지 않게 위아래로만(24×32) 넓힌다.
-          ::after 의 inset 은 테두리 안쪽(22px) 기준이라 10px(위아래는 5px씩, 가로 접힘은 1px) 넓혀야 32px 가 된다. 넓힌 영역은 투명하게 본문 가장자리 약 9px 를 덮는다(의도한 절충). */}
+          WP-3144 <button> 자체를 32×32(size-8) 투명 히트 영역으로 두고 내부 <span>으로 24×24(size-6) 원형을 그려 getBoundingClientRect() 기준 32×32를 확보한다.
+          펼침은 top-15 -right-3.5 justify-start 로 두어 안쪽 24×24 원형이 기존(-right-1.5, top-16)과 일치하고 추가 8px 투명 영역은 바깥(본문) 쪽으로만 배치해 사이드바 첫 줄(계정 고르기 ▾·스레드 배지)을 덮지 않는다.
+          접힘은 left-1/2 -translate-x-1/2 justify-center 로 32×32 단추 중앙에 24×24 원형을 배치한다. */}
       {collapsible && (
         <button
           ref={toggleButtonRef}
@@ -162,11 +162,13 @@ export function ResizableSidebar({
           title={`${collapsed ? '보조 패널 펼치기' : '보조 패널 접기'} (${isMacLike() ? '⌘' : 'Ctrl'}+\\)`}
           onClick={toggleCollapsed}
           className={cn(
-            "absolute top-16 z-10 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring after:absolute after:rounded-full after:content-['']",
-            collapsed ? 'left-1/2 -translate-x-1/2 after:-inset-x-px after:-inset-y-[5px]' : '-right-1.5 after:left-0 after:-right-2.5 after:-inset-y-[5px]',
+            'group absolute top-15 z-10 flex size-8 items-center rounded-full focus-visible:outline-none',
+            collapsed ? 'left-1/2 -translate-x-1/2 justify-center' : '-right-3.5 justify-start',
           )}
         >
-          {collapsed ? <ChevronsRight className="size-3" aria-hidden /> : <ChevronsLeft className="size-3" aria-hidden />}
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
+            {collapsed ? <ChevronsRight className="size-3" aria-hidden /> : <ChevronsLeft className="size-3" aria-hidden />}
+          </span>
         </button>
       )}
     </div>
