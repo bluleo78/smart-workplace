@@ -18,10 +18,22 @@ public record HelpBundle(List<Chapter> chapters) {
             .allMatch(c -> c == null || c.sections() == null || c.sections().isEmpty());
   }
 
-  /** 장 하나 — audience 가 비면 모두, 'admin' 만 있으면 관리자 전용. */
+  /**
+   * 장 하나 — audience 가 비면 모두, 'admin' 만 있으면 관리자 전용. routes 는 장이 다루는 화면 경로(WP-3127) — 관리자 장을 권한으로 연
+   * 구성원에게 보일지 판정하는 데 쓴다. 빠지면 빈 목록.
+   */
   @JsonIgnoreProperties(ignoreUnknown = true)
   public record Chapter(
-      String chapter, String title, List<String> audience, List<Section> sections) {}
+      String chapter,
+      String title,
+      List<String> audience,
+      List<Section> sections,
+      List<String> routes) {
+
+    public Chapter {
+      routes = routes == null ? List.of() : routes;
+    }
+  }
 
   /**
    * 절 하나 — markdown 은 매뉴얼 원문(그림·링크·표시가 섞여 있음). parent 는 감싸는 위 절 가운데 가장 가까운 도움말 id 절(없으면 null),

@@ -144,10 +144,12 @@ public class HelpManualSectionRepository {
   }
 
   /**
-   * 볼 수 있는 절 전부(대상 규칙: audience 가 비었거나 'member' 를 품으면 보임, 'admin' 만 있으면 includeAdmin 일 때만). 질의 벡터와
-   * 행 임베딩이 둘 다 있으면 코사인 거리, 아니면 null. 묶음 순서로 돌려준다.
+   * 볼 수 있는 절 전부(대상 규칙: audience 가 비었거나 'member' 를 품으면 보임, 'admin' 을 품은 장은 includeAdmin 이거나 그 장이
+   * extraAdminChapters 에 있을 때 — 권한으로 관리 화면을 여는 구성원용, WP-3127). 질의 벡터와 행 임베딩이 둘 다 있으면 코사인 거리, 아니면
+   * null. 묶음 순서로 돌려준다.
    */
-  public List<ScoredRow> visibleSections(boolean includeAdmin, float[] queryOrNull) {
+  public List<ScoredRow> visibleSections(
+      boolean includeAdmin, Collection<String> extraAdminChapters, float[] queryOrNull) {
     String vec = queryOrNull == null ? null : TextEmbeddingRepository.vectorLiteral(queryOrNull);
     return dsl.fetch(
             "SELECT section_id, chapter, title, label, body, ord,"
@@ -156,10 +158,12 @@ public class HelpManualSectionRepository {
                 + " FROM help_manual_section"
                 + " WHERE cardinality(audience) = 0 OR 'member' = ANY(audience)"
                 + "   OR (? AND 'admin' = ANY(audience))"
+                + "   OR (chapter = ANY(cast(? as text[])) AND 'admin' = ANY(audience))"
                 + " ORDER BY ord",
             vec,
             vec,
-            includeAdmin)
+            includeAdmin,
+            arrayLiteral(extraAdminChapters))
         .map(
             rec ->
                 new ScoredRow(

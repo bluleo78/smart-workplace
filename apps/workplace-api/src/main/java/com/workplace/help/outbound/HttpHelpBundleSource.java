@@ -57,7 +57,12 @@ public class HttpHelpBundleSource implements HelpBundleSource {
       // 장 제목·audience 는 index 쪽 값을 쓴다 — 장 파일에는 절만 있으면 된다.
       out.add(
           new HelpBundle.Chapter(
-              entry.chapter(), entry.title(), entry.audience(), body.sections()));
+              entry.chapter(),
+              entry.title(),
+              entry.audience(),
+              body.sections(),
+              // routes 는 index 쪽 값을 먼저, 없으면 장 파일 쪽(WP-3127)
+              entry.routes().isEmpty() ? body.routes() : entry.routes()));
     }
     return new HelpBundle(out);
   }

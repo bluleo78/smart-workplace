@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
@@ -79,10 +81,10 @@ public class HelpSearchService {
   }
 
   /**
-   * 질의로 절을 찾는다. includeAdmin 이면 관리자 전용 장도 포함. limit 은 1~MAX_LIMIT 로 맞춘다(0 이하면 기본값). 빈 질의는 임베더를 부르지
-   * 않고 빈 결과.
+   * 질의로 절을 찾는다. ADMIN 이면 관리자 전용 장을 모두, 권한으로 관리 화면을 여는 구성원이면 그 화면의 관리자 장만 포함(WP-3127). limit 은
+   * 1~MAX_LIMIT 로 맞춘다(0 이하면 기본값). 빈 질의는 임베더를 부르지 않고 빈 결과.
    */
-  public HelpSearchResult search(String query, boolean includeAdmin, int limit) {
+  public HelpSearchResult search(String query, HelpAccess access, int limit) {
     // 코드포인트 기준으로 자른다 — 서로게이트 쌍을 가르지 않게
     String q = Texts.headCodePoints(query == null ? "" : query.strip(), MAX_QUERY_CHARS);
     if (q.isEmpty()) return new HelpSearchResult(HelpSearchMode.KEYWORD, List.of());
@@ -91,7 +93,11 @@ public class HelpSearchService {
     // 임베딩을 못 받으면(꺼짐·실패·시간 초과) 키워드 모드로 강등
     Optional<float[]> vec = embedder.embedQuery(q, EMBED_WAIT);
     HelpSearchMode mode = vec.isPresent() ? HelpSearchMode.SEMANTIC : HelpSearchMode.KEYWORD;
-    List<ScoredRow> rows = repository.visibleSections(includeAdmin, vec.orElse(null));
+    // 목록은 읽기 없이 지금 판만, 검색 한 번에 한 번만 얻어 관리자 장 판단과 결과 경로에 같이 쓴다(기동 직후 창은 HelpManualCatalog Javadoc)
+    Map<String, HelpManualCatalog.Entry> entries = catalog.entries();
+    List<ScoredRow> rows =
+        repository.visibleSections(
+            access.adminRole(), extraAdminChapters(entries, access), vec.orElse(null));
 
     // 보너스 낱말 — 홈 검색과 같은 규칙(SearchTerms): 소문자, 글자·숫자가 아닌 것으로 나누고 한글 끝 조사를 뗀 형태도 함께,
     // 2자 미만은 무관한 절을 끌어오므로 뺀다("토큰을" → "토큰을"·"토큰").
@@ -108,9 +114,22 @@ public class HelpSearchService {
     if (ranked.isEmpty()) return new HelpSearchResult(mode, ranked);
     // 경로는 순위를 정한 뒤 남은 결과에만 붙인다. 목록 판은 검색 한 번에 한 번만 얻어 모든 결과에 쓰고, 묶음 읽기는 하지 않는다 —
     // 목록이 비었으면 [label] 로 답한다(HelpManualCatalog.entries). 검색이 웹 묶음 읽기에 묶이지 않게.
-    Map<String, HelpManualCatalog.Entry> entries = catalog.entries();
     return new HelpSearchResult(
         mode, ranked.stream().map(h -> h.withPath(pathOf(entries, h))).toList());
+  }
+
+  /**
+   * ADMIN 이 아닌 호출자가 권한으로 볼 수 있는 관리자 전용 장 id — 대상에 admin 이 있고 장 routes 중 하나를 호출자가 권한으로 열 수 있는 장.
+   * ADMIN 은 색인 쿼리가 전부 보이므로 비워 둔다.
+   */
+  private static Set<String> extraAdminChapters(
+      Map<String, HelpManualCatalog.Entry> entries, HelpAccess access) {
+    // ADMIN 은 SQL 이 전부 보이고, 권한도 없는 평범한 구성원은 늘 것이 없어 목록을 훑지 않는다
+    if (access.adminRole() || access.permissions().isEmpty()) return Set.of();
+    return entries.values().stream()
+        .filter(e -> e.audience().contains("admin") && access.canSeeAdminChapter(e.routes()))
+        .map(HelpManualCatalog.Entry::chapter)
+        .collect(Collectors.toSet());
   }
 
   /** 행 → 결과 한 건. 유사도가 바닥(MIN_SIMILARITY) 미만이고 낱말도 안 겹치면 후보가 아니라 null. 점수 = 유사도(없으면 0) + 보너스. */

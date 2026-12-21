@@ -69,12 +69,14 @@ class HelpSectionApiTest extends IntegrationTestBase {
                                 "위젯 고르기 화면",
                                 List.of(new Mark(1, "추가 단추"), new Mark(2, "목록")))),
                         // 관리자 장 절로 가는 링크 — 구성원 응답에서는 걸러져야 한다
-                        List.of("home.widget", "agents.token")))),
+                        List.of("home.widget", "agents.token"))),
+                List.of()),
             new Chapter(
                 "agents",
                 "AI 에이전트 관리",
                 List.of("admin"),
-                List.of(new Section("agents.token", "토큰", "토큰 다시 넣기", "관리자 비밀 본문")))));
+                List.of(new Section("agents.token", "토큰", "토큰 다시 넣기", "관리자 비밀 본문")),
+                List.of())));
   }
 
   @BeforeEach

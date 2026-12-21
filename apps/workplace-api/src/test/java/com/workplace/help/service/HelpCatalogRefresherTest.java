@@ -41,7 +41,8 @@ class HelpCatalogRefresherTest {
   @Test
   void bundleWithoutSectionsKeepsOldSnapshot() {
     catalog.replace(HelpManualCatalogTest.bundle("옛 이름"));
-    source.bundle = new HelpBundle(List.of(new Chapter("home", "홈", List.of(), List.of())));
+    source.bundle =
+        new HelpBundle(List.of(new Chapter("home", "홈", List.of(), List.of(), List.of())));
     refresher.refresh();
     assertThat(pickTitle()).isEqualTo("옛 이름");
   }

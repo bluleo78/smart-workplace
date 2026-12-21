@@ -31,17 +31,20 @@ class HelpSearchServiceTest extends IntegrationTestBase {
                 "03-home",
                 "홈",
                 List.of("member"),
-                List.of(new Section("home.widget", "", "홈 위젯", "화면 첫머리에 위젯이 모입니다"))),
+                List.of(new Section("home.widget", "", "홈 위젯", "화면 첫머리에 위젯이 모입니다")),
+                List.of()),
             new Chapter(
                 "15-agents",
                 "에이전트",
                 List.of("member", "admin"),
-                List.of(new Section("agents.token", "", "토큰 다시 넣기", "만료된 토큰을 새로 넣습니다"))),
+                List.of(new Section("agents.token", "", "토큰 다시 넣기", "만료된 토큰을 새로 넣습니다")),
+                List.of()),
             new Chapter(
                 "16-admin",
                 "관리",
                 List.of("admin"),
-                List.of(new Section("admin.sso", "", "SSO 연결", "회사 계정으로 로그인하게 연결합니다")))));
+                List.of(new Section("admin.sso", "", "SSO 연결", "회사 계정으로 로그인하게 연결합니다")),
+                List.of())));
   }
 
   @BeforeEach
@@ -64,12 +67,13 @@ class HelpSearchServiceTest extends IntegrationTestBase {
             "15-agents",
             "안내",
             List.of("member", "admin"),
-            List.of(new Section("agents.token", "만료", "만료", "만료"))));
+            List.of(new Section("agents.token", "만료", "만료", "만료")),
+            List.of()));
     indexer.sync(new HelpBundle(chs));
     baseDsl.execute("UPDATE help_manual_section SET embedding = NULL");
     indexer.embedMissing(50);
     // 질의의 어떤 낱말도 어느 절의 이름·본문에 글자로 들어 있지 않다 — 동의어 임베딩만이 잇는다
-    HelpSearchResult r = search.search("유효기간", false, 8);
+    HelpSearchResult r = search.search("유효기간", HelpAccess.member(), 8);
     assertThat(r.mode()).isEqualTo(HelpSearchMode.SEMANTIC);
     assertThat(r.hits()).isNotEmpty();
     assertThat(r.hits().get(0).sectionId()).isEqualTo("agents.token");
@@ -79,16 +83,18 @@ class HelpSearchServiceTest extends IntegrationTestBase {
 
   @Test
   void memberDoesNotSeeAdminChapter() {
-    assertThat(search.search("SSO", false, 8).hits())
+    assertThat(search.search("SSO", HelpAccess.member(), 8).hits())
         .extracting("chapter")
         .doesNotContain("16-admin");
-    assertThat(search.search("SSO", true, 8).hits()).extracting("chapter").contains("16-admin");
+    assertThat(search.search("SSO", HelpAccess.admin(), 8).hits())
+        .extracting("chapter")
+        .contains("16-admin");
   }
 
   @Test
   void keywordFallbackWhenEmbedFails() {
     fake.setFailing(true);
-    HelpSearchResult r = search.search("토큰", false, 8);
+    HelpSearchResult r = search.search("토큰", HelpAccess.member(), 8);
     assertThat(r.mode()).isEqualTo(HelpSearchMode.KEYWORD);
     assertThat(r.hits().get(0).sectionId()).isEqualTo("agents.token");
   }
@@ -102,26 +108,27 @@ class HelpSearchServiceTest extends IntegrationTestBase {
             "17-new",
             "새 장",
             List.of("member"),
-            List.of(new Section("new.one", "", "깜빡이등 설정", "본문"))));
+            List.of(new Section("new.one", "", "깜빡이등 설정", "본문")),
+            List.of()));
     indexer.sync(new HelpBundle(chs)); // 임베딩 전
-    HelpSearchResult r = search.search("깜빡이등", false, 8);
+    HelpSearchResult r = search.search("깜빡이등", HelpAccess.member(), 8);
     assertThat(r.hits()).extracting("sectionId").contains("new.one");
   }
 
   @Test
   void unrelatedQueryReturnsEmpty() {
     // 낱말도 의미도 안 겹치면 SEMANTIC 이어도 0건(유사도 하한 미만)
-    HelpSearchResult r = search.search("zzzqqq xxxyyy", true, 8);
+    HelpSearchResult r = search.search("zzzqqq xxxyyy", HelpAccess.admin(), 8);
     assertThat(r.mode()).isEqualTo(HelpSearchMode.SEMANTIC);
     assertThat(r.hits()).isEmpty();
   }
 
   @Test
   void blankAndLongQuery() {
-    assertThat(search.search("   ", false, 8).hits()).isEmpty();
+    assertThat(search.search("   ", HelpAccess.member(), 8).hits()).isEmpty();
     assertThat(fake.queryCalls()).isZero();
     String longQ = "가".repeat(300);
-    assertThat(search.search(longQ, false, 8)).isNotNull();
+    assertThat(search.search(longQ, HelpAccess.member(), 8)).isNotNull();
     assertThat(fake.lastQueryText()).hasSize(200);
   }
 
@@ -134,9 +141,10 @@ class HelpSearchServiceTest extends IntegrationTestBase {
                     "01",
                     "긴 장",
                     List.of("member"),
-                    List.of(new Section("long.one", "", "긴절", "나".repeat(500))))));
+                    List.of(new Section("long.one", "", "긴절", "나".repeat(500))),
+                    List.of())));
     indexer.sync(b);
-    HelpSearchResult r = search.search("긴절", false, 8);
+    HelpSearchResult r = search.search("긴절", HelpAccess.member(), 8);
     assertThat(r.hits().get(0).snippet()).hasSize(160);
   }
 
@@ -144,17 +152,18 @@ class HelpSearchServiceTest extends IntegrationTestBase {
   void limitCappedAt20() {
     List<Section> secs = new ArrayList<>();
     for (int i = 0; i < 30; i++) secs.add(new Section("many." + i, "", "공통어 " + i, "본문 " + i));
-    indexer.sync(new HelpBundle(List.of(new Chapter("01", "많은 장", List.of("member"), secs))));
-    assertThat(search.search("공통어", false, 100).hits()).hasSize(20);
-    assertThat(search.search("공통어", false, 3).hits()).hasSize(3);
+    indexer.sync(
+        new HelpBundle(List.of(new Chapter("01", "많은 장", List.of("member"), secs, List.of()))));
+    assertThat(search.search("공통어", HelpAccess.member(), 100).hits()).hasSize(20);
+    assertThat(search.search("공통어", HelpAccess.member(), 3).hits()).hasSize(3);
   }
 
   @Test
   void oneLetterQueryTokenDoesNotPullInSections() {
     // "토" 한 글자는 "토큰" 절의 이름·본문에 들어 있어도 보너스로 세지 않는다
-    assertThat(search.search("토", false, 8).hits()).isEmpty();
+    assertThat(search.search("토", HelpAccess.member(), 8).hits()).isEmpty();
     // 두 글자 이상 낱말은 그대로 일치로 잡힌다
-    assertThat(search.search("토큰", false, 8).hits())
+    assertThat(search.search("토큰", HelpAccess.member(), 8).hits())
         .extracting("sectionId")
         .contains("agents.token");
   }
@@ -164,7 +173,7 @@ class HelpSearchServiceTest extends IntegrationTestBase {
     // 조사가 붙은 "토큰을" 도 조사를 뗀 "토큰" 으로 절 이름 "토큰 다시 넣기" 에 맞아 이름 보너스를 받는다(SearchTerms).
     // 키워드 모드라 점수는 보너스뿐 — 이름(0.15) + 본문 "토큰을"(0.05).
     fake.setFailing(true);
-    HelpSearchResult r = search.search("토큰을", false, 8);
+    HelpSearchResult r = search.search("토큰을", HelpAccess.member(), 8);
     assertThat(r.mode()).isEqualTo(HelpSearchMode.KEYWORD);
     assertThat(r.hits()).extracting("sectionId").containsExactly("agents.token");
     assertThat(r.hits().get(0).score())
@@ -174,7 +183,7 @@ class HelpSearchServiceTest extends IntegrationTestBase {
   @Test
   void longQueryIsCutByCodePoints() {
     // 이모지(서로게이트 쌍) 300개 — 200 코드포인트에서 자르면 UTF-16 으로 400 칸
-    search.search("😀".repeat(300), false, 8);
+    search.search("😀".repeat(300), HelpAccess.member(), 8);
     assertThat(fake.lastQueryText().codePointCount(0, fake.lastQueryText().length()))
         .isEqualTo(200);
     assertThat(fake.lastQueryText()).hasSize(400);
