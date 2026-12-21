@@ -43,11 +43,12 @@ class HelpSearchServicePathTest {
                             "home.widget",
                             "위젯 순서",
                             List.of(),
-                            List.of())))));
+                            List.of())),
+                    List.of())));
     HelpManualCatalog catalog = new HelpManualCatalog(source, new MutableClock());
 
     HelpManualSectionRepository repo = mock(HelpManualSectionRepository.class);
-    when(repo.visibleSections(anyBoolean(), any()))
+    when(repo.visibleSections(anyBoolean(), any(), any()))
         .thenReturn(
             List.of(
                 new ScoredRow("home.order", "home", "순서 바꾸기", "순서", "위젯 순서", 1, null),
@@ -57,14 +58,14 @@ class HelpSearchServicePathTest {
     HelpSearchService search = new HelpSearchService(repo, embedder, catalog);
 
     // 목록이 비었으면 경로는 [label] — 검색은 묶음을 읽지 않는다
-    assertThat(search.search("위젯", false, 8).hits())
+    assertThat(search.search("위젯", HelpAccess.member(), 8).hits())
         .extracting("path")
         .containsExactly(List.of("홈 위젯"), List.of("순서"));
     assertThat(source.fetches.get()).isZero();
 
     // 목록이 찬 뒤의 검색은 화면 칸 경로를 쓴다
     catalog.replace(source.bundle);
-    assertThat(search.search("위젯", false, 8).hits())
+    assertThat(search.search("위젯", HelpAccess.member(), 8).hits())
         .extracting("path")
         .containsExactly(List.of("홈 위젯"), List.of("홈 위젯", "순서"));
   }

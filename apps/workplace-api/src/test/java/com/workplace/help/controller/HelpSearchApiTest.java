@@ -57,7 +57,8 @@ class HelpSearchApiTest extends IntegrationTestBase {
                             "agents#_intro",
                             "만료된 토큰을 새로 넣습니다",
                             List.of(),
-                            List.of())))));
+                            List.of())),
+                    List.of())));
     indexer.sync(bundle);
     // 절 목록은 색인기가 채우지 않는다(파드마다 HelpCatalogRefresher) — 경로 확인을 위해 같은 묶음을 직접 넣는다
     catalog.replace(bundle);

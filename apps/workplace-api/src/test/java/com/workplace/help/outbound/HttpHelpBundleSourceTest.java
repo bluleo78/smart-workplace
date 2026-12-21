@@ -134,6 +134,31 @@ class HttpHelpBundleSourceTest {
             new HelpBundle.Figure("home-3", "화면", java.util.List.of(new HelpBundle.Mark(1, "추가"))));
   }
 
+  /** routes — 인덱스에 있으면 인덱스 값, 없고 장 파일에만 있으면 장 파일 값, 둘 다 없으면 빈 목록(Jackson 이 canonical 생성자로 읽는다). */
+  @Test
+  void routesPreferIndexThenChapterFileThenEmpty() throws IOException {
+    json(
+        "/help/manual-index.json",
+        "[{\"chapter\":\"a\",\"title\":\"A\",\"audience\":[\"admin\"],\"routes\":[\"/settings/users\"]},"
+            + "{\"chapter\":\"b\",\"title\":\"B\",\"audience\":[\"admin\"]},"
+            + "{\"chapter\":\"c\",\"title\":\"C\",\"audience\":[]}]");
+    json(
+        "/help/manual/a.json",
+        "{\"routes\":[\"/settings/roles\"],\"sections\":[{\"id\":\"a1\",\"title\":\"t\",\"markdown\":\"m\"}]}");
+    json(
+        "/help/manual/b.json",
+        "{\"routes\":[\"/settings/sso\"],\"sections\":[{\"id\":\"b1\",\"title\":\"t\",\"markdown\":\"m\"}]}");
+    json(
+        "/help/manual/c.json",
+        "{\"sections\":[{\"id\":\"c1\",\"title\":\"t\",\"markdown\":\"m\"}]}");
+
+    HelpBundle b = source().fetch();
+
+    assertThat(b.chapters().get(0).routes()).containsExactly("/settings/users");
+    assertThat(b.chapters().get(1).routes()).containsExactly("/settings/sso");
+    assertThat(b.chapters().get(2).routes()).isEmpty();
+  }
+
   private static String resource(String path) throws IOException {
     try (var in = HttpHelpBundleSourceTest.class.getClassLoader().getResourceAsStream(path)) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);

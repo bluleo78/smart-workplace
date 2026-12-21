@@ -27,7 +27,8 @@ import org.springframework.stereotype.Component;
  * 늘어지지 않게(실패 동안은 빈 목록이라 404).
  *
  * <p>검색 결과 경로(entries)는 묶음 읽기를 결코 하지 않는다 — 지금 목록으로 답한다. 검색은 DB 색인만으로 답할 수 있어 웹이 느리거나 죽어도 검색이 늘어지지
- * 않게.
+ * 않게. 그 대가로 기동 직후 목록이 비어 있는 동안(첫 절 조회나 5분 갱신이 채울 때까지)에는 검색이 관리자 장을 권한 보유자에게 못 늘려 보여 준다 (lookup 과
+ * 어긋나는 한 번의 창) — 규칙을 깨 검색이 웹 읽기에 묶이는 것보다 낫다고 보아 받아들인다.
  */
 @Slf4j
 @Component
@@ -40,22 +41,24 @@ public class HelpManualCatalog {
    * 절 하나와 그 장 정보 — path 는 장 최상위부터 이 절까지 화면 칸 이름(label, 비면 title).
    *
    * @param audience 장 대상 — 관리자 장 판단용
+   * @param routes 장이 다루는 화면 경로 — 권한으로 연 구성원에게 관리자 장을 보일지 판단용(WP-3127)
    */
   public record Entry(
       String chapter,
       String chapterTitle,
       List<String> audience,
+      List<String> routes,
       HelpBundle.Section section,
       List<String> path) {
 
     /**
      * 대상 규칙 — 색인 검색(HelpManualSectionRepository.visibleSections)과 같다: 비었거나 member 면 모두, admin 은
-     * 관리자에게만.
+     * ADMIN 이거나 장의 routes 중 하나를 권한으로 열 수 있는 호출자(HelpAccess.canSeeAdminChapter)에게만.
      */
-    boolean visibleTo(boolean admin) {
+    boolean visibleTo(HelpAccess access) {
       return audience.isEmpty()
           || audience.contains("member")
-          || (admin && audience.contains("admin"));
+          || (audience.contains("admin") && access.canSeeAdminChapter(routes));
     }
   }
 
@@ -96,12 +99,12 @@ public class HelpManualCatalog {
    * 이 호출자가 볼 수 있는 절과 그 links. 없거나 관리자 장을 관리자 아닌 이가 찾으면 빈 값 — 둘을 구분하지 않아 관리자 장의 존재를 드러내지 않는다. 목록이
    * 비었으면 먼저 한 번 읽는다. links 는 절을 찾은 그 목록 판으로 거른다.
    */
-  public Optional<Found> lookup(String id, boolean admin) {
+  public Optional<Found> lookup(String id, HelpAccess access) {
     if (byId.isEmpty()) loadIfEmpty();
     Map<String, Entry> s = byId;
     Entry e = s.get(id);
-    if (e == null || !e.visibleTo(admin)) return Optional.empty();
-    return Optional.of(new Found(e, visibleLinks(s, e, admin)));
+    if (e == null || !e.visibleTo(access)) return Optional.empty();
+    return Optional.of(new Found(e, visibleLinks(s, e, access)));
   }
 
   /** 검색 결과 경로용 지금 목록 — 읽기를 하지 않는다. 검색 한 번에 한 번 불러 모든 결과에 같은 판을 쓴다(비었으면 호출자가 [label] 로 답한다). */
@@ -134,12 +137,12 @@ public class HelpManualCatalog {
   }
 
   /** 절의 links 중 이 판에서 호출자가 볼 수 있는 id 만 — 목록에 없는 id 도 뺀다(읽어도 404 라서). */
-  private static List<String> visibleLinks(Map<String, Entry> s, Entry entry, boolean admin) {
+  private static List<String> visibleLinks(Map<String, Entry> s, Entry entry, HelpAccess access) {
     return entry.section().links().stream()
         .filter(
             id -> {
               Entry target = s.get(id);
-              return target != null && target.visibleTo(admin);
+              return target != null && target.visibleTo(access);
             })
         .toList();
   }
@@ -164,7 +167,15 @@ public class HelpManualCatalog {
         (id, s) -> {
           HelpBundle.Chapter c = chapterOf.get(id);
           List<String> audience = c.audience() == null ? List.of() : List.copyOf(c.audience());
-          byId.put(id, new Entry(c.chapter(), c.title(), audience, s, pathOf(s, sections)));
+          byId.put(
+              id,
+              new Entry(
+                  c.chapter(),
+                  c.title(),
+                  audience,
+                  List.copyOf(c.routes()),
+                  s,
+                  pathOf(s, sections)));
         });
     return Map.copyOf(byId);
   }

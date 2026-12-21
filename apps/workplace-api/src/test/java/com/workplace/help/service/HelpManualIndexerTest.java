@@ -73,12 +73,14 @@ public class HelpManualIndexerTest extends IntegrationTestBase {
                 List.of("member"),
                 List.of(
                     new Section("a.one", "하나", "첫째", "본문 하나"),
-                    new Section("a.two", "", "둘째", body2))),
+                    new Section("a.two", "", "둘째", body2)),
+                List.of()),
             new Chapter(
                 "02",
                 "관리",
                 List.of("admin"),
-                List.of(new Section("b.one", "관리하나", "셋째", "관리 본문")))));
+                List.of(new Section("b.one", "관리하나", "셋째", "관리 본문")),
+                List.of())));
   }
 
   @Test
@@ -120,7 +122,8 @@ public class HelpManualIndexerTest extends IntegrationTestBase {
                     "01",
                     "시작하기",
                     List.of("member"),
-                    List.of(new Section("a.one", "하나", "첫째", "본문 하나")))));
+                    List.of(new Section("a.one", "하나", "첫째", "본문 하나")),
+                    List.of())));
     SyncResult r = indexer.sync(fewer);
     assertThat(r.removed()).isEqualTo(2);
     assertThat(repo.snapshot()).containsOnlyKeys("a.one");
@@ -164,12 +167,14 @@ public class HelpManualIndexerTest extends IntegrationTestBase {
     indexer.sync(bundle("본문 둘"));
     indexer.embedMissing(10);
     float[] q = fake.expected("본문 하나");
-    assertThat(repo.visibleSections(false, q))
+    assertThat(repo.visibleSections(false, List.of(), q))
         .extracting("sectionId")
         .containsExactly("a.one", "a.two");
-    assertThat(repo.visibleSections(true, q)).hasSize(3);
-    assertThat(repo.visibleSections(false, q).get(0).distance()).isNotNull().isLessThan(1.0);
-    assertThat(repo.visibleSections(false, null).get(0).distance()).isNull();
+    assertThat(repo.visibleSections(true, List.of(), q)).hasSize(3);
+    assertThat(repo.visibleSections(false, List.of(), q).get(0).distance())
+        .isNotNull()
+        .isLessThan(1.0);
+    assertThat(repo.visibleSections(false, List.of(), null).get(0).distance()).isNull();
   }
 
   @Test
@@ -196,7 +201,8 @@ public class HelpManualIndexerTest extends IntegrationTestBase {
   void bundleWithoutSectionsKeepsIndex() {
     indexer.sync(bundle("본문 둘"));
     // 장은 있는데 절이 하나도 없는 묶음 — 빈 묶음과 같은 장애로 보아 색인을 지우지 않는다
-    source.bundle = new HelpBundle(List.of(new Chapter("a", "시작하기", List.of(), List.of())));
+    source.bundle =
+        new HelpBundle(List.of(new Chapter("a", "시작하기", List.of(), List.of(), List.of())));
     assertThat(indexer.refresh()).isFalse();
     assertThat(repo.snapshot()).hasSize(3);
   }
@@ -239,12 +245,14 @@ public class HelpManualIndexerTest extends IntegrationTestBase {
                     List.of("member", "admin"),
                     List.of(
                         new Section("a.one", "하나", "첫째", "본문 하나"),
-                        new Section("a.two", "", "둘째", "본문 둘"))),
+                        new Section("a.two", "", "둘째", "본문 둘")),
+                    List.of()),
                 new Chapter(
                     "02",
                     "관리",
                     List.of("admin"),
-                    List.of(new Section("b.one", "관리하나", "셋째", "관리 본문")))));
+                    List.of(new Section("b.one", "관리하나", "셋째", "관리 본문")),
+                    List.of())));
     SyncResult r = indexer.sync(changed);
     assertThat(r).isEqualTo(new SyncResult(0, 2, 0));
     assertThat(repo.snapshot().get("a.one").audience()).containsExactly("member", "admin");
