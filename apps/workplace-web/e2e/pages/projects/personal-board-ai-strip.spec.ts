@@ -165,6 +165,33 @@ test('띠 카드 메타 줄은 긴 보고 문구가 먼저 말줄임되고 다�
   await expectNoOverflow(page.getByTestId(`ai-box-recur-${N}`), '반복 표시');
 });
 
+test('⋯ 단추의 hover 영역이 카드 위쪽 테두리를 덮지 않는다(WP-3123)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 띠 카드 한 건 — ⋯ 단추의 hover 배경이 카드 위쪽 테두리를 덮지 않는지 기하로 증명(jsdom 은 잴 수 없다).
+  // hover 배경은 단추 border-box 를 그대로 채우므로, 단추 상자 위치만 재면 겹침 여부가 결정된다(hover 불필요).
+  const N = 940;
+  const ai = [
+    createIssue({
+      id: N,
+      number: N,
+      projectKey: KEY,
+      status: 'IN_PROGRESS',
+      title: '주간 점검',
+      assignees: [agentWorker],
+      agentWork: [createAgentWork({ state: 'WORKING', note: '초안 작성 중' })],
+    }),
+  ];
+  await setupStrip(page, ai);
+  await page.goto(`/projects/${KEY}?view=board`);
+
+  const [card, more] = await Promise.all([
+    boxOf(page.getByTestId(`ai-box-row-${N}`).locator('xpath=..')),
+    boxOf(page.getByTestId(`ai-box-row-${N}-more`)),
+  ]);
+  // 단추는 카드 상단 테두리(1px) 안쪽에서 4px 아래부터 시작해야 한다(-my-1 4px 상쇄 + 여백 4px).
+  expect(more.y, '⋯ 단추가 카드 테두리(1px) 안쪽에 시작한다').toBeGreaterThanOrEqual(card.y + 4);
+  expect(more.y + more.height, '⋯ 단추가 카드 아래로 삐져나가지 않는다').toBeLessThanOrEqual(card.y + card.height);
+});
+
 /** 배지가 행(ai-box-row-N) 상자 안에 있고 행 끝 ⋯ 단추 상자와 겹치지 않는다. */
 async function expectBadgeClearOfMenu(page: Page, n: number, badge: Locator) {
   const [row, more, b] = await Promise.all([boxOf(page.getByTestId(`ai-box-row-${n}`)), boxOf(page.getByTestId(`ai-box-row-${n}-more`)), boxOf(badge)]);
