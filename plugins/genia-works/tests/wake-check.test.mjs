@@ -130,6 +130,49 @@ test('record 뒤 아무것도 안 바뀌면 none same <ISO> — 다음 판정은
   assert.equal(r.stdout, 'none same ' + iso(NOW + 30 + 1200));
 });
 
+// WP-3145 — 풀테스트가 필요하면(gw-fulltest-need 가 need) 스냅샷이 30분 넘게 묵었을 때 work fulltest 로 깨운다.
+function fakeNeed(f, line) {
+  const p = join(f.root, 'fake-fulltest-need');
+  writeFileSync(p, '#!/bin/sh\necho "$1" > "' + join(f.root, 'need-arg') + '"\n' + (line ? 'echo "' + line + '"\n' : ''));
+  chmodSync(p, 0o755);
+  return p;
+}
+
+test('풀테스트 필요(need)이고 스냅샷이 31분 묵었으면 work fulltest, MAIN 을 인자로 부른다', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  const hook = fakeNeed(f, 'need behind');
+  const r = await f.check({ GW_FULLTEST_NEED: hook, GW_WAKE_NOW: String(NOW + 1860) });
+  assert.equal(r.stdout, 'work fulltest');
+  assert.equal(readFileSync(join(f.root, 'need-arg'), 'utf8').trim(), f.main);
+});
+
+test('끝난 결과(need result-passed)면 스냅샷이 21분이면 work fulltest, 10분이면 아직 안 깨운다', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  const hook = fakeNeed(f, 'need result-passed');
+  const r = await f.check({ GW_FULLTEST_NEED: hook, GW_WAKE_NOW: String(NOW + 1260) });
+  assert.equal(r.stdout, 'work fulltest');
+  const early = await f.check({ GW_FULLTEST_NEED: hook, GW_WAKE_NOW: String(NOW + 600) });
+  assert.equal(early.stdout, 'none same ' + iso(NOW + 600 + 1200));
+});
+
+test('풀테스트 필요라도 스냅샷이 10분이면 기존 판정(none same)', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  const r = await f.check({ GW_FULLTEST_NEED: fakeNeed(f, 'need behind'), GW_WAKE_NOW: String(NOW + 600) });
+  assert.equal(r.stdout, 'none same ' + iso(NOW + 600 + 1200));
+});
+
+test('풀테스트 판정이 none·빈 출력이면 31분이어도 기존 판정으로 계속', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  for (const line of ['none same', '']) {
+    const r = await f.check({ GW_FULLTEST_NEED: fakeNeed(f, line), GW_WAKE_NOW: String(NOW + 1860) });
+    assert.equal(r.stdout, 'none same ' + iso(NOW + 1860 + 1200), line);
+  }
+});
+
 test('서버 지문이 바뀌면 work changed', async (t) => {
   const f = await fixture(t);
   await f.record();
@@ -373,7 +416,7 @@ test('gw-wake-check 의 gitlab 기본 제한은 18 이고 제한 합이 loop.js 
   const loop = readFileSync(join(here, '..', 'genia', 'loop.js'), 'utf8');
   const lm = loop.match(/WAKE_CHECK_TIMEOUT_MS = (\d+) \* 1000/);
   assert.ok(lm, 'WAKE_CHECK_TIMEOUT_MS 를 찾아야 한다');
-  // 서버 요청 10 + kind 5 + gitlab pr-list + ls-remote 10.
+  // 서버 요청 10 + kind 5 + gitlab pr-list + ls-remote 10(풀테스트 판정은 남은 시간만 쓴다).
   assert.ok(10 + 5 + gitlab + 10 < Number(lm[1]), '제한 합이 호출자 제한보다 작아야 한다');
 });
 

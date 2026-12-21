@@ -93,6 +93,8 @@ EOF
 }
 # 바꿔 보고했는지(1) — 서버가 그 보고에 DRAIN·RESTART 로 답하면 끝에서 HOLD 로 바꿔 낸다(아래).
 _gs_converted=0
+# IDLE 블록에서만 정해지는 MAIN — 풀테스트 필요 알림(끝)이 읽으므로 먼저 비워 둔다(WP-3145).
+_gs_main=""
 # 작업 시작(pid 파일 수정 시각)으로부터 이 분이 지나면 running 이어도 바꾸지 않는다 — 멈춘 채 프로세스만 살아 있는 작업 때문에 쉬는 중 보고가 끝없이 막혀 RESTART·계정 교체가 밀리지 않게 한다(WP-2412 리뷰).
 # 상한은 작업 종류별로 둔다(WP-2715 리뷰 후속). 이슈 키 작업은 pid 파일 시각이 bg-job 띄운 때라 gw-test-lock 대기(앞선 풀테스트·push 게이트)까지 들어가므로 넉넉히 480분(GW_STATUS_ISSUE_JOB_MAX_MIN),
 # 그 밖(green 등)은 풀테스트가 보통 35~45분이라 180분(GW_STATUS_JOB_MAX_MIN, 옛 이름 GW_STATUS_FULLTEST_MAX_MIN 도 대체값으로 읽는다 — 새 이름이 있으면 새 이름이 이긴다).
@@ -256,6 +258,23 @@ if [ "$_gs_converted" = 1 ]; then
         echo "gw-status: 백그라운드 작업 $_gs_job 이 도는 중이라 서버의 $desired 를 HOLD 로 바꿔 냅니다 — 끝난 뒤 쉬는 중 보고가 이어 받습니다" >&2
       fi
       desired=HOLD
+      ;;
+  esac
+fi
+# 풀테스트 필요 알림(WP-3145) — 쉬는 중(IDLE, WORKING 으로 바꿔 보고하지 않음)이고 서버가 RUN·HOLD 로 답했고 MAIN 이 있을 때만 판정한다.
+# 검토자가 「할 일 없음」으로 끝내며 풀테스트를 빠뜨리지 않게 표준 오류로만 알린다 — 표준 출력(한 줄)·종료 0 은 그대로다. 판정 실패·예외는 무시한다.
+if [ "$state" = IDLE ] && [ "$_gs_converted" = 0 ] && [ -n "$_gs_main" ]; then
+  case "$desired" in
+    RUN | HOLD)
+      # IDLE 보고마다 도는 길이라 시간을 묶는다(timeout 이 없으면 gw-fulltest-need 안의 조회 제한만 따른다) — 막혀도 RUN·종료 0 약속이 깨지지 않게.
+      if command -v timeout >/dev/null 2>&1; then
+        _gs_need=$(timeout 15 "$here/gw-fulltest-need" "$_gs_main" 2>/dev/null) || _gs_need=""
+      else
+        _gs_need=$("$here/gw-fulltest-need" "$_gs_main" 2>/dev/null) || _gs_need=""
+      fi
+      case "$_gs_need" in
+        "need "*) echo "gw-status: 풀테스트 필요(${_gs_need#need }) — 검토자(lead 역할)면 fulltest-green.md 를 읽고 띄운다(리뷰·머지할 PR 이 먼저)" >&2 ;;
+      esac
       ;;
   esac
 fi
