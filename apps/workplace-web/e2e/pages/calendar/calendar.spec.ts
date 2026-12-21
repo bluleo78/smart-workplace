@@ -10,7 +10,7 @@ import type { Page } from '@playwright/test'
 import type { CalendarEvent } from '../../../src/types/calendar'
 import { attendee, calendarEvent } from '../../factories/calendar.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
-import { resizeAndSettle } from '../../fixtures/wait'
+import { measureBox, resizeAndSettle } from '../../fixtures/wait'
 
 /**
  * GET/POST /api/v1/calendar/events 를 메서드별로 분기 모킹.
@@ -515,4 +515,21 @@ test('폭이 lg 경계를 넘어도 주 보기 그리드가 다시 마운트되�
   await expect(grid).toBeVisible()
   await expect(page.getByTestId('calendar-swipe-area')).toHaveCount(0)
   await expect(grid).toHaveAttribute('data-e2e-mounted', 'first')
+})
+
+// WP-3142: 헤더 ‹ › 가 데스크톱에서 폭 29.6px 로 모자라던 것 — 폭·높이 모두 32px 이상. 모바일 44px 는 기존 테스트가 지킨다.
+test('헤더 ‹ › 단추는 32×32px 이상 (WP-3142)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubCalendarEvents(page, [])
+  await page.goto('/calendar')
+  for (const id of ['calendar-prev', 'calendar-next']) {
+    const btn = page.getByTestId(id)
+    await expect(btn).toBeVisible()
+    await expect(async () => {
+      const box = await measureBox(btn)
+      expect(box.width).toBeGreaterThanOrEqual(32)
+      expect(box.height).toBeGreaterThanOrEqual(32)
+    }).toPass()
+  }
 })

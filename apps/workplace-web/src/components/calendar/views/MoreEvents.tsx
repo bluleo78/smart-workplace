@@ -75,7 +75,8 @@ export function MoreEvents({
   overflow: number
   onSelect: (e: CalendarEvent) => void
   onSelectIssue: (m: IssueDueMarker) => void
-  /** 종일 칸의 줄(1.25rem)에 맞추는 모양 — 단추 높이를 h-5 로 고정한다. 월 보기는 기본 모양. */
+  /** 종일 칸의 줄(1.25rem)에 맞추는 모양 — 단추 높이를 h-5 로 고정한다(줄 높이가 정해져 있어 키울 수 없다).
+   * 월 보기는 기본 모양 — 클릭 타겟 32px 로 h-8(WP-3142). 칸 칩 수 산정(monthCellFit)의 MONTH_OVERFLOW_H 와 같은 값. */
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -100,7 +101,7 @@ export function MoreEvents({
           data-more-trigger={dateLabel}
           aria-label={moreLabel}
           onClick={(ev) => ev.stopPropagation()}
-          className={`w-full rounded px-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground ${compact ? 'box-border h-5 py-0' : ''}`}
+          className={`w-full rounded px-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground ${compact ? 'box-border h-5 py-0' : 'h-8'}`}
         >
           +{overflow}
         </button>

@@ -41,13 +41,13 @@ describe('fitMonthCell', () => {
     })
   })
 
-  it('최소 행 높이(78)에서도 계산이 맞는다', () => {
-    expect(fitMonthCell({ rowHeight: 78, eventCount: 3, dueCount: 3 })).toEqual({
+  it('최소 행 높이(90)에서도 계산이 맞는다', () => {
+    expect(fitMonthCell({ rowHeight: 90, eventCount: 3, dueCount: 3 })).toEqual({
       visibleEvents: 1,
       visibleDues: 0,
       overflow: 5,
     })
-    expect(fitMonthCell({ rowHeight: 78, eventCount: 0, dueCount: 4 })).toEqual({
+    expect(fitMonthCell({ rowHeight: 90, eventCount: 0, dueCount: 4 })).toEqual({
       visibleEvents: 0,
       visibleDues: 1,
       overflow: 3,
@@ -63,8 +63,8 @@ describe('fitMonthCell', () => {
   })
 
   it('소수점 높이는 반올림하지 않고 내림 쪽으로 계산한다', () => {
-    // 125.9 는 가용 89.9, 「+N」 줄 제외 71.9 → 24px 칩 2개. 126 으로 반올림하면 72 라 3개가 들어가 버리므로 이 값이 구분한다
-    expect(fitMonthCell({ rowHeight: 125.9, eventCount: 0, dueCount: 9 })).toEqual({
+    // 139.9 는 가용 103.9, 「+N」 줄(32, WP-3142) 제외 71.9 → 24px 칩 2개. 140 으로 반올림하면 72 라 3개가 들어가 버리므로 이 값이 구분한다
+    expect(fitMonthCell({ rowHeight: 139.9, eventCount: 0, dueCount: 9 })).toEqual({
       visibleEvents: 0,
       visibleDues: 2,
       overflow: 7,

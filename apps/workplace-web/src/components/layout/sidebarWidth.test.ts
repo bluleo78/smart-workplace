@@ -28,6 +28,16 @@ describe('readSidebarWidth', () => {
     expect(readSidebarWidth('wiki')).toBe(SIDEBAR_DEFAULT_WIDTH)
   })
 
+  it('앱별 기본 폭(fallback)을 주면 저장값이 없을 때만 그 값, 저장값은 범위로 맞춘 그대로 (WP-3142)', () => {
+    expect(readSidebarWidth('calendar', 240)).toBe(240)
+    localStorage.setItem('sidebar-width:calendar', '300')
+    expect(readSidebarWidth('calendar', 240)).toBe(300)
+    localStorage.setItem('sidebar-width:calendar', '1000')
+    expect(readSidebarWidth('calendar', 240)).toBe(SIDEBAR_MAX_WIDTH)
+    localStorage.setItem('sidebar-width:calendar', 'abc')
+    expect(readSidebarWidth('calendar', 240)).toBe(240)
+  })
+
   it('앱마다 따로 읽고, 범위 밖 저장값은 맞춘다', () => {
     localStorage.setItem('sidebar-width:wiki', '320')
     localStorage.setItem('sidebar-width:mail', '1000')
