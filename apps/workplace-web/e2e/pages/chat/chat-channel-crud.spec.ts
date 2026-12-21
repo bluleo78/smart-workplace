@@ -113,4 +113,45 @@ test.describe('messaging 채널 헤더·아카이브', () => {
     expect(filesBox.y).toBeCloseTo(settingsBox.y, 0)
     expect(membersBox.y).toBeCloseTo(filesBox.y, 0)
   })
+
+  // WP-3141: 채널 이름이 길면 파일 서랍 헤더의 「전체에서 열기」 단추가 줄바꿈돼 두 줄로 찌그러졌다.
+  // 단추는 한 줄·제 크기로 남고 제목만 말줄임돼야 한다 — 실제 렌더 기하를 잰다(jsdom 은 못 잰다).
+  test('파일 서랍 헤더 — 긴 채널명에서도 「전체에서 열기」 단추가 한 줄로 남고 제목만 말줄임 (WP-3141)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    // 서랍이 쓰는 파일 공간 라우트 — 채널 id 별로 공간을 하나씩 내준다.
+    async function stubDrawer(channelId: number, spaceId: number) {
+      await page.route((u) => u.pathname === `/api/v1/messaging/channels/${channelId}/drive-space`, (r) =>
+        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ spaceId, archived: false }) }))
+      await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}`, (r) =>
+        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: spaceId, type: 'CHANNEL', name: '공간', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' }) }))
+      await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}/items`, (r) =>
+        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ folders: [], files: [] }) }))
+    }
+    // 서랍을 열어 「전체에서 열기」 단추의 높이와, 제목이 말줄임인지(scrollWidth > clientWidth)를 돌려준다.
+    async function measureDrawer(channelId: number) {
+      await page.goto(`/chat/channels/${channelId}`)
+      await page.getByTestId('channel-files-button').click()
+      const drawer = page.getByTestId('drive-space-drawer')
+      await expect(drawer).toBeVisible()
+      const openFull = drawer.getByTestId('drive-drawer-open-full')
+      const box = await stableBox(openFull)
+      const truncated = await drawer.getByTestId('drive-drawer-title').evaluate((el) => el.scrollWidth > el.clientWidth)
+      return { height: box.height, truncated }
+    }
+
+    const longChannel = createChannel({ id: 48, name: '가'.repeat(52), role: 'OWNER', member: true })
+    const shortChannel = createChannel({ id: 49, name: '짧은채널', role: 'OWNER', member: true })
+    await stubChannelView(page, longChannel)
+    await stubChannelView(page, shortChannel)
+    await stubDrawer(48, 8801)
+    await stubDrawer(49, 8802)
+
+    const short = await measureDrawer(49)
+    const long = await measureDrawer(48)
+    // 긴 이름에서도 단추는 한 줄(높이 ≤ 32)이고 짧은 이름일 때와 높이가 같다.
+    expect(long.height).toBeLessThanOrEqual(32)
+    expect(long.height).toBe(short.height)
+    // 줄어드는 쪽은 제목이다 — 긴 이름은 말줄임, 짧은 이름은 아니다.
+    expect(long.truncated).toBe(true)
+    expect(short.truncated).toBe(false)
+  })
 })
