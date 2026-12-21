@@ -158,3 +158,32 @@ test('/mail/:accountId 에서 사이드바 다시 시도 중에도 메일함이 
   expect(await side.findByTestId('mail-account-switcher')).toHaveTextContent('a@x.com')
   expect(screen.getByTestId('mail-row-11')).toBe(status)
 })
+
+// ── 계정 없음/있음 상태 문구·CTA 라벨 통일(WP-3140) ──
+
+test('계정이 없으면 사이드바와 본문이 같은 안내 문구와 메일 계정 연결 라벨을 보인다', async () => {
+  const empty = http.get(ACCOUNTS, () => HttpResponse.json([]))
+  renderMail('/mail', { handlers: [empty] })
+
+  const side = within(await screen.findByTestId('mail-sidebar'))
+  const noAccount = await side.findByTestId('mail-no-account')
+  const sideLink = side.getByTestId('mail-manage-accounts')
+
+  const mainEmpty = await screen.findByTestId('mail-empty-accounts')
+  const mainLink = screen.getByTestId('mail-connect-account')
+
+  expect(noAccount).toHaveTextContent('연결된 메일 계정이 없습니다')
+  expect(mainEmpty).toHaveTextContent('연결된 메일 계정이 없습니다')
+  expect(sideLink).toHaveTextContent('메일 계정 연결')
+  expect(mainLink).toHaveTextContent('메일 계정 연결')
+})
+
+test('계정이 1개 이상 연결되어 있으면 사이드바 하단 링크는 계정 관리를 유지한다', async () => {
+  const one = http.get(ACCOUNTS, () => HttpResponse.json([mailAccount({ id: 1, emailAddress: 'a@x.com' })]))
+  const messages = http.get('/api/v1/mail/accounts/:id/messages', () => HttpResponse.json([]))
+  renderMail('/mail/1', { handlers: [one, messages] })
+
+  const side = within(await screen.findByTestId('mail-sidebar'))
+  expect(await side.findByTestId('mail-account-switcher')).toHaveTextContent('a@x.com')
+  expect(side.getByTestId('mail-manage-accounts')).toHaveTextContent('계정 관리')
+})
