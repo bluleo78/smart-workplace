@@ -407,8 +407,8 @@ test.describe('받은편지함', () => {
     expect(Math.max(...bottoms) - Math.min(...bottoms)).toBeLessThanOrEqual(1)
   })
 
-  // WP-3102 2차 리뷰 — 접기 단추의 넓힌 누름 영역이 사이드바 안쪽으로 번져 첫 줄(계정 고르기)을 가로채면 안 된다.
-  test('보조 패널 접기 단추의 누름 영역이 계정 고르기를 덮지 않는다 (WP-3102)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // WP-3144 — <button> 자체 클릭 영역이 32×32px 이면서 사이드바 안쪽으로 번져 첫 줄(계정 고르기)을 가로채지 않는다.
+  test('보조 패널 접기 단추는 32×32 이고 누름 영역이 계정 고르기를 덮지 않는다 (WP-3144)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
     await stubMessages(page)
@@ -417,13 +417,15 @@ test.describe('받은편지함', () => {
       page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.getAttribute('data-testid'), { x, y })
     const sw = (await page.getByTestId('mail-account-switcher').boundingBox())!
     expect(await hitAt(sw.x + sw.width - 3, sw.y + sw.height / 2), 'switcher').not.toMatch(/-collapse$/)
-    // 접기 단추 자신: 보이는 24×24 위·아래 5px 띠는 누르는 영역이고, 안쪽(사이드바) 3px 밖은 아니다.
+    // 접기 단추 자신: <button> boundingBox() 가 최소 32×32px 이고, 단추 안쪽 위·아래·오른쪽 영역이 모두 클릭된다.
     const btn = (await page.getByTestId('sidebar-collapse').boundingBox())!
+    expect(btn.width).toBeGreaterThanOrEqual(32)
+    expect(btn.height).toBeGreaterThanOrEqual(32)
     const cx = btn.x + btn.width / 2
-    expect(await hitAt(cx, btn.y - 3), '위 띠').toMatch(/-collapse$/)
-    expect(await hitAt(cx, btn.y + btn.height + 3), '아래 띠').toMatch(/-collapse$/)
-    // 보이는 단추의 안쪽(왼쪽) 가장자리 밖은 위·아래 띠 높이까지 포함해 어느 점도 접기 단추가 아니다 — 누르는 영역을 안쪽으로 넓히지 않았다.
-    for (const dy of [-4, 0, btn.height / 2, btn.height, btn.height + 4]) expect(await hitAt(btn.x - 3, btn.y + dy), `안쪽 밖 dy=${dy}`).not.toMatch(/-collapse$/)
+    expect(await hitAt(cx, btn.y + 2), '위 영역').toMatch(/-collapse$/)
+    expect(await hitAt(cx, btn.y + btn.height - 2), '아래 영역').toMatch(/-collapse$/)
+    // 단추의 안쪽(왼쪽) 가장자리 밖은 위·아래 높이까지 포함해 어느 점도 접기 단추가 아니다 — 누르는 영역을 안쪽으로 넓히지 않았다.
+    for (const dy of [2, btn.height / 2, btn.height - 2]) expect(await hitAt(btn.x - 3, btn.y + dy), `안쪽 밖 dy=${dy}`).not.toMatch(/-collapse$/)
   })
 
   // WP-3102 2차 리뷰 — 터치 영역(::after 사방 5px)이 필터 줄 스크롤 영역에 잘려 세로 스크롤이 생기면 안 된다(가로 태블릿 폭).

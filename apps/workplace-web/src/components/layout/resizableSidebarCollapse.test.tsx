@@ -249,19 +249,17 @@ describe('ResizableSidebar 접기', () => {
     expect(frame().style.width).toBe('224px')
   })
 
-  // WP-3102 리뷰 — 공용 부품이라 보이는 크기는 24px 그대로 두고 ::after 로 누르는 영역만 32px 로 넓힌다.
-  it('접기 단추는 보이는 24px 에 누르는 영역 32×32, 접힘은 띠 밖으로 넘치지 않게 위아래만 넓힌다 (WP-3102)', () => {
+  // WP-3144 — <button> 자체를 32×32(size-8)로 두고 안쪽 <span>으로 24×24(size-6) 원형을 그려 getBoundingClientRect() 기준 32×32를 확보한다.
+  it('접기·펼치기 단추는 32×32(size-8)이고 내부 원형은 24×24(size-6)를 유지한다 (WP-3144)', () => {
     renderSidebar()
     const collapse = screen.getByTestId('sidebar-collapse')
-    // ::after inset 은 테두리 안쪽(22px) 기준 — 5px 넓혀야 32px
-    expect(collapse).toHaveClass('size-6', '-right-1.5', 'after:absolute', 'after:left-0', 'after:-right-2.5', 'after:-inset-y-[5px]')
-    // 안쪽(사이드바) 으로는 넓히지 않는다 — 첫 줄 조작을 덮지 않게(2차 리뷰)
-    expect(collapse).not.toHaveClass('after:-inset-[5px]')
-    expect(collapse).not.toHaveClass('size-8')
+    // 펼침: 본문(오른쪽) 쪽으로만 8px 투명 여백을 배치해 사이드바 첫 줄 조작을 덮지 않는다.
+    expect(collapse).toHaveClass('size-8', 'top-15', '-right-3.5', 'justify-start')
+    expect(collapse.querySelector('span')).toHaveClass('size-6', 'rounded-full')
     fireEvent.click(collapse)
     const expand = screen.getByTestId('sidebar-expand')
-    expect(expand).toHaveClass('size-6', 'after:absolute', 'after:-inset-x-px', 'after:-inset-y-[5px]')
-    expect(expand).not.toHaveClass('after:-inset-[5px]')
+    expect(expand).toHaveClass('size-8', 'top-15', 'left-1/2', '-translate-x-1/2', 'justify-center')
+    expect(expand.querySelector('span')).toHaveClass('size-6', 'rounded-full')
   })
 })
 
