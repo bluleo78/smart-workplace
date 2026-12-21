@@ -23,6 +23,7 @@ import { Button } from '../../../components/ui/button';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { Label } from '../../../components/ui/label';
 import { Switch } from '../../../components/ui/switch';
+import { myPermissionsKey } from '../../../hooks/queries/useMyPermissions';
 import { useAuth } from '../../../hooks/useAuth';
 import { handleApiError } from '../../../lib/api-error';
 import { assignableRoles } from '../../../lib/assignableRoles';
@@ -176,7 +177,7 @@ export function UserRolesSection({
   /** 이 섹션을 만질 때 도움말 패널이 보일 매뉴얼 도움말 id(구성원·에이전트 상세, WP-1507·1508) — 호출부가 글자 그대로 넘긴다. */
   'data-help'?: string;
 }) {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refreshUser } = useAuth();
   const propRoleIds = user.roles.map((r) => r.id);
   const [selectedRoleIds, setSelectedRoleIds] = useState(propRoleIds);
   // 체크 선택을 시드한 서버 역할 — 저장 때 「본 값」으로 보낸다(WP-2919). user prop 은 에이전트 상세처럼 쿼리 재조회로 바뀔 수 있는데,
@@ -241,6 +242,11 @@ export function UserRolesSection({
         return;
       }
       toast.success('역할이 저장되었습니다.');
+      // 내 역할을 바꿨다면 내 권한 캐시와 세션(isAdmin·역할)도 새로 받는다 — 사이드바·권한 판정이 옛 권한으로 남지 않게(WP-3109).
+      if (isSelf) {
+        void queryClient.invalidateQueries({ queryKey: myPermissionsKey });
+        void refreshUser();
+      }
       // 저장은 이미 됐다 — 다시 읽기 실패를 저장 실패로 보이지 않게 따로 알린다. 서버 역할은 이제 체크 선택과 같으니 그것을 기준으로 둔다.
       if (!(await tryRefresh())) {
         setBaseRoleIds(selectedRoleIds);

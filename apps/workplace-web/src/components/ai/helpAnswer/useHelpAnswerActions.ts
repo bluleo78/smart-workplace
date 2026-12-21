@@ -1,7 +1,7 @@
 // AI 답 표식(출처 링크·굵은 화면 문구·창 열기 단추)을 눌렀을 때의 동작(WP-1511).
 // 모든 동작은 사용자가 렌더된 표식을 누른 직후에만 불린다 — AI 가 화면을 대신 누르지 않는다.
 // 안전 규칙: 도움말은 목차에 있는(보이는 장의) 절만, 창은 화면이 등록한 허용 id 만, 화면 문구는 포커스·스크롤만 한다.
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
 import { useAssistant } from '@/components/ai/AIAssistantContext'
 import { useAiDialogTargetLookup } from '@/components/ai/dialogTargets/AiDialogTargets'
@@ -9,7 +9,7 @@ import { useHelpIndex } from '@/components/help/helpBundle'
 import { findSection, isChapterVisible } from '@/components/help/helpNav'
 import { useHelpPanelActions } from '@/components/help/HelpPanelContext'
 import { findScreenControls, highlightScreenControls } from '@/components/help/helpScreenControls'
-import { useAuth } from '@/hooks/useAuth'
+import { useHelpAccess } from '@/components/help/useHelpAccess'
 
 import type { HelpAnswerActions } from './helpAnswerContext'
 
@@ -44,7 +44,13 @@ export function useHelpAnswerActions(): HelpAnswerActions {
   const helpPanel = useHelpPanelActions()
   // 목차는 받지 않고 캐시만 구독한다 — 출처 링크(HelpSourceLink)가 이미 받는다. 표식이 없는 AI 패널이 열릴 때마다 목차를 받지 않게.
   const index = useHelpIndex({ enabled: false }).data
-  const { isAdmin } = useAuth()
+  // 관리자 여부 + 내 권한 — 권한으로 관리 화면을 연 구성원에게도 그 장이 보이게(WP-3109).
+  const access = useHelpAccess()
+  // 권한 응답이 늦게 와도 actions 가 바뀌지 않게 ref 로 읽는다 — 바뀌면 답 말풍선이 다시 만들어져 누르려던 링크가 사라진다.
+  const accessRef = useRef(access)
+  useEffect(() => {
+    accessRef.current = access
+  }, [access])
   const lookupDialog = useAiDialogTargetLookup()
 
   return useMemo<HelpAnswerActions>(
@@ -52,7 +58,7 @@ export function useHelpAnswerActions(): HelpAnswerActions {
       openHelpSection: (id) => {
         // 목차에 없거나 이 사용자에게 안 보이는 장의 절이면 열지 않는다(AI 가 꾸며 낸 id 방어).
         const ref = index ? findSection(index, id) : null
-        if (!helpPanel || !ref || !isChapterVisible(ref.chapter, isAdmin)) return
+        if (!helpPanel || !ref || !isChapterVisible(ref.chapter, accessRef.current)) return
         closeThen(() => {
           helpPanel.select({ chapter: ref.chapter.chapter, sectionId: id }, null)
           helpPanel.setOpen(true)
@@ -91,6 +97,6 @@ export function useHelpAnswerActions(): HelpAnswerActions {
         return 'opened'
       },
     }),
-    [closeThen, helpPanel, index, isAdmin, lookupDialog],
+    [closeThen, helpPanel, index, lookupDialog],
   )
 }

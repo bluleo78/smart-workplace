@@ -1,17 +1,22 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { ArrowLeft, Lock } from 'lucide-react';
-import { useEffect, useMemo,useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate,useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
+import { myPermissionsKey } from '@/hooks/queries/useMyPermissions'
+import { useAdminActions } from '@/hooks/useAdminActions'
+import { useAuth } from '@/hooks/useAuth'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 
 import { permissionsApi } from '../../api/permissions';
 import { rolesApi } from '../../api/roles';
 import { SettingsPage } from '../../components/layout/SettingsPage';
 import { settingsFieldClass, SettingsSection } from '../../components/layout/SettingsSection';
+import { LoadErrorState } from '../../components/LoadErrorState';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
@@ -28,8 +33,11 @@ import type { PermissionResponse } from '../../types/role';
 export default function RoleDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  // 쓰기 판정(WP-3109) — 이름·설명 저장은 role:write, 권한 편집은 role:write + permission:read
+  const { writeRole, editRolePermissions } = useAdminActions();
+  const { roles: myRoles } = useAuth();
   const [role, setRole] = useState<RoleDetailResponse | null>(null);
-  const [allPermissions, setAllPermissions] = useState<PermissionResponse[]>([]);
   const [selectedPermissionIds, setSelectedPermissionIds] = useState<number[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingRole, setIsSavingRole] = useState(false);
@@ -49,12 +57,8 @@ export default function RoleDetailPage() {
       if (!id) return;
       setIsLoading(true);
       try {
-        const [roleRes, permRes] = await Promise.all([
-          rolesApi.getRoleById(Number(id)),
-          permissionsApi.getPermissions(),
-        ]);
+        const roleRes = await rolesApi.getRoleById(Number(id));
         setRole(roleRes.data);
-        setAllPermissions(permRes.data);
         setSelectedPermissionIds(roleRes.data.permissions.map(p => p.id));
         form.reset({
           name: roleRes.data.name,
@@ -71,16 +75,37 @@ export default function RoleDetailPage() {
     fetchData();
   }, [id, navigate, form]);
 
+  // 권한 카탈로그(GET /permissions = permission:read)는 권한을 편집할 때만 읽는다(WP-3109).
+  // 권한 판정이 끝나기 전에는 편집 여부를 모르니 부르지 않는다 — 읽기 전용 사용자가 403 을 맞지 않게.
+  const catalogQuery = useQuery({
+    queryKey: ['permissions', 'catalog'],
+    queryFn: () => permissionsApi.getPermissions().then((r) => r.data),
+    enabled: editRolePermissions,
+  });
+  const catalog = catalogQuery.data ?? null;
+  // 실제로 체크박스 편집을 여는지 — 권한이 있고 카탈로그를 읽었을 때만. 읽는 중·실패에는 읽기 전용으로 둔다
+  // (실패했는데 「권한 저장」이 살아 있으면 빈 목록으로 저장하는 것처럼 보인다)
+  const canEditPermissions = editRolePermissions && catalog !== null;
+
+  // 편집이 아니면 카탈로그 대신 이 역할이 가진 권한만 읽기 전용으로 보인다
+  const rolePermissions = role?.permissions;
+  const shownPermissions = useMemo(
+    () => (canEditPermissions ? catalog : (rolePermissions ?? [])) ?? [],
+    [canEditPermissions, catalog, rolePermissions],
+  );
+  // 편집 가능한데 카탈로그를 아직 못 받았다(받는 중이거나 실패) — 「없음」 문구를 숨기는 조건
+  const catalogPending = editRolePermissions && catalog === null;
+
   const permissionsByCategory = useMemo(() => {
     const grouped: Record<string, PermissionResponse[]> = {};
-    for (const perm of allPermissions) {
+    for (const perm of shownPermissions) {
       if (!grouped[perm.category]) {
         grouped[perm.category] = [];
       }
       grouped[perm.category].push(perm);
     }
     return grouped;
-  }, [allPermissions]);
+  }, [shownPermissions]);
 
   const handlePermissionToggle = (permId: number, checked: boolean) => {
     setSelectedPermissionIds(prev =>
@@ -121,6 +146,8 @@ export default function RoleDetailPage() {
       setRole(updatedRole);
       setSelectedPermissionIds(updatedRole.permissions.map(p => p.id));
       toast.success('권한이 저장되었습니다.');
+      // 내가 가진 역할의 권한이 바뀌었을 때만 내 권한 캐시를 새로 받는다(WP-3109).
+      if (myRoles.some((r) => r.id === role.id)) void queryClient.invalidateQueries({ queryKey: myPermissionsKey });
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.data) {
         const errData = error.response.data as ErrorResponse;
@@ -196,7 +223,7 @@ export default function RoleDetailPage() {
               aria-invalid={!!form.formState.errors.name || undefined}
               aria-describedby={form.formState.errors.name ? 'role-name-error' : undefined}
               {...form.register('name')}
-              disabled={role.isSystem}
+              disabled={role.isSystem || !writeRole}
               className="disabled:bg-muted disabled:text-muted-foreground"
             />
             {form.formState.errors.name && (
@@ -212,7 +239,7 @@ export default function RoleDetailPage() {
               aria-invalid={!!form.formState.errors.description || undefined}
               aria-describedby={form.formState.errors.description ? 'role-description-error' : undefined}
               {...form.register('description')}
-              disabled={role.isSystem}
+              disabled={role.isSystem || !writeRole}
               className="disabled:bg-muted disabled:text-muted-foreground"
             />
             {/* WP-570: 설명 상한(255자) 위반을 칸 아래에 보여 준다 — 없으면 저장이 아무 안내 없이 막혔다 */}
@@ -226,9 +253,11 @@ export default function RoleDetailPage() {
             <p role="alert" className="text-sm text-destructive">{roleError}</p>
           )}
           {/* 시스템 역할은 수정 불가 — isSystem 플래그로 저장 버튼도 비활성화 */}
-          <Button type="submit" disabled={isSavingRole || role.isSystem}>
-            {isSavingRole ? '저장 중...' : '저장'}
-          </Button>
+          {writeRole && (
+            <Button type="submit" disabled={isSavingRole || role.isSystem}>
+              {isSavingRole ? '저장 중...' : '저장'}
+            </Button>
+          )}
         </form>
       </SettingsSection>
 
@@ -238,7 +267,7 @@ export default function RoleDetailPage() {
           <div key={category} className="space-y-3">
             <h3 className="text-sm font-semibold uppercase text-muted-foreground">{category}</h3>
             <div className="space-y-2">
-              {perms.map((perm) => (
+              {perms.map((perm) => canEditPermissions ? (
                 <div key={perm.id} className="flex items-center gap-3">
                   <Checkbox
                     id={`perm-${perm.id}`}
@@ -258,16 +287,37 @@ export default function RoleDetailPage() {
                     <span className="text-sm text-muted-foreground">- {perm.description}</span>
                   )}
                 </div>
+              ) : (
+                // 읽기 전용 — 체크박스 없이 코드·설명만(WP-3109)
+                <div key={perm.id} className="flex items-center gap-3">
+                  <span className="text-sm">{perm.code}</span>
+                  {perm.description && (
+                    <span className="text-sm text-muted-foreground">- {perm.description}</span>
+                  )}
+                </div>
               ))}
             </div>
           </div>
         ))}
-        {allPermissions.length === 0 && (
-          <p className="text-sm text-muted-foreground">등록된 권한이 없습니다.</p>
+        {editRolePermissions && catalogQuery.isError && (
+          <LoadErrorState
+            variant="inline"
+            title="권한 목록을 불러오지 못했습니다"
+            onRetry={() => void catalogQuery.refetch()}
+            testId="role-permissions-error"
+          />
         )}
-        <Button onClick={handleSavePermissions} disabled={isSavingPermissions || role.isSystem}>
-          {isSavingPermissions ? '저장 중...' : '권한 저장'}
-        </Button>
+        {/* 권한 목록을 받는 중(편집 가능한데 아직 카탈로그 없음)이거나 받기에 실패했으면 「없음」 문구를 보이지 않는다 — 비어 보이다 바뀌는 깜박임·실패 안내와 겹치는 오해를 막는다. */}
+        {shownPermissions.length === 0 && !catalogPending && (
+          <p className="text-sm text-muted-foreground">
+            {canEditPermissions ? '등록된 권한이 없습니다.' : '부여된 권한이 없습니다.'}
+          </p>
+        )}
+        {canEditPermissions && (
+          <Button onClick={handleSavePermissions} disabled={isSavingPermissions || role.isSystem}>
+            {isSavingPermissions ? '저장 중...' : '권한 저장'}
+          </Button>
+        )}
       </SettingsSection>
     </SettingsPage>
   );

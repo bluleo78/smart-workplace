@@ -88,19 +88,19 @@ describe('일반 사용자', () => {
   })
 
   // AdminRoute 가 화면을 그리지 않고 「권한 없음」을 안내한다(홈으로 보내지 않는다, WP-3108).
-  // 이 화면들은 아직 권한으로 열지 않아(opened:false) ADMIN 만 열린다 — 필요한 권한 대신 「ADMIN 역할 필요」.
+  // 권한 없는 일반 사용자에게는 화면이 요구하는 권한 이름이 안내된다(WP-3109 로 권한으로 열림).
   // 옛 노트 공유 주소는 리다이렉트가 가드 밖에 있어 새 주소로 먼저 가고, 도착지 화면에서 막힌다.
   test.each([
-    ['/settings/users', '/settings/users'],
-    ['/settings/apps/work', '/settings/apps/work'],
-    ['/settings/apps/wiki', '/settings/apps/wiki'],
-    ['/settings/wiki-sharing', '/settings/apps/wiki'],
+    ['/settings/users', '/settings/users', '필요한 권한: 구성원 조회(user:read)'],
+    ['/settings/apps/work', '/settings/apps/work', '필요한 권한: 작업 관리 설정(issue_relation_type:manage)'],
+    ['/settings/apps/wiki', '/settings/apps/wiki', '필요한 권한: 노트 공유 관리(wiki_share:manage)'],
+    ['/settings/wiki-sharing', '/settings/apps/wiki', '필요한 권한: 노트 공유 관리(wiki_share:manage)'],
   ])(
-    '%s 직접 접근은 %s 에서 「권한 없음」·「ADMIN 역할 필요」 안내가 보이고 화면은 그려지지 않는다',
-    async (path, landed) => {
+    '%s 직접 접근은 %s 에서 「권한 없음」·필요한 권한 안내가 보이고 화면은 그려지지 않는다',
+    async (path, landed, hint) => {
       const { location } = renderPage(path, { handlers: settingsHandlers })
       expect(await screen.findByText('권한 없음', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
-      expect(screen.getByText('ADMIN 역할 필요')).toBeInTheDocument()
+      expect(screen.getByText(hint)).toBeInTheDocument()
       expect(location()).toBe(landed)
       expect(screen.queryByTestId('work-app-settings-page')).not.toBeInTheDocument()
       expect(screen.queryByTestId('wiki-sharing-admin-page')).not.toBeInTheDocument()
@@ -186,6 +186,40 @@ describe('관리 항목 권한 거르기 (WP-3108)', () => {
       '구성원', '에이전트', 'AI 현황', '역할', 'SSO', '휴무일', '감사 로그', '도움말 측정',
     ])
     expect(linkNames(screen.getByTestId('settings-apps-group'))).toEqual(['작업 관리', '노트'])
+  })
+})
+
+// WP-3109 — 구성원·역할·SSO·앱 설정이 권한으로 열려 사이드바에 항목 단위로 보인다.
+describe('권한별 사이드바 항목 (WP-3109)', () => {
+  test('user:read 만 있으면 「워크스페이스 관리」에 구성원만 보이고 「앱 설정」은 없다', async () => {
+    renderPage('/settings/profile', { handlers: [myPermissionsHandler(['user:read']), ...settingsHandlers] })
+    await sidebar()
+    const group = await screen.findByTestId('settings-admin-group')
+    expect(linkNames(group)).toEqual(['구성원'])
+    expect(screen.queryByTestId('settings-apps-group')).not.toBeInTheDocument()
+  })
+
+  test('role:read + sso:manage 면 역할·SSO 만 그 순서로 보인다', async () => {
+    renderPage('/settings/profile', { handlers: [myPermissionsHandler(['role:read', 'sso:manage']), ...settingsHandlers] })
+    await sidebar()
+    const group = await screen.findByTestId('settings-admin-group')
+    expect(linkNames(group)).toEqual(['역할', 'SSO'])
+  })
+
+  test('issue_relation_type:manage + wiki_share:manage 면 「앱 설정」에 작업 관리·노트가 보이고 관리 그룹은 없다', async () => {
+    renderPage('/settings/profile', {
+      handlers: [myPermissionsHandler(['issue_relation_type:manage', 'wiki_share:manage']), ...settingsHandlers],
+    })
+    await sidebar()
+    const group = await screen.findByTestId('settings-apps-group')
+    expect(linkNames(group)).toEqual(['작업 관리', '노트'])
+    expect(screen.queryByTestId('settings-admin-group')).not.toBeInTheDocument()
+  })
+
+  test('휴무일 권한(holiday:manage)만으로는 휴무일이 열리지 않아 항목이 없다', async () => {
+    renderPage('/settings/profile', { handlers: [myPermissionsHandler(['holiday:manage']), ...settingsHandlers] })
+    await sidebar()
+    await waitFor(() => expect(screen.queryByTestId('settings-admin-group')).not.toBeInTheDocument())
   })
 })
 

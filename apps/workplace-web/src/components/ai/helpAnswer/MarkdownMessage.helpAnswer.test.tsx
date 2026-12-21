@@ -42,6 +42,8 @@ const chapters: Record<string, HelpChapter> = {
   },
 }
 const bundle = [
+  // 도움말 접근 판정이 내 권한을 읽는다(WP-3109) — 권한 없음.
+  http.get('/api/v1/auth/me/permissions', () => HttpResponse.json([])),
   http.get('/help/manual-index.json', () => HttpResponse.json(index)),
   http.get('/help/manual/:file', ({ params }) => {
     const ch = chapters[String(params.file).replace(/\.json$/, '')]

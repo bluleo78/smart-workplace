@@ -14,6 +14,7 @@ import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AddMemberDialog } from '@/components/users/AddMemberDialog';
 import { UserAvatar } from '@/components/users/UserAvatar';
+import { useAdminActions } from '@/hooks/useAdminActions';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
 import { formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
@@ -90,6 +91,9 @@ function RoleBadges({ roles }: { roles: UserListItem['roles'] }) {
 
 export default function UserListPage() {
   const navigate = useNavigate();
+  // 「구성원 추가」는 user:write + role:assign 이 있을 때만 보인다(WP-3109) — 없으면 비활성이 아니라 숨긴다.
+  // 역할 필터용 GET /roles 는 role:read 가 있을 때만 부른다 — 없으면 403 을 맞을 요청 자체를 막는다(ADMIN 은 권한 조회 없이 허용).
+  const { addMember, readRoles: canReadRoles } = useAdminActions();
   const [search, setSearch] = useState('');
   // 빈 상태의 「검색 초기화」·「필터 지우기」는 눌리면 사라져 포커스가 body 로 떨어진다 — 검색칸으로 이어 준다(WP-2786, ChannelBrowser 와 같은 규칙).
   const searchRef = useRef<HTMLInputElement>(null);
@@ -112,6 +116,7 @@ export default function UserListPage() {
     queryFn: () => rolesApi.getRoles().then((r) => r.data),
     staleTime: 0,
     gcTime: 0,
+    enabled: canReadRoles,
   });
   const facets: FacetDef[] = [
     {
@@ -136,7 +141,7 @@ export default function UserListPage() {
   };
 
   // WP-2633: 역할 열·역할 필터가 필요해 관리자 전용 /users 를 읽는다(#833 은 역할이 없는 /members 를 읽었다).
-  // /members 는 모든 구성원에게 열려 있어 역할을 싣지 않는다 — 이 화면은 ADMIN 만 들어오므로 /users 로 충분하다.
+  // /members 는 모든 구성원에게 열려 있어 역할을 싣지 않는다 — 이 화면은 user:read 가 있어야 들어오고 /users 도 user:read 로 열리므로 /users 로 충분하다.
   // 정지(비활성) 구성원도 /users 가 active=false 로 함께 낸다(WP-417). WP-182: 무한 스크롤 — 끝에 닿으면 다음 50명을 이어 붙인다.
   const membersQuery = useInfiniteUserList({
     search: debouncedSearch || undefined,
@@ -161,7 +166,7 @@ export default function UserListPage() {
   return (
     <SettingsPage
       title="구성원"
-      actions={<AddMemberAction />}
+      actions={addMember ? <AddMemberAction /> : undefined}
     >
       <ResultStatus conditionKey={resultKey} ready={resultReady} text={resultText} testId="user-list-result-status" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

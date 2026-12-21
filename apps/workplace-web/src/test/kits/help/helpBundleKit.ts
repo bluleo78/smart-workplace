@@ -240,6 +240,8 @@ export const helpVarsFixture: HelpVars = {
 /** 묶음 세 가지를 모두 정상으로 주는 핸들러. 앞에 놓인 핸들러가 이기므로 테스트는 바꿀 것만 앞에 더한다. */
 export function helpBundleHandlers(): RequestHandler[] {
   return [
+    // 도움말 패널이 장 보이기에 내 권한을 읽는다(WP-3109, 관리자가 아닐 때) — 기본은 권한 없음. 권한별 테스트는 앞에 자기 핸들러를 둔다.
+    http.get('/api/v1/auth/me/permissions', () => HttpResponse.json([])),
     http.get('/help/manual-index.json', () => HttpResponse.json(helpIndexFixture)),
     http.get('/help/manual-vars.json', () => HttpResponse.json(helpVarsFixture)),
     http.get('/help/manual/:file', ({ params }) => {

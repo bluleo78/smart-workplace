@@ -8,7 +8,9 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
+import { useAdminActions } from '@/hooks/useAdminActions'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { myPermissionsHandler } from '@/test/msw/myPermissionsHandler'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createPermissions, createRoleDetail } from '../../../e2e/factories/admin.factory'
@@ -38,6 +40,7 @@ const ROLES = [
 test('사용자에게 할당된 역할을 지우려 하면 서버 400 사유를 토스트로 보이고 목록에 남긴다 (#678)', async () => {
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', () => HttpResponse.json(ROLES)),
       http.delete('/api/v1/roles/3', () =>
@@ -59,6 +62,7 @@ test('역할 추가 409 오류는 이름을 고치면 사라지고, 칸 검증�
   const posts: unknown[] = []
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', () => HttpResponse.json(ROLES)),
       http.post('/api/v1/roles', async ({ request }) => {
@@ -94,6 +98,7 @@ test('역할 추가 409 오류는 이름을 고치면 사라지고, 칸 검증�
 test('roleList_openCreateDialog_doesNotRerenderRows — 역할 추가를 눌러 다이얼로그를 열어도 목록 행을 다시 그리지 않는다 (WP-2622)', async () => {
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => HttpResponse.json(ROLES))],
   })
   await screen.findByRole('button', { name: 'EDITOR 역할 삭제' })
@@ -111,6 +116,7 @@ test('roleList_openCreateDialog_doesNotRerenderRows — 역할 추가를 눌러 
 function renderRoleList() {
   return renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => HttpResponse.json(ROLES))],
   })
 }
@@ -168,6 +174,7 @@ function renderCustomRoleDetail() {
     </Routes>,
     {
       path: '/settings/roles/3',
+      auth: { isAdmin: true },
       handlers: [
         http.get('/api/v1/roles/3', () =>
           HttpResponse.json(createRoleDetail({ id: 3, name: 'EDITOR', description: '편집자 역할', isSystem: false })),
@@ -209,6 +216,7 @@ test('목록 조회가 실패하면 표에 오류 안내와 다시 시도를 보
   let fail = true
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(ROLES)))],
   })
   const table = await screen.findByRole('table', { name: '역할 목록' })
@@ -230,6 +238,7 @@ test('다시 시도가 0건으로 성공하면 초점이 「역할 추가」 단
   let fail = true
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json([])))],
   })
   const table = await screen.findByRole('table', { name: '역할 목록' })
@@ -245,6 +254,7 @@ test('먼저 낸 조회의 늦은 응답은 뒤에 낸 조회 결과를 덮지 �
   const first = gate()
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', async () => {
         gets += 1
@@ -277,6 +287,7 @@ test('다시 시도도 실패하면 안내가 남고 빈 문구는 나오지 않
   const second = gate()
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', async () => {
         calls += 1
@@ -297,6 +308,7 @@ test('다시 시도도 실패하면 안내가 남고 빈 문구는 나오지 않
 test('조회가 성공했는데 0건이면 빈 문구만 보인다 (WP-2573)', async () => {
   renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => HttpResponse.json([]))],
   })
   expect(await screen.findByText('역할이 없습니다.')).toBeInTheDocument()
@@ -307,6 +319,7 @@ test('목록이 보이는 상태에서 삭제 뒤 다시 불러오기가 실패�
   let gets = 0
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', () => {
         gets += 1
@@ -328,6 +341,7 @@ test('역할을 만든 뒤 다시 불러오는 동안 기존 행이 그대로 �
   const second = gate()
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', async () => {
         gets += 1
@@ -363,6 +377,7 @@ test('역할을 지우면 다시 불러오기가 끝나기 전에도 그 행이 
   const second = gate()
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', async () => {
         gets += 1
@@ -392,6 +407,7 @@ test('역할을 만들면 다시 불러오기가 끝나기 전에도 새 역할�
   const NEW = createRole({ id: 9, name: 'NEW', isSystem: false })
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', async () => {
         gets += 1
@@ -426,6 +442,7 @@ test('목록 조회가 실패한 채로 역할을 만들면 새 역할만 있는
   let gets = 0
   const { user } = renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', () => {
         gets += 1
@@ -458,6 +475,7 @@ function renderTwoCustomRoles(deleteId: number) {
   let deleted = false
   return renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [
       http.get('/api/v1/roles', () => HttpResponse.json(deleted ? all.filter((r) => r.id !== deleteId) : all)),
       http.delete('/api/v1/roles/:id', () => {
@@ -491,6 +509,7 @@ test('마지막 행을 지우면 초점이 앞 행 이름 링크로 간다 (WP-2
 test('역할 목록 표의 마지막 열 머리는 스크린 리더용 이름 「작업」을 갖는다 (WP-2861)', async () => {
   renderScreen(<RoleListPage />, {
     path: '/settings/roles',
+    auth: { isAdmin: true },
     handlers: [http.get('/api/v1/roles', () => HttpResponse.json(ROLES))],
   })
   const table = await screen.findByRole('table', { name: '역할 목록' })
@@ -500,4 +519,194 @@ test('역할 목록 표의 마지막 열 머리는 스크린 리더용 이름 �
   expect(within(heads[3]).getByText('작업')).toHaveClass('sr-only')
   // 글자만이 아니라 보조 기술이 읽는 열 이름으로도 확인한다 — aria-hidden 등으로 가려지면 실패하게
   expect(within(table).getByRole('columnheader', { name: '작업' })).toBe(heads[3])
+})
+
+// ---- WP-3109 — 쓰기 단추를 서버 API 권한대로 보인다(권한 없는 단추는 비활성이 아니라 보이지 않는다) ----
+
+/** 일반 사용자 + 주어진 권한으로 역할 목록을 연다. 내 권한 조회가 끝난 신호(permsDone)를 함께 준다. */
+function renderListWith(permissions: string[]) {
+  const view = renderScreen(<><RoleListPage /><ActionsReadyProbe /></>, {
+    path: '/settings/roles',
+    auth: { isAdmin: false },
+    handlers: [
+      myPermissionsHandler(permissions),
+      http.get('/api/v1/roles', () => HttpResponse.json(ROLES)),
+    ],
+  })
+  return view
+}
+
+/**
+ * 권한 판정 완료 신호 — 화면과 같은 훅(같은 쿼리)을 읽는 곁다리. 판정이 끝나야(isLoading 해제) 표식이 생긴다.
+ * 같은 쿼리를 보므로 표식이 보일 때 화면도 같은 판정으로 그려져 있어, 「없음」 단언이 로딩 중 거짓 통과가 되지 않는다.
+ */
+function ActionsReadyProbe() {
+  const { isLoading } = useAdminActions()
+  return isLoading ? null : <span data-testid="actions-ready" />
+}
+
+/** 판정 완료 표식을 기다린다. */
+async function settleActions() {
+  await screen.findByTestId('actions-ready')
+}
+
+test('role:read 만 있으면 목록은 열리고 「역할 추가」·삭제 단추·「작업」 열이 없다 (WP-3109)', async () => {
+  renderListWith(['role:read'])
+  await screen.findByRole('link', { name: 'EDITOR' })
+  await settleActions()
+  expect(screen.queryByRole('button', { name: '역할 추가' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'EDITOR 역할 삭제' })).not.toBeInTheDocument()
+  const heads = within(screen.getByRole('table', { name: '역할 목록' })).getAllByRole('columnheader')
+  expect(heads.map((h) => h.textContent)).toEqual(['이름', '유형', '설명'])
+})
+
+test('role:write 가 있으면 「역할 추가」, role:delete 가 있으면 삭제 단추가 보인다 (WP-3109)', async () => {
+  renderListWith(['role:read', 'role:write'])
+  expect(await screen.findByRole('button', { name: '역할 추가' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'EDITOR 역할 삭제' })).not.toBeInTheDocument()
+})
+
+test('role:delete 만 더하면 삭제 단추와 「작업」 열이 보이고 「역할 추가」는 없다 (WP-3109)', async () => {
+  renderListWith(['role:read', 'role:delete'])
+  expect(await screen.findByRole('button', { name: 'EDITOR 역할 삭제' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '역할 추가' })).not.toBeInTheDocument()
+  expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})
+
+/** 커스텀 역할 상세를 일반 사용자 + 권한으로 연다. 권한 카탈로그 조회 수·저장 본문을 센다. */
+function renderDetailWith(permissions: string[], opts: { isSystem?: boolean; permsGate?: Promise<void>; catalogFails?: () => boolean; hasThisRole?: boolean } = {}) {
+  const calls = { permGets: 0, catalogGets: 0, rolePuts: [] as unknown[], permissionPuts: [] as unknown[] }
+  const view = renderScreen(
+    <>
+      <Routes>
+        <Route path="/settings/roles/:id" element={<RoleDetailPage />} />
+      </Routes>
+      <ActionsReadyProbe />
+    </>,
+    {
+      path: '/settings/roles/3',
+      // hasThisRole — 내가 이 역할(id 3)을 가진 경우(저장 뒤 내 권한 재조회 여부가 갈린다)
+      auth: { isAdmin: false, roles: opts.hasThisRole ? [{ id: 3, name: 'EDITOR', description: null, isSystem: false }] : [] },
+      handlers: [
+        http.get('/api/v1/auth/me/permissions', async () => {
+          calls.permGets += 1
+          await opts.permsGate
+          return HttpResponse.json(permissions)
+        }),
+        http.get('/api/v1/roles/3', () =>
+          HttpResponse.json(createRoleDetail({ id: 3, name: 'EDITOR', description: '편집자 역할', isSystem: opts.isSystem ?? false })),
+        ),
+        http.get('/api/v1/permissions', () => {
+          calls.catalogGets += 1
+          if (opts.catalogFails?.()) return HttpResponse.json({}, { status: 500 })
+          return HttpResponse.json(createPermissions())
+        }),
+        http.put('/api/v1/roles/3', async ({ request }) => {
+          calls.rolePuts.push(await request.json())
+          return HttpResponse.json({})
+        }),
+        http.put('/api/v1/roles/3/permissions', async ({ request }) => {
+          calls.permissionPuts.push(await request.json())
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    },
+  )
+  return { ...view, calls }
+}
+
+test('role:read 만 있으면 상세는 읽기 전용이다 — 저장·권한 저장·체크박스가 없고 카탈로그를 부르지 않고 가진 권한 코드를 보인다 (WP-3109)', async () => {
+  const { calls } = renderDetailWith(['role:read'])
+  expect(await screen.findByText('DATASET_READ')).toBeInTheDocument()
+  expect(screen.getByText('DATASET_WRITE')).toBeInTheDocument()
+  await settleActions()
+  expect(screen.getByRole('textbox', { name: '역할 이름' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '권한 저장' })).not.toBeInTheDocument()
+  expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+  expect(calls.catalogGets).toBe(0)
+})
+
+test('role:write 만 있고 permission:read 가 없으면 이름·설명 저장은 되고 권한 체크박스 편집은 없다 (WP-3109)', async () => {
+  const { user, calls } = renderDetailWith(['role:read', 'role:write'])
+  const name = await screen.findByRole('textbox', { name: '역할 이름' })
+  await waitFor(() => expect(name).toBeEnabled())
+  await user.clear(name)
+  await user.paste('EDITOR2')
+  await user.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(calls.rolePuts).toEqual([{ name: 'EDITOR2', description: '편집자 역할' }]))
+  expect(screen.queryByRole('button', { name: '권한 저장' })).not.toBeInTheDocument()
+  expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+  expect(calls.catalogGets).toBe(0)
+})
+
+test('role:write + permission:read 이면 카탈로그로 체크박스를 편집하고 「권한 저장」 payload 를 보낸다 (WP-3109)', async () => {
+  const { user, calls } = renderDetailWith(['role:read', 'role:write', 'permission:read'])
+  const box = await screen.findByRole('checkbox', { name: 'PIPELINE_READ' })
+  await user.click(box)
+  await user.click(screen.getByRole('button', { name: '권한 저장' }))
+  await waitFor(() => expect(calls.permissionPuts).toEqual([{ permissionIds: [1, 2, 3] }]))
+  expect(calls.catalogGets).toBe(1)
+})
+
+test('내가 가진 역할의 「권한 저장」이 성공하면 내 권한(/auth/me/permissions)을 다시 부른다 (WP-3109)', async () => {
+  const { user, calls } = renderDetailWith(['role:read', 'role:write', 'permission:read'], { hasThisRole: true })
+  await user.click(await screen.findByRole('checkbox', { name: 'PIPELINE_READ' }))
+  await waitFor(() => expect(calls.permGets).toBe(1))
+  await user.click(screen.getByRole('button', { name: '권한 저장' }))
+  await waitFor(() => expect(calls.permissionPuts).toHaveLength(1))
+  await waitFor(() => expect(calls.permGets).toBe(2))
+})
+
+test('내가 갖지 않은 역할의 「권한 저장」은 내 권한을 다시 부르지 않는다 (WP-3109)', async () => {
+  const { user, calls } = renderDetailWith(['role:read', 'role:write', 'permission:read'])
+  await user.click(await screen.findByRole('checkbox', { name: 'PIPELINE_READ' }))
+  await waitFor(() => expect(calls.permGets).toBe(1))
+  await user.click(screen.getByRole('button', { name: '권한 저장' }))
+  await waitFor(() => expect(calls.permissionPuts).toHaveLength(1))
+  // 저장 뒤 목록 재조회가 끝나 화면이 갱신될 시간을 준 뒤에도 그대로여야 한다
+  await screen.findByText('권한이 저장되었습니다.')
+  expect(calls.permGets).toBe(1)
+})
+
+test('권한 카탈로그 조회가 500 이면 「권한 저장」·체크박스 없이 가진 권한을 읽기 전용으로 보이고, 다시 시도가 성공하면 편집이 열린다 (WP-3109)', async () => {
+  let fail = true
+  const { user, calls } = renderDetailWith(['role:read', 'role:write', 'permission:read'], { catalogFails: () => fail })
+  expect(await screen.findByText('권한 목록을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(screen.getByText('DATASET_READ')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '권한 저장' })).not.toBeInTheDocument()
+  expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+  expect(screen.queryByText('등록된 권한이 없습니다.')).not.toBeInTheDocument()
+  // 이름·설명 저장은 카탈로그와 무관하게 남는다
+  expect(screen.getByRole('button', { name: '저장' })).toBeInTheDocument()
+
+  fail = false
+  await user.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('checkbox', { name: 'PIPELINE_READ' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '권한 저장' })).toBeInTheDocument()
+  expect(screen.queryByText('권한 목록을 불러오지 못했습니다')).not.toBeInTheDocument()
+  expect(calls.catalogGets).toBe(2)
+})
+
+test('권한 판정이 늦게 와도 먼저 그려진 이름·설명 값이 유지되고 판정 뒤 편집이 열린다 (WP-3109)', async () => {
+  let release: () => void = () => {}
+  const permsGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  renderDetailWith(['role:read', 'role:write'], { permsGate })
+  const name = await screen.findByRole('textbox', { name: '역할 이름' })
+  expect(name).toHaveValue('EDITOR')
+  expect(name).toBeDisabled()
+  release()
+  await waitFor(() => expect(name).toBeEnabled())
+  expect(name).toHaveValue('EDITOR')
+  expect(screen.getByRole('textbox', { name: '설명' })).toHaveValue('편집자 역할')
+})
+
+test('시스템 역할은 role:write 가 있어도 「저장」이 비활성이다 (WP-3109)', async () => {
+  renderDetailWith(['role:read', 'role:write', 'permission:read'], { isSystem: true })
+  const save = await screen.findByRole('button', { name: '저장' })
+  expect(save).toBeDisabled()
+  expect(screen.getByRole('textbox', { name: '역할 이름' })).toBeDisabled()
+  expect(await screen.findByRole('button', { name: '권한 저장' })).toBeDisabled()
 })

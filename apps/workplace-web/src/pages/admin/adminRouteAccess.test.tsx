@@ -47,8 +47,8 @@ describe('권한으로 여는 화면', () => {
     expect(screen.queryByTestId('audit-log-total')).not.toBeInTheDocument()
   })
 
-  // 구성원은 아직 권한으로 열지 않아(opened:false), 에이전트는 ADMIN 전용이라 — 둘 다 필요한 권한 대신 「ADMIN 역할 필요」.
-  test.each(['/settings/users', '/settings/agents'])(
+  // 에이전트는 ADMIN 전용이고 휴무일은 holiday:manage 가 있어도 아직 권한으로 열지 않아(opened:false) — 둘 다 필요한 권한 대신 「ADMIN 역할 필요」.
+  test.each(['/settings/agents', '/settings/holidays'])(
     'audit:read 구성원이 %s 를 열면 홈으로 가지 않고 「권한 없음」·「ADMIN 역할 필요」와 「설정으로」가 보인다',
     async (path) => {
       const { location } = renderPage(path, { handlers: [myPermissionsHandler(['audit:read'])] })
@@ -59,6 +59,25 @@ describe('권한으로 여는 화면', () => {
       expect(location()).toBe(path)
     },
   )
+})
+
+// WP-3109 — 구성원·역할 화면도 화면 권한으로 직접 주소 접근이 열린다. 요구 권한 밖 API(여기서는 /roles)는 핸들러를 두지 않아 부르면 실패한다.
+describe('구성원·역할 직접 주소 접근 (WP-3109)', () => {
+  test('user:read 구성원은 /settings/users 를 열고 구성원 추가 단추는 보이지 않는다', async () => {
+    const { location } = renderPage('/settings/users', {
+      handlers: [myPermissionsHandler(['user:read']), http.get('/api/v1/users', () => HttpResponse.json(createPageResponse([])))],
+    })
+    expect(await screen.findByText('구성원', { selector: 'h1, h2' }, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('권한 없음')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('add-member-button')).not.toBeInTheDocument()
+    expect(location()).toBe('/settings/users')
+  })
+
+  test('user:read 만 있는 구성원이 /settings/roles 를 열면 「권한 없음」과 필요한 권한이 보인다', async () => {
+    renderPage('/settings/roles', { handlers: [myPermissionsHandler(['user:read'])] })
+    expect(await screen.findByText('권한 없음', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(screen.getByText('필요한 권한: 역할 조회(role:read)')).toBeInTheDocument()
+  })
 })
 
 describe('권한 조회 상태', () => {

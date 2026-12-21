@@ -2,7 +2,7 @@
 // 브라우저 신호 수집(useHelpContextSignals)과 떼어 두어 신호 우선순위·도움말 id 층 올라가기·스크롤 칸 고르기·대화상자 고르기의
 // 경계(잘못된 id, 관리자 장, 닫히는 중 대화상자, 패널 안 대화상자)를 vitest 로 지킨다. 설계 문서 help-panel-design.md 4~6절.
 import type { HelpIndexChapter } from './helpBundle'
-import { findSection, type HelpTarget, type HelpView, isChapterVisible, resolveHelpView } from './helpNav'
+import { findSection, type HelpAccess, type HelpTarget, type HelpView, isChapterVisible, resolveHelpView } from './helpNav'
 
 /**
  * 스크롤이 멈춘 뒤 칸을 재기까지 기다리는 시간(ms) — 스크롤 중 매 프레임 절이 바뀌어 패널이 깜박이지 않게(설계 5절).
@@ -45,7 +45,7 @@ export function helpIdAncestors(id: string): string[] {
  * 도움말 id 로 이 사용자에게 보이는 장의 절을 찾는다 — 없으면 한 층씩 올라간다. 끝까지 없으면 null.
  * 관리자 장 절은 관리자에게만 맞는다(일반 구성원 화면에 같은 id 가 붙어도 관리자 매뉴얼이 보이지 않게).
  */
-export function resolveHelpId(index: HelpIndexChapter[], id: string, isAdmin: boolean): HelpTarget | null {
+export function resolveHelpId(index: HelpIndexChapter[], id: string, isAdmin: HelpAccess): HelpTarget | null {
   for (const candidate of helpIdAncestors(id)) {
     const ref = findSection(index, candidate)
     if (ref && isChapterVisible(ref.chapter, isAdmin)) return { chapter: ref.chapter.chapter, sectionId: ref.section.id }
@@ -61,7 +61,7 @@ export function resolveHelpId(index: HelpIndexChapter[], id: string, isAdmin: bo
 export function resolveContextTarget(a: {
   index: HelpIndexChapter[]
   pathname: string
-  isAdmin: boolean
+  isAdmin: HelpAccess
   signals: HelpSignals
 }): { view: HelpView; source: HelpSignalSource } {
   const signal = pickSignal(a.signals)

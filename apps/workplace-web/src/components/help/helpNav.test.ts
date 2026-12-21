@@ -81,6 +81,23 @@ describe('장 보이기·주소 매칭', () => {
     expect(isChapterVisible({ audience: ['member', 'admin'] }, false)).toBe(true)
   })
 
+  it('관리자가 아니어도 장의 화면을 권한으로 열 수 있으면 보인다(WP-3109)', () => {
+    const members = { audience: ['admin'], routes: ['/settings/users', '/settings/users/:id', '/settings/roles', '/settings/roles/:id'] }
+    const workspace = { audience: ['admin'], routes: ['/settings/sso', '/settings/holidays', '/settings/apps/work', '/settings/apps/wiki'] }
+    const agents = { audience: ['admin'], routes: ['/settings/agents', '/settings/agents/:id'] }
+    const as = (...permissions: string[]) => ({ isAdmin: false, permissions })
+    expect(isChapterVisible(members, as('user:read'))).toBe(true)
+    expect(isChapterVisible(members, as('role:read'))).toBe(true)
+    expect(isChapterVisible(members, as('sso:manage'))).toBe(false)
+    expect(isChapterVisible(workspace, as('sso:manage'))).toBe(true)
+    expect(isChapterVisible(workspace, as('holiday:manage'))).toBe(false)
+    expect(isChapterVisible(workspace, as('user:read'))).toBe(false)
+    expect(isChapterVisible(agents, as('user:read', 'role:read', 'sso:manage'))).toBe(false)
+    expect(isChapterVisible(members, as())).toBe(false)
+    // ADMIN 은 기존대로 — 권한 목록이 비어도 보인다.
+    expect(isChapterVisible(agents, { isAdmin: true, permissions: [] })).toBe(true)
+  })
+
   it('주소에 맞는 장 — 구체적인 경로가 이긴다', () => {
     expect(matchChapterForPath(index, '/settings/agents/7', true)?.chapter).toBe('agents')
     expect(matchChapterForPath(index, '/settings/agents', true)?.chapter).toBe('agents')

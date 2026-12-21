@@ -1,5 +1,5 @@
 // apps/workplace-web/src/lib/adminAccess.ts
-// 설정 › 관리 화면(워크스페이스 관리·앱 설정)의 「화면 → 필요한 권한」 표(WP-3108).
+// 설정 › 관리 화면(워크스페이스 관리·앱 설정)의 「화면 → 필요한 권한」 표(WP-3108, 구성원·역할·SSO·앱 설정은 WP-3109 가 열었다).
 // ADMIN 역할이 아니어도 화면 API 가 요구하는 권한만 있으면 화면을 열 수 있게 하려는 것 —
 // 라우트 가드와 사이드바가 이 표 하나를 보고 같은 판정을 한다(두 곳이 어긋나지 않게).
 import {
@@ -44,21 +44,21 @@ export interface AdminScreen {
  * 하위 경로(/settings/users/:id, /settings/agents/locations 등)는 접두 경계 일치로 상위 화면이 맡는다.
  */
 export const ADMIN_SCREENS: readonly AdminScreen[] = [
-  { id: 'users', label: '구성원', href: '/settings/users', group: 'admin', icon: Users, prefixes: ['/settings/users'], permission: 'user:read', opened: false },
+  { id: 'users', label: '구성원', href: '/settings/users', group: 'admin', icon: Users, prefixes: ['/settings/users'], permission: 'user:read', opened: true },
   // 실행 환경은 에이전트 화면의 탭이다(WP-1281) — 하위 주소(/settings/agents/…)도 이 화면이 맡는다.
   { id: 'agents', label: '에이전트', href: '/settings/agents', group: 'admin', icon: Bot, prefixes: ['/settings/agents'], permission: 'ADMIN', opened: false },
   // WP-1824 AI 실행 현황(개요·이력).
   { id: 'ai-status', label: 'AI 현황', href: '/settings/ai-status', group: 'admin', icon: Activity, prefixes: ['/settings/ai-status'], permission: 'ADMIN', opened: false },
-  { id: 'roles', label: '역할', href: '/settings/roles', group: 'admin', icon: Shield, prefixes: ['/settings/roles'], permission: 'role:read', opened: false },
-  { id: 'sso', label: 'SSO', href: '/settings/sso', group: 'admin', icon: LogIn, prefixes: ['/settings/sso'], permission: 'sso:manage', opened: false },
-  // WP-3037 회사 휴무일 — 실행 일정 건너뛰기에 쓰인다. 서버(CompanyHolidayAdminController)가 holiday:manage 를 요구하지만 화면이 부르는 다른 API 까지 확인되지 않아 아직 권한으로 열지 않는다(WP-3109).
+  { id: 'roles', label: '역할', href: '/settings/roles', group: 'admin', icon: Shield, prefixes: ['/settings/roles'], permission: 'role:read', opened: true },
+  { id: 'sso', label: 'SSO', href: '/settings/sso', group: 'admin', icon: LogIn, prefixes: ['/settings/sso'], permission: 'sso:manage', opened: true },
+  // WP-3037 회사 휴무일 — 실행 일정 건너뛰기에 쓰인다. 서버(CompanyHolidayAdminController)가 holiday:manage 를 요구하지만 화면이 부르는 다른 API 까지 확인되지 않아 아직 권한으로 열지 않는다(WP-3109 범위 밖).
   { id: 'holidays', label: '휴무일', href: '/settings/holidays', group: 'admin', icon: CalendarOff, prefixes: ['/settings/holidays'], permission: 'holiday:manage', opened: false },
   { id: 'audit-logs', label: '감사 로그', href: '/settings/audit-logs', group: 'admin', icon: FileText, prefixes: ['/settings/audit-logs'], permission: 'audit:read', opened: true },
   { id: 'help-metrics', label: '도움말 측정', href: '/settings/help-metrics', group: 'admin', icon: CircleHelp, prefixes: ['/settings/help-metrics'], permission: 'audit:read', opened: true },
   // WP-887 이슈 관계 유형.
-  { id: 'apps-work', label: '작업 관리', href: '/settings/apps/work', group: 'apps', icon: LayoutList, prefixes: ['/settings/apps/work'], permission: 'issue_relation_type:manage', opened: false },
+  { id: 'apps-work', label: '작업 관리', href: '/settings/apps/work', group: 'apps', icon: LayoutList, prefixes: ['/settings/apps/work'], permission: 'issue_relation_type:manage', opened: true },
   // WP-579 외부 공유 정책·전체 공유 목록.
-  { id: 'apps-wiki', label: '노트', href: '/settings/apps/wiki', group: 'apps', icon: BookOpen, prefixes: ['/settings/apps/wiki'], permission: 'wiki_share:manage', opened: false },
+  { id: 'apps-wiki', label: '노트', href: '/settings/apps/wiki', group: 'apps', icon: BookOpen, prefixes: ['/settings/apps/wiki'], permission: 'wiki_share:manage', opened: true },
 ]
 
 /** 끝 슬래시를 떼어 비교용 경로로 만든다(루트 '/' 는 그대로). */
@@ -94,11 +94,12 @@ export function canOpenAdminScreen(
 export const ADMIN_ONLY_LABEL = 'ADMIN 역할 필요'
 
 // 권한 코드 → 한국어 이름. 권한 없음 안내에서 「무슨 권한이 필요한가」를 보이는 데 쓴다.
-// opened:false 화면(구성원·역할·SSO·앱 설정)의 코드도 미리 넣어 둔다 — WP-3109 가 그 화면을 opened:true 로 열면 이 이름이 다시 쓰인다.
+// 권한으로 여는 화면의 코드와, 화면 안 쓰기 단추 판정에 쓰는 권한 이름을 함께 둔다.
 const PERMISSION_NAMES: Record<string, string> = {
   'audit:read': '감사 로그 조회',
   'user:read': '구성원 조회',
   'role:read': '역할 조회',
+  'permission:read': '권한 목록 조회',
   'sso:manage': 'SSO 관리',
   'holiday:manage': '휴무일 관리',
   'issue_relation_type:manage': '작업 관리 설정',
