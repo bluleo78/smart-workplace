@@ -5,7 +5,7 @@
 // 패널이 읽는 배선 자체가 판정 대상이다. 화면 이동 뒤 복원도 라우트를 넘나든다.
 // 이슈 상세 대표 흐름(@wiring), 칩 두 상태 높이(@layout), 키보드·툴팁·엔티티 다이얼로그와 패널의 상호작용(@input·@layout)은 E2E 에 남는다.
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse, type RequestHandler } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { issueDetailHandlers, issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
@@ -330,28 +330,35 @@ describe('내 작업 · AI 위임', () => {
   })
 })
 
+/**
+ * 개인 작업 화면(PME)의 공통 핸들러 — 프로젝트·목록·작업 상세·채팅 스레드·반복 없음·읽음을 한 세트로 깐다.
+ * 개인 태스크를 여는 아래 테스트들이 같은 묶음을 쓰게 한다. `extra` 가 맨 앞에 걸려 상세 응답을 덮어 쓸 수 있다 —
+ * 지연을 걸어 '상세가 끝내 안 오는' 창을 고정할 때 쓴다(?task= 억제 테스트).
+ */
+function personalTaskHandlers(KEY: string, extra: RequestHandler[] = []): RequestHandler[] {
+  const base = `/api/v1/projects/${KEY}`
+  const thread = createChatThread()
+  return [
+    ...extra,
+    http.get(base, () => HttpResponse.json(createProject({ id: 7, key: KEY, name: '개인 작업', type: 'PERSONAL', isDefault: true }))),
+    http.get(`${base}/issues`, () => HttpResponse.json(createIssueSearchResponse([createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]))),
+    ...issueDetailSubHandlers({ key: KEY, detail: createIssueDetail({ summary: createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' }) }) }),
+    http.get(`${base}/issues/1/chat/thread`, () => HttpResponse.json(thread)),
+    http.get(`/api/v1/chat/threads/${thread.threadId}/messages`, () => HttpResponse.json(createChatMessagePage([]))),
+    http.post(`/api/v1/chat/threads/${thread.threadId}/read`, () => new HttpResponse(null, { status: 204 })),
+    // 개인 작업 상세의 반복 칸(WP-989) — 반복 없음.
+    http.get(`${base}/issues/1/recurrence`, () => new HttpResponse(null, { status: 204 })),
+  ]
+}
+
 // 개인 프로젝트에서 연 태스크 상세(모달) — 열린 태스크가 대상(focus), 범위는 「개인 프로젝트」.
 // 작업을 먼저 열고(?task=1) 그 위에서 AI 를 연다. 작업 상세는 WP-1374 부터 모달이라, 일정 다이얼로그(아래 「캘린더」)와 같이
 // AI 패널이 닫힌 채 열린 모달은 modal 이어서 앱의 AI 런처(칩) 클릭을 가로막는다 — 엔티티 다이얼로그 공통 한계(useAiPanelAwareDialog 는 side 모드 전용).
 // 그래서 ⌘K 로 패널을 연다. 패널이 side 로 열리면 모달이 non-modal 로 바뀌어 모달을 연 채 패널에 물을 수 있다.
 test('개인 프로젝트 — 열린 개인 태스크가 대상으로, 범위는 개인 프로젝트로 실린다', async () => {
   const KEY = 'PME'
-  const thread = createChatThread()
   const chat = chatCapture()
-  const view = renderPage(`/projects/${KEY}?task=1`, {
-    handlers: [
-      ...chat.handlers,
-      http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ id: 7, key: KEY, name: '개인 작업', type: 'PERSONAL', isDefault: true }))),
-      http.get(`/api/v1/projects/${KEY}/issues`, () =>
-        HttpResponse.json(createIssueSearchResponse([createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })])),
-      ),
-      ...issueDetailSubHandlers({ key: KEY, detail: createIssueDetail({ summary: createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' }) }) }),
-      http.get(`/api/v1/projects/${KEY}/issues/1/chat/thread`, () => HttpResponse.json(thread)),
-      http.get(`/api/v1/chat/threads/${thread.threadId}/messages`, () => HttpResponse.json(createChatMessagePage([]))),
-      // 개인 작업 상세의 반복 칸(WP-989) — 반복 없음.
-      http.get(`/api/v1/projects/${KEY}/issues/1/recurrence`, () => new HttpResponse(null, { status: 204 })),
-    ],
-  })
+  const view = renderPage(`/projects/${KEY}?task=1`, { handlers: [...chat.handlers, ...personalTaskHandlers(KEY)] })
   await screen.findByTestId('personal-task-modal', {}, { timeout: PAGE_LOAD_TIMEOUT })
   // 패널이 닫힌 채 열린 모달은 modal — Radix 가 문서의 포인터를 막아 런처를 누를 수 없다(위 주석의 공통 한계를 그대로 적어 둔다).
   await waitFor(() => expect(document.body.style.pointerEvents).toBe('none'))
@@ -373,22 +380,7 @@ test('개인 프로젝트 — 열린 개인 태스크가 대상으로, 범위는
 // 패널을 aria-hidden·포인터 차단으로 막지 않고, 패널을 눌러도 서랍·모달이 닫히지 않는다. 서랍은 패널 왼쪽에 붙는다.
 test('개인 프로젝트 — AI 패널을 연 채 작업 모달 위 채팅 서랍을 열어도 패널에 물을 수 있고 서랍·모달이 남는다', async () => {
   const KEY = 'PME'
-  const thread = createChatThread()
-  const view = await openPanelAt(
-    `/projects/${KEY}`,
-    [
-      http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ id: 7, key: KEY, name: '개인 작업', type: 'PERSONAL', isDefault: true }))),
-      http.get(`/api/v1/projects/${KEY}/issues`, () =>
-        HttpResponse.json(createIssueSearchResponse([createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })])),
-      ),
-      ...issueDetailSubHandlers({ key: KEY, detail: createIssueDetail({ summary: createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' }) }) }),
-      http.get(`/api/v1/projects/${KEY}/issues/1/chat/thread`, () => HttpResponse.json(thread)),
-      http.get(`/api/v1/chat/threads/${thread.threadId}/messages`, () => HttpResponse.json(createChatMessagePage([]))),
-      http.post(`/api/v1/chat/threads/${thread.threadId}/read`, () => new HttpResponse(null, { status: 204 })),
-      http.get(`/api/v1/projects/${KEY}/issues/1/recurrence`, () => new HttpResponse(null, { status: 204 })),
-    ],
-    { waitFor: 'personal-task-row-1' },
-  )
+  const view = await openPanelAt(`/projects/${KEY}`, personalTaskHandlers(KEY), { waitFor: 'personal-task-row-1' })
   await view.user.click(screen.getByTestId('personal-task-row-1'))
   const modal = await screen.findByTestId('personal-task-modal')
   await view.user.click(await within(modal).findByTestId('issue-chat-open'))
@@ -403,6 +395,63 @@ test('개인 프로젝트 — AI 패널을 연 채 작업 모달 위 채팅 서�
   expect(screen.getByTestId('issue-chat-drawer')).toBeInTheDocument()
   expect(screen.getByTestId('personal-task-modal')).toBeInTheDocument()
   expect(new URLSearchParams(view.location().split('?')[1]).get('chat')).toBe('1')
+})
+
+// WP-3118: 개인 작업 화면(목록)도 화면 참고를 등록한다 — 작업 패널 없이도 칩이 뜨고 전송에 실린다.
+test('개인 작업 화면 목록이 화면 참고로 실린다', async () => {
+  const KEY = 'PME'
+  const view = await openPanelAt(`/projects/${KEY}`, personalTaskHandlers(KEY), { waitFor: 'personal-task-row-1' })
+  await chipHas('프로젝트 개인 작업 이슈 목록')
+  expect((await send(view, '이 화면 정리해줘')).screenContext).toMatchObject({
+    view: '이슈 목록',
+    scope: { label: '프로젝트 개인 작업 이슈 목록', refs: { projectKey: KEY } },
+  })
+})
+
+// WP-3118: ?task= 가 열려 있는 동안엔 페이지가 목록 컨텍스트를 등록하지 않는다 — 작업 패널 focus 도 page 층이라,
+// 상세보다 늦게 도착한 조회 응답이 페이지 재등록을 앞지르면 "가장 최근 등록" 규칙으로 칩이 목록으로 튀는
+// 경합을 막기 위해서다. 상세가 끝내 안 오는 동안(모달은 열려 있고 패널 focus 는 아직 없음)은 칩 자체가 없다 —
+// 개인 작업 패널이 focus 를 등록하기 전엔 페이지가 예전처럼 가만히 있음을 고정한다. 핸들러는 위 개인 프로젝트
+// 딥링크 테스트와 같은 세트에 상세만 지연으로 못 오게 바꾼 것이다.
+test('개인 작업 화면 — ?task= 가 열려 있는 동안에는 목록 컨텍스트를 등록하지 않는다', async () => {
+  const KEY = 'PME'
+  const chat = chatCapture()
+  const view = renderPage(`/projects/${KEY}?task=1`, {
+    handlers: [
+      ...chat.handlers,
+      // 상세 응답을 끝내지 않게 해 '패널 focus 등록 전' 창을 고정한다 — 이 창에 페이지가 재등록되면 칩이 목록으로 튄다.
+      ...personalTaskHandlers(KEY, [http.get(`/api/v1/projects/${KEY}/issues/1`, () => delay('infinite'))]),
+    ],
+  })
+  await screen.findByTestId('personal-task-modal', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  // 모달이 modal 인 채로 열려 있어 런처를 못 눌러도 ⌘K 로 패널을 연다(위 딥링크 테스트와 같은 경로).
+  await view.user.keyboard('{Control>}k{/Control}')
+  await screen.findByTestId('ai-side-panel')
+  await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'))
+  // 목록 컨텍스트 칩은 뜨지 않는다 — ?task= 동안 페이지는 등록을 삼가고, 상세(focus)는 아직 안 왔다.
+  expect(screen.queryByTestId('chat-context-chip')).not.toBeInTheDocument()
+  // 칩만 없어지는 게 아니라 전송 본문에도 화면 참고가 실리지 않는다(공허 통과 방지).
+  expect(await send({ ...view, chat }, '이 화면 정리해줘')).not.toHaveProperty('screenContext')
+})
+
+// WP-3118: 작업을 닫으면(?task= 가 사라지면) 페이지가 목록 컨텍스트를 다시 등록한다 — 위 억제 픽스가 만든 복귀 경로의 회귀 고리.
+// 목록 → 작업 열기 → 닫기 세 흐름을 이어 봐서, 닫은 뒤에도 칩이 목록으로 돌아오고 전송에 목록 컨텍스트가 실린다.
+test('개인 작업 화면 — 작업 모달을 닫으면 목록 화면 참고로 돌아온다', async () => {
+  const KEY = 'PME'
+  const view = await openPanelAt(`/projects/${KEY}`, personalTaskHandlers(KEY), { waitFor: 'personal-task-row-1' })
+  await chipHas('프로젝트 개인 작업 이슈 목록')
+  // 작업을 열면 ?task= 가 붙어 페이지는 등록을 삼가고, 칩은 작업 상세(focus)로 바뀐다.
+  await view.user.click(screen.getByTestId('personal-task-row-1'))
+  const modal = await screen.findByTestId('personal-task-modal')
+  await chipHas('이슈 PME-1 블로그 초안')
+  // 닫으면 ?task= 가 사라져 페이지가 목록 컨텍스트를 다시 등록한다.
+  await view.user.click(await within(modal).findByTestId('personal-task-close'))
+  await waitFor(() => expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument())
+  await chipHas('프로젝트 개인 작업 이슈 목록')
+  expect((await send(view, '닫은 뒤 이 화면 정리해줘')).screenContext).toMatchObject({
+    view: '이슈 목록',
+    scope: { label: '프로젝트 개인 작업 이슈 목록', refs: { projectKey: KEY } },
+  })
 })
 
 describe('메일', () => {

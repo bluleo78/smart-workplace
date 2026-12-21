@@ -2,18 +2,25 @@
 // 상단 팀 툴바(IssueFilterBar, 개인 옵션) + 공유 보드(IssueBoardView, 개인 컬럼·drawer cardTo)
 // + 그룹핑 연동 체크리스트. URL = single source of truth: /projects/:key/issues?view=&group=&task= (목록; /projects/:key = 홈)
 import { ListChecks, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 
+import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext';
 import { Page, pageGutterClass } from '@/components/layout/Page';
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
 import { useIsProjectOwner } from '@/hooks/useCanManageProject';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { parseId } from '@/lib/historyParam';
 import { cn } from '@/lib/utils';
 import type { IssueResponse, IssueStatus } from '@/types/issue';
 import type { ProjectResponse } from '@/types/project';
 
+import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
+import { useLabels } from '../../../hooks/queries/useLabels';
+import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
+import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
+import { buildIssueListContext } from '../../../lib/aiScreenContext/builders/issue';
 import { parseFilters, parseGroupBy, parseView, toClientGroupBy, withoutSort } from '../../../lib/issueFilters';
 import { IssueBoardView } from '../components/IssueBoardView';
 import { IssueCreateDialog } from '../components/IssueCreateDialog';
@@ -65,9 +72,40 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
   // 개인 뷰는 기존대로 최상위 이슈만 — topLevel 기본값이 팀 보드·목록 기본 범위(에픽 제외·하위 노출)로 바뀌어도
   // 개인 보드/체크리스트의 노출 범위는 유지한다.
   // 정렬(WP-1238)은 뺀다 — 개인 화면엔 정렬 칩이 없어, 팀 링크에서 온 sort 가 보이지 않게 보드 순서를 바꾸지 않게.
-  const filters = { ...withoutSort(parseFilters(params)), topLevel: true };
+  // params 기준 memo(WP-3118) — 매 렌더 새 객체가 안 나가 화면 컨텍스트 재등록·리렌더가 늘지 않는다.
+  const filters = useMemo(() => ({ ...withoutSort(parseFilters(params)), topLevel: true }), [params]);
   // 개인 화면엔 사이클이 없다 — URL 에 group=cycle 이 와도(팀 링크 복사 등) 그룹 없음으로 본다.
   const groupBy = toClientGroupBy(parseGroupBy(params));
+  // WP-3118: 개인 작업 화면도 AI 화면 참고를 등록한다 — 팀 화면(ProjectDetailPage)과 같은 이슈 목록 컨텍스트를 쓰되,
+  // 개인 화면에 없는 사이클·마일스톤은 빈 목록, 구성요소·버전은 생략한다. 멤버·라벨·유형·상태는 필터 바(useIssueFilterControls)와
+  // 같은 쿼리 키라 새 요청이 늘지 않는다.
+  const members = useProjectMembers(key);
+  const labels = useLabels(key);
+  const types = useIssueTypes(key);
+  const statuses = useProjectStatusList(key);
+  const screenContext = useMemo(
+    () =>
+      buildIssueListContext({
+        projectKey: key,
+        projectName: project.name,
+        view,
+        groupBy,
+        filters,
+        lookups: {
+          members: members.data ?? [],
+          labels: labels.data ?? [],
+          types: types.data ?? [],
+          cycles: [],
+          milestones: [],
+          statuses,
+        },
+      }),
+    [key, project.name, view, groupBy, filters, members.data, labels.data, types.data, statuses],
+  );
+  // ?task= 가 열려 있는 동안엔 위 목록 컨텍스트를 등록하지 않고, 닫히면 다시 등록한다 — 작업 패널(usePersonalTask)의 focus 도
+  // page 층이라, 뒤에 도착한 페이지 재등록이 "가장 최근 등록" 규칙으로 칩을 목록으로 튀게 하기 때문이다(양쪽이 같은 층이라
+  // 한쪽만 등록하는 상호 배제 — 누가 이기는 경쟁이 아니다). task 는 패널 열림의 단일 원천이라 이 값이 사라지면 복귀한다.
+  useRegisterAiScreenContext(parseId(params.get('task')) != null ? null : screenContext);
   const [createOpen, setCreateOpen] = useState(false);
   // 새 이슈의 처음 상태(WP-464·WP-808) — 보드 컬럼의 「이슈 추가」가 그 컬럼 상태(id)로 만든다.
   const [createStatusId, setCreateStatusId] = useState<number | undefined>(undefined);
