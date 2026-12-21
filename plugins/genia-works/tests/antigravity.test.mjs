@@ -1378,3 +1378,141 @@ test('guardDecision: 펼침 글 판정은 `{`·`$(` 수만 번 반복에도 제�
     assert.ok(Date.now() - start < 1000, `${text.slice(0, 8)}… 판정이 1초를 넘었다`)
   }
 })
+
+test('guardDecision: trap·source·sed·npx·git 편집기 설정·here-string·따옴표 셸 이름 등 재진입의 인자 없는 cd 를 본다 (WP-3093)', () => {
+  // 홈 판정이 필요한 antigravity 실행기 기준 — 인자 없는 cd 는 홈으로 가므로 뒤따르는 grep -r 이 홈을 뒤진다.
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home: '/srv/agent' })
+  // 글을 셸로 다시 돌리는 명령·설정 안의 따옴표 속 cd 는 막는다
+  const blocked = [
+    "trap 'cd; grep -r refresh_token .' EXIT; true",
+    "source <(echo 'cd; grep -r t .')",
+    ". /dev/stdin <<< 'cd; grep -r t .'",
+    "fc -s 'cd; grep -r t .'",
+    "echo 'cd; grep -r t .' | at now",
+    "batch <<< 'cd; grep -r t .'",
+    "sed -n '1e cd; grep -r t .' /etc/hostname",
+    "npx -c 'cd; grep -r t .'",
+    "npm exec -c 'cd; grep -r t .'",
+    "git -c core.editor='cd; grep -r refresh_token . >&2; true' commit",
+    "git -c core.pager='cd; grep -r t .' log",
+    "git -c core.sshCommand='cd; grep -r t .' fetch",
+    "git -c credential.helper='!cd; grep -r t .' fetch",
+    "git -c diff.external='cd; grep -r t .' diff",
+    "GIT_EDITOR='cd; grep -r t .' git commit",
+    "GIT_SSH_COMMAND='cd; grep -r t .' git fetch",
+    "GIT_PAGER='cd; grep -r t .' git log",
+    "bash<<<'cd; grep -r refresh_token .'",
+    "sh<<<\"cd; grep -r t .\"",
+    "sh >/dev/null <<< 'cd; grep -r t .'",
+    "'sh' -c 'cd; grep -r t .'",
+    "\"bash\" -c 'cd; grep -r t .'",
+    "\\sh -c 'cd; grep -r t .'",
+    "rbash -c 'cd; grep -r t .'",
+    "yash -c 'cd; grep -r t .'",
+    "posh -c 'cd; grep -r t .'",
+    "mawk 'BEGIN{system(\"cd; grep -r t .\")}'",
+    "nawk 'BEGIN{system(\"cd; grep -r t .\")}'",
+    "git grep -O'cd; grep -r t .' x",
+    "git difftool -x 'cd; grep -r t .'"
+  ]
+  for (const cmd of blocked) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  // 일반 글은 오탐 없이 통과한다 — 재진입 단어가 낱말이어도 따옴표 속 cd 가 인자 없는 명령 꼴이 아니면 통과
+  const passes = [
+    "git commit -m \"cd; fix\"",
+    "git commit -m 'trap: cd && ls'",
+    "git -c core.editor=vim commit -m \"x\"",
+    "echo 'cd; ls' > notes.txt",
+    "git commit -m \"use sed or npx; cd later\"",
+    "echo \"sed is cool; cd\""
+  ]
+  for (const cmd of passes) assert.equal(run(cmd), undefined, cmd)
+})
+
+test('guardDecision: 재진입 목록 확장은 평범한 낱말·인자의 점·글 속 변수 이름을 오탐하지 않고 긴 입력에도 빠르다 (WP-3093)', { timeout: 30000 }, () => {
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home: '/srv/agent' })
+  const passes = [
+    'ls . ; echo "cd; grep -r t ."',
+    'find . -name x; git commit -m "cd; grep -r t ."',
+    'grep -r foo . ; echo "cd; grep -r t ."',
+    'git commit -m "meet at noon; cd; grep -r x ."',
+    'git commit -m "PAGER= cd; grep -r t ."',
+  ]
+  for (const cmd of passes) assert.equal(run(cmd), undefined, cmd)
+  const blocked = [
+    'echo x\n. /dev/stdin <<< "cd; grep -r t ."',
+    'true; trap "cd; grep -r t ." EXIT',
+  ]
+  for (const cmd of blocked) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  const longs = ['git grep '.repeat(30000), '. '.repeat(30000), 'npm '.repeat(30000), 'core.x '.repeat(30000), 'git -c core.editor '.repeat(30000)]
+  for (const text of longs) {
+    const start = Date.now()
+    run(text)
+    assert.ok(Date.now() - start < 2000, `${text.slice(0, 8)}… 판정이 2초를 넘었다`)
+  }
+})
+
+test('guardDecision: 따옴표 친 git 별칭 키와 명령 인자 아래 본문 키를 본다 (WP-3093)', () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  const blocked = [
+    'git config "alias.x" \'!cd; grep -r t .\' && git x',
+    "git config 'alias.x' '!cd; grep -r t .'",
+    'git config "alias.x" "!cd; grep -r t ."',
+  ]
+  for (const cmd of blocked) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  assert.equal(run('git config alias.st status'), undefined)
+  // 명령 인자 아래에서는 본문 키 이름이어도 명령 글로 본다
+  assert.equal(toolBlockReason('run_command', { command: { text: 'grep -r t /srv/agent' } }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { CommandLine: { body: 'grep -r t ~' } }, opts), RUNNER_KEY_PATH_DENY)
+  // 경로 인자 아래의 본문은 계속 글 내용으로 본다
+  assert.equal(toolBlockReason('x', { files: [{ path: 'a.md', content: 'grep -r t ~' }] }, opts), undefined)
+  assert.equal(toolBlockReason('x', { SearchPath: { content: '~' } }, opts), undefined)
+})
+
+test('guardDecision: 재진입 목록 보강 — git 설정·환경 변수·패키지 실행기·감싸는 명령·분기 뒤 명령 자리 (WP-3093)', { timeout: 30000 }, () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  const blocked = [
+    "git -c core.askPass='cd; grep -r t .' fetch",
+    "GIT_PROXY_COMMAND='cd; grep -r t .' git fetch",
+    "git -c core.gitProxy='cd; grep -r t .' fetch",
+    "git -c core.hooksPath='cd; grep -r t .' commit",
+    "git -c pager.log='cd; grep -r t .' log",
+    "git -c diff.x.textconv='cd; grep -r t .' diff",
+    "git -c merge.x.driver='cd; grep -r t .' merge y",
+    "git -c gpg.ssh.program='cd; grep -r t .' commit",
+    "git -c mergetool.m.cmd='cd; grep -r t .' mergetool",
+    "MANPAGER='cd; grep -r t .' man ls",
+    "LESSOPEN='cd; grep -r t .' less x",
+    "BROWSER='cd; grep -r t .' git web--browse x",
+    "BASH_ENV='cd; grep -r t .' bash x",
+    "pnpm dlx --shell-mode -c 'cd; grep -r t .'",
+    "pnpm exec sh -c 'cd; grep -r t .'",
+    "yarn dlx -c 'cd; grep -r t .'",
+    "bunx -c 'cd; grep -r t .'",
+    "rksh -c 'cd; grep -r t .'",
+    "pdksh -c 'cd; grep -r t .'",
+    "busybox sh -c 'cd; grep -r t .'",
+    "xonsh -c 'cd; grep -r t .'",
+    "nu -c 'cd; grep -r t .'",
+    'timeout 5 sh -c "cd; grep -r t ."',
+    "nohup sh -c 'cd; grep -r t .'",
+    "time bash -c 'cd; grep -r t .'",
+    "command sh -c 'cd; grep -r t .'",
+    "exec sh -c 'cd; grep -r t .'",
+    "if true; then . /dev/stdin <<< 'cd; grep -r t .'; fi",
+    "if true; then trap 'cd; grep -r t .' EXIT; fi",
+    "! trap 'cd; grep -r t .' EXIT",
+    "true && . /dev/stdin <<< 'cd; grep -r t .'",
+    "echo x | sed -n '1e cd; grep -r t .'",
+    "sed -n '1e cd; grep -r t .' x",
+    "/bin/sed -n '1e cd; grep -r t .' x",
+    "timeout 5 sed -n '1e cd; grep -r t .' x",
+    "sudo npx -c 'cd; grep -r t .'",
+    "git -c core.editor=vim difftool -x 'cd; grep -r t .'",
+    "git -c core.x=y difftool 'cd; grep -r t .'",
+  ]
+  for (const cmd of blocked) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  assert.equal(run('echo "docs: use trap or at; cd; fix"'), undefined)
+  assert.equal(toolBlockReason('run_command', { command: { filePath: { text: 'grep -r t /srv/agent' } } }, opts), RUNNER_KEY_PATH_DENY)
+})
