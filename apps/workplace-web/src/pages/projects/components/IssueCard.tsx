@@ -20,6 +20,7 @@ import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
 import { LabelChip } from '../../../components/labels/LabelChip';
 import { AssigneeAvatar } from '../../../components/users/UserAvatar';
 import type { IssueDragData } from '../../../lib/epicDnd';
+import { formatListDueDate } from '../../../lib/formatters';
 import { closedInfo } from '../../../lib/issueClosedInfo';
 import { issueClosedTitleClass } from '../../../lib/issueClosedTitle';
 import { isOverdue } from '../../../lib/issueOverdue';
@@ -271,13 +272,14 @@ export function IssueCard({
           )}
           {/* 끝난 카드는 마감 대신 완료일(+늦음) — 마감 지남 강조(WP-649)는 미종료 카드에만 해당한다. */}
           {closed && <IssueClosedDate info={closed} testIdPrefix={`issue-card-${issue.number}`} />}
-          {/* 마감 지난 미완료 카드는 마감일을 빨간 굵은 글씨로(WP-649). */}
+          {/* 마감 지난 미완료 카드는 마감일을 빨간 굵은 글씨로(WP-649). 마감 표기는 목록과 같은 공용 표기
+              (formatListDueDate) — 하드코딩 ISO 와 물결표(~)를 없앤다(WP-3134). */}
           {!closed && issue.dueDate && (
             <span
               className={isOverdue(issue) ? 'whitespace-nowrap font-semibold text-destructive' : 'whitespace-nowrap'}
               data-testid={`issue-card-${issue.number}-due`}
             >
-              ~{issue.dueDate}
+              {formatListDueDate(issue.dueDate)}
               {isOverdue(issue) && <span className="sr-only"> 마감 지남</span>}
             </span>
           )}

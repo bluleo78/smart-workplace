@@ -71,7 +71,7 @@ describe('이슈 상세 — 상태 아래 완료 줄', () => {
 const BOARD_ISSUES = [
   // DONE 늦음 — 마감 10/21, 종료 10/23(서울) → +2일
   createIssue({ id: 1, number: 1, title: '늦게 끝남', ...DONE_LATE }),
-  // DONE 인데 closedAt 없음(구버전 응답) → 기존 마감 표기
+  // DONE 인데 closedAt 없음(구버전 응답) → 목록 공용 마감 표기(WP-3134)
   createIssue({ id: 2, number: 2, title: '종료 시각 없음', status: 'DONE', closedAt: null, dueDate: '2026-10-21' }),
   // CANCELED — 늦음 없음
   createIssue({ id: 3, number: 3, title: '취소됨', status: 'CANCELED', closedAt: '2026-10-18T03:00:00Z', dueDate: '2026-10-10' }),
@@ -90,7 +90,7 @@ function boardHandlers(issues: IssueResponse[] = BOARD_ISSUES) {
 }
 
 describe('보드 카드 — 종료 이슈는 완료일', () => {
-  test('완료는 「✓ 날짜」+늦음, 취소는 「⊘ 날짜」, closedAt 없으면 마감 그대로', async () => {
+  test('완료는 「✓ 날짜」+늦음, 취소는 「⊘ 날짜」, closedAt 없으면 목록과 같은 마감 표기', async () => {
     renderProjectScreen(`/projects/${KEY}?view=board`, { handlers: boardHandlers() })
     const doneClosed = await screen.findByTestId('issue-card-1-closed', {}, { timeout: SCREEN_LOAD_TIMEOUT })
     expect(doneClosed).toHaveTextContent('✓ 10월 23일')
@@ -100,8 +100,9 @@ describe('보드 카드 — 종료 이슈는 완료일', () => {
     expect(screen.getByTestId('issue-card-1-closed-late')).toHaveClass('text-warning-text')
     expect(screen.queryByTestId('issue-card-1-due')).not.toBeInTheDocument()
 
-    // closedAt 이 null 인 종료 카드 — 기존 마감 표기(~마감일)로 폴백.
-    expect(await screen.findByTestId('issue-card-2-due')).toHaveTextContent('~2026-10-21')
+    // closedAt 이 null 인 종료 카드 — 목록과 같은 공용 표기(마감일, ~ 없음)로 폴백(WP-3134).
+    // 앵커 정규식 — 부분 일치면 `~10월 21일` 처럼 물결표가 다시 붙어도 통과해 이슈 요구(~ 제거)가 회귀를 막지 못한다.
+    expect(await screen.findByTestId('issue-card-2-due')).toHaveTextContent(/^10월 21일$/)
     expect(screen.queryByTestId('issue-card-2-closed')).not.toBeInTheDocument()
 
     expect(await screen.findByTestId('issue-card-3-closed')).toHaveTextContent(/^⊘ 10월 18일$/)
