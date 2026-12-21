@@ -130,6 +130,34 @@ test('맨 URL 을 붙여넣으면 자동 링크 마크가 붙지 않고 화면 �
   await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('https://example.com/plain')
 })
 
+test('편집기에서 맨 주소 링크를 Ctrl/⌘+클릭하면 새 탭으로 열리고 일반 클릭은 열지 않는다 (WP-3121)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await setup(page, '')
+  await open(page)
+
+  await page.evaluate(() => {
+    const calls: unknown[][] = []
+    ;(window as unknown as { __openedLinks?: unknown[][] }).__openedLinks = calls
+    window.open = (...args: unknown[]) => {
+      calls.push(args)
+      return null
+    }
+  })
+
+  await page.locator('.ProseMirror').click()
+  await pastePlainText(page, 'https://example.com/plain')
+
+  const plainLink = page.locator('.ProseMirror a[data-plain-link][href="https://example.com/plain"]').first()
+  await expect(plainLink).toBeVisible()
+
+  await plainLink.click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __openedLinks?: unknown[][] }).__openedLinks?.length ?? 0)).toBe(0)
+
+  await plainLink.click({ modifiers: ['ControlOrMeta'] })
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __openedLinks?: unknown[][] }).__openedLinks))
+    .toEqual([['https://example.com/plain', '_blank', 'noopener,noreferrer']])
+})
+
 test('HTML 로 붙여넣은 링크의 공백 든 주소가 인코딩돼 링크로 저장된다 (WP-300)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   // 브라우저에서 복사한 링크(text/html)는 markdown-it 을 거치지 않아 주소가 정규화되지 않았다 — 공백이 그대로면
   // 저장본의 [t](a b) 가 링크 문법이 아니라 다음에 열 때 평문이 된다.
