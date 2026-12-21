@@ -92,8 +92,12 @@ describe('커스텀 필드 — 설정 화면', () => {
   test('빈 목록 — 소유자는 「프로젝트 필드가 없습니다」와 위 폼으로 추가하라는 안내를 본다 (WP-1653)', async () => {
     renderEmpty(true)
     const empty = await screen.findByTestId('custom-field-empty', {}, { timeout: SCREEN_LOAD_TIMEOUT })
-    expect(within(empty).getByText('프로젝트 필드가 없습니다')).toBeInTheDocument()
-    expect(within(empty).getByText('위에서 이름과 타입을 정해 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.')).toBeInTheDocument()
+    const title = within(empty).getByText('프로젝트 필드가 없습니다')
+    const desc = within(empty).getByText('위에서 이름과 타입을 정해 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.')
+    expect(title).toBeInTheDocument()
+    expect(title).toHaveClass('text-sm', 'font-medium')
+    expect(desc).toBeInTheDocument()
+    expect(desc).toHaveClass('text-xs', 'text-muted-foreground')
   })
 
   test('빈 목록 — 소유자가 아니면 소유자가 추가한다는 안내를 보고 폼은 없다 (WP-1653)', async () => {

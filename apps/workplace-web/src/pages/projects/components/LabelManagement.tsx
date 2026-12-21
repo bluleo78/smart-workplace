@@ -5,6 +5,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { EmptyState } from '@/components/layout/EmptyState';
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -115,6 +116,9 @@ export function LabelManagement({
 
       {labels.isLoading ? (
         <p className="text-muted-foreground">로딩 중…</p>
+      ) : (labels.data ?? []).length === 0 ? (
+        // 라벨이 하나도 없을 때 공용 EmptyState 규격으로 안내한다(WP-3136).
+        <EmptyState title="라벨이 없습니다" className="items-start text-left py-4" testId="label-empty" />
       ) : (
         <ul className="space-y-1">
           {(labels.data ?? []).map((l) => (
@@ -155,9 +159,6 @@ export function LabelManagement({
               )}
             </li>
           ))}
-          {(labels.data ?? []).length === 0 && (
-            <p className="text-muted-foreground py-4">라벨이 없습니다</p>
-          )}
         </ul>
       )}
 

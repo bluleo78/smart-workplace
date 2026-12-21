@@ -298,6 +298,14 @@ describe('라벨 — 설정 화면', () => {
     expect(row).toHaveClass('hover:bg-accent/50', 'transition-colors')
   })
 
+  // WP-3136 — 라벨이 없을 때 공용 EmptyState 규격(text-sm font-medium)으로 안내한다.
+  test('라벨이 없으면 공용 EmptyState 규격의 빈 상태 안내가 보인다', async () => {
+    renderLabels(settingsApi([]))
+    const empty = await screen.findByTestId('label-empty')
+    const title = within(empty).getByText('라벨이 없습니다')
+    expect(title).toHaveClass('text-sm', 'font-medium')
+  })
+
   // #667 — 설정 화면 헤더에 프로젝트 키와 「프로젝트로 돌아가기」, 누르면 프로젝트 홈.
   test('헤더의 프로젝트 복귀 버튼', async () => {
     // 헤더는 설정 화면(ProjectSettingsPage) 것이라 화면 전체를 띄운다. 섹션들이 부르는 부가 조회는 셸 기본값이 받는다.

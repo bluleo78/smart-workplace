@@ -5,6 +5,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 
+import { EmptyState } from '@/components/layout/EmptyState';
 import { SettingsSection } from '@/components/layout/SettingsSection';
 import { Button } from '@/components/ui/button';
 
@@ -81,9 +82,8 @@ export function IssueTemplateManagement({
           템플릿을 불러오지 못했습니다. 새로고침해 주세요.
         </p>
       ) : groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground" data-testid="issue-template-empty">
-          아직 템플릿이 없습니다.
-        </p>
+        // 템플릿이 하나도 없을 때 공용 EmptyState 규격으로 안내한다(WP-3136).
+        <EmptyState title="아직 템플릿이 없습니다" className="items-start text-left py-3" testId="issue-template-empty" />
       ) : (
         <div className="space-y-4">
           {groups.map(({ type, items }) => (
