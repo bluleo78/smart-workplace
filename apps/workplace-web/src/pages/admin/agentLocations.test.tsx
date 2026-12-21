@@ -155,8 +155,13 @@ test('이 환경의 AI — 이름은 상세 링크·지금 상태 글자가 붙�
 
 test('실행 환경이 없으면 빈 안내', async () => {
   const api = locationApi([])
-  renderScreen(<AgentLocationsPage />, { path: '/settings/agents/locations', handlers: api.handlers })
-  expect(await screen.findByText('실행 환경 없음')).toBeInTheDocument()
+  const { user } = renderScreen(<AgentLocationsPage />, { path: '/settings/agents/locations', handlers: api.handlers })
+  const empty = await screen.findByText('실행 환경 없음')
+  expect(empty).toBeInTheDocument()
+  expect(screen.getByText('AI가 실행될 클러스터 실행 환경을 추가해 연결하세요.')).toBeInTheDocument()
+  const cell = empty.closest('td')!
+  await user.click(within(cell).getByRole('button', { name: '실행 환경 추가' }))
+  expect(await screen.findByTestId('agent-location-form')).toBeInTheDocument()
 })
 
 test('사용량을 잴 수 없는 실행 환경만 연결 배지 옆에 「사용량 측정 안 됨」 — 모름(null)·잴 수 있음은 표시 없음 (WP-1280)', async () => {

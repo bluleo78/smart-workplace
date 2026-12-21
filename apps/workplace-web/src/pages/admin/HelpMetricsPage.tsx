@@ -1,6 +1,7 @@
 // 설정 › 도움말 측정(WP-1512) — 매뉴얼에 채울 빈틈을 관리자가 본다.
 // 세 탭: 화면별 열기(어느 화면에서 도움말을 많이 여는가) · 결과 없는 검색어(검색이 0건) · 매뉴얼에서 못 찾은 질문(AI 가 절을 못 찾음).
 // 탭마다 표 하나, 기간(7·30·90일)은 세 탭이 함께 쓴다. 화면 배치는 감사 로그와 같은 SettingsPage + 표.
+import { BarChart3 } from 'lucide-react'
 import { useState } from 'react'
 
 import type { HelpMetricDays, HelpMetricKind } from '@/api/help'
@@ -87,7 +88,12 @@ function MetricsTable({ tab, days }: { tab: TabDef; days: HelpMetricDays }) {
             </TableCell>
           </TableRow>
         ) : items.length === 0 ? (
-          <TableEmptyRow colSpan={columns} message="기록 없음" />
+          <TableEmptyRow
+            colSpan={columns}
+            icon={BarChart3}
+            message="기록 없음"
+            description="선택한 기간에 수집된 도움말 이용 기록이 없습니다."
+          />
         ) : (
           items.map((row, i) => {
             const first = row[tab.firstValue]

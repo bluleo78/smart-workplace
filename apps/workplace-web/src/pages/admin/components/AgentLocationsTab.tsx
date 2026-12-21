@@ -3,7 +3,7 @@
 // 표(이름·설명·기본·연결 상태·이 환경의 AI·최대 AI 수) + 「+ 실행 환경 추가」(머리 단추) → 연결 토큰 1회 표시 + 설치 순서 + ⋯ 메뉴(기본 지정·이름/최대 AI 수·토큰 재발급·삭제).
 // 화면 위 설명 문단과 설치 문제 해결은 매뉴얼 15장 도움말 절(agents.locations 층, WP-1507)로 옮겼다 — 칸·대화상자의 data-help 가 그 절로 잇는다.
 
-import { AlertTriangle, MoreHorizontal } from 'lucide-react';
+import { AlertTriangle, MoreHorizontal, Plus, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -97,7 +97,18 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
             {locations.isLoading ? (
               <TableSkeletonRows columns={5} rows={3} />
             ) : rows.length === 0 ? (
-              <TableEmptyRow colSpan={5} message="실행 환경 없음" />
+              <TableEmptyRow
+                colSpan={5}
+                icon={Server}
+                message="실행 환경 없음"
+                description="AI가 실행될 클러스터 실행 환경을 추가해 연결하세요."
+                emptyAction={
+                  <Button size="sm" onClick={() => onCreateOpenChange(true)}>
+                    <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                    실행 환경 추가
+                  </Button>
+                }
+              />
             ) : (
               rows.map((l) => {
                 const pill = connectionPill(l.connection);

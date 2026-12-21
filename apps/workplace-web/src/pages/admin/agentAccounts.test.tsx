@@ -347,10 +347,14 @@ test('좁은 폭 카드 — 계정 칸 안에 유형·상태(+이유)·사용률
 })
 
 test('계정이 없으면 빈 안내', async () => {
-  await renderAccounts([])
+  const { user } = await renderAccounts([])
   const empty = await screen.findByText(/계정 없음/)
   // 칸 수(9)만큼 걸친다
-  expect(empty.closest('td')).toHaveAttribute('colspan', '9')
+  const cell = empty.closest('td')!
+  expect(cell).toHaveAttribute('colspan', '9')
+  expect(within(cell).getByText('AI 에이전트가 사용할 API·구독 계정을 등록하세요.')).toBeInTheDocument()
+  await user.click(within(cell).getByRole('button', { name: '계정 추가' }))
+  expect(await screen.findByTestId('agent-account-dialog')).toBeInTheDocument()
 })
 
 test('목록을 못 받으면 오류 문구 — 「다시 시도」로 다시 받으면 줄이 보인다', async () => {

@@ -397,13 +397,16 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
   // WP-2476 — 0건이면 추가 안내는 표 빈 행 하나뿐이다(배너·힌트와 3중으로 반복하지 않는다).
   const EMPTY_MSG = '에이전트 없음'
   test('에이전트가 없으면 표 빈 행 하나로만 추가 안내를 보인다', async () => {
-    openList(() => [])
+    const { user } = openList(() => [])
     const table = await screen.findByRole('table', { name: '에이전트 목록' })
     expect(await within(table).findByText(EMPTY_MSG)).toBeInTheDocument()
+    expect(within(table).getByText('AI 에이전트를 만들어 이슈나 채팅에 배정해 보세요.')).toBeInTheDocument()
     expect(screen.getAllByText(EMPTY_MSG)).toHaveLength(1)
     expect(screen.queryByTestId('agent-roster-empty')).not.toBeInTheDocument()
     expect(screen.queryByTestId('workspace-assistant-empty')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+    await user.click(within(table).getByRole('button', { name: '새 에이전트' }))
+    expect(await screen.findByTestId('new-agent-dialog')).toBeInTheDocument()
   })
 
   test('에이전트도 개인 비서도 없으면 개인 비서 힌트를 보이지 않는다', async () => {
