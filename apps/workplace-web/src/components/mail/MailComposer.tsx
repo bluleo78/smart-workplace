@@ -6,7 +6,7 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Italic, Link2, List, ListOrdered, Table2, Type } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -255,6 +255,31 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
   // 이 작성창의 본문 이미지 업로드 id — 처음 본문(임시저장)에 있던 것과 여기서 올린 것. 다른 작성의 그림을 복사해 붙이면 빼는 기준이다.
   const [ownedImageIds] = useState(() => new Set(pastedImageIds(initialHtml)));
 
+  // layout 이 같을 때 editorProps 참조를 고정한다(WP-3119) — 매 렌더 새 객체를 넘기면
+  // EditorInstanceManager.compareOptions 가 달라졌다고 보고 editor.setOptions → view.updateState 를 호출해
+  // macOS 한글 IME 조합(composing)이 글자 중간에 끊긴다.
+  const editorProps = useMemo(
+    () => ({
+      // 파일을 본문 위에 놓으면 에디터는 아무것도 넣지 않고 넘긴다 — 놓기 이벤트는 그대로 버블돼 작성창(useComposerFileDrop)이 첨부로 받는다(WP-574).
+      // 글자·서식 끌어 놓기(파일 아님)는 에디터 기본 동작 그대로.
+      handleDrop: (_view: unknown, event: DragEvent) => isFileDrag(event.dataTransfer),
+      // 클립보드 이미지(화면 캡처)는 커서 자리에 넣는다(WP-947). 텍스트가 함께 오면(문서에서 복사) 텍스트 붙여넣기가 우선이다(filesFromPaste).
+      handlePaste: (_view: unknown, event: ClipboardEvent) => {
+        const images = filesFromPaste(event.clipboardData).filter((f) => f.type.startsWith('image/'));
+        return images.length > 0 && insertImagesRef.current(images);
+      },
+      // 다른 작성창(임시저장)에서 복사해 온 본문 이미지는 뺀다 — 그 업로드가 이 임시저장으로 옮겨 묶이면 원래 쪽 그림이 깨진다.
+      transformPastedHTML: (html: string) => dropForeignPastedImages(html, ownedImageIds),
+      attributes: {
+        'data-testid': 'mail-composer-body',
+        'aria-label': '메일 본문',
+        // 배치별 크기(EDITOR_CLASS). prose 계열 클래스는 쓰지 않는다(#743) — 블록 요소 스타일은 index.css 의 .ProseMirror 규칙(#738).
+        class: EDITOR_CLASS[layout],
+      },
+    }),
+    [layout, ownedImageIds],
+  );
+
   const editor = useEditor({
     extensions: [
       StarterKit,
@@ -290,24 +315,7 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
       const initial = transaction.getMeta(INITIAL_SIGNATURE_META) === true;
       onChange(mailComposerHtml(editor), editor.getText(), initial, mailBodyInfo(editor.state.doc));
     },
-    editorProps: {
-      // 파일을 본문 위에 놓으면 에디터는 아무것도 넣지 않고 넘긴다 — 놓기 이벤트는 그대로 버블돼 작성창(useComposerFileDrop)이 첨부로 받는다(WP-574).
-      // 글자·서식 끌어 놓기(파일 아님)는 에디터 기본 동작 그대로.
-      handleDrop: (_view, event) => isFileDrag(event.dataTransfer),
-      // 클립보드 이미지(화면 캡처)는 커서 자리에 넣는다(WP-947). 텍스트가 함께 오면(문서에서 복사) 텍스트 붙여넣기가 우선이다(filesFromPaste).
-      handlePaste: (_view, event) => {
-        const images = filesFromPaste(event.clipboardData).filter((f) => f.type.startsWith('image/'));
-        return images.length > 0 && insertImagesRef.current(images);
-      },
-      // 다른 작성창(임시저장)에서 복사해 온 본문 이미지는 뺀다 — 그 업로드가 이 임시저장으로 옮겨 묶이면 원래 쪽 그림이 깨진다.
-      transformPastedHTML: (html) => dropForeignPastedImages(html, ownedImageIds),
-      attributes: {
-        'data-testid': 'mail-composer-body',
-        'aria-label': '메일 본문',
-        // 배치별 크기(EDITOR_CLASS). prose 계열 클래스는 쓰지 않는다(#743) — 블록 요소 스타일은 index.css 의 .ProseMirror 규칙(#738).
-        class: EDITOR_CLASS[layout],
-      },
-    },
+    editorProps,
   });
 
   // 개선본 교체용 — emitUpdate=true 로 onChange 도 발화되고 undo 히스토리에 쌓임.

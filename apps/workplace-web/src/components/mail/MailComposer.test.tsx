@@ -1,6 +1,7 @@
 // 메일 작성창 「서식」 토글(WP-1524) — 처음엔 접힘, 펼침 기억, 저장소 실패 대체, 1행 단추 구성을 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Editor } from '@tiptap/core'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -303,5 +304,24 @@ describe('MailComposer 링크 삽입 오류', () => {
     await waitFor(() => expect(screen.queryByTestId('link-url-dialog')).toBeNull())
     await user.click(screen.getByRole('button', { name: '링크' }))
     expect(screen.queryByTestId('link-url-error')).toBeNull()
+  })
+})
+
+describe('MailComposer IME 조합 중 리렌더 보호 (WP-3119)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('layout 이 같을 때 부모가 새 onChange 로 리렌더해도 editor.setOptions 를 호출하지 않고, layout 이 바뀌면 클래스를 갱신한다', () => {
+    const setOptionsSpy = vi.spyOn(Editor.prototype, 'setOptions')
+    const view = renderWithProviders(<MailComposer onChange={vi.fn()} layout="dock" />)
+    setOptionsSpy.mockClear()
+
+    // 타이핑·임시저장 등으로 부모가 새 onChange 콜백을 넘기며 리렌더해도 setOptions 가 호출되지 않아야 한다.
+    view.rerender(<MailComposer onChange={vi.fn()} layout="dock" />)
+    expect(setOptionsSpy).not.toHaveBeenCalled()
+
+    // layout 이 바뀌면(dock → fill) setOptions 가 호출되어 .ProseMirror 클래스가 갱신된다.
+    view.rerender(<MailComposer onChange={vi.fn()} layout="fill" />)
+    expect(setOptionsSpy).toHaveBeenCalled()
+    expect(screen.getByTestId('mail-composer-body')).toHaveClass('min-h-[12rem]')
   })
 })
