@@ -5,7 +5,7 @@
 import { AllSelection, Selection } from '@tiptap/pm/state';
 import { type Editor, EditorContent, useEditor } from '@tiptap/react';
 import { Bold, ImagePlus, Italic, Link2, Underline as UnderlineIcon } from 'lucide-react';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { blobToDataUri } from '@/api/blobContent';
@@ -88,15 +88,13 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
     const liveEditorRef = useRef<Editor | null>(null);
     const insertImagesRef = useRef<(files: File[]) => void>(() => {});
 
-    const editor = useEditor({
-      extensions: signatureEditorExtensions,
-      content: initialHtml,
-      onCreate: ({ editor }) => onChangeRef.current(editorValue(editor), true),
-      onUpdate: ({ editor }) => onChangeRef.current(editorValue(editor), false),
-      editorProps: {
+    // editorProps 참조가 렌더마다 바뀌면 TipTap EditorInstanceManager.compareOptions 가 editor.setOptions -> view.updateState 를
+    // 다시 호출해 한글 IME 조합이 끊기므로 빈 의존성으로 고정한다(내부 콜백·편집기 참조는 모두 ref 로 읽는다).
+    const editorProps = useMemo(
+      () => ({
         // 이미지만 붙여 넣으면(화면 캡처·이미지 복사) data: 로 넣는다. 글이 함께 오면(Outlook·워드 복사) 글 붙여넣기가 우선이다 —
         // 그런 앱은 선택 영역을 그린 PNG 를 함께 싣기도 해서, 파일을 우선하면 서명 전체가 그림 한 장으로 들어간다(filesFromPaste).
-        handlePaste: (_view, event) => {
+        handlePaste: (_view: unknown, event: ClipboardEvent) => {
           const images = filesFromPaste(event.clipboardData).filter((f) => f.type.startsWith('image/'));
           if (images.length === 0) return false;
           insertImagesRef.current(images);
@@ -108,7 +106,7 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
           // 이미지만 든 붙여넣기는 text/html 이 없어 여기서 걸리지 않고 위 handlePaste 로 간다.
           // 이 편집기에서 복사한 서명(복사 표지)·글자 서식 style 만 든 웹 글은 판정이 null 이라 편집기에 남는다(toPastedSignatureHtml).
           // 「통째로 바꾸는가」를 먼저 본다 — 쓰던 서명 중간 붙여넣기는 클립보드 HTML 을 열지 않고 바로 편집기로 보낸다.
-          paste: (_view, event) => {
+          paste: (_view: unknown, event: ClipboardEvent) => {
             const onRich = onRichPasteRef.current;
             const live = liveEditorRef.current;
             if (!onRich || !live || !replacesWholeSignature(live)) return false;
@@ -124,7 +122,16 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
           'aria-label': '서명',
           class: EDITOR_CLASS,
         },
-      },
+      }),
+      [],
+    );
+
+    const editor = useEditor({
+      extensions: signatureEditorExtensions,
+      content: initialHtml,
+      onCreate: ({ editor }) => onChangeRef.current(editorValue(editor), true),
+      onUpdate: ({ editor }) => onChangeRef.current(editorValue(editor), false),
+      editorProps,
     });
 
     useEffect(() => {

@@ -17,10 +17,11 @@ import Text from '@tiptap/extension-text';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { type EditorState, PluginKey, Selection } from '@tiptap/pm/state';
+import type { EditorProps } from '@tiptap/pm/view';
 import { EditorContent, ReactRenderer, useEditor } from '@tiptap/react';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import { ArrowUp, Loader2 } from 'lucide-react';
-import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import tippy, { type Instance as TippyInstance } from 'tippy.js';
 
@@ -415,45 +416,23 @@ export function RichInput({
   // leftActions: 버튼 행 좌측에 렌더할 커스텀 액션(파일 첨부 버튼 등). 미전달 시 좌측 영역 빈 채로 유지.
   // (RichInput 내부 버튼 행을 justify-between 구조로 확장해 composer 와 editor 간 레이아웃 통합)
 
-  const editor = useEditor({
-    // 커서 배치와 포커스는 아래 마운트 effect 가 준다(WP-1996) — tiptap 에 맡기면 생성 직후 0ms 타이머로
-    // focus('end') 를 다시 불러, 그 사이에 이미 화면에 있던 편집칸에서 고른 선택을 문서 끝으로 접어 넣는다
-    // (WP-85 와 같은 계열의 미룬 포커스). false 로 두면 그 타이머가 그냥 지나간다.
-    autofocus: false,
-    // 본문이 바뀔 때마다(타이핑) 호출. 호출처에서 throttle.
-    // isEmpty 상태도 함께 갱신 — disableWhenEmpty 전송 버튼 비활성화에 사용.
-    // charCount 도 갱신 — maxLength 초과 시 버튼 비활성화 및 카운터 표시에 사용.
-    // serializeToBody 기준으로 서버 @Size(max) 검증과 동일한 길이를 측정한다.
-    onUpdate: ({ editor, transaction }) => {
-      // 글 없이 이미지만 있어도 비어 있지 않다(WP-362). 두 모드가 같은 기준으로 onChange 에 알린다.
-      const nowEmpty = isEditorBlank(editor, imagesEnabled);
-      if (bodyModeEnabled) {
-        // 이 편집칸에서 업로드를 한 번도 시작하지 않았으면 자리표시가 있을 수 없다 — 키 입력마다 문서를 훑지 않는다.
-        const uploading = uploadSeq.current > 0 && hasPendingImage(editor);
-        // 끝난 업로드의 자리표시는 실행 취소·다시 하기로만 되살아난다 — 그 트랜잭션에서만 다시 채운다.
-        // 다시 채웠으면 그 트랜잭션의 onUpdate 가 새 원문·업로드 여부를 이미 알렸다 — 여기서 옛 값을 다시 알리지 않는다.
-        if (uploading && isHistoryTransaction(transaction) && resettleRestoredUploads(editor)) return;
-        if (uploading !== uploadingNotifiedRef.current) {
-          uploadingNotifiedRef.current = uploading;
-          onUploadingChangeRef.current?.(uploading);
-        }
-        // 다듬지 않은 원문 — 끝 줄바꿈·앞 공백도 그대로 바깥 draft 가 된다. 지난번과 같으면 알리지 않는다.
-        const body = serializeToBody(editor.getJSON());
-        if (body !== lastBodyRef.current) {
-          lastBodyRef.current = body;
-          onBodyChangeRef.current?.(body);
-        }
-        onChangeRef.current?.({ isEmpty: nowEmpty });
-        return;
-      }
-      setIsEmpty(nowEmpty);
-      if (imagesEnabled) {
-        setImageUploading(hasPendingImage(editor));
-      }
-      setCharCount(serializeToBody(editor.getJSON()).trim().length);
-      onChangeRef.current?.({ isEmpty: nowEmpty });
-    },
-    extensions: [
+  // 초기 본문 문서는 마운트 시 1회만 만든다 — 리렌더마다 새 객체가 넘어가면 useEditor 의 compareOptions 가
+  // editor.setOptions → view.updateState 를 불러 한글 IME 조합이 끊긴다(WP-3122).
+  const [initialContent] = useState(() =>
+    initialBody
+      ? bodyToDoc(initialBody, initialMentions, {
+          images: imagesEnabled,
+          formatting: formattingEnabled,
+          // 본문 모드는 이 프로젝트 이미지만 노드로(다른 프로젝트는 글자) — 원문 왕복이 바이트 단위로 같게.
+          imageProjectKey: bodySetup?.projectKey,
+        })
+      : undefined,
+  );
+
+  // 확장 목록도 마운트 시 1회만 구성한다 — 리렌더마다 새 배열·플러그인 객체가 만들어지면 editor.setOptions 가
+  // 매번 호출돼 한글 IME 조합이 끊긴다(WP-3122).
+  const extensions = useMemo(
+    () => [
       Document,
       Paragraph,
       Text,
@@ -462,17 +441,14 @@ export function RichInput({
       // macOS Chrome 한글 조합을 끝내는 Enter 로 전송해도 마지막 글자가 빠지지 않게(WP-333) — 전송 판정보다 먼저 확정 글자를 반영.
       // (멘션 팝업의 후보 목록은 비동기로 갱신돼 이 순간엔 확정 전 검색어 기준이다 — 그래서 Enter 전송 가드는 플러그인 상태로 다시 판정한다, WP-2107.)
       ImeCommitFlush,
-      // placeholderRef 는 ProseMirror 가 장식을 그릴 때(렌더 이후)에만 읽히므로 안전하다(react-hooks/refs 의 보수적 false positive).
-      // eslint-disable-next-line react-hooks/refs
+      // placeholderRef 는 ProseMirror 가 장식을 그릴 때(렌더 이후)에만 읽히므로 안전하다.
       Placeholder.configure({ placeholder: () => placeholderRef.current }),
       ...(imagesEnabled ? [bodySetup?.image ?? RichImage] : []),
       // 본문 모드만 실행 취소 기록(Textarea 에 있던 Ctrl/Cmd+Z 를 잃지 않게). 코멘트·채팅 입력창은 지금처럼 없다.
       ...(bodyModeEnabled ? [BodyHistory] : []),
       ...(formattingEnabled ? chatFormattingExtensions : []),
       // membersRef 는 suggestion items/render 콜백에서만 역참조된다. 이 콜백들은
-      // 사용자가 '@' 를 입력할 때 ProseMirror 가 호출하며 렌더 시점에 동기 실행되지 않으므로
-      // 안전하다 (react-hooks/refs 의 보수적 false positive).
-      // eslint-disable-next-line react-hooks/refs
+      // 사용자가 '@' 를 입력할 때 ProseMirror 가 호출하며 렌더 시점에 동기 실행되지 않으므로 안전하다.
       Mention.configure({
         HTMLAttributes: { class: 'chat-mention' },
         renderText: ({ node }: { node: { attrs: Record<string, unknown> } }) =>
@@ -588,15 +564,38 @@ export function RichInput({
         },
       }),
     ],
-    content: initialBody
-      ? bodyToDoc(initialBody, initialMentions, {
-          images: imagesEnabled,
-          formatting: formattingEnabled,
-          // 본문 모드는 이 프로젝트 이미지만 노드로(다른 프로젝트는 글자) — 원문 왕복이 바이트 단위로 같게.
-          imageProjectKey: bodySetup?.projectKey,
-        })
-      : undefined,
-    editorProps: {
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // editorProps 내부 핸들러가 매 렌더 최신 콜백·설정을 읽도록 ref 에 동기화 — editorProps 객체 자체를
+  // 재생성하지 않아 일반 리렌더에서 editor.setOptions 가 불리지 않게 한다(WP-3122).
+  const editorHandlersRef = useRef({
+    handleBodyKeyDown,
+    submit,
+    onCancel,
+    mentionUsers,
+    mentionCandidatesVisible,
+    mentionPopupOpenForEsc,
+    bodySetupProjectKey: bodySetup?.projectKey,
+  });
+  useEffect(() => {
+    editorHandlersRef.current = {
+      handleBodyKeyDown,
+      submit,
+      onCancel,
+      mentionUsers,
+      mentionCandidatesVisible,
+      mentionPopupOpenForEsc,
+      bodySetupProjectKey: bodySetup?.projectKey,
+    };
+  });
+
+  // editorProps 를 DOM 속성 관련 값에만 의존해 메모이즈한다 — 매 렌더 새 객체로 넘기면
+  // EditorInstanceManager.compareOptions → editor.setOptions → view.updateState 가 실행되어
+  // 한글 IME 조합이 끊긴다. editorAria 나 mentionActive 가 바뀔 때만 attributes 를 갱신한다(WP-3122).
+  const editorProps = useMemo<EditorProps>(
+    () => ({
       attributes: {
         'data-testid': inputTestId,
         'aria-label': ariaLabel,
@@ -604,12 +603,16 @@ export function RichInput({
         // 모바일 한 줄은 원형 ＋·보내기와 어울리게 둥근 모서리(메인 AI 채팅 모바일 입력과 같은 rounded-2xl).
         // chat-rich-input: 빈 입력 안내를 한 줄로 자르는 CSS 범위(chat-rich-input.css, WP-1499) — 노트 에디터 등 다른 ProseMirror 와 가른다.
         // 본문 모드는 지금 본문 Textarea 와 같은 최소 160px(min-h-40) — 최대 높이는 바깥이 editorMaxHeightClass 로(데스크톱 70vh·모바일 없음).
-        // 편집칸 접근성 상태(editorAria) — 지금 props 로 만든다. useEditor 는 다시 그릴 때마다 바뀐 editorProps 를 편집기에 다시 넣으므로
+        // 편집칸 접근성 상태(editorAria) — 지금 props 로 만든다. useEditor 는 바뀐 editorProps 를 편집기에 다시 넣으므로
         // (@tiptap/react 의 setOptions) 값이 바뀌면 바로 반영된다. 그때 속성 묶음이 통째로 바뀌어 TipTap 이 처음에만 넣는 role 이 빠지므로
         // role 도 여기서 단다. 코멘트·채팅도 멘션 팝업 aria(WP-2061)가 다시 그리게 해 role 이 빠지면 aria-activedescendant·aria-autocomplete 가
         // 붙을 역할이 없어지므로 모든 모드에 단다.
         role: 'textbox',
-        ...editorAriaAttributes(editorAria),
+        ...editorAriaAttributes({
+          invalid: editorAria?.invalid,
+          describedBy: editorAria?.describedBy,
+          disabled: editorAria?.disabled,
+        }),
         // 멘션 후보 팝업(WP-2061): 편집칸은 늘 목록형 자동완성이고, 후보가 보이는 동안만 목록·활성 후보를 가리킨다.
         // aria-expanded 는 role=textbox 에 무효라 달지 않는다.
         'aria-autocomplete': 'list',
@@ -629,10 +632,14 @@ export function RichInput({
       handlePaste: (view, event) => {
         // 본문 모드: 일반 글자가 있으면(HTML 이 함께 와도) 그 글자만 줄 단위 그대로 넣는다 — 기본 처리는 연속 줄바꿈을 합치고 HTML 을 서식으로 읽는다.
         // 열린 조각이라 첫 줄은 커서 앞 글자에, 마지막 줄은 커서 뒤 글자에 이어진다. 글자 없이 이미지 파일만 오면 아래 업로드로.
-        if (bodySetup) {
+        if (bodyModeEnabled) {
           const text = event.clipboardData?.getData('text/plain') ?? '';
-          if (text) {
-            const slice = bodyTextToSlice(text, view.state.schema, { mentions: mentionUsers(), projectKey: bodySetup.projectKey });
+          const projectKey = editorHandlersRef.current.bodySetupProjectKey;
+          if (text && projectKey != null) {
+            const slice = bodyTextToSlice(text, view.state.schema, {
+              mentions: editorHandlersRef.current.mentionUsers(),
+              projectKey,
+            });
             view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
             return true;
           }
@@ -669,19 +676,20 @@ export function RichInput({
       // 본문 모드 복사·잘라내기 — 문단 사이 줄바꿈 하나(기본은 "\n\n" 이라 메모장에 붙이면 줄 간격이 두 배가 된다).
       ...(bodyModeEnabled ? { clipboardTextSerializer: sliceToBodyText } : {}),
       handleKeyDown: (view, event) => {
-        if (bodyModeEnabled) return handleBodyKeyDown(view.state, event);
+        const handlers = editorHandlersRef.current;
+        if (bodyModeEnabled) return handlers.handleBodyKeyDown(view.state, event);
         // 멘션 후보가 보이면 Enter 는 mention 플러그인이 처리(고르기)하도록 여기선 양보한다.
         if (isSubmitEnter(event)) {
           // 이 인스턴스에서 고를 후보가 보이면 mention 처리에 양보 — live 가 아니라 지금 문서 상태(플러그인 상태의 검색어)로 다시 판정한다.
           // live 는 비동기 onUpdate 에서야 갱신돼, 한글 조합을 끝내는 Enter(ImeCommitFlush 가 같은 keydown 안에서 확정 글자를 반영한 직후)엔
           // 확정 전 검색어('@ㄱ' → 0건) 기준이라 '@김' 처럼 후보가 있는데도 반쯤 쓴 글을 보내 버린다(WP-2107).
           // 숨긴 팝업(WP-2062)·맞는 멤버가 없어 안 보이는 팝업(WP-2107)은 멘션 삽입 대신 전송으로 간다.
-          if (mentionCandidatesVisible(view.state)) return false;
+          if (handlers.mentionCandidatesVisible(view.state)) return false;
           event.preventDefault();
-          submit();
+          handlers.submit();
           return true;
         }
-        if (event.key === 'Escape' && onCancel) {
+        if (event.key === 'Escape' && handlers.onCancel) {
           // 한글 조합 중 Esc 는 조합만 끝낸다 — 수정 전체를 취소하지 않는다(본문 모드 Esc 와 같게).
           if (isImeComposing(event)) return false;
           // 멘션 후보가 보이는 중이면 Esc 는 팝업만 닫는다(WP-2082). editorProps 는 플러그인보다 먼저 불려
@@ -690,14 +698,72 @@ export function RichInput({
           // 목록 갱신이 남은 사이에도 화면에 후보가 보이면 양보한다(mentionPopupOpenForEsc, WP-2124 리뷰 후속).
           // 팝업이 뜨기 전(@김 직후 onStart 전 — hide 없음)이어도 지금 검색어로 후보가 생기면 양보한다(mentionCandidatesVisible) —
           // 취소는 저장 안 한 글을 버리므로 곧 뜰 팝업 쪽으로 기운다 — 본문 모드(handleBodyEscape)도 같은 판정이다(WP-2124 반려).
-          if (mentionCandidatesVisible(view.state) || mentionPopupOpenForEsc(view.state)) return false;
+          if (handlers.mentionCandidatesVisible(view.state) || handlers.mentionPopupOpenForEsc(view.state)) return false;
           event.preventDefault();
-          onCancel();
+          handlers.onCancel();
           return true;
         }
         return false;
       },
+    }),
+    [
+      inputTestId,
+      ariaLabel,
+      editorAria?.invalid,
+      editorAria?.describedBy,
+      editorAria?.disabled,
+      mentionListId,
+      mentionActive,
+      bodySetup?.bare,
+      editorMaxHeightClass,
+      bodyText,
+      inlineSubmit,
+      bodyModeEnabled,
+      imagesEnabled,
+    ],
+  );
+
+  const editor = useEditor({
+    // 커서 배치와 포커스는 아래 마운트 effect 가 준다(WP-1996) — tiptap 에 맡기면 생성 직후 0ms 타이머로
+    // focus('end') 를 다시 불러, 그 사이에 이미 화면에 있던 편집칸에서 고른 선택을 문서 끝으로 접어 넣는다
+    // (WP-85 와 같은 계열의 미룬 포커스). false 로 두면 그 타이머가 그냥 지나간다.
+    autofocus: false,
+    // 본문이 바뀔 때마다(타이핑) 호출. 호출처에서 throttle.
+    // isEmpty 상태도 함께 갱신 — disableWhenEmpty 전송 버튼 비활성화에 사용.
+    // charCount 도 갱신 — maxLength 초과 시 버튼 비활성화 및 카운터 표시에 사용.
+    // serializeToBody 기준으로 서버 @Size(max) 검증과 동일한 길이를 측정한다.
+    onUpdate: ({ editor, transaction }) => {
+      // 글 없이 이미지만 있어도 비어 있지 않다(WP-362). 두 모드가 같은 기준으로 onChange 에 알린다.
+      const nowEmpty = isEditorBlank(editor, imagesEnabled);
+      if (bodyModeEnabled) {
+        // 이 편집칸에서 업로드를 한 번도 시작하지 않았으면 자리표시가 있을 수 없다 — 키 입력마다 문서를 훑지 않는다.
+        const uploading = uploadSeq.current > 0 && hasPendingImage(editor);
+        // 끝난 업로드의 자리표시는 실행 취소·다시 하기로만 되살아난다 — 그 트랜잭션에서만 다시 채운다.
+        // 다시 채웠으면 그 트랜잭션의 onUpdate 가 새 원문·업로드 여부를 이미 알렸다 — 여기서 옛 값을 다시 알리지 않는다.
+        if (uploading && isHistoryTransaction(transaction) && resettleRestoredUploads(editor)) return;
+        if (uploading !== uploadingNotifiedRef.current) {
+          uploadingNotifiedRef.current = uploading;
+          onUploadingChangeRef.current?.(uploading);
+        }
+        // 다듬지 않은 원문 — 끝 줄바꿈·앞 공백도 그대로 바깥 draft 가 된다. 지난번과 같으면 알리지 않는다.
+        const body = serializeToBody(editor.getJSON());
+        if (body !== lastBodyRef.current) {
+          lastBodyRef.current = body;
+          onBodyChangeRef.current?.(body);
+        }
+        onChangeRef.current?.({ isEmpty: nowEmpty });
+        return;
+      }
+      setIsEmpty(nowEmpty);
+      if (imagesEnabled) {
+        setImageUploading(hasPendingImage(editor));
+      }
+      setCharCount(serializeToBody(editor.getJSON()).trim().length);
+      onChangeRef.current?.({ isEmpty: nowEmpty });
     },
+    extensions,
+    content: initialContent,
+    editorProps,
   });
 
   // 자동 포커스(WP-1996): 커서와 포커스를 commit 틱 안(페인트 전)에 동기로 건다 — useLayoutEffect 는
