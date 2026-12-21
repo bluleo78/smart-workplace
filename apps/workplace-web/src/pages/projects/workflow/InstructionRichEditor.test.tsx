@@ -1,7 +1,7 @@
 // InstructionRichEditor(WP-2177) — 노드 지시 서식 편집칸: 초기 마크다운이 서식으로 그려지고, 도구 줄·단축키·읽기 전용·원문 보기가 동작한다.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Editor } from '@tiptap/core'
+import { Editor } from '@tiptap/core'
 import { describe, expect, it, vi } from 'vitest'
 
 import { InstructionRichEditor } from './InstructionRichEditor'
@@ -249,5 +249,25 @@ describe('InstructionRichEditor', () => {
   it('고칠 수 있을 때는 비어 있어도 빈 상태 글이 없다', async () => {
     await setup({ value: '' })
     expect(screen.queryByTestId('instruction-empty')).toBeNull()
+  })
+
+  it('value·onChange가_바뀌는_리렌더에서는_setOptions를_부르지_않고_ariaLabel이_바뀔_때만_부른다', async () => {
+    const setOptionsSpy = vi.spyOn(Editor.prototype, 'setOptions')
+    try {
+      const { rerender } = render(
+        <InstructionRichEditor value="초기" onChange={vi.fn()} readOnly={false} ariaLabel="지시" sourceTitle="지시" />,
+      )
+      await screen.findByRole('textbox', { name: '지시' })
+      setOptionsSpy.mockClear()
+
+      rerender(<InstructionRichEditor value="변경된 값" onChange={vi.fn()} readOnly={false} ariaLabel="지시" sourceTitle="지시" />)
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+
+      rerender(<InstructionRichEditor value="변경된 값" onChange={vi.fn()} readOnly={false} ariaLabel="새 지시" sourceTitle="지시" />)
+      expect(setOptionsSpy).toHaveBeenCalled()
+      expect(await screen.findByRole('textbox', { name: '새 지시' })).toBeInTheDocument()
+    } finally {
+      setOptionsSpy.mockRestore()
+    }
   })
 })

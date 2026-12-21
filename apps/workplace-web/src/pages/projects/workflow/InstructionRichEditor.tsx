@@ -4,9 +4,9 @@
 // 실시간 동기화가 없는 단독 편집기라 노트 편집기(WikiEditor)의 collab·멘션·슬래시는 쓰지 않는다.
 import '@/components/wiki/wiki-editor.css'
 
-import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { EditorContent, useEditor, type UseEditorOptions,useEditorState } from '@tiptap/react'
 import { FileCode } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   BOLD_ACTION,
@@ -85,9 +85,12 @@ export function InstructionRichEditor({
   })
   const [sourceOpen, setSourceOpen] = useState(false)
   const [sourceMarkdown, setSourceMarkdown] = useState('')
+  const [initialContent] = useState(() => value)
 
-  const editor = useEditor({
-    extensions: [
+  // 리렌더마다 새 배열·객체 참조를 넘기면 TipTap EditorInstanceManager.compareOptions 가 옵션 변경으로 보고
+  // editor.setOptions -> view.updateState 를 호출해 한글 IME 조합이 끊기므로 참조를 고정한다(WP-3122).
+  const extensions = useMemo(
+    () => [
       // 노트와 같은 문서 스키마(표·링크 포함)에 지시용 마크다운 설정 — AI 가 원문으로 읽는 꺾쇠 태그·주석·줄바꿈을 지우지 않는다.
       // 변경 판정(instructionMarkdown)도 같은 목록으로 왕복해야 저장 글과 판정이 어긋나지 않는다.
       ...instructionSchemaExtensions(),
@@ -96,10 +99,11 @@ export function InstructionRichEditor({
       // macOS Chrome 에서 한글 조합을 끝내는 Enter 가 마지막 글자를 지우지 않게(WP-333).
       ImeCommitFlush,
     ],
-    // 마크다운 문자열 — tiptap-markdown 이 content 를 마크다운으로 읽는다.
-    content: value,
-    editable: !readOnly,
-    editorProps: {
+    [],
+  )
+
+  const editorProps = useMemo<UseEditorOptions['editorProps']>(
+    () => ({
       // 서식 붙여넣기(웹·워드의 span style·div align 등)는 지시에 HTML 로 저장되므로 글자만 붙인다 — 마크다운 글(## 제목·표)은 transformPastedText 가 서식으로 바꾼다.
       handlePaste: (view, e) => {
         const cd = e.clipboardData
@@ -131,7 +135,16 @@ export function InstructionRichEditor({
         }
         return false
       },
-    },
+    }),
+    [ariaLabel],
+  )
+
+  const editor = useEditor({
+    extensions,
+    // 마크다운 문자열 — tiptap-markdown 이 content 를 마크다운으로 읽는다.
+    content: initialContent,
+    editable: !readOnly,
+    editorProps,
     onUpdate: ({ editor: ed }) => latest.current.onChange(ed.storage.markdown.getMarkdown()),
   })
 

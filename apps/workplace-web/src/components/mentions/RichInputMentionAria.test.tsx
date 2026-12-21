@@ -1,7 +1,7 @@
 // RichInput 멘션 후보 팝업의 콤보박스 접근성(WP-2061) — 후보가 열리면 편집칸이 listbox·활성 option 을 aria 로 가리키고,
 // 닫히면(후보 없음·선택·Esc) 속성이 빠지는지 본다. aria-expanded 는 role=textbox 에 무효라 달지 않는다.
 import { act, fireEvent, screen } from '@testing-library/react'
-import type { Editor } from '@tiptap/core'
+import { Editor } from '@tiptap/core'
 import { describe, expect, it, vi } from 'vitest'
 
 import { editorOf } from '@/test/kits/richEditor'
@@ -175,5 +175,55 @@ describe('RichInput 멘션 팝업 aria', () => {
     })
     expect(el.hasAttribute('aria-controls')).toBe(false)
     expect(el.hasAttribute('aria-activedescendant')).toBe(false)
+  })
+
+  it('일반 리렌더에서는 editor.setOptions 를 호출하지 않고 editorAria 변경 시에만 호출한다', () => {
+    const setOptionsSpy = vi.spyOn(Editor.prototype, 'setOptions')
+    try {
+      const { rerender } = renderWithProviders(
+        <RichInput
+          members={MEMBERS}
+          ariaLabel="코멘트 작성"
+          inputTestId="mention-aria-rerender"
+          submitTestId="mention-aria-rerender-submit"
+          initialBody="초기"
+          editorAria={{ invalid: false }}
+          onSubmit={vi.fn()}
+          onChange={vi.fn()}
+        />,
+      )
+      setOptionsSpy.mockClear()
+
+      rerender(
+        <RichInput
+          members={MEMBERS}
+          ariaLabel="코멘트 작성"
+          inputTestId="mention-aria-rerender"
+          submitTestId="mention-aria-rerender-submit"
+          initialBody="초기"
+          editorAria={{ invalid: false }}
+          onSubmit={vi.fn()}
+          onChange={vi.fn()}
+        />,
+      )
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+
+      rerender(
+        <RichInput
+          members={MEMBERS}
+          ariaLabel="코멘트 작성"
+          inputTestId="mention-aria-rerender"
+          submitTestId="mention-aria-rerender-submit"
+          initialBody="초기"
+          editorAria={{ invalid: true }}
+          onSubmit={vi.fn()}
+          onChange={vi.fn()}
+        />,
+      )
+      expect(setOptionsSpy).toHaveBeenCalled()
+      expect(screen.getByTestId('mention-aria-rerender').getAttribute('aria-invalid')).toBe('true')
+    } finally {
+      setOptionsSpy.mockRestore()
+    }
   })
 })
