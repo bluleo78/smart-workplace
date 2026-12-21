@@ -247,7 +247,7 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
   const [linkUrl, setLinkUrl] = useState('');
   /** 링크 주소 오류 문구 — 허용되지 않는 주소를 확인했을 때만 채우고, 입력이 바뀌거나 닫으면 비운다(WP-2710). */
   const [linkError, setLinkError] = useState<string | null>(null);
-  // 붙여넣기 처리기 — editorProps 는 에디터를 만들 때 한 번 정해지므로 최신 함수(에디터·업로드)를 ref 로 넘긴다.
+  // 붙여넣기 처리기 — editorProps 는 참조를 고정해야 해서(deps 는 layout·ownedImageIds 만) 최신 함수는 ref 로 읽는다.
   const insertImagesRef = useRef<(files: File[]) => boolean>(() => false);
   const uploadSeq = useRef(0);
   // 끝난 업로드 결과(자리표시 id → 그림·실패) — 실행 취소로 되살아난 자리표시도 다시 맞춘다(settleMailImages).
