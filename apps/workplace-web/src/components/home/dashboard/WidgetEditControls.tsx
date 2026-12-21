@@ -4,6 +4,7 @@ import { Eye, EyeOff, Settings, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 import { WidgetSettingsPopover } from '../widgets/WidgetSettingsPopover'
 import { type CatalogConfigPatch, hasCountSelect, type ResolvedEntry } from './resolvedEntry'
@@ -52,6 +53,16 @@ export function WidgetCountSelect({
     </div>
   )
 }
+/** 편집 모드 아이콘 전용 버튼에 aria-label 과 같은 호버 툴팁을 붙이는 공용 래퍼. */
+export function WidgetControlTooltip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 /**
  * 편집 카드 공용 컨트롤 — 숨김 토글·(카탈로그)설정·삭제(WP-142). 데스크톱(size-8)·모바일(size-11, 44px 터치) 편집 카드가
  * 크기만 달리 같은 버튼을 쓴다. 데스크톱은 숨김과 설정 사이에 "테두리 없음" 토글이 있어 afterHide 슬롯으로 끼우고,
@@ -75,20 +86,25 @@ export function WidgetEditControls({
   afterHide?: ReactNode
 }) {
   const { cfg } = entry
+  const hideLabel = cfg.hidden ? `표시: ${title}` : `숨김: ${title}`
+  const settingsLabel = `설정: ${title}`
+  const removeLabel = `삭제: ${title}`
   return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className={buttonClassName}
-        data-testid="widget-hide-toggle"
-        aria-label={cfg.hidden ? `표시: ${title}` : `숨김: ${title}`}
-        aria-pressed={cfg.hidden}
-        onClick={onToggleHidden}
-      >
-        {cfg.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-      </Button>
+    <TooltipProvider delayDuration={300}>
+      <WidgetControlTooltip label={hideLabel}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={buttonClassName}
+          data-testid="widget-hide-toggle"
+          aria-label={hideLabel}
+          aria-pressed={cfg.hidden}
+          onClick={onToggleHidden}
+        >
+          {cfg.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        </Button>
+      </WidgetControlTooltip>
       {afterHide}
       {entry.kind === 'catalog' && entry.def.fields.length > 0 && (
         // 모바일 편집 카드(44px 버튼)면 설정을 바텀시트로 연다(WP-642).
@@ -97,6 +113,7 @@ export function WidgetEditControls({
           cfg={cfg}
           onApply={onApplyCatalogConfig}
           mobile={buttonClassName === 'size-11'}
+          tooltip={settingsLabel}
         >
           <Button
             type="button"
@@ -104,23 +121,25 @@ export function WidgetEditControls({
             size="icon"
             className={buttonClassName}
             data-testid="widget-settings"
-            aria-label={`설정: ${title}`}
+            aria-label={settingsLabel}
           >
             <Settings className="h-4 w-4" />
           </Button>
         </WidgetSettingsPopover>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className={buttonClassName}
-        data-testid="widget-remove"
-        aria-label={`삭제: ${title}`}
-        onClick={onRemove}
-      >
-        <Trash2 className="h-4 w-4" />
-      </Button>
-    </>
+      <WidgetControlTooltip label={removeLabel}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={buttonClassName}
+          data-testid="widget-remove"
+          aria-label={removeLabel}
+          onClick={onRemove}
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </WidgetControlTooltip>
+    </TooltipProvider>
   )
 }

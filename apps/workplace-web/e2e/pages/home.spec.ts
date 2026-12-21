@@ -292,6 +292,29 @@ test('메일 CTA 닫기 단추는 24×24 이상이고 CTA 줄 높이는 그대�
   expect(icon.height).toBe(14)
 })
 
+// ── 편집 모드 — 아이콘 버튼 호버 툴팁 (WP-3133) ─────────────────────────────
+
+test('편집 — 아이콘 전용 위젯 조작 버튼에 마우스를 올리면 호버 툴팁이 뜬다 (WP-3133)', {
+  tag: '@input',
+}, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['my_tasks']))
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expectWidgetBodiesLoaded(page, ['my_tasks'])
+
+  // 테두리·제목 숨김 토글 버튼에 마우스를 올리면 호버 툴팁이 표시된다.
+  await page.getByTestId('widget-chromeless-toggle').hover()
+  await expect(page.locator('[role="tooltip"]').first()).toBeVisible()
+  await expect(page.locator('[role="tooltip"]').first()).toContainText('테두리·제목 숨김:')
+
+  // 숨김 토글 버튼에 마우스를 올리면 호버 툴팁이 표시된다.
+  await page.getByTestId('widget-hide-toggle').hover()
+  await expect(page.locator('[role="tooltip"]').first()).toBeVisible()
+  await expect(page.locator('[role="tooltip"]').first()).toContainText('숨김:')
+})
+
 // ── 편집 모드 — 실제 드래그·키보드 조작 ───────────────────────────────────
 
 test('편집 — 드래그로 위젯 순서 변경 → 저장 시 PUT payload 순서 반영', { tag: '@input' }, async ({
