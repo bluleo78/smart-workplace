@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAccessibleSavedViews } from '@/hooks/queries/useSavedViews'
 import { showsLoadError } from '@/lib/queryFailure'
 import type { DashboardWidgetConfig } from '@/types/dashboard'
@@ -42,6 +43,7 @@ export function WidgetSettingsPopover({
   cfg,
   onApply,
   mobile = false,
+  tooltip,
   children,
 }: {
   catalogDef: CatalogWidget
@@ -49,6 +51,8 @@ export function WidgetSettingsPopover({
   onApply: (patch: { params: Record<string, unknown>; label: string | null }) => void
   /** 모바일 편집 카드면 true — 같은 폼을 바텀시트로 연다. */
   mobile?: boolean
+  /** 데스크톱 편집 모드 ⚙ 트리거 버튼에 붙일 호버 툴팁 문구 — 제공되면 PopoverTrigger 를 Tooltip 으로 감싼다. */
+  tooltip?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -283,9 +287,18 @@ export function WidgetSettingsPopover({
     )
   }
 
+  const trigger = <PopoverTrigger asChild>{children}</PopoverTrigger>
+
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {tooltip ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <TooltipContent>{tooltip}</TooltipContent>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
       <PopoverContent className="w-72 space-y-3" aria-label="위젯 설정" data-testid="widget-settings-popover">
         {form}
       </PopoverContent>

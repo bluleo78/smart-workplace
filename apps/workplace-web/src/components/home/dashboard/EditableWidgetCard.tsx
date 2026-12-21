@@ -7,10 +7,11 @@ import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { bodySectionTitleClass } from '@/components/layout/sidebar-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { useSortableItem } from '@/lib/dnd/useSortableItem'
 
 import { type CatalogConfigPatch, entryTitle, isWideEntry, type ResolvedEntry } from './resolvedEntry'
-import { WidgetCountSelect, WidgetEditControls } from './WidgetEditControls'
+import { WidgetControlTooltip, WidgetCountSelect, WidgetEditControls } from './WidgetEditControls'
 
 /** 편집 모드 위젯 카드 — 본문 + 표시/숨김·이동·(시스템)항목수/(카탈로그)설정·삭제 컨트롤. 숨김은 dimmed 로 잔류(재표시 경로). */
 export function EditableWidgetCard({
@@ -97,61 +98,71 @@ export function EditableWidgetCard({
               {title}
             </h2>
           </div>
-          <div className="flex items-center gap-1">
-            <Button
-              ref={upRef}
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              data-testid="widget-move-up"
-              aria-label={`위로 이동: ${title}`}
-              disabled={index === 0}
-              onClick={() => onMove(-1)}
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-            <Button
-              ref={downRef}
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              data-testid="widget-move-down"
-              aria-label={`아래로 이동: ${title}`}
-              disabled={index === total - 1}
-              onClick={() => onMove(1)}
-            >
-              <ArrowDown className="h-4 w-4" />
-            </Button>
-            <WidgetEditControls
-              entry={entry}
-              title={title}
-              buttonClassName="size-8"
-              onToggleHidden={onToggleHidden}
-              onApplyCatalogConfig={onApplyCatalogConfig}
-              onRemove={onRemove}
-              afterHide={
+          <TooltipProvider delayDuration={300}>
+            <div className="flex items-center gap-1">
+              <WidgetControlTooltip label={`위로 이동: ${title}`}>
                 <Button
+                  ref={upRef}
                   type="button"
-                  variant={cfg.chromeless ? 'default' : 'ghost'}
+                  variant="ghost"
                   size="icon"
                   className="size-8"
-                  data-testid="widget-chromeless-toggle"
-                  aria-label={cfg.chromeless ? `테두리·제목 표시: ${title}` : `테두리·제목 숨김: ${title}`}
-                  aria-pressed={Boolean(cfg.chromeless)}
-                  onClick={onToggleChromeless}
+                  data-testid="widget-move-up"
+                  aria-label={`위로 이동: ${title}`}
+                  disabled={index === 0}
+                  onClick={() => onMove(-1)}
                 >
-                  {/* Eye/EyeOff 와 동일 관례 — 아이콘이 "현재 상태"를 나타낸다(테두리 있음/없음). */}
-                  {cfg.chromeless ? (
-                    <PanelTopClose className="h-4 w-4" />
-                  ) : (
-                    <PanelTop className="h-4 w-4" />
-                  )}
+                  <ArrowUp className="h-4 w-4" />
                 </Button>
-              }
-            />
-          </div>
+              </WidgetControlTooltip>
+              <WidgetControlTooltip label={`아래로 이동: ${title}`}>
+                <Button
+                  ref={downRef}
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  data-testid="widget-move-down"
+                  aria-label={`아래로 이동: ${title}`}
+                  disabled={index === total - 1}
+                  onClick={() => onMove(1)}
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+              </WidgetControlTooltip>
+              <WidgetEditControls
+                entry={entry}
+                title={title}
+                buttonClassName="size-8"
+                onToggleHidden={onToggleHidden}
+                onApplyCatalogConfig={onApplyCatalogConfig}
+                onRemove={onRemove}
+                afterHide={
+                  <WidgetControlTooltip
+                    label={cfg.chromeless ? `테두리·제목 표시: ${title}` : `테두리·제목 숨김: ${title}`}
+                  >
+                    <Button
+                      type="button"
+                      variant={cfg.chromeless ? 'default' : 'ghost'}
+                      size="icon"
+                      className="size-8"
+                      data-testid="widget-chromeless-toggle"
+                      aria-label={cfg.chromeless ? `테두리·제목 표시: ${title}` : `테두리·제목 숨김: ${title}`}
+                      aria-pressed={Boolean(cfg.chromeless)}
+                      onClick={onToggleChromeless}
+                    >
+                      {/* Eye/EyeOff 와 동일 관례 — 아이콘이 "현재 상태"를 나타낸다(테두리 있음/없음). */}
+                      {cfg.chromeless ? (
+                        <PanelTopClose className="h-4 w-4" />
+                      ) : (
+                        <PanelTop className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </WidgetControlTooltip>
+                }
+              />
+            </div>
+          </TooltipProvider>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
