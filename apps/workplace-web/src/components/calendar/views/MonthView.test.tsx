@@ -275,7 +275,7 @@ describe('MonthView 렌더 비용', () => {
   beforeEach(() => {
     resetMonthRowHeightForTest()
     roCallbacks = []
-    gridHeight = 600
+    gridHeight = 720 // 행 120 — 「+N」 32px(WP-3142)를 남기고 칩 2개가 들어가는 높이
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => gridHeight)
     vi.stubGlobal(
       'ResizeObserver',
@@ -295,7 +295,7 @@ describe('MonthView 렌더 비용', () => {
 
   it('다시 열면 처음 렌더부터 잰 행 높이로 칩 수를 정한다', () => {
     const first = renderMonth(five)
-    // 행 100 → 2개 + 「+3」
+    // 행 120 → 2개 + 「+3」
     expect(chipCount()).toBe(2)
     expect(screen.getByTestId('calendar-more-2026-05-20').textContent).toBe('+3')
     first.unmount()

@@ -18,6 +18,7 @@ export function MobileSidebarSheet({
   sidebar,
   widthKey,
   sidebarHidden = false,
+  defaultWidth,
   children,
 }: {
   title: string
@@ -25,6 +26,8 @@ export function MobileSidebarSheet({
   widthKey: string
   /** 데스크톱에서 사이드바를 CSS 로 숨긴다(언마운트하지 않음 — 목록 상태·드래그 대상 유지). 모바일 분기는 무시한다(예: 메일 크게 보기, WP-2277). */
   sidebarHidden?: boolean
+  /** 데스크톱 사이드바의 저장 폭이 없을 때 기본 폭(WP-3142) — 생략하면 공용 기본 폭. */
+  defaultWidth?: number
   children: ReactNode
 }) {
   const isMobile = useIsMobile()
@@ -72,7 +75,7 @@ export function MobileSidebarSheet({
           </SheetContent>
         </Sheet>
       ) : (
-        <ResizableSidebar widthKey={widthKey} hidden={sidebarHidden}>
+        <ResizableSidebar widthKey={widthKey} hidden={sidebarHidden} defaultWidth={defaultWidth}>
           {sidebar}
         </ResizableSidebar>
       )}

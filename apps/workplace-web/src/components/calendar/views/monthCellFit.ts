@@ -5,9 +5,9 @@
 const MONTH_HEADER_H = 32 // 날짜 숫자 원형(h-6=24) + mb-1(4) + p-1 top(4)
 const MONTH_EVENT_CHIP_H = 22 // 일정 칩 1개(text-xs + py-0.5 + mb-0.5)
 const MONTH_DUE_CHIP_H = 24 // 마감 이슈 칩 1개
-const MONTH_OVERFLOW_H = 18 // "+N" 표시 줄
+const MONTH_OVERFLOW_H = 32 // "+N" 표시 줄 — 클릭 타겟 h-8(32px)에 맞춘다(WP-3142)
 const MONTH_CELL_PAD_BOTTOM = 4 // 칸 아래 여백
-export const MONTH_MIN_ROW_H = 78 // 행 최소 높이
+export const MONTH_MIN_ROW_H = 90 // 행 최소 높이 — 헤더 32 + 칩 1개 22 + 「+N」 32 + 아래 여백 4(WP-3142: 「+N」 32px 로 78 에서 올림)
 const MONTH_FALLBACK_FIT = 3 // 측정 전(rowHeight <= 0) 보여 줄 개수
 
 export interface FitMonthCellInput {

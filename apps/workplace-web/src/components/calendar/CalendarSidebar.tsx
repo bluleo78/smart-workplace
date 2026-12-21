@@ -126,7 +126,10 @@ export const CalendarSidebar = memo(function CalendarSidebar({
             month={anchor}
             onSelect={(d) => d && onSelectDate(d)}
             onMonthChange={onSelectDate}
-            className="w-full px-2 pb-2 [--cell-size:1.75rem]"
+            // WP-3142: 클릭 타겟 32px — 칸 높이 2rem(--cell-size), 폭은 사이드바 기본 폭 240 에서 (240-8)/7≈33px. 좌우 패딩은 px-1 로 줄여 폭을 확보한다.
+            className="w-full px-1 pb-2 [--cell-size:2rem]"
+            // classNames 는 키 단위로 통째 덮어쓰므로 ui/calendar 의 기본 day 클래스(group/day·w-full·고른 날 모서리)를 그대로 싣고 aspect-square 만 h-8 로 바꾼다.
+            classNames={{ day: 'group/day relative h-8 w-full p-0 text-center select-none [&:first-child[data-selected=true]_button]:rounded-l-md [&:last-child[data-selected=true]_button]:rounded-r-md' }}
             modifiers={modifiers}
             modifiersClassNames={{ hasItems: miniCalendarDotClass, ...miniRestDayClassNames }}
             dayHoliday={(d) => holidayName(d, holidays)}
@@ -146,7 +149,8 @@ export const CalendarSidebar = memo(function CalendarSidebar({
             <div
               key={c.id}
               data-testid={`calendar-list-item-${c.id}`}
-              className="group mb-1 flex items-center gap-2 text-sm"
+              // WP-3142: 행 높이 32px(label·⋮ 모두 32px 이상) — 아래 간격 mb-1 은 행 높이에 흡수한다.
+              className="group flex min-h-8 items-center gap-2 text-sm"
             >
               {/* 체크박스·색 점·이름을 label 로 묶어 이름을 눌러도 토글된다(기타 그룹 행과 같은 구조) — 전엔 16px 체크박스만 눌렸다.
                   세로로 행을 채워(self-stretch) 모바일 ☰ 시트의 44px 행 전체가 탭 영역이 된다. 케밥·배지는 label 밖(중첩 상호작용 방지). */}
@@ -186,7 +190,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                         // focus-visible 노출 추가(키보드 포커스 시 opacity-0로 완전 비가시 상태였음) +
                         // 24x24 최소 터치 타겟(WCAG 2.5.8) 충족을 위해 h-6 w-6로 상향(#709).
                         // 터치 기기(pointer: coarse)는 hover 가 없으므로 상시 노출 + 44px 터치 영역(WP-237).
-                        className="peer h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
+                        className="peer size-8 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
                         data-testid={`calendar-menu-${c.id}`}
                         // 데스크톱에서 케밥에 포커스·메뉴가 열리면 「기본」 칩이 visibility:hidden 으로 접근성 트리에서도 빠지므로,
                         // 기본 캘린더라는 사실을 케밥 이름에 실어 스크린리더 사용자가 잃지 않게 한다(WP-2226 리뷰).
@@ -278,9 +282,9 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                 {/* 새 캘린더 추가 버튼 */}
                 <Button
                   variant="ghost"
-                  size="icon"
-                  // 20px 버튼 — 터치에서는 눌림 영역만 넓힌다(WP-734).
-                  className={`h-5 w-5 ${HIT_AREA_COARSE}`}
+                  size="icon-sm"
+                  // 32px 버튼(WP-3142, icon-sm = size-8) — 제목 줄 높이는 음수 마진으로 유지. 터치에서는 눌림 영역만 넓힌다(WP-734).
+                  className={`-my-1.5 -mr-1 ${HIT_AREA_COARSE}`}
                   data-testid="calendar-add"
                   aria-label="캘린더 추가"
                   data-sheet-dismiss

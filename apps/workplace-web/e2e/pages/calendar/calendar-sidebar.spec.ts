@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { stableBox } from '../../fixtures/wait'
 import { calendar } from '../../factories/calendar.factory'
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory'
 
@@ -47,4 +48,40 @@ test('표시 토글 상태가 새로고침 후에도 유지된다(localStorage)'
   await page.reload()
   await expect(page.getByTestId('calendar-layer-issue-dues')).not.toBeChecked()
   await expect(page.getByTestId('calendar-issue-due-7')).toHaveCount(0)
+})
+
+// WP-3142: 사이드바·미니 달력 클릭 타겟은 실제 렌더 크기로 32×32px 이상(WCAG 2.5.8 권고 이상).
+test('사이드바·미니 달력 클릭 타겟은 모두 32×32px 이상 (WP-3142)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubCalendars(page, [
+    calendar({ id: 1, name: 'Works 캘린더', color: 'blue', isDefault: true }),
+    calendar({ id: 2, name: '팀 캘린더', color: 'green', isDefault: false }),
+  ])
+  await mockApi(page, 'GET', '/api/v1/calendar/events', [])
+  await mockApi(page, 'GET', '/api/v1/me/issues', [])
+  await mockApi(page, 'GET', '/api/v1/calendar/tags', [{ id: 1, name: '사내 공유', color: 'violet', eventCount: 2, hasFeed: false }])
+  await page.goto('/calendar')
+
+  const expectBig = async (loc: import('@playwright/test').Locator, name: string) => {
+    const box = await stableBox(loc, name)
+    expect(box.width, name + ' 폭').toBeGreaterThanOrEqual(32)
+    expect(box.height, name + ' 높이').toBeGreaterThanOrEqual(32)
+  }
+  await expectBig(page.getByTestId('calendar-add'), '캘린더 추가')
+  await expectBig(page.getByTestId('calendar-tag-add'), '태그 추가')
+  // ⋮ 는 hover 때만 보이지만 크기는 항상 같다 — 행에 올려 둔다.
+  await page.getByTestId('calendar-list-item-2').hover()
+  await expectBig(page.getByTestId('calendar-menu-2'), '캘린더 행 ⋮')
+  await expectBig(page.getByTestId('calendar-list-item-2').locator('label'), '캘린더 행 label')
+  await page.getByTestId('calendar-tag-item-1').hover()
+  await expectBig(page.getByTestId('calendar-tag-menu-1'), '태그 행 ⋮')
+
+  const mini = page.getByTestId('calendar-mini')
+  await expectBig(mini.getByRole('button', { name: '이전 달' }), '미니 이전 달')
+  await expectBig(mini.getByRole('button', { name: '다음 달' }), '미니 다음 달')
+  const days = mini.locator('button[data-day]')
+  const n = await days.count()
+  expect(n).toBeGreaterThanOrEqual(28)
+  for (let i = 0; i < n; i++) await expectBig(days.nth(i), '미니 날짜 ' + i)
 })

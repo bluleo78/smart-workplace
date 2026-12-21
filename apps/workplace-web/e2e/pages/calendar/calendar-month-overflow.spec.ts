@@ -252,3 +252,31 @@ test.describe('모바일 월 보기', () => {
     },
   )
 })
+
+// WP-3142: 「+N」 단추가 클릭 타겟 높이(32px)를 채우되, 칩 수 산정(monthCellFit)이 그 높이를 반영해 칸이 넘치지 않는다.
+test(
+  '월 보기 「+N」 단추는 높이 32px 이상이고 칸이 넘치지 않는다 (WP-3142)',
+  { tag: '@layout' },
+  async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+    await page.route(
+      (url) => url.pathname.startsWith('/api/v1/calendar/events'),
+      (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(crowdedDay()) }),
+    )
+    await page.goto('/calendar')
+    await expect(page.getByTestId('calendar-view-month')).toBeVisible()
+
+    const cell = page.getByTestId('calendar-cell-2026-06-10')
+    const more = cell.locator('[data-testid^="calendar-more-"]').first()
+    await expect(more).toBeVisible()
+    // 칩 수가 자리 잡을 때까지 측정+단언을 함께 재시도한다
+    await expect(async () => {
+      const box = await measureBox(more)
+      expect(box.height).toBeGreaterThanOrEqual(32)
+      const fit = await cell.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
+      expect(fit.scroll).toBeLessThanOrEqual(fit.client)
+    }).toPass()
+  },
+)

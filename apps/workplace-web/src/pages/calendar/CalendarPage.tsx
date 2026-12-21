@@ -24,6 +24,7 @@ import { MobileAgendaView } from '@/components/calendar/views/MobileAgendaView'
 import { MonthView } from '@/components/calendar/views/MonthView'
 import { DayView, WeekView, WorkWeekView } from '@/components/calendar/views/WeekView'
 import { Page } from '@/components/layout/Page'
+import { CALENDAR_SIDEBAR_DEFAULT_WIDTH } from '@/components/layout/sidebarWidth'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileSidebarSheet } from '@/components/mobile/MobileSidebarSheet'
 import {
@@ -258,7 +259,8 @@ export function CalendarPage() {
   }
   // 모바일 이동 버튼 — 44×44 터치 타깃. 데스크톱은 기본 크기(sm) 그대로.
   const navBtnClass = isMobile ? 'h-11 min-w-11 px-3' : undefined
-  const arrowBtnClass = isMobile ? 'h-11 w-11 px-0 text-lg' : undefined
+  // 데스크톱 ‹ › 는 폭이 29.6px 로 모자라 w-8(32px)로 맞춘다(WP-3142, 높이는 sm 단추의 32px 그대로).
+  const arrowBtnClass = isMobile ? 'h-11 w-11 px-0 text-lg' : 'w-8 px-0'
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()))
   // 모바일 목록 보기 = 일정 목록(MobileAgendaView, 무한 불러오기). 데스크톱 목록은 기존 AgendaView 그대로.
   const mobileAgenda = isMobile && view === 'agenda'
@@ -1345,6 +1347,8 @@ export function CalendarPage() {
       <MobileSidebarSheet
         title="캘린더"
         widthKey="calendar"
+        // WP-3142: 미니 달력 날짜 칸 폭(사이드바 폭/7)이 32px 이상이 되도록 캘린더 사이드바 기본 폭을 240 으로(저장 폭이 있으면 그 값).
+        defaultWidth={CALENDAR_SIDEBAR_DEFAULT_WIDTH}
         sidebar={
           <CalendarSidebar
             onNew={openNewEvent}

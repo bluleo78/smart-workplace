@@ -39,8 +39,9 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">태그</span>
         <Button
           variant="ghost"
-          size="icon"
-          className="h-5 w-5"
+          size="icon-sm"
+          // 32px 버튼(WP-3142, icon-sm = size-8) — 제목 줄 높이는 음수 마진으로 유지.
+          className="-my-1.5 -mr-1"
           data-testid="calendar-tag-add"
           aria-label="태그 추가"
           data-sheet-dismiss
@@ -57,7 +58,7 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
       )}
 
       {list.map((tag) => (
-        <div key={tag.id} data-testid={`calendar-tag-item-${tag.id}`} className="group mb-1 flex items-center gap-2 text-sm">
+        <div key={tag.id} data-testid={`calendar-tag-item-${tag.id}`} className="group flex min-h-8 items-center gap-2 text-sm">
           {/* 점은 위 캘린더 행의 체크박스 칸(16px)에 맞춰 세로줄을 정렬한다 */}
           <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
             <span className={`size-2.5 rounded-full ${resolvePalette(tag.color).dotClass}`} />
@@ -74,7 +75,7 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
+                className="size-8 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
                 data-testid={`calendar-tag-menu-${tag.id}`}
                 aria-label={`${tag.name} 태그 메뉴`}
               >

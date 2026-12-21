@@ -38,6 +38,7 @@ export function ResizableSidebar({
   shortcut = true,
   collapsible = true,
   hidden = false,
+  defaultWidth = SIDEBAR_DEFAULT_WIDTH,
 }: {
   widthKey: string
   children: ReactNode
@@ -49,8 +50,10 @@ export function ResizableSidebar({
   collapsible?: boolean
   /** 틀 전체를 CSS 로 숨긴다(언마운트 없음 — 안쪽 상태 유지, 메일 크게 보기 WP-2277). 래퍼를 끼우면 틀의 parentElement 기준 상한 계산이 어긋나 틀 자체에 건다. */
   hidden?: boolean
+  /** 저장된 폭이 없을 때의 기본 폭(WP-3142) — 캘린더 미니 달력 칸이 32px 이상이 되도록 240 을 넘긴다. 생략하면 SIDEBAR_DEFAULT_WIDTH(다른 앱은 그대로). */
+  defaultWidth?: number
 }) {
-  const [width, setWidth] = useState(() => readSidebarWidth(widthKey))
+  const [width, setWidth] = useState(() => readSidebarWidth(widthKey, defaultWidth))
   const [collapsed, setCollapsed] = useState(() => collapsible && readSidebarCollapsed(widthKey))
   const frameRef = useRef<HTMLDivElement>(null)
   // 접기·펼치기 단추 — 접힘 여부와 무관하게 같은 DOM 요소를 유지해(아래 단추 하나) 키보드 포커스가 사라지지 않게 한다.
@@ -110,12 +113,12 @@ export function ResizableSidebar({
     min: SIDEBAR_MIN_WIDTH,
     max: SIDEBAR_MAX_WIDTH,
     cap: maxNow,
-    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    defaultWidth,
     onPreview: setWidth,
     // 확정 폭 저장 — writeSidebarWidth 는 기본 폭이면 키를 지운다.
     onCommit: (next) => {
       setWidth(next)
-      writeSidebarWidth(widthKey, next)
+      writeSidebarWidth(widthKey, next, defaultWidth)
     },
     label,
   })
