@@ -126,7 +126,8 @@ function BoxRow({
   const rowTestId = `ai-box-row-${issue.number}`;
   const menuEl = <AgentWorkRowMenu issue={issue} testId={rowTestId} />;
   // strip 래퍼는 기본 items-stretch 라 행이 카드 높이를 채우고, ⋯ 메뉴만 위쪽에 붙인다.
-  const menu = isStrip ? <span className="self-start">{menuEl}</span> : menuEl;
+  // strip: ⋯ 단추의 -my-1 이 카드 위쪽 테두리를 덮지 않도록 위쪽 여백을 준다(WP-3123) — mt-2(8px) = -my-1(4px) 상쇄 + 테두리 안쪽 4px(우측 pr-1 과 대칭).
+  const menu = isStrip ? <span className="mt-2 self-start">{menuEl}</span> : menuEl;
   const wrapperClassName = cn('flex min-w-0 gap-0.5', isStrip ? 'w-96 max-w-full shrink-0 rounded-md border bg-card pr-1' : 'w-full items-center');
   const row = cardTo ? (
     <Link to={cardTo(issue)} className={className} data-testid={rowTestId}>
