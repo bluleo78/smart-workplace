@@ -2357,7 +2357,7 @@ it('narrow_headerTwoRows', async () => {
   expect(within(main).getByRole('switch', { name: '워크플로우 사용' })).toBeInTheDocument()
   expect(within(views).getByRole('tablist', { name: '워크플로우 보기' })).toBeInTheDocument()
   expect(within(main).queryByRole('tablist')).not.toBeInTheDocument()
-  // 트리거 높이는 40px(h-10)을 직접 준다 — 목록 h-10 만으로는 트리거가 h-[calc(100%-1px)] 로 약 33px 이 된다
+  // 트리거 높이는 40px(h-10)을 직접 준다 — 목록 h-10 만으로는 트리거가 h-full 로 34px 이라(WP-3124) 40px 목표에 못 미친다
   const triggers = within(views).getAllByRole('tab')
   expect(triggers).toHaveLength(4)
   triggers.forEach((tab) => {

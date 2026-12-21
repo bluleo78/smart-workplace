@@ -144,7 +144,9 @@ test('내 작업 — 「내 차례」 탭을 눌러도 본문 스크롤 상자�
   await expectTabStripOverflows(page)
 
   // 활성 탭 밑줄(TabsTrigger 의 after)이 래퍼(overflow-x-auto)의 세로 클립 경계 밖으로 잘리지 않는다 —
-  // 래퍼는 overflow-y 를 auto 로 계산해 자기 상자만 그리는데, 밑줄은 TabsList 상자 아래로 1.5px 나간다(WP-2045 판정).
+  // 래퍼는 overflow-y 를 auto 로 계산해 자기 상자만 그리는데, WP-2045 판정 당시 밑줄은 TabsList 상자 아래로
+  // 1.5px 나갔다. WP-3124 이후 bottom -3px 로 상자 안(34..36)에 들어와 여유가 더 크다 — 아래 단언은 기하를
+  // 계산식으로 읽으므로 밑줄·래퍼가 바뀌어도 그대로 지킨다.
   // 밑줄 하단 y = trigger 패딩 박스 하단 - bottom(음수면 밖으로) / 잘림 경계 = 래퍼 패딩 박스 하단(top + border + clientHeight).
   const clip = await page.getByRole('tablist').evaluate((list) => {
     const wrapper = list.parentElement as HTMLElement

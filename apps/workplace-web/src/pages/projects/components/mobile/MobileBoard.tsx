@@ -91,8 +91,9 @@ export function MobileBoard({
   return (
     <Tabs value={active == null ? '' : String(active)} onValueChange={(v) => select(Number(v))} className="h-full min-h-0 gap-0">
         {/* 상태가 많으면(30자 이름 포함) 가로 스크롤 — 문서 가로 스크롤은 막는다. 이름은 탭마다 말줄임(전체 이름은 title).
-            기본 TabsList 의 h-9·p-[3px] 은 group-data 변형이라 같은 변형으로 덮어야 이긴다 — 안 덮으면 44px 탭이 36px 줄 안에서 세로 스크롤된다.
-            활성 밑줄(after, 기본 bottom -5px)도 overflow 에 잘리므로 탭 안쪽 바닥(border-b 바로 위)으로 올린다. */}
+            기본 TabsList 를 각각 다른 방식으로 덮어야 이긴다 — h-9 는 group-data 변형이라 같은 변형으로, p-0.5(WP-3124) 는 일반 클래스라 p-0 으로.
+            안 덮으면 44px 탭이 36px 줄 안에서 세로 스크롤된다.
+            활성 밑줄(after, 기본 bottom -3px)도 overflow 에 잘리므로 탭 안쪽 바닥(border-b 바로 위)으로 올린다. */}
         <TabsList
           ref={listRef}
           className="relative w-full shrink-0 justify-start overflow-x-auto border-b p-0 group-data-[orientation=horizontal]/tabs:h-auto"

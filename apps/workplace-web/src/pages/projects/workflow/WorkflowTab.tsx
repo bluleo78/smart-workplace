@@ -901,8 +901,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const picker = renderPicker(narrow)
 
   // 보기 전환 — 세그먼트(default variant) 탭. 실행 수는 진행 중일 때만 붙인다(없으면 「실행」, WP-2178).
-  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이(100%-1px)는 목록 안쪽(패딩 2px·테두리 1px 제외)의 백분율이라
-  // 목록을 h-10 으로 두면 트리거가 약 33px 이 된다 — 트리거에 h-10 을 직접 주고 목록은 46px(= 트리거 40 + 패딩 2px*2 + 테두리 1px*2)로 둔다.
+  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이는 목록 안쪽(패딩 2px·테두리 1px 제외)의
+  // 백분율(h-full, WP-3124)이라 목록을 h-10 으로 두면 트리거가 34px 가 된다 — 트리거에 h-10 을 직접 주고 목록은 46px(= 트리거 40 + 패딩 2px*2 + 테두리 1px*2)로 둔다.
   // WP-2978: 테두리 1px 를 더해도 칩 높이(넓음 약 25px·좁음 터치 영역 40px)가 줄지 않게 목록 패딩을 3px 에서 2px 로 줄인다.
   // ui/tabs 의 목록 기본 높이(group-data-[orientation=horizontal]/tabs:h-9)가 h-8·h-[46px] 보다 우선하므로 같은 변형 접두 클래스로 덮는다(E2E 로 높이 확인).
   const triggerClass = narrow ? 'h-10 flex-1 py-0.5' : 'py-0.5'
