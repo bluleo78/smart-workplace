@@ -75,3 +75,16 @@ test('srTitle 만 있는 헤더의 숨김 h1 도 페이지 제목 타이포 클�
   const heading = screen.getByRole('heading', { level: 1, name: '드라이브 — 내 드라이브' })
   expect(heading).toHaveClass('sr-only', 'text-[15px]', 'font-bold')
 })
+
+// 긴 제목은 말줄임(truncate)되므로 h1 에 title 속성으로 전체 값을 보인다(WP-3137). 노드 제목에는 붙이지 않는다.
+test('Page 헤더: 문자열 제목은 h1 title 속성으로 전체 이름을 노출한다', () => {
+  const longName = '[탐색용] 아주 긴 프로젝트 이름이 헤더에서 말줄임되어도 전체를 읽을 수 있어야 하는지 확인하기 위한 프로젝트입니다'
+  renderScreen(<Page.Header title={longName} />)
+  expect(screen.getByRole('heading', { level: 1, name: longName })).toHaveAttribute('title', longName)
+})
+
+// 노드(ReactNode) 제목에는 title 을 붙이지 않는다 — 문자열이 아니면 [object Object] 툴팁이 되기 때문(WP-3137).
+test('Page 헤더: 노드 제목에는 title 속성이 없다', () => {
+  renderScreen(<Page.Header title={<span>제목</span>} />)
+  expect(screen.getByRole('heading', { level: 1, name: '제목' })).not.toHaveAttribute('title')
+})

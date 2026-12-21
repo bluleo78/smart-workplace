@@ -239,7 +239,12 @@ function DesktopPageHeader({
         >
           {icon != null && <div className="flex shrink-0 items-center">{icon}</div>}
           {leading}
-          {title != null && <h1 className={cn(appTitleTextClass, 'truncate')}>{title}</h1>}
+          {/* 말줄임으로 잘린 제목은 호버 시 전체 값을 툴팁으로 보인다(WP-3137) — 문자열 제목만 title 속성에 쓸 수 있고, 노드 제목은 그대로 둔다. */}
+          {title != null && (
+            <h1 className={cn(appTitleTextClass, 'truncate')} title={typeof title === 'string' ? title : undefined}>
+              {title}
+            </h1>
+          )}
           {/* 숨김 h1 도 다른 화면의 h1 과 같은 페이지 제목 타이포 규격(15px/700)을 유지해 getComputedStyle 일관성을 지킨다(WP-3101). */}
           {title == null && srTitle && <h1 className={cn(appTitleTextClass, 'sr-only')}>{srTitle}</h1>}
           {meta}
