@@ -53,6 +53,8 @@ export default function IssueListWidget({
         // fetch 실패 — '배정된 이슈가 없습니다' 거짓 빈 상태 대신 에러+재시도 표시(#205).
         <WidgetError
           message={errorMessage}
+          // 400 은 설정한 필터 값이 틀린 것 — 다시 시도로 풀리지 않으니 설정에서 바꾸라고 안내한다(WP-3126).
+          hint={errorMessage ? '홈 위의 「편집」을 누른 뒤 위젯 머리의 톱니바퀴(설정)에서 값을 바꿔 주세요' : undefined}
           onRetry={retry}
           retrying={retrying}
           testId="issuelist-error"

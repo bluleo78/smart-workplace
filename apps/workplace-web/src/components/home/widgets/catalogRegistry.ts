@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 
 import { savedViewIdOf } from '@/lib/savedViewPath'
+import { ISSUE_PRIORITIES, ISSUE_STATUSES } from '@/types/issue'
 
 import {
   ActivitySummary,
@@ -38,7 +39,8 @@ import type { MobileWidgetDef } from './mobile/types'
  */
 export type CatalogFieldDef = { hideWhenSet?: string } & (
   | { key: string; label: string; kind: 'select'; options: { value: string; label: string }[] }
-  | { key: string; label: string; kind: 'text'; placeholder?: string }
+  // allowed: 쉼표로 나눈 각 값이 이 목록에 있어야 한다(설정 적용 때 검사 — 잘못된 값이 서버 400 으로 번지지 않게, WP-3126).
+  | { key: string; label: string; kind: 'text'; placeholder?: string; allowed?: readonly string[] }
   | { key: string; label: string; kind: 'boolean' }
   | { key: string; label: string; kind: 'savedView' }
 )
@@ -118,8 +120,8 @@ const catalogRegistry: Record<string, CatalogWidget> = {
         ],
       },
       // 플레이스홀더는 앱 이슈 상태 enum(TODO/IN_PROGRESS/DONE/CANCELED)과 일치해야 딥링크 대상 화면이 인식한다.
-      { key: 'status', label: '상태', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: TODO,IN_PROGRESS' },
-      { key: 'priority', label: '우선순위', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: HIGH' },
+      { key: 'status', label: '상태', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: TODO,IN_PROGRESS', allowed: ISSUE_STATUSES },
+      { key: 'priority', label: '우선순위', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: HIGH', allowed: ISSUE_PRIORITIES },
     ],
     // assignee=me → 내 작업(할당) 탭. status/priority 는 CSV 그대로 전달(대상 화면 parseFilters 가 미지원 토큰을
     // 걸러낸다). assignee=all 은 전역 이슈 목록 화면이 없어 /projects 로 폴백(필터 폐기).
