@@ -26,6 +26,11 @@ import { MoreEvents } from './MoreEvents'
 import { MovePreviewChip } from './MovePreviewChip'
 import { isMovingEvent, useEventMoveDrag } from './useEventMoveDrag'
 
+/** 날짜 헤더 라벨의 공통 박스 — 오늘 배지와 평일 라벨이 같은 높이·세로 정렬을 가져 한 줄에 놓인다(WP-3143) */
+const DAY_LABEL_BOX = 'inline-flex max-w-full min-h-7 items-center justify-center text-center'
+/** 오늘 배지만 더하는 강조 모양 */
+const TODAY_BADGE_CLASS = 'rounded-2xl bg-primary px-2 py-0.5 font-bold leading-tight text-primary-foreground'
+
 // ─────────────────────────────────────────────────────────────
 // 공용 뷰 props (MonthView · AgendaView · WeekView · DayView 공통)
 // ─────────────────────────────────────────────────────────────
@@ -235,11 +240,8 @@ export function TimeGrid({
                 data-testid={todayCol ? 'calendar-today-badge' : undefined}
                 // 고정 높이(h-7) 대신 최소 높이 — 모바일 주 보기처럼 좁은 열에서 「M.d (요일)」이 두 줄로 접히면
                 // 배지가 글자만큼 늘어나야 위아래가 잘리지 않는다(WP-556). 한 줄일 때는 지금과 같은 28px 원형이다.
-                className={
-                  todayCol
-                    ? 'inline-flex max-w-full min-h-7 items-center justify-center rounded-2xl bg-primary px-2 py-0.5 font-bold leading-tight text-primary-foreground'
-                    : restDayTextClass(tone)
-                }
+                // 평일 span 도 오늘과 같은 박스(DAY_LABEL_BOX)를 써서 배지가 인접 날짜와 한 줄에 놓인다(WP-3143).
+                className={`${DAY_LABEL_BOX} ${todayCol ? TODAY_BADGE_CLASS : restDayTextClass(tone)}`}
               >
                 {format(day, 'M.d (EEE)', { locale: ko })}
               </span>

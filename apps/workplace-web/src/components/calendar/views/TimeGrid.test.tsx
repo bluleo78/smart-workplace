@@ -945,4 +945,20 @@ describe('TimeGrid 쉬는 날', () => {
     expect(screen.getByText('12.29 (화)')).not.toHaveClass('text-destructive-text')
     expect(screen.getByText('12.29 (화)')).not.toHaveClass('text-info-text')
   })
+
+  // WP-3143 — 오늘 배지가 인접 날짜와 한 줄에 놓이도록 모든 날짜 span 이 같은 박스를 쓴다.
+  it('주 보기 날짜 헤더는 오늘과 다른 날이 같은 박스(min-h-7·items-center)를 쓴다', () => {
+    const thisWeek = [20, 21, 22, 23, 24, 25, 26].map((n) => new Date(2026, 11, n))
+    renderWithProviders(<TimeGrid {...props} anchor={thisWeek[0]} days={thisWeek} />)
+    const labels = screen.getAllByTestId('calendar-day-header').map((h) => h.querySelector('span') as HTMLElement)
+    expect(labels).toHaveLength(7)
+    for (const label of labels) {
+      expect(label).toHaveClass('inline-flex', 'max-w-full', 'min-h-7', 'items-center', 'justify-center')
+    }
+    // 강조 배경은 오늘 배지에만 있다
+    const filled = labels.filter((l) => l.classList.contains('bg-primary'))
+    expect(filled).toEqual([screen.getByTestId('calendar-today-badge')])
+    // 평일은 쉬는 날 색 클래스를 그대로 가진다(일요일 빨강)
+    expect(screen.getByText('12.20 (일)')).toHaveClass('text-destructive-text')
+  })
 })
