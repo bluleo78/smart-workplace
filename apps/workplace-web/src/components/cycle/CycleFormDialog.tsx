@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { FieldError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useFieldHint } from '@/hooks/useFieldHint';
 
@@ -73,6 +74,14 @@ export function CycleFormDialog({
   const nameMissing = name.trim().length === 0;
   const nameRequiredId = useId();
   const dateRequiredId = useId();
+  // 보이는 라벨과 입력 칸을 잇는 id(WP-3135) — placeholder·안내문이 사라져도 칸 이름이 남게 한다. useId 하나에 칸 이름을 붙여 만든다.
+  const fieldId = useId();
+  const nameInputId = `${fieldId}-name`;
+  const goalInputId = `${fieldId}-goal`;
+  const startDateInputId = `${fieldId}-start`;
+  const endDateInputId = `${fieldId}-end`;
+  const capacityInputId = `${fieldId}-capacity`;
+  const statusInputId = `${fieldId}-status`;
   // 저장 단추 잠금 조건 — 단추와 Enter 제출(WP-1616)이 같이 쓴다.
   const canSubmit = !nameMissing && !dateMissing && !dateRangeInvalid && capacity.ok && !saving;
 
@@ -150,48 +159,72 @@ export function CycleFormDialog({
           }}
         >
           <div className="space-y-3">
-            <Input
-              placeholder="이름 (필수)"
-              required
-              aria-describedby={nameMissing ? nameRequiredId : undefined}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={CYCLE_NAME_MAX} // 서버 상한(CreateCycleRequest.name) — 넘긴 채 저장하면 400 이었다(WP-687)
-              aria-label="사이클 이름"
-              data-testid="cycle-name-input"
-            />
-            {nameMissing && (
-              <p id={nameRequiredId} className="text-sm text-muted-foreground" data-testid="cycle-name-required">
-                이름을 입력해 주세요
-              </p>
-            )}
-            <Textarea
-              placeholder="목표 (선택)"
-              value={goal}
-              onChange={(e) => setGoal(e.target.value)}
-              maxLength={2000} // 서버 상한(CreateCycleRequest.goal)
-              aria-label="사이클 목표"
-            />
+            {/* 보이는 라벨(WP-3135) — placeholder 는 예시 안내로만 쓰고 칸 이름은 라벨이 맡는다. 필수 표식 * 은 aria-hidden(필수는 aria-required 가 알린다). */}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={nameInputId}>
+                사이클 이름<span aria-hidden="true">*</span>
+              </Label>
+              <Input
+                id={nameInputId}
+                placeholder="이름 (필수)"
+                required
+                aria-describedby={nameMissing ? nameRequiredId : undefined}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={CYCLE_NAME_MAX} // 서버 상한(CreateCycleRequest.name) — 넘긴 채 저장하면 400 이었다(WP-687)
+                aria-label="사이클 이름"
+                data-testid="cycle-name-input"
+              />
+              {nameMissing && (
+                <p id={nameRequiredId} className="text-sm text-muted-foreground" data-testid="cycle-name-required">
+                  이름을 입력해 주세요
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={goalInputId}>사이클 목표</Label>
+              <Textarea
+                id={goalInputId}
+                placeholder="목표 (선택)"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                maxLength={2000} // 서버 상한(CreateCycleRequest.goal)
+                aria-label="사이클 목표"
+              />
+            </div>
+            {/* 날짜 칸 래퍼는 min-w-0 — flex 항목 기본 최소 너비(date input 의 min-content)가 390px 창을 넘치게 하던 WP-1605 를 되살리지 않는다(WP-3135). */}
             <div className="flex gap-2">
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                aria-label="시작일"
-                {...rangeHint.inputProps}
-                // rangeHint 의 aria-invalid 는 두고 describedby 만 날짜 안내 전체로 덮는다(WP-2598) — 순서가 뜻을 가진다
-                aria-describedby={dateDescribedBy}
-                required
-              />
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                aria-label="종료일"
-                {...rangeHint.inputProps}
-                aria-describedby={dateDescribedBy}
-                required
-              />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Label htmlFor={startDateInputId}>
+                  시작일<span aria-hidden="true">*</span>
+                </Label>
+                <Input
+                  id={startDateInputId}
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  aria-label="시작일"
+                  {...rangeHint.inputProps}
+                  // rangeHint 의 aria-invalid 는 두고 describedby 만 날짜 안내 전체로 덮는다(WP-2598) — 순서가 뜻을 가진다
+                  aria-describedby={dateDescribedBy}
+                  required
+                />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Label htmlFor={endDateInputId}>
+                  종료일<span aria-hidden="true">*</span>
+                </Label>
+                <Input
+                  id={endDateInputId}
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  aria-label="종료일"
+                  {...rangeHint.inputProps}
+                  aria-describedby={dateDescribedBy}
+                  required
+                />
+              </div>
             </div>
             {dateMissing && (
               <p id={dateRequiredId} className="text-sm text-muted-foreground" data-testid="cycle-date-required">
@@ -202,34 +235,42 @@ export function CycleFormDialog({
             <FieldError id={rangeHint.id} data-testid="cycle-date-range-error">
               {dateRangeInvalid ? '종료일은 시작일 이후여야 합니다' : null}
             </FieldError>
-            <Input
-              placeholder="팀 가용량(시간) — 예: 40 또는 37h 30m (선택)"
-              value={capacityText}
-              onChange={(e) => setCapacityText(e.target.value)}
-              aria-label="팀 가용량(시간)"
-              data-testid="cycle-capacity-input"
-              {...capacityHint.inputProps}
-            />
-            <FieldError id={capacityHint.id} data-testid="cycle-capacity-error">
-              {capacityError}
-            </FieldError>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={capacityInputId}>팀 가용량(시간)</Label>
+              <Input
+                id={capacityInputId}
+                placeholder="팀 가용량(시간) — 예: 40 또는 37h 30m (선택)"
+                value={capacityText}
+                onChange={(e) => setCapacityText(e.target.value)}
+                aria-label="팀 가용량(시간)"
+                data-testid="cycle-capacity-input"
+                {...capacityHint.inputProps}
+              />
+              <FieldError id={capacityHint.id} data-testid="cycle-capacity-error">
+                {capacityError}
+              </FieldError>
+            </div>
             {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
-            <Select value={status} onValueChange={(v) => setStatus(v as CycleStatus)}>
-              <SelectTrigger
-                className="w-full"
-                aria-label="상태"
-                data-testid="cycle-status-select"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CYCLE_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {CYCLE_STATUS_LABEL[s]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={statusInputId}>상태</Label>
+              <Select value={status} onValueChange={(v) => setStatus(v as CycleStatus)}>
+                <SelectTrigger
+                  id={statusInputId}
+                  className="w-full"
+                  aria-label="상태"
+                  data-testid="cycle-status-select"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CYCLE_STATUSES.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {CYCLE_STATUS_LABEL[s]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
