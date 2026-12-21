@@ -282,7 +282,9 @@ export default function AuditLogListPage() {
   // 캐시된 검색어로 돌아오면 옛 건수를 먼저 읽고 새 건수는 키마다 한 번만 채우는 규칙 때문에 읽지 못하므로(ContactsPage 와 같은 방식).
   const resultKey = JSON.stringify(queryParams);
   const resultReady = !isLoading && !isLoadingError && !isFetching && totalElements != null;
-  const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}건`;
+  // 결과 공지 문구(WP-3132) — 0건은 검색어가 있을 때만 「검색 결과」를 말한다(WP-2769 메일 목록과 같은 규칙),
+  // 없으면 필터·기간만으로 빈 것이라 「조건에 맞는 감사 로그가 없습니다.」로 한다. queryParams.search 는 trim 까지 반영된 값.
+  const resultText = totalElements == null ? '' : totalElements === 0 ? (queryParams.search ? '검색 결과가 없습니다.' : '조건에 맞는 감사 로그가 없습니다.') : `총 ${formatNumber(totalElements)}건`;
 
   /**
    * actionType·resource 공통 facet 정의 (#233-A)

@@ -307,6 +307,18 @@ test('감사 로그 — 조회가 실패하면 공지하지 않는다 (WP-2613)'
   expect(screen.getByTestId('audit-log-result-status')).toBeEmptyDOMElement()
 })
 
+test('감사 로그 — 검색어 없이 필터로만 0건이면 검색을 언급하지 않는 안내를 공지한다 (WP-3132)', async () => {
+  let total = 3
+  const { user } = renderAuditWithTotal(() => total)
+  await screen.findByTestId('audit-log-total')
+  total = 0
+  await user.click(screen.getByLabelText(/^결과 필터/))
+  await user.click(await screen.findByRole('menuitemradio', { name: '실패' }))
+  await waitFor(() =>
+    expect(screen.getByTestId('audit-log-result-status')).toHaveTextContent('조건에 맞는 감사 로그가 없습니다.'),
+  )
+})
+
 // WP-2656: 필터 그대로 CSV 로 내려받는 단추.
 const dl = vi.hoisted(() => ({ downloadBlob: vi.fn() }))
 vi.mock('@/lib/download', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/download')>()), ...dl }))
