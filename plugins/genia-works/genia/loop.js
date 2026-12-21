@@ -1370,14 +1370,30 @@ export function homeRoots(home) {
 // 뒤 경계에는 넣지 않는다 — 넣으면 `cd "$REPO"`·`cd 'x'` 처럼 따옴표로 준 인자를 인자 없는 cd 로 오탐한다.
 const BARE_CD = /(?:^|[\s;|&(`{'"!])cd(?:[ \t]+-[-A-Za-z@]*)*[ \t]*(?:$|[;&|)`\n\r#}]|\d*[<>])/
 // 글을 다시 셸·인터프리터에 넘기는 명령 — 셸·감싸는 명령·인터프리터·명령을 받는 git 하위 명령(WP-3074 리뷰 4차).
-const REENTRY_SHELLS = ['(?:ba|z|da|k|fi|c|tc|s|a|mk)?sh', 'eval']
+const REENTRY_SHELLS = ['(?:ba|z|da|k|fi|c|tc|s|a|mk|rba|ya|po|rk|pdk)?sh', 'eval', 'busybox', 'xonsh', 'nu']
 const REENTRY_WRAPPERS = ['su', 'sudo', 'doas', 'runuser', 'script', 'watch', 'tmux', 'screen', 'flock', 'parallel', 'xargs', 'env', 'expect']
-const REENTRY_INTERPRETERS = ['g?awk', 'perl', 'python[0-9.]*', 'node', 'bun', 'deno', 'ruby', 'php', 'lua[0-9.]*', 'tclsh', 'wish', 'pwsh', 'powershell', 'osascript']
+// 명령을 앞에 붙여 감싸는 낱말(WP-3093) — `timeout 5 sh -c '…'`·`nohup sh -c '…'`.
+const REENTRY_PREFIX_CMDS = ['timeout', 'nohup', 'time', 'command', 'builtin', 'exec']
+// 인터프리터·패키지 실행기·git 하위 명령은 막는 쪽으로 기울여 어디에 있든 본다(WP-3093) — `/bin/sed`·`timeout 5 sed`·`sudo npx` 도 잡고, 글 속 낱말 오탐은 받아들인다.
+// `npm exec -c '…'`·`npm x -c '…'` 는 npx 와 같다. 공백은 한 번만 `\s+` 로 받아 선형이다.
+const REENTRY_INTERPRETERS = ['[gmn]?awk', 'sed', 'perl', 'python[0-9.]*', 'node', 'bun', 'deno', 'ruby', 'php', 'lua[0-9.]*', 'tclsh', 'wish', 'pwsh', 'powershell', 'osascript']
+const REENTRY_PKG_RUNNERS = ['npx', 'bunx', String.raw`npm\s+(?:exec|x)`, String.raw`pnpm\s+(?:dlx|exec)`, String.raw`yarn\s+dlx`]
 const REENTRY_GIT = ['rebase', 'submodule', 'bisect', 'filter-branch']
+// 셸 내장·예약 실행 명령(WP-3093) — 인자 글을 셸이 다시 읽어 돌린다(`trap '…' EXIT`·`source <(…)`·`fc -s '…'`·`… | at now`).
+// at·fc·trap·source·batch·`.` 는 평범한 영어 낱말·인자와 겹침이 잦으므로(`-m "meet at noon; cd; …"`·`find . -name x`) 명령 자리
+// (REENTRY_CMDPOS)에서만 본다 — `.`(source 의 다른 이름)은 뒤에 공백과 경로가 올 때만.
+const REENTRY_BUILTINS = ['trap', 'source', 'fc', 'at', 'batch']
+// 명령 자리 앞 경계 — 줄 처음·`;|&(`{`·줄바꿈 바로 뒤(`&&`·`||` 포함) 또는 then·do·else·elif·`!` 뒤, 앞 공백 허용(WP-3093).
+const REENTRY_CMDPOS = String.raw`(?:^|[;|&(\`{\n]|\b(?:then|do|else|elif)\b|!)[ \t]*`
+const REENTRY_TAIL = String.raw`(?=[\s;|&)\`<>'"]|$)`
+// SHELL_REENTRY 의 앞 경계에 따옴표·역슬래시를 넣는다 — `'sh' -c '…'`·`"bash" -c …`·`\sh -c …` 처럼 셸 이름을 감싸거나 이스케이프해도 같은 셸이다.
+// 뒤 경계(REENTRY_TAIL)에 `<`·`>`·따옴표를 넣는다 — `bash<<<'…'`·`sh>/dev/null`·`'sh'` 처럼 공백 없이 붙여도 셸이다.
 const SHELL_REENTRY = new RegExp(
-  String.raw`(?:^|[\s;|&(\`{/])(?:` +
-    [...REENTRY_SHELLS, ...REENTRY_WRAPPERS, ...REENTRY_INTERPRETERS, ...REENTRY_GIT].join('|') +
-    String.raw`)(?=[\s;|&)\`]|$)`,
+  String.raw`(?:^|[\s;|&(\`{/'"\\])(?:` +
+    [...REENTRY_SHELLS, ...REENTRY_WRAPPERS, ...REENTRY_PREFIX_CMDS, ...REENTRY_INTERPRETERS, ...REENTRY_PKG_RUNNERS, ...REENTRY_GIT].join('|') +
+    String.raw`)` + REENTRY_TAIL +
+    String.raw`|` + REENTRY_CMDPOS + String.raw`['"\\]?(?:` + REENTRY_BUILTINS.join('|') + String.raw`)` + REENTRY_TAIL +
+    String.raw`|` + REENTRY_CMDPOS + String.raw`\.(?=[ \t]+\S)`,
 )
 const HOME_PARAM_EXPANSION = /\$\{HOME(?![\w}])/
 const HOME_WORD = String.raw`\b(?:HOME\b(?!\}?\/)|printenv\b|getent\b)`
@@ -1451,9 +1467,31 @@ function stripQuotedForCd(str, ansiC = true) {
 // git 별칭의 `!` 는 뒤 글을 셸로 돌린다 — `git -c alias.x='!…'`·`git config alias.x '!…'`(섹션 이름은 대소문자를 가리지 않는다)·
 // `GIT_CONFIG_VALUE_<n>='!…'` 환경 변수(WP-3074 리뷰 5차).
 // 이름·번호 길이를 묶고 공백 겹침을 없애 긴 입력에서도 선형이다(/simplify).
-const GIT_SHELL_ALIAS = /(?:alias\.[^=\s'"]{1,64}|GIT_CONFIG_VALUE_\d{1,4})[=\s]\s*['"]?!|GIT_CONFIG_PARAMETERS/i
+// git 이 값을 셸로 돌리는 설정 키·환경 변수와 명령을 받는 하위 명령(WP-3093) — 편집기·페이저·ssh·자격 증명 도우미·외부 diff 등은
+// 값이 셸 글이므로 `git -c core.editor='cd; …' commit`·`GIT_EDITOR='cd; …' git commit` 의 따옴표 안도 명령으로 본다.
+// `git grep -O<명령>`·`git difftool`·`git mergetool` 은 같은 git 명령 안(구분자 `;&|⏎` 전, 길이 제한)에서만 찾는다 — 모두 한정 반복이라 선형이다.
+// 설정 키는 git 이 대소문자를 가리지 않는다(i). 환경 변수 이름·`-O` 는 대소문자를 가리고, 환경 변수는 앞이 줄 처음·공백·`;|&()` 일 때만 본다
+// (`-m "PAGER= cd; …"` 같은 글 속 이름은 변수 지정이 아니다).
+// mergetool.<n>.cmd·core.askPass·core.gitProxy·core.hooksPath·pager.<명령>·diff.<드라이버>.textconv·merge.<드라이버>.driver·gpg.<형식>.program 도 같다(WP-3093).
+// 설정 이름 조각(별칭·명령·드라이버 이름) — 길이를 묶어 선형이다.
+const GIT_NAME = String.raw`[^=\s'"]{1,64}`
+const GIT_SHELL_CONFIG_KEY = new RegExp(
+  String.raw`(?:core\.(?:editor|pager|sshCommand|fsmonitor|askPass|gitProxy|hooksPath)|sequence\.editor|credential\.helper|diff\.external|gpg\.program|merge\.tool|(?:difftool|mergetool)\.${GIT_NAME}\.cmd|pager\.${GIT_NAME}|diff\.${GIT_NAME}\.textconv|merge\.${GIT_NAME}\.driver|gpg\.${GIT_NAME}\.program)[=\s]`,
+  'i',
+)
+// 환경 변수 이름(대소문자 구분) — 앞이 줄 처음·공백·`;|&()` 일 때만 본다.
+const GIT_SHELL_ENV_VARS = new RegExp(
+  String.raw`(?:^|[\s;|&()])(?:GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_SSH_COMMAND|GIT_SSH|GIT_PAGER|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|EDITOR|VISUAL|PAGER|GIT_PROXY_COMMAND|MANPAGER|LESSOPEN|BROWSER|BASH_ENV)=`,
+)
+// 명령을 받는 git 하위 명령 — `git grep -O<명령>`·`git difftool`·`git mergetool`.
+const GIT_SHELL_SUBCOMMANDS = new RegExp(
+  String.raw`\bgit\b[^;&|\n]{0,100}\bgrep\b[^;&|\n]{0,100}\s-[A-Za-z]*O` +
+    String.raw`|\bgit\b[^;&|\n]{0,200}\b(?:difftool|mergetool)\b`,
+)
+// 별칭 이름 뒤에 키를 감싼 따옴표(`git config "alias.x" '!…'`)가 올 수 있어 `['"]?` 를 허용한다(WP-3093).
+const GIT_SHELL_ALIAS = new RegExp(String.raw`(?:alias\.${GIT_NAME}['"]?|GIT_CONFIG_VALUE_\d{1,4})[=\s]\s*['"]?!|GIT_CONFIG_PARAMETERS`, 'i')
 function keepsQuotesForCd(str) {
-  return SHELL_REENTRY.test(str) || GIT_SHELL_ALIAS.test(str) || (/[\n\r]/.test(str) && /#|<</.test(str))
+  return SHELL_REENTRY.test(str) || GIT_SHELL_ALIAS.test(str) || GIT_SHELL_CONFIG_KEY.test(str) || GIT_SHELL_ENV_VARS.test(str) || GIT_SHELL_SUBCOMMANDS.test(str) || (/[\n\r]/.test(str) && /#|<</.test(str))
 }
 // 단어 끝의 `/.`·`/` 를 모두 뗀다(`~/.`·`~//./` → `~`) — 정규식 `(?:\/+\.)+\/*$` 는 `/./././…x` 같은 긴 단어에서 시작 위치마다
 // 끝까지 되짚어 제곱 시간이 들므로, 뒤에서부터 한 번만 훑는다.
@@ -1530,6 +1568,7 @@ const CONTENT_KEYS = new Set([
 // 고른 인자(command·…Path) 아래 객체에서는 본문 인자(CONTENT_KEYS)만 고르지 않는다 — `files: [{ path, content }]` 의 본문을 명령으로 보지 않게.
 // 자유 글 이름(query·name 등)은 맨 위에서 고르지 않을 뿐, 고른 경로 인자 아래의 name·query(`files: [{ name: '/srv/agent' }]`·
 // `SearchPath: { query: '~' }`)는 경로로 본다(WP-3074 리뷰 6차).
+// 단, 명령 인자(HOME_COMMAND_KEYS) 아래에서는 본문 키 이름(text·body 등)도 명령 글로 본다 — `{ command: { text: 'grep -r t ~' } }` 를 놓치지 않게(WP-3093).
 const HOME_COMMAND_KEYS = new Set(['commandline', 'command', 'cmd', 'code', 'script', 'cwd', 'workdir', 'glob', 'uri'])
 const HOME_PATH_KEY = /(?:paths?|dirs?|director(?:y|ies)|files?|folders?)$/i
 // 끝말이 같아도 경로가 아닌 인자 이름(WP-3074 리뷰 후속) — `profile`(프로필 이름)·`xpath`(XML 질의)는 자유 글이라 그 `/` 를 홈으로 오탐한다.
@@ -1538,22 +1577,24 @@ const HOME_PATH_KEY = /(?:paths?|dirs?|director(?:y|ies)|files?|folders?)$/i
 const NOT_PATH_KEY = /(?:^|_)(?:profiles?|xpaths?)$/i
 const NOT_PATH_KEY_CAMEL = /[a-z0-9](?:X[Pp]aths?|Profiles?)$/
 const isPathKey = (k) => HOME_PATH_KEY.test(k) && !NOT_PATH_KEY.test(k) && !NOT_PATH_KEY_CAMEL.test(k)
-const isHomeCheckKey = (k) => HOME_COMMAND_KEYS.has(k.toLowerCase()) || isPathKey(k)
 
-// 홈 판정용 글 모으기 — 명령·경로 인자(isHomeCheckKey)의 문자열만. 그 인자가 배열·객체면 안의 문자열을 모두 넣고,
+// 홈 판정용 글 모으기 — 명령·경로 인자(HOME_COMMAND_KEYS·isPathKey)의 문자열만. 그 인자가 배열·객체면 안의 문자열을 모두 넣고,
 // 아니면 중첩 객체 안의 명령·경로 인자를 찾아 내려간다(깊이 제한은 collectStrings 와 같다).
-// 고른 표시는 아래로 이어받되 본문 인자(CONTENT_KEYS)에서는 끊고, 이름 없이 온 맨 위 배열 안의 객체만 이름으로 다시 고른다 —
+// 고른 표시('cmd'=명령 인자 아래·'path'=경로 인자 아래)는 아래로 이어받되 경로 아래에서는 본문 인자(CONTENT_KEYS)에서 끊고(명령 아래에서는 끊지 않는다), 이름 없이 온 맨 위 배열 안의 객체만 이름으로 다시 고른다 —
 // `[{ query: '/' }]` 는 자유 글, `{ command: { argv: [...] } }` 처럼 고른 인자 아래 객체는 그대로 고른다(WP-3074 리뷰 4·5차).
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
-function collectHomeTexts(value, out = [], depth = 0, picked = false) {
+function collectHomeTexts(value, out = [], depth = 0, picked = false) { // picked: false | 'cmd' | 'path'
   if (typeof value === 'string') {
     if (picked) out.push(value)
   } else if (value && typeof value === 'object' && depth < 8) {
     const isArray = Array.isArray(value)
     for (const [k, v] of Object.entries(value)) {
-      const keep = isArray
-        ? picked && !(depth === 0 && isPlainObject(v))
-        : isHomeCheckKey(k) || (picked && !CONTENT_KEYS.has(k))
+      const isCmdKey = HOME_COMMAND_KEYS.has(k.toLowerCase())
+      let keep
+      if (isArray) keep = picked && !(depth === 0 && isPlainObject(v)) ? picked : false
+      else if (picked === 'cmd') keep = 'cmd' // 명령 인자 아래는 어떤 키든 명령 글로 이어받는다(경로 꼴 이름으로 갈아타 본문 키를 빼지 않게)
+      else if (isCmdKey || isPathKey(k)) keep = isCmdKey ? 'cmd' : 'path'
+      else keep = picked && !CONTENT_KEYS.has(k) ? 'path' : false
       collectHomeTexts(v, out, depth + 1, keep)
     }
   }
