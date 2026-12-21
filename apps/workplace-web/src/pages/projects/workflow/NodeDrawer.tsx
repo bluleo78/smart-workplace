@@ -127,8 +127,8 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
           }}
           className="gap-0"
         >
-          {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 탭 단추를 40px 로 — 목록 기본 높이(h-9)가 orientation 선택자로 걸려 있어 같은 선택자로 덮는다.
-              48px = 단추 40 + 위아래 여백 3·3 + 밑줄 1 + 단추 높이 calc(100%-1px) 의 1 */}
+          {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 탭 단추를 넉넉히 — 목록 기본 높이(h-9)가 orientation 선택자로 걸려 있어 같은 선택자로 덮는다.
+              48px = 단추 43 + 목록 상하 패딩 2·2 + border-b 1(WP-3124 — 트리거가 목록 안쪽을 h-full 로 꽉 채워 40px 터치 목표를 넘는다) */}
           <TabsList className={(narrow ? 'group-data-[orientation=horizontal]/tabs:h-12' : '') + ' w-full border-b px-3'}>
             <TabsTrigger value="settings">설정</TabsTrigger>
             <TabsTrigger value="flow">흐름</TabsTrigger>

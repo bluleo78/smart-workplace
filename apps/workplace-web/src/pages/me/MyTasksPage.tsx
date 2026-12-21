@@ -165,13 +165,13 @@ export default function MyTasksPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* 탭 줄 넘침(390px 에서 5개 탭 392px > 본문 폭)을 탭 줄 상자 안에 가둔다 — 그대로 두면 넘침이 Page.Body 스크롤러로
                 전파돼 탭 선택 때 포커스·scrollIntoView 가 페이지를 가로로 밀었다(WP-2045).
-                overflow-x-auto 는 CSS 상 overflow-y 를 auto 로 계산해 자기 상자 높이(36px)만 세로로 그리는데, 활성 밑줄
-                (TabsTrigger 의 after, bottom -5px)은 TabsList 상자 아래로 1.5px 나가 래퍼가 그대로 잘랐다 — 390px 실측
-                밑줄 하단 160.5px > 래퍼 클립 경계 160px (0.5px 잘림). 그래서 세로 여유 pb-1(+4px)을 주어 밑줄이 상자 안에
-                들어오게 하고, -mb-1 로 높이·배치는 그대로 둔다(MobileBoard 선례는 TabsList 자체에 스크롤을 걸어
-                after:bottom-0 으로 밑줄을 5px 올렸지만, 여기는 데스크톱·모바일이 같은 마크업이라 모양을 바꾸지 않고
-                여유만 더한다). 활성 탭이 래퍼 밖(오른쪽 넘침 구간)에 걸리면 위 layout effect 가 래퍼 scrollLeft 를 맞춰
-                바로 잡는다(주소로 직접 들어온 경우 — WP-2045 리뷰 후속). */}
+                overflow-x-auto 는 CSS 상 overflow-y 를 auto 로 계산해 자기 상자 높이(36px)만 세로로 그리는데, WP-3124 전에는
+                활성 밑줄(TabsTrigger 의 after, bottom -5px)이 상자 아래로 걸쳐 래퍼가 잘랐다 — 390px 실측 밑줄 하단 160.5px >
+                래퍼 클립 경계 160px (0.5px 잘림). WP-3124 이후 밑줄은 bottom -3px 로 트리거 하단 기준 34..36, 상자 안에 들어와
+                더는 잘리지 않지만, 세로 여유 pb-1(+4px)과 -mb-1 은 배치를 바꾸지 않으므로 그대로 둔다(MobileBoard 선례는
+                TabsList 자체에 스크롤을 걸어 after:bottom-0 으로 밑줄을 따로 올렸지만, 여기는 데스크톱·모바일이 같은
+                마크업이라 모양을 바꾸지 않고 여유만 더한다). 활성 탭이 래퍼 밖(오른쪽 넘침 구간)에 걸리면 위 layout effect 가
+                래퍼 scrollLeft 를 맞춰 바로 잡는다(주소로 직접 들어온 경우 — WP-2045 리뷰 후속). */}
             <div ref={setTabStrip} className={cn('min-w-0 max-w-full overflow-x-auto pb-1 -mb-1', HIDE_SCROLLBAR)}>
               <TabsList>
                 <TabsTrigger value="overview" data-testid="tab-overview">{MY_TASKS_TAB_LABEL.overview}</TabsTrigger>
