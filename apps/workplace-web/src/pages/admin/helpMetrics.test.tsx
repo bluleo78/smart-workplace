@@ -103,9 +103,10 @@ test('선택한 탭의 aria-controls 가 표를 담은 탭 패널을 가리킨�
   expect(panel).toContainElement(table)
 })
 
-test('비었으면 기록 없음', async () => {
+test('비었으면 기록 없음과 보조 설명이 보인다', async () => {
   renderMetrics({ empty: true })
   expect(await screen.findByText('기록 없음')).toBeInTheDocument()
+  expect(screen.getByText('선택한 기간에 수집된 도움말 이용 기록이 없습니다.')).toBeInTheDocument()
 })
 
 test('불러오기 실패면 오류와 다시 시도', async () => {

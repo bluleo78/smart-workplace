@@ -1,11 +1,12 @@
 // 「AI 현황 › 처리 이력」 화면(WP-1825) — 조건은 모두 주소에 두고(공유·새로고침 유지), 주소 → 요청 → 목록으로 잇는다.
 // 기간이 기본이고, 개요에서 막대·경고로 넘어온 구간(from·to)이 있으면 구간이 기간을 이긴다(구간 칩의 ×로 기간으로 돌아간다).
-import { ChevronDown, X } from 'lucide-react'
+import { ChevronDown, History, SearchX, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import type { AiRunActorType, AiRunListItem, AiRunStatus } from '@/api/aiStatus'
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter'
+import { EmptyState } from '@/components/layout/EmptyState'
 import { SettingsPage } from '@/components/layout/SettingsPage'
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -174,6 +175,8 @@ export default function AiStatusHistoryPage() {
   )
 
   const failed = failedWithoutData(query)
+  // 필터/검색 조건 유무에 따라 초기 빈 상태와 조건 불일치 빈 상태를 구분해 안내한다.
+  const narrowed = hasNarrowing(filter)
   let body
   if (failed) {
     body = <LoadErrorState title="처리 이력을 불러오지 못함" queries={[query]} testId="ai-run-load-error" />
@@ -186,14 +189,21 @@ export default function AiStatusHistoryPage() {
           <AiStatusHistoryTable items={items} loading={query.isPending} onOpen={setSelected} />
         )}
         {!query.isPending && items.length === 0 && (
-          <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground" data-testid="ai-run-empty">
-            <p>조건에 맞는 처리 없음</p>
-            {hasNarrowing(filter) && (
-              <Button variant="outline" size="sm" onClick={() => setFilter(clearNarrowing(filter))}>
-                필터 초기화
-              </Button>
-            )}
-          </div>
+          <EmptyState
+            testId="ai-run-empty"
+            grouped
+            className="gap-3 py-12"
+            icon={narrowed ? SearchX : History}
+            title={narrowed ? '조건에 맞는 처리 이력이 없습니다' : '아직 처리 이력이 없습니다'}
+            description={narrowed ? '다른 기간이나 필터 조건을 선택해 보세요.' : '선택한 기간에 실행된 AI 작업이 없습니다.'}
+            action={
+              narrowed ? (
+                <Button variant="outline" size="sm" onClick={() => setFilter(clearNarrowing(filter))}>
+                  필터 초기화
+                </Button>
+              ) : undefined
+            }
+          />
         )}
         <LoadMoreFooter query={query} root={scrollRoot} />
       </>

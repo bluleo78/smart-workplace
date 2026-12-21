@@ -25,7 +25,7 @@ import {
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, MoreHorizontal, Plus } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -409,7 +409,18 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
               // 계정·그룹이 모두 없을 때만 「계정 없음」 — 계정이 0개여도 그룹이 있으면 머리줄·「비어 있음」을 그려 이름 바꾸기·삭제에 닿게 한다(WP-2905 리뷰).
               <>
                 {createRow}
-                <TableEmptyRow colSpan={COLUMNS} message="계정 없음" />
+                <TableEmptyRow
+                  colSpan={COLUMNS}
+                  icon={KeyRound}
+                  message="계정 없음"
+                  description="AI 에이전트가 사용할 API·구독 계정을 등록하세요."
+                  emptyAction={
+                    <Button size="sm" onClick={() => onCreateOpenChange(true)}>
+                      <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                      계정 추가
+                    </Button>
+                  }
+                />
               </>
             ) : (
               // 처리기는 setState·useCallback 로 고정한 것을 넘긴다(참조 고정) — 줄마다 새 함수를 만들면 메모한 줄이 늘 다시 그려진다(WP-1693).

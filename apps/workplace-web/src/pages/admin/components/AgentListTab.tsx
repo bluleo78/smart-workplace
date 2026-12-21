@@ -3,7 +3,7 @@
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, GripVertical, MoreHorizontal, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -377,13 +377,22 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
               {createRow}
               <TableEmptyRow
                 colSpan={COLUMN_COUNT}
+                icon={Bot}
                 message="에이전트 없음"
-                emptyAction={
+                description={
                   hasHiddenPersonal ? (
-                    <span data-testid="agent-personal-hint" className="text-xs">
+                    <span data-testid="agent-personal-hint">
                       개인 비서는 「개인 비서 표시」를 켜면 보입니다.
                     </span>
-                  ) : undefined
+                  ) : (
+                    'AI 에이전트를 만들어 이슈나 채팅에 배정해 보세요.'
+                  )
+                }
+                emptyAction={
+                  <Button size="sm" onClick={() => onCreateOpenChange(true)}>
+                    <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                    새 에이전트
+                  </Button>
                 }
               />
               </>

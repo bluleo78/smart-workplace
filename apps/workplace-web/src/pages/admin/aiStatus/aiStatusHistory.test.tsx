@@ -266,11 +266,22 @@ test('건수는 받은 행 수, 다음 페이지가 있으면 「이상」', asy
   expect(screen.getByTestId('ai-run-count')).toHaveTextContent('2건 이상')
 })
 
-test('빈 응답이면 「조건에 맞는 처리 없음」, 필터 초기화가 period 만 남긴다', async () => {
+test('필터 없이 빈 응답이면 「아직 처리 이력이 없습니다」와 설명을 보이고 필터 초기화 버튼은 없다', async () => {
+  const h = runsHandler([createAiRunPage([])])
+  renderHistory('/settings/ai-status/history?period=7d', h)
+  const empty = await screen.findByTestId('ai-run-empty')
+  expect(within(empty).getByText('아직 처리 이력이 없습니다')).toBeInTheDocument()
+  expect(within(empty).getByText('선택한 기간에 실행된 AI 작업이 없습니다.')).toBeInTheDocument()
+  expect(within(empty).queryByRole('button', { name: '필터 초기화' })).not.toBeInTheDocument()
+})
+
+test('필터가 걸린 빈 응답이면 「조건에 맞는 처리 이력이 없습니다」, 필터 초기화가 period 만 남긴다', async () => {
   const h = runsHandler([createAiRunPage([])])
   const { user, location } = renderHistory('/settings/ai-status/history?period=7d&status=FAILED', h)
-  expect(await screen.findByText('조건에 맞는 처리 없음')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '필터 초기화' }))
+  const empty = await screen.findByTestId('ai-run-empty')
+  expect(within(empty).getByText('조건에 맞는 처리 이력이 없습니다')).toBeInTheDocument()
+  expect(within(empty).getByText('다른 기간이나 필터 조건을 선택해 보세요.')).toBeInTheDocument()
+  await user.click(within(empty).getByRole('button', { name: '필터 초기화' }))
   await waitFor(() => expect(location()).toBe('/settings/ai-status/history?period=7d'))
 })
 

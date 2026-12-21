@@ -1,7 +1,8 @@
-import { SearchX } from 'lucide-react';
+import { type LucideIcon, SearchX } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { emptyStateIconClass } from '@/components/layout/empty-state';
+import { EmptyState } from '@/components/layout/EmptyState';
 
 import { Button } from './button';
 import { TableCell,TableRow } from './table';
@@ -16,6 +17,10 @@ interface TableEmptyRowProps {
   onResetSearch?: () => void;
   /** 진짜 데이터 0건 상태에서 노출할 추가 CTA (예: "새 데이터셋 만들기") */
   emptyAction?: ReactNode;
+  /** 진짜 데이터 0건 상태에서 노출할 아이콘 — description 중 하나라도 있으면 EmptyState 4요소 규격으로 렌더링한다. */
+  icon?: LucideIcon;
+  /** 진짜 데이터 0건 상태에서 노출할 보조 설명 — icon 중 하나라도 있으면 EmptyState 4요소 규격으로 렌더링한다. */
+  description?: ReactNode;
 }
 
 /** 빈 결과 문구에 넣는 검색어의 최대 글자 수 — 긴 검색어(최대 200자, WP-732)가 표를 가로로 늘리지 않게 줄여 보인다. */
@@ -39,8 +44,12 @@ export function TableEmptyRow({
   searchKeyword,
   onResetSearch,
   emptyAction,
+  icon,
+  description,
 }: TableEmptyRowProps) {
   const isSearchEmpty = !!searchKeyword;
+  // icon·description 중 하나라도 있으면 공용 EmptyState 4요소 규격으로, 없으면 기존 단순 문구 마크업을 유지해 기존 호출처를 깨지 않는다.
+  const useRichEmptyState = icon != null || description != null;
 
   return (
     <TableRow>
@@ -63,6 +72,15 @@ export function TableEmptyRow({
               </Button>
             )}
           </div>
+        ) : useRichEmptyState ? (
+          <EmptyState
+            icon={icon}
+            title={message}
+            description={description}
+            action={emptyAction}
+            grouped
+            className="gap-3"
+          />
         ) : (
           <div className="flex flex-col items-center gap-3">
             <p className="text-sm">{message}</p>
