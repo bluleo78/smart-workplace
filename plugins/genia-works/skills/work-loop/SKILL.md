@@ -143,6 +143,8 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 **미뤄 둔 후보**: `nextRunAt` 이 없는 다음 회차 대기다. 맨 뒤에 한 번 부르기에 한 번씩만 고른다 — 시각도 새 글도 없는 기다림이라 한 부르기에서 되풀이해 고르면 헛돈다. 고를 것이 없으면 아래 「할 일 없음」으로 간다.
 
+**「할 일 없음」으로 끝내기 전에 풀테스트**(WP-3145): 내가 검토자(lead)면 `git fetch origin` 뒤 통합 브랜치(`origin/main`, 저장소가 develop 이면 그것)와 `origin/green` 을 견주고, 다르며 `bg-job status "<MAIN>" green` 이 running 이 아니면 `fulltest-green.md` 를 읽고 풀테스트를 띄우거나 끝난 결과를 처리한다. `gw-status IDLE` 이 「풀테스트 필요」 줄을 내면 같은 뜻이다 — 무시하지 않는다.
+
 → 읽기: 하위·할 일 없음 — `ref-select.md` 「하위 이슈가 있는 이슈」·「할 일 없음」·「내가 개발한 열린 PR」·「내가 검토자면 풀테스트」
 
 ### 4. 이슈를 하나씩 처리

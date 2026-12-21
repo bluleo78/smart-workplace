@@ -114,6 +114,17 @@ test('본문 지시 회차: 하위를 만들기 전 닫힌 하위까지 보고, 
   assert.ok(section.includes("assignee: 'any', q: <제목 핵심어>"));
 });
 
+test('SKILL.md 본문이 「할 일 없음」 전에 풀테스트 필요를 안내한다 (WP-3145)', () => {
+  const text = workLoopRaw('SKILL.md');
+  assert.ok(text.includes('풀테스트 필요'), 'gw-status 알림 문구');
+  assert.ok(text.includes('fulltest-green.md'));
+  assert.ok(text.includes('origin/green'));
+});
+
+test('ref-select.md 풀테스트 문단이 gw-status 「풀테스트 필요」 알림을 가리킨다 (WP-3145)', () => {
+  assert.ok(workLoopRaw('ref-select.md').includes('풀테스트 필요'));
+});
+
 test('SKILL.md 다음 확인은 /loop 반복일 때만 잡는다', () => {
   // 직접 한 번 부른 실행이 깨우기를 예약하면 사람이 모르는 반복이 생긴다(라이브 검증에서 나왔다).
   assert.ok(workLoop('SKILL.md').includes('`/genia-works:work-loop …` 를 직접 부른 경우는'));

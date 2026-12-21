@@ -12,10 +12,12 @@
 #     아니면(없음·45분 넘음·깨짐) 지금 지문으로 쓴다(recorded) — 이때 남은 pending 은 지운다.
 #   gw-wake-check check <프로젝트 키>
 #     출력 한 줄: work <이유> | none same <다음 판정 시각 ISO(UTC)> | unknown <이유>
-#       work    no-snapshot · version(플러그인 버전 다름) · due(서버·로컬 due 가 지남) · force(기록 뒤 6시간) · changed(지문 다름)
+#       work    no-snapshot · version(플러그인 버전 다름) · due(서버·로컬 due 가 지남) · force(기록 뒤 6시간) · changed(지문 다름) · fulltest(풀테스트 필요 — 아래, 지문이 같을 때만)
 #       unknown no-agent-dir · no-key · broken(스냅샷 파일 깨짐) · api(서버 조회 실패) · repo(gw-repo 실패) · git(ls-remote 실패·MAIN 없음) · hash(sha256sum·shasum 없음)
 #       none    다음 판정 시각 = min(지금+20분, due, 기록+6시간)
-#     순서: 신원·폴더 → 스냅샷 없음/깨짐/버전 → 시각(due·force, 조회 없이) → 조회 → 지문 비교.
+#     순서: 신원·폴더 → 스냅샷 없음/깨짐/버전 → 시각(due·force, 조회 없이) → 조회 → 지문 비교 → 풀테스트 필요.
+#     fulltest(WP-3145): gw-fulltest-need <MAIN> 첫 줄이 「need result-*·lost」면 기록 뒤 20분(NEXT_AFTER), 「need behind」면 30분(FULLTEST_AFTER)이 지났을 때 깨운다 —
+#       검토자가 풀테스트를 빠뜨린 채 재워지지 않게. 지문은 그대로여도(green 이 뒤처진 것은 지문에 안 들어간다) 깨운다. none·빈 출력·실패는 지문 비교로 계속.
 #   gw-wake-check clear <프로젝트 키>
 #     스냅샷·.pending·감시 창 넘기기 표시(state/wake-next-<키>)를 지운다. 출력 없음.
 # 종료 코드: 0(판정이 어떻든) · 2(명령·프로젝트 키 형식이 틀림). 이 도구는 판정만 하고 일을 막지 않는다.
@@ -37,7 +39,8 @@
 #   github 이거나 종류를 못 읽으면 10초. GW_WAKE_LOOKUP_TIMEOUT 이 설정돼 있으면 종류와 무관하게 두 조회 모두 그 값이다.
 # 제한 합(최악): 서버 요청 10 + kind 5 + gitlab pr-list 18 + ls-remote 10 = 43초 < genia/loop.js WAKE_CHECK_TIMEOUT_MS 45초.
 #   호출자(loop.js)가 45초에 이 스크립트를 죽이기 전에 스스로 실패를 알리려고, gitlab 제한을 30초가 아니라 18초로 둔다.
-# 테스트 훅(운영에서 쓰지 않는다): GW_WAKE_REPO(gw-repo 대신 부를 명령) · GW_WAKE_NOW(지금 에포크) · GW_WAKE_LOOKUP_TIMEOUT(조회 제한 초, 기본 10)
+#   풀테스트 필요 판정(WP-3145)은 이 합 뒤에 남은 시간(44초 − 지금까지 걸린 시간, 최대 5초) 안에서만 부른다 — 남지 않으면 부르지 않는다.
+# 테스트 훅(운영에서 쓰지 않는다): GW_FULLTEST_NEED(gw-fulltest-need 대신 부를 명령) · GW_WAKE_REPO(gw-repo 대신 부를 명령) · GW_WAKE_NOW(지금 에포크) · GW_WAKE_LOOKUP_TIMEOUT(조회 제한 초, 기본 10)
 #   · GW_WAKE_REPO_GITLAB_TIMEOUT(gitlab 저장소의 pr-list 제한 초, 기본 18).
 # 키는 gw_identity_key → gw_api_request(curl 설정 표준 입력)로만 쓰고 인자·출력·파일에 남기지 않는다.
 here=$(cd "$(dirname "$0")" && pwd)
@@ -273,6 +276,8 @@ done
 # 강제 깨움(마지막 실제 회차 + 6시간)과 none 일 때 다음 판정까지의 간격(20분) — 초.
 FORCE_AFTER=21600
 NEXT_AFTER=1200
+# 통합 브랜치가 green 보다 앞서(behind) 풀테스트가 필요한데 기록 뒤 이만큼(30분) 지났으면 깨운다 — 방금 끝난 회차가 곧바로 풀테스트를 띄울 틈은 준다.
+FULLTEST_AFTER=1800
 # pending 이 유효한 시간(45분) — 초.
 PENDING_TTL=2700
 LOOKUP_TIMEOUT=${GW_WAKE_LOOKUP_TIMEOUT:-10}
@@ -289,6 +294,8 @@ esac
 # gitlab 저장소의 pr-list 제한(초) — 유효한 양수가 아니면 18.
 REPO_TIMEOUT_GITLAB=${GW_WAKE_REPO_GITLAB_TIMEOUT:-18}
 case "$REPO_TIMEOUT_GITLAB" in '' | *[!0-9]* | 0) REPO_TIMEOUT_GITLAB=18 ;; esac
+# 스크립트를 시작한 실제 시각 — 풀테스트 판정이 호출자 제한(45초) 안에 끝나도록 남은 시간을 셈하는 기준(NOW 는 테스트 훅이라 쓰지 않는다).
+T0=$(date +%s)
 NOW=${GW_WAKE_NOW:-$(date +%s)}
 case "$NOW" in '' | *[!0-9]*) NOW=$(date +%s) ;; esac
 
@@ -367,6 +374,24 @@ compute_now || fail_out "$FAIL"
 # 조회로 서버 due 가 앞당겨졌을 수 있다 — 저장된 due 와 새 due 중 이른 것이 지났으면 깨운다.
 due=$(min_due "$o_due" "$N_DUE")
 if [ "$due" != - ] && [ "$due" -le "$NOW" ]; then echo "work due"; exit 0; fi
+# 풀테스트 필요 — 검토자의 통합 브랜치가 green 보다 앞서거나(behind) 끝난 결과가 처리 대기(result-*·lost)이면 지문이 그대로여도 깨운다(WP-3145).
+# 끝난 결과는 20분 뒤, behind 는 방금 끝난 회차가 곧바로 풀테스트를 띄울 틈을 위해 기록 뒤 30분 지나서만 깨운다. 판정은 앞 조회가 쓰고 남은 시간(44초 기준, 최대 5초) 안에서만 부른다 —
+# 호출자 제한(45초)을 넘기면 이 스크립트가 죽어 판정이 통째로 사라진다. 실패·시간 초과·none·빈 출력은 안 깨움(기존 판정)이다.
+_w_left=$((44 - ($(date +%s) - T0)))
+if [ "$_w_left" -ge 1 ]; then
+  [ "$_w_left" -le 5 ] || _w_left=5
+  [ "$_w_left" -le "$LOOKUP_TIMEOUT" ] || _w_left=$LOOKUP_TIMEOUT
+  if limited "$_w_left" "$MAIN" "${GW_FULLTEST_NEED:-$here/gw-fulltest-need}" "$MAIN"; then
+    IFS= read -r _w_need <<EOF || :
+$LIM_OUT
+EOF
+    case "$_w_need" in
+      "need behind") [ $((NOW - o_at)) -lt "$FULLTEST_AFTER" ] || { echo "work fulltest"; exit 0; } ;;
+      # 끝난 결과·lost 는 20분(NEXT_AFTER) 지나면 — 처리하지 못하는 상태가 풀리지 않아도 모델을 쉼 없이 깨우지 않게.
+      "need "*) [ $((NOW - o_at)) -lt "$NEXT_AFTER" ] || { echo "work fulltest"; exit 0; } ;;
+    esac
+  fi
+fi
 next=$(min_due "$(min_due $((NOW + NEXT_AFTER)) "$force_at")" "$due")
 echo "none same $(iso_of "$next")"
 exit 0

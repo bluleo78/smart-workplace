@@ -1,0 +1,63 @@
+#!/bin/sh
+# gw-fulltest-need <MAIN> — 검토자가 풀테스트를 띄워야 하는지 판정해 한 줄을 낸다(WP-3145).
+#   need <behind|result-passed|result-failed|lost> | none <not-reviewer|running|same|no-green|fail>
+# 왜: 검토자 AI 가 「할 일 없음」으로 끝내며 풀테스트를 빠뜨려, 머지된 이슈가 출시 대기로 못 넘어간 적이 있다. gw-status(IDLE 알림)·gw-wake-check 가 이 판정을 부른다.
+# - 검토자 표식: MAIN/.work-loop/state/notes/green.md 또는 state/jobs/green.pid·green.exit — 풀테스트를 한 번이라도 맡은 칸(lead 역할). 없으면 git 도 부르지 않고 none not-reviewer.
+# - bg-job status 첫 낱말: running → none running / passed·failed → need result-<상태>(끝난 결과 처리 대기) / lost → need lost / none → 통합 브랜치와 green 을 견준다.
+# - 견주기: git ls-remote origin HEAD refs/heads/green — HEAD 의 sha 와 green 의 sha 를 본다(통합 브랜치 이름이 main·develop 무엇이든 HEAD 가 가리킨다).
+#   green 없음 → none no-green, 같음 → none same, 다름 → need behind. 조회 실패·제한 초과 → none fail.
+# 어떤 실패도 일을 막지 않는다 — 늘 종료 0. 테스트 훅: GW_FULLTEST_NEED_TIMEOUT(조회 제한 초, 기본 10).
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/gw-lib.sh"
+
+main=${1:-}
+state="$main/.work-loop/state"
+if [ -z "$main" ] || [ ! -d "$main" ] || { [ ! -f "$state/notes/green.md" ] && [ ! -f "$state/jobs/green.pid" ] && [ ! -f "$state/jobs/green.exit" ]; }; then
+  echo "none not-reviewer"
+  exit 0
+fi
+
+# 풀테스트 작업 상태 — bg-job 이 MAIN 을 거절하는 등 읽지 못하면 none fail.
+out=$("$here/bg-job" status "$main" green 2>/dev/null) || { echo "none fail"; exit 0; }
+IFS= read -r line <<EOF || :
+$out
+EOF
+case "${line%% *}" in
+  running) echo "none running"; exit 0 ;;
+  passed) echo "need result-passed"; exit 0 ;;
+  failed) echo "need result-failed"; exit 0 ;;
+  lost) echo "need lost"; exit 0 ;;
+  none) ;;
+  *) echo "none fail"; exit 0 ;;
+esac
+
+# 통합 브랜치(HEAD)와 green 의 sha 를 견준다. 느린 연결은 낮은 속도 제한으로 끊고, timeout 이 있으면 전체 시간도 제한한다.
+limit=${GW_FULLTEST_NEED_TIMEOUT:-10}
+case "$limit" in '' | *[!0-9]*) limit=10 ;; esac
+[ "$limit" -gt 0 ] 2>/dev/null || limit=10
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+# timeout 이 있으면 전체 시간도 묶는다(없으면 위 낮은 속도 제한만 따른다).
+_tm=""
+command -v timeout >/dev/null 2>&1 && _tm="timeout $limit"
+refs=$(cd "$main" 2>/dev/null && GIT_TERMINAL_PROMPT=0 $_tm git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 ls-remote origin HEAD refs/heads/green 2>/dev/null) || { echo "none fail"; exit 0; }
+head_sha=""
+green_sha=""
+tab=$(printf '\t')
+while IFS= read -r l; do
+  case "$l" in
+    *"$tab"HEAD) head_sha=${l%%"$tab"*} ;;
+    *"$tab"refs/heads/green) green_sha=${l%%"$tab"*} ;;
+  esac
+done <<EOF
+$refs
+EOF
+if [ -z "$head_sha" ]; then
+  echo "none fail"
+elif [ -z "$green_sha" ]; then
+  echo "none no-green"
+elif [ "$head_sha" = "$green_sha" ]; then
+  echo "none same"
+else
+  echo "need behind"
+fi
+exit 0
