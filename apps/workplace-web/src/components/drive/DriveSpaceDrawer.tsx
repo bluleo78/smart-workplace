@@ -43,7 +43,8 @@ export function DriveSpaceDrawer({
         <SheetHeader className="shrink-0 flex-row items-center justify-between space-y-0 border-b px-4 py-3">
           {/* 스크린 리더용 드로워 설명 — Radix Dialog description 부재 경고 해소 (#361 패턴) */}
           <SheetDescription className="sr-only">파일 목록</SheetDescription>
-          <SheetTitle className="truncate text-sm">
+          {/* WP-3141: 긴 채널명에서 줄어드는 쪽은 제목(truncate)뿐이어야 한다 — 단추는 아래에서 shrink-0·whitespace-nowrap 로 한 줄·제 크기를 지킨다. */}
+          <SheetTitle className="truncate text-sm" data-testid="drive-drawer-title">
             <span className="text-muted-foreground">{title}</span>
             <span className="mx-1 text-muted-foreground">/</span>
             파일
@@ -59,7 +60,7 @@ export function DriveSpaceDrawer({
                 // 상위 폴더 항목으로 돌아온다(그 아래 폴더 항목들이 남음). go(-n) 후 push 는 같은 경합이 있어 받아들인다.
                 navigate(`/drive/spaces/${spaceId}`, { replace: true })
               }
-              className="mr-6 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="mr-6 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               전체에서 열기
