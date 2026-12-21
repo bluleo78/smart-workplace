@@ -592,41 +592,23 @@ export function RichInput({
   });
 
   // editorProps 를 DOM 속성 관련 값에만 의존해 메모이즈한다 — 매 렌더 새 객체로 넘기면
-  // EditorInstanceManager.compareOptions → editor.setOptions → view.updateState 가 실행되어
-  // 한글 IME 조합이 끊긴다. editorAria 나 mentionActive 가 바뀔 때만 attributes 를 갱신한다(WP-3122).
+  // editorProps 참조를 마운트 후 고정한다(WP-3122) — 매 렌더 또는 mentionActive·editorAria·bodyText 변경 시
+  // editorProps 가 달라지면 EditorInstanceManager.compareOptions → editor.setOptions → view.updateState 가 실행되어
+  // 한글 IME 조합('@김' 입력 중 멘션 팝업 열림 등)이 끊긴다. 동적 속성·핸들러는 아래 useEffect 와 ref 로 갱신한다.
+  const editorClass = bodySetup?.bare
+    ? `chat-rich-input min-h-[4.5rem] ${editorMaxHeightClass} overflow-auto bg-transparent ${bodyText ? 'body-text-scaled [--body-base:16px] leading-[1.5]' : 'text-base leading-6'} focus-visible:outline-none`
+    : `chat-rich-input ${bodyModeEnabled ? 'min-h-40' : inlineSubmit ? 'min-h-11 max-lg:rounded-2xl lg:min-h-9 lg:py-1.5' : 'min-h-[44px]'} ${editorMaxHeightClass} overflow-auto rounded-md border border-input bg-background px-3 py-2 ${bodyText ? BODY_TEXT_CLASS : 'text-sm'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`;
+  const appliedEditorClassRef = useRef(editorClass);
+
   const editorProps = useMemo<EditorProps>(
     () => ({
       attributes: {
         'data-testid': inputTestId,
         'aria-label': ariaLabel,
-        // 한 줄 레이아웃 데스크톱은 36px(＋·보내기 버튼과 같은 높이), 그 밖은 44px 터치 타깃.
-        // 모바일 한 줄은 원형 ＋·보내기와 어울리게 둥근 모서리(메인 AI 채팅 모바일 입력과 같은 rounded-2xl).
-        // chat-rich-input: 빈 입력 안내를 한 줄로 자르는 CSS 범위(chat-rich-input.css, WP-1499) — 노트 에디터 등 다른 ProseMirror 와 가른다.
-        // 본문 모드는 지금 본문 Textarea 와 같은 최소 160px(min-h-40) — 최대 높이는 바깥이 editorMaxHeightClass 로(데스크톱 70vh·모바일 없음).
-        // 편집칸 접근성 상태(editorAria) — 지금 props 로 만든다. useEditor 는 바뀐 editorProps 를 편집기에 다시 넣으므로
-        // (@tiptap/react 의 setOptions) 값이 바뀌면 바로 반영된다. 그때 속성 묶음이 통째로 바뀌어 TipTap 이 처음에만 넣는 role 이 빠지므로
-        // role 도 여기서 단다. 코멘트·채팅도 멘션 팝업 aria(WP-2061)가 다시 그리게 해 role 이 빠지면 aria-activedescendant·aria-autocomplete 가
-        // 붙을 역할이 없어지므로 모든 모드에 단다.
+        // 편집칸 접근성 역할 — role=textbox·aria-autocomplete=list 는 마운트 시 고정한다.
         role: 'textbox',
-        ...editorAriaAttributes({
-          invalid: editorAria?.invalid,
-          describedBy: editorAria?.describedBy,
-          disabled: editorAria?.disabled,
-        }),
-        // 멘션 후보 팝업(WP-2061): 편집칸은 늘 목록형 자동완성이고, 후보가 보이는 동안만 목록·활성 후보를 가리킨다.
-        // aria-expanded 는 role=textbox 에 무효라 달지 않는다.
         'aria-autocomplete': 'list',
-        ...(mentionActive !== null && mentionActive >= 0
-          ? {
-              'aria-controls': mentionListId,
-              'aria-activedescendant': mentionOptionId(mentionListId, mentionActive),
-            }
-          : {}),
-        // 본문 모드 frame='bare'(WP-1657): 테두리·rounded·배경·px/py·포커스 링 없이 글자만 — 최소 3줄(4.5rem)·모바일 입력 확대 방지로 text-base(16px).
-        // 'boxed'(기본)는 아래 기존 class 그대로.
-        class: bodySetup?.bare
-          ? `chat-rich-input min-h-[4.5rem] ${editorMaxHeightClass} overflow-auto bg-transparent ${bodyText ? 'body-text-scaled [--body-base:16px] leading-[1.5]' : 'text-base leading-6'} focus-visible:outline-none`
-          : `chat-rich-input ${bodyModeEnabled ? 'min-h-40' : inlineSubmit ? 'min-h-11 max-lg:rounded-2xl lg:min-h-9 lg:py-1.5' : 'min-h-[44px]'} ${editorMaxHeightClass} overflow-auto rounded-md border border-input bg-background px-3 py-2 ${bodyText ? BODY_TEXT_CLASS : 'text-sm'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`,
+        class: editorClass,
       },
       // 클립보드 파일(스크린샷 등)은 본문에 넣지 않고 첨부로 넘긴다. 텍스트가 함께 있으면 텍스트 붙여넣기(filesFromPaste).
       handlePaste: (view, event) => {
@@ -706,21 +688,8 @@ export function RichInput({
         return false;
       },
     }),
-    [
-      inputTestId,
-      ariaLabel,
-      editorAria?.invalid,
-      editorAria?.describedBy,
-      editorAria?.disabled,
-      mentionListId,
-      mentionActive,
-      bodySetup?.bare,
-      editorMaxHeightClass,
-      bodyText,
-      inlineSubmit,
-      bodyModeEnabled,
-      imagesEnabled,
-    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 동적 속성(editorAria·mentionActive·editorClass)은 아래 useEffect 가 view.dom 에 직접 반영한다.
+    [],
   );
 
   const editor = useEditor({
@@ -765,6 +734,36 @@ export function RichInput({
     content: initialContent,
     editorProps,
   });
+
+  // 동적 접근성 속성(editorAria·mentionActive)과 글자 크기 클래스(bodyText)를 setOptions 없이 view.dom 에 직접 반영한다(WP-3122).
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.dom;
+    const ariaAttrs = editorAriaAttributes({
+      invalid: editorAria?.invalid,
+      describedBy: editorAria?.describedBy,
+      disabled: editorAria?.disabled,
+    });
+    for (const key of ['aria-invalid', 'aria-describedby', 'aria-disabled'] as const) {
+      const value = ariaAttrs[key];
+      if (value !== undefined) dom.setAttribute(key, value);
+      else dom.removeAttribute(key);
+    }
+    if (mentionActive !== null && mentionActive >= 0) {
+      dom.setAttribute('aria-controls', mentionListId);
+      dom.setAttribute('aria-activedescendant', mentionOptionId(mentionListId, mentionActive));
+    } else {
+      dom.removeAttribute('aria-controls');
+      dom.removeAttribute('aria-activedescendant');
+    }
+    if (appliedEditorClassRef.current !== editorClass) {
+      const prevTokens = appliedEditorClassRef.current.split(/\s+/).filter(Boolean);
+      const nextTokens = editorClass.split(/\s+/).filter(Boolean);
+      dom.classList.remove(...prevTokens);
+      dom.classList.add(...nextTokens);
+      appliedEditorClassRef.current = editorClass;
+    }
+  }, [editor, editorAria?.invalid, editorAria?.describedBy, editorAria?.disabled, mentionListId, mentionActive, editorClass]);
 
   // 자동 포커스(WP-1996): 커서와 포커스를 commit 틱 안(페인트 전)에 동기로 건다 — useLayoutEffect 는
   // 그 틱에 끝나는 사용자·CDP 입력과 겹칠 수 없고, 편집기 DOM 은 자식 EditorContent 의 componentDidMount 에서

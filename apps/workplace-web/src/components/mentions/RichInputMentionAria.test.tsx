@@ -177,7 +177,7 @@ describe('RichInput 멘션 팝업 aria', () => {
     expect(el.hasAttribute('aria-activedescendant')).toBe(false)
   })
 
-  it('일반 리렌더에서는 editor.setOptions 를 호출하지 않고 editorAria 변경 시에만 호출한다', () => {
+  it('일반 리렌더·editorAria 변경·멘션 팝업 열림 모두 editor.setOptions 를 호출하지 않고 DOM 속성만 갱신한다', async () => {
     const setOptionsSpy = vi.spyOn(Editor.prototype, 'setOptions')
     try {
       const { rerender } = renderWithProviders(
@@ -220,8 +220,14 @@ describe('RichInput 멘션 팝업 aria', () => {
           onChange={vi.fn()}
         />,
       )
-      expect(setOptionsSpy).toHaveBeenCalled()
-      expect(screen.getByTestId('mention-aria-rerender').getAttribute('aria-invalid')).toBe('true')
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+      const el = screen.getByTestId('mention-aria-rerender')
+      expect(el.getAttribute('aria-invalid')).toBe('true')
+
+      // 한글 조합 중 ' @김' 입력으로 멘션 팝업이 열려 mentionActive 가 바뀌어도 setOptions 가 불리지 않는다.
+      await typeAtEnd(editorOf(el), ' @김')
+      expect(setOptionsSpy).not.toHaveBeenCalled()
+      expect(el.hasAttribute('aria-controls')).toBe(true)
     } finally {
       setOptionsSpy.mockRestore()
     }
