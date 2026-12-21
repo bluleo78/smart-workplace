@@ -17,6 +17,7 @@ import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { GeniaWorksSenderMark } from '@/components/mail/GeniaWorksSenderMark'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
+import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE } from '@/components/mail/mailEmptyCopy'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
@@ -2612,11 +2613,11 @@ function MailInbox() {
             data-testid="mail-empty-accounts"
             className="flex-1"
             icon={Mail}
-            title="연결된 메일 계정이 없습니다"
+            title={MAIL_NO_ACCOUNT_TITLE}
             description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있습니다."
             action={
               <Button asChild className="h-11 px-5" data-testid="mail-connect-account">
-                <Link to="/settings/mail">메일 계정 연결</Link>
+                <Link to="/settings/mail">{MAIL_CONNECT_ACCOUNT_LABEL}</Link>
               </Button>
             }
           />
@@ -2632,11 +2633,11 @@ function MailInbox() {
         leading={<h1 className="sr-only">메일</h1>}
         icon={Mail}
         grouped
-        title="연결된 메일 계정이 없습니다"
+        title={MAIL_NO_ACCOUNT_TITLE}
         description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있습니다."
         action={
           <Button asChild data-testid="mail-connect-account">
-            <Link to="/settings/mail">메일 계정 연결</Link>
+            <Link to="/settings/mail">{MAIL_CONNECT_ACCOUNT_LABEL}</Link>
           </Button>
         }
       />

@@ -28,6 +28,7 @@ import { useMailFolders, useUnreadCounts } from '../../hooks/queries/useMailMess
 import { useMailTodos } from '../../hooks/queries/useMailTodos'
 import { useMailCompose } from './MailComposeContext'
 import { useMailDragActive, useMailDropTarget } from './MailDnd'
+import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_MANAGE_ACCOUNTS_LABEL, MAIL_NO_ACCOUNT_TITLE } from './mailEmptyCopy'
 import { MailFolderTree } from './MailFolderTree'
 
 /**
@@ -54,6 +55,8 @@ export function MailSidebar() {
   const dragging = useMailDragActive()
   const dimClass = dragging ? DROP_TARGET_CLASS.dimmed : ''
 
+  // 계정이 0개로 확정된 상태에서만 하단 링크 라벨을 「메일 계정 연결」로 맞추고, 로딩·실패·연결됨 상태에서는 「계정 관리」를 유지한다(WP-3140).
+  const showConnectAccountLabel = !accountsFailed && !isLoading && (!accounts || accounts.length === 0)
   // 현재 계정: URL 파라미터 우선, 없으면 첫 계정(페이지의 /mail → 첫 계정 리다이렉트와 일치).
   const current = accounts?.find((a) => String(a.id) === accountId) ?? accounts?.[0] ?? null
 
@@ -134,7 +137,7 @@ export function MailSidebar() {
           <div className="px-3 py-2 text-sm text-muted-foreground">불러오는 중…</div>
         ) : !accounts || accounts.length === 0 ? (
           <div data-testid="mail-no-account" className="px-3 py-2 text-sm text-muted-foreground">
-            연결된 계정이 없습니다
+            {MAIL_NO_ACCOUNT_TITLE}
           </div>
         ) : (
           <>
@@ -341,7 +344,7 @@ export function MailSidebar() {
           data-testid="mail-manage-accounts"
           className="mt-4 flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent/50"
         >
-          <Settings className="h-4 w-4 shrink-0" /> 계정 관리
+          <Settings className="h-4 w-4 shrink-0" /> {showConnectAccountLabel ? MAIL_CONNECT_ACCOUNT_LABEL : MAIL_MANAGE_ACCOUNTS_LABEL}
         </Link>
       </div>
     </aside>
