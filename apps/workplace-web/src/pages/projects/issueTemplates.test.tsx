@@ -100,6 +100,14 @@ describe('설정 — 이슈 템플릿', () => {
     expect(screen.queryByTestId('issue-template-empty')).not.toBeInTheDocument()
   })
 
+  // WP-3136 — 템플릿이 없을 때 공용 EmptyState 규격(text-sm font-medium, 마침표 없음)으로 안내한다.
+  test('템플릿이 없으면 공용 EmptyState 규격의 빈 상태 안내가 보인다', async () => {
+    renderSection(true, [])
+    const empty = await screen.findByTestId('issue-template-empty')
+    const title = within(empty).getByText('아직 템플릿이 없습니다')
+    expect(title).toHaveClass('text-sm', 'font-medium')
+  })
+
   test('구성원이 아닌 사람에게는 추가·고치기·삭제·순서 단추가 없고 목록은 보인다', async () => {
     renderSection(false, [template({ id: 1, name: '기능 결함', isDefault: true, viewerCanManage: false, defaultPriority: 'HIGH', labels: [{ id: 7, name: '버그', colorToken: 'RED' }] })], [], false)
     const row = await screen.findByTestId('issue-template-row-1')

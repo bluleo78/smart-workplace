@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 
+import { EmptyState } from '@/components/layout/EmptyState';
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import {
@@ -165,29 +166,34 @@ export function CustomFieldManagement({
         // 오류를 따로 알리고 다시 시도할 수 있게 한다. 이미 받은 목록이 있으면(재조회만 실패) 그 목록을 그대로 둔다.
         <LoadErrorState variant="inline" title="프로젝트 필드를 불러오지 못했습니다." queries={[fields]} testId="custom-field-load-error" className="py-2" />
       ) : list.length === 0 ? (
-        // 필드가 하나도 없을 때 빈 칸 대신 안내(WP-1653) — 무엇이 생기는지, 누가 추가하는지를 알린다.
+        // 필드가 하나도 없을 때 공용 EmptyState 규격으로 안내(WP-1653, WP-3136) — 무엇이 생기는지, 누가 추가하는지를 알린다.
         // 소유자에게는 위 폼으로, 소유자가 아니면 소유자가 추가한다고 안내한다(폼이 없으므로).
-        <div className="py-2" data-testid="custom-field-empty">
-          <p className="text-sm font-medium">프로젝트 필드가 없습니다</p>
-          <p className="text-sm text-muted-foreground">
-            {isOwner
+        // 빈 상태는 행동을 하나 준다 — 소유자만 추가 폼 이름 칸으로 이동. 비소유자는 할 수 있는 행동이 없어 글만 둔다.
+        <EmptyState
+          title="프로젝트 필드가 없습니다"
+          description={
+            isOwner
               ? '위에서 이름과 타입을 정해 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.'
-              : '프로젝트 소유자가 필드를 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.'}
-          </p>
-          {/* 빈 상태는 행동을 하나 준다(WP-1653) — 소유자만 추가 폼 이름 칸으로 이동. 비소유자는 할 수 있는 행동이 없어 글만 둔다. */}
-          {isOwner && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-2"
-              data-testid="custom-field-empty-add"
-              onClick={() => nameInputRef.current?.focus()}
-            >
-              필드 추가
-            </Button>
-          )}
-        </div>
+              : '프로젝트 소유자가 필드를 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.'
+          }
+          action={
+            isOwner ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                data-testid="custom-field-empty-add"
+                onClick={() => nameInputRef.current?.focus()}
+              >
+                필드 추가
+              </Button>
+            ) : undefined
+          }
+          className="items-start text-left py-2"
+          descriptionClassName="mt-0.5"
+          testId="custom-field-empty"
+        />
       ) : (
         <ul className="space-y-1">
           {list.map((f) => (
