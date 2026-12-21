@@ -8,6 +8,7 @@ import { LoadErrorState } from '@/components/LoadErrorState';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
+import { useAdminActions } from '@/hooks/useAdminActions';
 import { useListFocusRescue } from '@/hooks/useListFocusRescue';
 import { handleApiError } from '@/lib/api-error';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
@@ -38,6 +39,8 @@ const rowNameLink = (row: HTMLElement) => row.querySelector<HTMLElement>('[data-
 
 export default function RoleListPage() {
   const navigate = useNavigate();
+  // 쓰기 단추 판정(WP-3109) — 권한 없는 단추는 비활성이 아니라 보이지 않게 한다. ADMIN 은 전부 보인다.
+  const { writeRole, deleteRole } = useAdminActions();
   const [roles, setRoles] = useState<RoleResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   // 목록 조회 실패 — 빈 목록(「역할이 없습니다」)과 구분해 표 안에 오류 안내를 보이기 위한 상태(WP-2573)
@@ -108,10 +111,13 @@ export default function RoleListPage() {
     }
   };
 
+  // 표 열 수 — 삭제 열이 빠지면 하나 줄어 빈·오류·스켈레톤 행의 칸 수도 맞춘다
+  const columnCount = deleteRole ? 4 : 3;
+
   return (
     <SettingsPage
       title="역할"
-      actions={<CreateRoleDialog triggerRef={createButtonRef} onCreated={handleCreated} />}
+      actions={writeRole ? <CreateRoleDialog triggerRef={createButtonRef} onCreated={handleCreated} /> : undefined}
     >
       <div className="rounded-md border">
         {/* 보이는 목록을 둔 채 다시 불러오는 동안은 표를 aria-busy 로 표시한다 — 스켈레톤을 그리지 않으니 진행 중임을 보조 기술에 알린다(WP-2577 리뷰 후속) */}
@@ -124,16 +130,19 @@ export default function RoleListPage() {
               <TableHead className="hidden md:table-cell">유형</TableHead>
               <TableHead className="hidden w-full md:table-cell">설명</TableHead>
               {/* WP-2861: 삭제 단추만 있는 빈 머리라 스크린 리더가 열 이름을 읽지 못했다 — 이슈 목록과 같이 sr-only 「작업」을 둔다(보이는 모양은 그대로) */}
-              <TableHead className="w-[60px]">
-                <span className="sr-only">작업</span>
-              </TableHead>
+              {/* 삭제 권한이 없으면 열 자체를 뺀다(WP-3109) — 빈 「작업」 열이 남지 않게 */}
+              {deleteRole && (
+                <TableHead className="w-[60px]">
+                  <span className="sr-only">작업</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody ref={bodyRef}>
             {loadError && roles.length === 0 ? (
               // 다시 부르는 동안에도 안내를 둔다(LoadErrorState 가 잠금 처리) — 성공하면 목록으로 바뀐다
               <TableRow>
-                <TableCell colSpan={4} className="whitespace-normal">
+                <TableCell colSpan={columnCount} className="whitespace-normal">
                   <LoadErrorState
                     variant="inline"
                     title="역할을 불러오지 못했습니다"
@@ -148,7 +157,7 @@ export default function RoleListPage() {
             ) : roles.length === 0 && isLoading ? (
               // 보이는 목록이 없는 첫 조회에서만 스켈레톤 — 목록이 있으면 다시 불러오는 동안에도 그대로 둔다. 지우고 다시 그리면
               // 깜박이고 초점이 있던 행 컨트롤이 사라져 body 로 빠진다(WP-2577)
-              <TableSkeletonRows columns={4} rows={3} />
+              <TableSkeletonRows columns={columnCount} rows={3} />
             ) : roles.length > 0 ? (
               roles.map((role) => {
                 const to = `/settings/roles/${role.id}`;
@@ -188,30 +197,32 @@ export default function RoleListPage() {
                   <TableCell className="hidden max-w-0 truncate md:table-cell" title={role.description ?? undefined}>
                     {role.description ?? '-'}
                   </TableCell>
-                  <TableCell>
-                    {!role.isSystem && (
-                      <DeleteConfirmDialog
-                        entityName="역할"
-                        itemName={role.name}
-                        onConfirm={() => handleDelete(role)}
-                        trigger={
-                          /* 삭제 버튼 — 아이콘만 있으므로 스크린 리더를 위해 aria-label 필수 */
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={`${role.name} 역할 삭제`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        }
-                      />
-                    )}
-                  </TableCell>
+                  {deleteRole && (
+                    <TableCell>
+                      {!role.isSystem && (
+                        <DeleteConfirmDialog
+                          entityName="역할"
+                          itemName={role.name}
+                          onConfirm={() => handleDelete(role)}
+                          trigger={
+                            /* 삭제 버튼 — 아이콘만 있으므로 스크린 리더를 위해 aria-label 필수 */
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label={`${role.name} 역할 삭제`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          }
+                        />
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
                 );
               })
             ) : (
-              <TableEmptyRow colSpan={4} message="역할이 없습니다." />
+              <TableEmptyRow colSpan={columnCount} message="역할이 없습니다." />
             )}
           </TableBody>
         </Table>

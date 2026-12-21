@@ -10,6 +10,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { SettingsSidebar } from '@/components/layout/SettingsSidebar'
+import { myPermissionsHandler } from '@/test/msw/myPermissionsHandler'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createUserListItem } from '../../../e2e/factories/auth.factory'
@@ -38,7 +39,8 @@ const ROLES = [
 ]
 const rolesHandler = http.get('/api/v1/roles', () => HttpResponse.json(ROLES))
 const renderUserList: typeof renderScreen = (ui, options) =>
-  renderScreen(ui, { ...options, handlers: [...(options?.handlers ?? []), rolesHandler] })
+  // 기본은 ADMIN — 권한 조회 없이 모든 단추가 보인다. 권한별 판정은 아래 WP-3109 테스트가 auth 를 바꿔 따로 본다.
+  renderScreen(ui, { auth: { isAdmin: true }, ...options, handlers: [...(options?.handlers ?? []), rolesHandler] })
 
 const sso = (enabled: boolean) => ({ available: true, enabled, adminConsentUrl: null, passwordlessMemberCount: 0 })
 
@@ -683,4 +685,46 @@ test('역할 필터 빈 상태의 검색 초기화·필터 지우기도 검색�
   await user.keyboard('{Enter}')
   await screen.findByRole('link', { name: '김하나' })
   expect(document.activeElement).toBe(box)
+})
+
+// WP-3109 — 「구성원 추가」는 user:write + role:assign, 역할 필터용 GET /roles 는 role:read 가 있을 때만.
+function renderListWithPermissions(permissions: string[]) {
+  const roleGets = { n: 0 }
+  const view = renderScreen(<UserListPage />, {
+    path: '/settings/users',
+    auth: { isAdmin: false },
+    handlers: [
+      myPermissionsHandler(permissions),
+      http.get('/api/v1/users', () => HttpResponse.json(createPageResponse([createUserListItem({ id: 1, name: '권한행', username: 'row' })]))),
+      http.get('/api/v1/roles', () => {
+        roleGets.n += 1
+        return HttpResponse.json(ROLES)
+      }),
+      http.get('/api/v1/admin/sso', () => HttpResponse.json(sso(false))),
+    ],
+  })
+  return { ...view, roleGets }
+}
+
+test('user:read 만 있으면 「구성원 추가」가 없고 역할 목록을 부르지 않는다 (WP-3109)', async () => {
+  const { roleGets } = renderListWithPermissions(['user:read'])
+  await screen.findByRole('link', { name: '권한행' })
+  await new Promise((r) => setTimeout(r, 200))
+  expect(screen.queryByRole('button', { name: '구성원 추가' })).not.toBeInTheDocument()
+  expect(screen.queryByTestId('add-filter-trigger')).not.toBeInTheDocument()
+  expect(roleGets.n).toBe(0)
+})
+
+test('user:write 만 있고 role:assign 이 없으면 「구성원 추가」가 없다 (WP-3109)', async () => {
+  renderListWithPermissions(['user:read', 'user:write'])
+  await screen.findByRole('link', { name: '권한행' })
+  await new Promise((r) => setTimeout(r, 200))
+  expect(screen.queryByRole('button', { name: '구성원 추가' })).not.toBeInTheDocument()
+})
+
+test('user:write + role:assign (+role:read) 가 있으면 「구성원 추가」와 역할 필터가 보인다 (WP-3109)', async () => {
+  const { roleGets } = renderListWithPermissions(['user:read', 'user:write', 'role:assign', 'role:read'])
+  expect(await screen.findByRole('button', { name: '구성원 추가' })).toBeInTheDocument()
+  expect(await screen.findByTestId('add-filter-trigger')).toBeInTheDocument()
+  expect(roleGets.n).toBeGreaterThan(0)
 })

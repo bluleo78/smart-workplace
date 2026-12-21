@@ -3,12 +3,13 @@
 // 응답 → 화면, 입력 → payload 라 브라우저 없이 판정되므로 e2e/pages/admin/user-detail-roles.spec.ts 에서 옮겼다.
 // 역할 저장 → PUT → 성공 토스트 배선 1건(@wiring)은 E2E 에 남는다.
 // useParams 가 id 를 읽으므로 UserDetailPage 를 라우트 패턴으로 감싸 renderScreen 으로 띄운다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
+import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { renderScreen } from '@/test/renderScreen'
 import type { RoleResponse } from '@/types/role'
 
@@ -17,6 +18,11 @@ import { UserRolesSection } from './components/UserAccessSections'
 import UserDetailPage from './UserDetailPage'
 
 const USER_ID = 4
+
+/** 권한 응답을 화면이 받아 다시 그릴 틈 — 응답 도착(permGets)을 먼저 기다린 뒤 한 번 비운다. */
+async function settlePermissions() {
+  await act(async () => {})
+}
 
 const ROLES_LIST = [
   createRole({ id: 1, name: 'USER', description: '일반 사용자', isSystem: true }),
@@ -52,19 +58,31 @@ function renderDetail(
   overrides: RequestHandler[] = [],
   // HttpResponse 는 본문 타입 제네릭(MSW 2.14)이라 타입 인자 없이는 못 써서 Response 로 받는다.
   activeResponse: () => Response = () => new HttpResponse(null, { status: 204 }),
+  // 기본은 ADMIN(모든 단추가 보이고 권한 조회 없음, WP-3109). 권한별 판정은 permissions 를 주면 일반 사용자 + 그 권한으로 연다.
+  permissions?: string[],
+  // 로그인 사용자 값을 더 덮는다(내 계정 역할 저장 테스트 등).
+  authExtra: Partial<AuthContextValue> = {},
 ) {
-  const calls = { roleSaves: [] as unknown[], actives: [] as unknown[] }
+  const calls = { roleSaves: [] as unknown[], actives: [] as unknown[], roleGets: 0, permGets: 0 }
   const view = renderScreen(
     <Routes>
       <Route path="/settings/users/:id" element={<UserDetailPage />} />
     </Routes>,
     {
       path: `/settings/users/${user.id}`,
+      auth: { isAdmin: permissions === undefined, ...authExtra },
       handlers: [
         // 앞선 핸들러가 이기므로 충돌 테스트가 PUT 실패·다시 읽기 응답을 덮어쓴다(WP-2919).
         ...overrides,
+        http.get('/api/v1/auth/me/permissions', () => {
+          calls.permGets += 1
+          return HttpResponse.json(permissions ?? [])
+        }),
         http.get(`/api/v1/users/${user.id}`, () => HttpResponse.json(user)),
-        http.get('/api/v1/roles', () => HttpResponse.json(roles)),
+        http.get('/api/v1/roles', () => {
+          calls.roleGets += 1
+          return HttpResponse.json(roles)
+        }),
         http.put(`/api/v1/users/${user.id}/roles`, async ({ request }) => {
           calls.roleSaves.push(await request.json())
           return new HttpResponse(null, { status: 204 })
@@ -127,6 +145,37 @@ test('내 계정 상세에서는 활성 상태 스위치가 처음부터 막혀 
 })
 
 // AI 대상의 역할 거르기(WP-728)는 에이전트 상세로 옮겨 agentManagement.test.tsx 가 본다(WP-1075).
+test('AI 계정 상세를 ADMIN 이 아닌 구성원이 열면 이동하지 않고 읽기 전용 안내를 보이며 역할 목록을 부르지 않는다 (WP-3109)', async () => {
+  const { location, calls } = renderDetail({ ...INITIAL_USER, kind: 'AGENT' }, ROLES_LIST, [], undefined, ['user:read', 'role:assign', 'role:read'])
+  expect(await screen.findByText('이 계정은 AI 입니다. 에이전트 화면은 ADMIN 역할이 필요합니다.')).toBeInTheDocument()
+  expect(location()).toBe(`/settings/users/${USER_ID}`)
+  expect(screen.queryByRole('switch', { name: '활성 상태' })).not.toBeInTheDocument()
+  expect(calls.roleGets).toBe(0)
+})
+
+test('내 계정의 역할을 저장하면 내 권한을 다시 부르고 세션도 새로 받는다 (WP-3109)', async () => {
+  const refreshUser = vi.fn(() => Promise.resolve())
+  // 로그인 사용자는 id 1 — 내 계정 상세를 연다.
+  const me = createUserDetail({ id: 1, name: '나', username: 'me', email: 'me@example.com', roles: [ROLES_LIST[0]] })
+  const { user, calls } = renderDetail(me, [...ROLES_LIST, createRole({ id: 5, name: 'VIEWER', description: '보기 전용', isSystem: false })], [], undefined, ['user:read', 'role:assign', 'role:read'], { refreshUser })
+  // 내 계정의 ADMIN 체크는 잠겨 있어 다른 역할로 바꾼다.
+  const box = await screen.findByRole('checkbox', { name: /VIEWER/ })
+  await waitFor(() => expect(calls.permGets).toBe(1))
+  await user.click(box)
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(calls.roleSaves).toHaveLength(1))
+  await waitFor(() => expect(calls.permGets).toBe(2))
+  expect(refreshUser).toHaveBeenCalled()
+})
+
+test('다른 사람의 역할을 저장해도 내 권한은 다시 부르지 않는다 (WP-3109)', async () => {
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [], undefined, ['user:read', 'role:assign', 'role:read'])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(calls.roleSaves).toHaveLength(1))
+  expect(calls.permGets).toBe(1)
+})
+
 test('AI 계정의 옛 주소로 들어오면 에이전트 화면의 그 상세로 넘긴다 (WP-1075)', async () => {
   const { location, calls } = renderDetail({ ...INITIAL_USER, kind: 'AGENT' })
   await waitFor(() => expect(location()).toBe(`/settings/agents/${USER_ID}`))
@@ -507,4 +556,83 @@ test('계정이 꺼진 구성원의 활성화가 거절되면 이유 토스트�
   expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked()
   // WP-2919 이후 화면이 지금 본 값(expectedActive)을 함께 보낸다.
   expect(calls.actives).toEqual([{ active: true, expectedActive: false }])
+})
+
+// WP-3109 — 쓰기 단추를 서버 API 권한대로 보인다. 권한 없는 단추는 비활성이 아니라 보이지 않는다.
+test('user:read 만 있으면 기본 정보에 역할 줄만 읽기 전용으로 보이고, 활성·역할 할당은 없고 역할 목록을 부르지 않는다 (WP-3109)', async () => {
+  const { calls } = renderDetail(INITIAL_USER, ROLES_LIST, [], undefined, ['user:read'])
+  expect(await screen.findByText('기본 정보')).toBeInTheDocument()
+  expect(screen.getByTestId('user-detail-roles')).toHaveTextContent('USER')
+  // 권한 응답이 끝난 뒤에도 섹션이 없다.
+  await waitFor(() => expect(calls.permGets).toBe(1))
+  await settlePermissions()
+  expect(screen.queryByRole('switch', { name: '활성 상태' })).not.toBeInTheDocument()
+  expect(screen.queryByText('역할 할당')).not.toBeInTheDocument()
+  expect(calls.roleGets).toBe(0)
+})
+
+test('역할이 없는 구성원의 역할 줄은 「없음」이다 (WP-3109)', async () => {
+  renderDetail({ ...INITIAL_USER, roles: [] }, ROLES_LIST, [], undefined, ['user:read'])
+  expect(await screen.findByTestId('user-detail-roles')).toHaveTextContent('없음')
+})
+
+test('user:write 가 있으면 활성 스위치가 보인다 (WP-3109)', async () => {
+  const { calls } = renderDetail(INITIAL_USER, ROLES_LIST, [], undefined, ['user:read', 'user:write'])
+  expect(await screen.findByRole('switch', { name: '활성 상태' })).toBeInTheDocument()
+  expect(screen.queryByText('역할 할당')).not.toBeInTheDocument()
+  expect(calls.roleGets).toBe(0)
+})
+
+test('role:assign 만 있고 role:read 가 없으면 역할 할당이 없고 역할 목록을 부르지 않는다 (WP-3109)', async () => {
+  const { calls } = renderDetail(INITIAL_USER, ROLES_LIST, [], undefined, ['user:read', 'role:assign'])
+  await screen.findByText('기본 정보')
+  await waitFor(() => expect(calls.permGets).toBe(1))
+  await settlePermissions()
+  expect(screen.queryByText('역할 할당')).not.toBeInTheDocument()
+  expect(calls.roleGets).toBe(0)
+})
+
+test('role:assign + role:read 가 있으면 역할 할당이 보이고 저장 payload 가 맞다 (WP-3109)', async () => {
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [], undefined, ['user:read', 'role:assign', 'role:read'])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(calls.roleSaves).toEqual([{ roleIds: [1, 2], expectedRoleIds: [1] }]))
+  expect(screen.queryByRole('switch', { name: '활성 상태' })).not.toBeInTheDocument()
+})
+
+test('역할 목록이 500 이어도 목록으로 돌아가지 않고 역할 할당 자리에만 실패 안내와 다시 시도가 나오며, 성공하면 섹션이 보인다 (WP-3109)', async () => {
+  let fail = true
+  const { user, location } = renderDetail(
+    INITIAL_USER,
+    ROLES_LIST,
+    [http.get('/api/v1/roles', () => (fail ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(ROLES_LIST)))],
+    undefined,
+    ['user:read', 'user:write', 'role:assign', 'role:read'],
+  )
+  expect(await screen.findByText('역할 목록을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(screen.getByText('기본 정보')).toBeInTheDocument()
+  expect(screen.getByRole('switch', { name: '활성 상태' })).toBeInTheDocument()
+  expect(location()).toBe(`/settings/users/${USER_ID}`)
+
+  fail = false
+  await user.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('checkbox', { name: /USER/ })).toBeChecked()
+  expect(screen.queryByText('역할 목록을 불러오지 못했습니다')).not.toBeInTheDocument()
+})
+
+test('권한 조회가 끝나기 전에는 활성·역할 할당 섹션을 그리지 않는다 (WP-3109)', async () => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.get('/api/v1/auth/me/permissions', async () => {
+      await held
+      return HttpResponse.json(['user:read', 'user:write'])
+    }),
+  ], undefined, ['user:read'])
+  await screen.findByText('기본 정보')
+  expect(screen.queryByRole('switch', { name: '활성 상태' })).not.toBeInTheDocument()
+  release()
+  expect(await screen.findByRole('switch', { name: '활성 상태' })).toBeInTheDocument()
 })

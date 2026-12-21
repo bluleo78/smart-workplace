@@ -63,9 +63,20 @@ describe('canOpenAdminScreen', () => {
     expect(canOpenAdminScreen(audit, none)).toBe(false)
   })
 
-  it('user:read 를 가져도 구성원은 아직 열리지 않았다(opened:false)', () => {
-    const access = { isAdmin: false, permissions: ['user:read'] }
-    expect(canOpenAdminScreen(screenOf('/settings/users'), access)).toBe(false)
+  it.each([
+    ['/settings/users', 'user:read'],
+    ['/settings/roles', 'role:read'],
+    ['/settings/sso', 'sso:manage'],
+    ['/settings/apps/work', 'issue_relation_type:manage'],
+    ['/settings/apps/wiki', 'wiki_share:manage'],
+  ])('%s 는 %s 권한만으로 열린다', (path, code) => {
+    expect(canOpenAdminScreen(screenOf(path), { isAdmin: false, permissions: [code] })).toBe(true)
+    expect(canOpenAdminScreen(screenOf(path), none)).toBe(false)
+  })
+
+  it('휴무일·에이전트는 해당 권한이 있어도 열리지 않는다', () => {
+    expect(canOpenAdminScreen(screenOf('/settings/holidays'), { isAdmin: false, permissions: ['holiday:manage'] })).toBe(false)
+    expect(canOpenAdminScreen(screenOf('/settings/agents'), { isAdmin: false, permissions: ['user:read'] })).toBe(false)
   })
 })
 
@@ -78,11 +89,15 @@ describe('requiredPermissionLabel', () => {
     expect(requiredPermissionLabel(screenOf('/settings/help-metrics'))).toBe('감사 로그 조회(audit:read)')
   })
 
-  // 아직 권한으로 열지 않은 화면은 ADMIN 만 열린다 — 그 권한을 이미 가진 사람에게 「필요한 권한」이라 안내하지 않는다.
-  it('opened:false 화면(구성원·역할·SSO·앱 설정)은 ADMIN 역할 필요', () => {
-    for (const path of ['/settings/users', '/settings/roles', '/settings/sso', '/settings/apps/work', '/settings/apps/wiki']) {
-      expect(requiredPermissionLabel(screenOf(path))).toBe('ADMIN 역할 필요')
-    }
+  it('권한으로 여는 화면은 한국어 이름과 코드를 보인다', () => {
+    expect(requiredPermissionLabel(screenOf('/settings/users'))).toBe('구성원 조회(user:read)')
+    expect(requiredPermissionLabel(screenOf('/settings/roles'))).toBe('역할 조회(role:read)')
+    expect(requiredPermissionLabel(screenOf('/settings/sso'))).toBe('SSO 관리(sso:manage)')
+  })
+
+  // 아직 권한으로 열지 않은 화면(휴무일)은 ADMIN 만 열린다 — 그 권한을 이미 가진 사람에게 「필요한 권한」이라 안내하지 않는다.
+  it('opened:false 화면(휴무일)은 ADMIN 역할 필요', () => {
+    expect(requiredPermissionLabel(screenOf('/settings/holidays'))).toBe('ADMIN 역할 필요')
   })
 
   it('ADMIN 전용 화면·화면 없음은 ADMIN 역할 필요', () => {
@@ -114,10 +129,11 @@ describe('ADMIN_SCREENS', () => {
     ])
   })
 
-  it('audit:read 화면만 opened 다', () => {
-    expect(ADMIN_SCREENS.filter((s) => s.opened).map((s) => s.href)).toEqual([
-      '/settings/audit-logs',
-      '/settings/help-metrics',
+  it('휴무일·에이전트·AI 현황만 닫혀 있다', () => {
+    expect(ADMIN_SCREENS.filter((s) => !s.opened).map((s) => s.href)).toEqual([
+      '/settings/agents',
+      '/settings/ai-status',
+      '/settings/holidays',
     ])
   })
 })

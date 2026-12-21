@@ -4,6 +4,7 @@
 import { matchRoutes } from 'react-router-dom'
 
 import { appLabelForPath } from '@/components/layout/appRailModules'
+import { canOpenAdminScreen, findAdminScreen } from '@/lib/adminAccess'
 
 import type { HelpIndexChapter, HelpIndexSection } from './helpBundle'
 
@@ -22,20 +23,33 @@ export function sectionName(s: { label: string; title: string }): string {
 }
 
 /**
- * 이 사용자에게 장이 보이는가. audience 가 비었거나 `member` 가 있으면 누구에게나, `admin` 은 관리자에게만.
+ * 이 사용자의 도움말 접근 — 관리자 여부만 아는 옛 호출은 boolean, 권한으로 관리 화면을 여는 구성원까지 가리려면
+ * {isAdmin, permissions}(WP-3109). boolean 은 permissions 가 비었다고 본다.
+ */
+export type HelpAccess = boolean | { isAdmin: boolean; permissions: readonly string[] }
+
+/**
+ * 이 사용자에게 장이 보이는가. audience 가 비었거나 `member` 가 있으면 누구에게나, `admin` 은 관리자에게,
+ * 관리자가 아니어도 장의 routes 가 덮는 관리 화면(ADMIN_SCREENS)을 권한으로 열 수 있으면 보인다(WP-3109 — 14·16장).
  * 관리자 장은 「보이지만 않게」 거르는 것이다 — 정적 파일 받기는 막지 않는다(권한 경계가 아니라 목록 정리).
  */
-export function isChapterVisible(ch: { audience: string[] }, isAdmin: boolean): boolean {
+export function isChapterVisible(ch: { audience: string[]; routes?: string[] }, access: HelpAccess): boolean {
   if (ch.audience.length === 0) return true
   if (ch.audience.includes('member')) return true
-  return isAdmin && ch.audience.includes('admin')
+  if (!ch.audience.includes('admin')) return false
+  const who = typeof access === 'boolean' ? { isAdmin: access, permissions: [] as readonly string[] } : access
+  if (who.isAdmin) return true
+  return (ch.routes ?? []).some((route) => {
+    const screen = findAdminScreen(route)
+    return screen !== undefined && canOpenAdminScreen(screen, who)
+  })
 }
 
 /**
  * 주소에 맞는 장 — 보이는 장의 routes 를 react-router matchRoutes 에 한꺼번에 넣어 가장 구체적인 경로가 이기게 한다
  * (예: `/settings/*` 보다 `/settings/agents/:id`). 앱 라우트와 같은 규칙이라 매뉴얼 프론트매터 경로를 그대로 쓸 수 있다.
  */
-export function matchChapterForPath(index: HelpIndexChapter[], pathname: string, isAdmin: boolean): HelpIndexChapter | null {
+export function matchChapterForPath(index: HelpIndexChapter[], pathname: string, isAdmin: HelpAccess): HelpIndexChapter | null {
   const routes = index
     .filter((ch) => isChapterVisible(ch, isAdmin))
     .flatMap((ch) => ch.routes.map((path) => ({ path, chapter: ch })))
@@ -81,7 +95,7 @@ export function sectionTree(chapter: HelpIndexChapter): { section: HelpIndexSect
  * 「관련」 목록 — 본문이 가리키는 절 가운데 묶음에 있고 이 사용자에게 보이는 장의 것만(링크 순서 유지).
  * 같은 절을 여러 번 가리켜도 한 번만(React key 도 겹치지 않게), 지금 보는 절(selfId) 자신은 뺀다 — 눌러도 제자리라서.
  */
-export function relatedSections(index: HelpIndexChapter[], links: string[], isAdmin: boolean, selfId: string): HelpSectionRef[] {
+export function relatedSections(index: HelpIndexChapter[], links: string[], isAdmin: HelpAccess, selfId: string): HelpSectionRef[] {
   const ids = [...new Set(links)].filter((id) => id !== selfId)
   return ids
     .map((id) => findSection(index, id))
@@ -119,7 +133,7 @@ export function helpBreadcrumb(index: HelpIndexChapter[], target: HelpTarget, pa
 export type HelpView = { kind: 'section'; target: HelpTarget } | { kind: 'toc' }
 
 /** 고른 절이 묶음에 있고 이 사용자에게 보이는가(주소가 바뀌기 전 고른 것이 권한·묶음 변화로 사라졌을 수 있다). */
-export function isTargetVisible(index: HelpIndexChapter[], target: HelpTarget, isAdmin: boolean): boolean {
+export function isTargetVisible(index: HelpIndexChapter[], target: HelpTarget, isAdmin: HelpAccess): boolean {
   const chapter = index.find((ch) => ch.chapter === target.chapter)
   return !!chapter && isChapterVisible(chapter, isAdmin) && chapter.sections.some((s) => s.id === target.sectionId)
 }
@@ -129,7 +143,7 @@ export function resolveHelpView(a: {
   index: HelpIndexChapter[]
   pathname: string
   selected: HelpTarget | null
-  isAdmin: boolean
+  isAdmin: HelpAccess
 }): HelpView {
   if (a.selected && isTargetVisible(a.index, a.selected, a.isAdmin)) return { kind: 'section', target: a.selected }
   const chapter = matchChapterForPath(a.index, a.pathname, a.isAdmin)

@@ -17,7 +17,6 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
-import { useAuth } from '@/hooks/useAuth'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { buildHelpContext } from '@/lib/aiScreenContext/builders/help'
 import { cn } from '@/lib/utils'
@@ -28,12 +27,13 @@ import { type HelpIndexChapter, HelpNotFoundError, useHelpChapter, useHelpIndex,
 import { type HelpSignalSource, resolveContextTarget } from './helpContext'
 import { HelpMarkdown } from './HelpMarkdown'
 import { helpMetricRoute } from './helpMetricRoute'
-import { findSection, helpBreadcrumb, type HelpTarget, type HelpView, isChapterVisible, isTargetVisible, relatedSections, sameTarget } from './helpNav'
+import { findSection, type HelpAccess, helpBreadcrumb, type HelpTarget, type HelpView, isChapterVisible, isTargetVisible, relatedSections, sameTarget } from './helpNav'
 import { useHelpPanel } from './HelpPanelContext'
 import { HelpSearchOtherResults, HelpSearchResults } from './HelpSearchResults'
 import { HelpSectionMenu } from './HelpSectionMenu'
 import { HelpSkeleton } from './HelpSkeleton'
 import { useHelpValues } from './helpValues'
+import { useHelpAccess } from './useHelpAccess'
 import { useHelpContextSignals } from './useHelpContextSignals'
 import { HELP_SEARCH_LIST_ID, helpSearchOptionId, useHelpSearchState } from './useHelpSearch'
 
@@ -73,7 +73,7 @@ function sameShown(a: ShownHelp | null, b: ShownHelp): boolean {
 }
 
 /** 목차 — 이 사용자에게 보이는 장만, 누르면 그 장 첫머리. */
-function HelpToc({ index, isAdmin, onPick }: { index: HelpIndexChapter[]; isAdmin: boolean; onPick: (target: HelpTarget) => void }) {
+function HelpToc({ index, isAdmin, onPick }: { index: HelpIndexChapter[]; isAdmin: HelpAccess; onPick: (target: HelpTarget) => void }) {
   const chapters = index.filter((ch) => isChapterVisible(ch, isAdmin) && ch.sections.length > 0)
   return (
     <nav data-testid="help-toc" aria-label="목차" className="px-4 py-3">
@@ -107,7 +107,8 @@ export interface HelpPanelProps {
 /** 도움말 패널 내용. 루트에 data-help-panel(패널 안 판별용)·data-testid="help-panel-body"·data-help-source(보일 절의 출처). */
 export function HelpPanel({ className, onAskAi }: HelpPanelProps) {
   const { nav, select, back, release, setOpen, setSearchActive, setSearchClear } = useHelpPanel()
-  const { isAdmin } = useAuth()
+  // 관리자 여부 + 내 권한 — 권한으로 관리 화면을 연 구성원에게도 그 장이 보이게(WP-3109).
+  const isAdmin = useHelpAccess()
   const aiAvailable = useAiAvailable()
   const { askWithPrompt } = useAssistant()
   const indexQuery = useHelpIndex()

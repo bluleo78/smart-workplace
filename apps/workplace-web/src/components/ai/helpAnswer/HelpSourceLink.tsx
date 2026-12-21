@@ -4,7 +4,7 @@ import { type ReactNode, useContext } from 'react'
 
 import { useHelpIndex } from '@/components/help/helpBundle'
 import { findSection, isChapterVisible, sectionName } from '@/components/help/helpNav'
-import { useAuth } from '@/hooks/useAuth'
+import { useHelpAccess } from '@/components/help/useHelpAccess'
 
 import { HelpAnswerContext } from './helpAnswerContext'
 
@@ -14,7 +14,8 @@ import { HelpAnswerContext } from './helpAnswerContext'
  */
 export function HelpSourceLink({ id, children }: { id: string; children?: ReactNode }) {
   const actions = useContext(HelpAnswerContext)?.actions
-  const { isAdmin } = useAuth()
+  // 관리자 여부 + 내 권한 — 권한으로 관리 화면을 연 구성원에게도 그 장이 보이게(WP-3109).
+  const isAdmin = useHelpAccess()
   const index = useHelpIndex().data
   const ref = index ? findSection(index, id) : null
   if (!actions || !ref || !isChapterVisible(ref.chapter, isAdmin)) return <>{children}</>

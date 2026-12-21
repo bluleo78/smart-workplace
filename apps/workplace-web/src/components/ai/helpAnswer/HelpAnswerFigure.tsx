@@ -6,14 +6,15 @@ import { useContext } from 'react'
 import { useHelpChapter, useHelpIndex } from '@/components/help/helpBundle'
 import { HelpFigureFallback, HelpFigureImage } from '@/components/help/HelpFigureImage'
 import { findSection, isChapterVisible } from '@/components/help/helpNav'
-import { useAuth } from '@/hooks/useAuth'
+import { useHelpAccess } from '@/components/help/useHelpAccess'
 
 import { HelpAnswerContext } from './helpAnswerContext'
 
 /** 그림 id(figure:<id>)로 그림을 찾아 small 로 그린다. first=false 면(둘째 그림부터) 아무것도 그리지 않는다. */
 export function HelpAnswerFigure({ figureId, alt, first }: { figureId: string; alt: string; first: boolean }) {
   const sourceId = useContext(HelpAnswerContext)?.sourceId ?? null
-  const { isAdmin } = useAuth()
+  // 관리자 여부 + 내 권한 — 권한으로 관리 화면을 연 구성원에게도 그 장이 보이게(WP-3109).
+  const isAdmin = useHelpAccess()
   const index = useHelpIndex().data
   const ref = index && sourceId ? findSection(index, sourceId) : null
   const visible = ref ? isChapterVisible(ref.chapter, isAdmin) : false
