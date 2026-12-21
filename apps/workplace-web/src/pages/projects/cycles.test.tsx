@@ -113,6 +113,48 @@ describe('사이클 관리', () => {
     expect(within(screen.getByTestId('cycles-page')).getByTestId('cycle-new')).toHaveTextContent('새 사이클')
   })
 
+  // 다이얼로그 안 라벨 6개의 텍스트 순서 — 필수 표식(*)은 이름·시작일·종료일에만 붙는다(WP-3135).
+  const CYCLE_LABELS = ['사이클 이름*', '사이클 목표', '시작일*', '종료일*', '팀 가용량(시간)', '상태']
+
+  test('새 사이클 — 모든 입력 칸에 보이는 라벨이 있고 값을 채워도 사라지지 않는다 (WP-3135)', async () => {
+    const { user } = await openCycles({ current: [] })
+    await user.click(screen.getByTestId('cycle-new'))
+    const dialog = await screen.findByTestId('cycle-form-dialog')
+    // 각 라벨은 htmlFor 로 실제 입력 칸 id 에 이어진다.
+    const labels = Array.from(dialog.querySelectorAll('label'))
+    expect(labels.map((l) => l.textContent)).toEqual(CYCLE_LABELS)
+    for (const l of labels) {
+      expect(l.htmlFor).not.toBe('')
+      expect(dialog.querySelector(`[id="${l.htmlFor}"]`)).not.toBeNull()
+    }
+    // 이름·날짜를 채워 안내문이 사라져도 라벨은 그대로다.
+    await user.click(screen.getByTestId('cycle-name-input'))
+    await user.paste('사이클A')
+    await user.type(screen.getByLabelText('시작일'), '2026-09-01')
+    await user.type(screen.getByLabelText('종료일'), '2026-09-14')
+    expect(screen.queryByTestId('cycle-name-required')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('cycle-date-required')).not.toBeInTheDocument()
+    expect(Array.from(dialog.querySelectorAll('label')).map((l) => l.textContent)).toEqual(CYCLE_LABELS)
+    // 라벨을 누르면 그 칸으로 포커스가 간다(htmlFor↔id 연결).
+    screen.getByTestId('cycle-capacity-input').focus()
+    await user.click(within(dialog).getByText('사이클 이름', { selector: 'label' }))
+    expect(screen.getByTestId('cycle-name-input')).toHaveFocus()
+    // 상태 라벨은 Select 트리거(button)에 이어져 접근 이름이 '상태' 로 남고, 라벨을 누르면 그 트리거가 눌린다(목록이 열린다).
+    const statusTrigger = within(dialog).getByRole('combobox', { name: '상태' })
+    expect(statusTrigger).toBe(screen.getByTestId('cycle-status-select'))
+    await user.click(within(dialog).getByText('상태', { selector: 'label' }))
+    expect(statusTrigger).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  test('수정 — 수정 다이얼로그에도 같은 라벨 6개가 보인다 (WP-3135)', async () => {
+    const { user } = await openCycles({ current: [createCycle({ startDate: '2026-09-01', endDate: '2026-09-14' })] })
+    await user.click(within(screen.getByTestId('cycle-row-1')).getByRole('button', { name: '스프린트 1 수정' }))
+    const dialog = await screen.findByTestId('cycle-form-dialog')
+    expect(Array.from(dialog.querySelectorAll('label')).map((l) => l.textContent)).toEqual(CYCLE_LABELS)
+    await user.click(within(dialog).getByText('사이클 이름', { selector: 'label' }))
+    expect(screen.getByTestId('cycle-name-input')).toHaveFocus()
+  })
+
   test('새 사이클 — 이름·목표는 서버 상한(60·2000자)에서 더 들어가지 않고, 저장하면 POST 한다 (WP-687)', async () => {
     const cycles = { current: [] as CycleResponse[] }
     const posts: unknown[] = []
