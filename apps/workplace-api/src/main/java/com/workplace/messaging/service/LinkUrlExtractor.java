@@ -27,9 +27,13 @@ public final class LinkUrlExtractor {
 
   private static final String TRAILING_PUNCT = ".,!?;:'\"*~";
 
-  /** 마크다운 링크 {@code [글](url)} — url 안 괄호 한 겹까지 허용(ChatMarkdownText 와 같은 모양). */
+  /**
+   * 마크다운 링크 {@code [글](url)} — url 안 괄호 한 겹까지 허용(ChatMarkdownText 의 링크 경계 규칙과 같다). 소유 수량자({@code
+   * ++})로 되짚기 상태를 쌓지 않아 긴 주소에서도 StackOverflowError 가 나지 않는다(WP-3239). 두 선택지 첫 글자가 겹치지 않고 그룹이 닫는 괄호를
+   * 먹지 않아 결과는 탐욕 수량자와 같다.
+   */
   private static final Pattern MD_LINK =
-      Pattern.compile("\\[[^\\]\\n]*\\]\\(((?:[^()\\s]|\\([^()\\s]*\\))+)\\)");
+      Pattern.compile("\\[[^\\]\\n]*\\]\\(((?:[^()\\s]|\\([^()\\s]*\\))++)\\)");
 
   private LinkUrlExtractor() {}
 
