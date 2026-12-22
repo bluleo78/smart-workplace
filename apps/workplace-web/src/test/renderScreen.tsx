@@ -17,6 +17,7 @@ import { AuthContext, type AuthContextValue } from '@/hooks/auth-context-value'
 import { PAGE_ASYNC_TIMEOUT } from './asyncTimeout'
 import { trackLocation } from './locationProbe'
 import {
+  boardBaseHandlers,
   calendarSettingsBaseHandlers,
   displayPreferencesBaseHandlers,
   helpMetricBaseHandlers,
@@ -62,6 +63,7 @@ export function renderScreen(ui: ReactElement, { path = '/', handlers = [], auth
     ...calendarSettingsBaseHandlers,
     ...wikiStarHandlers,
     ...displayPreferencesBaseHandlers,
+    ...boardBaseHandlers,
   )
   window.history.replaceState(null, '', path)
   const queryClient = new QueryClient({

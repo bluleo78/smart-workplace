@@ -61,6 +61,8 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   WORKFLOW_UNRESPONSIVE: '조치 필요 — 담당 AI 반응 없음',
   // WP-3158 게시판 새 글 — 게시판 이름이 있으면 notificationAction 이 넣는다. 이 값은 이름이 없을 때의 문구.
   BOARD_POST_CREATED: '님이 게시판에 글을 올렸습니다',
+  // WP-3167 필독 확인 요청 — 게시판 이름이 있으면 서버 푸시와 같은 문구.
+  BOARD_POST_REMINDED: '님이 필독 글 확인을 요청했습니다',
 };
 
 // WP-3035 오프라인 2시간으로 멈춘 알림 — 서버가 알림 행 agentWorkState 에 OFFLINE 을 싣는다. 서버 푸시(PushContentService)와 같은 문구.
@@ -113,6 +115,7 @@ function notificationActionWithNim(n: NotificationResponse): string {
   }
   // WP-3158: 게시판 새 글은 게시판 이름을 넣는다 — 서버 푸시(PushContentService)와 같은 문구.
   if (n.type === 'BOARD_POST_CREATED' && n.boardName) return `님이 「${n.boardName}」에 글을 올렸습니다`;
+  if (n.type === 'BOARD_POST_REMINDED' && n.boardName) return `님이 「${n.boardName}」의 필독 글 확인을 요청했습니다`;
   // WP-3035: 담당 AI 반응 없음 멈춤은 까닭이 OFFLINE 이면 「오프라인」 문구 — 알림 종류는 그대로라 agentWorkState 로만 가른다.
   if (n.type === 'WORKFLOW_UNRESPONSIVE' && isOfflineCause(n.agentWorkState)) return WORKFLOW_UNRESPONSIVE_OFFLINE;
   const state = n.agentWorkState;

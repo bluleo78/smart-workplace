@@ -361,12 +361,12 @@ test('카탈로그 위젯 설정의 표시 이름 입력은 40자에서 멈춘�
 })
 
 // B1 — 모달의 카드 클릭은 선택(aria-pressed)만, 「+ 위젯 추가」를 눌러야 초안에 들어가고 저장 PUT 에 {id,type,count:5,hidden:false} 로 실린다.
-test('위젯 추가 모달 — 기본 위젯 7종 중 하나를 골라 추가하면 공지·초안에 반영되고 저장 PUT 에 포함된다', async () => {
+test('위젯 추가 모달 — 기본 위젯 8종 중 하나를 골라 추가하면 공지·초안에 반영되고 저장 PUT 에 포함된다', async () => {
   const view = await openEdit(['my_tasks'])
   const modal = await openAddModal(view)
   await view.user.click(within(modal).getAllByTestId('add-widget-category').find((el) => el.textContent?.includes('기본'))!)
-  // 저장본에 없는 시스템 위젯만 「기본」에 나온다(my_tasks 제외 7종).
-  expect(modal.querySelectorAll('[data-testid="add-widget-card"][data-widget-type]')).toHaveLength(7)
+  // 저장본에 없는 시스템 위젯만 「기본」에 나온다(my_tasks 제외 8종).
+  expect(modal.querySelectorAll('[data-testid="add-widget-card"][data-widget-type]')).toHaveLength(8)
   await view.user.click(modalCard(modal, 'unread_mail'))
   expect(modalCard(modal, 'unread_mail')).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByTestId('add-widget-modal')).toBeInTheDocument()

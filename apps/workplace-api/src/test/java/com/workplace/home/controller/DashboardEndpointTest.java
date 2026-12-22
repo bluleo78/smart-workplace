@@ -63,17 +63,18 @@ class DashboardEndpointTest extends IntegrationTestBase {
   @Test
   void get_returns_default_when_unset() throws Exception {
     // #브레인스토밍 2026-07-02: synthesis/quick_actions 를 기본 레이아웃 맨 앞에 추가
-    // (DashboardService.DEFAULT_WIDGETS 7개) — 그리드 통합 아키텍처 전환. priority_quadrant 는
+    // (DashboardService.DEFAULT_WIDGETS 8개, WP-3167 필독 위젯 포함) — 그리드 통합 아키텍처 전환. priority_quadrant 는
     // 화이트리스트엔 있지만 기본 레이아웃엔 없음(사용자가 "위젯 추가"로 직접 추가).
     long userId = createUser("d");
     mvc.perform(get("/api/v1/me/dashboard").header("Authorization", "Bearer " + tokenFor(userId)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(7))
+        .andExpect(jsonPath("$.widgets.length()").value(8))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"))
         .andExpect(jsonPath("$.widgets[1].type").value("quick_actions"))
-        .andExpect(jsonPath("$.widgets[2].type").value("my_tasks"))
-        .andExpect(jsonPath("$.widgets[2].count").value(5))
-        .andExpect(jsonPath("$.widgets[2].hidden").value(false));
+        .andExpect(jsonPath("$.widgets[2].type").value("must_read_posts"))
+        .andExpect(jsonPath("$.widgets[3].type").value("my_tasks"))
+        .andExpect(jsonPath("$.widgets[3].count").value(5))
+        .andExpect(jsonPath("$.widgets[3].hidden").value(false));
   }
 
   @Test
@@ -421,10 +422,10 @@ class DashboardEndpointTest extends IntegrationTestBase {
   @Test
   void blank_device_falls_back_to_desktop() throws Exception {
     long userId = createUser("dv2");
-    // ?device= (빈 값)은 생략과 같다 — 400 이 아니라 데스크톱 기본 7종.
+    // ?device= (빈 값)은 생략과 같다 — 400 이 아니라 데스크톱 기본 8종.
     mvc.perform(getDash(userId, ""))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(7));
+        .andExpect(jsonPath("$.widgets.length()").value(8));
   }
 
   @Test
@@ -432,13 +433,14 @@ class DashboardEndpointTest extends IntegrationTestBase {
     long userId = createUser("dv3");
     mvc.perform(getDash(userId, "mobile"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(6))
+        .andExpect(jsonPath("$.widgets.length()").value(7))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"))
-        .andExpect(jsonPath("$.widgets[1].type").value("my_tasks"))
-        .andExpect(jsonPath("$.widgets[2].type").value("calendar_today"))
-        .andExpect(jsonPath("$.widgets[3].type").value("notifications"))
-        .andExpect(jsonPath("$.widgets[4].type").value("unread_mail"))
-        .andExpect(jsonPath("$.widgets[5].type").value("recent_chats"))
+        .andExpect(jsonPath("$.widgets[1].type").value("must_read_posts"))
+        .andExpect(jsonPath("$.widgets[2].type").value("my_tasks"))
+        .andExpect(jsonPath("$.widgets[3].type").value("calendar_today"))
+        .andExpect(jsonPath("$.widgets[4].type").value("notifications"))
+        .andExpect(jsonPath("$.widgets[5].type").value("unread_mail"))
+        .andExpect(jsonPath("$.widgets[6].type").value("recent_chats"))
         .andExpect(jsonPath("$.widgets[1].count").value(3))
         .andExpect(jsonPath("$.widgets[1].collapsed").value(false))
         .andExpect(jsonPath("$.widgets[1].hidden").value(false));
@@ -449,16 +451,16 @@ class DashboardEndpointTest extends IntegrationTestBase {
     long userId = createUser("dv4");
     mvc.perform(getDash(userId, "MOBILE"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(6));
+        .andExpect(jsonPath("$.widgets.length()").value(7));
   }
 
   @Test
   void mobile_and_desktop_layouts_are_independent() throws Exception {
     long userId = createUser("dv5");
-    // 모바일 PUT 은 데스크톱 행을 만들거나 바꾸지 않는다 → 데스크톱은 여전히 기본 7종.
+    // 모바일 PUT 은 데스크톱 행을 만들거나 바꾸지 않는다 → 데스크톱은 여전히 기본 8종.
     mvc.perform(putDash(userId, "mobile", List.of(new DashboardWidgetConfig("my_tasks", 3, false))))
         .andExpect(status().isOk());
-    mvc.perform(getDash(userId, "desktop")).andExpect(jsonPath("$.widgets.length()").value(7));
+    mvc.perform(getDash(userId, "desktop")).andExpect(jsonPath("$.widgets.length()").value(8));
     // 반대로 데스크톱 PUT 은 모바일 행을 건드리지 않는다.
     mvc.perform(
             putDash(userId, "desktop", List.of(new DashboardWidgetConfig("unread_mail", 5, false))))
@@ -526,7 +528,7 @@ class DashboardEndpointTest extends IntegrationTestBase {
         .set(USER_DASHBOARD.WIDGETS, JSONB.valueOf("[\"calendar_today\"]"))
         .execute();
     mvc.perform(getDash(userId, "mobile"))
-        .andExpect(jsonPath("$.widgets.length()").value(6))
+        .andExpect(jsonPath("$.widgets.length()").value(7))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"));
     // 모바일 행 안의 미등록 타입·시스템 위젯 중복은 GET 이 관용적으로 정리한다(PUT 은 400 — 기존 정책 공통).
     dsl.insertInto(USER_DASHBOARD)

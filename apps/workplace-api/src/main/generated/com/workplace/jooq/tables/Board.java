@@ -140,6 +140,21 @@ public class Board extends TableImpl<BoardRecord> {
      */
     public final TableField<BoardRecord, String> LIST_LAYOUT = createField(DSL.name("list_layout"), SQLDataType.VARCHAR(8).nullable(false).defaultValue(DSL.field(DSL.raw("'TABLE'::character varying"), SQLDataType.VARCHAR)), this, "");
 
+    /**
+     * The column <code>public.board.must_read_enabled</code>.
+     */
+    public final TableField<BoardRecord, Boolean> MUST_READ_ENABLED = createField(DSL.name("must_read_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
+    /**
+     * The column <code>public.board.read_status_enabled</code>.
+     */
+    public final TableField<BoardRecord, Boolean> READ_STATUS_ENABLED = createField(DSL.name("read_status_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
+    /**
+     * The column <code>public.board.pin_enabled</code>.
+     */
+    public final TableField<BoardRecord, Boolean> PIN_ENABLED = createField(DSL.name("pin_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
     private Board(Name alias, Table<BoardRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

@@ -369,6 +369,27 @@ describe('카드 목록', () => {
     expect(await screen.findByTestId(PATTERN)).toBeInTheDocument()
   })
 
+  test('고정 핀·필독 배지·굵은 제목을 보이고 조회 자리에 읽음 수를 쓴다(WP-3167)', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: cards(
+        createBoardPostRow({ id: 201, title: '고정 필독', mustRead: true, pinned: true, readCount: 41, targetCount: 58 }),
+        createBoardPostRow({ id: 202, title: '보통 글' }),
+      ),
+    })
+    const list = await screen.findByRole('list', { name: '게시글 목록' })
+    const [first, second] = within(list).getAllByRole('link')
+    expect(within(first).getByText('상단 고정')).toHaveClass('sr-only')
+    expect(within(first).getByText('필독')).toBeInTheDocument()
+    expect(within(first).getByText('고정 필독')).toHaveClass('font-semibold')
+    expect(first).toHaveTextContent('읽음 41/58')
+    expect(first).not.toHaveTextContent('조회')
+    expect(within(second).queryByText('상단 고정')).not.toBeInTheDocument()
+    expect(within(second).queryByText('필독')).not.toBeInTheDocument()
+    expect(within(second).getByText('보통 글')).not.toHaveClass('font-semibold')
+    expect(second).toHaveTextContent('조회 32')
+  })
+
   test('검색 결과도 카드다', async () => {
     renderScreen(ui, { path: '/board/1?q=%EC%9E%85%EC%82%AC', handlers: cards(createBoardPostRow()) })
     expect(await screen.findByRole('list', { name: '게시글 목록' })).toBeInTheDocument()

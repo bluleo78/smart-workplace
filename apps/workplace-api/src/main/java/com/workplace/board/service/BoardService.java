@@ -80,7 +80,7 @@ public class BoardService {
     }
     // 이미 그 역할로 있는 사람은 다시 확인하지 않는다 — 정지된 관리자·지정 사람이 있어도 설정을 저장할 수 있게. 다른 역할로 옮기는 것은 새로 지정이다.
     Targets targets = targets(req, boards.adminIds(boardId), boards.memberIds(boardId));
-    boards.update(boardId, req, targets.departmentId());
+    boards.update(boardId, req, targets.departmentId(), current);
     boards.replaceTargets(boardId, req.adminUserIds(), targets.memberIds(), targets.groupIds());
     audit.updated(boardId, userId, req.name());
     return saved(boardId, userId);
@@ -188,6 +188,9 @@ public class BoardService {
         row.writePolicy(),
         row.commentsEnabled(),
         row.listLayout(),
+        row.mustReadEnabled(),
+        row.readStatusEnabled(),
+        row.pinEnabled(),
         row.canManage(),
         row.canWrite(),
         row.muted(),

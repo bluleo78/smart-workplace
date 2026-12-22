@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -92,6 +93,9 @@ public class BoardRepository {
             USER_GROUP.NAME,
             BOARD.WRITE_POLICY,
             BOARD.COMMENTS_ENABLED,
+            BOARD.MUST_READ_ENABLED,
+            BOARD.READ_STATUS_ENABLED,
+            BOARD.PIN_ENABLED,
             BOARD.VERSION,
             BOARD.LIST_LAYOUT,
             DSL.field(BoardAccess.canManage(BOARD.ID, user, hasManage)).as(CAN_MANAGE),
@@ -122,6 +126,9 @@ public class BoardRepository {
         r.get(BOARD.WRITE_POLICY),
         r.get(BOARD.COMMENTS_ENABLED),
         r.get(BOARD.LIST_LAYOUT),
+        r.get(BOARD.MUST_READ_ENABLED),
+        r.get(BOARD.READ_STATUS_ENABLED),
+        r.get(BOARD.PIN_ENABLED),
         Boolean.TRUE.equals(r.get(CAN_MANAGE)),
         Boolean.TRUE.equals(r.get(CAN_WRITE)),
         Boolean.TRUE.equals(r.get(MUTED)),
@@ -136,11 +143,19 @@ public class BoardRepository {
   /**
    * 글을 고치거나 지우기 전의 게시판 행 잠금(FOR NO KEY UPDATE) — 같은 게시판의 글 쓰기({@code nextPostNo} 의 갱신)·고치기·지우기와 게시판
    * 삭제가 한 줄로 선다. 그림을 다른 글로 넘길지 판정할 때 커밋 전의 새 본문을 놓치지 않으려는 것이다. 외래 키 확인(KEY SHARE)은 막지 않는다. 잠금 순서는
-   * 게시판 → 글 → 파일.
+   * 게시판 → 글 → 파일. 잠근 뒤의 필독·고정 기능 값을 돌려준다 — 잠그기 전에 읽은 설정은 그사이 저장된 설정보다 옛것일 수 있다(WP-3167). 게시판이 이미
+   * 지워졌으면 비어 있다.
    */
-  public void lockForPostWrite(long boardId) {
-    dsl.select(BOARD.ID).from(BOARD).where(BOARD.ID.eq(boardId)).forNoKeyUpdate().fetch();
+  public Optional<NoticeFeatures> lockForPostWrite(long boardId) {
+    return dsl.select(BOARD.MUST_READ_ENABLED, BOARD.PIN_ENABLED)
+        .from(BOARD)
+        .where(BOARD.ID.eq(boardId))
+        .forNoKeyUpdate()
+        .fetchOptional(r -> new NoticeFeatures(r.value1(), r.value2()));
   }
+
+  /** 글의 필독·상단 고정을 켤 수 있는지 정하는 게시판 설정(WP-3167). */
+  public record NoticeFeatures(boolean mustReadEnabled, boolean pinEnabled) {}
 
   /**
    * 게시판에 딸린 행을 넣기 전의 잠금(FOR KEY SHARE) — 게시판 삭제·설정 저장({@link #lock})과만 부딪히고 글 쓰기나 다른 올리기는 막지 않는다.
@@ -165,17 +180,20 @@ public class BoardRepository {
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
         .set(BOARD.LIST_LAYOUT, req.listLayout() == null ? "TABLE" : req.listLayout())
+        .set(BOARD.MUST_READ_ENABLED, Boolean.TRUE.equals(req.mustReadEnabled()))
+        .set(BOARD.READ_STATUS_ENABLED, Boolean.TRUE.equals(req.readStatusEnabled()))
+        .set(BOARD.PIN_ENABLED, Boolean.TRUE.equals(req.pinEnabled()))
         .set(BOARD.CREATED_BY, createdBy)
         .returning(BOARD.ID)
         .fetchOne()
         .getId();
   }
 
-  /** 게시판 설정을 덮어쓰고 version 을 올린다. version 은 설정 저장만 올린다 — 글 번호·글 쓰기·알림 끄기는 올리지 않는다. */
-  public void update(long boardId, SaveBoardRequest req, Long departmentId) {
-    // 목록 모양을 보내지 않은 요청(옛 클라이언트)은 기존 값을 그대로 둔다.
-    Field<String> listLayout =
-        req.listLayout() == null ? BOARD.LIST_LAYOUT : DSL.val(req.listLayout());
+  /**
+   * 게시판 설정을 덮어쓰고 version 을 올린다. version 은 설정 저장만 올린다 — 글 번호·글 쓰기·알림 끄기는 올리지 않는다. 목록 모양과 글 기능
+   * 값(WP-3167)이 null 이면(옛 클라이언트) current(잠근 뒤 읽은 행)의 값을 둔다.
+   */
+  public void update(long boardId, SaveBoardRequest req, Long departmentId, BoardRow current) {
     dsl.update(BOARD)
         .set(BOARD.NAME, req.name())
         .set(BOARD.DESCRIPTION, req.description())
@@ -183,7 +201,14 @@ public class BoardRepository {
         .set(BOARD.DEPARTMENT_ID, departmentId)
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
-        .set(BOARD.LIST_LAYOUT, listLayout)
+        .set(BOARD.LIST_LAYOUT, Objects.requireNonNullElse(req.listLayout(), current.listLayout()))
+        .set(
+            BOARD.MUST_READ_ENABLED,
+            Objects.requireNonNullElse(req.mustReadEnabled(), current.mustReadEnabled()))
+        .set(
+            BOARD.READ_STATUS_ENABLED,
+            Objects.requireNonNullElse(req.readStatusEnabled(), current.readStatusEnabled()))
+        .set(BOARD.PIN_ENABLED, Objects.requireNonNullElse(req.pinEnabled(), current.pinEnabled()))
         .set(BOARD.VERSION, BOARD.VERSION.plus(1))
         .set(BOARD.UPDATED_AT, OffsetDateTime.now())
         .where(BOARD.ID.eq(boardId))

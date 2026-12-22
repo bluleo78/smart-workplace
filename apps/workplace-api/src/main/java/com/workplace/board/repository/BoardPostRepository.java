@@ -6,12 +6,15 @@ import static com.workplace.jooq.Tables.BOARD_COMMENT;
 import static com.workplace.jooq.Tables.BOARD_MUTE;
 import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
+import static com.workplace.jooq.Tables.BOARD_POST_CONFIRMATION;
 import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.global.share.BoardAccess;
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.global.util.MentionParser;
+import com.workplace.jooq.tables.BoardPost;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,10 +55,44 @@ public class BoardPostRepository {
   /** 목록이 요약·표지를 뽑으려고 읽는 본문 앞부분 길이(글자). 본문은 최대 1MB 라 통째로 읽지 않는다. */
   public static final int BODY_HEAD_LENGTH = 4000;
 
+  private static final BoardPost HEAD_POST = BOARD_POST.as("bp_head");
+
+  /**
+   * 본문 앞부분 — 서브쿼리로 둔다. 바로 substring 을 고르면 Postgres 가 정렬하기 전에 게시판의 모든 글 본문을 읽는다(고정 글 우선 정렬은 색인을 못
+   * 쓴다). 서브쿼리는 정렬·LIMIT 뒤 남은 줄에만 돈다(WP-3167, 글 3,000개에서 54ms → 1ms).
+   */
   private static final Field<String> BODY_HEAD =
-      DSL.substring(BOARD_POST.BODY, 1, BODY_HEAD_LENGTH).as("body_head");
+      DSL.field(
+              DSL.select(DSL.substring(HEAD_POST.BODY, 1, BODY_HEAD_LENGTH))
+                  .from(HEAD_POST)
+                  .where(HEAD_POST.ID.eq(BOARD_POST.ID)))
+          .as("body_head");
+
+  private static final Field<Boolean> MUST_READ = DSL.field(DSL.name("must_read"), Boolean.class);
+  private static final Field<Boolean> PINNED = DSL.field(DSL.name("pinned"), Boolean.class);
 
   private final DSLContext dsl;
+
+  /**
+   * 「필독 중」의 유일한 조건(WP-3167) — 게시판이 필독 지정을 켰고 끝 날짜가 오늘(KST) 이후(그날 포함). BOARD 를 조인한 질의에서 쓴다. NULL 날짜가
+   * UNKNOWN 이 되지 않게 isNotNull 을 함께 건다.
+   */
+  public static Condition mustReadActive(LocalDate today) {
+    return BOARD
+        .MUST_READ_ENABLED
+        .isTrue()
+        .and(BOARD_POST.MUST_READ_UNTIL.isNotNull())
+        .and(BOARD_POST.MUST_READ_UNTIL.ge(today));
+  }
+
+  /** 「상단 고정 중」의 유일한 조건(WP-3167) — {@link #mustReadActive} 와 같은 규칙. BOARD 를 조인한 질의에서 쓴다. */
+  public static Condition pinActive(LocalDate today) {
+    return BOARD
+        .PIN_ENABLED
+        .isTrue()
+        .and(BOARD_POST.PINNED_UNTIL.isNotNull())
+        .and(BOARD_POST.PINNED_UNTIL.ge(today));
+  }
 
   /** 목록 한 줄의 저장 값 — 글쓴이는 id 만 두고 호출부가 사람 표시를 한 번에 붙인다. */
   public record ListRow(
@@ -70,6 +107,9 @@ public class BoardPostRepository {
       int commentCount,
       boolean hasAttachment,
       boolean bookmarked,
+      boolean mustRead,
+      boolean pinned,
+      boolean readStatusEnabled,
       String bodyHead) {}
 
   /** 한 쪽과 전체 건수. */
@@ -77,7 +117,14 @@ public class BoardPostRepository {
 
   /** 상세의 저장 값. */
   public record DetailRow(
-      ListRow row, String body, long version, OffsetDateTime updatedAt, boolean edited) {}
+      ListRow row,
+      String body,
+      long version,
+      OffsetDateTime updatedAt,
+      boolean edited,
+      LocalDate mustReadUntil,
+      LocalDate pinnedUntil,
+      LocalDate lastRemindedOn) {}
 
   /** 접근 판정용 한 행. 없는 글이면 empty. */
   public Optional<PostRowRecord> findRow(long postId) {
@@ -102,39 +149,58 @@ public class BoardPostRepository {
   }
 
   /** 저장된 내용 — 고치기 전 비교용. */
-  public record Content(String title, String body, long version) {}
+  public record Content(
+      String title, String body, long version, LocalDate mustReadUntil, LocalDate pinnedUntil) {}
 
   /** 글 행을 잠그고 내용을 읽는다 — 같은 글의 고치기·지우기가 한 줄로 선다. 그사이 지워졌으면 empty. */
   public Optional<Content> lockContent(long postId) {
-    return dsl.select(BOARD_POST.TITLE, BOARD_POST.BODY, BOARD_POST.VERSION)
+    return dsl.select(
+            BOARD_POST.TITLE,
+            BOARD_POST.BODY,
+            BOARD_POST.VERSION,
+            BOARD_POST.MUST_READ_UNTIL,
+            BOARD_POST.PINNED_UNTIL)
         .from(BOARD_POST)
         .where(BOARD_POST.ID.eq(postId))
         .forUpdate()
-        .fetchOptional(r -> new Content(r.value1(), r.value2(), r.value3()));
+        .fetchOptional(
+            r -> new Content(r.value1(), r.value2(), r.value3(), r.value4(), r.value5()));
   }
 
-  /** 게시판의 글 — 번호 내림차순. q 가 있으면 제목·본문·작성자 이름 부분 일치. */
-  public Slice findByBoard(long boardId, String q, long userId, long offset, int limit) {
+  /** 게시판의 글 — 상단 고정 중 먼저, 그다음 번호 내림차순(WP-3167). q 가 있으면 제목·본문·작성자 이름 부분 일치. */
+  public Slice findByBoard(
+      long boardId, String q, long userId, LocalDate today, long offset, int limit) {
     Condition where = BOARD_POST.BOARD_ID.eq(boardId);
     if (q != null && !q.isBlank()) {
       where = where.and(matches(boardId, q.strip()));
     }
-    return slice(BOARD_POST, where, List.of(BOARD_POST.POST_NO.desc()), userId, offset, limit);
+    return slice(
+        BOARD_POST,
+        where,
+        List.of(
+            DSL.when(pinActive(today), DSL.inline(0)).otherwise(DSL.inline(1)).asc(),
+            BOARD_POST.POST_NO.desc()),
+        userId,
+        today,
+        offset,
+        limit);
   }
 
   /** 읽을 수 있는 모든 게시판의 글 — 쓴 때 내림차순. */
-  public Slice findRecent(long userId, boolean hasManage, long offset, int limit) {
+  public Slice findRecent(long userId, boolean hasManage, LocalDate today, long offset, int limit) {
     return slice(
         BOARD_POST,
         readable(userId, hasManage),
         List.of(BOARD_POST.CREATED_AT.desc(), BOARD_POST.ID.desc()),
         userId,
+        today,
         offset,
         limit);
   }
 
   /** 내가 담은 글 — 담은 때 내림차순. 읽을 수 없게 된 게시판의 글은 뺀다(담은 행은 남는다). */
-  public Slice findBookmarked(long userId, boolean hasManage, long offset, int limit) {
+  public Slice findBookmarked(
+      long userId, boolean hasManage, LocalDate today, long offset, int limit) {
     Table<?> source =
         BOARD_POST
             .join(BOARD_BOOKMARK)
@@ -145,15 +211,49 @@ public class BoardPostRepository {
         readable(userId, hasManage),
         List.of(BOARD_BOOKMARK.CREATED_AT.desc(), BOARD_POST.ID.desc()),
         userId,
+        today,
+        offset,
+        limit);
+  }
+
+  /** 확인할 필독(WP-3167) — 필독 중이고 내가 대상이며 아직 확인하지 않은 글, 최신순. 대상 판정은 게시판 쪽에서 한 번에 거른다. */
+  public Slice findMustRead(long userId, LocalDate today, long offset, int limit) {
+    Condition where =
+        mustReadActive(today)
+            .and(
+                BOARD_POST.BOARD_ID.in(
+                    DSL.select(BOARD.ID)
+                        .from(BOARD)
+                        .where(BOARD.MUST_READ_ENABLED.isTrue())
+                        .and(BoardAccess.activeHumanInScope(BOARD.ID, DSL.val(userId)))))
+            .and(
+                DSL.notExists(
+                    DSL.selectOne()
+                        .from(BOARD_POST_CONFIRMATION)
+                        .where(BOARD_POST_CONFIRMATION.POST_ID.eq(BOARD_POST.ID))
+                        .and(BOARD_POST_CONFIRMATION.USER_ID.eq(userId))));
+    return slice(
+        BOARD_POST,
+        where,
+        List.of(BOARD_POST.CREATED_AT.desc(), BOARD_POST.ID.desc()),
+        userId,
+        today,
         offset,
         limit);
   }
 
   /** 상세 한 건. */
-  public Optional<DetailRow> findDetail(long postId, long userId) {
-    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId));
+  public Optional<DetailRow> findDetail(long postId, long userId, LocalDate today) {
+    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId, today));
     fields.addAll(
-        List.of(BOARD_POST.BODY, BOARD_POST.VERSION, BOARD_POST.UPDATED_AT, BOARD_POST.EDITED));
+        List.of(
+            BOARD_POST.BODY,
+            BOARD_POST.VERSION,
+            BOARD_POST.UPDATED_AT,
+            BOARD_POST.EDITED,
+            BOARD_POST.MUST_READ_UNTIL,
+            BOARD_POST.PINNED_UNTIL,
+            BOARD_POST.LAST_REMINDED_ON));
     return dsl.select(fields)
         .from(BOARD_POST)
         .join(BOARD)
@@ -166,7 +266,10 @@ public class BoardPostRepository {
                     r.get(BOARD_POST.BODY),
                     r.get(BOARD_POST.VERSION),
                     r.get(BOARD_POST.UPDATED_AT),
-                    r.get(BOARD_POST.EDITED)));
+                    r.get(BOARD_POST.EDITED),
+                    r.get(BOARD_POST.MUST_READ_UNTIL),
+                    r.get(BOARD_POST.PINNED_UNTIL),
+                    r.get(BOARD_POST.LAST_REMINDED_ON)));
   }
 
   /**
@@ -182,13 +285,22 @@ public class BoardPostRepository {
   }
 
   /** 글을 넣고 id 를 돌려준다. */
-  public long insert(long boardId, int postNo, String title, String body, long authorId) {
+  public long insert(
+      long boardId,
+      int postNo,
+      String title,
+      String body,
+      long authorId,
+      LocalDate mustReadUntil,
+      LocalDate pinnedUntil) {
     return dsl.insertInto(BOARD_POST)
         .set(BOARD_POST.BOARD_ID, boardId)
         .set(BOARD_POST.POST_NO, postNo)
         .set(BOARD_POST.TITLE, title)
         .set(BOARD_POST.BODY, body)
         .set(BOARD_POST.AUTHOR_ID, authorId)
+        .set(BOARD_POST.MUST_READ_UNTIL, mustReadUntil)
+        .set(BOARD_POST.PINNED_UNTIL, pinnedUntil)
         .returning(BOARD_POST.ID)
         .fetchOne()
         .getId();
@@ -202,6 +314,45 @@ public class BoardPostRepository {
             .set(BOARD_POST.VERSION, BOARD_POST.VERSION.plus(1))
             .set(BOARD_POST.EDITED, true)
             .set(BOARD_POST.UPDATED_AT, OffsetDateTime.now())
+            .where(BOARD_POST.ID.eq(postId))
+            .and(BOARD_POST.VERSION.eq(version))
+            .execute()
+        == 1;
+  }
+
+  /**
+   * 오늘 다시 알렸다고 표시한다(WP-3167). 조건과 갱신이 한 문장이라 동시에 온 두 요청 중 하나만 참이다. version·updated_at 은 두어 글을 고친
+   * 것으로 보이지 않게 한다.
+   */
+  public boolean markReminded(long postId, LocalDate today) {
+    return dsl.update(BOARD_POST)
+            .set(BOARD_POST.LAST_REMINDED_ON, today)
+            .where(BOARD_POST.ID.eq(postId))
+            .and(
+                BOARD_POST
+                    .LAST_REMINDED_ON
+                    .isNull()
+                    .or(BOARD_POST.LAST_REMINDED_ON.lessThan(today)))
+            .execute()
+        == 1;
+  }
+
+  /**
+   * 필독·고정 끝 날짜를 바꾼다(WP-3167). 내용 저장이 아니라 수정 시각·「수정됨」은 건드리지 않는다. 버전은 부른 쪽이 필요할 때 {@link
+   * #bumpVersion} 로 올린다.
+   */
+  public void updateNotice(long postId, LocalDate mustReadUntil, LocalDate pinnedUntil) {
+    dsl.update(BOARD_POST)
+        .set(BOARD_POST.MUST_READ_UNTIL, mustReadUntil)
+        .set(BOARD_POST.PINNED_UNTIL, pinnedUntil)
+        .where(BOARD_POST.ID.eq(postId))
+        .execute();
+  }
+
+  /** 버전이 그대로일 때만 버전을 올린다 — 끝 날짜만 바뀐 저장(WP-3167). 올렸으면 true. */
+  public boolean bumpVersion(long postId, long version) {
+    return dsl.update(BOARD_POST)
+            .set(BOARD_POST.VERSION, BOARD_POST.VERSION.plus(1))
             .where(BOARD_POST.ID.eq(postId))
             .and(BOARD_POST.VERSION.eq(version))
             .execute()
@@ -289,31 +440,38 @@ public class BoardPostRepository {
         + MentionParser.tokenRegex();
   }
 
-  /** 목록 공통 — 전체 건수 한 번, 쪽 한 번(게시판 이름·댓글 수·북마크 여부까지). */
+  /**
+   * 목록 공통 — 쪽(게시판 이름·댓글 수·북마크 여부·본문 앞부분까지)을 먼저 받고, 마지막 쪽이면 건수를 거기서 셈해 세는 질의를 아낀다(필독 배지가 주기적으로 부른다).
+   * 필독 조건이 게시판 열을 보므로 두 질의 모두 BOARD 를 조인한다.
+   */
   private Slice slice(
       Table<?> source,
       Condition where,
       List<? extends OrderField<?>> order,
       long userId,
+      LocalDate today,
       long offset,
       int limit) {
-    long total = dsl.selectCount().from(source).where(where).fetchSingle().value1();
-    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId));
+    Table<?> joined = source.join(BOARD).on(BOARD.ID.eq(BOARD_POST.BOARD_ID));
+    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId, today));
     fields.add(BODY_HEAD);
     List<ListRow> rows =
         dsl.select(fields)
-            .from(source)
-            .join(BOARD)
-            .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+            .from(joined)
             .where(where)
             .orderBy(order)
             .offset(offset)
             .limit(limit)
             .fetch(r -> map(r, r.get(BODY_HEAD)));
+    boolean lastPage = rows.size() < limit && (offset == 0 || !rows.isEmpty());
+    long total =
+        lastPage
+            ? offset + rows.size()
+            : dsl.selectCount().from(joined).where(where).fetchSingle().value1();
     return new Slice(rows, total);
   }
 
-  private static List<SelectFieldOrAsterisk> listFields(long userId) {
+  private static List<SelectFieldOrAsterisk> listFields(long userId, LocalDate today) {
     // 북마크 목록은 바깥에서 BOARD_BOOKMARK 를 조인하므로 별칭으로 본다.
     var mine = BOARD_BOOKMARK.as("bp_bm");
     return List.of(
@@ -333,7 +491,10 @@ public class BoardPostRepository {
                         .from(mine)
                         .where(mine.POST_ID.eq(BOARD_POST.ID))
                         .and(mine.USER_ID.eq(userId))))
-            .as(BOOKMARKED));
+            .as(BOOKMARKED),
+        DSL.field(mustReadActive(today)).as(MUST_READ),
+        DSL.field(pinActive(today)).as(PINNED),
+        BOARD.READ_STATUS_ENABLED);
   }
 
   /** bodyHead 는 목록에서만 — 상세는 본문 전체를 따로 읽으므로 null 이다. */
@@ -350,6 +511,9 @@ public class BoardPostRepository {
         r.get(COMMENT_COUNT),
         Boolean.TRUE.equals(r.get(HAS_ATTACHMENT)),
         Boolean.TRUE.equals(r.get(BOOKMARKED)),
+        Boolean.TRUE.equals(r.get(MUST_READ)),
+        Boolean.TRUE.equals(r.get(PINNED)),
+        r.get(BOARD.READ_STATUS_ENABLED),
         bodyHead);
   }
 

@@ -215,8 +215,9 @@ public class NotificationRepository {
         .execute();
   }
 
-  /** 게시판 새 글 알림(WP-3158) — 받는 사람 수와 상관없이 여러 행 INSERT 한 문장. */
-  public void insertBoardPostNotifications(List<Long> recipientIds, long actorId, long postId) {
+  /** 게시판 글 알림(새 글 WP-3158·필독 다시 알림 WP-3167) — 받는 사람 수와 상관없이 여러 행 INSERT 한 문장. */
+  public void insertBoardPostNotifications(
+      List<Long> recipientIds, NotificationType type, long actorId, long postId) {
     var insert =
         dsl.insertInto(
             NOTIFICATION,
@@ -225,8 +226,7 @@ public class NotificationRepository {
             NOTIFICATION.TYPE,
             NOTIFICATION.BOARD_POST_ID);
     for (Long recipientId : recipientIds) {
-      insert =
-          insert.values(recipientId, actorId, NotificationType.BOARD_POST_CREATED.name(), postId);
+      insert = insert.values(recipientId, actorId, type.name(), postId);
     }
     insert.execute();
   }
@@ -607,8 +607,8 @@ public class NotificationRepository {
   }
 
   /**
-   * 게시판 새 글 알림이면 받는 사람이 그 게시판을 지금도 읽을 수 있어야 한다(WP-3158) — 범위에서 빠진 사람에게 글 제목을 계속 보여 주지 않게 한다. 규칙은
-   * 게시판과 같은 {@link BoardAccess#canRead}.
+   * 게시판 글 알림(새 글·필독 다시 알림)이면 받는 사람이 그 게시판을 지금도 읽을 수 있어야 한다(WP-3158) — 범위에서 빠진 사람에게 글 제목을 계속 보여 주지
+   * 않게 한다. 규칙은 게시판과 같은 {@link BoardAccess#canRead}.
    */
   private static Condition boardReadableByRecipient(long recipientId, boolean boardManager) {
     var post = BOARD_POST.as("nr_bp");

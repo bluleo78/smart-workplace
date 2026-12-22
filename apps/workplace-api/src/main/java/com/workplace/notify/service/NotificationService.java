@@ -715,21 +715,22 @@ public class NotificationService {
   }
 
   /**
-   * 게시판 새 글 알림(WP-3158) — 받는 사람(게시판이 정한 사람들)에 알림 설정 필터를 걸고 한 문장으로 모두 넣은 뒤 SSE·푸시.
+   * 게시판 글 알림(새 글 WP-3158·필독 다시 알림 WP-3167) — 받는 사람(게시판이 정한 사람들)에 알림 설정 필터를 걸고 한 문장으로 모두 넣은 뒤
+   * SSE·푸시.
    *
-   * @param recipientIds 글쓴이·알림 끈 사람·AI 를 이미 뺀 목록
+   * @param type BOARD_POST_CREATED 또는 BOARD_POST_REMINDED — 설정 줄이 종류마다 다르다
+   * @param recipientIds 받지 않을 사람(보낸 사람·AI 등)을 이미 뺀 목록
    */
   @Transactional
   public void createBoardPostAndFanOut(
-      List<Long> recipientIds, long actorId, long boardId, long postId) {
-    NotificationType type = NotificationType.BOARD_POST_CREATED;
-    // 받는 사람은 이미 사람만이라 종류 조회는 글쓴이 한 명분이면 된다.
+      NotificationType type, List<Long> recipientIds, long actorId, long boardId, long postId) {
+    // 받는 사람은 이미 사람만이라 종류 조회는 보낸 사람 한 명분이면 된다.
     Map<Long, String> humans =
         recipientIds.stream()
             .collect(Collectors.toMap(id -> id, id -> UserKind.HUMAN, (first, second) -> first));
     List<Long> recipients = allowed(recipientIds, type, actorId, humans);
     if (recipients.isEmpty()) return;
-    repo.insertBoardPostNotifications(recipients, actorId, postId);
+    repo.insertBoardPostNotifications(recipients, type, actorId, postId);
     registry.fanOut(
         recipients,
         "notify.created",
@@ -737,7 +738,7 @@ public class NotificationService {
     Long tenantId = TenantContext.get();
     if (tenantId == null) return;
     publisher.publishEvent(
-        InboxPushRequestedEvent.boardPost(tenantId, recipients, actorId, postId));
+        InboxPushRequestedEvent.boardPost(tenantId, type, recipients, actorId, postId));
   }
 
   /**

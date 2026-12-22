@@ -18,7 +18,9 @@ public record SavePostRequest(
         @Size(max = BODY_MAX, message = "글 본문은 1,000,000자까지 입력할 수 있습니다")
         String body,
     List<Long> attachmentFileIds,
-    Long version) {
+    Long version,
+    // 필독·상단 고정(WP-3167) — null 이면 만들 때는 없음, 고칠 때는 그대로.
+    PostNotice notice) {
 
   /** 본문 최대 글자 수 — 노트 본문과 같다. 그림은 첨부로 따로 올라가 본문엔 주소만 들어간다. */
   public static final int BODY_MAX = 1_000_000;

@@ -540,6 +540,7 @@ public class GlobalExceptionHandler {
     com.workplace.mail.exception.SharePointConsentRequiredException.class,
     com.workplace.board.exception.BoardConflictException.class,
     com.workplace.board.exception.BoardPostConflictException.class,
+    com.workplace.board.exception.BoardPostAlreadyRemindedException.class,
     com.workplace.board.exception.BoardCommentsDisabledException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(

@@ -1,11 +1,13 @@
-// 게시판 2차 사이드바(WP-3158) — 글쓰기 · 최근 글 · 북마크 · 범위별 게시판 · 게시판 만들기.
-import { Bookmark, ClipboardList, FileText, Lock, Plus } from 'lucide-react'
+// 게시판 2차 사이드바(WP-3158) — 글쓰기 · 필독(안 읽은 수, WP-3167) · 최근 글 · 북마크 · 범위별 게시판 · 게시판 만들기.
+import { Bell, Bookmark, ClipboardList, FileText, Lock, Plus } from 'lucide-react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 
+import { CountBadge } from '@/components/CountBadge'
 import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useMustReadPosts } from '@/hooks/queries/useBoardMustRead'
 import { useCachedPostBoardId } from '@/hooks/queries/useBoardPost'
 import { useBoards, useCanCreateBoard } from '@/hooks/queries/useBoards'
 import { groupBoards } from '@/lib/boardGroups'
@@ -14,6 +16,7 @@ import { boardPath, boardWritePath } from '@/lib/boardPaths'
 export function BoardSidebar() {
   const boards = useBoards()
   const { canCreate } = useCanCreateBoard()
+  const mustReadCount = useMustReadPosts().data?.totalElements ?? 0
   // 지금 게시판 — /board/:boardId 와 그 아래 화면. recent·new·posts 는 숫자가 아니라 걸리지 않는다.
   const match = useMatch('/board/:boardId/*')
   // 글 화면(/board/posts/:postId)은 주소에 게시판이 없어 그 글의 게시판을 본다.
@@ -43,6 +46,15 @@ export function BoardSidebar() {
         )}
         <nav aria-label="게시판 목록" className="space-y-3">
           <div className="space-y-1">
+            <NavLink
+              to="/board/must-read"
+              className={sidebarLinkClass}
+              aria-label={mustReadCount > 0 ? `필독 확인 안 한 글 ${mustReadCount}건` : undefined}
+            >
+              <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+              필독
+              <CountBadge count={mustReadCount} className="ml-auto" />
+            </NavLink>
             <NavLink to="/board/recent" className={sidebarLinkClass}>
               <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
               최근 글

@@ -20,6 +20,7 @@ import { createSpace } from '../../../e2e/factories/drive.factory'
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { mailAccount, summary as mailRow } from '../../../e2e/factories/mail.factory'
 import { createProject } from '../../../e2e/factories/project.factory'
+import { createBoardPostRow, createPostPage } from '../../test/kits/board/factories'
 import HomePage from '../HomePage'
 
 mockViewport()
@@ -286,6 +287,23 @@ test('알림 배지는 첫 페이지가 아닌 전체 안 읽음 수(unread-coun
     http.get('/api/v1/notifications/unread-count', () => HttpResponse.json({ count: 37 })),
   ])
   await waitFor(() => expect(within(widget('notifications')!).getByTestId('mobile-widget-count')).toHaveTextContent('37'))
+})
+
+test('필독 위젯은 펼쳐도 접어도 머리에 전체 건수 배지를 보인다 (WP-3167)', async () => {
+  const dash = dashboard(layout(['must_read_posts']))
+  const { user } = await openHome([
+    ...widgetData(),
+    ...dash.handler,
+    http.get('/api/v1/board-posts/must-read', () =>
+      HttpResponse.json(createPostPage([createBoardPostRow({ mustRead: true })], { totalElements: 4 })),
+    ),
+  ])
+  const card = () => within(widget('must_read_posts')!)
+  await waitFor(() => expect(card().getByTestId('dash-must-read-count')).toHaveTextContent('4'))
+  await user.click(card().getByRole('button', { name: '확인하지 않은 필독 접기' }))
+  expect(await card().findByTestId('mobile-widget-summary')).toHaveTextContent('신규 입사자 소개')
+  expect(card().getByTestId('dash-must-read-count')).toHaveTextContent('4')
+  expect(card().queryByTestId('mobile-widget-count')).not.toBeInTheDocument()
 })
 
 test('이슈 목록 타일 — 다음 페이지가 있으면 건수 배지에 + 를 붙인다', async () => {

@@ -1,4 +1,4 @@
-// 게시판 만들기·설정 폼(WP-3158) — 이름·설명·범위(부서/지정 대상)·글쓰기·관리자·댓글·목록 모양. 저장 단추는 화면 머리말이 form 속성으로 잇는다.
+// 게시판 만들기·설정 폼(WP-3158) — 이름·설명·범위(부서/지정 대상)·글쓰기·목록 모양·관리자·글 기능(필독·읽음 현황·상단 고정·댓글, WP-3167). 저장 단추는 화면 머리말이 form 속성으로 잇는다.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
@@ -37,6 +37,9 @@ const schemaFor = (editing: boolean) =>
       members: z.array(namedSchema),
       groups: z.array(namedSchema),
       writePolicy: z.enum(['ALL', 'ADMINS']),
+      mustReadEnabled: z.boolean(),
+      readStatusEnabled: z.boolean(),
+      pinEnabled: z.boolean(),
       commentsEnabled: z.boolean(),
       listLayout: z.enum(['TABLE', 'CARD']),
       admins: z.array(namedSchema),
@@ -70,6 +73,14 @@ const WRITE_POLICIES = [
 const LIST_LAYOUTS = [
   { value: 'TABLE', label: '표' },
   { value: 'CARD', label: '카드' },
+] as const
+
+/** 「글 기능」 칸(WP-3167) — 보이는 순서대로. */
+const FEATURES = [
+  { name: 'mustReadEnabled', id: 'board-must-read', label: '필독 지정' },
+  { name: 'readStatusEnabled', id: 'board-read-status', label: '읽음 현황' },
+  { name: 'pinEnabled', id: 'board-pin', label: '상단 고정' },
+  { name: 'commentsEnabled', id: 'board-comments', label: '댓글' },
 ] as const
 
 /** 폼 한 줄 — 넓으면 왼쪽 이름·오른쪽 입력, 좁으면 위아래. */
@@ -246,6 +257,10 @@ export function BoardForm({
       members: namedPeople(initial?.members ?? []),
       groups: initial?.memberGroups ?? [],
       writePolicy: initial?.writePolicy ?? 'ALL',
+      // 글 기능(WP-3167) — 만들기는 켠 채, 설정은 저장한 값. 옛 응답에 없는 칸은 끈 것이다(롤링 배포 중 저장이 몰래 켜지 않게).
+      mustReadEnabled: initial ? (initial.mustReadEnabled ?? false) : true,
+      readStatusEnabled: initial ? (initial.readStatusEnabled ?? false) : true,
+      pinEnabled: initial ? (initial.pinEnabled ?? false) : true,
       commentsEnabled: initial?.commentsEnabled ?? true,
       listLayout: initial?.listLayout ?? 'TABLE',
       admins: initial ? namedPeople(initial.admins) : creator ? [creator] : [],
@@ -253,10 +268,12 @@ export function BoardForm({
   })
   // 바꾼 입력이 있는 동안 새로고침·탭 닫기를 확인받는다.
   useUnsavedChangesWarning(isDirty && !saved)
-  const [scope, departmentId, members, groups, admins] = useWatch({
+  const [scope, departmentId, members, groups, admins, mustReadEnabled] = useWatch({
     control,
-    name: ['scope', 'departmentId', 'members', 'groups', 'admins'],
+    name: ['scope', 'departmentId', 'members', 'groups', 'admins', 'mustReadEnabled'],
   })
+  /** 필독 지정이 꺼진 동안의 읽음 현황 칸 — 고를 수 없고 꺼짐으로 보인다. */
+  const locked = (name: (typeof FEATURES)[number]['name']) => name === 'readStatusEnabled' && !mustReadEnabled
 
   // 설정에서 범위가 달라졌는가 — 종류·부서가 바뀌었거나 지정 대상이 빠졌다.
   const narrowed =
@@ -309,6 +326,10 @@ export function BoardForm({
       memberGroupIds: v.scope === 'MEMBERS' ? v.groups.map((g) => g.id) : [],
       writePolicy: v.writePolicy,
       commentsEnabled: v.commentsEnabled,
+      mustReadEnabled: v.mustReadEnabled,
+      // 필독을 끄면 읽음 현황도 끈다(WP-3167).
+      readStatusEnabled: v.mustReadEnabled && v.readStatusEnabled,
+      pinEnabled: v.pinEnabled,
       adminUserIds: v.admins.map((a) => a.id),
       listLayout: v.listLayout,
     }),
@@ -419,17 +440,28 @@ export function BoardForm({
           {!initial && <p className="text-xs text-muted-foreground">비워 두면 만든 사람이 관리자가 됩니다.</p>}
           <FormError id="board-admins-error">{errors.admins?.message}</FormError>
         </Row>
-        <Row label="글 기능">
-          <Controller
-            control={control}
-            name="commentsEnabled"
-            render={({ field }) => (
-              <div className="flex items-center gap-2 sm:pt-2">
-                <Checkbox id="board-comments" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
-                <Label htmlFor="board-comments">댓글</Label>
-              </div>
-            )}
-          />
+        <Row label="글 기능" labelId="board-features-label">
+          <div role="group" aria-labelledby="board-features-label" className="space-y-2 sm:pt-2">
+            {FEATURES.map((feature) => (
+              <Controller
+                key={feature.name}
+                control={control}
+                name={feature.name}
+                render={({ field }) => (
+                  <div className="flex items-center gap-2 pointer-coarse:min-h-11">
+                    {/* 읽음 현황은 필독 지정을 켜야 고를 수 있다(WP-3167) — 꺼진 동안은 꺼짐으로 보이고, 다시 켜면 고른 값이 돌아온다. */}
+                    <Checkbox
+                      id={feature.id}
+                      checked={field.value && !locked(feature.name)}
+                      disabled={locked(feature.name)}
+                      onCheckedChange={(v) => field.onChange(v === true)}
+                    />
+                    <Label htmlFor={feature.id}>{feature.label}</Label>
+                  </div>
+                )}
+              />
+            ))}
+          </div>
         </Row>
       </div>
       <FormError>{serverError}</FormError>

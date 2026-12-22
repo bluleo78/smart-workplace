@@ -6,6 +6,7 @@ import type {
   BoardDetail,
   BoardPostDetail,
   BoardPostRow,
+  BoardReadStatus,
   BoardSummary,
   SaveBoardPostRequest,
   SaveBoardRequest,
@@ -40,6 +41,15 @@ export const boardsApi = {
     client.get<PageResponse<BoardPostRow>>('/board-posts/recent', { params }),
   bookmarks: (params: { page: number; size: number }) =>
     client.get<PageResponse<BoardPostRow>>('/board-posts/bookmarks', { params }),
+
+  /** 확인할 필독(WP-3167) — totalElements 가 배지 수다. */
+  mustRead: (params: { page: number; size: number }) =>
+    client.get<PageResponse<BoardPostRow>>('/board-posts/must-read', { params }),
+  /** 필독 글 「확인」(204, 멱등). */
+  confirm: (postId: number) => client.post<void>(`/board-posts/${postId}/confirm`),
+  readStatus: (postId: number) => client.get<BoardReadStatus>(`/board-posts/${postId}/read-status`),
+  /** 안 읽은 사람에게 다시 알림 — 글마다 하루 한 번(409). */
+  remind: (postId: number) => client.post<{ recipientCount: number }>(`/board-posts/${postId}/remind`),
 
   post: (postId: number) => client.get<BoardPostDetail>(`/board-posts/${postId}`),
   createPost: (boardId: number, body: SaveBoardPostRequest) =>

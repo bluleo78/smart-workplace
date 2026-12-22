@@ -162,6 +162,9 @@ const BoardRecentPage = lazy(() => import('./pages/board/BoardRecentPage').then(
 const BoardBookmarksPage = lazy(() =>
   import('./pages/board/BoardBookmarksPage').then((m) => ({ default: m.BoardBookmarksPage })),
 )
+const BoardMustReadPage = lazy(() =>
+  import('./pages/board/BoardMustReadPage').then((m) => ({ default: m.BoardMustReadPage })),
+)
 const BoardCreatePage = lazy(() => import('./pages/board/BoardCreatePage').then((m) => ({ default: m.BoardCreatePage })))
 const BoardSettingsPage = lazy(() =>
   import('./pages/board/BoardSettingsPage').then((m) => ({ default: m.BoardSettingsPage })),
@@ -437,9 +440,10 @@ export default function App() {
                   <Route path="wiki/spaces/:spaceId/pages/:pageId" element={<WikiPage />} />
                 </Route>
 
-                {/* 게시판 모듈(WP-3158) — 고정 경로(recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}
+                {/* 게시판 모듈(WP-3158) — 고정 경로(must-read·recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}
                 <Route element={<BoardModuleLayout />}>
                   <Route path="board" element={<BoardHomePage />} />
+                  <Route path="board/must-read" element={<BoardMustReadPage />} />
                   <Route path="board/recent" element={<BoardRecentPage />} />
                   <Route path="board/bookmarks" element={<BoardBookmarksPage />} />
                   <Route path="board/new" element={<BoardCreatePage />} />

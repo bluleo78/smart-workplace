@@ -33,6 +33,7 @@ export function WidgetCard({ entry, body }: { entry: ResolvedEntry; body: ReactN
       <span data-slot="card-title">
         {title}
       </span>
+      {entry.kind === 'system' && entry.def.HeaderBadge && <entry.def.HeaderBadge />}
     </>
   )
   // 제목을 숨긴(chromeless) 카탈로그 카드는 위젯 자체 제목이 h2 로 카드 제목을 대신한다 — sr-only h2 를 따로 두면

@@ -43,6 +43,8 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   // 히트테스트로 단언하는 spec 은 먼저 style[data-test-toast-passthrough] 를 제거해야 한다.
   if (!reusedSlot(page)) await installPageInitScripts(page)
   await mockProjectFavorites(page)
+  // 게시판 사이드바가 부르는 「확인할 필독」 배지 질의(WP-3167) — 기본 빈 목록.
+  await mockApi(page, 'GET', '/api/v1/board-posts/must-read', { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })
   await mockApi(page, 'POST', '/api/v1/auth/refresh', token)
   await mockApi(page, 'POST', '/api/v1/auth/login', token)
   await mockApi(page, 'GET', '/api/v1/users/me', { ...user, roles })

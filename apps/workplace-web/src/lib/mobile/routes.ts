@@ -46,9 +46,9 @@ const PROJECT_TAB_DETAIL = new RegExp(`^(/projects/[^/]+/(?:${PROJECT_TAB_PATHS.
 // 페이지(/wiki/spaces/:id/pages/:id)는 상세. 모듈 레이아웃도 이 판정으로 목록/상세를 가른다.
 const WIKI_SPACE_LIST = /^\/wiki\/spaces\/[^/]+$/
 
-// 게시판의 목록 화면(WP-3158) — /board 는 첫 게시판(/board/:id)으로 넘어가므로 게시판 글 목록·최근 글·북마크도 탭 루트다.
+// 게시판의 목록 화면(WP-3158) — /board 는 첫 게시판(/board/:id)으로 넘어가므로 게시판 글 목록·최근 글·북마크·필독(WP-3167)도 탭 루트다.
 // 만들기·설정·쓰기·글·고치기는 상세.
-const BOARD_LIST = /^\/board\/(?:\d+|recent|bookmarks)$/
+const BOARD_LIST = /^\/board\/(?:\d+|recent|bookmarks|must-read)$/
 
 // 게시판 하위 화면의 뒤로가기 대상(WP-3158) — 쓰기·설정은 그 게시판, 글 고치기는 그 글.
 const BOARD_SUB = /^(\/board\/(?:\d+|posts\/\d+))\/(?:write|settings|edit)$/

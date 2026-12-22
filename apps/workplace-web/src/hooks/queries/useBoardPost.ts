@@ -34,10 +34,10 @@ export function useCachedPostBoardId(postId: number | null): number | undefined 
   }).data
 }
 
-/** 글이 바뀌면 그 게시판 목록·최근 글·북마크를 다시 받는다(제목·댓글 수·북마크). */
+/** 글이 바뀌면 그 게시판 목록·최근 글·북마크·확인할 필독을 다시 받는다(제목·댓글 수·북마크·필독 배지). */
 export function invalidatePostLists(queryClient: QueryClient, boardId: number) {
   return Promise.all(
-    [boardKeys.postsAll(boardId), boardKeys.recentAll(), boardKeys.bookmarksAll()].map((queryKey) =>
+    [boardKeys.postsAll(boardId), boardKeys.recentAll(), boardKeys.bookmarksAll(), boardKeys.mustReadAll()].map((queryKey) =>
       queryClient.invalidateQueries({ queryKey }),
     ),
   )
@@ -51,6 +51,8 @@ export function useSaveBoardPost(boardId: number, postId: number | null) {
       (postId == null ? boardsApi.createPost(boardId, body) : boardsApi.updatePost(postId, body)).then((r) => r.data),
     onSuccess: (saved) => {
       queryClient.setQueryData(boardKeys.post(saved.id), saved)
+      // 필독 날짜가 바뀌면 글쓴이 확인·대상도 달라진다(WP-3167).
+      void queryClient.invalidateQueries({ queryKey: boardKeys.readStatus(saved.id) })
       void invalidatePostLists(queryClient, boardId)
     },
   })
@@ -71,6 +73,7 @@ export function useDropBoardPost() {
   return (postId: number) => {
     queryClient.removeQueries({ queryKey: boardKeys.post(postId) })
     queryClient.removeQueries({ queryKey: boardKeys.comments(postId) })
+    queryClient.removeQueries({ queryKey: boardKeys.readStatus(postId) })
   }
 }
 

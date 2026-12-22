@@ -43,6 +43,7 @@ import com.workplace.jooq.tables.BoardMemberGroup;
 import com.workplace.jooq.tables.BoardMute;
 import com.workplace.jooq.tables.BoardPost;
 import com.workplace.jooq.tables.BoardPostAttachment;
+import com.workplace.jooq.tables.BoardPostConfirmation;
 import com.workplace.jooq.tables.BoardPostImage;
 import com.workplace.jooq.tables.Calendar;
 import com.workplace.jooq.tables.CalendarDeletedMeeting;
@@ -315,10 +316,13 @@ public class Indexes {
     public static final Index IDX_BOARD_POST_ATTACHMENT_POST = Indexes0.IDX_BOARD_POST_ATTACHMENT_POST;
     public static final Index IDX_BOARD_POST_ATTACHMENT_TENANT = Indexes0.IDX_BOARD_POST_ATTACHMENT_TENANT;
     public static final Index IDX_BOARD_POST_AUTHOR = Indexes0.IDX_BOARD_POST_AUTHOR;
+    public static final Index IDX_BOARD_POST_CONFIRMATION_TENANT = Indexes0.IDX_BOARD_POST_CONFIRMATION_TENANT;
+    public static final Index IDX_BOARD_POST_CONFIRMATION_USER = Indexes0.IDX_BOARD_POST_CONFIRMATION_USER;
     public static final Index IDX_BOARD_POST_IMAGE_BOARD = Indexes0.IDX_BOARD_POST_IMAGE_BOARD;
     public static final Index IDX_BOARD_POST_IMAGE_POST = Indexes0.IDX_BOARD_POST_IMAGE_POST;
     public static final Index IDX_BOARD_POST_IMAGE_TENANT = Indexes0.IDX_BOARD_POST_IMAGE_TENANT;
     public static final Index IDX_BOARD_POST_IMAGE_UPLOADED_BY = Indexes0.IDX_BOARD_POST_IMAGE_UPLOADED_BY;
+    public static final Index IDX_BOARD_POST_MUST_READ = Indexes0.IDX_BOARD_POST_MUST_READ;
     public static final Index IDX_BOARD_POST_TENANT = Indexes0.IDX_BOARD_POST_TENANT;
     public static final Index IDX_BOARD_TENANT = Indexes0.IDX_BOARD_TENANT;
     public static final Index IDX_CALENDAR_DELETED_MEETING_TENANT = Indexes0.IDX_CALENDAR_DELETED_MEETING_TENANT;
@@ -722,9 +726,9 @@ public class Indexes {
     public static final Index UQ_STAGED_UPLOAD_LINK_TOKEN = Indexes0.UQ_STAGED_UPLOAD_LINK_TOKEN;
     public static final Index UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING = Indexes0.UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING;
     public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Indexes0.UQ_WIKI_SPACE_LINKED_PROJECT;
-    public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Indexes0.UQ_WIKI_SPACE_PERSONAL_OWNER;
-    public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Indexes0.UQ_WORKFLOW_RUN_ACTIVE_ISSUE;
-    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Indexes0.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE;
+    public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Indexes1.UQ_WIKI_SPACE_PERSONAL_OWNER;
+    public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Indexes1.UQ_WORKFLOW_RUN_ACTIVE_ISSUE;
+    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Indexes1.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE;
     public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT = Indexes1.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT;
 
     // -------------------------------------------------------------------------
@@ -822,10 +826,13 @@ public class Indexes {
         public static final Index IDX_BOARD_POST_ATTACHMENT_POST = Internal.createIndex(DSL.name("idx_board_post_attachment_post"), BoardPostAttachment.BOARD_POST_ATTACHMENT, new OrderField[] { BoardPostAttachment.BOARD_POST_ATTACHMENT.POST_ID }, false);
         public static final Index IDX_BOARD_POST_ATTACHMENT_TENANT = Internal.createIndex(DSL.name("idx_board_post_attachment_tenant"), BoardPostAttachment.BOARD_POST_ATTACHMENT, new OrderField[] { BoardPostAttachment.BOARD_POST_ATTACHMENT.TENANT_ID }, false);
         public static final Index IDX_BOARD_POST_AUTHOR = Internal.createIndex(DSL.name("idx_board_post_author"), BoardPost.BOARD_POST, new OrderField[] { BoardPost.BOARD_POST.AUTHOR_ID }, false);
+        public static final Index IDX_BOARD_POST_CONFIRMATION_TENANT = Internal.createIndex(DSL.name("idx_board_post_confirmation_tenant"), BoardPostConfirmation.BOARD_POST_CONFIRMATION, new OrderField[] { BoardPostConfirmation.BOARD_POST_CONFIRMATION.TENANT_ID }, false);
+        public static final Index IDX_BOARD_POST_CONFIRMATION_USER = Internal.createIndex(DSL.name("idx_board_post_confirmation_user"), BoardPostConfirmation.BOARD_POST_CONFIRMATION, new OrderField[] { BoardPostConfirmation.BOARD_POST_CONFIRMATION.USER_ID }, false);
         public static final Index IDX_BOARD_POST_IMAGE_BOARD = Internal.createIndex(DSL.name("idx_board_post_image_board"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.BOARD_ID, BoardPostImage.BOARD_POST_IMAGE.UPLOADED_BY }, false);
         public static final Index IDX_BOARD_POST_IMAGE_POST = Internal.createIndex(DSL.name("idx_board_post_image_post"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.POST_ID }, false);
         public static final Index IDX_BOARD_POST_IMAGE_TENANT = Internal.createIndex(DSL.name("idx_board_post_image_tenant"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.TENANT_ID }, false);
         public static final Index IDX_BOARD_POST_IMAGE_UPLOADED_BY = Internal.createIndex(DSL.name("idx_board_post_image_uploaded_by"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.UPLOADED_BY }, false);
+        public static final Index IDX_BOARD_POST_MUST_READ = Internal.createIndex(DSL.name("idx_board_post_must_read"), BoardPost.BOARD_POST, new OrderField[] { BoardPost.BOARD_POST.TENANT_ID, BoardPost.BOARD_POST.MUST_READ_UNTIL }, false);
         public static final Index IDX_BOARD_POST_TENANT = Internal.createIndex(DSL.name("idx_board_post_tenant"), BoardPost.BOARD_POST, new OrderField[] { BoardPost.BOARD_POST.TENANT_ID, BoardPost.BOARD_POST.CREATED_AT.desc(), BoardPost.BOARD_POST.ID.desc() }, false);
         public static final Index IDX_BOARD_TENANT = Internal.createIndex(DSL.name("idx_board_tenant"), Board.BOARD, new OrderField[] { Board.BOARD.TENANT_ID }, false);
         public static final Index IDX_CALENDAR_DELETED_MEETING_TENANT = Internal.createIndex(DSL.name("idx_calendar_deleted_meeting_tenant"), CalendarDeletedMeeting.CALENDAR_DELETED_MEETING, new OrderField[] { CalendarDeletedMeeting.CALENDAR_DELETED_MEETING.TENANT_ID }, false);
@@ -1229,12 +1236,12 @@ public class Indexes {
         public static final Index UQ_STAGED_UPLOAD_LINK_TOKEN = Internal.createIndex(DSL.name("uq_staged_upload_link_token"), StagedUploadLink.STAGED_UPLOAD_LINK, new OrderField[] { StagedUploadLink.STAGED_UPLOAD_LINK.TOKEN_HASH }, true);
         public static final Index UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING = Internal.createIndex(DSL.name("uq_wiki_share_access_request_pending"), WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST, new OrderField[] { WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST.PAGE_ID, WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST.REQUESTER_ID }, true);
         public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Internal.createIndex(DSL.name("uq_wiki_space_linked_project"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.LINKED_PROJECT_ID }, true);
-        public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_wiki_space_personal_owner"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.TENANT_ID, WikiSpace.WIKI_SPACE.OWNER_ID }, true);
-        public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_run_active_issue"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.ISSUE_ID }, true);
-        public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_issue"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID }, true);
     }
 
     private static class Indexes1 {
+        public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_wiki_space_personal_owner"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.TENANT_ID, WikiSpace.WIKI_SPACE.OWNER_ID }, true);
+        public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_run_active_issue"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.ISSUE_ID }, true);
+        public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_issue"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID }, true);
         public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_slot"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_DATE, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_TIME }, true);
     }
 }

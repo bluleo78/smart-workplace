@@ -6,6 +6,7 @@ package com.workplace.jooq.tables.records;
 
 import com.workplace.jooq.tables.BoardPost;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 
 import org.jooq.Record1;
@@ -188,6 +189,48 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
         return (Boolean) get(11);
     }
 
+    /**
+     * Setter for <code>public.board_post.must_read_until</code>.
+     */
+    public void setMustReadUntil(LocalDate value) {
+        set(12, value);
+    }
+
+    /**
+     * Getter for <code>public.board_post.must_read_until</code>.
+     */
+    public LocalDate getMustReadUntil() {
+        return (LocalDate) get(12);
+    }
+
+    /**
+     * Setter for <code>public.board_post.pinned_until</code>.
+     */
+    public void setPinnedUntil(LocalDate value) {
+        set(13, value);
+    }
+
+    /**
+     * Getter for <code>public.board_post.pinned_until</code>.
+     */
+    public LocalDate getPinnedUntil() {
+        return (LocalDate) get(13);
+    }
+
+    /**
+     * Setter for <code>public.board_post.last_reminded_on</code>.
+     */
+    public void setLastRemindedOn(LocalDate value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for <code>public.board_post.last_reminded_on</code>.
+     */
+    public LocalDate getLastRemindedOn() {
+        return (LocalDate) get(14);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -211,7 +254,7 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
     /**
      * Create a detached, initialised BoardPostRecord
      */
-    public BoardPostRecord(Long id, Long tenantId, Long boardId, Integer postNo, String title, String body, Long authorId, Long version, Integer viewCount, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean edited) {
+    public BoardPostRecord(Long id, Long tenantId, Long boardId, Integer postNo, String title, String body, Long authorId, Long version, Integer viewCount, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean edited, LocalDate mustReadUntil, LocalDate pinnedUntil, LocalDate lastRemindedOn) {
         super(BoardPost.BOARD_POST);
 
         setId(id);
@@ -226,6 +269,9 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setEdited(edited);
+        setMustReadUntil(mustReadUntil);
+        setPinnedUntil(pinnedUntil);
+        setLastRemindedOn(lastRemindedOn);
         resetTouchedOnNotNull();
     }
 }

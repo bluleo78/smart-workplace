@@ -223,6 +223,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
                 icon={entry.def.icon}
                 mobile={entry.def.mobile}
                 body={bodyFor(entry)}
+                headerBadge={entry.kind === 'system' && entry.def.HeaderBadge ? <entry.def.HeaderBadge /> : undefined}
                 headerLink={entryDeepLink(entry)}
                 onHeaderClick={entry.cfg.type === 'notifications' ? () => openInbox() : undefined}
                 onToggleCollapsed={() => toggleCollapsed(entry)}

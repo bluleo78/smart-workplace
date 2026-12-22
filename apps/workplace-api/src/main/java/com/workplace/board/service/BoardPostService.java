@@ -3,6 +3,7 @@ package com.workplace.board.service;
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.board.dto.PersonRef;
 import com.workplace.board.dto.PostDetail;
+import com.workplace.board.dto.PostNotice;
 import com.workplace.board.dto.PostRow;
 import com.workplace.board.dto.SavePostRequest;
 import com.workplace.board.exception.BoardForbiddenException;
@@ -10,6 +11,7 @@ import com.workplace.board.exception.BoardNotFoundException;
 import com.workplace.board.exception.BoardPostConflictException;
 import com.workplace.board.exception.BoardPostNotFoundException;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
+import com.workplace.board.repository.BoardConfirmationRepository;
 import com.workplace.board.repository.BoardFileRepository;
 import com.workplace.board.repository.BoardPostRepository;
 import com.workplace.board.repository.BoardRepository;
@@ -22,6 +24,7 @@ import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.MentionParser;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.HashSet;
@@ -54,6 +57,8 @@ public class BoardPostService {
   private final BoardAttachmentService attachments;
   private final BoardImageService images;
   private final ApplicationEventPublisher events;
+  private final BoardConfirmationRepository confirmations;
+  private final BoardReadStatusService readStatus;
 
   /** 게시판의 글 목록(읽기 권한). */
   @Transactional(readOnly = true)
@@ -61,7 +66,8 @@ public class BoardPostService {
     permissions.requireRead(boardId, userId);
     int p = page(page);
     int s = size(size);
-    return response(posts.findByBoard(boardId, q, userId, (long) p * s, s), p, s);
+    return response(
+        posts.findByBoard(boardId, q, userId, BoardDates.today(), (long) p * s, s), p, s);
   }
 
   /** 읽을 수 있는 모든 게시판의 최근 글. */
@@ -70,7 +76,7 @@ public class BoardPostService {
     int p = page(page);
     int s = size(size);
     boolean hasManage = permissions.hasManagePermission(userId);
-    return response(posts.findRecent(userId, hasManage, (long) p * s, s), p, s);
+    return response(posts.findRecent(userId, hasManage, BoardDates.today(), (long) p * s, s), p, s);
   }
 
   /** 내가 담은 글. */
@@ -79,7 +85,16 @@ public class BoardPostService {
     int p = page(page);
     int s = size(size);
     boolean hasManage = permissions.hasManagePermission(userId);
-    return response(posts.findBookmarked(userId, hasManage, (long) p * s, s), p, s);
+    return response(
+        posts.findBookmarked(userId, hasManage, BoardDates.today(), (long) p * s, s), p, s);
+  }
+
+  /** 확인할 필독(WP-3167) — totalElements 가 배지 수다. 대상이 아닌 사람(AI 포함)은 빈 목록. */
+  @Transactional(readOnly = true)
+  public PageResponse<PostRow> mustRead(long userId, int page, int size) {
+    int p = page(page);
+    int s = size(size);
+    return response(posts.findMustRead(userId, BoardDates.today(), (long) p * s, s), p, s);
   }
 
   /** 글 상세 — 조회수는 바꾸지 않는다. */
@@ -108,8 +123,25 @@ public class BoardPostService {
   @Transactional
   public PostDetail create(long boardId, long callerId, SavePostRequest request) {
     BoardRow board = permissions.requireWrite(boardId, callerId);
+    PostNotice notice = request.notice() == null ? new PostNotice(null, null) : request.notice();
+    // 기능이 켜져 있는지는 게시판을 잠근 뒤의 값으로 본다 — 그사이 저장된 설정을 놓치지 않게.
+    BoardRepository.NoticeFeatures features =
+        boards.lockForPostWrite(boardId).orElseThrow(BoardNotFoundException::new);
+    requireValidNotice(features, new PostNotice(null, null), notice);
     int postNo = posts.nextPostNo(boardId).orElseThrow(BoardNotFoundException::new);
-    long postId = posts.insert(boardId, postNo, request.title(), request.body(), callerId);
+    long postId =
+        posts.insert(
+            boardId,
+            postNo,
+            request.title(),
+            request.body(),
+            callerId,
+            notice.mustReadUntil(),
+            notice.pinnedUntil());
+    // 글쓴이는 필독을 켤 때 자동으로 확인된다(WP-3167).
+    if (notice.mustReadUntil() != null) {
+      confirmations.confirm(postId, callerId);
+    }
     if (request.attachmentFileIds() != null) {
       attachments.sync(postId, callerId, request.attachmentFileIds());
     }
@@ -128,7 +160,7 @@ public class BoardPostService {
 
   /**
    * 글 고치기 — 화면이 읽은 버전이 지금과 같을 때만. 글 행을 잠근 뒤 버전부터 보므로, 거절되는 저장은 파일을 건드리지 않는다. 제목·본문·첨부가 하나도 안 바뀌면
-   * 버전·수정 시각·「수정됨」을 그대로 둔다.
+   * 버전·수정 시각·「수정됨」을 그대로 둔다. 필독·고정 날짜만 바뀌면 버전만 올리고 수정 시각·「수정됨」은 둔다(WP-3167).
    */
   @Transactional
   public PostDetail update(long postId, long userId, SavePostRequest request) {
@@ -136,8 +168,9 @@ public class BoardPostService {
     if (request.version() == null) {
       throw new IllegalArgumentException("글 버전이 필요합니다");
     }
-    boards.lockForPostWrite(access.board().id());
     // 권한을 확인한 뒤 지워졌으면 충돌이 아니라 없음이다.
+    BoardRepository.NoticeFeatures features =
+        boards.lockForPostWrite(access.board().id()).orElseThrow(BoardPostNotFoundException::new);
     BoardPostRepository.Content before =
         posts.lockContent(postId).orElseThrow(BoardPostNotFoundException::new);
     if (before.version() != request.version()) {
@@ -148,20 +181,68 @@ public class BoardPostService {
         request.attachmentFileIds() == null
             ? current
             : BoardAttachmentService.normalize(request.attachmentFileIds());
-    if (before.title().equals(request.title())
-        && before.body().equals(request.body())
-        && current.equals(wanted)) {
+    PostNotice stored = new PostNotice(before.mustReadUntil(), before.pinnedUntil());
+    PostNotice notice = request.notice() == null ? stored : request.notice();
+    requireValidNotice(features, stored, notice);
+    boolean contentChanged =
+        !before.title().equals(request.title())
+            || !before.body().equals(request.body())
+            || !current.equals(wanted);
+    boolean noticeChanged = !notice.equals(stored);
+    if (!contentChanged && !noticeChanged) {
       return detail(postId, access.board(), userId);
     }
-    if (!posts.updateIfVersion(postId, request.version(), request.title(), request.body())) {
+    boolean saved =
+        contentChanged
+            ? posts.updateIfVersion(postId, request.version(), request.title(), request.body())
+            : posts.bumpVersion(postId, request.version());
+    if (!saved) {
       throw new BoardPostConflictException();
     }
-    // 제목·본문만 바뀐 저장은 첨부를 다시 쓰지 않는다.
-    if (!current.equals(wanted)) {
-      attachments.sync(postId, userId, wanted);
+    if (noticeChanged) {
+      posts.updateNotice(postId, notice.mustReadUntil(), notice.pinnedUntil());
+      // 필독을 켜면(날짜를 새로 넣거나 바꾸면) 고친 사람이 아니라 글쓴이가 확인된 것으로 둔다.
+      Long authorId = access.post().authorId();
+      if (authorId != null
+          && notice.mustReadUntil() != null
+          && !notice.mustReadUntil().equals(stored.mustReadUntil())) {
+        confirmations.confirm(postId, authorId);
+      }
     }
-    images.sync(access.board().id(), postId, userId, request.body());
+    if (contentChanged) {
+      // 제목·본문만 바뀐 저장은 첨부를 다시 쓰지 않는다.
+      if (!current.equals(wanted)) {
+        attachments.sync(postId, userId, wanted);
+      }
+      images.sync(access.board().id(), postId, userId, request.body());
+    }
     return detail(postId, access.board(), userId);
+  }
+
+  /** 필독·고정 날짜는 바뀔 때만 확인한다 — 켜려면 게시판 기능이 켜져 있고 오늘(KST) 이후여야 한다. 끄는 것은 늘 된다(WP-3167). */
+  private static void requireValidNotice(
+      BoardRepository.NoticeFeatures features, PostNotice before, PostNotice after) {
+    requireValidDate(
+        features.mustReadEnabled(),
+        "이 게시판은 필독 지정을 쓰지 않습니다",
+        before.mustReadUntil(),
+        after.mustReadUntil());
+    requireValidDate(
+        features.pinEnabled(), "이 게시판은 상단 고정을 쓰지 않습니다", before.pinnedUntil(), after.pinnedUntil());
+  }
+
+  /** 날짜 한 칸의 확인 — 그대로거나 끄는 값은 통과, 새로 넣은 값은 기능이 켜져 있고 오늘 이후여야 한다. */
+  private static void requireValidDate(
+      boolean enabled, String disabledMessage, LocalDate before, LocalDate after) {
+    if (after == null || after.equals(before)) {
+      return;
+    }
+    if (!enabled) {
+      throw new IllegalArgumentException(disabledMessage);
+    }
+    if (after.isBefore(BoardDates.today())) {
+      throw new IllegalArgumentException("끝 날짜는 오늘 이후로 골라 주세요");
+    }
   }
 
   /** 글 지우기 — 파일에 만료를 먼저 건다(정션이 CASCADE 로 사라지면 파일을 찾을 길이 없다). */
@@ -229,14 +310,18 @@ public class BoardPostService {
   private PageResponse<PostRow> response(BoardPostRepository.Slice slice, int page, int size) {
     Map<Long, PersonRef> authors =
         people.byIds(slice.rows().stream().map(BoardPostRepository.ListRow::authorId).toList());
+    Map<Long, BoardReadStatusService.Counts> counts = readStatus.counts(slice.rows());
     List<PostRow> rows =
-        slice.rows().stream().map(r -> row(r, PersonRefs.of(authors, r.authorId()))).toList();
+        slice.rows().stream()
+            .map(r -> row(r, PersonRefs.of(authors, r.authorId()), counts.get(r.id())))
+            .toList();
     return new PageResponse<>(
         rows, page, size, slice.total(), (int) Math.ceil((double) slice.total() / size));
   }
 
   /** 목록 한 줄의 응답. */
-  private static PostRow row(BoardPostRepository.ListRow r, PersonRef author) {
+  private static PostRow row(
+      BoardPostRepository.ListRow r, PersonRef author, BoardReadStatusService.Counts counts) {
     BoardPostExcerpt.Excerpt excerpt = BoardPostExcerpt.of(r.boardId(), r.bodyHead());
     return new PostRow(
         r.id(),
@@ -251,15 +336,25 @@ public class BoardPostService {
         r.hasAttachment(),
         r.bookmarked(),
         excerpt.summary(),
-        excerpt.coverImageUrl());
+        excerpt.coverImageUrl(),
+        r.mustRead(),
+        r.pinned(),
+        counts == null ? null : counts.read(),
+        counts == null ? null : counts.target());
   }
 
   private PostDetail detail(long postId, BoardRow board, long userId) {
     BoardPostRepository.DetailRow found =
-        posts.findDetail(postId, userId).orElseThrow(BoardPostNotFoundException::new);
+        posts
+            .findDetail(postId, userId, BoardDates.today())
+            .orElseThrow(BoardPostNotFoundException::new);
     BoardPostRepository.ListRow r = found.row();
     PersonRef author =
         PersonRefs.of(people.byIds(Collections.singletonList(r.authorId())), r.authorId());
+    BoardReadStatusService.Counts counts = readStatus.counts(List.of(r)).get(postId);
+    OffsetDateTime confirmedAt = confirmations.confirmedAt(postId, userId).orElse(null);
+    boolean canConfirm =
+        r.mustRead() && confirmedAt == null && confirmations.isTarget(board.id(), userId);
     return new PostDetail(
         r.id(),
         r.boardId(),
@@ -280,7 +375,16 @@ public class BoardPostService {
         found.edited(),
         canEdit(r.authorId(), board, userId),
         board.commentsEnabled(),
-        new PostDetail.BoardRef(board.id(), board.name(), board.scope(), board.departmentName()));
+        new PostDetail.BoardRef(board.id(), board.name(), board.scope(), board.departmentName()),
+        r.mustRead(),
+        r.pinned(),
+        counts == null ? null : counts.read(),
+        counts == null ? null : counts.target(),
+        found.mustReadUntil(),
+        found.pinnedUntil(),
+        canConfirm,
+        confirmedAt,
+        BoardReadStatusService.canViewReadStatus(found, board, userId));
   }
 
   /** 본문 멘션 토큰의 사용자. 토큰은 누구나 쓸 수 있고 사용자 표는 워크스페이스를 가리지 않으므로, 이 워크스페이스 구성원(정지 포함)만 싣는다. */

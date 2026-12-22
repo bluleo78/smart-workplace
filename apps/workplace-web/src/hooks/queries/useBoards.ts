@@ -47,9 +47,12 @@ export function useCanCreateBoard() {
 /**
  * 목록을 뺀 게시판 캐시(상세·글 목록·최근·북마크)를 버린다 — 저장·삭제 뒤에는 이름·읽기 범위가 달라져 옛 값을 잠깐이라도 보이지 않게.
  * 다시 받지 않고 버리기만 해서, 떠나는 화면이 삭제·접근 불가 게시판을 다시 부르지 않는다.
+ * 확인할 필독(WP-3167)은 사이드바에 늘 떠 있어 버리면 옛 배지가 남으므로 버리지 않고 다시 받는다.
  */
 function dropBoardData(queryClient: QueryClient) {
-  queryClient.removeQueries({ queryKey: boardKeys.all, predicate: (query) => query.queryKey[1] !== 'list' })
+  const kept: unknown[] = [boardKeys.list()[1], boardKeys.mustReadAll()[1]]
+  queryClient.removeQueries({ queryKey: boardKeys.all, predicate: (query) => !kept.includes(query.queryKey[1]) })
+  void queryClient.invalidateQueries({ queryKey: boardKeys.mustReadAll() })
 }
 
 /** 저장한 뒤 내가 읽을 수 있는지 — 목록을 새로 받아 본다. 목록을 못 받으면 저장은 됐으므로 읽을 수 있다고 보고 게시판 화면의 조회에 맡긴다. */

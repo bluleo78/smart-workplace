@@ -5,6 +5,7 @@ import {
   ClipboardList,
   type LucideIcon,
   Mail,
+  Megaphone,
   MessageSquare,
   Zap,
 } from 'lucide-react'
@@ -12,13 +13,14 @@ import { type ComponentType } from 'react'
 
 import { AiIcon } from '@/components/ai/AiIcon'
 
-// WP-2076 — 대시보드 본문 여덟 개를 lazy + Suspense 대신 정적으로 받는다. 홈이 첫 화면이라 본문은 곧바로 필요하고,
+// WP-2076 — 대시보드 본문 아홉 개를 lazy + Suspense 대신 정적으로 받는다. 홈이 첫 화면이라 본문은 곧바로 필요하고,
 // 늦게 끝나면 카드 틀(Suspense 폴백 Skeleton h-20 = 80px — EntryBody)이 먼저 그려진 뒤 본문이 올라가 아래 카드가
 // 한 번에 밀리며 CLS 를 만든다 (실측: 본문 청크 그래프 550ms > 레이아웃 조회 30ms — 미리 받기를 늦춰도 이기지 못한다).
 // 정적 import 면 카드는 본문과 같은 렌더에서 처음부터 그려지고, 이후 로딩·데이터 전환은 각 본문의 스켈레톤·min-h 가 잡는다.
 // (Suspense 는 이제 카탈로그 본문만 감싼다 — 시스템 본문에는 지연 로딩이 없다, WP-2076 리뷰 후속 ④)
 import CalendarTodayBody from './dashboard/CalendarTodayBody'
 import ConversationsBody from './dashboard/ConversationsBody'
+import MustReadPostsBody, { MustReadPostsCount } from './dashboard/MustReadPostsBody'
 import MyTasksBody from './dashboard/MyTasksBody'
 import NotificationsBody from './dashboard/NotificationsBody'
 import PriorityQuadrantBody from './dashboard/PriorityQuadrantBody'
@@ -27,6 +29,7 @@ import SynthesisBody from './dashboard/SynthesisBody'
 import UnreadMailBody from './dashboard/UnreadMailBody'
 import {
   CalendarTodaySummary,
+  MustReadPostsSummary,
   MyTasksSummary,
   NotificationsSummary,
   PriorityQuadrantSummary,
@@ -63,6 +66,8 @@ export interface DashboardWidget {
   // #브레인스토밍 2026-07-02: 카운트 스트립·2x2 분면·가로 버튼처럼 1/3 폭에 찌그러지는 위젯용 —
   // true 면 lg:col-span-3(그리드 전체 폭). tall 과 독립적으로 조합 가능.
   wide?: boolean
+  // 제목 옆에 늘 다는 배지(자체 훅) — 데스크톱 보기 카드와 모바일 보기 카드의 머리가 그린다.
+  HeaderBadge?: ComponentType
   // 모바일 표시(WP-142) — 본문형(접기 가능)인지 타일형(한 줄)인지 + 접힘·타일 요약 한 줄.
   mobile: MobileWidgetDef
 }
@@ -136,6 +141,16 @@ const dashboardRegistry: Record<string, DashboardWidget> = {
     Component: QuickActionsBody,
     wide: true,
     mobile: { body: true, Summary: QuickActionsSummary },
+  },
+  must_read_posts: {
+    type: 'must_read_posts',
+    title: '확인하지 않은 필독',
+    description: '아직 확인하지 않은 게시판 필독 글을 보여줍니다.',
+    icon: Megaphone,
+    Component: MustReadPostsBody,
+    HeaderBadge: MustReadPostsCount,
+    deepLink: '/board/must-read',
+    mobile: { body: true, Summary: MustReadPostsSummary },
   },
   priority_quadrant: {
     type: 'priority_quadrant',

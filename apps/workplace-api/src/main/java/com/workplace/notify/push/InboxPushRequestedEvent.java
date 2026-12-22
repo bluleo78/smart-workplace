@@ -34,10 +34,13 @@ public record InboxPushRequestedEvent(
     String actorLabel,
     Long boardPostId) {
 
-  /** 게시판 새 글 알림(WP-3158) — 가리키는 대상은 boardPostId 하나다. */
+  /** 게시판 글 알림(새 글 WP-3158·필독 다시 알림 WP-3167) — 가리키는 대상은 boardPostId 하나다. */
   public static InboxPushRequestedEvent boardPost(
-      long tenantId, List<Long> recipientIds, long actorId, long boardPostId) {
-    NotificationType type = NotificationType.BOARD_POST_CREATED;
+      long tenantId,
+      NotificationType type,
+      List<Long> recipientIds,
+      long actorId,
+      long boardPostId) {
     return new InboxPushRequestedEvent(
         tenantId,
         type,
@@ -56,7 +59,7 @@ public record InboxPushRequestedEvent(
         boardPostId);
   }
 
-  /** boardPostId 없이 만드는 생성자 — 게시판 새 글이 아닌 알림용. */
+  /** boardPostId 없이 만드는 생성자 — 게시판 글 알림이 아닌 알림용. */
   public InboxPushRequestedEvent(
       long tenantId,
       NotificationType type,

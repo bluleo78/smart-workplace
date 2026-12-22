@@ -86,6 +86,26 @@ public final class BoardAccess {
                     b.SCOPE.eq("MEMBERS").and(direct.or(underMemberGroup.apply(b))))));
   }
 
+  /**
+   * 사람(userId) 한 명이 필독 대상인가(WP-3167) — 범위 안의 활성 사람. {@link #activeHumansInScope} 와 같은 정의를 한 사람에게 묻는
+   * 것이라 AI 와 범위 밖 관리자는 거짓이다.
+   */
+  public static Condition activeHumanInScope(Field<Long> boardId, Field<Long> userId) {
+    Board b = BOARD.as("ba_ih_b");
+    User u = USER.as("ba_ih_u");
+    Membership ms = MEMBERSHIP.as("ba_ih_ms");
+    return DSL.exists(
+        DSL.selectOne()
+            .from(b)
+            .join(ms)
+            .on(WorkspaceActive.join(ms, userId, b.TENANT_ID))
+            .join(u)
+            .on(u.ID.eq(ms.USER_ID))
+            .where(b.ID.eq(boardId))
+            .and(activeHuman(u, ms))
+            .and(inScope(b.ID, userId)));
+  }
+
   /** 사람(userId)이 게시판 관리자로 지정돼 있는가. */
   public static Condition isAdmin(Field<Long> boardId, Field<Long> userId) {
     BoardAdmin a = BOARD_ADMIN.as("ba_ad_a");
@@ -188,9 +208,13 @@ public final class BoardAccess {
         .join(u)
         .on(u.ID.eq(ms.USER_ID))
         .where(b.ID.eq(boardId))
-        .and(u.KIND.eq(UserKind.HUMAN))
-        .and(WorkspaceActive.condition(u, ms))
+        .and(activeHuman(u, ms))
         .and(withAdmins ? included.or(isAdmin(b.ID, u.ID)) : included);
+  }
+
+  /** 활성 사람(AI 제외) — 한 사람 판정과 명단이 함께 쓴다(WP-3167). */
+  private static Condition activeHuman(User u, Membership ms) {
+    return u.KIND.eq(UserKind.HUMAN).and(WorkspaceActive.condition(u, ms));
   }
 
   /** 이 워크스페이스의 활성({@link WorkspaceActive}) 구성원인가 — 사람·AI 를 가리지 않는다. */

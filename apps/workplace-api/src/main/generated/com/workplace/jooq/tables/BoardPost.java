@@ -11,12 +11,14 @@ import com.workplace.jooq.tables.Board.BoardPath;
 import com.workplace.jooq.tables.BoardBookmark.BoardBookmarkPath;
 import com.workplace.jooq.tables.BoardComment.BoardCommentPath;
 import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
+import com.workplace.jooq.tables.BoardPostConfirmation.BoardPostConfirmationPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Notification.NotificationPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.BoardPostRecord;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -128,6 +130,21 @@ public class BoardPost extends TableImpl<BoardPostRecord> {
      */
     public final TableField<BoardPostRecord, Boolean> EDITED = createField(DSL.name("edited"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
 
+    /**
+     * The column <code>public.board_post.must_read_until</code>.
+     */
+    public final TableField<BoardPostRecord, LocalDate> MUST_READ_UNTIL = createField(DSL.name("must_read_until"), SQLDataType.LOCALDATE, this, "");
+
+    /**
+     * The column <code>public.board_post.pinned_until</code>.
+     */
+    public final TableField<BoardPostRecord, LocalDate> PINNED_UNTIL = createField(DSL.name("pinned_until"), SQLDataType.LOCALDATE, this, "");
+
+    /**
+     * The column <code>public.board_post.last_reminded_on</code>.
+     */
+    public final TableField<BoardPostRecord, LocalDate> LAST_REMINDED_ON = createField(DSL.name("last_reminded_on"), SQLDataType.LOCALDATE, this, "");
+
     private BoardPost(Name alias, Table<BoardPostRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -197,7 +214,7 @@ public class BoardPost extends TableImpl<BoardPostRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_BOARD_POST_AUTHOR, Indexes.IDX_BOARD_POST_TENANT);
+        return Arrays.asList(Indexes.IDX_BOARD_POST_AUTHOR, Indexes.IDX_BOARD_POST_MUST_READ, Indexes.IDX_BOARD_POST_TENANT);
     }
 
     @Override
@@ -295,6 +312,19 @@ public class BoardPost extends TableImpl<BoardPostRecord> {
         return _boardPostAttachment;
     }
 
+    private transient BoardPostConfirmationPath _boardPostConfirmation;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_confirmation</code> table
+     */
+    public BoardPostConfirmationPath boardPostConfirmation() {
+        if (_boardPostConfirmation == null)
+            _boardPostConfirmation = new BoardPostConfirmationPath(this, null, Keys.BOARD_POST_CONFIRMATION__BOARD_POST_CONFIRMATION_POST_ID_FKEY.getInverseKey());
+
+        return _boardPostConfirmation;
+    }
+
     private transient BoardPostImagePath _boardPostImage;
 
     /**
@@ -319,6 +349,22 @@ public class BoardPost extends TableImpl<BoardPostRecord> {
             _notification = new NotificationPath(this, null, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_ID_FKEY.getInverseKey());
 
         return _notification;
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the <code>public.user</code>
+     * table, via the <code>board_bookmark_user_id_fkey</code> key
+     */
+    public UserPath boardBookmarkUserIdFkey() {
+        return boardBookmark().user();
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the <code>public.user</code>
+     * table, via the <code>board_post_confirmation_user_id_fkey</code> key
+     */
+    public UserPath boardPostConfirmationUserIdFkey() {
+        return boardPostConfirmation().user();
     }
 
     @Override

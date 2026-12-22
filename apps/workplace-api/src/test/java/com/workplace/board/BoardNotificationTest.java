@@ -261,7 +261,7 @@ class BoardNotificationTest extends IntegrationTestBase {
     member(baseDsl, boardId, reader);
     long postId = publish(boardId, author, "점검 안내");
 
-    posts.update(postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L));
+    posts.update(postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L, null));
 
     assertThat(created()).hasSize(1);
     assertThat(recipients(postId)).containsExactly(reader);
@@ -326,7 +326,7 @@ class BoardNotificationTest extends IntegrationTestBase {
   }
 
   private static SavePostRequest request(String title) {
-    return new SavePostRequest(title, "본문", null, null);
+    return new SavePostRequest(title, "본문", null, null, null);
   }
 
   private List<BoardPostCreatedEvent> created() {

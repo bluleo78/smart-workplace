@@ -63,6 +63,7 @@ export interface GroupedNotifs {
 // 새 앱 연결(WP-1686)은 내가 한 일이 아니면 바로 끊어야 하므로 행동 필요.
 // 워크플로우 되돌림 한도(WP-1985)는 같은 노드를 계속 오가는 AI 작업을 사람이 확인해야 하므로 행동 필요.
 // 메일 보내기 실패(WP-1786)는 내 메일이 나가지 않았으니 고쳐 다시 보내거나 보낸편지함을 확인해야 하므로 행동 필요.
+// 필독 다시 알림(WP-3167)은 글을 읽고 확인을 눌러야 하므로 행동 필요.
 // COMMENTED 는 담당자∪워처 공통 수신이라 "나를 멘션"인지 구분 불가 → 보수적으로 updates.
 export function notifSection(n: NotificationResponse): NotifSection {
   // 나를 호출한 알림(코멘트 멘션 WP-650·이슈 챗 멘션·AI 질문 WP-452)은 홈 「멘션」과 같은 판정(isMentionLike)을 쓴다 — 두 곳이 갈리지 않게(WP-1092).
@@ -82,6 +83,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     isOAuthAppConnectedType(n) || // WP-1686
     isMailSendFailedType(n) || // WP-1786
     isMailTodoDelayedType(n) || // WP-2394 답이 늦은 일 — 다시 연락해야 함
+    n.type === "BOARD_POST_REMINDED" || // WP-3167
     isMentionLike(n)
     ? "mine"
     : "updates";
@@ -105,7 +107,7 @@ function groupKey(n: NotificationResponse): string {
     return n.mailDraftId != null ? `mail-draft:${n.mailDraftId}` : `id:${n.id}`;
   // 회신 대기 지연(WP-2394)은 이슈 키가 없어 한 줄로 묶는다 — 여러 할 일이 지연돼도 「회신 대기 지연 N건」 한 행(누르면 담은 할 일 목록).
   if (isMailTodoDelayedType(n)) return "mail-todo-delayed";
-  // 게시판 새 글(WP-3158)은 글마다 한 줄.
+  // 게시판 알림(새 글 WP-3158·확인 요청 WP-3167)은 글마다 한 줄.
   if (isBoardPostType(n))
     return n.boardPostId != null ? `board-post:${n.boardPostId}` : `id:${n.id}`;
   // 노트 공유 알림(WP-579)은 같은 노트라도 유형별로 따로 둔다 — 접근 요청(행동 필요·공유 창을 여는 딥링크)이 공유받음과 한 줄로 섞이지 않게.
@@ -164,6 +166,7 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "WIKI_SHARED",
   "WIKI_SHARE_ACCESS_APPROVED",
   "BOARD_POST_CREATED", // WP-3158
+  "BOARD_POST_REMINDED", // WP-3167
   "PERSONAL_ASSISTANT_REVOKED", // WP-1170
   "AI_ASSISTANT_LIMIT_WAIT", // WP-2108
   "AGENT_NODE_DISK", // WP-2361
@@ -221,6 +224,7 @@ function deltaSummary(group: NotificationResponse[]): string {
     else if (t === "WIKI_SHARED") parts.push("노트 공유");
     else if (t === "WIKI_SHARE_ACCESS_APPROVED") parts.push("접근 승인");
     else if (t === "BOARD_POST_CREATED") parts.push("새 글"); // WP-3158 — 글마다 한 줄이라 건수를 붙이지 않는다
+    else if (t === "BOARD_POST_REMINDED") parts.push("확인 요청"); // WP-3167
     else if (t === "PERSONAL_ASSISTANT_REVOKED")
       parts.push(c > 1 ? `개인 비서 연결 해제 ${c}건` : "개인 비서 연결 해제"); // WP-1170
     else if (t === "AI_ASSISTANT_LIMIT_WAIT")

@@ -25,10 +25,10 @@ function renderList(canManage: boolean, extra: HttpHandler[] = [], listLayout: '
     {
       path: '/board/1',
       handlers: [
+        ...extra,
         http.get('/api/v1/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
         http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail({ canManage, listLayout }))),
         http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage([createBoardPostRow({ commentCount: 3 })]))),
-        ...extra,
       ],
     },
   )
@@ -77,4 +77,38 @@ test('카드 게시판은 모바일에서도 카드 목록이다', async () => {
   const list = await screen.findByRole('list', { name: '게시글 목록' })
   expect(list).toHaveAttribute('data-layout', 'card')
   expect(within(list).getByRole('link')).toHaveTextContent('새로 합류한 분들을 소개합니다.')
+})
+
+test('모바일 카드도 고정 핀·필독 배지·읽음 수를 보인다(WP-3167)', async () => {
+  const post = createBoardPostRow({ title: '고정 필독', mustRead: true, pinned: true, readCount: 41, targetCount: 58 })
+  renderList(false, [http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage([post])))], 'CARD')
+  const card = within(await screen.findByRole('list', { name: '게시글 목록' })).getByRole('link')
+  expect(within(card).getByText('상단 고정')).toHaveClass('sr-only')
+  expect(within(card).getByText('필독')).toBeInTheDocument()
+  expect(within(card).getByText('고정 필독')).toHaveClass('font-semibold')
+  expect(card).toHaveTextContent('읽음 41/58')
+})
+
+test('모바일 행도 고정 핀·필독 배지·굵은 제목을 보이고 조회 자리에 읽음 수를 쓴다(WP-3167)', async () => {
+  renderList(false, [
+    http.get('/api/v1/boards/:id/posts', () =>
+      HttpResponse.json(
+        createPostPage([
+          createBoardPostRow({ id: 201, title: '고정 필독', mustRead: true, pinned: true, readCount: 41, targetCount: 58 }),
+          createBoardPostRow({ id: 202, title: '보통 글' }),
+        ]),
+      ),
+    ),
+  ])
+  const list = await screen.findByRole('list', { name: '게시글 목록' })
+  const [first, second] = within(list).getAllByRole('link')
+  expect(within(first).getByText('상단 고정')).toHaveClass('sr-only')
+  expect(first).toHaveTextContent('필독')
+  expect(within(first).getByText('고정 필독')).toHaveClass('font-semibold')
+  expect(first).toHaveTextContent('읽음 41/58')
+  expect(first).not.toHaveTextContent('조회')
+  expect(within(second).queryByText('상단 고정')).not.toBeInTheDocument()
+  expect(within(second).queryByText('필독')).not.toBeInTheDocument()
+  expect(within(second).getByText('보통 글')).not.toHaveClass('font-semibold')
+  expect(second).toHaveTextContent('조회 32')
 })
