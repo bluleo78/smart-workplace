@@ -11,14 +11,20 @@ import { createContext, useContext } from 'react'
  * save — 붙이기 직전(묶음의 setState 바로 전) 지금 맨 위 행(붙을 자리 바로 아래)의 화면 위치를 잰다. 스크롤 이벤트를 기다리지 않고
  *        지금 위치를 읽어, 같은 프레임에 사용자가 막 움직인 위치도 놓치지 않는다.
  * restore — 붙은 커밋의 레이아웃 이펙트에서 그 행이 밀린 만큼 scrollTop 을 더한다. save 없이 부르면 아무것도 하지 않는다.
+ * underfilled — 지금 그려진 행이 스크롤 영역을 못 채우는가(WP-3214). 못 채우면 scrollTop 0 이라 Chromium 이 앵커링을 안 해,
+ *        나중에 위에 붙는 묶음의 수동 보정이 레이아웃 시프트로 잡힌다 — 페인트 전에 더 그려 영역을 넘기게 하는 판정이다.
+ *        영역 밖(NOOP)이거나 숨겨져 높이가 0 이면 false.
+ *        node — 부르는 쪽(목록)이 자기 DOM 노드를 넘긴다. 영역과 같은 커밋에 처음 마운트될 때(캐시된 채널로 앱 안 이동)는 자식의
+ *        레이아웃 이펙트가 부모 영역 div 의 ref 부착보다 먼저 돌아 영역 ref 가 아직 비어 있다 — 노드의 조상에서 영역을 찾아 쓴다.
  */
 export interface ScrollDistanceKeeper {
   save: () => void
   restore: () => void
+  underfilled: (node?: Element | null) => boolean
 }
 
 const noop = () => {}
-const NOOP_KEEPER: ScrollDistanceKeeper = { save: noop, restore: noop }
+const NOOP_KEEPER: ScrollDistanceKeeper = { save: noop, restore: noop, underfilled: () => false }
 
 export const MessageScrollContext = createContext<ScrollDistanceKeeper>(NOOP_KEEPER)
 

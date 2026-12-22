@@ -217,8 +217,12 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
   // 묶음이 위에 붙어도 보던 위치를 지킨다(WP-2550 리뷰 후속, 까닭은 messageScrollContext.ts) — 묶음 setState 직전에 재고(save),
   // 묶음이 붙은 이 커밋의 레이아웃 이펙트(페인트 전)에서 되돌린다(restore). 재 두지 않은 커밋이면 restore 는 아무것도 하지 않는다.
   const scrollKeeper = useScrollDistanceKeeper()
+  // 목록 DOM 노드 — 영역과 같은 커밋에 마운트될 때 영역 ref 가 비어 있어도 underfilled 가 조상에서 영역을 찾게 넘긴다(WP-3214).
+  // 내 ref 는 내 레이아웃 이펙트보다 먼저 붙는다.
+  const listNodeRef = useRef<HTMLElement | null>(null)
   const { hidden, complete, fromStart } = useProgressiveRows(ordered.length, progressive, {
     beforeChunk: scrollKeeper.save,
+    needsMore: () => scrollKeeper.underfilled(listNodeRef.current),
     fromStart: progressiveFromStart,
   })
   const visibleRows = fromStart ? ordered.slice(0, ordered.length - hidden) : ordered.slice(hidden)
@@ -313,6 +317,7 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
   const rovingRef = useRovingMessageRows({ enabled: !touchShell, resetKey: rovingKey ?? channelId })
   const listRef = useCallback(
     (node: HTMLElement | null) => {
+      listNodeRef.current = node
       rescueRef(node)
       rovingRef(node)
     },

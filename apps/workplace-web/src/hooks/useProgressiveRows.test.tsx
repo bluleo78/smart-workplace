@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PROGRESSIVE_CHUNK_ROWS, PROGRESSIVE_INITIAL_ROWS, useProgressiveRows } from './useProgressiveRows';
+import { MAX_SYNC_REVEAL_ROUNDS, PROGRESSIVE_CHUNK_ROWS, PROGRESSIVE_INITIAL_ROWS, useProgressiveRows } from './useProgressiveRows';
 
 /** 한 묶음 진행 — rAF 한 번 + setTimeout(0) 한 번을 돌린다. */
 function step(): void {
@@ -91,5 +91,62 @@ describe('useProgressiveRows', () => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // WP-3214: 첫 묶음이 영역을 못 채우면 페인트 전(타이머 없이)에 더 드러낸다.
+  describe('needsMore', () => {
+    it('참이면 페인트 전(타이머 없이) 한 묶음씩 더 드러내고, 이후는 기존 예약이 잇는다', () => {
+      const needsMore = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+      const { result } = renderHook(() => useProgressiveRows(50, true, { needsMore }));
+      expect(result.current.hidden).toBe(15);
+      step();
+      expect(result.current.hidden).toBe(5);
+    });
+
+    it('넘치면 더 드러내지 않는다', () => {
+      const { result } = renderHook(() => useProgressiveRows(50, true, { needsMore: () => false }));
+      expect(result.current.hidden).toBe(35);
+    });
+
+    it('다 드러내도 못 채우면 hidden 0 에서 멈춘다', () => {
+      const { result } = renderHook(() => useProgressiveRows(40, true, { needsMore: () => true }));
+      expect(result.current.hidden).toBe(0);
+      expect(result.current.complete).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('fromStart 에서도 같은 판정', () => {
+      const needsMore = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+      const { result } = renderHook(() => useProgressiveRows(50, true, { needsMore, fromStart: true }));
+      expect(result.current.hidden).toBe(15);
+      expect(result.current.fromStart).toBe(true);
+    });
+
+    it('needsMore 가 늘 참이어도 동기 라운드는 상한에서 멈추고 나머지는 타이머로 드러난다', () => {
+      const needsMore = vi.fn().mockReturnValue(true);
+      const { result } = renderHook(() => useProgressiveRows(200, true, { needsMore }));
+      // 185 숨김에서 상한(5)만큼만 동기로 줄고 던지지 않는다.
+      expect(result.current.hidden).toBe(185 - MAX_SYNC_REVEAL_ROUNDS * PROGRESSIVE_CHUNK_ROWS);
+      expect(needsMore).toHaveBeenCalledTimes(MAX_SYNC_REVEAL_ROUNDS);
+      step();
+      expect(result.current.hidden).toBe(185 - (MAX_SYNC_REVEAL_ROUNDS + 1) * PROGRESSIVE_CHUNK_ROWS);
+    });
+
+    it('한 번 찼다고 판정되면 이후 묶음에서는 needsMore 를 다시 부르지 않는다', () => {
+      const needsMore = vi.fn().mockReturnValue(false);
+      const { result } = renderHook(() => useProgressiveRows(50, true, { needsMore }));
+      expect(needsMore).toHaveBeenCalledTimes(1);
+      step();
+      step();
+      expect(result.current.hidden).toBe(15);
+      expect(needsMore).toHaveBeenCalledTimes(1);
+    });
+
+    it('동기 드러내기에서는 beforeChunk 를 부르지 않는다', () => {
+      const beforeChunk = vi.fn();
+      const needsMore = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+      renderHook(() => useProgressiveRows(50, true, { beforeChunk, needsMore }));
+      expect(beforeChunk).not.toHaveBeenCalled();
+    });
   });
 });

@@ -3,7 +3,7 @@
 // 실제 기하(밀림 px)는 E2E @layout(message-history-pagination.spec.ts)이 재고, 여기서는 호출 시점·횟수만 본다.
 import { act, render, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { server } from '@/test/msw/server'
@@ -53,6 +53,7 @@ describe('MessageList — 묶음이 붙을 때 보던 위치 되돌리기', () =
         saved.push(document.querySelector('[data-message-id]')?.getAttribute('data-message-id') ?? null)
       }),
       restore: vi.fn(() => order.push('restore')),
+      underfilled: () => false,
     }
     renderScreen(
       <MessageScrollContext value={keeper}>
@@ -76,7 +77,7 @@ describe('MessageList — 묶음이 붙을 때 보던 위치 되돌리기', () =
   })
 
   test('나눠 그리지 않으면 재지 않는다', () => {
-    const keeper = { save: vi.fn(), restore: vi.fn() }
+    const keeper = { save: vi.fn(), restore: vi.fn(), underfilled: () => false }
     renderScreen(
       <MessageScrollContext value={keeper}>
         <MessageList channelId={CHANNEL_ID} currentUserId={1} members={members} messages={makeMessages(50)} />
@@ -186,5 +187,62 @@ describe('MessageScrollArea — 위치 지키기(save·restore)', () => {
     box.top = 900
     keeper().restore()
     expect(area.scrollTop).toBe(200)
+  })
+})
+
+describe('MessageScrollArea — underfilled(WP-3214)', () => {
+  test.each([
+    [783, 600, true],
+    [783, 783, true],
+    [783, 1224, false],
+    [0, 0, false],
+  ])('clientHeight %i · scrollHeight %i → %s', (clientHeight, scrollHeight, expected) => {
+    let keeper: ScrollDistanceKeeper | null = null
+    function Probe() {
+      keeper = useScrollDistanceKeeper()
+      return <div />
+    }
+    render(
+      <MessageScrollArea depKey="k">
+        <Probe />
+      </MessageScrollArea>,
+    )
+    const area = screen.getByTestId('message-scroll-area')
+    Object.defineProperty(area, 'clientHeight', { configurable: true, value: clientHeight })
+    Object.defineProperty(area, 'scrollHeight', { configurable: true, value: scrollHeight })
+    expect(keeper!.underfilled()).toBe(expected)
+  })
+})
+
+describe('MessageScrollArea — underfilled 영역 ref 미부착(WP-3214)', () => {
+  test('자식의 레이아웃 이펙트(영역 ref 부착 전)에서도 넘긴 노드의 조상에서 영역을 찾아 판정한다', () => {
+    // 영역과 같은 커밋에 목록이 처음 마운트되는 상황 — React 는 자식 레이아웃 이펙트를 부모 div 의 ref 부착보다 먼저 돌린다.
+    // jsdom 은 기하가 0 이라 프로토타입에 가짜 높이를 잠깐 건다(영역·자식 모두 783 = 못 채움).
+    const proto = HTMLElement.prototype
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 783 })
+    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => 783 })
+    let result: boolean | null = null
+    let withoutNode: boolean | null = null
+    function Probe() {
+      const keeper = useScrollDistanceKeeper()
+      const nodeRef = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        result = keeper.underfilled(nodeRef.current)
+        withoutNode = keeper.underfilled()
+      }, [keeper])
+      return <div ref={nodeRef} />
+    }
+    try {
+      render(
+        <MessageScrollArea depKey="k">
+          <Probe />
+        </MessageScrollArea>,
+      )
+    } finally {
+      delete (proto as unknown as Record<string, unknown>).clientHeight
+      delete (proto as unknown as Record<string, unknown>).scrollHeight
+    }
+    expect(withoutNode).toBe(false)
+    expect(result).toBe(true)
   })
 })
