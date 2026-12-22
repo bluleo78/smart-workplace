@@ -211,6 +211,8 @@ const TokenSettingsPage = lazy(() => import('./pages/settings/TokenSettingsPage'
 const MySharesPage = lazy(() => import('./pages/settings/MySharesPage'))
 const WikiSharingPage = lazy(() => import('./pages/admin/WikiSharingPage'))
 const WorkAppSettingsPage = lazy(() => import('./pages/settings/apps/WorkAppSettingsPage'))
+const ApprovalAppSettingsPage = lazy(() => import('./pages/settings/apps/ApprovalAppSettingsPage'))
+const ApprovalFormEditPage = lazy(() => import('./pages/settings/apps/ApprovalFormEditPage'))
 const [SettingsModuleLayout, loadSettingsLayout] = preloadableLazy(
   () => import('./components/layout/SettingsModuleLayout'),
   'SettingsModuleLayout',
@@ -486,6 +488,10 @@ export default function App() {
                     {/* 앱 설정(WP-887) — 앱마다 한 화면. 옛 노트 공유 주소의 리다이렉트는 아래 「호환 리다이렉트」에 있다. */}
                     <Route path="settings/apps/work" element={<WorkAppSettingsPage />} />
                     <Route path="settings/apps/wiki" element={<WikiSharingPage />} />
+                    {/* WP-3192 결재 양식 관리 — 목록과 편집 화면(forms/new·forms/:id) */}
+                    <Route path="settings/apps/approval" element={<ApprovalAppSettingsPage />} />
+                    <Route path="settings/apps/approval/forms/new" element={<ApprovalFormEditPage />} />
+                    <Route path="settings/apps/approval/forms/:id" element={<ApprovalFormEditPage />} />
                     <Route path="settings/audit-logs" element={<AuditLogListPage />} />
                     <Route path="settings/help-metrics" element={<HelpMetricsPage />} />
                     <Route path="settings/ai-status" element={<AiStatusOverviewPage />} />

@@ -63,6 +63,17 @@ describe('MemberSearchPopover — 모드별 kind 탭·조회 범위', () => {
     expect(useUserSearch).toHaveBeenLastCalledWith('', 'HUMAN')
   })
 
+  it('이미 있는 후보 라벨은 기본이 「(이미 멤버)」이고 existingLabel 로 바꿀 수 있다', () => {
+    useUserSearch.mockReturnValue({ isLoading: false, isError: false, data: { content: [{ id: 5, name: '김', username: 'kim', kind: 'HUMAN', isActive: true }] } })
+    const base = { open: true, onOpenChange: () => {}, existingMemberIds: new Set([5]), onSelect: () => {}, trigger: <button type="button">열기</button> }
+    const first = renderWithProviders(<MemberSearchPopover {...base} />)
+    expect(screen.getByText('(이미 멤버)')).toBeInTheDocument()
+    first.unmount()
+    renderWithProviders(<MemberSearchPopover {...base} existingLabel="(다른 단계에 있음)" />)
+    expect(screen.getByText('(다른 단계에 있음)')).toBeInTheDocument()
+    expect(screen.queryByText('(이미 멤버)')).not.toBeInTheDocument()
+  })
+
   it('열린 팝오버는 「멤버 선택」이라는 이름의 대화상자로 읽힌다(WP-2067)', () => {
     renderPopover({})
     expect(screen.getByRole('dialog', { name: '멤버 선택' })).toBeInTheDocument()
