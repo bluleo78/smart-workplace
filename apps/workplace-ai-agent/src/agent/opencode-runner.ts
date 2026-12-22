@@ -79,13 +79,15 @@ function poolKeyFor(i: RunnerInput, { vision, limit }: OpencodeModelSettings): s
   const limitKey = limit ? `:${limit.context}/${limit.output}` : '';
   // WP-1322: variant 를 고른 실행은 config 에 reasoning:true 가 실리므로 키를 나눈다(고르지 않은 실행과 서버를 섞지 않는다).
   const variantKey = i.thinkingEffort ? `:r` : '';
+  // WP-3187: websearch 열림 여부도 스폰 때 config 에 고정되므로 키에 넣는다 — 웹을 연 실행과 닫은 실행이 서버를 섞지 않게.
+  const webKey = i.allowWebSearch ? ':web' : '';
   // WP-1368: 시스템 프롬프트(이제 AI 별 「지시」가 맨 뒤에 실린다)도 스폰 때 config 에 고정되므로 키에 넣는다 — 관리자가 지시를 고치면
   // 옛 지시가 박힌 웜 서버를 재사용하지 않고 새 서버를 띄운다. 프롬프트 전문은 길어 sha256 앞 12자리만 쓴다(구분용이라 충분).
   const promptKey = createHash('sha256').update(i.systemPrompt).digest('hex').slice(0, 12);
   // WP-1816: MCP_RECURRING_SELF(add_issue_chat 을 싣는지)도 env 로 고정되므로 키에 넣는다 — 지금은 agentId·onBehalfOfId 에서 정해지지만,
   // 정하는 방식이 바뀌어도 AI 자신 신원 서버를 사람 대행 실행이 재사용하지 않게 명시한다.
   const selfKey = i.mcp.recurringSelfIdentity ? ':self' : '';
-  return `${i.agentId}:${i.mcp.profile}:${i.mcp.onBehalfOfId}:${i.mcp.onBehalfOfTenantId ?? '-'}:${i.model}:${String(vision)}${limitKey}${variantKey}${selfKey}:${promptKey}`;
+  return `${i.agentId}:${i.mcp.profile}:${i.mcp.onBehalfOfId}:${i.mcp.onBehalfOfTenantId ?? '-'}:${i.model}:${String(vision)}${limitKey}${variantKey}${webKey}${selfKey}:${promptKey}`;
 }
 
 // WP-2801: 세션 생성에 제목을 넘긴다 — opencode 는 제목 없는 세션의 첫 프롬프트에서 제목 생성 요청을

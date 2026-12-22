@@ -1,0 +1,209 @@
+// WP-3187 WebFetch 사내 주소 판정 — 홈 AI 비서 라우터의 웹 검색(WebFetch)이 사내망·메타데이터·Works 자신으로 나가지 못하게 막는다.
+// 모델이 적는 URL 은 신뢰할 수 없으므로 ① 스킴·포트 ② IP 리터럴(정수·16진·8진·축약 표기는 URL 이 점 표기로 정규화) ③ 사내 이름 ④ DNS 결과를 차례로 본다.
+// DNS 는 주입할 수 있게 해 테스트가 네트워크 없이 돈다. 거절 사유(reason)는 로그용 짧은 영어 코드다.
+import { promises as dnsPromises } from 'node:dns';
+import { isIP } from 'node:net';
+
+/** 훅이 모델에 돌려주는 거절 사유 문구. */
+export const WEB_FETCH_BLOCKED_REASON = '사내 주소는 읽을 수 없습니다';
+
+/** 스킴·포트로 거절할 때의 사유 문구 — 공개 주소를 「사내 주소」로 잘못 안내하지 않게 따로 둔다(WP-3187). */
+export const WEB_FETCH_PORT_REASON = '기본 포트(80·443)의 http·https 주소만 읽을 수 있습니다';
+
+/**
+ * 이 실행에서 나오지 않은 주소를 거절할 때 모델에 돌려주는 사유 문구(WP-3187).
+ * 프롬프트 주입(검색 결과·페이지 글)이 업무 자료를 공개 URL 쿼리에 실어 내보내는 것을 막으려고, WebFetch 는 사용자가 준 주소나
+ * 검색·페이지 결과에 나온 주소만 읽게 한다.
+ */
+export const WEB_FETCH_UNSEEN_REASON = '이 대화나 검색 결과에 나온 주소만 읽을 수 있습니다';
+
+/**
+ * URL 을 비교용으로 정규화한다(new URL().href — 스킴·호스트 소문자, 기본 포트·빈 경로 정리). URL 이 아니면 null.
+ * 조각(#)은 서버로 가지 않으므로 떼어, 본 주소와 조각만 다른 주소를 같은 주소로 본다.
+ */
+export function normalizeUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    url.hash = '';
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** 끝에 붙은 문장 부호(, . ; : ! ? ] ' " >)와 짝 없는 ) 를 떼어 낸다(위키 주소 Foo_(bar) 의 괄호는 보존). */
+function trimTrailing(raw: string): string {
+  let u = raw;
+  for (;;) {
+    if (/[,.;:!?\]'">]$/.test(u)) u = u.slice(0, -1);
+    else if (u.endsWith(')') && (u.match(/\(/g)?.length ?? 0) < (u.match(/\)/g)?.length ?? 0)) u = u.slice(0, -1);
+    else return u;
+  }
+}
+
+/**
+ * 자유 글(사용자 메시지, JSON 으로 직렬화한 도구 결과 포함)에서 http(s) URL 을 모두 뽑아 정규화한다.
+ * 공백·큰따옴표·꺾쇠·역슬래시(JSON 이스케이프)에서 끊고(작은따옴표는 Ender's_Game 같은 주소에 들어 있어 끊지 않는다) 끝 문장 부호를 뗀다 — 마크다운 링크 "(https://a/x)." 처럼 글에 붙어 나온
+ * 주소도 모델이 적을 주소와 같은 꼴이 되게 하려는 것이다. 한글 조사가 바로 붙은 주소("https://a/x를")는 전체와 첫 비 ASCII 글자
+ * 앞까지를 함께 모은다(어느 쪽이 진짜 주소인지 글만으로는 모른다). 중복은 한 번만.
+ */
+export function extractUrls(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/https?:\/\/[^\s"<>\\]+/gi)) {
+    const full = trimTrailing(m[0]);
+    const cut = full.search(/[\u0080-\uffff]/);
+    const ascii = cut < 0 ? full : trimTrailing(full.slice(0, cut));
+    for (const u of ascii === full ? [full] : [full, ascii]) {
+      const n = normalizeUrl(u);
+      if (n) out.add(n);
+    }
+  }
+  return [...out];
+}
+
+/** 이름 → 주소 목록 조회 함수(기본은 시스템 DNS). */
+export type LookupAll = (host: string) => Promise<{ address: string; family: number }[]>;
+
+const defaultLookup: LookupAll = (host) => dnsPromises.lookup(host, { all: true });
+
+/** Works 자신의 호스트(웹·API) — 환경 변수에서 읽어 소문자로 모은다. 없거나 파싱 실패는 건너뛴다. */
+export function worksOwnHosts(env: NodeJS.ProcessEnv = process.env): string[] {
+  const hosts: string[] = [];
+  for (const key of ['WEB_BASE_URL', 'WORKPLACE_API_BASE_URL']) {
+    const raw = env[key];
+    if (!raw) continue;
+    try {
+      hosts.push(new URL(raw).hostname.toLowerCase());
+    } catch {
+      // 깨진 값은 판정에 쓰지 않는다.
+    }
+  }
+  return hosts;
+}
+
+/**
+ * IPv4 점 표기가 막는 대역인가. 기획안 대역에 더해 공인이 아닌 특수 대역(192.0.0/24 IETF·192.0.2/24·198.51.100/24·203.0.113/24 문서용·
+ * 198.18/15 벤치마크 — 클라우드 내부에서 쓰이기도 한다)도 막는다(WP-3187 코드 리뷰).
+ */
+/** IPv6 의 16비트 두 묶음(hi·lo)을 점 표기 IPv4 로 바꾼다 — 사상·6to4 주소 안의 IPv4 판정용. */
+function v4From(hi: number, lo: number): string {
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+}
+
+function isBlockedV4(ip: string): boolean {
+  const [a, b, c] = ip.split('.').map(Number) as [number, number, number];
+  return (
+    a === 0 ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  );
+}
+
+/** IPv6 문자열을 16비트 묶음 8개로 푼다(:: 축약·끝의 점 표기 IPv4 지원). 형식이 틀리면 null. */
+function parseV6(ip: string): number[] | null {
+  let s = ip.toLowerCase();
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (dotted) {
+    const o = dotted[1]!.split('.').map(Number);
+    s = s.slice(0, -dotted[1]!.length) + ((o[0]! << 8) | o[1]!).toString(16) + ':' + ((o[2]! << 8) | o[3]!).toString(16);
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  const groups = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...tail].map((g) => parseInt(g, 16));
+  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : null;
+}
+
+/**
+ * 막는 IP 인가 — IPv4: 0/8·10/8·100.64/10·127/8·169.254/16·172.16/12·192.168/16·224 이상.
+ * IPv6: ::/96(::·::1·IPv4 호환 ::a.b.c.d)·::ffff:0:x(SIIT)·64:ff9b::/96(NAT64 — 게이트웨이가 안의 IPv4 로 보내므로 사설 대역을 탈 수 있다)·
+ * fc00::/7·fe80::/10·fec0::/10(옛 사이트 로컬)·ff00::/8(멀티캐스트). ::ffff:x 사상은 안의 IPv4 로 판정(점·16진 표기 모두). 그 밖 IPv6 은 공인으로 본다.
+ * IP 가 아닌 문자열은 안전하게 막는다.
+ */
+export function isBlockedIp(ip: string): boolean {
+  const kind = isIP(ip);
+  if (kind === 4) return isBlockedV4(ip);
+  if (kind !== 6) return true;
+  const g = parseV6(ip);
+  if (!g) return true;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return isBlockedV4(v4From(g[6]!, g[7]!));
+  }
+  // ::/96 — :: 와 ::1, IPv4 호환(::a.b.c.d)까지 통째로 막는다(공인 IPv4 를 이 꼴로 쓸 일은 없다).
+  if (g.slice(0, 6).every((x) => x === 0)) return true;
+  // ::ffff:0:a.b.c.d(SIIT 변환 주소)도 안의 IPv4 를 가리키므로 막는다.
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true;
+  // 64:ff9b::/96 NAT64 — 안의 IPv4 가 사설이어도 게이트웨이를 거쳐 닿을 수 있어 통째로 막는다.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true;
+  // 2002::/16 6to4 — 둘째·셋째 묶음이 안의 IPv4 다(2002:c0a8:0101:: = 192.168.1.1). 그 IPv4 로 판정한다.
+  if (g[0] === 0x2002) return isBlockedV4(v4From(g[1]!, g[2]!));
+  // 2001::/32 Teredo — 터널 뒤 주소를 가늠할 수 없어 통째로 막는다.
+  if (g[0] === 0x2001 && g[1] === 0) return true;
+  return (
+    (g[0]! & 0xfe00) === 0xfc00 || // fc00::/7
+    (g[0]! & 0xffc0) === 0xfe80 || // fe80::/10
+    (g[0]! & 0xffc0) === 0xfec0 || // fec0::/10
+    (g[0]! & 0xff00) === 0xff00 // ff00::/8
+  );
+}
+
+/** 사내 이름인가 — localhost·사내 접미사·점 없는 단일 이름. host 는 소문자·끝 점 제거 상태. */
+function isBlockedName(host: string): boolean {
+  return (
+    host === 'localhost' ||
+    ['.localhost', '.local', '.internal', '.svc', '.cluster.local'].some((suffix) => host.endsWith(suffix)) ||
+    !host.includes('.')
+  );
+}
+
+/**
+ * Works 자신의 호스트이거나 그 하위 도메인인가(admin.·mcp.·collab. 같은 형제 서비스가 같은 도메인 아래에 있다 — WP-3187 코드 리뷰).
+ * 비교 전에 양쪽 모두 소문자·끝 점 제거로 맞춘다.
+ */
+function isOwnHost(host: string, ownHosts: readonly string[]): boolean {
+  return ownHosts
+    .map((o) => o.toLowerCase().replace(/\.$/, ''))
+    .some((o) => o !== '' && (host === o || host.endsWith(`.${o}`)));
+}
+
+/** WebFetch 가 읽어도 되는 URL 인지 판정한다. 막으면 사유 코드를 돌려준다. */
+export async function checkWebFetchUrl(
+  raw: string,
+  opts: { lookup?: LookupAll; ownHosts?: readonly string[] } = {},
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { ok: false, reason: 'invalid-url' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, reason: 'scheme' };
+  // URL 이 기본 포트(80·443)는 비우므로 비어 있지 않으면 다른 포트다.
+  if (url.port !== '') return { ok: false, reason: 'port' };
+  const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  if (isIP(host)) return isBlockedIp(host) ? { ok: false, reason: 'blocked-ip' } : { ok: true };
+  const ownHosts = opts.ownHosts ?? worksOwnHosts();
+  if (isOwnHost(host, ownHosts)) return { ok: false, reason: 'own-host' };
+  if (isBlockedName(host)) return { ok: false, reason: 'blocked-name' };
+  let addresses: { address: string }[];
+  try {
+    addresses = await (opts.lookup ?? defaultLookup)(host);
+  } catch {
+    return { ok: false, reason: 'dns-fail' };
+  }
+  if (addresses.length === 0) return { ok: false, reason: 'dns-fail' };
+  if (addresses.some((a) => isBlockedIp(a.address))) return { ok: false, reason: 'dns-private' };
+  return { ok: true };
+}

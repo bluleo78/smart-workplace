@@ -54,6 +54,7 @@ function toSdkRunInput(i: RunnerInput): SdkRunInput {
         model: i.model,
         subagents: Object.keys(subagents), // 우리 서브에이전트만 위임 대상(내장 에이전트 제외)
         allowFileRead: i.allowFileRead,
+        allowWebSearch: i.allowWebSearch, // WP-3187
       });
       mainAgent = ROUTER_AGENT_NAME;
     }
@@ -75,6 +76,8 @@ function toSdkRunInput(i: RunnerInput): SdkRunInput {
     includePartialMessages: i.includePartialMessages,
     allowFileRead: i.allowFileRead,
     allowSubagents: i.allowSubagents,
+    allowWebSearch: i.allowWebSearch, // WP-3187
+    webFetchSeed: i.webFetchSeed, // WP-3187: WebFetch 가 읽어도 되는 주소의 시드
     cwd: i.cwd,
     mcpServers,
     agents,
