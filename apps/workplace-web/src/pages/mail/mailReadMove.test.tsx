@@ -39,6 +39,14 @@ function readStub(rows: EmailMessageSummary[] = [summary({ id: 10, seen: false }
   return { counts, handlers: [counts.handler, http.get(LIST, () => HttpResponse.json(rows))] }
 }
 
+test('WP-3162 메일 목록은 이름 있는 목록이고 행마다 항목 하나다', async () => {
+  const { handlers } = readStub([summary({ id: 10 }), summary({ id: 11 }), summary({ id: 12 })])
+  renderMail('/mail/1', { handlers })
+  const list = await screen.findByRole('list', { name: '메일 목록' })
+  await waitFor(() => expect(list.querySelectorAll(':scope > [role=listitem]')).toHaveLength(3))
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+})
+
 // ── 행 토글·열람 읽음(mail-read-actions) ─────────────────────────────────────────────
 
 test('행 ✉ → 읽음 API, 행이 읽음 모양이 되고 열리지 않으며, 안 읽은 수를 다시 받는다', async () => {
@@ -49,7 +57,7 @@ test('행 ✉ → 읽음 API, 행이 읽음 모양이 되고 열리지 않으며
   await waitFor(() => expect(counts.calls.length).toBeGreaterThan(0))
   const before = counts.calls.length
   const toggle = screen.getByTestId('mail-row-toggle-read-10')
-  expect(toggle).toHaveAttribute('aria-label', '읽음으로 표시')
+  expect(toggle).toHaveAccessibleName(/^읽음으로 표시: /)
   await user.click(toggle)
   await waitFor(() => expect(read.calls).toHaveLength(1))
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-10')).not.toBeInTheDocument())
@@ -64,7 +72,7 @@ test('읽은 행 토글 → 안읽음 API, 안 읽음 막대가 생긴다', asyn
   const unread = record('post', '/api/v1/mail/messages/11/unread')
   const { user } = renderMail('/mail/1', { handlers: [unread.handler, ...handlers] })
   const toggle = await screen.findByTestId('mail-row-toggle-read-11')
-  expect(toggle).toHaveAttribute('aria-label', '안 읽음으로 표시')
+  expect(toggle).toHaveAccessibleName(/^안 읽음으로 표시: /)
   await user.click(toggle)
   await waitFor(() => expect(unread.calls).toHaveLength(1))
   expect(await screen.findByTestId('mail-unread-bar-11')).toBeInTheDocument()
@@ -186,7 +194,7 @@ test('토글 실패(500 내부 문구) → 한국어 안내 토스트, 안 읽�
   expect(await screen.findByText('읽음 상태를 바꾸지 못했습니다')).toBeInTheDocument()
   expect(screen.queryByText('An unexpected error occurred')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('mail-unread-bar-10')).toBeInTheDocument())
-  expect(screen.getByTestId('mail-row-toggle-read-10')).toHaveAttribute('aria-label', '읽음으로 표시')
+  expect(screen.getByTestId('mail-row-toggle-read-10')).toHaveAccessibleName(/^읽음으로 표시: /)
 })
 
 // ── 모두 읽음(mail-read-actions) ─────────────────────────────────────────────
@@ -427,9 +435,9 @@ const FOLDERS: MailServerFolder[] = [
  * 옮기기 화면 — 토스트 대기(5초)를 가상 시계로 넘긴다(setTimeout 만 가짜, 나머지는 실시간). 목록은 서버처럼 옮겨진 메일을 뺀다.
  * moveReply 로 옮기기 응답을 바꾼다(기본: 모두 성공).
  */
-function renderMove(path = '/mail/1', opts: { moveReply?: (b: MailMoveRequest) => Response; extra?: Parameters<typeof renderMail>[1] } = {}) {
+function renderMove(path = '/mail/1', opts: { moveReply?: (b: MailMoveRequest) => Response; extra?: Parameters<typeof renderMail>[1]; rows?: EmailMessageSummary[] } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
-  const rows = [summary({ id: 10, subject: '보관할 메일' }), summary({ id: 11, subject: '다른 메일' })]
+  const rows = opts.rows ?? [summary({ id: 10, subject: '보관할 메일' }), summary({ id: 11, subject: '다른 메일' })]
   const moved = new Set<number>()
   const moves = record<MailMoveRequest>('post', '/api/v1/mail/accounts/1/messages/move', ({ body }) => {
     if (opts.moveReply) return opts.moveReply(body)
@@ -565,6 +573,25 @@ test('일부 실패 → 실패한 메일만 돌아오고 사유를 알린다', a
   expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
 })
 
+// WP-3162 행 단추 이름에 보낸 사람·제목이 들어가 행마다 이름이 다르다(스크린리더가 단추 대상을 가른다). title 은 짧은 동작어 그대로.
+test('행 보관·옮기기·삭제·별표·읽음 단추 이름은 「동작: 보낸 사람 제목」이고 행마다 다르다', async () => {
+  renderMove('/mail/1', {
+    rows: [
+      summary({ id: 10, fromName: '김철수', subject: '회의 안내' }),
+      summary({ id: 11, fromName: '이영희', subject: '견적 요청' }),
+    ],
+  })
+  const a = await screen.findByTestId('mail-row-archive-10')
+  const b = screen.getByTestId('mail-row-archive-11')
+  expect(a).toHaveAccessibleName('보관: 김철수 회의 안내')
+  expect(b).toHaveAccessibleName('보관: 이영희 견적 요청')
+  expect(a).toHaveAttribute('title', '보관')
+  expect(screen.getByTestId('mail-row-move-10')).toHaveAccessibleName('옮기기: 김철수 회의 안내')
+  expect(screen.getByTestId('mail-row-trash-10')).toHaveAccessibleName('삭제: 김철수 회의 안내')
+  expect(screen.getByTestId('mail-row-star-11')).toHaveAccessibleName('별표: 이영희 견적 요청')
+  expect(screen.getByTestId('mail-row-toggle-read-10')).toHaveAccessibleName(/^(안 )?읽음으로 표시: 김철수 회의 안내$/)
+})
+
 test('보관 보기 — 보관 버튼이 없고, 옮기기 메뉴 맨 앞의 받은편지함으로 INBOX', async () => {
   const { user, moves } = renderMove('/mail/1?box=1', {
     extra: {
@@ -607,7 +634,9 @@ function renderTrash(extra: Parameters<typeof renderMail>[1] = {}) {
 test('휴지통 보기 — 머리말 「휴지통」, 행 hover 는 되살리기만, 누르면 빠지고 「되살렸습니다」, 5초 뒤 RESTORE 로 보낸다', async () => {
   const { user, moves } = renderTrash()
   const restore = await screen.findByTestId('mail-row-restore-10')
-  expect(restore).toHaveAttribute('aria-label', '되살리기')
+  // WP-3162 되살리기 단추 이름에도 행 맥락(보낸 사람·제목)이 붙는다.
+  expect(restore).toHaveAttribute('aria-label', expect.stringMatching(/^되살리기: .+ .+/))
+  expect(restore).toHaveAttribute('title', '되살리기')
   expect(screen.getByTestId('page-header').querySelector('h1')).toHaveTextContent(/^휴지통$/)
   for (const id of ['mail-row-archive-10', 'mail-row-move-10', 'mail-row-trash-10']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   await user.click(restore)

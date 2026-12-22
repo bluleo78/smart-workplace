@@ -163,7 +163,10 @@ test('펼침을 불러오지 못하면 안내 문구가 보인다', async () => 
   const { user } = renderMail('/mail/1', { handlers: [fail, list.handler, settings('CONVERSATION').handler] })
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
-  expect(await within(children).findByText('대화를 불러오지 못했습니다', undefined, { timeout: 10_000 })).toBeInTheDocument()
+  const message = await within(children).findByText('대화를 불러오지 못했습니다', undefined, { timeout: 10_000 })
+  // WP-3162 오류 줄은 가짜 목록 항목이 아니라 상태 알림 — 메일을 못 받았으니 「대화 메일」 목록 역할도 없다.
+  expect(message).toHaveAttribute('role', 'status')
+  expect(screen.queryByRole('list', { name: '대화 메일' })).not.toBeInTheDocument()
 })
 
 test('안 읽은 메일이 있으면 굵게·막대, 모두 읽으면 없다', async () => {
@@ -270,7 +273,7 @@ test('펼친 메일의 읽음 전환 단추는 그 한 통만 안 읽음으로 �
   await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-(conv-)?\d+$/)).toHaveLength(4))
   // 2 는 읽은 메일 — 단추는 「안 읽음으로 표시」.
   const toggle = within(children).getByTestId('mail-row-toggle-read-2')
-  expect(toggle).toHaveAccessibleName('안 읽음으로 표시')
+  expect(toggle).toHaveAccessibleName(/^안 읽음으로 표시: /)
   const convBefore = conv.calls.length
   const listBefore = list.calls.length
   await user.click(toggle)
@@ -284,10 +287,24 @@ test('펼친 메일의 읽음 전환 단추는 그 한 통만 안 읽음으로 �
   await waitFor(() => expect(boldSender(screen.getByTestId('mail-conv-children-3'), 2, '이영희')).toHaveClass('font-semibold'))
 })
 
-test('펼친 메일 영역은 이름 있는 그룹이다', async () => {
+test('펼친 메일 영역은 이름 있는 목록이다', async () => {
   const { user } = renderGrouped()
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
-  expect(await screen.findByRole('group', { name: '대화 메일' })).toBe(screen.getByTestId('mail-conv-children-3'))
+  expect(await screen.findByRole('list', { name: '대화 메일' })).toBe(screen.getByTestId('mail-conv-children-3'))
+})
+
+test('WP-3162 묶음 행은 바깥 목록의 항목 하나이고, 펼친 대화 메일은 안쪽 목록의 항목이다', async () => {
+  const other = rep({ id: 9, subject: '다른 대화', fromName: '박민수' })
+  const { user } = renderGrouped('/mail/1', [rep(), other])
+  await user.click(await screen.findByTestId('mail-conv-toggle-3'))
+  const inner = await screen.findByRole('list', { name: '대화 메일' })
+  await waitFor(() => expect(within(inner).getAllByRole('listitem')).toHaveLength(4))
+  const outer = screen.getByRole('list', { name: '메일 목록' })
+  // 묶음 수(2)만큼만 바깥 목록의 직계 항목 — 펼친 메일이 바깥 항목으로 새지 않는다.
+  expect(outer.querySelectorAll(':scope > [role=listitem]')).toHaveLength(2)
+  expect(inner.querySelectorAll(':scope > [role=listitem]')).toHaveLength(4)
+  // 목록의 직계 자식은 항목뿐이다(로딩·오류 줄은 목록 역할 밖의 상태 알림 — 오류 경우는 위 「펼침을 불러오지 못하면」 테스트).
+  expect(inner.querySelectorAll(':scope > :not([role=listitem])')).toHaveLength(0)
 })
 
 test('안 읽은 메일만 — 대화의 마지막 안 읽은 메일을 열면 서버가 묶음을 빼도 남은 묶음 행에 안 읽음 막대가 없다', async () => {
@@ -431,7 +448,7 @@ test('펼친 목록의 대표 사본을 읽음 전환해도 목록 요청은 한
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
   const toggle = await within(children).findByTestId('mail-row-toggle-read-conv-3')
-  expect(toggle).toHaveAccessibleName('읽음으로 표시')
+  expect(toggle).toHaveAccessibleName(/^읽음으로 표시: /)
   await wait(50)
   const before = srv.listCalls()
   await user.click(toggle)
@@ -551,7 +568,7 @@ test('안 읽은 메일만 — 남긴 대화 행의 마지막 안 읽은 메일�
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
   expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
   expect(within(screen.getByTestId('mail-row-open-3')).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
-  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName('안 읽음으로 표시')
+  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName(/^안 읽음으로 표시: /)
 })
 
 test('안 읽은 메일만 — 대표를 읽어 서버가 같은 대화의 다른 메일을 새 대표로 주면 대화는 한 줄이다', async () => {

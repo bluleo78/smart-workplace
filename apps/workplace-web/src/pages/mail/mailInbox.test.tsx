@@ -42,7 +42,8 @@ const detailHandler = (id = 10, over: Parameters<typeof detail>[0] = {}) =>
 test('메일 행은 버튼이 아니고, 행 안 열기 버튼이 발신자+제목 이름을 갖는다 — 스니펫은 빠진다(#699·WP-1550)', async () => {
   renderMail('/mail/1', { messages: twoRows() })
   const row = await screen.findByTestId('mail-row-10')
-  expect(row).not.toHaveAttribute('role')
+  // WP-3162: 버튼이 아니라 목록 항목이다.
+  expect(row).toHaveAttribute('role', 'listitem')
   expect(row).not.toHaveAttribute('tabindex')
   const open = screen.getByTestId('mail-row-open-10')
   expect(open.tagName).toBe('BUTTON')

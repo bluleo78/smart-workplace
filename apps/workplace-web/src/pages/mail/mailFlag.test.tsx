@@ -29,7 +29,7 @@ test('row star flags immediately without opening the mail', async () => {
   const det = detailRecorder()
   const { user, location } = renderMail('/mail/1', { handlers: [put.handler, det.handler, listHandler()] })
   const star = await screen.findByTestId('mail-row-star-10')
-  expect(star).toHaveAccessibleName('별표')
+  expect(star).toHaveAccessibleName(/^별표: /)
   expect(star).toHaveAttribute('aria-pressed', 'false')
   await user.click(star)
   // 바로 채운 별 — 응답을 기다리지 않는다(낙관 갱신).

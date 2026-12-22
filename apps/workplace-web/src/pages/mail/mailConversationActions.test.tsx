@@ -199,7 +199,7 @@ test('우클릭 「읽음으로 표시」는 대화 메일 전부를 읽음으�
 test('읽은 대화의 우클릭·hover 읽음 전환은 「안 읽음으로 표시」이고 대화 메일 전부를 안 읽음으로 보낸다', async () => {
   const { user, unreads, reads } = renderConv({ rows: ROWS({ ...rep({ unread: false }), seen: true }) })
   await groupRow()
-  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName('안 읽음으로 표시')
+  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName(/^안 읽음으로 표시: /)
   const menu = await openMenu(3)
   expect(itemNames(menu)[0]).toBe('안 읽음으로 표시')
   await user.click(within(menu).getByTestId('mail-row-menu-toggle-read'))
@@ -213,7 +213,7 @@ test('대표 메일은 읽었어도 대화에 안 읽은 메일이 있으면 hov
   const { user, reads } = renderConv({ rows: ROWS({ ...rep(), seen: true }) })
   await groupRow()
   expect(screen.getByTestId('mail-unread-bar-3')).toBeInTheDocument()
-  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName('읽음으로 표시')
+  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName(/^읽음으로 표시: /)
   const menu = await openMenu(3)
   expect(itemNames(menu)[0]).toBe('읽음으로 표시')
   await user.click(within(menu).getByTestId('mail-row-menu-toggle-read'))
@@ -223,7 +223,7 @@ test('대표 메일은 읽었어도 대화에 안 읽은 메일이 있으면 hov
 test('묶음 행 hover 읽음 전환은 대화 메일 전부에 적용된다', async () => {
   const { user, reads } = renderConv()
   await groupRow()
-  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName('읽음으로 표시')
+  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName(/^읽음으로 표시: /)
   await user.click(screen.getByTestId('mail-row-toggle-read-3'))
   await waitFor(() => expect(reads.calls).toHaveLength(3))
   expect(new Set(pathIds(reads.calls))).toEqual(new Set([3, 2, 1]))
