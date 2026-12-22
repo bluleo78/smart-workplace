@@ -11,6 +11,7 @@ import {
 } from '@/components/overlay/select'
 import { Button } from '@/components/ui/button'
 import { useContactFacets } from '@/hooks/queries/useContactFacets'
+import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
@@ -33,7 +34,8 @@ const TYPE_FILTERS: { value: ContactTypeFilter; label: string }[] = [
  */
 export function ContactSidebar() {
   const [params, setParams] = useSearchParams()
-  const type = (params.get('type') as ContactTypeFilter) ?? 'ALL'
+  // WP-3240: 알 수 없는 type 은 'ALL' 로 읽어 「전체」가 선택되게 한다.
+  const type = parseContactTypeFilter(params.get('type'))
   const groupParam = params.get('group')
   // 외부 탭일 때만 조직·직책 distinct 옵션 fetch(드롭다운). 그 외 탭은 enabled=false 로 미요청.
   const facets = useContactFacets(type === 'EXTERNAL')

@@ -1,7 +1,9 @@
 // 연락처 백엔드 DTO 와 1:1 매칭되는 TS 타입.
 
 export type ContactType = 'MEMBER' | 'EXTERNAL'
-export type ContactTypeFilter = 'ALL' | 'MEMBER' | 'EXTERNAL' | 'FAVORITE'
+// 연락처 목록 type 필터 값 — 타입과 실행 중 판정(parseContactTypeFilter)이 이 목록 하나를 함께 쓴다(WP-3240).
+export const CONTACT_TYPE_FILTERS = ['ALL', 'MEMBER', 'EXTERNAL', 'FAVORITE'] as const
+export type ContactTypeFilter = (typeof CONTACT_TYPE_FILTERS)[number]
 export type ContactVisibility = 'SHARED' | 'PERSONAL'
 
 export interface ContactSummary {

@@ -92,6 +92,20 @@ test('타입 필터·검색이 목록 쿼리(type·search)로 나가고 결과 �
   expect(screen.queryByTestId('contact-row-MEMBER-1')).not.toBeInTheDocument()
 })
 
+// WP-3240 — 알 수 없는 type(빈 값·foo)은 전체로 읽어 목록 요청에 type=ALL 이 나가고 「전체」가 선택된다.
+test.each(['/contacts?type=', '/contacts?type=foo'])(
+  '알 수 없는 type(%s)은 전체로 읽어 목록이 보이고 「전체」가 선택된다',
+  async (path) => {
+    const lists: Recorded[] = []
+    renderContacts(path, { handlers: [emptyTree(), facetsHandler(), listHandler(lists)] })
+    expect(await screen.findByTestId('contact-row-MEMBER-1', {}, { timeout: 45000 })).toBeInTheDocument()
+    expect(screen.getByTestId('contact-row-EXTERNAL-100')).toBeInTheDocument()
+    expect(lastParam(lists, 'type')).toBe('ALL')
+    expect(screen.getByTestId('contact-filter-ALL')).toHaveAttribute('aria-current', 'page')
+  },
+  60000,
+)
+
 // WP-368 — 고른 연락처 행만 선택 표시(막대 + bg-selected)·aria-current, 사이드바 타입 필터도 활성 항목만 표시되고 바꾸면 옮겨 간다.
 test('연락처 행·타입 필터 선택 표시 (WP-368)', async () => {
   const { user } = renderContacts('/contacts', { handlers: [emptyTree(), facetsHandler(), listHandler([]), memberDetailHandler()] })

@@ -15,8 +15,8 @@ import { useProjects } from '@/hooks/queries/useProjects'
 import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
 import { channelHashName } from '@/lib/channelHashName'
+import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
-import type { ContactTypeFilter } from '@/types/contact'
 import type { MailFolder } from '@/types/mailMessage'
 
 import { mailSender } from '../../dashboard/bodyRules'
@@ -151,7 +151,8 @@ export function WikiSummary({ render }: MobileSummaryProps) {
 /** 연락처 — 이름 나열. ContactsWidget 과 같은 검색·유형·조직·직함 인자. */
 export function ContactsSummary({ params, render }: MobileSummaryProps) {
   const search = (params?.search as string) ?? ''
-  const typeFilter = ((params?.type as ContactTypeFilter) || 'ALL') as ContactTypeFilter
+  // WP-3240: 위젯 인자 type 이 알려진 값이 아니면 'ALL'.
+  const typeFilter = parseContactTypeFilter(params?.type)
   const org = (params?.org as string) || undefined
   const title = (params?.title as string) || undefined
   // 이름 MAX_NAMES 개만 나열하므로 그만큼만 받는다(WP-160, 무한 스크롤 첫 페이지 30명 대신).

@@ -27,6 +27,7 @@ import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
 import { pickContactAfterDelete } from '@/lib/contactDeleteFocus'
 import { decodeContactParam, encodeContactParam } from '@/lib/contactParam'
 import { contactResultAnnouncement, contactResultKey } from '@/lib/contactResultAnnouncement'
+import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { flattenUniqueCursorPages } from '@/lib/cursorPaging'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_SURFACE_CLASS } from '@/lib/selectionStyles'
@@ -405,7 +406,8 @@ const DELETE_FOCUS_HOLD_CHECKS = 3
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
-  const type = ((params.get('type') as ContactTypeFilter) ?? 'ALL') as ContactTypeFilter
+  // WP-3240: 주소의 type 이 알려진 값이 아니면(빈 값·오타) 'ALL' — 모르는 type 으로 거른 빈 목록이 보이지 않게.
+  const type = parseContactTypeFilter(params.get('type'))
   const organization = params.get('organization') ?? ''
   const title = params.get('title') ?? ''
   const groupParam = params.get('group')
