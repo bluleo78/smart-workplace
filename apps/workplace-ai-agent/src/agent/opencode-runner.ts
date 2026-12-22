@@ -20,7 +20,7 @@ import { clampEffort } from './thinking.js';
 import type { McpProfile } from '../mcp/tools.js';
 import { sumRunnerUsage, type RunnerEvent, type RunnerUsage } from './runner-events.js';
 import { RunnerLimitError } from './runner-limit.js';
-import { webSourcesFromText } from './web-fetch-guard.js';
+import { displayFetchUrl, webSourcesFromText } from './web-fetch-guard.js';
 
 // credential 이 opencode 가 아니면 이 러너를 쓸 수 없음(팩토리가 보장하지만 방어적으로 재확인).
 // 통과하면 opencode payload 를 돌려준다(WP-241 비전 판단에 사용).
@@ -407,7 +407,9 @@ export class OpencodeRunner implements AgentRunner {
                     break;
                   }
                 }
-                if (mirror) i.mcp?.onTool?.({ seq, event: 'tool_use_start', toolName: part.tool, args: part.state.input });
+                // webfetch 주소는 userinfo·쿼리를 뗀 꼴만 싣는다 — 단계 줄은 tool_calls 저장·SSE 로 나간다(WP-3188 리뷰 후속, sdk-runner 와 같은 규칙).
+                const args = part.tool === 'webfetch' ? { url: displayFetchUrl((part.state.input as { url?: unknown } | undefined)?.url) } : part.state.input;
+                if (mirror) i.mcp?.onTool?.({ seq, event: 'tool_use_start', toolName: part.tool, args });
               }
               if ((status === 'completed' || status === 'error') && !finishedTools.has(part.id)) {
                 finishedTools.add(part.id);

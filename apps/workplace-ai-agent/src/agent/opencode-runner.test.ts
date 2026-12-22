@@ -528,6 +528,18 @@ describe('OpencodeRunner.stream', () => {
     expect(results[1]).not.toHaveProperty('webSources');
   });
 
+  // WP-3188 리뷰 후속: webfetch 시작 줄 args 도 userinfo·쿼리를 뗀 주소만(sdk-runner 와 같은 규칙).
+  it('webfetch 시작 줄 args 의 주소는 userinfo·쿼리를 뗀다', async () => {
+    const es = makeEventStream();
+    eventSubscribe.mockResolvedValue({ stream: es.stream });
+    const input = { url: 'https://u:p@a.example/p?token=secret', format: 'markdown' };
+    es.push({ type: 'message.part.updated', properties: { part: { id: 'f1', sessionID: 'sess-1', messageID: 'm1', type: 'tool', callID: 'f1', tool: 'webfetch', state: { status: 'running', input, time: { start: 0 } } } } });
+    es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+    const onTool = vi.fn();
+    await new OpencodeRunner().stream(baseInput({ mcp: { client: {} as unknown as WorkplaceApiClient, profile: 'assistant', onBehalfOfId: 1, onTool } }), () => {}).done;
+    expect(onTool.mock.calls.map((c) => c[0]).find((l) => l.event === 'tool_use_start')).toMatchObject({ toolName: 'webfetch', args: { url: 'https://a.example/p' } });
+  });
+
   it('도구 2개가 인터리브(A시작→B시작→A완료→B완료)돼도 각 result 의 seq 가 자신의 start 와 일치 — 프론트 useChatSession.ts 의 seq 매칭(running→done)이 순서와 무관하게 성립함을 보증', async () => {
     const es = makeEventStream();
     eventSubscribe.mockResolvedValue({ stream: es.stream });
