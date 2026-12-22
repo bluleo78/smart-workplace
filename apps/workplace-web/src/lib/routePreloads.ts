@@ -83,6 +83,8 @@ export const ROUTE_PRELOADS = [
   [/^\/wiki\/(?:recent|starred|spaces)(?:\/|$)/, ['wikiLayout']],
   [/^\/drive\/?$/, ['driveLayout', 'driveIndex']],
   [/^\/drive(?:\/|$)/, ['driveLayout']],
+  // 연락처 루트(/contacts)만 레이아웃과 목록 청크를 받는다(WP-3217) — 하위 라우트가 없어 정확히 일치한다.
+  [/^\/contacts\/?$/, ['contactsLayout', 'contactsPage']],
   [/^\/$/, ['home']],
   // 관리 화면(WP-2080): 설정 레이아웃(SettingsModuleLayout)과 목록 화면 청크 — 상세(/settings/users/5 등)는 다른 청크라 일부러 일치하지 않게 좁혀 둔다.
   // 이슈가 짚은 네 화면만 넣었다(AI 현황 등 나머지 관리 화면은 필요해지면 같은 방식으로 더한다). 옛 /admin/* 주소는 리다이렉트 뒤라 받지 않는다.

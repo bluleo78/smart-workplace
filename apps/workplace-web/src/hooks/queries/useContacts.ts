@@ -1,5 +1,5 @@
 // 통합 연락처 목록 cursor 페이징.
-import { type keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, type keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { contactsApi } from '../../api/contacts'
 import type { ContactPage, ContactTypeFilter } from '../../types/contact'
@@ -16,6 +16,37 @@ function listParams(search: string, type: ContactTypeFilter, organization?: stri
   }
 }
 
+/**
+ * 연락처 화면 주소의 목록 필터(q·type·organization·title)를 읽는다(WP-3217) — 페이지와 첫 진입 미리 요청이 같은 규칙으로 읽어야
+ * 쿼리 키가 같아 미리 받은 데이터를 페이지가 그대로 쓴다. type 이 없으면 ALL.
+ */
+export function readContactsListFilters(params: URLSearchParams) {
+  return {
+    search: params.get('q') ?? '',
+    type: ((params.get('type') as ContactTypeFilter | null) ?? 'ALL') as ContactTypeFilter,
+    organization: params.get('organization') ?? '',
+    title: params.get('title') ?? '',
+  }
+}
+
+/**
+ * 통합 연락처 목록 조회 정의(WP-3217) — 페이지(useContacts)와 첫 진입 미리 요청(initialContactsPrefetch)이 같은 키·옵션을 쓰게 한 곳에 둔다.
+ * 둘이 어긋나면 미리 요청한 데이터를 페이지가 못 쓰고 다시 요청한다.
+ */
+export function contactsListQuery(search: string, type: ContactTypeFilter, organization?: string, title?: string) {
+  return infiniteQueryOptions({
+    queryKey: contactKeys.list(search, type, organization, title),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      contactsApi
+        .list({ ...listParams(search, type, organization, title), cursor: pageParam as string | undefined })
+        .then((r): ContactPage => r.data),
+    getNextPageParam: (last: ContactPage) => last.nextCursor ?? undefined,
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
+  })
+}
+
 export function useContacts(
   search: string,
   type: ContactTypeFilter,
@@ -23,18 +54,7 @@ export function useContacts(
   title?: string,
   options?: { enabled?: boolean },
 ) {
-  return useInfiniteQuery<ContactPage>({
-    queryKey: contactKeys.list(search, type, organization, title),
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      contactsApi
-        .list({ ...listParams(search, type, organization, title), cursor: pageParam as string | undefined })
-        .then((r) => r.data),
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-    staleTime: 10_000,
-    refetchOnWindowFocus: false,
-    enabled: options?.enabled ?? true,
-  })
+  return useInfiniteQuery({ ...contactsListQuery(search, type, organization, title), enabled: options?.enabled ?? true })
 }
 
 /**

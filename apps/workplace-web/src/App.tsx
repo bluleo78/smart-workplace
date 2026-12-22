@@ -147,13 +147,14 @@ const [WikiIndexRedirect, loadWikiIndex] = preloadableLazy(
   () => import('./pages/wiki/WikiIndexRedirect'),
   'WikiIndexRedirect',
 )
-const ContactModuleLayout = lazy(() =>
-  import('./components/contacts/ContactModuleLayout').then((m) => ({
-    default: m.ContactModuleLayout,
-  })),
+// WP-3217: 연락처 화면은 첫 주소 미리 받기 표 대상이라 preloadableLazy 로 선언한다(인증과 나란히 받고 Suspense 멈춤 없이 그린다).
+const [ContactModuleLayout, loadContactsLayout] = preloadableLazy(
+  () => import('./components/contacts/ContactModuleLayout'),
+  'ContactModuleLayout',
 )
-const ContactsPage = lazy(() =>
-  import('./pages/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })),
+const [ContactsPage, loadContactsPage] = preloadableLazy(
+  () => import('./pages/contacts/ContactsPage'),
+  'ContactsPage',
 )
 const CalendarModuleLayout = lazy(() =>
   import('./components/calendar/CalendarModuleLayout').then((m) => ({
@@ -247,6 +248,9 @@ function preloadInitialRoute(): (() => void) | undefined {
     projectList: loadProjectListPage,
     issueDetail: loadIssueDetailPage,
     home: loadHomePage,
+    // 연락처 화면 청크(WP-3217) — 첫 주소가 /contacts 면 목록 조회와 나란히 받는다.
+    contactsLayout: loadContactsLayout,
+    contactsPage: loadContactsPage,
     mailLayout: loadMailLayout,
     mailInbox: loadMailInbox,
     chatLayout: loadChatLayout,

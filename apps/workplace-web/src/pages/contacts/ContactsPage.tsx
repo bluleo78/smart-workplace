@@ -39,7 +39,7 @@ import { GroupContactView } from '../../components/contacts/GroupContactView'
 import { findGroupPath, findNode, parseGroupId } from '../../components/contacts/groupTree.helpers'
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
 import { useContactDetail } from '../../hooks/queries/useContactDetail'
-import { useContacts } from '../../hooks/queries/useContacts'
+import { readContactsListFilters, useContacts } from '../../hooks/queries/useContacts'
 import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
 import { useGroupMemberSearch } from '../../hooks/queries/useGroupMemberSearch'
 import { useUserGroups } from '../../hooks/queries/useUserGroups'
@@ -404,10 +404,8 @@ const DELETE_FOCUS_HOLD_CHECKS = 3
 
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
-  const search = params.get('q') ?? ''
-  const type = ((params.get('type') as ContactTypeFilter) ?? 'ALL') as ContactTypeFilter
-  const organization = params.get('organization') ?? ''
-  const title = params.get('title') ?? ''
+  // 목록 필터 읽기는 첫 진입 미리 요청과 같은 함수(WP-3217) — 쿼리 키가 같아야 미리 받은 목록을 그대로 쓴다
+  const { search, type, organization, title } = readContactsListFilters(params)
   const groupParam = params.get('group')
   const groupId = parseGroupId(groupParam)
 
