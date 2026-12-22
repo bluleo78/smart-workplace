@@ -1,6 +1,7 @@
 // 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548), 날짜 단추 이름의 오늘·선택됨(WP-3075, dayButtonLabel)과 포맷터 캐시(WP-2799)를 손으로 더했다.
 // `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·dayButtonLabel·cachedDateFormatter 호출을 되살린다.
 import * as React from "react"
+import { RING_OFFSET_SURFACE } from "@/components/ui/focus-ring-offset"
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -241,8 +242,10 @@ function CalendarDayButton({
       data-range-start={modifiers.range_start}
       data-range-end={modifiers.range_end}
       data-range-middle={modifiers.range_middle}
+      // WP-3228: 선택·범위 날짜(bg-primary 등 채움)에 포커스가 오면 링이 채움에 붙으므로, 포커스된 날짜에만(group-data focused) 배경색 틈 2px 을 둔다.
       className={cn(
-        "flex aspect-square size-auto w-full min-w-(--cell-size) flex-col gap-1 leading-none font-normal group-data-[focused=true]/day:relative group-data-[focused=true]/day:z-10 group-data-[focused=true]/day:border-ring group-data-[focused=true]/day:ring-[3px] group-data-[focused=true]/day:ring-ring data-[range-end=true]:rounded-md data-[range-end=true]:rounded-r-md data-[range-end=true]:bg-primary data-[range-end=true]:text-primary-foreground data-[range-middle=true]:rounded-none data-[range-middle=true]:bg-accent data-[range-middle=true]:text-accent-foreground data-[range-start=true]:rounded-md data-[range-start=true]:rounded-l-md data-[range-start=true]:bg-primary data-[range-start=true]:text-primary-foreground data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground dark:hover:text-accent-foreground [&>span]:text-xs [&>span]:opacity-70",
+        "flex aspect-square size-auto w-full min-w-(--cell-size) flex-col gap-1 leading-none font-normal group-data-[focused=true]/day:relative group-data-[focused=true]/day:z-10 group-data-[focused=true]/day:border-ring group-data-[focused=true]/day:ring-[3px] group-data-[focused=true]/day:ring-ring group-data-[focused=true]/day:ring-offset-2 data-[range-end=true]:rounded-md data-[range-end=true]:rounded-r-md data-[range-end=true]:bg-primary data-[range-end=true]:text-primary-foreground data-[range-middle=true]:rounded-none data-[range-middle=true]:bg-accent data-[range-middle=true]:text-accent-foreground data-[range-start=true]:rounded-md data-[range-start=true]:rounded-l-md data-[range-start=true]:bg-primary data-[range-start=true]:text-primary-foreground data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground dark:hover:text-accent-foreground [&>span]:text-xs [&>span]:opacity-70",
+        RING_OFFSET_SURFACE,
         defaultClassNames.day,
         className
       )}

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { FOCUS_RING_GAP } from "@/components/ui/focus-ring-offset"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
@@ -12,8 +13,9 @@ const badgeVariants = cva(
         default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary:
           "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
+        // WP-3228: 채움(bg-destructive)과 링(ring-destructive)이 같은 색이라 링이 채움에 붙어 보인다 — 배경색 틈(2px)을 둔다.
         destructive:
-          "bg-destructive text-destructive-foreground [a&]:hover:bg-destructive/90 focus-visible:ring-destructive",
+          `bg-destructive text-destructive-foreground [a&]:hover:bg-destructive/90 focus-visible:ring-destructive ${FOCUS_RING_GAP}`,
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

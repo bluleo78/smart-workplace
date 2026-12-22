@@ -1,4 +1,5 @@
 import * as React from "react"
+import { FOCUS_RING_GAP } from "@/components/ui/focus-ring-offset"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
@@ -10,9 +11,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-offset-2 ring-offset-background",
+          `bg-primary text-primary-foreground hover:bg-primary/90 ${FOCUS_RING_GAP}`,
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive focus-visible:ring-offset-2 ring-offset-background",
+          `bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive ${FOCUS_RING_GAP}`,
         outline:
           "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50",
         secondary:
