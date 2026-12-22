@@ -3,12 +3,16 @@ package com.workplace.file.service;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Iterator;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageTypeSpecifier;
@@ -24,6 +28,14 @@ import org.springframework.stereotype.Component;
  * FileUploadService#THUMBNAIL_MAX_SOURCE_BYTES}, 호출부에서 검사), 그리고 여기서 디코드 전에 검사하는 픽셀 수 {@link
  * #MAX_SOURCE_PIXELS} 와 디코드·축소 예상 바이트 {@link #MAX_DECODED_BYTES}. 압축률이 높은 이미지는 파일이 작아도 비트맵이 수백
  * MB~GB 가 되고, 같은 픽셀 수라도 픽셀당 비트 수(16비트 RGBA 는 64)에 따라 메모리가 몇 배 달라지기 때문이다.
+ *
+ * <p>동시에 도는 디코드의 예상 바이트 합은 전역 예산({@link #MAX_DECODED_BYTES}, 1MiB 당 permit 하나의 {@link Semaphore})으로
+ * 묶는다 — 한 장씩은 상한 안이어도 여럿이 겹치면 메모리가 모자라기 때문이다. 예산을 짧게 기다려도 못 잡으면 썸네일만 건너뛴다. progressive 처럼 여러 스캔으로
+ * 나뉜 JPEG 는 libjpeg 가 이미지 전체의 DCT 계수 버퍼를 <b>힙 밖</b>에 더 쥐므로 그만큼을 예상에 더한다({@link
+ * #jpegCoefficientBits}).
+ *
+ * <p>디코드 중 {@link OutOfMemoryError} 가 나도 원본 업로드를 살리려고 썸네일만 건너뛴다(permit 은 항상 돌려준다). 이것은 힙이 모자랄 때만
+ * 통한다 — 힙 밖 버퍼가 컨테이너 메모리 한도를 넘으면 예외 없이 프로세스가 죽으므로, 그쪽은 위 예상·예산으로만 막는다.
  */
 @Component
 @Slf4j
@@ -52,37 +64,229 @@ public class ThumbnailGenerator {
    */
   static final int WEBP_ALPHA_BITS = 32;
 
+  /** 예산 permit 한 개가 뜻하는 바이트(1MiB). */
+  static final long PERMIT_BYTES = 1024L * 1024;
+
+  /** JPEG DCT 계수 하나의 비트(libjpeg 는 계수마다 16비트를 쓴다). */
+  static final int COEFFICIENT_BITS = 16;
+
+  /** JPEG 헤더를 끝까지 읽지 못했을 때 더하는 픽셀당 비트 — 4성분·축소 없음의 최댓값으로 넉넉히 잡는다. */
+  static final int UNKNOWN_JPEG_COEFFICIENT_BITS = 4 * COEFFICIENT_BITS;
+
+  /** 첫 스캔 앞에서 읽을 JPEG 마커 수 상한. 정상 파일은 수백 개를 넘지 않는다 — 잘게 쪼갠 헤더로 읽기를 끄는 파일을 막는다. */
+  static final int MAX_JPEG_HEADER_MARKERS = 1000;
+
+  /** 기본 예산 대기 시간. */
+  static final Duration DEFAULT_WAIT = Duration.ofSeconds(1);
+
   /**
-   * source 이미지를 읽어 최대 256px 썸네일 PNG 를 destDir 에 쓰고 절대경로를 반환한다. 디코드/IO 실패와 디코드 상한 초과는 빈 Optional(원본
-   * 업로드 비차단).
+   * 동시 디코드의 예상 메모리 예산(permit 수 = 예산 바이트 / 1MiB). 공정(fair) 모드로 두는 이유: permit 이 많이 필요한 큰 이미지가 뒤에 온 작은
+   * 이미지들의 끼어들기에 밀려 1초 안에 못 잡고 생략되는 것을 줄이려는 것이다(tryAcquire(n, timeout) 은 대기열 순서를 지킨다).
+   */
+  private final Semaphore budget;
+
+  /** 예산 전체 permit 수(큰 이미지 하나가 요구할 수 있는 최대치). */
+  private final int totalPermits;
+
+  /** 예산을 기다리는 최대 시간. */
+  private final Duration wait;
+
+  /** Spring 빈용 기본 생성자 — 예산 {@link #MAX_DECODED_BYTES}, 대기 1초. */
+  public ThumbnailGenerator() {
+    this(MAX_DECODED_BYTES, DEFAULT_WAIT);
+  }
+
+  /** 테스트용 — 예산과 대기 시간을 지정한다. */
+  ThumbnailGenerator(long budgetBytes, Duration wait) {
+    this.totalPermits = (int) Math.max(1, budgetBytes / PERMIT_BYTES);
+    this.budget = new Semaphore(totalPermits, true);
+    this.wait = wait;
+  }
+
+  /**
+   * 예상 바이트가 잡을 permit 수 — max(1, 올림(바이트/1MiB)), 예산 전체 permit 수로 자른다(상한 안 큰 이미지 하나는 혼자일 때 늘 돌아야
+   * 하므로).
+   */
+  static int permitsFor(long estimatedBytes, int totalPermits) {
+    return Math.clamp(Math.ceilDiv(estimatedBytes, PERMIT_BYTES), 1, totalPermits);
+  }
+
+  /**
+   * libjpeg 가 이미지 전체 계수 버퍼를 쥐는 JPEG 면 그 픽셀당 비트, 아니면(JPEG 가 아니거나 한 스캔짜리) 0. 판정은 libjpeg 와 같다 —
+   * progressive 이거나 첫 스캔의 성분 수가 전체 성분 수보다 적으면(성분별로 나눈 baseline) 버퍼를 쓴다. 비트는 성분마다 색차 축소(4:2:0 등)를
+   * 반영한다.
+   *
+   * <p>ImageIO 메타데이터 대신 마커를 직접 읽는 이유: 메타데이터 해석은 디코더보다 엄격해 디코드는 되는 파일에서 실패할 수 있고, APP 구간을 모두 메모리에
+   * 올린다. 끝까지 읽지 못하면 작게 잡아 상한을 빠져나가지 않게 {@link #UNKNOWN_JPEG_COEFFICIENT_BITS} 를 돌려준다. 스트림 위치는 되돌려
+   * 놓는다.
+   */
+  static int jpegCoefficientBits(ImageInputStream in) throws IOException {
+    in.mark();
+    try {
+      return in.readUnsignedShort() == 0xFFD8 ? scanJpegHeader(in) : 0;
+    } catch (EOFException e) {
+      return UNKNOWN_JPEG_COEFFICIENT_BITS;
+    } finally {
+      in.reset();
+    }
+  }
+
+  /** SOI 다음부터 첫 스캔(SOS)까지 마커를 따라가며 프레임(SOF)의 성분 구성을 읽어 계수 버퍼 비트를 구한다. */
+  private static int scanJpegHeader(ImageInputStream in) throws IOException {
+    boolean progressive = false;
+    int components = 0;
+    int bits = 0;
+    for (int i = 0; i < MAX_JPEG_HEADER_MARKERS; i++) {
+      if (in.readUnsignedByte() != 0xFF) {
+        break; // 마커 자리가 아니다 — 깨진 헤더는 넉넉히 잡는다.
+      }
+      int marker = in.readUnsignedByte();
+      if (marker == 0xFF) {
+        in.seek(in.getStreamPosition() - 1); // 채움 바이트(FF FF …)
+        continue;
+      }
+      long end = in.getStreamPosition() + in.readUnsignedShort();
+      if (marker == 0xDA) { // SOS
+        if (components == 0) {
+          break;
+        }
+        return progressive || in.readUnsignedByte() < components ? bits : 0;
+      }
+      // SOF0~SOF15 (C4=DHT, C8=예약, CC=DAC 는 SOF 가 아니다)
+      if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+        progressive = (marker & 0x03) == 2;
+        in.skipBytes(5); // 정밀도 1 + 높이 2 + 너비 2
+        components = in.readUnsignedByte();
+        bits = frameCoefficientBits(in, components);
+      }
+      in.seek(end);
+    }
+    return UNKNOWN_JPEG_COEFFICIENT_BITS;
+  }
+
+  /** SOF 의 성분별 표본 비율(H×V)로 픽셀당 계수 비트를 올림해 구한다 — 4:4:4 는 48, 4:2:0 은 24. 비율이 잘못됐으면 최댓값. */
+  private static int frameCoefficientBits(ImageInputStream in, int components) throws IOException {
+    int samples = 0;
+    int maxH = 0;
+    int maxV = 0;
+    for (int c = 0; c < components; c++) {
+      in.readUnsignedByte(); // 성분 번호
+      int factors = in.readUnsignedByte();
+      in.readUnsignedByte(); // 양자화 표 번호
+      int h = factors >> 4;
+      int v = factors & 0x0F;
+      samples += h * v;
+      maxH = Math.max(maxH, h);
+      maxV = Math.max(maxV, v);
+    }
+    int mcuSamples = maxH * maxV;
+    return mcuSamples == 0
+        ? UNKNOWN_JPEG_COEFFICIENT_BITS
+        : Math.ceilDiv(samples * COEFFICIENT_BITS, mcuSamples);
+  }
+
+  /** 실제 디코드. 테스트가 막거나 OOM 을 던지도록 하위 클래스에서 바꿀 수 있다. */
+  BufferedImage decode(ImageReader reader) throws IOException {
+    return reader.read(0);
+  }
+
+  /**
+   * source 이미지를 읽어 최대 256px 썸네일 PNG 를 destDir 에 쓰고 절대경로를 반환한다. 디코드/IO 실패·디코드 상한 초과·예산
+   * 부족·OutOfMemoryError 는 빈 Optional(원본 업로드 비차단).
    */
   public Optional<String> generate(Path source, Path destDir) {
     try {
-      BufferedImage img = readWithinLimits(source);
-      if (img == null) {
-        return Optional.empty(); // 미지원 포맷 또는 디코드 상한 초과
-      }
-      int w = img.getWidth();
-      int h = img.getHeight();
-      double scale = Math.min(1.0, (double) MAX_DIM / Math.max(w, h));
-      int nw = Math.max(1, (int) Math.round(w * scale));
-      int nh = Math.max(1, (int) Math.round(h * scale));
-
-      BufferedImage thumb = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_ARGB);
-      Graphics2D g = thumb.createGraphics();
-      g.setRenderingHint(
-          RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-      g.drawImage(img, 0, 0, nw, nh, null);
-      g.dispose();
-
-      Files.createDirectories(destDir);
-      Path dest = destDir.resolve("thumb_" + UUID.randomUUID() + ".png");
-      ImageIO.write(thumb, "png", dest.toFile());
-      return Optional.of(dest.toAbsolutePath().toString());
+      return generateWithinBudget(source, destDir);
     } catch (IOException | RuntimeException e) {
       log.warn("썸네일 생성 실패(원본 업로드는 유지): {}: {}", source, e.getMessage());
       return Optional.empty();
+    } catch (OutOfMemoryError e) {
+      log.warn("썸네일 생략(메모리 부족, 원본 업로드는 유지): {}: {}", source, e.getMessage());
+      return Optional.empty();
     }
+  }
+
+  /** 헤더 판정 → 예산 확보 → 디코드·축소·쓰기. permit 은 축소가 끝날 때까지(원본 비트맵이 살아 있는 동안) 쥔다. */
+  private Optional<String> generateWithinBudget(Path source, Path destDir) throws IOException {
+    try (ImageInputStream in = ImageIO.createImageInputStream(source.toFile())) {
+      if (in == null) {
+        log.warn("썸네일 생략(이미지 스트림을 열 수 없음, 원본 업로드는 유지): {}", source);
+        return Optional.empty();
+      }
+      Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+      if (!readers.hasNext()) {
+        return Optional.empty();
+      }
+      ImageReader reader = readers.next();
+      int coefficientBits = jpegCoefficientBits(in);
+      try {
+        reader.setInput(in, true, true);
+        int w = reader.getWidth(0);
+        int h = reader.getHeight(0);
+        // 픽셀 형식을 알 수 없으면 메모리를 가늠할 수 없으므로 디코드하지 않는다.
+        Iterator<ImageTypeSpecifier> types = reader.getImageTypes(0);
+        if (!types.hasNext()) {
+          log.warn("썸네일 생략(픽셀 형식을 알 수 없음, 원본 업로드는 유지): {}: {}x{}", source, w, h);
+          return Optional.empty();
+        }
+        ImageTypeSpecifier type = types.next();
+        int bitsPerPixel =
+            estimatedBitsPerPixel(
+                    reader.getFormatName(),
+                    type.getBufferedImageType(),
+                    type.getColorModel().hasAlpha(),
+                    type.getColorModel().getPixelSize())
+                + coefficientBits;
+        if (exceedsDecodeLimit(w, h, bitsPerPixel)) {
+          log.warn(
+              "썸네일 생략(디코드 상한 초과, 원본 업로드는 유지): {}: {}x{}, 픽셀당 예상 {}비트", source, w, h, bitsPerPixel);
+          return Optional.empty();
+        }
+        int permits = permitsFor((long) w * h * bitsPerPixel / 8, totalPermits);
+        if (!acquire(permits)) {
+          log.warn("썸네일 생략(디코드 예산 부족, 원본 업로드는 유지): {}: {}x{}, permit {}", source, w, h, permits);
+          return Optional.empty();
+        }
+        try {
+          return Optional.of(scaleAndWrite(decode(reader), destDir));
+        } finally {
+          budget.release(permits);
+        }
+      } finally {
+        reader.dispose();
+      }
+    }
+  }
+
+  /** 예산 permit 을 최대 대기 시간만큼 기다려 잡는다. 인터럽트되면 플래그를 되살리고 실패로 본다. */
+  private boolean acquire(int permits) {
+    try {
+      return budget.tryAcquire(permits, wait.toNanos(), TimeUnit.NANOSECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /** 최대 256px 로 축소해 destDir 에 PNG 로 쓰고 절대경로를 반환한다. */
+  private static String scaleAndWrite(BufferedImage img, Path destDir) throws IOException {
+    int w = img.getWidth();
+    int h = img.getHeight();
+    double scale = Math.min(1.0, (double) MAX_DIM / Math.max(w, h));
+    int nw = Math.max(1, (int) Math.round(w * scale));
+    int nh = Math.max(1, (int) Math.round(h * scale));
+
+    BufferedImage thumb = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_ARGB);
+    Graphics2D g = thumb.createGraphics();
+    g.setRenderingHint(
+        RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+    g.drawImage(img, 0, 0, nw, nh, null);
+    g.dispose();
+
+    Files.createDirectories(destDir);
+    Path dest = destDir.resolve("thumb_" + UUID.randomUUID() + ".png");
+    ImageIO.write(thumb, "png", dest.toFile());
+    return dest.toAbsolutePath().toString();
   }
 
   /**
@@ -119,46 +323,5 @@ public class ThumbnailGenerator {
           decodeBits;
       default -> decodeBits + ARGB_COPY_BITS;
     };
-  }
-
-  /** 헤더의 크기와 픽셀 형식을 먼저 읽어 상한 이내일 때만 디코드한다(비트맵 할당 전에 걸러야 하므로). 디코드하지 않으면 null. */
-  private BufferedImage readWithinLimits(Path source) throws IOException {
-    try (ImageInputStream in = ImageIO.createImageInputStream(source.toFile())) {
-      if (in == null) {
-        log.warn("썸네일 생략(이미지 스트림을 열 수 없음, 원본 업로드는 유지): {}", source);
-        return null;
-      }
-      Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
-      if (!readers.hasNext()) {
-        return null;
-      }
-      ImageReader reader = readers.next();
-      try {
-        reader.setInput(in, true, true);
-        int w = reader.getWidth(0);
-        int h = reader.getHeight(0);
-        // 픽셀 형식을 알 수 없으면 메모리를 가늠할 수 없으므로 디코드하지 않는다.
-        Iterator<ImageTypeSpecifier> types = reader.getImageTypes(0);
-        if (!types.hasNext()) {
-          log.warn("썸네일 생략(픽셀 형식을 알 수 없음, 원본 업로드는 유지): {}: {}x{}", source, w, h);
-          return null;
-        }
-        ImageTypeSpecifier type = types.next();
-        int bitsPerPixel =
-            estimatedBitsPerPixel(
-                reader.getFormatName(),
-                type.getBufferedImageType(),
-                type.getColorModel().hasAlpha(),
-                type.getColorModel().getPixelSize());
-        if (exceedsDecodeLimit(w, h, bitsPerPixel)) {
-          log.warn(
-              "썸네일 생략(디코드 상한 초과, 원본 업로드는 유지): {}: {}x{}, 픽셀당 예상 {}비트", source, w, h, bitsPerPixel);
-          return null;
-        }
-        return reader.read(0);
-      } finally {
-        reader.dispose();
-      }
-    }
   }
 }

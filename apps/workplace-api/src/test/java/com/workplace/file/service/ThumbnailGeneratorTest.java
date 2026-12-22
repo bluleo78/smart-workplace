@@ -3,13 +3,29 @@ package com.workplace.file.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.plugins.jpeg.JPEGImageWriteParam;
+import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.ImageOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -120,6 +136,212 @@ class ThumbnailGeneratorTest {
   /** 단언 줄을 짧게 쓰기 위한 {@code estimatedBitsPerPixel} 호출 도우미. */
   private static int estimate(String format, int type, boolean alpha, int bits) {
     return ThumbnailGenerator.estimatedBitsPerPixel(format, type, alpha, bits);
+  }
+
+  /** 예상 바이트는 MiB 단위로 올림하고 예산 전체 permit 수를 넘지 않게 자른다. */
+  @Test
+  void permitsFor_roundsUpAndCaps() {
+    assertThat(ThumbnailGenerator.permitsFor(1, 128)).isEqualTo(1);
+    assertThat(ThumbnailGenerator.permitsFor(0, 128)).isEqualTo(1);
+    assertThat(ThumbnailGenerator.permitsFor(1024 * 1024 + 1, 128)).isEqualTo(2);
+    assertThat(ThumbnailGenerator.permitsFor(500L * 1024 * 1024, 4)).isEqualTo(4);
+  }
+
+  /** progressive JPEG 는 색차 축소(4:2:0, ImageIO 기본)를 반영해 픽셀당 24비트를 더한다. */
+  @Test
+  void jpegCoefficientBits_progressive420(@TempDir Path dir) throws Exception {
+    assertThat(coefficientBits(writeJpeg(dir.resolve("p.jpg"), 64, 64, true))).isEqualTo(24);
+  }
+
+  /** 한 스캔짜리 baseline JPEG 와 PNG 는 전체 계수 버퍼가 없어 0비트. */
+  @Test
+  void jpegCoefficientBits_zeroForBaselineAndPng(@TempDir Path dir) throws Exception {
+    assertThat(coefficientBits(writeJpeg(dir.resolve("b.jpg"), 64, 64, false))).isZero();
+    assertThat(coefficientBits(writePng(dir, 64, 64, BufferedImage.TYPE_3BYTE_BGR))).isZero();
+  }
+
+  /** 축소 없는(4:4:4) progressive 는 3성분 x 16 = 48비트. */
+  @Test
+  void jpegCoefficientBits_progressive444() throws Exception {
+    assertThat(coefficientBits(jpegHeader(0xC2, 0x11, 3))).isEqualTo(48);
+  }
+
+  /** 성분별로 스캔을 나눈 baseline 도 libjpeg 가 전체 계수 버퍼를 쥐므로 더한다. 한 스캔에 다 담으면 0. */
+  @Test
+  void jpegCoefficientBits_nonInterleavedBaseline() throws Exception {
+    assertThat(coefficientBits(jpegHeader(0xC0, 0x22, 1))).isEqualTo(24);
+    assertThat(coefficientBits(jpegHeader(0xC0, 0x22, 3))).isZero();
+  }
+
+  /** 헤더가 잘렸거나 마커 자리가 깨진 JPEG 는 작게 잡지 않고 최댓값(64비트)으로 본다. */
+  @Test
+  void jpegCoefficientBits_unreadableHeaderFailsClosed() throws Exception {
+    byte[] header = jpegHeader(0xC2, 0x22, 3);
+    assertThat(coefficientBits(Arrays.copyOf(header, 12))).isEqualTo(64);
+    header[2] = 0;
+    assertThat(coefficientBits(header)).isEqualTo(64);
+  }
+
+  /** progressive JPEG 는 계수 버퍼(24+24=48비트, 약 138MB)가 상한을 넘어 건너뛰고, 같은 크기 baseline 은 통과한다. */
+  @Test
+  void generate_skips_progressiveJpeg_whenCoefficientBufferExceedsLimit(@TempDir Path dir)
+      throws Exception {
+    Path prog = writeJpeg(dir.resolve("p.jpg"), 4800, 4800, true);
+    Path base = writeJpeg(dir.resolve("b.jpg"), 4800, 4800, false);
+
+    assertThat(generator.generate(prog, dir)).isEmpty();
+    assertThat(generator.generate(base, dir)).isPresent();
+  }
+
+  /** 작은 progressive JPEG(64x64)는 상한·예산 안이므로 실제 썸네일이 만들어진다. */
+  @Test
+  void generate_creates_smallProgressiveJpeg(@TempDir Path dir) throws Exception {
+    Path prog = writeJpeg(dir.resolve("p.jpg"), 64, 64, true);
+
+    assertThat(generator.generate(prog, dir)).isPresent();
+  }
+
+  /** 다른 디코드가 예산을 쥐고 있으면 건너뛰고, 끝나면 permit 이 돌아와 다시 만들어진다. */
+  @Test
+  void generate_skips_whenBudgetBusy_thenRecovers(@TempDir Path dir) throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger calls = new AtomicInteger();
+    ThumbnailGenerator gen =
+        new ThumbnailGenerator(4L * 1024 * 1024, Duration.ZERO) {
+          @Override
+          BufferedImage decode(ImageReader reader) throws IOException {
+            if (calls.getAndIncrement() == 0) {
+              entered.countDown();
+              try {
+                if (!release.await(30, TimeUnit.SECONDS)) {
+                  throw new IOException("래치 타임아웃");
+                }
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+              }
+            }
+            return super.decode(reader);
+          }
+        };
+    Path small = dir.resolve("small.png");
+    ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_RGB), "png", small.toFile());
+    Path big = writePng(dir, 1200, 1200, BufferedImage.TYPE_INT_RGB);
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<Optional<String>> first = pool.submit(() -> gen.generate(small, dir));
+      assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+
+      assertThat(gen.generate(big, dir)).isEmpty();
+
+      release.countDown();
+      assertThat(first.get(30, TimeUnit.SECONDS)).isPresent();
+      assertThat(gen.generate(big, dir)).isPresent();
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  /** OutOfMemoryError 도 썸네일만 건너뛰고 permit 을 돌려준다. */
+  @Test
+  void generate_returnsEmpty_onOutOfMemory_andReleasesBudget(@TempDir Path dir) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    ThumbnailGenerator gen =
+        new ThumbnailGenerator(4L * 1024 * 1024, Duration.ZERO) {
+          @Override
+          BufferedImage decode(ImageReader reader) throws IOException {
+            if (calls.getAndIncrement() == 0) {
+              throw new OutOfMemoryError("test");
+            }
+            return super.decode(reader);
+          }
+        };
+    Path big = writePng(dir, 1200, 1200, BufferedImage.TYPE_INT_RGB);
+
+    assertThat(gen.generate(big, dir)).isEmpty();
+    assertThat(gen.generate(big, dir)).isPresent();
+  }
+
+  /** 파일 내용으로 jpegCoefficientBits 를 구한다. */
+  private static int coefficientBits(Path src) throws IOException {
+    return coefficientBits(Files.readAllBytes(src));
+  }
+
+  /** 바이트로 jpegCoefficientBits 를 구하고, 이어질 디코드를 위해 스트림 위치가 처음으로 돌아왔는지도 본다. */
+  private static int coefficientBits(byte[] bytes) throws IOException {
+    try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+      int bits = ThumbnailGenerator.jpegCoefficientBits(in);
+      assertThat(in.getStreamPosition()).isZero();
+      return bits;
+    }
+  }
+
+  /**
+   * 3성분 64x64 JPEG 의 머리글(SOI·APP0·SOF·SOS)만 만든다. 첫 성분의 표본 비율은 lumaFactors(0x22 면 4:2:0), 나머지는 1x1,
+   * 첫 스캔에는 scanComponents 개를 담는다.
+   */
+  private static byte[] jpegHeader(int sof, int lumaFactors, int scanComponents) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    int[] head = {
+      0xFF,
+      0xD8,
+      0xFF,
+      0xE0,
+      0,
+      4,
+      1,
+      2,
+      0xFF,
+      sof,
+      0,
+      17,
+      8,
+      0,
+      64,
+      0,
+      64,
+      3,
+      1,
+      lumaFactors,
+      0,
+      2,
+      0x11,
+      0,
+      3,
+      0x11,
+      0,
+      0xFF,
+      0xDA,
+      0,
+      6 + 2 * scanComponents,
+      scanComponents
+    };
+    for (int b : head) {
+      out.write(b);
+    }
+    return out.toByteArray();
+  }
+
+  /** 빈 3바이트 BGR 이미지를 baseline 또는 progressive JPEG 로 쓴다. */
+  private static Path writeJpeg(Path path, int w, int h, boolean progressive) throws IOException {
+    ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+    JPEGImageWriteParam param = new JPEGImageWriteParam(null);
+    if (progressive) {
+      param.setProgressiveMode(ImageWriteParam.MODE_DEFAULT);
+    }
+    try (ImageOutputStream out = ImageIO.createImageOutputStream(path.toFile())) {
+      writer.setOutput(out);
+      writer.write(
+          null,
+          new IIOImage(new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR), null, null),
+          param);
+    } finally {
+      writer.dispose();
+    }
+    return path;
   }
 
   /** 지정한 형식의 빈 PNG 를 만든다. */
