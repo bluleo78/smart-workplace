@@ -66,7 +66,9 @@ const ContactRow = memo(function ContactRow({
   // 보조 줄에 그리는 글 — 줄 글과 호버 title 이 같은 값을 쓰게 한 번만 계산한다(WP-2746).
   const sub = c.email || c.organization || c.title || ''
   return (
+    // WP-3179: 「연락처 목록」 list 의 항목 — 화면 읽기가 행 경계·순서·전체 개수를 알린다.
     <div
+      role="listitem"
       data-testid={`contact-row-${c.type}-${c.id}`}
       className={cn(
         'group flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors',
@@ -741,14 +743,17 @@ export function ContactsPage() {
               />
             ) : (
               <div ref={setListScrollEl} className="flex-1 overflow-y-auto">
-                {items.map((c) => (
-                  <ContactRow
-                    key={contactRowKey(c)}
-                    c={c}
-                    active={selected?.type === c.type && selected?.id === c.id}
-                    onSelect={selectRow}
-                  />
-                ))}
+                {/* WP-3179: 행만 담은 목록(role=list) — 더 불러오기 줄은 연락처가 아니라 항목 수에 섞이지 않게 목록 밖 형제로 둔다. */}
+                <div role="list" aria-label="연락처 목록">
+                  {items.map((c) => (
+                    <ContactRow
+                      key={contactRowKey(c)}
+                      c={c}
+                      active={selected?.type === c.type && selected?.id === c.id}
+                      onSelect={selectRow}
+                    />
+                  ))}
+                </div>
                 {/* WP-182: 끝에 닿으면 자동 로드 — 실패했을 때만 다시 시도 버튼 */}
                 <LoadMoreFooter query={contactsQuery} root={listScrollEl} data-testid="contact-load-more" />
               </div>

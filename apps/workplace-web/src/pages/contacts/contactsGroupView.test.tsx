@@ -283,3 +283,20 @@ test('그룹 보기 — 구성원 긴 이름과 보조 줄에 title (WP-2746)', 
   const emptySub = screen.getByTestId('group-member-MEMBER-5').querySelector('.block.truncate')!
   expect(emptySub).not.toHaveAttribute('title')
 })
+
+// WP-3179 — 그룹 보기의 멤버 목록도 list/listitem 이라 화면 읽기가 소속 멤버 수를 센다. 이름은 보이는 머리 글(검색 중 「하위 조직 포함 검색 결과 N명」)과 같다.
+test('그룹 멤버 목록은 「소속 멤버」 list, 검색하면 머리 글 이름의 list 이고 행마다 listitem 이다 (WP-3179)', async () => {
+  renderPage('/contacts?group=10', {
+    handlers: [
+      http.get('/api/v1/user-groups/:id/members/search', () => HttpResponse.json([hit(2, '이개발'), hit(3, '최개발')])),
+      ...handlers(),
+    ],
+  })
+  await screen.findByTestId('group-member-MEMBER-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const members = screen.getByRole('list', { name: '소속 멤버' })
+  const rows = within(screen.getByTestId('group-contact-view')).getAllByTestId(/^group-member-(MEMBER|EXTERNAL)-\d+$/)
+  expect(within(members).getAllByRole('listitem')).toHaveLength(rows.length)
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '개발' } })
+  const found = await screen.findByRole('list', { name: '하위 조직 포함 검색 결과 2명' })
+  expect(within(found).getAllByRole('listitem')).toHaveLength(2)
+})

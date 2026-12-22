@@ -1110,3 +1110,17 @@ test('좁은 폭 상세에서는 MobileDetailBar 밖에 두고 본문만 스크�
   expect(scroll).toHaveClass('overflow-y-auto', 'flex-1', 'min-h-0')
   expect(scroll).toContainElement(externalCard)
 })
+
+// WP-3179 — 화면 읽기가 연락처 행을 「목록 N개 항목」으로 센다(SC 1.3.1). 더 불러오기 줄은 항목이 아니라 목록 밖에 둔다.
+test('통합 목록은 「연락처 목록」 list 이고 연락처 행마다 listitem 이다 (WP-3179)', async () => {
+  // 다음 쪽이 있는 첫 쪽 — 더 불러오기 줄이 실제로 그려져야 「목록 밖」 판정이 의미가 있다.
+  const firstPage = http.get('/api/v1/contacts', () =>
+    HttpResponse.json({ ...makePage([member(), external()]), nextCursor: 'c2', hasMore: true }),
+  )
+  renderContacts('/contacts', { handlers: [emptyTree(), facetsHandler(), firstPage] })
+  await screen.findByTestId('contact-row-MEMBER-1')
+  const list = screen.getByRole('list', { name: '연락처 목록' })
+  const items = within(list).getAllByRole('listitem')
+  expect(items.map((li) => li.getAttribute('data-testid'))).toEqual(['contact-row-MEMBER-1', 'contact-row-EXTERNAL-100'])
+  expect(list).not.toContainElement(screen.getByTestId('contact-load-more'))
+})
