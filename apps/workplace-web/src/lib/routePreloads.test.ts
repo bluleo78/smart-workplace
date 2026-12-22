@@ -71,9 +71,12 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/wiki/open/1')).toEqual([])
   })
   it('셸 안 위키·메일 화면은 받는다', () => {
-    expect(selectRoutePreloads('/wiki')).toEqual(['wikiLayout', 'wikiIndex'])
-    expect(selectRoutePreloads('/wiki/spaces/1/pages/2')).toEqual(['wikiLayout'])
+    // 노트 화면 청크(wikiPage)는 루트(인덱스가 곧장 스페이스로 옮긴다)와 spaces 주소만 받는다(WP-3208)
+    expect(selectRoutePreloads('/wiki')).toEqual(['wikiLayout', 'wikiIndex', 'wikiPage'])
+    expect(selectRoutePreloads('/wiki/spaces/1')).toEqual(['wikiLayout', 'wikiPage'])
+    expect(selectRoutePreloads('/wiki/spaces/1/pages/2')).toEqual(['wikiLayout', 'wikiPage'])
     expect(selectRoutePreloads('/wiki/recent')).toEqual(['wikiLayout'])
+    expect(selectRoutePreloads('/wiki/starred')).toEqual(['wikiLayout'])
     expect(selectRoutePreloads('/mail/7')).toEqual(['mailLayout', 'mailInbox'])
   })
   it('채팅·드라이브는 루트만 목록 청크, 깊은 주소는 레이아웃만 받는다', () => {

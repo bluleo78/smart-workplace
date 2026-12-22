@@ -79,8 +79,10 @@ export const ROUTE_PRELOADS = [
   [/^\/chat\/?$/, ['chatLayout', 'chatList']],
   [/^\/chat(?:\/|$)/, ['chatLayout']],
   // 모듈 레이아웃 안쪽 라우트만: /wiki, recent, starred, spaces/... (share·open 은 셸 밖)
-  [/^\/wiki\/?$/, ['wikiLayout', 'wikiIndex']],
-  [/^\/wiki\/(?:recent|starred|spaces)(?:\/|$)/, ['wikiLayout']],
+  // 노트 화면 청크(wikiPage)는 루트(인덱스가 곧장 스페이스로 옮긴다)와 spaces 주소에서만 받는다(WP-3208)
+  [/^\/wiki\/?$/, ['wikiLayout', 'wikiIndex', 'wikiPage']],
+  [/^\/wiki\/spaces(?:\/|$)/, ['wikiLayout', 'wikiPage']],
+  [/^\/wiki\/(?:recent|starred)(?:\/|$)/, ['wikiLayout']],
   [/^\/drive\/?$/, ['driveLayout', 'driveIndex']],
   [/^\/drive(?:\/|$)/, ['driveLayout']],
   [/^\/$/, ['home']],
