@@ -203,3 +203,41 @@ test('내 그룹 삭제가 실패하면 오류 토스트를 띄우고 확인창�
   await new Promise((r) => setTimeout(r, 0))
   expect(rejections).toEqual([])
 })
+
+// WP-3180 — 조직도·내 그룹 트리를 중첩 목록 + aria-level 로 드러내 화면 읽기가 부모-자식·단계·개수를 안다(SC 1.3.1, WP-2601 과 같은 방식).
+test('그룹 트리는 구역마다 중첩 목록이고 노드는 단계(aria-level)를 가진 목록 항목이다 (WP-3180)', async () => {
+  const { user } = renderPage('/contacts', { handlers: handlers() })
+  await screen.findByTestId('group-node-10', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const directItems = (list: HTMLElement) => [...list.children].filter((el) => el.getAttribute('role') === 'listitem') as HTMLElement[]
+  const itemOf = (id: number) => screen.getByTestId(`group-node-${id}`).closest('[role="listitem"]') as HTMLElement
+
+  const org = screen.getByRole('list', { name: '조직도' })
+  expect(directItems(org)).toEqual([itemOf(10), itemOf(30)])
+  expect(itemOf(10)).toHaveAttribute('aria-level', '1')
+  const dev = within(itemOf(10)).getByRole('list', { name: '개발본부 하위 그룹' })
+  expect(directItems(dev)).toEqual([itemOf(11), itemOf(12)])
+  expect(itemOf(11)).toHaveAttribute('aria-level', '2')
+  expect(itemOf(13)).toHaveAttribute('aria-level', '3')
+  // 하위가 없는 노드엔 빈 하위 목록을 두지 않는다.
+  expect(within(itemOf(30)).queryByRole('list')).not.toBeInTheDocument()
+
+  // 접으면 하위 목록이 사라지고(「0개 항목」으로 남지 않음), 펼치면 돌아온다.
+  await user.click(screen.getByRole('button', { name: '개발본부 접기' }))
+  expect(screen.queryByRole('list', { name: '개발본부 하위 그룹' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '개발본부 펼치기' }))
+  expect(screen.getByRole('list', { name: '개발본부 하위 그룹' })).toBeInTheDocument()
+
+  const mine = screen.getByRole('list', { name: '내 그룹' })
+  expect(directItems(mine)).toEqual([itemOf(20)])
+  expect(within(itemOf(20)).getByRole('list', { name: '내 분류 하위 그룹' })).toContainElement(itemOf(21))
+})
+
+// WP-3180 — 조회 실패면 빈 목록을 내지 않는다(안내만).
+test('그룹 조회가 실패하면 트리 목록이 없다 (WP-3180)', async () => {
+  renderPage('/contacts', {
+    handlers: [http.get('/api/v1/user-groups', () => HttpResponse.json({ message: 'x' }, { status: 500 })), ...handlers()],
+  })
+  await screen.findByTestId('group-tree-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  expect(screen.queryByRole('list', { name: '조직도' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: '내 그룹' })).not.toBeInTheDocument()
+})
