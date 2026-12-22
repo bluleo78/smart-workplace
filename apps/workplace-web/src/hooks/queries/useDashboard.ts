@@ -1,9 +1,19 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { dashboardApi } from '../../api/dashboard'
 import { handleApiError, isConflictError } from '../../lib/api-error'
 import type { DashboardDevice, DashboardLayout, DashboardWidgetConfig } from '../../types/dashboard'
 import { dashboardKeys } from './dashboardKeys'
+
+/**
+ * 기기별 대시보드 레이아웃 조회 정의(키·함수) — 훅과 첫 진입 미리 요청(useInitialHomePrefetch, WP-3220)이 같은 정의를 써 캐시가 맞물린다.
+ */
+export function dashboardLayoutQuery(device: DashboardDevice) {
+  return queryOptions({
+    queryKey: dashboardKeys.layout(device),
+    queryFn: () => dashboardApi.get(device),
+  })
+}
 
 /**
  * 기기별 대시보드 레이아웃 조회 — 쿼리 키에 device 를 넣어 모바일·데스크톱 캐시를 분리한다(WP-142).
@@ -13,8 +23,7 @@ import { dashboardKeys } from './dashboardKeys'
 export function useDashboardLayout(device: DashboardDevice) {
   const qc = useQueryClient()
   return useQuery({
-    queryKey: dashboardKeys.layout(device),
-    queryFn: () => dashboardApi.get(device),
+    ...dashboardLayoutQuery(device),
     // dashboardKeys.all 접두로 저장·접기 mutation 을 모두 센다.
     refetchOnWindowFocus: () => qc.isMutating({ mutationKey: dashboardKeys.all }) === 0,
   })
