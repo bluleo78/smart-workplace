@@ -9,6 +9,7 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { setPublicAppHost } from '@/lib/appLinks'
 import {
   forgetMailComposePopout,
   isOpenerListening,
@@ -236,7 +237,13 @@ function renderWindow(extra: RequestHandler[] = [], path = '/mail/compose?draftI
     </Routes>,
     {
       path,
-      handlers: [...extra, http.get('/api/v1/mail/drafts/7', () => HttpResponse.json(draftDetail({ id: 7, subject: '새 창 메일' }))), ...mailBaseHandlers()],
+      handlers: [
+        ...extra,
+        http.get('/api/v1/mail/drafts/7', () => HttpResponse.json(draftDetail({ id: 7, subject: '새 창 메일' }))),
+        // 앱 셸이 없는 창이라 공개 호스트 설정을 스스로 받는다(WP-3173).
+        http.get('/api/v1/app-links/config', () => HttpResponse.json({ appHost: null })),
+        ...mailBaseHandlers(),
+      ],
     },
   )
 }
@@ -263,6 +270,22 @@ test('새 창은 그 임시저장을 작성창으로 열고, 최소화·읽기 �
   expect(h1s).toHaveLength(1)
   expect(h1s[0]).toHaveAccessibleName('메일 작성')
   expect(screen.getByRole('heading', { level: 2, name: '새 창 메일' })).toHaveAttribute('id', 'mail-compose-dock-title')
+})
+
+test('새 창도 공개 호스트 설정을 받아, 공개 주소의 앱 링크 칩에 제목을 보인다(WP-3173)', async () => {
+  const url = 'https://works.example.com/projects/DEMO/issues/1'
+  const bodyHtml = `<p><a href="${url}" data-app-link="ISSUE">${url}</a></p>`
+  try {
+    renderWindow([
+      http.get('/api/v1/app-links/config', () => HttpResponse.json({ appHost: 'works.example.com' })),
+      http.get('/api/v1/app-links/issues/DEMO/1', () => HttpResponse.json({ kind: 'ISSUE', title: '링크 제목', issueKey: 'DEMO-1' })),
+      http.get('/api/v1/mail/drafts/7', () => HttpResponse.json(draftDetail({ id: 7, subject: '새 창 메일', bodyHtml }))),
+    ])
+    expect(await screen.findByTestId('mail-app-link-chip')).toHaveTextContent('링크 제목')
+  } finally {
+    // 모듈 전역 값이라 다음 테스트로 새지 않게 되돌린다.
+    act(() => setPublicAppHost(null))
+  }
 })
 
 test('새 창에서 보내면 draftId 를 실어 보내고, 메인 창에 sent 를 알린 뒤 창을 닫는다', async () => {

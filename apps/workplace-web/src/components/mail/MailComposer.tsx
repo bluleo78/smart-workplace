@@ -2,6 +2,7 @@
 // 외부엔 getHTML()/getText() 를 onChange 로 흘려보낸다(저장은 상위 도크가 담당).
 // chat RichInput 과 분리 — 멘션/suggestion 배선이 없는 독립 인스턴스.
 
+import { useQueryClient } from '@tanstack/react-query';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Italic, Link2, List, ListOrdered, Table2, Type } from 'lucide-react';
@@ -9,6 +10,7 @@ import type { ReactNode } from 'react';
 import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { appLinkCardQuery } from '@/api/appLinks';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -20,6 +22,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { extractApiError } from '@/lib/api-error';
+import { mailAppHosts } from '@/lib/appLinks';
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize';
 import { filesFromPaste, isFileDrag } from '@/lib/clipboardFiles';
 import { downscaleImageForUpload } from '@/lib/imageDownscale';
@@ -29,6 +32,7 @@ import { dropForeignPastedImages, PASTED_IMAGE_DOWNSCALE, pastedImageIds, pasted
 import { cn } from '@/lib/utils';
 
 import { hasPendingImage, insertImagePlaceholders } from '../mentions/richImageNode';
+import { MailAppLinkChip } from './mailAppLinkChip';
 import { applyLink, LINK_URL_ERROR_MESSAGE, MailLink } from './mailEditorLink';
 import { MAIL_FORMAT_EXTENSIONS } from './mailFormatExtensions';
 import { MailFormatRow } from './MailFormatRow';
@@ -255,6 +259,16 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
   // 이 작성창의 본문 이미지 업로드 id — 처음 본문(임시저장)에 있던 것과 여기서 올린 것. 다른 작성의 그림을 복사해 붙이면 빼는 기준이다.
   const [ownedImageIds] = useState(() => new Set(pastedImageIds(initialHtml)));
 
+  // 앱 링크 칩 확장(WP-3173) — 카드는 노드뷰와 같은 캐시로 받는다. 렌더마다 configure 하면 확장 참조가 달라져
+  // 아래 editorProps 와 같은 이유(WP-3119)로 한글 조합이 끊기므로 처음 한 번만 만든다.
+  const queryClient = useQueryClient();
+  const [appLinkChip] = useState(() =>
+    MailAppLinkChip.configure({
+      loadCard: (link) => queryClient.fetchQuery(appLinkCardQuery(link)),
+      appHosts: mailAppHosts,
+    }),
+  );
+
   // layout 이 같을 때 editorProps 참조를 고정한다(WP-3119) — 매 렌더 새 객체를 넘기면
   // EditorInstanceManager.compareOptions 가 달라졌다고 보고 editor.setOptions → view.updateState 를 호출해
   // macOS 한글 IME 조합(composing)이 글자 중간에 끊긴다.
@@ -285,6 +299,8 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
       StarterKit,
       // 붙여 넣은 기존 <a> 의 href 를 지키는 링크(WP-1517) — 입력·붙여넣기의 주소 글자 자동 링크는 그대로.
       MailLink,
+      // 붙여 넣은 앱 주소를 제목 칩으로 보인다(WP-3173) — 저장·발송 본문에는 주소만 남는다.
+      appLinkChip,
       // 메일 서식(WP-1524) — 받는 쪽에서 같게 보이도록 인라인 style 로 내보낸다
       ...MAIL_FORMAT_EXTENSIONS,
       // 메일 안전 표(WP-1524) — class·colgroup 없이 인라인 테두리·여백만 지닌다(표 확장은 이것 하나만 등록).

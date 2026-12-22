@@ -135,8 +135,8 @@ export function appLinkChipTargets(state: EditorState): AppLink[] {
   return appLinkChipsKey.getState(state)?.targets ?? []
 }
 
-// 종류별 아이콘 — 채팅 카드(AppLinkCard)의 아이콘과 같은 lucide 컴포넌트에서 모양을 읽는다(WP-1185).
-const ICONS: Record<AppLink['kind'], LucideIcon> = {
+/** 종류별 아이콘 — 채팅 카드(AppLinkCard)의 아이콘과 같은 lucide 컴포넌트에서 모양을 읽는다(WP-1185). 메일 칩(AppLinkChipLabel)도 같이 쓴다. */
+export const APP_LINK_KIND_ICON: Record<AppLink['kind'], LucideIcon> = {
   ISSUE: SquareKanban,
   PAGE: FileText,
   FILE: FileIcon,
@@ -173,7 +173,7 @@ export function chipElement(link: AppLink, nav: string, card: AppLinkCard): HTML
   const label = `${APP_LINK_KIND_LABEL[link.kind]} ${card.issueKey ? `${card.issueKey} ` : ''}${card.title}${card.statusName ? ` · ${card.statusName}` : ''}`
   el.title = label
   el.setAttribute('aria-label', label)
-  el.appendChild(lucideSvg(ICONS[link.kind], 'h-3.5 w-3.5 shrink-0 self-center'))
+  el.appendChild(lucideSvg(APP_LINK_KIND_ICON[link.kind], 'h-3.5 w-3.5 shrink-0 self-center'))
   if (card.statusCategory) {
     const dot = document.createElement('span')
     // 상태 배지(IssueStatusBadge)와 같은 의미 색 — 공용 정의(issueStatusBadgeType)에서 가져온다. 모르는 범주는 대기(TODO) 색.

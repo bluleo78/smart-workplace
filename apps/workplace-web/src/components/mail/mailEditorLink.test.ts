@@ -1,20 +1,14 @@
 // @vitest-environment jsdom
 // 메일 편집기 링크 보존(WP-1517) — 붙여 넣은 기존 <a> 의 href 가 Tiptap Link 의 붙여넣기 자동 링크에 덮이지 않는지 본다.
 // Outlook 서명은 「www.company.com」 글자에 더 긴 https 주소를 거는 일이 흔하다 — 글자가 주소처럼 보여도 원래 href 를 지켜야 한다.
+import '@/test/fakeClipboardEvent';
+
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { afterEach, expect, test } from 'vitest';
 
 import { applyLink, isAllowedLinkHref, MailLink, normalizeLinkHref } from './mailEditorLink';
 import { signatureEditorExtensions } from './signature/signatureEditorExtensions';
-
-// jsdom 에는 ClipboardEvent 가 없다 — ProseMirror pasteHTML/pasteText 가 만드는 붙여넣기 이벤트만 흉내 낸다(clipboardData 없음).
-if (typeof globalThis.ClipboardEvent === 'undefined') {
-  class FakeClipboardEvent extends Event {
-    clipboardData: DataTransfer | null = null;
-  }
-  globalThis.ClipboardEvent = FakeClipboardEvent as unknown as typeof ClipboardEvent;
-}
 
 let editor: Editor | null = null;
 afterEach(() => {

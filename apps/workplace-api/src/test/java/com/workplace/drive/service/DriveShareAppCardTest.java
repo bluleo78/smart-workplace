@@ -71,10 +71,9 @@ class DriveShareAppCardTest extends IntegrationTestBase {
     expire(expired);
     String revoked = revokedLink(fileId);
 
-    var expected =
-        new DriveShareAppCard.Member(
-            "2026 사업계획_최종.pdf", "application/pdf", "경영기획팀 공간", spaceId, null, fileId);
+    // 공개 여부(publicShare)만 링크 상태를 따른다 — 로그인 없이 누구나 여는 링크는 external 하나뿐
     for (String t : new String[] {external, internal, password, expired, revoked}) {
+      var expected = memberCard(t.equals(external));
       assertThat(service.appLinkCard(t, 1L, member)).isEqualTo(expected);
       assertThat(service.appLinkCard(t, 1L, owner)).isEqualTo(expected);
     }
@@ -111,9 +110,11 @@ class DriveShareAppCardTest extends IntegrationTestBase {
 
     assertThat(service.appLinkCard(external, 1L, outsider))
         .isEqualTo(
-            new DriveShareAppCard.Open("2026 사업계획_최종.pdf", "application/pdf", 2411724L, null));
-    assertThat(service.appLinkCard(internal, 1L, outsider))
-        .isInstanceOf(DriveShareAppCard.Open.class);
+            new DriveShareAppCard.Open(
+                "2026 사업계획_최종.pdf", "application/pdf", 2411724L, null, true));
+    // 같은 워크스페이스라 열 수는 있지만(Open) 로그인이 필요한 사내 링크는 공개가 아니다
+    var internalOpen = (DriveShareAppCard.Open) service.appLinkCard(internal, 1L, outsider);
+    assertThat(internalOpen.publicShare()).isFalse();
     var open = (DriveShareAppCard.Open) service.appLinkCard(expiring, 1L, outsider);
     assertThat(open.expiresAt().toInstant()).isEqualTo(until.toInstant());
     assertThat(service.appLinkCard(password, 1L, outsider))
@@ -185,10 +186,7 @@ class DriveShareAppCardTest extends IntegrationTestBase {
         .where(DRIVE_SPACE.ID.eq(spaceId))
         .execute();
 
-    assertThat(service.appLinkCard(t, 1L, member))
-        .isEqualTo(
-            new DriveShareAppCard.Member(
-                "2026 사업계획_최종.pdf", "application/pdf", "경영기획팀 공간", spaceId, null, fileId));
+    assertThat(service.appLinkCard(t, 1L, member)).isEqualTo(memberCard(false));
     // 비구성원에게는 보관과 무관하게 링크 상태 그대로
     assertThat(service.appLinkCard(t, 1L, outsider))
         .isEqualTo(new DriveShareAppCard.PasswordProtected(DriveShareTarget.FILE));
@@ -251,7 +249,30 @@ class DriveShareAppCardTest extends IntegrationTestBase {
     assertThat(service.appLinkCard(t, 1L, member))
         .isEqualTo(
             new DriveShareAppCard.FolderMember(
-                "견적서", "경영기획팀 공간", spaceId, root, "INTERNAL", 1, 1, "주인"));
+                "견적서", "경영기획팀 공간", spaceId, root, "INTERNAL", 1, 1, "주인", false));
+  }
+
+  @Test
+  void 폴더_구성원_카드의_publicShare_는_비밀번호_없는_열린_외부_링크만_true() {
+    long root = folderRoot();
+    String external = folderLink(root, "EXTERNAL", null);
+    String internal = folderLink(root, "INTERNAL", null);
+    String password = folderLink(root, "EXTERNAL", "secret");
+    String expired = folderLink(root, "EXTERNAL", null);
+    expire(expired);
+
+    for (String t : new String[] {external, internal, password, expired}) {
+      var card = (DriveShareAppCard.FolderMember) service.appLinkCard(t, 1L, member);
+      assertThat(card.publicShare()).isEqualTo(t.equals(external));
+    }
+  }
+
+  @Test
+  void 폴더_비구성원_카드의_publicShare_는_사내_링크면_false() {
+    String internal = folderLink(folderRoot(), "INTERNAL", null);
+
+    var card = (DriveShareAppCard.FolderOpen) service.appLinkCard(internal, 1L, outsider);
+    assertThat(card.publicShare()).isFalse();
   }
 
   @Test
@@ -272,6 +293,7 @@ class DriveShareAppCardTest extends IntegrationTestBase {
     assertThat(card.folderCount()).isEqualTo(1);
     assertThat(card.fileCount()).isEqualTo(1);
     assertThat(card.sharedBy()).isEqualTo("주인");
+    assertThat(card.publicShare()).isTrue();
     assertThat(card.expiresAt().toInstant()).isEqualTo(until.toInstant());
   }
 
@@ -315,6 +337,12 @@ class DriveShareAppCardTest extends IntegrationTestBase {
   }
 
   // --- 헬퍼 ---
+
+  /** 시드 파일을 보는 공간 구성원의 카드. */
+  private DriveShareAppCard.Member memberCard(boolean publicShare) {
+    return new DriveShareAppCard.Member(
+        "2026 사업계획_최종.pdf", "application/pdf", "경영기획팀 공간", spaceId, null, fileId, publicShare);
+  }
 
   /** 보는 사람이 열 수 없는 링크 — 카드 대신 410(DriveShareLinkGoneException). */
   private void assertGone(String token, Long requesterTenantId, long requesterUserId) {

@@ -17,6 +17,7 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 import { inertDocument } from '@/lib/htmlTextEditSource';
 import { htmlToPlainText, SIGNATURE_ATTR } from '@/lib/mailSignature';
 
+import { MAIL_APP_LINK_NODE } from './mailAppLinkChip';
 import { MailSignatureNodeView } from './MailSignatureNodeView';
 
 declare module '@tiptap/core' {
@@ -194,7 +195,7 @@ export const MailSignature = Node.create({
   },
 });
 
-/** 문서를 한 번 훑어 서명 유무와, 서명 밖 본문이 비었는지(글자도 이미지도 없음)를 낸다 — 작성창 onChange 의 info. */
+/** 문서를 한 번 훑어 서명 유무와, 서명 밖 본문이 비었는지(글자도 이미지도 앱 링크 칩도 없음)를 낸다 — 작성창 onChange 의 info. */
 export function mailBodyInfo(doc: PMNode): { hasSignature: boolean; bodyEmpty: boolean } {
   let hasSignature = false;
   let bodyEmpty = true;
@@ -203,7 +204,7 @@ export function mailBodyInfo(doc: PMNode): { hasSignature: boolean; bodyEmpty: b
       hasSignature = true;
       return false;
     }
-    if (node.type.name === 'image') bodyEmpty = false;
+    if (node.type.name === 'image' || node.type.name === MAIL_APP_LINK_NODE) bodyEmpty = false;
     else if (node.isText && (node.text ?? '').trim() !== '') bodyEmpty = false;
     return true;
   });
