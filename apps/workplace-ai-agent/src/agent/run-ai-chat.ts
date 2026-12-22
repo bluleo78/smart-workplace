@@ -6,6 +6,7 @@
 //   runClaudeCliStream → runSdkStream, MCP stdio child → buildInProcessWorkplaceMcpServer,
 //   사이드카 파일 읽기 → HostBridge 인메모리 콜백.
 import { log } from '../logger.js';
+import { extractUrls, WEB_URL_MAX_LENGTH, type WebUrl } from './web-fetch-guard.js';
 import { assistantSystemPrompt, dateContextDirective, delegationLabel, seoulToday } from './assistant-system-prompt.js';
 import type { ToolUseLine } from './sdk-mcp-server.js';
 import { transcriptRequest, transcriptStreamLine, transcriptResult } from './ai-transcript-log.js';
@@ -83,6 +84,8 @@ export interface ChatInput {
   memoryEnabled?: boolean | null;
   // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값). 참이면 라우터에 웹 검색 도구·프롬프트 절을 싣는다(WP-3187, opencode 는 websearch 가 열린 제공자일 때만).
   webSearchEnabled?: boolean | null;
+  // WP-3238: 서버가 이 세션에 저장해 둔, 앞 실행에서 가드가 확인한 웹 주소 — WebFetch 시드에 더한다. 없으면(구 API) 사용자 글만.
+  webFetchSeedUrls?: string[];
   // WP-379: 지금 화면 앱(없으면 공통만 실린 블록). 블록 안내 줄에만 쓴다.
   app?: MemoryScope | null;
   // WP-380: 서버 오늘(yyyy-MM-dd) — 블록의 오늘 줄·기한 표기 기준. 없으면(구 API) 오늘 줄 없음.
@@ -176,46 +179,19 @@ function unseenResultsBlock(ctx: ContextMessage[]): string {
 }
 
 /**
- * WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 이번 요청과 이전 대화의 사용자 줄, 그리고 이전 AI 답의 「웹 출처」 링크 줄만.
- * AI 답 본문·대화 요약(AI 가 쓴 글)은 넣지 않는다 — 1회차에 프롬프트 주입으로 답에 실린 유출 주소가 2회차에 「사용자가 준 주소」로
- * 통과하지 않게(리뷰 후속). 「웹 출처」는 앞 실행에서 WebSearch 결과로 읽은 주소를 이어 읽으려는 것이다.
+ * WP-3238: WebFetch 가 읽어도 되는 주소의 시드 글 — 이번 요청과 이전 대화의 사용자 줄만.
+ * AI 답 글(「웹 출처」 목록 포함)·대화 요약은 넣지 않는다 — 프롬프트 주입으로 답에 실린 유출 주소가 다음 회차에 「사용자가 준 주소」로
+ * 통과하지 않게. 앞 실행에서 가드가 확인한 주소는 서버가 따로 저장해 보내는 webFetchSeedUrls 로 가드에 바로 넘긴다(글을 거치지 않는다).
  * 화면 맥락(메일 본문 등)·메모리·첨부 블록도 남이 쓴 글이 섞여 넣지 않는다.
  */
 export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'recentContext'>): string {
   const lines = [input.query];
   for (const m of input.recentContext ?? []) {
-    // 사용자 줄은 role 'USER' 만 — 승인 결과(ACTION_*)나 앞으로 더해질 서버 글 줄이 시드가 되지 않게 허용 목록으로 고른다.
+    // 사용자 줄은 role 'USER' 만 — AI 답·승인 결과(ACTION_*)나 앞으로 더해질 서버 글 줄이 시드가 되지 않게 허용 목록으로 고른다.
     if (m.role === 'USER') lines.push(m.content);
-    else if (m.role === 'ASSISTANT') lines.push(...webSourceLines(m.content));
   }
   return lines.join('\n');
 }
-
-/**
- * AI 답에서 「웹 출처」 표시 뒤의 링크 줄만 뽑는다 — 표시 줄의 나머지와, 그 아래 빈 줄을 건너뛰며 주소가 든 목록 줄(- · * · + · • · 1.)이나 마크다운 링크로 시작하는 줄이 이어지는 동안.
- * 목록이 아닌 줄(다음 문단·제목 — 주소가 있어도)을 만나면 그 출처 묶음이 끝난 것으로 본다. 표시가 여러 번이면 모두 본다.
- */
-export function webSourceLines(answer: string): string[] {
-  const out: string[] = [];
-  let inBlock = false; // 「웹 출처」 표시 뒤 출처 목록 안인가
-  for (const line of answer.split('\n')) {
-    const at = line.indexOf(WEB_SOURCE_MARK);
-    if (at >= 0) {
-      inBlock = true;
-      const rest = line.slice(at);
-      if (HAS_URL.test(rest)) out.push(rest);
-    } else if (inBlock && line.trim() !== '') {
-      if (SOURCE_ITEM.test(line) && HAS_URL.test(line)) out.push(line);
-      else inBlock = false; // 목록이 아닌 줄 — 출처 묶음이 끝났다.
-    }
-  }
-  return out;
-}
-
-const WEB_SOURCE_MARK = '웹 출처';
-const HAS_URL = /https?:\/\//i;
-// 출처 목록 줄: - · * · + · • · 1. · 1) 목록 표지, 또는 마크다운 링크로 시작.
-const SOURCE_ITEM = /^\s*(?:(?:[-*+•]|\d+[.)])\s|\[)/;
 
 // #381: 라우터/서브에이전트가 자유 prose 대신 도구로 답을 제출하지 못한 극단 케이스의 결정적 fallback.
 const ROUTER_FALLBACK_TEXT = '요청을 처리하지 못했어요. 다시 시도해 주세요.';
@@ -240,7 +216,7 @@ export async function runAiChatStream(
   onProgress?: (label: string) => void, // #333: Agent 위임 시작 시 호출('이슈 전문가에게 위임 중')
   onTool?: (line: ToolUseLine) => void, // 도구 호출 라이브 발행(인-프로세스 어댑터에서 직접 emit)
   onDelta?: (text: string) => void, // #463: 라우터 자유 prose 라이브 스트리밍(text_delta 단위)
-): Promise<{ fullText: string; widgets: unknown; pendingActions: unknown[]; source: AnswerSource; usage: import('./chat-parser.js').Usage | null }> {
+): Promise<{ fullText: string; widgets: unknown; pendingActions: unknown[]; source: AnswerSource; usage: import('./chat-parser.js').Usage | null; webUrls: WebUrl[] }> {
   const agentId = input.assistantAgentId;
   // 요청 시작 시각 — 토큰 fetch 소요와 한도 도달 마무리의 남은 예산 계산에 함께 쓴다.
   const requestStartedAt = Date.now();
@@ -297,6 +273,18 @@ export async function runAiChatStream(
     input.webSearchEnabled === true &&
     (credential.provider === 'anthropic' || opencodeWebSearchAvailable(credential.payload.providerId));
   const systemPrompt = assistantSystemPrompt(runnerKind, { webSearch: allowWebSearch }) + dateDirective;
+  // WP-3238: 가드가 확인한 웹 주소 — 이번 요청에 사용자가 쓴 주소(user)를 먼저, 러너가 알려 주는 주소를 이어 모은다.
+  // (kind, url) 이 같으면 한 번만. Claude 러너 + 웹 검색 허용일 때만 모은다 — 웹 검색이 꺼지거나 opencode 러너면 빈 배열.
+  // 키(kind+' '+url)로 중복을 막고 들어온 순서를 지키는 Map 하나로 모은다.
+  const webUrls = new Map<string, WebUrl>();
+  const collectWebUrl = (u: WebUrl): void => {
+    // 상한(WEB_URL_MAX_LENGTH)을 넘는 주소는 저장해도 다음 요청이 거절되므로 사용자·러너 주소 모두 버린다.
+    if (u.url.length > WEB_URL_MAX_LENGTH) return;
+    const key = u.kind + ' ' + u.url;
+    if (!webUrls.has(key)) webUrls.set(key, u);
+  };
+  const collectWebUrls = allowWebSearch && runnerKind === 'claude';
+  if (collectWebUrls) for (const url of extractUrls(input.query)) collectWebUrl({ url, kind: 'user' });
   // WP-1322: 생각의 깊이는 시스템 프롬프트 문장이 아니라 모델 추론 노력으로 — Claude 는 SDK effort, opencode 는 variant. 설정 안 함이면 둘 다 미지정.
   const effort = effortFor(input.thinkingDepth);
   // #376: MCP 도구(드라이브·캘린더·메일 등) 실행 주체(X-On-Behalf-Of)는 요청자(userId).
@@ -398,6 +386,10 @@ export async function runAiChatStream(
       allowWebSearch, // WP-3187: 라우터에만 웹 검색 도구 — 서브에이전트에는 러너가 싣지 않는다
       // WP-3187: WebFetch 시드는 사용자가 쓴 글만 — 화면 맥락·메모리·첨부 블록(남이 쓴 글)이 섞인 userMessage 를 쓰지 않는다.
       webFetchSeed: allowWebSearch ? webFetchSeedText(input) : undefined,
+      // WP-3238: 가드가 확인한 주소(검색·리다이렉트·읽은 주소)를 모아 결과로 돌려준다. 웹 검색이 꺼지면 받을 일이 없다.
+      onWebUrl: collectWebUrls ? collectWebUrl : undefined,
+      // WP-3238: 저장된 주소는 시드 글을 거치지 않고 가드 허용 집합에 바로 넣는다(끝 문장부호 잘림 방지). opencode 는 무시한다.
+      webFetchSeedUrls: allowWebSearch ? input.webFetchSeedUrls : undefined,
       allowFileRead: false, // 홈 컴포즈는 파일 읽기 불필요 — 보안 최소권한
       opencodeVision, // WP-234: 첨부 블록 문구에 쓴 판단을 러너 config 에도 그대로
       // WP-1322: 사용자가 고른 깊이 — Claude 는 SDK effort, opencode 는 variant 로 싣는다.
@@ -475,7 +467,7 @@ export async function runAiChatStream(
       requestId: input.requestId,
       reason: 'unassign_error',
     });
-    return { fullText: unassign.canonical, widgets: null, pendingActions: [], source: 'fallback', usage: null };
+    return { fullText: unassign.canonical, widgets: null, pendingActions: [], source: 'fallback', usage: null, webUrls: [] };
   }
   // #463: parseChatEvents 로 위젯(tool_use 이벤트)만 산출. 텍스트는 아래 우선순위로 결정한다.
   const parsed = parseChatEvents(events);
@@ -565,5 +557,5 @@ export async function runAiChatStream(
     usage: parsed.usage,
     source,
   });
-  return { fullText: answerText, widgets, pendingActions, source, usage: addUsage(parsed.usage, finalizeUsage) };
+  return { fullText: answerText, widgets, pendingActions, source, usage: addUsage(parsed.usage, finalizeUsage), webUrls: [...webUrls.values()] };
 }

@@ -7,6 +7,7 @@ import type { ToolUseLine } from './sdk-mcp-server.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import type { OpencodeVision } from './opencode-vision.js';
 import type { EffortLevel } from './thinking.js';
+import type { WebUrl } from './web-fetch-guard.js';
 import { ClaudeSdkRunner } from './claude-sdk-runner.js';
 import { OpencodeRunner } from './opencode-runner.js';
 import { recordingRunner } from '../ai-run/recording-runner.js';
@@ -70,6 +71,10 @@ export interface RunnerInput {
   allowWebSearch?: boolean;
   // WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글(사용자가 쓴 요청·이전 대화). Claude 러너만 쓴다 — opencode 는 webfetch 를 늘 막는다.
   webFetchSeed?: string;
+  // WP-3238: 서버가 저장해 보낸 웹 주소(앞 회차에 가드가 확인) — Claude 러너만 쓴다. opencode 는 무시.
+  webFetchSeedUrls?: string[];
+  // WP-3238: 가드가 확인한 웹 주소를 종류와 함께 받는 콜백(Claude 러너만 부른다). 다음 회차 시드로 서버가 저장한다.
+  onWebUrl?: (u: WebUrl) => void;
   cwd?: string;
   mcp?: RunnerMcpConfig;
   // opencode 전용: 호출자가 이미 판단한 비전 지원 여부 — 있으면 러너가 다시 판단하지 않고 그대로 써서

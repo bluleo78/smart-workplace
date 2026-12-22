@@ -78,6 +78,8 @@ function toSdkRunInput(i: RunnerInput): SdkRunInput {
     allowSubagents: i.allowSubagents,
     allowWebSearch: i.allowWebSearch, // WP-3187
     webFetchSeed: i.webFetchSeed, // WP-3187: WebFetch 가 읽어도 되는 주소의 시드
+    webFetchSeedUrls: i.webFetchSeedUrls, // WP-3238: 저장된 웹 주소를 가드 허용 집합에 바로
+    onWebUrl: i.onWebUrl, // WP-3238
     cwd: i.cwd,
     mcpServers,
     agents,

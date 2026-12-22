@@ -93,7 +93,8 @@ class AiAgentChatClientTest {
         List.of(),
         0,
         null,
-        false);
+        false,
+        null);
   }
 
   @Test
@@ -518,5 +519,59 @@ class AiAgentChatClientTest {
       // 스트림 도중 종료 — 기존 동작
     }
     org.mockito.Mockito.verifyNoInteractions(recorder);
+  }
+
+  /** done 을 4인자로 받는 핸들러 — 받은 webUrls 를 담는다(WP-3238). */
+  private static AiAgentChatClient.DoneHandler capturing(AtomicReference<Object> webUrls) {
+    return new AiAgentChatClient.DoneHandler() {
+      @Override
+      public void accept(String fullText, tools.jackson.databind.JsonNode widgets, String source) {
+        webUrls.set("3인자");
+      }
+
+      @Override
+      public void accept(
+          String fullText,
+          tools.jackson.databind.JsonNode widgets,
+          String source,
+          tools.jackson.databind.JsonNode urls) {
+        webUrls.set(urls);
+      }
+    };
+  }
+
+  @Test
+  void done_의_webUrls_배열을_4인자_콜백에_넘긴다() throws Exception {
+    boot(
+        "event: done\ndata: {\"fullText\":\"x\",\"widgets\":null,\"webUrls\":[{\"url\":\"https://a.example\",\"kind\":\"search\"}]}\n\n",
+        200);
+    AtomicReference<Object> got = new AtomicReference<>();
+
+    client.composeStream(dummyReq(), d -> {}, capturing(got), m -> {}, l -> {}, n -> {}, t -> {});
+
+    tools.jackson.databind.JsonNode urls = (tools.jackson.databind.JsonNode) got.get();
+    assertThat(urls.isArray()).isTrue();
+    assertThat(urls.get(0).get("kind").asString()).isEqualTo("search");
+    assertThat(urls.get(0).get("url").asString()).isEqualTo("https://a.example");
+  }
+
+  @Test
+  void webUrls_가_없으면_null_이다_구_ai_agent() throws Exception {
+    boot("event: done\ndata: {\"fullText\":\"x\",\"widgets\":null}\n\n", 200);
+    AtomicReference<Object> got = new AtomicReference<>("미호출");
+
+    client.composeStream(dummyReq(), d -> {}, capturing(got), m -> {}, l -> {}, n -> {}, t -> {});
+
+    assertThat(got.get()).isNull();
+  }
+
+  @Test
+  void webUrls_가_배열이_아니면_null_이다() throws Exception {
+    boot("event: done\ndata: {\"fullText\":\"x\",\"webUrls\":\"x\"}\n\n", 200);
+    AtomicReference<Object> got = new AtomicReference<>("미호출");
+
+    client.composeStream(dummyReq(), d -> {}, capturing(got), m -> {}, l -> {}, n -> {}, t -> {});
+
+    assertThat(got.get()).isNull();
   }
 }

@@ -99,16 +99,19 @@ final class HomeChatTurn {
    * 정상 완료 — ASSISTANT(COMPLETE) 영속 → 반납 → home.chat.done → afterDone(누적 요약·후속 질문 예약). afterDone 에는
    * 저장한 메시지 id(영속 실패면 null)를 넘긴다(WP-139). done 에는 widgets 와 저장한 메시지 id(WP-55)를 싣는다.
    */
-  void complete(String fullText, JsonNode widgets, Consumer<Long> afterDone) {
+  /** 정상 완료 + 가드가 확인한 웹 주소 저장(WP-3238). webUrls 는 [{url, kind}] 배열 — 없거나 빈 배열이면 web_urls 는 null. */
+  void complete(String fullText, JsonNode widgets, JsonNode webUrls, Consumer<Long> afterDone) {
     if (!finished.compareAndSet(false, true)) return;
     String widgetsJson = widgets == null || widgets.isNull() ? null : toJson(widgets, "widgets");
+    String webUrlsJson = webUrls == null || webUrls.isEmpty() ? null : toJson(webUrls, "web_urls");
     Long messageId =
         persist(
             fullText,
             widgetsJson,
             toJsonList(steps, "tool_calls"),
             toJsonList(blocks.finish(fullText), "content_blocks"),
-            STATUS_COMPLETE);
+            STATUS_COMPLETE,
+            webUrlsJson);
     reservation.release();
     emitTerminal("home.chat.done", "widgets", widgets, messageId);
     afterDone.accept(messageId);
@@ -172,7 +175,8 @@ final class HomeChatTurn {
         null,
         toJsonList(settled, "tool_calls"),
         toJsonList(blocks.finish(content), "content_blocks"),
-        status);
+        status,
+        null);
   }
 
   /** running 도구 단계를 error 로 — 복원 화면에서 영원히 "실행 중" 으로 돌지 않게. */
@@ -190,7 +194,12 @@ final class HomeChatTurn {
    * @return 저장한 메시지 id — 영속 실패면 null(WP-139 후속 질문이 저장 대상 id 로 쓴다)
    */
   private Long persist(
-      String content, String widgetsJson, String toolCallsJson, String blocksJson, String status) {
+      String content,
+      String widgetsJson,
+      String toolCallsJson,
+      String blocksJson,
+      String status,
+      String webUrlsJson) {
     boolean interrupted = Thread.interrupted();
     try {
       return sessionService.appendMessage(
@@ -201,7 +210,8 @@ final class HomeChatTurn {
           widgetsJson,
           toolCallsJson,
           blocksJson,
-          status);
+          status,
+          webUrlsJson);
     } catch (Exception e) {
       // 영속 실패(예: 생성 중 대화 삭제)는 종결 이벤트를 막지 않는다 — 웹이 멈춘 채 남지 않게.
       log.error("ASSISTANT 메시지 영속 실패({}): {}", status, e.getMessage(), e);

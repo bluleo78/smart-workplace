@@ -57,7 +57,12 @@ public final class ChatMessages {
       /** WP-386: 서버가 확인한 지금 공간(없으면 null) — 공용 메모리 요청 도구의 기본 대상 안내. */
       @JsonInclude(JsonInclude.Include.NON_NULL) CurrentSpace currentSpace,
       /** WP-3175: AI 비서 웹 검색 사용 — 관리자 허용 AND 구성원 개인 스위치. ai-agent 는 받기만 한다. */
-      boolean webSearchEnabled) {}
+      boolean webSearchEnabled,
+      /**
+       * WP-3238: 세션에 저장된(가드가 확인한) 웹 주소 — ai-agent 가 WebFetch 허용 주소 시드로 쓴다. 웹 검색이 꺼졌으면 null(필드 생략),
+       * 구 ai-agent 는 모르는 필드를 무시한다.
+       */
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> webFetchSeedUrls) {}
 
   /** WP-386 지금 공간 — type PROJECT·WIKI_SPACE, name 은 라벨. */
   public record CurrentSpace(String type, String name) {}

@@ -51,6 +51,14 @@ public class AiAgentChatClient {
     /** 완료 — source 는 subagent·limit_finalize·router_prose·widget·fallback 또는 null. */
     void accept(String fullText, JsonNode widgets, String source);
 
+    /**
+     * 완료 — webUrls 는 가드가 확인해 done 에 실어 보낸 웹 주소 배열 [{url, kind}] (WP-3238). 구 ai-agent 는 보내지 않으므로
+     * 없거나 배열이 아니면 null. 기본 구현은 3인자로 위임해 기존 람다(3인자)가 그대로 동작한다 — 주소를 저장하려는 쪽만 이 메서드를 오버라이드한다.
+     */
+    default void accept(String fullText, JsonNode widgets, String source, JsonNode webUrls) {
+      accept(fullText, widgets, source);
+    }
+
     @Override
     default void accept(String fullText, JsonNode widgets) {
       accept(fullText, widgets, null);
@@ -212,17 +220,21 @@ public class AiAgentChatClient {
                 onDelta.accept(t);
               }
             } else if ("done".equals(event)) {
-              // done 이벤트: {fullText, widgets, source?} 를 한 번만 파싱해 콜백. source 는 WP-139 추가 필드(없으면
-              // null).
-              // 파싱 실패면 빈 노드 — fullText "", widgets·source null.
+              // done 이벤트: {fullText, widgets, source?, webUrls?} 를 한 번만 파싱해 콜백한다. source 는 WP-139
+              // 에서 더한 필드라
+              // 없으면 null 이다. 파싱에 실패하면 빈 노드로 보아 fullText 는 "", widgets·source 는 null 이 된다.
               JsonNode done = readTreeOrMissing(data);
               JsonNode fullText = done.path("fullText");
               JsonNode widgets = done.path("widgets");
               JsonNode source = done.path("source");
+              // WP-3238: webUrls 는 배열일 때만 넘긴다 — 구 ai-agent(필드 없음)·이상한 모양(문자열·객체)은 null 로 다뤄 답 저장을
+              // 막지 않는다.
+              JsonNode webUrls = done.path("webUrls");
               onDone.accept(
                   fullText.isString() ? fullText.asString("") : "",
                   widgets.isMissingNode() || widgets.isNull() ? null : widgets,
-                  source.isString() ? source.asString("") : null);
+                  source.isString() ? source.asString("") : null,
+                  webUrls.isArray() ? webUrls : null);
               return;
             } else if ("error".equals(event)) {
               log.error("ai-agent home chat stream error: {}", data);

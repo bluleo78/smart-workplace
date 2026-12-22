@@ -28,6 +28,7 @@ import { parseMemoryToolResult } from '../mcp/memory-tools.js';
 import { screenContextSchema } from '../agent/screen-context.js';
 import { currentSpaceField, sharedMemoryFields } from '../agent/shared-memory-block.js';
 import { thinkingDepthSchema } from '../agent/thinking.js';
+import { WEB_URL_MAX_LENGTH } from '../agent/web-fetch-guard.js';
 import { chatErrorData, sendIfProviderLimit } from './provider-failure.js';
 
 // 홈 우선순위 분류 요청 바디 검증 — workplace-api AiAgentPriorityClient 가 보내는 계약과 필드명이 정확히 일치해야 한다.
@@ -90,6 +91,8 @@ export const chatSchema = z
     // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값 — API 가 계산해 늘 싣는다). 받아서 실행 입력으로 넘기기만 한다
     // (도구·프롬프트 반영은 WP-3187). 구 API 는 생략/null.
     webSearchEnabled: z.boolean().nullish(),
+    // WP-3238: 서버가 저장해 둔 앞 실행의 확인된 웹 주소(WebFetch 시드). 구 API 요청은 없다.
+    webFetchSeedUrls: z.array(z.string().max(WEB_URL_MAX_LENGTH)).max(500).optional(),
     // WP-379: 지금 화면 앱 — 블록의 "지금 화면" 안내용(주입 필터는 API 가 이미 했다). 구 API 는 생략, 모르는 값은 null 로 받아 채팅을 막지 않는다.
     app: memoryScopeSchema.nullish().catch(null),
     // WP-380: 서버 오늘(Asia/Seoul) — 블록의 오늘 줄. 구 API 는 생략, 형식이 틀리면 null(오늘 줄만 빠진다).
@@ -199,7 +202,7 @@ export function createHomeRouter(deps: RunAgentDeps): Router {
         }
         // #432: done 이벤트에 토큰 사용량(usage) 포함 — 없으면 null.
         // WP-139: 답 출처(source)를 추가 필드로 — 구 API 는 무시한다.
-        res.write(`event: done\ndata: ${JSON.stringify({ fullText: result.fullText, widgets: result.widgets, usage: result.usage, source: result.source })}\n\n`);
+        res.write(`event: done\ndata: ${JSON.stringify({ fullText: result.fullText, widgets: result.widgets, usage: result.usage, source: result.source, webUrls: result.webUrls ?? [] })}\n\n`);
         res.end();
         log.info('ai-chat', 'done', {
           requestId,

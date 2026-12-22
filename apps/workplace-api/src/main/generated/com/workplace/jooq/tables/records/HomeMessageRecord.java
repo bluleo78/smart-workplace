@@ -230,6 +230,20 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
         return (Long) get(13);
     }
 
+    /**
+     * Setter for <code>public.home_message.web_urls</code>.
+     */
+    public void setWebUrls(JSONB value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for <code>public.home_message.web_urls</code>.
+     */
+    public JSONB getWebUrls() {
+        return (JSONB) get(14);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -253,7 +267,7 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
     /**
      * Create a detached, initialised HomeMessageRecord
      */
-    public HomeMessageRecord(Long id, UUID sessionId, String role, String content, JSONB widgets, OffsetDateTime createdAt, Long tenantId, JSONB toolCalls, JSONB contentBlocks, String status, JSONB followups, Object embedding, String spaceType, Long spaceId) {
+    public HomeMessageRecord(Long id, UUID sessionId, String role, String content, JSONB widgets, OffsetDateTime createdAt, Long tenantId, JSONB toolCalls, JSONB contentBlocks, String status, JSONB followups, Object embedding, String spaceType, Long spaceId, JSONB webUrls) {
         super(HomeMessage.HOME_MESSAGE);
 
         setId(id);
@@ -270,6 +284,7 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
         setEmbedding(embedding);
         setSpaceType(spaceType);
         setSpaceId(spaceId);
+        setWebUrls(webUrls);
         resetTouchedOnNotNull();
     }
 }

@@ -444,6 +444,10 @@ public class HomeChatService {
       // tenantId: 요청 스레드에서 캡처한 active-tenant(JwtAuthenticationFilter 가 설정) — ai-agent 가
       // workplace-api 대리 호출 시 X-On-Behalf-Of-Tenant 로 되돌려 보내야, 요청자가 다중/무 멤버십일 때
       // AgentTenantResolver 가 fail-closed(테넌트 미해결→RLS GUC 미주입→권한 전부 거부) 되지 않는다(#719).
+      // WP-3238: 웹 검색 = 관리자 허용 AND 개인 스위치(매 턴 읽어 중간 변경이 다음 턴부터 반영).
+      boolean webSearch = webSearchOrDisabled(callerId);
+      // WP-3238: 켜졌을 때만 세션에 저장된(가드가 확인한) 웹 주소를 WebFetch 시드로 싣는다 — AI 답 글에서 뽑지 않는다.
+      List<String> webFetchSeedUrls = webSearch ? webFetchSeedUrlsOrNone(callerId, sid) : null;
       ChatRequest req =
           new ChatRequest(
               query,
@@ -476,8 +480,9 @@ public class HomeChatService {
               shared.items(),
               shared.moreCount(),
               space == null ? null : new CurrentSpace(space.type().name(), space.label()),
-              // WP-3175: 웹 검색 = 관리자 허용 AND 개인 스위치(매 턴 읽어 중간 변경이 다음 턴부터 반영).
-              webSearchOrDisabled(callerId));
+              // WP-3175: 웹 검색 사용 여부(위에서 한 번 읽은 값).
+              webSearch,
+              webFetchSeedUrls);
       chatClient.composeStream(
           req,
           // delta: 블록 순서 기록 + 즉시 발행(done 본문은 ai-agent 가 준 fullText, 부분 저장은 누적 텍스트).
@@ -487,10 +492,20 @@ public class HomeChatService {
           },
           // done: 영속 → 반납 → home.chat.done → WP-232 비동기 요약 예약 + WP-139 후속 질문 예약(둘 다 예외 없음, 응답 지연
           // 없음).
-          (fullText, widgets, source) ->
+          new AiAgentChatClient.DoneHandler() {
+            // 3인자 경로(webUrls 없음)는 4인자로 모은다 — 저장은 한 곳에서.
+            @Override
+            public void accept(String fullText, JsonNode widgets, String source) {
+              accept(fullText, widgets, source, null);
+            }
+
+            // WP-3238: 가드가 확인한 웹 주소를 ASSISTANT 메시지 web_urls 에 함께 저장한다.
+            @Override
+            public void accept(String fullText, JsonNode widgets, String source, JsonNode webUrls) {
               turn.complete(
                   fullText,
                   widgets,
+                  webUrls,
                   messageId -> {
                     contextService.scheduleIfNeeded(callerId, sid);
                     followupService.scheduleIfEligible(
@@ -510,7 +525,9 @@ public class HomeChatService {
                     if (messageId != null) {
                       helpGapRecorder.recordIfGap(query, fullText, helpSectionId(screenContext));
                     }
-                  }),
+                  });
+            }
+          },
           // error(진짜 오류만 — 취소는 아래 마감·catch 로 별도 처리): 누적분 FAILED 저장 → 반납 → home.chat.error.
           // 사용 한도 실패면 그 자격을 대기로 걸고 한도 문구로 끝낸다(WP-2108). 만료된 개인 비서 Gen:iA 로그인이면 로그인 만료 문구(WP-2175).
           err -> onChatError(turn, spec, tenantId, callerId, err),
@@ -656,6 +673,24 @@ public class HomeChatService {
     if (memory != null) turn.blocks.onMemory(memory);
     else toolPayload.remove("memory");
     turn.emit("home.chat.tool", toolPayload);
+  }
+
+  /**
+   * WP-3238: WebFetch 시드 주소 읽기 실패는 채팅 턴을 실패시키지 않는다 — 시드 없이(null) 진행하고 WARN. 로그에는 세션 id·예외 종류만 남기고
+   * 주소 내용은 남기지 않는다. 사용자 취소(인터럽트)는 webSearchOrDisabled 와 같이 되살려 그대로 던진다.
+   */
+  private List<String> webFetchSeedUrlsOrNone(long callerId, UUID sid) {
+    try {
+      return sessionService.webFetchSeedUrls(callerId, sid);
+    } catch (RuntimeException e) {
+      if (HomeInterruptions.isUserCancel(e)) {
+        Thread.currentThread().interrupt();
+        throw e;
+      }
+      log.warn(
+          "홈 채팅 WebFetch 시드 조회 실패 — 시드 없이 진행: session={} {}", sid, e.getClass().getSimpleName());
+      return null;
+    }
   }
 
   /**
