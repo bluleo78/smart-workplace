@@ -80,8 +80,10 @@ async function refreshOnce(): Promise<RefreshResult> {
   const previousToken = accessToken;
   try {
     // client 인스턴스가 아니라 bare axios — 응답 인터셉터 재진입을 피한다.
+    // WP-3247: XSRF 쿠키 읽기를 끈다 — 까닭은 아래 client 의 withXSRFToken 주석(bare axios 라 그 기본값을 물려받지 않는다).
     const { data } = await axios.post('/api/v1/auth/refresh', null, {
       withCredentials: true,
+      withXSRFToken: false,
     });
     // 테넌트가 바뀌었으면(쓰던 테넌트 정지·삭제) 새 토큰을 설치하지 않고 전체 리로드한다. refresh 를 기다리는 사이 다른 경로가
     // 리로드를 시작했어도 토큰을 설치하지 않는다.
@@ -101,6 +103,10 @@ export const client = axios.create({
     'Content-Type': 'application/json',
   },
   withCredentials: true,
+  // WP-3247: 서버는 CSRF 를 끄고(SecurityConfig csrf.disable) XSRF 쿠키를 쓰지 않는다. axios 는 withXSRFToken 이 null 이면 같은 출처
+  // 요청마다 window.cookieStore.get 으로 쿠키를 비동기로 읽은 뒤 send 해, 요청이 한 작업 늦게 나가 첫 진입 users/me 가
+  // setTimeout(0) 으로 미룬 청크 미리 받기보다 뒤로 밀린다(WP-2087 순서 깨짐). 읽기 자체를 끈다 — 서버가 CSRF 를 켜면 함께 바꿔야 한다.
+  withXSRFToken: false,
 });
 
 client.interceptors.request.use((config) => {
