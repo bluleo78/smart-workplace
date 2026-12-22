@@ -11,7 +11,7 @@ Gen:iA Works — 사람과 AI가 함께 일하는 AI Native 워크플레이스. 
 
 - 앱별 상세: `apps/<앱>/CLAUDE.md`(api·web·ai-agent·mcp·agent-runner)
 - 로컬 DB: 포트 5434(dev). 컨테이너 `smart-workplace-db-1`. 테스트는 Testcontainers 가 격리 DB 를 자동 기동(Docker 데몬만 필요)
-- 로컬 서버 포트는 6000번대: API 6060 · AI Agent 6070 · Worker 6080 · Converter 6085 · MCP 6090 · Collab 6095 · Web 6173 · Admin 6174
+- 로컬 서버 포트는 6000번대: API 6060 · AI Agent 6070 · Worker 6080 · Converter 6085 · MCP 6090 · Collab 6095 · STT 6100 · Web 6173 · Admin 6174
 - 운영은 Helm 차트 `deploy/helm` 이 컨테이너 포트를 따로 정한다(로컬 포트와 무관). 릴리스·반영 절차는 `docs/ops/release.md`
 
 ## 이슈 관리
@@ -37,6 +37,7 @@ Gen:iA Works — 사람과 AI가 함께 일하는 AI Native 워크플레이스. 
 - `apps/workplace-web` · `workplace-admin`: Vite + React 19 + TS + Tailwind 4 + shadcn/ui
 - `apps/workplace-ai-agent`: Claude Agent SDK 기반 AI 서비스 · `workplace-mcp`: 원격 MCP 게이트웨이
 - `apps/workplace-worker`(텍스트 추출) · `workplace-converter`(문서→PDF/텍스트): Python/FastAPI
+- `apps/workplace-stt`: 사내 Mac 음성 변환 서버(Python/FastAPI)
 - `apps/workplace-collab`: 노트 실시간 공동 편집 동기화(Hocuspocus)
 - `apps/workplace-agent-runner`: AI Pod 를 원하는 상태대로 맞춤 · `workplace-agent-claude-code`/`codex`/`genia-code`/`opencode`: AI 작업 공간 이미지
 - `packages/mcp-tools-shared`(MCP 도구 정의 공용) · `wiki-editor-schema`(노트 에디터 스키마)
