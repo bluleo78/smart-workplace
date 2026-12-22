@@ -126,15 +126,15 @@ describe('읽음 현황', () => {
     await card()
     await screen.findByTestId('read-status-count')
     expect(screen.queryByRole('button', { name: '안 읽은 사람에게 다시 알림' })).not.toBeInTheDocument()
-    expect(screen.queryByText(/필독 기간이 끝났습니다|다시 알릴 사람이 없습니다|오늘 이미 알렸습니다/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/필독 기간이 끝났습니다|다시 알림을 받을 사람이 없습니다|오늘 이미 알렸습니다/)).not.toBeInTheDocument()
   })
 
   test('받을 사람이 없으면 이유를 알리고 단추를 잠근다 — 보낸 사람만 안 읽은 때도 같다', async () => {
     open({}, () => createReadStatus({ unread: [createReadStatus().unread[0]], canRemind: false }))
-    expect(await screen.findByText('다시 알릴 사람이 없습니다')).toBeInTheDocument()
+    expect(await screen.findByText('다시 알림을 받을 사람이 없습니다')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '안 읽은 1명' })).toBeInTheDocument()
     expect(remindButton()).toBeDisabled()
-    expect(remindButton()).toHaveAccessibleDescription('다시 알릴 사람이 없습니다')
+    expect(remindButton()).toHaveAccessibleDescription('다시 알림을 받을 사람이 없습니다')
   })
 
   test('보낼 수 있으면 이유 문구가 없다', async () => {
@@ -142,14 +142,14 @@ describe('읽음 현황', () => {
     await screen.findByTestId('read-status-count')
     expect(remindButton()).toBeEnabled()
     expect(remindButton()).not.toHaveAccessibleDescription()
-    expect(screen.queryByText('다시 알릴 사람이 없습니다')).not.toBeInTheDocument()
+    expect(screen.queryByText('다시 알림을 받을 사람이 없습니다')).not.toBeInTheDocument()
   })
 
   test('끝 날짜가 지났으면 「필독 기간이 끝났습니다」', async () => {
     open({ mustRead: false, mustReadUntil: '2020-01-01' }, () => createReadStatus({ canRemind: false }))
     expect(await screen.findByText('필독 기간이 끝났습니다')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '안 읽은 사람에게 다시 알림' })).not.toBeInTheDocument()
-    expect(screen.queryByText('다시 알릴 사람이 없습니다')).not.toBeInTheDocument()
+    expect(screen.queryByText('다시 알림을 받을 사람이 없습니다')).not.toBeInTheDocument()
   })
 
   test('대상이 0명이면 「대상이 없습니다」이고 막대가 없다', async () => {

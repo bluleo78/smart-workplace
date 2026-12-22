@@ -71,7 +71,9 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
             <TableHead>제목</TableHead>
             <TableHead className="w-48">작성자</TableHead>
             <TableHead className="w-28">작성일</TableHead>
-            <TableHead className={cn('text-right', hasReadCount ? 'w-32' : 'w-16')}>조회</TableHead>
+            <TableHead className={cn('text-right', hasReadCount ? 'w-32' : 'w-16')}>
+              {hasReadCount ? '조회·읽음' : '조회'}
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

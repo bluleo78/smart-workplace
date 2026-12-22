@@ -58,7 +58,7 @@ const COLLAPSE_OVER = 200
 function remindBlockedReason(ended: boolean, status: BoardReadStatus): string | null {
   if (ended) return '필독 기간이 끝났습니다'
   if (status.remindedToday) return '오늘 이미 알렸습니다'
-  return status.canRemind ? null : '다시 알릴 사람이 없습니다'
+  return status.canRemind ? null : '다시 알림을 받을 사람이 없습니다'
 }
 
 function ReadStatusBody({ post, status }: { post: BoardPostDetail; status: BoardReadStatus }) {

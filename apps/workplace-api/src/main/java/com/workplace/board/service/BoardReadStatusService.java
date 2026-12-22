@@ -13,6 +13,7 @@ import com.workplace.board.repository.BoardRepository;
 import com.workplace.board.repository.BoardRow;
 import com.workplace.board.repository.PersonRefs;
 import com.workplace.board.service.BoardPermissions.ReadablePost;
+import com.workplace.global.share.MustReadReminderPort;
 import com.workplace.global.tenant.TenantContext;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -37,13 +38,14 @@ public class BoardReadStatusService {
 
   private static final String NOT_CONFIRMABLE = "확인할 필독 글이 아닙니다";
   private static final String NOT_REMINDABLE = "필독 중인 글이 아닙니다";
-  private static final String NO_ONE_TO_REMIND = "다시 알릴 사람이 없습니다";
+  private static final String NO_ONE_TO_REMIND = "다시 알림을 받을 사람이 없습니다";
 
   private final BoardConfirmationRepository confirmations;
   private final BoardPostRepository posts;
   private final BoardRepository boards;
   private final PersonRefs people;
   private final BoardPermissions permissions;
+  private final MustReadReminderPort reminders;
   private final ApplicationEventPublisher events;
 
   /** 글의 읽음 수와 대상 수. */
@@ -96,24 +98,23 @@ public class BoardReadStatusService {
     Map<Long, PersonRef> refs = people.byIds(targets);
     List<ReadStatus.Read> read = new ArrayList<>();
     List<PersonRef> unread = new ArrayList<>();
+    // 명단의 사람은 그사이 지워졌으면 id 가 비므로, 다시 알릴 사람은 대상 id 로 따로 센다.
+    List<Long> unreadIds = new ArrayList<>();
     for (Long id : targets) {
       OffsetDateTime at = confirmed.get(id);
       if (at == null) {
         unread.add(PersonRefs.of(refs, id));
+        unreadIds.add(id);
       } else {
         read.add(new ReadStatus.Read(PersonRefs.of(refs, id), at));
       }
     }
     boolean remindedToday = today.equals(found.lastRemindedOn());
-    // 다시 알림은 보내는 사람 자신에게는 가지 않는다.
-    boolean someoneToRemind = unread.stream().anyMatch(p -> !Objects.equals(p.userId(), userId));
-    return new ReadStatus(
-        targets.size(),
-        read.size(),
-        read,
-        unread,
-        remindedToday,
-        found.row().mustRead() && !remindedToday && someoneToRemind);
+    boolean canRemind =
+        found.row().mustRead()
+            && !remindedToday
+            && !reminderRecipients(unreadIds, userId).isEmpty();
+    return new ReadStatus(targets.size(), read.size(), read, unread, remindedToday, canRemind);
   }
 
   /**
@@ -132,9 +133,7 @@ public class BoardReadStatusService {
       throw new IllegalArgumentException(NOT_REMINDABLE);
     }
     List<Long> recipients =
-        confirmations.unreadTargetIds(access.board().id(), postId).stream()
-            .filter(id -> id != userId)
-            .toList();
+        reminderRecipients(confirmations.unreadTargetIds(access.board().id(), postId), userId);
     if (recipients.isEmpty()) {
       throw new IllegalArgumentException(NO_ONE_TO_REMIND);
     }
@@ -149,7 +148,12 @@ public class BoardReadStatusService {
     return new RemindResult(recipients.size());
   }
 
-  /** 현황을 볼 수 있는가 — 글쓴이나 관리 권한이고, 게시판이 읽음 현황을 켰고, 필독 날짜가 있는 글. 읽기는 호출부가 이미 확인했다. */
+  /** 안 읽은 사람 중 다시 알림이 실제로 갈 사람 — 보내는 사람 자신과, 알림 설정에서 「필독 확인 요청」(또는 게시판 앱 전체)을 끈 사람은 뺀다. */
+  private List<Long> reminderRecipients(List<Long> unreadIds, long senderId) {
+    return reminders.remindable(unreadIds.stream().filter(id -> id != senderId).toList(), senderId);
+  }
+
+  /** 현황을 볼 수 있는가 — 글쓴이나 관리 권한이고, 게시판이 읽음 현황을 켰고(필독을 끄면 함께 꺼진다), 필독 날짜가 있는 글. 읽기는 호출부가 이미 확인했다. */
   static boolean canViewReadStatus(
       BoardPostRepository.DetailRow post, BoardRow board, long userId) {
     return (board.canManage() || Objects.equals(post.row().authorId(), userId))
