@@ -166,7 +166,7 @@ test('답이 끝나고 후속 질문이 오면 보이고, 누르면 같은 대�
   fillInput('쓰던 초안')
   await user.click(screen.getAllByTestId('chat-followup').find((e) => e.textContent === '참석자 일정 알려줘')!)
   await waitFor(() => expect(live.starts.count()).toBe(2))
-  expect(live.starts.last()).toMatchObject({ sessionId: 's-a', query: '참석자 일정 알려줘' })
+  expect(live.starts.last()).toMatchObject({ sessionId: 's-a', query: '참석자 일정 알려줘', queryOrigin: 'SUGGESTION' }) // WP-3249: 후속 질문 칩은 SUGGESTION
   expect(screen.getByTestId('chat-input')).toHaveValue('쓰던 초안')
   await waitFor(() => expect(followupTexts()).toEqual([]))
 })

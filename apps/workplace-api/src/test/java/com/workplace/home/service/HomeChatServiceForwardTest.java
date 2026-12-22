@@ -196,7 +196,7 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
             null,
             null);
     serviceCapturing(new ArrayList<>())
-        .startChat(uid, null, "이거 요약", ctx, List.of(), null, null, null);
+        .startChat(uid, null, "이거 요약", ctx, List.of(), null, null, null, HomeQueryOrigin.TYPED);
     org.mockito.Mockito.verify(chatClient)
         .composeStream(reqCaptor.capture(), any(), any(), any(), any(), any(), any());
     assertThat(reqCaptor.getValue().screenContext()).isEqualTo(ctx);
@@ -762,7 +762,7 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
                 uid, null, java.util.List.of()));
     try {
       serviceCapturingAsync(new ArrayList<>())
-          .startChat(uid, null, "안녕", null, List.of(), null, null, null);
+          .startChat(uid, null, "안녕", null, List.of(), null, null, null, HomeQueryOrigin.TYPED);
       HomeChatPumpTestSupport.awaitPump(latch);
     } finally {
       org.springframework.security.core.context.SecurityContextHolder.clearContext();
@@ -795,7 +795,7 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
     org.springframework.security.core.context.SecurityContextHolder.clearContext();
     try {
       serviceCapturingAsync(new ArrayList<>())
-          .startChat(uid, null, "안녕", null, List.of(), null, null, null);
+          .startChat(uid, null, "안녕", null, List.of(), null, null, null, HomeQueryOrigin.TYPED);
       HomeChatPumpTestSupport.awaitPump(latch);
     } finally {
       org.springframework.security.core.context.SecurityContextHolder.clearContext();

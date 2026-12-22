@@ -22,8 +22,8 @@ class HomeSessionAttachmentCleanupTest extends HomeAttachmentTestSupport {
     UUID s2 = sessionService.create(uid).id();
     long a = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
     long b = upload(uid, "b.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(uid, s1, "하나", List.of(a));
-    attachmentService.appendUserMessage(uid, s2, "둘", List.of(b));
+    attachmentService.appendUserMessage(uid, s1, "하나", List.of(a), HomeQueryOrigin.TYPED);
+    attachmentService.appendUserMessage(uid, s2, "둘", List.of(b), HomeQueryOrigin.TYPED);
 
     http(delete("/api/v1/home/sessions/{id}", s1).header("Authorization", bearer(uid)))
         .andExpect(status().isNoContent());
@@ -48,7 +48,7 @@ class HomeSessionAttachmentCleanupTest extends HomeAttachmentTestSupport {
     long stranger = user();
     UUID sid = sessionService.create(owner).id();
     long a = upload(owner, "a.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(owner, sid, "하나", List.of(a));
+    attachmentService.appendUserMessage(owner, sid, "하나", List.of(a), HomeQueryOrigin.TYPED);
 
     http(delete("/api/v1/home/sessions/{id}", sid).header("Authorization", bearer(stranger)))
         .andExpect(status().isNotFound());

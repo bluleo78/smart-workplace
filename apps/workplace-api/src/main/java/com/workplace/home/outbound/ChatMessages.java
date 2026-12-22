@@ -62,7 +62,12 @@ public final class ChatMessages {
        * WP-3238: 세션에 저장된(가드가 확인한) 웹 주소 — ai-agent 가 WebFetch 허용 주소 시드로 쓴다. 웹 검색이 꺼졌으면 null(필드 생략),
        * 구 ai-agent 는 모르는 필드를 무시한다.
        */
-      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> webFetchSeedUrls) {}
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> webFetchSeedUrls,
+      /**
+       * WP-3249: 이번 요청의 출처 — TYPED·SUGGESTION·RETRY(늘 name()). ai-agent 는 TYPED 가 아니면 query 주소를
+       * WebFetch 시드로 쓰지 않는다. 구 ai-agent 는 모르는 필드를 무시한다.
+       */
+      String queryOrigin) {}
 
   /** WP-386 지금 공간 — type PROJECT·WIKI_SPACE, name 은 라벨. */
   public record CurrentSpace(String type, String name) {}
@@ -94,7 +99,21 @@ public final class ChatMessages {
   }
 
   /** 세션 최근 메시지(텍스트만 — 위젯 jsonb 제외). */
-  public record ContextMessage(String role, String content) {}
+  public record ContextMessage(
+      String role,
+      String content,
+      /**
+       * WP-3249: USER 줄의 요청 출처(SUGGESTION·RETRY 만 — TYPED·ASSISTANT 줄은 null 로 직렬화에서 빠진다). 요약
+       * 요청(ContextSummaryRequest)도 toContextMessages 를 공유해 SUGGESTION·RETRY 줄의 origin 을 싣지만, 요약
+       * 스키마가 이 키를 버리고 요약은 WebFetch 시드에 쓰이지 않아 무해하다.
+       */
+      @JsonInclude(JsonInclude.Include.NON_NULL) String origin) {
+
+    /** 출처 없음(WP-3249 이전 형태). */
+    public ContextMessage(String role, String content) {
+      this(role, content, null);
+    }
+  }
 
   /**
    * 누적 요약 요청(WP-232) — ai-agent /home/context-summary. previousSummary 는 직전 누적 요약(첫 요약이면 null),

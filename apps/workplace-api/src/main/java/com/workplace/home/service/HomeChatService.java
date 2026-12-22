@@ -236,9 +236,10 @@ public class HomeChatService {
     return SCOPE + ":" + (tenantId == null ? "-" : tenantId);
   }
 
-  /** 질문만 보내는 간단 호출 — 화면 컨텍스트·첨부·생성 id·앱·공간 없이 8-인자 본체에 위임한다. */
+  /** 질문만 보내는 간단 호출 — 화면 컨텍스트·첨부·생성 id·앱·공간 없이 9-인자 본체에 TYPED 로 위임한다. */
   public HomeChatStartedResponse startChat(long callerId, UUID sessionId, String query) {
-    return startChat(callerId, sessionId, query, null, List.of(), null, null, null);
+    return startChat(
+        callerId, sessionId, query, null, List.of(), null, null, null, HomeQueryOrigin.TYPED);
   }
 
   /**
@@ -255,6 +256,7 @@ public class HomeChatService {
    * @param correlationId 웹이 정한 생성 id(WP-267, nullable) — 없으면 서버가 발급한다. 진행 중인 생성과 겹치면 409
    * @param app 지금 화면 앱(WP-379, nullable) — 공통 + 그 앱 메모리를 고른다. 모르는 값은 앱 없음
    * @param space 화면 공간(WP-386, nullable) — 클라이언트 값이라 서버가 다시 확인한 것만 쓴다
+   * @param origin 요청 출처(WP-3249, null 이면 TYPED) — USER 행에 남기고 ai-agent 로 넘긴다
    * @return correlationId(이벤트 필터·취소) + sessionId(새 대화면 만든 id)
    */
   public HomeChatStartedResponse startChat(
@@ -265,7 +267,8 @@ public class HomeChatService {
       List<Long> fileIds,
       UUID correlationId,
       String app,
-      HomeChatRequest.Space space) {
+      HomeChatRequest.Space space,
+      HomeQueryOrigin origin) {
     // 1) enabled 확인 — 비활성이면 시작 전 예외로 단락.
     if (!aiAgentProperties.enabled()) {
       throw new HomeChatUnavailableException("AI 채팅 기능이 현재 비활성화되어 있습니다.");
@@ -306,6 +309,7 @@ public class HomeChatService {
           screenContext,
           AiMemoryScope.appOrNull(app),
           space,
+          origin == null ? HomeQueryOrigin.TYPED : origin,
           reservation);
     } catch (Throwable e) {
       reservation.release();
@@ -323,6 +327,7 @@ public class HomeChatService {
       AiScreenContext screenContext,
       String memoryApp,
       HomeChatRequest.Space space,
+      HomeQueryOrigin origin,
       StreamingGenerationRegistry.Reservation reservation) {
     // 3) 비서 해석 — 세션 생성보다 먼저(미설정이면 503 이고 빈 세션을 남기지 않는다).
     AssistantSpec spec = assistantResolver.resolve(callerId);
@@ -342,7 +347,7 @@ public class HomeChatService {
     HomeContextSummaryService.ContextSnapshot snapshot = contextService.load(callerId, sid);
 
     // 6) USER 메시지 영속 + 첨부 연결(WP-234) — 한 트랜잭션(세션 잠금·상한·승격·추출 요청 포함). 예약 뒤라 거절된 요청은 여기 오지 않는다.
-    long userMessageId = attachmentService.appendUserMessage(callerId, sid, text, fileIds);
+    long userMessageId = attachmentService.appendUserMessage(callerId, sid, text, fileIds, origin);
 
     // WP-386: 배경 추출이 발화를 공간별로 묶는 근거 — 확인된 공간만 사용자 메시지에 남긴다.
     // 이미 USER 메시지가 커밋된 뒤라 실패해도 채팅을 막지 않는다(답 없는 질문을 남기지 않게) — 공간 기록은 부가 기능이다.
@@ -392,7 +397,8 @@ public class HomeChatService {
                         spec,
                         tenantId,
                         memoryApp,
-                        verifiedSpace)),
+                        verifiedSpace,
+                        origin)),
         // R4: 큐(core 4·queue 16) 대기 중 취소·타임아웃되면 태스크는 돌지 않는다 — 누적 텍스트가 없으니 저장 없이 cancelled 만 나가
         // 웹이 "생성 중" 에 갇히지 않는다.
         turn::cancel);
@@ -418,7 +424,8 @@ public class HomeChatService {
       AssistantSpec spec,
       Long tenantId,
       String memoryApp,
-      SharedSpace space) {
+      SharedSpace space,
+      HomeQueryOrigin origin) {
     try {
       // WP-55: 메모리는 매 턴 읽는다(턴 중 저장·수정은 다음 턴부터 반영). 예산 맞춤 전에 읽어야 블록 몫을 뺄 수 있다.
       AiMemoryService.ChatMemories memories =
@@ -482,7 +489,9 @@ public class HomeChatService {
               space == null ? null : new CurrentSpace(space.type().name(), space.label()),
               // WP-3175: 웹 검색 사용 여부(위에서 한 번 읽은 값).
               webSearch,
-              webFetchSeedUrls);
+              webFetchSeedUrls,
+              // WP-3249: 요청 출처 — 늘 이름으로 보낸다(ai-agent 는 TYPED 가 아니면 query 주소를 시드로 쓰지 않는다).
+              origin.name());
       chatClient.composeStream(
           req,
           // delta: 블록 순서 기록 + 즉시 발행(done 본문은 ai-agent 가 준 fullText, 부분 저장은 누적 텍스트).

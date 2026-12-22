@@ -17,6 +17,8 @@ import java.util.UUID;
  * 화면 참고 칩을 꺼도 웹이 보낸다(화면 내용이 아니라 내 선호 선택용). 모르는 값은 서비스가 400 대신 "앱 없음"으로 다룬다 — 구·신 웹이 엇갈려도 메모리 부가 기능
  * 때문에 채팅을 막지 않는다.
  *
+ * <p>WP-3249: queryOrigin(선택)은 요청 출처 TYPED·SUGGESTION·RETRY — 없음·모르는 값은 400 없이 TYPED 로 다룬다.
+ *
  * <p>WP-386: space(선택)는 화면 맥락의 공간 — PROJECT 는 key, WIKI_SPACE 는 id. 서버가 다시 확인해 맞을 때만 쓴다.
  */
 public record HomeChatRequest(
@@ -26,7 +28,8 @@ public record HomeChatRequest(
     List<Long> fileIds,
     UUID correlationId,
     String app,
-    @Valid Space space) {
+    @Valid Space space,
+    String queryOrigin) {
 
   /** WP-386 화면 공간(클라이언트 값 — 서버가 SharedMemorySpaces.verifyForMessage 로 다시 확인한다). */
   public record Space(

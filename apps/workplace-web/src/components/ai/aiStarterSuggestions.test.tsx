@@ -135,7 +135,7 @@ describe('추천 질문 (ai-starter-suggestions)', () => {
     fillInput('쓰던 초안')
     fireEvent.click(rowOf('답장이 필요한 메일 알려줘'))
     await waitFor(() => expect(gen.starts.count()).toBe(1))
-    expect(gen.starts.last()).toMatchObject({ sessionId: null, query: '답장이 필요한 메일 알려줘' })
+    expect(gen.starts.last()).toMatchObject({ sessionId: null, query: '답장이 필요한 메일 알려줘', queryOrigin: 'SUGGESTION' }) // WP-3249: AI 가 쓴 글 → 출처 SUGGESTION
     expect(screen.getByTestId('chat-input')).toHaveValue('쓰던 초안')
     await waitFor(() => expect(screen.queryByTestId('starter-suggestions')).not.toBeInTheDocument())
     await gen.done
@@ -235,6 +235,7 @@ describe('추천 질문 (ai-starter-suggestions)', () => {
     fillInput('직접 쓴 질문')
     fireEvent.click(sendButton())
     await waitFor(() => expect(screen.queryByTestId('starter-suggestions')).not.toBeInTheDocument())
+    expect(gen.starts.last()).toMatchObject({ query: '직접 쓴 질문', queryOrigin: 'TYPED' }) // WP-3249: 입력창 전송은 TYPED
     g.release()
     await waitFor(() => expect(s.answered()).toBe(1))
     await gen.done

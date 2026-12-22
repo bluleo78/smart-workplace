@@ -54,8 +54,11 @@ export const chatSchema = z
     // WP-674: API(HomeChatRequest.QUERY_MAX)와 같은 10000자 상한 — 넘는 글이 그대로 모델에 넘어가지 않게.
     query: z.string().trim().max(10000),
     recentContext: z
-      .array(z.object({ role: z.string(), content: z.string() }))
+      // WP-3249: origin 은 USER 줄의 요청 출처(선택, 구 API 는 생략 → TYPED 로 본다).
+      .array(z.object({ role: z.string(), content: z.string(), origin: z.string().max(16).nullish() }))
       .optional(),
+    // WP-3249: 이번 요청 글의 출처(TYPED|SUGGESTION|RETRY). 없음·모르는 값은 TYPED — 400 으로 막지 않는다(롤링 배포 호환).
+    queryOrigin: z.string().max(16).nullish(),
     assistantAgentId: z.number().int().positive(),
     // #376: 요청 사용자 ID — MCP 도구 컨텍스트를 assistantAgentId 아닌 실제 요청자로 설정하기 위해 전달.
     userId: z.number().int().positive(),

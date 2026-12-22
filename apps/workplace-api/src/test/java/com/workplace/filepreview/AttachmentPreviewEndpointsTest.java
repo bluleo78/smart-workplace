@@ -27,6 +27,7 @@ import com.workplace.filepreview.outbound.ConverterClient;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.home.service.HomeAttachmentService;
+import com.workplace.home.service.HomeQueryOrigin;
 import com.workplace.home.service.HomeSessionService;
 import com.workplace.issue.service.IssueAttachmentService;
 import com.workplace.issue.service.IssueDriveLinkService;
@@ -178,7 +179,8 @@ class AttachmentPreviewEndpointsTest extends ExternalClientMockedTestBase {
     UUID sid = homeSessionService.create(owner).id();
     long homeFile =
         homeAttachmentService.upload(owner, List.of(file("홈.docx", DOCX))).get(0).fileId();
-    homeAttachmentService.appendUserMessage(owner, sid, "봐 줘", List.of(homeFile));
+    homeAttachmentService.appendUserMessage(
+        owner, sid, "봐 줘", List.of(homeFile), HomeQueryOrigin.TYPED);
     expectConverting(
         "/api/v1/home/sessions/" + sid + "/attachments/" + homeFile + "/preview", owner, homeFile);
   }
@@ -260,7 +262,8 @@ class AttachmentPreviewEndpointsTest extends ExternalClientMockedTestBase {
     UUID sid = homeSessionService.create(owner).id();
     long homeFile =
         homeAttachmentService.upload(owner, List.of(file("홈.docx", DOCX))).get(0).fileId();
-    homeAttachmentService.appendUserMessage(owner, sid, "봐 줘", List.of(homeFile));
+    homeAttachmentService.appendUserMessage(
+        owner, sid, "봐 줘", List.of(homeFile), HomeQueryOrigin.TYPED);
     assertThat(
             assertSameRejection(
                 "/api/v1/home/sessions/" + sid + "/attachments/" + homeFile + "/preview", stranger))

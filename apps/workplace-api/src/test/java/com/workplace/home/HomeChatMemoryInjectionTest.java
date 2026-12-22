@@ -14,6 +14,7 @@ import com.workplace.home.outbound.ChatMessages.ChatRequest;
 import com.workplace.home.service.AiMemoryClock;
 import com.workplace.home.service.AiMemoryService;
 import com.workplace.home.service.HomeChatPumpTestSupport;
+import com.workplace.home.service.HomeQueryOrigin;
 import com.workplace.user.service.AiPreferenceService;
 import java.time.LocalDate;
 import java.util.List;
@@ -156,7 +157,8 @@ class HomeChatMemoryInjectionTest extends HomeAttachmentTestSupport {
     createScoped(uid, "메일은 세 줄로 요약한다", "MAIL");
     stubDoneFor(uid, "네");
 
-    chatService.startChat(uid, null, "이슈 보여줘", null, List.of(), null, "ISSUE", null);
+    chatService.startChat(
+        uid, null, "이슈 보여줘", null, List.of(), null, "ISSUE", null, HomeQueryOrigin.TYPED);
 
     ChatRequest req = sentRequest();
     assertThat(req.app()).isEqualTo("ISSUE");
@@ -174,7 +176,8 @@ class HomeChatMemoryInjectionTest extends HomeAttachmentTestSupport {
     createScoped(uid, "이슈 목록은 짧게 보여 준다", "ISSUE");
     stubDoneFor(uid, "네");
 
-    chatService.startChat(uid, null, "안녕", null, List.of(), null, "CONTACTS", null);
+    chatService.startChat(
+        uid, null, "안녕", null, List.of(), null, "CONTACTS", null, HomeQueryOrigin.TYPED);
 
     ChatRequest req = sentRequest();
     assertThat(req.app()).isNull();

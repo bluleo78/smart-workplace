@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.workplace.fileai.dto.ViewImage;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.home.HomeAttachmentTestSupport;
+import com.workplace.home.service.HomeQueryOrigin;
 import com.workplace.support.TestFixtures;
 import java.util.List;
 import java.util.UUID;
@@ -97,7 +98,7 @@ class HomeAttachmentViewTenantTest extends HomeAttachmentTestSupport {
     TenantContext.set(tid2);
     UUID sid = sessionService.create(uid).id();
     long pdf = upload(uid, "t2.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(uid, sid, "q", List.of(pdf));
+    attachmentService.appendUserMessage(uid, sid, "q", List.of(pdf), HomeQueryOrigin.TYPED);
     assertThat(pageCountOf(pdf)).as("추출이 쪽수를 아직 못 채운 상태").isNull();
     when(worker.render(anyString(), eq("application/pdf"), eq(1), anyInt()))
         .thenReturn(new ViewImage(VIEW_PNG, "image/png", 4));
@@ -118,7 +119,7 @@ class HomeAttachmentViewTenantTest extends HomeAttachmentTestSupport {
     TenantContext.set(tid2);
     UUID sid = sessionService.create(uid).id();
     long pdf = upload(uid, "t2.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(uid, sid, "q", List.of(pdf));
+    attachmentService.appendUserMessage(uid, sid, "q", List.of(pdf), HomeQueryOrigin.TYPED);
 
     http(asTenant2(stranger, get(VIEW, sid, pdf).param("page", "1")))
         .andExpect(status().isNotFound());

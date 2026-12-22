@@ -24,6 +24,12 @@ export interface WidgetSpec {
   layout?: WidgetLayout;
 }
 
+/**
+ * WP-3249: 요청 글을 누가 썼나 — TYPED(사용자가 직접 입력)·SUGGESTION(후속 질문 칩·빈 대화 추천 등 AI 가 쓴 글)·
+ * RETRY(승인 실패 뒤 웹이 만든 다시 제안 문구). 서버가 AI 가 쓴 글의 주소를 WebFetch 허용 시드에서 빼는 데 쓴다.
+ */
+export type QueryOrigin = 'TYPED' | 'SUGGESTION' | 'RETRY';
+
 export interface ChatRequest {
   sessionId: string | null;
   /** WP-234: 첨부만 보내면 빈 문자열(서버가 fileIds 가 있을 때만 허용). */
@@ -38,6 +44,8 @@ export interface ChatRequest {
   app?: AiMemoryScope;
   /** WP-386: 지금 화면 공간(프로젝트 키·노트 스페이스 id) — 서버가 권한을 확인해 그 메시지에 저장한다. 공간 화면이 아니면 키 생략. */
   space?: ChatSpace;
+  /** WP-3249: 요청 글의 출처. 없으면 서버가 TYPED 로 본다(구 웹 호환) — 웹은 항상 싣는다. */
+  queryOrigin?: QueryOrigin;
 }
 
 /** WP-3188: 웹 검색 결과 출처 — API 가 http(s)·개수·길이를 검증해 내려 준다(화면도 한 번 더 거른다). */

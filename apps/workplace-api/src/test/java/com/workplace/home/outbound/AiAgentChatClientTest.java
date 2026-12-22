@@ -94,7 +94,8 @@ class AiAgentChatClientTest {
         0,
         null,
         false,
-        null);
+        null,
+        "TYPED");
   }
 
   @Test

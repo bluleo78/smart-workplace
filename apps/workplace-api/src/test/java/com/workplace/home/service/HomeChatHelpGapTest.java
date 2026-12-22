@@ -149,7 +149,8 @@ class HomeChatHelpGapTest extends ExternalClientMockedTestBase {
             })
         .when(chatClient)
         .composeStream(any(), any(), any(), any(), any(), any(), any());
-    composeService.startChat(uid, null, question, screen, List.of(), null, null, null);
+    composeService.startChat(
+        uid, null, question, screen, List.of(), null, null, null, HomeQueryOrigin.TYPED);
     await()
         .atMost(PUMP_WAIT_LIMIT)
         .pollInterval(Duration.ofMillis(20))

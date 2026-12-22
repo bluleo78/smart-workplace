@@ -2,13 +2,14 @@
 // 첫 진입의 생성 중 대화 동기화는 SSE 첫 연결(useEventStream onOpen, 늦으면 대체 타이머)이 맡는다 — 여기서 또 부르면 GET /ai/chat/active 가 겹친다.
 // owner effect 는 저장소 주인만 맞춘다(setOwner). owner 가 바뀌는 경로는 리로드·셸 재마운트라 새 SSE 연결이 다시 맞춘다.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { type ReactNode, StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hooks/chatStreamsSync', () => ({ resyncActiveChats: vi.fn(() => Promise.resolve()) }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: vi.fn() }))
 
+import { homeApi } from '@/api/home'
 import { resyncActiveChats } from '@/hooks/chatStreamsSync'
 import { useAuth } from '@/hooks/useAuth'
 import { useChatSession } from '@/hooks/useChatSession'
@@ -76,5 +77,32 @@ describe('useChatSession owner effect (WP-1664)', () => {
     view.rerenderWho(null)
     expect(setOwner).toHaveBeenLastCalledWith(null)
     expect(resyncActiveChats).not.toHaveBeenCalled()
+  })
+})
+
+// WP-3249: 요청 본문의 queryOrigin — 승인 실패 「다시 제안」은 RETRY, submitQuery 기본은 TYPED.
+describe('useChatSession queryOrigin (WP-3249)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    chatStreams.setOwner(null)
+  })
+
+  const card = { id: 'c1', summary: '이슈 생성' } as unknown as Parameters<ReturnType<typeof useChatSession>['requestProposalFix']>[0]
+
+  it('승인 실패 다시 제안은 RETRY 로 보낸다', async () => {
+    const start = vi.spyOn(homeApi, 'startChat').mockResolvedValue({ data: { correlationId: 'x', sessionId: 's' } } as never)
+    const { result } = renderSession({ userId: 1, tenantId: 10 })
+    act(() => result.current.requestProposalFix(card))
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    expect(start.mock.calls[0][0]).toMatchObject({ queryOrigin: 'RETRY' })
+  })
+
+  it('origin 을 안 주면 TYPED 로 보낸다', async () => {
+    const start = vi.spyOn(homeApi, 'startChat').mockResolvedValue({ data: { correlationId: 'x', sessionId: 's' } } as never)
+    const { result } = renderSession({ userId: 1, tenantId: 10 })
+    await act(async () => {
+      await result.current.submitQuery('직접 쓴 질문')
+    })
+    expect(start.mock.calls[0][0]).toMatchObject({ query: '직접 쓴 질문', queryOrigin: 'TYPED' })
   })
 })
