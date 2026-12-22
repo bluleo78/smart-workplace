@@ -148,6 +148,14 @@ const [WikiIndexRedirect, loadWikiIndex] = preloadableLazy(
   () => import('./pages/wiki/WikiIndexRedirect'),
   'WikiIndexRedirect',
 )
+// 결재(WP-3194) — 첫 주소 미리 받기 없이 일반 lazy.
+const ApprovalModuleLayout = lazy(() =>
+  import('./components/approval-app/ApprovalModuleLayout').then((m) => ({ default: m.ApprovalModuleLayout })),
+)
+const ApprovalBoxPage = lazy(() => import('./pages/approval/ApprovalBoxPage').then((m) => ({ default: m.ApprovalBoxPage })))
+const ApprovalDocumentPage = lazy(() =>
+  import('./pages/approval/ApprovalDocumentPage').then((m) => ({ default: m.ApprovalDocumentPage })),
+)
 // 게시판(WP-3158) — 화면은 모두 named export. 첫 주소 미리 받기 대상(레이아웃·글 목록)만 preloadableLazy.
 const [BoardModuleLayout, loadBoardLayout] = preloadableLazy(
   () => import('./components/board-app/BoardModuleLayout'),
@@ -435,6 +443,13 @@ export default function App() {
                   <Route path="wiki/starred" element={<WikiStarredView />} />
                   <Route path="wiki/spaces/:spaceId" element={<WikiPage />} />
                   <Route path="wiki/spaces/:spaceId/pages/:pageId" element={<WikiPage />} />
+                </Route>
+
+                {/* 결재 모듈(WP-3194) — 고정 경로 documents/:id 가 :box 보다 먼저 맞는다. */}
+                <Route element={<ApprovalModuleLayout />}>
+                  <Route path="approval" element={<Navigate to="/approval/pending" replace />} />
+                  <Route path="approval/documents/:id" element={<ApprovalDocumentPage />} />
+                  <Route path="approval/:box" element={<ApprovalBoxPage />} />
                 </Route>
 
                 {/* 게시판 모듈(WP-3158) — 고정 경로(recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}

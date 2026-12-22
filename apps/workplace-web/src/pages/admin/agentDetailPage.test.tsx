@@ -1,7 +1,7 @@
 // 에이전트 상세 페이지(/settings/agents/:id, WP-1281) — 서버가 판정한 runMode(SERVER·WORKSPACE·EXTERNAL)와 유형(개인·공통)에 따라
 // 어떤 섹션·묶음이 그려지는지, 시작이 막히는 이유(맡는 프로젝트 0 등), 다음 교체 시각, 404 상태를 본다.
 // 작업 공간 AI 의 AI 계정은 계정 목록에서 고른다(WP-1451) — 맞는 종류만·고르면 PUT {accountId}·사용률·다시 시작/쉴 때 적용 안내(WP-1515)·빈 목록·거절 문구를 본다.
-// 확인창·PUT payload 같은 섹션별 동작은 agentManagement.test.tsx 가 본다. 섹션·묶음·대화상자가 매뉴얼 16장 도움말 절(data-help)로
+// 확인창·PUT payload 같은 섹션별 동작은 agentManagement.test.tsx 가 본다. 섹션·묶음·대화상자가 매뉴얼 17장 도움말 절(data-help)로
 // 이어지는지와 AI 화면 참고(매뉴얼 요약 + 에이전트 대상)는 아래 「도움말 문맥」 묶음이 본다(WP-1507).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
@@ -51,7 +51,7 @@ beforeEach(() => {
 
 const ROLE = createRole({ id: 3, name: 'AGENT', description: 'AI 에이전트', isSystem: true })
 
-/** 섹션의 도움말 id — 화면 SettingsSection 의 data-help 와 매뉴얼 16장 절이 같은 값을 쓴다(WP-1507). */
+/** 섹션의 도움말 id — 화면 SettingsSection 의 data-help 와 매뉴얼 17장 절이 같은 값을 쓴다(WP-1507). */
 const SECTION = ['agent.status', 'agent.profile', 'agent.roles', 'agent.work', 'agent.run', 'agent.repos', 'agent.danger'] as const
 
 /** 지금 화면에 있는 섹션의 도움말 id 들(화면 순서). */

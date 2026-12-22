@@ -19,7 +19,7 @@ test('홈에 앱 레일이 보이고 상단 GNB는 없다', { tag: ['@wiring', '
 
 // 홈 첫 화면(1280px 기본 뷰포트)의 한 번 진입으로 레이아웃 회귀 세 가지를 이어서 본다 — 셋업·goto 를 반복하지 않는다(WP-2419).
 // 각 단계는 expect.soft 라 한 단계가 깨져도 나머지가 계속 돌아 실패 위치가 드러난다. 회귀 전용이라 @smoke 가 아니다.
-test('앱 레일 — 축소 시 아이콘 전용 · 모듈 링크 10개 접근 이름(#120) · 내 아바타는 사람 색 토큰 + 이니셜', { tag: '@layout' }, async ({
+test('앱 레일 — 축소 시 아이콘 전용 · 모듈 링크 11개 접근 이름(#120) · 내 아바타는 사람 색 토큰 + 이니셜', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   await page.goto('/')
@@ -30,15 +30,15 @@ test('앱 레일 — 축소 시 아이콘 전용 · 모듈 링크 10개 접근 �
   // 축소 상태 — 브랜드 워드마크("Works")는 시각적으로 숨김(lg:hidden).
   await expect.soft(page.getByTestId('app-rail').getByText('Works', { exact: true })).toBeHidden()
 
-  // #120 — 데스크톱(lg) 레일에서 라벨 span 이 lg:hidden 이라 모듈 링크 10개의 accessible name 이 비어 있던 a11y 결함(WCAG 4.1.2).
+  // #120 — 데스크톱(lg) 레일에서 라벨 span 이 lg:hidden 이라 모듈 링크 11개의 accessible name 이 비어 있던 a11y 결함(WCAG 4.1.2).
   // CSS 로 숨은 글자가 이름에서 빠지는지는 실제 브라우저의 접근성 트리에서만 판정된다(jsdom 은 거짓 통과).
   // 레일의 <nav> 로 스코프 — 헤더의 홈 마크(aria-label="홈")와 이름 충돌을 피한다.
   const nav = page.getByTestId('app-rail').locator('nav')
-  for (const name of ['홈', '작업 관리', '대화', '메일', '게시판', '연락처', '캘린더', '드라이브', '노트', '설정']) {
+  for (const name of ['홈', '작업 관리', '대화', '메일', '게시판', '결재', '연락처', '캘린더', '드라이브', '노트', '설정']) {
     await expect.soft(nav.getByRole('link', { name, exact: true })).toBeVisible()
   }
-  // 레일 nav 안의 link 역할 요소는 정확히 10개(모듈 링크) — 이름 없는 link 가 없음을 보장.
-  await expect.soft(nav.getByRole('link')).toHaveCount(10)
+  // 레일 nav 안의 link 역할 요소는 정확히 11개(모듈 링크) — 이름 없는 link 가 없음을 보장.
+  await expect.soft(nav.getByRole('link')).toHaveCount(11)
 
   // WP-318 — 기본 로그인 사용자 id=1 → presenceColorIndex 2. 예전 bg-primary/10 아이콘 원 대신 --presence-2 바탕 + --presence-foreground 이니셜.
   const avatar = page.getByTestId('rail-user-avatar')

@@ -1,8 +1,8 @@
 // ADMIN — 「에이전트」 화면(WP-1281). 한 화면에 탭 [목록 | 실행 환경 | 계정(WP-1451)].
 // 주소가 곧 탭이다 — /settings/agents = 목록, /settings/agents/locations = 실행 환경(옛 /settings/agent-locations 는 라우트가 이리로 넘긴다),
 // /settings/agents/accounts = AI 계정 목록.
-// 머리 주 단추와 AI 화면 참고(매뉴얼 16장의 탭 대표 도움말 절 요약)는 탭을 따라 바뀐다. 에이전트 상세는 시트가 아니라 별도 페이지(/settings/agents/:id, AgentDetailPage).
-// 도움말 문맥(WP-1507): 탭·칸·대화상자에 data-help 를 달아 도움말 패널이 16장의 맞는 절(agents 층)을 저절로 보이게 한다.
+// 머리 주 단추와 AI 화면 참고(매뉴얼 17장의 탭 대표 도움말 절 요약)는 탭을 따라 바뀐다. 에이전트 상세는 시트가 아니라 별도 페이지(/settings/agents/:id, AgentDetailPage).
+// 도움말 문맥(WP-1507): 탭·칸·대화상자에 data-help 를 달아 도움말 패널이 17장의 맞는 절(agents 층)을 저절로 보이게 한다.
 // 값은 글자 그대로 둔다 — 매뉴얼 정적 검사(manual:check, docs/manual/scripts/lib/help-screen.mjs)는 속성에 따옴표 글자로 적은 값만
 // 짝 검사하고, 객체·변수로 넘긴 값은 「동적」 으로 세기만 한다. 머리 단추를 TABS 표로 한 번만 그리면 agents.locations.create·
 // agents.accounts.add 는 다른 곳에 글자 꼴이 없어(대화상자는 조건식) 짝 검사에서 빠진다 — 그래서 머리 단추는 탭별 JSX 로 나눠 둔다.

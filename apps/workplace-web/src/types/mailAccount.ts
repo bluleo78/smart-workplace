@@ -7,7 +7,7 @@ export type MailProvider = 'IMAP' | 'M365_GRAPH';
 /** 새 메일 알림 범위(WP-1740) — ALL 모든 새 메일 / WORK 업무 메일만(기본) / OFF 끔. */
 export type MailNotifyMode = 'ALL' | 'WORK' | 'OFF';
 
-/** 알림 범위의 화면 문구(매뉴얼 13장과 같은 말) — 설정 라디오와 AI 화면 맥락이 함께 쓴다. */
+/** 알림 범위의 화면 문구(매뉴얼 14장과 같은 말) — 설정 라디오와 AI 화면 맥락이 함께 쓴다. */
 export const MAIL_NOTIFY_MODE_LABEL: Record<MailNotifyMode, string> = {
   ALL: '모든 새 메일',
   WORK: '업무 메일만',

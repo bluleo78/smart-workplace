@@ -89,11 +89,11 @@ function renderRail({ path = '/', children, handlers = [], activeTenant = null, 
 
 describe('레일 항목', () => {
   // WP-2840: 브라우저 기본 1px 아웃라인만 남던 레일 링크·단추에 공용 2px 포커스 링 클래스가 달린다.
-  test('레일 링크 10개와 레일 단추가 키보드 포커스 링(focus-visible ring-2)을 갖는다 (WP-2840)', async () => {
+  test('레일 링크 11개와 레일 단추가 키보드 포커스 링(focus-visible ring-2)을 갖는다 (WP-2840)', async () => {
     renderRail({ activeTenant: TENANT_A })
     const rail = await screen.findByTestId('app-rail')
     const links = within(within(rail).getByRole('navigation', { name: '주 내비게이션' })).getAllByRole('link')
-    expect(links).toHaveLength(10)
+    expect(links).toHaveLength(11)
     // 상수에서 클래스를 꺼내 쓴다 — 상수를 고칠 때 테스트를 따로 고치지 않게(실제 계산된 링은 E2E 가 본다).
     const ring = RAIL_FOCUS_RING.split(' ')
     for (const link of links) expect(link).toHaveClass(...ring)
@@ -119,7 +119,7 @@ describe('레일 항목', () => {
   })
 
   // #98·#99·#477 — 한글 라벨과 소통 우선 순서. 순서가 바뀌면 사용자가 익힌 위치가 흔들린다.
-  test('한글 라벨과 소통 우선 순서(홈·대화·메일·게시판·캘린더·작업관리·드라이브·노트·연락처·설정)', async () => {
+  test('한글 라벨과 소통 우선 순서(홈·대화·메일·게시판·결재·캘린더·작업관리·드라이브·노트·연락처·설정)', async () => {
     renderRail()
     const rail = await screen.findByTestId('app-rail')
     expect(screen.getByTestId('rail-link-/chat')).toHaveTextContent('대화')
@@ -130,6 +130,7 @@ describe('레일 항목', () => {
       'rail-link-/chat',
       'rail-link-/mail',
       'rail-link-/board',
+      'rail-link-/approval',
       'rail-link-/calendar',
       'rail-link-/projects',
       'rail-link-/drive',
@@ -141,13 +142,13 @@ describe('레일 항목', () => {
 
   // #120 — 데스크톱에선 라벨 span 이 CSS 로 숨어 링크 이름이 비던 결함. 숨김이 이름에 미치는 영향은 jsdom 이 잴 수 없어
   // app-rail.spec.ts 의 @layout 이 실제 브라우저에서 보고, 여기서는 이름이 라벨 글자가 아니라 aria-label 로 고정돼 있는지 본다.
-  test('모듈 링크 10개가 aria-label 로 고정된 이름을 갖고, 이름 없는 링크가 없다', async () => {
+  test('모듈 링크 11개가 aria-label 로 고정된 이름을 갖고, 이름 없는 링크가 없다', async () => {
     renderRail()
     const nav = within(await screen.findByTestId('app-rail')).getByRole('navigation')
-    for (const name of ['홈', '작업 관리', '대화', '메일', '게시판', '연락처', '캘린더', '드라이브', '노트', '설정']) {
+    for (const name of ['홈', '작업 관리', '대화', '메일', '게시판', '결재', '연락처', '캘린더', '드라이브', '노트', '설정']) {
       expect(within(nav).getByRole('link', { name })).toHaveAttribute('aria-label', name)
     }
-    expect(within(nav).getAllByRole('link')).toHaveLength(10)
+    expect(within(nav).getAllByRole('link')).toHaveLength(11)
     // 홈('/')에선 홈 링크만 현재 위치다.
     expect(within(nav).getByRole('link', { name: '홈' })).toHaveAttribute('aria-current', 'page')
     expect(nav.querySelectorAll('a[aria-current="page"]')).toHaveLength(1)

@@ -1,5 +1,6 @@
 // 브라우저 탭 제목(document.title) 규칙 — WP-814.
 // 형식은 「{항목} · {화면} · Gen:iA Works」: 탭이 좁아도 앞쪽 글자로 구분되고, 공개 노트 공유 페이지와 같은 모양이다.
+import { boxFromSlug } from './approval/boxes'
 
 /** 탭 제목 끝에 붙는 앱 이름. */
 export const APP_TITLE = 'Gen:iA Works'
@@ -91,6 +92,11 @@ export function routeTitleParts(pathname: string): string[] {
       if (second === 'bookmarks') return ['북마크', '게시판']
       if (second === 'new') return ['게시판 만들기', '게시판']
       return ['게시판']
+    case 'approval': {
+      // 결재 함 이름이 앞(WP-3194) — 문서(documents)·모르는 함은 앱 이름만이고 문서 제목은 화면이 덮는다.
+      const box = boxFromSlug(second)
+      return box ? [box.label, '결재'] : ['결재']
+    }
     case 'oauth':
       // 앱 연결 동의 화면(/oauth/authorize, WP-1686). /oauth/m365/callback 같은 팝업 착지는 이름을 붙이지 않는다.
       return second === 'authorize' ? ['앱 연결'] : []
