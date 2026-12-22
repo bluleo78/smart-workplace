@@ -18,6 +18,8 @@ import com.workplace.wiki.recording.exception.RecordingException;
 import com.workplace.wiki.recording.repository.RecordingRow;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository;
 import com.workplace.wiki.repository.WikiPageRepository;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -43,6 +45,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 1분·5분 간격으로 다시 하다 단계마다 3번이면 끝낸다. 횟수는 다음 단계로 넘어가거나 사람이 다시 시도할 때만 0 이 된다 — 접수 성공이나 진행 중 응답에 비우면 접수와
  * 실패를 끝없이 되풀이한다. 엔진이 계속 진행 중이라고만 답하는 작업은 접수한 지 24시간이 지나면 끝낸다.
  *
+ * <p>변환 도중 변환기가 끊긴 것(재시작)은 실패와 따로 세어 5분 간격으로 6번째에 끝낸다.
+ *
  * <p>회의 내용이 섞일 수 있는 예외 메시지·엔진 응답은 로그에 남기지 않는다(id 와 종류만).
  */
 @Slf4j
@@ -61,6 +65,12 @@ public class RecordingPipeline {
 
   /** 한 단계에서 실패로 세는 최대 횟수 — 간격을 다 쓰고 한 번 더 실패하면 끝낸다. */
   private static final int MAX_ATTEMPTS = BACKOFF.size() + 1;
+
+  /** 변환 중에 변환기가 끊긴 뒤 다시 하기까지의 간격 — 원본을 다 보낸 뒤의 실패라 바로 되풀이하지 않는다. */
+  private static final Duration INTERRUPTION_RETRY = Duration.ofMinutes(5);
+
+  /** 변환 중 끊김을 봐주는 횟수 — 이 번째에 끝낸다. 배포 몇 번은 넘기고, 변환기를 죽이는 원본은 오래 붙잡지 않는 값. */
+  private static final int MAX_INTERRUPTIONS = 6;
 
   /** 닿지 않는 서비스와 끝나지 않는 엔진 작업을 기다리는 최대 시간. */
   private static final Duration MAX_WAIT = Duration.ofHours(24);
@@ -199,15 +209,34 @@ public class RecordingPipeline {
       failNow(row, null, "AUDIO_MISSING");
       return;
     }
-    switch (converter.convert(claimed.audio())) {
-      case AudioOutcome.Success ok -> saveAudio(row, ok);
-      case AudioOutcome.Failure failure -> {
-        if (releasedByShutdown(row)) {
-          return;
-        }
-        if (failure.code().equals("BUSY") || failure.code().equals("UNREACHABLE")) {
-          keepWaiting(row, null, "CONVERTER_UNREACHABLE");
-        } else if (failure.retryable()) {
+    // 저장소 안에 바로 받는다 — 파드의 임시 폴더는 작고(4시간 ≈ 115MB), 다른 디스크라 옮기기가 복사가 된다.
+    Path m4a;
+    try {
+      m4a = files.createTemp(row.tenantId(), row.id(), ".m4a");
+    } catch (IOException e) {
+      throw new UncheckedIOException("변환 결과를 받을 파일을 만들지 못했습니다", e);
+    }
+    try {
+      switch (converter.convert(claimed.audio(), m4a)) {
+        case AudioOutcome.Success ok -> saveAudio(row, m4a, ok.durationMs());
+        case AudioOutcome.Failure failure -> convertFailed(row, failure);
+      }
+    } finally {
+      // 저장했으면 이미 옮겨져 없다.
+      FileStore.deleteQuietly(m4a);
+    }
+  }
+
+  /** 소리 변환 실패를 기다림·세기·바로 끝냄으로 나눈다. */
+  private void convertFailed(RecordingRow row, AudioOutcome.Failure failure) {
+    if (releasedByShutdown(row)) {
+      return;
+    }
+    switch (failure.code()) {
+      case "BUSY", "UNREACHABLE" -> keepWaiting(row, null, "CONVERTER_UNREACHABLE");
+      case "OUTAGE" -> convertInterrupted(row);
+      default -> {
+        if (failure.retryable()) {
           countFailure(row, null, failure.code(), NextSubmit.KEEP);
         } else {
           failNow(row, null, failure.code());
@@ -216,35 +245,44 @@ public class RecordingPipeline {
     }
   }
 
-  private void saveAudio(RecordingRow row, AudioOutcome.Success ok) {
-    Path staged = null;
-    try {
-      if (ok.durationMs() > maxDurationMs) {
-        failNow(row, null, "TOO_LONG");
-        return;
-      }
-      // 임시 폴더는 저장소와 다른 디스크라 옮기기가 복사가 된다 — 행 잠금 밖에서 먼저 저장소로 복사해 둔다.
-      Path ready = files.stage(row.tenantId(), row.id(), ok.m4a());
-      staged = ready;
-      saveIfMine(
-          row,
-          null,
-          now -> {
-            long fileId = files.store(now.createdBy(), m4aName(now.fileName()), "audio/mp4", ready);
-            recordings.insertSegment(now.id(), fileId, ok.durationMs());
-            recordings.markTranscribing(now.id(), ok.durationMs());
-            if (now.sourceFileId() != null) {
-              files.delete(now.sourceFileId());
-            }
-            changed(now, null);
-            return Saved.KEEP_JOB;
-          });
-    } finally {
-      FileStore.deleteQuietly(ok.m4a());
-      if (staged != null) {
-        FileStore.deleteQuietly(staged);
-      }
+  /**
+   * 변환 중에 변환기가 끊겼다. 긴 변환이 배포 몇 번에 실패로 끝나지 않게 실패 횟수와 따로, 더 넉넉히 센다. 끝없이 봐주지는 않는다 — 변환기를 죽이는 원본일 수도
+   * 있다. 기다리는 최대 시간도 함께 지킨다.
+   */
+  private void convertInterrupted(RecordingRow row) {
+    saveIfMine(
+        row,
+        null,
+        now -> {
+          if (waitedTooLong(now.engineWaitingSince())) {
+            return finishFailed(now, "CONVERTER_UNREACHABLE", now.attempts());
+          }
+          if (now.interruptions() + 1 >= MAX_INTERRUPTIONS) {
+            return finishFailed(now, "UNAVAILABLE", now.attempts());
+          }
+          recordings.markInterrupted(now.id(), INTERRUPTION_RETRY);
+          return Saved.KEEP_JOB;
+        });
+  }
+
+  private void saveAudio(RecordingRow row, Path m4a, long durationMs) {
+    if (durationMs > maxDurationMs) {
+      failNow(row, null, "TOO_LONG");
+      return;
     }
+    saveIfMine(
+        row,
+        null,
+        now -> {
+          long fileId = files.store(now.createdBy(), m4aName(now.fileName()), "audio/mp4", m4a);
+          recordings.insertSegment(now.id(), fileId, durationMs);
+          recordings.markTranscribing(now.id(), durationMs);
+          if (now.sourceFileId() != null) {
+            files.delete(now.sourceFileId());
+          }
+          changed(now, null);
+          return Saved.KEEP_JOB;
+        });
   }
 
   /** 엔진에 소리를 접수한다. 키는 올리지 않는다 — 응답을 잃고 다시 보내도 같은 접수여야 한다. */

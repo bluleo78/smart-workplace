@@ -1,6 +1,6 @@
 package com.workplace.wiki.recording.service;
 
-import com.workplace.drive.service.DriveQuotaService;
+import com.workplace.file.api.StorageQuotaGuard;
 import com.workplace.file.storage.ChunkPartFiles;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.realtime.ResourceChangedEvent;
@@ -18,12 +18,16 @@ import com.workplace.wiki.recording.exception.RecordingException;
 import com.workplace.wiki.recording.repository.RecordingPolicyRepository;
 import com.workplace.wiki.recording.repository.RecordingRow;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository;
+import com.workplace.wiki.recording.repository.WikiRecordingRepository.ExpiredUpload;
+import com.workplace.wiki.repository.WikiPageRepository;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -47,13 +51,16 @@ public class RecordingUploadService {
   /** {@link #appendLocked} 가 임시 파일 유실로 행을 지웠음을 알리는 값 — 받은 바이트와 겹치지 않는 음수. */
   private static final long PART_LOST = -1L;
 
+  /** 버려진 올리기 만료의 하한. */
+  private static final Duration MIN_UPLOAD_EXPIRY = Duration.ofHours(1);
+
   private final WikiRecordingRepository recordings;
   private final RecordingPolicyRepository policies;
   private final RecordingAccess access;
   private final RecordingFileStorage files;
-  private final DriveQuotaService quota;
+  private final StorageQuotaGuard quota;
   private final WikiChangeNotifier notifier;
-  private final FileStore fileStore;
+  private final WikiPageRepository pages;
   private final ApplicationEventPublisher publisher;
   private final TransactionTemplate tx;
 
@@ -64,32 +71,42 @@ public class RecordingUploadService {
   /** 조각 하나로 받을 최대 바이트 — 조각 크기의 두 배까지 여유를 둔다. */
   private final long maxChunkBytes;
 
+  /** 마지막으로 바뀐 뒤 이만큼 지난 올리기는 버려진 것으로 보고 지운다. */
+  private final Duration uploadExpiry;
+
   public RecordingUploadService(
       WikiRecordingRepository recordings,
       RecordingPolicyRepository policies,
       RecordingAccess access,
       RecordingFileStorage files,
-      DriveQuotaService quota,
+      StorageQuotaGuard quota,
       WikiChangeNotifier notifier,
-      FileStore fileStore,
+      WikiPageRepository pages,
       ApplicationEventPublisher publisher,
       PlatformTransactionManager txManager,
       @Value("${workplace.wiki.recording.max-bytes:1073741824}") long maxBytes,
       @Value("${workplace.wiki.recording.max-per-page:20}") int maxPerPage,
-      @Value("${workplace.wiki.recording.upload.chunk-size:8MB}") String chunkSize) {
+      @Value("${workplace.wiki.recording.upload.chunk-size:8MB}") String chunkSize,
+      @Value("${workplace.wiki.recording.upload.expiry:24h}") Duration uploadExpiry) {
+    // 변환 결과를 받는 임시 파일(최대 22분)도 이 시간으로 정리한다 — 짧으면 쓰는 중인 파일을 지운다.
+    if (uploadExpiry.compareTo(MIN_UPLOAD_EXPIRY) < 0) {
+      throw new IllegalArgumentException(
+          "workplace.wiki.recording.upload.expiry 는 1시간 이상이어야 합니다: " + uploadExpiry);
+    }
     this.recordings = recordings;
     this.policies = policies;
     this.access = access;
     this.files = files;
     this.quota = quota;
     this.notifier = notifier;
-    this.fileStore = fileStore;
+    this.pages = pages;
     this.publisher = publisher;
     this.tx = new TransactionTemplate(txManager);
     this.maxBytes = maxBytes;
     this.maxPerPage = maxPerPage;
     this.chunkSize = DataSize.parse(chunkSize).toBytes();
     this.maxChunkBytes = this.chunkSize * 2;
+    this.uploadExpiry = uploadExpiry;
   }
 
   /** 올리기 시작 — 바이트를 받기 전에 권한·사용 가능 여부·파일 상한·회사 용량·노트당 개수를 본다. */
@@ -104,7 +121,7 @@ public class RecordingUploadService {
     // 먼저 테넌트 잠금을 잡는다 — 그 뒤의 열린 올리기 합과 개수 세기가 동시 시작끼리 어긋나지 않는다.
     quota.lockTenant();
     // 올리는 중인 녹음은 아직 file 행이 없어 사용량에 안 잡힌다 — 선언 크기를 더해 본다.
-    quota.assertWithinQuota(size + recordings.sumUploadingBytes());
+    quota.assertWithinQuotaLocked(size + recordings.sumUploadingBytes());
     if (recordings.countByPage(pageId) >= maxPerPage) {
       throw RecordingException.limit(maxPerPage);
     }
@@ -150,11 +167,10 @@ public class RecordingUploadService {
       throw beyondSize();
     }
 
-    Path part = partPath(pre.tenantId(), recordingId);
+    Path part = files.partPath(pre.tenantId(), recordingId);
     Path staged = null;
     try {
-      Files.createDirectories(part.getParent());
-      staged = Files.createTempFile(part.getParent(), "rec-" + recordingId + ".", ".chunk");
+      staged = files.createTemp(pre.tenantId(), recordingId, ".chunk");
       long n = receiveBody(body, staged, remaining);
       if (n == 0) {
         throw RecordingException.invalidChunk("빈 조각입니다");
@@ -189,6 +205,41 @@ public class RecordingUploadService {
     return result.response();
   }
 
+  /**
+   * 지금 테넌트의 버려진 올리기를 지운다(정리 작업 전용, 트랜잭션 밖에서 부른다) — 화면을 닫았거나 완료가 용량 초과·오류로 되돌려진 뒤 다시 오지 않은 행이 용량 합계와
+   * 노트당 개수를 계속 차지하지 않게. 이어 주인 없이 남은 옛 임시 파일도 지운다.
+   *
+   * @return 지운 올리기 수
+   */
+  public int purgeExpired() {
+    long tenantId = TenantContext.require();
+    List<ExpiredUpload> expired =
+        tx.execute(
+            st -> {
+              List<ExpiredUpload> deleted = recordings.deleteIdleUploads(uploadExpiry);
+              // 한 노트에서 여러 건을 지워도 알림은 노트당 한 번이다.
+              deleted.stream()
+                  .map(ExpiredUpload::pageId)
+                  .distinct()
+                  .forEach(
+                      pageId ->
+                          pages
+                              .findSpaceId(pageId)
+                              .ifPresent(
+                                  spaceId ->
+                                      notifier.recordingChanged(
+                                          ResourceChangedEvent.OP_DELETED, spaceId, pageId, null)));
+              return deleted;
+            });
+    // 행을 지운 것이 커밋된 뒤다 — 늦게 온 조각은 행이 없어 이 파일을 다시 만들지 못한다.
+    expired.forEach(upload -> FileStore.deleteQuietly(files.partPath(tenantId, upload.id())));
+    files.deleteStaleTemps(
+        tenantId,
+        Instant.now().minus(uploadExpiry),
+        ids -> tx.execute(st -> recordings.findUploading(ids)));
+    return expired.size();
+  }
+
   /** 완료 트랜잭션의 결과 — 응답 또는 커밋 뒤 던질 거절 중 하나. */
   private record Completion(RecordingResponse response, RuntimeException rejected) {}
 
@@ -202,7 +253,7 @@ public class RecordingUploadService {
     if (row.receivedBytes() != row.totalBytes()) {
       throw RecordingException.incomplete(row.receivedBytes());
     }
-    Path part = partPath(row.tenantId(), recordingId);
+    Path part = files.partPath(row.tenantId(), recordingId);
     if (partSize(part) != row.totalBytes()) {
       discard(callerId, spaceId, row, part);
       return new Completion(null, notFound(recordingId));
@@ -315,10 +366,6 @@ public class RecordingUploadService {
 
   private static RecordingException beyondSize() {
     return RecordingException.invalidChunk("조각이 파일 크기를 넘습니다");
-  }
-
-  private Path partPath(long tenantId, long recordingId) {
-    return fileStore.uploadDir(tenantId).resolve("rec-" + recordingId + ".part");
   }
 
   private static long partSize(Path part) {

@@ -34,6 +34,7 @@ import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageEditLockChangedEvent
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageMovedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageSpaceChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
+import com.workplace.wiki.recording.service.RecordingReclaimer;
 import com.workplace.wiki.repository.WikiBodyHistoryRepository;
 import com.workplace.wiki.repository.WikiEditLockLogRepository;
 import com.workplace.wiki.repository.WikiPageDocRepository.RevisionBasis;
@@ -76,6 +77,8 @@ public class WikiPageService {
   private final WikiHtmlLockService htmlLocks;
   private final WikiBodyEffects bodyEffects;
   private final WikiAttachmentService attachments;
+  // WP-3231: 페이지 삭제 때 녹음 소리 파일 회수.
+  private final RecordingReclaimer recordings;
   // WP-579 이동·삭제에 따른 공유 기록·감사·재검증.
   private final WikiShareLifecycle shareLifecycle;
   private final ApplicationEventPublisher publisher;
@@ -909,12 +912,15 @@ public class WikiPageService {
   public void delete(long callerId, long pageId) {
     long spaceId = checkDeletable(callerId, pageId);
     // WP-285: 자식은 CASCADE 로 함께 사라지므로 삭제 "전에" 서브트리를 모아 둔다 — 열린 편집 연결 재검증 대상.
-    List<Long> removedPageIds = pages.subtreeIdsInclusive(pageId);
-    // WP-579: 함께 사라질 공유마다 감사(reason PAGE_DELETED) — 공유 행도 CASCADE 로 사라지므로 지우기 전에.
-    shareLifecycle.beforePagesDeleted(removedPageIds);
+    // WP-579: 함께 사라질 공유마다 감사(reason PAGE_DELETED) — 공유 행도 CASCADE 로 사라지므로 지우기 전에, 페이지 행을 잠그기
+    // 전에(교착 회피 — beforeSpaceDeleted 주석 참조).
+    shareLifecycle.beforePagesDeleted(pages.subtreeIdsInclusive(pageId));
+    // 진행 중인 첨부·녹음·하위 페이지 추가의 커밋을 기다렸다가 아래 회수 대상에 넣는다.
+    List<Long> removedPageIds = pages.lockSubtreeIdsInclusive(pageId);
     // #757: wiki_page_attachment 는 page_id ON DELETE CASCADE 라 pages.delete() 이후에는 매핑을 조회할
     // 수 없다 — 첨부 회수는 반드시 페이지 삭제 "직전"에 서브트리를 조회해야 한다(순서가 load-bearing).
     attachments.reclaimPageTree(pageId);
+    recordings.reclaimPages(removedPageIds);
     pages.delete(pageId);
     // #724: 삭제를 스페이스 멤버에게 알려 트리·열린 페이지 캐시가 무효화되도록 한다.
     publisher.publishEvent(new WikiPageDeletedEvent(spaceId, pageId, callerId, Instant.now()));

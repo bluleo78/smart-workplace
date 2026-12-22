@@ -99,18 +99,17 @@ class AudioConverterClientTest {
     return Files.writeString(tmp.resolve("source.webm"), "original-audio-bytes");
   }
 
+  /** 결과를 받을 파일. */
+  private Path target() {
+    return tmp.resolve("result.m4a");
+  }
+
   @Test
   void 성공이면_m4a_파일과_길이를_준다() throws Exception {
-    AudioOutcome out = client().convert(source());
+    AudioOutcome out = client().convert(source(), target());
 
-    assertThat(out).isInstanceOf(AudioOutcome.Success.class);
-    var ok = (AudioOutcome.Success) out;
-    try {
-      assertThat(Files.readString(ok.m4a())).isEqualTo("m4a-bytes");
-      assertThat(ok.durationMs()).isEqualTo(3000);
-    } finally {
-      Files.deleteIfExists(ok.m4a());
-    }
+    assertThat(out).isEqualTo(new AudioOutcome.Success(3000));
+    assertThat(target()).hasContent("m4a-bytes");
     assertThat(uri.get()).isEqualTo("/convert/audio");
     assertThat(auth.get()).isEqualTo("Internal tok");
     assertThat(new String(reqBody.get(), StandardCharsets.UTF_8)).isEqualTo("original-audio-bytes");
@@ -124,6 +123,7 @@ class AudioConverterClientTest {
     "429, BUSY, BUSY, true",
     "504, TIMEOUT, TIMEOUT, true",
     "503, UNAVAILABLE, UNAVAILABLE, true",
+    "503, , OUTAGE, true",
     "500, INTERNAL, UNAVAILABLE, true",
     "401, UNAUTHORIZED, UNAVAILABLE, true",
     "422, SOMETHING, UNAVAILABLE, true",
@@ -133,14 +133,16 @@ class AudioConverterClientTest {
     duration = null;
     body = ("{\"detail\":{\"code\":\"" + code + "\"}}").getBytes(StandardCharsets.UTF_8);
 
-    assertThat(client().convert(source())).isEqualTo(new AudioOutcome.Failure(expected, retryable));
+    assertThat(client().convert(source(), target()))
+        .isEqualTo(new AudioOutcome.Failure(expected, retryable));
   }
 
   @Test
   void 길이_헤더가_없으면_일시_실패() throws Exception {
     duration = null;
 
-    assertThat(client().convert(source())).isEqualTo(new AudioOutcome.Failure("UNAVAILABLE", true));
+    assertThat(client().convert(source(), target()))
+        .isEqualTo(new AudioOutcome.Failure("UNAVAILABLE", true));
   }
 
   @Test
@@ -150,8 +152,45 @@ class AudioConverterClientTest {
       port = socket.getLocalPort();
     }
 
-    assertThat(client(port, Duration.ofSeconds(10)).convert(source()))
+    assertThat(client(port, Duration.ofSeconds(10)).convert(source(), target()))
         .isEqualTo(new AudioOutcome.Failure("UNREACHABLE", true));
+  }
+
+  @Test
+  void 변환_중에_연결이_끊기면_OUTAGE() throws Exception {
+    // 변환기 재시작 — 원본을 받고 변환하다가 응답 없이 연결이 닫힌다.
+    assertThat(convertAgainst("")).isEqualTo(new AudioOutcome.Failure("OUTAGE", true));
+  }
+
+  @Test
+  void 결과를_받다가_실패하면_세는_실패다() throws Exception {
+    // 변환은 끝났다 — 이때의 실패는 우리 쪽 디스크 문제일 수 있어 하루 내내 다시 하지 않고 센다.
+    String head = "HTTP/1.1 200 OK\r\nX-Duration-Ms: 3000\r\nContent-Length: 100\r\n\r\nabc";
+    assertThat(convertAgainst(head)).isEqualTo(new AudioOutcome.Failure("UNAVAILABLE", true));
+  }
+
+  /** 요청을 받고 {@code response} 만 보낸 뒤 연결을 닫는 서버로 변환한 결과. */
+  private AudioOutcome convertAgainst(String response) throws Exception {
+    try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+      var served =
+          CompletableFuture.runAsync(
+              () -> {
+                try (Socket peer = socket.accept()) {
+                  readHead(peer);
+                  peer.getOutputStream()
+                      .write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                  peer.getInputStream().readNBytes("original-audio-bytes".length());
+                  peer.getOutputStream().write(response.getBytes(StandardCharsets.US_ASCII));
+                  peer.getOutputStream().flush();
+                } catch (IOException e) {
+                  throw new java.io.UncheckedIOException(e);
+                }
+              });
+      AudioOutcome out =
+          client(socket.getLocalPort(), Duration.ofSeconds(10)).convert(source(), target());
+      served.get();
+      return out;
+    }
   }
 
   @Test
@@ -159,7 +198,7 @@ class AudioConverterClientTest {
     delayMs = 3000;
 
     AudioOutcome out =
-        client(server.getAddress().getPort(), Duration.ofMillis(500)).convert(source());
+        client(server.getAddress().getPort(), Duration.ofMillis(500)).convert(source(), target());
 
     assertThat(out).isEqualTo(new AudioOutcome.Failure("TIMEOUT", true));
   }
@@ -172,7 +211,8 @@ class AudioConverterClientTest {
       Path big = tmp.resolve("big.wav");
       Files.write(big, new byte[8 * 1024 * 1024]);
 
-      AudioOutcome out = client(socket.getLocalPort(), Duration.ofSeconds(10)).convert(big);
+      AudioOutcome out =
+          client(socket.getLocalPort(), Duration.ofSeconds(10)).convert(big, target());
 
       assertThat(out).isEqualTo(new AudioOutcome.Failure("BUSY", true));
       assertThat(received.get()).containsIgnoringCase("Expect: 100-continue");
@@ -182,11 +222,7 @@ class AudioConverterClientTest {
   /** 요청 헤더만 읽고 429 를 낸 뒤 연결을 닫는다. 읽은 헤더를 돌려준다. */
   private static String rejectEarly(ServerSocket socket) {
     try (Socket peer = socket.accept()) {
-      var head = new StringBuilder();
-      var in = peer.getInputStream();
-      while (!head.toString().endsWith("\r\n\r\n")) {
-        head.append((char) in.read());
-      }
+      String head = readHead(peer);
       String json = "{\"detail\":{\"code\":\"BUSY\"}}";
       peer.getOutputStream()
           .write(
@@ -197,9 +233,19 @@ class AudioConverterClientTest {
                       + json)
                   .getBytes(StandardCharsets.US_ASCII));
       peer.getOutputStream().flush();
-      return head.toString();
+      return head;
     } catch (IOException e) {
       throw new java.io.UncheckedIOException(e);
     }
+  }
+
+  /** 요청 헤더 끝(빈 줄)까지 읽는다. */
+  private static String readHead(Socket peer) throws IOException {
+    var head = new StringBuilder();
+    var in = peer.getInputStream();
+    while (!head.toString().endsWith("\r\n\r\n")) {
+      head.append((char) in.read());
+    }
+    return head.toString();
   }
 }

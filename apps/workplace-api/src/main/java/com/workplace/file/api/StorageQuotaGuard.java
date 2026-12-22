@@ -17,4 +17,10 @@ public interface StorageQuotaGuard {
    * <p>잠금이 트랜잭션 끝까지 유지되도록, 저장(바이트 쓰기·file INSERT)과 같은 트랜잭션 안에서 저장 전에 부른다.
    */
   void assertWithinQuotaLocked(long incomingBytes);
+
+  /**
+   * 테넌트 쿼터 잠금만 트랜잭션 끝까지 잡는다 — 더할 크기를 잠금 뒤에 세어야 하는 호출자(노트 녹음의 열린 올리기 합)가 {@link
+   * #assertWithinQuotaLocked} 보다 먼저 부른다. 테넌트 컨텍스트가 없으면 아무것도 하지 않는다.
+   */
+  void lockTenant();
 }

@@ -1,6 +1,5 @@
 package com.workplace.wiki.recording.engine;
 
-import com.workplace.file.storage.FileStore;
 import com.workplace.filepreview.outbound.ConverterProperties;
 import com.workplace.global.outbound.InternalHttp;
 import com.workplace.global.outbound.InternalResponses;
@@ -12,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,23 +45,18 @@ public class AudioConverterClient {
     this.http = InternalHttp.httpClientBuilder().connectTimeout(Duration.ofSeconds(2)).build();
   }
 
-  /** 원본 파일 하나를 m4a 로 바꾼다. 예외를 던지지 않고 결과를 값으로 돌려준다. */
-  public AudioOutcome convert(Path source) {
-    Path target = null;
-    boolean handedOver = false;
+  /**
+   * 원본 파일 하나를 m4a 로 바꿔 {@code target} 에 쓴다. 예외를 던지지 않고 결과를 값으로 돌려준다.
+   *
+   * @param target 결과를 받을 빈 파일 — 만들고 지우는 것은 부른 쪽 몫이다(실패하면 쓰다 만 내용이 남을 수 있다)
+   */
+  public AudioOutcome convert(Path source, Path target) {
     try {
-      target = Files.createTempFile("recording-", ".m4a");
-      AudioOutcome outcome = send(source, target);
-      handedOver = outcome instanceof AudioOutcome.Success;
-      return outcome;
+      return send(source, target);
     } catch (IOException e) {
-      // 임시 파일을 만들 수 없거나 원본을 읽을 수 없음. 메시지에는 경로가 섞이므로 종류만 남긴다.
-      log.warn("소리 변환 준비 실패: {}", e.getClass().getSimpleName());
+      // 원본이나 결과 파일을 읽을 수 없음. 메시지에는 경로가 섞이므로 종류만 남긴다.
+      log.warn("소리 변환 파일 오류: {}", e.getClass().getSimpleName());
       return unavailable();
-    } finally {
-      if (!handedOver && target != null) {
-        FileStore.deleteQuietly(target);
-      }
     }
   }
 
@@ -75,13 +70,16 @@ public class AudioConverterClient {
             .expectContinue(true)
             .POST(HttpRequest.BodyPublishers.ofFile(source))
             .build();
+    AtomicBoolean responded = new AtomicBoolean();
     // 성공 본문만 파일로 받고, 오류 본문은 코드 판독용 바이트로 받는다.
     HttpResponse.BodyHandler<byte[]> handler =
-        info ->
-            info.statusCode() == 200
-                ? HttpResponse.BodySubscribers.mapping(
-                    HttpResponse.BodySubscribers.ofFile(target), path -> new byte[0])
-                : HttpResponse.BodySubscribers.ofByteArray();
+        info -> {
+          responded.set(true);
+          return info.statusCode() == 200
+              ? HttpResponse.BodySubscribers.mapping(
+                  HttpResponse.BodySubscribers.ofFile(target), path -> new byte[0])
+              : HttpResponse.BodySubscribers.ofByteArray();
+        };
     HttpResponse<byte[]> response;
     try {
       response = InternalHttp.send(http, request, handler, timeout);
@@ -92,12 +90,15 @@ public class AudioConverterClient {
           yield new AudioOutcome.Failure("TIMEOUT", true);
         }
         case INTERRUPTED -> unavailable();
-        // 연결조차 못 한 것은 따로 알린다 — 부른 쪽이 실패 횟수로 세지 않고 기다릴 수 있게.
-        case UNREACHABLE, FAILED -> {
+        // 연결조차 못 한 것과 변환 중에 끊긴 것(변환기 재시작)은 따로 알린다 — 부른 쪽이 실패 횟수로 세지 않고 기다릴 수 있게.
+        case UNREACHABLE -> {
+          log.warn("소리 변환 서비스에 연결할 수 없음");
+          yield new AudioOutcome.Failure("UNREACHABLE", true);
+        }
+        case FAILED -> {
           log.warn("소리 변환 호출 실패: {}", e.getCause().getClass().getSimpleName());
-          yield e.kind() == InternalHttp.FailureKind.UNREACHABLE
-              ? new AudioOutcome.Failure("UNREACHABLE", true)
-              : unavailable();
+          // 응답이 시작된 뒤의 실패는 변환이 끝났다는 뜻이고 결과를 쓰는 우리 쪽 디스크 문제일 수 있어 세는 실패로 둔다.
+          yield responded.get() ? unavailable() : new AudioOutcome.Failure("OUTAGE", true);
         }
       };
     }
@@ -113,7 +114,7 @@ public class AudioConverterClient {
         log.warn("소리 변환 응답이 올바르지 않음: durationMs={}", durationMs);
         return unavailable();
       }
-      return new AudioOutcome.Success(target, durationMs);
+      return new AudioOutcome.Success(durationMs);
     }
     if (status == 429) {
       return new AudioOutcome.Failure("BUSY", true);
@@ -122,6 +123,12 @@ public class AudioConverterClient {
       return new AudioOutcome.Failure("TIMEOUT", true);
     }
     String code = InternalResponses.errorCode(response.body());
+    // 변환기가 스스로 낸 503(UNAVAILABLE)은 ffmpeg 강제 종료·디스크 부족처럼 이 원본에서 되풀이될 수 있어 아래에서 세는 실패로 둔다.
+    // 그 코드가 없는 503 은 변환기에 닿지 못한 것(중간 프록시)이다.
+    if (status == 503 && !"UNAVAILABLE".equals(code)) {
+      log.warn("소리 변환 서비스를 쓸 수 없음: status=503");
+      return new AudioOutcome.Failure("OUTAGE", true);
+    }
     // 계약상 입력 문제로 정해진 상태·코드 쌍만 영구 실패로 본다.
     boolean permanent =
         (status == 422 && ("NOT_AUDIO".equals(code) || "TOO_LONG".equals(code)))

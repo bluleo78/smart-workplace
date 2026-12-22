@@ -392,6 +392,22 @@ public class WikiRecordingRecord extends UpdatableRecordImpl<WikiRecordingRecord
         return (OffsetDateTime) get(25);
     }
 
+    /**
+     * Setter for <code>public.wiki_recording.interruptions</code>. 소리 변환 중 변환기
+     * 연결이 끊긴 횟수 — 단계가 넘어가거나 다시 시도하면 0
+     */
+    public void setInterruptions(Integer value) {
+        set(26, value);
+    }
+
+    /**
+     * Getter for <code>public.wiki_recording.interruptions</code>. 소리 변환 중 변환기
+     * 연결이 끊긴 횟수 — 단계가 넘어가거나 다시 시도하면 0
+     */
+    public Integer getInterruptions() {
+        return (Integer) get(26);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -415,7 +431,7 @@ public class WikiRecordingRecord extends UpdatableRecordImpl<WikiRecordingRecord
     /**
      * Create a detached, initialised WikiRecordingRecord
      */
-    public WikiRecordingRecord(Long id, Long tenantId, Long pageId, Long createdBy, OffsetDateTime startedAt, Boolean startedAtConfirmed, Long durationMs, String status, String failedStage, String errorCode, Integer attempts, OffsetDateTime leaseUntil, String engine, String engineJobId, Integer engineSubmitNo, OffsetDateTime engineWaitingSince, OffsetDateTime engineSubmittedAt, Boolean diarized, String fileName, Long totalBytes, Long receivedBytes, Long sourceFileId, OffsetDateTime readyAt, OffsetDateTime audioDeletedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public WikiRecordingRecord(Long id, Long tenantId, Long pageId, Long createdBy, OffsetDateTime startedAt, Boolean startedAtConfirmed, Long durationMs, String status, String failedStage, String errorCode, Integer attempts, OffsetDateTime leaseUntil, String engine, String engineJobId, Integer engineSubmitNo, OffsetDateTime engineWaitingSince, OffsetDateTime engineSubmittedAt, Boolean diarized, String fileName, Long totalBytes, Long receivedBytes, Long sourceFileId, OffsetDateTime readyAt, OffsetDateTime audioDeletedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, Integer interruptions) {
         super(WikiRecording.WIKI_RECORDING);
 
         setId(id);
@@ -444,6 +460,7 @@ public class WikiRecordingRecord extends UpdatableRecordImpl<WikiRecordingRecord
         setAudioDeletedAt(audioDeletedAt);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setInterruptions(interruptions);
         resetTouchedOnNotNull();
     }
 }
