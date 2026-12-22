@@ -1,6 +1,7 @@
 // src/shared-tools.ts — 두 앱이 노출하는 공유 도구 전체를 한 번에 구성한다(#846).
 // workplace-mcp 는 전부 노출하고, ai-agent 는 프로필별로 이름을 골라 쓴다. 어느 쪽도 같은 이름의 도구를 따로 정의하지 않는다
 // (각 앱의 패리티 테스트가 이를 강제) — 정의가 두 벌이면 파라미터 이름·기본값이 조용히 어긋난다.
+import { buildApprovalTools } from './approval-tools.js';
 import { buildAttachmentTools } from './attachment-tools.js';
 import { buildCalendarTools } from './calendar-tools.js';
 import { buildContactTools } from './contact-tools.js';
@@ -18,6 +19,7 @@ import { buildNotifyTools } from './notify-tools.js';
 import { buildProjectTools } from './project-tools.js';
 import { buildReactionTools } from './reaction-tools.js';
 import type {
+  ApprovalToolClient,
   AttachmentToolClient,
   CalendarToolClient,
   ContactToolClient,
@@ -51,7 +53,8 @@ export type SharedToolClient = IssueToolClient &
   AttachmentToolClient &
   FileToolClient &
   HelpToolClient &
-  WorkflowToolClient;
+  WorkflowToolClient &
+  ApprovalToolClient;
 
 /**
  * 앱별 옵션 — 메시징(parentMessageIdFor)과 read_file 의 이미지 입력(WP-250: imageInput 기본 true)·이슈 챗 출처 안내(WP-392: issueChatSource
@@ -60,7 +63,7 @@ export type SharedToolClient = IssueToolClient &
  */
 export type SharedToolOptions = MessagingToolOptions & FileToolOptions & { imageInput?: boolean; issueChatSource?: boolean };
 
-/** 공유 도구 전체(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·연락처 그룹·메시징·드라이브·알림·홈 개요·첨부 읽기·첨부용 파일 올리기·제품 매뉴얼). 이름 목록은 스냅샷 테스트가 고정한다. */
+/** 공유 도구 전체(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·연락처 그룹·메시징·드라이브·알림·홈 개요·첨부 읽기·첨부용 파일 올리기·제품 매뉴얼·워크플로우·결재). 이름 목록은 스냅샷 테스트가 고정한다. */
 export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptions = {}): SharedTool[] {
   return [
     ...buildSharedIssueTools(client),
@@ -80,5 +83,7 @@ export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptio
     ...buildHelpTools(client),
     // WP-1988: 이슈 워크플로우 실행(issue 앱). 뒤에 붙여 기존 도구 순서(스냅샷)를 흔들지 않는다.
     ...buildWorkflowTools(client, opts),
+    // WP-3197: 결재(approval 앱). 같은 이유로 맨 뒤에 붙인다.
+    ...buildApprovalTools(client),
   ];
 }

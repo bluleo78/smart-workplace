@@ -301,7 +301,7 @@ const INVISIBLE_CLASS = String.raw`\p{Z}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800`;
 const INVISIBLE_CP = new RegExp(String.raw`^[\t\n\v\f\r ${INVISIBLE_CLASS}]$`, 'u');
 const isInvisibleCp = (cp: number): boolean => INVISIBLE_CP.test(String.fromCodePoint(cp));
 /** i 위치가 서로게이트 쌍의 뒤쪽 절반이고 앞이 앞쪽 절반인지 — 뒤에서 코드 포인트 단위로 훑을 때 쓴다. */
-const isLowSurrogateAt = (s: string, i: number): boolean => {
+export const isLowSurrogateAt = (s: string, i: number): boolean => {
   const c = s.charCodeAt(i);
   const p = i > 0 ? s.charCodeAt(i - 1) : 0;
   return c >= 0xdc00 && c <= 0xdfff && p >= 0xd800 && p <= 0xdbff;

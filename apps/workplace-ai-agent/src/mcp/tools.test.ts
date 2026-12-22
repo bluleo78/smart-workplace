@@ -253,6 +253,15 @@ function sharedMock(): MockedShared {
     viewMessageAttachment: vi.fn(),
     viewIssueChatAttachment: vi.fn(),
     viewMailAttachment: vi.fn(),
+    // WP-3197: 결재(ApprovalToolClient) — 타입만 채운다(결재 도구는 ai-agent 에 싣지 않는다).
+    listApprovalForms: vi.fn(),
+    getApprovalForm: vi.fn(),
+    listApprovals: vi.fn(),
+    getApproval: vi.fn(),
+    createApprovalDraft: vi.fn(),
+    updateApprovalDraft: vi.fn(),
+    submitApproval: vi.fn(),
+    withdrawApproval: vi.fn(),
     // WP-1510: 제품 매뉴얼(manual) — SharedToolClient 모양을 채운다(WP-1511 부터 assistant 라우터가 직접 쓴다).
     searchManual: vi.fn(),
     getManualSection: vi.fn(),

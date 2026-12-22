@@ -15,6 +15,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "claim_issue": "write",
   "complete_mail_todo": "write",
   "copy_drive_item": "write",
+  "create_approval_draft": "write",
   "create_channel": "write",
   "create_drive_download_link": "write",
   "create_drive_file": "write",
@@ -34,6 +35,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "export_issues": "write",
   "flag_mail": "write",
   "get_agent_availability": "read",
+  "get_approval": "read",
   "get_contact_facets": "read",
   "get_cycle_review": "read",
   "get_drive_file_summary": "read",
@@ -59,6 +61,8 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "leave_channel": "write",
   "link_event_note": "write",
   "link_issues": "write",
+  "list_approval_forms": "read",
+  "list_approvals": "read",
   "list_channel_messages": "read",
   "list_channels": "read",
   "list_contacts": "read",
@@ -108,8 +112,10 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "search_wiki": "read",
   "star_drive_item": "write",
   "start_issue_workflow": "write",
+  "submit_approval": "write",
   "sync_mail": "write",
   "unlink_event_note": "write",
+  "update_approval_draft": "write",
   "update_channel_message": "write",
   "update_comment": "write",
   "update_event": "write",
@@ -125,6 +131,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "upload_file": "write",
   "validate_workflow": "read",
   "watch_issue": "write",
+  "withdraw_approval": "write",
 }
 `;
 
@@ -550,6 +557,101 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           ],
         },
       },
+      "type": "object",
+    },
+  },
+  {
+    "name": "create_approval_draft",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "fieldValues": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "formId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "line": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "APPROVAL",
+                      "AGREEMENT",
+                      "REFERENCE",
+                    ],
+                    "type": "string",
+                  },
+                  "username": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "username",
+                ],
+                "type": "object",
+              },
+              "maxItems": 20,
+              "type": "array",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "urgent": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "required": [
+        "formId",
+      ],
       "type": "object",
     },
   },
@@ -1528,6 +1630,48 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
     },
   },
   {
+    "name": "get_approval",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "maximum": 32000,
+              "minimum": 1,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "required": [
+        "approvalId",
+      ],
+      "type": "object",
+    },
+  },
+  {
     "name": "get_contact_facets",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2194,6 +2338,79 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "otherIssueKey",
         "direction",
         "linked",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "list_approval_forms",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "formId": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
+    "name": "list_approvals",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "box": {
+          "enum": [
+            "PENDING",
+            "UPCOMING",
+            "REFERENCE",
+            "DONE",
+            "MY_IN_PROGRESS",
+            "MY_APPROVED",
+            "MY_REJECTED",
+            "MY_WITHDRAWN",
+            "MY_DRAFTS",
+          ],
+          "type": "string",
+        },
+        "page": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "size": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "required": [
+        "box",
       ],
       "type": "object",
     },
@@ -4073,6 +4290,30 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
     },
   },
   {
+    "name": "submit_approval",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "version": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "approvalId",
+        "version",
+      ],
+      "type": "object",
+    },
+  },
+  {
     "name": "sync_mail",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4115,6 +4356,119 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "eventId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "update_approval_draft",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "fieldValues": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "formId": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "line": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "APPROVAL",
+                      "AGREEMENT",
+                      "REFERENCE",
+                    ],
+                    "type": "string",
+                  },
+                  "username": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "username",
+                ],
+                "type": "object",
+              },
+              "maxItems": 20,
+              "type": "array",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "urgent": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "version": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "approvalId",
+        "version",
       ],
       "type": "object",
     },
@@ -5389,6 +5743,40 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "required": [
         "issueKey",
         "watching",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "withdraw_approval",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "version": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "approvalId",
+        "version",
       ],
       "type": "object",
     },

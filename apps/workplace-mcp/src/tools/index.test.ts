@@ -103,5 +103,23 @@ describe('selectTools (WP-350)', () => {
     const tools = selectTools(all, { apps: ['calendar'], readOnly: true });
     expect(names(tools).sort()).toEqual(['get_event', 'get_free_busy', 'list_events', 'search_members']); // search_members: 참석자 username 확인용으로 calendar 에도 실린다
   });
-});
 
+  // WP-3197: 결재 — 읽기 전용은 조회 3종과 username 확인용 search_members 만, 쓰기 연결은 7종 전부.
+  it('approval 읽기 전용은 조회와 search_members 만 싣고 쓰기 넷은 없다', () => {
+    const tools = selectTools(all, { apps: ['approval'], readOnly: true });
+    expect(names(tools).sort()).toEqual(['get_approval', 'list_approval_forms', 'list_approvals', 'search_members']);
+  });
+
+  it('approval 쓰기 연결은 결재 도구 7종을 모두 싣는다', () => {
+    expect(names(selectTools(all, { apps: ['approval'], readOnly: false })).sort()).toEqual([
+      'create_approval_draft',
+      'get_approval',
+      'list_approval_forms',
+      'list_approvals',
+      'search_members',
+      'submit_approval',
+      'update_approval_draft',
+      'withdraw_approval',
+    ]);
+  });
+});

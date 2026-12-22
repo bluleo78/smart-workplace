@@ -153,6 +153,14 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   update_user_group: ['write', true, true, false],
   update_wiki_page: ['write', true, false, false],
   watch_issue: ['write', true, true, false],
+  // WP-3197: 결재 — 만들기는 추가만(비멱등), 고치기는 덮어쓰고 상신·회수는 문서 상태를 바꿔 destructive. 버전 잠금이라 재호출은 409(비멱등).
+  list_approval_forms: ['read', R, R, R],
+  list_approvals: ['read', R, R, R],
+  get_approval: ['read', R, R, R],
+  create_approval_draft: ['write', false, false, false],
+  update_approval_draft: ['write', true, false, false],
+  submit_approval: ['write', true, false, false],
+  withdraw_approval: ['write', true, false, false],
 };
 
 describe('도구 연산 성격 표(WP-342)', () => {

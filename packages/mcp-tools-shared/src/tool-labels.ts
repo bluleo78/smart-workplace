@@ -111,6 +111,14 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   update_mail_category: { label: '메일 분류 바꾸기', icon: '🏷️' },
   draft_issue_from_mail: { label: '메일로 이슈 초안', icon: '📝' },
   create_issue_from_mail: { label: '메일로 이슈 생성', icon: '📝' },
+  // 결재(WP-3197)
+  list_approval_forms: { label: '결재 양식 조회', icon: '📋' },
+  list_approvals: { label: '결재 목록', icon: '📋' },
+  get_approval: { label: '결재 문서 조회', icon: '📄' },
+  create_approval_draft: { label: '결재 임시 저장', icon: '📝' },
+  update_approval_draft: { label: '결재 임시 저장 수정', icon: '✏️' },
+  submit_approval: { label: '결재 상신', icon: '📤' },
+  withdraw_approval: { label: '결재 회수', icon: '↩️' },
   // 구성원·연락처·그룹
   search_members: { label: '구성원 검색', icon: '👥' },
   get_agent_availability: { label: 'AI 가용성 조회', icon: '🟢' },
