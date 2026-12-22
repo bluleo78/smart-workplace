@@ -1,4 +1,4 @@
-// 결재 2차 사이드바(WP-3194) — 결재함(결재 대기·결재 예정·참조·결재 완료)과 기안함(진행 중·완료·반려·회수·임시 저장) 링크와 건수 배지.
+// 결재 2차 사이드바(WP-3194) — 결재함(결재 대기·결재 예정·참조·결재 완료)·기안함(진행 중·완료·반려·회수·임시 저장)·부서 문서함(완료 문서) 세 묶음의 링크와 건수 배지.
 import { FileSignature } from 'lucide-react'
 import { Link, useMatch, useSearchParams } from 'react-router-dom'
 

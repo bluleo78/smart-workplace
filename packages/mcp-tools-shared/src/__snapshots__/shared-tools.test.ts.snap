@@ -2376,6 +2376,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
             "UPCOMING",
             "REFERENCE",
             "DONE",
+            "DEPARTMENT",
             "MY_IN_PROGRESS",
             "MY_APPROVED",
             "MY_REJECTED",

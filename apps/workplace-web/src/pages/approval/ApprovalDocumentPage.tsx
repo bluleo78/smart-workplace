@@ -49,7 +49,7 @@ function ApprovalDocumentView({ id }: { id: number | null }) {
         <ResourceErrorState
           icon={forbidden ? Lock : FileQuestion}
           title={forbidden ? '볼 수 없는 결재 문서입니다' : '없는 결재 문서입니다'}
-          description={forbidden ? '이 문서의 기안자·결재자·참조자가 아닙니다.' : '삭제되었거나 주소가 잘못되었습니다.'}
+          description={forbidden ? '이 문서를 볼 권한이 없습니다.' : '삭제되었거나 주소가 잘못되었습니다.'}
           actionLabel="결재함으로"
           onAction={() => navigate(backPath)}
           titleAs="h1"

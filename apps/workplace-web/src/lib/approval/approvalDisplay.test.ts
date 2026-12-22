@@ -100,6 +100,9 @@ describe('함 슬러그', () => {
     expect(boxFromSlug('pending')?.label).toBe('결재 대기')
     expect(boxFromSlug('x')).toBeNull()
   })
+  it('부서 문서함 — 건수 배지 없는 완료 문서 함', () => {
+    expect(boxFromSlug('department')).toMatchObject({ box: 'DEPARTMENT', group: '부서 문서함', label: '완료 문서', showCount: false })
+  })
   it('경로', () => {
     expect(boxPath('pending')).toBe('/approval/pending')
     expect(documentPath(3, 'pending')).toBe('/approval/documents/3?box=pending')

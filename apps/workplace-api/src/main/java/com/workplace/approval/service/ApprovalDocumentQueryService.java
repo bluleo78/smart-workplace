@@ -135,6 +135,8 @@ public class ApprovalDocumentQueryService {
       case MY_REJECTED -> mine(userId, DocumentStatus.REJECTED);
       case MY_WITHDRAWN -> mine(userId, DocumentStatus.WITHDRAWN);
       case MY_DRAFTS -> mine(userId, DocumentStatus.DRAFT);
+      // 부서 문서함 — visibleTo 의 부서 줄과 같은 조건(완료 + 내 직접 부서).
+      case DEPARTMENT -> repository.inMyDepartment(userId);
     };
   }
 

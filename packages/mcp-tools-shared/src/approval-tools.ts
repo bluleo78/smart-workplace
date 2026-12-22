@@ -243,7 +243,7 @@ const formId = z.number().int().positive();
 const approvalId = z.number().int().positive();
 export const listApprovalFormsInput = z.object({ formId: nullAsOmitted(formId) });
 export const listApprovalsInput = z.object({
-  box: z.enum(['PENDING', 'UPCOMING', 'REFERENCE', 'DONE', 'MY_IN_PROGRESS', 'MY_APPROVED', 'MY_REJECTED', 'MY_WITHDRAWN', 'MY_DRAFTS']),
+  box: z.enum(['PENDING', 'UPCOMING', 'REFERENCE', 'DONE', 'DEPARTMENT', 'MY_IN_PROGRESS', 'MY_APPROVED', 'MY_REJECTED', 'MY_WITHDRAWN', 'MY_DRAFTS']),
   page: nullAsOmitted(z.number().int().min(0)),
   size: nullAsOmitted(z.number().int().min(1).max(100)),
 });
@@ -288,7 +288,7 @@ export function buildApprovalTools(client: ApprovalToolsClient): SharedTool[] {
       app: 'approval',
       kind: 'read',
       description:
-        'Approval documents (결재 문서) by box: PENDING=my turn, UPCOMING=my turn later, REFERENCE=cc (참조), DONE=processed by me, ' +
+        'Approval documents (결재 문서) by box: PENDING=my turn, UPCOMING=my turn later, REFERENCE=cc (참조), DONE=processed by me, DEPARTMENT=completed, drafted in my direct departments (부서 문서함; people only, empty for AI), ' +
         'MY_*=drafted by me. page from 0, size default 20. Returns {items (id = approvalId), total, hasMore?, nextPage?}; if hasMore, pass ' +
         'nextPage as page or say the list is partial.',
       inputSchema: listApprovalsInput,

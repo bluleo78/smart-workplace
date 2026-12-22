@@ -23,10 +23,10 @@ const handlers = () => [
 
 const sidebar = () => screen.findByRole('complementary', { name: '결재 사이드바' }, { timeout: PAGE_LOAD_TIMEOUT })
 
-const LINKS = ['결재 대기', '결재 예정', '참조', '결재 완료', '진행 중', '완료', '반려', '회수', '임시 저장']
+const LINKS = ['결재 대기', '결재 예정', '참조', '결재 완료', '진행 중', '완료', '반려', '회수', '임시 저장', '완료 문서']
 
 describe('결재 라우트', () => {
-  test('/approval 은 결재 대기로 가고 사이드바에 함 9개와 묶음 제목이 있다', async () => {
+  test('/approval 은 결재 대기로 가고 사이드바에 함 10개와 묶음 제목이 있다', async () => {
     const { location } = renderPage('/approval', { handlers: handlers() })
     const aside = await sidebar()
     await waitFor(() => expect(location()).toBe('/approval/pending'))
@@ -34,6 +34,8 @@ describe('결재 라우트', () => {
     expect(within(nav).getAllByRole('link').map((a) => a.querySelector('[data-label]')?.textContent)).toEqual(LINKS)
     expect(within(nav).getByRole('group', { name: '결재함' })).toBeInTheDocument()
     expect(within(nav).getByRole('group', { name: '기안함' })).toBeInTheDocument()
+    const dept = within(nav).getByRole('group', { name: '부서 문서함' })
+    expect(within(dept).getByRole('link', { name: '완료 문서' })).toHaveAttribute('href', '/approval/department')
     expect(within(nav).getByRole('link', { name: /^결재 대기/ })).toHaveAttribute('href', '/approval/pending')
     expect(within(nav).getByRole('link', { name: /^임시 저장/ })).toHaveAttribute('href', '/approval/my-drafts')
   })
@@ -45,6 +47,7 @@ describe('결재 라우트', () => {
     await waitFor(() => expect(within(aside).queryByTestId('approval-count-reference')).not.toBeInTheDocument())
     // 건수를 보이지 않는 함(결재 완료)은 배지가 없다.
     expect(within(aside).queryByTestId('approval-count-done')).not.toBeInTheDocument()
+    expect(within(aside).queryByTestId('approval-count-department')).not.toBeInTheDocument()
   })
 
   test('레일에 결재 링크가 /approval 로 있다', async () => {
@@ -59,6 +62,12 @@ describe('결재 라우트', () => {
     const aside = await sidebar()
     expect(within(aside).getByRole('link', { name: /^임시 저장/ })).toHaveAttribute('aria-current', 'page')
     await waitFor(() => expect(document.title).toBe('임시 저장 · 결재 · Gen:iA Works'))
+  })
+
+  test('부서 문서함에서 연 문서 화면은 완료 문서 링크가 활성이다', async () => {
+    renderPage('/approval/documents/9?box=department', { handlers: handlers() })
+    const aside = await sidebar()
+    expect(within(aside).getByRole('link', { name: '완료 문서' })).toHaveAttribute('aria-current', 'page')
   })
 
   test('문서 화면은 ?box= 의 함 링크가 활성이다', async () => {
