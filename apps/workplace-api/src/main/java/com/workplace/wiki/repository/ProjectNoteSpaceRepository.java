@@ -133,6 +133,27 @@ public class ProjectNoteSpaceRepository {
         .intoMap(PROJECT_MEMBER_GROUP.GROUP_ID, PROJECT_MEMBER_GROUP.ROLE);
   }
 
+  /**
+   * 보기 전용(VIEWER) 조직(SHARED 부서)을 멤버로 둔, 노트 공간이 이어진 지워지지 않은 프로젝트 id(오름차순) — 보기 전용 조직 재동기화 대상(WP-3225
+   * 리뷰 후속).
+   */
+  public List<Long> findProjectIdsWithViewerDepartmentSpace() {
+    return dsl.selectDistinct(PROJECT.ID)
+        .from(PROJECT)
+        .join(PROJECT_MEMBER_GROUP)
+        .on(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(PROJECT.ID))
+        .join(USER_GROUP)
+        .on(USER_GROUP.ID.eq(PROJECT_MEMBER_GROUP.GROUP_ID))
+        .where(PROJECT.DELETED_AT.isNull())
+        .and(PROJECT.TYPE.in(SPACE_PROJECT_TYPES))
+        .and(PROJECT_MEMBER_GROUP.ROLE.eq("VIEWER"))
+        .and(USER_GROUP.VISIBILITY.eq(Departments.SHARED))
+        .andExists(
+            DSL.selectOne().from(WIKI_SPACE).where(WIKI_SPACE.LINKED_PROJECT_ID.eq(PROJECT.ID)))
+        .orderBy(PROJECT.ID)
+        .fetch(PROJECT.ID);
+  }
+
   /** 공간이 없는 지워지지 않은 TEAM·OPEN 프로젝트 id(오름차순) — 백필 대상. */
   public List<Long> findProjectIdsWithoutSpace() {
     return dsl.select(PROJECT.ID)

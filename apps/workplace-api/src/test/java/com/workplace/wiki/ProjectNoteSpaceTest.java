@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
+import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER_GROUP;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,8 +35,10 @@ import com.workplace.wiki.exception.WikiProjectSpaceConflictException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageCreatedEvent;
 import com.workplace.wiki.report.ProjectReportSettingRepository;
+import com.workplace.wiki.repository.ProjectNoteSpaceRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
 import com.workplace.wiki.service.ProjectNoteSpaceBackfill;
+import com.workplace.wiki.service.ProjectNoteSpaceViewerResync;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiSpaceMemberGroupService;
 import com.workplace.wiki.service.WikiSpaceService;
@@ -80,6 +83,8 @@ class ProjectNoteSpaceTest extends IntegrationTestBase {
   @Autowired WikiSpaceMemberRepository spaceMembers;
   @Autowired WikiPageService pageService;
   @Autowired ProjectNoteSpaceBackfill backfill;
+  @Autowired ProjectNoteSpaceViewerResync viewerResync;
+  @Autowired ProjectNoteSpaceRepository noteSpaceProjects;
   @Autowired ApplicationEvents appEvents;
   @Autowired ProjectReportSettingRepository reportSettings;
 
@@ -337,6 +342,46 @@ class ProjectNoteSpaceTest extends IntegrationTestBase {
         .extracting(WikiMemberGroupResponse::role)
         .containsExactly("VIEWER");
     assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("VIEWER");
+  }
+
+  /**
+   * 롤링 배포 중 옛 Pod 가 보기 전용 조직의 공간 행을 EDITOR 로 되돌려도, 재동기화가 프로젝트 조직 역할대로 VIEWER 로 바로잡는다(WP-3225 리뷰
+   * 후속). 이미 맞으면 그대로다(멱등). 보기 전용 조직이 없는 프로젝트는 대상이 아니다.
+   */
+  @Test
+  void viewerResync_restoresDepartmentViewerRevertedByOldPod() {
+    ProjectResponse p = project(ownerId, "VR-" + suffix, "TEAM");
+    long spaceId = spaceIdOf(p);
+    long dept = department("부서VR-" + suffix);
+    long deptMember = human();
+    ProjectDepartmentFixtures.addToDepartment(dsl, dept, deptMember);
+    projectGroupService.add(ownerId, p.key(), dept, "VIEWER");
+    ProjectResponse other = project(ownerId, "VO-" + suffix, "TEAM");
+
+    // 옛 Pod 의 syncMembers 처럼 공간 조직 행을 EDITOR 로 되돌린다
+    dsl.update(WIKI_SPACE_MEMBER_GROUP)
+        .set(WIKI_SPACE_MEMBER_GROUP.ROLE, "EDITOR")
+        .where(WIKI_SPACE_MEMBER_GROUP.SPACE_ID.eq(spaceId))
+        .and(WIKI_SPACE_MEMBER_GROUP.GROUP_ID.eq(dept))
+        .execute();
+    assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("EDITOR");
+
+    int first = viewerResync.resyncTenant(1L);
+    assertThat(first).isGreaterThanOrEqualTo(1);
+    assertThat(spaceGroupService.list(ownerId, spaceId))
+        .extracting(WikiMemberGroupResponse::role)
+        .containsExactly("VIEWER");
+    assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("VIEWER");
+
+    // 다시 돌아도 그대로(멱등)
+    viewerResync.resyncTenant(1L);
+    assertThat(spaceGroupService.list(ownerId, spaceId))
+        .extracting(WikiMemberGroupResponse::role)
+        .containsExactly("VIEWER");
+    // 보기 전용 조직이 없는 프로젝트는 대상이 아니다
+    assertThat(noteSpaceProjects.findProjectIdsWithViewerDepartmentSpace())
+        .contains(p.id())
+        .doesNotContain(other.id());
   }
 
   /** 프로젝트 밖 사람 — 테넌트 ADMIN·OPEN 프로젝트 비멤버 — 은 목록에 안 보이고 읽기 404. */
