@@ -314,6 +314,8 @@ public final class TenantPurgePlan {
           HELP_METRIC_DAILY,
           // 회사 휴무일(WP-3037) — tenant·user 외 FK 가 없는 테넌트 소유 표라 다른 표와의 순서 제약이 없다.
           COMPANY_HOLIDAY,
+          // 결재 양식(WP-3189) — tenant·user 외 FK 가 없는 테넌트 소유 표라 다른 표와의 순서 제약이 없다.
+          APPROVAL_FORM,
           AUDIT_LOG,
           TENANT_CANARY);
 }

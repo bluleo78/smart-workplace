@@ -24,6 +24,7 @@ import com.workplace.jooq.tables.AiAgentCredential.AiAgentCredentialPath;
 import com.workplace.jooq.tables.AiMemory.AiMemoryPath;
 import com.workplace.jooq.tables.AiMemoryChange.AiMemoryChangePath;
 import com.workplace.jooq.tables.AiMemoryForgotten.AiMemoryForgottenPath;
+import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
 import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
 import com.workplace.jooq.tables.AuditLog.AuditLogPath;
@@ -717,6 +718,34 @@ public class User extends TableImpl<UserRecord> {
             _aiMemory = new AiMemoryPath(this, null, Keys.AI_MEMORY__AI_MEMORY_USER_ID_FKEY.getInverseKey());
 
         return _aiMemory;
+    }
+
+    private transient ApprovalFormPath _approvalFormCreatedByFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_form</code> table, via the
+     * <code>approval_form_created_by_fkey</code> key
+     */
+    public ApprovalFormPath approvalFormCreatedByFkey() {
+        if (_approvalFormCreatedByFkey == null)
+            _approvalFormCreatedByFkey = new ApprovalFormPath(this, null, Keys.APPROVAL_FORM__APPROVAL_FORM_CREATED_BY_FKEY.getInverseKey());
+
+        return _approvalFormCreatedByFkey;
+    }
+
+    private transient ApprovalFormPath _approvalFormUpdatedByFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_form</code> table, via the
+     * <code>approval_form_updated_by_fkey</code> key
+     */
+    public ApprovalFormPath approvalFormUpdatedByFkey() {
+        if (_approvalFormUpdatedByFkey == null)
+            _approvalFormUpdatedByFkey = new ApprovalFormPath(this, null, Keys.APPROVAL_FORM__APPROVAL_FORM_UPDATED_BY_FKEY.getInverseKey());
+
+        return _approvalFormUpdatedByFkey;
     }
 
     private transient AssistantConfigPath _assistantConfig;

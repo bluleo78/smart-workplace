@@ -33,6 +33,7 @@ import com.workplace.jooq.tables.AiMemory.AiMemoryPath;
 import com.workplace.jooq.tables.AiMemoryChange.AiMemoryChangePath;
 import com.workplace.jooq.tables.AiMemoryForgotten.AiMemoryForgottenPath;
 import com.workplace.jooq.tables.AiRun.AiRunPath;
+import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
 import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
 import com.workplace.jooq.tables.AssistantLoginNotice.AssistantLoginNoticePath;
@@ -563,6 +564,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _aiRun = new AiRunPath(this, null, Keys.AI_RUN__AI_RUN_TENANT_ID_FKEY.getInverseKey());
 
         return _aiRun;
+    }
+
+    private transient ApprovalFormPath _approvalForm;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_form</code> table
+     */
+    public ApprovalFormPath approvalForm() {
+        if (_approvalForm == null)
+            _approvalForm = new ApprovalFormPath(this, null, Keys.APPROVAL_FORM__APPROVAL_FORM_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalForm;
     }
 
     private transient AssistantLimitWaitPath _assistantLimitWait;

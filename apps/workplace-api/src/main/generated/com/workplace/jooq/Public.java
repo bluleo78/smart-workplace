@@ -34,6 +34,7 @@ import com.workplace.jooq.tables.AiMemory;
 import com.workplace.jooq.tables.AiMemoryChange;
 import com.workplace.jooq.tables.AiMemoryForgotten;
 import com.workplace.jooq.tables.AiRun;
+import com.workplace.jooq.tables.ApprovalForm;
 import com.workplace.jooq.tables.AssistantConfig;
 import com.workplace.jooq.tables.AssistantLimitWait;
 import com.workplace.jooq.tables.AssistantLoginNotice;
@@ -399,6 +400,11 @@ public class Public extends SchemaImpl {
      * AI 처리 기록 — 처리 ID(run_id) 하나당 한 행
      */
     public final AiRun AI_RUN = AiRun.AI_RUN;
+
+    /**
+     * 결재 양식 — 관리자가 칸·기본 결재선을 정의, 구성원이 기안할 때 고른다(WP-3189)
+     */
+    public final ApprovalForm APPROVAL_FORM = ApprovalForm.APPROVAL_FORM;
 
     /**
      * The table <code>public.assistant_config</code>.
@@ -1407,6 +1413,7 @@ public class Public extends SchemaImpl {
             AiMemoryChange.AI_MEMORY_CHANGE,
             AiMemoryForgotten.AI_MEMORY_FORGOTTEN,
             AiRun.AI_RUN,
+            ApprovalForm.APPROVAL_FORM,
             AssistantConfig.ASSISTANT_CONFIG,
             AssistantLimitWait.ASSISTANT_LIMIT_WAIT,
             AssistantLoginNotice.ASSISTANT_LOGIN_NOTICE,
