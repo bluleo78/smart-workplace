@@ -97,7 +97,8 @@ export function WikiRecentView() {
 
   return (
     <Page data-testid="wiki-recent-view">
-      <Page.Header title="최근" />
+      {/* WP-3138: 형제 화면(즐겨찾기·드라이브 최근)과 같은 머리 보조 문구. 좁은 폭에서는 숨긴다. */}
+      <Page.Header title="최근" meta={<span className="hidden text-xs text-muted-foreground sm:inline">내가 열거나 고친 페이지</span>} />
       <Page.Body inset={false} scrollRef={setScrollEl}>
         {body}
       </Page.Body>
