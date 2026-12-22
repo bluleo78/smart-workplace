@@ -137,6 +137,11 @@ api:
   # 파드 하나의 DB 커넥션 풀 최대 크기(WP-1972, Hikari maximum-pool-size). 파드마다 풀이라 DB 접속 합계 = 파드 수 × 이 값이며,
   # 롤아웃 중엔 maxSurge 만큼 새 파드가 더 뜨고 종료 중인 옛 파드도 풀을 쥔다 — 합계식은 docs/ops/multi-instance.md. 값은 문자열로 ConfigMap 에 들어간다.
   dbPoolMaxSize: 10
+  # 노트 녹음의 음성 변환 엔진(WP-3231). none 이면 녹음 올리기를 받지 않는다. http 로 켜려면 먼저 existingSecret 에
+  # WIKI_STT_API_KEY 를 넣는다(없으면 api 가 뜨지 않는다). baseUrl 은 https 이거나 내부망 http 주소여야 한다.
+  wikiStt:
+    type: none
+    baseUrl: ""
   resources:
     requests:
       cpu: 250m
@@ -195,6 +200,7 @@ mcp:
 converter:
   replicas: 2
   terminationGracePeriodSeconds: 90   # preStop 10s + 진행 중 변환(상한 60s) + 여유
+  audioTmpSizeLimit: 3Gi              # 녹음 변환 임시 디스크 볼륨 — 원본 1GB + 결과 + 여유
   resources:
     requests:
       cpu: "1"

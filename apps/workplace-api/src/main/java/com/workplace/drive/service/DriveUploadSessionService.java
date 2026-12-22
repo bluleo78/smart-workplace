@@ -10,20 +10,16 @@ import com.workplace.drive.repository.DriveUploadSessionRepository;
 import com.workplace.drive.repository.DriveUploadSessionRepository.SessionRow;
 import com.workplace.file.exception.FileSizeLimitExceededException;
 import com.workplace.file.service.UploadSource;
+import com.workplace.file.storage.ChunkPartFiles;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.util.AfterCommit;
-import com.workplace.global.util.BoundedBody;
 import com.workplace.global.util.RawUploadContentTypes;
 import com.workplace.global.util.SafeFileNames;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -218,23 +214,10 @@ public class DriveUploadSessionService {
       discardLostPart(callerId, id, part);
       return PART_LOST;
     }
-    try (FileChannel out =
-            FileChannel.open(part, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        FileChannel in = FileChannel.open(chunk, StandardOpenOption.READ)) {
-      // 받은 바이트 뒤의 꼬리(앞선 쓰기의 커밋 실패 등)를 먼저 잘라 낸다 — 행이 기준이다.
-      out.truncate(offset);
-      long written = 0;
-      while (written < n) {
-        long t = out.transferFrom(in, offset + written, n - written);
-        if (t <= 0) {
-          // 조각 파일이 예상(n)보다 짧다 — 0 을 돌려주는 transferFrom 을 계속 부르면 끝없이 돈다. 진척이 없으면 실패시킨다(catch 가 되돌린다).
-          throw new IOException("조각 임시 파일이 예상보다 짧습니다 written=" + written + " n=" + n);
-        }
-        written += t;
-      }
+    try {
+      // 받은 바이트 뒤의 꼬리(앞선 쓰기의 커밋 실패 등)를 먼저 잘라 낸다 — 행이 기준이다. 쓰다 실패하면 같은 길이로 되돌려 다음 재시도가 같은 위치부터 쓴다.
+      ChunkPartFiles.append(part, offset, chunk, n);
     } catch (IOException e) {
-      // 쓰다 실패하면 받은 바이트 길이로 되돌린다 — 다음 재시도가 같은 위치부터 쓴다.
-      truncateQuietly(part, offset);
       throw new UncheckedIOException("업로드 조각을 저장하지 못했습니다", e);
     }
     long received = offset + n;
@@ -317,11 +300,7 @@ public class DriveUploadSessionService {
    * 폴더를 통째로 지우므로 받던 바이트도 함께 정리된다.
    */
   public Path partPath(long tenantId, UUID id) {
-    return fileStore
-        .rootDir()
-        .resolve("tenant-" + tenantId)
-        .resolve("upload-sessions")
-        .resolve(id + ".part");
+    return fileStore.uploadDir(tenantId).resolve(id + ".part");
   }
 
   /**
@@ -335,53 +314,20 @@ public class DriveUploadSessionService {
   }
 
   /**
-   * 조각 본문을 상한까지 세면서 조각 임시 파일에 받는다({@link BoundedBody#copyWithCap}). 상한은 min(조각 상한, 남은 크기) 이고, 넘으면
-   * 남은 크기(전체 − offset)를 넘었는지로 400(UPLOAD_INVALID_CHUNK)·413(UPLOAD_CHUNK_TOO_LARGE) 을 가른다. 도우미는 두
-   * 실패(상한 초과·읽기 중단)를 같은 400 으로 알려 오므로, 읽은 바이트 수를 세어 상한을 넘었는지로 구분한다 — 읽기 중단이면 상한을 넘지 않았다.
+   * 조각 본문을 상한까지 세면서 조각 임시 파일에 받는다({@link ChunkPartFiles#receive}). 상한은 min(조각 상한, 남은 크기) 이고, 넘으면 남은
+   * 크기(전체 − offset)를 넘었는지로 400(UPLOAD_INVALID_CHUNK)·413(UPLOAD_CHUNK_TOO_LARGE) 을 가른다.
    */
   private long receiveBody(InputStream body, Path target, long remaining) throws IOException {
-    long cap = Math.min(maxChunkBytes, remaining);
-    CountingInputStream counted = new CountingInputStream(body);
-    return BoundedBody.copyWithCap(
-        counted,
-        target,
-        cap,
-        (status, message) -> {
-          if (counted.count > cap) {
-            return counted.count > remaining ? beyondSize() : chunkTooLarge();
-          }
-          // 클라이언트가 중간에 끊었다 — 서버 잘못이 아니라 400. 받은 바이트는 그대로라 같은 조각을 다시 보내면 된다.
-          return new DriveUploadSessionException(
-              HttpStatus.BAD_REQUEST,
-              DriveUploadSessionException.CODE_INVALID_CHUNK,
-              "조각을 끝까지 받지 못했습니다. 다시 보내 주세요");
-        });
-  }
-
-  /** 읽은 바이트 수를 세는 스트림 — {@link #receiveBody} 가 상한 초과와 읽기 중단을 가르는 데 쓴다. */
-  private static final class CountingInputStream extends FilterInputStream {
-    private long count;
-
-    CountingInputStream(InputStream in) {
-      super(in);
-    }
-
-    @Override
-    public int read() throws IOException {
-      int b = super.read();
-      if (b >= 0) {
-        count++;
-      }
-      return b;
-    }
-
-    @Override
-    public int read(byte[] b, int off, int len) throws IOException {
-      int r = super.read(b, off, len);
-      if (r > 0) {
-        count += r;
-      }
-      return r;
+    try {
+      return ChunkPartFiles.receive(body, target, Math.min(maxChunkBytes, remaining));
+    } catch (ChunkPartFiles.TooLargeException e) {
+      throw e.readBytes() > remaining ? beyondSize() : chunkTooLarge();
+    } catch (ChunkPartFiles.AbortedException e) {
+      // 클라이언트가 중간에 끊었다 — 서버 잘못이 아니라 400. 받은 바이트는 그대로라 같은 조각을 다시 보내면 된다.
+      throw new DriveUploadSessionException(
+          HttpStatus.BAD_REQUEST,
+          DriveUploadSessionException.CODE_INVALID_CHUNK,
+          "조각을 끝까지 받지 못했습니다. 다시 보내 주세요");
     }
   }
 
@@ -400,20 +346,9 @@ public class DriveUploadSessionService {
   /** 임시 파일 길이 — 없으면 0. */
   private static long partSize(Path part) {
     try {
-      return Files.size(part);
-    } catch (NoSuchFileException e) {
-      return 0;
+      return ChunkPartFiles.size(part);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
-    }
-  }
-
-  /** 실패한 쓰기를 받은 바이트 길이로 되돌린다. 되돌리기 실패는 다음 쓰기의 자르기에 맡긴다. */
-  private static void truncateQuietly(Path part, long length) {
-    try (FileChannel ch = FileChannel.open(part, StandardOpenOption.WRITE)) {
-      ch.truncate(length);
-    } catch (IOException e) {
-      log.warn("업로드 세션 임시 파일 되돌리기 실패 path={}", part, e);
     }
   }
 

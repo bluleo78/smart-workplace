@@ -14,6 +14,8 @@ import static com.workplace.jooq.Tables.MAIL_DRAFT_ATTACHMENT;
 import static com.workplace.jooq.Tables.MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
+import static com.workplace.jooq.Tables.WIKI_RECORDING;
+import static com.workplace.jooq.Tables.WIKI_RECORDING_SEGMENT;
 
 import com.workplace.file.api.InternalFileCategories;
 import com.workplace.mail.api.MailBlobConditions;
@@ -196,6 +198,9 @@ public class DriveQuotaRepository {
             .on(DRIVE_FILE.ID.eq(DRIVE_FILE_VERSION.DRIVE_FILE_ID))
             .unionAll(DSL.select(DRIVE_FILE.FILE_ID, drivePrio).from(DRIVE_FILE))
             .unionAll(tag(WIKI_PAGE_ATTACHMENT.FILE_ID, Kind.WIKI))
+            // 노트 녹음(WP-3231)의 소리 조각과 올린 원본.
+            .unionAll(tag(WIKI_RECORDING_SEGMENT.FILE_ID, Kind.WIKI))
+            .unionAll(tag(WIKI_RECORDING.SOURCE_FILE_ID, Kind.WIKI))
             .unionAll(tag(ISSUE_ATTACHMENT.FILE_ID, Kind.ISSUE))
             .unionAll(tag(ISSUE_BODY_IMAGE.FILE_ID, Kind.ISSUE))
             .unionAll(tag(CHAT_MESSAGE_ATTACHMENT.FILE_ID, Kind.ISSUE_CHAT))

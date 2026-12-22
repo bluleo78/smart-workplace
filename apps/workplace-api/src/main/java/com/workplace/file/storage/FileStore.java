@@ -139,6 +139,14 @@ public class FileStore {
   }
 
   /**
+   * 테넌트의 올리기 임시 폴더({@code tenant-{t}/upload-sessions}). 테넌트 영구 삭제가 테넌트 폴더를 통째로 지우므로 남은 임시 파일도 함께
+   * 정리된다. 폴더를 만들지는 않는다.
+   */
+  public Path uploadDir(long tenantId) {
+    return rootDir().resolve("tenant-" + tenantId).resolve("upload-sessions");
+  }
+
+  /**
    * 최선 노력 삭제 — 실패(경로 거부 포함)는 경고만 남긴다. 트랜잭션·결과 기록 같은 원래 흐름을 정리 실패가 가리지 않게 할 때 쓴다(purge·GC·미리보기 정리).
    */
   public void deleteQuietly(String stored) {

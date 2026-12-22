@@ -1,7 +1,15 @@
 package com.workplace.global.outbound;
 
+import java.net.ConnectException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;
 import org.springframework.boot.http.client.HttpRedirects;
@@ -31,6 +39,57 @@ public final class InternalHttp {
     return HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
         .followRedirects(HttpClient.Redirect.NEVER);
+  }
+
+  /** {@link #send} 가 응답을 받지 못한 까닭. */
+  public enum FailureKind {
+    /** 전체 시간 제한을 넘었다. */
+    TIMEOUT,
+    /** 기다리던 스레드가 중단됐다(중단 표시는 되살려 둔다). */
+    INTERRUPTED,
+    /** 연결조차 하지 못했다. */
+    UNREACHABLE,
+    /** 그 밖의 전송·수신 실패. */
+    FAILED
+  }
+
+  /** 응답을 받지 못함. 원인은 {@link #getCause()}. */
+  public static final class CallFailedException extends Exception {
+    private final FailureKind kind;
+
+    private CallFailedException(FailureKind kind, Throwable cause) {
+      super(cause);
+      this.kind = kind;
+    }
+
+    public FailureKind kind() {
+      return kind;
+    }
+  }
+
+  /**
+   * 호출 전체(전송·수신)에 시간 제한을 걸어 보낸다 — {@code HttpRequest.timeout} 은 응답 헤더까지만 본다. 시간을 넘거나 중단되면 요청을 취소한다.
+   */
+  public static <T> HttpResponse<T> send(
+      HttpClient http, HttpRequest request, HttpResponse.BodyHandler<T> handler, Duration timeout)
+      throws CallFailedException {
+    CompletableFuture<HttpResponse<T>> future = http.sendAsync(request, handler);
+    try {
+      return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (TimeoutException e) {
+      future.cancel(true);
+      throw new CallFailedException(FailureKind.TIMEOUT, e);
+    } catch (InterruptedException e) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new CallFailedException(FailureKind.INTERRUPTED, e);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      boolean unreachable =
+          cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException;
+      throw new CallFailedException(
+          unreachable ? FailureKind.UNREACHABLE : FailureKind.FAILED, cause);
+    }
   }
 
   /**

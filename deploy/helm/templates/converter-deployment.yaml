@@ -4,7 +4,8 @@
   - Pod 당 soffice 동시 1건이라 바쁘면 429 BUSY → 호출자가 재시도해 다른 Pod 로 가도록 replicas ≥ 2.
     HPA(CPU 70%, 2~6)는 클러스터에 metrics-server 가 없어 두지 않는다 — 고정 replicas.
   - appReplicas=0(PoC 동결 등)이면 0.
-  - 읽기 전용 루트 FS, 쓰기는 /tmp(메모리 emptyDir)만 — LibreOffice 프로필·fontconfig 캐시·요청 임시 파일.
+  - 읽기 전용 루트 FS, 쓰기는 /tmp(메모리 emptyDir)와 /audio-tmp(디스크 emptyDir)만. /tmp 는 LibreOffice 프로필·fontconfig 캐시·문서 임시 파일,
+    /audio-tmp 는 녹음 원본(1GB 까지)·변환 결과(WP-3231).
   - /health 는 soffice 가 죽어 있으면 그 자리에서 재기동(최대 ~20s)하므로 probe timeout 을 25s 로 넉넉히.
   운영 노트 원본: 저장소 apps/workplace-converter/README.md
 */ -}}
@@ -47,12 +48,17 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: WORKPLACE_AI_AGENT_TOKEN
+            # 녹음 소리 변환 임시 폴더 — 1GB 원본을 메모리 /tmp 에 담지 않는다.
+            - name: CONVERTER_AUDIO_TMP_DIR
+              value: /audio-tmp
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: audio-tmp
+              mountPath: /audio-tmp
           readinessProbe:
             httpGet:
               path: /health
@@ -76,3 +82,6 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Gi
+        - name: audio-tmp
+          emptyDir:
+            sizeLimit: {{ .Values.converter.audioTmpSizeLimit }}

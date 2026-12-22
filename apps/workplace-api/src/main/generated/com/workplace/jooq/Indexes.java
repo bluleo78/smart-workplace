@@ -180,6 +180,7 @@ import com.workplace.jooq.tables.UserRole;
 import com.workplace.jooq.tables.WikiHtmlDraft;
 import com.workplace.jooq.tables.WikiHtmlEditLock;
 import com.workplace.jooq.tables.WikiHtmlScriptsCheck;
+import com.workplace.jooq.tables.WikiMinutesJob;
 import com.workplace.jooq.tables.WikiPage;
 import com.workplace.jooq.tables.WikiPageActivity;
 import com.workplace.jooq.tables.WikiPageAttachment;
@@ -192,6 +193,9 @@ import com.workplace.jooq.tables.WikiPageShareExclusion;
 import com.workplace.jooq.tables.WikiPageShareGroup;
 import com.workplace.jooq.tables.WikiPageShareMember;
 import com.workplace.jooq.tables.WikiPageStar;
+import com.workplace.jooq.tables.WikiRecording;
+import com.workplace.jooq.tables.WikiRecordingSegment;
+import com.workplace.jooq.tables.WikiRecordingSpeaker;
 import com.workplace.jooq.tables.WikiReference;
 import com.workplace.jooq.tables.WikiRevision;
 import com.workplace.jooq.tables.WikiShareAccessRequest;
@@ -616,6 +620,7 @@ public class Indexes {
     public static final Index IDX_USER_USERNAME = Indexes0.IDX_USER_USERNAME;
     public static final Index IDX_WIKI_HTML_DRAFT_USER = Indexes0.IDX_WIKI_HTML_DRAFT_USER;
     public static final Index IDX_WIKI_HTML_EDIT_LOCK_USER = Indexes0.IDX_WIKI_HTML_EDIT_LOCK_USER;
+    public static final Index IDX_WIKI_MINUTES_JOB_PAGE = Indexes0.IDX_WIKI_MINUTES_JOB_PAGE;
     public static final Index IDX_WIKI_PAGE_ACTIVITY_PAGE = Indexes0.IDX_WIKI_PAGE_ACTIVITY_PAGE;
     public static final Index IDX_WIKI_PAGE_ACTIVITY_USER_LAST = Indexes0.IDX_WIKI_PAGE_ACTIVITY_USER_LAST;
     public static final Index IDX_WIKI_PAGE_ATTACHMENT_DEMOTED = Indexes0.IDX_WIKI_PAGE_ATTACHMENT_DEMOTED;
@@ -643,6 +648,11 @@ public class Indexes {
     public static final Index IDX_WIKI_PAGE_STAR_USER_CREATED = Indexes0.IDX_WIKI_PAGE_STAR_USER_CREATED;
     public static final Index IDX_WIKI_PAGE_TENANT = Indexes0.IDX_WIKI_PAGE_TENANT;
     public static final Index IDX_WIKI_PAGE_TREE = Indexes0.IDX_WIKI_PAGE_TREE;
+    public static final Index IDX_WIKI_RECORDING_PAGE = Indexes0.IDX_WIKI_RECORDING_PAGE;
+    public static final Index IDX_WIKI_RECORDING_PENDING = Indexes0.IDX_WIKI_RECORDING_PENDING;
+    public static final Index IDX_WIKI_RECORDING_SEGMENT_FILE = Indexes0.IDX_WIKI_RECORDING_SEGMENT_FILE;
+    public static final Index IDX_WIKI_RECORDING_SOURCE_FILE = Indexes0.IDX_WIKI_RECORDING_SOURCE_FILE;
+    public static final Index IDX_WIKI_RECORDING_SPEAKER_USER = Indexes0.IDX_WIKI_RECORDING_SPEAKER_USER;
     public static final Index IDX_WIKI_REFERENCE_SOURCE = Indexes0.IDX_WIKI_REFERENCE_SOURCE;
     public static final Index IDX_WIKI_REFERENCE_TARGET = Indexes0.IDX_WIKI_REFERENCE_TARGET;
     public static final Index IDX_WIKI_REFERENCE_TENANT = Indexes0.IDX_WIKI_REFERENCE_TENANT;
@@ -719,13 +729,14 @@ public class Indexes {
     public static final Index UQ_PERSONAL_REPORT_AUTO = Indexes0.UQ_PERSONAL_REPORT_AUTO;
     public static final Index UQ_PERSONAL_REPORT_PENDING = Indexes0.UQ_PERSONAL_REPORT_PENDING;
     public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Indexes0.UQ_PROJECT_DEFAULT_PERSONAL;
-    public static final Index UQ_STAGED_UPLOAD_LINK_TOKEN = Indexes0.UQ_STAGED_UPLOAD_LINK_TOKEN;
-    public static final Index UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING = Indexes0.UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING;
-    public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Indexes0.UQ_WIKI_SPACE_LINKED_PROJECT;
-    public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Indexes0.UQ_WIKI_SPACE_PERSONAL_OWNER;
-    public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Indexes0.UQ_WORKFLOW_RUN_ACTIVE_ISSUE;
-    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Indexes0.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE;
+    public static final Index UQ_STAGED_UPLOAD_LINK_TOKEN = Indexes1.UQ_STAGED_UPLOAD_LINK_TOKEN;
+    public static final Index UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING = Indexes1.UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING;
+    public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Indexes1.UQ_WIKI_SPACE_LINKED_PROJECT;
+    public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Indexes1.UQ_WIKI_SPACE_PERSONAL_OWNER;
+    public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Indexes1.UQ_WORKFLOW_RUN_ACTIVE_ISSUE;
+    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Indexes1.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE;
     public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT = Indexes1.UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT;
+    public static final Index UX_WIKI_MINUTES_JOB_ACTIVE = Indexes1.UX_WIKI_MINUTES_JOB_ACTIVE;
 
     // -------------------------------------------------------------------------
     // [#1459] [#10554] [#10653] distribute members to avoid static initialisers > 64kb
@@ -1123,6 +1134,7 @@ public class Indexes {
         public static final Index IDX_USER_USERNAME = Internal.createIndex(DSL.name("idx_user_username"), User.USER, new OrderField[] { User.USER.USERNAME }, false);
         public static final Index IDX_WIKI_HTML_DRAFT_USER = Internal.createIndex(DSL.name("idx_wiki_html_draft_user"), WikiHtmlDraft.WIKI_HTML_DRAFT, new OrderField[] { WikiHtmlDraft.WIKI_HTML_DRAFT.USER_ID }, false);
         public static final Index IDX_WIKI_HTML_EDIT_LOCK_USER = Internal.createIndex(DSL.name("idx_wiki_html_edit_lock_user"), WikiHtmlEditLock.WIKI_HTML_EDIT_LOCK, new OrderField[] { WikiHtmlEditLock.WIKI_HTML_EDIT_LOCK.USER_ID }, false);
+        public static final Index IDX_WIKI_MINUTES_JOB_PAGE = Internal.createIndex(DSL.name("idx_wiki_minutes_job_page"), WikiMinutesJob.WIKI_MINUTES_JOB, new OrderField[] { WikiMinutesJob.WIKI_MINUTES_JOB.PAGE_ID }, false);
         public static final Index IDX_WIKI_PAGE_ACTIVITY_PAGE = Internal.createIndex(DSL.name("idx_wiki_page_activity_page"), WikiPageActivity.WIKI_PAGE_ACTIVITY, new OrderField[] { WikiPageActivity.WIKI_PAGE_ACTIVITY.WIKI_PAGE_ID }, false);
         public static final Index IDX_WIKI_PAGE_ACTIVITY_USER_LAST = Internal.createIndex(DSL.name("idx_wiki_page_activity_user_last"), WikiPageActivity.WIKI_PAGE_ACTIVITY, new OrderField[] { WikiPageActivity.WIKI_PAGE_ACTIVITY.USER_ID, WikiPageActivity.WIKI_PAGE_ACTIVITY.LAST_AT.desc(), WikiPageActivity.WIKI_PAGE_ACTIVITY.ID.desc() }, false);
         public static final Index IDX_WIKI_PAGE_ATTACHMENT_DEMOTED = Internal.createIndex(DSL.name("idx_wiki_page_attachment_demoted"), WikiPageAttachment.WIKI_PAGE_ATTACHMENT, new OrderField[] { WikiPageAttachment.WIKI_PAGE_ATTACHMENT.DEMOTED_AT }, false);
@@ -1150,6 +1162,11 @@ public class Indexes {
         public static final Index IDX_WIKI_PAGE_STAR_USER_CREATED = Internal.createIndex(DSL.name("idx_wiki_page_star_user_created"), WikiPageStar.WIKI_PAGE_STAR, new OrderField[] { WikiPageStar.WIKI_PAGE_STAR.USER_ID, WikiPageStar.WIKI_PAGE_STAR.CREATED_AT.desc(), WikiPageStar.WIKI_PAGE_STAR.ID.desc() }, false);
         public static final Index IDX_WIKI_PAGE_TENANT = Internal.createIndex(DSL.name("idx_wiki_page_tenant"), WikiPage.WIKI_PAGE, new OrderField[] { WikiPage.WIKI_PAGE.TENANT_ID }, false);
         public static final Index IDX_WIKI_PAGE_TREE = Internal.createIndex(DSL.name("idx_wiki_page_tree"), WikiPage.WIKI_PAGE, new OrderField[] { WikiPage.WIKI_PAGE.SPACE_ID, WikiPage.WIKI_PAGE.PARENT_ID, WikiPage.WIKI_PAGE.POSITION }, false);
+        public static final Index IDX_WIKI_RECORDING_PAGE = Internal.createIndex(DSL.name("idx_wiki_recording_page"), WikiRecording.WIKI_RECORDING, new OrderField[] { WikiRecording.WIKI_RECORDING.PAGE_ID, WikiRecording.WIKI_RECORDING.STARTED_AT, WikiRecording.WIKI_RECORDING.ID }, false);
+        public static final Index IDX_WIKI_RECORDING_PENDING = Internal.createIndex(DSL.name("idx_wiki_recording_pending"), WikiRecording.WIKI_RECORDING, new OrderField[] { WikiRecording.WIKI_RECORDING.UPDATED_AT }, false);
+        public static final Index IDX_WIKI_RECORDING_SEGMENT_FILE = Internal.createIndex(DSL.name("idx_wiki_recording_segment_file"), WikiRecordingSegment.WIKI_RECORDING_SEGMENT, new OrderField[] { WikiRecordingSegment.WIKI_RECORDING_SEGMENT.FILE_ID }, false);
+        public static final Index IDX_WIKI_RECORDING_SOURCE_FILE = Internal.createIndex(DSL.name("idx_wiki_recording_source_file"), WikiRecording.WIKI_RECORDING, new OrderField[] { WikiRecording.WIKI_RECORDING.SOURCE_FILE_ID }, false);
+        public static final Index IDX_WIKI_RECORDING_SPEAKER_USER = Internal.createIndex(DSL.name("idx_wiki_recording_speaker_user"), WikiRecordingSpeaker.WIKI_RECORDING_SPEAKER, new OrderField[] { WikiRecordingSpeaker.WIKI_RECORDING_SPEAKER.USER_ID }, false);
         public static final Index IDX_WIKI_REFERENCE_SOURCE = Internal.createIndex(DSL.name("idx_wiki_reference_source"), WikiReference.WIKI_REFERENCE, new OrderField[] { WikiReference.WIKI_REFERENCE.SOURCE_PAGE_ID }, false);
         public static final Index IDX_WIKI_REFERENCE_TARGET = Internal.createIndex(DSL.name("idx_wiki_reference_target"), WikiReference.WIKI_REFERENCE, new OrderField[] { WikiReference.WIKI_REFERENCE.TARGET_TYPE, WikiReference.WIKI_REFERENCE.TARGET_ID }, false);
         public static final Index IDX_WIKI_REFERENCE_TENANT = Internal.createIndex(DSL.name("idx_wiki_reference_tenant"), WikiReference.WIKI_REFERENCE, new OrderField[] { WikiReference.WIKI_REFERENCE.TENANT_ID }, false);
@@ -1226,15 +1243,16 @@ public class Indexes {
         public static final Index UQ_PERSONAL_REPORT_AUTO = Internal.createIndex(DSL.name("uq_personal_report_auto"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START }, true);
         public static final Index UQ_PERSONAL_REPORT_PENDING = Internal.createIndex(DSL.name("uq_personal_report_pending"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START, PersonalReport.PERSONAL_REPORT.PERIOD_END }, true);
         public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Internal.createIndex(DSL.name("uq_project_default_personal"), Project.PROJECT, new OrderField[] { Project.PROJECT.OWNER_ID }, true);
+    }
+
+    private static class Indexes1 {
         public static final Index UQ_STAGED_UPLOAD_LINK_TOKEN = Internal.createIndex(DSL.name("uq_staged_upload_link_token"), StagedUploadLink.STAGED_UPLOAD_LINK, new OrderField[] { StagedUploadLink.STAGED_UPLOAD_LINK.TOKEN_HASH }, true);
         public static final Index UQ_WIKI_SHARE_ACCESS_REQUEST_PENDING = Internal.createIndex(DSL.name("uq_wiki_share_access_request_pending"), WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST, new OrderField[] { WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST.PAGE_ID, WikiShareAccessRequest.WIKI_SHARE_ACCESS_REQUEST.REQUESTER_ID }, true);
         public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Internal.createIndex(DSL.name("uq_wiki_space_linked_project"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.LINKED_PROJECT_ID }, true);
         public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_wiki_space_personal_owner"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.TENANT_ID, WikiSpace.WIKI_SPACE.OWNER_ID }, true);
         public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_run_active_issue"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.ISSUE_ID }, true);
         public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_issue"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID }, true);
-    }
-
-    private static class Indexes1 {
         public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_slot"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_DATE, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_TIME }, true);
+        public static final Index UX_WIKI_MINUTES_JOB_ACTIVE = Internal.createIndex(DSL.name("ux_wiki_minutes_job_active"), WikiMinutesJob.WIKI_MINUTES_JOB, new OrderField[] { WikiMinutesJob.WIKI_MINUTES_JOB.PAGE_ID }, true);
     }
 }

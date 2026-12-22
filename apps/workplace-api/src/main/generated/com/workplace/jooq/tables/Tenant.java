@@ -184,6 +184,7 @@ import com.workplace.jooq.tables.UserRole.UserRolePath;
 import com.workplace.jooq.tables.WikiHtmlDraft.WikiHtmlDraftPath;
 import com.workplace.jooq.tables.WikiHtmlEditLock.WikiHtmlEditLockPath;
 import com.workplace.jooq.tables.WikiHtmlScriptsCheck.WikiHtmlScriptsCheckPath;
+import com.workplace.jooq.tables.WikiMinutesJob.WikiMinutesJobPath;
 import com.workplace.jooq.tables.WikiPage.WikiPagePath;
 import com.workplace.jooq.tables.WikiPageActivity.WikiPageActivityPath;
 import com.workplace.jooq.tables.WikiPageAttachment.WikiPageAttachmentPath;
@@ -196,6 +197,10 @@ import com.workplace.jooq.tables.WikiPageShareExclusion.WikiPageShareExclusionPa
 import com.workplace.jooq.tables.WikiPageShareGroup.WikiPageShareGroupPath;
 import com.workplace.jooq.tables.WikiPageShareMember.WikiPageShareMemberPath;
 import com.workplace.jooq.tables.WikiPageStar.WikiPageStarPath;
+import com.workplace.jooq.tables.WikiRecording.WikiRecordingPath;
+import com.workplace.jooq.tables.WikiRecordingSegment.WikiRecordingSegmentPath;
+import com.workplace.jooq.tables.WikiRecordingSpeaker.WikiRecordingSpeakerPath;
+import com.workplace.jooq.tables.WikiRecordingUtterance.WikiRecordingUtterancePath;
 import com.workplace.jooq.tables.WikiReference.WikiReferencePath;
 import com.workplace.jooq.tables.WikiRevision.WikiRevisionPath;
 import com.workplace.jooq.tables.WikiShareAccessRequest.WikiShareAccessRequestPath;
@@ -318,6 +323,18 @@ public class Tenant extends TableImpl<TenantRecord> {
      * The column <code>public.tenant.wiki_external_share_enabled</code>.
      */
     public final TableField<TenantRecord, Boolean> WIKI_EXTERNAL_SHARE_ENABLED = createField(DSL.name("wiki_external_share_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("true"), SQLDataType.BOOLEAN)), this, "");
+
+    /**
+     * The column <code>public.tenant.wiki_recording_enabled</code>. 노트 녹음 기능
+     * 켬(기본 꺼짐)
+     */
+    public final TableField<TenantRecord, Boolean> WIKI_RECORDING_ENABLED = createField(DSL.name("wiki_recording_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "노트 녹음 기능 켬(기본 꺼짐)");
+
+    /**
+     * The column <code>public.tenant.wiki_recording_retention_days</code>. 녹음
+     * 소리 보관 일수(30·90·365, NULL = 계속 보관)
+     */
+    public final TableField<TenantRecord, Integer> WIKI_RECORDING_RETENTION_DAYS = createField(DSL.name("wiki_recording_retention_days"), SQLDataType.INTEGER.defaultValue(DSL.field(DSL.raw("90"), SQLDataType.INTEGER)), this, "녹음 소리 보관 일수(30·90·365, NULL = 계속 보관)");
 
     private Tenant(Name alias, Table<TenantRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -2709,6 +2726,19 @@ public class Tenant extends TableImpl<TenantRecord> {
         return _userDashboard;
     }
 
+    private transient WikiMinutesJobPath _wikiMinutesJob;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_minutes_job</code> table
+     */
+    public WikiMinutesJobPath wikiMinutesJob() {
+        if (_wikiMinutesJob == null)
+            _wikiMinutesJob = new WikiMinutesJobPath(this, null, Keys.WIKI_MINUTES_JOB__WIKI_MINUTES_JOB_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiMinutesJob;
+    }
+
     private transient WikiPageActivityPath _wikiPageActivity;
 
     /**
@@ -2863,6 +2893,58 @@ public class Tenant extends TableImpl<TenantRecord> {
             _wikiPage = new WikiPagePath(this, null, Keys.WIKI_PAGE__WIKI_PAGE_TENANT_ID_FKEY.getInverseKey());
 
         return _wikiPage;
+    }
+
+    private transient WikiRecordingSegmentPath _wikiRecordingSegment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording_segment</code> table
+     */
+    public WikiRecordingSegmentPath wikiRecordingSegment() {
+        if (_wikiRecordingSegment == null)
+            _wikiRecordingSegment = new WikiRecordingSegmentPath(this, null, Keys.WIKI_RECORDING_SEGMENT__WIKI_RECORDING_SEGMENT_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiRecordingSegment;
+    }
+
+    private transient WikiRecordingSpeakerPath _wikiRecordingSpeaker;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording_speaker</code> table
+     */
+    public WikiRecordingSpeakerPath wikiRecordingSpeaker() {
+        if (_wikiRecordingSpeaker == null)
+            _wikiRecordingSpeaker = new WikiRecordingSpeakerPath(this, null, Keys.WIKI_RECORDING_SPEAKER__WIKI_RECORDING_SPEAKER_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiRecordingSpeaker;
+    }
+
+    private transient WikiRecordingPath _wikiRecording;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording</code> table
+     */
+    public WikiRecordingPath wikiRecording() {
+        if (_wikiRecording == null)
+            _wikiRecording = new WikiRecordingPath(this, null, Keys.WIKI_RECORDING__WIKI_RECORDING_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiRecording;
+    }
+
+    private transient WikiRecordingUtterancePath _wikiRecordingUtterance;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording_utterance</code> table
+     */
+    public WikiRecordingUtterancePath wikiRecordingUtterance() {
+        if (_wikiRecordingUtterance == null)
+            _wikiRecordingUtterance = new WikiRecordingUtterancePath(this, null, Keys.WIKI_RECORDING_UTTERANCE__WIKI_RECORDING_UTTERANCE_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiRecordingUtterance;
     }
 
     private transient WikiReferencePath _wikiReference;
@@ -3151,7 +3233,8 @@ public class Tenant extends TableImpl<TenantRecord> {
     @Override
     public List<Check<TenantRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("tenant_status_check"), "(((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying, 'DELETED'::character varying, 'PURGING'::character varying])::text[])))", true)
+            Internal.createCheck(this, DSL.name("tenant_status_check"), "(((status)::text = ANY ((ARRAY['ACTIVE'::character varying, 'SUSPENDED'::character varying, 'DELETED'::character varying, 'PURGING'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("tenant_wiki_recording_retention_days_check"), "((wiki_recording_retention_days = ANY (ARRAY[30, 90, 365])))", true)
         );
     }
 

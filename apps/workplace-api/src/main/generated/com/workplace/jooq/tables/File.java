@@ -24,6 +24,8 @@ import com.workplace.jooq.tables.MessageAttachment.MessageAttachmentPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.WikiPageAttachment.WikiPageAttachmentPath;
+import com.workplace.jooq.tables.WikiRecording.WikiRecordingPath;
+import com.workplace.jooq.tables.WikiRecordingSegment.WikiRecordingSegmentPath;
 import com.workplace.jooq.tables.records.FileRecord;
 
 import java.time.OffsetDateTime;
@@ -441,6 +443,32 @@ public class File extends TableImpl<FileRecord> {
             _wikiPageAttachment = new WikiPageAttachmentPath(this, null, Keys.WIKI_PAGE_ATTACHMENT__WIKI_PAGE_ATTACHMENT_FILE_ID_FKEY.getInverseKey());
 
         return _wikiPageAttachment;
+    }
+
+    private transient WikiRecordingSegmentPath _wikiRecordingSegment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording_segment</code> table
+     */
+    public WikiRecordingSegmentPath wikiRecordingSegment() {
+        if (_wikiRecordingSegment == null)
+            _wikiRecordingSegment = new WikiRecordingSegmentPath(this, null, Keys.WIKI_RECORDING_SEGMENT__WIKI_RECORDING_SEGMENT_FILE_ID_FKEY.getInverseKey());
+
+        return _wikiRecordingSegment;
+    }
+
+    private transient WikiRecordingPath _wikiRecording;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording</code> table
+     */
+    public WikiRecordingPath wikiRecording() {
+        if (_wikiRecording == null)
+            _wikiRecording = new WikiRecordingPath(this, null, Keys.WIKI_RECORDING__WIKI_RECORDING_SOURCE_FILE_ID_FKEY.getInverseKey());
+
+        return _wikiRecording;
     }
 
     @Override
