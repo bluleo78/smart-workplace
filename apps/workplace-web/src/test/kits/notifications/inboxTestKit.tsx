@@ -34,17 +34,20 @@ export function InboxHarness({
   screenEmpty = false,
   onNavigate,
   hideHeader = false,
+  initialRows,
 }: {
   screenEmpty?: boolean
   onNavigate?: () => void
   /** true 면 실제 모바일 NotificationsPage 처럼 탭을 InboxList 밖에 그리고 InboxList 는 hideHeader 로 띄운다. */
   hideHeader?: boolean
+  /** 첫 커밋 행 수(InboxList initialRows) — 생략하면 팝오버 기본값. */
+  initialRows?: number
 }) {
   const [view, setView] = useState<InboxView>('inbox')
   return (
     <>
       {hideHeader && <InboxViewTabs view={view} onChange={setView} />}
-      <InboxList enabled view={view} onViewChange={setView} screenEmpty={screenEmpty} onNavigate={onNavigate} hideHeader={hideHeader} />
+      <InboxList enabled view={view} onViewChange={setView} screenEmpty={screenEmpty} onNavigate={onNavigate} hideHeader={hideHeader} initialRows={initialRows} />
     </>
   )
 }

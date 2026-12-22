@@ -2,7 +2,7 @@ import { Bell } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
-import { useInboxPanel } from '@/components/layout/InboxContext'
+import { useInboxActions } from '@/components/layout/InboxContext'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMarkAllNotificationsRead } from '@/hooks/queries/useMarkAllNotificationsRead'
 import { useMarkNotificationsRead } from '@/hooks/queries/useMarkNotificationRead'
@@ -42,7 +42,7 @@ export default function NotificationsBody({
   const list = useNotifications(!previewData)
   const markRead = useMarkNotificationsRead()
   const markAll = useMarkAllNotificationsRead()
-  const { openInbox } = useInboxPanel()
+  const { openInbox } = useInboxActions()
   // 위젯은 요약이므로 첫 페이지(최근 20건)만 사용 — 무한스크롤은 InboxPanel 담당(#610).
   const rawItems = previewData ?? flattenNotificationPages(list.data?.pages)
 
