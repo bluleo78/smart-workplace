@@ -25,9 +25,9 @@ afterEach(() => {
 });
 
 /** 작성창과 같은 링크 확장을 단 에디터 — 카드 조회는 테스트가 준다(기본은 바로 받음). */
-function make(content = '', loadCard: (link: AppLink) => Promise<unknown> = async () => ({ title: TITLE })): Editor {
+function make(content = '', loadCard: (link: AppLink) => Promise<unknown> = async () => ({ title: TITLE }), appHosts = () => ['works.example.com'] as readonly string[]): Editor {
   editor = new Editor({
-    extensions: [StarterKit, MailLink, MailAppLinkChip.configure({ loadCard, appHosts: () => ['works.example.com'] })],
+    extensions: [StarterKit, MailLink, MailAppLinkChip.configure({ loadCard, appHosts })],
     content,
   });
   return editor;
@@ -287,9 +287,41 @@ test('메일 앱 호스트는 공개 호스트가 있으면 그것만, 없으면
     expect(mailAppHosts()).toBe(mailAppHosts());
     expect(currentAppHosts()).toEqual([here, 'works.example.com']);
   } finally {
-    setPublicAppHost(null);
+    setPublicAppHost(undefined);
   }
   expect(mailAppHosts()).toEqual([here]);
+});
+
+test('공개 웹 주소가 없다고 받으면 메일 앱 호스트가 비어 칩을 만들지 않는다(서버도 바꾸지 않는다)', async () => {
+  setPublicAppHost(null);
+  try {
+    expect(mailAppHosts()).toEqual([]);
+    expect(mailAppHosts()).toBe(mailAppHosts());
+    const loadCard = vi.fn(async () => ({ title: TITLE }));
+    const ed = make('', loadCard, mailAppHosts);
+    ed.view.pasteText(URL1);
+    await settle();
+    expect(loadCard).not.toHaveBeenCalled();
+    expect(chips(ed)).toBe(0);
+  } finally {
+    setPublicAppHost(undefined);
+  }
+});
+
+test.each(['https://internal.example.net/wiki/open/3', 'https://public.example.org/projects/DEMO/issues/1'])(
+  '호스트를 모르는 앱 링크(%s)는 글자에 제목이 있으면 칩으로 읽어 주소로 덮는다',
+  (href) => {
+    const ed = make(`<p><a href="${href}" data-app-link="ISSUE">${TITLE}</a></p>`);
+    expect(chips(ed)).toBe(1);
+    expect(ed.getHTML()).not.toContain(TITLE);
+  },
+);
+
+test('앱 링크가 아닌 남의 표식 링크는 글자를 덮지 않고 일반 링크로 둔다', () => {
+  const ed = make('<p><a href="https://other.example.org/a" data-app-link="ISSUE">원문 링크 글자</a></p>');
+  expect(chips(ed)).toBe(0);
+  expect(ed.getText()).toBe('원문 링크 글자');
+  expect(ed.getHTML()).toContain('href="https://other.example.org/a"');
 });
 
 /** 「앞 [칩] 뒤」 본문에서 링크 걸기 뒤에도 칩에는 링크 mark 가 없고 앞뒤 글자에는 남는지 본다. */

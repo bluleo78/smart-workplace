@@ -196,10 +196,15 @@ function isWebAddress(href: string): boolean {
   return /^https?:\/\//i.test(href);
 }
 
+/** 경로가 앱 링크 모양인가 — 호스트는 보지 않는다(설정이 오기 전·내부 주소로 적은 링크도 가려야 한다). */
+function hasAppLinkPath(href: string): boolean {
+  return URL.canParse(href) && parseAppLink(href, [new URL(href).hostname]) !== null;
+}
+
 /**
  * 앱 링크 칩 노드 — 속성은 주소(href)와 종류(kind)뿐이다.
- * 저장된 표식은 앱 호스트를 따지지 않고 그대로 지킨다: 공개 호스트 설정이 오기 전에 연 본문에서 표식을 잃으면 서버가 받는 사람용으로 바꾸지 못한다.
- * 앱 주소인지는 화면(MailAppLinkChipView)이 지금 호스트로 판정해 제목을 보일지 정한다.
+ * 저장된 표식(글자가 주소 그대로)은 앱 호스트를 따지지 않고 그대로 지킨다: 공개 호스트 설정이 오기 전에 연 본문에서 표식을 잃으면 서버가 받는 사람용으로 바꾸지 못한다.
+ * 앱 주소인지는 화면(MailAppLinkChipView)이 메일 앱 호스트(mailAppHosts)로 판정해 제목을 보일지 정한다.
  */
 export const MailAppLinkChip = Node.create<MailAppLinkChipOptions>({
   name: MAIL_APP_LINK_NODE,
@@ -227,8 +232,14 @@ export const MailAppLinkChip = Node.create<MailAppLinkChipOptions>({
         tag: 'a[data-app-link]',
         // 링크 mark(기본 50)보다 먼저 읽는다.
         priority: 60,
-        // 링크 글자가 주소와 달라도 칩으로 받아 주소로 덮는다 — 일반 링크로 넘기면 표식만 빠져, 글자에 든 제목을 서버가 지우지 못한다.
-        getAttrs: (el) => (isWebAddress(((el as HTMLElement).getAttribute('href') ?? '').trim()) ? null : false),
+        // 앱 링크 경로면 글자가 주소와 달라도 칩으로 받아 주소로 덮는다 — 일반 링크로 넘기면 표식만 빠져, 글자에 든 제목을 서버가 지우지 못한다.
+        // 앱 링크가 아닌데 글자를 따로 적은 링크(남의 글에 붙어 온 표식)는 덮으면 원문 글자를 잃으므로 일반 링크로 둔다.
+        // 글자가 주소 그대로면 호스트를 따지지 않는다 — 덮어도 잃는 글자가 없고, 저장한 칩의 표식을 지켜야 한다(아래 노드 설명).
+        getAttrs: (el) => {
+          const href = ((el as HTMLElement).getAttribute('href') ?? '').trim();
+          if (!isWebAddress(href)) return false;
+          return (el.textContent ?? '').trim() === href || hasAppLinkPath(href) ? null : false;
+        },
       },
     ];
   },

@@ -82,7 +82,7 @@ describe('MailAppLinkChipView', () => {
       await waitFor(() => expect(screen.queryByTestId('mail-app-link-chip')).toBeNull())
       expect(screen.getByText(ISSUE_URL)).toBeInTheDocument()
     } finally {
-      act(() => setPublicAppHost(null))
+      act(() => setPublicAppHost(undefined))
     }
   })
 

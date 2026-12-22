@@ -255,20 +255,20 @@ function readAppLinks(body: string, appHosts: AppHosts): AppLink[] {
   return out
 }
 
-// 서버가 알려 준 공개 웹 주소 호스트(GET /app-links/config) — 받기 전이나 서버 설정이 비었으면 null(지금 호스트만 본다).
-let publicAppHost: string | null = null
-// 공개 호스트 하나짜리 목록 — setPublicAppHost 만 바꾼다(useSyncExternalStore 스냅샷).
-let mailHostsSnapshot: readonly string[] | null = null
+// 서버가 알려 준 공개 웹 주소 호스트(GET /app-links/config) — 받기 전이면 undefined, 서버 설정이 비었으면 null.
+let publicAppHost: string | null | undefined
+// 메일 작성창의 호스트 목록(useSyncExternalStore 스냅샷) — undefined 면 받기 전이라 지금 호스트를 본다. setPublicAppHost 만 바꾼다.
+let mailHostsSnapshot: readonly string[] | undefined
 let hostsSnapshot: readonly string[] | null = null
 let hostsSnapshotHere = ''
 const hostListeners = new Set<() => void>()
 
 /** 공개 웹 주소 호스트를 정한다 — 앱 시작 때 설정을 받은 뒤 한 번(useAppLinkConfig). 바뀌면 구독한 행이 다시 그린다. */
-export function setPublicAppHost(host: string | null): void {
-  const next = host ? host.toLowerCase() : null
+export function setPublicAppHost(host: string | null | undefined): void {
+  const next = host === undefined ? undefined : host?.toLowerCase() || null
   if (next === publicAppHost) return
   publicAppHost = next
-  mailHostsSnapshot = next ? [next] : null
+  mailHostsSnapshot = next === undefined ? undefined : next ? [next] : []
   hostsSnapshot = null
   hostListeners.forEach((l) => l())
 }
@@ -293,7 +293,9 @@ export function currentAppHosts(): readonly string[] {
 
 /**
  * 메일 작성창이 앱 주소로 보는 호스트(WP-3173). 서버(MailAppLinkRenderer)는 공개 웹 주소 호스트의 링크만 바꾸므로 공개 호스트가 있으면 그것만 본다
- * — 내부 주소를 칩으로 보이면 받는 사람용으로 바뀌는 것처럼 보인다. 설정이 없거나 아직 모르면 currentAppHosts(지금 호스트)와 같다.
+ * — 내부 주소를 칩으로 보이면 받는 사람용으로 바뀌는 것처럼 보인다. 서버에 공개 웹 주소가 없으면 서버가 받는 사람용 「열기」 링크로 바꾸지 않으므로 빈 목록(칩 없음,
+ * 표식 링크의 글자를 주소로 덮는 것은 그대로다),
+ * 설정을 아직 모르면 currentAppHosts(지금 호스트)와 같다.
  */
 export function mailAppHosts(): readonly string[] {
   return mailHostsSnapshot ?? currentAppHosts()

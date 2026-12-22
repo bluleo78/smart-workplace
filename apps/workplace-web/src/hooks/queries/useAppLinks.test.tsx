@@ -16,7 +16,7 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 describe('useAppLinkConfig · useAppHosts', () => {
-  afterEach(() => setPublicAppHost(null))
+  afterEach(() => setPublicAppHost(undefined))
 
   it('설정을 받으면 공개 호스트가 더해져 다시 그린다', async () => {
     server.use(http.get('*/api/v1/app-links/config', () => HttpResponse.json({ appHost: 'works.example.com' })))
