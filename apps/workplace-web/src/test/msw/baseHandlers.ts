@@ -122,6 +122,13 @@ export const attendeeFreeBusyBaseHandlers = [
   http.get(`${API}/calendar/company-holidays`, () => HttpResponse.json([])),
 ]
 
+// 게시판 사이드바가 부르는 「확인할 필독」 배지 질의(WP-3167) — renderScreen 의 낮은 우선순위 기본(빈 목록).
+export const boardBaseHandlers = [
+  http.get(`${API}/board-posts/must-read`, () =>
+    HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
+  ),
+]
+
 /** 앱 셸·공통 부가 조회 빈 기본값 — e2e/fixtures/auth.fixture.ts setupAuthMocks 와 같은 목록. */
 export const shellHandlers = [
   holdEventStream,
@@ -247,6 +254,7 @@ export const shellHandlers = [
   http.get(`${API}/user-groups`, () => HttpResponse.json({ shared: [], personal: [] })),
   // 아바타 주소 표(WP-1222) — 앱 루트(AvatarsProvider)가 로그인하면 한 번 부른다. 기본은 아무도 아바타가 없다(모두 이니셜).
   http.get(`${API}/users/avatars`, () => HttpResponse.json([])),
+  ...boardBaseHandlers,
   http.get(`${API}/notifications/unread-count`, () => HttpResponse.json({ count: 0 })),
   // 앱 링크 판정 설정(WP-1165) — 앱 셸이 한 번 부른다. 공개 호스트 없음(지금 호스트만 본다).
   http.get(`${API}/app-links/config`, () => HttpResponse.json({ appHost: null })),
@@ -269,3 +277,4 @@ export const shellHandlers = [
   http.post(`${API}/mail/messages/:id/read`, () => new HttpResponse(null, { status: 204 })),
   http.post(`${API}/mail/messages/:id/unread`, () => new HttpResponse(null, { status: 204 })),
 ]
+

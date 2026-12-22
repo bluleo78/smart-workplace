@@ -1,7 +1,9 @@
 // 게시글 목록(WP-3158) — 데스크톱은 표, 모바일은 두 줄 행. 키보드·낭독기 진입점은 제목 링크다.
+// 고정 글은 번호 대신 핀, 필독 글은 배지·굵은 제목, 읽음 현황이 있으면 조회 자리에 「읽음 41/58」(WP-3167).
 import { Paperclip } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-app/BoardPostBadges'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { boardPostPath } from '@/lib/boardPaths'
@@ -33,6 +35,9 @@ function PostMarks({ post }: { post: BoardPostRow }) {
 export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardPostRow[]; showBoardName?: boolean }) {
   const isMobile = useIsMobile()
   const navigate = useNavigate()
+  // 번호가 있는 게시판 목록만 고정 글을 위로 올린다 — 섞인 목록은 순서·첫 열을 그대로 둔다.
+  const pinned = (post: BoardPostRow) => post.pinned && !showBoardName
+  const hasReadCount = posts.some((p) => p.readCount != null)
 
   if (isMobile) {
     return (
@@ -41,12 +46,14 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
           <li key={post.id}>
             <Link to={boardPostPath(post.id)} className="block space-y-0.5 px-3 py-2.5 hover:bg-muted/50">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-sm">{post.title}</span>
+                {pinned(post) && <PinnedMark />}
+                {post.mustRead && <MustReadBadge />}
+                <span className={cn('truncate text-sm', post.mustRead && 'font-semibold')}>{post.title}</span>
                 <PostMarks post={post} />
               </span>
               <span className="block truncate text-xs text-muted-foreground">
                 {showBoardName && `${post.boardName} · `}
-                {post.author.name} · {formatDateOnly(post.createdAt)} · 조회 {post.viewCount}
+                {post.author.name} · {formatDateOnly(post.createdAt)} · <ReadOrViewCount post={post} />
               </span>
             </Link>
           </li>
@@ -64,21 +71,22 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
             <TableHead>제목</TableHead>
             <TableHead className="w-48">작성자</TableHead>
             <TableHead className="w-28">작성일</TableHead>
-            <TableHead className="w-16 text-right">조회</TableHead>
+            <TableHead className={cn('text-right', hasReadCount ? 'w-32' : 'w-16')}>조회</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {posts.map((post) => (
             <TableRow key={post.id} className="cursor-pointer" onClick={() => navigate(boardPostPath(post.id))}>
               <TableCell className="truncate text-muted-foreground">
-                {showBoardName ? post.boardName : post.postNo}
+                {showBoardName ? post.boardName : pinned(post) ? <PinnedMark /> : post.postNo}
               </TableCell>
               <TableCell>
                 <span className="flex min-w-0 items-center gap-1.5">
+                  {post.mustRead && <MustReadBadge />}
                   <Link
                     to={boardPostPath(post.id)}
                     onClick={(e) => e.stopPropagation()}
-                    className={cn(ROW_ENTRY_LINK_CLASS, 'truncate')}
+                    className={cn(ROW_ENTRY_LINK_CLASS, 'truncate', post.mustRead && 'font-semibold')}
                     title={post.title}
                   >
                     {post.title}
@@ -93,7 +101,9 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
                 )}
               </TableCell>
               <TableCell className="text-muted-foreground">{formatDateOnly(post.createdAt)}</TableCell>
-              <TableCell className="text-right text-muted-foreground">{post.viewCount}</TableCell>
+              <TableCell className="truncate text-right text-muted-foreground">
+                <ReadOrViewCount post={post} label="" />
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>

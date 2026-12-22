@@ -29,6 +29,10 @@ public record SaveBoardRequest(
         @Pattern(regexp = "ALL|ADMINS", message = "글쓰기 권한이 올바르지 않습니다")
         String writePolicy,
     @NotNull(message = "댓글 사용 여부를 골라 주세요") Boolean commentsEnabled,
+    // 글 기능(WP-3167) — null 이면 만들 때는 끔, 고칠 때는 그대로.
+    Boolean mustReadEnabled,
+    Boolean readStatusEnabled,
+    Boolean pinEnabled,
     List<@NotNull(message = "관리자 지정이 올바르지 않습니다") Long> adminUserIds,
     Integer version,
     @Pattern(regexp = "TABLE|CARD", message = "목록 모양이 올바르지 않습니다") String listLayout) {

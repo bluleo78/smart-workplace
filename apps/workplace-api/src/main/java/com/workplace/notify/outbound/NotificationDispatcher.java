@@ -5,6 +5,7 @@ import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.outbound.PersonalAssistantCredentialRevokedEvent;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
+import com.workplace.board.outbound.BoardPostRemindedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarAttendeeInvitedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarEventNoticeEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarRsvpChangedEvent;
@@ -637,15 +638,42 @@ public class NotificationDispatcher {
   @Async("notifyEventExecutor")
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onBoardPostCreated(BoardPostCreatedEvent e) {
+    notifyBoardPost(
+        NotificationType.BOARD_POST_CREATED,
+        e.tenantId(),
+        e.recipientIds(),
+        e.actorId(),
+        e.boardId(),
+        e.postId());
+  }
+
+  /** 필독 다시 알림(WP-3167) → 게시판이 정한 받는 사람에게 BOARD_POST_REMINDED. 커밋 뒤 비동기라 이벤트의 테넌트를 다시 세운다. */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onBoardPostReminded(BoardPostRemindedEvent e) {
+    notifyBoardPost(
+        NotificationType.BOARD_POST_REMINDED,
+        e.tenantId(),
+        e.recipientIds(),
+        e.actorId(),
+        e.boardId(),
+        e.postId());
+  }
+
+  /** 게시글 알림 리스너 공통 뼈대 — 이벤트의 테넌트를 다시 세워 알리고, 실패는 로그만 남긴다(이미 커밋된 글·하루 한 번 표시를 되돌리지 않는다). */
+  private void notifyBoardPost(
+      NotificationType type,
+      long tenantId,
+      List<Long> recipientIds,
+      long actorId,
+      long boardId,
+      long postId) {
     try {
       TenantContext.runAs(
-          e.tenantId(),
-          () ->
-              service.createBoardPostAndFanOut(
-                  e.recipientIds(), e.actorId(), e.boardId(), e.postId()));
+          tenantId,
+          () -> service.createBoardPostAndFanOut(type, recipientIds, actorId, boardId, postId));
     } catch (Exception ex) {
-      // 알림 실패로 이미 커밋된 글을 되돌리지 않는다 — 로그만 남긴다.
-      log.warn("[notify] 게시판 새 글 알림 실패 postId={}: {}", e.postId(), ex.getMessage());
+      log.warn("[notify] 게시글 알림 실패 type={} postId={}: {}", type, postId, ex.getMessage());
     }
   }
 

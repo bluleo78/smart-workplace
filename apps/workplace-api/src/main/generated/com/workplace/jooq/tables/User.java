@@ -40,6 +40,7 @@ import com.workplace.jooq.tables.BoardMember.BoardMemberPath;
 import com.workplace.jooq.tables.BoardMute.BoardMutePath;
 import com.workplace.jooq.tables.BoardPost.BoardPostPath;
 import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
+import com.workplace.jooq.tables.BoardPostConfirmation.BoardPostConfirmationPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Calendar.CalendarPath;
 import com.workplace.jooq.tables.CalendarDeletedMeeting.CalendarDeletedMeetingPath;
@@ -960,6 +961,19 @@ public class User extends TableImpl<UserRecord> {
             _boardPost = new BoardPostPath(this, null, Keys.BOARD_POST__BOARD_POST_AUTHOR_ID_FKEY.getInverseKey());
 
         return _boardPost;
+    }
+
+    private transient BoardPostConfirmationPath _boardPostConfirmation;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_confirmation</code> table
+     */
+    public BoardPostConfirmationPath boardPostConfirmation() {
+        if (_boardPostConfirmation == null)
+            _boardPostConfirmation = new BoardPostConfirmationPath(this, null, Keys.BOARD_POST_CONFIRMATION__BOARD_POST_CONFIRMATION_USER_ID_FKEY.getInverseKey());
+
+        return _boardPostConfirmation;
     }
 
     private transient BoardPostImagePath _boardPostImage;
@@ -2609,6 +2623,15 @@ public class User extends TableImpl<UserRecord> {
     }
 
     /**
+     * Get the implicit many-to-many join path to the
+     * <code>public.board_post</code> table, via the
+     * <code>board_bookmark_post_id_fkey</code> key
+     */
+    public BoardPostPath boardBookmarkPostIdFkey() {
+        return boardBookmark().boardPost();
+    }
+
+    /**
      * Get the implicit many-to-many join path to the <code>public.board</code>
      * table, via the <code>board_member_board_id_fkey</code> key
      */
@@ -2622,6 +2645,15 @@ public class User extends TableImpl<UserRecord> {
      */
     public BoardPath boardMuteBoardIdFkey() {
         return boardMute().board();
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the
+     * <code>public.board_post</code> table, via the
+     * <code>board_post_confirmation_post_id_fkey</code> key
+     */
+    public BoardPostPath boardPostConfirmationPostIdFkey() {
+        return boardPostConfirmation().boardPost();
     }
 
     /**

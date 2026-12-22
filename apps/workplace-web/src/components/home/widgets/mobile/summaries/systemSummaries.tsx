@@ -5,6 +5,7 @@ import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
 import { useSynthesisCounts } from '@/components/home/synthesis/useSynthesisCounts'
 import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
 import { MailConfidentialPrefix } from '@/components/mail/MailConfidentialBadge'
+import { useMustReadPosts } from '@/hooks/queries/useBoardMustRead'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
 import { useMeToday } from '@/hooks/queries/useMeOverview'
@@ -144,6 +145,16 @@ export function RecentChatsSummary({ render }: MobileSummaryProps) {
         </>
       ),
     }
+  })
+}
+
+/** 확인하지 않은 필독(WP-3167) — 전체 건수 + 최신 글 제목. 본문과 같은 첫 쪽 쿼리. */
+export function MustReadPostsSummary({ render }: MobileSummaryProps) {
+  const q = useMustReadPosts()
+  return summarize(render, [q], () => {
+    const latest = q.data?.content[0]
+    if (!latest) return { status: 'ready', text: <Muted>확인할 필독이 없습니다</Muted> }
+    return { status: 'ready', count: q.data?.totalElements, text: latest.title }
   })
 }
 

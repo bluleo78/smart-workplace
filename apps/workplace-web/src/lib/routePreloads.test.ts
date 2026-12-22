@@ -45,6 +45,7 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/board/7')).toEqual(['boardLayout', 'boardList'])
     expect(selectRoutePreloads('/board/posts/5')).toEqual(['boardLayout'])
     expect(selectRoutePreloads('/board/recent')).toEqual(['boardLayout'])
+    expect(selectRoutePreloads('/board/must-read')).toEqual(['boardLayout'])
     expect(selectRoutePreloads('/boards')).toEqual([])
   })
   it('워크플로우 탭 첫 주소는 탭 레이아웃과 화면 청크를 받는다(WP-3222)', () => {

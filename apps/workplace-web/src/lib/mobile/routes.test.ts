@@ -8,7 +8,7 @@ describe('isTabRoot', () => {
     '/', '/chat', '/mail', '/mail/3', '/tasks', '/calendar', '/drive', '/wiki', '/wiki/spaces/1',
     '/contacts', '/apps',
     // 게시판(WP-3158) — 게시판 글 목록·최근 글·북마크가 목록 화면이다.
-    '/board', '/board/7', '/board/recent', '/board/bookmarks',
+    '/board', '/board/7', '/board/recent', '/board/bookmarks', '/board/must-read',
   ])('%s 는 탭 루트', (p) => expect(isTabRoot(p)).toBe(true))
 
   it('/notifications 는 탭바에 고정됐을 때만 탭 루트(기본 구성에선 푸시 화면)', () => {

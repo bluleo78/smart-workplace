@@ -43,6 +43,7 @@ class DashboardServiceTest extends IntegrationTestBase {
         .containsExactly(
             "synthesis",
             "quick_actions",
+            "must_read_posts",
             "my_tasks",
             "calendar_today",
             "notifications",
@@ -66,12 +67,13 @@ class DashboardServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void 모바일_기본_레이아웃은_핵심_6종을_count3_펼침으로_반환한다() {
+  void 모바일_기본_레이아웃은_핵심_7종을_count3_펼침으로_반환한다() {
     long userId = insertUser("dashboard_mobile_test_" + System.nanoTime());
     DashboardResponse res = service.get(userId, DashboardDevice.MOBILE);
     assertThat(res.widgets().stream().map(DashboardWidgetConfig::type).toList())
         .containsExactly(
             "synthesis",
+            "must_read_posts",
             "my_tasks",
             "calendar_today",
             "notifications",
@@ -84,6 +86,27 @@ class DashboardServiceTest extends IntegrationTestBase {
               assertThat(w.collapsed()).isFalse();
               assertThat(w.hidden()).isFalse();
             });
+  }
+
+  @Test
+  void 필독_위젯은_저장할_수_있고_없이_저장한_옛_배치는_그대로다() {
+    long userId = insertUser("dashboard_must_read_" + System.nanoTime());
+    // 위젯이 생기기 전에 저장한 배치 — 기본 배치에 새로 들어간 위젯을 끼워 넣지 않는다(WP-3167).
+    service.save(userId, DashboardDevice.DESKTOP, layout("synthesis", "my_tasks"), null);
+    service.save(userId, DashboardDevice.MOBILE, layout("my_tasks"), null);
+    for (DashboardDevice device : DashboardDevice.values()) {
+      assertThat(service.get(userId, device).widgets())
+          .extracting(DashboardWidgetConfig::type)
+          .doesNotContain("must_read_posts");
+    }
+    assertThat(service.get(userId, DashboardDevice.DESKTOP).widgets())
+        .extracting(DashboardWidgetConfig::type)
+        .containsExactly("synthesis", "my_tasks");
+    // 「위젯 추가」로 넣어 저장하면 받아 준다.
+    service.save(userId, DashboardDevice.DESKTOP, layout("my_tasks", "must_read_posts"), null);
+    assertThat(service.get(userId, DashboardDevice.DESKTOP).widgets())
+        .extracting(DashboardWidgetConfig::type)
+        .containsExactly("my_tasks", "must_read_posts");
   }
 
   /** WP-1953 409 문구 — 서버 문구가 곧 토스트 문구다. */

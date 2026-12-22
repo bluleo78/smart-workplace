@@ -40,6 +40,8 @@ interface MobileWidgetCardProps {
   mobile: MobileWidgetDef
   /** 펼친 본문(Suspense 포함) — 본문형 펼침일 때만 그린다. */
   body: ReactNode
+  /** 펼침·접힘 모두 제목 옆에 다는 위젯 전용 배지 — 있으면 접힘의 요약 건수 배지 대신 쓴다(WP-3167). */
+  headerBadge?: ReactNode
   /** 앱 경로 — 본문형 머리 링크, 타일 전체 링크. */
   headerLink?: string
   /** 경로 없는 위젯(알림)의 머리 동작 — 인박스 열기. */
@@ -91,6 +93,7 @@ export function MobileWidgetCard({
   icon: Icon,
   mobile,
   body,
+  headerBadge,
   headerLink,
   onHeaderClick,
   onToggleCollapsed,
@@ -227,12 +230,13 @@ export function MobileWidgetCard({
   return frame(
     <>
       {head(
-        collapsed ? (
-          <Summary
-            params={cfg.params}
-            render={(data) => <CountBadge count={data.count} more={data.countMore} />}
-          />
-        ) : null,
+        headerBadge ??
+          (collapsed ? (
+            <Summary
+              params={cfg.params}
+              render={(data) => <CountBadge count={data.count} more={data.countMore} />}
+            />
+          ) : null),
         edit ? edit.controls : collapseButton,
       )}
       {extra}

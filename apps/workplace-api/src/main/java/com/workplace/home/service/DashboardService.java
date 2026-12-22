@@ -22,7 +22,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 홈 대시보드 레이아웃 조회/저장. 위젯은 두 종류다 — 시스템 위젯(고정 8종, 타입당 1개, count 기반)과 카탈로그 위젯(9종, 인스턴스 다중 허용, id +
+ * 홈 대시보드 레이아웃 조회/저장. 위젯은 두 종류다 — 시스템 위젯(고정 9종, 타입당 1개, count 기반)과 카탈로그 위젯(9종, 인스턴스 다중 허용, id +
  * params 기반). 알 수 없는 위젯 키는 GET 에서 폐기, PUT 에서 거부하여 프론트가 안전하게 렌더하도록 보장한다.
  */
 @Service
@@ -39,6 +39,8 @@ public class DashboardService {
       List.of(
           "synthesis",
           "quick_actions",
+          // 확인하지 않은 필독(WP-3167) — 배치를 저장한 사용자에게는 끼워 넣지 않는다(「위젯 추가」로 넣는다).
+          "must_read_posts",
           "my_tasks",
           "calendar_today",
           "notifications",
@@ -52,6 +54,7 @@ public class DashboardService {
   static final List<String> MOBILE_DEFAULT_WIDGETS =
       List.of(
           "synthesis",
+          "must_read_posts",
           "my_tasks",
           "calendar_today",
           "notifications",

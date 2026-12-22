@@ -51,3 +51,14 @@ test('게시판 새 글 행은 ClipboardList 아이콘', () => {
   )
   expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-clipboard-list')
 })
+
+// WP-3167 — 필독 확인 요청도 게시판 아이콘.
+test('필독 확인 요청 행은 ClipboardList 아이콘', () => {
+  renderScreen(
+    <ul>
+      <NotificationGroupRow group={group({ repType: 'BOARD_POST_REMINDED' })} onAck={() => {}} />
+    </ul>,
+    { path: '/' },
+  )
+  expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-clipboard-list')
+})

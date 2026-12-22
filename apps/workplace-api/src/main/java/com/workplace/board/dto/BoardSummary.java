@@ -14,6 +14,9 @@ public record BoardSummary(
     String writePolicy,
     boolean commentsEnabled,
     String listLayout,
+    boolean mustReadEnabled,
+    boolean readStatusEnabled,
+    boolean pinEnabled,
     boolean canManage,
     boolean canWrite,
     boolean muted) {}

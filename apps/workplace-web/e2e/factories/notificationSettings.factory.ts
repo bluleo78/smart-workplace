@@ -49,7 +49,7 @@ export function defaultNotificationSettings(): NotificationSettings {
       {
         app: 'BOARD',
         enabled: true,
-        items: [item('BOARD_NEW_POST', true, true)],
+        items: [item('BOARD_NEW_POST', true, true), item('BOARD_MUST_READ_REMINDER', true, true)],
       },
       {
         app: 'AI',

@@ -2,6 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 
+import { boardKeys } from './queries/boardKeys';
 import { mailDraftKeys } from './queries/mailDraftKeys';
 import { notificationKeys } from './queries/notificationKeys';
 import { workflowRunKeys } from './queries/workflowRunKeys';
@@ -42,5 +43,21 @@ describe('handleNotifyEvent', () => {
     const spy = vi.spyOn(qc, 'invalidateQueries');
     handleNotifyEvent(qc, 'notify.read', { type: 'ASSIGNED' });
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  // WP-3167: 다시 알림·새 글이 오면 떠 있는 필독 배지·홈 위젯이 곧바로 다시 읽는다.
+  it.each(['BOARD_POST_CREATED', 'BOARD_POST_REMINDED'])('%s 알림이면 확인할 필독도 무효화한다', (type) => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    handleNotifyEvent(qc, 'notify.created', { type, boardId: 1, boardPostId: 101 });
+    expect(spy).toHaveBeenCalledWith({ queryKey: boardKeys.mustReadAll() });
+  });
+
+  it('게시판 글이 아닌 알림은 확인할 필독을 건드리지 않는다', () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    handleNotifyEvent(qc, 'notify.created', { type: 'MENTIONED' });
+    handleNotifyEvent(qc, 'notify.created', undefined);
+    expect(spy).not.toHaveBeenCalledWith({ queryKey: boardKeys.mustReadAll() });
   });
 });

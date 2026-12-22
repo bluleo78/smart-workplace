@@ -3,8 +3,11 @@ package com.workplace.board.controller;
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.board.dto.PostDetail;
 import com.workplace.board.dto.PostRow;
+import com.workplace.board.dto.ReadStatus;
+import com.workplace.board.dto.RemindResult;
 import com.workplace.board.dto.SavePostRequest;
 import com.workplace.board.service.BoardPostService;
+import com.workplace.board.service.BoardReadStatusService;
 import com.workplace.global.dto.PageResponse;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -29,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class BoardPostController {
 
   private final BoardPostService postService;
+  private final BoardReadStatusService readStatusService;
 
   /** 게시판의 글 목록·검색. */
   @GetMapping("/boards/{boardId}/posts")
@@ -74,6 +78,34 @@ public class BoardPostController {
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
     return postService.bookmarks(userId, page, size);
+  }
+
+  /** 확인할 필독(WP-3167). */
+  @GetMapping("/board-posts/must-read")
+  public PageResponse<PostRow> mustRead(
+      @AuthenticationPrincipal Long userId,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return postService.mustRead(userId, page, size);
+  }
+
+  /** 필독 글 「확인」(멱등, 204). */
+  @PostMapping("/board-posts/{id}/confirm")
+  public ResponseEntity<Void> confirm(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    readStatusService.confirm(id, userId);
+    return ResponseEntity.noContent().build();
+  }
+
+  /** 필독 글의 읽음 현황(WP-3167). */
+  @GetMapping("/board-posts/{id}/read-status")
+  public ReadStatus readStatus(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    return readStatusService.readStatus(id, userId);
+  }
+
+  /** 안 읽은 대상에게 다시 알림(WP-3167, 하루 한 번). */
+  @PostMapping("/board-posts/{id}/remind")
+  public RemindResult remind(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    return readStatusService.remind(id, userId);
   }
 
   /** 글 상세. */

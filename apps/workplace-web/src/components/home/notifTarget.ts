@@ -44,9 +44,9 @@ export function isWikiShareType(n: NotificationResponse): boolean {
   )
 }
 
-/** 게시판 새 글 알림 판별(WP-3158) — issueId/eventId/wikiPageId 없이 boardPostId 만 채워진다. */
-export function isBoardPostType(n: NotificationResponse): boolean {
-  return n.type === 'BOARD_POST_CREATED'
+/** 게시판 알림 판별 — 새 글(WP-3158)·필독 확인 요청(WP-3167). issueId/eventId/wikiPageId 없이 boardPostId 만 채워진다. */
+export function isBoardPostType(n: { type?: unknown }): boolean {
+  return n.type === 'BOARD_POST_CREATED' || n.type === 'BOARD_POST_REMINDED'
 }
 
 /** 게시판 새 글 알림의 행 제목(WP-3158) — 글 제목. 비어 오면 「게시글」. */

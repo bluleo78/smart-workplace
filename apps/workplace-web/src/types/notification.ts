@@ -63,7 +63,8 @@ export interface NotificationResponse {
     // 이슈 담당 사람과 프로젝트 관리자(OWNER)가 받는다. 설정은 AI 「실패」 줄과 같다. 이슈 상세로 연다.
     | "WORKFLOW_UNRESPONSIVE"
     // WP-3158: 게시판에 새 글 — 범위 안 사람이 받는다. 이슈·일정·노트 id 없이 boardPost*·board* 만 채운다. 누르면 그 글로 간다.
-    | "BOARD_POST_CREATED";
+    | "BOARD_POST_CREATED"
+    | "BOARD_POST_REMINDED"; // WP-3167 필독 확인 요청
   actorId: number | null;
   actorName: string | null;
   actorKind: string | null; // 'HUMAN' | 'AGENT' | 'SYSTEM'(연동이 바꾼 알림, WP-2367) | null
@@ -81,7 +82,7 @@ export interface NotificationResponse {
   wikiPageId?: number | null;
   wikiPageTitle?: string | null;
   message?: string | null; // 공유한 사람이 덧붙인 메시지(WIKI_SHARED) / 연결된 앱 이름(OAUTH_APP_CONNECTED, WP-1686)
-  // WP-3158 게시판 새 글 알림(BOARD_POST_CREATED) 전용 — 그 외 유형은 null, 구 서버(롤링 배포 중)면 없다.
+  // WP-3158 게시판 알림(BOARD_POST_CREATED·BOARD_POST_REMINDED) 전용 — 그 외 유형은 null, 구 서버(롤링 배포 중)면 없다.
   boardPostId?: number | null;
   boardPostTitle?: string | null;
   boardId?: number | null;

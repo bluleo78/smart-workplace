@@ -29,6 +29,10 @@ export interface BoardSummary {
   writePolicy: BoardWritePolicy
   commentsEnabled: boolean
   listLayout: BoardListLayout
+  // 글 기능(WP-3167) — 필독 지정·읽음 현황·상단 고정.
+  mustReadEnabled: boolean
+  readStatusEnabled: boolean
+  pinEnabled: boolean
   canManage: boolean
   canWrite: boolean
   muted: boolean
@@ -55,6 +59,9 @@ export interface SaveBoardRequest {
   memberGroupIds: number[]
   writePolicy: BoardWritePolicy
   commentsEnabled: boolean
+  mustReadEnabled: boolean
+  readStatusEnabled: boolean
+  pinEnabled: boolean
   adminUserIds: number[]
   listLayout: BoardListLayout
   /** 설정을 고칠 때만 — 화면을 연 때의 version. */
@@ -78,6 +85,12 @@ export interface BoardPostRow {
   summary: string
   /** 본문의 첫 그림(게시판 그림 경로·https) — 없으면 null. */
   coverImageUrl: string | null
+  /** 지금 필독 중·고정 중(WP-3167). */
+  mustRead: boolean
+  pinned: boolean
+  /** 필독 중이고 게시판이 읽음 현황을 켰을 때만, 아니면 null. */
+  readCount: number | null
+  targetCount: number | null
 }
 
 /** 글 첨부 — 업로드 응답과 상세의 항목이 같은 모양. */
@@ -88,6 +101,12 @@ export interface BoardAttachment {
   sizeBytes: number
 }
 
+/** 필독·상단 고정 끝 날짜(YYYY-MM-DD, 그날까지 포함, null 은 끔)(WP-3167). */
+export interface BoardPostNotice {
+  mustReadUntil: string | null
+  pinnedUntil: string | null
+}
+
 /** 글 쓰기·고치기 요청. attachmentFileIds 는 저장 뒤의 첨부 전체(보여 줄 순서). */
 export interface SaveBoardPostRequest {
   title: string
@@ -95,6 +114,8 @@ export interface SaveBoardPostRequest {
   attachmentFileIds: number[]
   /** 고칠 때만 — 폼을 연 때의 version. */
   version?: number
+  /** 빼면 만들 때는 없음, 고칠 때는 그대로. 있으면 두 날짜를 통째로 바꾼다(WP-3167). */
+  notice?: BoardPostNotice
 }
 
 /** 글 상세 — 목록 전용 요약·표지는 없다. */
@@ -109,6 +130,13 @@ export interface BoardPostDetail extends Omit<BoardPostRow, 'summary' | 'coverIm
   canEdit: boolean
   commentsEnabled: boolean
   board: { id: number; name: string; scope: BoardScope; departmentName: string | null }
+  // 저장한 끝 날짜 — 지났거나 기능이 꺼져도 그대로 온다(WP-3167).
+  mustReadUntil: string | null
+  pinnedUntil: string | null
+  /** 필독 중·내가 대상·아직 확인 안 함. */
+  canConfirm: boolean
+  confirmedAt: string | null
+  canViewReadStatus: boolean
 }
 
 /** 댓글 한 건. */
@@ -121,4 +149,14 @@ export interface BoardComment {
   edited: boolean
   canEdit: boolean
   canDelete: boolean
+}
+
+/** 필독 글의 읽음 현황(WP-3167) — 명단은 이름순. */
+export interface BoardReadStatus {
+  total: number
+  readCount: number
+  read: { person: PersonRef; confirmedAt: string }[]
+  unread: PersonRef[]
+  remindedToday: boolean
+  canRemind: boolean
 }

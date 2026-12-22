@@ -325,6 +325,12 @@ describe('게시판 새 글 알림', () => {
     expect(isMentionLike(post())).toBe(false)
   })
 
+  it('필독 확인 요청(WP-3167)도 글 화면으로 연다', () => {
+    const n = post({ type: 'BOARD_POST_REMINDED' })
+    expect(notifTarget(n)).toBe('/board/posts/31')
+    expect(notifLabel(n)).toBe('휴무 안내')
+  })
+
   it('글 id 가 없으면 인박스 대용으로 폴백한다', () => {
     expect(notifTarget(post({ boardPostId: null }))).toBe('/me/tasks/assigned')
   })

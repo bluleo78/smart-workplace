@@ -80,6 +80,15 @@ export function formatDateOnlyMonthDay(dateStr: string | null | undefined, now: 
 }
 
 /**
+ * 끝 날짜(YYYY-MM-DD) → 「~12-31」, KST 올해가 아니면 「~2027-01-16」(WP-3167 필독·상단 고정). 시간대 변환 없이 글자를 자른다.
+ * 무효 입력이면 ''(세그먼트 생략).
+ */
+export function formatUntilDate(dateKey: string | null | undefined, now: Date = new Date()): string {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return '';
+  return `~${dateKey.slice(0, 4) === kstDateKey(now).slice(0, 4) ? dateKey.slice(5) : dateKey}`;
+}
+
+/**
  * 월·일 날짜 범위("8월 12일 ~ 8월 20일") — 모바일 사이클 행·타임라인 아젠다 행이 공유한다.
  * 올해(KST)가 아닌 날짜는 연도까지 붙인다(「12월 1일 ~ 2027년 1월 5일」, WP-678) — 월·일만이면 해를 넘는 기간이 같은 해 일정처럼 읽혔다.
  * 마일스톤 목록(formatDateOnlyMonthDay, WP-616)과 같은 규칙.

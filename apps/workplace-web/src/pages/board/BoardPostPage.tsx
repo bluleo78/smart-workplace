@@ -1,4 +1,5 @@
 // 게시글 상세(WP-3158) — 게시판 › 이름, 제목·메타, 본문, 첨부, 북마크·수정·삭제, 댓글. 열 때 조회수를 한 번 올린다.
+// 필독(WP-3167) — 배지·「확인」 상자, 볼 수 있는 사람에게는 읽음 현황을 넓으면 오른쪽 열, 좁으면 본문과 댓글 사이에 둔다.
 import { Bookmark, MoreHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -6,7 +7,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { BoardAccessError } from '@/components/board-app/BoardAccessError'
 import { BoardAttachments } from '@/components/board-app/BoardAttachments'
 import { BoardCommentSection } from '@/components/board-app/BoardCommentSection'
+import { BoardConfirmBox } from '@/components/board-app/BoardConfirmBox'
+import { PostNoticeBadges } from '@/components/board-app/BoardPostBadges'
 import { BoardPostBody } from '@/components/board-app/BoardPostBody'
+import { BoardReadStatusPanel } from '@/components/board-app/BoardReadStatusPanel'
 import { Breadcrumb } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
 import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
@@ -117,7 +121,8 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
   ]
 
   return (
-    <Page width="reading">
+    // 현황이 있으면 오른쪽 열 자리가 필요해 읽기 폭 제한을 안쪽 열에 둔다.
+    <Page width={post.canViewReadStatus ? 'full' : 'reading'}>
       <Page.Header
         leading={
           <Breadcrumb
@@ -181,24 +186,45 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
           ) : null
         }
       />
-      <Page.Body className="space-y-6">
-        <article className="space-y-4">
-          <header className="space-y-1">
-            {/* 모바일 머리말에는 경로가 없어 게시판으로 돌아갈 링크를 본문 위에 둔다. */}
-            {isMobile && (
-              <Link to={boardPath(post.boardId)} className="text-xs text-muted-foreground">
-                {post.board.name}
-              </Link>
+      <Page.Body>
+        {/* 폭 판정은 뷰포트가 아니라 본문 폭(@container) — 레일·사이드바만큼 좁아지기 때문. */}
+        <div className="@container">
+          <div
+            className={cn(
+              'grid grid-cols-[minmax(0,1fr)] gap-6',
+              post.canViewReadStatus && '@4xl:grid-cols-[minmax(0,48rem)_16rem] @4xl:grid-rows-[auto_1fr]',
             )}
-            <h1 className="text-xl font-semibold break-words">{post.title}</h1>
-            <p data-testid="board-post-meta" className="text-sm text-muted-foreground">
-              {meta.filter(Boolean).join(' · ')}
-            </p>
-          </header>
-          <BoardPostBody boardId={post.boardId} body={post.body} mentions={post.mentions} />
-          <BoardAttachments postId={post.id} files={post.attachments} />
-        </article>
-        <BoardCommentSection postId={post.id} boardId={post.boardId} enabled={post.commentsEnabled} />
+          >
+            <div className="min-w-0 space-y-6">
+              <article className="space-y-4">
+                <header className="space-y-1">
+                  {/* 모바일 머리말에는 경로가 없어 게시판으로 돌아갈 링크를 본문 위에 둔다. */}
+                  {isMobile && (
+                    <Link to={boardPath(post.boardId)} className="text-xs text-muted-foreground">
+                      {post.board.name}
+                    </Link>
+                  )}
+                  <PostNoticeBadges post={post} />
+                  <h1 className="text-xl font-semibold break-words">{post.title}</h1>
+                  <p data-testid="board-post-meta" className="text-sm text-muted-foreground">
+                    {meta.filter(Boolean).join(' · ')}
+                  </p>
+                </header>
+                <BoardPostBody boardId={post.boardId} body={post.body} mentions={post.mentions} />
+                <BoardAttachments postId={post.id} files={post.attachments} />
+              </article>
+              <BoardConfirmBox post={post} />
+            </div>
+            {post.canViewReadStatus && (
+              <div data-testid="board-post-aside" className="min-w-0 space-y-3 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
+                <BoardReadStatusPanel post={post} />
+              </div>
+            )}
+            <div className="min-w-0">
+              <BoardCommentSection postId={post.id} boardId={post.boardId} enabled={post.commentsEnabled} />
+            </div>
+          </div>
+        </div>
       </Page.Body>
       <DeleteConfirmDialog
         entityName="글"

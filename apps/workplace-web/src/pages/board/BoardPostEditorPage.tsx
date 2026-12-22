@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { boardsApi } from '@/api/boards'
 import { BoardAccessError } from '@/components/board-app/BoardAccessError'
 import { BoardDraftAttachments } from '@/components/board-app/BoardAttachments'
+import { BoardNoticeFields } from '@/components/board-app/BoardNoticeFields'
 import { BoardPostBody } from '@/components/board-app/BoardPostBody'
 import { ConfirmDiscard, SaveFailureBanner } from '@/components/board-app/SaveConflict'
 import { useLeaveGuard } from '@/components/board-app/useLeaveGuard'
@@ -31,17 +32,20 @@ import { useComposerFileDrop } from '@/hooks/useComposerFileDrop'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { apiErrorStatus, extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
+import { effectiveNotice, NO_NOTICE, NOTICE_FIELDS, noticeError, type NoticeKey, sameNotice } from '@/lib/boardNotice'
 import { boardPath, boardPostPath, parseBoardRouteId } from '@/lib/boardPaths'
+import { isIncompleteDateInput } from '@/lib/dateInput'
+import { kstDateKey } from '@/lib/formatters'
 import { isImeComposing } from '@/lib/imeKey'
 import { isSameBody } from '@/lib/issueDraft'
-import type { BoardPostDetail } from '@/types/board'
+import type { BoardPostDetail, BoardPostNotice } from '@/types/board'
 
 const MAX_ATTACHMENTS = 20
 const MAX_TITLE_LENGTH = 200
 /** 서버(SavePostRequest.BODY_MAX)와 같은 값 — 둘 다 UTF-16 단위로 센다. */
 const MAX_BODY_LENGTH = 1_000_000
 
-const DISCARD_DESCRIPTION = '저장하지 않은 제목·본문·첨부 변경이 사라집니다.'
+const DISCARD_DESCRIPTION = '저장하지 않은 제목·본문·첨부·필독·상단 고정 변경이 사라집니다.'
 
 export function BoardPostEditorPage() {
   const { boardId, postId } = useParams()
@@ -140,12 +144,20 @@ const toPending = (a: BoardPostDetail['attachments'][number]) => ({
 /** 새 글의 멘션 — 참조가 바뀌지 않게 한 값을 쓴다. */
 const NO_MENTIONS: MentionUser[] = []
 
+/** 글에 저장된 필독·상단 고정 날짜(WP-3167) — 옛 응답에 칸이 없으면 끈 것이다(롤링 배포). */
+const noticeOf = (post: BoardPostDetail | undefined): BoardPostNotice =>
+  post ? { mustReadUntil: post.mustReadUntil ?? null, pinnedUntil: post.pinnedUntil ?? null } : NO_NOTICE
+
 /** post 가 없으면 새 글. */
 function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }) {
   // 지금 폼의 기준 값 — 「새로 불러오기」만 바꾼다. seed 는 본문 편집칸을 새 원문으로 다시 만드는 번호.
   const [base, setBase] = useState(() => ({ post, seed: 0 }))
   const [title, setTitle] = useState(post?.title ?? '')
   const [body, setBody] = useState(post?.body ?? '')
+  const [notice, setNotice] = useState(() => noticeOf(post))
+  const [noticeErrors, setNoticeErrors] = useState<Partial<Record<NoticeKey, string>>>({})
+  const mustReadRef = useRef<HTMLInputElement>(null)
+  const pinnedRef = useRef<HTMLInputElement>(null)
   const [titleError, setTitleError] = useState<string | null>(null)
   const [imageUploading, setImageUploading] = useState(false)
   const [tab, setTab] = useState('write')
@@ -194,9 +206,21 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
       { id: 'board-image-blocked' },
     )
 
+  // 필독·상단 고정(WP-3167) — 게시판이 켠 칸만 보인다. 게시판을 받기 전에는 저장한 값을 그대로 둔다.
+  const noticeEnabled = {
+    mustReadUntil: board.data?.mustReadEnabled ?? false,
+    pinnedUntil: board.data?.pinEnabled ?? false,
+  }
+  const noticeRefs = { mustReadUntil: mustReadRef, pinnedUntil: pinnedRef }
+  const today = kstDateKey(new Date())
+  const baseNotice = noticeOf(base.post)
+  const nextNotice = effectiveNotice(notice, baseNotice, noticeEnabled)
+  const noticeChanged = !sameNotice(nextNotice, baseNotice)
+
   const uploading = attachments.uploading || imageUploading
   const dirty =
     uploading ||
+    noticeChanged ||
     title !== (base.post?.title ?? '') ||
     !isSameBody(body, base.post?.body ?? '') ||
     attachments.fileIds.join() !== (base.post?.attachments ?? []).map((a) => a.fileId).join()
@@ -222,6 +246,19 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
         : null
     setTitleError(invalid)
     if (invalid) return titleRef.current?.focus()
+    const errors: Partial<Record<NoticeKey, string>> = {}
+    let firstInvalid: NoticeKey | null = null
+    // 「오늘」은 저장하는 때의 것 — 화면을 그린 뒤 자정(KST)이 지났을 수 있다.
+    const submitDay = kstDateKey(new Date())
+    for (const { key } of NOTICE_FIELDS) {
+      if (!noticeEnabled[key]) continue
+      const message = noticeError(notice[key], baseNotice[key], submitDay, isIncompleteDateInput(noticeRefs[key].current))
+      if (!message) continue
+      errors[key] = message
+      firstInvalid ??= key
+    }
+    setNoticeErrors(errors)
+    if (firstInvalid) return noticeRefs[firstInvalid].current?.focus()
     if (nextBody.length > MAX_BODY_LENGTH) {
       return setFailure({ conflict: false, message: '글 본문은 1,000,000자까지 입력할 수 있습니다' })
     }
@@ -229,7 +266,14 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
     focusBeforeSave.current = document.activeElement as HTMLElement | null
     setFailure(null)
     save.mutate(
-      { title: trimmed, body: nextBody, attachmentFileIds: attachments.fileIds, version: base.post?.version },
+      {
+        title: trimmed,
+        body: nextBody,
+        attachmentFileIds: attachments.fileIds,
+        version: base.post?.version,
+        // 안 바꿨으면 빼서 서버 값을 그대로 둔다. 바꿨으면 두 날짜를 함께 보낸다.
+        notice: noticeChanged ? nextNotice : undefined,
+      },
       {
         onSuccess: (saved) => {
           toast.success(post ? '글을 저장했습니다' : '글을 등록했습니다')
@@ -250,6 +294,10 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
       setBase((b) => ({ post: latest, seed: b.seed + 1 }))
       setTitle(latest.title)
       setBody(latest.body)
+      setNotice(noticeOf(latest))
+      setNoticeErrors({})
+      // 게시판이 켠 글 기능도 그사이 바뀌었을 수 있다.
+      void board.refetch()
       attachments.replace(latest.attachments.map(toPending))
       setTitleError(null)
       setFailure(null)
@@ -368,6 +416,19 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
               )}
             </TabsContent>
           </Tabs>
+
+          <BoardNoticeFields
+            enabled={noticeEnabled}
+            value={notice}
+            base={baseNotice}
+            today={today}
+            errors={noticeErrors}
+            inputRefs={noticeRefs}
+            onChange={(key, next) => {
+              setNotice((n) => ({ ...n, [key]: next }))
+              setNoticeErrors((e) => ({ ...e, [key]: undefined }))
+            }}
+          />
 
           <section aria-label="첨부" className="relative space-y-2" {...drop.dropProps}>
             {drop.isDragging && <ComposerDropOverlay />}

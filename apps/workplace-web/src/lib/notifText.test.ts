@@ -175,5 +175,8 @@ describe('게시판 새 글 문구 (WP-3158)', () => {
   it('게시판 이름이 없으면 기본 문구', () => {
     expect(notificationAction(n({ type: 'BOARD_POST_CREATED', boardName: null }))).toBe('님이 게시판에 글을 올렸습니다');
     expect(notificationAction(n({ type: 'BOARD_POST_CREATED' }))).toBe('님이 게시판에 글을 올렸습니다');
+    // WP-3167 필독 확인 요청 — 서버 푸시와 같은 문구.
+    expect(notificationAction(n({ type: 'BOARD_POST_REMINDED', boardName: '공지' }))).toBe('님이 「공지」의 필독 글 확인을 요청했습니다');
+    expect(notificationAction(n({ type: 'BOARD_POST_REMINDED' }))).toBe('님이 필독 글 확인을 요청했습니다');
   });
 });

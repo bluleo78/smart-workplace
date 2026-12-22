@@ -90,9 +90,15 @@ const basePayload = {
   memberGroupIds: [],
   writePolicy: 'ALL',
   commentsEnabled: true,
+  // 글 기능(WP-3167) — 만들기 폼은 셋 다 켠 채 연다.
+  mustReadEnabled: true,
+  readStatusEnabled: true,
+  pinEnabled: true,
   adminUserIds: [1],
   listLayout: 'TABLE',
 }
+/** 설정 화면은 저장한 값(팩토리 기본은 꺼짐)을 그대로 보낸다. */
+const FEATURES_OFF = { mustReadEnabled: false, readStatusEnabled: false, pinEnabled: false }
 
 describe('게시판 만들기', () => {
   test('submits spec payload for each scope — 전사, 만든 뒤 새 게시판으로', async () => {
@@ -299,7 +305,7 @@ describe('게시판 설정', () => {
     await submit(user, '저장')
     await screen.findByText('다른 화면')
     expect(saved).toEqual([
-      { ...basePayload, scope: 'MEMBERS', memberUserIds: [4], memberGroupIds: [10], adminUserIds: [2], version: 3 },
+      { ...basePayload, ...FEATURES_OFF, scope: 'MEMBERS', memberUserIds: [4], memberGroupIds: [10], adminUserIds: [2], version: 3 },
     ])
     expect(location()).toBe('/board/3')
   })
@@ -309,7 +315,7 @@ describe('게시판 설정', () => {
     expect(screen.getByRole('radio', { name: '카드' })).toBeChecked()
     await submit(user, '저장')
     await screen.findByText('다른 화면')
-    expect(saved).toEqual([{ ...basePayload, adminUserIds: [2], version: 3, listLayout: 'CARD' }])
+    expect(saved).toEqual([{ ...basePayload, ...FEATURES_OFF, adminUserIds: [2], version: 3, listLayout: 'CARD' }])
   })
 
   test('409 면 입력을 두고 새로 불러오기를 권한다 — 불러오면 최신 값·version 으로 다시 채운다', async () => {
@@ -348,8 +354,8 @@ describe('게시판 설정', () => {
     expect(unload()).toBe(false)
     await submit(user, '저장')
     await screen.findByText('다른 화면')
-    expect(sent).toEqual([{ ...basePayload, name: '내 이름', adminUserIds: [2], version: 3 }])
-    expect(saved).toEqual([{ ...basePayload, name: '남의 이름', adminUserIds: [2], version: 4 }])
+    expect(sent).toEqual([{ ...basePayload, ...FEATURES_OFF, name: '내 이름', adminUserIds: [2], version: 3 }])
+    expect(saved).toEqual([{ ...basePayload, ...FEATURES_OFF, name: '남의 이름', adminUserIds: [2], version: 4 }])
   })
 
   test('새로 불러오기가 실패하면 쓰던 설정을 둔다', async () => {
@@ -379,7 +385,7 @@ describe('게시판 설정', () => {
     expect(screen.queryByText('범위 밖이 된 사람은 더는 볼 수 없습니다')).not.toBeInTheDocument()
     await submit(user, '저장')
     await screen.findByText('다른 화면')
-    expect(saved).toEqual([{ ...basePayload, adminUserIds: [2], version: 3 }])
+    expect(saved).toEqual([{ ...basePayload, ...FEATURES_OFF, adminUserIds: [2], version: 3 }])
   })
 
   test('바꾼 것이 있을 때만 이탈을 확인한다 — 저장에 실패하면 계속, 성공하면 걷힌다', async () => {

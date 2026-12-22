@@ -216,6 +216,48 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
         return (String) get(13);
     }
 
+    /**
+     * Setter for <code>public.board.must_read_enabled</code>.
+     */
+    public void setMustReadEnabled(Boolean value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for <code>public.board.must_read_enabled</code>.
+     */
+    public Boolean getMustReadEnabled() {
+        return (Boolean) get(14);
+    }
+
+    /**
+     * Setter for <code>public.board.read_status_enabled</code>.
+     */
+    public void setReadStatusEnabled(Boolean value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.board.read_status_enabled</code>.
+     */
+    public Boolean getReadStatusEnabled() {
+        return (Boolean) get(15);
+    }
+
+    /**
+     * Setter for <code>public.board.pin_enabled</code>.
+     */
+    public void setPinEnabled(Boolean value) {
+        set(16, value);
+    }
+
+    /**
+     * Getter for <code>public.board.pin_enabled</code>.
+     */
+    public Boolean getPinEnabled() {
+        return (Boolean) get(16);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -239,7 +281,7 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
     /**
      * Create a detached, initialised BoardRecord
      */
-    public BoardRecord(Long id, Long tenantId, String name, String description, String scope, Long departmentId, String writePolicy, Boolean commentsEnabled, Integer lastPostNo, Integer version, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String listLayout) {
+    public BoardRecord(Long id, Long tenantId, String name, String description, String scope, Long departmentId, String writePolicy, Boolean commentsEnabled, Integer lastPostNo, Integer version, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String listLayout, Boolean mustReadEnabled, Boolean readStatusEnabled, Boolean pinEnabled) {
         super(Board.BOARD);
 
         setId(id);
@@ -256,6 +298,9 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setListLayout(listLayout);
+        setMustReadEnabled(mustReadEnabled);
+        setReadStatusEnabled(readStatusEnabled);
+        setPinEnabled(pinEnabled);
         resetTouchedOnNotNull();
     }
 }

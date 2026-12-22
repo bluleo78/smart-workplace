@@ -27,8 +27,8 @@ import java.time.Instant;
  *     false 면 「메일을 보내지 못함」. 다른 유형은 늘 false
  * @param read read_at 존재 여부(읽음)
  * @param archivedAt 보관한 시각(WP-2373) — 보관함 목록의 keyset 커서가 쓰는 정렬 시각. 보관하지 않은 알림은 null
- * @param boardPostId 게시판 새 글 알림(BOARD_POST_CREATED, WP-3158)이 가리키는 글 id — 누르면
- *     /board/posts/{boardPostId}. boardPostTitle·boardId·boardName 과 함께 그 외 유형은 null
+ * @param boardPostId 게시판 글 알림(BOARD_POST_CREATED WP-3158·BOARD_POST_REMINDED WP-3167)이 가리키는 글 id —
+ *     누르면 /board/posts/{boardPostId}. boardPostTitle·boardId·boardName 과 함께 그 외 유형은 null
  */
 public record NotificationResponse(
     Long id,

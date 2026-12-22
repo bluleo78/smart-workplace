@@ -87,6 +87,7 @@ export function routeTitleParts(pathname: string): string[] {
       return ['연락처']
     case 'board':
       // 게시판·글 이름은 화면이 useDocumentTitle 로 덮는다(WP-3158).
+      if (second === 'must-read') return ['필독', '게시판']
       if (second === 'recent') return ['최근 글', '게시판']
       if (second === 'bookmarks') return ['북마크', '게시판']
       if (second === 'new') return ['게시판 만들기', '게시판']

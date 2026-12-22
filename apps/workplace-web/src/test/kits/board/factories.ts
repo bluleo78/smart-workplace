@@ -1,5 +1,13 @@
 // 게시판 화면 테스트 데이터(WP-3158) — 서버 DTO(com.workplace.board.dto)와 같은 모양의 기본값을 만들고 테스트가 필요한 필드만 덮는다.
-import type { BoardComment, BoardDetail, BoardPostDetail, BoardPostRow, BoardSummary, PersonRef } from '@/types/board'
+import type {
+  BoardComment,
+  BoardDetail,
+  BoardPostDetail,
+  BoardPostRow,
+  BoardReadStatus,
+  BoardSummary,
+  PersonRef,
+} from '@/types/board'
 import type { PageResponse } from '@/types/common'
 
 /** 사람 표시 기본값. */
@@ -19,6 +27,9 @@ export function createBoardSummary(over: Partial<BoardSummary> = {}): BoardSumma
     writePolicy: 'ALL',
     commentsEnabled: true,
     listLayout: 'TABLE',
+    mustReadEnabled: false,
+    readStatusEnabled: false,
+    pinEnabled: false,
     canManage: false,
     canWrite: true,
     muted: false,
@@ -55,6 +66,10 @@ export function createBoardPostRow(over: Partial<BoardPostRow> = {}): BoardPostR
     bookmarked: false,
     summary: '새로 합류한 분들을 소개합니다.',
     coverImageUrl: null,
+    mustRead: false,
+    pinned: false,
+    readCount: null,
+    targetCount: null,
     ...over,
   }
 }
@@ -80,6 +95,11 @@ export function createBoardPostDetail(over: Partial<BoardPostDetail> = {}): Boar
     canEdit: false,
     commentsEnabled: true,
     board: { id: 1, name: '공지사항', scope: 'COMPANY', departmentName: null },
+    mustReadUntil: null,
+    pinnedUntil: null,
+    canConfirm: false,
+    confirmedAt: null,
+    canViewReadStatus: false,
     ...over,
   }
 }
@@ -95,6 +115,22 @@ export function createBoardComment(over: Partial<BoardComment> = {}): BoardComme
     edited: false,
     canEdit: false,
     canDelete: false,
+    ...over,
+  }
+}
+
+/** 읽음 현황(WP-3167) — 기본은 3명 중 1명이 읽었고 다시 알림을 보낼 수 있다. */
+export function createReadStatus(over: Partial<BoardReadStatus> = {}): BoardReadStatus {
+  return {
+    total: 3,
+    readCount: 1,
+    read: [{ person: createPersonRef(), confirmedAt: '2026-12-22T01:00:00Z' }],
+    unread: [
+      createPersonRef({ userId: 3, name: '박개발', department: '개발본부' }),
+      createPersonRef({ userId: 4, name: '최신입', department: null }),
+    ],
+    remindedToday: false,
+    canRemind: true,
     ...over,
   }
 }

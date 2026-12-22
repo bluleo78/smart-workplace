@@ -115,6 +115,7 @@ const ALL_TYPES = Object.keys({
   WORKFLOW_TURN_ESCALATE: true,
   WORKFLOW_UNRESPONSIVE: true, // WP-2249
   BOARD_POST_CREATED: true, // WP-3158
+  BOARD_POST_REMINDED: true, // WP-3167
 } satisfies Record<NotificationResponse['type'], true>) as NotificationResponse['type'][]
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
@@ -128,6 +129,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'AI_ASSISTANT_LIMIT_WAIT',
         'AGENT_NODE_DISK',
         'ASSIGNED',
+        'BOARD_POST_REMINDED', // WP-3167
         'ISSUE_CHAT_MENTION',
         'ISSUE_COMMENT_MENTION',
         'MAIL_SEND_FAILED',
@@ -592,6 +594,13 @@ describe('게시판 새 글 묶음 (WP-3158)', () => {
     expect(g.updates.map((r) => [r.title, r.label, r.deltaSummary, r.target])).toEqual([
       ['휴무 안내', '휴무 안내', '새 글', '/board/posts/31'],
       ['게시글', '게시글', '새 글', '/board/posts/32'],
+    ])
+  })
+
+  it('같은 글의 필독 확인 요청(WP-3167)은 같은 줄에 쌓이고 요약에 남는다', () => {
+    const g = groupNotifications([post({ id: 2, type: 'BOARD_POST_REMINDED' }), post({ id: 1 })])
+    expect(g.mine.map((r) => [r.title, r.deltaSummary, r.target])).toEqual([
+      ['휴무 안내', '새 글 · 확인 요청', '/board/posts/31'],
     ])
   })
 })

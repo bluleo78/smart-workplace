@@ -243,6 +243,8 @@ public final class TenantPurgePlan {
           BOARD_COMMENT,
           BOARD_POST_ATTACHMENT,
           BOARD_POST_IMAGE,
+          // 필독 확인(WP-3167) — 글보다 먼저.
+          BOARD_POST_CONFIRMATION,
           BOARD_POST,
           BOARD_MEMBER_GROUP,
           BOARD_MEMBER,
