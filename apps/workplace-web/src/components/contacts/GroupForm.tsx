@@ -156,6 +156,8 @@ export function GroupForm({
   })
 
   const saving = create.isPending || update.isPending || addMember.isPending || removeMember.isPending
+  // 창 제목·sr-only 설명 — 조직 그룹(「하위 조직 추가」 포함)과 내 그룹 중 무엇을 만드는지 제목으로 구분한다(WP-3265).
+  const title = isEdit ? '그룹 수정' : visibility === 'SHARED' ? '새 조직 그룹' : '새 그룹'
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -166,8 +168,8 @@ export function GroupForm({
         className="max-h-[85vh] grid-cols-[minmax(0,1fr)] overflow-y-auto"
       >
         <DialogHeader>
-          <DialogTitle>{isEdit ? '그룹 수정' : '새 그룹'}</DialogTitle>
-          <DialogDescription className="sr-only">{isEdit ? '그룹 수정' : '새 그룹'}</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="sr-only">{title}</DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-3">
           <FormField label="이름" htmlFor="g-name" error={form.formState.errors.name?.message}>
