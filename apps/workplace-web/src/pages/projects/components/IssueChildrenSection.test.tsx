@@ -35,7 +35,8 @@ function renderSection(
     childCount,
     childDoneCount,
     extra = [],
-  }: { parentTypeName?: string; childCount?: number; childDoneCount?: number; extra?: RequestHandler[] } = {},
+    canAddChild = true,
+  }: { parentTypeName?: string; childCount?: number; childDoneCount?: number; extra?: RequestHandler[]; canAddChild?: boolean } = {},
 ) {
   const items = all()
   return renderScreen(
@@ -46,6 +47,7 @@ function renderSection(
       parentStatus="TODO"
       childCount={childCount ?? items.length}
       childDoneCount={childDoneCount ?? items.filter((it) => it.status === 'DONE' || it.status === 'CANCELED').length}
+      canAddChild={canAddChild}
     />,
     {
       path: '/projects/WP/issues/1',
@@ -234,7 +236,7 @@ describe('IssueChildrenSection — 열린 하위만, 「완료 n건」 접기', 
 
   it('읽을 수 없는 하위는 열린 목록 아래 「볼 수 없는 하위 N건」, 그 아래 「완료 n건」', async () => {
     renderScreen(
-      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={5} childDoneCount={2} />,
+      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={5} childDoneCount={2} canAddChild />,
       {
         path: '/projects/WP/issues/1',
         handlers: [
@@ -518,5 +520,23 @@ describe('IssueChildrenSection — 하위 줄 상태 아이콘과 AI 진행 배�
     expect(screen.queryByTestId('ai-delegation-badge-20-stale')).toBeNull()
     expect(screen.getByTestId('ai-delegation-badge-21-stale')).toBeInTheDocument()
     expect(screen.queryByTestId('ai-delegation-badge-22')).toBeNull()
+  })
+})
+
+// WP-3200 — 하위 추가 칸은 canAddChild 로만 열린다(모바일 갈래는 subtasksMobile.test.tsx).
+describe('IssueChildrenSection — 하위 추가 칸 게이트', () => {
+  it('canAddChild=true 면 데스크톱 추가 폼이 있다 (대조)', async () => {
+    renderSection(() => [child(1)], { parentTypeName: 'EPIC' })
+    expect(await screen.findByTestId('child-row-1')).toBeInTheDocument()
+    expect(screen.getByTestId('child-add-form')).toBeInTheDocument()
+    expect(screen.getByTestId('epic-child-type-select')).toBeInTheDocument()
+  })
+
+  it('canAddChild=false 면 EPIC 부모의 추가 폼·유형 선택·입력이 없다', async () => {
+    renderSection(() => [child(1)], { parentTypeName: 'EPIC', canAddChild: false })
+    expect(await screen.findByTestId('child-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('child-add-form')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('child-add-input')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('epic-child-type-select')).not.toBeInTheDocument()
   })
 })

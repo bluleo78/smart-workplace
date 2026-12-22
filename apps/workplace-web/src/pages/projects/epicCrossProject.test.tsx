@@ -103,7 +103,7 @@ describe('에픽 하위 목록 — 다른 프로젝트 하위', () => {
     const requests = recordRequests()
     const epic = { number: 1, title: '분기 에픽', type: makeEpicType() }
     const { user } = renderScreen(
-      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={4} childDoneCount={1} />,
+      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={4} childDoneCount={1} canAddChild />,
       {
         path: '/projects/WP/issues/1',
         handlers: [
@@ -151,7 +151,7 @@ describe('에픽 하위 목록 — 다른 프로젝트 하위', () => {
 
   test('읽을 수 없는 하위만 있어도 「볼 수 없는 하위 N건」 줄은 보인다', async () => {
     renderScreen(
-      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={1} childDoneCount={0} />,
+      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={1} childDoneCount={0} canAddChild />,
       {
         path: '/projects/WP/issues/1',
         handlers: [
@@ -168,7 +168,7 @@ describe('에픽 하위 목록 — 다른 프로젝트 하위', () => {
   test('유형이 섞인 하위 줄마다 상태 아이콘이 유형 아이콘 앞에 있고, AI 작업 중인 하위에만 「작업 중」 배지가 보인다', async () => {
     const epic = { number: 1, title: '분기 에픽', type: makeEpicType() }
     renderScreen(
-      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={4} childDoneCount={0} />,
+      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={4} childDoneCount={0} canAddChild />,
       {
         path: '/projects/WP/issues/1',
         handlers: [

@@ -37,13 +37,11 @@ import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
 import { issueKeys } from '../../../hooks/queries/useIssues';
 import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
 import { projectOverviewKey } from '../../../hooks/queries/useProjectOverview';
-import { useProject } from '../../../hooks/queries/useProjects';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { handleApiError } from '../../../lib/api-error';
 import { CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass } from '../../../lib/issueClosedTitle';
 import { formatIssueKey } from '../../../lib/issueKey';
 import { getIssueTypeLabel } from '../../../lib/issueTypeLabels';
-import { isIntakeOnly } from '../../../lib/projectPermissions';
 import type { ChildrenState, IssueResponse } from '../../../types/issue';
 import { childRowAiState } from './childRowBadge';
 
@@ -161,6 +159,7 @@ export function IssueChildrenSection({
   parentStatus,
   childCount,
   childDoneCount,
+  canAddChild,
 }: {
   projectKey: string;
   parentNumber: number;
@@ -168,12 +167,12 @@ export function IssueChildrenSection({
   parentStatus: string;
   childCount: number;
   childDoneCount: number;
+  /** 하위 추가 칸을 그릴지 — 이슈 상세의 viewerCanEditWorkflow 를 넘긴다(서버의 하위 생성 검사가 워크플로 편집 권한과 같다, WP-477·3065). */
+  canAddChild: boolean;
 }) {
   const qc = useQueryClient();
   const types = useIssueTypes(projectKey);
   const isEpicParent = parentTypeName === 'EPIC';
-  // OPEN 프로젝트 비멤버는 하위를 만들 수 없다(WP-477 — 부모·유형 지정은 멤버 전용, 서버 403) — 추가 입력을 숨긴다.
-  const intakeOnly = isIntakeOnly(useProject(projectKey).data);
   // 완료(DONE) 에픽에는 미완료 하위를 넣을 수 없다(WP-689, 서버 400) — 추가 입력 대신 다시 열라는 안내를 둔다.
   const doneEpic = isEpicParent && parentStatus === 'DONE';
   // 일반 이슈(비EPIC) 부모 — SUBTASK 시스템 유형의 id (인라인 생성에 필요).
@@ -349,7 +348,7 @@ export function IssueChildrenSection({
         </>
       )}
 
-      {intakeOnly ? null : doneEpic ? (
+      {!canAddChild ? null : doneEpic ? (
         <p className="text-xs text-muted-foreground" data-testid="child-add-done-epic-hint">
           완료된 에픽에는 하위 이슈를 추가할 수 없습니다. 에픽을 다시 열면 추가할 수 있습니다.
         </p>
