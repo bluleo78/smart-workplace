@@ -87,6 +87,15 @@ class BoardPostExcerptTest {
   }
 
   @Test
+  void code_block_lines_are_left_out_of_the_summary() {
+    assertThat(of("앞\n```\n&nbsp;code @<5>\n```\n뒤").summary()).isEqualTo("앞 뒤");
+    assertThat(of("앞\n> ~~~\n> &amp; code\n> ~~~\n뒤").summary()).isEqualTo("앞 뒤");
+    // 닫히지 않은 펜스는 끝까지 코드다 — 요약이 코드로 채워지지 않는다.
+    assertThat(of("앞\n```java\nint x = 1;").summary()).isEqualTo("앞");
+    assertThat(of("```\nint x = 1;").summary()).isEmpty();
+  }
+
+  @Test
   void backticks_indented_four_spaces_do_not_open_a_fence() {
     assertThat(of("앞\n\n    ```\n\n" + IMG).coverImageUrl()).isEqualTo("https://x.com/a.png");
   }
