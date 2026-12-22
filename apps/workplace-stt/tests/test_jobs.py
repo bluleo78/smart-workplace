@@ -376,3 +376,58 @@ def test_runner_stop_timeout_keeps_thread(store):
     assert runner._thread is before
     release.set()
     real_join()
+
+
+def test_lost_result_marks_row_failed_and_same_key_makes_new_job(store, tmp_path, clock):
+    """결과 파일을 잃은 done 작업은 조회 때 행도 failed 가 되고, 같은 키로 다시 보내면 새 작업이 된다(WP-3235 리뷰 후속)."""
+    job_id = _done_job(store, "k")
+    (tmp_path / "jobs" / job_id / "result.json").unlink()
+    clock.now += 10
+    assert store.get(job_id).status == "failed"
+    write, calls = _writer()
+    new_id, created = store.create("k", "ko", None, write)
+    assert created is True
+    assert new_id != job_id
+    assert len(calls) == 1
+    assert store.get(job_id) is None  # 잃은 작업은 지워졌다
+
+
+def test_missing_result_same_key_makes_new_job_without_get(store, tmp_path):
+    """조회 없이 바로 같은 키로 다시 보내도 결과 파일이 없는 done 작업은 새로 만든다."""
+    job_id = _done_job(store, "k")
+    (tmp_path / "jobs" / job_id / "result.json").unlink()
+    write, _ = _writer()
+    new_id, created = store.create("k", "ko", None, write)
+    assert created is True
+    assert new_id != job_id
+
+
+def test_lost_result_row_failed_is_purged_after_ttl(store, tmp_path, clock):
+    """failed 로 고친 행은 고친 때부터 ttl 이 지나면 정리된다."""
+    job_id = _done_job(store, "k")
+    (tmp_path / "jobs" / job_id / "result.json").unlink()
+    store.get(job_id)
+    clock.now += 25 * 3600
+    assert store.purge_expired(24) == 1
+    assert store.get(job_id) is None
+
+
+
+def test_transient_read_error_keeps_done_row(store, tmp_path, monkeypatch):
+    """결과 파일 일시 읽기 오류(EMFILE 등)는 그 응답만 실패로 보이고, 행·결과는 그대로라 같은 키는 기존 작업을 준다."""
+    job_id = _done_job(store, "k")
+    real = Path.read_text
+
+    def flaky(self, *a, **kw):
+        if self.name == "result.json":
+            raise OSError(24, "Too many open files")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert store.get(job_id).error == {"code": "ENGINE_ERROR", "retryable": True}
+    monkeypatch.setattr(Path, "read_text", real)
+    assert store.get(job_id).status == "done"
+    write, calls = _writer()
+    assert store.create("k", "ko", None, write) == (job_id, False)
+    assert calls == []
+    assert (tmp_path / "jobs" / job_id / "result.json").is_file()

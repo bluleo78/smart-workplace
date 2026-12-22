@@ -179,6 +179,66 @@ def test_invalid_language_422(client):
     assert submit(client, key="ok", language="en").status_code == 202
 
 
+@pytest.mark.parametrize("lang", ["kor", "xx", "zz"])
+def test_unknown_language_code_422_not_queued(client, tmp_path, lang):
+    """모양은 맞아도 엔진이 모르는 언어 코드는 접수하지 않는다 — 처리해도 다시 해도 실패할 뿐이다(WP-3235 리뷰 후속)."""
+    r = submit(client, key=lang, language=lang)
+    assert r.status_code == 422
+    assert r.json() == {"detail": {"code": "UNSUPPORTED_LANGUAGE"}}
+    assert list((tmp_path / "jobs").iterdir()) == []
+
+
+class _BrokenEngine:
+    """기동 때 엔진을 불러오지 못하는 변환기(mac extra 미설치·없는 모델 흉내)."""
+
+    name = "broken"
+
+    def warm_up(self) -> None:
+        raise ImportError("whispermlx")
+
+    def transcribe(self, audio, language, speakers):  # pragma: no cover — 불리면 안 된다
+        raise AssertionError("기동에 실패했는데 변환이 불렸다")
+
+
+def test_engine_warm_up_failure_refuses_start(tmp_path):
+    """엔진을 불러오지 못하면 서버가 뜨지 않고, 열었던 저장소는 닫는다 — 작업마다 재시도 가능한 실패로 쌓이지 않게."""
+    import sqlite3
+
+    app = create_app(make_settings(tmp_path), transcriber=_BrokenEngine(), start_runner=False)
+    with pytest.raises(ImportError):
+        with TestClient(app):
+            pass
+    with pytest.raises(sqlite3.ProgrammingError):  # 닫힌 연결
+        app.state.store.get("0" * 32)
+
+
+def test_startup_keeps_tmp_newer_than_lifespan_start(tmp_path, monkeypatch):
+    """기동 정리는 lifespan 이 잡은 기동 시각보다 앞선 임시 파일만 지운다 — 정리 스레드가 늦게 돌아도 그 사이 업로드는 남는다."""
+    import os
+    import time
+
+    now = time.time()
+    tmp = tmp_path / "tmp"
+    tmp.mkdir(parents=True)
+    old = tmp / "old-upload"
+    old.write_bytes(b"x")
+    os.utime(old, (now - 200, now - 200))
+    fresh = tmp / "uploading"  # 기동(now - 100) 뒤, 정리 스레드가 돌기 전에 들어온 업로드
+    fresh.write_bytes(b"x")
+    os.utime(fresh, (now - 50, now - 50))
+    import types
+
+    import app.main as main_mod
+
+    # lifespan 이 기동 시각을 now - 100 으로 잡게 한다(정리 스레드가 늦게 돌아도 그 시각이 기준이어야 한다).
+    monkeypatch.setattr(main_mod, "time", types.SimpleNamespace(time=lambda: now - 100))
+    app = create_app(make_settings(tmp_path), start_runner=False)
+    with TestClient(app) as c:
+        assert c.app.state.first_purge.wait(5)
+        assert not old.exists()
+        assert fresh.exists()
+
+
 def test_startup_clears_tmp(tmp_path):
     leftover = tmp_path / "tmp" / "old-upload"
     leftover.parent.mkdir(parents=True)
