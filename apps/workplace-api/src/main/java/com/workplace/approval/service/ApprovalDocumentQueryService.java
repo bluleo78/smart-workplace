@@ -13,7 +13,6 @@ import com.workplace.approval.dto.ApprovalDocumentPage;
 import com.workplace.approval.dto.ApprovalDocumentSummary;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.jooq.tables.ApprovalLineStep;
-import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -152,9 +151,5 @@ public class ApprovalDocumentQueryService {
             .where(st.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
             .and(st.USER_ID.eq(userId))
             .and(st.STATE.in(Arrays.stream(states).map(Enum::name).toList())));
-  }
-
-  private static java.time.Instant toInstant(OffsetDateTime t) {
-    return t == null ? null : t.toInstant();
   }
 }

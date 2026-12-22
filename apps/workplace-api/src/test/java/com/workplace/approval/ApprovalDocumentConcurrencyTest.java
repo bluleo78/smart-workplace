@@ -169,6 +169,47 @@ class ApprovalDocumentConcurrencyTest extends IntegrationTestBase {
     }
   }
 
+  @Test
+  void 재기안을_동시에_두_번_보내면_하나만_만들어진다() throws Exception {
+    long id = submittedDocument();
+    MvcResult rejected =
+        mvc.perform(
+                post(DOCS + "/" + id + "/reject")
+                    .header("Authorization", bearer(approver))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(om.writeValueAsString(Map.of("version", 1, "comment", "다시"))))
+            .andReturn();
+    assertThat(rejected.getResponse().getStatus()).isEqualTo(200);
+
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch go = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<MvcResult> first = pool.submit(racer(ready, go, id, "redraft", drafter));
+      Future<MvcResult> second = pool.submit(racer(ready, go, id, "redraft", drafter));
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      go.countDown();
+      int firstStatus = first.get(30, TimeUnit.SECONDS).getResponse().getStatus();
+      int secondStatus = second.get(30, TimeUnit.SECONDS).getResponse().getStatus();
+
+      // 원문서 행 잠금으로 줄을 서 뒤 요청은 앞이 만든 재기안을 보고 409 — 임시 저장은 하나만.
+      assertThat(List.of(firstStatus, secondStatus)).containsExactlyInAnyOrder(201, 409);
+      int redrafts =
+          callInTenant(
+              1L,
+              () ->
+                  baseDsl
+                      .selectCount()
+                      .from(APPROVAL_DOCUMENT)
+                      .where(APPROVAL_DOCUMENT.SOURCE_DOCUMENT_ID.eq(id))
+                      .fetchOne(0, int.class));
+      assertThat(redrafts).isEqualTo(1);
+    } finally {
+      pool.shutdownNow();
+      pool.awaitTermination(30, TimeUnit.SECONDS);
+    }
+  }
+
   /** 두 스레드가 모두 준비된 뒤 같은 신호로 같은 version(1)의 처리를 보낸다. */
   private Callable<MvcResult> racer(
       CountDownLatch ready, CountDownLatch go, long id, String action, long caller) {

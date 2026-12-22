@@ -311,6 +311,80 @@ class ApprovalDocumentSubmitApiTest extends IntegrationTestBase {
   }
 
   @Test
+  void 양식을_바꿔_상신하면_임시_저장된_칸_값을_새_양식에_쓰지_않는다() throws Exception {
+    // 옛 양식과 같은 키(memo)의 필수 칸을 가진 새 양식 — 저장된 값을 그대로 쓰면 필수 검사를 통과해 버린다.
+    long other =
+        formRepository
+            .insert(
+                drafter,
+                "다른 양식",
+                "",
+                "",
+                List.of(new FormField("memo", "사유", FieldType.TEXT, true, List.of(), "")),
+                new DefaultLine(true, List.of()),
+                true,
+                98)
+            .id();
+    long id = draft(step("APPROVAL", a));
+    Map<String, Object> req = version(0);
+    req.put("formId", other);
+    call(post(DOCS + "/" + id + "/submit").content(om.writeValueAsString(req)), drafter)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("필수 칸을 입력해 주세요")));
+
+    // 새 양식의 값을 함께 보내면 상신되고, 문서의 양식·칸 값은 새 것이다.
+    req.put("fieldValues", Map.of("memo", "새 사유"));
+    call(post(DOCS + "/" + id + "/submit").content(om.writeValueAsString(req)), drafter)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.formId").value(other))
+        .andExpect(jsonPath("$.fieldValues.memo").value("새 사유"));
+
+    // 양식이 그대로면(같은 id) 저장된 값을 쓴다.
+    long same = draft(step("APPROVAL", a));
+    Map<String, Object> sameReq = version(0);
+    sameReq.put("formId", formId);
+    call(post(DOCS + "/" + same + "/submit").content(om.writeValueAsString(sameReq)), drafter)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.fieldValues.memo").value("메모값"));
+  }
+
+  @Test
+  void 꺼진_양식의_임시_저장은_고칠_수_있고_상신_단추는_없다() throws Exception {
+    long id = draft(step("APPROVAL", a));
+    ApprovalForm form = formRepository.findById(formId).orElseThrow();
+    formRepository.update(
+        drafter,
+        formId,
+        form.version(),
+        form.name(),
+        "",
+        "",
+        form.fields(),
+        form.defaultLine(),
+        false,
+        form.sortOrder());
+
+    call(get(DOCS + "/" + id), drafter)
+        .andExpect(jsonPath("$.myActions.length()").value(2))
+        .andExpect(jsonPath("$.myActions[0]").value("EDIT"))
+        .andExpect(jsonPath("$.myActions[1]").value("DELETE"));
+
+    // 같은 양식 id 를 함께 보내도(화면은 늘 보낸다) 고치기는 된다 — 양식을 바꾸지 않았으니 켜짐 여부를 보지 않는다.
+    Map<String, Object> edit = version(0);
+    edit.put("formId", formId);
+    edit.put("title", "고친 제목");
+    call(put(DOCS + "/" + id).content(om.writeValueAsString(edit)), drafter)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.title").value("고친 제목"))
+        .andExpect(jsonPath("$.fieldValues.memo").value("메모값"));
+
+    // 상신은 여전히 400 — 꺼진 양식으로는 새 문서를 내지 않는다.
+    call(post(DOCS + "/" + id + "/submit").content(om.writeValueAsString(version(1))), drafter)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("사용하지 않는 양식입니다"));
+  }
+
+  @Test
   void version_없거나_낡으면_400_409() throws Exception {
     long id = draft(step("APPROVAL", a));
     call(post(DOCS + "/" + id + "/submit").content("{}"), drafter)

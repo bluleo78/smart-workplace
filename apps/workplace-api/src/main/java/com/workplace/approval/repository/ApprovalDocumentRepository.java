@@ -268,6 +268,27 @@ public class ApprovalDocumentRepository {
         .fetchOne(APPROVAL_DOCUMENT.ID);
   }
 
+  /**
+   * 원문서 행 잠금(SELECT … FOR UPDATE) — 재기안처럼 원문서 행을 바꾸지 않는 쓰기가 같은 문서로 동시에 오면 차례로 줄 세운다. 뒤에 온 요청은 앞
+   * 트랜잭션이 끝난 뒤 깨어나 앞이 만든 재기안을 본다(READ COMMITTED 는 문장마다 새로 읽는다).
+   */
+  @Transactional
+  public void lockRow(long id) {
+    dsl.select(APPROVAL_DOCUMENT.ID)
+        .from(APPROVAL_DOCUMENT)
+        .where(APPROVAL_DOCUMENT.ID.eq(id))
+        .forUpdate()
+        .execute();
+  }
+
+  /** 이 문서를 원문서로 둔 재기안이 있는가 — 지운 임시 저장은 행이 없어 세지 않는다. */
+  public boolean hasRedraft(long sourceId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(APPROVAL_DOCUMENT)
+            .where(APPROVAL_DOCUMENT.SOURCE_DOCUMENT_ID.eq(sourceId)));
+  }
+
   /** 처리 이력 한 줄 추가. */
   @Transactional
   public void insertHistory(

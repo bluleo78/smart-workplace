@@ -2,6 +2,7 @@ package com.workplace.approval;
 
 import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -319,6 +320,35 @@ class ApprovalDocumentActionApiTest extends IntegrationTestBase {
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.status").value("DRAFT"))
         .andExpect(jsonPath("$.sourceDocumentId").value(id));
+  }
+
+  @Test
+  void 재기안은_한_번만_되고_그_재기안을_지우면_다시_된다() throws Exception {
+    long id = submitted(step("APPROVAL", a));
+    act(id, "reject", a, 1, "다시").andExpect(status().isOk());
+    call(get(DOCS + "/" + id), drafter).andExpect(jsonPath("$.myActions[0]").value("REDRAFT"));
+
+    long fresh =
+        json(call(post(DOCS + "/" + id + "/redraft"), drafter).andExpect(status().isCreated()))
+            .get("id")
+            .asLong();
+    // 이미 재기안했으면 단추가 사라지고, 다시 보내도(두 번 누름·다른 탭) 409 — 임시 저장이 둘 생기지 않는다.
+    call(get(DOCS + "/" + id), drafter).andExpect(jsonPath("$.myActions.length()").value(0));
+    call(post(DOCS + "/" + id + "/redraft"), drafter)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("지금 상태에서는 할 수 없습니다"));
+    assertThat(
+            dsl.selectCount()
+                .from(APPROVAL_DOCUMENT)
+                .where(APPROVAL_DOCUMENT.SOURCE_DOCUMENT_ID.eq(id))
+                .fetchOne(0, int.class))
+        .isEqualTo(1);
+
+    // 재기안 임시 저장을 지우면 다시 재기안할 수 있다.
+    call(delete(DOCS + "/" + fresh).param("version", "0"), drafter)
+        .andExpect(status().isNoContent());
+    call(get(DOCS + "/" + id), drafter).andExpect(jsonPath("$.myActions[0]").value("REDRAFT"));
+    call(post(DOCS + "/" + id + "/redraft"), drafter).andExpect(status().isCreated());
   }
 
   @Test

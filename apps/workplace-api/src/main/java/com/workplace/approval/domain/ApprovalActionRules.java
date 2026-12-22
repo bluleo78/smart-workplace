@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * 결재 문서의 「누가 어떤 동작을 할 수 있나」 규칙(WP-3190) — 처리 서비스(act)의 검증과 상세의 myActions 가 같은 판정을 쓰도록 한 곳에 둔다. 규칙이
@@ -44,15 +45,28 @@ public final class ApprovalActionRules {
   }
 
   /**
-   * 지금 이 사람(userId)이 문서에서 할 수 있는 동작 이름 목록 — DRAFT 기안자는 EDIT·DELETE·SUBMIT, 차례인 결재자·합의자는 단계 종류에 맞는
-   * 처리 동작, 진행 중 기안자는 (회수 조건이 맞으면) WITHDRAW, 반려·회수된 문서의 기안자는 REDRAFT. 그 밖에는 빈 목록.
+   * 지금 이 사람(userId)이 문서에서 할 수 있는 동작 이름 목록 — DRAFT 기안자는 EDIT·DELETE·SUBMIT(SUBMIT 은 양식이 켜져 있을 때만 —
+   * 꺼진 양식은 상신이 400 이다), 차례인 결재자·합의자는 단계 종류에 맞는 처리 동작, 진행 중 기안자는 (회수 조건이 맞으면) WITHDRAW, 반려·회수된 문서의
+   * 기안자는 (아직 재기안하지 않았으면) REDRAFT. 그 밖에는 빈 목록.
+   *
+   * @param formEnabled 임시 저장의 지금 양식이 켜져 있는가(DRAFT 에서만 쓴다)
+   * @param redrafted 이 문서를 원문서로 둔 재기안이 이미 있는가 — 반려·회수 문서를 기안자가 볼 때만 부른다(조회가 드는 값이라 늦게 묻는다)
    */
   public static List<String> myActions(
-      long userId, long drafterId, DocumentStatus status, Integer currentSeq, List<LineStep> line) {
+      long userId,
+      long drafterId,
+      DocumentStatus status,
+      Integer currentSeq,
+      List<LineStep> line,
+      boolean formEnabled,
+      BooleanSupplier redrafted) {
     List<String> out = new ArrayList<>();
     if (status == DocumentStatus.DRAFT) {
       if (drafterId == userId) {
-        out.addAll(List.of("EDIT", "DELETE", "SUBMIT"));
+        out.addAll(List.of("EDIT", "DELETE"));
+        if (formEnabled) {
+          out.add("SUBMIT");
+        }
       }
       return out;
     }
@@ -69,7 +83,8 @@ public final class ApprovalActionRules {
         out.add("WITHDRAW");
       }
     } else if ((status == DocumentStatus.REJECTED || status == DocumentStatus.WITHDRAWN)
-        && drafterId == userId) {
+        && drafterId == userId
+        && !redrafted.getAsBoolean()) {
       out.add("REDRAFT");
     }
     return out;
