@@ -1,7 +1,7 @@
 // 채널 탐색 모달의 빈 상태(WP-2462) — 검색어 없이 0건이면 「공개 채널이 없습니다.」, 검색어가 있는데 0건이면
 // 검색어를 언급한 「검색 결과가 없습니다」 + 「검색어 지우기」, 공백만 입력하면 검색어 없음으로 보는 것,
 // 「검색어 지우기」가 입력칸을 비우고 전체 목록을 다시 보여 주는 것을 MSW 로 본다.
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -463,5 +463,135 @@ describe('ChannelBrowser 행 이동', () => {
     // 접근 이름은 아이콘·인원 수가 아니라 채널 이름이다 — 이름 span 의 title 이 아니라 글자로 계산돼 정확히 일치해야 한다.
     const link = await screen.findByRole('link', { name: '일반' })
     expect(link).toHaveAttribute('href', '/chat/channels/7')
+  })
+})
+
+// 결과 안내(WP-3260) — 검색어를 바꿔 목록이 달라져도 화면 낭독기는 스스로 읽지 않으므로 화면 밖 live region 에 개수·0건을 알린다.
+describe('ChannelBrowser 결과 안내(WP-3260)', () => {
+  const status = () => screen.getByTestId('channel-browser-result-status')
+  const search = (value: string) => fireEvent.change(screen.getByTestId('channel-browser-search'), { target: { value } })
+  // ResultStatus 는 한 틱 뒤에 문구를 채운다 — 「비어 있다·그대로다」를 단언하기 전에 그 틱을 넘긴다.
+  const tick = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+  const two = [createChannel({ id: 5, name: '일반' }), createChannel({ id: 6, name: '일반-2' })]
+  const one = [createChannel({ id: 5, name: '일반' })]
+
+  test('열었을 때는 영역만 있고 비어 있다', async () => {
+    renderBrowser(discoverHandler([], one))
+    await screen.findByTestId('channel-browser-row-5')
+    await tick()
+
+    expect(status()).toHaveAttribute('role', 'status')
+    expect(status()).toHaveAttribute('aria-live', 'polite')
+    expect(screen.getByTestId('channel-browser')).toContainElement(status())
+    expect(status()).toBeEmptyDOMElement()
+  })
+
+  test('검색 결과가 있으면 개수를 알린다', async () => {
+    renderBrowser(discoverHandler(two, one))
+    await screen.findByTestId('channel-browser-row-5')
+
+    search('일반')
+
+    await waitFor(() => expect(status()).toHaveTextContent('채널 2개'))
+  })
+
+  test('검색 결과가 0건이면 알리고, 지우면 전체 개수를 알린다', async () => {
+    const { user } = renderBrowser(discoverHandler([], one))
+    await screen.findByTestId('channel-browser-row-5')
+
+    search('없는채널')
+    await waitFor(() => expect(status()).toHaveTextContent('검색 결과가 없습니다'))
+    await user.click(screen.getByTestId('channel-browser-clear-search'))
+
+    await waitFor(() => expect(status()).toHaveTextContent('채널 1개'))
+  })
+
+  test('검색어를 지웠는데 공개 채널이 0건이면 알린다', async () => {
+    renderBrowser(discoverHandler(one, []))
+    await screen.findByTestId('channel-browser-empty')
+
+    search('일반')
+    await waitFor(() => expect(status()).toHaveTextContent('채널 1개'))
+    search('')
+
+    await waitFor(() => expect(status()).toHaveTextContent('공개 채널이 없습니다'))
+  })
+
+  test('검색어 뒤에 공백만 더하면 다시 읽지 않는다', async () => {
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, ({ request }) => {
+          const q = new URL(request.url).searchParams.get('q')
+          return HttpResponse.json(q === '일반' ? two : one)
+        }),
+      ],
+    })
+    await screen.findByTestId('channel-browser-row-5')
+    search('일반')
+    await waitFor(() => expect(status()).toHaveTextContent('채널 2개'))
+
+    search('일반 ')
+    // 공백을 더한 검색어의 새 목록(1개)이 보인 뒤에도 문구는 바뀌지 않는다.
+    await waitFor(() => expect(screen.queryByTestId('channel-browser-row-6')).not.toBeInTheDocument())
+    await screen.findByTestId('channel-browser-row-5')
+    await tick()
+
+    expect(status()).toHaveTextContent('채널 2개')
+  })
+
+  test('조회가 실패하면 비워 둔다', async () => {
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, ({ request }) =>
+          new URL(request.url).searchParams.get('q')
+            ? HttpResponse.json({ message: 'boom' }, { status: 500 })
+            : HttpResponse.json(one),
+        ),
+      ],
+    })
+    await screen.findByTestId('channel-browser-row-5')
+
+    search('일반')
+    await screen.findByTestId('channel-browser-error')
+    await tick()
+
+    expect(status()).toBeEmptyDOMElement()
+  })
+
+  test('예전 검색어로 돌아오면 새로 받은 개수를 알린다', async () => {
+    let fullCalls = 0
+    const refetch = gate()
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('q')) return HttpResponse.json(two)
+          fullCalls += 1
+          if (fullCalls === 1) return HttpResponse.json(one)
+          await refetch.promise
+          return HttpResponse.json([...two, createChannel({ id: 7, name: '공지' })])
+        }),
+      ],
+    })
+    await screen.findByTestId('channel-browser-row-5')
+    search('일반')
+    await waitFor(() => expect(status()).toHaveTextContent('채널 2개'))
+
+    // 캐시의 전체 목록(1개)이 낡은 것이 되도록 시계를 훅의 staleTime(5초)보다 앞당긴다.
+    const realNow = Date.now.bind(Date)
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 6_000)
+    try {
+      search('')
+      await waitFor(() => expect(fullCalls).toBe(2))
+      await tick()
+      // 옛 목록이 먼저 보이지만 옛 개수(1개)는 알리지 않는다.
+      expect(screen.queryByTestId('channel-browser-row-6')).not.toBeInTheDocument()
+      expect(screen.getByTestId('channel-browser-row-5')).toBeInTheDocument()
+      expect(status()).toBeEmptyDOMElement()
+
+      refetch.release()
+      await waitFor(() => expect(status()).toHaveTextContent('채널 3개'))
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
