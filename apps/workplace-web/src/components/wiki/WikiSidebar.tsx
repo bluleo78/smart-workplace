@@ -51,6 +51,7 @@ import { parseId } from '@/lib/historyParam'
 import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
+import { pickFocusAfterDelete } from '@/lib/wikiDeleteFocus'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
@@ -407,6 +408,9 @@ export function WikiSidebar({
   // 「더 보기」를 누른 직후 포커스를 옮길 목표(더 보기 key 와 새로 보일 첫 항목) — 다시 그린 뒤 effect 가 소비한다.
   const treeNavRef = useRef<HTMLElement>(null)
   const pendingMoreFocus = useRef<{ key: string; firstNewId: number | null } | null>(null)
+  // 마지막 페이지를 지워 트리가 비었을 때 포커스를 받을 「새 페이지」 단추(WP-3156 리뷰).
+  const newPageButtonRef = useRef<HTMLButtonElement>(null)
+
   // 스페이스 Select 에서 「＋ 새 스페이스」를 골라 다이얼로그를 여는 중인지(WP-2602).
   // Select 는 닫힐 때 트리거로 포커스를 되돌리는데(onCloseAutoFocus), 그 시점이 다이얼로그의 열림 자동 포커스 뒤에 와
   // 입력에 간 포커스를 덮어쓴다 → Tab 이 모달 뒤 화면으로 나간다. 타이머로 순서를 맞추는 대신(B안: 취약)·다이얼로그 쪽에서
@@ -449,6 +453,64 @@ export function WikiSidebar({
     // 트리가 그 단추까지 내려가 방금 펼친 행을 건너뛰기 때문이다(WP-2526 리뷰 후속).
     target?.focus({ preventScroll: true })
   }, [shownLimit])
+  // 트리 영역 안의 행 열기 단추로 포커스를 옮긴다(WP-3156). 스크롤은 건드리지 않는다.
+  // id 가 null(남은 행 없음)이면 트리 영역이 이름 없는 role=none 이라(WP-1774) 화면 읽기가 읽을 이름이 있는 「새 페이지」 단추로,
+  // 대상 행이 접힘·「더 보기」로 DOM 에 없으면 트리 영역 자체로 보낸다.
+  const focusTreeRow = (id: number | null) => {
+    const nav = treeNavRef.current
+    const target =
+      id == null
+        ? newPageButtonRef.current
+        : nav?.querySelector<HTMLElement>(`[data-open-page="${id}"]`)
+    ;(target ?? nav)?.focus({ preventScroll: true })
+  }
+  // 포커스가 떨어졌는지(body·없음) 또는 트리 영역 안인지 — 늦게 온 삭제 결과가 사용자가 옮겨 간 포커스(에디터·다른 스페이스)를 빼앗지 않게 한다(WP-3156 리뷰).
+  const focusIsLost = () => {
+    const active = document.activeElement
+    return active == null || active === document.body || (treeNavRef.current?.contains(active) ?? false)
+  }
+  // 확인창을 연 행 — 취소로 닫히면 그 행의 ⋯ 단추로 포커스를 직접 돌려주고, 확정하면 비워 삭제 결과가 포커스를 정하게 한다(WP-3156).
+  // Radix 기본 복귀는 메뉴 닫힘 복귀 타이머와 확인창 열기 타이머의 순서에 따라 ⋯ 단추 또는 body 로 갈려 확정적이지 않다.
+  const deleteDialogRowId = useRef<number | null>(null)
+  const requestDeletePage = useCallback((id: number) => {
+    deleteDialogRowId.current = id
+    setDeleteTarget(id)
+  }, [])
+  // 삭제 확정 뒤 포커스 목표(WP-3156) — 확인창 닫힘과 삭제 결과 중 늦게 온 쪽이 옮긴다.
+  // 결과가 닫힘 애니메이션보다 먼저 오면 포커스가 아직 닫히는 확인창 안에 있어 옮겨도 확인창이 사라지며 body 로 떨어진다(라이브 검증에서 확인).
+  // target: undefined = 결과 전, null = 남은 행 없음(「새 페이지」 단추), 숫자 = 옮길 행.
+  const deleteFocus = useRef<{ closed: boolean; target?: number | null } | null>(null)
+  // 삭제 결과가 왔을 때 — 확인창이 이미 닫혔으면 바로 옮기고(사용자가 다른 곳으로 옮겼으면 그대로), 아니면 닫힐 때 옮기게 남겨 둔다.
+  const settleDeleteFocus = (target: number | null) => {
+    const pending = deleteFocus.current
+    if (!pending) return
+    if (!pending.closed) {
+      pending.target = target
+      return
+    }
+    deleteFocus.current = null
+    if (focusIsLost()) focusTreeRow(target)
+  }
+  // 확인창이 닫힌 뒤 자동 포커스 — 기본 복귀는 늘 막는다. 취소였으면(연 행이 남아 있으면) 그 행의 ⋯ 단추(없으면 그 행·트리 영역)로,
+  // 확정이었으면 결과가 이미 왔을 때 그 목표로 옮기고, 아직이면 결과가 옮기게 닫혔다고 표시한다.
+  const handleDeleteDialogCloseAutoFocus = (e: Event) => {
+    e.preventDefault()
+    const rowId = deleteDialogRowId.current
+    deleteDialogRowId.current = null
+    if (rowId == null) {
+      const pending = deleteFocus.current
+      if (!pending) return
+      pending.closed = true
+      if (pending.target === undefined) return
+      deleteFocus.current = null
+      focusTreeRow(pending.target)
+      return
+    }
+    const menu = treeNavRef.current?.querySelector<HTMLElement>(`[data-row-menu="${rowId}"]`)
+    if (menu) menu.focus({ preventScroll: true })
+    else focusTreeRow(rowId)
+  }
+
   // 링크 공유 표시(WP-579) — 자기 공유·상위 공유 포함.
   const shareMarks = useMemo(() => treeShareMarks(pages ?? []), [pages])
   // 하위 포함 공유 안팎으로 옮기기 전 확인(WP-579) — 확정하면 move 를 보낸다.
@@ -611,13 +673,21 @@ export function WikiSidebar({
   const stableShowMore = useCallback((key: string) => latest.current.showMore(key), [latest])
 
   // 삭제 확정 — 열려 있던 페이지가 삭제되면 스페이스 루트로 이동.
+  // 포커스(WP-3156): 지운 행이 사라지면 포커스가 body 로 떨어지므로 확정 때 인접 행을 골라 두고 결과가 오면 한 번 옮긴다(settleDeleteFocus).
+  // 훅의 onSuccess 가 트리 재조회를 기다린 뒤 아래 onSuccess 가 불리고, 고른 행은 지운 행이 아니라 지우기 전후 모두 있다.
   const confirmDelete = () => {
     const id = deleteTarget
     setDeleteTarget(null)
+    deleteDialogRowId.current = null
     if (id == null || spaceId == null) return
+    const targetId = pickFocusAfterDelete(flatItems, id)
+    deleteFocus.current = { closed: false }
     deletePage.mutate(id, {
+      // 실패하면 지우려던 행이 그대로 있으니 거기로 돌려준다.
+      onError: () => settleDeleteFocus(id),
       onSuccess: () => {
         if (activePageId === id) navigate(routes.spacePath(spaceId))
+        settleDeleteFocus(targetId)
       },
     })
   }
@@ -925,6 +995,7 @@ export function WikiSidebar({
             <>
               <button
                 type="button"
+                ref={newPageButtonRef}
                 onClick={() => createPage(null)}
                 // WP-2845: 히트 영역 32px(머리 줄 높이는 그대로 — PAGES_HEAD_ICON_BUTTON, WP-2842 선례).
                 className={PAGES_HEAD_ICON_BUTTON}
@@ -1004,8 +1075,9 @@ export function WikiSidebar({
           role={dndItems.length > 0 ? undefined : 'none'}
           ref={treeNavRef}
           data-testid="wiki-tree-nav"
+          tabIndex={-1}
           data-tree-scroller
-          className="min-h-0 flex-1 overflow-y-auto px-1 pb-4"
+          className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 outline-none"
         >
           <DndContext
             sensors={sensors}
@@ -1067,7 +1139,7 @@ export function WikiSidebar({
                       onToggle={stableToggleCollapse}
                       onOpen={stableOpenPage}
                       onAddChild={stableAddSubPage}
-                      onRequestDelete={setDeleteTarget}
+                      onRequestDelete={requestDeletePage}
                       onRequestMove={setMoveTarget}
                       onImportHtmlChild={stablePickHtmlFile}
                       canEdit={canEdit}
@@ -1185,6 +1257,7 @@ export function WikiSidebar({
         pageTitle={flatItems.find((i) => i.id === deleteTarget)?.title ?? ''}
         hasChildren={flatItems.find((i) => i.id === deleteTarget)?.hasChildren ?? false}
         onConfirm={confirmDelete}
+        onCloseAutoFocus={handleDeleteDialogCloseAutoFocus}
       />
     </aside>
   )

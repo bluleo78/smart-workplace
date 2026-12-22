@@ -250,6 +250,8 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={`${label} 페이지 메뉴`}
+              // 삭제 확인창을 취소하면 사이드바가 이 단추로 포커스를 돌려준다(WP-3156).
+              data-row-menu={id}
               onClick={(e) => e.stopPropagation()}
               className="flex size-8 items-center justify-center rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
             >
