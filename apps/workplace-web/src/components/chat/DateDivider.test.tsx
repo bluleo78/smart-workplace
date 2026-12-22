@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { formatChatTimestamp } from '@/pages/projects/components/chat/formatChatTimestamp'
 
 import { DateDivider } from './DateDivider'
+import { UnreadDivider } from './UnreadDivider'
 
 // WP-2046: 날짜로 읽지 못하는 시각이 오면 화면 전체가 깨지지 않고 구분선만 그리지 않는다(당시에는 Intl.format 이 RangeError 를 던졌고, 지금은 라벨을 부품으로 조립한다).
 describe('DateDivider', () => {
@@ -41,5 +42,23 @@ describe('DateDivider — 브라우저가 UTC 시간대일 때', () => {
     render(<DateDivider date={at} />)
     expect(screen.getByTestId('date-divider')).toHaveTextContent('2026년 10월 22일')
     expect(formatChatTimestamp(at, new Date('2026-10-22T16:30:00Z'))).toBe('16:28')
+  })
+})
+
+// WP-3164: 날짜선·미읽음선 글자를 화면 읽기가 읽고, 메시지 목록 안에서는 목록 항목이 된다.
+describe('접근성(WP-3164)', () => {
+  it('날짜선은 접근성 트리에서 숨지 않고, 기본은 목록 항목이 아니다', () => {
+    render(<DateDivider date="2026-06-01T16:00:00Z" />)
+    expect(screen.getByText('2026년 6월 2일')).toBeInTheDocument()
+    expect(screen.getByTestId('date-divider')).not.toHaveAttribute('aria-hidden')
+    expect(screen.queryByRole('listitem')).toBeNull()
+  })
+  it('listItem 이면 날짜선이 목록 항목으로 읽힌다', () => {
+    render(<DateDivider date="2026-06-01T16:00:00Z" listItem />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('2026년 6월 2일')
+  })
+  it('미읽음선은 목록 항목으로 읽힌다', () => {
+    render(<UnreadDivider />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('여기까지 읽음')
   })
 })

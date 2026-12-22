@@ -422,6 +422,9 @@ export function MessageRow({
         // 메시지 링크(?message)의 진입 앵커 — useStickToBottom 이 id 로 찾는다(WP-1236).
         id={messageDomId(m.id)}
         data-testid={`message-${m.id}`}
+        // WP-3164: 목록(MessageList)의 직계 항목 — 화면 읽기가 메시지를 항목 단위로 오간다.
+        // 날짜선·미읽음선·캐치업 카드도 같은 목록의 항목이라 읽히는 항목 수에는 구분선이 함께 센다(설계가 받아들인 대가).
+        role="listitem"
         data-pending={isPending ? 'true' : undefined}
         data-group-start={startsGroup ? 'true' : 'false'}
         data-own={isOwn ? 'true' : 'false'}
