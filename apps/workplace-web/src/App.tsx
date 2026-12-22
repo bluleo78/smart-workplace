@@ -59,7 +59,7 @@ const [IssueDetailPage, loadIssueDetailPage] = preloadableLazy(() => import('./p
 const MyTasksPage = lazy(() => import('./pages/me/MyTasksPage'))
 const MyTasksIndexRedirect = lazy(() => import('./pages/me/MyTasksIndexRedirect'))
 const AiDelegatedTasksPage = lazy(() => import('./pages/me/AiDelegatedTasksPage'))
-const AllIssuesPage = lazy(() => import('./pages/issues/AllIssuesPage'))
+const [AllIssuesPage, loadAllIssuesPage] = preloadableLazy(() => import('./pages/issues/AllIssuesPage'))
 const SavedViewOpenPage = lazy(() => import('./pages/views/SavedViewOpenPage'))
 const [ChatModuleLayout, loadChatLayout] = preloadableLazy(
   () => import('./components/chat/ChatModuleLayout'),
@@ -245,6 +245,7 @@ function preloadInitialRoute(): (() => void) | undefined {
     projectTabs: loadProjectTabsLayout,
     projectIssues: loadProjectIssuesPage,
     projectList: loadProjectListPage,
+    allIssues: loadAllIssuesPage,
     issueDetail: loadIssueDetailPage,
     home: loadHomePage,
     mailLayout: loadMailLayout,
