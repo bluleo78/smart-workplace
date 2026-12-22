@@ -46,7 +46,9 @@ const hit = (targetId: number, name: string, groupPath: string[]): UserGroupMemb
   targetType: 'MEMBER', targetId, name, email: null, title: null, organization: null, groupId: 7, groupPath,
 })
 
-for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+// 1440 폭은 높이 1400 — 펼친 구성원 줄을 화면에 맞추면 아래 사람 행이 900px 세로 범위 밖에 놓여(macOS 글꼴 높이) 「제거」 ratio 1 이 0 이 됐다.
+// 이 단언이 지키는 것은 가로로 밀리지 않음이라 세로 여유만 준다(위 「조직 행」 테스트와 같은 까닭, WP-3183).
+for (const viewport of [{ width: 1440, height: 1400 }, { width: 390, height: 844 }]) {
   test.describe(`조직 펼침 줄 ${viewport.width}px`, () => {
     test.use({ viewport })
 

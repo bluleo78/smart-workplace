@@ -1754,7 +1754,8 @@ test('workflowYamlEditor_koreanIme_doesNotBreakOrDuplicate', { tag: '@input' }, 
   const editor = yamlEditor(page)
   await expect(editor).toBeVisible()
   await editor.click()
-  await page.keyboard.press('Control+A')
+  // CodeMirror 는 전체 선택·찾기를 Mod(macOS Cmd, 그 밖 Ctrl)에 묶는다 — ControlOrMeta 로 두 환경에서 같은 키를 누른다(WP-3183).
+  await page.keyboard.press('ControlOrMeta+A')
   await page.keyboard.press('Delete')
   await expect.poll(() => readEditorValue(page)).toBe('')
 
@@ -1782,7 +1783,7 @@ test('workflowYamlEditor_ctrlF_findsOffscreenLine', { tag: '@input' }, async ({ 
   await expect(editor).toBeVisible()
   expect((await readEditorValue(page)).split('\n')).toHaveLength(1154)
   await editor.click()
-  await page.keyboard.press('Control+F')
+  await page.keyboard.press('ControlOrMeta+F')
   const search = page.locator('.cm-search')
   await expect(search).toBeVisible()
   const field = search.locator('input[name="search"]')
@@ -1812,7 +1813,7 @@ test.describe('YAML 편집기 찾기 창 터치 글자 크기(거친 포인터)'
     const editor = yamlEditor(page)
     await expect(editor).toBeVisible()
     await editor.click()
-    await page.keyboard.press('Control+F')
+    await page.keyboard.press('ControlOrMeta+F')
     const fields = page.locator('.cm-search .cm-textfield')
     await expect(fields.first()).toBeVisible()
     const sizes = await fields.evaluateAll((nodes) => nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)))
