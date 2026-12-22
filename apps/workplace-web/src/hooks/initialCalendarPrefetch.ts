@@ -40,7 +40,6 @@ export function startInitialCalendarPrefetch(
   // 모바일 판정은 페이지(useIsMobile)와 같은 스냅숏으로 읽는다 — 실시간 값(get)은 폭 경계를 넘는 순간 갈려 키가 어긋날 수 있다
   const { pathname = window.location.pathname, now = new Date(), mobile = mobileWidthStore.getSnapshot() } = opts
   if (!CALENDAR_ROOT_PATH.test(pathname)) return undefined
-  done = true
   const view = initialCalendarView(owner, mobile)
   const ranges = calendarQueryRanges(view, startOfDay(now), mobile)
   // 아무도 보기 전에 실패로 끝났으면 실패 캐시를 지운다 — 남겨 두면 나중에 마운트한 페이지가 오류 상태로 시작한다.
@@ -56,6 +55,9 @@ export function startInitialCalendarPrefetch(
     holidaysQueryOptions(ranges.holidays.from, ranges.holidays.to),
     ...(ranges.events ? [calendarEventsQueryOptions(ranges.events.from, ranges.events.to)] : []),
   ]
+  // 동기 구간(보기·범위 계산·쿼리 옵션 구성)이 던졌을 땐 표시를 세우지 않는다 — 세우면 그 문서에서 다시 시도하지 못한다(WP-3236 리뷰 후속).
+  // 그래서 요청을 보내기 직전, 동기 구간이 모두 끝난 뒤에 세운다.
+  done = true
   return Promise.all(
     queries.map((query) =>
       queryClient.prefetchQuery(query as Parameters<QueryClient['prefetchQuery']>[0]).then(() => cleanup(query.queryKey)),

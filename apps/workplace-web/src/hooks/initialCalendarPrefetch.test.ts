@@ -8,6 +8,7 @@ import { calendarTagsApi } from '@/api/calendarTags'
 import { holidayApi } from '@/api/holidays'
 import { saveLastView } from '@/lib/calendar'
 
+import * as calendarInitialRange from './calendarInitialRange'
 import { calendarQueryRanges } from './calendarInitialRange'
 import { resetInitialCalendarPrefetchForTest, startInitialCalendarPrefetch } from './initialCalendarPrefetch'
 import { calendarKeys } from './queries/calendarKeys'
@@ -82,6 +83,22 @@ describe('startInitialCalendarPrefetch', () => {
     startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })
     await vi.waitFor(() => expect(calendarTagsApi.list).toHaveBeenCalledTimes(1))
     expect(calendarApi.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('범위 계산이 한 번 던져도 그 호출만 던지고 같은 문서의 다음 호출은 요청한다 (WP-3236 리뷰 후속)', async () => {
+    const spy = vi.spyOn(calendarInitialRange, 'initialCalendarView').mockImplementationOnce(() => {
+      throw new Error('저장된 보기 깨짐')
+    })
+    try {
+      const client = newClient()
+      expect(() => startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })).toThrow('저장된 보기 깨짐')
+      const p = startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })
+      expect(p).toBeInstanceOf(Promise)
+      await p
+      expect(calendarTagsApi.list).toHaveBeenCalledTimes(1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('/mail 호출은 소비되지 않아 뒤의 /calendar 호출은 요청한다', async () => {
