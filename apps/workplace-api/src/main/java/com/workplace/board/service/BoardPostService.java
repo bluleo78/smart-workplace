@@ -201,12 +201,14 @@ public class BoardPostService {
     }
     if (noticeChanged) {
       posts.updateNotice(postId, notice.mustReadUntil(), notice.pinnedUntil());
-      // 필독을 켜면(날짜를 새로 넣거나 바꾸면) 고친 사람이 아니라 글쓴이가 확인된 것으로 둔다.
-      Long authorId = access.post().authorId();
-      if (authorId != null
-          && notice.mustReadUntil() != null
-          && !notice.mustReadUntil().equals(stored.mustReadUntil())) {
-        confirmations.confirm(postId, authorId);
+      if (startsNewRound(stored.mustReadUntil(), notice.mustReadUntil())) {
+        // 새 회차는 모두 다시 확인한다. 고친 사람이 아니라 글쓴이가 확인된 것으로 시작한다. 다시 알린 날은 남긴다 — 지우면 껐다 켜기를
+        // 되풀이해 하루에 몇 번이고 보낼 수 있다.
+        confirmations.clear(postId);
+        Long authorId = access.post().authorId();
+        if (authorId != null) {
+          confirmations.confirm(postId, authorId);
+        }
       }
     }
     if (contentChanged) {
@@ -217,6 +219,16 @@ public class BoardPostService {
       images.sync(access.board().id(), postId, userId, request.body());
     }
     return detail(postId, access.board(), userId);
+  }
+
+  /**
+   * 필독을 새로 요청하는 저장인가 — 꺼져 있었거나 기간이 끝난 필독을 다시 켤 때다. 필독 중에 끝 날짜만 옮기는 것은 같은 요청의 기간을 고친 것이라 이미 확인한 사람에게
+   * 다시 묻지 않는다.
+   */
+  private static boolean startsNewRound(LocalDate before, LocalDate after) {
+    return after != null
+        && !after.equals(before)
+        && (before == null || before.isBefore(BoardDates.today()));
   }
 
   /** 필독·고정 날짜는 바뀔 때만 확인한다 — 켜려면 게시판 기능이 켜져 있고 오늘(KST) 이후여야 한다. 끄는 것은 늘 된다(WP-3167). */

@@ -38,6 +38,13 @@ public class BoardConfirmationRepository {
         .execute();
   }
 
+  /** 글의 확인을 모두 지운다 — 필독을 새 회차로 다시 켤 때. */
+  public void clear(long postId) {
+    dsl.deleteFrom(BOARD_POST_CONFIRMATION)
+        .where(BOARD_POST_CONFIRMATION.POST_ID.eq(postId))
+        .execute();
+  }
+
   /** 그 사람의 확인 시각. 확인한 적이 없으면 empty. */
   public Optional<OffsetDateTime> confirmedAt(long postId, long userId) {
     return dsl.select(BOARD_POST_CONFIRMATION.CONFIRMED_AT)

@@ -100,6 +100,34 @@ class BoardMustReadApiTest extends IntegrationTestBase {
     assertThat(after.get("mustReadEnabled").asBoolean()).isTrue();
   }
 
+  /** 읽음 현황은 필독에 딸린 기능이다 — 필독이 꺼진 채로는 켜지지 않고, 필독을 끄면 함께 꺼진다. */
+  @Test
+  void read_status_cannot_be_on_without_must_read() throws Exception {
+    long creator = manager(baseDsl);
+    Map<String, Object> request = boardRequest();
+    request.put("adminUserIds", List.of(creator));
+    request.put("readStatusEnabled", true);
+    JsonNode created = body(call(creator, post("/api/v1/boards"), request), 201);
+    assertThat(created.get("readStatusEnabled").asBoolean()).isFalse();
+    String url = "/api/v1/boards/" + created.get("id").asLong();
+
+    request.put("version", 0);
+    JsonNode still = body(call(creator, put(url), request), 200);
+    assertThat(still.get("readStatusEnabled").asBoolean()).isFalse();
+
+    request.put("mustReadEnabled", true);
+    request.put("version", 1);
+    JsonNode both = body(call(creator, put(url), request), 200);
+    assertThat(both.get("readStatusEnabled").asBoolean()).isTrue();
+
+    // 필독만 끄고 읽음 현황은 보내지 않아도(옛 클라이언트) 함께 꺼진다.
+    request.remove("readStatusEnabled");
+    request.put("mustReadEnabled", false);
+    request.put("version", 2);
+    JsonNode off = body(call(creator, put(url), request), 200);
+    assertThat(off.get("readStatusEnabled").asBoolean()).isFalse();
+  }
+
   /** 만들 때 세 기능을 모두 켜면 따로 읽어도 켜져 있다. */
   @Test
   void board_created_with_all_features_reads_back_on() throws Exception {
@@ -389,6 +417,43 @@ class BoardMustReadApiTest extends IntegrationTestBase {
     assertThat(confirmed(later)).containsExactly(author);
   }
 
+  /** 기간이 끝났거나 꺼진 필독을 다시 켜면 새 요청이라 모두 다시 확인하고, 필독 중에 끝 날짜만 옮기면 확인이 남는다. */
+  @Test
+  void reopening_asks_everyone_again_but_moving_the_end_date_does_not() throws Exception {
+    long author = human(baseDsl);
+    long reader = human(baseDsl);
+    long boardId = featureBoard(author);
+    member(baseDsl, boardId, reader);
+    long id = write(author, boardId, notice(today(), null));
+    call(reader, post(one(id) + "/confirm")).andExpect(status().isNoContent());
+
+    // 필독 중에 늘리거나 줄인다.
+    call(author, put(one(id)), edit("글", 0, notice(today().plusDays(3), null)))
+        .andExpect(status().isOk());
+    call(author, put(one(id)), edit("글", 1, notice(today(), null))).andExpect(status().isOk());
+    assertThat(confirmed(id)).containsExactlyInAnyOrder(author, reader);
+    assertThat(ids(mustRead(reader))).isEmpty();
+
+    // 끝난 뒤 내용만 고치면 확인은 그대로다.
+    until(id, today().minusDays(1), null);
+    call(author, put(one(id)), edit("고친 글", 2, notice(today().minusDays(1), null)))
+        .andExpect(status().isOk());
+    assertThat(confirmed(id)).containsExactlyInAnyOrder(author, reader);
+
+    // 끝난 필독을 다시 켠다.
+    call(author, put(one(id)), edit("고친 글", 3, notice(today(), null))).andExpect(status().isOk());
+    assertThat(confirmed(id)).containsExactly(author);
+    assertThat(ids(mustRead(reader))).containsExactly(id);
+    assertThat(detail(reader, id).get("canConfirm").asBoolean()).isTrue();
+    assertThat(detail(author, id).get("readCount").asInt()).isEqualTo(1);
+
+    // 껐다가 다시 켜도 같다.
+    call(reader, post(one(id) + "/confirm")).andExpect(status().isNoContent());
+    call(author, put(one(id)), edit("고친 글", 4, notice(null, null))).andExpect(status().isOk());
+    call(author, put(one(id)), edit("고친 글", 5, notice(today(), null))).andExpect(status().isOk());
+    assertThat(confirmed(id)).containsExactly(author);
+  }
+
   @Test
   void confirm_is_idempotent_and_leaves_the_must_read_list() throws Exception {
     long author = human(baseDsl);
@@ -594,6 +659,16 @@ class BoardMustReadApiTest extends IntegrationTestBase {
     assertThat(detail.get("targetCount").isNull()).isTrue();
     JsonNode row = body(call(author, get(posts(boardId))), 200).get("content").get(0);
     assertThat(row.get("targetCount").isNull()).isTrue();
+
+    // 필독을 끈 게시판은 읽음 현황 값이 켜진 채 남아 있어도 열리지 않는다.
+    features(boardId, false, true, true);
+    call(author, get(one(id) + "/read-status")).andExpect(status().isForbidden());
+    assertThat(detail(author, id).get("canViewReadStatus").asBoolean()).isFalse();
+    assertThat(detail(author, id).get("readCount").isNull()).isTrue();
+    JsonNode hidden = body(call(author, get(posts(boardId))), 200).get("content");
+    hidden.forEach(r -> assertThat(r.get("readCount").isNull()).isTrue());
+    JsonNode settings = body(call(author, get("/api/v1/boards/" + boardId)), 200);
+    assertThat(settings.get("readStatusEnabled").asBoolean()).isFalse();
   }
 
   @Test

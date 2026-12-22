@@ -148,11 +148,30 @@ class BoardReminderTest extends IntegrationTestBase {
         itemOff, NotificationSettingItem.BOARD_MUST_READ_REMINDER, NotificationActor.HUMAN, false);
     long postId = mustReadPost(boardId, author, "점검 안내");
 
-    // 대상 수는 설정과 무관하다 — 설정은 알림을 만들 때 거른다.
-    assertThat(body(remind(author, postId), 200).get("recipientCount").asInt()).isEqualTo(3);
+    // 알림이 실제로 갈 사람만 센다.
+    assertThat(body(remind(author, postId), 200).get("recipientCount").asInt()).isEqualTo(1);
     deliver();
 
     assertThat(recipients(postId)).containsExactly(on);
+  }
+
+  /** 안 읽은 사람이 모두 알림을 껐으면 보낼 사람이 없다 — 400 이고 하루치를 쓰지 않으며, 현황도 보낼 수 없다고 알린다. */
+  @Test
+  void everyone_turned_off_is_rejected_without_spending_the_day() throws Exception {
+    long author = human(baseDsl);
+    long boardId = mustReadBoard(author);
+    long off = human(baseDsl);
+    member(baseDsl, boardId, off);
+    long postId = mustReadPost(boardId, author, "점검 안내");
+    assertThat(readStatus.readStatus(postId, author).canRemind()).isTrue();
+
+    settings.upsertCell(
+        off, NotificationSettingItem.BOARD_MUST_READ_REMINDER, NotificationActor.HUMAN, false);
+
+    assertThat(readStatus.readStatus(postId, author).canRemind()).isFalse();
+    body(remind(author, postId), 400);
+    assertThat(lastRemindedOn(postId)).isNull();
+    assertThat(reminded()).isEmpty();
   }
 
   @Test
@@ -177,6 +196,26 @@ class BoardReminderTest extends IntegrationTestBase {
     body(remind(author, postId), 200);
     assertThat(lastRemindedOn(postId)).isEqualTo(today());
     assertThat(reminded()).hasSize(2);
+  }
+
+  /** 하루 한 번은 필독을 껐다가 다시 켜 새로 요청해도 그대로다 — 되풀이해 몇 번이고 보낼 수 없게. 다음 날에는 보낼 수 있다. */
+  @Test
+  void reopening_on_the_same_day_keeps_the_daily_limit() throws Exception {
+    long author = human(baseDsl);
+    long boardId = mustReadBoard(author);
+    member(baseDsl, boardId, human(baseDsl));
+    long postId = mustReadPost(boardId, author, "점검 안내");
+    body(remind(author, postId), 200);
+
+    saveMustRead(postId, author, 0L, null);
+    saveMustRead(postId, author, 1L, today());
+
+    body(remind(author, postId), 409);
+    assertThat(readStatus.readStatus(postId, author).canRemind()).isFalse();
+    assertThat(reminded()).hasSize(1);
+
+    lastReminded(postId, today().minusDays(1));
+    body(remind(author, postId), 200);
   }
 
   @Test
@@ -441,6 +480,14 @@ class BoardReminderTest extends IntegrationTestBase {
         .set(BOARD_POST_CONFIRMATION.USER_ID, authorId)
         .execute();
     return postId;
+  }
+
+  /** 필독 끝 날짜만 바꿔 저장한다. */
+  private void saveMustRead(long postId, long author, long version, LocalDate until) {
+    posts.update(
+        postId,
+        author,
+        new SavePostRequest("점검 안내", "본문", null, version, new PostNotice(until, null)));
   }
 
   private int mustReadEnabled(long boardId, boolean enabled) {

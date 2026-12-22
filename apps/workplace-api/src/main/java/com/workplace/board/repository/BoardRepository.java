@@ -127,7 +127,8 @@ public class BoardRepository {
         r.get(BOARD.COMMENTS_ENABLED),
         r.get(BOARD.LIST_LAYOUT),
         r.get(BOARD.MUST_READ_ENABLED),
-        r.get(BOARD.READ_STATUS_ENABLED),
+        // 읽음 현황은 필독에 딸린 기능이다 — 이 규칙 전에 저장된 「필독 끔·현황 켬」 행도 꺼진 것으로 읽는다.
+        r.get(BOARD.MUST_READ_ENABLED) && r.get(BOARD.READ_STATUS_ENABLED),
         r.get(BOARD.PIN_ENABLED),
         Boolean.TRUE.equals(r.get(CAN_MANAGE)),
         Boolean.TRUE.equals(r.get(CAN_WRITE)),
@@ -170,8 +171,9 @@ public class BoardRepository {
         .isPresent();
   }
 
-  /** 게시판 행을 만든다. 지정 대상·관리자는 {@link #replaceTargets} 로. */
+  /** 게시판 행을 만든다. 지정 대상·관리자는 {@link #replaceTargets} 로. 읽음 현황은 필독을 켠 게시판만 켤 수 있다. */
   public long insert(SaveBoardRequest req, Long departmentId, long createdBy) {
+    boolean mustRead = Boolean.TRUE.equals(req.mustReadEnabled());
     return dsl.insertInto(BOARD)
         .set(BOARD.NAME, req.name())
         .set(BOARD.DESCRIPTION, req.description())
@@ -180,8 +182,8 @@ public class BoardRepository {
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
         .set(BOARD.LIST_LAYOUT, req.listLayout() == null ? "TABLE" : req.listLayout())
-        .set(BOARD.MUST_READ_ENABLED, Boolean.TRUE.equals(req.mustReadEnabled()))
-        .set(BOARD.READ_STATUS_ENABLED, Boolean.TRUE.equals(req.readStatusEnabled()))
+        .set(BOARD.MUST_READ_ENABLED, mustRead)
+        .set(BOARD.READ_STATUS_ENABLED, mustRead && Boolean.TRUE.equals(req.readStatusEnabled()))
         .set(BOARD.PIN_ENABLED, Boolean.TRUE.equals(req.pinEnabled()))
         .set(BOARD.CREATED_BY, createdBy)
         .returning(BOARD.ID)
@@ -191,9 +193,12 @@ public class BoardRepository {
 
   /**
    * 게시판 설정을 덮어쓰고 version 을 올린다. version 은 설정 저장만 올린다 — 글 번호·글 쓰기·알림 끄기는 올리지 않는다. 목록 모양과 글 기능
-   * 값(WP-3167)이 null 이면(옛 클라이언트) current(잠근 뒤 읽은 행)의 값을 둔다.
+   * 값(WP-3167)이 null 이면(옛 클라이언트) current(잠근 뒤 읽은 행)의 값을 둔다. 필독을 끄면 읽음 현황도 함께 꺼진다.
    */
   public void update(long boardId, SaveBoardRequest req, Long departmentId, BoardRow current) {
+    boolean mustRead = Objects.requireNonNullElse(req.mustReadEnabled(), current.mustReadEnabled());
+    boolean readStatus =
+        Objects.requireNonNullElse(req.readStatusEnabled(), current.readStatusEnabled());
     dsl.update(BOARD)
         .set(BOARD.NAME, req.name())
         .set(BOARD.DESCRIPTION, req.description())
@@ -202,12 +207,8 @@ public class BoardRepository {
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
         .set(BOARD.LIST_LAYOUT, Objects.requireNonNullElse(req.listLayout(), current.listLayout()))
-        .set(
-            BOARD.MUST_READ_ENABLED,
-            Objects.requireNonNullElse(req.mustReadEnabled(), current.mustReadEnabled()))
-        .set(
-            BOARD.READ_STATUS_ENABLED,
-            Objects.requireNonNullElse(req.readStatusEnabled(), current.readStatusEnabled()))
+        .set(BOARD.MUST_READ_ENABLED, mustRead)
+        .set(BOARD.READ_STATUS_ENABLED, mustRead && readStatus)
         .set(BOARD.PIN_ENABLED, Objects.requireNonNullElse(req.pinEnabled(), current.pinEnabled()))
         .set(BOARD.VERSION, BOARD.VERSION.plus(1))
         .set(BOARD.UPDATED_AT, OffsetDateTime.now())

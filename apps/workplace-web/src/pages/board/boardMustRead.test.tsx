@@ -365,6 +365,7 @@ describe('목록의 필독·고정 표시', () => {
     renderScreen(ui, { path: '/board/1', handlers })
     const table = await screen.findByRole('table', { name: '게시글 목록' })
     const [, first, second] = within(table).getAllByRole('row')
+    expect(within(table).getByRole('columnheader', { name: '조회·읽음' })).toBeInTheDocument()
     const cells = within(first).getAllByRole('cell')
     expect(within(cells[0]).getByText('상단 고정')).toHaveClass('sr-only')
     expect(cells[0]).not.toHaveTextContent('5')
@@ -376,6 +377,15 @@ describe('목록의 필독·고정 표시', () => {
     expect(plain[1]).not.toHaveTextContent('필독')
     expect(plain[4]).toHaveTextContent('32')
     expect(plain[4]).not.toHaveTextContent('읽음')
+  })
+
+  test('읽음 수가 있는 글이 없으면 머리글은 「조회」다', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: [handlers[0], http.get('/api/v1/boards/1/posts', () => HttpResponse.json(createPostPage([rows[1]])))],
+    })
+    const table = await screen.findByRole('table', { name: '게시글 목록' })
+    expect(within(table).getByRole('columnheader', { name: '조회' })).toBeInTheDocument()
   })
 })
 

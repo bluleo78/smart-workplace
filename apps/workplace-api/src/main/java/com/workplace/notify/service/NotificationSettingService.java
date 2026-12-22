@@ -1,5 +1,6 @@
 package com.workplace.notify.service;
 
+import com.workplace.global.share.MustReadReminderPort;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.notify.dto.NotificationActor;
 import com.workplace.notify.dto.NotificationApp;
@@ -32,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-public class NotificationSettingService {
+public class NotificationSettingService implements MustReadReminderPort {
 
   private final NotificationSettingRepository repo;
   private final NotificationRepository notifications;
@@ -127,6 +128,13 @@ public class NotificationSettingService {
                 UserKind.isAgent(kinds.get(id))
                     || (!appOff.contains(id) && values.getOrDefault(id, def)))
         .toList();
+  }
+
+  /** 게시판 앱이나 「필독 확인 요청」 줄을 끈 사람을 뺀다(WP-3167). */
+  @Override
+  @Transactional(readOnly = true)
+  public List<Long> remindable(List<Long> userIds, long senderId) {
+    return filterRecipients(userIds, NotificationSettingItem.BOARD_MUST_READ_REMINDER, senderId);
   }
 
   /** 칸이 있으면 저장값 또는 기본값, 없으면 null. */
