@@ -1,4 +1,4 @@
-// 빠른 필터 줄 직접 만든 단추의 포커스 링(WP-2470) — shadcn Button 은 키보드 포커스에 3px 링(ring-[3px] ring-ring/50)을 그리는데,
+// 빠른 필터 줄 직접 만든 단추의 포커스 링(WP-2470) — shadcn Button 은 키보드 포커스에 3px 링(ring-[3px] ring-ring — 알파 없음, WP-3186)을 그리는데,
 // QuickFilterBar 의 직접 만든 <button> 들은 이게 없어 브라우저 기본 1px outline 이 남아 같은 줄의 다른 단추와 포커스 모양이 달랐다.
 // jsdom 은 링을 그리지 않으니(box-shadow 계산 불가) 링을 만드는 클래스가 단추에 붙었는지로 판정한다.
 import { screen } from '@testing-library/react'
