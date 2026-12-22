@@ -36,7 +36,7 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/projects/WP/notes')).toEqual(['projectTabs'])
     expect(selectRoutePreloads('/projects/WP/notes/5')).toEqual(['projectTabs'])
     expect(selectRoutePreloads('/projects/WP/versions')).toEqual(['projectTabs'])
-    expect(selectRoutePreloads('/projects/WP/workflow')).toEqual(['projectTabs'])
+    expect(selectRoutePreloads('/projects/WP/workflow')).toEqual(['projectTabs', 'projectWorkflow'])
     expect(selectRoutePreloads('/projects/WP/versions/3')).toEqual([])
     expect(selectRoutePreloads('/projects/WP/settings')).toEqual([])
   })
@@ -46,6 +46,13 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/board/posts/5')).toEqual(['boardLayout'])
     expect(selectRoutePreloads('/board/recent')).toEqual(['boardLayout'])
     expect(selectRoutePreloads('/boards')).toEqual([])
+  })
+  it('워크플로우 탭 첫 주소는 탭 레이아웃과 화면 청크를 받는다(WP-3222)', () => {
+    expect(selectRoutePreloads('/projects/AB/workflow')).toEqual(['projectTabs', 'projectWorkflow'])
+    expect(selectRoutePreloads('/projects/AB/workflow/')).toEqual(['projectTabs', 'projectWorkflow'])
+    expect(selectRoutePreloads('/projects/AB/timeline')).toEqual(['projectTabs'])
+    expect(selectRoutePreloads('/projects/AB/workflowx')).toEqual([])
+    expect(selectRoutePreloads('/projects/workflow')).not.toContain('projectWorkflow')
   })
   it('이슈 상세 주소는 상세 청크만 받는다(WP-2074)', () => {
     expect(selectRoutePreloads('/projects/WP/issues/12')).toEqual(['issueDetail'])

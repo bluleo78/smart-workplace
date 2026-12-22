@@ -49,7 +49,7 @@ const ProjectOverviewTab = lazy(() => import('./pages/projects/tabs/ProjectOverv
 const ProjectNotesTab = lazy(() => import('./pages/projects/tabs/ProjectNotesTab'))
 const ProjectSettingsPage = lazy(() => import('./pages/projects/ProjectSettingsPage'))
 const CyclesPage = lazy(() => import('./pages/projects/CyclesPage'))
-const WorkflowTab = lazy(() => import('./pages/projects/workflow/WorkflowTab'))
+const [WorkflowTab, loadWorkflowTab] = preloadableLazy(() => import('./pages/projects/workflow/WorkflowTab'))
 const TimelinePage = lazy(() => import('./pages/projects/timeline/TimelinePage'))
 const VersionsPage = lazy(() => import('./pages/projects/versions/VersionsPage'))
 const VersionDetailPage = lazy(() => import('./pages/projects/versions/VersionDetailPage'))
@@ -266,6 +266,7 @@ function preloadInitialRoute(): (() => void) | undefined {
   if (!hasSessionHint()) return undefined
   const loaders: Record<RoutePreloadKey, Preload> = {
     projectTabs: loadProjectTabsLayout,
+    projectWorkflow: loadWorkflowTab,
     projectIssues: loadProjectIssuesPage,
     projectList: loadProjectListPage,
     allIssues: loadAllIssuesPage,
