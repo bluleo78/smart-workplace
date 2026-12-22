@@ -5,8 +5,9 @@
 // 데스크톱(lg) = 기본 56px 아이콘 레일(라벨은 Tooltip), 펼치면 152px(아이콘+라벨).
 //   축소 시 상단 마크 클릭 → 펼치기, 확장 시 로고 클릭 → 접기(별도 접기 버튼 없음). localStorage 영속.
 // 모바일 = 오버레이 드로어(브랜드 로고 + 아이콘+라벨).
+// WP-3153: 작업 관리·대화·메일·드라이브는 다른 앱에서 레일로 돌아오면 그 앱에서 마지막으로 보던 곳을 연다(useAppLastLocation).
 import { type LucideIcon, Menu } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type MouseEvent, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { useAssistant } from '@/components/ai/AIAssistantContext'
@@ -25,6 +26,7 @@ import { AppRailUserMenu } from './AppRailUserMenu'
 import { BrandLogo } from './BrandLogo'
 import { BrandMark } from './BrandMark'
 import { InboxPanel } from './InboxPanel'
+import { useAppLastLocation } from './useAppLastLocation'
 import { useRailExpanded } from './useRailExpanded'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 
@@ -39,12 +41,15 @@ function RailLink({
   expanded,
   count,
   onNavigate,
+  onRestore,
 }: {
   item: RailItem
   active: boolean
   expanded: boolean
   count: number
   onNavigate: () => void
+  /** 마지막 위치 복원(WP-3153) — 기록한 곳이 있으면 기본 이동을 막고 확인 뒤 그곳으로 보낸다. */
+  onRestore: (e: MouseEvent<HTMLAnchorElement>, item: RailItem, active: boolean) => void
 }) {
   const Icon = item.icon
   // 배지가 있으면 접근성 이름·툴팁에 수를 담는다(99+ 로 캡된 배지의 정확한 수도 툴팁에서 보인다).
@@ -54,7 +59,11 @@ function RailLink({
       <TooltipTrigger asChild>
         <Link
           to={item.href}
-          onClick={onNavigate}
+          onClick={(e) => {
+            // 드로어 닫기·AI 풀스크린 강등을 먼저 하고, 그다음 마지막 위치 복원 여부를 정한다(WP-3153).
+            onNavigate()
+            onRestore(e, item, active)
+          }}
           data-testid={`rail-link-${item.href}`}
           // 데스크톱(lg)에선 라벨 span 이 lg:hidden 이라 accessible name 이 사라진다.
           // 모든 뷰포트에서 SR/음성제어용 이름을 보장하기 위해 항상 aria-label 부여(Tooltip 은 시각 보조).
@@ -112,6 +121,8 @@ export function AppRail() {
   // 앱 레일 확장(아이콘+라벨) 토글 — localStorage 영속(#471).
   const { expanded, toggle } = useRailExpanded()
   const unread = useAppUnreadCounts()
+  // 앱별 마지막 위치 기록·레일 클릭 복원(WP-3153).
+  const restore = useAppLastLocation()
 
   // 모바일 드로어 닫기(백드롭/Escape 용) — AI 모드는 건드리지 않는다.
   const closeMobile = () => setMobileOpen(false)
@@ -234,6 +245,7 @@ export function AppRail() {
               expanded={expanded}
               count={item.badge ? unread[item.badge] : 0}
               onNavigate={onNavigate}
+              onRestore={restore}
             />
           ))}
 

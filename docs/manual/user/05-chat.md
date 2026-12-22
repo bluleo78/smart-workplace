@@ -21,7 +21,7 @@ routes: [/chat, /chat/new, /chat/channels/:id, /chat/threads/inbox, /chat/dms/:i
 
 ## 대화 화면을 둘러본다
 
-레일의 **대화** 를 누르면 왼쪽에 채널·DM 목록이, 오른쪽에 고른 대화가 열립니다.
+레일의 **대화** 를 누르면 처음에는 첫 화면이, 그 뒤로는 마지막으로 보던 곳이 열립니다. 열린 화면의 왼쪽에 채널·DM 목록이, 오른쪽에 고른 대화가 열립니다.
 
 ![대화 화면 — 채널·DM 목록과 고른 채널](shots/user/chat-1.png){marks=channels@r,dms@r,threads!inside,header,composer}
 
