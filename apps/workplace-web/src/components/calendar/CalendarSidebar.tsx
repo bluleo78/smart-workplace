@@ -2,6 +2,7 @@
 import { CalendarCheck, CalendarDays, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { memo, useMemo } from 'react'
 
+import { miniCalendarLabels } from '@/components/calendar/calendarGridLabels'
 import { CalendarTagSection } from '@/components/calendar/CalendarTagSection'
 import { miniCalendarDotClass, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
@@ -126,6 +127,8 @@ export const CalendarSidebar = memo(function CalendarSidebar({
             month={anchor}
             onSelect={(d) => d && onSelectDate(d)}
             onMonthChange={onSelectDate}
+            // WP-3176: 본문 월 뷰 grid 와 이름이 겹치지 않게 「미니 달력 …」으로 구분
+            labels={miniCalendarLabels}
             // WP-3142: 클릭 타겟 32px — 칸 높이 2rem(--cell-size), 폭은 사이드바 기본 폭 240 에서 (240-8)/7≈33px. 좌우 패딩은 px-1 로 줄여 폭을 확보한다.
             className="w-full px-1 pb-2 [--cell-size:2rem]"
             // classNames 는 키 단위로 통째 덮어쓰므로 ui/calendar 의 기본 day 클래스(group/day·w-full·고른 날 모서리)를 그대로 싣고 aspect-square 만 h-8 로 바꾼다.

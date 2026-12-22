@@ -74,6 +74,12 @@ afterEach(() => {
 })
 
 describe.each(['panel', 'sidebar'] as const)('작은 달력(%s) 쉬는 날', (kind) => {
+  // WP-3176: 본문 월 뷰 grid 와 구분되는 접근 이름
+  it('grid 이름이 「미니 달력 yyyy년 M월」이다', () => {
+    renderMini(kind, new Date(2026, 11, 10), HOLIDAYS)
+    expect(screen.getByRole('grid', { name: '미니 달력 2026년 12월' })).toBeInTheDocument()
+  })
+
   const day = (root: HTMLElement, n: string, month = 12) => within(root).getByRole('button', { name: new RegExp(`2026년 ${month}월 ${n}일`) })
 
   it('토요일 파랑·일요일과 공휴일 빨강이고 공휴일 버튼 이름에 이름이 붙는다', () => {

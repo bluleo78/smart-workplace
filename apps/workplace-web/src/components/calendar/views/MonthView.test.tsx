@@ -40,7 +40,7 @@ describe('MonthView 접근성', () => {
 
   it('grid·columnheader·row·gridcell 구조와 이름', () => {
     setup()
-    const grid = screen.getByRole('grid', { name: '2026년 11월' })
+    const grid = screen.getByRole('grid', { name: '월 달력 2026년 11월' })
     const headers = within(grid).getAllByRole('columnheader')
     expect(headers).toHaveLength(7)
     expect(headers[0]).toHaveAccessibleName('일요일')

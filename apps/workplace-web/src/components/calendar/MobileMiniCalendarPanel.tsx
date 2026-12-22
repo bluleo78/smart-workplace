@@ -4,6 +4,7 @@
 import { useMemo } from 'react'
 import { getDefaultClassNames } from 'react-day-picker'
 
+import { miniCalendarLabels } from '@/components/calendar/calendarGridLabels'
 import { miniCalendarDotClass, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { Calendar } from '@/components/ui/calendar'
 import { EMPTY_HOLIDAYS, type HolidayMap, holidayName } from '@/lib/restDays'
@@ -54,6 +55,8 @@ export function MobileMiniCalendarPanel({
     >
       <Calendar
         mode="single"
+        // WP-3176: 본문 월 뷰 grid 와 이름이 겹치지 않게 「미니 달력 …」으로 구분
+        labels={miniCalendarLabels}
         // required — 이미 고른 날을 다시 눌러도 선택이 풀리지 않고 onSelect 가 와서(그 날로 다시 이동 + 접힘) 패널이 남지 않는다.
         required
         selected={selected}

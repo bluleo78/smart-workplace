@@ -1,9 +1,9 @@
 // 월간 뷰 — 7열 × 6행(42칸) 달력 그리드.
 // monthMatrix()로 일요일 시작 6주를 생성한다.
 import { format, isSameDay, isSameMonth } from 'date-fns'
-import { ko } from 'date-fns/locale'
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { monthViewGridLabel } from '@/components/calendar/calendarGridLabels'
 import { IssueDueChip } from '@/components/calendar/IssueDueChip'
 import { dayKey, eventsByDayKey, eventsOnDay, issueDuesOnDay, monthMatrix } from '@/lib/calendar'
 import { calendarDayLabel, defaultMonthFocusIndex, nextMonthCellIndex } from '@/lib/calendarGridNav'
@@ -91,7 +91,7 @@ export const MonthView = memo(function MonthView({
     <div data-testid="calendar-view-month" className="flex h-full min-h-0 scroll-pt-9 flex-col overflow-y-auto max-lg:touch-pan-y">
       {/* 머리글 행과 6개 주 행을 하나의 role=grid 안에 둔다(스크린리더가 열 머리글과 칸을 잇는다, WP-1906).
           display: contents 는 접근성 트리에서 role 이 사라지는 브라우저가 있어 쓰지 않는다. */}
-      <div role="grid" aria-label={format(anchor, 'yyyy년 M월', { locale: ko })} className="flex min-h-full flex-1 flex-col">
+      <div role="grid" aria-label={monthViewGridLabel(anchor)} className="flex min-h-full flex-1 flex-col">
         {/* ── 요일 헤더 ── 창이 낮아 스크롤될 때도 보이게 sticky. 끌어 옮기기 미리보기(z-10) 위(z-20). */}
         <div role="rowgroup" className="sticky top-0 z-20 shrink-0 bg-background">
           <div role="row" className="grid grid-cols-7 border-b">
