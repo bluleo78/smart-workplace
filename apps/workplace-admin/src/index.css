@@ -220,7 +220,8 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* 기본 포커스 윤곽은 알파 없는 ring 원색 — 알파 50% 는 대비 2:1 로 SC 1.4.11(3:1) 미달(WP-3182). */
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
