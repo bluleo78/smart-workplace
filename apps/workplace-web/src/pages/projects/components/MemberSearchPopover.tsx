@@ -47,6 +47,8 @@ export interface MemberSearchPopoverProps {
   // true 면 kind 탭(전체/사람/에이전트)을 노출하고 AGENT 도 후보에 포함(DM 수신자, 프로젝트 멤버 추가 등).
   // 미전달/false 면 에이전트 탭을 숨기고 HUMAN 만 조회한다(사람만 다루는 호출부).
   includeAgents?: boolean;
+  // 이미 있는 후보 옆에 붙는 라벨 — 기본은 「(이미 멤버)」. 멤버가 아닌 맥락(예: 결재선의 다른 단계)에서 바꿔 쓴다.
+  existingLabel?: string;
 }
 
 export function MemberSearchPopover({
@@ -58,6 +60,7 @@ export function MemberSearchPopover({
   excludeUserIds,
   agentOnly = false,
   includeAgents = false,
+  existingLabel = '(이미 멤버)',
 }: MemberSearchPopoverProps) {
   const [query, setQuery] = useState('');
   // agentOnly 모드면 AGENT 필터 고정 — 사람 토글 노출 안 함.
@@ -157,7 +160,7 @@ export function MemberSearchPopover({
                       {u.kind === 'AGENT' && <AgentBadge size="xs" />}
                       {isMember && (
                         <span className="ml-auto text-xs text-muted-foreground">
-                          (이미 멤버)
+                          {existingLabel}
                         </span>
                       )}
                     </CommandItem>

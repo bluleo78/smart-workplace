@@ -69,6 +69,8 @@ describe('canOpenAdminScreen', () => {
     ['/settings/sso', 'sso:manage'],
     ['/settings/apps/work', 'issue_relation_type:manage'],
     ['/settings/apps/wiki', 'wiki_share:manage'],
+    ['/settings/apps/approval', 'approval_form:manage'],
+    ['/settings/apps/approval/forms/3', 'approval_form:manage'],
   ])('%s 는 %s 권한만으로 열린다', (path, code) => {
     expect(canOpenAdminScreen(screenOf(path), { isAdmin: false, permissions: [code] })).toBe(true)
     expect(canOpenAdminScreen(screenOf(path), none)).toBe(false)
@@ -120,12 +122,13 @@ describe('ADMIN_SCREENS', () => {
       '/settings/help-metrics',
       '/settings/apps/work',
       '/settings/apps/wiki',
+      '/settings/apps/approval',
     ])
   })
 
-  it('그룹은 admin 8개 뒤에 apps 2개', () => {
+  it('그룹은 admin 8개 뒤에 apps 3개', () => {
     expect(ADMIN_SCREENS.map((s) => s.group)).toEqual([
-      'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'apps', 'apps',
+      'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'apps', 'apps', 'apps',
     ])
   })
 

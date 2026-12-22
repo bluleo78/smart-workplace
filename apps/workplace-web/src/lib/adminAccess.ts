@@ -8,6 +8,7 @@ import {
   Bot,
   CalendarOff,
   CircleHelp,
+  FileSignature,
   FileText,
   LayoutList,
   LogIn,
@@ -59,6 +60,8 @@ export const ADMIN_SCREENS: readonly AdminScreen[] = [
   { id: 'apps-work', label: '작업 관리', href: '/settings/apps/work', group: 'apps', icon: LayoutList, prefixes: ['/settings/apps/work'], permission: 'issue_relation_type:manage', opened: true },
   // WP-579 외부 공유 정책·전체 공유 목록.
   { id: 'apps-wiki', label: '노트', href: '/settings/apps/wiki', group: 'apps', icon: BookOpen, prefixes: ['/settings/apps/wiki'], permission: 'wiki_share:manage', opened: true },
+  // WP-3192 결재 양식 관리·문서 번호 접두.
+  { id: 'apps-approval', label: '결재', href: '/settings/apps/approval', group: 'apps', icon: FileSignature, prefixes: ['/settings/apps/approval'], permission: 'approval_form:manage', opened: true },
 ]
 
 /** 끝 슬래시를 떼어 비교용 경로로 만든다(루트 '/' 는 그대로). */

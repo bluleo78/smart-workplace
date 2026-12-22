@@ -185,7 +185,7 @@ describe('관리 항목 권한 거르기 (WP-3108)', () => {
     expect(linkNames(screen.getByTestId('settings-admin-group'))).toEqual([
       '구성원', '에이전트', 'AI 현황', '역할', 'SSO', '휴무일', '감사 로그', '도움말 측정',
     ])
-    expect(linkNames(screen.getByTestId('settings-apps-group'))).toEqual(['작업 관리', '노트'])
+    expect(linkNames(screen.getByTestId('settings-apps-group'))).toEqual(['작업 관리', '노트', '결재'])
   })
 })
 
