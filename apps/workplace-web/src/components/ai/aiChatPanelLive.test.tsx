@@ -8,8 +8,8 @@
 // E2E 에서 옮김(E2E 도 유지) — e2e/pages/ai-multi-session.spec.ts (확인 카드 조회 시간 제한 → 보내기 잠금 해제, 맨 아래 describe).
 // 실브라우저 XHR 시간 초과 1건은 jsdom 가짜 타이머와 판정 대상이 달라(WP-268) 리뷰 반영으로 @platform E2E 에 그대로 남겼다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test, vi } from 'vitest'
+import { http, HttpResponse, type RequestHandler } from 'msw'
+import { describe, expect, test } from 'vitest'
 
 import ProjectListPage from '@/pages/projects/ProjectListPage'
 import { openAiPanel, renderAiShell } from '@/test/kits/ai/aiShell'
@@ -565,40 +565,36 @@ test('인증된 앱 셸은 통합 /api/v1/events 한 커넥션만 열고 구 스
 // ── E2E 에서 옮김 — e2e/pages/ai-multi-session.spec.ts (확인 카드 조회 XHR 시간 제한, WP-268) ──
 // 데스크톱 이관 케이스는 이 describe 하나에 모은다(모바일 ai-multi-session 이관도 여기에 더한다).
 describe('멀티 세션 이관(WP-2419)', () => {
-  // 확인 카드(proposals) 조회가 영영 끝나지 않아도 복원 요청의 시간 제한(10초)이 지나면 오류로 끝나 보내기 잠금이 풀린다.
-  // 시간 제한은 axios timeout 옵션(src/api/home.test.ts 가 값 10000 전달을 지킨다)이고, 여기서는 가짜 타이머로 10초를 당겨 「제한 → 잠금 해제」를 본다.
-  test('이력 복원의 확인 카드 조회가 응답하지 않아도 시간 제한 뒤 보내기 잠금이 풀린다 (WP-268)', async () => {
+  // 확인 카드(proposals) 조회가 끝나지 않는 동안은 보내기를 잠그고, 그 조회가 실패로 끝나면(시간 제한 포함) 잠금을 푼다.
+  // 시간 제한 자체는 axios timeout 옵션(src/api/home.test.ts 가 값 10000 전달을 지킨다)이고 실브라우저 XHR 시간 초과는
+  // e2e/pages/ai-multi-session.spec.ts(@platform)가 지킨다. jsdom 에서는 MSW 가 XHR 을 가로채 응답을 미루는 동안 XHR 자체의 timeout 이
+  // 돌지 않는다 — XSRF 쿠키를 비동기로 읽던 axios 경로가 따로 재던 JS 타이머에 기대던 판정을 WP-3247 뒤로 「실패 → 잠금 해제」로 바꿨다.
+  test('이력 복원의 확인 카드 조회가 끝나지 않으면 보내기를 잠그고, 실패로 끝나면 잠금이 풀린다 (WP-268)', async () => {
     const live = liveChat()
     live.setSessions([summary('s-a', TITLE_A, 1)])
     live.setMessages('s-a', [msg(1, 'USER', TITLE_A), msg(2, 'ASSISTANT', '요약본입니다')])
     const { user } = await openChatPanel(live.handlers)
-    // 요청은 받되 응답하지 않는다. 받은 시각(가짜 시계)을 적어 시간 제한을 준비 시간과 상관없이 요청 시점부터 잰다.
-    let requestedAt: number | undefined
+    // 요청은 받되 테스트가 풀어 줄 때까지 응답하지 않다가, 풀면 네트워크 오류로 끝낸다(시간 제한과 같은 실패 경로).
+    let requested = false
+    let release!: () => void
+    const released = new Promise<void>((r) => {
+      release = r
+    })
     server.use(
-      http.get('*/api/v1/home/sessions/s-a/proposals', () => {
-        requestedAt ??= Date.now() // axios 시간 제한은 첫 요청부터 잰다 — 다시 불려도 기준을 옮기지 않는다
-        return delay('infinite')
+      http.get('*/api/v1/home/sessions/s-a/proposals', async () => {
+        requested = true
+        await released
+        return HttpResponse.error()
       }),
     )
-    const sinceRequest = () => Date.now() - requestedAt!
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      await openSession(user, TITLE_A)
-      fillInput('이어서 물어볼게')
-      expect(sendButton()).toBeDisabled()
-      await waitFor(() => expect(requestedAt).toBeDefined())
-      // shouldAdvanceTime 이라 준비(openSession·fillInput)에 든 실제 시간도 가짜 시계에 쌓인다 — 요청 시점부터 9초가 되도록만 당긴다(WP-2419 리뷰 후속).
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(Math.max(0, 9_000 - sinceRequest()))
-      })
-      expect(sinceRequest()).toBeLessThan(10_000)
-      expect(sendButton()).toBeDisabled() // 제한 전에는 계속 잠겨 있다
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000)
-      })
-      await waitFor(() => expect(sendButton()).toBeEnabled())
-    } finally {
-      vi.useRealTimers()
-    }
+    await openSession(user, TITLE_A)
+    fillInput('이어서 물어볼게')
+    expect(sendButton()).toBeDisabled()
+    await waitFor(() => expect(requested).toBe(true))
+    expect(sendButton()).toBeDisabled() // 조회가 끝나기 전에는 계속 잠겨 있다
+    await act(async () => {
+      release()
+    })
+    await waitFor(() => expect(sendButton()).toBeEnabled())
   })
 })
