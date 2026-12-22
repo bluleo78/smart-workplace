@@ -18,6 +18,7 @@ import { useAiScreenContext } from '@/components/ai/screen-context/useAiScreenCo
 import { ScreenContextChip } from '@/components/ai/ScreenContextChip';
 import { SuggestionList } from '@/components/ai/SuggestionList';
 import { ToolStepList } from '@/components/ai/ToolStepList';
+import { TurnWebSources } from '@/components/ai/WebSourceList';
 import { ChatAttachmentViewerHost } from '@/components/chat/ChatAttachmentViewer';
 import { ComposerAttachmentChips } from '@/components/chat/ComposerAttachmentChips';
 import { ComposerAttachMenu } from '@/components/chat/ComposerAttachMenu';
@@ -582,6 +583,8 @@ export function AIChatPanel({
                       {memoryLinesBelow(t).map((b, mi) => renderMemoryLine(t, b, mi))}
                     </li>
                   ) : null}
+                  {/* WP-3188: 웹 출처 — 웹 검색 단계의 결과 URL 목록. 메모리 결과 줄 다음·후속 질문 위. 메모리 줄과 같은 조건 — 마지막 턴의 첫 토큰 전(3-dot 중)엔 미루고, 그 뒤엔 답이 스트리밍되는 중에도 보인다. */}
+                  {t.role === 'assistant' && !(i === turns.length - 1 && pending && t.content === '') ? <TurnWebSources turn={t} /> : null}
                   {/* WP-139: 후속 질문 — 마지막 턴이고 답변 중·확인 카드가 아니며 추천을 끄지 않았을 때만. 새 질문을 보내면 마지막 턴이 아니게 되어 사라진다.
                       WP-398: 빈 대화 추천과 같은 머리말 + 행 목록. */}
                   {i === turns.length - 1 && t.role === 'assistant' && !pending && pendingActions.length === 0 && suggestionsOn && t.followups?.length ? (

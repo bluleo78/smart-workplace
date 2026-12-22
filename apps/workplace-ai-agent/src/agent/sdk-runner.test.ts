@@ -3,7 +3,8 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }));
 vi.mock('../logger.js', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
-import { buildSdkOptions, webFetchGuardHooks, runSdkCollect, runSdkStream, type SdkRunInput } from './sdk-runner.js';
+import { buildSdkOptions, webFetchGuardHooks, webToolHooks, runSdkCollect, runSdkStream, type SdkRunInput } from './sdk-runner.js';
+import type { ToolUseLine } from './sdk-mcp-server.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { classifyProviderError } from './provider-error.js';
 import { WEB_FETCH_BLOCKED_REASON, WEB_FETCH_PORT_REASON, WEB_FETCH_UNSEEN_REASON } from './web-fetch-guard.js';
@@ -610,5 +611,170 @@ describe('웹 검색 훅 (WP-3187)', () => {
       ['WebSearch', 10],
       ['WebFetch', 10],
     ]);
+  });
+});
+
+// WP-3188 웹 도구 단계 줄 — Claude 내장 WebSearch·WebFetch 는 MCP 어댑터를 거치지 않으므로 훅에서 도구 줄을 낸다.
+describe('webFetchGuardHooks 도구 줄(WP-3188)', () => {
+  const sig = { signal: new AbortController().signal };
+  const okCheck = async () => ({ ok: true as const });
+  const setup = (seed = '검색해줘') => {
+    const lines: ToolUseLine[] = [];
+    let n = 100; // MCP 어댑터 seq 와 같은 공유 카운터를 흉내 낸다.
+    const { hooks: merged, close } = webToolHooks(seed, okCheck, { toolLog: { onTool: (l) => lines.push(l), nextSeq: () => (n += 1) } });
+    const hooks = merged!;
+    // 같은 매처의 훅(가드·단계 줄)을 모두 차례로 돌린다.
+    const run = (list: typeof hooks.PreToolUse) => (tool: string) => async (...args: Parameters<NonNullable<typeof list>[number]['hooks'][number]>) => {
+      for (const m of (list ?? []).filter((x) => x.matcher === tool)) for (const h of m.hooks) await h(...args);
+    };
+    const pre = run(hooks.PreToolUse);
+    const post = run(hooks.PostToolUse);
+    const fail = run(hooks.PostToolUseFailure);
+    return { lines, close, pre, post, fail };
+  };
+  const searchResponse = { results: [{ content: [{ title: '문서', url: 'https://a.example/x' }] }] };
+
+  it('WebSearch Pre 는 {query} 만 싣는 start 줄, Post 는 같은 seq 의 result 줄과 webSources', async () => {
+    const { lines, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: '날씨', allowed_domains: ['x'] } } as never, 'u1', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: '날씨' }, tool_response: searchResponse } as never, 'u1', sig);
+    expect(lines).toEqual([
+      { seq: 101, event: 'tool_use_start', toolName: 'WebSearch', args: { query: '날씨' } },
+      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ title: '문서', url: 'https://a.example/x' }] },
+    ]);
+  });
+  it('WebSearch 오류 응답은 isError 이고 webSources 가 없다', async () => {
+    const { lines, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' }, tool_response: { is_error: true, ...searchResponse } } as never, 'u1', sig);
+    expect(lines[1]).toEqual({ seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: true });
+    expect(lines[1]).not.toHaveProperty('webSources');
+  });
+  it('WebFetch Pre 는 {url} 만(prompt 제외), Post 는 webSources 없는 result 줄', async () => {
+    const { lines, pre, post } = setup('https://a.example/ 읽어줘');
+    await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/', prompt: '요약' } } as never, 'u2', sig);
+    await post('WebFetch')({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' }, tool_response: { code: 200, result: '본문' } } as never, 'u2', sig);
+    expect(lines).toEqual([
+      { seq: 101, event: 'tool_use_start', toolName: 'WebFetch', args: { url: 'https://a.example/' } },
+      { seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: false },
+    ]);
+  });
+  it('거절된 WebFetch 는 줄을 내지 않는다(결과 줄이 없어 단계가 멈춰 보이지 않게)', async () => {
+    const { lines, pre } = setup('아무 글');
+    await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u3', tool_input: { url: 'https://evil.example/' } } as never, 'u3', sig);
+    expect(lines).toEqual([]);
+  });
+  it('seq 는 공유 카운터에서 받아 호출마다 달라 MCP 줄과 겹치지 않는다', async () => {
+    const { lines, pre } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'a', tool_input: { query: '1' } } as never, 'a', sig);
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'b', tool_input: { query: '2' } } as never, 'b', sig);
+    expect(lines.map((l) => l.seq)).toEqual([101, 102]);
+  });
+  it('서브에이전트 안에서 불린 도구(agent_id 있음)는 줄을 내지 않는다', async () => {
+    const { lines, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', agent_id: 'sub-1', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', agent_id: 'sub-1', tool_use_id: 'u1', tool_input: { query: 'q' }, tool_response: searchResponse } as never, 'u1', sig);
+    expect(lines).toEqual([]);
+  });
+  it('allowWebSearch 가 아니면(서브에이전트 실행 등) 훅 자체가 걸리지 않는다', () => {
+    expect(buildSdkOptions(baseInput({ allowSubagents: true })).hooks).toBeUndefined();
+  });
+  it('WebSearch 도구 실패는 같은 seq 의 isError result 줄(webSources 없음)로 단계를 닫는다', async () => {
+    const { lines, fail, pre } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    await fail('WebSearch')({ hook_event_name: 'PostToolUseFailure', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' }, error: '실패' } as never, 'u1', sig);
+    expect(lines[1]).toEqual({ seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: true });
+    expect(lines[1]).not.toHaveProperty('webSources');
+  });
+  it('WebFetch 도구 실패도 같은 seq 의 isError result 줄로 닫는다', async () => {
+    const { lines, fail, pre } = setup('https://a.example/ 읽어줘');
+    await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' } } as never, 'u2', sig);
+    await fail('WebFetch')({ hook_event_name: 'PostToolUseFailure', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' }, error: '실패' } as never, 'u2', sig);
+    expect(lines[1]).toEqual({ seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: true });
+  });
+  it('시작 줄이 없던 호출의 실패는 줄을 내지 않는다', async () => {
+    const { lines, fail } = setup();
+    await fail('WebSearch')({ hook_event_name: 'PostToolUseFailure', tool_name: 'WebSearch', tool_use_id: 'x', tool_input: { query: 'q' }, error: '실패' } as never, 'x', sig);
+    expect(lines).toEqual([]);
+  });
+  it('실행이 끝날 때 닫기를 부르면 남은 단계마다 isError result 줄 하나(webSources 없음), 다시 불러도 더 없다', async () => {
+    const { lines, close, pre } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    close();
+    close();
+    expect(lines).toEqual([
+      { seq: 101, event: 'tool_use_start', toolName: 'WebSearch', args: { query: 'q' } },
+      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: true },
+    ]);
+  });
+  it('이미 Post 로 닫힌 단계는 닫기가 다시 내지 않는다', async () => {
+    const { lines, close, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' }, tool_response: searchResponse } as never, 'u1', sig);
+    close();
+    expect(lines).toHaveLength(2);
+  });
+  it('tool_use_id 가 입력에 없으면 훅의 toolUseID 인자로 짝지어 순서가 뒤바뀌어도 맞는 seq 로 닫는다', async () => {
+    const { lines, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '1' } } as never, 'a', sig);
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '2' } } as never, 'b', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '2' }, tool_response: searchResponse } as never, 'b', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '1' }, tool_response: searchResponse } as never, 'a', sig);
+    expect(lines.filter((l) => l.event === 'tool_result').map((l) => l.seq)).toEqual([102, 101]);
+  });
+  // 리뷰 후속: id 가 없을 때 도구 이름을 키로 쓰면 동시 호출 둘이 서로 덮어 다른 단계가 실패로 닫히고 출처가 엇갈린다 — id 없는 호출은 줄을 내지 않는다.
+  it('id 없는 동시 WebSearch 둘은 단계 줄을 내지 않고, 닫기도 실패 줄을 내지 않는다', async () => {
+    const { lines, close, pre, post } = setup();
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '1' } } as never, undefined, sig);
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '2' } } as never, undefined, sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '1' }, tool_response: searchResponse } as never, undefined, sig);
+    close();
+    expect(lines).toEqual([]);
+  });
+  it('id 가 있는 동시 WebSearch 둘은 각자 seq 로 닫히고 출처도 제 단계에 붙는다', async () => {
+    const { lines, close, pre, post } = setup();
+    const resp = (url: string) => ({ results: [{ content: [{ url }] }] });
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '1' } } as never, 'a', sig);
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: '2' } } as never, 'b', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '2' }, tool_response: resp('https://b.example/') } as never, 'b', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '1' }, tool_response: resp('https://a.example/') } as never, 'a', sig);
+    close();
+    expect(lines.filter((l) => l.event === 'tool_result')).toEqual([
+      { seq: 102, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://b.example/' }] },
+      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://a.example/' }] },
+    ]);
+  });
+  // 한 훅 구조: 도구·이벤트마다 항목이 하나뿐이고(가드·주소 모으기·단계 줄이 한 훅에서), 주소 저장(onUrl)과 단계 줄이 함께 돈다.
+  it('도구·이벤트마다 훅 항목은 하나이고 onUrl·seedUrls 와 단계 줄이 함께 동작한다', async () => {
+    const lines: ToolUseLine[] = [];
+    const onUrl = vi.fn();
+    const { hooks } = webToolHooks('읽어줘', okCheck, { onUrl, seedUrls: ['https://e.com/v1.'], toolLog: { onTool: (l) => lines.push(l), nextSeq: () => 1 } });
+    expect(hooks!.PreToolUse!.map((m) => m.matcher)).toEqual(['WebFetch', 'WebSearch']);
+    expect(hooks!.PostToolUse!.map((m) => m.matcher)).toEqual(['WebSearch', 'WebFetch']);
+    expect(hooks!.PostToolUseFailure!.map((m) => m.matcher)).toEqual(['WebSearch', 'WebFetch']);
+    for (const ev of [hooks!.PreToolUse!, hooks!.PostToolUse!, hooks!.PostToolUseFailure!]) for (const m of ev) expect(m.hooks).toHaveLength(1);
+    const preF = hooks!.PreToolUse![0]!.hooks[0]!;
+    expect(await preF({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://e.com/v1.' } } as never, 'f1', sig)).toEqual({});
+    await hooks!.PostToolUse![1]!.hooks[0]!({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://e.com/v1.' }, tool_response: { code: 200, result: '본문' } } as never, 'f1', sig);
+    await hooks!.PreToolUse![1]!.hooks[0]!({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_input: { query: 'q' } } as never, 's1', sig);
+    await hooks!.PostToolUse![0]!.hooks[0]!({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: 'q' }, tool_response: searchResponse } as never, 's1', sig);
+    expect(onUrl.mock.calls.map((c) => c[0])).toEqual([
+      { url: 'https://e.com/v1.', kind: 'fetched' },
+      { url: 'https://a.example/x', kind: 'search' },
+    ]);
+    expect(lines.map((l) => [l.event, l.toolName])).toEqual([
+      ['tool_use_start', 'WebFetch'],
+      ['tool_result', 'WebFetch'],
+      ['tool_use_start', 'WebSearch'],
+      ['tool_result', 'WebSearch'],
+    ]);
+  });
+  it('툴 로그를 안 주면 PostToolUseFailure 훅이 없다', () => {
+    expect(webToolHooks('검색해줘', okCheck).hooks!.PostToolUseFailure).toBeUndefined();
+  });
+  it('툴 로그를 안 주면 종전처럼 줄 없이 동작한다', async () => {
+    const hooks = webToolHooks('검색해줘', okCheck).hooks!;
+    const post = hooks.PostToolUse!.find((m) => m.matcher === 'WebSearch')!.hooks[0]!;
+    await expect(post({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: 'q' }, tool_response: searchResponse } as never, undefined, sig)).resolves.toEqual({});
   });
 });

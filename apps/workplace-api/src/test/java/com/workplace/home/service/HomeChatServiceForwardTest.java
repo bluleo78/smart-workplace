@@ -468,6 +468,160 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
   }
 
   /**
+   * WP-3188: WebSearch start + result(주어진 JSON) 를 흘려 보내고 저장된 tool 단계와 fanOut 된 result payload 를
+   * 돌려준다.
+   */
+  private record WebToolRun(Map<String, Object> savedStep, Map<String, Object> resultPayload) {}
+
+  @SuppressWarnings("unchecked")
+  private WebToolRun runWebSearch(String user, String resultJson) throws Exception {
+    return runTool(user, "WebSearch", resultJson);
+  }
+
+  /** WP-3188: 지정한 도구 이름으로 start + result 를 흘려 보낸다(runWebSearch 의 일반형). */
+  @SuppressWarnings("unchecked")
+  private WebToolRun runTool(String user, String toolName, String resultJson) throws Exception {
+    long uid = seedAgent(user);
+    stubAssistant();
+    JsonNode start =
+        objectMapper.readTree(
+            "{\"seq\":1,\"phase\":\"start\",\"toolName\":\""
+                + toolName
+                + "\",\"args\":{\"query\":\"날씨\"}}");
+    JsonNode result = objectMapper.readTree(resultJson);
+    doAnswer(
+            inv -> {
+              Consumer<JsonNode> onTool = inv.getArgument(6);
+              onTool.accept(start);
+              onTool.accept(result);
+              BiConsumer<String, JsonNode> onDone = inv.getArgument(2);
+              onDone.accept("답", null);
+              return null;
+            })
+        .when(chatClient)
+        .composeStream(forUser(uid), any(), any(), any(), any(), any(), any());
+    List<SentEvent> captured = new ArrayList<>();
+    serviceCapturing(captured).startChat(uid, null, "검색해줘");
+    Map<String, Object> payload =
+        captured.stream()
+            .filter(e -> "home.chat.tool".equals(e.name))
+            .reduce((a, b) -> b)
+            .map(e -> (Map<String, Object>) e.data)
+            .orElseThrow();
+    List<HomeMessageResponse> all =
+        sessionService.list(uid, null, 1).items().stream()
+            .findFirst()
+            .map(s -> sessionService.getMessages(uid, s.id()))
+            .orElseThrow();
+    HomeMessageResponse assistant =
+        all.stream().filter(m -> "ASSISTANT".equals(m.role())).findFirst().orElseThrow();
+    Map<String, Object> step = null;
+    for (JsonNode n : assistant.toolCalls()) {
+      if ("tool".equals(n.path("kind").asString(""))) {
+        step = objectMapper.convertValue(n, Map.class);
+      }
+    }
+    return new WebToolRun(step, payload);
+  }
+
+  /** WP-3188: 정상 출처 2개는 저장·발행되고, http(s) 아닌 URL·긴 URL·중복은 걸러지며 문자열 아닌 title 은 빠진다. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void WebSearch_결과의_webSources_를_검증해_저장하고_발행한다() throws Exception {
+    String longUrl = "https://example.com/" + "a".repeat(2000);
+    String json =
+        "{\"seq\":1,\"phase\":\"result\",\"isError\":false,\"webSources\":["
+            + "{\"title\":\"A\",\"url\":\"https://a.com/x\"},"
+            + "{\"url\":\"HTTP://b.com/y\"},"
+            + "{\"title\":\"bad\",\"url\":\"javascript:alert(1)\"},"
+            + "{\"url\":\"data:text/html,x\"},"
+            + "{\"url\":\""
+            + longUrl
+            + "\"},"
+            + "{\"title\":\"dup\",\"url\":\"https://a.com/x\"},"
+            + "{\"title\":123,\"url\":\"https://c.com/z\"},"
+            + "\"문자열\",{\"title\":\"no url\"}]}";
+    WebToolRun run = runWebSearch("fwd-web-src", json);
+    List<Map<String, Object>> saved = (List<Map<String, Object>>) run.savedStep().get("webSources");
+    assertThat(saved)
+        .containsExactly(
+            Map.of("title", "A", "url", "https://a.com/x"),
+            Map.of("url", "HTTP://b.com/y"),
+            Map.of("url", "https://c.com/z"));
+    assertThat(run.resultPayload().get("webSources")).isEqualTo(saved);
+    assertThat(run.savedStep()).containsEntry("status", "done");
+  }
+
+  /** WP-3188: 11개 이상이면 앞 10개까지, 300자 넘는 title 은 300자로 자른다. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void webSources_는_10개까지이고_긴_title_은_300자로_자른다() throws Exception {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      if (i > 0) sb.append(',');
+      sb.append("{\"title\":\"")
+          .append("t".repeat(i == 0 ? 400 : 1))
+          .append("\",\"url\":\"https://s.com/")
+          .append(i)
+          .append("\"}");
+    }
+    String json = "{\"seq\":1,\"phase\":\"result\",\"isError\":false,\"webSources\":[" + sb + "]}";
+    WebToolRun run = runWebSearch("fwd-web-cap", json);
+    List<Map<String, Object>> saved = (List<Map<String, Object>>) run.savedStep().get("webSources");
+    assertThat(saved).hasSize(10);
+    assertThat((String) saved.get(0).get("title")).hasSize(300);
+  }
+
+  /** WP-3188: 공백뿐인 title 은 빼고(항목은 유지), 앞뒤 공백은 걷어 저장한다. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void 공백뿐인_title_은_빼고_항목은_유지한다() throws Exception {
+    String json =
+        "{\"seq\":1,\"phase\":\"result\",\"isError\":false,\"webSources\":["
+            + "{\"title\":\"   \",\"url\":\"https://a.com\"},"
+            + "{\"title\":\"  제목  \",\"url\":\"https://b.com\"}]}";
+    WebToolRun run = runWebSearch("fwd-web-blank", json);
+    List<Map<String, Object>> saved = (List<Map<String, Object>>) run.savedStep().get("webSources");
+    assertThat(saved).hasSize(2);
+    assertThat(saved.get(0)).doesNotContainKey("title").containsEntry("url", "https://a.com");
+    assertThat(saved.get(1)).containsEntry("title", "제목");
+  }
+
+  /** WP-3188: 실패(isError) 결과에는 webSources 가 있어도 저장·발행하지 않는다. */
+  @Test
+  void 오류_결과의_webSources_는_저장하지_않는다() throws Exception {
+    String json =
+        "{\"seq\":1,\"phase\":\"result\",\"isError\":true,\"webSources\":[{\"url\":\"https://a.com\"}]}";
+    WebToolRun run = runWebSearch("fwd-web-err", json);
+    assertThat(run.savedStep()).doesNotContainKey("webSources").containsEntry("status", "error");
+    assertThat(run.resultPayload()).doesNotContainKey("webSources");
+  }
+
+  /** WP-3188: WebSearch 가 아닌 도구의 결과에 webSources 가 실려 와도 저장·발행하지 않는다. */
+  @Test
+  void WebSearch_아닌_도구_결과의_webSources_는_저장도_발행도_안한다() throws Exception {
+    String json =
+        "{\"seq\":1,\"phase\":\"result\",\"isError\":false,\"webSources\":[{\"url\":\"https://a.com\"}]}";
+    WebToolRun run = runTool("fwd-web-other", "get_issue", json);
+    assertThat(run.savedStep()).doesNotContainKey("webSources").containsEntry("status", "done");
+    assertThat(run.resultPayload()).doesNotContainKey("webSources");
+  }
+
+  /** WP-3188: webSources 가 없거나 배열이 아니거나 검증 뒤 비면 키를 만들지 않는다. */
+  @Test
+  void webSources_가_없거나_비면_키가_없다() throws Exception {
+    WebToolRun none =
+        runWebSearch("fwd-web-none", "{\"seq\":1,\"phase\":\"result\",\"isError\":false}");
+    assertThat(none.savedStep()).doesNotContainKey("webSources");
+    WebToolRun bad =
+        runWebSearch(
+            "fwd-web-bad",
+            "{\"seq\":1,\"phase\":\"result\",\"isError\":false,\"webSources\":[{\"url\":\"javascript:x\"}]}");
+    assertThat(bad.savedStep()).doesNotContainKey("webSources");
+    assertThat(bad.resultPayload()).doesNotContainKey("webSources");
+  }
+
+  /**
    * #456: compose 가 ai-agent 로 보내는 ChatRequest 의 timeoutMs 가 상한 표 AI_CHAT 값(180s)인지 검증(비서 사양의
    * timeout 은 쓰지 않는다 — WP-2111).
    *

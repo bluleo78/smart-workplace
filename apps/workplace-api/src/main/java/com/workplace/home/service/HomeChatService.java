@@ -634,6 +634,9 @@ public class HomeChatService {
     String phase = toolNode.path("phase").asString("");
     boolean isError = toolNode.path("isError").asBoolean(false); // result 에만 실린다(없으면 false)
     int seq = toolNode.path("seq").asInt(0);
+    // WP-3188: 결과의 webSources 는 WebSearch 결과에서만, 검증된 값만 쓴다 — 저장(단계)과 웹 발행(payload) 모두 같은 값.
+    // 결과(phase=result)에는 toolName 이 없을 수 있어 아래에서 시작 단계(seq 일치)의 도구 이름으로 판정한다.
+    List<Map<String, String>> webSources = List.of();
     if ("start".equals(phase)) {
       String toolName = toolNode.path("toolName").asString("");
       if (isDisplayableTool(toolName)) {
@@ -657,6 +660,11 @@ public class HomeChatService {
             && Integer.valueOf(seq).equals(s.get("seq"))
             && "running".equals(s.get("status"))) {
           s.put("status", isError ? "error" : "done");
+          // WP-3188: 성공한 WebSearch 결과의 웹 출처만 검증해 단계에 싣는다(오류 결과·다른 도구는 싣지 않는다).
+          if (!isError && isWebSearchTool(String.valueOf(s.get("toolName")))) {
+            webSources = WebSources.sanitize(toolNode.get("webSources"));
+            if (!webSources.isEmpty()) s.put("webSources", webSources);
+          }
           break;
         }
       }
@@ -672,6 +680,9 @@ public class HomeChatService {
     // 거른 memory 는 재발행하지 않는다 — 웹 라이브 순번이 영속 순번과 어긋나지 않게(판정 4).
     if (memory != null) turn.blocks.onMemory(memory);
     else toolPayload.remove("memory");
+    // WP-3188: 원본 webSources 는 지우고 검증된 값이 있을 때만 다시 싣는다(비면 키 없음).
+    toolPayload.remove("webSources");
+    if (!webSources.isEmpty()) toolPayload.put("webSources", webSources);
     turn.emit("home.chat.tool", toolPayload);
   }
 
@@ -744,6 +755,12 @@ public class HomeChatService {
   /** 진행 중인 생성을 취소한다. 소유자 불일치/미존재면 레지스트리가 403/404 예외를 던진다. */
   public void cancelChat(String correlationId, long callerId) {
     registry.cancel(correlationId, callerId);
+  }
+
+  /** WP-3188: 웹 검색 도구인가 — Claude 내장 WebSearch, opencode websearch(접두 제외). */
+  private boolean isWebSearchTool(String toolName) {
+    String n = stripMcpPrefix(toolName);
+    return "WebSearch".equals(n) || "websearch".equals(n);
   }
 
   /**

@@ -1097,7 +1097,9 @@ describe('도구 표시 라벨 (#879)', () => {
 
   // 도구 이름 변경·삭제 후 라벨이 남으면 새 이름은 라벨 없이 노출된다 — 죽은 키로 드러나게 한다.
   it('실존하지 않거나 숨김인 도구의 라벨이 없다', () => {
-    const stale = Object.keys(TOOL_LABELS).filter((k) => !allNames.has(k) || !isDisplayableTool(k));
+    // WP-3188: 라우터 내장 웹 도구(SDK·opencode 내장)는 우리 도구 목록에 없지만 라벨이 필요해 허용한다.
+    const builtinWebTools = new Set(['WebSearch', 'WebFetch', 'websearch', 'webfetch']);
+    const stale = Object.keys(TOOL_LABELS).filter((k) => !builtinWebTools.has(k) && (!allNames.has(k) || !isDisplayableTool(k)));
     expect(stale).toEqual([]);
   });
 });

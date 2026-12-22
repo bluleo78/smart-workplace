@@ -62,8 +62,18 @@ export function widgetTypeFromToolName(toolName: string): string | null {
 }
 
 // 표시용 detail — 인자 1~2개 요약. (라이브 캡처로 실제 키 확인 후 보정)
-export function getToolDetail(_toolName: string, args?: Record<string, unknown>): string | null {
+export function getToolDetail(toolName: string, args?: Record<string, unknown>): string | null {
   if (!args) return null;
+  // WP-3188: 웹 페이지 읽기는 전체 URL 대신 도메인만 보인다 — 쿼리스트링·경로가 길고 민감할 수 있다. 파싱 실패는 detail 없음.
+  const bare = strip(toolName);
+  if (bare === 'WebFetch' || bare === 'webfetch') {
+    if (typeof args.url !== 'string') return null;
+    try {
+      return new URL(args.url).hostname || null;
+    } catch {
+      return null;
+    }
+  }
   const parts: string[] = [];
   const pick = (k: string) => {
     const v = args[k];
@@ -74,7 +84,6 @@ export function getToolDetail(_toolName: string, args?: Record<string, unknown>)
   pick('query');
   pick('name');
   pick('title');
-  // _toolName 은 향후 도구별 분기에 활용할 수 있도록 파라미터로 유지(현재 미사용).
   return parts.length ? parts.slice(0, 2).join(' · ') : null;
 }
 

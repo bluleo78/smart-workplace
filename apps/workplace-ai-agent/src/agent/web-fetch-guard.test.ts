@@ -1,7 +1,16 @@
 // WP-3187 WebFetch 사내 주소 판정 테스트 — DNS 는 가짜 lookup 으로 주입한다.
 import { describe, expect, it } from 'vitest';
 
-import { checkWebFetchUrl, extractUrls, isBlockedIp, type LookupAll, normalizeUrl, worksOwnHosts } from './web-fetch-guard.js';
+import {
+  checkWebFetchUrl,
+  extractUrls,
+  isBlockedIp,
+  type LookupAll,
+  normalizeUrl,
+  searchResultSources,
+  webSourcesFromText,
+  worksOwnHosts,
+} from './web-fetch-guard.js';
 
 /** 호스트 → 주소 맵. 없는 이름은 NXDOMAIN 처럼 throw. */
 const table: Record<string, string[]> = {
@@ -138,5 +147,62 @@ describe('normalizeUrl', () => {
   it('조각(#)을 뗀다', () => {
     expect(normalizeUrl('https://a.example/x?q=1#frag')).toBe('https://a.example/x?q=1');
     expect(normalizeUrl('https://a.example/x#')).toBe('https://a.example/x');
+  });
+});
+
+// WP-3188 웹 출처 — WebSearch 결과의 제목·주소만 모은다(http/https, 중복 제거, 최대 10개).
+describe('searchResultSources', () => {
+  it('results[].content[] 의 title·url 을 뽑는다', () => {
+    const response = { results: [{ tool_use_id: 't', content: [{ title: '문서 A', url: 'https://a.example/x' }, { url: 'https://b.example/' }] }] };
+    expect(searchResultSources(response)).toEqual([{ title: '문서 A', url: 'https://a.example/x' }, { url: 'https://b.example/' }]);
+  });
+  it('옛 모양 results[].url·title 과 JSON 문자열 응답도 읽는다', () => {
+    expect(searchResultSources({ results: [{ title: 't', url: 'https://a.example/' }] })).toEqual([{ title: 't', url: 'https://a.example/' }]);
+    expect(searchResultSources(JSON.stringify({ results: [{ title: 't', url: 'https://a.example/' }] }))).toEqual([{ title: 't', url: 'https://a.example/' }]);
+  });
+  it('http/https 가 아닌 주소와 문자열 항목(해설 글)은 뺀다', () => {
+    const response = { results: ['해설 https://evil.example/', { content: [{ url: 'javascript:alert(1)' }, { url: 'data:text/html,x' }, { url: 'ftp://a.example/' }, { url: 'https://ok.example/' }] }] };
+    expect(searchResultSources(response)).toEqual([{ url: 'https://ok.example/' }]);
+  });
+  it('같은 주소는 한 번만, 11개는 10개로 자른다', () => {
+    const dup = { results: [{ content: [{ url: 'https://a.example/' }, { url: 'https://a.example/#x', title: '중복' }] }] };
+    expect(searchResultSources(dup)).toEqual([{ url: 'https://a.example/' }]);
+    const many = { results: [{ content: Array.from({ length: 11 }, (_, n) => ({ url: `https://a.example/${n}` })) }] };
+    expect(searchResultSources(many)).toHaveLength(10);
+  });
+  it('제목은 300자로 자르고 빈 제목은 키를 뺀다, 2000자 넘는 주소는 뺀다', () => {
+    const response = { results: [{ content: [{ title: 'ㄱ'.repeat(400), url: 'https://a.example/' }, { title: '  ', url: 'https://b.example/' }, { url: `https://c.example/${'a'.repeat(2100)}` }] }] };
+    const out = searchResultSources(response);
+    expect(out[0]!.title).toHaveLength(300);
+    expect(out[1]).toEqual({ url: 'https://b.example/' });
+    expect(out).toHaveLength(2);
+  });
+  it('결과가 없거나 모양이 틀리면 빈 배열', () => {
+    expect(searchResultSources(null)).toEqual([]);
+    expect(searchResultSources({ results: 'x' })).toEqual([]);
+  });
+  // 리뷰 후속: 모듈 전역 캐시를 두지 않는다 — 같은 객체를 다시 넘겨도(내용이 바뀌었으면) 앞 결과를 되돌려주지 않는다.
+  it('같은 응답 객체라도 매번 새로 읽는다(실행 사이에 남는 상태 없음)', () => {
+    const response = { results: [{ content: [{ url: 'https://a.example/' }] }] };
+    expect(searchResultSources(response)).toEqual([{ url: 'https://a.example/' }]);
+    response.results[0]!.content[0]!.url = 'https://b.example/';
+    expect(searchResultSources(response)).toEqual([{ url: 'https://b.example/' }]);
+  });
+});
+
+// opencode websearch 결과 글(Exa 형식 — 항목마다 「Title:」「URL:」 줄)에서 출처를 뽑는다.
+describe('webSourcesFromText', () => {
+  it('Title·URL 줄 짝을 뽑고 본문 속 주소는 모으지 않는다', () => {
+    const text = 'Title: 문서 A\nURL: https://a.example/x\nText: 본문 https://evil.example/y\n\nTitle: 문서 B\nURL: https://b.example/\nText: ...';
+    expect(webSourcesFromText(text)).toEqual([{ title: '문서 A', url: 'https://a.example/x' }, { title: '문서 B', url: 'https://b.example/' }]);
+  });
+  it('제목이 없으면 주소만, http(s) 아니면 뺀다, 문자열이 아니면 빈 배열', () => {
+    expect(webSourcesFromText('URL: https://a.example/\nURL: javascript:alert(1)')).toEqual([{ url: 'https://a.example/' }]);
+    expect(webSourcesFromText(undefined)).toEqual([]);
+  });
+  // 리뷰 후속: 빈·공백 URL 줄을 건너뛸 때도 앞 항목의 제목을 버린다 — 다음 항목 주소에 엉뚱한 제목이 붙지 않게.
+  it('건너뛴 URL 줄의 제목은 다음 주소에 붙지 않는다', () => {
+    expect(webSourcesFromText('Title: 문서 A\nURL: \nURL: https://b.example/')).toEqual([{ url: 'https://b.example/' }]);
+    expect(webSourcesFromText('Title: 문서 A\nURL: a b\nURL: https://b.example/')).toEqual([{ url: 'https://b.example/' }]);
   });
 });

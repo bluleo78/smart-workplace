@@ -12,6 +12,14 @@ describe('TOOL_LABELS', () => {
     expect(missing).toEqual([]);
   });
 
+  // WP-3188: 내장 웹 도구(Claude WebSearch·WebFetch, opencode websearch·webfetch)의 라벨.
+  it('웹 검색·웹 페이지 읽기 라벨이 있다', () => {
+    expect(TOOL_LABELS.WebSearch?.label).toBe('웹 검색');
+    expect(TOOL_LABELS.websearch?.label).toBe('웹 검색');
+    expect(TOOL_LABELS.WebFetch?.label).toBe('웹 페이지 읽기');
+    expect(TOOL_LABELS.webfetch?.label).toBe('웹 페이지 읽기');
+  });
+
   // WP-1341: AI 채팅 진행 줄에 「메일 분류 바꾸기」로 보인다(웹 메뉴 문구와 같은 말).
   it('update_mail_category 라벨은 「메일 분류 바꾸기」다', () => {
     expect(TOOL_LABELS.update_mail_category?.label).toBe('메일 분류 바꾸기');

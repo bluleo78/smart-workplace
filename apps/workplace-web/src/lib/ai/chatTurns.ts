@@ -15,6 +15,7 @@ import type {
   SharedMemoryEventDto,
   ToolEventDto,
   ToolStep,
+  WebSource,
   WidgetSpec,
   WidgetType,
 } from '@/types/home';
@@ -141,7 +142,14 @@ export function applyTool(turns: ChatTurn[], evt: ToolEventDto): ChatTurn[] {
       }
     } else {
       const idx = steps.findIndex((s) => s.kind === 'tool' && s.seq === evt.seq && s.status === 'running');
-      if (idx !== -1) steps[idx] = { ...steps[idx], status: evt.isError ? 'error' : 'done' };
+      if (idx !== -1) {
+        // WP-3188: 웹 검색 결과 출처는 성공 결과에만 단계에 붙인다(실패는 ✗ 단계만).
+        steps[idx] = {
+          ...steps[idx],
+          status: evt.isError ? 'error' : 'done',
+          ...(!evt.isError && evt.webSources?.length ? { webSources: evt.webSources } : {}),
+        };
+      }
       // WP-55: 메모리 도구 성공 결과 → 결과 줄(도착순). 오류 결과는 줄을 만들지 않는다(AI 가 말로 안내).
       // WP-581: 결과 줄은 도착한 자리에 끼운다 — 뒤이은 도구 호출이 결과 줄 앞의 도구 그룹에 이어 붙지 않게.
       if (evt.memory && !evt.isError) {
@@ -179,6 +187,38 @@ export function applyDoneMessageId(turns: ChatTurn[], messageId: unknown): ChatT
 export function memoryLinesBelow(t: MessageTurn): MemoryBlock[] {
   const first = t.contentBlocks?.find((b) => b.kind === 'memories');
   return (t.memoryBlocks ?? []).slice(0, first?.kind === 'memories' ? first.memoryStart : undefined);
+}
+
+/** WP-3188: 웹 출처 목록 최대 개수 — API 검증(10개)과 같다. */
+const MAX_WEB_SOURCES = 10;
+
+/** 열어도 되는 출처 주소인가 — http(s) 만(javascript:·data: 등 차단). */
+function isHttpUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  try {
+    const p = new URL(url).protocol;
+    return p === 'http:' || p === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * WP-3188: 답 아래 「웹 출처」 — 단계들의 webSources 를 도착순으로 모아 http(s) 만, URL 중복 없이, 최대 10개.
+ * API 가 이미 검증하지만 렌더 전에 한 번 더 거른다(구 데이터·손상 방어).
+ */
+export function webSourcesOf(t: MessageTurn): WebSource[] {
+  const seen = new Set<string>();
+  const out: WebSource[] = [];
+  for (const s of t.steps ?? []) {
+    for (const src of s.webSources ?? []) {
+      if (out.length >= MAX_WEB_SOURCES) return out;
+      if (!isHttpUrl(src?.url) || seen.has(src.url)) continue;
+      seen.add(src.url);
+      out.push(src);
+    }
+  }
+  return out;
 }
 
 /** WP-55: tool result 의 memory → 결과 줄 블록(API ChatBlockRecorder.Memory 와 같은 모양). source 가 없으면 AI(서버와 같은 기본값). WP-386: shared 는 공용 블록. */

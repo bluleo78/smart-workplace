@@ -21,6 +21,9 @@ function requireAnthropicCredential(credential: ProviderCredential): { token: st
 // RunnerInput → SdkRunInput. mcp/서브에이전트는 지정된 경우에만 러너 내부에서 구성한다
 // (기존 buildInProcessWorkplaceMcpServer/loadSubagents+toAgentDefinitions 재사용 — 로직 중복 없음).
 function toSdkRunInput(i: RunnerInput): SdkRunInput {
+  // WP-3188: MCP 어댑터와 내장 웹 도구 훅이 한 seq 공급을 나눠 쓴다 — 도구 줄 번호가 실행 안에서 겹치지 않게.
+  let toolSeq = 0;
+  const nextSeq = () => (toolSeq += 1);
   let mcpServers: Record<string, McpServerConfig> | undefined;
   if (i.mcp) {
     const workplace = buildInProcessWorkplaceMcpServer({
@@ -31,6 +34,7 @@ function toSdkRunInput(i: RunnerInput): SdkRunInput {
       delegationContext: i.mcp.delegationContext,
       hostBridge: i.mcp.hostBridge,
       onTool: i.mcp.onTool,
+      nextSeq,
       chatThreadId: i.mcp.chatThreadId,
       homeSessionId: i.mcp.homeSessionId, // WP-234: 메인 AI 채팅 세션 바인딩
       recurringPermits: i.mcp.recurringPermits, // WP-1313: 테스트 이어 처리의 허락된 쓰기
@@ -80,6 +84,7 @@ function toSdkRunInput(i: RunnerInput): SdkRunInput {
     webFetchSeed: i.webFetchSeed, // WP-3187: WebFetch 가 읽어도 되는 주소의 시드
     webFetchSeedUrls: i.webFetchSeedUrls, // WP-3238: 저장된 웹 주소를 가드 허용 집합에 바로
     onWebUrl: i.onWebUrl, // WP-3238
+    webToolLog: i.mcp?.onTool ? { onTool: i.mcp.onTool, nextSeq } : undefined, // WP-3188: 웹 도구 단계 줄
     cwd: i.cwd,
     mcpServers,
     agents,

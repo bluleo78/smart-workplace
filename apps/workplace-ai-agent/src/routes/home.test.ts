@@ -342,6 +342,22 @@ describe('POST /ai/chat', () => {
     expect(tools[1].memory).toBeUndefined();
   });
 
+  // WP-3188: 웹 검색 결과 줄의 webSources 를 tool SSE payload 에 싣는다. 없으면 키도 없다.
+  it('WP-3188: tool SSE payload 에 webSources 를 싣고, 없으면 키가 없다', async () => {
+    const webSources = [{ title: '문서', url: 'https://a.example/x' }];
+    vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _t, _s, _p, onTool) => {
+      onTool?.({ seq: 1, event: 'tool_use_start', toolName: 'WebSearch', args: { query: 'q' } });
+      onTool?.({ seq: 1, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources });
+      onTool?.({ seq: 2, event: 'tool_result', toolName: 'WebFetch', isError: false });
+      return { fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
+    });
+    const res = await request(buildApp()).post('/ai/chat').send(validBody());
+    const tools = [...res.text.matchAll(/event: tool\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
+    expect(tools[0]).not.toHaveProperty('webSources');
+    expect(tools[1]).toMatchObject({ seq: 1, phase: 'result', webSources });
+    expect(tools[2]).not.toHaveProperty('webSources');
+  });
+
   it('WP-55: memories·memoryEnabled 를 runAiChatStream 입력으로 전달', async () => {
     vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     const memories = [{ id: 12, kind: 'PREFERENCE', content: '짧은 목록으로 보여 준다' }];
