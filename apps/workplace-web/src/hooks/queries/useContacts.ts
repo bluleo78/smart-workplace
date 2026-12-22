@@ -2,6 +2,7 @@
 import { infiniteQueryOptions, type keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { contactsApi } from '../../api/contacts'
+import { parseContactTypeFilter } from '../../lib/contactTypeFilter'
 import type { ContactPage, ContactTypeFilter } from '../../types/contact'
 import { contactKeys } from './contactKeys'
 
@@ -18,12 +19,13 @@ function listParams(search: string, type: ContactTypeFilter, organization?: stri
 
 /**
  * 연락처 화면 주소의 목록 필터(q·type·organization·title)를 읽는다(WP-3217) — 페이지와 첫 진입 미리 요청이 같은 규칙으로 읽어야
- * 쿼리 키가 같아 미리 받은 데이터를 페이지가 그대로 쓴다. type 이 없으면 ALL.
+ * 쿼리 키가 같아 미리 받은 데이터를 페이지가 그대로 쓴다. type 이 없거나 알려진 값이 아니면 ALL.
  */
 export function readContactsListFilters(params: URLSearchParams) {
   return {
     search: params.get('q') ?? '',
-    type: ((params.get('type') as ContactTypeFilter | null) ?? 'ALL') as ContactTypeFilter,
+    // WP-3240: 알 수 없는 type(빈 값·오타·소문자)은 알려진 값으로 맞추거나 'ALL' — 서버 400 대신 전체 목록
+    type: parseContactTypeFilter(params.get('type')),
     organization: params.get('organization') ?? '',
     title: params.get('title') ?? '',
   }

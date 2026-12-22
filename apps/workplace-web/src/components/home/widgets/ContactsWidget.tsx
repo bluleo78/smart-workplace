@@ -4,8 +4,9 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useContacts } from '@/hooks/queries/useContacts'
+import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { showsLoadError } from '@/lib/queryFailure'
-import type { ContactSummary, ContactTypeFilter } from '@/types/contact'
+import type { ContactSummary } from '@/types/contact'
 
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
@@ -24,8 +25,8 @@ export default function ContactsWidget({
   previewData?: ContactSummary[]
 }) {
   const search = (params?.search as string) ?? ''
-  // type 없으면 전체 조회 'ALL' 기본값 적용.
-  const typeFilter = ((params?.type as ContactTypeFilter) || 'ALL') as ContactTypeFilter
+  // type 이 없거나 알려진 값이 아니면 전체 조회 'ALL'(WP-3240).
+  const typeFilter = parseContactTypeFilter(params?.type)
   // show_contacts 에서 'org' 로 전달 — useContacts 의 organization 인자로 매핑.
   const org = (params?.org as string) || undefined
   const title = (params?.title as string) || undefined
