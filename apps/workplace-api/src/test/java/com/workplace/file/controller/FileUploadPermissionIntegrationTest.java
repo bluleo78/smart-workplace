@@ -6,26 +6,40 @@ import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.drive.exception.DriveQuotaExceededException;
 import com.workplace.drive.service.DriveQuotaService;
+import com.workplace.file.storage.FileStore;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.imageio.ImageIO;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -40,7 +54,8 @@ class FileUploadPermissionIntegrationTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired JwtTokenProvider jwtTokenProvider;
   @Autowired ObjectMapper objectMapper;
-  @Autowired DriveQuotaService quotaService;
+  @MockitoSpyBean DriveQuotaService quotaService;
+  @MockitoSpyBean FileStore fileStore;
 
   private final List<Long> userIds = new ArrayList<>();
   private long owner;
@@ -175,6 +190,98 @@ class FileUploadPermissionIntegrationTest extends IntegrationTestBase {
           assertThat(callInTenant(1L, () -> dsl.fetchCount(FILE, FILE.UPLOADED_BY.eq(owner))))
               .isEqualTo(1);
         });
+  }
+
+  /** 4x4 PNG 바이트 — 썸네일이 만들어지는 이미지 업로드용. */
+  private static byte[] tinyPng() throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", out);
+    return out.toByteArray();
+  }
+
+  /** owner 로 이미지 한 장을 코어 업로드에 올리고 결과를 돌려준다. */
+  private ResultActions uploadPngAsOwner() throws Exception {
+    return mockMvc.perform(
+        multipart("/api/v1/files")
+            .file(new MockMultipartFile("files", "p.png", "image/png", tinyPng()))
+            .header("Authorization", bearer(owner)));
+  }
+
+  /**
+   * 썸네일은 한도 잠금 트랜잭션 밖에서 만든다(WP-3241 리뷰 후속) — 전체 비트맵 디코드가 잠금을 쥔 채 돌면 같은 테넌트의 다른 업로드가 줄 선다. 썸네일 경로를
+   * 상대경로로 바꾸는 순간 트랜잭션이 없어야 하고, 만든 썸네일은 FILE 행에 남는다.
+   */
+  @Test
+  void imageUpload_generatesThumbnailOutsideQuotaLockTransaction() throws Exception {
+    List<Boolean> txActiveAtThumbnail = new ArrayList<>();
+    doAnswer(
+            inv -> {
+              if (inv.<Path>getArgument(0).getFileName().toString().startsWith("thumb_")) {
+                txActiveAtThumbnail.add(
+                    TransactionSynchronizationManager.isActualTransactionActive());
+              }
+              return inv.callRealMethod();
+            })
+        .when(fileStore)
+        .toRelative(any(Path.class));
+
+    uploadPngAsOwner().andExpect(status().isOk());
+
+    // 썸네일 경로(thumb_*.png)를 바꾸는 호출만 본다 — 다른 흐름이 toRelative 를 불러도 판정이 흔들리지 않게.
+    assertThat(txActiveAtThumbnail).containsExactly(false);
+    String thumb =
+        callInTenant(
+            1L,
+            () ->
+                dsl.select(FILE.THUMBNAIL_PATH)
+                    .from(FILE)
+                    .where(FILE.UPLOADED_BY.eq(owner))
+                    .fetchOne(FILE.THUMBNAIL_PATH));
+    assertThat(thumb).isNotNull();
+    assertThat(fileStore.exists(thumb)).isTrue();
+  }
+
+  /**
+   * 저장 트랜잭션 안(잠근 채 다시 본 한도)에서 실패해 롤백이 확정되면 미리 쓴 blob·썸네일을 지운다(WP-3241 리뷰 후속) — 정리는 트랜잭션 종료 콜백(롤백일
+   * 때만)이 하므로, 커밋됐는지 모르는 실패에는 지우지 않는다.
+   */
+  @Test
+  void imageUpload_rolledBackInsideSaveTransaction_removesStagedBlobAndThumbnail()
+      throws Exception {
+    AtomicInteger checks = new AtomicInteger();
+    doAnswer(
+            inv -> {
+              // 첫 번째(빠른 거절)는 통과시키고, 잠근 채 다시 보는 두 번째에서 한도 초과로 롤백시킨다.
+              if (checks.incrementAndGet() == 2) {
+                throw new DriveQuotaExceededException("저장 용량을 초과했습니다");
+              }
+              return inv.callRealMethod();
+            })
+        .when(quotaService)
+        .assertWithinQuotaLocked(anyLong());
+    List<String> written = new ArrayList<>();
+    doAnswer(
+            inv -> {
+              written.add(inv.getArgument(0));
+              return inv.callRealMethod();
+            })
+        .when(fileStore)
+        .store(anyString(), any());
+    doAnswer(
+            inv -> {
+              String relative = (String) inv.callRealMethod();
+              written.add(relative);
+              return relative;
+            })
+        .when(fileStore)
+        .toRelative(any(Path.class));
+
+    uploadPngAsOwner().andExpect(status().isConflict());
+
+    assertThat(checks.get()).isEqualTo(2);
+    assertThat(written).hasSize(2); // 원본 blob + 썸네일
+    assertThat(written).allSatisfy(path -> assertThat(fileStore.exists(path)).isFalse());
+    assertThat(callInTenant(1L, () -> dsl.fetchCount(FILE, FILE.UPLOADED_BY.eq(owner)))).isZero();
   }
 
   /** 다른 사용자가 올린 파일은 존재를 숨기고 404 다. */
