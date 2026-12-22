@@ -188,13 +188,16 @@ export function agentQuestionWorks(list?: AgentWorkView[]): Map<number, AgentQue
   )
 }
 
-/** 진행률 — 막대는 progress 우선(없으면 단계 비율), 글자는 단계가 있으면 단계(3/5) 아니면 퍼센트. 둘 다 없으면 null. */
+/** 진행률 — 막대와 글자가 같은 근거(단계 우선, 없으면 progress)로 나온다. 단계가 있으면 막대도 글자도 단계 환산, progress 만 있으면 퍼센트, 둘 다 없으면 null. */
 export function progressView(
   w: Pick<AgentWorkView, 'progress' | 'stepsDone' | 'stepsTotal'>,
 ): { pct: number; text: string } | null {
-  const pct = w.progress ?? (w.stepsTotal ? Math.round(((w.stepsDone ?? 0) / w.stepsTotal) * 100) : null)
-  if (pct == null) return null
-  return { pct, text: w.stepsTotal ? `${w.stepsDone ?? 0}/${w.stepsTotal}` : `${pct}%` }
+  if (w.stepsTotal) {
+    const done = w.stepsDone ?? 0
+    return { pct: Math.round((done / w.stepsTotal) * 100), text: `${done}/${w.stepsTotal}` }
+  }
+  if (w.progress == null) return null
+  return { pct: w.progress, text: `${w.progress}%` }
 }
 
 /**
