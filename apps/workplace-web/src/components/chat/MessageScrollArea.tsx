@@ -126,12 +126,13 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
         stickRef.resync()
         saveDistance()
       },
-      // WP-3214: 내용이 영역을 못 채우는가. 높이 0(숨은 컬럼)은 못 채운 게 아니라 잴 수 없는 것이라 false —
-      // true 가 되면 나눠 그리기가 전부를 한 번에 그려 버린다.
+      // WP-3214: 내용이 영역을 못 채우는가. 영역을 못 찾거나 높이 0(숨은 컬럼)이면 못 채운 것도 찬 것도 아닌 「잴 수 없음」이라 null —
+      // true 면 나눠 그리기가 전부를 한 번에 그려 버리고, false 면 「찼다」로 래치돼 컬럼이 보일 때 동기 드러내기가 꺼진다(리뷰 후속).
       underfilled: (node?: Element | null) => {
         // 영역 ref 가 아직 안 붙었으면(영역과 같은 커밋에 목록이 마운트) 넘겨받은 노드의 조상에서 영역을 찾는다.
         const el = stickRef.current ?? node?.closest('[data-message-scroll-area]') ?? null
-        return !!el && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight
+        if (!el || el.clientHeight <= 0) return null
+        return el.scrollHeight <= el.clientHeight
       },
     }),
     [stickRef, saveDistance],

@@ -11,12 +11,23 @@ const CHANNEL_ID = 1;
 const MESSAGE_COUNT = 40;
 const FIRST_ID = 100;
 
-/** layout-shift(최근 입력 제외) 값을 window.__cls 에 합산한다. buffered 면 페이지 로드 전부터 쌓인 항목도 받는다. */
+/**
+ * 메시지 스크롤 영역 안에서 일어난 layout-shift(최근 입력 제외) 값만 window.__cls 에 합산한다. buffered 면 페이지 로드 전부터 쌓인 항목도 받는다.
+ * 영역 밖(레일·사이드바·머리·글꼴 등 앱 부팅) 시프트는 빼고 잰다 — 이 테스트가 지키는 것은 나눠 그리기의 시프트라, 느린 CI·앱 셸 변경에
+ * 무관하게 깨지지 않게 한다(WP-3214 리뷰 후속). addInitScript 로 직렬화되므로 바깥 값을 쓰지 않는 자기완결 함수로 둔다.
+ */
 function installClsObserver(buffered: boolean): void {
   (window as unknown as { __cls: number }).__cls = 0;
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) {
-      if (!entry.hadRecentInput) (window as unknown as { __cls: number }).__cls += entry.value;
+    for (const entry of list.getEntries() as unknown as { value: number; hadRecentInput: boolean; sources?: { node: Node | null }[] }[]) {
+      if (entry.hadRecentInput) continue;
+      // 시프트 원소(sources) 중 하나라도 메시지 스크롤 영역 안(영역 자신은 빼고 — 앱 셸이 영역째 밀면 원소가 영역 div 다)이면 영역의 시프트로 센다.
+      // 글자 노드는 부모 원소로 올라가 찾는다.
+      const inArea = (entry.sources ?? []).some(({ node }) => {
+        const el = node instanceof Element ? node : node?.parentElement;
+        return !!el?.closest('[data-message-scroll-area]') && !el.matches('[data-message-scroll-area]');
+      });
+      if (inArea) (window as unknown as { __cls: number }).__cls += entry.value;
     }
   }).observe({ type: 'layout-shift', buffered });
 }
@@ -55,7 +66,7 @@ test(
     // 미읽음 없음(읽음 워터마크가 최신 메시지 id — null 이면 전부 미읽음으로 보여 캐치업 카드가 뜬다·unreadCount 0) — 구분선·캐치업 앵커가 없는 하단 진입이어야 나눠 그리기가 아래에서 위로 간다.
     const channel = createChannel({ id: CHANNEL_ID, name: 'perf', kind: 'CHANNEL', unreadCount: 0, lastReadMessageId: FIRST_ID + MESSAGE_COUNT - 1 });
     await mockChannels(page, [channel]);
-    // layout-shift(최근 입력 제외) 값을 페이지 로드 전부터 합산해 둔다.
+    // 메시지 영역 안 layout-shift(최근 입력 제외) 값을 페이지 로드 전부터 합산해 둔다.
     await page.addInitScript(installClsObserver, true);
 
     await page.goto(`/chat/channels/${CHANNEL_ID}`);

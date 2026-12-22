@@ -195,7 +195,8 @@ describe('MessageScrollArea — underfilled(WP-3214)', () => {
     [783, 600, true],
     [783, 783, true],
     [783, 1224, false],
-    [0, 0, false],
+    // WP-3214 리뷰 후속: 높이 0(숨은 컬럼)은 못 채운 것도 찬 것도 아닌 「잴 수 없음」 — null.
+    [0, 0, null],
   ])('clientHeight %i · scrollHeight %i → %s', (clientHeight, scrollHeight, expected) => {
     let keeper: ScrollDistanceKeeper | null = null
     function Probe() {
@@ -221,8 +222,8 @@ describe('MessageScrollArea — underfilled 영역 ref 미부착(WP-3214)', () =
     const proto = HTMLElement.prototype
     Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 783 })
     Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => 783 })
-    let result: boolean | null = null
-    let withoutNode: boolean | null = null
+    let result: boolean | null | undefined
+    let withoutNode: boolean | null | undefined
     function Probe() {
       const keeper = useScrollDistanceKeeper()
       const nodeRef = useRef<HTMLDivElement>(null)
@@ -242,7 +243,8 @@ describe('MessageScrollArea — underfilled 영역 ref 미부착(WP-3214)', () =
       delete (proto as unknown as Record<string, unknown>).clientHeight
       delete (proto as unknown as Record<string, unknown>).scrollHeight
     }
-    expect(withoutNode).toBe(false)
+    // 영역 ref 도 노드도 없으면 영역을 못 찾아 잴 수 없다(null).
+    expect(withoutNode).toBeNull()
     expect(result).toBe(true)
   })
 })

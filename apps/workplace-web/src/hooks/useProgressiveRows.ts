@@ -19,12 +19,13 @@ export const MAX_SYNC_REVEAL_ROUNDS = 5;
  * @param options.fromStart 첫 묶음을 목록 앞에서 그릴지 정한다. 첫 묶음을 정한 뒤 상단 캐치업 카드가 닫혀도 같은 방향으로 진행한다.
  * @param options.beforeChunk 묶음을 추가하기 직전에 위치를 재는 콜백(WP-2550). 함수가 바뀌어도 예약을 다시 걸지 않는다.
  * @param options.needsMore 지금 그린 행이 스크롤 영역을 못 채우는지(WP-3214). 참이면 페인트 전(레이아웃 이펙트)에 한 묶음을 동기로 더 드러낸다.
+ *        null 은 「잴 수 없음」(숨은 컬럼 높이 0·영역을 못 찾음)이라 찼다고 래치하지 않는다 — 보이게 된 뒤 다시 잰다(WP-3214 리뷰 후속).
  *        첫 묶음이 영역을 못 채우면 scrollTop 0 이라 브라우저가 앵커링을 안 해, 뒤늦게 위에 붙는 묶음의 수동 보정이 시프트로 잡히기 때문이다.
  */
 export function useProgressiveRows(
   total: number,
   enabled: boolean,
-  options?: { beforeChunk?: () => void; fromStart?: boolean; needsMore?: () => boolean },
+  options?: { beforeChunk?: () => void; fromStart?: boolean; needsMore?: () => boolean | null },
 ): { hidden: number; complete: boolean; fromStart: boolean } {
   // 타이머 안에서만 읽으므로 커밋 뒤 effect 에서 고치는 useLatest 로 충분하다.
   const beforeChunkRef = useLatest(options?.beforeChunk);
@@ -55,11 +56,15 @@ export function useProgressiveRows(
   // 라운드 수에 상한이 있고(넘으면 타이머 경로), 한 번 찼다고 판정되면 더 묻지 않는다. 넘치면 멈추므로 긴 대화는 첫 묶음 그대로, 짧은 대화는 hidden 0 에서 끝난다.
   useLayoutEffect(() => {
     if (hidden <= 0 || filledRef.current || syncRoundsRef.current >= MAX_SYNC_REVEAL_ROUNDS) return;
-    if (!needsMoreRef.current?.()) {
-      // 판정 함수가 아직 없으면(undefined) 찼다고 보지 않는다 — 함수가 있고 거짓일 때만 래치한다.
-      if (needsMoreRef.current) filledRef.current = true;
+    const more = needsMoreRef.current?.();
+    // 실제로 재서 찼을 때(거짓)만 래치한다(WP-3214 리뷰 후속).
+    if (more === false) {
+      filledRef.current = true;
       return;
     }
+    // 판정 함수가 없거나(undefined) 잴 수 없으면(null — 숨은 컬럼 등) 래치하지 않고 다음 묶음에서 다시 잰다 — 컬럼이 보이게 된 뒤
+    // 못 채우면 동기로 더 드러낸다. 묶음은 프레임마다 하나라 그 프레임의 레이아웃과 겹쳐, 숨은 동안의 측정은 따로 묶지 않는다.
+    if (more !== true) return;
     syncRoundsRef.current += 1;
     setBatch((current) => current && { ...current, hidden: Math.max(0, current.hidden - PROGRESSIVE_CHUNK_ROWS) });
   }, [hidden, needsMoreRef]);
