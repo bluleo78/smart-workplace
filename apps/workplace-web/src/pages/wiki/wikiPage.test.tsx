@@ -532,6 +532,16 @@ describe('노트 헤더', () => {
     expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveValue('제품 문서')
   })
 
+  // WP-3255 — 본문 편집 영역(ProseMirror 루트)이 이름 없는 입력란으로 읽히지 않게 접근 이름을 준다.
+  test('페이지 편집 화면의 본문 편집 영역은 「페이지 본문」이라는 접근 이름을 가진 여러 줄 입력란이다(WP-3255)', async () => {
+    // 본문 편집기는 동기화 연결이 이뤄진 뒤에 뜬다 — 편집 가능(read-write) 연결을 준비한다.
+    syncCollab(1)
+    open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: headerDetail() })
+    const body = await screen.findByRole('textbox', { name: '페이지 본문' })
+    expect(body).toHaveClass('ProseMirror')
+    expect(body).toHaveAttribute('aria-multiline', 'true')
+  })
+
   // WP-2951 — 제목 저장 실패를 알림 한 번으로 끝내지 않고, 알림이 사라진 뒤에도 제목 아래에 남긴다.
   test('제목 저장이 400 으로 끝나면 그 사실이 제목 아래에 남고, 다시 입력해 또 실패해도 다시 알린다', async () => {
     const { user } = open({
@@ -1138,6 +1148,10 @@ describe('수정 잠금된 노트', () => {
     const { user } = open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: lockedDetail() })
     const banner = await screen.findByTestId('wiki-edit-lock-banner')
     await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'false'))
+    // WP-3255 — 읽기 전용 본문은 입력란이 아니라 이름 있는 document 로 읽힌다(탐색 구조 유지).
+    expect(screen.getByRole('document', { name: '페이지 본문' })).toBe(proseMirror())
+    expect(proseMirror()).not.toHaveAttribute('aria-readonly')
+    expect(proseMirror()).not.toHaveAttribute('aria-multiline')
     expect(syncChip()).toHaveAttribute('data-status', 'live')
     expect(banner).toHaveTextContent('수정 잠금 — 읽기만 할 수 있습니다 · 김잠금 님이')
     expect(screen.getByTestId('wiki-page-edit-lock-badge')).toHaveTextContent('잠김')
@@ -1198,11 +1212,15 @@ describe('수정 잠금된 노트', () => {
       }),
     )
     await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'true'))
+    expect(screen.getByRole('textbox', { name: '페이지 본문' })).toBe(proseMirror())
+    expect(proseMirror()).toHaveAttribute('aria-multiline', 'true')
+    expect(proseMirror()).not.toHaveAttribute('aria-readonly')
     expect(screen.getByRole('textbox', { name: '페이지 제목' })).not.toHaveAttribute('readonly')
     expect(screen.queryByTestId('wiki-page-edit-lock-badge')).not.toBeInTheDocument()
   })
 
   test('VIEWER 는 잠금 띠를 보지만 해제 단추와 스위치는 없다', async () => {
+    syncCollab(1, 'readonly')
     const { user } = open({
       path: '/wiki/spaces/1/pages/1',
       spaces: () => [wikiSpace({ id: 1, name: '팀 노트', ownerId: 9, role: 'VIEWER' })],
@@ -1211,6 +1229,8 @@ describe('수정 잠금된 노트', () => {
     })
     const banner = await screen.findByTestId('wiki-edit-lock-banner')
     expect(within(banner).queryByRole('button', { name: '잠금 해제' })).not.toBeInTheDocument()
+    await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'false'))
+    expect(screen.getByRole('document', { name: '페이지 본문' })).toBe(proseMirror())
     await openPageMenu(user)
     expect(screen.queryByTestId('wiki-menu-edit-lock')).not.toBeInTheDocument()
   })

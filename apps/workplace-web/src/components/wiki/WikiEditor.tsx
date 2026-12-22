@@ -729,6 +729,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   const selfUserIdRef = useRef(userId ?? null)
   // ⌘K 링크 넣기(WP-312) — 에디터는 마운트 때 한 번 만들어지므로 최신 열기 함수를 ref 로 읽는다.
   const openLinkInputRef = useRef<() => boolean>(() => false)
+  // 본문이 지금 편집 가능한지 — 본문 편집 영역의 역할(편집 가능 textbox · 읽기 전용 document)이 ProseMirror 의 속성 재계산 시점에 최신 값을 읽도록 ref 로 둔다(WP-3255).
+  const editableRef = useRef(canEdit)
 
   const editor = useEditor(
     {
@@ -753,6 +755,13 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       // ⌘K — 링크 주소 입력. 열었을 때만 true(preventDefault)라 전역 AI 토글은 건너뛰고, 못 열면(노드 선택) AI 가 받는다.
       // Alt+F10 — 떠 있는 링크 버블로 포커스(툴바 진입 관례 키).
       editorProps: {
+        // 본문 편집 영역(ProseMirror 루트)의 접근 이름·역할(WP-3255, WCAG 4.1.2) — 이름 없는 입력란으로 읽히던 것을 고친다.
+        // 읽기 전용은 textbox 로 두면 스크린리더 브라우즈 모드에서 제목·링크·표 탐색을 잃으므로, 이름을 가질 수 있는 document 역할을 준다.
+        // 함수형이라 setEditable 로 속성이 다시 계산될 때 editableRef 의 최신 값을 읽는다.
+        attributes: (): Record<string, string> =>
+          editableRef.current
+            ? { role: 'textbox', 'aria-multiline': 'true', 'aria-label': '페이지 본문' }
+            : { role: 'document', 'aria-label': '페이지 본문' },
         handlePaste,
         handleDrop,
         handleKeyDown: (view, e) => {
@@ -884,6 +893,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 권한이 나중에 확정되거나 바뀌어도 반영 — useEditor 는 [page.id, session.doc] 로만 재생성되므로
   // 위 options 의 editable 은 최초 1회 값이다. 서버가 알린 VIEWER 강등이면 즉시 잠그고, 승격이면 다시 연다. 가려진 동안도 잠근다.
   useEffect(() => {
+    // setEditable 이 속성을 다시 계산하기 전에 ref 를 먼저 갱신한다(본문 역할 textbox·document 동기화, WP-3255).
+    editableRef.current = editable
     editor?.setEditable(editable)
   }, [editor, editable])
   // 편집할 수 없게 되면(보기 권한 강등·버전 미리보기로 가려짐) 열린 링크 주소 입력을 닫는다 — 문서는 바꾸지 않는다.
