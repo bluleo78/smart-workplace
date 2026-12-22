@@ -10,12 +10,14 @@ import * as Y from 'yjs'
 import { AiLabel } from '@/components/ai/AiLabel'
 import { Page, pageBodyInsetClass } from '@/components/layout/Page'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
+import { MobileSheetShell } from '@/components/mobile/MobileSheetShell'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { FormError } from '@/components/ui/form-field'
 import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
+import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { appUrl, wikiPagePath } from '@/lib/appUrl'
 import { isKKey } from '@/lib/platform'
@@ -51,6 +53,10 @@ import type {
   WikiPageSummary,
   WikiSharePermission,
 } from '../../types/wiki'
+import { useTocLayout } from './toc/useTocLayout'
+import { useWikiToc } from './toc/useWikiToc'
+import { WikiTocList } from './toc/WikiTocList'
+import { WikiTocPanel, WikiTocPopover } from './toc/WikiTocPanel'
 import { useWikiAppLinkChips } from './useWikiAppLinkChips'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
 import { registerWikiEditorView, useWikiImageUpload } from './useWikiImageUpload'
@@ -141,6 +147,8 @@ interface EditorFeatures {
   delete: boolean
   /** 선택 영역 「이슈로 만들기」 */
   issueCreate: boolean
+  /** 노트 목차(WP-3209) — 단추·패널·시트 */
+  toc: boolean
 }
 
 /** 스페이스 멤버 화면 — 모든 기능(실제 사용은 역할·동기화 상태가 다시 거른다). */
@@ -151,6 +159,7 @@ const MEMBER_FEATURES: EditorFeatures = {
   summary: true,
   delete: true,
   issueCreate: true,
+  toc: true,
 }
 
 /** 공유 링크 화면 — 스페이스 멤버 전용 기능(AI·버전 기록·백링크·요약·삭제·이슈 만들기)은 두지 않는다(설계 「하지 않는 것」). */
@@ -161,6 +170,8 @@ const SHARE_FEATURES: EditorFeatures = {
   summary: false,
   delete: false,
   issueCreate: false,
+  // 공유 화면 목차는 다음 판으로 미뤘다(WP-3209 기획안).
+  toc: false,
 }
 
 /** 제목 저장 디바운스 — 제목은 짧은 REST 저장(나중 값 우선)이라 타이핑마다 보내지 않고 잠깐 모아 보낸다. */
@@ -1115,6 +1126,27 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 본문 칼럼 폭(WP-793) — 기본은 읽기 폭을 가운데에, 「전체 폭」 페이지는 제한 없이 스크롤 영역 끝까지 쓴다.
   const fullWidth = page.fullWidth === true
 
+  // 노트 목차(WP-3209) — 스크롤 영역(scrollRef)과 같은 렌더에 마운트되므로 훅의 스크롤 리스너가 effect 시점에 ref 를 읽을 수 있다.
+  // 켠 상태는 기기에 기억(기본 꺼짐). 보기 권한도 같다(editable 과 무관).
+  const [tocOn, toggleToc] = usePersistentToggle('wiki.toc.open', false)
+  const [tocSheetOpen, setTocSheetOpen] = useState(false)
+  const [tocPopoverOpen, setTocPopoverOpen] = useState(false)
+  const tocBoxRef = useRef<HTMLDivElement>(null)
+  // 목차를 둘 수 있는 화면인가 — 공유 화면(features.toc)과 버전 미리보기(editorCovered)에는 두지 않는다.
+  const tocAvailable = features.toc && !editorCovered
+  const tocLayout = useTocLayout(tocBoxRef, { isMobile, fullWidth }, tocAvailable)
+  // 시트·펼침 목록이 닫히지 않고 사라지면(레이아웃 바뀜·목차 못 씀) 열림 상태가 참으로 남아 되돌아왔을 때 저절로 열리므로 되돌린다.
+  useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- 레이아웃·가용성 변화에 맞춘 열림 상태 정리 */
+    if (!tocAvailable || tocLayout !== 'sheet') setTocSheetOpen(false)
+    if (!tocAvailable || tocLayout !== 'popover') setTocPopoverOpen(false)
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [tocAvailable, tocLayout])
+  // 목차가 실제로 보일 때만 계산한다(패널이 켜졌거나 펼침 목록·시트가 열렸을 때) — 안 보이는 목차가 입력·스크롤을 느리게 하지 않게.
+  const tocVisible =
+    tocAvailable && ((tocLayout === 'panel' && tocOn) || (tocLayout === 'popover' && tocPopoverOpen) || (tocLayout === 'sheet' && tocSheetOpen))
+  const toc = useWikiToc(editor, scrollRef, tocVisible)
+
   // 페이지 틀(Page) — 헤더 여백·높이만 쓰고 본문 칼럼은 wikiBodyColumnClass 가 정한다(노트만 가운데 읽기 폭 / 전체 폭, WP-793).
   // 스크롤 영역은 Page.Body 대신 직접 둔다 — 동기화 안내 띠가 칼럼 밖(스크롤 영역 맨 위)에 붙어야 해서.
   return (
@@ -1149,18 +1181,28 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         onFullWidthChange={readOnly ? undefined : (next) => saveFullWidth.mutate({ pageId: page.id, fullWidth: next })}
         // 저장 중엔 잠근다 — 메뉴가 열린 채라 연타하면 응답 순서가 엇갈려 마지막 누름과 다른 폭이 남을 수 있다.
         fullWidthSaving={saveFullWidth.isPending}
+        tocOn={tocOn}
+        onToggleToc={tocAvailable && tocLayout === 'panel' ? toggleToc : undefined}
+        tocPopover={
+          tocAvailable && tocLayout === 'popover' ? (
+            <WikiTocPopover items={toc.items} activeIndex={toc.activeIndex} onSelect={toc.scrollToItem} open={tocPopoverOpen} onOpenChange={setTocPopoverOpen} />
+          ) : undefined
+        }
+        onOpenTocSheet={tocAvailable && tocLayout === 'sheet' ? () => setTocSheetOpen(true) : undefined}
       />
       {/* 본문 줄 + 버전 기록(WP-282) — 에디터 스크롤 영역은 레이어 안 고정 자리에 늘 마운트된다(WikiRevisionLayer).
           미리보기 중엔 버블 툴바·표 메뉴도 끈다 — #root 에 붙어 inert 밖이라, 원격 입력이 shouldShow 를 다시 돌리면 덮개 위로 뜬다. */}
       <WikiRevisionLayer revisions={revisions} pageId={page.id} isMobile={isMobile} canRestore={canEdit} fullWidth={fullWidth}>
         {/* 본문 스크롤 영역 — 원격 삽입 화면 고정은 WikiRemoteScrollAnchor 가 직접 보정하므로 브라우저 스크롤 앵커링은 끈다(이중 보정 방지, WP-293).
             미리보기 중엔 inert 로 가린다(덮개 아래에 그대로 두어 스크롤 위치·동기화·미전송 입력이 남는다). */}
+        {/* 목차 줄(WP-3209) — 스크롤 영역과 오른쪽 고정 패널을 나란히 둔다. 본문 칼럼 폭은 그대로. 이 줄의 폭이 패널 가능 여부를 정한다. */}
+        <div ref={tocBoxRef} className="flex min-h-0 flex-1">
         <div
           ref={scrollRef}
           data-testid="wiki-editor-scroll"
           inert={editorCovered}
           aria-hidden={editorCovered || undefined}
-          className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none]"
         >
           {/* 미전송·접근 불가·삭제됨 등 동기화 안내 — 스크롤 영역 맨 위 sticky 띠(칼럼 밖·BubbleMenu 형제 목록 밖에 둔다). */}
           <WikiSyncNotice status={syncStatus} listPath={listPath} scrollRef={scrollRef} fullWidth={fullWidth} />
@@ -1375,7 +1417,32 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
             )}
           </div>
         </div>
+        {tocAvailable && tocLayout === 'panel' && tocOn && (
+          <WikiTocPanel items={toc.items} activeIndex={toc.activeIndex} onSelect={toc.scrollToItem} />
+        )}
+        </div>
       </WikiRevisionLayer>
+      {/* 모바일 목차 시트(WP-3209) — 항목을 누르면 그 제목으로 이동하고 닫힌다. */}
+      {tocAvailable && tocLayout === 'sheet' && (
+        <MobileSheetShell
+          open={tocSheetOpen}
+          onClose={() => setTocSheetOpen(false)}
+          title="목차"
+          description="노트의 제목 목록입니다. 항목을 누르면 그 제목으로 이동합니다."
+          testId="wiki-toc-sheet"
+        >
+          <div className="flex min-h-0 flex-col px-2 pb-4">
+            <WikiTocList
+              items={toc.items}
+              activeIndex={toc.activeIndex}
+              onSelect={(item) => {
+                setTocSheetOpen(false)
+                toc.scrollToItem(item)
+              }}
+            />
+          </div>
+        </MobileSheetShell>
+      )}
       {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. 상한·안내(서버 WikiAiRequest.prompt 상한 4000자)는 WikiAiDraftDialog 가 정한다(WP-2675). */}
       <WikiAiDraftDialog
         open={draftOpen}

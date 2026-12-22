@@ -113,6 +113,15 @@ test('kind=HTML 이면 편집기 대신 원본을 격리 iframe 으로 그린다
   await waitFor(() => expect(screen.getByTestId('wiki-breadcrumb')).toHaveTextContent('팀 노트분기 대시보드'))
 })
 
+test('목차를 켜 둔 채 HTML 문서를 열어도 「목차」 단추·패널이 없다(WP-3209)', async () => {
+  localStorage.setItem('wiki.toc.open', '1')
+  open()
+  await screen.findByTestId('wiki-html-frame')
+  expect(screen.queryByRole('button', { name: '목차' })).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-toc-panel')).not.toBeInTheDocument()
+  localStorage.removeItem('wiki.toc.open')
+})
+
 test('보기 전용(VIEWER)에게는 편집·다시 올리기가 없고 소스(읽기 전용)·원본 내려받기·버전 기록만 있다', async () => {
   const { user } = open({ role: 'VIEWER' })
   await screen.findByTestId('wiki-html-frame')

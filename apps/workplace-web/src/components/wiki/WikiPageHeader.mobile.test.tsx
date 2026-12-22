@@ -1,5 +1,6 @@
 // 휴대폰 노트 머리 「AI 작성」 표지(WP-1483) — 좁은 폭에서 제목을 밀지 않게 칩에는 짧은 글만, 이름·시각이 붙은 전체 문구는 title·스크린리더 글로.
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { MobileDetailCtx } from '@/components/mobile/MobileDetailContext'
@@ -15,7 +16,7 @@ vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => true }))
 // 병합 헤더의 ✦ 단추는 AI 비서 컨텍스트가 필요하다 — 이 테스트는 제목 옆 표지만 보므로 빈 단추로 바꾼다.
 vi.mock('@/components/mobile/DetailAiButton', () => ({ DetailAiButton: () => null }))
 
-function renderMobileHeader(aiLabel: string | null, syncStatus: SyncStatus = 'live') {
+function renderMobileHeader(aiLabel: string | null, syncStatus: SyncStatus = 'live', onOpenTocSheet?: () => void) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
   server.use(...wikiStarHandlers)
   return renderWithProviders(
@@ -32,6 +33,7 @@ function renderMobileHeader(aiLabel: string | null, syncStatus: SyncStatus = 'li
         onDelete={() => {}}
         canDelete
         onViewSource={() => {}}
+        onOpenTocSheet={onOpenTocSheet}
       />
     </MobileDetailCtx.Provider>,
   )
@@ -82,5 +84,22 @@ describe('WikiPageHeader 휴대폰 동기화 칩', () => {
   it('새 버전 칩은 모바일에서 짧은 「새로고침」', () => {
     renderMobileHeader(null, 'outdated')
     expect(screen.getByTestId('wiki-sync-status')).toHaveTextContent(/^새로고침$/)
+  })
+})
+
+// 휴대폰 ⋯ 메뉴 「목차」(WP-3209) — 누르면 아래 시트를 연다.
+describe('WikiPageHeader 휴대폰 「목차」 항목', () => {
+  it('⋯ 메뉴의 「목차」 → onOpenTocSheet', async () => {
+    const onOpen = vi.fn()
+    renderMobileHeader(null, 'live', onOpen)
+    await userEvent.click(screen.getByTestId('wiki-page-menu'))
+    await userEvent.click(screen.getByRole('menuitem', { name: '목차' }))
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1))
+  })
+
+  it('onOpenTocSheet 가 없으면 항목이 없다', async () => {
+    renderMobileHeader(null)
+    await userEvent.click(screen.getByTestId('wiki-page-menu'))
+    expect(screen.queryByRole('menuitem', { name: '목차' })).toBeNull()
   })
 })
