@@ -604,7 +604,8 @@ public class DriveFileService {
         // advisory lock 을 타지 않는 경로(이름 변경·이동 등)가 막 같은 이름을 만든 좁은 경합이다.
         // 새 파일 전용 저장(WP-1400)에서 활성 이름 유일 인덱스(uq_drive_file_active_name) 위반만 같은 409 문구로 바꾸고,
         // 다른 제약 위반은 그대로 전파한다. 기존 업로드 경로는 호출부 처리(전송 링크 등)를 그대로 둔다.
-        // 이때 file core 가 이미 쓴 blob 은 트랜잭션 롤백으로 지워지지 않아 고아로 남을 수 있다 — 기존 업로드 경로의 같은 경합과 같다.
+        // 이때 file core 가 이 트랜잭션에서 쓴 blob·썸네일은 롤백 때 지워지고(WP-3241), 미리 써 둔 blob 은 DriveStagedUpload 가
+        // 지운다.
         if (noAbsorb && DriveNameIndexes.violates(e, DriveNameIndexes.FILE_ACTIVE_NAME)) {
           throw new DriveDuplicateNameException(name);
         }

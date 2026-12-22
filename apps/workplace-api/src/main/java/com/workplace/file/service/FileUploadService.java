@@ -3,6 +3,7 @@ package com.workplace.file.service;
 import static com.workplace.jooq.Tables.FILE;
 
 import com.workplace.file.api.InternalFileCategories;
+import com.workplace.file.api.StorageQuotaGuard;
 import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
@@ -12,10 +13,12 @@ import com.workplace.file.storage.FileStore;
 import com.workplace.file.storage.StorageDomain;
 import com.workplace.global.util.SafeFileNames;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,7 +28,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -92,8 +98,8 @@ public class FileUploadService {
           Map.entry("OTHER", 25L * 1024 * 1024));
 
   /**
-   * 코어 임시 업로드(/api/v1/files) 파일당 상한(WP-1519) — 동영상 1GB 는 드라이브 경로 전용이다. 이 엔드포인트는 할당량 검사 없이 24시간
-   * 보관하므로 멀티파트 상한을 1GB 로 올리기 전의 실효 상한(100MB)을 범주와 무관하게 그대로 건다.
+   * 코어 임시 업로드(/api/v1/files) 파일당 상한(WP-1519) — 동영상 1GB 는 드라이브 경로 전용이다. 이 엔드포인트는 24시간 보관하는 임시 업로드이므로
+   * 멀티파트 상한을 1GB 로 올리기 전의 실효 상한(100MB)을 범주와 무관하게 그대로 건다.
    */
   static final long CORE_UPLOAD_MAX_BYTES = 100L * 1024 * 1024;
 
@@ -114,38 +120,92 @@ public class FileUploadService {
   private final ThumbnailGenerator thumbnailGenerator;
   private final FilePathBuilder pathBuilder;
   private final FileStore fileStore;
+  private final StorageQuotaGuard quotaGuard;
   private final int maxFilesPerRequest;
   private final int expiryHours;
+
+  /** 코어 업로드의 짧은 저장 트랜잭션(WP-3241) — blob 을 미리 쓴 뒤 한도 잠금·FILE INSERT 만 이 안에서 한다. */
+  private final TransactionTemplate writeTx;
 
   public FileUploadService(
       DSLContext dsl,
       ThumbnailGenerator thumbnailGenerator,
       FilePathBuilder pathBuilder,
       FileStore fileStore,
+      StorageQuotaGuard quotaGuard,
+      PlatformTransactionManager txManager,
       @Value("${workplace.storage.max-files-per-request:3}") int maxFilesPerRequest,
       @Value("${workplace.storage.expiry-hours:24}") int expiryHours) {
     this.dsl = dsl;
     this.thumbnailGenerator = thumbnailGenerator;
     this.pathBuilder = pathBuilder;
     this.fileStore = fileStore;
+    this.quotaGuard = quotaGuard;
     this.maxFilesPerRequest = maxFilesPerRequest;
     this.expiryHours = expiryHours;
+    this.writeTx = new TransactionTemplate(txManager);
   }
 
-  // RLS 적용 후 FILE INSERT 는 트랜잭션-로컬 GUC(app.tenant_id)가 채워진 트랜잭션 안에서 일어나야 한다(없으면
-  // tenant_id 디폴트가 NULL → NOT NULL 위반). public 진입점에 @Transactional 을 두어 프록시가 트랜잭션을 시작하게 한다
-  // — private uploadSingleFile 에 두면 자기-호출로 프록시를 우회해 트랜잭션이 시작되지 않는다.
-  @Transactional
+  /**
+   * 코어 임시 업로드(/api/v1/files) — 멀티파트 파일들을 24시간 만료 FILE 행으로 저장한다.
+   *
+   * <p>WP-3241: 권한 게이트(카탈로그에 없던 ai:write)를 풀어 모든 구성원이 올릴 수 있게 됐으므로 스테이징 업로드처럼 테넌트 저장 한도를 잠근 채 본다.
+   * 다만 잠금을 쥔 채 최대 3 x 100MB 를 저장소에 쓰면 같은 테넌트의 다른 업로드가 모두 줄 서므로(WP-1519 와 같은 문제), 드라이브
+   * 업로드(DriveStagedUpload)처럼 <b>먼저</b> 파일당 상한을 보고 blob 을 써 둔 뒤, 짧은 트랜잭션에서 한도 잠금·FILE INSERT 만 한다. 그
+   * 트랜잭션이 실패하면 써 둔 blob 을 지운다(FILE 행이 없어 만료 스윕이 찾지 못하는 고아가 되므로).
+   *
+   * <p>이미 트랜잭션 안에서 불리면(테스트 등) 바깥 트랜잭션이 잠금 범위를 정하므로 미리 쓰지 않고 그 안에서 바로 저장한다. RLS 적용 후 FILE INSERT 는
+   * 트랜잭션-로컬 GUC(app.tenant_id)가 채워진 트랜잭션 안에서 일어나야 하므로 저장은 늘 {@link #writeTx} 또는 바깥 트랜잭션
+   * 안이다(자기-호출은 @Transactional 프록시를 우회하므로 TransactionTemplate 을 쓴다).
+   */
   public List<FileUploadResponse> uploadFiles(List<MultipartFile> files, Long userId)
       throws IOException {
     if (files.size() > maxFilesPerRequest) {
       throw new IllegalArgumentException(
           "한 번에 올릴 수 있는 파일 수를 초과했습니다 (최대 " + maxFilesPerRequest + "개)");
     }
+    List<UploadSource> sources = files.stream().map(UploadSource::of).toList();
+    // 파일당 상한을 한도 검사보다 먼저 본다 — 이 경로로는 올릴 수 없는 큰 파일에 「저장 용량 초과」 대신 크기 상한 오류를 알리게.
+    for (UploadSource source : sources) {
+      requireWithinSizeLimit(source, CORE_UPLOAD_MAX_BYTES);
+    }
+    long totalBytes = sources.stream().mapToLong(UploadSource::size).sum();
 
-    List<FileUploadResponse> results = new java.util.ArrayList<>();
-    for (MultipartFile file : files) {
-      results.add(uploadSingleFile(UploadSource.of(file), userId, CORE_UPLOAD_MAX_BYTES, false));
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      return saveWithinQuota(sources, totalBytes, userId);
+    }
+    // 빠른 거절 — 한도를 넘는 요청이 최대 300MB 를 쓰고 다시 지우지 않게, 짧은 트랜잭션에서 한 번 먼저 본다. 판정은 아래 저장
+    // 트랜잭션이 잠근 채 다시 한다(그사이 다른 업로드가 들어올 수 있으므로).
+    writeTx.executeWithoutResult(status -> quotaGuard.assertWithinQuotaLocked(totalBytes));
+    List<UploadSource> staged = new ArrayList<>();
+    try {
+      for (UploadSource source : sources) {
+        staged.add(writeStaged(source));
+      }
+      return writeTx.execute(
+          status -> {
+            try {
+              return saveWithinQuota(staged, totalBytes, userId);
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
+            }
+          });
+    } catch (RuntimeException | Error e) {
+      staged.forEach(this::discardStaged);
+      if (e instanceof UncheckedIOException io) {
+        throw io.getCause();
+      }
+      throw e;
+    }
+  }
+
+  /** 테넌트 저장 한도를 잠근 채 보고(넘으면 409) FILE 행을 넣는다 — 잠금은 호출 트랜잭션이 끝날 때까지 유지된다. */
+  private List<FileUploadResponse> saveWithinQuota(
+      List<UploadSource> sources, long totalBytes, Long userId) throws IOException {
+    quotaGuard.assertWithinQuotaLocked(totalBytes);
+    List<FileUploadResponse> results = new ArrayList<>();
+    for (UploadSource source : sources) {
+      results.add(uploadSingleFile(source, userId, CORE_UPLOAD_MAX_BYTES, false));
     }
     return results;
   }
@@ -305,6 +365,8 @@ public class FileUploadService {
       relativePath = pathBuilder.build(StorageDomain.FILES, originalName);
       // FileStore 에 위임하여 루트-기준 상대경로로 저장(디스크 직접 접근 제거).
       file.writer().writeTo(fileStore, relativePath);
+      // WP-3241: 롤백되면 이 트랜잭션에서 쓴 blob 을 지운다(미리 쓴 Staged 출처는 호출부가 discardStaged 로 지운다).
+      fileStore.deleteOnRollback(relativePath);
     }
 
     // stored_name = 경로의 마지막 세그먼트(uuid.ext) — DB 인바리언트 유지.
@@ -320,6 +382,10 @@ public class FileUploadService {
               .generate(fileStore.resolve(relativePath), absDir)
               .map(abs -> fileStore.toRelative(Path.of(abs)))
               .orElse(null);
+      if (thumbnailPath != null) {
+        // 저장 트랜잭션이 롤백되면 썸네일도 고아로 남지 않게 지운다(원본 blob 과 같은 이유).
+        fileStore.deleteOnRollback(thumbnailPath);
+      }
     }
 
     Instant now = Instant.now();

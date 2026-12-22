@@ -4,7 +4,6 @@ import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.service.FileUploadService;
 import com.workplace.file.service.FileUploadService.FileContentResult;
 import com.workplace.file.service.MimeNormalizer;
-import com.workplace.global.security.RequirePermission;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -18,6 +17,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+/**
+ * 코어 임시 업로드 API — 인증만 요구하고 권한 어노테이션은 두지 않는다.
+ *
+ * <p>정보 조회·내려받기는 서비스가 업로더 본인({@code UPLOADED_BY})이고 내부 범주가 아닌 파일만 허용한다. 예전 {@code ai:write} 는 권한
+ * 카탈로그에 없어 모든 계정이 403 이었다(WP-3241).
+ */
 @RestController
 @RequestMapping("/api/v1/files")
 @RequiredArgsConstructor
@@ -26,7 +31,6 @@ public class FileUploadController {
   private final FileUploadService fileUploadService;
 
   @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-  @RequirePermission("ai:write")
   public ResponseEntity<List<FileUploadResponse>> uploadFiles(
       @RequestParam("files") List<MultipartFile> files, Authentication authentication)
       throws IOException {
@@ -36,7 +40,6 @@ public class FileUploadController {
   }
 
   @GetMapping("/{fileId}")
-  @RequirePermission("ai:write")
   public ResponseEntity<FileUploadResponse> getFileInfo(
       @PathVariable Long fileId, Authentication authentication) {
     Long userId = (Long) authentication.getPrincipal();
