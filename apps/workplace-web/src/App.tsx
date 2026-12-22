@@ -170,13 +170,14 @@ const BoardPostPage = lazy(() => import('./pages/board/BoardPostPage').then((m) 
 const BoardPostEditorPage = lazy(() =>
   import('./pages/board/BoardPostEditorPage').then((m) => ({ default: m.BoardPostEditorPage })),
 )
-const ContactModuleLayout = lazy(() =>
-  import('./components/contacts/ContactModuleLayout').then((m) => ({
-    default: m.ContactModuleLayout,
-  })),
+// WP-3217: 연락처 화면은 첫 주소 미리 받기 표 대상이라 preloadableLazy 로 선언한다(인증과 나란히 받고 Suspense 멈춤 없이 그린다).
+const [ContactModuleLayout, loadContactsLayout] = preloadableLazy(
+  () => import('./components/contacts/ContactModuleLayout'),
+  'ContactModuleLayout',
 )
-const ContactsPage = lazy(() =>
-  import('./pages/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })),
+const [ContactsPage, loadContactsPage] = preloadableLazy(
+  () => import('./pages/contacts/ContactsPage'),
+  'ContactsPage',
 )
 // WP-3215: 캘린더도 첫 주소 미리 받기 대상 — 레이아웃 → 페이지 청크를 차례로 받느라 페이지 조회가 늦게 나가 LCP 가 6초를 넘었다.
 const [CalendarModuleLayout, loadCalendarLayout] = preloadableLazy(
@@ -273,6 +274,9 @@ function preloadInitialRoute(): (() => void) | undefined {
     allIssues: loadAllIssuesPage,
     issueDetail: loadIssueDetailPage,
     home: loadHomePage,
+    // 연락처 화면 청크(WP-3217) — 첫 주소가 /contacts 면 목록 조회와 나란히 받는다.
+    contactsLayout: loadContactsLayout,
+    contactsPage: loadContactsPage,
     mailLayout: loadMailLayout,
     mailInbox: loadMailInbox,
     chatLayout: loadChatLayout,

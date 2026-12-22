@@ -29,6 +29,7 @@ import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
 import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
+import { startInitialContactsPrefetch } from './initialContactsPrefetch';
 import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
 
@@ -154,9 +155,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // 보관값이 없으면(tenant-less 토큰 등) 테넌트 밖 데이터를 캐시에 넣거나 이어지지 않을 세션을 위해 요청하게 되니 건너뛴다 —
           // 그 경우는 AppLayout 훅이 나중에 커버한다. 위 분기(토큰의 테넌트가 보관값과 다름)도 워크스페이스 선택·테넌트 변경으로 끝날 수 있어 같다.
           // WP-3220: 첫 주소가 홈(/)이면 대시보드 레이아웃·알림 목록 첫 쪽도 같은 조건(보관 테넌트가 있고 토큰이 같을 때만)으로 users/me 와 병렬 요청한다.
+          // WP-3217: 연락처 목록(/contacts)도 같은 까닭·같은 조건으로 미리 요청한다(보관 테넌트 없으면 테넌트 밖 데이터).
           if (stored) {
             startInitialIssuePrefetch(queryClient);
             startInitialHomePrefetch(queryClient);
+            startInitialContactsPrefetch(queryClient);
           }
           prefetchTenantId = stored?.tenantId;
         }

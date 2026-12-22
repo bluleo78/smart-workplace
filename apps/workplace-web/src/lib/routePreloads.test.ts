@@ -136,6 +136,12 @@ describe('selectRoutePreloads', () => {
     // 캘린더 하위 라우트는 없다 — 깊은 주소는 NotFound 라 청크를 받지 않는다
     expect(selectRoutePreloads('/calendar/week')).toEqual([])
   })
+  it('연락처 루트만 레이아웃과 목록 청크를 받는다(WP-3217)', () => {
+    expect(selectRoutePreloads('/contacts')).toEqual(['contactsLayout', 'contactsPage'])
+    expect(selectRoutePreloads('/contacts/')).toEqual(['contactsLayout', 'contactsPage'])
+    expect(selectRoutePreloads('/contacts/5')).toEqual([])
+    expect(selectRoutePreloads('/contactsx')).toEqual([])
+  })
   it('모듈 이름 경계에서만 일치한다', () => {
     expect(selectRoutePreloads('/chatroom')).toEqual([])
     expect(selectRoutePreloads('/drive-x')).toEqual([])

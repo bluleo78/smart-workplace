@@ -99,6 +99,8 @@ export const ROUTE_PRELOADS = [
   // 캘린더(WP-3215) — 레이아웃과 페이지(조회를 모두 쥔 큰 청크)를 함께 받는다. 라우트가 /calendar 하나뿐이라
   // 깊은 주소(/calendar/week 등)는 NotFound 로 가니 정확히 일치할 때만 받는다
   [CALENDAR_ROOT_PATH, ['calendarLayout', 'calendarPage']],
+  // 연락처 루트(/contacts)만 레이아웃과 목록 청크를 받는다(WP-3217) — 하위 라우트가 없어 정확히 일치한다.
+  [/^\/contacts\/?$/, ['contactsLayout', 'contactsPage']],
   [/^\/$/, ['home']],
   // 게시판(WP-3158) — /board 는 첫 게시판 글 목록으로 보내므로 목록 청크까지 받는다.
   [/^\/board(?:\/\d+)?\/?$/, ['boardLayout', 'boardList']],
