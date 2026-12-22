@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.ApprovalDocument.ApprovalDocumentPath;
 import com.workplace.jooq.tables.Channel.ChannelPath;
 import com.workplace.jooq.tables.ChannelMemberGroup.ChannelMemberGroupPath;
 import com.workplace.jooq.tables.DriveSpace.DriveSpacePath;
@@ -240,6 +241,19 @@ public class UserGroup extends TableImpl<UserGroupRecord> {
             _userGroup = new UserGroupPath(this, Keys.USER_GROUP__USER_GROUP_PARENT_ID_FKEY, null);
 
         return _userGroup;
+    }
+
+    private transient ApprovalDocumentPath _approvalDocument;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document</code> table
+     */
+    public ApprovalDocumentPath approvalDocument() {
+        if (_approvalDocument == null)
+            _approvalDocument = new ApprovalDocumentPath(this, null, Keys.APPROVAL_DOCUMENT__APPROVAL_DOCUMENT_DRAFT_DEPT_ID_FKEY.getInverseKey());
+
+        return _approvalDocument;
     }
 
     private transient ChannelMemberGroupPath _channelMemberGroup;

@@ -304,6 +304,13 @@ public final class TenantPurgePlan {
           // 연락처·그룹
           CONTACT_FAVORITE,
           CONTACT_ENTRY,
+          // 결재 문서(WP-3190) — 문서가 user_group·approval_form 을 참조하므로 자식(이력·단계)→문서 순으로 USER_GROUP 보다 먼저
+          // 비운다.
+          APPROVAL_HISTORY,
+          APPROVAL_LINE_STEP,
+          APPROVAL_DOCUMENT,
+          APPROVAL_DOC_SEQUENCE,
+          APPROVAL_SETTING,
           USER_GROUP_MEMBER,
           USER_GROUP,
           // 권한·감사·기타

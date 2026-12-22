@@ -33,7 +33,12 @@ import com.workplace.jooq.tables.AiMemory.AiMemoryPath;
 import com.workplace.jooq.tables.AiMemoryChange.AiMemoryChangePath;
 import com.workplace.jooq.tables.AiMemoryForgotten.AiMemoryForgottenPath;
 import com.workplace.jooq.tables.AiRun.AiRunPath;
+import com.workplace.jooq.tables.ApprovalDocSequence.ApprovalDocSequencePath;
+import com.workplace.jooq.tables.ApprovalDocument.ApprovalDocumentPath;
 import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
+import com.workplace.jooq.tables.ApprovalHistory.ApprovalHistoryPath;
+import com.workplace.jooq.tables.ApprovalLineStep.ApprovalLineStepPath;
+import com.workplace.jooq.tables.ApprovalSetting.ApprovalSettingPath;
 import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
 import com.workplace.jooq.tables.AssistantLoginNotice.AssistantLoginNoticePath;
@@ -566,6 +571,32 @@ public class Tenant extends TableImpl<TenantRecord> {
         return _aiRun;
     }
 
+    private transient ApprovalDocSequencePath _approvalDocSequence;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_doc_sequence</code> table
+     */
+    public ApprovalDocSequencePath approvalDocSequence() {
+        if (_approvalDocSequence == null)
+            _approvalDocSequence = new ApprovalDocSequencePath(this, null, Keys.APPROVAL_DOC_SEQUENCE__APPROVAL_DOC_SEQUENCE_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalDocSequence;
+    }
+
+    private transient ApprovalDocumentPath _approvalDocument;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document</code> table
+     */
+    public ApprovalDocumentPath approvalDocument() {
+        if (_approvalDocument == null)
+            _approvalDocument = new ApprovalDocumentPath(this, null, Keys.APPROVAL_DOCUMENT__APPROVAL_DOCUMENT_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalDocument;
+    }
+
     private transient ApprovalFormPath _approvalForm;
 
     /**
@@ -577,6 +608,45 @@ public class Tenant extends TableImpl<TenantRecord> {
             _approvalForm = new ApprovalFormPath(this, null, Keys.APPROVAL_FORM__APPROVAL_FORM_TENANT_ID_FKEY.getInverseKey());
 
         return _approvalForm;
+    }
+
+    private transient ApprovalHistoryPath _approvalHistory;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_history</code> table
+     */
+    public ApprovalHistoryPath approvalHistory() {
+        if (_approvalHistory == null)
+            _approvalHistory = new ApprovalHistoryPath(this, null, Keys.APPROVAL_HISTORY__APPROVAL_HISTORY_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalHistory;
+    }
+
+    private transient ApprovalLineStepPath _approvalLineStep;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_line_step</code> table
+     */
+    public ApprovalLineStepPath approvalLineStep() {
+        if (_approvalLineStep == null)
+            _approvalLineStep = new ApprovalLineStepPath(this, null, Keys.APPROVAL_LINE_STEP__APPROVAL_LINE_STEP_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalLineStep;
+    }
+
+    private transient ApprovalSettingPath _approvalSetting;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_setting</code> table
+     */
+    public ApprovalSettingPath approvalSetting() {
+        if (_approvalSetting == null)
+            _approvalSetting = new ApprovalSettingPath(this, null, Keys.APPROVAL_SETTING__APPROVAL_SETTING_TENANT_ID_FKEY.getInverseKey());
+
+        return _approvalSetting;
     }
 
     private transient AssistantLimitWaitPath _assistantLimitWait;
