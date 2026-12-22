@@ -16,7 +16,7 @@ import type { AiScreenContext } from '@/types/aiScreenContext';
 const CHIP_BASE =
   'mb-1.5 flex w-fit max-w-[min(100%,36rem)] items-center gap-1 rounded-full border py-0.5 pl-2 pr-1.5 text-xs leading-4';
 
-const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 // 툴팁은 AI 사이드 패널(z-[60], 모바일 전체 오버레이) 위에 떠야 하므로 기본 z-50 보다 올린다.
 const TOOLTIP_Z = 'z-[90]';

@@ -95,7 +95,7 @@ export function IssueAttachmentDropzone({
       }}
       // 길고(flex-1) 두꺼운(py-4) 드롭 영역 — 점선 테두리로 "드롭/업로드"를 실선 링크 버튼과 구분.
       className={cn(
-        'flex flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-input px-3 py-4 text-xs font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        'flex flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-input px-3 py-4 text-xs font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
         blocked ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-accent',
         // 한도 도달은 테두리만 흐리게 — 루트 opacity 는 초점 링까지 흐려 쓰지 않는다(WP-2130).
         blockReason === 'limit' && 'border-input/50',

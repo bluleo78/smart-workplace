@@ -37,9 +37,9 @@ function expectWithinRing(el: HTMLElement) {
 }
 
 describe('공용 포커스 링 상수', () => {
-  it('shadcn Button 과 같이 border-ring·ring-ring/50·3px 를 모두 갖는다(테두리 있는 칩에서도 테두리 색이 따라간다)', () => {
+  it('shadcn Button 과 같이 border-ring·ring-ring·3px 를 모두 갖는다(테두리 있는 칩에서도 테두리 색이 따라간다)', () => {
     expect(FILTER_FOCUS_RING.split(' ')).toEqual(
-      expect.arrayContaining(['outline-none', 'focus-visible:border-ring', 'focus-visible:ring-ring/50', 'focus-visible:ring-[3px]']),
+      expect.arrayContaining(['outline-none', 'focus-visible:border-ring', 'focus-visible:ring-ring', 'focus-visible:ring-[3px]']),
     )
     expect(FILTER_FOCUS_RING_INSET.split(' ')).toContain('focus-visible:ring-inset')
     expect(FILTER_FOCUS_RING.split(' ')).not.toContain('focus-visible:ring-inset')

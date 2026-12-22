@@ -55,7 +55,7 @@ export function WhatsNewDialog({ open, onOpenChange, onCloseAutoFocus }: Props) 
                   <CollapsibleTrigger
                     data-testid={`whats-new-previous-${note.version}`}
                     // 마우스 클릭 뒤엔 포커스 링을 남기지 않고 키보드 포커스에서만 보인다(focus-visible) — shadcn 트리거와 같은 방식.
-                    className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-medium outline-none transition-colors hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-medium outline-none transition-colors hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring"
                   >
                     <span>v{note.version}</span>
                     {note.date && <span className="text-xs font-normal text-muted-foreground">{note.date}</span>}

@@ -62,7 +62,7 @@ export function MemoryResultLine({ block, blockIndex, messageId, onUndo, pending
               onClick={() => messageId != null && onUndo({ messageId, blockIndex })}
               className={cn(
                 MEMORY_LINK,
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 'disabled:cursor-not-allowed disabled:text-muted-foreground/60 disabled:no-underline',
               )}
             >

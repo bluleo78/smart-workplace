@@ -87,7 +87,7 @@ export function MailListRowShell({
             // 행 열기와 분리 — 메뉴 버튼을 눌러도 행이 열리지 않게.
             onClick={(e) => e.stopPropagation()}
             // 데스크톱은 32px(size-8, WP-3102 — 24px 에서 키움) 아이콘 버튼, 터치는 위아래로 넓혀 44px. 음수 여백으로 행 높이는 그대로 — 늘린 16px 는 위 14px(행 위 여백 쪽)·아래 2px(줄 간격 gap-0.5 안)로 나눠 둘째 줄 제목 윗부분을 덮지 않는다(2차 리뷰 지적).
-            className="-mt-3.5 -mb-0.5 -mr-2.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:-my-2.5 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:-mr-3"
+            className="-mt-3.5 -mb-0.5 -mr-2.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-2.5 pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:-mr-3"
           >
             <MoreHorizontal className="h-4 w-4" />
           </DropdownMenuTrigger>

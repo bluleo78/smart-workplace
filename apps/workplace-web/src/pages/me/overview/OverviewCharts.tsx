@@ -77,7 +77,7 @@ export function TrendCard({
                   key={b.start}
                   to={closedListHref(b.start, b.end)}
                   aria-label={summary}
-                  className="group relative flex h-full min-w-0 flex-1 flex-col justify-end rounded-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="group relative flex h-full min-w-0 flex-1 flex-col justify-end rounded-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {b.completed === 0 ? (
                     <span className="h-px w-full bg-border" />

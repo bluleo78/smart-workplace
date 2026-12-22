@@ -106,7 +106,7 @@ export function SecurityChipView({
   const text = chipText(chip)
   // 조각 공통 모양 — 묶음 높이를 꽉 채우고 왼쪽 모서리만 둥글게(묶음 테두리 안쪽).
   const seg = 'flex h-full shrink-0 items-center gap-1.5 rounded-l-[5px] px-2.5'
-  const action = cn(seg, 'font-medium hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50')
+  const action = cn(seg, 'font-medium hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring')
   const divider = <div className="h-4 w-px shrink-0 bg-border" aria-hidden />
   let body: ReactNode
   switch (chip.kind) {

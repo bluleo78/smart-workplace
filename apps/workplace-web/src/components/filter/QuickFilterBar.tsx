@@ -19,7 +19,7 @@ import { usePopoverStepFocus } from './usePopoverStepFocus';
 import { type QuickFilterInput, useQuickFilter } from './useQuickFilter';
 import { useRemoteQueryReset } from './useRemoteQueryReset';
 
-// 직접 만든 <button> 의 키보드 포커스 링(3px, ring-ring/50 — shadcn Button 과 같은 값)은 필터 공용 상수 FILTER_FOCUS_RING(focusRing.ts)을 쓴다(WP-2470·2471).
+// 직접 만든 <button> 의 키보드 포커스 링(3px, ring-ring — shadcn Button 과 같은 값)은 필터 공용 상수 FILTER_FOCUS_RING(focusRing.ts)을 쓴다(WP-2470·2471).
 
 /** 걸린 칩의 값 요약 — 「담당자: 김서준 +1」. 라벨처럼 AND 로 묶이는 facet 은 「외 N (모두 포함)」. 옵션에 없는 값은 흐리게 「(알 수 없음)」. */
 export function QuickChipLabel({ facet, selected }: { facet: FacetDef; selected: FacetValue[] }) {
