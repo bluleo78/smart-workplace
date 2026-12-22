@@ -50,7 +50,7 @@ test.describe('메일 읽음 조작 — 데스크톱(WP-187)', () => {
     await read.waitForRequest()
     await expect(page.getByTestId('mail-unread-bar-10')).toHaveCount(0)
     await page.getByTestId('mail-row-10').hover()
-    await expect(page.getByTestId('mail-row-toggle-read-10')).toHaveAttribute('aria-label', '안 읽음으로 표시')
+    await expect(page.getByTestId('mail-row-toggle-read-10')).toHaveAttribute('aria-label', expect.stringMatching(/^안 읽음으로 표시: /))
     await page.getByTestId('mail-row-toggle-read-10').click()
     await unread.waitForRequest()
     await expect(page.getByTestId('mail-detail')).toBeVisible()

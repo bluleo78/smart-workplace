@@ -40,9 +40,11 @@ export function ConversationRow({ expanded, onToggleExpand, onOpenChild, openId,
   const conv = m.conversation
   const label = participantLabel(conv?.participants ?? [])
   return (
-    <>
+    // WP-3162: 대표 행과 펼친 묶음을 바깥 목록의 항목 하나로 묶는다(대표 행은 listItem={false} 로 중첩을 피한다).
+    <div role="listitem" data-testid={`mail-conv-item-${m.id}`}>
       <MessageRow
         {...row}
+        listItem={false}
         unread={conversationUnread(m)}
         senderLabel={label || undefined}
         senderExtra={
@@ -89,7 +91,7 @@ export function ConversationRow({ expanded, onToggleExpand, onOpenChild, openId,
           onToggleChildRead={onToggleChildRead}
         />
       )}
-    </>
+    </div>
   )
 }
 
@@ -110,14 +112,15 @@ function ConversationChildren({
   // 펼침 결과 속 대표 메일 자신의 메일함으로 안다(대표는 늘 지금 메일함 메일이다). 이 메일함 밖 메일(보낸편지함 회신 등)에만 꼬리표를 단다.
   const hereFolderId = thread.data?.find((c) => c.id === m.id)?.folderId ?? null
   return (
-    // role=group·이름 — 화면 낭독기가 펼친 메일들을 한 대화의 묶음으로 알린다.
-    <div data-testid={`mail-conv-children-${m.id}`} role="group" aria-label="대화 메일" className="bg-muted/30">
+    // role=list·이름 — 화면 낭독기가 펼친 메일들을 한 대화의 목록(항목 수 포함)으로 알린다(WP-3162: group → list).
+    // 목록 역할은 메일을 받은 뒤에만 준다 — 불러오는 중·오류 줄을 가짜 항목(「항목 1개」)으로 읽지 않고 상태 알림(status)으로 읽게 한다(WP-3162).
+    <div data-testid={`mail-conv-children-${m.id}`} {...(thread.isSuccess && { role: 'list', 'aria-label': '대화 메일' })} className="bg-muted/30">
       {thread.isPending ? (
-        <div className="border-b py-3 pr-4 pl-10">
+        <div role="status" aria-label="대화 메일 불러오는 중" className="border-b py-3 pr-4 pl-10">
           <Skeleton className="h-4 w-2/3" />
         </div>
       ) : thread.isError ? (
-        <p className="border-b py-3 pr-4 pl-10 text-sm text-muted-foreground">대화를 불러오지 못했습니다</p>
+        <p role="status" className="border-b py-3 pr-4 pl-10 text-sm text-muted-foreground">대화를 불러오지 못했습니다</p>
       ) : (
         // 서버 순서(최신순) 그대로 — 대표 메일 자신도 들어 있다. 선택·우클릭·hover 작업·끌기 없이 열기만 한다.
         thread.data.map((child) => (

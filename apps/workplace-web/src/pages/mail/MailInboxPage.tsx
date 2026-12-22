@@ -2844,11 +2844,54 @@ function MailInbox() {
                 )}
                 {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
                 <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
-                  {messages.map((m) => {
-                    // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).
-                    if (isGroupRow(m)) {
+                  {/* WP-3162 행만 목록으로 감싼다 — 목록 끝·빈 상태 등은 list 밖(직계 자식은 listitem 만). 블록 div 라 스크롤·레이아웃은 그대로. */}
+                  <div role="list" aria-label="메일 목록" data-testid="mail-list-items">
+                    {messages.map((m) => {
+                      // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).
+                      if (isGroupRow(m)) {
+                        return (
+                          <ConversationRow
+                            key={m.id}
+                            m={m}
+                            open={selectedId === m.id}
+                            sheetTarget={sheet.open && sheet.target?.id === m.id}
+                            onSelect={() => mailParam.open(String(m.id))}
+                            pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
+                            // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
+                            aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
+                            showFolder={flaggedView}
+                            // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
+                            viewCategory={view.activeCategory}
+                            showToggle={!touchShell}
+                            // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
+                            // WP-2982 읽음 전환·보관·옮기기·삭제는 대화 메일 전부에(대화 기준 방향), 별표는 대표 한 통.
+                            onToggleRead={() => toggleConversationRead(m)}
+                            onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
+                            moveActions={touchShell ? null : conversationMoveActions(m)}
+                            menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
+                            selectable={selectable}
+                            checked={selectedSet.has(m.id)}
+                            onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
+                            expanded={expandedConv.has(m.id)}
+                            onToggleExpand={() => toggleConvExpanded(m.id)}
+                            // 펼친 메일은 목록 행이 아닐 수 있다 — 열린 메일의 마지막 행(remembered)에 그 요약을 넣어 두어
+                            // 목록 행을 열 때처럼 selectedSummary(AI 화면 컨텍스트·열린 메일 판정)가 채워지게 한다. 목록에 있는 메일이면 found 가 이긴다.
+                            onOpenChild={(id, child) => {
+                              setRemembered(child)
+                              setOpenedChild(child)
+                              setChildOrigin({ childId: id, convId: m.id })
+                              mailParam.open(String(id))
+                            }}
+                            openId={selectedId}
+                            // 펼친 메일 별표 — 목록 캐시에 없는 메일일 수 있어 끝나면 대화를 다시 받아 별 상태를 맞춘다.
+                            onToggleChildFlag={(c) => void applyFlag(c.id, !c.flagged).then(() => qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() }))}
+                            // 펼친 메일 읽음 — 그 한 통만 바꾼다. 끝나면 묶음 행의 안 읽음(대화 기준)을 서버 값으로 다시 받는다(펼친 대화는 훅이 다시 받는다).
+                            onToggleChildRead={(c) => applyToggle(c.id, !c.seen, { refreshList: true })}
+                          />
+                        )
+                      }
                       return (
-                        <ConversationRow
+                        <MessageRow
                           key={m.id}
                           m={m}
                           open={selectedId === m.id}
@@ -2862,57 +2905,17 @@ function MailInbox() {
                           viewCategory={view.activeCategory}
                           showToggle={!touchShell}
                           // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
-                          // WP-2982 읽음 전환·보관·옮기기·삭제는 대화 메일 전부에(대화 기준 방향), 별표는 대표 한 통.
-                          onToggleRead={() => toggleConversationRead(m)}
+                          onToggleRead={() => toggleRow(m)}
                           onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
-                          moveActions={touchShell ? null : conversationMoveActions(m)}
+                          moveActions={touchShell ? null : moveActionsFor(m.id)}
                           menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
                           selectable={selectable}
                           checked={selectedSet.has(m.id)}
                           onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
-                          expanded={expandedConv.has(m.id)}
-                          onToggleExpand={() => toggleConvExpanded(m.id)}
-                          // 펼친 메일은 목록 행이 아닐 수 있다 — 열린 메일의 마지막 행(remembered)에 그 요약을 넣어 두어
-                          // 목록 행을 열 때처럼 selectedSummary(AI 화면 컨텍스트·열린 메일 판정)가 채워지게 한다. 목록에 있는 메일이면 found 가 이긴다.
-                          onOpenChild={(id, child) => {
-                            setRemembered(child)
-                            setOpenedChild(child)
-                            setChildOrigin({ childId: id, convId: m.id })
-                            mailParam.open(String(id))
-                          }}
-                          openId={selectedId}
-                          // 펼친 메일 별표 — 목록 캐시에 없는 메일일 수 있어 끝나면 대화를 다시 받아 별 상태를 맞춘다.
-                          onToggleChildFlag={(c) => void applyFlag(c.id, !c.flagged).then(() => qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() }))}
-                          // 펼친 메일 읽음 — 그 한 통만 바꾼다. 끝나면 묶음 행의 안 읽음(대화 기준)을 서버 값으로 다시 받는다(펼친 대화는 훅이 다시 받는다).
-                          onToggleChildRead={(c) => applyToggle(c.id, !c.seen, { refreshList: true })}
                         />
                       )
-                    }
-                    return (
-                      <MessageRow
-                        key={m.id}
-                        m={m}
-                        open={selectedId === m.id}
-                        sheetTarget={sheet.open && sheet.target?.id === m.id}
-                        onSelect={() => mailParam.open(String(m.id))}
-                        pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
-                        // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
-                        aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
-                        showFolder={flaggedView}
-                        // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
-                        viewCategory={view.activeCategory}
-                        showToggle={!touchShell}
-                        // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
-                        onToggleRead={() => toggleRow(m)}
-                        onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
-                        moveActions={touchShell ? null : moveActionsFor(m.id)}
-                        menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
-                        selectable={selectable}
-                        checked={selectedSet.has(m.id)}
-                        onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
-                      />
-                    )
-                  })}
+                    })}
+                  </div>
                   {listEnd}
                 </div>
                 </>
