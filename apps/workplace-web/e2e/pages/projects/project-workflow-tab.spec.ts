@@ -7,6 +7,7 @@ import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectTheme, withTheme } from '../../fixtures/contrast'
 import { startImeComposition } from '../../fixtures/ime'
+import { measureBox } from '../../fixtures/wait'
 
 /**
  * 워크플로우 YAML 편집기(CodeMirror 6, WP-2548) 도우미.
@@ -1161,19 +1162,22 @@ test('workflowTab_noChanges_headerFitsOneLineAt1440_noWrapAt768', { tag: '@layou
   await expect(page.getByText(/게시 안 한 변경/)).toBeHidden()
 
   const tablist = page.getByRole('tablist', { name: '워크플로우 보기' })
-  const tabsBox = (await tablist.boundingBox())!
-  // 보기 탭(세그먼트)은 32px — ui/tabs 의 기본 h-9(36px)가 이기지 않는다
-  expect(Math.round(tabsBox.height)).toBe(32)
-  // 선택기·「+」·보기 탭·게시·사용 스위치의 상자 중심 y 가 ±4px 안 — 한 줄
-  const boxes = [
-    (await picker.boundingBox())!,
-    (await page.getByRole('button', { name: '워크플로우 만들기' }).boundingBox())!,
-    tabsBox,
-    (await publish.boundingBox())!,
-    (await page.getByRole('switch', { name: '워크플로우 사용' }).boundingBox())!,
-  ]
-  const ys = boxes.map(centerY)
-  expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
+  // 왜: 진입 직후 머리가 다시 그려지면 상자가 null 이거나 옛 좌표라 한 번 재면 흔들린다 — 판정 전체를 재시도한다(WP-3219)
+  await expect(async () => {
+    const tabsBox = await measureBox(tablist, '워크플로우 보기')
+    // 보기 탭(세그먼트)은 32px — ui/tabs 의 기본 h-9(36px)가 이기지 않는다
+    expect(Math.round(tabsBox.height)).toBe(32)
+    // 선택기·「+」·보기 탭·게시·사용 스위치의 상자 중심 y 가 ±4px 안 — 한 줄
+    const boxes = [
+      await measureBox(picker, '워크플로우 선택'),
+      await measureBox(page.getByRole('button', { name: '워크플로우 만들기' }), '워크플로우 만들기'),
+      tabsBox,
+      await measureBox(publish, '게시'),
+      await measureBox(page.getByRole('switch', { name: '워크플로우 사용' }), '워크플로우 사용'),
+    ]
+    const ys = boxes.map(centerY)
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
+  }).toPass({ timeout: 5_000 })
 
   // 768 폭(변경 없음)도 머리가 줄바꿈되지 않는다 — 같은 화면에서 뷰포트만 바꿔 본다
   await page.setViewportSize({ width: 768, height: 900 })
@@ -1184,20 +1188,28 @@ test('workflowTab_noChanges_headerFitsOneLineAt1440_noWrapAt768', { tag: '@layou
 /**
  * 중간 폭(1024 편집 있음·768 깨끗)에서 머리가 줄바꿈되지 않는다(WP-2178 실화면 후속) — 한 줄(모든 항목 중심 y ±4px)이거나
  * 두 줄 배치(workflow-header-main·workflow-header-views)여야 하고, 어느 쪽이든 가로로 뷰포트를 넘치지 않는다.
+ *
+ * 판정 전체를 toPass 로 감싼다(WP-3219) — 폭을 바꾼 뒤 useNarrowWidth 의 ResizeObserver 가 두 줄 머리로 다시 그리기 전에
+ * 재면 옛 배치(상자 없음·옛 좌표)를 잰다. 다시 그리기 전 null 상자는 TypeError 가 아니라 단언 실패로 바꿔 재시도하게 하고,
+ * 실제 줄바꿈이면 5초 뒤 그대로 실패한다.
  */
 async function expectHeaderNotWrapped(page: Page, itemNames: string[]) {
-  const twoRow = await page.getByTestId('workflow-header-main').count()
-  if (twoRow > 0) {
-    await expect(page.getByTestId('workflow-header-views')).toHaveCount(1)
-  } else {
-    const boxes: Box[] = [(await page.getByRole('combobox', { name: '워크플로우 선택' }).boundingBox())!, (await page.getByRole('tablist', { name: '워크플로우 보기' }).boundingBox())!]
-    for (const name of itemNames) boxes.push((await page.getByRole('button', { name, exact: true }).boundingBox())!)
-    boxes.push((await page.getByRole('switch', { name: '워크플로우 사용' }).boundingBox())!)
-    const ys = boxes.map(centerY)
-    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
-  }
-  const viewportWidth = page.viewportSize()!.width
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewportWidth)
+  await expect(async () => {
+    const twoRow = await page.getByTestId('workflow-header-main').count()
+    if (twoRow > 0) {
+      // 즉시 한 번만 센다 — 재시도는 바깥 toPass 가 맡는다(expect 의 timeout 0 은 '무제한'이라 쓰지 않는다)
+      // eslint-disable-next-line playwright/prefer-to-have-count -- toHaveCount 는 자체 재시도(또는 timeout 0=무제한)라 즉시 판정에 맞지 않는다
+      expect(await page.getByTestId('workflow-header-views').count(), '두 줄 머리의 보기 묶음 수').toBe(1)
+    } else {
+      const boxes: Box[] = [await measureBox(page.getByRole('combobox', { name: '워크플로우 선택' }), '워크플로우 선택'), await measureBox(page.getByRole('tablist', { name: '워크플로우 보기' }), '워크플로우 보기')]
+      for (const name of itemNames) boxes.push(await measureBox(page.getByRole('button', { name, exact: true }), name))
+      boxes.push(await measureBox(page.getByRole('switch', { name: '워크플로우 사용' }), '워크플로우 사용'))
+      const ys = boxes.map(centerY)
+      expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
+    }
+    const viewportWidth = page.viewportSize()!.width
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewportWidth)
+  }).toPass({ timeout: 5_000 })
 }
 
 test('workflowTab_header_noWrapAt1024WithEdit', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
