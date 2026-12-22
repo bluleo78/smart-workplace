@@ -55,9 +55,11 @@ describe('primaryWork', () => {
   })
 })
 describe('progressView', () => {
-  it('단계가 있으면 글자는 단계, 막대는 progress 우선', () => expect(progressView(w('WORKING', { progress: 80, stepsDone: 3, stepsTotal: 5 }))).toEqual({ pct: 80, text: '3/5' }))
+  it('단계가 있으면 막대도 글자도 단계 환산', () => expect(progressView(w('WORKING', { progress: 90, stepsDone: 5, stepsTotal: 5 }))).toEqual({ pct: 100, text: '5/5' }))
+  it('progress 와 단계가 어긋나도 같은 근거를 쓴다', () => expect(progressView(w('WORKING', { progress: 45, stepsDone: 2, stepsTotal: 5 }))).toEqual({ pct: 40, text: '2/5' }))
   it('단계만', () => expect(progressView(w('WORKING', { stepsDone: 1, stepsTotal: 4 }))).toEqual({ pct: 25, text: '1/4' }))
   it('퍼센트만', () => expect(progressView(w('WORKING', { progress: 40 }))).toEqual({ pct: 40, text: '40%' }))
+  it('단계에 stepsDone 없으면 0', () => expect(progressView(w('WORKING', { stepsTotal: 5 }))).toEqual({ pct: 0, text: '0/5' }))
   it('없으면 null', () => expect(progressView(w('WORKING'))).toBeNull())
 })
 describe('agentToolLabel', () => {
