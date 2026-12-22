@@ -2359,3 +2359,51 @@ describe('선택 도구막대 버튼 호버 (WP-2751)', () => {
     expect(zip).toHaveClass('enabled:hover:underline')
   })
 })
+
+// WP-3161: 일괄 바는 이름 있는 묶음이고, 선택 개수는 바 밖에 늘 마운트된 status 가 알린다(바가 생길 때 live region 이 새로 생기면 낭독되지 않는다).
+describe('일괄 바 스크린리더 안내 (WP-3161)', () => {
+  test('일괄 바는 「일괄 작업」 group 이고 선택 개수를 바 밖 status 가 알린다', async () => {
+    const { user } = await openDrive({
+      folders: [],
+      files: [createFile({ id: 41, name: 'a.txt', folderId: null }), createFile({ id: 42, name: 'b.txt', folderId: null })],
+    })
+    await screen.findByText('a.txt')
+    const status = screen.getByTestId('drive-bulk-status')
+    expect(status).toHaveAttribute('role', 'status')
+    expect(status).toHaveTextContent(/^$/)
+    expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('select-file-41'))
+    await waitFor(() => expect(status).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
+    const bar = screen.getByRole('group', { name: '일괄 작업' })
+    expect(bar).toBe(screen.getByTestId('bulk-toolbar'))
+    expect(bar.contains(status)).toBe(false)
+
+    await user.click(screen.getByTestId('select-file-42'))
+    await waitFor(() => expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능'))
+
+    await user.click(screen.getByTestId('bulk-clear'))
+    await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+    expect(screen.getByTestId('drive-bulk-status')).toBe(status)
+    await waitFor(() => expect(status).toHaveTextContent(/^$/))
+
+    await user.click(screen.getByTestId('select-file-41'))
+    await waitFor(() => expect(status).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
+  })
+
+  test('이름 거르기로 고른 항목이 가려져도 선택 개수를 다시 읽지 않는다', async () => {
+    const { user } = await openDrive({
+      folders: [],
+      files: [createFile({ id: 41, name: 'a.txt', folderId: null }), createFile({ id: 42, name: 'b.txt', folderId: null })],
+    })
+    await screen.findByText('a.txt')
+    const status = screen.getByTestId('drive-bulk-status')
+    await user.click(screen.getByTestId('select-file-41'))
+    await user.click(screen.getByTestId('select-file-42'))
+    await waitFor(() => expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능'))
+    // 거르기로 b.txt 가 가려지면 바는 보이는 수(1개)로 바뀌지만, 사용자가 고른 수는 그대로라 status 는 다시 채우지 않는다.
+    await user.type(screen.getByTestId('drive-filter-input'), 'a.')
+    await waitFor(() => expect(within(screen.getByTestId('bulk-toolbar')).getByText('선택 1개')).toBeInTheDocument())
+    expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능')
+  })
+})
