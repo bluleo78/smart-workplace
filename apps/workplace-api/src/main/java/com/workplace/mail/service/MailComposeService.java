@@ -135,6 +135,7 @@ public class MailComposeService {
   private final PlatformTransactionManager txManager;
   private final MailDraftService draftService;
   private final MailSentTodoHook sentTodoHook; // WP-2393 보낸 직후 회신 대기 할 일 추출
+  private final MailAppLinkRenderer appLinkRenderer; // WP-3172 앱 링크를 공유 범위대로 바꾼다
 
   /**
    * 첨부 원본 합계 상한(WP-574) — 업로드 + 전달 + 인용문 이미지, 메일 한 통 기준. IMAP·M365 공통(M365 는 4MB 를 넘으면 초안+첨부 API
@@ -696,6 +697,9 @@ public class MailComposeService {
         new ArrayList<>(loadForwards(userId, plan.forwards(), budget));
     attachments.addAll(uploadParts);
 
+    // WP-3172: 앱 링크를 공유 범위대로 바꾼다 — 여기서 한 번만 정해 전송본·보낸 사본·미리보기가 같은 본문을 쓴다. 판정 시점은 보낼 때다.
+    MailAppLinkRenderer.Rendered body = appLinkRenderer.render(req.bodyHtml(), req.bodyText());
+
     return new OutgoingMail(
         messageId,
         threadId,
@@ -706,11 +710,11 @@ public class MailComposeService {
         plan.bcc(),
         // 기밀이면 머리말 적용 제목을 여기서 한 번 정한다 — 발송 MIME 과 보낸 사본이 같은 제목을 쓴다(WP-2029)
         req.isConfidential() ? ConfidentialSubject.apply(req.subject()) : nz(req.subject()),
-        req.bodyText(),
-        req.bodyHtml(),
+        body.bodyText(),
+        body.bodyHtml(),
         inReplyTo,
         references,
-        snippet(req.bodyText()),
+        snippet(body.bodyText()),
         Instant.now(),
         inlineParts,
         attachments,
