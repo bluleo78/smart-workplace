@@ -2,6 +2,7 @@
 // 목은 서버 Java record(AttendeeResponse·WikiPageDetail·DriveSpaceResponse·ProjectResponse·MessageResponse·ChannelResponse 등)의
 // 실제 필드를 그대로 따른다 — 필드가 빠진 목은 "userId 없음" 단언이 아무것도 검증하지 못하기 때문이다.
 import { describe, expect, it, vi } from 'vitest';
+import { buildApprovalTools } from './approval-tools.js';
 import { buildAttachmentTools } from './attachment-tools.js';
 import { buildCalendarTools } from './calendar-tools.js';
 import { buildDriveTools } from './drive-tools.js';
@@ -19,6 +20,8 @@ const USER_ID_KEYS = new Set([
   'userId', 'ownerId', 'authorId', 'updatedBy', 'invitedBy', 'invitedByUserId', 'actorId', 'reporterId', 'attachedById', 'createdById', 'proposedByUserId',
   // WP-354: 드라이브 파일 버전의 업로더(DriveFileVersionResponse.uploadedBy) — 이름은 uploadedByName 으로만 둔다.
   'uploadedBy',
+  // WP-3197: 결재 문서의 기안자(ApprovalDocument·ApprovalDocumentSummary).
+  'drafterId',
 ]);
 
 /** 본문 문자열에 남은 멘션 토큰 `<@123>` — 숫자 사용자 ID 가 문자열 안에 숨은 모양이다. */
@@ -635,6 +638,65 @@ describe('워크플로우 (WP-1988)', () => {
       expect(JSON.stringify(body), name).not.toMatch(/"id":/);
       // context._qa 의 askedBy·answeredBy 숫자와 <@id> 토큰도 남지 않는다.
       expect(JSON.stringify(body), name).not.toMatch(/"(askedBy|answeredBy)":\d/);
+    }
+  });
+});
+
+describe('결재 (WP-3197)', () => {
+  // 서버 ApprovalForm·ApprovalDocumentSummary·ApprovalDocument 의 사람 필드를 그대로 담는다.
+  const form = {
+    id: 2, name: '출장', description: '', bodyTemplate: '', fields: [{ key: 'companions', label: '동행자', type: 'USER', required: false, options: [], help: '' }],
+    defaultLine: { orgApprovers: true, steps: [{ kind: 'APPROVAL', userId: 3 }] },
+  };
+  const summary = { id: 7, docNumber: 'DOC-1', title: 't', drafterId: 3, drafterName: '김민수', status: 'IN_PROGRESS', version: 1 };
+  const detail = {
+    ...summary, formId: 2, fields: form.fields, body: '', fieldValues: { companions: 3 },
+    line: [{ seq: 1, kind: 'APPROVAL', userId: 3, userName: '김민수', state: 'CURRENT', held: false, comment: null, actedAt: null }],
+    history: [{ action: 'SUBMIT', actorId: 3, actorName: '김민수', stepSeq: null, comment: null, at: 't' }],
+    myActions: ['WITHDRAW'],
+  };
+  const client = {
+    listApprovalForms: vi.fn().mockResolvedValue([form]),
+    listApprovals: vi.fn().mockResolvedValue({ items: [summary], total: 1, page: 0, size: 20 }),
+    getApproval: vi.fn().mockResolvedValue(detail),
+    getMember: vi.fn().mockResolvedValue({ userId: 3, username: 'minsu', name: '김민수' }),
+    searchMembers: vi.fn().mockResolvedValue([{ userId: 3, username: 'minsu', name: '김민수', kind: 'HUMAN', active: true }]),
+    getApprovalForm: vi.fn().mockResolvedValue(form),
+    createApprovalDraft: vi.fn().mockResolvedValue(detail),
+    updateApprovalDraft: vi.fn().mockResolvedValue(detail),
+    submitApproval: vi.fn().mockResolvedValue(detail),
+    withdrawApproval: vi.fn().mockResolvedValue(detail),
+  };
+  const tools = buildApprovalTools(client as never) as never as Parameters<typeof find>[0];
+
+  it('목 점검: 가공 전 목에는 숫자 사용자 ID 가 실제로 들어 있다', () => {
+    for (const raw of [form, summary, detail]) expect(userIdLeaks(raw).length).toBeGreaterThan(0);
+  });
+
+  it('list_approval_forms·list_approvals·get_approval 은 username 으로만 사람을 가리킨다', async () => {
+    for (const [name, args] of [
+      ['list_approval_forms', {}],
+      ['list_approvals', { box: 'PENDING' }],
+      ['get_approval', { approvalId: 7 }],
+    ] as const) {
+      const body = out(await find(tools, name).handler(args));
+      expect(userIdLeaks(body), name).toEqual([]);
+      // USER 칸 값은 키 이름으로 잡히지 않으므로 따로 확인한다.
+      expect(JSON.stringify(body), name).not.toContain('"companions":3');
+    }
+  });
+
+  it('쓰기 네 도구의 출력도 username 으로만 사람을 가리킨다', async () => {
+    const line = [{ kind: 'APPROVAL', username: 'minsu' }];
+    for (const [name, args] of [
+      ['create_approval_draft', { formId: 2, line, fieldValues: { companions: 'minsu' } }],
+      ['update_approval_draft', { approvalId: 7, version: 1, line }],
+      ['submit_approval', { approvalId: 7, version: 1 }],
+      ['withdraw_approval', { approvalId: 7, version: 1 }],
+    ] as const) {
+      const body = out(await find(tools, name).handler(args));
+      expect(userIdLeaks(body), name).toEqual([]);
+      expect(body.line[0], name).toMatchObject({ username: 'minsu' });
     }
   });
 });

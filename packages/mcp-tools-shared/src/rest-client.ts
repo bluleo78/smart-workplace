@@ -666,6 +666,33 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       await http.post(`/mail/todo-suggestions/${id}/complete`);
     },
 
+    // ── 결재(WP-3197) ──
+    async listApprovalForms() {
+      return (await http.get('/approval/forms')).data ?? [];
+    },
+    async getApprovalForm(formId) {
+      return (await http.get(`/approval/forms/${formId}`)).data;
+    },
+    async listApprovals(params) {
+      // 서버 ApprovalDocumentPage 는 Spring Page 모양이 아니라 {items,total,page,size} 라 그대로 돌려준다.
+      return (await http.get('/approval/documents', { params })).data;
+    },
+    async getApproval(id) {
+      return (await http.get(`/approval/documents/${id}`)).data;
+    },
+    async createApprovalDraft(body) {
+      return (await http.post('/approval/documents', body)).data;
+    },
+    async updateApprovalDraft(id, body) {
+      return (await http.put(`/approval/documents/${id}`, body)).data;
+    },
+    async submitApproval(id, version) {
+      return (await http.post(`/approval/documents/${id}/submit`, { version })).data;
+    },
+    async withdrawApproval(id, body) {
+      return (await http.post(`/approval/documents/${id}/withdraw`, body)).data;
+    },
+
     // ── 구성원·연락처 ──
     async searchMembers(params) {
       return (await searchMembersPage(params)).items;

@@ -42,6 +42,35 @@ describe('createSharedToolClient 연락처 부가 기능 경로(#839)', () => {
   });
 });
 
+describe('createSharedToolClient 결재 경로(WP-3197)', () => {
+  it('양식·목록·문서 읽기는 GET 이고 목록 응답은 그대로 돌려준다', async () => {
+    const { http, client } = mockHttp();
+    await client.listApprovalForms();
+    expect(http.get).toHaveBeenLastCalledWith('/approval/forms');
+    await client.getApprovalForm(2);
+    expect(http.get).toHaveBeenLastCalledWith('/approval/forms/2');
+    const page = { items: [{ id: 7 }], total: 45, page: 1, size: 20 };
+    http.get.mockResolvedValue({ data: page });
+    expect(await client.listApprovals({ box: 'PENDING', page: 1, size: 20 })).toEqual(page);
+    expect(http.get).toHaveBeenLastCalledWith('/approval/documents', { params: { box: 'PENDING', page: 1, size: 20 } });
+    await client.getApproval(7);
+    expect(http.get).toHaveBeenLastCalledWith('/approval/documents/7');
+  });
+
+  it('임시 저장 만들기·고치기·상신·회수의 method·path·본문', async () => {
+    const { http, client } = mockHttp();
+    const body = { formId: 2, title: 't', line: [{ kind: 'APPROVAL' as const, userId: 3 }] };
+    await client.createApprovalDraft(body);
+    expect(http.post).toHaveBeenLastCalledWith('/approval/documents', body);
+    await client.updateApprovalDraft(7, { title: 'u', version: 3 });
+    expect(http.put).toHaveBeenLastCalledWith('/approval/documents/7', { title: 'u', version: 3 });
+    await client.submitApproval(7, 3);
+    expect(http.post).toHaveBeenLastCalledWith('/approval/documents/7/submit', { version: 3 });
+    await client.withdrawApproval(7, { version: 4, comment: '다시' });
+    expect(http.post).toHaveBeenLastCalledWith('/approval/documents/7/withdraw', { version: 4, comment: '다시' });
+  });
+});
+
 describe('createSharedToolClient 경로 매핑', () => {
   it('issueKey → /projects/{key}/issues/{number}', async () => {
     const { http, client } = mockHttp();

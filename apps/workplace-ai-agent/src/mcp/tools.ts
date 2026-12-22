@@ -86,6 +86,14 @@ export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
   'reassign_issue_workflow',
   'list_my_workflow_turns',
   'update_review_notes',
+  // WP-3197: 결재 도구 7종도 같다 — 외부 MCP 용이고, 홈 AI 가 사람 대신 상신하려면 확인 카드가 먼저 필요하다.
+  'list_approval_forms',
+  'list_approvals',
+  'get_approval',
+  'create_approval_draft',
+  'update_approval_draft',
+  'submit_approval',
+  'withdraw_approval',
 ]);
 
 /**

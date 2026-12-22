@@ -100,8 +100,11 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   main 기준으로 이미 상한을 넘은 상태였다)이 됐다(24,022). 200 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  * 24,050 → 24,250: 2026-12-22 WP-3210 get_wiki_page 수정 잠금 필드(editLocked·editLockedBy·editLockedAt)와 update/restore 의 잠긴 페이지 거절 안내로
  *   약 +57(WP-3210 단독 측정 23,931, 시작점 23,874)이 더해져 WP-3170 뒤 24,022 에서 약 24,079 가 된다 — 손 머지 때 검토자가 200 단위로 올렸다.
+ * 24,250 → 25,400: 2026-12-23 WP-3197 결재 도구 7종(list_approval_forms·list_approvals·get_approval·create/update_approval_draft·submit/withdraw_approval)을
+ *   열었다(등록 전 측정 24,087, 등록 직후 25,236, 한 번 줄여 25,173). 검토 반영으로 get_approval 에 본문 구간 입력(offset·limit)과 설명의 쓰기 안내
+ *   (칸 값 형식·결재선·회수 조건)를 더하고, list_approval_forms 에 formId 입력(본문 틀 조회)을 더해 측정 25,352 — 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 24_250;
+const DEFINITION_TOKEN_CAP = 25_400;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

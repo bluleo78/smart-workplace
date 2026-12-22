@@ -438,6 +438,133 @@ export interface HelpToolClient {
   getManualSection(id: string): Promise<unknown>;
 }
 
+/** 결재선 단계 종류(WP-3197) — 서버 StepKind: 결재·합의·참조. */
+export type ApprovalStepKind = 'APPROVAL' | 'AGREEMENT' | 'REFERENCE';
+
+/** 결재 목록함 — 서버 ApprovalBox 와 같은 값. */
+export type ApprovalBox =
+  | 'PENDING'
+  | 'UPCOMING'
+  | 'REFERENCE'
+  | 'DONE'
+  | 'MY_IN_PROGRESS'
+  | 'MY_APPROVED'
+  | 'MY_REJECTED'
+  | 'MY_WITHDRAWN'
+  | 'MY_DRAFTS';
+
+/** 결재 양식의 칸 하나 — 서버 FormField. */
+export interface ApprovalFormField {
+  key: string;
+  label: string;
+  type: 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'DATE_RANGE' | 'SELECT' | 'USER';
+  required: boolean;
+  options: string[];
+  help: string;
+}
+
+/** 결재 양식 — 서버 ApprovalForm 과 1:1. defaultLine 의 userId 는 도구 출력에 싣지 않는다. */
+export interface ApprovalFormRow {
+  id: number;
+  builtInCode: string | null;
+  name: string;
+  description: string;
+  bodyTemplate: string;
+  fields: ApprovalFormField[];
+  defaultLine: { orgApprovers: boolean; steps: { kind: ApprovalStepKind; userId: number }[] | null };
+  enabled: boolean;
+  sortOrder: number;
+  version: number;
+  updatedAt: string;
+}
+
+export type ApprovalStatus = 'DRAFT' | 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+
+/** 결재 목록의 문서 한 줄 — 서버 ApprovalDocumentSummary 와 1:1. */
+export interface ApprovalSummaryRow {
+  id: number;
+  docNumber: string | null;
+  formName: string;
+  title: string;
+  drafterId: number;
+  drafterName: string;
+  status: ApprovalStatus;
+  doneSteps: number;
+  totalSteps: number;
+  urgent: boolean;
+  submittedAt: string | null;
+  updatedAt: string;
+  version: number;
+}
+
+/** 결재 문서 상세 — 서버 ApprovalDocument 와 1:1. 단건 조회와 쓰기 응답이 같은 모양이다. */
+export interface ApprovalDetailRow {
+  id: number;
+  docNumber: string | null;
+  status: ApprovalStatus;
+  formId: number;
+  formName: string;
+  fields: ApprovalFormField[];
+  title: string;
+  body: string;
+  fieldValues: Record<string, unknown>;
+  urgent: boolean;
+  drafterId: number;
+  drafterName: string;
+  draftDeptId: number | null;
+  draftDeptName: string | null;
+  sourceDocumentId: number | null;
+  line: {
+    seq: number;
+    kind: ApprovalStepKind;
+    userId: number;
+    userName: string;
+    state: 'WAITING' | 'CURRENT' | 'APPROVED' | 'AGREED' | 'REJECTED' | 'DISAGREED' | 'REFERENCE';
+    held: boolean;
+    comment: string | null;
+    actedAt: string | null;
+  }[];
+  history: {
+    action: 'SUBMIT' | 'APPROVE' | 'AGREE' | 'DISAGREE' | 'REJECT' | 'HOLD' | 'WITHDRAW' | 'REDRAFT';
+    actorId: number | null;
+    actorName: string | null;
+    stepSeq: number | null;
+    comment: string | null;
+    at: string;
+  }[];
+  version: number;
+  submittedAt: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+  myActions: string[];
+  currentApproverUnavailable: boolean;
+}
+
+/** 임시 저장 만들기·고치기 본문 — 서버 ApprovalDocumentRequest. 고치기에서 생략한 항목은 지금 값을 유지한다. */
+export interface ApprovalDocumentBody {
+  formId?: number;
+  title?: string;
+  body?: string;
+  fieldValues?: Record<string, unknown>;
+  urgent?: boolean;
+  line?: { kind: ApprovalStepKind; userId: number }[];
+  version?: number;
+}
+
+/** 결재 API(WP-3197). 쓰기의 version 은 낙관적 잠금 값이다(낡으면 409). */
+export interface ApprovalToolClient {
+  /** GET /approval/forms — 사용 중인 양식. */
+  listApprovalForms(): Promise<ApprovalFormRow[]>;
+  getApprovalForm(formId: number): Promise<ApprovalFormRow>;
+  /** GET /approval/documents — 목록함 한 쪽. page 는 0부터. */
+  listApprovals(p: { box: ApprovalBox; page: number; size: number }): Promise<{ items: ApprovalSummaryRow[]; total: number; page: number; size: number }>;
+  getApproval(id: number): Promise<ApprovalDetailRow>;
+  createApprovalDraft(body: ApprovalDocumentBody): Promise<ApprovalDetailRow>;
+  updateApprovalDraft(id: number, body: ApprovalDocumentBody): Promise<ApprovalDetailRow>;
+  submitApproval(id: number, version: number): Promise<ApprovalDetailRow>;
+  withdrawApproval(id: number, body: { version: number; comment?: string }): Promise<ApprovalDetailRow>;
+}
+
 /**
  * 일정 생성·수정 본문 — 서버 CalendarEventRequest 와 1:1(WP-348). 수정(PATCH)도 전체 교체라 같은 모양이다:
  * null·생략한 선택 필드는 서버에서 비워진다(reminderMinutes 생략=리마인더 제거, recurrenceRule 생략=단일 일정).

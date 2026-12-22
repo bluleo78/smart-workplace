@@ -19,7 +19,7 @@ workplace-mcp(사용자 PAT 원격 MCP)와 workplace-ai-agent(AI 비서 인-프�
 |---|---|
 | `tool-client.ts` | 도메인별 구조적 클라이언트 인터페이스. 클라이언트는 raw 를 그대로 반환한다 |
 | `rest-client.ts` | `createSharedToolClient(http)` — 위 인터페이스를 REST 경로로 구현한다. 각 앱은 인증 헤더가 붙은 axios 인스턴스만 넘긴다 |
-| `*-tools.ts` | 도메인별 도구 정의(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·메시징·드라이브·알림·첨부(`attachment-tools.ts`)) |
+| `*-tools.ts` | 도메인별 도구 정의(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·메시징·드라이브·알림·결재(`approval-tools.ts`)·첨부(`attachment-tools.ts`)) |
 | `attachment-read.ts` | 첨부·파일 내용 읽기의 공통 계약 — 구간 범위(`readRangeShape`)·기본 길이·이미지 형식/크기 판정. 공유 `read_file` 과 ai-agent 전용 채팅 첨부 읽기 도구가 같이 쓴다 |
 | `shared-tools.ts` | `buildSharedTools(client, opts)` — 공유 도구 전체 |
 | `tool-apps.ts` | `TOOL_APPS`·`ToolApp`·`toolApps()` — 도구를 앱으로 묶는 분류(WP-350, 아래 "앱 분류")와 서버 `instructions` 에 쓰는 앱별 안내(`TOOL_APP_GUIDES`) |
@@ -55,13 +55,13 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 
 외부 MCP 클라이언트(Claude.ai·ChatGPT)는 연결한 서버의 도구 정의를 전부 싣는다. 그래서 연결할 때 앱을 고를 수 있도록 공유 도구마다 `app` 태그를 둔다. `SharedTool.app` 은 **필수**라 빠뜨리면 타입 오류가 나고, `tool-apps.test.ts` 가 값의 유효성·앱별 도구 존재·도구별 분류 스냅샷을 확인한다.
 
-- 앱 이름은 URL·헤더에 쓰는 값이라 소문자 영문이다: `issue`·`project`·`wiki`·`drive`·`mail`·`messaging`·`calendar`·`contacts`·`notify`·`member`. 새 앱은 `TOOL_APPS` 와 `TOOL_APP_GUIDES` 에 함께 추가한다.
+- 앱 이름은 URL·헤더에 쓰는 값이라 소문자 영문이다: `issue`·`project`·`wiki`·`drive`·`mail`·`messaging`·`calendar`·`approval`·`contacts`·`notify`·`member`·`help`. 새 앱은 `TOOL_APPS` 와 `TOOL_APP_GUIDES` 에 함께 추가한다.
 - 분류는 파일이 아니라 **도구 단위**다. `list_issues` 는 `project-tools.ts` 에 있지만 `issue`, `list_contacts`·`get_external_contact` 는 `member-tools.ts` 에 있지만 `contacts` 다.
 - **한 도구가 여러 앱에 속할 수 있다**(`app: ['issue', 'drive']`). 그 앱 중 하나만 골라도 도구가 보여야 그 앱 안에서 일이 끊기기 때문이다. 꼭 필요한 선행 조회만 겹치고, "있으면 편한" 수준으로는 퍼뜨리지 않는다.
   - `read_file`: 이슈·노트·메시지·메일 첨부와 드라이브 파일을 모두 읽는다(WP-358) → `issue`, `drive`, `wiki`, `mail`, `messaging`.
   - `upload_file`: 이슈·메시지·노트 쓰기 도구의 `fileIds` 에 넘길 파일을 먼저 올려 두는 공통 선행 단계다(WP-421) → `issue`, `messaging`, `wiki`, `project`(WP-2228 — `validate_workflow`·`update_workflow` 의 `fileId` 경로, project 앱만 고른 연결에서도 보이게). 설명은 붙일 도구를 이름 대신 입력(`fileIds`)으로 가리킨다 — 이름을 적으면 아래 교차 참조 규칙에 걸리고 앱 도구를 나열하면 정의만 커진다.
   - `list_projects`·`get_project`: 이슈 작업의 출발점(projectKey·담당자·라벨·마일스톤 목록)이다 → `project`, `issue`.
-  - `search_members`: username 을 받는 도구(일정 참석자·프로젝트/채널 멤버·DM·멘션·그룹 멤버)가 설명에서 이 도구로 확인하라고 한다 → `member`, `calendar`, `project`, `messaging`, `contacts`. `mail`·`issue` 에는 싣지 않는다 — `create_issue`(`_from_mail`)의 assignees 는 선택 입력이고("me" 가능) 안내가 `get_project` 의 members 를 가리키며, 어느 설명도 `search_members` 를 가리키지 않는다.
+  - `search_members`: username 을 받는 도구(일정 참석자·프로젝트/채널 멤버·DM·멘션·그룹 멤버)가 설명에서 이 도구로 확인하라고 한다 → `member`, `calendar`, `project`, `messaging`, `contacts`, `approval`(결재선·사용자 칸을 username 으로 받는 쓰기의 선행 조회 — 결재 도구 설명은 이 도구를 가리키지 않고 선행 조회라서만 싣는다, WP-3197). `mail`·`issue` 에는 싣지 않는다 — `create_issue`(`_from_mail`)의 assignees 는 선택 입력이고("me" 가능) 안내가 `get_project` 의 members 를 가리키며, 어느 설명도 `search_members` 를 가리키지 않는다.
   - 재발 방지: `tool-apps.test.ts` 가 도구 설명·입력 필드 설명에 나온 다른 공유 도구가 같은 앱 범위에도 있는지 대조한다. 대비·대안 언급처럼 선행 조회가 아닌 경우만 그 테스트의 `CROSS_REF_ALLOWED` 에 이유와 함께 올린다.
 
 | 앱 | 도구 |
@@ -73,6 +73,7 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 | `messaging` | `list_channels` `list_channel_messages` `list_thread_replies` `add_channel_message` `create_channel` `open_dm` `hide_dm` `leave_channel` `join_channel` `update_channel_message` `mark_channel_read` `add_channel_member` + 겹침: `search_members` `read_file` `upload_file` `react` (16개 — 앱당 상한 19) |
 | `mail` | `list_mail_accounts` `list_mail` `get_mail` `get_mail_conversation` `get_mail_summary` `draft_mail_reply` `draft_issue_from_mail` `create_issue_from_mail` `mark_mail_read` `flag_mail` `list_mail_todos` `accept_mail_todo` `complete_mail_todo` `dismiss_mail_todo` `restore_mail` `update_mail_category` `sync_mail` + 겹침: `read_file` |
 | `calendar` | `list_events` `get_free_busy` `get_event` `rsvp_event` `create_event` `update_event` `link_event_note` `unlink_event_note` + 겹침: `search_members` |
+| `approval` | `list_approval_forms` `list_approvals` `get_approval` `create_approval_draft` `update_approval_draft` `submit_approval` `withdraw_approval` + 겹침: `search_members`(WP-3197 — 승인·반려는 도구로 두지 않는다. AI Chat 에는 싣지 않는다) |
 | `contacts` | `list_contacts` `get_external_contact` `get_contact_facets` `add_contact_favorite` `remove_contact_favorite` `list_user_groups` `get_user_group` `create_user_group` `update_user_group` `add_user_group_member` `remove_user_group_member` `create_external_contact` `update_external_contact` + 겹침: `search_members` |
 | `notify` | `list_notifications` `mark_notification_read` `mark_all_notifications_read` `archive_read_notifications` `get_home_overview` |
 | `member` | `search_members` `get_member` `get_member_contact` `get_agent_availability` |
