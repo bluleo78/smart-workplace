@@ -10,6 +10,7 @@ import { useEffect, useReducer } from 'react'
 import { expect, test, vi } from 'vitest'
 
 import { AuthContext, type AuthContextValue } from '@/hooks/auth-context-value'
+import { PASSWORD_HINT } from '@/lib/validations/user'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
@@ -107,6 +108,24 @@ test('대문자 없이 소문자+숫자만 입력하면 서버 요청 없이 한
   expect(await screen.findByText('대문자를 1자 이상 포함해야 합니다')).toBeInTheDocument()
   expect(screen.queryByText(/Password must contain/)).not.toBeInTheDocument()
   expect(calls).toHaveLength(0)
+})
+
+test.each([
+  ['비밀번호 변경', true, 'new-password'],
+  ['비밀번호 설정', false, 'set-new-password'],
+] as const)('「%s」의 새 비밀번호 규칙은 처음부터 보이고 오류가 나도 남는다 (WP-3248)', async (_name, hasPassword, id) => {
+  const { user } = await openProfile(hasPassword)
+  const input = document.getElementById(id)!
+  expect(screen.getByText(PASSWORD_HINT)).toBeInTheDocument()
+  expect(input).toHaveAttribute('aria-describedby', `${id}-hint`)
+
+  await user.click(input)
+  await user.paste('abcdefgh')
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('대문자·숫자를 각각 1자 이상 포함해야 합니다')
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(screen.getByText(PASSWORD_HINT)).toBeInTheDocument()
+  expect(input).toHaveAttribute('aria-describedby', `${id}-hint ${id}-error`)
 })
 
 // #263·WP-923 — 비밀번호 칸 셋이 각자 보기/숨기기 버튼을 갖고(이름에 칸 이름), 누를 때마다 type 이 password↔text 로 바뀐다.

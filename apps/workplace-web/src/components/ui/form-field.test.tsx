@@ -43,4 +43,38 @@ describe('FormField', () => {
     expect(alerts[0].id).toBe('n-error');
     expect(screen.getByLabelText('이름').getAttribute('aria-describedby')).toBe('n-error');
   });
+
+  it('hint 는 칸 아래에 늘 보이고 aria-describedby 로 잇는다 — 칸을 오류로 보지는 않는다(WP-3248)', () => {
+    render(
+      <FormField label="이름" htmlFor="n" hint="규칙">
+        <input id="n" />
+      </FormField>,
+    );
+    expect(screen.getByText('규칙').id).toBe('n-hint');
+    expect(screen.queryByRole('alert')).toBeNull();
+    const input = screen.getByLabelText('이름');
+    expect(input.getAttribute('aria-describedby')).toBe('n-hint');
+    expect(input.hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('hint 와 오류가 함께면 hint → 오류 → 바깥 오류 순으로 잇고 alert 는 오류 하나다(WP-3248)', () => {
+    render(
+      <FormField label="이름" htmlFor="n" hint="규칙" error="필수입니다" externalErrorId="server-error">
+        <input id="n" />
+      </FormField>,
+    );
+    expect(screen.getByText('규칙')).toBeTruthy();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByLabelText('이름').getAttribute('aria-describedby')).toBe('n-hint n-error server-error');
+  });
+
+  it('hint 도 오류도 없으면 안내 문단과 aria-describedby 가 없다(WP-3248)', () => {
+    const { container } = render(
+      <FormField label="이름" htmlFor="n">
+        <input id="n" />
+      </FormField>,
+    );
+    expect(container.querySelector('p')).toBeNull();
+    expect(screen.getByLabelText('이름').hasAttribute('aria-describedby')).toBe(false);
+  });
 });

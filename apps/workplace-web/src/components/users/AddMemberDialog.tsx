@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useSsoSettings } from '@/hooks/queries/useSsoSettings'
@@ -21,6 +22,7 @@ import { useClearOnFormChange } from '@/hooks/useClearOnFormChange'
 import { extractApiError } from '@/lib/api-error'
 // 폼 스키마·요청 조립은 순수 함수로 분리(WP-412).
 import { type AddMemberFormData, addMemberSchema, toCreateMemberPayload } from '@/lib/validations/member'
+import { PASSWORD_HINT } from '@/lib/validations/user'
 
 interface AddMemberDialogProps {
   open: boolean
@@ -206,23 +208,9 @@ export function AddMemberDialog({ open, onOpenChange }: AddMemberDialogProps) {
             )}
           </div>
           {loginMethod === 'PASSWORD' && (
-            <div className="space-y-2">
-              <Label htmlFor="member-password">초기 비밀번호</Label>
-              <Input
-                id="member-password"
-                type="password"
-                placeholder="8자 이상, 영문 대/소문자·숫자 포함"
-                data-testid="add-member-password"
-                aria-invalid={!!errors.password || undefined}
-                aria-describedby={errors.password ? 'member-password-error' : undefined}
-                {...register('password')}
-              />
-              {errors.password && (
-                <p id="member-password-error" role="alert" className="text-sm text-destructive">
-                  {errors.password.message}
-                </p>
-              )}
-            </div>
+            <FormField label="초기 비밀번호" htmlFor="member-password" hint={PASSWORD_HINT} error={errors.password?.message}>
+              <Input id="member-password" type="password" data-testid="add-member-password" {...register('password')} />
+            </FormField>
           )}
           <div className="space-y-2">
             <Label>역할</Label>

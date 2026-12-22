@@ -17,7 +17,18 @@ describe('passwordRule (#794)', () => {
   })
   it('길이 8~128자', () => {
     expect(messages('Ab1')).toContain('비밀번호는 8자 이상이어야 합니다')
-    expect(messages(`Ab1${'x'.repeat(126)}`)).toContain('비밀번호는 128자 이하여야 합니다')
+    // 72바이트도 넘지만 같은 말이라 128자 안내만 낸다(WP-3248)
+    expect(messages(`Ab1${'x'.repeat(126)}`)).toEqual(['비밀번호는 128자 이하여야 합니다'])
+  })
+  it('어긋난 규칙이 여럿이면 한 문구로 모두 알린다(WP-3248)', () => {
+    expect(messages('########')).toEqual(['대문자·소문자·숫자를 각각 1자 이상 포함해야 합니다'])
+    expect(messages('abcdefgh')).toEqual(['대문자·숫자를 각각 1자 이상 포함해야 합니다'])
+    expect(messages('ab')).toEqual(['비밀번호는 8자 이상이어야 합니다. 대문자·숫자를 각각 1자 이상 포함해야 합니다'])
+    expect(messages('')).toEqual(['비밀번호는 8자 이상이어야 합니다. 대문자·소문자·숫자를 각각 1자 이상 포함해야 합니다'])
+    expect(messages('가나다라마바사아')).toEqual(['대문자·소문자·숫자를 각각 1자 이상 포함해야 합니다'])
+  })
+  it('72바이트 초과와 문자 종류 누락을 함께 알린다(WP-3248)', () => {
+    expect(messages('a'.repeat(73))).toEqual([`${PASSWORD_BYTES_MESSAGE}. 대문자·숫자를 각각 1자 이상 포함해야 합니다`])
   })
   it('bcrypt 한도 72바이트 — 한글은 24자까지(WP-497)', () => {
     expect(passwordRule.safeParse(`Ab1${'x'.repeat(69)}`).success).toBe(true)
@@ -40,5 +51,12 @@ describe('changePasswordSchema', () => {
   it('새 비밀번호와 확인이 다르면 confirmPassword 에러', () => {
     const r = changePasswordSchema.safeParse({ currentPassword: 'x', newPassword: 'NewPass123', confirmPassword: 'NewPass124' })
     expect(r.error?.issues.map((i) => [i.path[0], i.message])).toEqual([['confirmPassword', '비밀번호가 일치하지 않습니다']])
+  })
+  it('새 비밀번호가 규칙에 어긋나도 확인 불일치를 함께 알린다(WP-3248)', () => {
+    const r = changePasswordSchema.safeParse({ currentPassword: 'x', newPassword: 'abc', confirmPassword: 'abd' })
+    expect(r.error?.issues.map((i) => [i.path[0], i.message])).toEqual([
+      ['newPassword', '비밀번호는 8자 이상이어야 합니다. 대문자·숫자를 각각 1자 이상 포함해야 합니다'],
+      ['confirmPassword', '비밀번호가 일치하지 않습니다'],
+    ])
   })
 })

@@ -21,7 +21,11 @@ describe('addMemberSchema', () => {
   })
   it('SSO 전용은 비밀번호 없이 통과, 비밀번호 방식은 복잡도 규칙을 따른다', () => {
     expect(addMemberSchema.safeParse({ ...base, loginMethod: 'SSO', password: undefined }).success).toBe(true)
-    expect(firstError({ ...base, password: 'password' }, 'password')).toBe('대문자를 1자 이상 포함해야 합니다')
+    expect(firstError({ ...base, password: 'password' }, 'password')).toBe('대문자·숫자를 각각 1자 이상 포함해야 합니다')
+    // 입력하지 않은 비밀번호는 빈 값과 같은 안내를 받는다
+    const empty = '비밀번호는 8자 이상이어야 합니다. 대문자·소문자·숫자를 각각 1자 이상 포함해야 합니다'
+    expect(firstError({ ...base, password: '' }, 'password')).toBe(empty)
+    expect(firstError({ ...base, password: undefined }, 'password')).toBe(empty)
   })
 })
 

@@ -10,6 +10,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { SettingsSidebar } from '@/components/layout/SettingsSidebar'
+import { PASSWORD_HINT } from '@/lib/validations/user'
 import { myPermissionsHandler } from '@/test/msw/myPermissionsHandler'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -217,6 +218,27 @@ test('비밀번호 구성원도 이메일이 아닌 아이디는 클라이언트
   await user.click(screen.getByTestId('add-member-submit'))
 
   expect(await screen.findByText('아이디는 이메일 형식이어야 합니다')).toBeInTheDocument()
+  expect(posts).toEqual([])
+})
+
+test('초기 비밀번호 규칙은 칸 아래에 늘 보이고, 어긋난 규칙은 한 번에 모두 알린다 (WP-3248)', async () => {
+  const { user, posts } = await openAddDialog()
+  const password = screen.getByTestId('add-member-password')
+  expect(screen.getByText(PASSWORD_HINT)).toBeInTheDocument()
+  expect(password).not.toHaveAttribute('placeholder')
+  expect(password).toHaveAttribute('aria-describedby', 'member-password-hint')
+
+  await fill(user, 'add-member-username', 'jane@acme.com')
+  await fill(user, 'add-member-name', '김제인')
+  await fill(user, 'add-member-password', 'ab')
+  await user.click(screen.getByTestId('add-member-submit'))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '비밀번호는 8자 이상이어야 합니다. 대문자·숫자를 각각 1자 이상 포함해야 합니다',
+  )
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(screen.getByText(PASSWORD_HINT)).toBeInTheDocument()
+  expect(password).toHaveAttribute('aria-describedby', 'member-password-hint member-password-error')
   expect(posts).toEqual([])
 })
 

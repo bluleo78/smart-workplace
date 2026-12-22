@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import type { CreateMemberRequest } from '@/types/user'
 
-import { passwordRule } from './user'
+import { passwordProblem } from './user'
 
 // 구성원 추가 폼 — 아이디(로그인 ID)/이메일(선택)/이름/역할 + 로그인 방식(WP-48).
 // 아이디는 로그인 방식과 무관하게 회사 계정 주소(이메일)여야 한다(첫 SSO 로그인 매칭 키 — WP-181, 서버도 동일 검증).
@@ -25,8 +25,8 @@ export const addMemberSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.loginMethod === 'SSO') return
-    const r = passwordRule.safeParse(v.password ?? '')
-    if (!r.success) ctx.addIssue({ code: 'custom', path: ['password'], message: r.error.issues[0].message })
+    const message = passwordProblem(v.password ?? '')
+    if (message) ctx.addIssue({ code: 'custom', path: ['password'], message })
   })
 
 export type AddMemberFormData = z.infer<typeof addMemberSchema>
