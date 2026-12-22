@@ -30,6 +30,7 @@ import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
 import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
 import { startInitialContactsPrefetch } from './initialContactsPrefetch';
+import { startInitialAiTasksPrefetch } from './useInitialAiTasksPrefetch';
 import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
 import { startInitialMailPrefetch } from './useInitialMailPrefetch';
@@ -163,6 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             startInitialContactsPrefetch(queryClient);
             // WP-3212: 첫 주소가 메일 받은편지함이면 계정·설정·목록도 같은 시점에 미리 요청한다.
             startInitialMailPrefetch(queryClient);
+            startInitialAiTasksPrefetch(queryClient, window.location, stored.tenantId); // WP-3218: AI 위임 작업 첫 주소면 목록·건수도 병렬 요청(해당 주소가 아니면 무동작)
           }
           prefetchTenantId = stored?.tenantId;
         }

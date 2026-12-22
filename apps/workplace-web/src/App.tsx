@@ -58,7 +58,8 @@ const CycleDetailPage = lazy(() => import('./pages/projects/cycles/CycleDetailPa
 const [IssueDetailPage, loadIssueDetailPage] = preloadableLazy(() => import('./pages/projects/IssueDetailPage'))
 const MyTasksPage = lazy(() => import('./pages/me/MyTasksPage'))
 const MyTasksIndexRedirect = lazy(() => import('./pages/me/MyTasksIndexRedirect'))
-const AiDelegatedTasksPage = lazy(() => import('./pages/me/AiDelegatedTasksPage'))
+// WP-3218: 첫 주소 미리 받기 대상이라 preloadableLazy 로 선언
+const [AiDelegatedTasksPage, loadAiDelegatedTasksPage] = preloadableLazy(() => import('./pages/me/AiDelegatedTasksPage'))
 const [AllIssuesPage, loadAllIssuesPage] = preloadableLazy(() => import('./pages/issues/AllIssuesPage'))
 const SavedViewOpenPage = lazy(() => import('./pages/views/SavedViewOpenPage'))
 const [ChatModuleLayout, loadChatLayout] = preloadableLazy(
@@ -273,6 +274,7 @@ function preloadInitialRoute(): (() => void) | undefined {
     projectList: loadProjectListPage,
     allIssues: loadAllIssuesPage,
     issueDetail: loadIssueDetailPage,
+    aiTasks: loadAiDelegatedTasksPage,
     home: loadHomePage,
     // 연락처 화면 청크(WP-3217) — 첫 주소가 /contacts 면 목록 조회와 나란히 받는다.
     contactsLayout: loadContactsLayout,
