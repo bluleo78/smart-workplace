@@ -510,6 +510,24 @@ describe('OpencodeRunner.stream', () => {
     });
   });
 
+  // WP-3188: websearch 완료 결과 글에서 출처를 뽑아 result 줄에 싣는다. 실패 결과·다른 도구는 싣지 않는다.
+  it('websearch 완료 결과는 webSources 로, 오류는 없이 onTool 에 낸다', async () => {
+    const es = makeEventStream();
+    eventSubscribe.mockResolvedValue({ stream: es.stream });
+    const output = 'Title: 문서 A\nURL: https://a.example/x\nText: 본문\n';
+    for (const [id, status, extra] of [['w1', 'completed', { output }], ['w2', 'error', { error: 'boom' }]] as const) {
+      es.push({ type: 'message.part.updated', properties: { part: { id, sessionID: 'sess-1', messageID: 'm1', type: 'tool', callID: id, tool: 'websearch', state: { status: 'running', input: { query: 'q' }, time: { start: 0 } } } } });
+      es.push({ type: 'message.part.updated', properties: { part: { id, sessionID: 'sess-1', messageID: 'm1', type: 'tool', callID: id, tool: 'websearch', state: { status, input: { query: 'q' }, ...extra, time: { start: 0, end: 1 } } } } });
+    }
+    es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+    const onTool = vi.fn();
+    await new OpencodeRunner().stream(baseInput({ mcp: { client: {} as unknown as WorkplaceApiClient, profile: 'assistant', onBehalfOfId: 1, onTool } }), () => {}).done;
+    const results = onTool.mock.calls.map((c) => c[0]).filter((l) => l.event === 'tool_result');
+    expect(results[0]).toMatchObject({ toolName: 'websearch', isError: false, webSources: [{ title: '문서 A', url: 'https://a.example/x' }] });
+    expect(results[1]).toMatchObject({ toolName: 'websearch', isError: true });
+    expect(results[1]).not.toHaveProperty('webSources');
+  });
+
   it('도구 2개가 인터리브(A시작→B시작→A완료→B완료)돼도 각 result 의 seq 가 자신의 start 와 일치 — 프론트 useChatSession.ts 의 seq 매칭(running→done)이 순서와 무관하게 성립함을 보증', async () => {
     const es = makeEventStream();
     eventSubscribe.mockResolvedValue({ stream: es.stream });

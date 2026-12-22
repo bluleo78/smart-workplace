@@ -179,3 +179,36 @@ describe('isVisibleStep / visibleSteps', () => {
     expect(isVisibleStep({ kind: 'tool', toolName: 'mcp__workplace__add_comment' })).toBe(true);
   });
 });
+
+// WP-3188: 라우터의 내장 웹 도구 단계 — 「웹 검색 <검색어>」·「웹 페이지 읽기 <도메인>」.
+describe('getToolStepDisplay — 웹 도구 (WP-3188)', () => {
+  it('WebSearch 는 검색어를 detail 로 보인다', () => {
+    expect(getToolStepDisplay('WebSearch', { query: 'Claude 새 소식' })).toEqual({
+      label: '웹 검색',
+      icon: '🌐',
+      detail: 'Claude 새 소식',
+    });
+  });
+
+  it('WebFetch 는 URL 의 호스트만 detail 로 보인다', () => {
+    expect(getToolStepDisplay('WebFetch', { url: 'https://docs.example.com/a?b=1' })).toEqual({
+      label: '웹 페이지 읽기',
+      icon: '📄',
+      detail: 'docs.example.com',
+    });
+  });
+
+  it('URL 을 파싱할 수 없으면 detail 은 null', () => {
+    expect(getToolStepDisplay('WebFetch', { url: 'not a url' }).detail).toBeNull();
+    expect(getToolStepDisplay('WebFetch', {}).detail).toBeNull();
+  });
+
+  it('opencode 이름(websearch·webfetch)도 같은 라벨', () => {
+    expect(getToolStepDisplay('websearch', { query: 'q' }).label).toBe('웹 검색');
+    expect(getToolStepDisplay('webfetch', { url: 'https://a.example.org/x' })).toEqual({
+      label: '웹 페이지 읽기',
+      icon: '📄',
+      detail: 'a.example.org',
+    });
+  });
+});

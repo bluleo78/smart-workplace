@@ -17,6 +17,7 @@ import {
   STOPPED_EMPTY,
   toMemoryBlock,
   userFacingFailReason,
+  webSourcesOf,
 } from './chatTurns';
 
 const base = (): ChatTurn[] => [{ role: 'user', content: '질문' }, { role: 'assistant', content: '' }];
@@ -369,5 +370,41 @@ describe('결과 줄 자리 (WP-581)', () => {
     const t = messageToTurn(msg({ contentBlocks: [{ kind: 'text', textStart: 0 }], memoryBlocks: [block(1), block()] })) as MessageTurn;
     expect(t.contentBlocks).toEqual([{ kind: 'text', textStart: 0 }]);
     expect(memoryLinesBelow(t)).toHaveLength(2);
+  });
+});
+
+describe('웹 출처 (WP-3188)', () => {
+  const asst = (steps: ToolStep[]): MessageTurn => ({ role: 'assistant', content: '답', steps });
+
+  it('라이브 result 이벤트의 webSources 가 단계에 붙는다', () => {
+    let turns = applyTool(base(), { seq: 1, phase: 'start', toolName: 'WebSearch', args: { query: 'q' } });
+    turns = applyTool(turns, { seq: 1, phase: 'result', toolName: 'WebSearch', webSources: [{ title: 'T', url: 'https://example.com/' }] });
+    const step = (turns[1] as MessageTurn).steps![0];
+    expect(step.status).toBe('done');
+    expect(step.webSources).toEqual([{ title: 'T', url: 'https://example.com/' }]);
+    expect(webSourcesOf(turns[1] as MessageTurn)).toEqual([{ title: 'T', url: 'https://example.com/' }]);
+  });
+
+  it('오류 결과에는 출처를 붙이지 않는다', () => {
+    let turns = applyTool(base(), { seq: 1, phase: 'start', toolName: 'WebSearch', args: { query: 'q' } });
+    turns = applyTool(turns, { seq: 1, phase: 'result', toolName: 'WebSearch', isError: true, webSources: [{ url: 'https://example.com/' }] });
+    expect((turns[1] as MessageTurn).steps![0].webSources).toBeUndefined();
+  });
+
+  it('단계들에서 모으되 http(s) 만, URL 중복 없이, 최대 10개', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/${i}` }));
+    const t = asst([
+      { kind: 'tool', seq: 1, toolName: 'WebSearch', status: 'done', webSources: [{ url: 'javascript:alert(1)' }, { url: 'https://example.com/0' }] },
+      { kind: 'tool', seq: 2, toolName: 'WebSearch', status: 'done', webSources: many },
+    ]);
+    const out = webSourcesOf(t);
+    expect(out.map((s) => s.url)).not.toContain('javascript:alert(1)');
+    expect(out.filter((s) => s.url === 'https://example.com/0')).toHaveLength(1);
+    expect(out).toHaveLength(10);
+  });
+
+  it('출처가 없는 턴은 빈 목록', () => {
+    expect(webSourcesOf(asst([{ kind: 'tool', seq: 1, toolName: 'update_issue', status: 'done' }]))).toEqual([]);
+    expect(webSourcesOf({ role: 'assistant', content: '답' })).toEqual([]);
   });
 });

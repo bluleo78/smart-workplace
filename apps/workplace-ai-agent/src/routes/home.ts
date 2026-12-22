@@ -181,6 +181,8 @@ export function createHomeRouter(deps: RunAgentDeps): Router {
           if (line.args) payload.args = line.args;
           if (line.event === 'tool_result') {
             payload.isError = line.isError ?? false;
+            // WP-3188: 웹 검색 결과 줄의 출처 목록 — 있을 때만 싣는다(API 가 검증해 저장하고 웹이 답 아래 「웹 출처」로 그린다).
+            if (line.webSources && line.webSources.length > 0) payload.webSources = line.webSources;
             // WP-55: 메모리 도구(허용 목록)의 성공 결과만 파싱해 싣는다 — API 되돌리기 블록·웹 결과 줄의 근거. 다른 도구 결과는 계속 버린다.
             if (!line.isError && isMemoryTool(line.toolName)) {
               const memory = parseMemoryToolResult(line.result);

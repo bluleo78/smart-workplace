@@ -59,6 +59,11 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   update_wiki_page: { label: '노트 수정', icon: '✏️' },
   move_wiki_page: { label: '노트 이동', icon: '📦' },
   restore_wiki_revision: { label: '노트 이전 버전 복원', icon: '♻️' }, // WP-357
+  // WP-3188: 라우터의 내장 웹 도구(Claude: WebSearch·WebFetch, opencode: websearch·webfetch) — MCP 도구가 아니라 SDK 내장이다.
+  WebSearch: { label: '웹 검색', icon: '🌐' },
+  WebFetch: { label: '웹 페이지 읽기', icon: '📄' },
+  websearch: { label: '웹 검색', icon: '🌐' },
+  webfetch: { label: '웹 페이지 읽기', icon: '📄' },
   // 도움말
   manual: { label: '매뉴얼 찾기', icon: '📖' }, // WP-1510: 검색·절 읽기 통합(action)
   // 이슈 컨텍스트 대화

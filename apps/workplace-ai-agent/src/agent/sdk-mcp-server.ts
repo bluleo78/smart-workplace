@@ -19,6 +19,8 @@ export interface ToolUseLine {
   args?: Record<string, unknown>; // start 에만
   isError?: boolean; // result 에만
   result?: string; // result 에만(이미지는 base64 대신 `[image/png 6KB]` 요약 — WP-240)
+  // WP-3188: WebSearch 결과 줄(오류 아님)에만 — 답 아래 「웹 출처」 링크 목록의 근거. http/https·최대 10개.
+  webSources?: { title?: string; url: string }[];
 }
 
 // 어댑터에 주입하는 도구-로깅 컨텍스트. onTool 과 공유 seq 카운터(서버 인스턴스 스코프).
@@ -91,6 +93,8 @@ export function buildInProcessWorkplaceMcpServer(i: {
   recurringPermits?: readonly string[];
   // WP-1816: 도구 신원이 AI 자신인 반복 실행(true)만 add_issue_chat 을 싣는다.
   recurringSelfIdentity?: boolean;
+  // WP-3188: 실행 하나가 나눠 쓰는 seq 공급. 내장 웹 도구 훅(sdk-runner)이 같은 공급으로 줄을 내므로 MCP 줄과 seq 가 겹치지 않는다.
+  nextSeq?: () => number;
 }): McpSdkServerConfigWithInstance {
   const tools = buildTools(
     i.client,
@@ -108,6 +112,6 @@ export function buildInProcessWorkplaceMcpServer(i: {
   );
   // 라우터·서브에이전트 호출이 같은 인스턴스를 공유하므로 seq 카운터 1개로 전체 순서 보존.
   let seq = 0;
-  const ctx: AdaptCtx = { onTool: i.onTool, nextSeq: () => (seq += 1) };
+  const ctx: AdaptCtx = { onTool: i.onTool, nextSeq: i.nextSeq ?? (() => (seq += 1)) };
   return createSdkMcpServer({ name: 'workplace', tools: tools.map((t) => adaptMcpTool(t, ctx)) });
 }

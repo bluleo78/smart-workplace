@@ -10,15 +10,23 @@ import {
   extractUrls,
   normalizeUrl,
   redirectTargetUrl,
-  searchResultUrls,
+  searchResults,
   WEB_FETCH_BLOCKED_REASON,
   WEB_FETCH_PORT_REASON,
   WEB_FETCH_UNSEEN_REASON,
+  type WebSource,
   type WebUrl,
   type WebUrlKind,
 } from './web-fetch-guard.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { safeWorkspaceId } from './anthropic-key.js';
+import type { ToolUseLine } from './sdk-mcp-server.js';
+
+/** WP-3188: 내장 웹 도구(WebSearch·WebFetch)의 단계 줄을 낼 곳 — 줄 발행 콜백과 MCP 어댑터가 나눠 쓰는 seq 공급. */
+export interface WebToolLog {
+  onTool: (line: ToolUseLine) => void;
+  nextSeq: () => number;
+}
 
 export interface SdkRunInput {
   userMessage: string;
@@ -44,6 +52,8 @@ export interface SdkRunInput {
   webFetchSeedUrls?: string[];
   // WP-3238: 가드가 확인한 주소(검색 결과·리다이렉트 목적지·읽은 주소)를 종류와 함께 받는 콜백 — 서버가 저장해 다음 회차 시드로 쓴다.
   onWebUrl?: (u: WebUrl) => void;
+  // WP-3188: 있으면 WebSearch·WebFetch 의 시작·결과 줄을 훅에서 낸다(내장 도구는 MCP 어댑터를 거치지 않아 단계가 안 보인다).
+  webToolLog?: WebToolLog;
   cwd?: string; // 기본 os.tmpdir() — CLAUDE.md 자동로드 회피 + 설정 격리
   // 인-프로세스 MCP 서버 주입(슬라이스 3). 미지정 시 미주입 — 슬라이스 1·2(도구 미사용) 동작 불변.
   mcpServers?: Record<string, McpServerConfig>;
@@ -55,6 +65,15 @@ export interface SdkRunInput {
   effort?: EffortLevel;
 }
 
+type HookMatcher = NonNullable<NonNullable<Options['hooks']>['PreToolUse']>[number];
+type HookFn = HookMatcher['hooks'][number];
+type WebToolName = 'WebSearch' | 'WebFetch';
+
+/** 웹 도구 훅 항목 하나 — 매처·타임아웃 10초가 늘 같아 한 곳에서 만든다(막아야 하는 훅은 onFailure: 'block'). */
+function webHookEntry(matcher: WebToolName, hook: HookFn, extra: { onFailure?: 'block' } = {}): HookMatcher {
+  return { matcher, timeout: 10, ...extra, hooks: [hook] };
+}
+
 // WP-3187: WebFetch 훅 — 두 가지를 막는다.
 // ① 사내 주소: 모델이 적은 URL 이 사설 IP·메타데이터·Works 자신이면 거절한다.
 // ② 이 실행에서 나오지 않은 주소: 프롬프트 주입(검색 결과·페이지 글)으로 업무 자료를 공개 URL 쿼리에 실어 내보내는 것을 막는다.
@@ -64,12 +83,38 @@ export interface SdkRunInput {
 //    (사내 주소 판정은 그대로 받는다). 리뷰 후속: 문자열 통째 긁기는 페이지·스니펫 글로 우회됐다.
 // Claude 는 permissionMode 가 bypassPermissions 라 canUseTool 이 불리지 않으므로 훅으로 막는다.
 // 로그에는 호스트만 남기고 전체 URL(쿼리·사용자 정보 포함 가능)은 남기지 않는다.
+// WP-3188: 단계 줄까지 함께 거는 실제 훅은 webToolHooks 다 — 이 함수는 단계 줄 없이 가드·주소 모으기만 보는 얇은 판(테스트·옛 호출용).
 export function webFetchGuardHooks(
   seedText: string,
   check: typeof checkWebFetchUrl = checkWebFetchUrl,
   onUrl?: (u: WebUrl) => void,
   seedUrls?: string[],
 ): Options['hooks'] {
+  return webToolHooks(seedText, check, { onUrl, seedUrls }).hooks;
+}
+
+/** webToolHooks 의 선택 입력 — 확인한 주소를 받을 곳(WP-3238), 저장된 시드 주소(WP-3238), 단계 줄을 낼 곳(WP-3188). */
+export interface WebToolHookOptions {
+  onUrl?: (u: WebUrl) => void;
+  seedUrls?: string[];
+  toolLog?: WebToolLog;
+}
+
+/**
+ * WP-3187·3238·3188: 웹 검색이 열린 실행의 훅 — 도구·이벤트마다 항목 하나에 ① WebFetch 가드(사내 주소·이 실행에서 나온 주소만)
+ * ② 가드가 확인한 주소 모으기(허용 Set + onUrl 로 종류와 함께) ③ 단계 줄(toolLog — 시작·결과·웹 출처)을 함께 둔다.
+ * WebSearch 응답은 한 번만 읽어(searchResults) 허용 주소와 「웹 출처」를 함께 얻는다. 모든 상태(허용 Set·열린 단계)는 이 호출, 곧 실행 하나가 갖는다.
+ * 단계 줄: 라우터(메인 스레드)의 호출만 낸다(서브에이전트 안 호출은 hook input 에 agent_id 가 있다). 입력은 WebSearch {query}·WebFetch {url} 만 싣는다.
+ * 시작 줄은 도구가 실제로 돌 때(WebSearch 는 Pre, WebFetch 는 가드 통과 뒤) 내고 결과 줄은 같은 seq 로 낸다. 짝은 tool_use_id 로만 짓는다 —
+ * id 가 없으면 줄을 내지 않는다(도구 이름을 키로 쓰면 동시 호출 둘이 서로 덮어 다른 단계가 실패로 닫히고 출처가 엇갈린다. SDK 는 늘 id 를 준다).
+ * close 는 실행이 끝날 때 결과 줄 없이 남은 단계(중단·시간 초과·턴 한도·취소)를 isError 결과 줄로 닫는다 — 남은 seq 만, 한 번만.
+ */
+export function webToolHooks(
+  seedText: string,
+  check: typeof checkWebFetchUrl = checkWebFetchUrl,
+  opts: WebToolHookOptions = {},
+): { hooks: NonNullable<Options['hooks']>; close: () => void } {
+  const { onUrl, seedUrls, toolLog } = opts;
   // 실행마다 새로 만든다 — 다른 실행·대화에서 본 주소를 이어 쓰지 않는다.
   const seen = new Set<string>(extractUrls(seedText));
   // WP-3238: 저장된 주소는 글로 이었다 다시 뽑지 않고 바로 넣는다 — extractUrls 가 끝 문장부호(`https://e.com/v1.`)를 잘라 다음 회차에 거절되던 것을 막는다.
@@ -88,69 +133,128 @@ export function webFetchGuardHooks(
       return null; // 파싱 실패 — 호스트 없이 남긴다.
     }
   };
-  // 도구 결과에서 extract 가 고른 주소만 Set 에 더한다 — WebSearch 는 검색 결과 주소 필드만, WebFetch 는 리다이렉트 목적지 하나만
-  // (일반 페이지 글의 링크는 공격자가 고를 수 있다).
-  type PostInput = { tool_response?: unknown; tool_input?: { url?: unknown } };
-  // WP-3238: 모은 주소는 종류와 함께 onUrl 로도 내보낸다. fetched 는 PreToolUse 를 통과해 실제로 끝난 WebFetch(PostToolUse)의 요청 주소뿐이다
-  // — 거절된 호출은 PostToolUse 가 오지 않으므로 실리지 않는다. 주소는 정규화한 형태(실패하면 원문).
-  const collect = (extract: (i: PostInput) => [WebUrlKind, string | null][]) => async (input: unknown) => {
-    for (const [kind, u] of extract(input as PostInput)) {
-      if (!u) continue;
-      seen.add(u);
-      onUrl?.({ url: u, kind });
-    }
-    return {};
+  type HookInput = { tool_use_id?: unknown; agent_id?: unknown; tool_input?: { url?: unknown; query?: unknown }; tool_response?: unknown };
+
+  // WP-3238: 가드가 확인한 주소를 허용 Set 에 더하고 종류와 함께 onUrl 로 내보낸다. fetched 는 PreToolUse 를 통과해 실제로 끝난
+  // WebFetch(PostToolUse)의 요청 주소뿐이다 — 거절된 호출은 PostToolUse 가 오지 않으므로 실리지 않는다.
+  const collect = (kind: WebUrlKind, u: string | null) => {
+    if (!u) return;
+    seen.add(u);
+    onUrl?.({ url: u, kind });
   };
   // fetched 도 search·redirect 와 같이 정규화해 내보낸다 — 공백 등이 낀 원문이 다음 시드의 extractUrls 에서 끊기지 않게. 정규화 실패 시 원문.
-  const fetchedUrl = (i: PostInput): string | null => {
+  const fetchedUrl = (i: HookInput): string | null => {
     const u = i.tool_input?.url;
     return typeof u === 'string' ? (normalizeUrl(u) ?? u) : null;
   };
-  return {
-    PreToolUse: [
-      {
-        matcher: 'WebFetch',
-        timeout: 10,
-        onFailure: 'block',
-        hooks: [
-          async (input) => {
-            const url = (input as { tool_input?: { url?: unknown } }).tool_input?.url;
-            if (typeof url !== 'string') {
-              log.warn('sdk-runner', 'web_fetch_blocked', { host: null, reason: 'no-url' });
-              return deny(WEB_FETCH_BLOCKED_REASON);
-            }
-            // 사내 주소 판정이 먼저다 — 시드나 결과에 나왔어도 사내 주소는 읽지 않는다.
-            const verdict = await check(url);
-            if (!verdict.ok) {
-              log.warn('sdk-runner', 'web_fetch_blocked', { host: hostOf(url), reason: verdict.reason });
-              // 스킴·포트 거절은 사내 주소가 아니므로 문구를 따로 준다(공개 주소를 사내 주소로 잘못 안내하지 않게).
-              const portLike = verdict.reason === 'scheme' || verdict.reason === 'port';
-              return deny(portLike ? WEB_FETCH_PORT_REASON : WEB_FETCH_BLOCKED_REASON);
-            }
-            const normalized = normalizeUrl(url);
-            if (normalized === null || !seen.has(normalized)) {
-              log.warn('sdk-runner', 'web_fetch_unseen', { host: hostOf(url) });
-              return deny(WEB_FETCH_UNSEEN_REASON);
-            }
-            return {};
-          },
-        ],
-      },
-    ],
-    PostToolUse: [
-      { matcher: 'WebSearch', timeout: 10, hooks: [collect((i) => searchResultUrls(i.tool_response).map((u): [WebUrlKind, string | null] => ['search', u]))] },
-      {
-        matcher: 'WebFetch',
-        timeout: 10,
-        // 한 훅에서 읽은 주소(fetched)와 리다이렉트 목적지(redirect)를 함께 처리한다.
-        hooks: [collect((i) => [['redirect', redirectTargetUrl(i.tool_response, i.tool_input?.url)], ['fetched', fetchedUrl(i)]])],
-      },
-    ],
+
+  // WP-3188: 시작했지만 결과 줄이 아직 없는 단계 — tool_use_id → seq.
+  const pending = new Map<string, { seq: number; name: WebToolName }>();
+  // 짝 키 — 훅 인자 toolUseID, 없으면 입력의 tool_use_id. 둘 다 없으면 null(줄을 내지 않는다).
+  const idOf = (input: HookInput, toolUseID?: string): string | null =>
+    toolUseID || (typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : null);
+  const startLine = (input: HookInput, name: WebToolName, toolUseID?: string) => {
+    if (!toolLog || input.agent_id) return; // 서브에이전트 안의 호출은 줄을 내지 않는다.
+    const id = idOf(input, toolUseID);
+    if (!id) return;
+    const seq = toolLog.nextSeq();
+    pending.set(id, { seq, name });
+    const args = name === 'WebSearch' ? { query: input.tool_input?.query } : { url: input.tool_input?.url };
+    toolLog.onTool({ seq, event: 'tool_use_start', toolName: name, args });
   };
+  const resultLine = (input: HookInput, name: WebToolName, failed: boolean, toolUseID?: string, sources: WebSource[] = []) => {
+    if (!toolLog || input.agent_id) return;
+    const id = idOf(input, toolUseID);
+    const open = id ? pending.get(id) : undefined;
+    if (!id || !open) return; // 시작 줄이 없던 호출(거절·id 없음 등)은 결과 줄도 없다.
+    pending.delete(id);
+    const isError = failed || isErrorResponse(input.tool_response);
+    const shown = name === 'WebSearch' && !isError ? sources : [];
+    toolLog.onTool({ seq: open.seq, event: 'tool_result', toolName: name, isError, ...(shown.length > 0 ? { webSources: shown } : {}) });
+  };
+
+  // WebFetch 가드 — 막으면 줄 없이 거절하고, 통과하면 시작 줄을 낸다.
+  const preFetch: HookFn = async (raw, toolUseID) => {
+    const input = raw as HookInput;
+    const url = input.tool_input?.url;
+    if (typeof url !== 'string') {
+      log.warn('sdk-runner', 'web_fetch_blocked', { host: null, reason: 'no-url' });
+      return deny(WEB_FETCH_BLOCKED_REASON);
+    }
+    // 사내 주소 판정이 먼저다 — 시드나 결과에 나왔어도 사내 주소는 읽지 않는다.
+    const verdict = await check(url);
+    if (!verdict.ok) {
+      log.warn('sdk-runner', 'web_fetch_blocked', { host: hostOf(url), reason: verdict.reason });
+      // 스킴·포트 거절은 사내 주소가 아니므로 문구를 따로 준다(공개 주소를 사내 주소로 잘못 안내하지 않게).
+      const portLike = verdict.reason === 'scheme' || verdict.reason === 'port';
+      return deny(portLike ? WEB_FETCH_PORT_REASON : WEB_FETCH_BLOCKED_REASON);
+    }
+    const normalized = normalizeUrl(url);
+    if (normalized === null || !seen.has(normalized)) {
+      log.warn('sdk-runner', 'web_fetch_unseen', { host: hostOf(url) });
+      return deny(WEB_FETCH_UNSEEN_REASON);
+    }
+    startLine(input, 'WebFetch', toolUseID);
+    return {};
+  };
+  // WebSearch 결과 — results 의 url 필드만 search 로 모으고(스니펫·해설 속 주소는 아니다), 같은 파싱의 출처를 결과 줄에 싣는다.
+  const postSearch: HookFn = async (raw, toolUseID) => {
+    const input = raw as HookInput;
+    const { urls, sources } = searchResults(input.tool_response);
+    for (const u of urls) collect('search', u);
+    resultLine(input, 'WebSearch', false, toolUseID, sources);
+    return {};
+  };
+  // WebFetch 결과 — 페이지 글의 링크는 모으지 않고 정확한 리다이렉트 안내의 목적지(redirect)와 읽은 주소(fetched)만 모은다.
+  const postFetch: HookFn = async (raw, toolUseID) => {
+    const input = raw as HookInput;
+    collect('redirect', redirectTargetUrl(input.tool_response, input.tool_input?.url));
+    collect('fetched', fetchedUrl(input));
+    resultLine(input, 'WebFetch', false, toolUseID);
+    return {};
+  };
+  // 도구가 던져 실패한 호출 — 시작 줄이 나갔다면 실패 결과 줄로 닫아 단계가 돌고만 있지 않게 한다.
+  const failed =
+    (name: WebToolName): HookFn =>
+    async (raw, toolUseID) => {
+      resultLine(raw as HookInput, name, true, toolUseID);
+      return {};
+    };
+  const preSearch: HookFn = async (raw, toolUseID) => {
+    startLine(raw as HookInput, 'WebSearch', toolUseID);
+    return {};
+  };
+
+  const hooks: NonNullable<Options['hooks']> = {
+    // WebSearch 는 막을 것이 없어 단계 줄을 낼 때만 Pre 훅을 건다.
+    PreToolUse: [webHookEntry('WebFetch', preFetch, { onFailure: 'block' }), ...(toolLog ? [webHookEntry('WebSearch', preSearch)] : [])],
+    PostToolUse: [webHookEntry('WebSearch', postSearch), webHookEntry('WebFetch', postFetch)],
+  };
+  if (toolLog) hooks.PostToolUseFailure = [webHookEntry('WebSearch', failed('WebSearch')), webHookEntry('WebFetch', failed('WebFetch'))];
+  const close = () => {
+    if (!toolLog) return;
+    const open = [...pending.values()].sort((a, b) => a.seq - b.seq);
+    pending.clear();
+    for (const p of open) toolLog.onTool({ seq: p.seq, event: 'tool_result', toolName: p.name, isError: true });
+  };
+  return { hooks, close };
+}
+
+/** 도구 응답이 오류인가 — SDK 응답 객체의 is_error·isError 표시(WP-3188). */
+function isErrorResponse(response: unknown): boolean {
+  if (!response || typeof response !== 'object') return false;
+  const r = response as { is_error?: unknown; isError?: unknown };
+  return r.is_error === true || r.isError === true;
 }
 
 // CLI 플래그 → query Options. 스파이크 1급 규칙 4종(allowedTools 화이트리스트/hermetic 3종/토큰 주입)을 고정.
+/** WP-3188: buildSdkRun 의 옵션만 — 훅을 닫을 필요 없는 호출(테스트 등)용. */
 export function buildSdkOptions(i: SdkRunInput): Options {
+  return buildSdkRun(i).options;
+}
+
+/** query 옵션과, 실행이 끝날 때 불러 남은 웹 도구 단계를 닫는 함수(WP-3188)를 함께 만든다. */
+export function buildSdkRun(i: SdkRunInput): { options: Options; closeWebTools: () => void } {
   const { allowed, disallowed } = computeToolPolicy({
     allowFileRead: i.allowFileRead,
     allowSubagents: i.allowSubagents,
@@ -195,7 +299,12 @@ export function buildSdkOptions(i: SdkRunInput): Options {
     env,
   };
   // WP-3187: 웹 검색이 열린 실행에만 WebFetch 훅(사내 주소 + 이 실행에서 나온 주소만). 시드는 이번 사용자 메시지.
-  if (i.allowWebSearch) options.hooks = webFetchGuardHooks(i.webFetchSeed ?? '', checkWebFetchUrl, i.onWebUrl, i.webFetchSeedUrls);
+  let closeWebTools = () => {};
+  if (i.allowWebSearch) {
+    const web = webToolHooks(i.webFetchSeed ?? '', checkWebFetchUrl, { onUrl: i.onWebUrl, seedUrls: i.webFetchSeedUrls, toolLog: i.webToolLog });
+    options.hooks = web.hooks;
+    closeWebTools = web.close;
+  }
   // 인-프로세스 MCP 서버(슬라이스 3) — 지정된 경우에만 주입.
   if (i.mcpServers) options.mcpServers = i.mcpServers;
   // 코드정의 서브에이전트(슬라이스 4) — 지정된 경우에만 주입.
@@ -208,7 +317,7 @@ export function buildSdkOptions(i: SdkRunInput): Options {
     options.agent = i.mainAgent;
     options.disallowedTools = [...disallowed, `Agent(${i.mainAgent})`];
   }
-  return options;
+  return { options, closeWebTools };
 }
 
 // 스트리밍 핸들 — cli-runner 의 StreamHandle 계약 그대로(호출부 변경 최소화).
@@ -226,7 +335,8 @@ export interface StreamHandle {
 //  - 턴 한도(result subtype 'error_max_turns')·timeout → RunnerLimitError 로 reject — 호출자가 한도 도달을
 //    일반 실행 오류와 구분해 부분 결과로 마무리할 수 있게 한다(메시지는 종전과 같아 잡지 않는 호출자는 영향 없음).
 export function runSdkStream(i: SdkRunInput, onLine: (line: string) => void): StreamHandle {
-  const q = query({ prompt: i.userMessage, options: buildSdkOptions(i) });
+  const { options, closeWebTools } = buildSdkRun(i);
+  const q = query({ prompt: i.userMessage, options });
   let manuallyKilled = false;
   let timedOut = false;
   const startedAt = Date.now();
@@ -274,6 +384,7 @@ export function runSdkStream(i: SdkRunInput, onLine: (line: string) => void): St
       }
     } finally {
       clearTimeout(timer);
+      closeWebTools(); // 중단·시간 초과·턴 한도·취소로 끝나도 도는 채 남은 웹 단계를 닫는다.
     }
     const durationMs = Date.now() - startedAt;
     if (manuallyKilled) {
@@ -315,7 +426,8 @@ function resultErrorDetail(m: { result?: unknown; errors?: unknown }): string {
 // JSON.stringify 로 배열에 수집한 뒤 반환한다. 동기·영속 경로라 실패가 빈 결과로 묻히면 안 되므로
 // timeout / result.is_error / spawn-error 시 reject 한다(호출자 → 홈 라우트 502 전파).
 export async function runSdkCollect(i: SdkRunInput): Promise<string[]> {
-  const q = query({ prompt: i.userMessage, options: buildSdkOptions(i) });
+  const { options, closeWebTools } = buildSdkRun(i);
+  const q = query({ prompt: i.userMessage, options });
   const lines: string[] = [];
   let timedOut = false;
   const startedAt = Date.now();
@@ -349,6 +461,7 @@ export async function runSdkCollect(i: SdkRunInput): Promise<string[]> {
     }
   } finally {
     clearTimeout(timer);
+    closeWebTools(); // 남은 웹 단계를 닫는다(중단·시간 초과 포함).
   }
   const durationMs = Date.now() - startedAt;
   if (timedOut) {

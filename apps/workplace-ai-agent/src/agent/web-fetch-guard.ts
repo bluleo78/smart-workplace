@@ -69,30 +69,87 @@ export function extractUrls(text: string): string[] {
   return [...out];
 }
 
-/**
- * WebSearch 결과에서 검색 결과 주소만 뽑아 정규화한다 — SDK WebSearchOutput 의 results[].content[].url(옛 모양 results[].url 도 받는다).
- * 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는 모으지 않는다 — 그 주소까지 허용하면 프롬프트 주입이 업무 자료를
- * 쿼리에 실은 주소를 글에 심어 내보낼 수 있다(WP-3187 리뷰 후속).
- */
-export function searchResultUrls(response: unknown): string[] {
-  const out = new Set<string>();
-  const results = (parseToolResponse(response) as { results?: unknown } | null)?.results;
-  if (!Array.isArray(results)) return [];
-  for (const r of results) {
-    // 문자열 항목은 모델 해설 글이라 urlOf 가 건너뛴다.
-    const content = (r as { content?: unknown } | null)?.content;
-    for (const item of [r, ...(Array.isArray(content) ? content : [])]) {
-      const n = urlOf(item);
-      if (n) out.add(n);
-    }
-  }
-  return [...out];
+/** WP-3188 웹 출처 한 건 — 답 아래 「웹 출처」 링크 목록의 항목(ai-agent·API·웹이 같은 이름을 쓴다). */
+export interface WebSource {
+  title?: string;
+  url: string;
 }
 
-/** 객체의 url 필드를 정규화해 준다. 객체가 아니거나 url 이 문자열이 아니면 null. */
-function urlOf(x: unknown): string | null {
-  const u = x && typeof x === 'object' ? (x as { url?: unknown }).url : undefined;
-  return typeof u === 'string' ? normalizeUrl(u) : null;
+// 웹 출처 한도 — API 검증(Task 3)과 같은 값이다. 한도를 넘는 것은 조용히 버린다.
+const WEB_SOURCE_MAX = 10;
+const WEB_SOURCE_URL_MAX = 2000;
+const WEB_SOURCE_TITLE_MAX = 300;
+
+/**
+ * 출처 목록에 한 건을 더한다(WP-3188) — http/https 만, 길이 한도 안, URL 중복은 첫 것만, 최대 10개.
+ * javascript:·data: 같은 스킴이 링크로 렌더되지 않게 여기서 한 번 더 거른다(API·웹도 다시 검증한다).
+ */
+function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): void {
+  if (out.length >= WEB_SOURCE_MAX || typeof rawUrl !== 'string') return;
+  const url = normalizeUrl(rawUrl);
+  if (url === null || !/^https?:\/\//i.test(url) || url.length > WEB_SOURCE_URL_MAX) return;
+  if (out.some((s) => s.url === url)) return;
+  const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, WEB_SOURCE_TITLE_MAX) : '';
+  out.push(title ? { title, url } : { url });
+}
+
+/**
+ * WebSearch 결과를 한 번만 읽어 검색 결과 주소(urls)와 「웹 출처」 목록(sources)을 함께 만든다 — SDK WebSearchOutput 의
+ * results[].content[] 의 url·title(옛 모양 results[].url·title 도 받는다)만 본다. 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는
+ * 모으지 않는다 — 그 주소까지 허용하면 프롬프트 주입이 업무 자료를 쿼리에 실은 주소를 글에 심어 내보낼 수 있다(WP-3187 리뷰 후속).
+ * urls 는 WebFetch 허용 주소용(스킴 제한 없음), sources 는 화면 링크용(WP-3188 — http(s)·길이·중복·10개 한도).
+ * 모듈 상태(캐시)를 두지 않는다 — 실행 사이에 한 사용자의 검색 응답이 남지 않게. 훅은 응답마다 이 함수를 한 번만 부른다(sdk-runner).
+ */
+export function searchResults(response: unknown): { urls: string[]; sources: WebSource[] } {
+  const urls = new Set<string>();
+  const sources: WebSource[] = [];
+  const results = (parseToolResponse(response) as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return { urls: [], sources };
+  for (const r of results) {
+    const content = (r as { content?: unknown } | null)?.content;
+    for (const item of [r, ...(Array.isArray(content) ? content : [])]) {
+      if (!item || typeof item !== 'object') continue; // 문자열 항목은 모델 해설 글이다.
+      const { url, title } = item as { url?: unknown; title?: unknown };
+      const n = typeof url === 'string' ? normalizeUrl(url) : null;
+      if (n) urls.add(n);
+      pushSource(sources, url, title);
+    }
+  }
+  return { urls: [...urls], sources };
+}
+
+/** WebSearch 결과의 검색 결과 주소만 정규화해 준다(WebFetch 허용 목록용). */
+export function searchResultUrls(response: unknown): string[] {
+  return searchResults(response).urls;
+}
+
+/** WebSearch 결과의 「웹 출처」 목록(제목·주소, WP-3188). */
+export function searchResultSources(response: unknown): WebSource[] {
+  return searchResults(response).sources;
+}
+
+/**
+ * opencode websearch 의 결과 글에서 출처를 만든다(WP-3188) — 항목마다 「Title: …」「URL: …」 줄이 있는 형식이다.
+ * 본문(Text:) 속 주소는 제3자 글이라 모으지 않고 「URL:」 줄만 본다. 제목은 같은 항목(앞선 Title 줄)에서 얻는다. 한도(10개)에 닿으면 멈춘다.
+ */
+export function webSourcesFromText(text: unknown): WebSource[] {
+  const out: WebSource[] = [];
+  if (typeof text !== 'string') return out;
+  let title: string | undefined;
+  for (const m of text.matchAll(/^(Title|URL):[ \t]*(.*)$/gm)) {
+    if (m[1] === 'Title') {
+      title = m[2];
+      continue;
+    }
+    // URL 줄을 보면 먼저 제목을 비운다 — 건너뛰는 줄(빈·공백 섞인 주소)이어도 그 항목의 제목이 다음 항목 주소에 붙지 않게.
+    const itemTitle = title;
+    title = undefined;
+    const url = m[2]!.trimEnd();
+    if (url === '' || /\s/.test(url)) continue; // 주소 하나만 있는 줄만 받는다.
+    pushSource(out, url, itemTitle);
+    if (out.length >= WEB_SOURCE_MAX) break;
+  }
+  return out;
 }
 
 // WebFetch 리다이렉트 안내의 줄 — Claude Code 가 다른 호스트로 옮긴 페이지를 따라가지 않고 돌려주는 글이다.

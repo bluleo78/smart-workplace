@@ -40,6 +40,12 @@ export interface ChatRequest {
   space?: ChatSpace;
 }
 
+/** WP-3188: 웹 검색 결과 출처 — API 가 http(s)·개수·길이를 검증해 내려 준다(화면도 한 번 더 거른다). */
+export interface WebSource {
+  title?: string;
+  url: string;
+}
+
 /** AI 도구 호출/위임 단계 — 어시스턴트 턴 인라인 표시 + 복원. */
 export interface ToolStep {
   kind: 'delegation' | 'tool';
@@ -48,6 +54,7 @@ export interface ToolStep {
   toolName?: string; // tool
   args?: Record<string, unknown>; // tool
   status?: 'running' | 'done' | 'error'; // tool
+  webSources?: WebSource[]; // tool — 웹 검색 결과 출처(WP-3188)
 }
 
 /** AI chat 의 라이브 tool SSE 이벤트(start/result). */
@@ -57,6 +64,8 @@ export interface ToolEventDto {
   toolName: string;
   args?: Record<string, unknown>;
   isError?: boolean;
+  /** WP-3188: 웹 검색 결과(phase=result)의 출처. API 가 검증해 흘린다. */
+  webSources?: WebSource[];
   /** WP-55: 메모리 도구 성공 결과(phase=result) — 결과 줄(되돌리기)의 근거. API 가 거른 것은 오지 않는다. */
   memory?: MemoryEventDto | SharedMemoryEventDto;
 }
