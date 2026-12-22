@@ -1963,3 +1963,31 @@ test('workflowTab_headerRow_pickerPlusTabsShareBoxShape', { tag: '@layout' }, as
   // 선택기와 「+」가 겹치지 않는다
   expect(narrowPicker.x + narrowPicker.width).toBeLessThanOrEqual(narrowPlus.x)
 })
+
+// WP-3147 — 노드 서랍(aside)이 열린 채 창 폭이 줄어도 고른 노드는 캔버스 안에 있다(서랍 폭만큼 줄어든 캔버스에 시야를 다시 맞춘다).
+// 목 그래프가 넓으면 80% 하한 때문에 다 들어오지 않을 수 있어 단언은 고른 노드에만 한다.
+test('workflowGraph_drawerOpen_narrowWindow_keepsSelectedNodeInCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const wide = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: third }\n  third:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task\nlayout:\n  first: { x: 0, y: 0 }\n  second: { x: 300, y: 0 }\n  third: { x: 600, y: 0 }\n  last: { x: 900, y: 0 }'
+  await mockWorkflow(page, wide)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  const last = page.locator('.react-flow__node[data-id="last"]')
+  await last.waitFor()
+  await last.click({ position: { x: 8, y: 8 } })
+  const panel = page.getByRole('complementary', { name: '노드 설정' })
+  await expect(panel).toBeVisible()
+  // 서랍을 연 직후 800ms 의 기존 드러내기 마감(lateReveal)이 지나기를 기다린다 — 마감 안의 크기 변화는 원래도 고른 노드를 드러내 버그가 가려진다.
+  // 앱 내부 타이머 경과를 조건으로 알 방법이 없어(page.clock 은 d3 전환을 멈춘다) 고정 대기를 둔다.
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 마감이 지나기를 기다리는 부재 확인용 대기라 조건으로 바꿀 수 없다
+  await page.waitForTimeout(1000)
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect.poll(async () => {
+    const c = await canvas.boundingBox()
+    const n = await last.boundingBox()
+    const p = await panel.boundingBox()
+    if (!c || !n || !p) return false
+    return n.x >= c.x && n.x + n.width <= c.x + c.width && n.x + n.width <= p.x
+  }, { timeout: 5000, message: '고른 노드가 줄어든 캔버스 안(서랍 왼쪽)에 있어야 한다' }).toBe(true)
+})

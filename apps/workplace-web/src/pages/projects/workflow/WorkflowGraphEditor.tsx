@@ -31,6 +31,7 @@ import type { InstructionEditorTarget } from './instructionLock'
 import { NodeDrawer } from './NodeDrawer'
 import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
+import { resizeRefitAction } from './resizeRefit'
 import { useInitialRefit } from './useInitialRefit'
 import { useNarrowWidth } from './useNarrowWidth'
 import { useOffscreenNodeFocus } from './useOffscreenNodeFocus'
@@ -121,6 +122,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 진행 중인 노드 드러내기 이동의 목표 시야(WP-2189) — d3 보간은 이동 중 배율을 잠깐 내려, 끝나기 전에 지금 시야를 읽으면 사용자의 배율이 1~2% 낮아진다
   const revealTarget = useRef<Viewport | null>(null)
   const drawerOpenRef = useLatest(drawer !== null)
+  // 크기 변화 판정이 관찰자를 다시 걸지 않고 읽는 값(WP-3147)
+  const selectedRef = useLatest(selected)
   // 자동 다시 맞춤의 배율 범위(WP-2282) — 처음·만지기 전 자동 다시 맞춤은 80%~120%(initial), 「맞춤」 단추를 한 번 누른 뒤로는 전체 범위(full)
   const fitMode = useRef<FitMode>('initial')
   // 프로그램이 거는 시야 이동(맞춤·드러내기) — 애니메이션이 끝날 때까지 목표 시야를 revealTarget 에 남긴다(WP-2189).
@@ -141,17 +144,18 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 처음 맞춤과 같은 시야로 지금 바로 맞춘다(WP-2178) — ReactFlow 의 fitView() 는 노드 갱신이 올 때까지 미뤄져(대기열) 크기 변화·시트 닫기
   // 때 부르면 끝내 돌지 않았다. 노드 경계와 캔버스 크기로 시야를 계산해 setViewport 로 바로 건다(배율 한계는 MIN_ZOOM·MAX_ZOOM).
   // duration — 시트 닫기처럼 한 번 바뀌는 때는 200ms 로 부드럽게, 창 끝을 끌어 계속 바뀌는 크기 변화에는 0(애니메이션이 쌓여 계속 움직이지 않게)
-  const fitNow = useCallback((duration = 200) => {
+  const fitNow = useCallback((duration = 200): Viewport | null => {
     const canvas = canvasRef.current
     const nodesNow = flow.getNodes()
-    if (!canvas || nodesNow.length === 0) return false
+    if (!canvas || nodesNow.length === 0) return null
     const rect = canvas.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return false
+    if (rect.width === 0 || rect.height === 0) return null
     // 맞춤도 애니메이션 동안은 목표 시야로 남겨 둔다 — 그사이 불린 드러내기가 보간 중 배율을 읽지 않게(WP-2189)
     // WP-2282 — 모드에 따라 80%~120%(처음) 또는 전체 범위(「맞춤」 단추 뒤)로 계산한다
-    animateTo(fitViewportFor(flow.getNodesBounds(nodesNow), rect.width, rect.height, fitMode.current), duration)
-    // 실제로 시야를 걸었는지 알린다(WP-2282) — 노드를 잰 뒤 처음 다시 맞춤이 캔버스 크기 0 등에 막혔는지 가린다
-    return true
+    const next = fitViewportFor(flow.getNodesBounds(nodesNow), rect.width, rect.height, fitMode.current)
+    animateTo(next, duration)
+    // 건 시야를 돌려준다(WP-2282, WP-3147) — 못 걸었으면 null. 호출자는 건 시야를 기준으로 노드 드러내기를 이어 계산한다(duration 0 직후에도 스토어 반영을 기다리지 않게)
+    return next
   }, [flow, animateTo])
   // 사용자가 시야를 바꿨다(확대·축소 단추·끌기·휠·노드 끌기) — 크기 변화에 다시 맞추지 않고, 진행 중이던 프로그램 이동 목표도 버린다
   const markViewTouched = useCallback(() => { viewTouched.current = true; revealTarget.current = null }, [])
@@ -206,10 +210,15 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const offscreenTab = useOffscreenNodeFocus(virtualize, markViewTouched)
   useEffect(() => { setNodes(derivedNodes) }, [derivedNodes, setNodes])
   // 노드를 다 잰 뒤 한 번 처음 맞춤(WP-2282, useInitialRefit) — 서랍이 열린 채 쟀으면(딥 링크) 이 한 번은 쓰고 넘긴다.
+  // 그 뒤 캔버스 크기가 바뀌면 아래 관찰자가 맞춤·드러내기를 하고 이 한 번도 끝난 것으로 친다(WP-3147).
   // 서랍을 연 동안의 노드 보이기 이동을 닫을 때 되돌리지 않게 — 좁은 폭 시트 닫기 다시 맞춤은 따로 있다(WP-2282 리뷰).
-  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, drawer !== null, freshNodes, virtualize)
+  // useInitialRefit 은 시야를 걸었는지(boolean)만 본다 — 주소를 고정해 그 effect 가 렌더마다 다시 돌지 않게 한다(WP-3147)
+  const fitNowApplied = useCallback((duration?: number) => fitNow(duration) !== null, [fitNow])
+  const markInitialRefitDone = useInitialRefit(fitNowApplied, viewTouched, drawer !== null, freshNodes, virtualize)
   // 노드를 캔버스 안에 들이는 시야 이동 — 지금 캔버스 크기 기준으로 그 노드 상자를 재서 벗어난 만큼만 옮긴다(effect 와 크기 변화 뒤 재맞춤이 함께 쓴다)
-  const applyReveal = useCallback((key: string) => {
+  // baseOverride — 방금 건 시야(fitNow 의 반환)를 기준 시야로 쓴다(WP-3147). duration 0 이동 직후엔 스토어 시야가 아직 옛 값일 수 있다
+  // duration — 한 번 일어나는 드러내기는 250ms 로 부드럽게, 크기 변화 관찰자처럼 연달아 불리는 곳은 0(애니메이션이 프레임마다 끊겨 흔들리지 않게, WP-3147)
+  const applyReveal = useCallback((key: string, baseOverride?: Viewport, duration = 250) => {
     const canvas = canvasRef.current
     if (!canvas) return
     const fullRect = canvas.getBoundingClientRect()
@@ -221,7 +230,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     const bounds = flow.getNodesBounds([key])
     // 계산 기준 시야 — 이전 이동이 아직 진행 중이면 그 목표 시야를 쓴다(지금 시야는 보간 중이라 배율이 잠깐 낮다, WP-2189)
     const current = flow.getViewport()
-    const base = revealTarget.current ?? current
+    const base = baseOverride ?? revealTarget.current ?? current
     // 캔버스 원점은 지금 변환으로 되짚는다 — flowToScreenPosition(0,0) = 원점 + 이동(x·y)
     const p0 = flow.flowToScreenPosition({ x: 0, y: 0 })
     const origin = { x: p0.x - current.x, y: p0.y - current.y }
@@ -231,7 +240,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: sheetOpenRef.current })
     if (dx !== 0 || dy !== 0) {
       // 배율은 기준 시야 그대로 둔다 — 이동만 더한다
-      animateTo({ x: base.x + dx, y: base.y + dy, zoom: base.zoom }, 250)
+      animateTo({ x: base.x + dx, y: base.y + dy, zoom: base.zoom }, duration)
     }
   }, [flow, sheetOpenRef, animateTo])
   // 서랍을 연 직후 크기 변화에서 다시 맞출 노드와 그 마감 시각
@@ -258,24 +267,48 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   }, [pendingReveal, derivedNodes, nodes, flow, applyReveal])
   // 서랍이 열리며 캔버스 크기가 한 번 더 바뀌는 때(넓은 폭에서 서랍 aside 가 생겨 캔버스가 줄거나, AI 옆 패널 폭 반영. 좁은 폭의 아래 시트는 캔버스 크기를 바꾸지 않고 그 위를 덮으므로 시트 높이가 자라는 때는 아래 effect 가 따로 본다)를 따라간다.
   // 위 effect 는 서랍을 그린 커밋 직후 한 번만 도는데 ResizeObserver·flex 재배치는 그 뒤에 와서, 그때 맞춘 시야가 줄어든 캔버스 밖(아래쪽에 반쯤 걸림)이 된다.
-  // 그래서 서랍을 연 직후 짧은 동안 캔버스 크기가 바뀔 때마다 그 노드를 다시 최소한만큼 맞춘다(openNode 가 건 마감 타이머가 지나면 멈춘다 — 사용자가 일부러 화면을 옮긴 것을 되돌리지 않게).
+  // 넓은 폭(aside)에서는 서랍이 열려 있는 동안 크기가 바뀔 때마다(서랍 열림·창 폭·AI 옆 패널) 따라간다(WP-3147) — 만지지 않은 시야는 줄어든 캔버스에 다시 맞춘 뒤
+  // 고른 노드를 드러내고, 만진 시야는 고른 노드가 잘렸을 때만 최소한만큼 옮긴다(맞춤으로 되돌리지 않는다). 좁은 폭 시트는 openNode 가 건 마감 안에서만 그 노드를 맞춘다.
+  // 서랍이 닫혀 있으면 만지지 않은 시야만 처음 맞춤을 다시 한다. 판정은 resizeRefitAction.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      const late = lateReveal.current
-      if (late) {
-        if (flow.getInternalNode(late.key)) applyReveal(late.key)
-        return
+      // 크기 변화 때 할 일은 순수 함수가 정한다(WP-3147) — 서랍이 열린 채 폭이 줄어도 만지지 않은 시야는 줄어든 캔버스에 다시 맞추고,
+      // 고른 노드는 늘 캔버스 안에 들인다. 시트(좁은 폭)에서는 서랍을 연 직후 마감 안의 노드만 드러낸다(기존 동작).
+      const action = resizeRefitAction({
+        drawerOpen: drawerOpenRef.current,
+        selectedKey: selectedRef.current,
+        sheetOpen: sheetOpenRef.current,
+        viewTouched: viewTouched.current,
+        lateKey: lateReveal.current?.key ?? null,
+      })
+      switch (action.kind) {
+        case 'none':
+          return
+        case 'fit':
+          // 여기서 맞췄으면 노드를 다 잰 뒤 한 번 하는 처음 맞춤도 끝난 것으로 친다 — 남겨 두면 뒤늦은 노드 변화가 시야를 다시 튀게 한다(WP-2282 리뷰)
+          if (fitNow(0)) markInitialRefitDone()
+          return
+        case 'fitReveal': {
+          // 노드가 스토어에 있을 때만 — 없으면 맞추지도 않는다(아직 그려지기 전)
+          if (!flow.getInternalNode(action.key)) return
+          const fitted = fitNow(0)
+          if (fitted) {
+            markInitialRefitDone()
+            applyReveal(action.key, fitted, 0)
+          }
+          return
+        }
+        case 'reveal':
+          // 서랍을 연 직후 한 번 일어나는 이동은 기본 250ms, 연달아 바뀌는 크기 변화(창 끝 끌기)는 0 — 판정은 resizeRefitAction 의 animate
+          if (flow.getInternalNode(action.key)) applyReveal(action.key, undefined, action.animate ? undefined : 0)
+          return
       }
-      // 처음 맞춤(fitView)은 첫 그리기에 한 번뿐인데, 그 뒤 좁은 폭 판정(두 줄 머리)·바닥 줄이 붙으며 캔버스가 줄면 맨 아래 노드가
-      // 범례·배율 상자 밑으로 밀린다(WP-2178 실화면). 사용자가 아직 화면을 만지지 않았고 서랍도 닫혀 있으면 줄어든 캔버스에 다시 맞춘다.
-      // 여기서 맞췄으면 노드를 다 잰 뒤 한 번 하는 처음 맞춤도 끝난 것으로 친다 — 남겨 두면 뒤늦은 노드 변화가 시야를 다시 튀게 한다(WP-2282 리뷰)
-      if (!viewTouched.current && !drawerOpenRef.current && fitNow(0)) markInitialRefitDone()
     })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [flow, applyReveal, drawerOpenRef, fitNow, markInitialRefitDone])
+  }, [flow, applyReveal, drawerOpenRef, selectedRef, sheetOpenRef, fitNow, markInitialRefitDone])
   // 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
   // 같은 마감 안에서 노드를 다시 시트 위 띠로 맞춘다(WP-2178). 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
   useObservedHeight(sheetOpen ? drawerEl : null, (height) => {
