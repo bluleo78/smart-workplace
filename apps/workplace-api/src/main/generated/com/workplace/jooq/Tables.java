@@ -223,6 +223,7 @@ import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
 import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
+import com.workplace.jooq.tables.WorkspaceAiSetting;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 
 
@@ -1331,6 +1332,11 @@ public class Tables {
      * 워크플로우 게시 버전 — 게시 때의 YAML 원문과 해석한 모델을 고치지 않고 쌓는다
      */
     public static final WorkflowVersion WORKFLOW_VERSION = WorkflowVersion.WORKFLOW_VERSION;
+
+    /**
+     * 워크스페이스 AI 설정(테넌트당 1행) — 관리자가 정하는 AI 비서 웹 검색 허용(WP-3175)
+     */
+    public static final WorkspaceAiSetting WORKSPACE_AI_SETTING = WorkspaceAiSetting.WORKSPACE_AI_SETTING;
 
     /**
      * The table <code>public.workspace_assistant</code>.

@@ -92,7 +92,8 @@ class AiAgentChatClientTest {
         0,
         List.of(),
         0,
-        null);
+        null,
+        false);
   }
 
   @Test

@@ -110,13 +110,16 @@ class AiPreferenceControllerTest extends IntegrationTestBase {
   @Test
   void 두_설정을_한_번에_읽고_값마다_따로_해석한다() {
     long uid = TestFixtures.createHuman(dsl);
-    assertThat(userRepository.findAiFlags(uid)).isEqualTo(new UserRepository.AiFlags(true, true));
+    assertThat(userRepository.findAiFlags(uid))
+        .isEqualTo(new UserRepository.AiFlags(true, true, false));
     userRepository.updateAiSuggestionsEnabled(uid, false);
-    assertThat(userRepository.findAiFlags(uid)).isEqualTo(new UserRepository.AiFlags(false, true));
+    assertThat(userRepository.findAiFlags(uid))
+        .isEqualTo(new UserRepository.AiFlags(false, true, false));
     userRepository.updateAiSuggestionsEnabled(uid, true);
     userRepository.updateAiMemoryEnabled(uid, false);
-    assertThat(userRepository.findAiFlags(uid)).isEqualTo(new UserRepository.AiFlags(true, false));
+    assertThat(userRepository.findAiFlags(uid))
+        .isEqualTo(new UserRepository.AiFlags(true, false, false));
     assertThat(userRepository.findAiFlags(999_999_999L))
-        .isEqualTo(new UserRepository.AiFlags(true, true));
+        .isEqualTo(new UserRepository.AiFlags(true, true, false));
   }
 }

@@ -77,7 +77,7 @@ class SearchAiConversationIT extends IntegrationTestBase {
   @Test
   void worksEvenWhenMemoryDisabled() throws Exception {
     turn(me, "끄기 전 " + word, "답");
-    preferences.update(me, null, false);
+    preferences.update(me, null, false, null);
 
     assertThat(search(me, word, null, null).get("items")).hasSize(1);
   }

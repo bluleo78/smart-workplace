@@ -129,7 +129,7 @@ class AiMemoryAiPathTest extends IntegrationTestBase {
     long uid = user();
     long id =
         idOf(browser(uid, post(BASE).content("{\"kind\":\"CONTEXT\",\"content\":\"백엔드 팀이다\"}")));
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
 
     internal(uid, post(BASE).content(aiBody("새 선호", null)))
         .andExpect(status().isConflict())

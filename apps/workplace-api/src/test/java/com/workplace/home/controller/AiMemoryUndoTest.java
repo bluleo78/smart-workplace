@@ -187,7 +187,7 @@ class AiMemoryUndoTest extends IntegrationTestBase {
   void 메모리를_꺼도_되돌리기는_허용한다() throws Exception {
     long uid = TestFixtures.createHuman(dsl);
     AiMemoryItem m = create(uid, "PREFERENCE", "짧은 목록");
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     long mid = message(uid, block("saved", m.id(), "PREFERENCE", "짧은 목록", null, "AI"));
 
     undo(uid, mid, 0).andExpect(status().isOk());
@@ -198,7 +198,7 @@ class AiMemoryUndoTest extends IntegrationTestBase {
   @Test
   void 메모리를_꺼도_지움_되돌리기는_허용한다() throws Exception {
     long uid = TestFixtures.createHuman(dsl);
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     long mid = message(uid, block("forgotten", 987654L, "CONTEXT", "백엔드 팀이다", null, "AI"));
 
     undo(uid, mid, 0)
@@ -214,7 +214,7 @@ class AiMemoryUndoTest extends IntegrationTestBase {
   void 메모리를_꺼도_고침_되돌리기는_허용한다() throws Exception {
     long uid = TestFixtures.createHuman(dsl);
     AiMemoryItem m = create(uid, "PREFERENCE", "표 대신 목록");
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     long mid = message(uid, block("updated", m.id(), "PREFERENCE", "표 대신 목록", "짧은 목록", "AI"));
 
     undo(uid, mid, 0).andExpect(status().isOk());

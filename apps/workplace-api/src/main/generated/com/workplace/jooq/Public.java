@@ -223,6 +223,7 @@ import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
 import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
+import com.workplace.jooq.tables.WorkspaceAiSetting;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 
 import java.util.Arrays;
@@ -1349,6 +1350,11 @@ public class Public extends SchemaImpl {
     public final WorkflowVersion WORKFLOW_VERSION = WorkflowVersion.WORKFLOW_VERSION;
 
     /**
+     * 워크스페이스 AI 설정(테넌트당 1행) — 관리자가 정하는 AI 비서 웹 검색 허용(WP-3175)
+     */
+    public final WorkspaceAiSetting WORKSPACE_AI_SETTING = WorkspaceAiSetting.WORKSPACE_AI_SETTING;
+
+    /**
      * The table <code>public.workspace_assistant</code>.
      */
     public final WorkspaceAssistant WORKSPACE_ASSISTANT = WorkspaceAssistant.WORKSPACE_ASSISTANT;
@@ -1596,6 +1602,7 @@ public class Public extends SchemaImpl {
             WorkflowRunEvent.WORKFLOW_RUN_EVENT,
             WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE,
             WorkflowVersion.WORKFLOW_VERSION,
+            WorkspaceAiSetting.WORKSPACE_AI_SETTING,
             WorkspaceAssistant.WORKSPACE_ASSISTANT
         );
     }

@@ -222,6 +222,7 @@ import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
 import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
+import com.workplace.jooq.tables.WorkspaceAiSetting;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 import com.workplace.jooq.tables.records.AgentAccountBindingRecord;
 import com.workplace.jooq.tables.records.AgentAccountGroupRecord;
@@ -441,6 +442,7 @@ import com.workplace.jooq.tables.records.WorkflowRunEventRecord;
 import com.workplace.jooq.tables.records.WorkflowRunRecord;
 import com.workplace.jooq.tables.records.WorkflowScheduleOccurrenceRecord;
 import com.workplace.jooq.tables.records.WorkflowVersionRecord;
+import com.workplace.jooq.tables.records.WorkspaceAiSettingRecord;
 import com.workplace.jooq.tables.records.WorkspaceAssistantRecord;
 
 import org.jooq.ForeignKey;
@@ -742,6 +744,7 @@ public class Keys {
     public static final UniqueKey<WorkflowScheduleOccurrenceRecord> WORKFLOW_SCHEDULE_OCCURRENCE_PKEY = Internal.createUniqueKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_pkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ID }, true);
     public static final UniqueKey<WorkflowVersionRecord> UQ_WORKFLOW_VERSION_NO = Internal.createUniqueKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("uq_workflow_version_no"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.WORKFLOW_ID, WorkflowVersion.WORKFLOW_VERSION.VERSION_NO }, true);
     public static final UniqueKey<WorkflowVersionRecord> WORKFLOW_VERSION_PKEY = Internal.createUniqueKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_pkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.ID }, true);
+    public static final UniqueKey<WorkspaceAiSettingRecord> WORKSPACE_AI_SETTING_PKEY = Internal.createUniqueKey(WorkspaceAiSetting.WORKSPACE_AI_SETTING, DSL.name("workspace_ai_setting_pkey"), new TableField[] { WorkspaceAiSetting.WORKSPACE_AI_SETTING.TENANT_ID }, true);
     public static final UniqueKey<WorkspaceAssistantRecord> WORKSPACE_ASSISTANT_PKEY = Internal.createUniqueKey(WorkspaceAssistant.WORKSPACE_ASSISTANT, DSL.name("workspace_assistant_pkey"), new TableField[] { WorkspaceAssistant.WORKSPACE_ASSISTANT.TENANT_ID }, true);
 
     // -------------------------------------------------------------------------
@@ -1297,6 +1300,8 @@ public class Keys {
     public static final ForeignKey<WorkflowVersionRecord, UserRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY;
     public static final ForeignKey<WorkflowVersionRecord, TenantRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY;
     public static final ForeignKey<WorkflowVersionRecord, WorkflowRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY;
+    public static final ForeignKey<WorkspaceAiSettingRecord, TenantRecord> WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_TENANT_ID_FKEY = ForeignKeys1.WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_TENANT_ID_FKEY;
+    public static final ForeignKey<WorkspaceAiSettingRecord, UserRecord> WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_UPDATED_BY_FKEY = ForeignKeys1.WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_UPDATED_BY_FKEY;
     public static final ForeignKey<WorkspaceAssistantRecord, TenantRecord> WORKSPACE_ASSISTANT__FK_WORKSPACE_ASSISTANT_TENANT = ForeignKeys1.WORKSPACE_ASSISTANT__FK_WORKSPACE_ASSISTANT_TENANT;
     public static final ForeignKey<WorkspaceAssistantRecord, UserRecord> WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_AGENT_USER_ID_FKEY = ForeignKeys1.WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_AGENT_USER_ID_FKEY;
     public static final ForeignKey<WorkspaceAssistantRecord, UserRecord> WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_UPDATED_BY_FKEY = ForeignKeys1.WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_UPDATED_BY_FKEY;
@@ -1858,6 +1863,8 @@ public class Keys {
         public static final ForeignKey<WorkflowVersionRecord, UserRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_created_by_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.CREATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowVersionRecord, TenantRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_tenant_id_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowVersionRecord, WorkflowRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_workflow_id_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.WORKFLOW_ID }, Keys.WORKFLOW_PKEY, new TableField[] { Workflow.WORKFLOW.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkspaceAiSettingRecord, TenantRecord> WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_TENANT_ID_FKEY = Internal.createForeignKey(WorkspaceAiSetting.WORKSPACE_AI_SETTING, DSL.name("workspace_ai_setting_tenant_id_fkey"), new TableField[] { WorkspaceAiSetting.WORKSPACE_AI_SETTING.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkspaceAiSettingRecord, UserRecord> WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_UPDATED_BY_FKEY = Internal.createForeignKey(WorkspaceAiSetting.WORKSPACE_AI_SETTING, DSL.name("workspace_ai_setting_updated_by_fkey"), new TableField[] { WorkspaceAiSetting.WORKSPACE_AI_SETTING.UPDATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkspaceAssistantRecord, TenantRecord> WORKSPACE_ASSISTANT__FK_WORKSPACE_ASSISTANT_TENANT = Internal.createForeignKey(WorkspaceAssistant.WORKSPACE_ASSISTANT, DSL.name("fk_workspace_assistant_tenant"), new TableField[] { WorkspaceAssistant.WORKSPACE_ASSISTANT.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkspaceAssistantRecord, UserRecord> WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_AGENT_USER_ID_FKEY = Internal.createForeignKey(WorkspaceAssistant.WORKSPACE_ASSISTANT, DSL.name("workspace_assistant_agent_user_id_fkey"), new TableField[] { WorkspaceAssistant.WORKSPACE_ASSISTANT.AGENT_USER_ID }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkspaceAssistantRecord, UserRecord> WORKSPACE_ASSISTANT__WORKSPACE_ASSISTANT_UPDATED_BY_FKEY = Internal.createForeignKey(WorkspaceAssistant.WORKSPACE_ASSISTANT, DSL.name("workspace_assistant_updated_by_fkey"), new TableField[] { WorkspaceAssistant.WORKSPACE_ASSISTANT.UPDATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);

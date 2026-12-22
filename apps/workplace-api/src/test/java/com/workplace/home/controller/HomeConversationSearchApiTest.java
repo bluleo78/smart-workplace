@@ -176,7 +176,7 @@ class HomeConversationSearchApiTest extends IntegrationTestBase {
   void 꺼져_있으면_memoryEnabled_false_와_빈_목록() throws Exception {
     long uid = withMembership(TestFixtures.createHuman(dsl));
     turn(uid, "고양이 얘기", "귀여워요");
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
 
     internal(uid, get(SEARCH).param("q", "고양이"))
         .andExpect(status().isOk())

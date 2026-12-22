@@ -40,7 +40,7 @@ export async function mockAiPreferences(
   opts: { memoryEnabled?: boolean; holdFirstPut?: Promise<void> } = {},
 ): Promise<RequestTracker> {
   const puts = trackRequests(page, 'PUT', '/api/v1/users/me/ai-preferences')
-  let current: AiPreferences = { suggestionsEnabled: enabled, memoryEnabled: opts.memoryEnabled ?? true }
+  let current: AiPreferences = { suggestionsEnabled: enabled, memoryEnabled: opts.memoryEnabled ?? true, webSearchEnabled: false, webSearchAllowed: true }
   let putCount = 0
   await page.route((u) => u.pathname === '/api/v1/users/me/ai-preferences', async (route) => {
     if (route.request().method() === 'PUT') current = { ...current, ...(route.request().postDataJSON() as Partial<AiPreferences>) }

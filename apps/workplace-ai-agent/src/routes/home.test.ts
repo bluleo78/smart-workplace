@@ -172,6 +172,12 @@ describe('chatSchema', () => {
     expect(chatSchema.parse(validBody({ thinkingDepth: 'NORMAL' })).thinkingDepth).toBe('DEFAULT');
   });
 
+  it('WP-3175: webSearchEnabled 는 boolean·null·생략만 받는다', () => {
+    expect(chatSchema.parse(validBody({ webSearchEnabled: false })).webSearchEnabled).toBe(false);
+    expect(chatSchema.safeParse(validBody({ webSearchEnabled: null })).success).toBe(true);
+    expect(chatSchema.safeParse(validBody({ webSearchEnabled: 'yes' })).success).toBe(false);
+  });
+
   // #376: userId 필수 필드 검증.
   it('userId 누락 → 파싱 실패', () => {
     const { userId: _omit, ...rest } = validBody();
@@ -264,6 +270,20 @@ describe('POST /ai/chat', () => {
     vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
     await request(buildApp()).post('/ai/chat').send(validBody({ app: 'ISSUE' }));
     expect(vi.mocked(runAiChatStream).mock.calls[0][0]).toEqual(expect.objectContaining({ app: 'ISSUE' }));
+  });
+
+  // WP-3175: 웹 검색 사용 값을 받아 실행 입력으로 넘기기만 한다(도구·프롬프트 반영은 WP-3187).
+  it('WP-3175: webSearchEnabled(true)를 runAiChatStream 입력으로 전달', async () => {
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    await request(buildApp()).post('/ai/chat').send(validBody({ webSearchEnabled: true }));
+    expect(vi.mocked(runAiChatStream).mock.calls[0][0]).toEqual(expect.objectContaining({ webSearchEnabled: true }));
+  });
+
+  it('WP-3175: webSearchEnabled 를 생략하면 입력에 값이 없다(구 API 호환)', async () => {
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    const res = await request(buildApp()).post('/ai/chat').send(validBody());
+    expect(res.status).toBe(200);
+    expect(vi.mocked(runAiChatStream).mock.calls[0][0].webSearchEnabled ?? null).toBeNull();
   });
 
   it('WP-379: 고침 결과의 scope·previousScope 를 memory 필드에 싣는다(공통 = null)', async () => {

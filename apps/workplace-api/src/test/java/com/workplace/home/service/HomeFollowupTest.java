@@ -227,7 +227,7 @@ class HomeFollowupTest extends ExternalClientMockedTestBase {
     awaitTrue(() -> payloads("home.chat.followups").size() == 1);
     assertThat(sessionService.getMessages(uid, sid).get(1).followups()).isEqualTo(ITEMS);
 
-    preferences.update(uid, false, null);
+    preferences.update(uid, false, null, null);
     assertThat(sessionService.getMessages(uid, sid).get(1).followups()).isNull();
 
     stream(uid, "답 2", "router_prose", false);
@@ -245,7 +245,7 @@ class HomeFollowupTest extends ExternalClientMockedTestBase {
     when(suggestionClient.suggest(any()))
         .thenAnswer(
             inv -> {
-              preferences.update(uid, false, null);
+              preferences.update(uid, false, null, null);
               return ITEMS;
             });
     stream(uid, "답", "subagent", false);
@@ -253,7 +253,7 @@ class HomeFollowupTest extends ExternalClientMockedTestBase {
     awaitTrue(() -> !mockingDetails(suggestionClient).getInvocations().isEmpty());
     awaitSuggestionIdle();
     assertThat(payloads("home.chat.followups")).isEmpty();
-    preferences.update(uid, true, null);
+    preferences.update(uid, true, null, null);
     assertThat(sessionService.getMessages(uid, sid).get(1).followups()).isNull();
   }
 

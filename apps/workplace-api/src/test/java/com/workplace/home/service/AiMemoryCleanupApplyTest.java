@@ -359,7 +359,7 @@ class AiMemoryCleanupApplyTest extends IntegrationTestBase {
 
   @Test
   void 적용_시점에_메모리를_꺼_두었으면_전부_버리고_처리_완료로_둔다() {
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
 
     assertThat(apply(List.of(), add("WP 배포를 맡고 있다", "CONTEXT", 0))).isTrue();
 
