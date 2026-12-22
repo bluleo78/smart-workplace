@@ -147,10 +147,9 @@ describe('결재 읽기 도구', () => {
     ['get_approval', { approvalId: 7 }],
   ] as const;
 
-  it.each(PEOPLE_READS)('%s(%j) 는 구성원 조회가 404 가 아니게 실패하면 오류를 그대로 올린다', async (name, args) => {
-    // 일시 장애를 「떠난 사람」으로 보이면 안 된다.
+  it.each(PEOPLE_READS)('%s(%j) 는 구성원 조회가 권한 오류로 실패하면 그대로 올린다', async (name, args) => {
     const { client, tool } = setup();
-    const error = { response: { status: 503 } };
+    const error = { response: { status: 403 } };
     client.getMember.mockRejectedValue(error);
     await expect(tool(name).handler(args)).rejects.toBe(error);
   });
@@ -159,6 +158,62 @@ describe('결재 읽기 도구', () => {
     const { client, run } = setup();
     client.getMember.mockRejectedValue({ response: { status: 404 } });
     await expect(run(name, args)).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['429', { response: { status: 429 } }],
+    ['503', { response: { status: 503 } }],
+    ['응답 없음', { isAxiosError: true, code: 'ECONNRESET' }],
+  ])('구성원 조회가 일시 장애(%s)여도 읽기는 성공하고, 떠난 사람과 다르게 보인다', async (_what, error) => {
+    const { client, run } = setup();
+    client.getMember.mockRejectedValue(error);
+    const doc = await run('get_approval', { approvalId: 7 });
+    expect(doc.drafter).toEqual({ username: '(지금 조회하지 못한 사용자)', name: '김민수' });
+    expect(doc.line[0]).toMatchObject({ username: '(지금 조회하지 못한 사용자)', name: '이검토' });
+    expect(doc.fieldValues.companions).toBe('(지금 조회하지 못한 사용자)');
+    const forms = await run('list_approval_forms');
+    expect(forms.items[0].defaultLine.steps[0]).toEqual({ kind: 'APPROVAL', username: '(지금 조회하지 못한 사용자)' });
+    expect(JSON.stringify([doc, forms])).not.toMatch(/904\d|9999/);
+  });
+
+  it('HTTP 오류가 아닌 예외는 일시 장애로 삼키지 않는다', async () => {
+    const { client, tool } = setup();
+    const bug = new TypeError('x');
+    client.getMember.mockRejectedValue(bug);
+    await expect(tool('get_approval').handler({ approvalId: 7 })).rejects.toBe(bug);
+  });
+
+  it('일시 장애가 나면 남은 사람은 묻지 않는다', async () => {
+    const { client, run } = setup();
+    client.getMember.mockRejectedValue({ response: { status: 429 } });
+    const steps = Array.from({ length: 12 }, (_, i) => ({ kind: 'APPROVAL', userId: 100 + i }));
+    client.listApprovalForms.mockResolvedValueOnce([{ ...form, defaultLine: { orgApprovers: false, steps } }]);
+    const res = await run('list_approval_forms');
+    expect(client.getMember).toHaveBeenCalledTimes(5);
+    expect(res.items[0].defaultLine.steps.at(-1)).toEqual({ kind: 'APPROVAL', username: '(지금 조회하지 못한 사용자)' });
+  });
+
+  it('USER 칸에 남은 글자 값은 조회하지 않았으므로 일시 장애가 아니라 알 수 없는 사용자다', async () => {
+    const { client, run } = setup();
+    client.getApproval.mockResolvedValueOnce({ ...detail, fieldValues: { companions: '홍길동' } });
+    expect((await run('get_approval', { approvalId: 7 })).fieldValues).toEqual({ companions: '(알 수 없는 사용자)' });
+  });
+
+  it('구성원은 한 번에 5명까지만 조회하고 빠뜨리지 않는다', async () => {
+    const { client, run } = setup();
+    let running = 0;
+    let peak = 0;
+    client.getMember.mockImplementation(async (id: number) => {
+      peak = Math.max(peak, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running -= 1;
+      return { userId: id, username: `u${id}`, name: `이름${id}` };
+    });
+    const steps = Array.from({ length: 12 }, (_, i) => ({ kind: 'APPROVAL', userId: 100 + i }));
+    client.listApprovalForms.mockResolvedValueOnce([{ ...form, defaultLine: { orgApprovers: false, steps } }]);
+    const res = await run('list_approval_forms');
+    expect(res.items[0].defaultLine.steps.map((x: { username: string }) => x.username)).toEqual(steps.map((x) => `u${x.userId}`));
+    expect(peak).toBe(5);
   });
 
   it.each(['TEXT', 'TEXTAREA', 'DATE', 'DATE_RANGE', 'SELECT'])('get_approval 은 %s 칸에 남은 숫자 값을 내지 않는다', async (type) => {
@@ -288,9 +343,10 @@ describe('get_approval 의 본문 구간 읽기', () => {
     expect(res).not.toHaveProperty('nextOffset');
   });
 
-  it.each([10, 11, 500])('offset %i 처럼 끝을 지난 위치는 빈 본문과 전체 길이만 준다', async (offset) => {
+  it.each([10, 11, 500])('offset %i 처럼 끝을 지난 위치는 잘림 표시 없이 빈 본문과 전체 길이만 준다', async (offset) => {
     const res = await reading('0123456789')({ offset });
-    expect(res).toMatchObject({ body: '', bodyLength: 10, bodyTruncated: true });
+    expect(res).toMatchObject({ body: '', bodyLength: 10 });
+    expect(res).not.toHaveProperty('bodyTruncated');
     expect(res).not.toHaveProperty('nextOffset');
   });
 
@@ -401,12 +457,26 @@ describe('결재 쓰기 도구', () => {
   it.each([
     ['nobody', "username='nobody' 인 구성원을 찾을 수 없습니다"],
     ['gone', '퇴사자(gone) 은 비활성 계정입니다.'],
-    ['(알 수 없는 사용자)', "username='(알 수 없는 사용자)' 인 구성원을 찾을 수 없습니다"],
   ])('없거나 비활성인 사람(%s)은 거절하고 고치지 않는다', async (username, message) => {
     const { tool, noWrite } = setupWrite();
     const args = { approvalId: 7, version: 3 };
     await expect(tool('update_approval_draft').handler({ ...args, fieldValues: { companions: username } })).rejects.toThrow(message);
     await expect(tool('update_approval_draft').handler({ ...args, line: [{ kind: 'APPROVAL', username }] })).rejects.toThrow(message);
+    noWrite();
+  });
+
+  it.each([
+    [404, '(알 수 없는 사용자)', '의 사람은 조회되지 않습니다. 다른 username 을 넣거나'],
+    [503, '(지금 조회하지 못한 사용자)', '의 사람을 읽을 때 잠시 조회하지 못했습니다. 다시 읽어'],
+  ])('조회가 %i 여서 받은 표시 %s 를 되돌려 보내면 고칠 방법을 알려 거절한다', async (status, shown, message) => {
+    const { client, run, tool, noWrite } = setupWrite();
+    client.getMember.mockRejectedValue({ response: { status } });
+    const { fieldValues } = await run('get_approval', { approvalId: 7 });
+    expect(fieldValues.companions).toBe(shown);
+    await expect(tool('update_approval_draft').handler({ approvalId: 7, version: 3, fieldValues })).rejects.toThrow(`companions(동행자) 칸${message}`);
+    const line = [{ kind: 'APPROVAL', username: shown }];
+    await expect(tool('update_approval_draft').handler({ approvalId: 7, version: 3, line })).rejects.toThrow(`결재선${message}`);
+    expect(client.searchMembers).not.toHaveBeenCalled();
     noWrite();
   });
 
@@ -529,7 +599,9 @@ describe('결재 쓰기 도구', () => {
     const { client, run } = setupWrite();
     client.getMember.mockRejectedValue({ response: { status: 503 } });
     const res = await run(name, args);
-    expect(res.line[0]).toStrictEqual({ seq: 1, kind: 'APPROVAL', name: '이검토', state: 'CURRENT' });
+    expect(res.line[0]).toStrictEqual({
+      seq: 1, kind: 'APPROVAL', username: '(지금 조회하지 못한 사용자)', name: '이검토', state: 'CURRENT',
+    });
     expect(client[method]).toHaveBeenCalledTimes(1);
   });
 
@@ -538,7 +610,7 @@ describe('결재 쓰기 도구', () => {
     client.getMember.mockRejectedValue({ response: { status: 503 } });
     client.submitApproval.mockRejectedValue(apiError(400, '선택할 수 없는 사용자입니다: 9042'));
     await expect(tool('submit_approval').handler({ approvalId: 7, version: 3 })).rejects.toThrow(
-      /^API 오류 400: 선택할 수 없는 사용자입니다: \(알 수 없는 사용자\)$/,
+      /^API 오류 400: 선택할 수 없는 사용자입니다: \(지금 조회하지 못한 사용자\)$/,
     );
   });
 
