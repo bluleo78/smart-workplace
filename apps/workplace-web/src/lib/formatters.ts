@@ -384,30 +384,28 @@ export function formatFileSize(bytes: number): string {
   return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
 }
 
-/** 저장 공간 표기 단위 — 바이트에서 1024 배씩 올라간다. */
-const STORAGE_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
+/** 저장 공간 표기 단위 — 바이트에서 1024 배씩 올라간다. TB 까지 두어 1 TB 이상이 「1024 GB」로 보이지 않게 한다. */
+const STORAGE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 /**
  * 저장 공간 표기(WP-3129) — 드라이브 사이드바 합계·내역·업로드 상한처럼 「숫자 + 공백 + 단위」로 맞춰 보여야 하는 자리용.
  * 소수 첫째 자리로 반올림하되 정수면 소수점을 떼고(10 GB), 소수가 있으면 그대로 둔다(1.5 GB).
  * 반올림한 뒤 단위를 고르므로 경계 바로 아래 값(1023.96 MB)도 「1024 MB」가 아니라 「1 GB」로 보인다.
  * formatFileSize 는 바꾸지 않는다 — 다른 화면이 그 표기(「15.0 MB」)를 계속 쓴다.
+ * NaN·Infinity·음수(빠진 내역 칸 등)는 「NaN B」가 되지 않게 EMPTY_GLYPH — 같은 파일의 수치 포매터와 같은 규칙.
  */
 export function formatStorageSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return EMPTY_GLYPH;
   if (bytes < 1024) return `${bytes} B`;
   let value = bytes;
   let unit = 0;
-  while (unit < STORAGE_UNITS.length - 1 && value >= 1024) {
+  // 반올림한 값으로 단위를 고른다 — 1023.96 MB 가 「1024 MB」가 아니라 「1 GB」가 되게.
+  while (unit < STORAGE_UNITS.length - 1 && Number(value.toFixed(1)) >= 1024) {
     value /= 1024;
     unit++;
   }
   // Number() 로 되돌리면 "10.0" 은 10 이 되어 소수점이 저절로 빠진다.
-  let rounded = Number(value.toFixed(1));
-  if (rounded >= 1024 && unit < STORAGE_UNITS.length - 1) {
-    unit++;
-    rounded = Number((value / 1024).toFixed(1));
-  }
-  return `${rounded} ${STORAGE_UNITS[unit]}`;
+  return `${Number(value.toFixed(1))} ${STORAGE_UNITS[unit]}`;
 }
 
 export type BadgeVariant =
