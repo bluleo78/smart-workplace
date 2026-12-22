@@ -9,9 +9,11 @@ import { Button } from '@/components/ui/button'
 interface EmojiPickerProps {
   onPick: (emoji: string) => void
   testIdPrefix: string // 예: `message-${id}`
+  // 트리거 단추의 접근 이름 — 같은 화면에 단추가 여러 개일 때 어느 대상의 것인지 구분하게 한다(WP-3166). 기본 「이모지 추가」.
+  label?: string
 }
 
-export function EmojiPicker({ onPick, testIdPrefix }: EmojiPickerProps) {
+export function EmojiPicker({ onPick, testIdPrefix, label = '이모지 추가' }: EmojiPickerProps) {
   const [open, setOpen] = useState(false)
   const pick = (e: string) => {
     onPick(e)
@@ -25,7 +27,7 @@ export function EmojiPicker({ onPick, testIdPrefix }: EmojiPickerProps) {
           size="icon"
           variant="ghost"
           className="size-8"
-          aria-label="이모지 추가"
+          aria-label={label}
           data-testid={`${testIdPrefix}-react`}
           // 반응 컨트롤 표식 — 칩이 모두 사라지면 포커스가 여기로 온다(useReactionFocusRestore, WP-830).
           data-reaction-control="add"

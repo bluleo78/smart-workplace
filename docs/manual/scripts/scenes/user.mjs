@@ -349,7 +349,7 @@ export const scenes = [
       await rec.mark('chat-3', 'message', own, { pad: MARK_PAD });
       // 도구 줄 단추는 서로 붙어 있고 단추 자체에 여백이 있어 넓히지 않는다(넓히면 이웃 상자와 겹친다).
       await rec.mark('chat-3', 'emoji', bar.getByLabel('이모지 추가'));
-      await rec.mark('chat-3', 'thread', bar.getByLabel('스레드', { exact: true }));
+      await rec.mark('chat-3', 'thread', bar.locator('[data-testid^=message-reply-]'));
       await rec.mark('chat-3', 'edit', bar.locator('[data-testid^=message-edit-]'));
       await rec.mark('chat-3', 'delete', bar.locator('[data-testid^=message-delete-]'));
       await rec.shoot(page, 'chat-3');

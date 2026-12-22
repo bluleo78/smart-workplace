@@ -23,8 +23,7 @@ import {
 import { ProposalCard } from '@/components/chat/ProposalCard'
 import { ReadReceipts } from '@/components/chat/ReadReceipts'
 import { renderIssueKeyRef } from '@/components/issues/renderIssueKeyRef'
-import { stripChatMarkdown } from '@/components/mentions/chatMarkdown'
-import type { RenderMention } from '@/components/mentions/parseMessageSegments'
+import { messagePlainText, type RenderMention } from '@/components/mentions/parseMessageSegments'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { EmojiPicker } from '@/components/reactions/EmojiPicker'
 import { ReactionBar } from '@/components/reactions/ReactionBar'
@@ -209,7 +208,12 @@ export function MessageRow({
   const showThread = !!onOpenThread && !isPending && !m.deleted // 삭제된 메시지는 스레드를 열 수 없다(서버 400)
   // 보일 단추가 하나도 없으면(반응 없는 남의 삭제된 메시지 등) 툴바 상자를 그리지 않는다 — 빈 테두리·그림자 상자가 호버에 뜨던 것을 막는다.
   const hasToolbarButtons = showEmoji || showReactors || showThread || canEdit || !!linkMenuTarget
-  const toolbar = !isEditing && !touchShell && hasToolbarButtons && (
+  const showToolbar = !isEditing && !touchShell && hasToolbarButtons
+  // 툴바 단추 접근 이름 — 본문 미리보기(서식 기호 빼고 멘션 토큰 <@id> 는 「@이름」)를 앞에 붙여 메시지마다 단추를 가른다(WP-3166).
+  // 미리보기는 툴바를 그릴 때만 만든다 — 터치 셸·수정 중·단추 없는 행은 긴 목록에서 매 렌더 파싱하지 않게.
+  const plainBody = showToolbar ? messagePlainText(m.body, m.mentions) : ''
+  const msgLabel = (action: string) => itemActionLabel(plainBody, '메시지', action)
+  const toolbar = showToolbar && (
     <div
       data-testid={`message-toolbar-${m.id}`}
       data-message-toolbar=""
@@ -220,6 +224,7 @@ export function MessageRow({
       {showEmoji && (
         <EmojiPicker
           testIdPrefix={`message-${m.id}`}
+          label={msgLabel('이모지 추가')}
           onPick={onToggleReaction}
         />
       )}
@@ -230,7 +235,7 @@ export function MessageRow({
           size="icon"
           variant="ghost"
           className="size-8"
-          aria-label="반응한 사람 보기"
+          aria-label={msgLabel('반응한 사람 보기')}
           title="반응한 사람 보기"
           data-testid={`message-reactors-${m.id}`}
           onClick={() => onOpenReactors(m.reactions[0].emoji)}
@@ -244,7 +249,7 @@ export function MessageRow({
           size="icon"
           variant="ghost"
           className="size-8"
-          aria-label="스레드"
+          aria-label={msgLabel('스레드 열기')}
           data-testid={`message-reply-${m.id}`}
           onClick={() => onOpenThread(m.id)}
         >
@@ -258,7 +263,7 @@ export function MessageRow({
             size="icon"
             variant="ghost"
             className="size-8"
-            aria-label={itemActionLabel(stripChatMarkdown(m.body), '메시지', '수정')}
+            aria-label={msgLabel('수정')}
             data-testid={`message-edit-${m.id}`}
             onClick={onStartEdit}
           >
@@ -268,7 +273,7 @@ export function MessageRow({
             size="icon"
             variant="ghost"
             className="size-8"
-            aria-label={itemActionLabel(stripChatMarkdown(m.body), '메시지', '삭제')}
+            aria-label={msgLabel('삭제')}
             data-testid={`message-delete-${m.id}`}
             onClick={onDelete}
           >
@@ -281,7 +286,7 @@ export function MessageRow({
           size="icon"
           variant="ghost"
           className="size-8"
-          aria-label="더 보기"
+          aria-label={msgLabel('더 보기')}
           title="더 보기"
           aria-haspopup="menu"
           data-testid={`message-more-${m.id}`}

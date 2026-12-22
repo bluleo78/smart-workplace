@@ -221,7 +221,8 @@ test.describe('WP-106 반응자 확인 — 데스크톱', () => {
     await page.keyboard.press('Tab')
     const button = page.getByTestId(`message-reactors-${MSG_ID}`)
     await expect(button).toBeFocused()
-    await expect(button).toHaveAccessibleName('반응한 사람 보기')
+    // 메시지 본문 미리보기가 앞에 붙는다(WP-3166) — 끝이 동작 이름이다.
+    await expect(button).toHaveAccessibleName(/메시지 반응한 사람 보기$/)
     await page.keyboard.press('Enter')
 
     const dialog = page.getByTestId('reactors-dialog')
