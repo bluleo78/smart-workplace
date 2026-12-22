@@ -202,6 +202,20 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
         return (OffsetDateTime) get(12);
     }
 
+    /**
+     * Setter for <code>public.board.list_layout</code>.
+     */
+    public void setListLayout(String value) {
+        set(13, value);
+    }
+
+    /**
+     * Getter for <code>public.board.list_layout</code>.
+     */
+    public String getListLayout() {
+        return (String) get(13);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -225,7 +239,7 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
     /**
      * Create a detached, initialised BoardRecord
      */
-    public BoardRecord(Long id, Long tenantId, String name, String description, String scope, Long departmentId, String writePolicy, Boolean commentsEnabled, Integer lastPostNo, Integer version, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public BoardRecord(Long id, Long tenantId, String name, String description, String scope, Long departmentId, String writePolicy, Boolean commentsEnabled, Integer lastPostNo, Integer version, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String listLayout) {
         super(Board.BOARD);
 
         setId(id);
@@ -241,6 +255,7 @@ public class BoardRecord extends UpdatableRecordImpl<BoardRecord> {
         setCreatedBy(createdBy);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setListLayout(listLayout);
         resetTouchedOnNotNull();
     }
 }

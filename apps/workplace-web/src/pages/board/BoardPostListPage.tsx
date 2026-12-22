@@ -161,6 +161,7 @@ function BoardPosts({ board }: { board: BoardDetail }) {
         {isMobile && search}
         <BoardPostSection
           label={board.name}
+          layout={board.listLayout}
           q={term}
           query={posts}
           page={page}

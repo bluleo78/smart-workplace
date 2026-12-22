@@ -3,11 +3,13 @@ import { wikiSchemaExtensions } from '@smart-workplace/wiki-editor-schema'
 import { Editor } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { TextSelection } from '@tiptap/pm/state'
+import { ClipboardList } from 'lucide-react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 
 import type { AppLinkCard } from '@/api/appLinks'
 
+import { lucideSvg } from './lucideSvg'
 import { appLinkChipsKey, appLinkChipTargets, chipSource, collectAppLinkRanges, MAX_WIKI_APP_LINK_CHIPS, refreshAppLinkChips, WikiAppLinkChips } from './wikiAppLinkChips'
 
 // 노트 본문 앱 링크 칩(WP-1147) — 어느 글자가 칩이 되는지, 받은 카드로만 칩을 그리고 원래 글자를 숨기는지, 편집 중 커서가 닿으면
@@ -300,5 +302,23 @@ describe('앱 호스트가 늦게 바뀔 때(WP-1165)', () => {
     hosts = ['10.0.0.5', HOST]
     refreshAppLinkChips(editor.view)
     expect(appLinkChipTargets(editor.state).map((l) => l.to)).toEqual(['/projects/WP/issues/12'])
+  })
+})
+
+describe('게시판 글 칩(WP-3168)', () => {
+  const POST = `https://${HOST}/board/posts/12`
+
+  it('글 아이콘 + 제목 칩이고, 카드를 못 받으면 원래 링크로 남는다', () => {
+    const { editor } = makeEditor(`<p>${POST}</p>`)
+    expect(chips(editor)).toHaveLength(0)
+    expect(editor.view.dom.textContent).toContain(POST)
+    receive(editor, { '/board/posts/12': { kind: 'BOARD_POST', title: '연말 휴무 안내', boardName: '공지사항' } })
+    const [chip] = chips(editor)
+    expect(chip.textContent).toBe('연말 휴무 안내')
+    expect(chip.dataset.kind).toBe('BOARD_POST')
+    expect(chip.dataset.appLinkTo).toBe('/board/posts/12')
+    expect(chip.getAttribute('aria-label')).toBe('글 연말 휴무 안내')
+    // 편집기 아이콘에는 lucide 클래스가 없어 모양으로 비교한다.
+    expect(chip.querySelector('svg')?.innerHTML).toBe(lucideSvg(ClipboardList, '').innerHTML)
   })
 })

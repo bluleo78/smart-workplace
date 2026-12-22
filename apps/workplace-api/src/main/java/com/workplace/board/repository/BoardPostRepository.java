@@ -49,6 +49,12 @@ public class BoardPostRepository {
                       .where(BOARD_POST_ATTACHMENT.POST_ID.eq(BOARD_POST.ID))))
           .as("has_attachment");
 
+  /** 목록이 요약·표지를 뽑으려고 읽는 본문 앞부분 길이(글자). 본문은 최대 1MB 라 통째로 읽지 않는다. */
+  public static final int BODY_HEAD_LENGTH = 4000;
+
+  private static final Field<String> BODY_HEAD =
+      DSL.substring(BOARD_POST.BODY, 1, BODY_HEAD_LENGTH).as("body_head");
+
   private final DSLContext dsl;
 
   /** 목록 한 줄의 저장 값 — 글쓴이는 id 만 두고 호출부가 사람 표시를 한 번에 붙인다. */
@@ -63,7 +69,8 @@ public class BoardPostRepository {
       int viewCount,
       int commentCount,
       boolean hasAttachment,
-      boolean bookmarked) {}
+      boolean bookmarked,
+      String bodyHead) {}
 
   /** 한 쪽과 전체 건수. */
   public record Slice(List<ListRow> rows, long total) {}
@@ -78,6 +85,20 @@ public class BoardPostRepository {
         .from(BOARD_POST)
         .where(BOARD_POST.ID.eq(postId))
         .fetchOptional(r -> new PostRowRecord(r.value1(), r.value2(), r.value3()));
+  }
+
+  /** 링크 카드의 저장 값 — 글쓴이는 id 만. */
+  public record LinkRow(String title, String boardName, Long authorId, OffsetDateTime createdAt) {}
+
+  /** 링크 카드 한 건 — 읽을 수 있는 게시판의 글만. 없는 글과 읽을 수 없는 글은 똑같이 empty 다. */
+  public Optional<LinkRow> findReadableLink(long postId, long userId, boolean hasManage) {
+    return dsl.select(BOARD_POST.TITLE, BOARD.NAME, BOARD_POST.AUTHOR_ID, BOARD_POST.CREATED_AT)
+        .from(BOARD_POST)
+        .join(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .where(BOARD_POST.ID.eq(postId))
+        .and(readable(userId, hasManage))
+        .fetchOptional(r -> new LinkRow(r.value1(), r.value2(), r.value3(), r.value4()));
   }
 
   /** 저장된 내용 — 고치기 전 비교용. */
@@ -141,7 +162,7 @@ public class BoardPostRepository {
         .fetchOptional(
             r ->
                 new DetailRow(
-                    map(r),
+                    map(r, null),
                     r.get(BOARD_POST.BODY),
                     r.get(BOARD_POST.VERSION),
                     r.get(BOARD_POST.UPDATED_AT),
@@ -277,8 +298,10 @@ public class BoardPostRepository {
       long offset,
       int limit) {
     long total = dsl.selectCount().from(source).where(where).fetchSingle().value1();
+    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId));
+    fields.add(BODY_HEAD);
     List<ListRow> rows =
-        dsl.select(listFields(userId))
+        dsl.select(fields)
             .from(source)
             .join(BOARD)
             .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
@@ -286,7 +309,7 @@ public class BoardPostRepository {
             .orderBy(order)
             .offset(offset)
             .limit(limit)
-            .fetch(this::map);
+            .fetch(r -> map(r, r.get(BODY_HEAD)));
     return new Slice(rows, total);
   }
 
@@ -313,7 +336,8 @@ public class BoardPostRepository {
             .as(BOOKMARKED));
   }
 
-  private ListRow map(Record r) {
+  /** bodyHead 는 목록에서만 — 상세는 본문 전체를 따로 읽으므로 null 이다. */
+  private ListRow map(Record r, String bodyHead) {
     return new ListRow(
         r.get(BOARD_POST.ID),
         r.get(BOARD_POST.BOARD_ID),
@@ -325,7 +349,8 @@ public class BoardPostRepository {
         r.get(BOARD_POST.VIEW_COUNT),
         r.get(COMMENT_COUNT),
         Boolean.TRUE.equals(r.get(HAS_ATTACHMENT)),
-        Boolean.TRUE.equals(r.get(BOOKMARKED)));
+        Boolean.TRUE.equals(r.get(BOOKMARKED)),
+        bodyHead);
   }
 
   /** 새 글 알림을 받을 사람 — 알림 후보({@link BoardAccess#activeHumanAudience})에서 글쓴이와 이 게시판 알림을 끈 사람을 뺀다. */

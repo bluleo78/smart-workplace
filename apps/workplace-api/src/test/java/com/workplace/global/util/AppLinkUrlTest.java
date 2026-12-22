@@ -30,6 +30,8 @@ class AppLinkUrlTest {
     "http://localhost/chat/dms/2?message=8, MESSAGE",
     "http://localhost/calendar?eventId=6, EVENT",
     "http://localhost/mail/1?messageId=11, MAIL",
+    "http://localhost/board/posts/12, BOARD_POST",
+    "http://localhost/board/posts/12/?from=chat#c, BOARD_POST",
   })
   void 종류마다_주소를_읽는다(String url, Kind kind) {
     assertThat(AppLinkUrl.parse(url, HOST)).contains(new Target(kind, null));
@@ -47,6 +49,8 @@ class AppLinkUrlTest {
         "http://example.com/projects/WP/issues/12",
         "http://localhost/wiki/share/abc",
         "ftp://localhost/wiki/open/4",
+        "http://localhost/board/posts/12/edit",
+        "http://localhost/board/posts/new",
       })
   void 다른_호스트거나_앱_링크가_아니면_빈_값(String url) {
     assertThat(AppLinkUrl.parse(url, HOST)).isEmpty();

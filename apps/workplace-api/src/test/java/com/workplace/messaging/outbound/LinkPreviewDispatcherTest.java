@@ -57,6 +57,14 @@ class LinkPreviewDispatcherTest extends IntegrationTestBase {
   }
 
   @Test
+  void 게시판_글_링크는_앱_카드라_OG_를_가져오지_않고_수정_주소는_가져온다() {
+    assertThat(
+            dispatcher.externalUrls(
+                "http://localhost:6173/board/posts/12 http://localhost:6173/board/posts/12/edit"))
+        .containsExactly("http://localhost:6173/board/posts/12/edit");
+  }
+
+  @Test
   void 대괄호가_든_앱_주소도_앱_카드로_본다() {
     // URI 로는 읽지 못하는 문자([ ])가 있어도 웹(new URL)과 같게 앱 카드로 보고 뺀다 — 껍데기 OG 카드가 겹치지 않게.
     assertThat(dispatcher.externalUrls("http://localhost:6173/drive/spaces/5?x=[1]&file=77"))

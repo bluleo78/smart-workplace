@@ -34,7 +34,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class BoardImageService {
 
   /** 본문의 그림 주소 — group(1)=게시판, group(2)=파일. 화면이 쓰는 {@link #urlOf} 와 짝이다. */
-  private static final Pattern REF =
+  static final Pattern REF =
       Pattern.compile("/api/v1/boards/(\\d{1,18})/images/(\\d{1,18})(?!\\d)");
 
   private final BoardRepository boards;

@@ -93,6 +93,7 @@ public class BoardRepository {
             BOARD.WRITE_POLICY,
             BOARD.COMMENTS_ENABLED,
             BOARD.VERSION,
+            BOARD.LIST_LAYOUT,
             DSL.field(BoardAccess.canManage(BOARD.ID, user, hasManage)).as(CAN_MANAGE),
             DSL.field(BoardAccess.canWrite(BOARD.ID, user, hasManage)).as(CAN_WRITE),
             DSL.field(
@@ -120,6 +121,7 @@ public class BoardRepository {
         r.get(USER_GROUP.NAME),
         r.get(BOARD.WRITE_POLICY),
         r.get(BOARD.COMMENTS_ENABLED),
+        r.get(BOARD.LIST_LAYOUT),
         Boolean.TRUE.equals(r.get(CAN_MANAGE)),
         Boolean.TRUE.equals(r.get(CAN_WRITE)),
         Boolean.TRUE.equals(r.get(MUTED)),
@@ -162,6 +164,7 @@ public class BoardRepository {
         .set(BOARD.DEPARTMENT_ID, departmentId)
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
+        .set(BOARD.LIST_LAYOUT, req.listLayout() == null ? "TABLE" : req.listLayout())
         .set(BOARD.CREATED_BY, createdBy)
         .returning(BOARD.ID)
         .fetchOne()
@@ -170,6 +173,9 @@ public class BoardRepository {
 
   /** 게시판 설정을 덮어쓰고 version 을 올린다. version 은 설정 저장만 올린다 — 글 번호·글 쓰기·알림 끄기는 올리지 않는다. */
   public void update(long boardId, SaveBoardRequest req, Long departmentId) {
+    // 목록 모양을 보내지 않은 요청(옛 클라이언트)은 기존 값을 그대로 둔다.
+    Field<String> listLayout =
+        req.listLayout() == null ? BOARD.LIST_LAYOUT : DSL.val(req.listLayout());
     dsl.update(BOARD)
         .set(BOARD.NAME, req.name())
         .set(BOARD.DESCRIPTION, req.description())
@@ -177,6 +183,7 @@ public class BoardRepository {
         .set(BOARD.DEPARTMENT_ID, departmentId)
         .set(BOARD.WRITE_POLICY, req.writePolicy())
         .set(BOARD.COMMENTS_ENABLED, req.commentsEnabled())
+        .set(BOARD.LIST_LAYOUT, listLayout)
         .set(BOARD.VERSION, BOARD.VERSION.plus(1))
         .set(BOARD.UPDATED_AT, OffsetDateTime.now())
         .where(BOARD.ID.eq(boardId))

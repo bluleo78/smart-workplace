@@ -133,6 +133,14 @@ export function formatDateOnly(dateStr: string | null | undefined): string {
 }
 
 /**
+ * 연도 없는 숫자 월-일 — `MM-DD` zero-pad(브라우저 로컬 타임존). 게시판 카드처럼 좁은 메타 줄에 쓴다.
+ * null/undefined/무효 입력 → ''.
+ */
+export function formatMonthDayNumeric(dateStr: string | null | undefined): string {
+  return formatDateOnly(dateStr).slice(5);
+}
+
+/**
  * UTC 날짜 문자열이 지금보다 지났는지(만료 판정) — 렌더 중 `Date.now()` 직접 호출은
  * `react-hooks/purity`(React Compiler) 오류라 날짜 비교는 이 보조 함수로만 한다(WP-2174).
  * null/undefined·파싱 실패는 지나지 않은 것으로 본다 — 호출부가 「예정」 문구를 그대로 두게.

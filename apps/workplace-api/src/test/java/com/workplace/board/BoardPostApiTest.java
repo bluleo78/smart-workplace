@@ -489,6 +489,108 @@ class BoardPostApiTest extends IntegrationTestBase {
     call(author, get(one(id))).andExpect(status().isNotFound());
   }
 
+  /* ───────── 목록 요약·표지(WP-3168) ───────── */
+
+  @Test
+  void list_row_has_plain_summary_and_first_image_as_cover() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    String image = "/api/v1/boards/" + boardId + "/images/7";
+    write(
+        user,
+        boardId,
+        "그림 글",
+        "## 안내\n\n> **중요** [문서](https://example.com/doc) 확인 <@"
+            + user
+            + ">\n\n![설명]("
+            + image
+            + ")\n\n- [x] 끝\n![둘째](https://example.com/b.png)");
+
+    JsonNode row = firstRow(user, boardId);
+
+    assertThat(row.get("summary").asString()).isEqualTo("안내 중요 문서 확인 끝");
+    assertThat(row.get("coverImageUrl").asString()).isEqualTo(image);
+  }
+
+  @Test
+  void image_only_or_empty_body_gives_blank_summary() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    write(user, boardId, "그림만", "![](https://example.com/a_(1).png \"제목\")");
+
+    JsonNode row = firstRow(user, boardId);
+
+    assertThat(row.get("summary").asString()).isEmpty();
+    assertThat(row.get("coverImageUrl").asString()).isEqualTo("https://example.com/a_(1).png");
+  }
+
+  @Test
+  void body_without_image_has_no_cover() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    write(user, boardId, "글", "본문만 있습니다");
+
+    JsonNode row = firstRow(user, boardId);
+
+    assertThat(row.get("summary").asString()).isEqualTo("본문만 있습니다");
+    assertThat(row.hasNonNull("coverImageUrl")).isFalse();
+  }
+
+  @Test
+  void image_syntax_inside_code_is_not_a_cover() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    write(
+        user,
+        boardId,
+        "코드",
+        "`![a](https://example.com/inline.png)`\n\n````md\n```\n![b](https://example.com/fence.png)\n"
+            + "```\n````\n\n![c](https://example.com/real.png)");
+    write(user, boardId, "닫지 않은 코드", "~~~\n![d](https://example.com/open.png)");
+
+    JsonNode rows = body(call(user, get(posts(boardId))), 200).get("content");
+
+    assertThat(rows.get(0).hasNonNull("coverImageUrl")).isFalse();
+    assertThat(rows.get(1).get("coverImageUrl").asString())
+        .isEqualTo("https://example.com/real.png");
+  }
+
+  @Test
+  void cover_skips_images_the_screen_would_not_draw() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    String mine = "/api/v1/boards/" + boardId + "/images/3";
+    write(
+        user,
+        boardId,
+        "글",
+        "![a](http://example.com/a.png) ![b](/api/v1/boards/999999/images/1) ![c](/api/v1/users/me)"
+            + " [![d]("
+            + mine
+            + ")](https://example.com)");
+
+    JsonNode row = firstRow(user, boardId);
+
+    assertThat(row.get("coverImageUrl").asString()).isEqualTo(mine);
+    assertThat(row.get("summary").asString()).isEmpty();
+  }
+
+  @Test
+  void long_body_is_summarised_to_120_chars_and_only_its_head_is_read() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    write(user, boardId, "긴 글", "가".repeat(10_000) + "\n![a](https://example.com/late.png)");
+    // 4000자 경계에서 잘린 그림 문법은 요약에 남지 않고 표지도 되지 않는다.
+    write(user, boardId, "경계", "![a](https://example.com/" + "x".repeat(5_000) + ".png)");
+
+    JsonNode rows = body(call(user, get(posts(boardId))), 200).get("content");
+
+    assertThat(rows.get(0).get("summary").asString()).isEmpty();
+    assertThat(rows.get(0).hasNonNull("coverImageUrl")).isFalse();
+    assertThat(rows.get(1).get("summary").asString()).isEqualTo("가".repeat(120));
+    assertThat(rows.get(1).hasNonNull("coverImageUrl")).isFalse();
+  }
+
   /* ───────── 심기 ───────── */
 
   /** 활성 관리자가 따로 있는 전사 게시판 — 접근 판정이 관리자 없음 규칙에 가려지지 않게. */
@@ -574,6 +676,10 @@ class BoardPostApiTest extends IntegrationTestBase {
 
   private JsonNode search(long userId, long boardId, String q) throws Exception {
     return body(call(userId, get(posts(boardId)).param("q", q)), 200);
+  }
+
+  private JsonNode firstRow(long userId, long boardId) throws Exception {
+    return body(call(userId, get(posts(boardId))), 200).get("content").get(0);
   }
 
   private JsonNode bookmarks(long userId) throws Exception {

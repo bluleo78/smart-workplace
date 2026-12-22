@@ -12,6 +12,7 @@ public record BoardRow(
     String departmentName,
     String writePolicy,
     boolean commentsEnabled,
+    String listLayout,
     boolean canManage,
     boolean canWrite,
     boolean muted,
@@ -28,6 +29,7 @@ public record BoardRow(
         departmentName,
         writePolicy,
         commentsEnabled,
+        listLayout,
         canManage,
         canWrite,
         muted);

@@ -1,6 +1,7 @@
-// 채팅 본문의 우리 앱 링크 읽기(WP-896) — 같은 호스트의 이슈·노트·드라이브 파일·폴더·공간(WP-1536)·드라이브 공유 링크(/s/sl_…, WP-1474) 주소를 종류·id 로 바꾼다. DOM 비의존 순수 함수.
+// 채팅 본문의 우리 앱 링크 읽기(WP-896) — 같은 호스트의 이슈·노트·드라이브 파일·폴더·공간(WP-1536)·드라이브 공유 링크(/s/sl_…, WP-1474)·게시판 글(WP-3168) 주소를 종류·id 로 바꾼다. DOM 비의존 순수 함수.
 // 카드는 서버가 보는 사람 권한으로 채우고(/api/v1/app-links), 여기서는 어느 링크가 앱 링크인지와 앱 안 이동 경로만 정한다.
 import { calendarEventPath, chatMessagePath, driveFolderPath, issuePath, mailMessagePath } from '@/lib/appUrl'
+import { boardPostPath } from '@/lib/boardPaths'
 import { commentIdFromHash } from '@/lib/issueCommentLink'
 import { CHAT_LINK_RULES, splitLinks } from '@/lib/textLinks'
 import { PROJECT_KEY_RE } from '@/lib/validations/project'
@@ -21,6 +22,8 @@ export type AppLink =
   | { kind: 'MAIL'; to: string; mailId: number }
   // 드라이브 공유 링크(WP-1474) — to 는 공유 링크 화면(/s/<token>). 카드를 받은 뒤 구성원이면 드라이브의 그 파일로 간다(AppLinkCard).
   | { kind: 'SHARE'; to: string; token: string }
+  // 게시판 글(WP-3168) — /board/posts/{id}.
+  | { kind: 'BOARD_POST'; to: string; postId: number }
 
 /** 앱 링크 종류의 화면 이름 — 채팅 카드와 노트 칩이 같은 말을 쓴다. */
 export const APP_LINK_KIND_LABEL: Record<AppLink['kind'], string> = {
@@ -35,6 +38,8 @@ export const APP_LINK_KIND_LABEL: Record<AppLink['kind'], string> = {
   MAIL: '메일',
   // 다른 워크스페이스 사람이 내부 공유 링크를 보면 「볼 수 없는 파일입니다」(설계 문서 3장).
   SHARE: '파일',
+  // 볼 수 없으면 「볼 수 없는 글입니다」(WP-3168).
+  BOARD_POST: '글',
 }
 
 // 마크다운 링크 [글](url) — 서버 LinkUrlExtractor.MD_LINK 와 같은 모양. 주소만 남겨 글 쪽 URL 과 한 토큰으로 붙지 않게 한다.
@@ -110,6 +115,7 @@ function isAppHost(hostname: string, appHosts: AppHosts): boolean {
  *   - /chat/channels/{id}?message={id} · /chat/dms/{id}?message={id}(스레드 답글은 &thread={rootId} 도) · /calendar?eventId={id}
  *     · /mail/{accountId}?messageId={id}(WP-1236) — 쿼리가 없으면 대화·캘린더·메일함 화면이라 카드가 아니다
  *   - /s/{sl_토큰}(드라이브 공유 링크, WP-1474) — 정확히 세그먼트 2개, 쿼리·조각은 무시
+ *   - /board/posts/{id}(게시판 글, WP-3168) — 정확히 세그먼트 3개, 쿼리·조각은 무시. 수정 화면(/edit)은 카드가 아니다
  */
 export function parseAppLink(href: string, appHosts: AppHosts): AppLink | null {
   let url: URL
@@ -186,6 +192,11 @@ export function parseAppLink(href: string, appHosts: AppHosts): AppLink | null {
   if (parts.length === 2 && parts[0] === 's' && SHARE_TOKEN.test(parts[1])) {
     return { kind: 'SHARE', to: `/s/${parts[1]}`, token: parts[1] }
   }
+  // 게시판 글(WP-3168) — 이동 경로는 글 화면 그대로(쿼리·조각은 버린다).
+  if (parts.length === 3 && parts[0] === 'board' && parts[1] === 'posts' && ID.test(parts[2])) {
+    const postId = Number(parts[2])
+    return { kind: 'BOARD_POST', to: boardPostPath(postId), postId }
+  }
   return null
 }
 
@@ -224,6 +235,8 @@ export function appLinkTarget(link: AppLink): string {
       return `MAIL:${link.mailId}`
     case 'SHARE':
       return `SHARE:${link.token}`
+    case 'BOARD_POST':
+      return `BOARD_POST:${link.postId}`
   }
 }
 

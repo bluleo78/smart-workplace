@@ -3,6 +3,8 @@ import type { MentionResponse } from './messaging'
 
 export type BoardScope = 'COMPANY' | 'DEPARTMENT' | 'MEMBERS'
 export type BoardWritePolicy = 'ALL' | 'ADMINS'
+/** 글 목록 모양(WP-3168). */
+export type BoardListLayout = 'TABLE' | 'CARD'
 
 /** 게시판 응답의 사람 표시 — 지워진 사용자는 userId null·name 「알 수 없음」. */
 export interface PersonRef {
@@ -26,6 +28,7 @@ export interface BoardSummary {
   departmentName: string | null
   writePolicy: BoardWritePolicy
   commentsEnabled: boolean
+  listLayout: BoardListLayout
   canManage: boolean
   canWrite: boolean
   muted: boolean
@@ -53,6 +56,7 @@ export interface SaveBoardRequest {
   writePolicy: BoardWritePolicy
   commentsEnabled: boolean
   adminUserIds: number[]
+  listLayout: BoardListLayout
   /** 설정을 고칠 때만 — 화면을 연 때의 version. */
   version?: number
 }
@@ -70,6 +74,10 @@ export interface BoardPostRow {
   commentCount: number
   hasAttachment: boolean
   bookmarked: boolean
+  /** 본문 앞부분의 평문(최대 120자) — 없으면 빈 문자열. */
+  summary: string
+  /** 본문의 첫 그림(게시판 그림 경로·https) — 없으면 null. */
+  coverImageUrl: string | null
 }
 
 /** 글 첨부 — 업로드 응답과 상세의 항목이 같은 모양. */
@@ -89,8 +97,8 @@ export interface SaveBoardPostRequest {
   version?: number
 }
 
-/** 글 상세. */
-export interface BoardPostDetail extends BoardPostRow {
+/** 글 상세 — 목록 전용 요약·표지는 없다. */
+export interface BoardPostDetail extends Omit<BoardPostRow, 'summary' | 'coverImageUrl'> {
   body: string
   mentions: MentionResponse[]
   attachments: BoardAttachment[]

@@ -10,9 +10,10 @@ import java.util.List;
  * 채팅 본문의 우리 앱 링크 카드(WP-896) — 링크를 보는 사람의 권한으로 그 순간 채운다(저장하지 않는다). 종류마다 쓰는 칸만 싣는다(NON_NULL — 비운 칸은
  * 응답 JSON 에 키조차 없다).
  *
- * @param kind ISSUE | PAGE | FILE | MESSAGE | EVENT | MAIL | SHARE | FOLDER | DRIVE_SPACE
+ * @param kind ISSUE | PAGE | FILE | MESSAGE | EVENT | MAIL | SHARE | FOLDER | DRIVE_SPACE |
+ *     BOARD_POST
  * @param title 이슈 제목 / 노트 제목 / 파일 이름 / 메시지 본문 미리보기 / 일정 제목 / 메일 제목 / FOLDER — 폴더 이름 / DRIVE_SPACE —
- *     드라이브 공간 이름 / SHARE(MEMBER·OPEN) — 파일 이름, SHARE(PASSWORD) — 고정 문구 {@link
+ *     드라이브 공간 이름 / BOARD_POST — 글 제목 / SHARE(MEMBER·OPEN) — 파일 이름, SHARE(PASSWORD) — 고정 문구 {@link
  *     #SHARE_PASSWORD_TITLE}
  * @param issueKey ISSUE — KEY-N
  * @param statusName ISSUE — 상태 이름
@@ -23,8 +24,8 @@ import java.util.List;
  *     이름
  * @param channelName MESSAGE — 채널 이름. DM 이면 보는 사람 기준 상대 이름(대화 목록과 같은 표기)
  * @param channelKind MESSAGE — CHANNEL | DM
- * @param authorName MESSAGE — 보낸 사람 이름 / MAIL — 보낸 사람 표시 이름(없으면 주소)
- * @param sentAt MESSAGE — 보낸 시각 / MAIL — 메일 날짜(Date 헤더, 없으면 받은 시각)
+ * @param authorName MESSAGE — 보낸 사람 이름 / MAIL — 보낸 사람 표시 이름(없으면 주소) / BOARD_POST — 작성자 이름
+ * @param sentAt MESSAGE — 보낸 시각 / MAIL — 메일 날짜(Date 헤더, 없으면 받은 시각) / BOARD_POST — 작성 시각
  * @param startAt EVENT — 시작 시각
  * @param endAt EVENT — 끝 시각
  * @param allDay EVENT — 종일 일정인지
@@ -41,6 +42,7 @@ import java.util.List;
  * @param folderCount SHARE(폴더 MEMBER·OPEN) — 공유 폴더 바로 아래 폴더 수
  * @param fileCount SHARE(폴더 MEMBER·OPEN) — 공유 폴더 바로 아래 파일 수
  * @param sharedBy SHARE(폴더 MEMBER·OPEN) — 링크를 만든 사람 이름
+ * @param boardName BOARD_POST — 게시판 이름(WP-3168)
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AppLinkCard(
@@ -71,7 +73,8 @@ public record AppLinkCard(
     String audience,
     Integer folderCount,
     Integer fileCount,
-    String sharedBy) {
+    String sharedBy,
+    String boardName) {
 
   /** 비밀번호 공유 링크 카드의 제목(WP-1474) — 파일 이름 대신 쓰는, 아무것도 드러내지 않는 고정 문구. */
   public static final String SHARE_PASSWORD_TITLE = "비밀번호로 보호된 공유 파일";
@@ -144,6 +147,16 @@ public record AppLinkCard(
   public static AppLinkCard mail(String subject, String fromName, Instant sentAt) {
     Builder b = new Builder("MAIL", subject);
     b.authorName = fromName;
+    b.sentAt = sentAt;
+    return b.build();
+  }
+
+  /** 게시판 글 카드(WP-3168) — 제목·게시판 이름·작성자·작성 시각. 본문은 싣지 않는다. */
+  public static AppLinkCard boardPost(
+      String title, String boardName, String authorName, Instant sentAt) {
+    Builder b = new Builder("BOARD_POST", title);
+    b.boardName = boardName;
+    b.authorName = authorName;
     b.sentAt = sentAt;
     return b.build();
   }
@@ -276,6 +289,7 @@ public record AppLinkCard(
     private Integer folderCount;
     private Integer fileCount;
     private String sharedBy;
+    private String boardName;
 
     private Builder(String kind, String title) {
       this.kind = kind;
@@ -311,7 +325,8 @@ public record AppLinkCard(
           audience,
           folderCount,
           fileCount,
-          sharedBy);
+          sharedBy,
+          boardName);
     }
   }
 }

@@ -187,6 +187,7 @@ public class BoardService {
         row.departmentName(),
         row.writePolicy(),
         row.commentsEnabled(),
+        row.listLayout(),
         row.canManage(),
         row.canWrite(),
         row.muted(),

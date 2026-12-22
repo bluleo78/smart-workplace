@@ -15,6 +15,7 @@ public record BoardDetail(
     String departmentName,
     String writePolicy,
     boolean commentsEnabled,
+    String listLayout,
     boolean canManage,
     boolean canWrite,
     boolean muted,

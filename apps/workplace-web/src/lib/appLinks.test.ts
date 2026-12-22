@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shareCardDrivePath } from '@/api/appLinks'
 import { driveFolderPath } from '@/lib/appUrl'
 
-import { appLinksOf, cardUrls, currentAppHosts, parseAppLink, setPublicAppHost, visibleAppLinks, withoutMarkdownCode } from './appLinks'
+import { appLinksOf, appLinkTarget, cardUrls, currentAppHosts, parseAppLink, setPublicAppHost, visibleAppLinks, withoutMarkdownCode } from './appLinks'
 
 // 서버 LinkPreviewDispatcherTest 와 함께 읽는 앱 카드 주소 사례 표(WP-1165) — 두 쪽 경로 문법·자릿수 상한이 어긋나면 한쪽이 실패한다.
 const SHARED_TABLE = JSON.parse(
@@ -127,6 +127,20 @@ describe('parseAppLink', () => {
     ['URL 이 아님', 'works.example.com/projects/WP/issues/1'],
   ])('%s 은(는) 앱 링크가 아니다', (_name, href) => {
     expect(parseAppLink(href, HOST)).toBeNull()
+  })
+})
+
+describe('게시판 글 링크(WP-3168)', () => {
+  it('글 주소는 글 id 를 읽고 이동 경로에는 쿼리·조각을 남기지 않는다', () => {
+    expect(parseAppLink('https://works.example.com/board/posts/12?from=chat#top', HOST)).toEqual({
+      kind: 'BOARD_POST', to: '/board/posts/12', postId: 12,
+    })
+  })
+
+  it('수정 화면 주소는 카드가 아니고, 같은 글은 카드 하나다', () => {
+    expect(parseAppLink('https://works.example.com/board/posts/12/edit', HOST)).toBeNull()
+    const body = 'https://works.example.com/board/posts/12 https://works.example.com/board/posts/12?a=1'
+    expect(appLinksOf(body, HOST).map((l) => appLinkTarget(l))).toEqual(['BOARD_POST:12'])
   })
 })
 

@@ -30,6 +30,35 @@ for (const width of [1440, 390]) {
   })
 }
 
+/** 끊을 자리(공백·/·-)가 없는 긴 주소 — 줄바꿈 규칙이 없으면 한 줄로 삐져나간다. */
+const LONG_URL = `https://example.com/${'a'.repeat(600)}`
+
+for (const [width, columns] of [[1440, 3], [390, 1]]) {
+  test.describe(`${width} 폭 카드 게시판`, () => {
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test(`카드는 ${columns}열이고, 요약의 긴 주소는 카드 안에서 줄바꿈된다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+      await stubBoard(page, { listLayout: 'CARD', summary: LONG_URL })
+      await page.goto('/board/1')
+      const summary = page.getByText(LONG_URL)
+      await expect(summary).toBeVisible()
+
+      const cards = page.getByRole('list', { name: '게시글 목록' }).getByRole('listitem')
+      await expect(cards).toHaveCount(3)
+      const lefts = await cards.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)))
+      expect(new Set(lefts).size).toBe(columns)
+
+      // 카드가 넘침을 가려 버리므로 문서가 아니라 요약 칸 자체를 잰다.
+      const size = await summary.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }))
+      expect(size.sw).toBeLessThanOrEqual(size.cw)
+      // 두 줄을 넘겨 접혀야 말줄임이 붙는다.
+      expect(size.sh).toBeGreaterThan(size.ch)
+      await expectNoHorizontalOverflow(page)
+      await page.screenshot({ path: `test-results/tc/board/card-long-url-${width}.png` })
+    })
+  })
+}
+
 /** 저장이 늦게 거절되는 쓰기 화면. 돌려주는 함수를 부르면 500 으로 답한다. */
 async function stubRejectedSave(page: Page) {
   let release = () => {}

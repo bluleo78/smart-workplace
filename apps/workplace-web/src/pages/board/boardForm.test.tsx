@@ -91,6 +91,7 @@ const basePayload = {
   writePolicy: 'ALL',
   commentsEnabled: true,
   adminUserIds: [1],
+  listLayout: 'TABLE',
 }
 
 describe('게시판 만들기', () => {
@@ -127,6 +128,16 @@ describe('게시판 만들기', () => {
     await submit(user)
     await screen.findByText('다른 화면')
     expect(sent).toEqual([{ ...basePayload, scope: 'MEMBERS', memberUserIds: [5], memberGroupIds: [10] }])
+  })
+
+  test('목록 모양은 기본이 표이고, 카드를 고르면 그대로 보낸다', async () => {
+    const { user, sent } = await openCreate()
+    const group = screen.getByRole('radiogroup', { name: '목록 모양' })
+    expect(within(group).getByRole('radio', { name: '표' })).toBeChecked()
+    await user.click(within(group).getByRole('radio', { name: '카드' }))
+    await submit(user)
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ ...basePayload, listLayout: 'CARD' }])
   })
 
   test('내 그룹은 구성원을 한 명씩 더하고 외부 연락처는 뺀다', async () => {
@@ -291,6 +302,14 @@ describe('게시판 설정', () => {
       { ...basePayload, scope: 'MEMBERS', memberUserIds: [4], memberGroupIds: [10], adminUserIds: [2], version: 3 },
     ])
     expect(location()).toBe('/board/3')
+  })
+
+  test('설정 화면은 지금 목록 모양을 고른 채로 열고 그대로 보낸다', async () => {
+    const { user, saved } = await openSettings(createBoardDetail({ ...managed, listLayout: 'CARD' }))
+    expect(screen.getByRole('radio', { name: '카드' })).toBeChecked()
+    await submit(user, '저장')
+    await screen.findByText('다른 화면')
+    expect(saved).toEqual([{ ...basePayload, adminUserIds: [2], version: 3, listLayout: 'CARD' }])
   })
 
   test('409 면 입력을 두고 새로 불러오기를 권한다 — 불러오면 최신 값·version 으로 다시 채운다', async () => {
