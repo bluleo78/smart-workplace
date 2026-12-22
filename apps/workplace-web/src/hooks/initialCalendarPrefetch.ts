@@ -24,6 +24,8 @@ export function resetInitialCalendarPrefetchForTest(): void {
  * 첫 주소가 /calendar(끝 슬래시 허용)면 tags·events·holidays 를 페이지와 같은 쿼리 키로 미리 요청한다 — 문서당 한 번.
  * 보기·기준일은 페이지의 초기값과 같게 계산한다(저장된 마지막 보기 → 기본 보기, 기준일은 오늘).
  * 모바일 목록 보기는 본문 events 조회가 꺼져 있어 events 를 보내지 않는다.
+ * 딥링크 쿼리(?eventId·new 등)는 읽지 않는다 — 페이지가 늘 오늘·첫 보기로 마운트해 이 범위를 먼저 조회하므로(날짜 이동은 일정 단건 조회 뒤)
+ * 미리 받은 요청이 그대로 쓰인다(WP-3215).
  */
 export function startInitialCalendarPrefetch(
   queryClient: QueryClient,
