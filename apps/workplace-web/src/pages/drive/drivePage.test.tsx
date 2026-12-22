@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
+import { driveKeys } from '@/hooks/queries/driveKeys'
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
 import { formatFileSize } from '@/lib/formatters'
 import { DrivePage } from '@/pages/drive/DrivePage'
@@ -1203,6 +1204,26 @@ describe('휴지통', () => {
     expect(restored).toBe(true)
   })
 
+  // WP-3258: 휴지통 구역 머리는 level 2 헤딩이어야 화면 낭독기의 제목 이동으로 찾을 수 있다 — 개수도 비운 뒤 값을 따라간다.
+  test('휴지통 구역 머리는 level 2 헤딩이고 비우면 개수가 0 이 된다', async () => {
+    let emptied = false
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json(emptied ? { items: [] } : makeTrashList())),
+        http.delete(`${API}/spaces/${SPACE_ID}/trash`, () => {
+          emptied = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    expect(await within(trash).findByRole('heading', { level: 2, name: '휴지통 (1)' })).toBeInTheDocument()
+    await user.click(within(trash).getByTestId('empty-trash'))
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    expect(await within(trash).findByRole('heading', { level: 2, name: '휴지통 (0)' })).toBeInTheDocument()
+  })
+
   // WP-2868: 복원은 확인 창 없이 행 버튼에서 바로 일어나 행이 즉시 제거돼 초점이 body 로 떨어진다 —
   // 완료를 상태 영역(토스트)에 문장으로 알리고 목록 영역으로 초점을 되돌린다(이동·복사와 같은 결).
   test('복원 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
@@ -1358,6 +1379,43 @@ describe('휴지통', () => {
     expect(within(trash).getByText('memo.txt')).toBeInTheDocument()
     // WP-2868: 실패는 오류 토스트만 — 완료 문구는 성공 분기에서만 뜬다.
     expect(screen.queryByText(/복원했습니다/)).toBeNull()
+  })
+
+  // WP-3258: 휴지통 화면은 탭 제목과 숨은 h1 이 휴지통임을 알린다 — 폴더 보기와 같으면 화면 낭독기·탭 목록에서 구분되지 않는다.
+  const expectHeading = (h1: string, title: string) =>
+    waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName(h1)
+      expect(document.title).toBe(title)
+    })
+
+  test('휴지통 뷰에서는 탭 제목·h1 이 휴지통을 알리고, 돌아가면 원래대로', async () => {
+    const { user } = await openDrive({ folders: [], files: [] }, { handlers: [trashHandler] })
+    await expectHeading('드라이브 — 팀 공간', '팀 공간 · 드라이브 · Gen:iA Works')
+    await user.click(screen.getByTestId('trash-toggle'))
+    await screen.findByTestId('trash-view')
+    await expectHeading('드라이브 — 팀 공간 휴지통', '휴지통 · 팀 공간 · 드라이브 · Gen:iA Works')
+    await user.click(screen.getByTestId('trash-toggle'))
+    await expectHeading('드라이브 — 팀 공간', '팀 공간 · 드라이브 · Gen:iA Works')
+  })
+
+  test('?view=trash 직접 진입도 탭 제목·h1 이 휴지통을 알린다', async () => {
+    await openDrive({ folders: [], files: [] }, { search: '?view=trash', handlers: [trashHandler] })
+    await screen.findByTestId('trash-view')
+    await expectHeading('드라이브 — 팀 공간 휴지통', '휴지통 · 팀 공간 · 드라이브 · Gen:iA Works')
+  })
+
+  // 조회가 실패하면 화면은 폴더 보기 그대로라 제목도 공간 것이어야 한다.
+  test('직접 진입에서 휴지통 조회가 500 이면 h1·title 은 공간 것 그대로', async () => {
+    const { queryClient } = await openDrive({ folders: [], files: [] }, {
+      search: '?view=trash',
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json({ status: 500, message: '휴지통을 불러오지 못했습니다.' }, { status: 500 })),
+      ],
+    })
+    // 실패가 화면에 반영된 뒤를 본다 — 조회 중 화면에서 통과하지 않게.
+    await waitFor(() => expect(queryClient.getQueryState(driveKeys.trash(SPACE_ID))?.status).toBe('error'))
+    await expectHeading('드라이브 — 팀 공간', '팀 공간 · 드라이브 · Gen:iA Works')
+    expect(screen.queryByTestId('trash-view')).toBeNull()
   })
 })
 

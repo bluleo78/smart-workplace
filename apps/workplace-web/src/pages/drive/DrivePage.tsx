@@ -219,8 +219,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const space = spaceQuery.data ?? null
   // 이동·복사 창 첫 경로 이름 — 지금 보고 있는 공간(개인은 「내 드라이브」). 공간을 아직 모르면 창이 예전 「루트」로 보인다.
   const pickerRootLabel = space ? spaceDisplayName(space) : undefined
-  // 탭 제목 — 「{공간} · 드라이브」(WP-814).
-  useDocumentTitle([space?.name, '드라이브'])
   // WP-602: 팀 공간 VIEWER — 쓰기 버튼(새 폴더·업로드·이동·삭제·공유 링크 등)을 감추고 읽기 동작만 둔다. 눌러도 서버가 403 이다.
   const readOnlyRole = isDriveViewer(space)
   // WP-529: 없는 공간·멤버가 아닌 공간(서버는 존재 은닉으로 404, 역할 미달 403)·숫자가 아닌 주소 — 빈 폴더 + 켜진 업로드로 보이면 안 된다.
@@ -284,6 +282,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const trashOpen = trashParam.value === 'trash'
   const trashQuery = useDriveTrash(validSid, trashOpen)
   const trash: DriveTrashItem[] | null = trashOpen && trashQuery.data ? trashQuery.data.items : null
+  // 탭 제목 — 「{공간} · 드라이브」(WP-814), 휴지통 화면은 「휴지통 · {공간} · 드라이브」(WP-3258).
+  // 공간 이름을 남겨 두는 것은 여러 공간의 휴지통 탭과 채널 서랍의 채널 구분을 위해서다.
+  // trashOpen 이 아니라 trash 를 본다 — 조회 전·실패 시 화면은 아직 폴더 보기라 제목도 거기에 맞춘다.
+  useDocumentTitle([trash != null ? '휴지통' : null, space?.name, '드라이브'])
+  // 숨은 h1 의 위치 부분 — 「{공간}」, 휴지통 화면은 「{공간} 휴지통」(WP-3258).
+  const srSuffix = [space?.name, trash != null && '휴지통'].filter(Boolean).join(' ')
   // 폴더를 보고 있는지 — 휴지통 화면이 아니다. 경로 줄·거르기·만들기·놓기가 이 값 하나를 본다.
   const browsing = trash == null
   // 새 폴더·업로드·파일 놓기는 폴더 보기에서만 — 휴지통 화면에선 만든 항목이 보이지 않는 지금 폴더에 알림 없이 생겼다(WP-1082, WP-1101).
@@ -1313,7 +1317,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         onMove={(dragged, target) => void onDragMove(dragged, target)}
       >
       <Page.Header
-        srTitle={space?.name ? `드라이브 — ${space.name}` : '드라이브'}
+        // 휴지통 화면은 숨은 h1 도 휴지통을 알린다(WP-3258) — 탭 제목과 같은 판정(trash).
+        srTitle={srSuffix ? `드라이브 — ${srSuffix}` : '드라이브'}
         // 데스크톱 풀페이지는 경로를 제목 자리에(§B-1 「위치」, WP-979). 모바일·채널 서랍은 아래 경로 줄을 쓴다.
         leadingGrow={headerPath}
         leading={headerPath ? <Breadcrumb items={pathItems} renderItem={renderPathItem} aria-label="폴더 경로" data-testid="drive-breadcrumb" /> : undefined}
@@ -1490,7 +1495,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         {trash != null ? (
           <div data-testid="trash-view">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">휴지통 ({trash.length})</span>
+              {/* 구역 머리는 level 2 헤딩 — 화면 낭독기의 제목 이동으로 찾게 한다(WP-3258). 전역 h2 스타일은 없어(preflight 초기화) 모양은 className 그대로다. */}
+              <h2 className="text-sm text-muted-foreground">휴지통 ({trash.length})</h2>
               {/* 휴지통 비우기는 EDITOR 이상(WP-602) — VIEWER 는 감추고, 보관 공간(편집자)은 보이되 막는다(WP-582). */}
               {trash.length > 0 && !readOnlyRole && (
                 <button
