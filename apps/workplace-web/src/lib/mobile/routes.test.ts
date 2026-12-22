@@ -83,6 +83,11 @@ describe('resolveBackTarget', () => {
   it('설정 목록 딥링크는 앱 목록으로', () => expect(resolveBackTarget('/settings', 0)).toBe('/apps'))
   it('idx 가 없으면 모듈 루트', () => expect(resolveBackTarget('/me/tasks/assigned', undefined)).toBe('/tasks'))
   it('알림 딥링크는 홈으로', () => expect(resolveBackTarget('/notifications', 0)).toBe('/'))
+  // 결재 문서(WP-3194 리뷰 후속) — 이력 없이 연 문서는 ?box= 로 온 함으로, 모르는 함·없으면 결재 대기로.
+  it('결재 문서 딥링크는 ?box= 의 함으로', () => expect(resolveBackTarget('/approval/documents/9', 0, '?box=my-drafts')).toBe('/approval/my-drafts'))
+  it('결재 문서 ?box= 가 모르는 함이면 결재 대기', () => expect(resolveBackTarget('/approval/documents/9', 0, '?box=nope')).toBe('/approval/pending'))
+  it('결재 문서 ?box= 가 없으면 결재 대기', () => expect(resolveBackTarget('/approval/documents/9', 0)).toBe('/approval/pending'))
+  it('결재 문서도 앱 안 이력이 있으면 -1', () => expect(resolveBackTarget('/approval/documents/9', 2, '?box=my-drafts')).toBe(-1))
 })
 
 describe('norm', () => {

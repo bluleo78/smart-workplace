@@ -42,5 +42,8 @@ export function boxFromSlug(slug: string | undefined): BoxDef | null {
 
 export const boxPath = (slug: string) => `/approval/${slug}`
 
+/** 문서에서 돌아갈 함 주소 — 주소의 ?box= 가 아는 함이면 그 함, 모르거나 없으면 결재 대기. 데스크톱 돌아가기와 모바일 ‹ 가 같은 곳으로 가게 한곳에 둔다. */
+export const boxBackPath = (slug: string | null | undefined) => boxPath(boxFromSlug(slug ?? undefined)?.slug ?? 'pending')
+
 /** 문서 주소 — 어느 함에서 왔는지 box 쿼리로 실어 돌아갈 곳을 안다. */
 export const documentPath = (id: number, slug?: string) => `/approval/documents/${id}${slug ? `?box=${slug}` : ''}`

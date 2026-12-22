@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 결재 문서 화면(WP-3194) — 결재란 칸·칸 값·이력·처리 단추와 요청 본문·이동·실패.
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
@@ -211,6 +211,26 @@ describe('결재 문서 화면', () => {
     await user.click(within(dialog).getByRole('button', { name: '회수' }))
     await screen.findByText('회수했습니다')
     expect(list[0].body).toEqual({ version: 3 })
+  })
+
+  // 리뷰 후속(WP-3194) — 확인 창의 열림을 따로 둔 뒤에도 취소는 요청 없이 닫고, 다시 누르면 같은 글로 다시 연다.
+  test('회수 확인 창은 취소하면 요청 없이 닫히고 다시 누르면 다시 열린다', async () => {
+    const { list, rec } = bodies()
+    const { user } = renderScreen(ui, {
+      path: '/approval/documents/3',
+      handlers: [
+        getDoc(myTurn({ myActions: ['APPROVE', 'WITHDRAW'] })),
+        members,
+        http.post('/api/v1/approval/documents/3/withdraw', async (c) => { await rec('POST')(c); return HttpResponse.json(myTurn()) }),
+      ],
+    })
+    await screen.findByRole('heading', { level: 1 })
+    await user.click(screen.getByRole('button', { name: '회수' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(list).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: '회수' }))
+    expect(within(await screen.findByRole('alertdialog')).getByText('문서를 회수할까요?')).toBeInTheDocument()
   })
 
   test('재기안은 새 문서의 임시 저장함 주소로 간다', async () => {
