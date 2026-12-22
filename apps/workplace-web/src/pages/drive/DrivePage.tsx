@@ -1212,6 +1212,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // #799: 이름/크기/수정일 컬럼 헤더 — 탐색 목적 목록(공간 파일 목록)에만 적용.
   // 정렬 기능이 없으므로(스코프 밖) 순수 레이블 <span>만 사용 — 버튼/클릭 어포던스 금지.
+  // 행의 값에는 DriveListRows 의 ColumnValue 가 같은 열 이름을 sr-only 로 붙인다 — 문구를 바꾸면 함께 바꾼다(WP-3160).
   function renderColumnHeader() {
     return (
       <div

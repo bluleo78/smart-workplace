@@ -15,6 +15,7 @@ import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
+import { formatFileSize } from '@/lib/formatters'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
@@ -78,6 +79,32 @@ describe('목록 열', () => {
     const fileRow = await rowOf('2026년_3분기_실적보고서.pdf')
     expect(within(fileRow).getByText('15.0 MB')).toBeInTheDocument()
     expect(within(fileRow).getByText('2026-08-21')).toBeInTheDocument()
+  })
+
+  // WP-3160: 크기·수정일 값은 화면낭독기에 열 이름과 함께 읽힌다(SC 1.3.1) — 문구는 보이는 머리글과 같아야 한다.
+  test('파일 행의 크기·수정일 값에 머리글과 같은 열 이름이 붙는다(0바이트도), 이름 단추의 접근 이름은 그대로', async () => {
+    const file = createFile({ id: 20, name: 'memo.txt', sizeBytes: 15_728_640, updatedAt: '2026-08-21T03:15:00Z' })
+    const empty = createFile({ id: 21, name: 'empty.txt', sizeBytes: 0, updatedAt: '2026-08-22T03:15:00Z' })
+    await openDrive({ folders: [], files: [file, empty] })
+    const [, , , size, updated] = [...screen.getByTestId('drive-column-header').children].map((c) => c.textContent)
+    const row = await rowOf('memo.txt')
+    expect(within(row).getByText('15.0 MB')).toHaveTextContent(`${size} 15.0 MB`)
+    expect(within(row).getByText('2026-08-21')).toHaveTextContent(`${updated} 2026-08-21`)
+    expect(within(row).getByText(size!)).toHaveClass('sr-only')
+    expect(within(row).getByText(updated!)).toHaveClass('sr-only')
+    expect(within(row).getByRole('button', { name: 'memo.txt' })).toBeInTheDocument()
+    expect(within(await rowOf('empty.txt')).getByText(formatFileSize(0))).toHaveTextContent(`${size} ${formatFileSize(0)}`)
+  })
+
+  // WP-3160: 폴더의 「—」는 화면낭독기에 기호가 아니라 「크기 없음」으로 읽힌다.
+  test('폴더 행은 「크기 없음」과 「수정일 …」로 읽히고, 보이는 「—」는 낭독에서 빠진다', async () => {
+    await openDrive({ folders: [createFolder({ id: 10, name: '문서함', updatedAt: '2026-03-05T00:00:00Z' })], files: [] })
+    const row = await rowOf('문서함')
+    const dash = within(row).getByText('—')
+    expect(dash).toHaveAttribute('aria-hidden', 'true')
+    expect(dash.parentElement).toHaveTextContent('크기 없음')
+    expect(within(row).getByText('없음')).toHaveClass('sr-only')
+    expect(within(row).getByText('2026-03-05')).toHaveTextContent('수정일 2026-03-05')
   })
 })
 

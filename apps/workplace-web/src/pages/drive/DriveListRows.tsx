@@ -2,7 +2,7 @@
 // 행 = 껍데기(DrivePressRow·체크박스·선택 클래스·도착 강조; 선택·강조 props 를 받는다) + 메모된 본문(아이콘/썸네일·이름 단추·메타·별·배지·크기·수정일·작업 묶음).
 // 선택·전체 선택·해제 때는 껍데기만 다시 그리고, 무거운 본문(썸네일·hover 묶음의 Radix 메뉴 루트)은 다시 그리지 않는다 — 파일 600건에서 체크 한 번이 1.5초 가까이 막히던 것을 푼다.
 import { Folder, MoreVertical, Star } from 'lucide-react'
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { TOUCH_ROW_TRIGGER, TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
@@ -202,6 +202,17 @@ function RowActions({ env, target }: { env: DriveRowEnv; target: RowTarget }) {
   return <HoverActions target={target} actions={actions} />
 }
 
+// WP-3160: 크기·수정일 칸 — 보이는 값 앞에 열 이름을 sr-only 로 붙여 화면낭독기가 「크기 82 B」로 읽게 한다(SC 1.3.1).
+// label 은 DrivePage 의 열 머리글과 같은 문구. relative 는 sr-only(absolute)를 칸 안에 가둔다.
+function ColumnValue({ label, className, children }: { label: string; className: string; children: ReactNode }) {
+  return (
+    <span className={cn('relative shrink-0 text-right text-xs text-muted-foreground max-lg:hidden', className)}>
+      <span className="sr-only">{label} </span>
+      {children}
+    </span>
+  )
+}
+
 /** 폴더 행 본문 — 선택·강조와 무관한 props(folder·env)만 받아, 선택이 바뀌어도 다시 그리지 않는다(WP-2880). */
 const FolderRowBody = memo(function FolderRowBody({ folder: f, env }: { folder: DriveFolder; env: DriveRowEnv }) {
   return (
@@ -218,11 +229,12 @@ const FolderRowBody = memo(function FolderRowBody({ folder: f, env }: { folder: 
         <MetaLine isMobile={env.isMobile} folderPath="폴더" sizeBytes={null} updatedAt={f.updatedAt} />
       </button>
       {f.starred && <StarredMark testId={`drive-row-starred-folder-${f.id}`} />}
-      {/* #799: 폴더 행 — 크기 없음, 수정일만 표시. */}
-      <span className="w-20 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">—</span>
-      <span className="w-24 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-        {formatDateOnly(f.updatedAt)}
-      </span>
+      {/* #799: 폴더 행 — 크기 없음, 수정일만 표시. 「—」는 보이기만 하고 낭독은 「크기 없음」(WP-3160). */}
+      <ColumnValue label="크기" className="w-20">
+        <span className="sr-only">없음</span>
+        <span aria-hidden="true">—</span>
+      </ColumnValue>
+      <ColumnValue label="수정일" className="w-24">{formatDateOnly(f.updatedAt)}</ColumnValue>
       <RowActions env={env} target={{ kind: 'folder', item: f }} />
     </>
   )
@@ -264,12 +276,8 @@ const FileRowBody = memo(function FileRowBody({ file: f, env }: { file: DriveFil
         </span>
       )}
       {/* #799: 3열 — 크기/수정일. 모바일은 이름 아래 둘째 줄로 대신한다. */}
-      <span className="w-20 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-        {formatFileSize(f.sizeBytes)}
-      </span>
-      <span className="w-24 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-        {formatDateOnly(f.updatedAt)}
-      </span>
+      <ColumnValue label="크기" className="w-20">{formatFileSize(f.sizeBytes)}</ColumnValue>
+      <ColumnValue label="수정일" className="w-24">{formatDateOnly(f.updatedAt)}</ColumnValue>
       <RowActions env={env} target={{ kind: 'file', item: f }} />
     </>
   )
