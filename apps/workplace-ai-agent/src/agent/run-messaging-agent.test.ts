@@ -173,7 +173,7 @@ describe('runMessagingAgent', () => {
     });
     await runMessagingAgent(env, d);
     const runCall = vi.mocked(streamSpy).mock.calls[0][0] as { model?: string };
-    expect(runCall.model).toBe('claude-sonnet-5-5');
+    expect(runCall.model).toBe('sonnet');
   });
 });
 
@@ -420,7 +420,7 @@ describe('runMessagingAgent 답장 없이 끝날 때 대신 답하기 (WP-1489)'
     expect(fields).toMatchObject({
       channelId: 42,
       agentId: 99,
-      model: 'claude-sonnet-5-5',
+      model: 'sonnet',
       outcome: 'ok',
       toolCalls: 1,
       tools: { list_channel_messages: 1 },

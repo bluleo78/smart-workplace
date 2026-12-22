@@ -94,7 +94,7 @@ describe('resolveSuggestionModel — 자동 모델은 API 가 정해 싣는다(�
   it('추천 전용 기본값·env 를 두지 않는다 — 둘 다 없으면 일반 기본 모델(타입 안전망)', () => {
     process.env.WORKPLACE_AI_SUGGESTION_MODEL = 'claude-haiku-9';
     try {
-      expect(resolveSuggestionModel(null, { ...anthropic, model: null })).toBe('claude-sonnet-5-5');
+      expect(resolveSuggestionModel(null, { ...anthropic, model: null })).toBe('sonnet');
     } finally {
       delete process.env.WORKPLACE_AI_SUGGESTION_MODEL;
     }

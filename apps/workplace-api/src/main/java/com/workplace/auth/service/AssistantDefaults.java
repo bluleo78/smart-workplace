@@ -4,7 +4,8 @@ package com.workplace.auth.service;
 public final class AssistantDefaults {
   private AssistantDefaults() {}
 
-  public static final String MODEL = "claude-sonnet-5-5";
+  /** 별칭 — 새 모델이 나와도 SDK 가 최신 sonnet 으로 푼다(WP-3207). */
+  public static final String MODEL = "sonnet";
 
   /**
    * 생각의 깊이 기본값 — DEFAULT 는 「설정 안 함」(모델 기본 추론 노력, ai-agent 가 effort·variant 를 싣지 않음). 값 집합은 DEFAULT

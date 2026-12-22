@@ -245,9 +245,13 @@ public class AssistantModelsController {
   /** workspaceId 는 연결·계정에 저장된 Anthropic 워크스페이스 ID(WP-1496, 선택) — 없으면 null. */
   private List<ModelOption> anthropicModels(String token, String workspaceId, String savedModel) {
     try {
+      // 실시간 목록에는 그 계열 모델이 있는 별칭만 붙는다 — 계열이 없어 빠진 별칭을 저장해 둔 경우는 withSavedModel 이 별칭 이름으로 맨 앞에
+      // 되살린다(WP-3207). 폴백 ANTHROPIC 은 별칭을 이미 포함한다.
       return token == null
           ? AssistantModels.ANTHROPIC
-          : withSavedModel(modelsClient.listAnthropicModels(token, workspaceId), savedModel);
+          : withSavedModel(
+              AssistantModels.withAliases(modelsClient.listAnthropicModels(token, workspaceId)),
+              savedModel);
     } catch (AssistantModelsProbeException e) {
       log.warn("Anthropic 모델 실시간 조회 실패 — 정적 목록으로 폴백");
       return withSavedModel(AssistantModels.ANTHROPIC, savedModel);
@@ -255,14 +259,18 @@ public class AssistantModelsController {
   }
 
   /**
-   * 저장된 모델이 목록에 없으면 맨 앞에 덧붙인다. 별칭(claude-haiku-4-5)·폴백 목록 밖 모델을 고른 경우에도 드롭다운이 현재 값을 빈칸으로 표시하지 않게 하기
-   * 위함.
+   * 저장된 모델이 목록에 없으면 맨 앞에 덧붙인다. 별칭(opus·sonnet, WP-3207)·폴백 목록 밖 모델을 고른 경우에도 드롭다운이 현재 값을 빈칸으로 표시하지
+   * 않게 하기 위함. 저장값이 별칭이면 id 대신 별칭 표시명(「Opus(최신)」 등)으로 보인다.
    */
   private static List<ModelOption> withSavedModel(List<ModelOption> models, String saved) {
     if (saved == null || saved.isBlank() || models.stream().anyMatch(m -> m.id().equals(saved))) {
       return models;
     }
-    return Stream.concat(Stream.of(new ModelOption(saved, saved)), models.stream()).toList();
+    return Stream.concat(
+            Stream.of(
+                AssistantModels.aliasOption(saved).orElseGet(() -> new ModelOption(saved, saved))),
+            models.stream())
+        .toList();
   }
 
   /**
