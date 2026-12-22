@@ -1,5 +1,6 @@
 package com.workplace.platform.repository;
 
+import static com.workplace.jooq.Tables.APPROVAL_FORM;
 import static com.workplace.jooq.Tables.ISSUE_RELATION_TYPE;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.PERMISSION;
@@ -12,6 +13,7 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.jooq.impl.DSL.select;
 import static org.jooq.impl.DSL.val;
 
+import com.workplace.approval.domain.ApprovalFormBuiltIns;
 import com.workplace.global.tenant.DefaultTenant;
 import com.workplace.issue.domain.IssueRelationBuiltIns;
 import com.workplace.platform.dto.TenantDetailResponse;
@@ -24,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.JSONB;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -151,6 +154,23 @@ public class PlatformTenantRepository {
           .set(ISSUE_RELATION_TYPE.INWARD_LABEL, b.inwardLabel())
           .set(ISSUE_RELATION_TYPE.EXTERNAL_ONLY, b.externalOnly())
           .set(ISSUE_RELATION_TYPE.SORT_ORDER, b.sortOrder())
+          .execute();
+    }
+  }
+
+  /**
+   * 현재 GUC 테넌트에 결재 기본 양식({@link ApprovalFormBuiltIns#ALL})을 넣는다(WP-3189). tenant_id 는 DEFAULT(GUC)로
+   * 채워진다 — 호출 전에 {@link #setTenantGuc} 로 신규 테넌트를 설정해야 한다. V416 마이그레이션이 기존 테넌트에 넣는 값과 같다.
+   */
+  public void insertBuiltInApprovalForms() {
+    for (ApprovalFormBuiltIns.BuiltIn b : ApprovalFormBuiltIns.ALL) {
+      dsl.insertInto(APPROVAL_FORM)
+          .set(APPROVAL_FORM.BUILT_IN_CODE, b.code())
+          .set(APPROVAL_FORM.NAME, b.name())
+          .set(APPROVAL_FORM.DESCRIPTION, b.description())
+          .set(APPROVAL_FORM.BODY_TEMPLATE, b.bodyTemplate())
+          .set(APPROVAL_FORM.FIELDS, JSONB.jsonb(b.fieldsJson()))
+          .set(APPROVAL_FORM.SORT_ORDER, b.sortOrder())
           .execute();
     }
   }

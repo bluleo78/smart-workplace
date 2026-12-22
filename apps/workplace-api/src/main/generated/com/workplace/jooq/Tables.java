@@ -34,6 +34,7 @@ import com.workplace.jooq.tables.AiMemory;
 import com.workplace.jooq.tables.AiMemoryChange;
 import com.workplace.jooq.tables.AiMemoryForgotten;
 import com.workplace.jooq.tables.AiRun;
+import com.workplace.jooq.tables.ApprovalForm;
 import com.workplace.jooq.tables.AssistantConfig;
 import com.workplace.jooq.tables.AssistantLimitWait;
 import com.workplace.jooq.tables.AssistantLoginNotice;
@@ -383,6 +384,11 @@ public class Tables {
      * AI 처리 기록 — 처리 ID(run_id) 하나당 한 행
      */
     public static final AiRun AI_RUN = AiRun.AI_RUN;
+
+    /**
+     * 결재 양식 — 관리자가 칸·기본 결재선을 정의, 구성원이 기안할 때 고른다(WP-3189)
+     */
+    public static final ApprovalForm APPROVAL_FORM = ApprovalForm.APPROVAL_FORM;
 
     /**
      * The table <code>public.assistant_config</code>.

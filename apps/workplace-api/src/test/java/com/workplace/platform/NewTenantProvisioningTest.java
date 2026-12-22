@@ -12,6 +12,7 @@ import com.workplace.platform.dto.TenantDetailResponse;
 import com.workplace.platform.service.PlatformTenantService;
 import com.workplace.support.IntegrationTestBase;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -191,7 +192,12 @@ class NewTenantProvisioningTest extends IntegrationTestBase {
     // 재실행해도 중복 INSERT(PK 충돌) 없이 같은 결과여야 한다.
     dsl.execute(script);
 
-    assertThat(roleCodes(tenantId, "USER")).isEqualTo(roleCodes(1L, "USER"));
+    // approval:use(WP-3189)는 V139 이후 V416 이 부여하는 권한이라 V139 보충 대상이 아니다 — 양쪽에서 빼고 비교한다.
+    Set<String> backfilled = new HashSet<>(roleCodes(tenantId, "USER"));
+    Set<String> tenant1 = new HashSet<>(roleCodes(1L, "USER"));
+    backfilled.remove("approval:use");
+    tenant1.remove("approval:use");
+    assertThat(backfilled).isEqualTo(tenant1);
   }
 
   @Test
