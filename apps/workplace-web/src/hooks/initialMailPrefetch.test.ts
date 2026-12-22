@@ -27,8 +27,15 @@ beforeEach(() => {
   sessionStorage.clear()
 })
 
-/** 실행부 동적 import 는 전체 실행의 부하 속에서 1초(기본)를 넘길 수 있다 — 늦으면 요청이 다음 테스트로 새어 두 테스트가 함께 깨진다. */
+/**
+ * 실행부 동적 import 는 전체 실행의 부하 속에서 몇 초가 걸릴 수 있다 — 늦으면 요청이 다음 테스트로 새어 두 테스트가 함께 깨진다.
+ * 그래서 (1) 실행부를 beforeAll 에서 한 번 미리 불러 두고, (2) 끝 promise 를 돌려받는 테스트는 그것을 기다리며, 앱 셸 훅처럼 promise 가
+ * 없는 테스트만 vi.waitFor(WAIT) 로 기다린다. 어느 쪽이든 실행부를 기다리므로 두 describe 모두 시간 제한(node 프로젝트 기본 5초)을
+ * TEST_TIMEOUT 으로 늘린다 — WAIT 는 그보다 짧아야 한다.
+ */
 const WAIT = { timeout: 15_000 }
+const TEST_TIMEOUT = 20_000
+beforeAll(() => import('./initialMailPrefetchRun'), TEST_TIMEOUT)
 
 function newClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -80,12 +87,12 @@ describe('mailPrefetchTarget', () => {
   })
 })
 
-describe('startInitialMailPrefetch', () => {
+describe('startInitialMailPrefetch', { timeout: TEST_TIMEOUT }, () => {
   it('계정·설정·분류 기본·대화 묶기로 목록을 한 번 받고 화면 키에 캐시한다', async () => {
     useHandlers({ listView: 'CONVERSATION' })
     const client = newClient()
-    startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0]).toMatchObject({ folder: 'INBOX', view: 'conversation' })
     expect(messageCalls[0].category).toBeTruthy()
     expect(client.getQueryData(mailMessagesInfiniteQuery(7, 'INBOX', '', false, messageCalls[0].category, false, { folderId: null, flagged: false, view: 'conversation' }).queryKey)).toBeDefined()
@@ -96,8 +103,8 @@ describe('startInitialMailPrefetch', () => {
     // 열림 마크 — hasOpenMark 가 읽는 모양(history.state.usr['historyParam:messageId'] 가 숫자)
     window.history.replaceState({ usr: { 'historyParam:messageId': 1 } }, '', '/mail/7?messageId=3')
     const client = newClient()
-    startInitialMailPrefetch(client, { pathname: '/mail/7', search: '?messageId=3' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(client, { pathname: '/mail/7', search: '?messageId=3' })
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0].category).toBeTruthy()
     const view = resolveMailView(new URLSearchParams('messageId=3'), true, { inAppSelection: true })
     expect(client.getQueryData(screenKey(view))).toBeDefined()
@@ -106,8 +113,8 @@ describe('startInitialMailPrefetch', () => {
   it('messageId 딥링크는 분류가 켜져 있어도 화면과 같은 키(category 없음)로 받는다', async () => {
     useHandlers()
     const client = newClient()
-    startInitialMailPrefetch(client, { pathname: '/mail/7', search: '?messageId=3' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(client, { pathname: '/mail/7', search: '?messageId=3' })
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0]).not.toHaveProperty('category')
     const view = resolveMailView(new URLSearchParams('messageId=3'), true)
     expect(client.getQueryData(screenKey(view))).toBeDefined()
@@ -138,16 +145,16 @@ describe('startInitialMailPrefetch', () => {
   it('설정에 목록 보기가 없으면 한 통씩(view 없음)으로 받는다', async () => {
     useHandlers()
     server.use(http.get(`${API}/mail/settings`, () => HttpResponse.json({ composeMode: 'DOCK' })))
-    startInitialMailPrefetch(newClient(), { pathname: '/mail', search: '' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(newClient(), { pathname: '/mail', search: '' })
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0]).not.toHaveProperty('view')
   })
 
   it('앱 안 선택 여부를 직접 주면 history.state 의 열림 마크를 읽지 않는다', async () => {
     useHandlers()
     window.history.replaceState({ usr: { 'historyParam:messageId': 1 } }, '', '/mail/7?messageId=3')
-    startInitialMailPrefetch(newClient(), { pathname: '/mail/7', search: '?messageId=3' }, false)
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(newClient(), { pathname: '/mail/7', search: '?messageId=3' }, false)
+    expect(messageCalls).toHaveLength(1)
     // 열림 마크가 있어도 false 를 받았으니 딥링크 보기 — category 없음
     expect(messageCalls[0]).not.toHaveProperty('category')
   })
@@ -155,17 +162,18 @@ describe('startInitialMailPrefetch', () => {
   it('주소는 부른 때의 값으로 받는다 — 실행부를 불러오는 사이 바뀌어도 첫 주소의 보기다', async () => {
     useHandlers()
     const loc = { pathname: '/mail/7', search: '?messageId=3' }
-    startInitialMailPrefetch(newClient(), loc)
+    const done = startInitialMailPrefetch(newClient(), loc)
     loc.search = ''
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await done
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0]).not.toHaveProperty('category')
   })
 
   it('분류가 꺼진 계정은 category 없이 받는다', async () => {
     useHandlers({ accounts: [{ id: 7, classificationActive: false }] })
     server.use(http.get(`${API}/mail/accounts/:id/unread-counts`, () => HttpResponse.json({ classificationActive: false })))
-    startInitialMailPrefetch(newClient(), { pathname: '/mail', search: '' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(newClient(), { pathname: '/mail', search: '' })
+    expect(messageCalls).toHaveLength(1)
     expect(messageCalls[0]).not.toHaveProperty('category')
   })
 
@@ -180,9 +188,10 @@ describe('startInitialMailPrefetch', () => {
   it('두 번 불러도 요청은 한 번(문서당 한 번)', async () => {
     useHandlers()
     const client = newClient()
-    startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
-    startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    const first = startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
+    expect(startInitialMailPrefetch(client, { pathname: '/mail', search: '' })).toBeUndefined()
+    await first
+    expect(messageCalls).toHaveLength(1)
     expect(startInitialMailPrefetch(client, { pathname: '/mail', search: '' })).toBeUndefined()
     expect(messageCalls).toHaveLength(1)
   })
@@ -191,8 +200,8 @@ describe('startInitialMailPrefetch', () => {
     useHandlers()
     const client = newClient()
     startInitialMailPrefetch(client, { pathname: '/login', search: '' })
-    startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
-    await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
+    await startInitialMailPrefetch(client, { pathname: '/mail', search: '' })
+    expect(messageCalls).toHaveLength(1)
   })
 
   it('계정 조회가 실패하면 실패 캐시를 남기지 않는다', async () => {
@@ -212,7 +221,7 @@ function renderShellHook(client: QueryClient, tenantId: number | null = 1) {
   return renderHook(() => useInitialMailPrefetch(), { wrapper })
 }
 
-describe('useInitialMailPrefetch (앱 셸 훅)', () => {
+describe('useInitialMailPrefetch (앱 셸 훅)', { timeout: TEST_TIMEOUT }, () => {
   it('메일 밖 주소(/issues)에서 렌더돼도 문서당 한 번을 소비해 나중 메일 호출이 요청하지 않는다', () => {
     useHandlers()
     const client = newClient()
@@ -231,6 +240,8 @@ describe('useInitialMailPrefetch (앱 셸 훅)', () => {
     await vi.waitFor(() => expect(messageCalls).toHaveLength(1), WAIT)
     // 알림 이동은 열림 마크 없는 딥링크라 전체 보기(category 없음)다
     expect(messageCalls[0]).not.toHaveProperty('category')
+    // 훅은 끝 promise 를 버리므로 남은 요청(메일함 등)이 끝날 때까지 기다린다 — 핸들러를 되돌린 뒤 다음 테스트에서 처리 안 된 요청이 되지 않게.
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0), WAIT)
   })
 
   it('다른 테넌트의 알림 목적지면 전체 리로드로 옮겨 가므로 받지 않는다', () => {
