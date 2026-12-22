@@ -6,6 +6,7 @@ import static com.workplace.approval.service.ApprovalSettingService.SEOUL;
 import com.workplace.approval.domain.ApprovalActionRules;
 import com.workplace.approval.domain.ApprovalFieldValues;
 import com.workplace.approval.domain.DocumentStatus;
+import com.workplace.approval.domain.DraftDepartment;
 import com.workplace.approval.domain.FieldType;
 import com.workplace.approval.domain.HistoryAction;
 import com.workplace.approval.domain.StepKind;
@@ -14,6 +15,7 @@ import com.workplace.approval.dto.ApprovalDocument;
 import com.workplace.approval.dto.ApprovalDocument.FormSnapshot;
 import com.workplace.approval.dto.ApprovalDocumentRequest;
 import com.workplace.approval.dto.ApprovalForm;
+import com.workplace.approval.dto.DefaultLineSuggestion;
 import com.workplace.approval.dto.FormField;
 import com.workplace.approval.dto.LineStepInput;
 import com.workplace.approval.exception.ApprovalForbiddenException;
@@ -22,6 +24,7 @@ import com.workplace.approval.exception.ApprovalStateException;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository.DocumentRow;
 import com.workplace.approval.repository.ApprovalFormRepository;
+import com.workplace.approval.repository.ApprovalOrgRepository;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -48,6 +51,7 @@ public class ApprovalDocumentService {
   private final ApprovalDocumentRepository repository;
   private final ApprovalFormService formService;
   private final ApprovalFormRepository formRepository;
+  private final ApprovalOrgRepository orgRepository;
   private final ObjectMapper objectMapper;
   private final ApprovalSettingService settingService;
 
@@ -131,15 +135,10 @@ public class ApprovalDocumentService {
         line(req.line() != null ? req.line() : repository.findLineInputs(id));
     checkLineForSubmit(userId, line);
     // 저장된 기안 부서는 그 뒤 부서를 떠났을 수 있어, 상신 때 내 직접 부서인지 다시 본다 — 아니면 첫 소속(없으면 NULL).
-    Long deptId;
-    if (req.draftDeptId() != null) {
-      deptId = departmentFor(userId, req.draftDeptId(), false);
-    } else if (row.draftDeptId() != null
-        && repository.isDirectDepartment(userId, row.draftDeptId())) {
-      deptId = row.draftDeptId();
-    } else {
-      deptId = repository.firstDepartmentId(userId).orElse(null);
-    }
+    List<Long> mine = myDepartmentIds(userId);
+    Long stored = mine.contains(row.draftDeptId()) ? row.draftDeptId() : null;
+    Long deptId =
+        DraftDepartment.resolve(mine, req.draftDeptId() != null ? req.draftDeptId() : stored, true);
 
     repository.lockVersion(id, req.version());
     repository.updateDraft(
@@ -372,14 +371,15 @@ public class ApprovalDocumentService {
     return raw;
   }
 
-  /** 기안 부서 — 준 값은 내 직접 부서여야 한다(아니면 400). 안 줬으면 만들기에서는 첫 소속, 없으면 null. */
+  /** 기안 부서 — 판정은 {@link DraftDepartment}. */
   private Long departmentFor(long userId, Long requested, boolean defaultToFirst) {
-    if (requested != null) {
-      if (!repository.isDirectDepartment(userId, requested)) {
-        throw new IllegalArgumentException("기안 부서는 내가 속한 부서여야 합니다");
-      }
-      return requested;
-    }
-    return defaultToFirst ? repository.firstDepartmentId(userId).orElse(null) : null;
+    return DraftDepartment.resolve(myDepartmentIds(userId), requested, defaultToFirst);
+  }
+
+  /** 내가 직접 속한 조직도 부서 id — 조직도 순서. */
+  private List<Long> myDepartmentIds(long userId) {
+    return orgRepository.directDepartments(userId).stream()
+        .map(DefaultLineSuggestion.Department::id)
+        .toList();
   }
 }
