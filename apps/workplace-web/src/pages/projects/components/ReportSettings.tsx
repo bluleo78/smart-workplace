@@ -208,12 +208,12 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
       <ReportRow label="템플릿">
         {templatePath ? (
           <>
-            <Link to={templatePath} className="inline-flex items-center gap-0.5 rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+            <Link to={templatePath} className="inline-flex items-center gap-0.5 rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
               {/* 템플릿을 어디로 옮겨도 id 로 따라가므로(WP-1654) 글자는 지금 경로다. 경로가 비면(드문 응답) 기본 이름. */}
               {server.templatePath.length > 0 ? server.templatePath.join(' › ') : '템플릿 › 정기 리포트'}
               <ArrowUpRight className="size-3.5" aria-hidden />
             </Link>
-            <Link to={templatePath} className="rounded-sm text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+            <Link to={templatePath} className="rounded-sm text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
               노트에서 고치기
             </Link>
           </>
@@ -324,7 +324,7 @@ function GenerateNowRow({ projectKey }: { projectKey: string }) {
         {made && !busy && (
           <Link
             to={projectNotePath(projectKey, made.pageId)}
-            className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             {made.title}
           </Link>

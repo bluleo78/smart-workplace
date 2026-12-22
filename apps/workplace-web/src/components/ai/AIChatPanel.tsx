@@ -727,7 +727,7 @@ export function AIChatPanel({
                   type="button"
                   onClick={showSessions}
                   // ::after 로 터치 영역만 44px 이상으로 확장 — 레이아웃 높이는 그대로.
-                  className="relative shrink-0 rounded-sm font-medium after:absolute after:-inset-x-1.5 after:-inset-y-3.5 after:content-[''] text-ai-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="relative shrink-0 rounded-sm font-medium after:absolute after:-inset-x-1.5 after:-inset-y-3.5 after:content-[''] text-ai-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   대화 목록 보기
                 </button>

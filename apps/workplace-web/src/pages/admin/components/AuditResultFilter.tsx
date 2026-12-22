@@ -35,7 +35,7 @@ export function AuditResultFilter({
         <button
           type="button"
           aria-label={`결과 필터: ${label}`}
-          className="border-input focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50 flex h-9 w-[120px] shrink-0 items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
+          className="border-input focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 dark:hover:bg-input/50 flex h-9 w-[120px] shrink-0 items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <span className="line-clamp-1">{label}</span>
           <ChevronDown className="text-muted-foreground size-4 shrink-0 opacity-50" aria-hidden />

@@ -134,7 +134,7 @@ function SheetPanel() {
                 title={current?.title ?? '대화 목록'}
                 data-testid="ai-sheet-session-switcher"
                 aria-label={sessionListLabel('대화 목록', chat.otherActivity)}
-                className="relative flex h-11 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="relative flex h-11 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 대화 목록
                 <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -161,7 +161,7 @@ function SheetPanel() {
               aria-label="새 대화"
               data-testid="ai-sheet-new-session"
               onClick={chat.onNewSession}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Plus className="h-5 w-5" />
             </button>

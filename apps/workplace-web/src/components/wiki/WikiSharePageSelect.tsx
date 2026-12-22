@@ -29,7 +29,7 @@ export function WikiSharePageSelect({
         aria-label="공유된 페이지"
         value={activeId ?? undefined}
         onChange={(e) => onSelect(Number(e.target.value))}
-        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring"
       >
         {flattenShareTree(pages).map((r) => (
           <option key={r.page.id} value={r.page.id}>

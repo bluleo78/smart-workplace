@@ -43,7 +43,7 @@ export function SuggestionList({ heading, items, disabled, onPick, testId, itemT
               className={cn(
                 'flex w-fit max-w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground hover:bg-muted',
                 'pointer-coarse:min-h-11 pointer-coarse:py-3',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
               )}
             >
               <AiIcon aria-hidden className="mt-0.75 h-3.5 w-3.5 shrink-0 text-ai-accent" />

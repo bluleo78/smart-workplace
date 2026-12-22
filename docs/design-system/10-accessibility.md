@@ -42,10 +42,10 @@ UI primitive 는 shadcn/ui (new-york) 로 추가하며, 그 기반은 **Radix UI
 
 ## C. Focus Indicator (포커스 표시)
 
-- **현재(As-Is)**: shadcn 기본값 `focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]` 가 Button / Input / Select / Checkbox / Radio 에 적용된다.
-- Ring 색상: `--ring: oklch(0.55 0.15 264)` (다크: `oklch(0.65 0.2 264)`) — 원색은 배경 대비 3:1 이상. 다만 위 `ring-ring/50` 처럼 알파를 얹은 box-shadow 링은 라이트 배경에서 약 2:1 로 3:1 에 못 미쳐 남은 과제다.
-- 전역 base 레이어에서 `* { outline-ring }` 로 outline 기본 색도 ring 토큰 원색을 따른다. 포커스 윤곽(outline) 색에는 알파를 얹지 않는다(WP-3182 — 3:1 은 focusRingTokens.test, 재발 방지는 outlineRingAlpha.test). box-shadow 링(`ring-ring/<n>`)의 알파는 별도 과제다.
-- 커스텀 인터랙티브 요소(예: `SortableHeader` 내부 버튼)도 `focus-visible:ring-2 focus-visible:ring-ring/40` 로 포커스 표시를 직접 부착한다.
+- **현재(As-Is)**: shadcn 기본값 `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]` 가 Button / Input / Select / Checkbox / Radio 에 적용된다.
+- Ring 색상: `--ring: oklch(0.55 0.15 264)` (다크: `oklch(0.65 0.2 264)`) — 원색은 배경 대비 3:1 이상.
+- 전역 base 레이어에서 `* { outline-ring }` 로 outline 기본 색도 ring 토큰 원색을 따른다. 포커스 링·윤곽은 알파 없는 `ring-ring`/`outline-ring` 을 쓴다. 링 두께는 2~3px 다(3:1 은 focusRingTokens.test, 재발 방지는 outlineRingAlpha.test·focusRingAlpha.test — WP-3182·WP-3205).
+- 커스텀 인터랙티브 요소(예: `SortableHeader` 내부 버튼)도 `focus-visible:ring-2 focus-visible:ring-ring` 로 포커스 표시를 직접 부착한다.
 
 **권장(To-Be)**: shadcn 기본 포커스 스타일을 유지한다. `div`/`span` 에 `onClick` 을 다는 대신 `<button>`/Radix primitive 를 사용해 포커스 가능성과 포커스 링을 함께 얻는다. 부득이하게 비표준 요소를 클릭 가능하게 만들면 `tabIndex={0}` + 키보드 핸들러 + `focus-visible` 스타일을 함께 부여한다.
 

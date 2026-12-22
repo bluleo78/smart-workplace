@@ -21,7 +21,7 @@ import { PROJECT_STATUS_BADGE } from './projectStatusBadge'
 
 /** 오른쪽 링크·「지난 리포트」 트리거 공통 — 누르는 높이와 초점 고리(focus-visible ring 토큰). */
 const actionClass =
-  'inline-flex min-h-8 items-center rounded-sm px-1 text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
+  'inline-flex min-h-8 items-center rounded-sm px-1 text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
  * 리포트 줄. 최신 리포트가 없으면(노트 공간 비멤버·아직 없음·불러오지 못함) 아무것도 그리지 않는다.

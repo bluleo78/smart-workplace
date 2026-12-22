@@ -28,7 +28,7 @@ UI 전반의 애니메이션과 전환 효과 패턴을 정의한다. 일관된 
 Input·Button의 포커스 ring 전환 등에 특정 속성만 명시한다(약 4건). shadcn/ui Input 기본 패턴.
 
 ```tsx
-<input className="transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50" />
+<input className="transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring" />
 ```
 
 ### 3. `transition-opacity` — 투명도 전환

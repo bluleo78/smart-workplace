@@ -139,7 +139,7 @@ export function RecipientInput({
     >
       <div
         data-testid="new-message-recipients"
-        className="flex min-h-9 cursor-text flex-wrap items-center gap-1 rounded-md border border-input px-2 py-0.5 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30"
+        className="flex min-h-9 cursor-text flex-wrap items-center gap-1 rounded-md border border-input px-2 py-0.5 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring dark:bg-input/30"
         // 라벨·칩·빈 곳 어디를 눌러도 입력에 포커스 — 그대로 두면 포커스가 cmdk root(tabIndex=-1)로 빠져
         // 목록은 열려 있는데 타이핑이 먹지 않는다. 입력과 칩 제거 버튼은 제 동작을 하게 둔다.
         onMouseDown={(e) => {

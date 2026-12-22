@@ -116,7 +116,7 @@ function MailMobileRecipients({ detail }: { detail: EmailMessageDetail }) {
         aria-expanded={open}
         aria-controls="mail-recipients-full"
         onClick={() => setOpen((o) => !o)}
-        className="-my-3 flex min-h-11 w-full min-w-0 items-center gap-1 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="-my-3 flex min-h-11 w-full min-w-0 items-center gap-1 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="min-w-0 truncate">{line}</span>
         <ChevronDown aria-hidden className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-180')} />
@@ -138,7 +138,7 @@ function MailMobileRecipients({ detail }: { detail: EmailMessageDetail }) {
 
 /** 하단 고정 바 버튼 — 아이콘 위 작은 라벨, 폭을 4등분하고 높이 48px(터치 44px 이상). */
 const actionClass =
-  'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] leading-none text-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 [&_svg]:h-5 [&_svg]:w-5'
+  'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] leading-none text-foreground outline-none active:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&_svg]:h-5 [&_svg]:w-5'
 
 /**
  * 하단 고정 액션 바 — 답장·전체답장·전달·AI 답장.
@@ -323,7 +323,7 @@ export function MailMobileSummaryButton({ onClick }: { onClick: () => void }) {
         type="button"
         data-testid="mail-ai-summary-generate"
         onClick={onClick}
-        className="flex w-full items-center gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:-my-3.5 pointer-coarse:min-h-11"
+        className="flex w-full items-center gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3.5 pointer-coarse:min-h-11"
       >
         <AiLabel>AI 요약 보기</AiLabel>
       </button>

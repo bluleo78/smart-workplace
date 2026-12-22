@@ -206,7 +206,7 @@ export function InstructionRichEditor({
       data-testid="instruction-rich-editor"
       // 도구 줄과 편집칸을 한 테두리 상자로 묶는다 — 편집칸에 초점이 오면 상자 전체에 초점 링(입력칸과 같은 토큰).
       className={cn(
-        'flex min-h-0 flex-col rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+        'flex min-h-0 flex-col rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring',
         className,
       )}
     >

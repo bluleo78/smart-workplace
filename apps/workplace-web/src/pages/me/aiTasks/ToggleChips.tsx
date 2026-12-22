@@ -74,7 +74,7 @@ export function ToggleChips({
             onClick={c.onClick}
             className={cn(
               // 보이는 높이는 h-8(32px, 툴바 단추와 같은 높이 — WP-3110) — 모바일은 보이지 않는 ::after 를 위아래 6px 넓혀 터치 44px(디자인 시스템 I).
-              'relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40',
+              'relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
               "max-lg:after:absolute max-lg:after:inset-x-0 max-lg:after:-inset-y-1.5 max-lg:after:content-['']",
               c.on ? cn(TOGGLE_ON_CLASS, 'font-medium') : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
             )}

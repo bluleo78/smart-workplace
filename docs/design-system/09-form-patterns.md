@@ -81,7 +81,7 @@ export function FormField({ label, htmlFor, error, required, children, className
 | 상태 | 시각적 표현 | Tailwind |
 |------|-----------|---------|
 | Default | 회색 테두리 | `border-input` |
-| Focus | Ring + 테두리 강조 | `focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]` |
+| Focus | Ring + 테두리 강조 | `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]` |
 | Error | 빨간 테두리 + Ring | `aria-invalid:border-destructive aria-invalid:ring-destructive/20` |
 | Disabled | 50% 투명도, not-allowed | `disabled:opacity-50 disabled:pointer-events-none` |
 

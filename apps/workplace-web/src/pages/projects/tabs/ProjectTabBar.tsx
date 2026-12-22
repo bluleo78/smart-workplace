@@ -15,7 +15,7 @@ const tabClass = cn(
   'relative inline-flex h-10 shrink-0 items-center px-3 text-sm font-medium whitespace-nowrap transition-colors',
   'text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground',
   'after:absolute after:inset-x-0 after:bottom-[-1px] after:h-0.5 after:bg-foreground after:opacity-0 aria-[current=page]:after:opacity-100',
-  'rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+  'rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
 )
 
 /**
