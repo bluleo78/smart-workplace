@@ -23,6 +23,8 @@ import { ApprovalDefaultLineEditor } from './ApprovalDefaultLineEditor'
 import { ApprovalFieldsEditor } from './ApprovalFieldsEditor'
 
 const LIST_PATH = '/settings/apps/approval'
+/** 409 뒤 다시 읽기가 실패했을 때의 안내 — 초안은 그대로 둔다. */
+const RELOAD_FAILED_MESSAGE = '양식을 다시 불러오지 못했습니다 — 고친 내용은 그대로 두었습니다'
 
 export default function ApprovalFormEditPage() {
   const { id: idParam } = useParams()
@@ -35,9 +37,13 @@ export default function ApprovalFormEditPage() {
   // 409 뒤 다시 읽을 때마다 올려 편집기를 새로 시작하는 카운터.
   const [reload, setReload] = useState(0)
   const title = isNew ? '새 결재 양식' : '결재 양식 고치기'
-  const onReload = async () => {
+  // 다시 읽기가 성공하고 version 이 바뀌었을 때만 편집기를 서버 값으로 새로 시작한다.
+  // 실패하면(이전 캐시가 남아 있어도) 초안을 그대로 두고 알린다 — 고친 내용이 사라지지 않게(WP-3192 리뷰 후속).
+  // draftVersion: 초안이 저장하려던 version — 캐시가 아니라 이것과 견줘야 409 뒤 「같은 version」에 멈추지 않는다.
+  const onReload = async (draftVersion: number) => {
     const r = await query.refetch()
-    if (r.data) setReload((n) => n + 1)
+    if (r.isSuccess && r.data.version !== draftVersion) setReload((n) => n + 1)
+    else if (r.isError) toast.error(RELOAD_FAILED_MESSAGE)
   }
 
   return (
@@ -69,7 +75,7 @@ function NotFound() {
 }
 
 /** 초안을 들고 편집하는 본체 — form 이 없으면 새 양식. */
-function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: () => Promise<void> }) {
+function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: (draftVersion: number) => Promise<void> }) {
   const navigate = useNavigate()
   const create = useCreateApprovalForm()
   const update = useUpdateApprovalForm()
@@ -82,7 +88,8 @@ function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: () => 
 
   /** 서버 오류 처리 — 409 는 토스트 + 다시 읽기, 그 외는 서버 메시지를 폼 위에. */
   const onError = (err: unknown) => {
-    if (handleApprovalConflict(err, () => onReload?.())) return
+    // 이 편집기가 시작한(=저장에 실은) version 을 넘겨, 다시 읽은 값이 그와 다를 때만 새로 시작하게 한다.
+    if (handleApprovalConflict(err, () => (form ? onReload?.(form.version) : undefined))) return
     const message = extractApiError(err, '양식을 저장하지 못했습니다.')
     setError(message)
     toast.error(message)

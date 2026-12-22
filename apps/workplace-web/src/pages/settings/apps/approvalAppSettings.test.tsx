@@ -18,7 +18,7 @@ const form = (over: Partial<ApprovalForm>): ApprovalForm => ({
 })
 const field = (key: string) => ({ key, label: key, type: 'TEXT' as const, required: false, options: [], help: '' })
 
-type Opts = { settingGetStatus?: number; putStatus?: number; settingPutStatus?: number; formsStatus?: number; setting?: ApprovalSetting }
+type Opts = { holdRefetch?: boolean; echoPut?: boolean; settingGetStatus?: number; putStatus?: number; settingPutStatus?: number; formsStatus?: number; setting?: ApprovalSetting }
 
 function approvalApi(opts: Opts = {}) {
   const forms = [
@@ -28,13 +28,24 @@ function approvalApi(opts: Opts = {}) {
   const calls = { formPuts: [] as unknown[], settingPuts: [] as unknown[], formGets: 0 }
   let setting: ApprovalSetting = opts.setting ?? { docPrefix: null, effectivePrefix: 'APR' }
   const handlers = [
-    http.get(FORMS, () => {
+    http.get(FORMS, async () => {
       calls.formGets++
+      // holdRefetch: 첫 조회 뒤 목록 재조회가 끝나지 않는다 — 재조회 전에 다시 누르는 경우를 만든다.
+      if (opts.holdRefetch && calls.formGets > 1) await new Promise(() => {})
       return opts.formsStatus ? HttpResponse.json({ message: 'x' }, { status: opts.formsStatus }) : HttpResponse.json(forms)
     }),
     http.put(`${FORMS}/:id`, async ({ request, params }) => {
-      calls.formPuts.push({ id: Number(params.id), ...(await request.json() as object) })
+      // 본문은 한 번만 읽는다(읽은 뒤 clone 은 던진다) — 기록과 echoPut 이 같은 값을 쓴다.
+      const body = (await request.json()) as { version: number; enabled: boolean }
+      calls.formPuts.push({ id: Number(params.id), ...body })
       if (opts.putStatus) return HttpResponse.json({ message: '충돌' }, { status: opts.putStatus })
+      // echoPut: 서버처럼 보낸 version 이 지금 값과 다르면 409, 같으면 version 을 올려 돌려준다.
+      if (opts.echoPut) {
+        const i = forms.findIndex((f) => f.id === Number(params.id))
+        if (body.version !== forms[i].version) return HttpResponse.json({ message: '충돌' }, { status: 409 })
+        forms[i] = { ...forms[i], enabled: body.enabled, version: forms[i].version + 1 }
+        return HttpResponse.json(forms[i])
+      }
       return HttpResponse.json(forms[0])
     }),
     http.get(SETTING, () => (opts.settingGetStatus ? HttpResponse.json({ message: 'x' }, { status: opts.settingGetStatus }) : HttpResponse.json(setting))),
@@ -87,6 +98,31 @@ test('스위치 PUT 이 409 면 안내 토스트를 띄우고 목록을 다시 �
   expect(await screen.findByText('다른 관리자가 먼저 고쳤습니다 — 새로 불러옵니다')).toBeInTheDocument()
   await waitFor(() => expect(calls.formGets).toBeGreaterThan(before))
   await waitFor(() => expect(screen.getByTestId('approval-form-enabled-1')).toBeChecked())
+})
+
+test('스위치를 잇달아 두 번 눌러도 두 번째 PUT 은 첫 응답의 version 을 실어 409 가 나지 않는다', async () => {
+  const { user, calls } = await open({ echoPut: true, holdRefetch: true })
+  await screen.findByTestId('approval-form-row-1')
+  await user.click(screen.getByTestId('approval-form-enabled-1'))
+  await waitFor(() => expect(screen.getByTestId('approval-form-enabled-1')).not.toBeDisabled())
+  await waitFor(() => expect(screen.getByTestId('approval-form-enabled-1')).not.toBeChecked())
+  await user.click(screen.getByTestId('approval-form-enabled-1'))
+  await waitFor(() => expect(calls.formPuts).toHaveLength(2))
+  expect(calls.formPuts).toEqual([
+    { id: 1, name: '휴가 신청', version: 3, enabled: false },
+    { id: 1, name: '휴가 신청', version: 4, enabled: true },
+  ])
+  await waitFor(() => expect(screen.getByTestId('approval-form-enabled-1')).toBeChecked())
+  expect(screen.queryByText('다른 관리자가 먼저 고쳤습니다 — 새로 불러옵니다')).not.toBeInTheDocument()
+})
+
+test('목록에서 스위치를 눌러도 양식 단건 캐시를 새로 만들지 않는다', async () => {
+  const { user, calls, queryClient } = await open({ echoPut: true })
+  await screen.findByTestId('approval-form-row-1')
+  await user.click(screen.getByTestId('approval-form-enabled-1'))
+  await waitFor(() => expect(calls.formPuts).toHaveLength(1))
+  await waitFor(() => expect(screen.getByTestId('approval-form-enabled-1')).not.toBeChecked())
+  expect(queryClient.getQueryCache().find({ queryKey: ['approvalAdmin', 'form', 1] })).toBeUndefined()
 })
 
 test('문서 번호 접두 — 저장하면 docPrefix 가 나가고, 비우면 null 과 기본 접두 안내', async () => {

@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { approvalAdminApi } from '../../api/approval'
 import { isConflictError } from '../../lib/api-error'
-import type { ApprovalFormRequest } from '../../types/approval'
+import type { ApprovalForm, ApprovalFormRequest } from '../../types/approval'
 
 export const approvalAdminKeys = {
   all: ['approvalAdmin'] as const,
@@ -58,14 +58,20 @@ export function useCreateApprovalForm() {
   })
 }
 
-/** 양식 수정 — 목록은 다시 받고 단건은 낡음만 표시한다. 낡은 version 이면 서버가 409. */
+/** 양식 수정 — 목록 캐시를 응답으로 바로 고친 뒤 다시 받고, 단건은 낡음만 표시한다. 낡은 version 이면 서버가 409. */
 export function useUpdateApprovalForm() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, req }: { id: number; req: ApprovalFormRequest }) =>
       approvalAdminApi.updateForm(id, req).then((r) => r.data),
-    onSuccess: (_data, { id }) => {
-      // 단건은 낡음 표시만 한다 — 곧 떠나는 화면이 쓸모없는 GET 을 하지 않게(409 뒤 명시적 refetch 는 그대로 동작).
+    onSuccess: async (saved, { id }) => {
+      // 앞 저장이 띄운 목록 재조회가 늦게 도착해 이 응답을 낡은 값으로 덮지 않게 먼저 취소한다.
+      await qc.cancelQueries({ queryKey: approvalAdminKeys.forms() })
+      // 목록 캐시의 그 양식을 응답(새 version)으로 바로 바꾼다 — 재조회가 끝나기 전에 스위치를 다시 눌러도
+      // 낡은 version 으로 PUT 해 거짓 409 가 나지 않게(WP-3192 리뷰 후속).
+      qc.setQueryData<ApprovalForm[]>(approvalAdminKeys.forms(), (list) => list?.map((f) => (f.id === saved.id ? saved : f)))
+      // 단건은 낡음 표시만 한다 — 응답으로 새 캐시 항목을 만들면(목록 스위치) 기본 gcTime 을 받아 단건 조회의 gcTime: 0
+      // (낡은 캐시로 편집을 시작하지 않음)이 무력화된다(PR #3280 리뷰). 곧 떠나는 화면이 쓸모없는 GET 을 하지 않게 refetch 는 하지 않는다.
       void qc.invalidateQueries({ queryKey: approvalAdminKeys.form(id), refetchType: 'none' })
       // 목록 재조회는 기다리지 않는다 — 저장 뒤 이동이 늦어지지 않게.
       void qc.invalidateQueries({ queryKey: approvalAdminKeys.forms() })

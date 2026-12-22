@@ -28,7 +28,7 @@ const MEMBER = (userId: number, name: string) => ({
 })
 const PEOPLE = [MEMBER(11, '김결재'), MEMBER(12, '이합의')]
 
-type Opts = { putStatus?: number; postStatus?: number; getStatus?: number; reread?: ApprovalForm }
+type Opts = { putStatus?: number; postStatus?: number; getStatus?: number; rereadStatus?: number; reread?: ApprovalForm }
 
 function setup(path: string, opts: Opts = {}) {
   const calls = { posts: [] as SavedRequest[], puts: [] as SavedRequest[], gets: 0 }
@@ -36,6 +36,8 @@ function setup(path: string, opts: Opts = {}) {
     http.get(FORMS + '/:id', () => {
       calls.gets++
       if (opts.getStatus) return HttpResponse.json({ message: '없음' }, { status: opts.getStatus })
+      // rereadStatus: 첫 조회는 성공, 다시 읽기(두 번째부터)는 그 상태로 실패한다.
+      if (opts.rereadStatus && calls.gets > 1) return HttpResponse.json({ message: '서버 오류' }, { status: opts.rereadStatus })
       // 두 번째 조회부터는 서버가 바뀐 값(reread)을 돌려준다 — 저장 뒤·409 뒤 재조회를 흉내 낸다.
       return HttpResponse.json(calls.gets > 1 && opts.reread ? opts.reread : EXISTING)
     }),
@@ -231,6 +233,17 @@ test('PUT 409 뒤에는 다시 읽은 서버 값으로 초안이 바뀐다', asy
   await user.type(await screen.findByLabelText('이름'), ' 내 편집')
   await user.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(screen.getByLabelText('이름')).toHaveValue('서버가 바꾼 이름'))
+})
+
+test('PUT 409 뒤 다시 읽기가 실패하면 고친 내용을 그대로 두고 오류를 알린다', async () => {
+  const { user, calls } = setup('/settings/apps/approval/forms/7', { putStatus: 409, rereadStatus: 400 })
+  await user.click(await screen.findByLabelText('이름'))
+  await user.keyboard('{End}')
+  await user.paste(' 내 편집')
+  await user.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(calls.gets).toBeGreaterThan(1))
+  expect(await screen.findByText('양식을 다시 불러오지 못했습니다 — 고친 내용은 그대로 두었습니다')).toBeInTheDocument()
+  expect(screen.getByLabelText('이름')).toHaveValue(EXISTING.name + ' 내 편집')
 })
 
 test('숫자가 아닌 id 는 요청 없이 「양식을 찾을 수 없습니다」를 보인다', async () => {
