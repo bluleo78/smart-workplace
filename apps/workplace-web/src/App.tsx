@@ -115,7 +115,8 @@ const [WikiModuleLayout, loadWikiLayout] = preloadableLazy(
   () => import('./components/wiki/WikiModuleLayout'),
   'WikiModuleLayout',
 )
-const WikiPage = lazy(() => import('./pages/wiki/WikiPage').then((m) => ({ default: m.WikiPage })))
+// WP-3208: 노트 첫 진입에서 화면 청크를 인증과 나란히 받도록 preloadableLazy 로 선언한다.
+const [WikiPage, loadWikiPage] = preloadableLazy(() => import('./pages/wiki/WikiPage'), 'WikiPage')
 // WP-579 공유 링크 화면 — 노트 사이드바 없이 링크로 볼 수 있는 페이지만. 외부 보기는 로그인 없이.
 const WikiSharePage = lazy(() => import('./pages/wiki/WikiSharePage').then((m) => ({ default: m.WikiSharePage })))
 const WikiRecentView = lazy(() => import('./pages/wiki/WikiRecentView').then((m) => ({ default: m.WikiRecentView })))
@@ -253,6 +254,7 @@ function preloadInitialRoute(): (() => void) | undefined {
     chatList: loadChatList,
     wikiLayout: loadWikiLayout,
     wikiIndex: loadWikiIndex,
+    wikiPage: loadWikiPage,
     driveLayout: loadDriveLayout,
     driveIndex: loadDriveIndex,
     settingsLayout: loadSettingsLayout,
