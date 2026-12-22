@@ -25,6 +25,13 @@ describe('Preload 타입 표식(WP-2104)', () => {
 })
 
 describe('selectRoutePreloads', () => {
+  it('AI 위임 작업 주소는 화면 청크를 받는다(WP-3218)', () => {
+    expect(selectRoutePreloads('/me/ai-tasks')).toEqual(['aiTasks'])
+    expect(selectRoutePreloads('/me/ai-tasks/')).toEqual(['aiTasks'])
+    expect(selectRoutePreloads('/me/ai-tasks/x')).toEqual([])
+    expect(selectRoutePreloads('/me')).toEqual([])
+  })
+
   it('첫 일치 항목의 키를 돌려준다', () => {
     expect(selectRoutePreloads('/projects/WP')).toEqual(['projectTabs', 'projectIssues'])
     expect(selectRoutePreloads('/projects/WP/')).toEqual(['projectTabs', 'projectIssues'])

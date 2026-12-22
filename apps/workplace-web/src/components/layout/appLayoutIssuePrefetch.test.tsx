@@ -7,10 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
 import { AppLayout } from '@/components/layout/AppLayout'
+import { aiTasksKeys } from '@/hooks/queries/useAiTasks'
 import { useIssue } from '@/hooks/queries/useIssue'
 import { issueKeys } from '@/hooks/queries/useIssues'
 import { resetInitialIssuePrefetchForTest, startInitialIssuePrefetch } from '@/hooks/useInitialIssuePrefetch'
 import { savePendingPushTarget } from '@/lib/push/openTarget'
+import { aiTaskParams } from '@/pages/me/aiTasks/aiTaskParams'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -190,6 +192,72 @@ describe('AppLayout 이슈 상세 미리 요청 (WP-2074)', () => {
     renderScreen(shell(LatePage), { path: '/projects/WP/issues/7', handlers })
     await showPageAfterPrefetch()
     expect(await screen.findByText('load-error')).toBeTruthy()
+  })
+})
+
+// 목록(/me/ai-tasks)·건수(/me/ai-tasks/counts) 조회 핸들러와 요청 수(WP-3218).
+function aiTasksApi() {
+  const calls = { list: 0, counts: 0 }
+  const handlers = [
+    http.get('/api/v1/me/ai-tasks', () => {
+      calls.list += 1
+      return HttpResponse.json({ items: [], nextCursor: null })
+    }),
+    http.get('/api/v1/me/ai-tasks/counts', () => {
+      calls.counts += 1
+      return HttpResponse.json({})
+    }),
+    ...shellHandlers,
+  ]
+  return { calls, handlers }
+}
+
+describe('AppLayout AI 위임 작업 목록·건수 미리 요청 (WP-3218)', () => {
+  beforeEach(() => {
+    resetInitialIssuePrefetchForTest()
+  })
+
+  it('인증 직후 경로가 돌지 않은 채 셸이 /me/ai-tasks 에서 뜨면 목록·건수를 각각 한 번 요청한다', async () => {
+    // 목록(/me/ai-tasks)과 건수(/me/ai-tasks/counts)를 따로 센다 — 페이지 청크(Never)가 걸려 있어도 셸 폴백이 요청해야 한다.
+    const { calls, handlers } = aiTasksApi()
+    const { queryClient } = renderScreen(shell(Never), { path: '/me/ai-tasks', handlers })
+    // 두 쿼리가 success 가 될 때까지 결정적으로 기다린 뒤 요청 수를 본다(고정 대기 없이).
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryCache().findAll({ queryKey: ['ai-tasks', 'list'] })[0]?.state.status).toBe('success')
+      expect(queryClient.getQueryCache().findAll({ queryKey: ['ai-tasks', 'counts'] })[0]?.state.status).toBe('success')
+    })
+    expect(calls).toEqual({ list: 1, counts: 1 })
+  })
+
+  it('대기 푸시 목적지가 있으면 목록·건수를 미리 요청하지 않는다', async () => {
+    // 셸이 곧 푸시 목적지로 가므로 /me/ai-tasks 요청은 낭비다. 다른 테넌트 목적지는 이동 대신 전환(소속 확인)이라 주소가 /me/ai-tasks 로 남는다 —
+    // 대기 목적지 검사를 지우면 현재 주소만 보고 요청해 이 시험이 실패한다(채팅으로 이동하는 경우는 주소가 바뀌어도 검사 삭제를 못 잡는다).
+    const { calls, handlers } = aiTasksApi()
+    let membershipsAsked = false
+    handlers.push(
+      http.get('/api/v1/auth/memberships', () => {
+        membershipsAsked = true
+        return HttpResponse.json([])
+      }),
+    )
+    sessionStorage.clear()
+    savePendingPushTarget({ tenantId: 2, url: '/chat/channels/5' })
+    renderScreen(shell(Never), { path: '/me/ai-tasks', handlers })
+    await waitFor(() => expect(membershipsAsked).toBe(true))
+    expect(calls).toEqual({ list: 0, counts: 0 })
+  })
+
+  it('셸 주소가 / 이고 같은 테넌트 대기 목적지가 /me/ai-tasks?state=BLOCKED 면 그 필터로 목록·건수를 각각 한 번 요청한다', async () => {
+    const { calls, handlers } = aiTasksApi()
+    sessionStorage.clear()
+    savePendingPushTarget({ tenantId: 1, url: '/me/ai-tasks?state=BLOCKED' })
+    const { queryClient } = renderScreen(shell(Never), { path: '/', handlers })
+    const p = aiTaskParams(new URLSearchParams('state=BLOCKED'))
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryState(aiTasksKeys.list(p.list))?.status).toBe('success')
+      expect(queryClient.getQueryState(aiTasksKeys.counts(p.counts))?.status).toBe('success')
+    })
+    expect(calls).toEqual({ list: 1, counts: 1 })
   })
 })
 

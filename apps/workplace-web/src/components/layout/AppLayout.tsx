@@ -40,6 +40,7 @@ import { useAppLinkConfig } from '@/hooks/queries/useAppLinks'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useAuth } from '@/hooks/useAuth'
 import { useEventStream } from '@/hooks/useEventStream'
+import { useInitialAiTasksPrefetch } from '@/hooks/useInitialAiTasksPrefetch'
 import { useInitialHomePrefetch } from '@/hooks/useInitialHomePrefetch'
 import { useInitialIssuePrefetch } from '@/hooks/useInitialIssuePrefetch'
 import { useInitialMailPrefetch } from '@/hooks/useInitialMailPrefetch'
@@ -79,6 +80,7 @@ export function AppLayout() {
   useInitialHomePrefetch()
   // 첫 주소(또는 대기 푸시 목적지)가 메일 받은편지함이면 계정·설정·목록을 미리 요청(WP-3212) — 위와 같은 peek 규칙.
   useInitialMailPrefetch()
+  useInitialAiTasksPrefetch() // WP-3218: AI 위임 작업 첫 진입 목록·건수 미리 요청
   // 채팅·노트의 앱 링크 판정에 쓸 공개 웹 주소 호스트(WP-1165) — 내부 주소로 접속해도 공개 주소 링크가 카드로 나오게.
   useAppLinkConfig()
 
