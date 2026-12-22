@@ -1,10 +1,19 @@
 package com.workplace.project;
 
+import static com.workplace.support.ProjectDepartmentFixtures.addToDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.attachDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.department;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.component.service.ComponentService;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.dto.CreateIssueRequest;
+import com.workplace.issue.dto.IssueResponse;
+import com.workplace.issue.exception.ViewerAssigneeException;
+import com.workplace.issue.service.IssueAssigneeService;
+import com.workplace.issue.service.IssueService;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.MemberResponse;
@@ -31,6 +40,8 @@ class ProjectViewerPickersTest extends IntegrationTestBase {
 
   @Autowired ProjectService projectService;
   @Autowired ComponentService componentService;
+  @Autowired IssueService issueService;
+  @Autowired IssueAssigneeService assigneeService;
   @Autowired DSLContext dsl;
 
   private long owner;
@@ -83,5 +94,46 @@ class ProjectViewerPickersTest extends IntegrationTestBase {
   void componentAssigneeExcludesViewer() {
     var valid = componentService.validAssignees(team.id(), List.of(member, viewer));
     assertThat(valid).containsKey(member).doesNotContainKey(viewer);
+  }
+
+  /**
+   * 조직 보기 전용으로만 걸린 사람(WP-3225) — 실효 멤버 목록에 role=VIEWER·assignable=false 로 나오고, 구성요소 기본 담당으로 유효하지
+   * 않으며, 담당 지정은 보기 전용 거절(400)로 막힌다. 같은 조직에 걸린 직접 MEMBER 는 그대로 후보다.
+   */
+  @Test
+  void departmentViewer_notInAssigneeCandidates() {
+    long deptViewer = human();
+    long dept = department(dsl, "보기조직", null);
+    addToDepartment(dsl, dept, deptViewer);
+    addToDepartment(dsl, dept, member);
+    attachDepartment(dsl, team.id(), dept, "VIEWER");
+
+    List<MemberResponse> members = projectService.listMembers(owner, team.key());
+    assertThat(members)
+        .filteredOn(m -> m.userId() == deptViewer)
+        .singleElement()
+        .satisfies(
+            m -> {
+              assertThat(m.role()).isEqualTo("VIEWER");
+              assertThat(m.direct()).isFalse();
+              assertThat(m.assignable()).isFalse();
+            });
+    assertThat(members)
+        .filteredOn(m -> m.userId() == member)
+        .singleElement()
+        .satisfies(m -> assertThat(m.assignable()).isTrue());
+
+    assertThat(componentService.validAssignees(team.id(), List.of(member, deptViewer)))
+        .containsKey(member)
+        .doesNotContainKey(deptViewer);
+
+    IssueResponse issue =
+        issueService.create(
+            owner,
+            team.key(),
+            new CreateIssueRequest("제목", null, "MID", null, null, null, null, null));
+    assertThatThrownBy(
+            () -> assigneeService.replace(owner, team.key(), issue.number(), List.of(deptViewer)))
+        .isInstanceOf(ViewerAssigneeException.class);
   }
 }

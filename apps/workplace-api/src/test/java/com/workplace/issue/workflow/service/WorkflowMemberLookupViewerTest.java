@@ -1,5 +1,8 @@
 package com.workplace.issue.workflow.service;
 
+import static com.workplace.support.ProjectDepartmentFixtures.addToDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.attachDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.department;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,5 +50,26 @@ class WorkflowMemberLookupViewerTest extends IntegrationTestBase {
     assertThat(ids).contains(owner, member).doesNotContain(viewer);
     assertThat(lookup.snapshotOf(p.id()).active().stream().map(ActiveMember::id).toList())
         .doesNotContain(viewer);
+  }
+
+  /** 조직 보기 전용으로만 걸린 사람은 노드 담당 후보가 아니다 — 멤버 조직으로 걸린 사람은 후보다(WP-3225). */
+  @Test
+  void departmentViewer_notNodeCandidate() {
+    TenantContext.set(1L);
+    long owner = withMembership(TestFixtures.createHuman(dsl));
+    long deptMember = withMembership(TestFixtures.createHuman(dsl));
+    long deptViewer = withMembership(TestFixtures.createHuman(dsl));
+    ProjectResponse p =
+        projectService.create(
+            owner, new CreateProjectRequest(uniqueProjectKey("WD"), "팀", null, "TEAM"));
+    long memberDept = department(dsl, "멤버조직", null);
+    long viewerDept = department(dsl, "보기조직", null);
+    addToDepartment(dsl, memberDept, deptMember);
+    addToDepartment(dsl, viewerDept, deptViewer);
+    attachDepartment(dsl, p.id(), memberDept, "MEMBER");
+    attachDepartment(dsl, p.id(), viewerDept, "VIEWER");
+
+    List<Long> ids = lookup.activeMembersOf(p.id()).stream().map(ActiveMember::id).toList();
+    assertThat(ids).contains(owner, deptMember).doesNotContain(deptViewer);
   }
 }

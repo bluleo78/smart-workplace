@@ -6,6 +6,9 @@ package com.workplace.project.dto;
  */
 public final class ProjectRoles {
 
+  /** 멤버 — 프로젝트 데이터를 읽고 쓴다. 조직(부서) 행의 기본 역할이기도 하다(WP-3225). */
+  public static final String MEMBER = "MEMBER";
+
   /** 보기 전용 멤버 — 프로젝트를 읽기만 하고 데이터를 바꾸지 못한다. */
   public static final String VIEWER = "VIEWER";
 

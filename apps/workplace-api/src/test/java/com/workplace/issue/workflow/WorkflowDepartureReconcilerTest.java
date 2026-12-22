@@ -308,7 +308,7 @@ class WorkflowDepartureReconcilerTest extends IntegrationTestBase {
         .set(USER_GROUP_MEMBER.TARGET_TYPE, "MEMBER")
         .set(USER_GROUP_MEMBER.TARGET_ID, bot)
         .execute();
-    projectMemberGroupRepository.insert(projectId, dept, pm);
+    projectMemberGroupRepository.insert(projectId, dept, pm, "MEMBER");
     startFrom(issue);
 
     assertThat(round()).isEqualTo(1);

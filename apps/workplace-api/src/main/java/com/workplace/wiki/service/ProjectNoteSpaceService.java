@@ -20,6 +20,7 @@ import com.workplace.wiki.repository.WikiSpaceRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -328,15 +329,22 @@ public class ProjectNoteSpaceService {
     projects
         .findDirectMemberRoles(project.id())
         .forEach((userId, role) -> wantPeople.put(userId, spaceRoleOf(role)));
-    Set<Long> wantGroups = new LinkedHashSet<>(projects.findDepartmentGroupIds(project.id()));
+    // 조직 행 역할은 프로젝트 조직 역할을 따른다 — 보기 전용 조직은 공간에서도 VIEWER, 그 밖은 EDITOR(WP-3225).
+    Map<Long, String> wantGroups = new LinkedHashMap<>();
+    projects
+        .findDepartmentGroupRoles(project.id())
+        .forEach((groupId, role) -> wantGroups.put(groupId, spaceRoleOf(role)));
     Map<Long, String> havePeople = members.findDirectRoles(spaceId);
     Map<Long, String> haveGroups = groups.findRoles(spaceId);
 
     // 부서 먼저 — 사람을 뺄 때 공유 해제 판정이 바뀐 부서 행을 보게.
     List<Long> groupsToRemove =
-        haveGroups.keySet().stream().filter(g -> !wantGroups.contains(g)).toList();
+        haveGroups.keySet().stream().filter(g -> !wantGroups.containsKey(g)).toList();
     List<Long> groupsToUpsert =
-        wantGroups.stream().filter(g -> !EDITOR.equals(haveGroups.get(g))).toList();
+        wantGroups.entrySet().stream()
+            .filter(e -> !e.getValue().equals(haveGroups.get(e.getKey())))
+            .map(Map.Entry::getKey)
+            .toList();
     List<Long> peopleToRemove =
         havePeople.keySet().stream().filter(u -> !wantPeople.containsKey(u)).toList();
     List<Long> peopleToSet =
@@ -357,7 +365,7 @@ public class ProjectNoteSpaceService {
       extraRecipients.addAll(members.memberUserIds(spaceId));
     }
     groupsToRemove.forEach(g -> groups.remove(spaceId, g));
-    groupsToUpsert.forEach(g -> groups.upsert(spaceId, g, EDITOR, null));
+    groupsToUpsert.forEach(g -> groups.upsert(spaceId, g, wantGroups.get(g), null));
     peopleToSet.forEach(u -> members.add(spaceId, u, wantPeople.get(u)));
     peopleToRemove.forEach(u -> members.remove(spaceId, u));
 

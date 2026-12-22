@@ -5,7 +5,7 @@
 import { type QueryClient,useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { projectsApi } from '../../api/projects';
-import type { AddMemberRequest, UpdateMemberRoleRequest } from '../../types/project';
+import type { AddMemberRequest, ProjectMemberGroup, UpdateMemberRoleRequest } from '../../types/project';
 import { projectKeys } from './useProjects';
 
 export const memberKeys = {
@@ -79,11 +79,22 @@ function invalidateMembersAndGroups(qc: ReturnType<typeof useQueryClient>, proje
   qc.invalidateQueries({ queryKey: memberKeys.all(projectKey) });
 }
 
-/** 조직도 부서를 멤버로 더한다(WP-1057) — 역할은 늘 MEMBER. */
+/** 조직도 부서를 멤버로 더한다(WP-1057) — 역할은 멤버 또는 보기 전용(WP-3225). */
 export function useAddMemberGroup(projectKey: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (groupId: number) => projectsApi.addMemberGroup(projectKey, groupId).then(r => r.data),
+    mutationFn: (params: { groupId: number; role: ProjectMemberGroup['role'] }) =>
+      projectsApi.addMemberGroup(projectKey, params.groupId, params.role).then(r => r.data),
+    onSuccess: () => invalidateMembersAndGroups(qc, projectKey),
+  });
+}
+
+/** 멤버 조직의 역할을 바꾼다(WP-3225) — 부서로 들어온 사람의 실효 역할이 바뀌므로 부서·멤버 목록을 함께 다시 받는다. */
+export function useUpdateProjectMemberGroupRole(projectKey: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { groupId: number; role: ProjectMemberGroup['role'] }) =>
+      projectsApi.updateMemberGroupRole(projectKey, params.groupId, params.role).then(r => r.data),
     onSuccess: () => invalidateMembersAndGroups(qc, projectKey),
   });
 }

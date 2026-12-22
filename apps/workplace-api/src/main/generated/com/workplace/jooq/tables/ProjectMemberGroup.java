@@ -229,7 +229,7 @@ public class ProjectMemberGroup extends TableImpl<ProjectMemberGroupRecord> {
     @Override
     public List<Check<ProjectMemberGroupRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("project_member_group_role_check"), "(((role)::text = 'MEMBER'::text))", true)
+            Internal.createCheck(this, DSL.name("project_member_group_role_check"), "(((role)::text = ANY ((ARRAY['MEMBER'::character varying, 'VIEWER'::character varying])::text[])))", true)
         );
     }
 

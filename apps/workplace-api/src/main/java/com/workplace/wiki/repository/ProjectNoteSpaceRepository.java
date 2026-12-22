@@ -117,16 +117,20 @@ public class ProjectNoteSpaceRepository {
         .orElse(ownerId);
   }
 
-  /** 프로젝트 멤버로 둔 조직도 부서 id — SHARED 만(노트 공간 멤버 부서도 SHARED 만 받는다). */
-  public List<Long> findDepartmentGroupIds(long projectId) {
-    return dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID)
+  /**
+   * 프로젝트 멤버로 둔 조직도 부서 id → 프로젝트 역할(MEMBER|VIEWER, WP-3225) — SHARED 만(노트 공간 멤버 부서도 SHARED 만 받는다).
+   * 부서 id 오름차순 순서를 지킨다. 공간 부서 행 역할(보기 전용 조직은 VIEWER)을 맞추는 데 쓴다.
+   */
+  public Map<Long, String> findDepartmentGroupRoles(long projectId) {
+    return dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID, PROJECT_MEMBER_GROUP.ROLE)
         .from(PROJECT_MEMBER_GROUP)
         .join(USER_GROUP)
         .on(USER_GROUP.ID.eq(PROJECT_MEMBER_GROUP.GROUP_ID))
         .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId))
         .and(USER_GROUP.VISIBILITY.eq(Departments.SHARED))
         .orderBy(PROJECT_MEMBER_GROUP.GROUP_ID)
-        .fetch(PROJECT_MEMBER_GROUP.GROUP_ID);
+        .fetch()
+        .intoMap(PROJECT_MEMBER_GROUP.GROUP_ID, PROJECT_MEMBER_GROUP.ROLE);
   }
 
   /** 공간이 없는 지워지지 않은 TEAM·OPEN 프로젝트 id(오름차순) — 백필 대상. */

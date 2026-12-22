@@ -51,6 +51,11 @@ export function objectParticle(name: string) {
   return nameParticle(name, '을', '를', '을(를)');
 }
 
+/** 이름 뒤 주제 조사 — 은/는, 한글이 아니면 「은(는)」. */
+export function topicParticle(name: string) {
+  return nameParticle(name, '은', '는', '은(는)');
+}
+
 /** 이름·검색어 뒤 접속 조사 — 과/와, 한글이 아니면 「와(과)」. */
 export function andParticle(name: string) {
   return nameParticle(name, '과', '와', '와(과)');

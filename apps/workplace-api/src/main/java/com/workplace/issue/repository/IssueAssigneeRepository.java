@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.dto.UserSummary;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.issue.dto.IssueStatuses;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -135,6 +136,27 @@ public class IssueAssigneeRepository {
         .stream()
         .sorted(Comparator.comparingLong(Removed::userId).thenComparingLong(Removed::issueId))
         .toList();
+  }
+
+  /**
+   * 프로젝트에서 주어진 사람들이 담당 중인 열린(TODO·IN_PROGRESS 범주, 삭제되지 않은) 이슈 수 — limit 개까지만 센다(WP-3225). 조직을 보기
+   * 전용으로 바꾸는 확인창이 「열린 담당 이슈 N개」를 알리는 데 쓰며, 한도를 넘는 큰 수를 끝까지 세지 않게 상한에서 멈춘다. 같은 이슈를 여러 명이 담당해도 한 번만
+   * 센다.
+   */
+  public int countOpenByProjectAndUsers(Long projectId, Collection<Long> userIds, int limit) {
+    if (userIds.isEmpty()) return 0;
+    var openIssues =
+        dsl.selectDistinct(ISSUE.ID)
+            .from(ISSUE_ASSIGNEE)
+            .join(ISSUE)
+            .on(ISSUE.ID.eq(ISSUE_ASSIGNEE.ISSUE_ID))
+            .where(ISSUE_ASSIGNEE.USER_ID.in(userIds))
+            .and(ISSUE.PROJECT_ID.eq(projectId))
+            .and(ISSUE.DELETED_AT.isNull())
+            .and(ISSUE.STATUS.in(IssueStatuses.OPEN))
+            .limit(limit)
+            .asTable("open_issues");
+    return dsl.fetchCount(openIssues);
   }
 
   /** 프로젝트에서 이 사용자가 담당 중인 (삭제되지 않은) 이슈 수 — 멤버 제거 확인창의 영향 안내(WP-488). */

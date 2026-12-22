@@ -23,10 +23,12 @@ import com.workplace.project.dto.UpdateProjectRequest;
 import com.workplace.project.service.ProjectMemberGroupService;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.ProjectDepartmentFixtures;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.WikiMemberGroupResponse;
 import com.workplace.wiki.dto.WikiSpaceResponse;
+import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiProjectSpaceConflictException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
@@ -292,6 +294,49 @@ class ProjectNoteSpaceTest extends IntegrationTestBase {
     assertThat(spaceGroupService.list(ownerId, spaceId)).isEmpty();
     assertThatThrownBy(() -> spaceService.getSpace(deptMember, spaceId))
         .isInstanceOf(WikiSpaceNotFoundException.class);
+  }
+
+  /** 보기 전용(VIEWER) 조직은 공간 조직 행도 VIEWER — 그 조직 구성원은 노트를 만들·고칠 수 없다(WP-3225). */
+  @Test
+  void departmentViewer_becomesSpaceViewer() {
+    ProjectResponse p = project(ownerId, "DV-" + suffix, "TEAM");
+    long spaceId = spaceIdOf(p);
+    long dept = department("부서DV-" + suffix);
+    long deptMember = human();
+    ProjectDepartmentFixtures.addToDepartment(dsl, dept, deptMember);
+
+    projectGroupService.add(ownerId, p.key(), dept, "VIEWER");
+
+    assertThat(spaceGroupService.list(ownerId, spaceId))
+        .extracting(WikiMemberGroupResponse::groupId, WikiMemberGroupResponse::role)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple(dept, "VIEWER"));
+    assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("VIEWER");
+    assertThatThrownBy(
+            () -> pageService.create(deptMember, spaceId, new CreatePageRequest(null, "금지")))
+        .isInstanceOf(WikiForbiddenException.class);
+  }
+
+  /** 프로젝트에서 조직 역할을 바꾸면(PATCH) 공간 조직 행 역할도 다시 맞춘다 — 올리고 내리는 양쪽(WP-3225). */
+  @Test
+  void departmentRoleChange_resyncsSpace() {
+    ProjectResponse p = project(ownerId, "DR-" + suffix, "TEAM");
+    long spaceId = spaceIdOf(p);
+    long dept = department("부서DR-" + suffix);
+    long deptMember = human();
+    ProjectDepartmentFixtures.addToDepartment(dsl, dept, deptMember);
+    projectGroupService.add(ownerId, p.key(), dept, "VIEWER");
+
+    projectGroupService.changeRole(ownerId, p.key(), dept, "MEMBER");
+    assertThat(spaceGroupService.list(ownerId, spaceId))
+        .extracting(WikiMemberGroupResponse::role)
+        .containsExactly("EDITOR");
+    assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("EDITOR");
+
+    projectGroupService.changeRole(ownerId, p.key(), dept, "VIEWER");
+    assertThat(spaceGroupService.list(ownerId, spaceId))
+        .extracting(WikiMemberGroupResponse::role)
+        .containsExactly("VIEWER");
+    assertThat(spaceService.getSpace(deptMember, spaceId).role()).isEqualTo("VIEWER");
   }
 
   /** 프로젝트 밖 사람 — 테넌트 ADMIN·OPEN 프로젝트 비멤버 — 은 목록에 안 보이고 읽기 404. */
