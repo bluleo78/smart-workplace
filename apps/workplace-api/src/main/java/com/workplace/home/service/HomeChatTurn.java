@@ -97,9 +97,9 @@ final class HomeChatTurn {
 
   /**
    * 정상 완료 — ASSISTANT(COMPLETE) 영속 → 반납 → home.chat.done → afterDone(누적 요약·후속 질문 예약). afterDone 에는
-   * 저장한 메시지 id(영속 실패면 null)를 넘긴다(WP-139). done 에는 widgets 와 저장한 메시지 id(WP-55)를 싣는다.
+   * 저장한 메시지 id(영속 실패면 null)를 넘긴다(WP-139). done 에는 widgets 와 저장한 메시지 id(WP-55)를 싣는다. 가드가 확인한 웹 주소도
+   * 함께 저장한다(WP-3238) — webUrls 는 [{url, kind}] 배열이고, 없거나 빈 배열이면 web_urls 는 null.
    */
-  /** 정상 완료 + 가드가 확인한 웹 주소 저장(WP-3238). webUrls 는 [{url, kind}] 배열 — 없거나 빈 배열이면 web_urls 는 null. */
   void complete(String fullText, JsonNode widgets, JsonNode webUrls, Consumer<Long> afterDone) {
     if (!finished.compareAndSet(false, true)) return;
     String widgetsJson = widgets == null || widgets.isNull() ? null : toJson(widgets, "widgets");

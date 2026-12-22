@@ -113,7 +113,8 @@ public class HomeMessageRepository {
             .and(HOME_MESSAGE.ROLE.eq("ASSISTANT"))
             .and(HOME_MESSAGE.WEB_URLS.isNotNull())
             .orderBy(HOME_MESSAGE.ID.desc())
-            // 행 상한: 답 한 개에 주소가 최소 1개이므로 최근 limit 개 답만 봐도 limit 개 주소를 채울 수 있다 — 긴 세션 전체를 읽지 않는다.
+            // 행 상한: 최근 limit 개 답(행)만 읽는다 — 긴 세션 전체를 읽지 않으려는 절충. 행 수 상한이라 답끼리 주소가 겹치거나
+            // 모양·길이로 버린 항목이 있으면 limit 개보다 적은 주소를 돌려줄 수 있다(그 앞 답의 주소는 시드에서 빠진다).
             .limit(limit)
             .fetch(HOME_MESSAGE.WEB_URLS);
     for (JSONB json : rows) {
