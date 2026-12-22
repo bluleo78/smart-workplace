@@ -75,9 +75,8 @@ const [DriveModuleLayout, loadDriveLayout] = preloadableLazy(
   () => import('./components/drive/DriveModuleLayout'),
   'DriveModuleLayout',
 )
-const DrivePage = lazy(() =>
-  import('./pages/drive/DrivePage').then((m) => ({ default: m.DrivePage })),
-)
+// 파일 화면 — 드라이브 루트·공간 첫 주소에서 인증과 나란히 미리 받는다(WP-3211)
+const [DrivePage, loadDrivePage] = preloadableLazy(() => import('./pages/drive/DrivePage'), 'DrivePage')
 const [DriveIndexRedirect, loadDriveIndex] = preloadableLazy(
   () => import('./pages/drive/DriveIndexRedirect'),
   'DriveIndexRedirect',
@@ -255,6 +254,7 @@ function preloadInitialRoute(): (() => void) | undefined {
     wikiIndex: loadWikiIndex,
     driveLayout: loadDriveLayout,
     driveIndex: loadDriveIndex,
+    drivePage: loadDrivePage,
     settingsLayout: loadSettingsLayout,
     adminUsers: loadUserListPage,
     adminAuditLogs: loadAuditLogListPage,
