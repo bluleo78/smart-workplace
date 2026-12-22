@@ -50,7 +50,9 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
   const act = useApprovalAction()
   const [comment, setComment] = useState('')
   const [missing, setMissing] = useState(false)
+  // 확인할 동작과 창 열림을 따로 둔다 — 닫히는 애니메이션 동안 제목·설명·단추 글이 비지 않게 마지막 동작을 남긴다.
   const [confirming, setConfirming] = useState<ApprovalAction | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   // 처리 중에는 단추·의견 칸을 막는다 — 뮤테이션 진행 상태에서 바로 읽는다.
   const busy = act.isPending
   // 같은 틱의 두 번째 누름은 state 가 아직 안 바뀌어 막지 못한다 — ref 로 먼저 잠근다.
@@ -96,7 +98,11 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
   }
 
   // 확인이 필요한 동작은 대화 상자를 먼저 연다.
-  const press = (action: ApprovalAction) => (CONFIRM[action] ? setConfirming(action) : void run(action))
+  const press = (action: ApprovalAction) => {
+    if (!CONFIRM[action]) return void run(action)
+    setConfirming(action)
+    setConfirmOpen(true)
+  }
 
   const buttons = (
     <div className="flex flex-wrap items-center justify-end gap-2">
@@ -142,7 +148,7 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
 
   const confirm = confirming ? CONFIRM[confirming] : undefined
   const dialog = (
-    <AlertDialog open={confirm != null} onOpenChange={(open) => !open && setConfirming(null)}>
+    <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
@@ -153,7 +159,7 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
           <AlertDialogAction
             onClick={() => {
               const a = confirming
-              setConfirming(null)
+              setConfirmOpen(false)
               if (a) void run(a)
             }}
           >

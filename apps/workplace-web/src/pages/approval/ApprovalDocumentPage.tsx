@@ -20,7 +20,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { apiErrorStatus } from '@/lib/api-error'
-import { type BoxDef, boxFromSlug, boxPath } from '@/lib/approval/boxes'
+import { boxBackPath, type BoxDef, boxFromSlug } from '@/lib/approval/boxes'
 import { formatDateTimeMinute } from '@/lib/formatters'
 import type { ApprovalDocument } from '@/types/approval'
 
@@ -39,7 +39,7 @@ function ApprovalDocumentView({ id }: { id: number | null }) {
   const [params] = useSearchParams()
   // 돌아갈 함 — 주소의 ?box= 가 모르는 값이면 결재 대기. 내용 화면도 이 값을 받아 쓴다.
   const box = boxFromSlug(params.get('box') ?? undefined)
-  const backPath = boxPath(box?.slug ?? 'pending')
+  const backPath = boxBackPath(params.get('box'))
 
   if (id == null || (query.isError && !query.data)) {
     const status = id == null ? 404 : apiErrorStatus(query.error)

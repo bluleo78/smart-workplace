@@ -11,9 +11,9 @@ import { resolveBackTarget } from '@/lib/mobile/routes'
  */
 export function useMobileBack(fallback?: string) {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   return () => {
-    const target = resolveBackTarget(pathname, currentHistoryIdx())
+    const target = resolveBackTarget(pathname, currentHistoryIdx(), search)
     if (target === -1) navigate(-1)
     else navigate(fallback ?? (target as string), { replace: true })
   }
