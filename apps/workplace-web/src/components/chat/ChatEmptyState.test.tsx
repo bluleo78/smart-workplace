@@ -7,8 +7,8 @@ import { ChatEmptyState } from './ChatEmptyState'
 // 섹션 제목(600)·본문(text-sm)과 구분되는 규격이라 크기·굵기가 섞이면 안 된다.
 describe('ChatEmptyState', () => {
   it('제목은 빈 상태 규격(text-sm · font-medium) — 섹션 제목 600 이 아니다', () => {
-    render(<ChatEmptyState title="별표한 항목 없음" description="파일이나 폴더의 메뉴에서 「별표」를 누르면 여기에 모입니다." />)
-    const title = screen.getByText('별표한 항목 없음')
+    render(<ChatEmptyState title="별표한 항목이 없습니다" description="파일이나 폴더의 메뉴에서 「별표」를 누르면 여기에 모입니다." />)
+    const title = screen.getByText('별표한 항목이 없습니다')
     expect(title.className).toContain('text-sm')
     expect(title.className).toContain('font-medium')
     expect(title.className).not.toContain('font-semibold')

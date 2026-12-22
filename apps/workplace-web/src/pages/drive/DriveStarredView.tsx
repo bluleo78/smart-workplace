@@ -166,7 +166,7 @@ export function DriveStarredView() {
       <div data-testid="drive-starred-empty">
         <ChatEmptyState
           icon={<Star className={emptyStateIconClass} />}
-          title="별표한 항목 없음"
+          title="별표한 항목이 없습니다"
           description="파일이나 폴더의 메뉴에서 「별표」를 누르면 여기에 모입니다."
         />
       </div>
