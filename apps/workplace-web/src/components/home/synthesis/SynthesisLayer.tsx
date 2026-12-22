@@ -12,7 +12,7 @@ import type { PriorityItem } from '@/api/priorityItems'
 import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
-import { useInboxPanel } from '@/components/layout/InboxContext'
+import { useInboxActions } from '@/components/layout/InboxContext'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -117,7 +117,7 @@ const ATTENTION_MAX_ROWS = 5
 /** ① 합성 레이어 — 카운트 스트립 + 지금 신경 쓸 일 리스트. 소스별 에러/로딩 격리. */
 export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreviewData } = {}) {
   // '멘션' 셀 클릭 시 AppRail 의 알림 인박스 패널을 연다(전용 멘션 페이지 없음).
-  const { openInbox } = useInboxPanel()
+  const { openInbox } = useInboxActions()
 
   // CTA dismiss 상태 — localStorage 영속(reload 후에도 유지). key: home.mailCta.dismissed.
   const [ctaDismissed, setCtaDismissed] = useState(

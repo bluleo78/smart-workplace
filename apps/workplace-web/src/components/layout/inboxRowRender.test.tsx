@@ -2,6 +2,7 @@
 // 행마다 formatRelativeTime 을 한 번 부르므로 그 호출 수(인자 = createdAt)로 행 렌더 횟수를 센다.
 import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { Profiler } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
@@ -40,11 +41,29 @@ function handlers(count: number, onRead?: (id: number) => void) {
   ]
 }
 
+/**
+ * 20건 목록을 띄워 행이 처음 커밋될 때 그려진 행 수를 돌려준다(WP-3221) — Profiler 커밋마다 formatRelativeTime 호출 수를 모아
+ * 0 보다 큰 첫 값을 본다. 모든 행이 보일 때까지 기다린 뒤 돌려준다.
+ */
+async function firstCommitRows(initialRows?: number): Promise<number | undefined> {
+  const counts: number[] = []
+  spy.mockClear()
+  renderScreen(
+    <Profiler id="inbox" onRender={() => counts.push(spy.mock.calls.length)}>
+      <InboxHarness initialRows={initialRows} />
+    </Profiler>,
+    { path: '/', handlers: handlers(20) },
+  )
+  await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(20))
+  return counts.find((n) => n > 0)
+}
+
 describe('알림 창 행 다시 그리기(WP-2886)', () => {
   test('다음 페이지가 붙어도 이미 그린 행은 다시 그리지 않는다', async () => {
     const io = controlIntersection()
     renderScreen(<InboxHarness />, { path: '/', handlers: handlers(40) })
-    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(20)
+    // 첫 커밋은 앞 8행 — 나머지는 전환 렌더로 붙으니 20행이 될 때까지 기다린다(WP-3221)
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(20))
     spy.mockClear()
     io.set(() => true) // 푸터가 보인다 → 다음 페이지 요청
     await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(40))
@@ -54,7 +73,7 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
     expect(args.filter((a) => !firstPage.has(a))).toHaveLength(20)
   })
 
-  test('보관함에서 알림으로 돌아오면 모든 행을 그리되 앞 30행을 두 번 그리지 않는다', async () => {
+  test('보관함에서 알림으로 돌아오면 모든 행을 그리되 앞 8행을 두 번 그리지 않는다', async () => {
     const io = controlIntersection()
     const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(60) })
     await screen.findAllByTestId('inbox-item')
@@ -72,13 +91,23 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
     expect(spy).toHaveBeenCalledTimes(60)
   })
 
-  test('30행 이하 목록은 전환 렌더 없이 그대로 보인다', async () => {
-    const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(20) })
-    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(20)
+  test('8행 이하 목록은 전환 렌더 없이 그대로 보인다', async () => {
+    const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(5) })
+    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(5)
     await user.click(screen.getByTestId('inbox-tab-archive'))
     await screen.findByTestId('inbox-unarchive')
     await user.click(screen.getByTestId('inbox-tab-inbox'))
-    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(20)
+    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(5)
+  })
+
+  test('창을 열면 첫 커밋에 앞 8행만 그리고 곧 나머지를 붙인다(WP-3221)', async () => {
+    // 앞 행이 첫 열기 중 한 번 더 그려질 수 있어 「다시 그리지 않음」은 여기서 단언하지 않는다 — 기존 40·60행 테스트가 지킨다.
+    expect(await firstCommitRows()).toBe(8)
+  })
+
+  test('전체 화면처럼 initialRows 를 크게 주면 첫 커밋에 그만큼 그린다(WP-3221)', async () => {
+    // 모바일 /notifications 는 initialRows 30 을 넘겨 첫 프레임 아래가 비지 않게 한다 — 20건이면 첫 커밋에 20행 모두.
+    expect(await firstCommitRows(30)).toBe(20)
   })
 
   test('행 클릭은 최신 보기를 따른다 — 알림에서는 읽음 요청이 가고 보관함에서는 가지 않는다', async () => {

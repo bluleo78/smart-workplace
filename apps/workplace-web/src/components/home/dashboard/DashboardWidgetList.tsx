@@ -17,7 +17,7 @@ import {
 } from '@dnd-kit/sortable'
 import { useEffect, useMemo, useRef } from 'react'
 
-import { useInboxPanel } from '@/components/layout/InboxContext'
+import { useInboxActions } from '@/components/layout/InboxContext'
 import { useToggleWidgetCollapsed } from '@/hooks/queries/useDashboard'
 import { OutPortal, usePortalNodes } from '@/lib/portalSlot'
 
@@ -52,7 +52,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
   const { editing, draftEntries, recentlyAddedId, moveFocus } = edit
   const toggleCollapse = useToggleWidgetCollapsed()
   // 알림처럼 경로 없는 위젯의 모바일 머리 동작(인박스 열기 → 모바일 셸에선 /notifications, #274).
-  const { openInbox } = useInboxPanel()
+  const { openInbox } = useInboxActions()
 
   // 카드/이동버튼 DOM 참조 맵(id 키). 콜백 ref 로 등록.
   const cardRefs = useRef(new Map<string, HTMLDivElement>())

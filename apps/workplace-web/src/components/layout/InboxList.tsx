@@ -381,9 +381,11 @@ export type InboxView = "inbox" | "archive";
 
 /**
  * 보기를 바꾼 직후 먼저 그리는 행 수(WP-2886) — 400행을 한 번에 마운트하면 탭 클릭 뒤 긴 작업이 300ms 를 넘는다(라이브 실측,
- * CPU 2배 감속: 알림 400건 기준 352ms). 앞 30행(첫 화면을 채우고도 남는다)만 먼저 그려 먼저 응답하고, 나머지는 전환 렌더로 붙인다(160ms).
+ * CPU 2배 감속: 알림 400건 기준 352ms). 앞 8행만 먼저 그려 먼저 응답하고, 나머지는 전환 렌더로 붙인다(160ms).
+ * 8 은 팝오버 스크롤 영역(max-h-96)에 보이는 약 6행을 채우는 값이다 — 창을 열 때도 이 값이 첫 커밋 행 수라
+ * 마운트 비용을 줄여 열고 닫는 클릭 INP 를 낮춘다(WP-3221, 30행일 때 CPU 4배에서 Poor).
  */
-const INBOX_INITIAL_ROWS = 30;
+const INBOX_INITIAL_ROWS = 8;
 
 /** 보기 탭이 가리키는 패널(목록 영역)의 id — 탭의 aria-controls 와 패널의 id 가 같은 값을 쓴다(WP-1843). */
 // 이 파일 안(탭·목록)에서만 쓴다 — 컴포넌트 파일에서 컴포넌트가 아닌 것을 내보내면 Fast Refresh 가 전체 새로고침이 된다.
@@ -505,6 +507,8 @@ export function InboxViewTabs({
  * @param hideHeader 자체 제목 행('알림' + 모두 읽음 + 읽은 알림 보관) 숨김 — 모바일 /notifications 는 화면 헤더가 제목을 갖고
  *   '모두 읽음'·'읽은 알림 보관' 은 헤더 액션 자리(MarkAllReadButton·ArchiveReadButton)로 옮겨 별도 한 줄을 쓰지 않는다(U1-7).
  * @param screenEmpty 빈 상태를 전체 화면 규격으로(모바일 /notifications, U3-R11)
+ * @param initialRows 창을 열거나 보기를 바꾼 직후 첫 커밋에 그릴 행 수 — 기본은 팝오버에 맞춘 INBOX_INITIAL_ROWS(8).
+ *   화면을 다 채우는 모바일 /notifications 는 더 크게 넘겨 첫 프레임 아래가 비지 않게 한다(WP-3221)
  * @param view 보기(알림|보관함) — 항상 바깥이 들고 내려준다(WP-1690)
  * @param onViewChange 보기 전환 알림
  */
@@ -514,6 +518,7 @@ export function InboxList({
   scrollClassName = "max-h-96 overflow-y-auto",
   hideHeader = false,
   screenEmpty = false,
+  initialRows = INBOX_INITIAL_ROWS,
   view,
   onViewChange,
 }: {
@@ -523,6 +528,8 @@ export function InboxList({
   hideHeader?: boolean;
   /** 빈 상태를 전체 화면 규격(MobileEmptyState)으로 — 모바일 /notifications 전용. 데스크톱 Popover 는 기존 작은 빈 상태. */
   screenEmpty?: boolean;
+  /** 첫 커밋 행 수 — 기본은 팝오버에 맞춘 INBOX_INITIAL_ROWS(8). 모바일 /notifications 는 더 크게. */
+  initialRows?: number;
   view: InboxView;
   onViewChange: (v: InboxView) => void;
 }) {
@@ -565,7 +572,7 @@ export function InboxList({
   );
   // WP-2886: 보기가 바뀌면 앞 INBOX_INITIAL_ROWS 행만 먼저 그리고, 나머지는 다음 커밋 뒤 전환(startTransition)으로 한 번에 붙인다.
   // 전환 렌더는 양보 가능해 그 사이 입력(탭 클릭 등)이 끼어들 수 있다(라이브 400행·CPU 2배 감속: 복귀 클릭 352ms → 48ms).
-  const [limit, setLimit] = useResetOnChange(view, INBOX_INITIAL_ROWS);
+  const [limit, setLimit] = useResetOnChange(view, initialRows);
   useEffect(() => {
     if (limit < items.length) startTransition(() => setLimit(Infinity));
   }, [limit, items.length, setLimit]);

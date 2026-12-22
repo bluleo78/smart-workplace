@@ -693,7 +693,8 @@ describe('알림 인박스', () => {
       offsets.push(offset)
       return offset === '20' ? page2 : page1
     }, 25)
-    expect(await screen.findAllByTestId('inbox-item')).toHaveLength(20)
+    // 첫 커밋은 앞 8행 — 나머지는 전환 렌더로 붙으니 20행이 될 때까지 기다린다(WP-3221)
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(20))
     // 공용 LoadMoreFooter 의 sentinel(WP-1848) — 끝이 화면 밖이면 요청하지 않고, 들어오면 다음 페이지를 요청한다.
     io.set(() => false)
     expect(offsets).not.toContain('20')

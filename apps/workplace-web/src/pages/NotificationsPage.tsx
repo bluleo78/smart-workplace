@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-import { useInboxPanel } from '@/components/layout/InboxContext'
+import { useInboxActions } from '@/components/layout/InboxContext'
 import { ArchiveReadButton, InboxList, type InboxView, InboxViewTabs, MarkAllReadButton } from '@/components/layout/InboxList'
 import { narrowHeaderTitleHiddenClass } from '@/components/mobile/headerClass'
 import { useMobileChrome } from '@/components/mobile/MobileChromeContext'
@@ -12,9 +12,12 @@ import { MobileListHeader } from '@/components/mobile/MobileListHeader'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { isTabRoot } from '@/lib/mobile/routes'
 
+/** 전체 화면 목록의 첫 커밋 행 수 — 휴대폰 한 화면(약 11행)을 채워, 팝오버 기본값(8)일 때처럼 첫 프레임 아래가 비지 않게 한다(WP-3221). */
+const SCREEN_INITIAL_ROWS = 30
+
 export default function NotificationsPage() {
   const isMobile = useIsMobile()
-  const { openInbox } = useInboxPanel()
+  const { openInbox } = useInboxActions()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const chrome = useMobileChrome()
@@ -51,7 +54,7 @@ export default function NotificationsPage() {
         // showAi={false}: 알림 목록에는 AI 가 이어받을 화면 맥락이 없고, ✦(44px)을 빼야 390px 에서 제목+전환+두 액션이 한 줄에 들어간다(WP-1690).
         <MobileDetailBar data-testid="notifications-header" title="알림" titleAccessory={viewTabs} titleClassName={titleClassName} trailing={headerActions} showAi={false} />
       )}
-      <InboxList enabled view={view} onViewChange={setView} hideHeader screenEmpty scrollClassName="min-h-0 flex-1 overflow-y-auto" />
+      <InboxList enabled view={view} onViewChange={setView} hideHeader screenEmpty initialRows={SCREEN_INITIAL_ROWS} scrollClassName="min-h-0 flex-1 overflow-y-auto" />
     </div>
   )
 }

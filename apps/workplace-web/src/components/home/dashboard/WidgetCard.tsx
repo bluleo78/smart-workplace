@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
-import { useInboxPanel } from '@/components/layout/InboxContext'
+import { useInboxActions } from '@/components/layout/InboxContext'
 import { bodySectionTitleClass } from '@/components/layout/sidebar-link'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
@@ -21,7 +21,7 @@ export function WidgetCard({ entry, body }: { entry: ResolvedEntry; body: ReactN
   // wide: 카운트 스트립·2x2 분면처럼 1/3 폭에 찌그러지는 시스템 위젯 — lg:col-span-3(전체 폭).
   const wide = isWideEntry(entry)
   // 알림처럼 deepLink 가 없는 위젯은 헤더 클릭 시 AppRail 의 인박스 패널을 연다(#274).
-  const { openInbox } = useInboxPanel()
+  const { openInbox } = useInboxActions()
   // 머리말 링크는 글자 높이(20px)만큼만 눌려 터치에서는 위아래로 눌림 영역을 넓힌다(WP-734).
   const headerClassName = `flex items-center gap-2 text-muted-foreground hover:text-ai-accent ${HOME_FOCUS_RING} rounded-sm ${HIT_AREA_Y_COARSE}`
   const headerInner = (
