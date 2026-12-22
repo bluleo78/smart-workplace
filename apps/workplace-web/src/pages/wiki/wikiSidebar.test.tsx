@@ -1648,3 +1648,127 @@ describe('페이지 트리 조회 실패 안내', () => {
     expect(await screen.findByTestId('wiki-sidebar-tree-error')).toBeInTheDocument()
   })
 })
+
+// ── 페이지 삭제 뒤 포커스(WP-3156) ─────────────────────────────────────────────
+describe('페이지 삭제 뒤 포커스(WP-3156)', () => {
+  /** 행 ⋯ 단추를 키보드로 열어 「삭제」 항목을 Enter 로 골라 확인창을 띄운다. */
+  async function keyboardDelete(user: ReturnType<typeof renderScreen>['user'], id: number) {
+    const row = await screen.findByTestId(`wiki-tree-row-${id}`)
+    const more = within(row).getByRole('button', { name: /페이지 메뉴$/ })
+    act(() => more.focus())
+    await user.keyboard('{Enter}')
+    const item = await screen.findByRole('menuitem', { name: '삭제' })
+    act(() => item.focus())
+    await user.keyboard('{Enter}')
+    return { more, dialog: await screen.findByTestId('wiki-delete-dialog') }
+  }
+
+  /** 지운 페이지를 빼고 돌려주는 트리 + DELETE 핸들러(status 로 실패도 만든다). */
+  function openWith(pages: WikiPageSummary[], status = 204, path?: string) {
+    let deletedId: number | null = null
+    const view = open({
+      path,
+      tree: () => pages.filter((p) => p.id !== deletedId),
+      handlers: [
+        http.delete('/api/v1/wiki/pages/:id', ({ params }) => {
+          if (status !== 204) return HttpResponse.json({ message: '실패' }, { status })
+          deletedId = Number(params.id)
+          return new HttpResponse(null, { status })
+        }),
+      ],
+    })
+    return view
+  }
+
+  const openButton = (id: number) => document.querySelector(`[data-open-page="${id}"]`)
+
+  test('형제가 있는 행을 지우면 다음 형제 행으로 포커스가 간다', async () => {
+    const { user } = openWith([
+      wikiPageSummary({ id: 1, title: '첫째', position: 0 }),
+      wikiPageSummary({ id: 2, title: '둘째', position: 1 }),
+      wikiPageSummary({ id: 3, title: '셋째', position: 2 }),
+    ])
+    const { dialog } = await keyboardDelete(user, 2)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-2')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(openButton(3)))
+  })
+
+  test('외동 하위 페이지를 지우면 부모 행으로 포커스가 간다', async () => {
+    const { user } = openWith([
+      wikiPageSummary({ id: 1, title: '부모', position: 0 }),
+      wikiPageSummary({ id: 2, parentId: 1, title: '자식', position: 0 }),
+    ])
+    const { dialog } = await keyboardDelete(user, 2)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-2')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(openButton(1)))
+  })
+
+  test('공간의 마지막 페이지를 지우면 이름 있는 「새 페이지」 단추로 포커스가 간다', async () => {
+    const { user } = openWith([wikiPageSummary({ id: 1, title: '하나뿐', position: 0 })])
+    const { dialog } = await keyboardDelete(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-1')).not.toBeInTheDocument())
+    // 빈 트리 영역은 이름 없는 role=none 이라(WP-1774) 화면 읽기가 읽을 이름이 있는 단추로 보낸다.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 페이지' })))
+  })
+
+  test('삭제 요청이 실패해도 사용자가 트리 밖으로 옮겼으면 포커스를 빼앗지 않는다', async () => {
+    const restore = swallowRejections()
+    onTestFinished(restore)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const { user } = open({
+      tree: () => [wikiPageSummary({ id: 1, title: '첫째', position: 0 }), wikiPageSummary({ id: 2, title: '둘째', position: 1 })],
+      handlers: [
+        http.delete('/api/v1/wiki/pages/:id', async () => {
+          await gate
+          return HttpResponse.json({ message: '실패' }, { status: 500 })
+        }),
+      ],
+    })
+    const { dialog } = await keyboardDelete(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-delete-dialog')).not.toBeInTheDocument())
+    // 응답이 오기 전에 트리 밖(「새 페이지」 단추)으로 옮긴다.
+    const outside = screen.getByRole('button', { name: '새 페이지' })
+    act(() => outside.focus())
+    release()
+    await waitFor(() => expect(screen.getByTestId('wiki-tree-row-1')).toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(document.activeElement).toBe(outside)
+  })
+
+  test('열려 있던 페이지를 지워 공간 루트로 이동해도 포커스는 트리에 남는다', async () => {
+    const { user } = openWith(
+      [wikiPageSummary({ id: 1, title: '첫째', position: 0 }), wikiPageSummary({ id: 2, title: '둘째', position: 1 })],
+      204,
+      '/wiki/spaces/1/pages/2',
+    )
+    const { dialog } = await keyboardDelete(user, 2)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-2')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(openButton(1)))
+  })
+
+  test('삭제 요청이 실패하면 지우려던 행으로 포커스가 돌아온다', async () => {
+    const restore = swallowRejections()
+    onTestFinished(restore)
+    const { user } = openWith(
+      [wikiPageSummary({ id: 1, title: '첫째', position: 0 }), wikiPageSummary({ id: 2, title: '둘째', position: 1 })],
+      500,
+    )
+    const { dialog } = await keyboardDelete(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(document.activeElement).toBe(openButton(1)))
+  })
+
+  test('취소하면 지금처럼 그 행의 ⋯ 단추로 포커스가 돌아온다', async () => {
+    const { user } = openWith([wikiPageSummary({ id: 1, title: '첫째', position: 0 }), wikiPageSummary({ id: 2, title: '둘째', position: 1 })])
+    const { more, dialog } = await keyboardDelete(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-delete-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(more))
+  })
+})

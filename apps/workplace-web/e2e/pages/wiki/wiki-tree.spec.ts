@@ -220,3 +220,49 @@ test.describe('긴 목록에서 선택 행 드러내기(WP-1462)', { tag: '@layo
     await expect(page.getByRole('button', { name: '새 페이지', exact: true })).toBeInViewport()
   })
 })
+
+// WP-3156: 삭제 응답이 확인창 닫힘 애니메이션보다 먼저 와도(빠른 응답) 포커스가 body 로 떨어지지 않고 이웃 행·「새 페이지」로 간다.
+// jsdom 에는 닫힘 애니메이션이 없어 이 경합이 재현되지 않으므로 실제 브라우저로 본다(라이브 검증에서 찾은 결함).
+test.describe('페이지 삭제 뒤 포커스 — 빠른 응답(WP-3156)', { tag: '@input' }, () => {
+  async function routeTree(page: Page, pages: WikiPageSummary[]) {
+    const deleted = new Set<number>()
+    await routeCommon(page)
+    await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) =>
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(pages.filter((p) => !deleted.has(p.id))) }),
+    )
+    await page.route(/\/api\/v1\/wiki\/pages\/\d+$/, (r) => {
+      const id = Number(new URL(r.request().url()).pathname.split('/').pop())
+      if (r.request().method() === 'DELETE') {
+        deleted.add(id)
+        return r.fulfill({ status: 204 })
+      }
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(detail(id, '', null)) })
+    })
+  }
+  async function keyboardDelete(page: Page, id: number) {
+    await page.locator(`[data-row-menu="${id}"]`).focus()
+    await page.keyboard.press('Enter')
+    const item = page.getByRole('menuitem', { name: '삭제' })
+    await item.focus()
+    await page.keyboard.press('Enter')
+    await page.getByTestId('wiki-delete-dialog').getByRole('button', { name: '삭제' }).click()
+  }
+  const summary = (id: number, title: string, position: number): WikiPageSummary =>
+    ({ id, parentId: null, title, position }) as WikiPageSummary
+
+  test('가운데 행을 지우면 다음 행으로 포커스가 간다', async ({ authenticatedPage: page }) => {
+    await routeTree(page, [summary(1, '첫째', 0), summary(2, '둘째', 1), summary(3, '셋째', 2)])
+    await page.goto(`/wiki/spaces/${SPACE_ID}`)
+    await keyboardDelete(page, 2)
+    await expect(page.getByTestId('wiki-tree-row-2')).toHaveCount(0)
+    await expect(page.locator('[data-open-page="3"]')).toBeFocused()
+  })
+
+  test('마지막 페이지를 지우면 「새 페이지」 단추로 포커스가 간다', async ({ authenticatedPage: page }) => {
+    await routeTree(page, [summary(1, '하나뿐', 0)])
+    await page.goto(`/wiki/spaces/${SPACE_ID}`)
+    await keyboardDelete(page, 1)
+    await expect(page.getByTestId('wiki-tree-row-1')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '새 페이지', exact: true })).toBeFocused()
+  })
+})

@@ -20,6 +20,7 @@ export function WikiDeletePageDialog({
   pageTitle,
   hasChildren = false,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -27,10 +28,12 @@ export function WikiDeletePageDialog({
   /** 하위 페이지가 있을 때 true — true 일 때만 동반 삭제 경고 표시. */
   hasChildren?: boolean
   onConfirm: () => void
+  /** 닫힌 뒤 자동 포커스 복귀를 호출부가 가로챌 때(preventDefault) — 삭제 뒤 포커스를 인접 행으로 옮기는 용도(WP-3156). */
+  onCloseAutoFocus?: (e: Event) => void
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent data-testid="wiki-delete-dialog">
+      <AlertDialogContent data-testid="wiki-delete-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>페이지 삭제</AlertDialogTitle>
           <AlertDialogDescription>
