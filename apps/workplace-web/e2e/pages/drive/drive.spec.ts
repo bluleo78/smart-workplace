@@ -438,7 +438,7 @@ test('단일 파일 업로드 중 패널 행에 진행률(%)과 막대가 보이
   await expect(page.getByTestId('drive-upload-panel')).toContainText('1개 업로드 완료')
 })
 
-// WP-1531: 안내는 토스트가 아니라 업로드 패널의 실패 행(「파일당 최대 1GB」, 다시 시도 없음, WP-2600)이다.
+// WP-1531: 안내는 토스트가 아니라 업로드 패널의 실패 행(「파일당 최대 1 GB」, 다시 시도 없음, WP-2600)이다.
 // 패널은 오른쪽 아래에 떠 있어 머리의 업로드 단추를 가리지 않아야 한다(#715 의 「안내가 툴바를 막지 않는다」 의도).
 test('1GB 초과 파일은 업로드 요청 없이 패널 실패 행으로 안내하고, 패널이 업로드 단추를 가리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }, testInfo) => {
   await stubSpaces(page)
@@ -462,7 +462,7 @@ test('1GB 초과 파일은 업로드 요청 없이 패널 실패 행으로 안�
   const panel = page.getByTestId('drive-upload-panel')
   const row = panel.getByTestId('drive-upload-row')
   await expect(row).toHaveAttribute('data-status', 'failed')
-  await expect(row).toContainText('파일당 최대 1GB')
+  await expect(row).toContainText('파일당 최대 1 GB')
   await expect(row.getByTestId('drive-upload-retry')).toHaveCount(0)
   expect(uploads.count()).toBe(0)
 

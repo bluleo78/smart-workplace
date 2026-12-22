@@ -69,7 +69,7 @@ describe('useDriveUploadQueue', () => {
     expect(result.current.busy).toBe(false)
   })
 
-  it('1GB 초과는 upload 를 부르지 않고 retryable=false 실패, 문구에 파일당 최대 1GB', async () => {
+  it('1GB 초과는 upload 를 부르지 않고 retryable=false 실패, 문구에 파일당 최대 1 GB', async () => {
     const { result, upload } = setup()
     act(() => {
       result.current.start([{ file: makeFile('big.pdf', 1024 * 1024 * 1024 + 1), path: [] }], ROOT)
@@ -79,7 +79,7 @@ describe('useDriveUploadQueue', () => {
     expect(upload).not.toHaveBeenCalled()
     expect(item.status).toBe('failed')
     expect(item.retryable).toBe(false)
-    expect(item.error).toContain('파일당 최대 1GB')
+    expect(item.error).toContain('파일당 최대 1 GB')
   })
 
   it('정확히 1GB 파일은 upload 를 부른다', async () => {
