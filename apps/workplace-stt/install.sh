@@ -58,6 +58,7 @@ cat > "$PLIST" <<EOF
   <key>WorkingDirectory</key><string>$APP_DIR</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
 </dict>
@@ -76,8 +77,8 @@ for _ in $(seq 1 10); do
 done
 launchctl bootstrap "$DOMAIN" "$PLIST"
 
-# 8) 뜰 때까지 기다리며 healthz 를 확인한다.
-for _ in $(seq 1 30); do
+# 8) 뜰 때까지 기다리며 healthz 를 확인한다. 서버는 뜰 때 변환 모델을 먼저 올리므로(처음엔 수십 초~몇 분) 최대 5분 기다린다.
+for _ in $(seq 1 300); do
   if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
     echo "설치 완료 — http://127.0.0.1:$PORT/healthz 응답 확인"
     echo "키는 $ENV_FILE 에 있다(README 의 '키 보기' 참고)."

@@ -117,7 +117,12 @@ class JobStore:
                 existing = self._db.execute("SELECT id, status FROM jobs WHERE idem_key = ?", (idem_key,)).fetchone()
                 if existing is None:
                     return self._insert(idem_key, language, speakers, write_audio), True
-                if existing["status"] != "failed":
+                # 실패했거나, done 인데 결과 파일이 없으면 다시 만든다 — 같은 키 재시도가 실제로 새 작업이 되게(WP-3235 리뷰 후속).
+                # 잠금 안에서는 있는지만 본다(큰 결과를 잠금 쥔 채 읽지 않게). 깨진 파일은 get 이 행을 failed 로 고친다.
+                redo = existing["status"] == "failed" or (
+                    existing["status"] == "done" and not self.result_path(existing["id"]).is_file()
+                )
+                if not redo:
                     return existing["id"], False
                 stale = self._drop("id = ?", (existing["id"],))
             self._rmdirs(stale)  # 잠금 밖에서 지운 뒤 다시 확인한다(그 사이 같은 키가 들어올 수 있다).
@@ -143,8 +148,23 @@ class JobStore:
             raise
         return job_id
 
-    def _to_job(self, row: sqlite3.Row) -> Job:
-        """행에서 Job 을 만든다. done 이면 결과 파일을 읽으므로 잠금 밖에서 불러도 된다."""
+    def _read_result(self, job_id: str) -> list[dict] | None:
+        """결과 파일(발화 목록)을 읽는다. 파일이 없거나 깨졌으면(잃은 결과) None.
+
+        그 밖의 OSError(열린 파일 수 초과 같은 일시 오류)는 그대로 올린다 — 일시 오류로 멀쩡한 결과를 잃은 것으로 보면
+        행을 failed 로 바꾸고 재접수 때 폴더까지 지워 다시 변환하게 된다.
+        """
+        try:
+            return json.loads(self.result_path(job_id).read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def _to_job(self, row: sqlite3.Row) -> tuple[Job, bool]:
+        """행에서 Job 을 만든다. done 이면 결과 파일을 읽으므로 잠금 밖에서 불러도 된다.
+
+        둘째 값은 「결과를 잃었다」(done 행인데 결과 파일이 없거나 깨짐)다 — get 이 그 행을 failed 로 고칠 때 쓴다.
+        결과를 읽지 못하면 예외로 올리지 않고 재시도 가능한 실패로 보여준다. 일시 읽기 오류는 잃은 것으로 보지 않는다.
+        """
         job = Job(
             id=row["id"],
             status=row["status"],
@@ -152,27 +172,38 @@ class JobStore:
             speakers=row["speakers"],
             created_at=row["created_at"],
         )
+        lost = False
         if row["status"] == "done":
-            job.diarized = bool(row["diarized"])
             try:
-                job.utterances = json.loads(self.result_path(job.id).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                # 결과 파일이 없거나 깨졌으면 예외로 올리지 않고 재시도 가능한 실패로 보여준다.
-                log.error("결과 파일 읽기 실패 job=%s", job.id)
+                job.utterances = self._read_result(job.id)
+                lost = job.utterances is None
+            except OSError as e:
+                log.error("결과 파일 읽기 오류 job=%s error=%s", job.id, type(e).__name__)
+            if job.utterances is None:
                 job.status = "failed"
-                job.diarized = None
                 job.error = {"code": "ENGINE_ERROR", "retryable": True}
+            else:
+                job.diarized = bool(row["diarized"])
         elif row["status"] == "failed":
             job.error = {"code": row["error_code"], "retryable": bool(row["error_retryable"])}
-        return job
+        return job, lost
 
     def get(self, job_id: str) -> Job | None:
-        """작업을 읽는다. 없거나 id 모양이 틀리면 None. 행만 잠금 안에서 복사하고 결과 파일은 밖에서 읽는다."""
+        """작업을 읽는다. 없거나 id 모양이 틀리면 None. 행만 잠금 안에서 복사하고 결과 파일은 밖에서 읽는다.
+
+        결과를 잃은 done 행은 failed 로 고쳐 둔다 — 보이는 상태와 행이 같아야 같은 키 재접수가 새 작업이 되고 만료 정리도 맞다.
+        """
         if not _is_valid_job_id(job_id):
             return None
         with self._lock:
             row = self._db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        return None if row is None else self._to_job(row)
+        if row is None:
+            return None
+        job, lost = self._to_job(row)
+        if lost:
+            log.error("결과 파일 없음·깨짐 job=%s", job_id)
+            self.fail(job_id, "ENGINE_ERROR", True, only_if="done")
+        return job
 
     def delete(self, job_id: str) -> bool:
         """행과 폴더를 지운다. 처리 중이어도 지운다(처리가 끝나도 되살아나지 않는다). 있었으면 True.
@@ -220,13 +251,18 @@ class JobStore:
             )
             self._db.commit()
 
-    def fail(self, job_id: str, code: str, retryable: bool) -> None:
-        """작업을 failed 로 바꾼다. 지워진 작업이면 아무것도 하지 않는다(UPDATE 가 0행)."""
+    def fail(self, job_id: str, code: str, retryable: bool, only_if: str | None = None) -> None:
+        """작업을 failed 로 바꾼다. 지워진 작업이면 아무것도 하지 않는다(UPDATE 가 0행).
+
+        only_if 를 주면 그 상태일 때만 바꾼다(결과를 잃은 done 행 고치기가 그사이 바뀐 행을 덮지 않게).
+        """
+        sql = "UPDATE jobs SET status = 'failed', error_code = ?, error_retryable = ?, finished_at = ? WHERE id = ?"
+        params: tuple = (code, 1 if retryable else 0, self._clock(), job_id)
+        if only_if is not None:
+            sql += " AND status = ?"
+            params += (only_if,)
         with self._lock:
-            self._db.execute(
-                "UPDATE jobs SET status = 'failed', error_code = ?, error_retryable = ?, finished_at = ? WHERE id = ?",
-                (code, 1 if retryable else 0, self._clock(), job_id),
-            )
+            self._db.execute(sql, params)
             self._db.commit()
 
     def requeue_running(self) -> int:

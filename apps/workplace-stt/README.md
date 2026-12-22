@@ -6,11 +6,11 @@
 
 기본 주소 `127.0.0.1:6100`. 모든 요청에 `Authorization: Bearer {키}` 가 필요하다(`GET /healthz` 는 제외).
 
-- `POST /v1/jobs?language=ko&speakers=3` — 헤더 `Idempotency-Key`, 본문은 소리 파일. 202 `{"id"}`. 같은 키를 다시 보내면 같은 id. 상한 초과는 413, 빈 본문은 400.
-- `GET /v1/jobs/{id}` — `{"status":"queued|running|done|failed","diarized":true,"utterances":[{"startMs","endMs","speaker":1,"text"}],"error":{"code","retryable"}}`. 없으면 404.
+- `POST /v1/jobs?language=ko&speakers=3` — 헤더 `Idempotency-Key`, 본문은 소리 파일. 202 `{"id"}`. 같은 키를 다시 보내면 같은 id(그 작업이 실패했거나 결과를 잃었으면 새 작업). 상한 초과는 413, 빈 본문은 400, Whisper 가 모르는 언어 코드는 422 `UNSUPPORTED_LANGUAGE`.
+- `GET /v1/jobs/{id}` — `{"status":"queued|running|done|failed","diarized":true,"utterances":[{"startMs","endMs","speaker":1,"text"}],"error":{"code","retryable"}}`. 없으면 404. 실패 코드: `NOT_AUDIO`·`ENGINE_CRASHED`(재시도 불가), `ENGINE_ERROR`(재시도 가능 — 결과 파일을 잃은 경우 포함).
 - `DELETE /v1/jobs/{id}` — 204. 처리 중이어도 지우며, 끝난 뒤 되살아나지 않는다.
 
-화자 구분 토큰이 없으면 `diarized:false`(화자 없이 글만). 회의 내용(전문·소리)은 로그에 남기지 않고 id 만 남긴다.
+화자 구분 토큰이 없으면 `diarized:false`(화자 없이 글만). 서버는 뜰 때 변환 모델을 먼저 올린다 — whispermlx 가 없거나 `STT_MODEL` 이 잘못됐으면 뜨지 않고 끝난다(로그 확인, launchd 는 60초 간격으로 다시 띄운다). 기본 정렬 모델이 없는 언어는 정렬 없이 구간 시각으로 돌려준다. 회의 내용(전문·소리)은 로그에 남기지 않고 id 만 남긴다.
 
 ## 설치(사내 Mac, Apple Silicon)
 

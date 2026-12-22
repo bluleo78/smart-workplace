@@ -25,10 +25,23 @@ class NotAudioError(Exception):
     """소리로 읽을 수 없는 파일(빈 파일·깨진 파일)일 때 던진다. 다시 시도해도 소용없다."""
 
 
+# Whisper 가 아는 언어 코드. 이 밖의 코드(kor·xx 등)는 어느 엔진도 처리하지 못하므로 접수 때 422 로 거절한다
+# — 받아 두면 처리기에서 실패하고, 다시 보내도 같은 실패라 재시도만 헛돈다(WP-3235 리뷰 후속).
+SUPPORTED_LANGUAGES = frozenset(
+    "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt "
+    "la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc "
+    "ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue".split()
+)
+
+
 class Transcriber(Protocol):
     """변환기 규약 — 서버는 이 모양만 안다."""
 
     name: str
+
+    def warm_up(self) -> None:
+        """기동 때 엔진을 미리 불러 둔다. 설치·설정이 잘못됐으면(모듈 없음·없는 모델) 여기서 예외를 던져 서버가 뜨지 않게 한다."""
+        ...
 
     def transcribe(self, audio: Path, language: str, speakers: int | None) -> TranscribeResult:
         """소리 파일을 변환한다. 소리가 아니면 NotAudioError."""
@@ -39,6 +52,9 @@ class FakeTranscriber:
     """테스트·Linux 용 가짜 변환기 — 고정 발화 2개(화자 1·2)를 돌려준다."""
 
     name = "fake"
+
+    def warm_up(self) -> None:
+        """가짜 변환기는 불러 둘 것이 없다."""
 
     def transcribe(self, audio: Path, language: str, speakers: int | None) -> TranscribeResult:
         # 0바이트 파일은 소리가 아닌 것으로 본다(실제 변환기의 디코딩 실패를 흉내).
@@ -87,6 +103,19 @@ def segments_to_utterances(segments: list[dict], diarized: bool) -> list[dict]:
     return out
 
 
+def _import_engine():
+    """whispermlx 와 변환에 쓰는 하위 모듈을 가져온다(지연 import — whispermlx 가 없는 환경에서도 이 모듈이 읽히게).
+
+    warm_up 과 transcribe 가 같이 써서, 기동 때 확인한 것과 변환 때 쓰는 것이 어긋나지 않게 한다.
+    DiarizationPipeline 은 whispermlx 4.0.0 이 최상위로 내보내지 않아 하위 모듈에서 가져온다.
+    """
+    import whispermlx
+    from whispermlx.audio import load_audio
+    from whispermlx.diarize import DiarizationPipeline
+
+    return whispermlx, load_audio, DiarizationPipeline
+
+
 class WhisperMlxTranscriber:
     """whispermlx 로 변환한다(Mac). 변환 모델·언어별 정렬 모델·화자 구분 파이프라인은 한 번만 올려 재사용한다."""
 
@@ -96,7 +125,7 @@ class WhisperMlxTranscriber:
         self._model_name = model
         self._hf_token = hf_token
         self._model = None
-        self._align_models: dict[str, tuple] = {}  # 언어 코드 → (정렬 모델, 메타데이터)
+        self._align_models: dict[str, tuple | None] = {}  # 언어 코드 → (정렬 모델, 메타데이터), 정렬 모델 없는 언어는 None
         self._pipeline = None
         self._lock = threading.Lock()  # 모델 적재가 겹치지 않게
 
@@ -108,10 +137,19 @@ class WhisperMlxTranscriber:
             return self._model
 
     def _load_align(self, whispermlx, language: str):
-        """언어별 정렬 모델을 한 번만 올린다(매 작업마다 다시 올리면 느리다)."""
+        """언어별 정렬 모델을 한 번만 올린다(매 작업마다 다시 올리면 느리다).
+
+        기본 정렬 모델이 없는 언어(whispermlx 가 "No default align-model" ValueError 로 알린다)는 None 을 기억해 돌려준다
+        — 정렬 없이 구간 시각으로 내보내 변환 결과를 버리지 않는다(WP-3235 리뷰 후속). 다른 ValueError 는 그대로 올린다.
+        """
         with self._lock:
             if language not in self._align_models:
-                self._align_models[language] = whispermlx.load_align_model(language_code=language, device="cpu")
+                try:
+                    self._align_models[language] = whispermlx.load_align_model(language_code=language, device="cpu")
+                except ValueError as e:
+                    if "align-model" not in str(e):
+                        raise
+                    self._align_models[language] = None
             return self._align_models[language]
 
     def _load_pipeline(self, diarization_pipeline_cls):
@@ -121,12 +159,17 @@ class WhisperMlxTranscriber:
                 self._pipeline = diarization_pipeline_cls(token=self._hf_token, device="cpu")
             return self._pipeline
 
+    def warm_up(self) -> None:
+        """기동 때 whispermlx 를 가져오고 변환 모델을 올린다.
+
+        mac extra 미설치(ImportError)·잘못된 STT_MODEL 같은 실패를 첫 작업이 아니라 기동 때 드러내 서버가 뜨지 않게 한다
+        — 작업마다 재시도 가능한 실패로 쌓이지 않게 하려는 것이다(WP-3235 리뷰 후속).
+        """
+        whispermlx, _, _ = _import_engine()
+        self._load_model(whispermlx)
+
     def transcribe(self, audio: Path, language: str, speakers: int | None) -> TranscribeResult:
-        # 지연 import — whispermlx 가 없는 환경에서도 모듈이 읽히게 한다.
-        # DiarizationPipeline 은 whispermlx 4.0.0 이 최상위로 내보내지 않아 하위 모듈에서 가져온다.
-        import whispermlx
-        from whispermlx.audio import load_audio
-        from whispermlx.diarize import DiarizationPipeline
+        whispermlx, load_audio, DiarizationPipeline = _import_engine()
 
         try:
             # 소리를 먼저 읽는다 — 깨진 파일 때문에 무거운 모델을 올리지 않게 한다.
@@ -139,8 +182,11 @@ class WhisperMlxTranscriber:
         model = self._load_model(whispermlx)
         result = model.transcribe(wave, language=language)
         # 단어 단위로 시각을 맞춘다(화자 배정이 단어 시각을 쓰기 때문).
-        align_model, metadata = self._load_align(whispermlx, language)
-        result = whispermlx.align(result["segments"], align_model, metadata, wave, "cpu")
+        # 정렬 모델이 없는 언어는 정렬을 건너뛰고 구간 시각을 그대로 쓴다(화자 배정은 구간 시각으로 한다).
+        align = self._load_align(whispermlx, language)
+        if align is not None:
+            align_model, metadata = align
+            result = whispermlx.align(result["segments"], align_model, metadata, wave, "cpu")
 
         diarized = False
         if self._hf_token:

@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 
 from app.config import Settings, load_settings
 from app.jobs import JobRunner, JobStore
-from app.transcribe import Transcriber, make_transcriber
+from app.transcribe import SUPPORTED_LANGUAGES, Transcriber, make_transcriber
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ def create_app(
     """앱을 만든다. 설정이 잘못되면(키 없음 등) ConfigError 로 시작하지 않는다.
 
     start_runner=False 면 처리 스레드를 띄우지 않아, 테스트가 app.state.runner.run_once() 로 결정적으로 돌린다.
-    clock 은 저장소에 넘겨 만료 시험에서 시간을 건너뛰게 한다.
+    clock 은 저장소에 넘겨 만료 시험에서 시간을 건너뛰게 한다(임시 파일 정리는 mtime 과 견주므로 실제 시각을 쓴다).
     """
     settings = settings or load_settings()  # 키가 비면 Settings 가 ConfigError 로 거부한다
     transcriber = transcriber or make_transcriber(settings)
@@ -78,10 +78,13 @@ def create_app(
 
     first_purge = threading.Event()  # 첫 정리가 끝났음을 알린다(테스트가 결정적으로 기다리는 용도)
 
-    def purge_loop() -> None:
-        """기동 직후 임시 파일을 비우고 만료 작업을 정리한 뒤, 1시간마다 다시 정리한다(running 은 저장소가 건너뛴다)."""
-        # 비정상 종료로 남은 업로드 임시 파일을 비운다. 이 루프가 뜬 뒤 들어온 업로드의 파일은 건드리지 않는다.
-        started = time.time()
+    def purge_loop(started: float) -> None:
+        """기동 직후 임시 파일을 비우고 만료 작업을 정리한 뒤, 1시간마다 다시 정리한다(running 은 저장소가 건너뛴다).
+
+        started 는 lifespan 이 요청을 받기 전에 잡은 기동 시각이다 — 이 스레드 안에서 잡으면 그 사이 들어온 업로드의
+        임시 파일까지 지워 500 이 난다(WP-3235 리뷰 후속).
+        """
+        # 비정상 종료로 남은 업로드 임시 파일을 비운다. 기동 뒤 들어온 업로드의 파일은 건드리지 않는다.
         for leftover in list(tmp_dir.iterdir()):
             try:
                 if leftover.stat().st_mtime < started:
@@ -99,17 +102,23 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        # 재시작 이어 하기: 처리 중이던 작업을 되돌리고 처리기를 띄운다. 정리는 백그라운드 루프가 바로 시작한다.
-        store.requeue_running()
-        purger = threading.Thread(target=purge_loop, name="job-purger", daemon=True)
-        purger.start()
-        if start_runner:
-            runner.start()
+        purger: threading.Thread | None = None
         try:
+            # 엔진을 먼저 불러 둔다 — 설치·모델 설정이 잘못됐으면 여기서 실패해 서버가 뜨지 않는다(작업마다 재시도 실패로 쌓이지 않게).
+            # 실패해도 아래 finally 가 저장소를 닫는다.
+            await run_in_threadpool(transcriber.warm_up)
+            # 재시작 이어 하기: 처리 중이던 작업을 되돌리고 처리기를 띄운다. 정리는 백그라운드 루프가 바로 시작한다.
+            store.requeue_running()
+            started = time.time()  # 요청을 받기 전에 잡는다 — 이보다 앞선 임시 파일만 지난 기동의 찌꺼기다
+            purger = threading.Thread(target=purge_loop, args=(started,), name="job-purger", daemon=True)
+            purger.start()
+            if start_runner:
+                runner.start()
             yield
         finally:
             stop_purge.set()
-            purger.join(timeout=10)  # 정리 중에 저장소를 닫지 않게 기다린다.
+            if purger is not None:
+                purger.join(timeout=10)  # 정리 중에 저장소를 닫지 않게 기다린다.
             runner.stop()
             if runner.is_alive():
                 # 변환이 끝나지 않았으면 연결을 닫지 않는다 — 처리 스레드가 닫힌 DB 를 만지지 않게 한다.
@@ -145,6 +154,9 @@ def create_app(
         key = (idempotency_key or "").strip()
         if not key:
             raise _error(400, "MISSING_IDEMPOTENCY_KEY")
+        if language not in SUPPORTED_LANGUAGES:
+            # 엔진이 모르는 언어는 처리해도 실패할 뿐이라 접수하지 않는다(재시도해도 소용없음).
+            raise _error(422, "UNSUPPORTED_LANGUAGE")
         # 저장소 잠금 밖에서 임시 파일로 먼저 받는다 — 큰 업로드가 다른 요청을 막지 않게 한다.
         temp = tmp_dir / uuid.uuid4().hex
         try:

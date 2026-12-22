@@ -69,7 +69,7 @@ def test_whispermlx_import_is_lazy():
 class _Stub:
     """가짜 whispermlx 패키지 — 호출 순서와 인자를 calls 에 남긴다."""
 
-    def __init__(self, monkeypatch, audio_error: Exception | None = None):
+    def __init__(self, monkeypatch, audio_error: Exception | None = None, align_error: Exception | None = None):
         self.calls: list[tuple] = []
         calls = self.calls
         pkg = types.ModuleType("whispermlx")
@@ -93,6 +93,8 @@ class _Stub:
 
         def load_align_model(language_code, device):
             calls.append(("load_align_model", language_code, device))
+            if align_error:
+                raise align_error
             return "ALIGN", {"meta": 1}
 
         def align(segments, align_model, metadata, wave, device):
@@ -180,3 +182,41 @@ def test_whispermlx_missing_ffmpeg_propagates(monkeypatch, tmp_path: Path):
     _Stub(monkeypatch, audio_error=FileNotFoundError("ffmpeg"))
     with pytest.raises(FileNotFoundError):
         WhisperMlxTranscriber("m", None).transcribe(tmp_path / "a", "ko", None)
+
+
+def test_whispermlx_no_align_model_skips_alignment(monkeypatch, tmp_path: Path):
+    """기본 정렬 모델이 없는 언어는 정렬을 건너뛰고 구간 시각으로 결과를 낸다 — 변환 결과를 버리지 않는다."""
+    stub = _Stub(monkeypatch, align_error=ValueError("No default align-model for language: sw"))
+    t = WhisperMlxTranscriber("m", None)
+    result = t.transcribe(tmp_path / "a", "sw", None)
+    t.transcribe(tmp_path / "a", "sw", None)
+    assert "align" not in stub.names()
+    assert stub.names().count("load_align_model") == 1  # 없다는 것도 기억한다
+    assert result.utterances == [{"startMs": 0, "endMs": 1000, "speaker": None, "text": "안녕"}]
+
+
+def test_whispermlx_other_align_value_error_propagates(monkeypatch, tmp_path: Path):
+    """정렬 모델 없음이 아닌 ValueError 는 그대로 올라가 재시도 가능한 엔진 오류가 된다."""
+    _Stub(monkeypatch, align_error=ValueError("bad metadata"))
+    with pytest.raises(ValueError):
+        WhisperMlxTranscriber("m", None).transcribe(tmp_path / "a", "ko", None)
+
+
+def test_whispermlx_warm_up_loads_model_once(monkeypatch):
+    """기동 때 모델을 올려 두고, 첫 변환에서 다시 올리지 않는다."""
+    stub = _Stub(monkeypatch)
+    t = WhisperMlxTranscriber("m", None)
+    t.warm_up()
+    t.warm_up()
+    assert stub.names() == ["load_model"]
+
+
+def test_whispermlx_warm_up_fails_without_package(monkeypatch):
+    """whispermlx 가 없으면(mac extra 미설치) 기동 때 ImportError 로 드러난다."""
+    monkeypatch.setitem(sys.modules, "whispermlx", None)
+    with pytest.raises(ImportError):
+        WhisperMlxTranscriber("m", None).warm_up()
+
+
+def test_fake_warm_up_is_noop():
+    FakeTranscriber().warm_up()
