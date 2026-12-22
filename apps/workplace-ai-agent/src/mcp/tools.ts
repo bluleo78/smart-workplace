@@ -368,7 +368,7 @@ export const RECURRING_RUN_TOOLS: readonly string[] = [
   'list_wiki_spaces', 'list_wiki_pages', 'search_wiki', 'get_wiki_page', 'list_wiki_backlinks',
   'list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
   // 캘린더
-  'list_events', 'get_event',
+  'list_events', 'get_event', 'get_free_busy',
   // 메일
   'list_mail_accounts', 'list_mail', 'get_mail', 'get_mail_conversation', 'get_mail_summary', // WP-2981: 같은 대화의 메일 묶어 읽기
   // 연락처·사용자 그룹·구성원
@@ -467,7 +467,7 @@ export const ASSISTANT_ROUTER_TOOLS: readonly string[] = [
   'list_wiki_spaces', 'search_wiki', 'get_wiki_page', 'list_wiki_pages', 'list_wiki_backlinks',
   'list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
   // 캘린더
-  'list_events', 'get_event',
+  'list_events', 'get_event', 'get_free_busy',
   // 메시징
   'list_channels', 'list_channel_messages', 'list_thread_replies',
   // 메일
@@ -602,7 +602,11 @@ export function buildTools(
   // messaging 위임·assistant 공용이라 프로필 분기보다 먼저 이 실행의 클라이언트(sc)로 묶어 둔다.
   const resolveAttendees = (usernames: string[] | undefined, organizerId: number) =>
     resolveAttendeesShared(sc, usernames, organizerId);
-  const listConflicts = (from: string, to: string) => listConflictsShared(sc, from, to);
+  // WP-3170: attendees(해석한 참석자 id·이름)가 있으면 그 사람들의 바쁨도 겹침으로 본다.
+  const listConflicts = (from: string, to: string, attendees?: { userId: number }[]) =>
+    listConflictsShared(sc, from, to, attendees);
+  /** resolveAttendees 결과 → 겹침 확인용 참석자(이름은 서버 응답의 name 을 쓴다). 오류 결과·참석자 없음이면 undefined. */
+  const conflictAttendees = (r: Awaited<ReturnType<typeof resolveAttendees>>) => ('members' in r ? r.members : undefined);
 
   // #371: 이슈 목록 데이터 조회(공유본). ai-agent 에는 화면 표시 위젯(show_issue_list)이 있어 둘 중 고르는 기준을 덧붙인다.
   const listIssuesTool: McpTool = {
@@ -801,12 +805,10 @@ export function buildTools(
           // 타임존 보정(+09:00) — naive datetime 방어.
           const startsAt = normalizeTimezone(params.startsAt as string);
           const endsAt = normalizeTimezone(params.endsAt as string);
-          // 결정적 충돌 계산 — listEvents 결과를 그대로 충돌로 본다(fail-open).
-          let conflicts:
-            | { id: number; title: string; startsAt: string; endsAt: string }[]
-            | undefined;
+          // 결정적 충돌 계산 — 내 일정(listEvents)과 참석자 바쁨(get_free_busy)을 겹침으로 본다(fail-open).
+          let conflicts: { id?: number; title: string; startsAt: string; endsAt: string }[] | undefined;
           try {
-            const overlapping = await listConflicts(startsAt, endsAt);
+            const overlapping = await listConflicts(startsAt, endsAt, conflictAttendees(resolved));
             if (overlapping.length > 0) conflicts = overlapping;
           } catch {
             // fail-open: 충돌 조회 실패는 무시.
@@ -999,8 +1001,8 @@ export function buildTools(
       params.endsAt = normalizeTimezone(params.endsAt as string);
 
       // #395: 보정된 시간대 [startsAt, endsAt) 에 겹치는 기존 일정을 서버에서 조회한다.
-      //       listEvents 는 [from,to) 기간 일정을 반환하므로(=window 와 겹치는 일정), 반환 목록을
-      //       그대로 충돌로 본다. 조회 실패(네트워크/권한 등)는 fail-open — 충돌확인 실패가 제안 자체를
+      //       listConflicts 가 내 일정([from,to) 와 겹치는 listEvents 결과)에 초대한 참석자의 바쁨(get_free_busy)을
+      //       더해 충돌로 본다. 조회 실패(네트워크/권한 등)는 fail-open — 충돌확인 실패가 제안 자체를
       //       막으면 안 되므로 try/catch 로 감싸고 실패 시 conflicts 없이 정상 진행한다.
       // params 는 zod 추론 타입이라 index signature 가 없어 새 키(conflicts) 할당이 타입 에러가 된다.
       // 충돌을 담을 수 있도록 Record 로 복사해 제안 params 를 구성한다.
@@ -1008,14 +1010,15 @@ export function buildTools(
       let finalSummary = resolved.ids ? `${summary}\n참석자: ${resolved.names.join(', ')}` : summary;
       const proposalParams: Record<string, unknown> = { ...params, attendeeUserIds: resolved.ids };
       try {
-        const overlapping = await listConflicts(params.startsAt as string, params.endsAt as string);
+        const overlapping = await listConflicts(params.startsAt as string, params.endsAt as string, conflictAttendees(resolved));
         if (overlapping.length > 0) {
           // 충돌 정보를 제안 params 에 구조화해 담는다(확인 실행기/카드가 활용).
           proposalParams.conflicts = overlapping;
           // summary 에 충돌 경고 한 줄을 덧붙인다 — 사용자 확인 카드에 노출되는 것은 summary 이므로
           // 카드에서 충돌을 알 수 있게 하려면 (ack 가 아니라) summary 에 넣어야 한다.
-          const titles = overlapping.map((e) => e.title).join(', ');
-          finalSummary = `${summary}\n[충돌] 같은 시간대에 기존 일정 ${overlapping.length}건이 있습니다: ${titles}`;
+          // 같은 제목(예: 같은 참석자 바쁨 여러 구간)은 한 번만 적고 건수는 그대로 둔다.
+          const titles = [...new Set(overlapping.map((e) => e.title))].join(', ');
+          finalSummary = `${summary}\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
         }
       } catch {
         // fail-open: 충돌 조회 실패는 무시하고 충돌 정보 없이 제안을 진행한다.
@@ -1451,6 +1454,7 @@ export function buildTools(
       sharedTool('add_issue_relation'),      // WP-887: 관련·중복·복제·원인 등 관계·외부 링크(차단 제외)
       sharedTool('remove_issue_relation'),
       sharedTool('list_events'),
+      sharedTool('get_free_busy'),          // WP-3170: 참석자 바쁨 조회
       sharedTool('get_event'),              // #333 M2: 캘린더 읽기
       proposeCreateEventTool,    // #333 M2: 일정 생성 제안(사이드카 쓰기)
       proposeUpdateEventTool, proposeDeleteEventTool, // #333 M4: 일정 수정/삭제 제안

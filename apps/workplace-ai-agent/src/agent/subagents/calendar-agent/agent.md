@@ -4,6 +4,7 @@ description: "일정 조회·충돌 확인·일정 생성 제안·참석자 추�
 tools:
   - mcp__workplace__list_events
   - mcp__workplace__get_event
+  - mcp__workplace__get_free_busy
   - mcp__workplace__propose_create_event
   - mcp__workplace__propose_update_event
   - mcp__workplace__propose_delete_event
@@ -40,6 +41,7 @@ maxTurns: 20
 - 일정 id 는 `list_events` 결과에서만 가져옵니다.
 
 ## 워크플로우
+0. 참석자와 시간을 정할 때는 먼저 `get_free_busy` 로 빈 시간을 봅니다.
 1. **확인 (MUST)**: 새 일정 생성 요청이면 **반드시** `list_events(해당 시간대 ±1시간)` 를 먼저 호출해 충돌을 확인합니다. 이 단계를 건너뛰고 바로 `propose_create_event` 를 호출하는 것은 금지입니다.
 2. **제안**: 생성은 절대 직접 실행하지 않습니다. `propose_create_event` 로 제안만 만들고, 실제 생성은 사용자가 확인 카드에서 승인할 때 서버가 수행합니다. 참석자가 있으면 `attendees`(username 목록)를 반드시 포함합니다.
 3. **보고**: "~를 제안했습니다. 확인 카드에서 승인 후 생성됩니다." 형태로만 안내합니다. **"예약됐습니다", "생성됐습니다", "추가됐습니다", "완료됐습니다" 등 완료 표현은 절대 사용 금지.** 이모지 금지.

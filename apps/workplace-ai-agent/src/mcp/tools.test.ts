@@ -115,6 +115,7 @@ function sharedMock(): MockedShared {
     moveWikiPage: vi.fn().mockResolvedValue(undefined),
     // 캘린더
     listEvents: vi.fn().mockResolvedValue([]),
+    getFreeBusy: vi.fn().mockResolvedValue({ users: [] }), // WP-3170
     getEvent: vi.fn().mockResolvedValue({}),
     rsvpEvent: vi.fn().mockResolvedValue(undefined),
     createEvent: vi.fn().mockResolvedValue({ id: 100 }),
@@ -1676,6 +1677,26 @@ describe('messaging 위임 — propose_create_event', () => {
     );
   });
 
+  it('WP-3170: 참석자 바쁨을 id 없는 conflicts 로 함께 넘긴다', async () => {
+    const c = client();
+    c.sc.searchMembers.mockImplementation(async ({ search }: { search?: string }) =>
+      search === 'minsu' ? [{ userId: 5, username: 'minsu', name: '김민수', active: true }] : [],
+    );
+    c.sc.getFreeBusy.mockResolvedValue({
+      users: [{ userId: 5, username: 'minsu', name: '김민수', busy: [{ start: '2026-07-05T14:30:00+09:00', end: '2026-07-05T15:00:00+09:00', kind: 'BUSY' }] }],
+    });
+    const t = find(buildTools(c, 42, 'messaging', undefined, { actorId: 7, channelId: 9 }), 'propose_create_event');
+    await t.handler({ ...args, attendees: ['minsu'] });
+    expect(c.sc.getFreeBusy).toHaveBeenCalledWith([5], args.startsAt, args.endsAt);
+    expect(c.proposeCreateEvent).toHaveBeenCalledWith(
+      42,
+      9,
+      expect.objectContaining({
+        conflicts: [{ title: '김민수 바쁨', startsAt: '2026-07-05T14:30:00+09:00', endsAt: '2026-07-05T15:00:00+09:00' }],
+      }),
+    );
+  });
+
   it('naive datetime 은 +09:00 으로 보정해 넘긴다(#394)', async () => {
     const c = client();
     const t = find(buildTools(c, 42, 'messaging', undefined, { actorId: 7, channelId: 9 }), 'propose_create_event');
@@ -1742,6 +1763,20 @@ describe('propose_create_event (assistant)', () => {
       expect(w.summary).toContain(base.summary);
       expect(w.summary).toContain('[충돌]');
       expect(w.summary).toContain('기존 회의');
+    });
+  });
+
+  it('같은 제목이 겹치면 summary 에는 한 번만 적고 건수는 그대로 센다 (WP-3170)', async () => {
+    const c = client();
+    c.sc.listEvents.mockResolvedValue([
+      { id: 11, title: '기존 회의', description: null, startsAt: '2026-06-26T01:10:00Z', endsAt: '2026-06-26T01:20:00Z', allDay: false },
+      { id: 12, title: '기존 회의', description: null, startsAt: '2026-06-26T01:30:00Z', endsAt: '2026-06-26T01:40:00Z', allDay: false },
+    ]);
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(c, 7, 'assistant'), 'propose_create_event').handler(base);
+      const [w] = readLines(sidecar);
+      expect(w.summary).toContain('겹침 2건');
+      expect(w.summary.split('기존 회의')).toHaveLength(2);
     });
   });
 

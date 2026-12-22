@@ -39,6 +39,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "get_drive_file_summary:read",
   "get_event:read",
   "get_external_contact:read",
+  "get_free_busy:read",
   "get_home_overview:read",
   "get_issue_chat:read",
   "get_issue_detail:read",

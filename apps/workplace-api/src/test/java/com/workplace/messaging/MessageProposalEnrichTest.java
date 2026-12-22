@@ -116,4 +116,24 @@ class MessageProposalEnrichTest extends IntegrationTestBase {
     assertThat(m.proposal().conflicts()).hasSize(1);
     assertThat(m.proposal().conflicts().get(0).title()).isEqualTo("기존 회의");
   }
+
+  /** WP-3170: 참석자 바쁨 항목은 id 가 없다 — 읽어도 id 는 null, 제목·시간은 유지된다. */
+  @Test
+  void enrich_calendarProposal_conflictWithoutIdKeepsTitle() {
+    String payload =
+        "{\"title\":\"리뷰 미팅\",\"startsAt\":\"2026-07-04T13:00:00+09:00\","
+            + "\"endsAt\":\"2026-07-04T14:00:00+09:00\",\"allDay\":false,"
+            + "\"conflicts\":[{\"title\":\"이서연 바쁨\",\"startsAt\":\"2026-07-04T13:30:00+09:00\","
+            + "\"endsAt\":\"2026-07-04T14:30:00+09:00\"}]}";
+    long messageId =
+        messageRepo.insert(channelId, agent, "💡 일정 생성을 제안했어요", java.util.List.of(), null);
+    proposalRepo.insert(messageId, channelId, human, "calendar.create_event", payload);
+
+    var page = messageService.list(human, channelId, null, 50);
+    var m = page.items().stream().filter(msg -> msg.id() == messageId).findFirst().orElseThrow();
+
+    assertThat(m.proposal().conflicts()).hasSize(1);
+    assertThat(m.proposal().conflicts().get(0).id()).isNull();
+    assertThat(m.proposal().conflicts().get(0).title()).isEqualTo("이서연 바쁨");
+  }
 }

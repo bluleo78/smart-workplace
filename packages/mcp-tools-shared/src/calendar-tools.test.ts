@@ -35,6 +35,7 @@ function mockClient(): CalendarToolsClient {
     unlinkEventNote: vi.fn().mockResolvedValue(undefined),
     searchMembers: vi.fn(async ({ search }) => MEMBERS.filter((m) => m.username.includes(search ?? ''))),
     getMe: vi.fn().mockResolvedValue({ id: 1, username: 'me' }),
+    getFreeBusy: vi.fn().mockResolvedValue({ users: [] }),
   };
 }
 
@@ -54,6 +55,33 @@ describe('normalizeTimezone (#394)', () => {
   it('±HH:MM 오프셋이 이미 있으면 그대로 둔다', () => {
     expect(normalizeTimezone('2026-06-20T14:00:00+09:00')).toBe('2026-06-20T14:00:00+09:00');
     expect(normalizeTimezone('2026-06-20T14:00:00-05:00')).toBe('2026-06-20T14:00:00-05:00');
+  });
+});
+
+describe('get_free_busy (WP-3170)', () => {
+  const FB = { users: [{ userId: 2, username: 'alice', name: '앨리스', busy: [{ start: '2026-06-20T01:00:00Z', end: '2026-06-20T02:00:00Z', kind: 'BUSY' }] }] };
+
+  it('get_free_busy resolves usernames and returns busy without user ids', async () => {
+    const c = mockClient();
+    c.getFreeBusy = vi.fn().mockResolvedValue(FB);
+    const out = await tool(c, 'get_free_busy').handler({ usernames: ['alice'], from: '2026-06-20T09:00:00', to: '2026-06-21T09:00:00', excludeEventId: 5 });
+    expect(c.getFreeBusy).toHaveBeenCalledWith([2], '2026-06-20T09:00:00+09:00', '2026-06-21T09:00:00+09:00', 5);
+    const text = resultText(out);
+    expect(text).not.toContain('userId');
+    expect(JSON.parse(text)).toEqual({ users: [{ username: 'alice', name: '앨리스', busy: FB.users[0].busy }] });
+  });
+
+  it('get_free_busy rejects unknown username', async () => {
+    const c = mockClient();
+    c.getFreeBusy = vi.fn();
+    await expect(tool(c, 'get_free_busy').handler({ usernames: ['nobody'], from: '2026-06-20T09:00:00', to: '2026-06-21T09:00:00' })).rejects.toThrow('nobody');
+    expect(c.getFreeBusy).not.toHaveBeenCalled();
+  });
+
+  it('get_free_busy rejects more than 30 usernames', async () => {
+    const c = mockClient();
+    const usernames = Array.from({ length: 31 }, (_, i) => 'u' + i);
+    await expect(tool(c, 'get_free_busy').handler({ usernames, from: '2026-06-20T09:00:00', to: '2026-06-21T09:00:00' })).rejects.toThrow();
   });
 });
 
@@ -169,6 +197,10 @@ describe('공유 일정 헬퍼 (WP-348)', () => {
     expect(await resolveAttendees(c, ['alice', 'me', 'alice', 'bob'], 1)).toEqual({
       ids: [2, 3],
       names: ['앨리스(alice)', '밥(bob)'],
+      members: [
+        { userId: 2, name: '앨리스' },
+        { userId: 3, name: '밥' },
+      ],
     });
   });
 
@@ -201,6 +233,61 @@ describe('공유 일정 헬퍼 (WP-348)', () => {
     ]);
     expect(await listConflicts(c, 'f', 't')).toEqual([{ id: 5, title: '기존', startsAt: 'a', endsAt: 'b' }]);
     expect(c.listEvents).toHaveBeenCalledWith('f', 't');
+  });
+
+  // WP-3170: 참석자 바쁨 — 내 일정 겹침 뒤에 「이름 바쁨/미정」 항목(id 없음)으로 붙는다.
+  const FB_ALICE = (kind: 'BUSY' | 'TENTATIVE') => ({
+    users: [{ userId: 2, username: 'alice', name: '앨리스', busy: [{ start: '2026-06-20T05:00:00Z', end: '2026-06-20T06:00:00Z', kind }] }],
+  });
+  const ATT = [{ userId: 2 }];
+
+  it('listConflicts adds attendee busy slots', async () => {
+    const c = mockClient();
+    vi.mocked(c.getFreeBusy).mockResolvedValue(FB_ALICE('BUSY'));
+    const out = await listConflicts(c, 'f', 't', ATT);
+    expect(c.getFreeBusy).toHaveBeenCalledWith([2], 'f', 't');
+    expect(out).toEqual([{ title: '앨리스 바쁨', startsAt: '2026-06-20T05:00:00Z', endsAt: '2026-06-20T06:00:00Z' }]);
+    expect(out[0]).not.toHaveProperty('id');
+  });
+
+  it('tentative attendee shows 미정', async () => {
+    const c = mockClient();
+    vi.mocked(c.getFreeBusy).mockResolvedValue(FB_ALICE('TENTATIVE'));
+    expect((await listConflicts(c, 'f', 't', ATT))[0].title).toBe('앨리스 미정');
+  });
+
+  it('한 참석자의 여러 구간은 한 줄로 합치고 하나라도 바쁨이면 바쁨', async () => {
+    const c = mockClient();
+    vi.mocked(c.getFreeBusy).mockResolvedValue({
+      users: [
+        {
+          userId: 2,
+          username: 'alice',
+          name: '이서연',
+          busy: [
+            { start: '2026-06-20T05:00:00Z', end: '2026-06-20T05:20:00Z', kind: 'TENTATIVE' },
+            { start: '2026-06-20T05:40:00Z', end: '2026-06-20T06:00:00Z', kind: 'BUSY' },
+          ],
+        },
+        { userId: 3, username: 'bob', name: '김민수', busy: [] },
+      ],
+    });
+    const out = await listConflicts(c, 'f', 't', ATT);
+    expect(out).toEqual([{ title: '이서연 바쁨', startsAt: '2026-06-20T05:00:00Z', endsAt: '2026-06-20T06:00:00Z' }]);
+  });
+
+  it('attendee lookup failure is fail-open', async () => {
+    const c = mockClient();
+    vi.mocked(c.listEvents).mockResolvedValue([{ id: 5, title: '기존', startsAt: 'a', endsAt: 'b' }]);
+    vi.mocked(c.getFreeBusy).mockRejectedValue(new Error('down'));
+    expect(await listConflicts(c, 'f', 't', ATT)).toEqual([{ id: 5, title: '기존', startsAt: 'a', endsAt: 'b' }]);
+  });
+
+  it('참석자가 없으면 getFreeBusy 를 부르지 않는다', async () => {
+    const c = mockClient();
+    await listConflicts(c, 'f', 't');
+    await listConflicts(c, 'f', 't', []);
+    expect(c.getFreeBusy).not.toHaveBeenCalled();
   });
 });
 
@@ -253,6 +340,16 @@ describe('create_event (WP-348)', () => {
     expect(c.listEvents).toHaveBeenCalledWith('2026-06-20T14:00:00+09:00', '2026-06-20T15:00:00+09:00');
     expect(vi.mocked(c.listEvents).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(c.createEvent).mock.invocationCallOrder[0]);
     expect(JSON.parse(resultText(out)).conflicts).toEqual([{ id: 5, title: '기존', startsAt: 'a', endsAt: 'b' }]);
+  });
+
+  it('create_event conflicts include attendee busy', async () => {
+    const c = mockClient();
+    vi.mocked(c.getFreeBusy).mockResolvedValue({
+      users: [{ userId: 2, username: 'alice', name: '앨리스', busy: [{ start: 'a', end: 'b', kind: 'BUSY' }] }],
+    });
+    const out = await tool(c, 'create_event').handler({ ...base, attendees: ['alice'] });
+    expect(c.getFreeBusy).toHaveBeenCalledWith([2], '2026-06-20T14:00:00+09:00', '2026-06-20T15:00:00+09:00');
+    expect(JSON.parse(resultText(out)).conflicts).toEqual([{ title: '앨리스 바쁨', startsAt: 'a', endsAt: 'b' }]);
   });
 
   it('충돌 조회 실패는 생성을 막지 않는다(fail-open)', async () => {

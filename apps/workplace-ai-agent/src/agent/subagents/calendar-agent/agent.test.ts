@@ -14,6 +14,7 @@ describe('calendar-agent 정의', () => {
     expect(loaded['calendar-agent'].tools).toEqual([
       'mcp__workplace__list_events',
       'mcp__workplace__get_event',
+      'mcp__workplace__get_free_busy',
       'mcp__workplace__propose_create_event',
       'mcp__workplace__propose_update_event',
       'mcp__workplace__propose_delete_event',
@@ -35,6 +36,9 @@ describe('calendar-agent 정의', () => {
     const prompt = loaded['calendar-agent'].prompt;
     expect(prompt).toContain('별도 조회 도구는 없습니다');
     expect(prompt).toContain('`calendarName`');
+  });
+  it('참석자와 시간을 정할 때 get_free_busy 로 먼저 빈 시간을 보라고 안내한다 (WP-3170)', () => {
+    expect(loaded['calendar-agent'].prompt).toContain('먼저 `get_free_busy` 로 빈 시간을 봅니다');
   });
   it('본문에 일정·확인 안내가 있고 maxTurns 가 설정됨', () => {
     expect(loaded['calendar-agent'].maxTurns).toBeGreaterThan(0);

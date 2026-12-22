@@ -462,8 +462,15 @@ export interface CalendarEventBody {
 /** 반복 일정 수정 범위 — 서버 EditScope 와 같은 값. */
 export type EventEditScope = 'THIS' | 'THIS_AND_FOLLOWING' | 'ALL';
 
+/** GET /calendar/free-busy 응답(WP-3170) — 사용자별 바쁜 구간만(제목·장소·일정 id 없음). */
+export type FreeBusyRaw = {
+  users: { userId: number; username: string; name: string; busy: { start: string; end: string; kind: 'BUSY' | 'TENTATIVE' }[] }[];
+};
+
 export interface CalendarToolClient {
   listEvents(from: string, to: string): Promise<EventRow[]>;
+  /** GET /calendar/free-busy — 사용자 id 들의 [from,to) 바쁜 구간. excludeEventId 는 그 일정을 바쁨에서 뺀다(일정 수정 시 자기 자신 제외). */
+  getFreeBusy(userIds: number[], from: string, to: string, excludeEventId?: number): Promise<FreeBusyRaw>;
   /**
    * GET /calendar/events/{id}?occurrenceDate= — 일정 상세. 반복 일정은 occurrenceDate(회차 원래 시작 시각)를 줘야 그 회차에 이어진
    * 노트(note)가 실린다(WP-1704). 없으면 싣지 않는다.

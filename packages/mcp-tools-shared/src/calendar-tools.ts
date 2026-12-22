@@ -25,14 +25,38 @@ export function normalizeTimezone(val: string): string {
 
 /** 확인 카드·생성 결과에 싣는 충돌 일정 — 사람이 알아볼 최소 필드만. */
 export interface EventConflict {
-  id: number;
+  /** 내 일정 겹침만 있다 — 참석자 바쁨 항목(「이름 바쁨」)은 남의 일정 id 를 알리지 않으려 id 가 없다(WP-3170). */
+  id?: number;
   title: string;
   startsAt: string;
   endsAt: string;
 }
 
 /** 참석자 해석 결과 — 초대할 user id(없으면 undefined)와 카드·결과 표시용 "이름(username)", 또는 교정 가능한 오류 문구. */
-export type ResolvedAttendees = { ids?: number[]; names: string[] } | { error: string };
+export type ResolvedAttendees =
+  | { ids?: number[]; names: string[]; members?: { userId: number; name: string }[] }
+  | { error: string };
+
+/**
+ * username 목록 → 활성 구성원(WP-3170). resolveAttendees 와 get_free_busy 가 같이 쓴다. 못 찾음·비활성은 한 번에 모아
+ * 같은 문구(detail)로 돌려준다 — 두 도구의 안내가 어긋나지 않게. 입력 순서·중복 제거 기준은 username 이다.
+ */
+async function lookupActiveMembers(
+  client: Pick<MemberToolClient, 'searchMembers'>,
+  usernames: string[] | undefined,
+): Promise<{ members: MemberRow[] } | { detail: string }> {
+  const unique = [...new Set(usernames ?? [])];
+  const found = await Promise.all(unique.map((u) => findMemberByUsername(client, u)));
+  const missing = unique.filter((_, i) => !found[i]);
+  const inactive = found.filter((m) => m && m.active === false).map((m) => m!.username);
+  if (missing.length > 0 || inactive.length > 0) {
+    const parts = [];
+    if (missing.length > 0) parts.push(`찾을 수 없는 username: ${missing.join(', ')}`);
+    if (inactive.length > 0) parts.push(`비활성 계정: ${inactive.join(', ')}`);
+    return { detail: parts.join(' / ') };
+  }
+  return { members: found.map((m) => m!) };
+}
 
 /**
  * 일정 초대 참석자 username → user id(#852). 확인 카드(propose_create_event·propose_add_attendees)와 직접 실행 도구(create_event·
@@ -46,26 +70,20 @@ export async function resolveAttendees(
   usernames: string[] | undefined,
   organizerId: number,
 ): Promise<ResolvedAttendees> {
-  const unique = [...new Set(usernames ?? [])];
-  const found = await Promise.all(unique.map((u) => findMemberByUsername(client, u)));
-  const missing: string[] = [];
-  const inactive: string[] = [];
-  const members: { userId: number; label: string }[] = [];
-  found.forEach((m, i) => {
-    if (!m) missing.push(unique[i]);
-    else if (m.active === false) inactive.push(m.username);
-    else if (m.userId !== organizerId) members.push({ userId: m.userId, label: `${m.name}(${m.username})` });
-  });
-  if (missing.length > 0 || inactive.length > 0) {
-    const parts = [];
-    if (missing.length > 0) parts.push(`찾을 수 없는 username: ${missing.join(', ')}`);
-    if (inactive.length > 0) parts.push(`비활성 계정: ${inactive.join(', ')}`);
+  const looked = await lookupActiveMembers(client, usernames);
+  if ('detail' in looked) {
     return {
-      error: `오류: 참석자를 확정하지 못했습니다(${parts.join(' / ')}). search_members 로 정확한 username 을 확인하세요. 외부 이메일 참석자는 지원하지 않습니다.`,
+      error: `오류: 참석자를 확정하지 못했습니다(${looked.detail}). search_members 로 정확한 username 을 확인하세요. 외부 이메일 참석자는 지원하지 않습니다.`,
     };
   }
+  const members = looked.members.filter((m) => m.userId !== organizerId);
   // 초대할 사람이 없으면 ids 를 비워(undefined) 호출부가 조건 없이 그대로 싣게 한다.
-  return { ids: members.length > 0 ? members.map((m) => m.userId) : undefined, names: members.map((m) => m.label) };
+  // members(id·이름)는 겹침 확인이 「이름 바쁨」 표시를 만들 때 쓴다(WP-3170) — names 의 "이름(username)" 과 다르다.
+  return {
+    ids: members.length > 0 ? members.map((m) => m.userId) : undefined,
+    names: members.map((m) => `${m.name}(${m.username})`),
+    members: members.length > 0 ? members.map((m) => ({ userId: m.userId, name: m.name })) : undefined,
+  };
 }
 
 /** 초대할 사람이 주최자 본인뿐일 때의 오류 — 참석자 추가 카드와 update_event 가 같은 문구를 쓴다. */
@@ -93,14 +111,36 @@ export async function resolveAttendeeToRemove(
 
 /**
  * [from,to) 와 겹치는 일정을 충돌 표시 형태로 조회한다(#395). listEvents 는 기간과 겹치는 일정을 돌려주므로 결과가 곧 충돌이다.
- * 확인 카드(propose_create_event)와 create_event 가 같이 쓴다. 조회 실패 처리(fail-open)는 호출부가 정한다.
+ * 확인 카드(propose_create_event)와 create_event 가 같이 쓴다. 내 일정 조회 실패 처리(fail-open)는 호출부가 정한다.
+ * attendees 가 있으면 그 사람들의 바쁜 구간을 `{이름} 바쁨`·`{이름} 미정`(id 없음 — 남의 일정 제목·id 는 알리지 않는다)으로 뒤에 붙인다(WP-3170).
+ * 참석자 조회 실패는 삼키고 내 일정 겹침만 돌려준다(fail-open) — 참고 정보라 일정 만들기·제안을 막지 않는다.
  */
 export async function listConflicts(
-  client: Pick<CalendarToolClient, 'listEvents'>,
+  client: Pick<CalendarToolClient, 'listEvents' | 'getFreeBusy'>,
   from: string,
   to: string,
+  attendees?: { userId: number }[],
 ): Promise<EventConflict[]> {
-  return (await client.listEvents(from, to)).map(({ id, title, startsAt, endsAt }) => ({ id, title, startsAt, endsAt }));
+  // 내 일정과 참석자 바쁨은 서로 기다릴 까닭이 없어 함께 조회한다. 참석자 쪽 실패만 null 로 삼키고(fail-open) 내 일정 실패는 호출부로 올린다.
+  const [events, freeBusy] = await Promise.all([
+    client.listEvents(from, to),
+    attendees?.length
+      ? client.getFreeBusy(attendees.map((a) => a.userId), from, to).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const mine: EventConflict[] = events.map(({ id, title, startsAt, endsAt }) => ({ id, title, startsAt, endsAt }));
+  if (!freeBusy) return mine;
+  // 참석자마다 한 줄로 합친다 — 한 사람이 창 안에서 여러 구간 바쁘면 같은 이름이 여러 번 보이고 겹침 건수가 부풀기 때문이다.
+    // 시각은 첫 구간 시작~마지막 구간 끝, 한 구간이라도 바쁨이면 「바쁨」, 모두 미정이면 「미정」.
+  // 조회 창이 곧 제안 시간이라, 창 안에 바쁜 구간이 하나라도 있으면 그 사람은 겹친다 — 합쳐도 거짓 겹침이 생기지 않는다.
+  const theirs: EventConflict[] = freeBusy.users
+    .filter((u) => u.busy.length > 0)
+    .map((u) => ({
+      title: `${u.name} ${u.busy.some((b) => b.kind === 'BUSY') ? '바쁨' : '미정'}`,
+      startsAt: u.busy[0].start,
+      endsAt: u.busy[u.busy.length - 1].end,
+    }));
+  return [...mine, ...theirs];
 }
 
 /** 서버 AttendeeResponse 중 뷰가 읽는 필드 — userId·invitedByUserId 는 숫자 사용자 ID 라 뷰에서 뺀다. */
@@ -195,6 +235,13 @@ interface EventDetail {
 export { SHOW_AS_VALUES, showAsSchema, type ShowAs } from './show-as.js';
 
 export const listEventsInput = z.object({ from: z.string().min(1), to: z.string().min(1) });
+// WP-3170: 참석자 바쁨 조회 — 서버 한도(1~30명)와 같게 usernames 를 막는다. 구간 31일 이하는 서버가 400 으로 검증한다.
+export const getFreeBusyInput = z.object({
+  usernames: z.array(z.string().min(1)).min(1).max(30),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  excludeEventId: nullAsOmitted(z.number().int().positive()),
+});
 // occurrenceDate(WP-1704): 반복 일정 회차의 노트를 보려면 필요하다 — 서버는 회차 없이 마스터를 주면 note 를 싣지 않는다.
 // get_event·unlink_event_note 가 같이 쓰고 link_event_note 가 pageId 를 더한다.
 const eventOccurrenceInput = z.object({ eventId: z.number().int().positive(), occurrenceDate: nullAsOmitted(z.string().min(1)) });
@@ -286,6 +333,26 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
       },
     },
     {
+      name: 'get_free_busy',
+      app: 'calendar',
+      kind: 'read',
+      description:
+        'Busy/tentative slots of members (no titles). usernames from search_members, max 30; window max 31 days. Use before proposing a time.',
+      inputSchema: getFreeBusyInput,
+      async handler(args) {
+        const { usernames, from, to, excludeEventId } = getFreeBusyInput.parse(args);
+        // username → userId. 못 찾음·비활성은 resolveAttendees 와 같은 문구로 한 번에 알린다(주최자 제외 없음 — 내 바쁨도 볼 수 있다).
+        const looked = await lookupActiveMembers(client, usernames);
+        if ('detail' in looked) {
+          throw new Error(`오류: 대상을 확정하지 못했습니다(${looked.detail}). search_members 로 정확한 username 을 확인하세요.`);
+        }
+        const ids = looked.members.map((m) => m.userId);
+        const raw = await client.getFreeBusy(ids, normalizeTimezone(from), normalizeTimezone(to), excludeEventId ?? undefined);
+        // userId 는 응답에서 뺀다 — 에이전트에는 username 만 보인다.
+        return JSON.stringify({ users: raw.users.map(({ username, name, busy }) => ({ username, name, busy })) });
+      },
+    },
+    {
       name: 'get_event',
       app: 'calendar',
       kind: 'read',
@@ -327,24 +394,26 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
         'Creates an event in my default new-event calendar (Works, or Outlook if I set it: written to M365); each call creates a new one. startsAt/endsAt: ISO-8601 with offset (none = +09:00). ' +
         'showAs: how the slot shows me, default busy. ' +
         'attendees: member usernames from search_members (not me, no emails); notify:false skips Works notifications (Outlook still emails). recurrenceRule (always Works calendar): ' +
-        'RFC 5545 RRULE. Returns {event, conflicts?}; conflicts = my events in that slot (not blocking).',
+        'RFC 5545 RRULE. Returns {event, conflicts?}; conflicts = my events and attendees\' busy slots in that slot (not blocking).',
       inputSchema: createEventInput,
       async handler(args) {
         const { attendees, notify, ...fields } = createEventInput.parse(args);
         // 참석자 username → user id. 확정 못 하면 만들지 않고 교정 가능한 사유를 돌려준다(확인 카드와 같은 해석).
         // 주최자(=호출자)를 빼려면 호출자 id 가 필요하다 — 참석자가 있을 때만 조회한다.
         let attendeeUserIds: number[] | undefined;
+        let conflictAttendees: { userId: number }[] | undefined;
         if (attendees?.length) {
           const resolved = await resolveAttendees(client, attendees, (await client.getMe()).id);
           if ('error' in resolved) throw new Error(resolved.error);
           attendeeUserIds = resolved.ids;
+          conflictAttendees = resolved.members;
         }
         const startsAt = normalizeTimezone(fields.startsAt);
         const endsAt = normalizeTimezone(fields.endsAt);
         // 충돌은 만들기 전에 조회한다 — 만든 뒤면 새 일정 자신이 충돌로 잡힌다. 조회 실패는 생성을 막지 않는다(fail-open, 카드와 같다).
         let conflicts: EventConflict[] = [];
         try {
-          conflicts = await listConflicts(client, startsAt, endsAt);
+          conflicts = await listConflicts(client, startsAt, endsAt, conflictAttendees);
         } catch {
           // fail-open: 충돌 정보 없이 진행한다.
         }
