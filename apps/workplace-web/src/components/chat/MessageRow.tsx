@@ -423,6 +423,9 @@ export function MessageRow({
         // 목록 위임 길게 누르기의 대상 표식. 수정 중에도 단다 — 에디터 안 길게 누르기가 작업 시트를 여는 것은 목록의 canOpen(수정 중 false)이
         // 막고(C2), 에디터 밖 반응 칩은 반응자 시트를 열 수 있어야 하기 때문이다(WP-106).
         data-message-id={m.id}
+        // 키보드 이동의 항목(WP-3165) — tabindex 는 목록(useRovingMessageRows)이 관리한다. 수정 중 행은 안쪽 Tab 순서를 그대로 둔다.
+        role="listitem"
+        data-editing={isEditing ? 'true' : undefined}
         {...rowProps}
         onContextMenu={
           linkMenuTarget && !isEditing
@@ -437,7 +440,7 @@ export function MessageRow({
               }
             : undefined
         }
-        className={`group relative flex gap-2 rounded-md px-2 hover:bg-accent/40 ${startsGroup ? 'mt-2 pt-0.5' : ''} ${
+        className={`group relative flex gap-2 rounded-md px-2 outline-none hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${startsGroup ? 'mt-2 pt-0.5' : ''} ${
           ownBubble ? 'justify-end' : ''
         } ${
           // 서버 확정 전(낙관, id<0)인 행은 흐리게 해 아직 전송 중임을 보인다(WP-1860).
