@@ -284,7 +284,7 @@ test('새 창도 공개 호스트 설정을 받아, 공개 주소의 앱 링크 
     expect(await screen.findByTestId('mail-app-link-chip')).toHaveTextContent('링크 제목')
   } finally {
     // 모듈 전역 값이라 다음 테스트로 새지 않게 되돌린다.
-    act(() => setPublicAppHost(null))
+    act(() => setPublicAppHost(undefined))
   }
 })
 

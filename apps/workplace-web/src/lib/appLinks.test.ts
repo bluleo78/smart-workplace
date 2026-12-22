@@ -188,7 +188,7 @@ describe('공개 웹 주소 호스트(WP-1165)', () => {
   // 내부 주소(사설 IP)로 접속한 화면 — 서버의 공개 웹 주소 호스트와 다르다.
   beforeEach(() => vi.stubGlobal('window', { location: { hostname: '10.0.0.5' } }))
   afterEach(() => {
-    setPublicAppHost(null)
+    setPublicAppHost(undefined)
     vi.unstubAllGlobals()
   })
 

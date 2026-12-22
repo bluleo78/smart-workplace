@@ -13,8 +13,10 @@ import { bodyOf, trackRequests } from '../../fixtures/requests'
 
 const LOCK_TITLE = '받는 사람에게는 「이슈 열기」로만 보냅니다'
 
-/** 메일 계정·빈 받은편지함과 이슈 WP-12 의 앱 링크 카드를 모킹한다. 임시저장은 fixture 기본 스텁이 받는다. */
+/** 메일 계정·빈 받은편지함·공개 웹 주소(지금 호스트)와 이슈 WP-12 의 앱 링크 카드를 모킹한다. 임시저장은 fixture 기본 스텁이 받는다. */
 async function mockMailWithIssueCard(page: Page, title: string) {
+  // fixture 기본값(appHost: null)은 「공개 웹 주소 없음」이라 칩이 생기지 않는다.
+  await mockApi(page, 'GET', '/api/v1/app-links/config', { appHost: 'localhost' })
   await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
   await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [])
   const card: AppLinkCard = {
