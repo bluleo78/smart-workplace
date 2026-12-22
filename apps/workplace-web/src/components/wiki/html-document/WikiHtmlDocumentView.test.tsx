@@ -212,6 +212,27 @@ test('저장이 409 면 알리고 소스를 남긴 채, 다시 받은 version �
   expect(await screen.findByTestId('wiki-html-frame')).toBeInTheDocument()
 })
 
+test('저장이 수정 잠금(409 PAGE_EDIT_LOCKED)으로 막히면 version 충돌이 아니라 잠긴 페이지라고 알리고 소스를 남긴다(WP-3210)', async () => {
+  // 내 다른 창에서 잠근 경우 — 이 창의 편집 세션은 그대로라 「저장」까지 가서 거절된다.
+  const { user } = open({
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, () =>
+        HttpResponse.json(
+          { status: 409, message: '잠긴 페이지', errors: { code: 'PAGE_EDIT_LOCKED' } },
+          { status: 409 },
+        ),
+      ),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await user.click(await toSource(user))
+  await user.paste('<p>내 수정</p>')
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  expect(await screen.findByText('잠긴 페이지 — 수정 잠금을 해제한 뒤 저장할 수 있습니다')).toBeInTheDocument()
+  expect(screen.queryByText(/다른 사람이 먼저 저장했습니다/)).not.toBeInTheDocument()
+  expect(screen.getByTestId<HTMLTextAreaElement>('wiki-html-source').value).toContain('<p>내 수정</p>')
+})
+
 test('저장이 413 이면 서버 문구를 그대로 알린다', async () => {
   const { user } = open({
     handlers: [
@@ -763,4 +784,105 @@ test('요소를 골라 「AI로 고치기」로 보낸 결과를 「적용」하
   await waitFor(() => expect(visualFrame().srcdoc).toContain('<rect fill="red" data-wp-src='))
   await user.click(screen.getByTestId('wiki-html-source-save'))
   await waitFor(() => expect(saves.map((x) => x.html)).toEqual([fixed]))
+})
+
+// ── 수정 잠금(WP-3210) ─────────────────────────────────────────────────
+
+const EDIT_LOCKED = { editLockedBy: 7, editLockedAt: '2026-12-20T03:00:00Z', editLockedByName: '김잠금' }
+
+test('HtmlDocumentView locked: 「편집」이 막히고 이유를 알리며 칩·띠가 보이고 제목·다시 올리기가 막힌다', async () => {
+  const { user } = open({ detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }) })
+  const edit = await screen.findByTestId('wiki-html-mode-edit')
+  expect(edit).toBeDisabled()
+  expect(edit).toHaveAttribute('title', '잠긴 페이지')
+  expect(edit).toHaveAttribute('aria-description', '잠긴 페이지')
+  expect(screen.getByTestId('wiki-edit-lock-banner')).toHaveTextContent('김잠금 님이')
+  expect(screen.getByTestId('wiki-page-edit-lock-badge')).toHaveTextContent('잠김')
+  expect(screen.getByTestId('wiki-html-title')).toHaveAttribute('readonly')
+  expect(screen.getByTestId('wiki-html-reupload')).toBeDisabled()
+  expect(screen.getByTestId('wiki-html-edit-lock-toggle')).toHaveAttribute('aria-checked', 'true')
+  await user.click(edit)
+})
+
+test('HtmlDocumentView 잠금 스위치는 PUT edit-lock 을 부르고 띠의 「잠금 해제」도 같다', async () => {
+  const puts: unknown[] = []
+  let lockedNow = false
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(lockedNow ? EDIT_LOCKED : {}) }),
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/edit-lock`, async ({ request }) => {
+        const body = (await request.json()) as { locked: boolean }
+        puts.push(body)
+        lockedNow = body.locked
+        return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(body.locked ? EDIT_LOCKED : {}) }))
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-edit-lock-toggle'))
+  const banner = await screen.findByTestId('wiki-edit-lock-banner')
+  await user.click(within(banner).getByRole('button', { name: '잠금 해제' }))
+  await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
+  expect(puts).toEqual([{ locked: true }, { locked: false }])
+})
+
+test('보기 전용(VIEWER)은 잠금 스위치가 없다', async () => {
+  open({ role: 'VIEWER', detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }) })
+  await screen.findByTestId('wiki-edit-lock-banner')
+  expect(screen.queryByTestId('wiki-html-edit-lock-toggle')).not.toBeInTheDocument()
+})
+
+test('HtmlDocumentView locked: 버전 기록의 되돌리기가 막히고 「잠긴 페이지」를 알리며 잠금 기록 행은 고를 수 없다', async () => {
+  const list: WikiRevisionList = {
+    current: { version: 3, editedAt: '2026-01-02T00:00:00Z', editors: [] },
+    items: [
+      { version: 2, title: 'x', editedAt: '2026-01-02T00:00:00Z', createdAt: '2026-01-02T00:01:00Z', reason: 'EDIT_LOCK', editors: [{ id: 7, name: '김잠금' }], aiActor: null, restorable: false },
+      { version: 2, title: 'x', editedAt: '2026-01-01T09:00:00Z', createdAt: '2026-01-01T09:00:00Z', reason: 'SESSION', editors: [], aiActor: null, restorable: true },
+    ],
+  }
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }),
+    handlers: [
+      http.get(`/api/v1/wiki/pages/${PAGE_ID}/revisions`, () => HttpResponse.json(list)),
+      http.get(`/api/v1/wiki/pages/${PAGE_ID}/revisions/2`, () => HttpResponse.json({ ...list.items[1], body: '', html: '<p>옛</p>' })),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-history'))
+  const dialog = await screen.findByTestId('wiki-html-revision-dialog')
+  const lockRow = await within(dialog).findByTestId('wiki-html-revision-lock-2')
+  expect(lockRow).toHaveTextContent('김잠금 님이 수정 잠금을 켬')
+  expect(within(lockRow).queryByRole('button')).toBeNull()
+  await user.click(await within(dialog).findByTestId('wiki-html-revision-2'))
+  await within(dialog).findByTestId('wiki-html-revision-frame')
+  expect(within(dialog).getByTestId('wiki-html-revision-restore')).toBeDisabled()
+  expect(within(dialog).getByTestId('wiki-html-revision-restore-wrap')).toHaveAttribute('title', '잠긴 페이지')
+})
+
+test('편집 시작이 409 PAGE_EDIT_LOCKED 로 거절되면 「잠긴 페이지」를 알리고 상세를 다시 받는다', async () => {
+  let gets = 0
+  const { user } = open({
+    detail: () => {
+      gets += 1
+      return wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })
+    },
+    handlers: [
+      http.post(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () =>
+        HttpResponse.json({ status: 409, code: 'PAGE_EDIT_LOCKED', errors: { code: 'PAGE_EDIT_LOCKED' }, message: '잠긴 페이지' }, { status: 409 }),
+      ),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  expect(await screen.findAllByText('잠긴 페이지')).not.toHaveLength(0)
+  await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2))
+})
+
+test('HtmlDocumentView 편집 중에는 「수정 잠금」 스위치가 막히고 이유를 알린다', async () => {
+  const { user } = open()
+  const toggle = await screen.findByTestId('wiki-html-edit-lock-toggle')
+  expect(toggle).toBeEnabled()
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  const reason = '편집 중에는 잠글 수 없습니다 — 저장하거나 취소한 뒤 잠그세요'
+  expect(toggle).toBeDisabled()
+  expect(toggle).toHaveAttribute('title', reason)
+  expect(toggle).toHaveAttribute('aria-description', reason)
 })

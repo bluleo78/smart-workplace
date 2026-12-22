@@ -168,6 +168,8 @@ public class WikiPageRepository {
           WIKI_PAGE.AI_LAST_ACTION,
           WIKI_PAGE.FULL_WIDTH,
           WIKI_PAGE.KIND,
+          WIKI_PAGE.EDIT_LOCKED_BY,
+          WIKI_PAGE.EDIT_LOCKED_AT,
           SHARED,
           SHARE_EXPIRED);
 
@@ -262,6 +264,10 @@ public class WikiPageRepository {
         // null.
         r.field(WIKI_PAGE.HTML_SOURCE.getName()) != null ? r.get(WIKI_PAGE.HTML_SOURCE) : null,
         // 수정자 이름은 노트를 여는 조회(WikiPageService.get/read)만 채운다(WP-1483).
+        null,
+        // WP-3210: 수정 잠금 — 잠근 사람·시각, 이름은 조회 쪽에서 얹는다.
+        r.get(WIKI_PAGE.EDIT_LOCKED_BY),
+        r.get(WIKI_PAGE.EDIT_LOCKED_AT),
         null);
   }
 
@@ -456,6 +462,39 @@ public class WikiPageRepository {
     if (n == 0) {
       throw new WikiPageNotFoundException(pageId);
     }
+  }
+
+  /**
+   * 수정 잠금 저장(WP-3210) — lockedBy 가 null 이면 풀고, 아니면 지금 시각으로 건다. 잠금은 보기 설정처럼 본문 판이 아니므로
+   * version·수정자·수정 시각을 건드리지 않는다({@link #saveFullWidth} 와 같게).
+   *
+   * <p>갱신은 조건부다 — 잠글 때는 아직 풀려 있는 행만, 풀 때는 잠긴 행만 바꾼다. 동시에 같은 토글이 겹쳐 확인-쓰기 경합이 나도 먼저 쓴 쪽만 반영되고(잠근
+   * 사람·시각을 덮지 않는다) 나중 쪽은 false 를 받아 기록·이벤트를 남기지 않는다.
+   *
+   * @return 실제로 바꿨으면 true, 이미 그 상태이거나 페이지가 없으면 false
+   */
+  public boolean saveEditLock(long pageId, Long lockedBy) {
+    return dsl.update(WIKI_PAGE)
+            .set(WIKI_PAGE.EDIT_LOCKED_BY, lockedBy)
+            .set(
+                WIKI_PAGE.EDIT_LOCKED_AT,
+                lockedBy == null ? null : org.jooq.impl.DSL.currentOffsetDateTime())
+            .where(WIKI_PAGE.ID.eq(pageId))
+            .and(
+                lockedBy == null
+                    ? WIKI_PAGE.EDIT_LOCKED_BY.isNotNull()
+                    : WIKI_PAGE.EDIT_LOCKED_BY.isNull())
+            .execute()
+        > 0;
+  }
+
+  /** 수정 잠금 여부(WP-3210) — 본문을 읽지 않는다. 없거나 RLS 로 안 보이면 false(호출자가 존재를 먼저 확인한다). */
+  public boolean isEditLocked(long pageId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(WIKI_PAGE)
+            .where(WIKI_PAGE.ID.eq(pageId))
+            .and(WIKI_PAGE.EDIT_LOCKED_BY.isNotNull()));
   }
 
   /**

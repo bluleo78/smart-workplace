@@ -187,6 +187,7 @@ public final class TenantPurgePlan {
           WIKI_PAGE_STAR,
           WIKI_PAGE_BODY_HISTORY,
           WIKI_PAGE_DOC,
+          WIKI_PAGE_EDIT_LOCK_LOG,
           WIKI_REVISION,
           WIKI_PAGE,
           WIKI_SPACE_MEMBER_GROUP, // 스페이스 멤버 조직도 부서(WP-1052) — wiki_space·user_group 보다 먼저

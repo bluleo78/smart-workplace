@@ -172,6 +172,7 @@ import com.workplace.jooq.tables.WikiPageActivity;
 import com.workplace.jooq.tables.WikiPageAttachment;
 import com.workplace.jooq.tables.WikiPageBodyHistory;
 import com.workplace.jooq.tables.WikiPageDoc;
+import com.workplace.jooq.tables.WikiPageEditLockLog;
 import com.workplace.jooq.tables.WikiPageShare;
 import com.workplace.jooq.tables.WikiPageShareEvent;
 import com.workplace.jooq.tables.WikiPageShareExclusion;
@@ -579,6 +580,8 @@ public class Indexes {
     public static final Index IDX_WIKI_PAGE_BODY_HISTORY_READ_AT = Internal.createIndex(DSL.name("idx_wiki_page_body_history_read_at"), WikiPageBodyHistory.WIKI_PAGE_BODY_HISTORY, new OrderField[] { WikiPageBodyHistory.WIKI_PAGE_BODY_HISTORY.READ_AT }, false);
     public static final Index IDX_WIKI_PAGE_BODY_HISTORY_TENANT = Internal.createIndex(DSL.name("idx_wiki_page_body_history_tenant"), WikiPageBodyHistory.WIKI_PAGE_BODY_HISTORY, new OrderField[] { WikiPageBodyHistory.WIKI_PAGE_BODY_HISTORY.TENANT_ID }, false);
     public static final Index IDX_WIKI_PAGE_DOC_TENANT = Internal.createIndex(DSL.name("idx_wiki_page_doc_tenant"), WikiPageDoc.WIKI_PAGE_DOC, new OrderField[] { WikiPageDoc.WIKI_PAGE_DOC.TENANT_ID }, false);
+    public static final Index IDX_WIKI_PAGE_EDIT_LOCK_LOG_PAGE_CREATED = Internal.createIndex(DSL.name("idx_wiki_page_edit_lock_log_page_created"), WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG, new OrderField[] { WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG.PAGE_ID, WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG.CREATED_AT.desc() }, false);
+    public static final Index IDX_WIKI_PAGE_EDIT_LOCK_LOG_TENANT = Internal.createIndex(DSL.name("idx_wiki_page_edit_lock_log_tenant"), WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG, new OrderField[] { WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG.TENANT_ID }, false);
     public static final Index IDX_WIKI_PAGE_SEARCH_TEXT_MISSING = Internal.createIndex(DSL.name("idx_wiki_page_search_text_missing"), WikiPage.WIKI_PAGE, new OrderField[] { WikiPage.WIKI_PAGE.ID }, false);
     public static final Index IDX_WIKI_PAGE_SHARE_CREATED_BY = Internal.createIndex(DSL.name("idx_wiki_page_share_created_by"), WikiPageShare.WIKI_PAGE_SHARE, new OrderField[] { WikiPageShare.WIKI_PAGE_SHARE.CREATED_BY }, false);
     public static final Index IDX_WIKI_PAGE_SHARE_EVENT_PAGE = Internal.createIndex(DSL.name("idx_wiki_page_share_event_page"), WikiPageShareEvent.WIKI_PAGE_SHARE_EVENT, new OrderField[] { WikiPageShareEvent.WIKI_PAGE_SHARE_EVENT.PAGE_ID, WikiPageShareEvent.WIKI_PAGE_SHARE_EVENT.CREATED_AT.desc() }, false);

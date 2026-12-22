@@ -6,6 +6,7 @@ import com.workplace.global.security.BearerTokens;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.wiki.dto.CollabAccessResponse;
+import com.workplace.wiki.dto.EditLockRequest;
 import com.workplace.wiki.dto.HtmlLockHeartbeatRequest;
 import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.SaveHtmlPageRequest;
@@ -208,6 +209,20 @@ public class WikiPageController {
     // 헤더 유무와 무관하게 멤버로 읽을 수 있을 때만 기록한다(동기화 서버 저장 경로와 같은 규칙) — 공유 토큰으로 고친 비멤버의 기록은 남기지 않는다.
     activity.recordEditIfMember(callerId, pageId);
     return ResponseEntity.ok(withUrl(saved));
+  }
+
+  /**
+   * 수정 잠금 켬/끔(WP-3210) — 권한은 그 페이지 편집 권한(스페이스 EDITOR 이상 또는 편집 공유 링크, PUT /{id} 와 같은 공유 토큰 헤더). 이미 그
+   * 상태면 200 으로 그대로 돌려준다. 남이 HTML 편집 세션을 쥐고 있으면 잠글 때 409(HTML_LOCKED). 응답은 갱신된 페이지 상세.
+   */
+  @PutMapping("/{id}/edit-lock")
+  public ResponseEntity<WithWebUrl<WikiPageDetail>> setEditLock(
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable("id") long pageId,
+      @Valid @RequestBody EditLockRequest req,
+      @RequestHeader(value = WikiShareAccess.HEADER, required = false) String shareToken) {
+    return ResponseEntity.ok(
+        withUrl(pageService.setEditLock(callerId, pageId, req.locked(), shareToken)));
   }
 
   /**

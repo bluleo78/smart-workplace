@@ -13,7 +13,15 @@ import { useRestoreWikiRevision, useWikiRevision, useWikiRevisions } from '../..
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
 import type { WikiPageDetail, WikiRevisionItem, WikiRevisionList } from '../../../types/wiki'
 import { NoteScriptFrame, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from '../wikiHtmlBlockSecurity'
-import { groupRevisionsByDay, revisionEditorsLabel, revisionTime, revisionVersionLabel } from '../wikiRevisionFormat'
+import {
+  editLockRevisionLabel,
+  groupRevisionsByDay,
+  isRestorableRevision,
+  revisionEditorsLabel,
+  revisionRowKey,
+  revisionTime,
+  revisionVersionLabel,
+} from '../wikiRevisionFormat'
 
 /** 목록 한 줄 — 지금 판 또는 저장된 판. */
 type Entry = { kind: 'current'; editedAt: string } | { kind: 'revision'; item: WikiRevisionItem }
@@ -62,7 +70,7 @@ export function WikiHtmlRevisionDialog({
   const restore = useRestoreWikiRevision(page.id)
   // 줄·날짜 묶음은 목록이 새로 올 때만 다시 만든다.
   const groups = useMemo(() => groupEntries(list.data), [list.data])
-  const selectedItem = selected == null ? null : (list.data?.items.find((i) => i.version === selected) ?? null)
+  const selectedItem = selected == null ? null : (list.data?.items.find((i) => i.version === selected && isRestorableRevision(i)) ?? null)
   // 미리볼 원본 — 현재 버전은 열린 페이지 원본, 고른 판은 그 판 원본(노트였던 판·옛 판은 null).
   const previewHtml = selected == null ? (page.html ?? '') : detail.data ? (detail.data.html ?? null) : undefined
 
@@ -104,10 +112,19 @@ export function WikiHtmlRevisionDialog({
                   <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-muted-foreground">{g.label}</h3>
                   <ul>
                     {g.entries.map((e) => {
+                      // 수정 잠금 켬/끔 기록(WP-3210) — 본문 판이 아니라 고르기·미리보기·되돌리기 대상이 아니다. 단추 없이 글자만.
+                      if (e.kind === 'revision' && !isRestorableRevision(e.item)) {
+                        return (
+                          <li key={revisionRowKey(e.item)} data-testid={`wiki-html-revision-lock-${e.item.version}`} className="flex flex-col px-3 py-1.5">
+                            <span className="text-sm">{revisionTime(e.item.editedAt)}</span>
+                            <span className="text-xs text-muted-foreground">{editLockRevisionLabel(e.item)}</span>
+                          </li>
+                        )
+                      }
                       const version = e.kind === 'current' ? null : e.item.version
                       const isSelected = selected === version
                       return (
-                        <li key={version ?? 'current'}>
+                        <li key={e.kind === 'current' ? 'current' : revisionRowKey(e.item)}>
                           <button
                             type="button"
                             aria-current={isSelected ? 'true' : undefined}
@@ -155,7 +172,7 @@ export function WikiHtmlRevisionDialog({
         {canRestore && selected != null && (
           <div className="flex justify-end">
             {/* 막힌 단추는 포인터를 받지 않아 title 이 뜨지 않으므로 감싼 칸에 단다. */}
-            <span title={restoreBlockedReason} data-testid="wiki-html-revision-restore-wrap">
+            <span title={restoreBlockedReason} aria-description={restoreBlockedReason} data-testid="wiki-html-revision-restore-wrap">
               <Button
                 type="button"
                 onClick={onRestore}

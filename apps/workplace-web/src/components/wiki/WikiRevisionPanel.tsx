@@ -11,7 +11,14 @@ import { cn } from '@/lib/utils'
 
 import type { WikiRevisionItem, WikiRevisionList as WikiRevisionListData, WikiRevisionPerson } from '../../types/wiki'
 import type { WikiRevisionHistory } from './useWikiRevisionHistory'
-import { groupRevisionsByDay, revisionEditorsShown, revisionTime } from './wikiRevisionFormat'
+import {
+  editLockRevisionTail,
+  groupRevisionsByDay,
+  isRestorableRevision,
+  revisionEditorsShown,
+  revisionRowKey,
+  revisionTime,
+} from './wikiRevisionFormat'
 
 /** 목록 한 줄 — 현재 버전 또는 저장된 판. */
 type Entry = { kind: 'current'; editedAt: string } | { kind: 'revision'; item: WikiRevisionItem }
@@ -77,7 +84,13 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
                   />
                 </li>
               ) : (
-                <li key={e.item.version} className="relative">
+                // 수정 잠금 켬/끔 기록(WP-3210) — 본문 판이 아니라 고르기·미리보기·복원 대상이 아니다. 단추 없이 글자만 둔다.
+                !isRestorableRevision(e.item) ? (
+                  <li key={revisionRowKey(e.item)} data-testid={`wiki-revision-lock-${e.item.version}`} className="relative">
+                    <LockLogRow item={e.item} />
+                  </li>
+                ) : (
+                <li key={revisionRowKey(e.item)} className="relative">
                   <RevisionRow
                     testId={`wiki-revision-item-${e.item.version}`}
                     selected={selectedVersion === e.item.version}
@@ -87,6 +100,7 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
                     secondary={<RevisionWho item={e.item} />}
                   />
                 </li>
+                )
               ),
             )}
           </ul>
@@ -159,6 +173,23 @@ function RevisionWho({ item }: { item: WikiRevisionItem }) {
     )
   }
   return <WhoLine editors={item.editors} suffix={item.reason === 'RESTORE' ? '복원 전' : null} />
+}
+
+/**
+ * 수정 잠금 켬/끔 기록 한 줄(WP-3210) — 「{이름} 님이 수정 잠금을 켬/끔」. 고르는 단추가 없는 읽기 전용 줄이라 흐리게 두지 않는다.
+ * 이름은 다른 줄처럼 사람 카드 트리거다.
+ */
+function LockLogRow({ item }: { item: WikiRevisionItem }) {
+  const who = item.editors[0]
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-0.5 px-4 py-2 text-left">
+      <span className="text-sm font-medium leading-5">{revisionTime(item.editedAt)}</span>
+      <span className="flex w-full min-w-0 text-xs leading-4 text-muted-foreground">
+        {who ? <EditorName person={who} /> : <span className="shrink-0">구성원</span>}
+        <Tail>{editLockRevisionTail(item)}</Tail>
+      </span>
+    </div>
+  )
 }
 
 /**

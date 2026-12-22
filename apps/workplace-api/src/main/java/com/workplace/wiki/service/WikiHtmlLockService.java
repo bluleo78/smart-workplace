@@ -6,6 +6,7 @@ import com.workplace.wiki.dto.WikiHtmlLockAcquired;
 import com.workplace.wiki.dto.WikiHtmlLockStatus;
 import com.workplace.wiki.dto.WikiPageKind;
 import com.workplace.wiki.exception.WikiHtmlLockedException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageKindMismatchException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
@@ -53,6 +54,15 @@ public class WikiHtmlLockService {
   private final WikiHtmlLockClock clock;
   private final ApplicationEventPublisher publisher;
 
+  /**
+   * 살아 있는 HTML 편집 세션을 쥔 사람이 요청자가 아니면 그 줄을 돌려준다(WP-3210) — 수정 잠금을 켜기 전에 남의 편집 세션을 막는 판정. 내 세션이거나 세션이
+   * 없거나 입력 없이 10분이 지났으면 empty.
+   */
+  @Transactional(readOnly = true)
+  public Optional<LockRow> liveHolderOtherThan(long pageId, long callerId) {
+    return live(locks.find(pageId), now()).filter(l -> l.userId() != callerId);
+  }
+
   /** 잠금 상태(mine = 요청자가 쥠 — 사람으로 가른다). 스페이스 VIEWER 이상(비멤버·없는 페이지 404). */
   @Transactional(readOnly = true)
   public WikiHtmlLockStatus status(long callerId, long pageId) {
@@ -71,6 +81,10 @@ public class WikiHtmlLockService {
   public WikiHtmlLockAcquired acquire(long callerId, long pageId) {
     Access access = requireHtml(callerId, pageId, "EDITOR");
     PageBasis page = access.page();
+    // WP-3210: 수정 잠금이 켜진 HTML 문서는 편집 세션을 시작할 수 없다(저장이 어차피 거절된다).
+    if (page.editLocked()) {
+      throw new WikiPageEditLockedException(pageId);
+    }
     UUID token = UUID.randomUUID();
     LockRow held = take(pageId, callerId, token);
     WikiHtmlLockStatus status = statusOf(held, true, access.role());

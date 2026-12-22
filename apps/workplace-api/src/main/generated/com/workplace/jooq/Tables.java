@@ -202,6 +202,7 @@ import com.workplace.jooq.tables.WikiPageActivity;
 import com.workplace.jooq.tables.WikiPageAttachment;
 import com.workplace.jooq.tables.WikiPageBodyHistory;
 import com.workplace.jooq.tables.WikiPageDoc;
+import com.workplace.jooq.tables.WikiPageEditLockLog;
 import com.workplace.jooq.tables.WikiPageShare;
 import com.workplace.jooq.tables.WikiPageShareEvent;
 import com.workplace.jooq.tables.WikiPageShareExclusion;
@@ -1226,6 +1227,11 @@ public class Tables {
      * The table <code>public.wiki_page_doc</code>.
      */
     public static final WikiPageDoc WIKI_PAGE_DOC = WikiPageDoc.WIKI_PAGE_DOC;
+
+    /**
+     * 노트 수정 잠금 켬/끔 기록(WP-3210) — 버전 기록 목록에 섞어 보인다
+     */
+    public static final WikiPageEditLockLog WIKI_PAGE_EDIT_LOCK_LOG = WikiPageEditLockLog.WIKI_PAGE_EDIT_LOCK_LOG;
 
     /**
      * The table <code>public.wiki_page_share</code>.

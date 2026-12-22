@@ -17,6 +17,7 @@ import com.workplace.global.realtime.StreamingGenerationRegistry;
 import com.workplace.wiki.dto.WikiAiAction;
 import com.workplace.wiki.dto.WikiAiRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.outbound.WikiAiAgentStreamClient;
 import com.workplace.wiki.repository.WikiPageRepository;
@@ -114,6 +115,10 @@ public class WikiAiService {
                   pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
               // 2) EDITOR 권한 강제(VIEWER 거부). 멤버 아니면 NotFound, 역할 미달이면 Forbidden — 모두 시작 전 동기 throw.
               perms.requireRole(detail.spaceId(), callerId, "EDITOR");
+              // WP-3210: 수정 잠금이면 비서 해석·생성 전에 거절한다(적용이 어차피 거절될 작성을 시작하지 않는다).
+              if (detail.editLocked()) {
+                throw new WikiPageEditLockedException(pageId);
+              }
               // 3) 비서 해석(미설정이면 HomeAssistantNotConfiguredException → 일반 4xx).
               return new ComposeContext(detail, assistantResolver.resolve(callerId));
             });

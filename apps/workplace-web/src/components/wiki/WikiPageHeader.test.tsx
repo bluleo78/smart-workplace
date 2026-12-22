@@ -20,6 +20,8 @@ function renderHeader(
     fullWidth?: boolean
     onFullWidthChange?: (next: boolean) => void
     fullWidthSaving?: boolean
+    editLocked?: boolean
+    onEditLockChange?: (next: boolean) => void
     syncStatus?: SyncStatus
     onShare?: () => void
     shareTarget?: ShareTarget
@@ -47,6 +49,8 @@ function renderHeader(
       fullWidth={props.fullWidth}
       onFullWidthChange={props.onFullWidthChange}
       fullWidthSaving={props.fullWidthSaving}
+      editLocked={props.editLocked}
+      onEditLockChange={props.onEditLockChange}
       onShare={props.onShare}
       shareTarget={props.shareTarget}
     />,
@@ -198,5 +202,48 @@ describe('WikiPageHeader 데스크톱 단추 크기·라운드 통일(WP-3096)',
 
     const pageMenu = screen.getByTestId('wiki-page-menu')
     expect(pageMenu).toHaveClass('size-9', 'rounded-md')
+  })
+})
+
+// 수정 잠금(WP-3210) — 스위치·칩·막힌 이유.
+describe('WikiPageHeader 「수정 잠금」', () => {
+  it('전체 폭 다음에 스위치가 있고 누르면 반대 값을 넘긴다', async () => {
+    const onLock = vi.fn()
+    renderHeader({ onFullWidthChange: () => {}, onEditLockChange: onLock, editLocked: false })
+    await openMenu()
+    const items = screen.getAllByRole('menuitemcheckbox')
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['전체 폭', '수정 잠금'])
+    expect(items[1]).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(items[1])
+    expect(onLock).toHaveBeenCalledWith(true)
+  })
+
+  it('잠겨 있으면 켜진 스위치를 누를 때 false, 「잠김」 칩이 보인다', async () => {
+    const onLock = vi.fn()
+    renderHeader({ onEditLockChange: onLock, editLocked: true })
+    expect(screen.getByTestId('wiki-page-edit-lock-badge')).toHaveTextContent('잠김')
+    await openMenu()
+    const sw = screen.getByRole('menuitemcheckbox', { name: '수정 잠금' })
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(sw)
+    expect(onLock).toHaveBeenCalledWith(false)
+  })
+
+  it('onEditLockChange 가 없으면 스위치가 없고, 안 잠겼으면 칩도 없다', async () => {
+    renderHeader({})
+    expect(screen.queryByTestId('wiki-page-edit-lock-badge')).toBeNull()
+    await openMenu()
+    expect(screen.queryByRole('menuitemcheckbox', { name: '수정 잠금' })).toBeNull()
+  })
+
+  it('잠기면 전체 폭 스위치가 막히고 이유가 「잠긴 페이지」, AI 작성도 같은 이유로 막힌다', async () => {
+    renderHeader({ onFullWidthChange: () => {}, onEditLockChange: () => {}, editLocked: true })
+    expect(screen.getByTestId('wiki-ai-header-button')).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.hover(screen.getByTestId('wiki-ai-header-button'))
+    expect((await screen.findAllByText('잠긴 페이지')).length).toBeGreaterThan(0)
+    await userEvent.click(screen.getByRole('button', { name: '페이지 메뉴' }))
+    const fw = screen.getByTestId('wiki-menu-full-width')
+    expect(fw).toHaveAttribute('data-disabled')
+    expect(fw).toHaveAttribute('title', '잠긴 페이지')
   })
 })

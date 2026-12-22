@@ -892,6 +892,16 @@ public class GlobalExceptionHandler {
         .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), errors, request));
   }
 
+  /** 수정 잠금이 켜진 페이지를 고치려 함(WP-3210) — 409, errors.code=PAGE_EDIT_LOCKED. */
+  @ExceptionHandler(com.workplace.wiki.exception.WikiPageEditLockedException.class)
+  public ResponseEntity<ErrorResponse> handleWikiPageEditLocked(
+      com.workplace.wiki.exception.WikiPageEditLockedException ex, HttpServletRequest request) {
+    Map<String, String> errors = new HashMap<>();
+    errors.put("code", com.workplace.wiki.exception.WikiPageEditLockedException.CODE);
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), errors, request));
+  }
+
   /** HTML 문서 원본 크기 상한 초과(WP-1307) — 413. */
   @ExceptionHandler(com.workplace.wiki.exception.WikiHtmlTooLargeException.class)
   public ResponseEntity<ErrorResponse> handleWikiHtmlTooLarge(

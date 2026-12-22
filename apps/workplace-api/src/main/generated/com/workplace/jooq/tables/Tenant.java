@@ -173,6 +173,7 @@ import com.workplace.jooq.tables.WikiPageActivity.WikiPageActivityPath;
 import com.workplace.jooq.tables.WikiPageAttachment.WikiPageAttachmentPath;
 import com.workplace.jooq.tables.WikiPageBodyHistory.WikiPageBodyHistoryPath;
 import com.workplace.jooq.tables.WikiPageDoc.WikiPageDocPath;
+import com.workplace.jooq.tables.WikiPageEditLockLog.WikiPageEditLockLogPath;
 import com.workplace.jooq.tables.WikiPageShare.WikiPageSharePath;
 import com.workplace.jooq.tables.WikiPageShareEvent.WikiPageShareEventPath;
 import com.workplace.jooq.tables.WikiPageShareExclusion.WikiPageShareExclusionPath;
@@ -2534,6 +2535,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _wikiPageDoc = new WikiPageDocPath(this, null, Keys.WIKI_PAGE_DOC__WIKI_PAGE_DOC_TENANT_ID_FKEY.getInverseKey());
 
         return _wikiPageDoc;
+    }
+
+    private transient WikiPageEditLockLogPath _wikiPageEditLockLog;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_page_edit_lock_log</code> table
+     */
+    public WikiPageEditLockLogPath wikiPageEditLockLog() {
+        if (_wikiPageEditLockLog == null)
+            _wikiPageEditLockLog = new WikiPageEditLockLogPath(this, null, Keys.WIKI_PAGE_EDIT_LOCK_LOG__WIKI_PAGE_EDIT_LOCK_LOG_TENANT_ID_FKEY.getInverseKey());
+
+        return _wikiPageEditLockLog;
     }
 
     private transient WikiPageShareEventPath _wikiPageShareEvent;

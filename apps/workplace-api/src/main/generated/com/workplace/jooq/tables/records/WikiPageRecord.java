@@ -300,6 +300,34 @@ public class WikiPageRecord extends UpdatableRecordImpl<WikiPageRecord> {
         return (String) get(19);
     }
 
+    /**
+     * Setter for <code>public.wiki_page.edit_locked_by</code>.
+     */
+    public void setEditLockedBy(Long value) {
+        set(20, value);
+    }
+
+    /**
+     * Getter for <code>public.wiki_page.edit_locked_by</code>.
+     */
+    public Long getEditLockedBy() {
+        return (Long) get(20);
+    }
+
+    /**
+     * Setter for <code>public.wiki_page.edit_locked_at</code>.
+     */
+    public void setEditLockedAt(OffsetDateTime value) {
+        set(21, value);
+    }
+
+    /**
+     * Getter for <code>public.wiki_page.edit_locked_at</code>.
+     */
+    public OffsetDateTime getEditLockedAt() {
+        return (OffsetDateTime) get(21);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -323,7 +351,7 @@ public class WikiPageRecord extends UpdatableRecordImpl<WikiPageRecord> {
     /**
      * Create a detached, initialised WikiPageRecord
      */
-    public WikiPageRecord(Long id, Long tenantId, Long spaceId, Long parentId, String title, String body, Integer position, Integer version, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime aiLastUsedAt, String aiLastAction, String aiSummary, Integer aiSummaryVersion, OffsetDateTime aiSummarizedAt, Boolean fullWidth, String searchText, String kind, String htmlSource) {
+    public WikiPageRecord(Long id, Long tenantId, Long spaceId, Long parentId, String title, String body, Integer position, Integer version, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime aiLastUsedAt, String aiLastAction, String aiSummary, Integer aiSummaryVersion, OffsetDateTime aiSummarizedAt, Boolean fullWidth, String searchText, String kind, String htmlSource, Long editLockedBy, OffsetDateTime editLockedAt) {
         super(WikiPage.WIKI_PAGE);
 
         setId(id);
@@ -346,6 +374,8 @@ public class WikiPageRecord extends UpdatableRecordImpl<WikiPageRecord> {
         setSearchText(searchText);
         setKind(kind);
         setHtmlSource(htmlSource);
+        setEditLockedBy(editLockedBy);
+        setEditLockedAt(editLockedAt);
         resetTouchedOnNotNull();
     }
 }

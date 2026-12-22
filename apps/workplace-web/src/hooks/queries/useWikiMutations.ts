@@ -4,7 +4,9 @@ import { toast } from 'sonner'
 import { wikiApi } from '../../api/wiki'
 import { subtreeIds } from '../../components/wiki/wikiMoveTargets'
 import { extractApiErrorCode, handleApiError, isConflictError } from '../../lib/api-error'
+import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../lib/wiki/editLock'
 import type { WikiMovePreview, WikiPageDetail, WikiPageSummary, WikiShareResolved, WikiSpace } from '../../types/wiki'
+import { useAuth } from '../useAuth'
 import { onOwnWikiTitleSaved } from '../useWikiStream'
 import { dropInactiveWikiPage, wikiKeys, wikiPageKey } from './wikiKeys'
 
@@ -34,6 +36,9 @@ export function useCreateHtmlPage(spaceId: number) {
 export const HTML_SAVE_CONFLICT_MESSAGE =
   '다른 사람이 먼저 저장했습니다 — 한 번 더 저장하면 지금 소스로 바꿉니다(먼저 저장된 내용은 버전 기록에 남습니다)'
 
+/** 수정 잠금(WP-3210)으로 저장이 막혔을 때 보이는 문구 — 고친 내용은 화면에 남아 잠금을 풀면 다시 저장할 수 있다. */
+export const HTML_SAVE_EDIT_LOCKED_MESSAGE = `${EDIT_LOCKED_REASON} — 수정 잠금을 해제한 뒤 저장할 수 있습니다`
+
 /** 서버가 「남이 편집 중」 409 에 싣는 도메인 오류 코드(errors.code, WP-1308) — version 충돌 409 와 가른다. */
 export const HTML_LOCKED_CODE = 'HTML_LOCKED'
 
@@ -60,6 +65,13 @@ export function useSaveHtml(spaceId: number) {
       if (extractApiErrorCode(e) === HTML_LOCKED_CODE) {
         handleApiError(e, 'HTML 문서를 저장하지 못했습니다')
         void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(vars.pageId) })
+        return
+      }
+      // WP-3210: 수정 잠금이 켜진 페이지(내 다른 창에서 잠근 경우 포함) — version 충돌 문구로 오해하지 않게 따로 알리고 상세를 다시 받아
+      // 띠·막힘을 맞춘다. 고치던 소스는 호출부가 그대로 둔다(잠금을 해제하면 다시 저장할 수 있다).
+      if (extractApiErrorCode(e) === PAGE_EDIT_LOCKED_CODE) {
+        toast.error(HTML_SAVE_EDIT_LOCKED_MESSAGE)
+        void qc.invalidateQueries({ queryKey: wikiKeys.page(vars.pageId), exact: true })
         return
       }
       if (isConflictError(e)) {
@@ -125,6 +137,46 @@ export function useSavePageFullWidth(shareToken?: string) {
     },
     // 저장 중 공동 편집자의 본문 저장 알림으로 시작된 재조회가 옛 값으로 낙관적 값을 덮을 수 있다 — 끝나면 서버 값으로 다시 맞춘다.
     onSettled: (_d, _e, { pageId }) => qc.invalidateQueries({ queryKey: wikiPageKey(pageId, shareToken), exact: true }),
+  })
+}
+
+/**
+ * 노트 「수정 잠금」 켜기·끄기(WP-3210). 누르는 즉시 상세 캐시의 잠금 필드를 바꿔(낙관적 — 켤 때는 현재 사용자 id) 칩·띠가 바로 보이고,
+ * 성공하면 서버 응답(잠근 사람·시각·이름)으로 덮은 뒤 버전 기록(잠금 행이 생긴다)을 다시 받는다. 실패하면 되돌리고 알린다.
+ */
+export function useSetPageEditLock(pageId: number, shareToken?: string) {
+  const qc = useQueryClient()
+  const { user } = useAuth()
+  const key = wikiPageKey(pageId, shareToken)
+  type Snapshot = Pick<WikiPageDetail, 'editLockedBy' | 'editLockedAt' | 'editLockedByName'>
+  const apply = (s: Snapshot) => qc.setQueryData<WikiPageDetail>(key, (cur) => (cur ? { ...cur, ...s } : cur))
+  return useMutation<WikiPageDetail, unknown, boolean, { prev?: Snapshot }>({
+    mutationFn: (locked) => wikiApi.setPageEditLock(pageId, locked, shareToken).then((r) => r.data),
+    onMutate: async (locked) => {
+      // 진행 중인 상세 재조회가 낙관적 값을 옛 값으로 덮지 않게 먼저 멈춘다.
+      await qc.cancelQueries({ queryKey: key, exact: true })
+      const cur = qc.getQueryData<WikiPageDetail>(key)
+      const prev = cur && {
+        editLockedBy: cur.editLockedBy,
+        editLockedAt: cur.editLockedAt,
+        editLockedByName: cur.editLockedByName,
+      }
+      apply(
+        locked
+          ? { editLockedBy: user?.id ?? -1, editLockedAt: new Date().toISOString(), editLockedByName: user?.name ?? null }
+          : { editLockedBy: null, editLockedAt: null, editLockedByName: null },
+      )
+      return { prev }
+    },
+    onSuccess: (data) => {
+      apply({ editLockedBy: data.editLockedBy, editLockedAt: data.editLockedAt, editLockedByName: data.editLockedByName })
+      qc.invalidateQueries({ queryKey: wikiKeys.revisions(pageId) })
+    },
+    onError: (e, _locked, ctx) => {
+      if (ctx?.prev) apply(ctx.prev)
+      handleApiError(e, '수정 잠금을 바꿀 수 없습니다')
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key, exact: true }),
   })
 }
 

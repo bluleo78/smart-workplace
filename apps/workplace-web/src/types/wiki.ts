@@ -90,6 +90,10 @@ export interface WikiPageDetail {
   shareExpired?: boolean
   // WP-793: 본문을 읽기 폭(768px) 대신 화면 폭 전체로 펼친다 — 페이지에 저장돼 여는 모든 사람에게 같다. 구버전 서버엔 없어 기본 false.
   fullWidth?: boolean
+  // WP-3210: 수정 잠금 — 잠근 사람 id(없으면 안 잠김)·시각·이름. 구버전 서버엔 없어 안 잠김으로 본다.
+  editLockedBy?: number | null
+  editLockedAt?: string | null
+  editLockedByName?: string | null
   // WP-1307: 페이지 종류와 「HTML 문서」 원본. HTML 페이지면 body 는 원본에서 뽑은 글자(검색·AI 용)이고 화면은 html 을 그린다. 노트면 html 은 null.
   kind?: WikiPageKind
   html?: string | null
@@ -164,7 +168,8 @@ export interface WikiPageSummaryState {
 }
 
 /** WP-282 버전 기록 — 스냅샷을 남긴 까닭(백엔드 RevisionReason). 옛 행은 null. */
-export type WikiRevisionReason = 'SESSION' | 'PERIODIC' | 'AI' | 'RESTORE'
+// EDIT_LOCK·EDIT_UNLOCK(WP-3210)는 수정 잠금을 켜고 끈 기록 — 본문 스냅샷이 아니라 version 이 앞 행과 겹칠 수 있다.
+export type WikiRevisionReason = 'SESSION' | 'PERIODIC' | 'AI' | 'RESTORE' | 'EDIT_LOCK' | 'EDIT_UNLOCK'
 
 /** 버전 기록에 보이는 사람 — 편집자·AI 요청자(백엔드 WikiRevisionItem.Person). */
 export interface WikiRevisionPerson {
@@ -181,6 +186,8 @@ export interface WikiRevisionItem {
   reason: WikiRevisionReason | null
   editors: WikiRevisionPerson[]
   aiActor: WikiRevisionPerson | null
+  // WP-3210: 이 행으로 되돌릴 수 있는지 — 잠금 기록 행은 false. 구버전 서버엔 없어 true 로 본다.
+  restorable?: boolean
 }
 
 /** 버전 기록 목록 응답(백엔드 WikiRevisionListResponse) — current 는 지금 판, items 는 최신순(최대 200). */

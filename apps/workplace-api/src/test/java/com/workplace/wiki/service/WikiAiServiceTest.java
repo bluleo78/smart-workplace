@@ -123,6 +123,9 @@ class WikiAiServiceTest {
         false,
         WikiPageKind.NOTE,
         null,
+        null,
+        null,
+        null,
         null);
   }
 

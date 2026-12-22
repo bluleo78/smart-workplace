@@ -561,6 +561,9 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
             false,
             com.workplace.wiki.dto.WikiPageKind.HTML,
             null,
+            null,
+            null,
+            null,
             null);
     assertThat(WikiSummaryService.summaryInput(page, null))
         .isEqualTo(WikiPlainText.fromMarkdownKeepingLines("- 가\n- 나"));

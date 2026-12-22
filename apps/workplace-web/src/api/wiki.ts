@@ -125,6 +125,9 @@ export const wikiApi = {
   // 「전체 폭」만 저장(WP-793) — title·body:null 은 서버 계약상 "유지". 공유 화면(편집 링크)도 제목처럼 바꿀 수 있다.
   savePageFullWidth: (pageId: number, fullWidth: boolean, shareToken?: string) =>
     client.put<WikiPageDetail>(`/wiki/pages/${pageId}`, { title: null, body: null, fullWidth }, { headers: shareHeaders(shareToken) }),
+  // 수정 잠금 켜기·끄기(WP-3210) — 전용 토글 API. 편집 권한자만 되고(보기 권한은 403), 응답은 갱신된 상세.
+  setPageEditLock: (pageId: number, locked: boolean, shareToken?: string) =>
+    client.put<WikiPageDetail>(`/wiki/pages/${pageId}/edit-lock`, { locked }, { headers: shareHeaders(shareToken) }),
   // targetSpaceId: 다른 스페이스로 옮길 때만(WP-988) — 없으면 같은 스페이스 안 이동이다.
   movePage: (pageId: number, parentId: number | null, position: number, targetSpaceId?: number) =>
     client.patch<void>(`/wiki/pages/${pageId}/move`, { parentId, position, targetSpaceId }),

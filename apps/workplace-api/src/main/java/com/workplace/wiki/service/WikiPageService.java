@@ -17,7 +17,9 @@ import com.workplace.wiki.dto.WikiShareGrant;
 import com.workplace.wiki.exception.WikiBaseExpiredException;
 import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiHtmlLockedException;
 import com.workplace.wiki.exception.WikiInvalidMoveException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageKindMismatchException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
@@ -28,10 +30,12 @@ import com.workplace.wiki.outbound.CollabProperties;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageAccessRevokedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageCreatedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
+import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageEditLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageMovedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageSpaceChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
 import com.workplace.wiki.repository.WikiBodyHistoryRepository;
+import com.workplace.wiki.repository.WikiEditLockLogRepository;
 import com.workplace.wiki.repository.WikiPageDocRepository.RevisionBasis;
 import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
@@ -41,6 +45,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -61,12 +66,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class WikiPageService {
   private final WikiPageRepository pages;
   private final WikiRevisionRepository revisions;
+  private final WikiEditLockLogRepository lockLog;
   // WP-289 AI 병합 기준본 — 읽은 판·쓴 판을 기록한다.
   private final WikiBodyHistoryRepository bodies;
   private final WikiPermissions perms;
   private final WikiSpaceMemberRepository spaceMembers;
   // WP-579 공유 링크(X-Wiki-Share-Token) 판정 — 페이지 조회·제목 저장이 멤버 역할과 공유 역할 중 높은 쪽으로 판정한다.
   private final WikiShareAccess shareAccess;
+  private final WikiHtmlLockService htmlLocks;
   private final WikiBodyEffects bodyEffects;
   private final WikiAttachmentService attachments;
   // WP-579 이동·삭제에 따른 공유 기록·감사·재검증.
@@ -153,13 +160,31 @@ public class WikiPageService {
    * 「수정 {시각}」만 보인다.
    */
   private WikiPageDetail withUpdatedByName(WikiPageDetail detail) {
-    if (detail.updatedBy() == null) {
-      return detail;
+    // 수정자와 잠근 사람(WP-3210)이 같으면 한 번만 조회한다.
+    String updatedByName = nameOrNull(detail.updatedBy());
+    String lockedByName =
+        Objects.equals(detail.updatedBy(), detail.editLockedBy())
+            ? updatedByName
+            : nameOrNull(detail.editLockedBy());
+    WikiPageDetail named = detail;
+    if (updatedByName != null) {
+      named = named.withUpdatedByName(updatedByName);
+    }
+    if (lockedByName != null) {
+      named = named.withEditLockedByName(lockedByName);
+    }
+    return named;
+  }
+
+  /** 사용자 이름 — id 가 없거나 사용자 행을 못 찾으면 null(화면은 이름 없는 문구로 보인다). */
+  private String nameOrNull(Long userId) {
+    if (userId == null) {
+      return null;
     }
     try {
-      return detail.withUpdatedByName(users.summaryOf(detail.updatedBy()).name());
+      return users.summaryOf(userId).name();
     } catch (IllegalStateException e) {
-      return detail;
+      return null;
     }
   }
 
@@ -277,11 +302,25 @@ public class WikiPageService {
     TransactionTemplate tx = new TransactionTemplate(txManager);
     if (!delegate) {
       return tx.execute(
-          s -> saveInTx(loadForEdit(callerId, pageId, titleShareToken), callerId, req));
+          s -> {
+            // WP-3210: 제목만·전체 폭만 담은 요청도 쓰기다 — 본문이 없어도 잠금이면 거절한다.
+            WikiPageDetail current = loadForWrite(callerId, pageId, titleShareToken);
+            return saveInTx(current, callerId, req);
+          });
     }
     // snapshot 은 AI 적용일 때만(판정 R8) — 동기화 서버의 적용 저장이 직전 판을 리비전으로 남긴다. 사람 저장은 시간 규칙(5분 정적·30분)이
     // 판단하므로 req.snapshot 은 무시한다.
-    return delegatedSave(tx, callerId, pageId, req, () -> loadForEdit(callerId, pageId), ai, ai);
+    // WP-3210: 동기화 서버에 위임하기 전(① 트랜잭션의 로드)에 잠금을 거절한다 — 제목 커밋·위임이 일어나지 않는다.
+    return delegatedSave(
+        tx,
+        callerId,
+        pageId,
+        req,
+        () -> {
+          return loadForWrite(callerId, pageId, null);
+        },
+        ai,
+        ai);
   }
 
   /**
@@ -428,6 +467,9 @@ public class WikiPageService {
           c.fullWidth(),
           c.kind(),
           c.html(),
+          null,
+          c.editLockedBy(),
+          c.editLockedAt(),
           null);
     }
   }
@@ -517,6 +559,62 @@ public class WikiPageService {
       throw new WikiPageKindMismatchException("HTML 문서의 본문은 원본 HTML 저장으로만 바꿀 수 있습니다");
     }
     return page;
+  }
+
+  /**
+   * 수정 잠금이 켜진 페이지면 거절한다(WP-3210) — 제목·본문·전체 폭·복원·HTML 저장 등 쓰기 경로가 loadForEdit 뒤에 부른다. 잠금은 권한이 아니라
+   * 쓰기를 막는 표지라 이동·삭제·공유 같은 경로는 부르지 않는다.
+   *
+   * @throws WikiPageEditLockedException 잠겨 있을 때(409 PAGE_EDIT_LOCKED)
+   */
+  public void requireNotEditLocked(WikiPageDetail page) {
+    if (page.editLocked()) {
+      throw new WikiPageEditLockedException(page.id());
+    }
+  }
+
+  /**
+   * 수정 잠금을 켜거나 끈다(WP-3210). 권한은 그 페이지 편집 권한(loadForEdit 와 같다 — 스페이스 EDITOR 이상 또는 편집 공유). 이미 그 상태면
+   * 아무것도 바꾸지 않고(기록·SSE·재검증 없음) 지금 상세를 돌려준다. 잠그려는데 남이 살아 있는 HTML 편집 세션을 쥐고 있으면 409(HTML_LOCKED) — 내
+   * 세션이면 잠그고, 그 세션의 원본 저장은 이후 PAGE_EDIT_LOCKED 로 거절된다. 바뀌면 현재 본문을 그대로 버전 기록 행(켬/끔)으로 남기고, 다른 접속자의
+   * 웹이 다시 읽도록 SSE 를, 열린 동시 편집 연결의 역할을 다시 판정하도록 재검증 이벤트를 커밋 뒤에 보낸다.
+   */
+  @Transactional
+  public WikiPageDetail setEditLock(long callerId, long pageId, boolean locked, String shareToken) {
+    WikiPageDetail current = loadForEdit(callerId, pageId, shareToken);
+    if (current.editLocked() == locked) {
+      return withUpdatedByName(current);
+    }
+    if (locked && current.kind() == WikiPageKind.HTML) {
+      htmlLocks
+          .liveHolderOtherThan(pageId, callerId)
+          .ifPresent(
+              h -> {
+                throw new WikiHtmlLockedException(
+                    h.userId(), h.userName(), h.userName() + " 님이 편집 중 — 저장하거나 취소한 뒤 잠글 수 있습니다");
+              });
+    }
+    // 조건부 갱신 — 확인(위)과 쓰기 사이에 다른 요청이 같은 토글을 먼저 끝냈으면 0 행이다. 그때는 기록·이벤트 없이 지금 상세만 돌려준다.
+    if (!pages.saveEditLock(pageId, locked ? callerId : null)) {
+      return withUpdatedByName(loadUnchecked(pageId));
+    }
+    // 켬/끔 기록은 버전 기록(wiki_revision, version 키)이 아니라 별도 로그에 남긴다 — 목록 조회가 시각 순으로 섞어 보여 준다.
+    lockLog.insert(pageId, callerId, locked, current.version());
+    publishUpdated(current.spaceId(), pageId, current.title(), callerId);
+    publisher.publishEvent(new WikiPageEditLockChangedEvent(TenantContext.require(), pageId));
+    return withUpdatedByName(loadUnchecked(pageId));
+  }
+
+  /** 쓰기 경로용 로드 — {@link #loadForEdit(long, long, String)} 뒤 수정 잠금이면 거절한다(WP-3210). 트랜잭션 안에서 호출. */
+  WikiPageDetail loadForWrite(long callerId, long pageId, String shareToken) {
+    WikiPageDetail current = loadForEdit(callerId, pageId, shareToken);
+    requireNotEditLocked(current);
+    return current;
+  }
+
+  /** {@link #loadForWrite(long, long, String)} 공유 토큰 없이. */
+  WikiPageDetail loadForWrite(long callerId, long pageId) {
+    return loadForWrite(callerId, pageId, null);
   }
 
   /** 페이지를 읽고 EDITOR 이상인지 확인한다. 트랜잭션 안에서 호출. */

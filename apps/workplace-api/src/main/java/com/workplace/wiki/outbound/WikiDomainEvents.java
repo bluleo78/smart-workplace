@@ -81,6 +81,12 @@ public final class WikiDomainEvents {
   public record WikiPageSpaceChangedEvent(long tenantId, List<Long> pageIds) {}
 
   /**
+   * 페이지의 수정 잠금이 켜지거나 꺼졌다(WP-3210) — 커밋 뒤 동기화 서버가 그 페이지의 열린 연결을 다시 판정해, 잠긴 동안은 편집 역할이 VIEWER 로 내려가
+   * 읽기 전용으로, 풀리면 다시 편집 가능으로 바뀌게 한다. tenantId 는 발행 시점에 담는다(비동기 리스너는 요청의 TenantContext 를 못 본다).
+   */
+  public record WikiPageEditLockChangedEvent(long tenantId, long pageId) {}
+
+  /**
    * 공유 링크로 열 수 있는 범위가 줄었다(WP-579) — 해제·재발급·대상 축소·사람 제외·권한 축소·만료 앞당김. 커밋 뒤 동기화 서버가 이 페이지들의 열린 연결을 다시
    * 판정해, 공유로 붙은 연결 중 이제 열 수 없는 것을 권한 회수(4403)로 닫는다(멤버로 붙은 연결은 공유 변경으로 권한이 바뀌지 않아 대상이 아니다). pageIds
    * 는 바뀌기 전 공유가 덮던 페이지 — 하위 포함이었으면 지금 서브트리 전체, 여러 공유를 함께 해제했으면(스페이스를 가로질러도) 그 합집합. 재검증은 페이지로만 연결을

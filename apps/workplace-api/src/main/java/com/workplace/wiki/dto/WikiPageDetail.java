@@ -27,7 +27,17 @@ public record WikiPageDetail(
     String html,
     // WP-1483: 마지막으로 고친 사람의 표시 이름 — 노트 머리 「AI 작성 · {이름} 수정 {시각}」 표지용. 노트를 여는 조회(get/read)만
     // 채우고 그 밖의 경로(저장 응답 등)는 null 이다(화면은 이름 없이 「수정 {시각}」).
-    String updatedByName) {
+    String updatedByName,
+    // WP-3210: 수정 잠금 — 잠근 사람·시각(둘 다 null 이면 풀림). 잠금은 권한이 아니라 쓰기를 막는 표지다.
+    Long editLockedBy,
+    OffsetDateTime editLockedAt,
+    // WP-3210: 잠근 사람의 표시 이름 — 노트를 여는 조회(get/read)만 채운다(updatedByName 과 같은 방식).
+    String editLockedByName) {
+
+  /** 수정 잠금이 켜져 있는지 — 쓰기 경로가 거절 여부를 묻는다(WP-3210). */
+  public boolean editLocked() {
+    return editLockedBy != null;
+  }
 
   /** 이 상세에 수정자 이름을 얹은 사본 — 노트를 여는 조회가 쓴다. */
   public WikiPageDetail withUpdatedByName(String name) {
@@ -47,6 +57,33 @@ public record WikiPageDetail(
         fullWidth,
         kind,
         html,
+        name,
+        editLockedBy,
+        editLockedAt,
+        editLockedByName);
+  }
+
+  /** 이 상세에 잠근 사람 이름을 얹은 사본 — 노트를 여는 조회가 쓴다(WP-3210). */
+  public WikiPageDetail withEditLockedByName(String name) {
+    return new WikiPageDetail(
+        id,
+        spaceId,
+        parentId,
+        title,
+        body,
+        version,
+        updatedBy,
+        updatedAt,
+        aiLastUsedAt,
+        aiLastAction,
+        shared,
+        shareExpired,
+        fullWidth,
+        kind,
+        html,
+        updatedByName,
+        editLockedBy,
+        editLockedAt,
         name);
   }
 }

@@ -50,8 +50,18 @@ const record = (r: Result) => {
   last = r
 }
 /** 훅 결과를 렌더마다 밖으로 넘기는 프로브 컴포넌트. */
-function Probe({ pageId, readOnly, onResult }: { pageId: number; readOnly: boolean; onResult: (r: Result) => void }) {
-  const result = useCollabSession(pageId, { readOnly })
+function Probe({
+  pageId,
+  readOnly,
+  chipIgnoresReadOnly,
+  onResult,
+}: {
+  pageId: number
+  readOnly: boolean
+  chipIgnoresReadOnly?: boolean
+  onResult: (r: Result) => void
+}) {
+  const result = useCollabSession(pageId, { readOnly, chipIgnoresReadOnly })
   useEffect(() => onResult(result))
   return null
 }
@@ -130,6 +140,24 @@ describe('useCollabSession', () => {
     expect(last).toMatchObject({ readOnly: true, status: 'readonly' })
     act(() => fake(s).emit('stateless', { payload: '{"type":"collab:role","role":"EDITOR"}' }))
     expect(last).toMatchObject({ readOnly: false, status: 'live' })
+  })
+
+  // 수정 잠금(WP-3210)만이 읽기 전용의 이유면 칩은 「읽기 전용」이 아니라 실제 연결 상태를 따른다 — 연결을 잃어도 live 로 보이면 안 된다.
+  it('chipIgnoresReadOnly shows the real connection status while staying read-only', () => {
+    act(() => root.render(createElement(Probe, { pageId: 11, readOnly: true, chipIgnoresReadOnly: true, onResult: record })))
+    const s = last.session
+    // 잠긴 페이지는 서버가 readonly 범위로 인증해 준다.
+    act(() => {
+      fake(s).isAuthenticated = true
+      fake(s).emit('authenticated', { scope: 'readonly' })
+      fake(s).isSynced = true
+      fake(s).emit('synced', { state: true })
+    })
+    expect(last).toMatchObject({ readOnly: true, status: 'live' })
+    act(() => fake(s).emit('disconnect', { event: { code: 1006, reason: '' } }))
+    expect(last).toMatchObject({ readOnly: true, status: 'reconnecting' })
+    act(() => vi.advanceTimersByTime(5000))
+    expect(last).toMatchObject({ readOnly: true, status: 'offline' })
   })
 
   it('reports forbidden as terminal and read-only', () => {

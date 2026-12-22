@@ -3,7 +3,7 @@ import { format, isSameDay, subDays } from 'date-fns'
 import { formatDateMonthDay, parseUtcDate } from '@/lib/formatters'
 import { groupConsecutive } from '@/lib/groupConsecutive'
 
-import type { WikiRevisionPerson } from '../../types/wiki'
+import type { WikiRevisionItem, WikiRevisionPerson } from '../../types/wiki'
 
 /**
  * 노트 버전 기록(WP-282) 목록·미리보기 바의 표시 문구 — 화면 없이 vitest 로 검증하는 순수 함수 모음.
@@ -61,3 +61,27 @@ export function revisionEditorsLabel(editors: WikiRevisionPerson[]): string {
 export function groupRevisionsByDay<T>(entries: T[], at: (e: T) => string, now: Date = new Date()): { label: string; entries: T[] }[] {
   return groupConsecutive(entries, (e) => revisionDayLabel(at(e), now))
 }
+
+/** 이 행을 고르고 미리 보고 되돌릴 수 있는지(WP-3210) — 수정 잠금 켬/끔 기록 행은 본문 판이 아니라 false. 구버전 서버 응답(필드 없음)은 true. */
+export function isRestorableRevision(item: Pick<WikiRevisionItem, 'restorable'>): boolean {
+  return item.restorable !== false
+}
+
+/**
+ * 목록 행의 React key(WP-3210) — 잠금 기록 행의 version 은 실제 판과 겹칠 수 있어 version 만으로는 유일하지 않다.
+ * 사유·시각을 함께 묶는다.
+ */
+export function revisionRowKey(item: Pick<WikiRevisionItem, 'reason' | 'version' | 'createdAt'>): string {
+  return `${item.reason ?? 'NONE'}-${item.version}-${item.createdAt}`
+}
+
+/** 잠금 기록 행 꼬리 문구 — 이름 뒤에 붙는다(「{이름} 님이 수정 잠금을 켬/끔」). */
+export function editLockRevisionTail(item: Pick<WikiRevisionItem, 'reason'>): string {
+  return item.reason === 'EDIT_LOCK' ? ' 님이 수정 잠금을 켬' : ' 님이 수정 잠금을 끔'
+}
+
+/** 잠금 기록 행 전체 문구 — 잠근 사람이 응답에 없으면(탈퇴 등) 「구성원」. 사람 카드 없이 글자만 필요한 곳(HTML 문서 대화상자)이 쓴다. */
+export function editLockRevisionLabel(item: Pick<WikiRevisionItem, 'reason' | 'editors'>): string {
+  return `${item.editors[0]?.name ?? '구성원'}${editLockRevisionTail(item)}`
+}
+

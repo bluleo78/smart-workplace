@@ -1,4 +1,4 @@
-import { ChevronDown, FileCode, History, Link2, Link2Off, Loader2, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
+import { ChevronDown, FileCode, History, Link2, Link2Off, Loader2, Lock, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -27,8 +27,10 @@ import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { isAccessLost, isTerminalStatus, type SyncStatus } from '../../lib/collab/collabStatus'
+import { EDIT_LOCKED_REASON } from '../../lib/wiki/editLock'
 import { GENERATE_ACTIONS, type GenerateActionKey } from './wikiAiActions'
 import { shortAiAttributionLabel } from './wikiAiAttribution'
+import { WikiEditLockBadge } from './WikiEditLockBadge'
 import { WikiStarButton } from './WikiStarButton'
 import { WikiSyncStatusChip } from './WikiSyncStatusChip'
 
@@ -76,6 +78,9 @@ export function WikiPageHeader({
   fullWidth = false,
   onFullWidthChange,
   fullWidthSaving = false,
+  editLocked = false,
+  onEditLockChange,
+  editLockSaving = false,
   shareTarget,
 }: {
   crumbs: { id: number; title: string }[]
@@ -123,6 +128,12 @@ export function WikiPageHeader({
   onFullWidthChange?: (next: boolean) => void
   /** 「전체 폭」 저장 중 — 항목을 잠가 연타로 요청이 겹치지 않게 한다. */
   fullWidthSaving?: boolean
+  /** 수정 잠금 상태(WP-3210) — 잠기면 「잠김」 칩을 보이고 전체 폭·AI 작성을 막는다. */
+  editLocked?: boolean
+  /** 「수정 잠금」 바꾸기(WP-3210). 편집할 수 없는 사람에겐 넘기지 않아 스위치를 두지 않는다. 휴대폰 메뉴에도 둔다. */
+  onEditLockChange?: (next: boolean) => void
+  /** 「수정 잠금」 저장 중 — 스위치를 잠가 연타를 막는다. */
+  editLockSaving?: boolean
   /** 지금 보는 노트의 링크(WP-1234) — 데스크톱 🔗·⋯ 「브라우저에서 열기」, 모바일 ⬆︎ 시트. */
   shareTarget?: ShareTarget
 }) {
@@ -171,7 +182,8 @@ export function WikiPageHeader({
   // 모바일 상세 분기 안이면 등록(→ 레이아웃 뒤로가기 바 숨김) 후 병합 헤더로 그린다(U2-8).
   const detail = useMobileDetailHeader(isMobile)
   // 툴팁 사유는 권한/로딩 사유만 노출(생성 중은 버튼 라벨이 "생성 중…"으로 이미 자명).
-  const disabledReason = aiState === 'ready' ? null : AI_DISABLED_REASON[aiState]
+  // 잠긴 페이지(WP-3210)는 AI 작성도 서버가 거절하므로 사유로 보인다 — 권한·로딩 사유가 있으면 그쪽이 먼저.
+  const disabledReason = aiState === 'ready' ? (editLocked ? EDIT_LOCKED_REASON : null) : AI_DISABLED_REASON[aiState]
   // 브레드크럼 = (공간) + 조상들 + 현재 페이지(마지막). 현재는 모바일 제목·숨은 h1 에도 쓴다.
   const current = crumbs.at(-1)
   const breadcrumbItems: BreadcrumbItem[] = [
@@ -220,6 +232,8 @@ export function WikiPageHeader({
 
   // 동기화 상태 칩 — 모바일은 헤더 폭(제목)을 지키려 정상일 땐 점 하나, 문제가 있을 때만 짧은 글자로 커진다.
   const syncChip = <WikiSyncStatusChip status={syncStatus} compact={isMobile} />
+  // 「잠김」 칩(WP-3210) — 메뉴를 열지 않아도 잠긴 페이지임을 알린다. 글자와 아이콘을 함께 쓴다(색 단독 금지).
+  const lockChip = editLocked ? <WikiEditLockBadge /> : null
   // AI 액션 — 비활성이면 사유 툴팁, 활성이면 생성 메뉴.
   const aiControl = (
     <>
@@ -316,7 +330,11 @@ export function WikiPageHeader({
               role="menuitemcheckbox"
               aria-checked={fullWidth}
               data-testid="wiki-menu-full-width"
-              disabled={fullWidthSaving}
+              // 잠긴 페이지는 폭도 못 바꾼다(WP-3210) — 이유를 title 로 알린다.
+              title={editLocked ? EDIT_LOCKED_REASON : undefined}
+              // title 은 보조기술에 안 읽히는 경우가 있어 막힌 이유를 설명으로도 단다.
+              aria-description={editLocked ? EDIT_LOCKED_REASON : undefined}
+              disabled={fullWidthSaving || editLocked}
               onSelect={(e) => {
                 e.preventDefault()
                 onFullWidthChange(!fullWidth)
@@ -324,6 +342,25 @@ export function WikiPageHeader({
             >
               <MoveHorizontal className="mr-2 h-4 w-4" aria-hidden="true" /> 전체 폭
               <Switch size="sm" checked={fullWidth} tabIndex={-1} aria-hidden="true" className="pointer-events-none ml-auto" />
+            </DropdownMenuItem>
+            {!onEditLockChange && <DropdownMenuSeparator />}
+          </>
+        )}
+        {/* 「수정 잠금」(WP-3210) — 전체 폭 바로 다음. 전체 폭과 달리 휴대폰에도 둔다. 잠금은 권한이 아니라 편집 권한자가 켜고 끈다. */}
+        {onEditLockChange && !isTerminalStatus(syncStatus) && (
+          <>
+            <DropdownMenuItem
+              role="menuitemcheckbox"
+              aria-checked={editLocked}
+              data-testid="wiki-menu-edit-lock"
+              disabled={editLockSaving}
+              onSelect={(e) => {
+                e.preventDefault()
+                onEditLockChange(!editLocked)
+              }}
+            >
+              <Lock className="mr-2 h-4 w-4" aria-hidden="true" /> 수정 잠금
+              <Switch size="sm" checked={editLocked} tabIndex={-1} aria-hidden="true" className="pointer-events-none ml-auto" />
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
@@ -442,6 +479,7 @@ export function WikiPageHeader({
             {aiBusy && (
               <Loader2 data-testid="wiki-ai-header-busy" className="h-4 w-4 animate-spin text-ai-accent motion-reduce:animate-none" aria-hidden="true" />
             )}
+            {lockChip}
             {presence}
             {syncChip}
             {starButton}
@@ -486,6 +524,7 @@ export function WikiPageHeader({
       actions={
         <>
           {sharedNote}
+          {lockChip}
           {presence}
           {syncChip}
           {shareButton}

@@ -96,8 +96,9 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   WP-2973 과 합치면 어림 23,726 이라 검토자 손 머지에서 50 단위로 올렸다(여유 약 24). 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  * 23,750 → 23,850: 2026-12-19 WP-3059 update_issue 에 본문 부분 고치기 bodyEdits(노트 edits 와 같은 항목 스키마 + 한 구절 설명)가 더해져 약 +73(더하기 전 기준 측정 23,745)이 됐다.
  *   설명은 한 구절로 줄였고 항목 스키마는 노트 edits 와 같은 공용 정의라 줄일 데가 없어 100 단위로 올렸다(여유 약 32). 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
+ * 23,850 → 24,000: 2026-12-22 WP-3210 get_wiki_page 수정 잠금 필드(editLocked·editLockedBy·editLockedAt)와 update/restore 의 잠긴 페이지 거절 안내로 늘었다(시작점 23,874 로 이미 넘어 있었고 측정 23,931, 약 +57).
  */
-const DEFINITION_TOKEN_CAP = 23_850;
+const DEFINITION_TOKEN_CAP = 24_000;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

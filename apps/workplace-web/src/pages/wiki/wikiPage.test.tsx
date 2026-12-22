@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { isEditorWarm, resetEditorWarmForTest } from '@/components/wiki/wikiEditorWarmState'
 import { isShareExpired } from '@/components/wiki/wikiShare'
+import { openCollabSession } from '@/lib/collab/collabSession'
 import { shareTargetStore } from '@/lib/shareTarget'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
@@ -1097,6 +1098,142 @@ describe('노트 버전 기록', () => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+// ── 수정 잠금(WP-3210) ──────────────────────────────────────────────────
+
+/** 노트의 동기화 세션을 첫 동기화까지 끝낸 상태로 만든다(silentCollab 은 서버가 답하지 않아 본문이 영영 준비되지 않는다). 연결 끊김은 disconnect 를 보낸다. */
+function syncCollab(pageId: number, scope: 'read-write' | 'readonly' = 'read-write') {
+  const provider = openCollabSession(pageId).provider as unknown as {
+    emit: (e: string, ...a: unknown[]) => void
+  }
+  act(() => {
+    Object.defineProperty(provider, 'isAuthenticated', { value: true, configurable: true })
+    Object.defineProperty(provider, 'isSynced', { value: true, configurable: true })
+    provider.emit('authenticated', { scope })
+    provider.emit('synced', { state: true })
+  })
+  return provider
+}
+const proseMirror = () => document.querySelector('.ProseMirror') as HTMLElement
+const syncChip = () => screen.getByTestId('wiki-sync-status')
+
+describe('수정 잠금된 노트', () => {
+  const LOCKED = { editLockedBy: 7, editLockedAt: '2026-12-20T03:00:00Z', editLockedByName: '김잠금' }
+  const lockedDetail = (over: Partial<WikiPageDetail> = {}) => headerDetail({ ...LOCKED, ...over })
+
+  test('locked page is read-only and shows banner not role notice', async () => {
+    // 잠기면 서버가 편집 역할을 VIEWER 로 낮춰 알린다 — 그 통지(readonly)가 와도 「읽기 전용」 칩 대신 잠금 띠만 보인다.
+    syncCollab(1, 'readonly')
+    const { user } = open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: lockedDetail() })
+    const banner = await screen.findByTestId('wiki-edit-lock-banner')
+    await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'false'))
+    expect(syncChip()).toHaveAttribute('data-status', 'live')
+    expect(banner).toHaveTextContent('수정 잠금 — 읽기만 할 수 있습니다 · 김잠금 님이')
+    expect(screen.getByTestId('wiki-page-edit-lock-badge')).toHaveTextContent('잠김')
+    expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveAttribute('readonly')
+    // 편집 권한은 그대로라 풀 수 있다 — 단추가 있고, 「보기 권한」류 읽기 전용 칩은 없다.
+    expect(within(banner).getByRole('button', { name: '잠금 해제' })).toBeInTheDocument()
+    expect(screen.queryByText('읽기 전용')).not.toBeInTheDocument()
+    // 전체 폭은 막혀 보이고 삭제는 그대로(잠금은 권한이 아니다).
+    await openPageMenu(user)
+    expect(await screen.findByTestId('wiki-menu-edit-lock')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemcheckbox', { name: '전체 폭' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByTestId('wiki-menu-delete')).toBeInTheDocument()
+  })
+
+  test('잠긴 페이지의 연결이 끊기면 칩이 live 가 아니라 실제 연결 상태를 보인다', async () => {
+    const provider = syncCollab(1, 'readonly')
+    open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: lockedDetail() })
+    await screen.findByTestId('wiki-edit-lock-banner')
+    await waitFor(() => expect(syncChip()).toHaveAttribute('data-status', 'live'))
+    act(() => provider.emit('disconnect', { event: { code: 1006, reason: '' } }))
+    await waitFor(() => expect(syncChip()).toHaveAttribute('data-status', 'reconnecting'))
+    expect(screen.getByTestId('wiki-edit-lock-banner')).toBeInTheDocument()
+  })
+
+  test('잠긴 빈 페이지에는 AI 초안 안내가 없다', async () => {
+    syncCollab(1, 'readonly')
+    open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: lockedDetail() })
+    await screen.findByTestId('wiki-edit-lock-banner')
+    await waitFor(() => expect(syncChip()).toHaveAttribute('data-status', 'live'))
+    expect(screen.queryByTestId('wiki-ai-empty-cta')).not.toBeInTheDocument()
+  })
+
+  test('unlock returns to editable', async () => {
+    syncCollab(1, 'readonly')
+    const puts: unknown[] = []
+    let locked = true
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      tree: () => HEADER_TREE,
+      detail: (id) => (locked ? lockedDetail() : headerDetail())(id),
+      handlers: [
+        http.put('/api/v1/wiki/pages/1/edit-lock', async ({ request }) => {
+          puts.push(await request.json())
+          locked = false
+          return HttpResponse.json(headerDetail()(1))
+        }),
+      ],
+    })
+    const banner = await screen.findByTestId('wiki-edit-lock-banner')
+    await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'false'))
+    await user.click(within(banner).getByRole('button', { name: '잠금 해제' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
+    expect(puts).toEqual([{ locked: false }])
+    // 해제 뒤 서버가 편집 역할을 되돌려 알리면(collab:role) 본문도 다시 편집할 수 있다.
+    act(() =>
+      (openCollabSession(1).provider as unknown as { emit: (e: string, a: unknown) => void }).emit('stateless', {
+        payload: '{"type":"collab:role","role":"EDITOR"}',
+      }),
+    )
+    await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'true'))
+    expect(screen.getByRole('textbox', { name: '페이지 제목' })).not.toHaveAttribute('readonly')
+    expect(screen.queryByTestId('wiki-page-edit-lock-badge')).not.toBeInTheDocument()
+  })
+
+  test('VIEWER 는 잠금 띠를 보지만 해제 단추와 스위치는 없다', async () => {
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      spaces: () => [wikiSpace({ id: 1, name: '팀 노트', ownerId: 9, role: 'VIEWER' })],
+      tree: () => HEADER_TREE,
+      detail: lockedDetail(),
+    })
+    const banner = await screen.findByTestId('wiki-edit-lock-banner')
+    expect(within(banner).queryByRole('button', { name: '잠금 해제' })).not.toBeInTheDocument()
+    await openPageMenu(user)
+    expect(screen.queryByTestId('wiki-menu-edit-lock')).not.toBeInTheDocument()
+  })
+
+  test('잠금 기록 행은 버전 기록에서 글자로만 보이고 눌러도 미리보기가 열리지 않으며 복원 단추가 없다', async () => {
+    const iso = '2026-12-21T01:00:00Z'
+    const list: WikiRevisionList = {
+      current: { version: 3, editedAt: iso, editors: [] },
+      items: [
+        { version: 3, title: '제품 문서', editedAt: iso, createdAt: '2026-12-21T01:02:00Z', reason: 'EDIT_LOCK', editors: [{ id: 7, name: '김잠금' }], aiActor: null, restorable: false },
+        { version: 3, title: '제품 문서', editedAt: iso, createdAt: '2026-12-21T01:00:00Z', reason: 'SESSION', editors: [{ id: 2, name: '김철수' }], aiActor: null, restorable: true },
+      ],
+    }
+    const { user, location } = open({
+      path: '/wiki/spaces/1/pages/1?history=1',
+      tree: () => HEADER_TREE,
+      detail: lockedDetail(),
+      handlers: [
+        http.get('/api/v1/wiki/pages/1/revisions', () => HttpResponse.json(list)),
+        http.get('/api/v1/wiki/pages/1/revisions/3', () => HttpResponse.json({ ...list.items[1], body: '3판 본문' })),
+      ],
+    })
+    const row = await screen.findByTestId('wiki-revision-lock-3')
+    expect(row).toHaveTextContent('김잠금 님이 수정 잠금을 켬')
+    await user.click(row)
+    expect(location()).not.toMatch(/rev=/)
+    expect(screen.queryByTestId('wiki-revision-bar')).not.toBeInTheDocument()
+    // 같은 version(3)의 실제 판은 고를 수 있다 — 복원은 잠겨 있어 단추가 없다.
+    await user.click(await screen.findByTestId('wiki-revision-item-3'))
+    expect(location()).toMatch(/[?&]rev=3/)
+    expect(await screen.findByTestId('wiki-revision-bar')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-revision-restore')).not.toBeInTheDocument()
+  })
 })
 
 
