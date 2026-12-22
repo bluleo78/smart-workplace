@@ -27,7 +27,7 @@ import { AssigneeAvatar, CandidateAvatar, UserAvatar } from '../../../components
 import { assigneeCandidates } from '../../../lib/assigneeCandidates';
 import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../../lib/assigneeSections';
 import { ISSUE_PRIORITY_OPTIONS } from '../../../lib/issueGrouping';
-import { type RowMenuItems, toSummary } from '../../../lib/issueRowMenu';
+import { type RowMenuItems, rowMenuLabel, toSummary } from '../../../lib/issueRowMenu';
 import { isSameParent } from '../../../lib/parentRef';
 import { isInactiveUser } from '../../../lib/userStatus';
 import type { IssuePriority, IssueResponse } from '../../../types/issue';
@@ -102,6 +102,8 @@ export function IssueRowMenu({
   const bulk = count > 1;
   // 단건 현재 값 — 라디오처럼 ✓ 를 보여 준다(다중 선택은 행마다 달라 표시하지 않음).
   const cur = bulk ? null : issue;
+  // 메뉴 접근 이름(WP-3151) — 단건은 ⋯ 단추와 같은 말(rowMenuLabel), 다중 선택은 고른 개수.
+  const menuLabel = cur ? rowMenuLabel(cur) : bulk ? `선택한 ${count}개 이슈 작업 메뉴` : undefined;
 
   return (
     <DropdownMenu open={target != null} onOpenChange={(o) => !o && onClose()} modal>
@@ -119,6 +121,11 @@ export function IssueRowMenu({
         sideOffset={4}
         className="w-56"
         data-testid="issue-row-menu"
+        // Radix 는 메뉴 이름을 트리거(위의 aria-hidden 빈 앵커 span)에서 aria-labelledby 로 가져오는데, 앵커가 비어 있어
+        // 이름이 공백이다(WP-3151). aria-label 로 이름을 주고 aria-labelledby 는 undefined 로 덮어 이름 계산이 aria-label 로 가게 한다
+        // (Radix 가 contentProps 를 뒤에 펼치므로 덮어쓸 수 있다). 단건 문구는 ⋯ 단추의 aria-label 과 같은 말이다.
+        aria-label={menuLabel}
+        aria-labelledby={undefined}
         // 앵커가 보이지 않는 span 이라 Radix 기본 복귀는 막고, 앵커 span 대신 메뉴를 연 요소(⋯ 단추 등)로
         // 초점을 돌려준다 — 항목이 다른 입력기로 초점을 옮겼다면 건드리지 않는다(WP-1778).
         onCloseAutoFocus={focusReturn.onCloseAutoFocus}

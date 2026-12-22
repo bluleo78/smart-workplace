@@ -61,3 +61,11 @@ export function toSummary(m: MemberResponse): UserSummary {
   // active 도 옮긴다 — 낙관적 패치가 정지된 담당자의 「비활성」 표시를 지우지 않게(WP-1080).
   return { id: m.userId, username: m.username, name: m.name, kind: m.kind, active: m.active };
 }
+
+/**
+ * ⋯ 단추와 열린 메뉴(role=menu)가 함께 쓰는 접근 이름(WP-3151) — 단추로 연 메뉴가 같은 말로 읽혀
+ * 스크린리더 사용자가 어느 이슈의 메뉴인지 잃지 않게, 문구를 한 곳에서 만든다.
+ */
+export function rowMenuLabel(issue: Pick<IssueResponse, 'projectKey' | 'number'>): string {
+  return `${issue.projectKey}-${issue.number} 작업 메뉴`;
+}

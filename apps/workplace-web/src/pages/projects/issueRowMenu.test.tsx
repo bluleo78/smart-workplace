@@ -252,12 +252,15 @@ describe('이슈 행 메뉴 — 목록', () => {
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-9') })
     expect(await screen.findByTestId('row-menu-copy-link')).toBeInTheDocument()
     expect(screen.getByTestId('issue-row-menu')).not.toHaveTextContent('선택한')
+    // 메뉴 이름(WP-3151) — 빈 앵커 span 을 가리키는 aria-labelledby 대신 「<키> 작업 메뉴」.
+    expect(screen.getByRole('menu', { name: 'WP-9 작업 메뉴' })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('issue-row-menu')).not.toBeInTheDocument())
 
     // 선택된 행(8) — 「선택한 2개 이슈」, 복사·에픽 없음, 우선순위 일괄.
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-8') })
     expect(await screen.findByTestId('issue-row-menu')).toHaveTextContent('선택한 2개 이슈')
+    expect(screen.getByRole('menu', { name: '선택한 2개 이슈 작업 메뉴' })).toBeInTheDocument()
     expect(screen.queryByTestId('row-menu-copy-link')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-menu-epic')).not.toBeInTheDocument()
     expect(screen.getByTestId('row-menu-delete')).toHaveTextContent('2개 삭제')
@@ -288,6 +291,14 @@ describe('이슈 행 메뉴 — 여러 개 삭제 확인창(WP-2035)', () => {
 })
 
 describe('이슈 카드 메뉴 — 보드', () => {
+  // WP-3151: 열린 메뉴가 0 크기 빈 앵커 span 을 이름으로 가리켜 스크린리더가 「메뉴」만 읽었다 — 연 카드의 단추 이름과 같은 말로 읽힌다.
+  test('카드 ⋯ 로 연 메뉴의 접근 이름이 「WP-8 작업 메뉴」다', async () => {
+    const { user } = await open('board')
+    await user.click(screen.getByTestId('issue-card-8-menu'))
+    const menu = await screen.findByRole('menu', { name: 'WP-8 작업 메뉴' })
+    expect(menu).not.toHaveAttribute('aria-labelledby')
+  })
+
   test('카드 ⋯ → 상태 › 완료 → PATCH statusId, 상세로 이동하지 않는다', async () => {
     const { user, api, location } = await open('board')
     await user.click(screen.getByTestId('issue-card-8-menu'))
