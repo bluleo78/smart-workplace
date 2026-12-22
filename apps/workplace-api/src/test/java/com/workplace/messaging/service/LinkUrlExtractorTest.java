@@ -85,4 +85,37 @@ class LinkUrlExtractorTest {
     assertThat(LinkUrlExtractor.extract("`https://a.com/x_y`"))
         .containsExactly("https://a.com/x_y");
   }
+
+  /**
+   * WP-3239: 아주 긴 마크다운 링크 주소에서도 StackOverflowError 없이 주소를 돌려준다 — 정규식 반복 그룹이 글자마다 되짚기 상태를 쌓던 문제의 회귀
+   * 방지.
+   */
+  @Test
+  void markdownLink_veryLongUrl_noStackOverflow() {
+    // 600자 — 이슈 완료 기준의 길이.
+    String u600 = "https://a.com/" + "a".repeat(600);
+    assertThat(LinkUrlExtractor.extract("[링크](" + u600 + ")")).containsExactly(u600);
+
+    String uHuge = "https://a.com/" + "a".repeat(100_000);
+    assertThat(LinkUrlExtractor.extract("[링크](" + uHuge + ")")).containsExactly(uHuge);
+
+    String uPairs = "https://a.com/" + "(a)".repeat(20_000);
+    assertThat(LinkUrlExtractor.extract("[링크](" + uPairs + ")")).containsExactly(uPairs);
+
+    assertThat(LinkUrlExtractor.extract("[링크](" + uHuge + ") 그리고 https://b.com"))
+        .containsExactly(uHuge, "https://b.com");
+  }
+
+  /**
+   * WP-3239: 짝 없는 여는 괄호가 든 주소는 마크다운 링크로 보지 않고 일반 추출 규칙으로 처리한다 — 짧은 입력의 결과(바꾸기 전 코드로 확인)와 같은 모양이 긴
+   * 입력에서도 예외 없이 유지된다.
+   */
+  @Test
+  void markdownLink_unbalancedParen_longUrl_fallsBackToPlainExtraction() {
+    assertThat(LinkUrlExtractor.extract("[t](https://a.com/(aaa)"))
+        .containsExactly("https://a.com/(aaa)");
+    String unbalanced = "[t](https://a.com/(" + "a".repeat(5_000) + ")";
+    assertThat(LinkUrlExtractor.extract(unbalanced))
+        .containsExactly("https://a.com/(" + "a".repeat(5_000) + ")");
+  }
 }
