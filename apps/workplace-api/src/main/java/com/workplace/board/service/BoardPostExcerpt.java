@@ -13,7 +13,8 @@ import org.springframework.web.util.HtmlUtils;
 
 /**
  * 글 목록(카드)의 요약·표지(WP-3168) — 본문 마크다운의 앞부분에서 평문 요약과 첫 그림 주소를 뽑는다. 목록은 본문 전체를 읽지 않으므로 잘린 입력을 전제로 한다:
- * 그림은 앞부분({@link BoardPostRepository#BODY_HEAD_LENGTH}) 안에 온전히 있는 것만 표지가 된다.
+ * 코드 블록(펜스) 안의 줄은 요약·표지에서 뺀다. 그림은 앞부분({@link BoardPostRepository#BODY_HEAD_LENGTH}) 안에 온전히 있는 것만
+ * 표지가 된다.
  */
 final class BoardPostExcerpt {
 
@@ -167,12 +168,10 @@ final class BoardPostExcerpt {
       // 컨테이너 안에서 4칸 이상 들여 쓴 ``` 는 펜스가 아니다.
       boolean mayFence = width(line, p, q) <= 3;
       if (fence != null) {
-        // 여는 펜스와 같은 글자로 그 길이 이상이어야 닫힌다. 닫히지 않으면 끝까지 코드다.
+        // 코드 블록은 요약에 넣지 않는다. 여는 펜스와 같은 글자로 그 길이 이상이어야 닫히고, 닫히지 않으면 끝까지 코드다.
         Matcher close = FENCE_CLOSE.matcher(line).region(q, line.length());
         if (mayFence && close.matches() && close.group(1).startsWith(fence)) {
           fence = null;
-        } else {
-          text.append(line, p, line.length()).append(' ');
         }
         continue;
       }
