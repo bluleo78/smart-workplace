@@ -1171,7 +1171,7 @@ describe('업로드', () => {
         ...driveBaseHandlers(),
       ],
     })
-    await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('54.8'), { timeout: PAGE_LOAD_TIMEOUT })
+    await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('54.8 MB'), { timeout: PAGE_LOAD_TIMEOUT })
     expect(quotaCalls).toBe(1)
     chooseFiles([new File(['hello'], 'memo.txt', { type: 'text/plain' })])
     await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('55 MB'))
