@@ -15,7 +15,7 @@ import { MailSignatureCard } from './MailSignatureCard'
 
 const API = '/api/v1'
 const GUIDE =
-  'Outlook 서명을 쓰려면 Outlook 의 설정 › 메일 › 서명에서 서명을 모두 선택해 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 글꼴·색·로고 이미지·링크가 그대로 들어옵니다.'
+  'Outlook 서명을 쓰려면 Outlook 의 설정 › 계정 › 서명에서 서명을 모두 선택해 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 글꼴·색·로고 이미지·링크가 그대로 들어옵니다.'
 
 type Opts = {
   saved?: MailSignature
@@ -44,8 +44,8 @@ describe('서명 카드', () => {
     expect(await screen.findByRole('heading', { name: '서명' })).toBeInTheDocument()
     await screen.findByTestId('mail-signature-editor')
     expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === GUIDE)).toBeInTheDocument()
-    // 굵게는 「설정 › 메일 › 서명」 한 군데.
-    expect(screen.getByText('설정 › 메일 › 서명').tagName).toBe('STRONG')
+    // 굵게는 「설정 › 계정 › 서명」 한 군데.
+    expect(screen.getByText('설정 › 계정 › 서명').tagName).toBe('STRONG')
     expect(screen.getByText('서명을 자동으로 넣을 메일')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: '새 메일' })).toBeChecked()
     expect(screen.getByRole('switch', { name: '답장·전달' })).not.toBeChecked()

@@ -175,7 +175,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   return (
     <div className="max-w-3xl space-y-4">
       <p className="text-sm text-muted-foreground">
-        Outlook 서명을 쓰려면 Outlook 의 <strong className="font-semibold text-foreground">설정 › 메일 › 서명</strong>에서 서명을
+        Outlook 서명을 쓰려면 Outlook 의 <strong className="font-semibold text-foreground">설정 › 계정 › 서명</strong>에서 서명을
         모두 선택해 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 글꼴·색·로고 이미지·링크가 그대로 들어옵니다.
       </p>
       {isPasted ? (
