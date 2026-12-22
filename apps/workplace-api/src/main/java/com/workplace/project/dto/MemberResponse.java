@@ -9,7 +9,8 @@ import java.time.Instant;
  * 사람 구성원. 담당자·멘션·필터 후보가 모두 이 목록을 쓰므로 부서로 들어온 사람도 직접 멤버처럼 고를 수 있다. 멤버 관리 화면은 {@code direct} 로 직접 멤버
  * 행만 골라 보이고, 부서는 부서 행(member-groups)으로 따로 보인다.
  *
- * @param role 실효 역할 — 직접 행 역할(OWNER·MEMBER·VIEWER), 부서로만 들어왔으면 MEMBER
+ * @param role 실효 역할 — 직접 행 역할(OWNER·MEMBER·VIEWER), 부서로만 들어왔으면 걸린 부서 행 역할 중 높은 것(MEMBER 부서가 하나라도
+ *     있으면 MEMBER, 모두 보기 전용이면 VIEWER — WP-3225)
  * @param createdAt 직접 행이면 추가 시각, 부서로만 들어왔으면 그 부서 행이 추가된 시각(가장 이른 것)
  * @param direct 직접 멤버 행이 있는가 — false 면 조직도 부서로만 들어온 사람(직접 제거·역할 변경 대상이 아니다)
  * @param assignable 이 프로젝트의 이슈 담당으로 새로 고를 수 있는가(WP-2639) — 개인 프로젝트에서 개인 비서·공용 비서가 아닌 AI 만 false(멤버

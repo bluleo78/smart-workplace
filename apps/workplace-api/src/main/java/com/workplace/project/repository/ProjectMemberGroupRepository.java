@@ -1,11 +1,14 @@
 package com.workplace.project.repository;
 
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP;
 
 import com.workplace.global.org.Departments;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.project.dto.ProjectMemberGroupResponse;
+import com.workplace.project.dto.ProjectRoles;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -35,16 +38,17 @@ public class ProjectMemberGroupRepository {
     return select(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId));
   }
 
-  /**
-   * 프로젝트에 둔 멤버 부서 id 만(부서 id 오름차순) — 인원 수 계산이 없는 가벼운 조회. 원본 프로젝트의 부서를 새 프로젝트로 복사할 때(WP-2975) 쓴다.
-   */
-  public List<Long> findGroupIds(long projectId) {
-    return dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID)
+  /** 프로젝트에 둔 멤버 부서 id 와 역할(부서 id 오름차순) — 설정 복사가 원본 부서의 역할 그대로 옮긴다(WP-3225). */
+  public List<GroupIdRole> findGroupRoles(long projectId) {
+    return dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID, PROJECT_MEMBER_GROUP.ROLE)
         .from(PROJECT_MEMBER_GROUP)
         .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId))
         .orderBy(PROJECT_MEMBER_GROUP.GROUP_ID.asc())
-        .fetch(PROJECT_MEMBER_GROUP.GROUP_ID);
+        .fetch(r -> new GroupIdRole(r.value1(), r.value2()));
   }
+
+  /** 멤버 부서 한 행의 (부서 id, 역할). */
+  public record GroupIdRole(long groupId, String role) {}
 
   /** 프로젝트 멤버 부서 한 줄(없으면 empty) — 추가 응답용. */
   public Optional<ProjectMemberGroupResponse> find(long projectId, long groupId) {
@@ -104,15 +108,78 @@ public class ProjectMemberGroupRepository {
         .fetchOptional(USER_GROUP.NAME);
   }
 
-  /** 부서 행을 더한다 — 역할은 늘 MEMBER(부서에는 OWNER 를 주지 않는다). */
-  public void insert(long projectId, long groupId, long addedBy) {
+  /** 부서 행을 더한다 — 역할은 MEMBER 또는 VIEWER 만(부서에는 OWNER 를 주지 않는다, 검증은 서비스가 한다). */
+  public void insert(long projectId, long groupId, long addedBy, String role) {
     dsl.insertInto(PROJECT_MEMBER_GROUP)
         .set(PROJECT_MEMBER_GROUP.PROJECT_ID, projectId)
         .set(PROJECT_MEMBER_GROUP.GROUP_ID, groupId)
-        .set(PROJECT_MEMBER_GROUP.ROLE, ProjectMembership.GROUP_ROLE)
+        .set(PROJECT_MEMBER_GROUP.ROLE, role)
         .set(PROJECT_MEMBER_GROUP.ADDED_BY, addedBy)
         .execute();
   }
+
+  /** 부서 행의 역할을 바꾼다(WP-3225). 바뀐 행 수를 돌려준다(없으면 0). */
+  public int updateRole(long projectId, long groupId, String role) {
+    return dsl.update(PROJECT_MEMBER_GROUP)
+        .set(PROJECT_MEMBER_GROUP.ROLE, role)
+        .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId))
+        .and(PROJECT_MEMBER_GROUP.GROUP_ID.eq(groupId))
+        .execute();
+  }
+
+  /** 그 부서와 하위 부서의 활성 사람 구성원 user id(중복 없음) — 부서 역할 변경 알림 수신자와 영향 수의 전체 수(WP-3225). */
+  public List<Long> findGroupUserIds(long groupId) {
+    var s = Departments.subtreeMembers("mgu", DSL.select(DSL.val(groupId)));
+    return dsl.selectDistinct(s.userId()).from(s.table()).fetch(s.userId());
+  }
+
+  /**
+   * 그 부서를 보기 전용으로 바꿀 때의 영향(WP-3225) — 부서(하위 포함) 구성원을 한 번의 조회로 셋으로 나눈다. 구성원 수와 영향받는 사람을 따로 읽으면 그 사이
+   * 조직도가 바뀌어 수가 어긋날 수 있어(음수까지) 한 조회에서 함께 가른다.
+   *
+   * <ul>
+   *   <li>affected — 직접 멤버 행이 없고 이 프로젝트의 다른 MEMBER 부서로도 걸리지 않아 새로 보기 전용이 되는 사람
+   *   <li>unchanged — 직접 OWNER·MEMBER 행이 있거나(직접 역할이 이긴다) 다른 MEMBER 부서로 걸려 그대로 멤버인 사람의 수
+   *   <li>직접 VIEWER 행인 사람은 이미 보기 전용이라 어느 쪽에도 세지 않는다 — 「그대로 멤버」라고 잘못 알리지 않게
+   * </ul>
+   */
+  public ViewerImpact findViewerImpact(long projectId, long groupId) {
+    var s = Departments.subtreeMembers("vi", DSL.select(DSL.val(groupId)));
+    var other =
+        ProjectMembership.departmentAudience(
+            "vio",
+            g ->
+                g.PROJECT_ID
+                    .eq(projectId)
+                    .and(g.GROUP_ID.ne(groupId))
+                    .and(g.ROLE.eq(ProjectRoles.MEMBER)),
+            null);
+    Field<String> directRole =
+        DSL.field(
+            DSL.select(PROJECT_MEMBER.ROLE)
+                .from(PROJECT_MEMBER)
+                .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+                .and(PROJECT_MEMBER.USER_ID.eq(s.userId())));
+    Field<Boolean> viaOtherMember =
+        DSL.field(s.userId().in(DSL.select(other.userId()).from(other.table())));
+    List<Long> affected = new ArrayList<>();
+    int unchanged = 0;
+    for (var r :
+        dsl.selectDistinct(s.userId(), directRole, viaOtherMember).from(s.table()).fetch()) {
+      String role = r.value2();
+      boolean otherMember = Boolean.TRUE.equals(r.value3());
+      if (role == null) {
+        if (otherMember) unchanged++;
+        else affected.add(r.value1());
+      } else if (!ProjectRoles.VIEWER.equals(role)) {
+        unchanged++;
+      }
+    }
+    return new ViewerImpact(affected, unchanged);
+  }
+
+  /** {@link #findViewerImpact} 결과 — 새로 보기 전용이 되는 사람 id 와 그대로 멤버인 사람 수. */
+  public record ViewerImpact(List<Long> affectedUserIds, int unchangedCount) {}
 
   /** 부서 행을 지운다. 지운 행 수를 돌려준다(동시 제거면 0). */
   public int delete(long projectId, long groupId) {

@@ -1,5 +1,5 @@
-// 팀 프로젝트 멤버의 조직도 부서(WP-1057) — 멤버 관리 섹션의 부서 행(「개발팀 · 12명 [조직]」, 역할은 멤버 글자로만 — 소유자 선택 없음,
-// ▸ 로 하위 부서까지 구성원 펼치기, 확인 뒤 제거), 사람·조직 공통 선택 창으로 부서 추가(payload: role MEMBER 고정)·사람 추가(고른 역할),
+// 팀 프로젝트 멤버의 조직도 부서(WP-1057) — 멤버 관리 섹션의 부서 행(「개발팀 · 12명 [조직]」, 역할은 멤버·보기 전용 선택(PATCH, 소유자 선택 없음),
+// ▸ 로 하위 부서까지 구성원 펼치기, 확인 뒤 제거), 사람·조직 공통 선택 창으로 부서 추가(payload: 고른 역할이 보기 전용이면 VIEWER, 아니면 MEMBER)·사람 추가(고른 역할),
 // 내 그룹은 구성원을 한 명씩 펼쳐 더하기, 실효 멤버 목록 중 부서로만 들어온 사람(direct=false)은 표에 사람 행으로 보이지 않기,
 // 그리고 담당자 후보에는 부서로 들어온 사람도 들어가는지를 MSW 로 본다. 개인/팀 모드 분기는 MemberManagement.test.tsx 가 본다.
 // 선택 창의 사람 이어 받기(WP-1225 — 목록 끝에 닿으면 다음 20명, 다 받으면 탭 수가 정확한 수)도 여기서 본다. 실제 스크롤로 끝에 닿는 것은
@@ -8,8 +8,9 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
-import type { MemberResponse, ProjectMemberGroup } from '@/types/project'
+import type { MemberGroupViewerImpact, MemberResponse, ProjectMemberGroup } from '@/types/project'
 import type { UserGroupDetail, UserGroupMemberHit, UserGroupNode, UserGroupTree } from '@/types/userGroup'
 
 import { createMember } from '../../../../e2e/factories/auth.factory'
@@ -63,6 +64,8 @@ function openSection(
   openProject = false,
   /** 구성원 디렉터리(/members) 응답을 바꿀 때 — 이어 받기 판정(WP-1225)이 페이지별 응답을 준다. */
   directory?: Parameters<typeof http.get>[1],
+  /** 조직 보기 전용 영향(WP-3225) — null 이면 조회 실패. */
+  impact: MemberGroupViewerImpact | null = { affected: 3, unchanged: 2, openAssignedIssues: 4, more: false },
 ) {
   let groups = [...initialGroups]
   let members: MemberResponse[] = [
@@ -88,9 +91,18 @@ function openSection(
       http.post(`${API}/member-groups`, async ({ request }) => {
         const body = (await request.json()) as { groupId: number; role: string }
         writes.push({ method: 'POST', path: 'member-groups', body })
-        const added: ProjectMemberGroup = { groupId: body.groupId, name: body.groupId === 20 ? '디자인팀' : `조직${body.groupId}`, role: 'MEMBER', memberCount: 4 }
+        const added: ProjectMemberGroup = { groupId: body.groupId, name: body.groupId === 20 ? '디자인팀' : `조직${body.groupId}`, role: body.role as ProjectMemberGroup['role'], memberCount: 4 }
         groups = [...groups, added]
         return HttpResponse.json(added, { status: 201 })
+      }),
+      // 조직 보기 전용 확인창의 영향 조회(WP-3225) — impact 가 null 이면 실패(500)로 답한다.
+      http.get(`${API}/member-groups/:groupId/viewer-impact`, () =>
+        impact ? HttpResponse.json(impact) : HttpResponse.json({ message: 'fail' }, { status: 500 })),
+      http.patch(`${API}/member-groups/:groupId`, async ({ request, params }) => {
+        const body = (await request.json()) as { role: ProjectMemberGroup['role'] }
+        writes.push({ method: 'PATCH', path: `member-groups/${params.groupId}`, body })
+        groups = groups.map((g) => (g.groupId === Number(params.groupId) ? { ...g, role: body.role } : g))
+        return HttpResponse.json(groups.find((g) => g.groupId === Number(params.groupId)))
       }),
       http.delete(`${API}/member-groups/:groupId`, ({ params }) => {
         writes.push({ method: 'DELETE', path: `member-groups/${params.groupId}` })
@@ -128,14 +140,111 @@ describe('프로젝트 멤버 — 조직도 부서(WP-1057)', () => {
     expect(row).toHaveTextContent('개발팀')
     expect(row).toHaveTextContent('· 12명')
     expect(row).toHaveTextContent('조직')
+    // 관리 권한이 있으면 멤버·보기 전용만 고르는 Select — 소유자를 고를 길이 없다(WP-3225).
     expect(within(row).getByTestId('member-group-role-10')).toHaveTextContent('멤버')
-    // 부서 행에는 역할 선택이 없다 — 소유자를 고를 길이 없다.
-    expect(within(row).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(within(row).getByRole('combobox', { name: '개발팀 역할' })).toBe(within(row).getByTestId('member-group-role-10'))
     expect(within(row).queryByText('소유자')).not.toBeInTheDocument()
     // 사람 행은 직접 멤버만 — 역할 선택이 있다. 부서로만 들어온 한지수(7)는 사람 행이 없다.
     expect(await screen.findByRole('combobox', { name: '김하나 역할' })).toBeInTheDocument()
     expect(screen.queryByTestId('member-remove-7')).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: '한지수 역할' })).not.toBeInTheDocument()
+  })
+
+  test('관리 권한이 없으면 조직 역할은 글자(멤버·보기 전용)로만 보인다', async () => {
+    openSection([DEV, { ...DEV, groupId: 20, name: '디자인팀', role: 'VIEWER' }], false)
+    const row = await screen.findByTestId('member-group-row-10')
+    expect(within(row).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(within(row).getByTestId('member-group-role-10')).toHaveTextContent('멤버')
+    expect(screen.getByTestId('member-group-role-20')).toHaveTextContent('보기 전용')
+  })
+
+  test('추가 역할을 보기 전용으로 두고 조직을 고르면 role VIEWER 로 POST 하고 보기 전용 토스트가 뜬다', async () => {
+    const { user, writes } = openSection()
+    await user.click(await screen.findByLabelText('역할'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    await openPicker(user)
+    await user.click(await screen.findByTestId('project-member-picker-department-20'))
+    await waitFor(() => expect(writes).toEqual([{ method: 'POST', path: 'member-groups', body: { groupId: 20, role: 'VIEWER' } }]))
+    expect(await screen.findByText('조직 디자인팀을 보기 전용으로 추가했습니다')).toBeInTheDocument()
+  })
+
+  test('조직 행에서 보기 전용을 고르면 영향 확인창이 뜨고 「바꾸기」를 눌러야 PATCH 가 나간다', async () => {
+    const { user, writes } = openSection([DEV])
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('조직을 보기 전용으로 바꾸기')).toBeInTheDocument()
+    expect(await within(dialog).findByText('조직 개발팀(하위 조직 포함) 사람 3명은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.')).toBeInTheDocument()
+    expect(within(dialog).getByText('직접 멤버이거나 다른 조직으로 멤버인 2명은 그대로 멤버입니다.')).toBeInTheDocument()
+    expect(within(dialog).getByText('지금 담당 중인 열린 이슈 4개는 담당이 그대로 남습니다.')).toBeInTheDocument()
+    expect(writes).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(writes).toEqual([{ method: 'PATCH', path: 'member-groups/10', body: { role: 'VIEWER' } }]))
+    await waitFor(() => expect(screen.getByTestId('member-group-role-10')).toHaveTextContent('보기 전용'))
+  })
+
+  test('같은 조직의 확인창을 다시 열면 지난번 영향 수가 보이지 않고 새 수가 보인다', async () => {
+    const { user } = openSection([DEV])
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    let dialog = await screen.findByRole('alertdialog')
+    expect(await within(dialog).findByText(/사람 3명은/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    // 응답을 바꾸고 같은 조직을 다시 연다 — 응답을 늦춰 로딩 중에 옛 수가 없는지 본다.
+    server.use(
+      http.get(`${API}/member-groups/:groupId/viewer-impact`, async () => {
+        await new Promise((r) => setTimeout(r, 200))
+        return HttpResponse.json({ affected: 7, unchanged: 0, openAssignedIssues: 0, more: false })
+      }),
+    )
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).queryByText(/사람 3명은/)).not.toBeInTheDocument()
+    expect(await within(dialog).findByText(/사람 7명은/)).toBeInTheDocument()
+  })
+
+  test('확인창에서 「취소」하면 PATCH 가 나가지 않는다', async () => {
+    const { user, writes } = openSection([DEV])
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(writes).toEqual([])
+    expect(screen.getByTestId('member-group-role-10')).toHaveTextContent('멤버')
+  })
+
+  test('열린 담당 이슈가 50개를 넘으면 「50개 넘게」로 알린다', async () => {
+    const { user } = openSection([DEV], true, false, undefined, { affected: 1, unchanged: 0, openAssignedIssues: 50, more: true })
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    expect(await screen.findByText('지금 담당 중인 열린 이슈 50개 넘게는 담당이 그대로 남습니다.')).toBeInTheDocument()
+  })
+
+  test('새로 보기 전용이 되는 사람이 없으면 그대로라는 문구를 보인다', async () => {
+    const { user } = openSection([DEV], true, false, undefined, { affected: 0, unchanged: 5, openAssignedIssues: 0, more: false })
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    expect(await screen.findByText('조직 개발팀은 보기 전용이 되지만 지금 구성원은 모두 직접 멤버이거나 다른 조직으로 멤버라 그대로입니다.')).toBeInTheDocument()
+  })
+
+  test('영향 조회가 실패하면 수 없는 문구로 확인창이 열린다', async () => {
+    const { user } = openSection([DEV], true, false, undefined, null)
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(await within(dialog).findByText('조직 개발팀(하위 조직 포함) 사람은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '바꾸기' })).toBeEnabled()
+  })
+
+  test('보기 전용 조직을 멤버로 바꿀 때는 확인창 없이 PATCH role MEMBER', async () => {
+    const { user, writes } = openSection([{ ...DEV, role: 'VIEWER' }])
+    await user.click(await screen.findByTestId('member-group-role-10'))
+    await user.click(await screen.findByRole('option', { name: '멤버' }))
+    await waitFor(() => expect(writes).toEqual([{ method: 'PATCH', path: 'member-groups/10', body: { role: 'MEMBER' } }]))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   test('부서 행 ▸ 는 하위 부서까지 지금 구성원을 펼치고 다시 누르면 접는다', async () => {

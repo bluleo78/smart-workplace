@@ -5,6 +5,7 @@ import type { IssueSearchResponse } from '../types/issue';
 import type {
   AddMemberRequest,
   CreateProjectRequest,
+  MemberGroupViewerImpact,
   MemberResponse,
   ProjectMemberGroup,
   ProjectResponse,
@@ -41,10 +42,16 @@ export const projectsApi = {
       })
       .then((r) => ({ count: r.data.items.length, more: r.data.hasMore })),
 
-  // 멤버로 둔 조직도 부서(WP-1057) — 팀 프로젝트(TEAM·OPEN)만. 역할은 MEMBER 고정이라 역할 변경 API 는 없다.
+  // 멤버로 둔 조직도 부서(WP-1057) — 팀 프로젝트(TEAM·OPEN)만. 조직 역할은 MEMBER/VIEWER 이며 PATCH 로 바꾼다(WP-3225).
   listMemberGroups: (key: string) => client.get<ProjectMemberGroup[]>(`/projects/${key}/member-groups`),
-  addMemberGroup: (key: string, groupId: number) =>
-    client.post<ProjectMemberGroup>(`/projects/${key}/member-groups`, { groupId, role: 'MEMBER' }),
+  // 조직 멤버 역할(WP-3225) — 멤버 또는 보기 전용. 소유자는 사람에게만 줄 수 있다.
+  addMemberGroup: (key: string, groupId: number, role: ProjectMemberGroup['role']) =>
+    client.post<ProjectMemberGroup>(`/projects/${key}/member-groups`, { groupId, role }),
+  updateMemberGroupRole: (key: string, groupId: number, role: ProjectMemberGroup['role']) =>
+    client.patch<ProjectMemberGroup>(`/projects/${key}/member-groups/${groupId}`, { role }),
+  // 조직을 보기 전용으로 바꾸기 전 영향(새로 보기 전용이 되는 사람·그대로인 사람·담당 중인 열린 이슈 수).
+  memberGroupViewerImpact: (key: string, groupId: number) =>
+    client.get<MemberGroupViewerImpact>(`/projects/${key}/member-groups/${groupId}/viewer-impact`),
   removeMemberGroup: (key: string, groupId: number) =>
     client.delete<void>(`/projects/${key}/member-groups/${groupId}`),
 

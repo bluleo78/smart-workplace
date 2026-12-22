@@ -133,11 +133,11 @@ public class ProjectSettingsCopier {
       memberRepository.insert(ctx.targetProjectId(), m.userId(), m.role());
       addedUsers.add(m.userId());
     }
-    // 부서 행의 역할은 늘 MEMBER 라 부서 id 만 옮기면 된다. 인원 수 계산이 없는 가벼운 조회를 쓴다.
+    // 부서 행은 원본의 역할(MEMBER·보기 전용 VIEWER, WP-3225) 그대로 옮긴다. 인원 수 계산이 없는 가벼운 조회를 쓴다.
     List<Long> addedGroups = new ArrayList<>();
-    for (long groupId : memberGroupRepository.findGroupIds(ctx.source().id())) {
-      memberGroupRepository.insert(ctx.targetProjectId(), groupId, ctx.callerId());
-      addedGroups.add(groupId);
+    for (var g : memberGroupRepository.findGroupRoles(ctx.source().id())) {
+      memberGroupRepository.insert(ctx.targetProjectId(), g.groupId(), ctx.callerId(), g.role());
+      addedGroups.add(g.groupId());
     }
     if (!addedUsers.isEmpty()) {
       changeNotifier.changed(

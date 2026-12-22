@@ -6,7 +6,10 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.repository.IssueAssigneeRepository;
+import com.workplace.project.dto.MemberGroupViewerImpactResponse;
 import com.workplace.project.dto.ProjectMemberGroupResponse;
+import com.workplace.project.dto.ProjectRoles;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.exception.ProjectConflictException;
 import com.workplace.project.exception.ProjectNotFoundException;
@@ -31,12 +34,13 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * 팀 프로젝트 멤버로 둔 조직도 부서(WP-1057) — 부서 자체를 프로젝트 멤버로 둔다. 그 부서와 하위 부서의 활성 사람 구성원이 MEMBER 로 들어오고, 소속은 판정할
- * 때마다 다시 본다(공용 {@link ProjectMembership}). 사람의 실효 역할은 직접 멤버 역할과 부서(MEMBER) 중 높은 것이다. 노트 스페이스의
- * {@code WikiSpaceMemberGroupService}(WP-1052)와 같은 짜임이다.
+ * 팀 프로젝트 멤버로 둔 조직도 부서(WP-1057) — 부서 자체를 프로젝트 멤버로 둔다. 그 부서와 하위 부서의 활성 사람 구성원이 부서 행 역할(MEMBER 또는 보기
+ * 전용 VIEWER, WP-3225)로 들어오고, 소속은 판정할 때마다 다시 본다(공용 {@link ProjectMembership}). 사람의 실효 역할은 직접 행이 있으면
+ * 그 역할, 없으면 걸린 부서 행 중 높은 것(MEMBER 부서가 하나라도 있으면 MEMBER)이다. 노트 스페이스의 {@code
+ * WikiSpaceMemberGroupService}(WP-1052)와 같은 짜임이다.
  *
- * <p>규칙: 팀 프로젝트(TEAM·OPEN)에만(개인 프로젝트는 AI 만 멤버), 조직도 부서(SHARED)만, 역할은 MEMBER 고정(멤버 관리·프로젝트 설정 권한
- * OWNER 는 사람에게만 — 마지막 소유자 보호도 직접 멤버 행만 본다). 권한은 사람 멤버 API 와 같다(조회는 읽을 수 있는 사람, 변경은 OWNER).
+ * <p>규칙: 팀 프로젝트(TEAM·OPEN)에만(개인 프로젝트는 AI 만 멤버), 조직도 부서(SHARED)만, 역할은 MEMBER·VIEWER 만(멤버 관리·프로젝트 설정
+ * 권한 OWNER 는 사람에게만 — 마지막 소유자 보호도 직접 멤버 행만 본다). 권한은 사람 멤버 API 와 같다(조회는 읽을 수 있는 사람, 변경은 OWNER).
  *
  * <p>사람이 실효 멤버가 아니게 되면(부서 행 제거, 부서에서 빠짐·부서 삭제·이동, 구성원 정지 — 직접 행이나 다른 부서로 여전히 멤버가 아닐 때) 멤버 제거와 같이
  * 정리한다({@link ProjectMemberDeparture}): 담당 해제와 이력, AI 작업 취소, 워처·이슈 대화 명단 정리, 실시간 알림.
@@ -49,6 +53,7 @@ public class ProjectMemberGroupService {
   private final ProjectRepository projectRepository;
   private final ProjectMemberRepository memberRepository;
   private final ProjectMemberGroupRepository groups;
+  private final IssueAssigneeRepository issueAssigneeRepository;
   private final ProjectMemberDeparture departure;
   private final ProjectChangeNotifier changeNotifier;
   private final ApplicationEventPublisher publisher;
@@ -61,18 +66,18 @@ public class ProjectMemberGroupService {
   }
 
   /**
-   * 조직도 부서를 멤버로 더한다(OWNER). 역할은 MEMBER 만 받는다.
+   * 조직도 부서를 멤버로 더한다(OWNER). 역할은 MEMBER·VIEWER(생략하면 MEMBER)만 받는다.
    *
-   * @throws IllegalArgumentException MEMBER 가 아닌 역할, 조직도 부서가 아닌 그룹(개인 그룹·없는 그룹·다른 워크스페이스) — 400
+   * @throws IllegalArgumentException MEMBER·VIEWER 가 아닌 역할, 조직도 부서가 아닌 그룹(개인 그룹·없는 그룹·다른 워크스페이스) —
+   *     400
    * @throws ProjectConflictException 개인 프로젝트, 이미 멤버인 부서 — 409
    */
   @Transactional
   public ProjectMemberGroupResponse add(
       Long callerId, String projectKey, long groupId, String role) {
     ProjectRow project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
-    if (role != null && !ProjectMembership.GROUP_ROLE.equals(role)) {
-      throw new IllegalArgumentException("부서에는 멤버 역할만 줄 수 있습니다");
-    }
+    String groupRole = role == null ? ProjectRoles.MEMBER : role;
+    requireGroupRole(groupRole);
     requireTeamProject(project);
     // 노트 스페이스 멤버 부서와 같은 검증·문구 — 개인 그룹은 조건으로, 다른 워크스페이스 그룹은 RLS 로 빠진다.
     if (groups.findDepartmentName(groupId).isEmpty()) {
@@ -81,7 +86,7 @@ public class ProjectMemberGroupService {
     if (groups.exists(project.id(), groupId)) {
       throw new ProjectConflictException("이미 멤버인 부서입니다");
     }
-    groups.insert(project.id(), groupId, callerId);
+    groups.insert(project.id(), groupId, callerId, groupRole);
     // 들어오는 사람만 늘어 정리할 사람은 없다 — 멤버 창·사이드바·후보 목록이 다시 받게만 알린다. ids 가 부서 id 라 사용자 id 를 싣는
     // project-member 가 아니라 부서 행 리소스로 낸다.
     changeNotifier.changed(
@@ -91,6 +96,78 @@ public class ProjectMemberGroupService {
         groupId,
         callerId);
     return groups.find(project.id(), groupId).orElseThrow(ProjectNotFoundException::hidden);
+  }
+
+  /**
+   * 멤버 부서 행의 역할을 바꾼다(OWNER, WP-3225). 같은 역할이면 아무것도 바꾸지 않고 알림도 없이 현재 행을 돌려준다(멱등). 바뀌면 그 부서로 들어오는 사람
+   * 전원에게 부서 행 변경을 알려 화면 권한이 바로 바뀌게 한다. 담당은 자동으로 풀지 않는다(보기 전용 개인 멤버와 같다).
+   *
+   * @throws IllegalArgumentException MEMBER·VIEWER 가 아닌 역할 — 400
+   * @throws ProjectNotFoundException 이 프로젝트의 멤버 부서가 아님 — 404
+   */
+  @Transactional
+  public ProjectMemberGroupResponse changeRole(
+      Long callerId, String projectKey, long groupId, String role) {
+    ProjectRow project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    requireGroupRole(role);
+    ProjectMemberGroupResponse current =
+        groups
+            .find(project.id(), groupId)
+            .orElseThrow(ProjectNotFoundException::memberGroupNotFound);
+    if (role.equals(current.role())) {
+      return current;
+    }
+    // 확인과 갱신 사이에 다른 요청이 행을 지웠으면 그대로 404.
+    if (groups.updateRole(project.id(), groupId, role) == 0) {
+      throw ProjectNotFoundException.memberGroupNotFound();
+    }
+    changeNotifier.changed(
+        ProjectChangeNotifier.RESOURCE_PROJECT_MEMBER_GROUP,
+        OP_UPDATED,
+        project,
+        groupId,
+        callerId,
+        groups.findGroupUserIds(groupId));
+    // 역할만 바뀌었으므로 다시 읽지 않고(부서 인원 집계를 또 돌지 않게) 읽어 둔 행에서 역할만 바꿔 돌려준다.
+    return new ProjectMemberGroupResponse(
+        current.groupId(), current.name(), role, current.memberCount());
+  }
+
+  /** 열린 담당 이슈 수를 세는 상한 — 이보다 많으면 more=true 로 알린다. */
+  static final int IMPACT_ISSUE_CAP = 50;
+
+  /**
+   * 부서를 보기 전용으로 바꾸면 영향받는 사람 수와 그들의 열린 담당 이슈 수(OWNER, WP-3225). 부서 구성원 중 직접 멤버 행이 있거나 다른 MEMBER 부서로도
+   * 걸린 사람은 실효 역할이 그대로라 unchanged 로 센다. 이미 VIEWER 인 부서에 물어도 같은 규칙으로 센다.
+   *
+   * @throws ProjectNotFoundException 이 프로젝트의 멤버 부서가 아님 — 404
+   */
+  @Transactional(readOnly = true)
+  public MemberGroupViewerImpactResponse viewerImpact(
+      Long callerId, String projectKey, long groupId) {
+    ProjectRow project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    if (!groups.exists(project.id(), groupId)) {
+      throw ProjectNotFoundException.memberGroupNotFound();
+    }
+    // 구성원을 한 조회로 갈라 센다 — 두 번 나눠 읽으면 그 사이 조직도 변경으로 수가 어긋난다.
+    var impact = groups.findViewerImpact(project.id(), groupId);
+    List<Long> affected = impact.affectedUserIds();
+    // 상한보다 하나 더 세어 잘렸는지 안다.
+    int open =
+        issueAssigneeRepository.countOpenByProjectAndUsers(
+            project.id(), affected, IMPACT_ISSUE_CAP + 1);
+    return new MemberGroupViewerImpactResponse(
+        affected.size(),
+        impact.unchangedCount(),
+        Math.min(open, IMPACT_ISSUE_CAP),
+        open > IMPACT_ISSUE_CAP);
+  }
+
+  /** 부서 행 역할 검증 — MEMBER·VIEWER 만(멤버 관리 권한 OWNER 는 사람에게만 준다). */
+  private static void requireGroupRole(String role) {
+    if (!ProjectMembership.GROUP_ROLES.contains(role)) {
+      throw new IllegalArgumentException("부서에는 멤버·보기 전용 역할만 줄 수 있습니다");
+    }
   }
 
   /**

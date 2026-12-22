@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -30,6 +31,7 @@ import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.ProjectResponse;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.exception.ProjectNotFoundException;
+import com.workplace.project.repository.ProjectMemberGroupRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.project.service.ProjectAccessGuard;
@@ -93,6 +95,7 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
   @Autowired ProjectMemberGroupService memberGroupService;
   @Autowired ProjectMemberRepository memberRepository;
   @Autowired ProjectRepository projectRepository;
+  @Autowired ProjectMemberGroupRepository groupRepository;
   @Autowired ProjectAccessGuard guard;
   @Autowired IssueRepository issueRepository;
   @Autowired LabelRepository labelRepository;
@@ -599,7 +602,242 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
         .isInstanceOf(RuntimeException.class);
   }
 
+  /** VIEWER 로 조직을 더하면 VIEWER 행이 만들어진다(WP-3225). */
+  @Test
+  void addViewerDepartment_createsViewerRow() throws Exception {
+    JsonNode added = json(addGroup(team.key(), devId, "VIEWER").andExpect(status().isCreated()));
+    assertThat(added.get("role").asString()).isEqualTo("VIEWER");
+    assertThat(dsl.select(PROJECT_MEMBER_GROUP.ROLE).from(PROJECT_MEMBER_GROUP).fetchOne(0))
+        .isEqualTo("VIEWER");
+  }
+
+  /** 조직에는 OWNER 를 줄 수 없다 — 400. */
+  @Test
+  void addOwnerDepartment_rejected() throws Exception {
+    addGroup(team.key(), devId, "OWNER").andExpect(status().isBadRequest());
+  }
+
+  /** 역할을 VIEWER 로 바꾸면 그 조직 사람의 쓰기(이슈 생성)가 403, MEMBER 로 되돌리면 다시 성공(200, 완료 기준 9). */
+  @Test
+  void changeRole_toViewerAndBack() throws Exception {
+    addGroup(team.key(), devId, null).andExpect(status().isCreated());
+
+    JsonNode viewer =
+        json(patchRole(team.key(), devId, "VIEWER", ownerId).andExpect(status().isOk()));
+    assertThat(viewer.get("role").asString()).isEqualTo("VIEWER");
+    createIssue(devMemberId).andExpect(status().isForbidden());
+
+    JsonNode back =
+        json(patchRole(team.key(), devId, "MEMBER", ownerId).andExpect(status().isOk()));
+    assertThat(back.get("role").asString()).isEqualTo("MEMBER");
+    createIssue(devMemberId).andExpect(status().isOk());
+  }
+
+  /** 같은 역할로 바꾸면 200 이고 변경 알림이 없다(멱등). */
+  @Test
+  void changeRole_sameRole_noop() throws Exception {
+    addGroup(team.key(), devId, null).andExpect(status().isCreated());
+    appEvents.clear();
+
+    patchRole(team.key(), devId, "MEMBER", ownerId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.role").value("MEMBER"));
+
+    assertThat(resourceEvents("project-member-group")).isEmpty();
+  }
+
+  /** 역할이 바뀌면 부서 행 변경 알림이 한 번 나가고 그 조직 사람이 수신자에 든다. */
+  @Test
+  void changeRole_notifiesDepartmentMembers() throws Exception {
+    addGroup(team.key(), devId, null).andExpect(status().isCreated());
+    appEvents.clear();
+
+    patchRole(team.key(), devId, "VIEWER", ownerId).andExpect(status().isOk());
+
+    assertThat(resourceEvents("project-member-group"))
+        .singleElement()
+        .satisfies(
+            ev -> {
+              assertThat(ev.op()).isEqualTo("updated");
+              assertThat(ev.ids()).containsExactly(devId);
+            });
+  }
+
+  /** 없는 조직 행은 404. */
+  @Test
+  void changeRole_missingRow_404() throws Exception {
+    patchRole(team.key(), devId, "VIEWER", ownerId).andExpect(status().isNotFound());
+  }
+
+  /** 멤버(OWNER 아님)는 바꿀 수 없다 — 403. */
+  @Test
+  void changeRole_byMember_403() throws Exception {
+    addGroup(team.key(), devId, null).andExpect(status().isCreated());
+    patchRole(team.key(), devId, "VIEWER", devMemberId).andExpect(status().isForbidden());
+  }
+
+  /** OWNER·알 수 없는 값은 400. */
+  @Test
+  void changeRole_invalid_400() throws Exception {
+    addGroup(team.key(), devId, null).andExpect(status().isCreated());
+    patchRole(team.key(), devId, "OWNER", ownerId).andExpect(status().isBadRequest());
+    patchRole(team.key(), devId, "X", ownerId).andExpect(status().isBadRequest());
+  }
+
+  /**
+   * 영향 조회는 새로 제한받는 사람만 센다 — 조직 구성원 4명 중 직접 멤버 1명, 다른 MEMBER 조직 1명은 unchanged. 열린 담당 이슈는 affected 의
+   * TODO·IN_PROGRESS 만(닫힌 이슈·unchanged 의 이슈 제외).
+   */
+  @Test
+  void viewerImpact_countsOnlyNewlyRestricted() throws Exception {
+    long direct = human("direct");
+    long other = human("other");
+    long plain1 = human("plain1");
+    long plain2 = human("plain2");
+    long target = group("대상-" + suffix, "SHARED", null, null);
+    long otherDept = group("다른-" + suffix, "SHARED", null, null);
+    for (long u : List.of(direct, other, plain1, plain2)) member(target, u);
+    member(otherDept, other);
+    projectService.addMember(ownerId, team.key(), new AddMemberRequest(direct, "MEMBER"));
+    addGroup(team.key(), target, null).andExpect(status().isCreated());
+    addGroup(team.key(), otherDept, null).andExpect(status().isCreated());
+    int n = 1;
+    for (String st : List.of("TODO", "IN_PROGRESS", "TODO", "DONE")) {
+      assignWithStatus(n++, st, plain1);
+    }
+    assignWithStatus(n, "TODO", direct); // unchanged 의 이슈는 세지 않는다
+
+    JsonNode impact = json(impact(team.key(), target, ownerId).andExpect(status().isOk()));
+
+    assertThat(impact.get("affected").asInt()).isEqualTo(2);
+    assertThat(impact.get("unchanged").asInt()).isEqualTo(2);
+    assertThat(impact.get("openAssignedIssues").asInt()).isEqualTo(3);
+    assertThat(impact.get("more").asBoolean()).isFalse();
+    impact(team.key(), target, direct).andExpect(status().isForbidden());
+    impact(team.key(), -1L, ownerId).andExpect(status().isNotFound());
+  }
+
+  /** 직접 VIEWER 행인 사람은 이미 보기 전용이라 affected 에도 「그대로 멤버」(unchanged)에도 세지 않는다(WP-3225 자체 리뷰). */
+  @Test
+  void viewerImpact_directViewer_countedInNeither() throws Exception {
+    long viewer = human("dviewer");
+    long plain = human("dplain");
+    long target = group("직접보기-" + suffix, "SHARED", null, null);
+    member(target, viewer);
+    member(target, plain);
+    projectService.addMember(ownerId, team.key(), new AddMemberRequest(viewer, "VIEWER"));
+    addGroup(team.key(), target, null).andExpect(status().isCreated());
+
+    JsonNode impact = json(impact(team.key(), target, ownerId).andExpect(status().isOk()));
+
+    assertThat(impact.get("affected").asInt()).isEqualTo(1);
+    assertThat(impact.get("unchanged").asInt()).isEqualTo(0);
+  }
+
+  /** 열린 담당 이슈는 50 에서 멈추고 more=true. */
+  @Test
+  void viewerImpact_capsAt50() throws Exception {
+    addGroup(team.key(), backendId, null).andExpect(status().isCreated());
+    for (int i = 1; i <= 51; i++) assignWithStatus(i, "TODO", backendMemberId);
+
+    JsonNode impact = json(impact(team.key(), backendId, ownerId).andExpect(status().isOk()));
+
+    assertThat(impact.get("affected").asInt()).isEqualTo(1);
+    assertThat(impact.get("openAssignedIssues").asInt()).isEqualTo(50);
+    assertThat(impact.get("more").asBoolean()).isTrue();
+  }
+
+  /** 이미 VIEWER 인 조직에 물어도 같은 규칙으로 센다. */
+  @Test
+  void viewerImpact_onViewerDepartment_sameRule() throws Exception {
+    addGroup(team.key(), devId, "VIEWER").andExpect(status().isCreated());
+    projectService.addMember(ownerId, team.key(), new AddMemberRequest(devMemberId, "MEMBER"));
+
+    JsonNode impact = json(impact(team.key(), devId, ownerId).andExpect(status().isOk()));
+
+    // 개발팀 직속 1(직접 멤버) + 하위 백엔드 1 → affected 1, unchanged 1.
+    assertThat(impact.get("affected").asInt()).isEqualTo(1);
+    assertThat(impact.get("unchanged").asInt()).isEqualTo(1);
+  }
+
+  /** 설정 복사가 읽는 부서 행 목록(findGroupRoles)이 VIEWER 역할을 그대로 담는다(복사기는 이 역할로 insert 한다). */
+  @Test
+  void findGroupRoles_keepsViewerRole() throws Exception {
+    addGroup(team.key(), devId, "VIEWER").andExpect(status().isCreated());
+    assertThat(
+            dsl.select(PROJECT_MEMBER_GROUP.ROLE)
+                .from(PROJECT_MEMBER_GROUP)
+                .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(team.id()))
+                .fetchOne(0))
+        .isEqualTo("VIEWER");
+    var rows = groupRepository.findGroupRoles(team.id());
+    assertThat(rows).singleElement().satisfies(r -> assertThat(r.role()).isEqualTo("VIEWER"));
+  }
+
+  /** 조직 VIEWER 로만 걸린 사람을 담당으로 지정하는 HTTP 요청은 400. */
+  @Test
+  void assignDepartmentViewer_returns400() throws Exception {
+    addGroup(team.key(), devId, "VIEWER").andExpect(status().isCreated());
+    issue(1);
+    assign(1, List.of(devMemberId)).andExpect(status().isBadRequest());
+  }
+
+  /** VIEWER 조직과 MEMBER 조직 양쪽에 걸린 사람은 실효 멤버 목록에서 MEMBER 로 보인다. */
+  @Test
+  void effectiveMembers_userInViewerAndMemberDepartments_showsMember() throws Exception {
+    long viewerDept = group("보기-" + suffix, "SHARED", null, null);
+    long memberDept = group("멤버-" + suffix, "SHARED", null, null);
+    member(viewerDept, strangerId);
+    member(memberDept, strangerId);
+    addGroup(team.key(), viewerDept, "VIEWER").andExpect(status().isCreated());
+    addGroup(team.key(), memberDept, "MEMBER").andExpect(status().isCreated());
+
+    JsonNode members =
+        json(
+            call(get("/api/v1/projects/{key}/members", team.key()), ownerId)
+                .andExpect(status().isOk()));
+
+    JsonNode stranger = null;
+    for (JsonNode m : members) if (m.get("userId").asLong() == strangerId) stranger = m;
+    assertThat(stranger).isNotNull();
+    assertThat(stranger.get("role").asString()).isEqualTo("MEMBER");
+  }
+
   // ── 도우미 ─────────────────────────────────────────────────────────────
+
+  private ResultActions patchRole(String key, long groupId, String role, long userId)
+      throws Exception {
+    return call(
+        patch("/api/v1/projects/{key}/member-groups/{g}", key, groupId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(Map.of("role", role))),
+        userId);
+  }
+
+  private ResultActions impact(String key, long groupId, long userId) throws Exception {
+    return call(
+        get("/api/v1/projects/{key}/member-groups/{g}/viewer-impact", key, groupId), userId);
+  }
+
+  private ResultActions createIssue(long userId) throws Exception {
+    return call(
+        post("/api/v1/projects/{key}/issues", team.key())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(Map.of("title", "새 이슈", "priority", "MID"))),
+        userId);
+  }
+
+  /** 이슈를 만들고 상태 범주를 정한 뒤 사람을 담당으로 건다(담당 지정 검증을 거치지 않고 바로 심는다). */
+  private void assignWithStatus(int number, String status, long userId) {
+    long issueId = issue(number);
+    IssueSeeds.updateAll(
+        issueRepository, dsl, issueId, "이슈-" + number, null, status, "MID", null, null, null, null);
+    dsl.insertInto(ISSUE_ASSIGNEE)
+        .set(ISSUE_ASSIGNEE.ISSUE_ID, issueId)
+        .set(ISSUE_ASSIGNEE.USER_ID, userId)
+        .set(ISSUE_ASSIGNEE.ASSIGNED_BY, ownerId)
+        .execute();
+  }
 
   private ResultActions addGroup(String key, long groupId, String role) throws Exception {
     Map<String, Object> body = new java.util.HashMap<>();

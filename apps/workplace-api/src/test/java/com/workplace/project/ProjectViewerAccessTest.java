@@ -2,6 +2,9 @@ package com.workplace.project;
 
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
+import static com.workplace.support.ProjectDepartmentFixtures.addToDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.attachDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.department;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -339,5 +342,100 @@ class ProjectViewerAccessTest extends IntegrationTestBase {
     assertThat(a.canRead()).isTrue();
     assertThat(a.canAdd()).isFalse();
     assertThat(a.canManage()).isFalse();
+  }
+
+  /** 조직(부서) 경유 역할의 이슈 쓰기 가부 — 이슈 생성 상태 코드로 본다(VIEWER 403, MEMBER 200). */
+  private ResultActions createIssueAs(long user) throws Exception {
+    return call(post("/api/v1/projects/" + team.key() + "/issues"), user, "{\"title\":\"x\"}");
+  }
+
+  @Test
+  @DisplayName("조직 보기 전용으로만 걸린 사람은 읽기만 되고 이슈 생성·수정은 403(WP-3225)")
+  void departmentViewerOnly_canReadButNotWrite() throws Exception {
+    long person = human();
+    long dept = department(dsl, "보기조직", null);
+    addToDepartment(dsl, dept, person);
+    attachDepartment(dsl, team.id(), dept, "VIEWER");
+
+    call(get("/api/v1/projects/" + team.key() + "/issues"), person, null)
+        .andExpect(status().isOk());
+    call(get("/api/v1/projects/" + team.key()), person, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.viewerRole").value("VIEWER"))
+        .andExpect(jsonPath("$.viewerIsMember").value(false));
+    createIssueAs(person).andExpect(status().isForbidden());
+    call(patch(issuePath()), person, "{\"title\":\"y\",\"version\":" + issueVersion + "}")
+        .andExpect(status().isForbidden());
+    // 프로젝트 목록의 내 역할(findRolesByProjects)도 같은 판정이다.
+    assertThat(projectService.queryProjects(person, 0, 200).content())
+        .filteredOn(p -> p.id().equals(team.id()))
+        .singleElement()
+        .satisfies(p -> assertThat(p.viewerRole()).isEqualTo("VIEWER"));
+    // 공유 메모리 프로젝트 공간(readableProjects)도 읽기만 된다.
+    var a = sharedSpaces.access(person, SpaceKey.of("PROJECT", team.id())).orElseThrow();
+    assertThat(a.canRead()).isTrue();
+    assertThat(a.canAdd()).isFalse();
+  }
+
+  @Test
+  @DisplayName("보기 전용 상위 조직 + 멤버 하위 조직에 함께 걸리면 MEMBER — 이슈 생성 200(WP-3225)")
+  void viewerAndMemberDepartments_isMember() throws Exception {
+    long person = human();
+    long parent = department(dsl, "상위조직", null);
+    long child = department(dsl, "하위조직", parent);
+    addToDepartment(dsl, child, person);
+    attachDepartment(dsl, team.id(), parent, "VIEWER");
+    attachDepartment(dsl, team.id(), child, "MEMBER");
+
+    createIssueAs(person).andExpect(status().isOk());
+    call(get("/api/v1/projects/" + team.key()), person, null)
+        .andExpect(jsonPath("$.viewerRole").value("MEMBER"));
+    assertThat(projectService.queryProjects(person, 0, 200).content())
+        .filteredOn(p -> p.id().equals(team.id()))
+        .singleElement()
+        .satisfies(p -> assertThat(p.viewerRole()).isEqualTo("MEMBER"));
+    assertThat(
+            sharedSpaces.access(person, SpaceKey.of("PROJECT", team.id())).orElseThrow().canAdd())
+        .isTrue();
+  }
+
+  @Test
+  @DisplayName("직접 VIEWER 는 멤버 조직에 걸려도 VIEWER — 직접 행이 이긴다(WP-3225 완료 기준 7)")
+  void directViewerWithMemberDepartment_isViewer() throws Exception {
+    long dept = department(dsl, "멤버조직", null);
+    addToDepartment(dsl, dept, viewer);
+    attachDepartment(dsl, team.id(), dept, "MEMBER");
+
+    createIssueAs(viewer).andExpect(status().isForbidden());
+    call(get("/api/v1/projects/" + team.key()), viewer, null)
+        .andExpect(jsonPath("$.viewerRole").value("VIEWER"));
+  }
+
+  @Test
+  @DisplayName("직접 MEMBER 는 보기 전용 조직에 걸려도 MEMBER — 직접 행이 이긴다(WP-3225 완료 기준 7)")
+  void directMemberWithViewerDepartment_isMember() throws Exception {
+    long person = human();
+    memberRepository.insert(team.id(), person, "MEMBER");
+    long dept = department(dsl, "보기조직", null);
+    addToDepartment(dsl, dept, person);
+    attachDepartment(dsl, team.id(), dept, "VIEWER");
+
+    createIssueAs(person).andExpect(status().isOk());
+    call(get("/api/v1/projects/" + team.key()), person, null)
+        .andExpect(jsonPath("$.viewerRole").value("MEMBER"));
+  }
+
+  @Test
+  @DisplayName("보기 전용 조직에 나중에 들어온 사람도 VIEWER — 소속은 판정 때마다 다시 본다(WP-3225 완료 기준 8)")
+  void laterJoinedDepartmentMember_isViewer() throws Exception {
+    long dept = department(dsl, "보기조직", null);
+    attachDepartment(dsl, team.id(), dept, "VIEWER");
+    long newcomer = human();
+    addToDepartment(dsl, dept, newcomer);
+
+    call(get("/api/v1/projects/" + team.key()), newcomer, null)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.viewerRole").value("VIEWER"));
+    createIssueAs(newcomer).andExpect(status().isForbidden());
   }
 }

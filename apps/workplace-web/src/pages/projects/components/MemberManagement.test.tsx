@@ -28,6 +28,7 @@ vi.mock('@/hooks/queries/useProjectMembers', () => {
     useProjectMemberGroups: () => ({ isLoading: false, data: [] }),
     useAddMemberGroup: () => mutation,
     useRemoveMemberGroup: () => mutation,
+    useUpdateProjectMemberGroupRole: () => mutation,
   }
 })
 // picker 는 닫힌 상태라 조회하지 않지만, 훅 자체는 렌더마다 불리므로 빈 결과로 끊는다.

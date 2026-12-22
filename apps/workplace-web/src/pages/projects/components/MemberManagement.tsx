@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { cn, objectParticle } from '@/lib/utils';
+import { cn, objectParticle, topicParticle } from '@/lib/utils';
 
 import { projectsApi } from '../../../api/projects';
 import { GroupMembers } from '../../../components/members/GroupMembers';
@@ -38,12 +38,13 @@ import {
   useRemoveMember,
   useRemoveMemberGroup,
   useUpdateMemberRole,
+  useUpdateProjectMemberGroupRole,
 } from '../../../hooks/queries/useProjectMembers';
 import type { MemberPickerCandidate } from '../../../hooks/queries/useUserSearch';
 import { handleApiError } from '../../../lib/api-error';
 import { deletionImpactNote } from '../../../lib/deletionImpact';
 import { projectRoleLabel, roleOptionsFor } from '../../../lib/projectRoles';
-import type { ProjectMemberRole } from '../../../types/project';
+import type { ProjectMemberGroup, ProjectMemberRole } from '../../../types/project';
 import type { UserKind } from '../../../types/user';
 import { MemberSearchPopover } from './MemberSearchPopover';
 
@@ -75,6 +76,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   const groups = useProjectMemberGroups(projectKey, !agentOnly);
   const addGroup = useAddMemberGroup(projectKey);
   const removeGroup = useRemoveMemberGroup(projectKey);
+  const updateGroupRole = useUpdateProjectMemberGroupRole(projectKey);
   // 구성원을 펼친 부서 id — 펼칠 때만 구성원을 받는다.
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   // 부서 제거 확인 — 대상 부서가 있으면 확인창을 띄운다(사람 제거 확인과 따로 — 영향 안내·초점 이동이 사람 행 전용이다).
@@ -152,11 +154,12 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     }
   };
 
-  // 조직도 부서를 고르면 부서 자체를 멤버로 더한다 — 역할은 늘 멤버(소유자는 사람에게만, 고른 역할과 무관).
+  // 조직도 부서를 고르면 부서 자체를 멤버로 더한다 — 고른 역할이 보기 전용이면 보기 전용, 소유자·멤버면 멤버(소유자는 사람에게만, WP-3225).
   const onPickDepartment = async (group: GroupOption) => {
+    const role = newRole === 'VIEWER' ? 'VIEWER' : 'MEMBER';
     try {
-      await addGroup.mutateAsync(group.id);
-      toast.success(`조직 ${group.name}${objectParticle(group.name)} 멤버로 추가했습니다`);
+      await addGroup.mutateAsync({ groupId: group.id, role });
+      toast.success(`조직 ${group.name}${objectParticle(group.name)} ${role === 'VIEWER' ? '보기 전용으로' : '멤버로'} 추가했습니다`);
     } catch (e) {
       handleApiError(e, '조직 추가에 실패했습니다');
     }
@@ -212,6 +215,41 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     ? `지금 담당 중인 열린 이슈 ${viewerImpact.data.more ? '50개 넘게' : `${viewerImpact.data.count}개`}는 담당이 그대로 남습니다.`
     : null;
 
+  // 조직 보기 전용 전환 확인(WP-3225) — 조직 행을 VIEWER 로 바꾸기 전에 영향(새로 보기 전용이 되는 사람 수 등)을 알린다.
+  // 대상은 닫힌 뒤에도 남겨 두고 열림만 따로 둔다 — 대상을 비우면 닫히는 애니메이션 동안 문구의 조직 이름이 빈 채로 깜박인다.
+  const [confirmGroupViewer, setConfirmGroupViewer] = useState<{ groupId: number; name: string } | null>(null);
+  const [groupViewerOpen, setGroupViewerOpen] = useState(false);
+  // 확인창이 열렸을 때만 영향을 받는다 — 실패하면 수 없는 문구로 확인창은 그대로 쓸 수 있다.
+  const groupViewerImpact = useQuery({
+    queryKey: ['projects', projectKey, 'member-groups', confirmGroupViewer?.groupId, 'viewer-impact'],
+    queryFn: () => projectsApi.memberGroupViewerImpact(projectKey, confirmGroupViewer!.groupId).then((r) => r.data),
+    enabled: groupViewerOpen && confirmGroupViewer != null,
+    retry: false,
+    // 영향 수는 열 때마다 새로 받는다(받는 동안 옛 수를 숨기는 것은 아래 impact 가 한다).
+    staleTime: 0,
+  });
+
+  // 조직 역할 변경 — 보기 전용으로 바꿀 때만 확인창을 거치고, 멤버로 되돌리는 것은 바로 저장한다.
+  const requestGroupRoleChange = (g: ProjectMemberGroup, role: ProjectMemberGroup['role']) => {
+    if (role === g.role) return;
+    if (role === 'VIEWER') {
+      setConfirmGroupViewer({ groupId: g.groupId, name: g.name });
+      setGroupViewerOpen(true);
+      return;
+    }
+    void onChangeGroupRole(g.groupId, role);
+  };
+
+  const onChangeGroupRole = async (groupId: number, role: ProjectMemberGroup['role']) => {
+    try {
+      await updateGroupRole.mutateAsync({ groupId, role });
+      toast.success('역할을 변경했습니다');
+      setGroupViewerOpen(false);
+    } catch (e) {
+      handleApiError(e, '역할 변경에 실패했습니다');
+    }
+  };
+
   // 역할 변경 — 사람 행을 보기 전용으로 바꿀 때만 확인창을 거치고, 나머지(보기 전용 → 멤버 포함)는 바로 저장한다.
   const requestRoleChange = (member: { userId: number; name: string; kind: UserKind; role: ProjectMemberRole }, role: ProjectMemberRole) => {
     if (role === 'VIEWER' && member.role !== 'VIEWER' && member.kind !== 'AGENT') {
@@ -220,6 +258,25 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     }
     void onChangeRole(member.userId, role);
   };
+
+  // 조직 보기 전용 확인창 문구 — 영향 조회가 끝났으면 수를 넣고, 실패·로딩이면 수 없는 문구.
+  const groupViewerName = confirmGroupViewer?.name ?? '';
+  // 다시 받는 중에는 지난번 수를 쓰지 않는다 — 같은 조직을 다시 열면 옵서버가 남아 있어 옛 데이터가 먼저 보이기 때문이다.
+  const impact = groupViewerImpact.isFetching ? undefined : groupViewerImpact.data;
+  const groupViewerLines: string[] = [];
+  if (impact && impact.affected === 0) {
+    groupViewerLines.push(`조직 ${groupViewerName}${topicParticle(groupViewerName)} 보기 전용이 되지만 지금 구성원은 모두 직접 멤버이거나 다른 조직으로 멤버라 그대로입니다.`);
+  } else if (impact) {
+    groupViewerLines.push(`조직 ${groupViewerName}(하위 조직 포함) 사람 ${impact.affected}명은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.`);
+  } else {
+    groupViewerLines.push(`조직 ${groupViewerName}(하위 조직 포함) 사람은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.`);
+  }
+  if (impact && impact.affected > 0 && impact.unchanged > 0) {
+    groupViewerLines.push(`직접 멤버이거나 다른 조직으로 멤버인 ${impact.unchanged}명은 그대로 멤버입니다.`);
+  }
+  if (impact && impact.openAssignedIssues > 0) {
+    groupViewerLines.push(`지금 담당 중인 열린 이슈 ${impact.more ? '50개 넘게' : `${impact.openAssignedIssues}개`}는 담당이 그대로 남습니다.`);
+  }
 
   const onChangeRole = async (userId: number, role: ProjectMemberRole) => {
     try {
@@ -273,7 +330,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
       description={
         agentOnly
           ? '이 개인 프로젝트에서 함께 일할 AI입니다.'
-          : '이 프로젝트에 참여하는 사람·조직과 AI입니다. 조직을 넣으면 그 조직과 하위 조직 사람이 멤버로 들어옵니다(소유자는 사람만).'
+          : '이 프로젝트에 참여하는 사람·조직과 AI입니다. 조직을 넣으면 그 조직과 하위 조직 사람이 고른 역할로 들어옵니다(소유자는 사람만).'
       }
     >
 
@@ -389,8 +446,21 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
                     </span>
                   </td>
                   <td>
-                    {/* 부서에는 소유자를 줄 수 없다 — 역할 선택을 두지 않는다. */}
-                    <span data-testid={`member-group-role-${g.groupId}`} title="조직은 멤버로만 둘 수 있습니다(소유자는 사람만)">멤버</span>
+                    {/* 부서에는 소유자를 줄 수 없다 — 멤버·보기 전용만 고른다(WP-3225). 사람 행 역할 Select 와 같은 모양·폭. */}
+                    {canManage ? (
+                      <Select value={g.role} onValueChange={(v) => requestGroupRoleChange(g, v as ProjectMemberGroup['role'])}>
+                        <SelectTrigger aria-label={`${g.name} 역할`} size="sm" data-testid={`member-group-role-${g.groupId}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(['MEMBER', 'VIEWER'] as const).map((r) => (
+                            <SelectItem key={r} value={r}>{projectRoleLabel(r)}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <span data-testid={`member-group-role-${g.groupId}`} title="조직은 멤버 또는 보기 전용으로만 둘 수 있습니다(소유자는 사람만)">{projectRoleLabel(g.role)}</span>
+                    )}
                   </td>
                   <td>
                     {canManage && (
@@ -522,6 +592,33 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
           <AlertDialogAction
             onClick={() => {
               if (confirmViewer) void onChangeRole(confirmViewer.userId, 'VIEWER');
+            }}
+          >
+            바꾸기
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    {/* 조직 보기 전용 전환 확인(WP-3225) — 「바꾸기」를 눌러야 PATCH 가 나간다. */}
+    <AlertDialog open={groupViewerOpen} onOpenChange={setGroupViewerOpen}>
+      <AlertDialogContent data-help={dataHelp}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>조직을 보기 전용으로 바꾸기</AlertDialogTitle>
+          <AlertDialogDescription>
+            {groupViewerLines.map((line) => (
+              <span key={line} className="block">{line}</span>
+            ))}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>취소</AlertDialogCancel>
+          <AlertDialogAction
+            // 저장 중에 다시 눌러 PATCH 가 겹치지 않게 막는다.
+            disabled={updateGroupRole.isPending}
+            onClick={(e) => {
+              // 저장이 끝나기 전에 닫히지 않게 — 성공하면 onChangeGroupRole 이 닫는다.
+              e.preventDefault();
+              if (confirmGroupViewer) void onChangeGroupRole(confirmGroupViewer.groupId, 'VIEWER');
             }}
           >
             바꾸기

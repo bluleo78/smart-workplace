@@ -381,6 +381,26 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
 
   // ───── 테스트 ─────
 
+  /** 원본의 보기 전용(VIEWER) 조직 행은 복사해도 VIEWER 로 옮겨진다(WP-3225) — MEMBER 로 올라가면 보기 전용이 풀린다. */
+  @Test
+  void copies_viewer_department_role() {
+    DemoSource demo = seedDemo(ownerId);
+    dsl.update(PROJECT_MEMBER_GROUP)
+        .set(PROJECT_MEMBER_GROUP.ROLE, "VIEWER")
+        .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(demo.projectId()))
+        .and(PROJECT_MEMBER_GROUP.GROUP_ID.eq(demo.groupId()))
+        .execute();
+
+    String ios = copyInto(ownerId, demo, all());
+
+    assertThat(
+            dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID, PROJECT_MEMBER_GROUP.ROLE)
+                .from(PROJECT_MEMBER_GROUP)
+                .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId(ios)))
+                .fetch(r -> r.value1() + "|" + r.value2()))
+        .containsExactly(demo.groupId() + "|VIEWER");
+  }
+
   /** 8가지 모두로 만들면 멤버·상태·사용자 정의 유형·라벨이 원본과 같다. */
   @Test
   void copies_members_statuses_types_labels() {

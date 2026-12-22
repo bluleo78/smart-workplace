@@ -60,20 +60,32 @@ export interface MemberResponse {
   active?: boolean;
   // 담당으로 새로 지정할 수 있는가(WP-2639) — 서버가 개인 프로젝트의 허용 밖 AI(일반 AI·남의 개인 비서)에만 false 로 내린다. 예전 응답·목에는 없을 수 있다(없으면 지정 가능).
   assignable?: boolean;
-  // 직접 멤버 행인가(WP-1057) — false 면 멤버로 둔 조직도 부서(하위 부서 포함)로만 들어온 사람(역할 MEMBER). 담당자·멘션·필터 후보에는
+  // 직접 멤버 행인가(WP-1057) — false 면 멤버로 둔 조직도 부서(하위 부서 포함)로만 들어온 사람(조직 역할 MEMBER/VIEWER 중 실효 역할). 담당자·멘션·필터 후보에는
   // 직접 멤버와 똑같이 쓰고, 멤버 관리 표는 직접 멤버 행만 보인다(부서는 부서 행으로). 예전 응답·목에는 없을 수 있다(없으면 직접 멤버).
   direct?: boolean;
   // AI 구성원이 속한 에이전트 그룹(WP-2917) — 서버가 AI 를 설정의 그룹·순서대로 내리며 그룹 없는 AI·사람은 null. 예전 응답에는 없을 수 있다.
   agentGroup?: AgentGroup | null;
 }
 
-// 프로젝트 멤버로 둔 조직도 부서 한 줄(WP-1057) — 「개발팀 · 12명 [조직]」. 역할은 늘 MEMBER(소유자는 사람에게만).
+// 프로젝트 멤버로 둔 조직도 부서 한 줄(WP-1057) — 「개발팀 · 12명 [조직]」. 역할은 멤버 또는 보기 전용(WP-3225, 소유자는 사람에게만).
 export interface ProjectMemberGroup {
   groupId: number;
   name: string;
-  role: 'MEMBER';
+  role: 'MEMBER' | 'VIEWER';
   // 지금 이 부서와 하위 부서에서 들어오는 활성 사람 수(중복 제외).
   memberCount: number;
+}
+
+// 조직을 보기 전용으로 바꿀 때의 영향(WP-3225) — 백엔드 MemberGroupViewerImpactResponse 와 매칭.
+export interface MemberGroupViewerImpact {
+  // 새로 보기 전용이 되는 사람 수.
+  affected: number;
+  // 직접 멤버이거나 다른 멤버 조직으로 걸려 역할이 그대로인 사람 수.
+  unchanged: number;
+  // affected 가 담당 중인 열린 이슈 수(최대 50).
+  openAssignedIssues: number;
+  // 열린 담당 이슈가 50개를 넘어 openAssignedIssues 가 잘렸는가.
+  more: boolean;
 }
 
 // 새 프로젝트를 만들 때 원본 프로젝트에서 가져올 설정 항목(WP-2975) — 백엔드 ProjectCopyItem enum 과 매칭.

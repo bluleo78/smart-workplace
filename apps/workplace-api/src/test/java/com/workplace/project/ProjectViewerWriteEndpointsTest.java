@@ -4,6 +4,9 @@ import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.DRIVE_SPACE_MEMBER;
 import static com.workplace.jooq.Tables.USER;
+import static com.workplace.support.ProjectDepartmentFixtures.addToDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.attachDepartment;
+import static com.workplace.support.ProjectDepartmentFixtures.department;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -362,6 +365,21 @@ class ProjectViewerWriteEndpointsTest extends IntegrationTestBase {
   @Test
   @DisplayName("VIEWER 는 프로젝트·이슈·이슈 챗·워크플로우의 모든 쓰기 엔드포인트가 403 또는 404")
   void allWriteEndpointsRejectViewer() throws Exception {
+    assertAllWritesRejected(viewer);
+  }
+
+  @Test
+  @DisplayName("조직 보기 전용으로만 걸린 사람도 모든 쓰기 엔드포인트가 403 또는 404(WP-3225)")
+  void allWriteEndpointsRejectDepartmentViewer() throws Exception {
+    long deptViewer = human();
+    long dept = department(dsl, "보기조직", null);
+    addToDepartment(dsl, dept, deptViewer);
+    attachDepartment(dsl, team.id(), dept, "VIEWER");
+    assertAllWritesRejected(deptViewer);
+  }
+
+  /** 검사 대상 쓰기 엔드포인트를 모두 caller 토큰으로 불러 403(또는 허용된 404)이 아닌 것을 모아 실패시킨다. */
+  private void assertAllWritesRejected(long caller) throws Exception {
     Set<HttpMethod> writes =
         Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE);
     // 순서를 고정하고 중복을 없앤다("METHOD 패턴").
@@ -407,7 +425,7 @@ class ProjectViewerWriteEndpointsTest extends IntegrationTestBase {
                       .param("direction", "blocks"))
               .header(
                   "Authorization",
-                  "Bearer " + jwtTokenProvider.generateAccessToken(viewer, "user-" + viewer))
+                  "Bearer " + jwtTokenProvider.generateAccessToken(caller, "user-" + caller))
               .accept(MediaType.APPLICATION_JSON);
       // 멀티파트는 컨텐츠 타입·파트가 이미 정해져 있다 — JSON 본문은 그 밖의 요청에만 붙인다.
       if (!multipart) {
@@ -421,7 +439,7 @@ class ProjectViewerWriteEndpointsTest extends IntegrationTestBase {
         bad.add(ep + " -> " + st + " " + body.substring(0, Math.min(50, body.length())));
       }
     }
-    assertThat(bad).as("VIEWER 에게 막히지 않은 쓰기 엔드포인트(%d개 중)", collected.size()).isEmpty();
+    assertThat(bad).as("보기 전용(%d)에게 막히지 않은 쓰기 엔드포인트(%d개 중)", caller, collected.size()).isEmpty();
   }
 
   @Test

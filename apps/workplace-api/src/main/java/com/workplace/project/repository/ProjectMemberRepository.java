@@ -60,12 +60,13 @@ public class ProjectMemberRepository {
   }
 
   /**
-   * 특정 프로젝트의 단일 멤버 조회 — <b>실효</b> 멤버십(WP-1057). 직접 멤버 행이 있으면 그 역할, 없고 멤버로 둔 조직도 부서로 걸리면 MEMBER, 둘 다
-   * 아니면 empty. 접근 가드·역할 판정이 쓴다. 추가 시각은 직접 행이 있을 때만 채운다.
+   * 특정 프로젝트의 단일 멤버 조회 — <b>실효</b> 멤버십(WP-1057). 직접 멤버 행이 있으면 그 역할, 없고 멤버로 둔 조직도 부서로 걸리면 부서 역할
+   * (MEMBER 부서가 하나라도 있으면 MEMBER, 모두 보기 전용이면 VIEWER — WP-3225), 둘 다 아니면 empty. 접근 가드·역할 판정이 쓴다. 추가
+   * 시각은 직접 행이 있을 때만 채운다.
    *
    * <p>모든 접근 가드가 매 요청 부르므로 한 문장으로 본다 — 실효 역할({@link ProjectMembership#effectiveRole})은 직접 행이 있으면 그
-   * 역할로 끝나고(직접 행이 있으면 그 역할이 이긴다 — 직접 VIEWER 는 부서 MEMBER 보다 낮아도 VIEWER), 없을 때만 부서 판정(재귀 상위 부서 조회)을
-   * 한다.
+   * 역할로 끝나고(직접 행이 있으면 그 역할이 이긴다 — 직접 VIEWER 는 부서 MEMBER 보다 낮아도 VIEWER, 직접 MEMBER 는 VIEWER 부서에 걸려도
+   * MEMBER), 없을 때만 부서 판정(재귀 상위 부서 조회)을 한다.
    */
   public Optional<MemberRow> find(Long projectId, Long userId) {
     Field<OffsetDateTime> created =
@@ -155,9 +156,10 @@ public class ProjectMemberRepository {
 
   /**
    * 프로젝트의 <b>실효</b> 멤버 전원(WP-1057) — 직접 멤버 행(가입순, direct=true) 뒤에 멤버로 둔 조직도 부서·하위 부서로만 들어온 활성
-   * 사람(이름순, 역할 MEMBER, direct=false). 직접 멤버이면서 부서에도 걸린 사람은 직접 행 하나로만 나온다(실효 역할 = 직접 행 역할 — 직접 행이
-   * 이긴다. 직접 VIEWER 는 부서로 MEMBER 가 걸려도 VIEWER 로 나온다). 담당자·멘션·필터 후보와 멤버 관리 화면이 함께 쓴다. 부서 행이 없는
-   * 프로젝트(대부분)는 부서 조회를 건너뛴다.
+   * 사람(이름순, direct=false). 부서로만 들어온 사람의 역할은 걸린 부서 행 역할의 최솟값이다 — MEMBER 부서가 하나라도 있으면 MEMBER, 모두 보기
+   * 전용이면 VIEWER({@link ProjectMembership#departmentRole} 과 같은 규칙, WP-3225). 직접 멤버이면서 부서에도 걸린 사람은 직접
+   * 행 하나로만 나온다(실효 역할 = 직접 행 역할 — 직접 행이 이긴다. 직접 VIEWER 는 부서로 MEMBER 가 걸려도 VIEWER 로 나온다). 담당자·멘션·필터
+   * 후보와 멤버 관리 화면이 함께 쓴다. 부서 행이 없는 프로젝트(대부분)는 부서 조회를 건너뛴다.
    */
   public List<MemberResponse> findEffectiveByProject(Long projectId) {
     List<MemberResponse> out = new ArrayList<>(findAllByProject(projectId));
@@ -168,7 +170,9 @@ public class ProjectMemberRepository {
     out.forEach(m -> direct.add(m.userId()));
     var dept = departmentAudience("pmr_d", projectId);
     Field<OffsetDateTime> addedAt = DSL.min(dept.group().ADDED_AT);
-    dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND, addedAt)
+    // 걸린 부서 중 높은 역할(MEMBER 우선) — 규칙은 ProjectMembership 한 곳에 있다(WP-3225).
+    Field<String> deptRole = ProjectMembership.highestGroupRole(dept.group().ROLE);
+    dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND, addedAt, deptRole)
         .from(dept.table())
         .join(USER)
         .on(USER.ID.eq(dept.userId()))
@@ -187,7 +191,7 @@ public class ProjectMemberRepository {
                       r.value2(),
                       r.value3(),
                       r.value4(),
-                      ProjectMembership.GROUP_ROLE,
+                      r.value6(),
                       r.value5() != null ? r.value5().toInstant() : null,
                       true,
                       false,
@@ -343,16 +347,31 @@ public class ProjectMemberRepository {
     return out;
   }
 
-  /** 주어진 사용자 중 이 프로젝트에 직접 행의 역할이 보기 전용(VIEWER)인 user_id(WP-3065) — 담당 후보 판정이 뺄 사람을 한 번에 고른다. */
+  /**
+   * 주어진 사용자 중 이 프로젝트 <b>실효</b> 역할이 보기 전용(VIEWER)인 user_id(WP-3065) — 담당 후보 판정이 뺄 사람을 한 번에 고른다. 직접
+   * VIEWER 행과, 직접 행 없이 보기 전용 부서로만 걸린 사람이다({@link ProjectMembership#effectiveRole}, WP-3225). 후보마다
+   * 실효 역할을 보므로 후보 수만큼만 계산한다.
+   */
   public Set<Long> findViewerUserIds(Long projectId, Collection<Long> userIds) {
     if (userIds.isEmpty()) return Set.of();
+    // 조직(부서) 행이 없는 프로젝트(대부분)는 실효 역할 서브쿼리 없이 직접 행의 VIEWER 만 본다 — 후보마다 부서 트리를 도는 비용을 피한다.
+    if (!hasGroups(projectId)) {
+      return new HashSet<>(
+          dsl.select(PROJECT_MEMBER.USER_ID)
+              .from(PROJECT_MEMBER)
+              .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+              .and(PROJECT_MEMBER.USER_ID.in(userIds))
+              .and(PROJECT_MEMBER.ROLE.eq(ProjectRoles.VIEWER))
+              .fetch(PROJECT_MEMBER.USER_ID));
+    }
     return new HashSet<>(
-        dsl.select(PROJECT_MEMBER.USER_ID)
-            .from(PROJECT_MEMBER)
-            .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
-            .and(PROJECT_MEMBER.USER_ID.in(userIds))
-            .and(PROJECT_MEMBER.ROLE.eq(ProjectRoles.VIEWER))
-            .fetch(PROJECT_MEMBER.USER_ID));
+        dsl.select(USER.ID)
+            .from(USER)
+            .where(USER.ID.in(userIds))
+            .and(
+                ProjectMembership.effectiveRole(DSL.val(projectId), USER.ID)
+                    .eq(ProjectRoles.VIEWER))
+            .fetch(USER.ID));
   }
 
   /**
@@ -490,21 +509,18 @@ public class ProjectMemberRepository {
 
   /**
    * 사람(userId)이 여러 프로젝트에서 갖는 실효 역할을 한 번에 구한다(WP-1129) — 프로젝트 목록이 행마다 {@link #find} 를 불러 부서 상위 재귀를
-   * 프로젝트 수만큼 돌리던 것을 한 쿼리로 묶는다. 직접 역할이 있으면 그것, 없고 부서로 걸리면 MEMBER({@link
-   * ProjectMembership#effectiveRole} 과 같은 규칙). 부서 쪽은 {@link
-   * ProjectMembership#projectIdsViaDepartment} 를 LEFT JOIN 해 한 번만 계산한다.
+   * 프로젝트 수만큼 돌리던 것을 한 쿼리로 묶는다. 직접 역할이 있으면 그것, 없고 부서로 걸리면 부서 역할({@link
+   * ProjectMembership#effectiveRole} 과 같은 규칙 — MEMBER 부서가 하나라도 있으면 MEMBER, 모두 보기 전용이면 VIEWER,
+   * WP-3225). 부서 쪽은 {@link ProjectMembership#departmentRolesOf} 를 LEFT JOIN 해 한 번만 계산한다.
    *
    * @return projectId → 역할(멤버가 아닌 프로젝트는 없다)
    */
   public Map<Long, String> findRolesByProjects(Collection<Long> projectIds, Long userId) {
     Map<Long, String> out = new HashMap<>();
     if (projectIds.isEmpty() || userId == null) return out;
-    var viaDept = ProjectMembership.projectIdsViaDepartment(DSL.val(userId)).asTable("pmr_rv");
+    var viaDept = ProjectMembership.departmentRolesOf(DSL.val(userId)).asTable("pmr_rv");
     Field<Long> viaDeptProject = viaDept.field(0, Long.class);
-    Field<String> role =
-        DSL.coalesce(
-            PROJECT_MEMBER.ROLE,
-            DSL.when(viaDeptProject.isNotNull(), DSL.inline(ProjectMembership.GROUP_ROLE)));
+    Field<String> role = DSL.coalesce(PROJECT_MEMBER.ROLE, viaDept.field(1, String.class));
     dsl.select(PROJECT.ID, role)
         .from(PROJECT)
         .leftJoin(PROJECT_MEMBER)
