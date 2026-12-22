@@ -86,11 +86,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       // 미리 요청을 보냈을 때만(pending 이 있을 때) 양보·기다림을 한다 — 보내지 않은 첫 진입(홈·이슈·메일 등)은 바로 그린다.
       if (pending) {
+        // WP-3236 리뷰 후속: 양보(setTimeout) 동안 pending 이 reject 되면 처리기가 아직 없어 처리 안 된 reject(unhandledrejection)가 된다 —
+        // 받자마자 실패를 삼키는 처리기를 붙인 promise 를 만들고, 양보 뒤에는 그것을 기다린다.
+        const settled = pending.catch(() => undefined);
         // axios 는 요청 인터셉터를 promise 사슬로 돌려 실제 전송이 몇 마이크로태스크 뒤다 — 바로 setUser 하면 그 렌더가 먼저 돌아
         // 전송이 렌더 뒤로 밀린다(CPU 4배에서 약 0.5s). 한 작업 양보해 미리 요청이 나간 뒤에 상태를 넣는다.
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        // 끝나길 최대 CALENDAR_PREFETCH_WAIT_MS 기다린다 — 상한이 지나면 그대로, 실패해도 무시하고 진행한다(페이지가 마운트 뒤 다시 조회).
-        await withTimeout(pending, CALENDAR_PREFETCH_WAIT_MS).catch(() => undefined);
+        // 끝나길 최대 CALENDAR_PREFETCH_WAIT_MS 기다린다 — 상한이 지나면 그대로, 실패는 settled 가 이미 삼켰다(페이지가 마운트 뒤 다시 조회).
+        await withTimeout(settled, CALENDAR_PREFETCH_WAIT_MS);
       }
     }
     const userResponse: UserResponse = {
