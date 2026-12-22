@@ -88,4 +88,36 @@ describe('PeopleAndDepartmentPicker', () => {
       expect(screen.getByRole('listbox')).toHaveAttribute('aria-activedescendant', option.id)
     })
   })
+
+  it('사람을 고르면 kind 를 함께 넘긴다', async () => {
+    const user = userEvent.setup()
+    const onSelectPerson = vi.fn()
+    renderScreen(
+      <PeopleAndDepartmentPicker
+        open
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">추가</button>}
+        existingUserIds={new Set()}
+        onSelectPerson={onSelectPerson}
+      />,
+      {
+        handlers: [
+          http.get('/api/v1/members', () =>
+            HttpResponse.json({
+              content: [createMember({ userId: 201, username: 'bot.ai', name: '일정봇', email: 'bot@example.com', kind: 'AGENT' })],
+              page: 0,
+              size: 20,
+              totalElements: 1,
+              totalPages: 1,
+            }),
+          ),
+          http.get('/api/v1/user-groups', () => HttpResponse.json({ shared: [], personal: [] })),
+        ],
+      },
+    )
+    const option = await screen.findByRole('option', { name: /일정봇/ })
+    await waitFor(() => expect(option).not.toHaveAttribute('aria-disabled', 'true'))
+    await user.click(screen.getByRole('option', { name: /일정봇/ }))
+    expect(onSelectPerson).toHaveBeenCalledWith(201, { name: '일정봇', kind: 'AGENT' })
+  })
 })

@@ -291,3 +291,83 @@ test('편집 모드: 참석자가 10명을 넘으면 주최자부터 10개만 �
   await user.click(screen.getByTestId('attendee-chips-toggle'))
   expect(within(chips).getAllByTestId(/^attendee-chip-/)).toHaveLength(15)
 })
+
+test('생성 모드: 참석자를 넣기 전엔 빈 시간 줄이 없고 사람을 넣으면 생긴다(WP-3171)', async () => {
+  const { user } = renderEventDialog(null, [memberSearch, ...calendarHandlers({ calendars: CALENDARS })])
+  expect(await screen.findByTestId('attendee-section')).toBeInTheDocument()
+  // 사람을 넣기 전엔 줄이 없다
+  expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument()
+  await pickHong(user)
+  expect(await screen.findByTestId('calendar-freebusy-toggle')).toHaveTextContent('참석자 빈 시간 · 모두 가능')
+})
+
+test('편집 모드: 참석자가 AI·나뿐이면 빈 시간 줄이 없다(WP-3171)', async () => {
+  const { list, detail } = organizerEvent([ORGANIZER, AGENT])
+  renderEventDialog(list, calendarHandlers({ calendars: CALENDARS, events: [detail] }))
+  await screen.findByTestId('attendee-chips')
+  expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('calendar-freebusy-loading')).not.toBeInTheDocument()
+})
+
+/** 구성원 검색 — 종류와 상관없이 홍길동(사람)·AI Bot(에이전트)을 모두 준다(AI 를 참석자로 담는 경로를 재현) */
+const anyKindSearch = http.get('/api/v1/members', () =>
+  HttpResponse.json({
+    content: [
+      { userId: 2, username: 'user2', name: '홍길동', email: 'hong@test.com', kind: 'HUMAN', active: true },
+      { userId: 99, username: 'ai-bot', name: 'AI Bot', email: 'ai@test.com', kind: 'AGENT', active: true },
+    ],
+    page: 0, size: 20, totalElements: 2, totalPages: 1,
+  }),
+)
+
+/** 고르기 창을 열어 검색어로 찾고 해당 userId 행을 누른다 */
+async function pickMember(user: ReturnType<typeof renderEventDialog>['user'], id: number) {
+  await user.click(await screen.findByTestId('attendee-add-btn'))
+  const popover = await screen.findByTestId('attendee-picker-search')
+  fireEvent.change(within(popover).getByRole('combobox', { name: '이름·부서·그룹으로 검색' }), { target: { value: '홍' } })
+  await screen.findByTestId(`attendee-picker-person-${id}`, {}, { timeout: 3000 })
+  // 새 검색어의 결과가 오기 전엔 행이 비활성이고 도착하면 행이 다시 그려진다 — 매번 다시 찾아 활성이 된 뒤에 누른다
+  await waitFor(() => expect(screen.getByTestId(`attendee-picker-person-${id}`)).not.toHaveAttribute('aria-disabled', 'true'))
+  await user.click(screen.getByTestId(`attendee-picker-person-${id}`))
+}
+
+test('만들기 창에서 AI 를 참석자로 넣으면 빈 시간 줄·인원에 들어가지 않는다(WP-3171)', async () => {
+  const urls: URL[] = []
+  const freeBusy = http.get('/api/v1/calendar/free-busy', ({ request }) => {
+    urls.push(new URL(request.url))
+    return HttpResponse.json({ users: [] })
+  })
+  const { user } = renderEventDialog(null, [anyKindSearch, freeBusy, ...calendarHandlers({ calendars: CALENDARS })])
+  await pickMember(user, 99)
+  await user.keyboard('{Escape}')
+  expect(await screen.findByTestId('attendee-selected-99')).toBeInTheDocument()
+  // AI 만 있으면 줄이 없다
+  expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument()
+  // 사람을 하나 더 넣으면 줄이 생기고, 조회에는 사람만 실린다(AI 는 제외)
+  await pickMember(user, 2)
+  expect(await screen.findByTestId('calendar-freebusy-toggle')).toHaveTextContent('참석자 빈 시간 · 모두 가능')
+  const ids = urls[0].searchParams.get('userIds')!.split(',').map(Number)
+  expect(ids).toContain(2)
+  expect(ids).not.toContain(99)
+  // 사람을 빼고 AI 만 남으면 다시 줄이 없다
+  await user.click(screen.getByRole('button', { name: '홍길동 선택 취소' }))
+  await waitFor(() => expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument())
+})
+
+test('편집 모드: 거절한 참석자만 남으면 빈 시간 줄이 없다(WP-3171)', async () => {
+  const declined: Attendee = { ...AGENT, userId: 2, kind: 'HUMAN', name: '홍길동', rsvpStatus: 'DECLINED' }
+  const { list, detail } = organizerEvent([ORGANIZER, declined])
+  renderEventDialog(list, calendarHandlers({ calendars: CALENDARS, events: [detail] }))
+  await screen.findByTestId('attendee-chips')
+  expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('calendar-freebusy-loading')).not.toBeInTheDocument()
+})
+
+test('종일이면 빈 시간 줄이 없다(WP-3171)', async () => {
+  const { user } = renderEventDialog(null, [memberSearch, ...calendarHandlers({ calendars: CALENDARS })])
+  await pickHong(user)
+  await user.keyboard('{Escape}')
+  await screen.findByTestId('calendar-freebusy-toggle')
+  await user.click(screen.getByTestId('calendar-form-allday'))
+  await waitFor(() => expect(screen.queryByTestId('calendar-freebusy-toggle')).not.toBeInTheDocument())
+})

@@ -910,7 +910,7 @@ export function CalendarPage() {
       .getMembers({ search: attendee, size: 100 })
       .then((res) => {
         const found = res.data.content.find((m) => m.username === attendee && m.userId !== user?.id)
-        if (found) createHandle.addAttendee(token, { id: found.userId, name: found.name })
+        if (found) createHandle.addAttendee(token, { id: found.userId, name: found.name, kind: found.kind }) // AI 는 빈 시간 계산에서 빠지게 kind 를 함께 넘긴다
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps

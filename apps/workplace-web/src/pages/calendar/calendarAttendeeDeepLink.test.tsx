@@ -84,6 +84,18 @@ describe('캘린더 딥링크 ?new&attendee', () => {
     expect(screen.queryByTestId('attendee-selected-chips')).not.toBeInTheDocument()
   })
 
+  test('딥링크로 붙은 AI 참석자는 빈 시간 줄을 만들지 않는다', async () => {
+    const bot = createMember({ userId: 31, username: 'bot.ai', name: '일정봇', kind: 'AGENT' })
+    const handler = http.get('/api/v1/members', () =>
+      HttpResponse.json({ content: [bot], page: 0, size: 20, totalElements: 1, totalPages: 1 }),
+    )
+    await renderCalendar({}, { path: '/calendar?new=true&attendee=bot.ai', handlers: [handler] })
+    expect(await screen.findByTestId('attendee-selected-31')).toHaveTextContent('일정봇')
+    // AI 만 있으면 사람 참석자가 없어 빈 시간 줄이 나오지 않는다
+    await new Promise((r) => setTimeout(r, 100))
+    expect(document.querySelector('[data-testid^="calendar-freebusy"]')).toBeNull()
+  })
+
   test('열린 뒤 주소에서 new·attendee 가 지워진다', async () => {
     const { location } = await renderCalendar({}, { path: '/calendar?new=true&attendee=minji@x.io', handlers: [membersHandler([])] })
     await screen.findByTestId('calendar-event-dialog')

@@ -243,6 +243,85 @@ class CompanyHolidayApiTest extends IntegrationTestBase {
         .containsOnlyKeys(LocalDate.of(2032, 2, 29));
   }
 
+  // ── 구성원용 읽기 API(WP-3171) ─────────────────────────────────────────────────────────
+
+  private static final String READ_PATH = "/api/v1/calendar/company-holidays";
+
+  @Test
+  void 구성원이_기간의_회사_휴일을_읽는다() throws Exception {
+    service.add(adminId, new CompanyHolidayRequest(LocalDate.of(2026, 12, 24), "창립기념일", false));
+    service.add(adminId, new CompanyHolidayRequest(LocalDate.of(2020, 5, 1), "근로자의 날", true));
+
+    JsonNode res =
+        json(
+            call(get(READ_PATH).param("from", "2026-01-01").param("to", "2026-12-31"), userId)
+                .andExpect(status().isOk()));
+
+    assertThat(res).hasSize(2);
+    assertThat(res.get(0).get("date").asString()).isEqualTo("2026-05-01");
+    assertThat(res.get(0).get("name").asString()).isEqualTo("근로자의 날");
+    assertThat(res.get(1).get("date").asString()).isEqualTo("2026-12-24");
+    assertThat(res.get(1).get("name").asString()).isEqualTo("창립기념일");
+  }
+
+  @Test
+  void 매년_휴일은_해를_넘는_기간이면_두_해_모두() throws Exception {
+    service.add(adminId, new CompanyHolidayRequest(LocalDate.of(2020, 1, 5), "신정 뒤", true));
+    service.add(adminId, new CompanyHolidayRequest(LocalDate.of(2020, 12, 25), "성탄", true));
+
+    JsonNode res =
+        json(
+            call(get(READ_PATH).param("from", "2027-12-20").param("to", "2028-12-19"), userId)
+                .andExpect(status().isOk()));
+
+    assertThat(res).hasSize(2);
+    assertThat(res.get(0).get("date").asString()).isEqualTo("2027-12-25");
+    assertThat(res.get(1).get("date").asString()).isEqualTo("2028-01-05");
+  }
+
+  @Test
+  void 다른_워크스페이스_휴일은_안_보인다_구성원_읽기() throws Exception {
+    long tenant2 = TestFixtures.createTenant(dsl, "ACTIVE");
+    useTenant(tenant2);
+    service.add(adminId, new CompanyHolidayRequest(LocalDate.of(2027, 2, 4), "타사 휴무", false));
+    useTenant(1L);
+
+    JsonNode res =
+        json(
+            call(get(READ_PATH).param("from", "2027-01-01").param("to", "2027-12-31"), userId)
+                .andExpect(status().isOk()));
+    assertThat(res).isEmpty();
+  }
+
+  @Test
+  void 기간이_거꾸로거나_366일_넘으면_400() throws Exception {
+    call(get(READ_PATH).param("from", "2026-12-31").param("to", "2026-01-01"), userId)
+        .andExpect(status().isBadRequest());
+    call(get(READ_PATH).param("from", "2026-01-01").param("to", "2027-01-03"), userId)
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void 기간이_정확히_366일이면_200() throws Exception {
+    // 2026-01-01 ~ 2027-01-02 는 366일 차이 — 경계값은 허용한다(공휴일 조회와 같은 규칙)
+    call(get(READ_PATH).param("from", "2026-01-01").param("to", "2027-01-02"), userId)
+        .andExpect(status().isOk());
+  }
+
+  @Test
+  void calendar_read_권한이_없으면_403() throws Exception {
+    // 역할을 하나도 주지 않은 구성원은 calendar:read 가 없다
+    long noRoleId = withMembership(TestFixtures.createHuman(dsl));
+    call(get(READ_PATH).param("from", "2026-01-01").param("to", "2026-01-31"), noRoleId)
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void 관리자가_아니어도_읽을_수_있다() throws Exception {
+    call(get(READ_PATH).param("from", "2026-01-01").param("to", "2026-01-31"), userId)
+        .andExpect(status().isOk());
+  }
+
   // ── 도우미 ──────────────────────────────────────────────────────────────────────────────
 
   /** 올해(KST) 1월 2일에 공휴일 한 줄을 넣는다(테스트 트랜잭션이 되돌린다). */

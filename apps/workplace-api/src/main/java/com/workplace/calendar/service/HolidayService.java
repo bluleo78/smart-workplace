@@ -25,13 +25,22 @@ public class HolidayService {
    * @throws HolidayRangeInvalidException from 이 to 보다 늦거나 to − from 이 366일을 넘을 때
    */
   public List<Holiday> list(LocalDate from, LocalDate to) {
+    requireValidRange(from, to);
+    return repository.findBetween(from, to);
+  }
+
+  /**
+   * 조회 기간이 올바른지 확인한다 — 공휴일·회사 휴무일 조회가 같은 규칙을 쓴다.
+   *
+   * @throws HolidayRangeInvalidException from 이 to 보다 늦거나 to − from 이 366일을 넘을 때
+   */
+  static void requireValidRange(LocalDate from, LocalDate to) {
     if (from.isAfter(to)) {
       throw new HolidayRangeInvalidException("시작일은 종료일보다 늦을 수 없습니다.");
     }
     if (ChronoUnit.DAYS.between(from, to) > MAX_RANGE_DAYS) {
       throw new HolidayRangeInvalidException("조회 기간은 최대 1년(시작일부터 366일 뒤까지)입니다.");
     }
-    return repository.findBetween(from, to);
   }
 
   /**

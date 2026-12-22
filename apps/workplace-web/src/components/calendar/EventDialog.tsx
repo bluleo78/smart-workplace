@@ -5,11 +5,12 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlignLeft, Bell, Calendar as CalendarIcon, CircleDot, Clock, MapPin, NotebookText, Repeat, Users } from 'lucide-react'
-import { type ComponentProps, useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react'
 import { type Control, Controller, useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 
 import { useAiPanelAwareDialog } from '@/components/ai/useAiPanelAwareDialog'
+import { AttendeeFreeBusy } from '@/components/calendar/AttendeeFreeBusy'
 import { AttendeeSection, type SelectedMember } from '@/components/calendar/AttendeeSection'
 import { EventDetailView } from '@/components/calendar/EventDetailView'
 import { EventFormRow, FORM_CHIP_LINE_CLASS } from '@/components/calendar/EventFormRow'
@@ -57,6 +58,7 @@ import { noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
 import { useFieldHint } from '@/hooks/useFieldHint'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { apiErrorStatus, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { freeBusyTargets } from '@/lib/attendeeFreeBusy'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
 // 폼 스키마·요청 조립·편집 가능 판정은 @/lib/calendarEventForm 의 순수 함수(WP-412)
 import {
@@ -266,6 +268,14 @@ export function EventDialog({
       ? { ...detailEvent, startsAt: event.startsAt, endsAt: event.endsAt, occurrenceDate: event.occurrenceDate }
       : (detailEvent ?? event)
 
+  // 참석자 빈 시간 대상(WP-3171) — 같은 참석자면 같은 배열이라 조회 훅의 메모가 유효하다
+  const detailAttendees = eventWithDetail?.attendees ?? undefined
+  const myId = user?.id ?? null
+  const freeBusyPeople = useMemo(
+    () => freeBusyTargets({ selected: selectedAttendees, attendees: detailAttendees, meId: myId }),
+    [selectedAttendees, detailAttendees, myId],
+  )
+
   // 읽기전용(외부 읽기전용 캘린더 #501 / 주최자 아님 WP-200)·사유 라벨·참석자 관리 가능 여부.
   // 이벤트 API 응답을 건드리지 않고 내 캘린더 목록에서 derive 한다.
   const { isReadOnly, readOnlyLabel, canManageAttendees, isInvited } = eventEditability({
@@ -355,9 +365,9 @@ export function EventDialog({
   const locationHint = useFieldHint(!!formErrors.location)
   const descriptionHint = useFieldHint(!!formErrors.description)
   // 화면이 따라 그리는 칸만 구독한다 — form.watch 는 어느 칸이 바뀌어도(제목 한 글자마다) 다이얼로그 전체를 다시 그렸다(WP-801).
-  const [watchedCalendarId, color, recurrenceFreq, recurrenceEnd, reminderMinutes, showAs, allDay] = useWatch({
+  const [watchedCalendarId, color, recurrenceFreq, recurrenceEnd, reminderMinutes, showAs, allDay, watchedStart, watchedEnd] = useWatch({
     control: form.control,
-    name: ['calendarId', 'color', 'recurrenceFreq', 'recurrenceEnd', 'reminderMinutes', 'showAs', 'allDay'],
+    name: ['calendarId', 'color', 'recurrenceFreq', 'recurrenceEnd', 'reminderMinutes', 'showAs', 'allDay', 'start', 'end'],
   })
   // 색 점의 「상속」 색 — 고른 캘린더의 색(목록 로드 전·내 목록에 없으면 일정의 실제 색)
   const selectedCalendar = calendars.find((c) => c.id === watchedCalendarId)
@@ -979,6 +989,20 @@ export function EventDialog({
                     <p data-testid="calendar-form-attendee-outlook-hint" className="mt-1 text-xs text-muted-foreground break-keep">
                       초대 메일은 Outlook 발송 · AI 참석자는 Works 에만 표시
                     </p>
+                  )}
+                  {/* 참석자 빈 시간(WP-3171) — 종일 일정은 시각 비교가 의미 없어 줄째 없다. 사람 대상이 없으면 컴포넌트가 null */}
+                  {!allDay && (
+                    <AttendeeFreeBusy
+                      people={freeBusyPeople}
+                      start={watchedStart}
+                      end={watchedEnd}
+                      excludeEventId={event?.id}
+                      selfId={user?.id}
+                      onPick={(s, e) => {
+                        form.setValue('start', s, { shouldValidate: true })
+                        form.setValue('end', e, { shouldValidate: true })
+                      }}
+                    />
                   )}
                 </EventFormRow>
               ) : null}

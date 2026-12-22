@@ -113,9 +113,19 @@ export const wikiStarHandlers = [
   http.get(`${API}/wiki/starred`, () => HttpResponse.json({ items: [], nextCursor: null })),
 ]
 
+/**
+ * 일정 창 참석자 빈 시간(WP-3171) 기본 — 참석자를 가진 일정 창이 free-busy·회사 휴무일을 부르므로 빈 성공으로 깔아
+ * 기존 페이지 테스트가 모킹 누락으로 깨지지 않게 한다. 구간·휴무일을 보려는 테스트는 같은 경로를 앞에 건다.
+ */
+export const attendeeFreeBusyBaseHandlers = [
+  http.get(`${API}/calendar/free-busy`, () => HttpResponse.json({ users: [] })),
+  http.get(`${API}/calendar/company-holidays`, () => HttpResponse.json([])),
+]
+
 /** 앱 셸·공통 부가 조회 빈 기본값 — e2e/fixtures/auth.fixture.ts setupAuthMocks 와 같은 목록. */
 export const shellHandlers = [
   holdEventStream,
+  ...attendeeFreeBusyBaseHandlers,
   ...helpMetricBaseHandlers,
   http.get(`${API}/projects/:key/statuses`, () => HttpResponse.json(seedStatuses())),
   // 이슈 탭 결과 건수 안내(WP-1777) — 필터·검색이 바뀌면 총계(group-counts)를 한 번 더 부른다. 빈 합계로 깔아 필터를 바꾸는 기존 테스트가 모킹 누락으로 깨지지 않게 한다.

@@ -2,10 +2,12 @@ package com.workplace.calendar.service;
 
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.calendar.dto.CompanyHoliday;
+import com.workplace.calendar.dto.CompanyHolidayDayResponse;
 import com.workplace.calendar.dto.CompanyHolidayRequest;
 import com.workplace.calendar.dto.HolidaySettingsResponse;
 import com.workplace.calendar.exception.CompanyHolidayDuplicateException;
 import com.workplace.calendar.exception.CompanyHolidayNotFoundException;
+import com.workplace.calendar.exception.HolidayRangeInvalidException;
 import com.workplace.calendar.repository.CompanyHolidayRepository;
 import com.workplace.calendar.repository.HolidayRepository;
 import com.workplace.global.util.InvisibleChars;
@@ -34,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CompanyHolidayService {
 
   private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
   private static final String AUDIT_RESOURCE = "company_holiday";
 
   /** 휴무일 이름 최대 길이(앞뒤 공백을 뗀 뒤) — 열 길이와 같다. */
@@ -108,6 +111,25 @@ public class CompanyHolidayService {
       }
     }
     return days;
+  }
+
+  /**
+   * 구성원용 읽기(WP-3171) — {@link #between} 결과를 날짜순·날짜 안 이름순의 평평한 목록으로 돌려준다.
+   *
+   * @throws HolidayRangeInvalidException from 이 to 보다 늦거나 기간이 366일을 넘을 때(공휴일 조회와 같은 규칙)
+   */
+  @Transactional(readOnly = true)
+  public List<CompanyHolidayDayResponse> listForMembers(LocalDate from, LocalDate to) {
+    HolidayService.requireValidRange(from, to);
+    List<CompanyHolidayDayResponse> result = new ArrayList<>();
+    // between 이 TreeMap 이라 날짜순이다. 같은 날 이름만 따로 정렬한다.
+    between(from, to)
+        .forEach(
+            (date, names) ->
+                names.stream()
+                    .sorted()
+                    .forEach(n -> result.add(new CompanyHolidayDayResponse(date, n))));
+    return result;
   }
 
   /** 휴무일 한 건이 [from, to] 에 걸쳐 가질 수 있는 날짜 후보 — 매년은 걸친 각 해의 같은 월·일, 일회는 그 날짜. 기간 판정은 호출부가 한다. */
