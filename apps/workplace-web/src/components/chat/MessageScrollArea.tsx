@@ -126,12 +126,19 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
         stickRef.resync()
         saveDistance()
       },
+      // WP-3214: 내용이 영역을 못 채우는가. 높이 0(숨은 컬럼)은 못 채운 게 아니라 잴 수 없는 것이라 false —
+      // true 가 되면 나눠 그리기가 전부를 한 번에 그려 버린다.
+      underfilled: (node?: Element | null) => {
+        // 영역 ref 가 아직 안 붙었으면(영역과 같은 커밋에 목록이 마운트) 넘겨받은 노드의 조상에서 영역을 찾는다.
+        const el = stickRef.current ?? node?.closest('[data-message-scroll-area]') ?? null
+        return !!el && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight
+      },
     }),
     [stickRef, saveDistance],
   )
 
   return (
-    <div ref={setRefs} className="min-h-0 flex-1 overflow-y-auto" data-testid="message-scroll-area">
+    <div ref={setRefs} className="min-h-0 flex-1 overflow-y-auto" data-testid="message-scroll-area" data-message-scroll-area>
       {older && (
         // 이전 메시지 로더 — 공용 무한 스크롤 푸터(WP-182)를 위쪽에 둔다. 앞 페이지가 있는 동안 늘 같은 높이(h-10)로 마운트해
         // 받는 중 문구가 생기고 사라져도 화면이 들썩이지 않는다. 다음 페이지 실패 시 자동 로드는 멈추고 「다시 시도」 버튼이 보인다.
