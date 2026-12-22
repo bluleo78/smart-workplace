@@ -40,7 +40,8 @@ describe('Textarea 초점 링(WP-3227)', () => {
     const textarea = tokens('메모')
     expect(textarea).toContain('aria-invalid:border-destructive')
     expect(textarea).toContain('aria-invalid:ring-destructive')
-    expect(textarea.filter((c) => /^aria-invalid:ring-.+\/\d/.test(c))).toEqual([])
+    // dark:aria-invalid:… 같은 접두 변형·사이 변형·임의 값 알파(/[0.2]·/(--a))도 잡는다(WP-3237 리뷰 후속).
+    expect(textarea.filter((c) => /(?:^|:)aria-invalid:(?:[\w-]+:)*ring-.+\/(?:\d|\[|\()/.test(c))).toEqual([])
   })
 
   it('호출부의 링 굵기 지정이 기본 굵기를 대신한다', () => {

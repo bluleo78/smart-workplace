@@ -31,8 +31,8 @@ const SELF = fileURLToPath(import.meta.url)
 const FORBIDDEN = [
   /ring-(?:ring|sidebar-ring)\/(?:\d|\[|\()/,
   /focus(?:-visible|-within)?:ring-destructive\//,
-  // 오류(aria-invalid) 링 — aria-invalid:·aria-[invalid=true]: 변형 뒤 어떤 색 토큰이든 알파 접미사 금지(WP-3237)
-  /aria-(?:invalid|\[invalid[^\]]*\]):ring-[\w-]+\/\d/,
+  // 오류(aria-invalid) 링 — aria-invalid:·aria-[invalid=true]: 변형 뒤(사이에 focus-visible:·dark: 같은 변형이 겹쳐도) 어떤 색 토큰이든 알파(/숫자·/[...]·/(--변수)) 금지(WP-3237)
+  /aria-(?:invalid|\[invalid[^\]]*\]):(?:[\w-]+:)*ring-[\w-]+\/(?:\d|\[|\()/,
 ]
 
 /** src 아래 .ts·.tsx·.css 파일 경로를 모은다(자기 파일·테스트 파일 제외 — 테스트는 금지 문자열을 예시로 담을 수 있다). */
