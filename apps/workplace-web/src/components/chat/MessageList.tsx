@@ -30,6 +30,7 @@ import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
 import { useCloseSheetWhenUnopenable, useMessageSheet } from '@/hooks/useMessageSheet'
 import { useProgressiveRows } from '@/hooks/useProgressiveRows'
+import { useRovingMessageRows } from '@/hooks/useRovingMessageRows'
 import { type ToolbarRowProps, useToolbarReveal } from '@/hooks/useToolbarReveal'
 import { CATCHUP_TOP_ANCHOR_ID } from '@/lib/chatEntryAnchor'
 import { deleteMessageWithUndo } from '@/lib/deleteWithUndo'
@@ -171,6 +172,8 @@ function useLatestRef<T>(latest: T) {
 interface MessageListProps {
   messages: MessageResponse[]
   channelId: number
+  // 키보드 초점 행의 기억을 버리는 기준(WP-3165) — 생략하면 channelId. 같은 목록이 다른 스레드로 재사용되는 스레드 패널이 부모 id 를 준다.
+  rovingKey?: number
   currentUserId: number
   // @멘션 후보(인라인 수정 에디터의 RichInput 용). 멘션 칩 표시는 본문에 이미 포함.
   members: MentionCandidate[]
@@ -207,7 +210,7 @@ interface MessageListProps {
   listLabel?: string
 }
 
-export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete, listLabel = '메시지 목록' }: MessageListProps) {
+export function MessageList({ messages, channelId, rovingKey, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete, listLabel = '메시지 목록' }: MessageListProps) {
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
   const ordered = useMemo(() => [...messages].reverse(), [messages])
   // WP-2550: progressive 면 선택한 방향의 hidden 행은 아직 마운트하지 않는다. 다른 경로는 계속 전체 ordered 를 쓴다.
@@ -305,7 +308,16 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
 
   const startDelete = (m: MessageResponse) => deleteMessageWithUndo(() => remove.mutate(m.id))
   // 키보드로 지운 메시지가 「(삭제됨)」으로 다시 그려지며 삭제 버튼이 사라져 포커스가 body 로 빠졌다 — 그 메시지 행으로 잇는다(WP-832).
-  const listRef = useListFocusRescue(ordered)
+  const rescueRef = useListFocusRescue(ordered)
+  // 목록은 Tab 정지점 하나(WP-3165) — 방향키로 행을 옮긴다. 터치 셸은 tabindex 를 건드리지 않는다.
+  const rovingRef = useRovingMessageRows({ enabled: !touchShell, resetKey: rovingKey ?? channelId })
+  const listRef = useCallback(
+    (node: HTMLElement | null) => {
+      rescueRef(node)
+      rovingRef(node)
+    },
+    [rescueRef, rovingRef],
+  )
   const toggle = (m: MessageResponse, emoji: string) => toggleReaction.mutate({ message: m, emoji })
 
   // 메시지 링크 대상(WP-1236) — 대화를 받았을 때만. 툴바 ⋯·우클릭(MessageRow)과 시트가 같은 대상을 쓴다.
@@ -377,7 +389,8 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     <ChatAttachmentViewerHost historyKey={TEAM_CHAT_PREVIEW_KEY} resolve={resolveAttachment} ready={ready}>
       {/* 모바일(lg 미만)은 좌우 여백을 줄여 말풍선·본문 폭을 확보한다(L1).
           터치 셸이면 길게 누르기를 목록 하나가 위임으로 받는다(행은 data-message-id 만 단다). 아니면 핸들러 없음. */}
-      {/* WP-3164: 메시지가 있을 때만 이름 있는 목록으로 읽힌다 — 빈 상태 안내가 빈 목록으로 읽히지 않게. 직계 자식(행·날짜선·미읽음선·캐치업)은 모두 listitem. */}
+      {/* WP-3164: 메시지가 있을 때만 이름 있는 목록으로 읽힌다 — 빈 상태 안내가 빈 목록으로 읽히지 않게. 직계 자식(행·날짜선·미읽음선·캐치업)은 모두 listitem.
+          WP-3165 의 키보드 이동(행 사이 방향키)도 이 목록에 붙는다 — 이동 대상은 [data-message-id] 행만이라 구분선 항목은 건너뛴다. */}
       <div
         ref={listRef}
         className="flex flex-col gap-2 p-4 max-lg:px-3"

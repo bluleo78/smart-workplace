@@ -135,6 +135,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           // 답글 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(WP-279).
           ready={data !== undefined}
           channelId={channelId}
+          // 패널은 key 없이 재사용된다 — 스레드를 바꾸면 초점 행 기억을 버린다(WP-3165).
+          rovingKey={parent.id}
           currentUserId={me.id}
           linkDm={isDm}
           members={members}
