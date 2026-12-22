@@ -336,3 +336,11 @@
 .timeline-gantt-root .wxi-menu-left::before {
   --wxi-glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m15 18-6-6 6-6'/></svg>");
 }
+
+/* 키보드로 옮겨 다니는 표 셀·열 이름의 포커스 표시(WP-3152) — 안쪽에 그려 셀·스크롤 영역에 잘리지 않게 한다.
+   SVAR 의 `.wx-cell.wx-해시[tabindex="0"]:focus`(1px) 를 이기려고 선택자를 더 구체적으로 둔다. */
+.timeline-gantt-root .wx-cell[role='gridcell'][tabindex]:focus-visible,
+.timeline-gantt-root [role='columnheader'][tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
