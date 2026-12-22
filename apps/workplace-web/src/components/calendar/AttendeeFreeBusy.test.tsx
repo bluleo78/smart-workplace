@@ -366,3 +366,54 @@ test('패널을 펼친 채 1분 타이머가 돌면 지난 칩이 사라지고 �
   expect(screen.getByRole('button', { name: '09:00 시작으로' })).toBeDisabled()
   spy.mockRestore()
 })
+
+/** 6/11 10:00–11:00 이서연 바쁨 한 건 응답 — 아래 두 테스트가 같이 쓴다 */
+const seoyeonBusy = () =>
+  HttpResponse.json({ users: [{ userId: 2, username: 'seoyeon', name: '이서연', busy: [{ start: iso(11, 10), end: iso(11, 11), kind: 'BUSY' }] }] })
+
+test('공휴일·회사 휴무일 조회가 끝나기 전엔 추천 칩을 그리지 않고, 끝나면 쉬는 날을 뺀 칩이 나온다', async () => {
+  // 회사 휴무일 응답을 붙잡아 두어 「바쁨은 왔지만 쉬는 날은 아직」인 순간을 만든다(WP-3171 리뷰 후속)
+  let release!: () => void
+  const gate = new Promise<void>((r) => {
+    release = r
+  })
+  const handlers = [
+    http.get(`${API}/calendar/free-busy`, seoyeonBusy),
+    http.get(`${API}/calendar/company-holidays`, async () => {
+      await gate
+      return HttpResponse.json([{ id: 1, date: '2026-06-11', name: '창립일' }])
+    }),
+    http.get(`${API}/calendar/holidays`, () => HttpResponse.json([])),
+  ]
+  const { user } = show(PEOPLE, {}, handlers)
+  await user.click(await screen.findByTestId('calendar-freebusy-toggle'))
+  expect(screen.getByTestId('calendar-freebusy-panel')).toBeInTheDocument()
+  expect(screen.queryByTestId('calendar-freebusy-suggestions')).toBeNull()
+  release()
+  const chips = await screen.findByTestId('calendar-freebusy-suggestions')
+  // 6/11 은 회사 휴무일이라 그날 칩은 없고 다음 평일 칩이 나온다
+  expect(within(chips).queryByRole('button', { name: /6월 11일/ })).toBeNull()
+  expect(within(chips).getAllByRole('button').length).toBeGreaterThan(0)
+})
+
+test('이미 보이던 바쁨은 다시 받기가 실패해도 오류 줄로 바뀌지 않는다', async () => {
+  let failing = false
+  let failures = 0
+  const handlers = [
+    http.get(`${API}/calendar/free-busy`, () => {
+      if (!failing) return seoyeonBusy()
+      failures += 1
+      return HttpResponse.json({ message: '오류' }, { status: 500 })
+    }),
+    http.get(`${API}/calendar/company-holidays`, () => HttpResponse.json([])),
+    http.get(`${API}/calendar/holidays`, () => HttpResponse.json([])),
+  ]
+  const { queryClient } = show(PEOPLE, {}, handlers)
+  expect(await screen.findByTestId('calendar-freebusy-toggle')).toHaveTextContent('이서연 바쁨 · 1/2명 가능')
+  // 다른 사람의 일정 변경으로 무효화돼 다시 받다 실패한 상황 — 훅의 한 번 다시 시도(retry: 1)까지 두 번 실패한 뒤를 본다
+  failing = true
+  await act(() => queryClient.refetchQueries())
+  expect(failures).toBe(2)
+  expect(screen.queryByText('빈 시간을 불러오지 못했습니다')).toBeNull()
+  expect(screen.getByTestId('calendar-freebusy-toggle')).toHaveTextContent('이서연 바쁨 · 1/2명 가능')
+})

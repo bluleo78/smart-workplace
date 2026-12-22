@@ -8,7 +8,7 @@ import { type BusySlot, type FreeBusyPerson, freeBusyWindowEnd, type PersonBusy,
 import { formatDateKey } from '@/lib/formatters'
 
 import { calendarKeys } from './calendarKeys'
-import { useHolidays } from './useHolidays'
+import { holidaysQueryOptions } from './useHolidays'
 
 /** 서버 FreeBusyService.MAX_USERS — 한 요청에 담을 수 있는 사람 수 */
 const MAX_USERS_PER_REQUEST = 30
@@ -72,7 +72,9 @@ export function useAttendeeFreeBusy({ targets, selfId, day, end, excludeEventId,
     retry: 1,
   })
 
-  const publicHolidays = useHolidays(fromKey, toKey, { enabled: active && expanded })
+  // 공휴일은 앞 범위 맵을 placeholder 로 쓰지 않는다 — 날짜를 바꾼 직후 옛 범위 맵으로 추천 칩을 그리면 새 범위의 공휴일이 빠진다(WP-3171 리뷰 후속)
+  // 회사 휴무일처럼 다시 시도하지 않는다 — 실패를 끝난 것으로 보고 칩을 곧바로 보이게(다시 시도 동안 칩이 숨지 않게)
+  const publicHolidays = useQuery({ ...holidaysQueryOptions(fromKey, toKey), enabled: active && expanded, retry: false })
   const company = useQuery({
     queryKey: calendarKeys.companyHolidayDays(fromKey, toKey),
     queryFn: () => companyHolidaysApi.listDays(fromKey, toKey),
@@ -81,11 +83,15 @@ export function useAttendeeFreeBusy({ targets, selfId, day, end, excludeEventId,
     retry: false,
   })
 
+  // 쉬는 날 — 두 조회(공휴일·회사 휴무일)가 이 범위로 끝나기 전엔 null 이고, 화면은 그동안 추천 칩을 그리지 않는다(빈 집합이면 쉬는 날을 추천하므로).
+  // 실패도 끝난 것으로 본다(실패는 빈 집합 — 추천만 덜 정확할 뿐 칩을 영영 막지 않게).
+  const restDaysSettled = expanded && !publicHolidays.isPending && !company.isPending
   const restDays = useMemo(() => {
-    const set = new Set<string>(publicHolidays.keys())
+    if (!restDaysSettled) return null
+    const set = new Set<string>(publicHolidays.data?.keys() ?? [])
     for (const h of company.data ?? []) set.add(h.date)
     return set
-  }, [publicHolidays, company.data])
+  }, [restDaysSettled, publicHolidays.data, company.data])
 
   // 응답을 targets 순서로 맞춘다 — 응답에 없는 사람은 바쁨 없음으로 본다.
   // 이름·순서가 바뀌어도 따라가도록 targets 자체를 의존성으로 둔다(호출처가 targets 를 메모해 넘긴다).

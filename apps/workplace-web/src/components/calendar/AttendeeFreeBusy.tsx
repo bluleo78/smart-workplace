@@ -75,7 +75,8 @@ function useFreeBusyView(
   startMs: number,
   endMs: number,
   durationMinutes: number,
-  restDays: Set<string>,
+  /** 쉬는 날 — 아직 조회 중이면 null 이고, 그동안은 추천 칩을 만들지 않는다(쉬는 날을 추천하지 않게) */
+  restDays: Set<string> | null,
   nowMinute: number,
 ) {
   return useMemo(() => {
@@ -83,7 +84,7 @@ function useFreeBusyView(
     const day = new Date(startMs)
     return {
       cells: dayCells(busy, day, self).map((c) => ({ ...c, selected: c.start.getTime() < endMs && c.end.getTime() > startMs })),
-      suggestions: suggestStarts(busy, { day, durationMinutes, restDays, now: new Date(nowMinute * 60_000), currentStart: day, self }),
+      suggestions: restDays ? suggestStarts(busy, { day, durationMinutes, restDays, now: new Date(nowMinute * 60_000), currentStart: day, self }) : [],
       busyTexts: busy.map((p) => busyText(p, day)),
     }
   }, [busy, self, expanded, startMs, endMs, durationMinutes, restDays, nowMinute])
@@ -128,7 +129,9 @@ export function AttendeeFreeBusy({ people, start, end, excludeEventId, selfId, o
 
   if (people.length === 0 || !valid) return null
 
-  if (isError) {
+  // 오류 줄은 보일 데이터가 없을 때만 — 실시간 무효화로 다시 받다 실패해도 이미 보이던 바쁨은 그대로 둔다(WP-3171 리뷰 후속).
+  // 새 날의 조회가 실패하면 placeholder 가 걷혀 busy 가 비므로 이 줄이 보인다(TanStack Query 는 대기 중에만 placeholder 를 쓴다)
+  if (isError && !busy) {
     return (
       <div data-testid="calendar-freebusy-error" className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
         <span>빈 시간을 불러오지 못했습니다</span>
