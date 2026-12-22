@@ -61,6 +61,86 @@ export function extractUrls(text: string): string[] {
   return [...out];
 }
 
+/**
+ * WebSearch 결과에서 검색 결과 주소만 뽑아 정규화한다 — SDK WebSearchOutput 의 results[].content[].url(옛 모양 results[].url 도 받는다).
+ * 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는 모으지 않는다 — 그 주소까지 허용하면 프롬프트 주입이 업무 자료를
+ * 쿼리에 실은 주소를 글에 심어 내보낼 수 있다(WP-3187 리뷰 후속).
+ */
+export function searchResultUrls(response: unknown): string[] {
+  const out = new Set<string>();
+  const results = (parseToolResponse(response) as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return [];
+  for (const r of results) {
+    // 문자열 항목은 모델 해설 글이라 urlOf 가 건너뛴다.
+    const content = (r as { content?: unknown } | null)?.content;
+    for (const item of [r, ...(Array.isArray(content) ? content : [])]) {
+      const n = urlOf(item);
+      if (n) out.add(n);
+    }
+  }
+  return [...out];
+}
+
+/** 객체의 url 필드를 정규화해 준다. 객체가 아니거나 url 이 문자열이 아니면 null. */
+function urlOf(x: unknown): string | null {
+  const u = x && typeof x === 'object' ? (x as { url?: unknown }).url : undefined;
+  return typeof u === 'string' ? normalizeUrl(u) : null;
+}
+
+// WebFetch 리다이렉트 안내의 줄 — Claude Code 가 다른 호스트로 옮긴 페이지를 따라가지 않고 돌려주는 글이다.
+// 목적지 줄은 버전에 따라 「Redirect URL: <주소>」 또는 「Redirect URL (from the server's Location header …): <주소>」다.
+const REDIRECT_HEAD = 'REDIRECT DETECTED:';
+const REDIRECT_ORIGINAL = /^[ \t]*Original URL: (\S+)[ \t]*$/gm;
+const REDIRECT_TARGET = /^[ \t]*Redirect URL(?: \([^)\n]*\))?: (\S+)[ \t]*$/gm;
+
+/**
+ * WebFetch 결과가 리다이렉트 안내면 그 목적지 주소 하나를, 아니면 null 을 준다(WP-3187 리뷰 후속).
+ * 페이지 글이 안내 문구를 흉내 내 주소를 심지 못하게 정확한 모양만 받는다 — 응답 code 가 3xx(정상 페이지는 200 이라 요약 글이
+ * 안내를 흉내 내도 걸러진다), result 가 안내 머리로 시작, Original URL·Redirect URL 줄이 하나씩, Original URL 이 이번에 읽으려던 주소와 같은 사이트.
+ * 같은 사이트는 호스트가 같거나 www. 만 다른 것이다 — 도구가 http→https 올림·같은 호스트·www 리다이렉트를 먼저 따라간 뒤 그 주소를
+ * Original URL 로 적을 수 있어서다(경로·스킴까지 같기를 바라면 정상 리다이렉트를 못 따라간다).
+ */
+export function redirectTargetUrl(response: unknown, requestedUrl: unknown): string | null {
+  const obj = parseToolResponse(response);
+  if (!obj || typeof requestedUrl !== 'string') return null;
+  const { code, result } = obj as { code?: unknown; result?: unknown };
+  if (typeof code !== 'number' || code < 300 || code > 399) return null;
+  if (typeof result !== 'string' || !result.startsWith(REDIRECT_HEAD)) return null;
+  const originals = [...result.matchAll(REDIRECT_ORIGINAL)];
+  const targets = [...result.matchAll(REDIRECT_TARGET)];
+  if (originals.length !== 1 || targets.length !== 1) return null;
+  if (!sameSite(originals[0]![1]!, requestedUrl)) return null;
+  return normalizeUrl(targets[0]![1]!);
+}
+
+/** 주소의 사이트 호스트 — 소문자, 앞의 www. 를 뗀다. 파싱하지 못하면 null. */
+function siteHost(u: string): string | null {
+  try {
+    return new URL(u).hostname.replace(/^www\./, ''); // URL 이 호스트를 소문자로 맞춘다.
+  } catch {
+    return null;
+  }
+}
+
+/** 두 주소의 호스트가 같거나 앞의 www. 만 다른가. 파싱하지 못하면 거짓. */
+function sameSite(a: string, b: string): boolean {
+  const h = siteHost(a);
+  return h !== null && h === siteHost(b);
+}
+
+/** 도구 결과가 JSON 문자열로 올 때도 객체로 읽는다(버전에 따라 직렬화돼 올 수 있다). 객체가 아니면 null. */
+function parseToolResponse(response: unknown): object | null {
+  if (typeof response === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(response);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return response && typeof response === 'object' ? response : null;
+}
+
 /** 이름 → 주소 목록 조회 함수(기본은 시스템 DNS). */
 export type LookupAll = (host: string) => Promise<{ address: string; family: number }[]>;
 
@@ -81,15 +161,15 @@ export function worksOwnHosts(env: NodeJS.ProcessEnv = process.env): string[] {
   return hosts;
 }
 
-/**
- * IPv4 점 표기가 막는 대역인가. 기획안 대역에 더해 공인이 아닌 특수 대역(192.0.0/24 IETF·192.0.2/24·198.51.100/24·203.0.113/24 문서용·
- * 198.18/15 벤치마크 — 클라우드 내부에서 쓰이기도 한다)도 막는다(WP-3187 코드 리뷰).
- */
 /** IPv6 의 16비트 두 묶음(hi·lo)을 점 표기 IPv4 로 바꾼다 — 사상·6to4 주소 안의 IPv4 판정용. */
 function v4From(hi: number, lo: number): string {
   return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }
 
+/**
+ * IPv4 점 표기가 막는 대역인가. 기획안 대역에 더해 공인이 아닌 특수 대역(192.0.0/24 IETF·192.0.2/24·198.51.100/24·203.0.113/24 문서용·
+ * 198.18/15 벤치마크 — 클라우드 내부에서 쓰이기도 한다)도 막는다(WP-3187 코드 리뷰).
+ */
 function isBlockedV4(ip: string): boolean {
   const [a, b, c] = ip.split('.').map(Number) as [number, number, number];
   return (

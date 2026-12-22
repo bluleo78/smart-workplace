@@ -9,6 +9,8 @@ import {
   checkWebFetchUrl,
   extractUrls,
   normalizeUrl,
+  redirectTargetUrl,
+  searchResultUrls,
   WEB_FETCH_BLOCKED_REASON,
   WEB_FETCH_PORT_REASON,
   WEB_FETCH_UNSEEN_REASON,
@@ -50,9 +52,10 @@ export interface SdkRunInput {
 // WP-3187: WebFetch 훅 — 두 가지를 막는다.
 // ① 사내 주소: 모델이 적은 URL 이 사설 IP·메타데이터·Works 자신이면 거절한다.
 // ② 이 실행에서 나오지 않은 주소: 프롬프트 주입(검색 결과·페이지 글)으로 업무 자료를 공개 URL 쿼리에 실어 내보내는 것을 막는다.
-//    사용자가 쓴 글(seedText — 요청·이전 대화)과 WebSearch 결과(PostToolUse)에 나온 주소만 실행별 Set 에 모아 그 주소만 읽게 한다.
-//    WebFetch 결과는 페이지 글(공격자가 쓸 수 있다)이라 모으지 않고, 리다이렉트 안내(REDIRECT DETECTED)일 때만 그 안의 목적지 주소를 모은다
-//    — 다른 호스트로 옮긴 페이지를 이어서 읽게(사내 주소 판정은 그대로 받는다).
+//    사용자가 쓴 글(seedText — 요청·이전 대화의 사용자 줄·앞 답의 「웹 출처」 링크)과 WebSearch 결과 주소(results 의 url 필드만 —
+//    스니펫 글 속 주소는 아니다)만 실행별 Set 에 모아 그 주소만 읽게 한다. WebFetch 결과는 페이지 글(공격자가 쓸 수 있다)이라 모으지 않고,
+//    정확한 리다이렉트 안내(3xx·원래 주소 일치)일 때만 그 목적지 주소 하나를 모은다 — 다른 호스트로 옮긴 페이지를 이어서 읽게
+//    (사내 주소 판정은 그대로 받는다). 리뷰 후속: 문자열 통째 긁기는 페이지·스니펫 글로 우회됐다.
 // Claude 는 permissionMode 가 bypassPermissions 라 canUseTool 이 불리지 않으므로 훅으로 막는다.
 // 로그에는 호스트만 남기고 전체 URL(쿼리·사용자 정보 포함 가능)은 남기지 않는다.
 export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetchUrl = checkWebFetchUrl): Options['hooks'] {
@@ -72,12 +75,11 @@ export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetch
       return null; // 파싱 실패 — 호스트 없이 남긴다.
     }
   };
-  // 도구 결과에 나온 주소를 Set 에 더한다(결과 모양이 도구·버전마다 달라 JSON 문자열에서 통째로 찾는다).
-  // onlyRedirect 면 리다이렉트 안내일 때만 모은다(WebFetch — 일반 페이지 글의 링크는 공격자가 고를 수 있다).
-  const collect = (onlyRedirect: boolean) => async (input: unknown) => {
-    const text = JSON.stringify((input as { tool_response?: unknown }).tool_response) ?? '';
-    if (onlyRedirect && !text.includes('REDIRECT DETECTED')) return {};
-    for (const u of extractUrls(text)) seen.add(u);
+  // 도구 결과에서 extract 가 고른 주소만 Set 에 더한다 — WebSearch 는 검색 결과 주소 필드만, WebFetch 는 리다이렉트 목적지 하나만
+  // (일반 페이지 글의 링크는 공격자가 고를 수 있다).
+  type PostInput = { tool_response?: unknown; tool_input?: { url?: unknown } };
+  const collect = (extract: (i: PostInput) => (string | null)[]) => async (input: unknown) => {
+    for (const u of extract(input as PostInput)) if (u) seen.add(u);
     return {};
   };
   return {
@@ -112,8 +114,8 @@ export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetch
       },
     ],
     PostToolUse: [
-      { matcher: 'WebSearch', timeout: 10, hooks: [collect(false)] },
-      { matcher: 'WebFetch', timeout: 10, hooks: [collect(true)] },
+      { matcher: 'WebSearch', timeout: 10, hooks: [collect((i) => searchResultUrls(i.tool_response))] },
+      { matcher: 'WebFetch', timeout: 10, hooks: [collect((i) => [redirectTargetUrl(i.tool_response, i.tool_input?.url)])] },
     ],
   };
 }
