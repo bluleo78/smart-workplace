@@ -824,7 +824,12 @@ $runner_items"
 #    플러그인 명령(install 등)도 이 파일을 고치므로 2번 뒤에 쓴다.
 #    추론 강도(WP-1542)는 설정 칸 effort 를 effortLevel 로 적는다. Claude Code 는 low·medium·high·xhigh·max 다섯 값만 받고 그 밖은 거부하므로 그 값만 통과시킨다.
 #    effort 키가 아예 없는 옛 에이전트는 설정 화면이 보여 주는 기본(high)과 동작을 맞추려 high. 키는 있는데 비었거나 다섯 값이 아니면 effortLevel 을 빼고
-#    경고 한 줄만 남긴다(값 원문은 로그에 싣지 않는다). 모델별 맞춤은 하지 않는다 — 지원 안 하는 강도는 Claude Code 가 알아서 낮춘다.
+#    경고 한 줄만 남긴다(값 원문은 로그에 싣지 않는다). 지원 안 하는 강도는 Claude Code 가 알아서 낮춘다.
+#    2.1.355 실측: 최상위 effortLevel 은 무시되고(low·high·xhigh 모두 medium 으로 시작) modelSettings.<모델>.effortLevel 만 먹는다 — 키가 별칭(opus)이든
+#    정식 이름(claude-opus-5-6)이든 적용된다. 그래서 모델(config.model)이 있으면 그 값을 키로 modelSettings 에도 같은 강도를 적고, 최상위는 옛 버전 호환으로 둔다.
+#    모델이 없으면 어느 모델 칸에 적을지 몰라 modelSettings 를 두지 않는다(세션 env CLAUDE_CODE_EFFORT_LEVEL 은 2.1.355 도 따른다).
+#    max 는 modelSettings 에도 적지 않는다 — 2.1.355 실측에서 modelSettings.opus.effortLevel=max 는 무시되고 medium 으로 시작했다(최상위처럼
+#    세션 전용 값). max 는 아래 CLAUDE_CODE_EFFORT_LEVEL 이 맡는다. 접미사 붙은 키(opus[1m]·claude-opus-5-6[1m])는 적용됨을 실측했다.
 #    Code Mode(실험, WP-1960)는 env 블록의 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 로 켠다 — 모델이 REPL 코드로 여러 도구를 한 턴에 묶어 불러
 #    같은 과제에서 API 시간·비용이 줄었다(WP-1879 벤치). 대화형 칸은 이 파일의 env 만으로 켜져 셸에는 내보내지 않는다(실측) — 셸 env 만 있는
 #    헤드리스 `claude -p` 는 Code Mode 를 거부하고 경고를 내므로 칸 밖 호출에 새지 않게. 모델(Opus 5.5 미만)·계정 게이트 등 조건이 안 맞으면
@@ -852,8 +857,10 @@ write_settings() {
   fi
   out=$(jq -n --slurpfile c "$CONFIG" --arg mk "$MARKETPLACE_URL" --arg mcp "${GENIA_WORKS_MCP_URL:-}" --arg effort "$effort" '
       $c[0] as $c
-      | (if (($c.config.model // "") | tostring) != "" then { model: $c.config.model } else {} end)
+      | (($c.config.model // "") | tostring) as $model
+      | (if $model != "" then { model: $c.config.model } else {} end)
       + (if $effort != "" then { effortLevel: $effort } else {} end)
+      + (if $effort != "" and $effort != "max" and $model != "" then { modelSettings: { ($model): { effortLevel: $effort } } } else {} end)
       + { enabledPlugins: ((($c.plugins // []) | map({ key: "\(.name)@\(.marketplace)", value: true }) | from_entries)
                            + { "genia-works@genia-works": true }) }
       + { extraKnownMarketplaces: {
@@ -867,8 +874,10 @@ write_settings() {
 }
 
 # 4. ~/.claude.json — 첫 실행 창(온보딩·bypass 확인·폴더 신뢰)이 사람 없는 칸을 막지 않게. 키 이름은 DH-VM 의 것 그대로.
-#    claude 가 적은 다른 값은 둔다. 폴더 신뢰는 git 저장소 루트 기준이다(2.1.330 실측) — 상위 AI 폴더 신뢰는 그 아래 git 저장소 폴더에 미치지 않으므로 저장소 폴더도 따로 적는다.
-#    Code Mode 확인 창(WP-1960): 두 플래그가 없으면 대화형 칸이 「Code Mode (experimental)」 opt-in 창에서 멈춘다(2.1.330 실측). 키 이름 끝의
+#    claude 가 적은 다른 값은 둔다. 폴더 신뢰는 git 저장소 루트 기준이다(2.1.330 실측, 2.1.355 에서도 같음) — 상위 AI 폴더 신뢰는 그 아래 git 저장소 폴더에 미치지 않으므로 저장소 폴더도 따로 적는다.
+#    Code Mode 확인 창(WP-1960): 두 플래그가 없으면 대화형 칸이 「Code Mode (experimental)」 opt-in 창에서 멈춘다(2.1.330 실측, 2.1.355 실측에서도 두 플래그만 적어 두면 창 없이 Code Mode 가 켜진다).
+#    bypassPermissionsModeAccepted 는 2.1.355 가 스스로 지운다(bypass 확인 창은 settings 의 skipDangerousModePermissionPrompt 로 안 뜬다 — 2.1.355 실측). 그래서
+#    「이미 다 적혔나」 판정에서는 뺀다 — 넣으면 부팅·칸 띄우기마다 잠그고 다시 쓴다. 고칠 때는 옛 버전 호환으로 그대로 적는다. 키 이름 끝의
 #    V1 은 Claude Code 가 안내문을 바꾸면 올라갈 수 있다 — CLAUDE_CODE_VERSION 을 올릴 때 tmux 로 칸이 창 없이 뜨는지 다시 본다(README).
 # ~/.claude.json 잠금(WP-2725) — Claude Code(proper-lockfile)와 같은 규약: 잠금 폴더를 mkdir 로 잡고, 10초 넘게 안 만져진 폴더는 죽은 쪽이 남긴 것으로 보고 넘겨받는다.
 #    gw-lib 의 gw_dir_lock 을 쓰지 않는 까닭: 그것은 잠금 폴더 안에 owner 파일을 두고 pid 로 낡음을 보는데, 이 잠금은 claude 와 함께 쓰는 빈 폴더라
@@ -920,7 +929,7 @@ mark_trust() {
   local f cur out _mt_done _mt_set _mt_rc
   f="$HOME/.claude.json"
   # 두 곳(이미 적혔는지 판정·고치기)이 같은 키 목록을 쓰게 한 번만 적는다.
-  _mt_done='type == "object" and (.hasCompletedOnboarding == true and .bypassPermissionsModeAccepted == true
+  _mt_done='type == "object" and (.hasCompletedOnboarding == true
          and .codeModeCaveatsAcceptedV1 == true and .codeModeAutoModeCaveatAcceptedV1 == true)
          and (. as $c | all($ARGS.positional[]; . as $p | $c.projects[$p].hasTrustDialogAccepted == true))'
   _mt_set='.hasCompletedOnboarding = true | .bypassPermissionsModeAccepted = true
