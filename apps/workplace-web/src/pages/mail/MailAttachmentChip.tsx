@@ -18,9 +18,9 @@ const ITEM_CLASS: Record<ChipVariant, string> = {
   compact: 'max-w-[14rem] shrink-0',
 }
 
-// 칩 모양 — 테두리가 바뀌는 hover 로 누를 수 있음을 알린다. 포커스 링은 공용 Button 과 같은 토큰(border-ring + ring-ring/50 3px).
+// 칩 모양 — 테두리가 바뀌는 hover 로 누를 수 있음을 알린다. 포커스 링은 공용 Button 과 같은 토큰(border-ring + ring-ring 3px).
 const BASE_CLASS =
-  'flex max-w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border bg-muted px-2 py-1 text-left text-xs outline-none transition-colors hover:border-foreground/30 hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50'
+  'flex max-w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border bg-muted px-2 py-1 text-left text-xs outline-none transition-colors hover:border-foreground/30 hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring'
 
 // 데스크톱 칩은 26px 높이로 보이고, 누르는 영역만 위아래 4px 씩 넓혀 최소 32px 를 채운다(옆 「+n개」 단추와 같다).
 // 줄 사이가 gap-2(8px)라 펼쳐 여러 줄이 돼도 이웃 줄과 겹치지 않는다.

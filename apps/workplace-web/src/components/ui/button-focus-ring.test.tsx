@@ -28,7 +28,7 @@ describe("Button 초점 링 대비", () => {
   it("destructive 변형은 초점 링을 destructive 불투명 색으로 한 번만 지정한다", () => {
     const t = tokens("destructive")
     expect(t.filter((c) => c === "focus-visible:ring-destructive")).toHaveLength(1)
-    expect(t.some((c) => c.startsWith("focus-visible:ring-destructive/"))).toBe(false)
+    expect(t.some((c) => /^focus-visible:ring-destructive\//.test(c))).toBe(false)
   })
 
   it.each(["default", "destructive"] as const)(

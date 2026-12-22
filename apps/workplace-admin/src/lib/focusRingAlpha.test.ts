@@ -1,25 +1,51 @@
-// src/lib/focusRingAlpha.test.ts
-// 단독 초점 링 알파 금지 회귀 테스트(WP-3186).
-// 왜: 단독 링(같은 줄에 border-ring 테두리 초점이 없는 곳)에 ring-ring/40·/50 처럼 알파를 얹으면
-// 링이 배경과 섞여 대비가 3:1 아래로 떨어진다(WCAG 2.4.11·1.4.11). 단독 링은 알파 없이 ring-ring 을 쓴다.
-// 같은 줄에 border-ring 이 있는 덧댐 링(입력 칸 테두리 + 옅은 링)은 테두리가 대비를 맡으므로 대상이 아니다.
-// 스캔은 src 아래 .ts · .tsx(테스트 파일 제외)를 줄 단위로 본다. 이 앱은 node 타입이 없어 import.meta.glob(?raw)로 읽는다.
+/**
+ * 포커스 링 색에 알파를 얹지 않도록 고정한다(WP-3186·WP-3205).
+ *
+ * 링에 알파를 얹으면 배경과 섞여 대비가 2:1 대로 떨어져 WCAG SC 1.4.11(3:1)에 미달한다.
+ * 그래서 src 아래 소스에 ring-ring·ring-sidebar-ring 의 알파 표기(/<숫자>·/[...]·/(--변수))와
+ * 포커스 링 destructive 색의 알파가 다시 들어오면 실패시킨다. 입력 오류(aria-invalid) 링의 알파는 대상이 아니다.
+ */
 import { describe, expect, it } from 'vitest'
 
-const sources = import.meta.glob(['/src/**/*.{ts,tsx}', '!/src/**/*.test.{ts,tsx}'], {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>
+/** 이 테스트가 쓰는 node 내장 모듈의 최소 모양 — 앱 tsconfig 는 브라우저용(vite/client)이라 node 타입을 들이지 않는다(outlineRingAlpha.test 와 같은 방식). */
+type NodeFs = {
+  readFileSync(path: string, encoding: 'utf8'): string
+  readdirSync(path: string, options: { recursive: true; encoding: 'utf8' }): string[]
+}
+type NodePath = { join(...parts: string[]): string }
+type NodeUrl = { fileURLToPath(url: URL | string): string }
 
-describe('단독 초점 링 알파(WP-3186)', () => {
-  it('단독 초점 링은 링 색에 알파를 얹지 않는다(WP-3186)', () => {
-    expect(Object.keys(sources).length).toBeGreaterThan(50)
-    const offenders = Object.entries(sources).flatMap(([file, text]) =>
-      text
+/** node 내장 모듈을 타입 없이 불러온다(변수 이름으로 넘겨 tsc 가 node 타입을 찾지 않게). */
+async function nodeBuiltin<T>(name: string): Promise<T> {
+  return (await import(/* @vite-ignore */ name)) as T
+}
+
+const { readdirSync, readFileSync } = await nodeBuiltin<NodeFs>('node:fs')
+const { join } = await nodeBuiltin<NodePath>('node:path')
+const { fileURLToPath } = await nodeBuiltin<NodeUrl>('node:url')
+
+const SRC_DIR = fileURLToPath(new URL('..', import.meta.url))
+const SELF = fileURLToPath(import.meta.url)
+// 금지 패턴 — 이 파일 자신도 문자열을 담을 수 있으므로 스캔에서 뺀다.
+const FORBIDDEN = [/ring-(?:ring|sidebar-ring)\/(?:\d|\[|\()/, /focus(?:-visible|-within)?:ring-destructive\//]
+
+/** src 아래 .ts·.tsx·.css 파일 경로를 모은다(자기 파일·테스트 파일 제외 — 테스트는 금지 문자열을 예시로 담을 수 있다). */
+const sourceFiles = (): string[] =>
+  readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' })
+    .filter((rel) => /\.(ts|tsx|css)$/.test(rel))
+    .map((rel) => join(SRC_DIR, rel))
+    .filter((p) => p !== SELF && !/\.test\.(ts|tsx)$/.test(p))
+
+describe('포커스 링 색(WP-3205)', () => {
+  it('포커스 링 색에 알파를 얹지 않는다(WP-3205)', () => {
+    const files = sourceFiles()
+    // 빈 스캔이 그냥 통과하지 않게 파일 수 하한을 둔다(WP-3186).
+    expect(files.length).toBeGreaterThan(50)
+    const offenders = files.flatMap((f) =>
+      readFileSync(f, 'utf8')
         .split('\n')
         .flatMap((line, i) =>
-          /ring-ring\/(\[|[\d.])/.test(line) && !line.includes('border-ring') ? [`${file}:${i + 1}`] : [],
+          FORBIDDEN.some((re) => re.test(line)) ? [`${f.slice(SRC_DIR.length)}:${i + 1}`] : [],
         ),
     )
     expect(offenders).toEqual([])
