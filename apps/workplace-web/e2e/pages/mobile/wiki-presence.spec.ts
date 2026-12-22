@@ -198,7 +198,8 @@ test.describe('모바일 화면 회전 읽던 줄 고정', { tag: '@layout' }, (
 
     const clamped = await scroller.evaluate((sc) => {
       const before = sc.scrollTop
-      sc.style.width = '700px'
+      // 스크롤 영역은 목차 줄(WP-3209)의 flex 항목이라 width 만 주면 flex-1 이 덮는다 — flex-basis 로 폭을 정한다.
+      sc.style.flex = '0 0 700px'
       void sc.scrollHeight // 강제 레이아웃 — 문서가 짧아져 scrollTop 이 이 자리에서 잘린다.
       sc.dispatchEvent(new Event('scroll')) // 잘림의 scroll 이벤트가 크기 콜백보다 먼저 닿은 상황.
       return sc.scrollTop < before
@@ -257,7 +258,8 @@ test.describe('모바일 화면 회전 읽던 줄 고정', { tag: '@layout' }, (
 
     const clamped = await scroller.evaluate((sc) => {
       const before = sc.scrollTop
-      sc.style.width = '700px'
+      // 스크롤 영역은 목차 줄(WP-3209)의 flex 항목이라 width 만 주면 flex-1 이 덮는다 — flex-basis 로 폭을 정한다.
+      sc.style.flex = '0 0 700px'
       void sc.scrollHeight // 강제 레이아웃 — 문서가 짧아져 scrollTop 이 이 자리에서 잘린다.
       sc.querySelector('.ProseMirror')!.dispatchEvent(new Event('blur')) // 크기 콜백보다 먼저 닿은 blur.
       return sc.scrollTop < before
