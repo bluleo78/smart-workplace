@@ -84,18 +84,28 @@ public class WikiRevisionService {
     }
     logs.forEach(l -> ids.add(l.actorId()));
     Map<Long, Person> people = resolvePeople(ids);
-    // 판 행과 잠금 기록을 같은 기준(적재·토글 시각 createdAt 최신순)으로 합쳐 상한까지만 자른다.
+    // 판 행과 잠금 기록을 화면이 보여 주고 날짜로 묶는 기준(표시 시각 editedAt 최신순)으로 합쳐 상한까지만 자른다(WP-3210 리뷰) — 적재 시각
+    // createdAt 으로 줄 세우면 늦게 적재된 판이 잠금 줄과 순서가 뒤집혀 날짜 머리가 되풀이된다. 잠금 줄의 editedAt 은 토글 시각이고, editedAt 이
+    // 없는 옛 판(WP-297 이전)은 적재 시각으로 대신한다. 같은 시각이면 적재 시각 최신순.
     List<WikiRevisionItem> items =
         Stream.concat(
                 rows.stream().map(r -> toItem(r, people)),
                 logs.stream().map(l -> toLogItem(l, page.title(), people)))
-            .sorted(Comparator.comparing(WikiRevisionItem::createdAt).reversed())
+            .sorted(
+                Comparator.comparing(WikiRevisionService::shownAt)
+                    .thenComparing(WikiRevisionItem::createdAt)
+                    .reversed())
             .limit(LIST_LIMIT)
             .toList();
     return new WikiRevisionListResponse(
         new WikiRevisionListResponse.Current(
             page.version(), currentEditedAt, personsOf(currentEditors, people)),
         items);
+  }
+
+  /** 목록 정렬 기준 시각 — 표시 시각(editedAt), 없으면(WP-297 이전 판) 적재 시각(createdAt). */
+  private static OffsetDateTime shownAt(WikiRevisionItem item) {
+    return item.editedAt() != null ? item.editedAt() : item.createdAt();
   }
 
   /** 버전 기록 단건(본문 포함). VIEWER 이상. 없는 판 404. */

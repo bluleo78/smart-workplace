@@ -148,6 +148,9 @@ public class WikiHtmlPageService {
         pages.saveHtmlIfVersion(
             pageId, title, html, text, expectedVersion, callerId, lockToken, locks.liveCutoff());
     if (affected == 0) {
+      // 수정 잠금을 먼저 가린다(WP-3210, UPDATE 가 늘 「풀려 있음」을 본다) — 잠긴 동안은 편집 세션이 풀려도 저장할 수 없으니 그쪽이 더 쓸모 있는
+      // 이유다.
+      pages.throwIfEditLocked(pageId);
       locks.throwIfLockedByOther(pageId, lockToken);
       throw new WikiConflictException(pageId);
     }

@@ -319,6 +319,7 @@ public class WikiPageService {
         () -> {
           return loadForWrite(callerId, pageId, null);
         },
+        true,
         ai,
         ai);
   }
@@ -328,6 +329,7 @@ public class WikiPageService {
    * #saveAsSystem})이 공유한다. 둘은 ①의 페이지 로드(권한 검사 여부)와 스냅숏 판단만 다르다.
    *
    * @param load ① 트랜잭션 안에서 페이지를 읽는다(사람 경로는 EDITOR 검사 포함)
+   * @param requireUnlocked 사람 경로면 true — 제목 UPDATE 가 「아직 풀려 있음」도 본다(WP-3210). 서버 쓰기는 false(잠금 무시)
    * @param snapshot 동기화 서버가 적용 직전 판을 리비전으로 남길지
    */
   private WikiPageDetail delegatedSave(
@@ -336,6 +338,7 @@ public class WikiPageService {
       long pageId,
       SavePageRequest req,
       Supplier<WikiPageDetail> load,
+      boolean requireUnlocked,
       boolean ai,
       boolean snapshot) {
     // 호출자가 트랜잭션을 열어 두었으면 ①이 거기에 합류해 제목 행 잠금이 위임 내내 남는다 — 교착 대신 즉시 실패시킨다.
@@ -350,7 +353,7 @@ public class WikiPageService {
               WikiPageDetail current = requireNote(load.get());
               requireVersionPresent(req, pageId);
               MergeBase base = resolveBase(current, req.version());
-              saveTitleIfPresent(current, req, actorId);
+              saveTitleIfPresent(current, req, actorId, requireUnlocked);
               return new Delegation(base, users.summaryOf(actorId).name(), current);
             });
 
@@ -388,10 +391,13 @@ public class WikiPageService {
     TransactionTemplate tx = new TransactionTemplate(txManager);
     if (!delegate) {
       RevisionReason forced = snapshot ? (ai ? RevisionReason.AI : RevisionReason.RESTORE) : null;
-      return tx.execute(s -> saveInTx(loadUnchecked(pageId), authorId, req, forced));
+      // WP-3210: 서버 쓰기는 수정 잠금을 보지 않는다(잠겨도 리포트 페이지는 계속 쓴다는 판정) — 읽은 뒤 사람이 잠가도 409 로 실패하지 않게 false.
+      return tx.execute(s -> saveInTx(loadUnchecked(pageId), authorId, req, forced, false));
     }
     // 역할 검사 없는 로드로 사람 경로와 같은 ①~③ — 스냅숏은 부른 쪽이 정한다(템플릿 되돌리기는 사람 쓰기지만 직전 판을 남긴다).
-    return delegatedSave(tx, authorId, pageId, req, () -> loadUnchecked(pageId), ai, snapshot);
+    // WP-3210: 잠금 조건 없이(false) — 위와 같은 이유.
+    return delegatedSave(
+        tx, authorId, pageId, req, () -> loadUnchecked(pageId), false, ai, snapshot);
   }
 
   /** 역할 검사 없이 페이지 상세를 읽는다(서버 쓰기 전용). 없으면 404. 트랜잭션 안에서 호출. */
@@ -526,10 +532,15 @@ public class WikiPageService {
     }
   }
 
-  /** 제목이 있으면 버전 검사 없이 저장하고(나중 값 우선, WP-290) SSE 로 알린다. 트랜잭션 안에서 호출. */
-  private void saveTitleIfPresent(WikiPageDetail current, SavePageRequest req, long callerId) {
+  /**
+   * 제목이 있으면 버전 검사 없이 저장하고(나중 값 우선, WP-290) SSE 로 알린다. 트랜잭션 안에서 호출.
+   *
+   * @param requireUnlocked 사람 경로면 true — 읽은 뒤 잠겼으면 UPDATE 가 막고 409(WP-3210). 서버 쓰기는 false(잠금 무시)
+   */
+  private void saveTitleIfPresent(
+      WikiPageDetail current, SavePageRequest req, long callerId, boolean requireUnlocked) {
     if (req.title() != null) {
-      pages.saveTitle(current.id(), req.title(), callerId);
+      pages.saveTitle(current.id(), req.title(), callerId, requireUnlocked);
       publishUpdated(current.spaceId(), current.id(), req.title(), callerId);
     }
   }
@@ -540,11 +551,13 @@ public class WikiPageService {
    * 다시 읽어 폭이 바로 따라온다(제목도 바꿨다면 saveTitleIfPresent 가 이미 보냈으므로 중복 발행하지 않는다). 본문 없는 요청에서만 부른다 — 폭은 웹 ⋯
    * 메뉴만 보내고 늘 본문 없이 오며, 본문과 함께 온 fullWidth 는 무시한다({@link SavePageRequest}).
    */
-  private void saveFullWidthIfPresent(WikiPageDetail current, SavePageRequest req, long callerId) {
+  private void saveFullWidthIfPresent(
+      WikiPageDetail current, SavePageRequest req, long callerId, boolean requireUnlocked) {
     if (req.fullWidth() == null || req.fullWidth() == current.fullWidth()) {
       return;
     }
-    pages.saveFullWidth(current.id(), req.fullWidth());
+    // WP-3210: 제목과 같게 — 사람 경로(requireUnlocked)는 읽은 뒤 잠겼으면 409.
+    pages.saveFullWidth(current.id(), req.fullWidth(), requireUnlocked);
     if (req.title() == null) {
       publishUpdated(current.spaceId(), current.id(), current.title(), callerId);
     }
@@ -647,11 +660,27 @@ public class WikiPageService {
    */
   WikiPageDetail saveInTx(
       WikiPageDetail current, long callerId, SavePageRequest req, RevisionReason forcedReason) {
+    return saveInTx(current, callerId, req, forcedReason, true);
+  }
+
+  /**
+   * {@link #saveInTx(WikiPageDetail, long, SavePageRequest, RevisionReason)} 에 수정 잠금 쓰기 조건을
+   * 정한다(WP-3210). 사람 경로(저장·복원)는 위 두 오버로드로 늘 true, 서버 쓰기({@link #saveAsSystem})만 false 로 부른다 — 읽은
+   * 상태로 정하면 서버 쓰기가 읽은 뒤 잠긴 페이지에서 409 로 실패한다.
+   *
+   * @param requireUnlocked true 면 UPDATE 가 「아직 풀려 있음」도 보고, 그 사이 잠겼으면 409 PAGE_EDIT_LOCKED
+   */
+  WikiPageDetail saveInTx(
+      WikiPageDetail current,
+      long callerId,
+      SavePageRequest req,
+      RevisionReason forcedReason,
+      boolean requireUnlocked) {
     long pageId = current.id();
     if (req.body() == null) {
       // 제목만 — 기준본을 남기지 않는다(제목 저장마다 본문 전체 사본을 쓰지 않게). 응답 version 이 현재인 동안은 현재 본문이 곧 기준이다.
-      saveTitleIfPresent(current, req, callerId);
-      saveFullWidthIfPresent(current, req, callerId);
+      saveTitleIfPresent(current, req, callerId, requireUnlocked);
+      saveFullWidthIfPresent(current, req, callerId, requireUnlocked);
       return pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     }
     requireNote(current);
@@ -661,8 +690,14 @@ public class WikiPageService {
 
     String title = req.title() != null ? req.title() : current.title();
     String body = req.body();
-    int affected = pages.saveIfVersion(pageId, title, body, req.version(), callerId);
+    // WP-3210: 사람 경로면 「아직 풀려 있음」도 쓰기 조건 — 저장 도중 잠기면 0 행이 되고 잠금 409 로 알린다.
+    // 서버 쓰기(saveAsSystem)는 조건 없이 쓴다(잠겨도 리포트 페이지는 계속 쓴다는 판정).
+    int affected =
+        pages.saveIfVersion(pageId, title, body, req.version(), callerId, requireUnlocked);
     if (affected == 0) {
+      if (requireUnlocked) {
+        pages.throwIfEditLocked(pageId);
+      }
       throw new WikiConflictException(pageId);
     }
     // 백링크 교체·첨부 영구화/강등·SSE — 동기화 서버 파생 저장과 같은 후처리(WikiBodyEffects).

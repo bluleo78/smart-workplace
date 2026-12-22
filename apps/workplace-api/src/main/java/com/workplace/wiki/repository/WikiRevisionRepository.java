@@ -11,6 +11,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.SelectField;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 /** wiki_revision 적재(버전 스냅샷)·조회(버전 기록 목록·단건, WP-297). */
@@ -102,13 +103,18 @@ public class WikiRevisionRepository {
           WIKI_REVISION.AI_ACTOR_ID);
 
   /**
-   * 페이지의 리비전 최신순(created_at DESC, 같은 시각이면 version DESC — 한 트랜잭션의 적재는 now() 가 같다) 최대 limit 개, 본문 제외.
+   * 페이지의 리비전 최신순 최대 limit 개, 본문 제외. 순서는 표시 시각(edited_at, 없으면 — WP-297 이전 행 — created_at) DESC, 같으면
+   * created_at DESC, 그다음 version DESC(한 트랜잭션의 적재는 now() 가 같다). WP-3210 리뷰: 목록 화면이 표시 시각으로 줄 세우고 날짜로
+   * 묶으므로 상한도 같은 기준으로 자른다 — 적재 시각으로 자르면 늦게 적재된 옛 판이 상한 안에 들어오고 더 최근에 고친 판이 빠질 수 있다.
    */
   public List<RevisionRow> list(long pageId, int limit) {
     return dsl.select(ROW_FIELDS)
         .from(WIKI_REVISION)
         .where(WIKI_REVISION.PAGE_ID.eq(pageId))
-        .orderBy(WIKI_REVISION.CREATED_AT.desc(), WIKI_REVISION.VERSION.desc())
+        .orderBy(
+            DSL.coalesce(WIKI_REVISION.EDITED_AT, WIKI_REVISION.CREATED_AT).desc(),
+            WIKI_REVISION.CREATED_AT.desc(),
+            WIKI_REVISION.VERSION.desc())
         .limit(limit)
         .fetch(r -> toRow(r, null, null));
   }

@@ -72,25 +72,29 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
         <section key={g.label} aria-label={g.label}>
           <h3 className="px-4 pb-1 pt-3 text-xs font-semibold text-muted-foreground">{g.label}</h3>
           <ul className="flex flex-col">
-            {g.entries.map((e) =>
-              e.kind === 'current' ? (
-                <li key="current" className="relative">
-                  <RevisionRow
-                    testId="wiki-revision-item-current"
-                    selected={selectedVersion == null}
-                    onClick={revisions.clearSelection}
-                    primary="현재 버전"
-                    secondary={<WhoLine editors={data.current.editors} suffix="편집 중" />}
-                  />
+            {g.entries.map((e) => {
+              if (e.kind === 'current') {
+                return (
+                  <li key="current" className="relative">
+                    <RevisionRow
+                      testId="wiki-revision-item-current"
+                      selected={selectedVersion == null}
+                      onClick={revisions.clearSelection}
+                      primary="현재 버전"
+                      secondary={<WhoLine editors={data.current.editors} suffix="편집 중" />}
+                    />
+                  </li>
+                )
+              }
+              // 행 key — React key 와 잠금 줄 testid 가 함께 쓴다(같은 판에서 여러 번 켜고 꺼도 겹치지 않게, WP-3210).
+              const rowKey = revisionRowKey(e.item)
+              // 수정 잠금 켬/끔 기록(WP-3210) — 본문 판이 아니라 고르기·미리보기·복원 대상이 아니다. 단추 없이 글자만 둔다.
+              return !isRestorableRevision(e.item) ? (
+                <li key={rowKey} data-testid={`wiki-revision-lock-${rowKey}`} className="relative">
+                  <LockLogRow item={e.item} />
                 </li>
               ) : (
-                // 수정 잠금 켬/끔 기록(WP-3210) — 본문 판이 아니라 고르기·미리보기·복원 대상이 아니다. 단추 없이 글자만 둔다.
-                !isRestorableRevision(e.item) ? (
-                  <li key={revisionRowKey(e.item)} data-testid={`wiki-revision-lock-${e.item.version}`} className="relative">
-                    <LockLogRow item={e.item} />
-                  </li>
-                ) : (
-                <li key={revisionRowKey(e.item)} className="relative">
+                <li key={rowKey} className="relative">
                   <RevisionRow
                     testId={`wiki-revision-item-${e.item.version}`}
                     selected={selectedVersion === e.item.version}
@@ -100,9 +104,8 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
                     secondary={<RevisionWho item={e.item} />}
                   />
                 </li>
-                )
-              ),
-            )}
+              )
+            })}
           </ul>
         </section>
       ))}

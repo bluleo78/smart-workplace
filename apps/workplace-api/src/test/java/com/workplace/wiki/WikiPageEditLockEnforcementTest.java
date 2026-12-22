@@ -19,6 +19,7 @@ import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiAiAction;
 import com.workplace.wiki.dto.WikiAiRequest;
 import com.workplace.wiki.exception.WikiPageEditLockedException;
+import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.service.WikiAiService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiShareAccess;
@@ -56,6 +57,7 @@ class WikiPageEditLockEnforcementTest extends IntegrationTestBase {
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiPageService pageService;
   @Autowired WikiAiService aiService;
+  @Autowired WikiPageRepository pages;
 
   private long ownerId;
   private long editorId;
@@ -109,6 +111,26 @@ class WikiPageEditLockEnforcementTest extends IntegrationTestBase {
     pageService.setEditLock(editorId, pageId, false, null);
     call(putJson("/api/v1/wiki/pages/" + pageId, Map.of("title", "새 제목")), editorId)
         .andExpect(status().isOk());
+  }
+
+  /**
+   * 쓰기 문장 자체의 잠금 조건(WP-3210 리뷰) — 풀린 채 읽고(requireUnlocked=true) 그 사이 잠긴 페이지면 본문 UPDATE 는 0 행, 제목·전체
+   * 폭은 잠금 예외다. 값은 그대로다. 서비스 단 경합 재현은 {@code service.WikiPageEditLockRaceTest}.
+   */
+  @Test
+  void repository_writes_guarded_by_lock_condition() {
+    int version = versionOf(pageId);
+    pageService.setEditLock(editorId, pageId, true, null);
+    assertThat(pages.saveIfVersion(pageId, "새 제목", "고친 본문", version, editorId, true)).isZero();
+    assertThatThrownBy(() -> pages.saveTitle(pageId, "새 제목", editorId, true))
+        .isInstanceOf(WikiPageEditLockedException.class);
+    assertThatThrownBy(() -> pages.saveFullWidth(pageId, true, true))
+        .isInstanceOf(WikiPageEditLockedException.class);
+    var page = pageService.get(ownerId, pageId);
+    assertThat(page.title()).isEqualTo("제품 로드맵");
+    assertThat(page.body()).isEqualTo("원래 본문");
+    assertThat(page.fullWidth()).isFalse();
+    assertThat(page.version()).isEqualTo(version);
   }
 
   /** 버전 복원은 잠금이면 거절 — 대상 판을 찾기 전에 막는다. */
