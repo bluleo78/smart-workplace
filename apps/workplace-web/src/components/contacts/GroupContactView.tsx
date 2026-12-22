@@ -1,4 +1,5 @@
 import { Crown, Search, UsersRound } from 'lucide-react'
+import { useId } from 'react'
 
 import { EmptyState } from '@/components/layout/EmptyState'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -40,6 +41,8 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
   const found = useGroupMemberSearch(groupId, search)
   const { isAdmin } = useAuth()
   const setLeader = useSetGroupLeader()
+  // WP-3179: 멤버 목록(list)의 이름을 보이는 머리 글에서 가져온다 — 검색 중 건수·「하위 조직 포함」까지 같은 글로 읽힌다.
+  const headingId = useId()
 
   // 404 = 삭제됐거나 볼 수 없는 그룹(예전 주소) — 다시 시도해도 같으므로 사유와 전체 연락처 보기만 둔다. 다시 부르는 동안에도
   // 일반 오류 안내로 번쩍 바뀌지 않게 공용 판정을 쓰고, role=status 로 그려 스크린리더가 사유를 읽게 한다(WP-1937).
@@ -91,7 +94,7 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
     <div className="flex h-full min-h-0 flex-col" data-testid="group-contact-view">
       {/* 그룹 이름·조직도 배지 줄은 두지 않는다 — 위치는 페이지 헤더의 브레드크럼(데스크톱)·「‹ 이름」(모바일)이 보인다(WP-977, §B-1). */}
       <div className="flex-1 overflow-y-auto p-4">
-        <div className="text-xs font-semibold text-muted-foreground">
+        <div id={headingId} className="text-xs font-semibold text-muted-foreground">
           {searching ? `하위 조직 포함 검색 결과 ${rows.length}명` : '소속 멤버'}
         </div>
         {rows.length === 0 ? (
@@ -99,7 +102,8 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
             {searching ? `하위 조직까지 찾았지만 「${search.trim()}」 검색 결과가 없습니다` : '소속 멤버가 없습니다'}
           </div>
         ) : (
-          <div className="mt-2 divide-y rounded-md border">
+          // WP-3179: 멤버 목록을 list 로 — 화면 읽기가 행을 항목으로 센다.
+          <div role="list" aria-labelledby={headingId} className="mt-2 divide-y rounded-md border">
             {rows.map((m) => {
               const active = selected?.type === m.targetType && selected?.id === m.targetId
               const sub = m.email || m.organization || m.title || ''
@@ -110,7 +114,7 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
               const canToggleLeader =
                 isAdmin && detail.visibility === 'SHARED' && m.targetType === 'MEMBER' && m.groupId === groupId
               return (
-                <div key={`${m.targetType}-${m.targetId}`} className="flex items-center">
+                <div key={`${m.targetType}-${m.targetId}`} role="listitem" className="flex items-center">
                 <button
                   type="button"
                   data-testid={`group-member-${m.targetType}-${m.targetId}`}
