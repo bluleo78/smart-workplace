@@ -370,7 +370,8 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* 기본 포커스 윤곽은 알파 없는 ring 원색 — 알파 50% 는 대비 2:1 로 SC 1.4.11(3:1) 미달(WP-3182). */
+    @apply border-border outline-ring;
   }
   /* 전역 슬림 스크롤바 — OS 기본(약 15px) 대신 얇은 thumb + 투명 트랙. 항상 표시한다.
      왜 항상 표시: 자동 숨김을 전역에 걸면 스크롤 가능 여부가 안 보이는 영역이 생긴다

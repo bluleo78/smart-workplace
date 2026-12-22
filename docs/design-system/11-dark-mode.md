@@ -58,7 +58,7 @@ Workplace 다크 모드의 핵심 특징은 **솔리드 회색이 아니라 흰�
 ## D. 현재 구현 상태 (As-Is)
 
 - **shadcn/ui primitive**: CSS 변수를 사용하므로 다크 모드 완전 지원
-- **CSS 토큰**: light/dark 쌍 완비. `@layer base`에서 `* { @apply border-border outline-ring/50 }` + `body { @apply bg-background text-foreground }`로 전역 기본값 연결 (중복 정의 없음)
+- **CSS 토큰**: light/dark 쌍 완비. `@layer base`에서 `* { @apply border-border outline-ring }` + `body { @apply bg-background text-foreground }`로 전역 기본값 연결 (중복 정의 없음)
 - **커스텀 효과의 다크 변형**: `index.css`의 커스텀 효과는 각각 `.dark` 전용 규칙을 별도로 가져 그림자가 안 보이는 다크 환경을 보완한다. 컴포넌트에서 실제 사용 중인 것은 `.row-hover`(인디고 알파 배경)와 `.nav-active-indicator`(인디고→퍼플 glow). `.card-hover`/`.status-online`/`.bg-gradient-main`/`logo-pulse`는 다크 분기까지 정의돼 있으나 아직 화면에 연결되지 않았다([08-animation-motion.md](./08-animation-motion.md) §B-3 참조).
 - **애플리케이션 페이지**: 대부분 CSS 변수 자동 전환에 의존. 페이지 레벨 `dark:` 유틸리티 사용은 제한적이다.
 

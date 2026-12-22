@@ -272,8 +272,8 @@ export function MessageRow({
         className={cn(
           // group — 안의 읽음 전환 버튼을 행 hover 에 맞춰 드러낸다(WP-187).
           'group relative flex w-full cursor-pointer flex-col gap-0.5 border-b px-4 py-3 text-left transition-colors',
-          // WP-1550: 열기 버튼은 자체 outline 을 끄고(outline-none) 행 전체가 전역 초점 테두리(outline-ring/50)와 같은 모양으로 초점을 그린다.
-          'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring/50',
+          // WP-1550: 열기 버튼은 자체 outline 을 끄고(outline-none) 행 전체가 전역 초점 테두리(outline-ring)와 같은 모양으로 초점을 그린다.
+          'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring',
           // 선택은 배경만 — 막대는 안 읽음 표시(아래, 같은 자리·같은 색)와 겹치고, 굵기도 안 읽음 표시라 둘 다 쓰지 않는다.
           open || sheetTarget || checked ? SELECTED_BG_CLASS : 'hover:bg-accent/50',
           dragClass,
