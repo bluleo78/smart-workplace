@@ -326,6 +326,21 @@ describe('MonthView 렌더 비용', () => {
   })
 })
 
+describe('MonthView 칩 타깃 크기 (WP-3177)', () => {
+  it('월 보기 일정 칩과 마감 칩은 24px(h-6) 높이다 (WP-3177)', () => {
+    const events = [calendarEvent({ id: 1, title: '회의', startsAt: '2026-11-21T01:00:00Z', endsAt: '2026-11-21T02:00:00Z' })]
+    const issueDues = [{ issueId: 7, projectKey: 'WP', number: 7, title: '마감', dueDate: '2026-11-21' }] as unknown as IssueDueMarker[]
+    renderWithProviders(
+      <MonthView events={events} issueDues={issueDues} anchor={new Date(2026, 10, 1)} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} />,
+    )
+    for (const chip of [screen.getByTestId('calendar-event-1'), screen.getByTestId('calendar-issue-due-7')]) {
+      expect(chip).toHaveClass('h-6')
+      expect(chip).not.toHaveClass('h-5')
+      expect(chip).not.toHaveClass('py-0.5')
+    }
+  })
+})
+
 // 거절한 일정 표시 (WP-2149) — 흐림(opacity-50)·제목 취소선·「거절」 배지. 취소선은 제목 span 에만 둔다.
 describe('MonthView 거절 일정 (WP-2149)', () => {
   const LONG = '거절한 아주 긴 제목의 외부 미팅 일정'

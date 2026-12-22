@@ -55,9 +55,9 @@ export interface ViewProps {
 
 /**
  * 막대 겹층·날 칸 grid 가 함께 쓰는 줄 높이·간격·위 여백(rem) — 둘이 어긋나면 칸이 비우는 줄과 막대 줄이 틀어진다.
- * 글자 크기를 키운 사용자도 칩·막대·줄이 같은 비율로 커지게 px 대신 rem 으로 둔다(1.25rem = h-5, 0.125rem = 2px).
+ * 글자 크기를 키운 사용자도 칩·막대·줄이 같은 비율로 커지게 px 대신 rem 으로 둔다(1.5rem = h-6 = 24px, 0.125rem = 2px — WP-3177 타깃 크기 24px).
  */
-const ALL_DAY_ROW_GRID_STYLE = { gridAutoRows: '1.25rem', rowGap: '0.125rem' } as const
+const ALL_DAY_ROW_GRID_STYLE = { gridAutoRows: '1.5rem', rowGap: '0.125rem' } as const
 const ALL_DAY_PAD_TOP = '0.125rem'
 
 /** 늘이기 손잡이 순서 — 위(시작)·아래(종료) */
@@ -387,7 +387,7 @@ export function TimeGrid({
                     title={e.title}
                     {...move.bind(e, day, 'day')}
                     onClick={() => onSelectEvent(e)}
-                    className={`box-border h-5 w-full text-left text-xs px-1 py-0 rounded ${resolvePalette(eventDisplayColor(e)).chipClass} truncate ${isDeclinedByMe(e) || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
+                    className={`box-border h-6 w-full text-left text-xs px-1 py-0 rounded ${resolvePalette(eventDisplayColor(e)).chipClass} truncate ${isDeclinedByMe(e) || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
                   >
                     <ExtraTagDots event={e} />
                     {/* 거절한 일정(WP-2149)은 흐림 + 「거절」 배지 + 제목 취소선 */}
@@ -396,7 +396,7 @@ export function TimeGrid({
                   ),
                 )}
                 {dayDues.slice(0, cap.shownDues).map((m) => (
-                  <IssueDueChip key={m.issueId} marker={m} onSelect={onSelectIssue} compact />
+                  <IssueDueChip key={m.issueId} marker={m} onSelect={onSelectIssue} />
                 ))}
                 {showMore && (
                   <MoreEvents
