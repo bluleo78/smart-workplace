@@ -310,3 +310,13 @@ function selectionOf(input: HTMLElement) {
   const el = input as HTMLInputElement
   return [el.selectionStart, el.selectionEnd]
 }
+
+// WP-3161: 모바일 하단 선택 막대도 「일괄 작업」 group 이고, 선택 개수는 막대 밖 status 가 알린다.
+test('WP-3161 모바일 선택 막대도 「일괄 작업」 group 이고 status 가 개수를 알린다', async () => {
+  await open()
+  longPress(screen.getByTestId('drive-row-file-70'))
+  const bar = await screen.findByTestId('bulk-toolbar')
+  expect(screen.getByRole('group', { name: '일괄 작업' })).toBe(bar)
+  await waitFor(() => expect(screen.getByTestId('drive-bulk-status')).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
+  expect(bar.contains(screen.getByTestId('drive-bulk-status'))).toBe(false)
+})

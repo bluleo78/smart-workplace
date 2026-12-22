@@ -28,6 +28,7 @@ import { Page, pageGutterClass } from '@/components/layout/Page'
 import { type ResourceErrorAction, ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
+import { ResultStatus } from '@/components/ResultStatus'
 import { SelectAllCheckbox } from '@/components/SelectAllCheckbox'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
 import { rowLinkActions as linkActionsFor } from '@/components/share/shareSheetActions'
@@ -52,6 +53,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
+import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import {
   copyToastMessage,
   DRAG_MOVE_TOAST_ID,
@@ -402,6 +404,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }, [viewItems.folders, selFolders]),
   )
   const selCount = visibleSelFiles.size + visibleSelFolders.size
+  // WP-3161 사용자가 고른 수(거르기와 무관) — 선택 개수 안내의 키. 보이는 수(selCount)는 바 글자·안내 문구에 쓴다.
+  const pickedCount = selFiles.size + selFolders.size
 
   // WP-216: 모바일(<lg) 행 액션 — 행마다 ⋮ 로 여는 액션 시트 + 길게 누르기로 들어가는 다중 선택 모드.
   // 데스크톱의 호버 액션(group-hover/group-kbd)은 터치로 열 수 없어 모바일에선 이 경로가 유일한 진입점이다.
@@ -613,6 +617,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     return (
       <div
         data-testid="bulk-toolbar"
+        // WP-3161: 바에 이름을 줘 스크린리더가 어떤 묶음인지 읽게 한다(Tab 이동 바라 toolbar 가 아닌 group).
+        role="group"
+        aria-label="일괄 작업"
         data-mobile
         className={cn(
           'flex shrink-0 items-center gap-1 border-t bg-background px-2 py-1.5 text-sm shadow-[0_-2px_8px_rgb(0_0_0/0.06)]',
@@ -1127,6 +1134,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     return (
       <div
         data-testid="bulk-toolbar"
+        // WP-3161: 모바일 바와 같은 이름의 묶음.
+        role="group"
+        aria-label="일괄 작업"
         className="mb-2 flex items-center gap-2 rounded bg-muted px-3 py-2 text-sm"
       >
         <span>선택 {selCount}개</span>
@@ -1712,6 +1722,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </div>
       </Page.Body>
       </DriveDndProvider>
+      {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 키는 고른 수라 거르기로 보이는 수만 바뀌면 다시 읽지 않는다. */}
+      <ResultStatus conditionKey={String(pickedCount)} ready text={bulkSelectionAnnouncement(selCount)} testId="drive-bulk-status" />
       {renderMobileBulkBar()}
 
       {/* 폴더 이름 입력 다이얼로그 — 상태는 컴포넌트 안에 둔다(WP-2537: 열고 입력할 때 목록을 다시 그리지 않게). */}
