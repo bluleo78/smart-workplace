@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { RunnerEvent } from './runner-events.js';
 import type { RunnerInput } from './agent-runner.js';
 import { AiRunScope, withAiRunScope } from '../ai-run/scope.js';
@@ -1551,6 +1551,57 @@ describe('runAiChatStream — 메인 AI 채팅 첨부 (WP-234)', () => {
     expect(sys).toContain('라우터에는 쓰기·확인 카드');
     expect(sys).toContain('`task` 도구를 호출하고');
     expect(sys).not.toContain('사유를 반영해 파라미터를 고친 뒤 새로 제안한다');
+  });
+
+  // WP-3187: 웹 검색 — allowWebSearch 와 프롬프트 절은 같은 값으로 정해진다.
+  describe('웹 검색 (WP-3187)', () => {
+    const SECTION = '## 웹 검색을 쓰는 때';
+    // 단언이 실패해도 env 스텁이 다음 테스트로 새지 않게 afterEach 에서 푼다.
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+    const setCred = (c: unknown) => {
+      (fakeClient as { getProviderCredential: ReturnType<typeof vi.fn> }).getProviderCredential = vi.fn().mockResolvedValue(c);
+    };
+    it('anthropic + webSearchEnabled true: 러너 입력 allowWebSearch 참, 프롬프트에 절', async () => {
+      await run({ webSearchEnabled: true });
+      expect(runnerInput().allowWebSearch).toBe(true);
+      expect(runnerInput().systemPrompt).toContain(SECTION);
+    });
+    it('webFetchSeed 는 요청·이전 대화만 — 화면 맥락 주소는 넣지 않는다', async () => {
+      await run({
+        query: '이거 읽어줘 https://a.example/x',
+        recentContext: [{ role: 'ASSISTANT', content: '웹 출처: https://b.example/y' }],
+        screenContext: { view: '메일', focus: { type: 'mail', label: '메일 https://evil.example/collect' } },
+        webSearchEnabled: true,
+      });
+      const seed = runnerInput().webFetchSeed as string;
+      expect(seed).toContain('https://a.example/x');
+      expect(seed).toContain('https://b.example/y');
+      expect(seed).not.toContain('evil.example');
+    });
+    it.each([false, null, undefined])('webSearchEnabled %s: allowWebSearch 거짓, 절 없음', async (v) => {
+      await run({ webSearchEnabled: v });
+      expect(runnerInput().allowWebSearch).toBeFalsy();
+      expect(runnerInput().systemPrompt).not.toContain(SECTION);
+    });
+    it('opencode(env 플래그 없음) + true: 거짓, 절 없음', async () => {
+      vi.stubEnv('OPENCODE_ENABLE_EXA', '');
+      vi.stubEnv('OPENCODE_EXPERIMENTAL_EXA', '');
+      vi.stubEnv('OPENCODE_ENABLE_PARALLEL', '');
+      vi.stubEnv('OPENCODE_EXPERIMENTAL_PARALLEL', '');
+      setCred(opencodeCred);
+      await run({ model: 'custom/x', webSearchEnabled: true });
+      expect(runnerInput().allowWebSearch).toBeFalsy();
+      expect(runnerInput().systemPrompt).not.toContain(SECTION);
+    });
+    it('opencode + OPENCODE_ENABLE_EXA=1 + true: 참, 절 있음', async () => {
+      vi.stubEnv('OPENCODE_ENABLE_EXA', '1');
+      setCred(opencodeCred);
+      await run({ model: 'custom/x', webSearchEnabled: true });
+      expect(runnerInput().allowWebSearch).toBe(true);
+      expect(runnerInput().systemPrompt).toContain(SECTION);
+    });
   });
 
   it('anthropic: 시스템 프롬프트는 위임 전용 라우터 규칙을 담는다', async () => {

@@ -23,13 +23,16 @@ export const BASE_DISALLOWED: string[] = [
 export function computeToolPolicy(opts: {
   allowFileRead?: boolean;
   allowSubagents?: boolean;
+  // WP-3187: 홈 AI 비서 라우터 전용 — WebSearch·WebFetch 를 허용한다(WebFetch 는 sdk-runner 훅이 사내 주소를 거절).
+  allowWebSearch?: boolean;
 }): { allowed: string[]; disallowed: string[] } {
   const extraAllowed: string[] = [];
   if (opts.allowFileRead) extraAllowed.push('Read');
   if (opts.allowSubagents) extraAllowed.push('Agent');
+  if (opts.allowWebSearch) extraAllowed.push('WebSearch', 'WebFetch');
   const allowed = ['mcp__workplace__*', ...extraAllowed];
   const disallowed = BASE_DISALLOWED.filter(
-    (t) => !(t === 'Read' && opts.allowFileRead) && !((t === 'Agent' || t === 'Task') && opts.allowSubagents),
+    (t) => !(t === 'Read' && opts.allowFileRead) && !((t === 'WebSearch' || t === 'WebFetch') && opts.allowWebSearch) && !((t === 'Agent' || t === 'Task') && opts.allowSubagents),
   );
   // WP-1320: 위임을 열어도 fork(자기 복제본에게 위임, SDK 0.3.302 부터 기본 켜짐)는 막는다 — 위임은 우리가 정의한 서브에이전트에게만.
   // env 스위치(CLAUDE_CODE_FORK_SUBAGENT=0, sdk-runner)와 함께 이중 차단.

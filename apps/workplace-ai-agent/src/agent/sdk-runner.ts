@@ -5,6 +5,14 @@ import type { AgentDefinition, EffortLevel, McpServerConfig, Options } from '@an
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { log } from '../logger.js';
 import { computeToolPolicy } from './tool-allowlist.js';
+import {
+  checkWebFetchUrl,
+  extractUrls,
+  normalizeUrl,
+  WEB_FETCH_BLOCKED_REASON,
+  WEB_FETCH_PORT_REASON,
+  WEB_FETCH_UNSEEN_REASON,
+} from './web-fetch-guard.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { safeWorkspaceId } from './anthropic-key.js';
 
@@ -24,6 +32,10 @@ export interface SdkRunInput {
   includePartialMessages?: boolean; // 기본 true (cli-runner 동등)
   allowFileRead?: boolean;
   allowSubagents?: boolean;
+  allowWebSearch?: boolean; // WP-3187: 라우터 전용 웹 검색 — 참이면 WebFetch 사내 주소 훅도 단다
+  // WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 사용자가 쓴 글(요청·이전 대화)만. 화면 맥락·메모리·첨부처럼 남이 쓴 글이 섞인
+  // 사용자 메시지 전체를 쓰면 그 안의 공격자 주소도 「사용자가 준 주소」가 된다. 없으면 검색 결과 주소만 읽을 수 있다.
+  webFetchSeed?: string;
   cwd?: string; // 기본 os.tmpdir() — CLAUDE.md 자동로드 회피 + 설정 격리
   // 인-프로세스 MCP 서버 주입(슬라이스 3). 미지정 시 미주입 — 슬라이스 1·2(도구 미사용) 동작 불변.
   mcpServers?: Record<string, McpServerConfig>;
@@ -35,11 +47,83 @@ export interface SdkRunInput {
   effort?: EffortLevel;
 }
 
+// WP-3187: WebFetch 훅 — 두 가지를 막는다.
+// ① 사내 주소: 모델이 적은 URL 이 사설 IP·메타데이터·Works 자신이면 거절한다.
+// ② 이 실행에서 나오지 않은 주소: 프롬프트 주입(검색 결과·페이지 글)으로 업무 자료를 공개 URL 쿼리에 실어 내보내는 것을 막는다.
+//    사용자가 쓴 글(seedText — 요청·이전 대화)과 WebSearch 결과(PostToolUse)에 나온 주소만 실행별 Set 에 모아 그 주소만 읽게 한다.
+//    WebFetch 결과는 페이지 글(공격자가 쓸 수 있다)이라 모으지 않고, 리다이렉트 안내(REDIRECT DETECTED)일 때만 그 안의 목적지 주소를 모은다
+//    — 다른 호스트로 옮긴 페이지를 이어서 읽게(사내 주소 판정은 그대로 받는다).
+// Claude 는 permissionMode 가 bypassPermissions 라 canUseTool 이 불리지 않으므로 훅으로 막는다.
+// 로그에는 호스트만 남기고 전체 URL(쿼리·사용자 정보 포함 가능)은 남기지 않는다.
+export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetchUrl = checkWebFetchUrl): Options['hooks'] {
+  // 실행마다 새로 만든다 — 다른 실행·대화에서 본 주소를 이어 쓰지 않는다.
+  const seen = new Set<string>(extractUrls(seedText));
+  const deny = (reason: string) => ({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse' as const,
+      permissionDecision: 'deny' as const,
+      permissionDecisionReason: reason,
+    },
+  });
+  const hostOf = (url: string): string | null => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return null; // 파싱 실패 — 호스트 없이 남긴다.
+    }
+  };
+  // 도구 결과에 나온 주소를 Set 에 더한다(결과 모양이 도구·버전마다 달라 JSON 문자열에서 통째로 찾는다).
+  // onlyRedirect 면 리다이렉트 안내일 때만 모은다(WebFetch — 일반 페이지 글의 링크는 공격자가 고를 수 있다).
+  const collect = (onlyRedirect: boolean) => async (input: unknown) => {
+    const text = JSON.stringify((input as { tool_response?: unknown }).tool_response) ?? '';
+    if (onlyRedirect && !text.includes('REDIRECT DETECTED')) return {};
+    for (const u of extractUrls(text)) seen.add(u);
+    return {};
+  };
+  return {
+    PreToolUse: [
+      {
+        matcher: 'WebFetch',
+        timeout: 10,
+        onFailure: 'block',
+        hooks: [
+          async (input) => {
+            const url = (input as { tool_input?: { url?: unknown } }).tool_input?.url;
+            if (typeof url !== 'string') {
+              log.warn('sdk-runner', 'web_fetch_blocked', { host: null, reason: 'no-url' });
+              return deny(WEB_FETCH_BLOCKED_REASON);
+            }
+            // 사내 주소 판정이 먼저다 — 시드나 결과에 나왔어도 사내 주소는 읽지 않는다.
+            const verdict = await check(url);
+            if (!verdict.ok) {
+              log.warn('sdk-runner', 'web_fetch_blocked', { host: hostOf(url), reason: verdict.reason });
+              // 스킴·포트 거절은 사내 주소가 아니므로 문구를 따로 준다(공개 주소를 사내 주소로 잘못 안내하지 않게).
+              const portLike = verdict.reason === 'scheme' || verdict.reason === 'port';
+              return deny(portLike ? WEB_FETCH_PORT_REASON : WEB_FETCH_BLOCKED_REASON);
+            }
+            const normalized = normalizeUrl(url);
+            if (normalized === null || !seen.has(normalized)) {
+              log.warn('sdk-runner', 'web_fetch_unseen', { host: hostOf(url) });
+              return deny(WEB_FETCH_UNSEEN_REASON);
+            }
+            return {};
+          },
+        ],
+      },
+    ],
+    PostToolUse: [
+      { matcher: 'WebSearch', timeout: 10, hooks: [collect(false)] },
+      { matcher: 'WebFetch', timeout: 10, hooks: [collect(true)] },
+    ],
+  };
+}
+
 // CLI 플래그 → query Options. 스파이크 1급 규칙 4종(allowedTools 화이트리스트/hermetic 3종/토큰 주입)을 고정.
 export function buildSdkOptions(i: SdkRunInput): Options {
   const { allowed, disallowed } = computeToolPolicy({
     allowFileRead: i.allowFileRead,
     allowSubagents: i.allowSubagents,
+    allowWebSearch: i.allowWebSearch,
   });
   // agentId/userId 는 MCP 서버가 X-On-Behalf-Of 로 쓴다.
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -79,6 +163,8 @@ export function buildSdkOptions(i: SdkRunInput): Options {
     disallowedTools: disallowed,
     env,
   };
+  // WP-3187: 웹 검색이 열린 실행에만 WebFetch 훅(사내 주소 + 이 실행에서 나온 주소만). 시드는 이번 사용자 메시지.
+  if (i.allowWebSearch) options.hooks = webFetchGuardHooks(i.webFetchSeed ?? '');
   // 인-프로세스 MCP 서버(슬라이스 3) — 지정된 경우에만 주입.
   if (i.mcpServers) options.mcpServers = i.mcpServers;
   // 코드정의 서브에이전트(슬라이스 4) — 지정된 경우에만 주입.

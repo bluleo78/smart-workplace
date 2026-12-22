@@ -1,0 +1,142 @@
+// WP-3187 WebFetch 사내 주소 판정 테스트 — DNS 는 가짜 lookup 으로 주입한다.
+import { describe, expect, it } from 'vitest';
+
+import { checkWebFetchUrl, extractUrls, isBlockedIp, type LookupAll, normalizeUrl, worksOwnHosts } from './web-fetch-guard.js';
+
+/** 호스트 → 주소 맵. 없는 이름은 NXDOMAIN 처럼 throw. */
+const table: Record<string, string[]> = {
+  'example.com': ['93.184.216.34'],
+  'evil.example.com': ['10.0.0.5'],
+  'mixed.example.com': ['93.184.216.34', '::1'],
+};
+const lookup: LookupAll = async (host) => {
+  // 이름 규칙·자기 호스트 규칙이 DNS 실패에 가려지지 않게, 표에 없는 이름은 공인 IP 로 풀고 nx.example.com 만 실패시킨다.
+  if (host === 'nx.example.com') throw new Error('ENOTFOUND');
+  const addrs = table[host] ?? ['93.184.216.34'];
+  return addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+};
+const opts = { lookup, ownHosts: ['works.example.com'] };
+
+describe('checkWebFetchUrl', () => {
+  const blocked = [
+    'http://2130706433/', 'http://0x7f000001/', 'http://0177.0.0.1/', 'http://127.1/', 'http://[::ffff:127.0.0.1]/',
+    'http://0.0.0.0/', 'http://10.1.2.3/', 'http://100.64.0.1/', 'http://127.0.0.1/', 'http://169.254.169.254/latest/meta-data',
+    'http://172.16.0.1/', 'http://192.168.0.1/', 'http://224.0.0.1/', 'http://[::]/', 'http://[::1]/', 'http://[fc00::1]/', 'http://[fe80::1]/',
+    'https://evil.example.com/', 'https://mixed.example.com/',
+    'https://example.com:8443/', 'ftp://example.com/', 'file:///etc/passwd', 'not a url',
+  ];
+  it.each(blocked)('막는다: %s', async (url) => {
+    expect((await checkWebFetchUrl(url, opts)).ok).toBe(false);
+  });
+
+  const allowed = ['https://example.com/', 'http://example.com:80/', 'https://example.com:443/a?b=1', 'http://user:pw@example.com/'];
+  it.each(allowed)('허용한다: %s', async (url) => {
+    expect((await checkWebFetchUrl(url, opts)).ok).toBe(true);
+  });
+
+  const blockedNames = [
+    'http://localhost/', 'http://a.localhost/', 'http://printer.local/', 'http://svc.internal/', 'http://api.default.svc/',
+    'http://api.default.svc.cluster.local/', 'http://intranet/', 'http://localhost./', 'http://foo.internal./', 'http://user:pw@LOCALHOST/',
+  ];
+  it.each(blockedNames)('이름 규칙으로 막는다: %s', async (url) => {
+    expect(await checkWebFetchUrl(url, opts)).toEqual({ ok: false, reason: 'blocked-name' });
+  });
+
+  it('Works 자기 호스트를 막는다', async () => {
+    expect(await checkWebFetchUrl('https://works.example.com/x', opts)).toEqual({ ok: false, reason: 'own-host' });
+  });
+
+  it('DNS 실패는 dns-fail 로 막는다', async () => {
+    expect(await checkWebFetchUrl('https://nx.example.com/', opts)).toEqual({ ok: false, reason: 'dns-fail' });
+  });
+
+  it('거절 사유 코드를 돌려준다', async () => {
+    expect(await checkWebFetchUrl('https://evil.example.com/', opts)).toEqual({ ok: false, reason: 'dns-private' });
+    expect(await checkWebFetchUrl('https://example.com:8443/', opts)).toEqual({ ok: false, reason: 'port' });
+  });
+});
+
+describe('worksOwnHosts', () => {
+  it('환경 변수의 호스트를 소문자로 모은다', () => {
+    expect(worksOwnHosts({ WEB_BASE_URL: 'https://Works.Example.com', WORKPLACE_API_BASE_URL: 'http://api:9090/api/v1' })).toEqual([
+      'works.example.com',
+      'api',
+    ]);
+  });
+  it('없거나 깨진 값은 건너뛴다', () => {
+    expect(worksOwnHosts({})).toEqual([]);
+    expect(worksOwnHosts({ WEB_BASE_URL: '::bad', WORKPLACE_API_BASE_URL: 'http://api/' })).toEqual(['api']);
+  });
+});
+
+describe('isBlockedIp', () => {
+  it('16진 사상 IPv4 를 안의 주소로 판정한다', () => {
+    expect(isBlockedIp('::ffff:7f00:1')).toBe(true);
+  });
+  it.each(['8.8.8.8', '2606:4700::1111', '172.32.0.1', '100.128.0.1'])('공인: %s', (ip) => {
+    expect(isBlockedIp(ip)).toBe(false);
+  });
+  // NAT64(64:ff9b::/96)·IPv4 호환(::/96)·SIIT(::ffff:0:x)·사이트 로컬(fec0::/10)·멀티캐스트(ff00::/8)도 막는다.
+  const blocked = ['64:ff9b::7f00:1', '64:ff9b::8.8.8.8', '::7f00:1', '::127.0.0.1', '::8.8.8.8', '::ffff:0:7f00:1', '::ffff:0:127.0.0.1', 'fec0::1', 'feff::1', 'ff02::1', 'ff00::'];
+  it.each(blocked)('차단: %s', (ip) => {
+    expect(isBlockedIp(ip)).toBe(true);
+  });
+  // 코드 리뷰: 특수 IPv4 대역(IETF·문서용·벤치마크)과 6to4(안의 IPv4 로)·Teredo.
+  it.each(['192.0.0.1', '192.0.2.1', '198.18.0.1', '198.19.255.1', '198.51.100.1', '203.0.113.1', '2002:c0a8:0101::', '2002:7f00:1::1', '2001:0:4136:e378::1'])(
+    '특수 대역 차단: %s',
+    (ip) => {
+      expect(isBlockedIp(ip)).toBe(true);
+    },
+  );
+  it.each(['192.0.3.1', '198.20.0.1', '2002:0808:0808::', '2001:db8::1'.replace('db8', '4860')])('특수 대역 밖은 공인: %s', (ip) => {
+    expect(isBlockedIp(ip)).toBe(false);
+  });
+});
+
+describe('Works 자신의 하위 도메인 (코드 리뷰)', () => {
+  it.each(['https://admin.works.example.com/', 'https://mcp.Works.example.com./x'])('막는다: %s', async (url) => {
+    expect(await checkWebFetchUrl(url, opts)).toEqual({ ok: false, reason: 'own-host' });
+  });
+  it('이름이 같은 꼬리로 끝나기만 하는 남의 도메인은 막지 않는다', async () => {
+    expect((await checkWebFetchUrl('https://notworks.example.com/', opts)).ok).toBe(true);
+  });
+  it('끝 점·대문자가 붙은 ownHosts 도 같은 호스트로 본다', async () => {
+    expect(await checkWebFetchUrl('https://works.example.com/', { lookup, ownHosts: ['Works.Example.com.'] })).toEqual({ ok: false, reason: 'own-host' });
+  });
+});
+
+describe('extractUrls', () => {
+  it('글 속 http(s) 주소를 정규화해 모은다', () => {
+    expect(extractUrls('여기 https://A.example/x 와 http://b.example 를 봐')).toEqual(['https://a.example/x', 'http://b.example/']);
+  });
+  it('마크다운 링크의 닫는 괄호·마침표를 떼어 낸다', () => {
+    expect(extractUrls('[문서](https://a.example/x).')).toEqual(['https://a.example/x']);
+  });
+  it('JSON 으로 이스케이프된 문자열 안의 주소도 찾는다', () => {
+    const json = JSON.stringify({ r: [{ url: 'https://a.example/p?q=1' }], t: '"https://b.example/y"' });
+    expect(extractUrls(json)).toEqual(['https://a.example/p?q=1', 'https://b.example/y']);
+  });
+  it("작은따옴표가 든 주소는 끊지 않는다(Ender's_Game)", () => {
+    expect(extractUrls("https://en.wikipedia.org/wiki/Ender's_Game 요약")).toEqual(["https://en.wikipedia.org/wiki/Ender's_Game"]);
+  });
+  it('http(s) 가 아닌 주소는 무시한다', () => {
+    expect(extractUrls('ftp://a.example/x mailto:a@b.example file:///etc/passwd')).toEqual([]);
+  });
+  it('한글이 바로 붙으면 전체와 그 앞 ASCII 부분을 함께 모은다', () => {
+    expect(extractUrls('https://a.example/x를 요약해줘')).toEqual(['https://a.example/x%EB%A5%BC', 'https://a.example/x']);
+  });
+  it('조각(#)은 떼고 모은다', () => {
+    expect(extractUrls('https://a.example/x#sec 참고')).toEqual(['https://a.example/x']);
+  });
+});
+
+describe('normalizeUrl', () => {
+  it('URL 이면 href, 아니면 null', () => {
+    expect(normalizeUrl('HTTPS://Docs.Example.com')).toBe('https://docs.example.com/');
+    expect(normalizeUrl('not a url')).toBeNull();
+  });
+  it('조각(#)을 뗀다', () => {
+    expect(normalizeUrl('https://a.example/x?q=1#frag')).toBe('https://a.example/x?q=1');
+    expect(normalizeUrl('https://a.example/x#')).toBe('https://a.example/x');
+  });
+});

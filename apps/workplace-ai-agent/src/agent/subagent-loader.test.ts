@@ -232,3 +232,23 @@ describe('확인 카드 실패 규칙(#842) — 제안 도구가 있는 서브�
     });
   }
 });
+
+// WP-3187: 웹 도구는 라우터 정의에만 실리고 서브에이전트 정의에는 절대 실리지 않는다.
+describe('웹 검색 도구 (WP-3187)', () => {
+  const base = { prompt: 'p', model: 'm', subagents: ['issue-agent'] };
+  it('allowWebSearch 참이면 라우터 tools 에 WebSearch·WebFetch', () => {
+    const t = toRouterAgentDefinition(['list_issues'], { ...base, allowWebSearch: true }).tools;
+    expect(t).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+  });
+  it('없으면 미포함', () => {
+    const t = toRouterAgentDefinition(['list_issues'], base).tools;
+    expect(t).not.toContain('WebSearch');
+    expect(t).not.toContain('WebFetch');
+  });
+  it('서브에이전트 정의에는 웹 도구가 없다', () => {
+    for (const def of Object.values(toAgentDefinitions(loadSubagents()))) {
+      expect(def.tools).not.toContain('WebSearch');
+      expect(def.tools).not.toContain('WebFetch');
+    }
+  });
+});

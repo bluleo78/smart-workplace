@@ -14,6 +14,7 @@ import {
   resolveStdioEntryCmd,
   NO_VISION_PROMPT_RULE,
   opencodeToolCount,
+  opencodeWebSearchAvailable,
 } from './opencode-config.js';
 import { ASSISTANT_ROUTER_TOOLS } from '../mcp/tools.js';
 
@@ -198,7 +199,7 @@ describe('buildOpencodeConfig', () => {
       prompt: 'sys-prompt',
       maxSteps: 10,
       tools: { '*': false, 'workplace*': true },
-      permission: { edit: 'deny', bash: 'deny', webfetch: 'deny' },
+      permission: { edit: 'deny', bash: 'deny', webfetch: 'deny', websearch: 'deny' },
     });
   });
 
@@ -238,6 +239,7 @@ describe('buildOpencodeConfig', () => {
       edit: 'deny',
       bash: 'deny',
       webfetch: 'deny',
+      websearch: 'deny',
       external_directory: 'deny',
     });
   });
@@ -301,7 +303,7 @@ describe('buildOpencodeConfig', () => {
         baseInput({ allowSubagents: true, mcp: { client, profile: 'issue', onBehalfOfId: 1 } }), 'run-1', ['cmd'], VISION_ON,
       );
       expect(cfg.agent?.primary?.tools).toEqual({ '*': false, 'workplace*': true });
-      expect(cfg.agent?.primary?.permission).toEqual({ edit: 'deny', bash: 'deny', webfetch: 'deny' });
+      expect(cfg.agent?.primary?.permission).toEqual({ edit: 'deny', bash: 'deny', webfetch: 'deny', websearch: 'deny' });
       expect(cfg.agent?.general).toBeUndefined();
       expect(cfg.agent?.explore).toBeUndefined();
     });
@@ -455,6 +457,39 @@ describe('buildOpencodeConfig', () => {
     expect(() =>
       buildOpencodeConfig(baseInput({ credential: { provider: 'anthropic', token: 't', model: null } }), 'run-1', ['cmd'], VISION_ON),
     ).toThrow();
+  });
+
+  // WP-3187: opencode 라우터 웹 검색 — websearch 도구 열기와 가용성 판정.
+  describe('웹 검색 (WP-3187)', () => {
+    const assistant = (over: Partial<RunnerInput> = {}) =>
+      baseInput({ allowSubagents: true, mcp: { client, profile: 'assistant', onBehalfOfId: 1 }, ...over });
+
+    it('allowWebSearch 면 primary tools 에 websearch 를 켜고 permission allow, webfetch 는 deny, 서브에이전트에는 싣지 않는다', () => {
+      const cfg = buildOpencodeConfig(assistant({ allowWebSearch: true }), 'run-1', ['cmd'], VISION_ON);
+      const primary = cfg.agent?.primary;
+      expect(primary?.tools?.websearch).toBe(true);
+      expect(primary?.permission).toMatchObject({ websearch: 'allow', webfetch: 'deny' });
+      const subs = Object.values(cfg.agent ?? {}).filter((a) => a?.mode === 'subagent');
+      expect(subs.length).toBeGreaterThan(0);
+      for (const s of subs) expect(s?.tools).not.toHaveProperty('websearch');
+    });
+
+    it('allowWebSearch 가 없으면 tools 에 websearch 가 없고 permission websearch·webfetch 모두 deny', () => {
+      const cfg = buildOpencodeConfig(assistant(), 'run-1', ['cmd'], VISION_ON);
+      const primary = cfg.agent?.primary;
+      expect(primary?.tools).not.toHaveProperty('websearch');
+      expect(primary?.permission).toMatchObject({ websearch: 'deny', webfetch: 'deny' });
+    });
+
+    it('opencodeWebSearchAvailable — opencode 1.19.5 webSearchEnabled 규칙', () => {
+      expect(opencodeWebSearchAvailable('custom', {})).toBe(false);
+      expect(opencodeWebSearchAvailable('custom', { OPENCODE_ENABLE_EXA: '1' })).toBe(true);
+      expect(opencodeWebSearchAvailable('custom', { OPENCODE_EXPERIMENTAL_PARALLEL: 'true' })).toBe(true);
+      expect(opencodeWebSearchAvailable('custom', { OPENCODE_ENABLE_PARALLEL: 'TRUE' })).toBe(true);
+      expect(opencodeWebSearchAvailable('custom', { OPENCODE_ENABLE_EXA: '0' })).toBe(false);
+      expect(opencodeWebSearchAvailable('opencode', {})).toBe(true);
+      expect(opencodeWebSearchAvailable('opencode-go', {})).toBe(true);
+    });
   });
 
   it('model providerID 가 payload.providerId 와 다르면 throw', () => {

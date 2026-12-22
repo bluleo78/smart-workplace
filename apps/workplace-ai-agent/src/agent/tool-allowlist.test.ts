@@ -38,3 +38,21 @@ describe('computeToolPolicy', () => {
     expect(BASE_DISALLOWED).not.toContain('SlashCommand');
   });
 });
+
+// WP-3187: 웹 검색 도구는 allowWebSearch 가 참일 때만 풀린다.
+describe('computeToolPolicy allowWebSearch (WP-3187)', () => {
+  it('참이면 WebSearch·WebFetch 가 allowed 에 들고 disallowed 에서 빠진다', () => {
+    const { allowed, disallowed } = computeToolPolicy({ allowSubagents: true, allowWebSearch: true });
+    expect(allowed).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+    expect(disallowed).not.toContain('WebSearch');
+    expect(disallowed).not.toContain('WebFetch');
+  });
+  it('미지정·false 이면 allowed 에 없고 disallowed 에 둘 다 있다', () => {
+    for (const opts of [{ allowSubagents: true }, { allowSubagents: true, allowWebSearch: false }]) {
+      const { allowed, disallowed } = computeToolPolicy(opts);
+      expect(allowed).not.toContain('WebSearch');
+      expect(allowed).not.toContain('WebFetch');
+      expect(disallowed).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+    }
+  });
+});

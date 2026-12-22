@@ -66,6 +66,10 @@ export interface RunnerInput {
   // 첨부 Read 허용. opencode 러너는 cwd(없으면 에이전트 첨부 루트) 안만 읽게 하므로 cwd 는 createAttachmentWorkDir 로 만든다.
   allowFileRead?: boolean;
   allowSubagents?: boolean;
+  // WP-3187: 홈 AI 비서 라우터 실행에서만 참 — 웹 검색 도구(WebSearch·WebFetch)를 싣는다. 서브에이전트에는 실리지 않는다.
+  allowWebSearch?: boolean;
+  // WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글(사용자가 쓴 요청·이전 대화). Claude 러너만 쓴다 — opencode 는 webfetch 를 늘 막는다.
+  webFetchSeed?: string;
   cwd?: string;
   mcp?: RunnerMcpConfig;
   // opencode 전용: 호출자가 이미 판단한 비전 지원 여부 — 있으면 러너가 다시 판단하지 않고 그대로 써서

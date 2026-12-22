@@ -259,3 +259,18 @@ describe('ClaudeSdkRunner.stream', () => {
     await expect(handle.done).resolves.toBeUndefined();
   });
 });
+
+// WP-3187: 웹 검색은 라우터 정의에만 실리고 SdkRunInput.allowWebSearch 로 전달된다.
+describe('allowWebSearch (WP-3187)', () => {
+  it('라우터 정의 tools 에만 WebSearch, 서브에이전트 정의엔 없음', async () => {
+    vi.mocked(runSdkCollect).mockResolvedValue([]);
+    const client = { getOAuthToken: vi.fn() } as unknown as WorkplaceApiClient;
+    await new ClaudeSdkRunner().collect(
+      baseInput({ allowSubagents: true, allowWebSearch: true, mcp: { client, profile: 'assistant', onBehalfOfId: 1 } }),
+    );
+    const arg = vi.mocked(runSdkCollect).mock.calls[0][0];
+    expect(arg.allowWebSearch).toBe(true);
+    expect(arg.agents?.[ROUTER_AGENT_NAME].tools).toContain('WebSearch');
+    expect(JSON.stringify(arg.agents?.['issue-agent'])).not.toContain('WebSearch');
+  });
+});

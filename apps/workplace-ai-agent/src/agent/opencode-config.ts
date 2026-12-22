@@ -112,6 +112,28 @@ export function toOpencodeSubagents(
  */
 export const OPENCODE_DELEGATION_TOOL = 'task';
 
+/** opencode 웹 검색 도구 이름(WP-3187). config(primary tools·permission)가 쓴다. */
+export const OPENCODE_WEB_SEARCH_TOOL = 'websearch';
+
+/**
+ * 이 provider·환경에서 opencode 가 websearch 도구를 실제로 싣는지(WP-3187).
+ *
+ * opencode 1.19.5 packages/opencode/src/tool/registry.ts 의 webSearchEnabled(providerID, flags) 는
+ * providerID 가 'opencode'·'opencode-go' 이거나 flags.exa·flags.parallel 이 참일 때만 true 다.
+ * flags 는 packages/opencode/src/effect/runtime-flags.ts 가 bool("OPENCODE_ENABLE_EXA") / 옛 이름 bool("OPENCODE_EXPERIMENTAL_EXA"),
+ * bool("OPENCODE_ENABLE_PARALLEL") / 옛 이름 bool("OPENCODE_EXPERIMENTAL_PARALLEL") 로 읽는다.
+ * opencode 자식 프로세스는 ai-agent 의 process.env 를 상속하므로(opencode-spawn.ts) ai-agent 의 env 가 결정한다.
+ * 호출부가 이 값으로 allowWebSearch 를 정해, 도구가 없는 모델에게 프롬프트 절만 싣는 일을 막는다.
+ */
+export function opencodeWebSearchAvailable(providerId: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (providerId === 'opencode' || providerId === 'opencode-go') return true;
+  const on = (k: string): boolean => {
+    const v = env[k]?.toLowerCase();
+    return v === 'true' || v === '1';
+  };
+  return on('OPENCODE_ENABLE_EXA') || on('OPENCODE_EXPERIMENTAL_EXA') || on('OPENCODE_ENABLE_PARALLEL') || on('OPENCODE_EXPERIMENTAL_PARALLEL');
+}
+
 /**
  * 위임하는 라우터 primary 의 도구 — 위임 도구(task) + 라우터 도구(opencode 표기 workplace_<이름>).
  *
@@ -219,12 +241,17 @@ export function buildOpencodeConfig(
               '*': false,
               ...(routerTools ? routerPrimaryTools(routerTools) : { 'workplace*': true }),
               ...(i.allowFileRead ? { read: true } : {}),
+              // WP-3187: 웹 검색을 허용한 라우터만 websearch 를 연다(서브에이전트 tools 는 그대로라 싣지 않는다).
+              ...(i.allowWebSearch ? { [OPENCODE_WEB_SEARCH_TOOL]: true } : {}),
             }
           : { '*': false },
         permission: {
           edit: 'deny',
           bash: 'deny',
           webfetch: 'deny',
+          // WP-3187: websearch 권한 — 허용한 실행만 allow, 나머지는 deny. v1 SDK permission 타입에 websearch 가 없을 수 있어(task 권한처럼)
+          // 서버는 받는 넓은 타입으로 넣는다. webfetch 는 사내 주소 차단 수단이 없어 늘 deny.
+          ...{ [OPENCODE_WEB_SEARCH_TOOL]: i.allowWebSearch ? ('allow' as const) : ('deny' as const) },
           ...(i.allowFileRead ? { external_directory: 'deny' as const } : {}),
           // WP-1493: 위임은 우리 서브에이전트로만 — 나머지 이름은 막는다(아래 내장 서브에이전트 끄기와 이중 방어).
           ...(subagents && routerTools ? { [OPENCODE_DELEGATION_TOOL]: taskAllowlist(subagents) } : {}),

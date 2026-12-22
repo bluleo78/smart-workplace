@@ -192,7 +192,7 @@ export const ROUTER_AGENT_NAME = 'assistant-router';
 // Read 는 파일 읽기를 연 실행에서만 필요하다.
 export function toRouterAgentDefinition(
   toolNames: readonly string[],
-  opts: { prompt: string; model: string; subagents: readonly string[]; allowFileRead?: boolean },
+  opts: { prompt: string; model: string; subagents: readonly string[]; allowFileRead?: boolean; allowWebSearch?: boolean },
 ): AgentDefinition {
   return {
     description: 'AI Chat 메인 라우터(메인 스레드 전용 — 위임 대상 아님)',
@@ -203,6 +203,8 @@ export function toRouterAgentDefinition(
       ...toolNames.map((n) => `mcp__workplace__${n}`),
       ...(opts.subagents.length > 0 ? [`Agent(${opts.subagents.join(', ')})`] : []),
       ...(opts.allowFileRead ? ['Read'] : []),
+      // WP-3187: 웹 검색은 라우터(메인 스레드)에만 — 서브에이전트 정의(toAgentDefinitions)에는 싣지 않는다.
+      ...(opts.allowWebSearch ? ['WebSearch', 'WebFetch'] : []),
     ],
   };
 }

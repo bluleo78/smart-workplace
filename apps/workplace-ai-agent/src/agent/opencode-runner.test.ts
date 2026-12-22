@@ -1384,6 +1384,23 @@ describe('OpencodeRunner 웜 캐시 통합', () => {
     expect(acquireServer).toHaveBeenCalledWith(`7:recurring:7:-:openai/gpt-5:true:self:${SYS_KEY}`, expect.any(Function));
   });
 
+  // WP-3187: websearch 열림 여부는 config 에 고정되므로 allowWebSearch 만 다른 실행은 다른 웜 서버를 써야 한다.
+  it('allowWebSearch 가 다르면 풀 키가 달라진다(WP-3187)', async () => {
+    const mcp = { client: {} as unknown as WorkplaceApiClient, profile: 'issue' as const, onBehalfOfId: 42 };
+    const runWith = async (allowWebSearch: boolean) => {
+      const es = makeEventStream();
+      eventSubscribe.mockResolvedValue({ stream: es.stream });
+      es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+      await new OpencodeRunner().stream(baseInput({ agentId: 7, model: 'openai/gpt-5', mcp, allowWebSearch }), () => {}).done;
+    };
+    await runWith(false);
+    await runWith(true);
+    const keys = acquireServer.mock.calls.map((c) => c[0]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[1]).toBe(`7:issue:42:-:openai/gpt-5:true:web:${SYS_KEY}`);
+  });
+
   it('vision 판단 결과를 config 에 넘기고 풀 키에도 반영한다(WP-241)', async () => {
     resolveOpencodeModelSettings.mockResolvedValueOnce({ vision: false, limit: undefined });
     const es = makeEventStream();

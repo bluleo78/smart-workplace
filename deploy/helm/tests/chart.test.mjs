@@ -168,6 +168,13 @@ test('모델 서버 주소 허용 목록은 api(ConfigMap)·ai-agent 가 같은 
   );
 });
 
+test('ai-agent 는 WEB_BASE_URL 을 ConfigMap 에서 받아 WebFetch 가 Works 자체 도메인을 막는다(WP-3187)', () => {
+  assert.match(
+    BASE_DOCS.get('Deployment/ai-agent'),
+    /name: WEB_BASE_URL\n\s+valueFrom:\n\s+configMapKeyRef:\n\s+name: smart-workplace-config\n\s+key: WEB_BASE_URL/,
+  );
+});
+
 // 차트 기본값(운영 값 없이) 렌더 — 운영 외 설치에 사내 예외가 새지 않는지 본다.
 const DEFAULT_DOCS = docs(helmTemplate(['-f', IMAGES]).out);
 

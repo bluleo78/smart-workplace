@@ -20,7 +20,7 @@ import type { RunAgentDeps } from './run-agent.js';
 import type { ProviderCredential } from './agent-runner.js';
 import type { HostBridge } from '../mcp/tools.js';
 import { formatScreenContext, type ScreenContext } from './screen-context.js';
-import { OPENCODE_DELEGATION_TOOL } from './opencode-config.js';
+import { OPENCODE_DELEGATION_TOOL, opencodeWebSearchAvailable } from './opencode-config.js';
 import { opencodeVisionFor } from './opencode-vision.js';
 import { formatMemoryBlock, type MemoryItem, type MemoryScope, subagentMemorySuffix } from './memory-block.js';
 import {
@@ -81,7 +81,7 @@ export interface ChatInput {
   // WP-55: 사용자 메모리(최신순 ≤50)와 사용 여부. memoryEnabled 가 없으면(구 API) 꺼짐으로 다룬다.
   memories?: MemoryItem[];
   memoryEnabled?: boolean | null;
-  // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값). 지금은 받아 두기만 한다 — 도구·프롬프트 반영은 WP-3187.
+  // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값). 참이면 라우터에 웹 검색 도구·프롬프트 절을 싣는다(WP-3187, opencode 는 websearch 가 열린 제공자일 때만).
   webSearchEnabled?: boolean | null;
   // WP-379: 지금 화면 앱(없으면 공통만 실린 블록). 블록 안내 줄에만 쓴다.
   app?: MemoryScope | null;
@@ -175,6 +175,15 @@ function unseenResultsBlock(ctx: ContextMessage[]): string {
   return `방금 사용자가 처리한 확인 카드 결과(규칙 7):\n${items}\n\n`;
 }
 
+/**
+ * WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 이번 요청, 이전 대화 요약, 이전 대화(사용자·AI 줄). 이전 AI 답의 「웹 출처」 링크를
+ * 이어서 읽을 수 있게 AI 줄도 넣는다. 화면 맥락(메일 본문 등)·메모리·첨부 블록은 남이 쓴 글이 섞여 넣지 않는다 — 그 안의 공격자 주소가
+ * 「사용자가 준 주소」로 통과하지 않게.
+ */
+export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'contextSummary' | 'recentContext'>): string {
+  return [input.query, input.contextSummary ?? '', ...(input.recentContext ?? []).map((m) => m.content)].join('\n');
+}
+
 // #381: 라우터/서브에이전트가 자유 prose 대신 도구로 답을 제출하지 못한 극단 케이스의 결정적 fallback.
 const ROUTER_FALLBACK_TEXT = '요청을 처리하지 못했어요. 다시 시도해 주세요.';
 
@@ -249,7 +258,12 @@ export async function runAiChatStream(
   const dateDirective = dateContextDirective(seoulToday());
   // WP-351·WP-1493: 두 러너 모두 라우터는 쓰기 도구 없이 위임만 한다 — 프롬프트는 위임 도구 표기(Claude `Agent`, opencode `task`)만 다르다.
   const runnerKind = credential.provider === 'anthropic' ? 'claude' : 'opencode';
-  const systemPrompt = assistantSystemPrompt(runnerKind) + dateDirective;
+  // WP-3187: 웹 검색은 켜짐(webSearchEnabled) 이고 러너가 실제로 도구를 줄 수 있을 때만 — Claude 는 늘, opencode 는 websearch 가 열린 제공자만.
+  // 도구가 없는데 프롬프트만 웹을 권하지 않게 같은 값으로 프롬프트와 러너 입력을 함께 정한다.
+  const allowWebSearch =
+    input.webSearchEnabled === true &&
+    (credential.provider === 'anthropic' || opencodeWebSearchAvailable(credential.payload.providerId));
+  const systemPrompt = assistantSystemPrompt(runnerKind, { webSearch: allowWebSearch }) + dateDirective;
   // WP-1322: 생각의 깊이는 시스템 프롬프트 문장이 아니라 모델 추론 노력으로 — Claude 는 SDK effort, opencode 는 variant. 설정 안 함이면 둘 다 미지정.
   const effort = effortFor(input.thinkingDepth);
   // #376: MCP 도구(드라이브·캘린더·메일 등) 실행 주체(X-On-Behalf-Of)는 요청자(userId).
@@ -316,6 +330,7 @@ export async function runAiChatStream(
     model,
     maxTurns: input.maxTurns,
     allowSubagents: true,
+    webSearch: allowWebSearch,
   });
   // #458: 전체 트랜스크립트 — 보낸 요청 본문(쿼리·맥락·예산·CLI로 넘긴 실제 userMessage·시스템프롬프트 길이) 기록.
   transcriptRequest(input.requestId, {
@@ -347,6 +362,9 @@ export async function runAiChatStream(
       requestId: input.requestId,
       includePartialMessages: true, // partial text_delta 수신(스트리밍)
       allowSubagents: true, // #333: Agent 도구 허용(라우터 위임에 필요) — 러너가 subagent 정의를 구성
+      allowWebSearch, // WP-3187: 라우터에만 웹 검색 도구 — 서브에이전트에는 러너가 싣지 않는다
+      // WP-3187: WebFetch 시드는 사용자가 쓴 글만 — 화면 맥락·메모리·첨부 블록(남이 쓴 글)이 섞인 userMessage 를 쓰지 않는다.
+      webFetchSeed: allowWebSearch ? webFetchSeedText(input) : undefined,
       allowFileRead: false, // 홈 컴포즈는 파일 읽기 불필요 — 보안 최소권한
       opencodeVision, // WP-234: 첨부 블록 문구에 쓴 판단을 러너 config 에도 그대로
       // WP-1322: 사용자가 고른 깊이 — Claude 는 SDK effort, opencode 는 variant 로 싣는다.
