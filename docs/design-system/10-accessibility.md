@@ -49,6 +49,7 @@ UI primitive 는 shadcn/ui (new-york) 로 추가하며, 그 기반은 **Radix UI
 - 전역 base 레이어에서 `* { outline-ring }` 로 outline 기본 색도 ring 토큰 원색을 따른다. 포커스 링·윤곽은 알파 없는 `ring-ring`/`outline-ring` 을 쓴다. 링 두께는 2~3px 다(3:1 은 focusRingTokens.test, 재발 방지는 outlineRingAlpha.test·focusRingAlpha.test — WP-3182·WP-3205).
 - 커스텀 인터랙티브 요소(예: `SortableHeader` 내부 버튼)도 `focus-visible:ring-2 focus-visible:ring-ring` 로 포커스 표시를 직접 부착한다.
 - 초점 표시는 `focus:` 가 아니라 `focus-visible:` 로 그린다 — 단추·링크는 마우스 클릭에 링이 없고, 글자를 넣는 칸은 브라우저가 클릭에도 `:focus-visible` 로 보아 링이 보인다(예외: 초점을 받을 때만 나타나는 본문 바로가기 링크, focusRingAlpha.test). Button 의 오류 상태(`aria-invalid`) 링은 초점 링 색을 덮으므로 여기에도 알파를 얹지 않는다(WP-3227).
+- 입력 칸(Input·Textarea·Select·Checkbox·Radio)과 Badge 의 오류 상태(`aria-invalid`) 링도 알파 없이 `aria-invalid:ring-destructive` 를 쓴다 — aria-* 변형이 focus-visible 링 색을 덮어, 오류 칸에 초점이 오면 오류 링이 곧 초점 표시다(테두리도 위험 색 그대로). Textarea 는 FormField 가 주입한 `aria-invalid` 로 위험 색 테두리를 갖는다(WP-3237, 재발 방지는 focusRingAlpha.test).
 
 **권장(To-Be)**: shadcn 기본 포커스 스타일을 유지한다. `div`/`span` 에 `onClick` 을 다는 대신 `<button>`/Radix primitive 를 사용해 포커스 가능성과 포커스 링을 함께 얻는다. 부득이하게 비표준 요소를 클릭 가능하게 만들면 `tabIndex={0}` + 키보드 핸들러 + `focus-visible` 스타일을 함께 부여한다.
 

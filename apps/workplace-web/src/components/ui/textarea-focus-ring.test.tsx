@@ -35,6 +35,14 @@ describe('Textarea 초점 링(WP-3227)', () => {
     expect(tokens('메모').filter((c) => c.includes('ring-offset'))).toEqual([])
   })
 
+  it('오류(aria-invalid) 상태는 알파 없는 위험 색 테두리·링을 쓴다(WP-3237)', () => {
+    render(<Textarea aria-label="메모" aria-invalid />)
+    const textarea = tokens('메모')
+    expect(textarea).toContain('aria-invalid:border-destructive')
+    expect(textarea).toContain('aria-invalid:ring-destructive')
+    expect(textarea.filter((c) => /^aria-invalid:ring-.+\/\d/.test(c))).toEqual([])
+  })
+
   it('호출부의 링 굵기 지정이 기본 굵기를 대신한다', () => {
     render(<Textarea aria-label="메모" className="focus-visible:ring-1" />)
     const textarea = tokens('메모')
