@@ -21,6 +21,8 @@ public class WikiChangeNotifier {
 
   public static final String RESOURCE_WIKI_ATTACHMENT = "wiki-attachment";
 
+  public static final String RESOURCE_WIKI_RECORDING = "wiki-recording";
+
   private final ApplicationEventPublisher publisher;
 
   /**
@@ -57,6 +59,19 @@ public class WikiChangeNotifier {
     publisher.publishEvent(
         ResourceChangedEvent.of(
             RESOURCE_WIKI_ATTACHMENT,
+            op,
+            WikiSpaceAudienceResolver.SCOPE,
+            spaceId,
+            List.of(pageId),
+            Map.of("spaceId", spaceId, "pageId", pageId),
+            actorId));
+  }
+
+  /** 페이지 녹음의 올리기·상태 변화. actorId 가 null 이면 행위자 없음(주기 작업). */
+  public void recordingChanged(String op, long spaceId, long pageId, Long actorId) {
+    publisher.publishEvent(
+        ResourceChangedEvent.of(
+            RESOURCE_WIKI_RECORDING,
             op,
             WikiSpaceAudienceResolver.SCOPE,
             spaceId,

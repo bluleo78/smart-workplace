@@ -10,6 +10,8 @@ import static com.workplace.jooq.Tables.MAIL_DRAFT;
 import static com.workplace.jooq.Tables.MAIL_DRAFT_ATTACHMENT;
 import static com.workplace.jooq.Tables.MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
+import static com.workplace.jooq.Tables.WIKI_RECORDING;
+import static com.workplace.jooq.Tables.WIKI_RECORDING_SEGMENT;
 
 import java.util.Collection;
 import java.util.Set;
@@ -58,6 +60,18 @@ public class AttachmentBindingConfig {
   AttachmentBindingLookup wikiAttachmentBindingLookup(DSLContext dsl) {
     return JunctionBindingLookup.visible(
         dsl, WIKI_PAGE_ATTACHMENT.FILE_ID, WIKI_PAGE_ATTACHMENT.DEMOTED_AT.isNull());
+  }
+
+  /** 노트 녹음의 소리 조각(WP-3231) — 녹음이 쓰는 동안 드라이브 영구 삭제가 만료를 걸지 못한다. */
+  @Bean
+  AttachmentBindingLookup wikiRecordingSegmentBindingLookup(DSLContext dsl) {
+    return JunctionBindingLookup.visible(dsl, WIKI_RECORDING_SEGMENT.FILE_ID);
+  }
+
+  /** 노트 녹음의 올린 원본(WP-3231) — 변환 전까지 녹음에 묶인 파일이다. */
+  @Bean
+  AttachmentBindingLookup wikiRecordingSourceBindingLookup(DSLContext dsl) {
+    return JunctionBindingLookup.visible(dsl, WIKI_RECORDING.SOURCE_FILE_ID);
   }
 
   /**

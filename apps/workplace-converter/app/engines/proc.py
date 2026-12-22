@@ -1,6 +1,8 @@
 """외부 변환 프로세스 실행 헬퍼. 타임아웃·비정상 종료를 변환 오류 계약(ConvertError)으로 바꾼다."""
 import logging
 import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -59,3 +61,55 @@ def run(cmd: list[str], timeout: float, cwd: Path,
                     cmd[0], cp.returncode, cp.stderr[:500].decode("utf-8", "replace"))
         raise on_fail(cp.returncode) if on_fail else convert_failed()
     return cp
+
+
+# run_capped 가 남기는 stderr 앞부분·끝부분 각각의 바이트 수
+STDERR_KEEP_BYTES = 500
+
+
+def _drain(stream, head: bytearray, tail: bytearray) -> None:
+    """stream 을 끝까지 읽어 버리되 앞 STDERR_KEEP_BYTES 는 head 에, 그 뒤의 끝부분은 tail 에 남긴다.
+
+    파이프가 차서 자식이 멈추지 않게 계속 읽는다. tail 은 버린 부분이 있는지 알 수 있게 1바이트 더 둔다.
+    """
+    for chunk in iter(lambda: stream.read(65536), b""):
+        room = STDERR_KEEP_BYTES - len(head)
+        head += chunk[:room]
+        tail += chunk[room:]
+        del tail[:-(STDERR_KEEP_BYTES + 1)]
+
+
+def _kept(head: bytearray, tail: bytearray) -> bytes:
+    """보관한 앞·끝부분을 합친다. 가운데를 버렸을 때만 생략 표시를 넣는다(이어진 문구는 끊지 않는다)."""
+    if len(tail) > STDERR_KEEP_BYTES:
+        return bytes(head) + b"\n...\n" + bytes(tail[1:])
+    return bytes(head + tail)
+
+
+def run_capped(cmd: list[str], timeout: float, cwd: Path, on_fail: Callable[[int, bytes], ConvertError]) -> bytes:
+    """run 과 같되 stderr 를 메모리·디스크에 쌓지 않고, 표준 출력 바이트를 돌려준다.
+
+    stderr 양이 입력에 비례하는 경우용(ffmpeg 는 깨진 1GB 파일에서 프레임마다 오류를 찍을 수 있다).
+    표준 출력은 cwd 의 임시 파일로 받는다. on_fail 은 종료코드와 stderr 앞·끝부분을 받는다.
+    """
+    head, tail = bytearray(), bytearray()
+    with tempfile.TemporaryFile(dir=cwd) as out:
+        with subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE) as p:
+            drain = threading.Thread(target=_drain, args=(p.stderr, head, tail), daemon=True)
+            drain.start()
+            try:
+                p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as e:
+                log.warning("변환 프로세스 타임아웃 cmd=%s timeout=%s", cmd[0], timeout)
+                raise _timeout() from e
+            finally:
+                # 시간 초과·중단이면 죽인다 — 그래야 파이프가 닫혀 읽기 스레드가 끝난다
+                p.kill()
+                drain.join()
+        if p.returncode != 0:
+            stderr = _kept(head, tail)
+            log.warning("변환 프로세스 실패 cmd=%s rc=%d stderr=%s",
+                        cmd[0], p.returncode, stderr.decode("utf-8", "replace"))
+            raise on_fail(p.returncode, stderr)
+        out.seek(0)
+        return out.read()

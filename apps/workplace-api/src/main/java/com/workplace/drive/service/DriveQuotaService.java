@@ -34,7 +34,7 @@ public class DriveQuotaService implements StorageQuotaGuard {
    *
    * @param drive 드라이브 파일(옛 버전 포함, 휴지통 제외)
    * @param trash 드라이브 휴지통
-   * @param wiki 노트 첨부
+   * @param wiki 노트 첨부·녹음
    * @param issue 이슈 첨부·본문 이미지
    * @param issueChat 이슈챗 첨부
    * @param otherAttachments 채팅·홈·메일 초안 첨부 + 로컬 보낸 메일 사본
@@ -118,12 +118,17 @@ public class DriveQuotaService implements StorageQuotaGuard {
    */
   @Override
   public void assertWithinQuotaLocked(long incomingBytes) {
+    // 락은 테넌트 컨텍스트가 있을 때만 — 검사 자체는 항상 수행한다(fail-open 금지).
+    lockTenant();
+    assertWithinQuota(incomingBytes);
+  }
+
+  /** 테넌트 용량 잠금만 잡는다 — 검사할 크기를 잠금 뒤에 세어야 하는 호출자용. 테넌트 컨텍스트가 없으면 아무것도 하지 않는다. */
+  public void lockTenant() {
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
-      // 락은 테넌트 컨텍스트가 있을 때만 — 검사 자체는 항상 수행한다(fail-open 금지).
       repo.advisoryLockTenant(tenantId);
     }
-    assertWithinQuota(incomingBytes);
   }
 
   /**

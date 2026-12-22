@@ -1,20 +1,23 @@
 """문서 변환 HTTP 진입점. mime 으로 엔진을 골라 원본 바이트를 PDF/텍스트로 바꿔 돌려준다.
 
 상태 없음 — 요청 본문 = 원본, 응답 본문 = 결과. 처리 순서: 인증 → mime 지원 확인 → 바쁨(429) 사전 확인 → 크기 상한 → 엔진.
+녹음 소리(/convert/audio)는 원본이 1GB 까지라 본문·결과를 파일로 흘리고, 본문을 받기 전에 슬롯을 잡는다.
 엔진 실패는 ConvertError(status, code) 로 정규화해 호출자(api)가 항상 `{"detail": {"code": ...}}` 계약만 보면 되게 한다.
 예상 못한 예외는 코드 결함이므로 입력 탓(422)으로 숨기지 않고 500 INTERNAL 로 돌려준다.
 """
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.requests import ClientDisconnect
 
 from . import config
 from .auth import require_internal
-from .engines import hwp, office
+from .engines import audio, hwp, office, proc
 from .engines.soffice import OFFICE
 from .engines.result import PdfResult
 from .errors import ConvertError
@@ -28,6 +31,7 @@ async def lifespan(_app: FastAPI):
     기동(최대 START_WAIT_SEC)은 스레드에서 돌려 이벤트 루프를 막지 않는다.
     기동 실패(개발 호스트에 soffice 없음 등)로 앱이 죽지 않게 로그만 남긴다 — 첫 Office 변환 때 다시 기동을 시도한다.
     """
+    audio.remove_stale()
     try:
         await asyncio.to_thread(OFFICE.start)
     except Exception:
@@ -155,3 +159,81 @@ def convert_text(mime: str = Query(...),
     """원본 → 평문 텍스트(UTF-8). 검색 색인·AI 요약 입력용. MAX_TEXT_CHARS 를 넘으면 잘라서 돌려준다(워커도 같은 상한으로 자름)."""
     text: str = _run(engine, data, mime)[:config.MAX_TEXT_CHARS]
     return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8")
+
+
+def _reject_unread(status: int, code: str) -> HTTPException:
+    """본문을 읽지 않고 거절할 때의 오류 — 남은 본문이 다음 요청으로 읽히지 않게 연결을 닫는다."""
+    error = _fail(status, code)
+    error.headers = {"Connection": "close"}
+    return error
+
+
+async def _save_body(request: Request, dest: Path) -> None:
+    """요청 본문을 AUDIO_MAX_BYTES 안에서 파일로 흘려 쓴다(메모리에 모으지 않는다). 넘으면 413."""
+    size = 0
+    with dest.open("wb") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > config.AUDIO_MAX_BYTES:
+                raise _fail(413, "TOO_LARGE")
+            f.write(chunk)
+
+
+class _ConvertedAudio(FileResponse):
+    """변환 결과를 파일에서 보낸 뒤 임시 폴더를 지우고 슬롯을 놓는 응답.
+
+    BackgroundTask 는 전송 중 연결이 끊기면 실행되지 않을 수 있어 finally 로 정리한다.
+    """
+
+    def __init__(self, path: Path, duration_ms: int) -> None:
+        super().__init__(path, media_type="audio/mp4", headers={"X-Duration-Ms": str(duration_ms)})
+        self._work = path.parent
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            audio.finish(self._work)
+
+
+@app.post("/convert/audio", dependencies=[Depends(require_internal)])
+async def convert_audio(request: Request) -> Response:
+    """녹음 파일 → m4a(AAC 모노 64kbps). 길이는 X-Duration-Ms 헤더로 알린다.
+
+    본문 매개변수를 두지 않아 413(선언 길이)·429 를 본문을 읽기 전에 돌려준다.
+    """
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > config.AUDIO_MAX_BYTES:
+        raise _reject_unread(413, "TOO_LARGE")
+    if not audio.acquire():
+        raise _reject_unread(429, "BUSY")
+    work: Path | None = None
+    handed_over = False  # 응답 객체가 정리를 넘겨받았는지
+    try:
+        work = audio.new_work_dir()
+        deadline = proc.Deadline(config.AUDIO_TIMEOUT_SEC)
+        source, result = work / "input", work / "out.m4a"
+        # 본문 수신에도 같은 마감을 건다 — 멈춘 업로드가 하나뿐인 슬롯을 계속 쥐지 못하게
+        async with asyncio.timeout(deadline.left()):
+            await _save_body(request, source)
+        duration_ms = await asyncio.to_thread(audio.convert, source, result, deadline)
+        source.unlink()
+        response = _ConvertedAudio(result, duration_ms)
+        handed_over = True
+        return response
+    except (HTTPException, ClientDisconnect):
+        raise
+    except ConvertError as e:
+        raise _fail(e.status, e.code) from e
+    except TimeoutError as e:
+        raise _fail(504, "TIMEOUT") from e
+    except OSError as e:
+        # 디스크 부족 등 — 입력 탓이 아니므로 호출자가 다시 시도할 수 있게
+        log.warning("소리 변환 임시 파일 오류: %s", e.strerror)
+        raise _fail(503, "UNAVAILABLE") from e
+    except Exception as e:
+        log.exception("소리 변환 중 예상 못한 오류")
+        raise _fail(500, "INTERNAL") from e
+    finally:
+        if not handed_over:
+            audio.finish(work)

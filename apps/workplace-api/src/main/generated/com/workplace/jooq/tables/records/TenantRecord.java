@@ -166,6 +166,38 @@ public class TenantRecord extends UpdatableRecordImpl<TenantRecord> {
         return (Boolean) get(9);
     }
 
+    /**
+     * Setter for <code>public.tenant.wiki_recording_enabled</code>. 노트 녹음 기능
+     * 켬(기본 꺼짐)
+     */
+    public void setWikiRecordingEnabled(Boolean value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.tenant.wiki_recording_enabled</code>. 노트 녹음 기능
+     * 켬(기본 꺼짐)
+     */
+    public Boolean getWikiRecordingEnabled() {
+        return (Boolean) get(10);
+    }
+
+    /**
+     * Setter for <code>public.tenant.wiki_recording_retention_days</code>. 녹음
+     * 소리 보관 일수(30·90·365, NULL = 계속 보관)
+     */
+    public void setWikiRecordingRetentionDays(Integer value) {
+        set(11, value);
+    }
+
+    /**
+     * Getter for <code>public.tenant.wiki_recording_retention_days</code>. 녹음
+     * 소리 보관 일수(30·90·365, NULL = 계속 보관)
+     */
+    public Integer getWikiRecordingRetentionDays() {
+        return (Integer) get(11);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -189,7 +221,7 @@ public class TenantRecord extends UpdatableRecordImpl<TenantRecord> {
     /**
      * Create a detached, initialised TenantRecord
      */
-    public TenantRecord(Long id, String slug, String name, String status, LocalDateTime createdAt, Long quotaBytes, Boolean ssoEnabled, LocalDateTime deletedAt, String purgeError, Boolean wikiExternalShareEnabled) {
+    public TenantRecord(Long id, String slug, String name, String status, LocalDateTime createdAt, Long quotaBytes, Boolean ssoEnabled, LocalDateTime deletedAt, String purgeError, Boolean wikiExternalShareEnabled, Boolean wikiRecordingEnabled, Integer wikiRecordingRetentionDays) {
         super(Tenant.TENANT);
 
         setId(id);
@@ -202,6 +234,8 @@ public class TenantRecord extends UpdatableRecordImpl<TenantRecord> {
         setDeletedAt(deletedAt);
         setPurgeError(purgeError);
         setWikiExternalShareEnabled(wikiExternalShareEnabled);
+        setWikiRecordingEnabled(wikiRecordingEnabled);
+        setWikiRecordingRetentionDays(wikiRecordingRetentionDays);
         resetTouchedOnNotNull();
     }
 }

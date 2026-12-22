@@ -349,6 +349,8 @@ const RULES: Record<string, Rule> = {
       : []),
   ],
   'wiki-attachment': (p) => (p.pageId != null ? [{ queryKey: wikiKeys.page(p.pageId) }] : []),
+  // WP-3231: 녹음 올리기·상태 변화 — 그 노트의 녹음 목록만.
+  'wiki-recording': (p) => (p.pageId != null ? [{ queryKey: wikiKeys.recordings(p.pageId) }] : []),
 };
 
 /** 무효화 규칙이 있는 리소스 이름 — 백엔드 RESOURCE_* 상수와의 계약 테스트(resource-contract.json)용. */

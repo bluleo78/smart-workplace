@@ -18,6 +18,7 @@ import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.WikiHtmlDraft.WikiHtmlDraftPath;
 import com.workplace.jooq.tables.WikiHtmlEditLock.WikiHtmlEditLockPath;
 import com.workplace.jooq.tables.WikiHtmlScriptsCheck.WikiHtmlScriptsCheckPath;
+import com.workplace.jooq.tables.WikiMinutesJob.WikiMinutesJobPath;
 import com.workplace.jooq.tables.WikiPageActivity.WikiPageActivityPath;
 import com.workplace.jooq.tables.WikiPageAttachment.WikiPageAttachmentPath;
 import com.workplace.jooq.tables.WikiPageBodyHistory.WikiPageBodyHistoryPath;
@@ -27,6 +28,7 @@ import com.workplace.jooq.tables.WikiPageShare.WikiPageSharePath;
 import com.workplace.jooq.tables.WikiPageShareEvent.WikiPageShareEventPath;
 import com.workplace.jooq.tables.WikiPageShareExclusion.WikiPageShareExclusionPath;
 import com.workplace.jooq.tables.WikiPageStar.WikiPageStarPath;
+import com.workplace.jooq.tables.WikiRecording.WikiRecordingPath;
 import com.workplace.jooq.tables.WikiReference.WikiReferencePath;
 import com.workplace.jooq.tables.WikiRevision.WikiRevisionPath;
 import com.workplace.jooq.tables.WikiShareAccessRequest.WikiShareAccessRequestPath;
@@ -479,6 +481,19 @@ public class WikiPage extends TableImpl<WikiPageRecord> {
         return _wikiHtmlScriptsCheck;
     }
 
+    private transient WikiMinutesJobPath _wikiMinutesJob;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_minutes_job</code> table
+     */
+    public WikiMinutesJobPath wikiMinutesJob() {
+        if (_wikiMinutesJob == null)
+            _wikiMinutesJob = new WikiMinutesJobPath(this, null, Keys.WIKI_MINUTES_JOB__WIKI_MINUTES_JOB_PAGE_ID_FKEY.getInverseKey());
+
+        return _wikiMinutesJob;
+    }
+
     private transient WikiPageActivityPath _wikiPageActivity;
 
     /**
@@ -594,6 +609,19 @@ public class WikiPage extends TableImpl<WikiPageRecord> {
             _wikiPageStar = new WikiPageStarPath(this, null, Keys.WIKI_PAGE_STAR__WIKI_PAGE_STAR_WIKI_PAGE_ID_FKEY.getInverseKey());
 
         return _wikiPageStar;
+    }
+
+    private transient WikiRecordingPath _wikiRecording;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_recording</code> table
+     */
+    public WikiRecordingPath wikiRecording() {
+        if (_wikiRecording == null)
+            _wikiRecording = new WikiRecordingPath(this, null, Keys.WIKI_RECORDING__WIKI_RECORDING_PAGE_ID_FKEY.getInverseKey());
+
+        return _wikiRecording;
     }
 
     private transient WikiReferencePath _wikiReference;

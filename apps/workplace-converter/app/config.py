@@ -36,6 +36,18 @@ SOFFICE_BIN = os.environ.get("CONVERTER_SOFFICE_BIN", "soffice")
 # 상주 soffice 의 UNO 소켓 포트(Pod 내부 루프백 전용).
 SOFFICE_PORT = int(os.environ.get("CONVERTER_SOFFICE_PORT", "2002"))
 
+# --- 녹음 소리 변환(/convert/audio, WP-3231) — 문서 변환과 상한이 따로다 ---
+# 원본 최대 바이트(1GB). 본문은 메모리가 아니라 파일로 흘려 받는다.
+AUDIO_MAX_BYTES = int(os.environ.get("CONVERTER_AUDIO_MAX_BYTES", str(1024 * 1024 * 1024)))
+# 소리 최대 길이(초, 4시간). 초과하면 422 TOO_LONG.
+AUDIO_MAX_SEC = int(os.environ.get("CONVERTER_AUDIO_MAX_SEC", "14400"))
+# 요청 1건(본문 수신 + 변환) 상한(초). 초과하면 504 TIMEOUT.
+AUDIO_TIMEOUT_SEC = int(os.environ.get("CONVERTER_AUDIO_TIMEOUT_SEC", "1200"))
+# 원본·결과 임시 폴더. 비면 tmp_root() — 운영은 메모리 /tmp 대신 디스크 볼륨을 지정한다.
+AUDIO_TMP_DIR = os.environ.get("CONVERTER_AUDIO_TMP_DIR", "")
+FFMPEG_BIN = os.environ.get("CONVERTER_FFMPEG_BIN", "ffmpeg")
+FFPROBE_BIN = os.environ.get("CONVERTER_FFPROBE_BIN", "ffprobe")
+
 
 def tmp_root() -> str:
     """요청별 임시 파일 루트 — 읽기 전용 루트 FS 에서도 쓰기 가능한 TMPDIR 만 쓴다.

@@ -2,7 +2,7 @@
 #
 # 스테이지:
 #   lock      — 빌드 머신 네이티브 플랫폼에서 uv.lock 을 해시 고정 requirements 로 내보낸다(런타임·dev 두 벌)
-#   os        — DHI 데비안 베이스 + 시스템 python3·LibreOffice·python3-uno·rsvg-convert·폰트(build·runtime·test 공통)
+#   os        — DHI 데비안 베이스 + 시스템 python3·LibreOffice·python3-uno·rsvg-convert·ffmpeg·폰트(build·runtime·test 공통)
 #   build     — os + pip 로 lock 의 런타임 requirements 를 venv(/app/.venv)에 설치(해시 검증)
 #   build-dev — build venv 에 dev 그룹(pytest·httpx·python-pptx·python-docx·openpyxl) 추가
 #   rhwp      — TARGETARCH 에 맞는 rhwp v0.8.7 Linux 바이너리를 받아 sha256 검증
@@ -35,10 +35,10 @@ RUN uv export --frozen --no-dev --no-emit-project -o requirements.txt \
 FROM dhi.io/debian-base:trixie-dev AS os
 
 # 시스템 python3(앱 venv·UNO 헬퍼 공용) + LibreOffice(Writer·Impress·Calc 가져오기) + python3-uno + rsvg-convert(SVG→PDF)
-# + fontconfig + tini + 폰트. fonts-noto-cjk 는 크기(수백 MB) 때문에 금지 — 한글은 나눔, MS 기본 서체는 메트릭 호환 대체.
+# + ffmpeg(녹음 소리 변환) + fontconfig + tini + 폰트. fonts-noto-cjk 는 크기(수백 MB) 때문에 금지 — 한글은 나눔, MS 기본 서체는 메트릭 호환 대체.
 RUN apt-get update && apt-get install --no-install-recommends -y \
       python3 libreoffice-core libreoffice-writer libreoffice-impress libreoffice-calc python3-uno \
-      librsvg2-bin fontconfig tini \
+      librsvg2-bin fontconfig tini ffmpeg \
       fonts-nanum fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* \
     && fc-cache -f
@@ -102,7 +102,7 @@ COPY --from=rhwp /dl/rhwp-bin /usr/local/bin/rhwp
 # nonroot(UID 65532)는 DHI 베이스에 이미 있다(워커와 동일 UID)
 
 # 운영은 readOnlyRootFilesystem + /tmp tmpfs(emptyDir) 전제 — 홈(LibreOffice 프로필·fontconfig 캐시)과
-# 임시 파일을 모두 /tmp 로 몰아 쓰기 가능한 곳은 /tmp 하나뿐이게 한다.
+# 임시 파일을 /tmp 로 몬다. 예외는 녹음 변환의 큰 원본뿐 — 운영은 디스크 볼륨 /audio-tmp(CONVERTER_AUDIO_TMP_DIR)를 따로 붙인다.
 ENV HOME=/tmp TMPDIR=/tmp PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 EXPOSE 7085

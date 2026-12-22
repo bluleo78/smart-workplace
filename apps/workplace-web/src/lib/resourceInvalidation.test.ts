@@ -548,6 +548,9 @@ describe('규칙 키 값 고정', () => {
     expect(keys({ resource: 'wiki-attachment', op: 'created', spaceId: 2, pageId: 8 })).toEqual([
       { queryKey: ['wiki', 'page', 8] },
     ]);
+    expect(keys({ resource: 'wiki-recording', op: 'updated', spaceId: 2, pageId: 8 })).toEqual([
+      { queryKey: ['wiki', 'recordings', 8] },
+    ]);
   });
 
   it('wikiSpace_updated_invalidatesProjectSpaceQueries', () => {
@@ -633,6 +636,7 @@ const SAMPLES: ResourceChangedPayload[] = [
   { resource: 'mail-account', op: 'updated', accountId: 5 },
   { resource: 'wiki-space', op: 'updated', spaceId: 2 },
   { resource: 'wiki-attachment', op: 'updated', spaceId: 2, pageId: 8 },
+  { resource: 'wiki-recording', op: 'updated', spaceId: 2, pageId: 8 },
   ...['project', 'project-member', 'project-member-group', 'label', 'milestone', 'cycle', 'field-def', 'issue-type', 'issue-template', 'saved-view', 'project-status', 'component', 'version'].map(
     (resource) => ({ resource, op: 'updated' as const, projectKey: 'EX' }),
   ),

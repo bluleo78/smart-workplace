@@ -18,5 +18,5 @@ dev = [
 
 [tool.pytest.ini_options]
 markers = [
-  "engine: 실제 rhwp/soffice 가 필요한 엔진 테스트(컨테이너 test 타깃에서만 실행)",
+  "engine: 실제 rhwp/soffice/ffmpeg 가 필요한 엔진 테스트(컨테이너 test 타깃에서만 실행)",
 ]

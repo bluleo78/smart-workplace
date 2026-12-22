@@ -214,6 +214,7 @@ import com.workplace.jooq.tables.UserRole;
 import com.workplace.jooq.tables.WikiHtmlDraft;
 import com.workplace.jooq.tables.WikiHtmlEditLock;
 import com.workplace.jooq.tables.WikiHtmlScriptsCheck;
+import com.workplace.jooq.tables.WikiMinutesJob;
 import com.workplace.jooq.tables.WikiPage;
 import com.workplace.jooq.tables.WikiPageActivity;
 import com.workplace.jooq.tables.WikiPageAttachment;
@@ -226,6 +227,10 @@ import com.workplace.jooq.tables.WikiPageShareExclusion;
 import com.workplace.jooq.tables.WikiPageShareGroup;
 import com.workplace.jooq.tables.WikiPageShareMember;
 import com.workplace.jooq.tables.WikiPageStar;
+import com.workplace.jooq.tables.WikiRecording;
+import com.workplace.jooq.tables.WikiRecordingSegment;
+import com.workplace.jooq.tables.WikiRecordingSpeaker;
+import com.workplace.jooq.tables.WikiRecordingUtterance;
 import com.workplace.jooq.tables.WikiReference;
 import com.workplace.jooq.tables.WikiRevision;
 import com.workplace.jooq.tables.WikiShareAccessRequest;
@@ -1307,6 +1312,11 @@ public class Tables {
     public static final WikiHtmlScriptsCheck WIKI_HTML_SCRIPTS_CHECK = WikiHtmlScriptsCheck.WIKI_HTML_SCRIPTS_CHECK;
 
     /**
+     * 녹음으로 회의록을 만드는 작업(WP-3231)
+     */
+    public static final WikiMinutesJob WIKI_MINUTES_JOB = WikiMinutesJob.WIKI_MINUTES_JOB;
+
+    /**
      * The table <code>public.wiki_page</code>.
      */
     public static final WikiPage WIKI_PAGE = WikiPage.WIKI_PAGE;
@@ -1365,6 +1375,26 @@ public class Tables {
      * The table <code>public.wiki_page_star</code>.
      */
     public static final WikiPageStar WIKI_PAGE_STAR = WikiPageStar.WIKI_PAGE_STAR;
+
+    /**
+     * 노트 페이지의 회의 녹음(WP-3231)
+     */
+    public static final WikiRecording WIKI_RECORDING = WikiRecording.WIKI_RECORDING;
+
+    /**
+     * 녹음의 소리 조각(순번·시작 위치·길이·파일)
+     */
+    public static final WikiRecordingSegment WIKI_RECORDING_SEGMENT = WikiRecordingSegment.WIKI_RECORDING_SEGMENT;
+
+    /**
+     * 녹음의 화자 번호에 붙인 이름
+     */
+    public static final WikiRecordingSpeaker WIKI_RECORDING_SPEAKER = WikiRecordingSpeaker.WIKI_RECORDING_SPEAKER;
+
+    /**
+     * 녹음 전문의 발화 한 줄
+     */
+    public static final WikiRecordingUtterance WIKI_RECORDING_UTTERANCE = WikiRecordingUtterance.WIKI_RECORDING_UTTERANCE;
 
     /**
      * The table <code>public.wiki_reference</code>.

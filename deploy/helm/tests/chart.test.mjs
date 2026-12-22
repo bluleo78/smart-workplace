@@ -542,3 +542,21 @@ test('appReplicas=0 동결은 converter·collab 에도 흐른다 (WP-1971)', () 
   assert.match(d.get('Deployment/converter'), /^\s+replicas: 0$/m, 'converter');
   assert.match(d.get('Deployment/collab'), /^\s+replicas: 0$/m, 'collab');
 });
+
+test('converter 는 녹음 임시 파일을 메모리가 아닌 디스크 볼륨에 둔다 (WP-3231)', () => {
+  const body = BASE_DOCS.get('Deployment/converter');
+  assert.match(body, /- name: CONVERTER_AUDIO_TMP_DIR\n\s+value: \/audio-tmp\n/);
+  assert.match(body, /- name: audio-tmp\n\s+mountPath: \/audio-tmp\n/);
+  assert.match(body, /- name: audio-tmp\n\s+emptyDir:\n\s+sizeLimit: 3Gi\n/);
+  assert.match(body, /- name: tmp\n\s+emptyDir:\n\s+medium: Memory\n/);
+});
+
+test('노트 녹음 엔진은 기본으로 꺼져 있고, 값을 주면 api 환경 변수로 들어간다 (WP-3231)', () => {
+  assert.match(DEFAULT_DOCS.get('Deployment/api'), /- name: WIKI_STT_TYPE\n\s+value: "none"\n\s+- name: WIKI_STT_BASE_URL\n\s+value: ""\n/);
+  const r = render('-f', IMAGES, '--set', 'api.wikiStt.type=http', '--set', 'api.wikiStt.baseUrl=https://stt.example.com');
+  assert.ok(r.ok, r.err);
+  const api = docs(r.out).get('Deployment/api');
+  assert.match(api, /- name: WIKI_STT_TYPE\n\s+value: "http"\n\s+- name: WIKI_STT_BASE_URL\n\s+value: "https:\/\/stt\.example\.com"\n/);
+  // 키는 Secret(envFrom)으로만 들어온다 — 템플릿에 값이 드러나지 않는다.
+  assert.doesNotMatch(api, /WIKI_STT_API_KEY\n/);
+});
