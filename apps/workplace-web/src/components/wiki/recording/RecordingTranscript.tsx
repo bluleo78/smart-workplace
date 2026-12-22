@@ -8,6 +8,7 @@ import { formatPlaybackTime } from '@/lib/recordingTime'
 import { cn } from '@/lib/utils'
 import type { Recording, Utterance } from '@/types/wikiRecording'
 
+import { findCurrentLine } from './currentLine'
 import { RecordingSpeakerEditor } from './RecordingSpeakerEditor'
 import type { RecordingPlayer } from './useRecordingPlayer'
 
@@ -20,35 +21,6 @@ interface Props {
   player: RecordingPlayer
   /** 재생 중이 아닐 때 강조할 자리(밀리초) — 소리 없는 녹음의 openAt 이 가리킨 자리. */
   focusMs: number | null
-}
-
-/** 지금 자리(cur)가 이 줄 안인가 — endMs 가 시작보다 크지 않은 줄은 시작이 같을 때만. */
-function isCurrentLine(u: Utterance, cur: number | null): boolean {
-  if (cur == null) return false
-  return u.endMs > u.startMs ? cur >= u.startMs && cur < u.endMs : cur === u.startMs
-}
-
-/**
- * 지금 자리의 줄 — 줄이 startMs 순이라 이진 탐색으로 「시작이 cur 이하인 마지막 줄」을 찾고,
- * 시작이 같은 줄이 여럿이면 첫 줄로 물러선 뒤 그 줄 안인지 본다(긴 전문을 재생 위치마다 처음부터 훑지 않으려는 것).
- */
-function findCurrentLine(lines: readonly Utterance[], cur: number | null): Utterance | undefined {
-  if (cur == null) return undefined
-  let lo = 0
-  let hi = lines.length - 1
-  let idx = -1
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    if (lines[mid].startMs <= cur) {
-      idx = mid
-      lo = mid + 1
-    } else {
-      hi = mid - 1
-    }
-  }
-  if (idx < 0) return undefined
-  while (idx > 0 && lines[idx - 1].startMs === lines[idx].startMs) idx--
-  return isCurrentLine(lines[idx], cur) ? lines[idx] : undefined
 }
 
 interface LineProps {
@@ -103,7 +75,8 @@ export function RecordingTranscript({ pageId, recording, canEdit, hasAudio, play
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [editingNo, setEditingNo] = useState<number | null>(null)
   const lines = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data])
-  const cur = player.state.id === recording.id ? player.state.positionMs : focusMs
+  // 소리가 지워진 녹음은 재생기에 옛 자리가 남아 있어도 openAt 이 가리킨 자리를 본다.
+  const cur = hasAudio && player.state.id === recording.id ? player.state.positionMs : focusMs
   const currentSeq = findCurrentLine(lines, cur)?.seq
   // 화자 번호 → 보이는 이름(이름이 없으면 「화자 N」) — 줄마다 speakers 를 뒤지지 않게 한 번만 만든다.
   const speakerLabels = useMemo(() => new Map(recording.speakers.map((sp) => [sp.no, sp.name || `화자 ${sp.no}`])), [recording.speakers])

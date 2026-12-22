@@ -19,6 +19,7 @@ import com.workplace.file.service.FileCleanupService;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.recording.dto.RecordingPolicy;
@@ -301,6 +302,43 @@ class RecordingRetentionTest extends IntegrationTestBase {
     setStatus(id, RecordingStatus.TRANSCRIBING);
     assertThat(purge()).isZero();
     audioPaths(id).forEach(p -> assertThat(p).exists());
+  }
+
+  @Test
+  void 고른_뒤_잠그기_전에_다시_변환하면_소리를_지우지_않는다() throws Exception {
+    long id = readyAged(91);
+    // 다시 변환이 행을 잡은 동안 정리가 옛 상태로 이 녹음을 골라 잠금을 기다리고, 그 뒤 다시 변환이 커밋된다.
+    Object removed =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> {
+              recordings.lock(id);
+              recordings.restart(id, RecordingStatus.CONVERTING);
+            },
+            this::purge);
+    assertThat(removed).isEqualTo(0);
+    assertThat(row(id).audioDeletedAt()).isNull();
+    assertThat(audioPaths(id)).hasSize(2).allSatisfy(p -> assertThat(p).exists());
+  }
+
+  @Test
+  void 도는_사이_계속_보관으로_바꾸면_남은_녹음은_지우지_않는다() throws Exception {
+    long first = readyAged(91);
+    long second = readyAged(91);
+    // 첫 녹음의 잠금을 기다리는 사이 기간이 바뀐다 — 그 녹음은 이미 옛 기간으로 시작했고, 다음 녹음부터는 바뀐 기간을 본다.
+    Object removed =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> {
+              recordings.lock(first);
+              policies.save(1L, new RecordingPolicy(true, null));
+            },
+            this::purge);
+    assertThat(removed).isEqualTo(1);
+    assertThat(row(first).audioDeletedAt()).isNotNull();
+    assertThat(row(second).audioDeletedAt()).isNull();
   }
 
   @Test

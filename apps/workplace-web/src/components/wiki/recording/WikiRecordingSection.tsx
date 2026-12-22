@@ -5,14 +5,16 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 
 import { useWikiRecordings } from '@/hooks/queries/useWikiRecordings'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
+import { handleApiError } from '@/lib/api-error'
 import { useRecordingUploads } from '@/lib/wikiRecordingUpload'
+import type { Recording } from '@/types/wikiRecording'
 
 import { RecordingRow } from './RecordingRow'
 import { recordingHasAudio, recordingRowState, recordingStateLabel } from './recordingStatus'
 import { useRecordingPlayer } from './useRecordingPlayer'
 
 export interface RecordingSectionHandle {
-  /** 그 녹음의 atMs 자리로 — 소리가 있으면 거기부터 재생하고, 없으면 전문을 펼쳐 그 줄을 강조한다. */
+  /** 그 녹음의 atMs 자리로 — 소리가 있으면 거기부터 재생하고, 없으면 전문을 펼쳐 그 줄을 강조한다. 목록에 아직 없는 녹음이면 목록을 받아 온 뒤 연다. */
   openAt(recordingId: number, atMs: number): void
 }
 
@@ -35,6 +37,8 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
   const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set())
   const [focus, setFocus] = useState<{ id: number; ms: number } | null>(null)
   const items = list.data?.items
+  const refetchList = list.refetch
+  const { play, reserve } = player
 
   // 올리기가 시작·끝나면(진행 항목의 녹음 id 집합이 바뀌면) 목록을 다시 받아 새 줄·완료 상태를 보인다. 처음 렌더는 건너뛴다.
   const uploadKey = uploads.map((u) => u.recordingId ?? 'new').join(',')
@@ -59,17 +63,37 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
     ref,
     () => ({
       openAt(recordingId, atMs) {
-        const r = items?.find((x) => x.id === recordingId)
-        if (!r) return
-        if (recordingHasAudio(recordingRowState(r, null, canEdit))) {
-          player.play(recordingId, atMs)
+        // 목록을 기다리는 사이 다른 자리를 열거나 사람이 재생·정지를 누르면 이 요청은 버린다.
+        const isLatest = reserve()
+        const open = (r: Recording) => {
+          const state = recordingRowState(r, null, canEdit)
+          if (recordingHasAudio(state)) {
+            play(recordingId, atMs)
+            return
+          }
+          // 올리는 중·변환 중·실패는 보일 전문이 없다 — 열어 두면 나중에 준비됐을 때 저절로 펼쳐진다.
+          if (state.kind !== 'expired') return
+          setOpenIds((s) => new Set(s).add(recordingId))
+          setFocus({ id: recordingId, ms: atMs })
+        }
+        const cached = items?.find((x) => x.id === recordingId)
+        if (cached) {
+          open(cached)
           return
         }
-        setOpenIds((s) => new Set(s).add(recordingId))
-        setFocus({ id: recordingId, ms: atMs })
+        // 목록이 아직 안 왔거나(첫 요청이 도는 중이면 그 요청을 기다린다) 방금 생긴 녹음이다 — 받아 본 뒤에도 없으면 지워진 것이라 그만둔다.
+        void refetchList().then((res) => {
+          if (!isLatest()) return
+          if (res.isError) {
+            handleApiError(res.error, '녹음을 불러오지 못했습니다')
+            return
+          }
+          const found = res.data?.items.find((x) => x.id === recordingId)
+          if (found) open(found)
+        })
       },
     }),
-    [items, player, canEdit],
+    [items, refetchList, play, reserve, canEdit],
   )
 
   // 아직 서버 녹음이 열리기 전(recordingId 없음)의 올리기 — 줄이 없으니 진행만 보이는 임시 줄을 둔다.

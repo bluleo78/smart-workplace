@@ -78,14 +78,15 @@ public class RecordingRetentionScheduler {
    */
   public int purgeCurrentTenant() {
     long tenantId = TenantContext.require();
-    Integer days = tx.execute(st -> policies.find(tenantId).retentionDays());
-    if (days == null) {
-      return 0;
-    }
     int removed = 0;
     // 이번 회차에 지우지 못한 녹음(선점 중·실패) — 다시 찾혀도 건너뛰어 같은 녹음을 맴돌지 않게.
     Set<Long> skipped = new HashSet<>();
     while (true) {
+      // 도는 사이 기간이 바뀔 수 있어 회차마다 다시 읽는다 — 계속 보관(null)이면 그만둔다.
+      Integer days = tx.execute(st -> policies.find(tenantId).retentionDays());
+      if (days == null) {
+        return removed;
+      }
       int limit = BATCH + skipped.size();
       List<Long> found = tx.execute(st -> recordings.findAudioExpired(days, limit));
       List<Long> targets = found.stream().filter(id -> !skipped.contains(id)).toList();
@@ -93,7 +94,7 @@ public class RecordingRetentionScheduler {
         return removed;
       }
       for (long id : targets) {
-        if (removeOne(id)) {
+        if (removeOne(id, tenantId)) {
           removed++;
         } else {
           skipped.add(id);
@@ -106,12 +107,17 @@ public class RecordingRetentionScheduler {
   }
 
   /** 녹음 하나의 소리를 짧은 트랜잭션에서 지우고 알린다. 지우지 못했으면 false(다음 회차에 다시 본다). */
-  private boolean removeOne(long recordingId) {
+  private boolean removeOne(long recordingId, long tenantId) {
     try {
       return Boolean.TRUE.equals(
           tx.execute(
               st -> {
-                Optional<RecordingRow> removed = reclaimer.removeAudio(recordingId);
+                // 도는 사이 관리자가 기간을 늘렸을 수 있다 — 지운 소리는 되돌릴 수 없어 녹음마다 지금 기간을 다시 읽는다.
+                Integer retentionDays = policies.find(tenantId).retentionDays();
+                if (retentionDays == null) {
+                  return false;
+                }
+                Optional<RecordingRow> removed = reclaimer.removeAudio(recordingId, retentionDays);
                 // 지운 녹음의 노트 공간에 알린다 — 잠근 행을 그대로 받아 다시 찾지 않는다.
                 removed.ifPresent(
                     row ->
