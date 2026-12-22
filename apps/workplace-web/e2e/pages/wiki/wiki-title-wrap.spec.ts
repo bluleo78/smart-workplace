@@ -66,6 +66,22 @@ test.describe('데스크톱 1440', () => {
     await expect(titleField(page)).toHaveAccessibleName('페이지 제목')
   })
 
+  test('제목 칸에 키보드 포커스가 오면 링이 보이고 떠나면 사라진다 (SC 2.4.7)', { tag: ['@input', '@layout'] }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openNote(page, '회의록')
+    const field = titleField(page)
+    const shadow = () => field.evaluate((el) => getComputedStyle(el).boxShadow)
+    expect(await shadow()).toBe('none')
+    await field.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(field).toBeFocused()
+    await expect.poll(shadow).not.toBe('none')
+    await field.blur()
+    await expect.poll(shadow).toBe('none')
+  })
+
   test('붙여넣은 개행은 공백 하나가 되고 커서는 붙여넣은 자리 뒤에 남으며 한 줄 제목으로 저장된다', { tag: '@input' }, async ({
     authenticatedPage: page,
   }) => {

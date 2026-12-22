@@ -395,6 +395,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         {/* 제목 줄 — 편집자는 바로 고친다(Enter·포커스 아웃에 저장). */}
         <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
           {canEdit ? (
+            // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도 보인다.
             <input
               value={title}
               onChange={(e) => setTitleDraft(e.target.value.replace(/[\r\n]+/g, ' '))}
@@ -405,7 +406,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
               aria-label="페이지 제목"
               maxLength={255}
               data-testid="wiki-html-title"
-              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-lg font-semibold outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 rounded-sm border-0 bg-transparent p-0 text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground"
             />
           ) : (
             <p className="min-w-0 flex-1 truncate text-lg font-semibold" data-testid="wiki-html-title">

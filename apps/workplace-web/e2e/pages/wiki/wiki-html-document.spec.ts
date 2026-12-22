@@ -177,6 +177,18 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
   await turnOnNoteScripts(page)
   await page.getByTestId('wiki-html-mode-edit').click()
   await expect(page.getByTestId('wiki-html-title')).toHaveAccessibleName('페이지 제목')
+  // 편집 칸은 키보드 포커스 링이 보인다(WP-3155, SC 2.4.7).
+  const htmlTitle = page.getByTestId('wiki-html-title')
+  expect(await htmlTitle.evaluate((el) => getComputedStyle(el).boxShadow)).toBe('none')
+  await htmlTitle.focus()
+  await expect.poll(() => htmlTitle.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
+  // Tab 으로 나갔다 되돌아와도 포커스 링이 보인다. 값은 바꾸지 않아 blur 가 저장 요청을 만들지 않는다.
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(htmlTitle).toBeFocused()
+  await expect.poll(() => htmlTitle.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
+  await htmlTitle.blur()
+  await expect.poll(() => htmlTitle.evaluate((el) => getComputedStyle(el).boxShadow)).toBe('none')
   const frame = page.frameLocator('[data-testid="wiki-html-visual-frame"]')
   await expect(frame.locator('#rt')).toHaveText('스크립트가 그림')
   const boxes = frame.locator('[data-wp-html-edit-layer] > div')

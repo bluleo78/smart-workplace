@@ -1242,7 +1242,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
               // 제목 저장 실패 표시(WP-2951) — 안내가 있는 동안만 칸을 오류로 보고 안내에 잇는다.
               aria-invalid={titleSync.saveError ? true : undefined}
               aria-describedby={titleSync.saveError ? 'wiki-title-save-error' : undefined}
-              className={`mb-4 block w-full resize-none overflow-hidden border-0 bg-transparent p-0 break-words break-keep outline-none placeholder:text-muted-foreground ${pageTitleClass}`}
+              // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도, 읽기 전용이어도 보인다.
+              className={`mb-4 block w-full resize-none overflow-hidden rounded-sm border-0 bg-transparent p-0 break-words break-keep outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground ${pageTitleClass}`}
             />
             {/* 제목 저장 실패 표시(WP-2951) — 알림이 사라져도 실패한 제목이 입력란에 남는 동안은 계속 보인다. 제출 실패 안내라 role=alert(WP-1901). */}
             {titleSync.saveError !== null && (
