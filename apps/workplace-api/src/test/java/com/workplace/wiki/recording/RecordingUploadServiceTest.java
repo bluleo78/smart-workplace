@@ -28,8 +28,10 @@ import com.workplace.wiki.recording.dto.RecordingPolicy;
 import com.workplace.wiki.recording.dto.StartRecordingRequest;
 import com.workplace.wiki.recording.exception.RecordingException;
 import com.workplace.wiki.recording.repository.RecordingPolicyRepository;
+import com.workplace.wiki.recording.repository.WikiRecordingRepository;
 import com.workplace.wiki.recording.service.RecordingAccess;
 import com.workplace.wiki.recording.service.RecordingAdvanceRequested;
+import com.workplace.wiki.recording.service.RecordingUploadCleanupScheduler;
 import com.workplace.wiki.recording.service.RecordingUploadService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
@@ -40,6 +42,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -77,6 +82,8 @@ class RecordingUploadServiceTest extends IntegrationTestBase {
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired RecordingPolicyRepository policies;
   @Autowired RecordingUploadService uploads;
+  @Autowired RecordingUploadCleanupScheduler cleanup;
+  @Autowired WikiRecordingRepository recordings;
   @Autowired DriveQuotaService quota;
   @Autowired FileStore fileStore;
   @Autowired ApplicationEvents events;
@@ -558,6 +565,136 @@ class RecordingUploadServiceTest extends IntegrationTestBase {
                     1L,
                     () -> uploads.start(owner, pageId, new StartRecordingRequest("b.wav", 600L))))
         .isInstanceOf(DriveQuotaExceededException.class);
+  }
+
+  // ── 버려진 올리기 정리 ──────────────────────────────────────────────────
+
+  /** 마지막으로 바뀐 지 하루가 넘은 것으로 한다. */
+  private void age(long id) {
+    callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .update(WIKI_RECORDING)
+                .set(WIKI_RECORDING.UPDATED_AT, dbNow().minusHours(25))
+                .where(WIKI_RECORDING.ID.eq(id))
+                .execute());
+  }
+
+  private static Path aged(Path file) throws Exception {
+    return Files.setLastModifiedTime(
+        file, FileTime.from(Instant.now().minus(Duration.ofHours(25))));
+  }
+
+  @Test
+  void 하루_넘게_멈춘_올리기만_행과_임시_파일을_지운다() throws Exception {
+    long abandoned = uploadAll(SOUND);
+    age(abandoned);
+    long fresh = uploadAll(SOUND);
+    long converting = uploadAll(SOUND);
+    complete(owner, converting).andExpect(status().isOk());
+    age(converting);
+
+    cleanup.purgeExpired();
+
+    assertThat(statusOf(abandoned)).isNull();
+    assertThat(part(abandoned)).doesNotExist();
+    assertThat(statusOf(fresh)).isEqualTo("UPLOADING");
+    assertThat(part(fresh)).exists();
+    assertThat(statusOf(converting)).isEqualTo("CONVERTING");
+    assertThat(fileRows()).isEqualTo(1);
+    // 지운 뒤 늦게 온 조각·완료는 없는 녹음으로 답한다.
+    complete(owner, abandoned).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void 완료가_용량으로_거절된_올리기도_나중에_정리된다() throws Exception {
+    long id = uploadAll(SOUND);
+    callInTenant(
+        1L,
+        () -> {
+          originalQuota =
+              baseDsl
+                  .select(TENANT.QUOTA_BYTES)
+                  .from(TENANT)
+                  .where(TENANT.ID.eq(1L))
+                  .fetchOne(0, Long.class);
+          return baseDsl
+              .update(TENANT)
+              .set(TENANT.QUOTA_BYTES, 1L)
+              .where(TENANT.ID.eq(1L))
+              .execute();
+        });
+    complete(owner, id).andExpect(status().isConflict());
+    assertThat(statusOf(id)).isEqualTo("UPLOADING");
+
+    age(id);
+    cleanup.purgeExpired();
+    assertThat(recordingRows()).isZero();
+    assertThat(part(id)).doesNotExist();
+  }
+
+  @Test
+  void 처리_중이라_잠긴_올리기는_정리가_건너뛴다() throws Exception {
+    long id = uploadAll(SOUND);
+    age(id);
+    var pool = Executors.newSingleThreadExecutor();
+    try {
+      callInTenant(
+          1L,
+          () -> {
+            recordings.lock(id).orElseThrow();
+            try {
+              // 잠금을 기다리지 않고 끝나야 한다.
+              pool.submit(cleanup::purgeExpired).get(20, TimeUnit.SECONDS);
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+            return null;
+          });
+    } finally {
+      pool.shutdownNow();
+    }
+    assertThat(part(id)).exists();
+    complete(owner, id).andExpect(status().isOk());
+  }
+
+  @Test
+  void 주인_없는_옛_임시_파일을_지우고_드라이브_것은_둔다() throws Exception {
+    long live = uploadAll(SOUND);
+    aged(part(live));
+    Path dir = part(live).getParent();
+    // 파드가 갑자기 죽으면 남는 것들 — 행이 없는 모으는 파일, 조각, 변환 결과.
+    Path orphan = aged(Files.writeString(dir.resolve("rec-999999999.part"), "a"));
+    Path chunk = aged(Files.writeString(dir.resolve("rec-" + live + ".1.chunk"), "a"));
+    Path converted = aged(Files.writeString(dir.resolve("rec-999999999.1.m4a"), "a"));
+    Path recent = Files.writeString(dir.resolve("rec-999999998.part"), "a");
+    Path drive = aged(Files.writeString(dir.resolve(UUID.randomUUID() + ".part"), "a"));
+    try {
+      cleanup.purgeExpired();
+
+      assertThat(orphan).doesNotExist();
+      assertThat(chunk).doesNotExist();
+      assertThat(converted).doesNotExist();
+      assertThat(part(live)).exists();
+      assertThat(recent).exists();
+      assertThat(drive).exists();
+    } finally {
+      Files.deleteIfExists(recent);
+      Files.deleteIfExists(drive);
+    }
+  }
+
+  @Test
+  void 노트를_지우면_올리던_임시_파일도_지운다() throws Exception {
+    long id = uploadAll(SOUND);
+    callInTenant(
+        1L,
+        () -> {
+          pageService.delete(owner, pageId);
+          return null;
+        });
+    assertThat(part(id)).doesNotExist();
   }
 
   // ── 내용 검사 ───────────────────────────────────────────────────────────

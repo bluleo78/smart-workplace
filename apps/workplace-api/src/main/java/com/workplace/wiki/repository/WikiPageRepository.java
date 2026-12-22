@@ -685,6 +685,26 @@ public class WikiPageRepository {
   }
 
   /**
+   * 하위 트리(자기 자신 포함)의 페이지 행을 잠그고 id 를 돌려준다(WP-3231 페이지 삭제) — {@link #lockPageIdsOfSpace} 와 같은 이유다.
+   * 잠금을 기다리는 사이 새 하위 페이지가 커밋될 수 있어, 더 나오지 않을 때까지 다시 본다(잠근 페이지 아래에는 새로 만들 수 없다).
+   */
+  public java.util.List<Long> lockSubtreeIdsInclusive(long rootPageId) {
+    java.util.Set<Long> locked = new java.util.HashSet<>();
+    java.util.List<Long> ids = subtreeIdsInclusive(rootPageId);
+    while (!locked.containsAll(ids)) {
+      dsl.select(WIKI_PAGE.ID)
+          .from(WIKI_PAGE)
+          .where(WIKI_PAGE.ID.in(ids))
+          .orderBy(WIKI_PAGE.ID)
+          .forUpdate()
+          .fetch();
+      locked.addAll(ids);
+      ids = subtreeIdsInclusive(rootPageId);
+    }
+    return ids;
+  }
+
+  /**
    * 공간의 페이지 id 를 모으며 행을 잠근다(WP-580 스페이스 삭제). 첨부 매핑(wiki_page_attachment.page_id FK)이 페이지 행에 KEY
    * SHARE 를 걸어 FOR UPDATE 와 충돌하므로, 진행 중인 첨부 업로드는 커밋을 기다렸다가 회수 대상에 들어오고 새 업로드는 삭제 뒤 FK 위반으로 실패한다.
    */

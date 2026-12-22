@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.file.storage.FilePathBuilder;
 import com.workplace.file.storage.FileStore;
 import com.workplace.filepreview.outbound.ConverterProperties;
 import com.workplace.global.realtime.ResourceChangedEvent;
@@ -20,6 +21,7 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
@@ -41,6 +43,8 @@ import com.workplace.wiki.recording.repository.WikiRecordingRepository;
 import com.workplace.wiki.recording.service.RecordingAccess;
 import com.workplace.wiki.recording.service.RecordingAdvanceRequested;
 import com.workplace.wiki.recording.service.RecordingFileStorage;
+import com.workplace.wiki.recording.service.RecordingJobDiscarder;
+import com.workplace.wiki.recording.service.RecordingJobsAbandoned;
 import com.workplace.wiki.recording.service.RecordingPipeline;
 import com.workplace.wiki.recording.service.RecordingScheduler;
 import com.workplace.wiki.recording.service.RecordingUploadService;
@@ -56,8 +60,12 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -88,6 +96,7 @@ class RecordingPipelineTest extends IntegrationTestBase {
   @Autowired RecordingPolicyRepository policies;
   @Autowired RecordingAccess access;
   @Autowired RecordingFileStorage files;
+  @Autowired FilePathBuilder pathBuilder;
   @Autowired RecordingUploadService uploads;
   @Autowired WikiRecordingRepository recordings;
   @Autowired WikiChangeNotifier notifier;
@@ -119,24 +128,23 @@ class RecordingPipelineTest extends IntegrationTestBase {
     }
 
     @Override
-    public AudioOutcome convert(Path source) {
+    public AudioOutcome convert(Path source, Path target) {
       calls++;
       sawTransaction |= TransactionSynchronizationManager.isActualTransactionActive();
       AudioOutcome outcome = next.get();
-      if (outcome instanceof AudioOutcome.Success ok) {
-        lastOutput = ok.m4a();
+      lastOutput = target;
+      if (outcome instanceof AudioOutcome.Success) {
+        try {
+          Files.writeString(target, "m4a");
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
       }
       return outcome;
     }
 
     static AudioOutcome success(long durationMs) {
-      try {
-        Path out = Files.createTempFile("pipeline-test-", ".m4a");
-        Files.writeString(out, "m4a");
-        return new AudioOutcome.Success(out, durationMs);
-      } catch (IOException e) {
-        throw new UncheckedIOException(e);
-      }
+      return new AudioOutcome.Success(durationMs);
     }
   }
 
@@ -250,17 +258,21 @@ class RecordingPipelineTest extends IntegrationTestBase {
     return callInTenant(
         1L,
         () -> {
-          try {
-            Path source = Files.createTempFile("pipeline-src-", ".wav");
-            Files.writeString(source, "wav");
-            long fileId = files.store(owner, name, "audio/wav", source);
-            long id = recordings.insertUploading(pageId, owner, name, 3);
-            recordings.markConverting(id, fileId);
-            return id;
-          } catch (IOException e) {
-            throw new UncheckedIOException(e);
-          }
+          long id = recordings.insertUploading(pageId, owner, name, 3);
+          recordings.markConverting(id, storedFile(name));
+          return id;
         });
+  }
+
+  /** 저장소에 넣은 원본 파일의 id(트랜잭션 안에서 부른다). */
+  private long storedFile(String name) {
+    try {
+      Path source = Files.createTempFile("pipeline-src-", ".wav");
+      Files.writeString(source, "wav");
+      return files.store(owner, name, "audio/wav", source);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** 소리 변환까지 마친 녹음. */
@@ -381,6 +393,8 @@ class RecordingPipelineTest extends IntegrationTestBase {
     assertThat(converted.sourceFileId()).isNull();
     assertThat(converted.leaseUntil()).isNull();
     assertThat(source).doesNotExist();
+    // 변환 결과는 파드 임시 폴더가 아니라 저장소 안에 바로 받는다.
+    assertThat(converter.lastOutput.getParent()).isEqualTo(fileStore.uploadDir(1L));
     assertThat(converter.lastOutput).doesNotExist();
     var segment =
         callInTenant(
@@ -522,6 +536,57 @@ class RecordingPipelineTest extends IntegrationTestBase {
       assertThat(row(id).status()).isEqualTo(RecordingStatus.FAILED);
       assertThat(row(id).errorCode()).isEqualTo("CONVERTER_UNREACHABLE");
     }
+  }
+
+  @Test
+  void 변환기가_재시작해도_실패로_세지_않는다() {
+    long id = converting();
+    converter.next = () -> new AudioOutcome.Failure("OUTAGE", true);
+    for (int i = 0; i < 4; i++) {
+      advanceSkippingBackoff(id);
+    }
+    RecordingRow waiting = row(id);
+    assertThat(waiting.status()).isEqualTo(RecordingStatus.CONVERTING);
+    assertThat(waiting.attempts()).isZero();
+    assertThat(waiting.engineWaitingSince()).isNotNull();
+    assertThat(converter.lastOutput).doesNotExist();
+    // 큰 원본을 주기마다 다시 보내지 않게 간격을 둔다.
+    assertBackoff(id, Duration.ofMinutes(5));
+
+    // 기다리기 시작한 시각은 다시 해도 그대로라, 24시간이 지나면 끝난다.
+    OffsetDateTime since = waiting.engineWaitingSince();
+    advanceSkippingBackoff(id);
+    assertThat(row(id).engineWaitingSince()).isEqualTo(since);
+    waitingSince(id, dbNow().minusHours(25));
+    advanceSkippingBackoff(id);
+    assertThat(row(id).status()).isEqualTo(RecordingStatus.FAILED);
+    assertThat(row(id).errorCode()).isEqualTo("CONVERTER_UNREACHABLE");
+    assertThat(row(id).leaseUntil()).isNull();
+    assertThat(canRetry(id)).isTrue();
+  }
+
+  @Test
+  void 변환이_번번이_끊기면_6번째에_끝낸다() {
+    // 변환기를 죽이는 원본일 수 있다 — 하루 내내 되풀이하며 한 자리뿐인 변환기를 붙잡지 않는다.
+    long id = converting();
+    converter.next = () -> new AudioOutcome.Failure("OUTAGE", true);
+    for (int i = 0; i < 5; i++) {
+      advanceSkippingBackoff(id);
+    }
+    assertThat(row(id).status()).isEqualTo(RecordingStatus.CONVERTING);
+    // 그사이 바쁨 응답이 끼어도 횟수는 이어진다.
+    converter.next = () -> new AudioOutcome.Failure("BUSY", true);
+    advanceSkippingBackoff(id);
+    converter.next = () -> new AudioOutcome.Failure("OUTAGE", true);
+    advanceSkippingBackoff(id);
+    assertThat(row(id).status()).isEqualTo(RecordingStatus.FAILED);
+    assertThat(row(id).errorCode()).isEqualTo("UNAVAILABLE");
+    assertThat(canRetry(id)).isTrue();
+
+    // 사람이 다시 시도하면 처음부터 센다.
+    retry(id);
+    advanceSkippingBackoff(id);
+    assertThat(row(id).status()).isEqualTo(RecordingStatus.CONVERTING);
   }
 
   @Test
@@ -1032,6 +1097,190 @@ class RecordingPipelineTest extends IntegrationTestBase {
                 .set(WIKI_RECORDING.LEASE_UNTIL, dbNow().plusHours(1))
                 .where(WIKI_RECORDING.ID.eq(id))
                 .execute());
+  }
+
+  // ── 노트 삭제 ───────────────────────────────────────────────────────────
+
+  /** 변환한 소리의 저장 경로. */
+  private Path audioPath(long id) {
+    return callInTenant(
+        1L, () -> files.find(recordings.findAudioFileId(id).orElseThrow()).orElseThrow());
+  }
+
+  @Test
+  void 노트를_지우면_하위_노트의_녹음_파일까지_지운다() {
+    long parent = pageId;
+    Path audio = audioPath(ready());
+    pageId =
+        callInTenant(
+            1L, () -> pageService.create(owner, spaceId, new CreatePageRequest(parent, "하위")).id());
+    Path source = sourcePath(converting());
+    assertThat(fileRows()).isEqualTo(2);
+
+    callInTenant(
+        1L,
+        () -> {
+          pageService.delete(owner, parent);
+          return null;
+        });
+    assertThat(fileRows()).isZero();
+    assertThat(audio).doesNotExist();
+    assertThat(source).doesNotExist();
+  }
+
+  @Test
+  void 스페이스를_지우면_녹음_파일도_지운다() {
+    Path audio = audioPath(ready());
+    Path source = sourcePath(converting());
+
+    callInTenant(
+        1L,
+        () -> {
+          spaceService.deleteTeamSpace(owner, spaceId);
+          return null;
+        });
+    assertThat(fileRows()).isZero();
+    assertThat(audio).doesNotExist();
+    assertThat(source).doesNotExist();
+  }
+
+  /** {@link RowLockWaits#awaitLockWaiter(Future)} 를 검사 예외를 던질 수 없는 람다 안에서 부른다. */
+  private static void awaitBlocked(Future<?> waiter) {
+    try {
+      RowLockWaits.awaitLockWaiter(waiter);
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 변환 결과를 저장하는 도중(녹음 행을 잠근 채) {@code delete} 를 겹쳐 돌린다. */
+  private void deleteWhileSaving(Runnable delete) throws Exception {
+    converting();
+    CountDownLatch saving = new CountDownLatch(1);
+    // 저장 쪽이 잠금 대기를 지켜볼 삭제 작업 — 저장을 시작하기 전에 채운다.
+    AtomicReference<Future<?>> deleter = new AtomicReference<>();
+    RecordingFileStorage slow =
+        new RecordingFileStorage(baseDsl, pathBuilder, fileStore) {
+          @Override
+          public long store(long uploaderId, String name, String mime, Path source) {
+            saving.countDown();
+            awaitBlocked(deleter.get());
+            return super.store(uploaderId, name, mime, source);
+          }
+        };
+    RecordingFileStorage original = files;
+    files = slow;
+    pipeline = pipeline(engine);
+    files = original;
+    long id = callInTenant(1L, () -> recordings.findByPage(pageId).getFirst().id());
+    var pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> deleting =
+          pool.submit(
+              () -> {
+                await(saving);
+                callInTenant(
+                    1L,
+                    () -> {
+                      delete.run();
+                      return null;
+                    });
+              });
+      deleter.set(deleting);
+      advance(id);
+      deleting.get(30, TimeUnit.SECONDS); // 교착이면 어느 한쪽이 실패한다.
+    } finally {
+      pool.shutdownNow();
+    }
+    // 저장이 먼저 커밋되고, 삭제가 그 파일까지 지운다.
+    assertThat(callInTenant(1L, () -> recordings.find(id))).isEmpty();
+    assertThat(fileRows()).isZero();
+  }
+
+  @Test
+  void 변환_저장과_스페이스_삭제가_겹쳐도_교착하지_않는다() throws Exception {
+    deleteWhileSaving(() -> spaceService.deleteTeamSpace(owner, spaceId));
+  }
+
+  @Test
+  void 변환_저장과_노트_삭제가_겹쳐도_교착하지_않는다() throws Exception {
+    deleteWhileSaving(() -> pageService.delete(owner, pageId));
+  }
+
+  @Test
+  void 삭제와_겹쳐_만들어진_하위_노트의_녹음_파일도_지운다() throws Exception {
+    long parent = pageId;
+    CountDownLatch created = new CountDownLatch(1);
+    // 삭제는 이 스레드에서 돌므로, 끝났는지를 이 신호로 알린다.
+    CompletableFuture<Void> deleted = new CompletableFuture<>();
+    var pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> creating =
+          pool.submit(
+              () ->
+                  callInTenant(
+                      1L,
+                      () -> {
+                        long child =
+                            pageService
+                                .create(owner, spaceId, new CreatePageRequest(parent, "하위"))
+                                .id();
+                        long id = recordings.insertUploading(child, owner, "a.wav", 3);
+                        recordings.markConverting(id, storedFile("a.wav"));
+                        created.countDown();
+                        awaitBlocked(deleted);
+                        return null;
+                      }));
+      await(created);
+      callInTenant(
+          1L,
+          () -> {
+            pageService.delete(owner, parent);
+            return null;
+          });
+      deleted.complete(null);
+      creating.get(30, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+    assertThat(fileRows()).isZero();
+  }
+
+  @Test
+  void 노트를_지우면_진행_중인_엔진_작업도_지우게_한다() {
+    long id = transcribing();
+    advance(id);
+    String jobId = row(id).engineJobId();
+    assertThat(jobId).isNotNull();
+
+    callInTenant(
+        1L,
+        () -> {
+          pageService.delete(owner, pageId);
+          return null;
+        });
+    assertThat(events.stream(RecordingJobsAbandoned.class))
+        .containsExactly(new RecordingJobsAbandoned(List.of(jobId)));
+  }
+
+  @Test
+  void 엔진_작업_삭제가_실패해도_나머지를_지운다() throws Exception {
+    CountDownLatch done = new CountDownLatch(2);
+    SpeechEngine flaky =
+        new FakeSpeechEngine() {
+          @Override
+          public void discard(String jobId) {
+            done.countDown();
+            throw new IllegalStateException("시험");
+          }
+        };
+    RecordingJobDiscarder discarder = new RecordingJobDiscarder(flaky);
+    try {
+      discarder.onJobsAbandoned(new RecordingJobsAbandoned(List.of("a", "b")));
+      assertThat(done.await(20, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      discarder.destroy();
+    }
   }
 
   // ── 스케줄러 ────────────────────────────────────────────────────────────

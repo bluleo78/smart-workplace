@@ -124,6 +124,7 @@ public class DriveQuotaService implements StorageQuotaGuard {
   }
 
   /** 테넌트 용량 잠금만 잡는다 — 검사할 크기를 잠금 뒤에 세어야 하는 호출자용. 테넌트 컨텍스트가 없으면 아무것도 하지 않는다. */
+  @Override
   public void lockTenant() {
     Long tenantId = TenantContext.get();
     if (tenantId != null) {

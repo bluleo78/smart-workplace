@@ -17,6 +17,7 @@ public record RecordingRow(
     String failedStage,
     String errorCode,
     int attempts,
+    int interruptions,
     OffsetDateTime leaseUntil,
     String engine,
     String engineJobId,

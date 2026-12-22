@@ -163,10 +163,18 @@ class HttpSpeechEngineTest {
     assertThat(engine().poll("j")).isEqualTo(new SpeechResult.Failed("BAD", false));
   }
 
-  /** 401·403 은 키 설정 문제다 — 진행 중인 작업은 멀쩡하므로 거절로 끝내지 않는다. */
+  /** 조회가 4xx 여도 접수한 작업은 멀쩡할 수 있다 — 거절로 끝내지 않고 기다린다(404 만 접수 번호 없음). */
   @ParameterizedTest
-  @CsvSource({"400,REJECTED", "401,ERROR", "403,ERROR", "503,ERROR"})
-  void 조회의_인증_오류는_일시_오류다(int http, Reason reason) {
+  @CsvSource({
+    "400,ERROR",
+    "401,ERROR",
+    "403,ERROR",
+    "409,ERROR",
+    "410,ERROR",
+    "422,ERROR",
+    "503,ERROR"
+  })
+  void 조회_오류는_거절로_끝내지_않는다(int http, Reason reason) {
     status = http;
     assertReason(() -> engine().poll("j"), reason);
   }

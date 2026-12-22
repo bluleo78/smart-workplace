@@ -202,6 +202,12 @@ public class WikiRecording extends TableImpl<WikiRecordingRecord> {
      */
     public final TableField<WikiRecordingRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.wiki_recording.interruptions</code>. 소리 변환 중 변환기
+     * 연결이 끊긴 횟수 — 단계가 넘어가거나 다시 시도하면 0
+     */
+    public final TableField<WikiRecordingRecord, Integer> INTERRUPTIONS = createField(DSL.name("interruptions"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.INTEGER)), this, "소리 변환 중 변환기 연결이 끊긴 횟수 — 단계가 넘어가거나 다시 시도하면 0");
+
     private WikiRecording(Name alias, Table<WikiRecordingRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

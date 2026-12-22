@@ -1,5 +1,6 @@
 package com.workplace.wiki.recording.repository;
 
+import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_RECORDING;
 import static com.workplace.jooq.Tables.WIKI_RECORDING_SEGMENT;
 import static com.workplace.jooq.Tables.WIKI_RECORDING_SPEAKER;
@@ -13,8 +14,10 @@ import com.workplace.wiki.recording.engine.Utterance;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -52,8 +55,22 @@ public class WikiRecordingRepository {
         .fetch(WikiRecordingRepository::toRow);
   }
 
-  /** 행을 잠그고(FOR UPDATE) 읽는다 — 트랜잭션이 끝날 때까지 다른 쓰기가 기다린다. */
+  /**
+   * 행을 잠그고(FOR UPDATE) 읽는다 — 트랜잭션이 끝날 때까지 다른 쓰기가 기다린다.
+   *
+   * <p>노트 행을 먼저 KEY SHARE 로 잠근다. 노트·스페이스 삭제가 노트 → 녹음 순으로 잠그는데, 녹음 행을 두 번째로 고칠 때(원본 file 삭제의 SET
+   * NULL 등) FK 검사가 노트 행을 잠가 순서가 뒤집히면 서로 기다리는 교착이 된다. 노트 저장(키가 아닌 열 갱신)은 막지 않는다.
+   */
   public Optional<RecordingRow> lock(long recordingId) {
+    dsl.select(WIKI_PAGE.ID)
+        .from(WIKI_PAGE)
+        .where(
+            WIKI_PAGE.ID.eq(
+                dsl.select(WIKI_RECORDING.PAGE_ID)
+                    .from(WIKI_RECORDING)
+                    .where(WIKI_RECORDING.ID.eq(recordingId))))
+        .forKeyShare()
+        .fetch();
     return dsl.selectFrom(WIKI_RECORDING)
         .where(WIKI_RECORDING.ID.eq(recordingId))
         .forUpdate()
@@ -142,6 +159,64 @@ public class WikiRecordingRepository {
         .execute();
   }
 
+  /**
+   * 마지막으로 바뀐 지 {@code idle} 이 지난 올리는 중 행을 지운다(버려진 올리기 정리). 조각 받기·완료가 잠근 행은 건너뛴다 — 끝나면 상태나 시각이 바뀌어
+   * 대상에서 빠지거나 다음 정리가 다시 본다.
+   */
+  public List<ExpiredUpload> deleteIdleUploads(Duration idle) {
+    return dsl.deleteFrom(WIKI_RECORDING)
+        .where(
+            WIKI_RECORDING.ID.in(
+                dsl.select(WIKI_RECORDING.ID)
+                    .from(WIKI_RECORDING)
+                    .where(WIKI_RECORDING.STATUS.eq(RecordingStatus.UPLOADING.name()))
+                    .and(WIKI_RECORDING.UPDATED_AT.lt(fromNow(idle.negated())))
+                    .forUpdate()
+                    .skipLocked()
+                    .fetch(WIKI_RECORDING.ID)))
+        .returning(WIKI_RECORDING.ID, WIKI_RECORDING.PAGE_ID)
+        .fetch(r -> new ExpiredUpload(r.getId(), r.getPageId()));
+  }
+
+  /** 정리로 지운 올리기 — 녹음 id 와 노트 id. */
+  public record ExpiredUpload(long id, long pageId) {}
+
+  /** 주어진 id 중 아직 올리는 중인 녹음. */
+  public Set<Long> findUploading(Collection<Long> recordingIds) {
+    return dsl.select(WIKI_RECORDING.ID)
+        .from(WIKI_RECORDING)
+        .where(WIKI_RECORDING.ID.in(recordingIds))
+        .and(WIKI_RECORDING.STATUS.eq(RecordingStatus.UPLOADING.name()))
+        .fetchSet(WIKI_RECORDING.ID);
+  }
+
+  /** 페이지들의 녹음 행을 잠그고 id 와 엔진 작업 번호를 돌려준다 — 진행 중인 완료·변환 저장이 커밋되기를 기다린 뒤 그 파일까지 보게 한다. */
+  public List<LockedRecording> lockOfPages(Collection<Long> pageIds) {
+    return dsl.select(WIKI_RECORDING.ID, WIKI_RECORDING.ENGINE_JOB_ID)
+        .from(WIKI_RECORDING)
+        .where(WIKI_RECORDING.PAGE_ID.in(pageIds))
+        .orderBy(WIKI_RECORDING.ID)
+        .forUpdate()
+        .fetch(r -> new LockedRecording(r.value1(), r.value2()));
+  }
+
+  /** 잠근 녹음 — 녹음 id 와 엔진에 접수해 둔 작업 번호(없으면 null). */
+  public record LockedRecording(long id, String engineJobId) {}
+
+  /** 녹음들이 가리키는 소리 파일(올린 원본과 변환한 조각)의 file id. */
+  public List<Long> findFileIds(Collection<Long> recordingIds) {
+    return dsl.select(WIKI_RECORDING.SOURCE_FILE_ID)
+        .from(WIKI_RECORDING)
+        .where(WIKI_RECORDING.ID.in(recordingIds))
+        .and(WIKI_RECORDING.SOURCE_FILE_ID.isNotNull())
+        .union(
+            dsl.select(WIKI_RECORDING_SEGMENT.FILE_ID)
+                .from(WIKI_RECORDING_SEGMENT)
+                .where(WIKI_RECORDING_SEGMENT.RECORDING_ID.in(recordingIds))
+                .and(WIKI_RECORDING_SEGMENT.FILE_ID.isNotNull()))
+        .fetch(WIKI_RECORDING.SOURCE_FILE_ID);
+  }
+
   /** 다 받은 원본 파일을 묶고 변환 대기로 넘긴다. */
   public void markConverting(long recordingId, long sourceFileId) {
     dsl.update(WIKI_RECORDING)
@@ -179,6 +254,7 @@ public class WikiRecordingRepository {
         .set(WIKI_RECORDING.STATUS, RecordingStatus.TRANSCRIBING.name())
         .set(WIKI_RECORDING.DURATION_MS, durationMs)
         .set(WIKI_RECORDING.ATTEMPTS, 0)
+        .set(WIKI_RECORDING.INTERRUPTIONS, 0)
         .where(WIKI_RECORDING.ID.eq(recordingId))
         .execute();
   }
@@ -199,12 +275,24 @@ public class WikiRecordingRepository {
 
   /** 서비스에 닿지 못함 — 기다리기 시작한 시각을 (처음이면) 남기고 선점을 비운다. */
   public void markWaiting(long recordingId) {
-    settle()
-        .set(
-            WIKI_RECORDING.ENGINE_WAITING_SINCE,
-            DSL.coalesce(WIKI_RECORDING.ENGINE_WAITING_SINCE, DSL.currentOffsetDateTime()))
+    waiting().where(WIKI_RECORDING.ID.eq(recordingId)).execute();
+  }
+
+  /** 변환 중에 끊김 — {@link #markWaiting} 에 더해 끊긴 횟수를 세고, {@code retryAfter} 동안 아무도 다시 잡지 않게 한다. */
+  public void markInterrupted(long recordingId, Duration retryAfter) {
+    waiting()
+        .set(WIKI_RECORDING.INTERRUPTIONS, WIKI_RECORDING.INTERRUPTIONS.plus(1))
+        .set(WIKI_RECORDING.LEASE_UNTIL, fromNow(retryAfter))
         .where(WIKI_RECORDING.ID.eq(recordingId))
         .execute();
+  }
+
+  /** 기다림을 이어 가는 갱신 — 처음 기다린 시각을 지킨다. */
+  private UpdateSetMoreStep<WikiRecordingRecord> waiting() {
+    return settle()
+        .set(
+            WIKI_RECORDING.ENGINE_WAITING_SINCE,
+            DSL.coalesce(WIKI_RECORDING.ENGINE_WAITING_SINCE, DSL.currentOffsetDateTime()));
   }
 
   /**
@@ -269,6 +357,7 @@ public class WikiRecordingRepository {
         .setNull(WIKI_RECORDING.FAILED_STAGE)
         .setNull(WIKI_RECORDING.ERROR_CODE)
         .set(WIKI_RECORDING.ATTEMPTS, 0)
+        .set(WIKI_RECORDING.INTERRUPTIONS, 0)
         .setNull(WIKI_RECORDING.ENGINE_JOB_ID)
         .setNull(WIKI_RECORDING.ENGINE_SUBMITTED_AT)
         .set(WIKI_RECORDING.ENGINE_SUBMIT_NO, WIKI_RECORDING.ENGINE_SUBMIT_NO.plus(1))
@@ -367,6 +456,7 @@ public class WikiRecordingRepository {
         r.getFailedStage(),
         r.getErrorCode(),
         r.getAttempts(),
+        r.getInterruptions(),
         r.getLeaseUntil(),
         r.getEngine(),
         r.getEngineJobId(),

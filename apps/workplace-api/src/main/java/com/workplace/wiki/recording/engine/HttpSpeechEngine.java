@@ -86,7 +86,7 @@ public class HttpSpeechEngine implements SpeechEngine {
   @Override
   public SpeechResult poll(String jobId) {
     HttpResponse<byte[]> response = send(request(jobPath(jobId)).GET().build(), pollTimeout);
-    // 키가 틀렸거나 바뀌는 중이다 — 접수한 작업은 멀쩡하니 거절로 끝내면 진행 중인 녹음을 모두 잃는다.
+    // 키가 틀렸거나 중간 프록시가 막은 4xx 여도 접수한 작업은 멀쩡하다 — 거절로 끝내면 진행 중인 녹음을 모두 잃는다.
     requireSuccess(response, Reason.UNKNOWN_JOB, Reason.ERROR);
     JsonNode root = parse(response);
     return switch (root.path("status").asString("")) {
@@ -162,9 +162,10 @@ public class HttpSpeechEngine implements SpeechEngine {
    * 2xx 가 아니면 던진다. 408·429 는 4xx 지만 잠시 뒤 나아지므로 일시 오류로 본다.
    *
    * @param notFound 404 의 뜻 — 조회·삭제는 접수 번호 없음, 접수는 잘못된 주소(거절)
-   * @param denied 401·403 의 뜻 — 조회·삭제는 일시 오류, 접수는 거절
+   * @param clientError 그 밖의 4xx 의 뜻 — 조회·삭제는 일시 오류, 접수는 거절
    */
-  private static void requireSuccess(HttpResponse<?> response, Reason notFound, Reason denied) {
+  private static void requireSuccess(
+      HttpResponse<?> response, Reason notFound, Reason clientError) {
     int status = response.statusCode();
     if (status / 100 == 2) {
       return;
@@ -172,9 +173,8 @@ public class HttpSpeechEngine implements SpeechEngine {
     Reason reason =
         switch (status) {
           case 404 -> notFound;
-          case 401, 403 -> denied;
           case 408, 429 -> Reason.ERROR;
-          default -> status / 100 == 4 ? Reason.REJECTED : Reason.ERROR;
+          default -> status / 100 == 4 ? clientError : Reason.ERROR;
         };
     throw new SpeechEngineException(reason, "HTTP " + status);
   }

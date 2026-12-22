@@ -14,6 +14,7 @@ import com.workplace.wiki.exception.WikiSpaceRenameNotAllowedException;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageAccessRevokedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiSpaceMembershipChangedEvent;
+import com.workplace.wiki.recording.service.RecordingReclaimer;
 import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
 import com.workplace.wiki.repository.WikiSpaceRepository;
@@ -35,6 +36,8 @@ public class WikiSpaceService {
   // WP-580: 스페이스 삭제 때 페이지 잠금·첨부 회수.
   private final WikiPageRepository pages;
   private final WikiAttachmentService attachments;
+  // WP-3231: 스페이스 삭제 때 녹음 소리 파일 회수.
+  private final RecordingReclaimer recordings;
   private final WikiPermissions perms;
   private final MembershipGuard membershipGuard;
   // WP-64: 멤버 변경 resource.changed 발행기.
@@ -295,6 +298,7 @@ public class WikiSpaceService {
     // 실효 멤버(직접 + 조직도 부서 구성원, WP-1052) — 부서로 들어온 사람의 화면에서도 스페이스가 사라지게.
     List<Long> memberIds = members.memberUserIds(spaceId);
     attachments.reclaimSpace(spaceId);
+    recordings.reclaimPages(pageIds);
     spaces.delete(spaceId);
     notifier.spaceDeleted(spaceId, callerId, memberIds);
     if (!pageIds.isEmpty()) {
