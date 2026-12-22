@@ -203,9 +203,11 @@ interface MessageListProps {
   progressiveFromStart?: boolean
   // 나눠 그리기가 끝났는지 알린다(WP-2550) — complete 가 바뀔 때마다, 처음 값도 한 번. 부모가 스크롤 보정 시점을 잡는 데 쓴다.
   onRowsComplete?: (complete: boolean) => void
+  // 목록의 접근 이름(WP-3164) — 스레드 패널은 부모 목록과 답글 목록이 함께 있어 서로 다른 이름을 준다.
+  listLabel?: string
 }
 
-export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete }: MessageListProps) {
+export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete, listLabel = '메시지 목록' }: MessageListProps) {
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
   const ordered = useMemo(() => [...messages].reverse(), [messages])
   // WP-2550: progressive 면 선택한 방향의 hidden 행은 아직 마운트하지 않는다. 다른 경로는 계속 전체 ordered 를 쓴다.
@@ -366,6 +368,8 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     linkTarget: (m) => linkTargetFor!(m),
   })
   const proposalBusy = proposalActions.confirm.isPending || proposalActions.reject.isPending
+  // 메시지가 있을 때만 이름 있는 목록·항목 역할을 둔다(WP-3164) — 목록·캐치업 래퍼가 같은 조건을 쓴다.
+  const hasMessages = ordered.length > 0
 
   return (
     // WP-279: 첨부 썸네일·카드 → 통합 뷰어. 호스트가 목록 div 바깥(형제)에 뷰어를 그려 길게 누르기 위임 핸들러로 이벤트가 새지 않는다.
@@ -373,12 +377,23 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     <ChatAttachmentViewerHost historyKey={TEAM_CHAT_PREVIEW_KEY} resolve={resolveAttachment} ready={ready}>
       {/* 모바일(lg 미만)은 좌우 여백을 줄여 말풍선·본문 폭을 확보한다(L1).
           터치 셸이면 길게 누르기를 목록 하나가 위임으로 받는다(행은 data-message-id 만 단다). 아니면 핸들러 없음. */}
-      <div ref={listRef} className="flex flex-col gap-2 p-4 max-lg:px-3" data-testid="message-list" {...longPress}>
+      {/* WP-3164: 메시지가 있을 때만 이름 있는 목록으로 읽힌다 — 빈 상태 안내가 빈 목록으로 읽히지 않게. 직계 자식(행·날짜선·미읽음선·캐치업)은 모두 listitem. */}
+      <div
+        ref={listRef}
+        className="flex flex-col gap-2 p-4 max-lg:px-3"
+        data-testid="message-list"
+        role={hasMessages ? 'list' : undefined}
+        aria-label={hasMessages ? listLabel : undefined}
+        {...longPress}
+      >
         {ordered.length === 0 && emptyState}
         {/* 구분선이 로드된 메시지 범위 밖(전부 미읽음)일 땐 카드를 목록 상단에 렌더.
             래퍼 id 는 진입 스크롤 앵커(start 정렬) — 바닥에서 시작하면 카드가 화면 밖이 된다(WP-256). */}
         {catchupSlot != null && unreadDividerBeforeId == null && (
-          <div id={CATCHUP_TOP_ANCHOR_ID}>{catchupSlot}</div>
+          // 메시지가 없어 목록 역할이 빠진 동안에는 항목 역할도 빼 부모 없는 listitem 이 생기지 않게 한다(WP-3164 리뷰).
+          <div id={CATCHUP_TOP_ANCHOR_ID} role={hasMessages ? 'listitem' : undefined}>
+            {catchupSlot}
+          </div>
         )}
         {visibleRows.map((m, i) => {
           // 전체 ordered 기준 인덱스 — isLast·startsGroup·날짜 구분선이 숨긴 행 때문에 달라지지 않게(처음 보이는 행도 연속 행 레이아웃 유지).
@@ -391,11 +406,11 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
 
           return (
             <Fragment key={m.id}>
-              {showDateDivider && <DateDivider date={m.createdAt} />}
+              {showDateDivider && <DateDivider date={m.createdAt} listItem />}
               {unreadDividerBeforeId != null && m.id === unreadDividerBeforeId && (
                 <>
                   <UnreadDivider />
-                  {catchupSlot}
+                  {catchupSlot != null && <div role="listitem">{catchupSlot}</div>}
                 </>
               )}
               <ListRow

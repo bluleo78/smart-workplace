@@ -72,7 +72,12 @@ vi.mock('@/hooks/queries/useCreateReply', () => ({
 // 컴포넌트 대신 named export 이중으로 렌더를 가볍게 유지한다.
 // 빈 안내(emptyState)·막힘 안내(blockedNotice)는 WP-2716 이 확인하므로 이중이 그린다.
 vi.mock('@/components/chat/MessageList', () => ({
-  MessageList: ({ messages, emptyState }: { messages: unknown[]; emptyState?: React.ReactNode }) => (messages.length === 0 ? (emptyState ?? null) : null),
+  MessageList: ({ messages, emptyState, listLabel }: { messages: unknown[]; emptyState?: React.ReactNode; listLabel?: string }) => (
+    // 실제 목록처럼 메시지가 있을 때만 이름 있는 목록을 그려 listLabel 전달을 확인할 수 있게 한다(WP-3164).
+    <div role={messages.length > 0 ? 'list' : undefined} aria-label={messages.length > 0 ? listLabel : undefined}>
+      {messages.length === 0 ? (emptyState ?? null) : null}
+    </div>
+  ),
 }))
 vi.mock('@/components/chat/MessageComposer', () => ({
   MessageComposer: ({ ariaLabel, blockedNotice, onSend, sendDisabled }: { ariaLabel?: string; blockedNotice?: string; sendDisabled?: boolean; onSend?: (b: string, f: number[], d: number[]) => Promise<unknown> | void }) =>
@@ -161,6 +166,21 @@ describe('ThreadPanel — 화면 낭독기 식별(WP-2518)', () => {
     renderPanel()
     expect(screen.getByRole('textbox', { name: '스레드 답글 작성' })).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: '채팅 메시지 작성' })).toBeNull()
+  })
+})
+
+// WP-3164: 부모 목록과 답글 목록이 화면 읽기에서 서로 다른 이름의 목록으로 읽힌다.
+describe('ThreadPanel — 목록 이름 (WP-3164)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+  })
+
+  it('원본 메시지 목록과 답글 목록이 다른 이름으로 함께 있다', () => {
+    mocks.replies = [makeReply(11)]
+    renderPanel()
+    expect(screen.getByRole('list', { name: '스레드 원본 메시지' })).toBeTruthy()
+    expect(screen.getByRole('list', { name: '답글 목록' })).toBeTruthy()
   })
 })
 

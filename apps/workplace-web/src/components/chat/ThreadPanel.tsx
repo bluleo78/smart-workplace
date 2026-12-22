@@ -125,6 +125,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           members={members}
           disableMarkRead
           readOnly={archived}
+          listLabel="스레드 원본 메시지"
         />
         <div className="border-t" />
         {/* 답글 목록 — 답글 id 로 채널 watermark 가 전진하면 안 되므로 mark-read 비활성. */}
@@ -139,6 +140,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           members={members}
           disableMarkRead
           readOnly={archived}
+          listLabel="답글 목록"
           emptyState={
             repliesFailed
               ? undefined
