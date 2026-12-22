@@ -105,10 +105,11 @@ function TreeNode({ node, depth, selectedId, onSelect, actionsFor, testPrefix }:
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
       >
         {/* 접기 버튼은 하위 그룹이 있을 때만 둔다(WP-923). 이름에 그룹 이름을 넣고 상태는 aria-expanded 로 전한다. */}
+        {/* 타깃은 32px(WP-3181)이되 음수 여백으로 행 높이와 가로 점유(20px)는 작게 둔다. ::after 확장은 이웃을 덮으므로 쓰지 않는다. */}
         {hasChildren ? (
           <button
             type="button"
-            className="shrink-0 text-muted-foreground"
+            className="-my-1.5 -ml-2 -mr-1 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
             onClick={() => setExpanded((v) => !v)}
             aria-label={`${node.name} ${expanded ? '접기' : '펼치기'}`}
             aria-expanded={expanded}
@@ -116,7 +117,8 @@ function TreeNode({ node, depth, selectedId, onSelect, actionsFor, testPrefix }:
             {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
         ) : (
-          <span className="inline-block w-3.5 shrink-0" />
+          // 토글의 가로 점유 폭(20px)과 같게 — 같은 깊이의 이름 x 를 맞춘다.
+          <span className="inline-block w-5 shrink-0" />
         )}
         <button
           type="button"
