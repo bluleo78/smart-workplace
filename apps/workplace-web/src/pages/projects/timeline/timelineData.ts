@@ -259,7 +259,20 @@ export function rollupOverlay(
   };
 }
 
-const NO_EPIC_KEY = 'no-epic';
+/** 에픽 없는 이슈를 담는 가상 그룹의 키 — 간트 키보드 탐색도 이 그룹을 가려낸다(WP-3152). */
+export const NO_EPIC_KEY = 'no-epic';
+
+// 간트에서 그룹(에픽) 행의 task id 접두 — 숫자 이슈 번호와 겹치지 않게 한다.
+const GROUP_ID_PREFIX = 'group-';
+
+/** group key → 그룹 task id. */
+export const groupTaskId = (key: string) => `${GROUP_ID_PREFIX}${key}`;
+
+/** 그룹 행의 task id 인가. */
+export const isGroupTaskId = (id: unknown): id is string => typeof id === 'string' && id.startsWith(GROUP_ID_PREFIX);
+
+/** 그룹 task id → group key. 막대 없는 에픽 요약(range=null)은 id 에 '-nobar' 접미사가 붙으므로 제거한다. */
+export const groupKeyFromTaskId = (id: string) => id.slice(GROUP_ID_PREFIX.length).replace(/-nobar$/, '');
 
 /**
  * 이슈의 부모 에픽 묶음(WP-1039) — 같은 프로젝트 에픽은 번호로, 다른 프로젝트 에픽은 (키, 번호)로 묶는다(이슈 목록 에픽 그룹과 같은 키·순서, epicGroup).

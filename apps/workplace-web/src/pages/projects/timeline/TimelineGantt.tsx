@@ -35,8 +35,11 @@ import {
   dayCellLabel,
   epicProgressPercent,
   ganttAxisBounds,
+  groupKeyFromTaskId,
   groupLaneChipsByDate,
+  groupTaskId,
   isEpicDelayed,
+  isGroupTaskId,
   isWeekend,
   type LaneChipCluster,
   laneGroupLabelParts,
@@ -58,6 +61,8 @@ import type {
   TimelineVersionMarker,
   TimelineZoom,
 } from './timelineTypes'
+import { useTimelineGridA11y } from './useTimelineGridA11y'
+import { useTimelineGridKeyboard } from './useTimelineGridKeyboard'
 
 // 데이터 모델(TimelineBar 등)은 timelineTypes.ts 로 이동했다 — timelineData.ts 와 이 파일이
 // 서로의 타입을 import 하는 순환을 막기 위함(#649). 하위 호환을 위해 재노출한다.
@@ -133,12 +138,6 @@ const ROW_HEIGHT_PX = 40
 // 막대 안 라벨 여유(px, WP-2201) — 왼쪽 색 띠(3px)와 양옆 숨 쉴 틈. 라벨 글자 폭이 막대 폭에서 이만큼 뺀 것보다 크면 바깥에 둔다.
 const LABEL_INSET_PX = 8
 
-const GROUP_ID_PREFIX = 'group-'
-const groupTaskId = (key: string) => `${GROUP_ID_PREFIX}${key}`
-const isGroupTaskId = (id: unknown): id is string =>
-  typeof id === 'string' && id.startsWith(GROUP_ID_PREFIX)
-// 그룹 task id → group key. 막대 없는 에픽 요약(range=null)은 id 에 '-nobar' 접미사가 붙으므로 제거한다.
-const groupKeyFromTaskId = (id: string) => id.slice(GROUP_ID_PREFIX.length).replace(/-nobar$/, '')
 // 미정 하위 task 의 id 네임스페이스 — 숫자 이슈번호와 분리해 정적 CSS(막대 숨김)·클릭 분기에 사용.
 const UNDATED_ID_PREFIX = 'undated-'
 
@@ -1019,6 +1018,26 @@ export function TimelineGantt({
     return () => scroller.removeEventListener('click', handleClick)
   }, [onLaneClick, canEditMilestones])
 
+  // 행 열기 — 마우스 선택(onSelectTask)과 키보드 Enter(useTimelineGridKeyboard)가 함께 쓴다.
+  const openTask = (id: string | number) => {
+    if (typeof id === 'number') {
+      onBarClick(id)
+      return
+    }
+    // 미정 하위 행(undated-{번호}) → 해당 이슈 상세로 이동. 아래 그룹 타입 가드가 string 을 좁히므로 먼저 본다.
+    if (id.startsWith(UNDATED_ID_PREFIX)) {
+      onBarClick(Number(id.slice(UNDATED_ID_PREFIX.length)))
+      return
+    }
+    // 그룹(에픽) 행 = 에픽 이슈 상세로 이동. no-epic 가상 그룹은 이동 대상이 없어 무시.
+    if (!isGroupTaskId(id)) return
+    const key = groupKeyFromTaskId(id)
+    const group = groups.find((g) => g.key === key)
+    if (group?.epicNumber != null) onBarClick(group.epicNumber, group.epicProjectKey)
+  }
+  useTimelineGridKeyboard(containerRef, apiRef, openTask)
+  useTimelineGridA11y(containerRef)
+
   return (
     <div className="flex h-full w-full flex-col">
       {/* 범례(WP-2201) — 막대 표시(진행률·하위 일정 범위·기간 초과·지연·오늘·마일스톤)를 간트 위 오른쪽 한 줄로 알린다. */}
@@ -1227,20 +1246,7 @@ export function TimelineGantt({
               }
             }}
             onSelectTask={(ev) => {
-              // 그룹(에픽) 행 클릭 = 에픽 이슈 상세로 이동. no-epic 가상 그룹은 이동 대상이 없어 무시.
-              if (!ev.id) return
-              if (isGroupTaskId(ev.id)) {
-                const key = groupKeyFromTaskId(ev.id)
-                const group = groups.find((g) => g.key === key)
-                if (group?.epicNumber != null) onBarClick(group.epicNumber, group.epicProjectKey)
-                return
-              }
-              // 미정 하위 행(undated-{번호}) 클릭 → 해당 이슈 상세로 이동.
-              if (typeof ev.id === 'string' && ev.id.startsWith(UNDATED_ID_PREFIX)) {
-                onBarClick(Number(ev.id.slice(UNDATED_ID_PREFIX.length)))
-                return
-              }
-              if (typeof ev.id === 'number') onBarClick(ev.id)
+              if (ev.id) openTask(ev.id)
             }}
           />
         </ThemeWrapper>
