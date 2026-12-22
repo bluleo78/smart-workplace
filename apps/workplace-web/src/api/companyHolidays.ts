@@ -10,6 +10,13 @@ export interface CompanyHoliday {
   yearly: boolean
 }
 
+/** 구성원용 회사 휴무일 한 날(yearly 는 해당 연도로 풀린 값) */
+export interface CompanyHolidayDay {
+  /** YYYY-MM-DD */
+  date: string
+  name: string
+}
+
 /** 휴무일 화면 응답 — 자동 반영되는 공휴일 요약과 회사 휴무일 목록(날짜순). */
 export interface HolidaySettings {
   publicHolidayCount: number
@@ -28,4 +35,7 @@ export const companyHolidaysApi = {
   get: () => client.get<HolidaySettings>('/admin/holidays').then((r) => r.data),
   add: (body: AddCompanyHolidayRequest) => client.post<CompanyHoliday>('/admin/holidays', body).then((r) => r.data),
   remove: (id: number) => client.delete('/admin/holidays/' + id),
+  // 구성원용 읽기(calendar:read, WP-3171) — [from,to] 범위의 회사 휴무일을 날짜별로 푼 목록. 날짜는 yyyy-MM-dd.
+  listDays: (from: string, to: string) =>
+    client.get<CompanyHolidayDay[]>('/calendar/company-holidays', { params: { from, to } }).then((r) => r.data),
 }

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, vi } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { CalendarPage } from '@/pages/calendar/CalendarPage'
+import { attendeeFreeBusyBaseHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
 import type { Calendar, CalendarEvent, EventNoteRef } from '@/types/calendar'
 import type { IssueResponse } from '@/types/issue'
@@ -126,6 +127,8 @@ export function calendarApi(opts: ApiOptions = {}) {
     http.get('/api/v1/calendar/tags', () => HttpResponse.json([])),
     // 공휴일(WP-3033) — 캘린더 화면이 늘 부른다. 빈 표면 토·일 색만 보인다.
     http.get('/api/v1/calendar/holidays', () => HttpResponse.json([])),
+    // 참석자 빈 시간(WP-3171) — 참석자가 있는 일정 창이 부른다. 빈 성공이 기본
+    ...attendeeFreeBusyBaseHandlers,
     // 새 일정 폼의 참석자 고르기가 구성원 목록을 미리 부른다.
     http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
     http.get('/api/v1/calendar/events', () => {

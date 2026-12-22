@@ -256,6 +256,11 @@ export function keepStoredAllDayInstants<T extends { startsAt: string; endsAt: s
 
 const LOCAL_INPUT_FORMAT = "yyyy-MM-dd'T'HH:mm"
 
+/** 로컬 Date 를 폼 입력 문자열(YYYY-MM-DDTHH:mm)로 바꾼다 */
+export function toLocalInputValue(d: Date): string {
+  return format(d, LOCAL_INPUT_FORMAT)
+}
+
 /**
  * "종일" 을 풀 때 체크하기 전 시각을 되살린다(WP-711). 체크할 때 시작·종료를 자정으로 덮어써 두었기 때문에, 그때의 시각(remembered)을
  * 지금 시작 날짜에 다시 얹는다 — 종일인 동안 날짜를 옮겼으면 옮긴 날짜에 원래 시각·길이(예: 10:00~11:00)로 돌아온다.

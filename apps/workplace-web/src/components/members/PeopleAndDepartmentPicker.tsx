@@ -34,6 +34,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { cn, directionParticle, usernameHandle } from '@/lib/utils'
+import type { UserKind } from '@/types/user'
 
 import { userGroupsApi } from '../../api/userGroups'
 import { groupAllMembersQuery } from '../../hooks/queries/useGroupMemberSearch'
@@ -121,6 +122,8 @@ export interface PeopleAndDepartmentPickerProps {
 /** 고른 사람 줄의 표시 정보 — onSelectPerson 둘째 인자. */
 export interface PickedPerson {
   name: string
+  /** 사용자 종류 — 호출처가 AI 를 가려내는 데 쓴다(WP-3171) */
+  kind?: UserKind
 }
 
 /** 빈 집합 — excludeUserIds 를 주지 않은 호출부의 기본값(렌더마다 새로 만들지 않게 모듈에 하나). */
@@ -420,6 +423,7 @@ export function PeopleAndDepartmentPicker({
                 key={`m${r.groupId}-${r.member.targetId}`}
                 value={memberValue(department, r.groupId, r.member.targetId)}
                 disabled={blocked != null}
+                // 그룹에는 AI 를 넣을 수 없다(서버 UserGroupService 가 거절) — 구성원은 항상 사람이라 kind 를 넘기지 않는다.
                 onSelect={() => pick(() => onSelectPerson(r.member.targetId, { name: r.member.name }))}
                 style={indent}
                 data-testid={tid(`member-${r.groupId}-${r.member.targetId}`)}
@@ -520,7 +524,7 @@ export function PeopleAndDepartmentPicker({
             // 이전 검색어의 사람(지금 검색어의 결과가 오기 전)은 고를 수 없다 — 고를 후보가 없을 때 cmdk 가 첫 줄을 스스로 골라
             // Enter 로 엉뚱한 사람이 더해지지 않게(지금 검색어에 맞는 조직이 이미 추가돼 비활성일 때 등).
             disabled={added || !peopleFresh}
-            onSelect={() => pick(() => onSelectPerson(u.id, { name: u.name }))}
+            onSelect={() => pick(() => onSelectPerson(u.id, { name: u.name, kind: u.kind }))}
             data-testid={tid(`person-${u.id}`)}
             className="flex items-center gap-2"
           >

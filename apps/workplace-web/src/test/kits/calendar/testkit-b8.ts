@@ -9,6 +9,7 @@ import { vi } from 'vitest'
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { EventDialog } from '@/components/calendar/EventDialog'
 import { CalendarPage } from '@/pages/calendar/CalendarPage'
+import { attendeeFreeBusyBaseHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
 import type { Calendar, CalendarEvent, CalendarEventRequest, CalendarTag } from '@/types/calendar'
 
@@ -62,6 +63,8 @@ export function calendarHandlers({
     http.get(`${API}/calendar/tags`, () => HttpResponse.json(tags)),
     // 공휴일(WP-3033) — 캘린더 화면이 늘 부른다. 빈 표면 토·일 색만 보인다.
     http.get(`${API}/calendar/holidays`, () => HttpResponse.json([])),
+    // 참석자 빈 시간(WP-3171) — 참석자가 있는 일정 창이 부른다. 빈 성공이 기본, 구간을 보려는 테스트가 앞에 덮는다
+    ...attendeeFreeBusyBaseHandlers,
     // 참석자 줄의 구성원 검색(GET /members?search=) — 참석자 테스트는 결과를 주는 핸들러로 덮는다
     http.get(`${API}/members`, () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
     // 참석자 고르기 창의 조직도·내 그룹(WP-1059) — 빈 트리. 그룹을 고르는 테스트가 덮는다

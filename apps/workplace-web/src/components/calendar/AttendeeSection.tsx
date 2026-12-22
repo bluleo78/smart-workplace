@@ -26,16 +26,19 @@ import { attendeeDisplayName, attendeeKey, sortAttendeesForView } from '@/lib/ca
 import { HIT_AREA_CHIP_COARSE } from '@/lib/hitArea'
 import { cn } from '@/lib/utils'
 import type { Attendee, RsvpStatus } from '@/types/calendar'
+import type { UserKind } from '@/types/user'
 
 import { ATTENDEE_LIMIT, groupInviteDetail, groupInviteTitle, isOverLimit } from './attendeeGroups'
 
 /** 접힌 상태에서 그리는 참석자 칩 수 — 넘으면 「외 N명 더 보기」로 접는다(WP-1189). */
 export const ATTENDEE_CHIP_PREVIEW = 10
 
-/** 생성 모드에서 선택된 멤버의 표시 정보 — id 외에 이름을 저장해 칩 렌더에 활용(고르기 창이 사람만 찾아 종류는 두지 않는다, WP-1059) */
+/** 생성 모드에서 선택된 멤버의 표시 정보 — id·이름에 더해, 고르기 창에서 사람 한 명을 고르면 종류(kind)를 실어 빈 시간 대상에서 AI 를 뺀다(WP-3171). 조직·그룹을 풀어 넣은 멤버는 사람만이라 kind 가 없다(WP-1059). */
 export interface SelectedMember {
   id: number
   name: string
+  /** 고르기 창이 알려 준 종류 — AI 는 빈 시간 조회 대상에서 뺀다(WP-3171) */
+  kind?: UserKind
 }
 
 // RSVP 상태 아이콘 — ACCEPTED=초록체크, DECLINED=회색X, TENTATIVE=물음표, NEEDS_ACTION=시계.
@@ -121,7 +124,7 @@ export function AttendeeSection({
   const handleSelectPerson = (userId: number, person: PickedPerson) => {
     setPending(null)
     if (full) return
-    addPeople([{ id: userId, name: person.name }])
+    addPeople([{ id: userId, name: person.name, kind: person.kind }])
   }
 
   // 조직·내 그룹을 고르면 구성원(하위 포함, 활성 사람만)을 받아 넣을 계획을 보여 준다 — 넣기는 확인 단추로.
