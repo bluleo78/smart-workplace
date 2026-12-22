@@ -5,6 +5,7 @@ import { Editor } from '@tiptap/core'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appLinksApi } from '@/api/appLinks'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { AiDraftToolbarButton } from './MailAiDraft'
@@ -323,5 +324,37 @@ describe('MailComposer IME 조합 중 리렌더 보호 (WP-3119)', () => {
     view.rerender(<MailComposer onChange={vi.fn()} layout="fill" />)
     expect(setOptionsSpy).toHaveBeenCalled()
     expect(screen.getByTestId('mail-composer-body')).toHaveClass('min-h-[12rem]')
+  })
+})
+
+describe('MailComposer 앱 링크 칩 (WP-3173)', () => {
+  const url = `${window.location.origin}/projects/DEMO/issues/1`
+  afterEach(() => vi.restoreAllMocks())
+
+  it('붙여넣은 앱 주소가 제목 칩이 되고 알리는 HTML·글자에는 제목이 없다', async () => {
+    vi.spyOn(appLinksApi, 'card').mockResolvedValue({ kind: 'ISSUE', title: '비밀 제목', issueKey: 'DEMO-1' })
+    const onChange = vi.fn()
+    renderWithProviders(<MailComposer onChange={onChange} layout="dock" />)
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('mail-composer-body'))
+    await user.paste(url)
+    expect(await screen.findByTestId('mail-app-link-chip')).toHaveTextContent('비밀 제목')
+    const [html, text, , info] = onChange.mock.calls.at(-1)!
+    expect(html).toBe(`<p><a href="${url}" data-app-link="ISSUE">${url}</a></p>`)
+    expect(text).toBe(url)
+    expect(info.bodyEmpty).toBe(false)
+  })
+
+  it('칩이 든 임시저장을 열기만 하면 처음 값으로만 알리고 HTML 이 그대로다', async () => {
+    vi.spyOn(appLinksApi, 'card').mockResolvedValue({ kind: 'ISSUE', title: '비밀 제목', issueKey: 'DEMO-1' })
+    const onChange = vi.fn()
+    const html = `<p>확인 <a href="${url}" data-app-link="ISSUE">${url}</a></p>`
+    renderWithProviders(<MailComposer onChange={onChange} layout="dock" initialHtml={html} />)
+    await screen.findByTestId('mail-app-link-chip')
+    expect(onChange).toHaveBeenCalled()
+    for (const [sent, , initial] of onChange.mock.calls) {
+      expect(sent).toBe(html)
+      expect(initial).toBe(true)
+    }
   })
 })

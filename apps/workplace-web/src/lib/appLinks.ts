@@ -257,6 +257,8 @@ function readAppLinks(body: string, appHosts: AppHosts): AppLink[] {
 
 // 서버가 알려 준 공개 웹 주소 호스트(GET /app-links/config) — 받기 전이나 서버 설정이 비었으면 null(지금 호스트만 본다).
 let publicAppHost: string | null = null
+// 공개 호스트 하나짜리 목록 — setPublicAppHost 만 바꾼다(useSyncExternalStore 스냅샷).
+let mailHostsSnapshot: readonly string[] | null = null
 let hostsSnapshot: readonly string[] | null = null
 let hostsSnapshotHere = ''
 const hostListeners = new Set<() => void>()
@@ -266,6 +268,7 @@ export function setPublicAppHost(host: string | null): void {
   const next = host ? host.toLowerCase() : null
   if (next === publicAppHost) return
   publicAppHost = next
+  mailHostsSnapshot = next ? [next] : null
   hostsSnapshot = null
   hostListeners.forEach((l) => l())
 }
@@ -286,6 +289,14 @@ export function currentAppHosts(): readonly string[] {
     hostsSnapshot = [...new Set([here, publicAppHost ?? ''])].filter(Boolean)
   }
   return hostsSnapshot
+}
+
+/**
+ * 메일 작성창이 앱 주소로 보는 호스트(WP-3173). 서버(MailAppLinkRenderer)는 공개 웹 주소 호스트의 링크만 바꾸므로 공개 호스트가 있으면 그것만 본다
+ * — 내부 주소를 칩으로 보이면 받는 사람용으로 바뀌는 것처럼 보인다. 설정이 없거나 아직 모르면 currentAppHosts(지금 호스트)와 같다.
+ */
+export function mailAppHosts(): readonly string[] {
+  return mailHostsSnapshot ?? currentAppHosts()
 }
 
 /** 화면에 그릴 앱 링크 — 지운 메시지·작성자가 미리보기를 지운 메시지는 없다. 메시지 행과 작업 시트가 같은 규칙을 쓴다. */

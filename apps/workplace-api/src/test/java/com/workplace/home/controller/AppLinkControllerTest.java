@@ -137,6 +137,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.statusName").isNotEmpty())
         .andExpect(jsonPath("$.assignees", hasSize(0)))
         .andExpect(jsonPath("$.priority").value("MID"))
+        .andExpect(jsonPath("$.publicShare").doesNotExist())
         // 다른 종류의 칸은 싣지 않는다.
         .andExpect(jsonPath("$.spaceName").doesNotExist());
   }
@@ -599,6 +600,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.kind").value("SHARE"))
         .andExpect(jsonPath("$.shareState").value("MEMBER"))
+        .andExpect(jsonPath("$.publicShare").value(false))
         .andExpect(jsonPath("$.title", startsWith("사업계획")))
         .andExpect(jsonPath("$.mimeType").isNotEmpty())
         .andExpect(jsonPath("$.spaceName").value(f.spaceName()))
@@ -620,6 +622,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.kind").value("SHARE"))
         .andExpect(jsonPath("$.shareState").value("OPEN"))
+        .andExpect(jsonPath("$.publicShare").value(true))
         .andExpect(jsonPath("$.title", startsWith("사업계획")))
         .andExpect(jsonPath("$.typeLabel").value("PDF"))
         .andExpect(jsonPath("$.sizeBytes").value(3))
@@ -651,6 +654,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
                 "kind", "SHARE",
                 "shareState", "PASSWORD",
                 "shareTarget", "FILE",
+                "publicShare", false,
                 "title", "비밀번호로 보호된 공유 파일"));
   }
 
@@ -697,6 +701,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.kind").value("SHARE"))
         .andExpect(jsonPath("$.shareTarget").value("FOLDER"))
         .andExpect(jsonPath("$.shareState").value("MEMBER"))
+        .andExpect(jsonPath("$.publicShare").value(false))
         .andExpect(jsonPath("$.title").value("견적"))
         .andExpect(jsonPath("$.spaceName").value(f.spaceName()))
         .andExpect(jsonPath("$.driveSpaceId").value(f.spaceId()))
@@ -716,6 +721,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.shareTarget").value("FOLDER"))
         .andExpect(jsonPath("$.shareState").value("OPEN"))
+        .andExpect(jsonPath("$.publicShare").value(true))
         .andExpect(jsonPath("$.audience").value("EXTERNAL"))
         .andExpect(jsonPath("$.title").value("견적"))
         .andExpect(jsonPath("$.folderCount").value(1))
@@ -734,6 +740,7 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.shareTarget").value("FOLDER"))
         .andExpect(jsonPath("$.shareState").value("PASSWORD"))
+        .andExpect(jsonPath("$.publicShare").value(false))
         .andExpect(jsonPath("$.title").value("비밀번호로 보호된 공유 폴더"))
         .andExpect(jsonPath("$.folderCount").doesNotExist())
         .andExpect(jsonPath("$.fileCount").doesNotExist())
@@ -750,7 +757,8 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.shareTarget").value("FILE"))
         .andExpect(jsonPath("$.folderCount").doesNotExist());
     call("/api/v1/app-links/shares/" + token, ownerId)
-        .andExpect(jsonPath("$.shareTarget").value("FILE"));
+        .andExpect(jsonPath("$.shareTarget").value("FILE"))
+        .andExpect(jsonPath("$.publicShare").value(true));
   }
 
   @Test

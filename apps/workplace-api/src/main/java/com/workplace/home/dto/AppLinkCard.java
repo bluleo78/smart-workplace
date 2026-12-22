@@ -43,6 +43,8 @@ import java.util.List;
  * @param fileCount SHARE(폴더 MEMBER·OPEN) — 공유 폴더 바로 아래 파일 수
  * @param sharedBy SHARE(폴더 MEMBER·OPEN) — 링크를 만든 사람 이름
  * @param boardName BOARD_POST — 게시판 이름(WP-3168)
+ * @param publicShare SHARE — 로그인 없이 누구나 열 수 있는 링크인지(WP-3173, SHARE 카드면 늘 싣고 PASSWORD 는 false). 다른
+ *     종류는 없음
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AppLinkCard(
@@ -74,7 +76,8 @@ public record AppLinkCard(
     Integer folderCount,
     Integer fileCount,
     String sharedBy,
-    String boardName) {
+    String boardName,
+    Boolean publicShare) {
 
   /** 비밀번호 공유 링크 카드의 제목(WP-1474) — 파일 이름 대신 쓰는, 아무것도 드러내지 않는 고정 문구. */
   public static final String SHARE_PASSWORD_TITLE = "비밀번호로 보호된 공유 파일";
@@ -167,7 +170,13 @@ public record AppLinkCard(
    * @param folderId 루트면 null(응답에서 빠진다)
    */
   public static AppLinkCard shareMember(
-      String name, String mimeType, String spaceName, long spaceId, Long folderId, long fileId) {
+      String name,
+      String mimeType,
+      String spaceName,
+      long spaceId,
+      Long folderId,
+      long fileId,
+      boolean publicShare) {
     Builder b = new Builder("SHARE", name);
     b.shareState = "MEMBER";
     b.mimeType = mimeType;
@@ -176,6 +185,7 @@ public record AppLinkCard(
     b.driveFolderId = folderId;
     b.driveFileId = fileId;
     b.shareTarget = DriveShareTarget.FILE;
+    b.publicShare = publicShare;
     return b.build();
   }
 
@@ -185,7 +195,12 @@ public record AppLinkCard(
    * @param expiresAt 만료일 없는 링크면 null(응답에서 빠진다)
    */
   public static AppLinkCard shareOpen(
-      String name, String mimeType, String typeLabel, long sizeBytes, Instant expiresAt) {
+      String name,
+      String mimeType,
+      String typeLabel,
+      long sizeBytes,
+      Instant expiresAt,
+      boolean publicShare) {
     Builder b = new Builder("SHARE", name);
     b.shareState = "OPEN";
     b.mimeType = mimeType;
@@ -193,6 +208,7 @@ public record AppLinkCard(
     b.sizeBytes = sizeBytes;
     b.expiresAt = expiresAt;
     b.shareTarget = DriveShareTarget.FILE;
+    b.publicShare = publicShare;
     return b.build();
   }
 
@@ -205,7 +221,8 @@ public record AppLinkCard(
       String audience,
       int folderCount,
       int fileCount,
-      String sharedBy) {
+      String sharedBy,
+      boolean publicShare) {
     Builder b = new Builder("SHARE", name);
     b.shareState = "MEMBER";
     b.shareTarget = DriveShareTarget.FOLDER;
@@ -216,6 +233,7 @@ public record AppLinkCard(
     b.folderCount = folderCount;
     b.fileCount = fileCount;
     b.sharedBy = sharedBy;
+    b.publicShare = publicShare;
     return b.build();
   }
 
@@ -230,10 +248,12 @@ public record AppLinkCard(
       int folderCount,
       int fileCount,
       String sharedBy,
-      Instant expiresAt) {
+      Instant expiresAt,
+      boolean publicShare) {
     Builder b = new Builder("SHARE", name);
     b.shareState = "OPEN";
     b.shareTarget = DriveShareTarget.FOLDER;
+    b.publicShare = publicShare;
     b.audience = audience;
     b.folderCount = folderCount;
     b.fileCount = fileCount;
@@ -252,6 +272,7 @@ public record AppLinkCard(
             "SHARE",
             target == DriveShareTarget.FOLDER ? SHARE_FOLDER_PASSWORD_TITLE : SHARE_PASSWORD_TITLE);
     b.shareState = "PASSWORD";
+    b.publicShare = false;
     b.shareTarget = target;
     return b.build();
   }
@@ -290,6 +311,7 @@ public record AppLinkCard(
     private Integer fileCount;
     private String sharedBy;
     private String boardName;
+    private Boolean publicShare;
 
     private Builder(String kind, String title) {
       this.kind = kind;
@@ -326,7 +348,8 @@ public record AppLinkCard(
           folderCount,
           fileCount,
           sharedBy,
-          boardName);
+          boardName,
+          publicShare);
     }
   }
 }

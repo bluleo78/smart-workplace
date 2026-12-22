@@ -59,6 +59,8 @@ export interface AppLinkCard {
   driveFileId?: number
   /** SHARE — 공유 대상이 파일인가 폴더인가(WP-1538). 서버는 항상 싣는다. FOLDER 면 driveFileId 대신 driveFolderId 가 폴더 자신이다. */
   shareTarget?: 'FILE' | 'FOLDER'
+  /** SHARE — 누구나 열 수 있는 링크인가(닫히지 않음 + 사내 전용 아님 + 비밀번호 없음, WP-3173). SHARE 가 아닌 카드엔 없다. */
+  publicShare?: boolean
   /** SHARE FOLDER MEMBER·OPEN — 공유 범위: 외부 공유 / 사내 공유 배지(WP-1538) */
   audience?: 'EXTERNAL' | 'INTERNAL'
   /** SHARE FOLDER MEMBER·OPEN — 폴더 안 하위 폴더·파일 수 */

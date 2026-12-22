@@ -16,6 +16,7 @@ import { HelpPanelProvider } from '@/components/help/HelpPanelContext';
 import { MailComposeProvider, useMailCompose } from '@/components/mail/MailComposeContext';
 import { MailComposeDock, type MailComposePopout } from '@/components/mail/MailComposeDock';
 import { Button } from '@/components/ui/button';
+import { useAppLinkConfig } from '@/hooks/queries/useAppLinks';
 import { useOpenMailDraft } from '@/hooks/queries/useMailDrafts';
 import { type OpenSentDraft, SEND_UNDO_MS, showScheduledToast, showSentToast } from '@/hooks/queries/useMailMessages';
 import { isOpenerListening, type MailComposeWindowEvent, postMailComposeWindowEvent } from '@/lib/mailComposeChannel';
@@ -27,6 +28,8 @@ import { formatScheduleLabel } from '@/lib/mailSchedule';
  * 작성 상태는 popout 으로 둔다 — 이미 새 창이라 작성 방식 기본값(WP-1744)을 읽지도, 또 다른 창을 미리 열지도 않는다.
  */
 export default function MailComposeWindowPage() {
+  // 앱 셸(AppLayout)이 없는 창이라 공개 웹 주소 호스트를 여기서 받는다 — 없으면 공개 주소의 앱 링크를 칩으로 알아보지 못한다(WP-3173).
+  useAppLinkConfig();
   return (
     <MailComposeProvider popout>
       <AIAssistantProvider hotkeysEnabled={false}>

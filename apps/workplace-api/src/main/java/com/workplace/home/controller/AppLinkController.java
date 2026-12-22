@@ -219,7 +219,13 @@ public class AppLinkController {
     return switch (driveShareLinkService.appLinkCard(token, TenantContext.get(), callerId)) {
       case DriveShareAppCard.Member m ->
           AppLinkCard.shareMember(
-              m.name(), m.mimeType(), m.spaceName(), m.spaceId(), m.folderId(), m.fileId());
+              m.name(),
+              m.mimeType(),
+              m.spaceName(),
+              m.spaceId(),
+              m.folderId(),
+              m.fileId(),
+              m.publicShare());
       case DriveShareAppCard.Open o ->
           AppLinkCard.shareOpen(
               o.name(),
@@ -227,7 +233,8 @@ public class AppLinkController {
               // 메신저 미리보기 카드와 같은 종류 이름(WP-1473)
               DriveSharePreviewMeta.typeLabel(o.name(), o.mimeType()),
               o.sizeBytes(),
-              o.expiresAt() == null ? null : o.expiresAt().toInstant());
+              o.expiresAt() == null ? null : o.expiresAt().toInstant(),
+              o.publicShare());
       case DriveShareAppCard.FolderMember m ->
           AppLinkCard.shareFolderMember(
               m.name(),
@@ -237,7 +244,8 @@ public class AppLinkController {
               m.audience(),
               m.folderCount(),
               m.fileCount(),
-              m.sharedBy());
+              m.sharedBy(),
+              m.publicShare());
       case DriveShareAppCard.FolderOpen o ->
           AppLinkCard.shareFolderOpen(
               o.name(),
@@ -245,7 +253,8 @@ public class AppLinkController {
               o.folderCount(),
               o.fileCount(),
               o.sharedBy(),
-              o.expiresAt() == null ? null : o.expiresAt().toInstant());
+              o.expiresAt() == null ? null : o.expiresAt().toInstant(),
+              o.publicShare());
       case DriveShareAppCard.PasswordProtected p -> AppLinkCard.sharePassword(p.target());
     };
   }

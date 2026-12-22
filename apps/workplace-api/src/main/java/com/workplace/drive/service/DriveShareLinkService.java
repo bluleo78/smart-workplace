@@ -809,7 +809,8 @@ public class DriveShareLinkService {
             space.get().name(),
             row.spaceId(),
             row.folderId(),
-            row.id());
+            row.id(),
+            anyoneCanOpen(link));
       }
     }
     if (isClosed(link)) throw new DriveShareLinkGoneException();
@@ -817,7 +818,7 @@ public class DriveShareLinkService {
       return new DriveShareAppCard.PasswordProtected(DriveShareTarget.FILE);
     }
     return new DriveShareAppCard.Open(
-        row.name(), meta.mimeType(), meta.sizeBytes(), link.expiresAt());
+        row.name(), meta.mimeType(), meta.sizeBytes(), link.expiresAt(), anyoneCanOpen(link));
   }
 
   /**
@@ -849,7 +850,8 @@ public class DriveShareLinkService {
             link.audience(),
             summary.counts().folderCount(),
             summary.counts().fileCount(),
-            summary.sharedBy());
+            summary.sharedBy(),
+            anyoneCanOpen(link));
       }
     }
     if (isClosed(link)) throw new DriveShareLinkGoneException();
@@ -864,13 +866,19 @@ public class DriveShareLinkService {
         summary.counts().folderCount(),
         summary.counts().fileCount(),
         summary.sharedBy(),
-        link.expiresAt());
+        link.expiresAt(),
+        anyoneCanOpen(link));
   }
 
   /** 링크가 닫혔는지 — 폐기됐거나 만료일이 지났다. 공개 경로 가드({@link #resolveActive})와 앱 카드 판정이 같은 기준을 쓴다. */
   private static boolean isClosed(DriveShareLinkRepository.ResolvedLink link) {
     return link.revokedAt() != null
         || (link.expiresAt() != null && link.expiresAt().isBefore(OffsetDateTime.now()));
+  }
+
+  /** 로그인 없이 누구나 열 수 있는 링크인지(WP-3173) — {@link #previewCard} 가 파일 정보를 싣는 익명 기준과 같다. */
+  private static boolean anyoneCanOpen(DriveShareLinkRepository.ResolvedLink link) {
+    return !isClosed(link) && !"INTERNAL".equals(link.audience()) && link.passwordHash() == null;
   }
 
   /**

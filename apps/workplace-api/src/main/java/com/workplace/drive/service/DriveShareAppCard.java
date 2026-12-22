@@ -9,6 +9,9 @@ import java.time.OffsetDateTime;
  * <p>비밀번호 결과는 파일 이름·크기·종류·공간·만료일을 담지 않는다 — 링크가 곧 권한이라, 열 수 없는 사람에게 잠긴 내용이 카드로 새면 안 된다. 열 수 없는
  * 링크(만료·폐기·없는 토큰·비활성 워크스페이스·휴지통/없는 파일)는 결과가 아니라 {@link
  * com.workplace.drive.exception.DriveShareLinkGoneException}(410)이다.
+ *
+ * <p>{@code publicShare}(WP-3173)는 보는 사람과 무관하게 로그인 없이 누구나 열 수 있는 링크인지다 — 열려 있고(폐기·만료 아님) 사내 링크가 아니며
+ * 비밀번호가 없다. 비밀번호 결과는 늘 공개가 아니라 칸을 두지 않는다.
  */
 public sealed interface DriveShareAppCard {
 
@@ -18,11 +21,18 @@ public sealed interface DriveShareAppCard {
    * @param folderId 파일이 든 폴더(루트면 null)
    */
   record Member(
-      String name, String mimeType, String spaceName, long spaceId, Long folderId, long fileId)
+      String name,
+      String mimeType,
+      String spaceName,
+      long spaceId,
+      Long folderId,
+      long fileId,
+      boolean publicShare)
       implements DriveShareAppCard {}
 
   /** 구성원은 아니지만 링크로 열 수 있다(비밀번호 없음) — 이름·형식·크기·만료일을 보인다. */
-  record Open(String name, String mimeType, long sizeBytes, OffsetDateTime expiresAt)
+  record Open(
+      String name, String mimeType, long sizeBytes, OffsetDateTime expiresAt, boolean publicShare)
       implements DriveShareAppCard {}
 
   /**
@@ -38,7 +48,8 @@ public sealed interface DriveShareAppCard {
       String audience,
       int folderCount,
       int fileCount,
-      String sharedBy)
+      String sharedBy,
+      boolean publicShare)
       implements DriveShareAppCard {}
 
   /** 구성원은 아니지만 링크로 열 수 있는 폴더(WP-1538, 비밀번호 없음) — 이름·바로 아래 수·공유한 사람·만료일. */
@@ -48,7 +59,8 @@ public sealed interface DriveShareAppCard {
       int folderCount,
       int fileCount,
       String sharedBy,
-      OffsetDateTime expiresAt)
+      OffsetDateTime expiresAt,
+      boolean publicShare)
       implements DriveShareAppCard {}
 
   /** 구성원이 아니고 비밀번호가 걸린 링크 — 이름·수 없이 잠금 안내만. target 으로 파일·폴더 제목을 가른다(WP-1538). */
