@@ -1,4 +1,4 @@
-import { addDays, addMonths, format, isSameMonth, startOfDay, startOfMonth, subDays } from 'date-fns'
+import { addDays, addMonths, format, isSameMonth, startOfDay, startOfMonth } from 'date-fns'
 import { ChevronDown, Plus } from 'lucide-react'
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -38,7 +38,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { AGENDA_MAX_CHUNKS, useAgendaChunks } from '@/hooks/queries/useAgendaChunks'
+import { calendarQueryRanges, holidayDateKey, holidayEndDateKey, initialCalendarView } from '@/hooks/calendarInitialRange'
+import { useAgendaChunks } from '@/hooks/queries/useAgendaChunks'
 import { useCalendarEvent, useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
 import {
   useDeleteEvent,
@@ -69,7 +70,6 @@ import {
   type CalendarLayers,
   eventsOnDay,
   isEventVisible,
-  loadLastView,
   loadLayers,
   markedDays,
   saveLastView,
@@ -80,7 +80,6 @@ import {
   workWeekDays,
   workWeekNewStart,
 } from '@/lib/calendar'
-import { agendaChunkRange } from '@/lib/calendarAgenda'
 import { CONFIRM_DELETE_DIALOG_TESTID, keepPendingWhileFocused } from '@/lib/calendarFocusRestore'
 import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMove'
 import { isOtherOccurrence } from '@/lib/calendarOccurrence'
@@ -212,16 +211,6 @@ function CalendarAiContext({
   return null
 }
 
-/** 공휴일 조회용 시작 날짜(yyyy-MM-dd) — 조회 범위 from(ISO)을 서버가 받는 날짜 형식으로 줄인다. */
-function holidayDateKey(iso: string): string {
-  return format(new Date(iso), 'yyyy-MM-dd')
-}
-
-/** 공휴일 조회용 끝 날짜(yyyy-MM-dd) — 조회 범위 to 는 배타 끝(다음 날 00:00)이고 서버는 포함 범위라, 하루를 빼 마지막 보이는 날로 맞춘다. */
-function holidayEndDateKey(iso: string): string {
-  return format(subDays(new Date(iso), 1), 'yyyy-MM-dd')
-}
-
 /** 캘린더 페이지 — 뷰 전환·날짜 네비·일정 CRUD + 캘린더 컨테이너 CRUD + 필터를 통합 관리. */
 export function CalendarPage() {
   const navigate = useNavigate()
@@ -250,7 +239,7 @@ export function CalendarPage() {
   // 첫 보기 — 마지막으로 쓴 보기(WP-948), 없으면 모바일은 일정 목록(WP-136: 월 칩이 두세 글자로 잘려 읽히지 않음), 데스크톱은 월.
   // 마운트 때 한 번만 정한다. 렌더 중 판정이라 나머지 화면과 같은 스냅샷을 쓴다(WP-1966).
   const [view, setViewState] = useState<CalendarViewType>(
-    () => loadLastView(storageOwner, isMobile) ?? (isMobile ? 'agenda' : 'month'),
+    () => initialCalendarView(storageOwner, isMobile),
   )
   // 사용자가 보기를 바꾸면 지금 화면 종류(데스크톱·모바일)의 마지막 보기로 기억한다(WP-948).
   const setView = (next: CalendarViewType) => {
@@ -561,8 +550,9 @@ export function CalendarPage() {
   // 서버의 포함 범위(yyyy-MM-dd)로 보낼 땐 하루를 빼 마지막 보이는 날로 맞춘다(holidayEndDateKey).
   // 모바일 목록은 본문 범위(주 시작 +30일)가 아니라 청크로 이어 불러오는 범위를 쓴다 — 시작일(anchor)부터 최대 청크(12개 = 360일,
   // 서버 1년 제한 안)까지 한 번에 받아 키를 고정한다. 청크마다 범위를 늘리면 키가 바뀌어 이미 칠한 공휴일이 한 틱 비는 깜박임이 생긴다.
-  const holidayRange = mobileAgenda ? { from: startOfDay(anchor).toISOString(), to: agendaChunkRange(anchor, AGENDA_MAX_CHUNKS - 1).to } : { from, to }
-  const holidays = useHolidays(holidayDateKey(holidayRange.from), holidayEndDateKey(holidayRange.to))
+  // 공휴일 범위 — 첫 진입 미리 요청과 같은 함수로 정한다. 보기·기준일·폭이 같으면 다시 계산하지 않는다
+  const holidayRange = useMemo(() => calendarQueryRanges(view, anchor, isMobile).holidays, [view, anchor, isMobile])
+  const holidays = useHolidays(holidayRange.from, holidayRange.to)
   // 화면에 그리는 범위 조회 — 이슈 마감 레이어를 꺼 두었으면 그리지 않는 데이터라 실패를 알리지도, 받기를 기다리지도 않는다(WP-2466).
   const rangeQueries = layers.issueDues ? [eventsQuery, issueDuesQuery] : [eventsQuery]
   // 본문 범위 조회 중 첫 조회에 실패한 것(WP-865) — 일정·이슈 마감 어느 쪽이든 빠진 채 「없음」으로 보이지 않게 달력 위에 알린다.

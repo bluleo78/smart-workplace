@@ -129,6 +129,13 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/chat/dms/7/x')).toEqual(['chatLayout'])
     expect(selectRoutePreloads('/chat/new')).toEqual(['chatLayout'])
   })
+  it('캘린더 주소는 캘린더 레이아웃과 페이지 청크를 받는다(WP-3215)', () => {
+    expect(selectRoutePreloads('/calendar')).toEqual(['calendarLayout', 'calendarPage'])
+    expect(selectRoutePreloads('/calendar/')).toEqual(['calendarLayout', 'calendarPage'])
+    expect(selectRoutePreloads('/calendar-x')).toEqual([])
+    // 캘린더 하위 라우트는 없다 — 깊은 주소는 NotFound 라 청크를 받지 않는다
+    expect(selectRoutePreloads('/calendar/week')).toEqual([])
+  })
   it('모듈 이름 경계에서만 일치한다', () => {
     expect(selectRoutePreloads('/chatroom')).toEqual([])
     expect(selectRoutePreloads('/drive-x')).toEqual([])

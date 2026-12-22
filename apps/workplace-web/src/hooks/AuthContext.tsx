@@ -29,6 +29,7 @@ import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
 import { startInitialHomePrefetch } from './useInitialHomePrefetch';
+import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
 
 // React StrictMode(dev)에서 useEffect가 두 번 실행되어 refresh API가 중복 호출되는 것을 방지.
@@ -122,6 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const tenantChanged = takeTenantChanged();
         const stored = readActiveTenant();
         const claim = tenantClaimOf(tokens.accessToken);
+        // WP-3215: 캘린더 미리 요청에 쓸 활성 테넌트 id — 이어 갈 테넌트가 정해진 갈래에서만 채운다(보관값 없음·선택 경로는 비워 둔다).
+        let prefetchTenantId: number | undefined;
 
         if (claim !== undefined && claim !== stored?.tenantId) {
           // 보관값과 다른 테넌트(또는 tenant-less) — 멤버십 목록을 한 번 받아, 토큰의 테넌트가 목록에 있으면 그 테넌트로 이어 가고
@@ -139,6 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           writeActiveTenant(next);
           setActiveTenant(next);
+          prefetchTenantId = next.tenantId;
         } else {
           // 같은 테넌트(또는 판독 불가 토큰) — 보관된 활성 테넌트를 복원한다.
           // WP-2087: refresh 가 끝났다 — 첫 주소 청크 미리 받기를 시작해도 된다. HTTP/1.1 에서 183개 청크가 refresh 를
@@ -154,9 +158,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             startInitialIssuePrefetch(queryClient);
             startInitialHomePrefetch(queryClient);
           }
+          prefetchTenantId = stored?.tenantId;
         }
-        await fetchUserWithRoles();
+        const userDetail = await fetchUserWithRoles();
         if (ignore) return;
+        // WP-3215: 첫 주소가 /calendar 면 users/me 로 사용자 id 를 안 직후 tags·events·holidays 를 페이지와 같은 키로 미리 요청한다.
+        // 쿼리 키·마지막 보기 저장소가 사용자·테넌트 단위라 둘이 확정된 뒤에만 보낸다 — users/me 실패(catch)·ignore·선택 경로는 여기 오지 않는다.
+        // 정적 import 로 둔다 — 동적 import 는 4배 CPU 에서 청크가 메인 스레드를 기다려 미리 요청이 페이지 렌더 무렵(2.9s)까지 밀렸다(실측).
+        // 첫 번들이 약 6KB 커지는 대신 조회를 users/me 직후(약 1s 앞)로 당긴다. 주소 판정은 startInitialCalendarPrefetch 안에서 한다.
+        if (prefetchTenantId !== undefined) {
+          startInitialCalendarPrefetch(queryClient, { userId: userDetail.id, tenantId: prefetchTenantId });
+        }
         // 테넌트 변경 리로드 후 다른 워크스페이스로 진입했으면 한 번 알린다.
         if (tenantChanged) toast.info(TENANT_SWITCHED_MESSAGE);
       } catch (e) {
