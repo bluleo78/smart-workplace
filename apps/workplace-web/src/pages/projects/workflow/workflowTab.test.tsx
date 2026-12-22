@@ -22,6 +22,8 @@ vi.mock('./graphYaml', async () => {
 
 // 변경이 없어 막힌 게시 — 공용 DisabledReasonTooltip 이 붙이는 접근 이름(`<라벨> — <사유>`)
 const BLOCKED_PUBLISH = '게시 — 바꾼 내용이 없어 게시할 것이 없습니다.'
+// ERROR 진단이 막힌 게시의 접근 이름 — 배지 ERROR 1건(WP-3150)
+const ERROR_PUBLISH = '게시 — 검사 오류 1건이 있어 게시할 수 없습니다 — 오류를 먼저 고쳐 주세요.'
 
 // 프로젝트 탭과 본문의 권한이 같아야 직접 주소로 들어와도 쓰기 단추가 생기지 않는다.
 vi.mock('../components/IssueCreateDialog', () => ({ IssueCreateDialog: () => null }))
@@ -854,7 +856,7 @@ it('workflowTab_draftActions_failedSave_clearsRestoreFlag', async () => {
   expect(document.body).toHaveFocus()
 })
 
-it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToLockedSwitch', async () => {
+it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToBlockedPublish', async () => {
   renderWorkflow()
   server.use(
     // 게시본이 없고 꺼져 있으면 사용 스위치가 잠긴다(locked, WP-3044)
@@ -869,11 +871,14 @@ it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToLockedSwitch', a
   act(() => save.focus())
   fireEvent.click(save)
   await waitFor(() => expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument())
-  // 게시가 막히고 스위치는 잠겼으면 잠긴 이유를 읽어 주는 스위치로 간다(WP-3044)
-  await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveFocus())
+  // ERROR 진단이 게시를 막으면 게시본이 없어 스위치가 잠긴 시점에도 사유를 읽을 수 있는 게시 감싸개로 간다(WP-3150)
+  const publish = await screen.findByRole('button', { name: ERROR_PUBLISH })
+  // 잠긴 스위치 대신 감싸개가 초점을 받고, 키보드로 사유를 들으려면 감싸개가 Tab 정지여야 한다
+  await waitFor(() => expect(publish).toHaveFocus())
+  expect(publish).toHaveAttribute('tabindex', '0')
 })
 
-it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToEnableSwitch', async () => {
+it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToBlockedPublish', async () => {
   renderWorkflow()
   server.use(
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
@@ -882,14 +887,16 @@ it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToEnableSwitch
   await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   mockFocusVisible(true)
-  // 초안 저장 뒤 서버 초안의 ERROR 진단이 게시를 진짜 disabled 로 막으면 그 단추로는 초점을 옮길 수 없다 — 사용 스위치로 간다
+  // 초안 저장 뒤 서버 초안의 ERROR 진단이 게시를 막으면 사유를 읽을 수 있는 게시 감싸개로 간다(WP-3150)
   await typeWorkflowYaml('name: 변경 있음')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
   await waitFor(() => expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument())
-  await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeDisabled())
-  expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveFocus()
+  // 감싸개는 안의 단추 대신 막힌 버튼(aria-disabled) 하나로 노출되고, 초점도 그 감싸개가 받는다
+  const publish = await screen.findByRole('button', { name: ERROR_PUBLISH })
+  expect(publish).toHaveAttribute('aria-disabled', 'true')
+  await waitFor(() => expect(publish).toHaveFocus())
 })
 
 it('workflowTab_editClearedWithoutDraftAction_doesNotStealFocus', async () => {
@@ -918,6 +925,52 @@ it('workflowTab_publishBlockedNoChanges_keyboardFocus_describedByReasonTooltip',
   expect(describedBy).toBeTruthy()
   expect(document.getElementById(describedBy as string)).toHaveTextContent('바꾼 내용이 없어 게시할 것이 없습니다.')
   expect(tooltip).toHaveTextContent('바꾼 내용이 없어 게시할 것이 없습니다.')
+})
+
+it('workflowTab_publishBlockedByErrors_keyboardFocus_describedByReasonTooltip', async () => {
+  renderWorkflow()
+  server.use(
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
+    http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [{ ...workflowProblem, severity: 'ERROR' }] })),
+  )
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 변경 있음')
+  await userEvent.click(screen.getByRole('button', { name: '초안 저장' }))
+  // 사유 있는 감싸개: 「게시 — 검사 오류 …」 이름의 막힌 버튼
+  const publish = await screen.findByRole('button', { name: /게시 — 검사 오류 \d+건이 있어 게시할 수 없습니다/ })
+  expect(publish).toHaveAttribute('aria-disabled', 'true')
+  act(() => publish.focus())
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip).toHaveTextContent('오류를 먼저 고쳐 주세요')
+})
+
+it('workflowTab_publishBlockedByTwoErrors_countsMatchesBadge', async () => {
+  // ERROR 2건이면 사유 문구의 건수도 2건이어야 한다 — 배지「오류 2」와 어긋나면 틀린 사유를 읽힌다(WP-3150)
+  renderWorkflow()
+  server.use(
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
+    http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({
+      draftUpdatedAt: nextDraftTime,
+      problems: [{ ...workflowProblem, severity: 'ERROR' }, { ...workflowProblem, message: 'YAML 오류 2', severity: 'ERROR' }],
+    })),
+  )
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 변경 있음')
+  await userEvent.click(screen.getByRole('button', { name: '초안 저장' }))
+  const publish = await screen.findByRole('button', { name: '게시 — 검사 오류 2건이 있어 게시할 수 없습니다 — 오류를 먼저 고쳐 주세요.' })
+  expect(publish).toHaveAttribute('aria-disabled', 'true')
+})
+
+it('workflowTab_publishBlockedByValidateFailure_exposesReasonName', async () => {
+  // validate 요청이 500 → 검사 실패로 게시가 막히고 사유 이름이 드러난다(WP-3150)
+  // 검증은 편집이 있을 때만(debounce) 걸리므로 타이핑을 한 번 해야 실패가 난다 — VALIDATION_DELAY(350ms) 여유를 명시해 부하 시 흔들림을 막는다
+  renderWorkflow()
+  server.use(http.post('/api/v1/workflows/validate', () => new HttpResponse(null, { status: 500 })))
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 변경 있음')
+  const publish = await screen.findByRole('button', { name: /게시 — 검사에 실패해 게시할 수 없습니다/ }, { timeout: 3000 })
+  // 이름만 읽히고 비활성 표시가 없으면 누를 수 있는 단추로 오인한다
+  expect(publish).toHaveAttribute('aria-disabled', 'true')
 })
 
 it('workflowTab_changeStatus_threeStatesAreExclusive', async () => {
