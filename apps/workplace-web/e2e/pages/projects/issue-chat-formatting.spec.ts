@@ -21,7 +21,8 @@ async function stubFormattedIssueChat(page: Page) {
     recentMessages: [peer, own],
   });
   await page.route(`**/api/v1/projects/${KEY}/issues/1/chat/thread`, (r) => r.fulfill(json(thread)));
-  await page.route('**/api/v1/chat/threads/100/messages', (r) => {
+  // 목록 GET 은 ?limit=50 쿼리를 붙인다 — glob 은 쿼리 붙은 주소와 맞지 않으므로 경로로 판정한다(WP-3202).
+  await page.route((u) => u.pathname === '/api/v1/chat/threads/100/messages', (r) => {
     if (r.request().method() === 'GET') return r.fulfill(json({ items: [own, peer], nextCursor: null, hasMore: false }));
     const p = r.request().postDataJSON() as { body: string };
     return r.fulfill(json(createChatMessage({ id: 600, threadId: 100, authorId: 1, authorName: 'me', body: p.body })));

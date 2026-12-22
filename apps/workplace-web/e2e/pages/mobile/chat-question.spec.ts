@@ -38,7 +38,8 @@ test.beforeEach(async ({ authenticatedPage: page }) => {
     externalAgent: { id: 77, username: 'kodi', name: '코디', kind: 'AGENT' },
   })
   await page.route(`**${base}/chat/thread`, (r) => r.fulfill(json(thread)))
-  await page.route(`**/api/v1/chat/threads/${THREAD_ID}/messages`, (r) =>
+  // 목록 GET 의 ?limit=50 쿼리도 맞게 경로로 비교한다(WP-3202).
+  await page.route((u) => u.pathname === `/api/v1/chat/threads/${THREAD_ID}/messages`, (r) =>
     r.request().method() === 'GET'
       ? r.fulfill(json({ items: messages, nextCursor: null, hasMore: false }))
       : r.fallback())

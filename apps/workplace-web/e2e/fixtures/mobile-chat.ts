@@ -87,7 +87,8 @@ export async function stubIssue(page: Page, opts: { unread?: boolean; ownAttachm
     recentMessages: opts.unread ? [peerMsg] : [peerMsg, ownMsg],
   })
   await page.route(`**${base}/chat/thread`, (r) => r.fulfill(json(thread)))
-  await page.route('**/api/v1/chat/threads/100/messages', (r) =>
+  // 목록 GET 은 ?limit=50 쿼리를 붙인다 — glob 은 쿼리 붙은 주소와 맞지 않아 모킹 누락 503 이 났다(WP-3202). 경로로 판정한다.
+  await page.route((u) => u.pathname === '/api/v1/chat/threads/100/messages', (r) =>
     r.request().method() === 'GET'
       ? r.fulfill(json({ items: opts.unread ? [peerMsg] : [ownMsg, peerMsg], nextCursor: null, hasMore: false }))
       : r.fallback())

@@ -49,7 +49,8 @@ test('팀 채팅: 보내기 탭 뒤에도 입력창 포커스 유지', { tag: '@
 test('이슈 채팅: 보내기 탭 뒤에도 입력창 포커스 유지', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await stubIssue(page)
   const posts = trackRequests(page, 'POST', '/api/v1/chat/threads/100/messages')
-  await page.route('**/api/v1/chat/threads/100/messages', (r) => {
+  // 글롭은 쿼리 붙은 목록 GET(?limit=50)과 맞지 않는다 — 다른 스텁과 같이 경로로 판정한다(WP-3202).
+  await page.route((u) => u.pathname === '/api/v1/chat/threads/100/messages', (r) => {
     if (r.request().method() !== 'POST') return r.fallback()
     const body = (r.request().postDataJSON() as { body: string }).body
     return r.fulfill(json(createChatMessage({ id: 600, threadId: 100, body })))
