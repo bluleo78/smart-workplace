@@ -68,9 +68,7 @@ public class BoardService {
    */
   @Transactional
   public BoardDetail update(long userId, long boardId, SaveBoardRequest req) {
-    boards.lock(boardId);
-    // 버전은 잠금 뒤에 읽는다 — 동시에 온 두 저장 중 나중 것이 앞의 결과를 보고 거절되게.
-    BoardRow current = permissions.requireManage(boardId, userId);
+    BoardRow current = lockManaged(boardId, userId);
     if (req.version() == null) {
       throw new IllegalArgumentException("게시판 버전이 필요합니다");
     }
@@ -91,14 +89,23 @@ public class BoardService {
   /** 게시판 삭제(관리 권한) — 입력한 이름이 게시판 이름과 같아야 한다. */
   @Transactional
   public void delete(long userId, long boardId, DeleteBoardRequest req) {
-    boards.lock(boardId);
-    BoardRow row = permissions.requireManage(boardId, userId);
+    BoardRow row = lockManaged(boardId, userId);
     if (!row.name().equals(req.confirmName())) {
       throw new IllegalArgumentException("게시판 이름이 일치하지 않습니다");
     }
     files.expireFilesOfBoard(boardId);
     boards.delete(boardId);
     audit.deleted(boardId, userId, row.name());
+  }
+
+  /**
+   * 관리 권한을 확인한 뒤 게시판 행을 잠그고 다시 읽는다. 권한 없는 요청(403)은 행을 잠그지 않는다. 잠금 뒤의 값으로 버전을 견줘야 동시에 온 두 저장 중 나중 것이
+   * 앞의 결과를 보고 거절되고, 기다리는 사이 관리자에서 빠졌거나 게시판이 지워진 것도 걸러진다.
+   */
+  private BoardRow lockManaged(long boardId, long userId) {
+    permissions.requireManage(boardId, userId);
+    boards.lock(boardId);
+    return permissions.requireManage(boardId, userId);
   }
 
   /** 이 게시판의 새 글 알림 끄기(읽을 수 있는 게시판만). */

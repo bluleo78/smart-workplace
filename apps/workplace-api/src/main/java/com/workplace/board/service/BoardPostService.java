@@ -179,7 +179,7 @@ public class BoardPostService {
     posts.unbookmark(postId, userId);
   }
 
-  /** 본문 멘션 후보(쓰기 권한) — 새 글 알림이 가지 않는 범위 밖 사람·AI 는 넣지 않는다. */
+  /** 본문 멘션 후보(쓰기 권한) — 새 글 알림의 후보와 같다(범위 밖 게시판 관리자 포함). 글을 읽을 수 없는 범위 밖 사람과 AI 는 넣지 않는다. */
   @Transactional(readOnly = true)
   public List<MentionCandidate> mentionCandidates(long boardId, long userId) {
     permissions.requireWrite(boardId, userId);

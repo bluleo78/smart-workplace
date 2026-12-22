@@ -4,7 +4,9 @@ import com.workplace.board.dto.BoardImageResponse;
 import com.workplace.board.exception.BoardFileNotFoundException;
 import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardImageLimitException;
+import com.workplace.board.exception.BoardNotFoundException;
 import com.workplace.board.repository.BoardFileRepository;
+import com.workplace.board.repository.BoardRepository;
 import com.workplace.file.api.ImageSniffer;
 import com.workplace.file.api.StorageQuotaGuard;
 import com.workplace.file.storage.FilePathBuilder;
@@ -35,6 +37,7 @@ public class BoardImageService {
   private static final Pattern REF =
       Pattern.compile("/api/v1/boards/(\\d{1,18})/images/(\\d{1,18})(?!\\d)");
 
+  private final BoardRepository boards;
   private final BoardFileRepository files;
   private final BoardPermissions permissions;
   private final FilePathBuilder pathBuilder;
@@ -79,6 +82,11 @@ public class BoardImageService {
     String relativePath = pathBuilder.build(StorageDomain.BOARD, name);
     fileStore.store(relativePath, file);
     fileStore.deleteOnRollback(relativePath);
+    // 권한을 확인한 뒤 게시판이 지워지면 그림 행의 외래 키가 깨진다 — 삭제와 줄을 세우고, 이미 지워졌으면 404. 용량 잠금과 파일
+    // 쓰기를 기다리는 동안 설정 저장까지 막지 않게 행을 넣기 직전에 잡는다.
+    if (!boards.lockAgainstDelete(boardId)) {
+      throw new BoardNotFoundException();
+    }
     long fileId =
         files.insertPendingImage(
             boardId,
@@ -89,17 +97,17 @@ public class BoardImageService {
   }
 
   /**
-   * 보여 주기. 이 게시판의 그림이 아니면 404, 게시판을 읽을 수 없으면 403. 아직 글에 묶이지 않은 그림은 올린 사람만 본다(403) — id 를 추측해 남의 작성
-   * 중 그림을 보지 못하게.
+   * 보여 주기. 게시판을 읽을 수 없으면 403(그림이 있는지 드러나지 않게 먼저 본다), 이 게시판의 그림이 아니면 404. 아직 글에 묶이지 않은 그림은 올린 사람만
+   * 본다(403) — id 를 추측해 남의 작성 중 그림을 보지 못하게.
    */
   @Transactional(readOnly = true)
   public BoardFileContent load(long boardId, long userId, long fileId) {
+    permissions.requireRead(boardId, userId);
     BoardFileRepository.Image image =
         files
             .findImage(fileId)
             .filter(found -> found.boardId() == boardId)
             .orElseThrow(BoardFileNotFoundException::new);
-    permissions.requireRead(boardId, userId);
     if (image.postId() == null && !Objects.equals(image.uploadedBy(), userId)) {
       throw new BoardForbiddenException();
     }

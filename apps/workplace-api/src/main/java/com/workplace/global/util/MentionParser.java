@@ -33,6 +33,11 @@ public final class MentionParser {
     return "<@" + id + ">";
   }
 
+  /** 멘션 토큰의 정규식 원본 — SQL 정규식에 끼워 쓰는 쪽(게시판 본문 검색, WP-3158)도 같은 모양을 쓰게 한다. */
+  public static String tokenRegex() {
+    return P.pattern();
+  }
+
   public static List<Long> parse(String body) {
     return distinctIds(P, body);
   }

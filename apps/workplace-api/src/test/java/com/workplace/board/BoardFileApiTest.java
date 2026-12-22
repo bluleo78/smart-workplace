@@ -283,9 +283,13 @@ class BoardFileApiTest extends IntegrationTestBase {
     assertThat(mine.getHeader("Content-Security-Policy")).isEqualTo("sandbox");
     assertThat(send(other, get(url)).getStatus()).isEqualTo(403);
 
+    assertThat(send(user, get(image(boardId, 999_999_999L))).getStatus()).isEqualTo(404);
+
     leave(dept, user);
 
     assertThat(send(user, get(url)).getStatus()).isEqualTo(403);
+    // 볼 수 없는 게시판에서는 그 그림이 있는지도 알 수 없다.
+    assertThat(send(user, get(image(boardId, 999_999_999L))).getStatus()).isEqualTo(403);
   }
 
   @Test
@@ -680,6 +684,72 @@ class BoardFileApiTest extends IntegrationTestBase {
             baseDsl.deleteFrom(BOARD).where(BOARD.ID.eq(boardId)).execute();
             baseDsl.deleteFrom(USER).where(USER.ID.eq(user)).execute();
           });
+    }
+  }
+
+  /** 권한 확인과 그림 저장 사이에 게시판이 지워지면 외래 키 위반(500)이 아니라 없음(404)이다. */
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void board_deleted_while_uploading_image_returns_404() throws Exception {
+    long[] seeded = seedCommitted("그림 올리기 경합");
+    long user = seeded[0];
+    long boardId = seeded[1];
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try (Connection other = RowLockWaits.ownerConnection()) {
+      other.setAutoCommit(false);
+      try (PreparedStatement ps = other.prepareStatement("delete from board where id = ?")) {
+        ps.setLong(1, boardId);
+        ps.executeUpdate();
+      }
+      Future<Integer> uploading =
+          pool.submit(() -> send(user, imageUpload(boardId, "a.png", PNG)).getStatus());
+      RowLockWaits.awaitLockWaiter(uploading);
+      other.commit();
+
+      assertThat(uploading.get(30, TimeUnit.SECONDS)).isEqualTo(404);
+    } finally {
+      pool.shutdownNow();
+      removeCommitted(user, boardId);
+    }
+  }
+
+  /** 관리 권한이 없는 설정 저장·삭제는 게시판 행을 기다리지도 잠그지도 않고 403 이다. */
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void forbidden_settings_save_and_delete_do_not_wait_for_the_board_row() throws Exception {
+    long[] seeded = seedCommitted("잠금 순서");
+    long boardId = seeded[1];
+    long outsider = callInTenant(TENANT, () -> human(baseDsl));
+    Map<String, Object> settings =
+        Map.of(
+            "name",
+            "바꿈",
+            "scope",
+            "COMPANY",
+            "writePolicy",
+            "ALL",
+            "commentsEnabled",
+            true,
+            "version",
+            0);
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try (Connection other = RowLockWaits.ownerConnection()) {
+      other.setAutoCommit(false);
+      lockRow(other, "select id from board where id = ? for update", boardId);
+      String url = "/api/v1/boards/" + boardId;
+      Future<?> refused =
+          pool.submit(
+              () -> {
+                send(outsider, put(url), settings, 403);
+                send(outsider, delete(url), Map.of("confirmName", "잠금 순서"), 403);
+                return null;
+              });
+
+      refused.get(10, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+      removeCommitted(seeded[0], boardId);
+      cleanupInTenant(TENANT, () -> baseDsl.deleteFrom(USER).where(USER.ID.eq(outsider)).execute());
     }
   }
 
