@@ -1,7 +1,7 @@
 // 에이전트 화면 「실행 환경」 탭(WP-1281) — 예전 「AI 실행 위치」 화면(WP-1256)을 옮겼다. 실행 환경 = 연결 프로그램을 설치한 클러스터 네임스페이스 하나.
 // 설명·이름은 줄바꿈한다(WP-2762 — 390px 에서 「⋯」 메뉴가 밀려나지 않게).
 // 표(이름·설명·기본·연결 상태·이 환경의 AI·최대 AI 수) + 「+ 실행 환경 추가」(머리 단추) → 연결 토큰 1회 표시 + 설치 순서 + ⋯ 메뉴(기본 지정·이름/최대 AI 수·토큰 재발급·삭제).
-// 화면 위 설명 문단과 설치 문제 해결은 매뉴얼 15장 도움말 절(agents.locations 층, WP-1507)로 옮겼다 — 칸·대화상자의 data-help 가 그 절로 잇는다.
+// 화면 위 설명 문단과 설치 문제 해결은 매뉴얼 16장 도움말 절(agents.locations 층, WP-1507)로 옮겼다 — 칸·대화상자의 data-help 가 그 절로 잇는다.
 
 import { AlertTriangle, MoreHorizontal, Plus, Server } from 'lucide-react';
 import { useMemo, useState } from 'react';

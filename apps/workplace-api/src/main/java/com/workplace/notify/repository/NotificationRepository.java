@@ -1,5 +1,7 @@
 package com.workplace.notify.repository;
 
+import static com.workplace.jooq.Tables.BOARD;
+import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
 import static com.workplace.jooq.Tables.EVENT_ATTENDEE;
 import static com.workplace.jooq.Tables.ISSUE;
@@ -15,6 +17,7 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 
 import com.workplace.global.dto.UserSummary;
+import com.workplace.global.share.BoardAccess;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.WikiShareTargets;
 import com.workplace.global.share.WikiSpaceMembership;
@@ -212,6 +215,22 @@ public class NotificationRepository {
         .execute();
   }
 
+  /** 게시판 새 글 알림(WP-3158) — 받는 사람 수와 상관없이 여러 행 INSERT 한 문장. */
+  public void insertBoardPostNotifications(List<Long> recipientIds, long actorId, long postId) {
+    var insert =
+        dsl.insertInto(
+            NOTIFICATION,
+            NOTIFICATION.RECIPIENT_ID,
+            NOTIFICATION.ACTOR_ID,
+            NOTIFICATION.TYPE,
+            NOTIFICATION.BOARD_POST_ID);
+    for (Long recipientId : recipientIds) {
+      insert =
+          insert.values(recipientId, actorId, NotificationType.BOARD_POST_CREATED.name(), postId);
+    }
+    insert.execute();
+  }
+
   /**
    * 노트 공유 알림 1건 insert(WP-579) — actor 있음, wiki_page_id 사용, message 는 WIKI_SHARED 의 보낸 사람 메시지(없으면
    * null). 노트가 지워지면 FK CASCADE 로 행도 함께 사라진다.
@@ -310,7 +329,7 @@ public class NotificationRepository {
    * 그래서 커서(WP-2373, 마지막 행의 created_at·id)가 있으면 그것을 쓰고 offset 은 무시한다.
    */
   public List<NotificationResponse> listRecent(long recipientId, int limit, long offset) {
-    return listRecent(recipientId, false, limit, offset, null);
+    return listRecent(recipientId, false, limit, offset);
   }
 
   /**
@@ -319,16 +338,17 @@ public class NotificationRepository {
    */
   public List<NotificationResponse> listRecent(
       long recipientId, boolean recipientIsAdmin, int limit, long offset) {
-    return listRecent(recipientId, recipientIsAdmin, limit, offset, null);
+    return listRecent(recipientId, recipientIsAdmin, false, limit, offset, null);
   }
 
   /**
    * 목록의 keyset 쪽(WP-2373) — cursor 가 있으면 (created_at, id) 가 커서보다 뒤인 행만 받고 offset 은 무시한다. cursor 가
-   * null 이면 offset 방식 그대로.
+   * null 이면 offset 방식 그대로. recipientIsBoardManager 는 게시판 알림의 읽기 판정용({@code board:manage}, WP-3158).
    */
   public List<NotificationResponse> listRecent(
       long recipientId,
       boolean recipientIsAdmin,
+      boolean recipientIsBoardManager,
       int limit,
       long offset,
       NotificationCursor cursor) {
@@ -336,6 +356,7 @@ public class NotificationRepository {
     return listVisible(
         recipientId,
         recipientIsAdmin,
+        recipientIsBoardManager,
         NOTIFICATION.ARCHIVED_AT.isNull(),
         limit,
         offset,
@@ -347,23 +368,25 @@ public class NotificationRepository {
 
   /**
    * 보관함(WP-1690) — 보관한 본인 알림을 최근 보관순(archived_at desc, id desc)으로. select·조인·보이기 조건은 목록과 같다(지운 이슈
-   * 제외, 지금 볼 수 있는 프로젝트·일정·노트만) — 보관함에서 목록과 다른 알림이 보이면 안 된다.
+   * 제외, 지금 볼 수 있는 프로젝트·일정·노트·게시판만) — 보관함에서 목록과 다른 알림이 보이면 안 된다.
    */
   public List<NotificationResponse> listArchived(
       long recipientId, boolean recipientIsAdmin, int limit, long offset) {
-    return listArchived(recipientId, recipientIsAdmin, limit, offset, null);
+    return listArchived(recipientId, recipientIsAdmin, false, limit, offset, null);
   }
 
   /** 보관함의 keyset 쪽(WP-2373) — cursor 가 있으면 (archived_at, id) 가 커서보다 뒤인 행만 받고 offset 은 무시한다. */
   public List<NotificationResponse> listArchived(
       long recipientId,
       boolean recipientIsAdmin,
+      boolean recipientIsBoardManager,
       int limit,
       long offset,
       NotificationCursor cursor) {
     return listVisible(
         recipientId,
         recipientIsAdmin,
+        recipientIsBoardManager,
         NOTIFICATION.ARCHIVED_AT.isNotNull(),
         limit,
         offset,
@@ -381,6 +404,7 @@ public class NotificationRepository {
   private List<NotificationResponse> listVisible(
       long recipientId,
       boolean recipientIsAdmin,
+      boolean recipientIsBoardManager,
       Condition archivedCondition,
       int limit,
       long offset,
@@ -417,7 +441,11 @@ public class NotificationRepository {
             NOTIFICATION.MAIL_SEND_UNKNOWN,
             NOTIFICATION.READ_AT,
             NOTIFICATION.CREATED_AT,
-            NOTIFICATION.ARCHIVED_AT)
+            NOTIFICATION.ARCHIVED_AT,
+            NOTIFICATION.BOARD_POST_ID,
+            BOARD_POST.TITLE,
+            BOARD_POST.BOARD_ID,
+            BOARD.NAME)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(NOTIFICATION.ISSUE_ID))
@@ -427,6 +455,10 @@ public class NotificationRepository {
         .on(CALENDAR_EVENT.ID.eq(NOTIFICATION.EVENT_ID))
         .leftJoin(WIKI_PAGE)
         .on(WIKI_PAGE.ID.eq(NOTIFICATION.WIKI_PAGE_ID))
+        .leftJoin(BOARD_POST)
+        .on(BOARD_POST.ID.eq(NOTIFICATION.BOARD_POST_ID))
+        .leftJoin(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
         .leftJoin(USER)
         .on(USER.ID.eq(NOTIFICATION.ACTOR_ID))
         .where(
@@ -436,7 +468,7 @@ public class NotificationRepository {
                 .and(archivedCondition)
                 .and(afterCursor)
                 .and(ISSUE.DELETED_AT.isNull())
-                .and(readableByRecipient(recipientId, recipientIsAdmin)))
+                .and(readableByRecipient(recipientId, recipientIsAdmin, recipientIsBoardManager)))
         .orderBy(order)
         .limit(limit)
         .offset(cursor == null ? offset : 0)
@@ -477,7 +509,11 @@ public class NotificationRepository {
                   Boolean.TRUE.equals(r.get(NOTIFICATION.MAIL_SEND_UNKNOWN)),
                   r.get(NOTIFICATION.READ_AT) != null,
                   created == null ? null : created.toInstant(),
-                  archived == null ? null : archived.toInstant());
+                  archived == null ? null : archived.toInstant(),
+                  r.get(NOTIFICATION.BOARD_POST_ID),
+                  r.get(BOARD_POST.TITLE),
+                  r.get(BOARD_POST.BOARD_ID),
+                  r.get(BOARD.NAME));
             });
   }
 
@@ -499,6 +535,12 @@ public class NotificationRepository {
 
   /** 안읽음 수 — 목록과 같은 조건(볼 수 없는 프로젝트의 이슈 알림 제외, WP-491)이라 뱃지와 목록이 어긋나지 않는다. */
   public long countUnread(long recipientId, boolean recipientIsAdmin) {
+    return countUnread(recipientId, recipientIsAdmin, false);
+  }
+
+  /** 위 + 게시판 관리 권한(WP-3158). */
+  public long countUnread(
+      long recipientId, boolean recipientIsAdmin, boolean recipientIsBoardManager) {
     return dsl.fetchCount(
         dsl.selectOne()
             .from(NOTIFICATION)
@@ -514,7 +556,9 @@ public class NotificationRepository {
                     // 목록과 같이 보관한 알림은 세지 않는다(WP-1689) — ADMIN 여부와 무관하게 두 갈래 모두.
                     .and(NOTIFICATION.ARCHIVED_AT.isNull())
                     .and(ISSUE.DELETED_AT.isNull())
-                    .and(readableByRecipient(recipientId, recipientIsAdmin))));
+                    .and(
+                        readableByRecipient(
+                            recipientId, recipientIsAdmin, recipientIsBoardManager))));
   }
 
   /**
@@ -524,7 +568,8 @@ public class NotificationRepository {
    * <p>일정 알림(초대·리마인더 등)이면 받는 사람이 그 일정을 지금 볼 수 있어야 한다(WP-517) — 주최자이거나 참석자. 참석자에서 빠진 사람에게 예전 초대 알림이
    * 일정의 현재 제목·시각을 계속 보여 주지 않게 한다(캘린더 조회의 accessibleBy 와 같은 규칙).
    */
-  private Condition readableByRecipient(long recipientId, boolean recipientIsAdmin) {
+  private Condition readableByRecipient(
+      long recipientId, boolean recipientIsAdmin, boolean recipientIsBoardManager) {
     Condition issueReadable =
         NOTIFICATION
             .ISSUE_ID
@@ -555,7 +600,33 @@ public class NotificationRepository {
                                             .where(
                                                 EVENT_ATTENDEE.EVENT_ID.eq(NOTIFICATION.EVENT_ID))
                                             .and(EVENT_ATTENDEE.USER_ID.eq(recipientId)))))));
-    return issueReadable.and(eventReadable).and(wikiReadableByRecipient(recipientId));
+    return issueReadable
+        .and(eventReadable)
+        .and(wikiReadableByRecipient(recipientId))
+        .and(boardReadableByRecipient(recipientId, recipientIsBoardManager));
+  }
+
+  /**
+   * 게시판 새 글 알림이면 받는 사람이 그 게시판을 지금도 읽을 수 있어야 한다(WP-3158) — 범위에서 빠진 사람에게 글 제목을 계속 보여 주지 않게 한다. 규칙은
+   * 게시판과 같은 {@link BoardAccess#canRead}.
+   */
+  private static Condition boardReadableByRecipient(long recipientId, boolean boardManager) {
+    var post = BOARD_POST.as("nr_bp");
+    var board = BOARD.as("nr_bd");
+    // 판정은 알림 행마다가 아니라 게시판마다 한 번 한다(바깥 행을 보지 않는 부분 질의).
+    var readableBoards =
+        DSL.select(board.ID)
+            .from(board)
+            .where(BoardAccess.canRead(board.ID, DSL.val(recipientId), boardManager));
+    return NOTIFICATION
+        .BOARD_POST_ID
+        .isNull()
+        .or(
+            DSL.exists(
+                DSL.selectOne()
+                    .from(post)
+                    .where(post.ID.eq(NOTIFICATION.BOARD_POST_ID))
+                    .and(post.BOARD_ID.in(readableBoards))));
   }
 
   /**
@@ -763,12 +834,19 @@ public class NotificationRepository {
 
   /**
    * 본인의 읽은 알림을 모두 보관(WP-1689) — 보관한 알림 id 를 돌려준다(웹이 그 묶음만 되돌리기). 읽은 알림만 보관하므로 read_at 은 바꾸지 않는다.
-   * 목록에 보이는 알림만 보관한다({@link #visibleIds}) — recipientIsAdmin 은 listRecent 와 같은 ADMIN 갈래.
+   * 목록에 보이는 알림만 보관한다({@link #visibleIds}) — recipientIsAdmin 은 listRecent 와 같은 ADMIN 갈래,
+   * recipientIsBoardManager 는 게시판 알림의 읽기 판정({@code board:manage}, WP-3158).
    *
    * <p>기준 시각은 JVM 시각 하나를 보관 시각과 「이때까지 읽은 것」 경계로 함께 쓴다 — read_at 을 쓰는 markRead* 가 JVM 시각을 쓰므로 같은 시계로
    * 비교해야 「모두 읽음」 직후의 보관이 방금 읽은 알림을 놓치지 않는다(DB now() 는 트랜잭션 시작 시각이라 같은 트랜잭션에서 읽음 → 보관하면 빠진다).
    */
   public List<Long> archiveRead(long recipientId, boolean recipientIsAdmin) {
+    return archiveRead(recipientId, recipientIsAdmin, false);
+  }
+
+  /** 위 + 게시판 관리 권한(WP-3158). */
+  public List<Long> archiveRead(
+      long recipientId, boolean recipientIsAdmin, boolean recipientIsBoardManager) {
     OffsetDateTime now = OffsetDateTime.now();
     return dsl.update(NOTIFICATION)
         .set(NOTIFICATION.ARCHIVED_AT, now)
@@ -779,17 +857,20 @@ public class NotificationRepository {
                 // read_at <= now — NULL(안 읽음)은 비교가 참이 아니라 읽은 알림만 남는다.
                 .and(NOTIFICATION.READ_AT.le(now))
                 .and(NOTIFICATION.ARCHIVED_AT.isNull())
-                .and(NOTIFICATION.ID.in(visibleIds(recipientId, recipientIsAdmin))))
+                .and(
+                    NOTIFICATION.ID.in(
+                        visibleIds(recipientId, recipientIsAdmin, recipientIsBoardManager))))
         .returning(NOTIFICATION.ID)
         .fetch(NOTIFICATION.ID);
   }
 
   /**
-   * 목록(listRecent)에 지금 보이는 본인 알림 id — 같은 보이기 조건(지운 이슈 제외, 볼 수 있는 프로젝트·일정·노트만). 보관이 목록에 없는 행까지 치워
-   * 「N개 보관」이 사용자가 본 것보다 커지지 않게 한다. 보이기 조건이 ISSUE·PROJECT LEFT JOIN 을 요구하므로 UPDATE 에 바로 걸지 않고 부분 질의로
-   * 둔다 (조건이 별칭 없는 notification 을 가리키므로 부분 질의 안의 notification 으로 묶인다).
+   * 목록(listRecent)에 지금 보이는 본인 알림 id — 같은 보이기 조건(지운 이슈 제외, 볼 수 있는 프로젝트·일정·노트·게시판만). 보관이 목록에 없는 행까지
+   * 치워 「N개 보관」이 사용자가 본 것보다 커지지 않게 한다. 보이기 조건이 ISSUE·PROJECT LEFT JOIN 을 요구하므로 UPDATE 에 바로 걸지 않고 부분
+   * 질의로 둔다 (조건이 별칭 없는 notification 을 가리키므로 부분 질의 안의 notification 으로 묶인다).
    */
-  private Select<Record1<Long>> visibleIds(long recipientId, boolean recipientIsAdmin) {
+  private Select<Record1<Long>> visibleIds(
+      long recipientId, boolean recipientIsAdmin, boolean recipientIsBoardManager) {
     return DSL.select(NOTIFICATION.ID)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
@@ -801,7 +882,7 @@ public class NotificationRepository {
                 .RECIPIENT_ID
                 .eq(recipientId)
                 .and(ISSUE.DELETED_AT.isNull())
-                .and(readableByRecipient(recipientId, recipientIsAdmin)));
+                .and(readableByRecipient(recipientId, recipientIsAdmin, recipientIsBoardManager)));
   }
 
   /**

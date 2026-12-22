@@ -4,6 +4,7 @@ import com.workplace.agentruntime.outbound.AgentNodeDiskNoticeEvent;
 import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.outbound.PersonalAssistantCredentialRevokedEvent;
+import com.workplace.board.outbound.BoardPostCreatedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarAttendeeInvitedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarEventNoticeEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarRsvpChangedEvent;
@@ -630,6 +631,22 @@ public class NotificationDispatcher {
   @EventListener
   public void onMailTodoDelayed(MailTodoDelayedEvent e) {
     service.createMailTodoDelayedAndFanOut(e.userId(), e.title());
+  }
+
+  /** 게시판 새 글(WP-3158) → 게시판이 정한 받는 사람에게 BOARD_POST_CREATED. 커밋 뒤 비동기라 이벤트의 테넌트를 다시 세운다. */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onBoardPostCreated(BoardPostCreatedEvent e) {
+    try {
+      TenantContext.runAs(
+          e.tenantId(),
+          () ->
+              service.createBoardPostAndFanOut(
+                  e.recipientIds(), e.actorId(), e.boardId(), e.postId()));
+    } catch (Exception ex) {
+      // 알림 실패로 이미 커밋된 글을 되돌리지 않는다 — 로그만 남긴다.
+      log.warn("[notify] 게시판 새 글 알림 실패 postId={}: {}", e.postId(), ex.getMessage());
+    }
   }
 
   /**

@@ -1,0 +1,323 @@
+package com.workplace.board.repository;
+
+import static com.workplace.jooq.Tables.BOARD;
+import static com.workplace.jooq.Tables.BOARD_BOOKMARK;
+import static com.workplace.jooq.Tables.BOARD_COMMENT;
+import static com.workplace.jooq.Tables.BOARD_MUTE;
+import static com.workplace.jooq.Tables.BOARD_POST;
+import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
+import static com.workplace.jooq.Tables.USER;
+
+import com.workplace.board.dto.MentionCandidate;
+import com.workplace.global.share.BoardAccess;
+import com.workplace.global.util.LikePatternUtils;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.OrderField;
+import org.jooq.Record;
+import org.jooq.SelectFieldOrAsterisk;
+import org.jooq.Table;
+import org.jooq.impl.DSL;
+import org.springframework.stereotype.Repository;
+
+/** 게시글·북마크 저장소. 읽을 수 있는 게시판인지는 {@link BoardAccess} 조각으로만 거른다. */
+@Repository
+@RequiredArgsConstructor
+public class BoardPostRepository {
+
+  /** 멘션 후보 상한(설계). */
+  private static final int MENTION_CANDIDATE_LIMIT = 1000;
+
+  private static final Field<Integer> COMMENT_COUNT =
+      DSL.field(
+              DSL.selectCount().from(BOARD_COMMENT).where(BOARD_COMMENT.POST_ID.eq(BOARD_POST.ID)))
+          .as("comment_count");
+  private static final Field<Boolean> BOOKMARKED = DSL.field(DSL.name("bookmarked"), Boolean.class);
+
+  private static final Field<Boolean> HAS_ATTACHMENT =
+      DSL.field(
+              DSL.exists(
+                  DSL.selectOne()
+                      .from(BOARD_POST_ATTACHMENT)
+                      .where(BOARD_POST_ATTACHMENT.POST_ID.eq(BOARD_POST.ID))))
+          .as("has_attachment");
+
+  private final DSLContext dsl;
+
+  /** 목록 한 줄의 저장 값 — 글쓴이는 id 만 두고 호출부가 사람 표시를 한 번에 붙인다. */
+  public record ListRow(
+      long id,
+      long boardId,
+      String boardName,
+      int postNo,
+      String title,
+      Long authorId,
+      OffsetDateTime createdAt,
+      int viewCount,
+      int commentCount,
+      boolean hasAttachment,
+      boolean bookmarked) {}
+
+  /** 한 쪽과 전체 건수. */
+  public record Slice(List<ListRow> rows, long total) {}
+
+  /** 상세의 저장 값. */
+  public record DetailRow(
+      ListRow row, String body, long version, OffsetDateTime updatedAt, boolean edited) {}
+
+  /** 접근 판정용 한 행. 없는 글이면 empty. */
+  public Optional<PostRowRecord> findRow(long postId) {
+    return dsl.select(BOARD_POST.ID, BOARD_POST.BOARD_ID, BOARD_POST.AUTHOR_ID)
+        .from(BOARD_POST)
+        .where(BOARD_POST.ID.eq(postId))
+        .fetchOptional(r -> new PostRowRecord(r.value1(), r.value2(), r.value3()));
+  }
+
+  /** 저장된 내용 — 고치기 전 비교용. */
+  public record Content(String title, String body, long version) {}
+
+  /** 글 행을 잠그고 내용을 읽는다 — 같은 글의 고치기·지우기가 한 줄로 선다. 그사이 지워졌으면 empty. */
+  public Optional<Content> lockContent(long postId) {
+    return dsl.select(BOARD_POST.TITLE, BOARD_POST.BODY, BOARD_POST.VERSION)
+        .from(BOARD_POST)
+        .where(BOARD_POST.ID.eq(postId))
+        .forUpdate()
+        .fetchOptional(r -> new Content(r.value1(), r.value2(), r.value3()));
+  }
+
+  /** 게시판의 글 — 번호 내림차순. q 가 있으면 제목·본문·작성자 이름 부분 일치. */
+  public Slice findByBoard(long boardId, String q, long userId, long offset, int limit) {
+    Condition where = BOARD_POST.BOARD_ID.eq(boardId);
+    if (q != null && !q.isBlank()) {
+      where = where.and(matches(q.strip()));
+    }
+    return slice(BOARD_POST, where, List.of(BOARD_POST.POST_NO.desc()), userId, offset, limit);
+  }
+
+  /** 읽을 수 있는 모든 게시판의 글 — 쓴 때 내림차순. */
+  public Slice findRecent(long userId, boolean hasManage, long offset, int limit) {
+    return slice(
+        BOARD_POST,
+        readable(userId, hasManage),
+        List.of(BOARD_POST.CREATED_AT.desc(), BOARD_POST.ID.desc()),
+        userId,
+        offset,
+        limit);
+  }
+
+  /** 내가 담은 글 — 담은 때 내림차순. 읽을 수 없게 된 게시판의 글은 뺀다(담은 행은 남는다). */
+  public Slice findBookmarked(long userId, boolean hasManage, long offset, int limit) {
+    Table<?> source =
+        BOARD_POST
+            .join(BOARD_BOOKMARK)
+            .on(BOARD_BOOKMARK.POST_ID.eq(BOARD_POST.ID))
+            .and(BOARD_BOOKMARK.USER_ID.eq(userId));
+    return slice(
+        source,
+        readable(userId, hasManage),
+        List.of(BOARD_BOOKMARK.CREATED_AT.desc(), BOARD_POST.ID.desc()),
+        userId,
+        offset,
+        limit);
+  }
+
+  /** 상세 한 건. */
+  public Optional<DetailRow> findDetail(long postId, long userId) {
+    List<SelectFieldOrAsterisk> fields = new ArrayList<>(listFields(userId));
+    fields.addAll(
+        List.of(BOARD_POST.BODY, BOARD_POST.VERSION, BOARD_POST.UPDATED_AT, BOARD_POST.EDITED));
+    return dsl.select(fields)
+        .from(BOARD_POST)
+        .join(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .where(BOARD_POST.ID.eq(postId))
+        .fetchOptional(
+            r ->
+                new DetailRow(
+                    map(r),
+                    r.get(BOARD_POST.BODY),
+                    r.get(BOARD_POST.VERSION),
+                    r.get(BOARD_POST.UPDATED_AT),
+                    r.get(BOARD_POST.EDITED)));
+  }
+
+  /**
+   * 게시판의 다음 글 번호를 뽑는다. 게시판 행을 갱신하며 잠그므로 동시에 쓰는 트랜잭션은 차례로 받는다 — 글 INSERT 와 같은 트랜잭션에서 불러야 한다. 없는
+   * 게시판이면 empty.
+   */
+  public Optional<Integer> nextPostNo(long boardId) {
+    return dsl.update(BOARD)
+        .set(BOARD.LAST_POST_NO, BOARD.LAST_POST_NO.plus(1))
+        .where(BOARD.ID.eq(boardId))
+        .returningResult(BOARD.LAST_POST_NO)
+        .fetchOptional(BOARD.LAST_POST_NO);
+  }
+
+  /** 글을 넣고 id 를 돌려준다. */
+  public long insert(long boardId, int postNo, String title, String body, long authorId) {
+    return dsl.insertInto(BOARD_POST)
+        .set(BOARD_POST.BOARD_ID, boardId)
+        .set(BOARD_POST.POST_NO, postNo)
+        .set(BOARD_POST.TITLE, title)
+        .set(BOARD_POST.BODY, body)
+        .set(BOARD_POST.AUTHOR_ID, authorId)
+        .returning(BOARD_POST.ID)
+        .fetchOne()
+        .getId();
+  }
+
+  /** 버전이 그대로일 때만 고친다(한 문장 — 읽고 쓰는 사이에 끼어들 수 없다). 고쳤으면 true. */
+  public boolean updateIfVersion(long postId, long version, String title, String body) {
+    return dsl.update(BOARD_POST)
+            .set(BOARD_POST.TITLE, title)
+            .set(BOARD_POST.BODY, body)
+            .set(BOARD_POST.VERSION, BOARD_POST.VERSION.plus(1))
+            .set(BOARD_POST.EDITED, true)
+            .set(BOARD_POST.UPDATED_AT, OffsetDateTime.now())
+            .where(BOARD_POST.ID.eq(postId))
+            .and(BOARD_POST.VERSION.eq(version))
+            .execute()
+        == 1;
+  }
+
+  /** 글을 지운다 — 댓글·북마크·알림은 FK CASCADE. */
+  public void delete(long postId) {
+    dsl.deleteFrom(BOARD_POST).where(BOARD_POST.ID.eq(postId)).execute();
+  }
+
+  /** 조회수 +1 — 버전·수정 시각은 건드리지 않는다. */
+  public void incrementViews(long postId) {
+    dsl.update(BOARD_POST)
+        .set(BOARD_POST.VIEW_COUNT, BOARD_POST.VIEW_COUNT.plus(1))
+        .where(BOARD_POST.ID.eq(postId))
+        .execute();
+  }
+
+  /** 북마크(이미 담았으면 그대로 — 담은 때도 유지). */
+  public void bookmark(long postId, long userId) {
+    dsl.insertInto(BOARD_BOOKMARK)
+        .set(BOARD_BOOKMARK.POST_ID, postId)
+        .set(BOARD_BOOKMARK.USER_ID, userId)
+        .onConflictDoNothing()
+        .execute();
+  }
+
+  /** 북마크 빼기(담은 적이 없으면 아무 일도 없다). */
+  public void unbookmark(long postId, long userId) {
+    dsl.deleteFrom(BOARD_BOOKMARK)
+        .where(BOARD_BOOKMARK.POST_ID.eq(postId))
+        .and(BOARD_BOOKMARK.USER_ID.eq(userId))
+        .execute();
+  }
+
+  /** 게시판 범위 안 활성 사람(이름순). */
+  public List<MentionCandidate> mentionCandidates(long boardId) {
+    return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
+        .from(USER)
+        .where(USER.ID.in(BoardAccess.activeHumansInScope(DSL.val(boardId))))
+        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .limit(MENTION_CANDIDATE_LIMIT)
+        .fetch(r -> new MentionCandidate(r.value1(), r.value2(), r.value3(), r.value4()));
+  }
+
+  /** 그 사람이 읽을 수 있는 게시판의 글인가 — 게시판 쪽에서 한 번 거른다(글마다 판정하지 않게). */
+  private static Condition readable(long userId, boolean hasManage) {
+    return BOARD_POST.BOARD_ID.in(
+        DSL.select(BOARD.ID)
+            .from(BOARD)
+            .where(BoardAccess.canRead(BOARD.ID, DSL.val(userId), hasManage)));
+  }
+
+  /** 제목·본문·작성자 이름 부분 일치 — % · _ 는 글자 그대로 찾는다. */
+  private static Condition matches(String q) {
+    String pattern = LikePatternUtils.containsPattern(q);
+    return DSL.or(
+        BOARD_POST.TITLE.likeIgnoreCase(pattern, '\\'),
+        BOARD_POST.BODY.likeIgnoreCase(pattern, '\\'),
+        DSL.exists(
+            DSL.selectOne()
+                .from(USER)
+                .where(USER.ID.eq(BOARD_POST.AUTHOR_ID))
+                .and(USER.NAME.likeIgnoreCase(pattern, '\\'))));
+  }
+
+  /** 목록 공통 — 전체 건수 한 번, 쪽 한 번(게시판 이름·댓글 수·북마크 여부까지). */
+  private Slice slice(
+      Table<?> source,
+      Condition where,
+      List<? extends OrderField<?>> order,
+      long userId,
+      long offset,
+      int limit) {
+    long total = dsl.selectCount().from(source).where(where).fetchSingle().value1();
+    List<ListRow> rows =
+        dsl.select(listFields(userId))
+            .from(source)
+            .join(BOARD)
+            .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+            .where(where)
+            .orderBy(order)
+            .offset(offset)
+            .limit(limit)
+            .fetch(this::map);
+    return new Slice(rows, total);
+  }
+
+  private static List<SelectFieldOrAsterisk> listFields(long userId) {
+    // 북마크 목록은 바깥에서 BOARD_BOOKMARK 를 조인하므로 별칭으로 본다.
+    var mine = BOARD_BOOKMARK.as("bp_bm");
+    return List.of(
+        BOARD_POST.ID,
+        BOARD_POST.BOARD_ID,
+        BOARD.NAME,
+        BOARD_POST.POST_NO,
+        BOARD_POST.TITLE,
+        BOARD_POST.AUTHOR_ID,
+        BOARD_POST.CREATED_AT,
+        BOARD_POST.VIEW_COUNT,
+        COMMENT_COUNT,
+        HAS_ATTACHMENT,
+        DSL.field(
+                DSL.exists(
+                    DSL.selectOne()
+                        .from(mine)
+                        .where(mine.POST_ID.eq(BOARD_POST.ID))
+                        .and(mine.USER_ID.eq(userId))))
+            .as(BOOKMARKED));
+  }
+
+  private ListRow map(Record r) {
+    return new ListRow(
+        r.get(BOARD_POST.ID),
+        r.get(BOARD_POST.BOARD_ID),
+        r.get(BOARD.NAME),
+        r.get(BOARD_POST.POST_NO),
+        r.get(BOARD_POST.TITLE),
+        r.get(BOARD_POST.AUTHOR_ID),
+        r.get(BOARD_POST.CREATED_AT),
+        r.get(BOARD_POST.VIEW_COUNT),
+        r.get(COMMENT_COUNT),
+        Boolean.TRUE.equals(r.get(HAS_ATTACHMENT)),
+        Boolean.TRUE.equals(r.get(BOOKMARKED)));
+  }
+
+  /** 새 글 알림을 받을 사람 — 알림 후보({@link BoardAccess#activeHumanAudience})에서 글쓴이와 이 게시판 알림을 끈 사람을 뺀다. */
+  public List<Long> newPostRecipients(long boardId, long authorId) {
+    return dsl.select(USER.ID)
+        .from(USER)
+        .where(USER.ID.in(BoardAccess.activeHumanAudience(DSL.val(boardId))))
+        .and(USER.ID.ne(authorId))
+        .and(
+            USER.ID.notIn(
+                DSL.select(BOARD_MUTE.USER_ID)
+                    .from(BOARD_MUTE)
+                    .where(BOARD_MUTE.BOARD_ID.eq(boardId))))
+        .fetch(USER.ID);
+  }
+}

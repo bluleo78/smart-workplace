@@ -20,7 +20,8 @@ public enum StorageDomain {
   HOME("home"), // 메인 AI 채팅 첨부(WP-234)
   // WP-421 스테이징 첨부 — MCP·AI 가 먼저 올려 두고 이슈·메시지·노트 등이 fileIds 로 가져가 묶는 임시 ATTACHMENT 파일.
   // 클레임 뒤에도 경로는 그대로다(행만 영구가 된다).
-  STAGED("staged");
+  STAGED("staged"),
+  BOARD("board"); // 게시글 본문 그림(WP-3158) — 첨부는 STAGED 에 올린 것을 그대로 묶는다
 
   private final String segment;
 

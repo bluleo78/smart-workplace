@@ -7,6 +7,7 @@ import {
   aiLimitWaitPath,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
+  isBoardPostType,
   isMailSendFailedType,
   isMailTodoDelayedType,
   isMentionLike,
@@ -308,5 +309,29 @@ describe('개인 비서 로그인 만료 알림', () => {
     expect(isAssistantLoginExpiryType(login())).toBe(true)
     expect(isAssistantLoginExpiryType(login({ type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRED' }))).toBe(true)
     expect(isAssistantLoginExpiryType(notif({ type: 'PERSONAL_ASSISTANT_REVOKED' }))).toBe(false)
+  })
+})
+
+// WP-3158 — 게시판 새 글은 글 화면으로 연다.
+describe('게시판 새 글 알림', () => {
+  const post = (over: Partial<NotificationResponse> = {}) =>
+    notif({ type: 'BOARD_POST_CREATED', boardPostId: 31, boardPostTitle: '휴무 안내', boardId: 4, boardName: '공지', ...over })
+
+  it('opens /board/posts/{id}', () => {
+    // 이슈 키가 남아 있어도 이슈 상세로 새지 않는다.
+    expect(notifTarget(post())).toBe('/board/posts/31')
+    expect(isBoardPostType(post())).toBe(true)
+    expect(isBoardPostType(notif({ type: 'WIKI_SHARED' }))).toBe(false)
+    expect(isMentionLike(post())).toBe(false)
+  })
+
+  it('글 id 가 없으면 인박스 대용으로 폴백한다', () => {
+    expect(notifTarget(post({ boardPostId: null }))).toBe('/me/tasks/assigned')
+  })
+
+  it('제목 라벨은 글 제목, 없으면 「게시글」', () => {
+    expect(notifLabel(post())).toBe('휴무 안내')
+    expect(notifLabel(post({ boardPostTitle: null }))).toBe('게시글')
+    expect(notifLabel(post({ boardPostTitle: '' }))).toBe('게시글')
   })
 })

@@ -33,6 +33,13 @@ describe('routeTitleParts', () => {
     ['/drive/attachments', ['첨부 모아보기', '드라이브']],
     ['/wiki/spaces/1/pages/9', ['노트']],
     ['/contacts', ['연락처']],
+    // 게시판(WP-3158) — 모아 보기·만들기는 사이드바 메뉴 이름을 앞에 둔다. 게시판·글 이름은 화면이 덮는다.
+    ['/board', ['게시판']],
+    ['/board/7', ['게시판']],
+    ['/board/posts/5', ['게시판']],
+    ['/board/recent', ['최근 글', '게시판']],
+    ['/board/bookmarks', ['북마크', '게시판']],
+    ['/board/new', ['게시판 만들기', '게시판']],
     ['/settings/profile', ['프로필', '설정']],
     ['/settings/users/4', ['구성원', '설정']],
     ['/settings', ['설정']],

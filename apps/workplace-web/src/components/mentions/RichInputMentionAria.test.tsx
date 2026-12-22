@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { editorOf } from '@/test/kits/richEditor'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
+import { issueImageSource } from './bodyImageSource'
 import { RichInput } from './RichInput'
 
 const MEMBERS = [
@@ -162,7 +163,7 @@ describe('RichInput 멘션 팝업 aria', () => {
         ariaLabel="이슈 본문"
         inputTestId="mention-aria-body"
         submitTestId="mention-aria-body-submit"
-        bodyMode={{ projectKey: 'WP' }}
+        bodyMode={{ imageSource: issueImageSource('WP') }}
         onSubmit={vi.fn()}
         onCancel={vi.fn()}
       />,

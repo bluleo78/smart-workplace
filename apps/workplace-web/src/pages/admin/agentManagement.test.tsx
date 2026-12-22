@@ -217,7 +217,7 @@ function Screens() {
 /** 상세 페이지를 바로 띄운다 — 페이지가 그려질 때까지 기다린다. */
 async function renderDetail(id: number, opts: Parameters<typeof agentApi>[0] = {}, extra: ReturnType<typeof http.get>[] = []) {
   const api = agentApi(opts)
-  // 관리자 — 도움말 패널이 관리자 장(15장)을 보인다.
+  // 관리자 — 도움말 패널이 관리자 장(16장)을 보인다.
   const view = renderScreen(<Screens />, { path: `/settings/agents/${id}`, handlers: [...extra, ...api.handlers], auth: { isAdmin: true } })
   await screen.findByTestId('agent-detail-page')
   return { ...view, calls: api.calls }

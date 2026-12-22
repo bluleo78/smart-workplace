@@ -18,9 +18,11 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import {
+  boardPostLabel,
   isAgentNodeDiskType,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
+  isBoardPostType,
   isCalendarType,
   isMailSendFailedType,
   isMailTodoDelayedType,
@@ -281,6 +283,21 @@ const InboxRow = memo(function InboxRow({
               {n.message && (
                 <InboxMetaLine text={n.message} />
               )}
+            </>
+          ) : isBoardPostType(n) ? (
+            // 게시판 새 글(WP-3158) — 「○○님이 「게시판」에 글을 올렸습니다」 + 글 제목. 이슈 줄은 없다.
+            <>
+              <span className="font-medium">
+                {n.actorName ?? "시스템"}
+              </span>
+              <AgentActorBadge
+                kind={n.actorKind}
+                className="ml-1 align-middle"
+              />
+              <span className="text-muted-foreground">
+                {notificationAction(n)}
+              </span>
+              <InboxMetaLine text={boardPostLabel(n)} />
             </>
           ) : isWikiShareType(n) ? (
             // 노트 공유 알림(WP-579) — 문구에 노트 제목이 들어간다. 공유받음은 보낸 사람의 메시지를 한 줄 더 보인다.

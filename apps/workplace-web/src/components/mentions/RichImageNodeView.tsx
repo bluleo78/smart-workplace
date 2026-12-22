@@ -1,5 +1,5 @@
 // RichInput 이미지 노드뷰(WP-362) — 입력창 안에서는 작은 썸네일(데스크톱 80px·모바일 56px)로만 보여 준다.
-// 등록 후 목록에서는 원래 크기로 그린다(IssueBodyImage). 이슈 이미지 경로는 blob objectURL 로 바꿔 표시한다
+// 등록 후 목록에서는 원래 크기로 그린다(IssueBodyImage). 인증 이미지 경로는 blob objectURL 로 바꿔 표시한다
 // (메모리 Bearer 라 <img> 가 Authorization 헤더를 못 싣는다 — WikiImageNodeView 와 같은 이유).
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react'
 import { ImageOff } from 'lucide-react'
@@ -20,21 +20,23 @@ export function RichImageNodeView(props: ReactNodeViewProps) {
 /**
  * 업로드 자리표시·실패·불러오는 중 상자는 공통이고(지금 상자 모양), 다 받은 이미지의 크기 클래스만 쓰는 곳이 정한다.
  * wrapperClassName: 노드 감싸개에 더할 클래스(본문 모드는 큰 이미지가 칸 폭을 넘지 않게 max-w-full).
+ * isLoadable: 인증 요청으로 받아도 되는 경로 — 생략하면 이슈 이미지(코멘트 입력창). 본문 모드는 게시판 그림도 받는다(WP-3158).
  */
 export function UploadImageNodeView({
   node,
   selected,
   imgClassName,
   wrapperClassName,
-}: ReactNodeViewProps & { imgClassName: string; wrapperClassName?: string }) {
+  isLoadable = isIssueImageSrc,
+}: ReactNodeViewProps & { imgClassName: string; wrapperClassName?: string; isLoadable?: (src: string) => boolean }) {
   const src = node.attrs.src ? String(node.attrs.src) : ''
   const alt = node.attrs.alt ? String(node.attrs.alt) : ''
   const pending = Boolean(node.attrs.uploadId)
-  // 이슈 이미지 경로만 인증 요청으로 받는다 — 글에 적힌 임의 API 경로를 보는 사람의 권한으로 호출하지 않게.
+  // 정해진 이미지 경로만 인증 요청으로 받는다 — 글에 적힌 임의 API 경로를 보는 사람의 권한으로 호출하지 않게.
   // 그 밖의 src 는 노드가 만들어지지 않지만(parseHTML·bodyToDoc), 혹시 오면 요청 없이 "불러올 수 없음" 으로 둔다.
-  const issueImage = isIssueImageSrc(src)
-  const { url, isError: fetchError } = useApiBlobUrl(issueImage ? src : null)
-  const isError = fetchError || (!pending && !issueImage)
+  const loadable = isLoadable(src)
+  const { url, isError: fetchError } = useApiBlobUrl(loadable ? src : null)
+  const isError = fetchError || (!pending && !loadable)
 
   // 인라인 노드라 wrapper 는 span. 선택되면(클릭) 테두리로 표시 — Backspace/Delete 로 지울 수 있다는 단서.
   return (

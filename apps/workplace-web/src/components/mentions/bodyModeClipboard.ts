@@ -5,17 +5,18 @@
 import type { JSONContent } from '@tiptap/core'
 import { Node as PMNode, type Schema, Slice } from '@tiptap/pm/model'
 
+import type { BodyImageSource } from './bodyImageSource'
 import { bodyToDoc, serializeToBody } from './mentionSerialize'
 import type { MentionUser } from './types'
 
 /**
- * 클립보드 일반 글자 → 붙여넣을 조각. 줄바꿈(\r\n·\r·\n) 하나마다 문단 하나(빈 줄은 빈 문단)이고, 이 프로젝트 이미지 마크다운·<@id> 는
+ * 클립보드 일반 글자 → 붙여넣을 조각. 줄바꿈(\r\n·\r·\n) 하나마다 문단 하나(빈 줄은 빈 문단)이고, 출처(imageSource)가 받는 이미지 마크다운·<@id> 는
  * 열 때와 같이 노드로 읽는다. 열린 조각(openStart=1, openEnd=1)이라 첫 줄은 커서 앞 글자에, 마지막 줄은 커서 뒤 글자에 이어진다.
  * \r\n·\r 은 \n 으로 바뀐다 — Textarea 붙여넣기와 같다(줄 나누기는 bodyToDoc 본문 모드가 \r\n·\r·\n 모두로 한다).
  */
-export function bodyTextToSlice(text: string, schema: Schema, opts: { mentions: MentionUser[]; projectKey: string }): Slice {
+export function bodyTextToSlice(text: string, schema: Schema, opts: { mentions: MentionUser[]; imageSource: BodyImageSource }): Slice {
   // 본문 모드 스키마에는 늘 이미지 노드가 있다(RichInput 이 본문 모드면 이미지 확장을 켠다).
-  const doc = bodyToDoc(text, opts.mentions, { images: true, imageProjectKey: opts.projectKey })
+  const doc = bodyToDoc(text, opts.mentions, { images: true, imageSource: opts.imageSource })
   return new Slice(PMNode.fromJSON(schema, doc).content, 1, 1)
 }
 

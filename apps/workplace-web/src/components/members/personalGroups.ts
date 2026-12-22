@@ -8,12 +8,19 @@ import type { UserGroupMemberHit } from '../../types/userGroup'
 import type { GroupOption } from './groupOptions'
 
 /**
- * 내 그룹(하위 그룹 포함)의 지금 사람 구성원 id — 그룹마다 상세에서 받는다(서버가 이 워크스페이스의 활성 사람만 준다 — 외부 연락처는 사람이 아니라 뺀다).
+ * 내 그룹(하위 그룹 포함)의 지금 사람 구성원 id·이름 — 그룹마다 상세에서 받는다(서버가 이 워크스페이스의 활성 사람만 준다 — 외부 연락처는 사람이 아니라 뺀다).
  * 같은 사람이 여러 하위 그룹에 있으면 중복된 채로 돌려준다(빼기는 addGroupMembers 가 한다).
  */
-export async function fetchPersonalGroupMemberIds(group: GroupOption): Promise<number[]> {
+export async function fetchPersonalGroupMembers(group: GroupOption): Promise<{ id: number; name: string }[]> {
   const details = await Promise.all(group.subtreeIds.map((id) => userGroupsApi.detail(id).then((r) => r.data)))
-  return details.flatMap((d) => d.members.filter((m) => m.targetType === 'MEMBER').map((m) => m.targetId))
+  return details.flatMap((d) =>
+    d.members.filter((m) => m.targetType === 'MEMBER').map((m) => ({ id: m.targetId, name: m.name })),
+  )
+}
+
+/** {@link fetchPersonalGroupMembers} 의 id 만. */
+export async function fetchPersonalGroupMemberIds(group: GroupOption): Promise<number[]> {
+  return (await fetchPersonalGroupMembers(group)).map((m) => m.id)
 }
 
 /**

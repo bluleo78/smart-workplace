@@ -1,5 +1,7 @@
 package com.workplace.drive.repository;
 
+import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
+import static com.workplace.jooq.Tables.BOARD_POST_IMAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FILE_VERSION;
@@ -199,6 +201,8 @@ public class DriveQuotaRepository {
             .unionAll(tag(CHAT_MESSAGE_ATTACHMENT.FILE_ID, Kind.ISSUE_CHAT))
             .unionAll(tag(MESSAGE_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(HOME_MESSAGE_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
+            .unionAll(tag(BOARD_POST_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
+            .unionAll(tag(BOARD_POST_IMAGE.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(MAIL_DRAFT_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS));
     Table<Record2<Long, Integer>> t = tagged.asTable("tagged", "file_id", "prio");
     Field<Long> fileId = t.field("file_id", Long.class);

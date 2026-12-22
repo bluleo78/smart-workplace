@@ -7,6 +7,8 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.Board.BoardPath;
+import com.workplace.jooq.tables.BoardMemberGroup.BoardMemberGroupPath;
 import com.workplace.jooq.tables.Channel.ChannelPath;
 import com.workplace.jooq.tables.ChannelMemberGroup.ChannelMemberGroupPath;
 import com.workplace.jooq.tables.DriveSpace.DriveSpacePath;
@@ -240,6 +242,31 @@ public class UserGroup extends TableImpl<UserGroupRecord> {
             _userGroup = new UserGroupPath(this, Keys.USER_GROUP__USER_GROUP_PARENT_ID_FKEY, null);
 
         return _userGroup;
+    }
+
+    private transient BoardPath _board;
+
+    /**
+     * Get the implicit to-many join path to the <code>public.board</code> table
+     */
+    public BoardPath board() {
+        if (_board == null)
+            _board = new BoardPath(this, null, Keys.BOARD__BOARD_DEPARTMENT_ID_FKEY.getInverseKey());
+
+        return _board;
+    }
+
+    private transient BoardMemberGroupPath _boardMemberGroup;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_member_group</code> table
+     */
+    public BoardMemberGroupPath boardMemberGroup() {
+        if (_boardMemberGroup == null)
+            _boardMemberGroup = new BoardMemberGroupPath(this, null, Keys.BOARD_MEMBER_GROUP__BOARD_MEMBER_GROUP_GROUP_ID_FKEY.getInverseKey());
+
+        return _boardMemberGroup;
     }
 
     private transient ChannelMemberGroupPath _channelMemberGroup;

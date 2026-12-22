@@ -133,7 +133,7 @@ export default function ProfileSettingsPage() {
     <SettingsPage
       title="프로필"
       width="form"
-      // 설명은 매뉴얼 12장 도움말(profile 절)이 맡는다 — 칸마다 data-help 로 하위 절과 잇는다(WP-1508).
+      // 설명은 매뉴얼 13장 도움말(profile 절)이 맡는다 — 칸마다 data-help 로 하위 절과 잇는다(WP-1508).
       help={{ id: 'profile', name: '프로필' }}
       // WP-414: AI 화면 맥락 — 저장된 이름만(비밀번호 입력값은 절대 싣지 않는다).
       aiContext={user ? { facts: [['이름', user.name]] } : null}

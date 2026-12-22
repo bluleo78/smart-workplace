@@ -38,6 +38,16 @@ import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
 import com.workplace.jooq.tables.AssistantLoginNotice.AssistantLoginNoticePath;
 import com.workplace.jooq.tables.AuditLog.AuditLogPath;
+import com.workplace.jooq.tables.Board.BoardPath;
+import com.workplace.jooq.tables.BoardAdmin.BoardAdminPath;
+import com.workplace.jooq.tables.BoardBookmark.BoardBookmarkPath;
+import com.workplace.jooq.tables.BoardComment.BoardCommentPath;
+import com.workplace.jooq.tables.BoardMember.BoardMemberPath;
+import com.workplace.jooq.tables.BoardMemberGroup.BoardMemberGroupPath;
+import com.workplace.jooq.tables.BoardMute.BoardMutePath;
+import com.workplace.jooq.tables.BoardPost.BoardPostPath;
+import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
+import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Calendar.CalendarPath;
 import com.workplace.jooq.tables.CalendarDeletedMeeting.CalendarDeletedMeetingPath;
 import com.workplace.jooq.tables.CalendarEvent.CalendarEventPath;
@@ -603,6 +613,135 @@ public class Tenant extends TableImpl<TenantRecord> {
             _assistantLoginNotice = new AssistantLoginNoticePath(this, null, Keys.ASSISTANT_LOGIN_NOTICE__ASSISTANT_LOGIN_NOTICE_TENANT_ID_FKEY.getInverseKey());
 
         return _assistantLoginNotice;
+    }
+
+    private transient BoardAdminPath _boardAdmin;
+
+    /**
+     * Get the implicit to-many join path to the <code>public.board_admin</code>
+     * table
+     */
+    public BoardAdminPath boardAdmin() {
+        if (_boardAdmin == null)
+            _boardAdmin = new BoardAdminPath(this, null, Keys.BOARD_ADMIN__BOARD_ADMIN_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardAdmin;
+    }
+
+    private transient BoardBookmarkPath _boardBookmark;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_bookmark</code> table
+     */
+    public BoardBookmarkPath boardBookmark() {
+        if (_boardBookmark == null)
+            _boardBookmark = new BoardBookmarkPath(this, null, Keys.BOARD_BOOKMARK__BOARD_BOOKMARK_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardBookmark;
+    }
+
+    private transient BoardCommentPath _boardComment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_comment</code> table
+     */
+    public BoardCommentPath boardComment() {
+        if (_boardComment == null)
+            _boardComment = new BoardCommentPath(this, null, Keys.BOARD_COMMENT__BOARD_COMMENT_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardComment;
+    }
+
+    private transient BoardMemberGroupPath _boardMemberGroup;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_member_group</code> table
+     */
+    public BoardMemberGroupPath boardMemberGroup() {
+        if (_boardMemberGroup == null)
+            _boardMemberGroup = new BoardMemberGroupPath(this, null, Keys.BOARD_MEMBER_GROUP__BOARD_MEMBER_GROUP_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardMemberGroup;
+    }
+
+    private transient BoardMemberPath _boardMember;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_member</code> table
+     */
+    public BoardMemberPath boardMember() {
+        if (_boardMember == null)
+            _boardMember = new BoardMemberPath(this, null, Keys.BOARD_MEMBER__BOARD_MEMBER_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardMember;
+    }
+
+    private transient BoardMutePath _boardMute;
+
+    /**
+     * Get the implicit to-many join path to the <code>public.board_mute</code>
+     * table
+     */
+    public BoardMutePath boardMute() {
+        if (_boardMute == null)
+            _boardMute = new BoardMutePath(this, null, Keys.BOARD_MUTE__BOARD_MUTE_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardMute;
+    }
+
+    private transient BoardPostAttachmentPath _boardPostAttachment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_attachment</code> table
+     */
+    public BoardPostAttachmentPath boardPostAttachment() {
+        if (_boardPostAttachment == null)
+            _boardPostAttachment = new BoardPostAttachmentPath(this, null, Keys.BOARD_POST_ATTACHMENT__BOARD_POST_ATTACHMENT_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardPostAttachment;
+    }
+
+    private transient BoardPostImagePath _boardPostImage;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_image</code> table
+     */
+    public BoardPostImagePath boardPostImage() {
+        if (_boardPostImage == null)
+            _boardPostImage = new BoardPostImagePath(this, null, Keys.BOARD_POST_IMAGE__BOARD_POST_IMAGE_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardPostImage;
+    }
+
+    private transient BoardPostPath _boardPost;
+
+    /**
+     * Get the implicit to-many join path to the <code>public.board_post</code>
+     * table
+     */
+    public BoardPostPath boardPost() {
+        if (_boardPost == null)
+            _boardPost = new BoardPostPath(this, null, Keys.BOARD_POST__BOARD_POST_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardPost;
+    }
+
+    private transient BoardPath _board;
+
+    /**
+     * Get the implicit to-many join path to the <code>public.board</code> table
+     */
+    public BoardPath board() {
+        if (_board == null)
+            _board = new BoardPath(this, null, Keys.BOARD__BOARD_TENANT_ID_FKEY.getInverseKey());
+
+        return _board;
     }
 
     private transient CalendarDeletedMeetingPath _calendarDeletedMeeting;

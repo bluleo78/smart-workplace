@@ -29,6 +29,7 @@ public final class AdminPermissionCodes {
           "user-group:manage",
           "issue_relation_type:manage",
           "holiday:manage",
+          "board:manage",
           "platform:tenant:create",
           "platform:tenant:read",
           "platform:tenant:suspend",

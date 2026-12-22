@@ -3,6 +3,7 @@
 import type { IssueRef } from '@/hooks/queries/prefetchIssueOnIntent'
 import { issueChatPath } from '@/lib/agentWork'
 import { calendarEventPath } from '@/lib/appUrl'
+import { boardPostPath } from '@/lib/boardPaths'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
 import { mailDraftPath } from '@/lib/mailDraftLink'
 import { MAIL_TODO_DELAYED_LABEL } from '@/lib/notifText'
@@ -41,6 +42,16 @@ export function isWikiShareType(n: NotificationResponse): boolean {
     n.type === 'WIKI_SHARE_ACCESS_REQUESTED' ||
     n.type === 'WIKI_SHARE_ACCESS_APPROVED'
   )
+}
+
+/** 게시판 새 글 알림 판별(WP-3158) — issueId/eventId/wikiPageId 없이 boardPostId 만 채워진다. */
+export function isBoardPostType(n: NotificationResponse): boolean {
+  return n.type === 'BOARD_POST_CREATED'
+}
+
+/** 게시판 새 글 알림의 행 제목(WP-3158) — 글 제목. 비어 오면 「게시글」. */
+export function boardPostLabel(n: NotificationResponse): string {
+  return n.boardPostTitle || '게시글'
 }
 
 /**
@@ -181,6 +192,7 @@ export function mailSendFailedLabel(n: NotificationResponse): string {
  * 메일 보내기 실패 알림(WP-1786)은 그 임시보관을 메인 창 쓰기 창으로 여는 `/mail?draftId=N`(MailDraftDeepLink 가 받는다)으로,
  * id 가 없으면 메일 첫 화면으로 간다.
  * 회신 대기 지연 알림(WP-2394)은 할 일 화면의 「담은 할 일」 탭(MAIL_TODO_DELAYED_PATH)으로 간다.
+ * 게시판 새 글 알림(WP-3158)은 그 글(`/board/posts/{id}`)로 간다 — 서버 푸시 url 과 같은 규칙.
  */
 export function notifTarget(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_SETTINGS_PATH
@@ -196,6 +208,8 @@ export function notifTarget(n: NotificationResponse): string {
   if (isMailSendFailedType(n)) return n.mailDraftId != null ? mailDraftPath(n.mailDraftId) : '/mail'
   // WP-2394: 이슈 분기보다 먼저 — 계정 알림이라 이슈 키가 없다.
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_PATH
+  // WP-3158: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
+  if (isBoardPostType(n)) return n.boardPostId != null ? boardPostPath(n.boardPostId) : '/me/tasks/assigned'
   if (isWikiShareType(n)) {
     if (n.wikiPageId == null) return '/me/tasks/assigned'
     const base = `/wiki/open/${n.wikiPageId}`
@@ -234,7 +248,7 @@ export function issueTitleOrFallback(n: NotificationResponse): string {
   return n.issueTitle || NOTIF_FALLBACK_TITLE
 }
 
-/** 행에 표시할 제목 — 캘린더 알림은 일정 제목, 노트 공유 알림은 노트 제목, 개인 비서 연결 해제는 「개인 비서」(WP-1170), 개인 비서 로그인 만료는 예정·만료 라벨(WP-2175), 새 앱 연결은 「앱 연결」(WP-1686), 메일 보내기 실패는 메일 제목(WP-1786), 그 외는 이슈 제목. */
+/** 행에 표시할 제목 — 캘린더 알림은 일정 제목, 노트 공유 알림은 노트 제목, 개인 비서 연결 해제는 「개인 비서」(WP-1170), 개인 비서 로그인 만료는 예정·만료 라벨(WP-2175), 새 앱 연결은 「앱 연결」(WP-1686), 메일 보내기 실패는 메일 제목(WP-1786), 게시판 새 글은 글 제목(WP-3158), 그 외는 이슈 제목. */
 export function notifLabel(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL
   if (isAssistantLoginExpiryType(n)) return assistantLoginExpiryLabel(n) // WP-2175
@@ -243,6 +257,7 @@ export function notifLabel(n: NotificationResponse): string {
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL // WP-2394
+  if (isBoardPostType(n)) return boardPostLabel(n) // WP-3158
   // 빈 문자열도 폴백한다 — 접근 이름이 「알림 열기: 」로 비지 않게(WP-2782 코드 리뷰).
   if (isWikiShareType(n)) return n.wikiPageTitle || '노트'
   return isCalendarType(n) ? (n.eventTitle || '일정 알림') : issueTitleOrFallback(n)

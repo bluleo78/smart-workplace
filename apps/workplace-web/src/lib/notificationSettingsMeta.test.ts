@@ -47,12 +47,12 @@ describe('ITEM_META', () => {
     expect(ITEM_META.AGENT_NODE_DISK.description).toBe('AI 실행 환경 노드 디스크가 기준을 넘거나, 디스크 부족으로 AI Pod 가 쫓겨남·못 뜸 (관리자)')
   })
 
-  it('21개 항목을 모두 가진다', () => {
-    expect(Object.keys(ITEM_META)).toHaveLength(21)
+  it('22개 항목을 모두 가진다', () => {
+    expect(Object.keys(ITEM_META)).toHaveLength(22)
   })
 
   it('앱 이름', () => {
-    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트', AI: 'AI' })
+    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트', BOARD: '게시판', AI: 'AI' })
   })
 })
 
@@ -89,6 +89,13 @@ describe('knownApps', () => {
     const out = knownApps(apps)
     expect(out.map((a) => a.app)).toEqual(['ISSUE'])
     expect(out[0].items.map((it) => it.item)).toEqual(['ISSUE_ASSIGNED'])
+  })
+
+  it('settings meta has 게시판 section with 새 글 row', () => {
+    expect(APP_LABEL.BOARD).toBe('게시판')
+    expect(ITEM_META.BOARD_NEW_POST).toEqual({ label: '새 글' })
+    const apps: NotificationAppSetting[] = [{ app: 'BOARD', enabled: true, items: [{ item: 'BOARD_NEW_POST', human: true, agent: true }] }]
+    expect(knownApps(apps)).toEqual(apps)
   })
 
   it('AI 앱과 두 줄을 그대로 남긴다', () => {

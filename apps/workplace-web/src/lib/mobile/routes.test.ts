@@ -7,6 +7,8 @@ describe('isTabRoot', () => {
   it.each([
     '/', '/chat', '/mail', '/mail/3', '/tasks', '/calendar', '/drive', '/wiki', '/wiki/spaces/1',
     '/contacts', '/apps',
+    // 게시판(WP-3158) — 게시판 글 목록·최근 글·북마크가 목록 화면이다.
+    '/board', '/board/7', '/board/recent', '/board/bookmarks',
   ])('%s 는 탭 루트', (p) => expect(isTabRoot(p)).toBe(true))
 
   it('/notifications 는 탭바에 고정됐을 때만 탭 루트(기본 구성에선 푸시 화면)', () => {
@@ -20,6 +22,7 @@ describe('isTabRoot', () => {
     '/projects', '/projects/MOB', '/projects/MOB/issues/1', '/me/tasks/assigned', '/me/ai-tasks',
     '/drive/spaces/5', '/drive/attachments', '/wiki/spaces/1/pages/2',
     '/settings/profile', '/settings', '/profile', '/apps/tabs',
+    '/board/new', '/board/7/settings', '/board/7/write', '/board/posts/5', '/board/posts/5/edit',
   ])('%s 는 상세', (p) => expect(isTabRoot(p)).toBe(false))
 
   it('끝 슬래시를 무시한다', () => expect(isTabRoot('/chat/')).toBe(true))
@@ -59,6 +62,12 @@ describe('moduleRootFor', () => {
     ['/mail/3', '/mail'],
     ['/profile', '/apps'],
     ['/unknown', '/'],
+    // 게시판(WP-3158) — 쓰기·설정은 그 게시판, 글 고치기는 그 글, 글은 모듈 루트.
+    ['/board/7/write', '/board/7'],
+    ['/board/7/settings', '/board/7'],
+    ['/board/posts/5/edit', '/board/posts/5'],
+    ['/board/posts/5', '/board'],
+    ['/board/new', '/board'],
   ])('%s → %s', (p, root) => expect(moduleRootFor(p)).toBe(root))
 })
 

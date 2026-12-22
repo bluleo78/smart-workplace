@@ -165,3 +165,15 @@ describe('연동 행위자 문구 (WP-2367)', () => {
     );
   });
 });
+
+// WP-3158 — 게시판 새 글: 게시판 이름을 넣고, 이름이 없으면 서버 푸시 문구와 같은 기본 문구.
+describe('게시판 새 글 문구 (WP-3158)', () => {
+  it('게시판 이름을 넣는다', () => {
+    expect(notificationAction(n({ type: 'BOARD_POST_CREATED', boardName: '공지' }))).toBe('님이 「공지」에 글을 올렸습니다');
+  });
+
+  it('게시판 이름이 없으면 기본 문구', () => {
+    expect(notificationAction(n({ type: 'BOARD_POST_CREATED', boardName: null }))).toBe('님이 게시판에 글을 올렸습니다');
+    expect(notificationAction(n({ type: 'BOARD_POST_CREATED' }))).toBe('님이 게시판에 글을 올렸습니다');
+  });
+});

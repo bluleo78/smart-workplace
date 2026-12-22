@@ -4,6 +4,7 @@ import com.workplace.global.dto.UserSummary;
 import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.service.UserMentionHydrator;
+import com.workplace.global.share.BoardAccess;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AfterCommit;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -713,6 +715,32 @@ public class NotificationService {
   }
 
   /**
+   * 게시판 새 글 알림(WP-3158) — 받는 사람(게시판이 정한 사람들)에 알림 설정 필터를 걸고 한 문장으로 모두 넣은 뒤 SSE·푸시.
+   *
+   * @param recipientIds 글쓴이·알림 끈 사람·AI 를 이미 뺀 목록
+   */
+  @Transactional
+  public void createBoardPostAndFanOut(
+      List<Long> recipientIds, long actorId, long boardId, long postId) {
+    NotificationType type = NotificationType.BOARD_POST_CREATED;
+    // 받는 사람은 이미 사람만이라 종류 조회는 글쓴이 한 명분이면 된다.
+    Map<Long, String> humans =
+        recipientIds.stream()
+            .collect(Collectors.toMap(id -> id, id -> UserKind.HUMAN, (first, second) -> first));
+    List<Long> recipients = allowed(recipientIds, type, actorId, humans);
+    if (recipients.isEmpty()) return;
+    repo.insertBoardPostNotifications(recipients, actorId, postId);
+    registry.fanOut(
+        recipients,
+        "notify.created",
+        Map.of("type", type.name(), "boardId", boardId, "boardPostId", postId));
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) return;
+    publisher.publishEvent(
+        InboxPushRequestedEvent.boardPost(tenantId, recipients, actorId, postId));
+  }
+
+  /**
    * 개인 비서 연결 회수 알림(WP-1170) — 주인이 아닌 사람이 주인의 개인 비서 AI 연결을 회수했을 때 주인에게. 내 비서가 멈춘 것을 알리는 계정 알림이라 알림
    * 설정과 무관하게 늘 보낸다(설정 줄이 없다). 주인이 직접 회수하면(actor==recipient) 만들지 않는다. insert 후 SSE fan-out·푸시.
    */
@@ -974,7 +1002,8 @@ public class NotificationService {
   public List<NotificationResponse> listRecent(
       long recipientId, int limit, long offset, NotificationCursor cursor) {
     // 지금 볼 수 없는 프로젝트의 이슈 알림은 빼고 준다(WP-491) — 프로젝트에서 빠진 뒤에도 예전 알림이 바뀐 제목을 보여 주던 문제.
-    return repo.listRecent(recipientId, isAdmin(recipientId), limit, offset, cursor);
+    return repo.listRecent(
+        recipientId, isAdmin(recipientId), isBoardManager(recipientId), limit, offset, cursor);
   }
 
   /**
@@ -984,17 +1013,23 @@ public class NotificationService {
   @Transactional(readOnly = true)
   public List<NotificationResponse> listArchived(
       long recipientId, int limit, long offset, NotificationCursor cursor) {
-    return repo.listArchived(recipientId, isAdmin(recipientId), limit, offset, cursor);
+    return repo.listArchived(
+        recipientId, isAdmin(recipientId), isBoardManager(recipientId), limit, offset, cursor);
   }
 
   @Transactional(readOnly = true)
   public long countUnread(long recipientId) {
-    return repo.countUnread(recipientId, isAdmin(recipientId));
+    return repo.countUnread(recipientId, isAdmin(recipientId), isBoardManager(recipientId));
   }
 
   /** ADMIN 은 비개인 프로젝트를 모두 볼 수 있다(ProjectAccessGuard 와 같은 우회 규칙). */
   private boolean isAdmin(long userId) {
     return permissionChecker.userHasRole(userId, "ADMIN");
+  }
+
+  /** 게시판 관리 권한 — 게시판 알림의 읽기 판정(WP-3158)에 넘긴다. 행마다가 아니라 조회 한 번에 한 번 구한다. */
+  private boolean isBoardManager(long userId) {
+    return permissionChecker.hasPermission(userId, BoardAccess.MANAGE_PERMISSION);
   }
 
   /** 단건 읽음. 실제로 바뀐 경우(>0)에만 다른 탭·기기에 resource.changed 를 발행한다. */
@@ -1027,7 +1062,8 @@ public class NotificationService {
    */
   @Transactional
   public List<Long> archiveRead(long recipientId) {
-    List<Long> ids = repo.archiveRead(recipientId, isAdmin(recipientId));
+    List<Long> ids =
+        repo.archiveRead(recipientId, isAdmin(recipientId), isBoardManager(recipientId));
     if (!ids.isEmpty()) changeNotifier.archiveChanged(recipientId, ids);
     return ids;
   }

@@ -385,11 +385,11 @@ test('writeHelpBundle: JSON 파일과 그림 PNG 를 정해진 자리에 쓴다'
   assert.equal(await readFile(path.join(out, 'figures', 's1~2.png'), 'utf-8'), 'PNG2');
 });
 
-test('실제 사용자 책: 형식 통과·19장·절 id 유일', async () => {
+test('실제 사용자 책: 형식 통과·20장·절 id 유일', async () => {
   const chapters = await loadChapters(BOOKS.user);
   const b = buildHelpBundle(chapters, { figureAvailable: () => true });
   assert.deepEqual(validateBundle(b), []);
-  assert.equal(b.index.length, 19);
+  assert.equal(b.index.length, 20);
   const ids = b.index.flatMap((c) => c.sections.map((s) => s.id));
   assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(b.problems, []);

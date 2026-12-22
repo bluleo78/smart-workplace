@@ -9,13 +9,14 @@ import Text from '@tiptap/extension-text'
 import { describe, expect, it } from 'vitest'
 
 import { OTHER_PROJECT_IMAGE, WP_IMAGE } from './__fixtures__/issueBodySamples'
+import { issueImageSource } from './bodyImageSource'
 import { bodyTextToSlice, sliceToBodyText } from './bodyModeClipboard'
 import { bodyToDoc } from './mentionSerialize'
 import { createRichBodyImage } from './richImageNode'
 
 // 본문 모드 RichInput 과 같은 스키마.
-const schema = getSchema([Document, Paragraph, Text, HardBreak, Mention, createRichBodyImage('WP')])
-const OPTS = { mentions: [{ id: 12, name: '홍길동', kind: 'HUMAN' as const }], projectKey: 'WP' }
+const schema = getSchema([Document, Paragraph, Text, HardBreak, Mention, createRichBodyImage(issueImageSource('WP'))])
+const OPTS = { mentions: [{ id: 12, name: '홍길동', kind: 'HUMAN' as const }], imageSource: issueImageSource('WP') }
 
 describe('bodyTextToSlice', () => {
   it('줄바꿈(\\n·\\r\\n·\\r) 하나마다 문단 하나 — 빈 줄도 빈 문단, 열린 조각(1,1)', () => {
@@ -75,14 +76,14 @@ describe('sliceToBodyText', () => {
   })
 
   it('한 문단 안에서 고른 글자(인라인 조각)는 그 글자만', () => {
-    const doc = schema.nodeFromJSON(bodyToDoc('abc <@12> def', OPTS.mentions, { images: true, imageProjectKey: 'WP' }))
+    const doc = schema.nodeFromJSON(bodyToDoc('abc <@12> def', OPTS.mentions, { images: true, imageSource: issueImageSource('WP') }))
     // 문단 안 1~끝: 문단 깊이에서 자른 조각은 인라인 노드만 담는다(openStart 0).
     const slice = doc.slice(2, doc.child(0).nodeSize - 2)
     expect(sliceToBodyText(slice)).toBe('bc <@12> de')
   })
 
   it('여러 문단에 걸쳐 고른 글자는 문단 사이 줄바꿈 하나 — 빈 문단도 줄 하나', () => {
-    const doc = schema.nodeFromJSON(bodyToDoc('첫 줄\n\n셋째 줄\n넷째', [], { images: true, imageProjectKey: 'WP' }))
+    const doc = schema.nodeFromJSON(bodyToDoc('첫 줄\n\n셋째 줄\n넷째', [], { images: true, imageSource: issueImageSource('WP') }))
     // 「첫 줄」의 「줄」부터 「셋째 줄」의 「셋째」까지.
     const from = 1 + 2
     const to = doc.child(0).nodeSize + doc.child(1).nodeSize + 1 + 2

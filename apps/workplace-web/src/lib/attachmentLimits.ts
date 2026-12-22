@@ -22,15 +22,17 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
  *
  * @param incoming 이번에 붙이는 파일 수(0 이면 항상 ok)
  * @param draftCount 입력창 초안 칩 + 아직 업로드 중인 파일 수
- * @param max 메시지당 한도(기본 MAX_ATTACHMENTS_PER_MESSAGE)
+ * @param max 한도(기본 MAX_ATTACHMENTS_PER_MESSAGE)
+ * @param unit 한도를 세는 단위 — 안내 문구의 「○○당」(게시글 첨부는 「글」)
  */
 export function checkDraftFileCount(
   incoming: number,
   draftCount: number,
   max: number = MAX_ATTACHMENTS_PER_MESSAGE,
+  unit = '메시지',
 ): CountCheck {
   if (incoming <= 0 || draftCount + incoming <= max) return { ok: true };
   const remaining = Math.max(0, max - draftCount);
   const tail = remaining === 0 ? '더 붙일 수 없어요' : `${remaining}개 더 붙일 수 있어요`;
-  return { ok: false, message: `첨부는 메시지당 최대 ${max}개예요 — ${tail}` };
+  return { ok: false, message: `첨부는 ${unit}당 최대 ${max}개예요 — ${tail}` };
 }

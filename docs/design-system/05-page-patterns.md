@@ -172,7 +172,6 @@ export default function XxxListPage() {
           totalPages={data.totalPages}
           onPageChange={setPage}
           totalElements={data.totalElements}
-          pageSize={pageSize}
         />
       )}
     </div>

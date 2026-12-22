@@ -39,6 +39,16 @@ import com.workplace.jooq.tables.AssistantConfig;
 import com.workplace.jooq.tables.AssistantLimitWait;
 import com.workplace.jooq.tables.AssistantLoginNotice;
 import com.workplace.jooq.tables.AuditLog;
+import com.workplace.jooq.tables.Board;
+import com.workplace.jooq.tables.BoardAdmin;
+import com.workplace.jooq.tables.BoardBookmark;
+import com.workplace.jooq.tables.BoardComment;
+import com.workplace.jooq.tables.BoardMember;
+import com.workplace.jooq.tables.BoardMemberGroup;
+import com.workplace.jooq.tables.BoardMute;
+import com.workplace.jooq.tables.BoardPost;
+import com.workplace.jooq.tables.BoardPostAttachment;
+import com.workplace.jooq.tables.BoardPostImage;
 import com.workplace.jooq.tables.Calendar;
 import com.workplace.jooq.tables.CalendarDeletedMeeting;
 import com.workplace.jooq.tables.CalendarEvent;
@@ -409,6 +419,56 @@ public class Tables {
      * 사용자 행위 감사 로그
      */
     public static final AuditLog AUDIT_LOG = AuditLog.AUDIT_LOG;
+
+    /**
+     * 게시판 — 범위(전사/부서/지정)와 글쓰기 정책 (WP-3158)
+     */
+    public static final Board BOARD = Board.BOARD;
+
+    /**
+     * 게시판 관리자 (WP-3158)
+     */
+    public static final BoardAdmin BOARD_ADMIN = BoardAdmin.BOARD_ADMIN;
+
+    /**
+     * 게시글 북마크(사람별) (WP-3158)
+     */
+    public static final BoardBookmark BOARD_BOOKMARK = BoardBookmark.BOARD_BOOKMARK;
+
+    /**
+     * 게시글 댓글 (WP-3158)
+     */
+    public static final BoardComment BOARD_COMMENT = BoardComment.BOARD_COMMENT;
+
+    /**
+     * 지정 범위(MEMBERS)의 직접 지정 사람·AI (WP-3158)
+     */
+    public static final BoardMember BOARD_MEMBER = BoardMember.BOARD_MEMBER;
+
+    /**
+     * 지정 범위(MEMBERS)의 부서(하위 포함) (WP-3158)
+     */
+    public static final BoardMemberGroup BOARD_MEMBER_GROUP = BoardMemberGroup.BOARD_MEMBER_GROUP;
+
+    /**
+     * 새 글 알림을 끈 게시판(사람별) (WP-3158)
+     */
+    public static final BoardMute BOARD_MUTE = BoardMute.BOARD_MUTE;
+
+    /**
+     * 게시글 — post_no 는 게시판 안 번호 (WP-3158)
+     */
+    public static final BoardPost BOARD_POST = BoardPost.BOARD_POST;
+
+    /**
+     * 게시글 첨부 파일 (WP-3158)
+     */
+    public static final BoardPostAttachment BOARD_POST_ATTACHMENT = BoardPostAttachment.BOARD_POST_ATTACHMENT;
+
+    /**
+     * 본문 그림 — post_id 가 NULL 이면 올렸지만 아직 글에 묶이지 않은 것 (WP-3158)
+     */
+    public static final BoardPostImage BOARD_POST_IMAGE = BoardPostImage.BOARD_POST_IMAGE;
 
     /**
      * The table <code>public.calendar</code>.

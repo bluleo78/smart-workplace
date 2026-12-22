@@ -1,7 +1,7 @@
 // 도움말 묶음 테스트 키트(WP-1505) — 패널·모바일 시트 화면 테스트가 같은 작은 묶음(`/help/…`)을 MSW 로 받게 한다.
 // 장 둘: 누구나 보는 「홈」(주소 `/`)과 관리자만 보는 「AI 에이전트 관리」(주소 `/settings/agents/:id`).
 // 「AI 에이전트 관리」에는 설정 화면 AI 참고 요약(WP-1507)이 읽는 대표 절(agents·agents.list·agents.locations·agents.accounts·agent)과
-// 에이전트 상세 외부 연결 절(agent.run.keys·agent.run.keys.connect — 목록 안 코드 블록·조건 블록·자리표시)도 든다. 주소는 15장과 같은 넷이다.
+// 에이전트 상세 외부 연결 절(agent.run.keys·agent.run.keys.connect — 목록 안 코드 블록·조건 블록·자리표시)도 든다. 주소는 16장과 같은 넷이다.
 // 홈 첫머리는 관리자 장 절과 같은 장 절을 함께 링크해, 일반 구성원의 「관련」에서 관리자 장만 빠지는지 볼 수 있다.
 // 「내 설정」(주소 `/settings/tokens`)은 도움말 문맥 고르기(WP-1506) — 화면 칸 data-help 와 짝인 도움말 id 절 넷(tokens 층)을 든다.
 // 「AI 에이전트 관리」 장·자리표시 목록은 E2E 도움말 목(e2e/fixtures/help-bundle-mock.ts)도 그대로 쓴다 — 바꾸면 E2E 「연결 방법」 판정도 함께 본다.
@@ -11,7 +11,7 @@ import type { HelpSearchHit } from '@/api/help'
 import type { HelpChapter, HelpIndexChapter, HelpVars } from '@/components/help/helpBundle'
 
 /**
- * 외부 도구 연결 절 본문(15장 agent.run.keys.connect 의 축소판) — 번호 목록 안에 들여 쓴 코드 블록, 기본 주소가 아닌 서버만 보이는
+ * 외부 도구 연결 절 본문(16장 agent.run.keys.connect 의 축소판) — 번호 목록 안에 들여 쓴 코드 블록, 기본 주소가 아닌 서버만 보이는
  * 조건 블록(서버 주소 코드 블록 포함), AI 아이디 자리표시가 든 명령을 둔다. 패널이 목록을 끊지 않고 값을 채워 복사하는지 본다.
  */
 const AGENT_CONNECT_MARKDOWN = [
@@ -70,7 +70,7 @@ export const helpIndexFixture: HelpIndexChapter[] = [
       { id: 'agent.run', label: '실행', title: '실행을 설정한다', parent: null, level: 2 },
       { id: 'agent.run.repo', label: '저장소 연결', title: '저장소를 연결한다', parent: 'agent.run', level: 3 },
       // WP-1507: 설정 화면 AI 참고(useManualSummary)의 대표 절 — 앞 절들의 순서·층은 패널 테스트가 보므로 뒤에 붙인다.
-      // agents.list 는 15장처럼 agents 절 아래다(agents 절은 뒤에 붙였다 — 앞 절들의 차례를 바꾸지 않으려고).
+      // agents.list 는 16장처럼 agents 절 아래다(agents 절은 뒤에 붙였다 — 앞 절들의 차례를 바꾸지 않으려고).
       { id: 'agents.list', label: '목록', title: '에이전트 목록을 본다', parent: 'agents', level: 3 },
       { id: 'agents.list.personal', label: '개인 비서 표시', title: '개인 비서를 함께 본다', parent: 'agents.list', level: 4 },
       { id: 'agent', label: '에이전트 상세', title: '에이전트 상세를 연다', parent: null, level: 2 },
@@ -103,7 +103,7 @@ export const helpIndexFixture: HelpIndexChapter[] = [
       { id: 'assistant.personal', label: '개인 비서', title: '개인 비서를 연결한다', parent: 'assistant', level: 3 },
     ],
   },
-  // WP-1508: 로그인·앱 설정(16장) — SSO·작업 관리 화면의 대표 절과 하위 절. 앞 장들의 순서를 바꾸지 않으려고 뒤에 붙인다.
+  // WP-1508: 로그인·앱 설정(17장) — SSO·작업 관리 화면의 대표 절과 하위 절. 앞 장들의 순서를 바꾸지 않으려고 뒤에 붙인다.
   {
     chapter: 'workspace-settings',
     number: 16,
@@ -118,7 +118,7 @@ export const helpIndexFixture: HelpIndexChapter[] = [
       { id: 'work-app.delete', label: '관계 유형 삭제', title: '관계 유형을 지운다', parent: 'work-app', level: 3 },
     ],
   },
-  // WP-1508: 구성원과 역할(14장) — 사용자 상세·역할 상세 화면의 대표 절과 하위 절. 앞 장들의 순서를 바꾸지 않으려고 뒤에 붙인다.
+  // WP-1508: 구성원과 역할(15장) — 사용자 상세·역할 상세 화면의 대표 절과 하위 절. 앞 장들의 순서를 바꾸지 않으려고 뒤에 붙인다.
   {
     chapter: 'members',
     number: 14,

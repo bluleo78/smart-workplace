@@ -1,5 +1,7 @@
 package com.workplace.file.api;
 
+import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
+import static com.workplace.jooq.Tables.BOARD_POST_IMAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.HOME_MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.ISSUE_ATTACHMENT;
@@ -68,6 +70,19 @@ public class AttachmentBindingConfig {
         dsl,
         ISSUE_BODY_IMAGE.FILE_ID,
         ISSUE_BODY_IMAGE.ISSUE_ID.isNotNull().and(ISSUE_BODY_IMAGE.DEMOTED_AT.isNull()));
+  }
+
+  /** 게시글 첨부(WP-3158). */
+  @Bean
+  AttachmentBindingLookup boardPostAttachmentBindingLookup(DSLContext dsl) {
+    return JunctionBindingLookup.visible(dsl, BOARD_POST_ATTACHMENT.FILE_ID);
+  }
+
+  /** 게시글 본문 그림(WP-3158) — 글에 묶인 행만 보이는 첨부. 범주가 IMAGE 라 클레임 판정에는 영향이 없다. */
+  @Bean
+  AttachmentBindingLookup boardPostImageBindingLookup(DSLContext dsl) {
+    return JunctionBindingLookup.visible(
+        dsl, BOARD_POST_IMAGE.FILE_ID, BOARD_POST_IMAGE.POST_ID.isNotNull());
   }
 
   /**

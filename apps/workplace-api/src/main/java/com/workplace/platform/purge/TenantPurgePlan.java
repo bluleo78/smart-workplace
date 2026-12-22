@@ -235,6 +235,18 @@ public final class TenantPurgePlan {
           // 그 밖의 순서는 무관
           MAIL_OAUTH_STATE,
           GENIA_LOGIN_SESSION,
+          // 게시판(WP-3158) — 자식부터. 첨부·그림은 file 을, 게시판·멤버 부서는 user_group 을 참조하므로 파일·연락처 그룹보다 먼저
+          // 비운다. 새 글 알림(notification.board_post_id)은 위의 NOTIFICATION 에서 이미 지워진다.
+          BOARD_BOOKMARK,
+          BOARD_MUTE,
+          BOARD_COMMENT,
+          BOARD_POST_ATTACHMENT,
+          BOARD_POST_IMAGE,
+          BOARD_POST,
+          BOARD_MEMBER_GROUP,
+          BOARD_MEMBER,
+          BOARD_ADMIN,
+          BOARD,
           // 드라이브 → 파일 (drive_file·drive_file_version.file_id NO ACTION)
           // 공유받은 항목 기록(WP-1539) — drive_share_link 를 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 링크보다 먼저 비운다.
           DRIVE_SHARE_LINK_VISIT,

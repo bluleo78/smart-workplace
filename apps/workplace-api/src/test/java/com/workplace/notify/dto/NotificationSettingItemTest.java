@@ -11,7 +11,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * 알림 설정 항목 상수 단위 테스트 — 기본값이 코드 상수라 스펙 §4 표가 유일한 근거다. 표 20줄 전체(칸 없음 포함)를 그대로 옮겨 단언해 기본값 오타가 통과하지 못하게
+ * 알림 설정 항목 상수 단위 테스트 — 기본값이 코드 상수라 스펙 §4 표가 유일한 근거다. 표 22줄 전체(칸 없음 포함)를 그대로 옮겨 단언해 기본값 오타가 통과하지 못하게
  * 한다.
  */
 class NotificationSettingItemTest {
@@ -41,6 +41,7 @@ class NotificationSettingItemTest {
           new Row(WIKI_SHARED, NotificationApp.WIKI, true, true),
           new Row(WIKI_ACCESS_REQUESTED, NotificationApp.WIKI, true, true),
           new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true),
+          new Row(BOARD_NEW_POST, NotificationApp.BOARD, true, true),
           new Row(AI_LIMIT_PERSONAL, NotificationApp.AI, null, true),
           new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true),
           new Row(AGENT_NODE_DISK, NotificationApp.AI, true, null));

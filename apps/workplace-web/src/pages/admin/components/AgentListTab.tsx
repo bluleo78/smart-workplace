@@ -1,6 +1,6 @@
 // 에이전트 화면 「목록」 탭(WP-1281) — 표에서 행을 누르면 상세 페이지(/settings/agents/:id)로 간다(예전 오른쪽 시트는 없앴다).
 // 폭별 배치(WP-2762): 모든 행은 이름/이메일 두 줄 고정, 모바일은 오른쪽에 상태·유형·실행 방식 두 줄, 데스크톱은 열 정리.
-// 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
+// 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 16장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, Bot, GripVertical, MoreHorizontal, Plus } from 'lucide-react';

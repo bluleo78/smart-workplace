@@ -1,6 +1,7 @@
 package com.workplace.notify.dto;
 
 import static com.workplace.notify.dto.NotificationApp.AI;
+import static com.workplace.notify.dto.NotificationApp.BOARD;
 import static com.workplace.notify.dto.NotificationApp.CALENDAR;
 import static com.workplace.notify.dto.NotificationApp.CHAT;
 import static com.workplace.notify.dto.NotificationApp.ISSUE;
@@ -30,6 +31,7 @@ public enum NotificationSettingItem {
   WIKI_SHARED(WIKI, true, true),
   WIKI_ACCESS_REQUESTED(WIKI, true, true),
   WIKI_ACCESS_APPROVED(WIKI, true, true),
+  BOARD_NEW_POST(BOARD, true, true), // 게시판 새 글(WP-3158)
   // AI 사용 한도 대기 알림(WP-2236) — 「AI가」 칸만 있고 기본 켬(관리자 전용 줄은 서비스가 따로 가린다).
   AI_LIMIT_PERSONAL(AI, null, true), // 내 개인 비서가 한도에 걸려 쉼
   AI_LIMIT_MANAGED(AI, null, true), // 워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼
@@ -114,6 +116,7 @@ public enum NotificationSettingItem {
       case WIKI_SHARED -> WIKI_SHARED;
       case WIKI_SHARE_ACCESS_REQUESTED -> WIKI_ACCESS_REQUESTED;
       case WIKI_SHARE_ACCESS_APPROVED -> WIKI_ACCESS_APPROVED;
+      case BOARD_POST_CREATED -> BOARD_NEW_POST;
       // 개인 비서 연결 회수(WP-1170)는 설정 줄이 없다 — 늘 보내므로 설정 판정을 거치지 않는다(NotificationService).
       // 새 앱 연결(WP-1686)도 모르는 연결을 알아채게 하는 계정 알림이라 같은 이유로 줄이 없다.
       // 메일 발송 실패(WP-1786)도 내 메일이 안 나간 것을 알리는 계정 알림이라 줄이 없다.

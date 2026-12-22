@@ -147,6 +147,28 @@ const [WikiIndexRedirect, loadWikiIndex] = preloadableLazy(
   () => import('./pages/wiki/WikiIndexRedirect'),
   'WikiIndexRedirect',
 )
+// 게시판(WP-3158) — 화면은 모두 named export. 첫 주소 미리 받기 대상(레이아웃·글 목록)만 preloadableLazy.
+const [BoardModuleLayout, loadBoardLayout] = preloadableLazy(
+  () => import('./components/board-app/BoardModuleLayout'),
+  'BoardModuleLayout',
+)
+const [BoardPostListPage, loadBoardList] = preloadableLazy(
+  () => import('./pages/board/BoardPostListPage'),
+  'BoardPostListPage',
+)
+const BoardHomePage = lazy(() => import('./pages/board/BoardHomePage').then((m) => ({ default: m.BoardHomePage })))
+const BoardRecentPage = lazy(() => import('./pages/board/BoardRecentPage').then((m) => ({ default: m.BoardRecentPage })))
+const BoardBookmarksPage = lazy(() =>
+  import('./pages/board/BoardBookmarksPage').then((m) => ({ default: m.BoardBookmarksPage })),
+)
+const BoardCreatePage = lazy(() => import('./pages/board/BoardCreatePage').then((m) => ({ default: m.BoardCreatePage })))
+const BoardSettingsPage = lazy(() =>
+  import('./pages/board/BoardSettingsPage').then((m) => ({ default: m.BoardSettingsPage })),
+)
+const BoardPostPage = lazy(() => import('./pages/board/BoardPostPage').then((m) => ({ default: m.BoardPostPage })))
+const BoardPostEditorPage = lazy(() =>
+  import('./pages/board/BoardPostEditorPage').then((m) => ({ default: m.BoardPostEditorPage })),
+)
 const ContactModuleLayout = lazy(() =>
   import('./components/contacts/ContactModuleLayout').then((m) => ({
     default: m.ContactModuleLayout,
@@ -260,6 +282,8 @@ function preloadInitialRoute(): (() => void) | undefined {
     adminAuditLogs: loadAuditLogListPage,
     adminRoles: loadRoleListPage,
     adminAgents: loadAgentManagementPage,
+    boardLayout: loadBoardLayout,
+    boardList: loadBoardList,
   }
   // WP-2087: 첫 refresh 가 끝난 뒤에 시작한다(안전망 3초) — 취소 함수를 돌려준다.
   // 콜백이 돌 때 로그인 흔적·현재 주소를 다시 확인한다 — refresh 가 거절돼 로그인 화면으로 간 사람에게는 받지 않는다.
@@ -397,6 +421,19 @@ export default function App() {
                   <Route path="wiki/starred" element={<WikiStarredView />} />
                   <Route path="wiki/spaces/:spaceId" element={<WikiPage />} />
                   <Route path="wiki/spaces/:spaceId/pages/:pageId" element={<WikiPage />} />
+                </Route>
+
+                {/* 게시판 모듈(WP-3158) — 고정 경로(recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}
+                <Route element={<BoardModuleLayout />}>
+                  <Route path="board" element={<BoardHomePage />} />
+                  <Route path="board/recent" element={<BoardRecentPage />} />
+                  <Route path="board/bookmarks" element={<BoardBookmarksPage />} />
+                  <Route path="board/new" element={<BoardCreatePage />} />
+                  <Route path="board/:boardId" element={<BoardPostListPage />} />
+                  <Route path="board/:boardId/settings" element={<BoardSettingsPage />} />
+                  <Route path="board/:boardId/write" element={<BoardPostEditorPage />} />
+                  <Route path="board/posts/:postId" element={<BoardPostPage />} />
+                  <Route path="board/posts/:postId/edit" element={<BoardPostEditorPage />} />
                 </Route>
 
                 {/* 연락처 모듈 — 통합 디렉토리(읽기 전용) */}

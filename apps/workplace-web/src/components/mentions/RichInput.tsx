@@ -2,7 +2,7 @@
 // mention 칩 + @ suggestion. Enter=onSubmit(모바일 터치 셸은 줄바꿈 — lib/submitEnter), Shift+Enter=줄바꿈, Esc=onCancel.
 // IME(한글 조합)는 ProseMirror 가 처리. 전송 후 clearOnSubmit 이면 비우고 포커스 유지.
 // formatting(WP-101, 팀 채팅·이슈 채팅만)이면 서식(굵게·목록·코드 등) 확장과 「Aa」 서식 도구 줄을 더하고 본문을 채팅 마크다운으로 주고받는다.
-// bodyMode(WP-1656, 이슈 본문 편집칸)면 편집칸만 그리고 원문을 한 바이트도 바꾸지 않는다 — Enter=줄바꿈, Cmd/Ctrl+Enter=onSubmit(다듬지 않은 원문),
+// bodyMode(WP-1656, 이슈·게시글 본문 편집칸)면 편집칸만 그리고 원문을 한 바이트도 바꾸지 않는다 — Enter=줄바꿈, Cmd/Ctrl+Enter=onSubmit(다듬지 않은 원문),
 // 붙여넣기·복사는 줄 단위 그대로(bodyModeClipboard), 이미지는 보기 화면 크기, 실행 취소(bodyHistory). 저장·취소 판단은 바깥이 한다.
 
 import './chat-rich-input.css';
@@ -38,6 +38,7 @@ import { keepFocusProps } from '@/lib/keepFocus';
 import { isSubmitEnter, SHIFT_ENTER_HINT } from '@/lib/submitEnter';
 
 import { BodyHistory } from './bodyHistory';
+import type { BodyImageSource } from './bodyImageSource';
 import { bodyTextToSlice, sliceToBodyText } from './bodyModeClipboard';
 import { chatFormattingExtensions } from './chatFormatting';
 import { ChatFormatToggle, ChatFormatToolbar } from './ChatFormatToolbar';
@@ -108,6 +109,8 @@ interface RichInputProps {
   /** 입력창 안 이미지(WP-362, 이슈 코멘트). 전달하면 붙여넣기·드롭·이미지 버튼으로 넣은 이미지가 커서 자리에 썸네일로 들어가고,
    *  이 함수로 올린 결과(url·이름)를 본문에 `![이름](url)` 로 저장한다. 업로드 중엔 전송이 막힌다. 마운트 시점 기준(에디터 스키마가 1회 생성). */
   imageUpload?: (file: File) => Promise<{ url: string; name: string }>;
+  /** 이미지 입력창인데 지금 올릴 수 없어(imageUpload 없음) 붙여넣은·떨어뜨린 이미지를 넣지 않았을 때 알린다. */
+  onImagesBlocked?: () => void;
   inputTestId: string;
   submitTestId: string;
   cancelTestId?: string;
@@ -126,15 +129,16 @@ interface RichInputProps {
    *  ② 왼쪽 「Aa」 토글로 여닫는 서식 도구 줄(열림 상태는 기기별로 기억) — 한 줄 레이아웃은 입력 줄 위, 기본 레이아웃은 에디터 위
    *  ③ 본문을 채팅 마크다운으로 직렬화·복원(mentionSerialize). 에디터 스키마가 1회 생성되므로 마운트 시점 값으로 고정. */
   formatting?: boolean;
-  /** 본문 모드(WP-1656) — 이슈 본문 편집칸. 마운트 시점 값으로 고정(에디터 스키마가 1회 생성). 켜면:
+  /** 본문 모드(WP-1656) — 이슈·게시글 본문 편집칸. 마운트 시점 값으로 고정(에디터 스키마가 1회 생성). 켜면:
    *  ① 편집칸만 그린다(버튼 줄·전송·글자 수·서식 도구·이미지 버튼 없음 — 바깥 InlineEditableBody 가 맡는다)
-   *  ② 원문 ↔ 문서는 줄 = 문단 그대로이고 projectKey 의 이슈 이미지만 노드(보기 화면 크기) — 다른 프로젝트·외부 이미지는 글자
+   *  ② 원문 ↔ 문서는 줄 = 문단 그대로이고 imageSource 가 받는 이미지만 노드(보기 화면 크기) — 다른 출처·외부 이미지는 글자.
+   *     imageSource 가 바뀌는 화면은 RichInput 에 다른 key 를 줘 다시 마운트한다(마운트 뒤 바뀐 값은 읽지 않는다)
    *  ③ Enter=줄바꿈, Cmd/Ctrl+Enter=onSubmit(지금 원문 — trim·변경 없음 비교·비우기 없이 바깥이 판단, 업로드 중엔 부르지 않음), Esc=onCancel
    *  ④ 붙여넣기는 일반 글자를 줄 단위 그대로(HTML 이 함께 와도 서식 없이), 복사는 문단 사이 줄바꿈 하나, 실행 취소 기록
    *  ⑤ frame — 'boxed'(생략·기본)는 테두리·안쪽 여백이 있는 지금 모양, 'bare' 는 테두리·배경·안쪽 여백·포커스 링 없이 글자만
    *     (모바일 이슈 만들기 시트처럼 바깥이 이미 칸을 그려 둔 곳). 마운트 때 한 번만 읽는다(bodySetup).
    *  이미지 업로드는 imageUpload 로 한다(본문 모드에서 필요). */
-  bodyMode?: { projectKey: string; frame?: 'boxed' | 'bare' };
+  bodyMode?: { imageSource: BodyImageSource; frame?: 'boxed' | 'bare' };
   /** 본문 글자 크기(WP-2269) — 켜면 편집칸 글자가 개인 설정 「화면」 본문 글자 크기를 따른다(이슈 본문 편집·코멘트 작성·수정).
    *  boxed 는 고정 text-sm 대신 body-text(줄 높이는 text-sm 과 같게), bare 는 고정 text-base 대신 16px 기준 배율(body-text-scaled).
    *  끄면(기본 — 팀 채팅·이슈 채팅 입력창) 지금처럼 고정 크기다. */
@@ -235,6 +239,7 @@ export function RichInput({
   inlineSubmit = false,
   onFiles,
   imageUpload,
+  onImagesBlocked,
   formatting = false,
   bodyMode,
   bodyText = false,
@@ -373,11 +378,15 @@ export function RichInput({
   // 바깥에 마지막으로 알린 원문 — 같으면 onBodyChange 를 다시 부르지 않는다(자리표시 넣기처럼 원문이 그대로인 변경에 바깥을 다시 그리지 않게).
   const lastBodyRef = useRef<string | null>(null);
 
-  // 본문 모드(WP-1656)도 스키마·키 처리가 에디터 생성 시 정해지므로 마운트 시점 값으로 고정한다. image 는 이 프로젝트 경로만 받고
+  // 본문 모드(WP-1656)도 스키마·키 처리가 에디터 생성 시 정해지므로 마운트 시점 값으로 고정한다. image 는 출처가 받는 경로만 받고
   // 보기 화면 크기로 그리는 이미지 확장 — 렌더마다 새로 만들지 않게 한 번만. 본문 모드 여부는 모두 이것 하나로 가른다.
   const [bodySetup] = useState(() =>
     bodyMode
-      ? { projectKey: bodyMode.projectKey, bare: bodyMode.frame === 'bare', image: createRichBodyImage(bodyMode.projectKey) }
+      ? {
+          imageSource: bodyMode.imageSource,
+          bare: bodyMode.frame === 'bare',
+          image: createRichBodyImage(bodyMode.imageSource),
+        }
       : null,
   );
   const bodyModeEnabled = bodySetup != null;
@@ -423,8 +432,8 @@ export function RichInput({
       ? bodyToDoc(initialBody, initialMentions, {
           images: imagesEnabled,
           formatting: formattingEnabled,
-          // 본문 모드는 이 프로젝트 이미지만 노드로(다른 프로젝트는 글자) — 원문 왕복이 바이트 단위로 같게.
-          imageProjectKey: bodySetup?.projectKey,
+          // 본문 모드는 출처가 받는 이미지만 노드로(그 밖은 글자) — 원문 왕복이 바이트 단위로 같게.
+          imageSource: bodySetup?.imageSource,
         })
       : undefined,
   );
@@ -577,7 +586,7 @@ export function RichInput({
     mentionUsers,
     mentionCandidatesVisible,
     mentionPopupOpenForEsc,
-    bodySetupProjectKey: bodySetup?.projectKey,
+    bodySetupImageSource: bodySetup?.imageSource,
   });
   useEffect(() => {
     editorHandlersRef.current = {
@@ -587,7 +596,7 @@ export function RichInput({
       mentionUsers,
       mentionCandidatesVisible,
       mentionPopupOpenForEsc,
-      bodySetupProjectKey: bodySetup?.projectKey,
+      bodySetupImageSource: bodySetup?.imageSource,
     };
   });
 
@@ -616,11 +625,11 @@ export function RichInput({
         // 열린 조각이라 첫 줄은 커서 앞 글자에, 마지막 줄은 커서 뒤 글자에 이어진다. 글자 없이 이미지 파일만 오면 아래 업로드로.
         if (bodyModeEnabled) {
           const text = event.clipboardData?.getData('text/plain') ?? '';
-          const projectKey = editorHandlersRef.current.bodySetupProjectKey;
-          if (text && projectKey != null) {
+          const imageSource = editorHandlersRef.current.bodySetupImageSource;
+          if (text && imageSource != null) {
             const slice = bodyTextToSlice(text, view.state.schema, {
               mentions: editorHandlersRef.current.mentionUsers(),
-              projectKey,
+              imageSource,
             });
             view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
             return true;
@@ -797,7 +806,11 @@ export function RichInput({
    */
   function insertImages(files: File[], at?: number) {
     const upload = imageUpload;
-    if (!editor || !upload) return;
+    if (!editor) return;
+    if (!upload) {
+      if (files.some((f) => f.type.startsWith('image/'))) onImagesBlocked?.();
+      return;
+    }
     const valid = files.filter(isValidImageFile);
     if (valid.length < files.length) toast.error(INVALID_IMAGE_MSG);
     if (valid.length === 0) return;

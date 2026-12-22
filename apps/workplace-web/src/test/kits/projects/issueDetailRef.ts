@@ -3,6 +3,7 @@
 import { act } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 
+import { issueImageSource } from '@/components/mentions/bodyImageSource'
 import { bodyToDoc } from '@/components/mentions/mentionSerialize'
 import type { IssueDetailResponse } from '@/types/issue'
 
@@ -43,7 +44,7 @@ export function setRichText(el: HTMLElement, text: string) {
 export function setRichBody(el: HTMLElement, text: string, projectKey = KEY) {
   const editor = richEditorOf(el)
   act(() => {
-    editor.commands.setContent(bodyToDoc(text, [], { images: true, imageProjectKey: projectKey }), true)
+    editor.commands.setContent(bodyToDoc(text, [], { images: true, imageSource: issueImageSource(projectKey) }), true)
   })
 }
 

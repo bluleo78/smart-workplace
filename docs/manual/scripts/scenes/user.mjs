@@ -1950,7 +1950,7 @@ export const scenes = [
     },
   },
   {
-    // 12장 메일 계정 목록 — 연결한 Outlook(Microsoft 365) 계정 한 줄(주소는 연결한 사용자 본인 것).
+    // 13장 메일 계정 목록 — 연결한 Outlook(Microsoft 365) 계정 한 줄(주소는 연결한 사용자 본인 것).
     id: 'my-settings-8',
     once: true, // M365 연결 중에만 찍는다 — 전체 재촬영에서 빠지고 연결한 뒤 이름을 지정해 찍는다
     account: ACCOUNT,

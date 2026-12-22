@@ -114,6 +114,7 @@ const ALL_TYPES = Object.keys({
   WORKFLOW_TURN_REMIND: true,
   WORKFLOW_TURN_ESCALATE: true,
   WORKFLOW_UNRESPONSIVE: true, // WP-2249
+  BOARD_POST_CREATED: true, // WP-3158
 } satisfies Record<NotificationResponse['type'], true>) as NotificationResponse['type'][]
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
@@ -568,5 +569,29 @@ describe('groupNotifications', () => {
       const row = [...g.mine, ...g.updates][0]
       expect({ title: row.title, label: row.label }).toEqual({ title: '일정 알림', label: '일정 알림' })
     })
+  })
+})
+
+// WP-3158 — 게시판 새 글은 글마다 한 줄, 「업데이트」 구역.
+describe('게시판 새 글 묶음 (WP-3158)', () => {
+  const post = (over: Partial<NotificationResponse>) =>
+    notif({
+      type: 'BOARD_POST_CREATED',
+      projectKey: null,
+      issueNumber: null,
+      issueTitle: null,
+      issueId: null,
+      boardPostId: 31,
+      boardPostTitle: '휴무 안내',
+      ...over,
+    } as unknown as Partial<NotificationResponse>)
+
+  it('글마다 한 줄이고 제목·요약·이동 주소를 갖는다', () => {
+    const g = groupNotifications([post({ id: 1 }), post({ id: 2, boardPostId: 32, boardPostTitle: null })])
+    expect(g.mine).toEqual([])
+    expect(g.updates.map((r) => [r.title, r.label, r.deltaSummary, r.target])).toEqual([
+      ['휴무 안내', '휴무 안내', '새 글', '/board/posts/31'],
+      ['게시글', '게시글', '새 글', '/board/posts/32'],
+    ])
   })
 })

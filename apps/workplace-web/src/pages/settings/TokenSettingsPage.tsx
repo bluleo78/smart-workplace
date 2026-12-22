@@ -3,7 +3,7 @@
 // 발급은 헤더 액션 버튼 → 입력 모달(TokenIssueFormDialog) → 결과 모달(TokenIssueDialog) 2단계.
 // 다른 관리 목록(구성원/역할/감사 로그)과 동일하게 풀폭 + Card 없는 bordered table 을 쓴다(#655).
 // 표 아래 「도구에 연결하기」 섹션은 발급 뒤에도 연결 방법을 다시 볼 수 있게 늘 보인다(WP-875, 발급 모달과 같은 TokenConnectGuide).
-// 도움말 문맥(WP-1506): 화면 칸·대화상자에 data-help 를 달아 도움말 패널이 매뉴얼 12장의 맞는 절(tokens 층)을 저절로 보이게 한다.
+// 도움말 문맥(WP-1506): 화면 칸·대화상자에 data-help 를 달아 도움말 패널이 매뉴얼 13장의 맞는 절(tokens 층)을 저절로 보이게 한다.
 // 값은 글자 그대로 둔다 — 매뉴얼 정적 검사(manual:check)가 화면 data-help ↔ 매뉴얼 {help=…} 짝을 소스에서 본다.
 // WP-1687: 표 아래 「연결된 앱」 — OAuth 앱 연결 목록·끊기, 연결이 없으면 숨김(ConnectedAppsSection).
 

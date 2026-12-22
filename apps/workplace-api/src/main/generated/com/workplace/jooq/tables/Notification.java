@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.BoardPost.BoardPostPath;
 import com.workplace.jooq.tables.CalendarEvent.CalendarEventPath;
 import com.workplace.jooq.tables.Issue.IssuePath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
@@ -165,6 +166,11 @@ public class Notification extends TableImpl<NotificationRecord> {
      */
     public final TableField<NotificationRecord, String> ACTOR_LABEL = createField(DSL.name("actor_label"), SQLDataType.VARCHAR(100), this, "");
 
+    /**
+     * The column <code>public.notification.board_post_id</code>.
+     */
+    public final TableField<NotificationRecord, Long> BOARD_POST_ID = createField(DSL.name("board_post_id"), SQLDataType.BIGINT, this, "");
+
     private Notification(Name alias, Table<NotificationRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -234,7 +240,7 @@ public class Notification extends TableImpl<NotificationRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_NOTIFICATION_ARCHIVED_AT, Indexes.IDX_NOTIFICATION_READ_UNARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_ARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE, Indexes.IDX_NOTIFICATION_TENANT, Indexes.IDX_NOTIFICATION_UNREAD_ACTIVE, Indexes.IDX_NOTIFICATION_UNRESPONSIVE_UNREAD, Indexes.IDX_NOTIFICATION_WIKI_PAGE);
+        return Arrays.asList(Indexes.IDX_NOTIFICATION_ARCHIVED_AT, Indexes.IDX_NOTIFICATION_BOARD_POST, Indexes.IDX_NOTIFICATION_READ_UNARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_ARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE, Indexes.IDX_NOTIFICATION_TENANT, Indexes.IDX_NOTIFICATION_UNREAD_ACTIVE, Indexes.IDX_NOTIFICATION_UNRESPONSIVE_UNREAD, Indexes.IDX_NOTIFICATION_WIKI_PAGE);
     }
 
     @Override
@@ -249,7 +255,7 @@ public class Notification extends TableImpl<NotificationRecord> {
 
     @Override
     public List<ForeignKey<NotificationRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.NOTIFICATION__FK_NOTIFICATION_TENANT, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_EVENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_ISSUE_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_RECIPIENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_WIKI_PAGE_ID_FKEY);
+        return Arrays.asList(Keys.NOTIFICATION__FK_NOTIFICATION_TENANT, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_EVENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_ISSUE_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_RECIPIENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_WIKI_PAGE_ID_FKEY);
     }
 
     private transient TenantPath _tenant;
@@ -275,6 +281,18 @@ public class Notification extends TableImpl<NotificationRecord> {
             _notificationActorIdFkey = new UserPath(this, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, null);
 
         return _notificationActorIdFkey;
+    }
+
+    private transient BoardPostPath _boardPost;
+
+    /**
+     * Get the implicit join path to the <code>public.board_post</code> table.
+     */
+    public BoardPostPath boardPost() {
+        if (_boardPost == null)
+            _boardPost = new BoardPostPath(this, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_ID_FKEY, null);
+
+        return _boardPost;
     }
 
     private transient CalendarEventPath _calendarEvent;

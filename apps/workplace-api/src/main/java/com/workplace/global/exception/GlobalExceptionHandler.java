@@ -537,13 +537,43 @@ public class GlobalExceptionHandler {
     com.workplace.drive.m365.exception.M365NotConnectedException.class,
     com.workplace.drive.m365.exception.SharePointForbiddenException.class,
     com.workplace.drive.m365.exception.SharePointNotFoundException.class,
-    com.workplace.mail.exception.SharePointConsentRequiredException.class
+    com.workplace.mail.exception.SharePointConsentRequiredException.class,
+    com.workplace.board.exception.BoardConflictException.class,
+    com.workplace.board.exception.BoardPostConflictException.class,
+    com.workplace.board.exception.BoardCommentsDisabledException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(
       RuntimeException ex, HttpServletRequest request) {
     CodedException coded = (CodedException) ex;
     return ResponseEntity.status(coded.status())
         .body(buildError(coded.status(), ex.getMessage(), coded.errors(), request));
+  }
+
+  // 게시판 도메인(WP-3158) — 미존재(404) / 권한미달(403). 잘못된 입력은 IllegalArgumentException(400).
+  @ExceptionHandler({
+    com.workplace.board.exception.BoardNotFoundException.class,
+    com.workplace.board.exception.BoardPostNotFoundException.class,
+    com.workplace.board.exception.BoardCommentNotFoundException.class,
+    com.workplace.board.exception.BoardFileNotFoundException.class
+  })
+  public ResponseEntity<ErrorResponse> handleBoardNotFound(
+      RuntimeException ex, HttpServletRequest request) {
+    ErrorResponse response = buildError(HttpStatus.NOT_FOUND, ex.getMessage(), null, request);
+    return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);
+  }
+
+  @ExceptionHandler(com.workplace.board.exception.BoardForbiddenException.class)
+  public ResponseEntity<ErrorResponse> handleBoardForbidden(
+      RuntimeException ex, HttpServletRequest request) {
+    ErrorResponse response = buildError(HttpStatus.FORBIDDEN, ex.getMessage(), null, request);
+    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(response);
+  }
+
+  @ExceptionHandler(com.workplace.board.exception.BoardImageLimitException.class)
+  public ResponseEntity<ErrorResponse> handleBoardImageLimit(
+      RuntimeException ex, HttpServletRequest request) {
+    ErrorResponse response = buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request);
+    return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
   }
 
   // 드라이브 도메인 — 미존재(404) / 권한미달(403) / 잘못된 입력(400)

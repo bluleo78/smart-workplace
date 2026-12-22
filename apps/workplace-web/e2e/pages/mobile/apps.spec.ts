@@ -9,7 +9,7 @@ import { mockApi } from '../../fixtures/api-mock'
 import { mockAgentWorkDetail } from '../../fixtures/issue-detail-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
 
-const ALL_APPS = ['home', 'chat', 'mail', 'calendar', 'tasks', 'drive', 'wiki', 'contacts', 'notifications', 'settings']
+const ALL_APPS = ['home', 'chat', 'mail', 'board', 'calendar', 'tasks', 'drive', 'wiki', 'contacts', 'notifications', 'settings']
 
 /** 탭바 버튼 testid 를 화면 순서대로 — 슬롯 교체가 "같은 자리"에 들어갔는지 검증용. */
 async function tabIds(page: Page) {
@@ -37,7 +37,7 @@ async function longPress(page: Page, testId: string) {
   await page.mouse.up()
 }
 
-test('앱 목록: 전체 10개 앱이 순서대로 보이고 탭바 고정 앱엔 표시가 붙는다', { tag: ['@wiring', '@layout'] }, async ({ authenticatedPage: page }) => {
+test('앱 목록: 전체 11개 앱이 순서대로 보이고 탭바 고정 앱엔 표시가 붙는다', { tag: ['@wiring', '@layout'] }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/apps')
   await expect(page.getByTestId('apps-app-settings')).toBeVisible()
