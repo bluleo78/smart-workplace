@@ -1,3 +1,5 @@
+// 주의: shadcn 생성 파일이지만 destructive 배지의 포커스 틈(focus-visible:ring-offset-2, WP-3228)을 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 사라지니, 다시 생성한 뒤 되살린다.
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
@@ -13,8 +15,9 @@ const badgeVariants = cva(
         secondary:
           "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
         // WP-3228: 채움(bg-destructive)과 링(ring-destructive)이 같은 색이라 링이 채움에 붙어 보인다 — 배경색 틈(2px)을 둔다.
+        // 틈 색 표면 목록은 web 의 lib/focusRing.ts(RING_OFFSET_SURFACE)와 맞춘다 — admin 에 있는 표면(카드·팝오버·드롭다운·하위 드롭다운)만 둔다.
         destructive:
-          "bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive focus-visible:ring-offset-2 ring-offset-background in-data-[slot=card]:ring-offset-card in-data-[slot=popover-content]:ring-offset-popover in-data-[slot=dropdown-menu-content]:ring-offset-popover dark:bg-destructive/60",
+          "bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive focus-visible:ring-offset-2 ring-offset-background in-data-[slot=card]:ring-offset-card in-data-[slot=popover-content]:ring-offset-popover in-data-[slot=dropdown-menu-content]:ring-offset-popover in-data-[slot=dropdown-menu-sub-content]:ring-offset-popover dark:bg-destructive/60",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

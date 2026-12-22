@@ -4,9 +4,9 @@
 // WP-380: 기한(기본 없음) — 있으면 POST 에 expiresOn.
 import { useState } from 'react';
 
-import { FOCUS_RING_GAP } from '@/components/ui/focus-ring-offset';
 import { useCreateAiMemory } from '@/hooks/queries/useAiMemories';
 import { type AiMemoryScopeKey, defaultAddScope } from '@/lib/aiMemory';
+import { FOCUS_RING_GAP } from '@/lib/focusRing';
 import { cn } from '@/lib/utils';
 import { AiMemoryContentEditor } from '@/pages/settings/AiMemoryContentEditor';
 import { AiMemoryExpiryPicker } from '@/pages/settings/AiMemoryExpiryPicker';

@@ -171,6 +171,8 @@ export function AppRail() {
       <aside
         aria-label="앱 메뉴"
         data-testid="app-rail"
+        // 포커스 틈 색이 레일 색(bg-sidebar)을 따르게 표면을 알린다(WP-3228 리뷰 후속, lib/focusRing).
+        data-surface="sidebar"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r bg-sidebar transition-[transform,width] duration-200',
           'lg:static lg:translate-x-0',

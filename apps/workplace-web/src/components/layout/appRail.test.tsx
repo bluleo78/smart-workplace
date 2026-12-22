@@ -103,6 +103,12 @@ describe('레일 항목', () => {
     }
   })
 
+  // WP-3228 리뷰 후속: 레일은 표면을 알려(data-surface="sidebar") 채움 컨트롤의 포커스 틈 색이 레일 색(ring-offset-sidebar)을 따른다.
+  test('레일은 포커스 틈 색을 위한 사이드바 표면 표지를 단다 (WP-3228)', async () => {
+    renderRail({ activeTenant: TENANT_A })
+    expect(await screen.findByTestId('app-rail')).toHaveAttribute('data-surface', 'sidebar')
+  })
+
   // WP-2840: 햄버거는 레일 밖 bg-background 위에 떠 있어 배경 토큰과 짝인 본문 링 토큰(ring-ring)을 쓴다(지금 값은 --sidebar-ring 과 같지만 토큰 짝을 맞춘다).
   test('모바일 햄버거는 레일 밖 배경이라 본문 링 색(ring-ring)을 쓴다 (WP-2840)', async () => {
     renderRail({ activeTenant: TENANT_A })

@@ -1,7 +1,8 @@
 // 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548), 날짜 단추 이름의 오늘·선택됨(WP-3075, dayButtonLabel)과 포맷터 캐시(WP-2799)를 손으로 더했다.
-// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·dayButtonLabel·cachedDateFormatter 호출을 되살린다.
+// 선택 날짜의 포커스 틈 색(RING_OFFSET_SURFACE, WP-3228)도 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·dayButtonLabel·cachedDateFormatter 호출·RING_OFFSET_SURFACE 를 되살린다.
 import * as React from "react"
-import { RING_OFFSET_SURFACE } from "@/components/ui/focus-ring-offset"
+import { RING_OFFSET_SURFACE } from "@/lib/focusRing"
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
