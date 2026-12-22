@@ -1,0 +1,16 @@
+// 게시판 TanStack Query 키 팩토리(WP-3158).
+export const boardKeys = {
+  all: ['boards'] as const,
+  list: () => ['boards', 'list'] as const,
+  detail: (id: number) => ['boards', 'detail', id] as const,
+  // *All 은 쪽·검색어와 무관하게 무효화할 때 쓰는 앞부분이다.
+  postsAll: (id: number) => ['boards', 'posts', id] as const,
+  posts: (id: number, page: number, q: string) => [...boardKeys.postsAll(id), page, q] as const,
+  recentAll: () => ['boards', 'recent'] as const,
+  recent: (page: number) => [...boardKeys.recentAll(), page] as const,
+  bookmarksAll: () => ['boards', 'bookmarks'] as const,
+  bookmarks: (page: number) => [...boardKeys.bookmarksAll(), page] as const,
+  post: (id: number) => ['boards', 'post', id] as const,
+  comments: (postId: number) => ['boards', 'comments', postId] as const,
+  mentionCandidates: (boardId: number) => ['boards', 'mentions', boardId] as const,
+}

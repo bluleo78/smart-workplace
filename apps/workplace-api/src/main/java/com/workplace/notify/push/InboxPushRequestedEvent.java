@@ -5,8 +5,8 @@ import java.util.List;
 
 /**
  * 인박스 알림이 생성됐음을 알리는 notify 내부 이벤트. NotificationService 가 insert 직후 발행하고, 커밋 후 PushDispatcher 가 푸시로
- * 내보낸다. recipientIds 는 실제 insert 된 수신자(actor 제외·중복 제거 후). issueId/eventId/wikiPageId 중 유형에 맞는 하나만
- * 채워진다.
+ * 내보낸다. recipientIds 는 실제 insert 된 수신자(actor 제외·중복 제거 후). issueId/eventId/wikiPageId/boardPostId 중
+ * 유형에 맞는 하나만 채워진다.
  *
  * <p>category 는 이 수신자 묶음의 푸시 페이로드 분류(서비스워커 표시·억제·미리보기 가림 단위 — 받을지 여부는 알림 설정이 insert 전에 이미 걸렀다,
  * WP-913). 대개 {@link PushCategory#of} 그대로지만, 같은 알림 유형이라도 수신자마다 분류가 다를 수 있어(AI_QUESTION — 멘션된 사람은
@@ -31,7 +31,64 @@ public record InboxPushRequestedEvent(
     String agentWorkState,
     Long mailDraftId,
     boolean mailSendUnknown,
-    String actorLabel) {
+    String actorLabel,
+    Long boardPostId) {
+
+  /** 게시판 새 글 알림(WP-3158) — 가리키는 대상은 boardPostId 하나다. */
+  public static InboxPushRequestedEvent boardPost(
+      long tenantId, List<Long> recipientIds, long actorId, long boardPostId) {
+    NotificationType type = NotificationType.BOARD_POST_CREATED;
+    return new InboxPushRequestedEvent(
+        tenantId,
+        type,
+        PushCategory.of(type),
+        recipientIds,
+        actorId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        boardPostId);
+  }
+
+  /** boardPostId 없이 만드는 생성자 — 게시판 새 글이 아닌 알림용. */
+  public InboxPushRequestedEvent(
+      long tenantId,
+      NotificationType type,
+      PushCategory category,
+      List<Long> recipientIds,
+      Long actorId,
+      Long issueId,
+      Long eventId,
+      Long wikiPageId,
+      String eventTitle,
+      String statusName,
+      String agentWorkState,
+      Long mailDraftId,
+      boolean mailSendUnknown,
+      String actorLabel) {
+    this(
+        tenantId,
+        type,
+        category,
+        recipientIds,
+        actorId,
+        issueId,
+        eventId,
+        wikiPageId,
+        eventTitle,
+        statusName,
+        agentWorkState,
+        mailDraftId,
+        mailSendUnknown,
+        actorLabel,
+        null);
+  }
 
   /**
    * actorLabel 없이 만드는 생성자 — 연동 행위자(WP-2367)가 아닌 모든 알림용. actorLabel 은 행위자 사용자가 없는 연동 변경의 라벨(「GitLab

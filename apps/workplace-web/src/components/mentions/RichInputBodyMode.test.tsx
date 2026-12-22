@@ -13,6 +13,7 @@ import { editorOf } from '@/test/kits/richEditor'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { OTHER_PROJECT_IMAGE, WP_IMAGE } from './__fixtures__/issueBodySamples'
+import { issueImageSource } from './bodyImageSource'
 import { bodyToDoc } from './mentionSerialize'
 import { RichInput, type RichInputHandle } from './RichInput'
 import { COMPOSITION_POLL_MS, COMPOSITION_SETTLE_MS } from './waitCompositionIdle'
@@ -42,7 +43,7 @@ function renderBody(props: Props = {}) {
       inputTestId={INPUT}
       submitTestId="body-submit"
       cancelTestId="body-cancel"
-      bodyMode={{ projectKey: 'WP' }}
+      bodyMode={{ imageSource: issueImageSource('WP') }}
       imageUpload={() => new Promise(() => {})}
       ref={ref}
       {...handlers}
@@ -65,7 +66,7 @@ describe('RichInput 본문 글자 크기(bodyText)', () => {
     expect(el).not.toHaveClass('text-sm')
   })
   it('bare 틀에서 켜면 16px 기준 배율(body-text-scaled)을 쓰고 text-base 가 없다', () => {
-    const { el } = renderBody({ bodyText: true, bodyMode: { projectKey: 'WP', frame: 'bare' } })
+    const { el } = renderBody({ bodyText: true, bodyMode: { imageSource: issueImageSource('WP'), frame: 'bare' } })
     expect(el).toHaveClass('body-text-scaled')
     expect(el).not.toHaveClass('text-base')
   })
@@ -117,7 +118,7 @@ describe('RichInput 본문 모드', () => {
   })
 
   it('frame bare 면 테두리·안쪽 여백·최소 160px 없이 3줄 높이(min-h-[4.5rem])·text-base', () => {
-    const { el } = renderBody({ bodyMode: { projectKey: 'WP', frame: 'bare' } })
+    const { el } = renderBody({ bodyMode: { imageSource: issueImageSource('WP'), frame: 'bare' } })
     const cls = el.className.split(/\s+/)
     expect(cls).toContain('min-h-[4.5rem]')
     expect(cls).toContain('text-base')
@@ -476,7 +477,7 @@ describe('RichInput 본문 모드 — @단어와 멘션 팝업', () => {
       ariaLabel: '이슈 본문',
       inputTestId: INPUT,
       submitTestId: 'body-submit',
-      bodyMode: { projectKey: 'WP' },
+      bodyMode: { imageSource: issueImageSource('WP') },
       onSubmit: vi.fn(),
       initialBody: '첫 줄',
     }

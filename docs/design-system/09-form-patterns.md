@@ -100,7 +100,7 @@ export function FormField({ label, htmlFor, error, required, children, className
 | 크기 | 높이 | 사용 맥락 |
 |------|------|----------|
 | Default | `h-9` (36px) | 표준 폼 입력 |
-| Small | `h-8` (32px) | 컴팩트/인라인 폼, 필터 (예: SimplePagination 의 사이즈 selector) |
+| Small | `h-8` (32px) | 컴팩트/인라인 폼, 필터 |
 
 ```tsx
 <Input className="h-9" placeholder="이슈 제목" />        {/* 기본 */}

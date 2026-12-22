@@ -9,7 +9,8 @@ import { TextSelection } from '@tiptap/pm/state'
 import { type ReactNodeViewProps,ReactNodeViewRenderer } from '@tiptap/react'
 import type { ComponentType } from 'react'
 
-import { isIssueImageSrc, issueImageFileId } from '../../api/issueImages'
+import { isIssueImageSrc } from '../../api/issueImages'
+import type { BodyImageSource } from './bodyImageSource'
 import { RichBodyImageNodeView } from './RichBodyImageNodeView'
 import { RichImageNodeView } from './RichImageNodeView'
 
@@ -51,15 +52,15 @@ export function createUploadImage(
 export const RichImage = createUploadImage(isIssueImageSrc, RichImageNodeView)
 
 /**
- * 본문 모드 RichInput 이미지(WP-1656) — 이 프로젝트(projectKey) 이슈 이미지 경로만 받고, 보기 화면과 같은 크기로 그린다.
+ * 본문 모드 RichInput 이미지(WP-1656) — 출처(imageSource)가 받는 경로만 받고, 보기 화면과 같은 크기로 그린다.
  * 노드 이름은 RichImage 와 같은 `image` 라 자리표시·업로드 마무리 함수(insertImagePlaceholders·settlePendingImage)와 직렬화를 그대로 쓴다.
- * 다른 프로젝트·외부 주소 이미지는 보기 화면도 그리지 못하므로 편집칸에서도 노드로 받지 않는다(원문 글자로 남는다).
+ * 다른 프로젝트·게시판·외부 주소 이미지는 보기 화면도 그리지 못하므로 편집칸에서도 노드로 받지 않는다(원문 글자로 남는다).
  * 이미지 노드는 원문 열기·붙여넣기(bodyToDoc)와 업로드로만 생긴다 — Image 확장의 입력 규칙(`![x](주소)` 를 치면 노드로 바꿈)은 끈다.
- * 그 규칙은 받는 경로를 보지 않아 외부·다른 프로젝트 주소도 노드로 만들고, 저장할 때 title·alt 앞뒤 공백을 떨궈 친 글자를 바꾼다.
+ * 그 규칙은 받는 경로를 보지 않아 외부·다른 출처 주소도 노드로 만들고, 저장할 때 title·alt 앞뒤 공백을 떨궈 친 글자를 바꾼다.
  * 코멘트 입력창(RichImage)의 입력 규칙은 그대로 둔다.
  */
-export function createRichBodyImage(projectKey: string) {
-  return createUploadImage((src) => issueImageFileId(projectKey, src ?? undefined) !== null, RichBodyImageNodeView).extend({
+export function createRichBodyImage(imageSource: BodyImageSource) {
+  return createUploadImage(imageSource.accepts, RichBodyImageNodeView).extend({
     addAttributes() {
       return {
         ...this.parent?.(),

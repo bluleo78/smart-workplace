@@ -59,7 +59,7 @@ Smart Workplace 는 이슈 트래커 + 이슈 컨텍스트 chat + 팀 채팅(mes
 | PasswordInput | `password-input.tsx` | 표시/숨김 토글 비밀번호 입력 |
 | FormField | `form-field.tsx` | Label + 입력 + 에러 메시지 래퍼 |
 | DeleteConfirmDialog | `delete-confirm-dialog.tsx` | 삭제 확인 AlertDialog 래퍼 |
-| SimplePagination | `simple-pagination.tsx` | 페이지 번호 + 사이즈 selector |
+| SimplePagination | `simple-pagination.tsx` | 처음·이전·번호·다음·마지막 쪽 이동(크기 고르기 없음) |
 | TableEmptyRow | `table-empty.tsx` | 테이블 빈 상태 행 (검색 0건 분기) |
 | TableSkeletonRows | `table-skeleton.tsx` | 테이블 로딩 스켈레톤 행 |
 | FreshnessBar | `freshness-bar.tsx` | 최근 갱신 시점 막대(신선도) 표시 |
@@ -297,7 +297,7 @@ const [filter, setFilter] = useState("");
 
 ### 7. SimplePagination (`simple-pagination.tsx`)
 
-**목적**: 처음/이전/페이지번호/다음/마지막 버튼 + 선택적 총건수·페이지 사이즈 selector. 목록 페이지 하단에 공통 사용.
+**목적**: 처음/이전/페이지번호/다음/마지막 버튼 + 선택적 총건수. 목록 페이지 하단에 공통 사용.
 
 **Props API**:
 
@@ -306,12 +306,9 @@ const [filter, setFilter] = useState("");
 | `page` | `number` | 필수 | 현재 페이지 (**0-based 내부값**, 화면 표기는 1-based) |
 | `totalPages` | `number` | 필수 | 전체 페이지 수 |
 | `onPageChange` | `(page: number) => void` | 필수 | 페이지 변경 콜백 |
-| `totalElements` | `number` | 선택 | 총 건수 (제공 시 "총 N건 중 a-b" 표시) |
-| `pageSize` | `number` | 선택 | 페이지 크기 (총건수/사이즈 selector 표시에 필요) |
-| `onPageSizeChange` | `(size: number) => void` | 선택 | 제공 시 사이즈 selector 노출 |
-| `pageSizeOptions` | `number[]` | 선택 | 기본 `[10, 20, 50, 100]` |
+| `totalElements` | `number` | 선택 | 총 건수 (제공 시 "총 N건" 표시) |
 
-**동작**: 페이지가 7개 이하면 전부, 초과하면 `현재 ±2 + 양 끝 + "..."` 패턴으로 표시. `totalPages <= 1` 이고 사이즈 selector 도 없으면 렌더링을 생략한다.
+**동작**: 페이지가 7개 이하면 전부, 초과하면 `현재 ±2 + 양 끝 + "…"` 패턴으로 표시. `totalPages <= 1` 이면 렌더링을 생략한다. 좁은 화면(`sm` 미만)에서는 처음·마지막 버튼을 숨긴다. 페이지 크기 고르기는 없다.
 
 **사용 예시**:
 
@@ -321,8 +318,6 @@ const [filter, setFilter] = useState("");
   totalPages={data.totalPages}
   onPageChange={setPage}
   totalElements={data.totalElements}
-  pageSize={pageSize}
-  onPageSizeChange={setPageSize}
 />
 ```
 

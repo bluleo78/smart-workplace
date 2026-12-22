@@ -1,5 +1,7 @@
 package com.workplace.notify.push;
 
+import static com.workplace.jooq.Tables.BOARD;
+import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.PROJECT;
@@ -53,6 +55,19 @@ public class PushContentRepository {
         .where(WIKI_PAGE.ID.eq(pageId))
         .fetchOptional(WIKI_PAGE.TITLE)
         .map(SingleLineTitles::orUntitled);
+  }
+
+  /** 게시글 표시 정보. */
+  public record BoardPostInfo(String boardName, String title) {}
+
+  /** 게시글 제목·게시판 이름 조회(WP-3158) — 지워졌으면 empty. */
+  public Optional<BoardPostInfo> findBoardPost(long postId) {
+    return dsl.select(BOARD.NAME, BOARD_POST.TITLE)
+        .from(BOARD_POST)
+        .join(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .where(BOARD_POST.ID.eq(postId))
+        .fetchOptional(r -> new BoardPostInfo(r.get(BOARD.NAME), r.get(BOARD_POST.TITLE)));
   }
 
   /** 사용자 표시 이름 조회 — 행위자 문구(actor + label) 조립에 쓴다. */

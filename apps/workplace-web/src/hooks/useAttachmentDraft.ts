@@ -20,21 +20,28 @@ export type PendingDriveFile = { driveFileId: number; name: string }
  * options.rejectOversize=true 면 25MB 를 넘는 파일을 올리기 전에 빼고 파일마다 안내한다(WP-848) — 끝까지 올린 뒤에야 서버가
  * 거절해 쓸모없는 업로드를 기다리게 했다. 메인 AI 채팅은 이미지를 줄인 뒤 크기를 따로 보므로 켜지 않는다.
  * options.maxFiles 가 있으면 초안 칩 + 업로드 중 파일 + 이번 묶음이 그 수를 넘을 때 올리기 전에 묶음째 거절하고 남은 자리를 알린다(WP-1857)
- * — 나눠 붙여 한도를 넘기면 전송 때 서버가 409 로 막던 것을 앞당긴다. 25MB 거름 뒤 남은 파일로 센다.
+ * — 나눠 붙여 한도를 넘기면 전송 때 서버가 409 로 막던 것을 앞당긴다. 25MB 거름 뒤 남은 파일로 센다. limitUnit 은 그 안내의 「○○당」.
+ * options.initial 은 처음부터 든 칩(게시글 고치기의 기존 첨부, WP-3158) — 개수에도 든다. replace 로 통째로 바꾼다(최신 글 다시 불러오기).
  */
 export function useAttachmentDraft(
   uploadFn: (files: File[]) => Promise<{ data: PendingFile[] }>,
-  options: { drive?: boolean; rejectOversize?: boolean; maxFiles?: number } = {},
+  options: {
+    drive?: boolean
+    rejectOversize?: boolean
+    maxFiles?: number
+    limitUnit?: string
+    initial?: PendingFile[]
+  } = {},
 ) {
   const drive = options.drive ?? true
-  const [pending, setPending] = useState<PendingFile[]>([])
+  const [pending, setPending] = useState<PendingFile[]>(() => options.initial ?? [])
   const [pendingDrive, setPendingDrive] = useState<PendingDriveFile[]>([])
   // 진행 중 업로드 수 — 붙여넣기·드롭·＋ 로 업로드가 겹칠 수 있어(WP-235) on/off 플래그 대신 센다.
   // 먼저 끝난 업로드가 플래그를 꺼 버리면 다른 업로드 도중 전송이 열려 늦은 파일이 다음 메시지로 새어 나간다.
   const [inFlight, setInFlight] = useState(0)
   // 개수 판정용 동기 원본(WP-1857) — 칩 배열은 ref 에 두고 pending 은 commitPending 으로만 바꾼다(ref 먼저, state 는 그대로 전달).
   // state·updater 는 같은 틱에 겹친 묶음에서 낡은 값을 주기 때문이다. queued = 아직 응답을 못 받은 업로드 파일 수.
-  const pendingRef = useRef<PendingFile[]>([])
+  const pendingRef = useRef<PendingFile[]>(pending)
   const queued = useRef(0)
   const commitPending = (next: PendingFile[]) => {
     pendingRef.current = next
@@ -73,7 +80,7 @@ export function useAttachmentDraft(
     const check =
       options.maxFiles === undefined
         ? undefined
-        : checkDraftFileCount(list.length, pendingRef.current.length + queued.current, options.maxFiles)
+        : checkDraftFileCount(list.length, pendingRef.current.length + queued.current, options.maxFiles, options.limitUnit)
     if (check && !check.ok) {
       toast.error(check.message, { id: 'attachment-count-limit' })
       return
@@ -126,6 +133,7 @@ export function useAttachmentDraft(
     removeDrive,
     addDrive,
     reset,
+    replace: commitPending,
     commitSent,
     hasAny: pending.length > 0 || pendingDrive.length > 0,
     fileIds: pending.map((p) => p.fileId),

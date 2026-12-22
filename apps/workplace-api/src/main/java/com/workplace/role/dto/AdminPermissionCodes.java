@@ -31,6 +31,7 @@ public final class AdminPermissionCodes {
           "holiday:manage",
           // WP-3189: 결재 양식 관리 — ADMIN 시스템 역할에만 시드되는 워크스페이스 전체 설정이라 관리 권한이다.
           "approval_form:manage",
+          "board:manage",
           "platform:tenant:create",
           "platform:tenant:read",
           "platform:tenant:suspend",

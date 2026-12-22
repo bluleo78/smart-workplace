@@ -55,7 +55,7 @@ export default function SsoSettingsPage() {
     <SettingsPage
       title="SSO"
       width="form"
-      // 설명은 매뉴얼 16장 도움말(sso 절)이 맡는다(WP-1508).
+      // 설명은 매뉴얼 17장 도움말(sso 절)이 맡는다(WP-1508).
       help={{ id: 'sso', name: 'SSO' }}
       // WP-414: AI 화면 맥락 — 사용 여부만(관리자 동의 링크 등 다른 값은 싣지 않는다). 로드 전엔 보내지 않는다.
       aiContext={data ? { facts: [['SSO 로그인', data.enabled ? '켜짐' : '꺼짐']] } : null}

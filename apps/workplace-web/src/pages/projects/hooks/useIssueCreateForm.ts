@@ -4,6 +4,7 @@ import { type FieldErrors, type Resolver, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { ISSUE_IMAGE_PATH_SOURCE, uploadIssueImage } from '../../../api/issueImages';
+import { issueImageSource } from '../../../components/mentions/bodyImageSource';
 import type { RichInputHandle } from '../../../components/mentions/RichInput';
 import type { MentionCandidate, MentionUser } from '../../../components/mentions/types';
 import { useComponents } from '../../../hooks/queries/useComponents';
@@ -148,7 +149,7 @@ export function useIssueCreateForm({
     [form, setValue],
   );
   // 본문 모드 설정·이미지 업로드 함수 — 편집칸이 마운트 때 읽거나 ref 로 최신 값을 읽지만, 렌더마다 새로 만들지 않게 메모한다.
-  const bodyMode = useMemo(() => ({ projectKey }), [projectKey]);
+  const bodyMode = useMemo(() => ({ imageSource: issueImageSource(projectKey) }), [projectKey]);
   const imageUpload = useCallback((file: File) => uploadIssueImage(projectKey, file), [projectKey]);
   // 멘션 후보(@) — 프로젝트 구성원.
   const members = useProjectMembers(projectKey).data ?? NO_MEMBERS;

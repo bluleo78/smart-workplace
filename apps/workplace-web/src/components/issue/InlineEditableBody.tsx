@@ -12,6 +12,7 @@ import { IssueBodyImage } from '@/components/issue/IssueBodyImage';
 import { IssueBodyImageButton } from '@/components/issue/IssueBodyImageButton';
 import { IssueEditNotice } from '@/components/issue/IssueEditConflictBanner';
 import { issueEditConflictBlockedMessage } from '@/components/issue/issueEditField';
+import { issueImageSource } from '@/components/mentions/bodyImageSource';
 import { IssueMentionChip } from '@/components/mentions/IssueMentionChip';
 import type { RenderMention } from '@/components/mentions/parseMessageSegments';
 import { RichInput, type RichInputHandle } from '@/components/mentions/RichInput';
@@ -407,7 +408,7 @@ export function InlineEditableBody({
 
   // 편집칸(본문 모드 RichInput)에 넘기는 객체·함수 — 키 입력마다 draft 가 바뀌어 다시 그려지므로, 값이 바뀔 때만 새로 만든다.
   // 본문 모드 설정(이 프로젝트), 입력칸 접근성 상태(5만 자 초과면 오류 — 아래 안내 문구를 가리킨다, 권한이 없어지면 비활성), 이미지 업로드.
-  const bodyMode = useMemo(() => ({ projectKey }), [projectKey]);
+  const bodyMode = useMemo(() => ({ imageSource: issueImageSource(projectKey) }), [projectKey]);
   const editorAria = useMemo(
     () => ({ invalid: overLimit, describedBy: overLimit ? 'issue-body-limit-error' : undefined, disabled }),
     [overLimit, disabled],

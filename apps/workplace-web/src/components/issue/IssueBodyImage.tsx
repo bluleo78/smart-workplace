@@ -13,7 +13,7 @@ import { ISSUE_BODY_IMAGE_CLASS } from './issueBodyImageClass'
 
 export function IssueBodyImage({ projectKey, src, alt }: { projectKey: string; src?: string; alt?: string }) {
   const fileId = issueImageFileId(projectKey, src)
-  if (src && fileId !== null) return <AuthIssueImage src={src} fileId={fileId} alt={alt ?? ''} />
+  if (src && fileId !== null) return <AuthBodyImage src={src} fileId={fileId} alt={alt ?? ''} />
   if (src?.startsWith('https://')) {
     return <img
         src={src}
@@ -28,7 +28,8 @@ export function IssueBodyImage({ projectKey, src, alt }: { projectKey: string; s
 
 // 이미지·미리보기 모달 클릭이 "클릭=편집 진입" 으로 번지지 않게 하는 처리는 본문 보기 래퍼(InlineEditableBody)가 맡는다 —
 // 여기서 전파를 끊지 않는다.
-function AuthIssueImage({ src, fileId, alt }: { src: string; fileId: number; alt: string }) {
+/** 인증 blob 본문 그림 — 게시글 본문(BoardPostImage)도 같은 자리표시·확대 보기를 쓴다. src 는 호출부가 이미 판정한 경로만. */
+export function AuthBodyImage({ src, fileId, alt }: { src: string; fileId: number; alt: string }) {
   const { url, isError, blob } = useApiBlobUrl(src)
   const [open, setOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)

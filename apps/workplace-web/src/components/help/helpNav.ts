@@ -30,7 +30,7 @@ export type HelpAccess = boolean | { isAdmin: boolean; permissions: readonly str
 
 /**
  * 이 사용자에게 장이 보이는가. audience 가 비었거나 `member` 가 있으면 누구에게나, `admin` 은 관리자에게,
- * 관리자가 아니어도 장의 routes 가 덮는 관리 화면(ADMIN_SCREENS)을 권한으로 열 수 있으면 보인다(WP-3109 — 14·16장).
+ * 관리자가 아니어도 장의 routes 가 덮는 관리 화면(ADMIN_SCREENS)을 권한으로 열 수 있으면 보인다(WP-3109 — 15·17장).
  * 관리자 장은 「보이지만 않게」 거르는 것이다 — 정적 파일 받기는 막지 않는다(권한 경계가 아니라 목록 정리).
  */
 export function isChapterVisible(ch: { audience: string[]; routes?: string[] }, access: HelpAccess): boolean {

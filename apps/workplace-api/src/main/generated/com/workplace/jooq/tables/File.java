@@ -7,6 +7,8 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
+import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.ChatMessageAttachment.ChatMessageAttachmentPath;
 import com.workplace.jooq.tables.ContentAttachment.ContentAttachmentPath;
 import com.workplace.jooq.tables.DriveFile.DriveFilePath;
@@ -244,6 +246,32 @@ public class File extends TableImpl<FileRecord> {
             _tenant = new TenantPath(this, Keys.FILE__FK_FILE_TENANT, null);
 
         return _tenant;
+    }
+
+    private transient BoardPostAttachmentPath _boardPostAttachment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_attachment</code> table
+     */
+    public BoardPostAttachmentPath boardPostAttachment() {
+        if (_boardPostAttachment == null)
+            _boardPostAttachment = new BoardPostAttachmentPath(this, null, Keys.BOARD_POST_ATTACHMENT__BOARD_POST_ATTACHMENT_FILE_ID_FKEY.getInverseKey());
+
+        return _boardPostAttachment;
+    }
+
+    private transient BoardPostImagePath _boardPostImage;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_image</code> table
+     */
+    public BoardPostImagePath boardPostImage() {
+        if (_boardPostImage == null)
+            _boardPostImage = new BoardPostImagePath(this, null, Keys.BOARD_POST_IMAGE__BOARD_POST_IMAGE_FILE_ID_FKEY.getInverseKey());
+
+        return _boardPostImage;
     }
 
     private transient ChatMessageAttachmentPath _chatMessageAttachment;

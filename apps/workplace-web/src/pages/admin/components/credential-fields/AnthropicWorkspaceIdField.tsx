@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 
-/** 칸 아래 안내 — 언제 필요한지와 어디서 찾는지. 매뉴얼(12장·AI 계정)과 같은 말을 쓴다. */
+/** 칸 아래 안내 — 언제 필요한지와 어디서 찾는지. 매뉴얼(13장·AI 계정)과 같은 말을 쓴다. */
 export const WORKSPACE_ID_HELP = '워크스페이스를 지정하지 않고 만든 API 키만 필요합니다. Anthropic 콘솔 Workspaces 에서 확인';
 
 interface Props {

@@ -12,14 +12,15 @@ import { Node as PMNode } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
 
 import { ISSUE_BODY_SAMPLES, OTHER_PROJECT_IMAGE, SYNTHETIC_SAMPLES, WP_IMAGE } from './__fixtures__/issueBodySamples'
+import { issueImageSource } from './bodyImageSource'
 import { bodyToDoc, serializeToBody } from './mentionSerialize'
 import { createRichBodyImage } from './richImageNode'
 
-const OPTS = { images: true, imageProjectKey: 'WP' }
+const OPTS = { images: true, imageSource: issueImageSource('WP') }
 const ALL = [...ISSUE_BODY_SAMPLES, ...SYNTHETIC_SAMPLES]
 
 // 본문 모드 RichInput 과 같은 스키마(멘션·이미지·hardBreak 포함).
-const schema = getSchema([Document, Paragraph, Text, HardBreak, Mention, createRichBodyImage('WP')])
+const schema = getSchema([Document, Paragraph, Text, HardBreak, Mention, createRichBodyImage(issueImageSource('WP'))])
 
 /** 원문 → 편집기 문서(스키마 통과) → 원문. */
 function throughEditor(body: string): string {
@@ -70,7 +71,7 @@ describe('본문 모드 원문 왕복', () => {
     expect(throughEditor(body)).toBe(body.replace(/\r\n?/g, '\n'))
   })
 
-  it('코멘트 입력창(imageProjectKey 없음)은 지금처럼 \\n 으로만 나눈다', () => {
+  it('코멘트 입력창(imageSource 없음)은 지금처럼 \\n 으로만 나눈다', () => {
     expect(bodyToDoc('a\r\nb', [], { images: true }).content?.[0]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'a\r' }] })
   })
 
@@ -82,7 +83,7 @@ describe('본문 모드 원문 왕복', () => {
     expect(throughEditor(body)).toBe(body)
   })
 
-  it('imageProjectKey 가 없으면(코멘트) 어느 프로젝트 이미지든 지금처럼 노드가 된다', () => {
+  it('imageSource 가 없으면(코멘트) 어느 프로젝트 이미지든 지금처럼 노드가 된다', () => {
     const doc = bodyToDoc(`![남의 것](${OTHER_PROJECT_IMAGE})`, [], { images: true })
     expect(nodeTypes(doc)).toContain('image')
   })

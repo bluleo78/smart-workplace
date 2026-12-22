@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+// 게시판 글 목록·최근·북마크·첫 화면 — 열 내용, 주소의 쪽·검색어, 빈 상태, 접근 불가, 알림 끄기(WP-3158).
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { Route, Routes } from 'react-router-dom'
+import { describe, expect, test } from 'vitest'
+
+import { BoardBookmarksPage } from '@/pages/board/BoardBookmarksPage'
+import { BoardHomePage } from '@/pages/board/BoardHomePage'
+import { BoardPostListPage } from '@/pages/board/BoardPostListPage'
+import { BoardRecentPage } from '@/pages/board/BoardRecentPage'
+import { renderScreen } from '@/test/renderScreen'
+import type { BoardDetail, BoardPostRow, BoardSummary } from '@/types/board'
+import type { PageResponse } from '@/types/common'
+
+import {
+  createBoardDetail,
+  createBoardPostRow,
+  createBoardSummary,
+  createPersonRef,
+  createPostPage,
+} from '../../test/kits/board/factories'
+
+/** 이 파일이 띄우는 라우트 — App 없이 게시판 화면만. */
+const ui = (
+  <Routes>
+    <Route path="/board" element={<BoardHomePage />} />
+    <Route path="/board/recent" element={<BoardRecentPage />} />
+    <Route path="/board/bookmarks" element={<BoardBookmarksPage />} />
+    <Route path="/board/:boardId" element={<BoardPostListPage />} />
+  </Routes>
+)
+
+/** 게시판 상세 + 글 목록 응답. 목록 요청의 쿼리를 requests 에 모은다. */
+function listHandlers(
+  page: (params: URLSearchParams) => PageResponse<BoardPostRow>,
+  detail: BoardDetail = createBoardDetail(),
+  requests: string[] = [],
+) {
+  return [
+    http.get('/api/v1/boards/:id', () => HttpResponse.json(detail)),
+    http.get('/api/v1/boards/:id/posts', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      requests.push(params.toString())
+      return HttpResponse.json(page(params))
+    }),
+  ]
+}
+
+describe('게시판 글 목록', () => {
+  test('shows number title attachment comment-count author department date views', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: listHandlers(() =>
+        createPostPage([createBoardPostRow({ hasAttachment: true, commentCount: 7, author: createPersonRef({ name: '이인사', department: '인사팀' }) })]),
+      ),
+    })
+    const table = await screen.findByRole('table', { name: '게시글 목록' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['번호', '제목', '작성자', '작성일', '조회'])
+    const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell')
+    expect(cells[0]).toHaveTextContent('128')
+    expect(cells[1]).toHaveTextContent('신규 입사자 소개')
+    expect(within(cells[1]).getByText('첨부 있음')).toBeInTheDocument()
+    expect(cells[1]).toHaveTextContent('댓글 [7]')
+    expect(cells[2]).toHaveTextContent('이인사')
+    expect(cells[2]).toHaveTextContent('인사팀')
+    expect(cells[3]).toHaveTextContent('2026-12-22')
+    expect(cells[4]).toHaveTextContent('32')
+    expect(screen.getByRole('heading', { level: 1, name: '공지사항' })).toBeInTheDocument()
+  })
+
+  test('title is a link', async () => {
+    const { user, location } = renderScreen(
+      <Routes>
+        <Route path="/board/:boardId" element={<BoardPostListPage />} />
+        <Route path="*" element={<p>글 화면</p>} />
+      </Routes>,
+      { path: '/board/1', handlers: listHandlers(() => createPostPage([createBoardPostRow()])) },
+    )
+    const link = await screen.findByRole('link', { name: '신규 입사자 소개' })
+    expect(link).toHaveAttribute('href', '/board/posts/101')
+    await user.click(link)
+    await screen.findByText('글 화면')
+    expect(location()).toBe('/board/posts/101')
+  })
+
+  test('page and q live in the URL', async () => {
+    const requests: string[] = []
+    const { user, location } = renderScreen(ui, {
+      path: '/board/1?page=2&q=%ED%9C%B4%EB%AC%B4',
+      handlers: listHandlers(
+        (p) => createPostPage([createBoardPostRow()], { page: Number(p.get('page')), totalElements: 50, totalPages: 3 }),
+        createBoardDetail(),
+        requests,
+      ),
+    })
+    await screen.findByRole('table')
+    expect(screen.getByRole('textbox', { name: '제목·내용·작성자' })).toHaveValue('휴무')
+    expect(new URLSearchParams(requests[0]).get('page')).toBe('1')
+    expect(new URLSearchParams(requests[0]).get('q')).toBe('휴무')
+
+    await user.click(screen.getByRole('button', { name: '3쪽' }))
+    await waitFor(() => expect(location()).toBe('/board/1?page=3&q=%ED%9C%B4%EB%AC%B4'))
+    await waitFor(() => expect(new URLSearchParams(requests.at(-1)).get('page')).toBe('2'))
+
+    // 검색어를 바꾸면 1쪽으로 돌아간다.
+    const input = screen.getByRole('textbox', { name: '제목·내용·작성자' })
+    await user.clear(input)
+    await user.paste('회의실')
+    await waitFor(() => expect(location()).toBe('/board/1?q=%ED%9A%8C%EC%9D%98%EC%8B%A4'))
+    await waitFor(() => expect(new URLSearchParams(requests.at(-1)).get('q')).toBe('회의실'))
+    expect(new URLSearchParams(requests.at(-1)).get('page')).toBe('0')
+  })
+
+  test('clamps out-of-range page', async () => {
+    const { location } = renderScreen(ui, {
+      path: '/board/1?page=9',
+      handlers: listHandlers((p) =>
+        createPostPage(p.get('page') === '2' ? [createBoardPostRow()] : [], {
+          page: Number(p.get('page')),
+          totalElements: 41,
+          totalPages: 3,
+        }),
+      ),
+    })
+    expect(await screen.findByRole('link', { name: '신규 입사자 소개' })).toBeInTheDocument()
+    expect(location()).toBe('/board/1?page=3')
+    expect(screen.queryByText('아직 글이 없습니다')).not.toBeInTheDocument()
+  })
+
+  test('범위를 넘은 쪽에서 마지막 쪽을 받는 동안에는 빈 표가 아니라 로딩이다', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { location } = renderScreen(ui, {
+      path: '/board/1?page=9',
+      handlers: [
+        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail())),
+        http.get('/api/v1/boards/:id/posts', async ({ request }) => {
+          const page = Number(new URL(request.url).searchParams.get('page'))
+          if (page !== 2) return HttpResponse.json(createPostPage([], { page, totalElements: 41, totalPages: 3 }))
+          await gate
+          return HttpResponse.json(createPostPage([createBoardPostRow()], { page, totalElements: 41, totalPages: 3 }))
+        }),
+      ],
+    })
+    await waitFor(() => expect(location()).toBe('/board/1?page=3'))
+    expect(screen.getByRole('status', { name: '글 목록을 불러오는 중' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByRole('link', { name: '신규 입사자 소개' })).toBeInTheDocument()
+  })
+
+  test('empty board shows 글쓰기 only when canWrite', async () => {
+    renderScreen(ui, { path: '/board/1', handlers: listHandlers(() => createPostPage([])) })
+    await screen.findByText('아직 글이 없습니다')
+    expect(screen.getByRole('link', { name: '글쓰기' })).toHaveAttribute('href', '/board/1/write')
+  })
+
+  test('쓸 수 없는 게시판의 빈 상태에는 글쓰기가 없다', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: listHandlers(() => createPostPage([]), createBoardDetail({ canWrite: false })),
+    })
+    await screen.findByText('아직 글이 없습니다')
+    expect(screen.queryByRole('link', { name: '글쓰기' })).not.toBeInTheDocument()
+  })
+
+  test('검색 결과가 없으면 초기화할 수 있다', async () => {
+    const { user, location } = renderScreen(ui, {
+      path: '/board/1?q=none',
+      handlers: listHandlers((p) => createPostPage(p.get('q') ? [] : [createBoardPostRow()])),
+    })
+    await screen.findByText('검색 결과가 없습니다')
+    await user.click(screen.getByRole('button', { name: '검색 초기화' }))
+    await screen.findByRole('table')
+    expect(location()).toBe('/board/1')
+    expect(screen.getByRole('textbox', { name: '제목·내용·작성자' })).toHaveFocus()
+  })
+
+  test('검색을 초기화하고 받는 동안에는 빈 게시판으로 보이지 않는다', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { user } = renderScreen(ui, {
+      path: '/board/1?q=none',
+      handlers: [
+        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail())),
+        http.get('/api/v1/boards/:id/posts', async ({ request }) => {
+          if (new URL(request.url).searchParams.get('q')) return HttpResponse.json(createPostPage([]))
+          await gate
+          return HttpResponse.json(createPostPage([createBoardPostRow()]))
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '검색 초기화' }))
+    expect(await screen.findByRole('status', { name: '글 목록을 불러오는 중' })).toBeInTheDocument()
+    expect(screen.queryByText('아직 글이 없습니다')).not.toBeInTheDocument()
+    release()
+    await screen.findByRole('table')
+  })
+
+  test('글 목록 조회 실패는 빈 상태가 아니라 실패로 보인다', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: [
+        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail())),
+        http.get('/api/v1/boards/:id/posts', () => HttpResponse.json({ message: 'boom' }, { status: 500 })),
+      ],
+    })
+    await screen.findByText('글 목록을 불러오지 못했습니다')
+    expect(screen.queryByText('아직 글이 없습니다')).not.toBeInTheDocument()
+  })
+
+  test.each([
+    [403, '볼 수 없는 게시판입니다'],
+    [404, '없는 게시판입니다'],
+  ])('%i shows %s', async (status, title) => {
+    const error = () => HttpResponse.json({ message: 'no' }, { status })
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: [http.get('/api/v1/boards/:id', error), http.get('/api/v1/boards/:id/posts', error)],
+    })
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.queryByText('아직 글이 없습니다')).not.toBeInTheDocument()
+  })
+
+  test('숫자가 아닌 게시판 주소는 요청 없이 없는 게시판', async () => {
+    renderScreen(ui, { path: '/board/abc' })
+    expect(await screen.findByText('없는 게시판입니다')).toBeInTheDocument()
+  })
+
+  test('mute toggle', async () => {
+    let muted = false
+    const calls: string[] = []
+    const { user } = renderScreen(ui, {
+      path: '/board/1',
+      handlers: [
+        http.get('/api/v1/boards', () => HttpResponse.json([createBoardSummary({ muted })])),
+        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail({ muted }))),
+        http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage([createBoardPostRow()]))),
+        http.put('/api/v1/boards/1/mute', () => {
+          muted = true
+          calls.push('PUT')
+          return new HttpResponse(null, { status: 204 })
+        }),
+        http.delete('/api/v1/boards/1/mute', () => {
+          muted = false
+          calls.push('DELETE')
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '새 글 알림 끄기' }))
+    await user.click(await screen.findByRole('button', { name: '새 글 알림 켜기' }))
+    await screen.findByRole('button', { name: '새 글 알림 끄기' })
+    expect(calls).toEqual(['PUT', 'DELETE'])
+  })
+
+  test('설정 단추는 관리할 수 있는 사람에게만 보인다', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: listHandlers(() => createPostPage([]), createBoardDetail({ canManage: true })),
+    })
+    expect(await screen.findByRole('link', { name: '게시판 설정' })).toHaveAttribute('href', '/board/1/settings')
+  })
+})
+
+describe('최근 글·북마크', () => {
+  test.each([
+    ['/board/recent', '/api/v1/board-posts/recent', '최근 글'],
+    ['/board/bookmarks', '/api/v1/board-posts/bookmarks', '북마크'],
+  ])('%s 는 번호 대신 게시판 이름을 보인다', async (path, api, title) => {
+    renderScreen(ui, {
+      path,
+      handlers: [http.get(api, () => HttpResponse.json(createPostPage([createBoardPostRow({ boardName: '사내 소식' })])))],
+    })
+    const table = await screen.findByRole('table', { name: '게시글 목록' })
+    expect(within(table).getAllByRole('columnheader')[0]).toHaveTextContent('게시판')
+    expect(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[0]).toHaveTextContent('사내 소식')
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+})
+
+describe('게시판 첫 화면', () => {
+  /** 첫 화면이 부르는 게시판 목록·권한. */
+  const home = (boards: BoardSummary[], permissions: string[] = []) => [
+    http.get('/api/v1/boards', () => HttpResponse.json(boards)),
+    http.get('/api/v1/auth/me/permissions', () => HttpResponse.json(permissions)),
+  ]
+
+  test('읽을 수 있는 첫 게시판으로 보낸다', async () => {
+    const { location } = renderScreen(ui, {
+      path: '/board',
+      handlers: [
+        ...home([createBoardSummary({ id: 7 })]),
+        ...listHandlers(() => createPostPage([createBoardPostRow()]), createBoardDetail({ id: 7 })),
+      ],
+    })
+    await screen.findByRole('table')
+    expect(location()).toBe('/board/7')
+  })
+
+  test('no boards shows 게시판 만들기 only with permission', async () => {
+    renderScreen(ui, { path: '/board', handlers: home([], ['board:manage']) })
+    await screen.findByText('게시판이 없습니다')
+    expect(await screen.findByRole('link', { name: '게시판 만들기' })).toHaveAttribute('href', '/board/new')
+  })
+
+  test('권한이 없으면 빈 상태에 만들기가 없다', async () => {
+    const { queryClient } = renderScreen(ui, { path: '/board', handlers: home([]) })
+    await screen.findByText('게시판이 없습니다')
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(screen.queryByRole('link', { name: '게시판 만들기' })).not.toBeInTheDocument()
+  })
+})

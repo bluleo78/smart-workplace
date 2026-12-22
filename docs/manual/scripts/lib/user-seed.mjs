@@ -140,7 +140,7 @@ export async function prepareManualSeed({ client, slug, password, people, projec
  * 1) 준비(로그인·조회만) → 2) 에이전트(이름 충돌이 가장 흔한 곳이라 계정보다 먼저 — 409 면 쓴 것 없음) → 3) 계정 → 4) 콘텐츠
  * → 5) 매뉴얼 홈 장면 보강(steps.seedManualExtras, 없으면 seedManualExtras)
  * → 6) 매뉴얼 05·07장 대화·캘린더 보강(steps.seedChatCalendarExtras, 없으면 seedChatCalendarExtras)
- * → 7) 매뉴얼 05~16장 앱 장면 보강(steps.seedAppExtras, 없으면 seedAppExtras).
+ * → 7) 매뉴얼 05~17장 앱 장면 보강(steps.seedAppExtras, 없으면 seedAppExtras).
  * 아이디·이메일이 서버에 이미 있는지 테넌트 관리자가 미리 알아볼 API 는 없다(조회는 플랫폼 운영자 전용) — 그래서 순서와 안내로 줄인다.
  * 쓰기 전에 멈추면 SeedRefusal, 쓴 뒤에 실패하면 이미 쓴 것을 적은 Error 를 던진다.
  */
@@ -212,7 +212,7 @@ export async function runManualSeed({ client, slug, password, people, agent, pro
       fn: steps.seedChatCalendarExtras ?? seedChatCalendarExtras,
       msg: `대화·캘린더 보강 실패 — 콘텐츠·홈 보강은 들어갔습니다. 대화·캘린더 보강이 ${retry('--chat-calendar-extras')}`,
     },
-    // 7) 05~16장 앱 장면(채널 드라이브·버전·첨부·노트·공유·조직도·역할·외부 에이전트).
+    // 7) 05~17장 앱 장면(채널 드라이브·버전·첨부·노트·공유·조직도·역할·외부 에이전트).
     {
       key: 'app',
       fn: steps.seedAppExtras ?? seedAppExtras,
@@ -536,7 +536,7 @@ export function runChatCalendarOnly({ client, slug, password, people, seedStep =
   });
 }
 
-// ── 매뉴얼 05~16장 앱 장면용 보강(WP-1197) ──────────────────────────────────────
+// ── 매뉴얼 05~17장 앱 장면용 보강(WP-1197) ──────────────────────────────────────
 // 채널 드라이브 파일·버전·첨부·노트 연습장·노트 링크 공유·조직도·내 그룹·사용자 정의 역할·외부 실행 에이전트와 키.
 // 모두 김서연(관리자)의 토큰으로만 쓴다 — 김서연 자신의 동작은 김서연에게 알림·안 읽음을 만들지 않고, 다른 사람의 화면 숫자도 바꾸지 않게
 // 남에게 알림이 가는 경로(지정한 사람 공유 등)는 쓰지 않는다. 메시지 첨부는 김서연만 있는 「공지」 채널에 둔다(모바일-주문앱 대화를 바꾸지 않게).

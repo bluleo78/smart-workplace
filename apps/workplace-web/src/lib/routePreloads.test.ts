@@ -40,6 +40,13 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/projects/WP/versions/3')).toEqual([])
     expect(selectRoutePreloads('/projects/WP/settings')).toEqual([])
   })
+  it('게시판 주소는 레이아웃을, 목록 주소는 글 목록 청크까지 받는다(WP-3158)', () => {
+    expect(selectRoutePreloads('/board')).toEqual(['boardLayout', 'boardList'])
+    expect(selectRoutePreloads('/board/7')).toEqual(['boardLayout', 'boardList'])
+    expect(selectRoutePreloads('/board/posts/5')).toEqual(['boardLayout'])
+    expect(selectRoutePreloads('/board/recent')).toEqual(['boardLayout'])
+    expect(selectRoutePreloads('/boards')).toEqual([])
+  })
   it('이슈 상세 주소는 상세 청크만 받는다(WP-2074)', () => {
     expect(selectRoutePreloads('/projects/WP/issues/12')).toEqual(['issueDetail'])
     expect(selectRoutePreloads('/projects/WP/issues/12/')).toEqual(['issueDetail'])

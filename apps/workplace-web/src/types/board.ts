@@ -1,0 +1,116 @@
+// 게시판(WP-3158) 타입 — 서버 DTO(com.workplace.board.dto)와 1:1.
+import type { MentionResponse } from './messaging'
+
+export type BoardScope = 'COMPANY' | 'DEPARTMENT' | 'MEMBERS'
+export type BoardWritePolicy = 'ALL' | 'ADMINS'
+
+/** 게시판 응답의 사람 표시 — 지워진 사용자는 userId null·name 「알 수 없음」. */
+export interface PersonRef {
+  userId: number | null
+  name: string
+  kind: 'HUMAN' | 'AGENT' | null
+  /** 직접 속한 조직도 부서 중 이름순 첫 번째. */
+  department: string | null
+  /** 기본 아바타면 null. */
+  avatarUrl: string | null
+}
+
+/** 게시판 목록 한 줄 — canManage·canWrite·muted 는 요청한 사람 기준. */
+export interface BoardSummary {
+  id: number
+  name: string
+  description: string | null
+  scope: BoardScope
+  /** 부서 범위일 때만. 부서가 지워지면 null. */
+  departmentId: number | null
+  departmentName: string | null
+  writePolicy: BoardWritePolicy
+  commentsEnabled: boolean
+  canManage: boolean
+  canWrite: boolean
+  muted: boolean
+}
+
+/** 게시판 상세 — 관리자·지정 대상·인원 수를 더한다. */
+export interface BoardDetail extends BoardSummary {
+  admins: PersonRef[]
+  members: PersonRef[]
+  memberGroups: { id: number; name: string }[]
+  /** 범위 안 활성 사람 수(AI 제외). */
+  memberCount: number
+  /** 설정 저장 때 그대로 돌려보낸다 — 어긋나면 409. */
+  version: number
+}
+
+/** 게시판 만들기·설정 요청. */
+export interface SaveBoardRequest {
+  name: string
+  description: string | null
+  scope: BoardScope
+  departmentId: number | null
+  memberUserIds: number[]
+  memberGroupIds: number[]
+  writePolicy: BoardWritePolicy
+  commentsEnabled: boolean
+  adminUserIds: number[]
+  /** 설정을 고칠 때만 — 화면을 연 때의 version. */
+  version?: number
+}
+
+/** 게시판·최근·북마크 목록의 한 줄. */
+export interface BoardPostRow {
+  id: number
+  boardId: number
+  boardName: string
+  postNo: number
+  title: string
+  author: PersonRef
+  createdAt: string
+  viewCount: number
+  commentCount: number
+  hasAttachment: boolean
+  bookmarked: boolean
+}
+
+/** 글 첨부 — 업로드 응답과 상세의 항목이 같은 모양. */
+export interface BoardAttachment {
+  fileId: number
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
+
+/** 글 쓰기·고치기 요청. attachmentFileIds 는 저장 뒤의 첨부 전체(보여 줄 순서). */
+export interface SaveBoardPostRequest {
+  title: string
+  body: string
+  attachmentFileIds: number[]
+  /** 고칠 때만 — 폼을 연 때의 version. */
+  version?: number
+}
+
+/** 글 상세. */
+export interface BoardPostDetail extends BoardPostRow {
+  body: string
+  mentions: MentionResponse[]
+  attachments: BoardAttachment[]
+  /** 고칠 때 그대로 돌려보낸다 — 어긋나면 409. */
+  version: number
+  updatedAt: string
+  edited: boolean
+  canEdit: boolean
+  commentsEnabled: boolean
+  board: { id: number; name: string; scope: BoardScope; departmentName: string | null }
+}
+
+/** 댓글 한 건. */
+export interface BoardComment {
+  id: number
+  author: PersonRef
+  body: string
+  createdAt: string
+  updatedAt: string
+  edited: boolean
+  canEdit: boolean
+  canDelete: boolean
+}

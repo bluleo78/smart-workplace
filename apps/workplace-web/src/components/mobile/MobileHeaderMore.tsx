@@ -7,6 +7,7 @@
 // 키보드(U2-9·U3-R13): 키보드(Enter/Space)로 열었을 때만 첫 항목에 포커스(터치·클릭으로 열면 포커스 링을 띄우지 않음),
 // ↑↓ 로 항목 이동(입력·선택 상자 안에선 가로채지 않음), Esc 는 닫고 트리거로 포커스 복귀. 항목은 role="menuitem".
 // 항목이 하나뿐이면(U3-R7) ⋯ 를 두지 않고 그 항목을 헤더에 바로 둔다 — 한 번 더 누르게 하는 메뉴는 이득이 없다.
+// 다만 긴 글자 항목이 제목 폭을 먹는 화면은 항목에 data-keep-menu 를 달아 하나여도 ⋯ 에 둔다(게시판 글 목록, WP-3158).
 import { MoreHorizontal } from 'lucide-react'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -71,7 +72,7 @@ export function MobileHeaderMore({
     const measure = () => {
       const all = panel.querySelectorAll<HTMLElement>(ANY_ITEM_SELECTOR)
       // 입력·선택 상자가 있으면(드라이브 검색·숨은 파일 입력) 메뉴로 둔다 — 그 자체가 메뉴의 내용이다.
-      const single = all.length === 1 && panel.querySelector('input, select, textarea') === null
+      const single = all.length === 1 && panel.querySelector('input, select, textarea, [data-keep-menu]') === null
       setInline(single)
       // 메뉴 모드일 때만 메뉴 의미를 준다. 눌림 상태(aria-pressed)가 있는 토글은 체크 항목으로 알린다.
       all.forEach((el) => {

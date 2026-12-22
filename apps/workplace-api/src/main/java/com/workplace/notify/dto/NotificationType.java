@@ -68,7 +68,9 @@ public enum NotificationType {
   // 담은 회신 대기 할 일이 3영업일 답을 받지 못함(WP-2394) — 할 일 주인 1명, 제안당 한 번. 내가 담은 일의 놓침을 알리는 계정 알림이라 알림 설정과
   // 무관하게 늘 보낸다(설정 줄 없음). message=제안 제목(기다리는 다음 행동). 행위자·이슈 id 는 없다(null) — 웹은 할 일 화면 「담은 할 일」 탭으로
   // 연다
-  MAIL_TODO_DELAYED;
+  MAIL_TODO_DELAYED,
+  // 게시판 새 글(WP-3158) — 범위 안 사람과 게시판 관리자(쓴 사람·끈 사람·AI 제외). 가리키는 대상은 board_post_id
+  BOARD_POST_CREATED;
 
   /** 워크플로우 차례 알림(진입 WP-2267·타이머 WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {

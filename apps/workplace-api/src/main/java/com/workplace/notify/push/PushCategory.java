@@ -36,6 +36,7 @@ public enum PushCategory {
           WORKFLOW_TURN_ESCALATE,
           WORKFLOW_UNRESPONSIVE ->
           ISSUE;
+      // 게시판 새 글(WP-3158)도 노트 공유처럼 MENTION — 그 글을 이미 보고 있으면 서비스워커가 팝업을 생략한다.
       // 노트 공유 알림(WP-579)·개인 비서 연결 회수(WP-1170)·새 앱 연결(WP-1686)·메일 발송 실패(WP-1786)는 「나를 향한」 알림이라
       // MENTION 으로 묶는다. 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175)·회신 대기 지연(WP-2394)도 같은 성격의 계정 알림이다.
       case ISSUE_CHAT_MENTION,
@@ -43,6 +44,7 @@ public enum PushCategory {
           WIKI_SHARED,
           WIKI_SHARE_ACCESS_REQUESTED,
           WIKI_SHARE_ACCESS_APPROVED,
+          BOARD_POST_CREATED,
           PERSONAL_ASSISTANT_REVOKED,
           OAUTH_APP_CONNECTED,
           MAIL_SEND_FAILED,

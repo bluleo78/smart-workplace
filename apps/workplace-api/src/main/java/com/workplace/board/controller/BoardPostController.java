@@ -1,0 +1,123 @@
+package com.workplace.board.controller;
+
+import com.workplace.board.dto.MentionCandidate;
+import com.workplace.board.dto.PostDetail;
+import com.workplace.board.dto.PostRow;
+import com.workplace.board.dto.SavePostRequest;
+import com.workplace.board.service.BoardPostService;
+import com.workplace.global.dto.PageResponse;
+import jakarta.validation.Valid;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 게시글 API(WP-3158) — 권한은 게시판별이라 서비스가 확인한다. */
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1")
+public class BoardPostController {
+
+  private final BoardPostService postService;
+
+  /** 게시판의 글 목록·검색. */
+  @GetMapping("/boards/{boardId}/posts")
+  public PageResponse<PostRow> list(
+      @AuthenticationPrincipal Long userId,
+      @PathVariable long boardId,
+      @RequestParam(required = false) String q,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return postService.list(boardId, userId, q, page, size);
+  }
+
+  /** 글쓰기(201). */
+  @PostMapping("/boards/{boardId}/posts")
+  public ResponseEntity<PostDetail> create(
+      @AuthenticationPrincipal Long userId,
+      @PathVariable long boardId,
+      @Valid @RequestBody SavePostRequest request) {
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(postService.create(boardId, userId, request));
+  }
+
+  /** 본문 멘션 후보. */
+  @GetMapping("/boards/{boardId}/mention-candidates")
+  public List<MentionCandidate> mentionCandidates(
+      @AuthenticationPrincipal Long userId, @PathVariable long boardId) {
+    return postService.mentionCandidates(boardId, userId);
+  }
+
+  /** 최근 글. */
+  @GetMapping("/board-posts/recent")
+  public PageResponse<PostRow> recent(
+      @AuthenticationPrincipal Long userId,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return postService.recent(userId, page, size);
+  }
+
+  /** 내 북마크. */
+  @GetMapping("/board-posts/bookmarks")
+  public PageResponse<PostRow> bookmarks(
+      @AuthenticationPrincipal Long userId,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return postService.bookmarks(userId, page, size);
+  }
+
+  /** 글 상세. */
+  @GetMapping("/board-posts/{id}")
+  public PostDetail get(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    return postService.get(id, userId);
+  }
+
+  /** 글 고치기. */
+  @PutMapping("/board-posts/{id}")
+  public PostDetail update(
+      @AuthenticationPrincipal Long userId,
+      @PathVariable long id,
+      @Valid @RequestBody SavePostRequest request) {
+    return postService.update(id, userId, request);
+  }
+
+  /** 글 지우기(204). */
+  @DeleteMapping("/board-posts/{id}")
+  public ResponseEntity<Void> delete(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    postService.delete(id, userId);
+    return ResponseEntity.noContent().build();
+  }
+
+  /** 조회수 올리기(204). */
+  @PostMapping("/board-posts/{id}/view")
+  public ResponseEntity<Void> view(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    postService.view(id, userId);
+    return ResponseEntity.noContent().build();
+  }
+
+  /** 북마크(멱등, 204). */
+  @PutMapping("/board-posts/{id}/bookmark")
+  public ResponseEntity<Void> bookmark(
+      @AuthenticationPrincipal Long userId, @PathVariable long id) {
+    postService.bookmark(id, userId);
+    return ResponseEntity.noContent().build();
+  }
+
+  /** 북마크 빼기(멱등, 204). */
+  @DeleteMapping("/board-posts/{id}/bookmark")
+  public ResponseEntity<Void> unbookmark(
+      @AuthenticationPrincipal Long userId, @PathVariable long id) {
+    postService.unbookmark(id, userId);
+    return ResponseEntity.noContent().build();
+  }
+}

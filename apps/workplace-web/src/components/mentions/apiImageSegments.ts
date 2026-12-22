@@ -1,14 +1,16 @@
-// 코멘트 글 속 이슈 이미지 마크다운(WP-362) — 입력창 복원(bodyToDoc)과 목록 표시(IssueCommentList)가 같은 규칙을 쓴다.
-// 경로 형식은 api/issueImages 의 ISSUE_IMAGE_PATH_SOURCE 하나를 따른다.
+// 글 속 인증 이미지 마크다운(WP-362) — 입력창 복원(bodyToDoc)과 코멘트 목록 표시(IssueCommentList)가 같은 규칙을 쓴다.
+// 경로 형식은 api/issueImages 의 ISSUE_IMAGE_PATH_SOURCE 와 게시판의 BOARD_IMAGE_PATH_SOURCE(WP-3158)를 따른다.
 
 import { ISSUE_IMAGE_PATH_SOURCE } from '../../api/issueImages';
+import { BOARD_IMAGE_PATH_SOURCE } from './bodyImageSource';
 
 /**
- * 이슈 이미지 마크다운 `![이름](/api/v1/projects/{키}/issue-images/{id})`. group(1)=이름, group(2)=경로, group(3)=프로젝트 키.
+ * 이미지 마크다운 `![이름](/api/v1/projects/{키}/issue-images/{id})` 또는 `![이름](/api/v1/boards/{id}/images/{id})`.
+ * group(1)=이름, group(2)=경로, group(3)=프로젝트 키(게시판 경로면 없음) — 아래 프로젝트 기준 함수는 이슈 이미지만 고른다.
  * 이름의 [ ] 는 저장 시 imageMarkdown 이 미리 지운다. 전역 플래그라 exec 로 직접 쓰지 말고 source 로 새 정규식을 만들거나
  * matchAll 로 쓴다(lastIndex 공유 방지).
  */
-export const API_IMAGE_MD = new RegExp(String.raw`!\[([^\]\n]*)\]\((${ISSUE_IMAGE_PATH_SOURCE})\)`, 'g');
+export const API_IMAGE_MD = new RegExp(String.raw`!\[([^\]\n]*)\]\((${ISSUE_IMAGE_PATH_SOURCE}|${BOARD_IMAGE_PATH_SOURCE})\)`, 'g');
 
 export type ImageSegment = { type: 'text'; value: string } | { type: 'image'; src: string; alt: string };
 

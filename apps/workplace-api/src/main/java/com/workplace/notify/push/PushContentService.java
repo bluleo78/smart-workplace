@@ -37,6 +37,7 @@ public class PushContentService {
     // 가른다 — MENTION 카테고리의 이슈 챗 알림이 일정 분기로 빠져 푸시가 사라지지 않게(WP-452).
     PushCategory category = e.category();
     if (isWikiShare(e.type())) return forWikiShare(e, category, actor);
+    if (e.type() == NotificationType.BOARD_POST_CREATED) return forBoardPost(e, category, actor);
     // 개인 비서 연결 회수(WP-1170) — 가리킬 이슈·일정이 없다. 다시 연결할 내 비서 설정으로 보낸다(프론트 notifTarget 과 같은 경로).
     if (e.type() == NotificationType.PERSONAL_ASSISTANT_REVOKED) {
       return new PushMessage(
@@ -211,6 +212,25 @@ public class PushContentService {
         .orElse(null);
   }
 
+  /** 게시판 새 글(WP-3158) 푸시 — 제목은 「누가 어느 게시판에」, 본문은 글 제목. 글이 지워졌으면 null. */
+  private PushMessage forBoardPost(InboxPushRequestedEvent e, PushCategory category, String actor) {
+    if (e.boardPostId() == null) return null;
+    return repo.findBoardPost(e.boardPostId())
+        .map(
+            post ->
+                new PushMessage(
+                    e.tenantId(),
+                    category,
+                    Texts.truncateCodePoints(
+                        actor + "님이 「" + post.boardName() + "」에 글을 올렸습니다", 120),
+                    Texts.truncateCodePoints(post.title(), 120),
+                    "/board/posts/" + e.boardPostId(),
+                    "board-post-" + e.boardPostId(),
+                    "normal",
+                    INBOX_TTL))
+        .orElse(null);
+  }
+
   /**
    * 노트 공유 알림 이동 경로 — 웹 `/wiki/open/{pageId}` 가 멤버면 노트로, 공유 대상이면 공유 화면으로 보낸다. 접근 요청은 공유 창을 연 채로
    * (`?share=1`, 프론트 notifTarget 과 같은 규칙).
@@ -322,6 +342,8 @@ public class PushContentService {
       case WIKI_SHARED -> "님이 노트를 공유했습니다";
       case WIKI_SHARE_ACCESS_REQUESTED -> "님이 접근을 요청했습니다";
       case WIKI_SHARE_ACCESS_APPROVED -> "접근이 승인됐습니다";
+      // 게시판 새 글(WP-3158)은 forBoardPost 가 게시판 이름을 넣은 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
+      case BOARD_POST_CREATED -> "님이 게시판에 글을 올렸습니다";
       case CALENDAR_EVENT_UPDATED -> "님이 일정을 변경했습니다";
       case CALENDAR_EVENT_CANCELED -> "님이 일정을 취소했습니다";
       // AI 작업 상태 알림(WP-913) — 실패의 기본 문구는 FAILED, 거절(REJECTED)은 issueLabel 이 따로 고른다.

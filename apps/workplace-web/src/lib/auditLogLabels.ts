@@ -174,6 +174,7 @@ export const AUDIT_RESOURCES = [
   { value: 'agent_account', label: 'AGENT 계정' },
   { value: 'agent_account_binding', label: 'AGENT 계정 연결' },
   { value: 'agent_account_group', label: 'AGENT 계정 그룹' },
+  { value: 'board', label: '게시판' },
 ];
 
 /**

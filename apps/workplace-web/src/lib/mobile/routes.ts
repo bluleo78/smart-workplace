@@ -46,6 +46,13 @@ const PROJECT_TAB_DETAIL = new RegExp(`^(/projects/[^/]+/(?:${PROJECT_TAB_PATHS.
 // 페이지(/wiki/spaces/:id/pages/:id)는 상세. 모듈 레이아웃도 이 판정으로 목록/상세를 가른다.
 const WIKI_SPACE_LIST = /^\/wiki\/spaces\/[^/]+$/
 
+// 게시판의 목록 화면(WP-3158) — /board 는 첫 게시판(/board/:id)으로 넘어가므로 게시판 글 목록·최근 글·북마크도 탭 루트다.
+// 만들기·설정·쓰기·글·고치기는 상세.
+const BOARD_LIST = /^\/board\/(?:\d+|recent|bookmarks)$/
+
+// 게시판 하위 화면의 뒤로가기 대상(WP-3158) — 쓰기·설정은 그 게시판, 글 고치기는 그 글.
+const BOARD_SUB = /^(\/board\/(?:\d+|posts\/\d+))\/(?:write|settings|edit)$/
+
 /**
  * 탭바를 표시할 탭 루트 경로인가.
  * slots: 사용자 탭바 구성 — 알림(/notifications)은 탭바에 고정됐을 때만 탭 루트다(아니면 🔔 로 여는 푸시 화면:
@@ -55,7 +62,7 @@ export function isTabRoot(pathname: string, slots: readonly MobileTabId[] = DEFA
   const p = norm(pathname)
   if (p === MOBILE_TABS.notifications.path) return slots.includes('notifications')
   if (EXACT_ROOTS.has(p)) return true
-  return /^\/mail\/[^/]+$/.test(p) || WIKI_SPACE_LIST.test(p)
+  return /^\/mail\/[^/]+$/.test(p) || WIKI_SPACE_LIST.test(p) || BOARD_LIST.test(p)
 }
 
 /** 경로가 속한 모듈의 루트(뒤로가기 대상). 비탭루트 모듈 목록(/settings)은 진입점(/apps). 매칭 없으면 홈. */
@@ -70,6 +77,8 @@ export function moduleRootFor(pathname: string): string {
   if (settings) return projectIssuesPath(settings[1])
   const project = PROJECT_SUB.exec(p)
   if (project) return project[1]
+  const board = BOARD_SUB.exec(p)
+  if (board) return board[1]
   const extra = EXTRA_ROOTS.find(([match]) => match(p))
   if (extra) return extra[1]
   // 그 외엔 경로가 속한 탭(상세 포함 match)의 루트로. 어느 탭에도 속하지 않으면 홈.

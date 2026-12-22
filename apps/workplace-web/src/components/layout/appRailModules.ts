@@ -3,6 +3,7 @@
 import {
   BookOpen,
   CalendarDays,
+  ClipboardList,
   HardDrive,
   Home,
   LayoutList,
@@ -34,11 +35,12 @@ export interface RailItem {
 }
 
 // 활성화된 모듈 런처 항목 — 일일 사용 빈도 우선 순서.
-// 소통 묶음(대화·메일)을 앞에 인접 배치, 작업관리는 그 다음, 파일/노트, 연락처는 설정 직전.
+// 소통 묶음(대화·메일·게시판)을 앞에 인접 배치, 작업관리는 그 다음, 파일/노트, 연락처는 설정 직전.
 export const RAIL_MODULES: RailItem[] = [
   { label: '홈', href: '/', icon: Home },
   { label: '대화', href: '/chat', icon: MessageSquare, badge: 'chat' },
   { label: '메일', href: '/mail', icon: Mail, badge: 'mail' },
+  { label: '게시판', href: '/board', icon: ClipboardList },
   { label: '캘린더', href: '/calendar', icon: CalendarDays },
   { label: '작업 관리', href: '/projects', icon: LayoutList, match: ['/projects', '/me', '/issues'] },
   { label: '드라이브', href: '/drive', icon: HardDrive },

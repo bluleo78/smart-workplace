@@ -1,5 +1,9 @@
 package com.workplace.drive;
 
+import static com.workplace.jooq.Tables.BOARD;
+import static com.workplace.jooq.Tables.BOARD_POST;
+import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
+import static com.workplace.jooq.Tables.BOARD_POST_IMAGE;
 import static com.workplace.jooq.Tables.CHANNEL;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
@@ -213,6 +217,20 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .set(CHAT_MESSAGE_ATTACHMENT.ATTACHED_BY, me)
         .execute();
 
+    // 게시판 첨부 53 · 게시글 본문 그림 59
+    long boardId = seedBoard();
+    dsl.insertInto(BOARD_POST_ATTACHMENT)
+        .set(BOARD_POST_ATTACHMENT.FILE_ID, seedFile(53, "ATTACHMENT", null))
+        .set(BOARD_POST_ATTACHMENT.POST_ID, seedBoardPost(boardId))
+        .set(BOARD_POST_ATTACHMENT.POSITION, 0)
+        .set(BOARD_POST_ATTACHMENT.ATTACHED_BY, me)
+        .execute();
+    dsl.insertInto(BOARD_POST_IMAGE)
+        .set(BOARD_POST_IMAGE.FILE_ID, seedFile(59, "IMAGE", future))
+        .set(BOARD_POST_IMAGE.BOARD_ID, boardId)
+        .set(BOARD_POST_IMAGE.UPLOADED_BY, me)
+        .execute();
+
     Map<Kind, Long> d = diff(before, quota.breakdown());
     assertThat(d)
         .containsEntry(Kind.DRIVE, 0L)
@@ -220,9 +238,9 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .containsEntry(Kind.WIKI, 13L)
         .containsEntry(Kind.ISSUE, 17L + 19L + 47L)
         .containsEntry(Kind.ISSUE_CHAT, 23L)
-        .containsEntry(Kind.OTHER_ATTACHMENTS, 29L + 31L + 37L)
+        .containsEntry(Kind.OTHER_ATTACHMENTS, 29L + 31L + 37L + 53L + 59L)
         .containsEntry(Kind.UNLINKED, 41L);
-    long expectedTotal = 13 + 17 + 19 + 47 + 23 + 29 + 31 + 37 + 41;
+    long expectedTotal = 13 + 17 + 19 + 47 + 23 + 29 + 31 + 37 + 41 + 53 + 59;
     assertThat(quota.sumUsedBytes() - usedBefore).isEqualTo(expectedTotal);
     // 내역 합 = 합계(시드 전후 모두) — 화면의 숫자가 서로 맞는다.
     assertThat(sum(quota.breakdown())).isEqualTo(quota.sumUsedBytes());
@@ -293,6 +311,29 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .set(FILE.UPLOADED_BY, me)
         .set(FILE.EXPIRES_AT, expiresAt)
         .returning(FILE.ID)
+        .fetchOne()
+        .getId();
+  }
+
+  private long seedBoard() {
+    return dsl.insertInto(BOARD)
+        .set(BOARD.NAME, "쿼터 게시판")
+        .set(BOARD.SCOPE, "COMPANY")
+        .set(BOARD.WRITE_POLICY, "ALL")
+        .set(BOARD.TENANT_ID, 1L)
+        .returning(BOARD.ID)
+        .fetchOne()
+        .getId();
+  }
+
+  private long seedBoardPost(long boardId) {
+    return dsl.insertInto(BOARD_POST)
+        .set(BOARD_POST.BOARD_ID, boardId)
+        .set(BOARD_POST.POST_NO, 1)
+        .set(BOARD_POST.TITLE, "쿼터 글")
+        .set(BOARD_POST.BODY, "")
+        .set(BOARD_POST.TENANT_ID, 1L)
+        .returning(BOARD_POST.ID)
         .fetchOne()
         .getId();
   }

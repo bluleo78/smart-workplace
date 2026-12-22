@@ -68,7 +68,7 @@ export default function NotificationSettingsPage() {
     <SettingsPage
       title="알림"
       width="form"
-      // 설명은 매뉴얼 12장 도움말(notifications 절)이 맡는다(WP-1508).
+      // 설명은 매뉴얼 13장 도움말(notifications 절)이 맡는다(WP-1508).
       help={{ id: 'notifications', name: '알림' }}
       // WP-414: AI 화면 맥락 — 서버 푸시 사용 여부·이 기기 푸시 켜짐(로드된 값만). 구독 키 등은 싣지 않는다.
       aiContext={{

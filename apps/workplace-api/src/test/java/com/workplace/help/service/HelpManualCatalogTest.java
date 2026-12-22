@@ -90,7 +90,7 @@ class HelpManualCatalogTest {
     assertThat(catalog.lookup("home.widget", HelpAccess.member())).isPresent();
   }
 
-  /** 권한 기준 시험용 — 14장(구성원) routes 가 있는 관리자 장과 routes 없는 관리자 장. */
+  /** 권한 기준 시험용 — 15장(구성원) routes 가 있는 관리자 장과 routes 없는 관리자 장. */
   private static HelpBundle permBundle() {
     return new HelpBundle(
         List.of(

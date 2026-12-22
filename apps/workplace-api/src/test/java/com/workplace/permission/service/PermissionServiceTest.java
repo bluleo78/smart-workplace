@@ -109,12 +109,13 @@ class PermissionServiceTest extends IntegrationTestBase {
     List<PermissionResponse> result = permissionService.getAllPermissions();
 
     assertThat(result)
-        .hasSize(34); // V42 audit:read, V70 platform:* 4종, V120 milestone:manage, V132 member:read,
+        .hasSize(35); // V42 audit:read, V70 platform:* 4종, V120 milestone:manage, V132 member:read,
     // V138 sso:manage, V195 wiki_share:manage, V214 issue_relation_type:manage 추가 → 32,
     // V226 가 쓰지 않는 사이클·마일스톤 관리 코드 2개를 지움(WP-1025) → 30,
     // V363 version:manage(배포 AI 에게 버전 만들기·출시만 맡기는 권한, WP-2264) 추가 → 31,
     // V414 holiday:manage(회사 휴무일 관리, WP-3037) 추가 → 32,
-    // V416 approval:use·approval_form:manage(전자결재 사용·결재 양식 관리, WP-3189) 추가 → 34
+    // V416 approval:use·approval_form:manage(전자결재, WP-3189) 추가 → 34,
+    // V418 board:manage(게시판 만들기·관리, WP-3158) 추가 → 35
     // V20 저장된 뷰 권한 + V31 연락처 권한 + V39 캘린더 권한이 시드에 포함되는지 함께 확인.
     assertThat(result)
         .extracting(PermissionResponse::code)

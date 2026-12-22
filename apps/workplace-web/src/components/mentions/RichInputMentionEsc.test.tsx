@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { editorOf } from '@/test/kits/richEditor'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
+import { issueImageSource } from './bodyImageSource'
 import { MentionList, type MentionListHandle } from './MentionList'
 import { RichInput } from './RichInput'
 
@@ -133,7 +134,7 @@ describe('RichInput 멘션 Esc 로 숨긴 뒤 키', () => {
         ariaLabel="이슈 본문"
         inputTestId="mention-esc-body"
         submitTestId="mention-esc-body-submit"
-        bodyMode={{ projectKey: 'WP' }}
+        bodyMode={{ imageSource: issueImageSource('WP') }}
         onSubmit={onSubmit}
         onCancel={vi.fn()}
       />,

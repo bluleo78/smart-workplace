@@ -1,0 +1,97 @@
+// 게시판 화면 테스트 데이터(WP-3158) — 서버 DTO(com.workplace.board.dto)와 같은 모양의 기본값을 만들고 테스트가 필요한 필드만 덮는다.
+import type { BoardComment, BoardDetail, BoardPostDetail, BoardPostRow, BoardSummary, PersonRef } from '@/types/board'
+import type { PageResponse } from '@/types/common'
+
+/** 사람 표시 기본값. */
+export function createPersonRef(over: Partial<PersonRef> = {}): PersonRef {
+  return { userId: 2, name: '김경영', kind: 'HUMAN', department: '경영지원팀', avatarUrl: null, ...over }
+}
+
+/** 게시판 목록 한 줄 — 기본은 누구나 쓰는 전사 게시판(관리 권한 없음). */
+export function createBoardSummary(over: Partial<BoardSummary> = {}): BoardSummary {
+  return {
+    id: 1,
+    name: '공지사항',
+    description: null,
+    scope: 'COMPANY',
+    departmentId: null,
+    departmentName: null,
+    writePolicy: 'ALL',
+    commentsEnabled: true,
+    canManage: false,
+    canWrite: true,
+    muted: false,
+    ...over,
+  }
+}
+
+/** 게시판 상세 — 관리자 1명. */
+export function createBoardDetail(over: Partial<BoardDetail> = {}): BoardDetail {
+  return {
+    ...createBoardSummary(),
+    admins: [createPersonRef()],
+    members: [],
+    memberGroups: [],
+    memberCount: 12,
+    version: 0,
+    ...over,
+  }
+}
+
+/** 글 목록 한 줄. */
+export function createBoardPostRow(over: Partial<BoardPostRow> = {}): BoardPostRow {
+  return {
+    id: 101,
+    boardId: 1,
+    boardName: '공지사항',
+    postNo: 128,
+    title: '신규 입사자 소개',
+    author: createPersonRef(),
+    createdAt: '2026-12-22T03:00:00Z',
+    viewCount: 32,
+    commentCount: 0,
+    hasAttachment: false,
+    bookmarked: false,
+    ...over,
+  }
+}
+
+/** 쪽 응답 — totalElements·totalPages 를 안 주면 content 로 정한다. */
+export function createPostPage(
+  content: BoardPostRow[],
+  over: Partial<PageResponse<BoardPostRow>> = {},
+): PageResponse<BoardPostRow> {
+  return { content, page: 0, size: 20, totalElements: content.length, totalPages: content.length ? 1 : 0, ...over }
+}
+
+/** 글 상세 — 전사 「공지사항」의 101번 글(첨부 없음, 남의 글). */
+export function createBoardPostDetail(over: Partial<BoardPostDetail> = {}): BoardPostDetail {
+  return {
+    ...createBoardPostRow(),
+    body: '연말 정산 안내입니다.',
+    mentions: [],
+    attachments: [],
+    version: 3,
+    updatedAt: '2026-12-22T03:00:00Z',
+    edited: false,
+    canEdit: false,
+    commentsEnabled: true,
+    board: { id: 1, name: '공지사항', scope: 'COMPANY', departmentName: null },
+    ...over,
+  }
+}
+
+/** 댓글 한 건 — 기본은 남의 댓글(고치기·지우기 불가). */
+export function createBoardComment(over: Partial<BoardComment> = {}): BoardComment {
+  return {
+    id: 501,
+    author: createPersonRef(),
+    body: '확인했습니다',
+    createdAt: '2026-12-22T04:00:00Z',
+    updatedAt: '2026-12-22T04:00:00Z',
+    edited: false,
+    canEdit: false,
+    canDelete: false,
+    ...over,
+  }
+}
