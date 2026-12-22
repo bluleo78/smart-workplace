@@ -81,6 +81,27 @@ describe('startInitialCalendarPrefetch', () => {
     expect(vi.mocked(holidayApi.list).mock.calls[0][0]).toBe('2026-12-22')
   })
 
+  it('보내면 promise 를 돌려주고 세 조회가 끝나면 resolve 한다', async () => {
+    const client = newClient()
+    const p = startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })
+    expect(p).toBeInstanceOf(Promise)
+    await p
+    expect(client.getQueryState(calendarKeys.tags)?.status).toBe('success')
+  })
+
+  it('주소가 /calendar 가 아니거나 이미 보냈으면 undefined', () => {
+    const client = newClient()
+    expect(startInitialCalendarPrefetch(client, owner, { pathname: '/mail', now, mobile: false })).toBeUndefined()
+    startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })
+    expect(startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })).toBeUndefined()
+  })
+
+  it('실패해도 resolve 한다', async () => {
+    vi.mocked(calendarTagsApi.list).mockRejectedValue(new Error('500'))
+    const p = startInitialCalendarPrefetch(newClient(), owner, { pathname: '/calendar', now, mobile: false })
+    await expect(p).resolves.toBeUndefined()
+  })
+
   it('실패하고 관찰자가 없으면 그 키의 캐시를 지운다', async () => {
     vi.mocked(calendarTagsApi.list).mockRejectedValue(new Error('500'))
     const client = newClient()

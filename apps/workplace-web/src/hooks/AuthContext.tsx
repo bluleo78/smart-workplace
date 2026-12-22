@@ -27,10 +27,18 @@ import { withTimeout } from '../lib/withTimeout';
 import { clearWorkflowDraftSessions, invalidateWorkflowDraftSessions } from '../lib/workflowDraftSessions';
 import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
+import type { UserDetailResponse } from '../types/user';
 import { AuthContext } from './auth-context-value';
-import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
+import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
+
+/**
+ * 캘린더 미리 요청을 사용자 상태 반영 전에 기다리는 상한(ms) (WP-3236).
+ * 데이터 없는 첫 마운트 뒤 다시 그리기를 없앤다 — 실측 CPU 12배 2.99→2.25초·4배 0.95→0.73초.
+ * 상한을 두는 이유: 느린 망·멈춘 API 에서 앱 셸(사용자 상태 의존)이 미리 요청 때문에 늦어지지 않게 하려는 것.
+ */
+const CALENDAR_PREFETCH_WAIT_MS = 600;
 
 // React StrictMode(dev)에서 useEffect가 두 번 실행되어 refresh API가 중복 호출되는 것을 방지.
 // 동시 호출 시 동일한 Promise를 반환하여 실제 HTTP 요청은 한 번만 발생한다.
@@ -61,8 +69,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 유지 시간 동안 그대로 그려졌다(WP-700). 세션이 끝나거나 새 세션을 시작할 때 비운다. 워크스페이스 전환은 전체 리로드라 따로 비우지 않는다.
   const queryClient = useQueryClient();
 
-  const fetchUserWithRoles = useCallback(async () => {
+  const fetchUserWithRoles = useCallback(async (beforeApply?: (detail: UserDetailResponse) => Promise<void> | void) => {
     const { data: userDetail } = await usersApi.getMe();
+    // 사용자 상태를 넣기 전에 부른다 — setUser 가 일으키는 앱 셸 렌더(CPU 4배에서 수백 ms)보다 먼저 미리 요청을 내보내기 위해서다(WP-3236).
+    if (beforeApply) {
+      // 미리 요청은 첫 그리기를 당기는 최적화일 뿐이다 — 그 안의 오류(저장된 보기 읽기 등의 동기 throw·정리 단계 실패)가
+      // 세션 복원 실패로 번져 로그아웃되지 않게 여기서 삼킨다(WP-3236 자체 리뷰).
+      let pending: Promise<void> | void = undefined;
+      try {
+        pending = beforeApply(userDetail);
+      } catch {
+        // 위 주석대로 미리 요청의 동기 오류는 삼키고 그대로 진행한다.
+      }
+      // 미리 요청을 보냈을 때만(pending 이 있을 때) 양보·기다림을 한다 — 보내지 않은 첫 진입(홈·이슈·메일 등)은 바로 그린다.
+      if (pending) {
+        // axios 는 요청 인터셉터를 promise 사슬로 돌려 실제 전송이 몇 마이크로태스크 뒤다 — 바로 setUser 하면 그 렌더가 먼저 돌아
+        // 전송이 렌더 뒤로 밀린다(CPU 4배에서 약 0.5s). 한 작업 양보해 미리 요청이 나간 뒤에 상태를 넣는다.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        // 끝나길 최대 CALENDAR_PREFETCH_WAIT_MS 기다린다 — 상한이 지나면 그대로, 실패해도 무시하고 진행한다(페이지가 마운트 뒤 다시 조회).
+        await withTimeout(pending, CALENDAR_PREFETCH_WAIT_MS).catch(() => undefined);
+      }
+    }
     const userResponse: UserResponse = {
       id: userDetail.id,
       username: userDetail.username,
@@ -160,15 +187,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           prefetchTenantId = stored?.tenantId;
         }
-        const userDetail = await fetchUserWithRoles();
-        if (ignore) return;
         // WP-3215: 첫 주소가 /calendar 면 users/me 로 사용자 id 를 안 직후 tags·events·holidays 를 페이지와 같은 키로 미리 요청한다.
-        // 쿼리 키·마지막 보기 저장소가 사용자·테넌트 단위라 둘이 확정된 뒤에만 보낸다 — users/me 실패(catch)·ignore·선택 경로는 여기 오지 않는다.
+        // 쿼리 키·마지막 보기 저장소가 사용자·테넌트 단위라 둘이 확정된 뒤에만 보낸다 — users/me 실패(catch)·ignore·선택 경로는 보내지 않는다.
         // 정적 import 로 둔다 — 동적 import 는 4배 CPU 에서 청크가 메인 스레드를 기다려 미리 요청이 페이지 렌더 무렵(2.9s)까지 밀렸다(실측).
         // 첫 번들이 약 6KB 커지는 대신 조회를 users/me 직후(약 1s 앞)로 당긴다. 주소 판정은 startInitialCalendarPrefetch 안에서 한다.
-        if (prefetchTenantId !== undefined) {
-          startInitialCalendarPrefetch(queryClient, { userId: userDetail.id, tenantId: prefetchTenantId });
-        }
+        // WP-3236: setUser 뒤(await 이어 받기)에서 보내면 사용자 상태가 일으킨 앱 셸 렌더가 먼저 돌아 요청이 약 0.5s 밀렸다 —
+        // 응답 처리 직후·상태 넣기 전에 보내고, 끝나길 최대 600ms 기다린 뒤 상태를 넣어 페이지 첫 마운트가 캐시 데이터와 함께 한 번에 그려지게 한다.
+        const tenantForPrefetch = prefetchTenantId;
+        await fetchUserWithRoles((detail) => {
+          if (ignore || tenantForPrefetch === undefined) return;
+          return startInitialCalendarPrefetch(queryClient, { userId: detail.id, tenantId: tenantForPrefetch });
+        });
+        if (ignore) return;
         // 테넌트 변경 리로드 후 다른 워크스페이스로 진입했으면 한 번 알린다.
         if (tenantChanged) toast.info(TENANT_SWITCHED_MESSAGE);
       } catch (e) {
