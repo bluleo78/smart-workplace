@@ -11,4 +11,10 @@ describe('buttonVariants destructive(WP-3186)', () => {
     expect(source).toContain('bg-destructive text-white')
     expect(source).not.toContain('destructive-foreground')
   })
+
+  it('오류 상태의 링도 알파를 낮추지 않는다(WP-3227)', () => {
+    // 오류 링 색은 초점 링 색을 덮으므로 알파가 있으면 초점 표시가 흐려진다
+    expect(source).toContain('aria-invalid:ring-destructive ')
+    expect(source).not.toMatch(/aria-invalid:ring-destructive\//)
+  })
 })

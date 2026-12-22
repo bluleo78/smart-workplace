@@ -211,7 +211,7 @@ export function AiDraftPanel({
         value={instruction}
         onChange={(e) => onInstructionChange(e.target.value)}
         placeholder="어떤 메일을 쓸까요? 예) 다음 주 회의를 목요일로 옮기자고 요청"
-        className={cn('min-h-[3.5rem] resize-none focus-visible:ring-offset-0', touch && 'text-[15px]')}
+        className={cn('min-h-[3.5rem] resize-none', touch && 'text-[15px]')}
         onKeyDown={(e) => {
           if (isImeComposing(e.nativeEvent)) return;
           if (e.key === 'Escape') {

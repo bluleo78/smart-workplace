@@ -25,6 +25,12 @@ describe("Button 초점 링 대비", () => {
     }
   })
 
+  it.each(variants)("%s 변형은 오류 상태의 링도 알파를 낮추지 않는다(WP-3227)", (variant) => {
+    // 오류(aria-invalid) 링 색은 초점 링 색을 덮으므로 여기에 알파가 있으면 초점 표시가 흐려진다
+    const invalidRings = tokens(variant).filter((c) => /aria-invalid:ring-/.test(c))
+    expect(invalidRings).toEqual(["aria-invalid:ring-destructive"])
+  })
+
   it("destructive 변형은 초점 링을 destructive 불투명 색으로 한 번만 지정한다", () => {
     const t = tokens("destructive")
     expect(t.filter((c) => c === "focus-visible:ring-destructive")).toHaveLength(1)

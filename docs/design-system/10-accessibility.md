@@ -42,12 +42,13 @@ UI primitive 는 shadcn/ui (new-york) 로 추가하며, 그 기반은 **Radix UI
 
 ## C. Focus Indicator (포커스 표시)
 
-- **현재(As-Is)**: Button 은 `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]`(WP-2759·WP-3186), 테두리가 있는 Input / Select / Checkbox / Radio 도 같은 원색 링 `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]` 를 쓴다(shadcn 기본값의 `ring-ring/50` 알파를 뺐다 — WP-3205).
+- **현재(As-Is)**: Button 은 `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]`(WP-2759·WP-3186), 테두리가 있는 Input / Textarea / Select / Checkbox / Radio 도 같은 원색 링 `focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px]` 를 쓴다(shadcn 기본값의 `ring-ring/50` 알파를 뺐다 — WP-3205).
   - Button 변형별 링: `default`(채운 기본 단추)는 위 링에 `focus-visible:ring-offset-2 ring-offset-background` 를 더해 배경색 2px 간격 바깥에 링을 그린다(채운 면과 링이 붙어 보이지 않게). `destructive` 는 같은 간격에 링 색만 `focus-visible:ring-destructive`(위험 색 원색)로 바꾼다. `outline`·`secondary`·`ghost`·`link` 는 기본 `ring-ring` 링을 간격 없이 그린다. web·admin 의 `ui/button.tsx` 는 링 클래스가 같다(destructive 의 글자·배경색은 앱마다 다르다 — 링만 맞춘다) — 변형의 링을 고칠 때 두 파일을 함께 맞춘다. 간격은 `ring-offset-background` 라 카드·팝오버처럼 배경과 다른 면 위에서는 간격이 페이지 배경색으로 보인다.
-  - `ring-offset-2` 를 쓰는 다른 곳: Dialog·Sheet 의 닫기(×) 단추(`focus:ring-2 focus:ring-ring focus:ring-offset-2`), web Textarea(`focus-visible:ring-2 ring-ring ring-offset-2`), 캘린더 색 고르기(PaletteSwatches — 초점 링과 선택 링 모두 `ring-2 ring-ring ring-offset-2`). 노트에는 더 넓은·좁은 간격도 있다(WikiEditor·WikiHtmlDocumentView 제목의 `ring-offset-4`, WikiBoxStylePanel 의 `ring-offset-1 ring-offset-popover`). 간격 링은 부모가 `overflow-hidden` 이면 잘리므로 이런 요소를 스크롤·잘림 영역 가장자리에 둘 때는 여백을 둔다.
+  - `ring-offset-2` 를 쓰는 다른 곳: Dialog·Sheet 의 닫기(×) 단추(`focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`), 캘린더 색 고르기(PaletteSwatches — 초점 링과 선택 링 모두 `ring-2 ring-ring ring-offset-2`). 노트에는 더 넓은·좁은 간격도 있다(WikiEditor·WikiHtmlDocumentView 제목의 `ring-offset-4`, WikiBoxStylePanel 의 `ring-offset-1 ring-offset-popover`). 간격 링은 부모가 `overflow-hidden` 이면 잘리므로 이런 요소를 스크롤·잘림 영역 가장자리에 둘 때는 여백을 둔다.
 - Ring 색상: `--ring: oklch(0.55 0.15 264)` (다크: `oklch(0.65 0.2 264)`) — 원색은 배경 대비 3:1 이상.
 - 전역 base 레이어에서 `* { outline-ring }` 로 outline 기본 색도 ring 토큰 원색을 따른다. 포커스 링·윤곽은 알파 없는 `ring-ring`/`outline-ring` 을 쓴다. 링 두께는 2~3px 다(3:1 은 focusRingTokens.test, 재발 방지는 outlineRingAlpha.test·focusRingAlpha.test — WP-3182·WP-3205).
 - 커스텀 인터랙티브 요소(예: `SortableHeader` 내부 버튼)도 `focus-visible:ring-2 focus-visible:ring-ring` 로 포커스 표시를 직접 부착한다.
+- 초점 표시는 `focus:` 가 아니라 `focus-visible:` 로 그린다 — 단추·링크는 마우스 클릭에 링이 없고, 글자를 넣는 칸은 브라우저가 클릭에도 `:focus-visible` 로 보아 링이 보인다(예외: 초점을 받을 때만 나타나는 본문 바로가기 링크, focusRingAlpha.test). Button 의 오류 상태(`aria-invalid`) 링은 초점 링 색을 덮으므로 여기에도 알파를 얹지 않는다(WP-3227).
 
 **권장(To-Be)**: shadcn 기본 포커스 스타일을 유지한다. `div`/`span` 에 `onClick` 을 다는 대신 `<button>`/Radix primitive 를 사용해 포커스 가능성과 포커스 링을 함께 얻는다. 부득이하게 비표준 요소를 클릭 가능하게 만들면 `tabIndex={0}` + 키보드 핸들러 + `focus-visible` 스타일을 함께 부여한다.
 

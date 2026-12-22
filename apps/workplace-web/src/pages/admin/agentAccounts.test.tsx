@@ -778,6 +778,18 @@ test('추가 — 로그인 정보를 직접 타이핑하면 칸이 그대로 남
   expect(within(dialog).queryByTestId('login-info-check')).not.toBeInTheDocument()
 })
 
+test('추가 — 로그인 정보 칸에 초점이 있어도 파일을 끄는 동안 강조가 보인다(WP-3227)', async () => {
+  const { user } = renderWritable()
+  const dialog = await openCreate(user)
+  await user.click(within(dialog).getByTestId('agent-account-kind-chatgpt'))
+  const area = within(dialog).getByTestId('login-info-text')
+  // 초점 테두리와 강조색이 같은 테마가 있어 테두리 색이 아니라 배경으로 확인한다
+  fireEvent.dragOver(area, { dataTransfer: { types: ['Files'] } })
+  expect(area).toHaveClass('bg-primary/5')
+  fireEvent.dragLeave(area)
+  expect(area).not.toHaveClass('bg-primary/5')
+})
+
 test('계정 추가·수정 창 설명과 로그인 정보 자리 표시는 합니다체다(WP-2952)', async () => {
   const { user } = renderWritable({ list: [createAccount({ id: 1, provider: 'chatgpt', label: 'ChatGPT 개발', accountEmail: 'dev@example.com' })] })
   await screen.findByTestId('agent-account-row-1')
