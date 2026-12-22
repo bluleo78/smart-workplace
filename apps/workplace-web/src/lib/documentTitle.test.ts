@@ -41,6 +41,12 @@ describe('routeTitleParts', () => {
     ['/board/recent', ['최근 글', '게시판']],
     ['/board/bookmarks', ['북마크', '게시판']],
     ['/board/new', ['게시판 만들기', '게시판']],
+    // 결재(WP-3194) — 함 이름이 앞, 문서·모르는 함은 앱 이름만(문서 제목은 화면이 덮는다).
+    ['/approval', ['결재']],
+    ['/approval/pending', ['결재 대기', '결재']],
+    ['/approval/my-drafts', ['임시 저장', '결재']],
+    ['/approval/nope', ['결재']],
+    ['/approval/documents/9', ['결재']],
     ['/settings/profile', ['프로필', '설정']],
     ['/settings/users/4', ['구성원', '설정']],
     ['/settings', ['설정']],

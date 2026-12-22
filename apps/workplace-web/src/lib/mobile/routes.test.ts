@@ -9,6 +9,8 @@ describe('isTabRoot', () => {
     '/contacts', '/apps',
     // 게시판(WP-3158) — 게시판 글 목록·최근 글·북마크가 목록 화면이다.
     '/board', '/board/7', '/board/recent', '/board/bookmarks', '/board/must-read',
+    // 결재(WP-3194) — 결재 앱 첫 화면과 각 함 목록이 목록 화면이다.
+    '/approval', '/approval/pending', '/approval/my-drafts',
   ])('%s 는 탭 루트', (p) => expect(isTabRoot(p)).toBe(true))
 
   it('/notifications 는 탭바에 고정됐을 때만 탭 루트(기본 구성에선 푸시 화면)', () => {
@@ -23,6 +25,7 @@ describe('isTabRoot', () => {
     '/drive/spaces/5', '/drive/attachments', '/wiki/spaces/1/pages/2',
     '/settings/profile', '/settings', '/profile', '/apps/tabs',
     '/board/new', '/board/7/settings', '/board/7/write', '/board/posts/5', '/board/posts/5/edit',
+    '/approval/documents/9',
   ])('%s 는 상세', (p) => expect(isTabRoot(p)).toBe(false))
 
   it('끝 슬래시를 무시한다', () => expect(isTabRoot('/chat/')).toBe(true))
@@ -68,6 +71,9 @@ describe('moduleRootFor', () => {
     ['/board/posts/5/edit', '/board/posts/5'],
     ['/board/posts/5', '/board'],
     ['/board/new', '/board'],
+    // 결재(WP-3194) — 문서는 모듈 루트로, 함 목록은 탭 루트라 자기 자신.
+    ['/approval/documents/9', '/approval'],
+    ['/approval/pending', '/approval'],
   ])('%s → %s', (p, root) => expect(moduleRootFor(p)).toBe(root))
 })
 

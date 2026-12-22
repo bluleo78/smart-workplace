@@ -43,8 +43,8 @@ describe('helpMetricRoute', () => {
 
 // 드리프트 가드 — App.tsx 에 숫자 id 가 아닌 `:param`(프로젝트 키·토큰 등) 라우트가 새로 생기면 PARAM_PREFIXES 에도 더하도록 실패시킨다.
 describe('helpMetricRoute route drift guard', () => {
-  /** 숫자·UUID id 자리로 보는 파라미터 이름(isIdLike 가 걷는다) — `:id`·`:xxxId`·`:number`. `:tab` 은 정해진 값이라 그대로 둔다. */
-  const ID_PARAM = /^(id|number|tab|\w+Id)$/
+  /** 숫자·UUID id 자리로 보는 파라미터 이름(isIdLike 가 걷는다) — `:id`·`:xxxId`·`:number`. `:tab`·`:box`(결재함 슬러그) 는 정해진 값이라 그대로 둔다. */
+  const ID_PARAM = /^(id|number|tab|box|\w+Id)$/
 
   it('covers every non-id route param of App.tsx with PARAM_PREFIXES', () => {
     const source = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')

@@ -2,7 +2,7 @@
 // 말 구분: 워크스페이스에서 쓸 수 있는지는 「사용 / 사용 중지」, Works 가 띄운 AI 를 돌리는 것은 「시작 / 종료 / 재시작」(WP-1513 일반 용어).
 // Works 가 실행하는 AI 는 「실행」 묶음(상태 알약·이슈·경과·실행 환경·CPU/메모리·쉴 때 적용·실행 전 확인), 외부 AI 는 마지막 접속과
 // 보고한 플러그인 버전(옛 버전이면 「업데이트 필요」, WP-1707)을 보인다.
-// 도움말 문맥(WP-1507): 섹션·스위치·묶음·확인 창에 매뉴얼 16장 agent.status 층의 data-help 를 글자 그대로 단다.
+// 도움말 문맥(WP-1507): 섹션·스위치·묶음·확인 창에 매뉴얼 17장 agent.status 층의 data-help 를 글자 그대로 단다.
 
 import { Check, Ellipsis, Info, Minus, MonitorPlay, Power, RotateCw, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useState } from 'react';

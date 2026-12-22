@@ -1,4 +1,4 @@
-// 설정 › 역할 상세·사용자 상세(RoleDetailPage·UserDetailPage) — 매뉴얼 15장 도움말 연결 테스트(WP-1508).
+// 설정 › 역할 상세·사용자 상세(RoleDetailPage·UserDetailPage) — 매뉴얼 16장 도움말 연결 테스트(WP-1508).
 // 칸·확인창이 맞는 도움말 절로 이어지는지, 화면 참고(AI)에 「설정 · 역할 상세/사용자 상세」와 매뉴얼 설명이 실리는지,
 // 응답 전(스켈레톤)에도 화면 이름이 실리는지를 본다. settingsGuideScreens.test.tsx 의 역할·사용자 부분에서 옮겼다.
 import { screen, waitFor } from '@testing-library/react'

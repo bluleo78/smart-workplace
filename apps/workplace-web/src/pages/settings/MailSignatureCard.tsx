@@ -26,7 +26,7 @@ export function MailSignatureCard() {
   const signature = useMailSignature();
 
   return (
-    // 도움말 문맥(WP-1506) — 매뉴얼 13장 「메일 서명을 만든다」 절과 짝. 값은 글자 그대로 둔다(manual:check 가 소스에서 본다).
+    // 도움말 문맥(WP-1506) — 매뉴얼 14장 「메일 서명을 만든다」 절과 짝. 값은 글자 그대로 둔다(manual:check 가 소스에서 본다).
     <div data-help="mail-signature">
       <SettingsSection title="서명" data-testid="mail-signature-card">
         {signature.isPending ? (

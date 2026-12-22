@@ -515,7 +515,7 @@ test('runChatCalendarOnly stops with nothing written on an already-filled or uns
   }
 });
 
-// ── 05~17장 앱 장면 보강(WP-1197) ────────────────────────────────────────────
+// ── 05~18장 앱 장면 보강(WP-1197) ────────────────────────────────────────────
 
 test('makePdf builds a PDF whose startxref points at the xref table', () => {
   const pdf = makePdf(['Beta test schedule', 'Week 1 (internal)']);

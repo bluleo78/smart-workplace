@@ -53,6 +53,9 @@ const BOARD_LIST = /^\/board\/(?:\d+|recent|bookmarks|must-read)$/
 // 게시판 하위 화면의 뒤로가기 대상(WP-3158) — 쓰기·설정은 그 게시판, 글 고치기는 그 글.
 const BOARD_SUB = /^(\/board\/(?:\d+|posts\/\d+))\/(?:write|settings|edit)$/
 
+// 결재의 목록 화면(WP-3194) — /approval 은 결재 대기로 넘어가므로 각 함(/approval/:슬러그)이 탭 루트다. 문서(documents/:id)는 상세.
+const APPROVAL_BOX = /^\/approval\/(?!documents$)[^/]+$/
+
 /**
  * 탭바를 표시할 탭 루트 경로인가.
  * slots: 사용자 탭바 구성 — 알림(/notifications)은 탭바에 고정됐을 때만 탭 루트다(아니면 🔔 로 여는 푸시 화면:
@@ -62,7 +65,7 @@ export function isTabRoot(pathname: string, slots: readonly MobileTabId[] = DEFA
   const p = norm(pathname)
   if (p === MOBILE_TABS.notifications.path) return slots.includes('notifications')
   if (EXACT_ROOTS.has(p)) return true
-  return /^\/mail\/[^/]+$/.test(p) || WIKI_SPACE_LIST.test(p) || BOARD_LIST.test(p)
+  return /^\/mail\/[^/]+$/.test(p) || WIKI_SPACE_LIST.test(p) || BOARD_LIST.test(p) || APPROVAL_BOX.test(p)
 }
 
 /** 경로가 속한 모듈의 루트(뒤로가기 대상). 비탭루트 모듈 목록(/settings)은 진입점(/apps). 매칭 없으면 홈. */

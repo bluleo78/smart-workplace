@@ -82,7 +82,7 @@ export function MailComposeModeCard() {
   };
 
   return (
-    // 도움말 문맥: 매뉴얼 13장 「작성 방식」 절(help=mail-compose-mode)과 짝 — manual:check 가 소스에서 글자 그대로 짝을 본다.
+    // 도움말 문맥: 매뉴얼 14장 「작성 방식」 절(help=mail-compose-mode)과 짝 — manual:check 가 소스에서 글자 그대로 짝을 본다.
     <SettingsSection
       data-help="mail-compose-mode"
       title="작성 방식"

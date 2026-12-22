@@ -42,7 +42,7 @@ helm --kube-context iacloud-prod-public install deploy-factory-board deploy/helm
 
 ## 2. 배포 담당 AI 를 만든다
 
-사용자 매뉴얼 16장(에이전트)의 화면 순서다.
+사용자 매뉴얼 17장(에이전트)의 화면 순서다.
 
 1. **설정** → **에이전트** 에서 새 에이전트를 만든다(예: 「AI 배포 관리자」, `deploy@iacloud.kr`).
 2. 상세 **실행** 에서 실행 방식 **Claude Code (배포)** 를 고른다. 이 방식은 dind 를 두지 않는다. CPU·메모리를 적게 쓰고, 대기열 라벨 기본값이 없어 담당자 없는 개발 이슈를 가져가지 않는다.
