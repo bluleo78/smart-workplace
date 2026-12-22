@@ -79,6 +79,29 @@ describe('runWikiMinutes', () => {
     expect(collectSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('항목이 모두 모양이 틀리면 한 번 더 요청하고 그래도면 invalid_minutes 로 실패한다', async () => {
+    const broken = JSON.stringify({ items: [item([3], { section: '결정' }), item([4], { refs: ['가'] }), '글'] });
+    reply(broken);
+    reply(JSON.stringify({ items: [item([4])] }));
+    await expect(runWikiMinutes(extractInput(), deps)).resolves.toEqual({ items: [item([4])] });
+
+    reply(broken);
+    reply(broken);
+    await expect(runWikiMinutes(extractInput(), deps)).rejects.toThrow('invalid_minutes');
+    expect(collectSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('글이 빈 자리표시 항목뿐이면 다시 묻지 않고 빈 목록이다', async () => {
+    reply(JSON.stringify({ items: [{ section: 'agenda', text: '', refs: [] }] }));
+    await expect(runWikiMinutes(extractInput(), deps)).resolves.toEqual({ items: [] });
+    expect(collectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('근거 번호를 글자로 줘도 받는다', async () => {
+    reply(JSON.stringify({ items: [item([], { refs: ['3'] })] }));
+    await expect(runWikiMinutes(extractInput(), deps)).resolves.toEqual({ items: [item([3])] });
+  });
+
   it('정상적인 빈 목록은 그대로 빈 목록이다', async () => {
     reply('{"items":[]}');
     await expect(runWikiMinutes(extractInput(), deps)).resolves.toEqual({ items: [] });

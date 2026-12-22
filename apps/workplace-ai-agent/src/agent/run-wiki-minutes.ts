@@ -65,23 +65,40 @@ function utteranceLine(u: MinutesUtterance): string {
   return `[${u.n}] ${speaker}: ${text}`;
 }
 
-/** 모델 출력에서 항목을 꺼낸다. 컨테이너(`{items:[…]}` 또는 배열)를 못 찾으면 null, 모양이 틀린 항목은 버린다. */
+/**
+ * 모델 출력에서 항목을 꺼낸다. 컨테이너(`{items:[…]}` 또는 배열)를 못 찾으면 null, 모양이 틀린 항목은 버린다. 내용이 있는 항목이 모두 모양이
+ * 틀렸으면 null — 빈 목록으로 돌리면 「기록할 내용 없음」 으로 잘못 끝난다. 빈 목록이거나 글이 빈 자리표시 항목뿐이면 빈 목록이다(잡담뿐인 한
+ * 부분 때문에 긴 회의 전체가 실패하지 않게).
+ */
 function parseItems(text: string): MinutesItem[] | null {
   const obj = firstJsonObject(text, PARSE_LIMIT);
   const raw = obj && Array.isArray(obj.items) ? obj.items : firstJsonArray(text, PARSE_LIMIT);
   if (!raw) return null;
   const items: MinutesItem[] = [];
+  let malformed = false; // 내용은 있는데 모양이 틀린 항목이 있었는지
   for (const r of raw) {
-    if (r === null || typeof r !== 'object') continue;
+    if (r === null) continue;
+    if (typeof r !== 'object') {
+      malformed = true;
+      continue;
+    }
     const o = r as Record<string, unknown>;
     const section = MINUTES_SECTIONS.find((s) => s === o.section);
     const itemText = typeof o.text === 'string' ? o.text.trim() : '';
-    if (!section || !itemText) continue;
+    if (!itemText && (o.text == null || typeof o.text === 'string')) continue;
     const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
-    const refs = Array.isArray(o.refs) ? o.refs.filter((n): n is number => Number.isInteger(n)) : [];
+    // 번호를 글자로 준 근거("3")도 받는다.
+    const given: unknown[] = Array.isArray(o.refs) ? o.refs : [];
+    const refs = given
+      .map((n) => (typeof n === 'string' && /^\d+$/.test(n.trim()) ? Number(n) : n))
+      .filter((n): n is number => Number.isInteger(n));
+    if (!section || !itemText || !Array.isArray(o.refs) || (given.length > 0 && refs.length === 0)) {
+      malformed = true;
+      continue;
+    }
     items.push({ section, text: itemText, owner: str(o.owner), due: str(o.due), refs });
   }
-  return items;
+  return malformed && items.length === 0 ? null : items;
 }
 
 /**
@@ -113,7 +130,7 @@ export async function runWikiMinutes(i: WikiMinutesInput, deps: RunAgentDeps): P
   const title = escapeMinutesText(i.title).replace(/\s*\n\s*/g, ' ');
   const userMessage = `<title>${title}</title>\n\n<notes>\n${escapeMinutesText(i.notes)}\n</notes>\n\n${material}`;
 
-  // JSON 이 아니면 한 번 더 요청한다. 그래도 아니면 실패 — 빈 목록으로 얼버무리지 않는다.
+  // JSON 이 아니거나 항목의 모양이 모두 틀리면 한 번 더 요청한다. 그래도 아니면 실패 — 빈 목록으로 얼버무리지 않는다.
   for (let attempt = 0; attempt < 2; attempt++) {
     const text = await runText(system, userMessage, i, deps, 'wiki-minutes');
     const parsed = parseItems(text);

@@ -212,14 +212,19 @@ class MinutesJobRepository {
         .map(JSONB::data);
   }
 
-  /** 노트에서 되돌리기가 돌고 있는지 — 본문에 넣은(APPLIED) 작업에 살아 있는 선점이 있으면 거꾸로 넣기 중이다(DB 시계). */
+  /**
+   * 노트에서 되돌리기가 돌고 있는지 — 본문에 넣은(APPLIED) 작업에 살아 있는 선점이 있으면 거꾸로 넣기 중이다(DB 시계). UNDONE 도 본다 — 먼저 끝난
+   * 되돌리기가 상태를 적었어도 겹쳐 돌던 되돌리기가 아직 병합 중일 수 있다.
+   */
   boolean undoInProgress(long pageId) {
     return dsl.fetchExists(
         WIKI_MINUTES_JOB,
         WIKI_MINUTES_JOB
             .PAGE_ID
             .eq(pageId)
-            .and(WIKI_MINUTES_JOB.STATUS.eq(MinutesStatus.APPLIED.name()))
+            .and(
+                WIKI_MINUTES_JOB.STATUS.in(
+                    MinutesStatus.APPLIED.name(), MinutesStatus.UNDONE.name()))
             .and(WIKI_MINUTES_JOB.LEASE_UNTIL.ge(DSL.currentOffsetDateTime())));
   }
 
@@ -330,7 +335,7 @@ class MinutesJobRepository {
   /**
    * 되돌리기를 시작한다 — 본문에 넣은(APPLIED) 작업이고 다른 되돌리기가 돌고 있지 않을 때만 선점을 건다. 두 번 눌러도 거꾸로 넣기는 한 번만 돈다.
    *
-   * @return 잡은 선점 시각(되돌린 상태를 적을 때 내 선점인지 본다). 못 잡았으면 빈 값
+   * @return 잡은 선점 시각(내 선점만 놓을 때 쓴다). 못 잡았으면 빈 값
    */
   Optional<OffsetDateTime> claimUndo(long jobId, Duration lease) {
     return dsl.update(WIKI_MINUTES_JOB)
@@ -344,17 +349,20 @@ class MinutesJobRepository {
   }
 
   /**
-   * 되돌렸다 — 내 되돌리기 선점(APPLIED·선점 시각 그대로)일 때만 적는다. 거꾸로 넣기가 선점보다 오래 걸려 다른 되돌리기가 잡았으면 그쪽이 적는다.
+   * 되돌렸다 — 본문에서 뺀 것이 확인된 뒤에만 부른다. 선점은 보지 않는다: 거꾸로 넣기가 선점보다 오래 걸려 다른 되돌리기가 잡았어도 본문은 이미 되돌려졌다. 그
+   * 되돌리기의 선점은 남겨, 끝날 때까지 새 작업이 시작되지 않게 한다({@link #undoInProgress}).
    *
    * @return 적었으면 true
    */
   boolean markUndone(long jobId, OffsetDateTime mine) {
     return dsl.update(WIKI_MINUTES_JOB)
             .set(WIKI_MINUTES_JOB.STATUS, MinutesStatus.UNDONE.name())
-            .setNull(WIKI_MINUTES_JOB.LEASE_UNTIL)
+            // 내 선점이면 비우고, 다른 되돌리기의 선점이면 그대로 둔다(nullif).
+            .set(
+                WIKI_MINUTES_JOB.LEASE_UNTIL,
+                DSL.nullif(WIKI_MINUTES_JOB.LEASE_UNTIL, DSL.val(mine)))
             .where(WIKI_MINUTES_JOB.ID.eq(jobId))
             .and(WIKI_MINUTES_JOB.STATUS.eq(MinutesStatus.APPLIED.name()))
-            .and(WIKI_MINUTES_JOB.LEASE_UNTIL.eq(mine))
             .execute()
         == 1;
   }
@@ -364,7 +372,6 @@ class MinutesJobRepository {
     dsl.update(WIKI_MINUTES_JOB)
         .setNull(WIKI_MINUTES_JOB.LEASE_UNTIL)
         .where(WIKI_MINUTES_JOB.ID.eq(jobId))
-        .and(WIKI_MINUTES_JOB.STATUS.eq(MinutesStatus.APPLIED.name()))
         .and(WIKI_MINUTES_JOB.LEASE_UNTIL.eq(mine))
         .execute();
   }
@@ -389,7 +396,7 @@ class MinutesJobRepository {
         .setNull(WIKI_MINUTES_JOB.ITEMS)
         .where(WIKI_MINUTES_JOB.FINISHED_AT.lt(fromNow(age.negated())))
         .and(WIKI_MINUTES_JOB.STATUS.notIn(ACTIVE))
-        .and(WIKI_MINUTES_JOB.LEASE_UNTIL.isNull())
+        .and(unleased())
         .and(
             WIKI_MINUTES_JOB
                 .BASE_BODY

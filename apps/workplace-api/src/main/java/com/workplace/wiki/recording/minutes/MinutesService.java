@@ -14,6 +14,9 @@ import com.workplace.global.outbound.ProviderLimitSignal;
 import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.wiki.dto.WikiPageDetail;
+import com.workplace.wiki.exception.CollabBodyRejectedException;
+import com.workplace.wiki.exception.CollabMergeFailedException;
+import com.workplace.wiki.exception.CollabRequestRejectedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
 import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.exception.WikiForbiddenException;
@@ -244,9 +247,11 @@ public class MinutesService {
   /**
    * 본문에 넣은 회의록을 되돌린다 — 누른 사람만, 넣은 지 7일 안에. 기준본 = 우리가 만들어 보낸 본문, 새 본문 = 만들 때 읽은 본문으로 거꾸로 병합해 그사이 동료가
    * 쓴 글은 남긴다. 빈 노트에 쓴 회의록이면 새 본문이 비므로 빈 본문을 허용한다.
+   *
+   * <p>병합은 됐는데 응답을 잃었을 수 있다(읽기 시간 초과 등) — 오류로 끝내기 전에 본문을 보고, 이미 되돌려졌으면 되돌린 것으로 마친다.
    */
   public MinutesState undo(long callerId, long pageId, long jobId) {
-    Claim c =
+    Undoing c =
         tx.execute(
             st -> {
               // 노트 권한을 먼저 본다 — 권한이 없으면 작업 행을 읽지도 잠그지도 않는다.
@@ -268,23 +273,70 @@ public class MinutesService {
               OffsetDateTime lease =
                   jobs.claimUndo(jobId, UNDO_LEASE)
                       .orElseThrow(RecordingException::minutesUndoBusy);
-              return new Claim(j, MinutesStatus.APPLIED, lease);
+              return new Undoing(j, lease, bodyOf(pageId));
             });
     Job job = c.job();
     try {
       pageService.applyFromBase(callerId, pageId, job.newBody(), job.baseBody(), true);
     } catch (RuntimeException e) {
-      tx.executeWithoutResult(st -> jobs.releaseUndo(jobId, c.lease()));
-      throw e;
+      // 병합이 거절된 실패(충돌·잠김·권한)는 본문을 바꾸지 않았다 — 직전 본문과 견주면 그새 동료가 항목을 지운 것을 되돌린 것으로 잘못 본다.
+      // 그때는 본문이 넣기 전과 똑같을 때만 되돌린 것이다.
+      String before = rejected(e) ? null : c.before();
+      MinutesState done =
+          tx.execute(
+              st -> {
+                if (MinutesBody.reverted(job.baseBody(), job.newBody(), before, bodyOf(pageId))
+                    && finishUndo(c, callerId)) {
+                  log.info(
+                      "되돌리기가 오류로 끝났지만 본문은 이미 되돌려져 있어 되돌린 것으로 마칩니다 id={} cause={}",
+                      jobId,
+                      e.getClass().getSimpleName());
+                  return stateInTx(callerId, pageId);
+                }
+                jobs.releaseUndo(jobId, c.lease());
+                return null;
+              });
+      if (done == null) {
+        throw e;
+      }
+      return done;
     }
     return tx.execute(
         st -> {
-          // 내 선점일 때만 되돌렸다고 적는다 — 선점이 끝나 다른 되돌리기가 잡았으면 그쪽이 적는다.
-          if (jobs.markUndone(jobId, c.lease())) {
-            changed(pageId, callerId);
-          }
+          finishUndo(c, callerId);
           return stateInTx(callerId, pageId);
         });
+  }
+
+  /** 되돌리기 한 번 — 잡은 작업, 내 선점의 표식, 되돌리기 직전 본문(응답을 잃었을 때 견준다). */
+  private record Undoing(Job job, OffsetDateTime lease, String before) {}
+
+  /** 본문을 바꾸지 않고 거절된 것이 분명한 실패인지 — 그 밖(동기화 서버 무응답·알 수 없는 오류)은 병합됐는지 모른다. */
+  private static boolean rejected(RuntimeException e) {
+    return e instanceof WikiConflictException
+        || e instanceof WikiPageEditLockedException
+        || e instanceof WikiForbiddenException
+        || e instanceof WikiPageNotFoundException
+        || e instanceof WikiPageKindMismatchException
+        || e instanceof CollabBodyRejectedException
+        || e instanceof CollabRequestRejectedException
+        || e instanceof CollabMergeFailedException;
+  }
+
+  /**
+   * 본문에서 뺀 작업을 UNDONE 으로 적고 알린다(쓰기 트랜잭션 안). 선점이 끝나 다른 되돌리기가 잡았어도 적는다 — 본문은 이미 되돌려졌고, APPLIED 로 두면
+   * 되돌리기가 다시 열린다. 다른 되돌리기가 먼저 적었으면 내 선점만 놓는다.
+   *
+   * @return 이 작업이 UNDONE 이면 true. 노트가 지워져 작업이 없으면 false
+   */
+  private boolean finishUndo(Undoing c, long callerId) {
+    Job job = c.job();
+    if (jobs.markUndone(job.id(), c.lease())) {
+      changed(job.pageId(), callerId);
+      return true;
+    }
+    jobs.releaseUndo(job.id(), c.lease());
+    return jobs.lock(job.id()).filter(now -> now.status() == MinutesStatus.UNDONE).isPresent();
   }
 
   /** 끝난 지 7일이 지난 작업의 본문·항목을 비운다(테넌트 트랜잭션 안에서). 비운 행 수. */
