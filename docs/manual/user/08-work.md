@@ -24,7 +24,7 @@ routes: [/projects, /projects/:key, /projects/:key/issues, /projects/:key/overvi
 
 ## 프로젝트를 고른다
 
-레일의 **작업 관리** 를 누르고 사이드바의 **전체 보기** 를 누르면 내가 속한 프로젝트가 모두 보입니다.
+레일의 **작업 관리** 를 누르면 처음에는 첫 화면이, 그 뒤로는 마지막으로 보던 곳이 열립니다. 사이드바의 **전체 보기** 를 누르면 내가 속한 프로젝트가 모두 보입니다.
 
 ![프로젝트 목록](shots/user/work-1.png){marks=nav@br,create,row!inside}
 

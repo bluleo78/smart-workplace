@@ -4,16 +4,20 @@
 // e2e/pages/app-rail.spec.ts · workspace-switcher.spec.ts · whats-new.spec.ts · inbox.spec.ts 에서 옮겼다(하단 알림·내 계정 아이콘 호버 툴팁 포함 — WP-2419).
 // 그 spec 들에는 실제 기하(@layout)·긴 조직명 호버 툴팁·포커스(@input)·새로고침 유지(@platform)·화면 배선(@wiring)·여러 화면 흐름(@flow)만 남는다.
 // App 전체(renderPage) 대신 레일만 AppLayout 과 같은 Provider(AI 어시스턴트·인박스)로 감싸 renderScreen 으로 띄운다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import type { ReactNode } from 'react'
+import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { AppRail } from '@/components/layout/AppRail'
 import { RAIL_FOCUS_RING } from '@/components/layout/appRailModules'
 import { InboxProvider } from '@/components/layout/InboxContext'
+import { readAppLastLocation, writeAppLastLocation } from '@/lib/appLastLocation'
 import { WHATS_NEW_STORAGE_KEY } from '@/lib/releaseNotes'
+import { DriveIndexRedirect } from '@/pages/drive/DriveIndexRedirect'
+import { MailInboxPage } from '@/pages/mail/MailInboxPage'
 import { controlIntersection } from '@/test/kits/layout'
 import { renderScreen } from '@/test/renderScreen'
 import type { Membership } from '@/types/auth'
@@ -59,19 +63,24 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 type Options = Counts & {
+  /** 시작 주소 — 기본은 홈('/'). */
+  path?: string
+  /** 레일 옆에 함께 그릴 본문(라우트) — 첫 화면 리다이렉트까지 볼 때(WP-3153). */
+  children?: ReactNode
   handlers?: RequestHandler[]
   activeTenant?: Membership | null
   selectTenant?: (m: Membership) => Promise<void>
 }
 
-/** 홈('/')에서 레일을 띄운다. 기본 로그인 사용자는 활성 테넌트가 없다(E2E 기본 fixture 와 같음 — 스위처 미렌더). */
-function renderRail({ handlers = [], activeTenant = null, selectTenant, ...counts }: Options = {}) {
+/** path(기본 홈 '/')에서 레일을 띄운다. 기본 로그인 사용자는 활성 테넌트가 없다(E2E 기본 fixture 와 같음 — 스위처 미렌더). */
+function renderRail({ path = '/', children, handlers = [], activeTenant = null, selectTenant, ...counts }: Options = {}) {
   return renderScreen(
     <Shell>
       <AppRail />
+      {children}
     </Shell>,
     {
-      path: '/',
+      path,
       handlers: [...handlers, ...railHandlers(counts)],
       auth: { activeTenant, ...(selectTenant ? { selectTenant } : {}) },
     },
@@ -695,5 +704,202 @@ describe('알림 인박스', () => {
     const items = screen.getAllByTestId('inbox-item')
     expect(items[20]).toHaveTextContent('WP-100')
     expect(items[24]).toHaveTextContent('WP-96')
+  })
+})
+
+// ─── 마지막 위치 복원(WP-3153) ───
+
+describe('마지막 위치 복원(WP-3153)', () => {
+  // renderRail 기본은 활성 테넌트가 없다 — 사용자 1·워크스페이스 없음이 주인이다.
+  const OWNER = { userId: 1, tenantId: null }
+
+  /** 확인 요청 응답 — 프로젝트·채널·메일 계정·드라이브 공간·폴더 경로. */
+  function checkHandlers(projectStatus = 200) {
+    return [
+      http.get('/api/v1/projects/:key', ({ params }) =>
+        projectStatus === 200
+          ? HttpResponse.json({ id: 1, key: params.key, name: '워크플레이스' })
+          : HttpResponse.json({ message: 'x' }, { status: projectStatus }),
+      ),
+      http.get('/api/v1/messaging/channels/:id', ({ params }) => HttpResponse.json(createChannel({ id: Number(params.id) }))),
+      http.get('/api/v1/mail/accounts', () => HttpResponse.json([{ id: 3, email: 'a@b.c' }])),
+      http.get('/api/v1/drive/spaces/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: '공간' })),
+      http.get('/api/v1/drive/folders/:id/path', () => HttpResponse.json([])),
+    ]
+  }
+
+  test.each([
+    ['작업 관리', 'work', '/mail/3', '/projects/WP/timeline'],
+    ['대화', 'chat', '/mail/3', '/chat/channels/12'],
+    ['메일', 'mail', '/projects/WP', '/mail/3?box=5'],
+    ['드라이브', 'drive', '/mail/3', '/drive/spaces/5?folderId=88'],
+  ] as const)('다른 앱에서 「%s」를 누르면 기록한 곳(%s)으로 간다', async (name, app, from, saved) => {
+    writeAppLastLocation(app, OWNER, saved)
+    const { user, location } = renderRail({ path: from, handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: new RegExp(`^${name}`) }))
+    await waitFor(() => expect(location()).toBe(saved))
+  })
+
+  test('작업 관리 안(/me/tasks/assigned)에서 「작업 관리」는 기록과 상관없이 전체 보기(/projects)로 간다', async () => {
+    writeAppLastLocation('work', OWNER, '/projects/WP')
+    const { user, location } = renderRail({ path: '/me/tasks/assigned', handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: '작업 관리' }))
+    await waitFor(() => expect(location()).toBe('/projects'))
+  })
+
+  test('대화 안(/chat/channels/12)에서 「대화」는 /chat 으로 간다', async () => {
+    const { user, location } = renderRail({ path: '/chat/channels/12', handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: /^대화/ }))
+    await waitFor(() => expect(location()).toBe('/chat'))
+  })
+
+  test('기록이 없으면 링크 주소(/drive)로 간다', async () => {
+    const { user, location } = renderRail({ path: '/mail/3', handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: '드라이브' }))
+    await waitFor(() => expect(location()).toBe('/drive'))
+  })
+
+  test('기록한 프로젝트가 404 면 /projects 로 가고 기록을 지운다', async () => {
+    writeAppLastLocation('work', OWNER, '/projects/WP/timeline')
+    const { user, location } = renderRail({ path: '/mail/3', handlers: checkHandlers(404) })
+    await user.click(await screen.findByRole('link', { name: '작업 관리' }))
+    await waitFor(() => expect(location()).toBe('/projects'))
+    // 첫 화면 도착 뒤 기록 효과가 돌 틈을 준 다음 본다 — 덮어쓰기를 거짓 통과로 놓치지 않게.
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(readAppLastLocation('work', OWNER)).toBeNull()
+  })
+
+  test('확인이 500 으로 실패하면 /projects 로 가고 기록은 남는다', async () => {
+    writeAppLastLocation('work', OWNER, '/projects/WP/timeline')
+    const { user, location } = renderRail({ path: '/mail/3', handlers: checkHandlers(500) })
+    await user.click(await screen.findByRole('link', { name: '작업 관리' }))
+    await waitFor(() => expect(location()).toBe('/projects'))
+    // 첫 화면 도착 뒤 기록 효과가 돌 틈을 준 다음 본다 — 덮어쓰기를 거짓 통과로 놓치지 않게.
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(readAppLastLocation('work', OWNER)).toBe('/projects/WP/timeline')
+  })
+
+  test('확인이 3초 안에 끝나지 않으면 오류로 보고 /projects 로 가며 기록은 남는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      writeAppLastLocation('work', OWNER, '/projects/WP')
+      const { user, location } = renderRail({
+        path: '/mail/3',
+        // 응답이 오지 않는 확인 — 멈춘 네트워크.
+        handlers: [http.get('/api/v1/projects/:key', () => new Promise<never>(() => {}))],
+      })
+      await user.click(await screen.findByRole('link', { name: '작업 관리' }))
+      expect(location()).toBe('/mail/3')
+      await act(async () => {
+        vi.advanceTimersByTime(3100)
+      })
+      await waitFor(() => expect(location()).toBe('/projects'))
+      await act(() => new Promise((r) => setTimeout(r, 0)))
+      expect(readAppLastLocation('work', OWNER)).toBe('/projects/WP')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 드라이브 첫 화면(/drive)은 개인 공간으로 replace 리다이렉트한다 — 그 이동도 「기록하지 않음」 표식을 이어 받아야 기록이 남는다.
+  test('드라이브 확인이 500 이면 첫 화면 리다이렉트(개인 공간)까지 가도 기록은 남는다', async () => {
+    writeAppLastLocation('drive', OWNER, '/drive/spaces/5')
+    const { user, location } = renderRail({
+      path: '/mail/3',
+      handlers: [
+        http.get('/api/v1/drive/spaces', () => HttpResponse.json([{ id: 1, name: '내 공간', type: 'PERSONAL' }])),
+        http.get('/api/v1/drive/spaces/:id', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+      ],
+      children: (
+        <Routes>
+          <Route path="/drive" element={<DriveIndexRedirect />} />
+          <Route path="*" element={null} />
+        </Routes>
+      ),
+    })
+    await user.click(await screen.findByRole('link', { name: '드라이브' }))
+    await waitFor(() => expect(location()).toBe('/drive/spaces/1'))
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(readAppLastLocation('drive', OWNER)).toBe('/drive/spaces/5')
+  })
+
+  // 메일 첫 화면(/mail)은 첫 계정으로 replace 리다이렉트한다 — 그 이동도 기록을 덮지 않아야 한다.
+  test('메일 확인이 500 이면 첫 계정 리다이렉트까지 가도 기록은 남는다', async () => {
+    writeAppLastLocation('mail', OWNER, '/mail/3?box=5')
+    let mailAccountCalls = 0
+    const { user, location } = renderRail({
+      path: '/projects/WP',
+      handlers: [
+        // 확인(첫 호출)만 500 으로 실패하고, 첫 화면이 다시 부르는 조회는 성공해 첫 계정으로 리다이렉트한다.
+        http.get('/api/v1/mail/accounts', () =>
+          ++mailAccountCalls === 1 ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json([{ id: 3, email: 'a@b.c' }]),
+        ),
+      ],
+      children: (
+        <Routes>
+          <Route path="/mail" element={<MailInboxPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+      ),
+    })
+    await user.click(await screen.findByRole('link', { name: /^메일/ }))
+    await waitFor(() => expect(location()).toBe('/mail/3'))
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(readAppLastLocation('mail', OWNER)).toBe('/mail/3?box=5')
+  })
+
+  test('A 확인이 늦는 동안 B 를 누르면 A 응답이 와도 B 의 기록한 곳으로 간다', async () => {
+    writeAppLastLocation('work', OWNER, '/projects/WP/timeline')
+    writeAppLastLocation('drive', OWNER, '/drive/spaces/5?folderId=88')
+    let releaseA: () => void = () => {}
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const { user, location } = renderRail({
+      path: '/mail/3',
+      handlers: [
+        // 작업 관리(A) 확인만 늦게 응답한다.
+        http.get('/api/v1/projects/:key', async ({ params }) => {
+          await gateA
+          return HttpResponse.json({ id: 1, key: params.key, name: '워크플레이스' })
+        }),
+        http.get('/api/v1/drive/spaces/:id', ({ params }) => HttpResponse.json({ id: Number(params.id), name: '공간' })),
+        http.get('/api/v1/drive/folders/:id/path', () => HttpResponse.json([])),
+      ],
+    })
+    await user.click(await screen.findByRole('link', { name: '작업 관리' }))
+    await user.click(await screen.findByRole('link', { name: '드라이브' }))
+    await waitFor(() => expect(location()).toBe('/drive/spaces/5?folderId=88'))
+    releaseA()
+    await act(() => new Promise((r) => setTimeout(r, 20)))
+    expect(location()).toBe('/drive/spaces/5?folderId=88')
+  })
+
+  test('같은 사용자라도 다른 워크스페이스의 기록은 쓰지 않는다', async () => {
+    writeAppLastLocation('drive', { userId: 1, tenantId: 1 }, '/drive/spaces/5')
+    const { user, location } = renderRail({ path: '/mail/3', activeTenant: TENANT_B, handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: '드라이브' }))
+    await waitFor(() => expect(location()).toBe('/drive'))
+  })
+
+  test('다른 사용자의 기록은 쓰지 않는다', async () => {
+    writeAppLastLocation('drive', { userId: 2, tenantId: null }, '/drive/spaces/5')
+    const { user, location } = renderRail({ path: '/mail/3', handlers: checkHandlers() })
+    await user.click(await screen.findByRole('link', { name: '드라이브' }))
+    await waitFor(() => expect(location()).toBe('/drive'))
+  })
+
+  test('Ctrl 클릭은 가로채지 않는다(새 탭 열기 유지)', async () => {
+    writeAppLastLocation('work', OWNER, '/projects/WP/timeline')
+    renderRail({ path: '/mail/3', handlers: checkHandlers() })
+    const link = await screen.findByRole('link', { name: '작업 관리' })
+    // fireEvent.click 은 preventDefault 되지 않았을 때 true 를 돌려준다.
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true)
+  })
+
+  test('이슈 상세(/projects/WP/issues/12)에 있으면 작업 관리 기록은 프로젝트(/projects/WP)다', async () => {
+    renderRail({ path: '/projects/WP/issues/12', handlers: checkHandlers() })
+    await screen.findByTestId('app-rail')
+    await waitFor(() => expect(readAppLastLocation('work', OWNER)).toBe('/projects/WP'))
   })
 })

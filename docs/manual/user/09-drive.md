@@ -24,7 +24,7 @@ routes: [/drive/recent, /drive/spaces/:spaceId, /drive/attachments, /drive/starr
 
 ## 드라이브 화면을 둘러본다
 
-레일의 **드라이브** 를 누르면 **내 드라이브** 가 열립니다. 아래는 사이드바에서 팀 공간 「모바일 주문 앱」 을 연 모습입니다.
+레일의 **드라이브** 를 누르면 처음에는 **내 드라이브** 가, 그 뒤로는 마지막으로 보던 곳이 열립니다. 아래는 사이드바에서 팀 공간 「모바일 주문 앱」 을 연 모습입니다.
 
 ![드라이브 — 팀 공간](shots/user/drive-1.png){marks=spaces!inside,actions@bl,row@bl,attachments@r}
 
