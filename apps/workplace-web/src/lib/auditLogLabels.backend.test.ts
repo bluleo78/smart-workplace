@@ -25,6 +25,9 @@ const EXPECTED_UNRESOLVED: string[] = [
   // 노트 공유 감사(WikiShareAudit.log) — 액션은 다른 파일(WikiShareService·WikiShareAccessRequestService)이 이 클래스의 상수
   // (WIKI_SHARE_CREATED/UPDATED/PEOPLE_CHANGED/REGENERATED/REVOKED/ACCESS_DENIED/POLICY_CHANGED)로 넘긴다. 전부 라벨이 있다.
   'com/workplace/wiki/service/WikiShareAudit.java: action actionType',
+  // 회의 녹음 감사(RecordingAudit.log, WP-3232) — 액션은 RecordingService·RecordingUploadService·RecordingPlaybackService 가
+  // 상수(WIKI_RECORDING_UPLOAD/DOWNLOAD/DELETE)로 넘긴다. 전부 라벨이 있다.
+  'com/workplace/wiki/recording/service/RecordingAudit.java: action action',
 ];
 
 /** 디렉터리를 재귀로 돌며 .java 파일 경로를 모은다. */

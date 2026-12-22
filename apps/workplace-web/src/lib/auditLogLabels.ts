@@ -88,6 +88,10 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'WIKI_SHARE_POLICY_CHANGED', label: '노트 외부 공유 설정 변경' },
   // WP-2271: 노트 팀 스페이스 이름 바꾸기(WikiSpaceAudit).
   { value: 'WIKI_SPACE_RENAMED', label: '노트 스페이스 이름 변경' },
+  // WP-3232: 노트 회의 녹음 올리기 완료(RecordingUploadService)·내려받기 주소 발급(RecordingPlaybackService)·삭제(RecordingService) — 재생은 감사하지 않는다.
+  { value: 'WIKI_RECORDING_UPLOAD', label: '노트 녹음 올리기' },
+  { value: 'WIKI_RECORDING_DOWNLOAD', label: '노트 녹음 내려받기' },
+  { value: 'WIKI_RECORDING_DELETE', label: '노트 녹음 삭제' },
   // WP-1560: 라벨이 빠져 영문 코드로 보이던 액션 — 메일 연결·이슈 가져오기/변환·임시 업로드 링크·AI 실행/계정/저장소/위치/작업 화면·관계 유형.
   { value: 'MAIL_OAUTH_STATE_MISMATCH', label: '메일 연결 인증 상태 불일치' },
   // WP-1685: Claude 앱 커넥터 등 OAuth 앱 연결(OAuthAudit) — 새 연결·끊기(직접·비밀번호 변경)·refresh/code 재사용 감지(연결 토큰 전체 폐기).
@@ -163,6 +167,7 @@ export const AUDIT_RESOURCES = [
   { value: 'workspace_assistant', label: '공용 비서' },
   { value: 'wiki', label: '노트' },
   { value: 'wiki_space', label: '노트 스페이스' },
+  { value: 'wiki_recording', label: '노트 녹음' },
   { value: 'project_status', label: '프로젝트 상태' },
   // WP-1560: 라벨이 빠져 있던 리소스.
   { value: 'issue', label: '이슈' },

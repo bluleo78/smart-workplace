@@ -15,7 +15,6 @@ import com.workplace.wiki.recording.dto.RecordingStatus;
 import com.workplace.wiki.recording.dto.RecordingUploadResponse;
 import com.workplace.wiki.recording.dto.StartRecordingRequest;
 import com.workplace.wiki.recording.exception.RecordingException;
-import com.workplace.wiki.recording.repository.RecordingPolicyRepository;
 import com.workplace.wiki.recording.repository.RecordingRow;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository.ExpiredUpload;
@@ -26,8 +25,8 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -54,8 +53,11 @@ public class RecordingUploadService {
   /** 버려진 올리기 만료의 하한. */
   private static final Duration MIN_UPLOAD_EXPIRY = Duration.ofHours(1);
 
+  /** 감사 action — 녹음 올리기 완료. 메타는 크기·MIME 만(파일 이름은 남기지 않는다). */
+  public static final String AUDIT_UPLOAD = "WIKI_RECORDING_UPLOAD";
+
   private final WikiRecordingRepository recordings;
-  private final RecordingPolicyRepository policies;
+  private final RecordingService views;
   private final RecordingAccess access;
   private final RecordingFileStorage files;
   private final StorageQuotaGuard quota;
@@ -63,6 +65,7 @@ public class RecordingUploadService {
   private final WikiPageRepository pages;
   private final ApplicationEventPublisher publisher;
   private final TransactionTemplate tx;
+  private final RecordingAudit audit;
 
   private final long maxBytes;
   private final int maxPerPage;
@@ -76,7 +79,7 @@ public class RecordingUploadService {
 
   public RecordingUploadService(
       WikiRecordingRepository recordings,
-      RecordingPolicyRepository policies,
+      RecordingService views,
       RecordingAccess access,
       RecordingFileStorage files,
       StorageQuotaGuard quota,
@@ -84,6 +87,7 @@ public class RecordingUploadService {
       WikiPageRepository pages,
       ApplicationEventPublisher publisher,
       PlatformTransactionManager txManager,
+      RecordingAudit audit,
       @Value("${workplace.wiki.recording.max-bytes:1073741824}") long maxBytes,
       @Value("${workplace.wiki.recording.max-per-page:20}") int maxPerPage,
       @Value("${workplace.wiki.recording.upload.chunk-size:8MB}") String chunkSize,
@@ -94,7 +98,7 @@ public class RecordingUploadService {
           "workplace.wiki.recording.upload.expiry 는 1시간 이상이어야 합니다: " + uploadExpiry);
     }
     this.recordings = recordings;
-    this.policies = policies;
+    this.views = views;
     this.access = access;
     this.files = files;
     this.quota = quota;
@@ -102,6 +106,7 @@ public class RecordingUploadService {
     this.pages = pages;
     this.publisher = publisher;
     this.tx = new TransactionTemplate(txManager);
+    this.audit = audit;
     this.maxBytes = maxBytes;
     this.maxPerPage = maxPerPage;
     this.chunkSize = DataSize.parse(chunkSize).toBytes();
@@ -247,7 +252,7 @@ public class RecordingUploadService {
     RecordingRow row = recordings.lock(recordingId).orElseThrow(() -> notFound(recordingId));
     long spaceId = requireUploader(callerId, row);
     if (row.status() != RecordingStatus.UPLOADING) {
-      return new Completion(toResponse(row), null);
+      return new Completion(views.toResponse(row), null);
     }
     access.requireUsable();
     if (row.receivedBytes() != row.totalBytes()) {
@@ -272,10 +277,21 @@ public class RecordingUploadService {
     quota.assertWithinQuotaLocked(row.totalBytes());
     long fileId = files.store(callerId, row.fileName(), mime, part);
     recordings.markConverting(recordingId, fileId);
+    auditUpload(callerId, recordingId, row.totalBytes(), mime);
     notifier.recordingChanged(ResourceChangedEvent.OP_UPDATED, spaceId, row.pageId(), callerId);
     // 커밋되면 다음 주기를 기다리지 않고 바로 변환을 시작한다.
     publisher.publishEvent(new RecordingAdvanceRequested(row.tenantId(), recordingId));
-    return new Completion(toResponse(recordings.find(recordingId).orElseThrow()), null);
+    return new Completion(views.toResponse(recordings.find(recordingId).orElseThrow()), null);
+  }
+
+  /** 올리기 완료 감사 1건 — 완료 트랜잭션 안에서 남긴다. 설명·메타에 파일 이름은 넣지 않는다(id·크기·MIME 만). */
+  private void auditUpload(long callerId, long recordingId, long size, String mimeType) {
+    audit.log(
+        callerId,
+        AUDIT_UPLOAD,
+        recordingId,
+        "노트 녹음 올리기 #" + recordingId,
+        Map.<String, Object>of("size", size, "mimeType", mimeType));
   }
 
   /** 잠근 행 아래에서 다시 확인하고 임시 파일의 받은 위치에 조각을 붙인다. */
@@ -339,24 +355,6 @@ public class RecordingUploadService {
     if (offset != row.receivedBytes()) {
       throw RecordingException.offsetMismatch(row.receivedBytes());
     }
-  }
-
-  private RecordingResponse toResponse(RecordingRow row) {
-    Integer retentionDays = policies.find(TenantContext.get()).retentionDays();
-    OffsetDateTime from = row.readyAt() != null ? row.readyAt() : row.createdAt();
-    return new RecordingResponse(
-        row.id(),
-        row.startedAt(),
-        row.startedAtConfirmed(),
-        row.durationMs(),
-        row.status(),
-        row.failedStage(),
-        row.errorCode(),
-        row.diarized(),
-        recordings.findSpeakers(row.id()),
-        row.audioDeletedAt(),
-        retentionDays == null ? null : from.plusDays(retentionDays),
-        row.canRetry());
   }
 
   /** 없는 녹음은 볼 수 없는 노트와 같은 404 로 답한다 — 문구 차이로 존재 여부가 드러나지 않게. */

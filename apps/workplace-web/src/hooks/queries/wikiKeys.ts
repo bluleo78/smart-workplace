@@ -27,6 +27,10 @@ export const wikiKeys = {
   backlinks: (pageId: number) => ['wiki', 'backlinks', pageId] as const,
   // 노트의 회의 녹음(WP-3231) — page(id) 접두가 아니다(녹음 상태가 바뀔 때 본문까지 다시 받지 않게).
   recordings: (pageId: number) => ['wiki', 'recordings', pageId] as const,
+  // 녹음 전문(WP-3232) — recordings(pageId) 의 하위라 목록 무효화에 함께 걸린다.
+  utterances: (pageId: number, id: number) => ['wiki', 'recordings', pageId, 'utterances', id] as const,
+  // 워크스페이스 녹음 정책(WP-3232) — 설정 › 앱 설정 › 노트.
+  recordingPolicy: () => ['wiki', 'recordingPolicy'] as const,
   // 버전 기록(WP-282). 한 판 키는 목록 키의 접두가 아니다 — 복원 뒤 목록만 무효화할 때 바뀌지 않는 판 본문 캐시까지 다시 받지 않게.
   revisions: (pageId: number) => ['wiki', 'revisions', pageId] as const,
   revision: (pageId: number, version: number) => ['wiki', 'revision', pageId, version] as const,

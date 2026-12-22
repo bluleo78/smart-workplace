@@ -38,9 +38,10 @@ public record RecordingRow(
   private static final Set<String> PERMANENT_ERRORS =
       Set.of("NOT_AUDIO", "TOO_LARGE", "TOO_LONG", "AUDIO_REJECTED", "AUDIO_MISSING");
 
-  /** 실패한 녹음을 「다시 시도」할 수 있는지. */
+  /** 실패한 녹음을 「다시 시도」할 수 있는지 — 소리가 이미 지워졌으면 다시 해도 409 라서 내지 않는다. */
   public boolean canRetry() {
     return status == RecordingStatus.FAILED
+        && audioDeletedAt == null
         && (errorCode == null || !PERMANENT_ERRORS.contains(errorCode));
   }
 }

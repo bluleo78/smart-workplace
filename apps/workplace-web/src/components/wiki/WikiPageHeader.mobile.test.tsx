@@ -1,5 +1,5 @@
 // 휴대폰 노트 머리 「AI 작성」 표지(WP-1483) — 좁은 폭에서 제목을 밀지 않게 칩에는 짧은 글만, 이름·시각이 붙은 전체 문구는 title·스크린리더 글로.
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +19,7 @@ vi.mock('@/components/mobile/DetailAiButton', () => ({ DetailAiButton: () => nul
 function renderMobileHeader(
   aiLabel: string | null,
   syncStatus: SyncStatus = 'live',
-  lock: { editLocked?: boolean; onEditLockChange?: (next: boolean) => void } = {},
+  lock: { editLocked?: boolean; onEditLockChange?: (next: boolean) => void; onUploadRecording?: () => void } = {},
 ) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
   server.use(...wikiStarHandlers)
@@ -39,6 +39,7 @@ function renderMobileHeader(
         onViewSource={() => {}}
         editLocked={lock.editLocked}
         onEditLockChange={lock.onEditLockChange}
+        onUploadRecording={lock.onUploadRecording}
       />
     </MobileDetailCtx.Provider>,
   )
@@ -106,5 +107,17 @@ describe('WikiPageHeader 휴대폰 「수정 잠금」', () => {
     expect(screen.getByTestId('wiki-page-edit-lock-badge')).toHaveTextContent('잠김')
     await userEvent.click(screen.getByRole('button', { name: '페이지 메뉴' }))
     expect(screen.getByRole('menuitemcheckbox', { name: '수정 잠금' })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+// 회의 녹음(WP-3232) — 휴대폰은 헤더 「녹음」 단추 대신 ⋯ 메뉴 안 항목.
+describe('WikiPageHeader 휴대폰 「녹음」', () => {
+  it('휴대폰에서는 더보기 메뉴 안에 파일 올리기가 있다', async () => {
+    const onUpload = vi.fn()
+    renderMobileHeader(null, 'live', { onUploadRecording: onUpload })
+    expect(screen.queryByRole('button', { name: '녹음' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '페이지 메뉴' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /파일 올리기/ }))
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1))
   })
 })

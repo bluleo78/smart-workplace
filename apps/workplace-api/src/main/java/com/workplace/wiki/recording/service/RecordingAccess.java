@@ -56,9 +56,14 @@ public class RecordingAccess {
 
   /** 워크스페이스에서 켜져 있고 엔진이 있어야 한다. 아니면 409 RECORDING_DISABLED. */
   public void requireUsable() {
-    if (!engineAvailable || !policies.find(TenantContext.get()).enabled()) {
+    if (!isUsable()) {
       throw RecordingException.disabled();
     }
+  }
+
+  /** 새 녹음을 올릴 수 있는 상태인지 — 켜져 있고 엔진이 있다. {@link #requireUsable} 의 예외 없는 판. */
+  public boolean isUsable() {
+    return engineAvailable && policies.find(TenantContext.get()).enabled();
   }
 
   private long require(long callerId, long pageId, String minRole) {

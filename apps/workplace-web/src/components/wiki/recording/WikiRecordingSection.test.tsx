@@ -1,0 +1,536 @@
+// 노트 녹음 칸 화면 테스트(WP-3232) — 상태 문구·권한 분기·재생(주소 만료 다시 받기 포함)·전문 이어 받기·화자 이름·삭제·openAt.
+// <audio> 의 재생은 jsdom 이 못 하므로 play/pause 를 스파이로 막고 currentTime·src 대입으로 판정한다.
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { createRef } from 'react'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { controlIntersection } from '@/test/kits/layout'
+import { renderScreen } from '@/test/renderScreen'
+import type { Recording, Utterance } from '@/types/wikiRecording'
+
+import { type RecordingSectionHandle, WikiRecordingSection } from './WikiRecordingSection'
+
+// 이 브라우저의 올리기 진행 — 테스트가 값을 바꿔 끼운다(배열 참조는 테스트 안에서 고정).
+let mockUploads: {
+  pageId: number
+  recordingId: number | null
+  percent: number
+}[] = []
+vi.mock('@/lib/wikiRecordingUpload', async (orig) => ({
+  ...(await orig<typeof import('@/lib/wikiRecordingUpload')>()),
+  useRecordingUploads: () => mockUploads,
+}))
+
+const PAGE = 7
+const API = '/api/v1/wiki'
+
+const rec = (id: number, over: Partial<Recording> = {}): Recording => ({
+  id,
+  startedAt: new Date(2026, 11, 22, 14, 0).toISOString(),
+  startedAtConfirmed: false,
+  durationMs: 3490000,
+  status: 'READY',
+  failedStage: null,
+  errorCode: null,
+  diarized: false,
+  speakers: [],
+  audioDeletedAt: null,
+  audioExpiresAt: null,
+  canRetry: false,
+  utteranceCount: 3,
+  ...over,
+})
+const utt = (seq: number, startMs: number, speakerNo: number | null, text: string, endMs = startMs + 5000): Utterance => ({
+  seq,
+  startMs,
+  endMs,
+  speakerNo,
+  text,
+})
+
+/** 목록 핸들러 — items 를 함수로 받아 쓰기 뒤 재조회에 바뀐 값을 줄 수 있게 한다. */
+const listHandler = (items: () => Recording[]) =>
+  http.get(`${API}/pages/${PAGE}/recordings`, () => HttpResponse.json({ usable: true, items: items() }))
+
+function playbackHandler() {
+  const calls: number[] = []
+  const h = http.post(`${API}/recordings/:id/playback-url`, ({ params }) => {
+    calls.push(Number(params.id))
+    return HttpResponse.json({
+      url: `/api/v1/public/wiki/recordings/play/token${calls.length}`,
+      expiresAt: '2026-12-23T00:00:00Z',
+    })
+  })
+  return { h, calls }
+}
+
+const row = (id: number) => within(screen.getByTestId(`recording-row-${id}`))
+const findRow = async (id: number) => within(await screen.findByTestId(`recording-row-${id}`))
+const audioEl = () => document.querySelector('audio') as HTMLAudioElement
+
+beforeEach(() => {
+  mockUploads = []
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+})
+afterEach(() => vi.restoreAllMocks())
+
+describe('WikiRecordingSection', () => {
+  test('녹음이 없으면 칸이 없다', async () => {
+    renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [listHandler(() => [])],
+    })
+    await waitFor(() => expect(document.querySelector('audio')).not.toBeNull())
+    expect(screen.queryByRole('heading', { name: '녹음' })).toBeNull()
+  })
+
+  test('보기 권한에는 올리기·삭제가 없다', async () => {
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit={false} />, {
+      handlers: [listHandler(() => [rec(1, { diarized: true }), rec(2, { status: 'FAILED', canRetry: true })])],
+    })
+    await screen.findByRole('heading', { name: '녹음' })
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '소리 내려받기' })).toBeInTheDocument()
+    for (const name of ['삭제', '시각 고치기', '화자 이름', '다시 변환']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
+    expect(screen.queryByRole('button', { name: /다시 시도/ })).toBeNull()
+    expect(screen.getByText('변환 실패')).toBeInTheDocument()
+  })
+
+  test('상태마다 문구가 보인다', async () => {
+    renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [
+          rec(1, { status: 'UPLOADING', utteranceCount: 0 }),
+          rec(2, { status: 'CONVERTING', utteranceCount: 0 }),
+          rec(3, { status: 'FAILED', canRetry: true, utteranceCount: 0 }),
+          rec(4, { status: 'FAILED', canRetry: false, utteranceCount: 0 }),
+          rec(5, { utteranceCount: 0 }),
+          rec(6, { audioDeletedAt: '2026-12-01T00:00:00Z' }),
+          rec(7),
+        ]),
+      ],
+    })
+    await screen.findByText('올리는 중')
+    for (const text of ['변환 중', '변환 실패 · 다시 시도', '변환 실패', '음성 없음', '소리 보관 기간 만료'])
+      expect(screen.getByText(text)).toBeInTheDocument()
+    expect(row(4).queryByRole('button', { name: /다시 시도/ })).toBeNull()
+    for (const id of [1, 2, 3]) {
+      expect(row(id).queryByRole('button', { name: '재생' })).toBeNull()
+      expect(row(id).queryByRole('button', { name: '전문' })).toBeNull()
+    }
+    expect(row(5).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    expect(row(5).queryByRole('button', { name: '전문' })).toBeNull()
+    expect(row(7).getByRole('button', { name: '전문' })).toBeInTheDocument()
+  })
+
+  test('다시 시도를 누르면 retry 를 부른다', async () => {
+    let retries = 0
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(3, { status: 'FAILED', canRetry: true })]),
+        http.post(`${API}/recordings/3/retry`, () => {
+          retries++
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: /다시 시도/ }))
+    await waitFor(() => expect(retries).toBe(1))
+  })
+
+  test('··· 메뉴에 소리 삭제 예정일을 보인다', async () => {
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [listHandler(() => [rec(1, { audioExpiresAt: '2027-03-22T05:00:00Z' }), rec(2)])],
+    })
+    await screen.findByTestId('recording-row-1')
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    expect(await screen.findByText('3월 22일 소리 삭제')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByText('3월 22일 소리 삭제')).toBeNull())
+    await user.click(row(2).getByRole('button', { name: '녹음 메뉴' }))
+    await screen.findByRole('menuitem', { name: '삭제' })
+    expect(screen.queryByText(/소리 삭제$/)).toBeNull()
+  })
+
+  test('소리가 지워진 줄은 재생이 없고 전문은 열린다', async () => {
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1, { audioDeletedAt: '2026-12-01T00:00:00Z' })]),
+        http.get(`${API}/recordings/1/utterances`, () =>
+          HttpResponse.json({
+            items: [utt(1, 1122000, null, '배포는 금요일에 합니다')],
+            next: null,
+          }),
+        ),
+      ],
+    })
+    await screen.findByText('소리 보관 기간 만료')
+    expect(row(1).queryByRole('button', { name: '재생' })).toBeNull()
+    await user.click(row(1).getByRole('button', { name: '전문' }))
+    expect(await screen.findByText('배포는 금요일에 합니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '18:42' })).toBeNull()
+    expect(screen.getByText('18:42')).toBeInTheDocument()
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await screen.findByRole('menuitem', { name: '삭제' })
+    for (const name of ['소리 내려받기', '다시 변환']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
+  })
+
+  test('시각을 누르면 그 자리부터 재생한다', async () => {
+    const pb = playbackHandler()
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1)]),
+        pb.h,
+        http.get(`${API}/recordings/1/utterances`, () =>
+          HttpResponse.json({
+            items: [utt(1, 1122000, null, '안건 확인')],
+            next: null,
+          }),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    await user.click(await screen.findByRole('button', { name: '18:42' }))
+    await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+    expect(pb.calls).toEqual([1])
+    expect(audioEl().currentTime).toBe(1122)
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled()
+  })
+
+  test('재생 주소가 만료되면 다시 받아 듣던 자리에서 잇는다', async () => {
+    const pb = playbackHandler()
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, { handlers: [listHandler(() => [rec(1)]), pb.h] })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+    await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+    audioEl().currentTime = 300
+    fireEvent.error(audioEl())
+    await waitFor(() => expect(pb.calls).toHaveLength(2))
+    await waitFor(() => expect(audioEl().src).toContain('/play/token2'))
+    expect(audioEl().currentTime).toBe(300)
+    // 바로 또 실패하면 더 받지 않고 멈춘다.
+    fireEvent.error(audioEl())
+    await new Promise((r) => setTimeout(r, 100))
+    expect(pb.calls).toHaveLength(2)
+    expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+  })
+
+  test('소리가 이미 지워졌다는 409 면 목록을 다시 받는다', async () => {
+    let lists = 0
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        http.get(`${API}/pages/${PAGE}/recordings`, () => {
+          lists++
+          return HttpResponse.json({ usable: true, items: [rec(1)] })
+        }),
+        http.post(`${API}/recordings/1/playback-url`, () =>
+          HttpResponse.json(
+            {
+              message: '소리가 지워졌습니다',
+              errors: { code: 'RECORDING_AUDIO_DELETED' },
+            },
+            { status: 409 },
+          ),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+    await waitFor(() => expect(lists).toBe(2))
+    expect(audioEl().src).toBe('')
+  })
+
+  test('시각 고치기는 고른 시각을 ISO 로 PATCH 한다', async () => {
+    const bodies: unknown[] = []
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1)]),
+        http.patch(`${API}/recordings/1`, async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json(rec(1))
+        }),
+      ],
+    })
+    await screen.findByTestId('recording-row-1')
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '시각 고치기' }))
+    fireEvent.change(await screen.findByLabelText('녹음 시작 시각'), {
+      target: { value: '2026-12-22T09:05' },
+    })
+    await user.click(screen.getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(bodies).toEqual([{ startedAt: new Date(2026, 11, 22, 9, 5).toISOString() }]))
+  })
+
+  test('음성 없음 줄에도 다시 변환이 있고, 올리는 중 줄에는 삭제가 없다', async () => {
+    mockUploads = [{ pageId: PAGE, recordingId: 2, percent: 10 }]
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [listHandler(() => [rec(1, { utteranceCount: 0 }), rec(2, { status: 'UPLOADING', utteranceCount: 0 })])],
+    })
+    await screen.findByTestId('recording-row-1')
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '다시 변환' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '다시 변환' })).toBeNull())
+    // 올리는 중 줄은 편집 항목이 없어 메뉴 단추 자체가 없다(「올리기 취소」 가 대신한다).
+    expect(row(2).queryByRole('button', { name: '녹음 메뉴' })).toBeNull()
+    expect(row(2).getByRole('button', { name: '올리기 취소' })).toBeInTheDocument()
+  })
+
+  test('다른 녹음을 재생하면 앞의 것이 멈춘다', async () => {
+    const pb = playbackHandler()
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, { handlers: [listHandler(() => [rec(1), rec(2)]), pb.h] })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+    await (await findRow(1)).findByRole('button', { name: '일시 정지' })
+    await user.click(row(2).getByRole('button', { name: '재생' }))
+    await (await findRow(2)).findByRole('button', { name: '일시 정지' })
+    expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    expect(document.querySelectorAll('audio')).toHaveLength(1)
+  })
+
+  test('재생 중인 녹음을 다시 변환하면 재생이 멈춘다', async () => {
+    const pb = playbackHandler()
+    let status: Recording['status'] = 'READY'
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1, { status })]),
+        pb.h,
+        http.post(`${API}/recordings/1/retry`, () => {
+          status = 'CONVERTING'
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+    await (await findRow(1)).findByRole('button', { name: '일시 정지' })
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+    pause.mockClear()
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '다시 변환' }))
+    await waitFor(() => expect(pause).toHaveBeenCalled())
+    await waitFor(() => expect(row(1).queryByRole('button', { name: '일시 정지' })).toBeNull())
+  })
+
+  test('화자 이름을 바꾸면 그 화자의 모든 줄이 바뀐다', async () => {
+    let renamed = false
+    const bodies: unknown[] = []
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [
+          rec(1, {
+            diarized: true,
+            speakers: renamed ? [{ no: 1, name: '김민수', userId: null }] : [],
+          }),
+        ]),
+        http.get(`${API}/recordings/1/utterances`, () =>
+          HttpResponse.json({
+            items: [utt(1, 0, 1, '하나'), utt(2, 6000, 1, '둘'), utt(3, 12000, 1, '셋')],
+            next: null,
+          }),
+        ),
+        http.put(`${API}/recordings/1/speakers/1`, async ({ request }) => {
+          bodies.push(await request.json())
+          renamed = true
+          return HttpResponse.json(rec(1))
+        }),
+        http.get('/api/v1/members', () =>
+          HttpResponse.json({
+            content: [],
+            totalElements: 0,
+            totalPages: 0,
+            number: 0,
+            size: 20,
+          }),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    await user.click((await screen.findAllByRole('button', { name: '화자 1' }))[0])
+    const input = await screen.findByRole('textbox', { name: '화자 이름' })
+    await user.clear(input)
+    await user.type(input, '김민수')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(bodies).toEqual([{ name: '김민수' }]))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '김민수' })).toHaveLength(3))
+  })
+
+  test('구성원을 고르면 PUT 본문에 userId 가 실린다', async () => {
+    const bodies: unknown[] = []
+    const member = {
+      userId: 42,
+      username: 'minsu',
+      name: '김민수',
+      email: null,
+      title: null,
+      kind: 'HUMAN',
+      active: true,
+      membershipRole: null,
+      membershipStatus: null,
+    }
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1, { diarized: true })]),
+        http.get(`${API}/recordings/1/utterances`, () => HttpResponse.json({ items: [utt(1, 0, 1, '하나')], next: null })),
+        http.put(`${API}/recordings/1/speakers/1`, async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json(rec(1))
+        }),
+        http.get('/api/v1/members', () =>
+          HttpResponse.json({
+            content: [member],
+            totalElements: 1,
+            totalPages: 1,
+            number: 0,
+            size: 20,
+          }),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    await user.click(await screen.findByRole('button', { name: '화자 1' }))
+    await user.click(await screen.findByRole('button', { name: '구성원에서 고르기' }))
+    await user.click(await screen.findByTestId('member-search-row-42'))
+    expect(await screen.findByRole('textbox', { name: '화자 이름' })).toHaveValue('김민수')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(bodies).toEqual([{ name: '김민수', userId: 42 }]))
+  })
+
+  test('이름 없는 화자는 화자 N 으로 보인다', async () => {
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit={false} />, {
+      handlers: [
+        listHandler(() => [rec(1, { diarized: true, speakers: [] })]),
+        http.get(`${API}/recordings/1/utterances`, () =>
+          HttpResponse.json({
+            items: [utt(1, 0, 2, '안녕하세요')],
+            next: null,
+          }),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    expect(await screen.findByText('화자 2')).toBeInTheDocument()
+  })
+
+  test('diarized=false 면 화자 칸이 없다', async () => {
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1, { diarized: false })]),
+        http.get(`${API}/recordings/1/utterances`, () =>
+          HttpResponse.json({
+            items: [utt(1, 0, 1, '안녕하세요')],
+            next: null,
+          }),
+        ),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    await screen.findByText('안녕하세요')
+    expect(screen.queryByText('화자 1')).toBeNull()
+  })
+
+  test('전문은 끝까지 스크롤하면 이어서 불러온다', async () => {
+    const io = controlIntersection()
+    const afters: (string | null)[] = []
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1)]),
+        http.get(`${API}/recordings/1/utterances`, ({ request }) => {
+          const after = new URL(request.url).searchParams.get('after')
+          afters.push(after)
+          return HttpResponse.json(
+            after == null
+              ? {
+                  items: [utt(1, 0, null, '첫 줄'), utt(200, 6000, null, '둘째 줄')],
+                  next: 200,
+                }
+              : { items: [utt(201, 12000, null, '셋째 줄')], next: null },
+          )
+        }),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
+    await screen.findByText('둘째 줄')
+    await waitFor(() => io.set(() => true))
+    await screen.findByText('셋째 줄')
+    expect(afters).toEqual([null, '200'])
+    expect(screen.getByText('첫 줄')).toBeInTheDocument()
+    io.set(() => true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(afters).toHaveLength(2)
+  })
+
+  test('이 브라우저가 올리는 중이면 퍼센트를 보인다', async () => {
+    mockUploads = [{ pageId: PAGE, recordingId: 5, percent: 42 }]
+    renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [listHandler(() => [rec(5, { status: 'UPLOADING' }), rec(6, { status: 'UPLOADING' })])],
+    })
+    expect(await (await findRow(5)).findByText('올리는 중 42%')).toBeInTheDocument()
+    expect(row(6).getByText('올리는 중')).toBeInTheDocument()
+    // 이 브라우저가 쥔 5번만 취소할 수 있다 — 다른 편집자가 올리는 6번에는 없다.
+    expect(row(5).getByRole('button', { name: '올리기 취소' })).toBeInTheDocument()
+    expect(row(6).queryByRole('button', { name: '올리기 취소' })).toBeNull()
+  })
+
+  test('삭제는 확인 뒤 DELETE 한다', async () => {
+    let deletes = 0
+    const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} canEdit />, {
+      handlers: [
+        listHandler(() => [rec(1)]),
+        http.delete(`${API}/recordings/1`, () => {
+          deletes++
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await screen.findByTestId('recording-row-1')
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '삭제' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(deletes).toBe(0)
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '삭제' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: '삭제',
+      }),
+    )
+    await waitFor(() => expect(deletes).toBe(1))
+  })
+
+  describe('openAt', () => {
+    function renderWithHandle(handlers: Parameters<typeof renderScreen>[1]) {
+      const handle = createRef<RecordingSectionHandle>()
+      const view = renderScreen(<WikiRecordingSection ref={handle} pageId={PAGE} canEdit />, handlers)
+      return { handle, ...view }
+    }
+
+    test('소리가 있으면 재생한다', async () => {
+      const pb = playbackHandler()
+      const { handle } = renderWithHandle({
+        handlers: [listHandler(() => [rec(1)]), pb.h],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1122000)
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(audioEl().currentTime).toBe(1122)
+    })
+
+    test('소리가 없으면 전문의 그 자리를 연다', async () => {
+      const { handle } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1, { audioDeletedAt: '2026-12-01T00:00:00Z' })]),
+          http.get(`${API}/recordings/1/utterances`, () =>
+            HttpResponse.json({
+              items: [utt(1, 0, null, '앞 줄', 1000000), utt(2, 1122000, null, '그 자리', 1130000)],
+              next: null,
+            }),
+          ),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1122000)
+      const line = (await screen.findByText('그 자리')).closest('li')
+      expect(line).toHaveAttribute('aria-current', 'true')
+    })
+  })
+})

@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -119,6 +120,53 @@ public class WikiRecordingRepository {
             r ->
                 new Utterance(
                     r.getSeq(), r.getStartMs(), r.getEndMs(), r.getSpeakerNo(), r.getText()));
+  }
+
+  /** 녹음별 발화 줄 수 — 한 번의 GROUP BY 로 센다(줄마다 묻지 않는다). 발화가 없는 녹음은 맵에 없다. */
+  public Map<Long, Integer> countUtterances(Collection<Long> recordingIds) {
+    if (recordingIds.isEmpty()) {
+      return Map.of();
+    }
+    return dsl.select(WIKI_RECORDING_UTTERANCE.RECORDING_ID, DSL.count())
+        .from(WIKI_RECORDING_UTTERANCE)
+        .where(WIKI_RECORDING_UTTERANCE.RECORDING_ID.in(recordingIds))
+        .groupBy(WIKI_RECORDING_UTTERANCE.RECORDING_ID)
+        .fetchMap(r -> r.value1(), r -> r.value2());
+  }
+
+  /** 녹음 시작 시각을 사람이 고친 값으로 바꾸고 확인된 것으로 표시한다. */
+  public void confirmStartedAt(long recordingId, OffsetDateTime startedAt) {
+    dsl.update(WIKI_RECORDING)
+        .set(WIKI_RECORDING.STARTED_AT, startedAt)
+        .set(WIKI_RECORDING.STARTED_AT_CONFIRMED, true)
+        .set(WIKI_RECORDING.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(WIKI_RECORDING.ID.eq(recordingId))
+        .execute();
+  }
+
+  /** 전문에 그 화자 번호의 발화가 있는지. */
+  public boolean hasSpeaker(long recordingId, int speakerNo) {
+    return dsl.fetchExists(
+        WIKI_RECORDING_UTTERANCE,
+        WIKI_RECORDING_UTTERANCE
+            .RECORDING_ID
+            .eq(recordingId)
+            .and(WIKI_RECORDING_UTTERANCE.SPEAKER_NO.eq(speakerNo)));
+  }
+
+  /** 화자 이름을 넣거나, 이미 있으면 이름·구성원을 덮어쓴다. */
+  public void upsertSpeaker(long recordingId, int no, String name, Long userId) {
+    // tenant_id 는 넣지 않는다 — GUC 기본값으로 채워진다.
+    dsl.insertInto(WIKI_RECORDING_SPEAKER)
+        .set(WIKI_RECORDING_SPEAKER.RECORDING_ID, recordingId)
+        .set(WIKI_RECORDING_SPEAKER.SPEAKER_NO, no)
+        .set(WIKI_RECORDING_SPEAKER.NAME, name)
+        .set(WIKI_RECORDING_SPEAKER.USER_ID, userId)
+        .onConflict(WIKI_RECORDING_SPEAKER.RECORDING_ID, WIKI_RECORDING_SPEAKER.SPEAKER_NO)
+        .doUpdate()
+        .set(WIKI_RECORDING_SPEAKER.NAME, name)
+        .set(WIKI_RECORDING_SPEAKER.USER_ID, userId)
+        .execute();
   }
 
   /** 페이지의 녹음 수 — 상태와 상관없이 모두 센다. */
@@ -414,6 +462,55 @@ public class WikiRecordingRepository {
         .set(WIKI_RECORDING.UPDATED_AT, DSL.currentOffsetDateTime());
   }
 
+  /** 지금 선점이 살아 있는지(DB 시계) — 변환·전사 중인 녹음의 파일을 지우지 않으려고 본다. */
+  public boolean isLeased(long recordingId) {
+    return dsl.fetchExists(
+        WIKI_RECORDING,
+        WIKI_RECORDING
+            .ID
+            .eq(recordingId)
+            .and(WIKI_RECORDING.LEASE_UNTIL.gt(DSL.currentOffsetDateTime())));
+  }
+
+  /** 소리를 지웠다고 표시한다 — 전문·화자는 그대로 남는다. */
+  public void markAudioDeleted(long recordingId) {
+    dsl.update(WIKI_RECORDING)
+        .set(WIKI_RECORDING.AUDIO_DELETED_AT, DSL.currentOffsetDateTime())
+        .set(WIKI_RECORDING.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(WIKI_RECORDING.ID.eq(recordingId))
+        .execute();
+  }
+
+  /** 소리 보관 기간이 지난 녹음 id — 오래된 id 순으로 limit 개까지. 선점 중인 것도 들어 있다(지우는 쪽이 잠근 뒤 거른다). */
+  public List<Long> findAudioExpired(int retentionDays, int limit) {
+    return dsl.select(WIKI_RECORDING.ID)
+        .from(WIKI_RECORDING)
+        .where(audioExpired(retentionDays))
+        .orderBy(WIKI_RECORDING.ID)
+        .limit(limit)
+        .fetch(WIKI_RECORDING.ID);
+  }
+
+  /** 보관 기간을 retentionDays 로 두면 지금 소리가 지워질 녹음 수 — 관리자 미리보기용. */
+  public int countAudioExpired(int retentionDays) {
+    return dsl.fetchCount(WIKI_RECORDING, audioExpired(retentionDays));
+  }
+
+  /**
+   * 소리 보관 기간이 지났음 — 소리가 남아 있고, 끝난 상태(READY·FAILED)이며, 전문이 준비된 때(없으면 올린 때)부터 retentionDays 일이 지났다.
+   * 진행 중인 상태는 모두 뺀다 — 다시 변환(restart)은 옛 ready_at 을 그대로 두고, 단계 사이에는 선점도 없어 소리를 지우면 안 된다. 실패한 녹음은
+   * ready_at 이 없어 올린 날부터 센다.
+   */
+  private static Condition audioExpired(int retentionDays) {
+    Field<OffsetDateTime> cutoff =
+        DSL.field("now() - {0} * interval '1 day'", OffsetDateTime.class, DSL.val(retentionDays));
+    return WIKI_RECORDING
+        .AUDIO_DELETED_AT
+        .isNull()
+        .and(WIKI_RECORDING.STATUS.in(RecordingStatus.READY.name(), RecordingStatus.FAILED.name()))
+        .and(DSL.coalesce(WIKI_RECORDING.READY_AT, WIKI_RECORDING.CREATED_AT).le(cutoff));
+  }
+
   /** 녹음 행을 지운다(전문·화자·조각은 CASCADE). */
   public void delete(long recordingId) {
     dsl.deleteFrom(WIKI_RECORDING).where(WIKI_RECORDING.ID.eq(recordingId)).execute();
@@ -425,6 +522,19 @@ public class WikiRecordingRepository {
         .where(WIKI_RECORDING_SPEAKER.RECORDING_ID.eq(recordingId))
         .orderBy(WIKI_RECORDING_SPEAKER.SPEAKER_NO)
         .fetch(r -> new RecordingResponse.Speaker(r.getSpeakerNo(), r.getName(), r.getUserId()));
+  }
+
+  /** 여러 녹음의 화자 이름 — 녹음 id 별로 묶어(화자 번호 순) 한 번의 조회로 돌려준다. 화자가 없는 녹음은 키가 없다. */
+  public Map<Long, List<RecordingResponse.Speaker>> findSpeakers(Collection<Long> recordingIds) {
+    if (recordingIds.isEmpty()) {
+      return Map.of();
+    }
+    return dsl.selectFrom(WIKI_RECORDING_SPEAKER)
+        .where(WIKI_RECORDING_SPEAKER.RECORDING_ID.in(recordingIds))
+        .orderBy(WIKI_RECORDING_SPEAKER.SPEAKER_NO)
+        .fetchGroups(
+            WIKI_RECORDING_SPEAKER.RECORDING_ID,
+            r -> new RecordingResponse.Speaker(r.getSpeakerNo(), r.getName(), r.getUserId()));
   }
 
   /** DB 시계로 지금부터 {@code duration} 뒤. */

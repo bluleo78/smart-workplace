@@ -24,6 +24,8 @@ import { WikiShareTable } from '@/components/wiki/WikiShareTable'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { handleApiError } from '@/lib/api-error'
 
+import { WikiRecordingPolicySection } from './WikiRecordingPolicySection'
+
 export default function WikiSharingPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -85,6 +87,7 @@ export default function WikiSharingPage() {
           </p>
         )}
       </SettingsSection>
+      <WikiRecordingPolicySection />
       <SettingsSection title="공유 중인 페이지" description="워크스페이스 전체에서 링크로 공유 중인 노트 페이지입니다. 여러 개를 골라 한 번에 해제할 수 있습니다.">
         <WikiShareTable
           items={list.data}

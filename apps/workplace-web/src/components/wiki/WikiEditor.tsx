@@ -2,6 +2,7 @@ import './wiki-editor.css'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { type Editor, EditorContent, useEditor } from '@tiptap/react'
+import axios from 'axios'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useLocation,useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -29,6 +30,7 @@ import {
 } from '../../hooks/queries/useWikiEntitySearch'
 import { useWikiMentions } from '../../hooks/queries/useWikiMentions'
 import { useDeletePage, useSavePageFullWidth, useSaveTitle, useSetPageEditLock } from '../../hooks/queries/useWikiMutations'
+import { useWikiRecordings } from '../../hooks/queries/useWikiRecordings'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
 import { syncWikiSummaryVersion } from '../../hooks/queries/useWikiSummary'
 import { useWikiTree } from '../../hooks/queries/useWikiTree'
@@ -45,6 +47,7 @@ import { isAccessLost, isEditRole, isTerminalStatus } from '../../lib/collab/col
 import { type AwarenessStates, jumpAnchor, type PresencePerson } from '../../lib/collab/presence'
 import { presenceAwarenessOf } from '../../lib/collab/presenceAwareness'
 import { isEditLocked } from '../../lib/wiki/editLock'
+import { RECORDING_ACCEPT, RECORDING_MAX_BYTES, startRecordingUpload } from '../../lib/wikiRecordingUpload'
 import type {
   WikiMentionRef,
   WikiMentionType,
@@ -52,6 +55,7 @@ import type {
   WikiPageSummary,
   WikiSharePermission,
 } from '../../types/wiki'
+import { WikiRecordingSection } from './recording/WikiRecordingSection'
 import { useWikiAppLinkChips } from './useWikiAppLinkChips'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
 import { registerWikiEditorView, useWikiImageUpload } from './useWikiImageUpload'
@@ -143,6 +147,8 @@ interface EditorFeatures {
   delete: boolean
   /** 선택 영역 「이슈로 만들기」 */
   issueCreate: boolean
+  /** 회의 녹음 칸·올리기(WP-3232) — 공유 화면은 녹음을 보이지 않고 요청도 하지 않는다 */
+  recording: boolean
 }
 
 /** 스페이스 멤버 화면 — 모든 기능(실제 사용은 역할·동기화 상태가 다시 거른다). */
@@ -153,6 +159,7 @@ const MEMBER_FEATURES: EditorFeatures = {
   summary: true,
   delete: true,
   issueCreate: true,
+  recording: true,
 }
 
 /** 공유 링크 화면 — 스페이스 멤버 전용 기능(AI·버전 기록·백링크·요약·삭제·이슈 만들기)은 두지 않는다(설계 「하지 않는 것」). */
@@ -163,6 +170,7 @@ const SHARE_FEATURES: EditorFeatures = {
   summary: false,
   delete: false,
   issueCreate: false,
+  recording: false,
 }
 
 /** 제목 저장 디바운스 — 제목은 짧은 REST 저장(나중 값 우선)이라 타이핑마다 보내지 않고 잠깐 모아 보낸다. */
@@ -384,6 +392,24 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 페이지 캐시를 갱신했지만 이제 본문 저장이 없으므로, 완료 시 페이지를 다시 불러와 헤더 "AI 생성 포함" 배지를 맞춘다(WP-287).
   // 본문은 에디터가 동기화 문서에서만 읽으므로(useEditor deps 에 page.body 없음) 재조회가 에디터를 건드리지 않는다.
   const queryClient = useQueryClient()
+  // 회의 녹음(WP-3232) — 목록은 녹음 칸이 같은 키로 쓰고, 여기선 usable(올릴 수 있는가)만 읽는다. 공유 화면은 요청하지 않는다.
+  const recordingList = useWikiRecordings(page.id, features.recording)
+  const recordingInputRef = useRef<HTMLInputElement>(null)
+  // 고른 파일 올리기 시작 — 1GB 를 넘으면 요청 없이 알린다(서버 거절까지 수 분 올리지 않게). 실패는 공용 오류 처리.
+  const onRecordingFile = useCallback(
+    (file: File) => {
+      if (file.size > RECORDING_MAX_BYTES) {
+        toast.error('녹음 파일은 1GB 까지 올릴 수 있습니다')
+        return
+      }
+      startRecordingUpload(page.id, file).catch((e: unknown) => {
+        // 취소(신원 바뀜·사용자 취소)는 오류가 아니다.
+        if (!axios.isCancel(e)) handleApiError(e, '녹음을 올리지 못했습니다')
+      })
+      // 목록 갱신은 녹음 칸이 올리기 진행 항목이 바뀔 때 스스로 한다.
+    },
+    [page.id],
+  )
   const refreshAiAttribution = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: wikiKeys.page(page.id) })
   }, [queryClient, page.id])
@@ -1150,6 +1176,10 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         canDelete={!readOnlyByPermission && features.delete}
         onViewSource={onViewSource}
         onViewHistory={features.history ? revisions.open : undefined}
+        // 녹음 올리기 — 켜짐·엔진 있음(usable)·편집 권한·일반 노트일 때만. 수정 잠금은 본문 보호라 녹음을 막지 않는다.
+        onUploadRecording={
+          recordingList.data?.usable && roleCanEdit && features.recording && page.kind !== 'HTML' ? () => recordingInputRef.current?.click() : undefined
+        }
         sharedBy={share && { name: share.sharedByName, canEdit: share.permission === 'EDIT' }}
         presence={<WikiPresence people={visiblePeople} compact={isMobile} stale={stale} onJump={jumpToPerson} />}
         shared={page.shared === true}
@@ -1270,6 +1300,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
             <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
             {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
             {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
+            {/* 회의 녹음 칸(WP-3232) — 요약 카드 바로 아래. 녹음도 올리는 중도 없으면 아무것도 그리지 않는다. 수정 잠금과 무관하게 보인다. */}
+            {features.recording && <WikiRecordingSection pageId={page.id} canEdit={roleCanEdit} />}
             {/* 빈 페이지 AI CTA — 초안 작성이 가장 유효한 순간(#733). 본문이 채워지면 사라진다.
                 동기화 연결(live) 뒤에만 보인다 — 처음 열 때 서버 본문이 오기 전 빈 에디터에 잠깐 깜빡이지 않게(WP-287).
                 에디터 아래가 아니라 제목 바로 밑에 둔다: 본문 클릭영역(min-h 300px) 뒤에 두면
@@ -1353,6 +1385,23 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
               }}
             />
             {attachmentViewer}
+            {/* 헤더 「녹음 › 파일 올리기」(WP-3232) 전용 숨은 파일 input — 같은 파일을 다시 골라도 change 가 나도록 값을 비운다. */}
+            {features.recording && (
+              <input
+                ref={recordingInputRef}
+                type="file"
+                accept={RECORDING_ACCEPT}
+                className="hidden"
+                data-testid="wiki-recording-input"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) onRecordingFile(file)
+                }}
+              />
+            )}
             {/* 슬래시 메뉴 'HTML 파일 넣기'(WP-1241) 전용 숨은 파일 input. */}
             <WikiHtmlFileInput inputRef={htmlImportInputRef} testId="wiki-html-import-input" onFile={(f) => void onHtmlFile(f)} />
             {/* 노트→이슈 생성 다이얼로그 — AI 역할 게이트는 onCreateIssue 전달 여부로 이미 처리됨. */}
