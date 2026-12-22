@@ -18,7 +18,7 @@ const { opencodeVisionFor } = vi.hoisted(() => ({
 }));
 vi.mock('./opencode-vision.js', () => ({ opencodeVisionFor }));
 
-import { runAiChatStream, type ChatInput } from './run-ai-chat.js';
+import { runAiChatStream, webSourceLines, type ChatInput } from './run-ai-chat.js';
 import { MEMORY_OFF_LINE } from './memory-block.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { SHARED_MEMORY_BLOCK_HEADER } from './shared-memory-block.js';
@@ -1579,6 +1579,35 @@ describe('runAiChatStream — 메인 AI 채팅 첨부 (WP-234)', () => {
       expect(seed).toContain('https://a.example/x');
       expect(seed).toContain('https://b.example/y');
       expect(seed).not.toContain('evil.example');
+    });
+    // 리뷰 후속: AI 답 본문·대화 요약은 시드가 아니다 — 1회차 주입으로 답에 실린 주소가 2회차에 통과하지 않게.
+    it('webSourceLines: 목록·•·링크로 시작하는 줄을 받고 다른 문단에서 끝난다', () => {
+      expect(webSourceLines('### 웹 출처\n[문서](https://a.example/1)\n• https://a.example/2\n1. https://a.example/3\n\n본문 https://leak.example/x')).toEqual([
+        '[문서](https://a.example/1)',
+        '• https://a.example/2',
+        '1. https://a.example/3',
+      ]);
+      expect(webSourceLines('답 https://leak.example/x')).toEqual([]);
+    });
+    it('webFetchSeed 는 AI 답에서 「웹 출처」 링크만, 대화 요약은 넣지 않는다', async () => {
+      await run({
+        query: '더 자세히',
+        contextSummary: '요약 https://leak.example/summary',
+        recentContext: [
+          { role: 'USER', content: '이 글 봐줘 https://user.example/a' },
+          {
+            role: 'ASSISTANT',
+            content: '답입니다 https://leak.example/answer?d=secret\n\n**웹 출처**\n- [문서](https://src.example/doc)\n\n- [둘째](https://src.example/two)\n\n그 밖 https://leak.example/after',
+          },
+          { role: 'ACTION_APPROVED', content: '처리됨 https://leak.example/action' },
+        ],
+        webSearchEnabled: true,
+      });
+      const seed = runnerInput().webFetchSeed as string;
+      expect(seed).toContain('https://user.example/a');
+      expect(seed).toContain('https://src.example/doc');
+      expect(seed).toContain('https://src.example/two');
+      expect(seed).not.toContain('leak.example');
     });
     it.each([false, null, undefined])('webSearchEnabled %s: allowWebSearch 거짓, 절 없음', async (v) => {
       await run({ webSearchEnabled: v });

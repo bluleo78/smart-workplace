@@ -176,13 +176,46 @@ function unseenResultsBlock(ctx: ContextMessage[]): string {
 }
 
 /**
- * WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 이번 요청, 이전 대화 요약, 이전 대화(사용자·AI 줄). 이전 AI 답의 「웹 출처」 링크를
- * 이어서 읽을 수 있게 AI 줄도 넣는다. 화면 맥락(메일 본문 등)·메모리·첨부 블록은 남이 쓴 글이 섞여 넣지 않는다 — 그 안의 공격자 주소가
- * 「사용자가 준 주소」로 통과하지 않게.
+ * WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 이번 요청과 이전 대화의 사용자 줄, 그리고 이전 AI 답의 「웹 출처」 링크 줄만.
+ * AI 답 본문·대화 요약(AI 가 쓴 글)은 넣지 않는다 — 1회차에 프롬프트 주입으로 답에 실린 유출 주소가 2회차에 「사용자가 준 주소」로
+ * 통과하지 않게(리뷰 후속). 「웹 출처」는 앞 실행에서 WebSearch 결과로 읽은 주소를 이어 읽으려는 것이다.
+ * 화면 맥락(메일 본문 등)·메모리·첨부 블록도 남이 쓴 글이 섞여 넣지 않는다.
  */
-export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'contextSummary' | 'recentContext'>): string {
-  return [input.query, input.contextSummary ?? '', ...(input.recentContext ?? []).map((m) => m.content)].join('\n');
+export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'recentContext'>): string {
+  const lines = [input.query];
+  for (const m of input.recentContext ?? []) {
+    // 사용자 줄은 role 'USER' 만 — 승인 결과(ACTION_*)나 앞으로 더해질 서버 글 줄이 시드가 되지 않게 허용 목록으로 고른다.
+    if (m.role === 'USER') lines.push(m.content);
+    else if (m.role === 'ASSISTANT') lines.push(...webSourceLines(m.content));
+  }
+  return lines.join('\n');
 }
+
+/**
+ * AI 답에서 「웹 출처」 표시 뒤의 링크 줄만 뽑는다 — 표시 줄의 나머지와, 그 아래 빈 줄을 건너뛰며 주소가 든 목록 줄(- · * · + · • · 1.)이나 마크다운 링크로 시작하는 줄이 이어지는 동안.
+ * 목록이 아닌 줄(다음 문단·제목 — 주소가 있어도)을 만나면 그 출처 묶음이 끝난 것으로 본다. 표시가 여러 번이면 모두 본다.
+ */
+export function webSourceLines(answer: string): string[] {
+  const out: string[] = [];
+  let inBlock = false; // 「웹 출처」 표시 뒤 출처 목록 안인가
+  for (const line of answer.split('\n')) {
+    const at = line.indexOf(WEB_SOURCE_MARK);
+    if (at >= 0) {
+      inBlock = true;
+      const rest = line.slice(at);
+      if (HAS_URL.test(rest)) out.push(rest);
+    } else if (inBlock && line.trim() !== '') {
+      if (SOURCE_ITEM.test(line) && HAS_URL.test(line)) out.push(line);
+      else inBlock = false; // 목록이 아닌 줄 — 출처 묶음이 끝났다.
+    }
+  }
+  return out;
+}
+
+const WEB_SOURCE_MARK = '웹 출처';
+const HAS_URL = /https?:\/\//i;
+// 출처 목록 줄: - · * · + · • · 1. · 1) 목록 표지, 또는 마크다운 링크로 시작.
+const SOURCE_ITEM = /^\s*(?:(?:[-*+•]|\d+[.)])\s|\[)/;
 
 // #381: 라우터/서브에이전트가 자유 prose 대신 도구로 답을 제출하지 못한 극단 케이스의 결정적 fallback.
 const ROUTER_FALLBACK_TEXT = '요청을 처리하지 못했어요. 다시 시도해 주세요.';
