@@ -40,7 +40,7 @@ export const APP_LINK_KIND_LABEL: Record<AppLink['kind'], string> = {
 // 마크다운 링크 [글](url) — 서버 LinkUrlExtractor.MD_LINK 와 같은 모양. 주소만 남겨 글 쪽 URL 과 한 토큰으로 붙지 않게 한다.
 const MD_LINK = /\[[^\]\n]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g
 
-// id 자릿수 상한(WP-1165) — 서버 LinkPreviewDispatcher 의 ISSUE_NUMBER·ID 와 같다. 넘는 주소는 앱 링크가 아니다(서버도 OG 미리보기를 만든다).
+// id 자릿수 상한(WP-1165) — 서버 AppLinkUrl 의 ISSUE_NUMBER·ID 와 같다. 넘는 주소는 앱 링크가 아니다(서버도 OG 미리보기를 만든다).
 //   - 이슈 번호는 서버가 int 로 받으므로 9자리까지(2^31 아래)
 //   - 노트·파일 id 는 Number() 로 바꿔도 값이 그대로인 15자리까지(2^53 아래)
 const ISSUE_NUMBER = /^[1-9][0-9]{0,8}$/
@@ -99,7 +99,7 @@ function isAppHost(hostname: string, appHosts: AppHosts): boolean {
 }
 
 /**
- * URL 하나를 앱 링크로 읽는다. 경로 문법은 서버 LinkPreviewDispatcher.isAppCardUrl 과 같아야 한다 — 두 쪽 테스트가 같은 사례 표
+ * URL 하나를 앱 링크로 읽는다. 경로 문법은 서버 AppLinkUrl.parse 와 같아야 한다 — 두 쪽 테스트가 같은 사례 표
  * (workplace-api 의 test/resources/app-links/app-card-urls.json)를 읽어 어긋나면 실패한다. 호스트가 appHosts 와 같고(포트 무관 — 서버의 OG 제외와 같은 기준) 경로가 이슈·노트·파일 화면일 때만.
  *   - /projects/{KEY}/issues/{n}
  *   - /wiki/spaces/{spaceId}/pages/{id} · /wiki/open/{id}
@@ -153,7 +153,7 @@ export function parseAppLink(href: string, appHosts: AppHosts): AppLink | null {
       return { kind: 'FILE', to: `/drive/spaces/${parts[2]}?${folderQs}preview=${preview}`, fileId: Number(preview) }
     }
     // 파일·미리보기 값이 있는데 id 가 아니면 깨진 파일 링크다 — 폴더·공간 카드로 바꾸지 않는다. 빈 값('')은 없는 것과 같다
-    // (URLSearchParams 는 「?file」·「?file=」을 모두 '' 로 읽어, 서버 LinkPreviewDispatcher.isDriveSpaceCard 도 값이 비었는지로 본다).
+    // (URLSearchParams 는 「?file」·「?file=」을 모두 '' 로 읽어, 서버 AppLinkUrl.driveSpaceKind 도 값이 비었는지로 본다).
     if (file || preview) return null
     // 폴더 링크(WP-1536) — 이동 경로는 드라이브가 읽는 폴더 쿼리만 남긴다(driveFolderPath).
     const spaceId = Number(parts[2])

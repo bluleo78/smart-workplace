@@ -25,8 +25,8 @@ public final class CapabilityTokens {
 
   /**
    * 드라이브 공유 링크 토큰 문법(WP-1474) — {@code generate("sl_")} 가 만드는 모양(접두사 + base62, 대개 43자 안팎이라 64자로 넉넉히
-   * 막는다). 앱 카드 API(AppLinkController)와 미리보기 제외(LinkPreviewDispatcher)가 이 하나를 {@code
-   * matcher().matches()} 로 쓴다. 웹 parseAppLink 의 공유 토큰 문법과 같아야 한다.
+   * 막는다). 앱 카드 API(AppLinkController)와 앱 링크 주소 문법(AppLinkUrl)이 이 하나를 {@code matcher().matches()} 로
+   * 쓴다. 웹 parseAppLink 의 공유 토큰 문법과 같아야 한다.
    */
   public static final Pattern SHARE_LINK_TOKEN = Pattern.compile("sl_[0-9A-Za-z]{1,64}");
 

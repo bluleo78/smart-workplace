@@ -14,6 +14,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 예외(WP-3036): `issue` 는 반복 일정 계산·공휴일 건너뛰기를 위해 `calendar.service` 의 `RecurrenceExpander`(기존)·`HolidayService`(읽기 전용)·`CompanyHolidayService`(읽기 전용 `between` — `IssueRecurrenceSkipDays`, WP-3037)를 직접 import 한다 — 공휴일 표·회사 휴무일·반복 전개를 두 벌로 두지 않으려는 것이다. import 를 더 늘리지 않는다.
 
+예외(WP-3172): `mail` 은 보낼 때 앱 링크를 공유 범위대로 바꾸려고 `drive.service` 의 `DriveShareLinkService.previewCard`·`DriveSharePreview`·`DriveSharePreviewMeta`·`DriveShareTarget`(모두 읽기 전용)을 직접 import 한다 — 공개 판정과 종류 이름을 두 벌로 두지 않으려는 것이다. import 를 더 늘리지 않는다.
+
 ## Commands
 
 ```bash
