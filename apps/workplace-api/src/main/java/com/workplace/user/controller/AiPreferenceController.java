@@ -33,10 +33,12 @@ public class AiPreferenceController {
   @PutMapping
   public AiPreferencesResponse update(
       @AuthenticationPrincipal Long callerId, @RequestBody UpdateAiPreferencesRequest req) {
-    if (req.suggestionsEnabled() == null && req.memoryEnabled() == null) {
+    if (req.suggestionsEnabled() == null
+        && req.memoryEnabled() == null
+        && req.webSearchEnabled() == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "바꿀 설정이 없어요");
     }
-    service.update(callerId, req.suggestionsEnabled(), req.memoryEnabled());
+    service.update(callerId, req.suggestionsEnabled(), req.memoryEnabled(), req.webSearchEnabled());
     return service.current(callerId);
   }
 }

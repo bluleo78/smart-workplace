@@ -61,6 +61,8 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'WORKSPACE_ASSISTANT_SET', label: '공용 비서 지정' },
   { value: 'WORKSPACE_ASSISTANT_CLEARED', label: '공용 비서 해제' },
   { value: 'WORKSPACE_ASSISTANT_SETTINGS_CHANGED', label: '공용 비서 설정 변경' },
+  // WP-3175 관리자가 구성원의 AI 비서 웹 검색 허용을 바꿈.
+  { value: 'WORKSPACE_AI_SETTINGS_CHANGED', label: 'AI 비서 웹 검색 설정 변경' },
   { value: 'ROLE_CREATED', label: '역할 생성' },
   { value: 'ROLE_UPDATED', label: '역할 수정' },
   { value: 'ROLE_DELETED', label: '역할 삭제' },
@@ -141,6 +143,7 @@ export const AUDIT_ACTION_TYPES = [
 export const AUDIT_RESOURCES = [
   { value: 'auth', label: '인증' },
   { value: 'audit_log', label: '감사 로그' },
+  { value: 'workspace_ai_setting', label: '워크스페이스 AI 설정' }, // WP-3175: WorkspaceAiSettingService.update 가 남기는 리소스
   { value: 'user', label: '사용자' },
   { value: 'role', label: '역할' },
   { value: 'dataset', label: '데이터셋' },

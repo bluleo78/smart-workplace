@@ -51,7 +51,7 @@ class AiMemoryAuthBoundaryTest extends IntegrationTestBase {
   /** 꺼 둔 HUMAN(+ 테넌트#1 멤버십) — 대행이라면 409 가 났을 상태. */
   private long disabledHuman() {
     long uid = withMembership(TestFixtures.createHuman(dsl));
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     return uid;
   }
 
@@ -113,7 +113,7 @@ class AiMemoryAuthBoundaryTest extends IntegrationTestBase {
   @Test
   void API_키_요청의_AI_출처와_세션은_무시되고_꺼짐_409_도_없다() throws Exception {
     long agent = createAgentUserWithMembership("wp55-boundary");
-    preferences.update(agent, null, false);
+    preferences.update(agent, null, false, null);
     UUID sid = sessionService.create(agent).id();
     String key = "ak_wp55boundary" + UUID.randomUUID().toString().replace("-", "");
     agentKeys.insert(agent, key.substring(0, 12), CapabilityTokens.sha256Hex(key), "wp55", agent);

@@ -95,7 +95,8 @@ class HomeChatStreamClientTest {
         0,
         List.of(),
         0,
-        null);
+        null,
+        false);
   }
 
   /** delta×3 + done — 순서대로 소비하고 fullText/widgets 파싱이 올바른지 검증. */

@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { getAiPreferences, updateAiPreferences } from '../../api/aiSuggestions';
 import { starterStore } from '../../lib/ai/starterStorage';
-import { handleApiError } from '../../lib/api-error';
-import type { AiPreferences } from '../../types/aiSuggestions';
+import { handleApiError, isConflictError } from '../../lib/api-error';
+import type { AiPreferences, AiPreferencesUpdate } from '../../types/aiSuggestions';
 import { useAuth } from '../useAuth';
 
 /**
@@ -33,12 +33,13 @@ export function useAiPreferences() {
  */
 export function mergeSentPreferences(
   old: AiPreferences | undefined,
-  sent: Partial<AiPreferences>,
+  sent: AiPreferencesUpdate,
   data: AiPreferences,
 ): AiPreferences {
   if (!old) return data;
-  const next = { ...old };
-  for (const k of Object.keys(sent) as Array<keyof AiPreferences>) {
+  // WP-3175: 읽기 전용 webSearchAllowed(관리자 허용)는 보낸 필드가 아니어도 늘 응답 값을 반영한다.
+  const next = { ...old, webSearchAllowed: data.webSearchAllowed };
+  for (const k of Object.keys(sent) as Array<keyof AiPreferencesUpdate>) {
     if (sent[k] !== undefined) next[k] = data[k];
   }
   return next;
@@ -49,13 +50,24 @@ export function useUpdateAiPreferences() {
   const qc = useQueryClient();
   const { user } = useAuth();
   return useMutation({
-    mutationFn: (body: Partial<AiPreferences>) => updateAiPreferences(body),
+    mutationFn: (body: AiPreferencesUpdate) => updateAiPreferences(body),
     onSuccess: (data, sent) => {
       qc.setQueryData<AiPreferences>(aiPreferenceKeys.me(user?.id), (old) => mergeSentPreferences(old, sent, data));
       starterStore.resetFailures();
     },
     // WP-55: 메모리 스위치도 같은 저장을 쓴다 — 무엇을 바꾸다 실패했는지 문구로 구분한다.
-    onError: (e, body) =>
-      handleApiError(e, body.memoryEnabled !== undefined ? '메모리 설정 저장에 실패했습니다' : '추천 질문 설정 저장에 실패했습니다'),
+    // WP-3175: 웹 검색 스위치도 같은 저장을 쓴다. 저장은 바꾼 필드만 보내므로 서로의 값을 덮지 않는다.
+    onError: (e, body) => {
+      // WP-3175: 409 = 관리자가 그사이 막았다 — 설정을 다시 받아 카드가 바로 잠기고 사유를 보이게 한다.
+      if (isConflictError(e)) void qc.invalidateQueries({ queryKey: aiPreferenceKeys.all });
+      handleApiError(
+        e,
+        body.webSearchEnabled !== undefined
+          ? '웹 검색 설정 저장에 실패했습니다'
+          : body.memoryEnabled !== undefined
+            ? '메모리 설정 저장에 실패했습니다'
+            : '추천 질문 설정 저장에 실패했습니다',
+      );
+    },
   });
 }

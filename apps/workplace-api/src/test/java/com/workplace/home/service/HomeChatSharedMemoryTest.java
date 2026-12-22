@@ -208,7 +208,7 @@ class HomeChatSharedMemoryTest extends ExternalClientMockedTestBase {
   void 메모리를_꺼도_공용_메모리는_싣는다() throws Exception {
     inTx(
         () -> {
-          preferences.update(member, null, false);
+          preferences.update(member, null, false, null);
           return null;
         });
     ChatRequest sent = send(member, new HomeChatRequest.Space("PROJECT", key, null));

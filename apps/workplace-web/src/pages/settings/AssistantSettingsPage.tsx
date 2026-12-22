@@ -4,12 +4,14 @@ import { SettingsPage } from '@/components/layout/SettingsPage'
 import { PersonalAssistantSection } from '@/pages/profile/PersonalAssistantSection'
 import { AiMemoryCard } from '@/pages/settings/AiMemoryCard'
 import { SuggestionPreferenceCard } from '@/pages/settings/SuggestionPreferenceCard'
+import { WebSearchPreferenceCard } from '@/pages/settings/WebSearchPreferenceCard'
 
 export default function AssistantSettingsPage() {
   return (
     <SettingsPage title="AI 비서" width="form" help={{ id: 'assistant', name: 'AI 비서' }}>
       <PersonalAssistantSection />
       <SuggestionPreferenceCard />
+      <WebSearchPreferenceCard />
       <AiMemoryCard />
     </SettingsPage>
   )

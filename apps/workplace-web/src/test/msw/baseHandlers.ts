@@ -214,7 +214,9 @@ export const shellHandlers = [
   http.get(`${API}/home/sessions`, () => HttpResponse.json({ items: [], nextCursor: null })),
   http.get(`${API}/home/sessions/:id/proposals`, () => HttpResponse.json([])),
   http.get(`${API}/ai/chat/active`, () => HttpResponse.json({ limit: 3, items: [] })),
-  http.get(`${API}/users/me/ai-preferences`, () => HttpResponse.json({ suggestionsEnabled: true, memoryEnabled: true })),
+  http.get(`${API}/users/me/ai-preferences`, () => HttpResponse.json({ suggestionsEnabled: true, memoryEnabled: true, webSearchEnabled: false, webSearchAllowed: true })),
+  // WP-3175: 관리자 AI 설정(웹 검색 허용) — 기본은 허용(행이 없으면 허용).
+  http.get(`${API}/admin/workspace-ai-settings`, () => HttpResponse.json({ webSearchAllowed: true })),
   // WP-2269: 본문 글자 크기 — 앱 셸의 적용기가 부른다. 기본 보통.
   ...displayPreferencesBaseHandlers,
   http.get(`${API}/users/me/ai-memories`, () => HttpResponse.json({ items: [], limit: 50 })),

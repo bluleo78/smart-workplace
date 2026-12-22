@@ -189,7 +189,7 @@ export function aiPreferences(enabled: boolean) {
   let gets = 0
   const handler = http.get(`${API}/users/me/ai-preferences`, () => {
     gets++
-    return HttpResponse.json({ suggestionsEnabled: enabled, memoryEnabled: true })
+    return HttpResponse.json({ suggestionsEnabled: enabled, memoryEnabled: true, webSearchEnabled: false, webSearchAllowed: true })
   })
   return { handler, gets: () => gets }
 }

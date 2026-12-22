@@ -87,6 +87,9 @@ export const chatSchema = z
       .transform((v) => parseMemoryItems(v)),
     // WP-55: 메모리 사용 여부. 구 API(필드 없음)는 null/undefined → 러너가 꺼짐으로 다룬다(메모리 엔드포인트가 없을 수 있다).
     memoryEnabled: z.boolean().nullish(),
+    // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값 — API 가 계산해 늘 싣는다). 받아서 실행 입력으로 넘기기만 한다
+    // (도구·프롬프트 반영은 WP-3187). 구 API 는 생략/null.
+    webSearchEnabled: z.boolean().nullish(),
     // WP-379: 지금 화면 앱 — 블록의 "지금 화면" 안내용(주입 필터는 API 가 이미 했다). 구 API 는 생략, 모르는 값은 null 로 받아 채팅을 막지 않는다.
     app: memoryScopeSchema.nullish().catch(null),
     // WP-380: 서버 오늘(Asia/Seoul) — 블록의 오늘 줄. 구 API 는 생략, 형식이 틀리면 null(오늘 줄만 빠진다).

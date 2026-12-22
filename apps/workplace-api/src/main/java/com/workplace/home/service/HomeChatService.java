@@ -28,6 +28,7 @@ import com.workplace.home.outbound.AiAgentChatClient;
 import com.workplace.home.outbound.ChatMessages.ChatAttachment;
 import com.workplace.home.outbound.ChatMessages.ChatRequest;
 import com.workplace.home.outbound.ChatMessages.CurrentSpace;
+import com.workplace.user.service.AiPreferenceService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -150,6 +151,9 @@ public class HomeChatService {
   /** WP-2175: 홈 비서 실패가 개인 비서 Gen:iA 로그인 만료 때문인지 판정 — 자격 행의 평문 로그인 메타만 읽는다(복호화 없음). */
   private final PersonalAssistantService personalAssistantService;
 
+  /** WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 스위치) — 매 턴 읽는다. */
+  private final AiPreferenceService aiPreferences;
+
   public HomeChatService(
       HomeSessionService sessionService,
       HomeProposalService proposalService,
@@ -170,7 +174,8 @@ public class HomeChatService {
       HelpGapRecorder helpGapRecorder,
       AiCallTimeouts timeouts,
       AssistantLimitGuard limitGuard,
-      PersonalAssistantService personalAssistantService) {
+      PersonalAssistantService personalAssistantService,
+      AiPreferenceService aiPreferences) {
     this.timeouts = timeouts;
     this.generationTimeout = AiAgentChatClient.requestTimeout(timeouts);
     this.sessionService = sessionService;
@@ -192,6 +197,7 @@ public class HomeChatService {
     this.helpGapRecorder = helpGapRecorder;
     this.limitGuard = limitGuard;
     this.personalAssistantService = personalAssistantService;
+    this.aiPreferences = aiPreferences;
   }
 
   /** 화면 컨텍스트의 도움말 절 id — 어느 단계든 null 이면 null. */
@@ -469,7 +475,9 @@ public class HomeChatService {
               // WP-386: 공용 메모리 + 지금 공간(서버가 확인한 것만).
               shared.items(),
               shared.moreCount(),
-              space == null ? null : new CurrentSpace(space.type().name(), space.label()));
+              space == null ? null : new CurrentSpace(space.type().name(), space.label()),
+              // WP-3175: 웹 검색 = 관리자 허용 AND 개인 스위치(매 턴 읽어 중간 변경이 다음 턴부터 반영).
+              webSearchOrDisabled(callerId));
       chatClient.composeStream(
           req,
           // delta: 블록 순서 기록 + 즉시 발행(done 본문은 ai-agent 가 준 fullText, 부분 저장은 누적 텍스트).
@@ -648,6 +656,23 @@ public class HomeChatService {
     if (memory != null) turn.blocks.onMemory(memory);
     else toolPayload.remove("memory");
     turn.emit("home.chat.tool", toolPayload);
+  }
+
+  /**
+   * WP-3175: 웹 검색 사용 값 조회 실패는 채팅 턴을 실패시키지 않는다 — 꺼짐(false)으로 진행하고 WARN. 사용자 취소(인터럽트)는
+   * memoriesOrUnavailable 과 같이 되살려 그대로 던진다.
+   */
+  private boolean webSearchOrDisabled(long callerId) {
+    try {
+      return aiPreferences.webSearchEnabled(callerId);
+    } catch (RuntimeException e) {
+      if (HomeInterruptions.isUserCancel(e)) {
+        Thread.currentThread().interrupt();
+        throw e;
+      }
+      log.warn("홈 채팅 웹 검색 설정 조회 실패 — 웹 검색 끄고 진행: user={} {}", callerId, e.getMessage());
+      return false;
+    }
   }
 
   /**

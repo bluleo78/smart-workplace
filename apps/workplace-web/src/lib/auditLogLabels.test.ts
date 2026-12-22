@@ -45,6 +45,14 @@ describe('formatAuditAction / formatAuditResource (#109, #778, WP-335, WP-369)',
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('WP-3175: AI 비서 웹 검색 설정 변경 기록이 한글 라벨로 보이고 필터 목록에도 있다', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(formatAuditAction('WORKSPACE_AI_SETTINGS_CHANGED')).toBe('AI 비서 웹 검색 설정 변경');
+    expect(AUDIT_ACTION_TYPES).toContainEqual({ value: 'WORKSPACE_AI_SETTINGS_CHANGED', label: 'AI 비서 웹 검색 설정 변경' });
+    expect(formatAuditResource('workspace_ai_setting')).toBe('워크스페이스 AI 설정');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('WP-579: 노트 공유 액션 7개와 「노트」 리소스가 한글 라벨로(raw·경고 없음)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(formatAuditAction('FOLDER_SHARE')).toBe('폴더 공유 링크 생성'); // WP-1538

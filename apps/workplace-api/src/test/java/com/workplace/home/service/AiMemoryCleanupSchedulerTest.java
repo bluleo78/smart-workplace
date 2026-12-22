@@ -255,7 +255,7 @@ class AiMemoryCleanupSchedulerTest extends IntegrationTestBase {
   @Test
   void 메모리가_꺼진_사용자는_부르지_않고_처리_완료로_표시한다() {
     long uid = user();
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     String marker = "꺼짐-" + uid;
     UUID sid = conversation(uid, Duration.ofDays(6), "USER", LONG + marker);
 
@@ -269,7 +269,7 @@ class AiMemoryCleanupSchedulerTest extends IntegrationTestBase {
   @Test
   void 메모리가_꺼진_사용자는_공용_추출_참여자도_부르지_않는다() {
     long uid = user();
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     String marker = "꺼짐공용-" + uid;
     UUID sid = conversation(uid, Duration.ofDays(6), "USER", LONG + marker);
 

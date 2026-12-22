@@ -141,6 +141,7 @@ import com.workplace.jooq.tables.WorkflowMoveIdempotency.WorkflowMoveIdempotency
 import com.workplace.jooq.tables.WorkflowRun.WorkflowRunPath;
 import com.workplace.jooq.tables.WorkflowRunEvent.WorkflowRunEventPath;
 import com.workplace.jooq.tables.WorkflowVersion.WorkflowVersionPath;
+import com.workplace.jooq.tables.WorkspaceAiSetting.WorkspaceAiSettingPath;
 import com.workplace.jooq.tables.WorkspaceAssistant.WorkspaceAssistantPath;
 import com.workplace.jooq.tables.records.UserRecord;
 
@@ -290,6 +291,12 @@ public class User extends TableImpl<UserRecord> {
      * The column <code>public.user.body_font_size</code>.
      */
     public final TableField<UserRecord, String> BODY_FONT_SIZE = createField(DSL.name("body_font_size"), SQLDataType.VARCHAR(10), this, "");
+
+    /**
+     * The column <code>public.user.ai_web_search_enabled</code>. AI 비서 웹 검색 개인
+     * 스위치(기본 꺼짐) — 관리자 허용과 둘 다 켜져야 쓴다(WP-3175)
+     */
+    public final TableField<UserRecord, Boolean> AI_WEB_SEARCH_ENABLED = createField(DSL.name("ai_web_search_enabled"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "AI 비서 웹 검색 개인 스위치(기본 꺼짐) — 관리자 허용과 둘 다 켜져야 쓴다(WP-3175)");
 
     private User(Name alias, Table<UserRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -2337,6 +2344,19 @@ public class User extends TableImpl<UserRecord> {
             _workflowVersion = new WorkflowVersionPath(this, null, Keys.WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY.getInverseKey());
 
         return _workflowVersion;
+    }
+
+    private transient WorkspaceAiSettingPath _workspaceAiSetting;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workspace_ai_setting</code> table
+     */
+    public WorkspaceAiSettingPath workspaceAiSetting() {
+        if (_workspaceAiSetting == null)
+            _workspaceAiSetting = new WorkspaceAiSettingPath(this, null, Keys.WORKSPACE_AI_SETTING__WORKSPACE_AI_SETTING_UPDATED_BY_FKEY.getInverseKey());
+
+        return _workspaceAiSetting;
     }
 
     private transient WorkspaceAssistantPath _workspaceAssistantAgentUserIdFkey;

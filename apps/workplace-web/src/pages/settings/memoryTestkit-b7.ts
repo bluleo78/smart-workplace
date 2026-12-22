@@ -230,14 +230,19 @@ export function memoryChangesApi(pages: AiMemoryChange[][], count30d = pages.fla
  * 사용자 AI 설정 목(e2e mockAiPreferences 와 같은 규칙) — PUT 은 보낸 필드만 바꾸고 두 값을 돌려준다.
  * holdFirstPut 을 주면 첫 PUT 의 응답을 도착 시점 값으로 찍어 둔 채 그 프라미스가 풀릴 때까지 붙든다.
  */
-export function aiPreferencesApi(suggestionsEnabled = true, opts: { holdFirstPut?: Promise<void> } = {}) {
-  let current: AiPreferences = { suggestionsEnabled, memoryEnabled: true }
+export function aiPreferencesApi(
+  suggestionsEnabled = true,
+  opts: { holdFirstPut?: Promise<void>; webSearchEnabled?: boolean; webSearchAllowed?: boolean; failPut?: { status: number; message: string } } = {},
+) {
+  // WP-3175: 웹 검색 개인 값(기본 꺼짐)과 관리자 허용(기본 켜짐)도 함께 돌려준다 — PUT 은 허용 값을 바꾸지 않는다.
+  let current: AiPreferences = { suggestionsEnabled, memoryEnabled: true, webSearchEnabled: opts.webSearchEnabled ?? false, webSearchAllowed: opts.webSearchAllowed ?? true }
   const puts: unknown[] = []
   const handlers = [
     http.get(`${API}/users/me/ai-preferences`, () => HttpResponse.json(current)),
     http.put(`${API}/users/me/ai-preferences`, async ({ request }) => {
       const body = (await request.json()) as Partial<AiPreferences>
       puts.push(body)
+      if (opts.failPut) return HttpResponse.json({ message: opts.failPut.message }, { status: opts.failPut.status })
       current = { ...current, ...body }
       const snapshot = current
       if (puts.length === 1 && opts.holdFirstPut) await opts.holdFirstPut

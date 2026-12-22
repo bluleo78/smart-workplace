@@ -64,6 +64,7 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
   @Autowired HomeChatProperties chatProperties;
   @Autowired HomeFollowupService followupService;
   @Autowired AiMemoryService memoryService;
+  @Autowired com.workplace.user.service.AiPreferenceService aiPreferences;
   @Autowired ObjectMapper objectMapper;
 
   @Autowired
@@ -159,7 +160,8 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
         mock(com.workplace.help.service.HelpGapRecorder.class),
         com.workplace.airun.AiCallTimeouts.defaults(),
         mock(com.workplace.auth.service.AssistantLimitGuard.class),
-        mock(com.workplace.auth.service.PersonalAssistantService.class));
+        mock(com.workplace.auth.service.PersonalAssistantService.class),
+        aiPreferences);
   }
 
   private void stubAssistant() {

@@ -316,6 +316,8 @@ public final class TenantPurgePlan {
           COMPANY_HOLIDAY,
           // 결재 양식(WP-3189) — tenant·user 외 FK 가 없는 테넌트 소유 표라 다른 표와의 순서 제약이 없다.
           APPROVAL_FORM,
+          // 워크스페이스 AI 설정(WP-3175) — tenant·user 외 FK 가 없는 테넌트 소유 표다.
+          WORKSPACE_AI_SETTING,
           AUDIT_LOG,
           TENANT_CANARY);
 }

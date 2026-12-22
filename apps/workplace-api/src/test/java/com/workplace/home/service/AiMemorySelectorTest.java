@@ -212,7 +212,7 @@ class AiMemorySelectorTest extends IntegrationTestBase {
   void 꺼져_있으면_꺼짐과_빈_목록이다() {
     long uid = TestFixtures.createHuman(dsl);
     add(uid, "x", null);
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
 
     AiMemoryService.ChatMemories m = service.loadForChat(uid, null, "질문");
 

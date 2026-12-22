@@ -24,6 +24,7 @@ import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 import { AgentAccountsTab } from './components/AgentAccountsTab';
 import { AgentListTab } from './components/AgentListTab';
 import { AgentLocationsTab } from './components/AgentLocationsTab';
+import { WorkspaceAiSettingsSection } from './components/WorkspaceAiSettingsSection';
 
 type AgentTab = 'list' | 'locations' | 'accounts';
 
@@ -122,6 +123,8 @@ export default function AgentManagementPage() {
         )
       }
     >
+      {/* WP-3175: 탭 위 관리자 절 — 구성원의 AI 비서 웹 검색 허용(관리자가 아니면 그려지지 않는다). */}
+      <WorkspaceAiSettingsSection />
       <Tabs
         data-help="agents"
         value={tab}

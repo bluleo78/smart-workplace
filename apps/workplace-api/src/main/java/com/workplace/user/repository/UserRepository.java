@@ -811,16 +811,30 @@ public class UserRepository {
    */
   public AiFlags findAiFlags(long id) {
     var r =
-        dsl.select(USER.AI_SUGGESTIONS_ENABLED, USER.AI_MEMORY_ENABLED)
+        dsl.select(USER.AI_SUGGESTIONS_ENABLED, USER.AI_MEMORY_ENABLED, USER.AI_WEB_SEARCH_ENABLED)
             .from(USER)
             .where(USER.ID.eq(id))
             .fetchOne();
-    if (r == null) return new AiFlags(true, true);
-    return new AiFlags(r.value1() == null || r.value1(), r.value2() == null || r.value2());
+    // 웹 검색(WP-3175)만 기본 꺼짐 — 없는 사용자도 꺼짐이다.
+    if (r == null) return new AiFlags(true, true, false);
+    return new AiFlags(
+        r.value1() == null || r.value1(),
+        r.value2() == null || r.value2(),
+        Boolean.TRUE.equals(r.value3()));
   }
 
-  /** AI 사용 설정 두 값 — 추천 질문(WP-139)·메모리(WP-55). */
-  public record AiFlags(boolean suggestionsEnabled, boolean memoryEnabled) {}
+  /** AI 사용 설정 값 — 추천 질문(WP-139)·메모리(WP-55)·개인 웹 검색 스위치(WP-3175, 기본 꺼짐). */
+  public record AiFlags(
+      boolean suggestionsEnabled, boolean memoryEnabled, boolean webSearchEnabled) {}
+
+  /** AI 비서 웹 검색 개인 스위치 저장(WP-3175). */
+  public void updateAiWebSearchEnabled(long id, boolean enabled) {
+    dsl.update(USER)
+        .set(USER.AI_WEB_SEARCH_ENABLED, enabled)
+        .set(USER.UPDATED_AT, LocalDateTime.now())
+        .where(USER.ID.eq(id))
+        .execute();
+  }
 
   /** AI 메모리 사용 여부 저장(WP-55). */
   public void updateAiMemoryEnabled(long id, boolean enabled) {

@@ -81,6 +81,8 @@ export interface ChatInput {
   // WP-55: 사용자 메모리(최신순 ≤50)와 사용 여부. memoryEnabled 가 없으면(구 API) 꺼짐으로 다룬다.
   memories?: MemoryItem[];
   memoryEnabled?: boolean | null;
+  // WP-3175: 웹 검색 사용 여부(관리자 허용 AND 개인 값). 지금은 받아 두기만 한다 — 도구·프롬프트 반영은 WP-3187.
+  webSearchEnabled?: boolean | null;
   // WP-379: 지금 화면 앱(없으면 공통만 실린 블록). 블록 안내 줄에만 쓴다.
   app?: MemoryScope | null;
   // WP-380: 서버 오늘(yyyy-MM-dd) — 블록의 오늘 줄·기한 표기 기준. 없으면(구 API) 오늘 줄 없음.

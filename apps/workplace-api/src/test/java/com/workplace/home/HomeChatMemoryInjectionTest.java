@@ -95,7 +95,7 @@ class HomeChatMemoryInjectionTest extends HomeAttachmentTestSupport {
   void 꺼져_있으면_빈_목록과_꺼짐을_보낸다() throws Exception {
     long uid = user();
     AiMemoryTestFixtures.createMemory(memoryService, uid, "PREFERENCE", "짧은 목록으로 보여 준다");
-    preferences.update(uid, null, false);
+    preferences.update(uid, null, false, null);
     stubDoneFor(uid, "네");
 
     chatService.startChat(uid, null, "이슈 보여줘");

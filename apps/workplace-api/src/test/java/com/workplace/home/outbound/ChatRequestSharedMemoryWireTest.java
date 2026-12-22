@@ -41,7 +41,8 @@ class ChatRequestSharedMemoryWireTest {
         0,
         List.of(new SharedMemoryLine("조직", "배포는 API 먼저 한다")),
         3,
-        space);
+        space,
+        false);
   }
 
   @Test

@@ -286,6 +286,22 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         return (String) get(18);
     }
 
+    /**
+     * Setter for <code>public.user.ai_web_search_enabled</code>. AI 비서 웹 검색 개인
+     * 스위치(기본 꺼짐) — 관리자 허용과 둘 다 켜져야 쓴다(WP-3175)
+     */
+    public void setAiWebSearchEnabled(Boolean value) {
+        set(19, value);
+    }
+
+    /**
+     * Getter for <code>public.user.ai_web_search_enabled</code>. AI 비서 웹 검색 개인
+     * 스위치(기본 꺼짐) — 관리자 허용과 둘 다 켜져야 쓴다(WP-3175)
+     */
+    public Boolean getAiWebSearchEnabled() {
+        return (Boolean) get(19);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -309,7 +325,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
     /**
      * Create a detached, initialised UserRecord
      */
-    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash, String agentMaxDifficulty, String bodyFontSize) {
+    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash, String agentMaxDifficulty, String bodyFontSize, Boolean aiWebSearchEnabled) {
         super(User.USER);
 
         setId(id);
@@ -331,6 +347,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         setAvatarHash(avatarHash);
         setAgentMaxDifficulty(agentMaxDifficulty);
         setBodyFontSize(bodyFontSize);
+        setAiWebSearchEnabled(aiWebSearchEnabled);
         resetTouchedOnNotNull();
     }
 }

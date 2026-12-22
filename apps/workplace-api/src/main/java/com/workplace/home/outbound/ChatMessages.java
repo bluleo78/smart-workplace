@@ -55,7 +55,9 @@ public final class ChatMessages {
       /** WP-386: 예산 때문에 싣지 못한 공용 메모리 수. */
       int sharedMemoryMoreCount,
       /** WP-386: 서버가 확인한 지금 공간(없으면 null) — 공용 메모리 요청 도구의 기본 대상 안내. */
-      @JsonInclude(JsonInclude.Include.NON_NULL) CurrentSpace currentSpace) {}
+      @JsonInclude(JsonInclude.Include.NON_NULL) CurrentSpace currentSpace,
+      /** WP-3175: AI 비서 웹 검색 사용 — 관리자 허용 AND 구성원 개인 스위치. ai-agent 는 받기만 한다. */
+      boolean webSearchEnabled) {}
 
   /** WP-386 지금 공간 — type PROJECT·WIKI_SPACE, name 은 라벨. */
   public record CurrentSpace(String type, String name) {}
