@@ -812,6 +812,8 @@ export default function IssueDetailPage() {
                     parentStatus={summary.status}
                     childCount={summary.childCount}
                     childDoneCount={summary.childDoneCount}
+                    // 하위 만들기는 부모 지정이라 워크플로 편집 권한(멤버·ADMIN, 보기 전용·OPEN 비멤버 제외)을 따른다(WP-477·3200).
+                    canAddChild={canEditWorkflow}
                   />
                   <Separator />
                 </>

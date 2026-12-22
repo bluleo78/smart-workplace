@@ -37,6 +37,7 @@ describe('OPEN 이슈 상세 권한', () => {
     expect(screen.getByTestId('cycle-picker-trigger')).toBeDisabled()
     expect(screen.getByTestId('issue-parent-edit')).toBeDisabled()
     expect(screen.queryByTestId('issue-delete')).not.toBeInTheDocument()
+    // 추가 칸 게이트(WP-3200) — 아래 멤버 테스트가 같은 하네스의 대조다.
     expect(screen.getByTestId('issue-children-section')).toBeInTheDocument()
     expect(within(screen.getByTestId('issue-children-section')).queryByTestId('child-add-form')).not.toBeInTheDocument()
     // 채팅 스레드 조회가 막히면 버튼 자체가 사라지던 함정 — 비멤버에게도 보인다.
@@ -48,6 +49,8 @@ describe('OPEN 이슈 상세 권한', () => {
     expect(screen.getByTestId('issue-status-select')).toBeEnabled()
     expect(screen.getByTestId('issue-title-edit')).toBeEnabled()
     expect(screen.getByTestId('issue-delete')).toBeInTheDocument()
+    // 대조 — 처리팀 멤버에게는 같은 하네스에서 하위 추가 폼이 보인다.
+    expect(within(screen.getByTestId('issue-children-section')).getByTestId('child-add-form')).toBeInTheDocument()
   })
 })
 
