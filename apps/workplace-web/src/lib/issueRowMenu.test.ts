@@ -1,7 +1,7 @@
 // 행 메뉴 항목 노출 규칙(WP-273) 단위 테스트 — 권한·다중 선택·AI 위임 조합.
 import { describe, expect, it } from 'vitest';
 
-import { type RowMenuContext, rowMenuItems, toggleAssigneeIds } from './issueRowMenu';
+import { type RowMenuContext, rowMenuItems, rowMenuLabel, toggleAssigneeIds } from './issueRowMenu';
 
 const human = { id: 1, username: 'a', name: 'A', kind: 'HUMAN' as const };
 const agent = { id: 9, username: 'bot', name: 'Bot', kind: 'AGENT' as const };
@@ -57,5 +57,12 @@ describe('toggleAssigneeIds', () => {
   it('없으면 넣고 있으면 뺀다', () => {
     expect(toggleAssigneeIds([1], 9)).toEqual([1, 9]);
     expect(toggleAssigneeIds([1, 9], 1)).toEqual([9]);
+  });
+});
+
+describe('rowMenuLabel', () => {
+  // WP-3151: ⋯ 단추와 열린 메뉴가 같은 접근 이름을 쓴다.
+  it('「<키> 작업 메뉴」를 만든다', () => {
+    expect(rowMenuLabel({ projectKey: 'ALM', number: 8 })).toBe('ALM-8 작업 메뉴');
   });
 });

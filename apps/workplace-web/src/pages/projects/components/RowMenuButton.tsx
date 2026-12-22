@@ -3,6 +3,7 @@
 // 행·카드는 클릭=상세 이동, pointerdown=드래그·길게 누르기라 버튼에서 두 이벤트를 모두 멈춘다.
 import { MoreHorizontal } from 'lucide-react';
 
+import { rowMenuLabel } from '../../../lib/issueRowMenu';
 import { cn } from '../../../lib/utils';
 import type { IssueResponse } from '../../../types/issue';
 import type { OpenRowMenu } from '../hooks/useIssueRowActions';
@@ -27,7 +28,7 @@ export function RowMenuButton({
   return (
     <button
       type="button"
-      aria-label={`${issue.projectKey}-${issue.number} 작업 메뉴`}
+      aria-label={rowMenuLabel(issue)}
       aria-haspopup="menu"
       aria-expanded={open}
       data-testid={testId}
