@@ -718,6 +718,17 @@ public class CalendarEventService {
   }
 
   /**
+   * 바쁨 투영 전용 목록(WP-3170) — {@link #list} 와 같은 수집 규칙(접근·끊긴 계정 숨김·반복 전개·취소/고친 회차·중복 제거)으로 userId 의
+   * 일정을 모으고 참석 응답(myRsvpStatus)만 채운다. 태그·노트는 채우지 않고 구간 길이 검사도 부르지 않는다(호출부 {@link FreeBusyService} 가
+   * 검사한다). 남의 일정 전체 내용이 담기므로 응답을 그대로 밖에 내보내지 말고 구간·kind 로만 투영해 쓴다.
+   */
+  @Transactional(readOnly = true)
+  public List<CalendarEventResponse> listForBusy(
+      long userId, OffsetDateTime from, OffsetDateTime to) {
+    return enrichForList(userId, collect(userId, from, to, null));
+  }
+
+  /**
    * 목록 조회 구간 검사(WP-766) — 뒤집힌 구간은 400, 구간은 {@link #MAX_LIST_RANGE} 까지. 끝없는 반복 일정은 일정마다 회차를 펼치므로 구간이
    * 길수록 응답이 커진다(일정 40건·수년 구간이면 17MB). 웹은 최대 42일(월 보기)·AI 도구는 1년 안팎을 쓰니 윤년을 포함한 1년으로 자른다.
    */

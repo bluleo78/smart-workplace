@@ -14,9 +14,15 @@ public final class ShowAs {
   // 같은 상수에서 만든다.
   private static final String FREE = "free";
   private static final String WORKING_ELSEWHERE = "workingElsewhere";
-  private static final String TENTATIVE = "tentative";
-  private static final String BUSY = "busy";
-  private static final String OOF = "oof";
+
+  /** 미정 — free-busy 투영(WP-3170)이 바쁨 종류를 가를 때도 이 상수를 쓴다. */
+  public static final String TENTATIVE = "tentative";
+
+  /** 바쁨(기본). */
+  public static final String BUSY = "busy";
+
+  /** 부재. */
+  public static final String OOF = "oof";
 
   /** 허용하는 다섯 값 — 요청 검증 정규식. 대소문자를 구분한다(Graph 값 그대로). */
   public static final String PATTERN =

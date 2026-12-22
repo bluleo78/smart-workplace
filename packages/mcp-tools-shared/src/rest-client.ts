@@ -530,6 +530,11 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async listEvents(from, to) {
       return (await http.get('/calendar/events', { params: { from, to } })).data ?? [];
     },
+    async getFreeBusy(userIds, from, to, excludeEventId) {
+      // excludeEventId 가 undefined 면 axios 가 쿼리에서 뺀다.
+      const params = { userIds: userIds.join(','), from, to, excludeEventId };
+      return (await http.get('/calendar/free-busy', { params })).data ?? { users: [] };
+    },
     async getEvent(eventId, occurrenceDate) {
       // occurrenceDate 는 반복 일정 회차의 노트를 볼 때만 싣는다(WP-1704) — linkEventNote 와 같은 모양.
       const params = { ...(occurrenceDate !== undefined && { occurrenceDate }) };

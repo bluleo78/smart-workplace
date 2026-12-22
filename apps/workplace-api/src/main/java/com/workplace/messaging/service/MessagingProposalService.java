@@ -365,7 +365,8 @@ public class MessagingProposalService {
       ArrayNode arr = payload.putArray("conflicts");
       for (var c : req.conflicts()) {
         var o = arr.addObject();
-        o.put("id", c.id());
+        // 참석자 바쁨 항목은 id 가 없다 — 키를 싣지 않는다(읽을 때 hasNonNull 로 null 처리).
+        if (c.id() != null) o.put("id", c.id());
         o.put("title", c.title());
         o.put("startsAt", c.startsAt());
         o.put("endsAt", c.endsAt());

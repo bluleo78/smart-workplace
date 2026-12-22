@@ -39,6 +39,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "get_drive_file_summary": "read",
   "get_event": "read",
   "get_external_contact": "read",
+  "get_free_busy": "read",
   "get_home_overview": "read",
   "get_issue_chat": "read",
   "get_issue_detail": "read",
@@ -1638,6 +1639,50 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "externalId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "get_free_busy",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "excludeEventId": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "from": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "to": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "usernames": {
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "maxItems": 30,
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "usernames",
+        "from",
+        "to",
       ],
       "type": "object",
     },

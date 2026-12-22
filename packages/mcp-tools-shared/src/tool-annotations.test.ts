@@ -67,6 +67,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   list_drive_trash: ['read', R, R, R],
   list_my_drive_files: ['read', R, R, R],
   list_events: ['read', R, R, R],
+  get_free_busy: ['read', R, R, R],
   list_issues: ['read', R, R, R],
   list_mail: ['read', R, R, R],
   list_mail_accounts: ['read', R, R, R],

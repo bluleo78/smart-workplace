@@ -86,6 +86,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   upload_file: { label: '파일 올리기', icon: '📤' }, // WP-421
   // 캘린더
   list_events: { label: '일정 조회', icon: '📅' },
+  get_free_busy: { label: '참석자 바쁨 조회', icon: '📅' }, // WP-3170
   get_event: { label: '일정 상세', icon: '📅' },
   rsvp_event: { label: '일정 참석 응답', icon: '📅' },
   create_event: { label: '일정 생성', icon: '📅' },

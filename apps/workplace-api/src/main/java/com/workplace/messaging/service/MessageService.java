@@ -593,7 +593,7 @@ public class MessageService {
       for (JsonNode c : p.get("conflicts")) {
         conflicts.add(
             new com.workplace.messaging.dto.EventConflictDto(
-                c.path("id").asLong(0L),
+                c.hasNonNull("id") ? c.get("id").asLong() : null,
                 c.path("title").asString(null),
                 c.path("startsAt").asString(null),
                 c.path("endsAt").asString(null)));

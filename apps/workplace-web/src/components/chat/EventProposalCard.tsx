@@ -133,8 +133,8 @@ export function EventProposalCard({
         <div className="mt-2" data-testid={`event-proposal-conflicts-${proposal.id}`}>
           <AiSignalBadge variant="action">충돌 {conflictCount}건</AiSignalBadge>
           <ul className="mt-1 text-xs text-muted-foreground">
-            {proposal.conflicts!.map((c) => (
-              <li key={c.id}>· {c.title}</li>
+            {proposal.conflicts!.map((c, i) => (
+              <li key={c.id ?? `conflict-${i}`}>· {c.title}</li>
             ))}
           </ul>
         </div>
