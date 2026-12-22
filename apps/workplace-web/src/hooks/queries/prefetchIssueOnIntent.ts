@@ -2,6 +2,8 @@
 // 왜: 클릭한 뒤에야 상세 요청이 나가고, 워크플로우는 상세 응답을 기다렸다 나가는 직렬 구간이 클릭 → 첫 화면을 늦춘다.
 import type { QueryClient } from '@tanstack/react-query'
 
+import { removeIfUnobservedError } from '@/lib/removeIfUnobservedError'
+
 import { prefetchIssueWorkflow } from './prefetchIssueWorkflow'
 import { issueDetailQuery } from './useIssue'
 
@@ -28,9 +30,6 @@ export function prefetchIssueOnIntent(qc: QueryClient, target: IssueRef): void {
   void qc.prefetchQuery(query).then(() => {
     // 아무도 보기 전에 실패로 끝났으면 실패 캐시를 지운다(useInitialIssuePrefetch 와 같은 규칙) — 남겨 두면 나중에 마운트한
     // 페이지가 오류 상태로 시작해 오류 화면을 먼저 비춘 뒤 다시 요청한다. 지우면 페이지가 로딩부터 새로 요청한다.
-    const cached = qc.getQueryCache().find({ queryKey: query.queryKey, exact: true })
-    if (cached?.state.status === 'error' && cached.getObserversCount() === 0) {
-      qc.removeQueries({ queryKey: query.queryKey, exact: true })
-    }
+    removeIfUnobservedError(qc, query.queryKey)
   })
 }

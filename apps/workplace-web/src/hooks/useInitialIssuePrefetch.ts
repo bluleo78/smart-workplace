@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { matchIssueDetailPath } from '@/lib/issueDetailPath';
 import { navigatesInPlace, peekPendingPushTarget } from '@/lib/push/openTarget';
+import { removeIfUnobservedError } from '@/lib/removeIfUnobservedError';
 
 import { issueDetailQuery } from './queries/useIssue';
 
@@ -38,10 +39,7 @@ export function startInitialIssuePrefetch(queryClient: QueryClient, pathname: st
     // 아무도 보기 전에 실패로 끝났으면 실패 캐시를 지운다 — 남겨 두면 나중에 마운트한 페이지가 오류 상태로 시작해
     // 오류 화면을 먼저 비춘 뒤 다시 요청한다. 지우면 페이지가 로딩부터 새로 요청하고 오류 처리는 페이지 한 곳에 남는다.
     // 그래서 없는·권한 없는 이슈(404·403)는 상세 요청이 두 번 나간다 — 오류 처리를 페이지 한 곳에 두려고 감수한다.
-    const cached = queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true });
-    if (cached?.state.status === 'error' && cached.getObserversCount() === 0) {
-      queryClient.removeQueries({ queryKey: query.queryKey, exact: true });
-    }
+    removeIfUnobservedError(queryClient, query.queryKey);
   });
 }
 

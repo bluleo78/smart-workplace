@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query'
 
 import { type NotificationCursor, notificationsApi } from '../../api/notifications'
 import type { NotificationResponse } from '../../types/notification'
@@ -18,7 +18,7 @@ interface NotificationPageParam {
  * 정렬 시각 필드만 다르고 페이지 크기·다음 쪽 판정·캐시 시간이 같아 한 곳에 둔다. 쓰는 쪽은 아래 공개 훅을 부른다.
  * sortAt 은 그 목록의 정렬 시각(목록 createdAt, 보관함 archivedAt)을 꺼내는 함수다.
  */
-function useNotificationPages(
+function notificationPagesOptions(
   queryKey: readonly unknown[],
   fetchPage: (
     limit: number,
@@ -26,9 +26,8 @@ function useNotificationPages(
     cursor?: NotificationCursor,
   ) => Promise<NotificationResponse[]>,
   sortAt: (n: NotificationResponse) => string | null | undefined,
-  enabled: boolean,
 ) {
-  return useInfiniteQuery({
+  return infiniteQueryOptions({
     queryKey,
     queryFn: ({ pageParam }) => fetchPage(PAGE_SIZE, pageParam.offset, pageParam.cursor),
     initialPageParam: { offset: 0 } as NotificationPageParam,
@@ -48,20 +47,19 @@ function useNotificationPages(
         cursor: at ? { at, id: last.id } : undefined,
       }
     },
-    enabled,
     staleTime: 10_000,
   })
+}
+
+/** 알림 목록 조회 정의 — useNotifications 와 첫 진입 미리 요청(useInitialHomePrefetch, WP-3220)이 같은 키·쪽 구조를 쓴다. */
+export function notificationsListQuery() {
+  return notificationPagesOptions(notificationKeys.list(), notificationsApi.list, (n) => n.createdAt)
 }
 
 // 알림 무한스크롤(#610) — 패널이 열려 있을 때만(enabled) 조회.
 // data.pages 는 페이지별 배열(NotificationResponse[][]) — 소비처는 flattenNotificationPages() 로 평탄화한다.
 export function useNotifications(enabled: boolean) {
-  return useNotificationPages(
-    notificationKeys.list(),
-    notificationsApi.list,
-    (n) => n.createdAt,
-    enabled,
-  )
+  return useInfiniteQuery({ ...notificationsListQuery(), enabled })
 }
 
 /**
@@ -69,12 +67,14 @@ export function useNotifications(enabled: boolean) {
  * 키가 notificationKeys.all 아래라 보관·되돌리기 뒤 prefix 무효화로 갱신된다.
  */
 export function useArchivedNotifications(enabled: boolean) {
-  return useNotificationPages(
-    notificationKeys.archived(),
-    notificationsApi.listArchived,
-    (n) => n.archivedAt, // 보관함은 최근 보관순이라 커서 시각이 보관 시각이다
+  return useInfiniteQuery({
+    ...notificationPagesOptions(
+      notificationKeys.archived(),
+      notificationsApi.listArchived,
+      (n) => n.archivedAt, // 보관함은 최근 보관순이라 커서 시각이 보관 시각이다
+    ),
     enabled,
-  )
+  })
 }
 
 // useNotifications() 의 페이지 배열을 평탄화한 단건 목록으로 변환(대시보드 위젯 등 첫 페이지만 필요한 소비처용).
