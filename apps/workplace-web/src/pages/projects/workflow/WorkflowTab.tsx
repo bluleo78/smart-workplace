@@ -44,6 +44,7 @@ import type { ProjectWorkflowContext } from '../tabs/ProjectTabsLayout'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { addAskPath, parseWorkflowGraph } from './graphYaml'
 import { MigrateRunsDialog } from './MigrateRunsDialog'
+import { publishBlockReasonText } from './publishBlockReason'
 import { PublishDialog } from './PublishDialog'
 import { StagedGraphMount } from './StagedGraphMount'
 import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
@@ -766,7 +767,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   }
   // 배지에 보이는 진단으로 판정한다 — 검사 중에는 problems 가 비어도 배지는 지난 결과의 ERROR 를 보이므로,
   // 그 동안도 게시를 오래가는 막힘으로 쳐 오류 배지 옆에 변경 없음 사유가 함께 뜨지 않게 한다(검사가 끝나면 새 결과로 다시 판정)
-  const hasErrors = badgeProblems.some((problem) => problem.severity === 'ERROR')
+  // ERROR 개수는 한 번만 센다(배지·사유가 같은 값) — .some 과 .filter 를 따로 부르면 두 판정이 갈릴 수 있다.
+  const errorCount = badgeProblems.reduce((count, problem) => count + (problem.severity === 'ERROR' ? 1 : 0), 0)
   // 검증 요청에 실패하면 진단 목록이 비어 있어도 검증이 끝날 때까지 게시를 막는다.
   // 게시 안 한 변경이 0 이면 같은 원문으로 게시본 버전만 하나 더 쌓인다(WP-2043). 서버는 같은 내용 재게시를 허용하므로 화면이 막는다.
   // - 게시본이 있고 변경이 0 이면 aria-disabled + 툴팁 사유로 막는다. 첫 게시(게시본 없음)는 비교할 게시본이 없어 0 이어도 막지 않는다.
@@ -777,13 +779,20 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const unknownChanges = activeVersionNo !== null && unpostedChanges === null
   const checkingChanges = unknownChanges && !published.isError
   // 변경 수 표시는 하나만 — 개수를 알면 배지(다시 불러오다 실패해도 지난 개수가 유효), 모르면 확인 중/실패
-  // noChanges 를 뺀 오래가는 꺼짐 사유 — 이쪽만 진짜 disabled 로 막는다(noChanges 는 aria-disabled + 툴팁)
-  const otherPublishBlocked = !canManage || isLoggingOut || conflict || validation.failed || hasErrors
+  // 오래가는 막힘의 사유(WP-3150) — 게시가 왜 꺼졌는지 사유 툴팁·접근 이름으로 함께 알린다(WP-2133 부품 재사용).
+  // 잠깐의 막힘(busy·검사 중·변경 확인 중)은 넣지 않는다 — 아래 transientPublishBlocked 와 같은 까닭.
+  const publishBlockReason = publishBlockReasonText({
+    canManage, isLoggingOut, conflict, validationFailed: validation.failed, errorCount,
+  })
+  // noChanges 를 뺀 오래가는 꺼짐 사유 — 이쪽만 진짜 disabled 로 막는다(noChanges 는 aria-disabled + 툴팁).
+  // 사유가 있는 곧바로 그대로 막는다 — 위 함수 하나가 두 판정을 함께 맡는다.
+  const otherPublishBlocked = publishBlockReason !== null
   // 잠깐의 막힘(쓰기 진행 중·검사 중·변경 확인 중) — disabled 에만 더하고 사유 숨김 판정에는 넣지 않는다.
   // 넣으면 변경 없음 상태에서 사용 스위치를 켜고 끄는(busy) 동안 사유 툴팁·감싸개의 역할·Tab 정지가 잠깐 사라졌다 돌아온다.
   const transientPublishBlocked = busy || validation.pending || checkingChanges
-  // 오래가는 다른 사유로 이미 막혔으면 변경 없음 사유(설명·툴팁)는 달지 않는다 — 실제 막은 사유와 어긋나지 않게
-  const showNoChangesReason = noChanges && !otherPublishBlocked
+  // 변경 없음 사유는 오래가는 다른 사유가 없을 때만(지금 규칙 그대로 — 실제 막힌 사유와 어긋나지 않게)
+  const showNoChangesReason = noChanges && publishBlockReason === null
+  const publishReason = publishBlockReason ?? (showNoChangesReason ? NO_CHANGES_REASON : null)
 
   // YAML 편집기와 그래프 편집기가 같은 초안 갱신 규칙을 쓴다 — 기준 YAML 과 같아지면 편집을 지운다.
   function editDraft(updated: string) {
@@ -801,12 +810,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     if (view !== 'yaml') setView('yaml')
   }
 
-  // 게시 단추. 변경이 없는 사유는 공용 DisabledReasonTooltip 으로 알린다(WP-2133) — 막힌 단추의 사유 툴팁·접근 이름·초점 이동을
+  // 게시 단추. 막힌 사유는 공용 DisabledReasonTooltip 으로 알린다(WP-2133) — 막힌 단추의 사유 툴팁·접근 이름·초점 이동을
   // 이미 맞춰 둔 부품이라 손으로 aria-disabled·sr-only 설명·클릭 가드를 다시 만들지 않는다. 변경이 없으면 채운 primary 대신 outline 으로 그린다.
   // 되돌리기·초안 저장·충돌 배너의 「최신 초안 불러오기」는 누르면 사라져 포커스가 body 로 떨어진다 — 공용 훅이 그 단추를 키보드로 눌렀을 때만
   // 편집·쓰기가 끝나고 잠깐의 막힘(busy·검사 중·변경 확인 중)이 풀린 뒤 옮긴다(막힘 중엔 게시가 disabled 라 스위치로 잘못 가지 않게).
-  // 대상: 게시가 변경 없음 사유로만 막혔으면 감싸개, 열려 있으면 게시 단추, 오래 막혔으면(ERROR·권한 등, focus() 가 무시된다)
-  // 사용 스위치(잠겨도 aria-disabled 라 초점을 받는다) → 선택된 보기 탭.
+  // 대상: 사유로 막혔으면(변경 없음·검사 오류·충돌 등) 감싸개, 열려 있으면 게시 단추,
+  // 사유 없는 잠깐의 막힘·권한 없음은 사용 스위치(잠겨도 aria-disabled 라 초점을 받는다) → 선택된 보기 탭.
   const publishRef = useRef<HTMLButtonElement | null>(null)
   const switchRef = useRef<HTMLButtonElement | null>(null)
   const tabsListRef = useRef<HTMLDivElement | null>(null)
@@ -815,7 +824,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     const button = publishRef.current
     const toggle = switchRef.current
     // 좁은 폭에서는 게시본과 같아지면 바닥 줄(=게시 단추)이 언마운트된다 — 단추가 없으면 다음 대상(스위치·탭)으로 넘긴다(WP-2178)
-    if (showNoChangesReason && button) return button.closest<HTMLElement>(`[${DISABLED_REASON_WRAPPER_ATTR}]`)
+    if (publishReason !== null && button) return button.closest<HTMLElement>(`[${DISABLED_REASON_WRAPPER_ATTR}]`)
     if (button && !button.disabled) return button
     // 스위치는 저장 중(busy)·켤 수 없음(locked) 모두 네이티브 disabled 없이 aria-disabled 라 늘 초점을 받는다 — 잠긴 이유를 읽어 주는 스위치도 대상이다(WP-3044).
     if (toggle) return toggle
@@ -830,7 +839,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 사라지는 단추의 쓰기 — 실패하면 편집·배너가 남으므로 복원 표지를 거둔다
   const writeFromDraftAction = (action: WorkflowAction) => write.mutate(action, { onError: draftActionFocus.clear })
   const publishControl = (
-    <DisabledReasonTooltip reason={showNoChangesReason ? NO_CHANGES_REASON : null} label="게시">
+    <DisabledReasonTooltip reason={publishReason} label="게시">
       <Button
         size="sm"
         variant={noChanges ? 'outline' : 'default'}
