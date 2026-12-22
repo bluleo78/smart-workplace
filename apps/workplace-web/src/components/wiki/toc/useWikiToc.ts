@@ -35,6 +35,28 @@ function rafThrottle(fn: () => void): { run: () => void; cancel: () => void } {
   }
 }
 
+/**
+ * 제목 DOM 의 화면 글자 — textContent 는 <br>(줄바꿈)을 빠뜨려 「1분기<br>목표」가 「1분기목표」가 되므로,
+ * <br> 을 공백으로 세며 글자를 모은다(문서 쪽 headingText 와 같은 공백 규칙, 연속 공백은 extractTocItems 가 접는다).
+ */
+export function domHeadingText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+  if (node instanceof HTMLBRElement) return ' '
+  // 위젯 장식(ProseMirror 위젯·AI 표식·공동 편집 커서·편집 불가 장식)은 문서 글자가 아니다. 멘션 칩(data-mtype)은 이름이 글자라 살린다.
+  // 멘션 노드뷰는 바깥 래퍼(react-renderer, contenteditable=false) 안에 data-mtype 칩이 있으므로 래퍼도 건너뛰지 않는다.
+  if (node instanceof HTMLElement && !node.hasAttribute('data-mtype') && !node.querySelector('[data-mtype]')) {
+    if (node.matches('.ProseMirror-widget, .wiki-ai-marker, .wiki-presence-cursor, [contenteditable="false"]')) return ''
+  }
+  return Array.from(node.childNodes).map(domHeadingText).join('')
+}
+
+/** 변경 기록이 제목(h1~h3) 안쪽 변화인가 — 본문 문단만 바뀐 기록은 목차와 무관하다. */
+function touchesHeading(record: MutationRecord): boolean {
+  const target = record.target
+  const el = target instanceof Element ? target : target.parentElement
+  return !!el?.closest('h1,h2,h3')
+}
+
 /** 제목 노드(pos)의 DOM 요소. 문서가 바뀌어 위치가 어긋났거나 아직 그려지지 않았으면 null. */
 function headingElement(editor: Editor, pos: number): HTMLElement | null {
   try {
@@ -65,6 +87,8 @@ export function useWikiToc(
   const itemsRef = useRef<TocItem[]>([])
   // 목차에서 방금 누른 제목 pos — 스크롤 이동 동안 그 항목을 지금 항목으로 고정한다(끝쪽 제목은 바닥 경로가 다른 제목을 고르기 때문). 사용자가 직접 스크롤하면 해제.
   const pinnedPosRef = useRef<number | null>(null)
+  // 누른 제목이 한 번이라도 화면 안에 들어왔는가 — 이동 중(아직 화면 밖)에는 고정을 풀지 않고, 도착한 뒤 화면 밖으로 나가면 푼다.
+  const pinArrivedRef = useRef(false)
 
   /** 제목들의 현재 화면 위치로 지금 항목을 다시 고른다. */
   const updateActive = useCallback(() => {
@@ -78,9 +102,14 @@ export function useWikiToc(
     })
     // 1px 여유 — 이동 직후 소수점 오차로 방금 누른 제목이 지금 항목에서 빠지지 않게 한다.
     // 누른 항목이 화면 안에 들어와 있으면 그 항목을 지금 항목으로 한다.
-    if (pinned >= 0 && tops[pinned] < scroll.clientHeight) {
-      setActiveIndex(pinned)
-      return
+    // 화면 안(0 이상, clientHeight 미만)이면 고정. 도착한 뒤 화면 밖으로 나가면(스크롤러 밖 PageDown·원격 편집 등) 고정을 푼다.
+    if (pinned >= 0) {
+      if (tops[pinned] >= 0 && tops[pinned] < scroll.clientHeight) {
+        pinArrivedRef.current = true
+        setActiveIndex(pinned)
+        return
+      }
+      if (pinArrivedRef.current) pinnedPosRef.current = null
     }
     // 스크롤이 바닥이면 끝쪽 제목이 threshold 에 못 닿으므로 화면 안 마지막 제목을 쓰게 보이는 높이를 넘긴다.
     // 실제로 스크롤되는 영역(넘치고 맨 위가 아님)에서만 — 짧은 노트는 늘 바닥이라 맨 위를 읽어도 마지막 제목이 강조되던 것을 막는다.
@@ -96,7 +125,10 @@ export function useWikiToc(
     if (!editor || !enabled) return
     const refresh = (force: boolean) => {
       // 칩 이름은 렌더된 DOM 글자로 — 이름 조회가 끝나 칩 글자가 바뀌어도 크기 변화 관찰로 다시 뽑는다.
-      const next = extractTocItems(editor.state.doc, (pos) => headingElement(editor, pos)?.textContent ?? null)
+      const next = extractTocItems(editor.state.doc, (pos) => {
+        const el = headingElement(editor, pos)
+        return el ? domHeadingText(el) : null
+      })
       const changed = !sameTocItems(itemsRef.current, next)
       if (changed) {
         itemsRef.current = next
@@ -113,25 +145,32 @@ export function useWikiToc(
     editor.on('update', onUpdate)
     // 창 폭 변경·패널 열고 닫기·이미지 로드·칩 이름 로드로 제목이 움직이면 문서·스크롤이 그대로여도 다시 맞춘다 — 프레임당 한 번.
     const resizeFrame = rafThrottle(() => refresh(true))
-    const observer = new ResizeObserver(resizeFrame.run)
-    if (scrollRef.current) observer.observe(scrollRef.current)
-    observer.observe(editor.view.dom)
+    // ResizeObserver 가 없는 환경(구형 브라우저·테스트)에서는 만들지 않는다.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resizeFrame.run)
+    if (scrollRef.current) observer?.observe(scrollRef.current)
+    if (editor.view.dom) observer?.observe(editor.view.dom)
     // 칩 이름이 늦게 채워져도(크기가 안 바뀔 수 있다) 편집기 DOM 글자 변화로 다시 뽑는다. 항목이 같으면 setItems 를 건너뛴다.
     const mutationFrame = rafThrottle(() => refresh(false))
-    const mutations = new MutationObserver(mutationFrame.run)
+    // 제목 안쪽 변화만 — 본문 문단 입력은 docChanged 경로가 맡으므로 같은 프레임에 두 번 뽑지 않는다.
+    const mutations = new MutationObserver((records) => {
+      if (records.some(touchesHeading)) mutationFrame.run()
+    })
     mutations.observe(editor.view.dom, { characterData: true, childList: true, subtree: true })
     return () => {
       mutations.disconnect()
       mutationFrame.cancel()
       editor.off('update', onUpdate)
       frame.cancel()
-      observer.disconnect()
+      observer?.disconnect()
       resizeFrame.cancel()
     }
   }, [editor, enabled, updateActive, scrollRef])
 
   // 스크롤 따라 지금 항목 갱신 — 프레임당 한 번.
   useEffect(() => {
+    // editor·enabled 가 바뀌면(문서 교체·목차 닫힘) 이전 문서의 pos 고정을 비운다.
+    pinnedPosRef.current = null
+    pinArrivedRef.current = false
     const scroll = scrollRef.current
     if (!scroll || !enabled) return
     const frame = rafThrottle(updateActive)
@@ -158,6 +197,7 @@ export function useWikiToc(
       if (!el) return
       const top = el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - (SCROLL_MARGIN + syncStripHeight(scroll))
       pinnedPosRef.current = item.pos
+      pinArrivedRef.current = false
       scroll.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     },
     [editor, scrollRef],
