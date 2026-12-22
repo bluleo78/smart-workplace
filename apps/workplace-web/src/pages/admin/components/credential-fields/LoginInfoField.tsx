@@ -166,7 +166,9 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
               void readFile(e.dataTransfer.files[0]);
             }}
             placeholder={macCommand ? `복사한 내용을 붙여 넣거나 ${path} 파일을 끌어다 놓습니다` : `${path} 파일을 끌어다 놓거나 내용을 붙여 넣습니다`}
-            className={cn('h-24 font-mono text-xs', dragging && 'border-primary')}
+            // 파일을 끄는 동안의 강조 — 초점이 있으면 테두리는 Textarea 기본 초점색이고, 테마에 따라 강조색(primary)과 같은 색이라
+            // 테두리만으로는 달라 보이지 않는다. 그래서 배경도 옅게 물들인다(WP-3227).
+            className={cn('h-24 font-mono text-xs', dragging && 'border-primary bg-primary/5')}
             spellCheck={false}
             autoComplete="off"
             // auth.json 은 토큰 덩어리 — 이름 낱말로는 비밀값으로 안 잡혀 명시한다(도움말 포커스가 값을 AI 로 보내지 않게).

@@ -221,6 +221,8 @@ test.describe('채팅 입력창 한 줄 레이아웃 (WP-235)', () => {
 
   test('파일을 끌어오면 드롭 오버레이, 놓으면 업로드 → 칩', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const uploaded = await stubUpload(page)
+    // 편집기가 준비되기 전 자리표시자는 드롭을 받지 않는다(WP-2794) — 준비된 뒤에 끌어온다.
+    await expect(page.getByTestId('message-composer-input')).toBeVisible()
     const composer = page.getByTestId('message-composer')
     const dt = await page.evaluateHandle(() => {
       const d = new DataTransfer()

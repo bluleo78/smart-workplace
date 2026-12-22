@@ -23,18 +23,32 @@ const sourceFiles = (): string[] =>
     .map((rel) => join(SRC_DIR, rel))
     .filter((p) => p !== SELF && !/\.test\.(ts|tsx)$/.test(p))
 
+// 소스는 한 번만 읽어 스캔 테스트들이 나눠 쓴다. file 은 src 기준 경로.
+const sources = sourceFiles().map((path) => ({ file: path.slice(SRC_DIR.length), text: readFileSync(path, 'utf8') }))
+
+/** 규칙을 어긴 줄을 「파일:줄」로 모은다. */
+const offendingLines = (isBad: (line: string) => boolean): string[] =>
+  sources.flatMap(({ file, text }) => text.split('\n').flatMap((line, i) => (isBad(line) ? [`${file}:${i + 1}`] : [])))
+
 describe('포커스 링 색(WP-3205)', () => {
   it('포커스 링 색에 알파를 얹지 않는다(WP-3205)', () => {
-    const files = sourceFiles()
     // 빈 스캔이 그냥 통과하지 않게 파일 수 하한을 둔다(WP-3186).
-    expect(files.length).toBeGreaterThan(500)
-    const offenders = files.flatMap((f) =>
-      readFileSync(f, 'utf8')
-        .split('\n')
-        .flatMap((line, i) =>
-          FORBIDDEN.some((re) => re.test(line)) ? [`${f.slice(SRC_DIR.length)}:${i + 1}`] : [],
-        ),
-    )
-    expect(offenders).toEqual([])
+    expect(sources.length).toBeGreaterThan(500)
+    expect(offendingLines((line) => FORBIDDEN.some((re) => re.test(line)))).toEqual([])
+  })
+
+  it('초점 링은 focus: 가 아니라 focus-visible: 로 그린다(WP-3227)', () => {
+    // 예외: SkipToMainLink 는 초점을 받을 때만 화면에 나타나는 링크라, 초점이 어떻게 왔든 링이 보여야 한다.
+    const offenders = offendingLines((line) => /(?<![\w-])focus:ring(?!\w)/.test(line))
+    expect(offenders.filter((at) => !at.startsWith('components/layout/SkipToMainLink.tsx:'))).toEqual([])
+  })
+
+  it('닫기 단추(Dialog·Sheet)의 링은 키보드 초점에만 그린다(WP-3227)', () => {
+    for (const name of ['components/ui/dialog.tsx', 'components/ui/sheet.tsx']) {
+      const source = sources.find(({ file }) => file === name)?.text
+      expect(source, name).toContain('focus-visible:ring-2')
+      expect(source, name).toContain('focus-visible:ring-ring')
+      expect(source, name).toContain('focus-visible:ring-offset-2')
+    }
   })
 })
