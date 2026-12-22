@@ -70,8 +70,10 @@ export const ROUTE_PRELOADS = [
   [ISSUE_DETAIL_PATH, ['issueDetail']],
   // 프로젝트 홈과 이슈 목록 고정 주소(/projects/:key/issues, WP-2085) — 둘 다 이슈 탭 청크까지 받는다
   [/^\/projects\/[^/]+(?:\/issues)?\/?$/, ['projectTabs', 'projectIssues']],
-  // 탭 라우트만: overview·timeline·cycles·versions(목록)·workflow·notes(/:pageId). versions/:id 상세는 탭 밖이다.
-  [/^\/projects\/[^/]+\/(?:(?:timeline|cycles|versions|overview|workflow)|notes(?:\/[^/]+)?)\/?$/, ['projectTabs']],
+  // 워크플로우 탭(WP-3222) — 탭 레이아웃에 더해 화면 청크까지 받는다. 첫 일치만 쓰므로 아래 탭 항목에서 workflow 는 뺐다.
+  [/^\/projects\/[^/]+\/workflow\/?$/, ['projectTabs', 'projectWorkflow']],
+  // 탭 라우트만: overview·timeline·cycles·versions(목록)·notes(/:pageId). versions/:id 상세는 탭 밖이다.
+  [/^\/projects\/[^/]+\/(?:(?:timeline|cycles|versions|overview)|notes(?:\/[^/]+)?)\/?$/, ['projectTabs']],
   [/^\/projects\/?$/, ['projectList']],
   // /mail/compose 는 셸 밖 새 창이라 제외
   [/^\/mail(?!\/compose(?:\/|$))(?:\/|$)/, ['mailLayout', 'mailInbox']],
