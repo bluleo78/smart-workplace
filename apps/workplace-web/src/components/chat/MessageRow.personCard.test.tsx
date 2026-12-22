@@ -273,3 +273,61 @@ describe('메시지 hover 툴바 단추 타겟 크기 (WP-3103)', () => {
     }
   })
 })
+
+// WP-3166: 툴바 단추 이름에 메시지 본문 미리보기를 넣어, 스크린리더가 메시지마다 같은 이름의 단추를 구분하게 한다.
+describe('메시지 툴바 단추 이름에 메시지 맥락 (WP-3166)', () => {
+  const names = (id: number) => ({
+    react: screen.getByTestId(`message-${id}-react`).getAttribute('aria-label'),
+    reply: screen.getByTestId(`message-reply-${id}`).getAttribute('aria-label'),
+    more: screen.getByTestId(`message-more-${id}`).getAttribute('aria-label'),
+  })
+
+  test('본문 미리보기(마크다운 기호 제거)가 이름에 들어가고 더 보기 title 은 그대로다', () => {
+    renderRow({ id: 11, authorId: 1, currentUserId: 1, onOpenThread: vi.fn(), messageOverride: { body: '회의는 **3시**' } })
+    expect(screen.getByRole('button', { name: '「회의는 3시」 메시지 이모지 추가' })).toBe(screen.getByTestId('message-11-react'))
+    expect(screen.getByRole('button', { name: '「회의는 3시」 메시지 스레드 열기' })).toBe(screen.getByTestId('message-reply-11'))
+    const more = screen.getByRole('button', { name: '「회의는 3시」 메시지 더 보기' })
+    expect(more).toBe(screen.getByTestId('message-more-11'))
+    expect(more).toHaveAttribute('title', '더 보기')
+  })
+
+  test('본문이 빈 메시지(첨부만)는 미리보기 없이 「메시지 …」 이름이다', () => {
+    renderRow({
+      id: 11,
+      authorId: 1,
+      currentUserId: 1,
+      onOpenThread: vi.fn(),
+      messageOverride: { body: '', attachments: [{ fileId: 1, originalName: 'a.pdf', mimeType: 'application/pdf', sizeBytes: 10 }] as never },
+    })
+    expect(names(11)).toEqual({ react: '메시지 이모지 추가', reply: '메시지 스레드 열기', more: '메시지 더 보기' })
+  })
+
+  test('본문이 다른 두 메시지는 세 단추 이름이 서로 다르다', () => {
+    const first = renderRow({ id: 11, authorId: 1, currentUserId: 1, onOpenThread: vi.fn(), messageOverride: { body: '안녕하세요' } })
+    const a = names(11)
+    first.unmount()
+    renderRow({ id: 12, authorId: 1, currentUserId: 1, onOpenThread: vi.fn(), messageOverride: { body: '내일 봐요' } })
+    const b = names(12)
+    expect(a.react).not.toBe(b.react)
+    expect(a.reply).not.toBe(b.reply)
+    expect(a.more).not.toBe(b.more)
+  })
+
+  test('멘션 토큰은 「@이름」으로 읽히고 반응한 사람 보기 단추에도 맥락이 붙는다', () => {
+    renderRow({
+      id: 11,
+      authorId: 7,
+      currentUserId: 1,
+      onOpenThread: vi.fn(),
+      messageOverride: {
+        body: '<@12> 확인 부탁',
+        mentions: [{ id: 12, username: 'jiyoung', name: '박지영', kind: 'HUMAN' }],
+        reactions: [{ emoji: '👍', count: 1, reactedByMe: false }] as never,
+      },
+    })
+    expect(screen.getByTestId('message-reply-11')).toHaveAttribute('aria-label', '「@박지영 확인 부탁」 메시지 스레드 열기')
+    const reactors = screen.getByTestId('message-reactors-11')
+    expect(reactors).toHaveAttribute('aria-label', '「@박지영 확인 부탁」 메시지 반응한 사람 보기')
+    expect(reactors).toHaveAttribute('title', '반응한 사람 보기')
+  })
+})
