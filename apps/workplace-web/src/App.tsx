@@ -66,8 +66,9 @@ const [ChatModuleLayout, loadChatLayout] = preloadableLazy(
   'ChatModuleLayout',
 )
 const [ChannelListPage, loadChatList] = preloadableLazy(() => import('./pages/chat/ChannelListPage'))
-const ChannelPage = lazy(() => import('./pages/chat/ChannelPage'))
-const DmPage = lazy(() => import('./pages/chat/DmPage'))
+// 채널·DM 대화 화면 — 첫 주소 미리 받기 표(WP-3213)에 넣어 Suspense 멈춤 없이 바로 그리려 preloadableLazy 로 선언한다
+const [ChannelPage, loadChatChannel] = preloadableLazy(() => import('./pages/chat/ChannelPage'))
+const [DmPage, loadChatDm] = preloadableLazy(() => import('./pages/chat/DmPage'))
 const NewMessagePage = lazy(() => import('./pages/chat/NewMessagePage'))
 const SelfDmRedirect = lazy(() => import('./pages/chat/SelfDmRedirect'))
 const ThreadsInboxPage = lazy(() => import('./pages/chat/ThreadsInboxPage'))
@@ -251,6 +252,8 @@ function preloadInitialRoute(): (() => void) | undefined {
     mailInbox: loadMailInbox,
     chatLayout: loadChatLayout,
     chatList: loadChatList,
+    chatChannel: loadChatChannel,
+    chatDm: loadChatDm,
     wikiLayout: loadWikiLayout,
     wikiIndex: loadWikiIndex,
     driveLayout: loadDriveLayout,
