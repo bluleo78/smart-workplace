@@ -67,7 +67,7 @@ case "$1" in
     case "$*" in *"\${FAKE_FAIL_PLUGIN:-@@none@@}"*) exit 1 ;; esac
     [ "$2" = list ] && cat "$FAKE_PLUGIN_LIST"
     exit 0 ;;
-  --version) echo "2.1.330 (Claude Code)"; exit 0 ;;
+  --version) echo "2.1.355 (Claude Code)"; exit 0 ;;
 esac
 k=$(basename "$PWD")
 { env | grep -E '^GENIA_' | sort; [ -n "\${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo CLAUDE_CODE_OAUTH_TOKEN=set; for a in "$@"; do printf 'arg %s\\n' "$a"; done; } > "$FAKE_OUT/pane-$k.tmp"
@@ -288,11 +288,27 @@ test('writesEffortLevelFromConfig', (t) => {
   assert.equal(s.model, 'opus');
 });
 
+test('writesModelSettingsEffortForConfiguredModel', (t) => {
+  // 2.1.355 실측: 최상위 effortLevel 은 무시되고 modelSettings.<모델>.effortLevel 만 먹는다 — 옛 버전 호환으로 최상위도 함께 둔다
+  const { s } = settingsWith(t, { model: 'opus', effort: 'xhigh' });
+  assert.equal(s.modelSettings.opus.effortLevel, 'xhigh');
+  assert.equal(s.effortLevel, 'xhigh');
+});
+
+test('omitsModelSettingsWithoutModel', (t) => {
+  // 모델 이름이 없으면 어느 모델 칸에 적을지 몰라 modelSettings 를 두지 않는다
+  const { s } = settingsWith(t, { effort: 'low' });
+  assert.equal('modelSettings' in s, false);
+  assert.equal(s.effortLevel, 'low');
+});
+
 test('exportsMaxEffortForSessions', (t) => {
   // max 는 settings.json 의 기본값으로는 저장되지 않는 값이라(Claude Code 2.1.316) 세션 env 로도 넘긴다
   const { s, env } = settingsWith(t, { model: 'opus', effort: 'max' });
   assert.equal(env, 'max');
   assert.equal(s.effortLevel, 'max');
+  // 2.1.355 실측: modelSettings 의 max 도 무시돼 medium 으로 시작한다 — 적지 않고 env 에 맡긴다
+  assert.equal('modelSettings' in s, false);
 });
 
 test('defaultsEffortLevelToHighWhenMissing', (t) => {
@@ -469,6 +485,25 @@ test('markTrustSkipsLockWhenAlreadyMarked', (t) => {
   assert.equal(r.status, 0, r.stderr);
   assert.ok(readFileSync(cj).equals(before)); // 이미 다 적혔으면 잠금도 쓰기도 없다
   assert.ok(existsSync(`${cj}.lock`));
+});
+
+test('markTrustSkipsWriteWhenOnlyBypassFlagMissing', (t) => {
+  // 2.1.355 는 bypassPermissionsModeAccepted 를 스스로 지운다 — 그 키만 없다고 매번 잠그고 다시 쓰지 않는다
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  assert.equal(callLib(f.env, MARK_TRUST).status, 0);
+  const j = JSON.parse(readFileSync(cj, 'utf8'));
+  delete j.bypassPermissionsModeAccepted;
+  writeFileSync(cj, JSON.stringify(j));
+  const before = readFileSync(cj);
+  const old = new Date(Date.now() - 60000);
+  utimesSync(cj, old, old);
+  const mtime = statSync(cj).mtimeMs;
+  mkdirSync(`${cj}.lock`); // 쓰려 들면 잠금에 막혀 실패한다
+  const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '0' }, MARK_TRUST);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(readFileSync(cj).equals(before));
+  assert.equal(statSync(cj).mtimeMs, mtime);
 });
 
 test('markTrustTakesOverStaleLockAndReleases', (t) => {
@@ -926,7 +961,8 @@ test('dockerfilesShareGlabAndNpmTarFixes', () => {
   const apps = ['claude-code', 'codex', 'genia-code', 'opencode', 'antigravity'];
   const dockerfiles = apps.map((app) => [app, readFileSync(join(appDir, '..', `workplace-agent-${app}`, 'Dockerfile'), 'utf8')]);
   const arg = (d, name) => d.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1];
-  for (const name of ['NPM_VERSION', 'NPM_TAR_VERSION', 'GLAB_VERSION', 'GLAB_SHA256_AMD64', 'GLAB_SHA256_ARM64']) {
+  // CLAUDE_CODE_VERSION 도 같아야 한다 — 한 이미지만 올리면 실행기마다 Code Mode 동작이 갈린다(WP-3206)
+  for (const name of ['NPM_VERSION', 'NPM_TAR_VERSION', 'GLAB_VERSION', 'GLAB_SHA256_AMD64', 'GLAB_SHA256_ARM64', 'CLAUDE_CODE_VERSION']) {
     const base = arg(dockerfiles[0][1], name);
     assert.ok(base, `claude-code ${name}`);
     for (const [app, d] of dockerfiles) assert.equal(arg(d, name), base, `${app} ${name}`);
@@ -3188,4 +3224,12 @@ test('템플릿과 plugins.lock 에 언어 서버(*-lsp) 플러그인이 없다 
   // 이미지에도 언어 서버 바이너리(jdtls·typescript-language-server)를 받거나 설치하는 줄이 되살아나지 않아야 한다 — 플러그인만 뺐다가 바이너리가 남으면 이미지만 커진다.
   const dockerfile = noComments(readFileSync(join(appDir, 'Dockerfile'), 'utf8'));
   assert.doesNotMatch(dockerfile, /jdt-language-server|jdtls|typescript-language-server/, 'Dockerfile 에 언어 서버 설치가 있다');
+});
+
+// README 「들어 있는 것」의 Claude Code 버전 표기가 Dockerfile 과 같아야 한다(WP-3206) — 다섯 이미지끼리의 일치는 dockerfilesShareGlabAndNpmTarFixes 가 본다.
+test('readmePinsSameClaudeCodeVersionAsDockerfile', () => {
+  const version = readFileSync(join(appDir, 'Dockerfile'), 'utf8').match(/^ARG CLAUDE_CODE_VERSION=(\S+)$/m)?.[1];
+  assert.ok(version, 'claude-code Dockerfile 에 ARG CLAUDE_CODE_VERSION 이 없다');
+  const readme = readFileSync(join(appDir, 'README.md'), 'utf8');
+  assert.ok(readme.includes(`Claude Code \`${version}\``), `README 에 Claude Code \`${version}\` 표기가 없다`);
 });

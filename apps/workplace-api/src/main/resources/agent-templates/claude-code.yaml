@@ -22,7 +22,8 @@ config:
       - { value: sonnet, label: Sonnet(최신) }
     default: opus
     required: true
-  # 추론 강도(WP-1542) — settings.json 의 effortLevel. 모델이 받지 않는 강도는 Claude Code 가 스스로 낮춘다(2.1.316 확인) — 공통 값만 둔다.
+  # 추론 강도(WP-1542) — settings.json 의 effortLevel·modelSettings.<모델>.effortLevel 과 세션 env CLAUDE_CODE_EFFORT_LEVEL(2.1.355 는 최상위
+  # effortLevel 을 무시한다, WP-3206). 모델이 받지 않는 강도는 Claude Code 가 스스로 낮춘다(2.1.316 확인) — 공통 값만 둔다.
   - key: effort
     label: 추론 강도
     type: select

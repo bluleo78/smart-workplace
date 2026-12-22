@@ -7,7 +7,7 @@
 FROM mcr.microsoft.com/playwright:v1.60.0-noble
 
 # Claude Code — Code Mode(실험, WP-1960)가 2.1.319 부터 있어 그 이상이어야 한다. 엔트리포인트가 설정으로 켠다(bin/lib.sh write_settings).
-ARG CLAUDE_CODE_VERSION=2.1.330
+ARG CLAUDE_CODE_VERSION=2.1.355
 # 언어 서버(jdtls·typescript-language-server)는 넣지 않는다(WP-2648) — 세션 수명 동안 워크트리를 쌓아 2~4G 씩 남아 Pod 가 OOMKilled 됐다. 타입 검사는 저장소 명령(typecheck)이 한다.
 # 베이스 node 24 에 딸린 npm 11.12 가 품은 tar·brace-expansion 등이 CVE 로 잡혀(WP-1574) 같은 11 줄 최신으로 올린다.
 ARG NPM_VERSION=11.21.2
