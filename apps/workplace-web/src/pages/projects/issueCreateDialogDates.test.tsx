@@ -32,6 +32,14 @@ async function openCreate(title: string) {
   ])
   await view.user.click(await screen.findByRole('button', { name: '+ 새 이슈' }, { timeout: SCREEN_LOAD_TIMEOUT }))
   const dialog = await screen.findByRole('dialog', { name: '새 이슈' })
+  // 제목 아래 칸은 useMountAfterPaint 가 첫 페인트 뒤(두 프레임, 길어야 200ms)에 그리므로(WP-2531) 날짜 칸이 붙을 때까지 기다린다.
+  await waitFor(
+    () => {
+      expect(document.querySelector('#issue-start')).not.toBeNull()
+      expect(document.querySelector('#issue-due')).not.toBeNull()
+    },
+    { timeout: SCREEN_LOAD_TIMEOUT },
+  )
   // 제목은 키 하나하나가 상관없어 붙여 넣는다(user.type 은 키당 약 25ms).
   await view.user.click(within(dialog).getByLabelText(/^제목/))
   await view.user.paste(title)
