@@ -268,9 +268,9 @@ describe('머리말·사용량·공간 목록', () => {
   // 초과분은 폭 100% 로 클램프.
   const QUOTA = 10_737_418_240
   for (const c of [
-    { name: '80% 미만 → 기본색', usedBytes: 2_147_483_648, level: 'normal', cls: 'bg-primary', text: '2.0 GB', width: '20%' },
+    { name: '80% 미만 → 기본색', usedBytes: 2_147_483_648, level: 'normal', cls: 'bg-primary', text: '2 GB', width: '20%' },
     { name: '80% 이상 → warning', usedBytes: 9_126_805_504, level: 'warning', cls: 'bg-warning', text: '8.5 GB', width: '85%' },
-    { name: '100% 이상 → destructive', usedBytes: 11_811_160_064, level: 'critical', cls: 'bg-destructive', text: '11.0 GB', width: '100%' },
+    { name: '100% 이상 → destructive', usedBytes: 11_811_160_064, level: 'critical', cls: 'bg-destructive', text: '11 GB', width: '100%' },
   ]) {
     test(`사용량 바 — ${c.name}`, async () => {
       renderSidebar([personalSpace], { usedBytes: c.usedBytes, quotaBytes: QUOTA })
@@ -281,7 +281,7 @@ describe('머리말·사용량·공간 목록', () => {
       for (const other of ['bg-primary', 'bg-warning', 'bg-destructive']) if (other !== c.cls) expect(fill).not.toHaveClass(other)
       expect(fill.style.width).toBe(c.width)
       expect(screen.getByTestId('drive-usage-text')).toHaveTextContent(c.text)
-      expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('10.0 GB')
+      expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('10 GB')
     })
   }
 
@@ -299,7 +299,7 @@ describe('머리말·사용량·공간 목록', () => {
     const { user } = renderSidebar([personalSpace], withBreakdown)
     const toggle = await screen.findByTestId('drive-usage-toggle')
     expect(toggle).toHaveTextContent('저장 공간')
-    expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('1.5 GB / 10.0 GB')
+    expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('1.5 GB / 10 GB')
     // 기본은 접힘 — 내역이 없다.
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByTestId('drive-usage-breakdown')).not.toBeInTheDocument()
@@ -318,13 +318,13 @@ describe('머리말·사용량·공간 목록', () => {
       'drive-usage-row-trash',
       'drive-usage-row-mailCache',
     ])
-    expect(screen.getByTestId('drive-usage-row-drive')).toHaveTextContent('드라이브791.0 MB옛 버전 포함')
-    expect(screen.getByTestId('drive-usage-row-issue')).toHaveTextContent('이슈 첨부·본문 이미지302.0 MB')
-    expect(screen.getByTestId('drive-usage-row-issueChat')).toHaveTextContent('이슈챗 첨부207.0 MB')
-    expect(screen.getByTestId('drive-usage-row-wiki')).toHaveTextContent('노트 첨부64.0 MB')
-    expect(screen.getByTestId('drive-usage-row-otherAttachments')).toHaveTextContent('채팅·홈·메일 초안8.0 MB보낸 메일 사본 포함')
-    expect(screen.getByTestId('drive-usage-row-trash')).toHaveTextContent('휴지통2.0 MB')
-    expect(screen.getByTestId('drive-usage-row-mailCache')).toHaveTextContent('메일 첨부 임시 보관18.0 MB한도 미포함 · 7일 뒤 자동 삭제')
+    expect(screen.getByTestId('drive-usage-row-drive')).toHaveTextContent('드라이브791 MB옛 버전 포함')
+    expect(screen.getByTestId('drive-usage-row-issue')).toHaveTextContent('이슈 첨부·본문 이미지302 MB')
+    expect(screen.getByTestId('drive-usage-row-issueChat')).toHaveTextContent('이슈챗 첨부207 MB')
+    expect(screen.getByTestId('drive-usage-row-wiki')).toHaveTextContent('노트 첨부64 MB')
+    expect(screen.getByTestId('drive-usage-row-otherAttachments')).toHaveTextContent('채팅·홈·메일 초안8 MB보낸 메일 사본 포함')
+    expect(screen.getByTestId('drive-usage-row-trash')).toHaveTextContent('휴지통2 MB')
+    expect(screen.getByTestId('drive-usage-row-mailCache')).toHaveTextContent('메일 첨부 임시 보관18 MB한도 미포함 · 7일 뒤 자동 삭제')
     // 올리는 중·임시가 0 이면 줄이 없다.
     expect(screen.queryByTestId('drive-usage-row-unlinked')).not.toBeInTheDocument()
 
@@ -341,7 +341,7 @@ describe('머리말·사용량·공간 목록', () => {
       breakdown: { ...withBreakdown.breakdown!, unlinked: 3 * MB },
     })
     await user.click(await screen.findByTestId('drive-usage-toggle'))
-    expect(screen.getByTestId('drive-usage-row-unlinked')).toHaveTextContent('올리는 중·임시3.0 MB')
+    expect(screen.getByTestId('drive-usage-row-unlinked')).toHaveTextContent('올리는 중·임시3 MB')
     expect(screen.queryByTestId('drive-usage-row-mailCache')).not.toBeInTheDocument()
   })
 
@@ -349,7 +349,7 @@ describe('머리말·사용량·공간 목록', () => {
   test('저장 공간 — 내역이 없으면 펼침 버튼 없이 합계만 보인다', async () => {
     renderSidebar([personalSpace], { usedBytes: 2_147_483_648, quotaBytes: QUOTA })
     const text = await screen.findByTestId('drive-usage-text')
-    expect(text).toHaveTextContent('2.0 GB / 10.0 GB')
+    expect(text).toHaveTextContent('2 GB / 10 GB')
     expect(screen.getByTestId('drive-usage-bar')).toHaveTextContent('저장 공간')
     expect(screen.queryByTestId('drive-usage-toggle')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /저장 공간/ })).not.toBeInTheDocument()

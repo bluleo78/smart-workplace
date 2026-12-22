@@ -549,7 +549,7 @@ describe('업로드', () => {
     expect(within(empty).getByText('파일을 업로드하거나 새 폴더를 만들어보세요')).toHaveClass('text-xs', 'text-muted-foreground')
     // WP-2600: 빈 폴더 안내 설명 아래에 파일당 상한을 같은 규격(12px muted)으로 보인다.
     const emptyLimit = within(empty).getByTestId('drive-empty-upload-limit')
-    expect(emptyLimit).toHaveTextContent('파일당 최대 1GB')
+    expect(emptyLimit).toHaveTextContent('파일당 최대 1 GB')
     expect(emptyLimit).toHaveClass('text-xs', 'text-muted-foreground')
     expect(within(empty).getByTestId('drive-empty-upload').tagName).toBe('BUTTON')
     expect(screen.getByTestId('file-input')).toHaveAttribute('multiple')
@@ -615,7 +615,7 @@ describe('업로드', () => {
     chooseFiles([big])
     const row = await screen.findByTestId('drive-upload-row')
     expect(row).toHaveAttribute('data-status', 'failed')
-    expect(within(row).getByText(/파일당 최대 1GB/)).toBeInTheDocument()
+    expect(within(row).getByText(/파일당 최대 1 GB/)).toBeInTheDocument()
     expect(within(row).queryByTestId('drive-upload-retry')).not.toBeInTheDocument()
     expect(screen.queryByText(/파일 크기가 .* 초과합니다/)).not.toBeInTheDocument()
     expect(posts).toBe(0)
@@ -1141,7 +1141,7 @@ describe('업로드', () => {
   })
 
   // WP-2600: 사이드바 저장 공간 블록 안에 파일당 업로드 상한을 보인다.
-  test('사이드바 저장 공간 블록에 파일당 최대 1GB 가 보인다', async () => {
+  test('사이드바 저장 공간 블록에 파일당 최대 1 GB 가 보인다', async () => {
     renderDrivePage(SPACE_ID, {
       extra: <DriveSidebar />,
       handlers: [
@@ -1151,7 +1151,9 @@ describe('업로드', () => {
     })
     const bar = await screen.findByTestId('drive-usage-bar', undefined, { timeout: PAGE_LOAD_TIMEOUT })
     const limit = within(bar).getByTestId('drive-upload-limit')
-    expect(limit).toHaveTextContent('파일당 최대 1GB')
+    expect(limit).toHaveTextContent('파일당 최대 1 GB')
+    // WP-3129: 합계는 「숫자 공백 단위」, 정수 한도는 소수점 없이.
+    expect(within(bar).getByTestId('drive-usage-text')).toHaveTextContent('54.8 MB / 10 GB')
     expect(limit).toHaveClass('text-xs', 'text-muted-foreground')
   })
 
@@ -1172,7 +1174,7 @@ describe('업로드', () => {
     await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('54.8'), { timeout: PAGE_LOAD_TIMEOUT })
     expect(quotaCalls).toBe(1)
     chooseFiles([new File(['hello'], 'memo.txt', { type: 'text/plain' })])
-    await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('55.0'))
+    await waitFor(() => expect(screen.getByTestId('drive-usage-text')).toHaveTextContent('55 MB'))
     expect(quotaCalls).toBeGreaterThan(1)
   })
 })

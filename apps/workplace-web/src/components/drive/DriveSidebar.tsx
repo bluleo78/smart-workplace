@@ -36,7 +36,7 @@ import { RenameDialog } from '@/components/ui/rename-dialog'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
 import { canManageDriveSpace, hasDriveSpaceMembers, partitionSpaces,spaceDisplayName } from '@/lib/driveSpaces'
-import { formatFileSize } from '@/lib/formatters'
+import { formatStorageSize } from '@/lib/formatters'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
@@ -111,7 +111,7 @@ function DriveUsageBlock({ quota }: { quota: DriveQuota }) {
   const { breakdown } = quota
   const total = (
     <span data-testid="drive-usage-text">
-      {formatFileSize(quota.usedBytes)} / {formatFileSize(quota.quotaBytes)}
+      {formatStorageSize(quota.usedBytes)} / {formatStorageSize(quota.quotaBytes)}
     </span>
   )
   const Chevron = expanded ? ChevronDown : ChevronRight
@@ -199,7 +199,7 @@ function UsageLine({
     <li data-testid={testId} className={className}>
       <div className={cn('flex items-center justify-between gap-2', muted ? 'text-muted-foreground' : 'text-foreground/80')}>
         <span className="min-w-0">{label}</span>
-        <span className="shrink-0 tabular-nums">{formatFileSize(bytes)}</span>
+        <span className="shrink-0 tabular-nums">{formatStorageSize(bytes)}</span>
       </div>
       {note && <div className="text-[11px] text-muted-foreground">{note}</div>}
     </li>
