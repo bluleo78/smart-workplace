@@ -1,3 +1,4 @@
+import { CALENDAR_ROOT_PATH } from './calendarPath'
 import { ISSUE_DETAIL_PATH } from './issueDetailPath'
 import type { PreloadableLoader } from './preloadableLazy'
 
@@ -83,6 +84,9 @@ export const ROUTE_PRELOADS = [
   [/^\/wiki\/(?:recent|starred|spaces)(?:\/|$)/, ['wikiLayout']],
   [/^\/drive\/?$/, ['driveLayout', 'driveIndex']],
   [/^\/drive(?:\/|$)/, ['driveLayout']],
+  // 캘린더(WP-3215) — 레이아웃과 페이지(조회를 모두 쥔 큰 청크)를 함께 받는다. 라우트가 /calendar 하나뿐이라
+  // 깊은 주소(/calendar/week 등)는 NotFound 로 가니 정확히 일치할 때만 받는다
+  [CALENDAR_ROOT_PATH, ['calendarLayout', 'calendarPage']],
   [/^\/$/, ['home']],
   // 관리 화면(WP-2080): 설정 레이아웃(SettingsModuleLayout)과 목록 화면 청크 — 상세(/settings/users/5 등)는 다른 청크라 일부러 일치하지 않게 좁혀 둔다.
   // 이슈가 짚은 네 화면만 넣었다(AI 현황 등 나머지 관리 화면은 필요해지면 같은 방식으로 더한다). 옛 /admin/* 주소는 리다이렉트 뒤라 받지 않는다.

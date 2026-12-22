@@ -155,13 +155,14 @@ const ContactModuleLayout = lazy(() =>
 const ContactsPage = lazy(() =>
   import('./pages/contacts/ContactsPage').then((m) => ({ default: m.ContactsPage })),
 )
-const CalendarModuleLayout = lazy(() =>
-  import('./components/calendar/CalendarModuleLayout').then((m) => ({
-    default: m.CalendarModuleLayout,
-  })),
+// WP-3215: 캘린더도 첫 주소 미리 받기 대상 — 레이아웃 → 페이지 청크를 차례로 받느라 페이지 조회가 늦게 나가 LCP 가 6초를 넘었다.
+const [CalendarModuleLayout, loadCalendarLayout] = preloadableLazy(
+  () => import('./components/calendar/CalendarModuleLayout'),
+  'CalendarModuleLayout',
 )
-const CalendarPage = lazy(() =>
-  import('./pages/calendar/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+const [CalendarPage, loadCalendarPage] = preloadableLazy(
+  () => import('./pages/calendar/CalendarPage'),
+  'CalendarPage',
 )
 const [MailModuleLayout, loadMailLayout] = preloadableLazy(
   () => import('./components/mail/MailModuleLayout'),
@@ -255,6 +256,8 @@ function preloadInitialRoute(): (() => void) | undefined {
     wikiIndex: loadWikiIndex,
     driveLayout: loadDriveLayout,
     driveIndex: loadDriveIndex,
+    calendarLayout: loadCalendarLayout,
+    calendarPage: loadCalendarPage,
     settingsLayout: loadSettingsLayout,
     adminUsers: loadUserListPage,
     adminAuditLogs: loadAuditLogListPage,

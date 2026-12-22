@@ -1,7 +1,7 @@
 // 캘린더 태그 쿼리·뮤테이션 훅 (WP-714·715).
 // 태그 이름·색·삭제·일정 태그 교체는 일정 칩에도 보이므로 일정 캐시(범위 목록·상세)와 태그 목록을 무효화하고,
 // 구독 주소만 바뀌는 건 태그 쪽만 무효화한다. 캘린더 목록(/calendars)은 태그와 무관해 건드리지 않는다.
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { calendarTagsApi } from '@/api/calendarTags'
 import { handleApiError } from '@/lib/api-error'
@@ -22,13 +22,18 @@ function invalidateTaggedEvents(qc: QueryClient) {
   ])
 }
 
-// 내 태그 목록(이름순) — 사이드바 「태그」 묶음과 태그 피커가 함께 쓴다.
-export function useCalendarTags() {
-  return useQuery<CalendarTag[]>({
+// 태그 목록 쿼리 옵션 — 페이지(useCalendarTags)와 캘린더 첫 진입 미리 요청이 같이 쓴다.
+export function calendarTagsQueryOptions() {
+  return queryOptions<CalendarTag[]>({
     queryKey: calendarKeys.tags,
     queryFn: () => calendarTagsApi.list().then((r) => r.data),
     staleTime: 30_000,
   })
+}
+
+// 내 태그 목록(이름순) — 사이드바 「태그」 묶음과 태그 피커가 함께 쓴다.
+export function useCalendarTags() {
+  return useQuery(calendarTagsQueryOptions())
 }
 
 // 태그 만들기 — 같은 이름이 있으면 서버가 409. 성공 시 목록 갱신(호출부가 onSuccess 로 새 태그를 받는다).

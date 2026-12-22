@@ -1,9 +1,18 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 
 import { holidayApi } from '@/api/holidays'
 import { EMPTY_HOLIDAYS, type HolidayMap, holidaysByDate } from '@/lib/restDays'
 
 import { calendarKeys } from './calendarKeys'
+
+/** 공휴일 쿼리 옵션 — 페이지(useHolidays)와 첫 진입 미리 요청이 같은 키·함수·신선도를 쓴다. */
+export function holidaysQueryOptions(from: string, to: string) {
+  return queryOptions({
+    queryKey: calendarKeys.holidays(from, to),
+    queryFn: () => holidayApi.list(from, to).then((r) => holidaysByDate(r.data)),
+    staleTime: 60 * 60 * 1000,
+  })
+}
 
 /**
  * [from,to](yyyy-MM-dd) 범위의 공휴일 맵. 공휴일 표는 거의 바뀌지 않아 1시간 동안 신선하게 둔다.
@@ -14,9 +23,7 @@ import { calendarKeys } from './calendarKeys'
  */
 export function useHolidays(from: string, to: string, { enabled = true }: { enabled?: boolean } = {}): HolidayMap {
   const { data } = useQuery({
-    queryKey: calendarKeys.holidays(from, to),
-    queryFn: () => holidayApi.list(from, to).then((r) => holidaysByDate(r.data)),
-    staleTime: 60 * 60 * 1000,
+    ...holidaysQueryOptions(from, to),
     placeholderData: keepPreviousData,
     enabled,
   })
