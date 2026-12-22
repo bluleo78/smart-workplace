@@ -94,6 +94,9 @@ public enum AiCall {
   /** 노트 요약. */
   WIKI_SUMMARIZE("WIKI_SUMMARIZE", Duration.ofSeconds(60)),
 
+  /** 회의록 항목 뽑기·합치기(WP-3233). 긴 전문 구간을 읽고 JSON 을 내 60초를 넘기기 쉬워 180초로 둔다. */
+  WIKI_MINUTES("WIKI_MINUTES", Duration.ofSeconds(180)),
+
   /** 노트 작성 보조. */
   WIKI_COMPOSE("WIKI_COMPOSE", Duration.ofSeconds(60)),
 

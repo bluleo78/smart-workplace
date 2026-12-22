@@ -97,6 +97,7 @@ public final class AiRunKinds {
           entry("/messaging/catchup", MESSAGING_CATCHUP),
           entry("/wiki/summarize", WIKI_SUMMARIZE),
           entry("/wiki/compose", "WIKI_COMPOSE"),
+          entry("/wiki/minutes", "WIKI_MINUTES"),
           entry("/issue/progress-summary", ISSUE_PROGRESS_SUMMARY),
           entry("/issue/classify", ISSUE_CLASSIFY),
           entry("/issue/work-profile", WORK_PROFILE),

@@ -13,8 +13,14 @@ import com.workplace.wiki.recording.engine.Utterance;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -102,6 +108,18 @@ public class WikiRecordingRepository {
             r ->
                 new Utterance(
                     r.getSeq(), r.getStartMs(), r.getEndMs(), r.getSpeakerNo(), r.getText()));
+  }
+
+  /** 주어진 녹음 중 발화가 하나라도 있는 것의 id — 녹음마다 따로 묻지 않고 한 번에 본다. */
+  public Set<Long> withUtterances(Collection<Long> recordingIds) {
+    if (recordingIds.isEmpty()) {
+      return Set.of();
+    }
+    return new HashSet<>(
+        dsl.selectDistinct(WIKI_RECORDING_UTTERANCE.RECORDING_ID)
+            .from(WIKI_RECORDING_UTTERANCE)
+            .where(WIKI_RECORDING_UTTERANCE.RECORDING_ID.in(recordingIds))
+            .fetch(WIKI_RECORDING_UTTERANCE.RECORDING_ID));
   }
 
   /** 페이지의 녹음 수 — 상태와 상관없이 모두 센다. */
@@ -336,6 +354,24 @@ public class WikiRecordingRepository {
         .where(WIKI_RECORDING_SPEAKER.RECORDING_ID.eq(recordingId))
         .orderBy(WIKI_RECORDING_SPEAKER.SPEAKER_NO)
         .fetch(r -> new RecordingResponse.Speaker(r.getSpeakerNo(), r.getName(), r.getUserId()));
+  }
+
+  /** 여러 녹음의 화자 이름을 한 번에 — 녹음 id → 화자 번호 순 목록(화자가 없는 녹음은 키가 없다). */
+  public Map<Long, List<RecordingResponse.Speaker>> findSpeakers(Collection<Long> recordingIds) {
+    if (recordingIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<Long, List<RecordingResponse.Speaker>> out = new HashMap<>();
+    dsl.selectFrom(WIKI_RECORDING_SPEAKER)
+        .where(WIKI_RECORDING_SPEAKER.RECORDING_ID.in(recordingIds))
+        .orderBy(WIKI_RECORDING_SPEAKER.RECORDING_ID, WIKI_RECORDING_SPEAKER.SPEAKER_NO)
+        .forEach(
+            r ->
+                out.computeIfAbsent(r.getRecordingId(), k -> new ArrayList<>())
+                    .add(
+                        new RecordingResponse.Speaker(
+                            r.getSpeakerNo(), r.getName(), r.getUserId())));
+    return out;
   }
 
   /** DB 시계로 지금부터 {@code duration} 뒤. */

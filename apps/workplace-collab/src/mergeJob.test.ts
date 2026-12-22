@@ -23,6 +23,16 @@ function mergeLive(doc: Y.Doc, base: string, ai: string): LiveMergeResult {
   return r
 }
 
+describe('merge job — 빈 본문 거절(WP-3233)', () => {
+  it('allowEmpty 가 없으면 기준본에 내용이 있는 빈 본문을 거절하고, 있으면 넘긴다', () => {
+    const base = '# 제목\n\n본문'
+    const rejected = handleJob({ id: 1, kind: 'prepare', body: '', bases: [base] })
+    expect(rejected).toMatchObject({ ok: true, value: { rejected: expect.any(String), code: 'empty_body' } })
+    const allowed = handleJob({ id: 2, kind: 'prepare', body: '', bases: [base], allowEmpty: true })
+    expect(allowed).toMatchObject({ ok: true, value: { ai: '', bases: [normalizeMarkdown(base)] } })
+  })
+})
+
 describe('merge job — 사람이 공백만 고친 블록(WP-329)', () => {
   it('(a) keeps two spaces typed at the end of a list item (before its nested list) when the AI edits elsewhere', () => {
     const base = '- 안건\n  - 하위\n\n끝 문단'

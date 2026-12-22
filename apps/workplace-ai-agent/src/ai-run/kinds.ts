@@ -41,6 +41,7 @@ export const AI_RUN_ROUTE_KINDS: Readonly<Record<string, string>> = Object.freez
   ...area('/wiki', {
     summarize: 'WIKI_SUMMARIZE',
     compose: 'WIKI_COMPOSE',
+    minutes: 'WIKI_MINUTES',
   }),
   ...area('/issue', {
     'progress-summary': 'ISSUE_PROGRESS_SUMMARY',

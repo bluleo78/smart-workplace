@@ -44,7 +44,7 @@ function merge(job: MergeJob): LiveMergeResult {
 }
 
 /** 정규화 + 빈 본문 판정(기준본까지만 — 현재본은 server 의 빈 본문 판정, WP-330). 파싱 실패가 먼저다. */
-function prepare(body: string, bases: string[]): PrepareResult {
+function prepare(body: string, bases: string[], allowEmpty = false): PrepareResult {
   let ai: string
   let normBases: string[]
   try {
@@ -53,7 +53,8 @@ function prepare(body: string, bases: string[]): PrepareResult {
   } catch (e) {
     return { rejected: `unparseable body: ${(e as Error).message}`, code: 'unparseable_body' }
   }
-  if (ai.trim() === '' && normBases.some((b) => b.trim() !== '')) {
+  // allowEmpty: 되돌리기는 기준본의 내용만 빼므로 빈 본문이 정상이다(그사이 쓴 줄은 3-way 병합이 남긴다).
+  if (!allowEmpty && ai.trim() === '' && normBases.some((b) => b.trim() !== '')) {
     return { rejected: EMPTY_BODY_REJECTION, code: 'empty_body' }
   }
   return { ai, bases: normBases }
@@ -62,7 +63,7 @@ function prepare(body: string, bases: string[]): PrepareResult {
 /** 작업 하나를 처리해 답을 만든다 — 계산 예외는 실패 답으로(워커는 산 채로 다음 작업을 받는다). 테스트 워커도 이것을 부른다. */
 export function handleJob(job: MergeJobMessage): MergeReply {
   try {
-    const value: WorkerValue = job.kind === 'prepare' ? prepare(job.body, job.bases) : merge(job)
+    const value: WorkerValue = job.kind === 'prepare' ? prepare(job.body, job.bases, job.allowEmpty) : merge(job)
     return { id: job.id, ok: true, value }
   } catch (e) {
     return { id: job.id, ok: false, error: (e as Error).message }

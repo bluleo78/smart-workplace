@@ -10,7 +10,8 @@ import com.tngtech.archunit.lang.ArchRule;
 
 /**
  * calendar 가 wiki 에서 쓰는 것은 읽기 포트 {@code WikiPageReadAccess} 와 카드 {@code WikiPageCard} 와 노트 없음
- * 예외뿐이다(WP-1701). 노트 권한 판정을 calendar 가 따로 흉내 내지 않게 — 포트 밖 wiki 타입(저장소·권한 서비스 등)에 의존하면 막는다.
+ * 예외(WP-1701), 회의록 사실 줄 포트 {@code MeetingFactsSource}(calendar 가 구현한다, WP-3233)뿐이다. 노트 권한 판정을
+ * calendar 가 따로 흉내 내지 않게 — 포트 밖 wiki 타입(저장소·권한 서비스 등)에 의존하면 막는다.
  */
 @AnalyzeClasses(packages = "com.workplace", importOptions = ImportOption.DoNotIncludeTests.class)
 public class CalendarWikiBoundaryArchTest {
@@ -19,7 +20,9 @@ public class CalendarWikiBoundaryArchTest {
   private static boolean allowedWikiType(JavaClass c) {
     return c.getName().equals("com.workplace.wiki.service.WikiPageReadAccess")
         || c.getName().equals("com.workplace.wiki.dto.WikiPageCard")
-        || c.getName().equals("com.workplace.wiki.exception.WikiPageNotFoundException");
+        || c.getName().equals("com.workplace.wiki.exception.WikiPageNotFoundException")
+        || c.getName().equals("com.workplace.wiki.recording.minutes.MeetingFactsSource")
+        || c.getName().equals("com.workplace.wiki.recording.minutes.MeetingFactsSource$Meeting");
   }
 
   @ArchTest

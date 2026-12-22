@@ -67,6 +67,24 @@ public class CollabClient {
       String actorName,
       boolean ai,
       boolean snapshot) {
+    return applyMarkdown(tenantId, pageId, base, body, actorId, actorName, ai, snapshot, false);
+  }
+
+  /**
+   * {@link #applyMarkdown(long, long, MergeBase, String, long, String, boolean, boolean)} +
+   * allowEmpty — true 면 빈 본문도 거절하지 않는다(회의록 되돌리기가 넣었던 내용만 빼고 그사이 쓴 줄은 남기는 용도, WP-3233). false 면 요청에
+   * 필드를 싣지 않아 기존 요청과 같다.
+   */
+  public CollabApplyResult applyMarkdown(
+      long tenantId,
+      long pageId,
+      MergeBase base,
+      String body,
+      long actorId,
+      String actorName,
+      boolean ai,
+      boolean snapshot,
+      boolean allowEmpty) {
     Objects.requireNonNull(base, "base");
     return post(
         pageId,
@@ -78,7 +96,8 @@ public class CollabClient {
             body,
             new Actor(actorId, actorName),
             ai,
-            snapshot));
+            snapshot,
+            allowEmpty ? Boolean.TRUE : null));
   }
 
   /**
@@ -91,7 +110,15 @@ public class CollabClient {
     return post(
         pageId,
         new ApplyMarkdownRequest(
-            tenantId, "replace", null, null, body, new Actor(actorId, actorName), false, true));
+            tenantId,
+            "replace",
+            null,
+            null,
+            body,
+            new Actor(actorId, actorName),
+            false,
+            true,
+            null));
   }
 
   /** apply-markdown 호출 + 실패 매핑(클래스 주석의 WP-289 계약) — merge·replace 공용. */
@@ -186,7 +213,8 @@ public class CollabClient {
       String body,
       Actor actor,
       boolean ai,
-      boolean snapshot) {}
+      boolean snapshot,
+      Boolean allowEmpty) {}
 
   /** 적용 주체 — 동기화 서버가 awareness 이름표·updated_by 에 쓴다. */
   record Actor(long userId, String name) {}

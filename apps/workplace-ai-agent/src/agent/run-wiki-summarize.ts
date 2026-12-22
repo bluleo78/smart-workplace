@@ -1,5 +1,6 @@
 // WP-301 노트 상단 요약 러너 — 비서 OAuth 토큰 → SDK 단발 실행 → 최종 텍스트.
 // 도구 미사용 텍스트 in/out 이라 공용 runText(run-mail-ai)를 그대로 쓴다(runDriveSummarize 와 같은 경로).
+import { escapeClosingTags } from './prompt-escape.js';
 import { runText } from './run-mail-ai.js';
 import { WIKI_SUMMARIZE_PROMPT } from './prompts/wiki.js';
 import type { RunAgentDeps } from './run-agent.js';
@@ -18,7 +19,7 @@ export interface WikiSummarizeInput {
  * 프롬프트 주입을 막기 위함이다. 사람이 읽는 의미는 그대로 남는다.
  */
 export function escapeNoteBody(body: string): string {
-  return body.replace(/<\/(note)/gi, '<\\/$1');
+  return escapeClosingTags(body, ['note']);
 }
 
 /**

@@ -21,7 +21,9 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.CaseConditionStep;
@@ -389,6 +391,22 @@ public class CalendarEventRepository {
                     r.get(CALENDAR_EVENT.ENDS_AT),
                     Boolean.TRUE.equals(r.get(CALENDAR_EVENT.ALL_DAY)),
                     r.get(CALENDAR_EVENT.RECURRENCE_RULE)));
+  }
+
+  /**
+   * 일정 id 들의 장소를 쿼리 한 번에 읽는다(WP-3233 회의록 사실 줄). 가시성은 보지 않는다 — 호출자가 {@link #findVisibleSummaries} 로
+   * 걸러 낸 id 만 넘긴다. 장소가 없는 일정은 결과에 없다.
+   */
+  public Map<Long, String> findLocations(Collection<Long> ids) {
+    Map<Long, String> out = new HashMap<>();
+    if (ids == null || ids.isEmpty()) return out;
+    dsl.select(CALENDAR_EVENT.ID, CALENDAR_EVENT.LOCATION)
+        .from(CALENDAR_EVENT)
+        .where(CALENDAR_EVENT.ID.in(ids))
+        .and(CALENDAR_EVENT.LOCATION.isNotNull())
+        .fetch()
+        .forEach(r -> out.put(r.value1(), r.value2()));
+    return out;
   }
 
   /** 단건 owner 조회 — 권한 검증용. */
