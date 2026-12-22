@@ -24,7 +24,11 @@ import com.workplace.jooq.tables.AiAgentCredential.AiAgentCredentialPath;
 import com.workplace.jooq.tables.AiMemory.AiMemoryPath;
 import com.workplace.jooq.tables.AiMemoryChange.AiMemoryChangePath;
 import com.workplace.jooq.tables.AiMemoryForgotten.AiMemoryForgottenPath;
+import com.workplace.jooq.tables.ApprovalDocument.ApprovalDocumentPath;
 import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
+import com.workplace.jooq.tables.ApprovalHistory.ApprovalHistoryPath;
+import com.workplace.jooq.tables.ApprovalLineStep.ApprovalLineStepPath;
+import com.workplace.jooq.tables.ApprovalSetting.ApprovalSettingPath;
 import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
 import com.workplace.jooq.tables.AuditLog.AuditLogPath;
@@ -736,6 +740,19 @@ public class User extends TableImpl<UserRecord> {
         return _aiMemory;
     }
 
+    private transient ApprovalDocumentPath _approvalDocument;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document</code> table
+     */
+    public ApprovalDocumentPath approvalDocument() {
+        if (_approvalDocument == null)
+            _approvalDocument = new ApprovalDocumentPath(this, null, Keys.APPROVAL_DOCUMENT__APPROVAL_DOCUMENT_DRAFTER_ID_FKEY.getInverseKey());
+
+        return _approvalDocument;
+    }
+
     private transient ApprovalFormPath _approvalFormCreatedByFkey;
 
     /**
@@ -762,6 +779,45 @@ public class User extends TableImpl<UserRecord> {
             _approvalFormUpdatedByFkey = new ApprovalFormPath(this, null, Keys.APPROVAL_FORM__APPROVAL_FORM_UPDATED_BY_FKEY.getInverseKey());
 
         return _approvalFormUpdatedByFkey;
+    }
+
+    private transient ApprovalHistoryPath _approvalHistory;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_history</code> table
+     */
+    public ApprovalHistoryPath approvalHistory() {
+        if (_approvalHistory == null)
+            _approvalHistory = new ApprovalHistoryPath(this, null, Keys.APPROVAL_HISTORY__APPROVAL_HISTORY_ACTOR_ID_FKEY.getInverseKey());
+
+        return _approvalHistory;
+    }
+
+    private transient ApprovalLineStepPath _approvalLineStep;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_line_step</code> table
+     */
+    public ApprovalLineStepPath approvalLineStep() {
+        if (_approvalLineStep == null)
+            _approvalLineStep = new ApprovalLineStepPath(this, null, Keys.APPROVAL_LINE_STEP__APPROVAL_LINE_STEP_USER_ID_FKEY.getInverseKey());
+
+        return _approvalLineStep;
+    }
+
+    private transient ApprovalSettingPath _approvalSetting;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_setting</code> table
+     */
+    public ApprovalSettingPath approvalSetting() {
+        if (_approvalSetting == null)
+            _approvalSetting = new ApprovalSettingPath(this, null, Keys.APPROVAL_SETTING__APPROVAL_SETTING_UPDATED_BY_FKEY.getInverseKey());
+
+        return _approvalSetting;
     }
 
     private transient AssistantConfigPath _assistantConfig;

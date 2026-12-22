@@ -34,7 +34,12 @@ import com.workplace.jooq.tables.AiMemory;
 import com.workplace.jooq.tables.AiMemoryChange;
 import com.workplace.jooq.tables.AiMemoryForgotten;
 import com.workplace.jooq.tables.AiRun;
+import com.workplace.jooq.tables.ApprovalDocSequence;
+import com.workplace.jooq.tables.ApprovalDocument;
 import com.workplace.jooq.tables.ApprovalForm;
+import com.workplace.jooq.tables.ApprovalHistory;
+import com.workplace.jooq.tables.ApprovalLineStep;
+import com.workplace.jooq.tables.ApprovalSetting;
 import com.workplace.jooq.tables.AssistantConfig;
 import com.workplace.jooq.tables.AssistantLimitWait;
 import com.workplace.jooq.tables.AssistantLoginNotice;
@@ -397,9 +402,34 @@ public class Tables {
     public static final AiRun AI_RUN = AiRun.AI_RUN;
 
     /**
+     * 결재 문서 번호의 연도별 순번(WP-3190) — 상신 때 한 문장으로 원자적으로 올린다
+     */
+    public static final ApprovalDocSequence APPROVAL_DOC_SEQUENCE = ApprovalDocSequence.APPROVAL_DOC_SEQUENCE;
+
+    /**
+     * 결재 문서 — 임시 저장·상신·처리 상태를 한 행에 둔다(WP-3190)
+     */
+    public static final ApprovalDocument APPROVAL_DOCUMENT = ApprovalDocument.APPROVAL_DOCUMENT;
+
+    /**
      * 결재 양식 — 관리자가 칸·기본 결재선을 정의, 구성원이 기안할 때 고른다(WP-3189)
      */
     public static final ApprovalForm APPROVAL_FORM = ApprovalForm.APPROVAL_FORM;
+
+    /**
+     * 결재 문서 처리 이력(WP-3190)
+     */
+    public static final ApprovalHistory APPROVAL_HISTORY = ApprovalHistory.APPROVAL_HISTORY;
+
+    /**
+     * 결재선 단계 — 임시 저장 때부터 같은 표에 둔다(WP-3190)
+     */
+    public static final ApprovalLineStep APPROVAL_LINE_STEP = ApprovalLineStep.APPROVAL_LINE_STEP;
+
+    /**
+     * 결재 회사 설정 — 문서 번호 접두(WP-3190)
+     */
+    public static final ApprovalSetting APPROVAL_SETTING = ApprovalSetting.APPROVAL_SETTING;
 
     /**
      * The table <code>public.assistant_config</code>.

@@ -6,6 +6,7 @@ package com.workplace.jooq.tables;
 
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.ApprovalDocument.ApprovalDocumentPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.ApprovalFormRecord;
@@ -265,6 +266,19 @@ public class ApprovalForm extends TableImpl<ApprovalFormRecord> {
             _approvalFormUpdatedByFkey = new UserPath(this, Keys.APPROVAL_FORM__APPROVAL_FORM_UPDATED_BY_FKEY, null);
 
         return _approvalFormUpdatedByFkey;
+    }
+
+    private transient ApprovalDocumentPath _approvalDocument;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document</code> table
+     */
+    public ApprovalDocumentPath approvalDocument() {
+        if (_approvalDocument == null)
+            _approvalDocument = new ApprovalDocumentPath(this, null, Keys.APPROVAL_DOCUMENT__APPROVAL_DOCUMENT_FORM_ID_FKEY.getInverseKey());
+
+        return _approvalDocument;
     }
 
     @Override
