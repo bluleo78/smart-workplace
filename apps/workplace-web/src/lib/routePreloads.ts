@@ -75,7 +75,7 @@ export const ROUTE_PRELOADS = [
   [/^\/projects\/?$/, ['projectList']],
   // /mail/compose 는 셸 밖 새 창이라 제외
   [/^\/mail(?!\/compose(?:\/|$))(?:\/|$)/, ['mailLayout', 'mailInbox']],
-  // 인덱스(목록) 청크는 모듈 루트 정확히 일치일 때만 — 깊은 주소(/chat/channels/5 등)는 레이아웃만 받는다
+  // 인덱스(목록) 청크는 모듈 루트 정확히 일치일 때만 — 채팅 깊은 주소(/chat/channels/5 등)는 레이아웃만 받는다
   [/^\/chat\/?$/, ['chatLayout', 'chatList']],
   [/^\/chat(?:\/|$)/, ['chatLayout']],
   // 모듈 레이아웃 안쪽 라우트만: /wiki, recent, starred, spaces/... (share·open 은 셸 밖)
@@ -83,7 +83,9 @@ export const ROUTE_PRELOADS = [
   [/^\/wiki\/?$/, ['wikiLayout', 'wikiIndex', 'wikiPage']],
   [/^\/wiki\/spaces(?:\/|$)/, ['wikiLayout', 'wikiPage']],
   [/^\/wiki\/(?:recent|starred)(?:\/|$)/, ['wikiLayout']],
-  [/^\/drive\/?$/, ['driveLayout', 'driveIndex']],
+  // 드라이브 루트는 데스크톱에서 인덱스가 곧장 공간으로 옮기고, 공간 주소는 바로 파일 화면이라 둘 다 파일 화면 청크까지 받는다(모바일 루트는 공간 목록만 보이지만 공간을 누를 때를 위해 같이 받는다, WP-3211)
+  [/^\/drive\/?$/, ['driveLayout', 'driveIndex', 'drivePage']],
+  [/^\/drive\/spaces(?:\/|$)/, ['driveLayout', 'drivePage']],
   [/^\/drive(?:\/|$)/, ['driveLayout']],
   [/^\/$/, ['home']],
   // 게시판(WP-3158) — /board 는 첫 게시판 글 목록으로 보내므로 목록 청크까지 받는다.

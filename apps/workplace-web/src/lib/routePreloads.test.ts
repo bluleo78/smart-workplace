@@ -86,12 +86,20 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/wiki/starred')).toEqual(['wikiLayout'])
     expect(selectRoutePreloads('/mail/7')).toEqual(['mailLayout', 'mailInbox'])
   })
-  it('채팅·드라이브는 루트만 목록 청크, 깊은 주소는 레이아웃만 받는다', () => {
+  it('채팅은 루트만 목록 청크, 깊은 주소는 레이아웃만 받는다', () => {
     expect(selectRoutePreloads('/chat')).toEqual(['chatLayout', 'chatList'])
     expect(selectRoutePreloads('/chat/')).toEqual(['chatLayout', 'chatList'])
     expect(selectRoutePreloads('/chat/channels/5')).toEqual(['chatLayout'])
-    expect(selectRoutePreloads('/drive')).toEqual(['driveLayout', 'driveIndex'])
-    expect(selectRoutePreloads('/drive/spaces/3')).toEqual(['driveLayout'])
+  })
+  it('드라이브 루트·공간 주소는 파일 화면 청크까지 받고, 그 밖의 화면은 레이아웃만 받는다(WP-3211)', () => {
+    // 루트는 인덱스가 곧장 공간으로 옮기므로 파일 화면 청크도 함께 받는다
+    expect(selectRoutePreloads('/drive')).toEqual(['driveLayout', 'driveIndex', 'drivePage'])
+    expect(selectRoutePreloads('/drive/')).toEqual(['driveLayout', 'driveIndex', 'drivePage'])
+    expect(selectRoutePreloads('/drive/spaces/3')).toEqual(['driveLayout', 'drivePage'])
+    expect(selectRoutePreloads('/drive/spaces/3/')).toEqual(['driveLayout', 'drivePage'])
+    for (const path of ['/drive/shared', '/drive/starred', '/drive/recent', '/drive/attachments', '/drive/m365/drives/a']) {
+      expect(selectRoutePreloads(path)).toEqual(['driveLayout'])
+    }
   })
   it('모듈 이름 경계에서만 일치한다', () => {
     expect(selectRoutePreloads('/chatroom')).toEqual([])
