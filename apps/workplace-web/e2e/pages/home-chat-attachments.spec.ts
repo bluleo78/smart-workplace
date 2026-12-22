@@ -11,6 +11,7 @@ import type { HomeMessage, HomeSessionPage, HomeUploadedFile } from '../../src/t
 import { createHomeAttachment } from '../factories/homeAttachment.factory'
 import { mockApi } from '../fixtures/api-mock'
 import { expect, test } from '../fixtures/auth.fixture'
+import { armFileChooser } from '../fixtures/file-chooser'
 import { type HomeChatStartBody, mockHomeChatGeneration } from '../fixtures/home-chat-mock'
 import { solidPng } from '../fixtures/png'
 import { trackRequests } from '../fixtures/requests'
@@ -74,6 +75,8 @@ test.describe('메인 AI 채팅 첨부 입력창 (WP-234)', () => {
     const starts = await mockHomeChatGeneration(page, {
       frames: [{ event: 'delta', data: { text: '요약했어요' } }, { event: 'done', data: { sessionId: 's-att' } }],
     })
+    // 선택창 이벤트를 놓치지 않게 openPanel 의 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await openPanel(page)
 
     await page.getByTestId('ai-composer-attach-button').click()
@@ -128,6 +131,8 @@ test.describe('메인 AI 채팅 첨부 입력창 (WP-234)', () => {
 
   test('큰 PNG 는 긴 변 2048 JPEG 로 줄여 올리고, GIF 는 그대로 올린다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
     const upload = await stubUpload(page)
+    // 선택창 이벤트를 놓치지 않게 openPanel 의 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await openPanel(page)
     // 3000×1500 PNG 를 브라우저 canvas 로 만든다(단색이라 용량은 작지만 긴 변이 2048 을 넘는다).
     const dataUrl = await page.evaluate(() => {

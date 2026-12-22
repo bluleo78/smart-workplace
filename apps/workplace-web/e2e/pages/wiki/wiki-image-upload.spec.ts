@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test'
 import type { WikiPageDetail } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { seedCollabFor } from '../../fixtures/collab'
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { trackRequests } from '../../fixtures/requests'
 import { wikiEditorOpener, pasteImageFile, savedMarkdown } from '../../fixtures/wiki-mock'
 
@@ -196,7 +197,8 @@ test.describe('노트 본문 이미지 업로드', () => {
     await pasteImageFile(page, 'image/svg+xml', 'x.svg')
 
     await expect(page.getByTestId('wiki-attachment-chip')).toContainText('x.svg')
-    expect(uploads.count()).toBe(1)
+    // 칩은 업로드 요청보다 먼저 보일 수 있어 요청 수는 기다려 본다(WP-3223).
+    await expect.poll(() => uploads.count()).toBe(1)
     await expect(page.getByTestId('wiki-image')).toHaveCount(0)
   })
 
@@ -233,6 +235,8 @@ test.describe('노트 본문 이미지 업로드', () => {
   test('슬래시 메뉴 이미지 항목 → 파일 선택 → 삽입', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubUpload(page, 201)
     await setup(page, '')
+    // 선택창 이벤트를 놓치지 않게 에디터를 여는 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await open(page)
 
     await page.locator('.ProseMirror').click()

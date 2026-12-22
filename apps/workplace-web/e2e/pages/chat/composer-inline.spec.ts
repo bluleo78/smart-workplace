@@ -7,6 +7,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { createMessage } from '../../factories/messaging.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { json, stubChannelMessages } from '../../fixtures/mobile-chat'
 import { trackRequests } from '../../fixtures/requests'
 
@@ -53,6 +54,8 @@ async function paste(input: Locator, file: { name: string; type: string }, text?
 
 test.describe('채팅 입력창 한 줄 레이아웃 (WP-235)', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
+    // ＋ 팝오버의 선택창 이벤트를 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await stubChannelMessages(page)
     await page.goto('/chat/channels/1')
     await expect(page.getByTestId('message-composer')).toBeVisible()

@@ -2,6 +2,7 @@
 // 슬래시 팝업 클릭·편집기 포커스는 jsdom 이 흉내 내지 못한다). 변환 규칙·왕복은 src/components/wiki/wikiHtmlImport.test.ts,
 // 「HTML 파일로 새 노트」 메뉴는 src/pages/wiki/wikiSidebar.test.tsx 가 지킨다. 편집기는 동기화 테스트 서버(mockWikiPageEditor)로 띄운다.
 import { expect, test } from '../../fixtures/auth.fixture'
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { mockWikiPageEditor, openWikiEditor, savedMarkdown } from '../../fixtures/wiki-mock'
 
 // 카드 보고서 아티팩트 — 페이지 스타일·카드(모양 영역)·배지(인라인 모양)·분석 스크립트(버려진다). CDN 은 E2E 네트워크 격리로 닿지 않아 쓰지 않는다.
@@ -19,6 +20,8 @@ test.describe('노트 HTML 파일 넣기 (WP-1241)', () => {
     const spaceId = 1
     const pageId = 71
     await mockWikiPageEditor(page, { spaceId, pageId, title: 'HTML 넣기', body: '앞 문단', role: 'EDITOR' })
+    // 선택창 이벤트를 놓치지 않게 에디터를 여는 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await openWikiEditor(page, { spaceId, pageId })
 
     // 앞 문단 끝에서 새 줄을 열고 슬래시 메뉴를 띄운다.

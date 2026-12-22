@@ -17,6 +17,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
+import { armFileChooser } from '../../fixtures/file-chooser';
 import { trackRequests } from '../../fixtures/requests';
 import { createChatMember, createChatThread } from '../../factories/chat.factory';
 import { createIssue, createIssueDetail } from '../../factories/issue.factory';
@@ -194,6 +195,8 @@ test(
     );
 
     // ── 페이지 진입 ──────────────────────────────────────────────────────
+    // 선택창 이벤트를 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page);
     await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
 
     // 빈 recentMessages → 패널 접힘(open 토글 노출) → 클릭해서 펼침.

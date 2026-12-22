@@ -8,6 +8,7 @@ import type { ComposeAttachmentUpload, MailSendRequest } from '../../../src/type
 import { detail, mailAccount, summary } from '../../factories/mail.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { expectOnTop } from '../../fixtures/mobile.fixture'
 import { trackRequests } from '../../fixtures/requests'
 
@@ -73,6 +74,8 @@ async function dropFile(page: Page, testId: string, name: string, content: strin
 
 test.describe('메일 작성창 파일 첨부 (WP-574)', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
+    // 📎 선택창 이벤트를 부하 속에서도 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page)
     await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
     await page.route(
       (u) => u.pathname === '/api/v1/mail/accounts/1/messages',
