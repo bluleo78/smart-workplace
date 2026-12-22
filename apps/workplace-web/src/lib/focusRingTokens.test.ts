@@ -8,11 +8,17 @@ describe.each(Object.entries(BRAND_THEMES))('focus ring contrast (%s)', (_theme,
   const ring = luminance(oklchOf(body, 'ring'))
   const bg = stackedLuminance(body, ['background'])
   const card = stackedLuminance(body, ['background', 'card'])
+  // 오류 링은 알파 없는 --destructive 원색이라 이 색이 곧 오류 칸의 초점 표시다(WP-3237).
+  const destructive = luminance(oklchOf(body, 'destructive'))
 
   it('본문 배경 위에서 ≥3:1', () => {
     expect(contrast(ring, bg)).toBeGreaterThanOrEqual(3)
   })
   it('카드 위에서 ≥3:1', () => {
     expect(contrast(ring, card)).toBeGreaterThanOrEqual(3)
+  })
+  it('--destructive 원색(오류 링)이 본문 배경·카드 위에서 ≥3:1(WP-3237)', () => {
+    expect(contrast(destructive, bg)).toBeGreaterThanOrEqual(3)
+    expect(contrast(destructive, card)).toBeGreaterThanOrEqual(3)
   })
 })
