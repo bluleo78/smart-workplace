@@ -180,8 +180,9 @@ USER 1001
 # (설치 자리는 ~/.gemini/config/plugins/<이름>/). 설치 뒤 `agy plugin list` 에 개발 절차 플러그인 5개가 보이는지 확인한다 — 빠지면 이미지가 빌드되지 않는다.
 # code-review 는 lock 의 id(code-review-anthropics)와 매니페스트 이름이 다를 수 있어 「code-review 로 시작하는 이름」이면 통과한다(앞쪽 경계만 본다).
 # genia-works 는 목록에 없어야 한다(이 단계의 대상이 아니다).
+# Claude Code 2.1.355 부터 목록에 내장 플러그인(…@builtin)도 나오는데 installPath 가 없다 — 「// empty」 로 뺀다(없으면 null 을 설치하려다 빌드가 실패한다, v0.9.165).
 RUN set -eu; \
-    claude plugin list --json | jq -r '.[] | select(.id | startswith("genia-works@") | not) | .installPath' > /tmp/agy-plugin-paths; \
+    claude plugin list --json | jq -r '.[] | select(.id | startswith("genia-works@") | not) | .installPath // empty' > /tmp/agy-plugin-paths; \
     test -s /tmp/agy-plugin-paths; \
     while read -r path; do \
       agy plugin install "$path" || { echo "agy plugin install 실패: $path" >&2; exit 1; }; \
