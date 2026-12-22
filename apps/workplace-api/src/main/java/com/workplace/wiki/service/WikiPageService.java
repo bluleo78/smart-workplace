@@ -14,6 +14,7 @@ import com.workplace.wiki.dto.WikiPageKind;
 import com.workplace.wiki.dto.WikiPageSummary;
 import com.workplace.wiki.dto.WikiSearchResult;
 import com.workplace.wiki.dto.WikiShareGrant;
+import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.WikiBaseExpiredException;
 import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.exception.WikiForbiddenException;
@@ -375,6 +376,66 @@ public class WikiPageService {
 
     // ③ 응답 판의 기준본을 남기고 응답을 만든다.
     return finishDelegation(tx, pageId, d.current(), req.title(), req.body(), actorId, applied);
+  }
+
+  /**
+   * 정한 기준본으로 3-way 병합한다(WP-3233 회의록 넣기·되돌리기). 사람 저장({@link #save})과 달리 기준본을 version 으로 찾지 않고 호출자가 준
+   * baseBody 문자열을 그대로 동기화 서버에 보낸다 — 그래야 「넣기 전 본문→조립한 본문」의 차이만 얹고, 되돌릴 때 「조립한 본문→넣기 전 본문」의 차이만
+   * 뺀다(그사이 동료가 쓴 줄은 남는다). 트랜잭션 밖에서 불러야 한다({@link #delegatedSave} 와 같은 이유).
+   *
+   * <p>언제나 ai=true, snapshot=true — 사람 병합의 snapshot 은 동기화 서버가 남기지 않아, 되돌릴 때 사라진 수정이 기록에 없게 된다. 동기화
+   * 서버가 꺼졌으면 현재 본문이 baseBody 와 같을 때만 newBody 로 바꾸고 아니면 409.
+   *
+   * @param allowEmpty true 면 빈 newBody 도 받는다(기준본의 내용만 빼는 되돌리기)
+   */
+  public WikiPageDetail applyFromBase(
+      long callerId, long pageId, String baseBody, String newBody, boolean allowEmpty) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("동기화 서버 본문 위임은 트랜잭션 밖에서 호출해야 합니다: page=" + pageId);
+    }
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+    if (!collabProps.enabled()) {
+      // 비위임(동기화 서버 꺼짐): 병합할 수 없으니 현재 본문이 기준본과 같을 때만 바꾼다. 스냅숏은 AI 사유.
+      return tx.execute(
+          s -> {
+            WikiPageDetail current = requireNote(loadForWrite(callerId, pageId));
+            // 위임 경로(동기화 서버)와 같게 — 내용이 있는 노트를 allowEmpty 없이 빈 본문으로 바꾸는 요청은 400 으로 거절한다.
+            if (!allowEmpty && newBody.isBlank() && !current.body().isBlank()) {
+              throw new CollabBodyRejectedException(
+                  "빈 본문은 내용이 있는 노트에 적용할 수 없습니다. 노트 전체 본문을 보내 주세요.", null);
+            }
+            if (!baseBody.equals(current.body())) {
+              throw new WikiConflictException(pageId);
+            }
+            return saveInTx(
+                current,
+                callerId,
+                new SavePageRequest(null, newBody, current.version(), false),
+                RevisionReason.AI);
+          });
+    }
+    // ① 트랜잭션 안에서 로드(EDITOR·잠금·HTML 문서 거절)와 작성자 이름 — 기준본은 해석하지 않고 주어진 문자열을 쓴다.
+    Delegation d =
+        tx.execute(
+            s -> {
+              WikiPageDetail current = requireNote(loadForWrite(callerId, pageId));
+              return new Delegation(
+                  new MergeBase(baseBody, null), users.summaryOf(callerId).name(), current);
+            });
+    // ② 트랜잭션 밖에서 병합 위임.
+    CollabApplyResult applied =
+        collab.applyMarkdown(
+            TenantContext.require(),
+            pageId,
+            d.base(),
+            newBody,
+            callerId,
+            d.actorName(),
+            true,
+            true,
+            allowEmpty);
+    // ③ 응답 판 기준본 기록 — 병합 뒤 본문이 제출 본문(newBody)과 다를 수 있어 둘 다 후보로 남긴다.
+    return finishDelegation(tx, pageId, d.current(), null, newBody, callerId, applied);
   }
 
   /**

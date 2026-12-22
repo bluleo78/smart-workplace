@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -167,6 +168,18 @@ public class WikiRecordingRepository {
         .set(WIKI_RECORDING_SPEAKER.NAME, name)
         .set(WIKI_RECORDING_SPEAKER.USER_ID, userId)
         .execute();
+  }
+
+  /** 주어진 녹음 중 발화가 하나라도 있는 것의 id — 녹음마다 따로 묻지 않고 한 번에 본다. */
+  public Set<Long> withUtterances(Collection<Long> recordingIds) {
+    if (recordingIds.isEmpty()) {
+      return Set.of();
+    }
+    return new HashSet<>(
+        dsl.selectDistinct(WIKI_RECORDING_UTTERANCE.RECORDING_ID)
+            .from(WIKI_RECORDING_UTTERANCE)
+            .where(WIKI_RECORDING_UTTERANCE.RECORDING_ID.in(recordingIds))
+            .fetch(WIKI_RECORDING_UTTERANCE.RECORDING_ID));
   }
 
   /** 페이지의 녹음 수 — 상태와 상관없이 모두 센다. */

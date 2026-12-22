@@ -6,6 +6,10 @@ vi.mock('../agent/run-wiki-compose.js', () => ({
   runWikiCompose: vi.fn(),
 }));
 
+vi.mock('../agent/run-wiki-minutes.js', () => ({
+  runWikiMinutes: vi.fn(),
+}));
+
 vi.mock('../agent/run-wiki-summarize.js', () => ({
   runWikiSummarize: vi.fn(),
 }));
@@ -16,6 +20,7 @@ import { currentAiRunScope } from '../ai-run/scope.js';
 import type { AiRunRecord } from '../ai-run/types.js';
 import { runWikiCompose } from '../agent/run-wiki-compose.js';
 import { runWikiSummarize } from '../agent/run-wiki-summarize.js';
+import { runWikiMinutes } from '../agent/run-wiki-minutes.js';
 
 // 유효 페이로드(요청 본문 계약).
 function validBody(over: Record<string, unknown> = {}) {
@@ -199,5 +204,55 @@ describe('compose 스키마 — 읽기 전용 메모리 (WP-381)', () => {
     expect(parsed.sharedMemories).toEqual([ok]);
     expect(parsed.sharedMemoryMoreCount).toBe(1);
     expect(wikiComposeSchema.parse(validBody()).sharedMemories).toEqual([]);
+  });
+});
+
+// WP-3233 회의록 항목 뽑기
+describe('POST /wiki/minutes', () => {
+  const body = (over: Record<string, unknown> = {}) => ({
+    step: 'extract',
+    title: '주간회의',
+    notes: '',
+    utterances: [{ n: 1, speaker: '김', text: '안녕' }],
+    assistantAgentId: 7,
+    model: 'claude-sonnet-4-6',
+    maxTurns: 1,
+    timeoutMs: 180_000,
+    ...over,
+  });
+
+  it('항목을 {items} 로 돌려준다', async () => {
+    vi.mocked(runWikiMinutes).mockResolvedValue({ items: [] });
+    const res = await request(buildApp()).post('/wiki/minutes').send(body());
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ items: [] });
+  });
+
+  it('API 가 쓰지 않는 쪽을 null 로 보내도 받는다(extract 의 items·merge 의 utterances)', async () => {
+    vi.mocked(runWikiMinutes).mockResolvedValue({ items: [] });
+    const extract = await request(buildApp()).post('/wiki/minutes').send(body({ items: null }));
+    expect(extract.status).toBe(200);
+    const item = { section: 'todo', text: '정리', owner: null, due: null, refs: [1] };
+    const merge = await request(buildApp())
+      .post('/wiki/minutes')
+      .send(body({ step: 'merge', utterances: null, items: [item] }));
+    expect(merge.status).toBe(200);
+  });
+
+  it('발화가 비면 400 이고 AI 를 부르지 않는다', async () => {
+    const res = await request(buildApp()).post('/wiki/minutes').send(body({ utterances: [] }));
+    expect(res.status).toBe(400);
+    expect(runWikiMinutes).not.toHaveBeenCalled();
+  });
+
+  it('merge 에 항목이 없으면 400', async () => {
+    const res = await request(buildApp()).post('/wiki/minutes').send(body({ step: 'merge', utterances: undefined }));
+    expect(res.status).toBe(400);
+  });
+
+  it('모델 출력이 깨져 실패하면 502', async () => {
+    vi.mocked(runWikiMinutes).mockRejectedValue(new Error('invalid_minutes'));
+    const res = await request(buildApp()).post('/wiki/minutes').send(body());
+    expect(res.status).toBe(502);
   });
 });

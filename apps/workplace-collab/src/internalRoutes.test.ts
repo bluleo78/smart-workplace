@@ -752,6 +752,47 @@ describe('internal routes', () => {
       expect((await merge('', '  ', {}, 5)).status).toBe(200)
     })
 
+    it('allowEmpty 가 없으면 빈 본문은 지금처럼 400, allowEmpty 면 기준본의 내용만 빠지고 그사이 쓴 줄은 남는다 (WP-3233)', async () => {
+      const a = connect('editor-token')
+      await synced(a)
+      await expect.poll(() => api.stores.length, ARRIVAL).toBe(1)
+      // allowEmpty 를 false 로 명시해도 기본과 같다 — 400 empty_body, 문서는 그대로.
+      const refused = await merge(BODY, '', { allowEmpty: false })
+      expect(refused.status).toBe(400)
+      expect(((await refused.json()) as { code?: string }).code).toBe('empty_body')
+      expect(yDocToMarkdown(serverDoc()!)).toBe(BODY)
+      // 그사이 동료가 줄을 덧붙였다(기준본에 없던 줄).
+      expect((await apply(BODY + '\n\n동료 줄')).status).toBe(200)
+      // 되돌리기 — 기준본(BODY)의 내용만 빠지고 동료 줄은 남는다.
+      const res = await merge(BODY, '', { allowEmpty: true })
+      expect(res.status).toBe(200)
+      expect(yDocToMarkdown(serverDoc()!)).toBe('동료 줄')
+      // 잘못된 자료형은 400 invalid_request.
+      expect((await merge(BODY, '', { allowEmpty: 'yes' })).status).toBe(400)
+    })
+
+    it('거꾸로 넣으면 그 차이만 빠지고, 적용할 때마다 직전 판 스냅샷이 실린다 (WP-3233)', async () => {
+      const a = connect('editor-token')
+      await synced(a)
+      await expect.poll(() => api.stores.length, ARRIVAL).toBe(1)
+      const M = '\n\n회의록 줄'
+      // 현재 A+C — 기준본에 없던 동료 줄 C.
+      expect((await apply(BODY + '\n\n동료 줄')).status).toBe(200)
+      // 넣기: 기준본 A, 새 본문 A+M -> A+C+M.
+      expect((await merge(BODY, BODY + M)).status).toBe(200)
+      expect(yDocToMarkdown(serverDoc()!)).toBe(BODY + '\n\n동료 줄' + M)
+      // 거꾸로 넣기: 기준본 A+M, 새 본문 A -> A+C.
+      expect((await merge(BODY + M, BODY)).status).toBe(200)
+      expect(yDocToMarkdown(serverDoc()!)).toBe(BODY + '\n\n동료 줄')
+      // 병합 적용마다 직전 판 스냅샷(AI 사유)이 한 번씩 — 넣기·거꾸로 넣기 2번.
+      expect(api.stores.filter((s) => s.snapshot === true && s.snapshotReason === 'AI')).toHaveLength(2)
+    })
+
+    it('기준본·현재본이 모두 같은 빈 본문이면 allowEmpty 로도 문서를 비우지 않고 200 (WP-3233)', async () => {
+      api.page(6, { tenantId: TENANT, body: '', version: 1 })
+      expect((await merge('', '', { allowEmpty: true }, 6)).status).toBe(200)
+    })
+
     it('rejects an empty AI body before storing the unsaved person edit (dirty document)', async () => {
       // 미저장 사람 입력이 있으면 AI 적용은 먼저 그 판을 저장한다(사전 저장) — 빈 본문 거절은 그보다 먼저여야 한다(WP-330).
       // 저장을 실패하게 해 둔다: 사전 저장을 먼저 하면 503(store failed), 거절이 먼저면 400. (연결 해제 때의 지연 저장 시도는 별개라

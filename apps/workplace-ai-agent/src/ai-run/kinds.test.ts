@@ -3,12 +3,12 @@ import { AI_RUN_EVENT_KINDS, AI_RUN_ROUTE_KINDS, kindForEvent, kindForPath } fro
 
 // 종류 코드 표 검증 (WP-1828)
 describe('종류 코드 표', () => {
-  it('경로 30개·이벤트 8개, 값은 대문자 SNAKE, 고유 값 35개', () => {
-    expect(Object.keys(AI_RUN_ROUTE_KINDS)).toHaveLength(30);
+  it('경로 31개·이벤트 8개, 값은 대문자 SNAKE, 고유 값 36개', () => {
+    expect(Object.keys(AI_RUN_ROUTE_KINDS)).toHaveLength(31);
     expect(Object.keys(AI_RUN_EVENT_KINDS)).toHaveLength(8);
     const values = [...Object.values(AI_RUN_ROUTE_KINDS), ...Object.values(AI_RUN_EVENT_KINDS)];
     for (const v of values) expect(v).toMatch(/^[A-Z][A-Z0-9_]{0,47}$/);
-    expect(new Set(values).size).toBe(35);
+    expect(new Set(values).size).toBe(36);
   });
 
   it('경로 표·이벤트 표가 설계 표와 정확히 같다', () => {
@@ -34,6 +34,7 @@ describe('종류 코드 표', () => {
       '/messaging/catchup': 'MESSAGING_CATCHUP',
       '/wiki/summarize': 'WIKI_SUMMARIZE',
       '/wiki/compose': 'WIKI_COMPOSE',
+      '/wiki/minutes': 'WIKI_MINUTES',
       '/issue/progress-summary': 'ISSUE_PROGRESS_SUMMARY',
       '/issue/classify': 'ISSUE_CLASSIFY',
       '/issue/work-profile': 'WORK_PROFILE',

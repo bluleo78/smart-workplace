@@ -33,6 +33,7 @@ import com.workplace.notify.push.PushGateway;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.WikiAiAgentStreamClient;
 import com.workplace.wiki.outbound.WikiAiAgentSummaryClient;
+import com.workplace.wiki.recording.minutes.MinutesAgentClient;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +76,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
       GraphApiClient.class,
       GraphCalendarClient.class,
       GraphTokenService.class,
+      MinutesAgentClient.class,
       PushGateway.class,
       SseRegistry.class,
       WikiAiAgentStreamClient.class,

@@ -114,4 +114,44 @@ public class RecordingException extends RuntimeException implements CodedExcepti
   public static RecordingException notAudio() {
     return of(HttpStatus.BAD_REQUEST, "NOT_AUDIO", "지원하는 소리 파일이 아닙니다");
   }
+
+  // ── 회의록(WP-3233) ──────────────────────────────────────────────────────
+
+  /** 이미 회의록이 있는 노트에 방식 없이 작성을 요청함(409) — errors.canAdd 로 「새로 추가」를 보일지 알린다. */
+  public static RecordingException minutesExists(boolean canAdd) {
+    return new RecordingException(
+        HttpStatus.CONFLICT,
+        "이미 작성된 회의록이 있습니다. 새로 추가하거나 바꿔 주세요",
+        Map.of("code", "MINUTES_EXISTS", "canAdd", String.valueOf(canAdd)));
+  }
+
+  /** 회의록에 쓸(변환이 끝나고 말이 있는) 녹음이 없음(409). */
+  public static RecordingException noMinutesRecordings() {
+    return of(HttpStatus.CONFLICT, "MINUTES_NO_RECORDINGS", "회의록을 쓸 녹음이 없습니다");
+  }
+
+  /** 이 노트에 없는 회의록 작업(404). */
+  public static RecordingException minutesNotFound() {
+    return of(HttpStatus.NOT_FOUND, "MINUTES_NOT_FOUND", "회의록 작업을 찾을 수 없습니다");
+  }
+
+  /** 누른 사람이 아닌 사람이 되돌리려 함(403). */
+  public static RecordingException notMinutesRequester() {
+    return of(HttpStatus.FORBIDDEN, "MINUTES_NOT_REQUESTER", "회의록을 작성한 사람만 되돌릴 수 있습니다");
+  }
+
+  /** 본문에 넣은 상태가 아니라 되돌릴 수 없음 — 이미 되돌렸거나 진행 중·실패(409). */
+  public static RecordingException minutesNotUndoable() {
+    return of(HttpStatus.CONFLICT, "MINUTES_NOT_UNDOABLE", "되돌릴 수 있는 회의록이 아닙니다");
+  }
+
+  /** 넣은 지 오래돼 되돌리기 자료를 지움(409). 버전 기록으로 되돌린다. */
+  public static RecordingException minutesUndoExpired() {
+    return of(HttpStatus.CONFLICT, "MINUTES_UNDO_EXPIRED", "되돌릴 수 있는 기간이 지났습니다. 버전 기록에서 되돌려 주세요");
+  }
+
+  /** 같은 회의록을 되돌리는 중(409). */
+  public static RecordingException minutesUndoBusy() {
+    return of(HttpStatus.CONFLICT, "MINUTES_UNDO_BUSY", "회의록을 되돌리는 중입니다");
+  }
 }

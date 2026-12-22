@@ -31,6 +31,8 @@ export class MergeFailedError extends Error {}
 export interface PrepareJob {
   body: string
   bases: string[]
+  /** true 면 빈 본문(기준본의 내용을 모두 지우는 병합)도 거절하지 않는다 — 회의록 되돌리기가 넣었던 내용만 빼는 용도(WP-3233). */
+  allowEmpty?: boolean
 }
 /** 정규화 결과 — 정규화된 AI본·기준본 후보, 또는 병합하면 안 되는 본문(빈 본문·파싱 실패)의 거부 사유. ai 가 비면 기준본도 모두 비었다. */
 export type PrepareResult = { ai: string; bases: string[] } | { rejected: string; code: Exclude<HttpErrorCode, 'invalid_request'> }

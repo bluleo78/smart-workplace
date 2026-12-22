@@ -16,6 +16,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 예외(WP-3172): `mail` 은 보낼 때 앱 링크를 공유 범위대로 바꾸려고 `drive.service` 의 `DriveShareLinkService.previewCard`·`DriveSharePreview`·`DriveSharePreviewMeta`·`DriveShareTarget`(모두 읽기 전용)을 직접 import 한다 — 공개 판정과 종류 이름을 두 벌로 두지 않으려는 것이다. import 를 더 늘리지 않는다.
 
+예외(WP-3233): `calendar` 는 회의록 사실 줄(일시·장소·참석)을 주려고 `wiki.recording.minutes` 의 포트 `MeetingFactsSource`·`MeetingFactsSource.Meeting`(읽기 전용)을 직접 import 해 구현한다(`CalendarMeetingFactsSource`) — 노트에 이어진 일정을 고르는 규칙을 wiki 가 calendar 저장소를 읽어 두 벌로 두지 않으려는 것이다. 허용 타입은 `CalendarWikiBoundaryArchTest` 가 지킨다. import 를 더 늘리지 않는다.
+
 ## Commands
 
 ```bash

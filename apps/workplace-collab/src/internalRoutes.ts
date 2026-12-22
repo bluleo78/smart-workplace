@@ -45,6 +45,8 @@ export interface ApplyRequest {
   body: string
   actor: { userId: number; name: string }
   ai: boolean
+  /** true 면 빈 본문 거절(empty_body)을 하지 않는다 — 기준본의 내용만 빼는 되돌리기용(WP-3233). 기본 false. */
+  allowEmpty: boolean
   /**
    * 적용 저장에 snapshot(직전 판을 리비전으로)을 싣는다 — AI 적용이거나 버전 복원(replace, ai=false, WP-297). 없으면 ai 와 같다(구버전 API 호환).
    * 사유는 `snapshotReasonOf`(server.ts)가 정한다 — AI 적용은 AI, 사람 replace(복원)는 RESTORE 이고 그때만 미저장 사람 입력을 먼저 저장한다.
@@ -146,6 +148,7 @@ function parseApply(raw: unknown, pageId: number, testMode: boolean): ApplyReque
   if (!actor || !isPosInt(actor.userId) || (actor.name != null && typeof actor.name !== 'string')) throw bad('invalid actor')
   if (typeof b.ai !== 'boolean') throw bad('invalid ai')
   if (b.snapshot != null && typeof b.snapshot !== 'boolean') throw bad('invalid snapshot')
+  if (b.allowEmpty != null && typeof b.allowEmpty !== 'boolean') throw bad('invalid allowEmpty')
   const out: ApplyRequest = {
     tenantId: b.tenantId,
     pageId,
@@ -153,6 +156,7 @@ function parseApply(raw: unknown, pageId: number, testMode: boolean): ApplyReque
     body: b.body,
     actor: { userId: actor.userId, name: (actor.name as string | null | undefined) ?? '' },
     ai: b.ai,
+    allowEmpty: b.allowEmpty === true,
     snapshot: typeof b.snapshot === 'boolean' ? b.snapshot : b.ai,
   }
   if (b.mode === 'merge') {

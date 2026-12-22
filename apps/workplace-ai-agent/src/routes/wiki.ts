@@ -9,6 +9,7 @@ import { readOnlyMemoriesField } from '../agent/memory-block.js';
 import { sharedMemoryFields } from '../agent/shared-memory-block.js';
 import { type RunAgentDeps } from '../agent/run-agent.js';
 import { runWikiCompose } from '../agent/run-wiki-compose.js';
+import { runWikiMinutes } from '../agent/run-wiki-minutes.js';
 import { runWikiSummarize } from '../agent/run-wiki-summarize.js';
 import { thinkingDepthSchema } from '../agent/thinking.js';
 import { markScopeFailed } from '../ai-run/scope.js';
@@ -23,6 +24,35 @@ export const wikiSummarizeSchema = z.object({
   maxTurns: z.number().int().positive(),
   timeoutMs: z.number().int().positive(),
 });
+
+// WP-3233 회의록 항목 뽑기·합치기 요청 스키마(workplace-api MinutesAgentClient 와 1:1).
+const minutesItemSchema = z.object({
+  section: z.enum(['agenda', 'decision', 'todo', 'check']),
+  text: z.string(),
+  owner: z.string().nullable(),
+  due: z.string().nullable(),
+  refs: z.array(z.number().int()),
+});
+
+export const wikiMinutesSchema = z
+  .object({
+    step: z.enum(['extract', 'merge']),
+    title: z.string(),
+    notes: z.string(),
+    utterances: z
+      .array(z.object({ n: z.number().int(), speaker: z.string().nullable(), text: z.string() }))
+      .nullish(),
+    // API 가 쓰지 않는 쪽을 null 로 보내던 판과도 맞물리게 null 도 받는다(빈 값과 같다).
+    items: z.array(minutesItemSchema).nullish(),
+    assistantAgentId: z.number().int().positive(),
+    model: z.string().min(1),
+    maxTurns: z.number().int().positive(),
+    timeoutMs: z.number().int().positive(),
+  })
+  // 발화(extract)·항목(merge)이 비면 뽑을 자료가 없다 — 400 으로 막아 AI 를 부르지 않는다.
+  .refine((v) => (v.step === 'extract' ? (v.utterances?.length ?? 0) > 0 : (v.items?.length ?? 0) > 0), {
+    message: 'empty_input',
+  });
 
 export const wikiComposeSchema = z.object({
   action: z.enum([
@@ -60,6 +90,9 @@ export function createWikiRouter(deps: RunAgentDeps): Router {
 
   // WP-301 노트 상단 요약: {title, body} → {summary} (비스트리밍 단발).
   router.post('/wiki/summarize', handler(wikiSummarizeSchema, runWikiSummarize, deps, 'wiki-summarize'));
+
+  // WP-3233 회의록: step 이 extract 면 발화에서 항목 뽑기, merge 면 구간별 항목 합치기 → {items}.
+  router.post('/wiki/minutes', handler(wikiMinutesSchema, runWikiMinutes, deps, 'wiki-minutes'));
 
   router.post('/wiki/compose', async (req, res) => {
     const parsed = wikiComposeSchema.safeParse(req.body);
