@@ -3,6 +3,7 @@
 // 홈으로 조용히 보내지 않고 「권한 없음」을 안내한다. 권한을 못 읽은 것과 권한이 없는 것은 다른 안내로 가른다.
 import { Outlet, useLocation } from 'react-router-dom'
 
+import { AuthPendingScreen } from '@/components/AuthPendingScreen'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { PermissionDenied } from '@/components/PermissionDenied'
 import { useMyPermissions } from '@/hooks/queries/useMyPermissions'
@@ -10,22 +11,13 @@ import { canOpenAdminScreen, findAdminScreen, requiredPermissionLabel } from '@/
 
 import { useAuth } from '../hooks/useAuth'
 
-/** 로딩 문구 — 인증 확인 중과 권한 조회 중이 같은 화면을 쓴다. */
-function Loading() {
-  return (
-    <div className="flex min-h-screen items-center justify-center">
-      <div className="text-muted-foreground">Loading...</div>
-    </div>
-  )
-}
-
 export function AdminRoute() {
   const { isAdmin, isLoading } = useAuth()
   const { pathname } = useLocation()
   // 권한 조회는 ADMIN·비로그인이면 하지 않는다(훅이 enabled 로 막는다) — 그래서 훅은 조건 없이 부른다.
   const my = useMyPermissions()
 
-  if (isLoading) return <Loading />
+  if (isLoading) return <AuthPendingScreen />
   if (isAdmin) return <Outlet />
 
   const screen = findAdminScreen(pathname)
@@ -33,7 +25,7 @@ export function AdminRoute() {
   if (!screen) return <PermissionDenied requiredLabel={requiredPermissionLabel(undefined)} />
 
   // 권한 조회 중에 「권한 없음」이 깜빡이지 않게 기다린다.
-  if (my.isLoading) return <Loading />
+  if (my.isLoading) return <AuthPendingScreen />
   // 못 읽은 것은 권한이 없는 것이 아니다 — 다시 시도를 준다.
   if (my.isError) {
     return (

@@ -35,6 +35,7 @@ import { SearchTrigger } from '@/components/search/SearchTrigger'
 import { SendToChatHost } from '@/components/share/SendToChatHost'
 import { useShareHotkeys } from '@/components/share/useShareHotkeys'
 import { ChatSessionProvider } from '@/hooks/ChatSessionContext'
+import { useInitialProjectsPrefetch } from '@/hooks/initialProjectsPrefetch'
 import { MessagingConnectionContext } from '@/hooks/MessagingConnectionContext'
 import { useAppLinkConfig } from '@/hooks/queries/useAppLinks'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
@@ -76,6 +77,8 @@ export function AppLayout() {
   useInitialIssuePrefetch()
   // WP-3220: 첫 주소가 홈이면 레이아웃·알림 목록을 미리 요청(토큰 직후 경로가 못 돌았을 때의 대체 경로).
   useInitialHomePrefetch()
+  // WP-3204: 첫 주소가 /projects 면 내 프로젝트 목록을 미리 요청(토큰 직후 경로가 못 돌았을 때의 대체 경로).
+  useInitialProjectsPrefetch()
   // 채팅·노트의 앱 링크 판정에 쓸 공개 웹 주소 호스트(WP-1165) — 내부 주소로 접속해도 공개 주소 링크가 카드로 나오게.
   useAppLinkConfig()
 

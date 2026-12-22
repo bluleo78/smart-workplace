@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
+import { AuthPendingScreen } from '@/components/AuthPendingScreen';
 import { Button } from '@/components/ui/button';
 import { CONSENT_PATH } from '@/lib/oauthConsent';
 
@@ -21,11 +22,7 @@ export function ProtectedRoute() {
   const navigate = useNavigate();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="text-muted-foreground">Loading...</div>
-      </div>
-    );
+    return <AuthPendingScreen />;
   }
 
   // 세션 확인이 일시 오류(배포 중·서버 장애·네트워크)로 실패 — 로그인으로 보내지 않고 다시 시도를 준다(WP-859).

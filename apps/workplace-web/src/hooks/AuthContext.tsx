@@ -29,6 +29,7 @@ import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
 import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
+import { startInitialProjectsPrefetch } from './initialProjectsPrefetch';
 import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
 
@@ -157,6 +158,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (stored) {
             startInitialIssuePrefetch(queryClient);
             startInitialHomePrefetch(queryClient);
+            // WP-3204: 첫 주소가 /projects 면 내 프로젝트 목록도 같은 조건으로 users/me 와 병렬 요청한다.
+            startInitialProjectsPrefetch(queryClient);
           }
           prefetchTenantId = stored?.tenantId;
         }

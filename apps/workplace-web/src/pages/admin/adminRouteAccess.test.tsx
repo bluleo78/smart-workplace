@@ -95,9 +95,9 @@ describe('권한 조회 상태', () => {
     expect(screen.queryByText('권한을 확인하지 못했습니다')).not.toBeInTheDocument()
   })
 
-  // 데이터 없이 실패한 쿼리를 다시 부르면 TanStack 이 pending 으로 되돌려 오류 안내가 「Loading...」으로 바뀐다 —
+  // 데이터 없이 실패한 쿼리를 다시 부르면 TanStack 이 pending 으로 되돌려 오류 안내가 글자 없는 대기 화면(auth-pending)으로 바뀐다 —
   // 그래서 다시 시도 단추가 남지 않아 연타할 수 없다(LoadErrorState 의 retrying 잠금을 따로 연결할 필요가 없다). 응답을 붙잡아 둔 채 본다.
-  test('다시 시도하면 응답이 올 때까지 「권한 없음」이나 오류 안내 없이 「Loading...」만 보이고, 응답이 오면 화면이 열린다', async () => {
+  test('다시 시도하면 응답이 올 때까지 「권한 없음」이나 오류 안내 없이 대기 화면만 보이고, 응답이 오면 화면이 열린다', async () => {
     const door = gate()
     const calls = { count: 0 }
     const handler = http.get('/api/v1/auth/me/permissions', async () => {
@@ -109,7 +109,7 @@ describe('권한 조회 상태', () => {
     const { user } = renderPage('/settings/audit-logs', { handlers: [handler, ...auditHandlers] })
     await user.click(await screen.findByRole('button', { name: '다시 시도' }, { timeout: PAGE_LOAD_TIMEOUT }))
     await waitFor(() => expect(calls.count).toBe(2))
-    await waitFor(() => expect(screen.getByText('Loading...')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('auth-pending')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
     expect(screen.queryByText('권한 없음')).not.toBeInTheDocument()
     expect(screen.queryByText('권한을 확인하지 못했습니다')).not.toBeInTheDocument()
@@ -148,7 +148,7 @@ describe('권한 조회 상태', () => {
     renderPage('/settings/audit-logs', { handlers: [handler, ...auditHandlers] })
     // 요청이 나가 응답을 붙잡고 있는 동안의 화면을 본다(findBy 는 로딩 문구가 바뀌는 순간 떼어진 요소를 돌려줄 수 있어 쓰지 않는다).
     await waitFor(() => expect(calls.count).toBe(1), { timeout: PAGE_LOAD_TIMEOUT })
-    expect(screen.getByText('Loading...')).toBeInTheDocument()
+    expect(screen.getByTestId('auth-pending')).toHaveTextContent('불러오는 중')
     expect(screen.queryByText('권한 없음')).not.toBeInTheDocument()
     expect(screen.queryByText('권한을 확인하지 못했습니다')).not.toBeInTheDocument()
     door.release()
