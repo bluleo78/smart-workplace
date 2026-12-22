@@ -77,8 +77,12 @@ export const ROUTE_PRELOADS = [
   [/^\/issues\/?$/, ['allIssues']],
   // /mail/compose 는 셸 밖 새 창이라 제외
   [/^\/mail(?!\/compose(?:\/|$))(?:\/|$)/, ['mailLayout', 'mailInbox']],
-  // 인덱스(목록) 청크는 모듈 루트 정확히 일치일 때만 — 채팅 깊은 주소(/chat/channels/5 등)는 레이아웃만 받는다
+  // 인덱스(목록) 청크는 모듈 루트 정확히 일치일 때만 — 깊은 주소는 레이아웃만 받는다(채널·DM 대화 화면은 자기 항목이 따로 있다)
   [/^\/chat\/?$/, ['chatLayout', 'chatList']],
+  // 채널·DM 대화(/chat/channels/:숫자, /chat/dms/:숫자, WP-3213) — 화면 청크까지 인증과 병렬로 받는다.
+  // 0·비숫자 id(「채널 없음」 안내)와 /chat/dms/self(리다이렉트), 하위 경로는 그 화면이 아니라 일부러 일치하지 않게 좁혀 레이아웃만 받는다.
+  [/^\/chat\/channels\/[1-9]\d*\/?$/, ['chatLayout', 'chatChannel']],
+  [/^\/chat\/dms\/[1-9]\d*\/?$/, ['chatLayout', 'chatDm']],
   [/^\/chat(?:\/|$)/, ['chatLayout']],
   // 모듈 레이아웃 안쪽 라우트만: /wiki, recent, starred, spaces/... (share·open 은 셸 밖)
   // 노트 화면 청크(wikiPage)는 루트(인덱스가 곧장 스페이스로 옮긴다)와 spaces 주소에서만 받는다(WP-3208)

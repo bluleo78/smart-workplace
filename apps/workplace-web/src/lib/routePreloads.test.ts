@@ -96,7 +96,7 @@ describe('selectRoutePreloads', () => {
   it('채팅은 루트만 목록 청크, 깊은 주소는 레이아웃만 받는다', () => {
     expect(selectRoutePreloads('/chat')).toEqual(['chatLayout', 'chatList'])
     expect(selectRoutePreloads('/chat/')).toEqual(['chatLayout', 'chatList'])
-    expect(selectRoutePreloads('/chat/channels/5')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/threads/inbox')).toEqual(['chatLayout'])
   })
   it('드라이브 루트·공간 주소는 파일 화면 청크까지 받고, 그 밖의 화면은 레이아웃만 받는다(WP-3211)', () => {
     // 루트는 인덱스가 곧장 공간으로 옮기므로 파일 화면 청크도 함께 받는다
@@ -107,6 +107,20 @@ describe('selectRoutePreloads', () => {
     for (const path of ['/drive/shared', '/drive/starred', '/drive/recent', '/drive/attachments', '/drive/m365/drives/a']) {
       expect(selectRoutePreloads(path)).toEqual(['driveLayout'])
     }
+  })
+  it('채널·DM 대화 주소는 레이아웃과 그 화면 청크를 받는다(WP-3213)', () => {
+    expect(selectRoutePreloads('/chat/channels/1')).toEqual(['chatLayout', 'chatChannel'])
+    expect(selectRoutePreloads('/chat/channels/12/')).toEqual(['chatLayout', 'chatChannel'])
+    expect(selectRoutePreloads('/chat/dms/7')).toEqual(['chatLayout', 'chatDm'])
+    expect(selectRoutePreloads('/chat/dms/7/')).toEqual(['chatLayout', 'chatDm'])
+    // 셀프 DM 리다이렉트·숫자가 아니거나 0인 id·하위 경로·다른 채팅 화면은 레이아웃만
+    expect(selectRoutePreloads('/chat/dms/self')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/channels/0')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/channels/abc')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/channels/5/x')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/dms/0')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/dms/7/x')).toEqual(['chatLayout'])
+    expect(selectRoutePreloads('/chat/new')).toEqual(['chatLayout'])
   })
   it('모듈 이름 경계에서만 일치한다', () => {
     expect(selectRoutePreloads('/chatroom')).toEqual([])
