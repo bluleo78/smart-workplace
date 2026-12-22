@@ -41,6 +41,7 @@ import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useAuth } from '@/hooks/useAuth'
 import { useEventStream } from '@/hooks/useEventStream'
 import { useInitialIssuePrefetch } from '@/hooks/useInitialIssuePrefetch'
+import { useInitialMailPrefetch } from '@/hooks/useInitialMailPrefetch'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIssueOriginTracker } from '@/hooks/useIssueOrigin'
 import { openPushTarget, takePendingPushTarget } from '@/lib/push/openTarget'
@@ -73,6 +74,8 @@ export function AppLayout() {
   // 첫 주소가 이슈 상세면 상세 데이터를 미리 요청(WP-2074) — 인증 뒤 셸이 먼저 그려지는 자리라(WP-2021 Suspense 경계) 페이지 청크를 기다리지 않는다.
   // 아래 대기 푸시 목적지 effect 보다 위에 둔다 — 그 effect 가 take 하는 목적지를 여기서는 peek 만 하기 때문(WP-2116).
   useInitialIssuePrefetch()
+  // 첫 주소(또는 대기 푸시 목적지)가 메일 받은편지함이면 계정·설정·목록을 미리 요청(WP-3212) — 위와 같은 peek 규칙.
+  useInitialMailPrefetch()
   // 채팅·노트의 앱 링크 판정에 쓸 공개 웹 주소 호스트(WP-1165) — 내부 주소로 접속해도 공개 주소 링크가 카드로 나오게.
   useAppLinkConfig()
 

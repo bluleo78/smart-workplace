@@ -1,6 +1,6 @@
 // 메일 계정 목록 조회 + 생성/수정/삭제/연결 테스트 mutation. queryKey 는 ['mail-accounts'] 단일.
 
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import {
@@ -21,10 +21,20 @@ export const mailAccountKeys = {
   all: ['mail-accounts'] as const,
 };
 
-export function useMailAccounts(options?: { enabled?: boolean }) {
-  return useQuery({
+/**
+ * 메일 계정 목록 쿼리 정의 — 화면 훅(useMailAccounts)과 첫 진입 미리 받기(startInitialMailPrefetch)가 같은 키·조회 함수를 쓰도록 한 곳에 둔다.
+ * 미리 받기가 같은 키를 채워야 화면이 마운트할 때 두 번째 요청 없이 캐시를 바로 쓴다.
+ */
+export function mailAccountsQuery() {
+  return queryOptions({
     queryKey: mailAccountKeys.all,
     queryFn: listMailAccounts,
+  });
+}
+
+export function useMailAccounts(options?: { enabled?: boolean }) {
+  return useQuery({
+    ...mailAccountsQuery(),
     enabled: options?.enabled ?? true,
   });
 }

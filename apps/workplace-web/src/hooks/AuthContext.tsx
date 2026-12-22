@@ -29,6 +29,7 @@ import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
+import { startInitialMailPrefetch } from './useInitialMailPrefetch';
 
 // React StrictMode(dev)에서 useEffect가 두 번 실행되어 refresh API가 중복 호출되는 것을 방지.
 // 동시 호출 시 동일한 Promise를 반환하여 실제 HTTP 요청은 한 번만 발생한다.
@@ -148,7 +149,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // WP-2087: 보관된 활성 테넌트가 있고 토큰이 그것과 같거나 판독 불가일 때만 이슈 상세를 users/me 보다 먼저(병렬로) 미리 요청한다.
           // 보관값이 없으면(tenant-less 토큰 등) 테넌트 밖 데이터를 캐시에 넣거나 이어지지 않을 세션을 위해 요청하게 되니 건너뛴다 —
           // 그 경우는 AppLayout 훅이 나중에 커버한다. 위 분기(토큰의 테넌트가 보관값과 다름)도 워크스페이스 선택·테넌트 변경으로 끝날 수 있어 같다.
-          if (stored) startInitialIssuePrefetch(queryClient);
+          if (stored) {
+            startInitialIssuePrefetch(queryClient);
+            // WP-3212: 첫 주소가 메일 받은편지함이면 계정·설정·목록도 같은 시점에 미리 요청한다.
+            startInitialMailPrefetch(queryClient);
+          }
         }
         await fetchUserWithRoles();
         if (ignore) return;

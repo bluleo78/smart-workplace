@@ -1,6 +1,6 @@
 // 받은편지함/보낸편지함 목록·상세 조회 + 동기화·발송 mutation.
 
-import { hashKey, type InfiniteData, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, type InfiniteData, infiniteQueryOptions, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useMemo } from 'react';
 import { toast } from 'sonner';
@@ -37,10 +37,42 @@ export function invalidateMailCounts(qc: QueryClient) {
 }
 
 /**
- * 계정의 메시지 목록(폴더·검색어·unread·category·needsReply 필터). accountId 가 없으면 비활성.
+ * 계정의 메시지 목록 쿼리 정의(무한 스크롤) — 화면 훅(useMailMessages)과 첫 진입 미리 받기가 같은 키·조회 함수·주기 재조회를 쓰도록 한 곳에 둔다.
+ * 키는 mailMessageKeys.list 가 만들고, select(페이지 이어 붙이기)만 훅에 남긴다.
  * options.folderId(WP-961) — 서버 메일함(보관·내 메일함) 보기. 있으면 서버가 folder·분류·회신필요를 무시한다.
  * options.flagged(WP-1742) — 별표 모아 보기. true 면 서버가 folder·folderId·분류·회신필요를 무시한다.
  * options.view(WP-2982) — 'conversation' 이면 대화로 묶은 목록(대표 행 + conversation 정보). 없으면 「한 통씩」이라 요청·캐시 키가 지금과 같다.
+ */
+export function mailMessagesInfiniteQuery(
+  accountId: number,
+  folder: MailFolder,
+  query: string,
+  unread = false,
+  category = '',
+  needsReply = false,
+  options?: { folderId?: number | null; flagged?: boolean; view?: 'conversation' },
+) {
+  const folderId = options?.folderId ?? null;
+  // WP-1742 별표 모아 보기 — 모든 메일함의 별표 메일(서버가 folder·folderId·분류·회신필요를 무시한다).
+  const flagged = options?.flagged ?? false;
+  const view = options?.view;
+  return infiniteQueryOptions({
+    queryKey: mailMessageKeys.list(accountId, folder, query, unread, category, needsReply, folderId, flagged, view),
+    queryFn: ({ pageParam }) =>
+      listMessages(accountId, folder, query || undefined, unread,
+                   category || undefined, needsReply, MAIL_PAGE_SIZE, folderId, pageParam, undefined, flagged, view),
+    initialPageParam: null as MailListCursor | null,
+    getNextPageParam: (lastPage) => nextMailCursor(lastPage),
+    // 백그라운드 자동 동기화로 들어온 새 메일을 주기 반영. 재조회는 받은 페이지를 모두 차례로 다시 받으므로 깊이 내린 목록은 주기 재조회를 멈춘다 —
+    // 새 메일은 SSE(mail 변경 알림)·포커스 재조회가 목록을 다시 받게 한다.
+    refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > POLL_MAX_PAGES ? false : 60_000),
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * 계정의 메시지 목록(폴더·검색어·unread·category·needsReply 필터). accountId 가 없으면 비활성.
+ * options(folderId·flagged·view)의 뜻은 정의 함수 mailMessagesInfiniteQuery 의 주석에 있다.
  * WP-965: {@link MAIL_PAGE_SIZE}통씩 페이지로 받는다 — 끝까지 내리면 fetchNextPage 로 다음 페이지를 잇는다(커서 = 앞 페이지 마지막 행).
  * data 는 페이지를 이어 붙인 배열이라 쓰는 쪽은 예전처럼 한 목록으로 본다. 주기 재조회는 받은 페이지를 모두 차례로 다시 받으며 커서를 새로 잡는다.
  */
@@ -53,23 +85,14 @@ export function useMailMessages(
   needsReply = false,
   options?: { enabled?: boolean; folderId?: number | null; flagged?: boolean; view?: 'conversation' },
 ) {
-  const folderId = options?.folderId ?? null;
-  // WP-1742 별표 모아 보기 — 모든 메일함의 별표 메일(서버가 folder·folderId·분류·회신필요를 무시한다).
-  const flagged = options?.flagged ?? false;
-  const view = options?.view;
   return useInfiniteQuery({
-    queryKey: mailMessageKeys.list(accountId ?? 0, folder, query, unread, category, needsReply, folderId, flagged, view),
-    queryFn: ({ pageParam }) =>
-      listMessages(accountId as number, folder, query || undefined, unread,
-                   category || undefined, needsReply, MAIL_PAGE_SIZE, folderId, pageParam, undefined, flagged, view),
-    initialPageParam: null as MailListCursor | null,
-    getNextPageParam: (lastPage) => nextMailCursor(lastPage),
+    ...mailMessagesInfiniteQuery(accountId ?? 0, folder, query, unread, category, needsReply, {
+      folderId: options?.folderId,
+      flagged: options?.flagged,
+      view: options?.view,
+    }),
     select: selectFlatPages,
     enabled: (options?.enabled ?? true) && !!accountId,
-    // 백그라운드 자동 동기화로 들어온 새 메일을 주기 반영. 재조회는 받은 페이지를 모두 차례로 다시 받으므로 깊이 내린 목록은 주기 재조회를 멈춘다 —
-    // 새 메일은 SSE(mail 변경 알림)·포커스 재조회가 목록을 다시 받게 한다.
-    refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > POLL_MAX_PAGES ? false : 60_000),
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -131,12 +154,28 @@ export function useMailMessagesHead(
   });
 }
 
+/** WP-186 사이드바 안 읽은 수 + AI 분류 활성 여부 쿼리 정의 — 훅과 첫 진입 미리 받기가 같은 키를 쓴다. */
+export function unreadCountsQuery(accountId: number) {
+  return queryOptions({
+    queryKey: mailMessageKeys.unreadCounts(accountId),
+    queryFn: () => getUnreadCounts(accountId),
+    refetchInterval: 60_000,
+  });
+}
+
 /** WP-186 사이드바 안 읽은 수 + AI 분류 활성 여부. accountId 없으면 비활성. */
 export function useUnreadCounts(accountId: number | undefined) {
   return useQuery({
-    queryKey: mailMessageKeys.unreadCounts(accountId ?? 0),
-    queryFn: () => getUnreadCounts(accountId as number),
+    ...unreadCountsQuery(accountId ?? 0),
     enabled: !!accountId,
+  });
+}
+
+/** WP-961 서버 메일함(보관·내 메일함) 목록 쿼리 정의 — 훅과 첫 진입 미리 받기가 같은 키를 쓴다. */
+export function mailFoldersQuery(accountId: number) {
+  return queryOptions({
+    queryKey: mailMessageKeys.folders(accountId),
+    queryFn: () => listMailFolders(accountId),
     refetchInterval: 60_000,
   });
 }
@@ -147,10 +186,8 @@ export function useUnreadCounts(accountId: number | undefined) {
  */
 export function useMailFolders(accountId: number | undefined) {
   return useQuery({
-    queryKey: mailMessageKeys.folders(accountId ?? 0),
-    queryFn: () => listMailFolders(accountId as number),
+    ...mailFoldersQuery(accountId ?? 0),
     enabled: !!accountId,
-    refetchInterval: 60_000,
   });
 }
 
