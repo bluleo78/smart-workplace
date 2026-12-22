@@ -133,6 +133,19 @@ public class HomeSessionService {
         .orElse(new HomeSessionRepository.SummaryState(null, null));
   }
 
+  /** WP-3238: WebFetch 시드로 보낼 저장 주소 상한. ai-agent 요청 스키마의 상한(500)과 같다. */
+  static final int WEB_FETCH_SEED_LIMIT = 500;
+
+  /**
+   * WP-3238: 세션에 저장된 웹 주소(가드가 확인한 것)를 WebFetch 시드로 돌려준다 — 요약 경계와 무관하게 세션 전체, 최신 우선, 중복 없이 최대 {@link
+   * #WEB_FETCH_SEED_LIMIT} 개. 소유자만 읽는다.
+   */
+  @Transactional(readOnly = true)
+  public List<String> webFetchSeedUrls(long callerId, UUID sessionId) {
+    ensureOwner(callerId, sessionId);
+    return messageRepo.findWebUrls(sessionId, WEB_FETCH_SEED_LIMIT);
+  }
+
   /**
    * 채팅 맥락 원천(WP-232) — 누적 요약 상태와 그 경계 이후 메시지(id·role·content)를 한 트랜잭션·한 번의 소유자 검증으로 읽는다.
    * getMessages + getContextSummary 조합은 세션 전체 메시지(JSON 컬럼 포함)를 읽고 경계 이전을 버려 낭비라 맥락 구성은 이걸 쓴다.
@@ -204,14 +217,7 @@ public class HomeSessionService {
         "COMPLETE");
   }
 
-  /**
-   * 메시지 영속. USER 첫 메시지면 제목 자동 설정.
-   *
-   * @param widgetsJson ASSISTANT 위젯 스펙(nullable)
-   * @param toolCallsJson AI 도구 호출/위임 단계 JSON(ASSISTANT 전용, nullable)
-   * @param contentBlocksJson 표시 블록 순서 JSON(ASSISTANT 전용, nullable — WP-158)
-   * @param status 답변 종결 상태(WP-190) — COMPLETE·STOPPED·FAILED
-   */
+  /** 웹 주소 없이 저장하는 8인자 형태 — 기존 호출부 호환(WP-3238 이전 시그니처). */
   @Transactional
   public long appendMessage(
       long callerId,
@@ -222,10 +228,50 @@ public class HomeSessionService {
       String toolCallsJson,
       String contentBlocksJson,
       String status) {
+    return appendMessage(
+        callerId,
+        sessionId,
+        role,
+        content,
+        widgetsJson,
+        toolCallsJson,
+        contentBlocksJson,
+        status,
+        null);
+  }
+
+  /**
+   * 메시지 영속. USER 첫 메시지면 제목 자동 설정.
+   *
+   * @param widgetsJson ASSISTANT 위젯 스펙(nullable)
+   * @param toolCallsJson AI 도구 호출/위임 단계 JSON(ASSISTANT 전용, nullable)
+   * @param contentBlocksJson 표시 블록 순서 JSON(ASSISTANT 전용, nullable — WP-158)
+   * @param status 답변 종결 상태(WP-190) — COMPLETE·STOPPED·FAILED
+   * @param webUrlsJson 가드가 확인한 웹 주소 [{url, kind}] JSON(ASSISTANT 전용, nullable — WP-3238). 다음 요청의
+   *     WebFetch 허용 주소 시드로 쓴다.
+   */
+  @Transactional
+  public long appendMessage(
+      long callerId,
+      UUID sessionId,
+      String role,
+      String content,
+      String widgetsJson,
+      String toolCallsJson,
+      String contentBlocksJson,
+      String status,
+      String webUrlsJson) {
     ensureOwner(callerId, sessionId);
     long id =
         messageRepo.insert(
-            sessionId, role, content, widgetsJson, toolCallsJson, contentBlocksJson, status);
+            sessionId,
+            role,
+            content,
+            widgetsJson,
+            toolCallsJson,
+            contentBlocksJson,
+            status,
+            webUrlsJson);
     String titleIfNull = "USER".equals(role) ? trimTitle(content) : null;
     sessionRepo.touch(sessionId, titleIfNull);
     // WP-384: 완료된 답은 커밋 뒤 "질문 + 답" 임베딩을 채운다(지난 대화 의미 검색). 중단·실패·빈 답은 대상이 아니다(빈 답 = 빈 문자열만 —
@@ -269,7 +315,7 @@ public class HomeSessionService {
    * 트랜잭션 안에서 돈다(패키지 전용이라 외부 모듈은 부를 수 없다).
    */
   long insertUserMessage(UUID sessionId, String content, String titleFallback) {
-    long id = messageRepo.insert(sessionId, "USER", content, null, null, null, "COMPLETE");
+    long id = messageRepo.insert(sessionId, "USER", content, null, null, null, "COMPLETE", null);
     String title = trimTitle(content);
     if (title == null && titleFallback != null) title = trimTitle(titleFallback);
     sessionRepo.touch(sessionId, title);

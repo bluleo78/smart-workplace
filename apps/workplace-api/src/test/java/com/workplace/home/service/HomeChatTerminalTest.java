@@ -1,6 +1,7 @@
 package com.workplace.home.service;
 
 import static com.workplace.home.service.HomeChatPumpTestSupport.forUser;
+import static com.workplace.jooq.Tables.HOME_MESSAGE;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
@@ -288,5 +289,71 @@ class HomeChatTerminalTest extends ExternalClientMockedTestBase {
     chatService.startChat(uid, sid, "첫 질문");
     awaitTrue(() -> outcome.get() != null);
     assertThat(outcome.get()).isEqualTo("ok");
+  }
+
+  /**
+   * done 을 webUrls 와 함께 주는 스텁 — 4인자 DoneHandler(WP-3238). webUrlsJson 이 null 이면 구 ai-agent(필드 없음).
+   */
+  private void stubDoneWithWebUrls(long uid, String reply, String webUrlsJson) throws Exception {
+    doAnswer(
+            inv -> {
+              AiAgentChatClient.DoneHandler onDone = inv.getArgument(2);
+              JsonNode urls = webUrlsJson == null ? null : om.readTree(webUrlsJson);
+              onDone.accept(reply, null, null, urls);
+              return null;
+            })
+        .when(chatClient)
+        .composeStream(forUser(uid), any(), any(), any(), any(), any(), any());
+  }
+
+  /** 세션의 ASSISTANT 메시지 web_urls 원문(JSON 문자열, 없으면 null). */
+  private String assistantWebUrls(long uid, UUID sessionId) {
+    long id =
+        sessionService.getMessages(uid, sessionId).stream()
+            .filter(m -> "ASSISTANT".equals(m.role()))
+            .findFirst()
+            .orElseThrow()
+            .id();
+    var v =
+        dsl.select(HOME_MESSAGE.WEB_URLS)
+            .from(HOME_MESSAGE)
+            .where(HOME_MESSAGE.ID.eq(id))
+            .fetchOne(0);
+    return v == null ? null : v.toString();
+  }
+
+  @Test
+  void 완료된_답의_web_urls_에_받은_주소를_저장한다() throws Exception {
+    long uid = user();
+    stubDoneWithWebUrls(uid, "답", "[{\"url\":\"https://a.example/x\",\"kind\":\"search\"}]");
+
+    HomeChatStartedResponse r = chatService.startChat(uid, null, "검색해줘");
+
+    JsonNode saved = om.readTree(assistantWebUrls(uid, r.sessionId()));
+    assertThat(saved.get(0).get("url").asString()).isEqualTo("https://a.example/x");
+    assertThat(saved.get(0).get("kind").asString()).isEqualTo("search");
+  }
+
+  @Test
+  void webUrls_가_없으면_web_urls_는_null_이고_답은_저장된다() throws Exception {
+    long uid = user();
+    stubDoneWithWebUrls(uid, "구 ai-agent 답", null);
+
+    HomeChatStartedResponse r = chatService.startChat(uid, null, "질문");
+
+    assertThat(assistantWebUrls(uid, r.sessionId())).isNull();
+    assertThat(sessionService.getMessages(uid, r.sessionId()))
+        .extracting(HomeMessageResponse::role, HomeMessageResponse::content)
+        .contains(tuple("ASSISTANT", "구 ai-agent 답"));
+  }
+
+  @Test
+  void webUrls_가_빈_배열이면_web_urls_는_null_이다() throws Exception {
+    long uid = user();
+    stubDoneWithWebUrls(uid, "답", "[]");
+
+    HomeChatStartedResponse r = chatService.startChat(uid, null, "질문");
+
+    assertThat(assistantWebUrls(uid, r.sessionId())).isNull();
   }
 }

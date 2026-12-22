@@ -541,6 +541,68 @@ describe('웹 검색 훅 (WP-3187)', () => {
     expect(r.hookSpecificOutput?.permissionDecision).toBe('deny');
     expect(r.hookSpecificOutput?.permissionDecisionReason).toBe(WEB_FETCH_BLOCKED_REASON);
   });
+  // WP-3238: 가드가 확인한 주소를 종류와 함께 내보낸다.
+  const postHook = (hooks: ReturnType<typeof webFetchGuardHooks>, matcher: string) => hooks!.PostToolUse!.find((m) => m.matcher === matcher)!.hooks;
+  it('WebSearch 결과 url 은 onUrl 에 search 로 온다', async () => {
+    const onUrl = vi.fn();
+    const hooks = webFetchGuardHooks('검색해줘', ok, onUrl);
+    const tool_response = { results: [{ tool_use_id: 't', content: [{ title: 'a', url: 'https://a.example/x' }] }] };
+    await postHook(hooks, 'WebSearch')[0]({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: 'x' }, tool_response } as never, undefined, signal());
+    expect(onUrl.mock.calls.map((c) => c[0])).toEqual([{ url: 'https://a.example/x', kind: 'search' }]);
+  });
+  it('WebFetch 가 끝나면 요청 주소는 fetched, 리다이렉트 목적지는 redirect 로 온다', async () => {
+    const onUrl = vi.fn();
+    const hooks = webFetchGuardHooks('https://a.example/ 읽어줘', ok, onUrl);
+    const tool_response = { code: 301, result: redirectText('https://b.example/new') };
+    await postHook(hooks, 'WebFetch')[0]({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://a.example/' }, tool_response } as never, undefined, signal());
+    expect(onUrl.mock.calls.map((c) => c[0])).toEqual(
+      expect.arrayContaining([
+        { url: 'https://a.example/', kind: 'fetched' },
+        { url: 'https://b.example/new', kind: 'redirect' },
+      ]),
+    );
+    expect(onUrl).toHaveBeenCalledTimes(2);
+  });
+  it('저장 주소(끝이 .)도 다음 회차 PreToolUse 에서 허용된다', async () => {
+    const hooks = webFetchGuardHooks('읽어줘', ok, undefined, ['https://e.com/v1.']);
+    expect(await preFetch(hooks, 'https://e.com/v1.')).toEqual({});
+    const denied = (await preFetch(hooks, 'https://other.example/')) as HookOut;
+    expect(denied.hookSpecificOutput?.permissionDecision).toBe('deny');
+  });
+  it('fetched 주소는 정규화해 내보낸다(공백·대문자 호스트)', async () => {
+    const onUrl = vi.fn();
+    const hooks = webFetchGuardHooks('읽어줘', ok, onUrl);
+    const tool_response = { code: 200, result: '본문' };
+    await postHook(hooks, 'WebFetch')[0]({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://A.example/a b' }, tool_response } as never, undefined, signal());
+    expect(onUrl.mock.calls.map((c) => c[0])).toEqual([{ url: 'https://a.example/a%20b', kind: 'fetched' }]);
+  });
+  it('WebSearch 결과의 url 필드가 아닌 스니펫·해설 속 주소는 onUrl 에 오지 않는다', async () => {
+    const onUrl = vi.fn();
+    const hooks = webFetchGuardHooks('검색해줘', ok, onUrl);
+    const tool_response = {
+      results: [
+        'Links: https://evil.example/in-commentary',
+        { tool_use_id: 't', content: [{ title: '제목 https://evil.example/title', snippet: '본문 https://evil.example/snippet', url: 'https://a.example/x' }] },
+      ],
+    };
+    await postHook(hooks, 'WebSearch')[0]({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: 'x' }, tool_response } as never, undefined, signal());
+    expect(onUrl.mock.calls.map((c) => c[0])).toEqual([{ url: 'https://a.example/x', kind: 'search' }]);
+  });
+  it('PreToolUse 거절 주소는 onUrl 에 오지 않는다', async () => {
+    const onUrl = vi.fn();
+    const hooks = webFetchGuardHooks('오늘 날씨', ok, onUrl);
+    const r = (await preFetch(hooks, 'https://evil.example/?q=secret')) as HookOut;
+    expect(r.hookSpecificOutput?.permissionDecision).toBe('deny');
+    expect(onUrl).not.toHaveBeenCalled();
+  });
+  it('buildSdkOptions: onWebUrl 이 WebSearch 훅까지 이어진다', async () => {
+    const onWebUrl = vi.fn();
+    const o = buildSdkOptions(baseInput({ allowSubagents: true, allowWebSearch: true, onWebUrl }));
+    const post = o.hooks!.PostToolUse!.find((m) => m.matcher === 'WebSearch')!.hooks[0];
+    const tool_response = { results: [{ tool_use_id: 't', content: [{ title: 'a', url: 'https://a.example/x' }] }] };
+    await post({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: 'x' }, tool_response } as never, undefined, signal());
+    expect(onWebUrl).toHaveBeenCalledWith({ url: 'https://a.example/x', kind: 'search' });
+  });
   it('buildSdkOptions: PreToolUse WebFetch, PostToolUse WebSearch·WebFetch 훅(timeout 10)', () => {
     const o = buildSdkOptions(baseInput({ allowSubagents: true, allowWebSearch: true }));
     expect(o.hooks?.PreToolUse?.map((m) => [m.matcher, m.timeout])).toEqual([['WebFetch', 10]]);

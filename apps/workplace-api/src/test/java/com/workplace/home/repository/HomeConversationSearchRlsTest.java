@@ -31,7 +31,7 @@ class HomeConversationSearchRlsTest extends IntegrationTestBase {
               long uid = TestFixtures.createHuman(dsl);
               setGuc(tid2);
               UUID sid = sessionRepo.insert(uid);
-              messageRepo.insert(sid, "USER", "고양이 사진 정리", null, null, null, "COMPLETE");
+              messageRepo.insert(sid, "USER", "고양이 사진 정리", null, null, null, "COMPLETE", null);
               assertThat(repo.search(uid, "고양이", SearchTerms.of("고양이"), null, null, 5, 0, false))
                   .hasSize(1);
 

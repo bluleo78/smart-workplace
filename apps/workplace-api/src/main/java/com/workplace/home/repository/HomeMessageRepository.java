@@ -3,17 +3,22 @@ package com.workplace.home.repository;
 import static com.workplace.jooq.Tables.HOME_MESSAGE;
 import static com.workplace.jooq.Tables.HOME_SESSION;
 
+import com.workplace.global.json.JsonMappers;
 import com.workplace.home.service.SharedSpace.SpaceKey;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.JsonNode;
 
 /** home_message 접근. widgets 는 raw JSON 문자열로 입출력(상위에서 직렬화). */
 @Repository
@@ -29,6 +34,8 @@ public class HomeMessageRepository {
    * @param contentBlocksJson 표시 블록 순서 JSON(ASSISTANT 전용, WP-158). null 이면 content_blocks 컬럼을 null 로
    *     저장.
    * @param status COMPLETE·STOPPED·FAILED(WP-190)
+   * @param webUrlsJson 가드가 확인한 웹 주소 [{url, kind}] JSON(ASSISTANT 전용, WP-3238). null 이면 web_urls 를
+   *     null 로 저장.
    */
   public long insert(
       UUID sessionId,
@@ -37,7 +44,8 @@ public class HomeMessageRepository {
       String widgetsJson,
       String toolCallsJson,
       String contentBlocksJson,
-      String status) {
+      String status,
+      String webUrlsJson) {
     return dsl.insertInto(HOME_MESSAGE)
         .set(HOME_MESSAGE.SESSION_ID, sessionId)
         .set(HOME_MESSAGE.ROLE, role)
@@ -48,6 +56,7 @@ public class HomeMessageRepository {
             HOME_MESSAGE.CONTENT_BLOCKS,
             contentBlocksJson == null ? null : JSONB.valueOf(contentBlocksJson))
         .set(HOME_MESSAGE.STATUS, status)
+        .set(HOME_MESSAGE.WEB_URLS, webUrlsJson == null ? null : JSONB.valueOf(webUrlsJson))
         .returning(HOME_MESSAGE.ID)
         .fetchOne()
         .getId();
@@ -86,6 +95,59 @@ public class HomeMessageRepository {
                     r.get(HOME_MESSAGE.FOLLOWUPS) == null
                         ? null
                         : r.get(HOME_MESSAGE.FOLLOWUPS).data()));
+  }
+
+  /** ai-agent 가 받는 웹 주소 한 개의 최대 길이(routes/home.ts webFetchSeedUrls 의 zod 상한과 같은 값). */
+  static final int WEB_URL_MAX_LENGTH = 2048;
+
+  /**
+   * WP-3238: 세션 ASSISTANT 메시지에 저장된 웹 주소를 최신(id 내림차순) 우선으로 펼쳐 url 원문 기준 중복 없이 limit 개까지 돌려준다. 저장 값의
+   * 모양이 어긋나도(배열 아님·url 이 문자열 아님·빈 문자열) 그 항목만 건너뛰고 터지지 않는다. 상한(WEB_URL_MAX_LENGTH)을 넘는 주소도 건너뛴다.
+   */
+  public List<String> findWebUrls(UUID sessionId, int limit) {
+    Set<String> urls = new LinkedHashSet<>();
+    var rows =
+        dsl.select(HOME_MESSAGE.WEB_URLS)
+            .from(HOME_MESSAGE)
+            .where(HOME_MESSAGE.SESSION_ID.eq(sessionId))
+            .and(HOME_MESSAGE.ROLE.eq("ASSISTANT"))
+            .and(HOME_MESSAGE.WEB_URLS.isNotNull())
+            .orderBy(HOME_MESSAGE.ID.desc())
+            // 행 상한: 답 한 개에 주소가 최소 1개이므로 최근 limit 개 답만 봐도 limit 개 주소를 채울 수 있다 — 긴 세션 전체를 읽지 않는다.
+            .limit(limit)
+            .fetch(HOME_MESSAGE.WEB_URLS);
+    for (JSONB json : rows) {
+      for (String url : extractUrls(json)) {
+        urls.add(url);
+        if (urls.size() >= limit) break;
+      }
+      if (urls.size() >= limit) break;
+    }
+    return new ArrayList<>(urls);
+  }
+
+  /**
+   * web_urls JSON 한 건에서 쓸 수 있는 url 만 뽑는다. JSON 이 깨졌거나 배열이 아니면 빈 목록, url 이 문자열이 아니거나 비었거나 상한
+   * (WEB_URL_MAX_LENGTH)을 넘는 항목은 건너뛴다 — 넘는 주소를 ai-agent 에 보내면 400 으로 세션이 계속 실패하기 때문이다.
+   */
+  private static List<String> extractUrls(JSONB json) {
+    JsonNode arr;
+    try {
+      arr = JsonMappers.JACKSON2.readTree(json.data());
+    } catch (RuntimeException e) {
+      return List.of();
+    }
+    if (arr == null || !arr.isArray()) return List.of();
+    List<String> out = new ArrayList<>();
+    for (JsonNode item : arr) {
+      JsonNode url = item.path("url");
+      if (url.isString()
+          && !url.asString().isEmpty()
+          && url.asString().length() <= WEB_URL_MAX_LENGTH) {
+        out.add(url.asString());
+      }
+    }
+    return out;
   }
 
   /**

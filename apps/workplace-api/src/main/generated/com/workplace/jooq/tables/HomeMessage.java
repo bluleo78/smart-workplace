@@ -142,6 +142,11 @@ public class HomeMessage extends TableImpl<HomeMessageRecord> {
      */
     public final TableField<HomeMessageRecord, Long> SPACE_ID = createField(DSL.name("space_id"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.home_message.web_urls</code>.
+     */
+    public final TableField<HomeMessageRecord, JSONB> WEB_URLS = createField(DSL.name("web_urls"), SQLDataType.JSONB, this, "");
+
     private HomeMessage(Name alias, Table<HomeMessageRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

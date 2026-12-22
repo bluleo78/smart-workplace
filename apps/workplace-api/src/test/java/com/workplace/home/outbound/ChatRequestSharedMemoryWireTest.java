@@ -42,7 +42,8 @@ class ChatRequestSharedMemoryWireTest {
         List.of(new SharedMemoryLine("조직", "배포는 API 먼저 한다")),
         3,
         space,
-        false);
+        false,
+        null);
   }
 
   @Test
@@ -56,6 +57,40 @@ class ChatRequestSharedMemoryWireTest {
     assertThat(json.get("sharedMemoryMoreCount").asInt()).isEqualTo(3);
     assertThat(json.get("currentSpace").get("type").asString()).isEqualTo("PROJECT");
     assertThat(json.get("currentSpace").get("name").asString()).isEqualTo("WP 프로젝트(WP)");
+  }
+
+  @Test
+  void webFetchSeedUrls_가_null_이면_필드가_없고_있으면_배열로_나간다() throws Exception {
+    assertThat(mapper.readTree(mapper.writeValueAsString(request(null))).has("webFetchSeedUrls"))
+        .isFalse();
+    ChatRequest base = request(null);
+    ChatRequest withSeeds =
+        new ChatRequest(
+            base.query(),
+            base.recentContext(),
+            base.assistantAgentId(),
+            base.userId(),
+            base.tenantId(),
+            base.model(),
+            base.thinkingDepth(),
+            base.maxTurns(),
+            base.timeoutMs(),
+            base.screenContext(),
+            base.contextSummary(),
+            base.sessionId(),
+            base.attachments(),
+            base.memories(),
+            base.memoryEnabled(),
+            base.app(),
+            base.today(),
+            base.memoryMoreCount(),
+            base.sharedMemories(),
+            base.sharedMemoryMoreCount(),
+            base.currentSpace(),
+            true,
+            List.of("https://a.example"));
+    JsonNode json = mapper.readTree(mapper.writeValueAsString(withSeeds));
+    assertThat(json.get("webFetchSeedUrls").get(0).asString()).isEqualTo("https://a.example");
   }
 
   @Test

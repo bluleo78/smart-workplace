@@ -273,4 +273,11 @@ describe('allowWebSearch (WP-3187)', () => {
     expect(arg.agents?.[ROUTER_AGENT_NAME].tools).toContain('WebSearch');
     expect(JSON.stringify(arg.agents?.['issue-agent'])).not.toContain('WebSearch');
   });
+  // WP-3238: 가드가 확인한 주소 콜백이 SdkRunInput 에 그대로 실린다.
+  it('onWebUrl 은 SdkRunInput 에 그대로 전달된다', async () => {
+    vi.mocked(runSdkCollect).mockResolvedValue([]);
+    const onWebUrl = vi.fn();
+    await new ClaudeSdkRunner().collect(baseInput({ allowWebSearch: true, onWebUrl }));
+    expect(vi.mocked(runSdkCollect).mock.calls.at(-1)![0].onWebUrl).toBe(onWebUrl);
+  });
 });

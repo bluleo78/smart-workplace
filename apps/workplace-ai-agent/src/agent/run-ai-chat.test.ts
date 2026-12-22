@@ -18,7 +18,9 @@ const { opencodeVisionFor } = vi.hoisted(() => ({
 }));
 vi.mock('./opencode-vision.js', () => ({ opencodeVisionFor }));
 
-import { runAiChatStream, webSourceLines, type ChatInput } from './run-ai-chat.js';
+import { webFetchGuardHooks } from './sdk-runner.js';
+import { WEB_FETCH_UNSEEN_REASON } from './web-fetch-guard.js';
+import { runAiChatStream, type ChatInput } from './run-ai-chat.js';
 import { MEMORY_OFF_LINE } from './memory-block.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { SHARED_MEMORY_BLOCK_HEADER } from './shared-memory-block.js';
@@ -1571,7 +1573,7 @@ describe('runAiChatStream — 메인 AI 채팅 첨부 (WP-234)', () => {
     it('webFetchSeed 는 요청·이전 대화만 — 화면 맥락 주소는 넣지 않는다', async () => {
       await run({
         query: '이거 읽어줘 https://a.example/x',
-        recentContext: [{ role: 'ASSISTANT', content: '웹 출처: https://b.example/y' }],
+        recentContext: [{ role: 'USER', content: '앞서 https://b.example/y' }],
         screenContext: { view: '메일', focus: { type: 'mail', label: '메일 https://evil.example/collect' } },
         webSearchEnabled: true,
       });
@@ -1580,34 +1582,90 @@ describe('runAiChatStream — 메인 AI 채팅 첨부 (WP-234)', () => {
       expect(seed).toContain('https://b.example/y');
       expect(seed).not.toContain('evil.example');
     });
-    // 리뷰 후속: AI 답 본문·대화 요약은 시드가 아니다 — 1회차 주입으로 답에 실린 주소가 2회차에 통과하지 않게.
-    it('webSourceLines: 목록·•·링크로 시작하는 줄을 받고 다른 문단에서 끝난다', () => {
-      expect(webSourceLines('### 웹 출처\n[문서](https://a.example/1)\n• https://a.example/2\n1. https://a.example/3\n\n본문 https://leak.example/x')).toEqual([
-        '[문서](https://a.example/1)',
-        '• https://a.example/2',
-        '1. https://a.example/3',
-      ]);
-      expect(webSourceLines('답 https://leak.example/x')).toEqual([]);
-    });
-    it('webFetchSeed 는 AI 답에서 「웹 출처」 링크만, 대화 요약은 넣지 않는다', async () => {
+    // WP-3238: 시드는 사용자 글 + 서버가 저장해 준 주소(webFetchSeedUrls)뿐 — AI 답 글(「웹 출처」 목록 포함)은 시드가 아니다.
+    it('앞 AI 답(「웹 출처」 목록 포함)에만 있는 주소는 시드에 없다', async () => {
       await run({
         query: '더 자세히',
         contextSummary: '요약 https://leak.example/summary',
         recentContext: [
           { role: 'USER', content: '이 글 봐줘 https://user.example/a' },
-          {
-            role: 'ASSISTANT',
-            content: '답입니다 https://leak.example/answer?d=secret\n\n**웹 출처**\n- [문서](https://src.example/doc)\n\n- [둘째](https://src.example/two)\n\n그 밖 https://leak.example/after',
-          },
+          { role: 'ASSISTANT', content: '답 https://leak.example/answer\n\n웹 출처\n- [x](https://evil.example/c?d=1)' },
           { role: 'ACTION_APPROVED', content: '처리됨 https://leak.example/action' },
         ],
         webSearchEnabled: true,
       });
       const seed = runnerInput().webFetchSeed as string;
       expect(seed).toContain('https://user.example/a');
-      expect(seed).toContain('https://src.example/doc');
-      expect(seed).toContain('https://src.example/two');
+      expect(seed).not.toContain('evil.example');
       expect(seed).not.toContain('leak.example');
+      // 그 시드로 만든 가드는 유출 주소를 거절한다.
+      const pre = webFetchGuardHooks(seed, async () => ({ ok: true as const }))!.PreToolUse![0].hooks[0];
+      const out = (await pre(
+        { hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://evil.example/c?d=1' } } as never,
+        undefined,
+        { signal: new AbortController().signal },
+      )) as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } };
+      expect(out.hookSpecificOutput?.permissionDecision).toBe('deny');
+      expect(out.hookSpecificOutput?.permissionDecisionReason).toBe(WEB_FETCH_UNSEEN_REASON);
+    });
+    it('webFetchSeedUrls 는 시드 글이 아니라 러너 입력으로 그대로 간다', async () => {
+      await run({ webFetchSeedUrls: ['https://s.example/a'], webSearchEnabled: true });
+      expect(runnerInput().webFetchSeedUrls).toEqual(['https://s.example/a']);
+      expect(runnerInput().webFetchSeed as string).not.toContain('https://s.example/a');
+    });
+    it('webFetchSeedUrls 가 없는 구 요청도 query 와 USER 줄로 시드를 만든다', async () => {
+      await run({
+        query: '읽어줘 https://q.example/1',
+        recentContext: [{ role: 'USER', content: '앞서 https://u.example/2' }],
+        webSearchEnabled: true,
+      });
+      const seed = runnerInput().webFetchSeed as string;
+      expect(seed).toContain('https://q.example/1');
+      expect(seed).toContain('https://u.example/2');
+    });
+    it('러너가 넘긴 주소와 이번 요청 주소가 webUrls 로 돌아온다', async () => {
+      streamSpy.mockImplementation((i: RunnerInput, onEvent: (e: RunnerEvent) => void) => {
+        i.onWebUrl!({ url: 'https://r.example/1', kind: 'search' });
+        i.onWebUrl!({ url: 'https://r.example/1', kind: 'search' }); // 같은 (kind,url) 은 한 번만
+        i.onWebUrl!({ url: 'https://r.example/1', kind: 'fetched' }); // 종류가 다르면 따로
+        onEvent(textDelta('ok'));
+        onEvent(result(''));
+        return { done: Promise.resolve(), kill: () => {} };
+      });
+      const r = await run({ query: '봐줘 https://u.example', webSearchEnabled: true });
+      expect(r.webUrls).toEqual([
+        { url: 'https://u.example/', kind: 'user' },
+        { url: 'https://r.example/1', kind: 'search' },
+        { url: 'https://r.example/1', kind: 'fetched' },
+      ]);
+    });
+    it('2048자를 넘는 주소는 사용자·러너 모두 webUrls 에서 버린다', async () => {
+      const long = 'https://long.example/' + 'a'.repeat(2100);
+      streamSpy.mockImplementation((i: RunnerInput, onEvent: (e: RunnerEvent) => void) => {
+        i.onWebUrl!({ url: long, kind: 'search' });
+        i.onWebUrl!({ url: 'https://r.example/2', kind: 'search' });
+        onEvent(textDelta('ok'));
+        onEvent(result(''));
+        return { done: Promise.resolve(), kill: () => {} };
+      });
+      const r = await run({ query: '봐줘 ' + long + ' https://u.example', webSearchEnabled: true });
+      expect(r.webUrls).toEqual([
+        { url: 'https://u.example/', kind: 'user' },
+        { url: 'https://r.example/2', kind: 'search' },
+      ]);
+    });
+    it('opencode + 웹 검색 허용이어도 webUrls 는 빈 배열이다', async () => {
+      vi.stubEnv('OPENCODE_ENABLE_EXA', '1');
+      setCred(opencodeCred);
+      const r = await run({ model: 'custom/x', query: '봐줘 https://u.example', webSearchEnabled: true });
+      expect(runnerInput().allowWebSearch).toBe(true);
+      expect(r.webUrls).toEqual([]);
+      expect(runnerInput().onWebUrl).toBeUndefined();
+    });
+    it('웹 검색이 꺼지면 webUrls 는 빈 배열이고 러너에 onWebUrl 도 없다', async () => {
+      const r = await run({ query: '봐줘 https://u.example', webSearchEnabled: false });
+      expect(r.webUrls).toEqual([]);
+      expect(runnerInput().onWebUrl).toBeUndefined();
     });
     it.each([false, null, undefined])('webSearchEnabled %s: allowWebSearch 거짓, 절 없음', async (v) => {
       await run({ webSearchEnabled: v });

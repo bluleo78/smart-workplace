@@ -4,6 +4,14 @@
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
 
+// WP-3238: 가드가 확인한 주소의 종류 — user(사용자가 쓴 글)·search(검색 결과)·redirect(리다이렉트 목적지)·fetched(실제로 읽은 주소).
+// 다음 회차 WebFetch 허용 주소 시드를 AI 답 글이 아니라 이 주소들로만 만들기 위해 서버가 저장한다.
+export type WebUrlKind = 'user' | 'search' | 'redirect' | 'fetched';
+export type WebUrl = { url: string; kind: WebUrlKind };
+// WP-3238: 웹 주소 한 개의 최대 길이. routes/home.ts 의 webFetchSeedUrls 검증 상한과 같은 값을 쓴다 — 이보다 긴 주소를 저장해 두면
+// 다음 요청이 400(invalid_payload)으로 거절돼 세션이 계속 실패하므로, 모을 때부터 버린다. API(HomeMessageRepository)도 같은 상한으로 읽기를 막는다.
+export const WEB_URL_MAX_LENGTH = 2048;
+
 /** 훅이 모델에 돌려주는 거절 사유 문구. */
 export const WEB_FETCH_BLOCKED_REASON = '사내 주소는 읽을 수 없습니다';
 

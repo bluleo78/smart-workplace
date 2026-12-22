@@ -14,6 +14,8 @@ import {
   WEB_FETCH_BLOCKED_REASON,
   WEB_FETCH_PORT_REASON,
   WEB_FETCH_UNSEEN_REASON,
+  type WebUrl,
+  type WebUrlKind,
 } from './web-fetch-guard.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { safeWorkspaceId } from './anthropic-key.js';
@@ -38,6 +40,10 @@ export interface SdkRunInput {
   // WP-3187: WebFetch 가 읽어도 되는 주소의 시드 글 — 사용자가 쓴 글(요청·이전 대화)만. 화면 맥락·메모리·첨부처럼 남이 쓴 글이 섞인
   // 사용자 메시지 전체를 쓰면 그 안의 공격자 주소도 「사용자가 준 주소」가 된다. 없으면 검색 결과 주소만 읽을 수 있다.
   webFetchSeed?: string;
+  // WP-3238: 서버가 저장해 보낸 웹 주소 — 시드 글을 거치지 않고 가드의 허용 집합에 바로 넣는다.
+  webFetchSeedUrls?: string[];
+  // WP-3238: 가드가 확인한 주소(검색 결과·리다이렉트 목적지·읽은 주소)를 종류와 함께 받는 콜백 — 서버가 저장해 다음 회차 시드로 쓴다.
+  onWebUrl?: (u: WebUrl) => void;
   cwd?: string; // 기본 os.tmpdir() — CLAUDE.md 자동로드 회피 + 설정 격리
   // 인-프로세스 MCP 서버 주입(슬라이스 3). 미지정 시 미주입 — 슬라이스 1·2(도구 미사용) 동작 불변.
   mcpServers?: Record<string, McpServerConfig>;
@@ -52,15 +58,22 @@ export interface SdkRunInput {
 // WP-3187: WebFetch 훅 — 두 가지를 막는다.
 // ① 사내 주소: 모델이 적은 URL 이 사설 IP·메타데이터·Works 자신이면 거절한다.
 // ② 이 실행에서 나오지 않은 주소: 프롬프트 주입(검색 결과·페이지 글)으로 업무 자료를 공개 URL 쿼리에 실어 내보내는 것을 막는다.
-//    사용자가 쓴 글(seedText — 요청·이전 대화의 사용자 줄·앞 답의 「웹 출처」 링크)과 WebSearch 결과 주소(results 의 url 필드만 —
+//    시드(seedText — 요청·이전 대화의 사용자 줄, seedUrls — 서버가 저장해 보낸 주소. AI 답 글은 넣지 않는다)와 WebSearch 결과 주소(results 의 url 필드만 —
 //    스니펫 글 속 주소는 아니다)만 실행별 Set 에 모아 그 주소만 읽게 한다. WebFetch 결과는 페이지 글(공격자가 쓸 수 있다)이라 모으지 않고,
 //    정확한 리다이렉트 안내(3xx·원래 주소 일치)일 때만 그 목적지 주소 하나를 모은다 — 다른 호스트로 옮긴 페이지를 이어서 읽게
 //    (사내 주소 판정은 그대로 받는다). 리뷰 후속: 문자열 통째 긁기는 페이지·스니펫 글로 우회됐다.
 // Claude 는 permissionMode 가 bypassPermissions 라 canUseTool 이 불리지 않으므로 훅으로 막는다.
 // 로그에는 호스트만 남기고 전체 URL(쿼리·사용자 정보 포함 가능)은 남기지 않는다.
-export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetchUrl = checkWebFetchUrl): Options['hooks'] {
+export function webFetchGuardHooks(
+  seedText: string,
+  check: typeof checkWebFetchUrl = checkWebFetchUrl,
+  onUrl?: (u: WebUrl) => void,
+  seedUrls?: string[],
+): Options['hooks'] {
   // 실행마다 새로 만든다 — 다른 실행·대화에서 본 주소를 이어 쓰지 않는다.
   const seen = new Set<string>(extractUrls(seedText));
+  // WP-3238: 저장된 주소는 글로 이었다 다시 뽑지 않고 바로 넣는다 — extractUrls 가 끝 문장부호(`https://e.com/v1.`)를 잘라 다음 회차에 거절되던 것을 막는다.
+  for (const u of seedUrls ?? []) seen.add(normalizeUrl(u) ?? u);
   const deny = (reason: string) => ({
     hookSpecificOutput: {
       hookEventName: 'PreToolUse' as const,
@@ -78,9 +91,20 @@ export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetch
   // 도구 결과에서 extract 가 고른 주소만 Set 에 더한다 — WebSearch 는 검색 결과 주소 필드만, WebFetch 는 리다이렉트 목적지 하나만
   // (일반 페이지 글의 링크는 공격자가 고를 수 있다).
   type PostInput = { tool_response?: unknown; tool_input?: { url?: unknown } };
-  const collect = (extract: (i: PostInput) => (string | null)[]) => async (input: unknown) => {
-    for (const u of extract(input as PostInput)) if (u) seen.add(u);
+  // WP-3238: 모은 주소는 종류와 함께 onUrl 로도 내보낸다. fetched 는 PreToolUse 를 통과해 실제로 끝난 WebFetch(PostToolUse)의 요청 주소뿐이다
+  // — 거절된 호출은 PostToolUse 가 오지 않으므로 실리지 않는다. 주소는 정규화한 형태(실패하면 원문).
+  const collect = (extract: (i: PostInput) => [WebUrlKind, string | null][]) => async (input: unknown) => {
+    for (const [kind, u] of extract(input as PostInput)) {
+      if (!u) continue;
+      seen.add(u);
+      onUrl?.({ url: u, kind });
+    }
     return {};
+  };
+  // fetched 도 search·redirect 와 같이 정규화해 내보낸다 — 공백 등이 낀 원문이 다음 시드의 extractUrls 에서 끊기지 않게. 정규화 실패 시 원문.
+  const fetchedUrl = (i: PostInput): string | null => {
+    const u = i.tool_input?.url;
+    return typeof u === 'string' ? (normalizeUrl(u) ?? u) : null;
   };
   return {
     PreToolUse: [
@@ -114,8 +138,13 @@ export function webFetchGuardHooks(seedText: string, check: typeof checkWebFetch
       },
     ],
     PostToolUse: [
-      { matcher: 'WebSearch', timeout: 10, hooks: [collect((i) => searchResultUrls(i.tool_response))] },
-      { matcher: 'WebFetch', timeout: 10, hooks: [collect((i) => [redirectTargetUrl(i.tool_response, i.tool_input?.url)])] },
+      { matcher: 'WebSearch', timeout: 10, hooks: [collect((i) => searchResultUrls(i.tool_response).map((u): [WebUrlKind, string | null] => ['search', u]))] },
+      {
+        matcher: 'WebFetch',
+        timeout: 10,
+        // 한 훅에서 읽은 주소(fetched)와 리다이렉트 목적지(redirect)를 함께 처리한다.
+        hooks: [collect((i) => [['redirect', redirectTargetUrl(i.tool_response, i.tool_input?.url)], ['fetched', fetchedUrl(i)]])],
+      },
     ],
   };
 }
@@ -166,7 +195,7 @@ export function buildSdkOptions(i: SdkRunInput): Options {
     env,
   };
   // WP-3187: 웹 검색이 열린 실행에만 WebFetch 훅(사내 주소 + 이 실행에서 나온 주소만). 시드는 이번 사용자 메시지.
-  if (i.allowWebSearch) options.hooks = webFetchGuardHooks(i.webFetchSeed ?? '');
+  if (i.allowWebSearch) options.hooks = webFetchGuardHooks(i.webFetchSeed ?? '', checkWebFetchUrl, i.onWebUrl, i.webFetchSeedUrls);
   // 인-프로세스 MCP 서버(슬라이스 3) — 지정된 경우에만 주입.
   if (i.mcpServers) options.mcpServers = i.mcpServers;
   // 코드정의 서브에이전트(슬라이스 4) — 지정된 경우에만 주입.

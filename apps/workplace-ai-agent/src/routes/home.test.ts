@@ -172,6 +172,14 @@ describe('chatSchema', () => {
     expect(chatSchema.parse(validBody({ thinkingDepth: 'NORMAL' })).thinkingDepth).toBe('DEFAULT');
   });
 
+  it('WP-3238: webFetchSeedUrls 는 받되 501개·2049자는 거절한다', () => {
+    expect(chatSchema.parse(validBody({ webFetchSeedUrls: ['https://a.example'] })).webFetchSeedUrls).toEqual(['https://a.example']);
+    expect(chatSchema.safeParse(validBody()).success).toBe(true);
+    expect(chatSchema.safeParse(validBody({ webFetchSeedUrls: Array(500).fill('https://a.example') })).success).toBe(true);
+    expect(chatSchema.safeParse(validBody({ webFetchSeedUrls: Array(501).fill('https://a.example') })).success).toBe(false);
+    expect(chatSchema.safeParse(validBody({ webFetchSeedUrls: ['x'.repeat(2049)] })).success).toBe(false);
+  });
+
   it('WP-3175: webSearchEnabled 는 boolean·null·생략만 받는다', () => {
     expect(chatSchema.parse(validBody({ webSearchEnabled: false })).webSearchEnabled).toBe(false);
     expect(chatSchema.safeParse(validBody({ webSearchEnabled: null })).success).toBe(true);
@@ -267,23 +275,38 @@ describe('POST /ai/chat', () => {
   });
 
   it('WP-379: app 을 runAiChatStream 입력으로 전달', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     await request(buildApp()).post('/ai/chat').send(validBody({ app: 'ISSUE' }));
     expect(vi.mocked(runAiChatStream).mock.calls[0][0]).toEqual(expect.objectContaining({ app: 'ISSUE' }));
   });
 
   // WP-3175: 웹 검색 사용 값을 받아 실행 입력으로 넘기기만 한다(도구·프롬프트 반영은 WP-3187).
   it('WP-3175: webSearchEnabled(true)를 runAiChatStream 입력으로 전달', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     await request(buildApp()).post('/ai/chat').send(validBody({ webSearchEnabled: true }));
     expect(vi.mocked(runAiChatStream).mock.calls[0][0]).toEqual(expect.objectContaining({ webSearchEnabled: true }));
   });
 
   it('WP-3175: webSearchEnabled 를 생략하면 입력에 값이 없다(구 API 호환)', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.status).toBe(200);
     expect(vi.mocked(runAiChatStream).mock.calls[0][0].webSearchEnabled ?? null).toBeNull();
+  });
+
+  it('WP-3238: webFetchSeedUrls 를 runAiChatStream 입력으로 전달', async () => {
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
+    await request(buildApp()).post('/ai/chat').send(validBody({ webFetchSeedUrls: ['https://s.example/a'] }));
+    expect(vi.mocked(runAiChatStream).mock.calls[0][0]).toEqual(expect.objectContaining({ webFetchSeedUrls: ['https://s.example/a'] }));
+  });
+
+  it('WP-3238: done 이벤트에 webUrls 가 실린다', async () => {
+    vi.mocked(runAiChatStream).mockResolvedValue({
+      fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null,
+      webUrls: [{ url: 'https://a.example', kind: 'search' }],
+    });
+    const res = await request(buildApp()).post('/ai/chat').send(validBody());
+    expect(res.text).toContain('"webUrls":[{"url":"https://a.example","kind":"search"}]');
   });
 
   it('WP-379: 고침 결과의 scope·previousScope 를 memory 필드에 싣는다(공통 = null)', async () => {
@@ -299,7 +322,7 @@ describe('POST /ai/chat', () => {
     };
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _t, _s, _p, onTool) => {
       onTool?.({ seq: 1, event: 'tool_result', toolName: 'update_memory', isError: false, result: JSON.stringify(updated) });
-      return { fullText: '고쳤어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '고쳤어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     const tools = [...res.text.matchAll(/event: tool\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
@@ -311,7 +334,7 @@ describe('POST /ai/chat', () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _t, _s, _p, onTool) => {
       onTool?.({ seq: 1, event: 'tool_result', toolName: 'mcp__workplace__remember_shared_memory', isError: false, result: JSON.stringify(shared) });
       onTool?.({ seq: 2, event: 'tool_result', toolName: 'remember_shared_memory', isError: false, result: '지금은 공용 메모리에 저장하지 못했어요 …' });
-      return { fullText: '기억했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '기억했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     const tools = [...res.text.matchAll(/event: tool\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
@@ -320,7 +343,7 @@ describe('POST /ai/chat', () => {
   });
 
   it('WP-55: memories·memoryEnabled 를 runAiChatStream 입력으로 전달', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     const memories = [{ id: 12, kind: 'PREFERENCE', content: '짧은 목록으로 보여 준다' }];
     await request(buildApp()).post('/ai/chat').send(validBody({ memories, memoryEnabled: true }));
     expect(runAiChatStream).toHaveBeenCalledWith(
@@ -336,7 +359,7 @@ describe('POST /ai/chat', () => {
 
   // CR10: 모양이 틀린 메모리 항목을 버리면 개수만 WARN 으로 남긴다 — 내용(사용자 메모리)은 로그에 싣지 않는다.
   it('WP-55: 버린 메모리 항목 수를 WARN 으로 남기고 내용은 싣지 않는다', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     const ok = { id: 12, kind: 'PREFERENCE', content: '짧은 목록으로 보여 준다' };
     const bad = [{ id: 1, kind: 'GOAL', content: '비밀스러운 내용' }, 'x'];
     await request(buildApp()).post('/ai/chat').send(validBody({ memories: [ok, ...bad], memoryEnabled: true }));
@@ -348,7 +371,7 @@ describe('POST /ai/chat', () => {
   });
 
   it('WP-55: 버린 메모리 항목이 없으면 WARN 을 남기지 않는다', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     await request(buildApp()).post('/ai/chat').send(validBody({ memories: [{ id: 12, kind: 'PREFERENCE', content: 'a' }] }));
     await request(buildApp()).post('/ai/chat').send(validBody());
     expect(logMock.warn.mock.calls.filter((c) => c[1] === 'memories_dropped')).toHaveLength(0);
@@ -367,7 +390,7 @@ describe('POST /ai/chat', () => {
     };
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _t, _s, _p, onTool) => {
       onTool?.({ seq: 1, event: 'tool_result', toolName: 'update_memory', isError: false, result: JSON.stringify(updated) });
-      return { fullText: '고쳤어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '고쳤어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     const tools = [...res.text.matchAll(/event: tool\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
@@ -385,7 +408,7 @@ describe('POST /ai/chat', () => {
       onTool?.({ seq: 3, event: 'tool_result', toolName: 'update_memory', isError: true, result: 'API 오류 409: 메모리가 가득 찼어요' });
       onTool?.({ seq: 4, event: 'tool_result', toolName: 'list_issues', isError: false, result: JSON.stringify(saved) });
       onTool?.({ seq: 5, event: 'tool_result', toolName: 'update_memory', isError: false, result: '{깨짐' });
-      return { fullText: '기억할게요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '기억할게요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     const tools = [...res.text.matchAll(/event: tool\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
@@ -402,7 +425,7 @@ describe('POST /ai/chat', () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, onText) => {
       onText('안');
       onText('녕');
-      return { fullText: '안녕', widgets: null, pendingActions: [], source: 'router_prose', usage: { inputTokens: 100, outputTokens: 20 } };
+      return { fullText: '안녕', widgets: null, pendingActions: [], source: 'router_prose', usage: { inputTokens: 100, outputTokens: 20 }, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.status).toBe(200);
@@ -441,14 +464,14 @@ describe('POST /ai/chat', () => {
   });
 
   it('done 이벤트에 답 출처 source 를 싣는다 (WP-139)', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'subagent', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'subagent', usage: null, webUrls: [] });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.text).toContain('"source":"subagent"');
   });
 
   // WP-234: 첨부 필드가 러너 입력까지 전달된다(plain z.object 는 미정의 키를 버리므로 스키마 명시 필요).
   it('sessionId·attachments 를 runAiChatStream 입력으로 전달', async () => {
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: 'ok', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] });
     const sid = '3f1c2a4e-8b7d-4c1e-9f2a-6d5b4c3a2e1f';
     const attachment = {
       fileId: 8, messageId: 3, originalName: 'a.pdf', mimeType: 'application/pdf', sizeBytes: 10, current: true,
@@ -477,7 +500,7 @@ describe('POST /ai/chat', () => {
 
   it('pendingActions 가 있으면 event: pending_action 을 done 앞에 배열로 발행', async () => {
     // #351: propose 도구가 사이드카에 제안을 쓴 경우 — 라우트가 done 앞에 pending_action(배열) 발행.
-    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: '제안했어요', widgets: null, pendingActions: [{ actionType: 'calendar.create_event', summary: 's', params: {} }], source: 'fallback', usage: null });
+    vi.mocked(runAiChatStream).mockResolvedValue({ fullText: '제안했어요', widgets: null, pendingActions: [{ actionType: 'calendar.create_event', summary: 's', params: {} }], source: 'fallback', usage: null, webUrls: [] });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.text).toContain('event: pending_action');
     expect(res.text).toContain('"actionType":"calendar.create_event"');
@@ -490,7 +513,7 @@ describe('POST /ai/chat', () => {
     // 라우트가 5번째 인자로 onProgress 콜백을 전달하고 event: progress 로 직렬화하는지 검증.
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _onText, _signal, onProgress) => {
       onProgress?.('이슈 전문가에게 위임 중');
-      return { fullText: '처리했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '처리했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.status).toBe(200);
@@ -513,7 +536,7 @@ describe('POST /ai/chat', () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, _onText, _sig, _onProg, _onTool, onDelta) => {
       onDelta?.('오늘 일정은 ');
       onDelta?.('2건입니다.');
-      return { fullText: '오늘 일정은 2건입니다.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '오늘 일정은 2건입니다.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.status).toBe(200);
@@ -528,7 +551,7 @@ describe('POST /ai/chat', () => {
   it('위임 답은 최종 delta 1건으로 발행', async () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_i, _d, onText) => {
       onText('연락처 3건을 정리했어요.');
-      return { fullText: '연락처 3건을 정리했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '연락처 3건을 정리했어요.', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     const res = await request(buildApp()).post('/ai/chat').send(validBody());
     expect(res.status).toBe(200);
@@ -630,7 +653,7 @@ describe('/ai/chat 로그', () => {
   it('요청 시작 시 start 로그를 requestId·query 와 함께 발행한다', async () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_input, _deps, onText) => {
       onText('답변');
-      return { fullText: '답변', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '답변', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     await request(buildApp()).post('/ai/chat').send(validBody({ query: '내 현황' }));
     const startCall = logMock.info.mock.calls.find((c) => c[1] === 'start');
@@ -642,7 +665,7 @@ describe('/ai/chat 로그', () => {
   it('동일 requestId 가 start 와 done 에 함께 찍힌다', async () => {
     vi.mocked(runAiChatStream).mockImplementation(async (_input, _deps, onText) => {
       onText('답변');
-      return { fullText: '답변', widgets: null, pendingActions: [], source: 'router_prose', usage: null };
+      return { fullText: '답변', widgets: null, pendingActions: [], source: 'router_prose', usage: null, webUrls: [] };
     });
     await request(buildApp()).post('/ai/chat').send(validBody());
     const start = logMock.info.mock.calls.find((c) => c[1] === 'start');
