@@ -659,6 +659,13 @@ describe('webFetchGuardHooks 도구 줄(WP-3188)', () => {
       { seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: false },
     ]);
   });
+  // 리뷰 후속: 단계 줄은 tool_calls 저장·SSE 로 나가므로 userinfo·쿼리(토큰이 실릴 수 있다)를 뗀 주소만 싣는다.
+  it('WebFetch 시작 줄 args 의 주소는 userinfo·쿼리·조각을 뗀다', async () => {
+    const raw = 'https://user:pw@a.example/p?token=secret#s';
+    const { lines, pre } = setup(raw + ' 읽어줘');
+    await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u9', tool_input: { url: raw } } as never, 'u9', sig);
+    expect(lines).toEqual([{ seq: 101, event: 'tool_use_start', toolName: 'WebFetch', args: { url: 'https://a.example/p' } }]);
+  });
   it('거절된 WebFetch 는 줄을 내지 않는다(결과 줄이 없어 단계가 멈춰 보이지 않게)', async () => {
     const { lines, pre } = setup('아무 글');
     await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u3', tool_input: { url: 'https://evil.example/' } } as never, 'u3', sig);

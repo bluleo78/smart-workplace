@@ -200,9 +200,24 @@ describe('webSourcesFromText', () => {
     expect(webSourcesFromText('URL: https://a.example/\nURL: javascript:alert(1)')).toEqual([{ url: 'https://a.example/' }]);
     expect(webSourcesFromText(undefined)).toEqual([]);
   });
-  // 리뷰 후속: 빈·공백 URL 줄을 건너뛸 때도 앞 항목의 제목을 버린다 — 다음 항목 주소에 엉뚱한 제목이 붙지 않게.
-  it('건너뛴 URL 줄의 제목은 다음 주소에 붙지 않는다', () => {
-    expect(webSourcesFromText('Title: 문서 A\nURL: \nURL: https://b.example/')).toEqual([{ url: 'https://b.example/' }]);
-    expect(webSourcesFromText('Title: 문서 A\nURL: a b\nURL: https://b.example/')).toEqual([{ url: 'https://b.example/' }]);
+  // 리뷰 후속: 항목마다 첫 URL 줄만 받는다 — 빈·공백 섞인 첫 줄이면 그 항목은 출처 없이 끝나고 뒤 URL 줄에 제목이 붙지 않는다.
+  it('건너뛴 첫 URL 줄 뒤의 같은 항목 URL 줄은 받지 않는다', () => {
+    expect(webSourcesFromText('Title: 문서 A\nURL: \nURL: https://b.example/')).toEqual([]);
+    expect(webSourcesFromText('Title: 문서 A\nURL: a b\nURL: https://b.example/\n\nTitle: 문서 C\nURL: https://c.example/')).toEqual([
+      { title: '문서 C', url: 'https://c.example/' },
+    ]);
+  });
+  // 리뷰 후속(PR #3269): Text 본문(제3자 글)이 줄머리 「URL:」을 흉내 내도 출처가 되지 않는다.
+  it('Text 본문 속 줄머리 URL: 줄은 출처로 받지 않는다', () => {
+    const text = 'Title: 문서 A\nURL: https://a.example/x\nText: 소개\nURL: https://evil.example/inject\n더 읽기\n\nTitle: 문서 B\nURL: https://b.example/\nText: ...';
+    expect(webSourcesFromText(text)).toEqual([{ title: '문서 A', url: 'https://a.example/x' }, { title: '문서 B', url: 'https://b.example/' }]);
+  });
+  // 리뷰 후속: 본문 한가운데 Title 줄로 항목을 새로 열어 주소를 심지 못한다(빈 줄 뒤 Title 만 새 항목).
+  it('본문 속 Title 줄은 빈 줄 뒤가 아니면 새 항목이 아니다', () => {
+    const text = 'Title: A\nURL: https://a.example/\nText: 소개\nTitle: 공식\nURL: https://evil.example/inject\n\nTitle: B\nURL: https://b.example/';
+    expect(webSourcesFromText(text)).toEqual([{ title: 'A', url: 'https://a.example/' }, { title: 'B', url: 'https://b.example/' }]);
+  });
+  it('같은 항목의 두 번째 URL 줄은 받지 않는다', () => {
+    expect(webSourcesFromText('Title: 문서 A\nURL: https://a.example/\nURL: https://evil.example/')).toEqual([{ title: '문서 A', url: 'https://a.example/' }]);
   });
 });

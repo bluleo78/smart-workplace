@@ -7,6 +7,7 @@ import { log } from '../logger.js';
 import { computeToolPolicy } from './tool-allowlist.js';
 import {
   checkWebFetchUrl,
+  displayFetchUrl,
   extractUrls,
   normalizeUrl,
   redirectTargetUrl,
@@ -159,7 +160,8 @@ export function webToolHooks(
     if (!id) return;
     const seq = toolLog.nextSeq();
     pending.set(id, { seq, name });
-    const args = name === 'WebSearch' ? { query: input.tool_input?.query } : { url: input.tool_input?.url };
+    // WebFetch 주소는 userinfo·쿼리를 뗀 꼴만 싣는다 — 단계 줄은 저장·SSE 로 나가 토큰이 남으면 안 된다(리뷰 후속).
+    const args = name === 'WebSearch' ? { query: input.tool_input?.query } : { url: displayFetchUrl(input.tool_input?.url) };
     toolLog.onTool({ seq, event: 'tool_use_start', toolName: name, args });
   };
   const resultLine = (input: HookInput, name: WebToolName, failed: boolean, toolUseID?: string, sources: WebSource[] = []) => {

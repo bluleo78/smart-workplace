@@ -128,28 +128,69 @@ export function searchResultSources(response: unknown): WebSource[] {
   return searchResults(response).sources;
 }
 
+/** idx 의 줄 바로 앞 줄이 빈 줄(공백만)인지 — 앞 글을 잘라 복사하지 않고 뒤로 몇 글자만 본다. */
+function afterBlankLine(text: string, idx: number): boolean {
+  let i = idx - 1;
+  if (i < 0 || text[i] !== '\n') return false;
+  i -= 1;
+  while (i >= 0 && (text[i] === ' ' || text[i] === '\t')) i -= 1;
+  return i < 0 || text[i] === '\n';
+}
+
 /**
- * opencode websearch 의 결과 글에서 출처를 만든다(WP-3188) — 항목마다 「Title: …」「URL: …」 줄이 있는 형식이다.
- * 본문(Text:) 속 주소는 제3자 글이라 모으지 않고 「URL:」 줄만 본다. 제목은 같은 항목(앞선 Title 줄)에서 얻는다. 한도(10개)에 닿으면 멈춘다.
+ * opencode websearch 의 결과 글에서 출처를 만든다(WP-3188) — 항목마다 「Title: …」「URL: …」「Text: …」 줄이 이어지는 형식이다.
+ * 항목 단위로 읽는다(리뷰 후속): Title 줄이 새 항목을 열고, 그 항목에서는 Text: 가 시작되기 전의 첫 URL 줄만 받는다.
+ * Text 본문은 제3자 글이라 줄머리 「URL:」을 흉내 내도 출처로 받지 않는다 — 같은 항목의 두 번째 URL 줄도 버린다.
+ * 본문 안의 Title 줄은 빈 줄 바로 뒤일 때만 새 항목으로 본다(항목 사이는 빈 줄) — 글 형식만으로는 본문과 항목 경계를 완전히 가를 수 없어 남는 위험이다.
+ * 첫 URL 줄이 빈·공백 섞인 주소면 그 항목은 출처 없이 끝난다(다음 URL 줄에 제목이 붙지 않게). 한도(10개)에 닿으면 멈춘다.
  */
 export function webSourcesFromText(text: unknown): WebSource[] {
   const out: WebSource[] = [];
   if (typeof text !== 'string') return out;
+  // 지금 항목의 상태 — 첫 Title 앞(제목 없는 첫 항목)도 URL 한 줄은 받는다.
   let title: string | undefined;
-  for (const m of text.matchAll(/^(Title|URL):[ \t]*(.*)$/gm)) {
+  let urlTaken = false;
+  let inText = false;
+  for (const m of text.matchAll(/^(Title|URL|Text):[ \t]*(.*)$/gm)) {
     if (m[1] === 'Title') {
+      // 본문 안에서는 빈 줄 바로 뒤 Title 줄만 새 항목으로 본다 — 본문 한가운데 「Title:」 줄로 항목을 새로 열어 주소를 심지 못하게.
+      if (inText && !afterBlankLine(text, m.index!)) continue;
       title = m[2];
+      urlTaken = false;
+      inText = false;
       continue;
     }
-    // URL 줄을 보면 먼저 제목을 비운다 — 건너뛰는 줄(빈·공백 섞인 주소)이어도 그 항목의 제목이 다음 항목 주소에 붙지 않게.
-    const itemTitle = title;
-    title = undefined;
+    if (m[1] === 'Text') {
+      inText = true;
+      urlTaken = true; // 본문이 시작되면 이 항목은 URL 을 더 받지 않는다.
+      continue;
+    }
+    if (urlTaken) continue; // 본문 속 줄·같은 항목의 두 번째 URL 줄은 출처가 아니다.
+    urlTaken = true;
     const url = m[2]!.trimEnd();
     if (url === '' || /\s/.test(url)) continue; // 주소 하나만 있는 줄만 받는다.
-    pushSource(out, url, itemTitle);
+    pushSource(out, url, title);
     if (out.length >= WEB_SOURCE_MAX) break;
   }
   return out;
+}
+
+/**
+ * 단계 줄(args)에 실을 WebFetch 주소 — userinfo·쿼리·조각을 떼어 낸다(WP-3188 리뷰 후속).
+ * 단계 줄은 home_message.tool_calls 에 저장되고 SSE 로도 나가므로 토큰·자격 증명이 실릴 수 있는 부분을 남기지 않는다. URL 이 아니면 undefined.
+ */
+export function displayFetchUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  try {
+    const url = new URL(raw);
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.href;
+  } catch {
+    return undefined;
+  }
 }
 
 // WebFetch 리다이렉트 안내의 줄 — Claude Code 가 다른 호스트로 옮긴 페이지를 따라가지 않고 돌려주는 글이다.
