@@ -1,6 +1,6 @@
 #!/bin/sh
 # 칸 폴더를 Claude Code 의 「신뢰한 폴더」로 ~/.claude.json 에 미리 적는다 — 사용: gw-claude-trust <폴더> [<폴더>…]
-# 왜: 부팅 뒤에 띄우는 칸(agent-project)은 처음 보는 폴더라 Claude Code 가 신뢰 대화상자를 띄워 멈춘다. Claude Code 2.1.330 은
+# 왜: 부팅 뒤에 띄우는 칸(agent-project)은 처음 보는 폴더라 Claude Code 가 신뢰 대화상자를 띄워 멈춘다. Claude Code 2.1.330 은(2.1.355 실측에서도 같다)
 # 신뢰를 저장소 루트 기준으로 보므로 AI 폴더(~/<AI>)를 신뢰해 둬도 그 아래 repos/<키> 에는 미치지 않아 칸 폴더를 직접 적어야 한다.
 # 같은 파일을 Claude Code 자신과 여러 칸이 동시에 고치므로 proper-lockfile 과 같은 방식(<파일>.lock 폴더를 mkdir 로 잡음)으로 잠그고,
 # 읽기-고치기-쓰기를 잠금 안에서 한다. 잠금 폴더는 10초 넘게 안 바뀌면 오래된 것으로 보고 넘겨받는다.
