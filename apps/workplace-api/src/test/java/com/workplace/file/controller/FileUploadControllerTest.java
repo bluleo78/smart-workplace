@@ -55,16 +55,16 @@ class FileUploadControllerTest extends WebMvcSliceTestBase {
   void setUp() {
     when(jwtTokenProvider.validateAccessToken("test-token")).thenReturn(true);
     when(jwtTokenProvider.getUserIdFromToken("test-token")).thenReturn(1L);
-    when(permissionService.getUserPermissions(1L)).thenReturn(Set.of("ai:write"));
+    when(permissionService.getUserPermissions(1L)).thenReturn(Set.of());
   }
 
   private FileUploadResponse sampleResponse() {
     return new FileUploadResponse(1L, "test.csv", "text/csv", 1024L, "DATA", Instant.now());
   }
 
-  /** POST /files — 파일 업로드 성공 시 200 반환 */
+  /** POST /files — 권한이 하나도 없어도 인증만 되면 200 (WP-3241: 권한 어노테이션 없이 인증만) */
   @Test
-  void uploadFiles_withPermission_returnsOk() throws Exception {
+  void uploadFiles_withoutPermission_returnsOk() throws Exception {
     MockMultipartFile file =
         new MockMultipartFile("files", "test.csv", "text/csv", "col1,col2\n1,2".getBytes());
 
@@ -85,9 +85,9 @@ class FileUploadControllerTest extends WebMvcSliceTestBase {
     mockMvc.perform(multipart("/api/v1/files").file(file)).andExpect(status().isUnauthorized());
   }
 
-  /** GET /files/{id} — 파일 정보 조회 성공 */
+  /** GET /files/{id} — 권한이 없어도 인증만 되면 조회 성공 (WP-3241) */
   @Test
-  void getFileInfo_withPermission_returnsOk() throws Exception {
+  void getFileInfo_withoutPermission_returnsOk() throws Exception {
     when(fileUploadService.getFileInfo(anyLong(), anyLong())).thenReturn(sampleResponse());
 
     mockMvc
