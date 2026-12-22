@@ -88,6 +88,37 @@ function idsFailUntilToggle({
   return { handlers, counts }
 }
 
+/**
+ * 넣기·빼기를 기억하는 서버 — 목록·id 응답이 상태를 따라가고 calls 에 호출 순서를 남긴다(되돌리기 확인용, WP-3139).
+ */
+function statefulStarServer(ids: number[]) {
+  const starred = new Set(ids)
+  const calls: string[] = []
+  const handlers = [
+    http.get('/api/v1/wiki/starred', () => HttpResponse.json({ items: ids.filter((id) => starred.has(id)).map((id) => item(id)), nextCursor: null })),
+    http.get('/api/v1/wiki/starred/ids', () => HttpResponse.json({ pageIds: [...starred] })),
+    http.put('/api/v1/wiki/pages/:id/star', ({ params }) => {
+      calls.push(`PUT ${params.id}`)
+      starred.add(Number(params.id))
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.delete('/api/v1/wiki/pages/:id/star', ({ params }) => {
+      calls.push(`DELETE ${params.id}`)
+      starred.delete(Number(params.id))
+      return new HttpResponse(null, { status: 204 })
+    }),
+    wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]), // 비면 빈 상태가 공간 목록을 받는다(WP-3097).
+  ]
+  return { handlers, calls }
+}
+
+/** 그 행의 채워진 별을 눌러 빼고, 행이 사라질 때까지 기다린다. */
+async function unstarRow(user: ReturnType<typeof renderScreen>['user'], id: number) {
+  const row = await screen.findByTestId(`wiki-starred-row-${id}`)
+  await user.click(await within(row).findByRole('button', { name: '즐겨찾기 빼기' }))
+  await waitFor(() => expect(screen.queryByTestId(`wiki-starred-row-${id}`)).not.toBeInTheDocument())
+}
+
 describe('노트 즐겨찾기 화면', () => {
   test('listsStarredNewestFirst — 응답 순서대로 제목·경로, 제목 링크는 페이지 주소', async () => {
     renderScreen(<WikiStarredView />, {
@@ -207,6 +238,33 @@ describe('노트 즐겨찾기 화면', () => {
     expect(screen.getByTestId('wiki-starred-row-2')).toBeInTheDocument()
     release()
   })
+
+  // WP-3139: 누른 행이 목록에서 사라진 뒤에도 토스트가 뜨고 되돌릴 수 있어야 한다.
+  test('unstarToastUndoes — 행이 사라진 뒤 「되돌리기」를 누르면 다시 담긴다', async () => {
+    const { handlers, calls } = statefulStarServer([1, 2])
+    const { user } = renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers })
+    await unstarRow(user, 1)
+    expect(await screen.findByText('즐겨찾기 뺌')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '되돌리기' }))
+    expect(await screen.findByTestId('wiki-starred-row-1')).toBeInTheDocument()
+    await waitFor(() => expect(calls).toEqual(['DELETE 1', 'PUT 1']))
+    await waitFor(() => expect(screen.queryByText('즐겨찾기 뺌')).not.toBeInTheDocument())
+  })
+
+  test('eachToastUndoesItsOwnPage — 두 페이지를 연달아 빼면 각자 되돌린다', async () => {
+    const { handlers, calls } = statefulStarServer([1, 2])
+    const { user } = renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers })
+    await unstarRow(user, 1)
+    // 토스트의 DOM 순서에 기대지 않게, 둘째를 빼기 전에 첫 페이지의 단추를 잡아 둔다.
+    const undoFirst = await screen.findByRole('button', { name: '되돌리기' })
+    await unstarRow(user, 2)
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '되돌리기' })).toHaveLength(2))
+    await user.click(undoFirst)
+    expect(await screen.findByTestId('wiki-starred-row-1')).toBeInTheDocument()
+    await waitFor(() => expect(calls).toEqual(['DELETE 1', 'DELETE 2', 'PUT 1']))
+    expect(screen.queryByTestId('wiki-starred-row-2')).not.toBeInTheDocument()
+  })
+
   // 별 토글 뒤 id 목록 다시 받기 — 낙관 갱신이 받는 중/실패한 캐시 위에 얹혀도 끝나면 서버 기준으로 맞춰야 한다(WP-1765 리뷰 후속).
   test('refetchesIdsAfterToggleWhileIdsLoading — id 목록을 받는 중 별을 눌러도 끝나면 다른 페이지 별이 채워진다', async () => {
     let idsCalls = 0
