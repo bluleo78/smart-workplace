@@ -12,19 +12,20 @@
 
 ## A. Field Anatomy (필드 구조)
 
-각 폼 필드는 **Label → Input → Error** 3단으로 구성된다. (fire-hub 와 달리 워크플레이스 `FormField` 에는 `description` 슬롯이 없다.)
+각 폼 필드는 **Label → Input → Hint(선택) → Error** 로 구성된다. 지켜야 할 입력 규칙은 `hint` 로 칸 아래에 늘 보인다 — placeholder 는 입력을 시작하면 사라지므로 규칙을 적지 않는다.
 
 ```
 ┌─ Label (Label 컴포넌트, required 시 빨간 *) ──┐
 ├─ Input (h-9, px-3 py-2, text-sm) ────────────┤
+│  Hint (text-xs text-muted-foreground, 선택) ─┤
 │  Error (text-sm text-destructive) ───────────┘
 ```
 
-`FormField` 실제 구현:
+`FormField` 구조(aria 연결은 생략 — `hint`·`error` 는 `aria-describedby` 로 칸에 이어진다):
 
 ```tsx
 // components/ui/form-field.tsx
-export function FormField({ label, htmlFor, error, required, children, className }: FormFieldProps) {
+export function FormField({ label, htmlFor, error, hint, required, children, className }: FormFieldProps) {
   return (
     <div className={cn('space-y-2', className)}>
       <Label htmlFor={htmlFor}>
@@ -32,6 +33,7 @@ export function FormField({ label, htmlFor, error, required, children, className
         {required && <span className="text-destructive ml-0.5">*</span>}
       </Label>
       {children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
@@ -44,7 +46,7 @@ export function FormField({ label, htmlFor, error, required, children, className
 
 | 위치 | Tailwind |
 |------|----------|
-| Label → Input → Error (필드 내부) | `space-y-2` (FormField 가 적용) |
+| Label → Input → Hint → Error (필드 내부) | `space-y-2` (FormField 가 적용) |
 | 필드 → 필드 (기본) | `space-y-4` |
 | 필드 → 필드 (컴팩트, 다이얼로그) | `space-y-3` |
 | 섹션 → 섹션 | `space-y-8` |

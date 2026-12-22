@@ -16,16 +16,35 @@ export function isPasswordWithinBytes(value: string): boolean {
   return new TextEncoder().encode(value).length <= PASSWORD_MAX_BYTES;
 }
 
+/** 비밀번호 입력 칸에 미리 보여 주는 규칙 안내. */
+export const PASSWORD_HINT = '8자 이상이고 영문 대문자·소문자·숫자를 각각 1자 이상 넣으세요.';
+
+// 비밀번호가 어긋난 규칙을 모두 담은 한 문구, 다 지키면 null.
+// 폼은 필드마다 첫 오류만 보여 주므로, 나눠 내면 사용자가 규칙을 하나씩 알게 된다(WP-3248).
+export function passwordProblem(value: string): string | null {
+  const problems: string[] = [];
+
+  // 길이 문장은 하나만 — 128자를 넘으면 72바이트 안내는 겹치는 말이다.
+  if (value.length < 8) problems.push('비밀번호는 8자 이상이어야 합니다');
+  else if (value.length > 128) problems.push('비밀번호는 128자 이하여야 합니다');
+  else if (!isPasswordWithinBytes(value)) problems.push(PASSWORD_BYTES_MESSAGE);
+
+  const missing: string[] = [];
+  if (!/[A-Z]/.test(value)) missing.push('대문자');
+  if (!/[a-z]/.test(value)) missing.push('소문자');
+  if (!/[0-9]/.test(value)) missing.push('숫자');
+  if (missing.length === 1) problems.push(`${missing[0]}를 1자 이상 포함해야 합니다`);
+  else if (missing.length > 1) problems.push(`${missing.join('·')}를 각각 1자 이상 포함해야 합니다`);
+
+  return problems.length > 0 ? problems.join('. ') : null;
+}
+
 // 공용 비밀번호 규칙 — 서버(@Pattern: 8~128자, 대/소문자·숫자 각 1자 이상 + bcrypt 72바이트)와 일치.
-// 구성원 추가(AddMemberDialog)·비밀번호 설정(SetPasswordCard)·비밀번호 변경이 함께 쓴다(#794, WP-48).
-export const passwordRule = z
-  .string()
-  .min(8, '비밀번호는 8자 이상이어야 합니다')
-  .max(128, '비밀번호는 128자 이하여야 합니다')
-  .regex(/[A-Z]/, '대문자를 1자 이상 포함해야 합니다')
-  .regex(/[a-z]/, '소문자를 1자 이상 포함해야 합니다')
-  .regex(/[0-9]/, '숫자를 1자 이상 포함해야 합니다')
-  .refine(isPasswordWithinBytes, PASSWORD_BYTES_MESSAGE);
+// 어긋나면 issue 를 하나만 낸다. 비밀번호 설정(SetPasswordCard)·비밀번호 변경이 쓰고, 구성원 추가는 passwordProblem 을 바로 쓴다(#794, WP-48).
+export const passwordRule = z.string().superRefine((value, ctx) => {
+  const message = passwordProblem(value);
+  if (message) ctx.addIssue({ code: 'custom', message });
+});
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, '현재 비밀번호를 입력하세요'),

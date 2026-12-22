@@ -7,6 +7,8 @@ interface FormFieldProps {
   label: string;
   htmlFor?: string;
   error?: string;
+  /** 칸 아래에 늘 보이는 입력 규칙 안내. aria-describedby 로 칸에 잇되 오류로 보지는 않는다(WP-3248). */
+  hint?: string;
   required?: boolean;
   /** 필드 밖에 따로 그린 오류 안내의 id(예: 서버 거절 사유, WP-1776). 있으면 칸을 오류로 보고 aria-describedby 에 함께 잇는다. */
   externalErrorId?: string;
@@ -81,12 +83,14 @@ export function FieldError(props: HintProps) {
  * 폼 필드 래퍼 — 레이블·에러 메시지·ARIA 연결을 중앙 관리한다.
  * 에러가 있으면 children(Input/Textarea)에 aria-invalid/aria-describedby를 자동 주입해
  * 스크린리더 사용자가 에러를 인지할 수 있도록 한다(WCAG 3.3.1/3.3.3).
+ * hint 가 있으면 오류가 없어도 aria-describedby 로 칸에 잇는다.
  */
-export function FormField({ label, htmlFor, error, required, externalErrorId, children, className }: FormFieldProps) {
+export function FormField({ label, htmlFor, error, hint, required, externalErrorId, children, className }: FormFieldProps) {
   // htmlFor 기반으로 에러 메시지 ID 파생 — aria-describedby 연결용
   const errorId = htmlFor ? `${htmlFor}-error` : undefined;
-  // 필드 안 오류(error)와 필드 밖 오류 안내(externalErrorId)를 함께 잇는다 — 어느 쪽이든 있으면 칸은 오류 상태다.
-  const describedByIds = [error && errorId, externalErrorId].filter(Boolean).join(' ');
+  const hintId = hint && htmlFor ? `${htmlFor}-hint` : undefined;
+  // 안내(hint) → 필드 안 오류(error) → 필드 밖 오류 안내(externalErrorId) 순으로 잇는다. 오류 둘 중 하나가 있어야 칸이 오류 상태다.
+  const describedByIds = [hintId, error && errorId, externalErrorId].filter(Boolean).join(' ');
   const invalid = !!(error || externalErrorId);
 
   // children에 aria-invalid/aria-describedby 자동 주입 (cloneElement)
@@ -105,6 +109,11 @@ export function FormField({ label, htmlFor, error, required, externalErrorId, ch
         {required && <span className="text-destructive ml-0.5">*</span>}
       </Label>
       {childrenWithAria}
+      {hint && (
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
       <FormError id={errorId}>{error}</FormError>
     </div>
   );

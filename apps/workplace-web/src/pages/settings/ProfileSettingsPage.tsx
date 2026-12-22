@@ -20,7 +20,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { apiErrorStatus, extractApiError, isNetworkError, isServerError } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
 import type { ChangePasswordFormData, UpdateProfileFormData } from '@/lib/validations/user'
-import { changePasswordSchema, updateProfileSchema } from '@/lib/validations/user'
+import { changePasswordSchema, PASSWORD_HINT, updateProfileSchema } from '@/lib/validations/user'
 
 import { SetPasswordCard } from './components/SetPasswordCard'
 
@@ -215,6 +215,7 @@ export default function ProfileSettingsPage() {
             <FormField
               label="새 비밀번호"
               htmlFor="new-password"
+              hint={PASSWORD_HINT}
               error={passwordForm.formState.errors.newPassword?.message}
             >
               <PasswordInput id="new-password" fieldLabel="새 비밀번호" {...passwordForm.register('newPassword')} autoComplete="new-password" />

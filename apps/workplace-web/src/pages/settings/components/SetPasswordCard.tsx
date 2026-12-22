@@ -12,7 +12,7 @@ import { FormField } from '@/components/ui/form-field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { extractApiError } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
-import { passwordRule } from '@/lib/validations/user'
+import { PASSWORD_HINT, passwordRule } from '@/lib/validations/user'
 
 const schema = z
   .object({
@@ -65,7 +65,7 @@ export function SetPasswordCard({ onDone }: SetPasswordCardProps) {
       description="이 계정은 SSO 로만 로그인합니다. 비밀번호를 설정하면 아이디/비밀번호로도 로그인할 수 있습니다."
     >
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn('space-y-4', settingsFieldClass)}>
-        <FormField label="새 비밀번호" htmlFor="set-new-password" error={form.formState.errors.newPassword?.message}>
+        <FormField label="새 비밀번호" htmlFor="set-new-password" hint={PASSWORD_HINT} error={form.formState.errors.newPassword?.message}>
           <PasswordInput id="set-new-password" fieldLabel="새 비밀번호" {...form.register('newPassword')} autoComplete="new-password" />
         </FormField>
         <FormField label="비밀번호 확인" htmlFor="set-confirm-password" error={form.formState.errors.confirmPassword?.message}>
