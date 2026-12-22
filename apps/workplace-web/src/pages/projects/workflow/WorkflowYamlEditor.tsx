@@ -265,7 +265,7 @@ export function WorkflowYamlEditor({
   return (
     <div
       data-testid="workflow-yaml-editor"
-      className={cn('relative h-full min-h-[max(24rem,60svh)] min-w-0 overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring/50', className)}
+      className={cn('relative h-full min-h-[max(24rem,60svh)] min-w-0 overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring', className)}
     >
       {/* 편집기 크기가 글자 양에 끌려 늘지 않게 루트를 꽉 채우는 절대 배치로 둔다 — 스크롤은 .cm-scroller 안에서 */}
       <div ref={host} className="absolute inset-0" />

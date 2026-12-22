@@ -61,7 +61,7 @@ const isMonthFolderPage = (page: WikiPageSummary) => isMonthFolderTitle(page.tit
 const joinPath = (path: string[] | null, fallback: string) => (path && path.length > 0 ? path.join(' › ') : fallback)
 
 const LINK_CLASS =
-  'inline-flex items-center gap-0.5 rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
+  'inline-flex items-center gap-0.5 rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
 /** 창 — 열려 있을 때만 설정을 읽는다. */
 export function ReportSettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {

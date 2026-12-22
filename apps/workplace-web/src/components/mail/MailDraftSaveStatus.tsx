@@ -40,7 +40,7 @@ export function MailDraftSaveStatus({
       data-testid={testId}
       onClick={onClick}
       className={cn(
-        'shrink-0 font-medium underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
+        'shrink-0 font-medium underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
         mobile && "relative after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-['']",
       )}
     >

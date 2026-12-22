@@ -127,7 +127,7 @@ export default function TenantListPage() {
                       <Link
                         to={`/tenants/${tenant.id}`}
                         data-testid="tenant-row-link"
-                        className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                        className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {tenant.name}

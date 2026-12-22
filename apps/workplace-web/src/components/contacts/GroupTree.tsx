@@ -67,7 +67,7 @@ function DesktopRowMenu({ label, testId, actions, itemTestId }: {
             // 숨은 동안 -ml-1 로 행의 gap 까지 거둬 이름 폭을 ⋯ 없는 행과 같게 둔다.
             'pointer-events-none -ml-1 flex h-5 w-0 shrink-0 items-center justify-center overflow-hidden rounded text-muted-foreground opacity-0 outline-none hover:bg-accent hover:text-foreground',
             // 키보드 초점은 Button 과 같은 초점 링으로 보인다(행 안 초점이면 group-kbd 로 ⋯ 도 함께 드러난다).
-            'focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'focus-visible:ring-[3px] focus-visible:ring-ring',
             'group-hover:pointer-events-auto group-hover:ml-0 group-hover:w-6 group-hover:opacity-100',
             'group-kbd:pointer-events-auto group-kbd:ml-0 group-kbd:w-6 group-kbd:opacity-100',
             'data-[state=open]:pointer-events-auto data-[state=open]:ml-0 data-[state=open]:w-6 data-[state=open]:opacity-100',
