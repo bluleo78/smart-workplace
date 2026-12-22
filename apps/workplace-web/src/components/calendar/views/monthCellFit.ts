@@ -3,11 +3,11 @@
 
 // 셀 레이아웃 상수(px) — 실제 Tailwind 클래스와 맞춘다.
 const MONTH_HEADER_H = 32 // 날짜 숫자 원형(h-6=24) + mb-1(4) + p-1 top(4)
-const MONTH_EVENT_CHIP_H = 22 // 일정 칩 1개(text-xs + py-0.5 + mb-0.5)
-const MONTH_DUE_CHIP_H = 24 // 마감 이슈 칩 1개
+const MONTH_EVENT_CHIP_H = 26 // 일정 칩 1개(h-6=24 + mb-0.5=2, WP-3177: 클릭 타깃 24px 로 22 에서 올림)
+const MONTH_DUE_CHIP_H = 26 // 마감 이슈 칩 1개(h-6=24 + 래퍼 mb-0.5=2, WP-3177)
 const MONTH_OVERFLOW_H = 32 // "+N" 표시 줄 — 클릭 타겟 h-8(32px)에 맞춘다(WP-3142)
 const MONTH_CELL_PAD_BOTTOM = 4 // 칸 아래 여백
-export const MONTH_MIN_ROW_H = 90 // 행 최소 높이 — 헤더 32 + 칩 1개 22 + 「+N」 32 + 아래 여백 4(WP-3142: 「+N」 32px 로 78 에서 올림)
+export const MONTH_MIN_ROW_H = 94 // 행 최소 높이 — 헤더 32 + 칩 1개 26 + 「+N」 32 + 아래 여백 4(WP-3142: 「+N」 32px, WP-3177: 칩 26px 로 90 에서 올림)
 const MONTH_FALLBACK_FIT = 3 // 측정 전(rowHeight <= 0) 보여 줄 개수
 
 export interface FitMonthCellInput {
@@ -44,7 +44,7 @@ export function fitMonthCell({ rowHeight, eventCount, dueCount }: FitMonthCellIn
     if (sum <= avail) {
       k = total
     } else {
-      // 넘침 — "+N" 줄 자리를 남기고 들어가는 만큼만. 일정(22)을 먼저 채우고 남은 높이에 마감(24)을 채운다.
+      // 넘침 — "+N" 줄 자리를 남기고 들어가는 만큼만. 일정(26)을 먼저 채우고 남은 높이에 마감(26)을 채운다.
       // 소수점 높이는 내림으로만 세어 칩을 더 넣지 않는다.
       const limit = avail - MONTH_OVERFLOW_H
       const fitEvents = Math.max(0, Math.min(eventCount, Math.floor(limit / MONTH_EVENT_CHIP_H)))

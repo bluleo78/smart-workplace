@@ -273,6 +273,17 @@ describe('종일 칸 최대 3줄(WP-2669)', () => {
     return { onCreateAt, onSelectEvent, cell }
   }
 
+  it('종일 줄 칩·마감·+N 은 24px(h-6)이고 줄 높이는 1.5rem 이다 (WP-3177)', () => {
+    const { cell } = setupAllDay(1, 3)
+    const el = cell()
+    expect(el.querySelector('[data-testid^="calendar-event-"]')).toHaveClass('h-6')
+    expect(el.querySelector('[data-testid^="calendar-issue-due-"]')).toHaveClass('h-6')
+    expect(el.querySelector('[data-testid^="calendar-more-"]')).toHaveClass('h-6')
+    // 종일 칸(group) 자체가 줄 그리드다
+    expect(el.style.gridAutoRows).toBe('1.5rem')
+    expect(el.style.rowGap).toBe('0.125rem')
+  })
+
   it('3개면 전부 보이고 「+N」 이 없다', () => {
     const { cell } = setupAllDay(3)
     expect(within(cell()).getAllByTestId(/^calendar-event-/)).toHaveLength(3)

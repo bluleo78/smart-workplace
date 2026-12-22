@@ -90,9 +90,9 @@ test(
     const barB = (await page.getByTestId('calendar-event-12').boundingBox())!
     const y1 = (await chip1.boundingBox())!
     const y2 = (await chip2.boundingBox())!
-    // 줄 높이 20 + 간격 2 — 1번째 줄은 칸 위 2px, 3번째 줄은 46px
+    // 줄 높이 24 + 간격 2 — 1번째 줄은 칸 위 2px, 3번째 줄은 54px (WP-3177)
     expect(Math.abs(y1.y - cellBox.y - 2), '첫 칩 위치').toBeLessThanOrEqual(3)
-    expect(Math.abs(y2.y - cellBox.y - 46), '둘째 칩 위치').toBeLessThanOrEqual(3)
+    expect(Math.abs(y2.y - cellBox.y - 54), '둘째 칩 위치').toBeLessThanOrEqual(3)
     // 둘째 줄 막대와 세로로 겹치지 않는다
     expect(y1.y + y1.height, '첫 칩 아래가 막대 위').toBeLessThanOrEqual(barB.y + 1)
     expect(y2.y, '둘째 칩 위가 막대 아래').toBeGreaterThanOrEqual(barB.y + barB.height - 1)

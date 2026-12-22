@@ -7,11 +7,9 @@ import type { IssueDueMarker } from '@/types/calendar'
 interface IssueDueChipProps {
   marker: IssueDueMarker
   onSelect: (marker: IssueDueMarker) => void
-  /** 종일 칸의 20px 줄에 맞추는 모양(높이 h-5, 세로 여백 없음) — 월 보기·더보기는 기본 모양 */
-  compact?: boolean
 }
 
-export function IssueDueChip({ marker, onSelect, compact = false }: IssueDueChipProps) {
+export function IssueDueChip({ marker, onSelect }: IssueDueChipProps) {
   return (
     <button
       data-testid={`calendar-issue-due-${marker.issueId}`}
@@ -21,7 +19,7 @@ export function IssueDueChip({ marker, onSelect, compact = false }: IssueDueChip
         onSelect(marker)
       }}
       title={`${marker.projectKey}-${marker.number} ${marker.title}`}
-      className={`flex w-full items-center gap-1 truncate rounded border border-dashed border-primary/60 bg-background px-1 text-left text-xs text-foreground ${compact ? 'box-border h-5 py-0' : 'py-0.5'}`}
+      className="box-border flex h-6 w-full items-center gap-1 truncate rounded border border-dashed border-primary/60 bg-background px-1 py-0 text-left text-xs text-foreground"
     >
       <Flag className="size-3 shrink-0 text-primary" aria-hidden="true" />
       <span className="truncate">{marker.title}</span>
