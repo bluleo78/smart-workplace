@@ -5,6 +5,7 @@ import { Buffer } from 'buffer'
 
 import type { Locator } from '@playwright/test'
 
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { expectNoHorizontalOverflow, expect, test } from '../../fixtures/mobile.fixture'
 import { json, KEY, stubChannelMessages, stubIssue } from '../../fixtures/mobile-chat'
 import { trackRequests } from '../../fixtures/requests'
@@ -24,6 +25,8 @@ test('팀 채팅: 한 줄 입력창 + ＋ 바텀시트 → 사진 보관함 → 
   await page.route((u) => u.pathname === '/api/v1/messaging/channels/1/attachments', (r) =>
     r.fulfill(json([{ fileId: 9100, originalName: 'IMG_0412.jpg', mimeType: 'image/jpeg', sizeBytes: 3 }])),
   )
+  // ＋ 팝오버의 선택창 이벤트를 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+  armFileChooser(page)
   await page.goto('/chat/channels/1')
   const plus = page.getByTestId('composer-attach-button')
   const send = page.getByTestId('message-composer-submit')
@@ -46,7 +49,8 @@ test('팀 채팅: 한 줄 입력창 + ＋ 바텀시트 → 사진 보관함 → 
   await (await chooser).setFiles({ name: 'IMG_0412.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') })
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('composer-attachments')).toContainText('IMG_0412.jpg')
-  expect(uploads.count()).toBe(1)
+  // 칩은 업로드 요청보다 먼저 보일 수 있어 요청 수는 기다려 본다(WP-3223).
+  await expect.poll(() => uploads.count()).toBe(1)
 })
 
 test('이슈 채팅: 한 줄 입력창 + ＋ 바텀시트', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

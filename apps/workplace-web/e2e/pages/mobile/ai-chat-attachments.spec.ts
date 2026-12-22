@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test'
 
 import { createHomeAttachment } from '../../factories/homeAttachment.factory'
 import { mockApi } from '../../fixtures/api-mock'
+import { armFileChooser } from '../../fixtures/file-chooser'
 import { type HomeChatStartBody, mockHomeChatGeneration } from '../../fixtures/home-chat-mock'
 import { json } from '../../fixtures/mobile-chat'
 import { expect, expectNoHorizontalOverflow, expectOnTop, stubChat, test } from '../../fixtures/mobile.fixture'
@@ -20,6 +21,8 @@ test('AI 시트: ＋ 바텀시트가 시트 위에 뜨고(드라이브 없음) �
   await page.route((u) => u.pathname === '/api/v1/home/attachments', (r) =>
     r.fulfill(json([{ fileId: 9300, originalName: 'IMG_0412.jpg', mimeType: 'image/jpeg', sizeBytes: 3 }] satisfies HomeUploadedFile[])))
   const starts = await mockHomeChatGeneration(page, { frames: [{ event: 'done', data: { sessionId: 's-m' } }] })
+  // 선택창 이벤트를 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+  armFileChooser(page)
   await page.goto('/chat')
   await page.getByTestId('mobile-tab-ai').click()
   await expect(page.getByTestId('ai-sheet')).toBeVisible()
@@ -40,7 +43,8 @@ test('AI 시트: ＋ 바텀시트가 시트 위에 뜨고(드라이브 없음) �
   await (await chooser).setFiles({ name: 'IMG_0412.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') })
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('ai-composer-attachments')).toContainText('IMG_0412.jpg')
-  expect(uploads.count()).toBe(1)
+  // 칩은 업로드 요청보다 먼저 보일 수 있어(이미지 처리 뒤 올림) 요청 수는 기다려 본다(WP-3223 — 부하 속 0 으로 간헐 실패).
+  await expect.poll(() => uploads.count()).toBe(1)
   await expectNoHorizontalOverflow(page)
 
   const send = page.getByTestId('chat-panel').getByTestId('chat-send')
@@ -123,6 +127,8 @@ async function sendImageThenCloseSheet(page: Page) {
       body: JSON.stringify({ status: 400, error: 'Bad Request', message: '첨부 파일을 사용할 수 없어요. 파일을 다시 올려 주세요.' }),
     })
   })
+  // 선택창 이벤트를 놓치지 않게 goto 전에 가로채기를 미리 켠다(WP-3223).
+  armFileChooser(page)
   await page.goto('/chat')
   await page.getByTestId('mobile-tab-ai').click()
   await page.getByTestId('ai-composer-attach-button').tap()

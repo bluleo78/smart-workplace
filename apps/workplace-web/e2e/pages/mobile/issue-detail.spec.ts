@@ -12,6 +12,7 @@ import { createIssue, createIssueDetail, createIssueSearchResponse } from '../..
 import { makeEpicType, makeTaskType, systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
 import { statusFieldsOf } from '../../factories/projectStatus.factory';
+import { armFileChooser } from '../../fixtures/file-chooser';
 import { installFakeViewport, setKeyboard } from '../../fixtures/keyboard';
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture';
 import { bodyOf, trackRequests } from '../../fixtures/requests';
@@ -326,6 +327,8 @@ test.describe('＋ 속성 시트', () => {
 test.describe('첨부', () => {
   test('첨부 버튼은 「＋ 첨부」 하나 → 파일/드라이브 액션 시트', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const calls = await mockDetail(page);
+    // 선택창 이벤트를 놓치지 않게 상세를 열기 전에 가로채기를 미리 켠다(WP-3223).
+    armFileChooser(page);
     await openDetail(page);
     await expect(page.getByTestId('attachment-dropzone')).toHaveCount(0);
     await expect(page.getByTestId('issue-drive-link-add-btn')).toHaveCount(0);

@@ -4,6 +4,7 @@
 // 페이지 테스트 src/pages/projects/openIssuePermissions.test.tsx 가 지킨다(WP-980).
 
 import { expect, test } from '../../fixtures/auth.fixture';
+import { armFileChooser } from '../../fixtures/file-chooser';
 import { createIssue, createIssueDetail } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
 
@@ -156,10 +157,8 @@ test(
       viewerCanDelete: false,
       viewerIsMember: false,
     });
-    // Playwright 는 'filechooser' 리스너를 붙일 때 파일 선택창 가로채기를 응답 없이 비동기로 켠다.
-    // 이 리스너를 미리 걸어 두지 않으면, 부하 속에서 가로채기가 켜지기 전에 선택창 요청이 처리될 수 있어 이벤트를 놓친다(WP-3216).
-    // 빈 리스너라 아무것도 판정하지 않는다 — 키가 선택창을 못 여는 회귀는 아래 waitForEvent 가 여전히 잡는다.
-    page.on('filechooser', () => {});
+    // 파일 선택창 가로채기를 goto 전에 미리 켠다(WP-3216·WP-3223) — 키가 선택창을 못 여는 회귀는 아래 waitForEvent 가 여전히 잡는다.
+    armFileChooser(page);
     await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
 
     const dropzone = page.getByRole('button', { name: '첨부 드롭존' });
