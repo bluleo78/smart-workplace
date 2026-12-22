@@ -1,6 +1,6 @@
 // 사이드바 그룹 트리: 공유 조직도 + 개인 그룹. 그룹 관리(하위 추가·수정·삭제)는 모두 이 트리 행의 ⋯ 메뉴에서 한다(WP-978).
 import { ChevronDown, ChevronRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { userGroupsApi } from '@/api/userGroups'
@@ -92,7 +92,8 @@ function TreeNode({ node, depth, selectedId, onSelect, actionsFor, testPrefix }:
   // 메뉴 항목 testid 는 `<키>-<그룹 id>` — 예: org-edit-10, group-delete-20.
   const itemTestId = (key: string) => `${key}-${node.id}`
   return (
-    <div>
+    // WP-3180: 구역 목록(또는 부모의 하위 목록)의 항목 + 단계(aria-level) — 화면 읽기가 부모-자식·깊이를 알린다(WP-2601 노트 트리와 같은 방식).
+    <div role="listitem" aria-level={depth + 1}>
       <div
         className={cn(
           'group flex items-center gap-1 rounded-md px-2 py-1.5 text-sm',
@@ -149,18 +150,22 @@ function TreeNode({ node, depth, selectedId, onSelect, actionsFor, testPrefix }:
             />
           ))}
       </div>
-      {expanded &&
-        node.children.map((c) => (
-          <TreeNode
-            key={c.id}
-            node={c}
-            depth={depth + 1}
-            selectedId={selectedId}
-            onSelect={onSelect}
-            actionsFor={actionsFor}
-            testPrefix={testPrefix}
-          />
-        ))}
+      {/* 펼친 하위는 이 항목 안의 중첩 목록(WP-3180) — 하위가 없거나 접으면 목록을 두지 않아 「0개 항목」으로 읽히지 않는다. */}
+      {expanded && hasChildren && (
+        <div role="list" aria-label={`${node.name} 하위 그룹`}>
+          {node.children.map((c) => (
+            <TreeNode
+              key={c.id}
+              node={c}
+              depth={depth + 1}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              actionsFor={actionsFor}
+              testPrefix={testPrefix}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -232,15 +237,23 @@ function GroupSectionBody({
   emptyText,
   nodes,
   renderNode,
+  labelId,
 }: {
   isLoading: boolean
   emptyText: string
   nodes: UserGroupNode[] | undefined
   renderNode: (node: UserGroupNode) => ReactNode
+  /** 구역 머리 글(조직도·내 그룹) id — 최상위 목록의 이름이 된다(WP-3180). */
+  labelId: string
 }) {
   if (isLoading) return <div className="px-3 py-1 text-xs text-muted-foreground">불러오는 중…</div>
   if (!nodes?.length) return <div className="px-3 py-1 text-xs text-muted-foreground">{emptyText}</div>
-  return <>{nodes.map(renderNode)}</>
+  // 최상위 노드 목록(WP-3180) — 불러오는 중·빈 구역에는 목록을 두지 않는다(위 두 분기).
+  return (
+    <div role="list" aria-labelledby={labelId}>
+      {nodes.map(renderNode)}
+    </div>
+  )
 }
 
 /** 사이드바 그룹 영역: 조직도(공유 — 관리는 ADMIN) + 내 그룹(개인). 관리 다이얼로그(폼·삭제 확인)를 함께 가진다. */
@@ -265,6 +278,9 @@ export function GroupTree({ selectedId, onSelect }: Props) {
   const [formVisibility, setFormVisibility] = useState<UserGroupVisibility>('PERSONAL')
   // 「하위 조직 추가」로 열면 상위 그룹을 미리 채운다. 헤더 ＋(최상위 생성)·수정에선 비운다.
   const [createParentId, setCreateParentId] = useState<number | null>(null)
+  // 구역 머리 글 id — 각 구역 최상위 목록이 이 글을 이름으로 쓴다(WP-3180).
+  const orgLabelId = useId()
+  const mineLabelId = useId()
 
   // 상위 그룹 후보 — 폼의 그룹 종류와 같은 트리에서, 수정 대상의 자손은 뺀다(고르면 백엔드가 사이클로 400).
   const parentOptions = parentGroupOptions(
@@ -362,7 +378,7 @@ export function GroupTree({ selectedId, onSelect }: Props) {
       {/* 공유 조직도 — 관리(추가·수정·삭제)는 ADMIN 만 */}
       <div>
         <div className={SECTION_HEADER_CLASS}>
-          <span className="text-xs font-semibold text-muted-foreground">조직도</span>
+          <span id={orgLabelId} className="text-xs font-semibold text-muted-foreground">조직도</span>
           {isAdmin && (
             <GroupAddButton label="새 조직 그룹" testId="org-create" onClick={() => openCreate('SHARED')} />
           )}
@@ -372,6 +388,7 @@ export function GroupTree({ selectedId, onSelect }: Props) {
             isLoading={groupsQuery.isLoading}
             emptyText="조직도가 없습니다"
             nodes={data?.shared}
+            labelId={orgLabelId}
             renderNode={(n) => (
               <TreeNode
                 key={n.id}
@@ -390,7 +407,7 @@ export function GroupTree({ selectedId, onSelect }: Props) {
       {/* 내 그룹 — 개인, 본인이 관리 */}
       <div>
         <div className={SECTION_HEADER_CLASS}>
-          <span className="text-xs font-semibold text-muted-foreground">내 그룹</span>
+          <span id={mineLabelId} className="text-xs font-semibold text-muted-foreground">내 그룹</span>
           <GroupAddButton label="새 그룹" testId="group-create" onClick={() => openCreate('PERSONAL')} />
         </div>
         {!failed && (
@@ -398,6 +415,7 @@ export function GroupTree({ selectedId, onSelect }: Props) {
             isLoading={groupsQuery.isLoading}
             emptyText="그룹이 없습니다"
             nodes={data?.personal}
+            labelId={mineLabelId}
             renderNode={(n) => (
               <TreeNode
                 key={n.id}
