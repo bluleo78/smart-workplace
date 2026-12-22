@@ -70,7 +70,8 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
       }),
     }),
   )
-  await page.route('**/api/v1/chat/threads/*/messages', (route) =>
+  // 목록 GET 은 ?limit=50(·cursor) 쿼리를 붙인다 — glob 은 쿼리 붙은 주소와 맞지 않아 기본 스텁이 비고 모킹 누락 503 이 났다(WP-3202). 경로로 맞춘다.
+  await page.route((u) => /^\/api\/v1\/chat\/threads\/[^/]+\/messages$/.test(u.pathname), (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',

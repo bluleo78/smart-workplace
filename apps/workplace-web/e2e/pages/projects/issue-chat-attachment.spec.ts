@@ -110,7 +110,7 @@ async function stubIssueChatBase(page: Page) {
   
   // ── GET/POST /messages 스텁 ────────────────────────────────────────
   // chat.spec.ts 패턴: GET 핸들러와 POST 핸들러를 각각 route.fallback() 으로 체이닝.
-  // auth.fixture 기본 글롭(**/chat/threads/*/messages)보다 늦게 등록되므로 LIFO 로 우선함.
+  // auth.fixture 기본 스텁(chat/threads/<id>/messages 경로 판정)보다 늦게 등록되므로 LIFO 로 우선함.
   await page.route(
     (url) => url.pathname === `/api/v1/chat/threads/${THREAD_ID}/messages`,
     (route) => {

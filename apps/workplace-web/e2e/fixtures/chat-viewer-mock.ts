@@ -143,7 +143,8 @@ export async function stubIssueChatAttachments(page: Page, opts: ChatViewerStubO
       members: [createChatMember({ userId: 1, lastReadMessageId: 502 }), createChatMember({ userId: 20, name: '동료' })],
       recentMessages: [peer, own],
     }))))
-  await page.route('**/api/v1/chat/threads/100/messages', (r) =>
+  // 목록 GET 은 ?limit=50 쿼리를 붙인다 — glob 은 쿼리 붙은 주소와 맞지 않아 모킹 누락 503 이 났다(WP-3202). 경로로 판정한다.
+  await page.route((u) => u.pathname === '/api/v1/chat/threads/100/messages', (r) =>
     r.request().method() === 'GET' ? r.fulfill(json({ items: [own, peer], nextCursor: null, hasMore: false })) : r.fallback())
   await stubDriveSide(page, opts.summary ?? 'ok')
   return stubContents(page, '/api/v1/chat/threads/100/messages')
