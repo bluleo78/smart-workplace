@@ -164,14 +164,14 @@ test('휴지통 보기 — 밖에 되살리기, 더보기에 완전히 삭제가
   for (const id of ['mail-archive', 'mail-move', 'mail-trash']) expect(within(menu).queryByTestId(id)).not.toBeInTheDocument()
 })
 
-// ── 첨부 칩(WP-2278) ─────────────────────────────────────────────
+// ── 첨부 칩(WP-2278·WP-3154) ─────────────────────────────────────────────
 
 const ATT = [
   { id: 51, filename: '견적서.xlsx', contentType: 'application/vnd.ms-excel', sizeBytes: 2048, contentId: null },
   { id: 52, filename: '안건.pdf', contentType: 'application/pdf', sizeBytes: 4096, contentId: null },
 ]
 
-test('첨부 2개 메일은 「첨부 2개」 칩만 접힌 채 보이고, 누르면 목록이 펼쳐진다; 다른 메일로 가면 다시 접힌다', async () => {
+test('첨부가 있는 메일은 누르지 않아도 첨부 이름이 바로 보인다; 다른 메일로 가면 그 메일의 첨부가 보인다', async () => {
   const { user } = renderMail('/mail/1?messageId=7', {
     handlers: [
       http.get(LIST, () => HttpResponse.json([summary({ id: 7, subject: 'A', seen: true }), summary({ id: 8, subject: 'B', seen: true })])),
@@ -180,19 +180,11 @@ test('첨부 2개 메일은 「첨부 2개」 칩만 접힌 채 보이고, 누�
       http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({}))),
     ],
   })
-  const chip = await screen.findByTestId('mail-attachments-toggle')
-  expect(chip).toHaveTextContent('첨부 2개')
-  expect(chip).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.queryByTestId('mail-attachments')).not.toBeInTheDocument()
-  await user.click(chip)
-  expect(chip).toHaveAttribute('aria-expanded', 'true')
-  expect(chip).toHaveAttribute('aria-controls', screen.getByTestId('mail-attachments').parentElement!.id)
-  expect(screen.getByTestId('mail-attachment-open-51')).toBeInTheDocument()
-  expect(screen.getByTestId('mail-attachment-open-52')).toBeInTheDocument()
+  expect(await screen.findByTestId('mail-attachment-name-51')).toHaveTextContent('견적서.xlsx')
+  expect(screen.getByTestId('mail-attachment-name-52')).toHaveTextContent('안건.pdf')
   await user.click(screen.getByTestId('mail-row-8'))
-  await waitFor(() => expect(screen.getByTestId('mail-attachments-toggle')).toHaveTextContent('첨부 1개'))
-  expect(screen.getByTestId('mail-attachments-toggle')).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.queryByTestId('mail-attachments')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('mail-attachment-open-52')).not.toBeInTheDocument())
+  expect(await screen.findByTestId('mail-attachment-name-51')).toHaveTextContent('견적서.xlsx')
 })
 
 test('첨부 없는 메일에는 첨부 칩이 없다', async () => {
