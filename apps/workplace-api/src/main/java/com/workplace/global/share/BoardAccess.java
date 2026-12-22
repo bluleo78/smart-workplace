@@ -33,7 +33,7 @@ import org.jooq.impl.DSL;
  */
 public final class BoardAccess {
 
-  /** 게시판 만들기·관리 권한 코드(V417) — 부르는 쪽이 이 코드로 {@code hasManagePermission} 을 구한다. */
+  /** 게시판 만들기·관리 권한 코드(V418) — 부르는 쪽이 이 코드로 {@code hasManagePermission} 을 구한다. */
   public static final String MANAGE_PERMISSION = "board:manage";
 
   private BoardAccess() {}
@@ -146,12 +146,12 @@ public final class BoardAccess {
                 .and(inScope(b.ID, userId))));
   }
 
-  /** 새 글 알림의 후보 — 범위 안 활성 사람과 활성 사람 게시판 관리자(중복 없음, AI 제외). */
+  /** 새 글 알림·멘션의 후보 — 범위 안 활성 사람과 활성 사람 게시판 관리자(중복 없음, AI 제외). */
   public static Select<Record1<Long>> activeHumanAudience(Field<Long> boardId) {
     return activeHumans(boardId, true);
   }
 
-  /** 범위 안 활성 사람(중복 없음, AI 제외) — 인원 수·멘션 후보. */
+  /** 범위 안 활성 사람(중복 없음, AI 제외) — 인원 수. */
   public static Select<Record1<Long>> activeHumansInScope(Field<Long> boardId) {
     return activeHumans(boardId, false);
   }

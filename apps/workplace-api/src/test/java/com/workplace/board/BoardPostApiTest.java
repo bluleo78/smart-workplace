@@ -111,6 +111,31 @@ class BoardPostApiTest extends IntegrationTestBase {
     assertThat(search(user, boardId, "  ").get("totalElements").asLong()).isEqualTo(4);
   }
 
+  /** 그림 주소·이름과 멘션 토큰은 화면에 글자로 보이지 않으므로 걸리지 않고, 그 둘레의 글은 그대로 걸린다. */
+  @Test
+  void search_ignores_image_markdown_and_mention_tokens() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard("공지");
+    long id =
+        write(
+            user,
+            boardId,
+            "안내",
+            "앞글<@987654>뒷글\n![표그림.png](/api/v1/boards/"
+                + boardId
+                + "/images/76543)\n"
+                + "![외부표](https://cdn.example.com/a.png)\n![남의그림](/api/v1/boards/999999999/images/1)\n"
+                + "[링크](/images)");
+
+    for (String hidden :
+        new String[] {"987654", "<@", "표그림", "76543", "외부표", "cdn.example", "앞글뒷글"}) {
+      assertThat(ids(search(user, boardId, hidden))).as(hidden).isEmpty();
+    }
+    for (String visible : new String[] {"앞글", "뒷글", "링크", "남의그림"}) {
+      assertThat(ids(search(user, boardId, visible))).as(visible).containsExactly(id);
+    }
+  }
+
   @Test
   void search_escapes_like_wildcards() throws Exception {
     long user = human(baseDsl);
@@ -394,7 +419,7 @@ class BoardPostApiTest extends IntegrationTestBase {
   }
 
   @Test
-  void mention_candidates_are_in_scope_active_humans() throws Exception {
+  void mention_candidates_are_active_humans_in_scope_and_board_admins() throws Exception {
     long second = human(baseDsl);
     rename(second, "나후보");
     long first = human(baseDsl);
@@ -402,7 +427,10 @@ class BoardPostApiTest extends IntegrationTestBase {
     long suspended = human(baseDsl);
     TestFixtures.suspendMember(baseDsl, suspended, TENANT);
     long agent = createAgentUserWithMembership("board-ai");
-    long outsideAdmin = manager(baseDsl);
+    // 범위 밖이어도 게시판 관리자는 글을 읽고 알림을 받으므로 후보다. board:manage 만 있는 사람은 아니다.
+    long outsideAdmin = human(baseDsl);
+    rename(outsideAdmin, "다후보");
+    manager(baseDsl);
     long boardId = board(baseDsl, "지정", "MEMBERS", null);
     admin(baseDsl, boardId, outsideAdmin);
     for (long userId : new long[] {second, first, suspended, agent}) {
@@ -412,12 +440,13 @@ class BoardPostApiTest extends IntegrationTestBase {
 
     JsonNode candidates = body(call(first, get(url)), 200);
 
-    assertThat(candidates).hasSize(2);
+    assertThat(candidates).hasSize(3);
     assertThat(candidates.get(0).get("userId").asLong()).isEqualTo(first);
     assertThat(candidates.get(0).get("name").asString()).isEqualTo("가후보");
     assertThat(candidates.get(0).get("username").asString()).isNotBlank();
     assertThat(candidates.get(0).get("kind").asString()).isEqualTo("HUMAN");
     assertThat(candidates.get(1).get("userId").asLong()).isEqualTo(second);
+    assertThat(candidates.get(2).get("userId").asLong()).isEqualTo(outsideAdmin);
     // 글을 쓸 수 없는 사람에게는 후보를 주지 않는다.
     call(human(baseDsl), get(url)).andExpect(status().isForbidden());
   }

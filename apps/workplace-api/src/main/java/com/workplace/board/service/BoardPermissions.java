@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class BoardPermissions {
 
-  /** 게시판 만들기·관리 권한 코드(V417). */
+  /** 게시판 만들기·관리 권한 코드(V418). */
   public static final String MANAGE_PERMISSION = BoardAccess.MANAGE_PERMISSION;
 
   private final BoardRepository boards;

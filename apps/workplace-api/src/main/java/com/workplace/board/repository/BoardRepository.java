@@ -140,6 +140,19 @@ public class BoardRepository {
     dsl.select(BOARD.ID).from(BOARD).where(BOARD.ID.eq(boardId)).forNoKeyUpdate().fetch();
   }
 
+  /**
+   * 게시판에 딸린 행을 넣기 전의 잠금(FOR KEY SHARE) — 게시판 삭제·설정 저장({@link #lock})과만 부딪히고 글 쓰기나 다른 올리기는 막지 않는다.
+   * 게시판이 이미 지워졌으면 false.
+   */
+  public boolean lockAgainstDelete(long boardId) {
+    return dsl.select(BOARD.ID)
+        .from(BOARD)
+        .where(BOARD.ID.eq(boardId))
+        .forKeyShare()
+        .fetchOptional()
+        .isPresent();
+  }
+
   /** 게시판 행을 만든다. 지정 대상·관리자는 {@link #replaceTargets} 로. */
   public long insert(SaveBoardRequest req, Long departmentId, long createdBy) {
     return dsl.insertInto(BOARD)

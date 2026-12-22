@@ -11,6 +11,7 @@ import static com.workplace.jooq.Tables.USER;
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.global.share.BoardAccess;
 import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.MentionParser;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,7 +96,7 @@ public class BoardPostRepository {
   public Slice findByBoard(long boardId, String q, long userId, long offset, int limit) {
     Condition where = BOARD_POST.BOARD_ID.eq(boardId);
     if (q != null && !q.isBlank()) {
-      where = where.and(matches(q.strip()));
+      where = where.and(matches(boardId, q.strip()));
     }
     return slice(BOARD_POST, where, List.of(BOARD_POST.POST_NO.desc()), userId, offset, limit);
   }
@@ -216,11 +217,11 @@ public class BoardPostRepository {
         .execute();
   }
 
-  /** 게시판 범위 안 활성 사람(이름순). */
+  /** 멘션 후보 — 이 게시판 글을 읽고 알림도 받는 활성 사람(범위 안 사람과 게시판 관리자, 이름순). */
   public List<MentionCandidate> mentionCandidates(long boardId) {
     return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
         .from(USER)
-        .where(USER.ID.in(BoardAccess.activeHumansInScope(DSL.val(boardId))))
+        .where(USER.ID.in(BoardAccess.activeHumanAudience(DSL.val(boardId))))
         .orderBy(USER.NAME.asc(), USER.ID.asc())
         .limit(MENTION_CANDIDATE_LIMIT)
         .fetch(r -> new MentionCandidate(r.value1(), r.value2(), r.value3(), r.value4()));
@@ -234,17 +235,37 @@ public class BoardPostRepository {
             .where(BoardAccess.canRead(BOARD.ID, DSL.val(userId), hasManage)));
   }
 
-  /** 제목·본문·작성자 이름 부분 일치 — % · _ 는 글자 그대로 찾는다. */
-  private static Condition matches(String q) {
+  /**
+   * 제목·본문·작성자 이름 부분 일치 — % · _ 는 글자 그대로 찾는다. 본문은 화면에 글자로 보이지 않는 그림 마크다운과 멘션 토큰을 빼고 찾는다. 뺀 자리에는 줄바꿈을
+   * 두어 앞뒤 글자가 이어 붙어 걸리지 않게 한다. 정규식 치환은 원문이 맞은 글에만 한다.
+   */
+  private static Condition matches(long boardId, String q) {
     String pattern = LikePatternUtils.containsPattern(q);
     return DSL.or(
         BOARD_POST.TITLE.likeIgnoreCase(pattern, '\\'),
-        BOARD_POST.BODY.likeIgnoreCase(pattern, '\\'),
+        BOARD_POST
+            .BODY
+            .likeIgnoreCase(pattern, '\\')
+            .and(
+                DSL.regexpReplaceAll(BOARD_POST.BODY, hiddenInBody(boardId), "\n")
+                    .likeIgnoreCase(pattern, '\\')),
         DSL.exists(
             DSL.selectOne()
                 .from(USER)
                 .where(USER.ID.eq(BOARD_POST.AUTHOR_ID))
                 .and(USER.NAME.likeIgnoreCase(pattern, '\\'))));
+  }
+
+  /**
+   * 이 게시판 글의 본문에서 글자로 보이지 않는 부분(SQL 정규식) — 그림으로 그려지는 마크다운(이 게시판의 그림과 https 그림, 화면의 {@code
+   * BoardPostImage} 와 같은 기준)과 멘션 토큰({@code MentionParser} 와 같은 모양). 다른 게시판의 그림은 화면에 이름이 글자로 보이므로 빼지
+   * 않는다.
+   */
+  private static String hiddenInBody(long boardId) {
+    return "!\\[[^]\\n]*\\]\\((/api/v1/boards/"
+        + boardId
+        + "/images/[0-9]{1,18}|https://[^)\\n]*)\\)|"
+        + MentionParser.tokenRegex();
   }
 
   /** 목록 공통 — 전체 건수 한 번, 쪽 한 번(게시판 이름·댓글 수·북마크 여부까지). */
