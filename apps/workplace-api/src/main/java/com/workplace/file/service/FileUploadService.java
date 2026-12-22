@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.jooq.DSLContext;
 import org.springframework.beans.factory.annotation.Value;
@@ -151,8 +152,13 @@ public class FileUploadService {
    *
    * <p>WP-3241: 권한 게이트(카탈로그에 없던 ai:write)를 풀어 모든 구성원이 올릴 수 있게 됐으므로 스테이징 업로드처럼 테넌트 저장 한도를 잠근 채 본다.
    * 다만 잠금을 쥔 채 최대 3 x 100MB 를 저장소에 쓰면 같은 테넌트의 다른 업로드가 모두 줄 서므로(WP-1519 와 같은 문제), 드라이브
-   * 업로드(DriveStagedUpload)처럼 <b>먼저</b> 파일당 상한을 보고 blob 을 써 둔 뒤, 짧은 트랜잭션에서 한도 잠금·FILE INSERT 만 한다. 그
-   * 트랜잭션이 실패하면 써 둔 blob 을 지운다(FILE 행이 없어 만료 스윕이 찾지 못하는 고아가 되므로).
+   * 업로드(DriveStagedUpload)처럼 <b>먼저</b> 파일당 상한을 보고 blob·썸네일을 써 둔 뒤, 짧은 트랜잭션에서 한도 잠금·FILE INSERT 만
+   * 한다(썸네일은 전체 비트맵을 디코드해 느리므로 잠금 밖에서 만든다 — WP-3241 리뷰 후속).
+   *
+   * <p>써 둔 blob·썸네일은 FILE 행이 없으면 만료 스윕이 찾지 못하는 고아가 되므로 실패 때 지우되, <b>FILE 행이 남지 않은 것이 확실할 때만</b>
+   * 지운다(WP-3241 리뷰 후속). 저장 트랜잭션에 들어가기 전의 실패는 행이 있을 수 없어 바로 지우고, 들어간 뒤는 트랜잭션 종료 콜백이 롤백으로 끝났을
+   * 때({@code STATUS_ROLLED_BACK})만 지운다 — 커밋 중 연결이 끊긴 것처럼 커밋됐는지 모르는 실패({@code STATUS_UNKNOWN})에 지우면
+   * 이미 커밋된 FILE 행이 없는 blob 을 가리키게 되므로, 그때는 고아 blob 을 남기는 쪽을 고른다.
    *
    * <p>이미 트랜잭션 안에서 불리면(테스트 등) 바깥 트랜잭션이 잠금 범위를 정하므로 미리 쓰지 않고 그 안에서 바로 저장한다. RLS 적용 후 FILE INSERT 는
    * 트랜잭션-로컬 GUC(app.tenant_id)가 채워진 트랜잭션 안에서 일어나야 하므로 저장은 늘 {@link #writeTx} 또는 바깥 트랜잭션
@@ -172,26 +178,36 @@ public class FileUploadService {
     long totalBytes = sources.stream().mapToLong(UploadSource::size).sum();
 
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
-      return saveWithinQuota(sources, totalBytes, userId);
+      // 미리 쓰지 않았으므로 blob·썸네일 모두 저장 중에 쓰고 deleteOnRollback 을 건다.
+      return saveWithinQuota(sources.stream().map(PreparedUpload::of).toList(), totalBytes, userId);
     }
     // 빠른 거절 — 한도를 넘는 요청이 최대 300MB 를 쓰고 다시 지우지 않게, 짧은 트랜잭션에서 한 번 먼저 본다. 판정은 아래 저장
     // 트랜잭션이 잠근 채 다시 한다(그사이 다른 업로드가 들어올 수 있으므로).
     writeTx.executeWithoutResult(status -> quotaGuard.assertWithinQuotaLocked(totalBytes));
-    List<UploadSource> staged = new ArrayList<>();
+    List<PreparedUpload> prepared = new ArrayList<>();
+    // 저장 트랜잭션 콜백에 들어갔는지 — 들어간 뒤의 정리는 deleteOnRollback(롤백 확정 때만)에 맡기고 여기서 지우지 않는다.
+    AtomicBoolean txEntered = new AtomicBoolean(false);
     try {
       for (UploadSource source : sources) {
-        staged.add(writeStaged(source));
+        prepared.add(PreparedUpload.of(writeStaged(source)));
       }
+      // blob 을 모두 목록에 올린 뒤 썸네일을 만든다 — 도중에 실패해도 써 둔 것이 모두 정리 대상에 있다.
+      prepared.replaceAll(upload -> withThumbnail(upload.source()));
       return writeTx.execute(
           status -> {
+            txEntered.set(true);
+            // 이 트랜잭션이 롤백으로 끝났을 때만 미리 쓴 blob·썸네일을 지운다(커밋 여부를 모르면 남긴다).
+            prepared.forEach(upload -> writtenPaths(upload).forEach(fileStore::deleteOnRollback));
             try {
-              return saveWithinQuota(staged, totalBytes, userId);
+              return saveWithinQuota(prepared, totalBytes, userId);
             } catch (IOException e) {
               throw new UncheckedIOException(e);
             }
           });
     } catch (RuntimeException | Error e) {
-      staged.forEach(this::discardStaged);
+      if (!txEntered.get()) {
+        prepared.forEach(upload -> writtenPaths(upload).forEach(fileStore::deleteQuietly));
+      }
       if (e instanceof UncheckedIOException io) {
         throw io.getCause();
       }
@@ -201,13 +217,63 @@ public class FileUploadService {
 
   /** 테넌트 저장 한도를 잠근 채 보고(넘으면 409) FILE 행을 넣는다 — 잠금은 호출 트랜잭션이 끝날 때까지 유지된다. */
   private List<FileUploadResponse> saveWithinQuota(
-      List<UploadSource> sources, long totalBytes, Long userId) throws IOException {
+      List<PreparedUpload> uploads, long totalBytes, Long userId) throws IOException {
     quotaGuard.assertWithinQuotaLocked(totalBytes);
     List<FileUploadResponse> results = new ArrayList<>();
-    for (UploadSource source : sources) {
-      results.add(uploadSingleFile(source, userId, CORE_UPLOAD_MAX_BYTES, false));
+    for (PreparedUpload upload : uploads) {
+      results.add(uploadSingleFile(upload, userId, CORE_UPLOAD_MAX_BYTES, false));
     }
     return results;
+  }
+
+  /**
+   * 저장할 출처와, 잠금 밖에서 미리 만든 썸네일(WP-3241 리뷰 후속). {@code thumbnailReady} 가 false 면 썸네일을 아직 만들지 않은 것이라
+   * 저장 중에 만든다(드라이브·단건 경로). true 면 {@code thumbnailPath}(없으면 null)를 그대로 FILE 행에 쓴다.
+   */
+  private record PreparedUpload(UploadSource source, boolean thumbnailReady, String thumbnailPath) {
+    /** 썸네일을 저장 중에 만들 출처. */
+    static PreparedUpload of(UploadSource source) {
+      return new PreparedUpload(source, false, null);
+    }
+  }
+
+  /** 미리 써 둔 출처의 썸네일을 지금(잠금·트랜잭션 밖에서) 만든다. 이미지가 아니거나 생성에 실패하면 썸네일 없이 준비된 것으로 둔다. */
+  private PreparedUpload withThumbnail(UploadSource staged) {
+    String relativePath = ((UploadSource.Staged) staged.writer()).relativePath();
+    String category =
+        categoryOf(MimeNormalizer.normalize(staged.originalName(), staged.contentType()));
+    return new PreparedUpload(
+        staged, true, generateThumbnail(category, staged.size(), relativePath));
+  }
+
+  /**
+   * 미리 써 둔 blob·썸네일의 상대경로 — 실패 정리 대상이다. 트랜잭션 전 실패면 바로 지우고(FILE 행이 있을 수 없다), 들어간 뒤면 롤백이 확정될 때만
+   * 지운다({@link FileStore#deleteOnRollback}).
+   */
+  private static List<String> writtenPaths(PreparedUpload upload) {
+    List<String> paths = new ArrayList<>(2);
+    if (upload.source().writer() instanceof UploadSource.Staged staged) {
+      paths.add(staged.relativePath());
+    }
+    if (upload.thumbnailPath() != null) {
+      paths.add(upload.thumbnailPath());
+    }
+    return paths;
+  }
+
+  /**
+   * IMAGE 범주이고 원본이 {@link #THUMBNAIL_MAX_SOURCE_BYTES} 이하면 원본 옆에 썸네일을 만들고 그 상대경로를, 아니거나 실패하면 null 을
+   * 돌려준다. 생성기는 절대경로를 돌려주므로 상대경로로 바꾼다.
+   */
+  private String generateThumbnail(String category, long size, String relativePath) {
+    if (!"IMAGE".equals(category) || size > THUMBNAIL_MAX_SOURCE_BYTES) {
+      return null;
+    }
+    Path absDir = fileStore.resolve(relativePath).getParent();
+    return thumbnailGenerator
+        .generate(fileStore.resolve(relativePath), absDir)
+        .map(abs -> fileStore.toRelative(Path.of(abs)))
+        .orElse(null);
   }
 
   /**
@@ -216,7 +282,7 @@ public class FileUploadService {
    */
   @Transactional
   public FileUploadResponse upload(UploadSource source, Long userId) throws IOException {
-    return uploadSingleFile(source, userId, Long.MAX_VALUE, false);
+    return uploadSingleFile(PreparedUpload.of(source), userId, Long.MAX_VALUE, false);
   }
 
   /**
@@ -227,7 +293,7 @@ public class FileUploadService {
   @Transactional
   public FileUploadResponse uploadForDrive(UploadSource source, Long userId, long perFileMaxBytes)
       throws IOException {
-    return uploadSingleFile(source, userId, perFileMaxBytes, true);
+    return uploadSingleFile(PreparedUpload.of(source), userId, perFileMaxBytes, true);
   }
 
   /**
@@ -257,7 +323,13 @@ public class FileUploadService {
   private UploadSource writeStaged(UploadSource source) {
     String originalName = SafeFileNames.sanitize(source.originalName(), "file");
     String relativePath = pathBuilder.build(StorageDomain.FILES, originalName);
-    source.writer().writeTo(fileStore, relativePath);
+    try {
+      source.writer().writeTo(fileStore, relativePath);
+    } catch (RuntimeException | Error e) {
+      // 쓰다 끊기면(클라이언트 연결 끊김 등) 반쯤 쓴 파일이 FILE 행 없이 남으므로 지우고 다시 던진다(WP-3241 리뷰 후속).
+      fileStore.deleteQuietly(relativePath);
+      throw e;
+    }
     return new UploadSource(
         source.originalName(),
         source.contentType(),
@@ -339,7 +411,8 @@ public class FileUploadService {
    * 상한(WP-2600). 미리 써 둔 출처({@link UploadSource.Staged})면 그 경로를 그대로 FILE 행에 묶는다.
    */
   private FileUploadResponse uploadSingleFile(
-      UploadSource file, Long userId, long maxBytesCap, boolean perFile) throws IOException {
+      PreparedUpload upload, Long userId, long maxBytesCap, boolean perFile) throws IOException {
+    UploadSource file = upload.source();
     // #735: mime 정규화를 MimeNormalizer 단일 지점으로 통일한다(추출 판정·프리뷰가 같은 값을 보게 함).
     String mimeType = MimeNormalizer.normalize(file.originalName(), file.contentType());
     // 드라이브 경로(perFile, WP-2600)는 범주 상한 없이 파일당 상한만, 그 밖은 범주 상한과 엔드포인트 상한 중 작은 값.
@@ -365,7 +438,8 @@ public class FileUploadService {
       relativePath = pathBuilder.build(StorageDomain.FILES, originalName);
       // FileStore 에 위임하여 루트-기준 상대경로로 저장(디스크 직접 접근 제거).
       file.writer().writeTo(fileStore, relativePath);
-      // WP-3241: 롤백되면 이 트랜잭션에서 쓴 blob 을 지운다(미리 쓴 Staged 출처는 호출부가 discardStaged 로 지운다).
+      // WP-3241: 롤백되면 이 트랜잭션에서 쓴 blob 을 지운다. 미리 쓴 Staged 출처는 호출부가 정리한다 — 코어 업로드는 트랜잭션 전 실패면
+      // 바로 지우고, 들어간 뒤면 deleteOnRollback(롤백 확정 때만), 드라이브는 discardStaged.
       fileStore.deleteOnRollback(relativePath);
     }
 
@@ -373,15 +447,12 @@ public class FileUploadService {
     String storedName = relativePath.substring(relativePath.lastIndexOf('/') + 1);
 
     // IMAGE 카테고리는 썸네일 생성(실패해도 원본 업로드는 유지). 그 외는 null.
-    // ThumbnailGenerator.generate() 는 절대경로 문자열을 반환하므로 toRelative 로 상대경로로 변환 후 저장.
-    String thumbnailPath = null;
-    if ("IMAGE".equals(category) && file.size() <= THUMBNAIL_MAX_SOURCE_BYTES) {
-      Path absDir = fileStore.resolve(relativePath).getParent();
-      thumbnailPath =
-          thumbnailGenerator
-              .generate(fileStore.resolve(relativePath), absDir)
-              .map(abs -> fileStore.toRelative(Path.of(abs)))
-              .orElse(null);
+    // 코어 업로드는 잠금 밖에서 미리 만들어 왔으므로(WP-3241 리뷰 후속) 그 값을 쓰고, 아니면 여기서 만든다.
+    String thumbnailPath;
+    if (upload.thumbnailReady()) {
+      thumbnailPath = upload.thumbnailPath();
+    } else {
+      thumbnailPath = generateThumbnail(category, file.size(), relativePath);
       if (thumbnailPath != null) {
         // 저장 트랜잭션이 롤백되면 썸네일도 고아로 남지 않게 지운다(원본 blob 과 같은 이유).
         fileStore.deleteOnRollback(thumbnailPath);
