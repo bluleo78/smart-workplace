@@ -12,8 +12,9 @@ const badgeVariants = cva(
         default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary:
           "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
+        // WP-3228: 채움(bg-destructive)과 링(ring-destructive)이 같은 색이라 링이 채움에 붙어 보인다 — 배경색 틈(2px)을 둔다.
         destructive:
-          "bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive dark:bg-destructive/60",
+          "bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive focus-visible:ring-offset-2 ring-offset-background in-data-[slot=card]:ring-offset-card in-data-[slot=popover-content]:ring-offset-popover in-data-[slot=dropdown-menu-content]:ring-offset-popover dark:bg-destructive/60",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

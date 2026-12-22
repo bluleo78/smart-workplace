@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { FOCUS_RING_GAP } from "@/components/ui/focus-ring-offset"
 import { CheckIcon } from "lucide-react"
 import { Checkbox as CheckboxPrimitive } from "radix-ui"
 
@@ -10,11 +11,14 @@ function Checkbox({
   className,
   ...props
 }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+  // WP-3228: 체크된 채움(bg-primary)과 링(ring-ring)이 같은 계열이라 링이 채움에 붙어 보인다 — 배경색 틈(2px)을 둔다.
+  // 체크 안 된 칸에도 같은 틈을 둔다(상태 조건 없음).
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
         "peer border-input dark:bg-input/30 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:data-[state=checked]:bg-primary data-[state=checked]:border-primary focus-visible:border-ring focus-visible:ring-ring aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive size-4 shrink-0 rounded-[4px] border shadow-xs transition-shadow outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50",
+        FOCUS_RING_GAP,
         className
       )}
       {...props}

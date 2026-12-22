@@ -4,6 +4,7 @@
 // WP-380: 기한(기본 없음) — 있으면 POST 에 expiresOn.
 import { useState } from 'react';
 
+import { FOCUS_RING_GAP } from '@/components/ui/focus-ring-offset';
 import { useCreateAiMemory } from '@/hooks/queries/useAiMemories';
 import { type AiMemoryScopeKey, defaultAddScope } from '@/lib/aiMemory';
 import { cn } from '@/lib/utils';
@@ -36,7 +37,10 @@ export function AiMemoryAddForm({ onClose, fullScopes }: { onClose: () => void; 
             onClick={() => setKind(s.kind)}
             className={cn(
               'rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 pointer-coarse:px-4 pointer-coarse:text-sm',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              // WP-3228: 선택 칸의 채움(bg-primary)이 링 색과 같은 계열이라, 링 안쪽에 배경색 틈을 둬 채움과 구분한다.
+              // 칸들이 간격 없이 붙어 있어 틈·링이 이웃 칸에 가려지지 않도록 포커스된 칸만 위로 올린다(평소 배치는 그대로).
+              'focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              FOCUS_RING_GAP,
               kind === s.kind ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
             )}
           >
