@@ -42,6 +42,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useEventStream } from '@/hooks/useEventStream'
 import { useInitialHomePrefetch } from '@/hooks/useInitialHomePrefetch'
 import { useInitialIssuePrefetch } from '@/hooks/useInitialIssuePrefetch'
+import { useInitialMailPrefetch } from '@/hooks/useInitialMailPrefetch'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIssueOriginTracker } from '@/hooks/useIssueOrigin'
 import { openPushTarget, takePendingPushTarget } from '@/lib/push/openTarget'
@@ -76,6 +77,8 @@ export function AppLayout() {
   useInitialIssuePrefetch()
   // WP-3220: 첫 주소가 홈이면 레이아웃·알림 목록을 미리 요청(토큰 직후 경로가 못 돌았을 때의 대체 경로).
   useInitialHomePrefetch()
+  // 첫 주소(또는 대기 푸시 목적지)가 메일 받은편지함이면 계정·설정·목록을 미리 요청(WP-3212) — 위와 같은 peek 규칙.
+  useInitialMailPrefetch()
   // 채팅·노트의 앱 링크 판정에 쓸 공개 웹 주소 호스트(WP-1165) — 내부 주소로 접속해도 공개 주소 링크가 카드로 나오게.
   useAppLinkConfig()
 

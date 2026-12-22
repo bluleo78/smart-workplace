@@ -1,6 +1,6 @@
 // 메일 사용자 설정 쿼리/뮤테이션(WP-1744) — 설정 › 메일 계정 「작성 방식」·「목록 보기」(WP-2982) 카드가 읽고 저장하며, 작성 상태 공급자(MailComposeProvider)가
 // 새 작성을 어디서 열지(작성 방식 기본값) 정하려고 읽는다.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { getMailSettings, updateMailSettings } from '../../api/mailSettings';
 import { handleApiError } from '../../lib/api-error';
@@ -13,11 +13,19 @@ export const mailSettingsKey = ['mail', 'settings'] as const;
 const UPDATE_MAIL_SETTINGS_KEY = ['mail', 'settings', 'update'] as const;
 
 /**
+ * 내 메일 설정 쿼리 정의 — 훅(useMailSettings)과 첫 진입 미리 받기가 같은 키·조회 함수·신선도를 쓰도록 한 곳에 둔다.
+ * 자주 바뀌지 않아 5분 동안은 다시 부르지 않는다(저장하면 캐시를 바로 바꾼다).
+ */
+export function mailSettingsQuery() {
+  return queryOptions({ queryKey: mailSettingsKey, queryFn: getMailSettings, staleTime: 5 * 60_000 });
+}
+
+/**
  * 내 메일 설정. 작성 상태 공급자는 앱 셸에서 늘 부르지만 작성창 열기는 이 조회를 기다리지 않는다
- * (못 받았거나 실패하면 우측 하단으로 연다). 자주 바뀌지 않아 5분 동안은 다시 부르지 않는다(저장하면 캐시를 바로 바꾼다).
+ * (못 받았거나 실패하면 우측 하단으로 연다).
  */
 export function useMailSettings({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: mailSettingsKey, queryFn: getMailSettings, staleTime: 5 * 60_000, enabled });
+  return useQuery({ ...mailSettingsQuery(), enabled });
 }
 
 /**

@@ -32,6 +32,7 @@ import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
 import { startInitialContactsPrefetch } from './initialContactsPrefetch';
 import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
+import { startInitialMailPrefetch } from './useInitialMailPrefetch';
 
 // React StrictMode(dev)에서 useEffect가 두 번 실행되어 refresh API가 중복 호출되는 것을 방지.
 // 동시 호출 시 동일한 Promise를 반환하여 실제 HTTP 요청은 한 번만 발생한다.
@@ -160,6 +161,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             startInitialIssuePrefetch(queryClient);
             startInitialHomePrefetch(queryClient);
             startInitialContactsPrefetch(queryClient);
+            // WP-3212: 첫 주소가 메일 받은편지함이면 계정·설정·목록도 같은 시점에 미리 요청한다.
+            startInitialMailPrefetch(queryClient);
           }
           prefetchTenantId = stored?.tenantId;
         }
