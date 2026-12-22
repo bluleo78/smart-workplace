@@ -21,34 +21,63 @@ export type ApprovalToolsClient = ApprovalToolClient & Pick<MemberToolClient, 'g
 
 type Person = { username: string; name: string };
 
-/**
- * 조회할 수 없는 사람의 표시. 고치기는 fieldValues 를 통째로 바꾸므로 읽기에서 null 을 주면 되돌려 보낼 때 칸이 조용히 지워진다 —
- * 이 문자열은 쓰기의 username 조회에서 거절되어 알아차릴 수 있다.
- */
+// username 을 알 수 없는 사람의 표시. 고치기는 fieldValues 를 통째로 바꾸므로 읽기에서 null 을 주면 되돌려 보낼 때 칸이 조용히 지워진다 —
+// 이 문자열은 personId 가 까닭과 함께 거절한다.
+/** 떠난 사람(404)이거나 사람 id 가 아닌 값. */
 const UNKNOWN_PERSON = '(알 수 없는 사용자)';
+/** 일시 장애로 조회하지 못한 사람 — 다시 읽으면 나온다. */
+const UNAVAILABLE_PERSON = '(지금 조회하지 못한 사용자)';
+
+/** 한 번에 보내는 구성원 조회 수 — 양식 목록·긴 결재선이 서버에 한꺼번에 몰리지 않게 한다. */
+const PEOPLE_CONCURRENCY = 5;
+
+/** 조회 결과. */
+type People = {
+  /** USER 칸에 보일 username — 찾지 못했으면 까닭에 맞는 표시. */
+  username(id: number): string;
+  /** 사람 칸. 떠난 사람은 이름만, 일시 장애면 username 자리에 표시를 넣어 떠난 사람으로 보이지 않게 한다. name 은 서버가 준 이름. */
+  view(id: number, name?: string): { username?: string; name?: string };
+};
+
+/** 잠시 뒤 되면 풀리는 실패 — 429·5xx, 또는 응답을 받지 못한 요청(끊김·시간 초과). */
+function isTransient(e: unknown): boolean {
+  const { response, isAxiosError } = e as { response?: { status?: number }; isAxiosError?: boolean };
+  if (response?.status === undefined) return isAxiosError === true;
+  return response.status === 429 || response.status >= 500;
+}
 
 /**
- * user id → {username, name}. 같은 사람은 한 번만 조회한다. 조회에 실패한 id 는 맵에서 빼고 넘어간다(호출부가 서버가 준 이름이나
- * UNKNOWN_PERSON 으로 채운다). 읽기에서는 onlyMissing 으로 404(떠난 사람)만 넘기고 나머지는 올린다 — 일시 장애를 「떠난 사람」으로 보이면 안 된다.
+ * user id → 사람. 같은 사람은 한 번만, PEOPLE_CONCURRENCY 명씩 나눠 조회한다. 일시 장애가 나면 나머지는 묻지 않는다 — 막힌 서버를 더 두드리지 않게.
+ * 읽기(strict)에서는 404(떠난 사람)와 일시 장애만 넘기고, 권한 오류 같은 나머지는 올린다.
  * 쓰기 뒤에는 모두 넘긴다 — 이미 저장됐거나, 원래 오류가 더 중요하다.
  */
-async function people(
-  client: Pick<MemberToolClient, 'getMember'>,
-  ids: Iterable<number>,
-  { onlyMissing = false } = {},
-): Promise<Map<number, Person>> {
+async function people(client: Pick<MemberToolClient, 'getMember'>, ids: Iterable<number>, { strict = false } = {}): Promise<People> {
   const found = new Map<number, Person>();
-  await Promise.all(
-    [...new Set(ids)].map(async (id) => {
-      try {
-        const { username, name } = await client.getMember(id);
-        found.set(id, { username, name });
-      } catch (e) {
-        if (onlyMissing && (e as { response?: { status?: number } }).response?.status !== 404) throw e;
-      }
-    }),
-  );
-  return found;
+  const unavailable = new Set<number>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += PEOPLE_CONCURRENCY) {
+    if (unavailable.size > 0) {
+      for (const id of unique.slice(i)) unavailable.add(id);
+      break;
+    }
+    await Promise.all(
+      unique.slice(i, i + PEOPLE_CONCURRENCY).map(async (id) => {
+        try {
+          const { username, name } = await client.getMember(id);
+          found.set(id, { username, name });
+        } catch (e) {
+          if ((e as { response?: { status?: number } }).response?.status === 404) return;
+          if (strict && !isTransient(e)) throw e;
+          unavailable.add(id);
+        }
+      }),
+    );
+  }
+  return {
+    username: (id) => found.get(id)?.username ?? (unavailable.has(id) ? UNAVAILABLE_PERSON : UNKNOWN_PERSON),
+    view: (id, name) =>
+      found.get(id) ?? (unavailable.has(id) ? { username: UNAVAILABLE_PERSON, ...(name && { name }) } : { name: name ?? UNKNOWN_PERSON }),
+  };
 }
 
 /**
@@ -73,6 +102,7 @@ function valueFormats(forms: ApprovalFormRow[]) {
 
 /**
  * 긴 본문의 구간 읽기. offset·limit 은 UTF-16 코드 단위이고 이모지 같은 쌍은 쪼개지 않는다. 본문 전체를 돌려주면 구간 키를 싣지 않는다.
+ * 끝을 지난 offset 은 더 읽을 것이 없으므로 잘림 표시 없이 빈 본문과 전체 길이만 준다.
  */
 function bodyRange(body: string, range: { offset?: number; limit: number }) {
   let start = Math.min(range.offset ?? 0, body.length);
@@ -83,7 +113,12 @@ function bodyRange(body: string, range: { offset?: number; limit: number }) {
   if (isLowSurrogateAt(body, end)) end = end - 1 > start ? end - 1 : start + 2;
   const slice = body.slice(start, end);
   if (slice.length === body.length) return {};
-  return { body: slice, bodyLength: body.length, bodyTruncated: true, ...(end < body.length && { nextOffset: end }) };
+  return {
+    body: slice,
+    bodyLength: body.length,
+    ...(start < body.length && { bodyTruncated: true }),
+    ...(end < body.length && { nextOffset: end }),
+  };
 }
 
 /** 칸 정의 → 도구 출력. 빈 값(도움말·선택지)은 뺀다. */
@@ -93,7 +128,7 @@ const fieldView = (f: ApprovalFormField) => dropEmpty({ ...f, help: f.help || un
  * 양식 → 도구 출력. 기본 결재선의 id 를 사람으로 바꾸고, 양식 version 등 관리용 값은 문서 version 과 헷갈리지 않게 뺀다.
  * 본문 틀은 하나에 2만 자까지라 withTemplate(양식 하나를 고른 조회)일 때만 싣고, 목록에서는 있다는 것만 알린다.
  */
-function formView(form: ApprovalFormRow, who: Map<number, Person>, withTemplate: boolean) {
+function formView(form: ApprovalFormRow, who: People, withTemplate: boolean) {
   const { enabled: _enabled, sortOrder: _sortOrder, version: _version, updatedAt: _updatedAt, bodyTemplate, ...rest } = form;
   return dropEmpty({
     ...rest,
@@ -103,7 +138,7 @@ function formView(form: ApprovalFormRow, who: Map<number, Person>, withTemplate:
     fields: rest.fields.map(fieldView),
     defaultLine: {
       orgApprovers: form.defaultLine.orgApprovers,
-      steps: (form.defaultLine.steps ?? []).map((s) => ({ kind: s.kind, ...(who.get(s.userId) ?? { name: UNKNOWN_PERSON }) })),
+      steps: (form.defaultLine.steps ?? []).map((s) => ({ kind: s.kind, ...who.view(s.userId) })),
     },
   });
 }
@@ -121,9 +156,7 @@ async function detailView(
   const ids = [drafterId, ...line.map((s) => s.userId)];
   for (const h of history) if (h.actorId != null) ids.push(h.actorId);
   for (const { key, type } of fields) if (type === 'USER' && typeof fieldValues[key] === 'number') ids.push(fieldValues[key]);
-  const who = await people(client, ids, { onlyMissing: true });
-  // 조회에 실패한 사람은 서버가 준 이름만 남긴다.
-  const person = (id: number, name: string) => who.get(id) ?? { name };
+  const who = await people(client, ids, { strict: true });
 
   // 지금 칸 정의에 있는 key 만 싣는다 — 임시 저장에는 양식에서 빠진 옛 칸 값이 남아, USER 칸이었다면 숫자 id 가 그대로 샌다.
   const values: Record<string, unknown> = {};
@@ -132,20 +165,20 @@ async function detailView(
     if (!(key in fieldValues)) continue;
     const value = fieldValues[key];
     if (NON_NUMERIC_TYPES.has(type) && typeof value === 'number') continue;
-    values[key] = type === 'USER' && value != null && value !== '' ? (who.get(value as number)?.username ?? UNKNOWN_PERSON) : value;
+    values[key] = type === 'USER' && value != null && value !== '' ? who.username(value as number) : value;
   }
 
   return {
     ...dropEmpty(rest),
     ...bodyRange(d.body, range),
-    drafter: person(drafterId, drafterName),
+    drafter: who.view(drafterId, drafterName),
     fields: fields.map(fieldView),
     fieldValues: values,
-    line: line.map(({ seq, kind, userId, userName, ...step }) => dropEmpty({ seq, kind, ...person(userId, userName), ...step })),
+    line: line.map(({ seq, kind, userId, userName, ...step }) => dropEmpty({ seq, kind, ...who.view(userId, userName), ...step })),
     history: history.map(({ actorId, actorName, action, ...entry }) =>
       dropEmpty({
         action,
-        actor: actorId != null && actorName != null ? person(actorId, actorName) : undefined,
+        actor: actorId != null && actorName != null ? who.view(actorId, actorName) : undefined,
         ...entry,
       }),
     ),
@@ -164,12 +197,16 @@ async function writeView(client: Pick<MemberToolClient, 'getMember'>, d: Approva
     status: d.status,
     title: d.title,
     version: d.version,
-    line: d.line.map((s) => ({ seq: s.seq, kind: s.kind, ...(who.get(s.userId) ?? { name: s.userName }), state: s.state })),
+    line: d.line.map((s) => ({ seq: s.seq, kind: s.kind, ...who.view(s.userId, s.userName), state: s.state })),
   });
 }
 
-/** 결재선·USER 칸의 username → user id. 결재는 사람이 직접 판단하므로 AI 는 넣지 않는다. */
-async function personId(client: Pick<MemberToolClient, 'searchMembers'>, username: string): Promise<number> {
+/** 결재선·USER 칸의 username → user id. 결재는 사람이 직접 판단하므로 AI 는 넣지 않는다. where 는 오류 문구에 쓸 자리 이름이다. */
+async function personId(client: Pick<MemberToolClient, 'searchMembers'>, username: string, where: string): Promise<number> {
+  // 읽기가 준 표시를 그대로 돌려보낸 경우 — 「구성원을 찾을 수 없습니다」만으로는 고칠 방법을 알 수 없다.
+  if (username === UNKNOWN_PERSON) throw new Error(`${where}의 사람은 조회되지 않습니다. 다른 username 을 넣거나, 비우려면 빼고 보내세요.`);
+  if (username === UNAVAILABLE_PERSON)
+    throw new Error(`${where}의 사람을 읽을 때 잠시 조회하지 못했습니다. 다시 읽어 username 을 확인한 뒤 보내세요.`);
   const r = await requireActiveMember(client, username);
   if ('error' in r) throw new Error(r.error);
   if (r.member.kind === 'AGENT') throw new Error(`결재선·사용자 칸에는 AI 를 넣을 수 없습니다: ${username}. 사람을 지정하세요.`);
@@ -190,7 +227,7 @@ async function toFieldValues(client: Pick<MemberToolClient, 'searchMembers'>, fi
     if (field.type !== 'USER' || value == null || value === '') continue;
     // 숫자를 그대로 보내면 user id 로 받아들여져 username·AI 확인을 건너뛴다.
     if (typeof value !== 'string') throw new Error(`사용자 칸에는 username 을 넣으세요: ${key}(${field.label})`);
-    out[key] = await personId(client, value);
+    out[key] = await personId(client, value, `${key}(${field.label}) 칸`);
   }
   return out;
 }
@@ -212,7 +249,7 @@ async function documentBody(
   if (fieldValues != null) out.fieldValues = await toFieldValues(client, await fields(), fieldValues);
   if (line != null) {
     out.line = [];
-    for (const s of line) out.line.push({ kind: s.kind, userId: await personId(client, s.username) });
+    for (const s of line) out.line.push({ kind: s.kind, userId: await personId(client, s.username, '결재선') });
   }
   return out;
 }
@@ -233,7 +270,7 @@ async function write(client: Pick<MemberToolClient, 'getMember'>, call: () => Pr
     const found = status === 400 && typeof data?.message === 'string' ? USER_ID_ERROR.exec(data.message) : null;
     if (!found) throw e;
     const id = Number(found[2]);
-    const username = (await people(client, [id])).get(id)?.username ?? UNKNOWN_PERSON;
+    const username = (await people(client, [id])).username(id);
     throw new Error(describeApiError(status, { ...data, message: `${found[1]}: ${username}` }));
   }
   return writeView(client, saved);
@@ -279,7 +316,7 @@ export function buildApprovalTools(client: ApprovalToolsClient): SharedTool[] {
         const forms = only !== undefined ? [await client.getApprovalForm(only)] : await client.listApprovalForms();
         // 여러 양식에 같은 사람이 들어가므로 한 번에 모아 조회한다.
         const ids = forms.flatMap((f) => (f.defaultLine.steps ?? []).map((s) => s.userId));
-        const who = await people(client, ids, { onlyMissing: true });
+        const who = await people(client, ids, { strict: true });
         return JSON.stringify({ items: forms.map((f) => formView(f, who, only !== undefined)), valueFormats: valueFormats(forms) });
       },
     },
