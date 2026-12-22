@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { type EditorState, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
-import { CalendarDays, File as FileIcon, FileText, Folder, HardDrive, type LucideIcon, Mail, MessageSquare, SquareKanban } from 'lucide-react'
+import { CalendarDays, ClipboardList, File as FileIcon, FileText, Folder, HardDrive, type LucideIcon, Mail, MessageSquare, SquareKanban } from 'lucide-react'
 
 import { type AppLinkCard, shareCardDrivePath } from '@/api/appLinks'
 import { APP_LINK_KIND_LABEL, type AppHosts, type AppLink, parseAppLink } from '@/lib/appLinks'
@@ -148,6 +148,8 @@ const ICONS: Record<AppLink['kind'], LucideIcon> = {
   MAIL: Mail,
   // 드라이브 공유 링크(WP-1474) — 파일 칩과 같은 아이콘.
   SHARE: FileIcon,
+  // 게시판 글(WP-3168) — 게시판 메뉴·채팅 카드와 같은 아이콘.
+  BOARD_POST: ClipboardList,
 }
 
 // 멘션 칩(WikiMentionChipView)과 같은 바탕 — 이슈 멘션과 이슈 링크 칩이 나란히 있어도 같아 보이게.

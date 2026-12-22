@@ -1,5 +1,6 @@
 package com.workplace.home.controller;
 
+import com.workplace.board.service.BoardPostService;
 import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.drive.exception.DriveShareLinkNotFoundException;
 import com.workplace.drive.service.DriveFileService;
@@ -50,6 +51,7 @@ public class AppLinkController {
   private final CalendarEventService calendarEventService;
   private final MailMessageService mailMessageService;
   private final DriveShareLinkService driveShareLinkService;
+  private final BoardPostService boardPostService;
   // 공개 웹 주소의 호스트 — 서버 OG 제외와 같은 값(PublicAppHost). 설정이 비었거나 잘못됐으면 null.
   private final String appHost;
 
@@ -63,6 +65,7 @@ public class AppLinkController {
       CalendarEventService calendarEventService,
       MailMessageService mailMessageService,
       DriveShareLinkService driveShareLinkService,
+      BoardPostService boardPostService,
       @Value("${workplace.public-base-url:}") String publicBaseUrl) {
     this.issueService = issueService;
     this.pageService = pageService;
@@ -73,6 +76,7 @@ public class AppLinkController {
     this.calendarEventService = calendarEventService;
     this.mailMessageService = mailMessageService;
     this.driveShareLinkService = driveShareLinkService;
+    this.boardPostService = boardPostService;
     this.appHost = PublicAppHost.of(publicBaseUrl);
   }
 
@@ -186,6 +190,18 @@ public class AppLinkController {
     String subject = m.subject() == null || m.subject().isBlank() ? "(제목 없음)" : m.subject();
     String from = m.fromName() == null || m.fromName().isBlank() ? m.fromAddress() : m.fromName();
     return AppLinkCard.mail(subject, from, m.sentAt());
+  }
+
+  /**
+   * 게시판 글 링크(/board/posts/{id}, WP-3168) — 글 읽기와 같은 게시판 권한 규칙. 없는 글과 읽을 수 없는 글은 같은 404(글 API 의 403
+   * 과 달리 글이 있는지도 드러내지 않는다). 조회수는 바꾸지 않는다.
+   */
+  @GetMapping("/board-posts/{id}")
+  public AppLinkCard boardPost(
+      @AuthenticationPrincipal Long callerId, @PathVariable("id") long postId) {
+    var c = boardPostService.linkCard(postId, callerId);
+    return AppLinkCard.boardPost(
+        c.title(), c.boardName(), c.authorName(), c.createdAt().toInstant());
   }
 
   /**

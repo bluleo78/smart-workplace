@@ -2,7 +2,7 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { loadIssueKeyStatus } from './appLinks'
+import { appLinkCardPath, loadIssueKeyStatus } from './appLinks'
 import { client } from './client'
 
 vi.mock('./client', () => ({ client: { post: vi.fn(), get: vi.fn() } }))
@@ -19,6 +19,12 @@ function respondDone() {
 
 beforeEach(() => {
   post.mockReset()
+})
+
+describe('appLinkCardPath', () => {
+  it('게시판 글 카드는 board-posts/{id} 로 받는다(WP-3168)', () => {
+    expect(appLinkCardPath({ kind: 'BOARD_POST', to: '/board/posts/12', postId: 12 })).toBe('/app-links/board-posts/12')
+  })
 })
 
 describe('loadIssueKeyStatus', () => {

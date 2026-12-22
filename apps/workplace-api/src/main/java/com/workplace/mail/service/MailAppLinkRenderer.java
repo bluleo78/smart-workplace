@@ -177,6 +177,7 @@ public class MailAppLinkRenderer {
       case MESSAGE -> open("메시지");
       case EVENT -> open("일정");
       case MAIL -> open("메일");
+      case BOARD_POST -> open("글");
       case SHARE -> shareLine(target.shareToken());
     };
   }

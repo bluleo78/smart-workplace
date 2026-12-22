@@ -196,3 +196,38 @@ describe('AppLinkCardPreview — 공유 링크(WP-1474)', () => {
     expect(screen.queryByTestId('preview')).not.toBeInTheDocument()
   })
 })
+
+describe('AppLinkCard — 게시판 글 링크(WP-3168)', () => {
+  const POST: AppLink = { kind: 'BOARD_POST', to: '/board/posts/12', postId: 12 }
+
+  /** 글 카드 응답을 깔고 카드 하나를 그린다. */
+  async function renderPost(card: AppLinkCardData | { status: number }) {
+    server.use(
+      http.get('/api/v1/app-links/board-posts/12', () =>
+        'status' in card ? HttpResponse.json({ message: '글을 찾을 수 없습니다' }, { status: card.status }) : HttpResponse.json(card),
+      ),
+    )
+    renderWithProviders(<AppLinkCard messageId={1} index={0} link={POST} />)
+    await waitFor(() => expect(screen.getByTestId(TEST_ID)).not.toHaveAttribute('data-state', 'loading'))
+    return screen.getByTestId(TEST_ID)
+  }
+
+  it('첫 줄은 제목, 둘째 줄은 「게시판 · 게시판 이름 · 작성자 · MM-DD」, 누르면 앱 안에서 글로 간다', async () => {
+    const card = await renderPost({
+      kind: 'BOARD_POST', title: '연말 휴무 안내', boardName: '공지사항', authorName: '김경영', sentAt: '2026-12-21T03:00:00Z',
+    })
+    expect(screen.getByTestId(`${TEST_ID}-title`)).toHaveTextContent('연말 휴무 안내')
+    expect(screen.getByTestId(`${TEST_ID}-meta`).textContent).toBe('게시판 · 공지사항 · 김경영 · 12-21')
+    expect(card).toHaveTextContent(/^연말 휴무 안내게시판 · 공지사항 · 김경영 · 12-21$/)
+    expect(card.querySelector('svg.lucide-clipboard-list')).not.toBeNull()
+    expect(card).toHaveAttribute('href', '/board/posts/12')
+    expect(card).not.toHaveAttribute('target')
+  })
+
+  it('볼 수 없거나 없는 글(404)은 「볼 수 없는 글입니다」', async () => {
+    const card = await renderPost({ status: 404 })
+    expect(card).toHaveAttribute('data-state', 'denied')
+    expect(card).toHaveTextContent('볼 수 없는 글입니다')
+    expect(card).not.toHaveAttribute('href')
+  })
+})

@@ -63,6 +63,7 @@ class MailAppLinkRendererTest {
     "http://localhost/chat/channels/2?message=8, 메시지",
     "http://localhost/calendar?eventId=6, 일정",
     "http://localhost/mail/1?messageId=11, 메일",
+    "http://localhost/board/posts/12, 글",
   })
   void 종류마다_표지와_열기_글자를_붙인_표로_바꾼다(String url, String label) {
     Document d = render("<p>" + a(url, url) + "</p>");
@@ -71,6 +72,15 @@ class MailAppLinkRendererTest {
     assertThat(d.select("table a").text()).isEqualTo("Gen:iA Works " + label + " 열기 ›");
     assertThat(d.select("table a").attr("href")).isEqualTo(url);
     assertThat(d.select("p")).isEmpty();
+  }
+
+  @Test
+  void 게시판_글_칩의_제목은_메일에_남지_않는다() {
+    String url = "http://localhost/board/posts/12";
+    MailAppLinkRenderer.Rendered r = renderer.render("<p>" + chip(url, SECRET) + "</p>", SECRET);
+
+    assertThat(r.bodyHtml()).doesNotContain(SECRET).contains("Gen:iA Works 글 열기");
+    assertThat(r.bodyText()).doesNotContain(SECRET).contains("Gen:iA Works 글 열기");
   }
 
   @Test

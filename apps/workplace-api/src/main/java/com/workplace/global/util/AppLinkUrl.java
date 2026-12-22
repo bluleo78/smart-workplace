@@ -23,7 +23,8 @@ public final class AppLinkUrl {
     MESSAGE,
     EVENT,
     MAIL,
-    SHARE
+    SHARE,
+    BOARD_POST
   }
 
   /** shareToken 은 SHARE 일 때만, 그 밖은 null. */
@@ -63,9 +64,9 @@ public final class AppLinkUrl {
    * /drive/spaces/{s}?preview={id}}·{@code /drive/spaces/{s}?folderId={id}}(폴더)·{@code
    * /drive/spaces/{s}}(공간 첫 화면 — 쿼리가 없을 때만, WP-1536)·{@code /chat/channels/{c}?message={id}}·{@code
    * /chat/dms/{c}?message={id}}·{@code /calendar?eventId={id}}·{@code
-   * /mail/{a}?messageId={id}}·{@code /s/{token}}(드라이브 공유 링크, WP-1474 — 쿼리·조각은 보지 않는다) 중 하나(쿼리는 웹처럼
-   * 디코딩하고 처음 나온 값만 본다). 웹 parseAppLink 와 같은 문법이어야 한다 — 두 쪽 테스트가 같은 사례
-   * 표(test/resources/app-links/app-card-urls.json)를 읽어 어긋나면 실패한다.
+   * /mail/{a}?messageId={id}}·{@code /s/{token}}(드라이브 공유 링크, WP-1474 — 쿼리·조각은 보지 않는다)·{@code
+   * /board/posts/{id}}(게시판 글, WP-3168) 중 하나(쿼리는 웹처럼 디코딩하고 처음 나온 값만 본다). 웹 parseAppLink 와 같은 문법이어야
+   * 한다 — 두 쪽 테스트가 같은 사례 표(test/resources/app-links/app-card-urls.json)를 읽어 어긋나면 실패한다.
    *
    * @param appHost {@link PublicAppHost#of} 값. null 이거나 앱 링크가 아니면 empty.
    */
@@ -105,6 +106,10 @@ public final class AppLinkUrl {
     // 메일(WP-1236): /mail/{accountId}?messageId={id}
     if (p.length == 2 && p[0].equals("mail") && ID.matcher(p[1]).matches()) {
       return when(idParam(MAIL_PARAM, m.group(3)), Kind.MAIL);
+    }
+    // 게시판 글(WP-3168): /board/posts/{id} — /edit 등 하위 경로와 /board/posts/new 는 카드가 아니다.
+    if (p.length == 3 && p[0].equals("board") && p[1].equals("posts")) {
+      return when(ID.matcher(p[2]).matches(), Kind.BOARD_POST);
     }
     // 드라이브 공유 링크(WP-1474): /s/{token} — 보는 사람 권한 카드를 웹이 그린다. 하위 경로·다른 접두어는 카드가 아니다.
     if (p.length == 2

@@ -22,6 +22,7 @@ import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.MentionParser;
+import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -85,6 +86,22 @@ public class BoardPostService {
   @Transactional(readOnly = true)
   public PostDetail get(long postId, long userId) {
     return detail(postId, permissions.requireReadablePost(postId, userId).board(), userId);
+  }
+
+  /** 링크 카드 칸(WP-3168). */
+  public record PostLink(
+      String title, String boardName, String authorName, OffsetDateTime createdAt) {}
+
+  /** 앱 링크 카드 — 읽기 권한은 상세와 같지만, 읽을 수 없는 글도 없는 글처럼 404 로 돌려 제목이 새지 않게 한다. 조회수는 바꾸지 않는다. */
+  @Transactional(readOnly = true)
+  public PostLink linkCard(long postId, long userId) {
+    BoardPostRepository.LinkRow r =
+        posts
+            .findReadableLink(postId, userId, permissions.hasManagePermission(userId))
+            .orElseThrow(BoardPostNotFoundException::new);
+    PersonRef author =
+        PersonRefs.of(people.byIds(Collections.singletonList(r.authorId())), r.authorId());
+    return new PostLink(r.title(), r.boardName(), author.name(), r.createdAt());
   }
 
   /** 글쓰기(쓰기 권한) — 번호 뽑기와 INSERT 가 한 트랜잭션이라 번호가 겹치지 않는다. */
@@ -220,6 +237,7 @@ public class BoardPostService {
 
   /** 목록 한 줄의 응답. */
   private static PostRow row(BoardPostRepository.ListRow r, PersonRef author) {
+    BoardPostExcerpt.Excerpt excerpt = BoardPostExcerpt.of(r.boardId(), r.bodyHead());
     return new PostRow(
         r.id(),
         r.boardId(),
@@ -231,7 +249,9 @@ public class BoardPostService {
         r.viewCount(),
         r.commentCount(),
         r.hasAttachment(),
-        r.bookmarked());
+        r.bookmarked(),
+        excerpt.summary(),
+        excerpt.coverImageUrl());
   }
 
   private PostDetail detail(long postId, BoardRow board, long userId) {

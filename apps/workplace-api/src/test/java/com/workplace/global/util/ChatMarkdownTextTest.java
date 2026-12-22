@@ -84,6 +84,15 @@ class ChatMarkdownTextTest {
   }
 
   @Test
+  void veryLongLinkUrlDoesNotOverflow() {
+    String url = "https://x.com/" + "y".repeat(100_000) + "()".repeat(2_000);
+    assertThat(ChatMarkdownText.toPlain("[doc](https://x.com/" + "y".repeat(100_000) + ")"))
+        .isEqualTo("doc");
+    // 괄호 묶음이 상한을 넘는 주소는 링크로 보지 않고 그대로 둔다.
+    assertThat(ChatMarkdownText.toPlain("[doc](" + url + ")")).startsWith("[doc](");
+  }
+
+  @Test
   void crlfAndNull() {
     assertThat(ChatMarkdownText.toPlain("**a**\r\n- b")).isEqualTo("a\nb");
     assertThat(ChatMarkdownText.toPlain(null)).isEmpty();

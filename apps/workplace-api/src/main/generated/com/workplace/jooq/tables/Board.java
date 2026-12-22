@@ -135,6 +135,11 @@ public class Board extends TableImpl<BoardRecord> {
      */
     public final TableField<BoardRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.board.list_layout</code>.
+     */
+    public final TableField<BoardRecord, String> LIST_LAYOUT = createField(DSL.name("list_layout"), SQLDataType.VARCHAR(8).nullable(false).defaultValue(DSL.field(DSL.raw("'TABLE'::character varying"), SQLDataType.VARCHAR)), this, "");
+
     private Board(Name alias, Table<BoardRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -363,6 +368,7 @@ public class Board extends TableImpl<BoardRecord> {
     @Override
     public List<Check<BoardRecord>> getChecks() {
         return Arrays.asList(
+            Internal.createCheck(this, DSL.name("board_list_layout_check"), "(((list_layout)::text = ANY ((ARRAY['TABLE'::character varying, 'CARD'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("board_scope_check"), "(((scope)::text = ANY ((ARRAY['COMPANY'::character varying, 'DEPARTMENT'::character varying, 'MEMBERS'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("board_write_policy_check"), "(((write_policy)::text = ANY ((ARRAY['ALL'::character varying, 'ADMINS'::character varying])::text[])))", true)
         );

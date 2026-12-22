@@ -49,6 +49,14 @@ function open({ enabled = true, initial = [createBoardComment(), mine] as BoardC
 const composer = () => screen.getByRole('textbox', { name: '댓글 입력' })
 
 describe('게시글 댓글', () => {
+  test('댓글의 게시판 글 주소에는 링크 카드를 더하지 않는다(WP-3168)', async () => {
+    const body = `${window.location.origin}/board/posts/12`
+    const { container } = open({ initial: [createBoardComment({ body })] })
+    expect(await screen.findByRole('heading', { name: '댓글 1' })).toBeInTheDocument()
+    expect(await screen.findByText(/board\/posts\/12/)).toBeInTheDocument()
+    expect(container.querySelector('[data-testid^="app-link"], [data-testid^="comment-app-link"]')).toBeNull()
+  })
+
   test('add edit delete', async () => {
     const { user, sent } = open()
     expect(await screen.findByRole('heading', { name: '댓글 2' })).toBeInTheDocument()

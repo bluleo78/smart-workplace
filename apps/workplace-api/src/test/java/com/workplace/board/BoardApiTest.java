@@ -477,6 +477,40 @@ class BoardApiTest extends IntegrationTestBase {
         .isZero();
   }
 
+  @Test
+  void list_layout_defaults_to_table_saves_card_and_keeps_it_when_omitted() throws Exception {
+    long creator = manager(baseDsl);
+    JsonNode created = body(create(creator, request("공지", "COMPANY")), 201);
+    long id = created.get("id").asLong();
+    assertThat(created.get("listLayout").asString()).isEqualTo("TABLE");
+    Map<String, Object> card = request("공지", "COMPANY");
+    card.put("adminUserIds", List.of(creator));
+    card.put("listLayout", "CARD");
+
+    assertThat(body(update(creator, id, card), 200).get("listLayout").asString()).isEqualTo("CARD");
+
+    // 옛 클라이언트는 listLayout 을 보내지 않는다 — 기존 값이 남아야 한다.
+    card.remove("listLayout");
+    assertThat(body(update(creator, id, card), 200).get("listLayout").asString()).isEqualTo("CARD");
+    assertThat(body(call(creator, get("/api/v1/boards/" + id)), 200).get("listLayout").asString())
+        .isEqualTo("CARD");
+    assertThat(
+            find(body(call(creator, get("/api/v1/boards")), 200), id).get("listLayout").asString())
+        .isEqualTo("CARD");
+  }
+
+  @Test
+  void list_layout_can_be_chosen_on_create_and_rejects_unknown_values() throws Exception {
+    long creator = manager(baseDsl);
+    Map<String, Object> card = request("카드", "COMPANY");
+    card.put("listLayout", "CARD");
+    assertThat(body(create(creator, card), 201).get("listLayout").asString()).isEqualTo("CARD");
+
+    Map<String, Object> wrong = request("잘못", "COMPANY");
+    wrong.put("listLayout", "GRID");
+    create(creator, wrong).andExpect(status().isBadRequest());
+  }
+
   /* ───────── 요청 ───────── */
 
   /** 만들기·설정 요청 본문의 기본형 — 사람·부서·관리자는 비워 두고 테스트가 채운다. */

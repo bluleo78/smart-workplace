@@ -1,4 +1,4 @@
-// 글 목록 본문(WP-3158) — 게시판·최근 글·북마크가 함께 쓰는 로딩·실패·빈 상태·표·쪽 이동. 화면 컨텍스트도 여기서 한 번 등록한다.
+// 글 목록 본문(WP-3158) — 게시판·최근 글·북마크가 함께 쓰는 로딩·실패·빈 상태·표(또는 카드)·쪽 이동. 화면 컨텍스트도 여기서 한 번 등록한다.
 import type { UseQueryResult } from '@tanstack/react-query'
 import { type LucideIcon, SearchX } from 'lucide-react'
 import { type ReactNode, useEffect, useEffectEvent } from 'react'
@@ -9,9 +9,10 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { SimplePagination } from '@/components/ui/simple-pagination'
 import { Skeleton } from '@/components/ui/skeleton'
 import { buildBoardContext } from '@/lib/aiScreenContext/builders/board'
-import type { BoardPostRow } from '@/types/board'
+import type { BoardListLayout, BoardPostRow } from '@/types/board'
 import type { PageResponse } from '@/types/common'
 
+import { BoardPostCards } from './BoardPostCards'
 import { BoardPostTable } from './BoardPostTable'
 
 export function BoardPostSection({
@@ -21,6 +22,7 @@ export function BoardPostSection({
   page,
   onPageChange,
   showBoardName,
+  layout = 'TABLE',
   empty,
 }: {
   /** 목록 이름 — 게시판 이름 또는 「최근 글」·「북마크」. */
@@ -31,6 +33,8 @@ export function BoardPostSection({
   page: number
   onPageChange: (page: number, options?: { replace?: boolean }) => void
   showBoardName?: boolean
+  /** 게시판의 목록 모양 — 최근 글·북마크는 주지 않아 표다. */
+  layout?: BoardListLayout
   /** 글이 하나도 없을 때(검색 포함)의 안내. */
   empty: { icon: LucideIcon; title: string; action?: ReactNode; searchReset?: ReactNode }
 }) {
@@ -78,7 +82,11 @@ export function BoardPostSection({
   }
   return (
     <div className="space-y-4">
-      <BoardPostTable posts={data.content} showBoardName={showBoardName} />
+      {layout === 'CARD' ? (
+        <BoardPostCards posts={data.content} />
+      ) : (
+        <BoardPostTable posts={data.content} showBoardName={showBoardName} />
+      )}
       <SimplePagination
         page={page}
         totalPages={data.totalPages}

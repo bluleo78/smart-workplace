@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // 게시판 글 목록·최근·북마크·첫 화면 — 열 내용, 주소의 쪽·검색어, 빈 상태, 접근 불가, 알림 끄기(WP-3158).
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { BoardBookmarksPage } from '@/pages/board/BoardBookmarksPage'
 import { BoardHomePage } from '@/pages/board/BoardHomePage'
@@ -261,6 +261,118 @@ describe('게시판 글 목록', () => {
       handlers: listHandlers(() => createPostPage([]), createBoardDetail({ canManage: true })),
     })
     expect(await screen.findByRole('link', { name: '게시판 설정' })).toHaveAttribute('href', '/board/1/settings')
+  })
+})
+
+/** 관찰을 시작하자마자 화면에 들어온 것으로 알린다 — 기본 대역은 교차를 알리지 않는다. */
+function showAllCovers() {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private notify: IntersectionObserverCallback
+      constructor(notify: IntersectionObserverCallback) {
+        this.notify = notify
+      }
+      observe() {
+        this.notify([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+}
+
+describe('카드 목록', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const cardBoard = createBoardDetail({ listLayout: 'CARD' })
+  const cards = (...rows: BoardPostRow[]) => listHandlers(() => createPostPage(rows), cardBoard)
+  const PATTERN = 'board-card-cover-pattern'
+  const IMAGE_PATH = '/api/v1/boards/1/images/7'
+
+  test('표 대신 카드로 제목·요약·작성자·날짜·댓글·조회를 보이고, 카드 전체가 글 링크다', async () => {
+    const { user, location } = renderScreen(
+      <Routes>
+        <Route path="/board/:boardId" element={<BoardPostListPage />} />
+        <Route path="*" element={<p>글 화면</p>} />
+      </Routes>,
+      { path: '/board/1', handlers: cards(createBoardPostRow({ commentCount: 7 })) },
+    )
+    const list = await screen.findByRole('list', { name: '게시글 목록' })
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    const link = within(list).getByRole('link')
+    expect(link).toHaveAttribute('href', '/board/posts/101')
+    for (const text of ['신규 입사자 소개', '새로 합류한 분들을 소개합니다.', '김경영', '12-22', '댓글 7', '조회 32']) {
+      expect(link).toHaveTextContent(text)
+    }
+    expect(link).not.toHaveTextContent('2026-12-22')
+    expect(within(link).getByTestId(PATTERN)).toBeInTheDocument()
+    await user.click(within(link).getByText('새로 합류한 분들을 소개합니다.'))
+    await screen.findByText('글 화면')
+    expect(location()).toBe('/board/posts/101')
+  })
+
+  test('https 표지는 그대로 지연 로딩하고, 실패하면 무늬를 보인다', async () => {
+    renderScreen(ui, { path: '/board/1', handlers: cards(createBoardPostRow({ coverImageUrl: 'https://example.com/a.png' })) })
+    const link = await screen.findByRole('link', { name: /신규 입사자 소개/ })
+    const img = link.querySelector('img')!
+    expect(img).toHaveAttribute('src', 'https://example.com/a.png')
+    expect(img).toHaveAttribute('loading', 'lazy')
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer')
+    expect(within(link).queryByTestId(PATTERN)).not.toBeInTheDocument()
+    fireEvent.error(img)
+    expect(link.querySelector('img')).toBeNull()
+    expect(within(link).getByTestId(PATTERN)).toBeInTheDocument()
+  })
+
+  test('게시판 그림 표지는 화면에 들어올 때 인증 요청으로 받는다', async () => {
+    showAllCovers()
+    const requested: string[] = []
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: [
+        ...cards(createBoardPostRow({ coverImageUrl: IMAGE_PATH })),
+        http.get(IMAGE_PATH, () => {
+          requested.push(IMAGE_PATH)
+          return new HttpResponse(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png' } })
+        }),
+      ],
+    })
+    const link = await screen.findByRole('link', { name: /신규 입사자 소개/ })
+    await waitFor(() => expect(link.querySelector('img')).toHaveAttribute('src', expect.stringMatching(/^blob:/)))
+    expect(requested).toEqual([IMAGE_PATH])
+  })
+
+  test('화면에 들어오기 전에는 표지를 받지 않는다', async () => {
+    // 그림 핸들러가 없으므로 요청하면 테스트가 실패한다.
+    const { queryClient } = renderScreen(ui, { path: '/board/1', handlers: cards(createBoardPostRow({ coverImageUrl: IMAGE_PATH })) })
+    const link = await screen.findByRole('link', { name: /신규 입사자 소개/ })
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(link.querySelector('img')).toBeNull()
+  })
+
+  test('표지를 받지 못하면 무늬를 보인다', async () => {
+    showAllCovers()
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: [
+        ...cards(createBoardPostRow({ coverImageUrl: IMAGE_PATH })),
+        http.get(IMAGE_PATH, () => new HttpResponse(null, { status: 404 })),
+      ],
+    })
+    expect(await screen.findByTestId(PATTERN)).toBeInTheDocument()
+  })
+
+  test('이 게시판의 그림이 아닌 경로는 요청하지 않고 무늬다', async () => {
+    showAllCovers()
+    renderScreen(ui, { path: '/board/1', handlers: cards(createBoardPostRow({ coverImageUrl: '/api/v1/boards/2/images/7' })) })
+    expect(await screen.findByTestId(PATTERN)).toBeInTheDocument()
+  })
+
+  test('검색 결과도 카드다', async () => {
+    renderScreen(ui, { path: '/board/1?q=%EC%9E%85%EC%82%AC', handlers: cards(createBoardPostRow()) })
+    expect(await screen.findByRole('list', { name: '게시글 목록' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })
 

@@ -14,7 +14,7 @@ import { createBoardDetail, createBoardPostRow, createPostPage } from '../../tes
 
 mockViewport()
 
-function renderList(canManage: boolean, extra: HttpHandler[] = []) {
+function renderList(canManage: boolean, extra: HttpHandler[] = [], listLayout: 'TABLE' | 'CARD' = 'TABLE') {
   // 게시판 글 목록은 탭 루트라 머리말에 검색·도움말·알림이 붙는다 — AppLayout 의 상태 Provider 가 필요하다.
   return renderScreen(
     withAppProviders(
@@ -26,7 +26,7 @@ function renderList(canManage: boolean, extra: HttpHandler[] = []) {
       path: '/board/1',
       handlers: [
         http.get('/api/v1/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
-        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail({ canManage }))),
+        http.get('/api/v1/boards/:id', () => HttpResponse.json(createBoardDetail({ canManage, listLayout }))),
         http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage([createBoardPostRow({ commentCount: 3 })]))),
         ...extra,
       ],
@@ -70,4 +70,11 @@ test('관리할 수 없으면 ⋯ 메뉴에 알림만 있고, 하나뿐이어도
   expect(screen.getByTestId('mobile-header-more')).toBeInTheDocument()
   expect(screen.queryByTestId('mobile-header-inline-action')).not.toBeInTheDocument()
   expect(screen.queryByText('게시판 설정')).not.toBeInTheDocument()
+})
+
+test('카드 게시판은 모바일에서도 카드 목록이다', async () => {
+  renderList(false, [], 'CARD')
+  const list = await screen.findByRole('list', { name: '게시글 목록' })
+  expect(list).toHaveAttribute('data-layout', 'card')
+  expect(within(list).getByRole('link')).toHaveTextContent('새로 합류한 분들을 소개합니다.')
 })

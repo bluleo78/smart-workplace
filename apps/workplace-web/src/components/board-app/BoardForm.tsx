@@ -1,4 +1,4 @@
-// 게시판 만들기·설정 폼(WP-3158) — 이름·설명·범위(부서/지정 대상)·글쓰기·관리자·댓글. 저장 단추는 화면 머리말이 form 속성으로 잇는다.
+// 게시판 만들기·설정 폼(WP-3158) — 이름·설명·범위(부서/지정 대상)·글쓰기·관리자·댓글·목록 모양. 저장 단추는 화면 머리말이 form 속성으로 잇는다.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
@@ -38,6 +38,7 @@ const schemaFor = (editing: boolean) =>
       groups: z.array(namedSchema),
       writePolicy: z.enum(['ALL', 'ADMINS']),
       commentsEnabled: z.boolean(),
+      listLayout: z.enum(['TABLE', 'CARD']),
       admins: z.array(namedSchema),
     })
     .superRefine((v, ctx) => {
@@ -64,6 +65,11 @@ const SCOPES = [
 const WRITE_POLICIES = [
   { value: 'ALL', label: '범위 안 모두' },
   { value: 'ADMINS', label: '관리자만' },
+] as const
+
+const LIST_LAYOUTS = [
+  { value: 'TABLE', label: '표' },
+  { value: 'CARD', label: '카드' },
 ] as const
 
 /** 폼 한 줄 — 넓으면 왼쪽 이름·오른쪽 입력, 좁으면 위아래. */
@@ -241,6 +247,7 @@ export function BoardForm({
       groups: initial?.memberGroups ?? [],
       writePolicy: initial?.writePolicy ?? 'ALL',
       commentsEnabled: initial?.commentsEnabled ?? true,
+      listLayout: initial?.listLayout ?? 'TABLE',
       admins: initial ? namedPeople(initial.admins) : creator ? [creator] : [],
     },
   })
@@ -303,6 +310,7 @@ export function BoardForm({
       writePolicy: v.writePolicy,
       commentsEnabled: v.commentsEnabled,
       adminUserIds: v.admins.map((a) => a.id),
+      listLayout: v.listLayout,
     }),
   )
   const errorProps = (field: 'name' | 'description') =>
@@ -381,6 +389,15 @@ export function BoardForm({
             name="writePolicy"
             render={({ field }) => (
               <Segmented options={WRITE_POLICIES} value={field.value} onChange={field.onChange} labelledBy="board-write-label" />
+            )}
+          />
+        </Row>
+        <Row label="목록 모양" labelId="board-layout-label">
+          <Controller
+            control={control}
+            name="listLayout"
+            render={({ field }) => (
+              <Segmented options={LIST_LAYOUTS} value={field.value} onChange={field.onChange} labelledBy="board-layout-label" />
             )}
           />
         </Row>

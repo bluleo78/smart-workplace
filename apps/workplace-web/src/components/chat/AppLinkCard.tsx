@@ -1,8 +1,8 @@
-// 채팅 본문의 우리 앱 링크 카드(WP-896, 시안 A) — 이슈·노트·드라이브 파일·폴더(WP-1536) 링크 아래에 보는 사람 권한으로 그 순간 채운 정보를 보인다.
+// 채팅 본문의 우리 앱 링크 카드(WP-896, 시안 A) — 이슈·노트·드라이브 파일·폴더(WP-1536)·게시판 글(WP-3168) 링크 아래에 보는 사람 권한으로 그 순간 채운 정보를 보인다.
 // 카드 전체가 앱 안 이동 링크다(본문 URL 은 지금처럼 새 탭 — 가는 곳이 앱 밖 화면(/s/… 등)이면 카드도 새 탭, WP-1474). 볼 수 없거나 없는 대상은
 // 정보 없이 점선 자리에 「볼 수 없는 …」만 둔다(만료된 공유 링크의 410 은 「만료된 공유 링크」).
 // 드라이브 공유 링크(/s/sl_…, WP-1474)는 보는 사람이 공간 구성원이면 드라이브 파일 카드, 아니면 링크 상태(열림·비밀번호) 카드다.
-import { Ban, CalendarDays, FileText, Folder, HardDrive, Lock, Mail, MessageSquare, SquareKanban } from 'lucide-react'
+import { Ban, CalendarDays, ClipboardList, FileText, Folder, HardDrive, Lock, Mail, MessageSquare, SquareKanban } from 'lucide-react'
 import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -18,7 +18,7 @@ import { useAppLinkCard } from '@/hooks/queries/useAppLinks'
 import { APP_LINK_KIND_LABEL, type AppLink } from '@/lib/appLinks'
 import { allDayLocalDate } from '@/lib/calendar'
 import { channelHashName } from '@/lib/channelHashName'
-import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay } from '@/lib/formatters'
+import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay, formatMonthDayNumeric } from '@/lib/formatters'
 import { priorityLabel } from '@/lib/issueGrouping'
 import { mimeFromFilename } from '@/lib/mimeFromFilename'
 import { IssueStatusBadge } from '@/pages/projects/components/IssueStatusBadge'
@@ -161,6 +161,20 @@ function CardBody({ data, testId }: { data: AppLinkCardData; testId: string }) {
       return <IconCardBody icon={<HardDrive className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />} head="드라이브" title={data.title} testId={testId} />
     case 'SHARE':
       return <ShareCardBody data={data} testId={testId} />
+    case 'BOARD_POST': {
+      // 게시판 글(WP-3168) — 첫 줄은 제목, 둘째 줄은 「게시판 · 게시판 이름 · 작성자 · MM-DD」. 날짜는 글 카드 목록과 같은 표기다.
+      const meta = ['게시판', data.boardName, data.authorName, data.sentAt ? formatMonthDayNumeric(data.sentAt) : '']
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        <IconCardBody
+          icon={<ClipboardList className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
+          title={data.title}
+          meta={meta}
+          testId={testId}
+        />
+      )
+    }
   }
 }
 
@@ -201,13 +215,16 @@ function TitledCardBody({
   )
 }
 
-/** 큰 아이콘 + 머리글·제목(·덧줄) — 드라이브 파일·폴더·공간 카드(WP-1536)와 공유 링크 카드(WP-1474)가 같은 모양을 쓴다. */
-function IconCardBody({ icon, head, title, meta, testId }: { icon: ReactNode; head: ReactNode; title: string; meta?: string; testId: string }) {
+/**
+ * 큰 아이콘 + 머리글·제목(·덧줄) — 드라이브 파일·폴더·공간 카드(WP-1536)와 공유 링크 카드(WP-1474)가 같은 모양을 쓴다.
+ * 게시판 글 카드(WP-3168)는 머리글 없이 제목·덧줄 두 줄이다.
+ */
+function IconCardBody({ icon, head, title, meta, testId }: { icon: ReactNode; head?: ReactNode; title: string; meta?: string; testId: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
       {icon}
       <div className="min-w-0">
-        <div className="truncate text-xs text-muted-foreground">{head}</div>
+        {head && <div className="truncate text-xs text-muted-foreground">{head}</div>}
         <div className="truncate font-semibold text-primary" data-testid={`${testId}-title`}>
           {title}
         </div>

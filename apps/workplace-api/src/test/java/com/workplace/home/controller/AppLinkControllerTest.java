@@ -447,6 +447,93 @@ class AppLinkControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.message").value(missing));
   }
 
+  /** 지정 범위 게시판 — owner 만 범위 안이고 관리자다(활성 관리자가 있어야 board:manage 만으로 읽히지 않는다). */
+  private long seedMembersBoard(String name) {
+    long boardId =
+        dsl.insertInto(Tables.BOARD)
+            .set(Tables.BOARD.NAME, name)
+            .set(Tables.BOARD.SCOPE, "MEMBERS")
+            .set(Tables.BOARD.WRITE_POLICY, "ALL")
+            .returning(Tables.BOARD.ID)
+            .fetchOne()
+            .getId();
+    dsl.insertInto(Tables.BOARD_ADMIN)
+        .set(Tables.BOARD_ADMIN.BOARD_ID, boardId)
+        .set(Tables.BOARD_ADMIN.USER_ID, ownerId)
+        .execute();
+    dsl.insertInto(Tables.BOARD_MEMBER)
+        .set(Tables.BOARD_MEMBER.BOARD_ID, boardId)
+        .set(Tables.BOARD_MEMBER.USER_ID, ownerId)
+        .execute();
+    return boardId;
+  }
+
+  private long seedPost(long boardId, String title) {
+    return dsl.insertInto(Tables.BOARD_POST)
+        .set(Tables.BOARD_POST.BOARD_ID, boardId)
+        .set(Tables.BOARD_POST.POST_NO, 1)
+        .set(Tables.BOARD_POST.TITLE, title)
+        .set(Tables.BOARD_POST.BODY, "본문 비밀")
+        .set(Tables.BOARD_POST.AUTHOR_ID, ownerId)
+        .set(Tables.BOARD_POST.CREATED_AT, OffsetDateTime.parse("2026-12-21T09:30:00Z"))
+        .returning(Tables.BOARD_POST.ID)
+        .fetchOne()
+        .getId();
+  }
+
+  @Test
+  void 게시판_글_링크는_제목_게시판_작성자_작성_시각을_주고_조회수를_올리지_않는다() throws Exception {
+    long postId = seedPost(seedMembersBoard("공지사항"), "연말 휴무 안내");
+
+    String json =
+        call("/api/v1/app-links/board-posts/" + postId, ownerId)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    Map<String, Object> card = JsonPath.read(json, "$");
+    // 종류가 쓰는 칸만 — 본문·다른 종류의 칸은 싣지 않는다.
+    assertThat(card)
+        .containsOnlyKeys("kind", "title", "boardName", "authorName", "sentAt")
+        .containsEntry("kind", "BOARD_POST")
+        .containsEntry("title", "연말 휴무 안내")
+        .containsEntry("boardName", "공지사항")
+        .containsEntry("authorName", userName(ownerId))
+        .containsEntry("sentAt", "2026-12-21T09:30:00Z");
+    assertThat(
+            dsl.select(Tables.BOARD_POST.VIEW_COUNT)
+                .from(Tables.BOARD_POST)
+                .where(Tables.BOARD_POST.ID.eq(postId))
+                .fetchOne()
+                .value1())
+        .isZero();
+  }
+
+  @Test
+  void 게시판_범위_밖_글과_없는_글은_제목_없는_같은_404() throws Exception {
+    long boardId = seedMembersBoard("비밀 게시판");
+    long postId = seedPost(boardId, "극비 글 제목");
+
+    ResultActions outside = call("/api/v1/app-links/board-posts/" + postId, strangerId);
+    ResultActions missing = call("/api/v1/app-links/board-posts/999999999", strangerId);
+
+    outside.andExpect(status().isNotFound());
+    missing.andExpect(status().isNotFound());
+    assertThat(errorMessage(outside)).isEqualTo(errorMessage(missing));
+    assertThat(outside.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
+        .doesNotContain("극비 글 제목", "비밀 게시판", "title", "boardName");
+
+    // 범위에서 빠진 사람이 예전에 받은 링크도 같다.
+    dsl.insertInto(Tables.BOARD_MEMBER)
+        .set(Tables.BOARD_MEMBER.BOARD_ID, boardId)
+        .set(Tables.BOARD_MEMBER.USER_ID, strangerId)
+        .execute();
+    call("/api/v1/app-links/board-posts/" + postId, strangerId).andExpect(status().isOk());
+    dsl.deleteFrom(Tables.BOARD_MEMBER).where(Tables.BOARD_MEMBER.USER_ID.eq(strangerId)).execute();
+    call("/api/v1/app-links/board-posts/" + postId, strangerId).andExpect(status().isNotFound());
+  }
+
   @Test
   void 기존_종류의_응답은_공유_링크_칸이_늘어도_그대로다() throws Exception {
     // 카드 칸이 늘어도(WP-1474) NON_NULL 이라 파일 카드는 여전히 kind·title 두 키뿐이다.

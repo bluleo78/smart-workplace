@@ -12,9 +12,9 @@ import type { UserSummary } from '@/types/user'
 import { client } from './client'
 
 export interface AppLinkCard {
-  kind: 'ISSUE' | 'PAGE' | 'FILE' | 'FOLDER' | 'DRIVE_SPACE' | 'MESSAGE' | 'EVENT' | 'MAIL' | 'SHARE'
+  kind: 'ISSUE' | 'PAGE' | 'FILE' | 'FOLDER' | 'DRIVE_SPACE' | 'MESSAGE' | 'EVENT' | 'MAIL' | 'SHARE' | 'BOARD_POST'
   /**
-   * 이슈 제목 / 노트 제목 / 파일 이름 / 폴더 이름 / 드라이브 공간 이름 / 메시지 본문 앞부분 / 일정 제목 / 메일 제목 / 공유 파일 이름.
+   * 이슈 제목 / 노트 제목 / 파일 이름 / 폴더 이름 / 드라이브 공간 이름 / 메시지 본문 앞부분 / 일정 제목 / 메일 제목 / 공유 파일 이름 / 게시판 글 제목.
    * SHARE 의 PASSWORD 카드는 파일 이름 대신 서버가 정한 고정 문구다 — 비구성원에게 이름을 흘리지 않는다(WP-1474).
    */
   title: string
@@ -29,9 +29,11 @@ export interface AppLinkCard {
   channelName?: string
   /** MESSAGE — CHANNEL | DM */
   channelKind?: 'CHANNEL' | 'DM'
-  /** MESSAGE — 작성자 / MAIL — 보낸 사람 */
+  /** MESSAGE — 작성자 / MAIL — 보낸 사람 / BOARD_POST — 글쓴이 */
   authorName?: string
-  /** MESSAGE — 보낸 시각 / MAIL — 메일 날짜(ISO) */
+  /** BOARD_POST — 게시판 이름(WP-3168) */
+  boardName?: string
+  /** MESSAGE — 보낸 시각 / MAIL — 메일 날짜 / BOARD_POST — 작성 시각(ISO) */
   sentAt?: string
   /** EVENT — 시작·끝(ISO), 종일 여부 */
   startAt?: string
@@ -87,6 +89,8 @@ export function appLinkCardPath(link: AppLink): string {
       return `/app-links/mails/${link.mailId}`
     case 'SHARE':
       return `/app-links/shares/${encodeURIComponent(link.token)}`
+    case 'BOARD_POST':
+      return `/app-links/board-posts/${link.postId}`
   }
 }
 

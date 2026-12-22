@@ -43,9 +43,13 @@ public final class ChatMarkdownText {
   /** 줄머리 목록 표시. 번호는 3자리까지 — {@code 2026. 10. 25.} 같은 날짜 줄을 목록으로 보지 않도록. */
   private static final Pattern LIST_MARKER = Pattern.compile("^\\s*(?:[-*+]|\\d{1,3}[.)])\\s+");
 
-  /** 링크 {@code [글](url)} — url 안 괄호 한 겹까지 허용. */
+  /**
+   * 링크 {@code [글](url)} — url 안 괄호 한 겹까지(50쌍까지) 허용. 자바 정규식은 반복 그룹을 한 번마다 재귀하므로, 글자는 소유 수량자로 한꺼번에 먹고
+   * 괄호 묶음 반복에는 상한을 둔다(긴 주소에서 StackOverflowError 방지, WP-3168).
+   */
   private static final Pattern LINK =
-      Pattern.compile("\\[([^\\]\\n]*)\\]\\(((?:[^()\\s]|\\([^()\\s]*\\))+)\\)");
+      Pattern.compile(
+          "\\[([^\\]\\n]*)\\]\\((?!\\))([^()\\s]*+(?:\\([^()\\s]*+\\)[^()\\s]*+){0,50}+)\\)");
 
   private static final Pattern UNDERLINE_TAG = Pattern.compile("(?i)</?u>");
   private static final Pattern STRIKE = Pattern.compile("~~(?=\\S)(.+?)(?<=\\S)~~");

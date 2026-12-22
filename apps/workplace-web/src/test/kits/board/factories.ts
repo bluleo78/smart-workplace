@@ -18,6 +18,7 @@ export function createBoardSummary(over: Partial<BoardSummary> = {}): BoardSumma
     departmentName: null,
     writePolicy: 'ALL',
     commentsEnabled: true,
+    listLayout: 'TABLE',
     canManage: false,
     canWrite: true,
     muted: false,
@@ -52,6 +53,8 @@ export function createBoardPostRow(over: Partial<BoardPostRow> = {}): BoardPostR
     commentCount: 0,
     hasAttachment: false,
     bookmarked: false,
+    summary: '새로 합류한 분들을 소개합니다.',
+    coverImageUrl: null,
     ...over,
   }
 }
