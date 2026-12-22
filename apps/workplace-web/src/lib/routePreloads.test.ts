@@ -55,6 +55,13 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/projects/WP/issues/12/edit')).toEqual([])
     expect(selectRoutePreloads('/projects/WP/issues')).toEqual(['projectTabs', 'projectIssues'])
   })
+  it('모든 이슈 화면은 페이지 청크를 미리 받는다(WP-3203)', () => {
+    expect(selectRoutePreloads('/issues')).toEqual(['allIssues'])
+    expect(selectRoutePreloads('/issues/')).toEqual(['allIssues'])
+    expect(selectRoutePreloads('/issuesfoo')).toEqual([])
+    expect(selectRoutePreloads('/issues-x')).toEqual([])
+    expect(selectRoutePreloads('/projects/AB/issues')).toEqual(['projectTabs', 'projectIssues'])
+  })
   it('관리 화면 목록 주소는 설정 레이아웃과 그 페이지 청크를 받는다(WP-2080)', () => {
     expect(selectRoutePreloads('/settings/users')).toEqual(['settingsLayout', 'adminUsers'])
     expect(selectRoutePreloads('/settings/users/')).toEqual(['settingsLayout', 'adminUsers'])

@@ -73,6 +73,8 @@ export const ROUTE_PRELOADS = [
   // 탭 라우트만: overview·timeline·cycles·versions(목록)·workflow·notes(/:pageId). versions/:id 상세는 탭 밖이다.
   [/^\/projects\/[^/]+\/(?:(?:timeline|cycles|versions|overview|workflow)|notes(?:\/[^/]+)?)\/?$/, ['projectTabs']],
   [/^\/projects\/?$/, ['projectList']],
+  // 모든 이슈(/issues, WP-3203) — 첫 진입의 목록 API 가 페이지 청크를 기다리지 않게 미리 받는다
+  [/^\/issues\/?$/, ['allIssues']],
   // /mail/compose 는 셸 밖 새 창이라 제외
   [/^\/mail(?!\/compose(?:\/|$))(?:\/|$)/, ['mailLayout', 'mailInbox']],
   // 인덱스(목록) 청크는 모듈 루트 정확히 일치일 때만 — 채팅 깊은 주소(/chat/channels/5 등)는 레이아웃만 받는다
