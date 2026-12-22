@@ -28,7 +28,6 @@ async function stubHwp(page: Page, id: number, preview: PreviewStub[]) {
 async function openViewer(page: Page, id: number) {
   await page.goto('/mail/1')
   await page.getByTestId(`mail-row-${DOC_MAIL_ID}`).click()
-  await page.getByTestId('mail-attachments-toggle').click()
   await page.getByTestId(`mail-attachment-open-${id}`).click()
   await expect(page.getByTestId('attachment-viewer')).toHaveAccessibleName(`${HWP_NAME} 미리보기`)
 }

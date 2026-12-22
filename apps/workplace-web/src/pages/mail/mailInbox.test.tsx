@@ -320,8 +320,7 @@ test('인라인 이미지 조회가 실패하면 그 첨부는 목록에 남고 
     ],
   })
   await user.click(await screen.findByTestId('mail-row-10'))
-  await user.click(await screen.findByTestId('mail-attachments-toggle', {}, { timeout: 10_000 }))
-  expect(await screen.findByTestId('mail-attachment-open-5')).toBeInTheDocument()
+  expect(await screen.findByTestId('mail-attachment-open-5', {}, { timeout: 10_000 })).toBeInTheDocument()
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('src="cid:7dc8b642.png"')
   // 메일 본문은 body 스크롤 스타일(WP-1749)을 받지 않는다 — 공용 머리말(SANDBOX_HEAD)만.
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).not.toContain('data-scrolling-document')
@@ -361,7 +360,6 @@ test('본문 인라인 이미지 cid: 는 첨부를 받아 data URI 로 치환�
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('src="cid:none.png"')
   // 인라인 이미지(5)만 받아 왔고(PDF 첨부 6 은 받지 않음), 첨부 목록에는 일반 첨부(6)만 남는다.
   expect(contents.calls.map((c) => c.url.pathname)).toEqual(['/api/v1/mail/attachments/5/content'])
-  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   expect(screen.getByTestId('mail-attachment-open-6')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-attachment-open-5')).not.toBeInTheDocument()
 })
@@ -382,7 +380,6 @@ test('HTML 이 없어 text 본문을 보이면 이미지 첨부는 목록에 남
   await user.click(await screen.findByTestId('mail-row-10'))
   expect(await screen.findByText('안내 본문')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-body-html')).not.toBeInTheDocument()
-  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   expect(screen.getByTestId('mail-attachment-open-5')).toBeInTheDocument()
   expect(contents.calls).toHaveLength(0)
 })

@@ -498,7 +498,6 @@ describe('메일', () => {
       http.get('/api/v1/mail/messages/91', () => HttpResponse.json(detail({ id: 91, subject: '견적 요청', attachments }))),
       http.get('/api/v1/mail/attachments/:id/content', () => new HttpResponse('본문', { headers: { 'content-type': 'text/plain' } })),
     ])
-    await view.user.click(await screen.findByTestId('mail-attachments-toggle'))
     await view.user.click(await screen.findByTestId('mail-attachment-open-1'))
     await chipHas('파일 안건.txt')
     // view 는 원래 화면(메일함)을 그대로 쓴다 — 미리 보기는 그 위에 겹친 층이다.

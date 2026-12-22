@@ -263,7 +263,6 @@ test('칩을 그리기만 해서는 첨부를 받지 않는다 — 인라인 이
   const { contents, handlers } = viewerHandlers()
   const { user } = renderMail('/mail/1', { handlers })
   await user.click(await screen.findByTestId('mail-row-10'))
-  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   expect(await screen.findByTestId('mail-attachment-open-6')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-attachment-open-5')).not.toBeInTheDocument()
   await waitFor(() => expect(contents.calls.map((c) => c.url.pathname)).toEqual(['/api/v1/mail/attachments/5/content']))
@@ -276,7 +275,6 @@ test('칩을 그리기만 해서는 첨부를 받지 않는다 — 인라인 이
 test('다른 메일 주소로 바뀌면(?preview 그대로) 앞 메일 첨부를 계속 보여 주지 않고 찾을 수 없음 안내', async () => {
   const { user } = renderMail('/mail/1', { handlers: viewerHandlers().handlers })
   await user.click(await screen.findByTestId('mail-row-10'))
-  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   await user.click(await screen.findByTestId('mail-attachment-open-7'))
   // 본문 칸(preview-body)은 뷰어가 열리면 바로 생기고 텍스트는 별도 콘텐츠 요청으로 채워진다 — 요소가 아니라 내용을 기다린다(WP-1032).
   await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent(MEMO_TEXT), { timeout: 5000 })
@@ -380,7 +378,6 @@ function hwpHandlers(id: number, preview: () => Response) {
 async function openHwp(id: number, handlers: NonNullable<Parameters<typeof renderMail>[1]>['handlers']) {
   const view = renderMail('/mail/1', { handlers })
   await view.user.click(await screen.findByTestId('mail-row-13'))
-  await view.user.click(await screen.findByTestId('mail-attachments-toggle'))
   await view.user.click(await screen.findByTestId(`mail-attachment-open-${id}`))
   expect(await screen.findByTestId('attachment-viewer')).toHaveAccessibleName(`${HWP_NAME} 미리보기`)
   return view

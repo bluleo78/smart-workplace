@@ -222,3 +222,27 @@ test('첨부는 가로로 스크롤되는 한 줄 작은 칩이고, 칩은 44px 
   const firstLine = (await page.getByText('본문 1번째 줄입니다.').boundingBox())!
   expect(firstLine.y).toBeLessThan(page.viewportSize()!.height / 2)
 })
+
+// WP-3154 — 스크롤바를 숨긴 첨부 줄은 오른쪽에 더 있을 때만 화면 끝에 흐림을 얹는다.
+test('첨부가 넘치면 화면 오른쪽 끝에 흐림이 보이고, 끝까지 밀면 사라진다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await stubMail(page)
+  await mockApi(page, 'GET', '/api/v1/mail/messages/11', detail({
+    id: 11, seen: true, bodyText: BODY_TEXT, bodyHtml: null,
+    attachments: [61, 62, 63].map((id) => ({ id, filename: `현장 점검 결과 보고서 ${id}.pdf`, contentType: 'application/pdf', sizeBytes: 1024, contentId: null })),
+  }))
+  await page.goto('/mail/1')
+  await openMail(page, 11)
+
+  const list = page.getByTestId('mail-attachments')
+  const fade = page.getByTestId('mail-attachments-fade')
+  await expect(fade).toBeVisible()
+  const [fadeBox, listBox] = [(await fade.boundingBox())!, (await list.boundingBox())!]
+  expect(Math.round(fadeBox.x + fadeBox.width)).toBe(page.viewportSize()!.width)
+  expect(Math.round(fadeBox.y)).toBe(Math.round(listBox.y))
+  expect(Math.round(fadeBox.height)).toBe(Math.round(listBox.height))
+
+  await list.evaluate((ul) => ul.scrollTo({ left: ul.scrollWidth }))
+  await expect(fade).toHaveCount(0)
+  await list.evaluate((ul) => ul.scrollTo({ left: 0 }))
+  await expect(fade).toBeVisible()
+})

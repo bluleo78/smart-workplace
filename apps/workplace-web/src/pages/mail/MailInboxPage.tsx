@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Check, ChevronDown, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, MoreHorizontal, Paperclip, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, ZoomIn } from 'lucide-react'
-import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, MoreHorizontal, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, ZoomIn } from 'lucide-react'
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import { FilterInput } from '@/components/ui/filter-input'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
+import { useCanScrollRight } from '@/hooks/useCanScrollRight'
 import { FOCUSABLE } from '@/hooks/useDialogFocusRestore'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
@@ -50,7 +51,7 @@ import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { isEscapeForInnerOverlay, isPlainEscape, isTextEntryTarget } from '@/lib/escapeOverlay'
-import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/formatters'
+import { formatDateTime, formatRelativeTime } from '@/lib/formatters'
 import { hasOpenMark, parseId } from '@/lib/historyParam'
 import { closeFocusViewKey, pickCloseFocusRowId } from '@/lib/mailCloseFocus'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
@@ -75,12 +76,11 @@ import { permanentDeleteState } from '@/lib/mailTrashActions'
 import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, resolveMailView, unreadCountForView } from '@/lib/mailView'
 import { MAIL_ZOOM_DEFAULT, zoomFactor } from '@/lib/mailZoom'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
-import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
+import { HIDE_SCROLLBAR, SCROLL_FADE_RIGHT } from '@/lib/scrollStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { getMessage, getViewUnreadCount, type MailViewScope } from '../../api/mailMessages'
-import { FileTypeIcon } from '../../components/drive/FileTypeIcon'
 import { ConversationRow } from '../../components/mail/ConversationRow'
 import { MailCalendarInviteCard } from '../../components/mail/MailCalendarInviteCard'
 import { MailCategoryItems, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
@@ -96,8 +96,6 @@ import {
   MailPermanentDeleteMenuItem,
   MailTrashEmptyRow,
 } from '../../components/mail/MailTrashActions'
-import { mailAttachmentMime, mailAttachmentName } from '../../components/viewer/viewerItems'
-import { splitName } from '../../components/viewer/viewerNav'
 import { mailMessageKeys } from '../../hooks/queries/mailMessageKeys'
 import { useChangeMailCategory } from '../../hooks/queries/useChangeMailCategory'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
@@ -136,6 +134,8 @@ import {
   type MailIssueDraft,
   toCategoryState,
 } from '../../types/mailMessage'
+import { MailAttachmentChip } from './MailAttachmentChip'
+import { MailAttachmentStrip } from './MailAttachmentStrip'
 import { MailZoomBar, type ZoomBarFocusHandle } from './MailBodyZoomControls'
 import { MailDraftsPage } from './MailDraftsPage'
 import { mailListEmptyCopy } from './mailEmptyCopy'
@@ -259,61 +259,37 @@ function buildReplyDraft(detail: EmailMessageDetail, all: boolean, accountId: nu
   }
 }
 
-// 첨부 파일 목록 — 칩을 누르면 통합 첨부 뷰어로 연다(WP-280). 다운로드는 뷰어의 ⬇ 가 맡는다.
-// compact(모바일 상세, WP-400) — 첨부가 첫 화면을 차지하지 않게 가로로 스크롤되는 한 줄 작은 칩. 화면 가장자리까지 스크롤되게
-// 좌우 여백(px-4)만큼 바깥으로 넓힌다. 칩은 32px 높이로 보이고, 위아래 투명 영역으로 44px 터치를 맞춘다(한 줄이라 이웃과 겹치지 않는다).
+// 모바일 상세 첨부 목록(WP-400) — 칩을 누르면 통합 첨부 뷰어로 연다(WP-280). 다운로드는 뷰어의 ⬇ 가 맡는다.
+// 첨부가 첫 화면을 차지하지 않게 가로로 스크롤되는 한 줄 작은 칩. 화면 가장자리까지 스크롤되게 좌우 여백(px-4)만큼 바깥으로 넓힌다.
+// 스크롤바를 숨겨 더 있는지 보이지 않으므로, 오른쪽에 남은 칩이 있을 때만 화면 끝에 흐림을 얹는다(WP-3154).
+// 데스크톱은 MailAttachmentStrip(WP-3154)이 그린다.
 function AttachmentList({
   attachments,
   onPreview,
-  compact = false,
 }: {
   attachments: EmailAttachmentMeta[]
   onPreview: (a: EmailAttachmentMeta) => void
-  compact?: boolean
 }) {
+  const listRef = useRef<HTMLUListElement>(null)
+  // 스크롤·크기·첨부 구성이 바뀔 때마다 다시 잰다. 메일이 바뀌면 상세가 key 로 새로 그려져 스크롤 위치도 처음부터다.
+  const canScrollRight = useCanScrollRight(listRef)
   return (
-    <ul
-      data-testid="mail-attachments"
-      className={cn(
-        'mt-2 flex gap-2',
-        compact ? '-mx-4 flex-nowrap overflow-x-auto px-4 py-1.5' : 'flex-wrap',
-        compact && HIDE_SCROLLBAR,
+    // 래퍼가 바깥 여백을 맡아 흐림의 right-0 이 화면 끝(스크롤 영역의 보이는 끝)에 놓인다.
+    <div className="relative -mx-4 mt-2">
+      <ul
+        ref={listRef}
+        data-testid="mail-attachments"
+        aria-label={`첨부 파일 ${attachments.length}개`}
+        className={cn('flex flex-nowrap gap-2 overflow-x-auto px-4 py-1.5', HIDE_SCROLLBAR)}
+      >
+        {attachments.map((a) => (
+          <MailAttachmentChip key={a.id} attachment={a} onPreview={onPreview} variant="compact" />
+        ))}
+      </ul>
+      {canScrollRight && (
+        <div data-testid="mail-attachments-fade" aria-hidden className={cn(SCROLL_FADE_RIGHT, 'w-8 to-transparent')} />
       )}
-    >
-      {attachments.map((a) => {
-        const name = mailAttachmentName(a)
-        // 확장자를 잃지 않게 앞부분만 말줄임하고 꼬리(확장자 포함)는 늘 보인다 — 뷰어 제목과 같은 규칙(splitName).
-        const [head, tail] = splitName(name)
-        return (
-          // min-w-0·max-w-full — flex-wrap 줄 폭을 넘지 않아야 360px 에서도 이름이 줄바꿈 대신 말줄임된다.
-          <li key={a.id} className={compact ? 'max-w-[14rem] shrink-0' : 'min-w-0 max-w-full'}>
-            {/* 칩 전체가 미리보기 버튼(WP-280) — 이슈 첨부 칩과 같은 형식 아이콘·크기 표시, 테두리가 바뀌는 hover 로 누를 수 있음을 알린다.
-                포커스 링은 공용 Button 과 같은 토큰(border-ring + ring-ring/50 3px) — 다크에서도 테두리와 구분된다. */}
-            <button
-              type="button"
-              data-testid={`mail-attachment-open-${a.id}`}
-              aria-label={`${name} 미리보기`}
-              title={`${name} 미리보기`}
-              onClick={() => onPreview(a)}
-              className={cn(
-                'flex max-w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border bg-muted px-2 py-1 text-left text-xs outline-none transition-colors hover:border-foreground/30 hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                compact
-                  ? "relative h-8 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-['']"
-                  : 'sm:max-w-[18rem] pointer-coarse:min-h-11',
-              )}
-            >
-              <FileTypeIcon mimeType={mailAttachmentMime(a)} className="size-3.5" />
-              {/* whitespace-pre — 잘리는 자리 끝 공백이 flex 항목 끝에서 사라지지 않게(ViewerTitle 과 같은 이유). */}
-              <span className="flex min-w-0" data-testid={`mail-attachment-name-${a.id}`}>
-                <span className="min-w-0 truncate whitespace-pre">{head}</span>
-                <span className="shrink-0 whitespace-pre">{tail}</span>
-              </span>
-              <span className="shrink-0 text-muted-foreground">{formatFileSize(a.sizeBytes)}</span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
+    </div>
   )
 }
 
@@ -482,9 +458,6 @@ function MessageDetailPanel({
   // 원본 보기는 해당 메시지에만 유효 — id 로 기억해 다른 메일을 열면 effect 없이 다크 기본값으로 돌아간다.
   const darkHtml = useMailDarkHtml(showsHtml ? rawHtml : null)
   const [originalShownId, setOriginalShownId] = useState<number | null>(null)
-  // WP-2278 데스크톱 첨부 칩 펼침 — 펼친 메일 id 로 든다. 다른 메일을 열면 id 가 달라져 effect 없이 다시 접힌다. 훅 순서 고정을 위해 조기 return 앞에 둔다.
-  const [attachOpenId, setAttachOpenId] = useState<number | null>(null)
-  const attachListId = useId()
   const darkened = showsHtml && darkHtml !== rawHtml
   const showOriginal = darkened && originalShownId === messageId
   // WP-2278 더보기 단추 — 「완전히 삭제」 확인 창이 닫힐 때 초점이 돌아갈 곳(메뉴 항목은 메뉴와 함께 사라진다). 조기 return 앞(훅 순서 고정).
@@ -627,31 +600,14 @@ function MessageDetailPanel({
       이슈로 만듦: {linked.data.issueKey}
     </span>
   ) : null
-  // WP-2278 데스크톱 첨부 — 「첨부 n개 ▾」 칩 한 개로 접어 두고, 누르면 아래에 첨부 목록을 펼친다(동작 줄·본문을 밀어내지 않게).
-  const attachOpen = attachOpenId === detail.id
+  // WP-3154 데스크톱 첨부 — 한 줄 칩으로 바로 보이고 넘치는 것만 「+n개」로 접는다. key 로 메일마다 폭을 새로 잰다.
   const attachmentList =
     listedAttachments.length > 0 ? (
-      <>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-2"
-          data-testid="mail-attachments-toggle"
-          aria-expanded={attachOpen}
-          aria-controls={attachOpen ? attachListId : undefined}
-          onClick={() => setAttachOpenId(attachOpen ? null : detail.id)}
-        >
-          <Paperclip aria-hidden />
-          {`첨부 ${listedAttachments.length}개`}
-          <ChevronDown aria-hidden className={cn('transition-transform', attachOpen && 'rotate-180')} />
-        </Button>
-        {attachOpen && (
-          <div id={attachListId}>
-            <AttachmentList attachments={listedAttachments} onPreview={attachmentViewer.onPreview} />
-          </div>
-        )}
-      </>
+      <MailAttachmentStrip
+        key={detail.id}
+        attachments={listedAttachments}
+        onPreview={attachmentViewer.onPreview}
+      />
     ) : null
   const aiActions = aiAvailable && aiEnabled
   // WP-1341 열린 메일의 분류 상태 — 메뉴의 현재 값(✓)·되돌리기 항목·[되돌리기] 값.
@@ -833,7 +789,7 @@ function MessageDetailPanel({
         linkedIssue={linkedBadge}
         attachments={
           listedAttachments.length > 0 ? (
-            <AttachmentList compact attachments={listedAttachments} onPreview={attachmentViewer.onPreview} />
+            <AttachmentList attachments={listedAttachments} onPreview={attachmentViewer.onPreview} />
           ) : null
         }
         body={mobileBody}

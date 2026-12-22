@@ -1,4 +1,4 @@
-// 메일 상세 동작 줄(WP-2278) E2E — 데스크톱 1280px 에서 단추가 한 줄에 놓이고 첨부는 칩으로 접히며, 더보기 메뉴·본문 확대 막대가 화면·상세 칸을 넘치지 않는지(@layout).
+// 메일 상세 동작 줄(WP-2278) E2E — 데스크톱 1280px 에서 단추가 한 줄에 놓이고 첨부는 한 줄 칩으로 바로 보이며, 더보기 메뉴·본문 확대 막대가 화면·상세 칸을 넘치지 않는지(@layout).
 // 더보기 항목·휴지통·보낸편지함 분기·메뉴 동작은 vitest(lib/mailDetailActions.test.ts·pages/mail)가 지킨다.
 import { detail, mailAccount, summary } from '../../factories/mail.factory'
 import { mockApi } from '../../fixtures/api-mock'
@@ -6,7 +6,7 @@ import { expect, test } from '../../fixtures/auth.fixture'
 
 test.describe('메일 상세 동작 줄', () => {
   test(
-    '밖 단추·더보기·링크가 한 줄에 놓이고, 첨부는 「첨부 n개」 칩으로 접히며, 더보기 메뉴는 화면 안에 뜬다',
+    '밖 단추·더보기·링크가 한 줄에 놓이고, 첨부는 누르지 않아도 한 줄 칩으로 보이며, 더보기 메뉴는 화면 안에 뜬다',
     { tag: '@layout' },
     async ({ authenticatedPage: page }) => {
       await page.setViewportSize({ width: 1280, height: 800 })
@@ -45,10 +45,12 @@ test.describe('메일 상세 동작 줄', () => {
       const last = boxes[boxes.length - 1]
       expect(last.x + last.width).toBeLessThanOrEqual(panelBox.x + panelBox.width - 16)
 
-      // 첨부는 칩만 보이고 목록은 접혀 있다.
-      await expect(page.getByTestId('mail-attachments-toggle')).toBeVisible()
-      await expect(page.getByTestId('mail-attachments-toggle')).toContainText('첨부 2개')
-      await expect(page.getByTestId('mail-attachments')).toHaveCount(0)
+      // 첨부 칩 두 개가 누르지 않아도 같은 줄에 보이고, 다 들어가므로 「+n개」는 없다.
+      const first = await page.getByTestId('mail-attachment-open-1').boundingBox()
+      const second = await page.getByTestId('mail-attachment-open-2').boundingBox()
+      if (!first || !second) throw new Error('첨부 칩 boundingBox 없음')
+      expect(Math.abs(second.y - first.y)).toBeLessThanOrEqual(1)
+      await expect(page.getByTestId('mail-attachments-toggle')).toHaveCount(0)
 
       // 더보기 메뉴는 뷰포트 안에 뜬다.
       await page.getByTestId('mail-more').click()

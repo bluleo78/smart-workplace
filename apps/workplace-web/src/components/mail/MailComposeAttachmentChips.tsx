@@ -136,7 +136,7 @@ function useFirstRowOverflow(enabled: boolean, items: ComposeAttachment[]) {
 }
 
 /**
- * 칩 하나. 받은 메일 첨부 칩(MailInboxPage AttachmentList)과 같은 크기·모양을 써서 보내는 첨부와 받은 첨부가 한 모양으로 보이게 한다.
+ * 칩 하나. 받은 메일 첨부 칩(MailAttachmentChip)과 같은 크기·모양을 써서 보내는 첨부와 받은 첨부가 한 모양으로 보이게 한다.
  * 터치(모바일)에선 칩 높이와 ✕·다시 시도를 44px 로 키운다 — 칩이 세로로 쌓여 hit 영역을 밖으로 넓히면 이웃 칩과 겹치므로 안쪽으로 키운다.
  */
 function AttachmentChip({
