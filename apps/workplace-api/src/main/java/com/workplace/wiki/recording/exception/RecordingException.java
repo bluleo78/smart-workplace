@@ -92,6 +92,24 @@ public class RecordingException extends RuntimeException implements CodedExcepti
     return of(HttpStatus.CONFLICT, "RECORDING_AUDIO_DELETED", "녹음 소리가 지워져 다시 변환할 수 없습니다");
   }
 
+  /** 변환이 끝나지 않아(READY 전) 들을 소리가 아직 없음(409). */
+  public static RecordingException notReady() {
+    return of(HttpStatus.CONFLICT, "RECORDING_NOT_READY", "녹음이 아직 준비되지 않았습니다");
+  }
+
+  /** 화자 구분이 없는 녹음이거나 전문에 없는 화자 번호, 또는 이름이 1~80자가 아님(400). */
+  public static RecordingException invalidSpeaker() {
+    return of(HttpStatus.BAD_REQUEST, "RECORDING_INVALID_SPEAKER", "화자를 바꿀 수 없습니다");
+  }
+
+  /** 소리 보관 기간이 정한 값(30·90·365일, 계속 보관)이 아님(400). */
+  public static RecordingException invalidRetention() {
+    return of(
+        HttpStatus.BAD_REQUEST,
+        "RECORDING_INVALID_RETENTION",
+        "소리 보관 기간은 30일·90일·365일·계속 보관 중에서 고릅니다");
+  }
+
   /** 내용이 지원하는 소리 형식이 아님(400). */
   public static RecordingException notAudio() {
     return of(HttpStatus.BAD_REQUEST, "NOT_AUDIO", "지원하는 소리 파일이 아닙니다");

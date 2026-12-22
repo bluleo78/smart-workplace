@@ -93,6 +93,17 @@ public class RecordingFileStorage {
         .map(fileStore::resolve);
   }
 
+  /** 소리 파일의 절대 경로와 저장된 원래 이름 — 재생·내려받기 응답이 쓴다. */
+  public record StoredAudio(Path path, String originalName) {}
+
+  /** file 행이 가리키는 소리의 경로와 원래 이름. 행이 없으면 빈 값(트랜잭션 안에서 부른다). */
+  public Optional<StoredAudio> findStored(long fileId) {
+    return dsl.select(FILE.STORAGE_PATH, FILE.ORIGINAL_NAME)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOptional(r -> new StoredAudio(fileStore.resolve(r.value1()), r.value2()));
+  }
+
   /** file 행들이 가리키는 저장 경로 — 묶음으로 지우기 전에 읽는다. */
   public List<String> findStoragePaths(Collection<Long> fileIds) {
     return dsl.select(FILE.STORAGE_PATH)

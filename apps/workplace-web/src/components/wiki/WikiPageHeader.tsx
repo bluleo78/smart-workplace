@@ -1,4 +1,4 @@
-import { ChevronDown, FileCode, History, Link2, Link2Off, ListTree, Loader2, Lock, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
+import { ChevronDown, FileCode, History, Link2, Link2Off, ListTree, Loader2, Lock, Mic, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -70,6 +70,7 @@ export function WikiPageHeader({
   canDelete,
   onViewSource,
   onViewHistory,
+  onUploadRecording,
   presence,
   shared = false,
   shareExpired = false,
@@ -113,6 +114,8 @@ export function WikiPageHeader({
   onViewSource: () => void
   /** 버전 기록 열기(WP-282). 읽기 권한만 있으면 볼 수 있다 — 복원 버튼만 편집 권한으로 가린다. 없으면 항목을 두지 않는다. */
   onViewHistory?: () => void
+  /** 회의 녹음 파일 고르기 열기(WP-3232). 올릴 수 있을 때(켜짐·편집 권한·일반 노트)만 넘긴다 — 없으면 「녹음」 메뉴를 두지 않는다. 휴대폰은 ⋯ 메뉴 안 항목. */
+  onUploadRecording?: () => void
   /** 접속자 아바타(WP-173) — WikiEditor 가 만든 요소. 다른 접속자가 없으면 null. 동기화 칩 앞에 둔다(시안 collab-overview). */
   presence?: ReactNode
   /** 이 페이지를 링크로 공유 중인지(WP-579) — 버튼이 「공유 중」으로 바뀌고 모바일은 제목 옆에 표시한다. */
@@ -314,6 +317,24 @@ export function WikiPageHeader({
       </span>
     </span>
   )
+  // 「녹음」 메뉴(WP-3232, 데스크톱) — 항목은 「파일 올리기」 하나. 휴대폰은 아래 ⋯ 메뉴 안에 같은 항목을 둔다.
+  const recordingControl =
+    onUploadRecording && !isMobile && !isAccessLost(syncStatus) ? (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" data-testid="wiki-recording-menu">
+            <Mic aria-hidden="true" />
+            녹음
+            <ChevronDown aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem data-testid="wiki-recording-upload" onSelect={() => setTimeout(onUploadRecording, 0)}>
+            파일 올리기
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ) : null
   // 페이지 메뉴(마크다운 소스·버전 기록·삭제).
   const pageMenu = (
     <DropdownMenu>
@@ -414,6 +435,12 @@ export function WikiPageHeader({
         {isMobile && onOpenTocSheet && (
           <DropdownMenuItem data-testid="wiki-menu-toc" onSelect={() => setTimeout(onOpenTocSheet, 0)}>
             <ListTree className="mr-2 h-4 w-4" aria-hidden="true" /> 목차
+          </DropdownMenuItem>
+        )}
+        {/* 휴대폰의 녹음 올리기(WP-3232) — 데스크톱은 헤더 「녹음」 메뉴가 맡는다. */}
+        {isMobile && onUploadRecording && !isAccessLost(syncStatus) && (
+          <DropdownMenuItem data-testid="wiki-menu-recording-upload" onSelect={() => setTimeout(onUploadRecording, 0)}>
+            <Mic className="mr-2 h-4 w-4" aria-hidden="true" /> 녹음 · 파일 올리기
           </DropdownMenuItem>
         )}
         {/* 소스 보기는 읽기 권한만으로 충분하다 — 이 드롭다운 자체가 권한 분기 밖에 있다. */}
@@ -557,6 +584,7 @@ export function WikiPageHeader({
                 목차
               </Button>
             ))}
+          {recordingControl}
           {!aiHidden && aiControl}
           {pageMenu}
         </>

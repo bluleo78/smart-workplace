@@ -19,7 +19,7 @@ vi.mock('@/components/mobile/DetailAiButton', () => ({ DetailAiButton: () => nul
 function renderMobileHeader(
   aiLabel: string | null,
   syncStatus: SyncStatus = 'live',
-  lock: { editLocked?: boolean; onEditLockChange?: (next: boolean) => void; onOpenTocSheet?: () => void } = {},
+  lock: { editLocked?: boolean; onEditLockChange?: (next: boolean) => void; onOpenTocSheet?: () => void; onUploadRecording?: () => void } = {},
 ) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
   server.use(...wikiStarHandlers)
@@ -40,6 +40,7 @@ function renderMobileHeader(
         editLocked={lock.editLocked}
         onEditLockChange={lock.onEditLockChange}
         onOpenTocSheet={lock.onOpenTocSheet}
+        onUploadRecording={lock.onUploadRecording}
       />
     </MobileDetailCtx.Provider>,
   )
@@ -124,5 +125,17 @@ describe('WikiPageHeader 휴대폰 「목차」 항목', () => {
     renderMobileHeader(null)
     await userEvent.click(screen.getByTestId('wiki-page-menu'))
     expect(screen.queryByRole('menuitem', { name: '목차' })).toBeNull()
+  })
+})
+
+// 회의 녹음(WP-3232) — 휴대폰은 헤더 「녹음」 단추 대신 ⋯ 메뉴 안 항목.
+describe('WikiPageHeader 휴대폰 「녹음」', () => {
+  it('휴대폰에서는 더보기 메뉴 안에 파일 올리기가 있다', async () => {
+    const onUpload = vi.fn()
+    renderMobileHeader(null, 'live', { onUploadRecording: onUpload })
+    expect(screen.queryByRole('button', { name: '녹음' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '페이지 메뉴' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /파일 올리기/ }))
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1))
   })
 })

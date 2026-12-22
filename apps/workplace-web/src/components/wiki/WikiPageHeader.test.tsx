@@ -31,6 +31,7 @@ function renderHeader(
     onAiAction?: (key: string) => void
     tocOn?: boolean
     onToggleToc?: () => void
+    onUploadRecording?: () => void
   } = {},
 ) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
@@ -57,6 +58,7 @@ function renderHeader(
       shareTarget={props.shareTarget}
       tocOn={props.tocOn}
       onToggleToc={props.onToggleToc}
+      onUploadRecording={props.onUploadRecording}
     />,
   )
 }
@@ -271,5 +273,21 @@ describe('WikiPageHeader 「목차」 단추', () => {
   it('onToggleToc 가 없으면 단추가 없다', () => {
     renderHeader({})
     expect(screen.queryByRole('button', { name: '목차' })).toBeNull()
+  })
+})
+
+// 회의 녹음(WP-3232) — 데스크톱 헤더의 「녹음」 메뉴.
+describe('WikiPageHeader 「녹음」 메뉴', () => {
+  it('onUploadRecording 이 없으면 녹음 메뉴가 없다', () => {
+    renderHeader({})
+    expect(screen.queryByRole('button', { name: '녹음' })).toBeNull()
+  })
+
+  it('있으면 파일 올리기를 누를 때 부른다', async () => {
+    const onUpload = vi.fn()
+    renderHeader({ onUploadRecording: onUpload })
+    await userEvent.click(screen.getByRole('button', { name: '녹음' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: '파일 올리기' }))
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1))
   })
 })

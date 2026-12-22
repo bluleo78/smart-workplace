@@ -60,6 +60,10 @@ function shareServer(init: { mine?: WikiShareListItem[]; all?: WikiShareListItem
     http.get('/api/v1/admin/wiki/share-policy', () =>
       init.fail === 'policy' ? HttpResponse.json({ message: '오류' }, { status: 500 }) : HttpResponse.json({ externalShareEnabled: s.external }),
     ),
+    // 같은 화면의 「회의 녹음」 구역(WP-3232)이 부르는 정책 조회 — 이 파일은 공유만 본다.
+    http.get('/api/v1/admin/wiki/recording-policy', () =>
+      HttpResponse.json({ enabled: false, retentionDays: 90, engineName: null, engineHost: null }),
+    ),
     http.put('/api/v1/admin/wiki/share-policy', async ({ request }) => {
       const body = (await request.json()) as { externalShareEnabled: boolean }
       puts.push(body)

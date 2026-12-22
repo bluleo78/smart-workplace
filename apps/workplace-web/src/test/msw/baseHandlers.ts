@@ -249,6 +249,8 @@ export const shellHandlers = [
     HttpResponse.json({ summary: null, status: 'TOO_SHORT', summaryVersion: null, pageVersion: 1, summarizedAt: null }),
   ),
   http.get(`${API}/wiki/pages/:id/backlinks`, () => HttpResponse.json({ items: [] })),
+  // 노트 회의 녹음 칸(WP-3232) — 기본은 녹음 없음·올릴 수 없음
+  http.get(`${API}/wiki/pages/:id/recordings`, () => HttpResponse.json({ usable: false, items: [] })),
   // 노트 하단 연결된 일정 패널(WP-1703) — 기본은 이어진 일정 없음
   http.get(`${API}/calendar/notes/:id/events`, () => HttpResponse.json({ items: [] })),
   http.get(`${API}/user-groups`, () => HttpResponse.json({ shared: [], personal: [] })),

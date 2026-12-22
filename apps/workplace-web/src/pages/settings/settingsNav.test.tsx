@@ -24,6 +24,7 @@ const settingsHandlers = [
   http.get('/api/v1/admin/issue-relation-types', () => HttpResponse.json([])),
   http.get('/api/v1/admin/wiki/shares', () => HttpResponse.json([])),
   http.get('/api/v1/admin/wiki/share-policy', () => HttpResponse.json({ externalShareEnabled: true })),
+  http.get('/api/v1/admin/wiki/recording-policy', () => HttpResponse.json({ enabled: false, retentionDays: 90, engineName: null, engineHost: null })),
   // 구성원 화면(WP-2633)은 역할 배지·필터를 위해 관리자 전용 /users 와 /roles 를 읽는다.
   http.get('/api/v1/users', () => HttpResponse.json(createPageResponse([]))),
   http.get('/api/v1/roles', () => HttpResponse.json([])),

@@ -42,6 +42,7 @@ function wikiHandlers(puts: unknown[]) {
   return [
     http.get('/api/v1/admin/wiki/shares', () => HttpResponse.json([])),
     http.get('/api/v1/admin/wiki/share-policy', () => HttpResponse.json({ externalShareEnabled: true })),
+    http.get('/api/v1/admin/wiki/recording-policy', () => HttpResponse.json({ enabled: false, retentionDays: 90, engineName: null, engineHost: null })),
     http.put('/api/v1/admin/wiki/share-policy', async ({ request }) => {
       const body = (await request.json()) as { externalShareEnabled: boolean }
       puts.push(body)

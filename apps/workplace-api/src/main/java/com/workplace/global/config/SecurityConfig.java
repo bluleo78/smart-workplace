@@ -143,6 +143,18 @@ public class SecurityConfig {
                         org.springframework.http.HttpMethod.HEAD,
                         com.workplace.drive.service.DrivePlaybackService.PUBLIC_PATH + "*")
                     .permitAll()
+                    // 노트 녹음 재생 주소(WP-3232) — 드라이브 재생과 같은 규칙. 웹 세션 사용자가 받은 4시간짜리 봉인 주소로 소리를 Range 로
+                    // 받거나 내려받는다. 매 요청 녹음·소리·공간 권한을 다시 확인하고 같은 속도 제한을 받는다. GET·HEAD 만 연다.
+                    .requestMatchers(
+                        org.springframework.http.HttpMethod.GET,
+                        com.workplace.wiki.recording.service.RecordingPlaybackService.PUBLIC_PATH
+                            + "*")
+                    .permitAll()
+                    .requestMatchers(
+                        org.springframework.http.HttpMethod.HEAD,
+                        com.workplace.wiki.recording.service.RecordingPlaybackService.PUBLIC_PATH
+                            + "*")
+                    .permitAll()
                     // 스테이징 업로드 링크(WP-421) — 외부 MCP 클라이언트가 curl 로 임시 첨부를 올리는 10분짜리 일회용 PUT 링크.
                     // 토큰이 곧 권한이며 쓸 때 발급자 멤버십을 다시 확인한다.
                     .requestMatchers("/api/v1/public/staged-files/**")
