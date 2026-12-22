@@ -105,7 +105,9 @@ public class FileUploadService {
 
   /**
    * 썸네일을 만드는 원본 이미지의 최대 크기(10MB). 썸네일 생성기는 전체 비트맵을 디코드하는데, 드라이브 이미지는 파일당 1GB 까지 올라온다(WP-2600) — 이보다
-   * 큰 이미지는 썸네일 없이 원본만 저장해 API 메모리 부족을 막는다. 예전 IMAGE 범주 상한과 같은 값이다.
+   * 큰 이미지는 썸네일 없이 원본만 저장해 API 메모리 부족을 막는다. 예전 IMAGE 범주 상한과 같은 값이다. 파일 크기만으로는 디코드 메모리가 제한되지 않으므로 픽셀
+   * 수 상한({@link ThumbnailGenerator#MAX_SOURCE_PIXELS})과 디코드 예상 바이트 상한({@link
+   * ThumbnailGenerator#MAX_DECODED_BYTES})을 생성기가 따로 검사한다.
    */
   static final long THUMBNAIL_MAX_SOURCE_BYTES = 10L * 1024 * 1024;
 

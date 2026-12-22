@@ -12,6 +12,7 @@ import com.workplace.file.service.FileUploadService.FileContentResult;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.user.AvatarTestImages;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -363,6 +364,32 @@ class FileUploadServiceTest extends IntegrationTestBase {
     FileUploadResponse r = fileUploadService.uploadForDrive(src, testUserId, GB);
 
     assertThat(thumbnailPathOf(r.id())).isNotNull();
+  }
+
+  /** WP-3251: 파일은 작아도 픽셀 수가 상한(4천만)을 넘는 이미지는 업로드는 성공하되 썸네일 없이 원본만 저장한다. */
+  @Test
+  void uploadFiles_imageOverPixelLimit_storesOriginalOnly() throws IOException {
+    // 8000×5001 8비트 회색 PNG — 바이트 상한(128MiB)에는 걸리지 않고 픽셀 상한만 넘는다. 테스트 메모리는 약 40MB.
+    byte[] png =
+        AvatarTestImages.encode(
+            new java.awt.image.BufferedImage(
+                8000, 5001, java.awt.image.BufferedImage.TYPE_BYTE_GRAY),
+            "png");
+    // 파일 크기 상한(10MB)이 아니라 픽셀 상한 때문에 썸네일이 빠지는지 보려는 전제.
+    assertThat((long) png.length).isLessThan(FileUploadService.THUMBNAIL_MAX_SOURCE_BYTES);
+    MockMultipartFile file = new MockMultipartFile("files", "huge.png", "image/png", png);
+
+    FileUploadResponse response = fileUploadService.uploadFiles(List.of(file), testUserId).get(0);
+
+    assertThat(response.fileCategory()).isEqualTo("IMAGE");
+    assertThat(thumbnailPathOf(response.id())).isNull();
+    String storagePath =
+        dsl.select(FILE.STORAGE_PATH)
+            .from(FILE)
+            .where(FILE.ID.eq(response.id()))
+            .fetchOne(FILE.STORAGE_PATH);
+    assertThat(fileStore.exists(storagePath)).isTrue();
+    assertThat(fileStore.size(storagePath)).isEqualTo(png.length);
   }
 
   @Test
