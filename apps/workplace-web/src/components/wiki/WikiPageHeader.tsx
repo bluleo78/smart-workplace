@@ -1,4 +1,4 @@
-import { ChevronDown, FileCode, History, Link2, Link2Off, Loader2, Lock, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
+import { ChevronDown, FileCode, History, Link2, Link2Off, ListTree, Loader2, Lock, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -82,6 +82,10 @@ export function WikiPageHeader({
   onEditLockChange,
   editLockSaving = false,
   shareTarget,
+  tocOn = false,
+  onToggleToc,
+  tocPopover,
+  onOpenTocSheet,
 }: {
   crumbs: { id: number; title: string }[]
   /** 실시간 동기화 상태(WP-287) — 예전 저장 상태(저장 중/저장됨/충돌)를 대체한다. */
@@ -136,6 +140,14 @@ export function WikiPageHeader({
   editLockSaving?: boolean
   /** 지금 보는 노트의 링크(WP-1234) — 데스크톱 🔗·⋯ 「브라우저에서 열기」, 모바일 ⬆︎ 시트. */
   shareTarget?: ShareTarget
+  /** WP-3209: 목차 고정 패널을 켠 상태 — 넓은 화면의 「목차」 단추 aria-pressed. */
+  tocOn?: boolean
+  /** WP-3209: 넓은 화면(패널 가능)의 「목차」 단추를 눌렀을 때. 없으면 단추를 두지 않는다. */
+  onToggleToc?: () => void
+  /** WP-3209: 패널을 둘 폭이 모자란 넓은 화면의 「목차」 — WikiEditor 가 만든 펼침 목록(단추 포함). 있으면 단추 대신 이것을 둔다. */
+  tocPopover?: ReactNode
+  /** WP-3209: 모바일 ⋯ 메뉴 「목차」 — 아래 시트를 연다. 없으면 항목을 두지 않는다. */
+  onOpenTocSheet?: () => void
 }) {
   const isMobile = useIsMobile()
   // 출처 표지(모바일 제목 옆 칩·데스크톱 경로 뒤 칩)의 문구를 한 번에 정한다 — 리포트(WP-1483)면 aiLabel 의 「AI 작성」 문구,
@@ -398,6 +410,12 @@ export function WikiPageHeader({
             <DropdownMenuSeparator />
           </>
         )}
+        {/* WP-3209 모바일 목차 — 아래 시트로 연다. */}
+        {isMobile && onOpenTocSheet && (
+          <DropdownMenuItem data-testid="wiki-menu-toc" onSelect={() => setTimeout(onOpenTocSheet, 0)}>
+            <ListTree className="mr-2 h-4 w-4" aria-hidden="true" /> 목차
+          </DropdownMenuItem>
+        )}
         {/* 소스 보기는 읽기 권한만으로 충분하다 — 이 드롭다운 자체가 권한 분기 밖에 있다. */}
         <DropdownMenuItem
           data-testid="wiki-menu-source"
@@ -531,6 +549,14 @@ export function WikiPageHeader({
           {starButton}
           {/* WP-1234 🔗 — 지금 노트 링크를 바로 복사. 외부 공유(「공유」)와 다른 일이라 아이콘도 다르다(공유는 Share2). */}
           {shareTarget && <CopyLinkButton target={shareTarget} />}
+          {/* WP-3209 목차 — 패널을 둘 폭이면 켜고 끄는 단추, 아니면 펼침 목록(tocPopover). */}
+          {tocPopover ??
+            (onToggleToc && (
+              <Button type="button" variant="outline" aria-pressed={tocOn} onClick={onToggleToc} data-testid="wiki-toc-button">
+                <ListTree aria-hidden="true" />
+                목차
+              </Button>
+            ))}
           {!aiHidden && aiControl}
           {pageMenu}
         </>

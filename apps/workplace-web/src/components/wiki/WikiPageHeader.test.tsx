@@ -29,6 +29,8 @@ function renderHeader(
     aiLabel?: string | null
     aiState?: WikiAiState
     onAiAction?: (key: string) => void
+    tocOn?: boolean
+    onToggleToc?: () => void
   } = {},
 ) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
@@ -53,6 +55,8 @@ function renderHeader(
       onEditLockChange={props.onEditLockChange}
       onShare={props.onShare}
       shareTarget={props.shareTarget}
+      tocOn={props.tocOn}
+      onToggleToc={props.onToggleToc}
     />,
   )
 }
@@ -245,5 +249,27 @@ describe('WikiPageHeader 「수정 잠금」', () => {
     const fw = screen.getByTestId('wiki-menu-full-width')
     expect(fw).toHaveAttribute('data-disabled')
     expect(fw).toHaveAttribute('title', '잠긴 페이지')
+  })
+})
+
+// 목차 단추(WP-3209) — 넓은 화면 머리의 켜고 끄는 단추. 패널을 둘 수 없으면(onToggleToc 없음) 단추가 없다.
+describe('WikiPageHeader 「목차」 단추', () => {
+  it('aria-pressed 가 켠 상태를 따르고 누르면 onToggleToc', async () => {
+    const onToggle = vi.fn()
+    renderHeader({ tocOn: false, onToggleToc: onToggle })
+    const button = screen.getByRole('button', { name: '목차' })
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(button)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('켜 둔 상태면 aria-pressed=true', () => {
+    renderHeader({ tocOn: true, onToggleToc: () => {} })
+    expect(screen.getByRole('button', { name: '목차' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('onToggleToc 가 없으면 단추가 없다', () => {
+    renderHeader({})
+    expect(screen.queryByRole('button', { name: '목차' })).toBeNull()
   })
 })

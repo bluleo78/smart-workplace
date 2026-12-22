@@ -518,6 +518,14 @@ describe('노트 헤더', () => {
     expect(screen.getByTestId('wiki-menu-delete')).toBeInTheDocument()
   })
 
+  // WP-3209 — jsdom 은 폭이 0 이라 패널을 둘 수 없는 넓은 화면(펼침 목록) 모양이 된다. 패널·시트 모양은 판정 함수와 머리 테스트가 본다.
+  test('머리의 「목차」 단추를 누르면 펼침 목록이 열린다', async () => {
+    const { user } = open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: headerDetail() })
+    await screen.findByTestId('wiki-page-header')
+    await user.click(await screen.findByRole('button', { name: '목차' }))
+    expect(await screen.findByRole('dialog', { name: '목차 목록' })).toBeInTheDocument()
+  })
+
   test('페이지 편집 화면의 제목 입력란은 「페이지 제목」이라는 접근 이름을 갖는다', async () => {
     open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: headerDetail() })
     await screen.findByTestId('wiki-page-header')
@@ -1084,6 +1092,8 @@ describe('노트 버전 기록', () => {
     expect(location()).toMatch(/[?&]rev=5/)
     // 편집기는 마운트된 채 가려진다(inert) — 미리보기는 편집할 수 없다.
     expect(screen.getByTestId('wiki-editor-scroll')).toHaveAttribute('inert')
+    // 미리보기 중엔 머리 「목차」 단추가 없다(WP-3209).
+    expect(screen.queryByTestId('wiki-toc-button')).not.toBeInTheDocument()
     act(() => window.history.back())
     await waitFor(() => expect(screen.queryByTestId('wiki-revision-bar')).not.toBeInTheDocument())
     expect(screen.getByTestId('wiki-revision-panel')).toBeInTheDocument()

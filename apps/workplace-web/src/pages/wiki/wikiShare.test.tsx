@@ -479,6 +479,15 @@ describe('노트 공유 링크 — 받는 사람', () => {
     expect(within(aside).getByRole('navigation', { name: '페이지 목록' })).toHaveTextContent('하반기 계획')
   })
 
+  // WP-3209 — 공유 화면 목차는 다음 판으로 미뤘다.
+  test('공유 화면에는 「목차」 단추가 없다', async () => {
+    openShareView(() => HttpResponse.json(resolved()))
+    await screen.findByTestId('wiki-page-shared-by')
+    await screen.findByTestId('wiki-editor-scroll')
+    expect(screen.queryByRole('button', { name: '목차' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-toc-button')).not.toBeInTheDocument()
+  })
+
   test.each([
     ['PENDING', '요청함', '접근을 요청했습니다'],
     ['DENIED', '거절됨', '접근 요청이 거절되었습니다'],
