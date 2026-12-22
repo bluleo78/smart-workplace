@@ -233,7 +233,7 @@ describe('runAgent (인-프로세스 SDK)', () => {
     });
     await runAgent(envWithAgent(), { client: c });
     const arg = vi.mocked(runSdkCollect).mock.calls[0][0];
-    expect(arg.model).toBe('claude-sonnet-5-5');
+    expect(arg.model).toBe('sonnet');
   });
 
   // WP-1219: 서버 AI 실행도 작업 기록을 남기게 시작·끝을 API 에 보고한다 — 실패 경로에서도 끝 보고를 보내 「작업 중」에 남지 않게.

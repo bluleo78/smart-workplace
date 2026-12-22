@@ -265,9 +265,9 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.provider").value("anthropic"))
-        .andExpect(jsonPath("$.models.length()").value(2))
-        .andExpect(jsonPath("$.models[0].id").value("claude-sonnet-5-5"))
-        .andExpect(jsonPath("$.models[0].label").value("Claude Sonnet 5.5"));
+        .andExpect(jsonPath("$.models.length()").value(4))
+        .andExpect(jsonPath("$.models[2].id").value("claude-sonnet-5-5"))
+        .andExpect(jsonPath("$.models[2].label").value("Claude Sonnet 5.5"));
     verify(modelsClient).listAnthropicModels(token, null);
   }
 
@@ -288,8 +288,9 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
 
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
-        // 맨 앞은 저장된 기본 모델(목록에 없어 덧붙임), 그다음이 실시간 조회 결과.
-        .andExpect(jsonPath("$.models[1].id").value("claude-opus-5-5"));
+        // 실시간 목록에 opus 계열만 있으니 opus 별칭만 붙고, 저장된 기본 모델 sonnet 은 목록에 없어 맨 앞에 덧붙는다.
+        .andExpect(jsonPath("$.models[?(@.id=='opus')]").exists())
+        .andExpect(jsonPath("$.models[?(@.id=='claude-opus-5-5')]").exists());
     verify(modelsClient).listAnthropicModels(token, "wrkspc_models");
   }
 
@@ -311,7 +312,8 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
 
     adminModels(admin, agent)
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.models[0].id").value("claude-sonnet-5-5"));
+        .andExpect(jsonPath("$.models[?(@.id=='opus')]").doesNotExist())
+        .andExpect(jsonPath("$.models[1].id").value("claude-sonnet-5-5"));
     verify(modelsClient).listAnthropicModels(token, "wrkspc_bound");
   }
 
@@ -325,9 +327,9 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.provider").value("anthropic"))
-        .andExpect(jsonPath("$.models[0].id").value("claude-sonnet-5-5"))
-        // WP-139: 정적 목록에 Haiku 5.5 가 더해져 5개.
-        .andExpect(jsonPath("$.models.length()").value(5));
+        .andExpect(jsonPath("$.models[0].id").value("opus"))
+        // WP-139: 정적 목록 5개 + 별칭 2개(WP-3207).
+        .andExpect(jsonPath("$.models.length()").value(7));
   }
 
   @Test // #873: 토큰 복호화 실패(키 교체·손상 행)도 500 이 아니라 정적 목록 폴백
@@ -342,7 +344,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
 
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.models[0].id").value("claude-sonnet-5-5"));
+        .andExpect(jsonPath("$.models[0].id").value("opus"));
     // 모델 조회는 하지 않는다 — 등록 때의 키 확인(WP-1496)은 별개라 목록 조회만 본다.
     verify(modelsClient, never()).listAnthropicModels(any(), any());
   }
@@ -468,8 +470,8 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
 
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.models[0].efforts.length()").value(5))
-        .andExpect(jsonPath("$.models[0].efforts[4]").value("MAX"));
+        .andExpect(jsonPath("$.models[1].efforts.length()").value(5))
+        .andExpect(jsonPath("$.models[1].efforts[4]").value("MAX"));
   }
 
   @Test // WP-1322: 정적 폴백 목록은 단계를 모른다(null) — 웹이 Claude 기본(LOW~HIGH)으로 보인다
@@ -610,7 +612,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
     adminModels(admin, agent)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.provider").value("anthropic"))
-        .andExpect(jsonPath("$.models[0].id").value("claude-sonnet-5-5"));
+        .andExpect(jsonPath("$.models[1].id").value("claude-sonnet-5-5"));
     verify(modelsClient).listAnthropicModels(eq(token), isNull());
   }
 
@@ -802,5 +804,66 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
     Long roleId = dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq(roleName)).fetchOne(ROLE.ID);
     dsl.insertInto(USER_ROLE).set(USER_ROLE.USER_ID, id).set(USER_ROLE.ROLE_ID, roleId).execute();
     return id;
+  }
+
+  @Test // WP-3207: 실시간 조회에 계열이 없으면 별칭을 붙이지 않는다(Haiku 만 되는 키) — 저장된 sonnet 값만 맨 앞에 남는다
+  void 개인비서_anthropic_계열없으면_저장된_별칭만_앞에() throws Exception {
+    Long human = createHumanUserForTest("USER");
+    registerMyAnthropic(human, "X".repeat(64));
+    mvc.perform(
+            put("/api/v1/users/me/assistant/settings")
+                .with(authentication(authWith(human)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"sonnet\"}"))
+        .andExpect(status().is2xxSuccessful());
+    when(modelsClient.listAnthropicModels(any(), any()))
+        .thenReturn(List.of(new ModelOption("claude-haiku-5-5", "Claude Haiku 5.5")));
+
+    mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.models.length()").value(2))
+        .andExpect(jsonPath("$.models[?(@.id=='opus')]").doesNotExist())
+        .andExpect(jsonPath("$.models[0].id").value("sonnet"))
+        .andExpect(jsonPath("$.models[0].label").value("Sonnet(최신)"))
+        .andExpect(jsonPath("$.models[1].id").value("claude-haiku-5-5"));
+  }
+
+  @Test // WP-3207: Haiku 만 있는 실시간 목록에는 opus·sonnet 별칭이 생기지 않는다(저장값도 별칭이 아닐 때)
+  void 개인비서_anthropic_Haiku만_있으면_별칭없음() throws Exception {
+    Long human = createHumanUserForTest("USER");
+    registerMyAnthropic(human, "X".repeat(64));
+    mvc.perform(
+            put("/api/v1/users/me/assistant/settings")
+                .with(authentication(authWith(human)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"claude-haiku-5-5\"}"))
+        .andExpect(status().is2xxSuccessful());
+    when(modelsClient.listAnthropicModels(any(), any()))
+        .thenReturn(List.of(new ModelOption("claude-haiku-5-5", "Claude Haiku 5.5")));
+
+    mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.models.length()").value(1))
+        .andExpect(jsonPath("$.models[0].id").value("claude-haiku-5-5"));
+  }
+
+  @Test // WP-3207: 묶인 계정의 토큰 복호화 실패 폴백에도 별칭이 맨 앞에 붙는다
+  void 관리자_AGENT_묶인계정_복호화실패_폴백에도_별칭() throws Exception {
+    Long admin = createHumanUserForTest("ADMIN");
+    Long agent = createAgentUserWithMembership("models-bound-crypto-alias");
+    when(podAccountSource.findBoundRefs(List.of(agent)))
+        .thenReturn(
+            Map.of(
+                agent,
+                new PodAccountSource.BoundRef(
+                    new ActiveCredentialRef(7L, "anthropic"), 1L, 0L, 0L)));
+    when(podAccountSource.findBoundSecret(agent))
+        .thenThrow(new com.workplace.global.exception.CryptoException("bad"));
+
+    adminModels(admin, agent)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.models[0].id").value("opus"))
+        .andExpect(jsonPath("$.models[1].id").value("sonnet"))
+        .andExpect(jsonPath("$.models[2].id").value("claude-sonnet-5-6"));
   }
 }
