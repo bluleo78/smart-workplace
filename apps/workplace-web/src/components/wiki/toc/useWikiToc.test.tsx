@@ -2,12 +2,13 @@
 import { act, renderHook } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
 import Document from '@tiptap/extension-document'
+import HardBreak from '@tiptap/extension-hard-break'
 import Heading from '@tiptap/extension-heading'
 import Paragraph from '@tiptap/extension-paragraph'
 import Text from '@tiptap/extension-text'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useWikiToc } from './useWikiToc'
+import { domHeadingText, useWikiToc } from './useWikiToc'
 import * as wikiToc from './wikiToc'
 
 const HTML = '<h1>하나</h1><p>본문</p><h2>둘</h2><h3>셋</h3>'
@@ -63,6 +64,146 @@ function mockScrollMetrics(el: HTMLElement, m: { scrollHeight: number; clientHei
   Object.defineProperty(el, 'clientHeight', { value: m.clientHeight, configurable: true })
   el.scrollTop = m.scrollTop
 }
+
+describe('useWikiToc 후속', () => {
+  it('본문 문단만 바뀌면 프레임당 한 번만 뽑는다(DOM 관찰이 겹쳐 두 번 뽑지 않는다)', async () => {
+    const editor = makeEditor()
+    const r = ref()
+    renderHook(() => useWikiToc(editor, r))
+    const spy = vi.spyOn(wikiToc, 'extractTocItems')
+    // 본문 문단에 글자를 넣으면 docChanged 경로(1회)만 뽑고, DOM 변경 관찰은 제목이 아니라 다시 뽑지 않는다.
+    act(() => {
+      editor.commands.insertContentAt(8, '쓰는 중')
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    flushFrame()
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('누른 항목이 화면 위로 벗어나면(top<0) 고정하지 않는다', () => {
+    const editor = makeEditor()
+    const el = scrollEl()
+    mockScrollMetrics(el, { scrollHeight: 1000, clientHeight: 500, scrollTop: 300 })
+    const r = ref(el)
+    const { result } = renderHook(() => useWikiToc(editor, r))
+    mockTops(editor, [-300, -100, 300]) // 영역 기준 -400·-200·200
+    act(() => result.current.scrollToItem(result.current.items[0]))
+    act(() => {
+      el.dispatchEvent(new Event('scroll'))
+    })
+    flushFrame()
+    expect(result.current.activeIndex).toBe(1)
+  })
+
+  it('끝쪽 제목을 누르면 스크롤이 멈춘 뒤(scrollend·시간 경과)에도 그 제목이 지금 항목이다', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const editor = makeEditor()
+      const el = scrollEl()
+      mockScrollMetrics(el, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+      const r = ref(el)
+      const { result } = renderHook(() => useWikiToc(editor, r))
+      mockTops(editor, [-400, 200, 300])
+      act(() => result.current.scrollToItem(result.current.items[1]))
+      act(() => {
+        el.dispatchEvent(new Event('scroll'))
+      })
+      flushFrame()
+      act(() => {
+        el.dispatchEvent(new Event('scrollend'))
+        vi.advanceTimersByTime(2000)
+      })
+      act(() => {
+        el.dispatchEvent(new Event('scroll'))
+      })
+      flushFrame()
+      expect(result.current.activeIndex).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('도착한 제목이 화면 밖으로 나가면(스크롤러 밖 이동·원격 편집) 고정이 풀린다', () => {
+    const editor = makeEditor()
+    const el = scrollEl()
+    mockScrollMetrics(el, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+    const r = ref(el)
+    const { result } = renderHook(() => useWikiToc(editor, r))
+    mockTops(editor, [-400, 200, 300])
+    act(() => result.current.scrollToItem(result.current.items[1]))
+    act(() => {
+      el.dispatchEvent(new Event('scroll'))
+    })
+    flushFrame()
+    expect(result.current.activeIndex).toBe(1)
+    mockTops(editor, [-900, -300, 100]) // 누른 제목(영역 기준 -400)이 위로 벗어남
+    act(() => {
+      el.dispatchEvent(new Event('scroll'))
+    })
+    flushFrame()
+    expect(result.current.activeIndex).toBe(2)
+    mockTops(editor, [-400, 200, 300]) // 다시 화면 안이 되어도 풀린 고정은 돌아오지 않는다
+    act(() => {
+      el.dispatchEvent(new Event('scroll'))
+    })
+    flushFrame()
+    expect(result.current.activeIndex).toBe(2)
+  })
+
+  it('editor 가 바뀌면 이전 고정을 비운다', () => {
+    const a = makeEditor()
+    const b = makeEditor()
+    const el = scrollEl()
+    mockScrollMetrics(el, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+    const r = ref(el)
+    const { result, rerender } = renderHook(({ e }) => useWikiToc(e, r), { initialProps: { e: a } })
+    mockTops(a, [-400, 200, 300])
+    act(() => result.current.scrollToItem(result.current.items[1]))
+    rerender({ e: b })
+    mockTops(b, [-400, 200, 300])
+    act(() => {
+      el.dispatchEvent(new Event('scroll'))
+    })
+    flushFrame()
+    expect(result.current.activeIndex).toBe(2)
+  })
+
+  it('제목 안 줄바꿈(<br>)은 공백으로 남는다', () => {
+    const editor = new Editor({
+      extensions: [Document, Paragraph, Text, HardBreak, Heading.configure({ levels: [1, 2, 3] })],
+      content: '<h1>1분기<br>목표</h1>',
+    })
+    const r = ref()
+    const { result } = renderHook(() => useWikiToc(editor, r))
+    expect(result.current.items.map((i) => i.text)).toEqual(['1분기 목표'])
+  })
+
+  it('제목 안 위젯 장식 글자는 빼고 멘션 칩(바깥 래퍼 + 안쪽 data-mtype) 글자는 살린다', () => {
+    const h = document.createElement('h1')
+    h.innerHTML =
+      '<img class="ProseMirror-separator" alt=""><span class="react-renderer node-wikiMention" contenteditable="false"><span as="span" data-mtype="USER" data-id="1" data-node-view-wrapper="">@Work Loop Admin</span></span> 담당 정리<span class="ProseMirror-widget">위젯</span><span class="wiki-ai-marker">AI</span><span contenteditable="false">장식</span>'
+    expect(domHeadingText(h).trim()).toBe('@Work Loop Admin 담당 정리')
+    const only = document.createElement('h1')
+    only.innerHTML = '<span class="react-renderer node-wikiMention" contenteditable="false"><span data-mtype="USER" data-id="1">@홍길동</span></span>'
+    expect(domHeadingText(only)).toBe('@홍길동')
+  })
+
+  it('ResizeObserver 가 없는 환경에서도 던지지 않는다', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      const editor = makeEditor()
+      const r = ref()
+      expect(() => renderHook(() => useWikiToc(editor, r))).not.toThrow()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
 
 describe('useWikiToc', () => {
   it('스크롤 없는 짧은 노트는 맨 위를 읽을 때 첫 제목이 지금 항목이다(바닥 경로를 쓰지 않는다)', () => {
