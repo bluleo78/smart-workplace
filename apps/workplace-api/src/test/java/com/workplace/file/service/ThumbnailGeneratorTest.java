@@ -173,13 +173,49 @@ class ThumbnailGeneratorTest {
     assertThat(coefficientBits(jpegHeader(0xC0, 0x22, 3))).isZero();
   }
 
-  /** 헤더가 잘렸거나 마커 자리가 깨진 JPEG 는 작게 잡지 않고 최댓값(64비트)으로 본다. */
+  /** 헤더가 잘렸거나 SOF 없이 SOS 가 나오는 JPEG 는 작게 잡지 않고 최댓값(64비트)으로 본다. */
   @Test
   void jpegCoefficientBits_unreadableHeaderFailsClosed() throws Exception {
     byte[] header = jpegHeader(0xC2, 0x22, 3);
     assertThat(coefficientBits(Arrays.copyOf(header, 12))).isEqualTo(64);
-    header[2] = 0;
+    header[9] = (byte) 0xE1; // SOF 를 APP1 로 바꿔 프레임 정보를 없앤다
     assertThat(coefficientBits(header)).isEqualTo(64);
+  }
+
+  /** 구간 사이의 여분 바이트(FF 00·채움 FF·길이 없는 RST 포함)는 libjpeg 처럼 건너뛰고 원래 값을 구한다. */
+  @Test
+  void jpegCoefficientBits_skipsStrayBytesBetweenSegments() throws Exception {
+    byte[] stray = {0, 0x12, (byte) 0xFF, 0, 0x34, (byte) 0xFF, (byte) 0xD0, (byte) 0xFF};
+    assertThat(coefficientBits(insertAfterApp0(jpegHeader(0xC0, 0x22, 3), stray))).isZero();
+    assertThat(coefficientBits(insertAfterApp0(jpegHeader(0xC2, 0x22, 3), stray))).isEqualTo(24);
+  }
+
+  /** 첫 스캔 앞에 SOI·EOI 가 또 나오면 뒤 두 바이트를 길이로 읽지 않고 최댓값으로 본다 — 가짜 헤더로 건너뛰게 하는 파일을 막는다. */
+  @Test
+  void jpegCoefficientBits_nestedImageMarkersFailClosed() throws Exception {
+    byte[] header = jpegHeader(0xC0, 0x22, 3);
+    byte[] eoi = {(byte) 0xFF, (byte) 0xD9, 0, 2};
+    byte[] soi = {(byte) 0xFF, (byte) 0xD8, 0, 2};
+    assertThat(coefficientBits(insertAfterApp0(header, eoi))).isEqualTo(64);
+    assertThat(coefficientBits(insertAfterApp0(header, soi))).isEqualTo(64);
+  }
+
+  /** 여분 바이트는 상한까지만 건너뛰고, 넘으면 최댓값으로 본다. */
+  @Test
+  void jpegCoefficientBits_strayBytesOverLimitFailsClosed() throws Exception {
+    byte[] header = jpegHeader(0xC0, 0x22, 3);
+    int limit = ThumbnailGenerator.MAX_JPEG_STRAY_BYTES;
+    assertThat(coefficientBits(insertAfterApp0(header, new byte[limit]))).isZero();
+    assertThat(coefficientBits(insertAfterApp0(header, new byte[limit + 1]))).isEqualTo(64);
+  }
+
+  /** 여분 바이트가 든 큰 baseline JPEG 도 실제로 디코드되므로 상한 초과로 빠지지 않고 썸네일이 만들어진다. */
+  @Test
+  void generate_creates_largeBaselineJpegWithStrayBytes(@TempDir Path dir) throws Exception {
+    Path base = writeJpeg(dir.resolve("b.jpg"), 4800, 4800, false);
+    Files.write(base, insertAfterApp0(Files.readAllBytes(base), new byte[] {0, 0x12, 0x34}));
+
+    assertThat(generator.generate(base, dir)).isPresent();
   }
 
   /** progressive JPEG 는 계수 버퍼(24+24=48비트, 약 138MB)가 상한을 넘어 건너뛰고, 같은 크기 baseline 은 통과한다. */
@@ -322,6 +358,16 @@ class ThumbnailGeneratorTest {
     for (int b : head) {
       out.write(b);
     }
+    return out.toByteArray();
+  }
+
+  /** SOI 바로 뒤 APP0 구간이 끝나는 자리에 여분 바이트를 끼워 넣는다. */
+  private static byte[] insertAfterApp0(byte[] jpeg, byte[] stray) {
+    int end = 4 + ((jpeg[4] & 0xFF) << 8 | (jpeg[5] & 0xFF));
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.write(jpeg, 0, end);
+    out.writeBytes(stray);
+    out.write(jpeg, end, jpeg.length - end);
     return out.toByteArray();
   }
 
