@@ -848,7 +848,7 @@ test('HtmlDocumentView locked: 버전 기록의 되돌리기가 막히고 「잠
   })
   await user.click(await screen.findByTestId('wiki-html-history'))
   const dialog = await screen.findByTestId('wiki-html-revision-dialog')
-  const lockRow = await within(dialog).findByTestId('wiki-html-revision-lock-2')
+  const lockRow = await within(dialog).findByTestId(/^wiki-html-revision-lock-EDIT_LOCK-2-/)
   expect(lockRow).toHaveTextContent('김잠금 님이 수정 잠금을 켬')
   expect(within(lockRow).queryByRole('button')).toBeNull()
   await user.click(await within(dialog).findByTestId('wiki-html-revision-2'))

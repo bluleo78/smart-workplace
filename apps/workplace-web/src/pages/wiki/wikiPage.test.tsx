@@ -1223,7 +1223,7 @@ describe('수정 잠금된 노트', () => {
         http.get('/api/v1/wiki/pages/1/revisions/3', () => HttpResponse.json({ ...list.items[1], body: '3판 본문' })),
       ],
     })
-    const row = await screen.findByTestId('wiki-revision-lock-3')
+    const row = await screen.findByTestId(/^wiki-revision-lock-EDIT_LOCK-3-/)
     expect(row).toHaveTextContent('김잠금 님이 수정 잠금을 켬')
     await user.click(row)
     expect(location()).not.toMatch(/rev=/)

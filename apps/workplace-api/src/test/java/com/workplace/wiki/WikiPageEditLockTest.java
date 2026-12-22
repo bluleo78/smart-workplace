@@ -1,5 +1,6 @@
 package com.workplace.wiki;
 
+import static com.workplace.jooq.Tables.WIKI_REVISION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -15,6 +16,7 @@ import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageEditLockChangedEvent
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiSpaceService;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -124,6 +126,36 @@ class WikiPageEditLockTest extends IntegrationTestBase {
     assertThat(items.get(1).get("reason").asString()).isEqualTo("EDIT_LOCK");
     assertThat(items.get(1).get("restorable").asBoolean()).isFalse();
     assertThat(items.get(1).get("editors").get(0).get("id").asLong()).isEqualTo(editorId);
+  }
+
+  /**
+   * 목록은 표시 시각(editedAt) 최신순이다(WP-3210 리뷰) — 잠그기 전에 고친 판이 잠근 뒤에 늦게 적재돼도(created_at 이 더 늦어도) 잠금 줄 아래에
+   * 온다. 적재 시각으로 줄 세우면 판이 잠금 줄 위로 올라가 화면의 날짜 묶음과 어긋난다.
+   */
+  @Test
+  void list_orders_by_edited_at_not_created_at() throws Exception {
+    call(putLock(pageId, true), editorId).andExpect(status().isOk());
+    OffsetDateTime now = OffsetDateTime.now();
+    // 10분 전에 고친 판이 잠금 뒤(1분 뒤)에 적재된 경우.
+    dsl.insertInto(WIKI_REVISION)
+        .set(WIKI_REVISION.PAGE_ID, pageId)
+        .set(WIKI_REVISION.VERSION, 1)
+        .set(WIKI_REVISION.TITLE, "제품 로드맵")
+        .set(WIKI_REVISION.BODY, "잠그기 전 본문")
+        .set(WIKI_REVISION.AUTHOR_ID, ownerId)
+        .set(WIKI_REVISION.EDITOR_IDS, new Long[] {ownerId})
+        .set(WIKI_REVISION.REASON, "SESSION")
+        .set(WIKI_REVISION.EDITED_AT, now.minusMinutes(10))
+        .set(WIKI_REVISION.CREATED_AT, now.plusMinutes(1))
+        .execute();
+    JsonNode items =
+        json(call(get("/api/v1/wiki/pages/{id}/revisions", pageId), ownerId)
+                .andExpect(status().isOk()))
+            .get("items");
+    assertThat(items).hasSize(2);
+    assertThat(items.get(0).get("reason").asString()).isEqualTo("EDIT_LOCK");
+    assertThat(items.get(1).get("reason").asString()).isEqualTo("SESSION");
+    assertThat(items.get(1).get("restorable").asBoolean()).isTrue();
   }
 
   /** 이미 잠긴 페이지를 다시 잠그면 200, 상태 그대로, 기록 행·재검증 이벤트를 새로 남기지 않는다. */

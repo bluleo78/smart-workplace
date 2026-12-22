@@ -32,10 +32,10 @@ const DATA: WikiRevisionListData = {
   ],
 }
 
-function setup() {
+function setup(data: WikiRevisionListData = DATA) {
   const select = vi.fn()
   const revisions = {
-    list: { data: DATA, isLoading: false, isError: false },
+    list: { data, isLoading: false, isError: false },
     selectedVersion: null,
     blockedReason: null,
     select,
@@ -63,4 +63,23 @@ test('잠금 기록 행은 「{이름} 님이 수정 잠금을 켬/끔」 문구
   expect(select).not.toHaveBeenCalled()
   // version 이 겹쳐도 React key 중복 경고가 없다.
   expect(error.mock.calls.flat().join(' ')).not.toMatch(/same key|unique "key"/)
+})
+
+test('같은 version 에서 잠갔다 풀고 다시 잠근 기록 행도 testid 가 겹치지 않는다', () => {
+  // 같은 version(5)·같은 사유(EDIT_LOCK)가 두 번 — version 만으로 testid 를 만들면 겹친다(WP-3210 리뷰). 적재 시각이 다르니 행 key 로 가른다.
+  setup({
+    ...DATA,
+    items: [
+      item({ version: 5, reason: 'EDIT_LOCK', restorable: false, editors: [LOCKER], createdAt: '2026-10-07T05:08:00Z' }),
+      item({ version: 5, reason: 'EDIT_UNLOCK', restorable: false, editors: [LOCKER], createdAt: '2026-10-07T05:07:00Z' }),
+      item({ version: 5, reason: 'EDIT_LOCK', restorable: false, editors: [LOCKER], createdAt: '2026-10-07T05:06:00Z' }),
+    ],
+  })
+  const ids = screen.getAllByTestId(/^wiki-revision-lock-/).map((el) => el.getAttribute('data-testid'))
+  expect(ids).toEqual([
+    'wiki-revision-lock-EDIT_LOCK-5-2026-10-07T05:08:00Z',
+    'wiki-revision-lock-EDIT_UNLOCK-5-2026-10-07T05:07:00Z',
+    'wiki-revision-lock-EDIT_LOCK-5-2026-10-07T05:06:00Z',
+  ])
+  expect(new Set(ids).size).toBe(3)
 })

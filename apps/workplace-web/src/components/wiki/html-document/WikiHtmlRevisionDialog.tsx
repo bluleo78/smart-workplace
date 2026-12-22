@@ -114,8 +114,10 @@ export function WikiHtmlRevisionDialog({
                     {g.entries.map((e) => {
                       // 수정 잠금 켬/끔 기록(WP-3210) — 본문 판이 아니라 고르기·미리보기·되돌리기 대상이 아니다. 단추 없이 글자만.
                       if (e.kind === 'revision' && !isRestorableRevision(e.item)) {
+                        // 행 key — React key 와 testid 가 함께 쓴다(같은 판에서 여러 번 켜고 꺼도 겹치지 않게).
+                        const rowKey = revisionRowKey(e.item)
                         return (
-                          <li key={revisionRowKey(e.item)} data-testid={`wiki-html-revision-lock-${e.item.version}`} className="flex flex-col px-3 py-1.5">
+                          <li key={rowKey} data-testid={`wiki-html-revision-lock-${rowKey}`} className="flex flex-col px-3 py-1.5">
                             <span className="text-sm">{revisionTime(e.item.editedAt)}</span>
                             <span className="text-xs text-muted-foreground">{editLockRevisionLabel(e.item)}</span>
                           </li>

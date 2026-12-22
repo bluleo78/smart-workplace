@@ -18,6 +18,7 @@ import com.workplace.wiki.dto.WikiPageKind;
 import com.workplace.wiki.dto.WikiPageSummary;
 import com.workplace.wiki.dto.WikiSearchResult;
 import com.workplace.wiki.dto.WikiTreeShare;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.service.WikiHtmlText;
 import com.workplace.wiki.service.WikiPlainText;
@@ -369,9 +370,20 @@ public class WikiPageRepository {
    * 낙관적 동시성 저장: version 일치할 때만 갱신하고 version+1. 영향 행수 반환(0 이면 충돌). 검색 평문(WP-1243)도 같은 UPDATE 로 바꾼다 —
    * 본문을 쓰는 곳은 이것과 {@link #saveDerivedBody} 둘뿐이라(REST 저장·AI 적용·복원·동기화 서버 저장이 모두 여기로 온다) 색인이 본문과 어긋나지
    * 않는다.
+   *
+   * <p>WP-3210: requireUnlocked 면 수정 잠금이 풀린 행만 바꾼다 — 잠금 토글은 version 을 올리지 않으므로, 읽을 때 풀려 있던 페이지를 저장
+   * 도중 누가 잠가도 version 검사만으로는 막지 못한다. 잠금 판정을 쓰기와 같은 문장에 넣어 그 사이 잠금을 놓치지 않는다. 0 이면 호출자가 잠금·version 중
+   * 무엇 때문인지 가린다.
+   *
+   * @param requireUnlocked 사람 경로면 true — 수정 잠금을 무시하는 서버 쓰기(saveAsSystem)는 false
    */
   public int saveIfVersion(
-      long pageId, String title, String body, int expectedVersion, long editorId) {
+      long pageId,
+      String title,
+      String body,
+      int expectedVersion,
+      long editorId,
+      boolean requireUnlocked) {
     return dsl.update(WIKI_PAGE)
         .set(WIKI_PAGE.TITLE, title)
         .set(WIKI_PAGE.BODY, body)
@@ -381,7 +393,28 @@ public class WikiPageRepository {
         .set(WIKI_PAGE.UPDATED_AT, org.jooq.impl.DSL.currentOffsetDateTime())
         .where(WIKI_PAGE.ID.eq(pageId))
         .and(WIKI_PAGE.VERSION.eq(expectedVersion))
+        .and(unlockedIf(requireUnlocked))
         .execute();
+  }
+
+  /**
+   * 수정 잠금 쓰기 조건(WP-3210) — requireUnlocked 면 「아직 풀려 있음」, 아니면 조건 없음. 읽은 뒤 잠긴 페이지에 쓰기가 끼어들지 않게 UPDATE
+   * 의 WHERE 에 붙인다.
+   */
+  private static Condition unlockedIf(boolean requireUnlocked) {
+    return requireUnlocked ? WIKI_PAGE.EDIT_LOCKED_BY.isNull() : DSL.noCondition();
+  }
+
+  /**
+   * 잠금 조건을 건 쓰기가 0 행일 때 원인이 수정 잠금이면 409 로 던진다(WP-3210). 본문·HTML 원본·제목·전체 폭 저장이 함께 쓴다 — 잠기지 않았으면 그냥
+   * 돌아오고, 호출자가 자기 예외(version 충돌·없는 페이지 등)로 이어 간다.
+   *
+   * @throws WikiPageEditLockedException 지금 수정 잠금이 켜져 있을 때
+   */
+  public void throwIfEditLocked(long pageId) {
+    if (isEditLocked(pageId)) {
+      throw new WikiPageEditLockedException(pageId);
+    }
   }
 
   /**
@@ -394,6 +427,8 @@ public class WikiPageRepository {
    * @param text 원본에서 뽑은 본문 글자(줄 유지) — body 에 두어 검색·요약·미리보기가 태그 대신 글자를 읽게 한다
    * @param lockToken 저장하는 편집 세션(없으면 null — 살아 있는 잠금이 하나라도 있으면 막힌다)
    * @param lockCutoff 이보다 오래전에 마지막으로 입력한 잠금은 풀린 것으로 본다
+   *     <p>WP-3210: 수정 잠금이 풀린 행만 바꾼다(EDIT_LOCKED_BY IS NULL, {@link #saveIfVersion} 와 같은 이유) — HTML
+   *     원본 쓰기(만들기·저장·되돌리기)는 모두 사람 경로라 잠금을 무시하는 서버 쓰기가 없어 조건을 늘 건다.
    */
   public int saveHtmlIfVersion(
       long pageId,
@@ -417,6 +452,7 @@ public class WikiPageRepository {
         .and(WIKI_PAGE.KIND.eq(WikiPageKind.HTML.name()))
         .and(WIKI_PAGE.VERSION.eq(expectedVersion))
         .and(WikiHtmlLockRepository.noOtherLiveLock(WIKI_PAGE.ID, lockToken, lockCutoff))
+        .and(WIKI_PAGE.EDIT_LOCKED_BY.isNull())
         .execute();
   }
 
@@ -432,17 +468,23 @@ public class WikiPageRepository {
    * 제목만 저장(WP-290) — 버전 검사도 version 증가도 없다(나중 값 우선). version 은 파생 body 갱신 순번이라 제목과 무관하고, 동시 편집 중에는
    * 수 초마다 올라 검사하면 제목 저장이 409 를 자주 맞는다.
    *
+   * @param requireUnlocked 사람 경로면 true — 그 사이 잠기면 바꾸지 않고 409(WP-3210). 서버 쓰기는 false
    * @throws WikiPageNotFoundException 페이지가 없거나 RLS 로 보이지 않을 때
+   * @throws WikiPageEditLockedException requireUnlocked 인데 그 사이 잠겼을 때
    */
-  public void saveTitle(long pageId, String title, long editorId) {
+  public void saveTitle(long pageId, String title, long editorId, boolean requireUnlocked) {
     int n =
         dsl.update(WIKI_PAGE)
             .set(WIKI_PAGE.TITLE, title)
             .set(WIKI_PAGE.UPDATED_BY, editorId)
             .set(WIKI_PAGE.UPDATED_AT, org.jooq.impl.DSL.currentOffsetDateTime())
             .where(WIKI_PAGE.ID.eq(pageId))
+            .and(unlockedIf(requireUnlocked))
             .execute();
     if (n == 0) {
+      if (requireUnlocked) {
+        throwIfEditLocked(pageId);
+      }
       throw new WikiPageNotFoundException(pageId);
     }
   }
@@ -451,15 +493,21 @@ public class WikiPageRepository {
    * 「전체 폭」 설정만 저장(WP-793) — 보기 설정이라 version·수정자·수정 시각을 건드리지 않는다(바꿔도 「누가 언제 고쳤나」·버전 기록의 정적 간격 기준이
    * 움직이지 않게). 제목처럼 나중 값 우선.
    *
+   * @param requireUnlocked 사람 경로면 true — 그 사이 잠기면 바꾸지 않고 409(WP-3210). 서버 쓰기는 false
    * @throws WikiPageNotFoundException 페이지가 없거나 RLS 로 보이지 않을 때
+   * @throws WikiPageEditLockedException requireUnlocked 인데 그 사이 잠겼을 때
    */
-  public void saveFullWidth(long pageId, boolean fullWidth) {
+  public void saveFullWidth(long pageId, boolean fullWidth, boolean requireUnlocked) {
     int n =
         dsl.update(WIKI_PAGE)
             .set(WIKI_PAGE.FULL_WIDTH, fullWidth)
             .where(WIKI_PAGE.ID.eq(pageId))
+            .and(unlockedIf(requireUnlocked))
             .execute();
     if (n == 0) {
+      if (requireUnlocked) {
+        throwIfEditLocked(pageId);
+      }
       throw new WikiPageNotFoundException(pageId);
     }
   }
