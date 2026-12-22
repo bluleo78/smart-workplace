@@ -170,6 +170,19 @@ describe('노트 최근 화면', () => {
     expect(calls).toBe(2)
   })
 
+  // WP-3138: 머리 meta 「내가 열거나 고친 페이지」는 형제 화면과 같은 모양(좁은 폭 숨김)이고, 목록이 있을 때·빈 상태일 때 모두 보인다.
+  test('headerMeta — 목록이 있을 때 머리에 「내가 열거나 고친 페이지」(좁은 폭 숨김)', async () => {
+    renderScreen(<WikiRecentView />, { path: '/wiki/recent', handlers: [recentHandler({ items: [item(1)], nextCursor: null })] })
+    await screen.findByTestId('wiki-recent-row-1')
+    expect(screen.getByText('내가 열거나 고친 페이지')).toHaveClass('hidden', 'text-xs', 'text-muted-foreground', 'sm:inline')
+  })
+
+  test('headerMeta — 빈 상태에서도 머리에 「내가 열거나 고친 페이지」(좁은 폭 숨김)', async () => {
+    renderScreen(<WikiRecentView />, { path: '/wiki/recent', handlers: [recentHandler({ items: [], nextCursor: null }), wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')])] })
+    await screen.findByTestId('wiki-recent-empty')
+    expect(screen.getByText('내가 열거나 고친 페이지')).toHaveClass('hidden', 'text-xs', 'text-muted-foreground', 'sm:inline')
+  })
+
   test('titleLinksToPage — 제목 링크는 노트 화면 주소', async () => {
     renderScreen(<WikiRecentView />, { path: '/wiki/recent', handlers: [recentHandler({ items: [item(5, { spaceId: 3 })], nextCursor: null })] })
     const row = await screen.findByTestId('wiki-recent-row-5')
