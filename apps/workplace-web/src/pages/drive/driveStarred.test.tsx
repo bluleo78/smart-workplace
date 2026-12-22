@@ -101,11 +101,11 @@ describe('「별표」 목록', () => {
     expect(within(folderRow).getByTestId('drive-starred-meta-folder-12')).toHaveTextContent('보고 · 폴더 2개 · 파일 5개')
   })
 
-  test('비었으면 「별표한 항목 없음」', async () => {
+  test('비었으면 「별표한 항목이 없습니다」', async () => {
     const { handlers } = starredServer([])
     renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
     const empty = await screen.findByTestId('drive-starred-empty')
-    expect(within(empty).getByText('별표한 항목 없음')).toBeInTheDocument()
+    expect(within(empty).getByText('별표한 항목이 없습니다')).toBeInTheDocument()
   })
 
   test('불러오지 못하면 오류 안내', async () => {

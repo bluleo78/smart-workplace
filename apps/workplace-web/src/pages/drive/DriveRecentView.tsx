@@ -161,7 +161,7 @@ export function DriveRecentView() {
       <div data-testid="drive-recent-empty">
         <ChatEmptyState
           icon={<Clock className={emptyStateIconClass} />}
-          title="최근 파일 없음"
+          title="최근 파일이 없습니다"
           description="파일을 열거나 올리면 여기에 모입니다."
         />
       </div>
