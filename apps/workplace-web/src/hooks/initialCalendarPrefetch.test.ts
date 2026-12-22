@@ -58,6 +58,24 @@ describe('startInitialCalendarPrefetch', () => {
     expect(holidayApi.list).not.toHaveBeenCalled()
   })
 
+  it.each(['?eventId=5&occurrence=2026-12-30T09:00:00Z', '?new=true&attendee=kim'])(
+    '딥링크 %s 로 열려도 페이지가 처음 그릴 오늘 범위를 그대로 요청한다(리뷰 후속 확인)',
+    async (search) => {
+      window.history.replaceState(null, '', '/calendar' + search)
+      try {
+        const client = newClient()
+        startInitialCalendarPrefetch(client, owner, { now, mobile: false })
+        const r = calendarQueryRanges('month', new Date(2026, 11, 22), false)
+        await vi.waitFor(() => expect(client.getQueryData(calendarKeys.range(r.events!.from, r.events!.to))).toEqual([]))
+        expect(calendarTagsApi.list).toHaveBeenCalledTimes(1)
+        expect(holidayApi.list).toHaveBeenCalledTimes(1)
+      } finally {
+        // 단언이 실패해도 주소를 되돌려 뒤 테스트에 번지지 않게 한다
+        window.history.replaceState(null, '', '/')
+      }
+    },
+  )
+
   it('두 번째 호출은 요청하지 않는다', async () => {
     const client = newClient()
     startInitialCalendarPrefetch(client, owner, { pathname: '/calendar', now, mobile: false })
