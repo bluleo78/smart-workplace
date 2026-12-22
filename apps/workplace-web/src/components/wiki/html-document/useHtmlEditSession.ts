@@ -7,10 +7,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
-import { handleApiError } from '@/lib/api-error'
+import { extractApiErrorCode, handleApiError } from '@/lib/api-error'
 
 import { wikiApi } from '../../../api/wiki'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
+import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../../lib/wiki/editLock'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRole } from '../../../types/wiki'
 import { deriveHtmlLock, holderLabel, HTML_DRAFT_KEPT_TAIL, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
 
@@ -190,6 +191,12 @@ export function useHtmlEditSession(
     },
     onError: (e) => {
       void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(pageId) })
+      // 화면이 낡아 잠금을 못 본 사이 누가 잠갔다(WP-3210) — 「잠긴 페이지」로 알리고 상세를 다시 받아 띠·막힘을 맞춘다.
+      if (extractApiErrorCode(e) === PAGE_EDIT_LOCKED_CODE) {
+        toast.error(EDIT_LOCKED_REASON)
+        void qc.invalidateQueries({ queryKey: wikiKeys.page(pageId) })
+        return
+      }
       handleApiError(e, '편집을 시작하지 못했습니다')
     },
   })

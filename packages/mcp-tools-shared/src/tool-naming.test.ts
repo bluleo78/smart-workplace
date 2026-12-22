@@ -99,7 +99,10 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  * 23,850 → 24,050: 2026-12-22 WP-3170 캘린더 읽기 도구 get_free_busy(참석자 바쁨 조회 — 입력 4칸 + 한 문장 설명)가 더해져 약 +148(더하기 전 측정 23,874 —
  *   main 기준으로 이미 상한을 넘은 상태였다)이 됐다(24,022). 200 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 24_050;
+ * 24,050 → 24,250: 2026-12-22 WP-3210 get_wiki_page 수정 잠금 필드(editLocked·editLockedBy·editLockedAt)와 update/restore 의 잠긴 페이지 거절 안내로
+ *   약 +57(WP-3210 단독 측정 23,931, 시작점 23,874)이 더해져 WP-3170 뒤 24,022 에서 약 24,079 가 된다 — 손 머지 때 검토자가 200 단위로 올렸다.
+ */
+const DEFINITION_TOKEN_CAP = 24_250;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

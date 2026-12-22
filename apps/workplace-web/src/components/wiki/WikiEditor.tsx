@@ -28,7 +28,7 @@ import {
   type WikiEntityCandidate,
 } from '../../hooks/queries/useWikiEntitySearch'
 import { useWikiMentions } from '../../hooks/queries/useWikiMentions'
-import { useDeletePage, useSavePageFullWidth, useSaveTitle } from '../../hooks/queries/useWikiMutations'
+import { useDeletePage, useSavePageFullWidth, useSaveTitle, useSetPageEditLock } from '../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
 import { syncWikiSummaryVersion } from '../../hooks/queries/useWikiSummary'
 import { useWikiTree } from '../../hooks/queries/useWikiTree'
@@ -44,6 +44,7 @@ import { acceptResume, type ResumeGate, shouldShowAwayToast } from '../../lib/co
 import { isAccessLost, isEditRole, isTerminalStatus } from '../../lib/collab/collabStatus'
 import { type AwarenessStates, jumpAnchor, type PresencePerson } from '../../lib/collab/presence'
 import { presenceAwarenessOf } from '../../lib/collab/presenceAwareness'
+import { isEditLocked } from '../../lib/wiki/editLock'
 import type {
   WikiMentionRef,
   WikiMentionType,
@@ -73,6 +74,7 @@ import { highlightCatchUp, watchHiddenDoc } from './wikiCatchUpHighlight'
 import { anchorPosition, toRelative } from './wikiCollabPosition'
 import { type CreatedIssue,WikiCreateIssueDialog } from './WikiCreateIssueDialog'
 import { WikiDeletePageDialog } from './WikiDeletePageDialog'
+import { WikiEditLockBanner } from './WikiEditLockBanner'
 import { wikiEditorExtensions } from './wikiEditorExtensions'
 import { markEditorWarm } from './wikiEditorWarmState'
 import { WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
@@ -207,6 +209,9 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   const features = share ? SHARE_FEATURES : MEMBER_FEATURES
   const saveTitle = useSaveTitle(spaceId, shareToken)
   const saveFullWidth = useSavePageFullWidth(shareToken)
+  // 수정 잠금(WP-3210) — 토글은 편집 권한자만(아래 roleCanEdit), 잠긴 동안 본문·제목·전체 폭·복원은 막는다.
+  const setEditLock = useSetPageEditLock(page.id, shareToken)
+  const editLocked = isEditLocked(page)
   const del = useDeletePage(spaceId)
   // 공유 화면은 스페이스 트리를 받을 수 없다(멤버 아님) — 링크로 볼 수 있는 페이지 묶음을 트리로 쓴다.
   const { data: spaceTree } = useWikiTree(share ? null : spaceId)
@@ -282,13 +287,19 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // (빈 에디터의 "내용을 입력하거나…" 안내가 동기화 전 입력을 유도하지 않게). 이미 동기화된 캐시 세션은 처음부터 ready.
   // body='unreachable' 은 첫 연결이 끝내 안 된 경우 — skeleton 대신 안내를 보이고(재시도는 계속), 여전히 본문 편집은 막는다.
   const { user } = useAuth()
+  // 권한은 있는데 잠금 때문에만 읽기 전용인 상태 — 삭제·이동 같은 권한 동작은 그대로 두고(잠금은 권한이 아니다),
+  // 「읽기 전용」 칩 대신 실제 연결 상태를 보이고 이유는 잠금 띠가 알린다.
+  const lockOnlyReadOnly = editLocked && roleCanEdit
   const { session, status: syncStatus, readOnly, body, stale, resume } = useCollabSession(page.id, {
-    readOnly: !roleCanEdit,
+    // 잠긴 페이지는 서버가 VIEWER 로 낮춰 주므로 처음부터 읽기 전용으로 붙는다(WP-3210).
+    readOnly: !roleCanEdit || editLocked,
+    chipIgnoresReadOnly: lockOnlyReadOnly,
     userId: user?.id ?? null,
     // 공유 화면은 공유 토큰으로 붙는다(쿼리 share) — 같은 페이지의 멤버 세션과 따로 캐시된다.
     shareToken,
   })
   const ready = body === 'ready'
+  const readOnlyByPermission = readOnly && !lockOnlyReadOnly
   // 본문 편집 가능 — 권한(readOnly)과 첫 동기화(ready) 둘 다. 제목은 REST 라 readOnly 만 본다.
   const canEdit = !readOnly && ready
   // WP-1234 지금 보는 노트 — 🔗·⬆︎·⇧⌘, 가 쓴다. 스페이스 멤버는 스페이스를 몰라도 열리는 /wiki/open/:id,
@@ -311,7 +322,9 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 예전엔 canUseAi=false 하나로 뭉쳐 메뉴를 숨겨서, 스페이스 목록이 아직 안 온 순간에도
   // AI 가 "없는 기능"처럼 보였다(#733).
   // 첫 동기화 전엔 거부가 아니라 아직 준비 중(loading) — 본문이 없어 AI 삽입 위치도 없다.
-  const aiState: WikiAiState = spacesPending || !ready ? 'loading' : roleCanEdit && canEdit ? 'ready' : 'denied'
+  // 주의: 잠긴 페이지도 헤더가 사유(「잠긴 페이지」)를 그리려고 'ready' 로 둔다. 그래서 aiState 를 읽는 곳(헤더·빈 페이지 안내)은
+  // 'ready' 만 믿지 말고 editLocked 를 직접 봐야 한다 — 잠긴 동안 AI 작성은 서버가 409(PAGE_EDIT_LOCKED)로 거절한다.
+  const aiState: WikiAiState = spacesPending || !ready ? 'loading' : roleCanEdit && (canEdit || (editLocked && ready)) ? 'ready' : 'denied'
 
   // @ 통합 멘션 — suggestion 쿼리(현재 '@' 뒤 텍스트) state. 빈 문자열이면 검색 비활성.
   const [mentionQuery, setMentionQuery] = useState('')
@@ -1134,7 +1147,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         onAiAction={onHeaderAiAction}
         onDelete={() => setConfirmDelete(true)}
         // 읽기 전용(VIEWER·서버가 강등)이면 삭제 항목을 감춘다(WP-602) — 편집 게이트와 같은 readOnly 를 따른다.
-        canDelete={!readOnly && features.delete}
+        canDelete={!readOnlyByPermission && features.delete}
         onViewSource={onViewSource}
         onViewHistory={features.history ? revisions.open : undefined}
         sharedBy={share && { name: share.sharedByName, canEdit: share.permission === 'EDIT' }}
@@ -1146,7 +1159,11 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         shareTarget={shareTarget}
         fullWidth={fullWidth}
         // 「전체 폭」은 제목처럼 편집할 수 있는 사람(EDITOR 이상·편집 공유 링크)만 바꾼다 — 읽기 전용이면 항목을 두지 않는다.
-        onFullWidthChange={readOnly ? undefined : (next) => saveFullWidth.mutate({ pageId: page.id, fullWidth: next })}
+        onFullWidthChange={readOnlyByPermission ? undefined : (next) => saveFullWidth.mutate({ pageId: page.id, fullWidth: next })}
+        editLocked={editLocked}
+        // 잠금 토글은 편집 권한(잠금과 무관한 원래 역할)이 있는 사람만 — 서버도 같은 판정이다.
+        onEditLockChange={roleCanEdit ? (next) => setEditLock.mutate(next) : undefined}
+        editLockSaving={setEditLock.isPending}
         // 저장 중엔 잠근다 — 메뉴가 열린 채라 연타하면 응답 순서가 엇갈려 마지막 누름과 다른 폭이 남을 수 있다.
         fullWidthSaving={saveFullWidth.isPending}
       />
@@ -1249,6 +1266,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
             {titleSync.saveError !== null && (
               <FormError id="wiki-title-save-error" data-testid="wiki-title-save-error">{`이 제목은 저장되지 않았습니다 — ${titleSync.saveError}`}</FormError>
             )}
+            {/* 수정 잠금 띠(WP-3210) — 제목 아래·본문 위. 잠기지 않았으면 아무것도 그리지 않는다. */}
+            <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
             {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
             {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
             {/* 빈 페이지 AI CTA — 초안 작성이 가장 유효한 순간(#733). 본문이 채워지면 사라진다.
@@ -1257,7 +1276,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
                 placeholder 와 300px 떨어져 시각적 연결이 끊긴다.
                 점선 테두리는 디자인시스템에 규정이 없어 일반 border + bg-muted 표면을 쓴다. */}
             {/* 공유 화면(WP-579)은 AI 를 쓰지 않는다 — 편집 공유의 빈 페이지에도 AI 초안 안내를 두지 않는다. */}
-            {features.ai && bodyEmpty && aiState === 'ready' && !aiBusy && syncStatus === 'live' && (
+            {/* 잠긴 페이지는 AI 작성이 막혀(409) 안내를 두지 않는다 — aiState 는 잠금에도 'ready' 라 editLocked 를 직접 본다. */}
+            {features.ai && bodyEmpty && aiState === 'ready' && !editLocked && !aiBusy && syncStatus === 'live' && (
               <div
                 data-testid="wiki-ai-empty-cta"
                 className="mb-4 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-muted px-3 py-2"

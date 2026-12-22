@@ -174,13 +174,19 @@ public class WikiCollabDocService {
     if (pages.findKind(pageId).orElse(WikiPageKind.NOTE) == WikiPageKind.HTML) {
       throw new WikiPageKindMismatchException("HTML 문서는 동시 편집 연결을 쓰지 않습니다");
     }
+    // WP-3210: 수정 잠금이 켜진 페이지는 편집 역할(EDITOR·OWNER)을 VIEWER 로 낮춰 돌려준다 — 동기화 서버가 읽기 전용으로 연결·재검증한다.
+    // 공유 링크 편집자도 같다(멤버·공유 중 높은 쪽을 정한 뒤에 잠금이 낮춘다).
+    String role = access.role();
+    if (!"VIEWER".equals(role) && pages.isEditLocked(pageId)) {
+      role = "VIEWER";
+    }
     return new CollabAccessResponse(
         pageId,
         spaceId,
         TenantContext.require(),
         callerId,
         users.summaryOf(callerId).name(),
-        access.role(),
+        role,
         tokenExp,
         access.shareExpiresAt() == null
             ? null

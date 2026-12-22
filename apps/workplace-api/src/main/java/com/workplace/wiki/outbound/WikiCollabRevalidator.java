@@ -4,11 +4,13 @@ import com.workplace.user.outbound.AgentDeleted;
 import com.workplace.user.outbound.WorkspaceMembershipSuspended;
 import com.workplace.wiki.outbound.CollabClient.RevalidateRequest;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageAccessRevokedEvent;
+import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageEditLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageSpaceChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiShareAccessChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiSpaceAudienceChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiSpaceAudienceGrownEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiSpaceMembershipChangedEvent;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
@@ -102,6 +104,16 @@ public class WikiCollabRevalidator {
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onPageSpaceChanged(WikiPageSpaceChangedEvent e) {
     send(new RevalidateRequest(e.tenantId(), null, e.pageIds(), null));
+  }
+
+  /**
+   * 수정 잠금 토글(WP-3210) — 그 페이지의 열린 연결을 모두 다시 판정한다. collab-access 가 잠긴 페이지의 편집 역할을 VIEWER 로 돌려주므로 열린
+   * 연결이 즉시 읽기 전용으로(풀리면 편집 가능으로) 바뀐다. 접근을 잃는 게 아니라 역할만 바뀌는 재판정이다.
+   */
+  @Async("wikiCollabRevalidateExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onEditLockChanged(WikiPageEditLockChangedEvent e) {
+    send(new RevalidateRequest(e.tenantId(), null, List.of(e.pageId()), null));
   }
 
   private void send(RevalidateRequest r) {

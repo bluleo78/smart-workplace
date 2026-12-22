@@ -7,7 +7,7 @@ import { parseId } from '@/lib/historyParam'
 
 import { useRestoreWikiRevision, useWikiRevision, useWikiRevisions } from '../../hooks/queries/useWikiRevisions'
 import type { WikiRevisionItem } from '../../types/wiki'
-import { revisionVersionLabel } from './wikiRevisionFormat'
+import { isRestorableRevision, revisionVersionLabel } from './wikiRevisionFormat'
 
 /** 버전 기록 열림 쿼리 키 — `?history=1`. 닫으면 선택(rev)도 함께 지운다. */
 const REVISION_HISTORY_PARAM = 'history'
@@ -48,7 +48,8 @@ export function useWikiRevisionHistory(
   const selectedVersion = isOpen && !selectionBlocked ? parseId(rev.value) : null
 
   const list = useWikiRevisions(pageId, { enabled: isOpen })
-  const items = useMemo(() => list.data?.items ?? [], [list.data])
+  // 선택·비교·최신 판 고르기는 본문 판만 본다 — 수정 잠금 기록 행(WP-3210)은 version 이 실제 판과 겹칠 수 있고 고를 수 없다.
+  const items = useMemo(() => (list.data?.items ?? []).filter(isRestorableRevision), [list.data])
   const selectedIndex = selectedVersion == null ? -1 : items.findIndex((i) => i.version === selectedVersion)
   const selectedItem: WikiRevisionItem | null = selectedIndex >= 0 ? items[selectedIndex] : null
   const newerItem = selectedIndex > 0 ? items[selectedIndex - 1] : null

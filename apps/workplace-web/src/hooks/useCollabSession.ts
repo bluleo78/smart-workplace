@@ -28,7 +28,16 @@ import {
 export function useCollabSession(
   pageId: number,
   /** shareToken: 공유 링크 화면(WP-579) — 이 토큰으로 붙는 세션을 멤버 세션과 따로 잡는다. */
-  opts: { readOnly: boolean; userId?: number | null; shareToken?: string | null },
+  opts: {
+    readOnly: boolean
+    userId?: number | null
+    shareToken?: string | null
+    /**
+     * 읽기 전용인 이유가 수정 잠금(WP-3210)뿐일 때 — 칩에 「읽기 전용」을 띄우지 않고 실제 연결 상태(실시간·재연결·오프라인…)를 보인다.
+     * 편집 가능 여부(반환 readOnly)는 그대로 읽기 전용이다.
+     */
+    chipIgnoresReadOnly?: boolean
+  },
 ): {
   session: CollabSession
   status: SyncStatus
@@ -82,7 +91,7 @@ export function useCollabSession(
     connected: state.connected,
     disconnectedForMs: since !== null && offlineSince === since ? offlineMs : 0,
     unsynced: state.unsynced,
-    readOnly,
+    readOnly: readOnly && !opts.chipIgnoresReadOnly,
     terminal: state.terminal,
     everSynced: state.everSynced,
     offlineAfterMs: offlineMs,

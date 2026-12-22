@@ -16,11 +16,14 @@ import com.workplace.wiki.exception.WikiRevisionNotFoundException;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.CollabClient.CollabApplyResult;
 import com.workplace.wiki.outbound.CollabProperties;
+import com.workplace.wiki.repository.WikiEditLockLogRepository;
+import com.workplace.wiki.repository.WikiEditLockLogRepository.LogRow;
 import com.workplace.wiki.repository.WikiPageDocRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository.RevisionRow;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +49,8 @@ public class WikiRevisionService {
   static final int LIST_LIMIT = 200;
 
   private final WikiRevisionRepository revisions;
+  // WP-3210: 수정 잠금 켬/끔 기록 — 목록에 시각 순으로 섞는다.
+  private final WikiEditLockLogRepository lockLog;
   private final WikiPageDocRepository docs;
   private final WikiPageService pageService;
   // WP-1307: HTML 문서 판 되돌리기 — 동기화 서버를 거치지 않고 원본 HTML 저장으로 되돌린다.
@@ -63,6 +68,7 @@ public class WikiRevisionService {
     // 권한(VIEWER)을 판 조회보다 먼저 — 비멤버는 판 유무와 무관하게 404.
     WikiPageDetail page = pageService.get(callerId, pageId);
     List<RevisionRow> rows = revisions.list(pageId, LIST_LIMIT);
+    List<LogRow> logs = lockLog.list(pageId, LIST_LIMIT);
     // 현재 판: 마지막 스냅샷 이후 편집자(없으면 직전 수정자)와 마지막 본문 변경 시각(동기화 서버 저장 전이면 updated_at).
     WikiPageDocRepository.RevisionBasis basis = docs.revisionBasis(pageId);
     List<Long> currentEditors = basis.editorsOr(page.updatedBy());
@@ -76,8 +82,16 @@ public class WikiRevisionService {
         ids.add(r.aiActorId());
       }
     }
+    logs.forEach(l -> ids.add(l.actorId()));
     Map<Long, Person> people = resolvePeople(ids);
-    List<WikiRevisionItem> items = rows.stream().map(r -> toItem(r, people)).toList();
+    // 판 행과 잠금 기록을 같은 기준(적재·토글 시각 createdAt 최신순)으로 합쳐 상한까지만 자른다.
+    List<WikiRevisionItem> items =
+        Stream.concat(
+                rows.stream().map(r -> toItem(r, people)),
+                logs.stream().map(l -> toLogItem(l, page.title(), people)))
+            .sorted(Comparator.comparing(WikiRevisionItem::createdAt).reversed())
+            .limit(LIST_LIMIT)
+            .toList();
     return new WikiRevisionListResponse(
         new WikiRevisionListResponse.Current(
             page.version(), currentEditedAt, personsOf(currentEditors, people)),
@@ -104,7 +118,21 @@ public class WikiRevisionService {
         r.createdAt(),
         r.reason(),
         personsOf(r.editorIds(), people),
-        personOf(r.aiActorId(), people));
+        personOf(r.aiActorId(), people),
+        true);
+  }
+
+  /** 수정 잠금 켬/끔 로그 → 목록 항목(WP-3210) — 복원 대상이 아니라 restorable=false. 제목은 현재 제목, 표시 시각은 토글 시각. */
+  private static WikiRevisionItem toLogItem(LogRow l, String title, Map<Long, Person> people) {
+    return new WikiRevisionItem(
+        l.pageVersion(),
+        title,
+        l.createdAt(),
+        l.createdAt(),
+        l.locked() ? RevisionReason.EDIT_LOCK : RevisionReason.EDIT_UNLOCK,
+        personsOf(List.of(l.actorId()), people),
+        null,
+        false);
   }
 
   /**
@@ -128,7 +156,8 @@ public class WikiRevisionService {
     WikiPageDetail restoredHtml =
         tx.execute(
             s -> {
-              WikiPageDetail current = pageService.loadForEdit(callerId, pageId);
+              WikiPageDetail current =
+                  pageService.loadForWrite(callerId, pageId); // WP-3210: 세 분기 모두 잠금이면 거절
               return current.kind() == WikiPageKind.HTML
                   ? restoreHtmlInTx(current, callerId, pageId, version)
                   : null;
@@ -146,7 +175,7 @@ public class WikiRevisionService {
     Restoring r =
         tx.execute(
             s -> {
-              WikiPageDetail current = pageService.loadForEdit(callerId, pageId);
+              WikiPageDetail current = pageService.loadForWrite(callerId, pageId); // WP-3210
               RevisionRow rev = findRestorable(pageId, version);
               return new Restoring(current, rev.body(), users.summaryOf(callerId).name());
             });
@@ -174,7 +203,7 @@ public class WikiRevisionService {
    * RESTORE 사유로 남긴다(현재 본문이 비었으면 남기지 않는다 — 판정 R6).
    */
   private WikiPageDetail restoreInTx(long callerId, long pageId, int version) {
-    WikiPageDetail current = pageService.loadForEdit(callerId, pageId);
+    WikiPageDetail current = pageService.loadForWrite(callerId, pageId); // WP-3210
     RevisionRow rev = findRestorable(pageId, version);
     if (rev.body().equals(current.body())) {
       return current;

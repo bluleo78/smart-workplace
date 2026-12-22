@@ -16,7 +16,12 @@ public class WikiHtmlLockedException extends RuntimeException {
   private final String holderName;
 
   public WikiHtmlLockedException(long holderId, String holderName) {
-    super(holderName + " 님이 편집 중입니다 — 저장되거나 편집이 끝날 때까지 이 HTML 문서를 바꿀 수 없습니다");
+    this(holderId, holderName, holderName + " 님이 편집 중입니다 — 저장되거나 편집이 끝날 때까지 이 HTML 문서를 바꿀 수 없습니다");
+  }
+
+  /** 상황별 문구를 직접 정하는 생성자 — 수정 잠금을 켜려다 남의 편집 세션에 막힐 때(WP-3210). */
+  public WikiHtmlLockedException(long holderId, String holderName, String message) {
+    super(message);
     this.holderId = holderId;
     this.holderName = holderName;
   }

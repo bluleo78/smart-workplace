@@ -78,6 +78,9 @@ class WikiAiComposePoolTest extends IntegrationTestBase {
         false,
         WikiPageKind.NOTE,
         null,
+        null,
+        null,
+        null,
         null);
   }
 

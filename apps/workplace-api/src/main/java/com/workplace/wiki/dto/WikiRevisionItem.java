@@ -15,7 +15,9 @@ public record WikiRevisionItem(
     OffsetDateTime createdAt,
     RevisionReason reason,
     List<Person> editors,
-    Person aiActor) {
+    Person aiActor,
+    // WP-3210: 복원·선택할 수 있는 판인지 — 수정 잠금 켬/끔 기록 항목은 false, 본문 판은 true. 웹이 이 값으로 선택·복원을 막는다.
+    boolean restorable) {
 
   /** 표시용 사용자 — id 와 이름. */
   public record Person(long id, String name) {}

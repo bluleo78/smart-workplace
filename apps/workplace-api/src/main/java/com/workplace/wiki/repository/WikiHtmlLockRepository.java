@@ -40,14 +40,18 @@ public class WikiHtmlLockRepository {
   public record DraftRow(String html, int baseVersion, OffsetDateTime updatedAt) {}
 
   /** 잠금 판정에 필요한 페이지 정보 — 원본(최대 5MB)은 읽지 않는다. */
-  public record PageBasis(long spaceId, WikiPageKind kind, int version) {}
+  public record PageBasis(long spaceId, WikiPageKind kind, int version, boolean editLocked) {}
 
-  /** 페이지의 스페이스·종류·version. 없거나 RLS 로 안 보이면 empty. */
+  /** 페이지의 스페이스·종류·version·수정 잠금 여부(WP-3210). 없거나 RLS 로 안 보이면 empty. */
   public Optional<PageBasis> findPageBasis(long pageId) {
-    return dsl.select(WIKI_PAGE.SPACE_ID, WIKI_PAGE.KIND, WIKI_PAGE.VERSION)
+    return dsl.select(
+            WIKI_PAGE.SPACE_ID, WIKI_PAGE.KIND, WIKI_PAGE.VERSION, WIKI_PAGE.EDIT_LOCKED_BY)
         .from(WIKI_PAGE)
         .where(WIKI_PAGE.ID.eq(pageId))
-        .fetchOptional(r -> new PageBasis(r.value1(), WikiPageKind.of(r.value2()), r.value3()));
+        .fetchOptional(
+            r ->
+                new PageBasis(
+                    r.value1(), WikiPageKind.of(r.value2()), r.value3(), r.value4() != null));
   }
 
   /** 페이지의 잠금 줄(쥔 사람 이름 포함). 만료됐어도 돌려준다. */

@@ -1,4 +1,4 @@
-import { Download, History, Link2, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
+import { Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -23,12 +23,15 @@ import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
-import { useSaveHtml, useSaveTitle } from '../../../hooks/queries/useWikiMutations'
+import { useSaveHtml, useSaveTitle, useSetPageEditLock } from '../../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../../hooks/queries/useWikiSpaces'
 import { useWikiTree } from '../../../hooks/queries/useWikiTree'
 import { isEditRole } from '../../../lib/collab/collabStatus'
+import { EDIT_LOCKED_REASON, isEditLocked } from '../../../lib/wiki/editLock'
 import type { WikiPageDetail, WikiPageSummary } from '../../../types/wiki'
 import { breadcrumbOrSelf, buildBreadcrumb } from '../wikiBreadcrumb'
+import { WikiEditLockBadge } from '../WikiEditLockBadge'
+import { WikiEditLockBanner } from '../WikiEditLockBanner'
 import { NoteScriptFrame, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from '../wikiHtmlBlockSecurity'
 import { WikiHtmlFileInput } from '../WikiHtmlFileInput'
 import { readHtmlFile } from '../wikiHtmlImportInsert'
@@ -61,6 +64,8 @@ type EditScreen = { kind: 'visual'; base: string; scripts: string; key: number }
 
 /** 다른 창에서 내가 편집 중일 때 다시 올리기·되돌리기를 막는 이유 — 서버가 편집 세션 없는 쓰기를 막는다. */
 const LOCKED_ELSEWHERE_BY_ME = '다른 창에서 편집 중입니다 — 그 창에서 저장하거나 취소한 뒤 할 수 있습니다'
+/** 편집 세션이 열린 동안 「수정 잠금」을 막는 이유(WP-3210) — 잠그면 저장이 409 로 거절돼 헷갈린다. */
+const LOCK_WHILE_EDITING = '편집 중에는 잠글 수 없습니다 — 저장하거나 취소한 뒤 잠그세요'
 /** 이 창에서 편집하는 동안 되돌리기를 막는 이유. */
 const RESTORE_WHILE_EDITING = '편집 중에는 되돌릴 수 없습니다 — 저장하거나 취소한 뒤 되돌리세요'
 
@@ -104,6 +109,9 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const { user } = useAuth()
   const { data: lock } = useWikiHtmlLock(page.id, !share, { userId: user?.id, role })
   const saveHtml = useSaveHtml(spaceId)
+  // 수정 잠금(WP-3210) — 잠긴 동안 편집·다시 올리기·제목·버전 복원을 막는다(서버도 409 PAGE_EDIT_LOCKED). 토글은 편집 권한자만.
+  const editLocked = isEditLocked(page)
+  const setEditLock = useSetPageEditLock(page.id)
   // 편집 중 화면 — 편집을 시작할 때(새로·이어 고치기) 시작 소스로 보이는 화면을 띄운다. 편집이 끝나면 그대로 두고 다음 시작이 덮는다(편집 중에만 읽는다).
   const [screen, setScreen] = useState<EditScreen>({ kind: 'source' })
   /**
@@ -249,8 +257,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             label: '편집',
             icon: <Pencil aria-hidden="true" />,
             pressed: editing && screen.kind === 'visual',
-            disabled: !editing && (lockedByOther || session.start.isPending),
-            title: lockText,
+            disabled: !editing && (editLocked || lockedByOther || session.start.isPending),
+            title: editLocked && !editing ? EDIT_LOCKED_REASON : lockText,
           },
         ]
       : []),
@@ -271,7 +279,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     else if (screen.kind === 'visual') void toSourceView()
   }
   // 다시 올리기·되돌리기를 막는 이유(편집 세션이 없는 쓰기) — 남이면 띠 문구, 내 다른 창이면 그 안내.
-  const blockedWriteReason = lockedElsewhere ? (lockText ?? LOCKED_ELSEWHERE_BY_ME) : undefined
+  const blockedWriteReason = editLocked ? EDIT_LOCKED_REASON : lockedElsewhere ? (lockText ?? LOCKED_ELSEWHERE_BY_ME) : undefined
 
   const actions = (
     <>
@@ -285,6 +293,25 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         </span>
       )}
       {/* 보기 | 편집 | 소스 — 공유 링크 화면엔 없다. 편집은 편집자만, 편집하는 동안 보기·소스는 잠긴다(저장·취소로 끝낸다). */}
+      {/* 「잠김」 칩·「수정 잠금」 스위치(WP-3210) — 노트 머리 메뉴와 같은 문구. 스위치는 편집 권한자만. */}
+      {editLocked && <WikiEditLockBadge />}
+      {canEdit && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          role="switch"
+          aria-checked={editLocked}
+          disabled={setEditLock.isPending || (!editLocked && !!draft)}
+          title={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
+          aria-description={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
+          onClick={() => setEditLock.mutate(!editLocked)}
+          data-testid="wiki-html-edit-lock-toggle"
+        >
+          <Lock aria-hidden="true" />
+          <span className={COMPACT_LABEL}>수정 잠금</span>
+        </Button>
+      )}
       {!share && (
         <div role="group" aria-label="보기 방식" className="inline-flex rounded-md border p-0.5" data-testid="wiki-html-mode">
           {modeButtons.map((b) => (
@@ -297,6 +324,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
               className={cn('h-7', ghostToggleClass(b.pressed))}
               disabled={b.disabled}
               title={b.title}
+              // 막힌 이유를 보조기술에도 전한다(title 만으로는 읽히지 않는 경우가 있다).
+              aria-description={b.disabled ? b.title : undefined}
               onClick={() => onModeClick(b.mode)}
               data-testid={`wiki-html-mode-${b.mode}`}
             >
@@ -323,8 +352,9 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           size="sm"
           variant="outline"
           onClick={() => uploadRef.current?.click()}
-          disabled={saveHtml.isPending || lockedElsewhere}
+          disabled={saveHtml.isPending || lockedElsewhere || editLocked}
           title={blockedWriteReason ?? '다시 올리기'}
+          aria-description={blockedWriteReason}
           data-testid="wiki-html-reupload"
         >
           <Upload aria-hidden="true" />
@@ -398,6 +428,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도 보인다.
             <input
               value={title}
+              readOnly={editLocked}
               onChange={(e) => setTitleDraft(e.target.value.replace(/[\r\n]+/g, ' '))}
               onBlur={commitTitle}
               onCompositionEnd={titleEnter.onCompositionEnd}
@@ -414,6 +445,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             </p>
           )}
         </div>
+        <WikiEditLockBanner page={page} canToggle={canEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
         <WikiHtmlScriptBar className="mx-4 mt-2 mb-2" />
         {mode === 'edit' && draft && screen.kind === 'visual' ? (
           // 보이는 화면 편집(WP-1309) — 기준 원본이 바뀌면 key 로 새로 띄운다.

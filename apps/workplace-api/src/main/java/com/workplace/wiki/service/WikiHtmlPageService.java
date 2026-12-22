@@ -65,7 +65,8 @@ public class WikiHtmlPageService {
   @Transactional
   public WikiPageDetail save(long callerId, long pageId, SaveHtmlPageRequest req, boolean ai) {
     requireWithinLimit(req.html());
-    WikiPageDetail current = requireHtml(pageService.loadForEdit(callerId, pageId));
+    WikiPageDetail current =
+        requireHtml(pageService.loadForWrite(callerId, pageId)); // WP-3210: 수정 잠금이면 원본 저장도 거절
     String title = req.title() != null ? req.title() : current.title();
     if (req.html().equals(current.html()) && title.equals(current.title())) {
       locks.afterWrite(current.spaceId(), pageId, callerId, req.lockToken());
@@ -86,6 +87,7 @@ public class WikiHtmlPageService {
    * RESTORE 사유로 남긴다. 원본이 이미 같으면 저장하지 않는다. 편집 세션이 없는 쓰기라 누가 편집 중이면 409(WP-1308 — {@link #write}).
    */
   WikiPageDetail restoreInTx(WikiPageDetail current, String html, long callerId) {
+    // 수정 잠금 검사는 부르는 쪽(WikiRevisionService)이 loadForWrite 로 이미 했다.
     if (html.equals(current.html())) {
       return current;
     }

@@ -322,7 +322,17 @@ export function toWikiPageTree(rows: WikiPageRow[], opts: { rootId?: number; max
  * 일괄 조회가 필요한데 공유 도구에는 없고(구성원 조회는 검색어 기준), 이 값을 입력으로 받는 도구도 없어 서버 필드를 늘리지 않고 뺀다.
  */
 export function toWikiPageView(page: Record<string, unknown>, opts: { includeSource?: boolean } = {}) {
-  const view = omitKeys(page, 'updatedBy', 'html');
+  // WP-3210: 수정 잠금 — 서버의 editLockedBy(숫자 ID)·editLockedAt·editLockedByName 을 editLocked·editLockedBy{id,name}·editLockedAt 으로 묶는다.
+  // 서버가 잠금 필드를 주지 않으면(옛 응답) 키째 싣지 않는다.
+  const base = omitKeys(page, 'updatedBy', 'html', 'editLockedBy', 'editLockedAt', 'editLockedByName');
+  const view = 'editLockedBy' in page
+    ? {
+        ...base,
+        editLocked: page.editLockedBy != null,
+        editLockedBy: page.editLockedBy != null ? { id: page.editLockedBy, name: typeof page.editLockedByName === 'string' ? page.editLockedByName : null } : null,
+        editLockedAt: typeof page.editLockedAt === 'string' ? page.editLockedAt : null,
+      }
+    : base;
   // WP-1307: HTML 문서는 body 가 원본에서 뽑은 글자다. 원본(html)은 최대 5MB 라 요청했을 때만, 상한까지만 싣는다.
   if (page.kind !== 'HTML' || !opts.includeSource || typeof page.html !== 'string') return view;
   return { ...view, ...capHtmlSource(page.html) };
@@ -424,17 +434,25 @@ function personNames(people: unknown): string[] {
  * 같아 싣지 않는다(복원 대상도 아니다). 최신 MAX_REVISIONS 건만 담고 넘치면 빠진 수를 알린다(서버 상한이 200건).
  */
 export function toRevisionsView(raw: unknown): { revisions: Raw[]; revisionsOmitted?: number } {
-  const items = ((raw as { items?: Raw[] } | null)?.items ?? []) as Raw[];
-  const revisions = items.slice(0, MAX_REVISIONS).map((r) =>
+  const all = ((raw as { items?: Raw[] } | null)?.items ?? []) as Raw[];
+  // WP-3210: 잠금 켬/끔 기록(restorable=false)이 칸을 차지해 복원할 판이 밀려나지 않게, 칸 수는 복원할 수 있는 판으로만 센다 —
+  // 잠금 기록은 남긴 마지막 판보다 새것만 함께 싣는다(최신순 목록이라 그 앞에 있는 것들).
+  const restorable = all.filter((r) => r.restorable !== false);
+  const kept = restorable.slice(0, MAX_REVISIONS);
+  const omitted = restorable.length - kept.length;
+  // 생략이 없으면 전부, 있으면 남긴 마지막 판의 목록 위치까지만(그보다 뒤의 잠금 기록은 오래된 것이라 뺀다).
+  const items = omitted > 0 ? all.slice(0, all.indexOf(kept[kept.length - 1]) + 1) : all;
+  const revisions = items.map((r) =>
     dropEmpty({
       version: r.version,
       editedAt: r.editedAt,
       reason: r.reason,
+      // WP-3210: 수정 잠금 켬/끔 기록(reason EDIT_LOCK·EDIT_UNLOCK)은 restorable=false — version 이 실제 판과 겹칠 수 있어 복원에 쓰면 안 된다.
+      ...(r.restorable === false && { restorable: false }),
       editors: personNames(r.editors),
       aiActor: (r.aiActor as Raw | null | undefined)?.name,
     }),
   );
-  const omitted = items.length - revisions.length;
   return { revisions, ...(omitted > 0 && { revisionsOmitted: omitted }) };
 }
 
@@ -506,7 +524,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
       description:
         'Returns a wiki page (노트) by pageId: Markdown body, version (for update_wiki_page), ' +
         'bodyFormat if it has HTML. includeSummary: stored AI summary (summaryStatus STALE = changed since, ' +
-        'MISSING/TOO_SHORT/UNAVAILABLE = none). includeRevisions: latest 30 revisions (version is for restore_wiki_revision). ' +
+        'MISSING/TOO_SHORT/UNAVAILABLE = none). includeRevisions: latest 30 revisions (version is for restore_wiki_revision; restorable=false = lock log, never restore). editLocked = 수정 잠금 on. ' +
         'Long page: outline:true (headings+line counts), section:"## Title", offset/limit (1-based lines; HTML doc: with includeSource, source lines), ifVersion (unchanged:true if same).',
       inputSchema: getWikiPageDetailInput,
       async handler(args) {
@@ -659,7 +677,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
       // AI 적용은 매번 이전 판 스냅샷을 남기고, 기준본이 만료되면 409 라 멱등으로 보지 않는다.
       hints: { destructive: true, idempotent: false },
       description:
-        'Edits a wiki page: title and/or body; omitted fields stay. For one spot use edits (no whole body sent or returned); only to rewrite everything use ' +
+        'Edits a wiki page: title and/or body; omitted fields stay. Rejected if 수정 잠금 on (editLocked; ask a human). For one spot use edits (no whole body sent or returned); only to rewrite everything use ' +
         'body (replaces the whole Markdown document) or html (HTML-document notes) - exactly one of body/html/edits (or bodyFileId/htmlFileId for a file; HTML-document notes also take edits with {oldText,newText} only, no section/fileIds). edits (max 50) apply in order to the current body, all-or-nothing: ' +
         '{oldText,newText} must match exactly once (else add context); {section:"## Title",content} replaces that heading through the next same-or-higher heading. ' +
         'body/html/file ids need version (from get_wiki_page or the last save; others\' later edits merge in, this request wins on overlap; 409: not in history, HTML doc or newer: re-read and reapply); ' +
@@ -773,7 +791,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
       // 본문을 그 판으로 덮어쓴다(제목은 그대로). 복원 직전 본문은 RESTORE 사유로 남아 되돌릴 수 있고, 동기화 서버 경로는 호출마다 판이 남을 수 있어 멱등으로 보지 않는다.
       hints: { destructive: true, idempotent: false },
       description:
-        'Restores a wiki page body to a revision (version from includeRevisions); title stays; prior ' +
+        'Restores a wiki page body to a revision (version from includeRevisions, not restorable=false); title stays; rejected if 수정 잠금 on (editLocked); prior ' +
         'body kept as a revision. Returns pageId, version, body summary (returnBody:true: page).',
       inputSchema: restoreWikiRevisionInput,
       async handler(args) {

@@ -22,6 +22,7 @@ import com.workplace.jooq.tables.WikiPageActivity.WikiPageActivityPath;
 import com.workplace.jooq.tables.WikiPageAttachment.WikiPageAttachmentPath;
 import com.workplace.jooq.tables.WikiPageBodyHistory.WikiPageBodyHistoryPath;
 import com.workplace.jooq.tables.WikiPageDoc.WikiPageDocPath;
+import com.workplace.jooq.tables.WikiPageEditLockLog.WikiPageEditLockLogPath;
 import com.workplace.jooq.tables.WikiPageShare.WikiPageSharePath;
 import com.workplace.jooq.tables.WikiPageShareEvent.WikiPageShareEventPath;
 import com.workplace.jooq.tables.WikiPageShareExclusion.WikiPageShareExclusionPath;
@@ -183,6 +184,16 @@ public class WikiPage extends TableImpl<WikiPageRecord> {
      * The column <code>public.wiki_page.html_source</code>.
      */
     public final TableField<WikiPageRecord, String> HTML_SOURCE = createField(DSL.name("html_source"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column <code>public.wiki_page.edit_locked_by</code>.
+     */
+    public final TableField<WikiPageRecord, Long> EDIT_LOCKED_BY = createField(DSL.name("edit_locked_by"), SQLDataType.BIGINT, this, "");
+
+    /**
+     * The column <code>public.wiki_page.edit_locked_at</code>.
+     */
+    public final TableField<WikiPageRecord, OffsetDateTime> EDIT_LOCKED_AT = createField(DSL.name("edit_locked_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
 
     private WikiPage(Name alias, Table<WikiPageRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -518,6 +529,19 @@ public class WikiPage extends TableImpl<WikiPageRecord> {
             _wikiPageDoc = new WikiPageDocPath(this, null, Keys.WIKI_PAGE_DOC__WIKI_PAGE_DOC_PAGE_ID_FKEY.getInverseKey());
 
         return _wikiPageDoc;
+    }
+
+    private transient WikiPageEditLockLogPath _wikiPageEditLockLog;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.wiki_page_edit_lock_log</code> table
+     */
+    public WikiPageEditLockLogPath wikiPageEditLockLog() {
+        if (_wikiPageEditLockLog == null)
+            _wikiPageEditLockLog = new WikiPageEditLockLogPath(this, null, Keys.WIKI_PAGE_EDIT_LOCK_LOG__WIKI_PAGE_EDIT_LOCK_LOG_PAGE_ID_FKEY.getInverseKey());
+
+        return _wikiPageEditLockLog;
     }
 
     private transient WikiPageShareEventPath _wikiPageShareEvent;

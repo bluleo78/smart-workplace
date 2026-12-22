@@ -1027,6 +1027,63 @@ describe('리뷰 반영 — update_wiki_page 기준 판·읽기 (WP-2505)', () =
   });
 });
 
+describe('WP-3210: 수정 잠금', () => {
+  const read = async (extra: Record<string, unknown>, args: Record<string, unknown> = {}) => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: 'x', version: 5, kind: 'NOTE', ...extra });
+    return JSON.parse(resultText(await tool(c, 'get_wiki_page').handler({ pageId: 7, ...args })));
+  };
+
+  it('get_wiki_page exposes edit lock', async () => {
+    const locked = await read({ editLockedBy: 7, editLockedByName: '김잠금', editLockedAt: '2026-12-22T10:00:00+09:00' });
+    expect(locked).toMatchObject({ editLocked: true, editLockedBy: { id: 7, name: '김잠금' }, editLockedAt: '2026-12-22T10:00:00+09:00' });
+    expect(locked).not.toHaveProperty('editLockedByName');
+    const free = await read({ editLockedBy: null, editLockedByName: null, editLockedAt: null });
+    expect(free).toMatchObject({ editLocked: false, editLockedBy: null, editLockedAt: null });
+  });
+
+  it('update and restore descriptions mention edit lock', () => {
+    const c = mockClient();
+    expect(tool(c, 'update_wiki_page').description).toContain('수정 잠금');
+    expect(tool(c, 'restore_wiki_revision').description).toContain('수정 잠금');
+    expect(tool(c, 'get_wiki_page').description).toContain('editLocked');
+    expect(tool(c, 'get_wiki_page').description).toContain('restorable=false');
+  });
+
+  it('잠금 기록 판은 restorable=false 와 reason 으로 구별해 싣는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: 'x', version: 5, kind: 'NOTE' });
+    vi.mocked(c.listWikiRevisions).mockResolvedValue({
+      current: {},
+      items: [
+        { version: 4, editedAt: 'a', reason: 'EDIT_LOCK', restorable: false, editors: [{ id: 1, name: '김잠금' }] },
+        { version: 4, editedAt: 'b', editors: [{ id: 1, name: '김잠금' }], restorable: true },
+      ],
+    });
+    const out = JSON.parse(resultText(await tool(c, 'get_wiki_page').handler({ pageId: 7, includeRevisions: true })));
+    expect(out.revisions[0]).toMatchObject({ reason: 'EDIT_LOCK', restorable: false });
+    expect(out.revisions[1]).not.toHaveProperty('restorable');
+  });
+
+  it('잠금 기록은 30칸을 세지 않는다 — 복원할 판 30개를 다 싣고, 남긴 마지막 판보다 오래된 잠금 기록은 뺀다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: 'x', version: 40, kind: 'NOTE' });
+    // 최신순: 잠금 기록 10개 → 복원할 판 35개 → (가장 오래된) 잠금 기록 1개.
+    const locks = Array.from({ length: 10 }, (_, i) => ({ version: 40, editedAt: `l${i}`, reason: i % 2 ? 'EDIT_UNLOCK' : 'EDIT_LOCK', restorable: false }));
+    const revs = Array.from({ length: 35 }, (_, i) => ({ version: 39 - i, editedAt: `r${i}`, restorable: true }));
+    vi.mocked(c.listWikiRevisions).mockResolvedValue({
+      current: {},
+      items: [...locks, ...revs, { version: 2, editedAt: 'old', reason: 'EDIT_LOCK', restorable: false }],
+    });
+    const out = JSON.parse(resultText(await tool(c, 'get_wiki_page').handler({ pageId: 7, includeRevisions: true })));
+    const restorable = out.revisions.filter((r: { restorable?: boolean }) => r.restorable !== false);
+    expect(restorable).toHaveLength(30);
+    expect(out.revisions).toHaveLength(40);
+    expect(out.revisions.at(-1)).toMatchObject({ version: 10 });
+    expect(out.revisionsOmitted).toBe(5);
+  });
+});
+
 describe('WP-2506: get_wiki_page 부분 읽기', () => {
   const body = ['# 제목', '소개', '## 일정', '월 회의', '## 비용', '100원'].join('\n');
   const long = Array.from({ length: 300 }, (_, i) => `줄${i + 1}`).join('\n');
