@@ -28,8 +28,8 @@ import { clearWorkflowDraftSessions, invalidateWorkflowDraftSessions } from '../
 import type { Membership, UserResponse } from '../types/auth';
 import type { RoleResponse } from '../types/role';
 import { AuthContext } from './auth-context-value';
-import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialCalendarPrefetch } from './initialCalendarPrefetch';
+import { startInitialHomePrefetch } from './useInitialHomePrefetch';
 import { startInitialIssuePrefetch } from './useInitialIssuePrefetch';
 
 // React StrictMode(dev)에서 useEffect가 두 번 실행되어 refresh API가 중복 호출되는 것을 방지.
