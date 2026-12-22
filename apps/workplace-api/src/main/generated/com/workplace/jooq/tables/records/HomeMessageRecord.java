@@ -244,6 +244,20 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
         return (JSONB) get(14);
     }
 
+    /**
+     * Setter for <code>public.home_message.query_origin</code>.
+     */
+    public void setQueryOrigin(String value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.home_message.query_origin</code>.
+     */
+    public String getQueryOrigin() {
+        return (String) get(15);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -267,7 +281,7 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
     /**
      * Create a detached, initialised HomeMessageRecord
      */
-    public HomeMessageRecord(Long id, UUID sessionId, String role, String content, JSONB widgets, OffsetDateTime createdAt, Long tenantId, JSONB toolCalls, JSONB contentBlocks, String status, JSONB followups, Object embedding, String spaceType, Long spaceId, JSONB webUrls) {
+    public HomeMessageRecord(Long id, UUID sessionId, String role, String content, JSONB widgets, OffsetDateTime createdAt, Long tenantId, JSONB toolCalls, JSONB contentBlocks, String status, JSONB followups, Object embedding, String spaceType, Long spaceId, JSONB webUrls, String queryOrigin) {
         super(HomeMessage.HOME_MESSAGE);
 
         setId(id);
@@ -285,6 +299,7 @@ public class HomeMessageRecord extends UpdatableRecordImpl<HomeMessageRecord> {
         setSpaceType(spaceType);
         setSpaceId(spaceId);
         setWebUrls(webUrls);
+        setQueryOrigin(queryOrigin);
         resetTouchedOnNotNull();
     }
 }

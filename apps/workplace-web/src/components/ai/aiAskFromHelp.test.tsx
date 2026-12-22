@@ -23,7 +23,7 @@ vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false, getIsMobile: (
 
 const API = '/api/v1'
 
-type StartBody = { query: string; correlationId: string; screenContext?: { view: string; help?: { query?: string; section?: { id: string } } } }
+type StartBody = { query: string; queryOrigin?: string; correlationId: string; screenContext?: { view: string; help?: { query?: string; section?: { id: string } } } }
 
 /** 앱 셸처럼 대화 상태 안에 AI 채팅 패널을 그린다. */
 function Panel() {
@@ -103,6 +103,7 @@ describe('도움말 「AI에게 묻기」', () => {
     await waitFor(() => expect(starts).toHaveLength(1))
     expect(starts[0].query).toBe('토큰 권한은?')
     expect(starts[0].screenContext).toBeUndefined()
+    expect(starts[0].queryOrigin).toBe('TYPED') // WP-3249: 사용자가 친 검색어를 보내는 길은 TYPED(추천 칩 경로를 타지 않는다)
   })
 
   it('질의가 없으면 보내지 않고 입력창에 포커스만 간다', async () => {

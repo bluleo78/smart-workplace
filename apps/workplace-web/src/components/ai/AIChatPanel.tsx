@@ -280,7 +280,7 @@ export function AIChatPanel({
   // WP-414: 「AI 에게 묻기」가 맡긴 문구를 입력창에 채운다 — '새 대화' 초기화 effect 뒤에 선언해야 마운트 때 nonce>0 이어도
   // 비우기가 채우기를 덮지 않는다. 마운트 전에 맡긴 값(닫힌 패널을 연 경우)과 열린 채 새로 맡긴 값 모두 seed 변화로 반영되고,
   // 쓰던 초안이 있으면 덮지 않는다(값은 항상 소비해 다음 열기·재마운트에 남지 않게).
-  // WP-1511: seed.help 는 carriedHelp 로 넘겨받는다. seed.send 면 글이 있고 보낼 수 있을 때 추천 행(sendSuggestion)과 같은 길로 바로 보내며
+  // WP-1511: seed.help 는 carriedHelp 로 넘겨받는다. seed.send 면 글이 있고 보낼 수 있을 때 추천 행(sendSuggestion)처럼 바로 보내되 출처는 TYPED(WP-3249)로 보내며
   // 초안·첨부는 건드리지 않는다. 답변 중·상한으로 막혀 있으면 보내지 않고 입력창에 채우기만 한다.
   // 한 번만 처리 — StrictMode(개발)는 마운트 때 effect 를 두 번 돌리는데 consumePromptSeed 의 상태 반영 전이라 같은 씨앗이 두 번 보인다.
   // 처리한 씨앗 객체를 기억해 같은 객체는 보내기·채우기를 되풀이하지 않는다(askWithPrompt 마다 새 객체라 같은 문구를 다시 물어도 처리된다).
@@ -302,7 +302,7 @@ export function AIChatPanel({
       // contextActive 가 false 인 것은 × 가 아니므로 제외하지 않는다 — 넘겨받은 도움말을 그대로 싣는다.
       const userExcluded = screenContext != null && suppressedIdentity === screenIdentity;
       const ctx = userExcluded ? undefined : withCarriedHelp(storeContext, help);
-      void onSubmit(text, ctx ?? undefined, undefined, currentApp(), currentSpace());
+      void onSubmit(text, ctx ?? undefined, undefined, currentApp(), currentSpace(), 'TYPED'); // WP-3249: 사용자가 친 글(도움말 검색어)
       return;
     }
     setInput((prev) => applyPromptSeed(prev, promptSeed.text));
@@ -334,7 +334,7 @@ export function AIChatPanel({
   /** WP-139: 추천·후속 질문 행 — 문구 그대로 보낸다. 입력창 초안·첨부 초안은 건드리지 않아 거절돼도 초안을 덮지 않는다. */
   const sendSuggestion = (query: string) => {
     if (!sendOpen()) return;
-    void onSubmit(query, takeScreenContext(), undefined, currentApp(), currentSpace());
+    void onSubmit(query, takeScreenContext(), undefined, currentApp(), currentSpace(), 'SUGGESTION'); // WP-3249: AI 가 쓴 글
   };
 
   return (

@@ -6,6 +6,7 @@ import com.workplace.home.dto.HomeChatStartedResponse;
 import com.workplace.home.exception.HomeAttachmentInvalidException;
 import com.workplace.home.service.HomeAttachmentService;
 import com.workplace.home.service.HomeChatService;
+import com.workplace.home.service.HomeQueryOrigin;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -51,7 +52,9 @@ public class HomeChatController {
         request.fileIdsOrEmpty(),
         request.correlationId(),
         request.app(),
-        request.space());
+        request.space(),
+        // WP-3249: 없음·모르는 값은 TYPED(400 아님).
+        HomeQueryOrigin.from(request.queryOrigin()));
   }
 
   /** GET /api/v1/ai/chat/active — 호출자의 생성 중 대화와 상한(WP-190). 새로고침·SSE 재연결 뒤 웹이 상태를 복원한다. */

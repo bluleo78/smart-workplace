@@ -293,13 +293,14 @@ public class HomeSessionService {
    *
    * @param content 저장할 본문(첨부만 보낸 경우 "")
    * @param titleFallback 본문이 비었을 때 쓸 제목 후보(nullable)
+   * @param origin 요청 출처(WP-3249) — USER 행 query_origin 에 남긴다(TYPED 는 null 로 저장)
    * @return 저장된 메시지 id
    */
   @Transactional
   public long appendUserMessage(
-      long callerId, UUID sessionId, String content, String titleFallback) {
+      long callerId, UUID sessionId, String content, String titleFallback, HomeQueryOrigin origin) {
     ensureOwner(callerId, sessionId);
-    return insertUserMessage(sessionId, content, titleFallback);
+    return insertUserMessage(sessionId, content, titleFallback, origin);
   }
 
   /** WP-386: 사용자 메시지에 확인된 화면 공간을 남긴다(소유자 확인). */
@@ -314,8 +315,19 @@ public class HomeSessionService {
    * USER 메시지 저장 — 소유 검증 생략판. 같은 요청에서 이미 ensureOwner 를 거친 호출자(HomeAttachmentService 첨부 전송)만 쓴다. 호출자
    * 트랜잭션 안에서 돈다(패키지 전용이라 외부 모듈은 부를 수 없다).
    */
-  long insertUserMessage(UUID sessionId, String content, String titleFallback) {
-    long id = messageRepo.insert(sessionId, "USER", content, null, null, null, "COMPLETE", null);
+  long insertUserMessage(
+      UUID sessionId, String content, String titleFallback, HomeQueryOrigin origin) {
+    long id =
+        messageRepo.insert(
+            sessionId,
+            "USER",
+            content,
+            null,
+            null,
+            null,
+            "COMPLETE",
+            null,
+            origin == null ? null : origin.storedValue());
     String title = trimTitle(content);
     if (title == null && titleFallback != null) title = trimTitle(titleFallback);
     sessionRepo.touch(sessionId, title);

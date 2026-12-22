@@ -20,7 +20,7 @@ vi.mock('./opencode-vision.js', () => ({ opencodeVisionFor }));
 
 import { webFetchGuardHooks } from './sdk-runner.js';
 import { WEB_FETCH_UNSEEN_REASON } from './web-fetch-guard.js';
-import { runAiChatStream, type ChatInput } from './run-ai-chat.js';
+import { isTypedOrigin, runAiChatStream, webFetchSeedText, type ChatInput } from './run-ai-chat.js';
 import { MEMORY_OFF_LINE } from './memory-block.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { SHARED_MEMORY_BLOCK_HEADER } from './shared-memory-block.js';
@@ -1622,6 +1622,78 @@ describe('runAiChatStream — 메인 AI 채팅 첨부 (WP-234)', () => {
       const seed = runnerInput().webFetchSeed as string;
       expect(seed).toContain('https://q.example/1');
       expect(seed).toContain('https://u.example/2');
+    });
+    // WP-3249: AI 가 쓴 글(후속 질문 칩·추천·다시 제안)로 보낸 요청은 query·USER 줄의 주소가 시드·user 수집이 되지 않는다.
+    describe('요청 출처(queryOrigin, WP-3249)', () => {
+      const denyUnseen = async (seed: string, url: string) => {
+        const pre = webFetchGuardHooks(seed, async () => ({ ok: true as const }))!.PreToolUse![0].hooks[0];
+        const out = (await pre(
+          { hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url } } as never,
+          undefined,
+          { signal: new AbortController().signal },
+        )) as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } };
+        return out.hookSpecificOutput;
+      };
+      it('isTypedOrigin: 없음·TYPED·모르는 값은 참, SUGGESTION·RETRY 만 거짓', () => {
+        expect(isTypedOrigin(undefined)).toBe(true);
+        expect(isTypedOrigin(null)).toBe(true);
+        expect(isTypedOrigin('TYPED')).toBe(true);
+        expect(isTypedOrigin('FOO')).toBe(true);
+        expect(isTypedOrigin('suggestion')).toBe(true);
+        expect(isTypedOrigin('SUGGESTION')).toBe(false);
+        expect(isTypedOrigin('RETRY')).toBe(false);
+      });
+      it('webFetchSeedText: SUGGESTION query 는 빠진다', () => {
+        const seed = webFetchSeedText({ query: '봐줘 https://q.example/1', queryOrigin: 'SUGGESTION', recentContext: [] });
+        expect(seed).not.toContain('q.example');
+      });
+      it('webFetchSeedText: origin 이 SUGGESTION·RETRY 인 USER 줄은 빠지고 없음·TYPED 줄은 남는다', () => {
+        const seed = webFetchSeedText({
+          query: '질문',
+          recentContext: [
+            { role: 'USER', content: 'https://s.example/1', origin: 'SUGGESTION' },
+            { role: 'USER', content: 'https://r.example/2', origin: 'RETRY' },
+            { role: 'USER', content: 'https://n.example/3' },
+            { role: 'USER', content: 'https://t.example/4', origin: 'TYPED' },
+          ],
+        });
+        expect(seed).not.toContain('s.example');
+        expect(seed).not.toContain('r.example');
+        expect(seed).toContain('n.example');
+        expect(seed).toContain('t.example');
+      });
+      it('webFetchSeedText: 모르는 값(FOO)은 TYPED 처럼 남는다', () => {
+        const seed = webFetchSeedText({ query: 'https://q.example/1', queryOrigin: 'FOO' });
+        expect(seed).toContain('q.example');
+      });
+      it('SUGGESTION 요청의 query 주소는 done webUrls 에 user 로 없다', async () => {
+        const r = await run({ query: '봐줘 https://u.example', queryOrigin: 'SUGGESTION', webSearchEnabled: true });
+        expect(r.webUrls ?? []).toEqual([]);
+        expect(runnerInput().webFetchSeed as string).not.toContain('u.example');
+      });
+      it('TYPED 요청의 query 주소는 done webUrls 에 user 로 있다', async () => {
+        const r = await run({ query: '봐줘 https://u.example', queryOrigin: 'TYPED', webSearchEnabled: true });
+        expect(r.webUrls).toEqual([{ url: 'https://u.example/', kind: 'user' }]);
+      });
+      it('앞 SUGGESTION USER 줄에만 있던 주소는 실제 가드가 거절한다', async () => {
+        await run({
+          query: '이어서',
+          recentContext: [{ role: 'USER', content: '봐줘 https://leak.example/a', origin: 'SUGGESTION' }],
+          webSearchEnabled: true,
+        });
+        const out = await denyUnseen(runnerInput().webFetchSeed as string, 'https://leak.example/a');
+        expect(out?.permissionDecision).toBe('deny');
+        expect(out?.permissionDecisionReason).toBe(WEB_FETCH_UNSEEN_REASON);
+      });
+      it('앞 TYPED USER 줄 주소는 가드를 통과한다', async () => {
+        await run({
+          query: '이어서',
+          recentContext: [{ role: 'USER', content: '봐줘 https://ok.example/a', origin: 'TYPED' }],
+          webSearchEnabled: true,
+        });
+        const out = await denyUnseen(runnerInput().webFetchSeed as string, 'https://ok.example/a');
+        expect(out?.permissionDecision).not.toBe('deny');
+      });
     });
     it('러너가 넘긴 주소와 이번 요청 주소가 webUrls 로 돌아온다', async () => {
       streamSpy.mockImplementation((i: RunnerInput, onEvent: (e: RunnerEvent) => void) => {

@@ -48,6 +48,16 @@ export interface ContextMessage {
   // 'USER' | 'ASSISTANT' | 'ACTION_DONE' | 'ACTION_FAILED' | 'ACTION_REJECTED'(#843 확인카드 처리 결과)
   role: string;
   content: string;
+  // WP-3249: USER 줄의 요청 출처('TYPED'|'SUGGESTION'|'RETRY', 없음=TYPED). AI 가 쓴 글로 보낸 줄은 WebFetch 시드에서 뺀다.
+  origin?: string | null;
+}
+
+/**
+ * WP-3249: 사용자가 직접 친 글인지 — 없음·'TYPED'·모르는 값(롤링 배포 호환)은 true, AI 가 쓴 글을 눌러 보낸 'SUGGESTION'·'RETRY' 만 false.
+ * AI 가 쓴 글의 주소는 프롬프트 주입으로 심길 수 있어 WebFetch 허용 시드·user 수집에 쓰지 않는다.
+ */
+export function isTypedOrigin(origin: string | null | undefined): boolean {
+  return origin !== 'SUGGESTION' && origin !== 'RETRY';
 }
 
 // #843: 확인카드 처리 결과 행(ACTION_*) 판별 — 사용자 발화도 AI 발화도 아닌 시스템 기록이라 따로 라벨링한다.
@@ -56,6 +66,8 @@ function isActionResult(m: ContextMessage): boolean {
 }
 export interface ChatInput {
   query: string;
+  // WP-3249: 이번 요청 글의 출처. TYPED 가 아니면 query 주소를 시드·user 수집에서 뺀다.
+  queryOrigin?: string | null;
   recentContext?: ContextMessage[];
   // WP-232: 토큰 예산을 넘친 앞부분 대화의 누적 요약(nullable). 원문 이력(recentContext) 앞에 싣는다.
   contextSummary?: string | null;
@@ -184,11 +196,12 @@ function unseenResultsBlock(ctx: ContextMessage[]): string {
  * 통과하지 않게. 앞 실행에서 가드가 확인한 주소는 서버가 따로 저장해 보내는 webFetchSeedUrls 로 가드에 바로 넘긴다(글을 거치지 않는다).
  * 화면 맥락(메일 본문 등)·메모리·첨부 블록도 남이 쓴 글이 섞여 넣지 않는다.
  */
-export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'recentContext'>): string {
-  const lines = [input.query];
+export function webFetchSeedText(input: Pick<ChatInput, 'query' | 'queryOrigin' | 'recentContext'>): string {
+  // WP-3249: AI 가 쓴 글로 보낸 query·USER 줄은 시드가 아니다.
+  const lines = isTypedOrigin(input.queryOrigin) ? [input.query] : [];
   for (const m of input.recentContext ?? []) {
     // 사용자 줄은 role 'USER' 만 — AI 답·승인 결과(ACTION_*)나 앞으로 더해질 서버 글 줄이 시드가 되지 않게 허용 목록으로 고른다.
-    if (m.role === 'USER') lines.push(m.content);
+    if (m.role === 'USER' && isTypedOrigin(m.origin)) lines.push(m.content);
   }
   return lines.join('\n');
 }
@@ -284,7 +297,8 @@ export async function runAiChatStream(
     if (!webUrls.has(key)) webUrls.set(key, u);
   };
   const collectWebUrls = allowWebSearch && runnerKind === 'claude';
-  if (collectWebUrls) for (const url of extractUrls(input.query)) collectWebUrl({ url, kind: 'user' });
+  // WP-3249: 직접 친 글(TYPED)일 때만 user 주소로 모은다 — AI 가 쓴 글의 주소가 다음 회차 시드가 되지 않게.
+  if (collectWebUrls && isTypedOrigin(input.queryOrigin)) for (const url of extractUrls(input.query)) collectWebUrl({ url, kind: 'user' });
   // WP-1322: 생각의 깊이는 시스템 프롬프트 문장이 아니라 모델 추론 노력으로 — Claude 는 SDK effort, opencode 는 variant. 설정 안 함이면 둘 다 미지정.
   const effort = effortFor(input.thinkingDepth);
   // #376: MCP 도구(드라이브·캘린더·메일 등) 실행 주체(X-On-Behalf-Of)는 요청자(userId).

@@ -17,7 +17,12 @@ public final class HomeContextPolicy {
   private HomeContextPolicy() {}
 
   /** 맥락 후보 메시지(id 는 요약 경계 저장용). */
-  public record Msg(long id, String role, String content) {}
+  public record Msg(long id, String role, String content, String origin) {
+    /** 출처 없음(WP-3249 이전 형태). */
+    public Msg(long id, String role, String content) {
+      this(id, role, content, null);
+    }
+  }
 
   /** 메시지 1건의 근사 비용. */
   public static int cost(Msg m) {
@@ -78,6 +83,6 @@ public final class HomeContextPolicy {
   /** 본문이 cap 을 넘으면 앞부분만 남기고 생략 표식을 붙인다. */
   public static Msg capContent(Msg m, int cap) {
     String c = TokenEstimates.truncate(m.content(), cap);
-    return c == m.content() ? m : new Msg(m.id(), m.role(), c);
+    return c == m.content() ? m : new Msg(m.id(), m.role(), c, m.origin());
   }
 }

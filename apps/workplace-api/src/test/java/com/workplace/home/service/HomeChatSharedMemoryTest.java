@@ -144,7 +144,8 @@ class HomeChatSharedMemoryTest extends ExternalClientMockedTestBase {
     TenantContext.set(1L);
     // 펌프를 호출 스레드에서 돌려 startChat 반환 시점에 끝나 있게 한다 — 래치 대기 불필요.
     try (var ignored = HomeChatPumpTestSupport.inline(chatService)) {
-      chatService.startChat(uid, null, "배포 체크리스트 만들어줘", null, List.of(), null, "ISSUE", space);
+      chatService.startChat(
+          uid, null, "배포 체크리스트 만들어줘", null, List.of(), null, "ISSUE", space, HomeQueryOrigin.TYPED);
     }
     ArgumentCaptor<ChatRequest> cap = ArgumentCaptor.forClass(ChatRequest.class);
     verify(chatClient, atLeastOnce())

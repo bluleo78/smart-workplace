@@ -51,7 +51,8 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
 
     // 펌프를 호출 스레드에서 돌린다(WP-1918) — startChat 이 돌아올 때 펌프가 끝나 있어 래치가 필요 없다.
     try (var ignored = HomeChatPumpTestSupport.inline(chatService)) {
-      chatService.startChat(uid, null, "요약해 줘", null, List.of(pdf, png), null, null, null);
+      chatService.startChat(
+          uid, null, "요약해 줘", null, List.of(pdf, png), null, null, null, HomeQueryOrigin.TYPED);
     }
 
     UUID sid = onlySession(uid);
@@ -72,7 +73,8 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     stubDoneFor(uid, "읽었어요");
 
     try (var ignored = HomeChatPumpTestSupport.inline(chatService)) {
-      chatService.startChat(uid, null, "   ", null, List.of(pdf), null, null, null);
+      chatService.startChat(
+          uid, null, "   ", null, List.of(pdf), null, null, null, HomeQueryOrigin.TYPED);
     }
 
     UUID sid = onlySession(uid);
@@ -102,12 +104,14 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     inTx(() -> dsl.update(FILE).setNull(FILE.EXPIRES_AT).where(FILE.ID.eq(permanent)).execute());
     UUID used = sessionService.create(uid).id();
     long bound = upload(uid, "b.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(uid, used, "먼저", List.of(bound));
+    attachmentService.appendUserMessage(uid, used, "먼저", List.of(bound), HomeQueryOrigin.TYPED);
     int before = sessionCount(uid);
 
     for (long id : new long[] {foreign, expired, permanent, bound, Long.MAX_VALUE}) {
       assertThatThrownBy(
-              () -> chatService.startChat(uid, null, "봐 줘", null, List.of(id), null, null, null))
+              () ->
+                  chatService.startChat(
+                      uid, null, "봐 줘", null, List.of(id), null, null, null, HomeQueryOrigin.TYPED))
           .isInstanceOf(HomeAttachmentInvalidException.class)
           .hasMessage(INVALID);
     }
@@ -151,7 +155,17 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     try {
       int before = sessionCount(uid);
       assertThatThrownBy(
-              () -> chatService.startChat(uid, null, "봐 줘", null, List.of(file), null, null, null))
+              () ->
+                  chatService.startChat(
+                      uid,
+                      null,
+                      "봐 줘",
+                      null,
+                      List.of(file),
+                      null,
+                      null,
+                      null,
+                      HomeQueryOrigin.TYPED))
           .isInstanceOf(HomeAttachmentInvalidException.class)
           .hasMessage(INVALID);
       assertThat(sessionCount(uid)).isEqualTo(before);
@@ -185,7 +199,9 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     StreamingGenerationRegistry.Reservation busy = hold(uid, sid.toString());
     try {
       assertThatThrownBy(
-              () -> chatService.startChat(uid, sid, "봐 줘", null, List.of(pdf), null, null, null))
+              () ->
+                  chatService.startChat(
+                      uid, sid, "봐 줘", null, List.of(pdf), null, null, null, HomeQueryOrigin.TYPED))
           .isInstanceOf(HomeChatSessionBusyException.class);
     } finally {
       busy.release();
@@ -204,7 +220,17 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     try {
       for (int i = 0; i < 3; i++) held.add(hold(uid, UUID.randomUUID().toString()));
       assertThatThrownBy(
-              () -> chatService.startChat(uid, null, "봐 줘", null, List.of(pdf), null, null, null))
+              () ->
+                  chatService.startChat(
+                      uid,
+                      null,
+                      "봐 줘",
+                      null,
+                      List.of(pdf),
+                      null,
+                      null,
+                      null,
+                      HomeQueryOrigin.TYPED))
           .isInstanceOf(HomeChatConcurrencyLimitException.class);
     } finally {
       held.forEach(StreamingGenerationRegistry.Reservation::release);
@@ -221,21 +247,39 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
     List<Long> eleven = new ArrayList<>();
     for (long i = 1; i <= 11; i++) eleven.add(i);
 
-    assertThatThrownBy(() -> chatService.startChat(uid, null, "q", null, eleven, null, null, null))
+    assertThatThrownBy(
+            () ->
+                chatService.startChat(
+                    uid, null, "q", null, eleven, null, null, null, HomeQueryOrigin.TYPED))
         .hasMessage("한 번에 첨부할 수 있는 파일은 최대 10개예요.");
     assertThatThrownBy(
-            () -> chatService.startChat(uid, null, "q", null, List.of(f, f), null, null, null))
+            () ->
+                chatService.startChat(
+                    uid, null, "q", null, List.of(f, f), null, null, null, HomeQueryOrigin.TYPED))
         .hasMessage("같은 파일이 두 번 첨부됐어요.");
     assertThatThrownBy(
             () ->
                 chatService.startChat(
-                    uid, null, "q", null, Arrays.asList(f, null), null, null, null))
+                    uid,
+                    null,
+                    "q",
+                    null,
+                    Arrays.asList(f, null),
+                    null,
+                    null,
+                    null,
+                    HomeQueryOrigin.TYPED))
         .hasMessage(INVALID);
     assertThatThrownBy(
-            () -> chatService.startChat(uid, null, " ", null, List.of(), null, null, null))
+            () ->
+                chatService.startChat(
+                    uid, null, " ", null, List.of(), null, null, null, HomeQueryOrigin.TYPED))
         .isInstanceOf(HomeAttachmentInvalidException.class)
         .hasMessage(HomeAttachmentService.MSG_EMPTY);
-    assertThatThrownBy(() -> chatService.startChat(uid, null, null, null, null, null, null, null))
+    assertThatThrownBy(
+            () ->
+                chatService.startChat(
+                    uid, null, null, null, null, null, null, null, HomeQueryOrigin.TYPED))
         .hasMessage(HomeAttachmentService.MSG_EMPTY);
     assertThat(sessionCount(uid)).isZero();
     assertThat(expiresAtOf(f)).isNotNull();
@@ -245,20 +289,21 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
   void 세션당_30개를_넘기면_400_이고_실패한_전송은_아무것도_남기지_않는다() {
     long uid = user();
     UUID sid = sessionService.create(uid).id();
-    attachmentService.appendUserMessage(uid, sid, "1", uploadMany(uid, 10));
-    attachmentService.appendUserMessage(uid, sid, "2", uploadMany(uid, 10));
-    attachmentService.appendUserMessage(uid, sid, "3", uploadMany(uid, 5));
+    attachmentService.appendUserMessage(uid, sid, "1", uploadMany(uid, 10), HomeQueryOrigin.TYPED);
+    attachmentService.appendUserMessage(uid, sid, "2", uploadMany(uid, 10), HomeQueryOrigin.TYPED);
+    attachmentService.appendUserMessage(uid, sid, "3", uploadMany(uid, 5), HomeQueryOrigin.TYPED);
     int messagesBefore = sessionService.getMessages(uid, sid).size();
     List<Long> six = uploadMany(uid, 6);
 
-    assertThatThrownBy(() -> attachmentService.appendUserMessage(uid, sid, "초과", six))
+    assertThatThrownBy(
+            () -> attachmentService.appendUserMessage(uid, sid, "초과", six, HomeQueryOrigin.TYPED))
         .isInstanceOf(HomeAttachmentInvalidException.class)
         .hasMessage("이 대화에는 파일을 최대 30개까지 첨부할 수 있어요. 새 대화를 열어 주세요.");
     assertThat(sessionService.getMessages(uid, sid)).hasSize(messagesBefore);
     assertThat(messageIdOf(six.get(0))).isNull();
     assertThat(expiresAtOf(six.get(0))).isNotNull();
 
-    attachmentService.appendUserMessage(uid, sid, "딱 30", six.subList(0, 5));
+    attachmentService.appendUserMessage(uid, sid, "딱 30", six.subList(0, 5), HomeQueryOrigin.TYPED);
     assertThat(countInSession(sid)).isEqualTo(30);
   }
 
@@ -266,9 +311,9 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
   void 동시_전송도_세션_상한을_넘지_않는다() throws Exception {
     long uid = user();
     UUID sid = sessionService.create(uid).id();
-    attachmentService.appendUserMessage(uid, sid, "1", uploadMany(uid, 10));
-    attachmentService.appendUserMessage(uid, sid, "2", uploadMany(uid, 10));
-    attachmentService.appendUserMessage(uid, sid, "3", uploadMany(uid, 5));
+    attachmentService.appendUserMessage(uid, sid, "1", uploadMany(uid, 10), HomeQueryOrigin.TYPED);
+    attachmentService.appendUserMessage(uid, sid, "2", uploadMany(uid, 10), HomeQueryOrigin.TYPED);
+    attachmentService.appendUserMessage(uid, sid, "3", uploadMany(uid, 5), HomeQueryOrigin.TYPED);
     List<Long> a = uploadMany(uid, 5);
     List<Long> b = uploadMany(uid, 5);
 
@@ -339,7 +384,8 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
                   new TransactionTemplate(txManager)
                       .executeWithoutResult(
                           st -> {
-                            attachmentService.appendUserMessage(uid, sid, "붙임", ids);
+                            attachmentService.appendUserMessage(
+                                uid, sid, "붙임", ids, HomeQueryOrigin.TYPED);
                             bound.countDown();
                             awaitQuietly(release);
                           });
@@ -407,7 +453,8 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
               () -> {
                 TenantContext.set(1L);
                 try {
-                  attachmentService.appendUserMessage(uid, sid, "늦은 전송", ids);
+                  attachmentService.appendUserMessage(
+                      uid, sid, "늦은 전송", ids, HomeQueryOrigin.TYPED);
                   return null;
                 } catch (Throwable t) {
                   return t;
@@ -430,7 +477,7 @@ class HomeChatAttachmentSendTest extends HomeAttachmentTestSupport {
   private boolean send(long uid, UUID sid, List<Long> ids) {
     TenantContext.set(1L);
     try {
-      attachmentService.appendUserMessage(uid, sid, "동시", ids);
+      attachmentService.appendUserMessage(uid, sid, "동시", ids, HomeQueryOrigin.TYPED);
       return true;
     } catch (HomeAttachmentInvalidException e) {
       return false;

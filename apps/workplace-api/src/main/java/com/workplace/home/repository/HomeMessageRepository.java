@@ -46,6 +46,29 @@ public class HomeMessageRepository {
       String contentBlocksJson,
       String status,
       String webUrlsJson) {
+    return insert(
+        sessionId,
+        role,
+        content,
+        widgetsJson,
+        toolCallsJson,
+        contentBlocksJson,
+        status,
+        webUrlsJson,
+        null);
+  }
+
+  /** WP-3249: queryOrigin(USER 행의 SUGGESTION·RETRY, null = TYPED·그 밖의 행)까지 저장하는 본체. */
+  public long insert(
+      UUID sessionId,
+      String role,
+      String content,
+      String widgetsJson,
+      String toolCallsJson,
+      String contentBlocksJson,
+      String status,
+      String webUrlsJson,
+      String queryOrigin) {
     return dsl.insertInto(HOME_MESSAGE)
         .set(HOME_MESSAGE.SESSION_ID, sessionId)
         .set(HOME_MESSAGE.ROLE, role)
@@ -57,6 +80,7 @@ public class HomeMessageRepository {
             contentBlocksJson == null ? null : JSONB.valueOf(contentBlocksJson))
         .set(HOME_MESSAGE.STATUS, status)
         .set(HOME_MESSAGE.WEB_URLS, webUrlsJson == null ? null : JSONB.valueOf(webUrlsJson))
+        .set(HOME_MESSAGE.QUERY_ORIGIN, queryOrigin)
         .returning(HOME_MESSAGE.ID)
         .fetchOne()
         .getId();
@@ -250,17 +274,23 @@ public class HomeMessageRepository {
                 .eq("ASSISTANT")
                 .and(HOME_MESSAGE.CONTENT.eq(""))
                 .and(HOME_MESSAGE.STATUS.ne("COMPLETE")));
-    return dsl.select(HOME_MESSAGE.ID, HOME_MESSAGE.ROLE, HOME_MESSAGE.CONTENT)
+    return dsl.select(
+            HOME_MESSAGE.ID, HOME_MESSAGE.ROLE, HOME_MESSAGE.CONTENT, HOME_MESSAGE.QUERY_ORIGIN)
         .from(HOME_MESSAGE)
         .where(cond)
         // 경계 필터(ID > upto)와 같은 기준인 id 순으로만 정렬한다 — created_at 은 트랜잭션 시작 시각이라 겹친 트랜잭션에서 id 와 순서가
         // 뒤바뀔 수 있고, 그러면 경계 앞뒤가 엇갈려 어떤 메시지는 요약에도 원문에도 실리지 않는다.
         .orderBy(HOME_MESSAGE.ID.asc())
-        .fetch(r -> new ContextRow(r.value1(), r.value2(), r.value3()));
+        .fetch(r -> new ContextRow(r.value1(), r.value2(), r.value3(), r.value4()));
   }
 
   /** 채팅 맥락용 메시지 row(WP-232) — 맥락 구성에 필요한 필드만. */
-  public record ContextRow(long id, String role, String content) {}
+  public record ContextRow(long id, String role, String content, String queryOrigin) {
+    /** 출처 없음(WP-3249 이전 형태). */
+    public ContextRow(long id, String role, String content) {
+      this(id, role, content, null);
+    }
+  }
 
   /**
    * 메시지 단건 row.

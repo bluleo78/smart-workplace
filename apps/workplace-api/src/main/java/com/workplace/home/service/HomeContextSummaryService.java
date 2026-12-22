@@ -101,7 +101,7 @@ public class HomeContextSummaryService {
 
   /** Msg → ai-agent ContextMessage 변환(채팅 요청 이력·요약 요청 구간 공용). */
   private static List<ContextMessage> toContextMessages(List<Msg> msgs) {
-    return msgs.stream().map(m -> new ContextMessage(m.role(), m.content())).toList();
+    return msgs.stream().map(m -> new ContextMessage(m.role(), m.content(), m.origin())).toList();
   }
 
   /**
@@ -117,7 +117,14 @@ public class HomeContextSummaryService {
                 r -> {
                   Msg capped =
                       HomeContextPolicy.capContent(
-                          new Msg(r.id(), r.role(), r.content()), props.perMessageCap());
+                          new Msg(
+                              r.id(),
+                              r.role(),
+                              r.content(),
+                              // WP-3249: USER 줄의 출처(SUGGESTION·RETRY)를 ai-agent 로 넘긴다 — 그 줄의 주소를
+                              // 시드로 믿지 않게.
+                              "USER".equals(r.role()) ? r.queryOrigin() : null),
+                          props.perMessageCap());
                   // WP-234: 첨부 표시는 상한 자르기 뒤에 붙인다 — 긴 본문이 잘려도 파일 흔적은 남게. 토큰 추정·요약 입력 모두 표시 포함.
                   List<String> names = src.attachmentNames().getOrDefault(r.id(), List.of());
                   return names.isEmpty()
@@ -125,7 +132,8 @@ public class HomeContextSummaryService {
                       : new Msg(
                           capped.id(),
                           capped.role(),
-                          HomeAttachmentMarker.append(capped.content(), names));
+                          HomeAttachmentMarker.append(capped.content(), names),
+                          capped.origin());
                 })
             .toList();
     return new ContextSnapshot(state.summary(), state.uptoMessageId(), raw);

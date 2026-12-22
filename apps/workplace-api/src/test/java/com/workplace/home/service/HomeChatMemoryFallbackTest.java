@@ -104,7 +104,8 @@ class HomeChatMemoryFallbackTest {
             0,
             null,
             false,
-            null);
+            null,
+            "TYPED");
     String json = JsonMapper.builderWithJackson2Defaults().build().writeValueAsString(req);
     assertThat(json)
         .contains(
@@ -152,7 +153,8 @@ class HomeChatMemoryFallbackTest {
             0,
             null,
             false,
-            null);
+            null,
+            "TYPED");
     String json = JsonMapper.builderWithJackson2Defaults().build().writeValueAsString(req);
     assertThat(json)
         .contains("{\"id\":12,\"kind\":\"PREFERENCE\",\"content\":\"짧게\",\"scope\":\"ISSUE\"}")
@@ -189,7 +191,8 @@ class HomeChatMemoryFallbackTest {
             0,
             null,
             false,
-            null);
+            null,
+            "TYPED");
     String json = JsonMapper.builderWithJackson2Defaults().build().writeValueAsString(req);
     assertThat(json)
         .contains(
@@ -249,7 +252,8 @@ class HomeChatMemoryFallbackTest {
             0,
             null,
             false,
-            null);
+            null,
+            "TYPED");
     String json = JsonMapper.builderWithJackson2Defaults().build().writeValueAsString(req);
     assertThat(json)
         .contains("{\"id\":12,\"kind\":\"PREFERENCE\",\"content\":\"짧게\",\"pinned\":true}")

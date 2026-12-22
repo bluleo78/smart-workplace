@@ -29,7 +29,7 @@ import { screenContextPayload } from '@/lib/aiScreenContext/common';
 import { handleApiError, isNotFoundError } from '@/lib/api-error';
 import type { AiMemoryScope } from '@/types/aiMemory';
 import type { AiScreenContext } from '@/types/aiScreenContext';
-import type { ChatTurn, HomeSessionSummary, PendingAction, ProposalCard, TurnAttachment } from '@/types/home';
+import type { ChatTurn, HomeSessionSummary, PendingAction, ProposalCard, QueryOrigin, TurnAttachment } from '@/types/home';
 import type { ChatSpace } from '@/types/sharedAiMemory';
 
 const EMPTY_TURNS: ChatTurn[] = [];
@@ -96,6 +96,8 @@ export function useChatSession() {
       attachments?: TurnAttachment[],
       app?: AiMemoryScope | null,
       space?: ChatSpace | null,
+      // WP-3249: 요청 글의 출처 — AI 가 쓴 글(추천·후속 질문·다시 제안)은 서버가 WebFetch 허용 주소 시드에서 뺀다. 기본은 사용자 입력.
+      origin: QueryOrigin = 'TYPED',
     ): Promise<boolean> => {
       lastAppRef.current = app ?? null;
       lastSpaceRef.current = space ?? null;
@@ -108,6 +110,7 @@ export function useChatSession() {
           sessionId,
           query,
           correlationId,
+          queryOrigin: origin,
           ...(screenContext ? { screenContext: screenContextPayload(screenContext) } : {}),
           ...(fileIds.length ? { fileIds } : {}),
           ...(app ? { app } : {}),
@@ -241,7 +244,7 @@ export function useChatSession() {
   /** #843: 실패 카드 → AI 에게 사유를 반영해 다시 제안 요청(화면 컨텍스트 없이). */
   const requestProposalFix = useCallback(
     (card: ProposalCard) => {
-      void submitQuery(`「${card.summary}」 승인이 실패했어요. 실패 사유를 반영해서 다시 제안해 줘.`, undefined, undefined, lastAppRef.current, lastSpaceRef.current);
+      void submitQuery(`「${card.summary}」 승인이 실패했어요. 실패 사유를 반영해서 다시 제안해 줘.`, undefined, undefined, lastAppRef.current, lastSpaceRef.current, 'RETRY');
     },
     [submitQuery],
   );

@@ -158,14 +158,19 @@ public class HomeAttachmentService {
    *   <li>USER 메시지 저장 → 정션 INSERT → 추출 요청 이벤트(TEXT_ONLY, 트랜잭션 안 — fileai 리스너가 같은 트랜잭션에서 행을 만든다)
    * </ol>
    *
+   * <p>WP-3249: 요청 출처(origin)를 USER 행에 함께 남긴다 — 첨부 없는 경로·첨부 경로 모두 같은 출처를 저장한다.
+   *
    * @param query 본문(null·공백이면 ""로 저장)
+   * @param origin 요청 출처(TYPED 는 NULL 로 저장)
    * @return 저장된 USER 메시지 id
    */
-  public long appendUserMessage(long callerId, UUID sessionId, String query, List<Long> fileIds) {
+  public long appendUserMessage(
+      long callerId, UUID sessionId, String query, List<Long> fileIds, HomeQueryOrigin origin) {
     String content = query == null || query.isBlank() ? "" : query;
     List<Long> ids = normalizeIds(fileIds);
     requireContentOrFiles(content, ids);
-    if (ids.isEmpty()) return sessionService.appendUserMessage(callerId, sessionId, content, null);
+    if (ids.isEmpty())
+      return sessionService.appendUserMessage(callerId, sessionId, content, null, origin);
     validateIds(ids);
     sessionService.ensureOwner(callerId, sessionId);
     // 잠금 → 개수 확인 순서가 중요하다 — 거꾸로면 두 전송이 같은 개수를 보고 둘 다 통과한다.
@@ -184,7 +189,7 @@ public class HomeAttachmentService {
     }
     // 소유는 위에서 확인했다 — 같은 요청에서 세션 조회를 다시 하지 않는 검증 생략 경로로 저장한다.
     long messageId =
-        sessionService.insertUserMessage(sessionId, content, claimed.get(0).originalName());
+        sessionService.insertUserMessage(sessionId, content, claimed.get(0).originalName(), origin);
     for (StagedFile f : claimed) repo.bind(f.fileId(), messageId, callerId);
     // 메시지에 붙어 영구가 된 시점에 텍스트 추출을 요청한다(이슈 챗 bindToMessage 와 같은 흐름). 이미지는 리스너가 SKIPPED 로 남긴다.
     for (StagedFile f : claimed) {

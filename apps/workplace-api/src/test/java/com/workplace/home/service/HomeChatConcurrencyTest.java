@@ -130,7 +130,8 @@ class HomeChatConcurrencyTest extends ExternalClientMockedTestBase {
     UUID cid = UUID.randomUUID();
     assertThat(
             chatService
-                .startChat(uid, null, "첫 질문", null, List.of(), cid, null, null)
+                .startChat(
+                    uid, null, "첫 질문", null, List.of(), cid, null, null, HomeQueryOrigin.TYPED)
                 .correlationId())
         .isEqualTo(cid.toString());
     assertThat(chatService.active(uid).items())
@@ -138,7 +139,9 @@ class HomeChatConcurrencyTest extends ExternalClientMockedTestBase {
         .containsExactly(cid.toString());
 
     assertThatThrownBy(
-            () -> chatService.startChat(uid, null, "둘째", null, List.of(), cid, null, null))
+            () ->
+                chatService.startChat(
+                    uid, null, "둘째", null, List.of(), cid, null, null, HomeQueryOrigin.TYPED))
         .isInstanceOf(HomeChatSessionBusyException.class);
     assertThat(sessionService.list(uid, null, 10).items()).hasSize(1);
   }

@@ -35,6 +35,7 @@ import com.workplace.fileai.outbound.AiAgentDriveClient;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.home.service.HomeAttachmentService;
+import com.workplace.home.service.HomeQueryOrigin;
 import com.workplace.home.service.HomeSessionService;
 import com.workplace.issue.service.IssueAttachmentService;
 import com.workplace.issue.service.IssueDriveLinkService;
@@ -311,7 +312,8 @@ class SecurityCheckEndpointsTest extends ExternalClientMockedTestBase {
                 List.of(new MockMultipartFile("files", "a.txt", "text/plain", "x".getBytes())))
             .get(0)
             .fileId();
-    homeAttachmentService.appendUserMessage(ownerId, sid, "봐 줘", List.of(fileId));
+    homeAttachmentService.appendUserMessage(
+        ownerId, sid, "봐 줘", List.of(fileId), HomeQueryOrigin.TYPED);
     String url = "/api/v1/home/sessions/" + sid + "/attachments/" + fileId + "/security-check";
 
     http(get(url).header("Authorization", bearer(ownerId))).andExpect(status().isOk());

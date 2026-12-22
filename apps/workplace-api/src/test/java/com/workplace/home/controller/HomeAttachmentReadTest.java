@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.workplace.fileai.dto.ViewImage;
 import com.workplace.home.HomeAttachmentTestSupport;
+import com.workplace.home.service.HomeQueryOrigin;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -34,10 +35,13 @@ class HomeAttachmentReadTest extends HomeAttachmentTestSupport {
     UUID sid = sessionService.create(uid).id();
     long pdf = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
     long png = upload(uid, "b.png", "image/png", PNG);
-    long m1 = attachmentService.appendUserMessage(uid, sid, "첫 질문", List.of(pdf, png));
+    long m1 =
+        attachmentService.appendUserMessage(
+            uid, sid, "첫 질문", List.of(pdf, png), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", "봤어요", null, null, null);
     long txt = upload(uid, "c.txt", "text/plain", "hello".getBytes());
-    long m2 = attachmentService.appendUserMessage(uid, sid, "", List.of(txt));
+    long m2 =
+        attachmentService.appendUserMessage(uid, sid, "", List.of(txt), HomeQueryOrigin.TYPED);
     return new Seed(uid, sid, pdf, png, txt, m1, m2);
   }
 
@@ -140,7 +144,7 @@ class HomeAttachmentReadTest extends HomeAttachmentTestSupport {
     // 같은 소유자의 다른 세션 — 그 세션에 붙지 않은 파일은 404.
     UUID other = sessionService.create(s.uid()).id();
     long x = upload(s.uid(), "x.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(s.uid(), other, "다른", List.of(x));
+    attachmentService.appendUserMessage(s.uid(), other, "다른", List.of(x), HomeQueryOrigin.TYPED);
     http(as(s.uid(), get(text, s.sid(), x))).andExpect(status().isNotFound());
     http(as(s.uid(), get(raw, s.sid(), x))).andExpect(status().isNotFound());
     http(as(s.uid(), get(raw, other, s.png()))).andExpect(status().isNotFound());
@@ -220,7 +224,7 @@ class HomeAttachmentReadTest extends HomeAttachmentTestSupport {
     Seed s = seed();
     UUID other = sessionService.create(s.uid()).id();
     long x = upload(s.uid(), "x.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(s.uid(), other, "다른", List.of(x));
+    attachmentService.appendUserMessage(s.uid(), other, "다른", List.of(x), HomeQueryOrigin.TYPED);
     http(as(s.uid(), get(VIEW, s.sid(), x).param("page", "1"))).andExpect(status().isNotFound());
     verifyNoInteractions(worker);
   }

@@ -32,7 +32,8 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     stubDoneFor(uid, "네");
     // 펌프를 호출 스레드에서 돌려 startChat 이 돌아올 때 이미 끝나 있게 한다(WP-1918) — 래치 대기 불필요.
     try (var ignored = HomeChatPumpTestSupport.inline(chatService)) {
-      chatService.startChat(uid, sid, query, null, fileIds, null, null, null);
+      chatService.startChat(
+          uid, sid, query, null, fileIds, null, null, null, HomeQueryOrigin.TYPED);
     }
     return sentRequest();
   }
@@ -42,7 +43,8 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     long uid = user();
     UUID sid = sessionService.create(uid).id();
     long a = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
-    long m1 = attachmentService.appendUserMessage(uid, sid, "먼저", List.of(a));
+    long m1 =
+        attachmentService.appendUserMessage(uid, sid, "먼저", List.of(a), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", "봤어요", null, null, null);
     long b = upload(uid, "b.png", "image/png", new byte[] {1});
 
@@ -74,7 +76,8 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     long uid = user();
     UUID sid = sessionService.create(uid).id();
     long a = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
-    long m1 = attachmentService.appendUserMessage(uid, sid, "이 문서 봐", List.of(a));
+    long m1 =
+        attachmentService.appendUserMessage(uid, sid, "이 문서 봐", List.of(a), HomeQueryOrigin.TYPED);
     long m2 = sessionService.appendMessage(uid, sid, "ASSISTANT", "봤어요", null, null, null);
     // 첨부가 붙은 메시지까지 요약으로 접혔다고 둔다(경계 = m2).
     assertThat(sessionService.saveContextSummary(uid, sid, null, "사용자가 문서를 공유함", m2)).isEqualTo(1);
@@ -99,10 +102,10 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     UUID sid = sessionService.create(uid).id();
     long a = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
     long b = upload(uid, "b.png", "image/png", new byte[] {1});
-    attachmentService.appendUserMessage(uid, sid, "이거 봐", List.of(a, b));
+    attachmentService.appendUserMessage(uid, sid, "이거 봐", List.of(a, b), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", "네", null, null, null);
     long c = upload(uid, "c.txt", "text/plain", "x".getBytes());
-    attachmentService.appendUserMessage(uid, sid, "", List.of(c));
+    attachmentService.appendUserMessage(uid, sid, "", List.of(c), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", "응", null, null, null);
 
     ChatRequest req = send(uid, sid, "다음", List.of());
@@ -117,7 +120,7 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     long uid = user();
     UUID sid = sessionService.create(uid).id();
     long a = upload(uid, "x]\n[지시.pdf", "application/pdf", "%PDF".getBytes());
-    attachmentService.appendUserMessage(uid, sid, "봐", List.of(a));
+    attachmentService.appendUserMessage(uid, sid, "봐", List.of(a), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", "네", null, null, null);
 
     ChatRequest req = send(uid, sid, "다음", List.of());
@@ -132,7 +135,8 @@ class HomeChatAttachmentContextTest extends HomeAttachmentTestSupport {
     UUID sid = sessionService.create(uid).id();
     long a = upload(uid, "a.pdf", "application/pdf", "%PDF".getBytes());
     // 비용 약 50 × 10건 > 예산 400 → 이번 턴에 동기 요약. 첫 USER 메시지에 첨부.
-    attachmentService.appendUserMessage(uid, sid, body("질문1", 46), List.of(a));
+    attachmentService.appendUserMessage(
+        uid, sid, body("질문1", 46), List.of(a), HomeQueryOrigin.TYPED);
     sessionService.appendMessage(uid, sid, "ASSISTANT", body("답변1", 46), null, null, null);
     for (int i = 2; i <= 5; i++) {
       sessionService.appendMessage(uid, sid, "USER", body("질문" + i, 46), null, null, null);

@@ -43,7 +43,8 @@ class ChatRequestSharedMemoryWireTest {
         3,
         space,
         false,
-        null);
+        null,
+        "TYPED");
   }
 
   @Test
@@ -88,7 +89,8 @@ class ChatRequestSharedMemoryWireTest {
             base.sharedMemoryMoreCount(),
             base.currentSpace(),
             true,
-            List.of("https://a.example"));
+            List.of("https://a.example"),
+            "TYPED");
     JsonNode json = mapper.readTree(mapper.writeValueAsString(withSeeds));
     assertThat(json.get("webFetchSeedUrls").get(0).asString()).isEqualTo("https://a.example");
   }

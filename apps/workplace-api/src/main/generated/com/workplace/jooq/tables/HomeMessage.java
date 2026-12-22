@@ -147,6 +147,11 @@ public class HomeMessage extends TableImpl<HomeMessageRecord> {
      */
     public final TableField<HomeMessageRecord, JSONB> WEB_URLS = createField(DSL.name("web_urls"), SQLDataType.JSONB, this, "");
 
+    /**
+     * The column <code>public.home_message.query_origin</code>.
+     */
+    public final TableField<HomeMessageRecord, String> QUERY_ORIGIN = createField(DSL.name("query_origin"), SQLDataType.VARCHAR(16), this, "");
+
     private HomeMessage(Name alias, Table<HomeMessageRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

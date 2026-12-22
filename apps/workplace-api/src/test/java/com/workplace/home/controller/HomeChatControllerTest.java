@@ -23,6 +23,7 @@ import com.workplace.home.dto.HomeChatStartedResponse;
 import com.workplace.home.exception.HomeChatConcurrencyLimitException;
 import com.workplace.home.exception.HomeChatSessionBusyException;
 import com.workplace.home.service.HomeChatService;
+import com.workplace.home.service.HomeQueryOrigin;
 import com.workplace.permission.service.PermissionService;
 import com.workplace.support.PermissionMocks;
 import com.workplace.support.WebMvcSliceTestBase;
@@ -34,6 +35,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -77,7 +79,15 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   @Test
   void chat_시작하면_correlationId_와_sessionId_를_즉시_반환() throws Exception {
     when(chatService.startChat(
-            eq(1L), isNull(), eq("내 할 일"), isNull(), eq(List.of()), isNull(), isNull(), isNull()))
+            eq(1L),
+            isNull(),
+            eq("내 할 일"),
+            isNull(),
+            eq(List.of()),
+            isNull(),
+            isNull(),
+            isNull(),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-1", SID));
     mockMvc
         .perform(
@@ -88,6 +98,41 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.correlationId").value("corr-1"))
         .andExpect(jsonPath("$.sessionId").value(SID.toString()));
+  }
+
+  /** 요청 본문 queryOrigin 이 서비스에 넘어가는 출처 — SUGGESTION 은 그대로, 모르는 값·없음은 TYPED. */
+  private HomeQueryOrigin originPassedFor(String bodyJson) throws Exception {
+    when(chatService.startChat(
+            eq(1L), any(), any(), any(), any(), any(), any(), any(), any(HomeQueryOrigin.class)))
+        .thenReturn(new HomeChatStartedResponse("corr-1", SID));
+    mockMvc
+        .perform(
+            post("/api/v1/ai/chat")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyJson))
+        .andExpect(status().isOk());
+    ArgumentCaptor<HomeQueryOrigin> origin = ArgumentCaptor.forClass(HomeQueryOrigin.class);
+    verify(chatService)
+        .startChat(eq(1L), any(), any(), any(), any(), any(), any(), any(), origin.capture());
+    return origin.getValue();
+  }
+
+  @Test
+  void queryOrigin_SUGGESTION_은_서비스에_SUGGESTION_으로_넘어간다() throws Exception {
+    assertThat(originPassedFor("{\"query\":\"q\",\"queryOrigin\":\"SUGGESTION\"}"))
+        .isEqualTo(HomeQueryOrigin.SUGGESTION);
+  }
+
+  @Test
+  void queryOrigin_모르는_값은_400_없이_TYPED() throws Exception {
+    assertThat(originPassedFor("{\"query\":\"q\",\"queryOrigin\":\"FOO\"}"))
+        .isEqualTo(HomeQueryOrigin.TYPED);
+  }
+
+  @Test
+  void queryOrigin_없으면_TYPED() throws Exception {
+    assertThat(originPassedFor("{\"query\":\"q\"}")).isEqualTo(HomeQueryOrigin.TYPED);
   }
 
   /** WP-190: 생성 중 목록 + 상한. */
@@ -110,7 +155,7 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
 
   @Test
   void 같은_대화가_생성_중이면_409_CHAT_SESSION_BUSY() throws Exception {
-    when(chatService.startChat(eq(1L), any(), any(), any(), any(), any(), any(), any()))
+    when(chatService.startChat(eq(1L), any(), any(), any(), any(), any(), any(), any(), any()))
         .thenThrow(new HomeChatSessionBusyException());
     mockMvc
         .perform(
@@ -124,7 +169,7 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
 
   @Test
   void 동시_생성_상한이면_429_CHAT_CONCURRENCY_LIMIT() throws Exception {
-    when(chatService.startChat(eq(1L), any(), any(), any(), any(), any(), any(), any()))
+    when(chatService.startChat(eq(1L), any(), any(), any(), any(), any(), any(), any(), any()))
         .thenThrow(new HomeChatConcurrencyLimitException(3));
     mockMvc
         .perform(
@@ -140,7 +185,15 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   @Test
   void chat_화면_컨텍스트를_서비스로_전달한다() throws Exception {
     when(chatService.startChat(
-            eq(1L), isNull(), eq("이거 요약"), any(), eq(List.of()), isNull(), isNull(), isNull()))
+            eq(1L),
+            isNull(),
+            eq("이거 요약"),
+            any(),
+            eq(List.of()),
+            isNull(),
+            isNull(),
+            isNull(),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-2", SID));
     String body =
         """
@@ -166,7 +219,8 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
             eq(List.of()),
             isNull(),
             isNull(),
-            isNull());
+            isNull(),
+            any());
     assertThat(captor.getValue().focus().refs()).containsEntry("issueKey", "WP-12");
     assertThat(captor.getValue().scope().count()).isEqualTo(3);
   }
@@ -210,7 +264,15 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   @Test
   void helpScreenContext_accepted() throws Exception {
     when(chatService.startChat(
-            eq(1L), isNull(), eq("이거 어떻게 해"), any(), eq(List.of()), isNull(), isNull(), isNull()))
+            eq(1L),
+            isNull(),
+            eq("이거 어떻게 해"),
+            any(),
+            eq(List.of()),
+            isNull(),
+            isNull(),
+            isNull(),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-h", SID));
     String body =
         """
@@ -237,7 +299,8 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
             eq(List.of()),
             isNull(),
             isNull(),
-            isNull());
+            isNull(),
+            any());
     assertThat(captor.getValue().help().section().id()).isEqualTo("mail.rules");
     assertThat(captor.getValue().help().dialogs()).hasSize(1);
   }
@@ -337,7 +400,15 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   @Test
   void 첨부만_보내면_fileIds_를_서비스로_전달한다() throws Exception {
     when(chatService.startChat(
-            eq(1L), isNull(), eq(""), isNull(), eq(List.of(7L, 8L)), isNull(), isNull(), isNull()))
+            eq(1L),
+            isNull(),
+            eq(""),
+            isNull(),
+            eq(List.of(7L, 8L)),
+            isNull(),
+            isNull(),
+            isNull(),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-3", SID));
     mockMvc
         .perform(
@@ -354,7 +425,7 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   void chat_웹이_정한_correlationId_를_서비스로_전달한다() throws Exception {
     UUID cid = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
     when(chatService.startChat(
-            eq(1L), isNull(), eq("q"), isNull(), eq(List.of()), eq(cid), isNull(), isNull()))
+            eq(1L), isNull(), eq("q"), isNull(), eq(List.of()), eq(cid), isNull(), isNull(), any()))
         .thenReturn(new HomeChatStartedResponse(cid.toString(), SID));
     mockMvc
         .perform(
@@ -377,7 +448,7 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
                 .content("{\"query\":\"q\",\"correlationId\":\"not-a-uuid\"}"))
         .andExpect(status().isBadRequest());
     verify(chatService, org.mockito.Mockito.never())
-        .startChat(any(Long.class), any(), any(), any(), any(), any(), any(), any());
+        .startChat(any(Long.class), any(), any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -393,7 +464,15 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
   @Test
   void 요청_본문의_app_을_서비스에_넘긴다() throws Exception {
     when(chatService.startChat(
-            eq(1L), isNull(), eq("메일 정리"), isNull(), eq(List.of()), isNull(), eq("MAIL"), isNull()))
+            eq(1L),
+            isNull(),
+            eq("메일 정리"),
+            isNull(),
+            eq(List.of()),
+            isNull(),
+            eq("MAIL"),
+            isNull(),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-1", SID));
     mockMvc
         .perform(
@@ -416,7 +495,8 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
             eq(List.of()),
             isNull(),
             isNull(),
-            eq(new HomeChatRequest.Space("PROJECT", "WP", null))))
+            eq(new HomeChatRequest.Space("PROJECT", "WP", null)),
+            any()))
         .thenReturn(new HomeChatStartedResponse("corr-1", SID));
     mockMvc
         .perform(

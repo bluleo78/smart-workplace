@@ -172,6 +172,14 @@ describe('chatSchema', () => {
     expect(chatSchema.parse(validBody({ thinkingDepth: 'NORMAL' })).thinkingDepth).toBe('DEFAULT');
   });
 
+  it('WP-3249: queryOrigin·recentContext[].origin 을 받고, 없어도 모르는 값이어도 거절하지 않는다', () => {
+    const p = chatSchema.parse(validBody({ queryOrigin: 'SUGGESTION', recentContext: [{ role: 'USER', content: 'a', origin: 'RETRY' }] }));
+    expect(p.queryOrigin).toBe('SUGGESTION');
+    expect(p.recentContext?.[0].origin).toBe('RETRY');
+    expect(chatSchema.parse(validBody()).queryOrigin).toBeUndefined();
+    expect(chatSchema.safeParse(validBody({ queryOrigin: 'FOO' })).success).toBe(true);
+    expect(chatSchema.safeParse(validBody({ queryOrigin: 'x'.repeat(17) })).success).toBe(false);
+  });
   it('WP-3238: webFetchSeedUrls 는 받되 501개·2049자는 거절한다', () => {
     expect(chatSchema.parse(validBody({ webFetchSeedUrls: ['https://a.example'] })).webFetchSeedUrls).toEqual(['https://a.example']);
     expect(chatSchema.safeParse(validBody()).success).toBe(true);
