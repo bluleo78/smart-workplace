@@ -142,6 +142,17 @@ describe('useProgressiveRows', () => {
       expect(needsMore).toHaveBeenCalledTimes(1);
     });
 
+    it('잴 수 없을 때(null — 숨은 컬럼·영역 없음)는 찼다고 래치하지 않고, 보이게 된 뒤 못 채우면 다시 동기로 드러낸다', () => {
+      // WP-3214 리뷰 후속: 높이 0 인 숨은 컬럼에서 진입하면 needsMore 가 null — 그때 래치하면 컬럼이 보일 때 동기 드러내기가 꺼진 채라 시프트가 돌아온다.
+      const needsMore = vi.fn<() => boolean | null>().mockReturnValueOnce(null).mockReturnValueOnce(true).mockReturnValue(false);
+      const { result } = renderHook(() => useProgressiveRows(50, true, { needsMore }));
+      expect(result.current.hidden).toBe(35);
+      step();
+      // 타이머 묶음(35→25) 뒤 needsMore 가 참이라 페인트 전에 한 묶음 더(25→15), 그다음 거짓이라 래치.
+      expect(result.current.hidden).toBe(15);
+      expect(needsMore).toHaveBeenCalledTimes(3);
+    });
+
     it('동기 드러내기에서는 beforeChunk 를 부르지 않는다', () => {
       const beforeChunk = vi.fn();
       const needsMore = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
