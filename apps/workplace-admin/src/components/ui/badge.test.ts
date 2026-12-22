@@ -17,6 +17,8 @@ describe('admin Badge 포커스 링 틈(WP-3228)', () => {
     expect(t).toContain('focus-visible:ring-offset-2')
     expect(t).toContain('ring-offset-background')
     expect(t).toContain('focus-visible:ring-destructive')
+    // 리뷰 후속: 하위 드롭다운(팝오버 색) 안에서도 틈이 표면 색을 따른다(admin 에는 select·hover-card·command 가 없다).
+    expect(t).toContain('in-data-[slot=dropdown-menu-sub-content]:ring-offset-popover')
   })
 
   it.each(['default', 'secondary', 'outline'])('%s 변형에는 틈이 없다', (name) => {

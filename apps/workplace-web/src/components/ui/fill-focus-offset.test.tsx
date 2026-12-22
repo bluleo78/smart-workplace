@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react"
-import { FOCUS_RING_GAP, RING_OFFSET_SURFACE } from "./focus-ring-offset"
+import { FOCUS_RING_GAP, RING_OFFSET_SURFACE } from "@/lib/focusRing"
 import { describe, expect, it } from "vitest"
 import { Badge, badgeVariants } from "./badge"
 import { Calendar } from "./calendar"
@@ -68,7 +68,7 @@ describe("채움 컨트롤 포커스 링 틈", () => {
 
 // WP-3228: 틈 색은 놓인 표면을 따른다 — 카드·팝오버·드롭다운 안에서는 그 표면 색으로 바뀌어 바탕과 다른 띠가 보이지 않는다.
 describe("포커스 틈 색은 표면을 따른다", () => {
-  it("공용 틈 색 클래스가 바탕·카드·팝오버·드롭다운 표면을 모두 다룬다", () => {
+  it("공용 틈 색 클래스가 바탕·카드·팝오버 계열·사이드바 표면을 모두 다룬다", () => {
     const t = RING_OFFSET_SURFACE.split(/\s+/)
     expect(t).toEqual(
       expect.arrayContaining([
@@ -76,6 +76,12 @@ describe("포커스 틈 색은 표면을 따른다", () => {
         "in-data-[slot=card]:ring-offset-card",
         "in-data-[slot=popover-content]:ring-offset-popover",
         "in-data-[slot=dropdown-menu-content]:ring-offset-popover",
+        // 리뷰 후속: 하위 드롭다운·선택 목록·호버 카드(팝오버 색)와 앱 레일(사이드바 색)
+        "in-data-[slot=dropdown-menu-sub-content]:ring-offset-popover",
+        "in-data-[slot=select-content]:ring-offset-popover",
+        "in-data-[slot=hover-card-content]:ring-offset-popover",
+        "in-data-[slot=command]:ring-offset-popover",
+        "in-data-[surface=sidebar]:ring-offset-sidebar",
       ]),
     )
   })

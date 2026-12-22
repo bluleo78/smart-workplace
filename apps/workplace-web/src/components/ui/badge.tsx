@@ -1,5 +1,7 @@
+// 주의: shadcn 생성 파일이지만 destructive 배지의 포커스 틈(FOCUS_RING_GAP, WP-3228)을 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 사라지니, 다시 생성한 뒤 FOCUS_RING_GAP 을 되살린다.
 import * as React from "react"
-import { FOCUS_RING_GAP } from "@/components/ui/focus-ring-offset"
+import { FOCUS_RING_GAP } from "@/lib/focusRing"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
