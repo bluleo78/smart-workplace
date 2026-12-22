@@ -191,3 +191,62 @@ test(
     await expect.poll(async () => (await rootInert()).every((v) => v === false)).toBe(true)
   },
 )
+
+test(
+  'globalSearch_emptyText_longTokenWraps — 공백 없는 200자 검색어에도 결과 없음 문구가 팔레트 폭 안에서 줄바꿈된다',
+  { tag: '@layout' },
+  async ({ authenticatedPage: page }) => {
+    // WP-3246 — 공백 없는 긴 검색어가 overflow:hidden 팔레트 밖으로 넘쳐 문구 끝(「맞는 것이 없습니다」)이 잘리던 결함.
+    // jsdom 은 넘침(scrollWidth·박스 폭)을 못 재므로 브라우저로 본다. 검색 API 가 실패하면 결과 없음이 아닌 「다시 시도」가 나오므로
+    // 각 제공자(searchProviders)가 치는 URL 에 성공한 0건 응답을 준다.
+    await page.setViewportSize({ width: 1280, height: 800 })
+    // 페이지형 응답은 앱마다 모양이 달라(items·content) 두 모양을 함께 담은 빈 페이지를 준다. 목록형은 빈 배열.
+    const emptyPage = { items: [], content: [], hasMore: false, nextCursor: null, truncated: false, page: 0, size: 20, totalElements: 0, totalPages: 0 }
+    const emptyBodies: Record<string, unknown> = {
+      '/messaging/channels': [],
+      '/messaging/channels/discover': [],
+      '/messaging/dms': [],
+      '/wiki/search': [],
+      '/search/messages': emptyPage,
+      '/search/mail': emptyPage,
+      '/search/drive': emptyPage,
+      '/search/ai-conversations': emptyPage,
+      '/me/issues': emptyPage,
+      '/contacts': emptyPage,
+      '/calendar/events/search': emptyPage,
+      '/projects': emptyPage,
+    }
+    const apiPath = (url: URL) => url.pathname.replace(/^.*\/api\/v1/, '')
+    await page.route(
+      (url) => apiPath(url) in emptyBodies,
+      (route) => {
+        const body = emptyBodies[apiPath(new URL(route.request().url()))]
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      },
+    )
+    await page.goto('/')
+    await page.getByTestId('global-search-toggle').click()
+    const palette = page.getByTestId('global-search')
+    await expect(palette).toBeVisible()
+    await page.getByTestId('global-search-input').fill('a'.repeat(200))
+
+    // 문구 요소가 자기 폭 안에서 줄바꿈되고(넘침 없음), 팔레트 오른쪽 끝을 넘지 않으며, 끝 글자까지 그려졌는지 본다.
+    const expectWrapped = async (text: ReturnType<typeof page.locator>) => {
+      await expect(text).toBeVisible()
+      await expect(async () => {
+        const overflow = await text.evaluate((el) => el.scrollWidth - el.clientWidth)
+        expect(overflow, '문구가 자기 폭보다 넓게 넘친다').toBeLessThanOrEqual(0)
+        const t = await measureBox(text, 'global-search-empty')
+        const p = await measureBox(palette, 'global-search')
+        expect(t.x + t.width, '문구가 팔레트 오른쪽 밖으로 나간다').toBeLessThanOrEqual(p.x + p.width + 1)
+        expect((await text.innerText()).trim().endsWith('맞는 것이 없습니다')).toBe(true)
+      }).toPass()
+    }
+
+    // 전체 탭
+    await expectWrapped(page.getByTestId('global-search-empty'))
+    // 앱별(작업) 탭 — flex 컨테이너 안 <p>
+    await page.getByRole('tab', { name: '작업' }).click()
+    await expectWrapped(page.getByTestId('global-search-empty').locator('p'))
+  },
+)

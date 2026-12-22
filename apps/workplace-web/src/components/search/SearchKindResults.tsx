@@ -67,7 +67,8 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
         className="flex flex-col items-center gap-2 px-2 py-8 text-center text-sm text-muted-foreground"
         data-testid="global-search-empty"
       >
-        <p>{emptyResultText(false, label, term)}</p>
+        {/* WP-3246: wrap-anywhere — flex 안 <p> 는 break-words 로 min-content 가 줄지 않아, 긴 검색어가 팔레트 밖으로 넘치지 않게 어디서든 줄바꿈 */}
+        <p className="wrap-anywhere">{emptyResultText(false, label, term)}</p>
         <button
           type="button"
           data-testid="global-search-go-all"

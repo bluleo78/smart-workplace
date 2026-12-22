@@ -23,8 +23,9 @@ export function SearchAllResults({ listboxId, order, groups, term, rowFor, onOpe
   // 모든 묶음이 끝났는데 한 건도 없고 실패도 없으면 빈 화면 문구(판정은 입력의 aria-controls 와 공유 — allHasListbox).
   // 검색어가 짧아 아직 조회하지 않는 앱(한 글자 번호는 이슈만)은 대기 중이 아니라 건너뛴 것으로 본다(isSkippedQuery).
   if (!allHasListbox(groups)) {
+    // WP-3246: wrap-anywhere — 공백 없는 긴 검색어가 overflow:hidden 팔레트 밖으로 넘쳐 문구 끝이 잘리지 않게 어디서든 줄바꿈.
     return (
-      <p className="px-2 py-8 text-center text-sm text-muted-foreground" data-testid="global-search-empty">
+      <p className="px-2 py-8 text-center text-sm text-muted-foreground wrap-anywhere" data-testid="global-search-empty">
         {emptyResultText(true, '전체', term)}
       </p>
     )
