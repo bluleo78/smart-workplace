@@ -384,29 +384,6 @@ public class ApprovalDocumentRepository {
     return out;
   }
 
-  /** 사람이 직접 속한 조직도 부서 중 첫 번째(sort_order, id) — 없으면 빈 값. */
-  @Transactional(readOnly = true)
-  public Optional<Long> firstDepartmentId(long userId) {
-    UserGroup g = USER_GROUP.as("apv_fd");
-    return dsl.select(g.ID)
-        .from(g)
-        .where(Departments.directDepartmentOf(g, DSL.val(userId)))
-        .orderBy(g.SORT_ORDER, g.ID)
-        .limit(1)
-        .fetchOptional(g.ID);
-  }
-
-  /** 부서(deptId)가 사람이 직접 속한 조직도 부서인가. */
-  @Transactional(readOnly = true)
-  public boolean isDirectDepartment(long userId, long deptId) {
-    UserGroup g = USER_GROUP.as("apv_dd");
-    return dsl.fetchExists(
-        DSL.selectOne()
-            .from(g)
-            .where(g.ID.eq(deptId))
-            .and(Departments.directDepartmentOf(g, DSL.val(userId))));
-  }
-
   /** 부서 이름 — 없으면 빈 값. */
   @Transactional(readOnly = true)
   public Optional<String> departmentName(long deptId) {
