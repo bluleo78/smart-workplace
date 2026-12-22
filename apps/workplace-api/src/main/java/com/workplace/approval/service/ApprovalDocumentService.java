@@ -34,8 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 결재 문서 서비스(WP-3190) — 임시 저장 만들기·고치기·삭제와 단건 조회. 쓰기 순서는 존재·열람(404) → 역할(403) → 상태(409) → version
- * 잠금(409) → 쓰기다. 상신·처리는 뒤 작업이 이 서비스에 더한다.
+ * 결재 문서 서비스(WP-3190) — 임시 저장 만들기·고치기·삭제·상신과 단건 조회. 쓰기 순서는 존재·열람(404) → 역할(403) → 상태(409) → version
+ * 잠금(409) → 쓰기다. 상신 뒤 처리(승인·반려·회수·재기안)는 {@link ApprovalActionService} 가 맡는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -72,12 +72,14 @@ public class ApprovalDocumentService {
 
   /**
    * 임시 저장 고치기 — 기안자·DRAFT 만. 요청에서 빠진(null) 항목은 지금 값을 유지한다. 다만 양식을 바꾸면 칸 값은 새 양식 기준으로 다시 시작한다
-   * (fieldValues 를 함께 보내지 않으면 빈 값) — 옛 양식의 값이 새 칸 종류와 맞는다고 볼 수 없어서다.
+   * (fieldValues 를 함께 보내지 않으면 빈 값) — 옛 양식의 값이 새 칸 종류와 맞는다고 볼 수 없어서다. 양식이 그대로면(빠졌거나 같은 id) 관리자가 그
+   * 양식을 꺼도 고칠 수 있다 — 꺼진 양식의 임시 저장도 내용을 고치거나 다른 양식으로 옮길 수 있어야 해서다(상신은 막는다).
    */
   @Transactional
   public ApprovalDocument updateDraft(long userId, long id, ApprovalDocumentRequest req) {
     DocumentRow row = loadForDraftWrite(userId, id, req.version());
-    ApprovalForm form = req.formId() == null ? null : enabledForm(req.formId());
+    boolean sameForm = req.formId() == null || req.formId() == row.formId();
+    ApprovalForm form = sameForm ? null : enabledForm(req.formId());
     long formId = form == null ? row.formId() : form.id();
     List<FormField> fields = form == null ? currentForm(row.formId()).fields() : form.fields();
     String title = req.title() == null ? row.title() : title(req.title());
@@ -108,7 +110,8 @@ public class ApprovalDocumentService {
 
   /**
    * 상신 — 요청에 내용(제목·칸·결재선 등)이 오면 먼저 고친 뒤, 상신 검증(필수 칸·결재자 1명 이상·기안자 본인·중복 금지)을 통과하면 양식을 복사하고 문서 번호를
-   * 붙여 IN_PROGRESS 로 바꾸고 첫 결재·합의 단계를 차례(CURRENT)로 만든다. 요청에서 빠진(null) 항목은 임시 저장된 값을 쓴다.
+   * 붙여 IN_PROGRESS 로 바꾸고 첫 결재·합의 단계를 차례(CURRENT)로 만든다. 요청에서 빠진(null) 항목은 임시 저장된 값을 쓴다 — 다만 칸 값은 양식이
+   * 그대로일 때만이다(고치기와 같은 규칙 — 옛 양식의 값을 새 양식 칸으로 검사·고정하지 않는다).
    */
   @Transactional
   public ApprovalDocument submit(long userId, long id, ApprovalDocumentRequest req) {
@@ -119,8 +122,10 @@ public class ApprovalDocumentService {
       throw new IllegalArgumentException("제목을 입력해 주세요");
     }
     String body = req.body() == null ? row.body() : body(req.body());
-    // 상신은 필수 칸까지 본다(strict) — 값이 안 왔으면 임시 저장된 값으로 본다.
-    Map<String, Object> raw = req.fieldValues() == null ? row.fieldValues() : req.fieldValues();
+    // 상신은 필수 칸까지 본다(strict) — 값이 안 왔으면 양식이 그대로일 때만 임시 저장된 값, 양식을 바꿨으면 빈 값에서 본다.
+    boolean sameForm = form.id() == row.formId();
+    Map<String, Object> raw =
+        req.fieldValues() != null ? req.fieldValues() : sameForm ? row.fieldValues() : Map.of();
     Map<String, Object> values = values(form.fields(), raw, true);
     List<LineStepInput> line =
         line(req.line() != null ? req.line() : repository.findLineInputs(id));
@@ -205,11 +210,13 @@ public class ApprovalDocumentService {
     long formId;
     String formName;
     List<FormField> fields;
+    boolean formEnabled = true;
     if (row.status() == DocumentStatus.DRAFT || row.formSnapshotJson() == null) {
       ApprovalForm form = currentForm(row.formId());
       formId = form.id();
       formName = form.name();
       fields = form.fields();
+      formEnabled = form.enabled();
     } else {
       FormSnapshot snap = objectMapper.readValue(row.formSnapshotJson(), FormSnapshot.class);
       formId = snap.formId();
@@ -246,7 +253,14 @@ public class ApprovalDocumentService {
         instantOrNull(row.completedAt()),
         row.updatedAt().toInstant(),
         ApprovalActionRules.myActions(
-            userId, row.drafterId(), row.status(), row.currentSeq(), line),
+            userId,
+            row.drafterId(),
+            row.status(),
+            row.currentSeq(),
+            line,
+            formEnabled,
+            // 재기안이 있는지는 규칙이 REDRAFT 를 줄 수 있을 때(기안자·반려/회수)만 묻는다 — 결재자·참조자가 열 때 헛 조회가 없다.
+            () -> repository.hasRedraft(row.id())),
         currentApproverUnavailable(row, line));
   }
 
