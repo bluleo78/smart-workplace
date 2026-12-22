@@ -7,7 +7,7 @@
  * 아래 2px 도 없앰). pt-2 로 아이콘은 글줄 가운데에 둔다.
  */
 export const ROW_ICON_BUTTON_CLASS =
-  'inline-flex size-8 -mt-2 pt-2 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
+  'inline-flex size-8 -mt-2 pt-2 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
  * 행 hover 단추 묶음 span 의 클래스 — 평소엔 폭 0 으로 접어 자리를 차지하지 않고, hover·키보드 포커스·메뉴 열림 때만 펼친다.

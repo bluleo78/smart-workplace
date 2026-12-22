@@ -23,7 +23,7 @@ const facets: FacetDef[] = [
 ]
 
 /** shadcn Button 과 같은 3px 포커스 링을 만드는 클래스 묶음. */
-const RING_CLASSES = ['focus-visible:ring-[3px]', 'focus-visible:ring-ring/50', 'outline-none']
+const RING_CLASSES = ['focus-visible:ring-[3px]', 'focus-visible:ring-ring', 'outline-none']
 
 describe('빠른 필터 칩 테두리 (WP-3110)', () => {
   it('칩 테두리는 안쪽 outline 이라 트리거·✕ 가 32px 상자를 다 채운다 (WP-3110)', () => {

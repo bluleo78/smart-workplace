@@ -172,7 +172,7 @@ function FolderRow({
               aria-label={`${name} ${expanded ? '접기' : '펼치기'}`}
               aria-expanded={expanded}
               onClick={onToggle}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {chevron}
             </button>
@@ -184,7 +184,7 @@ function FolderRow({
             data-testid={`mail-box-${folder.id}`}
             title={name}
             aria-current={active ? 'page' : undefined}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-sm py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {body}
           </Link>
@@ -197,7 +197,7 @@ function FolderRow({
           title={name}
           aria-expanded={expanded}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
             {chevron}

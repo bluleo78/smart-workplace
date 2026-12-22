@@ -130,7 +130,7 @@ function AppCard({
             <h3 className="min-w-0 flex-1">
               <CollapsibleTrigger
                 data-testid={`notif-app-expand-${a.app}`}
-                className="flex min-h-11 w-full items-center gap-1.5 px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                className="flex min-h-11 w-full items-center gap-1.5 px-4 text-left text-sm font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
               >
                 <span className="truncate">{appLabel}</span>
                 <ChevronDown

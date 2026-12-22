@@ -36,7 +36,7 @@ export function AiMemoryAddForm({ onClose, fullScopes }: { onClose: () => void; 
             onClick={() => setKind(s.kind)}
             className={cn(
               'rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 pointer-coarse:px-4 pointer-coarse:text-sm',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               kind === s.kind ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
             )}
           >

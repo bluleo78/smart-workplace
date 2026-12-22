@@ -110,7 +110,7 @@ function MailRowStar({ testKey, flagged, onToggle, context }: { testKey: string;
       className={cn(
         // WP-3102 32px 타깃 — 음수 여백으로 차지하는 자리를 예전 24px 그대로 두어 행 높이·아이콘·뒤 글자 자리가 바뀌지 않는다.
         // 세로로 늘린 8px 는 위 6px·아래 2px(행 단추 공통 ROW_ICON_BUTTON_CLASS 와 같은 나눔) — 아래 제목 줄을 덮지 않게(리뷰 지적). pt-1 로 아이콘은 글줄 가운데.
-        'inline-flex size-8 -mx-1 -mt-1.5 -mb-0.5 pt-1 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+        'inline-flex size-8 -mx-1 -mt-1.5 -mb-0.5 pt-1 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
         'pointer-coarse:-my-2.5 pointer-coarse:-ml-2.5 pointer-coarse:mr-0 pointer-coarse:size-11 pointer-coarse:pt-0',
         flagged ? 'text-warning' : 'text-muted-foreground hover:text-foreground',
       )}

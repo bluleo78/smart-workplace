@@ -44,7 +44,7 @@ function PasswordInput({
         // 칸이 비활성이면 버튼도 막는다 — Tab 순서에 들어온 뒤로는 키보드로 잠긴 칸의 비밀번호를 드러낼 수 있었다(WP-1426).
         disabled={props.disabled}
         // 클릭 영역을 충분히 확보 (44x36) — 모바일 탭 친화적
-        className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 rounded-r-md"
+        className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 rounded-r-md"
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>

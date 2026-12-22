@@ -1043,7 +1043,7 @@ export function EventDialog({
                         aria-label="색"
                         title="일정 색"
                         data-testid="calendar-form-color"
-                        className="-my-px flex h-[calc(100%+2px)] shrink-0 items-center justify-center rounded-l-md pr-1 pl-2.5 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-w-11 pointer-coarse:justify-end pointer-coarse:pr-1.5 pointer-coarse:pl-0"
+                        className="-my-px flex h-[calc(100%+2px)] shrink-0 items-center justify-center rounded-l-md pr-1 pl-2.5 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring pointer-coarse:min-w-11 pointer-coarse:justify-end pointer-coarse:pr-1.5 pointer-coarse:pl-0"
                       >
                         <span
                           className={cn(

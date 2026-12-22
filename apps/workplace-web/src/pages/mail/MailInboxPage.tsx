@@ -211,7 +211,7 @@ function MailFolderStatusRow({
         title="메일함 새로 고침"
         onClick={onRefresh}
         disabled={disabled}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-lg:h-10 max-lg:w-10"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-lg:h-10 max-lg:w-10"
       >
         <RefreshCw className={cn('h-4 w-4', syncing && !olderSyncing && 'animate-spin')} />
       </button>
@@ -221,7 +221,7 @@ function MailFolderStatusRow({
           data-testid="mail-box-older"
           onClick={onFetchOlder}
           disabled={disabled}
-          className="relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50 max-lg:h-9 max-lg:px-4 max-lg:text-sm"
+          className="relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-lg:h-9 max-lg:px-4 max-lg:text-sm"
         >
           {olderSyncing && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />}
           더 가져오기
@@ -2843,7 +2843,7 @@ function MailInbox() {
                   />
                 )}
                 {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
-                <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
+                <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" {...longPress}>
                   {/* WP-3162 행만 목록으로 감싼다 — 목록 끝·빈 상태 등은 list 밖(직계 자식은 listitem 만). 블록 div 라 스크롤·레이아웃은 그대로. */}
                   <div role="list" aria-label="메일 목록" data-testid="mail-list-items">
                     {messages.map((m) => {
