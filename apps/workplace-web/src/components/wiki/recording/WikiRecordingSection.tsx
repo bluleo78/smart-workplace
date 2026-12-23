@@ -48,6 +48,10 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
   const focusSeqRef = useRef(0)
   /** openAt 끼리의 순서 — 나중에 부른 것이 이긴다(재생기의 차례와 따로 세어, 열지 못하는 요청이 도는 재생을 끊지 않게). */
   const openSeqRef = useRef(0)
+  /** openAt 이 마지막으로 낸 재생이 아직 가장 나중 요청인가 — 전문만 열 때 사람이 낸 재생까지 버리지 않게 가린다(WP-3299). */
+  const openPlayRef = useRef<(() => boolean) | null>(null)
+  /** openAt 이 전문을 연 뒤로 새 재생·정지가 없었는가 — 그 전에 낸 재생이 409 로 돌아와 강조를 뺏지 않게 가린다(WP-3299). */
+  const openedRef = useRef<(() => boolean) | null>(null)
   const items = list.data?.items
   const refetchList = list.refetch
   // 이 노트에서 녹음이 한 번이라도 있었는가 — 마지막 녹음을 지워도 회의록 되돌리기 막대를 지키려 단추를 계속 둔다. 노트를 옮기면 잊는다(WP-3234).
@@ -101,7 +105,8 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
       // 목록이 아직 소리가 있다고 하면 할 말이 없다.
       if (recordingHasAudio(state)) return
       if (state.kind !== 'expired' || r.utteranceCount === 0) notifyUnopenable(r)
-      else if (atMs != null) showTranscript(recordingId, atMs)
+      // 이 재생을 낸 뒤 openAt 이 다른 전문을 열었으면 그 강조를 뺏지 않는다 — 목록을 받는 사이에 열었을 수도 있어 여기서 본다.
+      else if (atMs != null && !openedRef.current?.()) showTranscript(recordingId, atMs)
     })
   })
   const { play, snapshot, cancelPending } = player
@@ -144,12 +149,14 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
           const state = recordingRowState(r, null, canEdit)
           if (recordingHasAudio(state)) {
             play(recordingId, atMs)
+            openPlayRef.current = snapshot()
             return true
           }
           // 올리는 중·변환 중·실패는 보일 전문이 없다 — 열어 두면 나중에 준비됐을 때 저절로 펼쳐진다.
           if (state.kind !== 'expired' || r.utteranceCount === 0) return false
-          // 앞서 낸 재생 요청이 뒤늦게 돌아와 소리를 내거나 강조를 가져가지 않게 버린다.
-          cancelPending()
+          // 앞선 openAt 이 낸 재생 요청은 뒤늦게 돌아와 소리를 내거나 강조를 가져가지 않게 버린다. 그 뒤 사람이 낸 요청은 둔다(WP-3299).
+          if (openPlayRef.current?.()) cancelPending()
+          openedRef.current = snapshot()
           showTranscript(recordingId, atMs)
           return true
         }
