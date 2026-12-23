@@ -188,6 +188,38 @@ public class FileRecord extends UpdatableRecordImpl<FileRecord> {
         return (Long) get(11);
     }
 
+    /**
+     * Setter for <code>public.file.thumbnail_retry_at</code>. 썸네일을 다시 만들
+     * 시각(WP-3262). NULL 이면 다시 만들지 않는다
+     */
+    public void setThumbnailRetryAt(OffsetDateTime value) {
+        set(12, value);
+    }
+
+    /**
+     * Getter for <code>public.file.thumbnail_retry_at</code>. 썸네일을 다시 만들
+     * 시각(WP-3262). NULL 이면 다시 만들지 않는다
+     */
+    public OffsetDateTime getThumbnailRetryAt() {
+        return (OffsetDateTime) get(12);
+    }
+
+    /**
+     * Setter for <code>public.file.thumbnail_attempts</code>. 썸네일 재생성을 시도한
+     * 횟수(WP-3262)
+     */
+    public void setThumbnailAttempts(Integer value) {
+        set(13, value);
+    }
+
+    /**
+     * Getter for <code>public.file.thumbnail_attempts</code>. 썸네일 재생성을 시도한
+     * 횟수(WP-3262)
+     */
+    public Integer getThumbnailAttempts() {
+        return (Integer) get(13);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -211,7 +243,7 @@ public class FileRecord extends UpdatableRecordImpl<FileRecord> {
     /**
      * Create a detached, initialised FileRecord
      */
-    public FileRecord(Long id, String originalName, String storedName, String mimeType, Long sizeBytes, String category, String storagePath, Long uploadedBy, OffsetDateTime createdAt, OffsetDateTime expiresAt, String thumbnailPath, Long tenantId) {
+    public FileRecord(Long id, String originalName, String storedName, String mimeType, Long sizeBytes, String category, String storagePath, Long uploadedBy, OffsetDateTime createdAt, OffsetDateTime expiresAt, String thumbnailPath, Long tenantId, OffsetDateTime thumbnailRetryAt, Integer thumbnailAttempts) {
         super(File.FILE);
 
         setId(id);
@@ -226,6 +258,8 @@ public class FileRecord extends UpdatableRecordImpl<FileRecord> {
         setExpiresAt(expiresAt);
         setThumbnailPath(thumbnailPath);
         setTenantId(tenantId);
+        setThumbnailRetryAt(thumbnailRetryAt);
+        setThumbnailAttempts(thumbnailAttempts);
         resetTouchedOnNotNull();
     }
 }

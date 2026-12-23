@@ -4,6 +4,9 @@ import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.exception.FileNotFoundException;
@@ -16,6 +19,7 @@ import com.workplace.user.AvatarTestImages;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
@@ -32,6 +37,7 @@ class FileUploadServiceTest extends IntegrationTestBase {
 
   @Autowired private DSLContext dsl;
   @Autowired private FileStore fileStore;
+  @MockitoSpyBean private ThumbnailGenerator thumbnailGenerator;
 
   private Long testUserId;
   private Long otherUserId;
@@ -336,6 +342,13 @@ class FileUploadServiceTest extends IntegrationTestBase {
         .fetchOne(FILE.THUMBNAIL_PATH);
   }
 
+  private OffsetDateTime retryAtOf(Long fileId) {
+    return dsl.select(FILE.THUMBNAIL_RETRY_AT)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOne(FILE.THUMBNAIL_RETRY_AT);
+  }
+
   /** WP-2600: 10MB 를 넘는 드라이브 이미지는 전체 디코드(OOM)를 피하려고 썸네일 없이 저장한다. */
   @Test
   void uploadForDrive_imageOver10MB_skipsThumbnail() throws IOException {
@@ -349,6 +362,7 @@ class FileUploadServiceTest extends IntegrationTestBase {
 
     assertThat(r.fileCategory()).isEqualTo("IMAGE");
     assertThat(thumbnailPathOf(r.id())).isNull();
+    assertThat(retryAtOf(r.id())).isNull();
   }
 
   @Test
@@ -361,9 +375,55 @@ class FileUploadServiceTest extends IntegrationTestBase {
             10L * 1024 * 1024,
             (store, path) -> store.storeBytes(path, png));
 
-    FileUploadResponse r = fileUploadService.uploadForDrive(src, testUserId, GB);
+    FileUploadResponse r =
+        fileUploadService.uploadForDrive(fileUploadService.stageForDrive(src, GB), testUserId, GB);
 
     assertThat(thumbnailPathOf(r.id())).isNotNull();
+  }
+
+  /** WP-3262: 트랜잭션 안 저장은 디코드하지 않고 재시도 표시만 남긴다. */
+  @Test
+  void upload_imageInsideTransaction_marksRetryWithoutDecoding() throws IOException {
+    UploadSource src = UploadSource.ofBytes("a.png", "image/png", tinyPng());
+
+    FileUploadResponse r = fileUploadService.upload(src, testUserId);
+
+    verify(thumbnailGenerator, never()).generate(any(), any());
+    assertThat(thumbnailPathOf(r.id())).isNull();
+    assertThat(retryAtOf(r.id())).isNotNull();
+  }
+
+  /** WP-3262: 저장 이름이 바뀌어 이미지가 아니게 되면 미리 만든 썸네일은 묶지 않고 지운다. */
+  @Test
+  void uploadForDrive_stagedImageSavedAsText_deletesThumbnail() throws IOException {
+    UploadSource staged =
+        fileUploadService.stageForDrive(UploadSource.ofBytes("a.png", "image/png", tinyPng()), GB);
+    String thumbnail = ((UploadSource.Staged) staged.writer()).thumbnail().path();
+    assertThat(fileStore.exists(thumbnail)).isTrue();
+
+    FileUploadResponse r =
+        fileUploadService.uploadForDrive(
+            new UploadSource("a.txt", "text/plain", staged.size(), staged.writer()),
+            testUserId,
+            GB);
+
+    assertThat(thumbnailPathOf(r.id())).isNull();
+    assertThat(retryAtOf(r.id())).isNull();
+    assertThat(fileStore.exists(thumbnail)).isFalse();
+  }
+
+  /** WP-3262: 반대로 저장 이름 때문에 이미지가 되면(미리 만들지 않음) 재시도 표시를 남긴다. */
+  @Test
+  void uploadForDrive_stagedTextSavedAsImage_marksRetry() throws IOException {
+    UploadSource staged =
+        fileUploadService.stageForDrive(UploadSource.ofBytes("a.txt", "text/plain", tinyPng()), GB);
+
+    FileUploadResponse r =
+        fileUploadService.uploadForDrive(
+            new UploadSource("a.png", "image/png", staged.size(), staged.writer()), testUserId, GB);
+
+    assertThat(thumbnailPathOf(r.id())).isNull();
+    assertThat(retryAtOf(r.id())).isNotNull();
   }
 
   /** WP-3251: 파일은 작아도 픽셀 수가 상한(4천만)을 넘는 이미지는 업로드는 성공하되 썸네일 없이 원본만 저장한다. */
@@ -379,10 +439,14 @@ class FileUploadServiceTest extends IntegrationTestBase {
     assertThat((long) png.length).isLessThan(FileUploadService.THUMBNAIL_MAX_SOURCE_BYTES);
     MockMultipartFile file = new MockMultipartFile("files", "huge.png", "image/png", png);
 
-    FileUploadResponse response = fileUploadService.uploadFiles(List.of(file), testUserId).get(0);
+    // 트랜잭션 안 저장은 디코드하지 않으므로, 먼저 써 두는 경로로 실제 생성기의 판정을 거친다.
+    FileUploadResponse response =
+        fileUploadService.uploadForDrive(
+            fileUploadService.stageForDrive(UploadSource.of(file), GB), testUserId, GB);
 
     assertThat(response.fileCategory()).isEqualTo("IMAGE");
     assertThat(thumbnailPathOf(response.id())).isNull();
+    assertThat(retryAtOf(response.id())).isNull();
     String storagePath =
         dsl.select(FILE.STORAGE_PATH)
             .from(FILE)

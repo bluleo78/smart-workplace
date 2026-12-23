@@ -6,23 +6,41 @@ import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.exception.DriveDuplicateNameException;
+import com.workplace.file.service.FileUploadService;
+import com.workplace.file.service.ThumbnailGenerator;
+import com.workplace.file.service.ThumbnailResult;
 import com.workplace.file.service.UploadSource;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -36,6 +54,8 @@ class DriveStagedUploadTest extends IntegrationTestBase {
   @Autowired DriveFileService fileService;
   @Autowired DriveSpaceService spaceService;
   @Autowired FileStore fileStore;
+  @Autowired FileUploadService fileUploadService;
+  @MockitoSpyBean ThumbnailGenerator thumbnailGenerator;
 
   private final List<Long> userIds = new ArrayList<>();
   private long owner;
@@ -145,5 +165,117 @@ class DriveStagedUploadTest extends IntegrationTestBase {
         stagedUpload.run(source, s -> fileService.upload(owner, spaceId, null, s));
 
     assertThat(saved.fileId()).isNotNull();
+  }
+
+  /** WP-3262: 썸네일 디코드는 트랜잭션·테넌트 잠금 밖에서 하고, 만든 것은 저장 행에 묶는다. */
+  @Test
+  void image_thumbnailIsMadeOutsideTransaction() throws Exception {
+    AtomicReference<Boolean> txActive = new AtomicReference<>();
+    doAnswer(
+            inv -> {
+              txActive.set(TransactionSynchronizationManager.isActualTransactionActive());
+              return inv.callRealMethod();
+            })
+        .when(thumbnailGenerator)
+        .generate(any(), any());
+
+    DriveFileResponse saved =
+        stagedUpload.run(pngSource("사진.png"), s -> fileService.upload(owner, spaceId, null, s));
+
+    assertThat(txActive.get()).isFalse();
+    ThumbnailColumns row = thumbnailColumnsOf(saved.fileId());
+    assertThat(row.path()).isNotNull();
+    assertThat(fileStore.exists(row.path())).isTrue();
+    assertThat(row.retryAt()).isNull();
+  }
+
+  /** WP-3262: 일시적 실패(BUSY·FAILED)는 파일을 저장하고 재시도 표시를 남긴다. */
+  @ParameterizedTest
+  @EnumSource(
+      value = ThumbnailResult.Status.class,
+      names = {"BUSY", "FAILED"})
+  void busyThumbnail_savesFile_andMarksRetry(ThumbnailResult.Status status) throws Exception {
+    doReturn(new ThumbnailResult(status, null)).when(thumbnailGenerator).generate(any(), any());
+
+    DriveFileResponse saved =
+        stagedUpload.run(pngSource("사진.png"), s -> fileService.upload(owner, spaceId, null, s));
+
+    ThumbnailColumns row = thumbnailColumnsOf(saved.fileId());
+    assertThat(row.path()).isNull();
+    assertThat(row.retryAt()).isNotNull();
+    assertThat(row.attempts()).isZero();
+  }
+
+  /** WP-3262: 영영 만들 수 없는 이미지는 재시도 표시를 남기지 않는다. */
+  @Test
+  void unsupportedThumbnail_isNotMarkedForRetry() throws Exception {
+    doReturn(new ThumbnailResult(ThumbnailResult.Status.UNSUPPORTED, null))
+        .when(thumbnailGenerator)
+        .generate(any(), any());
+
+    DriveFileResponse saved =
+        stagedUpload.run(pngSource("사진.png"), s -> fileService.upload(owner, spaceId, null, s));
+
+    ThumbnailColumns row = thumbnailColumnsOf(saved.fileId());
+    assertThat(row.path()).isNull();
+    assertThat(row.retryAt()).isNull();
+  }
+
+  /** WP-3262: 저장이 거절되면(동명 409) 미리 만든 썸네일도 지운다. */
+  @Test
+  void rejectedSave_deletesStagedThumbnail() throws Exception {
+    stagedUpload.run(pngSource("같은이름.png"), s -> fileService.upload(owner, spaceId, null, s));
+
+    AtomicReference<String> thumbnail = new AtomicReference<>();
+    doAnswer(
+            inv -> {
+              ThumbnailResult result = (ThumbnailResult) inv.callRealMethod();
+              thumbnail.set(result.path());
+              return result;
+            })
+        .when(thumbnailGenerator)
+        .generate(any(), any());
+
+    assertThatThrownBy(
+            () ->
+                stagedUpload.run(
+                    pngSource("같은이름.png"), s -> fileService.uploadNew(owner, spaceId, null, s)))
+        .isInstanceOf(DriveDuplicateNameException.class);
+
+    assertThat(thumbnail.get()).isNotNull();
+    assertThat(Files.exists(Path.of(thumbnail.get()))).isFalse();
+  }
+
+  /** WP-3262: 썸네일 생성에서 예외가 새면 호출부는 출처를 받지 못하므로 stageForDrive 가 써 둔 blob 을 지운다. */
+  @Test
+  void thumbnailException_deletesStagedBlob() {
+    doThrow(new IllegalStateException("boom")).when(thumbnailGenerator).generate(any(), any());
+    byte[] bytes = "png".getBytes(StandardCharsets.UTF_8);
+    RecordingWriter writer = new RecordingWriter(bytes);
+    UploadSource source = new UploadSource("사진.png", "image/png", bytes.length, writer);
+
+    assertThatThrownBy(() -> fileUploadService.stageForDrive(source, Long.MAX_VALUE))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertThat(writer.writtenPath).isNotNull();
+    assertThat(fileStore.exists(writer.writtenPath)).isFalse();
+  }
+
+  private static UploadSource pngSource(String name) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", out);
+    return UploadSource.ofBytes(name, "image/png", out.toByteArray());
+  }
+
+  private record ThumbnailColumns(String path, OffsetDateTime retryAt, int attempts) {}
+
+  private ThumbnailColumns thumbnailColumnsOf(long fileId) {
+    return callInTenant(
+        1L,
+        () ->
+            dsl.select(FILE.THUMBNAIL_PATH, FILE.THUMBNAIL_RETRY_AT, FILE.THUMBNAIL_ATTEMPTS)
+                .from(FILE)
+                .where(FILE.ID.eq(fileId))
+                .fetchOne(r -> new ThumbnailColumns(r.value1(), r.value2(), r.value3())));
   }
 }

@@ -2,6 +2,11 @@ package com.workplace.file.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.workplace.file.service.ThumbnailResult.Status;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -10,14 +15,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Optional;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import javax.imageio.IIOException;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -28,6 +36,7 @@ import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 /** ThumbnailGenerator 단위 테스트 — Spring 컨텍스트 불필요(DB 없음). */
 class ThumbnailGeneratorTest {
@@ -41,10 +50,11 @@ class ThumbnailGeneratorTest {
     BufferedImage img = new BufferedImage(512, 400, BufferedImage.TYPE_INT_RGB);
     ImageIO.write(img, "png", src.toFile());
 
-    Optional<String> result = generator.generate(src, dir);
+    ThumbnailResult result = generator.generate(src, dir);
 
-    assertThat(result).isPresent();
-    Path thumb = Path.of(result.get());
+    assertThat(result.status()).isEqualTo(Status.CREATED);
+    Path thumb = Path.of(result.path());
+    assertThat(thumb).isAbsolute();
     assertThat(Files.exists(thumb)).isTrue();
     BufferedImage out = ImageIO.read(thumb.toFile());
     assertThat(Math.max(out.getWidth(), out.getHeight())).isLessThanOrEqualTo(256);
@@ -53,15 +63,55 @@ class ThumbnailGeneratorTest {
     assertThat(out.getHeight()).isEqualTo(200);
   }
 
-  /** 이미지가 아닌(디코드 불가) 바이트 → 빈 결과(원본 업로드를 막지 않음). */
+  /** 이미지가 아닌(디코드 불가) 바이트 → UNSUPPORTED(원본 업로드를 막지 않음). */
   @Test
-  void generate_returnsEmpty_forNonImage(@TempDir Path dir) throws Exception {
+  void generate_unsupported_forNonImage(@TempDir Path dir) throws Exception {
     Path src = dir.resolve("notimage.bin");
     Files.write(src, "this is not an image".getBytes());
 
-    Optional<String> result = generator.generate(src, dir);
+    ThumbnailResult result = generator.generate(src, dir);
 
-    assertThat(result).isEmpty();
+    assertThat(result).isEqualTo(ThumbnailResult.of(Status.UNSUPPORTED));
+    assertThat(result.retryable()).isFalse();
+  }
+
+  /** 썸네일 폴더를 만들 수 없으면(그 자리에 일반 파일) 디코드 실패가 아니라 FAILED(다시 시도 대상)다. */
+  @Test
+  void generate_fails_whenDestDirIsRegularFile(@TempDir Path dir) throws Exception {
+    Path src = writePng(dir, 64, 64, BufferedImage.TYPE_INT_RGB);
+    Path notDir = Files.write(dir.resolve("not-a-dir"), new byte[] {1});
+
+    assertThat(generator.generate(src, notDir).status()).isEqualTo(Status.FAILED);
+  }
+
+  /** 원본 파일을 열 수 없으면(저장소 장애·핸들 부족) 포맷 문제가 아니므로 FAILED 다. */
+  @Test
+  void generate_fails_whenSourceCannotBeOpened(@TempDir Path dir) {
+    assertThat(generator.generate(dir.resolve("missing.png"), dir).status())
+        .isEqualTo(Status.FAILED);
+  }
+
+  /** 읽는 도중의 저장소 오류는 디코더가 감싸 던져도 FAILED, 깨진 데이터는 UNSUPPORTED 다. */
+  @Test
+  void generate_separatesStorageErrorFromBrokenData(@TempDir Path dir) throws Exception {
+    Path src = writePng(dir, 64, 64, BufferedImage.TYPE_INT_RGB);
+    IOException disk = new IOException("Input/output error");
+
+    assertThat(failingDecode(disk).generate(src, dir).status()).isEqualTo(Status.FAILED);
+    assertThat(failingDecode(new IIOException("wrapped", disk)).generate(src, dir).status())
+        .isEqualTo(Status.FAILED);
+    assertThat(failingDecode(new IIOException("broken")).generate(src, dir).status())
+        .isEqualTo(Status.UNSUPPORTED);
+  }
+
+  /** 디코드가 주어진 예외로 실패하는 생성기. */
+  private static ThumbnailGenerator failingDecode(IOException failure) {
+    return new ThumbnailGenerator() {
+      @Override
+      BufferedImage decode(ImageReader reader) throws IOException {
+        throw failure;
+      }
+    };
   }
 
   /** 픽셀 수가 상한(4천만)을 넘으면 디코드하지 않고 썸네일도 만들지 않는다 — 압축 파일이 작아도 힙은 크게 먹기 때문. */
@@ -69,9 +119,9 @@ class ThumbnailGeneratorTest {
   void generate_skips_whenPixelsExceedLimit(@TempDir Path dir) throws Exception {
     Path src = writePng(dir, 8000, 5001, BufferedImage.TYPE_BYTE_GRAY);
 
-    Optional<String> result = generator.generate(src, dir);
+    ThumbnailResult result = generator.generate(src, dir);
 
-    assertThat(result).isEmpty();
+    assertThat(result.status()).isEqualTo(Status.UNSUPPORTED);
     try (Stream<Path> files = Files.list(dir)) {
       assertThat(files.map(p -> p.getFileName().toString()))
           .noneMatch(name -> name.startsWith("thumb_"));
@@ -83,17 +133,17 @@ class ThumbnailGeneratorTest {
   void generate_skips_whenArgbCopyExceedsByteLimit(@TempDir Path dir) throws Exception {
     Path src = writePng(dir, 8000, 5000, BufferedImage.TYPE_BYTE_BINARY);
 
-    assertThat(generator.generate(src, dir)).isEmpty();
+    assertThat(generator.generate(src, dir).status()).isEqualTo(Status.UNSUPPORTED);
   }
 
-  /** 머리글은 정상이고 픽셀 데이터가 잘린 PNG 는 예외 없이 빈 결과다. */
+  /** 머리글은 정상이고 픽셀 데이터가 잘린 PNG 는 예외 없이 UNSUPPORTED 다. */
   @Test
-  void generate_returnsEmpty_forTruncatedPng(@TempDir Path dir) throws Exception {
+  void generate_unsupported_forTruncatedPng(@TempDir Path dir) throws Exception {
     Path src = writePng(dir, 400, 200, BufferedImage.TYPE_INT_RGB);
     byte[] png = Files.readAllBytes(src);
     Files.write(src, Arrays.copyOf(png, png.length / 2));
 
-    assertThat(generator.generate(src, dir)).isEmpty();
+    assertThat(generator.generate(src, dir).status()).isEqualTo(Status.UNSUPPORTED);
   }
 
   /** 픽셀 상한은 정확히 같으면 허용, 넘으면 건너뛴다. */
@@ -189,8 +239,8 @@ class ThumbnailGeneratorTest {
     Path prog = writeJpeg(dir.resolve("p.jpg"), 4800, 4800, true);
     Path base = writeJpeg(dir.resolve("b.jpg"), 4800, 4800, false);
 
-    assertThat(generator.generate(prog, dir)).isEmpty();
-    assertThat(generator.generate(base, dir)).isPresent();
+    assertThat(generator.generate(prog, dir).status()).isEqualTo(Status.UNSUPPORTED);
+    assertThat(generator.generate(base, dir).status()).isEqualTo(Status.CREATED);
   }
 
   /** 작은 progressive JPEG(64x64)는 상한·예산 안이므로 실제 썸네일이 만들어진다. */
@@ -198,7 +248,7 @@ class ThumbnailGeneratorTest {
   void generate_creates_smallProgressiveJpeg(@TempDir Path dir) throws Exception {
     Path prog = writeJpeg(dir.resolve("p.jpg"), 64, 64, true);
 
-    assertThat(generator.generate(prog, dir)).isPresent();
+    assertThat(generator.generate(prog, dir).status()).isEqualTo(Status.CREATED);
   }
 
   /** 다른 디코드가 예산을 쥐고 있으면 건너뛰고, 끝나면 permit 이 돌아와 다시 만들어진다. */
@@ -231,23 +281,65 @@ class ThumbnailGeneratorTest {
 
     ExecutorService pool = Executors.newSingleThreadExecutor();
     try {
-      Future<Optional<String>> first = pool.submit(() -> gen.generate(small, dir));
+      Future<ThumbnailResult> first = pool.submit(() -> gen.generate(small, dir));
       assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
 
-      assertThat(gen.generate(big, dir)).isEmpty();
+      ThumbnailResult busy = gen.generate(big, dir);
+      assertThat(busy.status()).isEqualTo(Status.BUSY);
+      assertThat(busy.retryable()).isTrue();
 
       release.countDown();
-      assertThat(first.get(30, TimeUnit.SECONDS)).isPresent();
-      assertThat(gen.generate(big, dir)).isPresent();
+      assertThat(first.get(30, TimeUnit.SECONDS).status()).isEqualTo(Status.CREATED);
+      assertThat(gen.generate(big, dir).status()).isEqualTo(Status.CREATED);
     } finally {
       release.countDown();
       pool.shutdownNow();
     }
   }
 
-  /** OutOfMemoryError 도 썸네일만 건너뛰고 permit 을 돌려준다. */
+  /** 대기 없는 호출(재시도 스케줄러)은 예산이 바쁜 것이 예삿일이라 WARN 을 남기지 않고, 업로드 쪽만 WARN 을 남긴다. */
   @Test
-  void generate_returnsEmpty_onOutOfMemory_andReleasesBudget(@TempDir Path dir) throws Exception {
+  void budgetBusy_warnsOnlyForTheWaitingCall(@TempDir Path dir) throws Exception {
+    AtomicReference<List<ILoggingEvent>> seen = new AtomicReference<>();
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    Logger logger = (Logger) LoggerFactory.getLogger(ThumbnailGenerator.class);
+    Path small = writePng(dir, 64, 64, BufferedImage.TYPE_INT_RGB);
+    AtomicReference<ThumbnailGenerator> self = new AtomicReference<>();
+    AtomicBoolean nested = new AtomicBoolean(false);
+    // 첫 디코드가 예산(permit 1개)을 쥔 동안 같은 스레드에서 두 호출을 더 해 BUSY 를 만든다.
+    self.set(
+        new ThumbnailGenerator(1024L * 1024, Duration.ofMillis(1)) {
+          @Override
+          BufferedImage decode(ImageReader reader) throws IOException {
+            if (!nested.getAndSet(true)) {
+              appender.start();
+              logger.addAppender(appender);
+              assertThat(self.get().generateWithoutWaiting(small, dir).status())
+                  .isEqualTo(Status.BUSY);
+              seen.set(List.copyOf(appender.list));
+              appender.list.clear();
+              assertThat(self.get().generate(small, dir).status()).isEqualTo(Status.BUSY);
+            }
+            return super.decode(reader);
+          }
+        });
+
+    try {
+      assertThat(self.get().generate(small, dir).status()).isEqualTo(Status.CREATED);
+    } finally {
+      logger.detachAppender(appender);
+    }
+
+    assertThat(seen.get()).noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.WARN));
+    assertThat(appender.list)
+        .filteredOn(e -> e.getLevel() == Level.WARN)
+        .singleElement()
+        .satisfies(e -> assertThat(e.getFormattedMessage()).contains("나중에 다시 만든다"));
+  }
+
+  /** OutOfMemoryError 도 썸네일만 FAILED(다시 시도 대상)로 건너뛰고 permit 을 돌려준다. */
+  @Test
+  void generate_fails_onOutOfMemory_andReleasesBudget(@TempDir Path dir) throws Exception {
     AtomicInteger calls = new AtomicInteger();
     ThumbnailGenerator gen =
         new ThumbnailGenerator(4L * 1024 * 1024, Duration.ZERO) {
@@ -261,8 +353,105 @@ class ThumbnailGeneratorTest {
         };
     Path big = writePng(dir, 1200, 1200, BufferedImage.TYPE_INT_RGB);
 
-    assertThat(gen.generate(big, dir)).isEmpty();
-    assertThat(gen.generate(big, dir)).isPresent();
+    ThumbnailResult failed = gen.generate(big, dir);
+
+    assertThat(failed.status()).isEqualTo(Status.FAILED);
+    assertThat(failed.retryable()).isTrue();
+    assertThat(gen.generate(big, dir).status()).isEqualTo(Status.CREATED);
+  }
+
+  /** PNG 를 쓰다 IOException 이 나면 FAILED 이고, 쓰다 만 파일을 남기지 않으며 permit 도 돌려준다. */
+  @Test
+  void generate_deletesPartialFile_whenWriteFails(@TempDir Path dir) throws Exception {
+    assertPartialFileDeleted(
+        dir,
+        () -> {
+          throw new IOException("disk full");
+        });
+  }
+
+  /** PNG 를 쓰다 OutOfMemoryError 가 나도 똑같이 쓰다 만 파일을 지운다. */
+  @Test
+  void generate_deletesPartialFile_whenWriteRunsOutOfMemory(@TempDir Path dir) throws Exception {
+    assertPartialFileDeleted(
+        dir,
+        () -> {
+          throw new OutOfMemoryError("test");
+        });
+  }
+
+  /** 대기 없는 호출은 생성기의 기본 대기(30초)와 상관없이 바로 BUSY 를 돌려준다. */
+  @Test
+  void generateWithoutWaiting_returnsBusy_immediately(@TempDir Path dir) throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ThumbnailGenerator gen =
+        new ThumbnailGenerator(4L * 1024 * 1024, Duration.ofSeconds(30)) {
+          @Override
+          BufferedImage decode(ImageReader reader) throws IOException {
+            entered.countDown();
+            try {
+              if (!release.await(60, TimeUnit.SECONDS)) {
+                throw new IOException("래치 타임아웃");
+              }
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new IOException(e);
+            }
+            return super.decode(reader);
+          }
+        };
+    Path small = dir.resolve("small.png");
+    ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_RGB), "png", small.toFile());
+    Path big = writePng(dir, 1200, 1200, BufferedImage.TYPE_INT_RGB);
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<ThumbnailResult> first = pool.submit(() -> gen.generate(small, dir));
+      assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+
+      long startNanos = System.nanoTime();
+      ThumbnailResult result = gen.generateWithoutWaiting(big, dir);
+
+      assertThat(result.status()).isEqualTo(Status.BUSY);
+      assertThat(Duration.ofNanos(System.nanoTime() - startNanos))
+          .isLessThan(Duration.ofSeconds(5));
+
+      release.countDown();
+      assertThat(first.get(30, TimeUnit.SECONDS).status()).isEqualTo(Status.CREATED);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  /** 첫 쓰기만 몇 바이트 남기고 failure 로 죽는 생성기로, FAILED·잔여 파일 0개·다음 호출 성공을 확인한다. */
+  private static void assertPartialFileDeleted(Path dir, WriteFailure failure) throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    ThumbnailGenerator gen =
+        new ThumbnailGenerator(4L * 1024 * 1024, Duration.ZERO) {
+          @Override
+          void writePng(BufferedImage thumb, Path dest) throws IOException {
+            if (calls.getAndIncrement() == 0) {
+              Files.write(dest, new byte[] {1, 2, 3});
+              failure.raise();
+            }
+            super.writePng(thumb, dest);
+          }
+        };
+    Path big = writePng(dir, 1200, 1200, BufferedImage.TYPE_INT_RGB);
+
+    assertThat(gen.generate(big, dir).status()).isEqualTo(Status.FAILED);
+    try (Stream<Path> files = Files.list(dir)) {
+      assertThat(files.map(p -> p.getFileName().toString()))
+          .noneMatch(name -> name.startsWith("thumb_"));
+    }
+    assertThat(gen.generate(big, dir).status()).isEqualTo(Status.CREATED);
+  }
+
+  /** 쓰기 도중에 던질 실패(IOException 또는 Error). */
+  private interface WriteFailure {
+    void raise() throws IOException;
   }
 
   /** 파일 내용으로 jpegCoefficientBits 를 구한다. */

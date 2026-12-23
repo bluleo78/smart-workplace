@@ -162,9 +162,10 @@ public class FileUploadService {
    * 때({@code STATUS_ROLLED_BACK})만 지운다 — 커밋 중 연결이 끊긴 것처럼 커밋됐는지 모르는 실패({@code STATUS_UNKNOWN})에 지우면
    * 이미 커밋된 FILE 행이 없는 blob 을 가리키게 되므로, 그때는 고아 blob 을 남기는 쪽을 고른다.
    *
-   * <p>이미 트랜잭션 안에서 불리면(테스트 등) 바깥 트랜잭션이 잠금 범위를 정하므로 미리 쓰지 않고 그 안에서 바로 저장한다. RLS 적용 후 FILE INSERT 는
-   * 트랜잭션-로컬 GUC(app.tenant_id)가 채워진 트랜잭션 안에서 일어나야 하므로 저장은 늘 {@link #writeTx} 또는 바깥 트랜잭션
-   * 안이다(자기-호출은 @Transactional 프록시를 우회하므로 TransactionTemplate 을 쓴다).
+   * <p>이미 트랜잭션 안에서 불리면(테스트 등) 바깥 트랜잭션이 잠금 범위를 정하므로 미리 쓰지 않고 그 안에서 바로 저장한다. 이때 썸네일은 만들지 않고 이미지면 재시도
+   * 표시만 남긴다(WP-3262 — 디코드는 트랜잭션 안에서 돌지 않는다). RLS 적용 후 FILE INSERT 는 트랜잭션-로컬 GUC(app.tenant_id)가 채워진
+   * 트랜잭션 안에서 일어나야 하므로 저장은 늘 {@link #writeTx} 또는 바깥 트랜잭션 안이다(자기-호출은 @Transactional 프록시를 우회하므로
+   * TransactionTemplate 을 쓴다).
    */
   public List<FileUploadResponse> uploadFiles(List<MultipartFile> files, Long userId)
       throws IOException {
@@ -180,21 +181,19 @@ public class FileUploadService {
     long totalBytes = sources.stream().mapToLong(UploadSource::size).sum();
 
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
-      // 미리 쓰지 않았으므로 blob·썸네일 모두 저장 중에 쓰고 deleteOnRollback 을 건다.
-      return saveWithinQuota(sources.stream().map(PreparedUpload::of).toList(), totalBytes, userId);
+      // 미리 쓰지 않았으므로 blob 은 저장 중에 쓰고 deleteOnRollback 을 건다.
+      return saveWithinQuota(sources, totalBytes, userId);
     }
     // 빠른 거절 — 한도를 넘는 요청이 최대 300MB 를 쓰고 다시 지우지 않게, 짧은 트랜잭션에서 한 번 먼저 본다. 판정은 아래 저장
     // 트랜잭션이 잠근 채 다시 한다(그사이 다른 업로드가 들어올 수 있으므로).
     writeTx.executeWithoutResult(status -> quotaGuard.assertWithinQuotaLocked(totalBytes));
-    List<PreparedUpload> prepared = new ArrayList<>();
+    List<UploadSource> prepared = new ArrayList<>();
     // 저장 트랜잭션 콜백에 들어갔는지 — 들어간 뒤의 정리는 deleteOnRollback(롤백 확정 때만)에 맡기고 여기서 지우지 않는다.
     AtomicBoolean txEntered = new AtomicBoolean(false);
     try {
       for (UploadSource source : sources) {
-        prepared.add(PreparedUpload.of(writeStaged(source)));
+        prepared.add(writeStagedWithThumbnail(source));
       }
-      // blob 을 모두 목록에 올린 뒤 썸네일을 만든다 — 도중에 실패해도 써 둔 것이 모두 정리 대상에 있다.
-      prepared.replaceAll(upload -> withThumbnail(upload.source()));
       return writeTx.execute(
           status -> {
             txEntered.set(true);
@@ -219,63 +218,62 @@ public class FileUploadService {
 
   /** 테넌트 저장 한도를 잠근 채 보고(넘으면 409) FILE 행을 넣는다 — 잠금은 호출 트랜잭션이 끝날 때까지 유지된다. */
   private List<FileUploadResponse> saveWithinQuota(
-      List<PreparedUpload> uploads, long totalBytes, Long userId) throws IOException {
+      List<UploadSource> sources, long totalBytes, Long userId) throws IOException {
     quotaGuard.assertWithinQuotaLocked(totalBytes);
     List<FileUploadResponse> results = new ArrayList<>();
-    for (PreparedUpload upload : uploads) {
-      results.add(uploadSingleFile(upload, userId, CORE_UPLOAD_MAX_BYTES, false));
+    for (UploadSource source : sources) {
+      results.add(uploadSingleFile(source, userId, CORE_UPLOAD_MAX_BYTES, false));
     }
     return results;
   }
 
-  /**
-   * 저장할 출처와, 잠금 밖에서 미리 만든 썸네일(WP-3241 리뷰 후속). {@code thumbnailReady} 가 false 면 썸네일을 아직 만들지 않은 것이라
-   * 저장 중에 만든다(드라이브·단건 경로). true 면 {@code thumbnailPath}(없으면 null)를 그대로 FILE 행에 쓴다.
-   */
-  private record PreparedUpload(UploadSource source, boolean thumbnailReady, String thumbnailPath) {
-    /** 썸네일을 저장 중에 만들 출처. */
-    static PreparedUpload of(UploadSource source) {
-      return new PreparedUpload(source, false, null);
-    }
+  /** 썸네일 대상 판정 — IMAGE 범주이고 원본이 {@link #THUMBNAIL_MAX_SOURCE_BYTES} 이하. */
+  private static boolean isThumbnailTarget(String category, long size) {
+    return "IMAGE".equals(category) && size <= THUMBNAIL_MAX_SOURCE_BYTES;
   }
 
-  /** 미리 써 둔 출처의 썸네일을 지금(잠금·트랜잭션 밖에서) 만든다. 이미지가 아니거나 생성에 실패하면 썸네일 없이 준비된 것으로 둔다. */
-  private PreparedUpload withThumbnail(UploadSource staged) {
+  /**
+   * 미리 써 둔 출처의 썸네일을 지금(잠금·트랜잭션 밖에서) 만들어 {@link UploadSource.Staged} 에 싣는다(WP-3262). 대상이 아니면 그대로
+   * 돌려준다(시도 안 함).
+   */
+  private UploadSource withThumbnail(UploadSource staged) {
     String relativePath = ((UploadSource.Staged) staged.writer()).relativePath();
     String category =
         categoryOf(MimeNormalizer.normalize(staged.originalName(), staged.contentType()));
-    return new PreparedUpload(
-        staged, true, generateThumbnail(category, staged.size(), relativePath));
+    if (!isThumbnailTarget(category, staged.size())) {
+      return staged;
+    }
+    return new UploadSource(
+        staged.originalName(),
+        staged.contentType(),
+        staged.size(),
+        new UploadSource.Staged(relativePath, makeThumbnail(relativePath)));
+  }
+
+  /** 원본 옆에 썸네일을 만든다. 생성기는 절대경로를 돌려주므로 상대경로로 바꾸고, 다시 하면 될 실패는 재시도로 표시한다. */
+  private StagedThumbnail makeThumbnail(String relativePath) {
+    Path source = fileStore.resolve(relativePath);
+    ThumbnailResult result = thumbnailGenerator.generate(source, source.getParent());
+    String path =
+        result.status() == ThumbnailResult.Status.CREATED
+            ? fileStore.toRelative(Path.of(result.path()))
+            : null;
+    return new StagedThumbnail(path, result.retryable());
   }
 
   /**
    * 미리 써 둔 blob·썸네일의 상대경로 — 실패 정리 대상이다. 트랜잭션 전 실패면 바로 지우고(FILE 행이 있을 수 없다), 들어간 뒤면 롤백이 확정될 때만
    * 지운다({@link FileStore#deleteOnRollback}).
    */
-  private static List<String> writtenPaths(PreparedUpload upload) {
+  private static List<String> writtenPaths(UploadSource source) {
     List<String> paths = new ArrayList<>(2);
-    if (upload.source().writer() instanceof UploadSource.Staged staged) {
+    if (source.writer() instanceof UploadSource.Staged staged) {
       paths.add(staged.relativePath());
-    }
-    if (upload.thumbnailPath() != null) {
-      paths.add(upload.thumbnailPath());
+      if (staged.thumbnail() != null && staged.thumbnail().path() != null) {
+        paths.add(staged.thumbnail().path());
+      }
     }
     return paths;
-  }
-
-  /**
-   * IMAGE 범주이고 원본이 {@link #THUMBNAIL_MAX_SOURCE_BYTES} 이하면 원본 옆에 썸네일을 만들고 그 상대경로를, 아니거나 실패하면 null 을
-   * 돌려준다. 생성기는 절대경로를 돌려주므로 상대경로로 바꾼다.
-   */
-  private String generateThumbnail(String category, long size, String relativePath) {
-    if (!"IMAGE".equals(category) || size > THUMBNAIL_MAX_SOURCE_BYTES) {
-      return null;
-    }
-    Path absDir = fileStore.resolve(relativePath).getParent();
-    return thumbnailGenerator
-        .generate(fileStore.resolve(relativePath), absDir)
-        .map(abs -> fileStore.toRelative(Path.of(abs)))
-        .orElse(null);
   }
 
   /**
@@ -284,7 +282,7 @@ public class FileUploadService {
    */
   @Transactional
   public FileUploadResponse upload(UploadSource source, Long userId) throws IOException {
-    return uploadSingleFile(PreparedUpload.of(source), userId, Long.MAX_VALUE, false);
+    return uploadSingleFile(source, userId, Long.MAX_VALUE, false);
   }
 
   /**
@@ -295,7 +293,7 @@ public class FileUploadService {
   @Transactional
   public FileUploadResponse uploadForDrive(UploadSource source, Long userId, long perFileMaxBytes)
       throws IOException {
-    return uploadSingleFile(PreparedUpload.of(source), userId, perFileMaxBytes, true);
+    return uploadSingleFile(source, userId, perFileMaxBytes, true);
   }
 
   /**
@@ -303,12 +301,12 @@ public class FileUploadService {
    * 출처({@link UploadSource.Staged})를 돌려준다. 이 출처로 {@link #upload} 를 부르면 FILE 행만 넣는다. 1GB 동영상을 NFS 로
    * 복사하는 동안 잠금·커넥션을 쥐면 같은 테넌트의 모든 드라이브 업로드가 줄 서고 커넥션 풀이 마르기 때문이다.
    *
-   * <p>범주 크기 상한을 쓰기 전에 본다(넘으면 아무것도 쓰지 않는다). 트랜잭션을 열지 않는다 — 경로 조립에 테넌트 컨텍스트만 필요하다. 이후 저장이 실패하면 호출부가
-   * {@link #discardStaged} 로 지운다.
+   * <p>범주 크기 상한을 쓰기 전에 본다(넘으면 아무것도 쓰지 않는다). 트랜잭션을 열지 않는다 — 경로 조립에 테넌트 컨텍스트만 필요하다. 썸네일 대상이면 썸네일도 여기서
+   * 만들어 출처에 싣는다(WP-3262). 이후 저장이 실패하면 호출부가 {@link #discardStaged} 로 지운다.
    */
   public UploadSource stage(UploadSource source) {
     requireWithinSizeLimit(source, Long.MAX_VALUE);
-    return writeStaged(source);
+    return writeStagedWithThumbnail(source);
   }
 
   /**
@@ -318,7 +316,18 @@ public class FileUploadService {
    */
   public UploadSource stageForDrive(UploadSource source, long perFileMaxBytes) {
     requireWithinPerFileLimit(source, perFileMaxBytes);
-    return writeStaged(source);
+    return writeStagedWithThumbnail(source);
+  }
+
+  /** blob 을 쓴 뒤 썸네일까지 만든다. 만들다 예외가 새면 호출부는 출처를 받지 못하므로 여기서 blob 을 지운다. */
+  private UploadSource writeStagedWithThumbnail(UploadSource source) {
+    UploadSource staged = writeStaged(source);
+    try {
+      return withThumbnail(staged);
+    } catch (RuntimeException | Error e) {
+      discardStaged(staged);
+      throw e;
+    }
   }
 
   /** 검사를 마친 출처의 바이트를 저장소에 써 두고 Staged 출처로 바꾼다. */
@@ -336,14 +345,12 @@ public class FileUploadService {
         source.originalName(),
         source.contentType(),
         source.size(),
-        new UploadSource.Staged(relativePath));
+        new UploadSource.Staged(relativePath, null));
   }
 
-  /** {@link #stage} 로 써 둔 blob 을 지운다(저장 실패 보상). 미리 쓴 출처가 아니면 아무것도 하지 않는다. 삭제 실패는 경고만 남긴다. */
+  /** {@link #stage} 로 써 둔 blob·썸네일을 지운다(저장 실패 보상). 미리 쓴 출처가 아니면 아무것도 하지 않는다. 삭제 실패는 경고만 남긴다. */
   public void discardStaged(UploadSource source) {
-    if (source.writer() instanceof UploadSource.Staged staged) {
-      fileStore.deleteQuietly(staged.relativePath());
-    }
+    writtenPaths(source).forEach(fileStore::deleteQuietly);
   }
 
   /**
@@ -411,10 +418,11 @@ public class FileUploadService {
   /**
    * 단건 저장 핵심. {@code maxBytesCap} 은 범주 상한 위에 거는 엔드포인트 상한(코어 임시 업로드 100MB). 드라이브 경로는 범주 상한 없이 파일당
    * 상한(WP-2600). 미리 써 둔 출처({@link UploadSource.Staged})면 그 경로를 그대로 FILE 행에 묶는다.
+   *
+   * <p>트랜잭션 안에서 돌므로 썸네일을 만들지 않는다(WP-3262). 미리 만든 결과가 있으면 묶고, 없거나 일시적 실패였으면 재시도 표시를 남긴다.
    */
   private FileUploadResponse uploadSingleFile(
-      PreparedUpload upload, Long userId, long maxBytesCap, boolean perFile) throws IOException {
-    UploadSource file = upload.source();
+      UploadSource file, Long userId, long maxBytesCap, boolean perFile) throws IOException {
     // #735: mime 정규화를 MimeNormalizer 단일 지점으로 통일한다(추출 판정·프리뷰가 같은 값을 보게 함).
     String mimeType = MimeNormalizer.normalize(file.originalName(), file.contentType());
     // 드라이브 경로(perFile, WP-2600)는 범주 상한 없이 파일당 상한만, 그 밖은 범주 상한과 엔드포인트 상한 중 작은 값.
@@ -448,17 +456,18 @@ public class FileUploadService {
     // stored_name = 경로의 마지막 세그먼트(uuid.ext) — DB 인바리언트 유지.
     String storedName = relativePath.substring(relativePath.lastIndexOf('/') + 1);
 
-    // IMAGE 카테고리는 썸네일 생성(실패해도 원본 업로드는 유지). 그 외는 null.
-    // 코어 업로드는 잠금 밖에서 미리 만들어 왔으므로(WP-3241 리뷰 후속) 그 값을 쓰고, 아니면 여기서 만든다.
-    String thumbnailPath;
-    if (upload.thumbnailReady()) {
-      thumbnailPath = upload.thumbnailPath();
-    } else {
-      thumbnailPath = generateThumbnail(category, file.size(), relativePath);
-      if (thumbnailPath != null) {
-        // 저장 트랜잭션이 롤백되면 썸네일도 고아로 남지 않게 지운다(원본 blob 과 같은 이유).
-        fileStore.deleteOnRollback(thumbnailPath);
-      }
+    // 썸네일은 최종 범주로 판정한다 — 새 버전은 잠근 행의 이름을 써서 미리 만들 때와 범주가 달라질 수 있다.
+    StagedThumbnail thumbnail =
+        file.writer() instanceof UploadSource.Staged staged ? staged.thumbnail() : null;
+    String thumbnailPath = null;
+    boolean retryThumbnail = false;
+    if (isThumbnailTarget(category, file.size())) {
+      // 미리 만들지 않았으면(트랜잭션 안 저장·이름이 바뀌어 이미지가 됨) 스케줄러가 만든다.
+      thumbnailPath = thumbnail == null ? null : thumbnail.path();
+      retryThumbnail = thumbnail == null || thumbnail.retry();
+    } else if (thumbnail != null && thumbnail.path() != null) {
+      // 이미지가 아니게 됐으면 묶지 않고 지운다. 저장이 롤백돼 discardStaged 가 또 지워도 무해하다.
+      fileStore.deleteQuietly(thumbnail.path());
     }
 
     Instant now = Instant.now();
@@ -476,6 +485,9 @@ public class FileUploadService {
             .set(FILE.CREATED_AT, OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
             .set(FILE.EXPIRES_AT, OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC))
             .set(FILE.THUMBNAIL_PATH, thumbnailPath) // 상대경로(or null)
+            .set(
+                FILE.THUMBNAIL_RETRY_AT,
+                retryThumbnail ? OffsetDateTime.ofInstant(now, ZoneOffset.UTC) : null)
             .returning(FILE.ID)
             .fetchOne()
             .getId();

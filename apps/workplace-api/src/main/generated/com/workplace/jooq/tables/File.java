@@ -139,6 +139,18 @@ public class File extends TableImpl<FileRecord> {
      */
     public final TableField<FileRecord, Long> TENANT_ID = createField(DSL.name("tenant_id"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("(NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::bigint"), SQLDataType.BIGINT)), this, "");
 
+    /**
+     * The column <code>public.file.thumbnail_retry_at</code>. 썸네일을 다시 만들
+     * 시각(WP-3262). NULL 이면 다시 만들지 않는다
+     */
+    public final TableField<FileRecord, OffsetDateTime> THUMBNAIL_RETRY_AT = createField(DSL.name("thumbnail_retry_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "썸네일을 다시 만들 시각(WP-3262). NULL 이면 다시 만들지 않는다");
+
+    /**
+     * The column <code>public.file.thumbnail_attempts</code>. 썸네일 재생성을 시도한
+     * 횟수(WP-3262)
+     */
+    public final TableField<FileRecord, Integer> THUMBNAIL_ATTEMPTS = createField(DSL.name("thumbnail_attempts"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.INTEGER)), this, "썸네일 재생성을 시도한 횟수(WP-3262)");
+
     private File(Name alias, Table<FileRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -208,7 +220,7 @@ public class File extends TableImpl<FileRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_FILE_EXPIRES_AT, Indexes.IDX_FILE_TENANT, Indexes.IDX_FILE_UPLOADED_BY);
+        return Arrays.asList(Indexes.IDX_FILE_EXPIRES_AT, Indexes.IDX_FILE_TENANT, Indexes.IDX_FILE_THUMBNAIL_RETRY, Indexes.IDX_FILE_UPLOADED_BY);
     }
 
     @Override

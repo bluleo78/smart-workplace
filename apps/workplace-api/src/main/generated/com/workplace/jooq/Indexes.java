@@ -434,6 +434,7 @@ public class Indexes {
     public static final Index IDX_FILE_EXPIRES_AT = Indexes0.IDX_FILE_EXPIRES_AT;
     public static final Index IDX_FILE_PREVIEW_TENANT = Indexes0.IDX_FILE_PREVIEW_TENANT;
     public static final Index IDX_FILE_TENANT = Indexes0.IDX_FILE_TENANT;
+    public static final Index IDX_FILE_THUMBNAIL_RETRY = Indexes0.IDX_FILE_THUMBNAIL_RETRY;
     public static final Index IDX_FILE_UPLOADED_BY = Indexes0.IDX_FILE_UPLOADED_BY;
     public static final Index IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES = Indexes0.IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES;
     public static final Index IDX_HOME_ACTION_PROPOSAL_SESSION = Indexes0.IDX_HOME_ACTION_PROPOSAL_SESSION;
@@ -729,7 +730,7 @@ public class Indexes {
     public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Indexes0.UQ_ISSUE_TEMPLATE_DEFAULT;
     public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Indexes0.UQ_MAIL_DRAFT_ATTACHMENT_FILE;
     public static final Index UQ_NODE_RUN_OPEN = Indexes0.UQ_NODE_RUN_OPEN;
-    public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Indexes0.UQ_OAUTH_CONNECTION_ACTIVE;
+    public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Indexes1.UQ_OAUTH_CONNECTION_ACTIVE;
     public static final Index UQ_PERSONAL_REPORT_AUTO = Indexes1.UQ_PERSONAL_REPORT_AUTO;
     public static final Index UQ_PERSONAL_REPORT_PENDING = Indexes1.UQ_PERSONAL_REPORT_PENDING;
     public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Indexes1.UQ_PROJECT_DEFAULT_PERSONAL;
@@ -951,6 +952,7 @@ public class Indexes {
         public static final Index IDX_FILE_EXPIRES_AT = Internal.createIndex(DSL.name("idx_file_expires_at"), File.FILE, new OrderField[] { File.FILE.EXPIRES_AT }, false);
         public static final Index IDX_FILE_PREVIEW_TENANT = Internal.createIndex(DSL.name("idx_file_preview_tenant"), FilePreview.FILE_PREVIEW, new OrderField[] { FilePreview.FILE_PREVIEW.TENANT_ID }, false);
         public static final Index IDX_FILE_TENANT = Internal.createIndex(DSL.name("idx_file_tenant"), File.FILE, new OrderField[] { File.FILE.TENANT_ID }, false);
+        public static final Index IDX_FILE_THUMBNAIL_RETRY = Internal.createIndex(DSL.name("idx_file_thumbnail_retry"), File.FILE, new OrderField[] { File.FILE.TENANT_ID, File.FILE.THUMBNAIL_RETRY_AT }, false);
         public static final Index IDX_FILE_UPLOADED_BY = Internal.createIndex(DSL.name("idx_file_uploaded_by"), File.FILE, new OrderField[] { File.FILE.UPLOADED_BY }, false);
         public static final Index IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES = Internal.createIndex(DSL.name("idx_genia_login_session_tenant_expires"), GeniaLoginSession.GENIA_LOGIN_SESSION, new OrderField[] { GeniaLoginSession.GENIA_LOGIN_SESSION.TENANT_ID, GeniaLoginSession.GENIA_LOGIN_SESSION.EXPIRES_AT }, false);
         public static final Index IDX_HOME_ACTION_PROPOSAL_SESSION = Internal.createIndex(DSL.name("idx_home_action_proposal_session"), HomeActionProposal.HOME_ACTION_PROPOSAL, new OrderField[] { HomeActionProposal.HOME_ACTION_PROPOSAL.SESSION_ID, HomeActionProposal.HOME_ACTION_PROPOSAL.STATUS }, false);
@@ -1246,10 +1248,10 @@ public class Indexes {
         public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Internal.createIndex(DSL.name("uq_issue_template_default"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TYPE_ID }, true);
         public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Internal.createIndex(DSL.name("uq_mail_draft_attachment_file"), MailDraftAttachment.MAIL_DRAFT_ATTACHMENT, new OrderField[] { MailDraftAttachment.MAIL_DRAFT_ATTACHMENT.FILE_ID }, true);
         public static final Index UQ_NODE_RUN_OPEN = Internal.createIndex(DSL.name("uq_node_run_open"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.RUN_ID }, true);
-        public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);
     }
 
     private static class Indexes1 {
+        public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);
         public static final Index UQ_PERSONAL_REPORT_AUTO = Internal.createIndex(DSL.name("uq_personal_report_auto"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START }, true);
         public static final Index UQ_PERSONAL_REPORT_PENDING = Internal.createIndex(DSL.name("uq_personal_report_pending"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START, PersonalReport.PERSONAL_REPORT.PERIOD_END }, true);
         public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Internal.createIndex(DSL.name("uq_project_default_personal"), Project.PROJECT, new OrderField[] { Project.PROJECT.OWNER_ID }, true);

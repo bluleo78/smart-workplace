@@ -17,6 +17,7 @@ import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.file.service.FileUploadService;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.UploadSource;
 import com.workplace.fileai.repository.WorkerJobRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
@@ -40,6 +41,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired DriveSpaceService spaceService;
   @Autowired DriveFileService fileService;
+  @Autowired FileUploadService fileUploadService;
   @Autowired DriveFolderService folderService;
   @Autowired DriveQuotaService quotaService;
   @Autowired DriveFileVersionRepository versionsRepo;
@@ -88,12 +90,17 @@ class DriveFileServiceTest extends IntegrationTestBase {
     return new MockMultipartFile("file", "pic.png", "image/png", out.toByteArray());
   }
 
+  /** 썸네일까지 만든 이미지 출처 — 이 클래스는 트랜잭션 안이라, 운영처럼 먼저 써 두는 경로를 거쳐야 썸네일이 생긴다(WP-3262). */
+  private UploadSource stagedPng() throws Exception {
+    return fileUploadService.stageForDrive(UploadSource.of(png()), 1024L * 1024 * 1024);
+  }
+
   /** 이미지 업로드 후 thumbnail() 이 콘텐츠를 반환. */
   @Test
   void thumbnail_returnsContent_forImage() throws Exception {
     long u = seedUser();
     DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
-    DriveFileResponse f = fileService.upload(u, sp.id(), null, png());
+    DriveFileResponse f = fileService.upload(u, sp.id(), null, stagedPng());
 
     Optional<FileContentResult> thumb = fileService.thumbnail(u, f.id());
 
@@ -145,7 +152,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
     long viewer = seedUser();
     DriveSpaceResponse sp = spaceService.createTeamSpace(owner, "팀");
     spaceService.addMember(owner, sp.id(), viewer, "VIEWER");
-    DriveFileResponse f = fileService.upload(owner, sp.id(), null, png());
+    DriveFileResponse f = fileService.upload(owner, sp.id(), null, stagedPng());
 
     assertThat(fileService.thumbnail(viewer, f.id())).isPresent();
     assertThat(fileService.listVersions(viewer, f.id())).hasSize(1);
