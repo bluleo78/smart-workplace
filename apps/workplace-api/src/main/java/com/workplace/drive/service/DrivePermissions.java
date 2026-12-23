@@ -113,6 +113,17 @@ public class DrivePermissions {
   }
 
   /**
+   * 공간에 새 행을 넣는 쓰기의 공간 행 선잠금(WP-3337) — 역할 확인 뒤, 폴더·파일 행을 잠그기 전에 부른다. 영구 삭제가 먼저였으면 그 끝을 기다린 뒤 404.
+   *
+   * @throws DriveSpaceNotFoundException 공간이 지워짐
+   */
+  public void lockSpaceForInsert(long spaceId) {
+    if (!spaces.lockForReference(spaceId)) {
+      throw new DriveSpaceNotFoundException(spaceId);
+    }
+  }
+
+  /**
    * TEAM 공간이 아니면 거부(409) — PERSONAL("내 드라이브")/CHANNEL(채널 소유) 보호. rename·delete·사람 멤버 변경·부서 멤버
    * 변경(WP-1056)이 공유하는 단일 타입 가드. 개인 공간 멤버를 바꾸면 남에게 넘기거나 소유자가 빠져 영구히 열리지 않고, 채널 공간 멤버는 채널 멤버십을
    * 따른다(WP-495).

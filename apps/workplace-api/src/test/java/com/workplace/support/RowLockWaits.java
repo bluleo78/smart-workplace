@@ -35,7 +35,12 @@ public final class RowLockWaits {
    * pg_locks 를 본다.
    */
   public static void awaitLockWaiter(Future<?> waiter) throws Exception {
-    awaitNotGranted(null, waiter);
+    awaitLockWaiters(1, waiter);
+  }
+
+  /** {@link #awaitLockWaiter(Future)} 와 같되, 기다리는 세션이 count 개가 될 때까지 — 마지막에 줄을 선 요청이 waiter 다. */
+  public static void awaitLockWaiters(int count, Future<?> waiter) throws Exception {
+    awaitNotGranted(null, count, waiter);
   }
 
   /**
@@ -53,7 +58,7 @@ public final class RowLockWaits {
       if (waiter.isDone()) throw finishedBeforeLock(waiter);
       throw new AssertionError("요청이 DB 세션을 열지 못했다");
     }
-    awaitNotGranted(backendPid, waiter);
+    awaitNotGranted(backendPid, 1, waiter);
   }
 
   /** 풀 밖의 컨테이너 소유자 롤 커넥션 — 테스트 풀(최대 2)을 두 요청에 남겨 두려고 막는 tx·pg_locks 관측에 쓴다. 호출자가 닫는다. */
@@ -62,18 +67,19 @@ public final class RowLockWaits {
     return DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword());
   }
 
-  /** backendPid 가 null 이면 DB 전체, 아니면 그 세션의 「잠금 못 얻음」이 생길 때까지 기다린다(최대 10초). */
-  private static void awaitNotGranted(Integer backendPid, Future<?> waiter) throws Exception {
+  /** backendPid 가 null 이면 DB 전체, 아니면 그 세션에서 「잠금 못 얻음」 세션이 count 개가 될 때까지 기다린다(최대 10초). */
+  private static void awaitNotGranted(Integer backendPid, int count, Future<?> waiter)
+      throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
     String sql =
-        "select count(*) from pg_locks where not granted"
+        "select count(distinct pid) from pg_locks where not granted"
             + (backendPid == null ? "" : " and pid = ?");
     try (Connection c = ownerConnection();
         PreparedStatement ps = c.prepareStatement(sql)) {
       if (backendPid != null) ps.setInt(1, backendPid);
       while (System.nanoTime() < deadline) {
         try (ResultSet rs = ps.executeQuery()) {
-          if (rs.next() && rs.getLong(1) > 0) return;
+          if (rs.next() && rs.getLong(1) >= count) return;
         }
         // 잠금에 닿기 전에 끝났으면 기다릴 이유가 없다 — 결과(예외)를 그대로 보인다.
         if (waiter.isDone()) throw finishedBeforeLock(waiter);

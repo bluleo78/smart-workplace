@@ -16,6 +16,7 @@ import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveQuotaRepository;
+import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
@@ -66,6 +67,8 @@ public class DriveFileService {
   private final DriveBlobCopier blobCopier;
   private final DrivePermissions perms;
   private final DriveFolderRepository folders;
+  // WP-3337: 폴더를 먼저 잠근 업로드가 공간 행을 기다리지 않고 잡을 때만 직접 쓴다.
+  private final DriveSpaceRepository spaces;
   private final org.jooq.DSLContext dsl;
 
   /** 업로드 시 쿼터 강제 — 테넌트 단위 직렬화 잠금 + 사용량 검사(#81). */
@@ -113,6 +116,26 @@ public class DriveFileService {
       Set.of(
           "md", "txt", "csv", "tsv", "json", "yaml", "yml", "xml", "js", "ts", "py", "java", "sh",
           "sql", "css", "log");
+
+  /**
+   * 폴더로 공간을 알아내는 업로드(나눠 올리기 완료·업로드 링크)의 선잠금 — 폴더를 공유 잠금해 지금 공간을 읽고(WP-3316), 그 공간 행의 참조 잠금을 잡는다.
+   * 호출부의 트랜잭션 안에서 부른다.
+   *
+   * <p>공간 행을 기다리지 않는다(WP-3337) — 영구 삭제는 공간 행을 쥔 채 연쇄 삭제로 폴더 행을 기다리므로, 폴더를 쥔 채 공간을 기다리면 교착한다. 지워지는
+   * 중인 공간의 폴더는 곧 사라지니 없는 폴더로 끝낸다.
+   *
+   * @throws DriveFolderNotFoundException 폴더가 없거나 휴지통이거나, 공간이 지워지는 중
+   */
+  long lockUploadFolderSpace(long folderId) {
+    long spaceId =
+        folders
+            .lockLiveSpaceId(folderId)
+            .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    if (!spaces.tryLockForReference(spaceId)) {
+      throw new DriveFolderNotFoundException(folderId);
+    }
+    return spaceId;
+  }
 
   /** 멀티파트 업로드(웹 드라이브). 의미는 {@link #upload(long, long, Long, UploadSource)} 와 같다. */
   @Transactional
@@ -510,6 +533,7 @@ public class DriveFileService {
       boolean createOnly)
       throws IOException {
     perms.requireRole(spaceId, callerId, "EDITOR");
+    perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
     // 폴더가 이 공간 소속인지(WP-369 이전에는 검사하지 않아 다른 공간 폴더 id 로 올릴 수 있었다).
     validateTargetSameSpace(spaceId, folderId, true);
     return store(callerId, spaceId, folderId, source, null, text, createOnly);
@@ -1034,6 +1058,7 @@ public class DriveFileService {
       long callerId, long driveFileId, Long targetFolderId, Long expectedSpaceId)
       throws IOException {
     DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId, expectedSpaceId);
+    perms.lockSpaceForInsert(row.spaceId()); // 폴더·파일 행보다 먼저
     validateTargetSameSpace(row.spaceId(), targetFolderId);
     // 쿼터 강제: 복사도 새 바이트를 소비하므로 upload 와 동일하게 advisory lock + 검사(#81).
     Long tenantId = TenantContext.get();
