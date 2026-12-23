@@ -7,7 +7,9 @@ import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.exception.DriveSpaceTypeNotEditableException;
 import com.workplace.drive.repository.DriveSpaceMemberRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
+import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -93,6 +95,14 @@ public class DrivePermissions {
     } catch (DriveSpaceNotFoundException e) {
       throw hiddenAs.get();
     }
+  }
+
+  /**
+   * 주어진 공간 중 사용자가 볼 수 있는(어떤 역할이든 가진) 공간 — 보관 공간 포함, 판정은 {@link #requireRoleEvenIfArchived} 의 VIEWER
+   * 와 같다. 여러 링크를 예외 없이 한 번에 가를 때 쓴다(WP-3317).
+   */
+  public Set<Long> viewableSpaceIds(long userId, Collection<Long> spaceIds) {
+    return members.findMemberSpaceIds(spaceIds, userId);
   }
 
   /**

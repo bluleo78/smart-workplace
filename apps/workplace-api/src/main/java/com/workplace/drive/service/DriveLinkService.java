@@ -16,6 +16,7 @@ import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRefRepository;
+import com.workplace.drive.repository.DriveFileRefRepository.LinkedFile;
 import com.workplace.drive.repository.DriveFileRefRepository.RefRow;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFileRepository.LinkMeta;
@@ -27,8 +28,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -107,7 +110,10 @@ public class DriveLinkService {
             .lockShareRow(driveFileId)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
     perms.requireFileViewer(row.spaceId(), callerId, driveFileId);
-    refRepo.insertIgnore(driveFileId, sourceType, sourceId, callerId);
+    if (!refRepo.insertIgnore(driveFileId, sourceType, sourceId, callerId)) {
+      // 이미 있는 연결 — 건 뒤에 파일이 옮겨진 것이면 지금 공간에서 다시 건 것으로 바꿔 잠금을 푼다(WP-3317).
+      refRepo.relinkIfMoved(driveFileId, sourceType, sourceId, row.spaceId(), callerId);
+    }
   }
 
   /** 링크 제거: 생성자 본인이거나 컨텍스트 관리권(callerCanManageContext)일 때만. */
@@ -121,11 +127,34 @@ public class DriveLinkService {
     if (creator.isEmpty()) {
       return; // 이미 없음 — 멱등
     }
-    boolean isCreator = creator.get() == callerId;
-    if (!isCreator && !callerCanManageContext) {
+    ensureRemovable(callerId, creator.get(), callerCanManageContext);
+    refRepo.delete(driveFileId, sourceType, sourceId);
+  }
+
+  /**
+   * 연결 id 로 링크 제거 — 잠긴 링크는 파일 id 를 알 수 없다(WP-3317). 이 소스의 연결이 아니면 아무것도 하지 않는다. 권한은 {@link
+   * #removeLink} 와 같다.
+   */
+  public void removeLinkById(
+      long callerId,
+      long linkId,
+      String sourceType,
+      long sourceId,
+      boolean callerCanManageContext) {
+    var ref = refRepo.findById(linkId, sourceType, sourceId);
+    if (ref.isEmpty()) {
+      return; // 이미 없음 — 멱등
+    }
+    ensureRemovable(callerId, ref.get().createdBy(), callerCanManageContext);
+    refRepo.delete(ref.get().driveFileId(), sourceType, sourceId);
+  }
+
+  /** 링크를 지울 수 있는 사람(만든 사람 또는 컨텍스트 관리자)이 아니면 403. */
+  private static void ensureRemovable(
+      long callerId, long creatorId, boolean callerCanManageContext) {
+    if (creatorId != callerId && !callerCanManageContext) {
       throw new DriveForbiddenException("링크를 제거할 권한이 없습니다");
     }
-    refRepo.delete(driveFileId, sourceType, sourceId);
   }
 
   /**
@@ -137,46 +166,84 @@ public class DriveLinkService {
     return refRepo.existsForSource(sourceType, sourceId);
   }
 
-  /** 소스(이슈/메시지)에 걸린 링크 목록 + 가용성(ACTIVE|TRASHED). */
+  /** 소스(이슈/메시지)에 걸린 링크 목록 + 가용성(ACTIVE|TRASHED). 호출자가 볼 수 없게 옮겨진 링크는 잠긴 모양이다. */
   @Transactional(readOnly = true)
-  public List<DriveLinkResponse> listLinks(String sourceType, long sourceId) {
-    return toResponses(refRepo.findBySource(sourceType, sourceId));
+  public List<DriveLinkResponse> listLinks(long callerId, String sourceType, long sourceId) {
+    var links = refRepo.findBySource(sourceType, sourceId);
+    return toResponses(links, viewableMovedSpaces(callerId, links));
   }
 
   /**
-   * 여러 소스에 연결된 드라이브 링크를 배치 조회(N+1 방지). sourceId → DriveLinkResponse 목록 맵 반환. ref 와 drive_file 메타를
-   * 각각 한 번에 읽는다.
+   * 여러 소스에 연결된 드라이브 링크를 배치 조회(N+1 방지). sourceId → DriveLinkResponse 목록 맵 반환. 연결과 파일 메타는 한 쿼리로, 옮겨진
+   * 링크의 공간 역할도 한 번에 읽는다.
    */
   @Transactional(readOnly = true)
   public Map<Long, List<DriveLinkResponse>> listLinksBatch(
-      String sourceType, List<Long> sourceIds) {
+      long callerId, String sourceType, List<Long> sourceIds) {
     if (sourceIds.isEmpty()) return Map.of();
-    var refsBySource = refRepo.findBySourceIds(sourceType, sourceIds);
-    var metas =
-        fileRepo.findLinkMetas(
-            refsBySource.values().stream()
-                .flatMap(List::stream)
-                .map(RefRow::driveFileId)
-                .collect(Collectors.toSet()));
+    var linksBySource = refRepo.findBySourceIds(sourceType, sourceIds);
+    var all = linksBySource.values().stream().flatMap(List::stream).toList();
+    var viewable = viewableMovedSpaces(callerId, all);
     Map<Long, List<DriveLinkResponse>> result = new HashMap<>();
-    refsBySource.forEach((sid, refs) -> result.put(sid, toResponses(refs, metas)));
+    linksBySource.forEach((sid, links) -> result.put(sid, toResponses(links, viewable)));
     return result;
   }
 
-  /** ref 목록을 응답으로 바꾼다 — 메타는 한 번에 읽는다. */
-  private List<DriveLinkResponse> toResponses(List<RefRow> refs) {
-    return toResponses(
-        refs, fileRepo.findLinkMetas(refs.stream().map(RefRow::driveFileId).toList()));
+  /**
+   * 실시간 방송에 싣는 링크 목록 — 받는 사람이 여럿이라 호출자 권한으로 가를 수 없어, 옮겨진 링크는 모두 잠근다(WP-3317). 받는 쪽은 목록을 다시 읽으면 자기
+   * 권한대로 본다.
+   */
+  @Transactional(readOnly = true)
+  public List<DriveLinkResponse> listLinksForBroadcast(String sourceType, long sourceId) {
+    return toResponses(refRepo.findBySource(sourceType, sourceId), Set.of());
   }
 
-  /** ref 순서를 유지해 응답으로 바꾼다. 메타가 없는 ref(drive_file 삭제됨, CASCADE 전 레이스)는 방어적으로 건너뛴다. */
-  private static List<DriveLinkResponse> toResponses(List<RefRow> refs, Map<Long, LinkMeta> metas) {
+  /**
+   * 방송에 실을 링크 — 저장 응답(current)은 작성자 권한으로 채운 것이라 {@link #listLinksForBroadcast} 모양으로 바꾼다. 링크가 없으면
+   * 조회하지 않는다.
+   */
+  @Transactional(readOnly = true)
+  public List<DriveLinkResponse> maskForBroadcast(
+      String sourceType, long sourceId, List<DriveLinkResponse> current) {
+    if (current == null || current.isEmpty()) return current;
+    return listLinksForBroadcast(sourceType, sourceId);
+  }
+
+  /** 잠긴 링크인가 — 옮겨졌고 지금 공간이 viewable 에 없다. 목록과 열기가 같은 판정을 쓴다. */
+  private static boolean isLocked(LinkedFile link, Set<Long> viewable) {
+    return movedSinceLinked(link) && !viewable.contains(link.meta().spaceId());
+  }
+
+  /** 건 뒤에 파일이 다른 공간으로 옮겨졌는가 — 원래 공간으로 돌아오면 다시 거짓이다. */
+  private static boolean movedSinceLinked(LinkedFile link) {
+    Long linked = link.ref().linkedSpaceId();
+    return linked != null && linked != link.meta().spaceId();
+  }
+
+  /** 옮겨진 링크들의 지금 공간 중 호출자가 볼 수 있는 것 — 옮겨진 링크가 없으면 조회하지 않는다. */
+  private Set<Long> viewableMovedSpaces(long callerId, List<LinkedFile> links) {
+    Set<Long> spaceIds = new HashSet<>();
+    for (var link : links) {
+      if (movedSinceLinked(link)) spaceIds.add(link.meta().spaceId());
+    }
+    return spaceIds.isEmpty() ? Set.of() : perms.viewableSpaceIds(callerId, spaceIds);
+  }
+
+  /** 링크 순서를 유지해 응답으로 바꾼다. 옮겨졌고 지금 공간이 viewable 에 없으면 잠근다 — 휴지통 여부보다 먼저 판정해 이름이 새지 않게 한다. */
+  private static List<DriveLinkResponse> toResponses(List<LinkedFile> links, Set<Long> viewable) {
     List<DriveLinkResponse> out = new ArrayList<>();
-    for (var ref : refs) {
-      var m = metas.get(ref.driveFileId());
-      if (m == null) continue;
+    for (var link : links) {
+      RefRow ref = link.ref();
+      var m = link.meta();
+      var createdAt = ref.createdAt().toInstant();
+      if (isLocked(link, viewable)) {
+        out.add(DriveLinkResponse.locked(ref.id(), ref.createdBy(), createdAt));
+        continue;
+      }
       out.add(
           new DriveLinkResponse(
+              ref.id(),
+              false,
               m.driveFileId(),
               m.fileId(),
               m.name(),
@@ -187,44 +254,44 @@ public class DriveLinkService {
               m.spaceName(),
               m.trashed() ? "TRASHED" : "ACTIVE",
               ref.createdBy(),
-              ref.createdAt().toInstant()));
+              createdAt));
     }
     return out;
   }
 
   /**
    * 링크된 파일 바이트. ref 존재(=이 소스에 실제 링크됨)를 검증해 임의 파일 접근 차단. 휴지통 파일은 링크가 남아 있어도 내려주지 않는다 — 드라이브 화면·공유
-   * 링크와 같은 404(WP-685). 복원하면 다시 내려받을 수 있다.
+   * 링크와 같은 404(WP-685). 복원하면 다시 내려받을 수 있다. 호출자에게 잠긴 링크도 같은 404 다(WP-3317).
    */
   @Transactional(readOnly = true)
   public FileUploadService.FileContentResult getLinkContent(
-      String sourceType, long sourceId, long driveFileId) throws java.io.IOException {
-    if (!refRepo.linkExists(driveFileId, sourceType, sourceId)) {
-      throw new DriveFileNotFoundException(driveFileId);
-    }
-    var meta =
-        fileRepo
-            .findLinkMeta(driveFileId)
-            .filter(m -> !m.trashed())
-            .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+      long callerId, String sourceType, long sourceId, long driveFileId)
+      throws java.io.IOException {
+    var meta = openableLink(callerId, sourceType, sourceId, driveFileId);
     // 이름을 바꾼 파일도 바뀐 이름으로 내려받게 드라이브 이름을 쓴다(WP-335).
     return fileUpload.getFileContentTrusted(meta.fileId()).withName(meta.name());
   }
 
   /**
    * 링크된 파일의 현재 core file id(WP-1262 보안 점검 키). {@link #getLinkContent} 와 같은 가드 — 이 소스에 링크되지 않았거나 휴지통
-   * 파일이면 404. 바이트를 읽지 않는다.
+   * 파일이거나 잠겼으면 404. 바이트를 읽지 않는다.
    */
   @Transactional(readOnly = true)
-  public long resolveLinkFileId(String sourceType, long sourceId, long driveFileId) {
-    if (!refRepo.linkExists(driveFileId, sourceType, sourceId)) {
+  public long resolveLinkFileId(long callerId, String sourceType, long sourceId, long driveFileId) {
+    return openableLink(callerId, sourceType, sourceId, driveFileId).fileId();
+  }
+
+  /** 호출자가 열 수 있는 링크의 파일 메타. 연결 없음·휴지통·잠김은 모두 같은 {@link DriveFileNotFoundException}. */
+  private LinkMeta openableLink(long callerId, String sourceType, long sourceId, long driveFileId) {
+    var link =
+        refRepo
+            .findLink(driveFileId, sourceType, sourceId)
+            .filter(l -> !l.meta().trashed())
+            .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+    if (isLocked(link, viewableMovedSpaces(callerId, List.of(link)))) {
       throw new DriveFileNotFoundException(driveFileId);
     }
-    return fileRepo
-        .findLinkMeta(driveFileId)
-        .filter(m -> !m.trashed())
-        .orElseThrow(() -> new DriveFileNotFoundException(driveFileId))
-        .fileId();
+    return link.meta();
   }
 
   /** 소스 삭제 시 모든 ref 정리. */

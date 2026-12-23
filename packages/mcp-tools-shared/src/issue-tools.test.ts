@@ -431,6 +431,20 @@ describe('buildSharedIssueTools', () => {
     });
   });
 
+  it('WP-3317: get_issue_detail 의 잠긴 드라이브 링크는 {locked, name} 뿐이다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { title: 'T' }, comments: [] });
+    vi.mocked(c.getIssueDriveLinks).mockResolvedValue([
+      { locked: true, linkId: 3, createdById: 4321, createdAt: '2026-10-01T00:00:00Z' },
+      { locked: false, linkId: 4, driveFileId: 77, fileId: 9911, name: '견적서.pdf', spaceName: '영업', availability: 'ACTIVE', createdById: 4321 },
+    ]);
+    const out = JSON.parse(resultText(await buildSharedIssueTools(c).find((t) => t.name === 'get_issue_detail')!.handler({ issueKey: 'WP-12' })));
+    expect(out.driveLinks).toEqual([
+      { locked: true, name: '볼 권한이 없는 파일' },
+      { driveFileId: 77, name: '견적서.pdf', spaceName: '영업' },
+    ]);
+  });
+
   it('WP-356: get_issue_detail 은 워처(username·name)와 드라이브 링크(driveFileId·이름)를 숫자 사용자 ID·core fileId 없이 동봉한다', async () => {
     const c = mockClient();
     vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { title: 'T' }, comments: [] });

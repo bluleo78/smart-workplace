@@ -94,6 +94,11 @@ export async function stubDriveFiles(page: Page, files: DriveStubFile[], opts: S
     (u) => u.pathname === '/api/v1/drive/spaces',
     (r) => (r.request().method() === 'GET' ? r.fulfill({ json: [personalSpace(), createSpace()] }) : r.fallback()),
   )
+  // 목록에 없는 항목의 지금 위치 조회(WP-3317) — 「지금 위치도 없음」.
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/locations',
+    (r) => r.fulfill({ status: 404, json: { message: '찾을 수 없습니다' } }),
+  )
   await page.route(
     (u) => u.pathname === '/api/v1/drive/quota',
     (r) => r.fulfill({ json: { usedBytes: 0, quotaBytes: 10737418240 } }),

@@ -5,6 +5,7 @@
 // WP-355: 채널 참여(join_channel)·리액션·내 메시지 수정(update_channel_message)·채널 읽음 처리(mark_channel_read)를 더했다.
 // 리액션 추가·제거는 reaction-tools.ts 의 react 가 한다(WP-421 에서 합치고 WP-812 에서 이슈 코멘트 반응까지 한 도구로).
 // 메시지 삭제는 되돌릴 수 없어 도구로 두지 않는다(AI Chat 확인 카드도 아직 없음). 채널 멤버 목록은 search_members 의 channelId 옵션(member-tools.ts)이다.
+import { toLockAwareDriveLink } from './drive-link-view.js';
 import { LINK_RULE_AUTOLINK } from './link-rule.js';
 import { z } from 'zod';
 import { cursorPageView, dropEmpty, omitKeys, reactionSummary, truncatedView } from './compact.js';
@@ -240,7 +241,8 @@ export function resolveMentionTokens(body: string, mentions: unknown): string {
 export function stripMessageUserIds({ authorId: _authorId, ...rest }: Raw): Raw {
   const out: Raw = { ...rest };
   if ('attachments' in out) out.attachments = omitInEach(out.attachments, 'attachedById');
-  if ('driveLinks' in out) out.driveLinks = omitInEach(out.driveLinks, 'createdById', 'fileId');
+  // 잠긴 링크(WP-3317)는 {locked, name} 만 남긴다.
+  if (Array.isArray(out.driveLinks)) out.driveLinks = omitInEach((out.driveLinks as Raw[]).map(toLockAwareDriveLink), 'createdById', 'fileId');
   const proposal = out.proposal as Raw | null | undefined;
   if (proposal && typeof proposal === 'object') {
     const { proposedByUserId: _proposedBy, ...p } = proposal;

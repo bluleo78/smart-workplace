@@ -35,12 +35,12 @@ public class ChatMessageHydrator {
    *
    * <p>삭제된 메시지는 채우지 않는다 — 소프트 삭제라 첨부·링크 행이 남아 있어, 채우면 "(삭제됨)" 메시지로 지운 파일 정보가 내려간다.
    */
-  public List<ChatMessageResponse> hydrate(List<ChatMessageResponse> messages) {
+  public List<ChatMessageResponse> hydrate(List<ChatMessageResponse> messages, long callerId) {
     List<Long> ids =
         messages.stream().filter(m -> !m.deleted()).map(ChatMessageResponse::id).toList();
     if (ids.isEmpty()) return messages;
     var amap = attachmentsWithExtraction(ids);
-    var dmap = driveLinkService.listLinksBatch(SOURCE_TYPE, ids);
+    var dmap = driveLinkService.listLinksBatch(callerId, SOURCE_TYPE, ids);
     return messages.stream()
         .map(
             m ->
@@ -50,14 +50,14 @@ public class ChatMessageHydrator {
   }
 
   /** 메시지 페이지의 항목을 채운다 — 페이징 정보(커서·더 있음)는 그대로 둔다. 목록 API 와 스레드 첫 페이지가 같이 쓴다(WP-365). */
-  public ChatMessagePage hydrate(ChatMessagePage page) {
+  public ChatMessagePage hydrate(ChatMessagePage page, long callerId) {
     return new ChatMessagePage(
-        hydrate(page.items()), page.nextCursor(), page.hasMore(), page.truncated());
+        hydrate(page.items(), callerId), page.nextCursor(), page.hasMore(), page.truncated());
   }
 
   /** 단건 메시지에 첨부·드라이브 링크를 채운다. */
-  public ChatMessageResponse hydrate(ChatMessageResponse message) {
-    return hydrate(List.of(message)).get(0);
+  public ChatMessageResponse hydrate(ChatMessageResponse message, long callerId) {
+    return hydrate(List.of(message), callerId).get(0);
   }
 
   /**

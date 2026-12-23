@@ -1501,6 +1501,15 @@ describe('chat 도구', () => {
     });
   });
 
+  it('list_chat_messages 의 잠긴 드라이브 링크는 {locked, name} 뿐이다(WP-3317)', async () => {
+    const c = client();
+    vi.mocked(c.getChatMessages).mockResolvedValue([
+      { id: 1, authorName: 'A', body: 'hi', driveLinks: [{ locked: true, linkId: 3, createdById: 77, createdAt: 't' }] },
+    ] as never);
+    const out = await find(buildTools(c, AGENT_ID, 'chat'), 'list_chat_messages').handler({ threadId: 5 });
+    expect(JSON.parse(out as string)[0].driveLinks).toEqual([{ locked: true, name: '볼 권한이 없는 파일' }]);
+  });
+
   it('list_chat_messages → client.getChatMessages(agentId, threadId, 50)', async () => {
     const c = client();
     vi.mocked(c.getChatMessages).mockResolvedValue([

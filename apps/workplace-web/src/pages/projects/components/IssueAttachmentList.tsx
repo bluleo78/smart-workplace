@@ -23,6 +23,7 @@ import { driveViewerKey, fileViewerKey } from '../../../components/viewer/viewer
 import { useDeleteIssueAttachment } from '../../../hooks/queries/useDeleteIssueAttachment';
 import { useIssueAttachments } from '../../../hooks/queries/useIssueAttachments';
 import { useIssueDriveLinks, useRemoveIssueDriveLink } from '../../../hooks/queries/useIssueDriveLinks';
+import { LOCKED_DRIVE_LINK_LABEL } from '../../../lib/driveLink';
 import type { IssueAttachment } from '../../../types/attachment';
 import type { DriveLink } from '../../../types/drive';
 import { IssueAttachmentItem } from './IssueAttachmentItem';
@@ -141,12 +142,13 @@ export function IssueAttachmentList({
         {/* 드라이브 링크 (list 모드에서만 노출 — strip 은 칩 레이아웃 미지원) */}
         {layout !== 'strip' && links.map((link) => (
           <IssueDriveLinkItem
-            key={link.driveFileId}
+            key={link.linkId}
             projectKey={projectKey}
             number={number}
             link={link}
             canManage={link.createdById === currentUserId || isOwner}
-            onPreview={() => onPreview(driveViewerKey(link.driveFileId))}
+            // 잠긴 행은 열기가 없어 부르지 않는다.
+            onPreview={() => { if (!link.locked) onPreview(driveViewerKey(link.driveFileId)); }}
             onRemove={() => {
               setRemoveTarget(link);
               setRemoveOpen(true);
@@ -203,14 +205,14 @@ export function IssueAttachmentList({
             <AlertDialogTitle>드라이브 링크 제거</AlertDialogTitle>
             {/* 링크가 여럿이어도 어느 파일을 빼는지 다시 확인하게 이름을 넣는다(WP-1871). */}
             <AlertDialogDescription>
-              「{removeTarget?.name}」 링크를 이슈에서 제거하시겠습니까? 드라이브 파일 자체는 삭제되지 않습니다.
+              「{removeTarget?.locked ? LOCKED_DRIVE_LINK_LABEL : removeTarget?.name}」 링크를 이슈에서 제거하시겠습니까? 드라이브 파일 자체는 삭제되지 않습니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>취소</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              onClick={() => { if (removeTarget) removeLink.mutate(removeTarget.driveFileId); }}
+              onClick={() => { if (removeTarget) removeLink.mutate(removeTarget); }}
               data-testid="drive-link-remove-confirm"
             >
               제거

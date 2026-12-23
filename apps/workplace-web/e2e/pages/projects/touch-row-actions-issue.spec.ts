@@ -24,7 +24,7 @@ const ME_ID = 1; // auth fixture 의 기본 사용자
 
 const LINK: IssueLinkSummary = { number: 42, title: '후행 작업', status: 'TODO', type: makeTaskType(), dueDate: null };
 const DRIVE_LINK: DriveLink = {
-  driveFileId: 501, fileId: 501, name: 'spec.md', mimeType: 'text/plain', sizeBytes: 1024, hasThumbnail: false,
+  locked: false, linkId: 901, driveFileId: 501, fileId: 501, name: 'spec.md', mimeType: 'text/plain', sizeBytes: 1024, hasThumbnail: false,
   spaceId: 1, spaceName: '팀 공간', availability: 'ACTIVE', createdById: ME_ID, createdAt: new Date().toISOString(),
 };
 

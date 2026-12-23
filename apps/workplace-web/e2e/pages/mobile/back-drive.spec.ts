@@ -55,6 +55,11 @@ test('미리보기 딥링크 → 닫기는 드라이브에 남는다', { tag: '@
 
 test('없는 preview id 딥링크는 찾을 수 없음 안내를 보이고 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
   await stubDrive(page)
+  // 목록에 없는 파일은 지금 위치를 먼저 묻는다(WP-3317) — 지금 위치도 없다.
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/locations',
+    (r) => r.fulfill({ status: 404, json: { message: '찾을 수 없습니다' } }),
+  )
   await page.goto(`/drive/spaces/${SPACE_ID}?preview=999`)
   await expect(page.getByTestId('preview-not-found')).toBeVisible()
   await page.keyboard.press('Escape')

@@ -251,29 +251,36 @@ class AppLinkControllerTest extends IntegrationTestBase {
   }
 
   @Test
-  void 폴더_링크의_공간이_폴더의_실제_공간과_다르면_두_공간의_멤버에게도_같은_404() throws Exception {
-    // WP-1536 — /drive/spaces/1?folderId=50 인데 폴더 50 이 공간 2 에 있으면 링크를 눌러도 그 폴더가 열리지 않는다. 카드도 없는 폴더로
-    // 본다.
+  void 폴더_링크의_공간이_낡아도_볼_수_있는_사람에게는_지금_공간의_카드를_준다() throws Exception {
+    // WP-3317 — 폴더를 다른 공간으로 옮기면 옛 링크의 spaceId 가 낡는다. 지금 공간 권한으로 판정하고 이동할 공간·폴더 id 를 함께 준다.
     long linkSpace =
         driveSpaceService.createTeamSpace(ownerId, "앱링크링크공간-" + UUID.randomUUID()).id();
     TenantContext.set(1L);
-    long realSpace =
-        driveSpaceService.createTeamSpace(ownerId, "앱링크실제공간-" + UUID.randomUUID()).id();
+    String realSpaceName = "앱링크실제공간-" + UUID.randomUUID();
+    long realSpace = driveSpaceService.createTeamSpace(ownerId, realSpaceName).id();
     TenantContext.set(1L);
-    long folderId = driveFolderService.create(ownerId, realSpace, null, "다른 공간 폴더").id();
+    long folderId = driveFolderService.create(ownerId, realSpace, null, "옮긴 폴더").id();
     TenantContext.set(1L);
+    String path = "/api/v1/app-links/folders/" + folderId + "?spaceId=" + linkSpace;
 
+    call(path, ownerId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.title").value("옮긴 폴더"))
+        .andExpect(jsonPath("$.spaceName").value(realSpaceName))
+        .andExpect(jsonPath("$.driveSpaceId").value(realSpace))
+        .andExpect(jsonPath("$.driveFolderId").value(folderId));
+
+    // 옛 공간만 볼 수 있는 사람에게는 없는 폴더와 같다.
+    driveSpaceService.addMember(ownerId, linkSpace, strangerId, "VIEWER");
+    TenantContext.set(1L);
     String missing =
-        errorMessage(call("/api/v1/app-links/folders/999999999?spaceId=" + linkSpace, ownerId));
-    call("/api/v1/app-links/folders/" + folderId + "?spaceId=" + linkSpace, ownerId)
+        errorMessage(call("/api/v1/app-links/folders/999999999?spaceId=" + linkSpace, strangerId));
+    call(path, strangerId)
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.title").doesNotExist())
         .andExpect(jsonPath("$.spaceName").doesNotExist())
+        .andExpect(jsonPath("$.driveSpaceId").doesNotExist())
         .andExpect(jsonPath("$.message").value(missing));
-    // 맞는 공간으로 부르면 카드가 나온다.
-    call("/api/v1/app-links/folders/" + folderId + "?spaceId=" + realSpace, ownerId)
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.title").value("다른 공간 폴더"));
   }
 
   @Test

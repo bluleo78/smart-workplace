@@ -23,6 +23,7 @@ import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.Record5;
 import org.jooq.SelectConditionStep;
+import org.jooq.SelectField;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -635,44 +636,40 @@ public class DriveFileRepository {
 
   /** 상태 무관(trashed 포함) 링크 렌더 메타 조회. DRIVE_FILE ⨝ DRIVE_SPACE ⨝ FILE 조인. */
   public Optional<LinkMeta> findLinkMeta(long driveFileId) {
-    return Optional.ofNullable(findLinkMetas(List.of(driveFileId)).get(driveFileId));
-  }
-
-  /**
-   * 여러 드라이브 파일의 링크 렌더 메타를 한 번에 조회한다(상태 무관). driveFileId → LinkMeta, 없는 id 는 빠진다.
-   *
-   * <p>왜: 이슈 챗 스레드 응답이 최근 메시지의 드라이브 링크를 채우면서 이슈 상세를 열 때마다 불리게 됐다 — 링크마다 조회하면 N+1 이다(WP-102).
-   */
-  public Map<Long, LinkMeta> findLinkMetas(Collection<Long> driveFileIds) {
-    if (driveFileIds.isEmpty()) return Map.of();
-    return dsl.select(
-            DRIVE_FILE.ID,
-            DRIVE_FILE.SPACE_ID,
-            DRIVE_FILE.FILE_ID,
-            DRIVE_SPACE.NAME,
-            DRIVE_FILE.NAME,
-            FILE.MIME_TYPE,
-            FILE.SIZE_BYTES,
-            FILE.THUMBNAIL_PATH,
-            DRIVE_FILE.TRASHED_AT)
+    return dsl.select(LINK_META_FIELDS)
         .from(DRIVE_FILE)
         .join(DRIVE_SPACE)
         .on(DRIVE_SPACE.ID.eq(DRIVE_FILE.SPACE_ID))
         .join(FILE)
         .on(FILE.ID.eq(DRIVE_FILE.FILE_ID))
-        .where(DRIVE_FILE.ID.in(driveFileIds))
-        .fetchMap(
-            r -> r.get(DRIVE_FILE.ID),
-            r ->
-                new LinkMeta(
-                    r.get(DRIVE_FILE.ID),
-                    r.get(DRIVE_FILE.SPACE_ID),
-                    r.get(DRIVE_FILE.FILE_ID),
-                    r.get(DRIVE_SPACE.NAME),
-                    r.get(DRIVE_FILE.NAME),
-                    r.get(FILE.MIME_TYPE),
-                    r.get(FILE.SIZE_BYTES),
-                    r.get(FILE.THUMBNAIL_PATH) != null,
-                    r.get(DRIVE_FILE.TRASHED_AT) != null));
+        .where(DRIVE_FILE.ID.eq(driveFileId))
+        .fetchOptional(DriveFileRepository::toLinkMeta);
+  }
+
+  /** {@link LinkMeta} 를 만드는 열 — 연결 행과 한 쿼리로 읽는 {@link DriveFileRefRepository} 가 같이 쓴다. */
+  static final List<SelectField<?>> LINK_META_FIELDS =
+      List.of(
+          DRIVE_FILE.ID,
+          DRIVE_FILE.SPACE_ID,
+          DRIVE_FILE.FILE_ID,
+          DRIVE_SPACE.NAME,
+          DRIVE_FILE.NAME,
+          FILE.MIME_TYPE,
+          FILE.SIZE_BYTES,
+          FILE.THUMBNAIL_PATH,
+          DRIVE_FILE.TRASHED_AT);
+
+  /** {@link #LINK_META_FIELDS} 를 고른 행을 {@link LinkMeta} 로 바꾼다. */
+  static LinkMeta toLinkMeta(Record r) {
+    return new LinkMeta(
+        r.get(DRIVE_FILE.ID),
+        r.get(DRIVE_FILE.SPACE_ID),
+        r.get(DRIVE_FILE.FILE_ID),
+        r.get(DRIVE_SPACE.NAME),
+        r.get(DRIVE_FILE.NAME),
+        r.get(FILE.MIME_TYPE),
+        r.get(FILE.SIZE_BYTES),
+        r.get(FILE.THUMBNAIL_PATH) != null,
+        r.get(DRIVE_FILE.TRASHED_AT) != null);
   }
 }

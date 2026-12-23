@@ -5,7 +5,7 @@ import { formatIssueKey } from '../../lib/issueKey'
 import { attachmentMime, canonicalMime } from '../../lib/mimeFromFilename'
 import { CONVERTIBLE_MIMES, type PreviewKind, resolvePreviewKind } from '../../lib/previewKind'
 import type { IssueAttachment } from '../../types/attachment'
-import type { DriveFile, DriveLink, VirtualAttachment } from '../../types/drive'
+import type { DriveFile, DriveLink, OpenDriveLink, VirtualAttachment } from '../../types/drive'
 import type { HomeUploadedFile } from '../../types/home'
 import type { EmailAttachmentMeta } from '../../types/mailMessage'
 import type { MessageAttachment } from '../../types/messaging'
@@ -213,9 +213,10 @@ export function issueAttachmentItem(projectKey: string, number: number, a: Issue
 
 /**
  * 이슈에 링크된 드라이브 파일 — 링크 전용 콘텐츠 경로(열람자가 그 드라이브 공간 권한이 없어도 이슈 권한으로 받음).
+ * 예외: 건 뒤에 다른 공간으로 옮겨져 열람자가 볼 수 없게 된(잠긴) 파일은 이슈 권한만으로는 받지 못한다(404, WP-3317).
  * 요약은 드라이브 권한 API 라 403 일 수 있다 → 뷰어가 403 이면 ✨ 를 숨긴다.
  */
-export function issueDriveLinkItem(projectKey: string, number: number, l: DriveLink): ViewerItem {
+export function issueDriveLinkItem(projectKey: string, number: number, l: OpenDriveLink): ViewerItem {
   return driveLinkItem(driveViewerKey(l.driveFileId), `/projects/${projectKey}/issues/${number}/drive-links/${l.driveFileId}/content`, l)
 }
 
@@ -224,7 +225,7 @@ export function issueDriveLinkItem(projectKey: string, number: number, l: DriveL
  * 활성 링크만 ✨(요약)·드라이브에서 열기·변환 PDF 경로(previewPath, WP-1457)를 건다. 원본이 휴지통·삭제면 unavailable — 열어도 볼 수 없는 곳(요약 없음·not-found)으로 보내지 않게.
  * ☁(가져오기)는 없다 — 이미 드라이브 파일이다.
  */
-function driveLinkItem(key: string, path: string, l: DriveLink): ViewerItem {
+function driveLinkItem(key: string, path: string, l: OpenDriveLink): ViewerItem {
   const unavailable = l.availability !== 'ACTIVE'
   const item: ViewerItem = {
     key,
@@ -345,8 +346,9 @@ export function chatBundle(surface: 'msg' | 'cmsg', root: number, m: ChatBundleM
         CHAT_UPLOAD_AI_REFS[surface](root, m.id, a.fileId),
       ),
     ),
-    ...(m.driveLinks ?? []).map((l) =>
-      driveLinkItem(chatViewerKey(surface, m.id, driveViewerKey(l.driveFileId)), `${base}/drive-links/${l.driveFileId}/content`, l),
+    // 잠긴 링크는 열 수 없어 묶음에서 뺀다(WP-3317).
+    ...(m.driveLinks ?? []).flatMap((l) =>
+      l.locked ? [] : [driveLinkItem(chatViewerKey(surface, m.id, driveViewerKey(l.driveFileId)), `${base}/drive-links/${l.driveFileId}/content`, l)],
     ),
   ]
 }

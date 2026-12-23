@@ -4,13 +4,15 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
-import type { DriveLink } from '@/types/drive'
+import type { DriveLink, OpenDriveLink } from '@/types/drive'
 
 import { IssueDriveLinkItem } from './IssueDriveLinkItem'
 
 /** 테스트용 드라이브 링크 — ACTIVE 상태 기본값에 필요한 필드만 덮어쓴다. */
-function makeLink(driveFileId: number, name: string): DriveLink {
+function makeLink(driveFileId: number, name: string): OpenDriveLink {
   return {
+    locked: false,
+    linkId: driveFileId + 500,
     driveFileId,
     fileId: driveFileId + 100,
     name,
@@ -63,5 +65,31 @@ describe('IssueDriveLinkItem — × 단추', () => {
   it('canManage=false 면 × 단추가 없다', () => {
     renderRows(false)
     expect(screen.queryByRole('button', { name: /링크 제거$/ })).toBeNull()
+  })
+})
+
+// WP-3317: 잠긴 행 — 이름·크기·위치·열기·내려받기가 없고, 제거 규칙만 그대로다.
+describe('IssueDriveLinkItem — 잠긴 링크', () => {
+  const locked: DriveLink = { locked: true, linkId: 7, createdById: 1, createdAt: '2026-01-01T00:00:00Z' }
+  const renderLocked = (canManage: boolean, onRemove = vi.fn()) =>
+    renderWithProviders(
+      <ul>
+        <IssueDriveLinkItem projectKey="WP" number={1} link={locked} canManage={canManage} onRemove={onRemove} onPreview={vi.fn()} />
+      </ul>,
+    )
+
+  it('문구만 보이고 열기·내려받기 단추가 없다', () => {
+    renderLocked(false)
+    const row = screen.getByTestId('issue-drive-link-locked-7')
+    expect(row).toHaveTextContent(/^볼 권한이 없는 파일$/)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('canManage 면 × 로 제거를 부른다', async () => {
+    const onRemove = vi.fn()
+    renderLocked(true, onRemove)
+    await userEvent.click(screen.getByRole('button', { name: '볼 권한이 없는 파일 드라이브 링크 제거' }))
+    expect(onRemove).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('button')).toHaveLength(1)
   })
 })

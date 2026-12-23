@@ -16,7 +16,7 @@ import { API, chatEvents, ME_ID, renderChat } from '@/test/kits/chat/testkit-b5'
 import { setRichText } from '@/test/kits/projects/issueDetailRef'
 import { editorOf } from '@/test/kits/richEditor'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
-import type { DriveLink } from '@/types/drive'
+import type { DriveLink, LinkAvailability } from '@/types/drive'
 import type { ChannelResponse, MessageAttachment, MessageResponse } from '@/types/messaging'
 
 import { createChannel, createChannelMember, createDm, createLinkPreview, createMessage, createReaction } from '../../../e2e/factories/messaging.factory'
@@ -539,8 +539,8 @@ describe('첨부 뷰어 (WP-279)', () => {
   const att = (fileId: number, messageId: number, originalName: string, mimeType: string): MessageAttachment => ({
     fileId, messageId, originalName, mimeType, sizeBytes: 10, attachedById: 20, attachedByName: '동료', attachedAt: '2026-10-08T00:00:00Z',
   })
-  const link = (driveFileId: number, name: string, availability: DriveLink['availability']): DriveLink => ({
-    driveFileId, fileId: 900 + driveFileId, name, mimeType: 'text/plain', sizeBytes: 64, hasThumbnail: false,
+  const link = (driveFileId: number, name: string, availability: LinkAvailability): DriveLink => ({
+    locked: false, linkId: driveFileId + 500, driveFileId, fileId: 900 + driveFileId, name, mimeType: 'text/plain', sizeBytes: 64, hasThumbnail: false,
     spaceId: 1, spaceName: '팀 공간', availability, createdById: 20, createdAt: '2026-10-08T00:00:00Z',
   })
   /** 메시지 10 의 묶음 4개(이미지·PDF·활성 링크 70·삭제된 링크 71) — e2e/fixtures/chat-viewer-mock 과 같은 구성. */
@@ -600,6 +600,38 @@ describe('첨부 뷰어 (WP-279)', () => {
     })
     await waitFor(() => expect(window.history.state?.usr?.teamChatPreview ?? null).toBeNull())
     expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument()
+  })
+
+  // WP-3317: 잠긴 링크(볼 수 없는 공간으로 옮겨진 파일)는 열기 없는 행이고 묶음에서 빠진다 — 뒤의 링크 인덱스가 밀리지 않는다.
+  const locked = (linkId: number): DriveLink => ({ locked: true, linkId, createdById: 20, createdAt: '2026-10-08T00:00:00Z' })
+
+  test('잠긴 링크가 앞에 섞여도 누른 파일이 그대로 열리고, 잠긴 행은 열 수 없다', async () => {
+    // 잠긴 링크의 linkId 를 열린 링크의 driveFileId(70)와 같게 둔다 — key·testid 가 겹치지 않아야 한다.
+    const mixed = createMessage({
+      id: 10, channelId: 1, authorId: 20, authorName: '동료', body: '자료', createdAt: '2026-10-08T03:00:00Z',
+      attachments: [att(801, 10, 'shot.png', 'image/png')],
+      driveLinks: [locked(70), link(70, 'A.txt', 'ACTIVE'), link(72, 'B.txt', 'ACTIVE')],
+    })
+    const content = http.get(`${API}/messaging/channels/1/messages/10/drive-links/:id/content`, ({ params }) =>
+      new HttpResponse(`내용-${String(params.id)}`, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+    const { user } = openChannel(createChannel({ id: 1, member: true }), [mixed], {
+      handlers: [content, ...viewerHandlers('ok'), http.get(`${API}/drive/files/72/summary`, () => HttpResponse.json({ summary: null, status: 'PENDING' }))],
+    })
+    const row = await screen.findByTestId('message-drive-link-locked-70')
+    expect(row).toHaveTextContent('볼 권한이 없는 파일')
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+    expect(row.tagName).not.toBe('BUTTON')
+    await user.click(screen.getByTestId('message-drive-link-72'))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('내용-72'))
+    // 묶음 = 업로드 1 + 열 수 있는 링크 2.
+    expect(screen.getByTestId('preview-meta')).toHaveTextContent('3 / 3')
+  })
+
+  test('잠긴 링크만 붙은 메시지도 행을 그린다', async () => {
+    openChannel(createChannel({ id: 1, member: true }), [
+      createMessage({ id: 10, channelId: 1, authorId: 20, authorName: '동료', body: '', createdAt: '2026-10-08T03:00:00Z', driveLinks: [locked(5)] }),
+    ])
+    expect(await screen.findByTestId('message-drive-link-locked-5')).toHaveTextContent('볼 권한이 없는 파일')
   })
 
   // WP-2433 — chat-attachment-viewer.spec.ts 에서 옮김. 다른 메시지(본인 memo)는 그 메시지만 묶음(순번·넘김 없음)이고,
@@ -765,8 +797,8 @@ describe('앱 링크 카드 (WP-896)', () => {
     ], {
       handlers: [
         http.get(`${API}/app-links/folders/:id`, ({ params, request }) => {
-          // 링크의 공간을 함께 보낸다 — 서버가 폴더의 실제 공간과 견준다.
-          calls.push(`folder ${params.id} space ${new URL(request.url).searchParams.get('spaceId')}`)
+          // 링크의 공간은 보내지 않는다 — 서버가 폴더의 지금 공간으로 판정한다(WP-3317).
+          calls.push(`folder ${params.id}${new URL(request.url).search}`)
           return params.id === '53'
             ? HttpResponse.json({ kind: 'FOLDER', title: '회의록', spaceName: '개발팀 드라이브' })
             : HttpResponse.json({ message: '드라이브 폴더를 찾을 수 없습니다' }, { status: 404 })
@@ -792,7 +824,7 @@ describe('앱 링크 카드 (WP-896)', () => {
 
     const denied = await settled('app-link-38-2', 'denied')
     expect(denied).toHaveTextContent('볼 수 없는 폴더입니다')
-    expect(calls.sort()).toEqual(['folder 53 space 47', 'folder 99 space 9', 'space 47'])
+    expect(calls.sort()).toEqual(['folder 53', 'folder 99', 'space 47'])
   })
 
   test('다른 호스트·앱 화면이 아닌 주소에는 앱 카드가 없다', async () => {
@@ -961,7 +993,7 @@ describe('메시지 수정 — 첨부 빼기 (WP-1679)', () => {
     attachedById: ME_ID, attachedByName: 'me', attachedAt: '2026-11-17T00:00:00Z',
   })
   const driveLink = (driveFileId: number, name: string): DriveLink => ({
-    driveFileId, fileId: 900 + driveFileId, name, mimeType: 'text/plain', sizeBytes: 64, hasThumbnail: false,
+    locked: false, linkId: driveFileId + 500, driveFileId, fileId: 900 + driveFileId, name, mimeType: 'text/plain', sizeBytes: 64, hasThumbnail: false,
     spaceId: 1, spaceName: '팀 공간', availability: 'ACTIVE', createdById: ME_ID, createdAt: '2026-11-17T00:00:00Z',
   })
   /** 본인 메시지 11 — 기본은 본문 「보고서」 + 첨부 a.pdf(1)·b.txt(2). */

@@ -148,14 +148,14 @@ class DriveRefLifecycleTest extends IntegrationTestBase {
     driveLinkService.createLink(owner, driveFileId, "ISSUE", issue.id());
 
     // 링크 존재 확인
-    List<DriveLinkResponse> before = driveLinkService.listLinks("ISSUE", issue.id());
+    List<DriveLinkResponse> before = driveLinkService.listLinks(1L, "ISSUE", issue.id());
     assertThat(before).hasSize(1);
 
     // when: 이슈 soft-delete
     issueService.softDelete(owner, key, issueNumber);
 
     // then: ref 정리됨
-    List<DriveLinkResponse> after = driveLinkService.listLinks("ISSUE", issue.id());
+    List<DriveLinkResponse> after = driveLinkService.listLinks(1L, "ISSUE", issue.id());
     assertThat(after).isEmpty();
 
     // DB 행 직접 검증
@@ -189,14 +189,14 @@ class DriveRefLifecycleTest extends IntegrationTestBase {
     long messageId = msg.id();
 
     // 링크 존재 확인
-    List<DriveLinkResponse> before = driveLinkService.listLinks("MESSAGE", messageId);
+    List<DriveLinkResponse> before = driveLinkService.listLinks(1L, "MESSAGE", messageId);
     assertThat(before).hasSize(1);
 
     // when: 메시지 soft-delete
     messageService.delete(author, messageId);
 
     // then: ref 정리됨
-    List<DriveLinkResponse> after = driveLinkService.listLinks("MESSAGE", messageId);
+    List<DriveLinkResponse> after = driveLinkService.listLinks(1L, "MESSAGE", messageId);
     assertThat(after).isEmpty();
 
     // DB 행 직접 검증
@@ -243,13 +243,13 @@ class DriveRefLifecycleTest extends IntegrationTestBase {
     driveLinkService.createLink(owner, driveFileId, "ISSUE", child.id());
 
     // 링크 존재 확인
-    assertThat(driveLinkService.listLinks("ISSUE", child.id())).hasSize(1);
+    assertThat(driveLinkService.listLinks(1L, "ISSUE", child.id())).hasSize(1);
 
     // when: 부모 soft-delete (자식도 cascade soft-delete)
     issueService.softDelete(owner, key, parent.number());
 
     // then: 자식의 drive_file_ref 도 정리됨
-    assertThat(driveLinkService.listLinks("ISSUE", child.id())).isEmpty();
+    assertThat(driveLinkService.listLinks(1L, "ISSUE", child.id())).isEmpty();
 
     int refCount =
         dsl.fetchCount(

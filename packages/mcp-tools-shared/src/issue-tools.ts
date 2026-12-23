@@ -1,4 +1,5 @@
 // src/issue-tools.ts — 두 앱 공유 이슈 도구 15종(WP-2444: update_review_notes 추가, WP-2356: create_issue_template 추가, WP-800: claim_issue 추가, WP-421: watch_issue·unwatch_issue 를 watch_issue 하나로 합침). 핸들러는 IssueToolClient(issueKey 기준)만 호출.
+import { LOCKED_DRIVE_LINK_VIEW } from './drive-link-view.js';
 import { LINK_RULE_AUTOLINK } from './link-rule.js';
 import { normalizeTimezone } from './calendar-tools.js';
 import { dropEmpty } from './compact.js';
@@ -115,6 +116,8 @@ function parentRefOf(parentKey: string, projectKey: string): number | string {
  * createdById(#833)와 core fileId(이슈 첨부 attachmentId 와 헷갈린다)는 뺀다. 휴지통·삭제 상태일 때만 availability 를 싣는다.
  */
 function toDriveLinkView(link: Record<string, unknown>) {
+  // 잠긴 링크(WP-3317)는 파일 id·이름 없이 알리기만 한다.
+  if (link.locked === true) return { ...LOCKED_DRIVE_LINK_VIEW };
   return dropEmpty({
     driveFileId: link.driveFileId,
     name: link.name,

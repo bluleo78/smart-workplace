@@ -111,7 +111,7 @@ class DriveLinkServiceTest extends IntegrationTestBase {
     service.createLink(owner, df, "ISSUE", 100L);
     service.createLink(owner, df, "ISSUE", 100L); // 멱등
 
-    var links = service.listLinks("ISSUE", 100L);
+    var links = service.listLinks(1L, "ISSUE", 100L);
     assertThat(links).hasSize(1);
     DriveLinkResponse l = links.get(0);
     assertThat(l.driveFileId()).isEqualTo(df);
@@ -135,11 +135,11 @@ class DriveLinkServiceTest extends IntegrationTestBase {
     long owner = user("owner");
     long df = driveFile(owner, null);
     // ref 없음 → 404 계열
-    assertThatThrownBy(() -> service.getLinkContent("ISSUE", 100L, df))
+    assertThatThrownBy(() -> service.getLinkContent(owner, "ISSUE", 100L, df))
         .isInstanceOf(DriveFileNotFoundException.class);
     // ref 생성 후엔 콘텐츠 반환
     service.createLink(owner, df, "ISSUE", 100L);
-    FileUploadService.FileContentResult content = service.getLinkContent("ISSUE", 100L, df);
+    FileUploadService.FileContentResult content = service.getLinkContent(owner, "ISSUE", 100L, df);
     assertThat(content.originalName()).isEqualTo("a.txt");
   }
 
@@ -154,7 +154,7 @@ class DriveLinkServiceTest extends IntegrationTestBase {
         .where(com.workplace.jooq.Tables.DRIVE_FILE.ID.eq(df))
         .execute();
 
-    assertThat(service.getLinkContent("ISSUE", 100L, df).originalName()).isEqualTo("최종.txt");
+    assertThat(service.getLinkContent(owner, "ISSUE", 100L, df).originalName()).isEqualTo("최종.txt");
   }
 
   /** 휴지통에 넣은 파일은 이미 걸린 링크로도 내려받을 수 없다 — 드라이브 화면·공유 링크와 같은 404(WP-685). */
@@ -165,10 +165,10 @@ class DriveLinkServiceTest extends IntegrationTestBase {
     service.createLink(owner, df, "ISSUE", 100L);
     trash(df);
 
-    assertThatThrownBy(() -> service.getLinkContent("ISSUE", 100L, df))
+    assertThatThrownBy(() -> service.getLinkContent(owner, "ISSUE", 100L, df))
         .isInstanceOf(DriveFileNotFoundException.class);
     // 목록에는 남아 '휴지통' 으로 보인다(링크 자체는 지우지 않는다).
-    assertThat(service.listLinks("ISSUE", 100L).get(0).availability()).isEqualTo("TRASHED");
+    assertThat(service.listLinks(1L, "ISSUE", 100L).get(0).availability()).isEqualTo("TRASHED");
   }
 
   /** 휴지통에 있는 파일로는 새 링크를 만들 수 없다(WP-685). */
@@ -180,7 +180,7 @@ class DriveLinkServiceTest extends IntegrationTestBase {
 
     assertThatThrownBy(() -> service.createLink(owner, df, "ISSUE", 100L))
         .isInstanceOf(DriveFileNotFoundException.class);
-    assertThat(service.listLinks("ISSUE", 100L)).isEmpty();
+    assertThat(service.listLinks(1L, "ISSUE", 100L)).isEmpty();
   }
 
   private void trash(long driveFileId) {
@@ -202,6 +202,6 @@ class DriveLinkServiceTest extends IntegrationTestBase {
         .isInstanceOf(DriveForbiddenException.class);
     // 컨텍스트 관리권 있으면 허용
     service.removeLink(owner, df, "ISSUE", 100L, true);
-    assertThat(service.listLinks("ISSUE", 100L)).isEmpty();
+    assertThat(service.listLinks(1L, "ISSUE", 100L)).isEmpty();
   }
 }

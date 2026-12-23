@@ -15,7 +15,7 @@ import { useIssueAttachments } from '../../../hooks/queries/useIssueAttachments'
 import { useIssueDriveLinks } from '../../../hooks/queries/useIssueDriveLinks';
 import { useHistoryParam } from '../../../hooks/useHistoryParam';
 import type { IssueAttachment } from '../../../types/attachment';
-import type { DriveLink } from '../../../types/drive';
+import type { OpenDriveLink } from '../../../types/drive';
 
 export function useIssueAttachmentViewer(projectKey: string, number: number): {
   /** 목록 행 클릭 — 묶음 키(`file:`·`drive:`)로 뷰어를 연다. */
@@ -28,13 +28,13 @@ export function useIssueAttachmentViewer(projectKey: string, number: number): {
   const driveQ = useIssueDriveLinks(projectKey, number);
   // 열림 = URL ?preview(뒤로가기 = 닫기).
   const previewParam = useHistoryParam('preview');
-  // 묶음 원본 = 업로드 첨부 + 드라이브 링크(화면 목록 순서 그대로).
-  const sources = useMemo<(IssueAttachment | DriveLink)[]>(
-    () => [...(q.data ?? []), ...(driveQ.data ?? [])],
+  // 묶음 원본 = 업로드 첨부 + 드라이브 링크(화면 목록 순서 그대로). 잠긴 링크는 열 수 없어 뺀다(WP-3317).
+  const sources = useMemo<(IssueAttachment | OpenDriveLink)[]>(
+    () => [...(q.data ?? []), ...(driveQ.data ?? []).filter((l): l is OpenDriveLink => !l.locked)],
     [q.data, driveQ.data],
   );
   const toItem = useCallback(
-    (t: IssueAttachment | DriveLink) =>
+    (t: IssueAttachment | OpenDriveLink) =>
       'driveFileId' in t ? issueDriveLinkItem(projectKey, number, t) : issueAttachmentItem(projectKey, number, t),
     [projectKey, number],
   );

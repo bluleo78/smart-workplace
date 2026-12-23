@@ -33,6 +33,15 @@ export async function removeIssueDriveLink(
   await client.delete(`/projects/${key}/issues/${number}/drive-links/${driveFileId}`)
 }
 
+/** 잠긴 링크 제거(WP-3317) — 파일 id 를 모르므로 링크 id 로 지운다. */
+export async function removeIssueDriveLinkByLink(
+  key: string,
+  number: number,
+  linkId: number,
+): Promise<void> {
+  await client.delete(`/projects/${key}/issues/${number}/drive-links/by-link/${linkId}`)
+}
+
 /** 드라이브 링크 파일 다운로드 — blob 으로 받아 a[download] 트리거. */
 export async function downloadIssueDriveLink(
   key: string,

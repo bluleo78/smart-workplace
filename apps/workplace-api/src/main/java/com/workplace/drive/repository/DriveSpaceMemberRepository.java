@@ -1,14 +1,17 @@
 package com.workplace.drive.repository;
 
+import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.DRIVE_SPACE_MEMBER;
 import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.drive.dto.DriveMemberResponse;
 import com.workplace.global.share.SpaceRoles;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
@@ -57,6 +60,19 @@ public class DriveSpaceMemberRepository {
     return Optional.ofNullable(
         dsl.select(DriveSpaceMembership.effectiveRole(DSL.val(spaceId), DSL.val(userId)))
             .fetchOne(0, String.class));
+  }
+
+  /**
+   * 주어진 공간 중 사람이 (실효) 멤버인 공간 id — {@link #findRole} 이 값을 주는 공간과 같은 집합을 한 번의 조회로 구한다(WP-3317 링크 잠금
+   * 판정). 보관 공간도 포함한다.
+   */
+  public Set<Long> findMemberSpaceIds(Collection<Long> spaceIds, long userId) {
+    if (spaceIds.isEmpty()) return Set.of();
+    return dsl.select(DRIVE_SPACE.ID)
+        .from(DRIVE_SPACE)
+        .where(DRIVE_SPACE.ID.in(spaceIds))
+        .and(DriveSpaceMembership.isMember(DRIVE_SPACE.ID, DSL.val(userId)))
+        .fetchSet(DRIVE_SPACE.ID);
   }
 
   /**

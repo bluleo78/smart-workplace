@@ -3,13 +3,14 @@
 // 왜: #80 이슈↔드라이브 파일 연결 시각화.
 // WP-277: 이름 클릭은 통합 뷰어(onPreview)를 열고, 다운로드는 별도 아이콘 버튼으로 둔다.
 
-import { Cloud, Download, X } from 'lucide-react'
+import { Cloud, Download, Lock, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 
 import { downloadIssueDriveLink } from '../../../api/driveLinks'
 import { FileTypeIcon } from '../../../components/drive/FileTypeIcon'
+import { LOCKED_DRIVE_LINK_LABEL } from '../../../lib/driveLink'
 import { formatFileSize } from '../../../lib/formatters'
 import type { DriveLink } from '../../../types/drive'
 
@@ -31,6 +32,22 @@ export function IssueDriveLinkItem({
   onPreview: () => void
 }) {
   const navigate = useNavigate()
+
+  // 잠긴 링크(WP-3317) — 이름·크기·위치·열기·내려받기 없이 알리기만 한다. 제거 규칙은 다른 링크와 같다.
+  if (link.locked) {
+    return (
+      <li
+        className="group flex items-center gap-2 rounded px-1 py-1 text-sm text-muted-foreground hover:bg-accent/50"
+        data-testid={`issue-drive-link-locked-${link.linkId}`}
+      >
+        <Lock className="size-4 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{LOCKED_DRIVE_LINK_LABEL}</span>
+        {canManage && (
+          <RemoveButton label={LOCKED_DRIVE_LINK_LABEL} testId={`issue-drive-link-remove-locked-${link.linkId}`} onClick={onRemove} />
+        )}
+      </li>
+    )
+  }
   const trashed = link.availability === 'TRASHED'
 
   return (
@@ -71,20 +88,7 @@ export function IssueDriveLinkItem({
           </Button>
         )}
         {canManage && (
-          // 마우스는 hover·키보드 포커스 때 노출(WP-498 — display:none 이면 Tab 순서에서 빠져 키보드로 닿지 않았다). WP-237: 터치 기기(pointer: coarse)는 hover 가 없어 상시 노출 +
-          // 44px 터치 영역(음수 세로 마진으로 행 높이는 유지).
-          // ⋯ 로 감추지 않는 이유: 해제는 확인창을 거치므로 상시 노출해도 오조작이 바로 실행되지 않는다(즉시 실행인 IssueLinkRow 와의 의도적 차이).
-          <Button
-            variant="ghost"
-            size="icon"
-            // 링크 이름을 넣어 여러 링크 중 대상을 구분한다 — 「드라이브」는 확인창 제목과 맞춘다(WP-1871).
-            aria-label={`${link.name} 드라이브 링크 제거`}
-            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:-my-2.5 pointer-coarse:size-11 pointer-coarse:opacity-100"
-            data-testid={`issue-drive-link-remove-${link.driveFileId}`}
-            onClick={onRemove}
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <RemoveButton label={link.name} testId={`issue-drive-link-remove-${link.driveFileId}`} onClick={onRemove} />
         )}
       </div>
       {/* 드라이브 위치 — 휴지통이면 텍스트만, 아니면 공간 딥링크 버튼 */}
@@ -106,5 +110,26 @@ export function IssueDriveLinkItem({
         </button>
       )}
     </li>
+  )
+}
+
+/**
+ * 링크 제거 × — 마우스는 hover·키보드 포커스 때 노출(WP-498 — display:none 이면 Tab 순서에서 빠져 키보드로 닿지 않았다).
+ * WP-237: 터치 기기(pointer: coarse)는 hover 가 없어 상시 노출 + 44px 터치 영역(음수 세로 마진으로 행 높이는 유지).
+ * ⋯ 로 감추지 않는 이유: 해제는 확인창을 거치므로 상시 노출해도 오조작이 바로 실행되지 않는다(즉시 실행인 IssueLinkRow 와의 의도적 차이).
+ */
+function RemoveButton({ label, testId, onClick }: { label: string; testId: string; onClick: () => void }) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      // 링크 이름을 넣어 여러 링크 중 대상을 구분한다 — 「드라이브」는 확인창 제목과 맞춘다(WP-1871).
+      aria-label={`${label} 드라이브 링크 제거`}
+      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:-my-2.5 pointer-coarse:size-11 pointer-coarse:opacity-100"
+      data-testid={testId}
+      onClick={onClick}
+    >
+      <X className="h-4 w-4" />
+    </Button>
   )
 }

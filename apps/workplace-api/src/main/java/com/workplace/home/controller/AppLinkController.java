@@ -29,7 +29,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -131,17 +130,15 @@ public class AppLinkController {
   }
 
   /**
-   * 드라이브 폴더 링크(/drive/spaces/{spaceId}?folderId={id}, WP-1536) — 폴더 목록을 열 때와 같은 VIEWER 판정. 링크의
-   * 공간(spaceId)을 함께 받아, 없거나 휴지통에 있거나 볼 수 없거나 그 공간에 없는(링크를 눌러도 열리지 않는) 폴더는 모두 같은 404(폴더·공간 이름이 새지
-   * 않는다).
+   * 드라이브 폴더 링크(/drive/spaces/{spaceId}?folderId={id}, WP-1536) — 폴더 목록을 열 때와 같은 VIEWER 판정. 폴더를 옮기면
+   * 링크의 spaceId 는 낡으므로 받지 않고, 지금 공간으로 판정해 이동할 공간·폴더 id 를 함께 준다(WP-3317). 없거나 휴지통에 있거나 볼 수 없는 폴더는 모두
+   * 같은 404(폴더·공간 이름이 새지 않는다).
    */
   @GetMapping("/folders/{id}")
   public AppLinkCard folder(
-      @AuthenticationPrincipal Long callerId,
-      @PathVariable("id") long folderId,
-      @RequestParam("spaceId") long spaceId) {
-    var f = driveFolderService.linkCard(callerId, spaceId, folderId);
-    return AppLinkCard.folder(f.name(), f.spaceName());
+      @AuthenticationPrincipal Long callerId, @PathVariable("id") long folderId) {
+    var f = driveFolderService.linkCard(callerId, folderId);
+    return AppLinkCard.folder(f.name(), f.spaceName(), f.spaceId(), folderId);
   }
 
   /**

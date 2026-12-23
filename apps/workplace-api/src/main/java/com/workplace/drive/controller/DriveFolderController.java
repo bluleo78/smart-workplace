@@ -4,6 +4,7 @@ import com.workplace.drive.dto.CreateFolderRequest;
 import com.workplace.drive.dto.DriveFolderPathSegment;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveItemListResponse;
+import com.workplace.drive.dto.DriveLocationResponse;
 import com.workplace.drive.dto.DriveMoveResult;
 import com.workplace.drive.dto.RenameFolderRequest;
 import com.workplace.drive.dto.TargetParentRequest;
@@ -36,6 +37,15 @@ public class DriveFolderController {
 
   /** 공간을 넘는 이동(WP-3316). */
   private final DriveSpaceTransfers spaceTransfers;
+
+  /** 파일·폴더의 지금 위치(WP-3317) — 옮긴 뒤 옛 주소를 바꾸는 데 쓴다. 둘 중 하나를 주고, 둘 다면 파일 기준. */
+  @GetMapping("/locations")
+  public ResponseEntity<DriveLocationResponse> location(
+      @AuthenticationPrincipal Long callerId,
+      @RequestParam(value = "fileId", required = false) Long fileId,
+      @RequestParam(value = "folderId", required = false) Long folderId) {
+    return ResponseEntity.ok(folderService.location(callerId, fileId, folderId));
+  }
 
   /** 폴더의 조상 경로(루트→대상) — breadcrumb 용. */
   @GetMapping("/folders/{id}/path")

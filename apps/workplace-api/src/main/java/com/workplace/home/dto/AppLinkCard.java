@@ -34,8 +34,8 @@ import java.util.List;
  * @param typeLabel SHARE(OPEN) — 사람이 읽는 종류 이름(메신저 미리보기 카드와 같은 표기)
  * @param sizeBytes SHARE(OPEN) — 파일 크기
  * @param expiresAt SHARE(OPEN) — 링크 만료 시각(만료일 없는 링크면 없음)
- * @param driveSpaceId SHARE(MEMBER) — 드라이브 공간 id
- * @param driveFolderId SHARE(MEMBER) — 파일이 든 폴더 id(루트면 없음)
+ * @param driveSpaceId SHARE(MEMBER) — 드라이브 공간 id / FOLDER — 폴더가 지금 있는 공간 id
+ * @param driveFolderId SHARE(MEMBER) — 파일이 든 폴더 id(루트면 없음) / FOLDER — 그 폴더 id
  * @param driveFileId SHARE(MEMBER) — 드라이브 파일 id
  * @param shareTarget SHARE — FILE | FOLDER(WP-1538, SHARE 카드면 늘 싣는다. JSON 은 enum 이름 문자열)
  * @param audience SHARE(폴더 MEMBER·OPEN) — EXTERNAL | INTERNAL
@@ -114,10 +114,12 @@ public record AppLinkCard(
     return new Builder("FILE", name).build();
   }
 
-  /** 드라이브 폴더 카드(WP-1536) — 폴더 이름과 그 폴더가 있는 공간 이름. */
-  public static AppLinkCard folder(String name, String spaceName) {
+  /** 드라이브 폴더 카드(WP-1536) — 폴더 이름과 공간 이름, 지금 위치로 가는 공간·폴더 id(WP-3317). */
+  public static AppLinkCard folder(String name, String spaceName, long spaceId, long folderId) {
     Builder b = new Builder("FOLDER", name);
     b.spaceName = spaceName;
+    b.driveSpaceId = spaceId;
+    b.driveFolderId = folderId;
     return b.build();
   }
 
