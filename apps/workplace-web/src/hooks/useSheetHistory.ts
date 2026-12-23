@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { useHistoryParam, useStripStaleStateMark } from '@/hooks/useHistoryParam'
-import { hasLiveStateMark } from '@/lib/historyParam'
+import { currentHistoryIdx, currentHistoryState, hasLiveStateMark, readOpenMark } from '@/lib/historyParam'
 
 interface Options {
   /** state 모드 표식 키(시트마다 고유). */
@@ -36,13 +36,18 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
   // 열렸다 닫힌 전이에서만 — 닫힌 채 마운트(새로고침 뒤 남은 표식)에서는 뒤로 가면 안 된다.
   // 열린 직후에 닫히면 라우터 위치가 아직 브라우저를 못 따라와 popMark 가 무시된다(false, WP-3321). 「걷는 중」을 기억해 두면
   // 위치가 따라오며 popMark 가 새로 만들어질 때 이 이펙트가 다시 돈다. 다시 열렸거나, 걷었거나, 표식이 없어졌으면 그만둔다.
+  // 다시 시도할 때는 지금 항목이 이 시트가 쌓은 것일 때만 걷는다 — 표식은 위에 겹친 오버레이의 항목도 이어받아, 그대로 걷으면
+  // 그 오버레이까지 닫힌다. 겹친 것이 닫혀 이 시트의 항목으로 돌아오면 그때 걷는다.
   const wasOpen = useRef(false)
   const withdrawing = useRef(false)
   useEffect(() => {
-    if (open) withdrawing.current = false
-    else if (wasOpen.current) withdrawing.current = true
+    const justClosed = !open && wasOpen.current
     wasOpen.current = open
-    if (withdrawing.current && (!hasLiveStateMark(historyKey) || popMark())) withdrawing.current = false
+    if (open) withdrawing.current = false
+    else if (justClosed) withdrawing.current = true
+    if (!withdrawing.current) return
+    const onOwnEntry = readOpenMark(currentHistoryState(), historyKey) === currentHistoryIdx()
+    if (!hasLiveStateMark(historyKey) || ((justClosed || onOwnEntry) && popMark())) withdrawing.current = false
   }, [open, historyKey, popMark])
 
   // 열린 채로 언마운트되면(MobileEpicSheet 처럼 열 때만 마운트하는 호출부는 닫기 = 언마운트) 남은 표식을 되돌린다.
