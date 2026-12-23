@@ -1,6 +1,7 @@
 // 노트 버전 미리보기의 변경 표시 배치·멘션 라벨 — WP-2429(wiki-revisions E2E 의 표 셀·멘션 시나리오를 옮김, WP-324).
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
@@ -40,5 +41,42 @@ describe('WikiRevisionPreview 변경 표시', () => {
     await waitFor(() => expect([...p.querySelectorAll('span.wiki-diff-added')].map((e) => e.textContent)).toEqual(['@앨리스 (제품기획)', '@사용자 99']))
     // 지운 멘션은 보는 판의 칩 그대로(취소선) — 칩도 같은 라벨 규칙이다.
     expect([...p.querySelectorAll('[data-mtype].wiki-diff-removed, .wiki-diff-removed [data-mtype]')].map((e) => e.textContent)).toEqual(['@사용자 11', '@앨리스 (제품기획)'])
+  })
+})
+
+/** 판과 변경 표시를 바꿔 다시 그리는 화면 — 버전 기록에서 다른 판을 고르는 것과 같다. */
+function SwitchingPreview() {
+  const [next, setNext] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setNext(true)}>
+        다음 판
+      </button>
+      <WikiRevisionPreview pageId={282} title="판" body={next ? '둘째 판' : '첫 판'} compareTo={next ? '셋째 판' : null} showDiff={next} />
+    </>
+  )
+}
+
+/** 읽기 전용 본문은 이름 있는 문서 하나로 읽히고 입력란은 없다. */
+function expectReadonlyBody(body: HTMLElement) {
+  expect(body).toHaveClass('ProseMirror')
+  expect(body).not.toHaveAttribute('aria-multiline')
+  expect(body).not.toHaveAttribute('aria-readonly')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+}
+
+describe('WikiRevisionPreview 접근 이름(WP-3263)', () => {
+  test('미리보기 본문은 이름 없는 입력란이 아니라 「페이지 본문」 문서로 읽히고, 판과 변경 표시가 바뀌어도 그대로다', async () => {
+    const { user } = renderScreen(<SwitchingPreview />, {
+      handlers: [http.get('/api/v1/wiki/pages/:id/mentions', () => HttpResponse.json([]))],
+    })
+    const body = await screen.findByRole('document', { name: '페이지 본문' })
+    await waitFor(() => expect(body).toHaveTextContent('첫 판'))
+    expectReadonlyBody(body)
+
+    await user.click(screen.getByRole('button', { name: '다음 판' }))
+    const redrawn = screen.getByRole('document', { name: '페이지 본문' })
+    await waitFor(() => expect(redrawn).toHaveTextContent('둘째'))
+    expectReadonlyBody(redrawn)
   })
 })
