@@ -1027,6 +1027,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             yaml={yaml}
             parsed={parsedGraph}
             readOnly={editLocked}
+            // 게시 확인 창·저장 요청은 그때의 초안을 보낸다 — 그사이 기다리던 「자동 정렬」이 초안을 바꾸면 끝난 뒤 지워진다(WP-3290).
+            // busy(readOnly)는 다음 렌더에야 바뀌므로 진행 중인 쓰기는 여기서 바로 읽는다
+            isLayoutHeld={() => publishConfirmation !== null || queryClient.isMutating({ mutationKey: workflowKeys.detail(id), exact: true }) > 0}
             onChange={editDraft}
             onOpenYaml={openYamlDiagnostics}
             drawer={drawer}

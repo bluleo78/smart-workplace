@@ -171,6 +171,32 @@ function Editor({ yaml, drawer = null }: { yaml: string; drawer?: DrawerState })
   )
 }
 
+/**
+ * 캔버스 바깥 div(workflow-canvas·workflow-graph-canvas)를 보는 크기 변화 관찰자만 잡아 직접 부른다 — jsdom 은 크기 변화를 알리지 않는다.
+ * xyflow 의 노드 측정 관찰자는 건드리지 않는다. 그리기 전에 부르고, 끝나면 restore 한다.
+ */
+function captureCanvasResize() {
+  const observers: { cb: ResizeObserverCallback; ro: ResizeObserver }[] = []
+  const Original = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(target: Element) {
+      if (['workflow-canvas', 'workflow-graph-canvas'].includes(target.getAttribute('data-testid') ?? '')) observers.push({ cb: this.cb, ro: this as unknown as ResizeObserver })
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  return {
+    // 잡은 관찰자가 없으면 「안 불렸다」 단언이 헛통과한다
+    resize: () => {
+      expect(observers.length).toBeGreaterThan(0)
+      for (const o of observers) o.cb([], o.ro)
+    },
+    restore: () => { globalThis.ResizeObserver = Original },
+  }
+}
+
 /** 노드가 그려질 때까지 기다린다 — 가상화하면 특정 노드가 화면 밖일 수 있어 아무 노드나 하나 보이면 된다 */
 const ready = () => waitFor(() => expect(document.querySelector('.react-flow__node')).not.toBeNull())
 /** 조건을 만족하는 마지막 원소의 위치(없으면 -1) — 타입 라이브러리(es2022)에 findLastIndex 가 없어 직접 둔다 */
@@ -285,6 +311,30 @@ describe('편집기 — 「맞춤」 을 기다리는 사이의 조작', () => {
     fireEvent.click(document.querySelector('.react-flow__node')!)
     await act(() => afterNextPaint())
     expect(spy.durations).not.toContain(0)
+  })
+
+  // WP-3290 리뷰 후속 — 버려진 「맞춤」 이 「만지지 않은 시야」 표지를 남기면 다음 크기 변화 때 시야가 전체 맞춤으로 바뀐다
+  it.each([
+    ['맞춤 뒤 노드를 연다', ['축소', '맞춤', '노드']],
+    ['두 번 누른 뒤 노드를 연다', ['축소', '맞춤', '맞춤', '노드']],
+    ['두 번 누르는 사이 시야를 만진다', ['맞춤', '축소', '맞춤', '노드']],
+  ])('fitButton_cancelled_keepsUserViewportOnResize — %s', async (_name, steps) => {
+    const canvas = captureCanvasResize()
+    try {
+      renderWithProviders(<Editor yaml={yamlWithTotal(40)} />)
+      await ready()
+      await waitFor(() => expect(spy.setViewport.length).toBeGreaterThanOrEqual(1))
+      spy.stubViewport = true
+      for (const step of steps) {
+        fireEvent.click(step === '노드' ? document.querySelector('.react-flow__node')! : screen.getByRole('button', { name: step }))
+      }
+      await act(() => afterNextPaint())
+      const before = spy.setViewport.length
+      act(() => canvas.resize())
+      expect(spy.setViewport).toHaveLength(before)
+    } finally {
+      canvas.restore()
+    }
   })
 })
 
@@ -422,19 +472,7 @@ describe.each([
   ['읽기 전용 캔버스', (yaml: string) => renderWithProviders(<div style={{ width: CANVAS_WIDTH, height: CANVAS_HEIGHT }}><WorkflowCanvas yaml={yaml} /></div>)],
 ] as const)('%s — Tab 이동 뒤 크기 변화', (_name, render) => {
   it('tabPan_thenResize_doesNotRefitAndKeepsFocusedNodeInView', async () => {
-    // 크기 변화 관찰자를 잡아 직접 부른다 — jsdom 은 크기 변화를 알리지 않는다
-    // 캔버스 바깥 div(workflow-canvas·workflow-graph-canvas)를 보는 관찰자만 잡는다 — xyflow 의 노드 측정 관찰자는 건드리지 않는다
-    const observers: { cb: ResizeObserverCallback; ro: ResizeObserver }[] = []
-    const Original = globalThis.ResizeObserver
-    globalThis.ResizeObserver = class {
-      cb: ResizeObserverCallback
-      constructor(cb: ResizeObserverCallback) { this.cb = cb }
-      observe(target: Element) {
-        if (['workflow-canvas', 'workflow-graph-canvas'].includes(target.getAttribute('data-testid') ?? '')) observers.push({ cb: this.cb, ro: this as unknown as ResizeObserver })
-      }
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver
+    const canvas = captureCanvasResize()
     try {
       render(yamlWithTotal(60))
       await ready()
@@ -450,12 +488,12 @@ describe.each([
       const afterTab = spy.setViewport.length
       const viewport = spy.flow!.getViewport()
       // 크기가 바뀌었다고 알린다 — 처음 맞춤으로 되돌리지 않는다
-      act(() => { for (const o of observers) o.cb([], o.ro) })
+      act(() => canvas.resize())
       expect(spy.setViewport).toHaveLength(afterTab)
       expect(spy.flow!.getViewport()).toEqual(viewport)
       expect(nodeEl(next)).not.toBeNull()
     } finally {
-      globalThis.ResizeObserver = Original
+      canvas.restore()
     }
   })
 })

@@ -252,7 +252,7 @@ const parseCache = new Map<string, { graph: WorkflowGraph } | { error: string }>
 /**
  * parseWorkflowGraph 의 읽기 전용 경로용 캐시판 — 같은 원문이면 같은 결과 객체(성공·오류 모두)를 돌려준다.
  * 실행 행을 누를 때마다 `key=runId` 로 캔버스가 다시 마운트되어 같은 게시본 YAML 을 매번 47ms 씩 다시 파싱했기 때문(WP-2810 recon).
- * 읽기 전용 경로 전용 — 결과 객체를 호출자들이 공유하므로 고치면 안 된다. 편집기는 변이하므로 parseWorkflowGraph 를 쓴다.
+ * 읽기 전용 경로 전용 — 결과 객체를 호출자들이 공유하므로 고치면 안 된다. 편집기는 변이하므로 parseEditorGraph 를 쓴다.
  */
 export function parseWorkflowGraphCached(yaml: string): { graph: WorkflowGraph } | { error: string } {
   return lruMemo(parseCache, yaml, () => parseWorkflowGraph(yaml))

@@ -7,9 +7,9 @@ import { useMemo, useState } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
-import { sleep } from '@/lib/abortableWait'
 import { afterNextPaint } from '@/lib/afterNextPaint'
 import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
+import { flushAutoLayout } from '@/test/kits/projects/workflowAutoLayout'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -83,7 +83,7 @@ vi.mock('sonner', async (importOriginal) => {
 
 // ReactFlow 속성(connectionMode·onConnect·edges)을 가로채려고 감싼다 — jsdom 에서는 끌어 잇기를 흉내 낼 수 없다(WP-2089).
 const captured = vi.hoisted(() => ({
-  props: null as null | { connectionMode?: unknown; onConnect?: (c: Connection) => void; edges?: Edge[]; onNodesChange?: (changes: NodeChangeset) => void },
+  props: null as null | { connectionMode?: unknown; onConnect?: (c: Connection) => void; edges?: Edge[]; onNodesChange?: (changes: NodeChangeset) => void; onConnectStart?: () => void },
 }))
 // 시야 이동(setViewport)을 기록하고, viewport 를 주면 getViewport 가 그 값을 돌려준다 — 노드 보이기 이동의 기준 시야를 보는 테스트용(WP-2184 리뷰).
 // 비어 있으면(null) 실제 값 그대로라 다른 테스트에는 영향이 없다.
@@ -181,7 +181,7 @@ const NO_GRAPH_PROBLEMS: GraphProblems = { problems: [], checking: false, failed
  * 부모가 yaml·서랍 상태를 들고 있는 것처럼 onChange·onDrawerChange 결과를 다시 내려 주는 하네스 — 연속 편집이 쌓이는지 본다.
  * initial 이 바뀌면(rerender) 그 YAML 로 갈아 끼운다 — 바깥(YAML 편집기 등)에서 문서가 바뀐 경우를 흉내 낸다.
  */
-function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false, withViewSwitch = false, onRename = async () => {}, onDelete = () => {} }: {
+function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false, withViewSwitch = false, onRename = async () => {}, onDelete = () => {}, isLayoutHeld }: {
   initial: string; readOnly?: boolean; onYaml?: (y: string) => void; onOpenYaml?: () => void; problems?: GraphProblems
   /** 편집기 밖의 헤더 검사 배지 흉내 — 눌러 개요 서랍을 연다(포커스가 편집기 밖에 남는 경로) */
   withBadge?: boolean
@@ -189,6 +189,7 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
   withViewSwitch?: boolean
   onRename?: (name: string) => Promise<void>
   onDelete?: () => void
+  isLayoutHeld?: () => boolean
 }) {
   const [yaml, setYaml] = useState(initial)
   const [prevInitial, setPrevInitial] = useState(initial)
@@ -208,6 +209,7 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
           yaml={yaml}
           parsed={parsed}
           readOnly={readOnly}
+          isLayoutHeld={isLayoutHeld}
           onChange={(next) => { setYaml(next); onYaml?.(next) }}
           onOpenYaml={onOpenYaml}
           drawer={drawer}
@@ -552,16 +554,6 @@ it('autoLayout_button_writesLayout', async () => {
   expect(doc(onYaml.mock.lastCall![0]).layout.triage).toBeDefined()
 })
 
-/** 「자동 정렬」이 미뤄 둔 작업(화면 갱신 뒤 계산·반영)이 모두 끝날 때까지 기다린다(WP-3290). */
-async function flushAutoLayout() {
-  await act(async () => {
-    await afterNextPaint()
-    await sleep(0)
-    await sleep(0)
-    await sleep(0)
-  })
-}
-
 const clickAutoLayout = () => fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
 
 // WP-3290 — 누른 상태가 먼저 그려지게 계산과 반영을 뒤 작업으로 미룬다
@@ -625,6 +617,48 @@ it('기다리는 사이 닫히면 반영하지 않는다', async () => {
   const { unmount } = renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
   clickAutoLayout()
   unmount()
+  await flushAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
+})
+
+// WP-3290 리뷰 후속 — 끄는 도중에 모든 노드가 새 자리로 옮겨 가지 않게
+it('기다리는 사이 노드를 끌기 시작하면 정렬을 버리고 끈 자리만 반영한다', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  const drag = (dragging: boolean) => act(() => {
+    captured.props!.onNodesChange!(new NodeChangeset([{ id: 'triage', type: 'position', position: { x: 40, y: 80 }, dragging }]))
+  })
+  clickAutoLayout()
+  drag(true)
+  await flushAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
+  drag(false)
+  expect(onYaml).toHaveBeenCalledTimes(1)
+  expect(onYaml.mock.lastCall![0]).not.toBe(autoLayout(RECOVERY))
+})
+
+it('끝 알림 없이 끊긴 끌기 뒤에 다시 누른 자동 정렬은 반영한다', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  act(() => {
+    captured.props!.onNodesChange!(new NodeChangeset([{ id: 'triage', type: 'position', position: { x: 40, y: 80 }, dragging: true }]))
+  })
+  clickAutoLayout()
+  await flushAutoLayout()
+  expect(onYaml).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['문서를 붙잡아 두면', { held: true, connect: false }],
+  ['연결선을 끌기 시작하면', { held: false, connect: true }],
+])('기다리는 사이 %s 정렬을 버린다', async (_name, { held, connect }) => {
+  const onYaml = vi.fn()
+  let holding = false
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} isLayoutHeld={() => holding} />)
+  clickAutoLayout()
+  // 누른 뒤에 붙잡는다 — 다시 그리지 않아도 읽혀야 한다
+  holding = held
+  if (connect) act(() => { captured.props!.onConnectStart!() })
   await flushAutoLayout()
   expect(onYaml).not.toHaveBeenCalled()
 })
