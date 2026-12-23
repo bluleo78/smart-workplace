@@ -118,7 +118,7 @@ E2E 를 vitest 로 옮길 때는 옮긴 테스트마다 로직을 일부러 깨 
   - 첫 `findBy*` 에는 `{ timeout: PAGE_LOAD_TIMEOUT }`(45초) — 워커가 페이지 모듈을 처음 불러오는 데 5~6초, 부하가 크면 20초 넘게 든다. 그 뒤 단언은 따로 주지 않는다 — `renderPage` 가 그 테스트의 RTL 기본 대기를 5초(`PAGE_ASYNC_TIMEOUT`)로 늘려 두어 부하 속 「요청 → 다시 그리기」도 기다린다(WP-1006)
   - 주소 이동은 반환값 `location()` 으로 단언한다. 쓰기 요청은 핸들러에서 `request.json()` 을 모아 비교한다
   - 라우터는 jsdom 의 실제 세션 히스토리를 쓴다(BrowserRouter, WP-995) — `window.location`·`history.state`·뒤로 가기가 브라우저처럼 움직인다. `history.back()` 으로 닫는 화면을 닫은 직후 다시 열 때는 `await settleHistory()`(jsdom 이 이동을 타이머 몇 개에 걸쳐 끝낸다). 테스트 사이 정리는 `setup.ts` 가 한다
-  - jsdom 에 없는 `Element.scrollTo`·포인터 캡처·`URL.createObjectURL` 은 `setup.ts` 가 빈 구현으로 깐다 — 테스트 파일에서 다시 넣지 않는다. 캔버스는 전역으로 넣지 않는다(간트는 `test/kits/projects/timeline.ts` 의 `stubCanvas`)
+  - jsdom 에 없는 `Element.scrollTo`·포인터 캡처·`URL.createObjectURL` 은 `setup.ts` 가 빈 구현으로 깐다. `Blob.stream`(올린 파일 읽기)도 같은 곳에서 채우되, 이것은 실제 내용이 읽히는 구현이다(WP-3305). 모두 테스트 파일에서 다시 넣지 않는다. 캔버스는 전역으로 넣지 않는다(간트는 `test/kits/projects/timeline.ts` 의 `stubCanvas`)
   - 이슈 상세 화면 목은 `test/kits/projects/issueDetailStubs.ts` 의 `issueDetailHandlers`(프로젝트·멤버·상세·하위 조회 전부)·`issueDetailSubHandlers`(상세·하위 조회만) 하나다
   - 글자 입력은 키 하나하나가 의미 있을 때만 `user.type`(키당 약 25ms), 값만 채우면 `user.paste`·`fireEvent.change`
   - Radix 하위 메뉴는 호버 대신 키보드(포커스 → `{ArrowRight}`)로 연다 — jsdom 은 레이아웃이 없어 호버로 연 하위 메뉴가 포인터를 옮기는 순간 닫힌다

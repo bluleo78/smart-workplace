@@ -44,6 +44,19 @@ Element.prototype.hasPointerCapture ??= () => false
 Element.prototype.setPointerCapture ??= () => {}
 Element.prototype.releasePointerCapture ??= () => {}
 
+// Blob.stream — 올린 파일의 내용을 읽는다. jsdom 의 File 에는 없어, Node 24.13(undici 7.18)에서는 FormData 가 다시 감싼
+// 파일의 multipart 본문 읽기가 끝나지 않고 파일 올리기 응답이 화면까지 오지 않는다(WP-3305). 빈 구현이 아니라 실제 바이트를 내보낸다.
+Blob.prototype.stream ??= function (this: Blob) {
+  return new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start: async (controller) => {
+      const bytes = new Uint8Array(await this.arrayBuffer())
+      // 빈 파일은 조각 없이 끝낸다 — 빈 조각을 내보내면 Node 24.13 의 multipart 본문 읽기가 다시 멈춘다.
+      if (bytes.byteLength > 0) controller.enqueue(bytes)
+      controller.close()
+    },
+  })
+}
+
 // objectURL — 인증 이미지·첨부 미리보기·다운로드가 blob 을 objectURL 로 바꾼다. jsdom 엔 없어 가짜 URL 을 준다(픽셀 렌더는 관심사가 아니다).
 // 값을 단언하는 테스트는 vi.spyOn(URL, 'createObjectURL') 로 바꾼다 — 여기서 메서드가 생겨 spyOn 이 가능해진다.
 // 캔버스(getContext)는 보강하지 않는다 — useThemeColor·imageDownscale 이 null 컨텍스트를 「캔버스 없음」으로 다루므로,
