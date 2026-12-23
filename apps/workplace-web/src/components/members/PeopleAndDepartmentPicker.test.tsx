@@ -1,8 +1,9 @@
 // 사람·조직 선택 팝오버(role=dialog) 접근 가능한 이름(WP-2067).
+import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
@@ -125,62 +126,77 @@ describe('PeopleAndDepartmentPicker', () => {
     expect(onSelectPerson).toHaveBeenCalledWith(201, { name: '일정봇', kind: 'AGENT' })
   })
 
-  describe('검색 상태 공지(WP-3261)', () => {
-    const status = () => screen.getByTestId('share-target-result-status')
-    // 공지는 0ms 타이머로 채워진다 — 「알리지 않는다」를 볼 때는 그 타이머가 돌 시간을 준 뒤(300ms debounce 보다 짧게) 본다.
-    const afterFill = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
-    /** 상태 글이 바뀔 때마다 모은다(빈 글은 뺀다) — 시간에 기대지 않고 읽힌 순서를 본다. */
-    const recordStatus = () => {
-      const seen: string[] = []
-      const observer = new MutationObserver(() => {
-        const text = status().textContent
-        if (text) seen.push(text)
-      })
-      observer.observe(status(), { childList: true, characterData: true, subtree: true })
-      return seen
+  const status = () => screen.getByTestId('share-target-result-status')
+  // 공지는 0ms 타이머로 채워진다 — 「알리지 않는다」를 볼 때는 그 타이머가 돌 시간을 준 뒤(300ms debounce 보다 짧게) 본다.
+  const afterFill = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+  /** 상태 글이 바뀔 때마다 모은다(빈 글은 뺀다) — 시간에 기대지 않고 읽힌 순서를 본다. */
+  const recordStatus = () => {
+    const seen: string[] = []
+    const observer = new MutationObserver(() => {
+      const text = status().textContent
+      if (text) seen.push(text)
+    })
+    observer.observe(status(), { childList: true, characterData: true, subtree: true })
+    return seen
+  }
+  const person = (userId: number, name: string) =>
+    createMember({ userId, username: `user${userId}`, name, email: `user${userId}@example.com` })
+  const page = (content: ReturnType<typeof createMember>[], totalPages = 1) =>
+    HttpResponse.json(createPageResponse(content, { size: 20, totalElements: content.length * totalPages, totalPages }))
+  /** 20명이 오고 다음 쪽이 남은 첫 쪽. */
+  const firstOfTwoPages = () => page(Array.from({ length: 20 }, (_, i) => person(i + 1, `사람${i + 1}`)), 2)
+  /** 검색어(search 파라미터)별 사람 응답을 정해 창을 띄우고 검색창 입력 도우미를 돌려준다. */
+  function renderPicker(
+    people: (search: string, pageNo: number) => Response | Promise<Response>,
+    {
+      shared = [],
+      onSelectDepartment,
+      groupsReady,
+      groups,
+      queryRetry,
+    }: {
+      shared?: UserGroupNode[]
+      onSelectDepartment?: () => void
+      groupsReady?: Promise<void>
+      /** /user-groups 응답을 바꾼다 — 없으면 shared 를 담은 트리(WP-3281). */
+      groups?: () => Response | Promise<Response>
+      /** 조회 재시도 횟수 — 재시도를 기다리다 연결이 끊기는 상태를 만들 때만(WP-3281). */
+      queryRetry?: number
+    } = {},
+  ) {
+    const { user } = renderScreen(
+      <PeopleAndDepartmentPicker
+        open
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">추가</button>}
+        existingUserIds={new Set()}
+        onSelectPerson={vi.fn()}
+        onSelectDepartment={onSelectDepartment}
+      />,
+      {
+        queryRetry,
+        handlers: [
+          http.get('/api/v1/members', ({ request }) => {
+            const params = new URL(request.url).searchParams
+            return people(params.get('search') ?? '', Number(params.get('page') ?? 0))
+          }),
+          http.get('/api/v1/user-groups', async () => {
+            await groupsReady
+            return groups ? groups() : HttpResponse.json({ shared, personal: [] })
+          }),
+        ],
+      },
+    )
+    const search = async (text: string) => {
+      const combobox = screen.getByRole('combobox')
+      await user.clear(combobox)
+      await user.click(combobox)
+      await user.paste(text)
     }
-    const person = (userId: number, name: string) =>
-      createMember({ userId, username: `user${userId}`, name, email: `user${userId}@example.com` })
-    const page = (content: ReturnType<typeof createMember>[], totalPages = 1) =>
-      HttpResponse.json(createPageResponse(content, { size: 20, totalElements: content.length * totalPages, totalPages }))
-    /** 20명이 오고 다음 쪽이 남은 첫 쪽. */
-    const firstOfTwoPages = () => page(Array.from({ length: 20 }, (_, i) => person(i + 1, `사람${i + 1}`)), 2)
-    /** 검색어(search 파라미터)별 사람 응답을 정해 창을 띄우고 검색창 입력 도우미를 돌려준다. */
-    function renderPicker(
-      people: (search: string, pageNo: number) => Response | Promise<Response>,
-      { shared = [], onSelectDepartment, groupsReady }: { shared?: UserGroupNode[]; onSelectDepartment?: () => void; groupsReady?: Promise<void> } = {},
-    ) {
-      const { user } = renderScreen(
-        <PeopleAndDepartmentPicker
-          open
-          onOpenChange={vi.fn()}
-          trigger={<button type="button">추가</button>}
-          existingUserIds={new Set()}
-          onSelectPerson={vi.fn()}
-          onSelectDepartment={onSelectDepartment}
-        />,
-        {
-          handlers: [
-            http.get('/api/v1/members', ({ request }) => {
-              const params = new URL(request.url).searchParams
-              return people(params.get('search') ?? '', Number(params.get('page') ?? 0))
-            }),
-            http.get('/api/v1/user-groups', async () => {
-              await groupsReady
-              return HttpResponse.json({ shared, personal: [] })
-            }),
-          ],
-        },
-      )
-      const search = async (text: string) => {
-        const combobox = screen.getByRole('combobox')
-        await user.clear(combobox)
-        await user.click(combobox)
-        await user.paste(text)
-      }
-      return { user, search }
-    }
+    return { user, search }
+  }
 
+  describe('검색 상태 공지(WP-3261)', () => {
     it('검색어를 바꾸면 결과 건수를 알리고, 받는 동안에는 이전 건수를 남기지 않는다(WP-3261)', async () => {
       const held = gate()
       const { search } = renderPicker(async (q) => {
@@ -298,6 +314,226 @@ describe('PeopleAndDepartmentPicker', () => {
 
       await search('박')
       await waitFor(() => expect(status()).toHaveTextContent(/^검색에 실패했습니다$/))
+    })
+  })
+
+  describe('조회 실패·대기(WP-3281)', () => {
+    const failed = () => new HttpResponse(null, { status: 500 })
+    /** 사람은 검색어가 없을 때만 한 명, 검색하면 0명 — 검색 뒤 보일 후보가 없는 상태를 만든다. */
+    const noMatch = (q: string) => page(q ? [] : [person(1, '김하나')])
+    /** 목록 자리 글과 상태 영역 글이 똑같이 text 가 되는지 — 두 곳의 글이 같아 따로 본다. */
+    const expectListAndStatus = async (text: string) => {
+      await waitFor(() => expect(screen.getByRole('listbox').textContent).toBe(text))
+      await waitFor(() => expect(status().textContent).toBe(text))
+    }
+
+    it('조직도를 받지 못하면 0건 대신 불러오지 못했다고 알린다(WP-3281)', async () => {
+      const { search } = renderPicker(noMatch, { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      await expectListAndStatus('조직도·내 그룹을 불러오지 못했습니다')
+    })
+
+    it('조직 탭과 내 그룹 탭은 그 섹션 이름으로 실패를 알린다(WP-3281)', async () => {
+      const { user, search } = renderPicker(noMatch, { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      await user.click(screen.getByTestId('share-target-tab-departments'))
+      await expectListAndStatus('조직도를 불러오지 못했습니다')
+      await user.click(screen.getByTestId('share-target-tab-groups'))
+      await expectListAndStatus('내 그룹을 불러오지 못했습니다')
+    })
+
+    it('부서를 쓰지 않는 창은 내 그룹만 말한다(WP-3281)', async () => {
+      const { search } = renderPicker(noMatch, { groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      await expectListAndStatus('내 그룹을 불러오지 못했습니다')
+    })
+
+    it('사람 탭에서는 조직도 실패를 말하지 않는다(WP-3281)', async () => {
+      const { user, search } = renderPicker(noMatch, { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      await user.click(screen.getByTestId('share-target-tab-people'))
+      await expectListAndStatus('결과가 없습니다')
+    })
+
+    it('둘 다 실패하면 두 문구를 함께 알린다(WP-3281)', async () => {
+      const { search } = renderPicker(failed, { onSelectDepartment: vi.fn(), groups: failed })
+      await search('박')
+      await expectListAndStatus('사람 검색에 실패했습니다 · 조직도·내 그룹을 불러오지 못했습니다')
+    })
+
+    it('0건일 때 보이지 않는 조직도를 기다리지 않는다(WP-3281)', async () => {
+      const held = gate()
+      const { user, search } = renderPicker(noMatch, { onSelectDepartment: vi.fn(), groupsReady: held.promise })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      await user.click(screen.getByTestId('share-target-tab-people'))
+      await expectListAndStatus('결과가 없습니다')
+      held.release()
+    })
+
+    it('0건일 때 보이지 않는 사람 조회를 기다리지 않는다(WP-3281)', async () => {
+      const held = gate()
+      const { user, search } = renderPicker(
+        async () => {
+          await held.promise
+          return page([])
+        },
+        { onSelectDepartment: vi.fn() },
+      )
+      await user.click(screen.getByTestId('share-target-tab-departments'))
+      await search('없는말')
+      await expectListAndStatus('결과가 없습니다')
+      held.release()
+    })
+
+    // 연결을 끊는 테스트가 도중에 실패해도 다음 테스트는 온라인에서 시작한다.
+    afterEach(() => act(() => onlineManager.setOnline(true)))
+    const goOffline = () => act(() => onlineManager.setOnline(false))
+    const goOnline = () => act(() => onlineManager.setOnline(true))
+
+    it('연결이 끊겨 멈춘 검색은 0건 대신 실패를 알리고, 다시 연결되면 결과를 보인다(WP-3281)', async () => {
+      const { search } = renderPicker((q) => page([q ? person(3, '박세찬') : person(1, '김하나')]))
+      await screen.findByRole('option', { name: /김하나/ })
+      // 조직도까지 받은 뒤에 끊는다 — 사람 조회만 멈춘다.
+      await waitFor(() => expect(screen.getByTestId('share-target-tab-groups').textContent).toBe('내 그룹0'))
+      goOffline()
+      await search('박')
+      await expectListAndStatus('검색에 실패했습니다')
+
+      goOnline()
+      await screen.findByRole('option', { name: /박세찬/ })
+      await waitFor(() => expect(status().textContent).toBe('후보 1건'))
+    })
+
+    it('부서가 맞는데 사람 조회가 연결 끊김으로 멈추면 함께 알리고, 다시 연결되면 거둔다(WP-3281)', async () => {
+      const { search } = renderPicker((q) => page([q ? person(3, '김개발') : person(1, '김하나')]), {
+        shared: [devTeam],
+        onSelectDepartment: vi.fn(),
+      })
+      await screen.findByRole('option', { name: /김하나/ })
+      await screen.findByTestId('share-target-department-10')
+      goOffline()
+      await search('개발')
+      await expectLineAndStatus('사람 검색에 실패했습니다', '후보 1건, 사람 검색에 실패했습니다')
+
+      goOnline()
+      await screen.findByRole('option', { name: /김개발/ })
+      await waitFor(() => expect(status().textContent).toBe('후보 2건'))
+      expect(failureLine()).not.toBeInTheDocument()
+    })
+
+    it('재시도를 기다리다 연결이 끊겨도 실패를 알린다(WP-3281)', async () => {
+      let attempts = 0
+      const { search } = renderPicker(
+        (q) => {
+          if (!q) return page([person(1, '김하나')])
+          attempts += 1
+          if (attempts > 1) return page([person(3, '박세찬')])
+          // 첫 시도가 실패하는 순간 끊는다 — 재시도는 시작하지 못하고 멈춘다.
+          onlineManager.setOnline(false)
+          return failed()
+        },
+        { queryRetry: 1 },
+      )
+      await screen.findByRole('option', { name: /김하나/ })
+      await waitFor(() => expect(screen.getByTestId('share-target-tab-groups').textContent).toBe('내 그룹0'))
+      await search('박')
+      await expectListAndStatus('검색에 실패했습니다')
+      expect(attempts).toBe(1)
+
+      goOnline()
+      await screen.findByRole('option', { name: /박세찬/ })
+    })
+
+    it('조직도를 받지 못하면 탭에 0 을 붙이지 않는다(WP-3281)', async () => {
+      const { search } = renderPicker(noMatch, { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('박')
+      // 조직도 실패가 화면에 반영된 뒤에 본다 — 받는 중에 통과하지 않게.
+      await expectListAndStatus('조직도·내 그룹을 불러오지 못했습니다')
+      expect(screen.getByTestId('share-target-tab-departments').textContent).toBe('조직')
+      expect(screen.getByTestId('share-target-tab-groups').textContent).toBe('내 그룹')
+    })
+
+    const devTeam: UserGroupNode = {
+      id: 10, code: null, name: '개발팀', parentId: null, ownerId: null, visibility: 'SHARED', sortOrder: 0, children: [],
+    }
+    /** 후보 목록 위 실패 안내 줄 — 없으면 null. */
+    const failureLine = () => screen.queryByTestId('share-target-load-failure')
+    /** 안내 줄과 상태 영역이 각각 그 글이 되는지 — 상태 영역에는 건수가 앞에 붙을 수 있다. */
+    const expectLineAndStatus = async (line: string, statusText: string) => {
+      await waitFor(() => expect(failureLine()?.textContent).toBe(line))
+      await waitFor(() => expect(status().textContent).toBe(statusText))
+    }
+
+    it('사람 조회가 실패해도 맞는 부서를 보이면서 실패를 함께 알린다(WP-3281)', async () => {
+      const { search } = renderPicker((q) => (q ? failed() : page([person(1, '김하나')])), {
+        shared: [devTeam],
+        onSelectDepartment: vi.fn(),
+      })
+      await screen.findByRole('option', { name: /김하나/ })
+      await search('개발')
+      await expectLineAndStatus('사람 검색에 실패했습니다', '후보 1건, 사람 검색에 실패했습니다')
+      expect(screen.getByTestId('share-target-department-10')).toBeInTheDocument()
+    })
+
+    it('조직도 조회가 실패해도 찾은 사람을 보이면서 실패를 함께 알린다(WP-3281)', async () => {
+      const { search } = renderPicker(() => page([person(3, '박세찬')]), { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /박세찬/ })
+      await search('박')
+      await expectLineAndStatus('조직도·내 그룹을 불러오지 못했습니다', '후보 1건, 조직도·내 그룹을 불러오지 못했습니다')
+      expect(screen.getByRole('option', { name: /박세찬/ })).toBeInTheDocument()
+    })
+
+    it('검색어 없이 열어도 조직도 실패를 알린다(WP-3281)', async () => {
+      renderPicker(() => page([person(1, '김하나')]), { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await expectLineAndStatus('조직도·내 그룹을 불러오지 못했습니다', '조직도·내 그룹을 불러오지 못했습니다')
+    })
+
+    it('검색어 없이 연 창의 사람 조회 실패는 「검색」이라고 말하지 않는다(WP-3281)', async () => {
+      renderPicker(failed, { shared: [devTeam], onSelectDepartment: vi.fn() })
+      await expectLineAndStatus('사람을 불러오지 못했습니다', '사람을 불러오지 못했습니다')
+    })
+
+    it('실패한 섹션이 보이지 않는 탭에서는 안내를 거둔다(WP-3281)', async () => {
+      const { user } = renderPicker(() => page([person(1, '김하나')]), { onSelectDepartment: vi.fn(), groups: failed })
+      await screen.findByRole('option', { name: /김하나/ })
+      await waitFor(() => expect(failureLine()).toBeInTheDocument())
+      await user.click(screen.getByTestId('share-target-tab-people'))
+      expect(failureLine()).not.toBeInTheDocument()
+      await afterFill()
+      expect(status()).toBeEmptyDOMElement()
+    })
+
+    it('다음 검색이 성공하면 안내가 사라지고 건수만 알린다(WP-3281)', async () => {
+      const { search } = renderPicker((q) => (q === '개발' ? failed() : page([person(1, '김개발')])), {
+        shared: [devTeam],
+        onSelectDepartment: vi.fn(),
+      })
+      await screen.findByRole('option', { name: /김개발/ })
+      await search('개발')
+      await expectLineAndStatus('사람 검색에 실패했습니다', '후보 1건, 사람 검색에 실패했습니다')
+      await search('개')
+      await waitFor(() => expect(status().textContent).toBe('후보 2건'))
+      expect(failureLine()).not.toBeInTheDocument()
+    })
+
+    it('다음 쪽만 실패하면 검색 실패로 알리지 않는다(WP-3281)', async () => {
+      const io = controlIntersection()
+      const { search } = renderPicker((_q, pageNo) => (pageNo === 0 ? firstOfTwoPages() : failed()))
+      await screen.findByRole('option', { name: /사람20/ })
+      await search('사람')
+      await waitFor(() => expect(status().textContent).toBe('후보 20건 이상'))
+      await io.setUntil(() => screen.getByRole('button', { name: /다시 시도/ }))
+      await afterFill()
+      expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument()
+      expect(failureLine()).not.toBeInTheDocument()
+      expect(status().textContent).toBe('후보 20건 이상')
     })
   })
 })

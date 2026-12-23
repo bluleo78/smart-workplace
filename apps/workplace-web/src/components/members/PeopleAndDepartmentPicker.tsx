@@ -10,6 +10,7 @@
 //   공유하는 나·공유를 만든 사람(excludeUserIds)은 이미 열 수 있어 후보에서 뺀다. 이름 옆에 소속 부서를 보여 같은 이름을 가른다(WP-1048).
 // - 조직도 부서·내 그룹: 그룹 트리(GET /user-groups, 공유 조직도 + 내 개인 그룹만 온다)를 한 번 받아 브라우저에서 이름·상위 경로로 거른다.
 //   트리를 못 받으면(권한·오류) 그룹 섹션만 빠지고 사람 검색은 그대로 쓴다 — 공유 창 전체를 막지 않는다.
+//   다만 불러오지 못한 것(연결이 끊겨 멈춘 것 포함)은 알린다(WP-3281, 사람 조회도 같다) — 보일 후보가 없으면 「결과가 없습니다」 대신, 있으면 목록 위 안내 줄로.
 // - 종류 탭(WP-1048): 전체·사람·조직·내 그룹 — 사람이 많아도 조직만 골라 볼 수 있다. 검색어가 없으면 조직도를 맨 위에 둔다
 //   (사람 기본 목록이 첫 화면을 채워 조직도가 안 보이던 VOC). 사람 검색 결과가 오면 사람을 먼저 둔다(이름으로 찾는 일이 많다).
 // - 조직·그룹 펼치기(WP-1048): 행의 ▸(또는 → 키)로 그 자리에서 하위 부서와 구성원을 펼친다. 조직도 부서의 구성원은 하위 부서까지 모은
@@ -27,7 +28,7 @@
 //   열린 채로 대화상자의 「저장」을 누르면 첫 클릭이 창 닫기로만 쓰였다(WP-1380). 그래서 modal 을 빼고, 팝오버 안의 wheel/touchmove 를
 //   React 가 포털 컨테이너에서 멈춰(stopPropagation) document 의 RemoveScroll 리스너까지 가지 않게 해 안쪽 목록이 스크롤되게 한다.
 
-import { useQueries } from '@tanstack/react-query'
+import { type FetchStatus, useQueries } from '@tanstack/react-query'
 import { Building2, ChevronRight, Users } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
@@ -35,6 +36,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { ResultStatus } from '@/components/ResultStatus'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
+import { failedWithoutData, type QueryFailureState } from '@/lib/queryFailure'
 import { cn, directionParticle, usernameHandle } from '@/lib/utils'
 import type { UserKind } from '@/types/user'
 
@@ -130,6 +132,14 @@ export interface PickedPerson {
 
 /** 빈 집합 — excludeUserIds 를 주지 않은 호출부의 기본값(렌더마다 새로 만들지 않게 모듈에 하나). */
 const NO_ONE: ReadonlySet<number> = new Set()
+
+/**
+ * 이 키의 첫 데이터를 받지 못한 상태 — 실패했거나, 연결이 끊겨 조회가 멈췄다(WP-3281). 멈춘 조회(fetchStatus 'paused')는 isLoading 도
+ * errorUpdateCount 도 걸리지 않아 「결과가 없습니다」로 보였다(재시도를 기다리다 끊긴 경우도 같다). 다시 연결되면 조회가 이어진다.
+ */
+function withoutData(q: QueryFailureState & { fetchStatus: FetchStatus }): boolean {
+  return failedWithoutData(q) || ((q.data === undefined || q.isPlaceholderData === true) && q.fetchStatus === 'paused')
+}
 
 /** 트리를 id → 노드로 — 검색으로 찾은 그룹(평면 목록)을 펼칠 때 하위 노드를 찾는다. */
 function indexTree(nodes: UserGroupNode[], into = new Map<number, UserGroupNode>()): Map<number, UserGroupNode> {
@@ -316,24 +326,44 @@ export function PeopleAndDepartmentPicker({
   const peopleVisible = show('people') && (peopleShown.length > 0 || morePeople)
   const nothing = !peopleVisible && departmentRows.length === 0 && personalRows.length === 0
 
+  // 받는 중·실패는 지금 탭에 보이는 섹션만 본다(WP-3281) — 보이지 않는 조회를 기다리거나 그 실패를 말하지 않는다.
+  const groupsShown = show('departments') || show('groups')
+  const shownLoading = (show('people') && people.isLoading) || (groupsShown && groups.isLoading)
+  // 첫 조회가 데이터 없이 실패하거나 멈춘 것만 — 다음 페이지 실패(LoadMoreFooter 가 알린다)·데이터가 남은 재조회 실패는 아니다.
+  const peopleFailed = !shownLoading && show('people') && withoutData(people)
+  const groupsFailed = !shownLoading && groupsShown && withoutData(groups)
+  // 실패 문구(WP-3281) — 조직도는 보이는 섹션 이름으로 말하고, 둘 다 실패하면 사람 먼저 잇는다. 실패가 없으면 null.
+  const failureText: string | null =
+    [
+      // 검색어 없이 연 창의 기본 목록은 검색한 적이 없으므로 「검색」이라고 말하지 않는다.
+      peopleFailed &&
+        (!peopleQuery
+          ? '사람을 불러오지 못했습니다'
+          : nothing && !groupsFailed
+            ? '검색에 실패했습니다'
+            : '사람 검색에 실패했습니다'),
+      groupsFailed &&
+        (show('departments') && show('groups')
+          ? '조직도·내 그룹을 불러오지 못했습니다'
+          : show('departments')
+            ? '조직도를 불러오지 못했습니다'
+            : '내 그룹을 불러오지 못했습니다'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || null
   // 보일 후보가 없을 때의 안내 — 화면(CommandEmpty)과 검색 상태 공지가 같은 값을 써 어긋나지 않게 한다(WP-3261).
-  const emptyText: string | null = !nothing
-    ? null
-    : people.isLoading || groups.isLoading
-      ? '검색 중…'
-      : people.isError && show('people')
-        ? '검색에 실패했습니다'
-        : '결과가 없습니다'
+  const emptyText: string | null = !nothing ? null : shownLoading ? '검색 중…' : (failureText ?? '결과가 없습니다')
   // 지금 탭에 보이는 후보 수 — 사람 줄 + 찾은 부서·내 그룹(탭 숫자와 같은 기준, 펼친 줄은 세지 않는다).
   const resultCount =
     peopleShown.length + (show('departments') ? departments.count : 0) + (show('groups') ? personalGroups.count : 0)
   // 검색 상태 공지(WP-3261) — 상태 종류를 먼저 가른다. 빈 문자열은 알릴 것이 없는 상태(검색어 없는 기본 목록 등). 이전 검색어의 결과는 ResultStatus 의 ready 가 막는다.
-  // 보이는 후보가 있을 때의 「받는 중」은 지금 탭에 보이는 섹션만 본다(후보가 없으면 위 화면 문구를 그대로 따른다) — 「사람」 탭에서 조직도를 기다리느라 이미 보이는 사람 수를 늦게 알리지 않는다.
-  const shownLoading =
-    (show('people') && people.isLoading) || ((show('departments') || show('groups')) && groups.isLoading)
+  // 후보가 없으면 위 화면 문구를 그대로 따른다. 「받는 중」은 위 shownLoading — 「사람」 탭에서 조직도를 기다리느라 이미 보이는 사람 수를 늦게 알리지 않는다.
   const resultState = emptyText ?? (!q ? '' : shownLoading ? '검색 중…' : resultCount === 0 ? '' : 'count')
-  const resultText =
+  const countText =
     resultState === 'count' ? `후보 ${resultCount}건${show('people') && morePeople ? ' 이상' : ''}` : resultState
+  // 후보가 있는데 한쪽 조회가 실패했으면 실패 문구를 건수 뒤에 잇는다(건수가 없으면 실패 문구만, WP-3281).
+  // 후보가 없을 때는 emptyText 가 이미 실패 문구이고, 받는 중에는 failureText 가 null 이다.
+  const resultText = nothing || !failureText ? countText : [countText, failureText].filter(Boolean).join(', ')
 
   /** 펼친 구성원 행을 고를 수 없는 까닭 — 이미 지정한 사람이거나, 그 조직(또는 상위 조직)이 이미 대상이라 이미 열 수 있다. */
   const memberBlock = (row: Extract<GroupRow, { type: 'member' }>, department: boolean): string | null => {
@@ -584,11 +614,12 @@ export function PeopleAndDepartmentPicker({
     return `${node.name} 펼침 — 하위 ${(node.children ?? []).length}개, 구성원 ${visibleMembers(node.id).length}명`
   })()
 
+  // 조직도를 받지 못했으면 조직·내 그룹 수를 붙이지 않는다 — 「0」은 없다는 뜻으로 읽힌다(사람 탭과 같은 규칙, WP-3281).
   const tabs: { kind: TargetKind; label: string; count?: number | string }[] = [
     { kind: 'all', label: '전체' },
     { kind: 'people', label: '사람', count: peopleCount },
-    ...(showDepartments ? [{ kind: 'departments' as const, label: '조직', count: departments.count }] : []),
-    ...(showPersonalGroups ? [{ kind: 'groups' as const, label: '내 그룹', count: personalGroups.count }] : []),
+    ...(showDepartments ? [{ kind: 'departments' as const, label: '조직', count: groups.data && departments.count }] : []),
+    ...(showPersonalGroups ? [{ kind: 'groups' as const, label: '내 그룹', count: groups.data && personalGroups.count }] : []),
   ]
 
   return (
@@ -618,9 +649,9 @@ export function PeopleAndDepartmentPicker({
           <p role="status" className="sr-only" data-testid={tid('announcement')}>
             {announcement}
           </p>
-          {/* 검색어·탭·상태 종류가 바뀔 때만 다시 알린다 — 건수는 키에 넣지 않아 이어 받기로 수가 늘어도 다시 읽지 않는다(WP-3261). */}
+          {/* 검색어·탭·상태 종류·실패 문구가 바뀔 때만 다시 알린다 — 건수는 키에 넣지 않아 이어 받기로 수가 늘어도 다시 읽지 않는다(WP-3261). */}
           <ResultStatus
-            conditionKey={JSON.stringify([q, kind, resultState])}
+            conditionKey={JSON.stringify([q, kind, resultState, failureText])}
             ready={peopleFresh}
             text={resultText}
             testId={tid('result-status')}
@@ -648,6 +679,13 @@ export function PeopleAndDepartmentPicker({
               </button>
             ))}
           </div>
+          {/* 후보가 있을 때의 조회 실패(WP-3281) — 목록(listbox) 밖에 둔다: 후보가 아닌 글이고, 목록을 스크롤해도 남아야 한다.
+              읽어 주는 일은 위 ResultStatus 하나가 하므로 role 을 붙이지 않는다. */}
+          {!nothing && failureText && (
+            <p className="px-3 py-2 text-xs text-destructive" data-testid={tid('load-failure')}>
+              {failureText}
+            </p>
+          )}
           <CommandList ref={setListEl} label="사람·팀 후보" className="min-h-0">
             {emptyText && <CommandEmpty>{emptyText}</CommandEmpty>}
             {peopleQuery && peopleVisible && peopleSection}
