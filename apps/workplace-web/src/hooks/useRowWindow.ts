@@ -20,6 +20,8 @@ function sameRange(a: RowWindowRange | null, b: RowWindowRange | null): boolean 
  * - enabled 가 false 이거나 scrollEl 이 없거나 clientHeight 가 0(아직 레이아웃 전·숨김)이면 null — 호출 측은 전부 그린다.
  * - offsets 는 행 높이의 누적 오프셋(prefixOffsets). scrollTop 에서 headOffset(스크롤 안의 sticky thead 높이)을 뺀 값이
  *   행 영역 기준 스크롤 위치다.
+ * - resetKey(선택) 가 바뀌면 다시 계산한다(WP-3293) — 스크롤을 맨 위로 올린 커밋에 offsets 가 그대로면(행 수가 같은 다른 폴더)
+ *   scroll 이벤트가 올 때까지 옛 범위가 남아 맨 위에 빈칸이 보인다.
  * - scroll 은 passive 로, 영역 크기 변화는 ResizeObserver 로 구독한다. 범위가 같으면 이전 객체를 그대로 유지한다.
  */
 export function useRowWindow(
@@ -27,6 +29,7 @@ export function useRowWindow(
   offsets: readonly number[],
   enabled: boolean,
   headOffset: number,
+  resetKey = '',
 ): RowWindowRange | null {
   const [range, setRange] = useState<RowWindowRange | null>(null)
 
@@ -55,7 +58,7 @@ export function useRowWindow(
       el.removeEventListener('scroll', update)
       observer?.disconnect()
     }
-  }, [scrollEl, offsets, enabled, headOffset])
+  }, [scrollEl, offsets, enabled, headOffset, resetKey])
 
   // 꺼졌거나 영역이 없으면 이전 상태가 남아 있어도 전부 그리도록 null 을 돌려준다.
   return enabled && scrollEl ? range : null

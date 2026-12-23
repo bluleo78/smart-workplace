@@ -48,11 +48,13 @@ function geometry(page: Page) {
 }
 
 /** 화면 안에 빈 곳이 없다 — 가운데가 행 위이고, 걸친 행이 위에서 아래까지 순번대로 행 높이 간격으로 이어진다. */
-async function expectNoGap(page: Page, { toBottom = true } = {}) {
+async function expectNoGap(page: Page, { toBottom = true, atTop = false } = {}) {
   await expect(async () => {
     const g = await geometry(page)
     expect(g.centerTestId, '화면 세로 중앙의 행').not.toBeNull()
-    expect(g.rows[0].top, '맨 위 행이 화면 위 끝을 덮는다').toBeLessThanOrEqual(g.top + 1)
+    // 맨 위(atTop)에서는 목록 위의 여백·열 머리글이 화면 위 끝을 차지하므로, 대신 첫 행(순번 0)부터 보이는지 본다.
+    if (atTop) expect(g.rows[0].index, '첫 행부터 보인다').toBe(0)
+    else expect(g.rows[0].top, '맨 위 행이 화면 위 끝을 덮는다').toBeLessThanOrEqual(g.top + 1)
     if (toBottom) expect(g.rows[g.rows.length - 1].bottom, '맨 아래 행이 화면 아래 끝을 덮는다').toBeGreaterThanOrEqual(g.bottom - 1)
     for (let i = 1; i < g.rows.length; i++) {
       expect(g.rows[i].index).toBe(g.rows[i - 1].index + 1)
@@ -218,5 +220,81 @@ test.describe('드라이브 목록 창 렌더링 — 끌어 옮기기', { tag: '
 
     await moves.waitFor(1)
     expect(moves.lastBody()).toEqual({ fileIds: [idOf(testId)], folderIds: [], targetFolderId: 2 })
+  })
+})
+
+test.describe('드라이브 목록 창 렌더링 — 폴더 이동', { tag: '@layout' }, () => {
+  // 폴더 1 — 루트와 행 수가 같고 id·이름만 다르다. 폴더 2 — 60행이라 창 렌더링이 꺼지지만 스크롤은 된다.
+  const sub = {
+    folders: folders.map((f) => createFolder({ id: 100 + f.id, name: `하위 ${f.name}` })),
+    files: files.map((f) => createFile({ id: f.id + 4000, name: `하위 ${f.name}` })),
+  }
+  const small = {
+    folders: [],
+    files: Array.from({ length: 60 }, (_, i) => createFile({ id: 9001 + i, name: `작은 ${String(i + 1).padStart(2, '0')}.txt` })),
+  }
+  const listByParent: Record<string, object> = { '': { folders, files }, '1': sub, '2': small }
+  const folderUrl = (id: number, query = '') => `/drive/spaces/${SPACE_ID}?folderId=${id}${query}`
+
+  test.beforeEach(async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await mockApi(page, 'GET', '/api/v1/drive/spaces', [personalSpace(), createSpace()])
+    await mockApi(page, 'GET', `/api/v1/drive/spaces/${SPACE_ID}`, createSpace())
+    await page.route(
+      (url) => url.pathname === `/api/v1/drive/spaces/${SPACE_ID}/items`,
+      (route) => route.fulfill({ json: listByParent[new URL(route.request().url()).searchParams.get('parentId') ?? ''] }),
+    )
+    for (const id of [1, 2]) await mockApi(page, 'GET', `/api/v1/drive/folders/${id}/path`, [{ id, name: `폴더 ${id}` }])
+  })
+
+  const scrollTopOf = (page: Page) => page.getByTestId('drive-dropzone').evaluate((el) => el.scrollTop)
+
+  /** 새로 고침 없이 앱 안에서 주소를 옮긴다 — 새로 고침이면 스크롤이 어차피 0 이라 아무것도 지키지 못한다. */
+  const navigateInApp = (page: Page, url: string) =>
+    page.evaluate((to) => {
+      history.pushState(null, '', to)
+      dispatchEvent(new PopStateEvent('popstate'))
+    }, url)
+
+  test('내린 채 다른 폴더를 열고, 다시 뒤로 가도 목록이 맨 위부터 빈 곳 없이 보인다', async ({ authenticatedPage: page }) => {
+    await page.goto(folderUrl(1))
+    const subFirst = page.getByTestId('drive-row-folder-101')
+    await expect(subFirst).toBeVisible()
+    await scrollToRatio(page, 0.5)
+
+    await page.getByTestId('drive-root').click()
+    await expect(page.getByTestId('drive-row-folder-1')).toBeInViewport()
+    await expect.poll(() => scrollTopOf(page)).toBe(0)
+    await expectNoGap(page, { atTop: true })
+
+    // 뒤로 가기의 폴더 1 은 캐시돼 있어 새 목록을 기다리지 않는 경로다.
+    await scrollToRatio(page, 0.5)
+    await page.goBack()
+    await expect(subFirst).toBeInViewport()
+    await expect.poll(() => scrollTopOf(page)).toBe(0)
+    await expectNoGap(page, { atTop: true })
+  })
+
+  test('행이 100개 이하인 폴더로 옮겨도 맨 위부터 보인다', async ({ authenticatedPage: page }) => {
+    await page.goto(folderUrl(1))
+    await expect(page.getByTestId('drive-row-folder-101')).toBeVisible()
+    await scrollToRatio(page, 0.5)
+
+    await navigateInApp(page, folderUrl(2))
+    await expect(page.getByTestId('drive-row-file-9001')).toBeInViewport()
+    await expect.poll(() => scrollTopOf(page)).toBe(0)
+  })
+
+  test('내린 채 ?highlight 가 붙은 다른 폴더로 가면 그 파일이 보인다', async ({ authenticatedPage: page }) => {
+    await page.goto(`/drive/spaces/${SPACE_ID}`)
+    await expect(page.getByTestId('drive-row-folder-1')).toBeVisible()
+    await scrollToRatio(page, 0.5)
+
+    const target = fileId(900) + 4000
+    await navigateInApp(page, folderUrl(1, `&highlight=${target}`))
+    const row = page.getByTestId(`drive-row-file-${target}`)
+    await expect(row).toHaveAttribute('data-highlighted', 'true')
+    await expect(row).toBeInViewport({ ratio: 1 })
+    await expectNoGap(page)
   })
 })

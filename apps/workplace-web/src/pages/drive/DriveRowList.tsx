@@ -49,9 +49,14 @@ export function DriveRowList({
   highlightedFileId,
   env,
   scrollEl,
+  location,
+  refreshing,
   children,
 }: RowData & {
   scrollEl: HTMLElement | null
+  /** 지금 보는 위치와 그 행이 아직 안 그려졌는지 — 다른 폴더를 열면 맨 위로 가는 판정(useDriveRowWindow). */
+  location: string
+  refreshing: boolean
   /** 행 뒤에 오는 빈 목록 안내 li. */
   children?: ReactNode
 }) {
@@ -69,7 +74,15 @@ export function DriveRowList({
     if (keyboard) pinned.push(...items.folders.map((f) => rowKey('folder', f.id)))
     return pinned
   }, [highlightedFileId, lead, keyboard, items.folders])
-  const { segments, offsets, onFocusCapture, onBlurCapture } = useDriveRowWindow({ keys, scrollEl, listEl, isMobile: env.isMobile, pinnedKeys })
+  const { segments, offsets, onFocusCapture, onBlurCapture } = useDriveRowWindow({
+    keys,
+    scrollEl,
+    listEl,
+    isMobile: env.isMobile,
+    pinnedKeys,
+    location,
+    refreshing,
+  })
 
   // 창을 쓰지 않을 때는 행 요소 배열을 메모해 미리보기 여닫기(?preview)에 행을 다시 만들지 않는다(WP-2536).
   const windowed = segments !== null

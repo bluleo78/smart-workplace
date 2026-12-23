@@ -2,9 +2,10 @@
 // 드라이브 폴더의 행이 100개를 넘으면 화면 근처 행만 그린다(WP-3278) — 파일 1,000건에서 첫 렌더가 1초 가까이 막히던 것을 막는다.
 // jsdom 은 레이아웃이 없어 스크롤 영역(drive-dropzone)의 clientHeight 와 목록(ul)의 화면 위치만 흉내 낸다. 행 높이는 잴 수 없어 기본값(49px)이 쓰인다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
-import { driveBaseHandlers, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
+import { API, driveBaseHandlers, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 
 import { createFile, createFolder } from '../../../e2e/factories/drive.factory'
@@ -23,6 +24,8 @@ vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
 })
 
 const SPACE_ID = 1
+// driveBaseHandlers 의 내 드라이브 공간
+const OTHER_SPACE_ID = 99
 const ROW_H = 49
 const VIEWPORT_H = 800
 
@@ -53,6 +56,11 @@ afterEach(() => {
   rowRenders.count = 0
   vi.restoreAllMocks()
 })
+
+/** setup.ts 의 빈 scrollTo 는 위치를 옮기지 않아 scrollTop 을 쓰는 대역으로 바꾼다 — scroll 이벤트는 내지 않아 옛 범위가 남는지도 드러난다. */
+function stubScrollTo(zone: HTMLElement) {
+  zone.scrollTo = ((opts: ScrollToOptions) => void (zone.scrollTop = opts.top ?? 0)) as typeof zone.scrollTo
+}
 
 /** 드라이브를 띄우고 첫 행이 그려질 때까지 기다린다. */
 async function openDrive({ getFiles = () => files, search = '' } = {}) {
@@ -164,7 +172,7 @@ describe('드라이브 행 창 렌더링', () => {
   test('화면 맨 위 행의 이름이 바뀌어 옮겨 가도 목록은 보던 자리에 있다', async () => {
     const { moveToEnd } = await openMutable()
     const zone = screen.getByTestId('drive-dropzone')
-    zone.scrollTo = ((opts: ScrollToOptions) => void (zone.scrollTop = opts.top ?? 0)) as typeof zone.scrollTo
+    stubScrollTo(zone)
     // 파일 489(평탄 인덱스 500)가 맨 위에 걸린다
     await scrollTo(ROW_H * 500 + 10)
     await moveToEnd(489)
@@ -223,5 +231,118 @@ describe('드라이브 행 창 렌더링', () => {
     await user.clear(input)
     await waitFor(() => expect(rows().length).toBeGreaterThan(1))
     expect(rows().length).toBeLessThan(60)
+  })
+})
+
+describe('폴더를 옮길 때 스크롤', () => {
+  // 하위 폴더(id 1) — 처음 폴더와 행 수가 같고 id 만 다르다.
+  const subFolders = folders.map((f) => createFolder({ id: 100 + f.id, name: `하위-${f.name}` }))
+  const subFiles = files.map((f) => createFile({ id: f.id + 4000, name: `하위-${f.name}` }))
+  // 다른 공간의 처음 폴더 — 역시 행 수가 같다.
+  const otherFolders = folders.map((f) => createFolder({ id: 200 + f.id, name: `다른 공간-${f.name}` }))
+
+  /**
+   * 내려 둔 하위 폴더(?folderId=1)를 띄운다. 경로 단추로 처음 폴더로 옮긴다.
+   * holdRoot 면 처음 폴더 응답을 release() 때까지 붙잡는다. getSubFiles 는 재조회마다 다시 읽는다.
+   */
+  async function openScrolledSubFolder({ holdRoot = false, getSubFiles = () => subFiles } = {}) {
+    let release = () => {}
+    const gate = holdRoot ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve()
+    const view = renderDrivePage(SPACE_ID, {
+      search: '?folderId=1',
+      handlers: [
+        http.get(`${API}/spaces/:id/items`, async ({ request, params }) => {
+          if (params.id === String(OTHER_SPACE_ID)) return HttpResponse.json({ folders: otherFolders, files })
+          if (new URL(request.url).searchParams.get('parentId') === '1') return HttpResponse.json({ folders: subFolders, files: getSubFiles() })
+          await gate
+          return HttpResponse.json({ folders, files })
+        }),
+        http.get(`${API}/folders/1/path`, () => HttpResponse.json([{ id: 1, name: '폴더-01' }])),
+        http.get(`${API}/spaces/:id/trash`, () => HttpResponse.json({ items: [] })),
+        ...driveBaseHandlers(),
+      ],
+    })
+    await screen.findByTestId('drive-row-folder-101', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    const zone = screen.getByTestId('drive-dropzone')
+    stubScrollTo(zone)
+    await scrollTo(ROW_H * 500)
+    return { ...view, zone, release: () => release() }
+  }
+
+  /** 새로 고침 없이 앱 안에서 주소를 옮긴다. */
+  const go = (url: string) =>
+    act(async () => {
+      window.history.pushState(null, '', url)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+  test('내린 채 행 수가 같은 다른 폴더를 열면 맨 위로 가고 첫 행이 바로 그려진다', async () => {
+    const { user, zone } = await openScrolledSubFolder()
+    await user.click(screen.getByTestId('drive-root'))
+    await waitFor(() => expect(screen.getByTestId('drive-row-folder-1')).toHaveAttribute('aria-posinset', '1'))
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  test('새 목록이 올 때까지 앞 목록은 보던 자리에 있다', async () => {
+    const { user, zone, release } = await openScrolledSubFolder({ holdRoot: true })
+    await user.click(screen.getByTestId('drive-root'))
+    expect(zone.scrollTop).toBe(ROW_H * 500)
+    // 501번째 행 = 하위 폴더의 파일 489
+    expect(screen.getByTestId(`drive-row-file-${5000 + 488}`)).toBeInTheDocument()
+
+    release()
+    await waitFor(() => expect(screen.getByTestId('drive-row-folder-1')).toBeInTheDocument())
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  // 캐시된 폴더로 화면이 새로 붙으면 첫 커밋에 바로 강조 판정이 난다 — 뒤이은 「맨 위로」가 그 스크롤을 덮으면 안 된다.
+  test('캐시된 폴더에 ?highlight 로 새로 들어오면 맨 위가 아니라 그 파일로 끝난다', async () => {
+    const { queryClient } = await openScrolledSubFolder()
+    await go('/elsewhere')
+    expect(screen.queryByTestId('drive-dropzone')).not.toBeInTheDocument()
+    expect(queryClient.isFetching()).toBe(0)
+
+    const scrolls: string[] = []
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(() => void scrolls.push('top'))
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolls.push(this.getAttribute('data-testid') ?? '')
+    })
+    await go(`/drive/spaces/${SPACE_ID}?folderId=1&highlight=5899`)
+    await waitFor(() => expect(screen.getByTestId('drive-row-file-5899')).toHaveAttribute('data-highlighted', 'true'))
+    expect(scrolls.at(-1)).toBe('drive-row-file-5899')
+  })
+
+  // 휴지통에 다녀오면 보던 자리를 되살리지 않고 맨 위부터 보인다 — 의도한 동작이다(WP-3293).
+  test('휴지통에 갔다가 폴더로 돌아오면 목록이 맨 위부터 보인다', async () => {
+    const { zone } = await openScrolledSubFolder()
+    await go(`/drive/spaces/${SPACE_ID}?folderId=1&view=trash`)
+    await screen.findByText('휴지통이 비어 있습니다')
+
+    await go(`/drive/spaces/${SPACE_ID}?folderId=1`)
+    await waitFor(() => expect(screen.getByTestId('drive-row-folder-101')).toHaveAttribute('aria-posinset', '1'))
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  // 캐시된 공간으로 옮기면 목록이 비는 순간이 없어, 위치 키에 공간이 빠지면 앞 공간의 스크롤이 그대로 남는다.
+  test('내린 채 캐시된 다른 공간을 열어도 목록이 맨 위부터 보인다', async () => {
+    const { zone } = await openScrolledSubFolder()
+    await go(`/drive/spaces/${SPACE_ID}`)
+    await screen.findByTestId('drive-row-folder-1')
+    await go(`/drive/spaces/${OTHER_SPACE_ID}`)
+    await screen.findByTestId('drive-row-folder-201')
+    await scrollTo(ROW_H * 500)
+
+    await go(`/drive/spaces/${SPACE_ID}`)
+    await waitFor(() => expect(screen.getByTestId('drive-row-folder-1')).toHaveAttribute('aria-posinset', '1'))
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  test('같은 폴더를 다시 불러오면 보던 자리에 있다', async () => {
+    let fileList = subFiles
+    const { queryClient, zone } = await openScrolledSubFolder({ getSubFiles: () => fileList })
+    fileList = subFiles.slice(0, 900)
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.getByTestId(`drive-row-file-${5000 + 488}`)).toHaveAttribute('aria-setsize', '912'))
+    expect(zone.scrollTop).toBe(ROW_H * 500)
   })
 })
