@@ -31,8 +31,9 @@ export function ToggleChips({
   testIds: { row: string; chip: string; count: string }
 }) {
   // WP-676: 켜진 칩이 줄 밖(모바일 가로 스크롤)에 있으면 그 칩까지 줄을 굴린다 — 「완료」·「다음 회차 대기」로 열면 어떤 보기인지 안 보였다.
-  // 켜진 칩이 바뀔 때 맞추고, 그 뒤 칩 폭이 바뀌면(건수 도착·웹폰트 적용) 다시 맞춘다 — 한 번만 맞추면 늦게 넓어진 칩에
-  // 다시 밀려 잘렸다. 사용자가 손으로 굴리는 것은 칩 폭을 바꾸지 않으므로 되돌리지 않는다. 데스크톱처럼 다 보이면 아무것도 하지 않는다.
+  // 켜진 칩이 바뀌면 언제나 맞추고, 그 뒤 칩이나 줄의 폭이 바뀌면(건수 도착·웹폰트 적용·화면 회전) 다시 맞춘다 — 한 번만 맞추면 늦게 넓어진
+  // 칩에 밀려 잘렸다. 다만 사람이 줄을 민 뒤에는 그 자리를 둔다(WP-3361) — 건수가 도착할 때마다 민 줄이 켜진 칩으로 튀어 돌아갔다.
+  // 데스크톱처럼 다 보이면 아무것도 하지 않는다.
   const rowRef = useRef<HTMLDivElement>(null)
   // 행이 오른쪽으로 더 스크롤될 수 있을 때만 true — 끝에 닿으면 false(FilterLine 과 같은 훅)
   const canScrollRight = useCanScrollRight(rowRef)
@@ -40,14 +41,25 @@ export function ToggleChips({
   useLayoutEffect(() => {
     const row = rowRef.current
     if (!row) return
+    // 마지막으로 맞춰 둔 자리 — 굴린 뒤 다시 읽어 브라우저가 범위 안으로 당긴 값을 담는다
+    let settled = 0
     const reveal = () => {
       const on = row.querySelector<HTMLElement>('[aria-pressed="true"]')
       if (on) revealInScrollX(row, on)
+      settled = row.scrollLeft
     }
     reveal()
     if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(reveal)
+    const ro = new ResizeObserver(() => {
+      // 맞춰 둔 자리에서 벗어나 있으면 사람이 민 것이다(소수 픽셀 때문에 1px 오차 허용). 폭이 바뀌어 브라우저가 최댓값으로 당긴 것은
+      // 민 것이 아니다 — 민 자리가 그렇게 당겨져 사라졌을 때도 켜진 칩에 다시 맞춘다.
+      const expected = Math.min(settled, row.scrollWidth - row.clientWidth)
+      if (Math.abs(row.scrollLeft - expected) > 1) return
+      reveal()
+    })
     for (const chip of Array.from(row.children)) ro.observe(chip)
+    // 줄도 지켜본다 — 화면을 돌려 당겨진 자리를 settled 에 담아 두지 않으면, 되돌렸을 때 사람이 민 것으로 보인다.
+    ro.observe(row)
     return () => ro.disconnect()
   }, [onKey])
 
