@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useMemo, useRef, useState } from 'react';
 
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
 import { SettingsPage } from '@/components/layout/SettingsPage';
@@ -11,27 +10,16 @@ import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { SearchInput } from '@/components/ui/search-input';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AddMemberDialog } from '@/components/users/AddMemberDialog';
-import { UserAvatar } from '@/components/users/UserAvatar';
 import { useAdminActions } from '@/hooks/useAdminActions';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
 import { formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
-import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 
 import { rolesApi } from '../../api/roles';
-import { Badge } from '../../components/ui/badge';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '../../components/ui/table';
+import { TableCell, TableRow } from '../../components/ui/table';
 import { useInfiniteUserList } from '../../hooks/queries/useUserList';
-import type { UserListItem } from '../../types/user';
+import { UserListTable } from './UserListTable';
 
 /**
  * 「구성원 추가」 단추와 다이얼로그 — 열림 상태를 이 컴포넌트가 들고 있다.
@@ -50,47 +38,7 @@ function AddMemberAction() {
   );
 }
 
-/** 한 행에 바로 보이는 역할 배지 수 — 넘치면 +N 으로 줄여 행 높이가 늘지 않게 한다(WP-2633). */
-const ROLE_BADGE_MAX = 2;
-
-/**
- * 구성원이 가진 역할 이름 배지(WP-2633). 2개까지 보이고 나머지는 +N(마우스를 올리면 이름, aria-label 「역할 N개 더: …」).
- * 역할이 없으면 「없음」(옛 데이터·마이그레이션 대비 — 지금 API 는 역할 0개 저장을 막는다).
- */
-function RoleBadges({ roles }: { roles: UserListItem['roles'] }) {
-  if (roles.length === 0) return <span className="text-xs text-muted-foreground">없음</span>;
-  const shown = roles.slice(0, ROLE_BADGE_MAX);
-  const rest = roles.slice(ROLE_BADGE_MAX);
-  const restNames = rest.map((r) => r.name).join(', ');
-  return (
-    <div className="flex flex-wrap items-center gap-1" data-testid="user-list-roles">
-      {shown.map((r) => (
-        <Badge key={r.id} variant="outline">
-          {r.name}
-        </Badge>
-      ))}
-      {rest.length > 0 && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {/* 행 onClick(상세 이동)으로 번지지 않게 막는다 — 터치에서는 눌러야 툴팁이 보인다 */}
-            <Badge
-              variant="outline"
-              tabIndex={0}
-              aria-label={`역할 ${rest.length}개 더: ${restNames}`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              +{rest.length}
-            </Badge>
-          </TooltipTrigger>
-          <TooltipContent>{restNames}</TooltipContent>
-        </Tooltip>
-      )}
-    </div>
-  );
-}
-
 export default function UserListPage() {
-  const navigate = useNavigate();
   // 「구성원 추가」는 user:write + role:assign 이 있을 때만 보인다(WP-3109) — 없으면 비활성이 아니라 숨긴다.
   // 역할 필터용 GET /roles 는 role:read 가 있을 때만 부른다 — 없으면 403 을 맞을 요청 자체를 막는다(ADMIN 은 권한 조회 없이 허용).
   const { addMember, readRoles: canReadRoles } = useAdminActions();
@@ -151,7 +99,8 @@ export default function UserListPage() {
   });
   // 오류 행은 첫 페이지 실패만(isLoadingError) — LoadMoreFooter 참조
   const { data, isLoading, isLoadingError, isFetching } = membersQuery;
-  const users = flattenUniquePages(data?.pages, (u) => u.id);
+  // 표(memo)와 창 렌더링 훅이 같은 배열을 받게 고정한다(WP-3292).
+  const users = useMemo(() => flattenUniquePages(data?.pages, (u) => u.id), [data?.pages]);
   const totalElements = data?.pages[0]?.totalElements;
   const scrollRoot = useSettingsScrollRoot();
 
@@ -162,6 +111,43 @@ export default function UserListPage() {
   const resultKey = JSON.stringify({ search: debouncedSearch, kind: 'HUMAN', roleId });
   const resultReady = !isLoading && !isLoadingError && !isFetching && totalElements != null;
   const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}명`;
+
+  // 표의 로딩·오류·빈 상태 행 — 행이 있으면 undefined 라 검색칸 타이핑이 memo 된 표를 다시 그리지 않는다(WP-3292).
+  const placeholder =
+    users.length > 0 ? undefined : isLoading ? (
+      <TableSkeletonRows columns={3} rows={5} />
+    ) : isLoadingError ? (
+      <TableRow>
+        <TableCell colSpan={3} className="text-center text-destructive">
+          데이터를 불러오는데 실패했습니다.
+        </TableCell>
+      </TableRow>
+    ) : roleId != null ? (
+      // 역할 필터가 걸려 있으면 필터를 풀 길을 함께 둔다(WP-2633) — 칩 × 말고도 빈 상태에서 바로 풀 수 있게.
+      <TableEmptyRow
+        colSpan={3}
+        message="조건에 맞는 구성원이 없습니다."
+        emptyAction={
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={clearRoleFilter}>
+              필터 지우기
+            </Button>
+            {search && (
+              <Button variant="outline" size="sm" onClick={resetSearch}>
+                검색 초기화
+              </Button>
+            )}
+          </div>
+        }
+      />
+    ) : (
+      <TableEmptyRow
+        colSpan={3}
+        message="사용자가 없습니다."
+        searchKeyword={debouncedSearch || undefined}
+        onResetSearch={search ? resetSearch : undefined}
+      />
+    );
 
   return (
     <SettingsPage
@@ -186,103 +172,7 @@ export default function UserListPage() {
         )}
       </div>
 
-      {/* 앱 전체에 공급자가 없어 이 표에서 직접 감싼다(IconHint 등과 같은 방식) — 없으면 「+N」 배지의 Tooltip 이 던져 화면이 오류 경계로 간다. */}
-      <TooltipProvider>
-      <div className="rounded-md border">
-        <Table aria-label="사용자 목록">
-          <TableHeader>
-            <TableRow>
-              {/* WP-182: 아이디·이메일은 대부분 같은 값이라 별도 열 대신 이름 아래 보조 줄로 합쳤다.
-                  상태는 배지 폭만큼만(w-px + nowrap) 차지해 이름 열에 공간을 몰아준다. 모두 사람이라 「구분」 열은 없다(WP-1075). */}
-              <TableHead className="w-full">구성원</TableHead>
-              {/* 역할(WP-2633): 모바일(md 미만)은 열 대신 이름 아래 줄에 배지를 둔다 */}
-              <TableHead className="hidden w-px whitespace-nowrap md:table-cell">역할</TableHead>
-              <TableHead className="w-px whitespace-nowrap">상태</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              <TableSkeletonRows columns={3} rows={5} />
-            ) : isLoadingError ? (
-              <TableRow>
-                <TableCell colSpan={3} className="text-center text-destructive">
-                  데이터를 불러오는데 실패했습니다.
-                </TableCell>
-              </TableRow>
-            ) : users.length > 0 ? (
-              users.map((u) => (
-                <TableRow
-                  key={u.id}
-                  className="cursor-pointer hover:bg-muted/50 transition-colors row-hover"
-                  // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
-                  // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
-                  onClick={() => navigate(`/settings/users/${u.id}`)}
-                >
-                  {/* max-w-0 + 헤더 w-full: 남는 폭을 모두 받되 좁은 화면에선 아이디·이메일이 잘려(truncate) 표가 넘치지 않는다 */}
-                  <TableCell className="max-w-0">
-                    <div className="flex items-center gap-3">
-                      <UserAvatar user={{ id: u.id, username: u.username, name: u.name }} size="md" />
-                      <div className="min-w-0">
-                        {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」) */}
-                        {/* truncate 를 링크 자신에 둔다 — 부모가 overflow:hidden 이면 포커스 링(box-shadow)이 잘린다 */}
-                        <Link
-                          to={`/settings/users/${u.id}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className={`inline-block max-w-full truncate align-top font-medium ${ROW_ENTRY_LINK_CLASS}`}
-                        >
-                          {u.name}
-                        </Link>
-                        <div className="truncate text-xs text-muted-foreground" data-testid="user-list-username">
-                          {u.username}
-                          {/* 이메일은 아이디와 다를 때만 덧붙인다(같은 값 중복 표기 방지) */}
-                          {u.email && u.email !== u.username && <> · {u.email}</>}
-                        </div>
-                        <div className="mt-1 md:hidden">
-                          <RoleBadges roles={u.roles} />
-                        </div>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <RoleBadges roles={u.roles} />
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={u.isActive ? 'default' : 'secondary'}>
-                      {u.isActive ? '활성' : '비활성'}
-                    </Badge>
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : roleId != null ? (
-              // 역할 필터가 걸려 있으면 필터를 풀 길을 함께 둔다(WP-2633) — 칩 × 말고도 빈 상태에서 바로 풀 수 있게.
-              <TableEmptyRow
-                colSpan={3}
-                message="조건에 맞는 구성원이 없습니다."
-                emptyAction={
-                  <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={clearRoleFilter}>
-                      필터 지우기
-                    </Button>
-                    {search && (
-                      <Button variant="outline" size="sm" onClick={resetSearch}>
-                        검색 초기화
-                      </Button>
-                    )}
-                  </div>
-                }
-              />
-            ) : (
-              <TableEmptyRow
-                colSpan={3}
-                message="사용자가 없습니다."
-                searchKeyword={debouncedSearch || undefined}
-                onResetSearch={search ? resetSearch : undefined}
-              />
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      </TooltipProvider>
+      <UserListTable users={users} totalElements={totalElements} resetKey={resultKey} placeholder={placeholder} />
 
       <LoadMoreFooter query={membersQuery} root={scrollRoot} data-testid="user-list-load-more" />
     </SettingsPage>
