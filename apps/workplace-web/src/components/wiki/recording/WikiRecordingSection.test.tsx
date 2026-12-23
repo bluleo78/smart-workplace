@@ -822,6 +822,52 @@ describe('WikiRecordingSection', () => {
       expect(pb.calls).toHaveLength(2)
     })
 
+    /** 단추·막대를 거치지 않고(브라우저 미디어 컨트롤) sec 초 자리로 옮긴 것처럼 이벤트를 낸다. */
+    function movedTo(sec: number) {
+      audioEl().currentTime = sec
+      fireEvent.seeking(audioEl())
+      fireEvent.timeUpdate(audioEl())
+    }
+
+    test('다시 받은 뒤 미디어 컨트롤로 앞쪽으로 되돌려 5초 넘게 들었으면 또 깨져도 다시 받는다', async () => {
+      await playToError()
+      await errorToToken(2)
+      fireEvent.playing(audioEl())
+      movedTo(60)
+      playedTo(63)
+      playedTo(66)
+      await errorToToken(3)
+      expect(audioEl().currentTime).toBe(66)
+    })
+
+    test('다시 받은 뒤 자리를 옮긴 거리는 들은 시간으로 세지 않는다', async () => {
+      const { pb, queryClient } = await playToError()
+      await errorToToken(2)
+      fireEvent.playing(audioEl())
+      movedTo(60)
+      playedTo(62)
+      // 다시 받은 자리로 돌아오며 238초를 건너뛴다 — 실제로 들은 것은 2초뿐이다.
+      movedTo(300)
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+    })
+
+    test('자리를 옮기는 중에 위치 알림이 먼저 와도 옮긴 거리를 들은 시간으로 세지 않는다', async () => {
+      const { pb, queryClient } = await playToError()
+      await errorToToken(2)
+      playedTo(0)
+      // 새 주소를 물린 브라우저가 듣던 자리로 옮기는 중 — seeking 이벤트보다 timeupdate 가 먼저 왔다.
+      const seeking = vi.spyOn(HTMLMediaElement.prototype, 'seeking', 'get').mockReturnValue(true)
+      audioEl().currentTime = 300
+      fireEvent.timeUpdate(audioEl())
+      seeking.mockReturnValue(false)
+      fireEvent.timeUpdate(audioEl())
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+    })
+
     test('다시 받은 뒤 위치가 0 으로 보이는 것만으로는 다시 받기를 또 허용하지 않는다', async () => {
       const { pb, queryClient } = await playToError()
       await errorToToken(2)
@@ -1386,6 +1432,97 @@ describe('WikiRecordingSection', () => {
       await settle()
       expect(play).not.toHaveBeenCalled()
       expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    })
+
+    /**
+     * 근거로 녹음 1 을 튼 뒤 소리 없는 녹음 2 를 연 상태 — 나고 있던 소리는 그대로다. breakThenOpenExpired 는 그 소리를 깨뜨리고
+     * 새 주소를 받는 중에 녹음 2 를 또 연 뒤 주소를 돌려준다(그때부터의 play 호출을 세는 mock 을 넘긴다).
+     */
+    async function playEvidenceThenOpenExpired() {
+      const g = gate()
+      let asked = 0
+      const { handle } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1), rec(2, EXPIRED)]),
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            if (++asked > 1) await g.wait
+            return playUrl()
+          }),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1000)
+      await row(1).findByRole('button', { name: '일시 정지' })
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      async function breakThenOpenExpired() {
+        const play = vi.mocked(HTMLMediaElement.prototype.play)
+        play.mockClear()
+        fireEvent.error(audioEl())
+        await waitFor(() => expect(asked).toBe(2))
+        handle.current?.openAt(2, 1000)
+        g.release()
+        return play
+      }
+      return { breakThenOpenExpired }
+    }
+
+    test('소리 없는 녹음을 연 뒤에 근거로 튼 소리가 깨져도, 소리 없는 녹음을 또 열면 그 소리를 다시 내지 않는다', async () => {
+      const { breakThenOpenExpired } = await playEvidenceThenOpenExpired()
+      const play = await breakThenOpenExpired()
+      await settle()
+      expect(play).not.toHaveBeenCalled()
+      expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    })
+
+    test('근거로 튼 녹음을 사람이 미디어 키로 멈췄다 다시 틀었으면, 깨져 주소를 다시 받는 중에 소리 없는 녹음을 열어도 이어진다', async () => {
+      const { breakThenOpenExpired } = await playEvidenceThenOpenExpired()
+      // 단추를 거치지 않은 정지·재생 — 요소가 이벤트만 알린다.
+      audioEl().pause()
+      fireEvent.pause(audioEl())
+      await audioEl().play()
+      fireEvent.playing(audioEl())
+      const play = await breakThenOpenExpired()
+      await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+      expect(await row(1).findByRole('button', { name: '일시 정지' })).toBeInTheDocument()
+    })
+
+    test('근거를 버리고 되돌아온 녹음을 사람이 미디어 키로 다시 틀었으면, 깨져 주소를 다시 받는 중에 소리 없는 녹음을 열어도 이어진다', async () => {
+      const first = gate()
+      const again = gate()
+      let asked = 0
+      const { handle, user } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1), rec(2, EXPIRED), rec(3)]),
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            await first.wait
+            return playUrl()
+          }),
+          http.post(`${API}/recordings/3/playback-url`, async () => {
+            if (++asked > 1) await again.wait
+            return playUrl()
+          }),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await playRow(user, 3)
+      handle.current?.openAt(1, 1000)
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      // 단추를 거치지 않은 재생 — 요소가 스스로 다시 돌고 playing 만 알린다.
+      await audioEl().play()
+      fireEvent.playing(audioEl())
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      play.mockClear()
+      fireEvent.error(audioEl())
+      await waitFor(() => expect(asked).toBe(2))
+      handle.current?.openAt(2, 1000)
+      again.release()
+      await waitFor(() => expect(play).toHaveBeenCalledTimes(1))
+      expect(await row(3).findByRole('button', { name: '일시 정지' })).toBeInTheDocument()
+      first.release()
+      await settle()
     })
 
     test('409 뒤 목록을 받는 사이 사람이 다른 녹음을 재생하면 전문을 펼치지 않는다', async () => {

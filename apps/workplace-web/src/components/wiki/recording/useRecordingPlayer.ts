@@ -10,7 +10,7 @@ import { extractApiErrorCode, handleApiError } from '@/lib/api-error'
 /** 재생 주소를 다시 쓰는 시간(1시간) — 서버 수명보다 짧게 둔다(드라이브 재생 주소와 같은 규칙). */
 const PLAYBACK_URL_STALE_MS = 60 * 60 * 1000
 
-/** 다시 받은 자리보다 이만큼 넘게 앞으로 들으면 새 주소가 멀쩡하다고 보고 다시 받기를 또 허용한다 — 재생 시작(playing)만으로는 같은 자리에서 깨지는 소리를 거르지 못한다. */
+/** 다시 받은 뒤 이만큼 넘게 들었거나 그 자리를 이만큼 넘게 지나면 새 주소가 멀쩡하다고 보고 다시 받기를 또 허용한다 — 재생 시작(playing)만으로는 같은 자리에서 깨지는 소리를 거르지 못한다. */
 const REISSUE_RESET_MS = 5000
 
 /** 재생기 상태 — id 는 화면이 가리키는 녹음(없으면 null. 주소를 받는 중이거나 못 받았으면 소리는 아직 올라가지 않았다), positionMs 는 그 녹음의 재생 위치. */
@@ -25,7 +25,7 @@ export interface RecordingPlayer {
   play(recordingId: number, atMs?: number): void
   pause(): void
   seek(ms: number): void
-  /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지가 없었을 때만 true 다(깨진 소리를 스스로 다시 받는 것은 세지 않는다). 도는 중인 재생 요청은 건드리지 않는다. */
+  /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지가 없었을 때만 true 다(깨진 소리를 스스로 다시 받는 것과 cancelPending 은 세지 않는다). 도는 중인 재생 요청은 건드리지 않는다. */
   snapshot(): () => boolean
   /** 주소를 기다리는 재생 요청을 버린다 — 이미 소리가 나는 재생은 그대로 둔다. */
   cancelPending(): void
@@ -62,8 +62,11 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
   }, [])
   /** 지금 audio.src 가 가리키는 녹음 — 주소를 받는 중이거나 못 받았으면 화면의 녹음(state.id)과 다를 수 있다. */
   const loadedIdRef = useRef<number | null>(null)
-  /** 올려 둔 소리의 주소 다시 받기를 이미 썼으면 다시 받은 자리(ms) — 그 자리를 지나 더 듣거나 사람이 재생·막대를 만지면 풀린다(null). 연속 실패가 요청을 되풀이하지 않게 한다. */
-  const reissuedAtRef = useRef<number | null>(null)
+  /**
+   * 올려 둔 소리의 주소 다시 받기를 이미 썼으면 그 기록 — atMs 는 다시 받은 자리, heardMs 는 그 뒤 실제로 들은 길이, lastMs 는 거기까지 센 자리.
+   * 충분히 더 듣거나 사람이 재생·막대를 만지면 풀린다(null). 연속 실패가 요청을 되풀이하지 않게 한다.
+   */
+  const reissuedRef = useRef<{ atMs: number; heardMs: number; lastMs: number } | null>(null)
   /** 올려 둔 소리가 깨졌는가 — 이어 재생하지 않고 새 주소를 받는다. 멈춘 자리는 새 주소를 물리기 전까지 요소에 남는다. */
   const brokenRef = useRef(false)
   /**
@@ -125,7 +128,10 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
       if (!audio) return
       const req = ++requestRef.current
       // 다른 녹음이면 주소를 요청하기 전에 앞 소리를 멈춘다 — 늦거나 실패해도 화면과 소리가 같다. 앞 녹음의 자리는 요소에 남는다.
-      if (loadedIdRef.current !== id) audio.pause()
+      if (loadedIdRef.current !== id) {
+        wantsSoundRef.current = false
+        audio.pause()
+      }
       update({ id, playing: false, positionMs: atMs })
       let url: string
       try {
@@ -167,14 +173,29 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
     // 올려 둔 녹음이 화면의 녹음과 다르면 그 소리의 이벤트는 화면에 섞지 않는다.
     const isShown = () => loadedIdRef.current != null && loadedIdRef.current === stateRef.current.id
     const onTime = () => {
-      const reissuedAt = reissuedAtRef.current
-      // 뒤로 간 자리로는 풀지 않는다 — 새 주소를 물리는 순간 위치가 잠깐 0 으로 보일 수 있다.
-      if (reissuedAt != null && audio.currentTime * 1000 > reissuedAt + REISSUE_RESET_MS) reissuedAtRef.current = null
-      if (isShown()) update({ positionMs: audio.currentTime * 1000 })
+      const nowMs = audio.currentTime * 1000
+      const reissued = reissuedRef.current
+      if (reissued) {
+        // 자리를 옮기는 중의 거리는 들은 것이 아니다. 뒤로 간 자리도 세지 않는다 — 새 주소를 물리는 순간 위치가 잠깐 0 으로 보일 수 있다.
+        if (!audio.seeking) reissued.heardMs += Math.max(0, nowMs - reissued.lastMs)
+        reissued.lastMs = nowMs
+        // 들은 길이로도 푼다 — 미디어 컨트롤로 앞쪽으로 되돌려 들으면 다시 받은 자리를 지나지 않는다(WP-3299).
+        // 자리 조건은 뒤쪽으로 건너뛴 이동을 위해 둔다 — 깨진 자리를 벗어났으니 바로 다시 받아도 되풀이되지 않는다.
+        if (reissued.heardMs > REISSUE_RESET_MS || nowMs > reissued.atMs + REISSUE_RESET_MS) reissuedRef.current = null
+      }
+      if (isShown()) update({ positionMs: nowMs })
+    }
+    const onSeeking = () => {
+      // 옮긴 자리부터 다시 센다 — 훅의 단추·막대를 거치지 않은 이동(미디어 컨트롤)도 여기로 온다.
+      if (reissuedRef.current) reissuedRef.current.lastMs = audio.currentTime * 1000
     }
     const onPlaying = () => {
       // 미디어 키처럼 단추 밖에서 다시 튼 것도 낼 참이다. 틀자마자 멈췄으면 늦게 온 playing 은 세지 않는다.
-      if (!audio.paused) wantsSoundRef.current = true
+      if (!audio.paused) {
+        // 멈춰 있던 것을 단추 밖에서 다시 튼 것은 사람의 새 재생이다 — 차례를 올려, 앞서 근거가 튼 소리로 보고 버리지 않게 한다(WP-3299).
+        if (!wantsSoundRef.current) turnRef.current++
+        wantsSoundRef.current = true
+      }
       if (isShown()) update({ playing: true })
     }
     const onPaused = () => {
@@ -194,17 +215,19 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
       const positionMs = audio.currentTime * 1000
       update({ playing: false, positionMs })
       // 멈춰 둔 것은 멈춘 채로 둔다 — 다시 누를 때 새 주소를 받는다.
-      if (!wantsSoundRef.current || reissuedAtRef.current != null) return
-      reissuedAtRef.current = positionMs
+      if (!wantsSoundRef.current || reissuedRef.current) return
+      reissuedRef.current = { atMs: positionMs, heardMs: 0, lastMs: positionMs }
       void start(id, positionMs)
     }
     audio.addEventListener('timeupdate', onTime)
+    audio.addEventListener('seeking', onSeeking)
     audio.addEventListener('playing', onPlaying)
     audio.addEventListener('pause', onPaused)
     audio.addEventListener('ended', onPaused)
     audio.addEventListener('error', onError)
     return () => {
       audio.removeEventListener('timeupdate', onTime)
+      audio.removeEventListener('seeking', onSeeking)
       audio.removeEventListener('playing', onPlaying)
       audio.removeEventListener('pause', onPaused)
       audio.removeEventListener('ended', onPaused)
@@ -217,7 +240,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
       const audio = elRef.current
       if (!audio) return
       turnRef.current++
-      reissuedAtRef.current = null
+      reissuedRef.current = null
       targetRef.current = atMs ?? null
       if (loadedIdRef.current === id && !brokenRef.current) {
         // 이미 올려 둔 녹음 — 자리만 옮겨 이어 재생한다. 다른 녹음의 주소를 받는 중이었으면 그 요청이 돌아와 가로채지 못하게 무효로 만든다.
@@ -251,7 +274,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
   const seek = useCallback(
     (ms: number) => {
       // 사람이 자리를 옮겼으면 거기서 깨졌을 때 한 번 더 다시 받는다.
-      reissuedAtRef.current = null
+      reissuedRef.current = null
       // 화면의 녹음이 아직 올라가지 않았으면 앞 녹음의 자리를 건드리지 않고 화면의 자리만 바꾼다.
       if (elRef.current && loadedIdRef.current === stateRef.current.id) elRef.current.currentTime = ms / 1000
       update({ positionMs: ms })
@@ -266,7 +289,6 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: 
 
   const cancelPending = useCallback(() => {
     requestRef.current++
-    turnRef.current++
     restoreLoaded()
   }, [restoreLoaded])
 
