@@ -40,11 +40,14 @@ const item = (over: Partial<SharePointItem> = {}): SharePointItem => ({
 const FOLDER = item({ id: 'F1', name: '계약', folder: true, childCount: 3, size: null, mimeType: null })
 
 /** 서버 흉내 — 이름 확인·세션 시작·조각·빈 파일 요청을 기록한다. */
-function server(options: { existing?: SharePointItem[]; checkError?: { status: number; code: string; message: string }; hold?: boolean; items?: SharePointItem[] } = {}) {
+function server(options: { driveId?: string; oneDrive?: boolean; existing?: SharePointItem[]; checkError?: { status: number; code: string; message: string }; hold?: boolean; items?: SharePointItem[] } = {}) {
   const checks: { accountId: number; itemId?: string; names: string[] }[] = []
   const starts: M365UploadStartBody[] = []
   const empties: { accountId: number; itemId?: string; fileName: string; conflict: string }[] = []
   const lists: (string | null)[] = []
+  // 세션 시작 요청이 간 드라이브와, 끝까지 올라간 항목(다음 목록 응답에 붙는다).
+  const startDriveIds: string[] = []
+  const uploaded: SharePointItem[] = []
   // hold 면 이름 확인 응답을 release() 까지 붙잡는다.
   let release: () => void = () => {}
   const gate = new Promise<void>((resolve) => {
@@ -56,12 +59,13 @@ function server(options: { existing?: SharePointItem[]; checkError?: { status: n
       const itemId = new URL(request.url).searchParams.get('itemId')
       lists.push(itemId)
       const body: SharePointFolderResponse = {
-        driveId: 'b!t1',
+        driveId: options.driveId ?? 'b!t1',
         accountId: 7,
         folder: itemId ? FOLDER : item({ id: 'root', name: '문서', folder: true }),
         path: itemId ? [{ id: 'F1', name: '계약' }] : [],
-        items: options.items ?? [FOLDER, item()],
+        items: [...(options.items ?? [FOLDER, item()]), ...uploaded],
         truncated: false,
+        oneDrive: options.oneDrive ?? false,
       }
       return HttpResponse.json(body)
     }),
@@ -75,21 +79,24 @@ function server(options: { existing?: SharePointItem[]; checkError?: { status: n
         conflicts: (options.existing ?? []).filter((e) => body.names.includes(e.name)).map((e) => ({ name: e.name, item: e })),
       })
     }),
-    http.post('/api/v1/drive/m365/drives/:driveId/upload-sessions', async ({ request }) => {
+    http.post('/api/v1/drive/m365/drives/:driveId/upload-sessions', async ({ request, params }) => {
+      startDriveIds.push(String(params.driveId))
       const body = (await request.json()) as M365UploadStartBody
       starts.push(body)
       return HttpResponse.json({ token: `t${starts.length}`, chunkSize: 10485760, receivedBytes: 0, size: body.size }, { status: 201 })
     }),
     http.put('/api/v1/drive/m365/upload-sessions/current/chunks', ({ request }) => {
       const n = Number(request.headers.get('X-Upload-Token')?.slice(1))
-      return HttpResponse.json({ receivedBytes: starts[n - 1].size, item: item({ id: `N${n}`, name: starts[n - 1].fileName }) })
+      const done = item({ id: `N${n}`, name: starts[n - 1].fileName })
+      uploaded.push(done)
+      return HttpResponse.json({ receivedBytes: starts[n - 1].size, item: done })
     }),
     http.post('/api/v1/drive/m365/drives/:driveId/empty-files', async ({ request }) => {
       empties.push((await request.json()) as (typeof empties)[number])
       return HttpResponse.json(item({ size: 0 }), { status: 201 })
     }),
   ]
-  return { handlers, checks, starts, empties, lists, release: () => release() }
+  return { handlers, checks, starts, startDriveIds, empties, lists, release: () => release() }
 }
 
 function renderView(handlers: RequestHandler[], path = '/drive/m365/drives/b!t1?account=7') {
@@ -153,6 +160,15 @@ describe('겹치지 않는 파일', () => {
     expect(api.starts).toEqual(['a.txt', 'b.txt', 'c.txt'].map((fileName) => ({ accountId: 7, fileName, size: 1, conflict: 'FAIL' })))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await waitFor(() => expect(api.lists.length).toBe(2))
+  })
+
+  test('OneDrive 폴더에 올리면 그 driveId 로 세션을 시작하고, 끝난 뒤 목록에 그 파일이 보인다', async () => {
+    const api = server({ driveId: 'b!od', oneDrive: true })
+    const { user } = renderView(api.handlers, '/drive/m365/drives/b!od?account=7')
+    await pick(user, file('a.txt'))
+    expect(screen.getByRole('table', { name: 'OneDrive 파일' })).toBeInTheDocument()
+    expect(await screen.findByTestId('drive-m365-row-N1')).toHaveTextContent('a.txt')
+    expect(api.startDriveIds).toEqual(['b!od'])
   })
 
   test('하위 폴더에서는 itemId 를 함께 보낸다', async () => {

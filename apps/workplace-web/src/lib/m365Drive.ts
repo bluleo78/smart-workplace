@@ -13,6 +13,9 @@ export const M365_VIEWER_KEY_PREFIX = 'm365:'
 
 const BASE = '/drive/m365/drives'
 
+/** 사이드바·화면에서 내 OneDrive 를 부르는 이름(WP-3354) — 서버가 준 드라이브 이름 대신 쓴다. */
+export const MY_ONEDRIVE_NAME = '내 OneDrive'
+
 /** 사이드바에서 들어올 때만 ?account 를 붙인다 — 링크 복사·채팅 주소에는 쓰지 않는다. */
 function accountQuery(accountId?: number | null): string {
   return accountId == null ? '' : `?account=${accountId}`
@@ -38,8 +41,17 @@ export function m365LibraryLabel(ownerName: string, library: M365Library, librar
   return libraryCount <= 1 ? ownerName : `${ownerName} · ${library.name}`
 }
 
-/** driveId 로 라이브러리 이름을 모든 계정의 팀·사이트에서 찾는다 — 없으면 null. */
+/** driveId 가 연결한 계정 중 하나의 내 OneDrive 인지(WP-3354). */
+export function isMyOneDrive(data: M365LibrariesResponse | undefined, driveId: string): boolean {
+  return data?.accounts.some((account) => account.oneDrive?.driveId === driveId) ?? false
+}
+
+/**
+ * driveId 로 라이브러리 이름을 모든 계정의 팀·사이트에서 찾는다 — 없으면 null.
+ * 내 OneDrive 는 팔로우한 사이트에도 올 수 있어 먼저 가려 늘 같은 이름을 준다.
+ */
 export function m365LibraryName(data: M365LibrariesResponse | undefined, driveId: string): string | null {
+  if (isMyOneDrive(data, driveId)) return MY_ONEDRIVE_NAME
   for (const account of data?.accounts ?? []) {
     for (const owner of [...account.teams, ...account.sites]) {
       const found = owner.libraries.find((l) => l.driveId === driveId)

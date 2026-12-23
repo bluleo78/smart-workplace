@@ -1,5 +1,5 @@
-// 드라이브 사이드바 「Microsoft 365」 묶음 — 연결 상태·권한에 따라 SharePoint·Teams 라이브러리 입구를 보인다(WP-2992).
-import { ChevronDown, ChevronRight, Globe, HardDrive } from 'lucide-react'
+// 드라이브 사이드바 「Microsoft 365」 묶음 — 연결 상태·권한에 따라 내 OneDrive(WP-3354)와 SharePoint·Teams 라이브러리 입구를 보인다(WP-2992).
+import { ChevronDown, ChevronRight, Cloud, Globe, HardDrive } from 'lucide-react'
 import { useId } from 'react'
 import { NavLink } from 'react-router-dom'
 
@@ -9,23 +9,50 @@ import { useM365Libraries } from '@/hooks/queries/useM365Drive'
 import { useM365Connect } from '@/hooks/useM365Connect'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
-import { m365LibraryLabel, m365LibraryPath } from '@/lib/m365Drive'
+import { m365LibraryLabel, m365LibraryPath, MY_ONEDRIVE_NAME } from '@/lib/m365Drive'
 import type { M365AccountLibraries, M365SiteLibraries, M365TeamLibraries } from '@/types/m365Drive'
 
 /** 계정 이메일 소제목 모양. */
 const SUBHEAD_CLASS = 'px-3 pt-2 text-xs text-muted-foreground'
 
+/** 라이브러리 줄 하나 — 내 OneDrive·팀·사이트가 같은 모양을 쓴다. 주소에만 ?account 를 붙여 어느 계정으로 읽을지 넘긴다. */
+function LibraryRow({
+  driveId,
+  accountId,
+  label,
+  title,
+  icon: Icon,
+}: {
+  driveId: string
+  accountId: number
+  label: string
+  /** 줄 설명 — 팀·사이트를 가를 때만 쓴다. */
+  title?: string
+  icon: typeof HardDrive
+}) {
+  return (
+    <NavLink
+      to={m365LibraryPath(driveId, accountId)}
+      title={title}
+      data-testid={`drive-m365-library-${driveId}`}
+      className={sidebarLinkClass}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{label}</span>
+    </NavLink>
+  )
+}
+
 /**
  * 팀 또는 사이트의 라이브러리 줄들 — 소제목 없이 「공간」 줄과 같은 모양으로 한 목록에 잇는다(WP-3313).
  * 팀인지 사이트인지는 아이콘(드라이브·지구본)과 줄 설명(title)이 알려 준다.
  * 라이브러리가 하나면 팀·사이트 이름만, 둘 이상이면 「이름 · 라이브러리」로 줄을 가른다(m365LibraryLabel).
- * 줄의 주소에만 ?account 를 붙여 어느 계정으로 읽을지 화면에 넘긴다.
  */
 function OwnerRows({
   owners,
   accountId,
   title,
-  icon: Icon,
+  icon,
   hiddenDriveIds,
 }: {
   owners: (M365TeamLibraries | M365SiteLibraries)[]
@@ -37,21 +64,19 @@ function OwnerRows({
 }) {
   return owners.flatMap((owner) =>
     owner.libraries.filter((lib) => !hiddenDriveIds?.has(lib.driveId)).map((lib) => (
-      <NavLink
+      <LibraryRow
         key={lib.driveId}
-        to={m365LibraryPath(lib.driveId, accountId)}
+        driveId={lib.driveId}
+        accountId={accountId}
+        label={m365LibraryLabel(owner.name, lib, owner.libraries.length)}
         title={title}
-        data-testid={`drive-m365-library-${lib.driveId}`}
-        className={sidebarLinkClass}
-      >
-        <Icon className="h-4 w-4 shrink-0" aria-hidden />
-        <span className="min-w-0 break-words">{m365LibraryLabel(owner.name, lib, owner.libraries.length)}</span>
-      </NavLink>
+        icon={icon}
+      />
     )),
   )
 }
 
-/** 계정 하나의 본문 — 권한 없음·오류·빈 목록·팀/사이트 줄을 상태별로 가른다. */
+/** 계정 하나의 본문 — 권한 없음·오류·빈 목록·내 OneDrive/팀/사이트 줄을 상태별로 가른다. */
 function AccountBody({
   account,
   connecting,
@@ -71,20 +96,33 @@ function AccountBody({
       </div>
     )
   }
+  const { oneDrive } = account
+  const oneDriveRow = oneDrive && (
+    <LibraryRow driveId={oneDrive.driveId} accountId={account.accountId} label={MY_ONEDRIVE_NAME} icon={Cloud} />
+  )
   if (account.status === 'ERROR') {
-    return <p className="px-3 pt-2 text-xs text-muted-foreground">불러오지 못했습니다</p>
+    // 팀·사이트만 실패했으면 읽어 둔 내 OneDrive 는 열 수 있게 남긴다.
+    return (
+      <>
+        {oneDriveRow && <div className="mt-2">{oneDriveRow}</div>}
+        <p className="px-3 pt-2 text-xs text-muted-foreground">불러오지 못했습니다</p>
+      </>
+    )
   }
-  const empty = ![...account.teams, ...account.sites].some((o) => o.libraries.length > 0)
+  const empty = !oneDrive && ![...account.teams, ...account.sites].some((o) => o.libraries.length > 0)
   if (empty) {
     return <p className="px-3 pt-2 text-xs text-muted-foreground">표시할 라이브러리가 없습니다</p>
   }
   // 속한 팀의 사이트를 팔로우하면 같은 라이브러리가 양쪽에 온다 — 한 목록에서는 같은 줄이 둘로 보여 팀 줄만 남긴다.
-  const teamDriveIds = new Set(account.teams.flatMap((team) => team.libraries.map((lib) => lib.driveId)))
+  // 내 OneDrive 가 사이트 라이브러리로도 오면 맨 위 줄만 남긴다.
+  const siteHiddenDriveIds = new Set(account.teams.flatMap((team) => team.libraries.map((lib) => lib.driveId)))
+  if (oneDrive) siteHiddenDriveIds.add(oneDrive.driveId)
   return (
-    // 「공간」 목록과 같은 간격(mt-2 space-y-1) — 팀 다음에 사이트.
+    // 「공간」 목록과 같은 간격(mt-2 space-y-1) — 내 OneDrive, 팀, 사이트 순.
     <div className="mt-2 space-y-1">
+      {oneDriveRow}
       <OwnerRows owners={account.teams} accountId={account.accountId} title="내가 속한 팀" icon={HardDrive} />
-      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} hiddenDriveIds={teamDriveIds} />
+      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} hiddenDriveIds={siteHiddenDriveIds} />
     </div>
   )
 }
@@ -134,7 +172,7 @@ export function DriveM365Group() {
         <div id={bodyId}>
           {!data.connected ? (
             <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
-              <p>Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다</p>
+              <p>Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다</p>
               <Button variant="outline" size="sm" disabled={connecting} onClick={() => start()}>
                 Microsoft 계정 연결
               </Button>

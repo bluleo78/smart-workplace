@@ -1,5 +1,5 @@
-// 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
-// 이름 변경·이동·삭제는 SharePoint 에서 하므로 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — OneDrive(WP-3354)·SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
+// 이름 변경·이동·삭제는 원본 서비스(OneDrive·SharePoint)에서 하므로 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
 import { Download, ExternalLink, Folder, MoreHorizontal } from 'lucide-react'
@@ -33,6 +33,7 @@ import { droppedFilesWithoutFolders, isFileDrag } from '@/lib/clipboardFiles'
 import { ROW_ICON_BUTTON } from '@/lib/driveRecent'
 import { formatDateOnly } from '@/lib/formatters'
 import {
+  isMyOneDrive,
   M365_VIEWER_KEY_PREFIX,
   m365FilePath,
   m365FolderPath,
@@ -55,11 +56,27 @@ import { useM365Upload } from './m365/useM365Upload'
 const ROW_GRID =
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3'
 
-/** 「SharePoint」 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
-function SharePointBadge() {
+/** 원본 서비스별 화면 문구(WP-3354) — 화면이 어느 쪽인지 한 번 정하고 배지·단추·안내·표 이름·행 메뉴가 함께 쓴다. */
+const SOURCE_COPY = {
+  OneDrive: {
+    open: 'OneDrive에서 열기',
+    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 OneDrive 에서 합니다',
+    truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',
+    table: 'OneDrive 파일',
+  },
+  SharePoint: {
+    open: 'SharePoint에서 열기',
+    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
+    truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
+    table: 'SharePoint 파일',
+  },
+} as const
+
+/** 원본 서비스 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
+function SourceBadge({ name }: { name: string }) {
   return (
     <Badge variant="outline" data-testid="drive-m365-badge" className="text-[11px] text-muted-foreground">
-      SharePoint
+      {name}
     </Badge>
   )
 }
@@ -77,10 +94,22 @@ export function DriveM365LibraryView() {
 
   const path = data?.path ?? []
   const atRoot = path.length === 0
-  // 하위 폴더에서는 응답이 라이브러리 이름을 주지 않는다 — 사이드바 캐시 이름 → 루트에서 본 폴더 이름 → 「SharePoint」 순.
-  const libraryName = m365LibraryName(libs.data, driveId) ?? (data && atRoot ? data.folder.name : 'SharePoint')
+  // 원본 서비스 — 응답 전·실패에는 전에 받은 종류나 사이드바 목록으로만 정하고, 모르면 null(남의 OneDrive 를 SharePoint 라 부르지 않게).
+  const listedName = m365LibraryName(libs.data, driveId)
+  const answered = data?.oneDrive || isMyOneDrive(libs.data, driveId) ? 'OneDrive' : data ? 'SharePoint' : null
+  // 렌더 중 보정 — 폴더를 옮기는 동안에도 같은 드라이브의 종류를 기억한다.
+  const [known, setKnown] = useState<{ driveId: string; source: keyof typeof SOURCE_COPY } | null>(null)
+  if (answered && (known?.driveId !== driveId || known.source !== answered)) setKnown({ driveId, source: answered })
+  const source = answered ?? (known?.driveId === driveId ? known.source : listedName ? 'SharePoint' : null)
+  // 문구는 목록을 받은 뒤에만 쓰이고 그때는 source 가 늘 정해져 있다.
+  const copy = SOURCE_COPY[source ?? 'SharePoint']
+  // 하위 폴더에서는 응답이 라이브러리 이름을 주지 않는다 — 사이드바 캐시 이름 → OneDrive 면 「OneDrive」
+  // (루트 폴더 이름은 서버가 준 드라이브 이름이라 쓰지 않는다) → 루트에서 본 폴더 이름 → 「SharePoint」 → 원본을 모르면 「Microsoft 365」 순.
+  const libraryName =
+    listedName ?? (source === 'SharePoint' && data && atRoot ? data.folder.name : (source ?? 'Microsoft 365'))
   const currentName = data && !atRoot ? data.folder.name : libraryName
-  useDocumentTitle([currentName, 'Microsoft 365', '드라이브'])
+  // 원본을 모르면 이름이 곧 「Microsoft 365」라 제목에 두 번 넣지 않는다.
+  useDocumentTitle([source && currentName, 'Microsoft 365', '드라이브'])
 
   // 경로 — 라이브러리 루트에서 시작해 path 각 칸(마지막은 지금 폴더라 to 없음).
   const crumbs: BreadcrumbItem[] = [
@@ -199,7 +228,7 @@ export function DriveM365LibraryView() {
     if (webUrl) {
       actions.push({
         key: 'open-sharepoint',
-        label: 'SharePoint에서 열기',
+        label: copy.open,
         icon: <ExternalLink />,
         onSelect: () => void window.open(webUrl, '_blank', 'noopener'),
       })
@@ -215,14 +244,14 @@ export function DriveM365LibraryView() {
     body = (
       <>
         <p className={cn('py-2 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-notice">
-          내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다
+          {copy.notice}
         </p>
         {data.items.length === 0 ? (
           <div data-testid="drive-m365-empty">
             <ChatEmptyState icon={<Folder className="h-10 w-10" />} title="이 폴더는 비어 있습니다" description="" />
           </div>
         ) : (
-          <div role="table" aria-label="SharePoint 파일" data-testid="drive-m365-list">
+          <div role="table" aria-label={copy.table} data-testid="drive-m365-list">
             <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
               <span role="columnheader">이름</span>
               <span role="columnheader">수정한 사람</span>
@@ -244,7 +273,7 @@ export function DriveM365LibraryView() {
         )}
         {data.truncated && (
           <p className={cn('py-3 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-truncated">
-            항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요
+            {copy.truncated}
           </p>
         )}
       </>
@@ -254,10 +283,10 @@ export function DriveM365LibraryView() {
   return (
     <Page data-testid="drive-m365-view">
       <Page.Header
-        srTitle={`Microsoft 365 — ${currentName}`}
+        srTitle={source ? `Microsoft 365 — ${currentName}` : currentName}
         title={isMobile ? currentName : undefined}
         leadingGrow
-        leading={<Breadcrumb {...crumbProps} trailing={<SharePointBadge />} />}
+        leading={<Breadcrumb {...crumbProps} trailing={source && <SourceBadge name={source} />} />}
         actions={
           data ? (
             <>
@@ -276,7 +305,7 @@ export function DriveM365LibraryView() {
               {data.folder.webUrl && (
                 <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
                   <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
-                    SharePoint에서 열기
+                    {copy.open}
                   </a>
                 </Button>
               )}
@@ -304,7 +333,7 @@ export function DriveM365LibraryView() {
           {isMobile && (
             <div className={cn('flex min-w-0 items-center gap-2 py-2', pageGutterClass)}>
               <Breadcrumb {...crumbProps} />
-              <SharePointBadge />
+              {source && <SourceBadge name={source} />}
             </div>
           )}
           {data && upload.consentAccountId === data.accountId && (

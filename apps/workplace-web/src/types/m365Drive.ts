@@ -26,6 +26,8 @@ export interface M365AccountLibraries {
   accountId: number
   email: string
   status: M365AccountStatus
+  /** 내 OneDrive(WP-3354) — 없거나 조회에 실패했으면 null. 팀·사이트만 실패한 ERROR 에는 남는다. */
+  oneDrive: M365Library | null
   teams: M365TeamLibraries[]
   sites: M365SiteLibraries[]
 }
@@ -61,6 +63,8 @@ export interface SharePointFolderResponse {
   path: SharePointPathSegment[]
   items: SharePointItem[]
   truncated: boolean
+  /** 연 드라이브가 OneDrive 면 true(남의 것 포함, SharePoint 라이브러리면 false) — 화면 문구를 가른다(WP-3354). 내 것인지는 isMyOneDrive 로 본다. */
+  oneDrive: boolean
 }
 
 /** 올릴 자리(WP-3310) — 라이브러리·폴더와 그 목록을 읽은 계정. itemId 가 null 이면 라이브러리 루트. */
