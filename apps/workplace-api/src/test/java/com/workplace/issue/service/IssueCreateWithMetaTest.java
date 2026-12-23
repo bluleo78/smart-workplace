@@ -239,8 +239,8 @@ class IssueCreateWithMetaTest extends IntegrationTestBase {
   }
 
   /**
-   * WP-477 — OPEN 프로젝트 비멤버는 우선순위·시작일·마감일·담당자·유형·부모도 지정할 수 없다(수정 경로에서 멤버 전용인 값). 생성이 그 변경의 우회로가 되면 안
-   * 된다. 기본값(우선순위 MID·유형 TASK)이나 빈 담당자 목록은 지정하지 않은 것과 같아 받아 준다.
+   * WP-477 — OPEN 프로젝트 비멤버는 우선순위·시작일·마감일·담당자·유형·부모도 지정할 수 없다(수정 경로에서 멤버 전용인 값, 상태는 아래 withStatus
+   * 테스트가 본다). 생성이 그 변경의 우회로가 되면 안 된다. 기본값(우선순위 MID·유형 TASK)이나 빈 담당자 목록은 지정하지 않은 것과 같아 받아 준다.
    */
   @Test
   void create_openProjectNonMember_withMemberOnlyFields_isDenied() {
@@ -259,7 +259,8 @@ class IssueCreateWithMetaTest extends IntegrationTestBase {
             withFields(null, null, null, null, bugId, null),
             withFields(null, null, null, null, null, s.issueNumber()))) {
       assertThatThrownBy(() -> issueService.create(s.strangerId(), s.projectKey(), req))
-          .isInstanceOf(ProjectAccessDeniedException.class);
+          .isInstanceOf(ProjectAccessDeniedException.class)
+          .hasMessage("상태·우선순위·일정·담당자·유형·부모는 프로젝트 멤버만 지정할 수 있습니다");
     }
     // 기본값과 같은 값은 지정하지 않은 것과 같다.
     assertThat(
@@ -310,7 +311,8 @@ class IssueCreateWithMetaTest extends IntegrationTestBase {
 
     assertThatThrownBy(
             () -> issueService.create(s.strangerId(), s.projectKey(), withStatus("x", "DONE")))
-        .isInstanceOf(ProjectAccessDeniedException.class);
+        .isInstanceOf(ProjectAccessDeniedException.class)
+        .hasMessage("상태·우선순위·일정·담당자·유형·부모는 프로젝트 멤버만 지정할 수 있습니다");
     assertThat(issueService.create(s.strangerId(), s.projectKey(), withStatus("y", "TODO")))
         .isNotNull();
   }

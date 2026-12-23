@@ -758,11 +758,11 @@ public class IssueService {
     var project = accessGuard.assertIssueCreatable(projectKey, callerId);
     boolean memberOrAdmin = accessGuard.isMemberOrAdmin(project, callerId);
 
-    // 0) OPEN 프로젝트 비멤버의 멤버 전용 값(WP-477) — 우선순위·시작일·마감일·담당자·유형·부모는 수정 경로에서 멤버 전용이라, 생성이 그 변경의
-    //    우회로가 되면 안 된다. 접수 분류(유형·우선순위·일정·담당)는 처리팀 몫이다. 기본값(우선순위 MID·유형 TASK)·빈 담당자는 지정하지 않은 것과
-    //    같아 받아 준다. 다른 검증보다 먼저 막아, 비멤버는 담당자·부모의 존재 여부도 알 수 없다.
+    // 0) OPEN 프로젝트 비멤버의 멤버 전용 값(WP-477) — 상태·우선순위·시작일·마감일·담당자·유형·부모는 수정 경로에서 멤버 전용이라, 생성이 그 변경의
+    //    우회로가 되면 안 된다. 접수 분류(유형·우선순위·일정·담당)는 처리팀 몫이다. 기본값(상태 할 일·우선순위 MID·유형 TASK)·빈 담당자는
+    //    지정하지 않은 것과 같아 받아 준다. 다른 검증보다 먼저 막아, 비멤버는 담당자·부모의 존재 여부도 알 수 없다.
     if (!memberOrAdmin && specifiesMemberOnlyFields(project, req)) {
-      throw new ProjectAccessDeniedException("우선순위·일정·담당자·유형·부모는 프로젝트 멤버만 지정할 수 있습니다");
+      throw new ProjectAccessDeniedException("상태·우선순위·일정·담당자·유형·부모는 프로젝트 멤버만 지정할 수 있습니다");
     }
 
     // 0-1) 처음 상태(WP-807) — 다른 프로젝트·없는 상태 id 는 400. 부모 검증(완료 에픽 아래 미완료 하위 금지)이 해석된 범주를 쓴다.

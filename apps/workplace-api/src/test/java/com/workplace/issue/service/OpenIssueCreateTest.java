@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.repository.ProjectStatusRepository;
 import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
@@ -30,6 +31,7 @@ class OpenIssueCreateTest extends IntegrationTestBase {
   @Autowired IssueTypeService issueTypeService;
   @Autowired IssueRepository issueRepository;
   @Autowired ProjectIssueSequenceRepository sequenceRepository;
+  @Autowired ProjectStatusRepository projectStatusRepository;
   @Autowired DSLContext dsl;
 
   @BeforeEach
@@ -40,6 +42,13 @@ class OpenIssueCreateTest extends IntegrationTestBase {
   /** 테스트용 CreateIssueRequest 헬퍼 — 제목만 필수, 나머지 null. */
   private static CreateIssueRequest suggestion(String title) {
     return new CreateIssueRequest(title, null, null, null, null, null, null, null);
+  }
+
+  /** 처음 상태 id 만 지정한 생성 요청(WP-807). */
+  private static CreateIssueRequest withStatusId(Long statusId) {
+    return new CreateIssueRequest(
+        "x", null, null, null, null, null, null, null, null, null, null, null, null, null,
+        statusId);
   }
 
   private OpenScenario.Result openScenario() {
@@ -81,24 +90,22 @@ class OpenIssueCreateTest extends IntegrationTestBase {
             .where(PROJECT_STATUS.PROJECT_ID.eq(s.project().id()))
             .and(PROJECT_STATUS.CATEGORY.eq("IN_PROGRESS"))
             .fetchOne(PROJECT_STATUS.ID);
-    var req =
-        new CreateIssueRequest(
-            "x",
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            inProgress);
+    var req = withStatusId(inProgress);
     assertThatThrownBy(() -> issueService.create(s.strangerId(), s.projectKey(), req))
-        .isInstanceOf(ProjectAccessDeniedException.class);
+        .isInstanceOf(ProjectAccessDeniedException.class)
+        .hasMessage("상태·우선순위·일정·담당자·유형·부모는 프로젝트 멤버만 지정할 수 있습니다");
+  }
+
+  /** WP-3296: 할 일 기본 상태를 id 로 지정하는 것은 지정하지 않은 것과 같아, 비멤버도 OPEN 이슈를 만든다. */
+  @Test
+  void non_member_creates_with_default_status_id() {
+    var s = openScenario();
+    Long defaultTodo =
+        projectStatusRepository.findDefault(s.project().id(), "TODO").orElseThrow().id();
+    var req = withStatusId(defaultTodo);
+
+    var created = issueService.create(s.strangerId(), s.projectKey(), req);
+
+    assertThat(created.status()).isEqualTo("TODO");
   }
 }
