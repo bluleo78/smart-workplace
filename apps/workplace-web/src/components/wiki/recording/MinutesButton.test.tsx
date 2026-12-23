@@ -4,6 +4,8 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { MinutesState, Recording } from '@/types/wikiRecording'
 
@@ -75,6 +77,7 @@ function Harness({ canEdit, blocked }: { canEdit: boolean; blocked: boolean }) {
     <>
       <WikiRecordingSection pageId={pageId} canEdit={canEdit} minutesBlocked={blocked} barSlot={slot} />
       <div ref={setSlot} data-testid="bar-slot" />
+      <textarea aria-label="본문" />
       <button type="button" onClick={() => setPageId((id) => (id === PAGE ? PAGE + 1 : PAGE))}>
         다른 노트
       </button>
@@ -147,10 +150,34 @@ describe('MinutesButton', () => {
     expect(screen.queryByRole('button', { name: '회의록 작성' })).toBeNull()
   })
 
-  test('일부만 변환됐으면 뺀 개수를 알린다', async () => {
-    setup(server(minutes({ skippedRecordings: 2 })))
-    expect(await screen.findByText('변환 중인 녹음 2개 제외')).toBeInTheDocument()
-    expect(await button()).toHaveAccessibleDescription('변환 중인 녹음 2개 제외')
+  test('일부만 변환됐으면 뺀 개수를 목록에서 세어 알리고, 변환이 끝나면 지운다', async () => {
+    const items = [
+      rec(1),
+      rec(2, { status: 'UPLOADING', utteranceCount: 0 }),
+      rec(3, { status: 'CONVERTING', utteranceCount: 0 }),
+      rec(4, { status: 'TRANSCRIBING', utteranceCount: 0 }),
+      rec(5, { status: 'FAILED', utteranceCount: 0 }),
+    ]
+    // 회의록 상태는 옛 개수를 계속 준다 — 녹음 알림을 놓쳐 다시 받지 못한 화면과 같다.
+    const { queryClient } = setup(server(minutes({ skippedRecordings: 3 }), items))
+    expect(await screen.findByText('변환 중인 녹음 3개 제외')).toBeInTheDocument()
+    expect(await button()).toHaveAccessibleDescription('변환 중인 녹음 3개 제외')
+    items.splice(1, 3, rec(2), rec(3), rec(4))
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText(/변환 중인 녹음/)).toBeNull())
+    expect(await button()).not.toHaveAccessibleDescription()
+  })
+
+  test('작성을 시작할 때 서버가 센 개수가 목록과 다르면 목록을 다시 받는다', async () => {
+    const items = [rec(1)]
+    const s = server(minutes(), items)
+    s.onPost = () => HttpResponse.json((s.state = { ...running(), skippedRecordings: 1 }), { status: 202 })
+    const { user } = setup(s)
+    const b = await button()
+    // 동료가 올린 녹음의 알림을 놓쳤다.
+    items.push(rec(2, { status: 'CONVERTING', utteranceCount: 0 }))
+    await user.click(b)
+    expect(await screen.findByText('변환 중인 녹음 1개 제외')).toBeInTheDocument()
   })
 
   test.each([
@@ -318,6 +345,27 @@ describe('MinutesButton', () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   })
 
+  test('되돌리는 사이 다른 곳으로 옮긴 초점은 그대로 둔다', async () => {
+    const s = server()
+    s.onPost = () => HttpResponse.json((s.state = applied()), { status: 202 })
+    const held = gate()
+    s.handlers.unshift(
+      http.post(`${API}/pages/${PAGE}/minutes/:job/undo`, async () => {
+        await held.promise
+        return HttpResponse.json((s.state = minutes({ jobId: 5, status: 'UNDONE', requestedBy: ME })))
+      }),
+    )
+    const { user } = setup(s)
+    await user.click(await button())
+    await user.click(await undoButton())
+    const body = screen.getByRole('textbox', { name: '본문' })
+    await user.click(body)
+    held.release()
+    await waitFor(() => expect(bar().queryByRole('button')).toBeNull())
+    await settleAbsence(30)
+    expect(body).toHaveFocus()
+  })
+
   test('되돌리기가 실패하면 알리고 상태를 다시 받는다', async () => {
     const s = server()
     s.onPost = () => HttpResponse.json((s.state = applied()), { status: 202 })
@@ -360,6 +408,22 @@ describe('MinutesButton', () => {
     await waitFor(() => expect(s.undos).toEqual([5]))
   })
 
+  test('추가가 실패한 뒤 마지막 녹음을 지워도 「작성됨」이라고 알리지 않는다', async () => {
+    const items = [rec(1)]
+    const s = server(minutes(), items)
+    s.onPost = () => HttpResponse.json((s.state = applied()), { status: 202 })
+    const { user, queryClient } = setup(s)
+    await user.click(await button())
+    await undoButton()
+    s.state = failed(ME, { hasMinutes: true, canUndo: true, undoJobId: 5 })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(live()).toHaveTextContent('회의록 작성 실패'))
+    items.length = 0
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(live()).toBeEmptyDOMElement())
+    await undoButton()
+  })
+
   test('실패하면 다시 시도', async () => {
     const s = server(failed())
     const { user } = setup(s)
@@ -379,6 +443,20 @@ describe('MinutesButton', () => {
     expect(retry).toHaveAccessibleDescription('사용 한도 때문에 15:00 이후에 다시 시도해 주세요')
     await user.click(retry)
     await waitFor(() => expect(s.posts).toEqual([{}]))
+  })
+
+  test.each([
+    ['기능이 꺼졌으면', true, false],
+    ['편집 권한이 없으면', false, true],
+  ])('%s 실패 문구와 안내도 없다', async (_name, canEdit, usable) => {
+    const message = '사용 한도 때문에 15:00 이후에 다시 시도해 주세요'
+    const s = server(failed(ME, { errorCode: 'ASSISTANT_LIMIT', errorMessage: message }), [rec(1)], usable)
+    setup(s, { canEdit })
+    await screen.findByTestId('recording-row-1')
+    await loaded(s)
+    expect(screen.queryByText(message)).toBeNull()
+    expect(screen.queryByRole('button', { name: /다시 시도/ })).toBeNull()
+    expect(live()).toBeEmptyDOMElement()
   })
 
   test('실패는 누른 사람에게만', async () => {

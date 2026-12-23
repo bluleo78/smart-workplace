@@ -31,6 +31,11 @@ export function recordingRowState(r: Recording, uploadPercent: number | null, ca
   }
 }
 
+/** 아직 올리거나 변환하는 중인 녹음인가 — 회의록 작성에서 빠진다. */
+export function isRecordingInProgress(r: Recording): boolean {
+  return r.status === 'UPLOADING' || r.status === 'CONVERTING' || r.status === 'TRANSCRIBING'
+}
+
 /** 소리를 재생할 수 있는 줄인가 — 평범한 줄(ready)과 음성 없음(silent)만. */
 export function recordingHasAudio(s: RecordingRowState): boolean {
   return s.kind === 'ready' || s.kind === 'silent'
