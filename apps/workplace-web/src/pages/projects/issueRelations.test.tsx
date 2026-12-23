@@ -1,5 +1,5 @@
 // 이슈 「관계」 그룹(WP-887·WP-852) — 화면 테스트(WP-980, WP-1002 에서 이슈 상세 화면만 띄우게 바꿈).
-// 관계 추가 창(찾기 쿼리·POST payload·말 방향·차단 거름·409 오류·Enter 1회), 줄 제거 DELETE, 읽기 전용, 외부 링크(키 자동·POST/PUT/DELETE·검증),
+// 관계 추가 창(찾기 쿼리·POST payload·말 방향·차단 거름·409 오류·검색 칸 Enter 는 저장하지 않음), 줄 제거 DELETE, 읽기 전용, 외부 링크(키 자동·POST/PUT/DELETE·검증),
 // 반대쪽 이슈 상세의 말(「결과임」 등)은 상태 있는 모킹 서버 응답 → 화면 반영이라 브라우저 없이 판정되므로
 // e2e/pages/projects/issue-relations.spec.ts 에서 옮겼다(그 spec 은 모두 옮겨 지웠다). 저장소는 E2E 와 같은 IssueRelationServer 다.
 // 차단 저장 경로는 dependencies.spec 이 맡는다.
@@ -9,6 +9,7 @@ import { describe, expect, test } from 'vitest'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { IssueRelationServer, relationHandlers } from '@/test/kits/projects/relations'
+import { settleAbsence } from '@/test/nextFrames'
 import type { ScreenUser } from '@/test/renderScreen'
 import type { IssueLookupItem } from '@/types/issue'
 
@@ -227,6 +228,17 @@ describe('외부 링크', () => {
     await waitFor(() => expect(screen.queryByTestId(`issue-external-link-row-${id}`)).not.toBeInTheDocument())
   })
 
+  test('외부 링크 탭의 입력 칸 Enter 는 그대로 저장한다 (WP-3335)', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await user.click(screen.getByTestId('issue-relation-add'))
+    await user.click(await screen.findByTestId('issue-relation-tab-external'))
+    fireEvent.change(screen.getByTestId('issue-relation-url'), { target: { value: JIRA } })
+    await user.type(screen.getByTestId('issue-relation-title'), '에픽{Enter}')
+    await waitFor(() => expect(requests.count('POST', EXT)).toBe(1))
+    await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+  })
+
   test('주소·제목이 비거나 주소가 http(s) 가 아니면 보내지 않고 오류 문구를 보인다', async () => {
     const { server, requests } = setup()
     const { user } = await openIssue(server)
@@ -301,7 +313,7 @@ describe('관계 추가 창 — 차단·Enter', () => {
     expect(screen.getByTestId('issue-relation-submit')).toBeEnabled()
   })
 
-  test('찾기 입력에서 Enter → 고른 이슈가 없으면 보내지 않고, 있으면 한 번만 추가한다 (WP-852)', async () => {
+  test('찾기 입력의 Enter 는 이슈를 고른 뒤에도 저장하지 않고, 추가 단추는 한 번만 저장한다 (WP-3335)', async () => {
     const { server, requests } = setup()
     server.lookupItems = [lookupItem(KEY, 2, '환불 처리')]
     const { user } = await openIssue(server)
@@ -311,10 +323,19 @@ describe('관계 추가 창 — 차단·Enter', () => {
     expect(await screen.findByTestId('issue-relation-result-WP-2')).toBeInTheDocument()
     // 고르기 전 Enter — 요청 없음, 창 유지.
     await user.type(input, '{Enter}')
+    await settleAbsence()
     expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
     expect(requests.count('POST', REL)).toBe(0)
     await user.click(screen.getByTestId('issue-relation-result-WP-2'))
-    await user.type(input, '{Enter}')
+    await user.type(input, '1{Enter}')
+    await settleAbsence()
+    expect(requests.count('POST', REL)).toBe(0)
+    expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
+    expect(input).toHaveValue('21')
+    expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent('#2 환불 처리')
+    // 한글 조합 중의 Enter 도 기본 동작(암묵 제출)을 막는다.
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 })).toBe(false)
+    await user.click(screen.getByTestId('issue-relation-submit'))
     await waitFor(() => expect(requests.bodies('POST', REL)).toEqual([{ typeId: 2, side: 'source', target: { projectKey: KEY, number: 2 } }]))
     await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId('issue-relation-group-2-source')).toHaveTextContent('환불 처리'))
