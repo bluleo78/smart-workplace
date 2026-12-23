@@ -81,7 +81,7 @@ export interface MinutesState {
   errorCode: string | null
   /** 화면에 그대로 보일 서버 문구(사용 한도 대기). */
   errorMessage: string | null
-  /** 아직 변환 중이라 작성에 쓰지 못하는 녹음 수. */
+  /** 아직 올리거나 변환 중이라 작성에 쓰지 못하는 녹음 수 — 화면 문구는 녹음 목록에서 세고, 이 값은 목록이 뒤처졌는지 볼 때 쓴다. */
   skippedRecordings: number
   hasMinutes: boolean
   canAdd: boolean

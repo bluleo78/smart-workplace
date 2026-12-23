@@ -693,6 +693,20 @@ describe('WikiRecordingSection', () => {
       expect(audioEl().currentTime).toBe(1122)
     })
 
+    test('가리킨 자리의 주소를 받지 못한 뒤 재생을 누르면 그 자리부터 재생한다', async () => {
+      const toastError = vi.spyOn(toast, 'error')
+      const pb = playbackHandler()
+      const { handle, user } = renderWithHandle({
+        handlers: [listHandler(() => [rec(1)]), http.post(`${API}/recordings/1/playback-url`, () => HttpResponse.json({}, { status: 500 }), { once: true }), pb.h],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1122000)
+      await waitFor(() => expect(toastError).toHaveBeenCalled())
+      await user.click(row(1).getByRole('button', { name: '재생' }))
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(audioEl().currentTime).toBe(1122)
+    })
+
     test('소리가 없으면 전문의 그 자리를 연다', async () => {
       const { handle } = renderWithHandle({
         handlers: [
