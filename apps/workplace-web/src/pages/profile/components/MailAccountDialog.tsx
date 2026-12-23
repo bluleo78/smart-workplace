@@ -119,7 +119,7 @@ export function MailAccountDialog({
   const [tested, setTested] = useState<{ result: ConnectionTestResult; fingerprint: string } | null>(null);
   // 연결 테스트 진행 잠금(WP-1770) — onTest 는 유효성 검사(form.trigger)를 await 한 뒤에야 mutation 을 시작하므로
   // 그 사이엔 isPending 이 false 라 두 번째 클릭이 통과했다. ref 는 같은 틱의 두 번째 클릭을 막고,
-  // state 는 검사 중에도 버튼을 비활성·「테스트 중…」으로 보이게 한다(EventDialog submittingRef 와 같은 패턴).
+  // state 는 검사 중에도 버튼을 잠긴 모양(aria-disabled)·「테스트 중…」으로 보이게 한다(EventDialog submittingRef 와 같은 패턴).
   const testingRef = useRef(false);
   const [testing, setTesting] = useState(false);
   // 열림 세션 번호 — 다이얼로그를 닫았다 다시 열면 올린다. 이전 열림에서 아직 기다리던 onTest 가 늦게 끝나
@@ -604,11 +604,16 @@ export function MailAccountDialog({
               )}
 
               <div className="flex justify-between gap-2 pt-2">
+                {/* 테스트 중에는 disabled 가 아닌 aria-disabled 로 막는다(WP-3259) — 방금 누른 버튼에 disabled 를 달면 초점이
+                    body 로 떨어진다. 누름은 onTest 의 testingRef 잠금이 무시한다. 흐리기는 Button 의 disabled 와 같게 하되 pointer-events 는
+                    막지 않는다 — 막으면 마우스 누름이 뒤의 대화상자로 새어 초점이 단추를 벗어난다. */}
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => void onTest()}
-                  disabled={testing || saving}
+                  disabled={saving}
+                  aria-disabled={testing || undefined}
+                  className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   data-testid="mail-test-button"
                 >
                   {testing ? '테스트 중…' : '연결 테스트'}
