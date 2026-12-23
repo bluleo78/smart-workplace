@@ -356,16 +356,26 @@ public class DriveFolderService {
     folders.lockSpaceTree(spaceId);
     requireStillInSpace(folderId, spaceId);
     validateTarget(spaceId, folderId, targetParentId);
+    // 원본은 읽기만 하므로 공유 잠금 — 복사하는 동안 원본 폴더에 새 폴더를 만들거나 파일을 넣는 일을 막지 않는다(WP-3342).
+    List<Long> subtree = folders.lockShareLiveSubtree(folderId);
+    if (subtree.isEmpty()) {
+      throw new DriveFolderNotFoundException(folderId);
+    }
     DriveFolderResponse src =
         folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     if (folders.existsInSpace(spaceId, targetParentId, src.name())) {
       throw new DriveDuplicateNameException(src.name());
     }
-    // 쿼터 강제(WP-697): 서브트리 파일을 모두 새 blob 으로 복제하므로 파일 복사·업로드와 같이 advisory lock + 검사를 한다.
-    // 복제 전에 합계로 한 번 검사해 넘치면 blob 을 하나도 만들지 않는다(파일마다 검사하면 롤백 때 지울 파일을 헛되이 복제한다).
-    quota.assertWithinQuotaLocked(folders.sumLiveFileBytesInSubtree(folderId));
+    // 쿼터 강제(WP-697): 용량 잠금 뒤에 파일을 잠그고 크기를 센다 — 센 파일은 복사하는 동안 지워지거나 커지지 않는다. 넘치면 blob 을 하나도 만들지 않는다.
+    quota.lockTenant();
+    files.lockShareRowsInFolders(subtree);
+    // 잠금을 기다리는 사이 권한이 빠지거나 공간이 보관됐을 수 있어 다시 본다(WP-3342).
+    requireEditorHidingFolder(spaceId, callerId, folderId);
+    quota.assertWithinQuota(folders.sumLiveFileBytesInSubtree(folderId));
     long newRootId =
         copyTree(callerId, spaceId, spaceId, folderId, targetParentId, src.name(), new HashSet<>());
+    // 폴더는 공유 잠금이라 센 뒤에 다른 곳에서 옮겨 온 파일까지 복제했을 수 있다 — 다 만든 뒤 한도를 다시 보고, 넘었으면 모두 되돌린다.
+    quota.assertWithinQuota(0);
     notifier.itemsChanged(OP_CREATED, spaceId, List.of(newRootId), callerId);
     return folders
         .findById(newRootId)

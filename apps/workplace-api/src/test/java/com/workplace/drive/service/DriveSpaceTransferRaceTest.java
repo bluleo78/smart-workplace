@@ -15,7 +15,6 @@ import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveStarRepository;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.RowLockWaits;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -265,16 +264,6 @@ class DriveSpaceTransferRaceTest extends DriveSpaceTransferTestSupport {
     }
   }
 
-  /** 다른 스레드(= 다른 트랜잭션)에서 실행하고 끝날 때까지 기다린다. */
-  private static void runElsewhere(Runnable body) throws Exception {
-    ExecutorService pool = Executors.newSingleThreadExecutor();
-    try {
-      pool.submit(() -> inTenant(body)).get(20, TimeUnit.SECONDS);
-    } finally {
-      pool.shutdownNow();
-    }
-  }
-
   private Object moveInSpace(long fileId, long folderId) {
     fileService.move(owner, fileId, folderId);
     return "done";
@@ -309,15 +298,6 @@ class DriveSpaceTransferRaceTest extends DriveSpaceTransferTestSupport {
     } finally {
       pool.shutdownNow();
       pool.awaitTermination(30, TimeUnit.SECONDS);
-    }
-  }
-
-  private static void inTenant(Runnable body) {
-    TenantContext.set(1L);
-    try {
-      body.run();
-    } finally {
-      TenantContext.clear();
     }
   }
 
