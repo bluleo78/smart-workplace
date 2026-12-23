@@ -132,6 +132,7 @@ describe('업로드 실패 분류(WP-3310)', () => {
     expect(isUploadRetryable(apiError(403, 'SHAREPOINT_UPLOAD_FORBIDDEN'))).toBe(false)
     expect(isUploadRetryable(apiError(409, 'SHAREPOINT_NAME_CONFLICT'))).toBe(false)
     expect(isUploadRetryable(apiError(400, 'SHAREPOINT_INVALID_NAME'))).toBe(false)
+    expect(isUploadRetryable(apiError(413, 'UPLOAD_FILE_TOO_LARGE'))).toBe(false)
   })
 
   test('그 밖(동의 전·잠김·용량·만료·코드 없음)은 다시 시도할 수 있다', () => {

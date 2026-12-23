@@ -97,6 +97,19 @@ describe('uploadM365File', () => {
     expect(api.puts[0]).toEqual({ token: 'new-token', offset: 0, length: 4 })
   })
 
+  it('남긴 세션의 상태 조회가 잠김으로 막히면 새로 열고, 일시 실패면 세션을 남긴 채 실패한다', async () => {
+    const locked = fakeApi()
+    locked.getUploadSession.mockRejectedValueOnce(httpError(423, 'SHAREPOINT_FILE_LOCKED'))
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, deps(locked, { [KEY]: 'old-token' }).d)).resolves.toBe(item)
+    expect(locked.puts[0]).toEqual({ token: 'new-token', offset: 0, length: 4 })
+
+    const down = fakeApi()
+    down.getUploadSession.mockRejectedValueOnce(httpError(502, 'BAD_GATEWAY'))
+    const { d, map } = deps(down, { [KEY]: 'old-token' })
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).rejects.toThrow()
+    expect(map.get(KEY)).toBe('old-token')
+  })
+
   it('마지막 조각 응답에 item 이 오면 complete 를 부르지 않고 그 항목을 돌려준다', async () => {
     const api = fakeApi({ itemOnLast: true })
     const { d, map } = deps(api)
@@ -128,12 +141,43 @@ describe('uploadM365File', () => {
 
   it('SHAREPOINT_ 오류는 다시 보내지 않고 키를 지운다', async () => {
     const api = fakeApi()
-    const locked = httpError(423, 'SHAREPOINT_FILE_LOCKED')
-    api.completeUploadSession.mockRejectedValueOnce(locked)
+    const conflict = httpError(409, 'SHAREPOINT_NAME_CONFLICT')
+    api.completeUploadSession.mockRejectedValueOnce(conflict)
     const { d, map } = deps(api)
-    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).rejects.toBe(locked)
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).rejects.toBe(conflict)
     expect(api.completeUploadSession).toHaveBeenCalledTimes(1)
     expect(map.size).toBe(0)
+  })
+
+  it.each([
+    [423, 'SHAREPOINT_FILE_LOCKED'],
+    [507, 'SHAREPOINT_QUOTA_EXCEEDED'],
+  ])('확정이 %i %s 로 실패하면 자동 재시도 없이 세션을 남기고, 다시 시도하면 조각 없이 확정부터 잇는다', async (status, code) => {
+    const api = fakeApi()
+    const failure = httpError(status, code)
+    api.completeUploadSession.mockRejectedValueOnce(failure)
+    const { d, map } = deps(api)
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).rejects.toBe(failure)
+    expect(api.completeUploadSession).toHaveBeenCalledTimes(1)
+    expect(map.get(KEY)).toBe('new-token')
+
+    const sent = api.puts.length
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).resolves.toBe(item)
+    expect(api.puts).toHaveLength(sent)
+    expect(api.startUploadSession).toHaveBeenCalledTimes(1)
+    expect(map.size).toBe(0)
+  })
+
+  it('조각이 용량 부족으로 실패해도 다시 보내지 않고 세션을 남겨 받은 곳부터 잇는다', async () => {
+    const api = fakeApi({ received: 4 })
+    const full = httpError(507, 'SHAREPOINT_QUOTA_EXCEEDED')
+    api.putUploadChunk.mockRejectedValueOnce(full)
+    const { d, map } = deps(api, { [KEY]: 'old-token' })
+    await expect(uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)).rejects.toBe(full)
+    expect(api.putUploadChunk).toHaveBeenCalledTimes(1)
+    expect(map.get(KEY)).toBe('old-token')
+    await uploadM365File(ROOT, makeFile(), 'FAIL', {}, d)
+    expect(api.puts[0]).toMatchObject({ token: 'old-token', offset: 4 })
   })
 
   it('처리 방법이 다르면 앞선 세션을 이어 쓰지 않는다', async () => {

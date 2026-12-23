@@ -236,11 +236,31 @@ class GraphApiClientUploadTest {
   }
 
   @Test
-  void finished_status_without_drive_item_id_is_unreadable() throws Exception {
-    // nextExpectedRanges 도 id 도 없는 200·201 은 완료로 보지 않는다
+  void finished_status_without_ranges_means_all_received() throws Exception {
+    // 바이트를 모두 받은 세션의 상태 응답은 본문이나 nextExpectedRanges 없이 올 수 있다 — 「다 받음」으로 보아 확정부터 잇는다.
+    // 항목은 없다 — 파일이 생겼는지는 확정 응답(id)만 말해 준다
+    for (String body :
+        new String[] {"", "{}", "{\"expirationDateTime\":\"2026-12-24T00:00:00Z\"}"}) {
+      var progress = api(clientReturning(200, body)).uploadStatus(UPLOAD_URL);
+      assertThat(progress.nextOffset()).isNull();
+      assertThat(progress.item()).isNull();
+    }
+  }
+
+  @Test
+  void status_with_unreadable_body_is_an_error() throws Exception {
+    // JSON 이 아닌 응답(중간 장비의 안내 화면 등)은 「다 받음」으로 보지 않는다
+    HttpClient http = clientReturning(200, "<html></html>");
+    assertThatThrownBy(() -> api(http).uploadStatus(UPLOAD_URL))
+        .isExactlyInstanceOf(MailSyncException.class);
+  }
+
+  @Test
+  void finished_chunk_without_drive_item_id_is_unreadable() throws Exception {
+    // 조각 응답은 다르다 — nextExpectedRanges 도 id 도 없는 200·201 은 완료로 보지 않는다
     for (int status : new int[] {200, 201}) {
       HttpClient http = clientReturning(status, "{}");
-      assertThatThrownBy(() -> api(http).uploadStatus(UPLOAD_URL))
+      assertThatThrownBy(() -> api(http).putUploadChunk(UPLOAD_URL, new byte[4], 6, 10))
           .isExactlyInstanceOf(MailSyncException.class);
     }
   }

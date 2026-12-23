@@ -26,6 +26,12 @@ export interface M365UploadDeps extends ChunkedCoreDeps {
   >
 }
 
+/** 사용자가 원인을 풀면 같은 세션으로 이어 갈 수 있는 실패 — 편집 중인 파일(423)·저장 공간 부족(507). 자동으로 다시 보내지는 않는다. */
+const RESUMABLE_CODES = new Set(['SHAREPOINT_FILE_LOCKED', 'SHAREPOINT_QUOTA_EXCEEDED'])
+
+/** 서버가 뜻을 정해 준 SharePoint 실패인가(이름 충돌·권한·용량 등) — 일시 실패(502 등)는 이 코드가 없다. */
+const isSharePointFailure = (err: unknown): boolean => extractApiErrorCode(err)?.startsWith('SHAREPOINT_') === true
+
 const defaultDeps: M365UploadDeps = { api: m365DriveApi, storage: safeLocalStorage, sleep, waitForOnline }
 
 /**
@@ -75,7 +81,9 @@ export async function uploadM365File(
           const saved = await api.getUploadSession(savedToken, signal)
           if (saved.size === file.size) return toSession(saved)
         } catch (err) {
-          if (statusOf(err) !== 404) throw err
+          // 만료(404)뿐 아니라 서버가 뜻을 정해 준 실패(잠김·용량 부족 등)로 상태도 못 읽으면 새로 연다 —
+          // 그런 세션을 남기면 「다시 시도」가 매번 여기서 같은 실패로 끝난다.
+          if (statusOf(err) !== 404 && !isSharePointFailure(err)) throw err
         }
         state.token = null
       }
@@ -92,7 +100,9 @@ export async function uploadM365File(
     // 마지막 조각에서 이미 끝났으면 요청 없이 그 항목을 돌려준다 — 끝난 세션에 complete 를 부르면 안 된다.
     complete: async (token) => state.item ?? api.completeUploadSession(token, signal),
     // SHAREPOINT_* 는 서버가 뜻을 정해 준 실패다(이름 충돌·권한·용량 등) — 같은 세션으로 다시 보내지 않는다. 일시 실패는 502 로 온다.
-    isFinal: (err) => extractApiErrorCode(err)?.startsWith('SHAREPOINT_') === true,
+    isFinal: isSharePointFailure,
+    // 그중 잠김·용량 부족은 세션을 남겨, 「다시 시도」가 큰 파일을 처음부터 올리지 않고 받은 곳(다 받았으면 확정)부터 잇는다.
+    keepsSession: (err) => RESUMABLE_CODES.has(extractApiErrorCode(err) ?? ''),
   }
 
   try {

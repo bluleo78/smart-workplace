@@ -77,11 +77,12 @@ export function parseAccount(raw: string | null): number | null {
   return raw != null && /^\d+$/.test(raw) ? Number(raw) : null
 }
 
-/** 다시 올려도 결과가 같은 업로드 실패 코드(WP-3310) — 폴더 권한이나 이름을 바꿔야 풀린다. */
+/** 다시 올려도 결과가 같은 업로드 실패 코드(WP-3310) — 폴더 권한이나 이름, 파일 크기를 바꿔야 풀린다. */
 const UNRETRYABLE_UPLOAD_CODES = new Set([
   'SHAREPOINT_UPLOAD_FORBIDDEN',
   'SHAREPOINT_NAME_CONFLICT',
   'SHAREPOINT_INVALID_NAME',
+  'UPLOAD_FILE_TOO_LARGE',
 ])
 
 /** 업로드 실패 행에 「다시 시도」를 둘지 — 위 코드만 아니면(코드 없는 실패 포함) 둔다. */
