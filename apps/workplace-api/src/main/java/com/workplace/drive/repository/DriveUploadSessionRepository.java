@@ -1,12 +1,14 @@
 package com.workplace.drive.repository;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -138,6 +140,19 @@ public class DriveUploadSessionRepository {
                     ownerId)
                 .fetchOne())
         .map(DriveUploadSessionRepository::toRow);
+  }
+
+  /**
+   * 옮긴 폴더에 올리던 세션의 공간을 바꾼다(WP-3316). 조각 쓰기·완료가 잠근 세션은 기다리지 않고 건너뛴다(교착 방지) — 완료가 폴더의 지금 공간을 다시 읽는다.
+   */
+  public void moveToSpace(Collection<Long> folderIds, long targetSpaceId) {
+    if (folderIds.isEmpty()) return;
+    dsl.query(
+            "UPDATE drive_upload_session SET space_id = ? WHERE id IN ("
+                + "SELECT id FROM drive_upload_session WHERE folder_id = ANY(?) FOR UPDATE SKIP LOCKED)",
+            targetSpaceId,
+            DSL.val(folderIds.toArray(new Long[0])))
+        .execute();
   }
 
   /** 만료 행을 모든 테넌트에서 지우고 지운 행의 id·tenant_id 를 돌려준다(SECURITY DEFINER — 테넌트 컨텍스트 불필요). */

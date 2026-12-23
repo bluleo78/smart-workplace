@@ -4,12 +4,14 @@ import com.workplace.drive.domain.DriveFileAction;
 import com.workplace.drive.dto.CreateTextFileRequest;
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFileVersionResponse;
+import com.workplace.drive.dto.DriveMoveResult;
 import com.workplace.drive.dto.FileSummaryResponse;
 import com.workplace.drive.dto.RenameFileRequest;
 import com.workplace.drive.dto.TargetFolderRequest;
 import com.workplace.drive.dto.UpdateTextFileRequest;
 import com.workplace.drive.service.DriveFileActivityRecorder;
 import com.workplace.drive.service.DriveFileService;
+import com.workplace.drive.service.DriveSpaceTransfers;
 import com.workplace.drive.service.DriveStagedUpload;
 import com.workplace.file.service.FileUploadService.FileContentResult;
 import com.workplace.file.service.FileUploadService.ThumbnailLookup;
@@ -25,6 +27,7 @@ import com.workplace.global.util.SafeFileNames;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
@@ -50,6 +53,9 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/v1/drive")
 public class DriveFileController {
   private final DriveFileService fileService;
+
+  /** 공간을 넘는 이동(WP-3316). */
+  private final DriveSpaceTransfers spaceTransfers;
 
   /** blob 먼저 쓰기(WP-1519). */
   private final DriveStagedUpload stagedUpload;
@@ -190,12 +196,19 @@ public class DriveFileController {
     return ResponseEntity.ok(fileService.rename(callerId, driveFileId, req.name()));
   }
 
+  /** 이동 — 같은 공간이면 204, 다른 공간(targetSpaceId)이면 200 + 끊긴 공유 링크 수(WP-3316). */
   @PatchMapping("/files/{id}/move")
-  public ResponseEntity<Void> move(
+  public ResponseEntity<DriveMoveResult> move(
       @AuthenticationPrincipal Long callerId,
       @PathVariable("id") long driveFileId,
       @RequestBody TargetFolderRequest req) {
-    fileService.move(callerId, driveFileId, req.targetFolderId());
+    Optional<DriveMoveResult> moved =
+        spaceTransfers.moveFile(callerId, driveFileId, req.targetSpaceId(), req.targetFolderId());
+    if (moved.isPresent()) {
+      return ResponseEntity.ok(moved.get());
+    }
+    // targetSpaceId 를 줬으면 그사이 다른 공간으로 옮겨진 파일은 404 다.
+    fileService.move(callerId, driveFileId, req.targetFolderId(), true, req.targetSpaceId());
     return ResponseEntity.noContent().build();
   }
 
@@ -307,7 +320,13 @@ public class DriveFileController {
       @PathVariable("id") long driveFileId,
       @RequestBody TargetFolderRequest req)
       throws IOException {
-    DriveFileResponse copied = fileService.copy(callerId, driveFileId, req.targetFolderId());
+    // 다른 공간(targetSpaceId)이면 공간 간 복사, 아니면 같은 공간 복사(WP-3316).
+    Optional<DriveFileResponse> across =
+        spaceTransfers.copyFile(callerId, driveFileId, req.targetSpaceId(), req.targetFolderId());
+    DriveFileResponse copied =
+        across.isPresent()
+            ? across.get()
+            : fileService.copy(callerId, driveFileId, req.targetFolderId(), req.targetSpaceId());
     // 복사본은 내가 올린 것으로 본다 — 같은 이름 파일에 새 판으로 흡수됐으면 새 버전으로(업로드와 같은 규칙, WP-1699 리뷰).
     activity.recordSaved(callerId, copied);
     return ResponseEntity.status(HttpStatus.CREATED).body(copied);

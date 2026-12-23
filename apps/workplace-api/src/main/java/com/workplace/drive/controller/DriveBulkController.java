@@ -3,12 +3,17 @@ package com.workplace.drive.controller;
 import com.workplace.drive.dto.BulkDeleteRequest;
 import com.workplace.drive.dto.BulkDownloadRequest;
 import com.workplace.drive.dto.BulkMoveRequest;
+import com.workplace.drive.dto.DriveLinkCountRequest;
+import com.workplace.drive.dto.DriveMoveResult;
+import com.workplace.drive.dto.LinkCount;
 import com.workplace.drive.service.DriveBulkService;
+import com.workplace.drive.service.DriveSpaceTransfers;
 import com.workplace.drive.service.DriveZipService;
 import com.workplace.drive.service.DriveZipService.ZipEntrySource;
 import com.workplace.global.tenant.TenantContext;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +44,9 @@ public class DriveBulkController {
   private final DriveBulkService bulkService;
   private final DriveZipService zipService;
 
+  /** 공간을 넘는 이동(WP-3316). */
+  private final DriveSpaceTransfers spaceTransfers;
+
   @DeleteMapping("/spaces/{id}/items")
   public ResponseEntity<Void> bulkDelete(
       @AuthenticationPrincipal Long callerId,
@@ -48,20 +56,45 @@ public class DriveBulkController {
     return ResponseEntity.noContent().build();
   }
 
+  /** 일괄 이동 — 같은 공간이면 204, 다른 공간(targetSpaceId)이면 200 + 끊긴 공유 링크 수(WP-3316). */
   @PatchMapping("/spaces/{id}/items/move")
-  public ResponseEntity<Void> bulkMove(
+  public ResponseEntity<DriveMoveResult> bulkMove(
       @AuthenticationPrincipal Long callerId,
       @PathVariable("id") long spaceId,
       @Valid @RequestBody BulkMoveRequest req) {
-    // expectedSource 가 null 이면 서비스가 검사 없이 기존대로 옮긴다(WP-2522).
+    Optional<DriveMoveResult> moved =
+        spaceTransfers.bulkMove(
+            callerId,
+            spaceId,
+            req.fileIds(),
+            req.folderIds(),
+            req.targetSpaceId(),
+            req.targetFolderId(),
+            req.expectedSource());
+    if (moved.isPresent()) {
+      return ResponseEntity.ok(moved.get());
+    }
+    // expectedSource 가 null 이면 서비스가 검사 없이 기존대로 옮긴다(WP-2522). targetSpaceId 를 줬으면(= 이 공간) 다른 공간 항목은
+    // 404 다(WP-3316).
     bulkService.bulkMove(
         callerId,
         spaceId,
         req.fileIds(),
         req.folderIds(),
         req.targetFolderId(),
-        req.expectedSource());
+        req.expectedSource(),
+        req.targetSpaceId());
     return ResponseEntity.noContent().build();
+  }
+
+  /** 고른 항목을 다른 공간으로 옮기면 끊길 공유 링크 수(폴더는 하위까지, WP-3316) — 옮기기 전 확인 문구용. 원본 공간 EDITOR. */
+  @PostMapping("/spaces/{id}/items/link-count")
+  public ResponseEntity<LinkCount> linkCount(
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable("id") long spaceId,
+      @Valid @RequestBody DriveLinkCountRequest req) {
+    return ResponseEntity.ok(
+        spaceTransfers.linkCount(callerId, spaceId, req.fileIds(), req.folderIds()));
   }
 
   /**

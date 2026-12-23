@@ -192,6 +192,8 @@ public class DriveSpaceService {
   public void purgeSpace(long spaceId, long actorId) {
     // 하드삭제 cascade 로 멤버 행(직접·부서)이 사라지므로 삭제 전에 실효 멤버 명단(부서 구성원 포함, WP-1056)을 확보한다.
     List<Long> before = members.audienceUserIds(spaceId);
+    // 진행 중인 공간 간 이동이 끝난 뒤 파일을 모은다(WP-3316) — 먼저 모으면 빠져나간 파일의 blob 까지 만료한다.
+    spaces.lockForUpdate(spaceId);
     // 현재 file 과 전 버전 blob 을 한 집합으로 모아 한 번에 만료(같은 id 가 양쪽에 있으므로 중복 제거).
     var fileIds = new HashSet<Long>(files.allFileIdsInSpace(spaceId));
     fileIds.addAll(versions.fileIdsForSpace(spaceId));

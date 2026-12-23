@@ -4,8 +4,10 @@ import static com.workplace.jooq.Tables.DRIVE_SHARE_LINK;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.drive.dto.LinkCount;
 import com.workplace.drive.service.DriveShareTarget;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -164,6 +166,57 @@ public class DriveShareLinkRepository {
         .where(DRIVE_SHARE_LINK.ID.eq(linkId))
         .and(DRIVE_SHARE_LINK.REVOKED_AT.isNull())
         .execute();
+  }
+
+  /** 파일들·폴더들에 걸린 링크 — 링크 대상은 파일·폴더 중 하나라 겹쳐 세지 않는다. */
+  private static Condition targets(Collection<Long> fileIds, Collection<Long> folderIds) {
+    return DRIVE_SHARE_LINK
+        .DRIVE_FILE_ID
+        .in(fileIds)
+        .or(DRIVE_SHARE_LINK.DRIVE_FOLDER_ID.in(folderIds));
+  }
+
+  /** 대상들에 걸린 지금 쓸 수 있는 링크 수(WP-3316). */
+  public LinkCount countActive(Collection<Long> fileIds, Collection<Long> folderIds) {
+    if (fileIds.isEmpty() && folderIds.isEmpty()) return new LinkCount(0, 0);
+    return toCount(
+        dsl.select(DRIVE_SHARE_LINK.AUDIENCE)
+            .from(DRIVE_SHARE_LINK)
+            .where(targets(fileIds, folderIds))
+            .and(ACTIVE_CONDITION)
+            .fetch(DRIVE_SHARE_LINK.AUDIENCE));
+  }
+
+  /**
+   * 공간을 옮긴 대상의 링크를 폐기하고 모든 링크 행의 space_id 를 대상 공간으로 바꾼다(WP-3316). 만료된 것도 폐기하되, 돌려주는 수는 폐기 전에 쓸 수 있던
+   * 것만이다. 행을 잠근 채 세어 센 것과 폐기한 것이 어긋나지 않는다.
+   */
+  public LinkCount revokeAndRebind(
+      Collection<Long> fileIds, Collection<Long> folderIds, long targetSpaceId) {
+    if (fileIds.isEmpty() && folderIds.isEmpty()) return new LinkCount(0, 0);
+    var rows =
+        dsl.select(DRIVE_SHARE_LINK.AUDIENCE, ACTIVE)
+            .from(DRIVE_SHARE_LINK)
+            .where(targets(fileIds, folderIds))
+            .orderBy(DRIVE_SHARE_LINK.ID)
+            .forUpdate()
+            .fetch();
+    dsl.update(DRIVE_SHARE_LINK)
+        .set(DRIVE_SHARE_LINK.SPACE_ID, targetSpaceId)
+        // 이미 폐기한 링크의 폐기 시각은 보존한다.
+        .set(
+            DRIVE_SHARE_LINK.REVOKED_AT,
+            DSL.coalesce(DRIVE_SHARE_LINK.REVOKED_AT, DSL.currentOffsetDateTime()))
+        .where(targets(fileIds, folderIds))
+        .execute();
+    return toCount(
+        rows.stream().filter(r -> Boolean.TRUE.equals(r.value2())).map(r -> r.value1()).toList());
+  }
+
+  /** 링크마다의 공개 범위 목록을 외부·사내 링크 수로 센다. */
+  private static LinkCount toCount(List<String> audiences) {
+    int external = (int) audiences.stream().filter("EXTERNAL"::equals).count();
+    return new LinkCount(external, audiences.size() - external);
   }
 
   /** 공개 resolve — SECURITY DEFINER 함수 호출(컨텍스트/ RLS 무관). */

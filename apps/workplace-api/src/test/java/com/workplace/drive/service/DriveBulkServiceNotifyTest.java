@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -51,12 +52,12 @@ class DriveBulkServiceNotifyTest {
     verify(notifier, times(1))
         .itemsChanged(eq(OP_UPDATED), eq(spaceId), argThat(ids -> ids.size() == 3), eq(caller));
     // 단건 경로는 발행을 끈 오버로드로만 호출된다 — 3-인자 공개 메서드(notify=true 위임)는 쓰지 않는다.
-    verify(fileService, times(2)).move(eq(caller), anyLong(), eq(99L), eq(false));
-    verify(folderService, times(1)).move(eq(caller), eq(3L), eq(99L), eq(false));
+    verify(fileService, times(2)).move(eq(caller), anyLong(), eq(99L), eq(false), isNull());
+    verify(folderService, times(1)).move(eq(caller), eq(3L), eq(99L), eq(false), isNull());
     verify(fileService, never()).move(anyLong(), anyLong(), any());
     verify(folderService, never()).move(anyLong(), anyLong(), any());
-    verify(fileService, never()).move(anyLong(), anyLong(), any(), eq(true));
-    verify(folderService, never()).move(anyLong(), anyLong(), any(), eq(true));
+    verify(fileService, never()).move(anyLong(), anyLong(), any(), eq(true), any());
+    verify(folderService, never()).move(anyLong(), anyLong(), any(), eq(true), any());
     // 공간 id 는 단건 move 반환값으로 얻는다 — 항목별 사전 조회(파일·폴더 리포지토리)는 하지 않는다.
     verifyNoInteractions(files, folders);
   }
@@ -79,11 +80,12 @@ class DriveBulkServiceNotifyTest {
 
   /** 단건 파일 move(notify=false) 가 해결한 공간 id 를 돌려주도록 스텁. */
   private void stubFileSpace(long fileId, long spaceId) {
-    when(fileService.move(anyLong(), eq(fileId), any(), eq(false))).thenReturn(spaceId);
+    when(fileService.move(anyLong(), eq(fileId), any(), eq(false), isNull())).thenReturn(spaceId);
   }
 
   /** 단건 폴더 move(notify=false) 가 해결한 공간 id 를 돌려주도록 스텁. */
   private void stubFolderSpace(long folderId, long spaceId) {
-    when(folderService.move(anyLong(), eq(folderId), any(), eq(false))).thenReturn(spaceId);
+    when(folderService.move(anyLong(), eq(folderId), any(), eq(false), isNull()))
+        .thenReturn(spaceId);
   }
 }

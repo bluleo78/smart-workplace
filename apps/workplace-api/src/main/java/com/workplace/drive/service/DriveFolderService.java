@@ -118,6 +118,9 @@ public class DriveFolderService {
   public DriveFolderResponse rename(long callerId, long folderId, String name) {
     long spaceId = requireFolderSpace(callerId, folderId, "EDITOR");
     name = SafeFileNames.validate(name, "폴더"); // 폴더명 정규화·검사(검색 일관 + 경로 문자 차단, WP-339).
+    // WP-3316: 공간을 넘는 이동과 차례를 정한다 — 기다리는 동안 옮겨졌으면 권한을 본 공간이 아니므로 404.
+    folders.lockSpaceTree(spaceId);
+    requireStillInSpace(folderId, spaceId);
     folders.rename(folderId, name);
     notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     return folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
@@ -139,13 +142,12 @@ public class DriveFolderService {
   /** 삭제 = 휴지통으로(soft, 통째). 살아있는 서브트리 전체를 같은 op 로 마킹. blob 보존. */
   @Transactional
   public void delete(long callerId, long folderId) {
-    validateDeletable(callerId, folderId);
-    // validateDeletable 통과 = 폴더 존재 — 삭제 전 공간 id 를 확보해 발행에 쓴다.
-    long spaceId =
-        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    // 권한을 본 바로 그 공간 id 를 쓴다(WP-3316) — 다시 읽으면 그 사이 옮겨진, 권한을 보지 않은 공간이 나올 수 있다.
+    long spaceId = requireFolderSpace(callerId, folderId, "EDITOR");
     // WP-2545: 겹치는 서브트리(폴더 P 와 하위 C)를 지우는 삭제끼리 폴더 행 잠금 순서가 엇갈려 교착하던 것을, 이동·복사와 같은 공간 구조
     // 잠금으로 먼저 차례를 정해 막는다. 이 앞에서는 행 잠금을 잡지 않는다(잠금 순서: 공간 → 폴더 행 → 파일 행).
     folders.lockSpaceTree(spaceId);
+    requireStillInSpace(folderId, spaceId);
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
     DriveFolderRepository.TrashedSubtree subtree =
         folders.markSubtreeFoldersTrashed(folderId, opId);
@@ -285,20 +287,23 @@ public class DriveFolderService {
   /** 이동 — 같은 공간 내 다른 부모로 parent_id 변경. 자신·하위로의 이동은 거부. */
   @Transactional
   public void move(long callerId, long folderId, Long targetParentId) {
-    move(callerId, folderId, targetParentId, true);
+    move(callerId, folderId, targetParentId, true, null);
   }
 
   /**
    * 이동 본체. notify=false 면 resource.changed 를 발행하지 않는다 — 벌크 이동이 항목마다 발행하지 않고 끝에서 1건으로 묶기 위함(WP-63).
    * 반환값은 폴더가 속한 공간 id(no-op 이동 포함) — 벌크 이동이 공간별 통지를 묶을 때 항목마다 사전 조회하지 않게 한다.
+   *
+   * @param expectedSpaceId 폴더가 있어야 하는 공간(WP-3316, null 이면 보지 않는다) — 다른 공간에 있으면 없는 폴더와 같은 404
    */
   @Transactional
-  public long move(long callerId, long folderId, Long targetParentId, boolean notify) {
-    long spaceId =
-        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    perms.requireRole(spaceId, callerId, "EDITOR");
+  public long move(
+      long callerId, long folderId, Long targetParentId, boolean notify, Long expectedSpaceId) {
+    long spaceId = requireExpectedSpace(folderId, expectedSpaceId);
+    requireEditorHidingFolder(spaceId, callerId, folderId);
     // 하위 여부 확인과 부모 변경 사이에 같은 공간의 다른 이동이 끼어들면 순환이 생긴다(WP-762) — 확인 전에 공간 구조를 잠근다.
     folders.lockSpaceTree(spaceId);
+    requireStillInSpace(folderId, spaceId);
     // WP-2894: 잠금 뒤에 다시 읽어 그사이 휴지통·개명·이동을 본다(findById 는 휴지통 행을 거르므로 휴지통이면 404).
     DriveFolderResponse self =
         folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
@@ -320,20 +325,36 @@ public class DriveFolderService {
     return spaceId;
   }
 
+  /** 폴더 id 로 들어온 요청의 편집 권한 확인 — 비구성원은 없는 폴더와 같은 404 라 폴더가 어느 공간에 있는지 알 수 없다(WP-3316). */
+  private void requireEditorHidingFolder(long spaceId, long callerId, long folderId) {
+    perms.hidingNonMember(
+        () -> perms.requireRole(spaceId, callerId, "EDITOR"),
+        () -> new DriveFolderNotFoundException(folderId));
+  }
+
+  /** 복사 — 폴더가 있어야 하는 공간을 따지지 않는 {@link #copy(long, long, Long, Long)}. */
+  @Transactional(rollbackFor = IOException.class)
+  public DriveFolderResponse copy(long callerId, long folderId, Long targetParentId)
+      throws IOException {
+    return copy(callerId, folderId, targetParentId, null);
+  }
+
   /**
    * 복사 — 폴더 서브트리 전체를 대상 부모 밑으로 재귀 복제. 각 파일은 blob 물리 복제(영구).
    *
-   * <p>단일 `@Transactional` — 중간 실패 시 복제된 모든 folder·file·drive_file row 가 함께 롤백된다(부분 커밋 없음). 단일 txn
-   * 이라 임시-expiry→promote 단계는 불필요. 롤백 때 디스크 blob 을 지우는 규칙은 copyFile 주석 참조.
+   * <p>단일 `@Transactional`(IOException 도 롤백, WP-3316) — 중간 실패 시 복제된 모든 folder·file·drive_file row 가
+   * 함께 롤백된다(부분 커밋 없음). 단일 txn 이라 임시-expiry→promote 단계는 불필요. 롤백 때 디스크 blob 을 지우는 규칙은 copyFile 주석 참조.
+   *
+   * @param expectedSpaceId 폴더가 있어야 하는 공간(WP-3316, null 이면 보지 않는다) — 다른 공간에 있으면 없는 폴더와 같은 404
    */
-  @Transactional
-  public DriveFolderResponse copy(long callerId, long folderId, Long targetParentId)
-      throws IOException {
-    long spaceId =
-        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    perms.requireRole(spaceId, callerId, "EDITOR");
+  @Transactional(rollbackFor = IOException.class)
+  public DriveFolderResponse copy(
+      long callerId, long folderId, Long targetParentId, Long expectedSpaceId) throws IOException {
+    long spaceId = requireExpectedSpace(folderId, expectedSpaceId);
+    requireEditorHidingFolder(spaceId, callerId, folderId);
     // 이동과 같은 이유로 확인 전에 공간 구조를 잠근다(WP-762) — 복사 중 대상이 원본 하위로 옮겨지면 복제가 끝없이 이어진다.
     folders.lockSpaceTree(spaceId);
+    requireStillInSpace(folderId, spaceId);
     validateTarget(spaceId, folderId, targetParentId);
     DriveFolderResponse src =
         folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
@@ -344,7 +365,7 @@ public class DriveFolderService {
     // 복제 전에 합계로 한 번 검사해 넘치면 blob 을 하나도 만들지 않는다(파일마다 검사하면 롤백 때 지울 파일을 헛되이 복제한다).
     quota.assertWithinQuotaLocked(folders.sumLiveFileBytesInSubtree(folderId));
     long newRootId =
-        copyTree(callerId, spaceId, folderId, targetParentId, src.name(), new HashSet<>());
+        copyTree(callerId, spaceId, spaceId, folderId, targetParentId, src.name(), new HashSet<>());
     notifier.itemsChanged(OP_CREATED, spaceId, List.of(newRootId), callerId);
     return folders
         .findById(newRootId)
@@ -354,27 +375,32 @@ public class DriveFolderService {
   /**
    * 한 폴더를 대상 밑에 만들고, 그 안의 파일(blob 복제)·하위 폴더를 재귀 복제. 새 루트 폴더 id 반환. visited 는 이미 복제한 원본 폴더 — 경합으로
    * 저장된 순환(WP-762)이 원본에 있어도 같은 폴더를 다시 복제하며 끝없이 내려가지 않게 한다.
+   *
+   * <p>공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다 — 원본은 sourceSpaceId 에서 읽고 복제본은
+   * targetSpaceId 에 만든다(같은 공간 복사는 둘이 같다). 권한·잠금·할당량은 호출자가 끝낸 뒤 부른다.
    */
-  private long copyTree(
+  long copyTree(
       long callerId,
-      long spaceId,
+      long sourceSpaceId,
+      long targetSpaceId,
       long srcFolderId,
       Long destParentId,
       String name,
       Set<Long> visited)
       throws IOException {
     visited.add(srcFolderId);
-    long newFolderId = folders.insert(spaceId, destParentId, name);
-    for (DriveFileResponse f : files.listInFolder(spaceId, srcFolderId)) {
+    long newFolderId = folders.insert(targetSpaceId, destParentId, name);
+    for (DriveFileResponse f : files.listInFolder(sourceSpaceId, srcFolderId)) {
       // 복제 + 내용 추출 요청(WP-695) — 폴더 복사 안 파일도 내용 검색·AI 요약 대상.
       long newFid = blobCopier.copy(f.fileId(), callerId);
       // insertWithInitialVersion 으로 폴더 복사 내 파일도 v1 버전 행 생성(#79 불변식 강제)
       files.insertWithInitialVersion(
-          spaceId, newFolderId, newFid, f.name(), f.sizeBytes(), callerId);
+          targetSpaceId, newFolderId, newFid, f.name(), f.sizeBytes(), callerId);
     }
-    for (DriveFolderResponse child : folders.listChildFolders(spaceId, srcFolderId)) {
+    for (DriveFolderResponse child : folders.listChildFolders(sourceSpaceId, srcFolderId)) {
       if (visited.contains(child.id())) continue;
-      copyTree(callerId, spaceId, child.id(), newFolderId, child.name(), visited);
+      copyTree(
+          callerId, sourceSpaceId, targetSpaceId, child.id(), newFolderId, child.name(), visited);
     }
     return newFolderId;
   }
@@ -396,6 +422,27 @@ public class DriveFolderService {
     if (folders.findSubtreeFolderIds(folderId).contains(targetParentId)) {
       throw new DriveInvalidTargetException("폴더 자신 또는 하위 폴더로는 이동/복사할 수 없습니다.");
     }
+  }
+
+  /**
+   * 폴더가 그 공간에 살아 있는지 — 아니면 없는 폴더와 같은 404(WP-3316). 공간 구조 잠금 뒤의 재확인(잠금을 기다리는 동안 다른 공간으로 옮겨졌으면 권한을 본
+   * 공간이 아니다)과 공간 이동·복사의 원본 확인이 함께 쓴다.
+   */
+  void requireStillInSpace(long folderId, long spaceId) {
+    if (folders.findSpaceId(folderId).filter(id -> id == spaceId).isEmpty()) {
+      throw new DriveFolderNotFoundException(folderId);
+    }
+  }
+
+  /**
+   * 폴더의 지금 공간 id. expectedSpaceId 가 있는데 다른 공간이면 권한을 보기 전에 없는 폴더와 같은 404(WP-3316) — 요청이 정한 공간을 벗어난
+   * 폴더를 같은 공간 이동·복사로 건드리지 않게 한다.
+   */
+  private long requireExpectedSpace(long folderId, Long expectedSpaceId) {
+    return folders
+        .findSpaceId(folderId)
+        .filter(id -> expectedSpaceId == null || id.equals(expectedSpaceId))
+        .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
   }
 
   /**

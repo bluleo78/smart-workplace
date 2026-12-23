@@ -83,7 +83,7 @@ class DriveBulkControllerTest extends WebMvcSliceTestBase {
                 .contentType("application/json")
                 .content("{\"fileIds\":[1],\"folderIds\":[],\"targetFolderId\":5}"))
         .andExpect(status().isNoContent());
-    verify(bulkService).bulkMove(1L, 9L, List.of(1L), List.of(), 5L, null);
+    verify(bulkService).bulkMove(1L, 9L, List.of(1L), List.of(), 5L, null, null);
   }
 
   @Test
@@ -103,14 +103,15 @@ class DriveBulkControllerTest extends WebMvcSliceTestBase {
             List.of(1L),
             List.of(),
             5L,
-            new com.workplace.drive.dto.BulkMoveRequest.ExpectedSource(7L));
+            new com.workplace.drive.dto.BulkMoveRequest.ExpectedSource(7L),
+            null);
   }
 
   @Test
   void 벌크이동_출발폴더가_바뀌었으면_409_코드() throws Exception {
     org.mockito.Mockito.doThrow(new com.workplace.drive.exception.DriveMoveSourceChangedException())
         .when(bulkService)
-        .bulkMove(anyLong(), anyLong(), any(), any(), any(), any());
+        .bulkMove(anyLong(), anyLong(), any(), any(), any(), any(), any());
     mockMvc
         .perform(
             patch("/api/v1/drive/spaces/9/items/move")

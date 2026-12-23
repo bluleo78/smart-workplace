@@ -16,6 +16,7 @@ import com.workplace.drive.exception.DriveTransferLinkGoneException;
 import com.workplace.drive.exception.DriveTransferLinkNotFoundException;
 import com.workplace.drive.exception.DriveTransferUploadRejectedException;
 import com.workplace.drive.repository.DriveFileRepository;
+import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveTransferLinkRepository;
 import com.workplace.drive.repository.DriveTransferLinkRepository.TransferLinkRow;
 import com.workplace.file.exception.FileBlobMissingException;
@@ -92,6 +93,7 @@ public class DriveTransferLinkService {
 
   private final DriveTransferLinkRepository links;
   private final DriveFileRepository files;
+  private final DriveFolderRepository folders;
   private final DrivePermissions perms;
   private final FileUploadService fileUpload;
   private final MembershipGuard membershipGuard;
@@ -120,6 +122,7 @@ public class DriveTransferLinkService {
   public DriveTransferLinkService(
       DriveTransferLinkRepository links,
       DriveFileRepository files,
+      DriveFolderRepository folders,
       DrivePermissions perms,
       FileUploadService fileUpload,
       MembershipGuard membershipGuard,
@@ -133,6 +136,7 @@ public class DriveTransferLinkService {
       @Value("${workplace.drive.transfer-temp-dir:${java.io.tmpdir}}") String tempDir) {
     this.links = links;
     this.files = files;
+    this.folders = folders;
     this.perms = perms;
     this.fileUpload = fileUpload;
     this.membershipGuard = membershipGuard;
@@ -368,7 +372,8 @@ public class DriveTransferLinkService {
       // 발급 때는 있던 원본이 사라졌다 — 새 링크로도 받을 수 없으므로 "새 링크" 안내 없이 알린다.
       throw new DriveTransferLinkNotFoundException("파일 원본이 유실되어 내려받을 수 없습니다");
     }
-    auditUse(link, row.id(), row.name(), content.size(), clientIp, userAgent);
+    // 발급 뒤 공간을 옮긴 파일도 있으므로 링크가 아니라 파일의 지금 공간을 남긴다(WP-3316).
+    auditUse(link, row.spaceId(), row.id(), row.name(), content.size(), clientIp, userAgent);
     return content;
   }
 
@@ -453,7 +458,14 @@ public class DriveTransferLinkService {
         // 파일 지정 링크 — 그 파일이 살아 있고 발급자가 파일 공간의 EDITOR 인지(이름·폴더는 보지 않는다).
         fileService.validateVersionTarget(link.userId(), link.driveFileId());
       } else {
-        fileService.validateUploadTarget(link.userId(), link.spaceId(), link.folderId());
+        // 폴더 링크는 폴더가 지금 있는 공간으로 권한을 본다(WP-3316). 읽기 트랜잭션이라 잠그지 않고 읽는다 — 잠금은 저장할 때.
+        long spaceId =
+            link.folderId() == null
+                ? link.spaceId()
+                : folders
+                    .findSpaceId(link.folderId())
+                    .orElseThrow(() -> new DriveFolderNotFoundException(link.folderId()));
+        fileService.validateUploadTarget(link.userId(), spaceId, link.folderId());
       }
     } catch (DriveFileNotFoundException e) {
       throw fileGoneOrLostPermission(link);
@@ -532,9 +544,16 @@ public class DriveTransferLinkService {
           staged ->
               tx.execute(
                   s -> {
-                    DriveFileResponse saved = saveInTx(link, staged);
+                    long spaceId = lockUploadSpaceId(link);
+                    DriveFileResponse saved = saveInTx(link, spaceId, staged);
                     auditUse(
-                        link, saved.id(), saved.name(), saved.sizeBytes(), clientIp, userAgent);
+                        link,
+                        savedSpaceId(saved),
+                        saved.id(),
+                        saved.name(),
+                        saved.sizeBytes(),
+                        clientIp,
+                        userAgent);
                     return saved;
                   }));
     } catch (DriveFileNotFoundException e) {
@@ -562,13 +581,34 @@ public class DriveTransferLinkService {
     }
   }
 
+  /**
+   * 저장할 공간(트랜잭션 안) — 폴더 링크는 폴더를 따라간다(WP-3316): 폴더를 공유 잠금해 지금 공간을 읽고, 권한은 저장 핵심이 그 공간으로 본다. 루트 링크는
+   * 링크의 공간, 파일 지정 링크는 저장이 파일의 지금 공간을 쓰므로 이 값을 보지 않는다.
+   */
+  private long lockUploadSpaceId(TransferLinkRow link) {
+    if (link.driveFileId() != null || link.folderId() == null) {
+      return link.spaceId();
+    }
+    return folders
+        .lockLiveSpaceId(link.folderId())
+        .orElseThrow(() -> new DriveFolderNotFoundException(link.folderId()));
+  }
+
+  /** 방금 저장한 파일의 지금 공간(감사용, WP-3316) — 저장이 행을 잠근 같은 트랜잭션에서 읽어 어긋나지 않는다. */
+  private long savedSpaceId(DriveFileResponse saved) {
+    return files
+        .findRow(saved.id())
+        .map(DriveFileRepository.DriveFileRow::spaceId)
+        .orElseThrow(() -> new DriveFileNotFoundException(saved.id()));
+  }
+
   /** 저장 핵심 호출(트랜잭션 안) — 파일 지정 링크는 그 파일에 새 버전, 아니면 이름으로 새 파일·새 버전. 입출력 예외는 람다 밖으로 내보내려고 감싼다. */
-  private DriveFileResponse saveInTx(TransferLinkRow link, UploadSource source) {
+  private DriveFileResponse saveInTx(TransferLinkRow link, long spaceId, UploadSource source) {
     try {
       return link.driveFileId() != null
           // 파일 지정 링크 — 이름으로 찾지 않고 그 파일에 새 버전(저장 이름은 파일의 지금 이름)
           ? fileService.addVersion(link.userId(), link.driveFileId(), source)
-          : fileService.upload(link.userId(), link.spaceId(), link.folderId(), source);
+          : fileService.upload(link.userId(), spaceId, link.folderId(), source);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -587,6 +627,7 @@ public class DriveTransferLinkService {
   /** 링크 사용 성공 감사(R11) — actor 는 발급자, 실제 요청자는 익명이라 IP·User-Agent 를 남긴다. 토큰·해시는 남기지 않는다. */
   private void auditUse(
       TransferLinkRow link,
+      long spaceId,
       long driveFileId,
       String name,
       long sizeBytes,
@@ -605,10 +646,14 @@ public class DriveTransferLinkService {
         "SUCCESS",
         null,
         Map.of(
-            "kind", link.kind(),
-            "transferLinkId", link.id(),
-            "spaceId", link.spaceId(),
-            "sizeBytes", sizeBytes));
+            "kind",
+            link.kind(),
+            "transferLinkId",
+            link.id(),
+            "spaceId",
+            spaceId,
+            "sizeBytes",
+            sizeBytes));
   }
 
   private static DriveTransferLinkForbiddenException lostUploadPermission() {

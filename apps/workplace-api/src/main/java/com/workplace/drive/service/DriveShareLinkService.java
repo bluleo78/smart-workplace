@@ -190,19 +190,30 @@ public class DriveShareLinkService {
     long spaceId;
     switch (target) {
       case Target.File f -> {
+        // WP-3316: 대상 행을 공유 잠금해 진행 중인 공간 이동이 끝난 뒤의 공간으로 판정·저장한다.
         DriveFileRepository.DriveFileRow row =
-            files.findRow(f.id()).orElseThrow(() -> new DriveFileNotFoundException(f.id()));
+            files.lockShareRow(f.id()).orElseThrow(() -> new DriveFileNotFoundException(f.id()));
         // WP-1424: 비멤버는 공간 없음 대신 파일 없음(404)으로 파일 id 존재를 숨긴다.
         perms.requireFileRole(row.spaceId(), callerId, f.id(), "EDITOR");
         spaceId = row.spaceId();
+        // 공간이 영구 삭제되는 중이면 파일도 곧 사라진다 — 기다리면 교착하므로 없는 파일로 끝낸다(WP-3316).
+        if (!spaces.tryLockForReference(spaceId)) {
+          throw new DriveFileNotFoundException(f.id());
+        }
       }
       case Target.Folder f -> {
         spaceId =
-            folders.findSpaceId(f.id()).orElseThrow(() -> new DriveFolderNotFoundException(f.id()));
+            folders
+                .lockLiveSpaceId(f.id())
+                .orElseThrow(() -> new DriveFolderNotFoundException(f.id()));
         // WP-1538: 비멤버는 공간 없음 대신 폴더 없음(404), 보관 공간은 403.
         perms.hidingNonMember(
             () -> perms.requireRole(spaceId, callerId, "EDITOR"),
             () -> new DriveFolderNotFoundException(f.id()));
+        // 파일과 같은 이유로 지워지는 중인 공간을 기다리지 않는다(WP-3316).
+        if (!spaces.tryLockForReference(spaceId)) {
+          throw new DriveFolderNotFoundException(f.id());
+        }
       }
     }
 

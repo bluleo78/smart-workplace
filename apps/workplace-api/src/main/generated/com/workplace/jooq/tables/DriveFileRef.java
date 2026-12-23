@@ -98,6 +98,12 @@ public class DriveFileRef extends TableImpl<DriveFileRefRecord> {
      */
     public final TableField<DriveFileRefRecord, Long> TENANT_ID = createField(DSL.name("tenant_id"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("(NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::bigint"), SQLDataType.BIGINT)), this, "");
 
+    /**
+     * The column <code>public.drive_file_ref.linked_space_id</code>. 연결 당시 파일이
+     * 있던 공간. NULL = 이 링크를 건 뒤로 공간을 옮긴 적이 없다. 공간이 지워져도 남도록 FK 없음
+     */
+    public final TableField<DriveFileRefRecord, Long> LINKED_SPACE_ID = createField(DSL.name("linked_space_id"), SQLDataType.BIGINT, this, "연결 당시 파일이 있던 공간. NULL = 이 링크를 건 뒤로 공간을 옮긴 적이 없다. 공간이 지워져도 남도록 FK 없음");
+
     private DriveFileRef(Name alias, Table<DriveFileRefRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
