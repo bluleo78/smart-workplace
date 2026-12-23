@@ -1,0 +1,113 @@
+# 커밋 하나의 web vitest 를 4개로 나눠 돈다(WP-3268). 풀테스트(scripts/husky/full-regression.sh)가 시작할 때 띄우고, E2E 뒤 결과를 읽는다.
+# main CI 의 web vitest 는 머지가 이어지면 밀려 취소돼 결과가 남지 않는 커밋이 생긴다 — 커밋별 묶음으로 격리해 다른 커밋의 실행에 밀리지 않게 한다.
+# 실행 전체 conclusion 이 success 면 「그 커밋의 web vitest 통과」다: 4개가 모두 통과하고, 나눠 돈 파일 수의 합이 전체 파일 수와 같아야 한다.
+# 실행 이름·입력 sha 는 scripts/husky/ci-vitest-dispatch.sh·ci-vitest-runs.sh 가 띄우고 찾는 이름이다 — 바꾸면 함께 바꾼다.
+# pull_request 는 이 파일을 고친 PR 을 머지 전에 확인하려는 것이다.
+name: web-vitest-shards
+
+run-name: web vitest ${{ inputs.sha || github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 검사할 커밋의 40자 sha
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/web-vitest-shards.yml']
+
+# 같은 커밋만 한 묶음이다. 돌고 있는 실행은 취소하지 않는다.
+concurrency:
+  group: web-vitest-${{ inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# 준비 단계(pnpm·Node 24·설치·공유 패키지 빌드)는 ci.yml 과 같게 맞춘다. vitest 만 돌아 Java 는 없다.
+jobs:
+  shard:
+    name: shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # 하나가 실패해도 나머지는 끝까지 돌려 실패를 한 번에 본다.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # matrix job 은 출력 이름이 달라야 서로 덮지 않는다 — 각 job 은 자기 번호의 출력만 채운다(total 은 1번만).
+    outputs:
+      files1: ${{ steps.count.outputs.files1 }}
+      files2: ${{ steps.count.outputs.files2 }}
+      files3: ${{ steps.count.outputs.files3 }}
+      files4: ${{ steps.count.outputs.files4 }}
+      total: ${{ steps.list.outputs.total }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @smart-workplace/mcp-tools-shared build
+
+      # package.json 의 test 스크립트(vitest run)와 같은 실행을 나눠 돈다. json 결과는 돈 파일 수를 세는 데 쓴다.
+      - name: web vitest
+        id: vitest
+        working-directory: apps/workplace-web
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/shard.json"
+
+      - name: count test files
+        id: count
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          count=$(node -e 'console.log(require(process.env.RUNNER_TEMP + "/shard.json").testResults.length)')
+          echo "files$SHARD=$count" >> "$GITHUB_OUTPUT"
+
+      # 나누지 않았을 때 돌았을 파일 수 — 준비 단계를 따로 되풀이하지 않게 1번이 함께 센다.
+      # 파일로 받아 센다 — 파이프로 바로 세면 목록 실패가 가려진다.
+      - name: list test files
+        id: list
+        if: matrix.shard == 1
+        working-directory: apps/workplace-web
+        run: |
+          pnpm exec vitest list --filesOnly > "$RUNNER_TEMP/files.txt"
+          total=$(wc -l < "$RUNNER_TEMP/files.txt")
+          echo "total=$((total))" >> "$GITHUB_OUTPUT"
+
+  # shard 중 하나라도 실패하면 돌지 않고 실행은 실패한다.
+  total:
+    name: total
+    needs: [shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 빠진 파일 없이 나눠 돌았는지 대조한다 — 수가 비었거나 0 이거나 합이 전체와 다르면 실패한다.
+      - name: compare file counts
+        env:
+          FILES1: ${{ needs.shard.outputs.files1 }}
+          FILES2: ${{ needs.shard.outputs.files2 }}
+          FILES3: ${{ needs.shard.outputs.files3 }}
+          FILES4: ${{ needs.shard.outputs.files4 }}
+          TOTAL: ${{ needs.shard.outputs.total }}
+        run: |
+          for n in "$FILES1" "$FILES2" "$FILES3" "$FILES4" "$TOTAL"; do
+            case "$n" in
+              '' | 0 | *[!0-9]*)
+                echo "파일 수가 비었거나 0 이거나 숫자가 아닙니다: '$FILES1' '$FILES2' '$FILES3' '$FILES4' / 전체 '$TOTAL'"
+                exit 1
+                ;;
+            esac
+          done
+          sum=$((FILES1 + FILES2 + FILES3 + FILES4))
+          echo "나눠 돈 파일 $FILES1 + $FILES2 + $FILES3 + $FILES4 = $sum / 전체 $TOTAL"
+          if [ "$sum" -ne "$TOTAL" ]; then
+            echo "나눠 돈 파일 수가 전체와 다릅니다."
+            exit 1
+          fi

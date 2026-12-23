@@ -1,16 +1,21 @@
-// ci-vitest-result.sh 의 CI 결과 판정·기다림(WP-2003·WP-2418) — 가짜 gh 로 실제 스크립트를 돈다.
-import { test, after } from 'node:test'
+// ci-vitest-result.sh 의 CI 결과 판정·기다림(WP-2003·WP-2418·WP-3268) — 가짜 gh 로 실제 스크립트를 돈다.
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { alive, HANGING_GH, hasTimeout, tempDir, writeExe } from './ci-vitest-test-utils.mjs'
 
 const script = fileURLToPath(new URL('./husky/ci-vitest-result.sh', import.meta.url))
+const runsScript = fileURLToPath(new URL('./husky/ci-vitest-runs.sh', import.meta.url))
 
 // 호출될 때마다 시퀀스 파일의 첫 줄을 내고 지우는 가짜 gh — 비면 마지막 줄을 계속 낸다. 호출 횟수도 센다.
+// 나눈 실행 조회(web-vitest-shards.yml)는 main CI 와 다른 시퀀스·횟수 파일(.shard)을 쓴다(WP-3268).
 const FAKE_GH = `#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = web-vitest-shards.yml ]; then FAKE_GH_SEQ="$FAKE_GH_SEQ.shard"; fi
+done
 echo x >> "$FAKE_GH_SEQ.count"
 if [ -s "$FAKE_GH_SEQ" ]; then
   line=$(head -n 1 "$FAKE_GH_SEQ")
@@ -26,43 +31,51 @@ fi
 echo "$line"
 `
 
-// 실제로 쉬지 않고 받은 인자만 기록하는 가짜 sleep — 테스트를 빠르게 하고 poll 값을 관찰한다.
+// 실제로 쉬지 않고 받은 인자를 기록하며 가짜 시계만 그만큼 돌리는 가짜 sleep — 테스트를 빠르게 하고 poll 값을 관찰한다.
 const FAKE_SLEEP = `#!/bin/sh
 echo "$1" >> "$FAKE_GH_SEQ.sleeps"
+echo $(($(cat "$FAKE_GH_SEQ.clock") + $1)) > "$FAKE_GH_SEQ.clock"
 `
 
-// 만든 임시 폴더 — 테스트가 끝나면 지운다.
-const dirs = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
+// 부를 때마다 FAKE_CLOCK_STEP 초(기본 0)씩 가는 가짜 시계 — 느린 gh 조회를 기다리지 않고 흉내 낸다.
+const FAKE_DATE = `#!/bin/sh
+now=$(cat "$FAKE_GH_SEQ.clock" 2>/dev/null || echo 1000)
+echo "$now"
+echo $((now + \${FAKE_CLOCK_STEP:-0})) > "$FAKE_GH_SEQ.clock"
+`
 
-// seq 줄들로 스크립트를 돌려 { status, stdout, calls, sleeps } 를 돌려준다.
-function run(seq, env = {}, args = ['abc123']) {
-  const dir = mkdtempSync(join(tmpdir(), 'ci-vitest-'))
-  dirs.push(dir)
-  const gh = join(dir, 'gh')
-  const sleep = join(dir, 'sleep')
-  writeFileSync(sleep, FAKE_SLEEP)
-  chmodSync(sleep, 0o755)
-  writeFileSync(gh, FAKE_GH)
-  chmodSync(gh, 0o755)
+// 횟수·쉼 기록 파일의 줄들 — 없으면 빈 배열.
+function lines(path) {
+  return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []
+}
+
+// main CI 시퀀스(seq)와 나눈 실행 시퀀스(shardSeq)로 스크립트를 돌려 { status, stdout, calls, shardCalls, sleeps } 를 돌려준다.
+// calls 는 main CI 조회만, shardCalls 는 나눈 실행 조회만 센다. shardSeq 기본값은 「실행 없음」이라 main CI 판정만 본다.
+function run(seq, env = {}, args = ['abc123'], shardSeq = ['null null'], spawn = { script }) {
+  const dir = tempDir()
+  writeExe(dir, 'sleep', FAKE_SLEEP)
+  writeExe(dir, 'gh', FAKE_GH)
+  writeExe(dir, 'date', FAKE_DATE)
   const seqFile = join(dir, 'seq')
   writeFileSync(seqFile, seq.join('\n') + '\n')
+  writeFileSync(seqFile + '.shard', shardSeq.join('\n') + '\n')
   // 개발자 셸에 내보낸 기다림 값이 기본값 테스트를 흔들지 않게 물려받은 환경에서 뺀다.
   const base = { ...process.env }
   delete base.CI_VITEST_WAIT_SECONDS
   delete base.CI_VITEST_POLL_SECONDS
-  const r = spawnSync('sh', [script, ...args], {
+  const r = spawnSync('sh', [spawn.script, ...args], {
+    cwd: spawn.cwd,
     encoding: 'utf8',
     timeout: 10000,
     env: { ...base, PATH: dir + ':' + process.env.PATH, FAKE_GH_SEQ: seqFile, ...env },
   })
-  const countFile = seqFile + '.count'
-  const calls = existsSync(countFile) ? readFileSync(countFile, 'utf8').split('\n').filter(Boolean).length : 0
-  const sleepFile = seqFile + '.sleeps'
-  const sleeps = existsSync(sleepFile) ? readFileSync(sleepFile, 'utf8').split('\n').filter(Boolean) : []
-  return { status: r.status, stdout: r.stdout, calls, sleeps }
+  return {
+    status: r.status,
+    stdout: r.stdout,
+    calls: lines(seqFile + '.count').length,
+    shardCalls: lines(seqFile + '.shard.count').length,
+    sleeps: lines(seqFile + '.sleeps'),
+  }
 }
 
 test('CI 통과면 0', () => {
@@ -168,4 +181,174 @@ test('기다리는 중 조회 실패가 이어져도 시간이 다하면 2', () 
   assert.equal(r.status, 2)
   assert.match(r.stdout, /2초 기다려도/)
   assert.equal(r.calls, 3)
+})
+
+// --- 나눈 실행(web-vitest-shards.yml)을 main CI 보다 먼저 본다(WP-3268) ---
+
+// 나눈 실행 시퀀스를 주고 도는 단축 함수.
+function runShard(shardSeq, mainSeq, env = {}) {
+  return run(mainSeq, env, ['abc123'], shardSeq)
+}
+
+// 1초 간격으로 최대 10초 기다리는 설정.
+const WAIT10 = { CI_VITEST_WAIT_SECONDS: '10', CI_VITEST_POLL_SECONDS: '1' }
+
+test('나눈 실행 통과면 0', () => {
+  const r = runShard(['completed success'], ['in_progress '])
+  assert.equal(r.status, 0)
+  assert.equal(r.calls, 0)
+  assert.match(r.stdout, /나눈 실행 통과/)
+})
+
+test('나눈 실행 실패면 main CI 를 보지 않고 2', () => {
+  const r = runShard(['completed failure'], ['completed success'])
+  assert.equal(r.status, 2)
+  assert.equal(r.calls, 0)
+})
+
+test('나눈 실행 진행 중 + main CI 통과면 0', () => {
+  const r = runShard(['in_progress '], ['completed success'])
+  assert.equal(r.status, 0)
+})
+
+test('나눈 실행 진행 중이면 main CI 실패여도 나눈 실행을 기다린다', () => {
+  const r = runShard(['in_progress ', 'completed success'], ['completed failure'], WAIT10)
+  assert.equal(r.status, 0)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('나눈 실행 진행 중이면 main CI 실행이 없어도 기다린다', () => {
+  const r = runShard(['queued ', 'completed success'], ['null null'], WAIT10)
+  assert.equal(r.status, 0)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('나눈 실행 진행 중이면 main CI 조회 실패여도 기다린다', () => {
+  const r = runShard(['in_progress ', 'completed success'], ['FAIL'], WAIT10)
+  assert.equal(r.status, 0)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('나눈 실행이 끝까지 진행 중이면 2', () => {
+  const r = runShard(['in_progress '], ['null null'], { CI_VITEST_WAIT_SECONDS: '2', CI_VITEST_POLL_SECONDS: '1' })
+  assert.equal(r.status, 2)
+  assert.match(r.stdout, /2초 기다려도/)
+})
+
+test('나눈 실행 취소·시간 초과는 main CI 판정으로', () => {
+  for (const state of ['completed cancelled', 'completed timed_out']) {
+    const r = runShard([state], ['completed success'])
+    assert.equal(r.status, 0, state)
+    assert.equal(r.calls, 1, state)
+  }
+})
+
+test('기다리는 중 나눈 실행이 취소되고 main CI 도 실패면 바로 2', () => {
+  const r = runShard(['in_progress ', 'completed cancelled'], ['completed failure'], WAIT10)
+  assert.equal(r.status, 2)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('나눈 실행 조회 실패는 main CI 판정으로', () => {
+  const r = runShard(['FAIL'], ['completed success'])
+  assert.equal(r.status, 0)
+})
+
+test('스크립트가 있는 폴더에서 이름만으로 불러도 조회 함수를 읽는다', () => {
+  // sha 를 줘야 사용법 검사를 지나 source 줄까지 간다.
+  const r = run(['null null'], {}, ['abc123'], ['completed success'], { script: 'ci-vitest-result.sh', cwd: dirname(script) })
+  assert.equal(r.status, 0)
+  assert.match(r.stdout, /나눈 실행 통과/)
+})
+
+test('진행 중을 본 뒤의 나눈 실행 조회 실패는 진행 중으로 보고 다시 본다', () => {
+  const r = runShard(['in_progress ', 'FAIL', 'completed success'], ['completed failure'], WAIT10)
+  assert.equal(r.status, 0)
+  assert.equal(r.shardCalls, 3)
+})
+
+test('진행 중을 본 뒤 조회 실패가 이어져도 기다림 시간 안에서 2', () => {
+  const r = runShard(['in_progress ', 'FAIL'], ['completed failure'], { CI_VITEST_WAIT_SECONDS: '2', CI_VITEST_POLL_SECONDS: '1' })
+  assert.equal(r.status, 2)
+  assert.match(r.stdout, /2초 기다려도/)
+  assert.equal(r.shardCalls, 3)
+  assert.deepEqual(r.sleeps, ['1', '1'])
+})
+
+const hasJq = spawnSync('jq', ['--version']).status === 0
+
+test('shard_state 는 이 sha 의 가장 최근 실행을 고른다', { skip: !hasJq && 'jq 없음' }, () => {
+  const dir = tempDir()
+  // gh run list 는 최근 것부터 낸다 — 받은 --jq 식을 고정 JSON 에 그대로 돌린다.
+  const json = join(dir, 'runs.json')
+  writeFileSync(
+    json,
+    JSON.stringify([
+      { status: 'completed', conclusion: 'success', displayTitle: 'web vitest other' },
+      { status: 'completed', conclusion: 'failure', displayTitle: 'web vitest abc123' },
+      { status: 'completed', conclusion: 'success', displayTitle: 'web vitest abc123' },
+    ]),
+  )
+  writeExe(
+    dir,
+    'gh',
+    `#!/bin/sh
+echo "$*" > "$FAKE_RUNS_JSON.args"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --jq ]; then exec jq -r "$2" "$FAKE_RUNS_JSON"; fi
+  shift
+done
+exit 1
+`,
+  )
+  const pick = (sha) =>
+    spawnSync('sh', ['-c', '. "$0"; shard_state "$1"', runsScript, sha], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: dir + ':' + process.env.PATH, FAKE_RUNS_JSON: json },
+    }).stdout.trim()
+  assert.equal(pick('abc123'), 'completed failure')
+  // main 에서 띄운 실행만 센다 — 워크플로우를 고친 브랜치의 수동 실행은 통과로 보지 않는다.
+  assert.match(readFileSync(json + '.args', 'utf8'), / --branch main /)
+  assert.equal(pick('def456'), 'null null')
+  // 앞부분만 같은 sha 는 다른 커밋이다.
+  assert.equal(pick('abc'), 'null null')
+})
+
+test('조회에 든 시간도 기다린 시간에 넣는다', () => {
+  // 한 번 볼 때마다 조회에 30초가 든다 — 쉰 시간만 세면 10번 넘게 보지만, 100초 한도면 세 번째에 끝나야 한다.
+  const r = runShard(['in_progress '], ['null null'], { CI_VITEST_WAIT_SECONDS: '100', CI_VITEST_POLL_SECONDS: '10', FAKE_CLOCK_STEP: '30' })
+  assert.equal(r.status, 2)
+  assert.equal(r.shardCalls, 3)
+  assert.match(r.stdout, /100초 기다려도/)
+})
+
+test('나눈 실행 첫 조회가 한 번 실패하면 바로 다시 본다', () => {
+  const r = runShard(['FAIL', 'completed success'], ['completed cancelled'])
+  assert.equal(r.status, 0)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('나눈 실행만 기다리다 취소되고 main CI 조회가 실패하면 더 기다리지 않는다', () => {
+  const r = runShard(['in_progress ', 'completed cancelled'], ['null null', 'FAIL'], { CI_VITEST_WAIT_SECONDS: '10', CI_VITEST_POLL_SECONDS: '1' })
+  assert.equal(r.status, 2)
+  assert.equal(r.shardCalls, 2)
+})
+
+test('gh 가 응답하지 않으면 제한 시간 뒤 2 (남는 프로세스 없음)', { skip: !hasTimeout && 'timeout 없음' }, () => {
+  const dir = tempDir()
+  const pidFile = join(dir, 'pids')
+  writeExe(dir, 'gh', HANGING_GH)
+  const started = Date.now()
+  const r = spawnSync('sh', [script, 'abc123'], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: { ...process.env, PATH: dir + ':' + process.env.PATH, FAKE_PIDS: pidFile, CI_VITEST_GH_TIMEOUT_SECONDS: '1' },
+  })
+  assert.equal(r.status, 2)
+  assert.ok(Date.now() - started < 8000, '제한 시간이 걸리지 않았다')
+  assert.match(r.stdout, /조회 실패/)
+  const pids = lines(pidFile).map(Number)
+  // 나눈 실행 조회 두 번(첫 실패는 바로 다시 본다)과 main CI 조회.
+  assert.equal(pids.length, 3)
+  assert.deepEqual(pids.filter(alive), [])
 })

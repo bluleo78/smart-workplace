@@ -36,14 +36,68 @@ green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 �
 
 출력 첫 줄 `[full-regression] 범위: …` 에 고른 범위가 찍힙니다. 전체를 강제하려면 `FULL_REGRESSION_SCOPE=full pnpm test:green`.
 
-## web vitest 는 main CI 결과로 대신
+## web vitest 는 GitHub Actions 결과로 대신
 
-main push 마다 CI `verify` 가 web vitest 를 돕니다. 풀테스트는 vitest 를 E2E 앞에서 빼고 **web E2E 가 끝난 뒤** 시작 커밋의 CI 결과를 봅니다(`scripts/husky/ci-vitest-result.sh`, WP-2418) — E2E 약 17분 동안 CI(약 25분)가 끝날 시간을 법니다.
+풀테스트는 web vitest 를 E2E 앞에서 빼고 **web E2E 가 끝난 뒤** 시작 커밋의 GitHub Actions 결과를 봅니다(`scripts/husky/ci-vitest-result.sh`, WP-2418). main push CI `verify` 만 기다리면 E2E 뒤에도 끝나지 않는 일이 있어, 풀테스트가 그 커밋의 web vitest 를 4개로 나눠 도는 실행(`.github/workflows/web-vitest-shards.yml`, 실행 이름 `web vitest <40자 sha>`)을 먼저 띄웁니다(WP-3268).
 
-- 이미 통과면 vitest 를 다시 돌지 않습니다.
-- 진행 중이면 최대 10분(`FULL_REGRESSION_CI_VITEST_WAIT` 초, 기본 600, 0 이면 기다리지 않고 한 번만 봄) 기다립니다.
-- 실패(CI 흔들림일 수 있음)·결과 없음·기다린 끝에도 진행 중이면 vitest 를 직접 돌아 판정합니다.
-- 시작 뒤 HEAD·작업 트리가 바뀌었으면 CI 결과를 쓰지 않고 직접 돕니다.
+### 언제 띄우나
+
+`scripts/husky/ci-vitest-dispatch.sh` 를 락을 기다리기 **전에** 부릅니다. 아래가 모두 맞을 때만 부릅니다.
+
+- `FULL_REGRESSION_CI_VITEST=1`(`pnpm test:green` 은 기본)
+- 시작할 때 작업 트리가 커밋 그대로
+- 이번 회차에 web E2E 를 돎(범위 밖이거나 앞 회차 통과로 건너뛰면 띄우지 않음)
+
+이 커밋의 나눈 실행이 이미 통과했거나 돌고 있으면 새로 띄우지 않고, main CI 가 이미 통과했으면 띄우지 않습니다(나눈 실행이 실패로 남아 있으면 main CI 가 통과여도 새로 띄웁니다).
+
+### 판정
+
+main 에서 띄운 나눈 실행 중 이 커밋의 가장 최근 것을 먼저 봅니다. 통과는 실행 전체가 `success`(4개 모두 통과하고 돈 파일 수가 전체와 일치)일 때입니다.
+
+| 나눈 실행 | 결과 |
+|---|---|
+| success | 통과 — vitest 를 다시 돌지 않음 |
+| failure | main CI 를 보지 않고 직접 돎 |
+| 진행·대기 중 | main CI 가 success 면 통과, 아니면 끝날 때까지 기다림 |
+| 그 밖(없음·취소·조회 실패 등) | main CI 결과로만 판정 — success 면 통과, 진행 중이면 기다림, 실패·없음이면 직접 돎 |
+
+- 기다림은 최대 10분(`FULL_REGRESSION_CI_VITEST_WAIT` 초, 기본 600, 0 이면 기다리지 않고 한 번만 봄)입니다. 조회에 걸린 시간도 포함합니다.
+- 진행 중인 것을 한 번 본 뒤의 나눈 실행 조회 실패는 계속 진행 중으로 봅니다.
+
+### 직접 도는 경우
+
+- 나눈 실행이 failure
+- 나눈 실행으로 통과를 얻지 못했고 main CI 도 실패(CI 흔들림일 수 있음)·결과 없음·조회 실패
+- 기다린 끝에도 끝나지 않음
+- 시작 뒤 HEAD·작업 트리가 바뀜(CI 결과를 쓰지 않음)
+- `gh` 가 없음
+
+`gh` 호출마다 30초 제한(`CI_VITEST_GH_TIMEOUT_SECONDS`, `timeout` 명령이 있을 때만)을 두고, 넘으면 조회 실패·띄우기 실패로 봅니다.
+
+### 띄울 권한과 손으로 띄우기
+
+띄우려면 `gh` 토큰에 워크플로우를 실행할 권한이 있어야 합니다. 권한이 없거나 워크플로우 파일이 아직 main 에 없으면 `[ci-vitest] 나눈 실행을 띄우지 못했다 — …` 한 줄을 남기고 풀테스트는 계속합니다(믿을 결과가 없으면 직접 돕니다).
+
+손으로 띄울 때는 40자 sha 를 그대로 줍니다.
+
+```sh
+sh scripts/husky/ci-vitest-dispatch.sh "$(git rev-parse HEAD)"
+gh workflow run web-vitest-shards.yml --ref main -f sha="$(git rev-parse HEAD)"   # 이미 통과한 커밋도 다시 돌릴 때
+gh run list --workflow web-vitest-shards.yml                                      # 확인
+```
+
+## 시간 요약 읽기 (WP-3268)
+
+단계가 끝날 때마다 `[full-regression] 단계 시간: <단계> <시간>`(실패면 뒤에 `(실패)`)이 찍히고, 풀테스트가 끝날 때(실패로 끝나도) 한 줄로 모읍니다.
+
+```
+[full-regression] 시간 요약: 락 대기 <시간> · typecheck <시간> · web-vitest <시간> · web-e2e <시간>(그중 CI 대기 <시간>, vitest 직접 <시간>) · 합계 <시간>
+```
+
+- **락 대기**: 전역 테스트 락을 청해 잡을 때까지. **합계**는 락을 청한 때부터라 락 대기를 포함합니다.
+- **건너뜀**: 앞 회차에 통과해 돌지 않은 단계는 `<단계> 건너뜀`. 범위 밖 단계는 적지 않습니다.
+- **web-vitest**: CI 모드에서는 web e2e 타입 검사만 든 시간입니다.
+- **web-e2e**: CI 모드에서는 괄호 안에 CI 를 기다린 시간과, 직접 돌았을 때만 `vitest 직접` 시간을 적습니다(둘 다 web-e2e 시간에 포함). E2E 자체가 실패하면 괄호가 없습니다.
 
 ## 단계별 재개 (WP-2417)
 
