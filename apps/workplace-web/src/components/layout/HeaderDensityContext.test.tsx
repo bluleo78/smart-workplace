@@ -147,10 +147,27 @@ describe('HeaderDensityProvider', () => {
   })
 
   it('헤더 액션이 그대로인 상태에서 늦게 추가된 칩에도 액션 폭을 전달한다', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 500, width: 100 } as DOMRect)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 500, right: 600, width: 100 } as DOMRect)
     const view = render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
     view.rerender(<HeaderDensityProvider><Fixture mounted /></HeaderDensityProvider>)
     await waitFor(() => expect(document.querySelector<HTMLElement>('[data-ai-chip]')?.style.getPropertyValue('--ai-actions-width')).toBe('100px'))
+  })
+
+  it('액션 오른쪽이 비어 있으면(홈처럼 가운데로 모은 제목 줄) 본문 오른쪽 끝까지의 거리를 전달하고, 헤더 폭이 바뀌면 다시 잰다 (WP-3327)', async () => {
+    const ro = stubRo({ auto: true })
+    let headerRight = 2000
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'HEADER') return { left: 0, right: headerRight, width: headerRight } as DOMRect
+      const left = this.hasAttribute('data-ai-chip') ? 900 : this.hasAttribute('data-ai-actions') ? 1500 : 0
+      return { left, right: left + 100, width: 100 } as DOMRect
+    })
+    render(<HeaderDensityProvider><Fixture mounted /></HeaderDensityProvider>)
+    const room = () => document.querySelector<HTMLElement>('[data-ai-chip]')?.style.getPropertyValue('--ai-actions-width')
+    // 2000 - 여백 16 - 액션 왼쪽 끝 1500
+    await waitFor(() => expect(room()).toBe('484px'))
+    headerRight = 1800
+    ro.notifyFor(document.querySelector('header')!)
+    expect(room()).toBe('284px')
   })
 
   // WP-2934: 헤더가 React 밖에서 다른 셸로 옮겨져도(NodeSlot 처럼) 새 셸의 틀을 다시 찾아야 한다.

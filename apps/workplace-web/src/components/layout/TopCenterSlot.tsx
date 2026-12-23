@@ -16,8 +16,9 @@ const TOP_CENTER_POSITION =
   // 침범할 만큼 넓어지면(#195) 그때만 콘텐츠 영역 쪽으로 클램프한다. min() 의 항(패널폭 = --right-dock-width, AI 패널 + 도움말 패널):
   //  1) calc(50%+28px)                         — 기본 정적 중앙(패널 닫힘/좁음일 땐 항상 이 값)
   //  2) calc(100%-패널폭-150px)                — 칩 오른쪽 「?」 단추가 패널 좌단에 닿는 최댓값
-  //  3) calc(100%-패널폭-액션폭-var(--ai-chip-offset)) — 헤더 우측 단추가 칩을 침범할 때(WP-1415) 그 앞(16px)에서 멈추는 최댓값
+  //  3) calc(100%-패널폭-액션 자리-var(--ai-chip-offset)) — 헤더 우측 단추가 칩을 침범할 때(WP-1415) 그 앞(16px)에서 멈추는 최댓값
   // 2 항의 150px 는 칩 반폭(70) + 간격(8) + 검색 32 + 간격(8) + 「?」 32 에 맞물린다(WP-1505 에서 110 → 150).
+  // 3 항의 액션 자리(--ai-actions-width)는 액션 왼쪽 끝 ~ 본문 오른쪽 끝 — 홈처럼 제목 줄을 가운데로 모아 액션 오른쪽이 비면 그 폭도 든다(WP-3327).
   // 3 항의 --ai-chip-offset 는 칩 반폭에 맞물려 바뀐다(useAiActionsWidth) — 일반 칩(140px) 182px, 동그라미(32px) 128px.
   // (오프셋 = 128 + (칩폭-32)/2: 128px 는 동그라미 반폭 16 + 간격 8 + 검색 32 + 간격 8 + 「?」 32 + 간격 16 + 여백 16.)
   // 도움말 패널이 오른쪽에 붙으면(WP-1505) 그 폭도 패널폭에 들어 2·3 항에서 함께 빠진다 — 칩·검색·「?」가 도움말 아래로 들어가지 않게.
@@ -70,7 +71,7 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
   // 단추 묶음 상자는 마운트 동안 하나로 고정한다 — 포털 대상이 바뀌지 않아야 단추가 다시 마운트되지 않는다.
   const [chipBox] = useState(createButtonBox);
   const [trailingBox] = useState(createButtonBox);
-  // 헤더 우측 액션 폭을 --ai-actions-width 로 넘긴다(3 번째 min() 항) — 틀이 헤더와 다른 가지(fixed)에 있어 액션 폭을 CSS 로 알 수 없기 때문.
+  // 헤더 우측 액션 자리를 --ai-actions-width 로 넘긴다(3 번째 min() 항) — 틀이 헤더와 다른 가지(fixed)에 있어 액션 위치를 CSS 로 알 수 없기 때문.
   useAiActionsWidth();
   const { docked } = useHeaderDensity();
   const header = useActiveDensityHeader();

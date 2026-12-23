@@ -16,7 +16,7 @@ import java.time.LocalDate;
  * @param oldestOverdueDays 기한 지난 것 중 가장 오래된 것의 지난 날수(없으면 null)
  * @param dueToday 오늘 마감 — 내가 담당인 열린 이슈
  * @param waiting 나를 기다림 — 내가 담당이거나 보고자인 열린 이슈 중 AI 작업이 답변 필요(INPUT_REQUIRED)
- * @param assignedOpen 담당 열린 이슈 수 — 내가 담당인 열린 이슈 전체 수(홈 「n건이 나를 기다림」, WP-2930)
+ * @param assignedOpen 담당 열린 이슈 수 — 내가 담당인 열린 이슈 전체 수(홈 「할 일 n건」, WP-2930)
  */
 public record MeDaySummary(
     LocalDate yesterday,

@@ -44,8 +44,9 @@ function gapTo(v: number, min: number, max: number): number {
 
 /**
  * 카드 밖 빈 곳에 있는 포인터가 가리키는 카드(WP-3327) — 열 높이가 제각각이라 짧은 열 아래가 넓게 빈다.
- * 포인터가 있는 열에서 세로로 가장 가까운 카드, 그 열에 카드가 없으면 같은 높이의 옆 열에서 가로로 가장 가까운 카드.
- * 같은 높이에 있는 옆 카드와 가로로 겹치는 카드는 위아래 전체 폭 카드라 그 열의 카드로 치지 않는다.
+ * 전체 폭 카드는 위아래 묶음을 나누므로, 포인터가 있는 묶음의 한 칸 카드 중에서만 고른다 — 전체 폭 카드 너머로 가지 않는다.
+ * 포인터가 있는 열(가로 거리 0)이 먼저고, 그 열이 비었으면 가장 가까운 열이다. 같은 열 안에서는 세로로 가까운 카드다.
+ * 묶음에 한 칸 카드가 없으면(전체 폭 카드 사이) 세로로 가장 가까운 카드다.
  */
 function cardNearPointer(args: Parameters<CollisionDetection>[0]) {
   const { pointerCoordinates: pointer, droppableRects, droppableContainers } = args
@@ -56,14 +57,19 @@ function cardNearPointer(args: Parameters<CollisionDetection>[0]) {
   })
   const gapX = (r: ClientRect) => gapTo(pointer.x, r.left, r.right)
   const gapY = (r: ClientRect) => gapTo(pointer.y, r.top, r.bottom)
-  const beside = cards.filter(({ rect }) => gapY(rect) === 0)
-  const inColumn = cards.filter(
-    ({ rect }) => gapX(rect) === 0 && !beside.some((b) => rect.left < b.rect.right && b.rect.left < rect.right),
+  // 전체 폭 여부는 카드가 실어 준 값(EditableWidgetCard 의 data.wide)으로 본다 — 열 배치(layoutBlocks)와 같은 판정이다.
+  const fullWidth = cards.filter(({ container }) => container.data.current?.wide)
+  // 포인터와 카드 사이에 전체 폭 카드가 끼어 있으면 다른 묶음이다.
+  const inGroup = cards.filter(
+    ({ container, rect }) =>
+      !container.data.current?.wide &&
+      !fullWidth.some(
+        ({ rect: w }) => (w.bottom > pointer.y && w.bottom <= rect.top) || (w.top < pointer.y && w.top >= rect.bottom),
+      ),
   )
-  const [nearest] =
-    inColumn.length > 0
-      ? inColumn.sort((a, b) => gapY(a.rect) - gapY(b.rect))
-      : beside.sort((a, b) => gapX(a.rect) - gapX(b.rect))
+  const [nearest] = (inGroup.length > 0 ? inGroup : cards).sort(
+    (a, b) => gapX(a.rect) - gapX(b.rect) || gapY(a.rect) - gapY(b.rect),
+  )
   return nearest?.container
 }
 

@@ -15,7 +15,7 @@ const CHIP_GAP = 16
 const MIN_GROUP_WIDTH = 120
 /** 상단 가운데 틀 표식(AIChip·TopCenterSlot 의 data-ai-chip — 비서가 없으면 검색 트리거 틀, WP-1324·WP-1353). */
 const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
-/** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions) — 액션 폭이 칩 left 를 결정한다(3 번째 min 항, WP-1415). */
+/** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions) — 액션 자리(액션 왼쪽 끝 ~ 본문 오른쪽 끝)가 칩 left 를 결정한다(3 번째 min 항, WP-1415). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
 
 /**

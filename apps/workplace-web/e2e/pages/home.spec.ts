@@ -179,6 +179,7 @@ async function expectWidgetBodiesLoaded(page: Page, types: string[]) {
     priority_quadrant: () => expect(page.getByTestId('priority-quadrant-empty')).toBeVisible(),
     quick_actions: () => expect(page.getByTestId('dashboard-quickactions')).toBeVisible(),
     my_tasks: () => expect(page.getByTestId('dash-mytasks')).toBeVisible(),
+    calendar_today: () => expect(page.getByTestId('dash-calendar')).toBeVisible(),
     notifications: () => expect(page.getByTestId('dash-notif')).toContainText('리뷰 요청 이슈'),
     recent_chats: () => expect(page.getByTestId('dash-chat-empty')).toBeVisible(),
     unread_mail: () => expect(page.getByTestId('dash-mail')).toContainText('월간 보고서'),
@@ -871,6 +872,23 @@ test('편집 — 짧은 열 아래 빈 곳에 놓아도 그 열의 카드 자리
   await expect(widgetCard(page, 'notifications')).toHaveAttribute('data-drop-over', 'true')
   await dropDnd(page)
   await expect.poll(() => readLayout(page)).toEqual([[['my_tasks', 'recent_chats'], ['unread_mail'], ['notifications']]])
+})
+
+test('편집 — 위 묶음의 빈 열에 놓으면 전체 폭 카드 너머가 아니라 같은 묶음의 카드 자리로 간다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openDesktopEdit(page, ['my_tasks', 'calendar_today', 'quick_actions', 'notifications', 'recent_chats', 'unread_mail'])
+  const calendar = await measureBox(widgetCard(page, 'calendar_today'), 'calendar_today')
+  await widgetCard(page, 'my_tasks').getByTestId('widget-drag-handle').hover()
+  await page.mouse.down()
+  await page.mouse.move(0, 0)
+  // 「일정」 오른쪽 빈 셋째 열 — 아래 묶음의 같은 열에는 「메일」이 있다.
+  await page.mouse.move(calendar.x + calendar.width * 1.5, calendar.y + 60, { steps: 12 })
+  await expect(widgetCard(page, 'calendar_today')).toHaveAttribute('data-drop-over', 'true')
+  await dropDnd(page)
+  await expect
+    .poll(() => readLayout(page))
+    .toEqual([[['calendar_today'], ['my_tasks'], []], 'quick_actions', [['notifications'], ['recent_chats'], ['unread_mail']]])
 })
 
 test('편집 — 키보드로 화면 밖 옆 열 카드에 가면 그 카드가 보이게 스크롤된다 (WP-3327)', { tag: '@input' }, async ({

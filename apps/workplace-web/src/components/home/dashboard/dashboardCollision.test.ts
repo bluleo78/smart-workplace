@@ -18,6 +18,9 @@ const RECTS: Record<string, ClientRect> = {
   my_tasks: rect(748, 72, 440, 382),
 }
 
+/** 전체 폭 카드로 쓰는 id — 실제 카드처럼 data.wide 를 싣는다. */
+const WIDE_IDS = ['summary', 'quick', 'wide', 'top', 'bottom']
+
 /** 충돌 판정 인자를 만든다 — active 는 summary, 충돌 사각형·포인터 좌표(필요하면 카드 배치)를 케이스마다 바꾼다. */
 function makeArgs(
   collisionRect: ClientRect,
@@ -26,7 +29,7 @@ function makeArgs(
 ): Args {
   const containers = Object.keys(rects).map(
     (id) =>
-      ({ id, key: id, data: { current: undefined }, disabled: false, node: { current: null }, rect: { current: null } }) as unknown as DroppableContainer,
+      ({ id, key: id, data: { current: { wide: WIDE_IDS.includes(id) } }, disabled: false, node: { current: null }, rect: { current: null } }) as unknown as DroppableContainer,
   )
   return {
     active: { id: 'summary', data: { current: undefined }, rect: { current: { initial: null, translated: null } } },
@@ -100,6 +103,33 @@ describe('desktopCollisionDetection', () => {
   it('포인터 — 카드가 없는 열이면, 위의 전체 폭 카드가 아니라 옆 열의 가장 가까운 카드가 1순위다', () => {
     const args = makeArgs(rect(130, 1000, 469, 200), { x: 1200, y: 150 }, SHORT_COLUMNS)
     expect(desktopCollisionDetection(args)[0].id).toBe('low')
+  })
+
+  // 전체 폭 카드(wide) 위아래로 묶음이 둘 — 위는 [긴 tall, 짧은 schedule, 빈 열], 아래는 [alerts, chat, mail].
+  const TWO_GROUPS = {
+    tall: rect(0, 0, 469, 800),
+    schedule: rect(0, 485, 469, 100),
+    wide: rect(816, 0, 1440, 100),
+    alerts: rect(932, 0, 469, 200),
+    chat: rect(932, 485, 469, 200),
+    mail: rect(932, 970, 469, 100),
+  }
+
+  it.each([
+    ['위 묶음의 빈 열', { x: 1200, y: 400 }, 'schedule'],
+    ['위 묶음의 빈 열에서 전체 폭 카드 바로 위', { x: 1200, y: 790 }, 'schedule'],
+    ['위 묶음의 짧은 열 아래', { x: 700, y: 780 }, 'schedule'],
+    ['아래 묶음의 짧은 열 아래', { x: 1200, y: 1100 }, 'mail'],
+    ['전체 폭 카드와 아래 묶음 사이 틈', { x: 1200, y: 920 }, 'mail'],
+  ])('포인터 — %s이면, 전체 폭 카드 너머가 아니라 같은 묶음의 카드가 1순위다', (_, pointer, expected) => {
+    const args = makeArgs(rect(pointer.y - 20, pointer.x - 20, 469, 800), pointer, TWO_GROUPS)
+    expect(desktopCollisionDetection(args)[0].id).toBe(expected)
+  })
+
+  it('포인터 — 전체 폭 카드 사이 틈이면 세로로 가장 가까운 전체 폭 카드가 1순위다', () => {
+    const rects = { top: rect(0, 0, 1440, 100), bottom: rect(116, 0, 1440, 100), low: rect(232, 0, 469, 100) }
+    const args = makeArgs(rect(100, 600, 469, 100), { x: 700, y: 112 }, rects)
+    expect(desktopCollisionDetection(args)[0].id).toBe('bottom')
   })
 
   it('포인터가 카드 위에 있으면 기존 판정 그대로다', () => {
