@@ -127,6 +127,8 @@ test(
     const trashedFileId = 502
 
     const activeLink: DriveLink = {
+      locked: false,
+      linkId: 901,
       driveFileId: activeFileId,
       fileId: activeFileId,
       name: 'spec.md',
@@ -141,6 +143,8 @@ test(
     }
 
     const trashedLink: DriveLink = {
+      locked: false,
+      linkId: 902,
       driveFileId: trashedFileId,
       fileId: trashedFileId,
       name: 'old-spec.md',

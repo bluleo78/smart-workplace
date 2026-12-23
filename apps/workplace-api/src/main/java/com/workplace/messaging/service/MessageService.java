@@ -146,10 +146,16 @@ public class MessageService {
     MessageResponse saved = findOne(messageId, callerId);
     // SSE fan-out(기존) + 어텐션 AI 발굴(AFTER_COMMIT 리스너). 커밋 전 직접 호출은 워커 재조회 레이스를 유발하므로
     // 암묵적 관련성 발굴은 MessagingAttentionDispatcher 가 커밋 후에 발사한다(directed 제외 판정 포함).
-    publisher.publishEvent(new MessageCreatedEvent(channelId, saved));
+    publisher.publishEvent(new MessageCreatedEvent(channelId, broadcastView(saved)));
     maybeTriggerAi(callerId, channelId, saved); // AI 응답 트리거 (신규)
     publishPushCandidate(channelId, saved); // DM·멘션 Web Push 후보 (#866)
     return saved;
+  }
+
+  /** 방송(SSE)에 실을 메시지 — 드라이브 링크는 받는 사람과 무관한 모양(옮겨진 링크는 잠금)으로 바꾼다(WP-3317). */
+  MessageResponse broadcastView(MessageResponse saved) {
+    return saved.withDriveLinks(
+        driveLinkService.maskForBroadcast("MESSAGE", saved.id(), saved.driveLinks()));
   }
 
   /**
@@ -479,10 +485,8 @@ public class MessageService {
     List<Long> ids = List.of(messageId);
     boolean hasAttachments =
         !attachmentRepo.findByMessageIds(ids).getOrDefault(messageId, List.of()).isEmpty()
-            || !driveLinkService
-                .listLinksBatch("MESSAGE", ids)
-                .getOrDefault(messageId, List.of())
-                .isEmpty();
+            // 잠긴 링크도 첨부로 센다 — 카드에는 있고 없음만 쓴다.
+            || driveLinkService.hasLinks("MESSAGE", messageId);
     String preview = MessagePushPreview.of(m.body(), m.mentions(), hasAttachments);
     // 본문도 첨부도 없는 경우(예: 제안 카드만 남은 메시지)는 빈 제목 대신 종류만 알린다.
     if (preview.isEmpty()) preview = "메시지";
@@ -534,7 +538,7 @@ public class MessageService {
         page.items().stream().filter(m -> !m.deleted()).map(MessageResponse::id).toList();
     Map<Long, java.util.List<ReactionResponse>> rmap = reactionRepo.summariesFor(ids, callerId);
     var amap = attachmentRepo.findByMessageIds(liveIds);
-    var dmap = driveLinkService.listLinksBatch("MESSAGE", liveIds);
+    var dmap = driveLinkService.listLinksBatch(callerId, "MESSAGE", liveIds);
     var lmap = linkPreviewRepo.findByMessageIds(liveIds);
     java.util.List<MessageResponse> enriched =
         page.items().stream()
@@ -677,7 +681,7 @@ public class MessageService {
     // 메시지가 해당 채널 소속인지 확인 — 다른 채널의 messageId 를 주입한 크로스채널 접근 차단
     if (!messageRepo.belongsToChannel(messageId, channelId))
       throw new MessageNotFoundException(messageId);
-    return driveLinkService.getLinkContent("MESSAGE", messageId, driveFileId);
+    return driveLinkService.getLinkContent(callerId, "MESSAGE", messageId, driveFileId);
   }
 
   /** 메시지에 링크된 드라이브 파일의 core file id(WP-1262 보안 점검) — {@link #driveLinkContent} 와 같은 읽기 가드·소속 확인. */
@@ -686,7 +690,7 @@ public class MessageService {
     ensureReadable(channelId, callerId);
     if (!messageRepo.belongsToChannel(messageId, channelId))
       throw new MessageNotFoundException(messageId);
-    return driveLinkService.resolveLinkFileId("MESSAGE", messageId, driveFileId);
+    return driveLinkService.resolveLinkFileId(callerId, "MESSAGE", messageId, driveFileId);
   }
 
   /**

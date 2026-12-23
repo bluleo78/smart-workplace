@@ -57,7 +57,8 @@ public class ChatThreadService {
     MentionResolver resolver = userMentionHydrator::asMentionResponses;
     // 화면이 메시지 목록의 첫 페이지로 쓰므로 목록 API 와 같은 조회·하이드레이션을 거친다(WP-102·365).
     ChatMessagePage recent =
-        messageHydrator.hydrate(messageRepo.findPage(threadId, null, RECENT_LIMIT, resolver));
+        messageHydrator.hydrate(
+            messageRepo.findPage(threadId, null, RECENT_LIMIT, resolver), callerId);
     var threadRow = threadRepo.findByIssueId(issue.id()).orElseThrow();
     // 댓글과 같은 쓰기 권한(보내면 자동 참여). 스레드 멤버십만으로는 쓸 수 없다 — 프로젝트에서 빠진 사람도 남아 있을 수 있다(WP-475).
     // 이 경로는 canRead 를 통과한 호출자만 오므로 멘션 AGENT 예외는 따로 보지 않는다(AGENT 는 화면을 쓰지 않는다).

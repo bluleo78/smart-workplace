@@ -4,7 +4,7 @@
 // 메인 AI 채팅은 한 사용자 턴에 [이미지 77 · PDF 78], 다음 사용자 턴에 [memo 79].
 import type { Page } from '@playwright/test'
 
-import type { DriveLink } from '../../src/types/drive'
+import type { DriveLink, LinkAvailability } from '../../src/types/drive'
 import type { HomeMessage, HomeSessionPage } from '../../src/types/home'
 import type { MessageAttachment } from '../../src/types/messaging'
 import { createChatMember, createChatMessage, createChatThread } from '../factories/chat.factory'
@@ -36,8 +36,10 @@ function att(fileId: number, messageId: number, originalName: string, mimeType: 
 }
 
 /** 드라이브 링크 메타. */
-function link(driveFileId: number, name: string, availability: DriveLink['availability']): DriveLink {
+function link(driveFileId: number, name: string, availability: LinkAvailability): DriveLink {
   return {
+    locked: false,
+    linkId: driveFileId + 500,
     driveFileId, fileId: 900 + driveFileId, name, mimeType: 'text/plain', sizeBytes: 64, hasThumbnail: false,
     spaceId: 1, spaceName: '팀 공간', availability, createdById: 20, createdAt: '2026-10-08T00:00:00Z',
   }

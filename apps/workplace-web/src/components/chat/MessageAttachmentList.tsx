@@ -1,11 +1,14 @@
+import { Lock } from 'lucide-react'
+
 import { useOpenChatAttachment } from '@/components/chat/chatAttachmentViewerContext'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import type { ViewerItem } from '@/components/viewer/types'
 import { attachmentMime } from '@/components/viewer/viewerItems'
 import { splitName } from '@/components/viewer/viewerNav'
+import { LOCKED_DRIVE_LINK_LABEL } from '@/lib/driveLink'
 import { isInlineImageType } from '@/lib/imageUpload'
 import { cn } from '@/lib/utils'
-import type { DriveLink } from '@/types/drive'
+import type { DriveLink, OpenDriveLink } from '@/types/drive'
 import type { MessageAttachment } from '@/types/messaging'
 
 /** 바이트 → 사람이 읽기 쉬운 크기 문자열. */
@@ -79,6 +82,8 @@ export function MessageAttachmentList<A extends AttachmentLike>({
 }) {
   const openViewer = useOpenChatAttachment()
   if ((!attachments || attachments.length === 0) && driveLinks.length === 0) return null
+  // 묶음에는 열 수 있는 링크만 들어간다(chatBundle) — 열기 인덱스도 이 목록 기준이다(WP-3317).
+  const openable = driveLinks.filter((l): l is OpenDriveLink => !l.locked)
   /** 묶음 i 번째 항목을 여는 핸들러 — 열 수 없으면 undefined. 묶음은 누를 때 만든다. */
   const opener = (i: number) =>
     openViewer && bundle
@@ -109,15 +114,28 @@ export function MessageAttachmentList<A extends AttachmentLike>({
       )}
       {/* #80: 드라이브 연결 파일 — 업로드 첨부와 같은 행 스타일 + 링크 배지. 묶음에서 업로드 뒤 순서.
           원본이 휴지통·삭제면 흐린 이름(취소선)과 "원본 삭제됨" 표시 — 열어 보기 전에 쓸 수 없음을 알린다(뷰어는 안내만 보인다). */}
-      {driveLinks.map((dl, j) => {
+      {driveLinks.map((dl) => {
+        // 잠긴 링크(WP-3317) — 볼 수 없는 공간으로 옮겨진 파일. 이름·크기 없이 알리기만 하고 열지 않는다(단추가 아니다).
+        if (dl.locked) {
+          return (
+            <div
+              key={dl.linkId}
+              data-testid={`message-drive-link-locked-${dl.linkId}`}
+              className={cn(CARD_CLASS, 'text-muted-foreground')}
+            >
+              <Lock className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{LOCKED_DRIVE_LINK_LABEL}</span>
+            </div>
+          )
+        }
         const gone = dl.availability !== 'ACTIVE'
         return (
           <button
-            key={dl.driveFileId}
+            key={dl.linkId}
             type="button"
             data-testid={`message-drive-link-${dl.driveFileId}`}
             data-availability={dl.availability}
-            {...cardOpenProps(dl.name, opener(attachments.length + j))}
+            {...cardOpenProps(dl.name, opener(attachments.length + openable.indexOf(dl)))}
             className={CARD_CLASS}
           >
             <FileTypeIcon mimeType={attachmentMime(dl.mimeType, dl.name)} />

@@ -64,6 +64,18 @@ public class IssueDriveLinkController {
     return ResponseEntity.noContent().build();
   }
 
+  /** 연결 id 로 링크 삭제(WP-3317) — 잠긴 링크는 파일 id 가 응답에 없다. 이 이슈의 연결이 아니면 변화 없이 204. */
+  @DeleteMapping("/by-link/{linkId}")
+  @RequirePermission("issue:write")
+  public ResponseEntity<Void> removeByLinkId(
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable String key,
+      @PathVariable int number,
+      @PathVariable long linkId) {
+    service.removeByLinkId(callerId, key, number, linkId);
+    return ResponseEntity.noContent().build();
+  }
+
   /** 이슈 링크 드라이브 파일 다운로드. 이슈 멤버십으로 인가. */
   @GetMapping("/{driveFileId}/content")
   @RequirePermission("project:read")

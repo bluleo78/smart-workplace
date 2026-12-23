@@ -79,8 +79,8 @@ export function appLinkCardPath(link: AppLink): string {
     case 'FILE':
       return `/app-links/files/${link.fileId}`
     case 'FOLDER':
-      // 링크의 공간도 보낸다 — 폴더가 그 공간에 없으면(링크를 눌러도 열리지 않으면) 서버가 404 를 준다(WP-1536).
-      return `/app-links/folders/${link.folderId}?spaceId=${link.spaceId}`
+      // 링크의 공간은 보내지 않는다 — 옮긴 폴더도 지금 공간 기준으로 카드가 온다(WP-3317).
+      return `/app-links/folders/${link.folderId}`
     case 'DRIVE_SPACE':
       return `/app-links/drive-spaces/${link.spaceId}`
     case 'MESSAGE':

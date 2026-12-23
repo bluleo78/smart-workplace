@@ -91,8 +91,8 @@ public class DriveFolderRepository {
   }
 
   /**
-   * 그 공간에 있는 살아있는 폴더의 이름(WP-1536 앱 링크 카드). 폴더가 없거나 휴지통에 있거나 다른 공간에 있으면 empty — 링크의 공간과 폴더의 실제 공간이
-   * 다르면 링크를 눌러도 그 폴더가 열리지 않으므로 카드도 없는 폴더로 본다.
+   * 그 공간에 있는 살아있는 폴더의 이름(WP-1536 앱 링크 카드). 호출자는 폴더의 지금 공간을 넘긴다(WP-3317) — 공간 조건은 두 조회 사이에 폴더가 옮겨져
+   * 권한을 보지 않은 공간의 이름이 나가는 것만 막는다. 폴더가 없거나 휴지통에 있거나 다른 공간에 있으면 empty.
    */
   public Optional<String> findNameInSpace(long spaceId, long folderId) {
     return dsl.select(DRIVE_FOLDER.NAME)

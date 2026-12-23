@@ -96,6 +96,12 @@ export interface DriveFolder {
   starred?: boolean
 }
 
+/** 파일·폴더의 지금 위치(WP-3317) — 파일이면 파일이 든 폴더, 폴더면 그 폴더. folderId null 은 공간 루트. */
+export interface DriveLocation {
+  spaceId: number
+  folderId: number | null
+}
+
 /** breadcrumb 세그먼트 — 백엔드 DriveFolderPathSegment 와 1:1. 루트→대상 순. */
 export interface DriveFolderPathSegment {
   id: number
@@ -217,8 +223,17 @@ export interface DriveTrashList {
 /** 드라이브 링크 가용성 — 파일이 활성/휴지통/삭제 상태인지. */
 export type LinkAvailability = 'ACTIVE' | 'TRASHED' | 'DELETED'
 
-/** 이슈에 연결된 드라이브 파일 링크 (백엔드 DriveLinkResponse 1:1). */
-export interface DriveLink {
+/** 드라이브 링크 공통 칸 — 잠긴 링크에도 오는 값. */
+interface DriveLinkBase {
+  /** 링크(drive_file_ref) id — 파일 id 와 다른 번호 체계. */
+  linkId: number
+  createdById: number
+  createdAt: string
+}
+
+/** 볼 수 있는 링크 — 파일 정보를 담는다. */
+export interface OpenDriveLink extends DriveLinkBase {
+  locked: false
   driveFileId: number
   fileId: number
   name: string
@@ -228,9 +243,15 @@ export interface DriveLink {
   spaceId: number
   spaceName: string
   availability: LinkAvailability
-  createdById: number
-  createdAt: string
 }
+
+/** 잠긴 링크(WP-3317) — 파일이 보는 사람에게 권한 없는 공간으로 옮겨졌다. 서버가 파일 정보를 싣지 않는다. */
+export interface LockedDriveLink extends DriveLinkBase {
+  locked: true
+}
+
+/** 이슈·메시지에 연결된 드라이브 파일 링크 (백엔드 DriveLinkResponse 1:1) — `locked` 로 가른다. */
+export type DriveLink = OpenDriveLink | LockedDriveLink
 
 /** 드라이브 파일이 참조된 출처 — 이슈 또는 메시지. */
 export interface Backlink {

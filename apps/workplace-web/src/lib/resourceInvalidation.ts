@@ -373,6 +373,8 @@ export function isProtectedKey(key: QueryKey): boolean {
   if (a === 'mail-summary') return key.length > 1;
   if (a === 'messaging' && b === 'catchup') return true;
   if (a === 'home' && b === 'sessions') return true;
+  // 옛 주소의 지금 위치(WP-3317) — 다시 부르면 이미 보인 「찾을 수 없음」 안내가 「확인하는 중」으로 깜빡인다. 못 찾을 때마다 새로 묻는 키라 catch-up 이 필요 없다.
+  if (a === 'drive' && b === 'location') return true;
   return a === 'drive-file-summary' || a === 'drive-thumbnail' || a === 'priority-items' || a === 'chat' || a === 'api-blob'; // api-blob: 이미지/첨부 blob 재다운로드 방지
 }
 

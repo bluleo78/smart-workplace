@@ -45,6 +45,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { RenameDialog } from '@/components/ui/rename-dialog'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
@@ -77,7 +78,7 @@ import { isDriveSpaceReadOnly,spaceDisplayName } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
 import { formatDateShort } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
-import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn, objectParticle } from '@/lib/utils'
 
@@ -113,6 +114,7 @@ import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import { useDialogSubmit } from './useDialogSubmit'
 import { useDriveRowHighlight } from './useDriveRowHighlight'
 import { useFolderNavigation } from './useFolderNavigation'
+import { useMovedItemRedirect } from './useMovedItemRedirect'
 import { type PickerOrigin, usePickerPath } from './usePickerPath'
 
 // 모바일 선택 막대(renderMobileBulkBar) 높이 — 위 테두리 1px + 위아래 여백 py-1.5(0.75rem) + 단추 min-h-11·size-11(2.75rem).
@@ -128,6 +130,14 @@ const BULK_TOOLBAR_BTN =
 
 // WP-2522: 되돌리기 때 서버가 「그사이 항목이 다른 곳으로 옮겨짐」으로 거절하는 오류 코드.
 const DRIVE_MOVE_SOURCE_CHANGED = 'DRIVE_MOVE_SOURCE_CHANGED'
+
+// 옛 주소의 지금 위치를 묻는 동안의 안내(WP-3317) — 「찾을 수 없음」을 먼저 보였다가 옮겨 가지 않게.
+const LOCATING_NOTICE = (
+  <p role="status" className="py-16 text-center text-sm text-muted-foreground">
+    지금 위치를 확인하는 중…
+  </p>
+)
+const LOCATE_FAILED_TITLE = '지금 위치를 확인하지 못했습니다'
 
 // 「드라이브 전체에서 찾기」를 보일 거르기 글자 수(앞뒤 공백 제외) — 상단 검색 드라이브 탭이 이보다 짧으면 찾지 않는다(WP-1356).
 const MIN_SEARCH_ALL_LEN = 2
@@ -245,7 +255,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // WP-529: 없는 공간·멤버가 아닌 공간(서버는 존재 은닉으로 404, 역할 미달 403)·숫자가 아닌 주소 — 빈 폴더 + 켜진 업로드로 보이면 안 된다.
   // 일시적 오류(네트워크·5xx)는 「접근 권한 없음」이 아니므로 기존 화면을 유지한다.
   const spaceStatus = axios.isAxiosError(spaceQuery.error) ? spaceQuery.error.response?.status : undefined
-  const spaceUnavailable = spaceStatus === 404 || spaceStatus === 403 || validSid === undefined
+  const spaceGone = spaceStatus === 404 || spaceStatus === 403
+  const spaceUnavailable = spaceGone || validSid === undefined
   // WP-582: 쓰기 동작을 막을지 — 보관된 채널 공간이거나 내 역할이 보기 전용이면 읽기 전용. 서버도 막지만 누르기 전에 흐리게 둔다.
   const readOnly = isDriveSpaceReadOnly(space)
   const navigate = useNavigate()
@@ -405,7 +416,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 임베드(채널 파일 드로워)는 주소 규칙이 달라 판정하지 않는다(ready 거짓).
   const highlightedFileId = useDriveRowHighlight({
     // 강조 행으로 스크롤하려면 그 행이 DOM 에 있어야 하므로 행이 따라잡은 뒤(rowsReady)에 판정한다.
-    ready: !embedded && listScrollEl != null && rowsReady,
+    // 찾을 수 없는 폴더(listGone)에는 강조할 행이 없다 — 옮긴 폴더의 새 주소까지 highlight 를 남긴다(WP-3317).
+    ready: !embedded && listScrollEl != null && rowsReady && !listGone,
     query: itemsQuery,
     files: viewItems.files,
     scope: selLocation,
@@ -426,6 +438,49 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       if (parsed?.kind === 'drive') previewParam.open(String(parsed.id))
     },
   })
+  // 열려는 파일이 지금 목록에 없다 — 캐시에만 없는 것일 수 있어 첫 판정은 재조회가 끝난 뒤에 한다(WP-3317).
+  // 한 번 판정한 뒤의 배경 재조회에는 안내가 닫혔다 다시 열리지 않는다.
+  const missingKey = viewer.missing ? `${selLocation}:${previewId}` : null
+  const [judgedMissingKey, setJudgedMissingKey] = useState<string | null>(null)
+  const previewMissing = missingKey != null && (judgedMissingKey === missingKey || !itemsQuery.isFetching)
+  if (previewMissing && judgedMissingKey !== missingKey) setJudgedMissingKey(missingKey)
+  // WP-3317: 다른 곳으로 옮긴 파일·폴더의 옛 주소 — 못 찾았을 때만 지금 위치를 물어 새 주소로 바꾼다.
+  // 휴지통 화면과 채널 파일 탭(임베드, 주소가 채널의 것)에서는 하지 않는다. 옛 공간 비구성원은 여기서만 새 위치를 알 수 있어
+  // spaceUnavailable 조기 반환보다 앞에 둔다.
+  const moved = useMovedItemRedirect({
+    enabled: !embedded && !trashOpen && (spaceGone || listGone || previewMissing),
+    spaceId: sid,
+    folderId,
+    fileId: previewId,
+    containerGone: spaceGone || listGone,
+    targetKey: `${selLocation}:${previewId ?? ''}`,
+    // 공간 조회가 404·403 이었던 경우엔 목록만 다시 불러서는 안내가 그대로라 공간도 다시 부른다.
+    recheck: () => Promise.all([itemsQuery.refetch(), spaceGone ? spaceQuery.refetch() : null]),
+  })
+  const locating = moved.status === 'pending' || moved.status === 'redirecting'
+  // same 인데 목록 조회가 실패 상태다(404·403 은 「찾을 수 없음」이 맞으므로 뺀다).
+  const sameButListError = moved.status === 'same' && !listGone && showsLoadError(itemsQuery)
+  // WP-3317: 미리보기 대상을 못 찾았는데 「없음」으로 단정할 수 없을 때의 다시 시도 안내.
+  // 위치 확인 실패(폴더까지 안 보이면 목록 자리가 맡는다) 또는 캐시된 목록이 남은 채 재조회 실패(데이터가 없으면 목록 자리가 맡는다).
+  const previewNotice = !previewMissing
+    ? null
+    : !listGone && moved.status === 'error'
+      ? {
+          heading: '파일 위치',
+          description: '파일의 지금 위치 조회에 실패했습니다.',
+          title: LOCATE_FAILED_TITLE,
+          query: moved.query,
+          testId: 'drive-location-error',
+        }
+      : sameButListError && !listFailed
+        ? {
+            heading: '폴더 목록',
+            description: '폴더 목록 조회에 실패했습니다.',
+            title: '폴더 목록을 불러오지 못했습니다',
+            query: itemsQuery,
+            testId: 'drive-preview-list-error',
+          }
+        : null
   // 미리보기 대상(AI 화면 컨텍스트용) — 뷰어 묶음이 해석한 현재 원본(목록 → 스냅숏)을 그대로 쓴다.
   const preview: DriveFile | null = viewer.current
   // 별표(WP-1698) — 행 메뉴·보기 창 단추가 같은 뮤테이션을 쓴다.
@@ -1386,14 +1441,30 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     return (
       <Page data-testid="drive-page">
         <Page.Header />
-        <ResourceErrorState
-          icon={FolderX}
-          title="드라이브 공간을 불러올 수 없습니다"
-          titleAs="h1"
-          description="요청한 공간이 존재하지 않거나 접근 권한이 없습니다."
-          actionLabel="드라이브로"
-          onAction={() => navigate('/drive')}
-        />
+        {/* WP-3317: 주소가 파일·폴더를 가리키면 공간이 아니라 그 항목을 기준으로 알린다 — 다른 공간으로 옮겼을 수 있다. */}
+        {locating ? (
+          LOCATING_NOTICE
+        ) : moved.status === 'error' ? (
+          <LoadErrorState title={LOCATE_FAILED_TITLE} titleAs="h1" queries={[moved.query]} testId="drive-location-error" />
+        ) : moved.status === 'notFound' ? (
+          <ResourceErrorState
+            icon={FolderX}
+            title={previewId != null ? '파일을 찾을 수 없습니다' : '폴더를 찾을 수 없습니다'}
+            titleAs="h1"
+            description={`${previewId != null ? '파일이' : '폴더가'} 지워졌거나 볼 수 있는 권한이 없습니다.`}
+            actionLabel="드라이브로"
+            onAction={() => navigate('/drive')}
+          />
+        ) : (
+          <ResourceErrorState
+            icon={FolderX}
+            title="드라이브 공간을 불러올 수 없습니다"
+            titleAs="h1"
+            description="요청한 공간이 존재하지 않거나 접근 권한이 없습니다."
+            actionLabel="드라이브로"
+            onAction={() => navigate('/drive')}
+          />
+        )}
       </Page>
     )
   }
@@ -1668,7 +1739,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             {!listGone && renderColumnHeader()}
             {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
                 다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
-            {listGone ? (
+            {listGone && locating ? (
+              LOCATING_NOTICE
+            ) : listGone && moved.status === 'error' ? (
+              <LoadErrorState title={LOCATE_FAILED_TITLE} queries={[moved.query]} testId="drive-location-error" />
+            ) : listGone ? (
               /* WP-2569: 404·403 은 다시 시도해도 같다 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로 길을 낸다.
                  상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). 길은 goneAction. */
               <div data-testid="drive-folder-not-found">
@@ -1794,7 +1869,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           />
         )}
         {/* 삭제·이동된 파일 딥링크 — 조용히 URL 을 고치지 않고 안내 후 닫기로 되돌린다(WP-208). */}
-        {viewer.missing && <ViewerNotFound onClose={previewParam.close} />}
+        {previewMissing && !locating && moved.status !== 'error' && !sameButListError && (
+          <ViewerNotFound onClose={previewParam.close} />
+        )}
+        {previewNotice && (
+          <Dialog open onOpenChange={(open) => { if (!open) previewParam.close() }}>
+            <DialogContent>
+              <DialogTitle className="sr-only">{previewNotice.heading}</DialogTitle>
+              <DialogDescription className="sr-only">{previewNotice.description}</DialogDescription>
+              <LoadErrorState title={previewNotice.title} queries={[previewNotice.query]} testId={previewNotice.testId} />
+            </DialogContent>
+          </Dialog>
+        )}
         {/* WP-216: 모바일 행 ⋮ 액션 시트 — 작업을 고르면 시트가 먼저 닫히고 기존 다이얼로그(이름 변경·이동·공유·삭제 확인)가 열린다. */}
         <MobileActionSheet
           open={rowSheet != null}

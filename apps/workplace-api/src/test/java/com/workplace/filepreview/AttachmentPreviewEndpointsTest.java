@@ -1,6 +1,7 @@
 package com.workplace.filepreview;
 
 import static com.workplace.jooq.Tables.DRIVE_FILE;
+import static com.workplace.jooq.Tables.DRIVE_FILE_REF;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.DRIVE_SPACE_MEMBER;
 import static com.workplace.jooq.Tables.FILE;
@@ -183,6 +184,58 @@ class AttachmentPreviewEndpointsTest extends ExternalClientMockedTestBase {
         owner, sid, "봐 줘", List.of(homeFile), HomeQueryOrigin.TYPED);
     expectConverting(
         "/api/v1/home/sessions/" + sid + "/attachments/" + homeFile + "/preview", owner, homeFile);
+  }
+
+  /** WP-3317: 옮긴 파일의 링크는 지금 공간 밖 사람에게 문서 미리보기도 404 다(이슈·챗·채널). */
+  @Test
+  void movedDriveLink_locked_previewNotFound() throws Exception {
+    var s = fx.setup();
+    member(s.reporterId());
+    member(s.assigneeId());
+    long outsider = s.assigneeId();
+    long df = driveFile(s.reporterId(), "잠김.docx", DOCX);
+    issueDriveLinkService.add(s.reporterId(), s.projectKey(), s.issueNumber(), df);
+    long threadId = thread(s);
+    long chatMsg = chatMessage(s.reporterId(), threadId, List.of(), List.of(df));
+    long ch = channel(s.reporterId());
+    channelService.join(outsider, ch);
+    long msg = channelMessage(s.reporterId(), ch, List.of(), List.of(df));
+    List<String> urls =
+        List.of(
+            "/api/v1/projects/"
+                + s.projectKey()
+                + "/issues/"
+                + s.issueNumber()
+                + "/drive-links/"
+                + df
+                + "/preview",
+            "/api/v1/chat/threads/"
+                + threadId
+                + "/messages/"
+                + chatMsg
+                + "/drive-links/"
+                + df
+                + "/preview",
+            "/api/v1/messaging/channels/"
+                + ch
+                + "/messages/"
+                + msg
+                + "/drive-links/"
+                + df
+                + "/preview");
+    for (String url : urls) {
+      expectConverting(url, outsider, coreFileId(df));
+    }
+
+    dsl.update(DRIVE_FILE_REF)
+        .set(DRIVE_FILE_REF.LINKED_SPACE_ID, -1L)
+        .where(DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df))
+        .execute();
+
+    for (String url : urls) {
+      http(get(url).header("Authorization", bearer(outsider))).andExpect(status().isNotFound());
+      expectConverting(url, s.reporterId(), coreFileId(df));
+    }
   }
 
   /** HWP·PPTX 도 이슈 첨부 경로에서 202 — DOCX 만이 아니라 변환 대상 표 전체가 같은 경로를 탄다. */

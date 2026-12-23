@@ -12,6 +12,8 @@ import { IssueAttachmentList } from './IssueAttachmentList'
 /** 테스트용 드라이브 링크 — ACTIVE 상태 기본값에 필요한 필드만 덮어쓴다. */
 function makeLink(driveFileId: number, name: string): DriveLink {
   return {
+    locked: false,
+    linkId: driveFileId + 500,
     driveFileId,
     fileId: driveFileId + 100,
     name,
@@ -65,7 +67,7 @@ describe('IssueAttachmentList — 드라이브 링크 제거 확인창', () => {
     expect(within(dialog).queryByText(/회의록\.docx/)).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByTestId('drive-link-remove-confirm'))
-    expect(removeMutate).toHaveBeenCalledWith(12)
+    expect(removeMutate).toHaveBeenCalledWith(expect.objectContaining({ driveFileId: 12 }))
   })
 })
 

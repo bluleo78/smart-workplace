@@ -22,6 +22,10 @@ beforeEach(() => {
 })
 
 describe('appLinkCardPath', () => {
+  it('폴더 카드는 링크의 공간을 보내지 않는다 — 옮긴 폴더도 지금 공간 기준으로 카드가 온다(WP-3317)', () => {
+    expect(appLinkCardPath({ kind: 'FOLDER', to: '/drive/spaces/47?folderId=53', spaceId: 47, folderId: 53 })).toBe('/app-links/folders/53')
+  })
+
   it('게시판 글 카드는 board-posts/{id} 로 받는다(WP-3168)', () => {
     expect(appLinkCardPath({ kind: 'BOARD_POST', to: '/board/posts/12', postId: 12 })).toBe('/app-links/board-posts/12')
   })

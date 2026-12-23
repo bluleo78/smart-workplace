@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.workplace.drive.dto.DriveLinkResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
+import com.workplace.drive.service.DriveSpaceTransfers;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.messaging.dto.CreateMessageRequest;
 import com.workplace.messaging.dto.MessageResponse;
@@ -29,6 +30,7 @@ class MessageDriveLinkTest extends IntegrationTestBase {
   @Autowired MessageService messageService;
   @Autowired ChannelRepository channelRepo;
   @Autowired ChannelService channelService;
+  @Autowired DriveSpaceTransfers transfers;
 
   @BeforeEach
   void setTenant() {
@@ -211,5 +213,77 @@ class MessageDriveLinkTest extends IntegrationTestBase {
     assertThat(fromList.driveLinks())
         .extracting(DriveLinkResponse::driveFileId)
         .containsExactly(df);
+  }
+
+  /** WP-3317: 채널 메시지의 링크도 옮긴 뒤에는 지금 공간을 볼 수 없는 사람에게 잠긴다. */
+  @Test
+  void movedFile_isLockedForChannelMemberOutsideTargetSpace() throws IOException {
+    long owner = seedUser();
+    long outsider = seedUser();
+    long ch = seedChannel(owner, "drv-moved");
+    channelService.join(outsider, ch);
+    long df = seedDriveFileOwnedBy(owner);
+    long id =
+        messageService
+            .create(owner, ch, new CreateMessageRequest("x", null, List.of(), List.of(df)))
+            .id();
+
+    moveToOwnSpace(owner, df);
+
+    DriveLinkResponse locked =
+        messageService.list(outsider, ch, null, 20).items().get(0).driveLinks().get(0);
+    assertThat(locked.locked()).isTrue();
+    assertThat(locked.name()).isNull();
+    assertThat(locked.driveFileId()).isNull();
+    assertThatThrownBy(() -> messageService.driveLinkContent(outsider, ch, id, df))
+        .isInstanceOf(DriveFileNotFoundException.class);
+    assertThatThrownBy(() -> messageService.driveLinkFileId(outsider, ch, id, df))
+        .isInstanceOf(DriveFileNotFoundException.class);
+
+    DriveLinkResponse open =
+        messageService.list(owner, ch, null, 20).items().get(0).driveLinks().get(0);
+    assertThat(open.locked()).isFalse();
+    assertThat(open.name()).isEqualTo("a.txt");
+    assertThat(messageService.driveLinkContent(owner, ch, id, df).originalName())
+        .isEqualTo("a.txt");
+  }
+
+  /** WP-3317: 방송 payload 는 받는 사람을 알 수 없어, 어긋난 링크는 작성자가 볼 수 있어도 잠긴 모양이다. */
+  @Test
+  void broadcastView_masksMismatchedLink_evenWhenAuthorCanView() {
+    long u = seedUser();
+    long ch = seedChannel(u, "drv-bc");
+    long df = seedDriveFileOwnedBy(u);
+    MessageResponse created =
+        messageService.create(u, ch, new CreateMessageRequest("x", null, List.of(), List.of(df)));
+    assertThat(messageService.broadcastView(created).driveLinks().get(0).locked()).isFalse();
+
+    dsl.update(DRIVE_FILE_REF)
+        .set(DRIVE_FILE_REF.LINKED_SPACE_ID, -1L)
+        .where(DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df))
+        .execute();
+
+    DriveLinkResponse masked = messageService.broadcastView(created).driveLinks().get(0);
+    assertThat(masked.locked()).isTrue();
+    assertThat(masked.name()).isNull();
+    assertThat(masked.spaceName()).isNull();
+  }
+
+  /** 파일을 owner 만 있는 다른 팀 공간으로 옮긴다. */
+  private void moveToOwnSpace(long owner, long driveFileId) {
+    long target =
+        dsl.insertInto(DRIVE_SPACE)
+            .set(DRIVE_SPACE.TYPE, "TEAM")
+            .set(DRIVE_SPACE.NAME, "T-" + UUID.randomUUID().toString().substring(0, 6))
+            .set(DRIVE_SPACE.OWNER_ID, owner)
+            .returning(DRIVE_SPACE.ID)
+            .fetchOne()
+            .getId();
+    dsl.insertInto(DRIVE_SPACE_MEMBER)
+        .set(DRIVE_SPACE_MEMBER.SPACE_ID, target)
+        .set(DRIVE_SPACE_MEMBER.USER_ID, owner)
+        .set(DRIVE_SPACE_MEMBER.ROLE, "OWNER")
+        .execute();
+    assertThat(transfers.moveFile(owner, driveFileId, target, null)).isPresent();
   }
 }

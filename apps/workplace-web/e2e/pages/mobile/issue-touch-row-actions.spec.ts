@@ -19,7 +19,7 @@ const BASE = `/api/v1/projects/${KEY}/issues/7`;
 
 const LINK: IssueLinkSummary = { number: 42, title: '후행 작업', status: 'TODO', type: makeTaskType(), dueDate: null };
 const DRIVE_LINK: DriveLink = {
-  driveFileId: 501, fileId: 501, name: 'spec.md', mimeType: 'text/plain', sizeBytes: 1024, hasThumbnail: false,
+  locked: false, linkId: 901, driveFileId: 501, fileId: 501, name: 'spec.md', mimeType: 'text/plain', sizeBytes: 1024, hasThumbnail: false,
   spaceId: 1, spaceName: '팀 공간', availability: 'ACTIVE', createdById: 1, createdAt: new Date().toISOString(),
 };
 

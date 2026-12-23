@@ -188,7 +188,7 @@ public class ChatMessageService {
     }
 
     // 첨부·드라이브 링크 하이드레이트 포함 응답 생성(같은 트랜잭션 내 — RLS 안전).
-    ChatMessageResponse saved = findOne(messageId);
+    ChatMessageResponse saved = findOne(messageId, callerId);
     var context = contextResolver.resolve(threadId);
     UserSummary actor = hydrator.summaryOf(callerId);
     boolean humanReply = !origin.fromReport() && UserKind.HUMAN.equals(actor.kind());
@@ -303,7 +303,7 @@ public class ChatMessageService {
     removeAttachments(messageId, removed);
     // WP-1569: 고친 질문 글의 답 선택지는 지운다(다시 뽑지 않음) — 옛 본문에서 나온 칩이 남지 않게.
     boolean optionsCleared = messageRepo.clearOptions(messageId) == 1;
-    ChatMessageResponse saved = findOne(messageId);
+    ChatMessageResponse saved = findOne(messageId, callerId);
     // SSE fan-out 용 수정 이벤트 발행 (mention 은 hydrate 후 전달).
     publisher.publishEvent(
         new ChatMessageUpdatedEvent(
@@ -405,7 +405,7 @@ public class ChatMessageService {
             : afterMine
                 ? messageRepo.findAroundOwnLast(threadId, callerId, size, resolver)
                 : messageRepo.findPage(threadId, cursor, size, resolver);
-    return messageHydrator.hydrate(page);
+    return messageHydrator.hydrate(page, callerId);
   }
 
   @Transactional
@@ -443,12 +443,12 @@ public class ChatMessageService {
   }
 
   /** 단일 메시지 조회 + 첨부·드라이브 링크 하이드레이션. RLS 트랜잭션 내에서만 호출해야 첨부가 보인다. */
-  private ChatMessageResponse findOne(long messageId) {
+  private ChatMessageResponse findOne(long messageId, long callerId) {
     ChatMessageResponse base =
         messageRepo
             .findById(messageId, userMentionHydrator::asMentionResponses)
             .orElseThrow(() -> new ChatMessageNotFoundException(messageId));
-    return messageHydrator.hydrate(base);
+    return messageHydrator.hydrate(base, callerId);
   }
 
   /**
@@ -463,7 +463,8 @@ public class ChatMessageService {
     if (!messageRepo.belongsToThread(messageId, threadId)) {
       throw new ChatMessageNotFoundException(messageId);
     }
-    return driveLinkService.getLinkContent(ChatMessageHydrator.SOURCE_TYPE, messageId, driveFileId);
+    return driveLinkService.getLinkContent(
+        callerId, ChatMessageHydrator.SOURCE_TYPE, messageId, driveFileId);
   }
 
   /** 메시지에 링크된 드라이브 파일의 core file id(WP-1262 보안 점검) — {@link #driveLinkContent} 와 같은 읽기 가드·소속 확인. */
@@ -474,7 +475,7 @@ public class ChatMessageService {
       throw new ChatMessageNotFoundException(messageId);
     }
     return driveLinkService.resolveLinkFileId(
-        ChatMessageHydrator.SOURCE_TYPE, messageId, driveFileId);
+        callerId, ChatMessageHydrator.SOURCE_TYPE, messageId, driveFileId);
   }
 
   private long threadIdOf(long messageId) {
@@ -539,7 +540,9 @@ public class ChatMessageService {
         body,
         mentions,
         saved.attachments(),
-        saved.driveLinks(),
+        // 방송은 받는 사람이 여럿이라 옮겨진 링크를 잠근 모양으로 싣는다(WP-3317).
+        driveLinkService.maskForBroadcast(
+            ChatMessageHydrator.SOURCE_TYPE, saved.id(), saved.driveLinks()),
         saved.question(),
         origin,
         Instant.now(),

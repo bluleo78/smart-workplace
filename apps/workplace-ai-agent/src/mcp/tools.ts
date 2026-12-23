@@ -30,6 +30,7 @@ import {
   resolveRange,
   showAsSchema,
   toCreateProjectBody,
+  stripMessageUserIds,
   toolAnnotations,
   withPages,
   type McpTool,
@@ -681,8 +682,9 @@ export function buildTools(
         async handler(args) {
           const { threadId } = getChatThreadInput.parse(args);
           assertBoundThread(threadId);
-          // authorId(숫자 사용자 ID)는 내보내지 않는다(#833, WP-353) — "이미 답했나" 검사(run-chat-agent)는 client.getChatMessages 를 직접 읽어 이 출력과 무관하다.
-          return JSON.stringify((await client.getChatMessages(agentId, threadId, 50)).map(({ authorId: _authorId, ...m }) => m));
+          // 숫자 사용자 ID 는 내보내지 않고(#833, WP-353) 잠긴 드라이브 링크(WP-3317)는 {locked, name} 만 남긴다 — 공유 규칙.
+          // "이미 답했나" 검사(run-chat-agent)는 client.getChatMessages 를 직접 읽어 이 출력과 무관하다.
+          return JSON.stringify((await client.getChatMessages(agentId, threadId, 50)).map((m) => stripMessageUserIds({ ...m })));
         },
       },
       {

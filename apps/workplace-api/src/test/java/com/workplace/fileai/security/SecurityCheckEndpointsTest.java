@@ -2,6 +2,7 @@ package com.workplace.fileai.security;
 
 import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.DRIVE_FILE;
+import static com.workplace.jooq.Tables.DRIVE_FILE_REF;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.DRIVE_SPACE_MEMBER;
 import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -295,6 +297,102 @@ class SecurityCheckEndpointsTest extends ExternalClientMockedTestBase {
     http(post(url).header("Authorization", bearer(s.reporterId())))
         .andExpect(status().isNotFound());
     assertThat(dsl.fetchCount(FILE_SECURITY_CHECK)).isZero();
+  }
+
+  /**
+   * WP-3317: 옮긴 파일의 링크를 지금 공간 밖 사람이 열면 이슈·챗·채널 모두 내려받기·보안 점검(GET·POST)이 없는 링크와 같은 404 이고, 목록에는 파일을
+   * 알 수 있는 키가 없다.
+   */
+  @Test
+  void movedDriveLink_locked_contentAndCheckNotFound() throws Exception {
+    var s = fx.setup();
+    member(s.reporterId());
+    member(s.assigneeId());
+    long outsider = s.assigneeId();
+    long df = driveFile(s.reporterId(), "page.html", "text/html");
+    issueDriveLinkService.add(s.reporterId(), s.projectKey(), s.issueNumber(), df);
+    String issueLinks =
+        "/api/v1/projects/" + s.projectKey() + "/issues/" + s.issueNumber() + "/drive-links";
+    long threadId =
+        chatThreadService.getOrCreate(s.reporterId(), s.projectKey(), s.issueNumber()).threadId();
+    long chatMsg =
+        chatMessageService
+            .create(
+                s.reporterId(), threadId, new CreateChatMessageRequest("", List.of(), List.of(df)))
+            .id();
+    long ch = channel(s.reporterId());
+    channelService.join(outsider, ch);
+    long msg =
+        messageService
+            .create(s.reporterId(), ch, new CreateMessageRequest("x", null, List.of(), List.of(df)))
+            .id();
+    List<String> bases =
+        List.of(
+            issueLinks + "/" + df,
+            "/api/v1/chat/threads/" + threadId + "/messages/" + chatMsg + "/drive-links/" + df,
+            "/api/v1/messaging/channels/" + ch + "/messages/" + msg + "/drive-links/" + df);
+    for (String base : bases) {
+      assertThat(statusOf(get(base + "/content"), outsider)).isEqualTo(200);
+      assertThat(statusOf(get(base + "/security-check"), outsider)).isEqualTo(200);
+    }
+
+    dsl.update(DRIVE_FILE_REF)
+        .set(DRIVE_FILE_REF.LINKED_SPACE_ID, -1L)
+        .where(DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df))
+        .execute();
+
+    for (String base : bases) {
+      assertThat(statusOf(get(base + "/content"), outsider)).isEqualTo(404);
+      assertThat(statusOf(get(base + "/security-check"), outsider)).isEqualTo(404);
+      assertThat(statusOf(post(base + "/security-check"), outsider)).isEqualTo(404);
+      // 지금 공간의 멤버는 그대로 연다.
+      assertThat(statusOf(get(base + "/content"), s.reporterId())).isEqualTo(200);
+    }
+    http(get(issueLinks).header("Authorization", bearer(outsider)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].locked").value(true))
+        .andExpect(jsonPath("$[0].linkId").isNumber())
+        .andExpect(jsonPath("$[0].createdById").value(s.reporterId()))
+        .andExpect(jsonPath("$[0].driveFileId").doesNotExist())
+        .andExpect(jsonPath("$[0].fileId").doesNotExist())
+        .andExpect(jsonPath("$[0].name").doesNotExist())
+        .andExpect(jsonPath("$[0].mimeType").doesNotExist())
+        .andExpect(jsonPath("$[0].sizeBytes").doesNotExist())
+        .andExpect(jsonPath("$[0].hasThumbnail").doesNotExist())
+        .andExpect(jsonPath("$[0].spaceId").doesNotExist())
+        .andExpect(jsonPath("$[0].spaceName").doesNotExist())
+        .andExpect(jsonPath("$[0].availability").doesNotExist());
+
+    // 잠긴 링크의 404 는 연결이 없는 것과 상태·코드·메시지가 같다.
+    String lockedBody = errorOf(get(issueLinks + "/" + df + "/content"), outsider);
+    dsl.deleteFrom(DRIVE_FILE_REF).where(DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df)).execute();
+    assertThat(errorOf(get(issueLinks + "/" + df + "/content"), outsider)).isEqualTo(lockedBody);
+
+    // by-link 삭제는 204 — 없는 linkId 도 멱등.
+    issueDriveLinkService.add(s.reporterId(), s.projectKey(), s.issueNumber(), df);
+    long linkId =
+        dsl.select(DRIVE_FILE_REF.ID)
+            .from(DRIVE_FILE_REF)
+            .where(DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df))
+            .fetchOne(DRIVE_FILE_REF.ID);
+    for (int i = 0; i < 2; i++) {
+      http(delete(issueLinks + "/by-link/" + linkId)
+              .header("Authorization", bearer(s.reporterId())))
+          .andExpect(status().isNoContent());
+    }
+    assertThat(dsl.fetchExists(DRIVE_FILE_REF, DRIVE_FILE_REF.DRIVE_FILE_ID.eq(df))).isFalse();
+  }
+
+  /** 오류 응답에서 상태·코드·메시지만 뽑는다(시각 제외). */
+  private String errorOf(
+      org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder req, long uid)
+      throws Exception {
+    var response = http(req.header("Authorization", bearer(uid))).andReturn().getResponse();
+    return response.getStatus()
+        + " "
+        + response
+            .getContentAsString(StandardCharsets.UTF_8)
+            .replaceAll("\"timestamp\":[^,}]+", "");
   }
 
   // ── 홈 ───────────────────────────────────────────────

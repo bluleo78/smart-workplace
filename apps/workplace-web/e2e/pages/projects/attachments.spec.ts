@@ -250,6 +250,8 @@ test.describe('이슈 첨부 뷰어 묶음 (WP-277)', () => {
   );
 
   const driveLink = (driveFileId: number, over: Record<string, unknown> = {}) => ({
+    locked: false,
+    linkId: driveFileId + 500,
     driveFileId,
     fileId: driveFileId + 1000,
     name: `linked-${driveFileId}.txt`,

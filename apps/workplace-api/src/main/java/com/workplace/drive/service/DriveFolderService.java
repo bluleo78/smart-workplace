@@ -8,7 +8,9 @@ import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderPathSegment;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveItemListResponse;
+import com.workplace.drive.dto.DriveLocationResponse;
 import com.workplace.drive.exception.DriveDuplicateNameException;
+import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
@@ -238,15 +240,42 @@ public class DriveFolderService {
   }
 
   /**
-   * 채팅 앱 링크 카드용 폴더 이름·공간 이름(WP-1536) — 링크(/drive/spaces/{spaceId}?folderId={id})의 공간을 그대로 받아 판정한다.
+   * 파일·폴더의 지금 위치(WP-3317) — 둘 다 주면 파일 기준이다(파일만 옮기면 옛 주소의 folderId 는 낡는다). 지금 공간의 VIEWER 로 판정하고, 없는
+   * 대상·휴지통·비구성원은 같은 「없음」 404 라 id 를 넣어 보는 것만으로 있는지 알 수 없다.
+   *
+   * @throws IllegalArgumentException 둘 다 없음(400)
+   */
+  @Transactional(readOnly = true)
+  public DriveLocationResponse location(long callerId, Long fileId, Long folderId) {
+    if (fileId != null) {
+      DriveFileRepository.DriveFileRow row =
+          files.findRow(fileId).orElseThrow(() -> new DriveFileNotFoundException(fileId));
+      perms.requireFileViewer(row.spaceId(), callerId, fileId);
+      return new DriveLocationResponse(row.spaceId(), row.folderId());
+    }
+    if (folderId == null) {
+      throw new IllegalArgumentException("fileId 또는 folderId 가 필요합니다");
+    }
+    long spaceId =
+        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    perms.hidingNonMember(
+        () -> perms.requireRole(spaceId, callerId, "VIEWER"),
+        () -> new DriveFolderNotFoundException(folderId));
+    return new DriveLocationResponse(spaceId, folderId);
+  }
+
+  /**
+   * 채팅 앱 링크 카드용 폴더 이름·공간(WP-1536). 링크에 적힌 공간이 아니라 폴더가 지금 있는 공간으로 판정한다 — 폴더를 다른 공간으로 옮겨도 옛 링크의 카드가
+   * 나온다(WP-3317).
    *
    * <p>공간 판정·이름은 공간을 열 때와 같은 {@link DriveSpaceService#getSpace}(VIEWER — 폴더 목록 {@link #listItems} 와
    * 같은 역할)를 쓴다. 비멤버의 「공간 없음」은 「폴더 없음」으로 바꾸고({@link DrivePermissions#hidingNonMember}), 없는 폴더·휴지통
-   * 폴더·그 공간에 없는 폴더도 같은 「폴더 없음」 404 다 — 폴더 id 를 넣어 보는 것만으로 있는지 알 수 없고, 링크를 눌러도 열리지 않는 폴더를 카드로 보이지
-   * 않는다.
+   * 폴더도 같은 「폴더 없음」 404 다 — 폴더 id 를 넣어 보는 것만으로 있는지 알 수 없다.
    */
   @Transactional(readOnly = true)
-  public DriveFolderLinkCard linkCard(long callerId, long spaceId, long folderId) {
+  public DriveFolderLinkCard linkCard(long callerId, long folderId) {
+    long spaceId =
+        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     String spaceName =
         perms.hidingNonMember(
             () -> spaceService.getSpace(callerId, spaceId).name(),
@@ -255,7 +284,7 @@ public class DriveFolderService {
         folders
             .findNameInSpace(spaceId, folderId)
             .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    return new DriveFolderLinkCard(name, spaceName);
+    return new DriveFolderLinkCard(name, spaceName, spaceId);
   }
 
   /**

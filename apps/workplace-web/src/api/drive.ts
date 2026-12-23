@@ -11,6 +11,7 @@ import type {
   DriveFolder,
   DriveFolderPathSegment,
   DriveItemList,
+  DriveLocation,
   DriveMember,
   DriveMemberGroup,
   DrivePlaybackUrl,
@@ -185,6 +186,10 @@ export const driveApi = {
   // 폴더 조상 경로(루트→대상) — breadcrumb.
   getFolderPath: (folderId: number) =>
     client.get<DriveFolderPathSegment[]>(`/drive/folders/${folderId}/path`),
+
+  // 지금 위치(WP-3317) — 옛 주소를 새 위치로 바꿀 때만 쓴다. 없음·휴지통·비구성원은 같은 404.
+  locateFile: (fileId: number) => client.get<DriveLocation>('/drive/locations', { params: { fileId } }),
+  locateFolder: (folderId: number) => client.get<DriveLocation>('/drive/locations', { params: { folderId } }),
 
   deleteFolder: (folderId: number) => client.delete<void>(`/drive/folders/${folderId}`),
 

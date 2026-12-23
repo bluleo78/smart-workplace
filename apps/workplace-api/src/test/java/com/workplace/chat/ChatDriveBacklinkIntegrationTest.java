@@ -1,6 +1,7 @@
 package com.workplace.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.workplace.chat.dto.CreateChatMessageRequest;
@@ -12,6 +13,7 @@ import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveLinkService;
 import com.workplace.drive.service.DriveSpaceService;
+import com.workplace.drive.service.DriveSpaceTransfers;
 import com.workplace.global.outbound.AiAgentEventClient;
 import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.tenant.TenantContext;
@@ -37,6 +39,7 @@ class ChatDriveBacklinkIntegrationTest extends ExternalClientMockedTestBase {
   @Autowired DriveSpaceService spaceService;
   @Autowired DriveFileService driveFileService;
   @Autowired DriveLinkService driveLinkService;
+  @Autowired DriveSpaceTransfers transfers;
   @Autowired DSLContext dsl;
 
   // SSE / ai-agent 외부 호출 차단
@@ -189,5 +192,51 @@ class ChatDriveBacklinkIntegrationTest extends ExternalClientMockedTestBase {
             .orElseThrow();
     assertThat(recent.driveLinks()).hasSize(1);
     assertThat(recent.driveLinks().get(0).driveFileId()).isEqualTo(driveFileId);
+  }
+
+  /** WP-3317: 이슈 챗의 링크도 옮긴 뒤 지금 공간을 볼 수 없는 사람에게 잠긴다(목록·스레드 최근 메시지·방송). */
+  @Test
+  void 옮긴_파일의_챗_링크는_대상_공간_밖_사람에게_잠긴다() throws Exception {
+    ChatFixtures.Setup s = fx.setup();
+    long owner = s.reporterId();
+    long outsider = s.assigneeId();
+    var source = spaceService.createTeamSpace(owner, "test-backlink-" + s.projectKey());
+    var target = spaceService.createTeamSpace(owner, "test-backlink-t-" + s.projectKey());
+    MockMultipartFile mf =
+        new MockMultipartFile("file", "doc.txt", "text/plain", "hello".getBytes());
+    long df = driveFileService.upload(owner, source.id(), null, mf).id();
+    long threadId = threadService.getOrCreate(owner, s.projectKey(), s.issueNumber()).threadId();
+    var sent =
+        chatMessageService.create(
+            owner, threadId, new CreateChatMessageRequest("공유", List.of(), List.of(df)));
+
+    assertThat(transfers.moveFile(owner, df, target.id(), null)).isPresent();
+
+    var recent =
+        threadService.getOrCreate(outsider, s.projectKey(), s.issueNumber()).recentMessages();
+    var listed = chatMessageService.list(outsider, threadId, null, null, false, null).items();
+    for (var messages : List.of(recent, listed)) {
+      var link =
+          messages.stream()
+              .filter(m -> sent.id().equals(m.id()))
+              .findFirst()
+              .orElseThrow()
+              .driveLinks()
+              .get(0);
+      assertThat(link.locked()).isTrue();
+      assertThat(link.name()).isNull();
+      assertThat(link.driveFileId()).isNull();
+    }
+    assertThatThrownBy(() -> chatMessageService.driveLinkContent(outsider, threadId, sent.id(), df))
+        .isInstanceOf(DriveFileNotFoundException.class);
+    assertThatThrownBy(() -> chatMessageService.driveLinkFileId(outsider, threadId, sent.id(), df))
+        .isInstanceOf(DriveFileNotFoundException.class);
+    var open = chatMessageService.list(owner, threadId, null, null, false, null).items();
+    assertThat(open.get(open.size() - 1).driveLinks().get(0).name()).isEqualTo("doc.txt");
+    // 방송 payload 는 작성자가 볼 수 있어도 어긋난 링크를 잠근다.
+    TenantContext.set(1L);
+    var broadcast =
+        callInTenant(1L, () -> driveLinkService.listLinksForBroadcast("CHAT_MESSAGE", sent.id()));
+    assertThat(broadcast).singleElement().satisfies(l -> assertThat(l.locked()).isTrue());
   }
 }

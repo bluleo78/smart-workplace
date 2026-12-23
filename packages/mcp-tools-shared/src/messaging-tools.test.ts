@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildMessagingTools, linkMentions, resolveMentionTokens, toChannelView, toMessageView, toThreadReplyView, type MessagingToolOptions } from './messaging-tools.js';
+import { buildMessagingTools, linkMentions, resolveMentionTokens, toChannelView, toMessageView, stripMessageUserIds, toThreadReplyView, type MessagingToolOptions } from './messaging-tools.js';
 import type { MemberRow, MemberSearchParams, MemberToolClient, MessagingToolClient } from './tool-client.js';
 import { resultText } from './mcp-content.js';
 
@@ -695,9 +695,16 @@ describe('메시지·채널 정리 뷰 (WP-353)', () => {
     id: 40, channelId: 5, authorId: 9, authorName: '앨리스', authorKind: 'HUMAN', body: '안녕', mentions: [], parentMessageId: null, replyCount: 0,
     reactions: [{ emoji: '👍', count: 2, reacted: true }, { emoji: '🎉', count: 1, reacted: false }],
     attachments: [{ fileId: 70, messageId: 40, originalName: 'a.png', mimeType: 'image/png', sizeBytes: 3, attachedById: 9, attachedByName: '앨리스', attachedAt: 't' }],
-    driveLinks: [{ driveFileId: 8, fileId: 801, name: 'd.pdf', mimeType: 'application/pdf', sizeBytes: 5, hasThumbnail: false, spaceId: 2, spaceName: '팀', availability: 'OK', createdById: 9, createdAt: 't' }],
+    driveLinks: [{ locked: false, linkId: 1, driveFileId: 8, fileId: 801, name: 'd.pdf', mimeType: 'application/pdf', sizeBytes: 5, hasThumbnail: false, spaceId: 2, spaceName: '팀', availability: 'OK', createdById: 9, createdAt: 't' }],
     createdAt: '2026-10-01T00:00:00Z', editedAt: null, deleted: false, unreadReplyCount: 0, followed: false, proposal: null,
   };
+
+  it('WP-3317: 잠긴 드라이브 링크는 {locked, name} 뿐이다', () => {
+    const v = toMessageView({ ...full, driveLinks: [{ locked: true, linkId: 3, createdById: 9, createdAt: 't' }] });
+    expect(v.driveLinks).toEqual([{ locked: true, name: '볼 권한이 없는 파일' }]);
+    // 저장 응답 등 stripMessageUserIds 만 거치는 경로도 같은 모양이다.
+    expect(stripMessageUserIds({ driveLinks: [{ locked: true, linkId: 3, createdById: 9 }] }).driveLinks).toEqual([{ locked: true, name: '볼 권한이 없는 파일' }]);
+  });
 
   it('최상위 행: 리액션은 { 이모지: 개수 }, 첨부·드라이브 링크는 핵심만, 반복·기본값 키는 뺀다', () => {
     const v = toMessageView(full);

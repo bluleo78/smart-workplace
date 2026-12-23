@@ -8,7 +8,7 @@ import {
   XLSX_MIME as XLSX,
 } from '../../lib/previewKind'
 import type { IssueAttachment } from '../../types/attachment'
-import type { DriveFile, DriveLink, VirtualAttachment } from '../../types/drive'
+import type { DriveFile, DriveLink, OpenDriveLink, VirtualAttachment } from '../../types/drive'
 import type { HomeUploadedFile } from '../../types/home'
 import type { EmailAttachmentMeta } from '../../types/mailMessage'
 import type { MessageAttachment } from '../../types/messaging'
@@ -59,7 +59,7 @@ describe('driveFileItem', () => {
   // WP-1532: 드라이브 화면의 파일만 서명 재생 주소로 바로 재생한다 — 드라이브 링크(이슈·채팅 권한으로 받음)·첨부는 blob 경로 그대로.
   it('드라이브 파일만 재생 주소 대상(playback — 파일 id·현재 버전)이 있다', () => {
     expect(driveFileItem(file).playback).toEqual({ driveFileId: 70, versionFileId: 200 })
-    const link = { driveFileId: 5, spaceId: 1, name: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 9, availability: 'ACTIVE' } as DriveLink
+    const link = { driveFileId: 5, spaceId: 1, name: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 9, availability: 'ACTIVE' } as OpenDriveLink
     expect(issueDriveLinkItem('WP', 12, link).playback).toBeUndefined()
   })
 })
@@ -141,7 +141,7 @@ describe('issueAttachmentItem / issueDriveLinkItem', () => {
     expect(issueAttachmentItem('WP', 12, a).summaryDriveFileId).toBeUndefined()
   })
   it('이슈 드라이브 링크가 휴지통·삭제면 unavailable 이고 요약·드라이브에서 열기가 없다', () => {
-    const l = { driveFileId: 70, fileId: 200, name: '기획안.pdf', mimeType: 'application/pdf', sizeBytes: 300, spaceId: 1, availability: 'TRASHED' } as DriveLink
+    const l = { driveFileId: 70, fileId: 200, name: '기획안.pdf', mimeType: 'application/pdf', sizeBytes: 300, spaceId: 1, availability: 'TRASHED' } as OpenDriveLink
     const it = issueDriveLinkItem('WP', 12, l)
     expect(it).toMatchObject({
       key: 'drive:70', contentPath: '/projects/WP/issues/12/drive-links/70/content', unavailable: true,
@@ -151,7 +151,7 @@ describe('issueAttachmentItem / issueDriveLinkItem', () => {
     expect(it.driveOpen).toBeUndefined()
   })
   it('활성 드라이브 링크는 요약·드라이브에서 열기를 쓴다', () => {
-    const l = { driveFileId: 71, fileId: 201, name: 'b.pdf', mimeType: 'application/pdf', sizeBytes: 3, spaceId: 2, availability: 'ACTIVE' } as DriveLink
+    const l = { driveFileId: 71, fileId: 201, name: 'b.pdf', mimeType: 'application/pdf', sizeBytes: 3, spaceId: 2, availability: 'ACTIVE' } as OpenDriveLink
     expect(issueDriveLinkItem('WP', 12, l)).toMatchObject({
       key: 'drive:71', summaryDriveFileId: 71, driveOpen: { spaceId: 2, driveFileId: 71, name: 'b.pdf' }, unavailable: false,
     })
@@ -300,8 +300,8 @@ const issueChatDriveLinkItem = (threadId: number, messageId: number, l: DriveLin
 
 const msgAtt = (o: Partial<MessageAttachment> = {}): MessageAttachment =>
   ({ fileId: 5, messageId: 42, originalName: '사진.png', mimeType: 'image/png', sizeBytes: 10, ...o }) as MessageAttachment
-const link = (o: Partial<DriveLink> = {}): DriveLink =>
-  ({ driveFileId: 70, fileId: 200, name: '기획안.pdf', mimeType: 'application/pdf', sizeBytes: 300, spaceId: 1, availability: 'ACTIVE', ...o }) as DriveLink
+const link = (o: Partial<OpenDriveLink> = {}): OpenDriveLink =>
+  ({ driveFileId: 70, fileId: 200, name: '기획안.pdf', mimeType: 'application/pdf', sizeBytes: 300, spaceId: 1, availability: 'ACTIVE', ...o }) as OpenDriveLink
 
 describe('attachmentMime', () => {
   it('구체적인 형식은 정규화만, 범용·빈 형식이면 파일명으로 추론한다(SVG 는 추론하지 않음)', () => {
@@ -465,7 +465,7 @@ describe('itemPreviewKind — 변환 미리보기 판정(WP-431)', () => {
     const issue = issueAttachmentItem('WP', 12, a)
     expect(issue.previewPath).toBe('/projects/WP/issues/12/attachments/6/preview')
     expect(itemPreviewKind(issue)).toBe('CONVERTED_PDF')
-    const l = { driveFileId: 81, fileId: 301, name: '보고서.hwp', mimeType: 'application/x-hwp', sizeBytes: 3, spaceId: 1, availability: 'ACTIVE' } as DriveLink
+    const l = { driveFileId: 81, fileId: 301, name: '보고서.hwp', mimeType: 'application/x-hwp', sizeBytes: 3, spaceId: 1, availability: 'ACTIVE' } as OpenDriveLink
     const link = issueDriveLinkItem('WP', 12, l)
     expect(link.previewPath).toBe('/projects/WP/issues/12/drive-links/81/preview')
     expect(itemPreviewKind(link)).toBe('CONVERTED_PDF')
@@ -484,8 +484,8 @@ describe('itemPreviewKind — 변환 미리보기 판정(WP-431)', () => {
 describe('securityCheckPath', () => {
   const htmlFile = { ...file, id: 71, mimeType: 'text/html; charset=utf-8', name: 'a.html' } as DriveFile
   const attachment = (mimeType: string) => ({ fileId: 5, originalName: 'a.html', mimeType, sizeBytes: 1 }) as IssueAttachment
-  const link = (over: Partial<DriveLink> = {}) =>
-    ({ driveFileId: 8, name: 'l.html', mimeType: 'text/html', sizeBytes: 1, availability: 'ACTIVE', spaceId: 1, ...over }) as DriveLink
+  const link = (over: Partial<OpenDriveLink> = {}) =>
+    ({ driveFileId: 8, name: 'l.html', mimeType: 'text/html', sizeBytes: 1, availability: 'ACTIVE', spaceId: 1, ...over }) as OpenDriveLink
   const upload = (over: Partial<HomeUploadedFile> = {}) =>
     ({ fileId: 6, originalName: 'h.html', mimeType: 'text/html', sizeBytes: 1, ...over }) as HomeUploadedFile
 
@@ -619,5 +619,19 @@ describe('previewPath — 출처별 변환 경로(WP-1457)', () => {
       expect(it.mimeType).toBe(DOCX)
       expect(itemPreviewKind(it)).toBe('CONVERTED_PDF')
     }
+  })
+})
+
+// WP-3317: 잠긴 링크는 열 수 없어 뷰어 묶음에서 뺀다.
+describe('chatBundle — 잠긴 드라이브 링크', () => {
+  const locked: DriveLink = { locked: true, linkId: 70, createdById: 1, createdAt: '2026-01-01T00:00:00Z' }
+  const open = {
+    locked: false, linkId: 2, driveFileId: 70, fileId: 200, name: '열린.txt', mimeType: 'text/plain', sizeBytes: 1,
+    hasThumbnail: false, spaceId: 1, spaceName: '팀', availability: 'ACTIVE', createdById: 1, createdAt: '2026-01-01T00:00:00Z',
+  } satisfies DriveLink
+
+  it('팀·이슈 채팅 묶음 모두 열 수 있는 링크만 담는다', () => {
+    expect(teamChatBundle(3, { id: 9, driveLinks: [locked, open] }).map((i) => i.key)).toEqual(['msg:9:drive:70'])
+    expect(issueChatBundle(4, { id: 9, driveLinks: [locked, open] }).map((i) => i.key)).toEqual(['cmsg:9:drive:70'])
   })
 })

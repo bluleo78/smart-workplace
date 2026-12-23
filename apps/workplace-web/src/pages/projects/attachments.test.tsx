@@ -37,7 +37,7 @@ const detail = (attachmentCount: number) =>
 const fileInput = () => screen.getByTestId('attachment-dropzone').querySelector<HTMLInputElement>('input[type=file]')!
 
 const driveLink = (driveFileId: number, over: Record<string, unknown> = {}) => ({
-  driveFileId, fileId: driveFileId + 1000, name: `linked-${driveFileId}.txt`, mimeType: 'text/plain', sizeBytes: 4, hasThumbnail: false,
+  locked: false, linkId: driveFileId + 500, driveFileId, fileId: driveFileId + 1000, name: `linked-${driveFileId}.txt`, mimeType: 'text/plain', sizeBytes: 4, hasThumbnail: false,
   spaceId: 1, spaceName: '팀 공간', availability: 'ACTIVE', createdById: 1, createdAt: '2026-01-01T00:00:00Z', ...over,
 })
 
@@ -262,6 +262,40 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     expect(await screen.findByRole('button', { name: 'alive.txt 다운로드' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'deleted.txt 미리보기' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'deleted.txt 다운로드' })).not.toBeInTheDocument()
+  })
+
+  // WP-3317: 잠긴 링크는 이름 없는 행 — 열기가 없고 뷰어 묶음에서 빠지며, 제거는 linkId 경로(by-link)로 한다.
+  test('잠긴 드라이브 링크는 뷰어 묶음에서 빠지고, × → 확인창 → DELETE by-link/{linkId} 로 지운다', async () => {
+    // linkId 를 열린 링크의 driveFileId 와 같게 둔다 — 두 행의 testid 가 겹치지 않아야 한다.
+    let links: unknown[] = [{ locked: true, linkId: 610, createdById: 1, createdAt: '2026-01-01T00:00:00Z' }, driveLink(610), driveLink(611)]
+    const requests = recordRequests()
+    const { user } = await openIssueDetail({
+      detail: detail(0),
+      driveLinks: () => links,
+      handlers: [
+        ...linkHandlers(611),
+        http.delete(`${BASE}/drive-links/by-link/:linkId`, () => {
+          links = links.slice(1)
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    const row = await screen.findByTestId('issue-drive-link-locked-610')
+    expect(row).toHaveTextContent('볼 권한이 없는 파일')
+    await user.click(screen.getByRole('button', { name: 'linked-611.txt 미리보기' }))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('LINKED-BODY'))
+    expect(screen.getByTestId('preview-meta')).toHaveTextContent('2 / 2')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument())
+
+    await user.click(within(row).getByRole('button', { name: '볼 권한이 없는 파일 드라이브 링크 제거' }))
+    const dialog = await screen.findByTestId('drive-link-remove-dialog')
+    expect(dialog).toHaveTextContent('「볼 권한이 없는 파일」')
+    expect(dialog).not.toHaveTextContent(/undefined|linked-/)
+    await user.click(within(dialog).getByTestId('drive-link-remove-confirm'))
+    expect(await screen.findByText('링크를 제거했습니다')).toBeInTheDocument()
+    expect(requests.count('DELETE', `${BASE}/drive-links/by-link/610`)).toBe(1)
+    await waitFor(() => expect(screen.queryByTestId('issue-drive-link-locked-610')).not.toBeInTheDocument())
   })
 
   test('이슈 드라이브 링크의 요약이 403 이면 ✨(AI 요약) 버튼이 없다', async () => {
