@@ -6,7 +6,7 @@ import { AppLinkAnchor } from '@/components/links/AppLinkAnchor'
 import { createAppLinkChipGate } from '@/components/links/appLinkChipCap'
 import { LINK_CLASS, TextLink } from '@/components/links/TextLink'
 import { useAppHostsWhen } from '@/hooks/queries/useAppLinks'
-import { isBareLink } from '@/lib/bareLink'
+import { isBareLink, splitAppLinks } from '@/lib/bareLink'
 import { CHAT_LINK_RULES, type LinkRules, splitLinks } from '@/lib/textLinks'
 
 /**
@@ -27,8 +27,8 @@ export function LinkedText({
   /** 주소 그대로인 앱 링크를 제목 칩으로 보인다(WP-3174). 카드 조회가 필요해 켠 곳에서만 동작한다. */
   appLinkChips?: boolean
 }) {
-  const segments = useMemo(() => splitLinks(text, rules), [text, rules])
   const appHosts = useAppHostsWhen(appLinkChips)
+  const segments = useMemo(() => (appHosts ? splitAppLinks(text, rules, appHosts) : splitLinks(text, rules)), [text, rules, appHosts])
   // 칩으로 보일 조각 번호 — 주소 그대로인 앱 링크를 문서 순서로 상한까지.
   const chipIndexes = useMemo(() => {
     const out = new Set<number>()

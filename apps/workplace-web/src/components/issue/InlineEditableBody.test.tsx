@@ -2,7 +2,7 @@
 // 편집 중 권한이 없어졌을 때(disabled) 편집칸의 비활성 모양, 바깥 모달이 막은 Esc 가 업로드 중엔 편집을 닫지 않는 것,
 // 입력칸 접근성 상태(5만 자 초과·비활성), 업로드 중 초안 자동 저장, \r\n 원문 저장.
 // 저장·취소·초안·업로드 흐름 자체는 이슈 상세 페이지 테스트(issueDetailEdit·issueBodyImages)가 본다.
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -659,6 +659,39 @@ describe('InlineEditableBody 앱 링크 칩', () => {
     expect(await screen.findByTestId('app-link-chip')).toHaveAttribute('href', expect.stringMatching(/issues\/1\/?$/))
     const rest = body.slice(body.indexOf(URL_TEXT) + URL_TEXT.length).replace(/^\//, '')
     expect(screen.getByTestId('markdown-content')).toHaveTextContent(rest)
+  })
+
+  it.each([
+    ['물음표 뒤 말', URL_TEXT, '?확인해주세요'],
+    ['조각 뒤 괄호', `${URL_TEXT}#회의`, '(확인필요)'],
+    ['경로 뒤 낫표', URL_TEXT, '「WP-12」'],
+    ['전각 괄호', URL_TEXT, '（OK）'],
+    ['대문자 스킴의 조사', URL_TEXT.replace('http', 'Http'), '에서'],
+  ])('%s 은 글자로 남고 칩이 된다', async (_name, url, rest) => {
+    mockCard()
+    renderBody({ body: `${url}${rest}` })
+    expect(await screen.findByTestId('app-link-chip')).toBeVisible()
+    expect(screen.getByTestId('markdown-content')).toHaveTextContent(rest)
+  })
+
+  it('한글 값 뒤에 붙인 둘째 앱 주소도 따로 칩이 된다', async () => {
+    mockCard()
+    renderBody({ body: `${URL_TEXT}?q=메모,${URL_TEXT}` })
+    await waitFor(() => expect(screen.getAllByTestId('app-link-chip')).toHaveLength(2))
+  })
+
+  it.each(['https://한글도메인.kr', 'https://ko.wikipedia.org/wiki/한국'])('앱 링크 뒤에 붙은 바깥 주소 %s 는 자르지 않는다', async (other) => {
+    mockCard()
+    renderBody({ body: `${URL_TEXT}에서${other}` })
+    await screen.findByTestId('app-link-chip')
+    expect(screen.getByRole('link', { name: other })).toHaveAttribute('href', other)
+  })
+
+  it('바깥 주소 뒤에 이어 붙인 앱 주소도 칩이 된다', async () => {
+    mockCard()
+    renderBody({ body: `${URL_TEXT}와https://example.org/a와${URL_TEXT}` })
+    await waitFor(() => expect(screen.getAllByTestId('app-link-chip')).toHaveLength(2))
+    expect(screen.getByRole('link', { name: /example\.org/ })).not.toHaveAttribute('href', expect.stringContaining('projects'))
   })
 
   it('글자를 따로 붙인 링크는 그 글자 그대로다', () => {
