@@ -10,8 +10,8 @@ import { type RowLinkMenuAnchor, rowLinkMenuAnchorFromContextMenu } from '@/comp
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { formatReceivedAt } from '@/lib/mailListTime'
 import { type MailMoveActions, toggleReadLabel } from '@/lib/mailMoveActions'
-import { isNeedsReply } from '@/lib/mailNeedsReply'
 import { mailRowActionLabel, mailRowContext } from '@/lib/mailRowActionLabel'
+import { hasMailRowBadges, mailRowBadges } from '@/lib/mailRowBadges'
 import { mailViewHref } from '@/lib/mailView'
 import { SELECTED_BG_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -21,6 +21,7 @@ import { MailMoveMenu } from '../../components/mail/MailMoveMenu'
 import { MailRowContextMenu, type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
 import type { EmailMessageSummary, MailCategory } from '../../types/mailMessage'
 import { ROW_HOVER_ACTIONS_INBOX_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
+import { mailRowPositionAttrs } from './mailRowPosition'
 
 /**
  * WP-962 목록 행 hover 작업(데스크톱) — 보관 · 옮기기(메뉴) · 삭제(휴지통 보기는 되살리기만, WP-1681). 읽음 전환 버튼 왼쪽에 둔다. 평소에는 폭 0 으로 접어 자리를
@@ -186,6 +187,12 @@ export type MessageRowProps = {
    * 묶음 행은 ConversationRow 가 대표 행과 펼친 묶음을 한 항목으로 감싸므로 대표 행은 false 로 두어 항목이 중첩되지 않게 한다.
    */
   listItem?: boolean
+  /** WP-3280 창 렌더링이 켜졌을 때의 목록 안 순서(0부터). setSize 와 함께 올 때만 항목에 data-index·aria-posinset·aria-setsize 를 단다. */
+  position?: number
+  /** WP-3280 목록 전체 행 수 — 그리지 않은 행이 있어도 보조 기술에 전체를 알린다. */
+  setSize?: number
+  /** WP-3280 우클릭 메뉴 여닫힘 — 메뉴는 행의 상태라, 창 렌더링이 그 행을 빼지 않게 페이지가 알아야 한다. */
+  onMenuOpenChange?: (open: boolean) => void
 }
 
 // 목록 한 행 — 안 읽음은 굵게, 첨부 클립 표시.
@@ -216,6 +223,9 @@ export function MessageRow({
   longPressDisabled = false,
   repCopy = false,
   listItem = true,
+  position,
+  setSize,
+  onMenuOpenChange,
 }: MessageRowProps) {
   // test id 열쇠 — 펼친 목록의 대표 사본만 conv-{id}(repCopy).
   const tid = repCopy ? `conv-${m.id}` : String(m.id)
@@ -229,11 +239,9 @@ export function MessageRow({
   const rowContext = mailRowContext(fromLabel, displaySubject)
   // WP-2542 끌어 옮기기 — 끌기가 켜진 보기(데스크톱·옮길 곳 있는 보기)에서만 포인터 리스너가 붙는다. 끌기 중 원본 행은 흐려진다.
   const { setNodeRef: setDragRef, dragListeners, dragClass } = useMailRowDrag({ id: m.id, subject: displaySubject })
-  // WP-146: 회신필요 판정은 행마다 한 번만 계산. 서버 메일함 보기에서는 AI 배지를 모두 끈다(WP-961).
-  const needsReply = aiSignalsVisible && isNeedsReply(m)
-  const aiCategory = aiSignalsVisible ? m.aiCategory : null
-  // WP-1348: 보기와 같은 분류 배지는 되풀이하지 않는다 — 배지 줄 조건도 이 값을 써 빈 줄이 남지 않게 한다.
-  const categoryBadge = aiCategory && aiCategory !== viewCategory ? aiCategory : null
+  // WP-146 배지 판정 — 서버 메일함 보기의 AI 배지 끄기(WP-961)·보기와 같은 분류 숨김(WP-1348). 창 렌더링의 어림 높이와 같은 함수다(WP-3280).
+  const badges = mailRowBadges(m, { aiSignalsVisible, viewCategory, pendingVisible })
+  const { category: categoryBadge, needsReply } = badges
   return (
     // WP-1550: 행은 버튼이 아니다 — role="button" 안에 실제 버튼(읽음 전환·보관·분류 배지 등)이 들어가면
     // 스크린리더가 안쪽 버튼을 따로 알리지 못한다(WCAG 4.1.2). 마우스·터치로 행 아무 데나 눌러 여는 편의는 행 onClick 으로 남기고,
@@ -247,6 +255,7 @@ export function MessageRow({
         data-testid={`mail-row-${tid}`}
         // WP-3162: 목록(role=list) 안의 항목 — 스크린리더가 항목 경계·개수를 알린다.
         role={listItem ? 'listitem' : undefined}
+        {...mailRowPositionAttrs(position, setSize)}
         // WP-187: 길게 누르기 등 행 단위 위임 처리에서 메시지 id 를 찾기 위한 표식.
         data-message-id={longPressDisabled ? undefined : m.id}
         // WP-2541 수정키 클릭은 선택(Ctrl·Cmd 토글, Shift 범위), 그냥 클릭은 기존처럼 열기. 터치·별표 보기(selectable=false)는 항상 열기.
@@ -266,6 +275,7 @@ export function MessageRow({
                 if (!at) return
                 e.preventDefault()
                 setMenuAt(at)
+                onMenuOpenChange?.(true)
               }
             : undefined
         }
@@ -403,10 +413,10 @@ export function MessageRow({
           </span>
         )}
         {/* WP-146: 회신필요 = AI 판정 && 안 읽음 — 읽으면 배지 숨김. 분류 배지는 클릭 필터. */}
-        {(categoryBadge || needsReply || m.confidential || (pendingVisible && m.categoryPending)) && (
+        {hasMailRowBadges(badges) && (
           <span className="mt-0.5 flex items-center gap-1">
             {/* 기밀 배지(WP-2030) — 본문을 열기 전에도 서버가 판정해 내려준 값으로 보인다. */}
-            {m.confidential && <MailConfidentialBadge />}
+            {badges.confidential && <MailConfidentialBadge />}
             {/* AI 분류 배지 — 클릭 시 해당 분류 필터로 이동(onClick + stopPropagation 으로 행 선택과 분리). */}
             {categoryBadge &&
               (m.categoryByMe ? (
@@ -437,7 +447,7 @@ export function MessageRow({
                   {categoryBadge}
                 </AiSignalBadge>
               ))}
-            {pendingVisible && m.categoryPending && (
+            {badges.pending && (
               // WP-186: 분류가 없는 메일 — 업무 보기에 섞여 있는 이유를 알려 주는 점선 배지(클릭 없음).
               // WP-1347: 재시도를 모두 소진한 최종 실패면 title 로만 알린다(배지 문구는 그대로).
               <span
@@ -460,7 +470,10 @@ export function MessageRow({
       {/* 행 밖(형제)에 둔다 — 포털 안 클릭도 React 트리로는 행에 올라와 행 열기(onClick)가 함께 불린다. */}
       {/* 열린 동안만 그린다 — 줄마다 메뉴를 늘 마운트하지 않게. */}
       {menu && menuAt && (
-        <MailRowContextMenu m={m} anchor={menuAt} onClose={() => setMenuAt(null)} moveActions={moveActions} handlers={menu()} conversation={conversationMenu} />
+        <MailRowContextMenu m={m} anchor={menuAt} onClose={() => {
+          setMenuAt(null)
+          onMenuOpenChange?.(false)
+        }} moveActions={moveActions} handlers={menu()} conversation={conversationMenu} />
       )}
     </>
   )

@@ -7,6 +7,7 @@ import { useMailConversation } from '@/hooks/queries/useMailConversation'
 import { conversationUnread, participantLabel } from '@/lib/mailConversation'
 import { cn } from '@/lib/utils'
 import { MessageRow, type MessageRowProps } from '@/pages/mail/MailMessageRow'
+import { mailRowPositionAttrs } from '@/pages/mail/mailRowPosition'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
 /** 묶음 행 props — 대표 행에 넘기던 MessageRow props 전부 + 펼침·펼친 메일 열기. */
@@ -35,13 +36,14 @@ const noop = () => {}
  * 보낸편지함 회신이 더 최신이어도 지금 메일함 메일을 여는 것이 목록에서 고른 줄과 맞다.
  * 묶음 행은 끌어 옮기지 않는다(한 통이 아니라 여러 통이라 일괄 작업이 맡는다).
  */
-export function ConversationRow({ expanded, onToggleExpand, onOpenChild, openId, onToggleChildFlag, onToggleChildRead, ...row }: ConversationRowProps) {
+export function ConversationRow({ expanded, onToggleExpand, onOpenChild, openId, onToggleChildFlag, onToggleChildRead, position, setSize, ...row }: ConversationRowProps) {
   const { m } = row
   const conv = m.conversation
   const label = participantLabel(conv?.participants ?? [])
   return (
     // WP-3162: 대표 행과 펼친 묶음을 바깥 목록의 항목 하나로 묶는다(대표 행은 listItem={false} 로 중첩을 피한다).
-    <div role="listitem" data-testid={`mail-conv-item-${m.id}`}>
+    // WP-3280: 창 렌더링 속성은 펼친 메일까지 덮는 이 바깥 항목에만 단다 — 행 높이를 여기서 잰다.
+    <div role="listitem" data-testid={`mail-conv-item-${m.id}`} {...mailRowPositionAttrs(position, setSize)}>
       <MessageRow
         {...row}
         listItem={false}

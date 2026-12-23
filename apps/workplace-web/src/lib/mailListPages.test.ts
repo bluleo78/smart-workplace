@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
-import { MAIL_PAGE_SIZE, mapMailListCache, nextMailCursor, serverOlderFolder } from './mailListPages'
+import { MAIL_PAGE_SIZE, mapMailListCache, nextMailCursor, serverOlderFolder, trimMailPages } from './mailListPages'
 import { resolveMailView } from './mailView'
 
 const row = (id: number, receivedAt: string | null = '2026-10-20T10:00:00.123456Z'): EmailMessageSummary => ({
@@ -39,6 +39,21 @@ describe('mapMailListCache', () => {
   })
   it('데이터 없음은 그대로', () => {
     expect(mapMailListCache(undefined, read)).toBeUndefined()
+  })
+})
+
+describe('trimMailPages', () => {
+  const data = (n: number) => ({
+    pages: Array.from({ length: n }, (_, p) => page(1, p + 1)),
+    pageParams: Array.from({ length: n }, (_, p) => (p === 0 ? null : { receivedAt: null, id: p })),
+  })
+  it('앞 3페이지와 그 pageParams 만 남긴다', () => {
+    const old = data(5)
+    expect(trimMailPages(old, 3)).toEqual({ pages: old.pages.slice(0, 3), pageParams: old.pageParams.slice(0, 3) })
+  })
+  it('이미 3페이지 이하면 같은 참조', () => {
+    const old = data(3)
+    expect(trimMailPages(old, 3)).toBe(old)
   })
 })
 
