@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PUSH_ENABLE_ATTEMPT_KEY, pushKeys } from '@/hooks/queries/usePush'
 import { PUSH_DENIED_GUIDE } from '@/lib/push/support'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
@@ -447,13 +448,13 @@ test('메일 절이 도움말 notifications.mail 을 가리킨다 (WP-1740)', as
 // 실제 브라우저의 서비스워커·푸시 서비스 연결(@platform)이 아니라, 토글 → 권한 → 구독 → 서버 등록·삭제 배선과 안내 분기를 본다.
 // serviceWorker·PushManager·Notification 은 jsdom 에 없으므로 공용 키트(stubPushBrowser)로 스텁한다.
 /** 공용 푸시 브라우저 가짜를 깔고, 구독 조회를 실제 모듈에 맡긴다(push.real). */
-function stubPush(opts: { permission: NotificationPermission; requested: NotificationPermission }) {
+function stubPush(opts: { permission: NotificationPermission; requested: NotificationPermission; key?: ArrayBuffer | null }) {
   stubPushBrowser(opts)
   push.real = true
 }
 
-/** 서버 푸시가 켜진 알림 화면 — 구독 등록(POST)·삭제(DELETE) 본문을 모은다. */
-async function openPushDevice() {
+/** 서버 푸시가 켜진 알림 화면 — 구독 등록(POST)·삭제(DELETE) 본문을 모은다. postStatus 로 등록 응답을 실패시킨다. */
+async function openPushDevice({ postStatus = 204 }: { postStatus?: number } = {}) {
   const posts: unknown[] = []
   const deletes: unknown[] = []
   const view = renderScreen(withAssistant(<NotificationSettingsPage />), {
@@ -464,7 +465,7 @@ async function openPushDevice() {
       http.get('/api/v1/notification-settings', () => HttpResponse.json(defaultNotificationSettings())),
       http.post('/api/v1/push/subscriptions', async ({ request }) => {
         posts.push(await request.json())
-        return new HttpResponse(null, { status: 204 })
+        return new HttpResponse(null, { status: postStatus })
       }),
       http.delete('/api/v1/push/subscriptions', async ({ request }) => {
         deletes.push(await request.json())
@@ -493,6 +494,54 @@ test('기기 푸시를 켜면 구독이 등록되고 끄면 같은 endpoint 의 
   expect(deletes).toEqual([{ endpoint: PUSH_ENDPOINT_NEW }])
   // 성공 경로에서는 실패 공지 영역이 늘 비어 있다.
   expect(screen.getByTestId('push-denied-live')).toBeEmptyDOMElement()
+})
+
+// 브라우저 구독만 남으면 다시 열었을 때 켜짐으로 보이는데 알림은 오지 않는다.
+test('서버 등록이 실패하면 화면을 다시 열어도 토글이 꺼져 있다 (WP-3309)', async () => {
+  stubPush({ permission: 'default', requested: 'granted' })
+  const first = await openPushDevice({ postStatus: 500 })
+  await waitFor(() => expect(first.toggle).toHaveAttribute('aria-checked', 'false'))
+  await first.user.click(first.toggle)
+  await waitFor(() => expect(first.posts).toHaveLength(1))
+  await waitFor(() => expect(first.toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  expect(first.toggle).toHaveAttribute('aria-checked', 'false')
+  first.unmount()
+  // 같은 브라우저, 새 QueryClient — 초기값도 false 라 기기 구독 조회가 끝난 것을 확인한 뒤 본다.
+  const second = await openPushDevice()
+  await waitFor(() => expect(second.queryClient.getQueryData(pushKeys.device)).toEqual({ subscribed: false }))
+  expect(second.toggle).toHaveAttribute('aria-checked', 'false')
+})
+
+/** 이미 구독한 브라우저에 인박스 배너의 켜기 시도 표시가 남은 채로 알림 화면을 띄운다 — 토글은 켜져 있다. */
+async function openSubscribedWithAttempt() {
+  // key 를 주면 미리 만든 구독이 있는 브라우저가 된다(끄기는 키를 보지 않아 null).
+  stubPush({ permission: 'granted', requested: 'granted', key: null })
+  localStorage.setItem(PUSH_ENABLE_ATTEMPT_KEY, '1')
+  const view = await openPushDevice()
+  await waitFor(() => expect(view.toggle).toHaveAttribute('aria-checked', 'true'))
+  return view
+}
+
+// 권한은 granted 로 남아, 표시가 있으면 스스로 끈 사용자에게 인박스 배너가 다시 뜬다.
+test('알림을 끄면 인박스 배너의 켜기 시도 표시를 지운다 (WP-3309)', async () => {
+  const { user, toggle } = await openSubscribedWithAttempt()
+  await user.click(toggle)
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  expect(localStorage.getItem(PUSH_ENABLE_ATTEMPT_KEY)).toBeNull()
+})
+
+test('끄기에 실패하면 켜기 시도 표시를 그대로 둔다 (WP-3309)', async () => {
+  const { user, toggle } = await openSubscribedWithAttempt()
+  const reg = await navigator.serviceWorker.getRegistration()
+  const sub = await reg!.pushManager.getSubscription()
+  const unsubscribe = vi.spyOn(sub!, 'unsubscribe').mockRejectedValue(new Error('해지 실패'))
+  await user.click(toggle)
+  // 실패 처리까지 끝난 것을 토스트로 확인한 뒤 본다 — 누른 직후에는 무엇이든 아직 그대로다.
+  expect(await screen.findByText('알림을 끄지 못했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  expect(unsubscribe).toHaveBeenCalledTimes(1)
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(localStorage.getItem(PUSH_ENABLE_ATTEMPT_KEY)).toBe('1')
 })
 
 test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 채다', async () => {
