@@ -82,10 +82,10 @@ check "끊긴 실행의 trace 가 사라진다" "$([ -e test-results/e2e/.playwr
 
 # ---- 4) 락 안쪽 스크립트(실제 회귀 경로)도 단계 전에 clear_test_residue 를 부른다 (WP-2702 리뷰 후속) ----
 # 3) 은 FULL_REGRESSION_CMD(가짜 회귀) 갈래만 지킨다 — 진짜 회귀는 run_locked sh -c '...' 안쪽에서 따로 부르므로,
-# 락 안쪽 스크립트를 떼어 첫 run_stage 호출 앞까지만 돌려 지난 trace 를 지우는지 본다(stage-record.test.sh 의 「run_stage」 케이스와 같은 방식으로 떼어 낸다).
+# 락 안쪽 스크립트를 떼어 첫 단계 호출(gate_stage) 앞까지만 돌려 지난 trace 를 지우는지 본다(stage-record.test.sh 의 「run_stage」 케이스와 같은 방식으로 떼어 낸다).
 awk '/run_locked sh -c/{f=1;next} f' "$HOOKS/full-regression.sh" > "$TMP/lk-inner.sh"
-# 단계 이름에 기대지 않고 첫 run_stage 호출 줄에서 자른다 — 앞에 단계가 더해져도 「첫 단계 전」이 그대로 지켜진다.
-lk_n=$(grep -n '^ *run_stage [a-z]' "$TMP/lk-inner.sh" | head -1 | cut -d: -f1)
+# 단계 이름에 기대지 않고 첫 gate_stage 호출 줄에서 자른다 — 앞에 단계가 더해져도 「첫 단계 전」이 그대로 지켜진다.
+lk_n=$(grep -n '^ *gate_stage [a-z]' "$TMP/lk-inner.sh" | head -1 | cut -d: -f1)
 [ -n "$lk_n" ] || { echo "락 안쪽 스크립트에서 첫 단계를 찾지 못했다(full-regression.sh 형식이 바뀜)"; exit 1; }
 # 첫 단계 앞까지(단계 함수 정의·clear_test_residue 호출 포함) — 단계는 하나도 돌지 않는다.
 head -n $((lk_n - 1)) "$TMP/lk-inner.sh" > "$TMP/lk-before-stages.sh"
