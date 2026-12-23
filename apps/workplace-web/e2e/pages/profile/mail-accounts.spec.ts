@@ -2,13 +2,22 @@
 // 브라우저가 있어야 판정되는 것도 여기 있다: 폭이 바뀌어도 입력 유지(@layout, WP-1468), 연결 테스트 뒤 초점 유지(@input, WP-3259).
 // 그 밖의 연결 테스트·저장·검증(WP-907·WP-928·WP-929)·전역 개인 비서 토글·수정(#448)·삭제·공급자 기본값(WP-879)·Outlook 팝업 흐름은
 // src/pages/settings/mailSettings.test.tsx(화면 컴포넌트 테스트)가 지킨다.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mailAccount } from '../../factories/mail.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
 import { gate, resizeAndSettle } from '../../fixtures/wait';
+
+/** 단추의 겉모양(shadow 는 초점 링 포함) — 진행 중 전환(transition-all)이 끝난 뒤에 읽는다. 도중 값을 읽으면 「안 바뀐다」가 거짓 통과한다. */
+const look = (button: Locator) =>
+  button.evaluate(async (el) => {
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished));
+    const s = getComputedStyle(el);
+    return { background: s.backgroundColor, color: s.color, opacity: s.opacity, shadow: s.boxShadow };
+  });
+const setDark = (page: Page, on: boolean) => page.evaluate((v) => document.documentElement.classList.toggle('dark', v), on);
 
 test.describe('메일 계정 설정', () => {
   test('목록 비어있을 때 안내 노출 + 추가 다이얼로그 열림', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
@@ -85,6 +94,131 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
     await expect(page.locator('body')).toHaveAttribute('data-pressed-while-closing', 'true');
     await expect(dialog).toBeHidden();
     expect(puts.count()).toBe(1);
+  });
+
+  // WP-3304 — opacity 로 흐리면 초점 링까지 흐려진다. 계산된 색·투명도는 실제 브라우저에서만 잰다.
+  test('저장 중에도 「저장」의 초점 링은 흐려지지 않고 마우스를 올려도 배경·글자색이 그대로다(라이트·다크) (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    const hold = gate();
+    await page.route(`**/api/v1/mail/accounts/${account.id}`, async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await hold.p;
+      await route.fulfill({ json: account });
+    });
+
+    const dialog = await openEdit(page);
+    const save = dialog.getByTestId('mail-save-button');
+    // 초점이 없을 때의 그림자를 테마마다 먼저 잰다 — 평소에도 그림자가 있을 수 있어 'none' 과 비교하지 않는다
+    const unfocusedShadow: string[] = [];
+    for (const dark of [false, true]) {
+      await setDark(page, dark);
+      await expect(save).not.toBeFocused();
+      unfocusedShadow.push((await look(save)).shadow);
+    }
+    // focus-visible 링은 키보드로 옮긴 초점에 그려진다 — 앞 단추에서 Tab 으로 들어온다
+    await dialog.getByRole('button', { name: '취소' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(save).toBeFocused();
+    const idleBackground: string[] = [];
+    for (const dark of [false, true]) {
+      await setDark(page, dark);
+      await page.mouse.move(0, 0);
+      const idle = await look(save);
+      idleBackground.push(idle.background);
+      // 양성 대조 — 누를 수 있을 때는 마우스를 올리면 배경이 바뀐다
+      await save.hover();
+      await expect.poll(async () => (await look(save)).background).not.toBe(idle.background);
+    }
+
+    await page.keyboard.press('Enter');
+    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    for (const [i, dark] of [false, true].entries()) {
+      await setDark(page, dark);
+      await page.mouse.move(0, 0);
+      const rest = await look(save);
+      expect(rest.opacity).toBe('1');
+      // 저장 중에도 초점이 단추에 남고 링이 실제로 그려진다
+      await expect(save).toBeFocused();
+      expect(rest.shadow).not.toBe(unfocusedShadow[i]);
+      // 흐려짐은 배경색으로 남는다
+      expect(rest.background).not.toBe(idleBackground[i]);
+      await save.hover();
+      expect(await save.evaluate((el) => el.matches(':hover'))).toBe(true);
+      expect(await look(save)).toEqual(rest);
+    }
+    await setDark(page, false);
+    hold.release();
+    await expect(dialog).toBeHidden();
+  });
+
+  // WP-3304 — focus-visible 링이 실제로 그려지는지는 브라우저만 판정한다.
+  test('키보드로 Outlook 연결을 누르면 인증 중 안내 묶음에 초점 링이 보인다 (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await mockApi(page, 'GET', '/api/v1/mail/oauth/m365/status', { preferred: true });
+    await mockApi(page, 'GET', '/api/v1/mail/accounts', []);
+    // 인가 주소 응답을 붙들어 「인증 중」에 머문다. 실패로 풀어 실제 Microsoft 로 이동하지 않게 한다.
+    const hold = gate();
+    await page.route('**/api/v1/mail/oauth/m365/start**', async (route) => {
+      await hold.p;
+      await route.fulfill({ status: 500, json: { message: 'server error' } });
+    });
+    await page.goto('/settings/mail');
+    await page.getByTestId('mail-add-trigger').click();
+    const dialog = page.getByTestId('mail-account-dialog');
+    await dialog.getByRole('button', { name: 'Outlook 계정 연결' }).focus();
+    const opened = page.waitForEvent('popup');
+    await page.keyboard.press('Enter');
+    const popup = await opened;
+
+    const group = dialog.getByRole('group', { name: 'Outlook 계정 연결' });
+    await expect(group).toBeFocused();
+    const shadow = () => group.evaluate((el) => getComputedStyle(el).boxShadow);
+    const focused = await shadow();
+    expect(focused).not.toBe('none');
+    await dialog.getByRole('combobox', { name: '공급자' }).focus();
+    await expect(group).not.toBeFocused();
+    expect(await shadow()).not.toBe(focused);
+
+    hold.release();
+    await popup.close();
+  });
+
+  // 키 자동 반복과 입력 칸의 암묵적 제출은 실제 브라우저만 만든다 — 실패로 잠금이 풀린 뒤의 반복이 문제다.
+  test('저장이 실패하는 동안 Enter 를 누르고 있어도 요청은 1건, 뗐다 다시 누르면 새로 저장한다 (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await page.route(`**/api/v1/mail/accounts/${account.id}`, async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await route.fulfill({ status: 500, json: { message: 'server error' } });
+    });
+    const puts = trackRequests(page, 'PUT', `/api/v1/mail/accounts/${account.id}`);
+
+    const dialog = await openEdit(page);
+    const save = dialog.getByTestId('mail-save-button');
+    // 폼이 받은 submit 수 — 요청 수만 보면 반복이 시작한 저장의 잠금이 뒤 입력을 삼킨 것과 구분되지 않는다
+    const submits = await dialog.locator('form').evaluateHandle((el) => {
+      const seen = { count: 0 };
+      el.addEventListener('submit', () => (seen.count += 1));
+      return seen;
+    });
+    const submitCount = () => submits.evaluate((seen) => seen.count);
+
+    let expected = 0;
+    for (const target of [save, dialog.getByLabel('표시 이름(선택)')]) {
+      await target.focus();
+      await page.keyboard.down('Enter');
+      await puts.waitFor(expected + 1);
+      await expect(save).not.toHaveAttribute('aria-disabled');
+      // 떼지 않고 다시 down 하면 자동 반복(repeat) 입력으로 간다 — 저장이 실패해 잠금이 풀린 뒤라 잠금이 막아 주지 않는다
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      expect(await submitCount()).toBe(expected + 1);
+      await page.keyboard.up('Enter');
+      expect(puts.count()).toBe(expected + 1);
+
+      await page.keyboard.press('Enter');
+      expect(await submitCount()).toBe(expected + 2);
+      await puts.waitFor(expected + 2);
+      await expect(save).not.toHaveAttribute('aria-disabled');
+      expected += 2;
+      expect(puts.count()).toBe(expected);
+    }
   });
 });
 
@@ -208,36 +342,30 @@ test.describe('연결 테스트 뒤에도 초점이 단추에 남는다 (WP-3259
     });
     await fillRequired(page);
     const button = page.getByTestId('mail-test-button');
-    const look = () =>
-      button.evaluate((el) => {
-        const s = getComputedStyle(el);
-        return { background: s.backgroundColor, color: s.color, opacity: s.opacity };
-      });
-    const setDark = (on: boolean) => page.evaluate((v) => document.documentElement.classList.toggle('dark', v), on);
 
     await button.focus();
     for (const dark of [false, true]) {
-      await setDark(dark);
+      await setDark(page, dark);
       await page.mouse.move(0, 0);
-      const idle = await look();
+      const idle = await look(button);
       // 양성 대조 — 누를 수 있을 때는 마우스를 올리면 배경이 바뀐다
       await button.hover();
-      await expect.poll(async () => (await look()).background).not.toBe(idle.background);
+      await expect.poll(async () => (await look(button)).background).not.toBe(idle.background);
     }
 
     await page.keyboard.press('Enter');
     await expect(button).toHaveAttribute('aria-disabled', 'true');
     for (const dark of [false, true]) {
-      await setDark(dark);
+      await setDark(page, dark);
       await page.mouse.move(0, 0);
-      const rest = await look();
+      const rest = await look(button);
       expect(rest.opacity).toBe('1');
       await button.hover();
       expect(await button.evaluate((el) => el.matches(':hover'))).toBe(true);
-      expect(await look()).toEqual(rest);
+      expect(await look(button)).toEqual(rest);
     }
     // 문서를 다음 테스트가 이어 쓰므로 테마를 되돌린다
-    await setDark(false);
+    await setDark(page, false);
     held.release();
     await expect(button).not.toHaveAttribute('aria-disabled');
   });
