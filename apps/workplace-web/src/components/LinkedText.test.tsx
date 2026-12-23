@@ -47,6 +47,29 @@ describe('LinkedText appLinkChips', () => {
     expect(body).toHaveTextContent(/칩 제목에서 확인$/)
   })
 
+  it.each([
+    [`「${ISSUE_URL}」에서`, ISSUE_URL, /^「.*칩 제목」에서$/],
+    [`${ISSUE_URL}?q=한글`, `${ISSUE_URL}?q=한글`, /칩 제목$/],
+    [`${ISSUE_URL}#회의(확인)`, `${ISSUE_URL}#회의`, /칩 제목\(확인\)$/],
+  ])('%s 는 앱 링크만 칩이고 붙여 쓴 글은 남는다', async (text, href, shown) => {
+    const { body } = show(text, true)
+    expect(await screen.findByTestId('app-link-chip')).toHaveAttribute('href', href)
+    expect(body).toHaveTextContent(shown)
+  })
+
+  it('한 줄의 두 주소는 둘 다 칩이고 글자를 잃지 않는다', async () => {
+    const { body } = show(`「${ISSUE_URL}」와 ${ISSUE_URL}에서 https://example.org/a에서`, true)
+    await waitFor(() => expect(screen.getAllByTestId('app-link-chip')).toHaveLength(2))
+    expect(body).toHaveTextContent(/」와 .*칩 제목에서 https:\/\/example\.org\/a에서$/)
+  })
+
+  it('띄어 쓰지 않고 이어 붙인 주소도 각각 나눈다', async () => {
+    const { body } = show(`https://example.org에서${ISSUE_URL}?q=한글 ${ISSUE_URL}에서「${ISSUE_URL}」에서`, true)
+    await waitFor(() => expect(screen.getAllByTestId('app-link-chip')).toHaveLength(3))
+    expect(screen.getAllByTestId('app-link-chip')[0]).toHaveAttribute('href', `${ISSUE_URL}?q=한글`)
+    expect(body).toHaveTextContent(/^https:\/\/example\.org에서.*칩 제목에서「.*칩 제목」에서$/)
+  })
+
   it('켜지 않으면 원래 링크이고 카드를 묻지 않는다', () => {
     const { spy, body } = show(`${ISSUE_URL}에서 확인`)
     expect(screen.getByRole('link')).toHaveTextContent(ISSUE_URL)

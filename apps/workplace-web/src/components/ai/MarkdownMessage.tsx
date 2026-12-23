@@ -9,7 +9,7 @@ import type { MentionUser } from '@/components/mentions/types'
 import { useAppHostsWhen } from '@/hooks/queries/useAppLinks'
 import { chatLinkSessionId, isInternalHref, withChatParam } from '@/lib/aiChatLink'
 import { type AppHosts, parseAppLink } from '@/lib/appLinks'
-import { cutBareUrl, hasSuffixMark, isBareLink } from '@/lib/bareLink'
+import { cutBareUrl, hasSuffixMark, isBareLink, nextAppLinkStart } from '@/lib/bareLink'
 import { BODY_CODE_SIZE_CLASS, BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { mayContainIssueKey, type RenderIssueRef, splitIssueKeys } from '@/lib/issueKeyRefs'
 import { markdownBasePlugins } from '@/lib/markdownBasePlugins'
@@ -106,24 +106,26 @@ const splitIssueKeyPlugin = () => splitIssueKeyTokens
 
 /**
  * GFM 자동 링크는 뒤에 붙여 쓴 조사·괄호까지 주소로 삼는다(「…/issues/1에서」) — 앱 링크면 주소 부분(cutBareUrl)만 링크로 두고
- * 나머지는 글자로 돌려준다. 뒤에 이어 붙은 주소도 같은 방법으로 나누며 글자를 잃지 않는다. 나눌 것이 없으면 null(외부 주소는 그대로).
+ * 나머지는 글자로 돌려준다. 뒤에 이어 붙은 앱 주소도 같은 방법으로 나누고, 바깥 주소는 자르지 않고 다음 앱 주소 앞까지 둔다. 나눌 것이 없으면 null(외부 주소는 그대로).
  * 인코딩되지 않은 글자를 봐야 해서 href 가 아니라 링크 글자를 나눈다.
  */
 function splitTrailingSuffix(node: HastNode, text: string, appHosts: AppHosts): HastNode[] | null {
   if (!hasSuffixMark(text)) return null
   const url = cutBareUrl(text)
-  if (!hasSuffixMark(text.slice(url.length)) || !parseAppLink(url, appHosts)) return null
+  if (url.length === text.length || !parseAppLink(url, appHosts)) return null
   const out: HastNode[] = []
   let pos = 0
-  for (const match of text.matchAll(/https?:\/\//g)) {
+  for (const match of text.matchAll(/https?:\/\//gi)) {
     if (match.index < pos) continue
-    const value = cutBareUrl(text.slice(match.index))
+    const rest = text.slice(match.index)
+    const cut = cutBareUrl(rest)
+    const value = parseAppLink(cut, appHosts) ? cut : rest.slice(0, nextAppLinkStart(rest, appHosts))
     if (match.index > pos) out.push({ type: 'text', value: text.slice(pos, match.index) })
     out.push({ ...node, properties: { ...node.properties, href: value }, children: [{ type: 'text', value }] })
     pos = match.index + value.length
   }
   if (pos < text.length) out.push({ type: 'text', value: text.slice(pos) })
-  return out
+  return out.some((part) => part.tagName === 'a') ? out : null
 }
 
 /**
