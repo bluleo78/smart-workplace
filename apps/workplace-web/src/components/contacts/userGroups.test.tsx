@@ -15,6 +15,7 @@ import { userGroupKeys } from '@/hooks/queries/userGroupKeys'
 import { ADMIN, emptyTree, record, type Recorded, renderContacts } from '@/test/kits/contacts/testkit-b8'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 
 import { member, page as makePage } from '../../../e2e/factories/contacts.factory'
@@ -367,6 +368,83 @@ test('저장 중 취소하고 새 창을 열면 앞 저장이 끝나도 새 창�
   await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
   expect(creates.map((c) => (c.body as { name: string }).name)).toEqual(['첫째', '둘째'])
   expect(updates).toHaveLength(0)
+})
+
+// 새 그룹 창에서도 이미 만든 그룹에 멤버만 다시 저장하면 생성·수정 요청의 알림이 없다 — 마지막 글이 실패 알림으로 남지 않게 한다.
+test('실패 뒤 멤버만 고쳐 다시 저장하면 수정했다고 알린다 (WP-3275)', async () => {
+  const toastSuccess = vi.spyOn(toast, 'success')
+  const { user } = await saveWithFailingMember()
+  expect(toastSuccess.mock.calls).toEqual([['그룹을 생성했습니다']])
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(toastSuccess.mock.calls).toEqual([['그룹을 생성했습니다'], ['그룹을 수정했습니다']])
+})
+
+// ── 닫히는 동안 눌린 저장 (WP-3275) ─────────────────────────────
+
+/** 창이 닫힘 애니메이션 동안 DOM 에 남게 한다 — jsdom 에는 애니메이션이 없어 Radix 가 창을 바로 뗀다. */
+function keepClosingDialog() {
+  const original = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    const style = original(el, pseudo)
+    if (el.getAttribute('data-testid') !== 'group-form-dialog') return style
+    // Radix 는 열 때 받은 스타일 객체를 계속 쓴다 — 읽는 순간의 열림 상태로 답한다.
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === 'animationName') return el.getAttribute('data-state') === 'closed' ? 'exit' : 'enter'
+        const value = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+  })
+}
+
+/** 닫히는 중인 창의 「저장」을 누르고, 잘못된 요청이 있었다면 나갔을 만큼 기다린다. */
+async function saveWhileClosing() {
+  await waitFor(() => expect(screen.getByTestId('group-form-dialog')).toHaveAttribute('data-state', 'closed'))
+  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('g-save'))
+  await settleAbsence()
+}
+
+test('수정 창을 취소한 뒤 닫히는 동안 저장이 눌려도 아무것도 보내지 않는다 (WP-3275)', async () => {
+  keepClosingDialog()
+  const writes: Recorded[] = []
+  const { user } = await open('/contacts', [
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(writes, request)
+      return HttpResponse.json(personalDetail({ id: 99 }), { status: 201 })
+    }),
+    http.patch('/api/v1/user-groups/20', async ({ request }) => {
+      await record(writes, request)
+      return HttpResponse.json(personalDetail())
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '바꾼 이름' } })
+  fireEvent.click(screen.getByRole('button', { name: '취소' }))
+  await saveWhileClosing()
+  expect(writes).toHaveLength(0)
+})
+
+test('저장에 성공해 닫히는 동안 저장이 또 눌려도 그룹을 하나만 만든다 (WP-3275)', async () => {
+  keepClosingDialog()
+  const creates: Recorded[] = []
+  const { user } = await open('/contacts', [
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(creates, request)
+      return HttpResponse.json(personalDetail({ id: 99, name: '신규 그룹', members: [] }), { status: 201 })
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-create'))
+  await saveName(user, '신규 그룹')
+  await saveWhileClosing()
+  expect(creates).toHaveLength(1)
 })
 
 // ── 늦게 온 수정 정보 (WP-3275) ─────────────────────────────
