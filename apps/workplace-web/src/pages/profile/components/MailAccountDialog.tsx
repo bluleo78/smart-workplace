@@ -367,8 +367,8 @@ export function MailAccountDialog({
   /** 저장 제출 — 성공 시 다이얼로그 닫기 */
   const onSubmit: SubmitHandler<MailAccountFormData> = async (data) => {
     // 이미 저장 중이면 무시 — 같은 계정이 두 번 만들어지거나 저장되지 않게 한다(WP-3270).
-    // saving 도 본다 — 저장 중 닫았다 다시 열면 잠금은 새로 시작하지만 앞 요청은 아직 끝나지 않았다.
-    if (savingRef.current || saving) return;
+    // 폼 onSubmit 도 막지만 검증이 비동기라, 같은 틱에 두 번 누르면 둘 다 여기까지 온다.
+    if (savingRef.current) return;
     savingRef.current = true;
     const session = openSessionRef.current;
     try {
@@ -393,6 +393,8 @@ export function MailAccountDialog({
   const connecting = oauthPhase === 'connecting';
   // 추가 모드는 IMAP + SMTP 모두 성공 후에만 저장 허용; 수정 모드는 항상 허용
   const canSave = isEdit || (freshResult !== null && testPassed(freshResult));
+  // 「저장」을 눌러도 아무 일이 없는 때. saving 도 본다 — 저장 중 닫았다 다시 열면 잠금(savingRef)은 새로 시작하지만 앞 요청은 아직 끝나지 않았다.
+  const saveDisabled = saving || !canSave;
   // 저장이 막힌 이유 — 버튼만 회색이면 값을 다 채워도 왜 저장이 안 되는지 알 수 없었다(WP-928). 저장 버튼 아래에 보이고 버튼과 잇는다.
   const saveBlockedReason = (() => {
     if (canSave) return null;
@@ -417,7 +419,12 @@ export function MailAccountDialog({
             다시 시작된다. 단추마다가 아니라 폼 한 곳에서 반복 입력만 버린다(WP-3259·WP-3304). */}
         <form
           noValidate
-          onSubmit={form.handleSubmit(onSubmit)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            // 검증보다 먼저 막는다 — handleSubmit 부터 부르면 저장 중 고친 칸의 오류가 뜨고 초점이 그 칸으로 옮겨 간다(WP-3304)
+            if (savingRef.current || saveDisabled) return;
+            void form.handleSubmit(onSubmit)(e);
+          }}
           onChange={pinProvider}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && e.repeat) e.preventDefault();
@@ -727,14 +734,13 @@ export function MailAccountDialog({
                   >
                     취소
                   </Button>
-                  {/* 저장 중에는 disabled 대신 aria-disabled — disabled 는 누른 단추의 초점을 body 로 떨군다(WP-3270). 중복 제출은 onSubmit 이 막는다.
-                      저장 중 연결 칸을 고쳐 저장 조건이 풀려도 disabled 를 겹치지 않는다(두 번 흐려지고 초점이 떨어진다, WP-3304).
+                  {/* 저장 중이거나 저장 조건이 안 됐을 때 disabled 대신 aria-disabled — disabled 는 단추의 초점을 body 로 떨군다(WP-3270).
+                      저장 중 연결 칸을 고친 뒤 저장이 실패하면 초점을 쥔 채 조건이 풀린다(WP-3304). 누름은 폼 onSubmit 이 무시한다.
                       pointer-events 는 막지 않는다 — 막으면 누름이 뒤의 대화상자로 새어 단추가 초점을 잃는다.
                       흐리기는 배경색으로만 — opacity 는 초점 링까지 흐려 대비 3:1(WP-3227·WP-3259)을 깬다(WP-3304). */}
                   <Button
                     type="submit"
-                    disabled={!saving && !canSave}
-                    aria-disabled={saving || undefined}
+                    aria-disabled={saveDisabled || undefined}
                     className="aria-disabled:cursor-not-allowed aria-disabled:bg-primary/50 aria-disabled:hover:bg-primary/50"
                     aria-describedby={saveBlockedReason ? 'mail-save-blocked-reason' : undefined}
                     data-testid="mail-save-button"
