@@ -34,6 +34,8 @@ green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 �
 - api·`packages/`·`scripts/`·lockfile·루트 설정·`plugins/` 가 하나라도 있거나 판정할 수 없으면 전체
 - 문서만 바뀜 → 돌 단계 없이 통과
 
+공유 패키지와 mcp·ai-agent·collab·agent-runner·admin 의 vitest 는 풀테스트가 아니라 CI `verify` 의 `pnpm test:packages` 가 PR 과 main push 에서 돕니다(WP-3274).
+
 출력 첫 줄 `[full-regression] 범위: …` 에 고른 범위가 찍힙니다. 전체를 강제하려면 `FULL_REGRESSION_SCOPE=full pnpm test:green`.
 
 ## web vitest 는 GitHub Actions 결과로 대신

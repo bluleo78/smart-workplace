@@ -27,15 +27,16 @@ const inputFields = (name: string) => Object.keys((wireInputSchema(tools.get(nam
 
 /**
  * 스킬이 적은 도구가 모두 외부로 나가는 공유 도구인지, 표에 적은 인자가 그 도구의 입력에 있는지 — 스킬마다 같은 두 검사.
- * runnerTools: 스킬이 실행기 절차로 부르는 실행기 자체 도구(공유 MCP 도구 아님) — 검사에서 빼되, 스킬이 실제로 적었는지는 확인한다.
+ * otherNames: 스킬이 백틱으로 적지만 공유 MCP 도구가 아닌 이름(실행기 자체 도구·워크플로우 결과 이름) — 도구 검사에서 빼되,
+ * 낡은 예외가 남지 않도록 스킬이 실제로 적었는지는 확인한다.
  */
-function describeSkillTools(name: string, uses: Record<string, string[]>, runnerTools: string[] = []) {
+function describeSkillTools(name: string, uses: Record<string, string[]>, otherNames: string[] = []) {
   describe(`${name} 스킬`, () => {
     it('스킬이 적은 도구는 모두 외부 MCP 로 나가는 공유 도구다', () => {
       const called = calledTools(skill(name));
       expect(called.size).toBeGreaterThan(0);
-      expect([...called].filter((n) => !tools.has(n) && !runnerTools.includes(n))).toEqual([]);
-      expect(runnerTools.filter((r) => !called.has(r))).toEqual([]);
+      expect([...called].filter((n) => !tools.has(n) && !otherNames.includes(n))).toEqual([]);
+      expect(otherNames.filter((n) => !called.has(n))).toEqual([]);
       // workplace-mcp 는 destructive 도구를 내보내지 않는다(exposableTools) — 스킬이 그런 도구를 부르면 외부 사용자에게는 없다.
       expect([...called].filter((n) => tools.get(n)?.kind === 'destructive')).toEqual([]);
     });
@@ -108,4 +109,6 @@ describeSkillTools('work-loop', {
   // WP-2444: green 이동 뒤 이번에 든 검토 중 이슈의 현황 문구를 「출시 대기」로 바꾼다(fulltest-green.md 3번).
   update_review_notes: ['issueKeys', 'note'],
   // 새 프로젝트 확인은 MCP 도구가 아니라 스크립트(gw-agent-projects --assigned)가 맡는다(WP-1275) — 그래서 list_projects 는 없다.
-}, ['agent_report']); // agent_report: Gen:iA Code 하위 에이전트가 결과를 넘기는 실행기 도구(subagent-wait.md 「하위 에이전트 기다리기」, WP-1817)
+}, ['agent_report', 'redo_procedure']);
+// agent_report: Gen:iA Code 하위 에이전트가 결과를 넘기는 실행기 도구(subagent-wait.md 「하위 에이전트 기다리기」, WP-1817)
+// redo_procedure: 「AI 주도 개발」 워크플로우의 리뷰 결과 이름(WP-3029, ref-select.md 「돌아온 방문」) — 도구가 아니다.
