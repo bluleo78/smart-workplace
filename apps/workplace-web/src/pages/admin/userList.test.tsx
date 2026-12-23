@@ -5,9 +5,9 @@
 // 설정 사이드바의 워크스페이스 관리 항목 순서(admin-sidebar.spec.ts)도 여기서 본다 — 구성원 화면 옆에 놓이는 사이드바라 한 파일에 모았다.
 // 사람만 요청·「구분」 열 없음(WP-1075)도 여기서 본다. E2E 에 남는 것: 목록 배선(user-list-kind.spec.ts @wiring), 스크롤로 다음 페이지 이어 붙이기(@layout).
 // 대화상자·푸터가 목록 화면 안에 있어 UserListPage 를 renderScreen 으로 띄운다(앱 셸·라우트는 거치지 않는다).
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { SettingsSidebar } from '@/components/layout/SettingsSidebar'
 import { PASSWORD_HINT } from '@/lib/validations/user'
@@ -722,4 +722,188 @@ test('user:write + role:assign (+role:read) 가 있으면 「구성원 추가」
   expect(await screen.findByRole('button', { name: '구성원 추가' })).toBeInTheDocument()
   expect(await screen.findByTestId('add-filter-trigger')).toBeInTheDocument()
   expect(roleGets.n).toBeGreaterThan(0)
+})
+
+// 행이 100개를 넘으면 화면 근처 행만 그린다(WP-3292). jsdom 은 레이아웃이 없어 스크롤 영역(page-body)의 clientHeight 와
+// tbody 의 화면 위치만 흉내 낸다. 행 높이는 잴 수 없어 어림값(53px)이 쓰인다. 기하는 e2e/pages/admin/user-list-window.spec.ts.
+describe('행 창 렌더링 (WP-3292)', () => {
+  const ROW_H = 53
+  const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+  const originalRect = HTMLElement.prototype.getBoundingClientRect
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.testid === 'page-body' ? 800 : 0
+      },
+    })
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const body = this.tagName === 'TBODY' ? this.closest('[data-testid="page-body"]') : null
+      return body ? new DOMRect(0, -body.scrollTop, 0, 0) : originalRect.call(this)
+    }
+  })
+  afterAll(() => {
+    if (originalClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight)
+    else delete (HTMLElement.prototype as unknown as { clientHeight?: number }).clientHeight
+    HTMLElement.prototype.getBoundingClientRect = originalRect
+  })
+
+  const nameOf = (n: number) => `구성원 ${String(n).padStart(4, '0')}`
+  const many = (count: number, from = 1) =>
+    Array.from({ length: count }, (_, i) =>
+      createUserListItem({ id: from + i, name: nameOf(from + i), username: `user${from + i}@example.com` }),
+    )
+
+  /** 첫 쪽에 전부 담아 주는 목록 — search 는 이름으로 거른다. */
+  const listOf = (rows: ReturnType<typeof many>) =>
+    http.get('/api/v1/users', ({ request }) => {
+      const search = new URL(request.url).searchParams.get('search')
+      const hit = search ? rows.filter((r) => r.name.includes(search)) : rows
+      return HttpResponse.json(createPageResponse(hit, { size: 50, totalElements: hit.length, totalPages: 1 }))
+    })
+
+  async function openList(count: number) {
+    const view = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [listOf(many(count))] })
+    await screen.findByRole('link', { name: nameOf(1) })
+    return view
+  }
+
+  const bodyRows = () => [...document.querySelectorAll<HTMLElement>('tbody tr:not([aria-hidden="true"])')]
+  const link = (n: number) => screen.queryByRole('link', { name: nameOf(n) })
+  const table = () => screen.getByRole('table', { name: '사용자 목록' })
+
+  /** 설정 본문을 top 으로 옮기고 scroll 을 알린다. */
+  async function scrollTo(top: number) {
+    const body = screen.getByTestId('page-body')
+    await act(async () => {
+      body.scrollTop = top
+      fireEvent.scroll(body)
+    })
+  }
+
+  test('100명을 넘으면 첫 커밋부터 일부만 그린다', async () => {
+    avatarRenders.mockClear()
+    await openList(1000)
+    expect(avatarRenders.mock.calls.length).toBeLessThan(150)
+    expect(bodyRows().length).toBeGreaterThan(0)
+    expect(bodyRows().length).toBeLessThan(60)
+    expect(table()).toHaveAttribute('aria-rowcount', '1001')
+    expect(bodyRows()[0]).toHaveAttribute('aria-rowindex', '2')
+  })
+
+  test('정확히 100명이면 전부 그리고 창 표식이 없다', async () => {
+    await openList(100)
+    expect(bodyRows()).toHaveLength(100)
+    expect(document.querySelector('tr[aria-hidden="true"], [aria-rowcount], [aria-rowindex]')).toBeNull()
+    for (const head of screen.getAllByRole('columnheader')) expect(head).not.toHaveAttribute('style')
+  })
+
+  test('스크롤하면 그 자리의 행을 그리고 앞 행은 뺀다', async () => {
+    await openList(1000)
+    await scrollTo(ROW_H * 500)
+    expect(link(501)!.closest('tr')).toHaveAttribute('aria-rowindex', '502')
+    expect(link(1)).toBeNull()
+    expect(bodyRows().length).toBeLessThan(60)
+  })
+
+  test('초점이 있는 이름 링크와 앞뒤 행은 멀리 스크롤해도 남는다', async () => {
+    await openList(1000)
+    const focused = link(5)!
+    act(() => focused.focus())
+    await scrollTo(ROW_H * 500)
+    expect(link(501)).not.toBeNull()
+    expect(focused.isConnected).toBe(true)
+    expect(document.activeElement).toBe(focused)
+    expect(link(4)).not.toBeNull()
+    expect(link(6)).not.toBeNull()
+    expect(link(3)).toBeNull()
+    expect(link(7)).toBeNull()
+  })
+
+  /** 100명 한 쪽 + 50명 한 쪽 목록을 띄운다. 돌려주는 loadNext 가 다음 쪽 센티널을 보이게 한다. */
+  function openTwoPages() {
+    const io = controlIntersection()
+    const pages = [many(100), many(50, 101)]
+    renderUserList(<UserListPage />, {
+      path: '/settings/users',
+      handlers: [
+        http.get('/api/v1/users', ({ request }) => {
+          const n = Number(new URL(request.url).searchParams.get('page') ?? 0)
+          return HttpResponse.json(createPageResponse(pages[n] ?? [], { page: n, size: 100, totalElements: 150, totalPages: 2 }))
+        }),
+      ],
+    })
+    return { loadNext: () => io.set(() => true) }
+  }
+
+  test('다음 쪽이 붙어 100명을 넘어도 화면의 행이 같은 요소로 남는다', async () => {
+    const { loadNext } = openTwoPages()
+    const first = await screen.findByRole('link', { name: nameOf(1) })
+    const row = first.closest('tr')
+    expect(row).not.toHaveAttribute('aria-rowindex')
+
+    loadNext()
+    await waitFor(() => expect(table()).toHaveAttribute('aria-rowcount', '151'))
+    expect(link(1)).toBe(first)
+    expect(first.closest('tr')).toBe(row)
+    expect(row).toHaveAttribute('data-index', '0')
+  })
+
+  test('높이가 섞인 100명을 바닥까지 내린 채 150명이 돼도 보던 구성원과 초점이 그대로다', async () => {
+    // 5번째마다 91px, 나머지는 53px — 창이 켜지는 순간 어림값으로 자리를 잡으면 보던 행이 건너뛴다.
+    const heightOf = (tr: HTMLElement) => {
+      const name = tr.querySelector('a')?.textContent
+      if (!name) return parseFloat(tr.style.height || '0')
+      return Number(name.slice(-4)) % 5 === 0 ? 91 : ROW_H
+    }
+    const flatRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.tagName === 'TR' && this.closest('tbody')) return new DOMRect(0, 0, 0, heightOf(this))
+      return flatRect.call(this)
+    }
+    try {
+      const { loadNext } = openTwoPages()
+      const focused = await screen.findByRole('link', { name: nameOf(5) })
+      /** 화면 맨 위에 걸친 행의 이름과 화면 위에서의 위치. */
+      const topRow = () => {
+        const { scrollTop } = screen.getByTestId('page-body')
+        let y = 0
+        for (const tr of document.querySelectorAll<HTMLElement>('tbody tr')) {
+          if (y + heightOf(tr) > scrollTop) return { name: tr.querySelector('a')?.textContent, y: y - scrollTop }
+          y += heightOf(tr)
+        }
+        return null
+      }
+      await scrollTo(20 * 91 + 80 * ROW_H - 800)
+      act(() => focused.focus())
+      const before = topRow()
+
+      loadNext()
+      await waitFor(() => expect(table()).toHaveAttribute('aria-rowcount', '151'))
+      expect(topRow()).toEqual(before)
+      expect(focused.isConnected).toBe(true)
+      expect(document.activeElement).toBe(focused)
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = flatRect
+    }
+  })
+
+  test('검색칸에 글자를 넣어도 행을 다시 그리지 않는다', async () => {
+    await openList(1000)
+    await screen.findByTestId('user-list-total')
+    avatarRenders.mockClear()
+    // 디바운스(300ms) 전, 타이핑 직후를 본다.
+    fireEvent.change(screen.getByPlaceholderText('이름 또는 아이디로 검색...'), { target: { value: '구' } })
+    expect(avatarRenders).not.toHaveBeenCalled()
+  })
+
+  test('내려 둔 채 검색해 1명만 남아도 그 행이 보인다', async () => {
+    const { user } = await openList(1000)
+    await scrollTo(ROW_H * 500)
+    await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
+    await user.paste(nameOf(700))
+    await waitFor(() => expect(bodyRows()).toHaveLength(1))
+    expect(link(700)).not.toBeNull()
+    expect(document.querySelector('tr[aria-hidden="true"]')).toBeNull()
+  })
 })
