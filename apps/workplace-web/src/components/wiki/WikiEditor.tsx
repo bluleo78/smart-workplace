@@ -28,10 +28,7 @@ import { normalizeSingleLineInput } from '@/lib/singleLine'
 import { cn } from '@/lib/utils'
 import { recordingAtMs } from '@/lib/wikiRecordingLinks'
 
-import {
-  useWikiEntitySearch,
-  type WikiEntityCandidate,
-} from '../../hooks/queries/useWikiEntitySearch'
+import { useWikiEntitySearch } from '../../hooks/queries/useWikiEntitySearch'
 import { useWikiMentions } from '../../hooks/queries/useWikiMentions'
 import { useDeletePage, useSavePageFullWidth, useSaveTitle, useSetPageEditLock } from '../../hooks/queries/useWikiMutations'
 import { useWikiRecordings } from '../../hooks/queries/useWikiRecordings'
@@ -104,7 +101,7 @@ import { WikiLinkInput } from './WikiLinkInput'
 import { wikiListPath } from './wikiListPath'
 import { WikiMarkdownSourceDialog } from './WikiMarkdownSourceDialog'
 import { rememberMentionLabel, WikiMentionLabelsProvider } from './wikiMentionLabels'
-import { createWikiMentionExtension } from './wikiMentionSuggestion'
+import { createWikiMentionExtension, type WikiMentionResult } from './wikiMentionSuggestion'
 import { type WikiAiState, WikiPageHeader } from './WikiPageHeader'
 import { WikiPageSkeleton } from './WikiPageSkeleton'
 import { WikiPageStyleDialog } from './WikiPageStyleDialog'
@@ -351,19 +348,21 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
 
   // @ 통합 멘션 — suggestion 쿼리(현재 '@' 뒤 텍스트) state. 빈 문자열이면 검색 비활성.
   const [mentionQuery, setMentionQuery] = useState('')
-  // useWikiEntitySearch 결과를 확장이 읽을 candidatesRef 에 동기화 + 열린 팝업 refresh.
-  const { data: mentionCandidates } = useWikiEntitySearch(mentionQuery, spaceId)
-  const candidatesRef = useRef<WikiEntityCandidate[]>([])
+  // useWikiEntitySearch 결과를 검색어와 묶어 확장이 읽을 resultRef 에 동기화 + 열린 팝업 refresh.
+  const { data: mentionCandidates, isLoading: mentionLoading } = useWikiEntitySearch(mentionQuery, spaceId)
+  const mentionResultRef = useRef<WikiMentionResult>({ query: '', items: [] })
   const mentionRefreshRef = useRef<() => void>(() => {})
   const canEditRef = useRef(canEdit)
   useEffect(() => {
     canEditRef.current = canEdit
   })
-  // 후보가 도착하면 candidatesRef 갱신 후 열린 팝업을 강제 리렌더(비동기 브리지).
+  // 검색이 끝나면 resultRef 갱신 후 열린 팝업을 강제 리렌더(비동기 브리지). 불러오는 동안은 앞 결과를 남겨
+  // 팝업이 「검색 중」으로 그리게 한다. 실패·오프라인(요청 멈춤)은 불러오는 중이 아니라 빈 결과가 된다(WP-3314).
   useEffect(() => {
-    candidatesRef.current = mentionCandidates ?? []
+    if (mentionLoading) return
+    mentionResultRef.current = { query: mentionQuery, items: mentionCandidates ?? [] }
     mentionRefreshRef.current()
-  }, [mentionCandidates])
+  }, [mentionQuery, mentionCandidates, mentionLoading])
 
   // 멘션 확장 — 마운트 시 1회 생성. ctx ref 는 suggestion 콜백에서만 역참조되며 사용자가 '@' 를
   // 입력할 때 ProseMirror 가 호출하므로 렌더 시점에 동기 실행되지 않아 안전하다(슬래시 확장과 동일 —
@@ -373,7 +372,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       // eslint-disable-next-line react-hooks/refs
       createWikiMentionExtension({
         canEditRef,
-        candidatesRef,
+        resultRef: mentionResultRef,
         onQueryChange: (q) => setMentionQuery(q),
         refresh: mentionRefreshRef,
       }),

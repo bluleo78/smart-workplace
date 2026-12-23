@@ -27,7 +27,7 @@ describe('web editor schema', () => {
         awareness: null,
         mention: createWikiMentionExtension({
           canEditRef,
-          candidatesRef: { current: [] },
+          resultRef: { current: { query: '', items: [] } },
           onQueryChange: () => {},
           refresh: { current: () => {} },
         }),

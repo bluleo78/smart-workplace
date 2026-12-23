@@ -3,7 +3,7 @@
 
 import type { Editor } from '@tiptap/core'
 import type { SuggestionProps } from '@tiptap/suggestion'
-import tippy, { type Instance as TippyInstance } from 'tippy.js'
+import tippy, { type Instance as TippyInstance, type Placement } from 'tippy.js'
 
 /** 팝업이 지금 보이는 모습. activeId=null 은 고를 항목 없음. */
 export interface SuggestionPopupState {
@@ -62,6 +62,11 @@ export function createSuggestionPopup(): SuggestionPopup {
     if (!editor?.isEditable) popup?.hide()
   }
 
+  // 지금 보이는 쪽(위·아래)을 먼저 쓸 자리로 되먹인다(WP-3314) — popper 는 크기가 바뀔 때마다 처음 자리부터 다시 골라,
+  // 창 아래쪽에서 결과 수가 바뀌면 목록이 줄 위아래를 오간다. 이 쪽에 안 들어갈 때만 popper 가 뒤집는다.
+  const keepSide = (): Placement =>
+    popup?.popperInstance?.state.placement.startsWith('top') ? 'top-start' : 'bottom-start'
+
   return {
     onPopupChange: (state) => {
       if (open && editor) setPopupAria(editor.view.dom, state)
@@ -88,12 +93,15 @@ export function createSuggestionPopup(): SuggestionPopup {
       })
       // 후보가 늦게 도착해 목록이 커지면 열린 자리에서 창 밖으로 넘친다 — popper 는 내용 크기를 지켜보지 않아 다시 재게 한다(WP-3294).
       resizeObserver = new ResizeObserver(() => {
-        void popup?.popperInstance?.update()
+        // 쪽이 바뀌었으면 setProps 가 popper 를 새로 만들며 자리도 다시 잰다(WP-3314).
+        const placement = keepSide()
+        if (popup && popup.props.placement !== placement) popup.setProps({ placement })
+        else void popup?.popperInstance?.update()
       })
       resizeObserver.observe(content)
     },
     move: (clientRect) => {
-      popup?.setProps({ getReferenceClientRect: clientRect as () => DOMRect })
+      popup?.setProps({ getReferenceClientRect: clientRect as () => DOMRect, placement: keepSide() })
     },
     isOpen: () => open,
     hide: () => {

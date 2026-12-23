@@ -1,10 +1,11 @@
 // 위키 에디터 @ 통합 멘션용 TipTap 확장. RichInput 의 mention suggestion 을 미러하되,
 // 후보가 비동기(TanStack Query)라 @tiptap/suggestion 을 raw Extension 으로 감싸고
-// 후보/게이트/쿼리브리지를 전부 ref 로 주입한다(스테일 클로저 회피, slash 확장과 동일 패턴).
+// 결과/게이트/쿼리브리지를 전부 ref 로 주입한다(스테일 클로저 회피, slash 확장과 동일 패턴).
 //
 // 비동기 브리지: suggestion 의 char/query 변화는 ctx.onQueryChange(query) 로 컴포넌트에 알리고,
-// 컴포넌트가 useWikiEntitySearch 결과를 ctx.candidatesRef 에 채운 뒤 ctx.refresh() 로 열린 팝업을
-// 강제 갱신한다. items 콜백은 항상 candidatesRef 최신값을 반환한다.
+// 컴포넌트가 검색이 끝날 때마다 { query, items } 한 묶음을 ctx.resultRef 에 채운 뒤 ctx.refresh() 로 열린
+// 팝업을 강제 갱신한다. 팝업은 그릴 때마다 그 순간의 resultRef 를 읽고, 묶음의 검색어가 지금 검색어와 다르면
+// 「검색 중」으로 그린다 — 갱신 알림과 onStart/onUpdate 의 순서가 어떻든 앞 후보가 지금 결과로 보이지 않는다(WP-3314).
 //
 // 역할 게이트: suggestion.allow 가 ctx.canEditRef 를 읽어 VIEWER 면 팝업 자체를 막는다.
 
@@ -26,19 +27,25 @@ import { rememberMentionLabel } from './wikiMentionLabels'
 import { WikiMentionList, type WikiMentionListHandle } from './WikiMentionList'
 import { createSuggestionPopup } from './wikiSuggestionPopup'
 
+/** 검색이 끝난 결과. query 는 이 후보를 찾은 검색어(onQueryChange 로 받은 그대로). */
+export interface WikiMentionResult {
+  query: string
+  items: WikiEntityCandidate[]
+}
+
 // 확장이 외부 React 상태를 스테일 없이 참조하기 위한 컨텍스트(전부 ref/콜백).
 export interface WikiMentionContext {
   // OWNER|EDITOR 일 때만 true. allow 게이트가 매 트리거마다 읽는다.
   canEditRef: { current: boolean }
-  // useWikiEntitySearch 의 최신 후보. items 콜백이 매번 읽는다.
-  candidatesRef: { current: WikiEntityCandidate[] }
+  // 끝난 마지막 결과. query 가 지금 검색어와 다르면 아직 검색 중이다(WP-3314). 처음 값은 { query: '', items: [] }.
+  resultRef: { current: WikiMentionResult }
   // 현재 suggestion query 변경을 컴포넌트로 통지(컴포넌트가 검색 쿼리 state 에 반영).
   onQueryChange: (query: string) => void
   // 후보 도착 시 컴포넌트가 호출 — 열린 팝업을 강제 갱신(아래 render 가 등록).
   refresh: { current: () => void }
 }
 
-/** @ 통합 멘션 확장 생성. ctx 의 ref 로 후보/게이트/쿼리브리지를 동적 주입. */
+/** @ 통합 멘션 확장 생성. ctx 의 ref 로 결과/게이트/쿼리브리지를 동적 주입. */
 export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
   return Extension.create({
     name: 'wikiMentionAt',
@@ -68,12 +75,6 @@ export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
               ])
               .run()
           },
-          // 후보는 비동기로 candidatesRef 에 채워진다. query 변경을 컴포넌트에 통지하고,
-          // 현재 보유 후보를 그대로 반환(서버 검색이라 클라 필터 불필요).
-          items: ({ query }) => {
-            ctx.onQueryChange(query)
-            return ctx.candidatesRef.current
-          },
           render: () => {
             let component: ReactRenderer<WikiMentionListHandle> | null = null
             // 가장 최근 props 보관 — 후보 도착 시(refresh) 동일 clientRect 로 갱신.
@@ -81,25 +82,36 @@ export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
             // 팝업의 열림·aria·읽기 전용 전환은 슬래시 메뉴와 함께 쓰는 도우미가 맡는다(WP-3294).
             const popup = createSuggestionPopup()
             const { onPopupChange } = popup
+            // 목록에 넘길 props — 그리는 순간의 결과를 붙이고, 지금 검색어의 결과가 아니면 검색 중이다(WP-3314).
+            const view = (props: SuggestionProps<WikiEntityCandidate>) => ({
+              ...props,
+              items: ctx.resultRef.current.items,
+              searching: ctx.resultRef.current.query !== props.query,
+              onPopupChange,
+            })
             return {
               onStart: (props: SuggestionProps<WikiEntityCandidate>) => {
                 latest = props
-                // 후보 도착 시 컴포넌트가 호출할 refresh 등록 — 최신 candidatesRef 로 updateProps.
+                // 검색어는 items 가 아니라 onStart·onUpdate 에서 알린다 — 다른 멘션으로 커서를 바로 옮기면 onExit 가 items 뒤에
+                // 불려, items 에서 알린 새 검색어를 지우고 「검색 중」에 갇힌다(WP-3314).
+                ctx.onQueryChange(props.query)
+                // 후보 도착 시 컴포넌트가 호출할 refresh 등록 — 최신 resultRef 로 updateProps.
                 ctx.refresh.current = () => {
                   if (!component || !latest) return
-                  component.updateProps({ ...latest, items: ctx.candidatesRef.current, onPopupChange })
+                  component.updateProps(view(latest))
                 }
                 // 목록의 첫 알림을 놓치지 않게 만들기 전에 켠다.
                 popup.start(props.editor)
                 component = new ReactRenderer(WikiMentionList, {
-                  props: { ...props, onPopupChange },
+                  props: view(props),
                   editor: props.editor,
                 })
                 popup.show(component.element, props.clientRect)
               },
               onUpdate: (props: SuggestionProps<WikiEntityCandidate>) => {
                 latest = props
-                component?.updateProps({ ...props, onPopupChange })
+                ctx.onQueryChange(props.query)
+                component?.updateProps(view(props))
                 popup.move(props.clientRect)
               },
               onKeyDown: (props: SuggestionKeyDownProps) => {
