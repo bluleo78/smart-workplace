@@ -283,25 +283,47 @@ const FileRowBody = memo(function FileRowBody({ file: f, env }: { file: DriveFil
   )
 })
 
+/** 창 렌더링(WP-3278) 때만 주는 행 위치 — 원시값이라 행 메모가 산다. */
+type RowPositionProps = {
+  /** 0부터의 평탄 인덱스(폴더 다음 파일). */
+  position?: number
+  /** 전체 행 수. 있으면 창 렌더링 중이다. */
+  setSize?: number
+}
+
+// 창 렌더링 행의 위치 속성과 화면 밖 건너뛰기 — 창 안의 행만 그리므로 건너뛰기는 끄고 실제 높이를 잰다.
+// 알려진 한계(WP-3278 스펙): 그리지 않은 행은 브라우저 찾기(Ctrl+F)로 찾지 못한다 — 「이 폴더 거르기」로 찾는다.
+function rowPosition({ position, setSize }: RowPositionProps) {
+  if (position == null || setSize == null) return { attrs: {}, visibilityClass: DRIVE_ROW_VISIBILITY_CLASS }
+  return {
+    attrs: { 'data-index': position, 'aria-posinset': position + 1, 'aria-setsize': setSize },
+    visibilityClass: undefined,
+  }
+}
+
 /** 폴더 행 — 껍데기(선택 체크·선택 클래스)만 selected 에 따라 다시 그리고 본문은 메모로 건너뛴다(WP-2880). */
 export const DriveFolderListRow = memo(function DriveFolderListRow({
   folder: f,
   selected,
   env,
+  position,
+  setSize,
 }: {
   folder: DriveFolder
   selected: boolean
   env: DriveRowEnv
-}) {
+} & RowPositionProps) {
+  const { attrs, visibilityClass } = rowPosition({ position, setSize })
   return (
     <DrivePressRow
       {...rowPress(env, 'folder', f.id)}
       dragItem={driveDragItem('folder', f)}
       data-testid={`drive-row-folder-${f.id}`}
+      {...attrs}
       className={cn(
         // 파일 행·열 헤더(px-1)와 같은 안쪽 여백 — 이름 칸이 같은 x 에서 시작하고 모바일 아이콘·⋮ 세로줄도 맞는다.
         'group flex items-center gap-2 px-1 py-2 max-lg:min-h-14',
-        DRIVE_ROW_VISIBILITY_CLASS,
+        visibilityClass,
         rowSelectedClass(env, selected),
       )}
     >
@@ -318,21 +340,25 @@ export const DriveFileListRow = memo(function DriveFileListRow({
   selected,
   highlighted,
   env,
+  position,
+  setSize,
 }: {
   file: DriveFile
   selected: boolean
   highlighted: boolean
   env: DriveRowEnv
-}) {
+} & RowPositionProps) {
+  const { attrs, visibilityClass } = rowPosition({ position, setSize })
   return (
     <DrivePressRow
       {...rowPress(env, 'file', f.id)}
       dragItem={driveDragItem('file', f)}
       data-testid={`drive-row-file-${f.id}`}
       data-highlighted={highlighted ? 'true' : undefined}
+      {...attrs}
       className={cn(
         'group flex items-center gap-2 rounded px-1 py-2 hover:bg-accent/40 max-lg:min-h-14',
-        DRIVE_ROW_VISIBILITY_CLASS,
+        visibilityClass,
         // 도착 강조(WP-1732) — data-highlighted="true" 동안만 켜지는 키프레임(움직임 줄이기면 고정 배경).
         DRIVE_ROW_HIGHLIGHT_CLASS,
         rowSelectedClass(env, selected),

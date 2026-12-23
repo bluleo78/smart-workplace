@@ -2,9 +2,10 @@
 // 프로젝트 목록에 잇는다. 521건에서 정렬·즐겨찾기 토글이 전체 행을 다시 맞추느라 메인 스레드를 막던 것을, 화면 근처 행만 그려 일의 크기를 묶는다.
 // 행은 문서 흐름 그대로 두고 생략한 구간만 같은 높이의 spacer 로 대신한다(이슈 목록과 같은 방식).
 import type { FocusEvent, RefObject } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 
-import { useResetOnChange } from '@/hooks/useResetOnChange'
+import { useOverflowAnchorOff } from '@/hooks/useOverflowAnchorOff'
+import { useRowFocusPin } from '@/hooks/useRowFocusPin'
 import { useRowWindow } from '@/hooks/useRowWindow'
 import { useScrollAnchor } from '@/hooks/useScrollAnchor'
 import { prefixOffsets, ROW_WINDOW_THRESHOLD, type RowWindowSegment, windowedSegments } from '@/lib/rowWindow'
@@ -139,37 +140,12 @@ export function useProjectListWindow({ items, rowCount, scrollEl, listEl, headRe
     return () => observer.disconnect()
   }, [windowEnabled, scrollEl, listEl, headRef, isMobile, hasHeader, range])
 
-  // 창 렌더링 중에는 spacer 높이가 바뀌어도 브라우저가 스크롤 위치를 보정하지 않게 한다(overflow-anchor) — 보정은 useScrollAnchor 가 맡고,
-  // 브라우저 보정이 겹치면 scroll 이 되먹임돼 범위가 흔들린다. 스크롤 요소는 Page.Body 소유라 style prop 대신 붙어 있는 동안만 직접 걸고 푼다.
+  // 창 렌더링 중에는 브라우저 스크롤 앵커링을 끈다 — 보정은 useScrollAnchor 가 맡는다.
   const ranged = range !== null
-  useLayoutEffect(() => {
-    if (!ranged || !scrollEl) return
-    scrollEl.style.setProperty('overflow-anchor', 'none')
-    return () => {
-      scrollEl.style.removeProperty('overflow-anchor')
-    }
-  }, [ranged, scrollEl])
+  useOverflowAnchorOff(scrollEl, ranged)
 
-  // 초점이 있는 항목의 키 — 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
-  // 창 렌더링이 켜지거나 꺼지면 비운다 — 꺼진 동안은 초점 핸들러가 떨어져(작은 목록) 뒤이은 blur 를 못 보므로, 다시 켜졌을 때
-  // 옛 초점 행이 창 밖에 고정돼 그려지지 않게 한다.
-  const [focusedKey, setFocusedKey] = useResetOnChange<string | null>(windowEnabled, null)
-  /** 초점이 들어온 요소가 속한 항목(data-index 감싸개)의 키를 기억한다. 감싸개 밖(정렬 단추 등)이면 비운다. */
-  const onFocusCapture = useCallback(
-    (e: FocusEvent<HTMLElement>) => {
-      const wrapper = e.target instanceof Element ? e.target.closest('[data-index]') : null
-      const index = wrapper ? Number(wrapper.getAttribute('data-index')) : -1
-      setFocusedKey(index >= 0 ? (keys[index] ?? null) : null)
-    },
-    [keys, setFocusedKey],
-  )
-  /** 목록 밖으로 초점이 빠지면 고정을 푼다. 창을 바꿨다 돌아오는 blur(relatedTarget 없음 + 문서 초점 없음)는 돌아오면 복원되므로 그대로 둔다(IssueListView 와 같다). */
-  const onBlurCapture = useCallback((e: FocusEvent<HTMLElement>) => {
-    const next = e.relatedTarget as Node | null
-    if (e.currentTarget.contains(next)) return
-    if (next === null && !document.hasFocus()) return
-    setFocusedKey(null)
-  }, [setFocusedKey])
+  // 초점이 있는 항목은 창 밖으로 나가도 그린다(data-index 감싸개로 찾는다).
+  const { focusedKey, onFocusCapture, onBlurCapture } = useRowFocusPin(keys, windowEnabled, listEl)
 
   // 창 렌더링 조각 — 초점 항목은 범위 밖이어도 고정해 그린다(키로 지금 인덱스를 다시 찾는다).
   // 범위가 아직 없는 첫 렌더(레이아웃 전)도 창이 켜졌으면 전부를 같은 조각으로 낸다 — null 로 내 호출 측이 감싸개 없는 마크업으로 그리면,

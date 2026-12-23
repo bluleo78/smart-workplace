@@ -596,17 +596,24 @@ describe('긴 이름 툴팁', () => {
 
 describe('행이 많은 목록의 행 렌더', () => {
   // WP-2792: 폴더 6 + 파일 151 행을 한 번에 그리면 첫 진입에 메인 스레드가 ~100ms @4× 막혔다. 행 렌더를 긴급 렌더(건수·입력)에서 떼어
-  // 비긴급으로 돌려 React 가 시간을 나누게 한다 — 대신 모든 행은 결국 그려져야 하고, 입력·건수는 행을 기다리지 않는다.
+  // 비긴급으로 돌려 React 가 시간을 나누게 한다 — 입력·건수는 행을 기다리지 않는다.
+  // WP-3278: 100행을 넘으면 화면 근처 행만 그린다 — 목록 전체의 크기는 행의 aria-setsize 로 본다(자세한 판정은 driveRowWindow.test).
   const bigFiles = Array.from({ length: 160 }, (_, i) => createFile({ id: 1000 + i, name: `문서-${String(i + 1).padStart(3, '0')}.txt` }))
   const rowCount = () => document.querySelectorAll('[data-testid^="drive-row-file-"]').length
-  // 행 160개를 모두 그린 드라이브를 연다.
+  const setSize = () => document.querySelector('[data-testid^="drive-row-file-"]')?.getAttribute('aria-setsize')
+  // 160행 목록의 일부가 그려졌는가.
+  const expectWindowed = () => {
+    expect(setSize()).toBe('160')
+    expect(rowCount()).toBeLessThan(160)
+  }
+  // 파일 160개 드라이브를 열고 첫 행들이 그려질 때까지 기다린다.
   async function openBigDrive() {
     const opened = await openDrive({ folders: [], files: bigFiles })
-    await waitFor(() => expect(rowCount()).toBe(160), { timeout: PAGE_LOAD_TIMEOUT })
+    await waitFor(expectWindowed, { timeout: PAGE_LOAD_TIMEOUT })
     return opened
   }
 
-  test('행이 160개여도 모두 그려지고, 거르기를 넣었다 비워도 다시 모두 그려진다', async () => {
+  test('행이 160개면 일부만 그리고, 거르기를 넣었다 비워도 다시 그려진다', async () => {
     const { user } = await openBigDrive()
     await user.click(screen.getByTestId('drive-filter-input'))
     await user.paste('-15')
@@ -614,7 +621,7 @@ describe('행이 많은 목록의 행 렌더', () => {
     await waitFor(() => expect(rowCount()).toBe(10))
     expect(screen.getByTestId('drive-filter-count')).toHaveTextContent('160개 중 10개')
     await user.clear(screen.getByTestId('drive-filter-input'))
-    await waitFor(() => expect(rowCount()).toBe(160))
+    await waitFor(expectWindowed)
   })
 
   test('거르기를 넣으면 건수가 먼저 바뀌고 행은 그 뒤 따로 그려진다 — 행 렌더가 긴급 렌더에 묶이지 않는다', async () => {
@@ -624,12 +631,12 @@ describe('행이 많은 목록의 행 렌더', () => {
     await user.click(screen.getByTestId('drive-filter-input'))
     await user.paste('-15')
     await waitFor(() => expect(rowCount()).toBe(10))
-    // WP-2880: 행이 React.memo 라 거르기로 남은 행은 다시 그려지지 않는다(그리는 순간이 없다). 그래서 거름을 풀어 새로 붙는 150행이 그려지는 순간을 센다.
+    // WP-2880: 행이 React.memo 라 거르기로 남은 행은 다시 그려지지 않는다(그리는 순간이 없다). 그래서 거름을 풀어 새로 붙는 행이 그려지는 순간을 센다.
     await waitFor(() => expect(screen.getByTestId('drive-filter-count')).toHaveTextContent('160개 중 10개'))
     rowRenders.countTextAtRender = []
     rowRenders.recording = true
     await user.clear(screen.getByTestId('drive-filter-input'))
-    await waitFor(() => expect(rowCount()).toBe(160))
+    await waitFor(expectWindowed)
     // 새 행들이 그려진 모든 순간에 건수 칸은 이미 거름이 풀린 값이다(옛 「160개 중 10개」가 아니다). 행 렌더가 긴급 렌더와 같은 커밋이면 옛 값이 남는다.
     expect(rowRenders.countTextAtRender.length).toBeGreaterThan(0)
     expect(rowRenders.countTextAtRender.every((t) => t !== '160개 중 10개')).toBe(true)
@@ -639,12 +646,14 @@ describe('행이 많은 목록의 행 렌더', () => {
     const { user } = await openBigDrive()
     await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
     // WP-2880: 좁힐 때는 남는 행이 메모돼 다시 그려지지 않으니 행 렌더 순간을 셀 수 없다. 대신 건수 칸이 「160개 중 10개」가 된
-    // 첫 커밋에 행이 몇 개였는지 본다 — 행이 지연 렌더면 그 커밋에는 아직 160행, 긴급 렌더와 같은 커밋이면 이미 10행이다.
+    // 첫 커밋에 행이 몇 개였는지 본다 — 행이 지연 렌더면 그 커밋에는 아직 거르기 전 행 수, 긴급 렌더와 같은 커밋이면 이미 10행이다.
+    const drawnBefore = rowCount()
+    expect(drawnBefore).toBeGreaterThan(10)
     filterCommits.recording = true
     await user.click(screen.getByTestId('drive-filter-input'))
     await user.paste('-15')
     await waitFor(() => expect(rowCount()).toBe(10))
     const firstNarrowed = filterCommits.log.find((c) => c.countText === '160개 중 10개')
-    expect(firstNarrowed?.rows).toBe(160)
+    expect(firstNarrowed?.rows).toBe(drawnBefore)
   })
 })
