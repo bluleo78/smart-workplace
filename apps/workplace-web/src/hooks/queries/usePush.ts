@@ -16,7 +16,8 @@ export const pushKeys = {
 }
 
 // 인박스 배너의 「켜기를 눌렀는데 아직 성공하지 못했다」 표시(WP-3279). 배너가 언마운트된 사이의 성공·설정 화면에서 켠 것도
-// 지워야 해서 훅 수준 onSuccess 에서 지운다.
+// 지워야 해서 훅 수준 onSuccess 에서 지운다. 끄기에 성공해도 지운다 — 권한은 granted 로 남아, 표시가 있으면 스스로 끈
+// 사용자에게 배너가 다시 뜬다 (WP-3309).
 export const PUSH_ENABLE_ATTEMPT_KEY = 'pushPromptEnableAttempted'
 
 export function usePushConfig() {
@@ -63,7 +64,10 @@ export function useDisablePush() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: disablePush,
-    onSuccess: () => qc.setQueryData(pushKeys.device, { subscribed: false }),
+    onSuccess: () => {
+      qc.setQueryData(pushKeys.device, { subscribed: false })
+      writeStored(PUSH_ENABLE_ATTEMPT_KEY, null)
+    },
     onError: (e) => handleApiError(e, '알림을 끄지 못했습니다'),
   })
 }
