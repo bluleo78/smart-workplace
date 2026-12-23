@@ -229,7 +229,9 @@ export function useDialogFocusRestore(
       // 복원 대상이 이미 DOM 에서 제거됐을 수 있으므로 isConnected 확인 후 focus.
       if (target && target.isConnected && (shouldRestore?.(target) ?? true)) {
         event.preventDefault();
-        focusNearest(target, keyboardRef.current, preventScroll);
+        // 창 렌더링 목록의 행(data-index)은 대화상자가 열린 사이 멀리 옮겨 갔을 수 있다(이름 변경) — 끌어오면 보던 자리에서 목록이 튄다(WP-3278 리뷰 후속).
+        const inWindowedRow = target.closest('[data-index]') !== null;
+        focusNearest(target, keyboardRef.current, preventScroll || inWindowedRow);
       }
     },
     [onCloseAutoFocus, shouldRestore, preventScroll, keyboardOnly, followClosedDialogs],

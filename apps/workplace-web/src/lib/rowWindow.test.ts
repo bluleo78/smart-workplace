@@ -2,7 +2,7 @@
 // 보이는 구간(+overscan)과 겹치는 행 범위, 누적 오프셋, 생략 구간(spacer) 분할 규칙을 지킨다.
 import { describe, expect, it } from 'vitest'
 
-import { anchorScrollTop, computeRowWindow, firstVisibleEntry, prefixOffsets, windowedSegments } from './rowWindow'
+import { anchorScrollTop, computeRowWindow, firstVisibleEntry, prefixOffsets, resolveAnchor, windowedSegments } from './rowWindow'
 
 /** 균일 높이 h 인 n 개 항목의 누적 오프셋. */
 function uniform(n: number, h = 40): number[] {
@@ -129,6 +129,29 @@ describe('firstVisibleEntry', () => {
 
   it('항목이 없으면 null 이다', () => {
     expect(firstVisibleEntry([0], 0, 32)).toBeNull()
+  })
+})
+
+describe('resolveAnchor', () => {
+  const prev = ['a', 'b', 'c', 'd', 'e', 'f']
+
+  it.each([
+    ['앞에 끼거나 빠져도 앵커 그대로', ['x', 'b', 'y', 'c', 'd', 'e', 'f'], 2, 2],
+    ['다른 항목이 옮겨 가도 앵커 그대로', ['b', 'c', 'd', 'e', 'f', 'a'], 2, 2],
+    ['앵커가 뒤로 옮겨 가면 다음 항목', ['a', 'b', 'd', 'e', 'f', 'c'], 2, 3],
+    ['앵커가 앞으로 옮겨 가면 다음 항목', ['c', 'a', 'b', 'd', 'e', 'f'], 2, 3],
+    ['앵커가 옮겨 간 자리에 새 항목이 끼어도 다음 항목', ['a', 'b', 'x', 'd', 'e', 'f', 'c'], 2, 3],
+    ['바로 다음 항목과 자리만 바뀌어도 다음 항목', ['a', 'b', 'd', 'c', 'e', 'f'], 2, 3],
+    ['다음 항목도 사라졌으면 그다음', ['a', 'b', 'e', 'f', 'c'], 2, 4],
+    ['마지막 항목이 옮겨 가면 뒤가 없어 앞의 가장 가까운 항목', ['f', 'a', 'b', 'c', 'd', 'e'], 5, 4],
+    ['이웃과 묶음째 옮겨 가면 앵커를 따라간다', ['e', 'f', 'a', 'b', 'c', 'd'], 4, 4],
+    ['순서가 통째로 뒤집히면 앵커를 따라간다', ['f', 'e', 'd', 'c', 'b', 'a'], 2, 2],
+  ])('%s', (_name, next, index, expected) => {
+    expect(resolveAnchor(prev, next, index)).toEqual({ from: expected, to: next.indexOf(prev[expected]) })
+  })
+
+  it('앵커가 새 목록에 없으면 null 이다', () => {
+    expect(resolveAnchor(prev, ['a', 'b', 'd'], 2)).toBeNull()
   })
 })
 

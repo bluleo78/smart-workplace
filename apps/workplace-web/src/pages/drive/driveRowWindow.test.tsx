@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 드라이브 폴더의 행이 100개를 넘으면 화면 근처 행만 그린다(WP-3278) — 파일 1,000건에서 첫 렌더가 1초 가까이 막히던 것을 막는다.
 // jsdom 은 레이아웃이 없어 스크롤 영역(drive-dropzone)의 clientHeight 와 목록(ul)의 화면 위치만 흉내 낸다. 행 높이는 잴 수 없어 기본값(49px)이 쓰인다.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { driveBaseHandlers, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
@@ -55,8 +55,8 @@ afterEach(() => {
 })
 
 /** 드라이브를 띄우고 첫 행이 그려질 때까지 기다린다. */
-async function openDrive({ fileList = files, search = '' } = {}) {
-  const view = renderDrivePage(SPACE_ID, { search, handlers: driveBaseHandlers({ items: { folders, files: fileList } }) })
+async function openDrive({ getFiles = () => files, search = '' } = {}) {
+  const view = renderDrivePage(SPACE_ID, { search, handlers: driveBaseHandlers({ items: () => ({ folders, files: getFiles() }) }) })
   await screen.findByTestId('drive-row-folder-1', {}, { timeout: PAGE_LOAD_TIMEOUT })
   return view
 }
@@ -84,7 +84,7 @@ describe('드라이브 행 창 렌더링', () => {
   })
 
   test('정확히 100개면 전부 그리고 aria-setsize·spacer 가 없다', async () => {
-    await openDrive({ fileList: files.slice(0, 88) })
+    await openDrive({ getFiles: () => files.slice(0, 88) })
     expect(rows()).toHaveLength(100)
     expect(document.querySelector('[aria-setsize], [data-index], ul > li[aria-hidden="true"]')).toBeNull()
   })
@@ -145,6 +145,50 @@ describe('드라이브 행 창 렌더링', () => {
     expect(fileRow(2)).not.toBeNull()
     expect(screen.queryByTestId('drive-row-folder-11')).toBeNull()
     expect(fileRow(3)).toBeNull()
+  })
+
+  /** 파일 목록을 바꿔 가며 띄운다 — 다른 사람이 이름을 바꾼 뒤의 재조회를 흉내 낸다. */
+  async function openMutable() {
+    let fileList = files
+    const view = await openDrive({ getFiles: () => fileList })
+    /** n 번째 파일의 이름을 바꿔 이름순 맨 끝으로 보내고 다시 불러온다. */
+    const moveToEnd = async (n: number) => {
+      const moved = { ...files[n - 1], name: '힣.txt' }
+      fileList = [...files.filter((f) => f.id !== moved.id), moved]
+      await act(() => view.queryClient.invalidateQueries())
+      await waitFor(() => expect(fileRow(n + 1)).toHaveAttribute('aria-posinset', String(folders.length + n)))
+    }
+    return { ...view, moveToEnd }
+  }
+
+  test('화면 맨 위 행의 이름이 바뀌어 옮겨 가도 목록은 보던 자리에 있다', async () => {
+    const { moveToEnd } = await openMutable()
+    const zone = screen.getByTestId('drive-dropzone')
+    zone.scrollTo = ((opts: ScrollToOptions) => void (zone.scrollTop = opts.top ?? 0)) as typeof zone.scrollTo
+    // 파일 489(평탄 인덱스 500)가 맨 위에 걸린다
+    await scrollTo(ROW_H * 500 + 10)
+    await moveToEnd(489)
+    // 다음 행(파일 490)이 한 칸 당겨진 만큼만 따라간다
+    expect(zone.scrollTop).toBe(ROW_H * 499 + 10)
+  })
+
+  test('행의 ⋯ 메뉴로 연 이름 변경 창이 떠 있는 동안 그 행이 창 밖으로 옮겨 가도 닫으면 초점이 그 행으로 돌아온다', async () => {
+    const { user, moveToEnd } = await openMutable()
+    const more = within(fileRow(3)!).getByRole('button', { name: '파일-0003.txt 더보기' })
+    act(() => more.focus())
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('menuitem', { name: '이름 변경' }))
+    await screen.findByTestId('rename-dialog-input')
+
+    await moveToEnd(3)
+    expect(fileRow(3)).toHaveAttribute('aria-posinset', String(TOTAL))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('rename-dialog-input')).toBeNull())
+    await waitFor(() => expect(fileRow(3)).toContainElement(document.activeElement as HTMLElement))
+
+    // 목록 밖으로 초점이 가면 고정이 풀린다
+    act(() => screen.getByTestId('drive-filter-input').focus())
+    await waitFor(() => expect(fileRow(3)).toBeNull())
   })
 
   test('전체 선택 뒤 스크롤해 새로 그려진 행도 체크돼 있고 선택 1012개다', async () => {

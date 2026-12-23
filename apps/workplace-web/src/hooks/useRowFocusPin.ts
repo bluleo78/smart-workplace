@@ -1,8 +1,10 @@
 // useRowFocusPin — 창 렌더링 목록에서 초점이 있는 항목을 기억하는 훅(WP-2881 프로젝트 목록에서 꺼냄, WP-3278 드라이브와 함께 쓴다).
 // 초점이 있는 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로, 호출 측이 그 키의 항목을 늘 그린다.
-import { type FocusEvent, useCallback, useLayoutEffect } from 'react'
+// 항목에서 연 메뉴·대화상자에 초점이 가 있는 동안에도 고정을 지킨다 — 닫힐 때 초점이 돌아올 항목이 DOM 에 있어야 한다.
+import { type FocusEvent, useCallback, useEffect, useLayoutEffect } from 'react'
 
 import { useResetOnChange } from '@/hooks/useResetOnChange'
+import { OPEN_OVERLAY_SELECTOR } from '@/lib/escapeOverlay'
 
 /** 요소가 속한 항목(data-index)의 키. 항목 밖이면 null. */
 function keyAt(el: EventTarget | null, keys: readonly string[]): string | null {
@@ -26,17 +28,30 @@ export function useRowFocusPin(keys: readonly string[], enabled: boolean, listEl
     const key = listEl.contains(active) ? keyAt(active, keys) : null
     if (key != null) setFocusedKey(key)
   }, [enabled, listEl, keys, setFocusedKey])
-  /** 초점이 들어온 요소가 속한 항목(data-index)의 키를 기억한다. 항목 밖(정렬 단추 등)이면 비운다. */
+  // 초점이 목록 밖 요소로 가면 고정을 푼다. 메뉴·대화상자는 예외 — 그 사이 항목이 창 밖으로 옮겨 가도(이름 변경) 닫힐 때 초점이 돌아온다(WP-3278 리뷰 후속).
+  // 목록의 blur 가 아니라 문서에서 듣는 까닭: 대화상자를 거쳐 다른 곳으로 간 초점은 목록이 볼 수 없다. 목록을 담은 대화상자는 예외로 치지 않는다.
+  const pinned = focusedKey != null
+  useEffect(() => {
+    if (!pinned || !listEl) return
+    const onFocusIn = (e: globalThis.FocusEvent) => {
+      if (!(e.target instanceof Element) || listEl.contains(e.target)) return
+      const overlay = e.target.closest(OPEN_OVERLAY_SELECTOR)
+      if (!overlay || overlay.contains(listEl)) setFocusedKey(null)
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [pinned, listEl, setFocusedKey])
+  /** 초점이 들어온 요소가 속한 항목(data-index)의 키를 기억한다. 항목 밖(정렬 단추 등)이면 비운다. 행이 연 메뉴(포털)의 초점도 React 트리로 올라오지만 무시한다. */
   const onFocusCapture = useCallback(
-    (e: FocusEvent<HTMLElement>) => setFocusedKey(keyAt(e.target, keys)),
+    (e: FocusEvent<HTMLElement>) => {
+      if (e.currentTarget.contains(e.target)) setFocusedKey(keyAt(e.target, keys))
+    },
     [keys, setFocusedKey],
   )
-  /** 목록 밖으로 초점이 빠지면 고정을 푼다. 창을 바꿨다 돌아오는 blur(relatedTarget 없음 + 문서 초점 없음)는 돌아오면 복원되므로 그대로 둔다(IssueListView 와 같다). */
+  /** 초점이 아무 데로도 가지 않고 빠지면(빈 곳 클릭) 고정을 푼다 — 다른 요소로 간 것은 위 focusin 이 가린다. 창을 바꿨다 돌아오는 blur(relatedTarget 없음 + 문서 초점 없음)는 돌아오면 복원되므로 그대로 둔다. */
   const onBlurCapture = useCallback(
     (e: FocusEvent<HTMLElement>) => {
-      const next = e.relatedTarget as Node | null
-      if (e.currentTarget.contains(next)) return
-      if (next === null && !document.hasFocus()) return
+      if (e.relatedTarget !== null || !e.currentTarget.contains(e.target) || !document.hasFocus()) return
       setFocusedKey(null)
     },
     [setFocusedKey],

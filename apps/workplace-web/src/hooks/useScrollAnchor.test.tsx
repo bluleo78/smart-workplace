@@ -82,6 +82,24 @@ describe('useScrollAnchor', () => {
     expect(writes).toEqual([])
   })
 
+  it('앵커 항목이 스스로 옮겨 가면 따라가지 않고 다음 항목을 제자리에 둔다', () => {
+    const { el, writes } = makeScrollEl(0)
+    const keys = keysOf(100)
+    const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {
+      initialProps: { keys, offsets: offsetsOf(100) },
+    })
+    scrollTo(el, 1234) // 앵커 k30, 다음 항목 k31
+    writes.length = 0
+    // k30 이 맨 뒤로 — k31 이 한 칸(40px) 당겨진 만큼만 줄인다.
+    const others = keys.filter((k) => k !== 'k30')
+    rerender({ keys: [...others, 'k30'], offsets: offsetsOf(100) })
+    expect(writes).toEqual([1234 - 40])
+    // 다시 맨 앞으로 옮겨 가면 앵커(k29)는 제 순서를 지켜 한 칸 밀린 만큼 늘린다.
+    writes.length = 0
+    rerender({ keys: ['k30', ...others], offsets: offsetsOf(100) })
+    expect(writes).toEqual([1234])
+  })
+
   it('앵커 키가 사라지면(필터·접힘) 보정하지 않는다', () => {
     const { el, writes } = makeScrollEl(0)
     const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {
