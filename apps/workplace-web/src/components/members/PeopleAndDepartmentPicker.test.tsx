@@ -409,6 +409,26 @@ describe('PeopleAndDepartmentPicker', () => {
       await waitFor(() => expect(status().textContent).toBe('후보 1건'))
     })
 
+    it('연결이 끊긴 채 열어도 처음부터 보이는 실패 문구를 알린다(WP-3281)', async () => {
+      goOffline()
+      renderPicker(() => page([person(1, '김하나')]), { onSelectDepartment: vi.fn() })
+      await expectListAndStatus('사람을 불러오지 못했습니다 · 조직도·내 그룹을 불러오지 못했습니다')
+
+      // 다시 연결되면 실패 문구가 남지 않는다.
+      goOnline()
+      await screen.findByRole('option', { name: /김하나/ })
+      await waitFor(() => expect(status().textContent).not.toContain('불러오지 못했습니다'))
+    })
+
+    it('정상으로 열면 기본 목록을 알리지 않는다(WP-3281)', async () => {
+      renderPicker(() => page([person(1, '김하나')]), { onSelectDepartment: vi.fn() })
+      const seen = recordStatus()
+      await screen.findByRole('option', { name: /김하나/ })
+      await waitFor(() => expect(screen.getByTestId('share-target-tab-groups').textContent).toBe('내 그룹0'))
+      await afterFill()
+      expect(seen).toEqual([])
+    })
+
     it('부서가 맞는데 사람 조회가 연결 끊김으로 멈추면 함께 알리고, 다시 연결되면 거둔다(WP-3281)', async () => {
       const { search } = renderPicker((q) => page([q ? person(3, '김개발') : person(1, '김하나')]), {
         shared: [devTeam],

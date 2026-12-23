@@ -655,6 +655,8 @@ export function PeopleAndDepartmentPicker({
             ready={peopleFresh}
             text={resultText}
             testId={tid('result-status')}
+            // 연결이 끊긴 채 열면 첫 렌더부터 실패 문구가 보인다 — 키가 바뀌지 않으니 처음 것도 알린다. 정상으로 연 기본 목록은 알리지 않는다(WP-3281).
+            announceInitial={failureText != null}
           />
           <p id={keyHintId} className="sr-only">
             위·아래 화살표로 후보를 고르고 Enter 로 추가합니다. {expandTargets && `${expandTargets}은 오른쪽 화살표로 펼쳐 하위와 구성원을 보고 왼쪽 화살표로 접습니다. `}
