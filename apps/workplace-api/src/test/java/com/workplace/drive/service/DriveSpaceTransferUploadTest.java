@@ -13,7 +13,6 @@ import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveTransferLinkForbiddenException;
 import com.workplace.drive.repository.DriveTransferLinkRepository.TransferLinkRow;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.BoundedBody;
 import java.io.ByteArrayInputStream;
 import java.util.List;
@@ -28,7 +27,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 class DriveSpaceTransferUploadTest extends DriveSpaceTransferTestSupport {
 
   @Autowired DriveUploadSessionService sessions;
-  @Autowired DriveTransferLinkService links;
 
   @Test
   void sessionCompletesIntoMovedFolder() throws Exception {
@@ -179,14 +177,6 @@ class DriveSpaceTransferUploadTest extends DriveSpaceTransferTestSupport {
     return consumed(
         links.issueUploadLink(userId, source, new CreateUploadLinkRequest(folderId, "u.txt")).url(),
         DriveTransferLinkService.KIND_UPLOAD);
-  }
-
-  /** 공개 주소의 토큰을 공개 경로처럼(테넌트 컨텍스트 없이) 소비한다. */
-  private TransferLinkRow consumed(String url, String kind) {
-    TenantContext.clear();
-    TransferLinkRow link = links.consume(url.substring(url.lastIndexOf('/') + 1), kind);
-    TenantContext.set(1L);
-    return link;
   }
 
   /** 그 사용자의 링크 사용 감사 메타(JSON). */

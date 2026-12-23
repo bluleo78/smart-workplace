@@ -8,7 +8,6 @@ import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.exception.DriveUploadOffsetMismatchException;
 import com.workplace.drive.exception.DriveUploadSessionException;
 import com.workplace.drive.exception.DriveUploadSessionNotFoundException;
-import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveUploadSessionRepository;
 import com.workplace.drive.repository.DriveUploadSessionRepository.SessionRow;
 import com.workplace.file.exception.FileSizeLimitExceededException;
@@ -56,7 +55,6 @@ public class DriveUploadSessionService {
 
   private final DriveUploadSessionRepository sessions;
   private final DriveFileService fileService;
-  private final DriveFolderRepository folders;
   private final DriveQuotaService quota;
   // WP-2600: 드라이브 파일당 상한(1GB) — start 가 범주 표 대신 이 값으로 거른다.
   private final DriveUploadLimits limits;
@@ -72,7 +70,6 @@ public class DriveUploadSessionService {
   public DriveUploadSessionService(
       DriveUploadSessionRepository sessions,
       DriveFileService fileService,
-      DriveFolderRepository folders,
       DriveQuotaService quota,
       DriveUploadLimits limits,
       FileStore fileStore,
@@ -80,7 +77,6 @@ public class DriveUploadSessionService {
       @Value("${workplace.drive.upload-session.chunk-size:8MB}") String chunkSize) {
     this.sessions = sessions;
     this.fileService = fileService;
-    this.folders = folders;
     this.quota = quota;
     this.limits = limits;
     this.fileStore = fileStore;
@@ -240,8 +236,9 @@ public class DriveUploadSessionService {
    * <p>폴더에 올리는 세션은 폴더를 따라간다(WP-3316) — 폴더가 다른 공간으로 옮겨졌으면 그 공간에 저장하고 편집 권한도 그 공간으로 본다. 루트는 세션의 공간
    * 그대로다.
    *
-   * <p>잠금 순서: 세션 행(FOR UPDATE) → 폴더 행(FOR SHARE) → 저장 핵심의 테넌트 advisory lock. 공간 이동은 세션 행을 건너뛰며
-   * 잠그므로(SKIP LOCKED) 이 순서와 교착하지 않는다.
+   * <p>잠금 순서: 세션 행(FOR UPDATE) → 폴더 행(FOR SHARE) → 공간 행(FOR KEY SHARE, WP-3337) → 저장 핵심의 테넌트
+   * advisory lock. 공간 이동은 세션 행을 건너뛰며 잠그므로(SKIP LOCKED) 이 순서와 교착하지 않는다. 폴더에 올릴 때는 영구 삭제와 교착하지 않게 공간
+   * 행을 기다리지 않는다.
    *
    * <p>임시 파일 길이가 전체 크기와 다르면(유실) 세션 행을 지우고 404 를 던진다 — 이 404 는 롤백하지 않아({@code noRollbackFor}) 지우기가
    * 커밋되고, 화면은 처음부터 다시 올린다. 이 예외는 저장 전 단계에서만 나므로 롤백하지 않아도 남는 쓰기가 없다.
@@ -285,7 +282,7 @@ public class DriveUploadSessionService {
 
   /**
    * 폴더가 지금 있는 공간에 저장한다(WP-3316). 폴더를 공유 잠금해 공간을 읽으므로 저장하는 동안 옮겨지지 않는다. 폴더가 있는 공간의 구성원이 아니면 폴더가 보이지
-   * 않는 것이므로, 공간 오류가 아니라 없는 폴더와 같은 404 를 낸다(WP-2644).
+   * 않는 것이므로, 공간 오류가 아니라 없는 폴더와 같은 404 를 낸다(WP-2644). 지워지는 중인 공간도 같은 404 다(WP-3337).
    */
   private DriveFileResponse uploadToCurrentSpace(long callerId, SessionRow row, UploadSource source)
       throws IOException {
@@ -293,10 +290,7 @@ public class DriveUploadSessionService {
     if (folderId == null) {
       return fileService.upload(callerId, row.spaceId(), null, source);
     }
-    long spaceId =
-        folders
-            .lockLiveSpaceId(folderId)
-            .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    long spaceId = fileService.lockUploadFolderSpace(folderId);
     try {
       return fileService.upload(callerId, spaceId, folderId, source);
     } catch (DriveSpaceNotFoundException e) {

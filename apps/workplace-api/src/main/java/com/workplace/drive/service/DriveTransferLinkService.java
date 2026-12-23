@@ -17,6 +17,7 @@ import com.workplace.drive.exception.DriveTransferLinkNotFoundException;
 import com.workplace.drive.exception.DriveTransferUploadRejectedException;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
+import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.drive.repository.DriveTransferLinkRepository;
 import com.workplace.drive.repository.DriveTransferLinkRepository.TransferLinkRow;
 import com.workplace.file.exception.FileBlobMissingException;
@@ -42,6 +43,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -94,6 +96,7 @@ public class DriveTransferLinkService {
   private final DriveTransferLinkRepository links;
   private final DriveFileRepository files;
   private final DriveFolderRepository folders;
+  private final DriveSpaceRepository spaces;
   private final DrivePermissions perms;
   private final FileUploadService fileUpload;
   private final MembershipGuard membershipGuard;
@@ -123,6 +126,7 @@ public class DriveTransferLinkService {
       DriveTransferLinkRepository links,
       DriveFileRepository files,
       DriveFolderRepository folders,
+      DriveSpaceRepository spaces,
       DrivePermissions perms,
       FileUploadService fileUpload,
       MembershipGuard membershipGuard,
@@ -137,6 +141,7 @@ public class DriveTransferLinkService {
     this.links = links;
     this.files = files;
     this.folders = folders;
+    this.spaces = spaces;
     this.perms = perms;
     this.fileUpload = fileUpload;
     this.membershipGuard = membershipGuard;
@@ -467,12 +472,12 @@ public class DriveTransferLinkService {
                     .orElseThrow(() -> new DriveFolderNotFoundException(link.folderId()));
         fileService.validateUploadTarget(link.userId(), spaceId, link.folderId());
       }
-    } catch (DriveFileNotFoundException e) {
-      throw fileGoneOrLostPermission(link);
-    } catch (DriveSpaceNotFoundException | DriveForbiddenException e) {
-      throw lostUploadPermission();
-    } catch (DriveFolderNotFoundException | DriveInvalidTargetException e) {
-      throw uploadFolderGone();
+    } catch (DriveFileNotFoundException
+        | DriveFolderNotFoundException
+        | DriveInvalidTargetException
+        | DriveSpaceNotFoundException
+        | DriveForbiddenException e) {
+      throw uploadTargetLost(link, e);
     }
   }
 
@@ -556,13 +561,12 @@ public class DriveTransferLinkService {
                         userAgent);
                     return saved;
                   }));
-    } catch (DriveFileNotFoundException e) {
-      // 재확인과 이 트랜잭션 사이에 대상 파일이 휴지통으로 갔다(예외 문구의 내부 id 를 드러내지 않는다).
-      throw fileGoneOrLostPermission(link);
-    } catch (DriveSpaceNotFoundException | DriveForbiddenException e) {
-      throw lostUploadPermission();
-    } catch (DriveFolderNotFoundException | DriveInvalidTargetException e) {
-      throw uploadFolderGone();
+    } catch (DriveFileNotFoundException
+        | DriveFolderNotFoundException
+        | DriveInvalidTargetException
+        | DriveSpaceNotFoundException
+        | DriveForbiddenException e) {
+      throw uploadTargetLost(link, e);
     } catch (DuplicateKeyException e) {
       // 이름 경로에서 동명 행을 못 찾은 직후 다른 요청이 같은 이름을 만들었다(유일 인덱스 uq_drive_file_active_name, 최종 리뷰 m1).
       // 다른 무결성 위반까지 이 문구로 감추지 않게 유일 위반(DuplicateKeyException)만 받는다.
@@ -582,16 +586,14 @@ public class DriveTransferLinkService {
   }
 
   /**
-   * 저장할 공간(트랜잭션 안) — 폴더 링크는 폴더를 따라간다(WP-3316): 폴더를 공유 잠금해 지금 공간을 읽고, 권한은 저장 핵심이 그 공간으로 본다. 루트 링크는
-   * 링크의 공간, 파일 지정 링크는 저장이 파일의 지금 공간을 쓰므로 이 값을 보지 않는다.
+   * 저장할 공간(트랜잭션 안) — 폴더 링크는 폴더를 따라간다(WP-3316): 폴더를 공유 잠금해 지금 공간을 읽고, 권한은 저장 핵심이 그 공간으로 본다. 지워지는 중인
+   * 공간은 기다리지 않고 없는 폴더로 끝낸다(WP-3337). 루트 링크는 링크의 공간, 파일 지정 링크는 저장이 파일의 지금 공간을 쓰므로 이 값을 보지 않는다.
    */
   private long lockUploadSpaceId(TransferLinkRow link) {
     if (link.driveFileId() != null || link.folderId() == null) {
       return link.spaceId();
     }
-    return folders
-        .lockLiveSpaceId(link.folderId())
-        .orElseThrow(() -> new DriveFolderNotFoundException(link.folderId()));
+    return fileService.lockUploadFolderSpace(link.folderId());
   }
 
   /** 방금 저장한 파일의 지금 공간(감사용, WP-3316) — 저장이 행을 잠근 같은 트랜잭션에서 읽어 어긋나지 않는다. */
@@ -676,12 +678,41 @@ public class DriveTransferLinkService {
   }
 
   /**
+   * 재확인·저장이 대상이나 권한을 잃어 실패했을 때의 링크 응답 — 두 곳이 같은 상태 코드를 내게 한 곳에서 바꾼다. 핵심 예외 문구의 내부 id 는 드러내지 않는다.
+   */
+  private RuntimeException uploadTargetLost(TransferLinkRow link, RuntimeException cause) {
+    return switch (cause) {
+      case DriveFileNotFoundException e -> fileGoneOrLostPermission(link);
+      case DriveSpaceNotFoundException e -> spaceGoneOrLostPermission(link);
+      case DriveForbiddenException e -> lostUploadPermission();
+      default -> uploadFolderGone();
+    };
+  }
+
+  /**
    * 파일 지정 링크에서 FileNotFound 를 받았을 때의 응답 선택(WP-1424). 파일 쓰기 가드는 공간 비멤버도 FileNotFound 로 숨기므로, 파일 행이
    * 아직 살아 있으면 발급자가 공간 권한을 잃은 것(권한 상실)이고 행이 없을 때만 파일이 사라진 것이다.
    */
   private RuntimeException fileGoneOrLostPermission(TransferLinkRow link) {
-    return link.driveFileId() != null && files.findRow(link.driveFileId()).isPresent()
+    return link.driveFileId() != null
+            && existsInTx(() -> files.findRow(link.driveFileId()).isPresent())
         ? lostUploadPermission()
         : uploadFileGone();
+  }
+
+  /**
+   * SpaceNotFound 를 받았을 때의 응답 선택(WP-3337). 역할 확인은 공간 비멤버도 SpaceNotFound 로 숨기므로, 루트 링크의 공간 행이 없을 때만
+   * 공간이 영구 삭제된 것(404)이고 그 밖은 권한 상실이다. 폴더·파일 지정 링크는 지금 공간이 링크의 공간과 다를 수 있어 보지 않는다.
+   */
+  private RuntimeException spaceGoneOrLostPermission(TransferLinkRow link) {
+    boolean rootLink = link.driveFileId() == null && link.folderId() == null;
+    return rootLink && !existsInTx(() -> spaces.exists(link.spaceId()))
+        ? new DriveTransferLinkNotFoundException("올릴 공간을 찾을 수 없습니다. 새 링크를 발급받으세요")
+        : lostUploadPermission();
+  }
+
+  /** 있는지를 트랜잭션 안에서 본다 — 저장 트랜잭션이 끝난 뒤의 맨 조회는 테넌트가 걸리지 않아 RLS 가 있는 행도 숨긴다(WP-3337). */
+  private boolean existsInTx(BooleanSupplier exists) {
+    return Boolean.TRUE.equals(tx.execute(s -> exists.getAsBoolean()));
   }
 }

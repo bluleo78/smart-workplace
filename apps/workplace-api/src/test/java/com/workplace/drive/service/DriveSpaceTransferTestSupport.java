@@ -11,6 +11,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.drive.dto.CreateShareLinkRequest;
 import com.workplace.drive.repository.DriveFileRefRepository;
+import com.workplace.drive.repository.DriveTransferLinkRepository.TransferLinkRow;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
 import java.util.ArrayList;
@@ -37,6 +38,7 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
   @Autowired protected DriveTrashService trashService;
   @Autowired protected DriveShareLinkService shareLinks;
   @Autowired protected DriveFileRefRepository refs;
+  @Autowired protected DriveTransferLinkService links;
 
   /** 원본·대상 공간의 소유자. */
   protected long owner;
@@ -132,6 +134,14 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
         owner,
         new DriveShareLinkService.Target.Folder(folderId),
         new CreateShareLinkRequest(audience, null, null));
+  }
+
+  /** 공개 주소의 토큰을 공개 경로처럼(테넌트 컨텍스트 없이) 소비한다. */
+  protected TransferLinkRow consumed(String url, String kind) {
+    TenantContext.clear();
+    TransferLinkRow link = links.consume(url.substring(url.lastIndexOf('/') + 1), kind);
+    TenantContext.set(1L);
+    return link;
   }
 
   /** 다른 스레드에서 테넌트 1 로 실행한다 — 끝나면 컨텍스트를 지운다. */

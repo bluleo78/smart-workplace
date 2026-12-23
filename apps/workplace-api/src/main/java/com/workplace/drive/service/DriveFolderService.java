@@ -54,6 +54,7 @@ public class DriveFolderService {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 폴더명 정규화·검사 — NFC(중복검사·검색 일관) + 경로 문자·"."·".." 차단(ZIP 경로 안전, WP-339).
     String folderName = SafeFileNames.validate(name, "폴더");
+    perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
     requireLiveParent(spaceId, parentId);
     // 같은 이름이 있으면 409 — 「있나 확인 → 넣기」로 나누면 그 사이 같은 이름을 동시에 만드는 요청이 유니크 위반(트랜잭션 깨짐, DB 원문 409)을
     // 냈다(WP-1619). 「없을 때만 넣기」 한 문장으로 확인과 넣기를 함께 하고, 비면(이미 있음·동시 요청이 먼저 만듦) 같은 이름 충돌로 알린다.
@@ -79,6 +80,7 @@ public class DriveFolderService {
     // 폴더명 NFC 정규화(merge 키 일관) + 경로·제어 문자는 "_" 로(WP-339). 업로드하는 폴더 이름은 사용자가 고칠 수 없어, 거절하면 트리가
     // 반쯤 올라간 채 멈추므로 바꿔 받는다.
     String nfcName = SafeFileNames.sanitize(name, "_");
+    perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
     requireLiveParent(spaceId, parentId);
     // 이미 있으면 그대로 돌려준다 — 기존 폴더 재사용(merge)은 변경이 아니라 알림을 내지 않는다.
     Optional<DriveFolderResponse> existing = findLive(spaceId, parentId, nfcName);
@@ -354,6 +356,7 @@ public class DriveFolderService {
     requireEditorHidingFolder(spaceId, callerId, folderId);
     // 이동과 같은 이유로 확인 전에 공간 구조를 잠근다(WP-762) — 복사 중 대상이 원본 하위로 옮겨지면 복제가 끝없이 이어진다.
     folders.lockSpaceTree(spaceId);
+    perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
     requireStillInSpace(folderId, spaceId);
     validateTarget(spaceId, folderId, targetParentId);
     // 원본은 읽기만 하므로 공유 잠금 — 복사하는 동안 원본 폴더에 새 폴더를 만들거나 파일을 넣는 일을 막지 않는다(WP-3342).
