@@ -625,9 +625,11 @@ public class FileUploadService {
    * 기존 FILE 의 디스크 blob 을 새 파일로 물리 복제하고 새 FILE row(영구, expires_at=null)를 만든다. drive 복사용.
    *
    * <p>별도 @Transactional 을 두지 않으므로 호출자(drive copy 서비스)의 트랜잭션에 합류한다(propagation REQUIRED). 따라서 복사
-   * 작업이 실패해 롤백되면 새 FILE row·drive_file row 가 함께 사라진다(부분 커밋 없음). 단, 이미 디스크에 기록된 blob 은 비-트랜잭션 리소스라
-   * DB row 없이 디스크에 남을 수 있다(드문 실패경로 한계 — 후속 하드닝/스윕 대상, leak-free 아님). 해피패스(커밋)에서는 원본과 완전히 독립된 영구 파일이
-   * 된다.
+   * 작업이 실패해 롤백되면 새 FILE row·drive_file row 가 함께 사라진다(부분 커밋 없음). 디스크에 쓴 복사본·썸네일은 롤백이 확정되면 지우고, 커밋
+   * 여부를 모르면 남긴다({@link FileStore#deleteOnRollback}). 커밋되면 원본과 완전히 독립된 영구 파일이 된다.
+   *
+   * <p>WP-3277: 원본 썸네일이 있으면 파일째 복사해 새 행에 묶는다. 없거나 복사에 실패하면 복사는 그대로 성공시키고, 썸네일 대상이고 시도가 남았으면 재시도 표시를
+   * 남겨 {@link ThumbnailRetryScheduler} 가 만든다 — 복사 트랜잭션 안에서는 이미지를 디코드하지 않는다.
    *
    * @return 새로 만든 FILE.id
    */
@@ -646,7 +648,18 @@ public class FileUploadService {
 
     // 복사본도 같은 도메인(FILES)·현재 테넌트·오늘 날짜 경로에 저장.
     String destRel = pathBuilder.buildWithExtensionOf(StorageDomain.FILES, record.getStoredName());
+    // 쓰기 전에 롤백 정리를 걸어, 복사 뒤 어디서 실패해도 FILE 행 없는 blob 이 남지 않게 한다.
+    fileStore.deleteOnRollback(destRel);
     fileStore.copy(record.getStoragePath(), destRel);
+    String thumbnail = copyThumbnail(record.getThumbnailPath(), destRel);
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    // 만들다 실패한 횟수는 물려받는다 — 상한까지 실패한(또는 서버를 죽인) 이미지를 복사로 다시 디코드하지 않게. 만들어진 적이 있으면 0 부터 센다.
+    int attempts = record.getThumbnailPath() == null ? record.getThumbnailAttempts() : 0;
+    // 썸네일 대상인데 못 가져왔고 시도가 남았으면 바로 재시도 대상이 되게 표시한다.
+    boolean retry =
+        thumbnail == null
+            && isThumbnailTarget(record.getCategory(), record.getSizeBytes())
+            && attempts < ThumbnailRetryScheduler.MAX_ATTEMPTS;
 
     // stored_name = 경로의 마지막 세그먼트(uuid.ext).
     String storedName = destRel.substring(destRel.lastIndexOf('/') + 1);
@@ -661,11 +674,40 @@ public class FileUploadService {
             .set(FILE.CATEGORY, record.getCategory())
             .set(FILE.STORAGE_PATH, destRel) // 상대경로 저장
             .set(FILE.UPLOADED_BY, callerId)
-            .set(FILE.CREATED_AT, OffsetDateTime.now(ZoneOffset.UTC))
+            .set(FILE.THUMBNAIL_PATH, thumbnail)
+            .set(FILE.THUMBNAIL_RETRY_AT, retry ? now : null)
+            .set(FILE.THUMBNAIL_ATTEMPTS, attempts)
+            .set(FILE.CREATED_AT, now)
             .returning(FILE.ID)
             .fetchOne()
             .getId();
     log.info("File copied: src={}, new={}, name={}", srcFileId, newId, record.getOriginalName());
     return newId;
+  }
+
+  /**
+   * 원본 썸네일을 복사본(`destRel`)과 같은 폴더에 새 이름으로 복사한다(WP-3277). 원본을 지워도 남도록 파일을 따로 둔다.
+   *
+   * @return 복사한 썸네일의 상대경로. 원본 썸네일이 없거나 복사에 실패하면 null(원본 복사는 막지 않는다)
+   */
+  private String copyThumbnail(String srcThumbnail, String destRel) {
+    if (srcThumbnail == null) {
+      return null;
+    }
+    String dest =
+        destRel.substring(0, destRel.lastIndexOf('/') + 1) + ThumbnailGenerator.newFileName();
+    fileStore.deleteOnRollback(dest);
+    try {
+      if (!fileStore.exists(srcThumbnail)) {
+        return null;
+      }
+      fileStore.copy(srcThumbnail, dest);
+      return dest;
+    } catch (RuntimeException e) {
+      // 쓰다 만 파일은 행에 묶이지 않아 고아가 되므로 지운다.
+      fileStore.deleteQuietly(dest);
+      log.warn("썸네일 복사 실패(재시도로 넘김): {}", srcThumbnail, e);
+      return null;
+    }
   }
 }

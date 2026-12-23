@@ -345,6 +345,11 @@ public class ThumbnailGenerator {
     }
   }
 
+  /** 새 썸네일 파일 이름 — 만들 때와 복사할 때(FileUploadService.copyFile)가 같은 규칙을 쓴다. */
+  static String newFileName() {
+    return "thumb_" + UUID.randomUUID() + ".png";
+  }
+
   /** 최대 256px 로 축소해 destDir 에 PNG 로 쓰고 절대경로를 반환한다. */
   private String scaleAndWrite(BufferedImage img, Path destDir) throws IOException {
     int w = img.getWidth();
@@ -360,7 +365,7 @@ public class ThumbnailGenerator {
     g.drawImage(img, 0, 0, nw, nh, null);
     g.dispose();
 
-    Path dest = destDir.resolve("thumb_" + UUID.randomUUID() + ".png");
+    Path dest = destDir.resolve(newFileName());
     try {
       Files.createDirectories(destDir);
       writeOrDelete(thumb, dest);
