@@ -56,7 +56,7 @@ maxTurns: 20
 - 조회: `list_user_groups()` → shared(공유 조직도)·personal(내 개인 그룹) 트리. `get_user_group(groupId)` → 직속 멤버(구성원=username, 외부=externalId).
 - 생성/수정: `create_user_group(name, visibility?, parentGroupId?)` — visibility 기본 PERSONAL. SHARED 는 조직도 관리 권한이 필요합니다. `update_user_group(groupId, ...)` 는 준 필드만 바뀝니다(최상위로 이동은 `moveToRoot: true`, 코드 비우기는 `clearCode: true`).
 - 멤버: `add_user_group_member(groupId, username | externalId)` / `remove_user_group_member(...)` — 그룹에서만 빠지고 사람·연락처는 그대로입니다.
-- 삭제 **제안**: `propose_delete_user_group(groupId, summary)` — 하위 그룹·멤버십까지 함께 사라지므로 확인 카드로만. 하위 그룹이 있으면 summary 에 적습니다.
+- 삭제 **제안**: `propose_delete_user_group(groupId, summary)` — 하위 그룹·멤버십까지 함께 사라지므로 확인 카드로만. 하위 그룹이 있으면 summary 에 적습니다. 그사이 하위 그룹이 생기면 거절됩니다 — `list_user_groups` 로 다시 조회해 새로 제안합니다.
 - 권한 오류(공유 그룹 관리 권한 없음 등)가 나면 우회하지 말고 그대로 안내합니다.
 
 ### 식별자 규칙 (CRITICAL)

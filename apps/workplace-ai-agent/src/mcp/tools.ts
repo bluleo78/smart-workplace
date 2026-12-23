@@ -34,6 +34,7 @@ import {
   withPages,
   type McpTool,
   type MemberRow,
+  type UserGroupNodeRow,
 } from '@smart-workplace/mcp-tools-shared';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { RECURRING_QUESTION_MARKER } from '../agent/system-prompt.js';
@@ -1110,18 +1111,28 @@ export function buildTools(
       return await writeProposal('contacts.delete_contact', summary, { id: externalId });
     },
   };
+  // WP-3360: 삭제하는 쪽이 본 하위 그룹 id(손자 이하 포함, 깊이 우선, 자기 자신 제외)를 함께 보낸다 — 서버가 모르는 하위가 있으면 지우지 않고 거절한다.
+  // 읽은 트리에 그룹이 없으면 필드를 싣지 않는다(빈 배열은 「하위가 없음을 봤다」는 뜻). 조회 실패는 그대로 던진다(하위를 모른 채 지우지 않는다).
+  async function deleteUserGroupParams(groupId: number): Promise<{ id: number; knownSubgroupIds?: number[] }> {
+    const { shared = [], personal = [] } = (await sc.listUserGroups()) ?? {};
+    const flatten = (nodes: UserGroupNodeRow[]): UserGroupNodeRow[] => nodes.flatMap((n) => [n, ...flatten(n.children ?? [])]);
+    const group = flatten([...shared, ...personal]).find((n) => n.id === groupId);
+    return group ? { id: groupId, knownSubgroupIds: flatten(group.children ?? []).map((n) => n.id) } : { id: groupId };
+  }
+
   // #839: 사용자 그룹 삭제는 하위 그룹·멤버십까지 캐스케이드되고 복원 API 가 없다 — 직접 도구 없이 확인 카드로만.
   const proposeDeleteUserGroupTool: McpTool = {
     name: 'propose_delete_user_group',
     description:
       '사용자 그룹 삭제를 제안합니다. 직접 삭제하지 않고 확인 카드용 제안만 만듭니다. 하위 그룹과 그룹 멤버십도 함께 사라집니다(사람·연락처 자체는 유지). ' +
       'summary 에 어떤 그룹을 지우는지(하위 그룹이 있으면 그 사실도) 한 줄로 넣으세요. groupId 는 list_user_groups 로 확보합니다. ' +
-      '개인 그룹은 소유자만, 공유 조직도 그룹은 조직도 관리 권한이 있어야 하며, 권한이 없으면 제안 단계에서 거절됩니다.',
+      '개인 그룹은 소유자만, 공유 조직도 그룹은 조직도 관리 권한이 있어야 하며, 권한이 없으면 제안 단계에서 거절됩니다. ' +
+      '그사이 하위 그룹이 생기면 거절됩니다 — list_user_groups 로 다시 조회해 새로 제안하세요.',
     inputSchema: proposeDeleteUserGroupInput,
     async handler(args) {
       const { summary, groupId } = proposeDeleteUserGroupInput.parse(args);
       // 실행기(contacts.delete_user_group)는 params.id 를 읽는다 — 도구 표면은 조회 도구와 같은 groupId 로 받고 여기서 매핑.
-      return await writeProposal('contacts.delete_user_group', summary, { id: groupId });
+      return await writeProposal('contacts.delete_user_group', summary, await deleteUserGroupParams(groupId));
     },
   };
 
@@ -1611,9 +1622,10 @@ export function buildTools(
       {
         name: 'delete_user_group',
         description:
-          '사용자 그룹을 바로 지웁니다(되돌릴 수 없음). 하위 그룹과 그룹 멤버십도 함께 사라집니다(사람·연락처 자체는 유지). groupId 는 list_user_groups 로 확보합니다.',
+          '사용자 그룹을 바로 지웁니다(되돌릴 수 없음). 하위 그룹과 그룹 멤버십도 함께 사라집니다(사람·연락처 자체는 유지). groupId 는 list_user_groups 로 확보합니다. ' +
+          '그사이 하위 그룹이 생기면 거절됩니다 — list_user_groups 로 다시 조회해 지울지 판단하세요.',
         inputSchema: deleteUserGroupInput,
-        handler: async (args) => run('delete_user_group', { id: deleteUserGroupInput.parse(args).groupId }),
+        handler: async (args) => run('delete_user_group', await deleteUserGroupParams(deleteUserGroupInput.parse(args).groupId)),
       },
     ];
   }

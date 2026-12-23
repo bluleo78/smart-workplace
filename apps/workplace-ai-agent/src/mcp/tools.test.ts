@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { AGENT_TOOL_NAME_MAX_LENGTH, buildSharedTools, isDisplayableTool, MEMORY_TOOL_NAMES, toolAnnotations, toolNameViolations, TOOL_LABELS, type SharedToolClient } from '@smart-workplace/mcp-tools-shared';
+import { AGENT_TOOL_NAME_MAX_LENGTH, buildSharedTools, isDisplayableTool, MEMORY_TOOL_NAMES, toolAnnotations, toolNameViolations, TOOL_LABELS, type SharedToolClient, type UserGroupNodeRow } from '@smart-workplace/mcp-tools-shared';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { z } from 'zod';
 
@@ -345,6 +345,11 @@ function client(): TestClient {
 const AGENT_ID = 201;
 /** 첨부 없는 add_channel_message 호출의 4번째 인자(WP-423) — 빈 첨부는 클라이언트가 요청 본문에 싣지 않는다. */
 const NO_ATTACHMENTS = { fileIds: undefined, driveFileIds: undefined };
+
+/** WP-3360: list_user_groups 트리 노드 목 — 삭제 도구는 id 와 children 만 본다. */
+function groupNode(id: number, children: UserGroupNodeRow[] = []): UserGroupNodeRow {
+  return { id, name: `g${id}`, visibility: 'SHARED', children };
+}
 
 function find(tools: ReturnType<typeof buildTools>, name: string) {
   const t = tools.find((x) => x.name === name);
@@ -787,8 +792,10 @@ describe('프로필 구성', () => {
       ['send_mail', { accountId: 3, to: ['a@x.com'], subject: '단가', bodyText: '본문', confidential: true }, 'mail.send', { accountId: 3, subject: '단가', confidential: true }],
       ['delete_event', { eventId: 7, scope: 'THIS', occurrenceDate: '2026-11-02T09:00:00+09:00' }, 'calendar.delete_event', { id: 7, scope: 'THIS', occurrenceDate: '2026-11-02T09:00:00+09:00' }],
       ['delete_external_contact', { externalId: 5 }, 'contacts.delete_contact', { id: 5 }],
-      ['delete_user_group', { groupId: 4 }, 'contacts.delete_user_group', { id: 4 }],
+      ['delete_user_group', { groupId: 4 }, 'contacts.delete_user_group', { id: 4, knownSubgroupIds: [6] }],
     ];
+    // WP-3360: 사용자 그룹 삭제는 트리를 읽어 하위 id 를 함께 싣는다.
+    c.sc.listUserGroups.mockResolvedValue({ shared: [groupNode(4, [groupNode(6)])], personal: [] });
     for (const [name, args, actionType, params] of cases) {
       const out = JSON.parse((await find(tools, name).handler(args)) as string);
       expect(out, name).toEqual({ ok: true, result: { id: 9 } });
@@ -2020,6 +2027,60 @@ describe('propose_send_mail / propose_delete_contact / 드라이브 삭제 제�
       const [w] = readLines(sidecar);
       expect(w.actionType).toBe('contacts.delete_user_group');
       expect(w.params).toEqual({ id: 12 });
+    });
+  });
+
+  // WP-3360: 삭제하는 쪽이 본 하위 id 를 실어, 서버가 모르는 하위가 있으면 거절하게 한다.
+  describe('사용자 그룹 삭제의 knownSubgroupIds (WP-3360)', () => {
+    // shared: 12 › 13 › 14, 12 › 15 / personal: 20 › 21
+    const trees = {
+      shared: [groupNode(1, [groupNode(12, [groupNode(13, [groupNode(14)]), groupNode(15)]), groupNode(16)])],
+      personal: [groupNode(20, [groupNode(21)])],
+    };
+    const cases: Array<[string, number, Record<string, unknown>]> = [
+      ['손자까지 깊이 우선으로 싣고 자기 자신·형제는 뺀다', 12, { id: 12, knownSubgroupIds: [13, 14, 15] }],
+      ['개인 그룹 트리에서도 찾는다', 20, { id: 20, knownSubgroupIds: [21] }],
+      ['하위가 없으면 빈 배열', 14, { id: 14, knownSubgroupIds: [] }],
+      ['읽은 트리에 없으면 필드를 싣지 않는다', 99, { id: 99 }],
+    ];
+
+    it.each(cases)('propose_delete_user_group: %s', async (_label, groupId, params) => {
+      const c = client();
+      c.sc.listUserGroups.mockResolvedValue(trees);
+      const proposals: { actionType: string; summary: string; params: Record<string, unknown> }[] = [];
+      const tools = buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(proposals));
+      await find(tools, 'propose_delete_user_group').handler({ groupId, summary: '삭제' });
+      expect(proposals.map((p) => p.params)).toStrictEqual([params]);
+      // 서버 사전검증도 같은 params 로 한다.
+      expect(c.validateAction).toHaveBeenCalledWith(AGENT_ID, 'contacts.delete_user_group', params);
+    });
+
+    it.each(cases)('recurring 의 delete_user_group: %s', async (_label, groupId, params) => {
+      const c = client();
+      c.sc.listUserGroups.mockResolvedValue(trees);
+      await find(buildTools(c, AGENT_ID, 'recurring'), 'delete_user_group').handler({ groupId });
+      expect((c.executeAction as Mock).mock.calls).toStrictEqual([[AGENT_ID, 'contacts.delete_user_group', params]]);
+    });
+
+    it('트리 조회가 실패하면 오류를 그대로 던지고 카드를 만들지도 지우지도 않는다', async () => {
+      const c = client();
+      c.sc.listUserGroups.mockRejectedValue(new Error('조회 실패'));
+      const proposals: { actionType: string; summary: string; params: Record<string, unknown> }[] = [];
+      const propose = find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(proposals)), 'propose_delete_user_group');
+      await expect(propose.handler({ groupId: 12, summary: '삭제' })).rejects.toThrow('조회 실패');
+      await expect(find(buildTools(c, AGENT_ID, 'recurring'), 'delete_user_group').handler({ groupId: 12 })).rejects.toThrow('조회 실패');
+      expect(proposals).toHaveLength(0);
+      expect(c.executeAction).not.toHaveBeenCalled();
+    });
+
+    it('두 도구 설명은 그사이 하위 그룹이 생기면 거절됨을 알리고, 입력 스키마에는 knownSubgroupIds 가 없다', () => {
+      for (const t of [
+        find(buildTools(client(), AGENT_ID, 'assistant'), 'propose_delete_user_group'),
+        find(buildTools(client(), AGENT_ID, 'recurring'), 'delete_user_group'),
+      ]) {
+        expect(t.description, t.name).toContain('그사이 하위 그룹이 생기면');
+        expect(Object.keys((z.toJSONSchema(t.inputSchema) as { properties: object }).properties), t.name).not.toContain('knownSubgroupIds');
+      }
     });
   });
 

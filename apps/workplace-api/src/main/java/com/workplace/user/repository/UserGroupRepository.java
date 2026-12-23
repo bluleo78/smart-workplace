@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
@@ -30,15 +31,17 @@ import org.springframework.stereotype.Repository;
 public class UserGroupRepository {
   private final DSLContext dsl;
 
-  /** 그룹 이동 직렬화 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, tenantId)(WP-790). */
-  private static final int MOVE_LOCK_CLASS = 790;
+  /** 그룹 생성·이동·삭제 직렬화 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, tenantId)(WP-790). */
+  private static final int TREE_LOCK_CLASS = 790;
 
   /**
-   * 이 테넌트의 그룹 이동(부모 변경)을 트랜잭션 끝까지 직렬화한다(자동 해제, WP-790). 순환 검사(자손 집합)와 부모 변경 사이에 다른 이동이 끼면, 두 요청이 서로
-   * 커밋 전의 트리를 보고 둘 다 통과해 X→Y·Y→X 순환이 저장됐다. 그룹은 테넌트 안에서만 이어지므로 테넌트 단위로 잠근다 — 이동은 드물어 넓은 범위로도 충분하다.
+   * 이 테넌트에서 하위가 늘거나 지워지는 작업 — 하위 생성·다른 그룹 밑으로 이동·삭제 — 를 트랜잭션 끝까지 직렬화한다(자동 해제). 순환 검사(자손 집합)와 부모 변경
+   * 사이에 다른 이동이 끼면, 두 요청이 서로 커밋 전의 트리를 보고 둘 다 통과해 X→Y·Y→X 순환이 저장됐다(WP-790). 삭제의 하위 견줌과 실제 삭제 사이에
+   * 생성·이동이 끼면 모르는 하위가 함께 지워진다(WP-3360). 그룹은 테넌트 안에서만 이어지므로 테넌트 단위로 잠근다 — 드문 작업이라 넓은 범위로도 충분하다. 최상위로
+   * 옮기기와 이름 등만 바꾸는 수정은 잠그지 않는다.
    */
-  public void lockMoves(long tenantId) {
-    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", MOVE_LOCK_CLASS, (int) tenantId);
+  public void lockTree(long tenantId) {
+    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", TREE_LOCK_CLASS, (int) tenantId);
   }
 
   /** 평면 그룹 레코드(트리 조립 전). */
@@ -223,6 +226,16 @@ public class UserGroupRepository {
         .from(st.table())
         .orderBy(st.depth().asc(), st.sortPath().asc(), st.groupId().asc())
         .fetch(st.groupId());
+  }
+
+  /** 그룹 이름 — 준 id 순서대로(WP-3360 삭제 거절 안내). 없는 id 는 빠진다. */
+  public List<String> findNames(List<Long> ids) {
+    var names =
+        dsl.select(USER_GROUP.ID, USER_GROUP.NAME)
+            .from(USER_GROUP)
+            .where(USER_GROUP.ID.in(ids))
+            .fetchMap(USER_GROUP.ID, USER_GROUP.NAME);
+    return ids.stream().map(names::get).filter(Objects::nonNull).toList();
   }
 
   /**

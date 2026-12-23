@@ -19,19 +19,26 @@ import com.workplace.user.dto.UserGroupTreeResponse;
 import com.workplace.user.exception.InvalidUserGroupException;
 import com.workplace.user.exception.UserGroupForbiddenException;
 import com.workplace.user.exception.UserGroupNotFoundException;
+import com.workplace.user.exception.UserGroupSubtreeChangedException;
+import com.workplace.user.outbound.DepartmentMembersReduced;
 import com.workplace.user.service.UserGroupService;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 사용자 그룹 서비스 통합 테스트 — CRUD·트리·멤버십·권한격리·사이클·캐스케이드. */
 @Transactional
+@RecordApplicationEvents
 class UserGroupServiceTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired UserGroupService service;
+  @Autowired ApplicationEvents events;
 
   /** 고유 username 의 HUMAN user 시드, id 반환. */
   private long user() {
@@ -505,11 +512,160 @@ class UserGroupServiceTest extends IntegrationTestBase {
     UserGroupDetail child = service.create(caller, req("자식", parent.id(), "PERSONAL"));
     service.addMember(caller, child.id(), new AddMemberRequest("MEMBER", memberUser));
 
-    service.delete(caller, parent.id());
+    service.delete(caller, parent.id(), List.of(child.id()));
 
     assertThat(dsl.fetchCount(USER_GROUP, USER_GROUP.ID.in(parent.id(), child.id()))).isZero();
     assertThat(dsl.fetchCount(USER_GROUP_MEMBER, USER_GROUP_MEMBER.GROUP_ID.eq(child.id())))
         .isZero();
+  }
+
+  // --- 삭제하는 쪽이 모르는 하위가 있으면 거절(WP-3360) ---
+
+  private static final String ADDED = "그사이 하위 그룹이 추가되어 삭제하지 않았습니다: ";
+  private static final String HAS_SUB = "하위 그룹이 있어 삭제하지 않았습니다: ";
+
+  /** 개인 그룹 하나를 만들고 id 반환. */
+  private long personal(long caller, String name, Long parentId) {
+    return service.create(caller, req(name, parentId, "PERSONAL")).id();
+  }
+
+  /** 남아 있는 그룹 수. */
+  private int remaining(Long... ids) {
+    return dsl.fetchCount(USER_GROUP, USER_GROUP.ID.in(ids));
+  }
+
+  /** 거절되면 지우지 않고 구성원 감소도 알리지 않는다. 그 하위까지 실으면 모두 지운다. */
+  @Test
+  void delete_childAddedMeanwhile_rejectsWithoutSideEffects() {
+    long admin = user();
+    makeAdmin(admin);
+    long parent = service.create(admin, req("본부-" + UUID.randomUUID(), null, "SHARED")).id();
+    long child = service.create(admin, req("데이터팀", parent, "SHARED")).id();
+    events.clear();
+
+    assertThatThrownBy(() -> service.delete(admin, parent, List.of()))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessage(ADDED + "데이터팀");
+    assertThat(remaining(parent, child)).isEqualTo(2);
+    assertThat(events.stream(DepartmentMembersReduced.class)).isEmpty();
+
+    service.delete(admin, parent, List.of(child));
+    assertThat(remaining(parent, child)).isZero();
+    assertThat(events.stream(DepartmentMembersReduced.class)).hasSize(1);
+  }
+
+  @Test
+  void delete_grandchildAddedMeanwhile_rejects() {
+    long caller = user();
+    long parent = personal(caller, "상위", null);
+    long child = personal(caller, "아는팀", parent);
+    long grandchild = personal(caller, "데이터팀", child);
+
+    assertThatThrownBy(() -> service.delete(caller, parent, List.of(child)))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessage(ADDED + "데이터팀");
+    assertThat(remaining(parent, child, grandchild)).isEqualTo(3);
+  }
+
+  @Test
+  void delete_groupMovedInMeanwhile_rejects() {
+    long caller = user();
+    long parent = personal(caller, "상위", null);
+    long child = personal(caller, "아는팀", parent);
+    long outsider = personal(caller, "데이터팀", null);
+    service.update(
+        caller, outsider, new UpdateUserGroupRequest(null, child, null, null, null, null));
+
+    assertThatThrownBy(() -> service.delete(caller, parent, List.of(child)))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessage(ADDED + "데이터팀");
+    assertThat(remaining(parent, child, outsider)).isEqualTo(3);
+  }
+
+  /** 아는 하위가 지워졌거나 밖으로 옮겨 갔으면 거절하지 않는다. */
+  @Test
+  void delete_knownChildGoneOrMovedOut_succeeds() {
+    long caller = user();
+    long parent = personal(caller, "상위", null);
+    long gone = personal(caller, "지운팀", parent);
+    long moved = personal(caller, "옮긴팀", parent);
+    service.delete(caller, gone, List.of());
+    service.update(caller, moved, new UpdateUserGroupRequest(null, null, true, null, null, null));
+
+    service.delete(caller, parent, List.of(gone, moved));
+
+    assertThat(remaining(parent)).isZero();
+    assertThat(remaining(moved)).isEqualTo(1);
+  }
+
+  @Test
+  void delete_withoutKnownIds_rejectsOnlyWhenSubgroupsExist() {
+    long caller = user();
+    long parent = personal(caller, "상위", null);
+    long child = personal(caller, "데이터팀", parent);
+
+    assertThatThrownBy(() -> service.delete(caller, parent, null))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessage(HAS_SUB + "데이터팀");
+    assertThat(remaining(parent, child)).isEqualTo(2);
+
+    service.delete(caller, child, null);
+    service.delete(caller, parent, null);
+    assertThat(remaining(parent, child)).isZero();
+  }
+
+  /** 이름은 findSubtreeIds 순서(여기서는 형제 sort_order)로 3개까지, 나머지는 개수로. 만든 순서와 다르게 두어 정렬을 본다. */
+  @Test
+  void delete_manyUnknownSubgroups_listsThreeNamesAndCount() {
+    long caller = user();
+    long parent = personal(caller, "상위", null);
+    subWithOrder(caller, parent, "품질팀", 3);
+    subWithOrder(caller, parent, "보안팀", 2);
+    subWithOrder(caller, parent, "데이터팀", 1);
+    subWithOrder(caller, parent, "가장앞팀", 0);
+
+    assertThatThrownBy(() -> service.delete(caller, parent, List.of()))
+        .hasMessage(ADDED + "가장앞팀, 데이터팀, 보안팀 외 1개");
+  }
+
+  /** 정렬 순서를 정해 하위 개인 그룹을 만든다. */
+  private void subWithOrder(long caller, long parentId, String name, int sortOrder) {
+    service.create(caller, new CreateUserGroupRequest(name, parentId, "PERSONAL", null, sortOrder));
+  }
+
+  /** 권한 판정이 견줌보다 먼저라 하위 이름이 새지 않는다. */
+  @Test
+  void delete_withoutPermission_doesNotRevealSubgroups() {
+    long admin = user();
+    makeAdmin(admin);
+    long stranger = user();
+    long shared = service.create(admin, req("본부-" + UUID.randomUUID(), null, "SHARED")).id();
+    service.create(admin, req("데이터팀", shared, "SHARED"));
+    long mine = personal(admin, "상위", null);
+    personal(admin, "데이터팀", mine);
+
+    assertThatThrownBy(() -> service.delete(stranger, shared, null))
+        .isInstanceOf(UserGroupForbiddenException.class);
+    assertThatThrownBy(() -> service.validateDeletable(stranger, shared, null))
+        .isInstanceOf(UserGroupForbiddenException.class);
+    assertThatThrownBy(() -> service.delete(stranger, mine, null))
+        .isInstanceOf(UserGroupNotFoundException.class);
+    assertThatThrownBy(() -> service.validateDeletable(stranger, mine, null))
+        .isInstanceOf(UserGroupNotFoundException.class);
+  }
+
+  /** 「knownSubgroupIds=1,,2」처럼 빈 항목이 있으면 거절하고 지우지 않는다. */
+  @Test
+  void delete_nullElementInKnownIds_throwsInvalid() {
+    long caller = user();
+    long group = personal(caller, "상위", null);
+
+    assertThatThrownBy(() -> service.delete(caller, group, Arrays.asList(1L, null)))
+        .isInstanceOf(InvalidUserGroupException.class)
+        .hasMessage("그룹 id 가 올바르지 않습니다");
+    assertThatThrownBy(() -> service.validateDeletable(caller, group, Arrays.asList(1L, null)))
+        .isInstanceOf(InvalidUserGroupException.class);
+    assertThat(remaining(group)).isEqualTo(1);
   }
 
   @Test

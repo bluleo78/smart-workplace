@@ -88,11 +88,16 @@ public class UserGroupController {
     return ResponseEntity.ok(service.update(callerId, id, req));
   }
 
-  /** 그룹 삭제. */
+  /**
+   * 그룹 삭제(하위 포함). knownSubgroupIds 는 호출한 쪽이 본 하위 id 전부(쉼표로 이음) — 여기 없는 하위가 있으면 지우지 않고 409(WP-3360).
+   * 빈 값은 「아는 하위 없음」, 생략하면 하위가 없을 때만 지운다.
+   */
   @DeleteMapping("/{id}")
   public ResponseEntity<Void> delete(
-      @AuthenticationPrincipal Long callerId, @PathVariable("id") long id) {
-    service.delete(callerId, id);
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable("id") long id,
+      @RequestParam(value = "knownSubgroupIds", required = false) List<Long> knownSubgroupIds) {
+    service.delete(callerId, id, knownSubgroupIds);
     return ResponseEntity.noContent().build();
   }
 

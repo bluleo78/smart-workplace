@@ -2,6 +2,9 @@ package com.workplace.user.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,8 +23,10 @@ import com.workplace.support.WebMvcSliceTestBase;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.dto.UserGroupDetail;
 import com.workplace.user.dto.UserGroupTreeResponse;
+import com.workplace.user.exception.UserGroupSubtreeChangedException;
 import com.workplace.user.repository.UserRepository;
 import com.workplace.user.service.UserGroupService;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -155,5 +160,52 @@ class UserGroupControllerTest extends WebMvcSliceTestBase {
     mockMvc
         .perform(delete("/api/v1/user-groups/5").header("Authorization", "Bearer v"))
         .andExpect(status().isNoContent());
+    verify(service).delete(1L, 5L, null);
+  }
+
+  /** 아는 하위 id 는 쉼표로 이어 받고, 빈 값은 「아는 하위 없음」(빈 목록)이다(WP-3360). */
+  @Test
+  void delete_passesKnownSubgroupIds() throws Exception {
+    mockMvc
+        .perform(
+            delete("/api/v1/user-groups/5?knownSubgroupIds=11,13")
+                .header("Authorization", "Bearer v"))
+        .andExpect(status().isNoContent());
+    verify(service).delete(1L, 5L, List.of(11L, 13L));
+
+    mockMvc
+        .perform(
+            delete("/api/v1/user-groups/6?knownSubgroupIds=").header("Authorization", "Bearer v"))
+        .andExpect(status().isNoContent());
+    verify(service).delete(1L, 6L, List.of());
+
+    // 쉼표 사이가 비면 null 원소로 넘어가 서비스가 400 으로 거절한다 — 조용히 버리지 않는다.
+    mockMvc.perform(
+        delete("/api/v1/user-groups/7?knownSubgroupIds=1,,2").header("Authorization", "Bearer v"));
+    verify(service).delete(1L, 7L, Arrays.asList(1L, null, 2L));
+  }
+
+  @Test
+  void delete_unknownSubgroups_returns409WithCodeAndNames() throws Exception {
+    doThrow(new UserGroupSubtreeChangedException(List.of("데이터팀"), true))
+        .when(service)
+        .delete(1L, 5L, List.of());
+
+    mockMvc
+        .perform(
+            delete("/api/v1/user-groups/5?knownSubgroupIds=").header("Authorization", "Bearer v"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("USER_GROUP_SUBTREE_CHANGED"))
+        .andExpect(jsonPath("$.message").value("그사이 하위 그룹이 추가되어 삭제하지 않았습니다: 데이터팀"));
+  }
+
+  @Test
+  void delete_nonNumericKnownSubgroupIds_returns400() throws Exception {
+    mockMvc
+        .perform(
+            delete("/api/v1/user-groups/5?knownSubgroupIds=abc")
+                .header("Authorization", "Bearer v"))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
   }
 }

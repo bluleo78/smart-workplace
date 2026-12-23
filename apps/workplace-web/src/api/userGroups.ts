@@ -23,7 +23,12 @@ export const userGroupsApi = {
   create: (body: CreateUserGroupRequest) => client.post<UserGroupDetail>('/user-groups', body),
   update: (id: number, body: UpdateUserGroupRequest) =>
     client.patch<UserGroupDetail>(`/user-groups/${id}`, body),
-  remove: (id: number) => client.delete<void>(`/user-groups/${id}`),
+  /**
+   * 그룹 삭제(하위 조직 포함). knownSubgroupIds 는 삭제하는 쪽이 본 하위 id 전부(WP-3360) — 서버는 여기 없는 하위가 있으면
+   * 지우지 않고 409 를 준다. 하위가 없어도 빈 값으로 싣는다.
+   */
+  remove: (id: number, knownSubgroupIds: number[]) =>
+    client.delete<void>(`/user-groups/${id}`, { params: { knownSubgroupIds: knownSubgroupIds.join(',') } }),
   addMember: (id: number, body: AddMemberRequest) =>
     client.post<UserGroupDetail>(`/user-groups/${id}/members`, body),
   removeMember: (id: number, targetType: GroupMemberType, targetId: number) =>

@@ -12,6 +12,7 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import com.workplace.user.exception.UserGroupForbiddenException;
 import com.workplace.user.exception.UserGroupNotFoundException;
+import com.workplace.user.exception.UserGroupSubtreeChangedException;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * #839 확인 카드 contacts.delete_user_group 통합 테스트.
@@ -78,6 +81,14 @@ class ConfirmActionDispatcher839Test extends IntegrationTestBase {
     return objectMapper.createObjectNode().put("id", id);
   }
 
+  /** 아는 하위 id 를 실은 params(WP-3360). */
+  private JsonNode knownParams(long id, long... known) {
+    ObjectNode p = objectMapper.createObjectNode().put("id", id);
+    ArrayNode ids = p.putArray("knownSubgroupIds");
+    for (long k : known) ids.add(k);
+    return p;
+  }
+
   private boolean exists(long id) {
     return dsl.fetchExists(USER_GROUP, USER_GROUP.ID.eq(id));
   }
@@ -86,8 +97,9 @@ class ConfirmActionDispatcher839Test extends IntegrationTestBase {
   void personal_ownerConfirms_deletesSubtree() {
     long root = seedGroup("PERSONAL", owner, null);
     long child = seedGroup("PERSONAL", owner, root);
-    dispatcher.validate(owner, "contacts.delete_user_group", idParams(root));
-    Object result = dispatcher.confirm(owner, "contacts.delete_user_group", idParams(root));
+    JsonNode params = knownParams(root, child);
+    dispatcher.validate(owner, "contacts.delete_user_group", params);
+    Object result = dispatcher.confirm(owner, "contacts.delete_user_group", params);
     assertThat(result).isEqualTo(java.util.Map.of("deleted", root));
     assertThat(exists(root)).isFalse();
     assertThat(exists(child)).isFalse(); // 캐스케이드
@@ -119,6 +131,54 @@ class ConfirmActionDispatcher839Test extends IntegrationTestBase {
     long g = seedGroup("SHARED", null, null);
     dispatcher.confirm(admin, "contacts.delete_user_group", idParams(g));
     assertThat(exists(g)).isFalse();
+  }
+
+  /** 카드를 만든 뒤 승인 전에 하위가 생기면 지우지 않는다(WP-3360). */
+  @Test
+  void childAddedAfterValidate_rejectedAtConfirm() {
+    long root = seedGroup("PERSONAL", owner, null);
+    JsonNode params = knownParams(root);
+    dispatcher.validate(owner, "contacts.delete_user_group", params);
+    long child = seedGroup("PERSONAL", owner, root);
+
+    assertThatThrownBy(() -> dispatcher.confirm(owner, "contacts.delete_user_group", params))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessageStartingWith("그사이 하위 그룹이 추가되어 삭제하지 않았습니다: ");
+    assertThat(exists(root)).isTrue();
+    assertThat(exists(child)).isTrue();
+  }
+
+  @Test
+  void withoutKnownIds_subgroups_rejectedAtValidateAndConfirm() {
+    long root = seedGroup("PERSONAL", owner, null);
+    long child = seedGroup("PERSONAL", owner, root);
+
+    assertThatThrownBy(
+            () -> dispatcher.validate(owner, "contacts.delete_user_group", idParams(root)))
+        .isInstanceOf(UserGroupSubtreeChangedException.class)
+        .hasMessageStartingWith("하위 그룹이 있어 삭제하지 않았습니다: ");
+    assertThatThrownBy(
+            () -> dispatcher.confirm(owner, "contacts.delete_user_group", idParams(root)))
+        .isInstanceOf(UserGroupSubtreeChangedException.class);
+    assertThat(exists(root)).isTrue();
+    assertThat(exists(child)).isTrue();
+  }
+
+  /** knownSubgroupIds 는 정수 배열만 받는다 — 형식이 틀리면 지우지 않는다. */
+  @Test
+  void rejectsMalformedKnownSubgroupIds() {
+    long g = seedGroup("PERSONAL", owner, null);
+    ObjectNode notArray = objectMapper.createObjectNode().put("id", g).put("knownSubgroupIds", "1");
+    ObjectNode text = objectMapper.createObjectNode().put("id", g);
+    text.putArray("knownSubgroupIds").add("x");
+
+    for (JsonNode p : java.util.List.of(notArray, text)) {
+      assertThatThrownBy(() -> dispatcher.validate(owner, "contacts.delete_user_group", p))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> dispatcher.confirm(owner, "contacts.delete_user_group", p))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+    assertThat(exists(g)).isTrue();
   }
 
   @Test

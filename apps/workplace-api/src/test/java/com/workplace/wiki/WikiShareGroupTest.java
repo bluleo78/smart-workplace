@@ -190,7 +190,7 @@ class WikiShareGroupTest extends IntegrationTestBase {
     save(rootId, false, List.of(), List.of(backendId), null);
     appEvents.clear();
 
-    groupService.delete(ownerId, devId);
+    groupService.delete(ownerId, devId, List.of(backendId));
 
     assertThat(dsl.fetchCount(WIKI_PAGE_SHARE_GROUP)).isZero();
     List<WikiShareAccessChangedEvent> changed = accessChanged();
@@ -232,7 +232,7 @@ class WikiShareGroupTest extends IntegrationTestBase {
 
     groupService.removeMember(ownerId, other, "MEMBER", strangerId);
     groupService.removeMember(ownerId, personal, "MEMBER", strangerId);
-    groupService.delete(ownerId, other);
+    groupService.delete(ownerId, other, List.of());
 
     assertThat(accessChanged()).isEmpty();
   }

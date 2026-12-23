@@ -14,6 +14,7 @@ import com.workplace.user.dto.UserGroupTreeResponse;
 import com.workplace.user.exception.InvalidUserGroupException;
 import com.workplace.user.exception.UserGroupForbiddenException;
 import com.workplace.user.exception.UserGroupNotFoundException;
+import com.workplace.user.exception.UserGroupSubtreeChangedException;
 import com.workplace.user.outbound.DepartmentMembersGrown;
 import com.workplace.user.outbound.DepartmentMembersReduced;
 import com.workplace.user.repository.UserGroupRepository;
@@ -25,6 +26,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -120,9 +122,7 @@ public class UserGroupService {
   @Transactional(readOnly = true)
   public List<UserGroupMemberCount> countMembers(long callerId, List<Long> ids) {
     // 「?ids=,」처럼 빈 항목이 있으면 null 원소가 들어온다(WP-1598). 무시하면 잘못된 입력이 조용히 묻히므로 400 으로 거절한다.
-    if (ids.stream().anyMatch(Objects::isNull)) {
-      throw new InvalidUserGroupException("그룹 id 가 올바르지 않습니다");
-    }
+    requireNoNullIds(ids);
     List<Long> distinct = ids.stream().distinct().toList();
     if (distinct.isEmpty() || distinct.size() > MEMBER_COUNT_LIMIT) {
       throw new InvalidUserGroupException("그룹은 1~" + MEMBER_COUNT_LIMIT + "개까지 셀 수 있습니다");
@@ -187,7 +187,10 @@ public class UserGroupService {
     }
   }
 
-  /** 그룹 생성. SHARED→manage 권한, PERSONAL→owner=caller. parent 검증 포함. */
+  /**
+   * 그룹 생성. SHARED→manage 권한, PERSONAL→owner=caller. parent 검증 포함. 하위를 만들 때는 이동·삭제와 한 줄로 세운다 — 삭제가
+   * 하위를 견준 뒤에 새 하위가 끼어 함께 지워지지 않게(WP-3360). 최상위 생성은 어느 삭제에도 걸리지 않아 잠그지 않는다.
+   */
   @Transactional
   public UserGroupDetail create(long callerId, CreateUserGroupRequest req) {
     boolean shared = "SHARED".equals(req.visibility());
@@ -196,6 +199,8 @@ public class UserGroupService {
     }
     Long ownerId = shared ? null : callerId;
     if (req.parentId() != null) {
+      // 잠근 뒤에 부모를 읽는다 — 먼저 온 삭제가 커밋됐으면 부모가 없어 거절된다.
+      repo.lockTree(TenantContext.require());
       validateParent(ownerId, req.visibility(), req.parentId());
     }
     if (repo.existsSiblingName(req.parentId(), req.visibility(), ownerId, req.name(), null)) {
@@ -224,7 +229,7 @@ public class UserGroupService {
     }
     // 부모를 새로 지정하면 같은 테넌트의 다른 이동과 한 줄로 세운다(WP-790) — 순환 검사를 다른 이동이 커밋한 뒤의 트리로 하게, 그룹 행을 읽기 전에 잠근다.
     if (req.parentId() != null) {
-      repo.lockMoves(TenantContext.require());
+      repo.lockTree(TenantContext.require());
     }
     FlatGroup g = requireWritable(callerId, id);
     String name = req.name() != null ? req.name() : g.name();
@@ -271,27 +276,42 @@ public class UserGroupService {
         callerId, repo.findById(id).orElseThrow(() -> new UserGroupNotFoundException(id)));
   }
 
-  /** 그룹 삭제(서브트리·멤버십 캐스케이드). */
+  /**
+   * 그룹 삭제(서브트리·멤버십 캐스케이드). 삭제하는 쪽이 모르는 하위가 있으면 아무것도 지우지 않는다(WP-3360).
+   *
+   * @param knownSubgroupIds 삭제하는 쪽이 본 하위 id 전부(손자 이하 포함, 자기 제외). 싣지 않았으면 null — 하위가 없을 때만 지운다. 아는
+   *     하위가 지워졌거나 밖으로 옮겨 간 것은 상관없다
+   * @throws UserGroupSubtreeChangedException 모르는 하위가 있음(409)
+   */
   @Transactional
-  public void delete(long callerId, long id) {
+  public void delete(long callerId, long id, Collection<Long> knownSubgroupIds) {
+    requireNoNullIds(knownSubgroupIds);
+    // 생성·이동과 한 줄로 세운 뒤에 읽는다 — 견줌과 삭제 사이에 하위가 끼지 않게(WP-3360).
+    repo.lockTree(TenantContext.require());
+    // 권한 판정이 견줌보다 먼저다 — 권한 없는 사람에게 하위 이름이 새지 않게.
     FlatGroup g = requireWritable(callerId, id);
+    List<Long> subtree = requireKnownSubtree(id, knownSubgroupIds);
     // 지울 부서·하위 부서와 그 상위 부서의 구성원이 줄어든다. 부서를 대상으로 한 공유 행은 지우면 사라지므로 지우기 전에 알린다(WP-1042).
     Set<Long> affected = new LinkedHashSet<>(ancestorIds(g.parentId()));
-    affected.addAll(repo.findSubtreeIds(id));
+    affected.addAll(subtree);
     publishMembersReduced(g, affected);
     repo.delete(id);
   }
 
   /**
-   * 그룹 삭제 사전검증(#839) — delete 와 같은 술어(requireWritable)를 쓰기 없이 수행한다. AI 확인 카드(user_group.delete) 생성
-   * 전에 존재·권한 실패를 드러내 승인 시점에야 실패하는 카드를 만들지 않는다.
+   * 그룹 삭제 사전검증(#839) — delete 와 같은 술어(requireWritable·하위 견줌)를 쓰기 없이 수행한다. AI 확인
+   * 카드(contacts.delete_user_group) 생성 전에 존재·권한·모르는 하위 실패를 드러내 승인 시점에야 실패하는 카드를 만들지 않는다. 잠그지 않는다 —
+   * 승인 때 delete 가 다시 견준다.
    *
    * @throws UserGroupNotFoundException 미존재 또는 PERSONAL 비소유자(존재 은닉)
    * @throws UserGroupForbiddenException SHARED 인데 user-group:manage 없음
+   * @throws UserGroupSubtreeChangedException 모르는 하위가 있음
    */
   @Transactional(readOnly = true)
-  public void validateDeletable(long callerId, long id) {
+  public void validateDeletable(long callerId, long id, Collection<Long> knownSubgroupIds) {
+    requireNoNullIds(knownSubgroupIds);
     requireWritable(callerId, id);
+    requireKnownSubtree(id, knownSubgroupIds);
   }
 
   /** 멤버 편입. 대상 검증 후 멱등 삽입. */
@@ -410,6 +430,27 @@ public class UserGroupService {
       throw new UserGroupForbiddenException(id, callerId);
     }
     return g;
+  }
+
+  /** 「knownSubgroupIds=1,,2」처럼 빈 항목이 있으면 null 원소가 들어온다 — 무시하지 않고 400 으로 거절한다. */
+  private static void requireNoNullIds(Collection<Long> ids) {
+    if (ids != null && ids.stream().anyMatch(Objects::isNull)) {
+      throw new InvalidUserGroupException("그룹 id 가 올바르지 않습니다");
+    }
+  }
+
+  /**
+   * 지금의 하위를 삭제하는 쪽이 아는 하위와 견준다(WP-3360). 모르는 것이 있으면 거절하고, 없으면 자기를 포함한 서브트리 id 를 돌려준다 — 견준 목록을 그대로 뒤
+   * 처리에 써 다시 읽지 않는다.
+   */
+  private List<Long> requireKnownSubtree(long id, Collection<Long> knownSubgroupIds) {
+    List<Long> subtree = repo.findSubtreeIds(id);
+    Set<Long> known = knownSubgroupIds == null ? Set.of() : new HashSet<>(knownSubgroupIds);
+    List<Long> unknown = subtree.stream().filter(g -> g != id && !known.contains(g)).toList();
+    if (!unknown.isEmpty()) {
+      throw new UserGroupSubtreeChangedException(repo.findNames(unknown), knownSubgroupIds != null);
+    }
+    return subtree;
   }
 
   /** SHARED 생성용 manage 권한 체크(ADMIN 우회 허용). */
