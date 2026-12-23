@@ -45,7 +45,7 @@ export function AgentLocationTokenDialog({ issued, showInstall, onClose }: Props
       {/* 추가 직후·토큰 재발급 뒤 모두 「연결 프로그램을 설치한다」 도움말 절로 잇는다(WP-1507). */}
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-testid="agent-location-token-dialog" data-help="agents.locations.install">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 pl-0">
             {issued?.location.name} 연결 토큰
             {pill && (
               <StatusBadge type={pill.type} data-testid="agent-location-token-connection">

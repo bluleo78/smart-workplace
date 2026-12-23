@@ -57,7 +57,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
           ref={contentRef}
         >
           <DialogHeader>
-            <DialogTitle className="break-words">「{tag?.name}」 구독 주소</DialogTitle>
+            <DialogTitle>「{tag?.name}」 구독 주소</DialogTitle>
             <DialogDescription>
               {hasFeed
                 ? '이 태그를 붙인 일정이 iCal(.ics) 형식으로 나갑니다. 주소를 아는 사람은 누구나 볼 수 있으니 필요한 곳에만 알려 주세요.'
