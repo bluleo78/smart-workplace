@@ -1,12 +1,12 @@
 // 인박스 「알림 켜기」 배너(WP-1933) — 권한 거부 시 닫지 않고 차단 안내로 바꾸는지, 닫음 저장 조건을 본다.
 // 푸시 지원 상태·구독 함수는 브라우저 API 라 vi.mock 으로 제어하고, 서버 config 만 MSW 로 준다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { PushPromptBanner } from '@/components/layout/PushPromptBanner'
 import { enablePush, requestPushPermission } from '@/lib/push/subscription'
-import { getPushSupport } from '@/lib/push/support'
+import { getPushSupport, PUSH_DENIED_GUIDE } from '@/lib/push/support'
 import { renderScreen } from '@/test/renderScreen'
 
 vi.mock('@/lib/push/support', async (importOriginal) => ({
@@ -21,6 +21,26 @@ vi.mock('@/lib/push/subscription', () => ({
 }))
 
 const handlers = [http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: true, vapidPublicKey: 'BKEY' }))]
+
+/** 「알림 켜기」를 누르면 권한이 거부로 끝나게 한다 — 지원 상태도 함께 denied 로 바뀐다. */
+function denyOnEnable() {
+  vi.mocked(enablePush).mockImplementation(async () => {
+    vi.mocked(getPushSupport).mockReturnValue('denied')
+    throw new Error('PERMISSION_DENIED')
+  })
+}
+
+/** enablePush 를 프라미스로 붙들고, 원하는 때 거절하는 손잡이를 돌려준다(요청 중 상태를 만든다). */
+function holdEnablePush() {
+  let reject: (error: Error) => void = () => {}
+  vi.mocked(enablePush).mockImplementation(
+    () =>
+      new Promise<void>((_resolve, fail) => {
+        reject = fail
+      }),
+  )
+  return (error: Error) => reject(error)
+}
 
 /** 배너를 띄운다. onNavigate 스파이를 함께 돌려준다. */
 function renderBanner() {
@@ -39,10 +59,7 @@ describe('PushPromptBanner', () => {
 
   test('권한 거부면 배너가 거부 안내로 바뀌고 닫음을 저장하지 않는다', async () => {
     vi.mocked(getPushSupport).mockReturnValue('default')
-    vi.mocked(enablePush).mockImplementation(async () => {
-      vi.mocked(getPushSupport).mockReturnValue('denied')
-      throw new Error('PERMISSION_DENIED')
-    })
+    denyOnEnable()
     const { user } = renderBanner()
     await user.click(await screen.findByTestId('push-prompt-enable'))
     expect(await screen.findByTestId('push-prompt-denied')).toHaveTextContent(
@@ -57,6 +74,97 @@ describe('PushPromptBanner', () => {
     vi.mocked(getPushSupport).mockReturnValue('denied')
     renderBanner()
     expect(await screen.findByTestId('push-prompt-denied')).toBeInTheDocument()
+    // 열기만 해서는 초점을 옮기지 않는다(WP-3266)
+    expect(document.body).toHaveFocus()
+  })
+
+  // WP-3266 — 상태 영역이 새로 생기면 보조 기술이 읽지 않을 수 있다. 같은 노드의 글자만 바뀌어야 공지된다.
+  test('거부 안내는 같은 상태 영역의 글자만 바뀌어 공지된다 (WP-3266)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    denyOnEnable()
+    const { user } = renderBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('앱을 닫아도 알림을 받아 보세요')
+
+    await user.click(button)
+
+    expect(await screen.findByTestId('push-prompt-denied')).toBe(status)
+    expect(status).toHaveTextContent(PUSH_DENIED_GUIDE)
+    expect(screen.getByTestId('push-prompt-settings-link')).toHaveAccessibleDescription(PUSH_DENIED_GUIDE)
+  })
+
+  test('키보드로 눌러 거부되면 초점이 알림 설정 링크로 간다 (WP-3266)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    denyOnEnable()
+    const { user } = renderBanner()
+    ;(await screen.findByTestId('push-prompt-enable')).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByTestId('push-prompt-settings-link')).toHaveFocus())
+  })
+
+  test('요청 중에는 aria-disabled 로 잠그고 다시 눌러도 요청하지 않으며, 창만 닫으면 단추에 초점이 남는다 (WP-3266)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const reject = holdEnablePush()
+    const { user, queryClient } = renderBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    // 네이티브 disabled 는 브라우저에서 초점을 body 로 떨어뜨린다
+    expect(button).not.toHaveAttribute('disabled')
+
+    await user.keyboard('{Enter}')
+    expect(requestPushPermission).toHaveBeenCalledTimes(1)
+    expect(enablePush).toHaveBeenCalledTimes(1)
+
+    reject(new Error('PERMISSION_DISMISSED'))
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    expect(button).toHaveFocus()
+
+    // 창만 닫은 뒤에는 표지를 거둔다 — 나중에 다른 경로로 거부 상태가 돼도 초점을 가져가지 않는다.
+    button.blur()
+    vi.mocked(getPushSupport).mockReturnValue('denied')
+    act(() => {
+      queryClient.setQueryData(['push', 'config'], { enabled: true, vapidPublicKey: 'BKEY2' })
+    })
+    expect(await screen.findByTestId('push-prompt-settings-link')).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+  })
+
+  test('요청 중 다른 곳으로 옮긴 초점은 빼앗지 않는다 (WP-3266)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const reject = holdEnablePush()
+    const { user } = renderBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+
+    const close = screen.getByTestId('push-prompt-dismiss')
+    close.focus()
+    vi.mocked(getPushSupport).mockReturnValue('denied')
+    reject(new Error('PERMISSION_DENIED'))
+
+    expect(await screen.findByTestId('push-prompt-settings-link')).toBeInTheDocument()
+    expect(close).toHaveFocus()
+  })
+
+  test('키보드로 누른 뒤 요청 중에 마우스로 다시 눌러도 거부되면 초점이 링크로 간다 (WP-3266)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const reject = holdEnablePush()
+    const { user } = renderBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+
+    await user.click(button)
+    expect(enablePush).toHaveBeenCalledTimes(1)
+    vi.mocked(getPushSupport).mockReturnValue('denied')
+    reject(new Error('PERMISSION_DENIED'))
+
+    await waitFor(() => expect(screen.getByTestId('push-prompt-settings-link')).toHaveFocus())
   })
 
   test('안내형에서 X 를 누르면 닫음을 저장하고 사라진다', async () => {
