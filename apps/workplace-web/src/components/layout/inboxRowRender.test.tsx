@@ -65,8 +65,11 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
     // 첫 커밋은 앞 8행 — 나머지는 전환 렌더로 붙으니 20행이 될 때까지 기다린다(WP-3221)
     await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(20))
     spy.mockClear()
-    io.set(() => true) // 푸터가 보인다 → 다음 페이지 요청
-    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(40))
+    // 푸터가 보인다 → 다음 페이지 요청. 푸터를 지켜보기 전에 보낸 신호는 사라지므로 40행이 될 때까지 다시 보낸다(WP-3264)
+    await waitFor(() => {
+      if (screen.getAllByTestId('inbox-item').length < 40) io.set(() => true)
+      expect(screen.getAllByTestId('inbox-item')).toHaveLength(40)
+    })
     const firstPage = new Set(Array.from({ length: 20 }, (_, i) => createdAtOf(i + 1)))
     const args = spy.mock.calls.map((c) => c[0] as string)
     expect(args.filter((a) => firstPage.has(a))).toHaveLength(0)
