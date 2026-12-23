@@ -671,6 +671,55 @@ test('멤버를 여럿 넣는 동안에도 잠금이 풀리지 않는다 (WP-329
   await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
 })
 
+// ── 검색 칸 Enter (WP-3323) ─────────────────────────────
+// 검색 칸이 폼 안에 있어 Enter 의 암묵 제출이 저장이 된다 — user.type 의 {Enter} 는 브라우저처럼 폼을 제출한다.
+
+test('새 그룹 창의 멤버 검색 칸에서 Enter 를 눌러도 저장하지 않는다 (WP-3323)', async () => {
+  const { creates, handler, release } = heldCreate()
+  release()
+  const { user } = await openCreate([twoMembers(), handler])
+  await searchMembers()
+  const search = screen.getByTestId('g-member-search')
+  await user.type(search, '{Enter}')
+  await settleAbsence()
+  expect(creates).toHaveLength(0)
+  expect(screen.getByTestId('group-form-dialog')).toBeInTheDocument()
+  expect(search).toHaveValue('멤버')
+  expect(screen.getByTestId('g-member-result-MEMBER-1')).toBeInTheDocument()
+  // 한글 조합 중의 Enter 도 기본 동작(암묵 제출)을 막는다.
+  expect(fireEvent.keyDown(search, { key: 'Enter', isComposing: true, keyCode: 229 })).toBe(false)
+})
+
+test('수정 창의 멤버 검색 칸에서 Enter 를 눌러도 저장하지 않는다 (WP-3323)', async () => {
+  const updates: Recorded[] = []
+  const { user } = await open('/contacts', [
+    http.patch('/api/v1/user-groups/20', async ({ request }) => {
+      await record(updates, request)
+      return HttpResponse.json(personalDetail())
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '고친 이름' } })
+  await user.type(screen.getByTestId('g-member-search'), '이{Enter}')
+  await settleAbsence()
+  expect(updates).toHaveLength(0)
+  expect(screen.getByTestId('group-form-dialog')).toBeInTheDocument()
+  expect(screen.getByTestId('g-name')).toHaveValue('고친 이름')
+  expect(screen.getByTestId('g-member-search')).toHaveValue('이')
+})
+
+test('이름 칸의 Enter 는 그대로 저장한다 (WP-3323)', async () => {
+  const { creates, handler, release } = heldCreate()
+  release()
+  const { user } = await openCreate([handler])
+  await user.type(screen.getByTestId('g-name'), '{Enter}')
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(creates.map((c) => (c.body as { name: string }).name)).toEqual(['신규 그룹'])
+})
+
 // ── 늦게 온 수정 정보 (WP-3275) ─────────────────────────────
 
 afterEach(() => vi.restoreAllMocks())
