@@ -47,7 +47,8 @@ export const workflowDetail = {
 /** 편집기와 탭 레이아웃을 같은 네트워크 계약으로 띄운다. */
 export function renderWorkflow({ manager = true, empty = false, enterTab = true, personal = false, multiple = false, search = '', handlers = [] }: {
   manager?: boolean; empty?: boolean; enterTab?: boolean; personal?: boolean; multiple?: boolean; search?: string
-  /** 기본 목 위에 덧씌울 핸들러 — 그리기 전에 등록돼 첫 요청부터 이 응답을 받는다(WP-2473 리뷰 후속) */
+  /** 기본 목 위에 덧씌울 핸들러 — 그리기 전에 등록돼 첫 요청부터 이 응답을 받는다(WP-2473 리뷰 후속).
+   * 앞에서 `server.use` 로 등록하면 기본 목에 덮이므로 기본 목과 같은 주소는 여기로 넘긴다(WP-3376) */
   handlers?: RequestHandler[]
 } = {}) {
   const summary = { id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: false }
