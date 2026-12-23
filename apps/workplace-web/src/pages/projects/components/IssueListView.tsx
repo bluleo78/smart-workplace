@@ -38,6 +38,7 @@ import { labelFg } from '../../../lib/labelColors';
 import { failedWithoutData } from '../../../lib/queryFailure';
 import type { IssueFilterOptions, IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
+import { useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
 import { useShowSubtasks } from '../hooks/useShowSubtasks';
@@ -77,6 +78,11 @@ const EMPTY_GROUP_COUNTS: ReadonlyMap<string, number> = new Map();
 const DEFAULT_ROW_H = 37;
 const DEFAULT_GROUP_HEAD_H = 33;
 const DEFAULT_THEAD_H = 32;
+
+/**
+ * 열었던 행이 빠져 스크롤 영역·빈 상태로 초점이 올 때의 링(WP-3253) — 안쪽 outline 이라 스크롤 영역에 잘리지 않는다(알림 목록과 같은 모양).
+ */
+const RETURN_FOCUS_RING_CLASS = 'focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2';
 
 /** 에픽 그룹 헤더 ◆ 글자색 — 그룹 첫 이슈의 에픽(직계 부모 또는 하위 태스크의 할아버지 에픽, WP-1692) 유형 색 토큰(배경 없는 글자용 fg). */
 function epicGroupColor(first: IssueResponse | undefined): string {
@@ -186,6 +192,8 @@ export function IssueListView({
   const { data, isLoading } = searchQuery;
   // 테이블 스크롤 컨테이너 — 목록 끝 LoadMoreFooter sentinel 의 IntersectionObserver root(콜백 ref 라 마운트 후 재부착).
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // 표 대신 그린 빈 상태 — 열었던 행이 유일한 행이었다가 빠지면 초점을 받을 자리(WP-3253).
+  const [emptyEl, setEmptyEl] = useState<HTMLDivElement | null>(null);
 
   // 접힌 그룹 키 — 화면 로컬 상태(새로고침 시 펼침). 사이클 구간 헤더(IssueCycleSection)와 같은 접기 UX.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -314,6 +322,15 @@ export function IssueListView({
     setFocusedHeadKey(null);
   }, []);
 
+  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253). 창 밖 행은 초점 행 고정(focusedNumber)으로 그리게 한다.
+  const returnFocus = useIssueReturnFocus({
+    root: scrollEl ?? emptyEl,
+    items,
+    settled: data != null && !searchQuery.isFetching && !refreshing,
+    enabled: !isMobile,
+    pinRow: setFocusedNumber,
+  });
+
   // #606: 다중 선택 상태 — 이슈 number 집합. 필터/그룹 기준(직렬화 값)이 바뀌면 초기화.
   const {
     selected,
@@ -389,12 +406,18 @@ export function IssueListView({
   if (items.length === 0) {
     if (hasActiveFilters) {
       // 검색어·필터가 활성 상태에서 결과가 없는 경우 — 디자인 시스템 empty state 4요소 (#337).
-      return <IssueFilterEmptyState />;
+      // 감싸는 칸은 행이 빠졌을 때의 초점 대상(WP-3253) — 빈 상태 컴포넌트는 다른 화면과 함께 써 그대로 둔다.
+      return (
+        <div ref={setEmptyEl} className={RETURN_FOCUS_RING_CLASS}>
+          <IssueFilterEmptyState />
+        </div>
+      );
     }
     // 필터 없는 초기 빈 상태 — 첫 사용 또는 모든 이슈 완료·삭제 후 (#337).
     return (
       <div
-        className="flex flex-col items-center justify-center gap-3 py-16 text-center"
+        ref={setEmptyEl}
+        className={cn('flex flex-col items-center justify-center gap-3 py-16 text-center', RETURN_FOCUS_RING_CLASS)}
         data-testid="empty-no-issues"
       >
         <LayoutList className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
@@ -487,7 +510,8 @@ export function IssueListView({
       <RefreshingResults refreshing={refreshing} className="min-h-0 flex-1">
         <div
           ref={setScrollEl}
-          className="h-full overflow-auto lg:scroll-pt-9"
+          className={cn('h-full overflow-auto lg:scroll-pt-9', RETURN_FOCUS_RING_CLASS)}
+          onClickCapture={returnFocus.onClickCapture}
           // 창 렌더링 중에는 spacer 높이가 바뀌어도 브라우저가 스크롤 위치를 보정하지 않게 한다(overflow-anchor) — 보정이 끼면 scroll 이벤트가 되먹임돼 범위가 흔들린다.
           style={range ? { overflowAnchor: 'none' } : undefined}
           data-testid="issue-list-scroll"
@@ -545,7 +569,7 @@ export function IssueListView({
                 const start = groupStarts[gi];
                 const end = groupStarts[gi + 1] ?? entries.length;
                 return (
-                  <tbody key={g.key} data-testid={`list-group-${g.key}`}>
+                  <tbody key={g.key} data-testid={`list-group-${g.key}`} data-row-group={g.key}>
                     {clipSegments(segments, start, end).map((part) => {
                       if (part.kind === 'spacer') return renderSpacer(part.from, part.to);
                       // 머리 항목

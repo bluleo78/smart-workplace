@@ -2,11 +2,13 @@
 // 몇 행이 그려지는지·스크롤 길이·키보드 초점은 실제 레이아웃이 있어야만 잰다(jsdom 은 높이가 0).
 // 범위 계산 순수 함수(lib/rowWindow)와 창 연결 로직은 IssueListView.window.test.tsx·rowWindow 단위 테스트가 지키고,
 // 여기서는 브라우저에서만 판정되는 것만 둔다: DOM 행 수 감소·끝까지 스크롤 길이, Tab 초점 유지, 묶음 보기 앵커 보정.
+// 상세를 닫고 돌아왔을 때 열었던 행의 초점 복귀(WP-3253, 창 밖 행 포함)도 실제 Enter·Esc 와 화면 안 여부로 여기서 본다.
 // 전체선택(창 밖 행 포함)·스크롤로 새로 그려진 행 클릭 이동은 IssueListView.window.test.tsx 가 지킨다(WP-2419).
 import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
+import { mockApi } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
-import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
+import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
 import { gate, nextFrame } from '../../fixtures/wait';
 import type { IssuePriority } from '../../../src/types/issue';
@@ -34,6 +36,32 @@ async function mockIssues(page: Page) {
       });
     },
   );
+}
+
+/** 행 번호의 제목 링크. */
+function titleLink(page: Page, n: number) {
+  return page.locator(`tr[data-menu-origin="${KEY}-${n}"] a[data-row-title]`);
+}
+
+/** 열어 볼 이슈 한 건의 상세 목 — 상세가 그려져야 Esc 로 닫을 수 있다(WP-3253). mockIssues 의 번호·제목과 맞춘다. */
+async function mockDetail(page: Page, n: number) {
+  const base = `/api/v1/projects/${KEY}/issues/${n}`;
+  const summary = createIssue({ id: n, number: n, title: `창 렌더링 이슈 ${n}` });
+  await mockApi(page, 'GET', base, createIssueDetail({ summary }));
+  for (const sub of ['watchers', 'labels', 'attachments']) await mockApi(page, 'GET', `${base}/${sub}`, []);
+}
+
+/** 제목 링크에서 Enter 로 상세를 열고, 상세가 그려진 뒤 Esc 로 닫아 목록 주소로 돌아온다(WP-3253). */
+async function openByEnterAndCloseByEsc(page: Page, n: number) {
+  await titleLink(page, n).focus();
+  // 목록 주소는 여는 시점의 것을 그대로 쓴다 — 닫기는 이 주소로 되감는 것이다.
+  const listUrl = page.url();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/issues/${n}$`));
+  // 상세가 그려지기 전에 누른 Esc 는 닫기로 이어지지 않는다.
+  await expect(page.getByTestId('issue-back')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(listUrl);
 }
 
 /** 지금 DOM 에 그려진 행(issue-row-<번호> tr)의 수. 스페이서 tr 은 testid 가 없어 세지 않는다. */
@@ -204,5 +232,46 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     expect(after).not.toBeNull();
     expect(after!.number).toBe(before!.number);
     expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(2);
+  });
+
+  // 상세로 가면 목록이 언마운트돼, 돌아온 목록이 열었던 행을 다시 찾지 않으면 초점이 body 로 떨어진다(WP-3253, WCAG 2.4.3).
+  test('이슈를 Enter 로 열고 Esc 로 닫으면 그 행 링크에 초점이 있다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await mockIssues(page);
+    await mockDetail(page, 3);
+    await page.goto(`/projects/${KEY}`);
+    // 첫 행이 아닌 행에서 연다 — 「첫 행에 초점」으로는 통과하지 못하게.
+    await openByEnterAndCloseByEsc(page, 3);
+
+    await expect(titleLink(page, 3)).toBeFocused();
+  });
+
+  // 맨 위부터 다시 그려지는 목록에서도, 돌아오면 열었던 아래쪽 행이 화면 안에서 초점을 받아야 한다(WP-3253).
+  test('창 밖 아래쪽 행을 열고 닫아도 그 행이 다시 그려져 화면 안에서 초점을 받는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await mockIssues(page);
+    await mockDetail(page, TOTAL);
+    await page.goto(`/projects/${KEY}`);
+    await expect(page.getByTestId('issue-row-1')).toBeVisible();
+    // 처음 화면에는 그려지지 않는 아래쪽 행이다(대조).
+    await expect(page.getByTestId(`issue-row-${TOTAL}`)).toHaveCount(0);
+
+    await expect
+      .poll(async () => {
+        await page.getByTestId('issue-list-scroll').evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        return page.getByTestId(`issue-row-${TOTAL}`).isVisible();
+      })
+      .toBe(true);
+    await openByEnterAndCloseByEsc(page, TOTAL);
+
+    // 돌아온 뒤에는 테스트가 스크롤하지 않는다 — 화면에 들어오는 것까지 앱의 몫이다.
+    const link = titleLink(page, TOTAL);
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    // 초점 뒤 높이 측정·창 범위 보정이 끝난 다음에도 화면 안에 남는다.
+    await nextFrame(page);
+    await expect(link).toBeInViewport();
+    // 전부 그려서 통과한 것이 아니다 — 창 렌더링은 그대로다.
+    expect(await renderedRowCount(page)).toBeLessThan(100);
   });
 });
