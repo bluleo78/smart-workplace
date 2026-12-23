@@ -418,8 +418,7 @@ describe('노트 즐겨찾기 화면', () => {
     })
     // 센티널이 보이는 것으로 취급해 다음 쪽(행 5)을 받아 오게 한다 — 빈 상태가 아니라 목록 + 더 보기 흐름이어야 한다.
     await screen.findByTestId('wiki-starred-more')
-    io.set(() => true)
-    expect(await screen.findByTestId('wiki-starred-row-5')).toBeInTheDocument()
+    await io.setUntil(() => expect(screen.getByTestId('wiki-starred-row-5')).toBeInTheDocument())
     expect(screen.queryByTestId('wiki-starred-empty')).not.toBeInTheDocument()
   })
 })

@@ -542,8 +542,10 @@ describe('행 다시 그리기 (WP-1691)', () => {
     const before = rowRenders('메모리 90')
     const lastBefore = rowRenders('메모리 61')
     expect(before).toBeGreaterThan(0)
-    io.set((el) => el.getAttribute('data-testid') === 'ai-memory-sentinel')
-    await waitFor(() => expect(rows()).toHaveLength(60))
+    await io.setUntil(
+      () => expect(rows()).toHaveLength(60),
+      (el) => el.getAttribute('data-testid') === 'ai-memory-sentinel',
+    )
     expect(rowRenders('메모리 31')).toBeGreaterThan(0)
     expect(rowRenders('메모리 90')).toBe(before)
     expect(rowRenders('메모리 61')).toBe(lastBefore)
@@ -555,8 +557,10 @@ describe('행 다시 그리기 (WP-1691)', () => {
     const io = controlIntersection()
     const { user } = await openMemory(manyMemories(100))
     expect(rows()).toHaveLength(30)
-    io.set((el) => el.getAttribute('data-testid') === 'ai-memory-sentinel')
-    await waitFor(() => expect(rows()).toHaveLength(60))
+    await io.setUntil(
+      () => expect(rows()).toHaveLength(60),
+      (el) => el.getAttribute('data-testid') === 'ai-memory-sentinel',
+    )
     // "메모리" 는 모든 행에 맞는다 — 질의가 바뀌면 다시 30행부터.
     await fill(user, screen.getByTestId('ai-memory-search'), '메모리')
     await waitFor(() => expect(rows()).toHaveLength(30))
@@ -825,8 +829,10 @@ describe('AI가 정리한 기록 (WP-385)', () => {
     const { user } = await openMemory([], { changes })
     const dialog = within(await openLog(user))
     await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(5))
-    io.set((el) => el.getAttribute('data-testid') === 'ai-memory-cleanup-sentinel')
-    const error = await dialog.findByTestId('ai-memory-cleanup-error')
+    const error = await io.setUntil(
+      () => dialog.getByTestId('ai-memory-cleanup-error'),
+      (el) => el.getAttribute('data-testid') === 'ai-memory-cleanup-sentinel',
+    )
     expect(error).toHaveTextContent('다음 기록을 불러오지 못했습니다')
     expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(5)
     // 다시 시도의 응답은 붙들어 두고, 그 동안 안내·초점·잠금을 본다(두 번째 묶음 요청 수로 센다).
@@ -858,8 +864,10 @@ describe('AI가 정리한 기록 (WP-385)', () => {
     const { user } = await openMemory([], { changes })
     const dialog = within(await openLog(user))
     await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(5))
-    io.set((el) => el.getAttribute('data-testid') === 'ai-memory-cleanup-sentinel')
-    const error = await dialog.findByTestId('ai-memory-cleanup-error')
+    const error = await io.setUntil(
+      () => dialog.getByTestId('ai-memory-cleanup-error'),
+      (el) => el.getAttribute('data-testid') === 'ai-memory-cleanup-sentinel',
+    )
     changes.failListWhen(null)
     await user.click(within(error).getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(dialog.queryByTestId('ai-memory-cleanup-error')).not.toBeInTheDocument())

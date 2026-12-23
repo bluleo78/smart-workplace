@@ -19,6 +19,7 @@ import { WHATS_NEW_STORAGE_KEY } from '@/lib/releaseNotes'
 import { DriveIndexRedirect } from '@/pages/drive/DriveIndexRedirect'
 import { MailInboxPage } from '@/pages/mail/MailInboxPage'
 import { controlIntersection } from '@/test/kits/layout'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { Membership } from '@/types/auth'
 import type { NotificationResponse } from '@/types/notification'
@@ -704,14 +705,13 @@ describe('알림 인박스', () => {
     // 첫 커밋은 앞 8행 — 나머지는 전환 렌더로 붙으니 20행이 될 때까지 기다린다(WP-3221)
     await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(20))
     // 공용 LoadMoreFooter 의 sentinel(WP-1848) — 끝이 화면 밖이면 요청하지 않고, 들어오면 다음 페이지를 요청한다.
+    // 지켜보기 전에 보낸 「안 보인다」는 받을 대상이 없어 아무것도 검사하지 못한다 — 지켜본 뒤 보내고, 요청이 갈 틈을 준다(WP-3288)
+    await waitFor(() => expect(io.watching()).toContain(screen.getByTestId('inbox-next-page')))
     io.set(() => false)
+    await settleAbsence(50)
     expect(offsets).not.toContain('20')
 
-    // 푸터를 지켜보기 전에 보낸 신호는 사라지므로 25행이 될 때까지 다시 보낸다(WP-3264)
-    await waitFor(() => {
-      if (screen.getAllByTestId('inbox-item').length < 25) io.set(() => true)
-      expect(screen.getAllByTestId('inbox-item')).toHaveLength(25)
-    })
+    await io.setUntil(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(25))
     expect(offsets).toContain('20')
     const items = screen.getAllByTestId('inbox-item')
     expect(items[20]).toHaveTextContent('WP-100')

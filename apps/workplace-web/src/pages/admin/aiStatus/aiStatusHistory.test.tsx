@@ -4,13 +4,12 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { formatDurationMs } from '@/lib/formatters'
+import { controlIntersection } from '@/test/kits/layout'
 import { renderScreen } from '@/test/renderScreen'
 import { mockResizableViewport } from '@/test/viewport'
 
 import { createAiRunDetail, createAiRunItem, createAiRunPage } from '../../../../e2e/factories/aiStatus.factory'
 import AiStatusHistoryPage from './AiStatusHistoryPage'
-
-afterEach(() => vi.unstubAllGlobals())
 
 /** 데스크톱 폭에서 시작하는 뷰포트 — 「모바일」 테스트가 390 으로 좁혔다가 되돌린다(파일당 한 뷰포트). */
 const viewport = mockResizableViewport({ width: 1024, height: 768, pointer: 'fine' })
@@ -188,34 +187,8 @@ test('늦게 도착한 주소 반영이 뒤 입력을 지우지 않는다', asyn
 })
 
 test('종류 칩으로 고르면 주소가 바뀌고 첫 페이지부터 다시 받는다', async () => {
-  // 교차는 레이아웃이라 jsdom 이 재지 못한다 — sentinel 이 보였다고 테스트가 직접 알린다(userList.test 와 같은 방식).
-  const observers: Array<{ cb: IntersectionObserverCallback; nodes: Element[] }> = []
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      private entry: { cb: IntersectionObserverCallback; nodes: Element[] }
-      constructor(cb: IntersectionObserverCallback) {
-        this.entry = { cb, nodes: [] }
-        observers.push(this.entry)
-      }
-      observe(node: Element) {
-        this.entry.nodes.push(node)
-      }
-      unobserve() {}
-      disconnect() {
-        this.entry.nodes = []
-      }
-      takeRecords() {
-        return []
-      }
-    },
-  )
-  const intersect = () =>
-    act(() => {
-      for (const o of observers)
-        for (const target of o.nodes)
-          o.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], {} as IntersectionObserver)
-    })
+  // 교차는 레이아웃이라 jsdom 이 재지 못한다 — sentinel 이 보였다고 테스트가 직접 알린다.
+  const io = controlIntersection()
   const seen: URLSearchParams[] = []
   const { user, location } = renderScreen(<AiStatusHistoryPage />, {
     path: '/settings/ai-status/history',
@@ -232,8 +205,7 @@ test('종류 칩으로 고르면 주소가 바뀌고 첫 페이지부터 다시 
   })
   await screen.findByTestId('ai-run-row')
   expect(screen.getByTestId('ai-run-count')).toHaveTextContent('1건 이상')
-  intersect()
-  await waitFor(() => expect(screen.getAllByTestId('ai-run-row')).toHaveLength(2))
+  await io.setUntil(() => expect(screen.getAllByTestId('ai-run-row')).toHaveLength(2))
   expect(seen.some((s) => s.get('cursor') === 'c1')).toBe(true)
 
   await user.click(screen.getByTestId('add-filter-trigger'))

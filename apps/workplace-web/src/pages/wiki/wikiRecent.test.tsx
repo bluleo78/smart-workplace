@@ -225,8 +225,7 @@ describe('노트 최근 화면', () => {
       ],
     })
     await screen.findByTestId('wiki-recent-row-1')
-    io.set(() => true)
-    expect(await screen.findByTestId('wiki-recent-row-2')).toBeInTheDocument()
+    await io.setUntil(() => expect(screen.getByTestId('wiki-recent-row-2')).toBeInTheDocument())
     expect(cursors).toEqual([null, 'c1'])
   })
 })

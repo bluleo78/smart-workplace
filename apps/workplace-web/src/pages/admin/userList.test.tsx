@@ -7,11 +7,13 @@
 // 대화상자·푸터가 목록 화면 안에 있어 UserListPage 를 renderScreen 으로 띄운다(앱 셸·라우트는 거치지 않는다).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { afterEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { SettingsSidebar } from '@/components/layout/SettingsSidebar'
 import { PASSWORD_HINT } from '@/lib/validations/user'
+import { controlIntersection } from '@/test/kits/layout'
 import { myPermissionsHandler } from '@/test/msw/myPermissionsHandler'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createUserListItem } from '../../../e2e/factories/auth.factory'
@@ -52,10 +54,6 @@ const created = (n: number) => ({
   email: null,
   role: 'USER',
   status: 'ACTIVE',
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 /**
@@ -331,34 +329,7 @@ test('상태 칸을 눌러도 행 클릭으로 상세로 이동한다 (WP-2529)'
 
 test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」가 나오며, 자동 로드는 멈추고 누르면 이어 붙는다 (WP-182)', async () => {
   // 교차는 레이아웃이라 jsdom 이 재지 못한다 — sentinel 이 보였다고 테스트가 직접 알린다(스크롤 자체는 E2E @layout).
-  const observers: Array<{ cb: IntersectionObserverCallback; nodes: Element[] }> = []
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      private entry: { cb: IntersectionObserverCallback; nodes: Element[] }
-      constructor(cb: IntersectionObserverCallback) {
-        this.entry = { cb, nodes: [] }
-        observers.push(this.entry)
-      }
-      observe(node: Element) {
-        this.entry.nodes.push(node)
-      }
-      unobserve() {}
-      disconnect() {
-        this.entry.nodes = []
-      }
-      takeRecords() {
-        return []
-      }
-    },
-  )
-  /** 지금 붙어 있는 sentinel 들에 「화면에 들어옴」을 보낸다. */
-  const intersect = () =>
-    act(() => {
-      for (const o of observers)
-        for (const target of o.nodes)
-          o.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], {} as IntersectionObserver)
-    })
+  const io = controlIntersection()
 
   const members = (from: number, count: number) =>
     Array.from({ length: count }, (_, i) =>
@@ -385,14 +356,16 @@ test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」�
   // 페이지 번호 버튼(1·2…) 대신 무한 스크롤.
   expect(screen.queryByRole('button', { name: '2' })).not.toBeInTheDocument()
 
-  intersect()
-  const retry = await screen.findByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })
+  const retry = await io.setUntil(() => screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' }))
   // 다음 페이지 실패가 이미 받은 행을 오류 화면으로 덮지 않는다(첫 페이지 실패만 오류 행).
   expect(screen.getByRole('link', { name: '구성원 1' })).toBeInTheDocument()
   expect(screen.queryByText('데이터를 불러오는데 실패했습니다.')).not.toBeInTheDocument()
   // 실패 뒤엔 sentinel 이 다시 보여도 요청을 다시 보내지 않는다(실패 요청 무한 반복 방지).
   expect(secondRequests).toBe(1)
-  intersect()
+  // 잘못 다시 지켜본다면 그 지켜보기가 붙을 틈을, 요청을 다시 보낸다면 서버에 닿을 틈을 준 뒤에 센다(WP-3288).
+  await settleAbsence(50)
+  io.set(() => true)
+  await settleAbsence(50)
   expect(secondRequests).toBe(1)
 
   allowSecond = true

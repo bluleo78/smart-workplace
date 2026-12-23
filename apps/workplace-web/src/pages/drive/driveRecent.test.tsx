@@ -104,8 +104,7 @@ describe('최근 화면', () => {
       ],
     })
     await screen.findByTestId('drive-recent-row-1')
-    io.set(() => true)
-    await screen.findByTestId('drive-recent-row-2')
+    await io.setUntil(() => expect(screen.getByTestId('drive-recent-row-2')).toBeInTheDocument())
     expect(cursors).toEqual([null, 'c1'])
   })
 
