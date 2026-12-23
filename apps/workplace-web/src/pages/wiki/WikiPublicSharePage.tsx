@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils'
 import { fetchPublicWikiShare, WikiPublicShareError } from '../../api/wikiPublic'
 import { isHtmlPage } from '../../components/wiki/html-document/wikiHtmlDocument'
 import { useWikiAttachmentViewer } from '../../components/wiki/useWikiAttachmentViewer'
+import { WIKI_READONLY_BODY_ATTRS } from '../../components/wiki/wikiBodyA11y'
 import { wikiBodyColumnClass } from '../../components/wiki/wikiBodyWidth'
 import { NoteScriptFrame, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from '../../components/wiki/wikiHtmlBlockSecurity'
 import { WikiPageSkeleton } from '../../components/wiki/WikiPageSkeleton'
@@ -216,7 +217,8 @@ export function WikiPublicSharePage() {
  * HTML 모양(WP-1240)은 로그인 없이 그려지므로 편집기와 같은 페이지 스타일 노드·범위 가두기를 넣는다 — 없으면 CSS 가 적용되지 않는다.
  */
 function PublicBody({ markdown, pageId, token }: { markdown: string; pageId: number; token: string }) {
-  const editor = useEditor({ extensions: wikiRenderExtensions(), editable: false }, [])
+  // 읽기 전용이지만 입력란이 아니라 「페이지 본문」 문서로 읽히게 한다(WP-3263).
+  const editor = useEditor({ extensions: wikiRenderExtensions(), editable: false, editorProps: { attributes: WIKI_READONLY_BODY_ATTRS } }, [])
   useEffect(() => {
     if (!editor) return
     editor.commands.setContent(markdownToDoc(markdown).toJSON(), false)

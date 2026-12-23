@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 
 import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
+import { WIKI_READONLY_BODY_ATTRS } from './wikiBodyA11y'
 import { WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
 import { WikiImage } from './wikiImageNode'
 import { useMentionChipTextOf, WikiMentionLabelsProvider } from './wikiMentionLabels'
@@ -69,6 +70,8 @@ function RevisionPreviewContent({ body, title, compareTo, showDiff, className }:
         WikiRevisionDiffHighlight,
       ],
       editable: false,
+      // 이름 없는 입력란이 아니라 「페이지 본문」 문서로 읽히게 한다(WP-3263).
+      editorProps: { attributes: WIKI_READONLY_BODY_ATTRS },
     },
     [],
   )

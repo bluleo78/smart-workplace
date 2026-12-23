@@ -77,6 +77,7 @@ import { stripLeadingTitleHeading } from './wikiAiTitleHeading'
 import { chipSource } from './wikiAppLinkChips'
 import { showAwayToast } from './wikiAwayToast'
 import { WikiBacklinksPanel } from './WikiBacklinksPanel'
+import { WIKI_BODY_LABEL, WIKI_READONLY_BODY_ATTRS } from './wikiBodyA11y'
 import { wikiBodyColumnClass } from './wikiBodyWidth'
 import { WikiBoxToolbar } from './WikiBoxToolbar'
 import { breadcrumbOrSelf, buildBreadcrumb } from './wikiBreadcrumb'
@@ -760,8 +761,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         // 함수형이라 setEditable 로 속성이 다시 계산될 때 editableRef 의 최신 값을 읽는다.
         attributes: (): Record<string, string> =>
           editableRef.current
-            ? { role: 'textbox', 'aria-multiline': 'true', 'aria-label': '페이지 본문' }
-            : { role: 'document', 'aria-label': '페이지 본문' },
+            ? { role: 'textbox', 'aria-multiline': 'true', 'aria-label': WIKI_BODY_LABEL }
+            : WIKI_READONLY_BODY_ATTRS,
         handlePaste,
         handleDrop,
         handleKeyDown: (view, e) => {
