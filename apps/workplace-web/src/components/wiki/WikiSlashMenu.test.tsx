@@ -365,4 +365,27 @@ describe('WikiSlashMenu 표 크기와 마우스 (WP-3329)', () => {
     fireEvent.click(cell('1 × 5'))
     expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'table', rows: 1, cols: 5 }))
   })
+
+  // detail 0(보조기술·키보드의 클릭)은 위 테스트들의 fireEvent.click 기본값이 지킨다.
+  it('「표」 더블클릭의 두 번째 클릭은 칸을 확정하지 않고, 그 뒤 한 번 누르면 들어간다 (WP-3346)', () => {
+    const { last, command } = setup()
+    fireEvent.click(screen.getAllByRole('option')[0], { detail: 1 })
+    fireEvent.click(cell('1 × 5'), { detail: 2 })
+    fireEvent.click(cell('1 × 5'), { detail: 3 })
+    expect(command).not.toHaveBeenCalled()
+    expect(cellLabel(last())).toBe('3 × 3')
+    fireEvent.click(cell('1 × 5'), { detail: 1 })
+    expect(command).toHaveBeenCalledTimes(1)
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ key: 'table', rows: 1, cols: 5 }))
+  })
+
+  it('크기 선택 중에는 이어진 누름만 막고, 새로 누르기 시작한 뒤의 더블클릭은 막지 않는다 (WP-3346)', () => {
+    setup()
+    fireEvent.click(screen.getAllByRole('option')[0], { detail: 1 })
+    // fireEvent 는 기본 동작이 막히면 false 를 돌려준다.
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(false)
+    // 바깥을 새로 더블클릭 — 첫 누름과 두 번째 누름 모두 그대로 둔다.
+    expect(fireEvent.mouseDown(document.body, { detail: 1 })).toBe(true)
+    expect(fireEvent.mouseDown(document.body, { detail: 2 })).toBe(true)
+  })
 })
