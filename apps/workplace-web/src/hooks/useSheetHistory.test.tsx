@@ -1,6 +1,6 @@
 // useSheetHistory 의 「표식 걷기」 — 라우터 위치(transition)가 브라우저 히스토리를 아직 못 따라온 사이에 닫히는 경우(WP-3321).
 import { act, render } from '@testing-library/react'
-import { Suspense, use, useLayoutEffect, useState } from 'react'
+import { type ReactNode, Suspense, use, useLayoutEffect, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -20,18 +20,37 @@ function Gate() {
   return null
 }
 
-// 시트의 setter 와 첫 위치 key 를 테스트로 꺼낸다(렌더 중이 아니라 커밋 뒤에 담는다).
-const sheet = {} as { setOpen: (open: boolean) => void; baseKey: string }
+// 시트의 setter·열림·위치 key 를 테스트로 꺼낸다(렌더 중이 아니라 커밋 뒤에 담는다).
+interface SheetHandle {
+  setOpen: (open: boolean) => void
+  isOpen: boolean
+  baseKey: string
+}
+const sheet = {} as SheetHandle
+// 시트 위에 겹쳐 여는 다른 오버레이(도움말 위의 AI 처럼).
+const overlay = {} as SheetHandle
 
-function Sheet() {
+function Sheet({ historyKey, handle }: { historyKey: string; handle: SheetHandle }) {
   const [open, set] = useState(false)
   const { key } = useLocation()
   useLayoutEffect(() => {
-    sheet.setOpen = set
-    sheet.baseKey = key
-  }, [key])
-  useSheetHistory({ historyKey: KEY, open, hasContent: false, onClose: () => set(false), onBlockedBack: () => {} })
+    Object.assign(handle, { setOpen: set, isOpen: open, baseKey: key })
+  }, [handle, open, key])
+  useSheetHistory({ historyKey, open, hasContent: false, onClose: () => set(false), onBlockedBack: () => {} })
   return null
+}
+
+/** 시트와 위치를 붙드는 장치를 그린다. extra 는 함께 둘 다른 오버레이. */
+function renderSheet(extra?: ReactNode) {
+  render(
+    <BrowserRouter>
+      <Suspense fallback={null}>
+        <Sheet historyKey={KEY} handle={sheet} />
+        {extra}
+        <Gate />
+      </Suspense>
+    </BrowserRouter>,
+  )
 }
 
 afterEach(() => {
@@ -54,14 +73,7 @@ function holdLocation(baseKey: string) {
 
 /** 위치를 붙든 채 시트를 연다 — 표식 항목은 브라우저에 쌓였지만 라우터 위치는 아직 이전 것이다. */
 async function openWhileLocationHeld() {
-  render(
-    <BrowserRouter>
-      <Suspense fallback={null}>
-        <Sheet />
-        <Gate />
-      </Suspense>
-    </BrowserRouter>,
-  )
+  renderSheet()
   const startIdx = currentHistoryIdx()!
   const go = vi.spyOn(window.history, 'go')
   const release = holdLocation(sheet.baseKey)
@@ -122,6 +134,32 @@ test('한 번 걷은 뒤 앞으로 가기로 표식 항목에 돌아와도 다�
 
   expect(go).toHaveBeenCalledTimes(1)
   expect(currentHistoryIdx()).toBe(startIdx + 1)
+})
+
+test('걷기를 미룬 사이 위에 겹친 오버레이는 닫지 않고, 그 오버레이가 닫히면 남은 표식을 걷는다', async () => {
+  renderSheet(<Sheet historyKey="overlay" handle={overlay} />)
+  const startIdx = currentHistoryIdx()!
+  await act(async () => sheet.setOpen(true))
+  await act(settleHistory)
+  expect(currentHistoryIdx()).toBe(startIdx + 1)
+
+  // 겹친 오버레이의 항목은 브라우저에 쌓였지만 라우터 위치는 아직 시트 항목이다 — 이때 시트를 닫는다.
+  const go = vi.spyOn(window.history, 'go')
+  const release = holdLocation(sheet.baseKey)
+  await act(async () => overlay.setOpen(true))
+  await act(async () => sheet.setOpen(false))
+  await release()
+
+  expect(go).not.toHaveBeenCalled()
+  expect(overlay.isOpen).toBe(true)
+  expect(currentHistoryIdx()).toBe(startIdx + 2)
+
+  await act(async () => overlay.setOpen(false))
+  await act(settleHistory)
+  await act(settleHistory)
+
+  expect(hasLiveStateMark(KEY)).toBe(false)
+  expect(currentHistoryIdx()).toBe(startIdx)
 })
 
 // 쓰기 화면(기안·게시판)의 나가기 확인 — 첫 글자를 쓴 직후 저장이 끝나는 경우. 걷히지 않으면 이동이 영영 안 나간다.
