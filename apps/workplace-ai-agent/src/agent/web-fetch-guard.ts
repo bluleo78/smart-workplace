@@ -3,7 +3,8 @@
 // DNS 는 주입할 수 있게 해 테스트가 네트워크 없이 돈다. 거절 사유(reason)는 로그용 짧은 영어 코드다.
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
-import { cutText } from './cut-text.js';
+import { cutEvidence, cutText, TOOL_RESULT_CUT_SUFFIX, TOOL_RESULT_MAX_CHARS } from './cut-text.js';
+import { oneLine } from './memory-block.js';
 
 // WP-3238: 가드가 확인한 주소의 종류 — user(사용자가 쓴 글)·search(검색 결과)·redirect(리다이렉트 목적지)·fetched(실제로 읽은 주소).
 // 다음 회차 WebFetch 허용 주소 시드를 AI 답 글이 아니라 이 주소들로만 만들기 위해 서버가 저장한다.
@@ -80,8 +81,15 @@ export interface WebSource {
 const WEB_SOURCE_MAX = 10;
 const WEB_SOURCE_URL_MAX = 2000;
 const WEB_SOURCE_TITLE_MAX = 300;
-// WP-3250: 정리 답 근거에 싣는 검색 스니펫 한 건의 최대 길이 — 10건이 다 차도 수집기의 한 건 상한(4,000자) 안에 뒤의 해설 자리가 남게 한다.
+// WP-3250: 정리 답 근거에 싣는 검색 스니펫 한 건의 최대 길이.
 const WEB_SNIPPET_MAX = 200;
+// WP-3250 리뷰 후속: 근거 글 한 건(TOOL_RESULT_MAX_CHARS) 안에서 나누는 몫 — 출처가 길어도 스니펫과 해설이 이만큼은 남는다.
+// 덜 쓴 몫은 앞의 것(출처 → 스니펫 → 해설)이 순서대로 가져간다.
+const SEARCH_SNIPPETS_SHARE = 900;
+const SEARCH_NOTES_SHARE = 1_000;
+const SEARCH_QUERY_MAX = 200;
+// SDK 는 검색 실패를 results 안의 이 머리로 시작하는 문자열로 준다 — 모델 해설이 아니다.
+const WEB_SEARCH_ERROR_HEAD = 'Web search error:';
 
 /**
  * 출처 목록에 한 건을 더한다(WP-3188) — http/https 만, 길이 한도 안, URL 중복은 첫 것만, 최대 10개. 더한 출처를 돌려준다(버리면 undefined).
@@ -92,7 +100,8 @@ function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): WebSo
   const url = normalizeUrl(rawUrl);
   if (url === null || !/^https?:\/\//i.test(url) || url.length > WEB_SOURCE_URL_MAX) return;
   if (out.some((s) => s.url === url)) return;
-  const title = typeof rawTitle === 'string' ? cutText(rawTitle.trim(), WEB_SOURCE_TITLE_MAX, '') : '';
+  // 한 줄로 줄인다 — 남이 쓴 제목의 줄바꿈이 정리 답 근거에 출처처럼 보이는 가짜 줄을 만들지 못하게(WP-3250).
+  const title = typeof rawTitle === 'string' ? cutText(oneLine(rawTitle), WEB_SOURCE_TITLE_MAX, '') : '';
   const source: WebSource = title ? { title, url } : { url };
   out.push(source);
   return source;
@@ -101,7 +110,13 @@ function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): WebSo
 /** 검색 스니펫을 한 줄로 줄이고 상한에서 자른다(WP-3250). 문자열이 아니면 빈 글. */
 function snippetText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return cutText(raw.replace(/\s+/g, ' ').trim(), WEB_SNIPPET_MAX, '…');
+  return cutEvidence(oneLine(raw), WEB_SNIPPET_MAX, '…');
+}
+
+/** 검색 스니펫 한 건 — 출처를 싣지 못하면 조각도 빼려고 짝을 지어 둔다(WP-3250). */
+export interface SearchSnippet {
+  source: WebSource;
+  text: string;
 }
 
 /**
@@ -109,19 +124,20 @@ function snippetText(raw: unknown): string {
  * results[].content[] 의 url·title(옛 모양 results[].url·title 도 받는다)만 주소로 본다. 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는
  * 모으지 않는다 — 그 주소까지 허용하면 프롬프트 주입이 업무 자료를 쿼리에 실은 주소를 글에 심어 내보낼 수 있다(WP-3187 리뷰 후속).
  * urls 는 WebFetch 허용 주소용(스킴 제한 없음), sources 는 화면 링크용(WP-3188 — http(s)·길이·중복·10개 한도).
- * notes 는 results 의 문자열 항목(모델 해설)이다 — 한도 정리 답의 근거 글일 뿐이며 그 안의 주소는 urls·sources 에 모으지 않는다(WP-3250).
- * snippets 는 출처로 받은 항목의 「제목(없으면 주소) 줄 + snippet」 글을 sources 순서대로 담는다 — notes 와 같이 근거 글에만 쓴다(WP-3250).
+ * notes 는 results 의 문자열 항목(모델 해설, 검색 실패 안내는 뺀다)이다 — 한도 정리 답의 근거 글일 뿐이며 그 안의 주소는 urls·sources 에 모으지 않는다(WP-3250).
+ * snippets 는 출처로 받은 항목의 snippet 글을 그 출처와 짝지어 sources 순서대로 담는다 — notes 와 같이 근거 글에만 쓴다(WP-3250).
  * 모듈 상태(캐시)를 두지 않는다 — 실행 사이에 한 사용자의 검색 응답이 남지 않게. 훅은 응답마다 이 함수를 한 번만 부른다(sdk-runner).
  */
-export function searchResults(response: unknown): { urls: string[]; sources: WebSource[]; snippets: string[]; notes: string[] } {
+export function searchResults(response: unknown): { urls: string[]; sources: WebSource[]; snippets: SearchSnippet[]; notes: string[] } {
   const urls = new Set<string>();
   const sources: WebSource[] = [];
-  const snippets: string[] = [];
+  const snippets: SearchSnippet[] = [];
   const notes: string[] = [];
   const results = (parseToolResponse(response) as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return { urls: [], sources, snippets, notes };
   for (const r of results) {
-    if (typeof r === 'string' && r.trim()) notes.push(r.trim());
+    const note = typeof r === 'string' ? r.trim() : '';
+    if (note && !note.startsWith(WEB_SEARCH_ERROR_HEAD)) notes.push(note);
     const content = (r as { content?: unknown } | null)?.content;
     for (const item of [r, ...(Array.isArray(content) ? content : [])]) {
       if (!item || typeof item !== 'object') continue; // 문자열 항목은 모델 해설 글이다.
@@ -130,23 +146,56 @@ export function searchResults(response: unknown): { urls: string[]; sources: Web
       if (n) urls.add(n);
       const source = pushSource(sources, url, title);
       const text = source ? snippetText(snippet) : '';
-      if (source && text) snippets.push(`${source.title ?? source.url}\n${text}`);
+      if (source && text) snippets.push({ source, text });
     }
   }
   return { urls: [...urls], sources, snippets, notes };
 }
 
+/** 근거 글에 적을 제목(없으면 주소) — 제목 속 주소의 스킴을 떼어, 남이 쓴 제목이 진짜 출처 주소처럼 읽히지 않게 한다(WP-3250). */
+function evidenceTitle(source: WebSource): string {
+  return source.title?.replace(/https?:\/\//gi, '') || source.url;
+}
+
+/** 이어 붙인 길이가 max 안인 항목만 순서대로 고른다 — 자리가 없는 항목은 자르지 않고 통째로 빼며, 뒤의 짧은 항목은 계속 본다. */
+function fitWhole<T>(items: T[], line: (item: T) => string, separator: string, max: number): { kept: T[]; text: string } {
+  const kept: T[] = [];
+  let text = '';
+  for (const item of items) {
+    const next = text ? `${text}${separator}${line(item)}` : line(item);
+    if (next.length > max) continue;
+    text = next;
+    kept.push(item);
+  }
+  return { kept, text };
+}
+
 /**
  * 검색 결과를 한도 정리 답의 근거 글로 바꾼다(WP-3250) — 확인할 수 있는 출처(제목 — 주소)를 먼저, 이어 스니펫, 모델 해설 순으로 적는다.
- * 출처를 앞에 두는 것은 수집기가 긴 글의 뒤를 자르기 때문이다(ai-chat-finalize).
+ * 전체가 수집기의 한 건 상한(TOOL_RESULT_MAX_CHARS)을 넘지 않게 여기서 몫을 나눈다 — 수집기가 뒤를 자르면 주소 한가운데가 끊기거나
+ * 해설이 통째로 사라진다(리뷰 후속).
  * 첫 줄에 검색어를 적는다 — 검색을 여러 번 했을 때 어느 결과가 무엇을 찾은 것인지 가려야 한다.
  * 실을 것이 없으면 undefined.
  */
-export function searchResultText(found: { sources: WebSource[]; snippets: string[]; notes: string[] }, query?: unknown): string | undefined {
-  const list = found.sources.map((s) => (s.title ? `- ${s.title} — ${s.url}` : `- ${s.url}`)).join('\n');
-  const body = [list, ...found.snippets, ...found.notes].filter(Boolean).join('\n\n');
-  if (!body) return undefined;
-  return typeof query === 'string' && query.trim() ? `검색어: ${query.trim()}\n${body}` : body;
+export function searchResultText(found: { sources: WebSource[]; snippets: SearchSnippet[]; notes: string[] }, query?: unknown): string | undefined {
+  const asked = typeof query === 'string' ? cutText(oneLine(query), SEARCH_QUERY_MAX, '…') : '';
+  const head = asked ? `검색어: ${asked}\n` : '';
+  const allNotes = found.notes.join('\n\n');
+  // 뒤의 두 칸 몫(다 쓰지 않으면 쓸 만큼만)과 칸 사이 빈 줄을 먼저 떼어 두고, 남은 자리를 출처부터 채운다.
+  const gap = '\n\n';
+  const notesShare = Math.min(allNotes.length, SEARCH_NOTES_SHARE);
+  const snippetLine = (s: SearchSnippet) => `${evidenceTitle(s.source)}\n${s.text}`;
+  const sourceLine = (s: WebSource) => (s.title ? `- ${evidenceTitle(s)} — ${s.url}` : `- ${s.url}`);
+  const snippetsShare = Math.min(found.snippets.map(snippetLine).join(gap).length, SEARCH_SNIPPETS_SHARE);
+  const room = TOOL_RESULT_MAX_CHARS - head.length - gap.length * 2;
+  const list = fitWhole(found.sources, sourceLine, '\n', room - snippetsShare - notesShare);
+  // 출처를 싣지 못한 조각은 뺀다 — 링크로 확인할 수 없는 내용이 답에 들어가거나 다른 출처에 붙지 않게.
+  const paired = found.snippets.filter((s) => list.kept.includes(s.source));
+  const snippets = fitWhole(paired, snippetLine, gap, room - list.text.length - notesShare).text;
+  const notesRoom = room - list.text.length - snippets.length;
+  const notes = allNotes.length <= notesRoom ? allNotes : cutEvidence(allNotes, notesRoom - TOOL_RESULT_CUT_SUFFIX.length, TOOL_RESULT_CUT_SUFFIX);
+  const body = [list.text, snippets, notes].filter(Boolean).join(gap);
+  return body ? `${head}${body}` : undefined;
 }
 
 /** WebSearch 결과의 검색 결과 주소만 정규화해 준다(WebFetch 허용 목록용). */
