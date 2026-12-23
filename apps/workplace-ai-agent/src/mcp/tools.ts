@@ -244,7 +244,7 @@ const proposeUpdateEventInput = z.object({
   color: z.string().max(32).optional(),
   reminderMinutes: z.number().int().min(0).max(40320).optional(), // 상한 4주 — 서버와 같은 한도(WP-799)
   // WP-3351: 생략=현재 반복 유지, null=반복 끄기(서버 규약). 이 도구는 끄기를 null 로 보낸다.
-  recurrenceRule: z.string().max(500).nullable().optional().describe('반복 규칙(RFC5545 RRULE). 바꿀 때만 넣고, 생략하면 현재 반복을 유지합니다. null 이면 반복을 끕니다. 시작을 옮길 때는(scope=ALL 도) occurrenceDate 를 함께 주고 이 값은 생략합니다 — 서버가 규칙의 요일·날짜·종료일까지 맞춰 옮깁니다. 「매월 첫 월요일」처럼 옮길 수 없는 규칙이라 오류가 나면 새 규칙을 직접 넣습니다 — 이때 scope=ALL 이면 occurrenceDate 를 빼고 startsAt 에 시리즈 첫 회차의 새 시작을 넣습니다(함께 주면 새 규칙이 한 번 더 옮겨집니다).'),
+  recurrenceRule: z.string().max(500).nullable().optional().describe('반복 규칙(RFC5545 RRULE). 바꿀 때만 넣고, 생략하면 현재 반복을 유지합니다. null 이면 반복을 끕니다(scope=THIS_AND_FOLLOWING·ALL 에서만 — THIS 는 시리즈의 반복을 바꾸지 않습니다). 시작을 옮길 때는(scope=ALL 도) occurrenceDate 를 함께 주고 이 값은 생략합니다 — 서버가 규칙의 요일·날짜·종료일까지 맞춰 옮깁니다. 「매월 첫 월요일」처럼 옮길 수 없는 규칙이라 오류가 나면 새 규칙을 직접 넣습니다 — 이때 scope=ALL 이면 occurrenceDate 를 빼고 startsAt 에 시리즈 첫 회차의 새 시작을 넣습니다(함께 주면 새 규칙이 한 번 더 옮겨집니다).'),
   // WP-2928: 표시 형식 — 생략하면 서버가 현재 값을 유지한다(update). 공유 도구(update_event)와 같은 다섯 값.
   showAs: showAsSchema.optional().describe('표시 형식(free·workingElsewhere·tentative·busy·oof). 바꿀 때만 넣고, 생략하면 현재 값을 유지합니다.'),
 });
@@ -1054,8 +1054,10 @@ export function buildTools(
     inputSchema: proposeUpdateEventInput,
     async handler(args) {
       const { summary, eventId, ...params } = proposeUpdateEventInput.parse(args);
-      // WP-3351: 모델이 안 쓰는 인자를 null 로 채우기도 한다 — 요약에 없는 「반복 끄기」가 말없이 승인되지 않게 카드에 늘 적는다.
-      const cardSummary = params.recurrenceRule === null ? `${summary} (반복 일정이면 반복이 꺼집니다)` : summary;
+      // WP-3351: 모델이 안 쓰는 인자를 null·빈 문자열로 채우기도 한다(서버는 둘 다 「끄기」로 본다) — 요약에 없는 「반복 끄기」가
+      // 말없이 승인되지 않게 카드에 늘 적는다. scope=THIS 는 그 회차만 떼어 고치고 시리즈 규칙은 그대로라 적지 않는다.
+      const turnsOffRecurrence = params.scope !== 'THIS' && (params.recurrenceRule === null || params.recurrenceRule?.trim() === '');
+      const cardSummary = turnsOffRecurrence ? `${summary} (반복 일정이면 반복이 꺼집니다)` : summary;
       return await writeProposal('calendar.update_event', cardSummary, { id: eventId, ...params });
     },
   };
