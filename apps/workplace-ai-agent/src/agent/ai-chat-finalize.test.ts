@@ -4,7 +4,7 @@ vi.mock('../logger.js', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.
 import { buildFinalizeUserMessage, finalizeAfterLimit, ToolResultCollector } from './ai-chat-finalize.js';
 import type { AgentRunner } from './agent-runner.js';
 import { webToolHooks } from './sdk-runner.js';
-import { searchResults, searchResultText } from './web-fetch-guard.js';
+import { searchResults, searchResultText, searchTextEvidence } from './web-fetch-guard.js';
 
 // 한도 도달 마무리 — 도구 결과 수집 상한과 마무리 호출 결과 처리.
 describe('ToolResultCollector', () => {
@@ -71,6 +71,21 @@ describe('ToolResultCollector 와 긴 웹 검색 결과', () => {
     expect(block).toContain('해해해');
     expect(block).toContain('…(생략)');
     for (const { url } of content) expect(block).toContain(`— ${url}\n`);
+  });
+});
+
+describe('ToolResultCollector 와 긴 opencode 검색 결과', () => {
+  it('WP-3349: 첫 본문이 상한을 넘는 opencode 검색 결과도 모든 출처가 근거에 남는다', () => {
+    const urls = Array.from({ length: 10 }, (_, i) => `https://site${i}.example/page`);
+    const output = urls
+      .map((u, i) => `Title: 문서 ${i}\nURL: ${u}\nText: ${i === 0 ? '가'.repeat(6_000) : '본문'}`)
+      .join('\n\n---\n\n');
+    const c = new ToolResultCollector();
+    c.add({ seq: 1, event: 'tool_result', toolName: 'websearch', result: searchTextEvidence(output, 'q') });
+    const block = c.toBlock();
+    urls.forEach((u) => expect(block).toContain(u));
+    // 출처 줄(첫 빈 줄 앞)은 잘리지 않는다.
+    expect(block.split('\n\n')[0]).not.toContain('…(생략)');
   });
 });
 

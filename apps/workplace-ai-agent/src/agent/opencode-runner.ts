@@ -20,7 +20,7 @@ import { clampEffort } from './thinking.js';
 import type { McpProfile } from '../mcp/tools.js';
 import { sumRunnerUsage, type RunnerEvent, type RunnerUsage } from './runner-events.js';
 import { RunnerLimitError } from './runner-limit.js';
-import { displayFetchUrl, webSourcesFromText } from './web-fetch-guard.js';
+import { displayFetchUrl, searchTextEvidence, webSourcesFromText } from './web-fetch-guard.js';
 
 // credential 이 opencode 가 아니면 이 러너를 쓸 수 없음(팩토리가 보장하지만 방어적으로 재확인).
 // 통과하면 opencode payload 를 돌려준다(WP-241 비전 판단에 사용).
@@ -418,12 +418,20 @@ export class OpencodeRunner implements AgentRunner {
                 // WP-3188: websearch 결과 글에서 「웹 출처」를 뽑는다 — 라우터(primary)의 완료 결과만. 없으면 result 줄에 키를 싣지 않는다.
                 const webSources =
                   part.tool === 'websearch' && status === 'completed' && parentToolUseId === null ? webSourcesFromText(part.state.output) : [];
+                // WP-3349: websearch 의 result 는 한도 정리 답의 근거로만 쓰이고 화면·SSE·저장으로 나가지 않는다. 원문은 첫 본문이 길면 수집기
+                // 상한에서 뒤 출처가 잘리므로, 검색어·모든 출처를 앞에 둔 근거 글로 바꿔 싣는다(자식 세션의 검색도 같다).
+                const output =
+                  status !== 'completed'
+                    ? part.state.error
+                    : part.tool === 'websearch'
+                      ? searchTextEvidence(part.state.output, (part.state.input as { query?: unknown } | undefined)?.query)
+                      : part.state.output;
                 if (mirror) i.mcp?.onTool?.({
                   seq: startSeq,
                   event: 'tool_result',
                   toolName: part.tool,
                   isError: status === 'error',
-                  result: status === 'completed' ? part.state.output : part.state.error,
+                  result: output,
                   ...(webSources.length > 0 ? { webSources } : {}),
                 });
               }
