@@ -19,12 +19,13 @@ import { useAllMembers } from '@/hooks/queries/useMembers'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { apiErrorStatus } from '@/lib/api-error'
+import { apiErrorStatus, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { boxBackPath, type BoxDef, boxFromSlug } from '@/lib/approval/boxes'
 import { formatDateTimeMinute } from '@/lib/formatters'
+import { failedWithoutData } from '@/lib/queryFailure'
 import type { ApprovalDocument } from '@/types/approval'
 
-/** 주소의 문서 번호 — 숫자만 받고 그 밖(abc·1a)은 null 로 요청 없이 「없는 문서」. */
+/** 주소의 문서 번호 — 숫자만 받고 그 밖(abc·1a)은 null 로 요청 없이 「찾을 수 없습니다」. */
 const parseId = (raw: string | undefined) => (raw && /^\d+$/.test(raw) ? Number(raw) : null)
 
 export function ApprovalDocumentPage() {
@@ -41,21 +42,35 @@ function ApprovalDocumentView({ id }: { id: number | null }) {
   const box = boxFromSlug(params.get('box') ?? undefined)
   const backPath = boxBackPath(params.get('box'))
 
-  if (id == null || (query.isError && !query.data)) {
-    const status = id == null ? 404 : apiErrorStatus(query.error)
-    if (status === 403 || status === 404) {
-      const forbidden = status === 403
+  // 다시 조회가 404·403 이면 TanStack Query 가 마지막 문서를 남기므로, 문서 유무보다 먼저 본다 — 볼 수 없게 된 문서의 내용이 남지 않게(WP-3195).
+  const gone = query.isError && isNotFoundOrForbiddenError(query.error)
+  if (id == null || gone) {
+    // 서버는 볼 수 없는 문서도 404 로 답한다 — 문서가 있는지 밝히지 않게 두 경우를 함께 말한다.
+    // 403 은 결재 자체를 쓸 권한(approval:use)이 없는 역할일 때만 온다.
+    // 결재를 쓸 수 없으면 결재함도 열리지 않으니 열 수 있는 홈으로 보낸다.
+    if (apiErrorStatus(query.error) === 403)
       return (
         <ResourceErrorState
-          icon={forbidden ? Lock : FileQuestion}
-          title={forbidden ? '볼 수 없는 결재 문서입니다' : '없는 결재 문서입니다'}
-          description={forbidden ? '이 문서를 볼 권한이 없습니다.' : '삭제되었거나 주소가 잘못되었습니다.'}
-          actionLabel="결재함으로"
-          onAction={() => navigate(backPath)}
+          icon={Lock}
+          title="결재를 쓸 권한이 없습니다"
+          description="결재를 쓰려면 관리자에게 문의해 주세요."
+          actionLabel="홈으로"
+          onAction={() => navigate('/')}
           titleAs="h1"
         />
       )
-    }
+    return (
+      <ResourceErrorState
+        icon={FileQuestion}
+        title="결재 문서를 찾을 수 없습니다"
+        description={id == null ? '주소가 잘못되었습니다. 주소를 다시 확인해 주세요.' : '삭제되었거나 볼 권한이 없는 문서입니다.'}
+        actionLabel="결재함으로"
+        onAction={() => navigate(backPath)}
+        titleAs="h1"
+      />
+    )
+  }
+  if (failedWithoutData(query)) {
     return <LoadErrorState title="결재 문서를 불러오지 못했습니다" queries={[query]} error={query.error} testId="approval-document-error" />
   }
   if (!query.data) {
