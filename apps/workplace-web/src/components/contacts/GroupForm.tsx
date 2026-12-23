@@ -1,8 +1,9 @@
 // 그룹 생성/편집 다이얼로그(개인 그룹·조직도 공유) + 멤버 통합 검색 피커.
 import { zodResolver } from '@hookform/resolvers/zod'
 import axios from 'axios'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { toast } from 'sonner'
 
 import { contactsApi } from '@/api/contacts'
 import {
@@ -42,6 +43,21 @@ interface PickedMember {
   name: string
 }
 
+/** 이 창에서 서버에 이미 저장된 상태. 다시 저장하면 이것과의 차이만 보낸다. */
+interface SavedGroup {
+  id: number
+  name: string
+  parentId: number | null
+  members: PickedMember[]
+}
+
+/** 같은 멤버인지 — 종류(멤버·외부)와 id 로 본다. 종류가 다르면 id 가 겹칠 수 있다. */
+const sameMember = (a: PickedMember, b: PickedMember) =>
+  a.targetType === b.targetType && a.targetId === b.targetId
+
+/** 검색 결과 한 줄을 고른 멤버 모양으로 바꾼다. */
+const toPicked = (c: ContactSummary): PickedMember => ({ targetType: c.type, targetId: c.id, name: c.name })
+
 /** 개인/공유 그룹 생성·편집 + 멤버 통합 검색 피커. visibility prop 으로 그룹 종류를 구분. */
 export function GroupForm({
   open, onOpenChange, group, parentOptions, visibility = 'PERSONAL', defaultParentId = null,
@@ -59,20 +75,27 @@ export function GroupForm({
   const [picked, setPicked] = useState<PickedMember[]>([])
   const [memberSearch, setMemberSearch] = useState('')
   const [results, setResults] = useState<ContactSummary[]>([])
+  // 저장 회차(WP-3275) — 창을 여닫을 때마다 새 객체로 바꾼다. 앞 저장은 자기 회차만 고치고 새 창은 건드리지 않는다.
+  const sessionRef = useRef<{ saved: SavedGroup | null }>({ saved: null })
+  // 이 창에서 만든 그룹 id — 멤버 추가가 실패해 창이 남으면 상위 그룹 후보에서 뺀다(자기 자신은 상위가 될 수 없다).
+  const [createdId, setCreatedId] = useState<number | null>(null)
 
   // 다이얼로그 열릴 때마다 상태 초기화/프리필
   useEffect(() => {
+    // 닫을 때도 회차를 끝낸다 — 앞 저장이 다시 여는 순간에 끝나도 새 창을 닫지 못하게(WP-3275).
+    sessionRef.current = { saved: null }
     if (!open) return
     if (group) {
+      const members = group.members.map((m) => ({ targetType: m.targetType, targetId: m.targetId, name: m.name }))
+      sessionRef.current.saved = { id: group.id, name: group.name, parentId: group.parentId, members }
       form.reset({ name: group.name, parentId: group.parentId })
-      setPicked(
-        group.members.map((m) => ({ targetType: m.targetType, targetId: m.targetId, name: m.name })),
-      )
+      setPicked(members)
     } else {
       // 생성 모드: defaultParentId 가 있으면 하위 추가용으로 미리 채움
       form.reset({ name: '', parentId: defaultParentId ?? null })
       setPicked([])
     }
+    setCreatedId(null)
     setMemberSearch('')
     setResults([])
   }, [open, group, form, defaultParentId])
@@ -83,53 +106,39 @@ export function GroupForm({
       setResults([])
       return
     }
+    // 검색어가 바뀌거나 지워지면 앞 요청은 무효 — 늦게 온 응답·실패가 지금 목록을 덮지 않게 한다(WP-3275).
+    // 새 응답이 올 때까지 앞 목록은 그대로 둔다(글자마다 목록이 사라졌다 나타나지 않게).
+    let stale = false
     const handle = setTimeout(() => {
       contactsApi
         .list({ search: memberSearch.trim() })
-        .then((r) => setResults(r.data.items))
-        .catch(() => setResults([]))
+        .then((r) => {
+          if (!stale) setResults(r.data.items)
+        })
+        .catch(() => {
+          if (!stale) setResults([])
+        })
     }, 300)
-    return () => clearTimeout(handle)
+    return () => {
+      stale = true
+      clearTimeout(handle)
+    }
   }, [memberSearch])
 
-  const isPicked = (c: ContactSummary) =>
-    picked.some((p) => p.targetType === c.type && p.targetId === c.id)
+  const isPicked = (c: ContactSummary) => picked.some((p) => sameMember(p, toPicked(c)))
 
   const togglePick = (c: ContactSummary) => {
-    setPicked((prev) =>
-      isPicked(c)
-        ? prev.filter((p) => !(p.targetType === c.type && p.targetId === c.id))
-        : [...prev, { targetType: c.type, targetId: c.id, name: c.name }],
-    )
+    const member = toPicked(c)
+    setPicked((prev) => (isPicked(c) ? prev.filter((p) => !sameMember(p, member)) : [...prev, member]))
   }
 
   const onSubmit = form.handleSubmit(async (data) => {
+    // 저장 도중 창을 닫고 다시 열 수 있으니, 시작할 때의 회차를 끝까지 쓴다(WP-3275).
+    const session = sessionRef.current
     try {
-      if (isEdit && group) {
-        // 부분 수정 — 폼이 다루지 않는 code·sortOrder 는 생략해 서버가 현재 값을 유지한다.
-        // 상위 그룹 '최상위'(null) 선택은 parentId 가 아닌 moveToRoot 플래그로 보낸다.
-        await update.mutateAsync({
-          id: group.id,
-          body: {
-            name: data.name,
-            ...(data.parentId == null ? { moveToRoot: true } : { parentId: data.parentId }),
-          },
-        })
-        // 멤버 diff 적용
-        const before = group.members
-        const removed = before.filter(
-          (b) => !picked.some((p) => p.targetType === b.targetType && p.targetId === b.targetId),
-        )
-        const added = picked.filter(
-          (p) => !before.some((b) => b.targetType === p.targetType && b.targetId === p.targetId),
-        )
-        for (const r of removed) {
-          await removeMember.mutateAsync({ id: group.id, targetType: r.targetType, targetId: r.targetId })
-        }
-        for (const a of added) {
-          await addMember.mutateAsync({ id: group.id, body: { targetType: a.targetType, targetId: a.targetId } })
-        }
-      } else {
+      let saved = session.saved
+      let updated = false
+      if (!saved) {
         // visibility prop 으로 동적화 — PERSONAL(기본) · SHARED 모두 지원
         const created = await create.mutateAsync({
           name: data.name,
@@ -138,17 +147,54 @@ export function GroupForm({
           code: null,
           sortOrder: 0,
         })
-        for (const a of picked) {
-          await addMember.mutateAsync({ id: created.id, body: { targetType: a.targetType, targetId: a.targetId } })
+        saved = { id: created.id, name: data.name, parentId: data.parentId, members: [] }
+        session.saved = saved
+        if (sessionRef.current === session) setCreatedId(created.id)
+      } else {
+        // 저장된 것과 다른 칸만 보낸다(WP-3275) — 저장 중 취소하고 다시 연 수정 창은 앞 저장 전의 값을 들고 있을 수 있어,
+        // 고치지 않은 칸까지 보내면 방금 바꾼 값을 되돌린다. 폼이 다루지 않는 code·sortOrder 도 생략해 서버가 현재 값을 유지한다.
+        // 상위 그룹 '최상위'(null) 선택은 parentId 가 아닌 moveToRoot 플래그로 보낸다.
+        const nameChanged = saved.name !== data.name
+        const parentChanged = saved.parentId !== data.parentId
+        if (nameChanged || parentChanged) {
+          await update.mutateAsync({
+            id: saved.id,
+            body: {
+              ...(nameChanged && { name: data.name }),
+              ...(parentChanged && (data.parentId == null ? { moveToRoot: true } : { parentId: data.parentId })),
+            },
+          })
+          saved.name = data.name
+          saved.parentId = data.parentId
+          updated = true
         }
       }
-      onOpenChange(false)
+      // 멤버 diff 적용 — 하나 성공할 때마다 저장 상태를 고쳐, 중간에 실패해도 다시 저장할 때 같은 요청을 되풀이하지 않는다.
+      const removed = saved.members.filter((m) => !picked.some((p) => sameMember(p, m)))
+      const added = picked.filter((p) => !saved.members.some((m) => sameMember(p, m)))
+      for (const r of removed) {
+        await removeMember.mutateAsync({ id: saved.id, targetType: r.targetType, targetId: r.targetId })
+        saved.members = saved.members.filter((m) => !sameMember(m, r))
+      }
+      for (const p of added) {
+        await addMember.mutateAsync({ id: saved.id, body: { targetType: p.targetType, targetId: p.targetId } })
+        saved.members = [...saved.members, p]
+      }
+      // 멤버만 고친 저장은 update 의 성공 토스트가 없다 — 수정 창은 늘 저장됐다고 알린다.
+      if (isEdit && !updated) toast.success('그룹을 수정했습니다')
+      // 그새 새 창이 열렸으면 닫지 않는다.
+      if (sessionRef.current === session) onOpenChange(false)
     } catch (err) {
       // 이름 중복(400, "이미 존재하는 그룹 이름입니다" 접두)은 토스트뿐 아니라 이름 필드에도
       // 인라인 에러로 노출한다(컨테이너류 이름 중복 하드 차단 정책 — #688/#696/#803 일괄 결정).
       // 그 외 400(부모 사이클 등)은 기존대로 토스트만 — 이름 필드와 무관한 에러이기 때문.
       const message = extractApiError(err, '')
-      if (axios.isAxiosError(err) && err.response?.status === 400 && message.startsWith('이미 존재하는 그룹 이름입니다')) {
+      if (
+        sessionRef.current === session &&
+        axios.isAxiosError(err) &&
+        err.response?.status === 400 &&
+        message.startsWith('이미 존재하는 그룹 이름입니다')
+      ) {
         form.setError('name', { message })
       }
       /* 나머지 에러 토스트는 mutation onError 가 처리 */
@@ -188,7 +234,7 @@ export function GroupForm({
               <SelectContent>
                 <SelectItem value="__top__">최상위</SelectItem>
                 {parentOptions
-                  .filter((o) => !group || o.id !== group.id)
+                  .filter((o) => o.id !== (group?.id ?? createdId))
                   .map((o) => (
                     <SelectItem key={o.id} value={String(o.id)}>
                       {o.name}
@@ -244,11 +290,7 @@ export function GroupForm({
                     type="button"
                     data-testid={`g-picked-remove-${p.targetType}-${p.targetId}`}
                     onClick={() =>
-                      setPicked((prev) =>
-                        prev.filter(
-                          (x) => !(x.targetType === p.targetType && x.targetId === p.targetId),
-                        ),
-                      )
+                      setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
                     }
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >

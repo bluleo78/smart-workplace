@@ -280,6 +280,8 @@ export function GroupTree({ selectedId, onSelect }: Props) {
   const [formVisibility, setFormVisibility] = useState<UserGroupVisibility>('PERSONAL')
   // 「하위 조직 추가」로 열면 상위 그룹을 미리 채운다. 헤더 ＋(최상위 생성)·수정에선 비운다.
   const [createParentId, setCreateParentId] = useState<number | null>(null)
+  // 창 열기 요청 순번(WP-3275) — 수정 상세를 기다리는 사이 다른 창을 열면 올라가, 늦게 온 앞 응답을 버린다.
+  const openSeqRef = useRef(0)
   // 구역 머리 글 id — 각 구역 최상위 목록이 이 글을 이름으로 쓴다(WP-3180).
   const orgLabelId = useId()
   const mineLabelId = useId()
@@ -295,17 +297,23 @@ export function GroupTree({ selectedId, onSelect }: Props) {
 
   // 수정은 직속 멤버가 필요 → 상세를 가져와 폼에 전달
   const openEdit = async (node: UserGroupNode) => {
+    const seq = ++openSeqRef.current
     try {
       const detail = await userGroupsApi.detail(node.id).then((r) => r.data)
+      // 그사이 다른 창을 열었으면 이 응답은 버린다(WP-3275).
+      if (seq !== openSeqRef.current) return
       setEditTarget(detail)
       setFormVisibility(node.visibility)
       setCreateParentId(null)
       setFormOpen(true)
     } catch {
+      // 버린 요청의 실패는 알리지 않는다(WP-3275).
+      if (seq !== openSeqRef.current) return
       toast.error('그룹 정보를 불러오지 못했습니다')
     }
   }
   const openCreate = (visibility: UserGroupVisibility, parentId: number | null = null) => {
+    openSeqRef.current++ // 기다리던 수정 창은 열지 않는다(WP-3275)
     setFormVisibility(visibility)
     setEditTarget(null)
     setCreateParentId(parentId)
@@ -346,6 +354,7 @@ export function GroupTree({ selectedId, onSelect }: Props) {
   // 삭제는 확인창을 거친다(하위 그룹·멤버십 캐스케이드).
   const askDelete = (node: UserGroupNode) =>
     later(() => {
+      openSeqRef.current++ // 기다리던 수정 창이 확인창 위에 뜨지 않게(WP-3275)
       setDeleteTarget(node)
       setDeleteOpen(true)
     })

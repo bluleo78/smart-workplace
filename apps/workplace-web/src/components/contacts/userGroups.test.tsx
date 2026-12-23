@@ -5,8 +5,11 @@
 // 사이드바 트리와 본문 그룹 뷰가 URL ?group 으로 이어지므로 모듈 레이아웃 + ContactsPage 를 renderScreen 으로 띄운다(testkit-b8).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { toast } from 'sonner'
+import { afterEach, expect, test, vi } from 'vitest'
 
+import { contactsApi } from '@/api/contacts'
+import { userGroupsApi } from '@/api/userGroups'
 import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { userGroupKeys } from '@/hooks/queries/userGroupKeys'
 import { ADMIN, emptyTree, record, type Recorded, renderContacts } from '@/test/kits/contacts/testkit-b8'
@@ -14,7 +17,7 @@ import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
-import { page as makePage } from '../../../e2e/factories/contacts.factory'
+import { member, page as makePage } from '../../../e2e/factories/contacts.factory'
 import {
   personalDetail,
   personalNode,
@@ -166,6 +169,348 @@ test('개인 그룹 생성 + 멤버 편입 — 생성·편입 payload', async ()
   await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
   expect(creates[0].body).toMatchObject({ name: '신규 그룹', visibility: 'PERSONAL' })
   expect(adds[0].body).toMatchObject({ targetType: 'MEMBER', targetId: 1 })
+})
+
+// ── 멤버 추가 실패 뒤 다시 저장 (WP-3275) ─────────────────────────────
+
+/** 새 그룹(id 99) 저장에서 생성은 되고 멤버 2 편입만 400 으로 실패하는 서버. 쓰기 요청을 종류별로 모은다. */
+function failingMemberServer() {
+  const sent = { creates: [] as Recorded[], adds: [] as Recorded[], updates: [] as Recorded[], removes: [] as Recorded[] }
+  const created = () => personalDetail({ id: 99, name: '신규 그룹', members: [] })
+  const handlers = [
+    http.get('/api/v1/contacts', ({ request }) =>
+      HttpResponse.json(
+        makePage(new URL(request.url).searchParams.get('search') ? [member({ id: 1, name: '김멤버' }), member({ id: 2, name: '이개발' })] : []),
+      ),
+    ),
+    // 생성 뒤 다시 읽는 트리에는 만든 그룹이 들어 있다.
+    http.get('/api/v1/user-groups', () =>
+      HttpResponse.json(
+        sent.creates.length
+          ? tree({ personal: [personalNode(), personalNode({ id: 99, name: '신규 그룹' })] })
+          : tree(),
+      ),
+    ),
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(sent.creates, request)
+      return HttpResponse.json(created(), { status: 201 })
+    }),
+    http.post('/api/v1/user-groups/99/members', async ({ request }) => {
+      await record(sent.adds, request)
+      if ((sent.adds.at(-1)?.body as { targetId: number }).targetId === 2) {
+        return HttpResponse.json({ message: '편입할 수 없는 멤버입니다' }, { status: 400 })
+      }
+      return HttpResponse.json(created())
+    }),
+    http.patch('/api/v1/user-groups/99', async ({ request }) => {
+      await record(sent.updates, request)
+      return HttpResponse.json(created())
+    }),
+    http.delete('/api/v1/user-groups/99/members/:type/:id', async ({ request }) => {
+      await record(sent.removes, request)
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...base(),
+  ]
+  return { sent, handlers }
+}
+
+/** 새 개인 그룹에 멤버 1·2 를 골라 저장하고, 2 편입 실패 뒤 다시 저장할 수 있을 때까지 기다린다. */
+async function saveWithFailingMember() {
+  const { sent, handlers } = failingMemberServer()
+  const { user } = await open('/contacts', handlers)
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '신규 그룹' } })
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '멤버' } })
+  await user.click(await screen.findByTestId('g-member-result-MEMBER-1'))
+  await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(sent.adds).toHaveLength(2))
+  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  return { sent, user }
+}
+
+test('멤버 추가가 실패한 뒤 다시 저장하면 만든 그룹에 남은 멤버만 넣는다 (WP-3275)', async () => {
+  const { sent, user } = await saveWithFailingMember()
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(sent.creates).toHaveLength(1)
+  expect(sent.adds.map((a) => (a.body as { targetId: number }).targetId)).toEqual([1, 2])
+  expect(sent.updates).toHaveLength(0)
+  expect(sent.removes).toHaveLength(0)
+})
+
+test('실패 뒤 이름을 바꾸고 넣은 멤버를 빼서 저장하면 만든 그룹을 고친다 (WP-3275)', async () => {
+  const { sent, user } = await saveWithFailingMember()
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '바꾼 이름' } })
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-1'))
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(sent.creates).toHaveLength(1)
+  expect(sent.updates.map((u) => u.body)).toEqual([{ name: '바꾼 이름' }])
+  expect(sent.removes.map((r) => r.url.pathname)).toEqual(['/api/v1/user-groups/99/members/MEMBER/1'])
+})
+
+test('실패 뒤 상위 그룹만 바꿔 저장해도 만든 그룹을 고친다 (WP-3275)', async () => {
+  const { sent, user } = await saveWithFailingMember()
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
+  await user.click(screen.getByTestId('g-parent'))
+  await user.click(await screen.findByRole('option', { name: '내 분류' }))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(sent.creates).toHaveLength(1)
+  expect(sent.updates.map((u) => u.body)).toEqual([{ parentId: 20 }])
+})
+
+// 수정 창도 같은 길 — 첫 저장에서 이미 뺀 멤버를 다시 저장할 때 또 빼지 않는다.
+test('수정 창에서 멤버 추가가 실패한 뒤 다시 저장하면 이미 뺀 멤버를 다시 보내지 않는다 (WP-3275)', async () => {
+  const adds: Recorded[] = []
+  const removes: Recorded[] = []
+  const { user } = await open('/contacts', [
+    http.get('/api/v1/contacts', ({ request }) =>
+      HttpResponse.json(makePage(new URL(request.url).searchParams.get('search') ? [member({ id: 2, name: '이개발' })] : [])),
+    ),
+    http.patch('/api/v1/user-groups/20', () => HttpResponse.json(personalDetail())),
+    http.delete('/api/v1/user-groups/20/members/:type/:id', async ({ request }) => {
+      await record(removes, request)
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post('/api/v1/user-groups/20/members', async ({ request }) => {
+      await record(adds, request)
+      return HttpResponse.json({ message: '편입할 수 없는 멤버입니다' }, { status: 400 })
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await user.click(await screen.findByTestId('g-picked-remove-MEMBER-1'))
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '이' } })
+  await user.click(await screen.findByTestId('g-member-result-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(adds).toHaveLength(1))
+  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(removes.map((r) => r.url.pathname)).toEqual(['/api/v1/user-groups/20/members/MEMBER/1'])
+  expect(adds).toHaveLength(1)
+})
+
+// 저장 중 취소하고 다시 연 수정 창은 옛 이름을 들고 있을 수 있다 — 멤버만 고친 저장이 이름을 되돌리지 않게 이름은 보내지 않는다.
+test('수정 창에서 멤버만 고치면 이름을 보내지 않고 수정했다고 알린다 (WP-3275)', async () => {
+  const updates: Recorded[] = []
+  const removes: Recorded[] = []
+  const toastSuccess = vi.spyOn(toast, 'success')
+  const { user } = await open('/contacts', [
+    http.patch('/api/v1/user-groups/20', async ({ request }) => {
+      await record(updates, request)
+      return HttpResponse.json(personalDetail())
+    }),
+    http.delete('/api/v1/user-groups/20/members/:type/:id', async ({ request }) => {
+      await record(removes, request)
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await user.click(await screen.findByTestId('g-picked-remove-MEMBER-1'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(removes).toHaveLength(1)
+  expect(updates).toHaveLength(0)
+  expect(toastSuccess).toHaveBeenCalledWith('그룹을 수정했습니다')
+})
+
+test('실패 뒤 상위 그룹 후보에 방금 만든 그룹이 없다 (WP-3275)', async () => {
+  const { user } = await saveWithFailingMember()
+  await screen.findByTestId('group-node-99')
+  await user.click(screen.getByTestId('g-parent'))
+  expect(await screen.findByRole('option', { name: '내 분류' })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: '신규 그룹' })).not.toBeInTheDocument()
+})
+
+test('저장 중 취소하고 새 창을 열면 앞 저장이 끝나도 새 창이 남는다 (WP-3275)', async () => {
+  const creates: Recorded[] = []
+  const updates: Recorded[] = []
+  const { promise, release } = gate()
+  const { user } = await open('/contacts', [
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(creates, request)
+      await promise
+      return HttpResponse.json(personalDetail({ id: 99, name: '첫째', members: [] }), { status: 201 })
+    }),
+    http.patch('/api/v1/user-groups/99', async ({ request }) => {
+      await record(updates, request)
+      return HttpResponse.json(personalDetail({ id: 99 }))
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-create'))
+  await saveName(user, '첫째')
+  await waitFor(() => expect(creates).toHaveLength(1))
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '둘째' } })
+
+  await act(async () => { release() })
+  // 앞 저장이 끝나면 「저장 중…」이 풀린다 — 그 뒤에도 새 창과 입력이 남아야 한다.
+  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  expect(screen.getByTestId('g-name')).toHaveValue('둘째')
+
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(creates.map((c) => (c.body as { name: string }).name)).toEqual(['첫째', '둘째'])
+  expect(updates).toHaveLength(0)
+})
+
+// ── 늦게 온 수정 정보 (WP-3275) ─────────────────────────────
+
+afterEach(() => vi.restoreAllMocks())
+
+/** 그룹 상세 GET 을 release() 까지 붙들고, 그 뒤 status 로 답한다. */
+function heldDetail(id: 10 | 20, status = 200) {
+  const { promise, release } = gate()
+  const handler = http.get(`/api/v1/user-groups/${id}`, async () => {
+    await promise
+    return HttpResponse.json(id === 10 ? sharedDetail() : personalDetail(), { status })
+  })
+  return { handler, release }
+}
+
+/** 붙든 응답을 풀고, 화면이 그 응답(성공·실패)을 처리할 때까지 기다린다. */
+async function releaseAndSettle(release: () => void, pending: Promise<unknown>) {
+  await act(async () => {
+    release()
+    await Promise.allSettled([pending])
+  })
+}
+
+test('수정 정보가 늦게 오면 그사이 연 새 그룹 창을 덮지 않는다 (WP-3275)', async () => {
+  const creates: Recorded[] = []
+  const updates: Recorded[] = []
+  const { handler, release } = heldDetail(20)
+  const spy = vi.spyOn(userGroupsApi, 'detail')
+  const { user } = await open('/contacts', [
+    handler,
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(creates, request)
+      return HttpResponse.json(personalDetail({ id: 99, name: '쓰던 이름', members: [] }), { status: 201 })
+    }),
+    http.patch('/api/v1/user-groups/20', async ({ request }) => {
+      await record(updates, request)
+      return HttpResponse.json(personalDetail())
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '쓰던 이름' } })
+
+  await releaseAndSettle(release, spy.mock.results[0].value)
+  expect(screen.getByTestId('g-name')).toHaveValue('쓰던 이름')
+
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(creates).toHaveLength(1)
+  expect(updates).toHaveLength(0)
+})
+
+test('수정을 잇달아 누르면 마지막에 누른 그룹만 열린다 (WP-3275)', async () => {
+  const { handler, release } = heldDetail(10, 500)
+  const spy = vi.spyOn(userGroupsApi, 'detail')
+  const toastError = vi.spyOn(toast, 'error')
+  const { user } = await open('/contacts', [handler, ...base()], ADMIN)
+  await user.click(screen.getByTestId('org-more-10'))
+  await user.click(await screen.findByTestId('org-edit-10'))
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await screen.findByTestId('group-form-dialog')
+  expect(screen.getByTestId('g-name')).toHaveValue('내 분류')
+
+  await releaseAndSettle(release, spy.mock.results[0].value)
+  expect(screen.getByTestId('g-name')).toHaveValue('내 분류')
+  expect(toastError).not.toHaveBeenCalled()
+})
+
+test('수정 정보가 늦게 오면 그사이 연 삭제 확인창 위에 뜨지 않는다 (WP-3275)', async () => {
+  const { handler, release } = heldDetail(20)
+  const spy = vi.spyOn(userGroupsApi, 'detail')
+  const { user } = await open('/contacts', [handler, ...base()])
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-delete-20'))
+  await screen.findByTestId('group-delete-confirm')
+
+  await releaseAndSettle(release, spy.mock.results[0].value)
+  expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument()
+  expect(screen.getByTestId('group-delete-confirm')).toBeInTheDocument()
+})
+
+// ── 늦게 온 검색 결과 (WP-3275) ─────────────────────────────
+
+/** 「김」 검색 응답만 release() 까지 붙들고(그 뒤 status 로 답한다), 「이」 검색은 바로 답하는 연락처 목록. requested 는 붙든 요청이 온 검색어. */
+function heldSearch(status: number) {
+  const { promise, release } = gate()
+  const requested: string[] = []
+  const handler = http.get('/api/v1/contacts', async ({ request }) => {
+    const search = new URL(request.url).searchParams.get('search')
+    if (search === '김') {
+      requested.push(search)
+      await promise
+      return HttpResponse.json(makePage([member({ id: 1, name: '김멤버' })]), { status })
+    }
+    return HttpResponse.json(makePage(search ? [member({ id: 2, name: '이개발' })] : []))
+  })
+  return { handler, release, requested }
+}
+
+/** 새 그룹 창에서 「김」을 검색해 그 요청이 붙들린 상태까지 만든다. */
+async function searchHeld(status = 200) {
+  const { handler, release, requested } = heldSearch(status)
+  const spy = vi.spyOn(contactsApi, 'list')
+  const { user } = await open('/contacts', [handler, ...base()])
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '김' } })
+  await waitFor(() => expect(requested).toHaveLength(1))
+  const held = spy.mock.calls.findIndex(([params]) => params.search === '김')
+  return { release, pending: spy.mock.results[held].value as Promise<unknown> }
+}
+
+test('검색어를 바꾸면 늦게 온 앞 검색 결과가 목록을 덮지 않는다 (WP-3275)', async () => {
+  const { release, pending } = await searchHeld()
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '이' } })
+  await screen.findByTestId('g-member-result-MEMBER-2')
+
+  await releaseAndSettle(release, pending)
+  expect(screen.getByTestId('g-member-result-MEMBER-2')).toBeInTheDocument()
+  expect(screen.queryByTestId('g-member-result-MEMBER-1')).not.toBeInTheDocument()
+})
+
+test('검색어를 바꾸면 늦게 온 앞 검색의 실패가 목록을 비우지 않는다 (WP-3275)', async () => {
+  const { release, pending } = await searchHeld(500)
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '이' } })
+  await screen.findByTestId('g-member-result-MEMBER-2')
+
+  await releaseAndSettle(release, pending)
+  expect(screen.getByTestId('g-member-result-MEMBER-2')).toBeInTheDocument()
+})
+
+test('검색어를 지우면 늦게 온 앞 결과가 다시 뜨지 않는다 (WP-3275)', async () => {
+  const { release, pending } = await searchHeld()
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '' } })
+
+  await releaseAndSettle(release, pending)
+  expect(screen.queryByTestId('g-member-result-MEMBER-1')).not.toBeInTheDocument()
 })
 
 // ── 관리자 조직도 편집 ─────────────────────────────────────────────
