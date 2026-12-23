@@ -5,6 +5,8 @@ export type ContactType = 'MEMBER' | 'EXTERNAL'
 export const CONTACT_TYPE_FILTERS = ['ALL', 'MEMBER', 'EXTERNAL', 'FAVORITE'] as const
 export type ContactTypeFilter = (typeof CONTACT_TYPE_FILTERS)[number]
 export type ContactVisibility = 'SHARED' | 'PERSONAL'
+// 연락처 목록 정렬(WP-3320) — organization 은 외부 연락처를 소속순으로 받는다.
+export type ContactSort = 'name' | 'organization'
 
 export interface ContactSummary {
   type: ContactType
@@ -48,10 +50,12 @@ export interface ExternalContactDetail {
   updatedAt: string
 }
 
-// 외부 연락처 고급 필터 드롭다운 옵션 — 백엔드 ContactFacets 와 1:1.
+// 외부 연락처의 소속·직책 후보 — 백엔드 ContactFacets 와 1:1.
 export interface ContactFacets {
   organizations: string[]
   titles: string[]
+  /** 소속별 인원 수(소속순, 소속 없음은 organization null 로 맨 끝) — 소속 칩 옵션(WP-3320). */
+  organizationCounts: { organization: string | null; count: number }[]
 }
 
 // 외부 연락처 생성/수정 요청 바디 (백엔드 ExternalContactRequest 와 1:1).

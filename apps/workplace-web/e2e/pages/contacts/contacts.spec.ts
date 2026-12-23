@@ -1,5 +1,5 @@
 // 연락처 E2E — 라우트 → 목록 API → 상세 배선(@wiring), 한글 IME 연속 입력(@input), 좁은 폭 2단 배치·lg 경계 입력 유지(@layout) (page.route 모킹).
-// 타입 필터·검색 쿼리, 선택 표시, 그룹 뷰 헤더 버튼, 사이드바 타이틀, 즐겨찾기 필터·빈 상태, 외부 고급 필터, 404 안내(데스크톱)는
+// 타입 필터·검색 쿼리, 선택 표시, 그룹 뷰 헤더 버튼, 사이드바 타이틀, 즐겨찾기 필터·빈 상태, 외부 소속 조건, 404 안내(데스크톱)는
 // src/pages/contacts/contactsPage.test.tsx 가, 404 안내(모바일)는 src/pages/mobile/backContacts.test.tsx 가 지킨다(WP-966).
 import type { Page } from "@playwright/test";
 

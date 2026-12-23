@@ -25,6 +25,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useContactFacets } from '@/hooks/queries/useContactFacets'
 import {
   isDuplicateWarning,
   useCreateExternalContact,
@@ -58,6 +59,8 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
   const isEdit = !!contact
   const create = useCreateExternalContact()
   const update = useUpdateExternalContact()
+  // 「소속」 입력 추천(WP-3320) — 대화상자가 열렸을 때만 받는다. 받기 전·실패면 추천 없는 일반 입력 칸이다.
+  const organizations = useContactFacets(open).data?.organizations ?? []
   // 동일 이름+이메일이 이미 존재(409, #790) — 소프트 경고. null 이 아니면 확인 다이얼로그 표시.
   const [pendingDuplicate, setPendingDuplicate] = useState<ExternalContactFormData | null>(null)
 
@@ -155,8 +158,15 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
                 htmlFor="c-org"
                 error={form.formState.errors.organization?.message}
               >
-                <Input id="c-org" data-testid="c-org" {...form.register('organization')} />
+                <Input id="c-org" data-testid="c-org" list="c-org-options" {...form.register('organization')} />
               </FormField>
+              {/* 기존 소속 추천(WP-3320) — 같은 회사가 다른 표기로 갈리지 않게. 목록에 없는 새 값도 입력한 그대로 저장된다.
+                  FormField 는 자식 모두에 aria 를 덧붙이므로 밖에 둔다(datalist 는 화면에 자리를 차지하지 않는다). */}
+              <datalist id="c-org-options">
+                {organizations.map((organization) => (
+                  <option key={organization} value={organization} />
+                ))}
+              </datalist>
             </div>
             <FormField label="직책" htmlFor="c-title" error={form.formState.errors.title?.message}>
               <Input id="c-title" data-testid="c-title" {...form.register('title')} />

@@ -26,21 +26,21 @@ describe('contactResultAnnouncement', () => {
 })
 
 describe('contactResultKey', () => {
-  // 자유 입력에 구분자가 들어가도 조건이 갈려야 한다 — 옛 `list|…|조직|직책` 연결은 `a|b`+`c` 와 `a`+`b|c` 를 같은 키로 만들었다.
-  it('조직·직책에 구분자가 있어도 다른 조건은 다른 키다', () => {
-    const first = contactResultKey({ mode: 'list', query: '', type: 'ALL', organization: 'a|b', title: 'c' })
-    const second = contactResultKey({ mode: 'list', query: '', type: 'ALL', organization: 'a', title: 'b|c' })
+  // 자유 입력에 구분자가 들어가도 조건이 갈려야 한다 — 옛 `list|…|소속|직책` 연결은 `a|b`+`c` 와 `a`+`b|c` 를 같은 키로 만들었다.
+  it('소속·직책에 구분자가 있어도 다른 조건은 다른 키다', () => {
+    const first = contactResultKey({ mode: 'list', query: '', type: 'ALL', organizations: ['a|b'], title: 'c' })
+    const second = contactResultKey({ mode: 'list', query: '', type: 'ALL', organizations: ['a'], title: 'b|c' })
     expect(first).not.toBe(second)
   })
 
   it('검색어·보기가 달라도 다른 키다', () => {
-    const base = { mode: 'list' as const, type: 'ALL' as const, organization: '', title: '' }
+    const base = { mode: 'list' as const, type: 'ALL' as const, organizations: [] as string[], title: '' }
     expect(contactResultKey({ ...base, query: 'kim' })).not.toBe(contactResultKey({ ...base, query: 'lee' }))
     expect(contactResultKey({ ...base, query: '', type: 'MEMBER' })).not.toBe(contactResultKey({ ...base, query: '' }))
   })
 
   it('같은 조건은 늘 같은 키다', () => {
-    const condition = { mode: 'list' as const, query: 'kim', type: 'MEMBER' as const, organization: '본부', title: '팀장' }
+    const condition = { mode: 'list' as const, query: 'kim', type: 'MEMBER' as const, organizations: ['본부'], title: '팀장' }
     expect(contactResultKey(condition)).toBe(contactResultKey({ ...condition }))
   })
 

@@ -40,9 +40,9 @@ function mount(client = new QueryClient()) {
   return client
 }
 
-/** tenant 클레임만 가진 JWT 모양 토큰(서명 검증은 하지 않는다). */
-function jwtWithTenant(tenant: number) {
-  return `h.${btoa(JSON.stringify({ tenant }))}.s`
+/** tenant(와 선택적으로 sub) 클레임만 가진 JWT 모양 토큰(서명 검증은 하지 않는다). */
+function jwtWithTenant(tenant: number, sub?: string) {
+  return `h.${btoa(JSON.stringify({ tenant, sub }))}.s`
 }
 
 beforeEach(() => {
@@ -66,7 +66,17 @@ describe('initAuth 연락처 미리 요청 (WP-3217)', () => {
     await flush()
     expect(usersApi.getMe).toHaveBeenCalled()
     expect(startInitialContactsPrefetch).toHaveBeenCalledTimes(1)
-    expect(startInitialContactsPrefetch).toHaveBeenCalledWith(client)
+    expect(startInitialContactsPrefetch).toHaveBeenCalledWith(client, window.location, undefined)
+  })
+
+  // WP-3320: 외부 보기의 저장 정렬은 사용자별이라 토큰의 sub(사용자 id)를 함께 넘긴다.
+  test('passesOwnerFromTokenSubject', async () => {
+    localStorage.setItem(AUTH_FLAG_KEY, 'true')
+    writeActiveTenant({ tenantId: 5, name: 't', slug: 't' } as never)
+    vi.mocked(authApi.refresh).mockResolvedValue({ data: { accessToken: jwtWithTenant(5, '42') } } as never)
+    const client = mount()
+    await flush()
+    expect(startInitialContactsPrefetch).toHaveBeenCalledWith(client, window.location, { userId: 42, tenantId: 5 })
   })
 
   test('notCalledWithoutSessionHint', async () => {

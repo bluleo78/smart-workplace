@@ -39,7 +39,7 @@ public class ContactService {
   private final FavoriteRepository favoriteRepo;
   private final ContactChangeNotifier notifier;
 
-  /** 통합 목록/검색. favorite=true 면 즐겨찾기 항목만. type 기본 ALL. */
+  /** 이름순·소속 하나·이름/이메일 검색만 쓰는 호출용. */
   @Transactional(readOnly = true)
   public ContactPage list(
       long callerId,
@@ -50,15 +50,42 @@ public class ContactService {
       String title,
       String cursor,
       int limit) {
+    List<String> organizations =
+        organization == null || organization.isBlank() ? List.of() : List.of(organization);
+    return list(
+        callerId, search, type, favorite, organizations, title, false, false, cursor, limit);
+  }
+
+  /**
+   * 통합 목록/검색. favorite=true 면 즐겨찾기 항목만. type 기본 ALL.
+   *
+   * @param organizations 외부 소속(여럿이면 OR). 빈 값은 호출자가 뺀다
+   * @param sortByOrganization true 면 소속순
+   * @param matchProfile true 면 검색어가 외부 연락처의 소속·직책에도 맞는다
+   */
+  @Transactional(readOnly = true)
+  public ContactPage list(
+      long callerId,
+      String search,
+      String type,
+      boolean favorite,
+      List<String> organizations,
+      String title,
+      boolean sortByOrganization,
+      boolean matchProfile,
+      String cursor,
+      int limit) {
     int safeLimit = Math.min(limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT);
     String safeType = type == null ? "ALL" : type;
-    // 조직·직책 고급 필터는 외부 전용 — 하나라도 활성이면 EXTERNAL 로 강제(멤버 직책 누수 방지)
-    boolean advanced =
-        (organization != null && !organization.isBlank()) || (title != null && !title.isBlank());
-    if (advanced) {
+    // 소속·직책 필터와 소속순은 외부 전용 — 하나라도 활성이면 EXTERNAL 로 강제(멤버 직책 누수 방지)
+    if (!organizations.isEmpty() || (title != null && !title.isBlank()) || sortByOrganization) {
       safeType = "EXTERNAL";
     }
-    ContactCursorCodec.Decoded decoded = ContactCursorCodec.decode(cursor);
+    // 정렬 방식과 형식이 다른 커서는 null 이 되어 첫 페이지부터 준다.
+    ContactCursorCodec.Decoded decoded =
+        sortByOrganization
+            ? ContactCursorCodec.decodeOrganization(cursor)
+            : ContactCursorCodec.decode(cursor);
 
     List<ContactSummary> rows =
         repo.findPage(
@@ -68,8 +95,10 @@ public class ContactService {
             UnicodeNames.toNfc(search),
             safeType,
             favorite,
-            organization,
+            organizations,
             title,
+            sortByOrganization,
+            matchProfile,
             decoded,
             safeLimit + 1);
 
@@ -78,12 +107,16 @@ public class ContactService {
     String nextCursor = null;
     if (hasMore) {
       ContactSummary last = page.get(page.size() - 1);
-      nextCursor = ContactCursorCodec.encode(last.name(), last.type(), last.id());
+      nextCursor =
+          sortByOrganization
+              ? ContactCursorCodec.encodeOrganization(
+                  last.organization(), last.name(), last.type(), last.id())
+              : ContactCursorCodec.encode(last.name(), last.type(), last.id());
     }
     return new ContactPage(page, nextCursor, hasMore);
   }
 
-  /** 외부 연락처 조직·직책 distinct 목록(고급 필터 드롭다운). 가시 범위만. */
+  /** 외부 연락처 조직·직책 distinct 목록과 소속별 인원 수(필터 옵션). 가시 범위만. */
   @Transactional(readOnly = true)
   public ContactFacets facets(long callerId) {
     return repo.distinctExternalFacets(callerId);

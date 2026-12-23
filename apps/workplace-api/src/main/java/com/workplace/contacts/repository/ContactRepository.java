@@ -8,20 +8,24 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 
 import com.workplace.contacts.dto.ContactFacets;
+import com.workplace.contacts.dto.ContactFacets.OrganizationCount;
 import com.workplace.contacts.dto.ContactSummary;
 import com.workplace.contacts.dto.ExternalContactDetail;
 import com.workplace.contacts.dto.ExternalContactRequest;
 import com.workplace.contacts.dto.MemberDetail;
 import com.workplace.global.util.LikePatternUtils;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.OrderField;
 import org.jooq.Record2;
 import org.jooq.SelectConditionStep;
 import org.jooq.Table;
@@ -30,13 +34,40 @@ import org.jooq.impl.SQLDataType;
 import org.springframework.stereotype.Repository;
 
 /**
- * 통합 연락처 조회. user(멤버, kind=HUMAN)와 contact_entry(외부)를 UNION ALL 파생테이블로 머지하고 (name, type, id) 키셋으로
- * 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
+ * 통합 연락처 조회. user(멤버, kind=HUMAN)와 contact_entry(외부)를 UNION ALL 파생테이블로 머지하고 (name, type, id)
+ * 키셋(소속순은 소속 키를 앞에 붙인다)으로 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
  */
 @Repository
 @RequiredArgsConstructor
 public class ContactRepository {
   private final DSLContext dsl;
+
+  /** 이름순·소속 하나·이름/이메일 검색만 쓰는 호출용. */
+  public List<ContactSummary> findPage(
+      long tenantId,
+      long callerId,
+      String search,
+      String type,
+      boolean favorite,
+      String organization,
+      String title,
+      ContactCursorCodec.Decoded cursor,
+      int limit) {
+    List<String> organizations =
+        organization == null || organization.isBlank() ? List.of() : List.of(organization);
+    return findPage(
+        tenantId,
+        callerId,
+        search,
+        type,
+        favorite,
+        organizations,
+        title,
+        false,
+        false,
+        cursor,
+        limit);
+  }
 
   /**
    * 통합 목록 1페이지. favorite=true 면 호출자가 즐겨찾기한 항목만. isFavorite 플래그는 callerId 기준 EXISTS 로 계산. limit 개 초과
@@ -47,9 +78,12 @@ public class ContactRepository {
    * @param search null/blank 면 전체. name/email ILIKE
    * @param type ALL | MEMBER | EXTERNAL
    * @param favorite true 면 즐겨찾기 항목만
-   * @param organization null/blank 면 무시. 외부 조직 정확 일치
+   * @param organizations 비어 있으면 무시. 외부 소속 정확 일치(여럿이면 OR)
    * @param title null/blank 면 무시. 직책 정확 일치
-   * @param cursor 디코드된 커서(없으면 null). 이 값 다음(엄격히 큰) 행부터
+   * @param sortByOrganization true 면 소속순(소속 없음 여부, 접두어를 뗀 소속, 소속 원문, 이름, id). 호출자가 type 을 EXTERNAL
+   *     로 줘야 한다
+   * @param matchProfile true 면 search 가 외부 연락처의 소속·직책에도 맞는다
+   * @param cursor 디코드된 커서(없으면 null). 이 값 다음(엄격히 큰) 행부터. 정렬 방식과 같은 형식이어야 한다
    * @param limit 가져올 행 수
    */
   public List<ContactSummary> findPage(
@@ -58,8 +92,10 @@ public class ContactRepository {
       String search,
       String type,
       boolean favorite,
-      String organization,
+      List<String> organizations,
       String title,
+      boolean sortByOrganization,
+      boolean matchProfile,
       ContactCursorCodec.Decoded cursor,
       int limit) {
     // 멤버 브랜치 — 현재 테넌트의 ACTIVE 멤버십을 가진 활성 HUMAN 만(#832).
@@ -125,7 +161,16 @@ public class ContactRepository {
     if (search != null && !search.isBlank()) {
       // %·_·\ 는 글자 그대로 찾는다(WP-471).
       String q = LikePatternUtils.containsPattern(search.trim());
-      where = where.and(dName.likeIgnoreCase(q, '\\').or(dEmail.likeIgnoreCase(q, '\\')));
+      Condition match = dName.likeIgnoreCase(q, '\\').or(dEmail.likeIgnoreCase(q, '\\'));
+      if (matchProfile) {
+        // 소속·직책은 외부 연락처만 — 멤버 직책으로는 찾지 않는다.
+        match =
+            match.or(
+                dType
+                    .eq("EXTERNAL")
+                    .and(dOrg.likeIgnoreCase(q, '\\').or(dTitle.likeIgnoreCase(q, '\\'))));
+      }
+      where = where.and(match);
     }
     if (!"ALL".equals(type)) {
       where = where.and(dType.eq(type));
@@ -134,23 +179,49 @@ public class ContactRepository {
       where = where.and(dFav.isTrue());
     }
     // 조직·직책 정확 일치(값이 facet 목록에서 옴 — LIKE 아님). EXTERNAL 분기만 organization 보유.
-    if (organization != null && !organization.isBlank()) {
-      where = where.and(dOrg.eq(organization));
+    if (!organizations.isEmpty()) {
+      where = where.and(dOrg.in(organizations));
     }
     if (title != null && !title.isBlank()) {
       where = where.and(dTitle.eq(title));
     }
-    if (cursor != null) {
-      // (name, type, id) > (커서) — 사전식 키셋
-      where =
-          where.and(
-              DSL.row(dName, dType, dId).gt(DSL.row(cursor.name(), cursor.type(), cursor.id())));
+    List<OrderField<?>> order = new ArrayList<>();
+    if (sortByOrganization) {
+      order.add(blankRank(dOrg));
+      order.add(prefixlessKey(dOrg));
+      order.add(rawKey(dOrg));
+      order.add(nameKey(dName));
+      order.add(dId);
+      if (cursor != null) {
+        // 커서의 소속 원문에도 컬럼과 같은 식을 적용해 정렬 키를 만든다(자바에서 따로 계산하면 공백 판정이 어긋난다).
+        Field<String> cursorOrg = DSL.val(cursor.organization(), SQLDataType.VARCHAR);
+        where =
+            where.and(
+                DSL.row(blankRank(dOrg), prefixlessKey(dOrg), rawKey(dOrg), nameKey(dName), dId)
+                    .gt(
+                        DSL.row(
+                            blankRank(cursorOrg),
+                            prefixlessKey(cursorOrg),
+                            rawKey(cursorOrg),
+                            nameKey(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
+                            DSL.val(cursor.id()))));
+      }
+    } else {
+      order.add(dName);
+      order.add(dType);
+      order.add(dId);
+      if (cursor != null) {
+        // (name, type, id) > (커서) — 사전식 키셋
+        where =
+            where.and(
+                DSL.row(dName, dType, dId).gt(DSL.row(cursor.name(), cursor.type(), cursor.id())));
+      }
     }
 
     return dsl.select(dType, dId, dUsername, dName, dEmail, dTitle, dOrg, dFav)
         .from(d)
         .where(where)
-        .orderBy(dName.asc(), dType.asc(), dId.asc())
+        .orderBy(order)
         .limit(limit)
         .fetch(
             r ->
@@ -166,21 +237,34 @@ public class ContactRepository {
   }
 
   /**
-   * 가시 외부 연락처의 organization·title distinct 목록. 가시성은 목록과 동일(SHARED 전체 + 본인 PERSONAL)으로 적용해 타인
-   * PERSONAL 값 누출을 막는다. null/공백 제외, 알파벳 오름차순. 멤버(user)는 외부 전용 필터라 미포함.
+   * 가시 외부 연락처의 organization·title distinct 목록과 소속별 인원 수. 가시성은 목록과 동일(SHARED 전체 + 본인 PERSONAL)으로 적용해
+   * 타인 PERSONAL 값·인원 누출을 막는다. 소속은 소속순 목록과 같은 순서이며 소속 없음(null·공백)은 인원 수에만 null 한 항목으로 맨 끝에 둔다. 직책은
+   * null/공백 제외, 알파벳 오름차순. 멤버(user)는 외부 전용 필터라 미포함.
    */
   public ContactFacets distinctExternalFacets(long callerId) {
     Condition visible =
         CONTACT_ENTRY.VISIBILITY.eq("SHARED").or(CONTACT_ENTRY.OWNER_ID.eq(callerId));
 
-    List<String> orgs =
-        dsl.selectDistinct(CONTACT_ENTRY.ORGANIZATION)
+    // 빈 값·공백뿐인 소속은 null 하나로 합친 뒤 묶는다.
+    Table<?> t =
+        dsl.select(
+                DSL.when(isBlankOrganization(CONTACT_ENTRY.ORGANIZATION), DSL.inline((String) null))
+                    .otherwise(CONTACT_ENTRY.ORGANIZATION)
+                    .as("organization"))
             .from(CONTACT_ENTRY)
             .where(visible)
-            .and(CONTACT_ENTRY.ORGANIZATION.isNotNull())
-            .and(DSL.trim(CONTACT_ENTRY.ORGANIZATION).ne(""))
-            .orderBy(CONTACT_ENTRY.ORGANIZATION.asc())
-            .fetch(CONTACT_ENTRY.ORGANIZATION);
+            .asTable("t");
+    Field<String> org = t.field("organization", String.class);
+
+    List<OrganizationCount> counts =
+        dsl.select(org, DSL.count())
+            .from(t)
+            .groupBy(org)
+            .orderBy(blankRank(org), prefixlessKey(org), rawKey(org))
+            .fetch(r -> new OrganizationCount(r.value1(), r.value2()));
+
+    List<String> orgs =
+        counts.stream().map(OrganizationCount::organization).filter(Objects::nonNull).toList();
 
     List<String> titles =
         dsl.selectDistinct(CONTACT_ENTRY.TITLE)
@@ -191,7 +275,49 @@ public class ContactRepository {
             .orderBy(CONTACT_ENTRY.TITLE.asc())
             .fetch(CONTACT_ENTRY.TITLE);
 
-    return new ContactFacets(orgs, titles);
+    return new ContactFacets(orgs, titles, counts);
+  }
+
+  /** 소속 정렬에서 건너뛰는 회사 형태 접두어(앞에 붙은 것만). */
+  private static final String COMPANY_PREFIX_PATTERN = "^\\s*(\\(주\\)|㈜|주식회사)\\s*";
+
+  /** 소속 없음 판정 — null 또는 공백뿐. */
+  private static Condition isBlankOrganization(Field<String> organization) {
+    return DSL.trim(DSL.coalesce(organization, DSL.inline(""))).eq(DSL.inline(""));
+  }
+
+  /** 소속순 1번 키 — 소속 없음을 맨 끝으로. */
+  private static Field<Integer> blankRank(Field<String> organization) {
+    return DSL.when(isBlankOrganization(organization), DSL.inline(1)).otherwise(DSL.inline(0));
+  }
+
+  /** 소속순 2번 키 — 접두어를 뗀 소속(대소문자 무시). 소속 없음은 ''(행 비교에 null 이 끼면 행이 빠진다). */
+  private static Field<String> prefixlessKey(Field<String> organization) {
+    return codePointOrder(
+        DSL.lower(
+            DSL.when(isBlankOrganization(organization), DSL.inline(""))
+                .otherwise(
+                    DSL.field(
+                        "regexp_replace({0}, {1}, '')",
+                        SQLDataType.VARCHAR, organization, DSL.val(COMPANY_PREFIX_PATTERN)))));
+  }
+
+  /**
+   * 소속순 3번 키 — 소속 원문. 정렬 키가 같은 서로 다른 소속(「(주)바다」와 「바다」)이 이름순으로 섞이면 화면의 제목 줄이 반복되므로 소속별로 연속되게 묶는다.
+   */
+  private static Field<String> rawKey(Field<String> organization) {
+    return codePointOrder(
+        DSL.when(isBlankOrganization(organization), DSL.inline("")).otherwise(organization));
+  }
+
+  /** 소속 안의 이름순 키(대소문자 무시). */
+  private static Field<String> nameKey(Field<String> name) {
+    return codePointOrder(DSL.lower(name));
+  }
+
+  /** 코드 순 정렬 — 한글이 가나다로 선다. DB 기본 규칙(en_US, libc)은 한글을 글자 수 순으로 세운다. */
+  private static Field<String> codePointOrder(Field<String> field) {
+    return field.collate(DSL.collation(DSL.name("C")));
   }
 
   /** callerId 기준 (targetType,targetId) 즐겨찾기 존재 여부. 상세 조회의 isFavorite 계산용. */

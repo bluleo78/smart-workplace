@@ -62,9 +62,9 @@ function listHandler(lists: Recorded[], base: () => ContactSummary[] = () => [me
 /** 마지막 목록 요청의 쿼리 하나. */
 const lastParam = (lists: Recorded[], key: string) => lists.at(-1)?.url.searchParams.get(key) ?? null
 
-/** 외부 탭이 부르는 조직·직책 후보. */
+/** 외부 탭이 부르는 소속·직책 후보. */
 const facetsHandler = () =>
-  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: ['Corp', 'Globex'], titles: ['대표'] }))
+  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: ['Corp'], titles: ['대표'], organizationCounts: [{ organization: 'Corp', count: 1 }] }))
 
 const memberDetailHandler = () => http.get('/api/v1/contacts/members/1', () => HttpResponse.json(memberDetail()))
 
@@ -259,50 +259,6 @@ test('즐겨찾기 필터 — 즐겨찾기가 없으면 「즐겨찾기한 연�
   await screen.findByTestId('contact-row-MEMBER-1')
   await user.click(screen.getByTestId('contact-filter-FAVORITE'))
   expect(await screen.findByTestId('contact-empty')).toHaveTextContent('즐겨찾기한 연락처가 없습니다')
-})
-
-// #329 외부 고급 필터 — 외부 탭에서만 보이고, 조직·직책 고르기는 쿼리로 나가며, 초기화·다른 탭 전환이 URL 파라미터를 지운다.
-test('외부 고급 필터(조직·직책) — 노출 조건·쿼리·초기화·탭 이탈 정리', async () => {
-  const lists: Recorded[] = []
-  const { user, location } = renderContacts('/contacts', {
-    handlers: [
-      emptyTree(),
-      listHandler(lists),
-      facetsHandler(),
-    ],
-  })
-  await screen.findByTestId('contact-row-EXTERNAL-100')
-  expect(screen.queryByTestId('contact-advanced-filter')).not.toBeInTheDocument()
-
-  await user.click(screen.getByTestId('contact-filter-EXTERNAL'))
-  expect(await screen.findByTestId('contact-advanced-filter')).toBeInTheDocument()
-
-  // 조직=Globex → organization 쿼리. external() 의 조직은 Corp 이라 0건 → 빈 상태.
-  await user.click(screen.getByTestId('contact-filter-org'))
-  await user.click(await screen.findByTestId('contact-filter-org-Globex'))
-  expect(await screen.findByTestId('contact-empty')).toBeInTheDocument()
-  expect(lastParam(lists, 'organization')).toBe('Globex')
-
-  await user.click(screen.getByTestId('contact-filter-reset'))
-  expect(await screen.findByTestId('contact-row-EXTERNAL-100')).toBeInTheDocument()
-  expect(screen.queryByTestId('contact-filter-reset')).not.toBeInTheDocument()
-  expect(location()).not.toContain('organization=')
-
-  // 직책=대표 → title 쿼리. external() 의 title=null 이라 0건.
-  await user.click(screen.getByTestId('contact-filter-title'))
-  await user.click(await screen.findByTestId('contact-filter-title-대표'))
-  expect(await screen.findByTestId('contact-empty')).toBeInTheDocument()
-  expect(lastParam(lists, 'title')).toBe('대표')
-  await user.click(screen.getByTestId('contact-filter-reset'))
-  expect(await screen.findByTestId('contact-row-EXTERNAL-100')).toBeInTheDocument()
-
-  // 조직을 다시 고른 채 다른 탭으로 가면 고급 필터가 숨고 organization 도 URL 에서 빠진다.
-  await user.click(screen.getByTestId('contact-filter-org'))
-  await user.click(await screen.findByTestId('contact-filter-org-Corp'))
-  await waitFor(() => expect(location()).toContain('organization=Corp'))
-  await user.click(screen.getByTestId('contact-filter-ALL'))
-  await waitFor(() => expect(screen.queryByTestId('contact-advanced-filter')).not.toBeInTheDocument())
-  expect(location()).not.toContain('organization=')
 })
 
 // WP-555: 없거나 볼 수 없는 연락처(404)를 주소로 열면 「다시 시도」 대신 안내 + 목록으로만 보인다(데스크톱 2단). 모바일은 backContacts.test.tsx.
@@ -741,10 +697,10 @@ describe('검색 결과 없음 빈 상태 (WP-1869)', () => {
     await waitFor(() => expect(location()).not.toContain('q='))
   })
 
-  test('조직 필터로 0건이면 필터 초기화가 organization·title 을 지운다', async () => {
+  test('소속 필터로 0건이면 필터 지우기가 organization·title 을 지운다', async () => {
     const { user, location } = renderEmpty('/contacts?type=EXTERNAL&organization=Corp&title=대표')
     const empty = await screen.findByTestId('contact-empty')
-    expect(within(empty).getByText('선택한 조직·직책 조건에 맞는 연락처가 없습니다')).toBeInTheDocument()
+    expect(within(empty).getByText('선택한 소속·직책 조건에 맞는 연락처가 없습니다')).toBeInTheDocument()
     expect(screen.queryByTestId('contact-empty-clear-search')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('contact-empty-reset-filters'))
     await waitFor(() => expect(location()).not.toContain('organization='))
@@ -900,8 +856,9 @@ test('목록 행 — 긴 이름과 보조 줄에 전체 글 title 이 붙는다 
   const emptyRow = screen.getByTestId('contact-row-EXTERNAL-301')
   const nameSpan = within(emptyRow).getByText('이름뿐')
   expect(nameSpan).toHaveAttribute('title', '이름뿐')
-  // 이름 span 의 다음 형제 = 비어 있는 보조 줄 span.
-  expect(nameSpan.nextElementSibling!).not.toHaveAttribute('title')
+  // 소속·직책·이메일이 없으면 이름 옆 글도 둘째 줄도 그리지 않는다(WP-3320).
+  expect(nameSpan.nextElementSibling).toBeNull()
+  expect(emptyRow).toHaveTextContent(/^외부이름뿐$/)
 })
 
 // ── 좁은 폭 상세 헤더 제목(WP-3070) ─────────────────────────────

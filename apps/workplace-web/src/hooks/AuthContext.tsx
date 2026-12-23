@@ -13,6 +13,7 @@ import {
   TENANT_LOST_SELECT_MESSAGE,
   TENANT_SWITCHED_MESSAGE,
   tenantClaimOf,
+  userIdClaimOf,
   writeActiveTenant,
 } from '../lib/activeTenant';
 import { clearStarterStorage } from '../lib/ai/starterStorage';
@@ -192,7 +193,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (stored) {
             startInitialIssuePrefetch(queryClient);
             startInitialHomePrefetch(queryClient);
-            startInitialContactsPrefetch(queryClient);
+            // WP-3320: 외부 보기의 정렬 저장값은 사용자별이라 토큰의 sub 로 주인을 넘긴다(읽을 수 없으면 외부 보기만 건너뛴다).
+            const userId = userIdClaimOf(tokens.accessToken);
+            startInitialContactsPrefetch(queryClient, window.location, userId ? { userId, tenantId: stored.tenantId } : undefined);
             // WP-3212: 첫 주소가 메일 받은편지함이면 계정·설정·목록도 같은 시점에 미리 요청한다.
             startInitialMailPrefetch(queryClient);
             startInitialAiTasksPrefetch(queryClient, window.location, stored.tenantId); // WP-3218: AI 위임 작업 첫 주소면 목록·건수도 병렬 요청(해당 주소가 아니면 무동작)

@@ -3,6 +3,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import { parseGroupId } from '@/components/contacts/groupTree.helpers';
+import { effectiveContactSort, isExternalView, readContactSort } from '@/lib/contactSortPrefs';
+import type { StorageOwner } from '@/lib/userScopedKey';
 
 import { contactsListQuery, readContactsListFilters } from './queries/useContacts';
 
@@ -21,19 +23,25 @@ export function resetInitialContactsPrefetchForTest(): void {
  * AuthContext 가 토큰을 받은 직후(users/me 와 병렬)에 부른다.
  * 목록 필터는 페이지와 같은 readContactsListFilters 로 읽는다 — 키가 같아야 페이지가 이 요청에 붙는다.
  * 그룹 보기(group 이 그룹 id 로 읽힘)는 통합 목록을 끄므로 요청하지 않는다 — 판정은 페이지와 같은 parseGroupId.
+ * 외부 보기의 정렬은 사용자별 저장값(owner)을 따른다(WP-3320) — 주인을 모르면 키를 맞출 수 없어 보내지도 소비하지도 않는다.
  */
 export function startInitialContactsPrefetch(
   queryClient: QueryClient,
   location: Pick<Location, 'pathname' | 'search'> = window.location,
+  owner?: StorageOwner,
 ): void {
   if (done) return;
   // 정확히 /contacts(끝 슬래시 허용)만 — 하위 경로(/contacts/123)는 대상이 아니다.
   if (!/^\/contacts\/?$/.test(location.pathname)) return;
-  done = true;
   const params = new URLSearchParams(location.search);
-  if (parseGroupId(params.get('group')) != null) return;
-  const { search, type, organization, title } = readContactsListFilters(params);
-  const query = contactsListQuery(search, type, organization, title);
+  const groupId = parseGroupId(params.get('group'));
+  const { search, type, organizations, title } = readContactsListFilters(params);
+  if (isExternalView(groupId, type) && !owner) return;
+  done = true;
+  if (groupId != null) return;
+  const saved = owner ? readContactSort(owner.userId, owner.tenantId) : 'name';
+  const sort = effectiveContactSort(groupId, type, saved);
+  const query = contactsListQuery(search, type, organizations, title, { sort, matchProfile: true });
   // 재시도는 앱 전역 정책 그대로 둔다 — 청크가 먼저 와 페이지의 useContacts 가 이 진행 중 요청에 붙으면 이 요청의 설정을 따른다.
   void queryClient.prefetchInfiniteQuery(query).then(() => {
     // 아무도 보기 전에 실패로 끝났으면 실패 캐시를 지운다 — 남겨 두면 나중에 마운트한 페이지가 오류 상태로 시작한다.

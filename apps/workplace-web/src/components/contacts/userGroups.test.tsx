@@ -1021,7 +1021,7 @@ test('그룹 만들기 — 구성원 찾기 결과 행의 긴 이름에 title �
 /** 사이드바가 늘 부르는 목록·조직 후보 GET — 아래 조회 실패 테스트는 그룹 트리만 본다. */
 const listHandlers = () => [
   http.get('/api/v1/contacts', () => HttpResponse.json(makePage([]))),
-  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] })),
+  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
 ]
 
 /** 사이드바 영역 — 본문 목록의 「불러오는 중…」과 섞이지 않게 범위를 좁힌다. */

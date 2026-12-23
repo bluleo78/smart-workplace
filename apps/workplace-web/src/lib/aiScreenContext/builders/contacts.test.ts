@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 
 import { buildContactsContext } from './contacts';
 
-const base = { q: '', type: 'ALL' as const, organization: null, title: null, groupId: null, groupName: null, count: 10, hasMore: false, selected: null };
+const base = { q: '', type: 'ALL' as const, organizations: [], title: null, groupId: null, groupName: null, count: 10, hasMore: false, selected: null };
 
 describe('buildContactsContext', () => {
   it('필터·건수', () => {
-    expect(buildContactsContext({ ...base, q: '김', type: 'EXTERNAL', organization: '에이사' })).toEqual({
+    expect(buildContactsContext({ ...base, q: '김', type: 'EXTERNAL', organizations: ['에이사', 'B, Inc'] })).toEqual({
       view: '연락처',
-      scope: { label: '연락처', facts: [{ label: '검색어', value: '김' }, { label: '유형', value: '외부' }, { label: '소속', value: '에이사' }], count: 10, hasMore: false },
+      scope: { label: '연락처', facts: [{ label: '검색어', value: '김' }, { label: '유형', value: '외부' }, { label: '소속', value: '에이사, B, Inc' }], count: 10, hasMore: false },
     });
   });
   it('목록 미로드(count 없음)면 건수·hasMore 를 보내지 않는다', () => {
