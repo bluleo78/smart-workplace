@@ -72,6 +72,12 @@ async function setup(initial: WikiEntityCandidate[] = candidates()) {
 
 const listbox = () => document.querySelector('[role="listbox"]')
 const options = () => Array.from(document.querySelectorAll('[role="option"]'))
+/** jsdom 은 레이아웃이 없어 자리를 흉내낸다 — 후보는 40px 씩 아래로 놓이고 목록의 scrollTop 만큼 올라간다. */
+const mockRowLayout = (listHeight: number) =>
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const index = options().indexOf(this)
+    return index < 0 ? new DOMRect(0, 0, 100, listHeight) : new DOMRect(0, index * 40 - listbox()!.scrollTop, 100, 40)
+  })
 const attrsOf = (el: Element) => ATTRS.map((name) => el.getAttribute(name))
 const expectClosed = (el: Element) => expect(attrsOf(el)).toEqual([null, null, null])
 
@@ -193,11 +199,7 @@ describe('노트 @ 멘션 후보 (WP-3294)', () => {
   })
 
   it('화살표로 옮기거나 후보가 바뀌면 고른 후보가 보이게 목록만 스크롤하고, 마우스로 고르면 스크롤하지 않는다', async () => {
-    // jsdom 은 레이아웃이 없어 자리를 흉내낸다 — 목록은 한 행 높이(0~40), 후보는 40px 씩 아래로 놓이고 목록의 scrollTop 만큼 올라간다.
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const index = options().indexOf(this)
-      return new DOMRect(0, index < 0 ? 0 : index * 40 - listbox()!.scrollTop, 100, 40)
-    })
+    mockRowLayout(40) // 한 행만 보인다
     const t = await setup()
     await openMenu(t)
     moveMouse(options()[1], 3)
@@ -221,6 +223,33 @@ describe('노트 @ 멘션 후보 (WP-3294)', () => {
     await t.refresh(candidates().slice(1))
     expect(t.el).toHaveAttribute('aria-activedescendant', options()[0].id)
     expect(listbox()!.scrollTop).toBe(0)
+  })
+
+  it('휠로 굴려 고른 후보가 가려지면 가장 가까운 보이는 후보를 고르고, 보이면 그대로 둔다', async () => {
+    mockRowLayout(80) // 두 행이 보인다
+    const t = await setup()
+    await openMenu(t)
+    const scrollTo = async (top: number) => {
+      listbox()!.scrollTop = top
+      act(() => {
+        fireEvent.scroll(listbox()!)
+      })
+      await t.flush()
+    }
+    // 절반 넘게 보이면 그대로 둔다.
+    await scrollTo(15)
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true')
+    // 굴리다 골라졌을 때는 목록을 되돌려 움직이지 않는다(소수점 자리까지).
+    await scrollTo(40.5)
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true')
+    expect(t.el).toHaveAttribute('aria-activedescendant', options()[1].id)
+    expect(listbox()!.scrollTop).toBe(40.5)
+
+    await t.key('ArrowDown')
+    await scrollTo(0)
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true')
+    await t.key('Enter')
+    expect(t.mentions()).toEqual(['PAGE-7'])
   })
 
   it('포인터가 움직이지 않은 mousemove 는 고른 후보를 바꾸지 않는다', async () => {
