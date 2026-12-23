@@ -49,25 +49,50 @@ Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮�
 
 ### Modules
 
+기능 위치를 찾을 때는 `src/main/java/com/workplace/<모듈>` 부터 검색한다. 이름을 바꾸거나 시그니처·이벤트·포트를 고칠 때는 api 전체에서 사용처를 확인한다.
+
 | Module | 책임 |
 |--------|------|
 | `auth` | JWT signup/login/refresh/logout. Access token → body, refresh → HttpOnly 쿠키. 로그인 실패 카운터(`login_attempts`) 로 브루트포스 방어 |
 | `user` | 사용자 CRUD·프로필·역할 할당 |
 | `role` | 역할 CRUD·권한 할당. 시스템 역할(ADMIN/USER) 수정 불가 |
 | `permission` | 권한 목록 조회. 코드 형식 `{resource}:{action}` (예: `user:read`) |
+| `tenant` | 테넌트·소속(membership) 저장·조회와 테넌트 전원에게 보내는 실시간 이벤트의 수신자 계산. 테넌트 생성·정지·삭제는 `platform`, 워크스페이스 안 구성원 추가·정지는 `user` |
+| `platform` | 운영자 콘솔(`/api/platform`) — 운영자 로그인, 테넌트 생성·정지·삭제·영구 삭제·구성원 추가·저장 한도, 전역 사용자 조회 |
+| `member` | 구성원 디렉터리 — 지금 테넌트의 구성원 조회 전용(`member:read`). 계정 관리는 `user` |
 | `audit` | 행위 감사 로그 (JSONB 메타) |
-| `file` | 업로드 파일 메타. 바이너리는 디스크/오브젝트 스토리지에 별도 저장. 추출 백필: `ExtractionBackfillSource` SPI(이슈·챗·메시징 구현) → `FileExtractionScheduler` 가 3분마다 추출 행 없는 첨부를 TEXT_ONLY 로 시드(워커 비활성이면 생략). 테넌트당 시드량 = min(100, `resume-batch-size`(기본 50) − 대기 중 TEXT_ONLY PENDING 수), 재개 수집(`findResumable`)은 상한 안에서 FULL(드라이브) 먼저 → 첨부 백필은 남는 슬롯만큼 회차당 최대 50건 수준으로 소진. 노트 첨부는 백필 소스가 없다 — WP-1545 전까지 업로드가 이미지 전용이라 기존분은 시드해도 SKIPPED 만 생긴다(새 업로드는 이미지·파일 모두 업로드 시 추출 행 생성, 기존분 NONE). 메일 첨부(WP-358)는 첫 `/mail/attachments/{id}/text` 요청 때 평문 사본 file(category `MAIL_EXTRACT`, `tenant-*/mail-extract/`, 생성 기준 고정 7일 만료)을 만들어 추출하고 `content_attachment.extract_file_id` 로 공유한다 — 추출 확정(`FileExtractionSettledEvent`) 직후 바이너리 삭제, 원본 content 가 지워지면(purge·content GC) 즉시 만료. `MAIL_EXTRACT` 등 내부 카테고리(`InternalFileCategories`)는 코어 업로더 경로가 거르고 첨부 바인딩은 ATTACHMENT 만 받는다. 썸네일 재시도(WP-3262): 일시적 이유로 못 만들었거나 트랜잭션 안에서만 저장되는 경로(나눠 올리기 완료 등)의 이미지는 `thumbnail_retry_at`·`thumbnail_attempts` 열에 표시하고 `ThumbnailRetryScheduler` 가 1분마다 다시 만든다(최대 5번·10분 간격, 디코드 예산 부족은 횟수에 안 셈, 디코드는 트랜잭션 밖). 파일 복사(`copyFile`, WP-3277)는 썸네일을 파일째 함께 복사하고, 없거나 복사에 실패하면 썸네일 대상에 한해 같은 재시도 표시를 남긴다(실패 횟수는 물려받아 상한을 넘지 않는다) |
+| `file` | 업로드 파일의 메타·바이너리 저장(디스크/오브젝트 스토리지)·임시 업로드·썸네일(본문 추출은 `fileai`, 문서 PDF 변환은 `filepreview`) |
+| `fileai` | 파일 본문 추출·요약·임베딩, 옛 첨부 추출 백필(도메인이 `ExtractionBackfillSource` 구현), HTML 업로드 파일 보안 점검(노트 안 HTML 은 `wiki`), 첨부를 AI 입력용 텍스트·이미지로 읽기 |
+| `filepreview` | 문서(HWP·PPT·DOC 등)를 PDF 로 변환해 보여 주는 미리보기 — 드라이브·첨부·메일 공용 변환 상태 관리 |
+| `drive` | 드라이브 — 공간·폴더·파일·버전·휴지통·검색·공유 링크·나눠 올리기·용량 한도, 이슈·챗·메시지에 파일 연결과 백링크, M365 연동(`m365`) |
 | `health` | `/api/v1/health`, Actuator 헬스 |
 | `global` | SecurityConfig, JwtAuthenticationFilter, GlobalExceptionHandler, `@RequirePermission`, 공통 DTO, EncryptionService(AES-256-GCM) |
 | `home` | 홈 대시보드 집계 — 내 이슈·워치·활동 |
 | `project` | 프로젝트 CRUD·멤버·권한·custom field |
 | `issue` | 이슈 CRUD·상태/우선순위/유형·subtask·의존성·관계(관련·중복·복제·원인, 다른 프로젝트 포함)·외부 링크(Jira 등 URL)·다중 assignee·이벤트 발행 · 관계 유형 관리(`/admin/issue-relation-types`, `issue_relation_type:manage`) · 관리자·프로젝트 소유자용 가져오기(`/import/issues`·외부 링크 포함, 모두 가져온 뒤 `/import/relations` 관계 일괄, 이관 때 남긴 PARENT_EPIC 외부 링크를 부모로 바꾸는 `/admin/issues/parent-epic-links/convert`, 사용법 docs/integrations/issue-import-api.md) |
 | `label` | 라벨 CRUD·이슈 라벨링 |
+| `component` | 프로젝트 구성요소 목록 관리와 구성요소별 담당자 자동 지정 설정 |
+| `version` | 프로젝트 버전 목록 관리와 출시·출시 취소 |
+| `milestone` | 프로젝트 마일스톤 CRUD |
+| `cycle` | 프로젝트 사이클 CRUD·완료 처리 |
 | `watcher` | 이슈 워처(구독) |
 | `view` | Saved View — 필터 조건 저장·공유 |
 | `chat` | 이슈 컨텍스트 채팅 — 메시지·@멘션·읽음·수정/삭제·SSE, AI/담당자 양방향 |
 | `messaging` | 팀 채팅 — 공개/비공개 채널·CRUD·탐색·멤버 역할(OWNER/ADMIN/MEMBER)·메시지·SSE (Phase 1·2) |
 | `devlink` | GitLab 저장소 주기 조회(2분)로 이슈 키가 든 브랜치·커밋·MR 을 이슈에 연결 저장 · 이슈 개발 정보 API (WP-2302) · 프로젝트 개발 연동 설정 API(`/projects/{key}/dev-sync`, WP-2343) |
+| `agentaccount` | AI 가 쓰는 모델 계정(키·로그인) — 등록·그룹·AI 에 묶기·사용량 조회·로그인 갱신. AI 별 제공자 연결(provider credential)은 `auth` |
+| `agentruntime` | AI 작업 공간(Pod) 띄우기 — 실행 템플릿·위치·켜기/끄기, runner 와 상태 주고받기, 저장소 토큰, 작업 화면 |
+| `airun` | AI 호출의 처리 기록(`ai_run`)·호출 시간 상한·AI 처리 용량(슬롯·대기열) 1분 기록과 관리자 「AI 현황」. AI 를 띄우는 일은 `agentruntime` |
+| `action` | AI 확인 카드 승인 공용 실행기 — actionType 에 따라 도메인 액션을 호출자 권한으로 실행 |
+| `approval` | 전자결재 — 양식·결재선·문서 상신·처리(승인·동의·반대·반려·보류·회수)·첨부 |
+| `board` | 게시판 — 게시글·초안·댓글·첨부·필독 확인 |
+| `calendar` | 캘린더 — 일정·참석자·반복·리마인더·태그·공휴일·회사 휴무일·외부 캘린더 동기화 |
+| `contacts` | 연락처 — 구성원과 외부 연락처를 합친 목록, 외부 연락처 관리·즐겨찾기 |
+| `mail` | 메일 — 계정 연결(IMAP·M365)·동기화·읽기·폴더·이동·삭제·작성·발송 대기열·첨부·서명·일정 초대 응답, AI 분류·요약·할 일 제안 |
+| `wiki` | 노트 — 공간·페이지·공유·버전 기록·첨부·검색·AI 작성·요약, 녹음 회의록(`recording`), 프로젝트·개인 보고(`report`) |
+| `notify` | 알림 인박스·알림 설정·웹 푸시. 도메인 이벤트를 받아 알림을 만든다 |
+| `search` | 통합 검색 팔레트 — 드라이브·메시지·메일·AI 대화 검색 API |
+| `help` | 도움말 — 매뉴얼 색인·의미 검색·절 조회·사용 지표 |
 
 ### 데이터 접근: jOOQ (not JPA)
 
