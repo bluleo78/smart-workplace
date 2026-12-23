@@ -3,7 +3,7 @@
 // 안내를 그리면 다시 시도를 누르는 순간 안내가 사라졌다가(「불러오는 중…」·빈 상태) 다시 실패하면 새로 그려져,
 // 키보드 초점이 body 로 사라졌다. 실패 횟수(errorUpdateCount)는 다시 부르는 중에도 남으므로 그것으로 판정한다.
 
-import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import type { FetchStatus, QueryClient, QueryKey } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
@@ -16,7 +16,20 @@ export type QueryFailureState = { data?: unknown; errorUpdateCount: number; isPl
  * placeholderData(이전 키 데이터 유지)가 있으면 data 가 차 있어도 이 키의 데이터가 아니므로 없는 것으로 본다.
  */
 export function failedWithoutData(q: QueryFailureState): boolean {
-  return (q.data === undefined || q.isPlaceholderData === true) && q.errorUpdateCount > 0
+  return lacksData(q) && q.errorUpdateCount > 0
+}
+
+/**
+ * 첫 데이터를 받기 전에 연결이 끊겨 조회가 멈췄다(WP-3281·WP-3370) — 멈춘 조회는 실패(isError)도 받는 중도 아니라 따로 본다.
+ * 이미 받은 데이터가 있는 재조회 멈춤은 아니다. 다시 연결되면 조회가 스스로 이어진다.
+ */
+export function pausedWithoutData(q: Omit<QueryFailureState, 'errorUpdateCount'> & { fetchStatus: FetchStatus }): boolean {
+  return lacksData(q) && q.fetchStatus === 'paused'
+}
+
+/** 이 키의 데이터가 아직 없다 — 이전 키 데이터를 보이는 중(placeholderData)도 없는 것으로 본다. */
+function lacksData(q: Pick<QueryFailureState, 'data' | 'isPlaceholderData'>): boolean {
+  return q.data === undefined || q.isPlaceholderData === true
 }
 
 /**

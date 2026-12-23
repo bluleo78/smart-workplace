@@ -1,11 +1,13 @@
 // LoadMoreFooter 접근성 — 다음 페이지 실패 알림과 다시 시도 중 포커스 유지 (WP-1862).
 // 왜: 실패 줄이 live region 없이 그려져 스크린 리더가 목록이 끝난 줄 알았고, 다시 시도를 누르면 버튼이
 // 언마운트돼 키보드 포커스가 body 로 떨어졌다. jsdom 이 요소 동일성·activeElement 를 그대로 재므로 vitest 로 지킨다.
-import { render, screen } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider, useInfiniteQuery } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LoadMoreFooter } from '@/components/ui/load-more-footer';
+import { controlIntersection } from '@/test/kits/layout';
 
 const ERROR_LABEL = '불러오지 못했습니다 — 다시 시도';
 
@@ -111,5 +113,154 @@ describe('LoadMoreFooter 접근성', () => {
     );
     await user.click(screen.getByRole('button', { name: '불러오는 중…' }));
     expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+});
+
+const PAUSED_LABEL = '연결이 끊겨 더 불러오지 못했습니다';
+
+// 실제 useInfiniteQuery 로 푸터를 그리는 하네스 — 오프라인에서 요청이 멈추는(paused) 동작은 가짜 query 로 흉내 내지 않는다.
+// 총 3쪽이고, onPage 는 요청마다 불려 시도 도중의 끊김·실패를 만든다.
+function renderPaged({
+  manualLabel,
+  retry = false,
+  onPage,
+}: {
+  manualLabel?: string;
+  retry?: number | false;
+  onPage?: (page: number) => void;
+} = {}) {
+  const queryFn = vi.fn(async ({ pageParam }: { pageParam: number }) => {
+    // 실제 네트워크처럼 응답에 시간이 걸리게 한다 — 즉시 끝나면 「받는 중」 상태가 화면에 한 번도 그려지지 않는다.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    onPage?.(pageParam);
+    return pageParam;
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 0 } } });
+  let refetch: () => unknown = () => {};
+  function List() {
+    const query = useInfiniteQuery({
+      queryKey: ['paged'],
+      queryFn,
+      initialPageParam: 1,
+      getNextPageParam: (last) => (last < 3 ? last + 1 : undefined),
+    });
+    refetch = query.refetch;
+    return (
+      <>
+        {query.data?.pages.map((page) => <p key={page}>{page}쪽 내용</p>)}
+        <LoadMoreFooter query={query} manualLabel={manualLabel} />
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <List />
+    </QueryClientProvider>,
+  );
+  // 특정 쪽을 요청한 횟수
+  const requests = (page: number) => queryFn.mock.calls.filter(([ctx]) => ctx.pageParam === page).length;
+  // 재조회는 멈추면 끝나지 않으므로 기다리지 않는다.
+  const startRefetch = () =>
+    act(async () => {
+      void refetch();
+    });
+  return { requests, startRefetch };
+}
+
+const goOffline = () => act(() => onlineManager.setOnline(false));
+const goOnline = () => act(() => onlineManager.setOnline(true));
+
+describe('LoadMoreFooter 연결 끊김', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+  });
+
+  it('연결이 끊긴 채 목록 끝에 닿으면 화면과 status 로 알리고, 다시 연결되면 이어 받는다(WP-3370)', async () => {
+    const io = controlIntersection();
+    const { requests } = renderPaged();
+    await screen.findByText('1쪽 내용');
+
+    goOffline();
+    io.set(() => true);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL));
+    // 화면에 보이는 글과 status 영역 두 곳
+    expect(screen.getAllByText(PAUSED_LABEL)).toHaveLength(2);
+    expect(screen.queryByRole('button')).toBeNull();
+
+    goOnline();
+    await screen.findByText('2쪽 내용');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(requests(2)).toBe(1);
+  });
+
+  it('끝에 닿지 않은 목록의 재조회가 멈춘 것은 알리지 않는다(WP-3370)', async () => {
+    controlIntersection();
+    const { startRefetch } = renderPaged();
+    await screen.findByText('1쪽 내용');
+
+    goOffline();
+    await startRefetch();
+    // TanStack 의 상태 알림(setTimeout 0)이 화면에 반영될 때까지 기다린다.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByText(PAUSED_LABEL)).toBeNull();
+  });
+
+  it('이어 받은 뒤 멈춘 재조회는 옛 요청 때문에 알리지 않는다(WP-3370)', async () => {
+    const io = controlIntersection();
+    const { startRefetch } = renderPaged();
+    await screen.findByText('1쪽 내용');
+    io.set(() => true);
+    await screen.findByText('2쪽 내용');
+
+    goOffline();
+    await startRefetch();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByText(PAUSED_LABEL)).toBeNull();
+  });
+
+  it('재시도를 기다리다 끊겨도 알린다(WP-3370)', async () => {
+    const io = controlIntersection();
+    let failed = false;
+    renderPaged({
+      retry: 1,
+      onPage: (page) => {
+        if (page !== 2 || failed) return;
+        failed = true;
+        onlineManager.setOnline(false);
+        throw new Error('끊김');
+      },
+    });
+    await screen.findByText('1쪽 내용');
+
+    io.set(() => true);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL));
+
+    goOnline();
+    await screen.findByText('2쪽 내용');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('수동 버튼은 끊긴 동안 같은 버튼에 초점을 두고 끊김을 말한다(WP-3370)', async () => {
+    const user = userEvent.setup();
+    const { requests } = renderPaged({ manualLabel: '더 보기' });
+    await screen.findByText('1쪽 내용');
+    const button = screen.getByRole('button', { name: '더 보기' });
+
+    goOffline();
+    await user.click(button);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL));
+    expect(screen.getByRole('button', { name: PAUSED_LABEL })).toBe(button);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(button);
+    // 다시 눌러도 요청을 겹치지 않는다
+    await user.click(button);
+
+    goOnline();
+    await screen.findByText('2쪽 내용');
+    expect(screen.getByRole('button', { name: '더 보기' })).toBe(button);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(requests(2)).toBe(1);
   });
 });
