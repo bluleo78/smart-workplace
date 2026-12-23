@@ -37,7 +37,7 @@ export function WhatsNewDialog({ open, onOpenChange, onCloseAutoFocus }: Props) 
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-baseline gap-2 pr-6">
+          <DialogTitle className="flex items-baseline gap-2 pl-0">
             새 소식
             {current?.date && <span className="text-xs font-normal text-muted-foreground">{current.date}</span>}
           </DialogTitle>

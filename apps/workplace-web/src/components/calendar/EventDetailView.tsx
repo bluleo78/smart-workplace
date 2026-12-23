@@ -154,9 +154,9 @@ export function EventDetailView({ event, calendarLabel, readOnlyLabel, showRsvp,
     <>
       {/* 본문만 스크롤 — 설명이 길어도 칸 안쪽이 아니라 다이얼로그 본문 하나가 스크롤된다 */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-5" data-testid="event-detail-view">
-        {/* 닫기(✕)·링크(🔗/⬆︎)는 DialogContent 오른쪽 위에 절대 배치 — 제목이 그 아래로 들어가지 않게 두 버튼 폭만큼 오른쪽 여백 */}
+        {/* 닫기(✕)·링크(🔗/⬆︎)는 DialogContent 오른쪽 위에 절대 배치 — 제목이 그 아래로 들어가지 않게 두 버튼 폭만큼 오른쪽 여백. 그래서 공용 제목 여백은 p-0 으로 끈다(WP-3306) */}
         <DialogHeader className="gap-2 pr-[4.25rem] text-left">
-          <DialogTitle className="text-lg leading-snug break-words break-keep" data-testid="event-detail-title">
+          <DialogTitle className="text-lg leading-snug break-words break-keep p-0" data-testid="event-detail-title">
             {event.title}
           </DialogTitle>
           <DialogDescription className="sr-only">일정 보기</DialogDescription>

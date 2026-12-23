@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { DialogCloseButtonContext } from "@/components/ui/dialog-close-context"
 import { DialogModalContext, useAriaModal } from "@/components/ui/dialog-modal-context"
 import { DialogOpenerProbe, useDialogFocusRestore } from "@/hooks/useDialogFocusRestore"
 import { preventDismissOnExtensionUi } from "@/lib/browserExtensionUi"
@@ -105,7 +106,9 @@ function DialogContent({
         {...props}
       >
         <DialogOpenerProbe onMount={focusRestore.captureOpener} />
-        {children}
+        <DialogCloseButtonContext.Provider value={showCloseButton}>
+          {children}
+        </DialogCloseButtonContext.Provider>
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
@@ -164,10 +167,21 @@ function DialogTitle({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+  const hasCloseButton = React.useContext(DialogCloseButtonContext)
+
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
+      // 닫기 단추 자리 비우기(WP-3306): 단추는 창 오른쪽에서 12px 떨어진 32px 폭인데 창 여백은 24px 이라 제목 칸과 20px 겹친다 → 24px 를 비운다.
+      // sm 미만은 머리가 가운데 정렬이라 양쪽을 같이 비워 중심을 지키고, sm 이상(왼쪽 정렬)은 왼쪽을 되돌린다.
+      // 모든 폭에서 왼쪽 정렬인 제목·flex 제목은 창이 pl-0 을, 머리가 이미 단추 자리를 비운 창은 p-0 을 준다.
+      // 창 여백을 p-6 보다 줄인 창에 길어질 수 있는 제목을 넣으면 여기 여백도 그만큼 늘려야 한다.
+      // 띄어쓰기 없는 긴 이름도 창 밖으로 넘치지 않게 줄바꿈(wrap-anywhere)은 늘 켠다.
+      className={cn(
+        "text-lg leading-none font-semibold wrap-anywhere",
+        hasCloseButton && "px-6 sm:pl-0",
+        className
+      )}
       {...props}
     />
   )

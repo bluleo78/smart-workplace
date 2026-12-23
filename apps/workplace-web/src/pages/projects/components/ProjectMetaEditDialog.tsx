@@ -185,7 +185,7 @@ function EditForm({
   return (
     <DialogContent data-testid="meta-edit-dialog" data-help={dataHelp}>
       <DialogHeader>
-        <DialogTitle className="break-words pr-6">{title}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="sr-only">{title}</DialogDescription>
       </DialogHeader>
       <div className="space-y-3">

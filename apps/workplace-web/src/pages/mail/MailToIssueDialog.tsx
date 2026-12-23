@@ -85,7 +85,7 @@ export function MailToIssueDialog({
       <DialogContent data-testid="mail-to-issue-dialog">
         <DialogHeader>
           {/* 괄호 글자 표식 대신 AiLabel(✨ + 글자) — AI 가 채운 초안임을 §7.2 어휘로 표시. */}
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="flex items-center gap-2 pl-0">
             이슈로 만들기{' '}
             <AiLabel>AI 초안</AiLabel>
           </DialogTitle>

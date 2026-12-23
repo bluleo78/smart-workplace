@@ -689,7 +689,8 @@ export function EventDialog({
           <>
             {/* 머리 — 다이얼로그 제목은 기본(18px 굵게)으로 다른 창과 위계를 맞춘다(WP-3105). 닫기(✕)·링크가 오른쪽 위 절대 배치라 오른쪽 여백 */}
             <DialogHeader className={cn('text-left', isEdit ? 'pr-[4.25rem]' : 'pr-8')}>
-              <DialogTitle>{dialogTitle}</DialogTitle>
+              {/* 머리가 이미 단추 자리를 비워 공용 제목 여백은 끈다(WP-3306) */}
+              <DialogTitle className="p-0">{dialogTitle}</DialogTitle>
               <DialogDescription className="sr-only">{dialogTitle}</DialogDescription>
             </DialogHeader>
 

@@ -66,7 +66,7 @@ export function ReactorsOverlay({
   return (
     <Dialog open={visible} onOpenChange={onOpenChange}>
       <DialogContent data-testid="reactors-dialog" className="gap-3 sm:max-w-sm">
-        <DialogTitle>반응</DialogTitle>
+        <DialogTitle className="pl-0">반응</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
         {panel}
       </DialogContent>
