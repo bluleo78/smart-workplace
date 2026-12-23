@@ -72,24 +72,34 @@ public class ApprovalDocumentRepository {
    * 기안 부서가 내가 &lt;b&gt;직접&lt;/b&gt; 속한 조직도 부서(하위 부서 제외, 활성 사람). 단건·목록·처리가 모두 이 조건 하나를 쓴다.
    */
   public Condition visibleTo(long userId) {
-    UserGroup g = USER_GROUP.as("apv_g");
     Condition inLine =
         DSL.exists(
             DSL.selectOne()
                 .from(APPROVAL_LINE_STEP)
                 .where(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
                 .and(APPROVAL_LINE_STEP.USER_ID.eq(userId)));
-    Condition inDept =
-        APPROVAL_DOCUMENT.DRAFT_DEPT_ID.in(
-            DSL.select(g.ID)
-                .from(g)
-                .where(Departments.directDepartmentOf(g, DSL.val(userId)))
-                .and(Departments.activeHumanMember(DSL.val(userId), g.TENANT_ID)));
     return APPROVAL_DOCUMENT
         .DRAFTER_ID
         .eq(userId)
         .or(APPROVAL_DOCUMENT.STATUS.ne(DocumentStatus.DRAFT.name()).and(inLine))
-        .or(APPROVAL_DOCUMENT.STATUS.eq(DocumentStatus.APPROVED.name()).and(inDept));
+        .or(inMyDepartment(userId));
+  }
+
+  /**
+   * 부서 문서함 조건(기획안 열람 권한 표 부서 문서함 줄) — 완료(APPROVED) 문서만, 기안 부서가 내가 직접 속한 조직도 부서(하위 부서 제외, 활성 사람).
+   * {@link #visibleTo} 의 부서 줄과 DEPARTMENT 목록함이 같은 조건을 쓰도록 한 곳에 둔다.
+   */
+  public Condition inMyDepartment(long userId) {
+    UserGroup g = USER_GROUP.as("apv_g");
+    return APPROVAL_DOCUMENT
+        .STATUS
+        .eq(DocumentStatus.APPROVED.name())
+        .and(
+            APPROVAL_DOCUMENT.DRAFT_DEPT_ID.in(
+                DSL.select(g.ID)
+                    .from(g)
+                    .where(Departments.directDepartmentOf(g, DSL.val(userId)))
+                    .and(Departments.activeHumanMember(DSL.val(userId), g.TENANT_ID))));
   }
 
   /** 사람이 볼 수 있는 문서 한 건 — 없거나 못 보거나 다른 워크스페이스(RLS)면 빈 값. */

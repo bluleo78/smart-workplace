@@ -105,6 +105,34 @@ describe('결재 함 목록', () => {
     expect(location()).toBe('/approval/pending')
   })
 
+  test('부서 문서함은 DEPARTMENT 로 읽고 행은 ?box=department 로 문서에 간다', async () => {
+    const requests: string[] = []
+    const { user, location } = renderScreen(ui, {
+      path: '/approval/department',
+      handlers: [
+        http.get('/api/v1/approval/documents', ({ request }) => {
+          requests.push(new URL(request.url).searchParams.toString())
+          return HttpResponse.json(createApprovalPage([createApprovalSummary({ id: 21, title: '부서 문서 하나' }), createApprovalSummary({ id: 22, title: '부서 문서 둘' })]))
+        }),
+      ],
+    })
+    const table = await screen.findByRole('table', { name: '결재 문서 목록' })
+    expect(requests).toEqual(['box=DEPARTMENT&page=0&size=20'])
+    expect(screen.getByRole('heading', { level: 1, name: '완료 문서' })).toBeInTheDocument()
+    expect(screen.getByText('완료 2건')).toBeInTheDocument()
+    await user.click(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[1])
+    await screen.findByText('문서 화면')
+    expect(location()).toBe('/approval/documents/21?box=department')
+  })
+
+  test('빈 부서 문서함은 부서 안내 문구', async () => {
+    renderScreen(ui, {
+      path: '/approval/department',
+      handlers: [http.get('/api/v1/approval/documents', () => HttpResponse.json(createApprovalPage([])))],
+    })
+    expect(await screen.findByText('우리 부서의 완료된 문서가 없습니다')).toBeInTheDocument()
+  })
+
   test('빈 함은 그 함의 안내 문구', async () => {
     renderScreen(ui, {
       path: '/approval/my-drafts',

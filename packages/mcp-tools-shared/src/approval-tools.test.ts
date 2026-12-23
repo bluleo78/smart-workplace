@@ -258,6 +258,12 @@ describe('결재 읽기 도구', () => {
     expect(last).not.toHaveProperty('nextPage');
   });
 
+  it('list_approvals 는 부서 문서함(DEPARTMENT)을 box 로 받아 그대로 넘긴다', async () => {
+    const { client, run } = setup();
+    await run('list_approvals', { box: 'DEPARTMENT' });
+    expect(client.listApprovals).toHaveBeenCalledWith({ box: 'DEPARTMENT', page: 0, size: 20 });
+  });
+
   it('list_approvals 는 box 가 없거나 size 101 이면 거절하고, null 은 생략으로 본다', async () => {
     const { client, tool, run } = setup();
     const schema = tool('list_approvals').inputSchema;

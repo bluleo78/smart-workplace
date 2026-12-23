@@ -447,6 +447,7 @@ export type ApprovalBox =
   | 'UPCOMING'
   | 'REFERENCE'
   | 'DONE'
+  | 'DEPARTMENT'
   | 'MY_IN_PROGRESS'
   | 'MY_APPROVED'
   | 'MY_REJECTED'

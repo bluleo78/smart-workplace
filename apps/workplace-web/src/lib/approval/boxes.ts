@@ -5,7 +5,7 @@ export interface BoxDef {
   slug: string
   box: ApprovalBox
   label: string
-  group: '결재함' | '기안함'
+  group: '결재함' | '기안함' | '부서 문서함'
   emptyText: string
   /** 목록 머리 부제 — 전체 건수를 받는다. */
   subtitle: (n: number) => string
@@ -33,6 +33,8 @@ export const BOX_DEFS: BoxDef[] = [
   def('my-rejected', 'MY_REJECTED', '반려', '기안함', '반려된 기안이 없습니다', (n) => `반려 ${n}건`),
   def('my-withdrawn', 'MY_WITHDRAWN', '회수', '기안함', '회수한 기안이 없습니다', (n) => `회수 ${n}건`),
   def('my-drafts', 'MY_DRAFTS', '임시 저장', '기안함', '임시 저장한 기안이 없습니다', (n) => `임시 저장 ${n}건`),
+  // 내가 직접 속한 부서가 기안한 완료 문서 — 처리할 일이 아니라 열람용이라 건수 배지는 없다(WP-3195).
+  def('department', 'DEPARTMENT', '완료 문서', '부서 문서함', '우리 부서의 완료된 문서가 없습니다', (n) => `완료 ${n}건`),
 ]
 
 /** 슬러그로 함 정의를 찾는다 — 모르는 슬러그는 null. */

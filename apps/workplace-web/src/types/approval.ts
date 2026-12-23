@@ -71,6 +71,7 @@ export type ApprovalBox =
   | 'MY_REJECTED'
   | 'MY_WITHDRAWN'
   | 'MY_DRAFTS'
+  | 'DEPARTMENT'
 export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'DATE_RANGE' | 'SELECT' | 'USER'
 
 /** 서버가 문서마다 내려주는 「지금 내가 할 수 있는 동작」 — 처리 단추는 이 값으로만 보인다. */

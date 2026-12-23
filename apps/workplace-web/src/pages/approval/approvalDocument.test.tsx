@@ -56,6 +56,13 @@ const bodies = () => {
 }
 
 describe('결재 문서 화면', () => {
+  test('부서 문서함에서 연 문서는 경로가 완료 문서 함으로 돌아간다', async () => {
+    renderScreen(ui, { path: '/approval/documents/3?box=department', handlers: [getDoc(myTurn()), members] })
+    await screen.findByRole('heading', { level: 1, name: /./ })
+    const nav = screen.getByRole('navigation', { name: '경로' })
+    expect(within(nav).getByRole('link', { name: '완료 문서' })).toHaveAttribute('href', '/approval/department')
+  })
+
   test('머리·결재란 칸 글·참조 줄·칸 값·이력 순서', async () => {
     const doc = myTurn({
       fields: [
