@@ -1,6 +1,7 @@
 // 관리 화면→권한 표(adminAccess) 순수 함수 테스트.
 import { describe, expect, it } from 'vitest'
 
+import { RAIL_MODULES } from '@/components/layout/appRailModules'
 import {
   ADMIN_SCREENS,
   canOpenAdminScreen,
@@ -32,6 +33,10 @@ describe('findAdminScreen', () => {
     expect(findAdminScreen('/settings/ai-status/history')?.label).toBe('AI 현황')
     // WP-3368 끝 슬래시 주소도 AI 정책 화면이다
     expect(findAdminScreen('/settings/ai-policy/')?.label).toBe('AI 정책')
+  })
+
+  it('결재 설정은 레일의 결재와 같은 아이콘이다(WP-3303)', () => {
+    expect(findAdminScreen('/settings/apps/approval')?.icon).toBe(RAIL_MODULES.find((m) => m.href === '/approval')?.icon)
   })
 
   it('경로 경계가 아니거나 관리 화면이 아니면 undefined', () => {

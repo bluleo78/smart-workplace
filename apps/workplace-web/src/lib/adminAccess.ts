@@ -4,11 +4,11 @@
 // 라우트 가드와 사이드바가 이 표 하나를 보고 같은 판정을 한다(두 곳이 어긋나지 않게).
 import {
   Activity,
+  BadgeCheck,
   BookOpen,
   Bot,
   CalendarOff,
   CircleHelp,
-  FileSignature,
   FileText,
   LayoutList,
   LogIn,
@@ -64,7 +64,7 @@ export const ADMIN_SCREENS: readonly AdminScreen[] = [
   // WP-579 외부 공유 정책·전체 공유 목록.
   { id: 'apps-wiki', label: '노트', href: '/settings/apps/wiki', group: 'apps', icon: BookOpen, prefixes: ['/settings/apps/wiki'], permission: 'wiki_share:manage', opened: true },
   // WP-3192 결재 양식 관리·문서 번호 접두.
-  { id: 'apps-approval', label: '결재', href: '/settings/apps/approval', group: 'apps', icon: FileSignature, prefixes: ['/settings/apps/approval'], permission: 'approval_form:manage', opened: true },
+  { id: 'apps-approval', label: '결재', href: '/settings/apps/approval', group: 'apps', icon: BadgeCheck, prefixes: ['/settings/apps/approval'], permission: 'approval_form:manage', opened: true },
 ]
 
 /** 끝 슬래시를 떼어 비교용 경로로 만든다(루트 '/' 는 그대로). */

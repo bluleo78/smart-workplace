@@ -1,6 +1,6 @@
 // 앱 링크 종류별 아이콘 — 읽기 화면·메일 칩(AppLinkChipLabel)과 노트 칩(wikiAppLinkChips)이 함께 쓴다.
 // 노트 편집기 모듈에 두지 않는다 — 읽기 화면이 아이콘 하나 때문에 TipTap/ProseMirror 를 끌어오지 않게(entryBundle.test).
-import { CalendarDays, ClipboardList, File as FileIcon, FileText, Folder, HardDrive, type LucideIcon, Mail, MessageSquare, SquareKanban } from 'lucide-react'
+import { CalendarDays, File as FileIcon, FileText, Folder, HardDrive, type LucideIcon, Mail, MessageSquare, Newspaper, SquareKanban } from 'lucide-react'
 
 import type { AppLink } from '@/lib/appLinks'
 
@@ -18,5 +18,5 @@ export const APP_LINK_KIND_ICON: Record<AppLink['kind'], LucideIcon> = {
   // 드라이브 공유 링크(WP-1474) — 파일 칩과 같은 아이콘.
   SHARE: FileIcon,
   // 게시판 글(WP-3168) — 게시판 메뉴·채팅 카드와 같은 아이콘.
-  BOARD_POST: ClipboardList,
+  BOARD_POST: Newspaper,
 }

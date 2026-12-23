@@ -7,7 +7,6 @@ import {
   CalendarX,
   CircleAlert,
   ClipboardCheck,
-  ClipboardList,
   Clock,
   FileCheck,
   FileText,
@@ -17,6 +16,7 @@ import {
   MailX,
   MessageCircleQuestion,
   MessageSquare,
+  Newspaper,
   Plug,
   RefreshCw,
   RotateCcw,
@@ -51,9 +51,9 @@ const TYPE_ICON: Record<NotificationResponse["type"], typeof UserPlus> = {
   WIKI_SHARED: FileText, // 노트 공유 알림(WP-579)
   WIKI_SHARE_ACCESS_REQUESTED: FileText,
   WIKI_SHARE_ACCESS_APPROVED: FileText,
-  BOARD_POST_CREATED: ClipboardList, // 게시판 새 글(WP-3158)
-  BOARD_POST_REMINDED: ClipboardList, // 필독 확인 요청(WP-3167)
-  BOARD_POST_DRAFT_REVIEW: ClipboardList, // 글 초안 확인 부탁(WP-3169)
+  BOARD_POST_CREATED: Newspaper, // 게시판 새 글(WP-3158)
+  BOARD_POST_REMINDED: Newspaper, // 필독 확인 요청(WP-3167)
+  BOARD_POST_DRAFT_REVIEW: Newspaper, // 글 초안 확인 부탁(WP-3169)
   APPROVAL_TURN: FileCheck, // 전자결재(WP-3196)
   APPROVAL_REFERENCE: FileCheck,
   APPROVAL_APPROVED: FileCheck,

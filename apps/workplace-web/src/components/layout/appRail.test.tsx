@@ -126,7 +126,8 @@ describe('레일 항목', () => {
   })
 
   // #98·#99·#477 — 한글 라벨과 소통 우선 순서. 순서가 바뀌면 사용자가 익힌 위치가 흔들린다.
-  test('한글 라벨과 소통 우선 순서(홈·대화·메일·게시판·결재·캘린더·작업관리·드라이브·노트·연락처·설정)', async () => {
+  // 지금 순서와 게시판·결재 아이콘은 WP-3303 의 사용자 확정안이다(소통 → 캘린더·작업 관리 → 결재 → 파일·노트 → 게시판).
+  test('한글 라벨과 소통 우선 순서(홈·대화·메일·캘린더·작업관리·결재·드라이브·노트·게시판·연락처·설정, WP-3303)', async () => {
     renderRail()
     const rail = await screen.findByTestId('app-rail')
     expect(screen.getByTestId('rail-link-/chat')).toHaveTextContent('대화')
@@ -136,15 +137,17 @@ describe('레일 항목', () => {
       'rail-link-/',
       'rail-link-/chat',
       'rail-link-/mail',
-      'rail-link-/board',
-      'rail-link-/approval',
       'rail-link-/calendar',
       'rail-link-/projects',
+      'rail-link-/approval',
       'rail-link-/drive',
       'rail-link-/wiki',
+      'rail-link-/board',
       'rail-link-/contacts',
       'rail-link-/settings/profile',
     ])
+    expect(screen.getByTestId('rail-link-/board').querySelector('svg')).toHaveClass('lucide-newspaper')
+    expect(screen.getByTestId('rail-link-/approval').querySelector('svg')).toHaveClass('lucide-badge-check')
   })
 
   // #120 — 데스크톱에선 라벨 span 이 CSS 로 숨어 링크 이름이 비던 결함. 숨김이 이름에 미치는 영향은 jsdom 이 잴 수 없어

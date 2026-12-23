@@ -1,5 +1,5 @@
 // /board(WP-3158) — 읽을 수 있는 첫 게시판(사이드바 순서)으로 보내고, 없으면 빈 상태.
-import { ClipboardList } from 'lucide-react'
+import { Newspaper } from 'lucide-react'
 import { Link, Navigate } from 'react-router-dom'
 
 import { EmptyState } from '@/components/layout/EmptyState'
@@ -23,7 +23,7 @@ export function BoardHomePage() {
       <Page.Body>
         {boards.data ? (
           <EmptyState
-            icon={ClipboardList}
+            icon={Newspaper}
             title="게시판이 없습니다"
             action={
               canCreate && (

@@ -34,6 +34,10 @@ describe('게시판 사이드바', () => {
     expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['전사', '개발본부', '지정', '부서 없음'])
     expect(within(groups[1]).getAllByRole('link').map((a) => a.textContent)).toEqual(['기술 공유', '개발 공지'])
     expect(within(groups[3]).getByRole('link', { name: '옛 부서 게시판' })).toHaveAttribute('href', '/board/3')
+    // WP-3303 — 제목과 게시판 줄은 레일과 같은 아이콘이고, 지정 구성원 게시판만 자물쇠다.
+    expect(sidebar().querySelector('svg')).toHaveClass('lucide-newspaper')
+    expect(within(groups[0]).getByRole('link', { name: '공지사항' }).querySelector('svg')).toHaveClass('lucide-newspaper')
+    expect(within(groups[2]).getByRole('link', { name: '디자인 모임' }).querySelector('svg')).toHaveClass('lucide-lock')
     // 지금 게시판만 현재 항목이다.
     expect(within(sidebar()).getByRole('link', { name: '공지사항' })).toHaveAttribute('aria-current', 'page')
     expect(within(sidebar()).getByRole('link', { name: '최근 글' })).toHaveAttribute('href', '/board/recent')

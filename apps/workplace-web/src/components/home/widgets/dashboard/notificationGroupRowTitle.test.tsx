@@ -42,23 +42,23 @@ test('홈 알림 카드 제목 줄에 전체 제목 title, 링크 이름은 그�
 })
 
 // WP-3158 — 종류별 아이콘 표에 게시판 새 글이 있다(없으면 폴백 Bell).
-test('게시판 새 글 행은 ClipboardList 아이콘', () => {
+test('게시판 새 글 행은 Newspaper 아이콘', () => {
   renderScreen(
     <ul>
       <NotificationGroupRow group={group({ repType: 'BOARD_POST_CREATED' })} onAck={() => {}} />
     </ul>,
     { path: '/' },
   )
-  expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-clipboard-list')
+  expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-newspaper')
 })
 
 // WP-3167 — 필독 확인 요청도 게시판 아이콘.
-test('필독 확인 요청 행은 ClipboardList 아이콘', () => {
+test('필독 확인 요청 행은 Newspaper 아이콘', () => {
   renderScreen(
     <ul>
       <NotificationGroupRow group={group({ repType: 'BOARD_POST_REMINDED' })} onAck={() => {}} />
     </ul>,
     { path: '/' },
   )
-  expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-clipboard-list')
+  expect(screen.getByTestId('dash-notif-row').querySelector('svg')).toHaveClass('lucide-newspaper')
 })

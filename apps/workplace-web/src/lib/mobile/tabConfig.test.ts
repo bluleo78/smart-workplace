@@ -14,6 +14,10 @@ describe('parseTabSlots', () => {
     expect(parseTabSlots('["calendar","drive","tasks"]')).toEqual(['calendar', 'drive', 'tasks', 'home', 'chat']))
   it('예전 3칸에서 뺀 기본 앱(메일)은 다시 넣지 않는다', () =>
     expect(parseTabSlots('["home","chat","wiki"]')).toEqual(['home', 'chat', 'wiki', 'calendar', 'drive']))
+  it('사용자가 고른 탭바 구성은 앱 목록 순서가 바뀌어도 그대로다(WP-3303)', () => {
+    const five = ['board', 'approval', 'home', 'wiki', 'tasks']
+    expect(parseTabSlots(JSON.stringify(five))).toEqual(five)
+  })
   it('null 이면 기본값', () => expect(parseTabSlots(null)).toEqual(DEFAULT_TAB_SLOTS))
   it('JSON 아님 → 기본값', () => expect(parseTabSlots('{oops')).toEqual(DEFAULT_TAB_SLOTS))
   it('배열 아님 → 기본값', () => expect(parseTabSlots('{"a":1}')).toEqual(DEFAULT_TAB_SLOTS))
