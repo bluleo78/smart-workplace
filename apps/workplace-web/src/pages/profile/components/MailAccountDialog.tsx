@@ -145,6 +145,8 @@ export function MailAccountDialog({
   // error=일반 연결 실패, blocked=팝업 차단(window.open null). 메시지 분기를 phase 로 명시(popupRef 비대칭 제거).
   const [oauthPhase, setOauthPhase] = useState<'idle' | 'connecting' | 'error' | 'blocked' | 'cancelled'>('idle');
   const popupRef = useRef<Window | null>(null);
+  // 연결 시도 번호(WP-3284) — 연결을 누르거나 폼을 초기화할 때 올려, 지난 요청의 늦은 응답을 가려낸다.
+  const connectAttemptRef = useRef(0);
   // 인증 상태가 바뀔 때 초점을 둘 자리(WP-3270) — Outlook 안내 묶음과 연결 단추
   const oauthGroupRef = useRef<HTMLDivElement>(null);
   const connectButtonRef = useRef<HTMLButtonElement>(null);
@@ -175,6 +177,8 @@ export function MailAccountDialog({
       if (popupRef.current?.closed) {
         if (pollRef.current != null) window.clearInterval(pollRef.current);
         pollRef.current = null;
+        // 취소한 시도도 지난 것이 된다 — 늦은 실패가 취소 안내를 오류로 바꾸지 않게(WP-3284)
+        connectAttemptRef.current += 1;
         setOauthPhase('cancelled');
       }
     }, 600);
@@ -185,6 +189,15 @@ export function MailAccountDialog({
       }
     };
   }, [oauthPhase]);
+
+  // 화면을 떠나면 결과를 들을 곳이 없다 — 기다리던 요청을 지난 것으로 돌려, 늦게 성공해도 로그인 화면 대신 팝업을 닫는다(WP-3284)
+  useEffect(
+    () => () => {
+      connectAttemptRef.current += 1;
+      popupRef.current = null;
+    },
+    [],
+  );
 
   // 인증 상태에 맞춰 초점을 옮긴다(WP-3270). 연결 단추는 인증 중에 사라져 그대로 두면 초점이 대화상자 밖(body)·틀로 흩어진다.
   // 인증 중에는 안내 묶음에 두고, 실패·취소로 단추가 다시 생기면 거기로 돌려준다 — 단, 초점이 묶음이나 그 바깥 틀
@@ -203,6 +216,8 @@ export function MailAccountDialog({
 
   // "Outlook 계정 연결" 클릭: 동기 window.open(팝업 차단 회피) → /start → popup.location.
   const handleConnectOutlook = () => {
+    // 팝업이 차단돼도 앞 요청은 지난 것이 되어야 하므로 맨 먼저 올린다(WP-3284)
+    const attempt = ++connectAttemptRef.current;
     // ⚠️ 동기 open 필수 — 비동기 fetch 이후 open 은 사용자 제스처가 풀려 팝업 차단됨.
     const popup = window.open('', 'm365-oauth', 'width=520,height=640');
     if (!popup) {
@@ -212,11 +227,20 @@ export function MailAccountDialog({
     }
     popupRef.current = popup;
     setOauthPhase('connecting');
+    // 지난 시도의 응답은 상태·주소를 건드리지 않는다. 창 이름이 같아 새 연결이 같은 창을 돌려받을 수 있으므로,
+    // 지금 쓰는 창이 아닐 때만 남은 팝업을 닫는다(WP-3284)
+    const discardIfStale = () => {
+      if (attempt === connectAttemptRef.current) return false;
+      if (popupRef.current !== popup) popup.close();
+      return true;
+    };
     void getM365AuthorizeUrl()
       .then((url) => {
+        if (discardIfStale()) return;
         popup.location.href = url;
       })
       .catch(() => {
+        if (discardIfStale()) return;
         // 인가 URL 조회 실패(일반 연결 실패) — 팝업 닫고 ref 정리 후 error 상태
         popup.close();
         popupRef.current = null;
@@ -243,7 +267,7 @@ export function MailAccountDialog({
   const shownStale = shownResult !== null && !testFresh;
 
   // 열 때마다 새 세션 — 이전 열림의 진행 중 테스트·저장이 남긴 잠금을 끊고, 그 늦은 결과·해제는 무시된다.
-  // 아래 폼 초기화와 나눈다 — 열린 동안 defaultAiEnabled 가 바뀌어 다시 돌면 저장이 성공해도 창이 닫히지 않는다(WP-3270)
+  // 아래 폼 초기화와 나눈다 — 초기화는 account 가 바뀌어도 다시 도는데, 그때 번호가 올라가면 저장이 성공해도 창이 닫히지 않는다(WP-3270)
   useEffect(() => {
     if (!open) return;
     openSessionRef.current += 1;
@@ -252,13 +276,16 @@ export function MailAccountDialog({
     savingRef.current = false;
   }, [open]);
 
-  // 다이얼로그가 열릴 때마다 폼 초기화 + 공급자 초기화
+  // 폼 초기화 + 공급자 초기화 — 창을 열 때나 계정이 바뀔 때만. 연 채로 목록이 재조회돼(다른 탭의 AI 토글 등)
+  // 기본값이 바뀌어도 쓰던 값·테스트 결과·인증 상태를 지우지 않는다(WP-3284)
   useEffect(() => {
     if (!open) return;
     setTested(null);
     // OAuth 팝업 상태도 재오픈 시 idle 로 복귀 — stale 한 error/cancelled 잔존 방지
     setOauthPhase('idle');
     popupRef.current = null;
+    // 앞서 보낸 연결 요청은 지난 것이 된다(WP-3284)
+    connectAttemptRef.current += 1;
     // 공급자 선택을 비운다 — 수정 모드는 기존 계정 공급자, 추가 모드는 워크스페이스 기본값(WP-879)으로 돌아간다.
     setChosenProvider(null);
     if (account) {
@@ -277,10 +304,9 @@ export function MailAccountDialog({
         aiEnabled: account.aiEnabled,
       });
     } else {
-      // 추가 모드 — 전역 ai_enabled 값 상속(부모 MailAccountsSection 에서 주입)
-      form.reset({ ...EMPTY, aiEnabled: defaultAiEnabled });
+      form.reset(EMPTY);
     }
-  }, [open, account, form, defaultAiEnabled]);
+  }, [open, account, form]);
 
   /** 빠른 설정(provider) 선택 시 IMAP/SMTP 호스트·포트·보안 자동 채움 */
   const applyPreset = (name: string) => {
@@ -342,7 +368,8 @@ export function MailAccountDialog({
       if (isEdit && account) {
         await update.mutateAsync({ id: account.id, body: data });
       } else {
-        await create.mutateAsync(data);
+        // 화면에 칸이 없는 값이라 폼에 복제하지 않고 저장할 때의 전역 AI 기본값(MailSettingsPage 가 넘김)을 싣는다(WP-3284)
+        await create.mutateAsync({ ...data, aiEnabled: defaultAiEnabled });
       }
       // 성공하면 잠금을 풀지 않는다 — 닫히는 애니메이션 동안 단추가 초점을 쥔 채 남아 Enter 가 한 번 더 저장한다. 다시 열 때 푼다.
       // 저장 중 닫았다 다시 연 화면은 앞 저장이 끝나도 닫지 않는다 — 새로 입력하던 값이 사라진다.

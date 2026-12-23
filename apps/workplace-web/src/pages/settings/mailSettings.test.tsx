@@ -55,6 +55,10 @@ type Opts = {
   preferred?: boolean | Promise<boolean>
   /** /mail/oauth/m365/start 응답 상태(기본 200). */
   startStatus?: number
+  /** /start 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3284). */
+  startGates?: Array<Promise<void>>
+  /** /start 응답 상태 — 부를 때마다 앞에서 하나씩 꺼낸다(비면 startStatus, WP-3284). */
+  startStatuses?: number[]
   /** 연결 테스트 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼내 그 값이 풀릴 때까지 응답을 미룬다(WP-1770). */
   testGates?: Array<Promise<void>>
   /** 계정 수정(PUT) 응답 상태 — 부를 때마다 앞에서 하나씩 꺼낸다(비면 200, WP-3270). */
@@ -66,7 +70,7 @@ type Opts = {
 }
 
 /** 메일 계정 화면을 띄운다 — 서버 목록은 상태로 들고 생성·삭제·AI 토글을 반영한다. 쓰기 요청은 calls 에 쌓인다. */
-async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [] }: Opts = {}) {
+async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [] }: Opts = {}) {
   let list = [...accounts]
   const calls: Call[] = []
   const record = async (request: Request) => {
@@ -127,9 +131,13 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
       }),
       http.get('/api/v1/mail/oauth/m365/start', async ({ request }) => {
         await record(request)
-        return startStatus === 200
+        // 게이트·상태는 부른 순서대로 먼저 꺼낸다 — 앞 요청을 붙든 채 뒤 요청이 먼저 끝나게 한다(WP-3284)
+        const hold = startGates.shift()
+        const status = startStatuses.shift() ?? startStatus
+        await hold
+        return status === 200
           ? HttpResponse.json({ authorizeUrl: 'https://login.microsoftonline.com/authorize?x=1' })
-          : HttpResponse.json({ message: 'server error' }, { status: startStatus })
+          : HttpResponse.json({ message: 'server error' }, { status })
       }),
     ],
   })
@@ -363,6 +371,44 @@ describe('계정 추가', () => {
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent(
       '연결 테스트를 통과해야 저장할 수 있습니다. 위 오류를 고친 뒤 다시 테스트하세요.',
     )
+  })
+
+  // WP-3284 — 연 채로 계정 목록이 재조회돼(다른 탭의 AI 토글) 기본값이 바뀌어도 폼을 다시 초기화하지 않는다.
+  test('창을 연 채 계정 목록의 AI 기본값이 바뀌어도 쓰던 값과 연결 테스트 결과가 남고, 저장에는 바뀐 기본값이 실린다 (WP-3284)', async () => {
+    const { user, calls, queryClient } = await openMail({ accounts: [account()] })
+    await openAdd(user)
+    await fillImap(user)
+    await user.click(screen.getByTestId('mail-test-button'))
+    expect(await screen.findByTestId('mail-test-result')).toBeInTheDocument()
+    // 다른 탭의 변경이 재조회로 들어온 것처럼 캐시를 바꾸고, 화면에 반영될 틈을 준다
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [account({ aiEnabled: true })])
+      await delay(50)
+    })
+    expect(byId('mail-imap-host')).toHaveValue('imap.x.com')
+    expect(screen.getByTestId('mail-test-result')).toBeInTheDocument()
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/mail/accounts'))).toBe(true))
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/mail/accounts'))?.body).toMatchObject({
+      aiEnabled: true,
+      imapHost: 'imap.x.com',
+    })
+  })
+
+  // WP-3284 — 새 계정은 열 때의 기본값도 그대로 실어야 한다(칸이 없는 값이라 저장할 때 싣는다).
+  test('AI 기본값이 켜져 있으면 새 계정도 켜진 채 저장된다 (WP-3284)', async () => {
+    const { user, calls } = await openMail({ accounts: [account({ aiEnabled: true })] })
+    // 목록이 온 뒤에 연다 — 그 전에 열면 기본값이 아직 false 라 효과 순서를 고정하지 못한다
+    await screen.findByTestId('mail-account-row-1')
+    await openAdd(user)
+    await fillImap(user)
+    await user.click(screen.getByTestId('mail-test-button'))
+    expect(await screen.findByTestId('mail-test-result')).toBeInTheDocument()
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/mail/accounts'))).toBe(true))
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/mail/accounts'))?.body).toMatchObject({
+      aiEnabled: true,
+    })
   })
 
   test('메일 계정 페이지 제목은 사이드바 메뉴 라벨과 같다 (#651)', async () => {
@@ -686,7 +732,7 @@ describe('Outlook 연결 팝업', () => {
   afterEach(() => vi.restoreAllMocks())
 
   /** 가짜 팝업 창 — location.href 로 인가 주소가 실렸는지 본다. */
-  const fakePopup = () => ({ location: { href: '' }, closed: false, close() {} })
+  const fakePopup = () => ({ location: { href: '' }, closed: false, close: vi.fn() })
 
   async function openOutlook(opts: Opts = {}) {
     const view = await openMail(opts)
@@ -740,6 +786,133 @@ describe('Outlook 연결 팝업', () => {
     await postResult({ source: 'm365-oauth', ok: true })
     expect(await screen.findByText('Outlook 메일 계정이 연결되었습니다.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // WP-3284 — 로그인을 기다리는 중 목록이 재조회돼도 인증 상태를 되돌리지 않는다.
+  test('Outlook 인증을 기다리는 중 AI 기본값이 바뀌어도 기다림이 이어져 결과를 받는다 (WP-3284)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { user, queryClient } = await openOutlook({ accounts: [account()] })
+    await user.click(screen.getByRole('button', { name: 'Outlook 계정 연결' }))
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [account({ aiEnabled: true })])
+      await delay(50)
+    })
+    expect(screen.getByText(/Microsoft 창에서 인증을 진행하세요/)).toBeInTheDocument()
+    await postResult({ source: 'm365-oauth', ok: true })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // WP-3284 — 지난 연결 요청의 늦은 응답은 버린다. 같은 창 이름으로 열어 브라우저는 새 연결에도 같은 창을 돌려준다.
+  const connect = (user: User, name = 'Outlook 계정 연결') => user.click(screen.getByRole('button', { name }))
+  const startCalls = (calls: Call[]) => calls.filter((c) => c.path.endsWith('/m365/start'))
+  /** 첫 /start 를 붙든 채 연결을 누른다. */
+  async function connectHeld(opts: Opts = {}) {
+    const hold = gate()
+    const popup = fakePopup()
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const view = await openOutlook({ ...opts, startGates: [hold.promise] })
+    await connect(view.user)
+    await waitFor(() => expect(startCalls(view.calls)).toHaveLength(1))
+    return { ...view, popup, hold, open }
+  }
+  /** 팝업을 닫아 취소하고 안내를 기다린다 — 닫힘은 600ms 주기로 살핀다. */
+  async function cancelByClosing(popup: ReturnType<typeof fakePopup>) {
+    popup.closed = true
+    await screen.findByText('연결이 취소되었습니다.', undefined, { timeout: 3000 })
+  }
+  /** 첫 /start 를 붙든 채 연결을 누르고, 창을 닫았다 다시 열어 Outlook 을 고른다. */
+  async function connectThenReopen(opts: Opts = {}) {
+    const view = await connectHeld(opts)
+    await view.user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    await openAdd(view.user)
+    await choose(view.user, '공급자', 'Outlook (Microsoft 365)')
+    return view
+  }
+  /** 붙든 응답을 풀고 화면에 반영될 틈을 준다 — 뒤의 부정 단언이 응답 전에 통과하지 않게. */
+  async function releaseStale(hold: ReturnType<typeof gate>) {
+    hold.release()
+    await settleAbsence()
+  }
+  const expectStillConnecting = () => {
+    expect(screen.getByText(/Microsoft 창에서 인증을 진행하세요/)).toBeInTheDocument()
+    expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
+  }
+
+  test('닫았다 다시 열어 연결하면 앞 요청의 늦은 실패가 새 연결을 오류로 만들지 않는다 (WP-3284)', async () => {
+    const { user, popup, hold } = await connectThenReopen({ startStatuses: [500] })
+    await connect(user)
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    await releaseStale(hold)
+    expectStillConnecting()
+    expect(popup.close).not.toHaveBeenCalled()
+    await postResult({ source: 'm365-oauth', ok: true })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  test('같은 창에서 취소하고 다시 연결해도 앞 요청의 늦은 실패를 무시한다 (WP-3284)', async () => {
+    const { user, popup, hold } = await connectHeld({ startStatuses: [500] })
+    await cancelByClosing(popup)
+    popup.closed = false
+    await connect(user, '다시 시도')
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    await releaseStale(hold)
+    expectStillConnecting()
+    expect(popup.close).not.toHaveBeenCalled()
+  })
+
+  test('앞 요청의 늦은 성공이 새 팝업 주소를 덮지 않는다 (WP-3284)', async () => {
+    const { user, popup, hold } = await connectThenReopen()
+    await connect(user)
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    // 사용자가 로그인을 진행해 팝업이 다른 주소로 넘어간 상태
+    popup.location.href = 'https://login.microsoftonline.com/signing-in'
+    await releaseStale(hold)
+    expect(popup.location.href).toBe('https://login.microsoftonline.com/signing-in')
+    expect(popup.close).not.toHaveBeenCalled()
+  })
+
+  test('다시 열고 연결하지 않았으면 앞 요청이 끝날 때 빈 팝업을 닫는다 (WP-3284)', async () => {
+    const { popup, hold } = await connectThenReopen({ startStatuses: [500] })
+    await releaseStale(hold)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
+  })
+
+  // 결과를 들을 화면이 없는데 로그인 화면으로 보내면 사용자가 로그인해도 아무 일이 없다 — 주소를 싣지 않고 닫는다.
+  test('다시 열고 연결하지 않았으면 앞 요청이 늦게 성공해도 로그인 화면으로 보내지 않고 팝업을 닫는다 (WP-3284)', async () => {
+    const { popup, hold } = await connectThenReopen()
+    await releaseStale(hold)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
+  })
+
+  test('취소한 연결 요청이 늦게 실패해도 취소 안내가 오류로 바뀌지 않는다 (WP-3284)', async () => {
+    const { popup, hold } = await connectHeld({ startStatuses: [500] })
+    await cancelByClosing(popup)
+    await releaseStale(hold)
+    expect(screen.getByText('연결이 취소되었습니다.')).toBeInTheDocument()
+    expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
+  })
+
+  test('화면을 떠난 뒤 요청이 늦게 성공하면 로그인 화면으로 보내지 않고 팝업을 닫는다 (WP-3284)', async () => {
+    const { popup, hold, unmount } = await connectHeld()
+    unmount()
+    hold.release()
+    await waitFor(() => expect(popup.close).toHaveBeenCalledTimes(1))
+    expect(popup.location.href).toBe('')
+  })
+
+  test('다시 시도가 차단되면 앞 요청의 늦은 실패가 차단 안내를 바꾸지 않는다 (WP-3284)', async () => {
+    const { user, popup, hold, open } = await connectHeld({ startStatuses: [500] })
+    await cancelByClosing(popup)
+    open.mockReturnValue(null)
+    await connect(user, '다시 시도')
+    await screen.findByText(/팝업이 차단되었습니다/)
+    await releaseStale(hold)
+    expect(screen.getByText(/팝업이 차단되었습니다/)).toBeInTheDocument()
+    expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
   })
 
   test('실패 메시지를 받으면 인라인 오류를 보인다', async () => {
