@@ -123,6 +123,36 @@ export function firstVisibleEntry(
 }
 
 /**
+ * 목록이 prevKeys 에서 keys 로 바뀔 때 화면 위치의 기준으로 삼을 항목의 이전 인덱스(from)와 새 인덱스(to) — 보통은 앵커(index) 자신이다.
+ * 앵커가 혼자 옮겨 갔으면(이름순 목록에서 이름이 바뀜) 따라가지 않고 그 뒤 항목(없으면 앞 항목)을 돌려준다 — 따라가면 보던 자리를 떠나
+ * 그 항목의 새 자리로 튄다(WP-3278 리뷰 후속). 「혼자 옮겨 갔다」 = 새 목록에도 남은 앞·뒤 이웃은 순서가 그대로인데 앵커가 그 사이에 없다.
+ * 이웃의 순서도 바뀌었으면(정렬이 통째로 바뀜·그룹째 옮김) 앵커를 그대로 따라간다. 앵커가 새 목록에 없으면 null.
+ */
+export function resolveAnchor(prevKeys: readonly string[], keys: readonly string[], index: number): { from: number; to: number } | null {
+  const nextIndex = new Map(keys.map((key, i) => [key, i]))
+  const locate = (from: number) => {
+    const to = nextIndex.get(prevKeys[from])
+    return to === undefined ? null : { from, to }
+  }
+  /** step 방향으로 새 목록에도 남은 가장 가까운 이웃. */
+  const neighbor = (step: 1 | -1) => {
+    for (let i = index + step; i >= 0 && i < prevKeys.length; i += step) {
+      const found = locate(i)
+      if (found) return found
+    }
+    return null
+  }
+  const anchor = locate(index)
+  if (!anchor) return null
+  const before = neighbor(-1)
+  const after = neighbor(1)
+  const lo = before?.to ?? -1
+  const hi = after?.to ?? keys.length
+  const movedAlone = lo < hi && (anchor.to < lo || anchor.to > hi)
+  return movedAlone ? (after ?? before) : anchor
+}
+
+/**
  * 앵커 항목(index)이 화면 맨 위에서 delta 만큼 떨어진 자리에 다시 오게 하는 scrollTop.
  * 표 안 항목 윗면의 화면 위치 = theadH + offsets[index] - scrollTop 이므로, 이것이 delta 가 되도록 풀면
  * scrollTop = offsets[index] - delta + theadH (thead 높이가 달라져도 화면상 위치가 같다). 음수는 0 으로 clamp, 인덱스가 범위 밖이면 null.

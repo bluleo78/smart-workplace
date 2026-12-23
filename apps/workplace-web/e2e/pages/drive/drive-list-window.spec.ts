@@ -130,6 +130,38 @@ test.describe('드라이브 목록 창 렌더링 — 기하', { tag: '@layout' }
   })
 })
 
+test.describe('드라이브 목록 창 렌더링 — 이름 변경', { tag: '@input' }, () => {
+  test('키보드로 이름을 바꿔 행이 맨 끝으로 옮겨 가도 목록은 제자리이고 초점은 그 행으로 돌아온다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const { scroller } = await open(page)
+    const testId = await scrollToRatio(page, 0.5)
+    const id = idOf(testId)
+    const row = page.getByTestId(testId)
+    // 이름이 바뀐 뒤의 목록 — 그 파일이 이름순 맨 끝이다.
+    const renamed = { ...files.find((f) => f.id === id)!, name: '힣.txt' }
+    await mockApi(page, 'PATCH', `/api/v1/drive/files/${id}`, renamed)
+    const before = await geometry(page)
+
+    await row.getByRole('button', { name: /더보기$/ }).focus()
+    await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name: '이름 변경' }).press('Enter')
+    // 메뉴가 닫히며 트리거에 초점을 주는 일이 끝난 뒤에 저장한다 — 사람의 입력 속도에서는 늘 그렇다.
+    await expect(page.locator('[role="menu"]')).toHaveCount(0)
+    await page.getByTestId('rename-dialog-input').fill('힣.txt')
+    await mockApi(page, 'GET', `/api/v1/drive/spaces/${SPACE_ID}/items`, { folders, files: [...files.filter((f) => f.id !== id), renamed] })
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByTestId('rename-dialog-input')).toHaveCount(0)
+    await expect(row).toHaveAttribute('aria-posinset', String(folders.length + FILE_COUNT))
+    await expect(row.getByRole('button', { name: '힣.txt 더보기' })).toBeFocused()
+    await expect(row).not.toBeInViewport()
+    // 앞쪽 행은 그대로라 맨 위 행도 같은 자리다.
+    const after = await geometry(page)
+    expect(after.rows[0].testId).toBe(before.rows[0].testId)
+    expect(Math.abs(after.rows[0].top - before.rows[0].top), '이름 변경 전후 맨 위 행 위치 차이(px)').toBeLessThanOrEqual(2)
+  })
+})
+
 test.describe('드라이브 목록 창 렌더링 — 끌어 옮기기', { tag: '@input' }, () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })

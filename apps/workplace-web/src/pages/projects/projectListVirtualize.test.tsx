@@ -273,7 +273,7 @@ describe('useProjectListWindow', () => {
     wrapper.setAttribute('data-index', '140')
     const target = document.createElement('button')
     wrapper.appendChild(target)
-    act(() => result.current.onFocusCapture({ target } as unknown as React.FocusEvent<HTMLElement>))
+    act(() => result.current.onFocusCapture({ target, currentTarget: wrapper } as unknown as React.FocusEvent<HTMLElement>))
     const hasIndex = (i: number) => result.current.segments?.some((seg) => seg.kind === 'row' && seg.index === i) ?? false
     expect(hasIndex(140)).toBe(true)
 
