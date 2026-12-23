@@ -104,7 +104,10 @@ export function EditorLinkButton({
         // 닫히면 에디터로 포커스를 돌린다(트리거 버튼은 포커스를 받지 않는 버튼이라 Radix 기본 복원 대상이 없다).
         onCloseAutoFocus={(e) => {
           e.preventDefault();
-          editor.commands.focus();
+          // 잠긴 편집기에서는 tiptap 의 focus 명령이 아무것도 하지 않아 초점이 body 로 떨어진다 — 본문 요소에 직접 준다(WP-3331).
+          // 팝오버를 닫는 렌더가 편집기를 잠그는 effect 보다 먼저일 수 있어 disabled 도 함께 본다.
+          if (disabled || !editor.isEditable) editor.view.dom.focus({ preventScroll: true });
+          else editor.commands.focus();
         }}
       >
         <form onSubmit={apply} className="flex flex-col gap-1.5" noValidate>

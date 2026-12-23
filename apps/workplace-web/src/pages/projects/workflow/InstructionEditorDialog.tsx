@@ -1,6 +1,6 @@
 // 노드 지시 편집 창(WP-2092 → WP-2177) — 「<노드 이름> 지시」 머리, 서식 편집칸(InstructionRichEditor), 취소·저장 바닥의 앱 대화상자.
 // 지시는 노트와 같은 서식 편집칸에서 결과 모습으로 고치고, 저장할 때 마크다운으로 넘긴다. 표기만 바뀐 글은 고친 것으로 보지 않는다.
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useAiPanelAwareDialog } from '@/components/ai/useAiPanelAwareDialog'
 import {
@@ -19,7 +19,7 @@ import { isImeComposing } from '@/lib/imeKey'
 import { cn } from '@/lib/utils'
 
 import { isInstructionChanged } from './instructionMarkdown'
-import { InstructionRichEditor } from './InstructionRichEditor'
+import { InstructionRichEditor, type InstructionRichEditorHandle } from './InstructionRichEditor'
 
 export interface InstructionEditorDialogProps {
   open: boolean
@@ -36,6 +36,11 @@ export interface InstructionEditorDialogProps {
 /** 저장할 값 — 비었으면(공백뿐 포함) 지시를 지운다(null). */
 function toApplied(md: string): string | null {
   return md.trim() === '' ? null : md
+}
+
+/** 초점을 갖던 요소가 문서에서 빠졌거나 꺼져 더는 초점을 둘 수 없는가(WP-3331). */
+function isGoneOrDisabled(el: HTMLElement): boolean {
+  return !el.isConnected || el.matches(':disabled')
 }
 
 /**
@@ -92,6 +97,19 @@ export function InstructionEditorDialog({ open, onOpenChange, nodeName, text, re
     },
   })
 
+  // 잠길 때 초점 둘 곳(WP-3331) — 본문 손잡이와, 창 안(링크 팝오버 포함)에서 마지막으로 초점을 받은 요소
+  const editorRef = useRef<InstructionRichEditorHandle>(null)
+  const lastFocusRef = useRef<HTMLElement | null>(null)
+  // 읽기 전용이 되며 초점을 갖던 단추가 사라지거나 꺼지면 지시 본문으로 옮긴다. 창 밖(AI 패널 등)이나 「마크다운 원문」처럼
+  // 남아 있는 자리의 초점은 빼앗지 않는다. 링크 주소 칸은 이 커밋엔 아직 남아 있어 EditorLinkButton 의 onCloseAutoFocus 가 맡는다.
+  // layout effect 여야 Radix 초점 가두기(MutationObserver)가 사라진 단추를 알아채 창 상자로 초점을 옮기기 전에 본문에 줄 수 있다.
+  useLayoutEffect(() => {
+    const last = lastFocusRef.current
+    if (!readOnly || !last || !isGoneOrDisabled(last)) return
+    const active = document.activeElement
+    if (active === null || active === document.body || active === last) editorRef.current?.focusBody()
+  }, [readOnly])
+
   /** 주어진 글로 저장하고 닫는다. 읽기 전용이면 저장하지 않는다. */
   const commit = (next: string) => {
     if (readOnly) return
@@ -145,12 +163,16 @@ export function InstructionEditorDialog({ open, onOpenChange, nodeName, text, re
           !aiAware.modal && 'lg:max-w-[min(72rem,calc(100%-var(--right-dock-width)-2rem))]',
         )}
         {...aiAware.contentProps}
+        onFocusCapture={(e) => {
+          lastFocusRef.current = e.target as HTMLElement
+        }}
       >
         <DialogHeader>
           <DialogTitle className="truncate">{title}</DialogTitle>
         </DialogHeader>
 
         <InstructionRichEditor
+          ref={editorRef}
           key={editorSeq}
           className="flex-1"
           value={draft}
@@ -181,26 +203,30 @@ export function InstructionEditorDialog({ open, onOpenChange, nodeName, text, re
         )}
 
         <DialogFooter className="-mx-6 border-t px-6 pt-4">
-          {readOnly ? (
-            <Button type="button" variant="outline" onClick={requestClose}>
-              닫기
+          {/* 취소·닫기는 같은 단추이고 글자만 바뀐다 — 잠겨도 초점이 남고 「버릴까요?」를 닫으면 여기로 돌아온다(WP-3331) */}
+          <Button type="button" variant="outline" onClick={requestClose}>
+            {readOnly ? '닫기' : '취소'}
+          </Button>
+          {!readOnly && (
+            <Button type="button" onClick={save}>
+              저장
             </Button>
-          ) : (
-            <>
-              <Button type="button" variant="outline" onClick={requestClose}>
-                취소
-              </Button>
-              <Button type="button" onClick={save}>
-                저장
-              </Button>
-            </>
           )}
         </DialogFooter>
       </DialogContent>
       {/* 고친 글을 두고 닫을 때의 확인 — 저장하지 않은 채 닫으면 고친 지시가 사라진다.
           읽기 전용(노드가 사라짐 등)에는 저장 단추가 없어 「저장하지 않은 변경」이 어색하다 — 작성 창과 같은 말로 묻고, 남기려면 원문을 복사하라고 안내한다. */}
       <AlertDialog open={open && confirmDiscard} onOpenChange={setConfirmDiscard}>
-        <AlertDialogContent data-testid="instruction-discard-dialog">
+        <AlertDialogContent
+          data-testid="instruction-discard-dialog"
+          // 확인창을 띄운 사이 잠겨(잠겼다 풀려 단추가 새로 그려져도) 돌아갈 단추가 없어졌으면 기본 복원(body 로 떨어짐) 대신 본문에 준다(WP-3331)
+          onCloseAutoFocus={(e) => {
+            const last = lastFocusRef.current
+            if (!last || !isGoneOrDisabled(last)) return
+            e.preventDefault()
+            editorRef.current?.focusBody()
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{readOnly ? '작성 중인 내용을 버릴까요?' : '저장하지 않은 변경을 버릴까요?'}</AlertDialogTitle>
             <AlertDialogDescription>

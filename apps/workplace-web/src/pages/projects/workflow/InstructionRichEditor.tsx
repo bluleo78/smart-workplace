@@ -6,7 +6,7 @@ import '@/components/wiki/wiki-editor.css'
 
 import { EditorContent, useEditor, type UseEditorOptions,useEditorState } from '@tiptap/react'
 import { FileCode } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type Ref, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react'
 
 import {
   BOLD_ACTION,
@@ -24,7 +24,7 @@ import { EditorLinkButton } from '@/components/editor/EditorLinkButton'
 import { BodyHistory } from '@/components/mentions/bodyHistory'
 import { Button } from '@/components/ui/button'
 import { WikiMarkdownSourceDialog } from '@/components/wiki/WikiMarkdownSourceDialog'
-import { ImeCommitFlush } from '@/lib/imeCommitFlush'
+import { flushPendingDomChanges, ImeCommitFlush } from '@/lib/imeCommitFlush'
 import { isImeComposing } from '@/lib/imeKey'
 import { keepFocusProps } from '@/lib/keepFocus'
 import { ghostToggleClass } from '@/lib/selectionStyles'
@@ -43,7 +43,15 @@ function Divider() {
   return <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />
 }
 
+/** 부모(지시 창)가 편집칸에 시키는 일. */
+export interface InstructionRichEditorHandle {
+  /** 지시 본문에 초점을 준다 — 잠긴(읽기 전용) 편집칸에도 된다. */
+  focusBody: () => void
+}
+
 export interface InstructionRichEditorProps {
+  /** 본문 초점 손잡이 — 창이 잠기며 초점 둘 곳이 사라졌을 때 쓴다(WP-3331). */
+  ref?: Ref<InstructionRichEditorHandle>
   /** 마운트 때 한 번 읽는 처음 글(마크다운). 바뀌어도 다시 쓰지 않는다 — 새 글로 바꾸려면 부모가 key 로 다시 마운트한다. */
   value: string
   /** 글이 바뀔 때마다 지금 글을 마크다운으로 알린다. */
@@ -70,6 +78,7 @@ const CLIP_MARK = 'data-wp-instruction-clip="1"'
  * 단축키 콜백은 에디터 옵션에 직접 넣지 않고 ref 로 최신 값을 읽는다 — 옵션이 바뀌면 다시 적용되며 한글 조합이 끊긴다(WP-3122).
  */
 export function InstructionRichEditor({
+  ref,
   value,
   onChange,
   readOnly,
@@ -165,6 +174,9 @@ export function InstructionRichEditor({
     onUpdate: ({ editor: ed }) => latest.current.onChange(ed.storage.markdown.getMarkdown()),
   })
 
+  // tiptap 의 focus 명령은 잠긴 편집기에서 아무것도 하지 않아 본문 요소에 직접 초점을 준다(WP-3331).
+  useImperativeHandle(ref, () => ({ focusBody: () => editor?.view.dom.focus({ preventScroll: true }) }), [editor])
+
   // 복사·잘라내기 출처 표지 — 편집기 안 복사일 때 ProseMirror 가 쓴 클립보드 html 의 첫 요소에 CLIP_MARK 를 더한다.
   // ProseMirror 의 copy 처리는 편집기 요소에서 끝나므로 덧붙임은 document 의 버블 단계(그 뒤)에서 한다.
   // 다만 cut 은 ProseMirror 가 클립보드를 쓴 직후 선택을 지워 target 이 DOM 에서 떨어지므로, 출처(편집기 안인가)는 그 전인 capture 단계에서 판정해 둔다.
@@ -207,6 +219,9 @@ export function InstructionRichEditor({
       editor.view.dom.blur()
       editor.view.dom.focus({ preventScroll: true })
     }
+    // 확정하며 바뀐 글자(하→한)나 막 지운 글자처럼 아직 문서에 없는 DOM 변경을 잠그기 전에 반영한다. ProseMirror 는 잠긴 뒤의
+    // DOM 변경을 버려 화면과 「마크다운 원문」이 달라진다(WP-3331). 밀린 변경이 없으면 아무 일도 하지 않는다.
+    if (readOnly) flushPendingDomChanges(editor.view)
     editor.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
