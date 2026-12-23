@@ -134,7 +134,7 @@ function EditForm({
   }
 
   return (
-    <DialogContent className="max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto]" data-testid="issue-template-dialog" data-help="project-settings.issue-types">
+    <DialogContent className="sm:max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto]" data-testid="issue-template-dialog" data-help="project-settings.issue-types">
       <DialogHeader>
         <DialogTitle>{editing ? '이슈 템플릿 고치기' : '이슈 템플릿 추가'}</DialogTitle>
         <DialogDescription>새 이슈를 만들 때 본문·라벨·우선순위를 미리 채워 줍니다.</DialogDescription>
