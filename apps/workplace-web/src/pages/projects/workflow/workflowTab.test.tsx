@@ -21,6 +21,9 @@ vi.mock('./graphYaml', async () => {
   return { ...actual, parseEditorGraph: vi.fn(actual.parseEditorGraph) }
 })
 
+/** 게시본이 없는 워크플로우의 상세 응답 — renderWorkflow 의 `handlers` 로 넘겨야 기본 목에 덮이지 않는다. */
+const unpublishedDetail = http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null }))
+
 // 변경이 없어 막힌 게시 — 공용 DisabledReasonTooltip 이 붙이는 접근 이름(`<라벨> — <사유>`)
 const BLOCKED_PUBLISH = '게시 — 바꾼 내용이 없어 게시할 것이 없습니다.'
 // ERROR 진단이 막힌 게시의 접근 이름 — 배지 ERROR 1건(WP-3150)
@@ -893,7 +896,7 @@ it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToBlockedPublish',
   renderWorkflow()
   server.use(
     // 게시본이 없고 꺼져 있으면 사용 스위치가 잠긴다(locked, WP-3044)
-    http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })),
+    unpublishedDetail,
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [{ ...workflowProblem, severity: 'ERROR' }] })),
   )
@@ -1545,7 +1548,7 @@ it('versions_emptyState_showsSharedFourElements', async () => {
 it('publishedEmpty_showsSharedEmptyState', async () => {
   renderWorkflow({
     manager: false,
-    handlers: [http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null }))],
+    handlers: [unpublishedDetail],
   })
   const empty = await screen.findByTestId('published-empty')
   expect(within(empty).getByText('아직 게시한 버전이 없습니다')).toBeVisible()
@@ -1755,8 +1758,8 @@ it('header_runsTabCountOnlyWhenRunning', async () => {
   // 탭 숫자는 run-counts 의 활성 합계(WP-2238)
   server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({ counts: {}, byStatus: { RUNNING: 4, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } })))
   expect(await screen.findByRole('tab', { name: '실행 4' })).toBeVisible()
-  server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({ counts: {}, byStatus: { RUNNING: 0, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } })))
   cleanup()
+  // 다시 그리면 기본 목(모두 0)이 앞의 4 를 덮는다
   renderWorkflow()
   expect(await screen.findByRole('tab', { name: '실행' })).toBeVisible()
 })
@@ -2564,17 +2567,19 @@ it('narrow_liveStatus_alwaysMounted_updatesWithChanges', async () => {
 it('narrow_unpublishedWorkflow_bottomBarHasPublish', async () => {
   stubChartResize(390, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
-  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })))
-  renderWorkflow()
-  const bar = await screen.findByTestId('workflow-bottom-bar')
-  expect(within(bar).getByRole('button', { name: '게시' })).toBeInTheDocument()
+  renderWorkflow({ handlers: [unpublishedDetail] })
+  // 변경 수가 정해진 뒤에 본다 — 「변경 확인 중」에는 게시본이 있어도 바닥 줄이 잠깐 뜬다
+  await waitFor(() => expect(screen.getByTestId('workflow-change-live')).toHaveTextContent(/^게시 안 한 변경 \d+$/))
+  expect(within(await screen.findByTestId('workflow-bottom-bar')).getByRole('button', { name: '게시' })).toBeInTheDocument()
 })
 
 it('narrow_readOnly_noBottomBar', async () => {
   stubChartResize(390, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
-  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })))
-  renderWorkflow({ manager: false })
+  renderWorkflow({ manager: false, handlers: [unpublishedDetail] })
+  // 게시본 없음이 화면에 닿은 뒤에 본다 — 불러오는 중에는 바닥 줄이 늘 없다
+  await screen.findByText('아직 게시한 버전이 없습니다')
+  // 좁은 배치로 바뀐 뒤에 본다 — 폭은 첫 그리기 뒤에 정해지고, 넓은 배치에는 바닥 줄이 원래 없다
   await screen.findByTestId('workflow-header-main')
   expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument()
 })
