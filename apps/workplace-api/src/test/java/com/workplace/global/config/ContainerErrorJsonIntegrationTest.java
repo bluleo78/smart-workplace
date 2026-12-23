@@ -23,9 +23,9 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * 앱 핸들러에 닿기 전에 Tomcat 이 거절하는 요청(WP-732) — 영어 HTML 오류 페이지 대신 앱 공통 형식의 한국어 JSON 으로 답한다.
  *
- * <p>검색칸에 한글 약 880자를 넘게 넣으면 요청 줄이 Tomcat 한도(8KB)를 넘어 「HTTP Status 400 – Bad Request」 영어 HTML 이 왔고,
- * 화면은 원인을 알 수 없었다. 경로의 인코딩된 슬래시·너무 큰 머리글도 같은 컨테이너 단계 거절이다. MockMvc 는 Tomcat 을 거치지 않아 RANDOM_PORT 로
- * 실제 요청을 보낸다.
+ * <p>검색칸에 한글을 아주 길게 넣으면 요청 줄이 머리글 한도(지금 32KB, WP-3310 전에는 8KB)를 넘어 「HTTP Status 400 – Bad Request」
+ * 영어 HTML 이 왔고, 화면은 원인을 알 수 없었다. 경로의 인코딩된 슬래시·너무 큰 머리글도 같은 컨테이너 단계 거절이다. MockMvc 는 Tomcat 을 거치지 않아
+ * RANDOM_PORT 로 실제 요청을 보낸다.
  */
 class ContainerErrorJsonIntegrationTest extends IntegrationTestBase {
 
@@ -56,7 +56,8 @@ class ContainerErrorJsonIntegrationTest extends IntegrationTestBase {
 
   @Test
   void 너무_긴_검색어는_한국어_JSON_400() throws Exception {
-    String q = URLEncoder.encode("가".repeat(3000), StandardCharsets.UTF_8);
+    // 한 글자가 9바이트(%XX 셋)로 인코딩된다 — 한도 32KB(server.max-http-request-header-size)를 넘는 36KB.
+    String q = URLEncoder.encode("가".repeat(4000), StandardCharsets.UTF_8);
     HttpResponse<String> res = get("/api/v1/admin/audit-logs?search=" + q, null, null);
     assertKoreanJson400(res);
     assertThat(om.readTree(res.body()).get("message").asString()).contains("너무 길거나");
@@ -69,7 +70,7 @@ class ContainerErrorJsonIntegrationTest extends IntegrationTestBase {
 
   @Test
   void 너무_큰_머리글은_한국어_JSON_400() throws Exception {
-    assertKoreanJson400(get("/api/v1/health", "X-Big", "a".repeat(20_000)));
+    assertKoreanJson400(get("/api/v1/health", "X-Big", "a".repeat(40_000)));
   }
 
   /**
