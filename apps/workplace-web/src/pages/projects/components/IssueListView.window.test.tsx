@@ -52,12 +52,20 @@ function makeIssues(n: number): IssueResponse[] {
   return Array.from({ length: n }, (_, i) => createIssue({ id: i + 1, number: i + 1, title: `이슈 ${i + 1}`, priority: i % 2 === 0 ? 'HIGH' : 'LOW' }))
 }
 
-async function openList(n: number, query = '') {
-  const issues = makeIssues(n)
+/** 목록 응답을 테스트가 바꿀 수 있게 띄운다 — reload 는 새 목록으로 바꾼 뒤 앱 캐시를 무효화해 다시 받게 한다. */
+async function openMutableList(initial: IssueResponse[], query = '') {
+  let issues = initial
   const view = renderProjectScreen(`/projects/${KEY}${query}`, { handlers: issueListHandlers({ issues: () => createIssueSearchResponse(issues) }) })
   await screen.findByTestId('issue-row-1', {}, { timeout: SCREEN_LOAD_TIMEOUT })
-  return view
+  const reload = async (next: IssueResponse[]) => {
+    issues = next
+    await act(() => view.queryClient.invalidateQueries())
+  }
+  return { ...view, reload }
 }
+
+/** n 건짜리 목록을 띄운다. */
+const openList = (n: number, query = '') => openMutableList(makeIssues(n), query)
 
 const rowCount = () => document.querySelectorAll('tr[data-testid^="issue-row-"]').length
 const isRow = (n: number) => screen.queryByTestId(`issue-row-${n}`) !== null
@@ -206,6 +214,115 @@ describe('창 렌더링', () => {
     })
   })
 
+  // 메뉴·확인 창이 열린 사이 목록이 다시 받아져 그 행이 창 밖으로 옮겨 가도, 닫으면 초점이 그 행으로 돌아온다(WP-3302).
+  describe('메뉴가 열린 사이 행이 멀리 옮겨 가도', () => {
+    afterEach(() => {
+      document.querySelectorAll('[data-test-outside]').forEach((el) => el.remove())
+    })
+
+    /** 이슈 1 을 배열 맨 뒤로 옮긴 목록. */
+    const firstToLast = (list: IssueResponse[]) => [...list.slice(1), list[0]]
+
+    /** 250건을 띄우고, 옮겨 갔다는 신호(이슈 2 가 맨 위)를 기다리는 move 를 함께 준다. */
+    async function openMovable() {
+      const list = makeIssues(250)
+      const view = await openMutableList(list)
+      await waitFor(() => expect(rowCount()).toBeLessThan(250))
+      const move = async () => {
+        await view.reload(firstToLast(list))
+        await waitFor(() => expect(screen.getByTestId('issue-row-2')).toHaveAttribute('aria-rowindex', '2'))
+      }
+      return { ...view, move }
+    }
+
+    const focusInRow = (n: number) => screen.queryByTestId(`issue-row-${n}`)?.contains(document.activeElement) ?? false
+
+    test('⋯ 로 연 메뉴를 Esc 로 닫으면 옮겨 간 행의 ⋯ 에 초점이 있다', async () => {
+      const { user, move } = await openMovable()
+      await user.click(screen.getByTestId('issue-row-1-menu'))
+      await screen.findByTestId('issue-row-menu')
+      await move()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.getByTestId('issue-row-1-menu')).toHaveFocus())
+      // 전부 그려서 통과한 것이 아니다.
+      expect(isRow(249)).toBe(false)
+    })
+
+    test('우클릭으로 연 메뉴도 닫으면 그 행 안에 초점이 있다', async () => {
+      const { user, move } = await openMovable()
+      expect(document.body).toHaveFocus()
+      fireEvent.contextMenu(screen.getByTestId('issue-row-1'))
+      await screen.findByTestId('issue-row-menu')
+      await move()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(focusInRow(1)).toBe(true))
+      expect(isRow(249)).toBe(false)
+    })
+
+    test('삭제 확인 창이 열린 사이 옮겨 가도 행이 남고, 취소하면 그 행 안에 초점이 있다', async () => {
+      const { user, move } = await openMovable()
+      await user.click(screen.getByTestId('issue-row-1-menu'))
+      await user.click(await screen.findByTestId('row-menu-delete'))
+      const dialog = await screen.findByRole('alertdialog')
+      await move()
+      expect(isRow(1)).toBe(true)
+      await user.click(within(dialog).getByRole('button', { name: '취소' }))
+      await waitFor(() => expect(screen.getByTestId('issue-row-1-menu')).toHaveFocus())
+      expect(isRow(249)).toBe(false)
+    })
+
+    test('창을 쓰지 않는 작은 목록(80건)에서도 우클릭 메뉴의 삭제를 취소하면 그 행 안에 초점이 있다', async () => {
+      const { user } = await openMutableList(makeIssues(80))
+      fireEvent.contextMenu(screen.getByTestId('issue-row-1'))
+      await user.click(await screen.findByTestId('row-menu-delete'))
+      const dialog = await screen.findByRole('alertdialog')
+      await user.click(within(dialog).getByRole('button', { name: '취소' }))
+      await waitFor(() => expect(focusInRow(1)).toBe(true))
+    })
+
+    test('초점이 돌아온 뒤 표 밖으로 옮기면 고정이 풀려 창 밖 행은 사라진다', async () => {
+      const { user, move } = await openMovable()
+      await user.click(screen.getByTestId('issue-row-1-menu'))
+      await screen.findByTestId('issue-row-menu')
+      await move()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.getByTestId('issue-row-1-menu')).toHaveFocus())
+      const outside = document.createElement('button')
+      outside.setAttribute('data-test-outside', '')
+      document.body.appendChild(outside)
+      act(() => outside.focus())
+      await waitFor(() => expect(isRow(1)).toBe(false))
+    })
+
+    test('상태로 묶은 목록에서 상태가 바뀌어 창 밖 묶음으로 가도, 닫으면 그 행 안에 초점이 있다', async () => {
+      const list = makeIssues(250).map((it) =>
+        createIssue({ id: it.id, number: it.number, title: it.title, status: it.number <= 125 ? 'TODO' : 'IN_PROGRESS' }),
+      )
+      const view = await openMutableList(list, '?group=status')
+      await waitFor(() => expect(rowCount()).toBeLessThan(250))
+      await view.user.click(screen.getByTestId('issue-row-1-menu'))
+      await screen.findByTestId('issue-row-menu')
+      await view.reload([...list.slice(1), createIssue({ id: 1, number: 1, title: '이슈 1', status: 'DONE' })])
+      // 머리 행 1 + TODO 그룹 머리 1 다음이 첫 행이다.
+      await waitFor(() => expect(screen.getByTestId('issue-row-2')).toHaveAttribute('aria-rowindex', '3'))
+      await view.user.keyboard('{Escape}')
+      await waitFor(() => expect(focusInRow(1)).toBe(true))
+      expect(isRow(249)).toBe(false)
+    })
+
+    test('불러온 항목이 늘어 창이 켜져도 이미 초점이 있던 행은 스크롤 뒤에도 남는다', async () => {
+      const view = await openMutableList(makeIssues(80))
+      const link = within(screen.getByTestId('issue-row-1')).getByRole('link', { name: /이슈 1$/ })
+      act(() => link.focus())
+      await view.reload(makeIssues(250))
+      await waitFor(() => expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '251'))
+      scrollToBottom()
+      await waitFor(() => expect(isRow(250)).toBe(true))
+      expect(isRow(1)).toBe(true)
+      expect(isRow(2)).toBe(false)
+    })
+  })
+
   describe('앵커 보정 — 앞쪽 항목 수가 바뀌어도 보던 행이 같은 자리에 있다', () => {
     test('위쪽 그룹을 접으면 scrollTop 이 줄어든 높이만큼 따라가 보던 행이 그대로 보인다', async () => {
       const { user } = await openList(250, '?group=priority')
@@ -247,6 +364,8 @@ describe('창 렌더링', () => {
       expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '251')
       expect(document.querySelector('thead tr')).toHaveAttribute('aria-rowindex', '1')
       expect(screen.getByTestId('issue-row-1')).toHaveAttribute('aria-rowindex', '2')
+      // 초점 고정 훅이 항목을 찾는 평탄 인덱스(WP-3302).
+      expect(screen.getByTestId('issue-row-1')).toHaveAttribute('data-index', '0')
       scrollToBottom()
       await waitFor(() => expect(isRow(250)).toBe(true))
       expect(screen.getByTestId('issue-row-250')).toHaveAttribute('aria-rowindex', '251')
@@ -265,6 +384,7 @@ describe('창 렌더링', () => {
       await openList(80)
       expect(screen.getByRole('table')).not.toHaveAttribute('aria-rowcount')
       expect(screen.getByTestId('issue-row-1')).not.toHaveAttribute('aria-rowindex')
+      expect(screen.getByTestId('issue-row-1')).not.toHaveAttribute('data-index')
     })
   })
 

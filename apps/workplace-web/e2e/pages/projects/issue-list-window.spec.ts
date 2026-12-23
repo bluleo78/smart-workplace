@@ -9,7 +9,7 @@ import { expect, test } from '../../fixtures/auth.fixture';
 import { mockApi } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
-import { createProject } from '../../factories/project.factory';
+import { createMember, createProject } from '../../factories/project.factory';
 import { gate, nextFrame } from '../../fixtures/wait';
 import type { IssuePriority } from '../../../src/types/issue';
 
@@ -17,13 +17,17 @@ const KEY = 'WP';
 /** 목록 건수 — 창 렌더링 임계(100)를 충분히 넘는 값. */
 const TOTAL = 300;
 
-/** 300건을 커서 없이 한 번에 내려주는 목 — 한 번에 모두 로드되므로 스크롤 중 추가 로드가 끼지 않는다. */
-async function mockIssues(page: Page) {
-  const issues = Array.from({ length: TOTAL }, (_, i) =>
-    createIssue({ id: i + 1, number: i + 1, title: `창 렌더링 이슈 ${i + 1}` }),
-  );
+/** 창 렌더링 임계를 넘는 이슈 300건. */
+const makeIssues = () => Array.from({ length: TOTAL }, (_, i) => createIssue({ id: i + 1, number: i + 1, title: `창 렌더링 이슈 ${i + 1}` }));
+
+/**
+ * 300건을 커서 없이 한 번에 내려주는 목 — 한 번에 모두 로드되므로 스크롤 중 추가 로드가 끼지 않는다.
+ * 테스트 도중 목록이 바뀌어야 하면 getIssues 로 그때의 목록을 준다.
+ */
+async function mockIssues(page: Page, getIssues?: () => ReturnType<typeof makeIssues>, project?: Parameters<typeof createProject>[0]) {
+  const fixed = makeIssues();
   await page.route(`**/api/v1/projects/${KEY}`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createProject()) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createProject(project)) }),
   );
   await page.route(
     (url) => url.pathname === `/api/v1/projects/${KEY}/issues`,
@@ -32,7 +36,7 @@ async function mockIssues(page: Page) {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(createIssueSearchResponse(issues, null)),
+        body: JSON.stringify(createIssueSearchResponse(getIssues?.() ?? fixed, null)),
       });
     },
   );
@@ -272,6 +276,60 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     await nextFrame(page);
     await expect(link).toBeInViewport();
     // 전부 그려서 통과한 것이 아니다 — 창 렌더링은 그대로다.
+    expect(await renderedRowCount(page)).toBeLessThan(100);
+  });
+
+  // 메뉴가 열린 사이 그 행이 창 밖으로 옮겨 가면, 닫을 때 행이 DOM 에 없어 초점이 body 로 떨어졌다(WP-3302). 실제 키보드 초점과 스크롤 위치로 본다.
+  test('행 메뉴에서 담당자를 바꿔 그 행이 창 밖으로 옮겨 가도, 메뉴를 닫으면 그 행에 초점이 있고 목록은 보던 자리에 있다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const TARGET = 150;
+    const kim = createMember({ userId: 2, name: '김개발', username: 'kim', role: 'MEMBER' });
+    let issues = makeIssues();
+    await mockIssues(page, () => issues, { viewerIsMember: true });
+    await mockApi(page, 'GET', `/api/v1/projects/${KEY}/members`, [createMember({ userId: 1, name: '테스트 사용자', username: 'testuser' }), kim]);
+    // 담당자를 바꾸면 그 이슈가 목록 맨 앞으로 옮겨 간다(서버 정렬이 바뀐 상황).
+    await page.route(
+      (url) => url.pathname === `/api/v1/projects/${KEY}/issues/${TARGET}/assignees`,
+      (route) => {
+        const assignees = [{ id: kim.userId, username: kim.username, name: kim.name, kind: kim.kind }];
+        const moved = { ...issues.find((i) => i.number === TARGET)!, assignees };
+        issues = [moved, ...issues.filter((i) => i.number !== TARGET)];
+        return route.fulfill({ json: assignees });
+      },
+    );
+
+    await page.goto(`/projects/${KEY}`);
+    await expect(page.getByTestId('issue-row-1')).toBeVisible();
+    const scroll = page.getByTestId('issue-list-scroll');
+    const row = page.getByTestId(`issue-row-${TARGET}`);
+    // 목록 중간으로 내린다 — 높이를 실제로 재기 전후로 위치가 달라질 수 있어 대상 행이 보일 때까지 반복한다.
+    await expect
+      .poll(async () => {
+        await scroll.evaluate((el, n) => {
+          el.scrollTop = (n - 6) * 37;
+        }, TARGET);
+        return row.isVisible();
+      })
+      .toBe(true);
+    const more = page.getByTestId(`issue-row-${TARGET}-menu`);
+    await more.focus();
+    await nextFrame(page);
+    const before = await scroll.evaluate((el) => el.scrollTop);
+
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('issue-row-menu')).toBeVisible();
+    await page.getByTestId('row-menu-assignee').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.getByTestId(`row-menu-assignee-${kim.userId}`).focus();
+    await page.keyboard.press('Enter');
+    // 다시 받은 목록에서 대상 행이 맨 앞(머리 행 다음)으로 갔다.
+    await expect(row).toHaveAttribute('aria-rowindex', '2');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('issue-row-menu')).toBeHidden();
+
+    await expect(more).toBeFocused();
+    await nextFrame(page);
+    const after = await scroll.evaluate((el) => el.scrollTop);
+    expect(Math.abs(after - before)).toBeLessThanOrEqual(40);
     expect(await renderedRowCount(page)).toBeLessThan(100);
   });
 });

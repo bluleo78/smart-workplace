@@ -13,6 +13,11 @@ export function useResetOnChange<T>(dep: unknown, initial: T): [T, (value: T) =>
   const [state, setState] = useState({ dep, value: initial })
   const stale = state.dep !== dep
   if (stale) setState({ dep, value: initial })
-  const set = useCallback((value: T) => setState({ dep, value }), [dep])
+  // 기준값과 값이 모두 같으면 상태를 그대로 둔다 — 새 객체를 넣으면 같은 값에도 다시 그려져, 초점이 같은 행 안에서 옮겨 갈 때마다
+  // 목록 전체가 다시 그려진다(WP-3302).
+  const set = useCallback(
+    (value: T) => setState((s) => (s.dep === dep && Object.is(s.value, value) ? s : { dep, value })),
+    [dep],
+  )
   return [stale ? initial : state.value, set]
 }

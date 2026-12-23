@@ -11,6 +11,7 @@ import { EpicColorDot } from '@/components/issues/EpicColorDot';
 import { IssuePriorityBars } from '@/components/issues/IssuePriorityBars';
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet';
 import { MobilePickerSheet } from '@/components/mobile/MobilePickerSheet';
+import { useMenuFocusReturn } from '@/components/overlay/useMenuFocusReturn';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { CandidateAvatar, UserAvatar } from '@/components/users/UserAvatar';
@@ -107,6 +108,10 @@ export function useIssueRowActions({
   const [state, setState] = useState<Open>(null);
   // 삭제 확인 — 메뉴·시트가 닫힌 뒤에도 남아야 해서 따로 둔다.
   const [pendingDelete, setPendingDelete] = useState<{ numbers: number[]; issue: IssueResponse } | null>(null);
+  // 데스크톱 메뉴에서 「삭제」를 고른 때의 메뉴를 연 요소 — 창이 닫힌 뒤에도 초점 복귀에 써야 해서 pendingDelete 와 따로 둔다(WP-3302).
+  // 메뉴 항목은 확인 창이 열리며 사라져 대화상자의 기본 복원이 초점을 body 로 떨어뜨린다. 모바일 시트에서 연 창은 비워 기본 복원을 쓴다.
+  const [deleteOrigin, setDeleteOrigin] = useState<HTMLElement | null>(null);
+  const deleteFocusReturn = useMenuFocusReturn(pendingDelete != null, deleteOrigin);
   const isMobile = useIsMobile();
   const { user } = useAuth();
   const members = useProjectMembers(projectKey).data ?? [];
@@ -233,7 +238,11 @@ export function useIssueRowActions({
   const sendToChat = () =>
     issue && openSendToChat({ kind: 'issue', url: linkOf(issue), title: issue.title, key: `${projectKey}-${issue.number}` });
   const openTab = () => issue && window.open(linkOf(issue), '_blank', 'noopener');
-  const askDelete = () => issue && setPendingDelete({ numbers, issue });
+  const askDelete = () => {
+    if (!issue) return;
+    setDeleteOrigin(state?.kind === 'menu' ? (state.target.origin ?? null) : null);
+    setPendingDelete({ numbers, issue });
+  };
   const confirmDelete = () => {
     if (!pendingDelete) return;
     if (pendingDelete.numbers.length > 1) bulkDelete.mutate(pendingDelete.numbers, afterBulk(pendingDelete.numbers));
@@ -251,6 +260,7 @@ export function useIssueRowActions({
       entityName={issueDeleteEntityName(deleteCount > 1 ? null : pendingDelete?.issue.type?.name)}
       itemName={pendingDelete?.issue.title ?? ''}
       onConfirm={confirmDelete}
+      onCloseAutoFocus={deleteOrigin ? deleteFocusReturn.onCloseAutoFocus : undefined}
       description={
         deleteCount > 1
           ? bulkDeleteDescription(
