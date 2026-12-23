@@ -28,10 +28,11 @@ async function setup(over: Partial<{ value: string; readOnly: boolean; onSubmitS
 
 /** 고칠 수 있게 연 뒤 연 채로 잠그고 푸는 테스트용 — 같은 편집기를 다시 그리며 readOnly 만 바꾼다. */
 async function setupToggle(value: string) {
-  const ui = (readOnly: boolean) => <InstructionRichEditor value={value} onChange={vi.fn()} readOnly={readOnly} ariaLabel="지시" sourceTitle="t" />
+  const onChange = vi.fn()
+  const ui = (readOnly: boolean) => <InstructionRichEditor value={value} onChange={onChange} readOnly={readOnly} ariaLabel="지시" sourceTitle="t" />
   const { rerender } = render(ui(false))
-  const box = await screen.findByRole('textbox', { name: '지시' })
-  return { box, setReadOnly: (readOnly: boolean) => rerender(ui(readOnly)) }
+  const box = (await screen.findByRole('textbox', { name: '지시' })) as HTMLElement & { editor: Editor }
+  return { box, onChange, setReadOnly: (readOnly: boolean) => rerender(ui(readOnly)) }
 }
 
 /** 편집칸 전체를 고른다 — Ctrl+A(jsdom 은 mac 이 아니라 Mod=Ctrl). */
@@ -216,6 +217,35 @@ describe('InstructionRichEditor', () => {
     // 다시 쓸 수 있게 돼도 저절로 다시 열리지 않는다
     rerender(ui(false))
     expect(screen.queryByTestId('instruction-format-link-popover')).toBeNull()
+  })
+
+  // 입력기가 확정하며 글자를 바꿔 쓰면(하→한) 그 DOM 변경은 잠긴 뒤에 읽혀 버려졌다(WP-3331).
+  it('조합하던_글자가_확정되며_바뀌어도_잠글_때_문서에_들어간다', async () => {
+    const { box, onChange, setReadOnly } = await setupToggle('가나')
+    box.focus()
+    fireEvent.compositionStart(box)
+    // 입력기가 확정하는 순서 — 초점을 떼는 순간 글자를 바꿔 쓰고 compositionend 를 보낸다.
+    box.addEventListener(
+      'blur',
+      () => {
+        ;(box.querySelector('p')!.firstChild as Text).appendData('다')
+        fireEvent.compositionEnd(box)
+      },
+      { once: true },
+    )
+    setReadOnly(true)
+    await waitFor(() => expect(box).toHaveAttribute('contenteditable', 'false'))
+    expect(box.editor.getText()).toBe('가나다')
+    expect(onChange).toHaveBeenLastCalledWith('가나다')
+  })
+
+  // 잠긴 편집기에서는 tiptap 의 focus 명령이 동작하지 않아 초점이 body 로 떨어졌다(WP-3331).
+  it('링크_주소_입력_중에_잠기면_초점이_본문으로_간다', async () => {
+    const { setReadOnly } = await setupToggle('안녕')
+    await userEvent.setup().click(screen.getByRole('button', { name: '링크' }))
+    expect(await screen.findByTestId('instruction-format-link-popover')).toBeInTheDocument()
+    setReadOnly(true)
+    await waitFor(() => expect(screen.getByRole('document', { name: '지시' })).toHaveFocus())
   })
 
   // 읽기 전용 전환은 글을 바꾸지 않는다 — update 이벤트로 onChange 가 불려 부모 초안을 덮지 않게 한다(WP-2177 리뷰).

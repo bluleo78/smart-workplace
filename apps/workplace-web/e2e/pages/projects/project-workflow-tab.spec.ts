@@ -1038,6 +1038,22 @@ async function refetchDraft(page: Page, draftYaml: string, draftUpdatedAt: strin
   await page.context().setOffline(false)
 }
 
+/** review 노드의 지시 창을 열고 「본문」 끝에 커서를 둔다. 조회 staleTime 을 시계로 넘기려고 화면을 열기 전에 시계를 깐다. */
+async function openReviewInstruction(page: Page) {
+  await page.clock.install()
+  const yaml = ['name: 작업 정리', 'nodes:', '  review:', '    type: agent_task', '    instructions: |', '      ## 절차', '', '      본문'].join('\n')
+  await mockWorkflow(page, yaml)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
+  await page.getByRole('button', { name: '지시 편집' }).click()
+  const dialog = page.getByRole('dialog', { name: 'review 지시' })
+  const input = dialog.getByRole('textbox', { name: '지시' })
+  await input.getByText('본문').click()
+  await page.keyboard.press('End')
+  return { dialog, input, yaml }
+}
+
 // WP-3297 — 쓰는 중에 창이 읽기 전용으로 잠겨도(노드가 사라진 초안을 다시 받음) 초점이 지시 본문에 남고 키보드로 스크롤된다.
 // 잠김 때 브라우저가 초점을 거두는지와 키 스크롤은 jsdom 이 가려 주지 못해 실제 브라우저로 본다. 다 지운 채 잠겨도 같아야 한다.
 for (const { label, cleared } of [{ label: '쓰는중', cleared: false }, { label: '다지운채', cleared: true }]) {
@@ -1092,20 +1108,75 @@ for (const { label, cleared } of [{ label: '쓰는중', cleared: false }, { labe
   })
 }
 
+// WP-3331 — 단추·링크 주소 칸에 초점이 있는 채 잠기면 그 자리가 사라지거나 꺼져 초점이 창 상자로 갔다.
+// 꺼진 요소의 초점 처리와 Radix 초점 가두기의 순서는 실제 브라우저에서만 드러난다.
+for (const { label, target } of [
+  { label: '굵게', target: '굵게' },
+  { label: '저장', target: '저장' },
+  { label: '링크주소', target: null },
+]) {
+  test(`workflowGraph_instructionEditor_movesFocusToBodyWhenLocked_${label}`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const { dialog, input } = await openReviewInstruction(page)
+    await page.keyboard.type(' 내 글')
+    await expect(input).toContainText('내 글')
+
+    if (target) {
+      const button = dialog.getByRole('button', { name: target, exact: true })
+      await button.focus()
+      await expect(button).toBeFocused()
+    } else {
+      await dialog.getByRole('button', { name: '링크', exact: true }).click()
+      await expect(page.getByRole('textbox', { name: '링크 주소' })).toBeFocused()
+    }
+
+    // 다른 사람이 review 노드를 없앤 초안을 저장했다
+    await refetchDraft(page, 'name: 작업 정리\nnodes:\n  other:\n    type: agent_task', '2026-11-22T11:00:00Z')
+    await expect(dialog.getByText('이 노드가 사라져 저장할 수 없습니다')).toBeVisible()
+    await expect(dialog.getByRole('document', { name: '지시' })).toBeFocused()
+    if (!target) return
+
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: '닫기' })).toBeFocused()
+  })
+}
+
+// WP-3331 — 입력기가 확정하며 글자를 바꿔 쓰면(하→한) 그 DOM 변경이 잠긴 뒤에 읽혀 버려졌다. 화면과 「마크다운 원문」이 같아야 한다.
+test('workflowGraph_instructionEditor_keepsRewrittenComposedTextWhenLocked', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { dialog, input } = await openReviewInstruction(page)
+
+  const ime = await startImeComposition(page, '하')
+  try {
+    await expect(input).toContainText('본문하')
+    // 실제 입력기처럼 확정(초점을 떼는 순간)하며 조합 글자를 바꿔 쓴다 — Chromium 의 CDP 조합은 스스로 DOM 을 바꾸지 않는다
+    await input.evaluate((el) => {
+      el.addEventListener(
+        'blur',
+        () => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+            const at = node.data.indexOf('하')
+            if (at >= 0) node.replaceData(at, 1, '한')
+          }
+        },
+        { once: true },
+      )
+    })
+    await refetchDraft(page, 'name: 작업 정리\nnodes:\n  other:\n    type: agent_task', '2026-11-22T11:00:00Z')
+    await expect(dialog.getByText('이 노드가 사라져 저장할 수 없습니다')).toBeVisible()
+  } finally {
+    await ime.detach()
+  }
+
+  await dialog.getByRole('button', { name: '마크다운 원문' }).click()
+  const source = page.getByTestId('wiki-source-pre')
+  await expect(source).toContainText('본문한')
+  await expect(source).not.toContainText('본문하')
+})
+
 // WP-3297 — 한글 조합 중에 잠기면 초점이 본문에 남아 조합이 끝나지 않고, 풀린 뒤 첫 글자가 조합하던 글자를 덮어썼다.
 // 조합(composing) 상태와 그 뒤의 글자 반영은 실제 브라우저에서만 생긴다.
 test('workflowGraph_instructionEditor_keepsComposedTextWhenLocked', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await page.clock.install()
-  const yaml = ['name: 작업 정리', 'nodes:', '  review:', '    type: agent_task', '    instructions: |', '      ## 절차', '', '      본문'].join('\n')
-  await mockWorkflow(page, yaml)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/projects/WP/workflow')
-  await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
-  await page.getByRole('button', { name: '지시 편집' }).click()
-  const dialog = page.getByRole('dialog', { name: 'review 지시' })
-  const input = dialog.getByRole('textbox', { name: '지시' })
-  await input.getByText('본문').click()
-  await page.keyboard.press('End')
+  const { dialog, input, yaml } = await openReviewInstruction(page)
 
   const first = await startImeComposition(page, '한')
   try {

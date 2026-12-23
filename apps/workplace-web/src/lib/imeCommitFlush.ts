@@ -16,7 +16,18 @@ import { isImeComposing, isTrailingImeEnter } from '@/lib/imeKey';
 /** prosemirror-view 의 공개되지 않은 내부 — 조합 종료 시각과 DOM 변경 관찰기. 버전이 바뀌어 없어지면 아무것도 하지 않는다. */
 interface ViewInternals {
   input?: { compositionEndedAt?: number };
-  domObserver?: { flush?: () => void };
+  domObserver?: { forceFlush?: () => void; flush?: () => void };
+}
+
+/**
+ * 아직 문서에 반영되지 않은 DOM 변경(MutationObserver 기록)을 지금 반영한다 — 비공개 domObserver.flush 호출은 여기 한 곳에만 둔다.
+ * 키 처리 전(아래)과 편집기를 잠그기 전(지시 편집칸, WP-3331)에 쓴다.
+ */
+export function flushPendingDomChanges(view: EditorView): void {
+  const observer = (view as unknown as ViewInternals).domObserver;
+  // flush() 는 예약된 반영(flushSoon 타이머)이 있으면 바로 돌아오므로, 먼저 forceFlush() 로 예약분을 앞당겨 처리한다.
+  observer?.forceFlush?.();
+  observer?.flush?.();
 }
 
 /** 조합 종료 직후의 키 입력이면 밀린 DOM 변경을 먼저 문서에 반영한다. 키 처리 자체는 평소대로 넘긴다(항상 false). */
@@ -25,7 +36,7 @@ export function flushBeforeComposedKey(view: EditorView, event: KeyboardEvent): 
   const internals = view as unknown as ViewInternals;
   const endedAt = internals.input?.compositionEndedAt;
   if (endedAt === undefined || !isTrailingImeEnter(event.timeStamp, endedAt)) return false;
-  internals.domObserver?.flush?.();
+  flushPendingDomChanges(view);
   return false;
 }
 

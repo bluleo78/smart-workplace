@@ -306,4 +306,81 @@ describe('InstructionEditorDialog', () => {
     await user.click(within(confirm).getByRole('button', { name: '버리기' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  // 잠길 때의 키보드 초점(WP-3331) — 초점을 갖던 단추가 사라지거나 꺼지면 본문으로, 남아 있는 자리의 초점은 그대로.
+  it.each(['굵게', '저장'])('서식_단추나_저장에_초점이_있는_채_잠기면_초점이_본문으로_간다(%s)', (name) => {
+    const { rerender } = setup()
+    const button = screen.getByRole('button', { name })
+    act(() => button.focus())
+    expect(button).toHaveFocus()
+    rerender(undefined, true)
+    expect(box('document')).toHaveFocus()
+  })
+
+  it('그래도_저장에_초점이_있는_채_잠기면_초점이_본문으로_간다', async () => {
+    const { user, rerender } = setup()
+    typeMarkdown('내가 고친 글')
+    rerender('AI 가 바꾼 글')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+    act(() => screen.getByRole('button', { name: '그래도 저장' }).focus())
+    rerender(undefined, true)
+    expect(box('document')).toHaveFocus()
+  })
+
+  it('취소에_초점이_있는_채_잠기면_같은_자리의_닫기에_남는다', () => {
+    const { rerender } = setup()
+    const cancel = screen.getByRole('button', { name: '취소' })
+    act(() => cancel.focus())
+    rerender(undefined, true)
+    const close = screen.getByRole('button', { name: '닫기' })
+    expect(close).toBe(cancel)
+    expect(close).toHaveFocus()
+  })
+
+  it('버릴지_묻는_사이_잠겨도_계속_편집하면_닫기로_돌아온다', async () => {
+    const { user, rerender } = setup()
+    typeMarkdown('고친 글')
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    const confirm = await screen.findByRole('alertdialog')
+    rerender(undefined, true)
+    await user.click(within(confirm).getByRole('button', { name: '계속 편집' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '닫기' })).toHaveFocus())
+  })
+
+  it('저장에서_Esc로_띄운_버릴지_묻기가_열린_사이_잠기면_계속_편집은_본문으로_간다', async () => {
+    const { user, rerender } = setup()
+    typeMarkdown('고친 글')
+    const save = screen.getByRole('button', { name: '저장' })
+    act(() => save.focus())
+    fireEvent.keyDown(save, { key: 'Escape' })
+    const confirm = await screen.findByRole('alertdialog')
+    rerender(undefined, true)
+    await user.click(within(confirm).getByRole('button', { name: '계속 편집' }))
+    await waitFor(() => expect(box('document')).toHaveFocus())
+  })
+
+  it('본문_밖의_남아_있는_자리에_초점이_있으면_옮기지_않는다(마크다운 원문)', () => {
+    const { rerender } = setup()
+    const source = screen.getByRole('button', { name: '마크다운 원문' })
+    act(() => source.focus())
+    rerender(undefined, true)
+    expect(source).toHaveFocus()
+  })
+
+  it('본문_밖의_남아_있는_자리에_초점이_있으면_옮기지_않는다(창 밖)', () => {
+    assistant.value = { mode: 'side', close: vi.fn() }
+    const { rerender } = setup()
+    const outside = document.body.appendChild(document.createElement('button'))
+    // 잠기며 사라질 「저장」을 거쳐 창 밖으로 나간다 — 창이 기억한 요소가 사라져도 밖의 초점은 빼앗지 않아야 한다
+    act(() => screen.getByRole('button', { name: '저장' }).focus())
+    act(() => outside.focus())
+    rerender(undefined, true)
+    expect(outside).toHaveFocus()
+    outside.remove()
+  })
+
+  it('읽기_전용으로_열면_본문에_초점을_주지_않는다', () => {
+    setup({ readOnly: true })
+    expect(box('document')).not.toHaveFocus()
+  })
 })
