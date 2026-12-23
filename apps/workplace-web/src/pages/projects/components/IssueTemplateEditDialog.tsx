@@ -134,12 +134,13 @@ function EditForm({
   }
 
   return (
-    <DialogContent className="max-w-2xl" data-testid="issue-template-dialog" data-help="project-settings.issue-types">
+    <DialogContent className="max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto]" data-testid="issue-template-dialog" data-help="project-settings.issue-types">
       <DialogHeader>
         <DialogTitle>{editing ? '이슈 템플릿 고치기' : '이슈 템플릿 추가'}</DialogTitle>
         <DialogDescription>새 이슈를 만들 때 본문·라벨·우선순위를 미리 채워 줍니다.</DialogDescription>
       </DialogHeader>
-      <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+      {/* 본문만 스크롤한다 — 낮은 화면에서는 남는 행 높이만큼 줄어 창 바깥 스크롤이 겹치지 않는다(WP-3334). */}
+      <div className="min-h-0 space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium" htmlFor="issue-template-name">이름</label>

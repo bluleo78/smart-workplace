@@ -1,6 +1,7 @@
 // 창 제목과 닫기(X) 단추의 겹침·넘침 E2E (WP-3306, 백엔드 없이 page.route 모킹).
 // 긴 제목이 단추를 덮거나 창 밖으로 나가는지는 jsdom 이 폭을 못 재서 브라우저(@layout)로만 판정된다.
 // 제목 상자는 여백까지 포함하므로, 상자가 아니라 실제 글자 사각형(Range)을 잰다.
+// 여러 줄로 접힌 제목의 줄 간격(WP-3334)도 같은 글자 사각형으로 잰다.
 import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/auth.fixture'
@@ -13,8 +14,8 @@ const UNBROKEN = 'Very_Long_Unbroken_File_Name_Without_Any_Spaces_ABCDEFGHIJKLMN
 const NARROW = { width: 390, height: 844 }
 const VIEWPORTS = [{ width: 1280, height: 800 }, NARROW]
 
-// 드라이브의 파일 한 개를 행 메뉴에서 골라 이동·복사 창을 연다. 휴대폰 폭은 ⋮ 시트, 데스크톱은 hover ⋯ 메뉴다.
-async function openFolderPicker(page: Page, fileName: string, action: '이동' | '복사'): Promise<Locator> {
+// 드라이브의 파일 한 개를 띄우고 행 메뉴에서 작업을 고른다. 휴대폰 폭은 ⋮ 시트, 데스크톱은 hover ⋯ 메뉴다.
+async function openRowAction(page: Page, fileName: string, action: '이동' | '복사' | '버전 이력') {
   await stubDriveFiles(page, [{ id: 20, name: fileName, mimeType: 'text/plain', body: '' }])
   await page.goto('/drive/spaces/1')
   if (page.viewportSize()!.width < 768) {
@@ -25,7 +26,21 @@ async function openFolderPicker(page: Page, fileName: string, action: '이동' |
     await page.getByRole('button', { name: `${fileName} 더보기` }).click()
     await page.getByRole('menuitem', { name: action, exact: true }).click()
   }
+}
+
+// 이동·복사 창을 연다.
+async function openFolderPicker(page: Page, fileName: string, action: '이동' | '복사'): Promise<Locator> {
+  await openRowAction(page, fileName, action)
   const dialog = page.getByTestId('folder-picker')
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+// 버전 이력 창을 연다 — 제목이 공용 DialogTitle 의 글자 크기·줄 높이를 그대로 쓰는 창이다. 목록은 비워 둔다.
+async function openVersionHistory(page: Page, fileName: string): Promise<Locator> {
+  await page.route('**/api/v1/drive/files/20/versions', (route) => route.fulfill({ json: [] }))
+  await openRowAction(page, fileName, '버전 이력')
+  const dialog = page.getByTestId('version-history-modal')
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -47,6 +62,20 @@ async function measureTitle(dialog: Locator) {
       clientWidth: content.clientWidth,
     }
   })
+}
+
+// 제목이 두 줄 이상으로 접히고 줄 간격이 px(반올림 오차 1px)이다 — 글자 사각형의 top 을 정렬해 이웃 줄과의 차이를 잰다.
+// 한 줄에 글자 노드가 여럿이면 사각형도 여럿이라, 1px 이내 차이는 같은 줄로 본다.
+async function expectLinePitch(dialog: Locator, px: number) {
+  const m = await measureTitle(dialog)
+  const tops: number[] = []
+  for (const top of m.text.map((t) => t.top).sort((a, b) => a - b)) {
+    if (tops.length === 0 || top - tops[tops.length - 1] > 1) tops.push(top)
+  }
+  expect(tops.length, '제목 줄 수').toBeGreaterThan(1)
+  for (const pitch of tops.slice(1).map((top, i) => top - tops[i])) {
+    expect(Math.abs(pitch - px), `줄 간격 ${pitch}`).toBeLessThanOrEqual(1)
+  }
 }
 
 // 글자가 닫기 단추와 겹치지 않고 창 오른쪽 안에 있으며, 창에 가로 스크롤이 생기지 않는다.
@@ -76,6 +105,19 @@ for (const viewport of VIEWPORTS) {
     })
   })
 }
+
+// 줄 간격은 화면 폭을 타지 않아, 제목이 꼭 접히는 휴대폰 폭에서만 잰다(WP-3334).
+test.describe('여러 줄로 접힌 창 제목의 줄 간격', () => {
+  test.use({ viewport: NARROW })
+
+  test('공용 제목(버전 이력 창)은 디자인 문서 heading-card 의 28px 이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await expectLinePitch(await openVersionHistory(page, SPACED), 28)
+  })
+
+  test('글자 크기를 text-sm 으로 바꾼 제목(이동 창)은 그 크기의 줄 높이 20px 을 지킨다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await expectLinePitch(await openFolderPicker(page, SPACED, '이동'), 20)
+  })
+})
 
 // 휴대폰 폭에서만 — 단추 자리를 비우느라 제목의 정렬이 바뀌지 않았는지 지킨다.
 test.describe('좁은 화면의 창 제목 정렬', () => {

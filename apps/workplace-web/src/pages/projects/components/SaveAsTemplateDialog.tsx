@@ -84,12 +84,13 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
   }
 
   return (
-    <DialogContent className="max-w-xl" data-testid="save-as-template-dialog" data-help="work.issue-save-as-template">
+    <DialogContent className="max-w-xl grid-rows-[auto_minmax(0,1fr)_auto]" data-testid="save-as-template-dialog" data-help="work.issue-save-as-template">
       <DialogHeader>
         <DialogTitle>템플릿으로 저장</DialogTitle>
         <DialogDescription>프로젝트 구성원 모두 쓸 수 있습니다. 이 이슈의 제목·본문으로 새 템플릿을 만듭니다.</DialogDescription>
       </DialogHeader>
-      <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+      {/* 본문만 스크롤한다 — 낮은 화면에서는 남는 행 높이만큼 줄어 창 바깥 스크롤이 겹치지 않는다(WP-3334). */}
+      <div className="min-h-0 space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium" htmlFor="save-template-name">이름</label>
