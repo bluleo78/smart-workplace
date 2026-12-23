@@ -267,17 +267,44 @@ describe('WikiSlashMenu 고른 항목 스크롤', () => {
     expect(selectedIndex()).toBe(0)
   })
 
-  it('휠로 굴린 뒤에는 멈춘 포인터 밑 항목을 고르고, 키를 누르면 다시 멈춘 포인터를 무시한다', () => {
+  it('마우스로 고르는 순간 검색어로 목록이 바뀌어도 첫 항목이 보인다', () => {
+    const { press, update } = setup()
+    press('ArrowUp') // 끝까지 내려간 상태
+    act(() => {
+      mouseMove(screen.getAllByRole('option')[5], 3)
+      update(ALL.slice(3))
+    })
+    expect(selectedIndex()).toBe(0)
+    expect(scrollTop()).toBe(0)
+  })
+
+  it('굴려서 고른 항목이 가려지면 가장 가까운 보이는 항목을 고르고, 절반 넘게 보이면 그대로 둔다', () => {
     const { press } = setup()
-    const options = screen.getAllByRole('option')
-    fireEvent.wheel(screen.getByRole('listbox'))
-    fireEvent.mouseEnter(options[5])
+    const scrollTo = (top: number) => {
+      const list = screen.getByRole('listbox')
+      list.scrollTop = top
+      fireEvent.scroll(list)
+    }
+    scrollTo(15) // 첫 항목이 조금 잘림
+    expect(selectedIndex()).toBe(0)
+    scrollTo(5 * ROW)
     expect(selectedIndex()).toBe(5)
-    expect(scrollTop()).toBe(0) // 마우스로 골랐으니 목록은 그대로다.
+    expect(scrollTop()).toBe(5 * ROW) // 굴린 자리를 되돌리지 않는다.
+    scrollTo(2 * ROW)
+    expect(selectedIndex()).toBe(2)
     press('ArrowDown')
-    expect(scrollTop()).toBe(6 * ROW)
-    fireEvent.mouseEnter(options[2])
-    expect(selectedIndex()).toBe(6)
+    expect(scrollTop()).toBe(3 * ROW)
+  })
+
+  it('화살표로 옮긴 뒤 멈춘 마우스 밑 「표」를 눌렀다가 Escape 로 돌아오면 누른 항목이 골라져 있다', () => {
+    const { press } = setup()
+    press('ArrowDown')
+    fireEvent.click(screen.getByTestId('wiki-slash-option-table'))
+    expect(screen.getByRole('grid')).toBeTruthy()
+    press('Escape')
+    expect(selectedIndex()).toBe(0)
+    press('ArrowDown')
+    expect(scrollTop()).toBe(ROW)
   })
 
   it('마우스로 고르면 스크롤하지 않고, 움직이지 않은 mousemove 는 고르지 않는다', () => {

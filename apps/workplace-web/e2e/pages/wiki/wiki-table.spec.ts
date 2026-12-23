@@ -2,6 +2,7 @@
 // 문단으로 합쳐져 깨지던 회귀를 막는다. AI 생성물(/ai 초안·이어쓰기)이 표를 자주 만들어 체감 결함이 컸다.
 import type { Page } from '@playwright/test'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { computedBgs } from '../../fixtures/selection'
 import { mockWikiPageEditor, wikiEditorOpener, savedMarkdown } from '../../fixtures/wiki-mock'
 
 const SPACE_ID = 1
@@ -162,10 +163,17 @@ test('슬래시 메뉴 — 화살표로 고른 항목이 늘 목록 안에 보�
   await expectShown(0)
   await page.keyboard.press('ArrowUp') // 첫 항목에서 위로 — 끝 항목
   await expectShown(count - 1)
-  // 휠로 굴리면 멈춘 포인터 밑에 온 항목이 골라진다 — 고른 항목이 화면 밖에 남지 않는다.
+  // 굴려서 고른 항목이 가려지면 보이는 항목으로 선택이 옮겨진다 — 화면 밖 항목이 Enter 로 실행되지 않게.
   await page.mouse.wheel(0, -2000)
   await expect.poll(() => popover.evaluate((el) => el.scrollTop)).toBe(0)
-  await expectShown(0)
+  await expect(options.nth(count - 1)).toHaveAttribute('aria-selected', 'false')
+  await expect(popover.locator('[aria-selected="true"]')).toBeInViewport({ ratio: 0.97 })
+  // 멈춘 마우스 밑 항목(첫 항목)은 고른 항목과 다르다 — 고른 항목보다 옅은 배경으로 보인다.
+  await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+  const [selectedBg, plainBg] = await computedBgs(popover.locator('[aria-selected="true"]'), options.nth(1))
+  const hoveredBg = async () => (await computedBgs(options.first()))[0]
+  await expect.poll(hoveredBg).not.toBe(plainBg)
+  expect(await hoveredBg()).not.toBe(selectedBg)
   // 목록만 스크롤하고 문서는 그대로다.
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
 })

@@ -8,6 +8,7 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { ResultStatus } from '@/components/ResultStatus'
+import { nearestVisibleIndex } from '@/lib/nearestVisibleIndex'
 import { revealInScrollY } from '@/lib/revealInScrollY'
 
 export type WikiAiAction =
@@ -109,16 +110,15 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
     }, [kind, popupId, activeId, onPopupChange])
 
     // 고른 항목이 목록의 보이는 높이 밖이면 목록만 굴려 따라간다(WP-3295).
-    // 마우스로 고른 항목은 이미 포인터 밑에 있으므로 굴리지 않는다 — 굴리면 다른 항목이 포인터 밑에 온다.
+    // 마우스로 고르거나 굴리다 골라졌을 때는 뺀다 — 스크롤하면 목록이 손 밑에서 움직인다. 멘션 후보 목록(WikiMentionList)과 같은 방식이다.
+    // 그리기 전에(layout effect) 맞춘다 — 목록이 바뀌고 스크롤을 되돌리기 전에 온 scroll 이 첫 항목을 가려진 것으로 보지 않게.
     const listRef = useRef<HTMLDivElement>(null)
-    // 마지막 입력이 마우스(이동·휠)였나 — 키를 누르면 false 로 돌아간다.
-    const usingMouse = useRef(false)
-    // 한글을 조합하는 동안에는 onKeyDown 이 불리지 않으므로, 검색어로 목록이 바뀐 것도 키 입력으로 친다(아래 스크롤보다 먼저).
+    // 스크롤 없이 고른 순번 — 순번으로 기억해, 같은 순간 목록이 바뀌어 선택이 첫 항목으로 돌아가면 이 표시를 따르지 않는다.
+    const skipReveal = useRef<number | null>(null)
     useLayoutEffect(() => {
-      usingMouse.current = false
-    }, [itemsKey])
-    useEffect(() => {
-      if (usingMouse.current) return
+      const skip = skipReveal.current === selected
+      skipReveal.current = null
+      if (skip) return
       const list = listRef.current
       const option = activeId ? document.getElementById(activeId) : null
       if (!list || !option) return // 표 크기 선택이거나 맞는 명령이 없다
@@ -127,6 +127,23 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
       else revealInScrollY(list, option)
       // itemsKey 는 목록이 바뀌어도 고른 항목(activeId)이 같은 경우를 위해 둔다.
     }, [activeId, itemsKey, selected])
+
+    /** 스크롤을 옮기지 않고 고른다. 이미 고른 항목이면 effect 가 돌지 않아 표시가 남으므로(다음 화살표의 스크롤을 삼킨다) 바뀔 때만 켠다. */
+    function pickWithoutReveal(index: number) {
+      if (index === selected) return
+      skipReveal.current = index
+      setSelected(index)
+    }
+
+    function move(step: number) {
+      setSelected((i) => (i + step + items.length) % items.length)
+    }
+
+    /** 휠·터치·스크롤 막대로 굴려 고른 항목이 가려지면 가장 가까운 보이는 항목을 고른다 — 화면 밖 항목이 Enter 로 실행되지 않게. */
+    function keepSelectedVisible(list: HTMLElement) {
+      const options = Array.from(list.querySelectorAll('[role="option"]'))
+      pickWithoutReveal(nearestVisibleIndex(list, options, selected))
+    }
 
     function select(index: number) {
       const item = items[index]
@@ -146,7 +163,6 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
 
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
-        usingMouse.current = false
         if (mode === 'tableSize') {
           // 그리드 모드에서는 화살표가 크기 조절, Enter 가 확정, Escape 가 목록 복귀다.
           const delta: Record<string, [number, number]> = {
@@ -176,11 +192,11 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
         }
         if (items.length === 0) return false
         if (event.key === 'ArrowUp') {
-          setSelected((i) => (i + items.length - 1) % items.length)
+          move(-1)
           return true
         }
         if (event.key === 'ArrowDown') {
-          setSelected((i) => (i + 1) % items.length)
+          move(1)
           return true
         }
         if (event.key === 'Enter') {
@@ -206,21 +222,21 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           role="option"
           aria-selected={idx === selected}
           data-testid={`wiki-slash-option-${item.key}`}
-          // 화살표로 목록이 스크롤되면 멈춘 포인터 밑에 다른 항목이 와 mouseenter 가 난다 — 그때 고르면 선택이 튄다.
-          // 휠로 굴렸을 때는 그 mouseenter 로 고른다 — 안 고르면 고른 항목이 화면 밖에 남는다.
-          onMouseEnter={() => {
-            if (usingMouse.current) setSelected(idx)
-          }}
+          // mouseenter 가 아니라 mousemove — 목록이 스크롤되면 멈춘 마우스에도 mouseenter 가 나 선택이 튄다.
           onMouseMove={(e) => {
             // 움직이지 않았는데도 mousemove 를 내는 브라우저가 있어 이동량으로 거른다.
             if (e.movementX === 0 && e.movementY === 0) return
-            usingMouse.current = true
-            setSelected(idx)
+            pickWithoutReveal(idx)
           }}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => select(idx)}
+          // 멈춘 마우스 밑 항목은 고른 항목과 다를 수 있다 — 누른 항목을 먼저 골라, 「표」에서 Escape 로 돌아와도 누른 항목이 골라져 있게 한다.
+          onClick={() => {
+            pickWithoutReveal(idx)
+            select(idx)
+          }}
+          // 마우스 밑 항목은 고른 항목보다 옅게 — 둘이 다를 때도 클릭하면 무엇이 실행될지 보인다.
           className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
-            idx === selected ? 'bg-accent' : ''
+            idx === selected ? 'bg-accent' : 'hover:bg-accent/50'
           }`}
         >
           <span className="font-medium">{item.label}</span>
@@ -293,9 +309,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           aria-label="슬래시 명령"
           className="max-h-60 w-56 overflow-auto rounded-md border bg-popover shadow-md"
           data-testid="wiki-slash-popover"
-          onWheel={() => {
-            usingMouse.current = true
-          }}
+          onScroll={(e) => keepSelectedVisible(e.currentTarget)}
         >
           {/* 보조기술에는 아래 ResultStatus 가 알린다 — listbox 안의 글은 규칙에 어긋나고 두 번 읽힌다(WP-3295). */}
           {items.length === 0 && (
