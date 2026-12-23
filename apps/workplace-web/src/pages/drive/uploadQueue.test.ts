@@ -4,7 +4,7 @@ import { summarize, type UploadBatch, uploadQueueReducer } from './uploadQueue'
 import { files } from './uploadTestUtils'
 
 /** 배치를 올릴 자리(공간 1 루트). */
-const ROOT = { sid: 1, folderId: null }
+const ROOT = { kind: 'space' as const, sid: 1, folderId: null }
 
 /** n 개짜리 배치를 start 로 만든 상태를 돌려준다. */
 function started(n: number): UploadBatch {
@@ -33,10 +33,10 @@ describe('uploadQueueReducer', () => {
   })
 
   it('start 는 배치의 자리(root)를 담고 retry 도 그대로 둔다', () => {
-    let s = uploadQueueReducer(null, { type: 'start', root: { sid: 3, folderId: 7 }, items: files(1) })!
-    expect(s.root).toEqual({ sid: 3, folderId: 7 })
+    let s = uploadQueueReducer(null, { type: 'start', root: { kind: 'space', sid: 3, folderId: 7 }, items: files(1) })!
+    expect(s.root).toEqual({ kind: 'space', sid: 3, folderId: 7 })
     s = uploadQueueReducer(s, { type: 'fail', id: '0', error: 'x', retryable: true })!
-    expect(uploadQueueReducer(s, { type: 'retry', ids: ['0'] })!.root).toEqual({ sid: 3, folderId: 7 })
+    expect(uploadQueueReducer(s, { type: 'retry', ids: ['0'] })!.root).toEqual({ kind: 'space', sid: 3, folderId: 7 })
   })
 
   it('progress 가 같은 퍼센트면 같은 상태 객체를 돌려준다', () => {

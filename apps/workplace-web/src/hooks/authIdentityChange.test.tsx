@@ -29,7 +29,7 @@ vi.mock('@/api/auth', () => ({
 vi.mock('@/api/users', () => ({ usersApi: { getMe: vi.fn() } }))
 vi.mock('@/lib/push/subscription', () => ({ clearPushOnLogout: vi.fn() }))
 
-const ROOT = { sid: 1, folderId: 1 }
+const ROOT = { kind: 'space' as const, sid: 1, folderId: 1 }
 
 async function flush() {
   await act(async () => {

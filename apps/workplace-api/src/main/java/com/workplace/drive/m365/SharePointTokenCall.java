@@ -3,6 +3,7 @@ package com.workplace.drive.m365;
 import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.service.SharePointTokenService;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -33,8 +34,18 @@ class SharePointTokenCall {
    * 않는다). 그 밖의 오류와 토큰 획득 실패(동의 없음 등)는 그대로 전파한다.
    */
   <T> T call(long userId, long accountId, Function<String, T> action) {
+    return withRetry(accountId, () -> tokens.getAccessToken(userId, accountId), action);
+  }
+
+  /** {@link #call} 과 같은 401 재시도 규칙을 쓰기 범위 토큰으로 적용한다(WP-3310, 업로드). */
+  <T> T callWrite(long userId, long accountId, Function<String, T> action) {
+    return withRetry(accountId, () -> tokens.getWriteAccessToken(userId, accountId), action);
+  }
+
+  /** 401 한 번 재시도의 본체 — {@code token} 은 읽기·쓰기 가운데 어느 토큰을 받을지 정한다. */
+  private <T> T withRetry(long accountId, Supplier<String> token, Function<String, T> action) {
     try {
-      return action.apply(tokens.getAccessToken(userId, accountId));
+      return action.apply(token.get());
     } catch (GraphHttpException e) {
       if (e.status() != 401) {
         throw e;
@@ -43,7 +54,7 @@ class SharePointTokenCall {
       tokens.evict(accountId);
     }
     try {
-      return action.apply(tokens.getAccessToken(userId, accountId));
+      return action.apply(token.get());
     } catch (GraphHttpException e) {
       if (e.status() == 401) {
         tokens.evict(accountId);

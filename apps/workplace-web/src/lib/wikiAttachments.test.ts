@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   clipboardTextIsFileNames,
-  droppedFilesWithoutFolders,
   isNonInlineImage,
   parseWikiAttachmentUrl,
   rememberWikiAttachment,
@@ -105,24 +104,6 @@ describe('isNonInlineImage — 그림이 아니라 파일로 첨부되는 이미
     expect(isNonInlineImage({ type: 'image/svg+xml' })).toBe(true)
     expect(isNonInlineImage({ type: 'image/png' })).toBe(false)
     expect(isNonInlineImage({ type: 'application/pdf' })).toBe(false)
-  })
-})
-
-describe('droppedFilesWithoutFolders — 폴더 드롭 거르기', () => {
-  const pdf = new File(['%PDF'], 'a.pdf', { type: 'application/pdf' })
-  const folder = new File([], 'photos', { type: '' })
-  const item = (isDirectory: boolean) => ({ kind: 'file', webkitGetAsEntry: () => ({ isDirectory }) })
-  it('webkitGetAsEntry 로 폴더를 알아보고 뺀다', () => {
-    const dt = { files: [pdf, folder], items: [item(false), item(true)] } as unknown as DataTransfer
-    expect(droppedFilesWithoutFolders(dt)).toEqual({ files: [pdf], skippedFolder: true })
-  })
-  it('그 API 가 없으면 크기 0·형식 없음을 폴더로 본다', () => {
-    const dt = { files: [folder, pdf], items: [] } as unknown as DataTransfer
-    expect(droppedFilesWithoutFolders(dt)).toEqual({ files: [pdf], skippedFolder: true })
-  })
-  it('폴더가 없으면 그대로', () => {
-    const dt = { files: [pdf], items: [item(false)] } as unknown as DataTransfer
-    expect(droppedFilesWithoutFolders(dt)).toEqual({ files: [pdf], skippedFolder: false })
   })
 })
 

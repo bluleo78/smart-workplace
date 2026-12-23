@@ -264,8 +264,8 @@ public class SharePointItemService {
     return n.has("root") || n.path("parentReference").path("id").asString("").isEmpty();
   }
 
-  /** Graph driveItem → DTO. */
-  private static SharePointItem toItem(JsonNode n) {
+  /** Graph driveItem → DTO. 업로드 결과({@link SharePointUploadService})도 같은 모양으로 바꾼다. */
+  static SharePointItem toItem(JsonNode n) {
     boolean folder = n.has("folder");
     OffsetDateTime modified = parseDate(n.path("lastModifiedDateTime").asString(""));
     return new SharePointItem(

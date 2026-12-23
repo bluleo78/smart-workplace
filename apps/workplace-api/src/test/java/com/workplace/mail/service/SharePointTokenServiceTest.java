@@ -18,6 +18,7 @@ import com.workplace.mail.exception.AadTokenException;
 import com.workplace.mail.exception.EmailAccountNotFoundException;
 import com.workplace.mail.exception.MailCredentialUnreadableException;
 import com.workplace.mail.exception.SharePointConsentRequiredException;
+import com.workplace.mail.exception.SharePointWriteConsentRequiredException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.mail.repository.EmailAccountRepository.OAuthTokens;
@@ -144,5 +145,77 @@ class SharePointTokenServiceTest {
     service.getAccessToken(1L, 10L);
 
     verify(graphApiClient, never()).refresh(any());
+  }
+
+  /** 범위별로 다른 토큰을 돌려주도록 흉내낸다(WP-3310). */
+  private void stubReadAndWriteTokens() {
+    when(graphApiClient.refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_SCOPE))
+        .thenReturn(new GraphApiClient.TokenResponse("at-read", null, 3600, null));
+    when(graphApiClient.refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_WRITE_SCOPE))
+        .thenReturn(new GraphApiClient.TokenResponse("at-write", null, 3600, null));
+  }
+
+  @Test
+  void read_and_write_tokens_are_cached_separately() {
+    stubReadAndWriteTokens();
+
+    assertThat(service.getAccessToken(1L, 10L)).isEqualTo("at-read");
+    assertThat(service.getWriteAccessToken(1L, 10L)).isEqualTo("at-write");
+    assertThat(service.getAccessToken(1L, 10L)).isEqualTo("at-read");
+    assertThat(service.getWriteAccessToken(1L, 10L)).isEqualTo("at-write");
+
+    verify(graphApiClient, times(1))
+        .refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_SCOPE);
+    verify(graphApiClient, times(1))
+        .refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_WRITE_SCOPE);
+    verify(accountRepo, never()).updateOAuthTokens(anyLong(), any(), any(), any());
+  }
+
+  @Test
+  void write_consent_denied_keeps_cached_read_token() {
+    stubReadAndWriteTokens();
+    when(graphApiClient.refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_WRITE_SCOPE))
+        .thenThrow(new AadTokenException(400, "invalid_grant", "consent_required", true));
+    service.getAccessToken(1L, 10L);
+
+    assertThatThrownBy(() -> service.getWriteAccessToken(1L, 10L))
+        .isInstanceOfSatisfying(
+            SharePointWriteConsentRequiredException.class,
+            e -> {
+              assertThat(e.status().value()).isEqualTo(409);
+              assertThat(e.errors()).containsEntry("code", "SHAREPOINT_WRITE_CONSENT_REQUIRED");
+              assertThat(e.getMessage()).isEqualTo("업로드 권한이 아직 없습니다 — 관리자 동의 뒤 올릴 수 있습니다");
+            });
+
+    assertThat(service.getAccessToken(1L, 10L)).isEqualTo("at-read");
+    verify(graphApiClient, times(1))
+        .refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_SCOPE);
+  }
+
+  @Test
+  void evict_clears_both_scopes() {
+    stubReadAndWriteTokens();
+    service.getAccessToken(1L, 10L);
+    service.getWriteAccessToken(1L, 10L);
+
+    service.evict(10L);
+    service.getAccessToken(1L, 10L);
+    service.getWriteAccessToken(1L, 10L);
+
+    verify(graphApiClient, times(2))
+        .refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_SCOPE);
+    verify(graphApiClient, times(2))
+        .refreshWithScope("rt-old", M365GraphProperties.SHAREPOINT_WRITE_SCOPE);
+  }
+
+  @Test
+  void write_token_for_foreign_account_throws_not_found() {
+    // 주인이 캐시를 채운 뒤에도 남(userId 2)은 404 — 소유 검증이 캐시보다 먼저다
+    stubReadAndWriteTokens();
+    service.getWriteAccessToken(1L, 10L);
+
+    assertThatThrownBy(() -> service.getWriteAccessToken(2L, 10L))
+        .isInstanceOf(EmailAccountNotFoundException.class);
+    verify(graphApiClient, times(1)).refreshWithScope(anyString(), anyString());
   }
 }

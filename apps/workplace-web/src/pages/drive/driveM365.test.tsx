@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { m365ViewerItem } from '@/api/m365Drive'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
+import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
 import { appUrl } from '@/lib/appUrl'
 import { closeSendToChat, sendToChatTarget } from '@/lib/sendToChat'
 import { DriveM365FileLink } from '@/pages/drive/DriveM365FileLink'
@@ -334,10 +335,13 @@ function childrenHandler(res: SharePointFolderResponse | { status: number; code?
 
 function renderLibrary(path: string, handlers: RequestHandler[]) {
   return renderScreen(
-    <Routes>
-      <Route path="/drive/m365/drives/:driveId" element={<DriveM365LibraryView />} />
-      <Route path="/drive/m365/drives/:driveId/items/:itemId" element={<DriveM365LibraryView />} />
-    </Routes>,
+    // 라이브러리 화면은 전역 업로드 큐를 쓴다(WP-3310) — 앱처럼 Provider 안에 둔다.
+    <DriveUploadProvider>
+      <Routes>
+        <Route path="/drive/m365/drives/:driveId" element={<DriveM365LibraryView />} />
+        <Route path="/drive/m365/drives/:driveId/items/:itemId" element={<DriveM365LibraryView />} />
+      </Routes>
+    </DriveUploadProvider>,
     {
       path,
       // 테스트가 준 핸들러가 먼저 맞도록 앞에 둔다(libraries 를 덮어쓸 수 있게).
@@ -360,7 +364,10 @@ describe('라이브러리 화면', () => {
     expect(fileRow).toHaveTextContent('2026-03-05')
     expect(fileRow).toHaveTextContent('2.0 KB')
     expect(screen.getByTestId('drive-m365-meta-I1')).toHaveTextContent('김하나')
-    expect(screen.getByTestId('drive-m365-readonly-badge')).toHaveTextContent('SharePoint · 읽기 전용')
+    expect(screen.getByTestId('drive-m365-badge').textContent).toBe('SharePoint')
+    expect(screen.getByTestId('drive-m365-notice')).toHaveTextContent(
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
+    )
     expect(screen.getByRole('heading', { level: 1, name: /영업팀 · 문서|문서/ })).toBeInTheDocument()
   })
 
@@ -410,7 +417,7 @@ describe('라이브러리 화면', () => {
     const full = childrenHandler(listing({ truncated: true }))
     const first = renderLibrary('/drive/m365/drives/b!t1', [full.handler])
     expect(await screen.findByTestId('drive-m365-notice')).toHaveTextContent(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 올리기·이름 변경·이동은 SharePoint 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
     )
     expect(screen.getByTestId('drive-m365-truncated')).toHaveTextContent(
       '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
@@ -452,11 +459,13 @@ describe('라이브러리 화면', () => {
     expect(within(box).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
   })
 
-  test('쓰기 단추가 없다', async () => {
+  test('쓰기는 「업로드」뿐 — 새 폴더·이름 변경·이동·삭제 단추는 없고, 업로드는 목록을 받은 뒤에 보인다', async () => {
     const { handler } = childrenHandler(listing())
     renderLibrary('/drive/m365/drives/b!t1', [handler])
+    expect(screen.queryByRole('button', { name: '업로드' })).toBeNull()
     await screen.findByTestId('drive-m365-row-F1')
-    for (const name of [/올리기/, /새 폴더/, /이름 (변경|바꾸기)/, /이동/, /삭제/]) {
+    expect(screen.getByRole('button', { name: '업로드' })).toBeEnabled()
+    for (const name of [/새 폴더/, /이름 (변경|바꾸기)/, /이동/, /삭제/]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
   })
@@ -465,11 +474,13 @@ describe('라이브러리 화면', () => {
 /** 세 라우트(라이브러리·폴더·파일 링크)를 모두 둔 화면 — 파일 링크 이동 뒤 라이브러리 화면이 그려진다. */
 function renderAll(path: string, handlers: RequestHandler[]) {
   return renderScreen(
-    <Routes>
-      <Route path="/drive/m365/drives/:driveId" element={<DriveM365LibraryView />} />
-      <Route path="/drive/m365/drives/:driveId/items/:itemId" element={<DriveM365LibraryView />} />
-      <Route path="/drive/m365/drives/:driveId/files/:itemId" element={<DriveM365FileLink />} />
-    </Routes>,
+    <DriveUploadProvider>
+      <Routes>
+        <Route path="/drive/m365/drives/:driveId" element={<DriveM365LibraryView />} />
+        <Route path="/drive/m365/drives/:driveId/items/:itemId" element={<DriveM365LibraryView />} />
+        <Route path="/drive/m365/drives/:driveId/files/:itemId" element={<DriveM365FileLink />} />
+      </Routes>
+    </DriveUploadProvider>,
     {
       path,
       handlers: [

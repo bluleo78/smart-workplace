@@ -1,5 +1,6 @@
 // 드라이브 「Microsoft 365」(WP-2992) — 사이드바 라이브러리 줄 → /drive/m365/drives/:id?account= → children API → 행 배선 한 건(@wiring).
-// 읽기 전용 배지·오류 안내·잘림·보기 창·행 메뉴는 src/pages/drive/driveM365.test.tsx 가 지킨다.
+// 배지·오류 안내·잘림·보기 창·행 메뉴는 src/pages/drive/driveM365.test.tsx, 올리기는 src/pages/drive/m365/m365LibraryUpload.test.tsx 가 지킨다.
+// 실제 파일 끌어다 놓기(@input, WP-3310)는 여기서 본다.
 // 사이드바 묶음이 「공간」 목록과 같은 모양인지(정렬·간격, @layout)도 여기서 본다. 접기·줄 설명은 vitest.
 // 휴대폰 폭의 행 접힘은 e2e/pages/mobile/drive-m365-layout.spec.ts(@layout).
 import type { Locator, Route } from '@playwright/test'
@@ -42,6 +43,36 @@ test('사이드바 Microsoft 365 줄을 누르면 라이브러리 화면이 열�
   await expect(row.getByText('분기 보고서.docx')).toBeVisible()
   await expect(row.getByRole('cell', { name: '김민준' })).toBeVisible()
   await expect(page.getByTestId('drive-m365-row-X2')).toBeVisible()
+})
+
+test('파일을 목록에 끌어다 놓으면 이름을 확인하고 업로드가 시작된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', getJson(sharePointFolder()))
+  const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/upload-checks', (r) => r.fulfill(json({ conflicts: [] })))
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/upload-sessions',
+    (r) => r.fulfill(json({ token: 't1', chunkSize: 10485760, receivedBytes: 0, size: 5 }, 201)),
+  )
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/m365/upload-sessions/current/chunks',
+    (r) => r.fulfill(json({ receivedBytes: 5, item: sharePointItem({ name: '놓은 파일.txt' }) })),
+  )
+  await page.goto('/drive/m365/drives/b!t1')
+  await expect(page.getByTestId('drive-m365-empty')).toBeVisible()
+
+  const started = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/v1/drive/m365/drives/b!t1/upload-sessions')
+  const transfer = await page.evaluateHandle(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File(['hello'], '놓은 파일.txt', { type: 'text/plain' }))
+    return dt
+  })
+  const zone = page.getByTestId('drive-m365-dropzone')
+  await zone.dispatchEvent('dragover', { dataTransfer: transfer })
+  await zone.dispatchEvent('drop', { dataTransfer: transfer })
+
+  expect((await started).postDataJSON()).toEqual({ accountId: 7, fileName: '놓은 파일.txt', size: 5, conflict: 'FAIL' })
+  await expect(page.getByTestId('drive-upload-panel')).toContainText('1개 업로드 완료')
 })
 
 test('Microsoft 365 목록은 「공간」 목록과 아이콘·글자 시작 x, 줄 간격, 머리 단추 오른쪽 끝이 같다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

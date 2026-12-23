@@ -68,6 +68,8 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'ROLE_DELETED', label: '역할 삭제' },
   { value: 'ROLE_PERMISSIONS_CHANGED', label: '역할 권한 변경' },
   { value: 'FILE_UPLOAD', label: '파일 업로드' },
+  // WP-3310: SharePoint 라이브러리에 파일 올리기(SharePointUploadService) — 성공·실패 모두 남는다.
+  { value: 'SHAREPOINT_FILE_UPLOAD', label: 'SharePoint 파일 업로드' },
   { value: 'FILE_VERSION_CREATED', label: '파일 새 버전 생성' },
   { value: 'FILE_RENAME', label: '파일 이름 변경' },
   { value: 'FILE_DELETE', label: '파일 삭제' },

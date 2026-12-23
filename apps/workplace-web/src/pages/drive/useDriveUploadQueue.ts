@@ -3,7 +3,7 @@
  *
  * 파일 묶음을 순차로 올리며 파일별 상태를 uploadQueueReducer 로 관리한다.
  * 실제 전송 함수(upload)·하위 폴더 만들기(resolveFolder)는 인자로 받아 페이지가 API 를 주입한다.
- * 배치의 자리(root — 공간·폴더)는 start 때 받아 배치 상태에 담고, 콜백마다 그대로 넘긴다.
+ * 배치의 자리(root — 드라이브 공간·폴더 또는 SharePoint 라이브러리)는 start 때 받아 배치 상태에 담고, 콜백마다 그대로 넘긴다.
  * AbortController 하나로 배치 전체를 취소하고, 다시 시도도 새 컨트롤러로 같은 규칙을 따른다.
  * 소유자는 앱 전역 DriveUploadProvider 라 화면 이동으로 언마운트되지 않는다. 끊는 것은 사용자의 취소·닫기와 Provider 의 로그아웃·언마운트 정리다.
  */
@@ -11,6 +11,8 @@ import axios from 'axios'
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 
 import { extractApiError } from '@/lib/api-error'
+import { isUploadRetryable } from '@/lib/m365Drive'
+import type { UploadConflict } from '@/types/m365Drive'
 
 import { DRIVE_MAX_UPLOAD_BYTES, DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import {
@@ -25,6 +27,8 @@ import {
 export interface UploadTarget {
   file: File
   path: string[]
+  /** 같은 이름이 있을 때의 처리 방법 — 라이브러리에 올릴 때만 쓴다(WP-3310) */
+  conflict?: UploadConflict
 }
 
 export interface UseDriveUploadQueueOptions {
@@ -36,6 +40,7 @@ export interface UseDriveUploadQueueOptions {
     file: File,
     signal: AbortSignal,
     onProgress: (p: number) => void,
+    conflict?: UploadConflict,
   ) => Promise<unknown>
   /**
    * 배치가 끝났을 때 — 처음 실행은 취소·실패만 있어도, 화면을 떠난 뒤에도 늘 부른다(성공이 없어도 폴더는 만들어졌을 수 있다).
@@ -114,7 +119,7 @@ export function useDriveUploadQueue(opts: UseDriveUploadQueueOptions): {
     let anySucceeded = false
     for (const id of ids) {
       if (signal.aborted) break
-      const { file, path } = ctx.targets[Number(id)]
+      const { file, path, conflict } = ctx.targets[Number(id)]
       dispatch({ type: 'begin', id })
       try {
         // 형식과 무관한 파일당 1GB 사전 차단(WP-2600) — 요청 없이 다시 시도 없는 실패 행으로 안내한다.
@@ -128,17 +133,18 @@ export function useDriveUploadQueue(opts: UseDriveUploadQueueOptions): {
         if (signal.aborted) break
         // 정수 퍼센트가 바뀔 때만 보낸다 — 진행 이벤트는 같은 값으로 자주 와 렌더만 늘린다.
         let lastPercent = 0
-        await optsRef.current.upload(root, folderId, file, signal, (percent) => {
+        const report = (percent: number) => {
           if (signal.aborted || percent === lastPercent) return
           lastPercent = percent
           dispatch({ type: 'progress', id, percent })
-        })
+        }
+        await optsRef.current.upload(root, folderId, file, signal, report, conflict)
         if (signal.aborted) break
         anySucceeded = true
         dispatch({ type: 'done', id })
       } catch (err) {
         if (signal.aborted || axios.isCancel(err)) break
-        dispatch({ type: 'fail', id, error: extractApiError(err, '업로드 실패'), retryable: true })
+        dispatch({ type: 'fail', id, error: extractApiError(err, '업로드 실패'), retryable: isUploadRetryable(err) })
       }
     }
     if (controllerRef.current === controller) controllerRef.current = null
@@ -167,7 +173,8 @@ export function useDriveUploadQueue(opts: UseDriveUploadQueueOptions): {
     (targets: UploadTarget[], root: UploadRoot): boolean => {
       // 진행 중이면 첫 배치의 컨트롤러를 덮어쓰지 않도록 거절한다
       if (controllerRef.current || targets.length === 0) return false
-      folderCacheRef.current = new Map([['', root.folderId]])
+      // 라이브러리 배치는 하위 폴더를 만들지 않아(파일만 올린다) 공간 자리만 폴더 id 를 채운다.
+      folderCacheRef.current = new Map([['', root.kind === 'space' ? root.folderId : null]])
       dispatch({ type: 'start', root, items: targets })
       launch(
         targets.map((_, i) => String(i)),

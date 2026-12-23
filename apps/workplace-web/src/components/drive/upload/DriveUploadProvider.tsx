@@ -15,10 +15,12 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { driveApi } from '@/api/drive'
 import { driveKeys } from '@/hooks/queries/driveKeys'
+import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
 import { useAuth } from '@/hooks/useAuth'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { onIdentityChange } from '@/lib/auth/identityChange'
 import { uploadDriveFile } from '@/lib/drive/chunkedUpload'
+import { uploadM365File } from '@/lib/drive/m365Upload'
 import { useDriveUploadQueue } from '@/pages/drive/useDriveUploadQueue'
 
 import {
@@ -35,13 +37,18 @@ import {
 /**
  * 기본 전송(WP-1520) — 20MB 이하는 한 번에, 넘으면 업로드 세션으로 조각을 나눠 이어 올린다.
  * 끊기면 받은 데부터 잇고, 「다시 시도」로 같은 파일을 다시 올려도 이어 간다.
+ * 라이브러리 자리(WP-3310)면 SharePoint 로 보낸다 — 처리 방법을 받지 않았으면 덮어쓰지 않는 FAIL.
  */
-const defaultDriveUpload: DriveFileUpload = (root, folderId, file, signal, onProgress) =>
-  uploadDriveFile(root.sid, folderId, file, { signal, onProgress })
+const defaultDriveUpload: DriveFileUpload = (root, folderId, file, signal, onProgress, conflict) =>
+  root.kind === 'space'
+    ? uploadDriveFile(root.sid, folderId, file, { signal, onProgress })
+    : uploadM365File(root, file, conflict ?? 'FAIL', { signal, onProgress })
 
-/** 기본 폴더 해석 — 부모 아래 이름으로 폴더를 찾거나 만들어 id 를 준다. */
-const defaultDriveResolveFolder: DriveFolderResolve = async (root, parentId, name) =>
-  (await driveApi.resolveFolder(root.sid, parentId, name)).data.id
+/** 기본 폴더 해석 — 부모 아래 이름으로 폴더를 찾거나 만들어 id 를 준다. 라이브러리에는 폴더를 만들지 않는다. */
+const defaultDriveResolveFolder: DriveFolderResolve = async (root, parentId, name) => {
+  if (root.kind !== 'space') throw new Error('SharePoint 라이브러리에는 폴더를 올릴 수 없습니다')
+  return (await driveApi.resolveFolder(root.sid, parentId, name)).data.id
+}
 
 export function DriveUploadProvider({
   children,
@@ -57,7 +64,12 @@ export function DriveUploadProvider({
     upload: upload ?? defaultDriveUpload,
     resolveFolder: resolveFolder ?? defaultDriveResolveFolder,
     // 끝나면(성공이 없어도 — 놓은 폴더는 만들어졌을 수 있다) 배치의 공간 목록·사용량 캐시를 무효화한다.
+    // 라이브러리 배치는 그 라이브러리의 폴더 목록만 — 드라이브 목록·사용량은 바뀌지 않는다(WP-3310).
     onSettled: (root) => {
+      if (root.kind === 'm365') {
+        void queryClient.invalidateQueries({ queryKey: m365DriveKeys.childrenOf(root.driveId) })
+        return
+      }
       void queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(root.sid) })
       void queryClient.invalidateQueries({ queryKey: driveKeys.quota })
     },

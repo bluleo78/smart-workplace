@@ -5,11 +5,11 @@ import { toast } from 'sonner'
 
 import { wikiApi } from '../../api/wiki'
 import { extractApiError } from '../../lib/api-error'
+import { droppedFilesWithoutFolders } from '../../lib/clipboardFiles'
 import { clipboardHasText, isValidImageFile } from '../../lib/imageUpload'
 import { objectParticle } from '../../lib/utils'
 import {
   clipboardTextIsFileNames,
-  droppedFilesWithoutFolders,
   FOLDER_DROP_REJECTED_MSG,
   isNonInlineImage,
   NON_INLINE_IMAGE_NOTICE,

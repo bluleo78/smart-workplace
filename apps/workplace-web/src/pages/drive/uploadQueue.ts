@@ -5,6 +5,8 @@
  * 업로드 패널이 이 상태를 그대로 그리고, 실제 전송(순차 실행·AbortController)은 훅이 맡는다.
  */
 
+import type { M365UploadPlace, UploadConflict } from '../../types/m365Drive'
+
 /** 파일 한 개의 업로드 상태. */
 export type UploadItemStatus = 'queued' | 'uploading' | 'done' | 'failed' | 'cancelled'
 
@@ -15,6 +17,8 @@ export interface UploadItem {
   file: File
   /** 놓은 폴더 기준 하위 폴더 경로(버튼 경로는 []) */
   path: string[]
+  /** 같은 이름이 있을 때의 처리 방법(라이브러리, WP-3310) — 「다시 시도」도 같은 방법으로 올린다 */
+  conflict?: UploadConflict
   status: UploadItemStatus
   /** 진행률(0~100). 아직 시작 전이면 null */
   percent: number | null
@@ -24,17 +28,19 @@ export interface UploadItem {
   retryable?: boolean
 }
 
-/** 배치를 올릴 자리 — 시작한 순간의 공간·폴더. 올리는 중에 화면이 다른 곳으로 옮겨 가도 이 자리로 올린다. */
-export interface UploadRoot {
-  sid: number
-  folderId: number | null
-}
+/**
+ * 배치를 올릴 자리 — 시작한 순간의 드라이브 공간·폴더, 또는 SharePoint 라이브러리·폴더와 그 화면이 보던 계정(WP-3310).
+ * 올리는 중에 화면이 다른 곳으로 옮겨 가도 이 자리로 올린다. itemId 가 null 이면 라이브러리 루트.
+ */
+export type UploadRoot =
+  | { kind: 'space'; sid: number; folderId: number | null }
+  | ({ kind: 'm365' } & M365UploadPlace)
 
 /** 업로드 배치 전체 상태. */
 export interface UploadBatch {
   /** 배치 식별자 — start 마다 바뀌고 다시 시도는 그대로다. 패널이 key 로 써 새 배치마다 접힘 상태를 처음으로 돌린다. */
   id: number
-  /** 배치의 공간·폴더(다시 시도도 같은 자리) */
+  /** 배치를 올리는 자리(다시 시도도 같은 자리) */
   root: UploadRoot
   items: UploadItem[]
   /** 사용자가 취소했는지 */
@@ -44,7 +50,7 @@ export interface UploadBatch {
 }
 
 export type UploadAction =
-  | { type: 'start'; root: UploadRoot; items: Array<Pick<UploadItem, 'file' | 'path'>> }
+  | { type: 'start'; root: UploadRoot; items: Array<Pick<UploadItem, 'file' | 'path' | 'conflict'>> }
   | { type: 'begin'; id: string }
   | { type: 'progress'; id: string; percent: number }
   | { type: 'done'; id: string }
@@ -80,6 +86,7 @@ export function uploadQueueReducer(
         id: String(i),
         file: it.file,
         path: it.path,
+        conflict: it.conflict,
         status: 'queued',
         percent: null,
       })),

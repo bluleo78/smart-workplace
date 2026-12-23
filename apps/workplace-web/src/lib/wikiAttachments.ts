@@ -103,25 +103,6 @@ export const NON_INLINE_IMAGE_NOTICE = 'PNG·JPEG·GIF·WebP 가 아니라 파�
 /** 폴더를 드롭했을 때 알리는 문구 — 폴더는 올릴 수 없다. */
 export const FOLDER_DROP_REJECTED_MSG = '폴더는 첨부할 수 없습니다.'
 
-/**
- * 드롭된 항목에서 폴더를 뺀 파일들 — 폴더를 dataTransfer.files 그대로 올리면 0바이트 이름만 있는 항목이 올라간다.
- * items 의 webkitGetAsEntry() 로 폴더를 알아보고(files 와 같은 순서), 그 API 가 없으면 크기 0·형식 없음을 폴더로 본다.
- */
-export function droppedFilesWithoutFolders(dt: Pick<DataTransfer, 'files' | 'items'>): { files: File[]; skippedFolder: boolean } {
-  const files = Array.from(dt.files ?? [])
-  const fileItems = Array.from(dt.items ?? []).filter((it) => it.kind === 'file')
-  const canInspect = fileItems.length === files.length && fileItems.some((it) => typeof it.webkitGetAsEntry === 'function')
-  let skippedFolder = false
-  const kept = files.filter((f, i) => {
-    const folder = canInspect
-      ? (fileItems[i].webkitGetAsEntry?.()?.isDirectory ?? false)
-      : f.size === 0 && f.type === ''
-    if (folder) skippedFolder = true
-    return !folder
-  })
-  return { files: kept, skippedFolder }
-}
-
 /** 칩이 보여 줄 첨부 메타 — 이 화면에서 올린 파일만 안다(목록 API 를 따로 두지 않는다). */
 export interface WikiAttachmentMeta {
   name: string

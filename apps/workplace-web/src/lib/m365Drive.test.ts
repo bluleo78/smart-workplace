@@ -7,6 +7,7 @@ import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
 import type { M365LibrariesResponse, M365Library, SharePointItem } from '@/types/m365Drive'
 
 import {
+  isUploadRetryable,
   m365ErrorKind,
   m365FilePath,
   m365FolderPath,
@@ -123,5 +124,27 @@ describe('parseAccount', () => {
     expect(parseAccount('')).toBeNull()
     expect(parseAccount('7a')).toBeNull()
     expect(parseAccount('-1')).toBeNull()
+  })
+})
+
+describe('업로드 실패 분류(WP-3310)', () => {
+  test('권한 없음·이름 충돌·쓸 수 없는 이름은 다시 시도하지 않는다', () => {
+    expect(isUploadRetryable(apiError(403, 'SHAREPOINT_UPLOAD_FORBIDDEN'))).toBe(false)
+    expect(isUploadRetryable(apiError(409, 'SHAREPOINT_NAME_CONFLICT'))).toBe(false)
+    expect(isUploadRetryable(apiError(400, 'SHAREPOINT_INVALID_NAME'))).toBe(false)
+  })
+
+  test('그 밖(동의 전·잠김·용량·만료·코드 없음)은 다시 시도할 수 있다', () => {
+    for (const code of ['SHAREPOINT_WRITE_CONSENT_REQUIRED', 'SHAREPOINT_FILE_LOCKED', 'SHAREPOINT_QUOTA_EXCEEDED', 'SHAREPOINT_UPLOAD_EXPIRED']) {
+      expect(isUploadRetryable(apiError(409, code))).toBe(true)
+    }
+    expect(isUploadRetryable(apiError(502))).toBe(true)
+    expect(isUploadRetryable(new Error('x'))).toBe(true)
+  })
+
+  test('childrenOf 는 그 라이브러리의 모든 폴더 목록 키의 접두다', () => {
+    const prefix = m365DriveKeys.childrenOf('d1')
+    expect(prefix).toEqual(['m365-drive', 'children', 'd1'])
+    expect(m365DriveKeys.children('d1', 'F1', null).slice(0, 3)).toEqual(prefix)
   })
 })

@@ -72,6 +72,14 @@ export function useDriveUploadFloatingPanelHeight(): number {
 }
 
 /**
+ * 떠 있는 패널이 마지막 줄을 가리지 않게 목록 아래에 둘 공간(px) = 패널 높이 + 패널이 스크롤 영역 아래 끝에서 뜬 거리
+ * (데스크톱 bottom-4 16px, 모바일 8px — 모바일 스크롤 영역은 이미 탭바·선택 막대 위에서 끝난다) + 숨 쉴 틈 8px.
+ */
+export function uploadPanelPadding(panelHeight: number, isMobile: boolean): number {
+  return panelHeight + (isMobile ? 8 : 16) + 8
+}
+
+/**
  * 마운트된 동안 이 컴포넌트 몫의 비킴 값을 건다 — 값이 바뀌면 갱신, undefined 거나 언마운트되면 제 몫만 뗀다.
  * 등록자별로 따로 두어, DrivePage 가 둘(풀페이지·채널 파일 드로워) 떠 있을 때 한쪽 정리가 다른 쪽 값을 지우지 않는다.
  */

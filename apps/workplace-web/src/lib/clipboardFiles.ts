@@ -17,3 +17,22 @@ export function filesFromPaste(data: DataTransfer | null | undefined): File[] {
 export function isFileDrag(data: Pick<DataTransfer, 'types'> | null | undefined): boolean {
   return !!data && data.types.includes('Files');
 }
+
+/**
+ * 드롭된 항목에서 폴더를 뺀 파일들(노트 첨부·SharePoint 라이브러리) — 폴더를 dataTransfer.files 그대로 올리면 0바이트 이름만 있는 항목이 올라간다.
+ * items 의 webkitGetAsEntry() 로 폴더를 알아보고(files 와 같은 순서), 그 API 가 없으면 크기 0·형식 없음을 폴더로 본다.
+ */
+export function droppedFilesWithoutFolders(dt: Pick<DataTransfer, 'files' | 'items'>): { files: File[]; skippedFolder: boolean } {
+  const files = Array.from(dt.files ?? []);
+  const fileItems = Array.from(dt.items ?? []).filter((it) => it.kind === 'file');
+  const canInspect = fileItems.length === files.length && fileItems.some((it) => typeof it.webkitGetAsEntry === 'function');
+  let skippedFolder = false;
+  const kept = files.filter((f, i) => {
+    const folder = canInspect
+      ? (fileItems[i].webkitGetAsEntry?.()?.isDirectory ?? false)
+      : f.size === 0 && f.type === '';
+    if (folder) skippedFolder = true;
+    return !folder;
+  });
+  return { files: kept, skippedFolder };
+}
