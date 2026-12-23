@@ -579,6 +579,52 @@ describe('임시 저장 고치기', () => {
     expect(bodyInput()).toHaveValue('두 대')
   })
 
+  test('새 기안을 저장한 뒤 그 양식이 꺼져도 다른 양식을 골랐다가 저장한 양식으로 돌아온다', async () => {
+    const forms = [work, leave]
+    const { user, queryClient } = await openNew({ extra: [http.get('/api/v1/approval/forms', () => HttpResponse.json(forms))] })
+    fill()
+    await user.click(button('임시 저장'))
+    await screen.findByText('임시 저장했습니다')
+    forms.shift()
+    await act(() => queryClient.invalidateQueries({ queryKey: approvalKeys.forms() }))
+    expect(await screen.findByText('사용 중지')).toBeInTheDocument()
+    await user.click(chip('휴가 신청'))
+    expect(screen.queryByLabelText(/^사유/)).not.toBeInTheDocument()
+    await user.click(chip(/업무 기안/))
+    expect(screen.getByLabelText(/^사유/)).toHaveValue('교체')
+  })
+
+  test('사람 칸에 고른 사람이 정지됐으면 이름을 보이고, 거절되면 그 칸에 오류를 붙인다', async () => {
+    const fields = [field('owner', { label: '담당', type: 'USER' }), field('helper', { label: '보조', type: 'USER' })]
+    const { user } = await openEdit(draftDoc({ fields, fieldValues: { owner: 99, helper: 12 } }), {
+      forms: [createApprovalForm({ id: 1, name: '업무 기안', fields }), leave],
+      extra: [
+        http.get('/api/v1/members/99', () => HttpResponse.json({ ...people[0], userId: 99, name: '정지된', active: false })),
+        http.put('/api/v1/approval/documents/7', () => refuse(400, '선택할 수 없는 사용자입니다: 99')),
+      ],
+    })
+    expect(await screen.findByRole('button', { name: '담당: 정지된' })).toBeInTheDocument()
+    await user.click(button('임시 저장'))
+    expect(await screen.findByText('선택할 수 없는 사용자입니다: 정지된')).toBeInTheDocument()
+    expect(button('담당: 정지된')).toHaveAccessibleDescription('선택할 수 없는 사용자입니다. 다른 사람을 골라 주세요')
+    expect(button('보조: 김재무')).not.toHaveAttribute('aria-invalid')
+    await user.click(button('담당 지우기'))
+    expect(screen.queryByText('선택할 수 없는 사용자입니다. 다른 사람을 골라 주세요')).not.toBeInTheDocument()
+    // 칸을 비워도 배너는 번호로 돌아가지 않는다.
+    expect(screen.getByText('선택할 수 없는 사용자입니다: 정지된')).toBeInTheDocument()
+  })
+
+  test('옛 서버 응답에 첨부가 없어도 고치기·문서 화면이 열리고, 저장이 있던 첨부를 지우지 않는다', async () => {
+    const { user, calls, location } = await openEdit(draftDoc({ attachments: undefined }))
+    expect(screen.getByText(/^첨부를 불러오지 못했습니다/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '파일 고르기' })).not.toBeInTheDocument()
+    await user.click(button('상신'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].body).not.toHaveProperty('attachmentFileIds')
+    await waitFor(() => expect(location()).toBe('/approval/documents/7?box=my-in-progress'))
+    expect(await screen.findByRole('heading', { name: '모니터 구매' })).toBeInTheDocument()
+  })
+
   test('고칠 수 없는 문서는 문서 화면으로 보낸다', async () => {
     const { location } = open('/approval/documents/7/edit', { docs: [draftDoc({ status: 'IN_PROGRESS', myActions: [] })] })
     await waitFor(() => expect(location()).toBe('/approval/documents/7'), { timeout: PAGE_LOAD_TIMEOUT })

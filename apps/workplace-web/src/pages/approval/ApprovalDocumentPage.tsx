@@ -115,7 +115,7 @@ function ApprovalDocumentContent({ doc, box, backPath }: { doc: ApprovalDocument
         )}
         <ApprovalFieldTable doc={doc} userName={userName} />
         {doc.body && <div className="text-sm break-words whitespace-pre-wrap">{doc.body}</div>}
-        <ApprovalAttachments documentId={doc.id} files={doc.attachments} />
+        <ApprovalAttachments documentId={doc.id} files={doc.attachments ?? []} />
         <ApprovalHistory history={doc.history} />
         {parts.commentField}
         {/* 모바일은 단추 줄을 화면 아래에 붙여 둔다. */}

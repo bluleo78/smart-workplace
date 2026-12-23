@@ -53,16 +53,24 @@ const isRange = (v: unknown): v is { start?: unknown; end?: unknown } => typeof 
 const asText = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 
 /**
+ * 음수로 붙여 넣은 금액 — 맨 앞의 빼기 기호, 글자 뒤라도 숫자에 바로 붙은 빼기 기호, 회계 표기 「(50,000)」.
+ * 「공급가 - 50,000원」 처럼 띄어 쓴 구분 기호는 음수로 보지 않는다. 기호는 '-' 와 − – - ﹣ 를 받는다.
+ */
+const NEGATIVE_MONEY = /^\s*₩?\s*[-\u2212\u2013\uFF0D\uFE63]|^\D*[-\u2212\u2013\uFF0D\uFE63]₩?\d|^\s*\(\D*\d[^)]*\)\s*원?\s*$/
+
+/**
  * 금액 표시 — 정수부만 세 자리마다 쉼표. 첫 '.' 과 뒤 숫자는 남긴다(치는 중에 지우면 '1.5' 가 '15' 가 된다). 0 이 아닌 소수는 검증이 막는다.
+ * 음수 표기(NEGATIVE_MONEY)의 빼기 기호는 남긴다 — 지우면 붙여 넣은 음수가 말없이 양수가 된다. 남은 기호는 검증이 막는다.
  * 큰 수의 자릿수를 지키려고 수로 바꾸지 않는다.
  */
 export function formatMoneyInput(raw: string): string {
+  const sign = NEGATIVE_MONEY.test(raw) ? '-' : ''
   const [integer, ...rest] = raw.split('.')
   const whole = integer
     .replace(/\D/g, '')
     .replace(/^0+(?=\d)/, '')
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return rest.length === 0 ? whole : `${whole}.${rest.join('').replace(/\D/g, '')}`
+  return sign + (rest.length === 0 ? whole : `${whole}.${rest.join('').replace(/\D/g, '')}`)
 }
 
 /**
@@ -174,6 +182,7 @@ function shapeError(f: FormField, input: FieldInput): string | null {
       return numberError(text)
     case 'MONEY':
       if (parseMoney(text) != null) return null
+      if (/^-[\d,.]*\d/.test(text.trim())) return '0 이상의 금액을 입력해 주세요'
       if (hasFraction(text)) return '원 단위로 입력해 주세요'
       return /^[\d,]+(\.0*)?$/.test(text.trim()) ? '숫자를 입력해 주세요(금액이 너무 큽니다)' : '숫자를 입력해 주세요'
     case 'DATE':
@@ -195,6 +204,19 @@ export function nameLineUser(message: string, steps: ComposeStep[]): string {
     const name = steps.find((s) => s.userId === Number(id))?.userName
     return name ? head + name : whole
   })
+}
+
+/** 서버의 「선택할 수 없는 사용자입니다: <id>」(사람 칸에 고른 사람이 정지됨 등) 의 id — 그 문구가 아니면 null. */
+export function refusedFieldUser(message: string): number | null {
+  const match = /^선택할 수 없는 사용자입니다: (\d+)$/.exec(message)
+  return match ? Number(match[1]) : null
+}
+
+/** 위 문구의 번호를 이름으로 — 이름을 모르거나 다른 문구면 그대로. */
+export function nameFieldUser(message: string, userName: (id: number) => string | undefined): string {
+  const id = refusedFieldUser(message)
+  const name = id == null ? undefined : userName(id)
+  return name ? message.replace(/\d+$/, () => name) : message
 }
 
 /** 서버가 임시 저장에서도 막는 것들 — 오류가 없으면 fields 만 빈 객체. */
