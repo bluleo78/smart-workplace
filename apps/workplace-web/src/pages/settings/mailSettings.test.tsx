@@ -164,8 +164,8 @@ describe('계정 추가', () => {
     await openAdd(user)
     await fillImap(user)
     // user-event 의 dblClick 은 클릭 사이에 비동기 틈이 있어 수정 전에도 통과했다 — 같은 틱에 두 번 눌러 유효성 검사 대기 구간을 재현한다.
-    // 단 act() 안에서는 state(testing)만으로도 버튼이 꺼져 이 테스트는 ref 없이도 통과할 수 있다 — 관찰 가능한 동작(요청 1회)을 고정하는 용도이고,
-    // ref 는 같은 틱 두 번째 클릭을 막는 안전장치다(EventDialog submittingRef #584 와 같은 패턴).
+    // 테스트 중 버튼은 disabled 가 아닌 aria-disabled 라 클릭이 그대로 들어온다(WP-3259) — 두 번째 클릭을 막는 것은 ref 다
+    // (EventDialog submittingRef #584 와 같은 패턴).
     const button = screen.getByTestId('mail-test-button')
     fireEvent.click(button)
     fireEvent.click(button)
@@ -183,7 +183,7 @@ describe('계정 추가', () => {
     // 5xx 영문 내부 문구는 호출 측 안내로 바꿔 보인다 — 실패가 조용히 묻히지 않고 영문도 새지 않는다(WP-1879)
     expect(await screen.findByText('연결 테스트에 실패했습니다')).toBeInTheDocument()
     expect(screen.queryByText('An unexpected error occurred')).not.toBeInTheDocument()
-    await waitFor(() => expect(button).toBeEnabled())
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
     await user.click(button)
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
     expect(testCalls(calls)).toHaveLength(2)
@@ -227,7 +227,7 @@ describe('계정 추가', () => {
     expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument()
     expect(screen.getByTestId('mail-save-button')).toBeDisabled()
     const button = screen.getByTestId('mail-test-button')
-    expect(button).toBeEnabled()
+    expect(button).not.toHaveAttribute('aria-disabled')
     await user.click(button)
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
     expect(testCalls(calls)).toHaveLength(2)
@@ -273,7 +273,7 @@ describe('계정 추가', () => {
       release()
     })
     // 응답이 실제로 도착해 테스트가 끝났다(버튼이 다시 눌린다) — 그 뒤에도 결과는 보이지 않고 저장은 막혀 있다
-    await waitFor(() => expect(screen.getByTestId('mail-test-button')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('mail-test-button')).not.toHaveAttribute('aria-disabled'))
     expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument()
     expect(screen.getByTestId('mail-save-button')).toBeDisabled()
     // 테스트한 값으로 되돌리면 늦게 온 통과 결과가 그 값의 결과로 보인다 — 결과가 버려진 게 아니라 지문으로 가려졌던 것
