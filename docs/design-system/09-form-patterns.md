@@ -151,6 +151,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { handleApiError } from "@/lib/api-error";
+import { BUSY_PRIMARY_CLASS } from "@/lib/busyControl";
 import { cn } from "@/lib/utils";
 import { issueSchema, type IssueFormData } from "@/lib/validations/issue";
 
@@ -239,7 +240,7 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
           type="submit"
           aria-disabled={isSubmitting || undefined}
           aria-busy={isSubmitting || undefined}
-          className={cn(isSubmitting && "cursor-progress bg-primary/50 hover:bg-primary/50")}
+          className={cn(isSubmitting && ["cursor-progress", BUSY_PRIMARY_CLASS])}
         >
           {isSubmitting && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}
           저장
@@ -262,7 +263,7 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
   - 닫히는 동안(`open` 이 false)의 제출은 무시한다.
 - 저장이 끝나면 닫히는 폼은 저장 중에 입력도 잠근다 — 그동안 고친 글은 저장되지 않고 사라진다. `disabled` 는 초점을 잃으므로 `readOnly` 를 쓴다. Select 처럼 `readOnly` 가 듣지 않는 것은 `aria-disabled` 로 알리고, `open` 을 제어해 목록이 열리지 않게 하며, 변경을 처리 함수에서 무시한다.
 - 잠근 입력은 잠긴 것이 보이게 한다 — `readOnly` 만으로는 평소와 똑같아 보인다. 초점 링은 두고 글자·테두리 색만 옅게 하며(예시의 `LOCKED_FIELD_CLASS`), Select 처럼 호버로 바탕색이 바뀌는 칸은 그 색도 멈춘다(`GroupForm` 의 `LOCKED_FIELD_CLASS`).
-- 단추든 입력이든 저장 중에도 초점 표시가 흐려지지 않아야 한다. 단추에 `opacity-*` 를 주면 초점 링까지 옅어지니 배경색만 옅게 한다(`bg-primary/50 hover:bg-primary/50`). 이 클래스는 기본(default) 단추용이고, 다른 변형은 그 변형의 배경색을 옅게 한다.
+- 단추든 입력이든 저장 중에도 초점 표시가 흐려지지 않아야 한다. 단추에 `opacity-*` 를 주면 초점 링까지 옅어지고, 바탕색만 옅게 하면 바탕이 거의 없는 outline·link 는 잠긴 것이 보이지 않는다. 색을 직접 적지 않고 `apps/workplace-web/src/lib/busyControl.ts` 의 변형별 클래스를 쓴다 — 기본(default) 단추는 `BUSY_PRIMARY_CLASS`, outline 은 `BUSY_OUTLINE_CLASS` 이고, 나머지는 그 파일의 주석을 본다. 맞는 것이 없는 변형은 이 파일에 더한다. `cn()` 에서는 단추에 직접 준 색 클래스보다 뒤에 둔다(앞에 두면 그 색에 밀린다).
 - 취소 단추는 저장 중에도 끄지 않는다. 닫은 뒤 끝난 저장이 다시 연 창을 닫지 않게, 폼이 아직 화면에 있을 때만 `onSuccess` 를 부른다. 그래서 `onSuccess` 는 창 닫기만 맡는다. 목록 갱신처럼 창이 닫혀도 해야 하는 일은 mutation 훅(`useMutation`)의 `onSuccess` 에서 한다 — 폼의 `onSuccess` 에 두면 저장 중에 취소했을 때 빠진다.
 - 권한이 없거나 고른 것이 없는 등 누르기 전부터 쓸 수 없는 단추는 `disabled` 를 써도 된다.
 - 참조 구현: `apps/workplace-web/src/components/contacts/GroupForm.tsx`. 계속 마운트돼 있는 창의 회차 처리와 단추·잠근 입력의 모양을 참조한다. 이 창은 `isSubmitting` 을 쓰지 않아 `handleSubmit` 안에서 막는다 — `isSubmitting` 으로 표시하는 폼은 위 예시처럼 앞에서 막는다. 이미 `disabled` 를 쓰는 화면은 그 화면을 고칠 때 함께 바꾼다.
