@@ -9,7 +9,7 @@ import { agentWorker as agent, createAgentWork, createAiTaskCounts, minutesAgo }
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
-import { nextFrame } from '../../fixtures/wait'
+import { gate, nextFrame } from '../../fixtures/wait'
 
 const ROWS = [
   createIssue({
@@ -131,6 +131,48 @@ test('빠른 필터 칩은 가로 스크롤로 마지막 칩까지 닿는다', {
   await expectNoFadeAtEnd(page)
   await last.click()
   await expect(last).toHaveAttribute('aria-pressed', 'true')
+})
+
+// WP-3361: 건수가 도착하면 칩이 넓어진다 — 그 전에 손으로 밀어 둔 줄이 켜진 칩(맨 앞)으로 튀어 돌아가면 안 된다.
+test('건수가 늦게 와도 손으로 민 칩 줄은 그 자리에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await stubChat(page)
+  await mockApi(page, 'GET', '/api/v1/me/ai-tasks', createIssueSearchResponse(ROWS))
+  await mockApi(page, 'GET', '/api/v1/me/ai-tasks/counts', createAiTaskCounts({ all: 6, inputRequired: 1, review: 1, blocked: 1, working: 1 }))
+  // 나중에 등록한 라우트가 먼저 불린다 — 밀기가 끝날 때까지 건수 응답을 붙잡았다가 위 목으로 넘긴다.
+  const counts = gate()
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/ai-tasks/counts',
+    async (route) => {
+      await counts.p
+      await route.fallback()
+    },
+  )
+  await page.goto('/me/ai-tasks')
+  await expect(page.getByTestId('ai-row-412')).toBeVisible()
+  await expect(page.getByTestId('ai-quick-count-all')).toHaveCount(0)
+
+  // 사람처럼 휠로 민다 — 굴림이 멎은 자리(연달아 두 번 같은 값)를 적는다.
+  const chips = page.getByTestId('ai-quick-chips')
+  await chips.hover()
+  await page.mouse.wheel(400, 0)
+  let pushed = 0
+  await expect
+    .poll(async () => {
+      // 프레임을 넘긴 뒤 읽는다 — 화면이 바빠 굴림이 잠깐 선 것을 멎은 것으로 보지 않게.
+      await nextFrame(page)
+      const now = await chips.evaluate((el) => el.scrollLeft)
+      const stopped = now > 0 && now === pushed
+      pushed = now
+      return stopped
+    })
+    .toBe(true)
+
+  counts.release()
+  await expect(page.getByTestId('ai-quick-count-all')).toBeVisible()
+  // 칩 폭 변화 알림(ResizeObserver)이 돈 뒤의 자리를 본다.
+  await nextFrame(page)
+  await nextFrame(page)
+  expect(Math.abs((await chips.evaluate((el) => el.scrollLeft)) - pushed)).toBeLessThanOrEqual(1)
 })
 
 // WP-676: 「완료」·「다음 회차 대기」처럼 오른쪽 끝 칩이 켜진 채 열리면 칩 줄을 그 칩까지 굴려 어떤 보기인지 보이게 한다.
