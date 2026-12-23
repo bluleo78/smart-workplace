@@ -42,7 +42,7 @@ import { useRequiredName } from '../hooks/useRequiredName'
 import { useProjectTabs } from '../tabs/ProjectTabsContext'
 import type { ProjectWorkflowContext } from '../tabs/ProjectTabsLayout'
 import type { DrawerState, GraphProblems } from './drawerModel'
-import { addAskPath, parseWorkflowGraph } from './graphYaml'
+import { addAskPath, parseEditorGraph, type parseWorkflowGraph } from './graphYaml'
 import { MigrateRunsDialog } from './MigrateRunsDialog'
 import { publishBlockReasonText } from './publishBlockReason'
 import { PublishDialog } from './PublishDialog'
@@ -550,7 +550,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 그래프로 파싱되는 초안인지 — 파싱 오류면 그래프 보기에 서랍이 없어 배지가 열 곳이 없다(WP-2091)
   // YAML 은 한 번만 읽어 편집기에 내려 준다(편집기가 다시 파싱하지 않게)
   // WP-2621: 결과는 그래프 보기(편집기·배지)에서만 쓰므로 그래프 보기일 때만 읽는다 — YAML 보기의 키 입력마다 전문 파싱을 하지 않는다
-  const parsedGraph = useMemo(() => (view === 'graph' ? parseWorkflowGraph(yaml) : NOT_PARSED), [view, yaml])
+  const parsedGraph = useMemo(() => (view === 'graph' ? parseEditorGraph(yaml) : NOT_PARSED), [view, yaml])
   // 그래프 보기 밖에서는 NOT_PARSED(오류 모양)라 false — 쓰는 곳은 모두 view === 'graph' 로 거른다
   const graphParsable = 'graph' in parsedGraph
   const unpostedChanges = useMemo(

@@ -1,7 +1,7 @@
 import { getViewportForBounds } from '@xyflow/react'
 import { describe, expect, it } from 'vitest'
 
-import { FIT_VIEW_OPTIONS, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
+import { FIT_VIEW_OPTIONS, fitButtonDuration, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 
 /** 처음 맞춤 시야 계산 테스트(WP-2282) — 캔버스 1000×700 */
 const W = 1000
@@ -50,5 +50,13 @@ describe('INITIAL_FIT_VIEW_OPTIONS', () => {
     expect(INITIAL_FIT_VIEW_OPTIONS.minZoom).toBe(0.8)
     expect(INITIAL_FIT_VIEW_OPTIONS.maxZoom).toBe(1.2)
     expect(INITIAL_FIT_VIEW_OPTIONS.padding).toEqual(FIT_VIEW_OPTIONS.padding)
+  })
+})
+
+// WP-3290 — 가상화하는 큰 그래프는 「맞춤」을 애니메이션 없이 건다
+describe('fitButtonDuration', () => {
+  it('40개 미만은 200ms, 40개부터는 0', () => {
+    expect(fitButtonDuration(39)).toBe(200)
+    expect(fitButtonDuration(40)).toBe(0)
   })
 })

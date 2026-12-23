@@ -169,7 +169,7 @@ describe('WorkflowCanvas', () => {
   })
 
   // WP-2282 — 첫 그리기 옵션은 0.8~1.2, 노드를 잰 뒤 시야를 만지기 전이면 한 번 다시 맞추고, 「맞춤」 단추는 전체 범위(0.2~2)로 맞춘다
-  it('fit_initialThenButton_usesModeRange', () => {
+  it('fit_initialThenButton_usesModeRange', async () => {
     const { rerender } = renderWithProviders(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
     expect(spy.props?.fitViewOptions).toBe(INITIAL_FIT_VIEW_OPTIONS)
     expect(spy.props?.minZoom).toBe(0.2)
@@ -183,7 +183,9 @@ describe('WorkflowCanvas', () => {
     expect(lastZoom()).toBeGreaterThanOrEqual(INITIAL_MIN_ZOOM)
     expect(lastZoom()).toBeLessThanOrEqual(INITIAL_MAX_ZOOM)
     fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
-    expect(spy.setViewport).toHaveLength(2)
+    // WP-3290 — 누른 상태를 먼저 그리고 다음 프레임 뒤에 맞춘다
+    expect(spy.setViewport).toHaveLength(1)
+    await waitFor(() => expect(spy.setViewport).toHaveLength(2))
     expect(lastZoom()).toBeLessThan(INITIAL_MIN_ZOOM)
     expect(lastZoom()).toBeGreaterThanOrEqual(0.2)
   })

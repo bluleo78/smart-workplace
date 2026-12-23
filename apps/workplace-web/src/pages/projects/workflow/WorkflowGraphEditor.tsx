@@ -11,8 +11,10 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
-import { useLatest } from '@/hooks/useLatest'
+import { useLatest, useLatestLayout } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
+import { sleep } from '@/lib/abortableWait'
+import { afterNextPaint } from '@/lib/afterNextPaint'
 import { isEditableTarget } from '@/lib/escapeOverlay'
 import { cn } from '@/lib/utils'
 import { useWorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
@@ -25,21 +27,22 @@ import {
 import { YamlFixButton } from './DrawerShell'
 import { GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, panelActionFromKeyDown } from './graphA11y'
 import {
-  addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, type WorkflowGraph,
+  addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, warmEditorGraph, type WorkflowGraph,
 } from './graphYaml'
 import type { InstructionEditorTarget } from './instructionLock'
 import { NodeDrawer } from './NodeDrawer'
 import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
 import { resizeRefitAction } from './resizeRefit'
+import { useFitButton } from './useFitButton'
 import { useInitialRefit } from './useInitialRefit'
 import { useNarrowWidth } from './useNarrowWidth'
 import { useOffscreenNodeFocus } from './useOffscreenNodeFocus'
 import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
 import {
-  ASK_ON_CLASS, edgeTypes, FloatingPanel, nodeTypes, shouldVirtualize, TOOL_BUTTON_CLASS, useFlowElements, ZoomControls,
+  ASK_ON_CLASS, edgeTypes, FloatingPanel, nodeTypes, TOOL_BUTTON_CLASS, useFlowElements, ZoomControls,
 } from './WorkflowCanvas'
-import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, TOOLS_TOP_INSET } from './workflowFit'
+import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, shouldVirtualize,TOOLS_TOP_INSET } from './workflowFit'
 import { type FlowNodeData, GraphLegend } from './WorkflowGraphShapes'
 
 /** 문제 없는 서랍에 넘기는 빈 목록 — 렌더마다 새 배열을 만들어 서랍의 문제 배치 memo 가 다시 돌지 않게 한 값을 쓴다 */
@@ -167,12 +170,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const markMinimapTouched = useCallback((event: SyntheticEvent) => {
     if (event.target instanceof Element && event.target.closest('.react-flow__minimap')) markViewTouched()
   }, [markViewTouched])
-  const fitFromButton = useCallback(() => {
-    viewTouched.current = false
-    // WP-2282 — 사용자가 「맞춤」 을 눌렀으니 이후 자동 다시 맞춤(크기 변화·시트 닫기)도 전체 범위로 맞춘다
-    fitMode.current = 'full'
-    fitNow()
-  }, [fitNow])
+  const { fit: fitFromButton, cancel: cancelFit } = useFitButton(fitNow, viewTouched, fitMode)
   // 좁은 폭 아래 시트를 닫을 때 사용자가 시야를 만지지 않았으면 처음 맞춤으로 돌린다(WP-2178) — 시트 위로 노드를 보이게 하려고 올린 시야가
   // 닫은 뒤에도 남아 노드가 왼쪽 위 도구 밑에 깔렸고, 시트를 연 동안 고쳐 바닥 저장 줄이 붙으면 캔버스도 줄어 있다(390×844 실화면).
   const sheetWasOpen = useRef(false)
@@ -188,6 +186,39 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const byNode = useMemo(() => problemsByNode(graph, problems.problems, showAsk, yaml), [graph, problems.problems, showAsk, yaml])
   // 「자동 정렬」 직전·직후 YAML — 지금 YAML 이 직후와 같은 동안만 「실행 취소」를 보인다(다른 편집이 끼면 덮지 않게).
   const [undoLayout, setUndoLayout] = useState<{ before: string; after: string } | null>(null)
+  // 「자동 정렬」은 누른 상태를 먼저 그린 뒤 계산·반영을 서로 다른 작업에서 한다(WP-3290) — 큰 그래프에서 클릭이 주 스레드를 오래 붙잡지 않게.
+  // 그사이 문서·읽기 전용이 바뀔 수 있으니 반영할 때는 최신 값을 읽는다 — layout effect 에서 고쳐, 커밋 직후에 도는 타이머도 옛 값을 보지 않는다.
+  const latest = useLatestLayout({ yaml, readOnly, onChange })
+  // 진행 중에 또 누른 것은 무시한다 — 단추를 끄면 초점이 빠지므로 ref 로 막는다
+  const layoutPending = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const runAutoLayout = async () => {
+    if (layoutPending.current) return
+    layoutPending.current = true
+    const base = yaml
+    try {
+      // 닫혔거나 읽기 전용이 됐거나 그사이 다른 편집이 있었으면 버린다 — 옛 문서의 결과로 덮지 않는다
+      const stale = () => !mounted.current || latest.current.readOnly || latest.current.yaml !== base
+      await afterNextPaint()
+      if (stale()) return
+      const after = autoLayout(base)
+      await sleep(0)
+      if (stale()) return
+      // 반영하며 다시 그릴 때 파싱까지 겹치지 않게 결과 문서를 여기서 먼저 읽어 둔다
+      warmEditorGraph(after)
+      await sleep(0)
+      if (stale()) return
+      // 이미 정렬된 상태에서 또 누르면 before===after 가 되어 실행 취소가 사라지므로 원래 before 를 지킨다
+      setUndoLayout((prev) => ({ before: base === prev?.after ? prev.before : base, after }))
+      latest.current.onChange(after)
+    } finally {
+      layoutPending.current = false
+    }
+  }
   // 노드·선은 공용 캔버스 모듈이 graph 에서 만든다(실행 보기 캔버스와 같은 그림 — WP-2237)
   // 직접 지정인데 지정표의 활성 사람이 0명인 노드(WP-2262) — 지정표를 받은 뒤 그 NODE 줄이 있는 노드만 센다
   const assignments = useWorkflowAssignments(workflowId).data
@@ -422,6 +453,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   }
   function openNode(key: string, tab: NodeDrawerTab = 'settings', focus?: DrawerFocus) {
     // focus 에 새 번호를 붙인다 — 같은 문제를 다시 골라도 열린 서랍의 칸이 접은 줄을 다시 펼치게(WP-2179 리뷰)
+    // 기다리는 「맞춤」은 버린다 — 늦은 맞춤이 연 노드를 시트 밑으로 되돌리지 않게(WP-3290)
+    cancelFit()
     changeDrawer(focus ? { kind: 'node', key, tab, focus: { ...focus, nonce: nextFocusNonce() } } : { kind: 'node', key, tab })
     setPendingReveal(key)
     lateReveal.current = { key }
@@ -591,12 +624,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
                 size="sm"
                 className={TOOL_BUTTON_CLASS}
                 disabled={readOnly}
-                onClick={() => {
-                  const after = autoLayout(yaml)
-                  // 이미 정렬된 상태에서 또 누르면 before===after 가 되어 실행 취소가 사라지므로 원래 before 를 지킨다
-                  setUndoLayout((prev) => ({ before: yaml === prev?.after ? prev.before : yaml, after }))
-                  onChange(after)
-                }}
+                onClick={() => void runAutoLayout()}
               >자동 정렬</Button>
               {canUndoLayout && (
                 <Button

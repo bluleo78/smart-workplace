@@ -24,6 +24,7 @@ import {
   moveStartStep,
   nextOutcomeKey,
   nextTriggerKind,
+  parseEditorGraph,
   parseMaxVisits,
   parseWorkflowGraph,
   parseWorkflowGraphCached,
@@ -51,6 +52,7 @@ import {
   updateStartStep,
   updateTrigger,
   updateTriggerSchedule,
+  warmEditorGraph,
   type WorkflowGraph,
 } from './graphYaml'
 import { SPEC } from './specFixture'
@@ -2176,4 +2178,15 @@ describe('parseWorkflowGraphCached (WP-2810 읽기 전용 경로 파싱 캐시)'
     // 편집기는 결과를 변이·재파싱하므로 원래 함수는 캐시하지 않는다
     expect(parseWorkflowGraph(FIXTURE)).not.toBe(parseWorkflowGraph(FIXTURE))
   })
+})
+
+// WP-3290 — 미리 읽어 둔 결과는 같은 원문에만, 고쳐도 원본이 남는 복사본으로 준다
+it('parseEditorGraph_warmedYaml_returnsCopyOfSameGraph', () => {
+  const yaml = 'nodes:\n  start:\n    type: start\n    next: done\n  done:\n    type: end\n'
+  warmEditorGraph(yaml)
+  const first = parseEditorGraph(yaml)
+  expect(first).toEqual(parseWorkflowGraph(yaml))
+  if ('graph' in first) first.graph.nodes.length = 0
+  expect(parseEditorGraph(yaml)).toEqual(parseWorkflowGraph(yaml))
+  expect(parseEditorGraph('nodes: {}\n')).toEqual(parseWorkflowGraph('nodes: {}\n'))
 })
