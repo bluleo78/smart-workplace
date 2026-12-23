@@ -20,6 +20,7 @@ import {
   useUpdateUserGroup,
 } from '@/hooks/queries/useUserGroupMutations'
 import { extractApiError } from '@/lib/api-error'
+import { cn } from '@/lib/utils'
 import { type UserGroupFormData, userGroupSchema } from '@/lib/validations/userGroup'
 import type { ContactSummary } from '@/types/contact'
 import type { GroupMemberType, UserGroupDetail, UserGroupVisibility } from '@/types/userGroup'
@@ -58,6 +59,12 @@ const sameMember = (a: PickedMember, b: PickedMember) =>
 /** 검색 결과 한 줄을 고른 멤버 모양으로 바꾼다. */
 const toPicked = (c: ContactSummary): PickedMember => ({ targetType: c.type, targetId: c.id, name: c.name })
 
+/**
+ * 잠겼거나 바쁜 칸·단추의 모양(WP-3291). disabled 로 끄면 쓰던 칸·누른 단추의 초점이 body 로 빠지므로,
+ * readOnly·aria-disabled 로 알리고 값 변경·제출은 처리 함수에서 무시하며 직접 흐리게 한다.
+ */
+const LOCKED_CLASS = 'cursor-progress opacity-50'
+
 /** 개인/공유 그룹 생성·편집 + 멤버 통합 검색 피커. visibility prop 으로 그룹 종류를 구분. */
 export function GroupForm({
   open, onOpenChange, group, parentOptions, visibility = 'PERSONAL', defaultParentId = null,
@@ -76,15 +83,21 @@ export function GroupForm({
   const [memberSearch, setMemberSearch] = useState('')
   const [results, setResults] = useState<ContactSummary[]>([])
   // 저장 회차(WP-3275) — 창을 여닫을 때마다 새 객체로 바꾼다. 앞 저장은 자기 회차만 고치고 새 창은 건드리지 않는다.
-  const sessionRef = useRef<{ saved: SavedGroup | null }>({ saved: null })
+  // saving 은 그 회차의 제출이 이미 시작됐다는 표시다 — 다시 그리기 전(같은 틱)의 두 번째 제출을 막는다(WP-3291).
+  const sessionRef = useRef<{ saved: SavedGroup | null; saving: boolean }>({ saved: null, saving: false })
+  // 이 창의 저장이 도는 중(WP-3291). 앞 회차의 저장은 새 창의 값을 건드리지 않고, 성공하면 닫히는 동안에도 켜 둔다.
+  const [locked, setLocked] = useState(false)
+  // 상위 그룹 목록의 열림 — 제어 상태로 두어 잠긴 동안 열리지 않게 한다(WP-3291).
+  const [parentOpen, setParentOpen] = useState(false)
   // 이 창에서 만든 그룹 id — 멤버 추가가 실패해 창이 남으면 상위 그룹 후보에서 뺀다(자기 자신은 상위가 될 수 없다).
   const [createdId, setCreatedId] = useState<number | null>(null)
 
   // 다이얼로그 열릴 때마다 상태 초기화/프리필
   useEffect(() => {
     // 닫을 때도 회차를 끝낸다 — 앞 저장이 다시 여는 순간에 끝나도 새 창을 닫지 못하게(WP-3275).
-    sessionRef.current = { saved: null }
+    sessionRef.current = { saved: null, saving: false }
     if (!open) return
+    setLocked(false)
     if (group) {
       const members = group.members.map((m) => ({ targetType: m.targetType, targetId: m.targetId, name: m.name }))
       sessionRef.current.saved = { id: group.id, name: group.name, parentId: group.parentId, members }
@@ -128,16 +141,25 @@ export function GroupForm({
   const isPicked = (c: ContactSummary) => picked.some((p) => sameMember(p, toPicked(c)))
 
   const togglePick = (c: ContactSummary) => {
+    // 저장하는 동안 고른 멤버는 그대로다 — 바꿔도 보내지 않고 창이 닫혀 사라진다(WP-3291).
+    if (locked) return
     const member = toPicked(c)
     setPicked((prev) => (isPicked(c) ? prev.filter((p) => !sameMember(p, member)) : [...prev, member]))
   }
+
+  // locked — 이 창의 저장이 네 요청 사이에 잠깐 비는 틈에도 풀리지 않게 한다(WP-3291).
+  // isPending 넷 — 앞 창의 요청이 도는 동안 새 창의 저장도 막는다(요청 사이의 틈까지 막지는 않는다).
+  const saving = locked || create.isPending || update.isPending || addMember.isPending || removeMember.isPending
 
   const onSubmit = form.handleSubmit(async (data) => {
     // 저장 도중 창을 닫고 다시 열 수 있으니, 시작할 때의 회차를 끝까지 쓴다(WP-3275).
     const session = sessionRef.current
     // 닫히는 동안(약 0.2초) 창이 아직 보여 「저장」이 눌릴 수 있다 — 회차는 이미 비어 새 그룹을 만들게 되므로 아무것도 하지 않는다.
     // 수정 창은 저장된 상태가 없으면 어떤 경우에도 만들기로 가지 않는다(WP-3275).
-    if (!open || (isEdit && !session.saved)) return
+    // 저장 중의 제출(연달아 누름·Enter)은 무시한다 — 단추를 disabled 로 끄지 않으므로 여기서 막는다(WP-3291).
+    if (!open || session.saving || saving || (isEdit && !session.saved)) return
+    session.saving = true
+    setLocked(true)
     try {
       let saved = session.saved
       // 생성·수정 요청은 성공하면 스스로 알린다. 그 알림이 떴는지 기억한다.
@@ -190,6 +212,9 @@ export function GroupForm({
       // 그새 새 창이 열렸으면 닫지 않는다.
       if (sessionRef.current === session) onOpenChange(false)
     } catch (err) {
+      // 실패하면 다시 저장할 수 있게 푼다. 성공 때는 풀지 않는다 — 닫히는 동안 또 눌려도 무시한다(WP-3291).
+      session.saving = false
+      if (sessionRef.current === session) setLocked(false)
       // 이름 중복(400, "이미 존재하는 그룹 이름입니다" 접두)은 토스트뿐 아니라 이름 필드에도
       // 인라인 에러로 노출한다(컨테이너류 이름 중복 하드 차단 정책 — #688/#696/#803 일괄 결정).
       // 그 외 400(부모 사이클 등)은 기존대로 토스트만 — 이름 필드와 무관한 에러이기 때문.
@@ -206,7 +231,6 @@ export function GroupForm({
     }
   })
 
-  const saving = create.isPending || update.isPending || addMember.isPending || removeMember.isPending
   // 창 제목·sr-only 설명 — 조직 그룹(「하위 조직 추가」 포함)과 내 그룹 중 무엇을 만드는지 제목으로 구분한다(WP-3265).
   const title = isEdit ? '그룹 수정' : visibility === 'SHARED' ? '새 조직 그룹' : '새 그룹'
 
@@ -224,18 +248,33 @@ export function GroupForm({
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-3">
           <FormField label="이름" htmlFor="g-name" error={form.formState.errors.name?.message}>
-            <Input id="g-name" data-testid="g-name" {...form.register('name')} />
+            {/* 저장하는 동안 고친 값은 보내지지 않고 사라지므로 잠근다(WP-3291). */}
+            <Input
+              id="g-name"
+              data-testid="g-name"
+              {...form.register('name')}
+              readOnly={locked}
+              className={cn(locked && LOCKED_CLASS)}
+            />
           </FormField>
           <FormField label="상위 그룹" htmlFor="g-parent">
             {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270).
                 Radix는 빈 문자열 value를 허용하지 않아 '__top__' 센티넬로 최상위(null)를 표현. */}
             <Select
+              open={parentOpen && !locked}
+              onOpenChange={(next) => setParentOpen(next && !locked)}
               value={form.watch('parentId') != null ? String(form.watch('parentId')) : '__top__'}
-              onValueChange={(v) =>
-                form.setValue('parentId', v === '__top__' ? null : Number(v))
-              }
+              onValueChange={(v) => {
+                // 닫힌 칸에서 글자를 쳐도 Radix 가 값을 바꾼다 — 저장하는 동안은 무시한다(WP-3291).
+                if (!locked) form.setValue('parentId', v === '__top__' ? null : Number(v))
+              }}
             >
-              <SelectTrigger id="g-parent" data-testid="g-parent" className="w-full">
+              <SelectTrigger
+                id="g-parent"
+                data-testid="g-parent"
+                aria-disabled={locked || undefined}
+                className={cn('w-full', locked && LOCKED_CLASS)}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -259,6 +298,8 @@ export function GroupForm({
               placeholder="멤버·외부 연락처 검색"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
+              readOnly={locked}
+              className={cn(locked && LOCKED_CLASS)}
             />
             {results.length > 0 && (
               <div className="max-h-40 overflow-y-auto rounded-md border">
@@ -268,7 +309,11 @@ export function GroupForm({
                     type="button"
                     data-testid={`g-member-result-${c.type}-${c.id}`}
                     onClick={() => togglePick(c)}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50"
+                    aria-disabled={locked || undefined}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50',
+                      locked && LOCKED_CLASS,
+                    )}
                   >
                     {/* min-w-0: flex 자식은 기본 min-width:auto 라 truncate 가 안 먹어 긴 이름이 창을 옆으로 늘렸다(WP-548) */}
                     {/* WP-2746: 말줄임(truncate)으로 잘린 긴 이름을 호버 title 로 전체 읽게 한다(아래 선택 칩과 같은 방식). */}
@@ -296,10 +341,11 @@ export function GroupForm({
                   <button
                     type="button"
                     data-testid={`g-picked-remove-${p.targetType}-${p.targetId}`}
-                    onClick={() =>
-                      setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
-                    }
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      if (!locked) setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
+                    }}
+                    aria-disabled={locked || undefined}
+                    className={cn('shrink-0 text-muted-foreground hover:text-foreground', locked && LOCKED_CLASS)}
                   >
                     ×
                   </button>
@@ -312,7 +358,14 @@ export function GroupForm({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               취소
             </Button>
-            <Button type="submit" disabled={saving} data-testid="g-save">
+            <Button
+              type="submit"
+              // 저장 중의 제출은 onSubmit 이 무시한다(WP-3291).
+              aria-disabled={saving || undefined}
+              aria-busy={saving || undefined}
+              className={cn(saving && LOCKED_CLASS)}
+              data-testid="g-save"
+            >
               {saving ? '저장 중…' : '저장'}
             </Button>
           </DialogFooter>

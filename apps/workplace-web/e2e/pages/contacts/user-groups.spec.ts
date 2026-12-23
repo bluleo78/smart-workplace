@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test'
 import { personalDetail, sharedDetail, tree } from '../../factories/userGroups.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectGroupHeadersAligned } from '../../fixtures/group-tree-header'
+import { gate } from '../../fixtures/wait'
 
 // GET /api/v1/user-groups → 트리(기본: 공유 1개 + 개인 1개)
 async function stubTree(page: Page, body = tree()) {
@@ -152,4 +153,51 @@ test('마우스로 연 새 그룹 창을 닫아 ＋ 로 초점이 돌아와도 �
   await page.keyboard.press('Shift+Tab')
   await expect(add).toBeFocused()
   await expect(page.getByRole('tooltip')).toHaveText('새 그룹')
+})
+
+// WP-3291: 저장하는 동안 입력을 잠가도 disabled 를 쓰지 않아, 누른 단추·쓰던 칸의 초점이 저장 중에도 실패 뒤에도 창에 남는다.
+// disabled 로 꺼진 요소의 초점이 body 로 빠지는 것은 실제 브라우저 동작이라 jsdom 이 가릴 수 없다.
+test('저장하는 동안과 실패한 뒤에도 초점이 창에 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stubContacts(page)
+  await stubTree(page)
+  // 만들기 응답을 요청마다 붙들었다가 held.release() 때 500 으로 답한다.
+  let held = gate()
+  let requests = 0
+  await page.route(
+    (url) => url.pathname === '/api/v1/user-groups',
+    async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      held = gate()
+      requests += 1
+      await held.p
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'boom' }) })
+    },
+  )
+  await page.goto('/contacts')
+  await page.getByTestId('group-create').click()
+  const name = page.getByTestId('g-name')
+  const save = page.getByTestId('g-save')
+  await name.fill('신규 그룹')
+
+  // (1) 저장 단추를 눌러 저장
+  await save.click()
+  await expect.poll(() => requests).toBe(1)
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toBeFocused()
+  held.release()
+  await expect(save).not.toHaveAttribute('aria-disabled')
+  await expect(save).toBeFocused()
+
+  // (2) 이름 칸에서 Enter 로 저장
+  await name.focus()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => requests).toBe(2)
+  await expect(name).toHaveAttribute('readonly')
+  await expect(name).toBeFocused()
+  held.release()
+  await expect(name).not.toHaveAttribute('readonly')
+  await expect(name).toBeFocused()
+  await page.keyboard.type('2')
+  await expect(name).toHaveValue('신규 그룹2')
 })
