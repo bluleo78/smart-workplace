@@ -55,11 +55,10 @@ export function IssueListTable({
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-32 min-w-32')}>마감</th>
           </tr>
         </thead>
-        {/* 구간 key 는 키 + 첫 행 id — 같은 프로젝트가 떨어져 두 번 나와도(이론상) 중복되지 않게(AiTasksTable 과 같은 규칙). */}
         {splitByProject(items).map((run, i) => {
           const headTid = `${rowTestIdPrefix}-project-${run.key}-head`
           return (
-            <tbody key={`${run.key}-${run.items[0].id}`} data-testid={`${rowTestIdPrefix}-project-${run.key}`}>
+            <tbody key={run.key} data-testid={`${rowTestIdPrefix}-project-${run.key}`}>
               <tr className="border-b" data-testid={headTid}>
                 <td colSpan={columnCount} className={cn('pb-2', i === 0 ? 'pt-3' : 'pt-6')}>
                   <ProjectRunHead run={run} tid={headTid} />
@@ -172,7 +171,7 @@ function IssueMobileList({
       {splitByProject(items).map((run) => {
         const headTid = `${rowTestIdPrefix}-project-${run.key}-head`
         return (
-          <Fragment key={`${run.key}-${run.items[0].id}`}>
+          <Fragment key={run.key}>
             <li className="px-1 pt-4 pb-1.5" data-testid={headTid}>
               <ProjectRunHead run={run} tid={headTid} />
             </li>

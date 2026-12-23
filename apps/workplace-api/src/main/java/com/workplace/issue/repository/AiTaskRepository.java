@@ -28,6 +28,7 @@ import static org.jooq.impl.DSL.when;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.AiTaskCounts;
 import com.workplace.issue.dto.AiTaskCursor;
+import com.workplace.issue.dto.AiTaskPageCursor;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
 import com.workplace.issue.workflow.domain.RunState;
@@ -68,7 +69,8 @@ import org.springframework.stereotype.Repository;
  * 가진 프로젝트가 먼저 — 그래서 뒤 프로젝트의 답변 필요 행은 앞 프로젝트의 작업 중 행 뒤에 온다). WP-1800 부터 묶음 안을 다시 「가족」(같은 묶음 결과에 든 가장
  * 윗 조상, 두 단계까지 — 에픽 머리 제외) 단위로 감싸 부모 바로 뒤에 진행 중인 하위가 온다 — 정렬 키 14개(프로젝트 순위, 프로젝트 최근 시각, 프로젝트 id, 묶음
  * 순위, 묶음 최근 시각, 묶음 키, 머리 순서, 가족 순위, 가족 최근 시각, 가족 키, 가족 머리, rank, sortAt, id)를 같은 14개로 된 복합
- * 커서({@link AiTaskCursor})로 넘긴다.
+ * 커서({@link AiTaskCursor})로 담는다. 순위는 요청마다 살아 있는 작업 상태로 다시 계산되므로 다음 페이지는 커서에 덧붙인 준 id 목록을 빼서 잇고, id
+ * 목록이 없을 때만 이 14개 키로 seek 한다({@link AiTaskPageCursor}, WP-3363).
  *
  * <p><b>미완료(live) 보기에서만</b> 최근 시각보다 id 를 먼저 비교해, 같은 순위 안에서는 불변 id 로 동률을 깬다(WP-690) — 미완료 보기의 최근
  * 시각(진행 중 작업의 마지막 보고 시각)은 보고가 올 때마다 바뀌어, 같은 순위 프로젝트/에픽/행 순서가 조회마다 흔들리는 원인이었다. 완료(done) 보기의 최근 시각(종료
@@ -95,7 +97,7 @@ public class AiTaskRepository {
       List<String> agentStates,
       List<String> statuses,
       List<String> priorities,
-      AiTaskCursor cursor,
+      AiTaskPageCursor cursor,
       int size) {}
 
   /**
@@ -133,7 +135,7 @@ public class AiTaskRepository {
       Instant familyLiveAt,
       boolean familyStale) {
 
-    /** 이 행 다음부터 이어 읽는 커서 — 정렬 키 14개를 그대로 옮긴다(WP-1800 가족 4키 포함). */
+    /** 이 행의 정렬 키 커서 — 정렬 키 14개를 그대로 옮긴다(WP-1800 가족 4키 포함). */
     public AiTaskCursor toCursor() {
       return new AiTaskCursor(
           projectRank,
@@ -852,9 +854,14 @@ public class AiTaskRepository {
     // 시각(종료 시각)은 바뀌지 않는 안정적인 값이자 "최근 종료가 있는 프로젝트가 위" 라는 의도된 동작이라 그대로 둔다.
     boolean liveTieBreak = terminal.isEmpty();
 
+    // 커서가 준 id 목록을 담고 있으면 정렬 키로 seek 하지 않고 그 id 만 뺀다(WP-3363) — 순위는 요청마다 다시 계산되므로 급해진 행이 커서
+    // 앞으로 넘어가도 빠지지 않는다. 바깥 단에서 거르므로 묶음·프로젝트 창 함수 값은 그대로다. id 는 배열 하나로 바인드한다.
     Condition seek = noCondition();
-    if (q.cursor() != null) {
-      AiTaskCursor c = q.cursor();
+    if (q.cursor() != null && q.cursor().seenIds() != null) {
+      seek = ISSUE.ID.ne(DSL.all(q.cursor().seenIds().toArray(Long[]::new)));
+    } else if (q.cursor() != null) {
+      // id 목록이 없는 커서(배포 전·상한 초과)는 정렬 키로 잇는다.
+      AiTaskCursor c = q.cursor().position();
       SeekKey<?> projectId = SeekKey.desc(rProject, c.projectId());
       SeekKey<?> projectSortAt = SeekKey.desc(pSortAt, utc(c.projectSortAt()));
       SeekKey<?> groupIdKey = SeekKey.desc(rGroup, c.groupKey());

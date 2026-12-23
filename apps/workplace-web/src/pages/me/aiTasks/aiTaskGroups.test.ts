@@ -69,6 +69,27 @@ describe('groupAiTasks', () => {
     expect(out[0]).toMatchObject({ kind: 'group', children: [{ number: 421 }, { number: 422 }, { number: 423 }] })
   })
 
+  it('이어 받는 중 순서가 바뀌어 떨어져 다시 온 묶음은 앞 묶음에 합친다(WP-3363)', () => {
+    const parent = { number: 420, title: '알림', type: epicType, status: 'TODO' }
+    const out = groupAiTasks([
+      it_(421, g(420, 2), { parent } as never),
+      it_(440, none(2)),
+      it_(422, g(420, 2), { parent } as never),
+      it_(441, none(2)),
+    ])
+    expect(out).toMatchObject([
+      { key: 'WP-420', children: [{ number: 421 }, { number: 422 }] },
+      { key: 'WP-no-epic', children: [{ number: 440 }, { number: 441 }] },
+    ])
+    expect(out).toHaveLength(2)
+  })
+  it('에픽 행이 하위보다 늦게 와도 머리가 된다(WP-3363)', () => {
+    const parent = { number: 420, title: '알림', type: epicType, status: 'TODO' }
+    const out = groupAiTasks([it_(421, g(420, 1), { parent } as never), it_(440, none(1)), it_(420, g(420, 1), { type: epicType as never })])
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ key: 'WP-420', head: { number: 420 }, children: [{ number: 421 }] })
+  })
+
   // 가족 정보(WP-1800) — 서버는 머리 행 뒤에 하위·손자를 연속으로 준다.
   const fam = (family: AiTaskFamily) => ({ ...none(5), family }) as AiTaskGroup
   it('family.headNumber 가 앞선 머리를 가리키는 연속 행은 그 머리의 subRows 로 간다(WP-1800)', () => {
@@ -80,6 +101,16 @@ describe('groupAiTasks', () => {
     const out = groupAiTasks([p2, g2, c2, p1, c1])
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ kind: 'noEpic', children: [p2, p1], subRows: { [p2.id]: [g2, c2], [p1.id]: [c1] } })
+  })
+  it('다른 묶음을 사이에 두고 떨어져 온 하위도 앞선 머리의 subRows 로 간다(WP-3363)', () => {
+    const p = it_(2, fam({ lastReportAt: '2026-01-01T00:00:00Z', stale: false }))
+    const c = it_(12, fam({ headNumber: 2 }))
+    const out = groupAiTasks([p, it_(412, g(412, 1), { type: epicType as never }), c])
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ kind: 'noEpic', children: [p], subRows: { [p.id]: [c] } })
+  })
+  it('「에픽 없음」 건수는 가장 나중에 받은 서버 값(WP-3363)', () => {
+    expect(groupAiTasks([it_(440, none(1)), it_(441, none(2))])[0]).toMatchObject({ kind: 'noEpic', size: 2 })
   })
   it('에픽 묶음에서도 하위는 머리 행 subRows 로 간다(WP-1800)', () => {
     const e = it_(412, g(412, 3), { type: epicType as never })

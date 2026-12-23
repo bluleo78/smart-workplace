@@ -6,9 +6,9 @@ import static com.workplace.issue.service.SearchParams.trimToNull;
 import com.workplace.global.dto.UserSummary;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.AiTaskCounts;
-import com.workplace.issue.dto.AiTaskCursor;
 import com.workplace.issue.dto.AiTaskFamily;
 import com.workplace.issue.dto.AiTaskGroup;
+import com.workplace.issue.dto.AiTaskPageCursor;
 import com.workplace.issue.dto.AiTaskProject;
 import com.workplace.issue.dto.IssueRecurrenceSummary;
 import com.workplace.issue.dto.IssueResponse;
@@ -40,7 +40,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * AI 위임 작업 목록·건수(WP-377 §5.2). 쿼리 파라미터를 {@link AiTaskQuery} 로 정규화해 {@link AiTaskRepository} 로 조회하고,
  * 항목은 이슈 목록과 같은 응답 모양({@link IssueSearchService#assembleItems})으로 조립한 뒤 에픽 묶음 정보(aiGroup, WP-375)를
- * 붙인다. /me/issues 의 (updated_at, id) 커서로는 묶음 단위 급한 순 정렬을 넘길 수 없어 전용 복합 커서를 쓴다.
+ * 붙인다. /me/issues 의 (updated_at, id) 커서로는 묶음 단위 급한 순 정렬을 넘길 수 없어 전용 커서({@link AiTaskPageCursor})를
+ * 쓴다.
  */
 @Service
 @Transactional(readOnly = true)
@@ -59,8 +60,8 @@ public class AiTaskSearchService {
   private final UserRepository userRepository;
 
   /**
-   * 프로젝트 → 에픽 묶음 단위 급한 순 한 페이지(WP-375, WP-426). 마지막 행의 정렬 키 10개가 다음 커서, 에픽 묶음 행에는 aiGroup 을, 모든 행에는
-   * 프로젝트 머리용 aiProject 를 싣는다.
+   * 프로젝트 → 에픽 묶음 단위 급한 순 한 페이지(WP-375, WP-426). 다음 커서({@link AiTaskPageCursor})는 마지막 행의 정렬 키와 지금까지
+   * 준 id 를 담고, 에픽 묶음 행에는 aiGroup 을, 모든 행에는 프로젝트 머리용 aiProject 를 싣는다.
    */
   public IssueSearchResponse search(long callerId, Map<String, String> params) {
     AiTaskQuery query = parse(params);
@@ -132,7 +133,9 @@ public class AiTaskSearchService {
     boolean hasMore = false;
     if (!rows.isEmpty() && rows.size() >= query.size()) {
       AiTaskRow last = rows.get(rows.size() - 1);
-      nextCursor = last.toCursor().encode();
+      // 다음 커서에는 지금까지 준 id 를 모두 담는다(WP-3363) — 이어 받는 중 정렬이 바뀌어도 빠짐·중복이 없다.
+      List<Long> pageIds = issueRows.stream().map(IssueRow::id).toList();
+      nextCursor = AiTaskPageCursor.next(query.cursor(), last.toCursor(), pageIds).encode();
       hasMore = true;
     }
     return new IssueSearchResponse(withGroups, nextCursor, hasMore);
@@ -263,7 +266,7 @@ public class AiTaskSearchService {
             .toList();
 
     String cursorStr = trimToNull(p.get("cursor"));
-    AiTaskCursor cursor = cursorStr == null ? null : AiTaskCursor.decode(cursorStr);
+    AiTaskPageCursor cursor = cursorStr == null ? null : AiTaskPageCursor.decode(cursorStr);
 
     int size = SearchParams.size(p.get("size"));
     return new AiTaskQuery(

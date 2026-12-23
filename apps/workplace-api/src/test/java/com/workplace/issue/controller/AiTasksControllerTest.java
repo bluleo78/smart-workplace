@@ -37,6 +37,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1713,7 +1714,8 @@ class AiTasksControllerTest extends IntegrationTestBase {
     JsonNode first = getJson("/api/v1/me/ai-tasks?size=1");
     String raw =
         new String(
-            java.util.Base64.getUrlDecoder().decode(first.get("nextCursor").asString()),
+            java.util.Base64.getUrlDecoder()
+                .decode(first.get("nextCursor").asString().split("\\.", 2)[0]),
             java.nio.charset.StandardCharsets.UTF_8);
     String[] parts = raw.split("\\|", -1);
     assertThat(parts).hasSize(14);
@@ -1732,6 +1734,116 @@ class AiTasksControllerTest extends IntegrationTestBase {
     JsonNode next = getJson("/api/v1/me/ai-tasks?size=1&cursor=" + oldCursor);
     assertThat(next.get("items")).hasSize(1);
     assertThat(titles(next)).doesNotContainAnyElementsOf(titles(first));
+  }
+
+  /** 다음 페이지 — cursor 가 null 이면 첫 페이지(WP-3363 이어 받기 시나리오 공용). */
+  private JsonNode page(String url, JsonNode previous) throws Exception {
+    if (previous == null) return getJson(url);
+    return getJson(url + "&cursor=" + previous.get("nextCursor").asString());
+  }
+
+  /** 진행 중 작업의 상태만 바꾼다 — 이어 받는 중 상태가 갱신되는 상황. */
+  private void changeState(long issueId, String state) {
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, state)
+        .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+        .execute();
+  }
+
+  /** AI 담당·작업 중 이슈를 count 개 만든다 — 제목(w0…) → id. */
+  private Map<String, Long> workingIssues(int count) {
+    Map<String, Long> ids = new LinkedHashMap<>();
+    for (int i = 0; i < count; i++) {
+      long id = issue("w" + i, me);
+      assign(id, agent);
+      work(id, agent, "WORKING");
+      ids.put("w" + i, id);
+    }
+    return ids;
+  }
+
+  @Test
+  void 이어_받는_중_상태가_바뀌어도_빠지거나_겹치지_않는다_WP3363() throws Exception {
+    Map<String, Long> ids = workingIssues(11);
+    String url = "/api/v1/me/ai-tasks?scope=ALL&size=3";
+    List<String> seen = new ArrayList<>();
+    JsonNode page = null;
+    int pages = 0;
+    do {
+      page = page(url, page);
+      seen.addAll(titles(page));
+      // 아직 안 온 행 하나는 급해지게(앞으로 이동), 이미 온 행 하나는 덜 급해지게(뒤로 이동) 바꾼다.
+      for (String t : ids.keySet()) {
+        if (!seen.contains(t)) {
+          changeState(ids.get(t), "INPUT_REQUIRED");
+          break;
+        }
+      }
+      changeState(ids.get(seen.get(pages)), "SCHEDULED");
+      assertThat(++pages).as("페이지 순회가 끝나지 않는다").isLessThan(10);
+    } while (page.get("hasMore").asBoolean());
+
+    assertThat(seen).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(ids.keySet());
+  }
+
+  @Test
+  void 이어_받는_중_급해진_행은_다음_페이지_맨_앞에_온다_WP3363() throws Exception {
+    Map<String, Long> ids = workingIssues(6);
+    String url = "/api/v1/me/ai-tasks?scope=ALL&size=2";
+    JsonNode first = page(url, null);
+    String urgent =
+        ids.keySet().stream().filter(t -> !titles(first).contains(t)).findFirst().orElseThrow();
+    changeState(ids.get(urgent), "INPUT_REQUIRED");
+
+    assertThat(titles(page(url, first))).first().isEqualTo(urgent);
+  }
+
+  @Test
+  void 완료_보기도_이어_받는_중_새로_끝난_작업이_있어도_빠지지_않는다_WP3363() throws Exception {
+    // A(기본 프로젝트)는 오래전에 끝나 뒤에, B 는 최근에 끝나 앞에 선다. A 에는 아직 진행 중인 이슈가 하나 있다.
+    long pb = otherProject("P-b");
+    List<String> ended = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      long a = issue("a" + i, me);
+      assign(a, agent);
+      endedWork(a, agent, "COMPLETED", REF.minus(Duration.ofDays(10 + i)));
+      long b = issueIn(pb, "b" + i, me);
+      assign(b, agent);
+      endedWork(b, agent, "COMPLETED", REF.minus(Duration.ofDays(1 + i)));
+      ended.add("a" + i);
+      ended.add("b" + i);
+    }
+    long live = issue("live", me);
+    assign(live, agent);
+    work(live, agent, "WORKING");
+
+    String url = "/api/v1/me/ai-tasks?size=2&agentState=" + DONE_STATES;
+    JsonNode page = page(url, null);
+    List<String> seen = new ArrayList<>(titles(page));
+    assertThat(seen).containsExactly("b0", "b1");
+    // A 의 진행 중 이슈가 방금 끝난다 — A 프로젝트가 맨 위로 올라간다.
+    endWork(live);
+    int pages = 1;
+    while (page.get("hasMore").asBoolean()) {
+      page = page(url, page);
+      seen.addAll(titles(page));
+      assertThat(++pages).as("페이지 순회가 끝나지 않는다").isLessThan(10);
+    }
+
+    assertThat(seen).doesNotHaveDuplicates().containsAll(ended);
+  }
+
+  @Test
+  void id_목록_없는_커서도_다음_페이지를_준다_WP3363() throws Exception {
+    workingIssues(5);
+    String url = "/api/v1/me/ai-tasks?scope=ALL&size=2";
+    JsonNode first = page(url, null);
+    // 배포 전 커서 — 정렬 키 부분만 있다. 상태가 그대로면 온전한 커서와 같은 페이지를 준다.
+    String positionOnly = first.get("nextCursor").asString().split("\\.", 2)[0];
+
+    assertThat(titles(getJson(url + "&cursor=" + positionOnly)))
+        .hasSize(2)
+        .containsExactlyElementsOf(titles(page(url, first)));
   }
 
   // ---------------------------------------------------------------- 프로젝트 묶음(WP-426)
