@@ -135,9 +135,13 @@ export function GroupForm({
   const onSubmit = form.handleSubmit(async (data) => {
     // 저장 도중 창을 닫고 다시 열 수 있으니, 시작할 때의 회차를 끝까지 쓴다(WP-3275).
     const session = sessionRef.current
+    // 닫히는 동안(약 0.2초) 창이 아직 보여 「저장」이 눌릴 수 있다 — 회차는 이미 비어 새 그룹을 만들게 되므로 아무것도 하지 않는다.
+    // 수정 창은 저장된 상태가 없으면 어떤 경우에도 만들기로 가지 않는다(WP-3275).
+    if (!open || (isEdit && !session.saved)) return
     try {
       let saved = session.saved
-      let updated = false
+      // 생성·수정 요청은 성공하면 스스로 알린다. 그 알림이 떴는지 기억한다.
+      let notified = false
       if (!saved) {
         // visibility prop 으로 동적화 — PERSONAL(기본) · SHARED 모두 지원
         const created = await create.mutateAsync({
@@ -149,6 +153,7 @@ export function GroupForm({
         })
         saved = { id: created.id, name: data.name, parentId: data.parentId, members: [] }
         session.saved = saved
+        notified = true
         if (sessionRef.current === session) setCreatedId(created.id)
       } else {
         // 저장된 것과 다른 칸만 보낸다(WP-3275) — 저장 중 취소하고 다시 연 수정 창은 앞 저장 전의 값을 들고 있을 수 있어,
@@ -166,7 +171,7 @@ export function GroupForm({
           })
           saved.name = data.name
           saved.parentId = data.parentId
-          updated = true
+          notified = true
         }
       }
       // 멤버 diff 적용 — 하나 성공할 때마다 저장 상태를 고쳐, 중간에 실패해도 다시 저장할 때 같은 요청을 되풀이하지 않는다.
@@ -180,8 +185,8 @@ export function GroupForm({
         await addMember.mutateAsync({ id: saved.id, body: { targetType: p.targetType, targetId: p.targetId } })
         saved.members = [...saved.members, p]
       }
-      // 멤버만 고친 저장은 update 의 성공 토스트가 없다 — 수정 창은 늘 저장됐다고 알린다.
-      if (isEdit && !updated) toast.success('그룹을 수정했습니다')
+      // 멤버만 고친 저장은 알림이 없다 — 수정 창이든, 멤버 추가가 실패해 다시 저장한 새 그룹 창이든 저장됐다고 알린다.
+      if (!notified) toast.success('그룹을 수정했습니다')
       // 그새 새 창이 열렸으면 닫지 않는다.
       if (sessionRef.current === session) onOpenChange(false)
     } catch (err) {
