@@ -766,9 +766,33 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     verify(calendarTransport, never()).createEvent(anyLong(), any(), any(), any());
   }
 
+  /** 규칙을 뺀(null) 이동은 기존 반복을 유지하므로 반복 일정의 Outlook 이동으로 거절한다 — 422, Graph 미호출, 규칙 그대로(WP-3351). */
+  @Test
+  void update_local_recurring_event_move_without_rule_is_rejected_422() {
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created =
+        eventService.create(ownerId, req(localCal, "FREQ=DAILY;COUNT=3"));
+
+    assertThatThrownBy(
+            () ->
+                eventService.update(
+                    ownerId,
+                    created.id(),
+                    moveReq(extCalId),
+                    com.workplace.calendar.dto.EditScope.ALL,
+                    null))
+        .isInstanceOf(
+            com.workplace.calendar.exception.LocalToExternalMoveNotSupportedException.class)
+        .hasMessageContaining("반복");
+    verify(calendarTransport, never()).createEvent(anyLong(), any(), any(), any());
+    CalendarEventResponse after = eventService.get(ownerId, created.id());
+    assertThat(after.calendarId()).isEqualTo(localCal);
+    assertThat(after.recurrenceRule()).isEqualTo("FREQ=DAILY;COUNT=3");
+  }
+
   /**
-   * 수정 요청은 전체 교체라 recurrenceRule=null 은 「반복 해제」다 — 반복을 풀며 「전체 일정」으로 옮기면 결과가 단일 일정이므로 Outlook 에 만들고
-   * 연결한다(WP-2155).
+   * 수정 요청의 recurrenceRule="" 은 「반복 해제」다(WP-3351 부터 null 은 유지) — 반복을 풀며 「전체 일정」으로 옮기면 결과가 단일 일정이므로
+   * Outlook 에 만들고 연결한다(WP-2155).
    */
   @Test
   void update_recurring_event_cleared_and_moved_whole_series_converts() {
@@ -779,7 +803,11 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
         eventService.create(ownerId, req(localCal, "FREQ=DAILY;COUNT=3"));
 
     eventService.update(
-        ownerId, created.id(), moveReq(extCalId), com.workplace.calendar.dto.EditScope.ALL, null);
+        ownerId,
+        created.id(),
+        moveReq(extCalId).withRecurrenceRule(""),
+        com.workplace.calendar.dto.EditScope.ALL,
+        null);
 
     verify(calendarTransport).createEvent(eq(ownerId), any(), eq("gcal-write"), any());
     CalendarEventResponse after = eventService.get(ownerId, created.id());
@@ -806,7 +834,7 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
                 eventService.update(
                     ownerId,
                     created.id(),
-                    moveReq(extCalId),
+                    moveReq(extCalId).withRecurrenceRule(""),
                     com.workplace.calendar.dto.EditScope.ALL,
                     null))
         .isInstanceOf(
@@ -1245,6 +1273,44 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     CalendarEventResponse after = eventService.get(ownerId, created.id());
     assertThat(after.calendarId()).isEqualTo(localCal);
     assertThat(after.title()).isEqualTo("회의");
+  }
+
+  /**
+   * Graph 생성 사이에 다른 요청이 같은 일정을 반복으로 바꾸면(버전 없는 요청) 잠금 뒤 409 — 규칙을 안 보낸 이동은 그 반복을 이어받으므로, 막지 않으면 반복
+   * 일정이 Outlook 의 단일 일정에 연결된다. 방금 만든 Outlook 일정은 지운다(WP-3351).
+   */
+  @Test
+  void update_move_turned_recurring_under_lock_conflicts_and_deletes_created_graph_event() {
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created = eventService.create(ownerId, req(localCal, null));
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenAnswer(
+            inv -> {
+              new TransactionTemplate(txManager)
+                  .executeWithoutResult(
+                      s ->
+                          dsl.update(CALENDAR_EVENT)
+                              .set(CALENDAR_EVENT.RECURRENCE_RULE, "FREQ=WEEKLY")
+                              .where(CALENDAR_EVENT.ID.eq(created.id()))
+                              .execute());
+              return "graph-single";
+            });
+
+    assertThatThrownBy(
+            () ->
+                eventService.update(
+                    ownerId,
+                    created.id(),
+                    moveReq(extCalId),
+                    com.workplace.calendar.dto.EditScope.ALL,
+                    null))
+        .isInstanceOf(com.workplace.calendar.exception.CalendarEventConflictException.class);
+
+    verify(calendarTransport).deleteEvent(eq(ownerId), any(), eq("graph-single"));
+    assertThat(externalIdOf(created.id())).isNull();
+    CalendarEventResponse after = eventService.get(ownerId, created.id());
+    assertThat(after.calendarId()).isEqualTo(localCal);
+    assertThat(after.recurrenceRule()).isEqualTo("FREQ=WEEKLY");
   }
 
   /**

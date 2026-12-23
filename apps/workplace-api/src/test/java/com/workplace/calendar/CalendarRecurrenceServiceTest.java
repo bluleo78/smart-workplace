@@ -727,7 +727,7 @@ class CalendarRecurrenceServiceTest extends IntegrationTestBase {
     assertThat(service.get(u, master.id()).startsAt()).isEqualTo(first);
   }
 
-  /** WP-1915 후속: 반복을 푸는 「전체 일정」(req 에 RRULE 없음)은 이동량을 적용하지 않는다 — 편집한 회차 자리에 단일 일정이 남는다. */
+  /** WP-1915 후속: 반복을 푸는 「전체 일정」(req 의 RRULE 이 빈 문자열)은 이동량을 적용하지 않는다 — 편집한 회차 자리에 단일 일정이 남는다. */
   @Test
   void updateScopeAll_removingRecurrence_keepsEditedOccurrence() {
     long u = user();
@@ -736,7 +736,7 @@ class CalendarRecurrenceServiceTest extends IntegrationTestBase {
         service.create(u, recurringReq("FREQ=WEEKLY;COUNT=3", first, first.plusHours(1)));
     OffsetDateTime third = first.plusWeeks(2);
 
-    service.update(u, master.id(), editReq("반복 끔", null, third), EditScope.ALL, third);
+    service.update(u, master.id(), editReq("반복 끔", "", third), EditScope.ALL, third);
 
     CalendarEventResponse single = service.get(u, master.id());
     assertThat(single.recurrenceRule()).isNull();

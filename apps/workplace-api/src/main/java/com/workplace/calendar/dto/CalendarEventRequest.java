@@ -12,13 +12,16 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.OffsetDateTime;
 import java.util.List;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * 일정 생성/수정 요청. endsAt 은 startsAt 보다 뒤여야 한다.
  *
  * @param description 설명(선택). 10000자 이하 — 목록 응답에도 실리므로 상한을 둔다.
  * @param reminderMinutes 시작 N분 전 리마인더(예: 10·60·1440). null 이면 리마인더 없음(수정 시 기존 리마인더 제거).
- * @param recurrenceRule RFC5545 RRULE 문자열(예: FREQ=WEEKLY). null 이면 단일(비반복) 일정.
+ * @param recurrenceRule RFC5545 RRULE 문자열(예: FREQ=WEEKLY). null 이면 「안 보냄」 — 수정 때 기존 반복을 이어 쓰고, 생성
+ *     때는 단일(비반복) 일정. 빈 문자열(JSON null 도 여기로 바뀐다, {@link ClearableTextDeserializer})이면 반복 없음(수정 때 반복
+ *     끄기, WP-3351).
  * @param attendeeUserIds 초대할 참석자 user_id 목록(주최자 제외). null 허용 — 빈 리스트로 정규화.
  * @param calendarId 소속 캘린더 id. null 이면 서버가 기본 캘린더로 resolve.
  * @param tagIds 이 일정에 붙일 내 태그 id(WP-801) — null 이면 태그를 건드리지 않는다(MCP·AI 등 태그를 모르는 호출자). 빈 목록이면 내 태그를
@@ -40,7 +43,9 @@ public record CalendarEventRequest(
     @Size(max = 32) String color,
     // 상한 4주(40320분, 구글 캘린더와 같은 한도) — 없으면 몇 년 앞선 리마인더가 저장돼 일정 등록 직후 알림이 나갔다(WP-799).
     @Min(0) @Max(value = 40320, message = "리마인더는 일정 4주 전까지만 설정할 수 있습니다") Integer reminderMinutes,
-    @Size(max = 500) String recurrenceRule,
+    // 키 없음(null)과 JSON null("")을 가른다 — 빼고 보낸 수정이 남은 회차를 지우지 않게(WP-3351)
+    @Size(max = 500) @JsonDeserialize(using = ClearableTextDeserializer.class)
+        String recurrenceRule,
     // 같은 id 를 수만 번 넣으면 요청 하나가 수 초 걸렸다(WP-794).
     @Size(max = 500, message = "참석자는 한 번에 500명까지 초대할 수 있습니다") List<Long> attendeeUserIds,
     Long calendarId,
@@ -135,6 +140,24 @@ public record CalendarEventRequest(
         calendarId,
         tagIds,
         newShowAs);
+  }
+
+  /** 반복 규칙만 바꾼 사본(WP-3351) — 서비스가 대상 일정을 읽은 뒤 「안 보냄」·「끄기」를 실제 규칙으로 풀 때 쓴다. */
+  public CalendarEventRequest withRecurrenceRule(String newRule) {
+    return new CalendarEventRequest(
+        title,
+        description,
+        startsAt,
+        endsAt,
+        allDay,
+        location,
+        color,
+        reminderMinutes,
+        newRule,
+        attendeeUserIds,
+        calendarId,
+        tagIds,
+        showAs);
   }
 
   /**

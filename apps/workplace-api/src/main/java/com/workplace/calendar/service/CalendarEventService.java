@@ -1157,12 +1157,8 @@ public class CalendarEventService {
                 repo.update(id, req);
                 // 외부 동기화 일정은 항상 단일(반복 미지원, 위에서 차단) — 시작시각 변경 여부만 보면 됨.
                 boolean scheduleChanged = !before.startsAt().equals(req.startsAt());
-                applyReminder(
-                    id,
-                    req.reminderMinutes(),
-                    req.startsAt(),
-                    req.recurrenceRule(),
-                    scheduleChanged);
+                // 외부 일정은 늘 단일이다 — 요청의 규칙 자리("" 또는 null)는 보지 않는다(WP-3351).
+                applyReminder(id, req.reminderMinutes(), req.startsAt(), null, scheduleChanged);
                 // 내부 참석자에게 변경 알림(WP-712). 응답은 되돌리지 않는다 — 외부 일정의 응답은 동기화가 원본(Graph)에서 다시 덮어쓴다.
                 noticeIfRescheduled(
                     callerId,
@@ -1248,6 +1244,14 @@ public class CalendarEventService {
                     repo.findExternalRef(id)
                         .orElseThrow(() -> new CalendarEventNotFoundException(id));
                 if (ref.eventExternalId() != null) throw new CalendarEventConflictException();
+                // 규칙을 안 보낸 전환은 단일 일정일 때만 여기까지 온다(WP-3351). 그사이 반복으로 바뀌었으면 아래에서 그 규칙을 이어받아
+                // 반복 일정이 Outlook 의 단일 일정에 연결되므로 409 로 끝낸다.
+                if (req.recurrenceRule() == null
+                    && repo.findById(callerId, id)
+                        .map(e -> hasRecurrence(e.recurrenceRule()))
+                        .orElse(false)) {
+                  throw new CalendarEventConflictException();
+                }
                 List<Long> beforeAttendees = internalAttendeeIds(id);
                 // 태그는 연결 뒤 Outlook 범주로 쓰므로 여기서는 뺀다(앱 태그로 붙지 않게).
                 doUpdateLocal(
@@ -1318,6 +1322,8 @@ public class CalendarEventService {
                 isMovingShiftRequest(scope, occurrenceDate, req))
             .target();
     requirePreLockedCalendar(req, scope, target, preLockedCalendarId);
+    // 잠근 대상 행을 기준으로 「규칙 안 보냄」·「반복 끄기」를 푼다(WP-3351) — 이 아래 effective 의 null 은 「반복 없음」이다.
+    CalendarEventRequest effective = withResolvedRecurrence(req, target, scope, occurrenceDate);
     // 로컬 일정의 버전 비교는 여기 한 곳뿐이다 — 잠금 아래에서 보므로 거의 동시에 들어온 두 저장 중 뒤의 것은 앞 저장이 올린
     // updatedAt 을 읽고 막힌다(WP-1920).
     requireVersion(callerId, target, occurrenceDate, expectedUpdatedAt);
@@ -1329,10 +1335,12 @@ public class CalendarEventService {
         repo.moveSingleEventToCalendar(id, resolved);
       }
       // 「전체 일정」은 대상 회차를 옮긴 만큼만 시리즈 전체를 밀어 재기준하지 않는다(WP-1915).
-      // 반복 해제(req 에 RRULE 없음)·occurrenceDate 없는 ALL 은 이동량 재조립 대상이 아니다 — 조건이 없으면
+      // 반복 끄기·occurrenceDate 없는 ALL 은 이동량 재조립 대상이 아니다 — 조건이 없으면
       // delta 0 이어도 마스터 기준일로 재조립돼 편집한 회차가 아니라 시리즈 첫 회차로 일정이 끌려간다.
+      // 판정은 풀기 전 요청(req)으로 한다 — 푼 뒤에는 「끄기」와 「안 보냄」이 갈리지 않는다(WP-3351).
       boolean shifted = isShiftedAllScope(target, req, scope, occurrenceDate);
-      CalendarEventRequest writeReq = shifted ? shiftAllScope(target, req, occurrenceDate) : req;
+      CalendarEventRequest writeReq =
+          shifted ? shiftAllScope(target, effective, occurrenceDate) : effective;
       repo.update(id, writeReq);
       // 마스터와 같은 tx 안에서 — 부분 적용을 남기지 않는다(옮기는 대상·이유는 shiftOccurrenceArtifacts javadoc).
       if (shifted) {
@@ -1364,9 +1372,9 @@ public class CalendarEventService {
     }
 
     if (scope == EditScope.THIS) {
-      return updateThisOccurrence(callerId, id, req, occurrenceDate);
+      return updateThisOccurrence(callerId, id, effective, occurrenceDate);
     }
-    return updateFollowing(callerId, target, req, occurrenceDate);
+    return updateFollowing(callerId, target, effective, occurrenceDate);
   }
 
   /**
@@ -1594,20 +1602,7 @@ public class CalendarEventService {
               + (before + 1)
               + "회 이상으로 정하세요");
     }
-    return new CalendarEventRequest(
-        req.title(),
-        req.description(),
-        req.startsAt(),
-        req.endsAt(),
-        req.allDay(),
-        req.location(),
-        req.color(),
-        req.reminderMinutes(),
-        RecurrenceExpander.withCount(req.recurrenceRule(), remaining),
-        req.attendeeUserIds(),
-        req.calendarId(),
-        req.tagIds(),
-        req.showAs());
+    return req.withRecurrenceRule(RecurrenceExpander.withCount(req.recurrenceRule(), remaining));
   }
 
   /**
@@ -2332,14 +2327,21 @@ public class CalendarEventService {
     // 취소 회차 거절은 실제로 옮길 때만 한다 — 이동량 0 인 scope=ALL 수정(제목·규칙만)은 취소된 회차도 기준이 될 수 있다(WP-1927 리뷰 후속).
     requireOccurrenceDateIfRecurring(
         cur, scope, occurrenceDate, isMovingShiftRequest(scope, occurrenceDate, req));
+    // 안 보낸 규칙은 대상 행의 것을 이어 쓴다(WP-3351) — 실행(doUpdateLocal)과 같은 함수로 풀어야 사전검증과 결과가 어긋나지 않는다.
+    CalendarEventRequest effective = withResolvedRecurrence(req, cur, scope, occurrenceDate);
     // 이동 뒤 조합(새 시작 + 옮긴 규칙)으로 검증한다 — 이동 전 req.startsAt 기준이면 UNTIL 이 겹쳐 맞는 이동도 400 으로 막혔다
     // (WP-1915 반려 2). 규칙 후보의 전개 견적 검증(WP-1927)도 seriesShift 안에서 먼저 걸려, 옮길 수 없는 반복 규칙의 이동은
     // 쓰기가 일어나기 전에 여기서 400 이 나온다. 이동 요청이어도 대상이 반복 행이 아니면(단일 일정) 요청 그대로 본다.
     if (isShiftedAllScope(cur, req, scope, occurrenceDate)) {
-      SeriesShift shift = seriesShift(cur, req, occurrenceDate);
+      SeriesShift shift =
+          seriesShift(
+              cur.startsAt(),
+              effective.recurrenceRule(),
+              Duration.between(occurrenceDate, req.startsAt()));
       validateRecurrence(shift.recurrenceRule(), shift.start());
-    } else if (maybeShift) {
-      validateRecurrence(req.recurrenceRule(), req.startsAt());
+    } else if (maybeShift || req.recurrenceRule() == null) {
+      // 이어받은 규칙도 보낸 규칙과 같은 검증을 받는다(WP-3351) — 못 옮기는 규칙이면 쓰기 전에 400.
+      validateRecurrence(effective.recurrenceRule(), effective.startsAt());
     }
     // 태그(WP-801) — 일정(·Graph)을 쓰기 전에 PUT /events/{id}/tags 와 같은 판정(쓸 수 없는 M365 일정 409, 남의 태그 404)
     if (req.tagIds() != null) tagService.validateEventTags(callerId, id, req.tagIds());
@@ -2349,7 +2351,7 @@ public class CalendarEventService {
       // 사전 읽기를 하지 않는다.
       requireVersion(callerId, cur, occurrenceDate, expectedUpdatedAt);
       // 외부 일정은 단일 — 반복 전환 차단(#546).
-      if (req.recurrenceRule() != null && !req.recurrenceRule().isBlank()) {
+      if (hasRecurrence(effective.recurrenceRule())) {
         throw new RecurringNotSupportedOnExternalCalendarException();
       }
       // 동기화 일정의 다른 캘린더 이동 차단(#502 범위 밖 — Graph move 별도 API). 조용히 무시하지 않고 422 로 명시.
@@ -2373,14 +2375,14 @@ public class CalendarEventService {
               .orElse(null);
       if (conv != null) {
         boolean move = !Long.valueOf(targetId).equals(cur.calendarId());
-        // 반복은 수정한 뒤의 상태로 본다(WP-2155). 수정 요청은 전체 교체라 recurrenceRule=null 은
-        // 「반복 해제」다 — 단일 일정·「전체 일정」(ALL) 수정이면 요청 규칙만 본다.
+        // 반복은 수정한 뒤의 상태로 본다(WP-2155). 규칙을 푼 요청(effective)의 null 은 「반복 없음」이다
+        // (안 보낸 규칙은 이미 채웠다, WP-3351) — 단일 일정·「전체 일정」(ALL) 수정이면 그 규칙만 본다.
         // 그래도 반복으로 보는 것: 한 회차만 고치는 수정(THIS·THIS_AND_FOLLOWING),
         // 「이 일정만」 고친 회차(override 행, RRULE 없음), 예외 행(취소·override)이 남은 마스터.
         // 로컬 ALL 수정은 기존 예외를 지우지 않아(v1b 한계) 마스터만 Outlook 에 만들면 그 회차들이 로컬에 갈라져 남는다.
         boolean wholeSeries = occurrenceDate == null || scope == EditScope.ALL;
         boolean recurring =
-            hasRecurrence(req.recurrenceRule())
+            hasRecurrence(effective.recurrenceRule())
                 || (isRecurring(cur) && !wholeSeries)
                 || exceptionRepo.findMasterOccurrenceByOverride(id).isPresent()
                 || exceptionRepo.hasExceptions(id);
@@ -2399,7 +2401,7 @@ public class CalendarEventService {
         // 다음 일반 편집 때 전환된다(WP-2155).
         if (!recurring && !attendees && !ambientTx) {
           return convertingCtx(
-              callerId, ctx, cur, conv, req, occurrenceDate, expectedUpdatedAt, move);
+              callerId, ctx, cur, conv, effective, occurrenceDate, expectedUpdatedAt, move);
         }
       }
     }
@@ -2748,16 +2750,68 @@ public class CalendarEventService {
     }
   }
 
+  /** 이어받은 규칙을 얼마나 옮길지 알 수 없는 「전체 일정」 이동의 거절 문구(WP-3351). */
+  private static final String MOVE_NEEDS_OCCURRENCE_MESSAGE =
+      "반복 일정 전체의 시작을 바꾸려면 옮길 회차의 원래 시작 시각(occurrenceDate)을 함께 보내거나 반복 규칙(recurrenceRule)을 직접 지정해 주세요";
+
   /**
-   * 「전체 일정」 + occurrenceDate + 본문 RRULE — 대상 행을 읽기 전에 알 수 있는 이동 요청의 세 조건(WP-1915 반려 2).
+   * 요청의 반복 규칙을 대상 행 기준으로 푼다(WP-3351). 결과의 null 은 「반복 없음」이다.
+   *
+   * <ul>
+   *   <li>안 보냄(null): 대상이 반복이고 「이 일정만」이 아니면 대상의 규칙을 이어 쓴다. 「이후 모든 일정」은 옮긴 만큼 UNTIL·요일·날짜도 함께 옮긴다 —
+   *       그대로 두면 마지막 회차가 UNTIL 밖으로 밀리거나 옮긴 날에 일정이 없다. 「전체 일정」은 호출자가 같은 {@link #seriesShift} 로 옮긴다.
+   *       「전체 일정」인데 occurrenceDate 없이 시작이 바뀌면 새 시작이 어느 회차의 것인지 알 수 없어 거절한다.
+   *   <li>끄기(빈 문자열): null 로 바꾼다.
+   * </ul>
+   *
+   * @throws IllegalArgumentException 이어받은 규칙이 「이후 모든 일정」의 이동량을 따라갈 수 없음(예: 매월 첫 월요일을 화요일로), 또는 「전체
+   *     일정」의 시작을 바꾸면서 occurrenceDate 를 빼 이동량을 알 수 없음
+   */
+  private CalendarEventRequest withResolvedRecurrence(
+      CalendarEventRequest req,
+      CalendarEventResponse target,
+      EditScope scope,
+      OffsetDateTime occurrenceDate) {
+    String rule = req.recurrenceRule();
+    if (rule != null) {
+      return rule.isBlank() ? req.withRecurrenceRule(null) : req;
+    }
+    if (target.recurrenceRule() == null || scope == EditScope.THIS) {
+      return req;
+    }
+    if (scope == EditScope.ALL
+        && occurrenceDate == null
+        && !target.startsAt().isEqual(req.startsAt())) {
+      throw new IllegalArgumentException(MOVE_NEEDS_OCCURRENCE_MESSAGE);
+    }
+    CalendarEventRequest inherited = req.withRecurrenceRule(target.recurrenceRule());
+    // 옮기지 않은 수정(제목 등)은 맞출 것이 없다 — 시리즈 전개 견적을 돌리지 않는다. 규칙 검증은 checkUpdatable 이 한다.
+    if (scope != EditScope.THIS_AND_FOLLOWING || occurrenceDate.isEqual(req.startsAt())) {
+      return inherited;
+    }
+    // 옮기는 회차(이 회차부터 남은 횟수)만 견본다 — 그대로 남는 앞 회차 때문에 옮길 수 있는 이동을 막지 않는다.
+    String tail = withRemainingCount(target, inherited, occurrenceDate).recurrenceRule();
+    String shifted =
+        seriesShift(occurrenceDate, tail, Duration.between(occurrenceDate, req.startsAt()))
+            .recurrenceRule();
+    // 횟수는 시리즈 전체 값으로 되돌린다 — 남은 횟수로 줄이는 일은 쓰기(updateFollowing)가 한 번만 한다.
+    Integer total = RecurrenceExpander.countOf(inherited.recurrenceRule());
+    return inherited.withRecurrenceRule(
+        total == null ? shifted : RecurrenceExpander.withCount(shifted, total));
+  }
+
+  /**
+   * 「전체 일정」 + occurrenceDate + 반복을 끄지 않음 — 대상 행을 읽기 전에 알 수 있는 이동 요청의 세 조건(WP-1915 반려 2).
    * checkUpdatable 은 이 조건일 때만 RRULE 검증을 대상 행 읽기 뒤로 미룬다 — 그때만 이동 뒤 조합(새 시작 + 옮긴 UNTIL)으로 검증할 수 있다.
+   * 대상이 반복 행인지는 호출자가 본다.
+   *
+   * <p>반드시 규칙을 풀기 <b>전</b> 요청을 넘긴다(WP-3351) — 규칙 null(안 보냄)은 기존 반복을 이어 옮기는 요청이고, 빈 문자열만 끄기다.
    */
   private static boolean isShiftRequest(
       EditScope scope, OffsetDateTime occurrenceDate, CalendarEventRequest req) {
     return scope == EditScope.ALL
         && occurrenceDate != null
-        && req.recurrenceRule() != null
-        && !req.recurrenceRule().isBlank();
+        && (req.recurrenceRule() == null || !req.recurrenceRule().isBlank());
   }
 
   /**
@@ -2777,7 +2831,8 @@ public class CalendarEventService {
 
   /**
    * 「전체 일정」 이동이 실제로 일어나는 요청인지의 공통 판정 — 대상이 반복 행이고 {@link #isShiftRequest} 일 때만 마스터를 민다. 하나라도 아니면
-   * 요청을 그대로 쓴다(범위 없는 전체 교체·반복 해제·occurrenceDate 없는 ALL).
+   * 요청을 그대로 쓴다(범위 없는 전체 교체·반복 해제·occurrenceDate 없는 ALL). req 는 {@link #isShiftRequest} 와 같이 규칙을 풀기
+   * 전 요청이다.
    *
    * <p>doUpdateLocal 의 이동 분기와 checkUpdatable 의 이동 뒤 규칙 검증이 같은 기준을 쓰게 하려 한 것이다 — 한쪽만 알면 검증과 실행이 어긋나
    * 죽은 안전망이 된다(WP-1915 반려 2·3).
@@ -2801,16 +2856,16 @@ public class CalendarEventService {
    *
    * <p>사전검증(checkUpdatable)과 실행(shiftAllScope)이 이 메서드 하나를 공유하므로 확인 카드와 실행의 판정이 어긋나지 않는다 (WP-1915 반려
    * 2·3 의 원칙).
+   *
+   * @param oldStart 옮길 시리즈의 첫 회차 — 「전체 일정」은 마스터 시작, 「이후 모든 일정」은 나누는 회차(WP-3351)
+   * @param oldRule 이동 전 규칙
+   * @param delta 끌어 옮긴 회차의 이동량
    */
-  private SeriesShift seriesShift(
-      CalendarEventResponse master, CalendarEventRequest req, OffsetDateTime occurrenceDate) {
-    Duration delta = Duration.between(occurrenceDate, req.startsAt());
-    OffsetDateTime oldStart = master.startsAt();
+  private SeriesShift seriesShift(OffsetDateTime oldStart, String oldRule, Duration delta) {
     OffsetDateTime newStart = oldStart.plus(delta);
-    String oldRule = req.recurrenceRule();
     // 후보 1 — UNTIL 만 옮긴 원문.
     String candidate1 = RecurrenceExpander.shiftUntil(oldRule, delta);
-    // 후보 2 — 요일·날짜 파트까지 옮긴 규칙. 옮길 수 없는 이동(서브일 단위 이동·nth 요일 등)이면 후보를 만들지 않고
+    // 후보 2 — 요일·날짜 파트까지 옮긴 규칙. 옮길 수 없는 이동(nth 요일 등)이면 후보를 만들지 않고
     // 후보 1 의 견적 검증으로 넘긴다 — 후보 1 이 맞는 이동(예: 같은 요일에 3시간 밀기)은 그대로 통과한다.
     String candidate2 = null;
     try {
@@ -2844,7 +2899,11 @@ public class CalendarEventService {
    */
   private CalendarEventRequest shiftAllScope(
       CalendarEventResponse master, CalendarEventRequest req, OffsetDateTime occurrenceDate) {
-    SeriesShift shift = seriesShift(master, req, occurrenceDate);
+    SeriesShift shift =
+        seriesShift(
+            master.startsAt(),
+            req.recurrenceRule(),
+            Duration.between(occurrenceDate, req.startsAt()));
     OffsetDateTime newEnd = shift.start().plus(Duration.between(req.startsAt(), req.endsAt()));
     return new CalendarEventRequest(
         req.title(),
