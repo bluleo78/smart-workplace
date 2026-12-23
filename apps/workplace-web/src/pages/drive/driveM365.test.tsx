@@ -103,18 +103,102 @@ describe('사이드바 Microsoft 365 묶음', () => {
     await waitFor(() => expect(seen).toEqual(['true']))
   })
 
-  test('계정 하나 OK — 소제목 없이 「내가 속한 팀」·「팔로우한 사이트」 아래 줄, 링크는 ?account=', async () => {
+  test('계정 하나 OK — 팀 다음 사이트가 한 목록, 줄 설명·아이콘으로 종류를 가르고 링크는 ?account=', async () => {
     renderScreen(<DriveSidebar />, {
       path: '/drive/spaces/1',
       handlers: sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] }),
     })
-    const team = await screen.findByTestId('drive-m365-library-b!t1')
+    const list = await screen.findByTestId('drive-m365-libraries')
+    expect(within(list).getAllByRole('link').map((a) => a.textContent)).toEqual(['영업팀', '인사 사이트'])
+    // 종류별 소제목은 없다 — 종류는 줄 설명(title)과 아이콘이 알려 준다.
+    expect(screen.queryByText('내가 속한 팀')).toBeNull()
+    expect(screen.queryByText('팔로우한 사이트')).toBeNull()
+    const team = screen.getByTestId('drive-m365-library-b!t1')
     expect(team).toHaveAttribute('href', '/drive/m365/drives/b!t1?account=7')
-    expect(team).toHaveTextContent('영업팀')
-    expect(screen.getByTestId('drive-m365-library-b!s1')).toHaveTextContent('인사 사이트')
-    expect(screen.getByText('내가 속한 팀')).toBeInTheDocument()
-    expect(screen.getByText('팔로우한 사이트')).toBeInTheDocument()
+    expect(team).toHaveAccessibleDescription('내가 속한 팀')
+    expect(team.querySelector('svg.lucide-hard-drive')).not.toBeNull()
+    const site = screen.getByTestId('drive-m365-library-b!s1')
+    expect(site).toHaveAccessibleDescription('팔로우한 사이트')
+    expect(site.querySelector('svg.lucide-globe')).not.toBeNull()
     expect(screen.queryByTestId('drive-m365-account-7')).not.toBeInTheDocument()
+  })
+
+  test('라이브러리 없는 팀은 줄을 만들지 않고 사이트만 있으면 사이트 줄만', async () => {
+    const account = okAccount({ teams: [{ id: 't0', name: '빈 팀', libraries: [] }] })
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts: [account] }),
+    })
+    const list = await screen.findByTestId('drive-m365-libraries')
+    expect(within(list).getAllByRole('link').map((a) => a.textContent)).toEqual(['인사 사이트'])
+    expect(list.querySelector('svg.lucide-hard-drive')).toBeNull()
+  })
+
+  test('제목 「Microsoft 365」 단추로 접고 펼친다 — 클릭·Enter·Space, 상태는 저장', async () => {
+    const { user } = renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] }),
+    })
+    const toggle = await screen.findByRole('button', { name: 'Microsoft 365' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('drive-m365-libraries')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('drive.m365.open')).toBe('0')
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('drive-m365-libraries')).toBeInTheDocument()
+    await user.keyboard(' ')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('접은 뒤 다시 띄워도 접힌 채다', async () => {
+    const handlers = sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] })
+    const first = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await first.user.click(await screen.findByRole('button', { name: 'Microsoft 365' }))
+    first.unmount()
+    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    expect(await screen.findByRole('button', { name: 'Microsoft 365' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('drive-m365-libraries')).not.toBeInTheDocument()
+  })
+
+  test('머리 줄은 모바일 목록 규약(.justify-between > .uppercase)을 지키고 제목 글자는 대문자로 바꾸지 않는다', async () => {
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] }),
+    })
+    const header = await screen.findByTestId('drive-m365-header')
+    expect(header).toHaveClass('justify-between')
+    expect(header.querySelector(':scope > .uppercase')).not.toBeNull()
+    expect(within(header).getByText('Microsoft 365')).toHaveClass('normal-case')
+  })
+
+  test('미연결 상태에서도 제목으로 접고 펼친다', async () => {
+    const { user } = renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: false, accounts: [] }),
+    })
+    await screen.findByTestId('drive-m365-connect')
+    const toggle = screen.getByRole('button', { name: 'Microsoft 365' })
+    await user.click(toggle)
+    expect(screen.queryByTestId('drive-m365-connect')).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(screen.getByTestId('drive-m365-connect')).toBeInTheDocument()
+  })
+
+  test('내가 속한 팀의 사이트를 팔로우해도 같은 라이브러리는 팀 줄 하나만 — 사이트에만 있는 라이브러리는 남는다', async () => {
+    const account = okAccount({
+      sites: [{ id: 's1', name: '영업팀', webUrl: 'https://sp/s1', libraries: [lib('b!t1', '문서'), lib('b!only', '계약서')] }],
+    })
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts: [account] }),
+    })
+    const links = within(await screen.findByTestId('drive-m365-libraries')).getAllByRole('link')
+    // 남은 사이트 줄은 라이브러리 이름까지 보여 팀 줄과 이름이 겹치지 않는다.
+    expect(links.map((a) => a.textContent)).toEqual(['영업팀', '영업팀 · 계약서'])
+    expect(links[0]).toHaveAccessibleDescription('내가 속한 팀')
   })
 
   test('라이브러리 둘인 팀은 「영업팀 · 계약서」 처럼 한 줄씩', async () => {
@@ -128,7 +212,7 @@ describe('사이드바 Microsoft 365 묶음', () => {
     })
     expect(await screen.findByTestId('drive-m365-library-b!a')).toHaveTextContent('영업팀 · 문서')
     expect(screen.getByTestId('drive-m365-library-b!b')).toHaveTextContent('영업팀 · 계약서')
-    expect(screen.queryByText('팔로우한 사이트')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link').filter((a) => a.title === '팔로우한 사이트')).toEqual([])
   })
 
   test('계정 둘 — 이메일 소제목으로 나눈다, ERROR 계정은 「불러오지 못했습니다」', async () => {
@@ -139,6 +223,10 @@ describe('사이드바 Microsoft 365 묶음', () => {
     })
     expect(await screen.findByTestId('drive-m365-account-7')).toHaveTextContent('a@corp.com')
     expect(screen.getByTestId('drive-m365-account-8')).toHaveTextContent('b@corp.com')
+    // 이메일 소제목은 자기 계정 줄보다 앞에 온다.
+    const subhead = screen.getByTestId('drive-m365-account-7')
+    const row = screen.getByTestId('drive-m365-library-b!t1')
+    expect(subhead.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(screen.getByTestId('drive-m365')).getByText('불러오지 못했습니다')).toBeInTheDocument()
   })
 

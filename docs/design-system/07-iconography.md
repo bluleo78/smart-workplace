@@ -195,7 +195,8 @@ Button(`button.tsx`)은 `[&_svg:not([class*='size-'])]:size-4` 로 내부 `<svg>
 | 채팅/메시지 | 말풍선 | `MessageSquare` |
 | 메일 | 봉투 | `Mail` |
 | 연락처/사람 | 사용자 | `User` / `Users` |
-| 드라이브/파일 | 폴더·문서 | `Folder` / `FileText` |
+| 드라이브(앱·공간) | 저장 장치 | `HardDrive` |
+| 폴더/파일 | 폴더·문서 | `Folder` / `FileText` |
 | 홈/대시보드 | 집·레이아웃 | `Home` / `LayoutDashboard` |
 | AI 어시스턴트 | 봇·반짝임 | `Bot` / `Sparkles` |
 | 추가/생성 | 플러스 | `Plus` |

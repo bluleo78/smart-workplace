@@ -51,7 +51,6 @@ import { DRIVE_UPLOAD_LIMIT_TEXT } from '../../pages/drive/uploadLimit'
 import type { DriveQuota, DriveQuotaBreakdown, DriveSpace } from '../../types/drive'
 import { DriveM365Group } from './DriveM365Group'
 import { DriveSpaceMemberDialog } from './DriveSpaceMemberDialog'
-import { SpaceTypeIcon } from './SpaceTypeIcon'
 
 /** 사용량 바 경고 단계 — 임계치 기반 색상 분기(#822). */
 type DriveUsageLevel = 'normal' | 'warning' | 'critical'
@@ -386,8 +385,8 @@ export function DriveSidebar() {
                       cn(sidebarLinkClass({ isActive }), 'flex-1 pr-7', hasMenu && 'pointer-coarse:pr-12')
                     }
                   >
-                    {/* 공간 종류 아이콘(WP-143) — 개인은 User, 팀은 Users. 첨부 모아보기(Paperclip)와 함께 모든 행이 아이콘을 갖도록 통일 */}
-                    <SpaceTypeIcon type={s.type} className="h-4 w-4 shrink-0" data-testid="drive-space-icon" />
+                    {/* 공간 아이콘(WP-3313) — 종류와 무관하게 드라이브 모양(채팅 링크 카드·노트 링크 칩과 같음). 첨부 모아보기(Paperclip)와 함께 모든 행이 아이콘을 갖는다(WP-143). */}
+                    <HardDrive className="h-4 w-4 shrink-0" data-testid="drive-space-icon" aria-hidden />
                     <span className="min-w-0 break-words">{spaceDisplayName(s)}</span>
                   </NavLink>
                   {hasMenu && (

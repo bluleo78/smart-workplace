@@ -108,6 +108,8 @@ Smart Workplace 디자인 시스템의 간격(spacing)과 레이아웃(layout) �
 - 상단 앱 타이틀 헤더: `sidebarTitleClass` = `h-14 border-b px-4` + 앱 타이틀 텍스트(`appTitleTextClass`, 레일 마크 헤더와 높이 정렬). 콘텐츠 영역의 옵션 헤더 바(`Page.Header`)와 인-플로우 제목(`pageTitleClass`)도 같은 `src/components/layout/sidebar-link.ts` 토큰을 공유한다.
 - 본문: `flex-1 overflow-y-auto p-3`, nav `space-y-1`, 항목 `px-3 py-2 gap-2`.
 - 그룹 라벨: `text-xs font-semibold uppercase tracking-wider text-muted-foreground` (또는 `GroupLabel`: `px-3 pt-3 pb-1`).
+  - 고유명사 라벨(예: 드라이브 「Microsoft 365」)은 바깥 요소에 `uppercase` 를 두고 글자만 `normal-case` 로 둔다 — 모바일 목록 래퍼가 `.justify-between > .uppercase` 로 섹션 머리말을 알아보기 때문이다(`sidebarListClass.ts`). `tracking-wider` 는 대문자 라벨에만 쓴다.
+  - 접히는 묶음은 머리 줄 전체를 단추로 둔다(`aria-expanded`, 오른쪽 끝에 셰브론).
 - 예: 설정(개인 설정 / 워크스페이스 관리 2그룹, 어드민 게이팅), 메일(계정 목록), 이슈/대화/연락처/드라이브 각각의 사이드바.
 
 **Zone 3 — Main Content (`<main>` in AppLayout)**
