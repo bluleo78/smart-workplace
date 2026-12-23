@@ -69,7 +69,8 @@ public class IssueAttachmentService {
    */
   public List<IssueAttachmentResponse> upload(
       Long callerId, String projectKey, int number, List<MultipartFile> files) {
-    var project = accessGuard.resolve(projectKey);
+    // WP-3338 이슈를 찾기 전에 볼 수 있는지 본다 — 번호가 드러나지 않게.
+    var project = accessGuard.assertReadable(projectKey, callerId);
     var issue =
         issueRepository
             .findByProjectAndNumber(project.id(), number)
@@ -128,7 +129,8 @@ public class IssueAttachmentService {
    */
   public List<IssueAttachmentResponse> claim(
       Long callerId, String projectKey, int number, List<Long> fileIds) {
-    var project = accessGuard.resolve(projectKey);
+    // WP-3338 이슈를 찾기 전에 볼 수 있는지 본다 — 번호가 드러나지 않게.
+    var project = accessGuard.assertReadable(projectKey, callerId);
     var issue =
         issueRepository
             .findByProjectAndNumber(project.id(), number)

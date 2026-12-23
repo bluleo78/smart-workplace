@@ -1418,11 +1418,12 @@ public class IssueService {
   /** 이슈 부분 수정. null 필드는 변경 없음, clearDueDate 플래그로 명시적 NULL 설정 지원. 담당자는 별도 PUT /assignees 흐름에서 관리. */
   public IssueDetailResponse update(
       Long callerId, String projectKey, int number, UpdateIssueRequest rawReq) {
-    var project = accessGuard.resolve(projectKey);
+    // WP-3338 이슈를 찾기 전에 볼 수 있는지부터 본다 — 뒤에 보면 볼 수 없는 프로젝트의 있는 번호와 없는 번호가 다른 404 가 돼 번호가 드러난다.
+    var project = accessGuard.assertReadable(projectKey, callerId);
     // WP-870 상태 이름은 맨 앞에서 상태 id(범주 코드면 범주)로 바꾼다 — 아래의 잠금 순서·권한·정리성 판정이 모두
     // status/statusId 만 보므로, 바꾸지 않으면 이름으로 지정한 상태가 명시적 상태 변경으로 취급되지 않는다.
     // 상태 id 지정이면 그 상태 행을 한 번만 읽어(이름으로 찾았으면 그 행 그대로) 잠금 순서 판정과 아래 상태 해석에 함께 쓴다(WP-807).
-    RequestedStatus named = resolveStatusName(callerId, projectKey, project, rawReq);
+    RequestedStatus named = resolveStatusName(project, rawReq);
     applyUpdate(callerId, project, projectKey, number, named.req(), named.status(), true);
     return get(callerId, projectKey, number);
   }
@@ -1460,6 +1461,7 @@ public class IssueService {
       boolean touchesWorkflow =
           req.status() != null
               || req.statusId() != null
+              || req.statusName() != null // 못 찾은 상태 이름(resolveStatusName)
               || req.priority() != null
               || req.dueDate() != null
               || Boolean.TRUE.equals(req.clearDueDate())
@@ -1472,6 +1474,10 @@ public class IssueService {
       if (touchesWorkflow) {
         throw new ProjectAccessDeniedException("상태·우선순위·일정·마일스톤·예상/남은 시간은 처리팀(멤버)만 변경할 수 있습니다");
       }
+    }
+    // WP-3338 못 찾은 상태 이름은 권한을 본 뒤에 알린다 — 상태를 못 바꾸는 사람에게 쓸 수 있는 이름을 안내하지 않게.
+    if (req.statusName() != null) {
+      throw unknownStatusName(project, req.statusName());
     }
 
     // #611 클라이언트가 읽은 뒤 다른 편집이 먼저 반영됐으면 덮어쓰지 않고 409 로 알린다.
@@ -1789,10 +1795,10 @@ public class IssueService {
    * 요청의 상태 이름(WP-870)을 상태 id 또는 범주로 바꾼 요청과 그 statusId 의 상태 행을 돌려준다(이름으로 찾았으면 그 행을 그대로 실어 다시 읽지
    * 않는다). statusId 가 있으면 이름은 무시하고(우선순위 statusId → statusName → status), 이름이 없으면 요청을 그대로 둔다. 이름이 범주
    * 코드(대소문자·앞뒤 공백 무시)면 범주로 본다 — 1차의 「범주가 이름보다 먼저」 규칙이고 상태 이름은 범주 코드와 같을 수 없다. 아니면 프로젝트 상태 중 {@link
-   * IssueStatuses#statusNameKey} 가 같은 것을 고르고, 없으면 검색 필터와 같은 문구로 사용 가능 이름을 담아 400.
+   * IssueStatuses#statusNameKey} 가 같은 것을 고른다. 못 찾으면 던지지 않고 이름을 남긴 요청을 돌려준다 — {@link #applyUpdate} 가
+   * 권한을 본 뒤 {@link #unknownStatusName} 을 던진다(WP-3338).
    */
-  private RequestedStatus resolveStatusName(
-      Long callerId, String projectKey, ProjectRow project, UpdateIssueRequest req) {
+  private RequestedStatus resolveStatusName(ProjectRow project, UpdateIssueRequest req) {
     if (req.statusName() == null) return withLookedUpStatus(req);
     if (req.statusId() != null) {
       return withLookedUpStatus(req.withResolvedStatus(req.status(), req.statusId()));
@@ -1801,21 +1807,22 @@ public class IssueService {
     if (IssueStatuses.isCategory(category)) {
       return withLookedUpStatus(req.withResolvedStatus(category, null));
     }
-    // 볼 수 없는 프로젝트의 상태 이름이 400 메시지로 새지 않게, 이름을 찾기 전에 읽기 권한을 본다(없으면 없는 프로젝트와 같은 404).
-    accessGuard.assertReadable(projectKey, callerId);
-    List<ProjectStatusRow> statuses = projectStatusRepository.findByProject(project.id());
     String key = IssueStatuses.statusNameKey(req.statusName());
-    return statuses.stream()
+    return projectStatusRepository.findByProject(project.id()).stream()
         .filter(s -> IssueStatuses.statusNameKey(s.name()).equals(key))
         .findFirst()
         .map(s -> new RequestedStatus(req.withResolvedStatus(req.status(), s.id()), Optional.of(s)))
-        .orElseThrow(
-            () ->
-                new InvalidStatusForProjectException(
-                    IssueFilterResolver.notFoundMessage(
-                        "상태",
-                        req.statusName().strip(),
-                        statuses.stream().map(ProjectStatusRow::name).toList())));
+        .orElseGet(() -> withLookedUpStatus(req));
+  }
+
+  /** 못 찾은 상태 이름의 400 — 검색 필터와 같은 문구로 사용 가능 이름을 담는다. */
+  private InvalidStatusForProjectException unknownStatusName(ProjectRow project, String name) {
+    var available =
+        projectStatusRepository.findByProject(project.id()).stream()
+            .map(ProjectStatusRow::name)
+            .toList();
+    return new InvalidStatusForProjectException(
+        IssueFilterResolver.notFoundMessage("상태", name.strip(), available));
   }
 
   /**
