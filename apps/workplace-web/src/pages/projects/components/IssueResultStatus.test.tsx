@@ -126,17 +126,82 @@ describe('IssueResultStatus', () => {
     await waitFor(() => expect(region().textContent).toBe('이슈 3건'))
   })
 
-  it('같은 조건의 재조회로는 바꾸지 않는다', async () => {
-    const counts: Record<string, number> = { a: 3 }
+  /** a(3건)를 알린 상태까지 만든다 — 같은 조건의 재조회(WP-3381) 테스트가 공통으로 쓴다. */
+  async function announceA() {
+    const counts: Record<string, number | 'error'> = { a: 3, b: 1 }
     const { calls, handler } = setup(counts)
     const { user, queryClient } = renderScreen(<Harness />, { path: '/projects/WP', handlers: [handler] })
     await user.click(screen.getByText('검색 a'))
     await waitFor(() => expect(region().textContent).toBe('이슈 3건'))
-    counts.a = 4
-    await queryClient.invalidateQueries({ queryKey: ['issues', 'search', 'WP'] })
-    await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(2))
+    expect(region().getAttribute('aria-live')).toBe('polite')
+    /** 이슈가 바뀌었을 때처럼 총계를 무효화하고 재요청이 끝날 때까지 기다린다. */
+    const refetch = async () => {
+      const before = calls.length
+      await queryClient.invalidateQueries({ queryKey: ['issues', 'search', 'WP'] })
+      await waitFor(() => expect(calls.length).toBeGreaterThan(before))
+      await settle()
+    }
+    return { counts, user, refetch }
+  }
+
+  // WP-3381: 상태를 바꿔 건수가 달라지면 문구는 맞추되, 편집 중 불쑥 읽히지 않게 그 갱신만 off 로 한다.
+  it('같은 조건에서 건수가 달라지면 문구만 조용히 맞춘다', async () => {
+    const { counts, refetch } = await announceA()
+    // 문구가 바뀌는 순간의 aria-live 를 기록한다 — 나중에 off 가 되면 낭독기는 이미 읽은 뒤다.
+    const liveOnChange: (string | null)[] = []
+    const observer = new MutationObserver(() => liveOnChange.push(region().getAttribute('aria-live')))
+    observer.observe(region(), { childList: true, characterData: true, subtree: true })
+    counts.a = 0
+    await refetch()
+    await waitFor(() => expect(region().textContent).toBe('조건에 맞는 이슈가 없습니다'))
+    expect(region().getAttribute('aria-live')).toBe('off')
+    expect(liveOnChange).toEqual(['off'])
+    observer.disconnect()
+  })
+
+  it('조용히 맞춘 뒤 조건을 바꾸면 다시 읽는다', async () => {
+    const { counts, user, refetch } = await announceA()
+    counts.a = 2
+    await refetch()
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    await user.click(screen.getByText('검색 b'))
+    expect(region().textContent).toBe('')
+    expect(region().getAttribute('aria-live')).toBe('polite')
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+    expect(region().getAttribute('aria-live')).toBe('polite')
+    await user.click(screen.getByText('검색 a'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    expect(region().getAttribute('aria-live')).toBe('polite')
+  })
+
+  // 다른 조건이 채워지기 전에 돌아와도 「조건 바뀜」이다 — 옛 문구가 off 인 채 되살아나면 안 된다.
+  it('다른 조건이 채워지기 전에 돌아와도 polite 로 다시 읽는다', async () => {
+    const { counts, user, refetch } = await announceA()
+    counts.a = 2
+    await refetch()
+    await waitFor(() => expect(region().getAttribute('aria-live')).toBe('off'))
+    counts.b = 'error'
+    await user.click(screen.getByText('검색 b'))
     await settle()
+    expect(region().textContent).toBe('')
+    await user.click(screen.getByText('검색 a'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    expect(region().getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('건수가 그대로면 낭독 설정도 그대로다', async () => {
+    const { refetch } = await announceA()
+    await refetch()
     expect(region().textContent).toBe('이슈 3건')
+    expect(region().getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('다시 받기에 실패하면 직전 문구를 둔다', async () => {
+    const { counts, refetch } = await announceA()
+    counts.a = 'error'
+    await refetch()
+    expect(region().textContent).toBe('이슈 3건')
+    expect(region().getAttribute('aria-live')).toBe('polite')
   })
 
   it('정렬만 바꾸면 안내하지 않는다', async () => {
