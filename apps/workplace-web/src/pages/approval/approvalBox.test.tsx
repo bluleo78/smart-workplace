@@ -59,6 +59,19 @@ describe('결재 함 목록', () => {
     expect(screen.getByText('내 차례 3건')).toBeInTheDocument()
   })
 
+  test('제목 없이 임시 저장한 문서도 「제목 없음」 링크로 열 수 있다', async () => {
+    renderScreen(ui, {
+      path: '/approval/my-drafts',
+      handlers: [
+        http.get('/api/v1/approval/documents', () =>
+          HttpResponse.json(createApprovalPage([createApprovalSummary({ id: 7, status: 'DRAFT', title: '' })])),
+        ),
+      ],
+    })
+    const table = await screen.findByRole('table', { name: '결재 문서 목록' })
+    expect(within(table).getByRole('link', { name: '제목 없음' })).toHaveAttribute('href', '/approval/documents/7?box=my-drafts')
+  })
+
   test('행을 누르면 함을 실어 문서로 간다', async () => {
     const { user, location } = renderScreen(ui, {
       path: '/approval/pending',

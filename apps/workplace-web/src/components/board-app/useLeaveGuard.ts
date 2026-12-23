@@ -15,6 +15,8 @@ const HISTORY_KEY = 'boardPostEditor'
 
 /** 갈 곳 — back 은 브라우저 뒤로 가기, run 은 붙들어 둔(또는 저장 뒤의) 이동. */
 type Destination = { back: true } | { back?: false; run: () => void }
+/** 나가는 중 — from 은 떠나는 주소. */
+type Leaving = Destination & { from: string }
 
 /**
  * pathname 을 벗어나는 push·replace 를 붙들어 hold 로 넘긴다. 같은 화면 안의 변화(?preview·해시, 뒤로 가기 표식)는 그대로 보낸다.
@@ -46,8 +48,10 @@ export function useLeaveGuard(dirty: boolean, fallback: string) {
   const { key: locationKey, pathname } = useLocation()
   // 확인 창이 묻는 갈 곳.
   const [asking, setAsking] = useState<Destination | null>(null)
-  // 나가기로 정한 곳 — 켜지면 확인 장치를 모두 끈다. 한 방향이라 되돌리지 않는다.
-  const [leaving, setLeaving] = useState<Destination | null>(null)
+  // 나가기로 정한 곳 — 켜지면 확인 장치를 모두 끈다.
+  const [leaving, setLeaving] = useState<Leaving | null>(null)
+  // 주소가 바뀌었는데도 화면이 남아 있으면(새 기안이 저장 뒤 같은 폼으로 고치기 주소가 됨, WP-3193) 다 나간 것이라 확인 장치를 다시 켠다.
+  if (leaving && leaving.from !== pathname) setLeaving(null)
   const guarded = dirty && !leaving
 
   useUnsavedChangesWarning(guarded)
@@ -66,6 +70,7 @@ export function useLeaveGuard(dirty: boolean, fallback: string) {
   // 뒤로 가기 확인용 히스토리 표식이 걷힌 뒤에 옮긴다 — 걷히기 전에 옮기면 표식 항목만 바뀌어 폼이 히스토리에 남는다.
   const moved = useRef(false)
   useEffect(() => {
+    if (!leaving) moved.current = false
     if (!leaving || moved.current || !isHistoryEntryWithdrawn(HISTORY_KEY, locationKey)) return
     moved.current = true
     // 확인 장치는 leaving 과 함께 걷혔으므로 여기서의 이동은 묻지 않는다.
@@ -78,11 +83,15 @@ export function useLeaveGuard(dirty: boolean, fallback: string) {
     asking: asking != null,
     stay: () => setAsking(null),
     discard: () => {
-      setLeaving(asking)
+      if (asking) setLeaving({ ...asking, from: pathname })
       setAsking(null)
     },
     /** 저장 뒤 이동 — 묻지 않는다. */
-    leaveTo: (to: string) => setLeaving({ run: () => navigate(to, { replace: true }) }),
+    leaveTo: (to: string) => {
+      // 보내는 사이 떠 있던 확인 창은 닫는다 — 저장이 끝나 버릴 것이 없다(WP-3193).
+      setAsking(null)
+      setLeaving({ run: () => navigate(to, { replace: true }), from: pathname })
+    },
     /** 나가는 중 — 저장 단추를 다시 누르지 못하게. */
     leaving: leaving != null,
   }

@@ -56,6 +56,11 @@ const bodies = () => {
 }
 
 describe('결재 문서 화면', () => {
+  test('제목 없이 임시 저장한 문서는 제목 자리에 「제목 없음」', async () => {
+    renderScreen(ui, { path: '/approval/documents/3', handlers: [getDoc(myTurn({ status: 'DRAFT', title: '' })), members] })
+    expect(await screen.findByRole('heading', { level: 1, name: '제목 없음' })).toBeInTheDocument()
+  })
+
   test('머리·결재란 칸 글·참조 줄·칸 값·이력 순서', async () => {
     const doc = myTurn({
       fields: [
@@ -228,7 +233,7 @@ describe('결재 문서 화면', () => {
     await vi.waitFor(() => expect(location()).toBe('/approval/documents/12?box=my-drafts'))
   })
 
-  test('임시 저장: 상신·삭제만(편집 없음), 상신 본문, 삭제는 확인 뒤 ?version= 로 함으로 간다', async () => {
+  test('임시 저장: 삭제·수정·상신, 상신 본문, 삭제는 확인 뒤 ?version= 로 함으로 간다', async () => {
     const { list, rec } = bodies()
     const draft = myTurn({ status: 'DRAFT', myActions: ['EDIT', 'DELETE', 'SUBMIT'], version: 5 })
     const { user, location } = renderScreen(ui, {
@@ -241,7 +246,7 @@ describe('결재 문서 화면', () => {
       ],
     })
     await screen.findByRole('heading', { level: 1 })
-    expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '수정' })).toBeInTheDocument()
     expect(screen.queryByLabelText('결재 의견')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '상신' }))
     await screen.findByText('상신했습니다')

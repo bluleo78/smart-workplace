@@ -329,6 +329,7 @@ public final class TenantPurgePlan {
           // 비운다.
           APPROVAL_HISTORY,
           APPROVAL_LINE_STEP,
+          APPROVAL_DOCUMENT_ATTACHMENT,
           APPROVAL_DOCUMENT,
           APPROVAL_DOC_SEQUENCE,
           APPROVAL_SETTING,

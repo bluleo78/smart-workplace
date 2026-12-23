@@ -118,6 +118,35 @@ export interface HistoryEntry {
   at: string
 }
 
+/** 문서 첨부 파일 하나(WP-3193). */
+export interface ApprovalAttachment {
+  fileId: number
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
+
+/** 기안 화면에 미리 채울 기본 결재선(WP-3193) — departments 는 「기안 부서」 선택지, departmentId 는 계산에 쓴 부서(소속이 없으면 null). */
+export interface DefaultLineSuggestion {
+  departments: { id: number; name: string }[]
+  departmentId: number | null
+  steps: { kind: StepKind; userId: number; userName: string }[]
+}
+
+/** 문서 만들기·고치기·상신 요청(WP-3193) — 빠진 항목은 서버가 지금 값을 유지한다. 고치기·상신은 version 이 필수. */
+export interface ApprovalDocumentRequest {
+  formId?: number
+  title?: string
+  body?: string
+  fieldValues?: Record<string, unknown>
+  urgent?: boolean
+  draftDeptId?: number
+  line?: { kind: StepKind; userId: number }[]
+  /** 첨부 file id(순서대로). 없으면 그대로, 빈 배열이면 모두 뺀다. */
+  attachmentFileIds?: number[]
+  version?: number
+}
+
 /** 결재 문서 상세. docNumber·submittedAt 은 상신 전 null. */
 export interface ApprovalDocument {
   id: number
@@ -137,6 +166,7 @@ export interface ApprovalDocument {
   sourceDocumentId: number | null
   line: LineStep[]
   history: HistoryEntry[]
+  attachments: ApprovalAttachment[]
   version: number
   submittedAt: string | null
   completedAt: string | null

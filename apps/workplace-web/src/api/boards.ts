@@ -13,14 +13,7 @@ import type {
 } from '../types/board'
 import type { PageResponse } from '../types/common'
 import { client } from './client'
-import { MULTIPART } from './users'
-
-/** multipart `file` 한 개 올리기 — 기본 JSON 헤더를 덮어쓴다(boundary 는 axios 가 채운다). */
-function upload<T>(url: string, file: File) {
-  const form = new FormData()
-  form.append('file', file)
-  return client.post<T>(url, form, MULTIPART)
-}
+import { uploadFile } from './upload'
 
 export const boardsApi = {
   /** 내가 읽을 수 있는 게시판(전사 → 부서 → 지정 순). */
@@ -62,10 +55,10 @@ export const boardsApi = {
   unbookmark: (postId: number) => client.delete<void>(`/board-posts/${postId}/bookmark`),
 
   /** 첨부 한 개를 임시로 올린다 — 글을 저장해야 글에 묶인다. */
-  uploadAttachment: (boardId: number, file: File) => upload<BoardAttachment>(`/boards/${boardId}/attachments`, file),
+  uploadAttachment: (boardId: number, file: File) => uploadFile<BoardAttachment>(`/boards/${boardId}/attachments`, file),
   /** 본문 그림 — 응답의 url 을 본문 마크다운에 그대로 넣는다. */
   uploadImage: (boardId: number, file: File) =>
-    upload<{ fileId: number; url: string; name: string }>(`/boards/${boardId}/images`, file),
+    uploadFile<{ fileId: number; url: string; name: string }>(`/boards/${boardId}/images`, file),
   /** 본문 멘션 후보 — 글을 쓸 수 있는 사람만 부른다. */
   mentionCandidates: (boardId: number) => client.get<MentionCandidate[]>(`/boards/${boardId}/mention-candidates`),
 

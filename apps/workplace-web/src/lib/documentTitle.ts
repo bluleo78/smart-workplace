@@ -95,6 +95,7 @@ export function routeTitleParts(pathname: string): string[] {
       return ['게시판']
     case 'approval': {
       // 결재 함 이름이 앞(WP-3194) — 문서(documents)·모르는 함은 앱 이름만이고 문서 제목은 화면이 덮는다.
+      if (second === 'new') return ['새 기안', '결재']
       const box = boxFromSlug(second)
       return box ? [box.label, '결재'] : ['결재']
     }

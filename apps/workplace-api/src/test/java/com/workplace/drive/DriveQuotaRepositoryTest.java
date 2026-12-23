@@ -1,5 +1,6 @@
 package com.workplace.drive;
 
+import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
@@ -33,6 +34,9 @@ import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.approval.dto.DefaultLine;
+import com.workplace.approval.repository.ApprovalDocumentRepository;
+import com.workplace.approval.repository.ApprovalFormRepository;
 import com.workplace.drive.dto.DriveSpaceResponse;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveQuotaRepository;
@@ -45,6 +49,7 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -69,6 +74,8 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
   @Autowired DriveSpaceService spaceService;
   @Autowired DriveFileService driveFileService;
   @Autowired DriveFileRepository driveFileRepo;
+  @Autowired ApprovalFormRepository approvalForms;
+  @Autowired ApprovalDocumentRepository approvalDocuments;
 
   private long me;
 
@@ -231,6 +238,14 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .set(BOARD_POST_IMAGE.UPLOADED_BY, me)
         .execute();
 
+    // 결재 문서 첨부 61
+    dsl.insertInto(APPROVAL_DOCUMENT_ATTACHMENT)
+        .set(APPROVAL_DOCUMENT_ATTACHMENT.FILE_ID, seedFile(61, "ATTACHMENT", null))
+        .set(APPROVAL_DOCUMENT_ATTACHMENT.DOCUMENT_ID, seedApprovalDocument())
+        .set(APPROVAL_DOCUMENT_ATTACHMENT.POSITION, 0)
+        .set(APPROVAL_DOCUMENT_ATTACHMENT.ATTACHED_BY, me)
+        .execute();
+
     Map<Kind, Long> d = diff(before, quota.breakdown());
     assertThat(d)
         .containsEntry(Kind.DRIVE, 0L)
@@ -238,9 +253,9 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .containsEntry(Kind.WIKI, 13L)
         .containsEntry(Kind.ISSUE, 17L + 19L + 47L)
         .containsEntry(Kind.ISSUE_CHAT, 23L)
-        .containsEntry(Kind.OTHER_ATTACHMENTS, 29L + 31L + 37L + 53L + 59L)
+        .containsEntry(Kind.OTHER_ATTACHMENTS, 29L + 31L + 37L + 53L + 59L + 61L)
         .containsEntry(Kind.UNLINKED, 41L);
-    long expectedTotal = 13 + 17 + 19 + 47 + 23 + 29 + 31 + 37 + 41 + 53 + 59;
+    long expectedTotal = 13 + 17 + 19 + 47 + 23 + 29 + 31 + 37 + 41 + 53 + 59 + 61;
     assertThat(quota.sumUsedBytes() - usedBefore).isEqualTo(expectedTotal);
     // 내역 합 = 합계(시드 전후 모두) — 화면의 숫자가 서로 맞는다.
     assertThat(sum(quota.breakdown())).isEqualTo(quota.sumUsedBytes());
@@ -336,6 +351,14 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
         .returning(BOARD_POST.ID)
         .fetchOne()
         .getId();
+  }
+
+  private long seedApprovalDocument() {
+    long formId =
+        approvalForms
+            .insert(me, "쿼터 양식", "", "", List.of(), new DefaultLine(true, List.of()), true, 99)
+            .id();
+    return approvalDocuments.insertDraft(me, formId, "쿼터", "", Map.of(), false, null);
   }
 
   private long seedProject() {

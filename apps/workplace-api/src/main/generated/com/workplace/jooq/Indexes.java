@@ -29,6 +29,7 @@ import com.workplace.jooq.tables.AiMemoryChange;
 import com.workplace.jooq.tables.AiMemoryForgotten;
 import com.workplace.jooq.tables.AiRun;
 import com.workplace.jooq.tables.ApprovalDocument;
+import com.workplace.jooq.tables.ApprovalDocumentAttachment;
 import com.workplace.jooq.tables.ApprovalHistory;
 import com.workplace.jooq.tables.ApprovalLineStep;
 import com.workplace.jooq.tables.AssistantConfig;
@@ -289,6 +290,9 @@ public class Indexes {
     public static final Index IDX_AGENT_WORK_EVENT_TENANT = Indexes0.IDX_AGENT_WORK_EVENT_TENANT;
     public static final Index IDX_AGENT_WORK_TENANT = Indexes0.IDX_AGENT_WORK_TENANT;
     public static final Index IDX_AI_MEMORY_SOURCE_SESSION = Indexes0.IDX_AI_MEMORY_SOURCE_SESSION;
+    public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_ATTACHED_BY = Indexes0.IDX_APPROVAL_DOCUMENT_ATTACHMENT_ATTACHED_BY;
+    public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_DOCUMENT = Indexes0.IDX_APPROVAL_DOCUMENT_ATTACHMENT_DOCUMENT;
+    public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_TENANT = Indexes0.IDX_APPROVAL_DOCUMENT_ATTACHMENT_TENANT;
     public static final Index IDX_APPROVAL_DOCUMENT_DRAFTER_STATUS = Indexes0.IDX_APPROVAL_DOCUMENT_DRAFTER_STATUS;
     public static final Index IDX_APPROVAL_DOCUMENT_SOURCE = Indexes0.IDX_APPROVAL_DOCUMENT_SOURCE;
     public static final Index IDX_APPROVAL_DOCUMENT_STATUS_DEPT = Indexes0.IDX_APPROVAL_DOCUMENT_STATUS_DEPT;
@@ -727,9 +731,9 @@ public class Indexes {
     public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Indexes0.UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY;
     public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Indexes0.UQ_ISSUE_RELATION_TYPE_CODE;
     public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Indexes0.UQ_ISSUE_TEMPLATE_DEFAULT;
-    public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Indexes0.UQ_MAIL_DRAFT_ATTACHMENT_FILE;
-    public static final Index UQ_NODE_RUN_OPEN = Indexes0.UQ_NODE_RUN_OPEN;
-    public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Indexes0.UQ_OAUTH_CONNECTION_ACTIVE;
+    public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Indexes1.UQ_MAIL_DRAFT_ATTACHMENT_FILE;
+    public static final Index UQ_NODE_RUN_OPEN = Indexes1.UQ_NODE_RUN_OPEN;
+    public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Indexes1.UQ_OAUTH_CONNECTION_ACTIVE;
     public static final Index UQ_PERSONAL_REPORT_AUTO = Indexes1.UQ_PERSONAL_REPORT_AUTO;
     public static final Index UQ_PERSONAL_REPORT_PENDING = Indexes1.UQ_PERSONAL_REPORT_PENDING;
     public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Indexes1.UQ_PROJECT_DEFAULT_PERSONAL;
@@ -806,6 +810,9 @@ public class Indexes {
         public static final Index IDX_AGENT_WORK_EVENT_TENANT = Internal.createIndex(DSL.name("idx_agent_work_event_tenant"), AgentWorkEvent.AGENT_WORK_EVENT, new OrderField[] { AgentWorkEvent.AGENT_WORK_EVENT.TENANT_ID }, false);
         public static final Index IDX_AGENT_WORK_TENANT = Internal.createIndex(DSL.name("idx_agent_work_tenant"), AgentWork.AGENT_WORK, new OrderField[] { AgentWork.AGENT_WORK.TENANT_ID }, false);
         public static final Index IDX_AI_MEMORY_SOURCE_SESSION = Internal.createIndex(DSL.name("idx_ai_memory_source_session"), AiMemory.AI_MEMORY, new OrderField[] { AiMemory.AI_MEMORY.SOURCE_SESSION_ID }, false);
+        public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_ATTACHED_BY = Internal.createIndex(DSL.name("idx_approval_document_attachment_attached_by"), ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT, new OrderField[] { ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT.ATTACHED_BY }, false);
+        public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_DOCUMENT = Internal.createIndex(DSL.name("idx_approval_document_attachment_document"), ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT, new OrderField[] { ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT.DOCUMENT_ID }, false);
+        public static final Index IDX_APPROVAL_DOCUMENT_ATTACHMENT_TENANT = Internal.createIndex(DSL.name("idx_approval_document_attachment_tenant"), ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT, new OrderField[] { ApprovalDocumentAttachment.APPROVAL_DOCUMENT_ATTACHMENT.TENANT_ID }, false);
         public static final Index IDX_APPROVAL_DOCUMENT_DRAFTER_STATUS = Internal.createIndex(DSL.name("idx_approval_document_drafter_status"), ApprovalDocument.APPROVAL_DOCUMENT, new OrderField[] { ApprovalDocument.APPROVAL_DOCUMENT.DRAFTER_ID, ApprovalDocument.APPROVAL_DOCUMENT.STATUS }, false);
         public static final Index IDX_APPROVAL_DOCUMENT_SOURCE = Internal.createIndex(DSL.name("idx_approval_document_source"), ApprovalDocument.APPROVAL_DOCUMENT, new OrderField[] { ApprovalDocument.APPROVAL_DOCUMENT.SOURCE_DOCUMENT_ID }, false);
         public static final Index IDX_APPROVAL_DOCUMENT_STATUS_DEPT = Internal.createIndex(DSL.name("idx_approval_document_status_dept"), ApprovalDocument.APPROVAL_DOCUMENT, new OrderField[] { ApprovalDocument.APPROVAL_DOCUMENT.STATUS, ApprovalDocument.APPROVAL_DOCUMENT.DRAFT_DEPT_ID }, false);
@@ -1244,12 +1251,12 @@ public class Indexes {
         public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Internal.createIndex(DSL.name("uq_issue_project_import_source_key"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.PROJECT_ID, Issue.ISSUE.IMPORT_SOURCE_KEY }, true);
         public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Internal.createIndex(DSL.name("uq_issue_relation_type_code"), IssueRelationType.ISSUE_RELATION_TYPE, new OrderField[] { IssueRelationType.ISSUE_RELATION_TYPE.TENANT_ID, IssueRelationType.ISSUE_RELATION_TYPE.CODE }, true);
         public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Internal.createIndex(DSL.name("uq_issue_template_default"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TYPE_ID }, true);
-        public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Internal.createIndex(DSL.name("uq_mail_draft_attachment_file"), MailDraftAttachment.MAIL_DRAFT_ATTACHMENT, new OrderField[] { MailDraftAttachment.MAIL_DRAFT_ATTACHMENT.FILE_ID }, true);
-        public static final Index UQ_NODE_RUN_OPEN = Internal.createIndex(DSL.name("uq_node_run_open"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.RUN_ID }, true);
-        public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);
     }
 
     private static class Indexes1 {
+        public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Internal.createIndex(DSL.name("uq_mail_draft_attachment_file"), MailDraftAttachment.MAIL_DRAFT_ATTACHMENT, new OrderField[] { MailDraftAttachment.MAIL_DRAFT_ATTACHMENT.FILE_ID }, true);
+        public static final Index UQ_NODE_RUN_OPEN = Internal.createIndex(DSL.name("uq_node_run_open"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.RUN_ID }, true);
+        public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);
         public static final Index UQ_PERSONAL_REPORT_AUTO = Internal.createIndex(DSL.name("uq_personal_report_auto"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START }, true);
         public static final Index UQ_PERSONAL_REPORT_PENDING = Internal.createIndex(DSL.name("uq_personal_report_pending"), PersonalReport.PERSONAL_REPORT, new OrderField[] { PersonalReport.PERSONAL_REPORT.TENANT_ID, PersonalReport.PERSONAL_REPORT.USER_ID, PersonalReport.PERSONAL_REPORT.KIND, PersonalReport.PERSONAL_REPORT.PERIOD_START, PersonalReport.PERSONAL_REPORT.PERIOD_END }, true);
         public static final Index UQ_PROJECT_DEFAULT_PERSONAL = Internal.createIndex(DSL.name("uq_project_default_personal"), Project.PROJECT, new OrderField[] { Project.PROJECT.OWNER_ID }, true);

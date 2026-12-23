@@ -13,6 +13,7 @@ import java.util.Map;
  * @param urgent 긴급 여부
  * @param draftDeptId 기안 부서(내 직접 부서만, 안 주면 첫 소속)
  * @param line 결재선 — 위치가 단계 순서
+ * @param attachmentFileIds 첨부 file id(순서대로, 최대 20개). null 이면 그대로, 빈 목록이면 모두 뺀다
  * @param version 고치기·삭제·처리 때 읽은 문서 version(낙관적 잠금, 만들기에는 쓰지 않는다)
  */
 public record ApprovalDocumentRequest(
@@ -23,4 +24,5 @@ public record ApprovalDocumentRequest(
     Boolean urgent,
     Long draftDeptId,
     List<LineStepInput> line,
+    List<Long> attachmentFileIds,
     Integer version) {}

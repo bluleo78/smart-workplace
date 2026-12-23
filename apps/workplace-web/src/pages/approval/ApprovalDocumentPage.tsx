@@ -1,17 +1,16 @@
 // 결재 문서 화면(WP-3194) — 브레드크럼·처리 단추, 메타·제목, 결재란, 칸 값, 의견·이력, 결재 의견 입력.
 // 처리 단추는 서버 myActions 로만 보인다(화면이 상태로 따로 판정하지 않는다).
-import { FileQuestion, Lock } from 'lucide-react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { useApprovalActionParts } from '@/components/approval-app/ApprovalActionBar'
+import { ApprovalAttachments } from '@/components/approval-app/ApprovalAttachments'
+import { ApprovalDocumentError } from '@/components/approval-app/ApprovalDocumentError'
 import { UrgentMark } from '@/components/approval-app/ApprovalDocumentTable'
 import { ApprovalFieldTable } from '@/components/approval-app/ApprovalFieldTable'
 import { ApprovalHistory } from '@/components/approval-app/ApprovalHistory'
 import { ApprovalLineTable } from '@/components/approval-app/ApprovalLineTable'
 import { Breadcrumb } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
-import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
-import { LoadErrorState } from '@/components/LoadErrorState'
 import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useApprovalDocument } from '@/hooks/queries/useApproval'
@@ -19,44 +18,26 @@ import { useAllMembers } from '@/hooks/queries/useMembers'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { apiErrorStatus } from '@/lib/api-error'
-import { type BoxDef, boxFromSlug, boxPath } from '@/lib/approval/boxes'
+import { type BoxDef, boxFromSlug, boxPath, parseDocumentId } from '@/lib/approval/boxes'
+import { displayTitle } from '@/lib/approval/display'
 import { formatDateTimeMinute } from '@/lib/formatters'
 import type { ApprovalDocument } from '@/types/approval'
-
-/** 주소의 문서 번호 — 숫자만 받고 그 밖(abc·1a)은 null 로 요청 없이 「없는 문서」. */
-const parseId = (raw: string | undefined) => (raw && /^\d+$/.test(raw) ? Number(raw) : null)
 
 export function ApprovalDocumentPage() {
   const { id } = useParams()
   // 문서를 옮기면 새로 띄운다 — 의견·확인 상자가 앞 문서 것을 물려받지 않게.
-  return <ApprovalDocumentView key={id} id={parseId(id)} />
+  return <ApprovalDocumentView key={id} id={parseDocumentId(id)} />
 }
 
 function ApprovalDocumentView({ id }: { id: number | null }) {
   const query = useApprovalDocument(id)
-  const navigate = useNavigate()
   const [params] = useSearchParams()
   // 돌아갈 함 — 주소의 ?box= 가 모르는 값이면 결재 대기. 내용 화면도 이 값을 받아 쓴다.
   const box = boxFromSlug(params.get('box') ?? undefined)
   const backPath = boxPath(box?.slug ?? 'pending')
 
   if (id == null || (query.isError && !query.data)) {
-    const status = id == null ? 404 : apiErrorStatus(query.error)
-    if (status === 403 || status === 404) {
-      const forbidden = status === 403
-      return (
-        <ResourceErrorState
-          icon={forbidden ? Lock : FileQuestion}
-          title={forbidden ? '볼 수 없는 결재 문서입니다' : '없는 결재 문서입니다'}
-          description={forbidden ? '이 문서의 기안자·결재자·참조자가 아닙니다.' : '삭제되었거나 주소가 잘못되었습니다.'}
-          actionLabel="결재함으로"
-          onAction={() => navigate(backPath)}
-          titleAs="h1"
-        />
-      )
-    }
-    return <LoadErrorState title="결재 문서를 불러오지 못했습니다" queries={[query]} error={query.error} testId="approval-document-error" />
+    return <ApprovalDocumentError id={id} query={query} backPath={backPath} />
   }
   if (!query.data) {
     return (
@@ -79,7 +60,7 @@ function ApprovalDocumentContent({ doc, box, backPath }: { doc: ApprovalDocument
   const { user } = useAuth()
   const members = useAllMembers()
   const parts = useApprovalActionParts(doc)
-  useDocumentTitle([doc.title, '결재'])
+  useDocumentTitle([displayTitle(doc.title), '결재'])
   // 모바일 상세 바 제목 대신 문서 제목이 화면의 h1 이다.
   useRegisterMobilePageHeading(true)
 
@@ -111,7 +92,7 @@ function ApprovalDocumentContent({ doc, box, backPath }: { doc: ApprovalDocument
           )}
           <p className="text-sm text-muted-foreground">{meta.join(' · ')}</p>
           <h1 className="text-xl font-semibold break-words">
-            {doc.title}
+            {displayTitle(doc.title)}
             {doc.urgent && <UrgentMark className="ml-2 align-middle" />}
           </h1>
         </header>
@@ -131,6 +112,7 @@ function ApprovalDocumentContent({ doc, box, backPath }: { doc: ApprovalDocument
         )}
         <ApprovalFieldTable doc={doc} userName={userName} />
         {doc.body && <div className="text-sm break-words whitespace-pre-wrap">{doc.body}</div>}
+        <ApprovalAttachments documentId={doc.id} files={doc.attachments} />
         <ApprovalHistory history={doc.history} />
         {parts.commentField}
         {/* 모바일은 단추 줄을 화면 아래에 붙여 둔다. */}

@@ -45,6 +45,7 @@ describe('routeTitleParts', () => {
     ['/approval', ['결재']],
     ['/approval/pending', ['결재 대기', '결재']],
     ['/approval/my-drafts', ['임시 저장', '결재']],
+    ['/approval/new', ['새 기안', '결재']],
     ['/approval/nope', ['결재']],
     ['/approval/documents/9', ['결재']],
     ['/settings/profile', ['프로필', '설정']],

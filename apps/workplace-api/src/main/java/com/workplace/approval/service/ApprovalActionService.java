@@ -32,6 +32,7 @@ public class ApprovalActionService {
 
   private final ApprovalDocumentRepository repository;
   private final ApprovalDocumentService documentService;
+  private final ApprovalAttachmentService attachmentService;
 
   /**
    * 처리 한 건(APPROVE·AGREE·DISAGREE·REJECT·HOLD·WITHDRAW) — 처리 뒤 상세를 돌려준다. 처리마다 이력 한 줄(단계 순서·의견)을
@@ -58,9 +59,9 @@ public class ApprovalActionService {
   }
 
   /**
-   * 재기안 — 반려·회수된 문서의 내용·결재선을 복사한 새 임시 저장(source_document_id = 원문서)을 만들고 상세를 돌려준다. 원문서는 그대로 두고 이력에
-   * REDRAFT 한 줄만 남긴다 — 원문서 행을 바꾸지 않으므로 version 을 받지 않는다. 한 문서의 재기안은 하나뿐이다: 원문서 행을 잠근 뒤 이미 재기안이 있으면
-   * 409 — 두 번 누르거나 두 탭에서 보내도 같은 임시 저장이 여럿 생기지 않게(지운 재기안은 세지 않아 다시 할 수 있다).
+   * 재기안 — 반려·회수된 문서의 내용·결재선·첨부를 복사한 새 임시 저장(source_document_id = 원문서)을 만들고 상세를 돌려준다. 원문서는 그대로 두고
+   * 이력에 REDRAFT 한 줄만 남긴다 — 원문서 행을 바꾸지 않으므로 version 을 받지 않는다. 한 문서의 재기안은 하나뿐이다: 원문서 행을 잠근 뒤 이미 재기안이
+   * 있으면 409 — 두 번 누르거나 두 탭에서 보내도 같은 임시 저장이 여럿 생기지 않게(지운 재기안은 세지 않아 다시 할 수 있다).
    */
   @Transactional
   public ApprovalDocument redraft(long userId, long id) {
@@ -78,6 +79,7 @@ public class ApprovalActionService {
     long newId = repository.insertRedraft(row);
     // 결재선은 사람·종류·순서만 복사한다 — 상태·의견·처리 시각은 새 문서에서 처음부터.
     repository.replaceLine(newId, repository.findLineInputs(id));
+    attachmentService.copy(id, newId, userId);
     repository.insertHistory(id, userId, HistoryAction.REDRAFT, null, null);
     return documentService.getDetail(userId, newId);
   }
