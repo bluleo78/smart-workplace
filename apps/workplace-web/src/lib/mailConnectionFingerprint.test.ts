@@ -17,7 +17,6 @@ const base: MailAccountFormInput = {
   smtpSecurity: 'SSL_TLS',
   smtpUsername: 'me',
   password: 'secret',
-  aiEnabled: false,
 };
 
 /** 다이얼로그처럼 연결 칸 목록 순서의 값 배열로 지문을 만든다. */
@@ -25,8 +24,8 @@ const fp = (values: Partial<MailAccountFormInput>) =>
   mailConnectionFingerprint(MAIL_CONNECTION_FIELDS.map((field) => values[field]));
 
 describe('mailConnectionFingerprint (WP-1790)', () => {
-  test('표시 이름·AI 토글은 지문에 영향이 없다', () => {
-    expect(fp(base)).toBe(fp({ ...base, displayName: '다른 이름', aiEnabled: true }));
+  test('표시 이름은 지문에 영향이 없다', () => {
+    expect(fp(base)).toBe(fp({ ...base, displayName: '다른 이름' }));
   });
 
   test.each(MAIL_CONNECTION_FIELDS)('연결 칸 %s 을 바꾸면 지문이 달라진다', (field) => {

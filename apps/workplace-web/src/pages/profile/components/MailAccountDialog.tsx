@@ -52,7 +52,7 @@ interface MailAccountDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   account?: MailAccountResponse | null;
-  /** 새 계정 추가 시 적용할 전역 ai_enabled 값. 수정 모드에서는 기존 계정값을 그대로 사용. */
+  /** 새 계정 추가 시 적용할 전역 ai_enabled 값. 수정 모드는 보내지 않아 서버가 기존 계정값을 유지한다(WP-3372). */
   defaultAiEnabled?: boolean;
 }
 
@@ -99,7 +99,6 @@ const EMPTY: MailAccountFormData = {
   smtpSecurity: 'STARTTLS',
   smtpUsername: '',
   password: '',
-  aiEnabled: false,
 };
 
 // 마지막 연결 시도 번호와 로그인 팝업을 마지막으로 연 시도(WP-3284). 창 이름이 같아 화면을 떠났다 돌아와 연결해도 브라우저가 같은 창을 돌려주므로,
@@ -262,7 +261,7 @@ export function MailAccountDialog({
   });
 
   // 지금 연결 칸 값 — 바뀌면 지문이 달라져 옛 테스트 결과가 자동으로 무효가 된다(WP-1790).
-  // 연결 칸만 구독해 표시 이름·AI 토글 입력으로는 다시 그리지 않는다.
+  // 연결 칸만 구독해 표시 이름 입력으로는 다시 그리지 않는다.
   const watchedConnection = useWatch({ control: form.control, name: MAIL_CONNECTION_FIELDS });
   // 테스트한 값과 지금 값이 같은가 — 저장 허용(canSave)은 이 값이 참일 때의 결과만 쓴다.
   const testFresh = tested !== null && tested.fingerprint === mailConnectionFingerprint(watchedConnection);
@@ -308,7 +307,6 @@ export function MailAccountDialog({
         smtpSecurity: account.smtpSecurity,
         smtpUsername: account.smtpUsername,
         password: '',
-        aiEnabled: account.aiEnabled,
       });
     } else {
       form.reset(EMPTY);
@@ -373,6 +371,7 @@ export function MailAccountDialog({
     const session = openSessionRef.current;
     try {
       if (isEdit && account) {
+        // AI 설정은 싣지 않는다 — 창을 연 순간의 값을 보내면 그사이 다른 탭에서 바꾼 설정이 되돌아간다(WP-3372)
         await update.mutateAsync({ id: account.id, body: data });
       } else {
         // 화면에 칸이 없는 값이라 폼에 복제하지 않고 저장할 때의 전역 AI 기본값(MailSettingsPage 가 넘김)을 싣는다(WP-3284)

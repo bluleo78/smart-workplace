@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -28,6 +29,8 @@ import com.workplace.support.TestFixtures;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -227,6 +230,67 @@ class EmailAccountServiceTest extends IntegrationTestBase {
         r.smtpUsername(),
         r.password(),
         r.aiEnabled());
+  }
+
+  /** 요청의 AI 사용 여부만 바꾼 사본 — null 은 요청에 값이 없는 경우. */
+  private static EmailAccountRequest withAiEnabled(EmailAccountRequest r, Boolean aiEnabled) {
+    return new EmailAccountRequest(
+        r.emailAddress(),
+        r.displayName(),
+        r.imapHost(),
+        r.imapPort(),
+        r.imapSecurity(),
+        r.imapUsername(),
+        r.smtpHost(),
+        r.smtpPort(),
+        r.smtpSecurity(),
+        r.smtpUsername(),
+        r.password(),
+        aiEnabled);
+  }
+
+  /** 값 없이 저장하면 그 사이 다른 곳에서 바꾼 AI 설정(끔·켬 모두)이 유지되고, 백필도 뜨지 않는다(WP-3372). */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void update_withoutAiEnabled_keepsValueChangedElsewhere(boolean changedElsewhere) {
+    long user = TestFixtures.createHuman(dsl);
+    EmailAccountResponse created =
+        service.create(user, withAiEnabled(greenMailReq("pw"), !changedElsewhere));
+    // 수정 창을 연 사이 다른 탭에서 전역 토글을 바꿨다
+    repo.updateAiEnabledForAll(user, changedElsewhere);
+
+    EmailAccountResponse res =
+        service.update(user, created.id(), withAiEnabled(greenMailReq(""), null));
+
+    assertThat(res.aiEnabled()).isEqualTo(changedElsewhere);
+    fireAfterCommit();
+    verifyNoInteractions(classifyBackfillService);
+  }
+
+  /** 저장이 도는 동안(계정을 읽은 뒤 UPDATE 전) 바뀐 AI 설정도 지킨다 — 미리 읽은 값을 되쓰면 실패한다(WP-3372). */
+  @Test
+  void update_withoutAiEnabled_keepsValueChangedDuringUpdate() {
+    long user = TestFixtures.createHuman(dsl);
+    EmailAccountResponse created = service.create(user, withAiEnabled(greenMailReq("pw"), true));
+    doAnswer(
+            inv -> {
+              repo.updateAiEnabledForAll(user, false);
+              return inv.callRealMethod();
+            })
+        .when(repo)
+        .existsByUserAndAddressExcludingId(user, "box@test.local", created.id());
+
+    EmailAccountResponse res =
+        service.update(user, created.id(), withAiEnabled(greenMailReq(""), null));
+
+    assertThat(res.aiEnabled()).isFalse();
+  }
+
+  /** 생성 요청에 값이 없으면 꺼짐이 기본이다(WP-3372). */
+  @Test
+  void create_withoutAiEnabled_isOff() {
+    long user = TestFixtures.createHuman(dsl);
+    assertThat(service.create(user, withAiEnabled(greenMailReq("pw"), null)).aiEnabled()).isFalse();
   }
 
   @Test

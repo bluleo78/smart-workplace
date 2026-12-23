@@ -161,7 +161,8 @@ public class EmailAccountService {
     }
 
     // AI 분류 off→on 전환 시에만 최근 안읽음 classify 백필(비동기). 가드가 곧 중복 방지.
-    if (!before.aiEnabled() && req.aiEnabled()) {
+    // 요청에 값이 없으면(null) 설정을 바꾸지 않았으므로 백필도 없다(WP-3372).
+    if (!before.aiEnabled() && Boolean.TRUE.equals(req.aiEnabled())) {
       classifyQuietly(userId, id);
     }
     notifier.accountChanged(ResourceChangedEvent.OP_UPDATED, userId, id, userId);

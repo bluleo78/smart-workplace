@@ -11,6 +11,8 @@ import jakarta.validation.constraints.NotNull;
  * 강제하지 않고 서비스에서 처리한다.
  *
  * @param password 평문 비밀번호(앱 비밀번호). 응답에는 절대 포함되지 않는다.
+ * @param aiEnabled AI 비서 활성화 여부. 없으면(null) 수정은 기존 값 유지, 생성은 꺼짐. 수정 창이 열 때 읽은 값을 다시 저장하면 그 사이 다른 곳에서
+ *     바꾼 설정이 되돌아가므로, 값을 빼고 보낼 수 있게 했다(WP-3372).
  */
 public record EmailAccountRequest(
     @NotBlank @Email String emailAddress,
@@ -24,4 +26,4 @@ public record EmailAccountRequest(
     @NotNull MailSecurity smtpSecurity,
     @NotBlank String smtpUsername,
     String password,
-    boolean aiEnabled) {} // aiEnabled: AI 비서 활성화 여부(기본 false)
+    Boolean aiEnabled) {}
