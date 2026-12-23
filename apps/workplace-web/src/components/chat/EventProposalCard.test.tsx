@@ -37,6 +37,17 @@ function renderCard(proposal: MessageProposal, currentUserId = 1, onConfirm = vi
 
 const pending = { ...base, status: 'PENDING' as const, resultIssueKey: null }
 
+// 채팅 목록은 먼 행의 안쪽을 언마운트한다(WP-3282) — 고친 값이 있을 수 있는 카드만 표식을 달아 지킨다.
+describe('EventProposalCard 접기 막음 표식 (WP-3282)', () => {
+  it.each([
+    ['위임자의 대기 중', pending, 1, true],
+    ['위임자가 아닌 대기 중', pending, 2, false],
+    ['끝난', base, 1, false],
+  ])('%s 제안', (_, proposal, userId, keep) => {
+    expect(renderCard(proposal, userId).hasAttribute('data-keep-mounted')).toBe(keep)
+  })
+})
+
 describe('EventProposalCard 기간 줄 (WP-1120)', () => {
   it('승인한 종일 제안은 시각 없이 날짜와 (종일)', () => {
     const card = renderCard(base)

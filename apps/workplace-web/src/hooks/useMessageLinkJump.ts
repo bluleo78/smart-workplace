@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import type { EntryAnchor } from '@/lib/chatEntryAnchor'
 import { parseId } from '@/lib/historyParam'
 import { messageDomId, messageJumpStep } from '@/lib/messageLinkJump'
-import { scrollIntoViewCentered } from '@/lib/scrollIntoViewCentered'
+import { revealMessageRow } from '@/lib/revealMessageRow'
 
 /** 강조를 남겨 두는 시간(ms) — 눈이 찾아갈 만큼만. */
 const HIGHLIGHT_MS = 2500
@@ -73,10 +73,11 @@ function findInMainList(messageId: number): HTMLElement | null {
   return Array.from(rows).find((r) => !r.closest('[data-testid="thread-panel"]')) ?? null
 }
 
-/** 메시지 행을 가운데로 옮기고(움직임 줄이기 설정이면 바로) 잠깐 테두리로 강조한다. */
+/** 메시지 행을 가운데로 옮기고(먼 행을 접는 긴 목록·움직임 줄이기 설정이면 바로) 잠깐 테두리로 강조한다. */
 function highlight(el: HTMLElement): void {
-  scrollIntoViewCentered(el)
+  // 옮기기 전에 달아야 행을 펼치고 접는 동안 이 행이 위치 지키기의 기준이 된다(WP-3282).
   el.dataset.linkHighlight = 'true'
+  revealMessageRow(el)
   window.setTimeout(() => delete el.dataset.linkHighlight, HIGHLIGHT_MS)
 }
 

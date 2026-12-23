@@ -5,6 +5,8 @@
 // 반응 컨트롤 표식: 칩은 data-reaction-control="pill", 반응 추가 버튼(코멘트 헤더·칩 줄 ＋, 채팅 「이모지 추가」)은 "add".
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
+import { MESSAGE_ROW_COLLAPSE_EVENT } from '@/lib/messageRowWindow';
+
 /** 반응 컨트롤 표식 속성 이름 — 칩·추가 버튼이 data-reaction-control 로 단다. */
 const CONTROL_SELECTOR = '[data-reaction-control]';
 
@@ -63,9 +65,15 @@ export function useReactionFocusRestore(hostRef: RefObject<HTMLElement | null>, 
         last.current = null;
       }
     };
+    // 행이 화면에서 멀어 접히면(WP-3282) 칩은 지워진 것이 아니다 — 잊어야 다시 펼친 뒤의 반응 변화에 끌려가지 않는다.
+    const onCollapse = () => {
+      last.current = null;
+    };
+    host.addEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
     host.addEventListener('focusin', onFocusIn);
     host.addEventListener('focusout', onFocusOut);
     return () => {
+      host.removeEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
       host.removeEventListener('focusin', onFocusIn);
       host.removeEventListener('focusout', onFocusOut);
     };

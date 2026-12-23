@@ -49,6 +49,7 @@ import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { dmDisplayName, isDmRecipientInactive } from '@/lib/dm'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { revealMessageById } from '@/lib/revealMessageRow'
 import { firstUnreadMessageId, unreadFromOthersCount } from '@/lib/unreadBoundary'
 import { cn } from '@/lib/utils'
 import type { DmResponse, UserKind } from '@/types/messaging'
@@ -142,18 +143,12 @@ export default function DmPage() {
     !catchupDismissed && !showCatchupCard && catchupSince != null && unreadCount >= 1 && unreadCount <= 4
   const catchup = useChannelCatchup(dmId, catchupSince, showCatchupCard)
   const markReadFromCatchup = useMarkMessageRead(dmId)
-  // 근거/내차례 "원문 보기" → 해당 메시지로 스크롤(메시지 래퍼의 data-testid 앵커).
-  const jumpToMessage = (messageId: number) => {
-    document
-      .querySelector(`[data-testid="message-${messageId}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
   // "확인했어요 → 최신으로" = 최신까지 읽음 처리 + 카드 닫기 + 맨 아래로 점프.
   const confirmCatchup = () => {
     const latest = messages.reduce((mx, m) => (m.id > mx ? m.id : mx), 0)
     if (latest > 0) markReadFromCatchup(latest)
     setCatchupDismissed(true)
-    if (latest > 0) jumpToMessage(latest)
+    if (latest > 0) revealMessageById(latest)
   }
   // 목록에 현재 보이는 행 묶음을 기준으로 원문 이동과 확인을 활성화한다.
   const renderCatchup = (rowsDone: boolean) => {
@@ -166,7 +161,7 @@ export default function DmPage() {
           actionsDisabled={!rowsDone}
           onConfirm={confirmCatchup}
           onClose={() => setCatchupDismissed(true)}
-          onJumpToMessage={jumpToMessage}
+          onJumpToMessage={revealMessageById}
         />
       )
     }
@@ -282,6 +277,9 @@ export default function DmPage() {
             markReadReady={messagesLoaded && rowsComplete && detail.data !== undefined}
             onRowsComplete={setRowsComplete}
             linkDm
+            // 긴 대화는 화면에서 먼 행의 안쪽을 내린다(WP-3282).
+            windowed
+            openThreadId={openThreadParent?.id}
             // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
             ready={!entryPending}
             channelId={dm.id}

@@ -91,6 +91,11 @@ interface MessageRowProps {
   // 이 메시지의 링크 대상을 만든다(WP-1236) — 있으면 데스크톱 툴바 ⋯·우클릭이 「링크 복사·채팅·이슈로 보내기」 메뉴를 연다.
   // 메뉴를 열 때만 부른다(본문 멘션 풀이를 행마다 하지 않게). 이슈 챗 등 링크가 없는 목록은 미전달.
   linkTarget?: () => ShareTarget
+  // 화면에서 먼 행(WP-3282) — 주면 안쪽을 그리지 않고 이 높이(px)만 차지한다. 행의 DOM 노드와 찾기 표식은 그대로 남는다.
+  // 행 안의 로컬 상태는 접히면 사라진다 — 잃으면 안 되는 입력은 data-keep-mounted 를 단다(창이 그 행을 접지 않는다).
+  collapsedHeight?: number
+  // 창이 이 행을 접지 않게 한다(WP-3282) — 지금 열린 스레드의 원글(닫을 때 초점이 돌아갈 단추가 이 행에 있다).
+  keepMounted?: boolean
 }
 
 export function MessageRow({
@@ -117,6 +122,8 @@ export function MessageRow({
   readOnly = false,
   readers,
   linkTarget,
+  collapsedHeight,
+  keepMounted = false,
 }: MessageRowProps) {
   const isPending = m.id < 0
   // 본인 메시지 여부 — 정렬(우측 말풍선)과 편집/삭제 권한 판정에 쓴다.
@@ -126,9 +133,7 @@ export function MessageRow({
   const authorLabel = m.authorKind === 'AGENT' ? `${m.authorName} (에이전트)` : m.authorName
   // 본인·미삭제·미전송중 메시지만 수정/삭제 노출.
   const canEdit = !readOnly && isOwn && !m.deleted && !isPending
-  // 우리 앱 링크 카드(WP-896) — 보낸 사람이 미리보기를 지웠으면 함께 감춘다. 같은 본문은 appLinksOf 캐시가 같은 배열을 돌려준다.
   const appHosts = useAppHosts()
-  const appLinks = visibleAppLinks(m, appHosts)
   // 앱 카드로 그리는 주소의 외부 미리보기는 뺀다 — 서버가 공개 웹 주소를 몰라(설정 누락) 앱 껍데기 OG 카드를 만들었어도 카드가 겹치지 않게.
   const ogPreviews = useMemo(
     () => (m.linkPreviews ?? []).filter((p) => !parseAppLink(p.url, appHosts)),
@@ -200,6 +205,41 @@ export function MessageRow({
   // 링크 메뉴(WP-1236) — 데스크톱 툴바 ⋯·우클릭. 확정·미삭제 메시지만(전송 중 메시지는 아직 주소가 없다). 터치 셸은 길게 누르기 시트가 맡는다.
   const [linkMenuAt, setLinkMenuAt] = useState<RowLinkMenuAnchor | null>(null)
   const linkMenuTarget = !touchShell && !isPending && !m.deleted ? linkTarget : undefined
+
+  // 행을 찾는 표식 — 접힌 껍데기와 펼친 행이 함께 써야 접혔을 때도 링크 이동·초점 복구·목록 위임이 같은 행을 찾는다.
+  const rowAttrs = {
+    // 메시지 링크(?message)의 진입 앵커 — useStickToBottom 이 id 로 찾는다(WP-1236).
+    id: messageDomId(m.id),
+    'data-testid': `message-${m.id}`,
+    // WP-3164: 목록(MessageList)의 직계 항목 — 화면 읽기가 메시지를 항목 단위로 오간다.
+    // 날짜선·미읽음선·캐치업 카드도 같은 목록의 항목이라 읽히는 항목 수에는 구분선이 함께 센다(설계가 받아들인 대가).
+    role: 'listitem',
+    'data-group-start': startsGroup ? 'true' : 'false',
+    'data-own': isOwn ? 'true' : 'false',
+    // 목록 위임 길게 누르기의 대상 표식. 수정 중에도 단다 — 에디터 안 길게 누르기가 작업 시트를 여는 것은 목록의 canOpen(수정 중 false)이
+    // 막고(C2), 에디터 밖 반응 칩은 반응자 시트를 열 수 있어야 하기 때문이다(WP-106).
+    'data-message-id': m.id,
+  }
+
+  // 접힌 행(WP-3282) — 모든 훅 뒤, 본문·툴바를 만들기 전에 돌려준다. 정상 반환과 같은 모양(조각의 첫 div)이라야 React 가 같은 노드를 지킨다.
+  // rowProps 는 달지 않고(누를 내용이 없다) tabindex 는 목록이 DOM 에서 관리한다. 높이는 border-box 라 위 여백(pt)은 빼고 묶음 간격(mt-2)만 지킨다.
+  if (collapsedHeight !== undefined) {
+    return (
+      <>
+        <div
+          ref={setRowRef}
+          {...rowAttrs}
+          // 본문이 없으니 보조기술에는 누구의 메시지인지만 알린다. 펼치면 뗀다.
+          aria-label={`${m.authorName} 메시지`}
+          style={{ height: collapsedHeight }}
+          className={`shrink-0 ${startsGroup ? 'mt-2' : ''}`}
+        />
+      </>
+    )
+  }
+
+  // 우리 앱 링크 카드(WP-896) — 보낸 사람이 미리보기를 지웠으면 함께 감춘다. 같은 본문은 appLinksOf 캐시가 같은 배열을 돌려준다.
+  const appLinks = visibleAppLinks(m, appHosts)
 
   // 터치 셸에선 툴바 자체를 그리지 않는다 — 같은 작업은 길게 누르기 시트가 맡는다(탭 한 번으로 툴바가 뜨던 #884 터치 경로 대체).
   // 툴바 단추별 표시 조건 — JSX 와 아래 hasToolbarButtons 가 같은 값을 쓰게 한 번만 계산한다(WP-2716).
@@ -419,21 +459,13 @@ export function MessageRow({
     <>
       <div
         ref={setRowRef}
-        // 메시지 링크(?message)의 진입 앵커 — useStickToBottom 이 id 로 찾는다(WP-1236).
-        id={messageDomId(m.id)}
-        data-testid={`message-${m.id}`}
-        // WP-3164: 목록(MessageList)의 직계 항목 — 화면 읽기가 메시지를 항목 단위로 오간다.
-        // 날짜선·미읽음선·캐치업 카드도 같은 목록의 항목이라 읽히는 항목 수에는 구분선이 함께 센다(설계가 받아들인 대가).
-        role="listitem"
+        {...rowAttrs}
         data-pending={isPending ? 'true' : undefined}
-        data-group-start={startsGroup ? 'true' : 'false'}
-        data-own={isOwn ? 'true' : 'false'}
-        // 목록 위임 길게 누르기의 대상 표식. 수정 중에도 단다 — 에디터 안 길게 누르기가 작업 시트를 여는 것은 목록의 canOpen(수정 중 false)이
-        // 막고(C2), 에디터 밖 반응 칩은 반응자 시트를 열 수 있어야 하기 때문이다(WP-106).
-        data-message-id={m.id}
         // 키보드 이동의 항목(WP-3165) — tabindex 는 목록(useRovingMessageRows)이 관리한다. 수정 중 행은 안쪽 Tab 순서를 그대로 둔다.
         // listitem 역할은 위 WP-3164 줄이 이미 단다.
         data-editing={isEditing ? 'true' : undefined}
+        // 창(WP-3282)이 이 표식으로 행을 접지 않는다 — 링크 메뉴는 행 밖에 그려져 초점도 밖으로 나가므로 연 동안 단다.
+        data-keep-mounted={keepMounted || (linkMenuTarget && linkMenuAt) ? '' : undefined}
         {...rowProps}
         onContextMenu={
           linkMenuTarget && !isEditing

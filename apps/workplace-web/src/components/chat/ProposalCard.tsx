@@ -74,6 +74,8 @@ export function ProposalCard(props: ProposalCardProps) {
   return (
     <div
       data-testid={`proposal-card-${proposal.id}`}
+      // 프로젝트를 고를 수 있는 동안은 채팅 목록이 이 행을 접지 않는다(WP-3282) — 접으면 고른 값이 사라진다.
+      data-keep-mounted={isPending && isDelegator && proposal.candidates.length > 0 ? '' : undefined}
       className="rounded-md border bg-card p-3 text-sm"
     >
       {/* 카드 헤더: AI 제안 생성물 — AiContent 아우라로 감쌈. */}

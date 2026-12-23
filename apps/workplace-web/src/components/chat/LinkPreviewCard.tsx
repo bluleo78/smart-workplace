@@ -22,15 +22,18 @@ function siteLabel(p: LinkPreview): string {
   }
 }
 
+/** 이미지로 읽지 못한 blob — 행을 접었다 다시 펼쳐도(WP-3282) 빈 자리가 번쩍이지 않게 기억한다. 캐시된 blob 이 사라지면 함께 버려진다. */
+const brokenBlobs = new WeakSet<Blob>()
+
 /** 썸네일 — 받는 동안은 muted 자리, 실패(요청 오류·디코딩 실패)하면 자리째 숨긴다. */
 function PreviewImage({ messageId, preview, version }: { messageId: number; preview: LinkPreview; version: string }) {
-  const { url, error } = useAuthedBlob(
+  const { url, blob, error } = useAuthedBlob(
     preview.hasImage && messageId > 0 ? `lp/${messageId}/${preview.position}/${version}` : null,
     () => messagingApi.fetchLinkPreviewImage(messageId, preview.position, version),
   )
   // blob 은 받았지만 이미지로 읽히지 않는 경우(img onError). 링크가 바뀌면 호출처가 key(version)로 새로 마운트해 초기화된다.
   const [broken, setBroken] = useState(false)
-  if (!preview.hasImage || error || broken) return null
+  if (!preview.hasImage || error || broken || (blob && brokenBlobs.has(blob))) return null
   return (
     <div
       className="relative shrink-0 overflow-hidden bg-muted max-lg:aspect-[1.91/1] max-lg:max-h-[150px] max-lg:w-full lg:min-h-20 lg:w-24 lg:self-stretch"
@@ -40,7 +43,10 @@ function PreviewImage({ messageId, preview, version }: { messageId: number; prev
         <img
           src={url}
           alt=""
-          onError={() => setBroken(true)}
+          onError={() => {
+            if (blob) brokenBlobs.add(blob)
+            setBroken(true)
+          }}
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}

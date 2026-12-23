@@ -6,6 +6,10 @@ import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { ChannelMessageComposer } from './ChannelMessageComposer'
 
+// 첫 테스트가 편집기 모듈을 처음 불러와 기계에 따라 1초(기본 대기)를 넘는다 — 청크를 기다리는 대기와 테스트 제한을 넉넉히 둔다.
+const CHUNK_WAIT_MS = 15_000
+const CHUNK_TEST_TIMEOUT_MS = 20_000
+
 vi.mock('@/hooks/queries/useDriveSpaces', () => ({
   useDriveSpaces: () => ({ data: undefined, isSuccess: false, isError: false }),
 }))
@@ -27,8 +31,8 @@ describe('채널 작성기 지연 로드', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: '채팅 메시지 작성' })).toHaveAttribute('contenteditable', 'true')
-    })
-  })
+    }, { timeout: CHUNK_WAIT_MS })
+  }, CHUNK_TEST_TIMEOUT_MS)
 
   it('저장된 서식 줄이 있으면 청크 로드 동안 그 높이도 보존한다', async () => {
     localStorage.setItem('chat-format-toolbar-open', '1')
@@ -37,11 +41,11 @@ describe('채널 작성기 지연 로드', () => {
 
       expect(screen.getByTestId('message-composer-toolbar-placeholder')).toHaveClass('h-11', 'lg:h-8', 'mb-1')
       expect(screen.getByTestId('message-composer-placeholder')).toHaveClass('h-11', 'lg:h-9')
-      await screen.findByRole('textbox', { name: '채팅 메시지 작성' })
+      await screen.findByRole('textbox', { name: '채팅 메시지 작성' }, { timeout: CHUNK_WAIT_MS })
     } finally {
       localStorage.removeItem('chat-format-toolbar-open')
     }
-  })
+  }, CHUNK_TEST_TIMEOUT_MS)
 
   it('보관 또는 차단된 채널은 lazy 청크 없이 기존 안내를 즉시 보인다', () => {
     const archived = renderWithProviders(

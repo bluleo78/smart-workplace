@@ -53,6 +53,7 @@ describe('MessageList — 묶음이 붙을 때 보던 위치 되돌리기', () =
         saved.push(document.querySelector('[data-message-id]')?.getAttribute('data-message-id') ?? null)
       }),
       restore: vi.fn(() => order.push('restore')),
+      resync: () => {},
       underfilled: () => false,
     }
     renderScreen(
@@ -77,7 +78,7 @@ describe('MessageList — 묶음이 붙을 때 보던 위치 되돌리기', () =
   })
 
   test('나눠 그리지 않으면 재지 않는다', () => {
-    const keeper = { save: vi.fn(), restore: vi.fn(), underfilled: () => false }
+    const keeper = { save: vi.fn(), restore: vi.fn(), resync: () => {}, underfilled: () => false }
     renderScreen(
       <MessageScrollContext value={keeper}>
         <MessageList channelId={CHANNEL_ID} currentUserId={1} members={members} messages={makeMessages(50)} />
