@@ -603,6 +603,40 @@ class IssueBodyFilePlaceholderTest extends IntegrationTestBase {
         .containsExactly(doc);
   }
 
+  /** WP-3332 fileIds 에 저장된 값 그대로의 제목을 함께 실어도(바뀐 값 없음) version 은 그대로이고 첨부는 붙는다. */
+  @Test
+  void 고치기_fileIds_와_같은_제목을_함께_주면_version_이_그대로이고_첨부가_붙는다() {
+    var created = issueService.create(ownerId, projectKey, createReq("처음"));
+    var before = issueRepository.findById(created.id()).orElseThrow();
+    long doc = seedStaged(ownerId, "same.txt", "hello".getBytes(), "text/plain", 5);
+
+    issueService.update(
+        ownerId,
+        projectKey,
+        created.number(),
+        new UpdateIssueRequest(
+            before.title(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(doc)));
+
+    assertThat(issueRepository.findById(created.id()).orElseThrow().version())
+        .isEqualTo(before.version());
+    assertThat(attachmentService.listByIssueId(created.id()))
+        .extracting("fileId")
+        .containsExactly(doc);
+  }
+
   /** WP-1780 fileIds 와 함께 우선순위를 바꾸면 이슈 행이 갱신돼 version 이 오른다(첨부 전용이 아니다). */
   @Test
   void 고치기_fileIds_와_우선순위를_함께_주면_version_이_오른다() {
