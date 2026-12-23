@@ -20,7 +20,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { isTabRoot } from '@/lib/mobile/routes'
 import { cn } from '@/lib/utils'
 
-type PageWidth = 'full' | 'reading' | 'settings'
+type PageWidth = 'full' | 'reading' | 'settings' | 'home'
 
 /** 페이지 좌우 여백 — 헤더·본문·자체 레이아웃 본문의 행이 공유하는 유일한 값. */
 export const pageGutterClass = 'px-4'
@@ -33,6 +33,19 @@ export const pageReadingWidthClass = 'max-w-3xl'
 
 /** settings 폭 — 설정·관리 폼 전용 왼쪽 정렬 1024px 제한(mx-auto 금지 — reading 과 같은 이유). @container 라 주석 섹션이 본문 폭(뷰포트 아님)으로 2단↔스택을 정한다. */
 export const pageSettingsWidthClass = 'max-w-5xl @container'
+
+/**
+ * home 폭 — 홈 전용. 제목 줄과 본문을 함께 가운데 1440px 로 모은다(1472 = 1440 + 좌우 페이지 여백 32). 데스크톱에서만 적용.
+ * 다른 폭과 달리 mx-auto 를 쓴다 — 제목 줄과 본문이 같은 스크롤바 자리(pageHomeGutterClass)를 비워 기준 폭이 같으므로 시작선이 어긋나지 않는다.
+ */
+export const pageHomeWidthClass = 'lg:max-w-[1472px] lg:mx-auto'
+
+/**
+ * home 폭의 스크롤바 자리 — 제목 줄과 본문 스크롤 영역에 함께 준다. 본문이 넘치든 말든 양쪽이 같은 폭을 오른쪽에서 비워
+ * 「편집」 끝과 카드 끝이 맞는다. 8px 같은 고정값 대신 scrollbar-gutter 를 써 플랫폼의 실제 스크롤바 폭(겹침형이면 0)을 따른다.
+ * 제목 줄은 자리를 잡으려면 스크롤 컨테이너여야 해 overflow-hidden 을 함께 둔다(h-14 안의 32px 단추라 포커스 링은 잘리지 않는다). 데스크톱에서만.
+ */
+const pageHomeGutterClass = 'lg:[scrollbar-gutter:stable]'
 
 /** 본문 안 보조 칸(스레드·개인 작업 패널) 상단 소제목 줄 — 페이지 헤더가 아니므로 낮고 옅은 선. */
 export const subPaneHeaderClass =
@@ -211,6 +224,7 @@ function DesktopPageHeader({
   // 제목 자리가 160px보다 좁으면 보조 단추를 ⋯ 로 접는다(WP-1415).
   // 그래도 모자라 상단 가운데 단추가 헤더 안으로 들어오면(docked, WP-1611) 틀이 좌측 그룹 위에 없으므로 자르기를 푼다.
   const { folded, docked } = useHeaderDensity()
+  const width = useContext(PageWidthContext)
   useAiChipClamp(leftGroupRef, docked)
   const registerHeader = useHeaderDensityHeader()
   // 오른쪽 액션 묶음이 있는지 — 헤더 넣기 자리의 오른쪽 간격도 이것으로 정한다(WP-1611).
@@ -223,10 +237,21 @@ function DesktopPageHeader({
       // relative z-45 — Sonner 토스트(index.css 에서 z-index:40 으로 하향)보다 위에 오도록 해
       // 헤더 우측 액션 버튼(검색/업로드 등)이 토스트에 클릭을 뺏기지 않게 함 (#715).
       // Dialog/Popover/Select 등 오버레이(z-50)보다는 낮게 유지해 모달이 헤더에 가리지 않게 함.
-      className={cn('relative z-[45] flex h-14 shrink-0 items-center border-b bg-background', className)}
+      className={cn(
+        'relative z-[45] flex h-14 shrink-0 items-center border-b bg-background',
+        width === 'home' && ['lg:overflow-hidden', pageHomeGutterClass],
+        className,
+      )}
     >
       {/* 내부 정렬 래퍼 — 본문과 같은 페이지 여백(pageGutterClass) 축. 넓은 화면에서도 가운데로 몰리지 않는다(#880). */}
-      <div className={cn('flex w-full min-w-0 items-center justify-between gap-2', pageGutterClass)}>
+      {/* home 폭만 예외 — 래퍼를 본문과 같은 식으로 좁혀 함께 가운데로 모은다(구분선을 가진 header 는 그대로 끝까지). */}
+      <div
+        className={cn(
+          'flex w-full min-w-0 items-center justify-between gap-2',
+          pageGutterClass,
+          width === 'home' && pageHomeWidthClass,
+        )}
+      >
         {/* AI 칩은 fixed(레일·옆 패널 폭에 따라 이동) — 좌측 그룹이 칩 좌측 경계를 넘지 않게 useAiChipClamp 가 max-width 를 실측해 둔다.
             줄어드는 것은 제목·위치 표시(truncate/min-w-0)이고, icon 슬롯(캘린더 이동 버튼 등)은 shrink-0 로 온전히 남긴다. */}
         {/* leadingGrow 면 좌측 그룹이 남는 폭을 모두 받는다(flex-1) — 공용 Breadcrumb 가 그 폭을 재 접을지 정한다(WP-977). 오른쪽 actions 는 shrink-0 이라 위치가 같다. */}
@@ -306,13 +331,18 @@ function PageBody({ padded = true, inset = true, scrollRef, className, children,
     return <div data-testid={testId} className={cn('flex min-h-0 flex-1', className)}>{children}</div>
   }
   return (
-    <div ref={scrollRef} data-testid={testId ?? 'page-body'} className="min-h-0 flex-1 overflow-y-auto">
+    <div
+      ref={scrollRef}
+      data-testid={testId ?? 'page-body'}
+      className={cn('min-h-0 flex-1 overflow-y-auto', width === 'home' && pageHomeGutterClass)}
+    >
       <div
         data-testid="page-body-content"
         className={cn(
           inset && pageBodyInsetClass,
           width === 'reading' && pageReadingWidthClass,
           width === 'settings' && pageSettingsWidthClass,
+          width === 'home' && pageHomeWidthClass,
           className,
         )}
       >

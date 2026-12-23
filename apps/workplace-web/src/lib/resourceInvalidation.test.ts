@@ -94,7 +94,7 @@ describe('invalidationTargets', () => {
     const qc = new RealQueryClient();
     const overviewKey = ['me-overview', 'MONTH', 'DAY'];
     const todayKey = ['me-overview', 'today'];
-    // 홈 훅이 실제로 쓰는 키 꼴(로컬 날짜가 붙은 today)과 내 작업 목록 — 「n건이 나를 기다림」 총수와 목록이 함께 다시 받아져야 한다(WP-2930 리뷰 후속).
+    // 홈 훅이 실제로 쓰는 키 꼴(로컬 날짜가 붙은 today)과 내 작업 목록 — 「할 일 n건」 총수와 목록이 함께 다시 받아져야 한다(WP-2930 리뷰 후속).
     const todayDatedKey = ['me-overview', 'today', '2026-12-16'];
     const myIssuesKey = ['home', 'myIssues', { assignee: 'me', size: 50 }];
     qc.setQueryData(overviewKey, 1);

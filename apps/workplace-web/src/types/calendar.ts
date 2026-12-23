@@ -157,7 +157,7 @@ export interface IssueDueMarker {
   number: number
   title: string
   dueDate: string // yyyy-MM-dd (백엔드 LocalDate, 날짜 단위)
-  /** 이슈 상태 — 홈 요약이 완료·취소 이슈를 「오늘 마감」·「지금 신경 쓸 일」에서 빼는 데 쓴다(WP-675). 미리보기 등 없는 곳은 열린 이슈로 본다. */
+  /** 이슈 상태 — 홈 요약이 완료·취소 이슈를 「오늘 마감」·「먼저 볼 일」에서 빼는 데 쓴다(WP-675). 미리보기 등 없는 곳은 열린 이슈로 본다. */
   status?: IssueStatus
 }
 

@@ -394,7 +394,7 @@ test('요약 — AI 메일 분류 안내의 「켜기」는 한 줄로 남고 �
   await expectNoHorizontalOverflow(page)
 })
 
-test('빠른 액션 — 모바일은 버튼 2열 격자', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('새로 만들기 — 모바일은 버튼 2열 격자', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubWidgetData(page)
   await stubDashboard(page, { mobile: layout(['quick_actions']) })
   await page.goto('/')

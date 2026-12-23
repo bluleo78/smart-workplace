@@ -1,4 +1,4 @@
-// 홈 대시보드 위젯 목록(WP-161 에서 Dashboard.tsx 로부터 분리) — 데스크톱 그리드 / 모바일 세로 목록 × 보기 / 편집.
+// 홈 대시보드 위젯 목록(WP-161 에서 Dashboard.tsx 로부터 분리) — 데스크톱 세 열(WP-3327) / 모바일 세로 목록 × 보기 / 편집.
 // 편집 모드의 dnd 골격(센서·충돌 판정·SortableContext)과 카드 DOM ref(포커스 복원·추가 위젯 스크롤)를 이 컴포넌트가 단독 소유한다.
 import {
   type Announcements,
@@ -10,12 +10,12 @@ import {
   useSensors,
 } from '@dnd-kit/core'
 import {
-  rectSortingStrategy,
   SortableContext,
   sortableKeyboardCoordinates,
+  type SortingStrategy,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { useEffect, useMemo, useRef } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useRef } from 'react'
 
 import { useInboxActions } from '@/components/layout/InboxContext'
 import { useToggleWidgetCollapsed } from '@/hooks/queries/useDashboard'
@@ -23,7 +23,9 @@ import { OutPortal, usePortalNodes } from '@/lib/portalSlot'
 
 import { MobileWidgetCard } from '../widgets/mobile/MobileWidgetCard'
 import type { WidgetHeadingLevel } from '../widgets/WidgetFrame'
-import { dashboardCollisionDetection } from './dashboardCollision'
+import { columnKeyboardCoordinates } from './columnKeyboard'
+import { layoutBlocks, type LayoutItem } from './columnLayout'
+import { dashboardCollisionDetection, desktopCollisionDetection } from './dashboardCollision'
 import { DashboardEmptyState } from './DashboardEmptyState'
 import { EditableWidgetCard } from './EditableWidgetCard'
 import { MobileEditableWidgetCard } from './MobileEditableWidgetCard'
@@ -37,8 +39,16 @@ const SCREEN_READER_INSTRUCTIONS = {
   draggable: 'Space 키로 위젯을 집고, 방향키로 옮길 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
 }
 
+// 데스크톱 편집의 정렬 전략(WP-3327) — 다른 카드를 미리 밀지 않는다. 높이가 다른 열 배치라 격자 전략으로 밀면
+// 실제로 놓일 자리와 다른 곳을 보여 준다. 놓을 자리는 카드의 드롭 대상 표시로 알린다.
+const NO_SHIFT: SortingStrategy = () => null
+
+// 데스크톱 편집의 끌기 자동 스크롤 — 세로만. 오른쪽 열로 끌면 끄는 카드가 화면 밖으로 삐져나와, 가로까지 스크롤하면
+// 가만있어야 할 카드들이 통째로 밀린다(홈에는 가로로 더 볼 내용이 없다).
+const VERTICAL_AUTO_SCROLL = { threshold: { x: 0, y: 0.2 } }
+
 interface Props {
-  /** 모바일(lg 미만) 세로 목록이면 true, 아니면 데스크톱 3열 그리드. */
+  /** 모바일(lg 미만) 세로 목록이면 true, 아니면 데스크톱 세 열 배치. */
   isMobile: boolean
   /** 보기 모드에 그릴 저장된 엔트리(숨김 포함 — 여기서 걸러 낸다). */
   savedEntries: ResolvedEntry[]
@@ -111,7 +121,10 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
   // 실제로 Space 집기 → 방향키 → Space 놓기가 되게 한다(WP-641). 리스너는 핸들에만 있어 카드 안 다른 버튼의 키 입력은 받지 않는다.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    // 모바일은 세로 한 줄, 데스크톱은 높이가 제각각인 세 열이라 방향키가 갈 곳을 따로 정한다.
+    useSensor(KeyboardSensor, {
+      coordinateGetter: isMobile ? sortableKeyboardCoordinates : columnKeyboardCoordinates,
+    }),
   )
   // 드래그 종료 — active 위젯을 over 위젯 자리로 재배치(같은 자리면 훅이 무시).
   function handleDragEnd({ active, over }: DragEndEvent) {
@@ -164,7 +177,14 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
   // 호스트는 모든 반환 분기에서 마지막 형제(Fragment 의 둘째) 자리에 둔다 — 분기가 바뀌어도 호스트가 다시 만들어지지 않게(위치 고정).
   // 카드 뒤에 두는 까닭: layout effect 는 트리 순서대로 돌아, 첫 mount 때 카드의 OutPortal 이 노드를 문서에 먼저 붙인 뒤
   // 본문의 layout effect 가 돈다(앞에 두면 본문이 문서 밖에서 재기·포커스를 하게 된다).
-  const host = <WidgetBodyHost entries={hostEntries} nodeFor={nodeFor} headingLevelFor={headingLevelFor} />
+  const host = (
+    <WidgetBodyHost
+      entries={hostEntries}
+      nodeFor={nodeFor}
+      headingLevelFor={headingLevelFor}
+      desktopHome={!isMobile}
+    />
+  )
 
   // 빈 상태(WP-520) — 보기 모드에서 모두 숨김이거나, 편집 초안에서 모두 지웠으면 빈 캔버스 대신 안내와 다음 행동을 준다.
   if (editing ? draftEntries.length === 0 : visibleSaved.length === 0) {
@@ -236,51 +256,72 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
     )
   }
 
+  // 데스크톱 카드 — 전체 폭 블록과 열 안이 같은 함수를 쓴다.
+  const renderCard = ({ entry, index }: LayoutItem) =>
+    editing ? (
+      <EditableWidgetCard
+        key={entry.cfg.id}
+        entry={entry}
+        body={bodyFor(entry)}
+        index={index}
+        total={draftEntries.length}
+        onMove={(dir) => edit.moveWidget(entry.cfg.id, dir)}
+        onToggleHidden={() => edit.toggleHidden(entry.cfg.id)}
+        onToggleChromeless={() => edit.toggleChromeless(entry.cfg.id)}
+        onCount={(n) => edit.setCount(entry.cfg.id, n)}
+        onApplyCatalogConfig={(patch) => edit.applyCatalogConfig(entry.cfg.id, patch)}
+        onRemove={() => removeWidget(entry.cfg.id)}
+        highlighted={entry.cfg.id === recentlyAddedId}
+        cardRef={(el) => {
+          if (el) cardRefs.current.set(entry.cfg.id, el)
+          else cardRefs.current.delete(entry.cfg.id)
+        }}
+        upRef={(el) => {
+          if (el) upRefs.current.set(entry.cfg.id, el)
+          else upRefs.current.delete(entry.cfg.id)
+        }}
+        downRef={(el) => {
+          if (el) downRefs.current.set(entry.cfg.id, el)
+          else downRefs.current.delete(entry.cfg.id)
+        }}
+      />
+    ) : (
+      <WidgetCard key={entry.cfg.id} entry={entry} body={bodyFor(entry)} />
+    )
+
+  // 보기는 숨긴 위젯을 뺀 뒤 나눠 숨긴 위젯이 열 자리를 차지하지 않는다. 편집은 흐리게 남기므로 초안 전체를 나눈다.
+  // 블록 key 는 순번(카드 key 는 cfg.id) — 빈 열도 그려 열 폭이 유지되게 한다.
+  const blocks: ReactNode = layoutBlocks(editing ? draftEntries : visibleSaved).map((block, blockIndex) =>
+    block.kind === 'wide' ? (
+      <Fragment key={`wide-${blockIndex}`}>{renderCard(block.item)}</Fragment>
+    ) : (
+      <div key={`columns-${blockIndex}`} className="grid grid-cols-3 items-start gap-4">
+        {block.columns.map((column, columnIndex) => (
+          <div key={columnIndex} className="flex min-w-0 flex-col gap-4" data-testid="dashboard-column">
+            {column.map(renderCard)}
+          </div>
+        ))}
+      </div>
+    ),
+  )
+
   return (
     <>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" data-testid="dashboard">
+      <div className="flex flex-col gap-4" data-testid="dashboard">
         {editing ? (
           <DndContext
             sensors={sensors}
-            collisionDetection={dashboardCollisionDetection}
+            collisionDetection={desktopCollisionDetection}
+            autoScroll={VERTICAL_AUTO_SCROLL}
             onDragEnd={handleDragEnd}
             accessibility={accessibility}
           >
-            <SortableContext items={sortableIds} strategy={rectSortingStrategy}>
-              {draftEntries.map((entry, i) => (
-                <EditableWidgetCard
-                  key={entry.cfg.id}
-                  entry={entry}
-                  body={bodyFor(entry)}
-                  index={i}
-                  total={draftEntries.length}
-                  onMove={(dir) => edit.moveWidget(entry.cfg.id, dir)}
-                  onToggleHidden={() => edit.toggleHidden(entry.cfg.id)}
-                  onToggleChromeless={() => edit.toggleChromeless(entry.cfg.id)}
-                  onCount={(n) => edit.setCount(entry.cfg.id, n)}
-                  onApplyCatalogConfig={(patch) => edit.applyCatalogConfig(entry.cfg.id, patch)}
-                  onRemove={() => removeWidget(entry.cfg.id)}
-                  highlighted={entry.cfg.id === recentlyAddedId}
-                  cardRef={(el) => {
-                    if (el) cardRefs.current.set(entry.cfg.id, el)
-                    else cardRefs.current.delete(entry.cfg.id)
-                  }}
-                  upRef={(el) => {
-                    if (el) upRefs.current.set(entry.cfg.id, el)
-                    else upRefs.current.delete(entry.cfg.id)
-                  }}
-                  downRef={(el) => {
-                    if (el) downRefs.current.set(entry.cfg.id, el)
-                    else downRefs.current.delete(entry.cfg.id)
-                  }}
-                />
-              ))}
+            <SortableContext items={sortableIds} strategy={NO_SHIFT}>
+              {blocks}
             </SortableContext>
           </DndContext>
         ) : (
-          visibleSaved.map((entry) => (
-            <WidgetCard key={entry.cfg.id} entry={entry} body={bodyFor(entry)} />
-          ))
+          blocks
         )}
       </div>
       {host}

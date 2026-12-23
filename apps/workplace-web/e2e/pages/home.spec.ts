@@ -24,7 +24,7 @@ import type { PriorityItemsResponse } from '../../src/api/priorityItems'
 //  - 위젯 삭제·이동 뒤 포커스 복원(WP-842·I2) → src/pages/home/dashboardEdit.test.tsx
 //  - 동기화·메일 읽음 뒤 홈 위젯·KPI 갱신(#444·#474) → src/pages/home/homeFreshness.test.tsx, 채널 읽음 뒤 messaging-summary 무효화(#476) → src/hooks/queries/useMarkMessageRead.test.tsx
 //  - 오늘 일정 빈 상태 CTA → 캘린더 새 일정(#653), 메일 위젯 행 → 메일 상세 열림(#447)은 homeFreshness.test.tsx(행 클릭 → /mail/1?messageId= → mail-detail 렌더)·homeWidgetDashboard.test.tsx(링크 주소)가, 새 일정 창(?new=true)은 calendarAttendeeDeepLink.test.tsx 가 지킨다
-//  - 위젯 헤더·행 딥링크, 카탈로그 params, 합성 카운트·주의 필요, 빠른 액션, 실패 격리 → src/pages/home/dashboardView.test.tsx
+//  - 위젯 헤더·행 딥링크, 카탈로그 params, 합성 카운트·주의 필요, 새로 만들기, 실패 격리 → src/pages/home/dashboardView.test.tsx
 //  - 편집 이동·숨김·항목 수·취소·되돌리기·위젯 추가 모달·저장 막힘 → src/pages/home/dashboardEdit.test.tsx
 //  - 모바일 빈 상태 → src/pages/mobile/homeDashboard.test.tsx
 //  - 오늘 일정·내 작업·알림·메일·대화·AI 우선순위 위젯 본문, 합성 정렬·멘션 묶음, 카탈로그 위젯 추가·삭제·테두리 숨김
@@ -184,6 +184,23 @@ async function expectWidgetBodiesLoaded(page: Page, types: string[]) {
     unread_mail: () => expect(page.getByTestId('dash-mail')).toContainText('월간 보고서'),
   }
   for (const type of types) await loaded[type]()
+}
+
+/**
+ * 화면의 배치를 위에서부터 읽는다(WP-3327) — 전체 폭 카드는 타입 문자열, 열 묶음은 열마다의 타입 목록.
+ * 카드가 열 상자 안에 들어가 DOM 순서가 저장 순서와 다르므로, 순서 단언은 이 모양으로 한다.
+ */
+function readLayout(page: Page) {
+  return page.getByTestId('dashboard').evaluate((root) => {
+    const types = (el: Element) => Array.from(el.children, (c) => c.getAttribute('data-widget'))
+    // 편집 중에는 dnd-kit 의 숨은 안내 상자도 자식으로 들어오므로 카드와 열 묶음만 읽는다.
+    const blocks = Array.from(root.children).filter((c) => c.matches('[data-widget], :has(> [data-testid="dashboard-column"])'))
+    return blocks.map((child) =>
+      child.hasAttribute('data-widget')
+        ? child.getAttribute('data-widget')
+        : Array.from(child.querySelectorAll(':scope > [data-testid="dashboard-column"]'), types),
+    )
+  })
 }
 
 test('대시보드 — 저장 레이아웃 순서로 5종 위젯이 렌더된다', { tag: ['@wiring', '@smoke'] }, async ({
@@ -415,9 +432,9 @@ test('편집 — 드래그 핸들에서 Space·→·Space 로 키보드만으로
   await expect(liveRegion).toContainText('2번째 자리 위에')
   await page.keyboard.press('Space')
   await expect(liveRegion).toContainText('2번째 자리에 놓았습니다')
-  const cards = page.getByTestId('dashboard-widget')
-  await expect(cards.nth(0)).toHaveAttribute('data-widget', 'unread_mail')
-  await expect(cards.nth(1)).toHaveAttribute('data-widget', 'my_tasks')
+  await expect.poll(() => readLayout(page)).toEqual([[['unread_mail'], ['my_tasks'], []]])
+  // 열을 옮긴 카드는 새로 만들어진다 — 초점은 그 위젯의 끌기 손잡이에 남는다(WP-3327).
+  await expect(handle).toBeFocused()
 
   await page.getByTestId('dashboard-edit-save').click()
   await expect(page.getByTestId('dashboard-edit-banner')).toHaveCount(0)
@@ -427,7 +444,7 @@ test('편집 — 드래그 핸들에서 Space·→·Space 로 키보드만으로
 test('편집 — 첫 전폭 위젯(priority_quadrant)도 Space·↓·Space 로 키보드만으로 다음 자리로 옮긴다 (WP-2734)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
-  // WP-2734: 첫 전폭(col-span-3) 카드는 ↓ 를 눌러도 충돌 판정의 over 가 자기 자신이라 제자리에 놓였다.
+  // WP-2734: 첫 전폭 카드는 ↓ 를 눌러도 충돌 판정의 over 가 자기 자신이라 제자리에 놓였다.
   // 실제 브라우저에서 키보드(집기 → ↓ → 놓기)만으로 다음 자리(2번째)로 옮겨지는지 본다.
   await mockWidgets(page)
   // 4분면에 항목을 채워 실제 화면처럼 요약 카드를 키 큰 전폭 카드로 만든다 — 빈 응답이면 카드가 낮아
@@ -483,11 +500,10 @@ test('편집 — 첫 전폭 위젯(priority_quadrant)도 Space·↓·Space 로 �
   await page.keyboard.press('Space')
   await expect(liveRegion).toContainText('2번째 자리에 놓았습니다')
 
-  const cards = page.getByTestId('dashboard-widget')
   const order = ['quick_actions', 'priority_quadrant', 'my_tasks', 'notifications', 'recent_chats', 'unread_mail']
-  for (const [i, type] of order.entries()) {
-    await expect(cards.nth(i)).toHaveAttribute('data-widget', type)
-  }
+  await expect
+    .poll(() => readLayout(page))
+    .toEqual(['quick_actions', 'priority_quadrant', [['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']]])
 
   // 드래그 종료 직후 문서 캡처 단계 click 삼킴 창 회피 — 기존 드래그 테스트와 같은 저장 재시도 패턴.
   const saveButton = page.getByTestId('dashboard-edit-save')
@@ -503,7 +519,7 @@ test('편집 — 첫 전폭 위젯(priority_quadrant)도 Space·↓·Space 로 �
   expect(puts.lastBody<DashboardPut>()!.widgets.map((w) => w.type)).toEqual(order)
 })
 
-test('편집 — wide(col-span-3) 위젯을 좁은 위젯 바로 다음으로 드래그하면 건너뛰지 않고 정확히 그 자리로 이동한다 (#645)', { tag: '@input' }, async ({
+test('편집 — 전폭(wide) 위젯을 좁은 위젯 바로 다음으로 드래그하면 건너뛰지 않고 정확히 그 자리로 이동한다 (#645)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
   // 재현 조건: wide 위젯(quick_actions)과 일반 위젯(my_tasks/notifications/recent_chats)이
@@ -555,13 +571,9 @@ test('편집 — wide(col-span-3) 위젯을 좁은 위젯 바로 다음으로 �
   await dropDnd(page)
 
   // 드래그 직후 DOM 순서 — quick_actions 가 my_tasks 바로 다음 자리로 이동(다른 카드를 건너뛰지 않음).
-  const cardsAfterDrag = page.getByTestId('dashboard-widget')
-  await expect(cardsAfterDrag.nth(0)).toHaveAttribute('data-widget', 'priority_quadrant')
-  await expect(cardsAfterDrag.nth(1)).toHaveAttribute('data-widget', 'my_tasks')
-  await expect(cardsAfterDrag.nth(2)).toHaveAttribute('data-widget', 'quick_actions')
-  await expect(cardsAfterDrag.nth(3)).toHaveAttribute('data-widget', 'notifications')
-  await expect(cardsAfterDrag.nth(4)).toHaveAttribute('data-widget', 'recent_chats')
-  await expect(cardsAfterDrag.nth(5)).toHaveAttribute('data-widget', 'unread_mail')
+  await expect
+    .poll(() => readLayout(page))
+    .toEqual(['priority_quadrant', [['my_tasks'], [], []], 'quick_actions', [['notifications'], ['recent_chats'], ['unread_mail']]])
 
   // dnd-kit PointerSensor 드래그 종료 후 문서 캡처 단계 click 삼킴 창 회피 — 기존 드래그 테스트와 동일 패턴.
   const saveButton = page.getByTestId('dashboard-edit-save')
@@ -728,11 +740,197 @@ test('위젯 추가 모달은 좁은 뷰포트에서 프리뷰 패널이 카드 
   }).toPass()
 })
 
-// ── 그리드 기하 회귀 ──────────────────────────────────────────────────────
+// ── 편집 모드 — 열 사이 이동·초점 (WP-3327) ──────────────────────────────
 
-// wide 판정 규칙은 resolvedEntry 단위 테스트(isWideEntry)가 맡고, 여기선 실제 그리드에서 전체 폭으로 그려지는지(기하) 본다.
-// 클래스만 보면 그리드 열 정의가 바뀌어 col-span-3 이 전체 폭이 아니게 돼도 못 잡는다.
-test('wide 위젯(synthesis)은 3열 그리드 전체 폭을 차지한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+/** 데스크톱(1440px) 홈을 주어진 위젯으로 열고 편집 모드로 들어간다. */
+async function openDesktopEdit(page: Page, types: string[]) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(types))
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  // 편집 카드로 바뀐 뒤에 좌표·초점을 본다 — 본문 조건만으로는 전환 전 보기 카드에서도 통과한다.
+  await expect(page.getByTestId('widget-drag-handle')).toHaveCount(types.length)
+  await expectWidgetBodiesLoaded(page, types)
+}
+
+const widgetCard = (page: Page, type: string) => page.locator(`[data-testid="dashboard-widget"][data-widget="${type}"]`)
+
+test('편집 — 포인터로 다른 열 카드에 끌면 놓을 카드만 표시되고 나머지는 움직이지 않는다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const types = ['my_tasks', 'notifications', 'unread_mail', 'recent_chats']
+  const puts = trackRequests(page, 'PUT', '/api/v1/me/dashboard')
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/dashboard',
+    (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      return route.fulfill({ json: route.request().postDataJSON() as unknown })
+    },
+  )
+  await openDesktopEdit(page, types)
+
+  // 왼쪽 열의 my_tasks 를 오른쪽 열의 unread_mail 위로 끈다.
+  const others = ['notifications', 'unread_mail', 'recent_chats']
+  const boxes = () => Promise.all(others.map((t) => measureBox(widgetCard(page, t), t)))
+  const before = await boxes()
+  const target = before[1]
+  await widgetCard(page, 'my_tasks').getByTestId('widget-drag-handle').hover()
+  await page.mouse.down()
+  await page.mouse.move(0, 0)
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+  const over = widgetCard(page, 'unread_mail')
+  await expect(over).toHaveAttribute('data-drop-over', 'true')
+  await expect(over).toHaveCSS('outline-style', 'solid')
+  await expectStays(page, boxes, before)
+  await dropDnd(page)
+
+  await expect.poll(() => readLayout(page)).toEqual([[['notifications', 'recent_chats'], ['unread_mail'], ['my_tasks']]])
+  await page.getByTestId('dashboard-edit-save').click()
+  await expect(page.getByTestId('dashboard-edit-banner')).toHaveCount(0)
+  expect(puts.lastBody<DashboardPut>()!.widgets.map((w) => w.type)).toEqual([
+    'notifications',
+    'unread_mail',
+    'my_tasks',
+    'recent_chats',
+  ])
+})
+
+test('편집 — 「아래로 이동」으로 다른 열에 가도 초점이 그 위젯의 같은 단추에 남는다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openDesktopEdit(page, ['my_tasks', 'notifications', 'unread_mail'])
+  const down = widgetCard(page, 'my_tasks').getByTestId('widget-move-down')
+  await down.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => readLayout(page)).toEqual([[['notifications'], ['my_tasks'], ['unread_mail']]])
+  await expect(down).toBeFocused()
+})
+
+test('편집 — Tab 순서는 한 열을 위에서 아래로 지난 뒤 다음 열이다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const types = ['my_tasks', 'notifications', 'unread_mail', 'recent_chats', 'calendar_today', 'approval_pending']
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(types))
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect(page.getByTestId('widget-drag-handle')).toHaveCount(types.length)
+  // 본문의 링크·단추가 다 그려진 뒤에 Tab 을 센다.
+  await expectWidgetBodiesLoaded(page, ['my_tasks', 'notifications', 'unread_mail', 'recent_chats'])
+
+  await widgetCard(page, 'my_tasks').getByTestId('widget-drag-handle').focus()
+  // 초점이 거쳐 간 카드를 순서대로 모은다(카드마다 단추·링크 수가 달라 넉넉한 상한까지 누른다).
+  const visited: string[] = []
+  for (let i = 0; i < 100 && visited.length < types.length; i++) {
+    const type = await page.evaluate(
+      () => document.activeElement?.closest('[data-testid="dashboard-widget"]')?.getAttribute('data-widget') ?? null,
+    )
+    if (type && visited.at(-1) !== type) visited.push(type)
+    await page.keyboard.press('Tab')
+  }
+  // 열 구성: [1, 4번째] · [2, 5번째] · [3, 6번째]
+  expect(visited).toEqual([types[0], types[3], types[1], types[4], types[2], types[5]])
+})
+
+test('편집 — 키보드 끌기에서 화살표를 거듭 누르면 지금 겹친 카드에서 이어 간다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openDesktopEdit(page, ['my_tasks', 'notifications', 'unread_mail', 'recent_chats'])
+  const handle = widgetCard(page, 'my_tasks').getByTestId('widget-drag-handle')
+  const liveRegion = page.locator('[id^="DndLiveRegion"]')
+  await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
+  await page.keyboard.press('ArrowRight')
+  await expect(liveRegion).toContainText('2번째 자리 위에')
+  // 처음 집은 카드에서 다시 계산하면 2번째에 머문다 — 지금 겹친 카드에서 이어 가야 3번째다.
+  await page.keyboard.press('ArrowRight')
+  await expect(liveRegion).toContainText('3번째 자리 위에')
+  await page.keyboard.press('Space')
+  await expect(liveRegion).toContainText('3번째 자리에 놓았습니다')
+  await expect.poll(() => readLayout(page)).toEqual([[['notifications', 'recent_chats'], ['unread_mail'], ['my_tasks']]])
+})
+
+/** 왼쪽 열 첫 카드(my_tasks)만 화면보다 길게 늘려 열 높이를 크게 벌린다 — 열은 [my_tasks, recent_chats]·[notifications]·[unread_mail]. */
+async function openUnevenColumnsEdit(page: Page) {
+  await openDesktopEdit(page, ['my_tasks', 'notifications', 'unread_mail', 'recent_chats'])
+  await page.addStyleTag({ content: '[data-testid="dashboard-widget"][data-widget="my_tasks"] { min-height: 1400px }' })
+}
+
+test('편집 — 짧은 열 아래 빈 곳에 놓아도 그 열의 카드 자리로 간다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openUnevenColumnsEdit(page)
+  const target = await measureBox(widgetCard(page, 'notifications'), 'notifications')
+  await widgetCard(page, 'unread_mail').getByTestId('widget-drag-handle').hover()
+  await page.mouse.down()
+  await page.mouse.move(0, 0)
+  // 가운데 열에서 카드 아래로 한참 떨어진 빈 곳(자동 스크롤이 도는 아래 가장자리는 피한다).
+  await page.mouse.move(target.x + 20, 650, { steps: 12 })
+  expect(target.y + target.height).toBeLessThan(650)
+  await expect(widgetCard(page, 'notifications')).toHaveAttribute('data-drop-over', 'true')
+  await dropDnd(page)
+  await expect.poll(() => readLayout(page)).toEqual([[['my_tasks', 'recent_chats'], ['unread_mail'], ['notifications']]])
+})
+
+test('편집 — 키보드로 화면 밖 옆 열 카드에 가면 그 카드가 보이게 스크롤된다 (WP-3327)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openUnevenColumnsEdit(page)
+  const handle = widgetCard(page, 'recent_chats').getByTestId('widget-drag-handle')
+  const liveRegion = page.locator('[id^="DndLiveRegion"]')
+  await handle.scrollIntoViewIfNeeded()
+  await expect(widgetCard(page, 'notifications')).not.toBeInViewport()
+  await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
+  await page.keyboard.press('ArrowRight')
+  await expect(liveRegion).toContainText('2번째 자리 위에')
+  await expect(widgetCard(page, 'notifications')).toBeInViewport({ ratio: 1 })
+  // 스크롤된 뒤에도 놓을 자리가 이어진다 — 한 번 더 누르면 바로 옆 열이다.
+  await page.keyboard.press('ArrowRight')
+  await expect(liveRegion).toContainText('3번째 자리 위에')
+  await page.keyboard.press('Space')
+  await expect(liveRegion).toContainText('3번째 자리에 놓았습니다')
+  await expect.poll(() => readLayout(page)).toEqual([[['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']]])
+})
+
+// ── 홈 폭과 제목 줄 (WP-3327) — 양끝 맞춤은 스크롤바를 그려야 판정되므로 home-width.spec.ts 에 둔다. ──
+
+for (const { width, aiPanel } of [
+  { width: 1024, aiPanel: false },
+  { width: 1440, aiPanel: true },
+]) {
+  test(`${width}px${aiPanel ? ' + AI 옆 패널' : ''} — 「홈」 제목·「편집」 단추가 상단 가운데 틀과 겹치지 않는다 (WP-3327)`, { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await mockWidgets(page)
+    await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
+    await page.goto('/')
+    await expect(page.getByTestId('dash-notif')).toContainText('리뷰 요청 이슈')
+    if (aiPanel) {
+      await page.getByTestId('chat-launcher').click()
+      await expect(page.getByTestId('ai-side-panel')).toBeVisible()
+    }
+    const header = page.getByTestId('canvas-header')
+    await expect(async () => {
+      const chip = await measureBox(page.locator('[data-ai-chip]'), '상단 가운데 틀')
+      for (const [label, target] of [
+        ['「홈」 제목', header.getByRole('heading', { name: '홈' })],
+        ['「편집」 단추', page.getByTestId('dashboard-edit-toggle')],
+      ] as const) {
+        const box = await measureBox(target, label)
+        const overlaps =
+          box.x < chip.x + chip.width && chip.x < box.x + box.width && box.y < chip.y + chip.height && chip.y < box.y + box.height
+        expect(overlaps, label).toBe(false)
+      }
+    }).toPass()
+  })
+}
+
+// ── 배치 기하 회귀 ──────────────────────────────────────────────────────
+
+// 열을 나누는 규칙은 columnLayout 단위 테스트가 맡고, 여기선 실제 화면에서 전체 폭·세 열로 그려지는지(기하) 본다.
+test('wide 위젯(synthesis)은 전체 폭을, 일반 위젯은 세 열 중 하나를 차지한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWidgets(page)
   await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis', 'my_tasks']))
   await page.goto('/')
@@ -742,19 +940,74 @@ test('wide 위젯(synthesis)은 3열 그리드 전체 폭을 차지한다', { ta
   const narrow = widgets.filter({ has: page.getByTestId('dash-mytasks') })
   await expect(wide).toBeVisible()
   await expect(narrow).toBeVisible()
-  // 위젯 카드의 부모 = 대시보드 그리드. wide 카드 폭 = 그리드 내용 폭, 일반 카드는 1열(1/3 남짓)이다.
-  const gridW = await wide.evaluate((el) => {
-    const grid = el.parentElement!
-    const cs = getComputedStyle(grid)
-    return grid.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-  })
-  const wideW = (await wide.boundingBox())!.width
-  const narrowW = (await narrow.boundingBox())!.width
-  expect(Math.abs(wideW - gridW)).toBeLessThanOrEqual(1)
-  expect(narrowW).toBeLessThan(gridW / 2)
+  const root = await measureBox(page.getByTestId('dashboard'), 'dashboard')
+  const wideBox = await measureBox(wide, 'synthesis 카드')
+  const narrowBox = await measureBox(narrow, 'my_tasks 카드')
+  expect(Math.abs(wideBox.width - root.width)).toBeLessThanOrEqual(1)
+  // 세 열 + 간격 16px 두 개.
+  expect(Math.abs(narrowBox.width - (root.width - 32) / 3)).toBeLessThanOrEqual(1)
 })
 
-test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(WP-142 반응형 회귀 가드)', { tag: '@layout' }, async ({
+test('열마다 위아래 카드 사이가 16px 이고 빈 알림 카드가 늘어나지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/notifications', [])
+  // 내 작업을 여러 건으로 채워 첫 줄에 빈 알림 카드보다 확실히 큰 카드를 둔다.
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/issues',
+    createIssueSearchResponse(
+      Array.from({ length: 5 }, (_, i) =>
+        createIssue({ id: i + 1, projectKey: 'WP', number: i + 1, title: `작업 ${i + 1}`, status: 'IN_PROGRESS' }),
+      ),
+    ),
+  )
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/dashboard',
+    layout(['my_tasks', 'notifications', 'unread_mail', 'calendar_today', 'recent_chats']),
+  )
+  await page.goto('/')
+  await expect(page.getByTestId('dash-mytasks')).toBeVisible()
+  await expect(page.getByTestId('dash-calendar')).toContainText('스탠드업 미팅')
+  await expect(page.getByTestId('dash-mail')).toContainText('월간 보고서')
+  await expect(page.getByTestId('dash-chat-empty')).toBeVisible()
+
+  const box = (type: string) => measureBox(page.locator(`[data-testid="dashboard-widget"][data-widget="${type}"]`), type)
+  // 열 구성: [my_tasks, calendar_today] · [notifications, recent_chats] · [unread_mail]
+  await expect(async () => {
+    for (const [above, below] of [
+      ['my_tasks', 'calendar_today'],
+      ['notifications', 'recent_chats'],
+    ]) {
+      const a = await box(above)
+      const b = await box(below)
+      expect(Math.abs(b.x - a.x)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(b.y - (a.y + a.height) - 16)).toBeLessThanOrEqual(0.5)
+    }
+    const heights = await Promise.all(['my_tasks', 'notifications', 'unread_mail'].map(async (t) => (await box(t)).height))
+    expect(heights[1]).toBeLessThan(Math.max(...heights))
+  }).toPass()
+})
+
+test('새로 만들기 카드는 제목과 단추가 한 줄에 놓인다 (WP-3327)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['quick_actions']))
+  await page.goto('/')
+  const card = widgetCard(page, 'quick_actions')
+  const title = card.getByRole('heading', { level: 2 })
+  const button = card.getByTestId('dashboard-quickactions').locator('a, button').first()
+  await expect(button).toBeVisible()
+  await expect(async () => {
+    const a = await measureBox(title, '새로 만들기 제목')
+    const b = await measureBox(button, '첫 단추')
+    expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(2)
+  }).toPass()
+})
+
+test('데스크톱 — 요약 KPI 5칸 한 줄·카드 안 카드 없음(WP-142 반응형 회귀 가드·WP-3327)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   await mockWidgets(page)
@@ -764,7 +1017,7 @@ test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(W
   await expect(cells).toHaveCount(5)
   const ys = await cells.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().y))
   expect(new Set(ys).size).toBe(1)
-  await expect(page.getByTestId('dashboard-synthesis')).toHaveCSS('border-top-width', '1px')
+  await expect(page.getByTestId('dashboard-synthesis')).toHaveCSS('border-top-width', '0px')
 })
 
 // WP-2586: 둘째 줄 flex 에서 이름·메타가 함께 줄어 긴 행위자 이름이 「n건 · 시각」 메타를 ~53px 로 눌렀다.

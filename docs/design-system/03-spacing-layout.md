@@ -49,7 +49,7 @@ Smart Workplace 디자인 시스템의 간격(spacing)과 레이아웃(layout) �
 | Form — label + input 간 | `space-y-2` |
 | Page section 간 | `space-y-6` |
 | 페이지 여백(헤더·본문 공통) | `px-4` 16px 단일 값 — `pageGutterClass`(`layout/Page.tsx`). 본문 콘텐츠는 `page-body-content` 래퍼가 `px-4 py-4` 를 갖는다 |
-| 페이지 폭 | `full`(기본) / `reading`(왼쪽 정렬 `max-w-3xl` 768px) / `settings`(왼쪽 정렬 `max-w-5xl` 1024px, 설정·관리 폼) — 3종, `mx-auto` 금지 |
+| 페이지 폭 | `full`(기본) / `reading`(왼쪽 정렬 `max-w-3xl` 768px) / `settings`(왼쪽 정렬 `max-w-5xl` 1024px, 설정·관리 폼) / `home`(가운데 1440px, 홈 전용) — 4종, `mx-auto` 금지 |
 | 본문 안 보조 칸 소제목 | `h-[34px]` `border-b border-border/60` `px-4` — `subPaneHeaderClass` |
 
 ---
@@ -116,7 +116,7 @@ Smart Workplace 디자인 시스템의 간격(spacing)과 레이아웃(layout) �
 - `relative flex min-w-0 flex-1 flex-col overflow-hidden pt-12 lg:pt-0`.
 - `pt-12`는 모바일 햄버거(`top-3`) 공간 확보용 — 데스크톱(lg)에서는 0.
 - 페이지가 자체 헤더 + 본문을 렌더한다(전역 상단 GNB 없음). 표준 본문 padding 은 `Page.Body` 의 `px-4 py-4`(설정 영역도 `SettingsPage` 가 `Page` 위 래퍼라 동일 — WP-397), 섹션 간격 `space-y-6`(설정 폼은 `SettingsSection` 이 자체 `py-6` + 구분선).
-- **페이지 틀은 `Page`**(`src/components/layout/Page.tsx`)다: `<Page width="full|reading|settings">` 안에 `Page.Header`(`h-14 border-b` 고정 바로 사이드바 헤더 `sidebarTitleClass` 와 한 선 정렬, 옵션) + `Page.Body`. 헤더·본문은 **좌우 여백 16px 단일 값(`pageGutterClass` = `px-4`)** 을 공유하고, 폭은 **full / reading(왼쪽 정렬 768px) / settings(왼쪽 정렬 1024px, 설정·관리 폼) 3종**만 쓴다(`mx-auto` 금지). 본문 시작 x 는 콘텐츠 기준으로 헤더 시작선과 맞춘다(본문 안쪽 `page-body-content` 래퍼가 `px-4 py-4`). 헤더 바(`h-14` + `border-b`)를 화면에서 직접 만들지 않는다(ESLint `headerBarRule`, [04-components.md](./04-components.md) 참조). 헤더 바를 쓰지 않는 문서/설정형 페이지의 인-플로우 제목은 `pageTitleClass`(`text-[28px] leading-[36px] font-semibold tracking-tight`)로 통일한다.
+- **페이지 틀은 `Page`**(`src/components/layout/Page.tsx`)다: `<Page width="full|reading|settings|home">` 안에 `Page.Header`(`h-14 border-b` 고정 바로 사이드바 헤더 `sidebarTitleClass` 와 한 선 정렬, 옵션) + `Page.Body`. 헤더·본문은 **좌우 여백 16px 단일 값(`pageGutterClass` = `px-4`)** 을 공유하고, 폭은 **full / reading(왼쪽 정렬 768px) / settings(왼쪽 정렬 1024px, 설정·관리 폼) / home(가운데 1440px, 홈 전용) 4종**만 쓴다(`mx-auto` 금지). 본문 시작 x 는 콘텐츠 기준으로 헤더 시작선과 맞춘다(본문 안쪽 `page-body-content` 래퍼가 `px-4 py-4`). 헤더 바(`h-14` + `border-b`)를 화면에서 직접 만들지 않는다(ESLint `headerBarRule`, [04-components.md](./04-components.md) 참조). 헤더 바를 쓰지 않는 문서/설정형 페이지의 인-플로우 제목은 `pageTitleClass`(`text-[28px] leading-[36px] font-semibold tracking-tight`)로 통일한다.
 
 **AI 챗 도크 (`GlobalChatDock` → `FloatingChat`)** — 우측 패널 아님, 전역 오버레이.
 - 런처 칩: `createPortal`로 body 에. `fixed top-2 z-[70]`, 가로 중앙(`left-1/2 -translate-x-1/2`), 데스크톱은 레일 56px 절반만큼 보정해 콘텐츠 중앙(`lg:left-[calc(50%+28px)]`). 활성 시 `border-ai-accent` 강조.
@@ -256,8 +256,10 @@ export function IssueModuleLayout() {
 
 ## Content Area 최대 너비
 
-앱 셸 안 페이지의 본문 폭은 `Page` 의 `width` 로 **3종만** 쓴다 — 개별 화면이 `max-w-*`/`mx-auto` 를 직접 두지 않는다.
+앱 셸 안 페이지의 본문 폭은 `Page` 의 `width` 로 **4종만** 쓴다(`full`·`reading`·`settings`, 홈 전용 `home`) — 개별 화면이 `max-w-*`/`mx-auto` 를 직접 두지 않는다.
 읽기 폭(reading)은 **왼쪽 정렬** `max-w-3xl`, 설정 폭(settings)은 **왼쪽 정렬** `max-w-5xl`(+`@container`) 이다 — 가운데 정렬(`mx-auto`)은 헤더 시작선과 본문 시작선을 어긋나게 하므로 쓰지 않는다.
+
+> **예외 — 홈(WP-3327)**: 홈(`width="home"`)은 데스크톱(lg)에서 **제목 줄 내용과 본문을 함께** 가운데 1440px 로 모은다(`pageHomeWidthClass`, 1472px = 1440 + 좌우 여백 32). 넓은 화면에서 세 열 카드가 끝없이 늘어지지 않게 하되, 두 곳을 같이 옮기므로 시작선은 어긋나지 않는다. 구분선은 끝까지 긋는다. 제목 줄과 본문 스크롤 영역에 함께 `scrollbar-gutter: stable` 을 줘, 본문이 넘치든 말든 양쪽이 같은 스크롤바 폭(플랫폼 실제 값)을 비운다. 그래서 이 폭에서만 `mx-auto` 를 써도 양 끝이 맞는다. 다른 화면은 이 폭을 쓰지 않는다.
 
 > **예외 — 노트 본문(WP-793)**: 노트는 읽기 폭(768px) 칼럼을 본문 영역 **가운데**에 두고, 페이지별 「전체 폭」(⋯ 메뉴 스위치, 페이지에 저장)을 켜면 제한 없이 끝까지 편다. 노트는 넓은 화면에서 오래 읽고 쓰는 문서라 왼쪽 정렬이면 오른쪽만 크게 비어 보였다 — Notion·Confluence 와 같은 배치를 택하고 경로(헤더)와 본문 시작선 어긋남은 감수한다. 칼럼 클래스는 `wikiBodyColumnClass(fullWidth)`(`components/wiki/wikiBodyWidth.ts`) 하나로 에디터·버전 미리보기·동기화 안내 띠·skeleton·공개 공유 화면이 함께 쓴다. 다른 화면은 이 예외를 따르지 않는다.
 
@@ -266,6 +268,7 @@ export function IssueModuleLayout() {
 | Tables / Boards / Lists / 분할형 | `<Page>`(기본 `width="full"`) | 제한 없음 |
 | 문서·상세·폼(읽기 폭) | `<Page width="reading">` → `Page.Body` 안쪽이 왼쪽 정렬 `max-w-3xl` | 768px |
 | 설정·관리 폼 | `<Page width="settings">` (`SettingsPage width="form"`) | 1024px |
+| 홈 대시보드(홈 전용) | `<Page width="home">` → 제목 줄 내용·본문을 함께 가운데 정렬 | 1440px |
 | 인증(로그인/가입) — 앱 셸 밖 | `max-w-md mx-auto` (화면 가운데 카드, `Page` 대상 아님) | 448px |
 
 ```tsx
@@ -334,6 +337,6 @@ export function IssueModuleLayout() {
 |------|------------|------------|
 | 임의 간격 값 | 페이지 padding 이 `p-6`/`p-4`/`p-8` 혼용 | 표준 `p-6`, compact 만 `p-4`, 넓은 화면만 `p-8` |
 | Card padding | shadcn 기본 `p-6` 일관 | 유지, compact 변형만 `p-4` |
-| 콘텐츠 최대 너비 | `max-w-md`/`2xl`/`3xl` 혼재 | 완료 — `Page` 폭 full / reading(왼쪽 정렬 `max-w-3xl`) / settings(왼쪽 정렬 `max-w-5xl`) 3종 |
+| 콘텐츠 최대 너비 | `max-w-md`/`2xl`/`3xl` 혼재 | 완료 — `Page` 폭 full / reading(왼쪽 정렬 `max-w-3xl`) / settings(왼쪽 정렬 `max-w-5xl`) / home(가운데 1440px) 4종 |
 | 그리드 패턴 | 페이지마다 임의 grid | 위 5가지 패턴 재사용 |
-| 페이지 헤더 | 전역 GNB 없이 페이지마다 자체 헤더 | 완료 — `Page`/`Page.Header`/`Page.Body` 로 공통화(높이 `h-14`·여백 16px·폭 full/reading/settings) |
+| 페이지 헤더 | 전역 GNB 없이 페이지마다 자체 헤더 | 완료 — `Page`/`Page.Header`/`Page.Body` 로 공통화(높이 `h-14`·여백 16px·폭 full/reading/settings/home) |

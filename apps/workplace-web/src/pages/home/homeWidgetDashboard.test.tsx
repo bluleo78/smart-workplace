@@ -1,5 +1,5 @@
 // 홈 대시보드 위젯 본문·합성·카탈로그 편집 — 화면 컴포넌트 테스트(WP-971, WP-995).
-// 오늘 일정·내 작업·알림·메일·대화·AI 우선순위 위젯 본문, 합성(요약 KPI·지금 신경 쓸 일·메일 분류 CTA), 카탈로그 위젯 추가·설정·삭제·
+// 오늘 일정·내 작업·알림·메일·대화·AI 우선순위 위젯 본문, 합성(요약 KPI·먼저 볼 일·메일 분류 CTA), 카탈로그 위젯 추가·설정·삭제·
 // 테두리 숨김 저장 payload 는 API 응답 → 화면, 클릭 → 요청·이동 주소로 판정되므로 e2e/pages/home.spec.ts 에서 옮겼다.
 // 남은 E2E: 홈 배선(@wiring)·다른 화면을 오가는 캐시 갱신(@flow)·그리드 폭·KPI 한 줄(@layout)·터치 태블릿 오터치(@input).
 // 앱 셸 없이 대시보드(Dashboard)만 renderScreen 으로 띄운다 — 알림 인박스는 AppRail 이 그리므로 열림 여부는 InboxContext 로 본다.
@@ -164,18 +164,18 @@ test('오늘 일정 — 빈 상태는 제목·설명·「새 일정」 CTA(/cale
   renderHome(layout(['calendar_today']), { events: [] })
   const empty = await screen.findByTestId('dash-calendar-empty')
   expect(empty).toHaveTextContent('오늘 일정이 없습니다')
-  expect(empty).toHaveTextContent('예정된 회의·마감이 없는 여유로운 하루입니다')
+  expect(empty).toHaveTextContent('일정을 추가하면 여기에 표시됩니다')
   expect(within(empty).getByRole('link', { name: /새 일정/ })).toHaveAttribute('href', '/calendar?new=true')
 })
 
 // ── 내 작업 ───────────────────────────────────────────────────────────────
 
-test('내 작업 — 진행 중 이슈 행이 상세 링크로 그려지고 헤더 부제 「N건이 나를 기다림」이 붙는다 (#282)', async () => {
+test('내 작업 — 진행 중 이슈 행이 상세 링크로 그려지고 헤더 부제 「할 일 N건」이 붙는다 (#282)', async () => {
   renderHome(layout(['my_tasks']))
   const widget = await screen.findByTestId('dash-mytasks')
   const row = await within(widget).findByRole('link', { name: '이슈 열기: 로그인 버그' })
   expect(row).toHaveAttribute('href', expect.stringContaining('/projects/WP/issues/7'))
-  expect(widget).toHaveTextContent('건이 나를 기다림')
+  expect(widget).toHaveTextContent('할 일 1건')
 })
 
 // ── 알림 위젯 ─────────────────────────────────────────────────────────────
@@ -409,8 +409,8 @@ test('알림 위젯 — 클릭이 포커스를 주지 않는 브라우저에서�
 test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/settings/notifications) 하나와 primary 아이콘을 보인다 (WP-1853·1939)', async () => {
   renderHome(layout(['notifications']), { notifications: [notif({ id: 31, type: 'COMMENTED', read: true })] })
   const empty = await screen.findByTestId('dash-notif-empty')
-  expect(empty).toHaveTextContent('다 따라잡았습니다')
-  expect(empty).toHaveTextContent('새로운 알림이 생기면 여기에 모입니다')
+  expect(empty).toHaveTextContent('새 알림이 없습니다')
+  expect(empty).toHaveTextContent('새 알림이 오면 여기에 표시됩니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /알림 설정/ })).toHaveAttribute('href', '/settings/notifications')
   // 다 읽음은 긍정 빈 상태라 아이콘이 primary 다(06 §B 예외, WP-1939).
@@ -424,7 +424,7 @@ test('대화 위젯 — 빈 상태는 제목·설명·「새 대화」 CTA(/chat
   const empty = await screen.findByTestId('dash-chat-empty')
   expect(empty).toHaveTextContent('새 대화가 없습니다')
   expect(empty).not.toHaveTextContent('조용합니다')
-  expect(empty).toHaveTextContent('새 메시지가 오면 여기에 모입니다')
+  expect(empty).toHaveTextContent('새 메시지가 오면 여기에 표시됩니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /새 대화/ })).toHaveAttribute('href', '/chat/new')
 })
@@ -435,7 +435,7 @@ test('메일 위젯 — 빈 상태는 제목·설명·「메일함 열기」 CTA
   })
   const empty = await screen.findByTestId('dash-mail-empty')
   expect(empty).toHaveTextContent('새 메일이 없습니다')
-  expect(empty).toHaveTextContent('읽지 않은 메일이 오면 여기에 모입니다')
+  expect(empty).toHaveTextContent('읽지 않은 메일이 오면 여기에 표시됩니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /메일함 열기/ })).toHaveAttribute('href', '/mail')
 })
@@ -453,7 +453,7 @@ test('알림 위젯 — AI(AGENT) 행위자에는 이름에 「AI」가 있어�
   expect(within(row).queryByText('AI', { exact: true })).toBeNull()
 })
 
-test('알림 위젯 — 업데이트가 5건을 넘으면 헤더는 전체 6, 5행 + 「+1건 더」, 누르면 인박스 패널을 연다 (#680)', async () => {
+test('알림 위젯 — 업데이트가 5건을 넘으면 헤더는 전체 6, 5행 + 「1건 더 보기」, 누르면 인박스 패널을 연다 (#680)', async () => {
   const many = Array.from({ length: 6 }, (_, i) =>
     notif({ id: 50 + i, type: 'COMMENTED', issueId: 100 + i, issueNumber: 100 + i, issueTitle: `이슈 ${100 + i}`, createdAt: `2026-06-16T0${i}:00:00Z` }),
   )
@@ -462,7 +462,7 @@ test('알림 위젯 — 업데이트가 5건을 넘으면 헤더는 전체 6, 5�
   await waitFor(() => expect(header).toHaveTextContent('업데이트 6'))
   expect(within(screen.getByTestId('dash-notif-updates')).getAllByTestId('dash-notif-row')).toHaveLength(5)
   const overflow = screen.getByTestId('dash-notif-overflow')
-  expect(overflow).toHaveTextContent('+1건 더')
+  expect(overflow).toHaveTextContent('1건 더 보기')
   expect(screen.getByTestId('inbox-probe')).toHaveAttribute('data-open', 'false')
   await user.click(overflow)
   expect(screen.getByTestId('inbox-probe')).toHaveAttribute('data-open', 'true')
@@ -470,7 +470,7 @@ test('알림 위젯 — 업데이트가 5건을 넘으면 헤더는 전체 6, 5�
 
 // ── 안 읽은 메일 위젯 ─────────────────────────────────────────────────────
 
-test('메일 위젯 — 발신자·제목·미리보기·회신필요 배지(AI action 스타일, 빨강 아님)·「회신 필요 1」 힌트, 행은 메일 상세로 딥링크', async () => {
+test('메일 위젯 — 발신자·제목·미리보기·회신 필요 배지(AI action 스타일, 빨강 아님)·「회신 필요 1」 힌트, 행은 메일 상세로 딥링크', async () => {
   renderHome(layout(['unread_mail']), {
     mail: {
       unreadCount: 3, needsReplyCount: 1, classificationActive: true,
@@ -481,14 +481,14 @@ test('메일 위젯 — 발신자·제목·미리보기·회신필요 배지(AI 
   for (const text of ['김팀장', 'Q3 예산안', '내일까지 의견']) expect(row).toHaveTextContent(text)
   expect(row).toHaveAttribute('href', '/mail/1?messageId=1')
   const badge = within(row).getByTestId('dash-mail-badge-reply')
-  expect(badge).toHaveTextContent('회신필요')
+  expect(badge).toHaveTextContent('회신 필요')
   expect(badge.className).not.toContain('bg-red')
   // action = 솔리드 ai-accent(옅은 ai-accent-subtle 이 아님).
   expect(badge.classList.contains('bg-ai-accent')).toBe(true)
   expect(screen.getByTestId('dash-mail-hint')).toHaveTextContent('회신 필요 1')
 })
 
-test('메일 위젯 — 「회신 필요」 칩을 켜면 회신필요 메일만, 끄면 전체로 돌아온다', async () => {
+test('메일 위젯 — 「회신 필요」 칩을 켜면 회신 필요 메일만, 끄면 전체로 돌아온다', async () => {
   const { user } = renderHome(layout(['unread_mail']), {
     mail: {
       unreadCount: 3, needsReplyCount: 2, classificationActive: true,
@@ -521,19 +521,19 @@ test('메일 위젯 — 수동 동기화 없이 60초 폴링으로 새 메일이
         : baseMail,
   })
   const widget = await screen.findByTestId('dash-mail')
-  await waitFor(() => expect(widget).toHaveTextContent('안읽음 2'))
+  await waitFor(() => expect(widget).toHaveTextContent('안 읽음 2'))
   // 백그라운드 자동 동기화로 서버에 새 메일이 쌓였다 — 사용자는 아무것도 하지 않는다.
   arrived = true
   await act(async () => {
     await vi.advanceTimersByTimeAsync(61_000)
   })
-  await waitFor(() => expect(widget).toHaveTextContent('안읽음 3'))
+  await waitFor(() => expect(widget).toHaveTextContent('안 읽음 3'))
   expect(widget).toHaveTextContent('긴급 공지')
 })
 
 // ── 대화 위젯 ─────────────────────────────────────────────────────────────
 
-test('대화 위젯 — DM 회신대기·채널 멘션 배지·미리보기·딥링크와 「회신 대기 3 · 안읽음 3」 힌트', async () => {
+test('대화 위젯 — DM 회신 대기·채널 멘션 배지·미리보기·딥링크와 「회신 대기 3 · 안 읽음 3」 힌트', async () => {
   const now = Date.now()
   renderHome(layout(['recent_chats']), {
     messaging: {
@@ -551,10 +551,10 @@ test('대화 위젯 — DM 회신대기·채널 멘션 배지·미리보기·딥
   expect(dm).toHaveAttribute('href', '/chat/dms/7')
   expect(within(ch).getByTestId('dash-chat-badge-mention')).toBeInTheDocument()
   expect(ch).toHaveAttribute('href', '/chat/channels/3')
-  expect(screen.getByTestId('dash-chat-hint')).toHaveTextContent('회신 대기 3 · 안읽음 3')
+  expect(screen.getByTestId('dash-chat-hint')).toHaveTextContent('회신 대기 3 · 안 읽음 3')
 })
 
-// ── 합성(요약 KPI·지금 신경 쓸 일) ─────────────────────────────────────────
+// ── 합성(요약 KPI·먼저 볼 일) ─────────────────────────────────────────
 
 test('합성 — 메시징 「확인 필요」 KPI 는 합산(3)이 아니라 dedup 된 attentionCount(2)다', async () => {
   renderHome(layout(['synthesis']), { messaging: { ...emptyMessaging, needsReplyCount: 2, aiAttentionCount: 1, attentionCount: 2 } })
@@ -564,7 +564,7 @@ test('합성 — 메시징 「확인 필요」 KPI 는 합산(3)이 아니라 de
   expect(kpi).not.toHaveTextContent('3')
 })
 
-test('합성 — AI 발굴 채널·DM 회신 대화가 「지금 신경 쓸 일」에 들어오고 누르면 각 대화로 간다', async () => {
+test('합성 — AI 발굴 채널·DM 회신 대화가 「먼저 볼 일」에 들어오고 누르면 각 대화로 간다', async () => {
   const now = Date.now()
   const { user, location } = renderHome(layout(['synthesis']), {
     messaging: {
@@ -656,7 +656,7 @@ test('합성 — 같은 이슈 멘션 3건은 한 줄(멘션 3)로 묶이고 단
     mail: { ...baseMail, recent: [] },
   })
   const attention = await screen.findByTestId('dashboard-attention')
-  await waitFor(() => expect(attention).toHaveTextContent('지금 신경 쓸 일 (2)'))
+  await waitFor(() => expect(attention).toHaveTextContent('먼저 볼 일 (2)'))
   expect(within(attention).getAllByRole('link')).toHaveLength(2)
   const focus = screen.getByTestId('dashboard-attention-focus')
   expect(focus).toHaveTextContent(A)
@@ -672,7 +672,7 @@ test('합성 — 같은 이슈 멘션 3건은 한 줄(멘션 3)로 묶이고 단
   expect(screen.getByRole('button', { name: '멘션 4건' })).toBeInTheDocument()
 })
 
-test('합성 — 「지금 신경 쓸 일」 행은 출처 칩과 meta 를 접근 설명으로 읽는다 (WP-1891·WP-1902)', async () => {
+test('합성 — 「먼저 볼 일」 행은 출처 칩과 meta 를 접근 설명으로 읽는다 (WP-1891·WP-1902)', async () => {
   const A = '결제 모듈 리팩터링 후 정산 배치가 이중 집계되는 문제 조사 및 재발 방지 대책 수립'
   const c = (id: number, issueNumber: number, issueTitle: string, createdAt: string) =>
     notif({ id, type: 'ISSUE_COMMENT_MENTION', actorId: 3, actorName: '홍길동', issueId: issueNumber, issueNumber, issueTitle, commentId: id, createdAt })
@@ -682,7 +682,7 @@ test('합성 — 「지금 신경 쓸 일」 행은 출처 칩과 meta 를 접�
     mail: { ...baseMail, recent: [] },
   })
   const attention = await screen.findByTestId('dashboard-attention')
-  await waitFor(() => expect(attention).toHaveTextContent('지금 신경 쓸 일 (2)'))
+  await waitFor(() => expect(attention).toHaveTextContent('먼저 볼 일 (2)'))
   const focus = screen.getByTestId('dashboard-attention-focus')
   // 이름은 출처 칩 때문에 늘지 않는다(WP-1902) — 여전히 제목만.
   expect(focus).toHaveAccessibleName(`알림 열기: ${A} (멘션 3건)`)
@@ -695,7 +695,7 @@ test('합성 — 「지금 신경 쓸 일」 행은 출처 칩과 meta 를 접�
   expect(focus.getAttribute('aria-describedby')).not.toBe(rest[0].getAttribute('aria-describedby'))
 })
 
-test('합성 — 「지금 신경 쓸 일」 행은 출처 낱말이 이름·meta 에 없을 때만 칩을 접근 설명으로 읽는다 (WP-1902)', async () => {
+test('합성 — 「먼저 볼 일」 행은 출처 낱말이 이름·meta 에 없을 때만 칩을 접근 설명으로 읽는다 (WP-1902)', async () => {
   // 「이슈·메시지·메일 행이 AI 우선순위 점수 순서로…」 테스트와 같은 픽스처(issues 1건 · mail 1건 · messaging 1건 + priority)를 그대로 옮겨 쓴다.
   renderHome(layout(['synthesis']), {
     notifications: [],
@@ -774,12 +774,12 @@ async function startEdit(user: ReturnType<typeof renderHome>['user']) {
 /** 텍스트를 가진 위젯 카드. */
 const card = (text: string) => screen.queryAllByTestId('dashboard-widget').find((el) => el.textContent?.includes(text))
 
-test('편집 — 저장본에 없는 신규 시스템 위젯(AI 우선순위·요약·빠른 액션)이 위젯 추가 모달에 보인다', async () => {
+test('편집 — 저장본에 없는 신규 시스템 위젯(AI 우선순위·요약·새로 만들기)이 위젯 추가 모달에 보인다', async () => {
   const { user } = renderHome(layout(['my_tasks']))
   await startEdit(user)
   await user.click(screen.getByTestId('dashboard-add-widget-open'))
   const modal = await screen.findByTestId('add-widget-modal')
-  for (const name of ['AI 우선순위', '요약', '빠른 액션']) expect(within(modal).getAllByText(name).length).toBeGreaterThan(0)
+  for (const name of ['AI 우선순위', '요약', '새로 만들기']) expect(within(modal).getAllByText(name).length).toBeGreaterThan(0)
 })
 
 test('편집 — 카탈로그 「이슈 목록」을 추가하고 이름·담당자(전체)를 설정해 저장하면 PUT 에 label·params 가 실린다', async () => {
@@ -823,7 +823,7 @@ test('편집 — 카탈로그·시스템 위젯 모두 삭제 버튼으로 그�
 test('편집 — 테두리·제목 숨김 토글이 저장 payload(chromeless) 에 실리고, 다시 열면 카드 프레임 없이 그린다', async () => {
   const first = renderHome(layout(['quick_actions']))
   await startEdit(first.user)
-  const toggle = within(card('빠른 액션')!).getByTestId('widget-chromeless-toggle')
+  const toggle = within(card('새로 만들기')!).getByTestId('widget-chromeless-toggle')
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await first.user.click(toggle)
   expect(toggle).toHaveAttribute('aria-pressed', 'true')

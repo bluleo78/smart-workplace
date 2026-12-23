@@ -120,7 +120,7 @@ async function openDemoMail(page) {
 export const scenes = [
   // ── 단계 A: 읽기만 ───────────────────────────────────────────────────────────
   {
-    // 홈 전체 — 왼쪽 레일, 오늘의 요약 숫자, 지금 신경 쓸 일, 위 가운데 AI 어시스턴트 단추.
+    // 홈 전체 — 왼쪽 레일, 오늘의 요약 숫자, 먼저 볼 일, 위 가운데 AI 어시스턴트 단추.
     id: 'home',
     account: ACCOUNT,
     async run({ page, rec }) {

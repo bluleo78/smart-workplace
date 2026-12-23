@@ -64,11 +64,11 @@ export interface DashboardWidget {
   Component: ComponentType<{ count?: number; previewData?: any }>
   // 모듈 딥링크. 알림처럼 전용 라우트가 없는 위젯은 미지정 → 헤더 클릭 시 인박스 패널을 연다.
   deepLink?: string
-  // 피드성 위젯은 그리드에서 2행을 차지(row-span). 게이트 §1.2: 활동/알림만 tall.
-  tall?: boolean
   // #브레인스토밍 2026-07-02: 카운트 스트립·2x2 분면·가로 버튼처럼 1/3 폭에 찌그러지는 위젯용 —
-  // true 면 lg:col-span-3(그리드 전체 폭). tall 과 독립적으로 조합 가능.
+  // true 면 데스크톱에서 열에 넣지 않고 한 줄 전체를 쓴다.
   wide?: boolean
+  // 제목과 본문을 한 줄에 둔다(데스크톱 보기 카드만) — 본문이 단추 몇 개뿐인 위젯용(WP-3327).
+  inline?: boolean
   // 제목 옆에 늘 다는 배지(자체 훅) — 데스크톱 보기 카드와 모바일 보기 카드의 머리가 그린다.
   HeaderBadge?: ComponentType
   // 모바일 표시(WP-142) — 본문형(접기 가능)인지 타일형(한 줄)인지 + 접힘·타일 요약 한 줄.
@@ -104,8 +104,6 @@ const dashboardRegistry: Record<string, DashboardWidget> = {
     description: '내 차례인 항목과 최근 업데이트 알림을 보여줍니다.',
     icon: Bell,
     Component: NotificationsBody,
-    // 활동/알림은 피드성 → 2행 span(게이트 §1.2). 그 외 위젯은 standard.
-    tall: true,
     mobile: { body: true, Summary: NotificationsSummary },
   },
   recent_chats: {
@@ -129,7 +127,7 @@ const dashboardRegistry: Record<string, DashboardWidget> = {
   synthesis: {
     type: 'synthesis',
     title: '요약',
-    description: '지금 신경 써야 할 일들을 한눈에 요약해 보여줍니다.',
+    description: '먼저 볼 일을 한눈에 요약해 보여줍니다.',
     icon: AlertTriangle,
     Component: SynthesisBody,
     wide: true,
@@ -137,17 +135,18 @@ const dashboardRegistry: Record<string, DashboardWidget> = {
   },
   quick_actions: {
     type: 'quick_actions',
-    title: '빠른 액션',
+    title: '새로 만들기',
     description: '새 이슈·메일·대화를 바로 시작하는 버튼 모음입니다.',
-    // Plus 아이콘은 "액션 추가" 버튼처럼 보여 혼동을 준다는 피드백 → Zap(번개, 빠른 액션 의미)으로 교체.
+    // Plus 아이콘은 "액션 추가" 버튼처럼 보여 혼동을 준다는 피드백 → Zap(번개, 빠른 실행 의미)으로 교체.
     icon: Zap,
     Component: QuickActionsBody,
     wide: true,
+    inline: true,
     mobile: { body: true, Summary: QuickActionsSummary },
   },
   must_read_posts: {
     type: 'must_read_posts',
-    title: '확인하지 않은 필독',
+    title: '확인할 필독 글',
     description: '아직 확인하지 않은 게시판 필독 글을 보여줍니다.',
     icon: Megaphone,
     Component: MustReadPostsBody,

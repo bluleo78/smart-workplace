@@ -21,7 +21,7 @@ export interface SynthesisCountsInput {
 
 /** KPI 5종 건수 + 메일 칸 라벨 스왑 여부(classifyOn). */
 export interface SynthesisCounts {
-  /** 오늘 마감 이슈 수(마감일 == 오늘, 완료·취소 제외 — WP-675). 지난 마감은 '지금 신경 쓸 일' 행에서만 다룬다. */
+  /** 오늘 마감 이슈 수(마감일 == 오늘, 완료·취소 제외 — WP-675). 지난 마감은 '먼저 볼 일' 행에서만 다룬다. */
   dueToday: number
   /** 안 읽은 멘션성 알림 수(묶기 전 건수). */
   mention: number
@@ -29,7 +29,7 @@ export interface SynthesisCounts {
   mail: number
   /** 오늘 일정 수(조회 범위가 이미 오늘이라 그대로 길이). */
   event: number
-  /** 메시징 확인 필요 — 회신대기 ∪ AI 발굴 dedup 값(백엔드 attentionCount 단일값; 단순 합산은 이중 집계). */
+  /** 메시징 확인 필요 — 회신 대기 ∪ AI 발굴 dedup 값(백엔드 attentionCount 단일값; 단순 합산은 이중 집계). */
   chat: number
   /** 메일 AI 분류 활성 여부 — 메일 칸 라벨('회신 필요' / '안 읽음')·AI 배지 선택에 쓴다. */
   classifyOn: boolean
@@ -47,7 +47,7 @@ export function computeSynthesisCounts(input: SynthesisCountsInput): SynthesisCo
   }
 }
 
-/** 완료·취소된 이슈의 마감 마커인가 — 끝난 일은 「오늘 마감」·「지금 신경 쓸 일」에 넣지 않는다(WP-675). 상태가 없으면 열린 이슈로 본다. */
+/** 완료·취소된 이슈의 마감 마커인가 — 끝난 일은 「오늘 마감」·「먼저 볼 일」에 넣지 않는다(WP-675). 상태가 없으면 열린 이슈로 본다. */
 export function isClosedDue(d: IssueDueMarker): boolean {
   return d.status != null && isClosedStatus(d.status)
 }

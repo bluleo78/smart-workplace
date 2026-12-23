@@ -74,8 +74,8 @@ test('담당 0건 + 오늘 구독 변동 → 긍정적 빈 상태, 오늘 변동
     [createIssue({ id: 20, number: 20, updatedAt: new Date().toISOString() }), createIssue({ id: 21, number: 21, updatedAt: '2026-06-01T00:00:00Z' })],
   )
   const empty = await screen.findByTestId('dash-mytasks-empty')
-  expect(empty).toHaveTextContent('지금 손댈 일이 없습니다')
-  expect(empty).toHaveTextContent('구독 중 오늘 1건 변동')
+  expect(empty).toHaveTextContent('지금 할 일이 없습니다')
+  expect(empty).toHaveTextContent('구독 작업 오늘 1건 변경')
   // 변동이 있으면 CTA 는 변동 링크 하나뿐 — 새 이슈 바로 가기는 없다.
   expect(within(empty).queryByRole('link', { name: /새 이슈/ })).toBeNull()
   // 헤더 부제(빈 상태 밖) — 구독 총량.
@@ -102,26 +102,26 @@ test('맨 위 한 줄에 어제 완료·마감 지남·답변 필요, 누르면 
   const { user, location } = renderTasks([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })], [])
   const line = await screen.findByTestId('dash-mytasks-today')
   expect(line).toHaveTextContent('어제 완료 5 · 마감 지남 3 · 답변 필요 4')
-  // 아래 줄의 「n건이 나를 기다림」과 겹치지 않게 이 줄엔 「나를 기다림」을 쓰지 않는다.
-  expect(line).not.toHaveTextContent('나를 기다림')
+  // 아래 줄의 「할 일 n건」과 겹치지 않게 이 줄엔 「할 일」을 쓰지 않는다.
+  expect(line).not.toHaveTextContent('할 일 ')
   await user.click(line)
   expect(location()).toBe('/me/tasks/overview')
 })
 
-// WP-2926 — 헤더 부제의 보조 링크 두 갈래(비빈 「n건이 나를 기다림」·빈 상태 「구독 중 n건」)와 오늘 요약 링크가
+// WP-2926 — 헤더 부제의 보조 링크 두 갈래(비빈 「할 일 n건」·빈 상태 「구독 중 n건」)와 오늘 요약 링크가
 // WCAG 2.2 최소 타깃(24×24) 박스 클래스·터치 확장 클래스를 모두 받는지 단언한다. 한 갈래만 고치면 다른 갈래가
 // 결함 그대로 남으므로 두 갈래를 각각 확인한다.
 test('부제 보조 링크 둘 다 24×24 타깃 클래스와 터치 확장을 받는다(WP-2926)', async () => {
-  // 비빈 상태 — 「n건이 나를 기다림」 갈래
+  // 비빈 상태 — 「할 일 n건」 갈래
   renderTasks([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })], [])
   const today = await screen.findByTestId('dash-mytasks-today')
   expect(today).toHaveClass('py-1.5', 'mb-3', 'pointer-coarse:after:-inset-[5px]')
-  const waiting = screen.getByRole('link', { name: /^\d+\+?건\s*이 나를 기다림$/ })
+  const waiting = screen.getByRole('link', { name: /^할 일\s*\d+\+?건$/ })
   expect(waiting).toHaveClass('min-h-7', 'inline-flex', 'pointer-coarse:after:-inset-[5px]')
   cleanup()
 
   // 빈 상태 — 「구독 중 n건」 갈래(같은 자리의 다른 마크업). 같은 「구독 중 …」으로 시작하는 빈 상태 안내 링크
-  // (「구독 중 오늘 n건 변동 →」)와 겹치지 않게 끝까지 붙은 「n건」으로 끝나는 선택자를 쓴다.
+  // (「구독 작업 오늘 n건 변경 →」)와 겹치지 않게 끝까지 붙은 「n건」으로 끝나는 선택자를 쓴다.
   renderTasks([], [createIssue({ id: 20, number: 20, updatedAt: new Date().toISOString() })])
   await screen.findByTestId('dash-mytasks-today')
   const watched = screen.getByRole('link', { name: /^구독 중 \d+건$/ })
@@ -321,9 +321,9 @@ test('서버 오늘(12-09)이 로컬(12-08)보다 앞서면 12-08 마감 행은 
 })
 
 test('서버 오늘이 로컬보다 앞서도 구독 이슈의 「오늘 변동」은 로컬 오늘(12-08) 갱신분으로 센다', async () => {
-  // 담당 0건 → 빈 상태 CTA 가 「구독 중 오늘 N건 변동」이어야 한다(서버 기준일 12-09 와 섞어 비교하면 0건이 돼 「새 이슈」가 된다).
+  // 담당 0건 → 빈 상태 CTA 가 「구독 작업 오늘 N건 변경」이어야 한다(서버 기준일 12-09 와 섞어 비교하면 0건이 돼 「새 이슈」가 된다).
   renderSkewed(0, [createIssue({ id: 7, number: 7, title: '구독 이슈', status: 'IN_PROGRESS', updatedAt: new Date(2026, 11, 8, 9, 0, 0).toISOString() })], [])
-  expect(await screen.findByRole('link', { name: /구독 중 오늘 1건 변동/ })).toBeInTheDocument()
+  expect(await screen.findByRole('link', { name: /구독 작업 오늘 1건 변경/ })).toBeInTheDocument()
 })
 
 test('서버 오늘 응답 전에는 로컬 날짜로 행을 먼저 그리지 않고 로딩을 보인다(값 점프 없음)', async () => {
@@ -336,7 +336,7 @@ test('서버 오늘 응답 전에는 로컬 날짜로 행을 먼저 그리지 �
   expect(link).toHaveAccessibleDescription(/지남/)
 })
 
-// WP-2930: 부제 「n건이 나를 기다림」은 담당 목록 한 페이지(50)가 아니라 서버 총수를 보인다.
+// WP-2930: 부제 「할 일 n건」은 담당 목록 한 페이지(50)가 아니라 서버 총수를 보인다.
 function fiftyAssigned(): Issue[] {
   return Array.from({ length: 50 }, (_, i) => createIssue({ id: i + 1, number: i + 1, title: `담당 ${i + 1}`, status: 'IN_PROGRESS' }))
 }
@@ -354,10 +354,10 @@ function renderPagedTasks(today: MeDaySummary) {
 
 test('담당이 한 페이지(50)보다 많으면 서버 총수 202 를 부제에 보인다(WP-2930)', async () => {
   renderPagedTasks({ ...TODAY, assignedOpen: 202 })
-  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('202건이 나를 기다림'))
+  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('할 일 202건'))
 })
 
 test('서버 총수가 없으면(옛 서버) 목록 길이에 + 를 붙여 「50+건」 으로 보인다(WP-2930)', async () => {
   renderPagedTasks(TODAY)
-  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('50+건이 나를 기다림'))
+  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('할 일 50+건'))
 })

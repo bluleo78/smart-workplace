@@ -1,4 +1,4 @@
-// 홈 위젯 「확인하지 않은 필독」(WP-3167) — 확인 안 한 필독 글을 count 건 보인다. 조회는 사이드바 배지와 함께 쓰는 첫 쪽(useMustReadPosts).
+// 홈 위젯 「확인할 필독 글」(WP-3167) — 확인 안 한 필독 글을 count 건 보인다. 조회는 사이드바 배지와 함께 쓰는 첫 쪽(useMustReadPosts).
 // 머리의 건수 배지(MustReadPostsCount)는 카드가 제목 옆에 그린다.
 import { Megaphone } from 'lucide-react'
 import { useId } from 'react'
@@ -18,7 +18,7 @@ import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
 import { WidgetHeaderCount } from './WidgetHeaderCount'
 
-const ALL_LINK = { label: '게시판·필독 전체 보기', to: '/board/must-read' }
+const ALL_LINK = { label: '필독 글 전체 보기', to: '/board/must-read' }
 
 /** 제목 옆 빨간 건수 배지 — 보이는 행 수가 아니라 확인 안 한 전체 수. 0 이면 없다. 낭독은 맨 숫자 대신 「N건」. */
 export function MustReadPostsCount() {
@@ -53,8 +53,8 @@ export default function MustReadPostsBody({
       <WidgetEmptyState
         icon={Megaphone}
         tone="positive"
-        title="확인할 필독이 없습니다"
-        description="새 필독 글이 올라오면 여기에 모입니다"
+        title="확인할 필독 글이 없습니다"
+        description="새 필독 글이 올라오면 여기에 표시됩니다"
         cta={ALL_LINK}
         testId="dash-must-read-empty"
       />

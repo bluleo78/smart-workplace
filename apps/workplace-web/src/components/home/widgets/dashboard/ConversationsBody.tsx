@@ -19,7 +19,7 @@ function href(c: ConversationSummaryItem): string {
   return c.kind === 'DM' ? `/chat/dms/${c.conversationId}` : `/chat/channels/${c.conversationId}`
 }
 
-// 신호 배지 종류 — 우선순위(AI 발굴 > 멘션 > 회신대기 > 새 답글)의 단일 원본. null 이면 배지가 없다.
+// 신호 배지 종류 — 우선순위(AI 발굴 > 멘션 > 회신 대기 > 새 답글)의 단일 원본. null 이면 배지가 없다.
 // WP-1899: Badge 렌더와 배지 설명 id 참조 여부가 같은 판정을 쓰도록 한 곳에 둔다.
 type BadgeKind = 'ai' | 'mention' | 'reply' | 'thread'
 function badgeKind(c: ConversationSummaryItem): BadgeKind | null {
@@ -30,8 +30,8 @@ function badgeKind(c: ConversationSummaryItem): BadgeKind | null {
   return null
 }
 
-// 신호 배지(우선순위: AI 발굴 > 멘션 > 회신대기 > 새 답글).
-// AI 발굴은 ai-accent 시맨틱 토큰, 멘션은 primary, 회신대기는 amber, 새 답글은 sky 계열.
+// 신호 배지(우선순위: AI 발굴 > 멘션 > 회신 대기 > 새 답글).
+// AI 발굴은 ai-accent 시맨틱 토큰, 멘션은 primary, 회신 대기는 amber, 새 답글은 sky 계열.
 // id: 접근 설명(aria-describedby) 참조용 — 어느 분기든 root 요소에 단다(WP-1899).
 function Badge({ c, id }: { c: ConversationSummaryItem; id?: string }) {
   switch (badgeKind(c)) {
@@ -59,7 +59,7 @@ function Badge({ c, id }: { c: ConversationSummaryItem; id?: string }) {
           data-testid="dash-chat-badge-reply"
           className="flex-none rounded-full bg-amber-100 px-1.5 text-xs font-semibold text-amber-700"
         >
-          회신대기
+          회신 대기
         </span>
       )
     case 'thread':
@@ -79,7 +79,7 @@ function Badge({ c, id }: { c: ConversationSummaryItem; id?: string }) {
 
 /**
  * 대화 위젯 본문 — "내 대화 근황(recency·presence)".
- * 멘션·회신대기·새답글을 강조하며, 최근 대화 목록 상위 count 건을 보여준다.
+ * 멘션·회신 대기·새답글을 강조하며, 최근 대화 목록 상위 count 건을 보여준다.
  * 행 클릭 → 해당 DM/채널 딥링크.
  */
 export default function ConversationsBody({
@@ -117,7 +117,7 @@ export default function ConversationsBody({
       <WidgetEmptyState
         icon={MessageSquare}
         title="새 대화가 없습니다"
-        description="새 메시지가 오면 여기에 모입니다"
+        description="새 메시지가 오면 여기에 표시됩니다"
         cta={{ label: '새 대화', to: '/chat/new' }}
         testId="dash-chat-empty"
       />
@@ -125,15 +125,15 @@ export default function ConversationsBody({
 
   return (
     <div data-testid="dash-chat">
-      {/* 헤더 집계 — 회신 대기(강조) · 안읽음. 메일 위젯과 동일한 "A · B" 형태(text-sm). */}
+      {/* 헤더 집계 — 회신 대기(강조) · 안 읽음. 메일 위젯과 동일한 "A · B" 형태(text-sm). */}
       <div className="mb-2 text-sm text-muted-foreground" data-testid="dash-chat-hint">
         {needsReplyCount > 0 ? (
           <>
-            <span className="font-medium text-ai-accent">회신 대기 {needsReplyCount}</span> · 안읽음{' '}
+            <span className="font-medium text-ai-accent">회신 대기 {needsReplyCount}</span> · 안 읽음{' '}
             {unreadCount}
           </>
         ) : (
-          <>안읽음 {unreadCount}</>
+          <>안 읽음 {unreadCount}</>
         )}
       </div>
       <ul className="space-y-0.5">

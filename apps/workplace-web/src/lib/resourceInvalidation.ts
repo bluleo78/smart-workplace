@@ -96,7 +96,7 @@ export function issueTargets(pk: string, ids?: number[]): InvalidationTarget[] {
     { queryKey: ['cycleReview', pk] },
     { queryKey: ['versions', pk] }, // 버전 진행 막대·상세 이슈 목록(WP-888) — 이슈 상태·수정 버전이 바뀌면 달라진다
     // 내 작업 개요·홈 위젯 어제/오늘(WP-1484) — 닫기·마감·담당이 바뀌면 숫자와 목록이 달라진다. prefix 라 개요(기간·칸별)와 today(로컬 날짜 키 포함)를 함께 다시 받는다.
-    // 「n건이 나를 기다림」(WP-2930)은 목록(['home','myIssues'])이 50건 넘으면 today 의 assignedOpen 을 쓰므로, 둘이 같은 이벤트로 함께 다시 받아야 닫기·담당 변경 뒤 총수가 낡지 않는다.
+    // 「할 일 n건」(WP-2930)은 목록(['home','myIssues'])이 50건 넘으면 today 의 assignedOpen 을 쓰므로, 둘이 같은 이벤트로 함께 다시 받아야 닫기·담당 변경 뒤 총수가 낡지 않는다.
     { queryKey: ['me-overview'] },
     { queryKey: ['projectOverview', pk] }, // 프로젝트 개요 — 열린 이슈 수·새로 생김(WP-1652)
   ];

@@ -49,10 +49,10 @@ function conv(over: Partial<ConversationSummaryItem> = {}): ConversationSummaryI
   }
 }
 
-test('메일 행은 이름은 제목만, 설명에 보낸 사람·회신필요·시간·미리보기를 담는다', () => {
+test('메일 행은 이름은 제목만, 설명에 보낸 사람·회신 필요·시간·미리보기를 담는다', () => {
   renderScreen(<UnreadMailBody previewData={[mail()]} />, { path: '/' })
   const link = screen.getByRole('link', { name: '메일 열기: 3분기 예산안' })
-  expect(link).toHaveAccessibleDescription(/김개발.*회신필요.*3분 전.*초안을 보내/)
+  expect(link).toHaveAccessibleDescription(/김개발.*회신 필요.*3분 전.*초안을 보내/)
 })
 
 test('배지·미리보기·시각이 없는 메일 행은 보낸 사람만 설명한다', () => {

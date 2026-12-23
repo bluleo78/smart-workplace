@@ -146,7 +146,7 @@ describe('dueLabel', () => {
   })
 })
 
-// WP-2930: 「n건이 나를 기다림」 수 — 서버 총수(50 포화 없음)가 있으면 그것을, 없으면 목록 길이(+다음 페이지 표시)를 쓴다.
+// WP-2930: 「할 일 n건」 수 — 서버 총수(50 포화 없음)가 있으면 그것을, 없으면 목록 길이(+다음 페이지 표시)를 쓴다.
 describe('resolveWaitingCount', () => {
   it('서버 총수가 목록(50)보다 크면 서버 총수를 쓴다', () => {
     expect(resolveWaitingCount(50, true, 202)).toEqual({ count: 202, more: false })

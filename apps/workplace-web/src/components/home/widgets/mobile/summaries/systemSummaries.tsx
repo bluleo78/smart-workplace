@@ -61,7 +61,7 @@ export function MyTasksSummary({ render }: MobileSummaryProps) {
     const now = dateFromKey(todayKey)
     const result = buildMyTaskRows(assigned.data?.items ?? [], watched.data?.items ?? [], 1, now)
     const top = result.rows[0]
-    if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 손댈 일이 없습니다</Muted> }
+    if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 할 일이 없습니다</Muted> }
     const waiting = resolveWaitingCount(result.waitingCount, assigned.data?.hasMore === true, today.data?.assignedOpen)
     return {
       status: 'ready',
@@ -149,12 +149,12 @@ export function RecentChatsSummary({ render }: MobileSummaryProps) {
   })
 }
 
-/** 확인하지 않은 필독(WP-3167) — 전체 건수 + 최신 글 제목. 본문과 같은 첫 쪽 쿼리. */
+/** 확인할 필독 글(WP-3167) — 전체 건수 + 최신 글 제목. 본문과 같은 첫 쪽 쿼리. */
 export function MustReadPostsSummary({ render }: MobileSummaryProps) {
   const q = useMustReadPosts()
   return summarize(render, [q], () => {
     const latest = q.data?.content[0]
-    if (!latest) return { status: 'ready', text: <Muted>확인할 필독이 없습니다</Muted> }
+    if (!latest) return { status: 'ready', text: <Muted>확인할 필독 글이 없습니다</Muted> }
     return { status: 'ready', count: q.data?.totalElements, text: latest.title }
   })
 }
@@ -169,7 +169,7 @@ export function ApprovalPendingSummary({ render }: MobileSummaryProps) {
   })
 }
 
-/** 빠른 액션 — 데이터 없음, 버튼 이름 나열(QuickActions 의 ACTIONS 순서). */
+/** 새로 만들기 — 데이터 없음, 버튼 이름 나열(QuickActions 의 ACTIONS 순서). */
 export function QuickActionsSummary({ render }: MobileSummaryProps) {
   return render({ status: 'ready', text: '새 이슈 · 메일 작성 · 새 대화' })
 }

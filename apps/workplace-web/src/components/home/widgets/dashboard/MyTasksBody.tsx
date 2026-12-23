@@ -23,10 +23,10 @@ const BUCKET_LABEL: Record<MyTaskBucket, string> = {
   due: '마감 임박',
   blocked: '막힘',
   in_progress: '진행 중',
-  todo: '미시작',
-  ai_followup: 'AI 되묻기',
+  todo: '시작 전',
+  ai_followup: 'AI 질문',
   mention: '멘션·리뷰',
-  watched: '구독 최근 변동',
+  watched: '구독 작업 변경',
 }
 
 // WP-2076 · 리뷰 후속: 항목 수별 본문 최소 높이 — 격리 스택(work-loop) 실측 자연 높이(1440·390 동일).
@@ -43,7 +43,7 @@ function bodyMinHeightPx(count: number): number {
   return BODY_MIN_HEIGHT_PX[count] ?? BODY_MIN_HEIGHT_PX[5]
 }
 
-/** 내 작업 위젯 본문 — 나를 기다리는 열린 루프를 위급도 그룹 리스트로, 비면 긍정적 빈 상태로 렌더. */
+/** 내 작업 위젯 본문 — 내가 할 열린 일을 위급도 그룹 리스트로, 비면 긍정적 빈 상태로 렌더. */
 export default function MyTasksBody({
   count: limit = 5,
   previewData,
@@ -189,7 +189,7 @@ export default function MyTasksBody({
           className={`mb-3 block py-1.5 text-xs text-muted-foreground hover:text-ai-accent hover:underline ${HIT_AREA_COARSE_TIGHT}`}
           data-testid="dash-mytasks-today"
         >
-          {/* 개요 탭과 같은 말(완료·마감 지남·답변 필요) — 아래 「n건이 나를 기다림」(맡은 처리할 이슈)과 겹치지 않게 「나를 기다림」을 쓰지 않는다. */}
+          {/* 개요 탭과 같은 말(완료·마감 지남·답변 필요) — 아래 「할 일 n건」(맡은 처리할 이슈)과 겹치지 않게 「할 일」을 쓰지 않는다. */}
           어제 완료 <span className="font-medium text-foreground">{today.data.yesterdayCompleted}</span> · 마감 지남{' '}
           <span className={today.data.overdue > 0 ? 'font-medium text-destructive' : 'font-medium text-foreground'}>{today.data.overdue}</span> · 답변
           필요 <span className="font-medium text-foreground">{today.data.waiting}</span>
@@ -213,7 +213,10 @@ export default function MyTasksBody({
           // WP-2926: 같은 자리의 다른 마크업도 28px 박스(min-h-7) + 터치 확장 5px — 갈래를 둘 다 고쳐야 결함이 남지 않는다.
           // 표기(수 + 「+」)는 WP-2930 이 맞춘 main 쪽을 그대로 두고 className 만 얹는다(리뷰 지적 2).
           <Link to="/me/tasks/assigned" className={`inline-flex min-h-7 items-center hover:underline ${HIT_AREA_COARSE_TIGHT}`}>
-            <span className="font-medium text-ai-accent">{waiting.count}{waiting.more ? '+' : ''}건</span>이 나를 기다림
+            {/* 글자 전체를 하나의 span 으로 감싼다 — 아니면 inline-flex 가 「할 일 」의 끝 공백을 지운다(위 빈 상태 갈래와 같은 까닭). */}
+            <span>
+              할 일 <span className="font-medium text-ai-accent">{waiting.count}{waiting.more ? '+' : ''}건</span>
+            </span>
           </Link>
         )}
       </div>
@@ -223,15 +226,15 @@ export default function MyTasksBody({
         <WidgetEmptyState
           icon={CheckCircle2}
           // 긍정 빈 상태는 '비었다'가 아니라 '다 끝냈다'를 뜻하므로 체크 아이콘은 muted 가 아닌 primary 로 둔다
-          // (디자인 시스템 06 §B 예외 — 메일 회신필요 0건 체크와 동일).
+          // (디자인 시스템 06 §B 예외 — 메일 회신 필요 0건 체크와 동일).
           tone="positive"
-          title="지금 손댈 일이 없습니다"
-          description="담당한 작업을 모두 위임했거나 끝냈습니다"
+          title="지금 할 일이 없습니다"
+          description="담당한 작업이 생기면 여기에 표시됩니다"
           // 빈 상태는 늘 다음 행동을 둔다(WP-1853). 오늘 구독 변동이 있으면 그 링크, 없으면 새 이슈 —
-          // 빠른 액션과 같은 진입이며, 이슈 생성은 프로젝트 범위라 /projects 로 보낸다.
+          // 「새로 만들기」 위젯과 같은 진입이며, 이슈 생성은 프로젝트 범위라 /projects 로 보낸다.
           cta={
             result.watchedToday > 0
-              ? { label: `구독 중 오늘 ${result.watchedToday}건 변동`, to: '/me/tasks/watched' }
+              ? { label: `구독 작업 오늘 ${result.watchedToday}건 변경`, to: '/me/tasks/watched' }
               : { label: '새 이슈', to: '/projects' }
           }
           testId="dash-mytasks-empty"

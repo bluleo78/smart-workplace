@@ -300,7 +300,7 @@ test('필독 위젯은 펼쳐도 접어도 머리에 전체 건수 배지를 보
   ])
   const card = () => within(widget('must_read_posts')!)
   await waitFor(() => expect(card().getByTestId('dash-must-read-count')).toHaveTextContent('4'))
-  await user.click(card().getByRole('button', { name: '확인하지 않은 필독 접기' }))
+  await user.click(card().getByRole('button', { name: '확인할 필독 글 접기' }))
   expect(await card().findByTestId('mobile-widget-summary')).toHaveTextContent('신규 입사자 소개')
   expect(card().getByTestId('dash-must-read-count')).toHaveTextContent('4')
   expect(card().queryByTestId('mobile-widget-count')).not.toBeInTheDocument()

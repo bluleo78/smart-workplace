@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 홈 위젯 「확인하지 않은 필독」(WP-3167) — 행·항목 수·머리 건수 배지·빈 상태·오류 다시 시도·미리보기·모바일 요약.
+// 홈 위젯 「확인할 필독 글」(WP-3167) — 행·항목 수·머리 건수 배지·빈 상태·오류 다시 시도·미리보기·모바일 요약.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
@@ -30,7 +30,7 @@ describe('위젯 본문', () => {
     expect(link).toHaveAccessibleDescription(`공지사항 · 박공지 · ${formatDateOnly(rows[0].createdAt)}`)
     expect(within(link).getByText('필독 글 1')).toHaveAttribute('title', '필독 글 1')
     expect(screen.getAllByRole('link', { name: /^글 열기/ })).toHaveLength(3)
-    expect(screen.getByRole('link', { name: '게시판·필독 전체 보기' })).toHaveAttribute('href', '/board/must-read')
+    expect(screen.getByRole('link', { name: '필독 글 전체 보기' })).toHaveAttribute('href', '/board/must-read')
   })
 
   // 링크 이름은 「글 열기: 제목」이라 작성자는 설명(aria-describedby)으로 읽힌다(WP-3169).
@@ -54,7 +54,7 @@ describe('위젯 본문', () => {
 
   test('빈 상태', async () => {
     renderScreen(<MustReadPostsBody />, { handlers: [mustRead([])] })
-    expect(await screen.findByTestId('dash-must-read-empty')).toHaveTextContent('확인할 필독이 없습니다')
+    expect(await screen.findByTestId('dash-must-read-empty')).toHaveTextContent('확인할 필독 글이 없습니다')
   })
 
   test('실패하면 다시 시도로 불러온다', async () => {
@@ -80,7 +80,7 @@ describe('홈 카드', () => {
     const header = card('must_read_posts')
     expect(await within(header).findByTestId('dash-must-read-count')).toHaveTextContent('23')
     // 낭독 이름은 사이드바처럼 「N건」 — 맨 숫자가 아니다.
-    expect(within(header).getByRole('link', { name: '확인하지 않은 필독 23건' })).toHaveAttribute('href', '/board/must-read')
+    expect(within(header).getByRole('link', { name: '확인할 필독 글 23건' })).toHaveAttribute('href', '/board/must-read')
   })
 
   test('0건이면 배지가 없다', async () => {
@@ -109,6 +109,6 @@ describe('모바일 요약', () => {
 
   test('없으면 안내 문구', async () => {
     renderScreen(summary, { handlers: [mustRead([])] })
-    await waitFor(() => expect(screen.getByTestId('summary')).toHaveTextContent('확인할 필독이 없습니다'))
+    await waitFor(() => expect(screen.getByTestId('summary')).toHaveTextContent('확인할 필독 글이 없습니다'))
   })
 })
