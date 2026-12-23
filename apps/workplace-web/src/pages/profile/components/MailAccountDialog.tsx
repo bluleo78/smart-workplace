@@ -605,15 +605,20 @@ export function MailAccountDialog({
 
               <div className="flex justify-between gap-2 pt-2">
                 {/* 테스트 중에는 disabled 가 아닌 aria-disabled 로 막는다(WP-3259) — 방금 누른 버튼에 disabled 를 달면 초점이
-                    body 로 떨어진다. 누름은 onTest 의 testingRef 잠금이 무시한다. 흐리기는 Button 의 disabled 와 같게 하되 pointer-events 는
-                    막지 않는다 — 막으면 마우스 누름이 뒤의 대화상자로 새어 초점이 단추를 벗어난다. */}
+                    body 로 떨어진다. 누름은 onTest 의 testingRef 잠금이 무시한다. pointer-events 는
+                    막지 않는다 — 막으면 마우스 누름이 뒤의 대화상자로 새어 초점이 단추를 벗어난다. 대신 호버 색을 평소 값으로 되돌려
+                    누를 수 있는 것처럼 보이지 않게 한다. 흐리기는 글자색으로만 — opacity 는 초점 링까지 흐려 대비 3:1(WP-3227)을 깬다. */}
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => void onTest()}
                   disabled={saving}
                   aria-disabled={testing || undefined}
-                  className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  // Enter 를 누르고 있으면 자동 반복마다 click 이 나와 테스트가 끝날 때마다 새로 시작된다 — 반복 입력은 버린다(WP-3259)
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && e.repeat) e.preventDefault();
+                  }}
+                  className="aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground aria-disabled:hover:bg-background aria-disabled:hover:text-muted-foreground dark:aria-disabled:hover:bg-input/30"
                   data-testid="mail-test-button"
                 >
                   {testing ? '테스트 중…' : '연결 테스트'}

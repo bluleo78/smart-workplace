@@ -2,6 +2,8 @@
 // 브라우저가 있어야 판정되는 것도 여기 있다: 폭이 바뀌어도 입력 유지(@layout, WP-1468), 연결 테스트 뒤 초점 유지(@input, WP-3259).
 // 그 밖의 연결 테스트·저장·검증(WP-907·WP-928·WP-929)·전역 개인 비서 토글·수정(#448)·삭제·공급자 기본값(WP-879)·Outlook 팝업 흐름은
 // src/pages/settings/mailSettings.test.tsx(화면 컴포넌트 테스트)가 지킨다.
+import type { Page } from '@playwright/test';
+
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mailAccount } from '../../factories/mail.factory';
 import { mockApi } from '../../fixtures/api-mock';
@@ -82,6 +84,17 @@ test.describe('연결 테스트 뒤에도 초점이 단추에 남는다 (WP-3259
     await expect(page.getByTestId('mail-account-dialog')).toBeVisible();
   });
 
+  /** 연결 테스트가 요청까지 가도록 필수 칸을 채운다 */
+  const fillRequired = async (page: Page) => {
+    const dialog = page.getByTestId('mail-account-dialog');
+    await dialog.locator('#mail-email').fill('me@example.com');
+    await dialog.locator('#mail-imap-host').fill('imap.x.com');
+    await dialog.locator('#mail-imap-user').fill('me@example.com');
+    await dialog.locator('#mail-smtp-host').fill('smtp.x.com');
+    await dialog.locator('#mail-smtp-user').fill('me@example.com');
+    await dialog.locator('#mail-pw').fill('pw');
+  };
+
   test('칸을 비운 채 Enter 로 누르면 오류가 떠도 초점이 단추에 남는다', async ({ authenticatedPage: page }) => {
     const button = page.getByTestId('mail-test-button');
     await button.focus();
@@ -99,13 +112,7 @@ test.describe('연결 테스트 뒤에도 초점이 단추에 남는다 (WP-3259
       await route.fulfill({ json: { imapOk: true, imapError: null, smtpOk: true, smtpError: null } });
     });
 
-    const dialog = page.getByTestId('mail-account-dialog');
-    await dialog.locator('#mail-email').fill('me@example.com');
-    await dialog.locator('#mail-imap-host').fill('imap.x.com');
-    await dialog.locator('#mail-imap-user').fill('me@example.com');
-    await dialog.locator('#mail-smtp-host').fill('smtp.x.com');
-    await dialog.locator('#mail-smtp-user').fill('me@example.com');
-    await dialog.locator('#mail-pw').fill('pw');
+    await fillRequired(page);
 
     const button = page.getByTestId('mail-test-button');
     await button.focus();
@@ -126,5 +133,76 @@ test.describe('연결 테스트 뒤에도 초점이 단추에 남는다 (WP-3259
     await expect(button).not.toHaveAttribute('aria-disabled');
     await expect(button).toBeFocused();
     expect(sent.count()).toBe(1);
+  });
+
+  // 리뷰 후속 — 초점 링은 단추의 opacity 를 따라 흐려지고, 호버 색은 누를 수 있는 것처럼 보이게 한다.
+  test('요청이 도는 동안 초점 링은 흐려지지 않고 마우스를 올려도 배경·글자색이 그대로다(라이트·다크)', async ({ authenticatedPage: page }) => {
+    const held = gate();
+    await page.route('**/api/v1/mail/accounts/test', async (route) => {
+      await held.p;
+      await route.fulfill({ json: { imapOk: true, imapError: null, smtpOk: true, smtpError: null } });
+    });
+    await fillRequired(page);
+    const button = page.getByTestId('mail-test-button');
+    const look = () =>
+      button.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { background: s.backgroundColor, color: s.color, opacity: s.opacity };
+      });
+    const setDark = (on: boolean) => page.evaluate((v) => document.documentElement.classList.toggle('dark', v), on);
+
+    await button.focus();
+    for (const dark of [false, true]) {
+      await setDark(dark);
+      await page.mouse.move(0, 0);
+      const idle = await look();
+      // 양성 대조 — 누를 수 있을 때는 마우스를 올리면 배경이 바뀐다
+      await button.hover();
+      await expect.poll(async () => (await look()).background).not.toBe(idle.background);
+    }
+
+    await page.keyboard.press('Enter');
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    for (const dark of [false, true]) {
+      await setDark(dark);
+      await page.mouse.move(0, 0);
+      const rest = await look();
+      expect(rest.opacity).toBe('1');
+      await button.hover();
+      expect(await button.evaluate((el) => el.matches(':hover'))).toBe(true);
+      expect(await look()).toEqual(rest);
+    }
+    // 문서를 다음 테스트가 이어 쓰므로 테마를 되돌린다
+    await setDark(false);
+    held.release();
+    await expect(button).not.toHaveAttribute('aria-disabled');
+  });
+
+  test('Enter 를 누르고 있어도 테스트는 한 번만 돌고, 뗐다 다시 누르면 새로 돈다', async ({ authenticatedPage: page }) => {
+    const sent = trackRequests(page, 'POST', '/api/v1/mail/accounts/test');
+    await mockApi(page, 'POST', '/api/v1/mail/accounts/test', { imapOk: true, imapError: null, smtpOk: true, smtpError: null });
+    await fillRequired(page);
+    const button = page.getByTestId('mail-test-button');
+    // 단추가 받은 click 수 — 요청 수만 보면 반복이 시작한 테스트의 잠금이 뒤 입력을 삼켜 합이 맞아 보일 수 있다
+    const clicks = await button.evaluateHandle((el) => {
+      const seen = { count: 0 };
+      el.addEventListener('click', () => (seen.count += 1));
+      return seen;
+    });
+    const clickCount = () => clicks.evaluate((seen) => seen.count);
+    await button.focus();
+    await page.keyboard.down('Enter');
+    await expect(page.getByTestId('mail-test-imap')).toHaveText('IMAP 연결됨');
+    await expect(button).not.toHaveAttribute('aria-disabled');
+    // 떼지 않고 다시 down 하면 브라우저에 자동 반복(repeat) 입력으로 간다 — 앞 테스트가 끝난 뒤라 잠금이 막아 주지 않는다
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    expect(await clickCount()).toBe(1);
+    await page.keyboard.up('Enter');
+    expect(sent.count()).toBe(1);
+
+    await page.keyboard.press('Enter');
+    expect(await clickCount()).toBe(2);
+    await expect.poll(() => sent.count()).toBe(2);
   });
 });
