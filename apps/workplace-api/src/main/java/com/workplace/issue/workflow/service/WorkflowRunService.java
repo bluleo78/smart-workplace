@@ -698,8 +698,9 @@ public class WorkflowRunService {
    * 구성원을 노드 담당으로 넣고 노드 진입처럼 깨운다. 담당 교체 리스너({@link WorkflowAutoStartService#on})가 이슈 행을 잠근 같은 트랜잭션에서
    * 부른다 — 잠금 순서(이슈 → 구성원 → 실행)는 그대로다.
    *
-   * <p>채우지 않는 경우(지금 동작 그대로): 활성 실행이 없거나 멈춤(SUSPENDED — 사람 조치가 먼저), 지금 방문이 ACTIVE·빈 담당이 아니거나(노드 담당은
-   * 이동이 정한다), 노드가 agent_task·human_task 가 아니거나, 새로 더한 사람 중 그 역할 구성원이 없을 때.
+   * <p>채우지 않는 경우(지금 동작 그대로): 활성 실행이 없거나 멈춤(SUSPENDED — 사람 조치가 먼저. 다만 「담당 없음」(UNASSIGNED) 멈춤은 담당을 넣는
+   * 것이 곧 그 조치라 멈춤을 풀고 채운다, WP-3243), 지금 방문이 ACTIVE·빈 담당이 아니거나(노드 담당은 이동이 정한다), 노드가
+   * agent_task·human_task 가 아니거나, 새로 더한 사람 중 그 역할 구성원이 없을 때.
    *
    * @param added 이번 교체로 새로 이슈 담당이 된 사람
    * @param actorId 담당을 넣은 사람 — 실행 이벤트·진입 이벤트의 행위자
@@ -711,8 +712,15 @@ public class WorkflowRunService {
     }
     // 싼 판정부터 — 담당 교체마다 지나는 길이고 대부분의 이슈에는 활성 실행이 없다.
     RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
-    if (run == null
-        || !(RunState.RUNNING.equals(run.status()) || RunState.WAITING.equals(run.status()))) {
+    if (run == null) {
+      return false;
+    }
+    // 「담당 없음」(UNASSIGNED)으로 멈춘 실행(WP-3243)은 AI 를 다시 넣은 이번 교체가 곧 조치라 채울 수 있다 — 채울 게 확실해진 뒤 풀어야 해서
+    // (채우지 못한 채 풀면 빈 담당으로 RUNNING 이 된다) 여기서는 판정만 하고 풀기는 채우기 직전에 한다. 다른 까닭의 멈춤은 그대로 둔다.
+    boolean suspended = RunState.SUSPENDED.equals(run.status());
+    if (!suspended
+        && !RunState.RUNNING.equals(run.status())
+        && !RunState.WAITING.equals(run.status())) {
       return false;
     }
     // 닫힌 이슈에는 활성 실행이 남아 있을 수 있다(MoveRules 도 issueClosed 를 본다) — 담당을 넣어도 빈 노드를 채우거나
@@ -726,7 +734,24 @@ public class WorkflowRunService {
       return false;
     }
     NodeRunRow visit = visits.getLast();
-    if (!RunState.NODE_ACTIVE.equals(visit.status())
+    // 멈춘 실행은 나중에 풀 바로 이 방문이 「담당 없음」 멈춤인지 본다 — 방문을 한 번만 읽어 판정과 풀기가 같은 방문을 가리키게 한다.
+    boolean resumeFirst = false;
+    if (suspended) {
+      // 싼 조건(방문 FAILED·빈 담당·AI 작업 단계)부터 거른 뒤에야 멈춤 이벤트를 읽는다(unassignedSuspended 는 이벤트 조회).
+      if (!RunState.NODE_FAILED.equals(visit.status()) || !visit.assigneeIds().isEmpty()) {
+        return false;
+      }
+      if (!WorkflowAgentWorkBridge.isAgentTask(
+          model(run.versionId()).nodes().get(visit.nodeKey()))) {
+        return false;
+      }
+      resumeFirst = agentWorkBridge.unassignedSuspended(run, visit);
+      if (!resumeFirst) {
+        return false;
+      }
+    }
+    // 풀기 전의 멈춘 방문은 FAILED 다 — 풀면 ACTIVE 가 되므로 그 경우만 FAILED 를 받는다.
+    if (!(resumeFirst ? RunState.NODE_FAILED : RunState.NODE_ACTIVE).equals(visit.status())
         || !visit.nodeKey().equals(run.currentNode())
         || !visit.assigneeIds().isEmpty()) {
       return false;
@@ -749,11 +774,23 @@ public class WorkflowRunService {
     if (ids.isEmpty()) {
       return false;
     }
+    Instant now = now();
+    if (resumeFirst) {
+      // 채울 수 있음이 확인됐으니 멈춤을 푼다(방문 ACTIVE·실행 RUNNING·revision+1) — 이어서 채우기가 RUNNING 실행처럼 돈다.
+      run =
+          agentWorkBridge
+              .resumeUnassigned(
+                  run, visit, WorkflowAgentWorkBridge.ResumeVia.ISSUE_ASSIGN, actorId, now)
+              .run();
+    }
     // 방문을 먼저 채운다(빈 ACTIVE 방문만 갱신하는 조건부 UPDATE) — 채우지 못하면 아무것도 바꾸지 않고 끝낸다.
     if (!runRepository.fillNodeRunAssignees(visit.id(), ids)) {
+      if (resumeFirst) {
+        // 풀어 둔 뒤라 되돌리지 않으면 빈 담당으로 RUNNING 이 남는다 — 이슈 행을 잠근 뒤라 일어나지 않아야 하는 경우.
+        throw staleNow(run);
+      }
       return false;
     }
-    Instant now = now();
     // 그다음 revision 을 올린다(같은 노드·status·context) — 담당이 바뀐 view 로만 이동하게, 낡은 expectedRevision 은 409 로
     // 막는다. 이슈 행을 잠근 채라 0 행은 오지 않지만, 오면 채운 방문이 낡은 revision 과 함께 남지 않게 예외로 되돌린다.
     if (!runRepository.compareAndAdvance(
@@ -763,7 +800,8 @@ public class WorkflowRunService {
     writer.event(
         run.id(),
         WorkflowRunWriter.NODE_ASSIGNEES_FILLED,
-        WorkflowRunWriter.map("node", visit.nodeKey(), "assignees", ids),
+        // nodeRunId — 기다림 시각(재할당·반응 없음)을 채운 때부터 세려고 이 방문에 묶는다(WP-3243).
+        WorkflowRunWriter.map("node", visit.nodeKey(), "nodeRunId", visit.id(), "assignees", ids),
         actorId,
         now);
     // 깨우기는 노드 진입과 같은 길(WorkflowAgentWorkBridge.onNodeEntered)을 쓴다 — 담당 교체는 활성 실행이 있어 깨우기·「시작 전」 작업을

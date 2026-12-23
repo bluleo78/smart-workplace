@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.NODE_RUN;
+import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
@@ -22,7 +23,10 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
+import com.workplace.notify.outbound.NotificationDispatcher;
+import com.workplace.notify.outbound.UnresponsiveNoticesResolve;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
@@ -45,6 +49,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,6 +76,7 @@ class WorkflowReassignApiTest extends IntegrationTestBase {
   @Autowired ProjectMemberRepository projectMemberRepository;
   @Autowired ApplicationEvents events;
   @Autowired AgentApiKeyService agentKeyService;
+  @Autowired NotificationDispatcher dispatcher;
 
   /** 프로젝트 OWNER(관리자). */
   private long pm;
@@ -139,6 +145,67 @@ class WorkflowReassignApiTest extends IntegrationTestBase {
     assertThat(ev.get(WORKFLOW_RUN_EVENT.PAYLOAD).data()).contains("nodeRunId", "commentId");
     List<String> comments = commentBodies(issue);
     assertThat(comments).anyMatch(b -> b.contains("[담당 변경]") && b.contains("교대합니다"));
+  }
+
+  @Test
+  @DisplayName("「담당 없음」으로 멈춘 실행은 담당 바꾸기가 곧바로 풀고 새 AI 를 깨운다 — RUNNING·NODE_RESUMED·멈춤 알림 읽음")
+  void reassign_unassignedSuspended_resumesAndWakes() {
+    long issue = startedIssue();
+    seedAssignees(issue, lead);
+    ok(
+        put(API + "/projects/" + key + "/issues/" + issueNumber(issue) + "/assignees")
+            .content(json("userIds", List.of(lead))),
+        pm);
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(unreadUnresponsive(issue)).isPositive();
+    int rev = runRevision(issue);
+    events.clear();
+
+    JsonNode v = ok(reassign(issue, "work", rev, List.of(bot2), null), pm);
+
+    assertThat(v.get("status").asString()).isEqualTo("RUNNING");
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(lastVisit(issue, "work").get(NODE_RUN.ASSIGNEE_IDS)).containsExactly(bot2);
+    assertThat(lastVisit(issue, "work").get(NODE_RUN.STATUS)).isEqualTo("ACTIVE");
+    assertThat(activeStates(issue, bot2)).containsExactly("SUBMITTED");
+    assertThat(wakes()).hasSize(1);
+    assertThat(lastEventOfType(issue, "NODE_RESUMED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data())
+        .contains("REASSIGN");
+    // 시험 트랜잭션은 커밋되지 않아 정리 리스너가 안 도니, 재개 때 발행된 정리 요청을 직접 돌린다.
+    assertThat(events.stream(WorkflowNodeResumed.class).toList()).hasSize(1);
+    List<UnresponsiveNoticesResolve> requests =
+        events.stream(UnresponsiveNoticesResolve.class).filter(e -> e.issueId() == issue).toList();
+    assertThat(requests).hasSize(1);
+    AopTestUtils.<NotificationDispatcher>getTargetObject(dispatcher)
+        .onUnresponsiveNoticesResolve(requests.getFirst());
+    assertThat(unreadUnresponsive(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("다른 까닭(차단)으로 멈춘 실행은 담당 바꾸기 뒤에도 SUSPENDED 로 남고 새 AI 작업 행이 없다")
+  void reassign_otherSuspendCause_staysSuspended() {
+    long issue = startedIssue();
+    reportOk(issue, bot, "BLOCKED", "막힘");
+    int rev = runRevision(issue);
+    events.clear();
+
+    ok(reassign(issue, "work", rev, List.of(bot2), null), pm);
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(activeStates(issue, bot2)).isEmpty();
+    assertThat(runEvents(issue)).doesNotContain("NODE_RESUMED");
+    assertThat(events.stream(WorkflowNodeResumed.class).toList()).isEmpty();
+  }
+
+  /** 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림 수. */
+  private int unreadUnresponsive(long issue) {
+    return dsl.fetchCount(
+        NOTIFICATION,
+        NOTIFICATION
+            .ISSUE_ID
+            .eq(issue)
+            .and(NOTIFICATION.TYPE.eq("WORKFLOW_UNRESPONSIVE"))
+            .and(NOTIFICATION.READ_AT.isNull()));
   }
 
   @Test

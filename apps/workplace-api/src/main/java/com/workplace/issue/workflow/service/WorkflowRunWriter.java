@@ -78,6 +78,22 @@ class WorkflowRunWriter {
   /** 방문을 멈추는 이벤트 종류 — 방문의 멈춘 까닭을 가릴 때 이 셋 중 가장 최근 것을 본다. */
   static final List<String> SUSPEND_EVENTS = List.of(NODE_UNRESPONSIVE, NODE_BLOCKED, NODE_FAILED);
 
+  /**
+   * 반응 없음 이벤트 payload 의 rule(OFFLINE·SILENCE·UNASSIGNED 등) — payload 가 없거나 읽지 못하거나 rule 이 글자가 아니면
+   * null. 멈춤 까닭을 읽는 두 곳(화면 cause·담당 없음 판정)이 같은 방식으로 읽게 한곳에 둔다.
+   */
+  static String payloadRule(ObjectMapper objectMapper, String payloadJson) {
+    if (payloadJson == null) {
+      return null;
+    }
+    try {
+      JsonNode rule = objectMapper.readTree(payloadJson).path("rule");
+      return rule.isTextual() ? rule.asText() : null;
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
   /** 이벤트 payload 의 nodeRunId(방문 id) — 없거나 숫자가 아니면 null. */
   static Long visitIdOf(ObjectMapper objectMapper, RunEventRow ev) {
     JsonNode id = objectMapper.readTree(ev.payloadJson()).get("nodeRunId");
@@ -190,7 +206,7 @@ class WorkflowRunWriter {
   /** {@link #NODE_ASSIGNEES_CHANGED} payload reason — 이슈 담당에서 뺀 AI 가 노드 담당에서 자동으로 빠짐(WP-2407). */
   static final String REASON_ISSUE_ASSIGNEE_REMOVED = "ISSUE_ASSIGNEE_REMOVED";
 
-  /** 빈 담당 노드 방문을 역할 구성원 담당으로 채웠다(WP-2186) — payload node·assignees, actor 는 담당을 넣은 사람. */
+  /** 빈 담당 노드 방문을 역할 구성원 담당으로 채웠다(WP-2186) — payload node·nodeRunId·assignees, actor 는 담당을 넣은 사람. */
   static final String NODE_ASSIGNEES_FILLED = "NODE_ASSIGNEES_FILLED";
 
   private final WorkflowRunRepository runRepository;

@@ -30,7 +30,6 @@ import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -86,10 +85,6 @@ public class WorkflowRebalanceService {
    * payload 의 reason)는 자유 문자열이라 enum·CHECK·화이트리스트가 없다.
    */
   static final String REASON_REBALANCE_OFFLINE = "rebalance_offline";
-
-  /** 「[재할당]」 댓글의 마지막 접속 시각 표기(M/d HH:mm) 기준 시간대 — 화면(한국)과 같은 서울 시각(WP-3035). */
-  private static final DateTimeFormatter LAST_SEEN_FORMAT =
-      DateTimeFormatter.ofPattern("M/d HH:mm");
 
   private final WorkflowRunRepository runRepository;
   private final WorkflowModelLoader modelLoader;
@@ -373,11 +368,18 @@ public class WorkflowRebalanceService {
     return "";
   }
 
-  /** 방문의 기다림 기준 시각 — max(들어간 시각, 이 방문의 마지막 NODE_ASSIGNEES_CHANGED 시각). */
+  /**
+   * 방문의 기다림 기준 시각 — max(들어간 시각, 이 방문의 마지막 담당 변경·채우기 시각). 채우기(NODE_ASSIGNEES_FILLED)도 보는 까닭: 담당이 빠진
+   * 지 한참 뒤 이슈 담당에 AI 를 다시 넣으면, 빠진 시각부터 세어 방금 받은 AI 가 다음 감시에서 바로 멈추거나 다른 AI 로 옮겨진다(WP-3243).
+   */
   private Instant waitBase(long runId, NodeRunRow visit) {
     Instant entered = visit.enteredAt();
     return runRepository
-        .findLatestVisitEvent(runId, List.of(WorkflowRunWriter.NODE_ASSIGNEES_CHANGED), visit.id())
+        .findLatestVisitEvent(
+            runId,
+            List.of(
+                WorkflowRunWriter.NODE_ASSIGNEES_CHANGED, WorkflowRunWriter.NODE_ASSIGNEES_FILLED),
+            visit.id())
         .map(RunEventRow::at)
         .filter(changed -> changed.isAfter(entered))
         .orElse(entered);
@@ -570,7 +572,8 @@ public class WorkflowRebalanceService {
         facts.lastSeenAt() == null
             ? "접속 기록 없음"
             : "마지막 접속 "
-                + LAST_SEEN_FORMAT.format(facts.lastSeenAt().atZone(UnresponsiveRules.SEOUL));
+                + UnresponsiveRules.MONTH_DAY_TIME.format(
+                    facts.lastSeenAt().atZone(UnresponsiveRules.SEOUL));
     return "[재할당] "
         + display(plan.original())
         + " 가 "

@@ -634,6 +634,22 @@ public class WorkflowRunRepository {
         .fetch(WorkflowRunRows::toEvent);
   }
 
+  /**
+   * 그 방문에 대한 그 종류·그 까닭의 이벤트가 있는지 — payload 의 nodeRunId·reason 을 SQL 로 걸러 이벤트를 읽어 오지 않는다(WP-3243).
+   * 반응 없음 감시가 빈 방문마다 매 회차 부르므로 전부 읽어 파싱하지 않게 한다.
+   */
+  public boolean existsVisitEvent(long runId, String type, long nodeRunId, String reason) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(WORKFLOW_RUN_EVENT)
+            .where(WORKFLOW_RUN_EVENT.RUN_ID.eq(runId))
+            .and(WORKFLOW_RUN_EVENT.TYPE.eq(type))
+            .and(
+                DSL.field("{0}->>'nodeRunId'", String.class, WORKFLOW_RUN_EVENT.PAYLOAD)
+                    .eq(String.valueOf(nodeRunId)))
+            .and(DSL.field("{0}->>'reason'", String.class, WORKFLOW_RUN_EVENT.PAYLOAD).eq(reason)));
+  }
+
   /** 같은 실행·같은 key 로 저장된 첫 응답(없으면 empty). key 는 실행마다 따로다. */
   public Optional<IdempotentRow> findIdempotent(long runId, String key) {
     return dsl.select(WORKFLOW_MOVE_IDEMPOTENCY.ACTOR_ID, WORKFLOW_MOVE_IDEMPOTENCY.RESPONSE)

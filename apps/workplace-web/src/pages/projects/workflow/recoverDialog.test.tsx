@@ -1,5 +1,5 @@
 // 조치 창의 되돌릴 수 없는 단계 경고(WP-2246) — 경고 대상 노드로 옮길 때만 상자·체크가 나오고 체크해야 보낼 수 있다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -21,12 +21,12 @@ const model = {
 
 function setup(
   guard: string[] | undefined, passed: string[] = ['start', 'a', 'review'], recoverStatus = 200, current = model.nodes[4],
-  extra: { guardState?: 'loading' | 'error' | 'ready'; onReloadGuard?: () => void } = {},
+  extra: { guardState?: 'loading' | 'error' | 'ready'; onReloadGuard?: () => void } = {}, flags: { unassigned?: boolean } = {},
 ) {
   const posts: Record<string, unknown>[] = []
   const r = renderScreen(
     <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={current} model={model}
-      irreversibleGuardNodes={guard} guardState={extra.guardState} onReloadGuard={extra.onReloadGuard} passedNodeKeys={passed} canManage onDone={() => {}} />,
+      irreversibleGuardNodes={guard} guardState={extra.guardState} onReloadGuard={extra.onReloadGuard} passedNodeKeys={passed} unassigned={flags.unassigned} canManage onDone={() => {}} />,
     {
       handlers: [http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push((await request.json()) as Record<string, unknown>); return recoverStatus === 200 ? HttpResponse.json({}) : HttpResponse.json({ errors: { code: 'WORKFLOW_IRREVERSIBLE_PASSED' }, message: 'x' }, { status: recoverStatus }) })],
     },
@@ -308,5 +308,103 @@ describe('조치 창 — 닫힘 뒤 알리기', () => {
     expect(closed).toBe(0)
     unmount()
     expect(closed).toBe(1)
+  })
+})
+
+// WP-3243 — 담당 없음으로 멈춘 실행은 다시 시도해도 맡을 담당이 없어 곧 다시 멈춘다. 다시 시도를 막고 담당 바꾸기를 먼저 안내한다.
+describe('조치 창 — 담당 없음 (WP-3243)', () => {
+  it('unassigned_disablesRetry_showsGuide_keepsMoveAndCancel', async () => {
+    renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model} unassigned canManage onDone={() => {}} />,
+      { handlers: [] },
+    )
+    expect(await screen.findByRole('radio', { name: '다시 시도' })).toBeDisabled()
+    expect(screen.getByText('담당 바꾸기를 먼저 해 주세요')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '다른 노드로 옮기기' })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: '실행 취소' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '취소' })).toBeEnabled()
+  })
+  // 기본 선택이 없어야 「확인」 한 번에 실행이 취소되지 않는다 — 관리자·비관리자, 단계 목록 유무, 오류 경로 유무와 상관없이 같다.
+  it.each([
+    { name: '관리자', canManage: true, current: model.nodes[4], m: model },
+    { name: '관리자 아님', canManage: false, current: model.nodes[4], m: model },
+    { name: '단계 목록을 아직 못 받음', canManage: true, current: undefined, m: undefined },
+    { name: '오류 경로가 있음', canManage: true, current: { ...model.nodes[4], onError: { to: 'a' } } as typeof model.nodes[number], m: model },
+  ])('unassigned_opensWithNothingPicked_confirmBlocked — $name', async ({ canManage, current, m }) => {
+    renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={current} model={m} unassigned canManage={canManage} onDone={() => {}} />,
+      { handlers: [] },
+    )
+    expect(await screen.findByRole('radio', { name: '실행 취소' })).not.toBeChecked()
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+  })
+  it('unassigned_pickCancel_enablesConfirm_andSends', async () => {
+    const { user, posts } = setup(undefined, [], 200, model.nodes[4], {}, { unassigned: true })
+    await user.click(await screen.findByRole('radio', { name: '실행 취소' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toEqual([{ action: 'CANCEL', expectedRevision: 3 }]))
+  })
+  it('unassigned_modelArrivesLate_stillNothingPicked', async () => {
+    let arrive: () => void = () => {}
+    function Harness() {
+      const [m, setM] = useState<WorkflowModel | undefined>(undefined)
+      arrive = () => setM(model)
+      return <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={m?.nodes[4]} model={m} unassigned canManage onDone={() => {}} />
+    }
+    renderScreen(<Harness />, { handlers: [] })
+    await screen.findByRole('radio', { name: '실행 취소' })
+    await act(async () => { arrive() })
+    expect(screen.getByRole('radio', { name: '다른 노드로 옮기기' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: '실행 취소' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+  })
+  // 열릴 때는 원인을 몰라 다시 시도가 골라져 있다가, 나중에 담당 없음으로 확인되는 경우 — 다른 조치로 옮겨 가지 않고 비워진다.
+  it.each([
+    { name: '관리자', canManage: true },
+    { name: '관리자 아님', canManage: false },
+  ])('unassigned_flipsLate_retrySelected_clearsSelection — $name', async ({ canManage }) => {
+    // 모달이 바깥을 가리므로 단추 대신 바깥에서 상태를 뒤집는다.
+    let flip: () => void = () => {}
+    function Harness() {
+      const [u, setU] = useState(false)
+      flip = () => setU(true)
+      return <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model} unassigned={u} canManage={canManage} onDone={() => {}} />
+    }
+    renderScreen(<Harness />, { handlers: [] })
+    expect(await screen.findByRole('radio', { name: '다시 시도' })).toBeChecked()
+    await act(async () => { flip() })
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: '다시 시도' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+  })
+  it('unassigned_flipsLate_otherSelection_isKept', async () => {
+    // 모달이 바깥을 가리므로 단추 대신 바깥에서 상태를 뒤집는다.
+    let flip: () => void = () => {}
+    function Harness() {
+      const [u, setU] = useState(false)
+      flip = () => setU(true)
+      return <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model} unassigned={u} canManage onDone={() => {}} />
+    }
+    const { user } = renderScreen(<Harness />, { handlers: [] })
+    await user.click(await screen.findByRole('radio', { name: '실행 취소' }))
+    await act(async () => { flip() })
+    expect(screen.getByRole('radio', { name: '실행 취소' })).toBeChecked()
+  })
+  it('unassigned_nonManager_showsAskManagerGuide', async () => {
+    renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model} unassigned canManage={false} onDone={() => {}} />,
+      { handlers: [] },
+    )
+    expect(await screen.findByText('관리자에게 담당 바꾸기를 요청하세요')).toBeInTheDocument()
+    expect(screen.queryByText('담당 바꾸기를 먼저 해 주세요')).not.toBeInTheDocument()
+  })
+  it('notUnassigned_retryEnabled_noGuide', async () => {
+    renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model} canManage onDone={() => {}} />,
+      { handlers: [] },
+    )
+    expect(await screen.findByRole('radio', { name: '다시 시도' })).toBeEnabled()
+    expect(screen.queryByText('담당 바꾸기를 먼저 해 주세요')).not.toBeInTheDocument()
   })
 })

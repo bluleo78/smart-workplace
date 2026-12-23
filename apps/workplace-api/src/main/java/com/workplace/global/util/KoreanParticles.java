@@ -26,6 +26,17 @@ public final class KoreanParticles {
   }
 
   /**
+   * 주격 조사 「이/가」(「개발팀장이」·「봇이」·「AI 개발자가」). 받침 있으면 「이」, 받침 없으면 「가」. 한글 음절로 끝나지 않는 이름(영문·숫자 등)은 읽는 법을 알
+   * 수 없어 「이(가)」로 둔다(WP-3243 — 담당 없음 멈춤 문구에 AI 이름을 끼울 때).
+   */
+  public static String subject(String name) {
+    if (name == null || name.isEmpty()) return "이(가)";
+    char last = name.charAt(name.length() - 1);
+    if (last < HANGUL_FIRST || last > HANGUL_LAST) return "이(가)";
+    return (last - HANGUL_FIRST) % JONG_COUNT == 0 ? "가" : "이";
+  }
+
+  /**
    * 주제 조사 「은/는」(「'승인'은」·「'개발자'는」). 받침 있으면 「은」, 받침 없으면 「는」. 한글 음절로 끝나지 않는 이름(영문·숫자 등)은 읽는 법을 알 수 없어
    * 「은(는)」으로 둔다(WP-2179 — 워크플로우 검사 문구에 AI 이름을 끼울 때).
    */

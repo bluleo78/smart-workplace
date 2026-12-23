@@ -174,11 +174,16 @@ public class IssueAssigneeService {
       Set<Long> guardExemptIds) {
     writeDiff(callerId, project, issue, toAdd, toRemove, wakeAgent, true, guardExemptIds);
 
+    // 빼기(onIssueAssigneesRemoved)와 0명 판정(suspendIfUnassigned)을 한 번에 하는
+    // removeAgentsAndSuspendIfUnassigned 를 쓰지 않고 나눠 부르는
+    // 이유: 둘 사이에 새 담당 채우기(IssueAssigneesReplacedEvent → fillEmptyNode)가 끼어, AI-A → AI-B 교체가 멈춤으로 번지지
+    // 않게 해야 한다.
     // WP-2407 이슈 담당에서 뺀 AI 는 워크플로우 지금 방문(node_run) 담당에서도 뺀다 — 이슈 행을 잠근 이 트랜잭션 안에서 불러야 실행 revision 을
     // 올릴 때 다른 이동과 겹치지 않는다. 깨우지 않는 교체(wakeAgent=false)도 같은 규칙이라 조건을 달지 않는다.
-    if (!toRemove.isEmpty()) {
-      workflowBridge.onIssueAssigneesRemoved(issue.id(), toRemove, callerId);
-    }
+    List<String> removedAgentNames =
+        toRemove.isEmpty()
+            ? List.of()
+            : workflowBridge.onIssueAssigneesRemoved(issue.id(), toRemove, callerId);
 
     // WP-2120 담당 지정 = 워크플로우 시작 — 깨우는 교체(REST·MCP·claim)에서 새로 넣은 사람이 있으면 동기 이벤트로 워크플로우 모듈에 알린다. 리스너가
     // 시작 조건이 맞는 정의를 같은 트랜잭션에서 시작한다(실패하면 이 교체도 롤백). 반복 AI 작업 저장처럼 깨우지 않는 교체(wakeAgent=false)는
@@ -186,6 +191,14 @@ public class IssueAssigneeService {
     if (wakeAgent && !toAdd.isEmpty()) {
       publisher.publishEvent(
           new IssueAssigneesReplacedEvent(issue.id(), project.id(), callerId, Set.copyOf(toAdd)));
+    }
+
+    // WP-3243 빼기·채우기가 모두 끝난 뒤에도 AI 작업 단계 방문 담당이 0명이면 「담당 없음」으로 멈춘다 — 빼고 채우는 교체(AI-A → AI-B)는 위 채우기가
+    // B 를 넣어 멈추지 않는다.
+    // 깨우지 않는 교체(wakeAgent=false)는 채우기 이벤트가 나가지 않아 빼고 채우는 교체도 0명으로 보이므로, 순수 빼기(넣은 사람 없음)일 때만 멈춘다 —
+    // 깨우지 않는 교체는 방문을 WP-2407 이 남긴 대로 두고 감시가 나중에 잡는다.
+    if (wakeAgent || toAdd.isEmpty()) {
+      workflowBridge.suspendIfUnassigned(issue.id(), removedAgentNames, callerId);
     }
   }
 

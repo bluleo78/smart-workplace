@@ -20,6 +20,7 @@ import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
+import { isUnassignedCause } from '@/lib/suspendReason'
 import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, isLimitWaitStatus, limitWaitReasonText, limitWaitTitle, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, unresponsiveLabel, useIssueWorkflow, useRecoverRequestPending } from '@/lib/workflow'
 import {
@@ -274,6 +275,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
             onClosed={releaseRecover}
             movedAway={recoverMovedAway}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+            // 담당 없음(UNASSIGNED)으로 멈춘 실행은 다시 시도를 막는다(WP-3243) — 이슈 워크플로우 view 의 지금 노드 멈춘 까닭이 근거.
+            unassigned={isUnassignedCause(guardView.data?.currentNode?.suspendReason?.cause)}
             currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes}
             guardState={guardView.data ? 'ready' : guardView.isError ? 'error' : 'loading'} onReloadGuard={() => void guardView.refetch()} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
               void query.refetch()

@@ -10,6 +10,7 @@ import { MoreHorizontal } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { isUnassignedCause } from '@/lib/suspendReason'
 import type { RecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import type { IssueWorkflowView } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
@@ -92,6 +93,7 @@ export function RecoverActions({ issueId, projectKey, run, isManager, model, var
       <RecoverDialog
         open={openRevision !== null} onOpenChange={(o) => { if (!o) close() }} onSubmitted={markSent} onClosed={release} movedAway={movedAway}
         issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+        unassigned={isUnassignedCause(run.currentNode?.suspendReason?.cause)}
         currentNode={current} model={shown.model} irreversibleGuardNodes={shown.guardNodes} passedNodeKeys={shown.passedNodeKeys} canManage={isManager} onDone={() => {}}
       />
       )}

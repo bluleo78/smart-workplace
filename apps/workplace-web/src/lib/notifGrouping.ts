@@ -28,6 +28,7 @@ import {
   PERSONAL_ASSISTANT_LABEL,
 } from "@/components/home/notifTarget";
 import { formatIssueKey } from "@/lib/issueKey";
+import { isUnassignedCause, UNASSIGNED_LABEL } from "@/lib/suspendReason";
 import type { NotificationResponse } from "@/types/notification";
 
 // 알림 섹션 — 행동 필요(mine) vs 참고(updates).
@@ -180,6 +181,11 @@ function deltaSummary(group: NotificationResponse[]): string {
   const mailUnknown = group.filter(
     (n) => isMailSendFailedType(n) && n.mailSendUnknown,
   ).length;
+  // 멈춤 알림(WP-3243)도 까닭별로 센다 — 담당이 없어 멈춘 것을 「AI 반응 없음」으로 적지 않는다.
+  const unassigned = group.filter(
+    (n) =>
+      n.type === "WORKFLOW_UNRESPONSIVE" && isUnassignedCause(n.agentWorkState),
+  ).length;
   const parts: string[] = [];
   for (const t of TYPE_ORDER) {
     const c = counts.get(t);
@@ -197,8 +203,14 @@ function deltaSummary(group: NotificationResponse[]): string {
       parts.push(c > 1 ? `오래 기다림 ${c}건` : "오래 기다림"); // WP-1987
     else if (t === "WORKFLOW_TURN_ESCALATE")
       parts.push(c > 1 ? `관리자 확인 ${c}건` : "관리자 확인"); // WP-1987
-    else if (t === "WORKFLOW_UNRESPONSIVE")
-      parts.push(c > 1 ? `AI 반응 없음 ${c}건` : "AI 반응 없음"); // WP-2249
+    else if (t === "WORKFLOW_UNRESPONSIVE") {
+      // WP-2249 · WP-3243 — 담당 없음 n건 · AI 반응 없음 m건(0건인 쪽은 뺀다)
+      const silent = c - unassigned;
+      if (unassigned > 0)
+        parts.push(unassigned > 1 ? `${UNASSIGNED_LABEL} ${unassigned}건` : UNASSIGNED_LABEL);
+      if (silent > 0)
+        parts.push(silent > 1 ? `AI 반응 없음 ${silent}건` : "AI 반응 없음");
+    }
     else if (t === "ISSUE_CHAT_MENTION")
       parts.push(c > 1 ? `멘션 ${c}건` : "멘션");
     else if (t === "ISSUE_COMMENT_MENTION")

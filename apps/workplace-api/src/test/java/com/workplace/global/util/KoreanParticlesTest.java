@@ -26,6 +26,15 @@ class KoreanParticlesTest {
     assertThat(KoreanParticles.direction("")).isEqualTo("(으)로");
   }
 
+  /** subject — 주격 조사 「이/가」. 받침으로 고르고 한글로 끝나지 않으면 「이(가)」(WP-3243). */
+  @Test
+  void 주격조사는_받침으로_이가() {
+    assertThat(KoreanParticles.subject("개발팀장")).isEqualTo("이");
+    assertThat(KoreanParticles.subject("코디")).isEqualTo("가");
+    assertThat(KoreanParticles.subject("AI 개발자03")).isEqualTo("이(가)");
+    assertThat(KoreanParticles.subject("")).isEqualTo("이(가)");
+  }
+
   /** topic — 주제 조사 「은/는」. 받침으로 고르고 한글로 끝나지 않으면 「은(는)」(WP-2179). */
   @Test
   void 주제조사는_받침으로_은는() {

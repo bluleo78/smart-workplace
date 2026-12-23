@@ -3,6 +3,7 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
@@ -18,6 +19,7 @@ import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.security.AgentToolContext;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
@@ -25,6 +27,7 @@ import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +65,7 @@ class WorkflowEmptyNodeFillTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired ProjectMemberRepository projectMemberRepository;
   @Autowired AgentApiKeyService agentKeyService;
+  @Autowired WorkflowUnresponsiveService unresponsiveService;
 
   /** 프로젝트 OWNER — 시작·담당 교체를 한다. */
   private long pm;
@@ -109,6 +113,27 @@ class WorkflowEmptyNodeFillTest extends IntegrationTestBase {
     assertThat(runEvents(issue, "NODE_ASSIGNEES_FILLED")).isEqualTo(1);
     assertThat(activeStates(issue, bot1)).containsExactly("SUBMITTED");
     assertThat(runCount(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("대기열(빈 담당으로 시작한 agent_task) 실행은 반응 없음 감시가 「담당 없음」으로 멈추지 않는다")
+  void monitor_doesNotSuspendQueuedEmptyVisit() {
+    long issue = startedEmpty();
+
+    unresponsiveService.runDue(Instant.now());
+
+    assertThat(
+            dsl.select(WORKFLOW_RUN.STATUS)
+                .from(WORKFLOW_RUN)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                .fetchSingle(WORKFLOW_RUN.STATUS))
+        .isEqualTo("RUNNING");
+    assertThat(runEvents(issue, "NODE_UNRESPONSIVE")).isZero();
+    assertThat(
+            dsl.fetchCount(
+                NOTIFICATION,
+                NOTIFICATION.ISSUE_ID.eq(issue).and(NOTIFICATION.TYPE.eq("WORKFLOW_UNRESPONSIVE"))))
+        .isZero();
   }
 
   @Test

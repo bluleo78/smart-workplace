@@ -172,7 +172,7 @@ export interface RunLogEvent {
 
 /**
  * 실행 이벤트를 이동 기록 줄로 바꾼다 — NODE_UNRESPONSIVE 는 「담당 AI 반응 없음 — 설명」(설명 없으면 뺌),
- * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」,
+ * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」, 사람이 담당을 채워 푼 것(WP-3243)은 「재개 — 사유 · 누가」,
  * NODE_LIMIT_WAIT·NODE_LIMIT_CLEARED(WP-2402)는 「사용 한도 대기 — …」·「사용 한도 풀림 — …」. VERSION_MIGRATED(WP-2491)는 「버전 2 → 3으로 옮김 · 누가」. 그 밖의 종류는 뺀다.
  * 초기화 시각은 오늘이면 HH:mm, 다른 날이면 M월 d일 HH:mm 로 적는다. now 는 「오늘」을 고정하려는 테스트용.
  */
@@ -186,9 +186,13 @@ export function runLogEvents(events: readonly WorkflowRunEvent[], now: Date = ne
     } else if (e.type === 'NODE_RESUMED') {
       const reason = e.payload?.['reason']
       // 사유가 없으면 via(REPORT·MOVE)로 서버와 같은 기본 문구를 고른다 — 이동으로 풀린 것을 보고로 적지 않게.
-      const fallback = e.payload?.['via'] === 'MOVE' ? '담당 AI 이동으로 자동 재개' : '담당 AI 보고로 자동 재개'
+      const via = e.payload?.['via']
+      const fallback = via === 'MOVE' ? '담당 AI 이동으로 자동 재개' : '담당 AI 보고로 자동 재개'
       const text = typeof reason === 'string' && reason !== '' ? reason : fallback
-      lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `자동 재개 — ${text}` })
+      // WP-3243: 사람이 담당을 채워 푼 것(REASSIGN·ISSUE_ASSIGN)은 자동 재개가 아니다 — 말머리를 「재개」로 하고 누가 했는지 붙인다.
+      const byPerson = via === 'REASSIGN' || via === 'ISSUE_ASSIGN'
+      const who = byPerson && e.actor?.name ? ` · ${e.actor.name}` : ''
+      lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `${byPerson ? '재개' : '자동 재개'} — ${text}${who}` })
     } else if (e.type === 'NODE_LIMIT_WAIT') {
       // 이름·초기화 시각은 알 때만 적는다 — 모르는 값 자리에 빈 글을 남기지 않게.
       const subject = limitWaitSubject(limitAgentNames(e.payload))

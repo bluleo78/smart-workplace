@@ -5,7 +5,7 @@ package com.workplace.notify.dto;
  * AI_QUESTION·ISSUE_CHAT_MENTION, 코멘트 멘션 ISSUE_COMMENT_MENTION 포함)은 issue_id, REMINDER 는 event_id,
  * 노트 공유 계열(WIKI_*)은 wiki_page_id 를 채운다. AI 작업 상태로 생긴 알림(AI_REVIEW_REQUESTED·AI_WORK_FAILED, 상태 경로의
  * AI_QUESTION)은 agent_work_state 에 원인 상태를 남긴다(WP-913). WORKFLOW_UNRESPONSIVE 는 까닭이 오프라인일 때 같은 칸에
- * OFFLINE 을 남긴다(WP-3035). DB 에 CHECK 제약이 없어 새 값 추가에 마이그레이션이 필요 없다.
+ * OFFLINE 을, 담당 없음일 때 UNASSIGNED 를 남긴다(WP-3035·WP-3243). DB 에 CHECK 제약이 없어 새 값 추가에 마이그레이션이 필요 없다.
  */
 public enum NotificationType {
   ASSIGNED,

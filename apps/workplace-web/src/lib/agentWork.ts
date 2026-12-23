@@ -4,7 +4,7 @@ import { ISSUE_CHAT_QUERY } from '@/lib/issueChatParam'
 import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowSuspendedView, WorkflowTurnView } from '../types/issue'
 import { localParts, parseUtcDate, sameDay, WEEKDAY_KO } from './formatters'
 import { ownLookup } from './ownLookup'
-import { isOfflineCause, OFFLINE_LABEL, suspendReasonText } from './suspendReason'
+import { isOfflineCause, isUnassignedCause, OFFLINE_LABEL, suspendReasonText, UNASSIGNED_LABEL } from './suspendReason'
 
 /** 사용자 관점 라벨 — "내가 할 일"이 드러나게(답변 필요·검토 필요), 메일의 "회신 필요"와 같은 어휘. */
 export const AGENT_STATE_LABEL: Record<AgentWorkState | 'NOT_STARTED', string> = {
@@ -45,6 +45,7 @@ export const ACTION_REQUIRED_LABEL = '조치 필요'
  */
 export function actionRequiredTitle(nodeName: string, cause?: string | null): string {
   const base = `${nodeName} — ${ACTION_REQUIRED_LABEL}`
+  if (isUnassignedCause(cause)) return `${base} — ${UNASSIGNED_LABEL}` // WP-3243: 담당 없음
   return isOfflineCause(cause) ? `${base} — ${OFFLINE_LABEL}` : base
 }
 

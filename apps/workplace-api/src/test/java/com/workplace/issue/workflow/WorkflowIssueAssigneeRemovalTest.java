@@ -113,6 +113,7 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
 
     Record visit = lastVisit(issue);
     assertThat(visit.get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
+    // 다리 메서드는 빼기만 한다 — 0명 멈춤(WP-3243)은 따로 부르는 suspendIfUnassigned 몫이라 상태는 그대로다.
     assertThat(runRevision(issue)).isEqualTo(rev + 1);
     assertThat(runStatus(issue)).isEqualTo(status);
     assertThat(runNode(issue)).isEqualTo(node);
@@ -223,7 +224,8 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
     assertThat(body.isArray()).isTrue();
     assertThat(body).isEmpty();
     assertThat(lastVisit(issue).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
-    assertThat(runRevision(issue)).isEqualTo(rev + 1);
+    // WP-3243: 담당 변경 +1, 담당 없음 멈춤 +1.
+    assertThat(runRevision(issue)).isEqualTo(rev + 2);
     assertThat(workStates(issue, bot)).containsExactly("CANCELED");
     JsonNode payload = payload(assigneeEvents(issue).getFirst());
     assertThat(payload.get("reason").asString()).isEqualTo("ISSUE_ASSIGNEE_REMOVED");
@@ -298,6 +300,8 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
     assertThat(ids(payload.get("previous"))).containsExactly(bot);
     assertThat(ids(payload.get("assignees"))).isEmpty();
     // 비게 된 노드에 새로 담당이 된 역할 구성원 B 를 채우는 것은 이미 있던 규칙(NODE_ASSIGNEES_FILLED)이다.
+    // 0명 판정은 채운 뒤에 하므로 교체는 멈추지 않는다(WP-3243).
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
     assertThat(lastVisit(issue).get(NODE_RUN.ASSIGNEE_IDS)).containsExactly(bot2);
     assertThat(issueAssignees(issue)).containsExactly(bot2);
   }
@@ -333,7 +337,7 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
 
     assertThat(body).isEmpty();
     assertThat(lastVisit(issue).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
-    assertThat(runRevision(issue)).isEqualTo(rev + 1);
+    assertThat(runRevision(issue)).isEqualTo(rev + 2); // WP-3243: 담당 변경 +1, 담당 없음 멈춤 +1
     assertThat(workStates(issue, bot)).containsExactly("CANCELED");
     JsonNode payload = payload(assigneeEvents(issue).getFirst());
     assertThat(payload.get("reason").asString()).isEqualTo("ISSUE_ASSIGNEE_REMOVED");

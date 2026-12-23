@@ -45,8 +45,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 실행(409 NOT_ACTIVE) → revision(409 STALE) → 관리자(403 NOT_MANAGER) → nodeKey 가 지금 노드가 아니면 409 STALE
  * → 역할 구성원·바뀜 검증(422) → 쓰기. 쓰기는 이슈 갱신 알림 → 이슈 댓글 → 실행 행 revision 갱신 → 방문 담당 교체 → 이벤트 → 새 담당 알림 순서이며
  * AI 노드는 앞 담당 AI 작업을 CANCELED 로 닫고 새 담당 AI 를 깨운다(진행 행은 노드 진입 이벤트의 다리가 연다 — 멈춘(SUSPENDED) 실행은 깨우지 않고
- * 관리자 조치(다시 시도)가 담당을 그대로 이어 받아 깨운다). 사람 노드는 새 담당 사람에게 ASSIGNED 인박스 알림을 낸다(도메인 이벤트 — 알림은 커밋 뒤에 만든다).
- * 한 트랜잭션이라 중간에 실패하면 전부 되돌아간다. 멱등 key 는 받지 않는다 — 성공하면 revision 이 올라 같은 요청의 재시도는 409 로 막힌다.
+ * 관리자 조치(다시 시도)가 담당을 그대로 이어 받아 깨운다. 예외로 「담당 없음」(UNASSIGNED)으로 멈춘 AI 노드는 담당 바꾸기가 먼저 풀고 새 담당을 깨운다 —
+ * WP-3243). 사람 노드는 새 담당 사람에게 ASSIGNED 인박스 알림을 낸다(도메인 이벤트 — 알림은 커밋 뒤에 만든다). 한 트랜잭션이라 중간에 실패하면 전부
+ * 되돌아간다. 멱등 key 는 받지 않는다 — 성공하면 revision 이 올라 같은 요청의 재시도는 409 로 막힌다.
  */
 @Service
 @Transactional
@@ -129,15 +130,32 @@ public class WorkflowReassignService {
     // 「이미 맡은 사람」은 이동과 같은 이슈 담당 기준이다(판정 규칙은 가드의 rejectReason).
     availabilityGuard.check(actorId, node, next, before.issueAssignees());
 
+    // 「담당 없음」으로 멈춘 실행(WP-3243)이면 새 담당을 채우기 전에 먼저 풀어, 아래 쓰기가 RUNNING 실행처럼 새 AI 를 깨우게 한다.
+    // 다른 까닭으로 멈춘 실행은 그대로 둔다. 풀면 run·visit 가 바뀌므로(revision+1·방문 ACTIVE) 다시 읽어 넘긴다.
+    RunRow writeRun = run;
+    NodeRunRow writeVisit = visit;
+    if (NodeTypes.AGENT_TASK.equals(node.type())
+        && agentWorkBridge.unassignedSuspended(run, visit)) {
+      var resumed =
+          agentWorkBridge.resumeUnassigned(
+              run,
+              visit,
+              WorkflowAgentWorkBridge.ResumeVia.REASSIGN,
+              actorId,
+              WorkflowRunService.now());
+      writeRun = resumed.run();
+      writeVisit = resumed.visit();
+    }
+
     // 4. 쓰기 — 이슈 담당은 바꾸지 않는다(단계 화면을 새로 그리게 갱신 알림만 낸다, 복구와 같은 방식).
     writeVisitAssignees(
         new VisitAssigneeWrite(
             actorId,
             project,
             issue,
-            run,
+            writeRun,
             node,
-            visit,
+            writeVisit,
             next,
             Set.of(),
             Set.of(),

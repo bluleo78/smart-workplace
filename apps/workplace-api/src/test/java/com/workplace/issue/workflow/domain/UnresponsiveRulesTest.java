@@ -776,4 +776,15 @@ class UnresponsiveRulesTest {
     return new AgentFacts(
         7L, "봇", true, online, SEEN, state, ENTERED, alive, true, keys, issueKey, null, null, null);
   }
+
+  @Test
+  @DisplayName("담당 없음 문구 — 빠진 AI 가 없으면(null·빈 목록) 감시 문구, 있으면 이름·조사·행위자·서울 시각")
+  void unassignedMessage_forms() {
+    Instant at = Instant.parse("2026-12-22T00:05:00Z"); // 서울 12/22 09:05
+    assertThat(UnresponsiveRules.unassignedMessage(null, "홍길동", at)).isEqualTo("이 단계를 맡은 담당이 없습니다");
+    assertThat(UnresponsiveRules.unassignedMessage(List.of(), "홍길동", at))
+        .isEqualTo("이 단계를 맡은 담당이 없습니다");
+    assertThat(UnresponsiveRules.unassignedMessage(List.of("봇A", "나무"), "홍길동", at))
+        .isEqualTo("봇A, 나무가 이슈 담당에서 빠져 이 단계를 맡은 담당이 없습니다(홍길동, 12/22 09:05)");
+  }
 }

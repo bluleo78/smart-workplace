@@ -7,6 +7,7 @@ import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowWakeContextReader;
@@ -23,6 +24,7 @@ import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.domain.NodeTypes;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.UnresponsiveRules;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.exception.WorkflowException;
@@ -45,8 +47,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -66,6 +68,7 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>왜 담당 지정 서비스에 의존하지 않나: 담당 지정 서비스가 이 다리의 판정 메서드를 부르게 되므로(담당 지정 깨우기 억제) 반대 방향 의존은 생성자 순환이다.
  */
+@Slf4j
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -384,32 +387,38 @@ public class WorkflowAgentWorkBridge {
    *
    * @param removedIds 이번 변경으로 이슈 담당에서 빠진 사람 — 그중 AI 만 본다
    * @param actorId 담당을 바꾼 사람(시스템이면 null)
+   * @return 방문 담당에서 실제로 뺀 AI 의 이름들(뺀 것이 없으면 빈 목록) — 멈춤 판정은 하지 않는다({@link #suspendIfUnassigned})
    */
-  public void onIssueAssigneesRemoved(long issueId, Collection<Long> removedIds, Long actorId) {
+  public List<String> onIssueAssigneesRemoved(
+      long issueId, Collection<Long> removedIds, Long actorId) {
     if (removedIds == null || removedIds.isEmpty()) {
-      return;
+      return List.of();
     }
     RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
     if (run == null) {
-      return;
+      return List.of();
     }
     NodeRunRow visit = currentVisit(run);
     if (visit == null || visit.leftAt() != null) {
-      return;
+      return List.of();
     }
     List<Long> previous = visit.assigneeIds();
     // 사용자 조회 전에 빠진 사람이 방문 담당인지부터 본다 — 아니면(흔한 경우) 조회 없이 끝낸다.
     Set<Long> hit = new HashSet<>(previous);
     hit.retainAll(removedIds);
     if (hit.isEmpty()) {
-      return;
+      return List.of();
     }
-    Set<Long> removedAgents =
-        agentsOf(hit).stream().map(AssigneeInfo::id).collect(Collectors.toSet());
+    // 빠진 AI 의 id → 이름 — 아래 이름 목록을 방문 담당 순서대로 뽑는 데 쓴다.
+    Map<Long, String> removedNamesById = new HashMap<>();
+    for (AssigneeInfo agent : agentsOf(hit)) {
+      removedNamesById.put(agent.id(), agent.name());
+    }
+    Set<Long> removedAgents = removedNamesById.keySet();
     // 빠진 AI 중 방문 담당인 것만 뺀다 — 순서는 그대로 둔다.
     List<Long> next = previous.stream().filter(id -> !removedAgents.contains(id)).toList();
     if (next.size() == previous.size()) {
-      return;
+      return List.of();
     }
     Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
     // revision 만 올린다(상태·노드·context 는 그대로) — 이슈 행을 잠근 뒤라 실패하지 않아야 한다.
@@ -434,6 +443,119 @@ public class WorkflowAgentWorkBridge {
         actorId,
         now);
     runChangeNotifier.changed(run.id());
+    // 빠진 AI 이름 — 호출자가 나중에 「담당 없음」 멈춤(suspendIfUnassigned) 문구에 쓴다(방문 담당 순서대로).
+    return previous.stream().filter(removedAgents::contains).map(removedNamesById::get).toList();
+  }
+
+  /**
+   * 채우기 단계가 없는 호출자(탈퇴 정리 등)용(WP-3243) — 담당 빼기({@link #onIssueAssigneesRemoved})와 0명 판정({@link
+   * #suspendIfUnassigned})을 이어서 한다. 빼고 채우는 교체가 있는 호출자는 둘 사이에 채우기가 끼어야 하므로 이 메서드를 쓰지 않고 나눠 부른다.
+   */
+  public void removeAgentsAndSuspendIfUnassigned(
+      long issueId, Collection<Long> removedIds, Long actorId) {
+    suspendIfUnassigned(issueId, onIssueAssigneesRemoved(issueId, removedIds, actorId), actorId);
+  }
+
+  /**
+   * 담당 빼기·채우기가 모두 끝난 뒤(WP-3243) AI 작업 단계 방문 담당이 0명으로 남았으면 실행을 「담당 없음」으로 멈추고 알린다. 담당을 빼는 {@link
+   * #onIssueAssigneesRemoved} 가 바로 멈추지 않는 까닭: 한 번의 저장이 AI-A 를 빼고 AI-B 를 넣는 교체면 빈 노드
+   * 채우기(fillEmptyNode)가 B 를 채워 주므로, 0명 판정은 그 뒤에 해야 교체가 멈춤으로 번지지 않는다. 실행 RUNNING·노드 agent_task·방문
+   * ACTIVE·방문 담당 빔일 때만 멈춘다 — 이미 멈춘 실행(차단·실패·반응 없음)·사람 작업 단계·ACTIVE 가 아닌 방문은 건드리지 않아 두 번째 멈춤 이벤트·알림이
+   * 겹치지 않는다. 부르는 쪽이 이슈 행을 잠근 트랜잭션 안에서 부른다.
+   *
+   * @param removedNames {@link #onIssueAssigneesRemoved} 가 돌려준 빠진 AI 이름들(비면 아무것도 하지 않는다)
+   * @param actorId 담당을 바꾼 사람(시스템이면 null)
+   */
+  public void suspendIfUnassigned(long issueId, List<String> removedNames, Long actorId) {
+    if (removedNames == null || removedNames.isEmpty()) {
+      return;
+    }
+    RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
+    if (run == null || !RunState.RUNNING.equals(run.status()) || !isAgentTaskNode(run)) {
+      return;
+    }
+    // 닫힌 이슈에는 활성 실행이 남아 있을 수 있다 — 멈추거나 알리지 않는다(fillEmptyNode 와 같은 기준).
+    IssueRow issue = issueRepository.findById(issueId).orElse(null);
+    if (issue == null || IssueStatuses.isClosed(issue.status())) {
+      return;
+    }
+    NodeRunRow visit = currentVisit(run);
+    if (visit == null
+        || visit.leftAt() != null
+        || !RunState.NODE_ACTIVE.equals(visit.status())
+        || !visit.assigneeIds().isEmpty()) {
+      return;
+    }
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    if (!suspendUnassigned(run, visit, removedNames, actorId, now)) {
+      // 사용자의 담당 저장을 되돌리지 않는다 — 반응 없음 감시가 빼기 이력을 보고 다음 회차에 다시 멈춘다.
+      log.warn("[workflow] 담당 없음 멈춤을 쓰지 못함(revision 경합) — 감시가 다시 시도한다: run={}", run.id());
+    }
+  }
+
+  /** 지금 노드가 AI 작업(agent_task) 단계인지 — 사람 작업 단계는 담당 없음 멈춤 대상이 아니다(WP-3243). */
+  private boolean isAgentTaskNode(RunRow run) {
+    return isAgentTask(
+        run.currentNode() == null ? null : modelOf(run.versionId()).nodes().get(run.currentNode()));
+  }
+
+  /** 노드가 AI 작업(agent_task) 단계인지(null 이면 false) — 담당 없음 멈춤을 가리는 곳이 모두 이 판정을 쓴다(WP-3243). */
+  static boolean isAgentTask(Node node) {
+    return node != null && NodeTypes.AGENT_TASK.equals(node.type());
+  }
+
+  /**
+   * AI 작업 단계 방문 담당이 0명이 되어 실행을 「담당 없음」(NODE_UNRESPONSIVE, rule UNASSIGNED)으로 멈추고 알림 이벤트를
+   * 낸다(WP-3243). 담당 빼기({@link #onIssueAssigneesRemoved})와 반응 없음 감시가 같은 모양을 남기게 한곳에 둔다. 부르는 쪽이 이슈 행을
+   * 잠그고 실행 RUNNING·방문 ACTIVE·노드 agent_task 를 확인한 뒤 부른다.
+   *
+   * @param removedNames 이번에 빠진 AI 이름들(감시 경로는 빈 목록 — 감시 문구를 쓴다)
+   * @param actorId 담당을 뺀 사람(시스템·감시면 null)
+   * @return 멈췄으면 true, revision 비교 실패로 아무것도 쓰지 않았으면 false
+   */
+  public boolean suspendUnassigned(
+      RunRow run, NodeRunRow visit, List<String> removedNames, Long actorId, Instant now) {
+    // null 은 한 번만 빈 목록으로 맞춘다 — 문구·payload 가 같은 값을 본다.
+    List<String> removed = removedNames == null ? List.of() : List.copyOf(removedNames);
+    // 행위자 이름은 빠진 AI 가 있을 때만 문구에 쓰므로 그때만 조회한다.
+    String actorName = "시스템";
+    if (!removed.isEmpty() && actorId != null) {
+      actorName = userRepository.findById(actorId).map(u -> u.name()).orElse("시스템");
+    }
+    String message = UnresponsiveRules.unassignedMessage(removed, actorName, now);
+    Map<String, Object> payload =
+        WorkflowRunWriter.map(
+            "node",
+            visit.nodeKey(),
+            "nodeRunId",
+            visit.id(),
+            "rule",
+            UnresponsiveRules.UNASSIGNED,
+            "message",
+            message,
+            "removed",
+            removed,
+            "actor",
+            actorId);
+    if (!suspendVisit(
+        run, visit, WorkflowRunWriter.NODE_UNRESPONSIVE, payload, message, actorId, now)) {
+      return false;
+    }
+    // 테넌트 문맥이 없는 스레드면 알림 이벤트만 건너뛴다 — 이미 쓴 멈춤이 되돌아가지 않게(WP-2427).
+    TenantEvents.publishIfTenant(
+        publisher,
+        WorkflowNodeUnresponsive.class,
+        "runId",
+        run.id(),
+        tenantId ->
+            new WorkflowNodeUnresponsive(
+                tenantId,
+                run.id(),
+                run.issueId(),
+                visit.nodeKey(),
+                message,
+                WorkflowNodeUnresponsive.CAUSE_UNASSIGNED));
+    return true;
   }
 
   /**
@@ -515,10 +637,80 @@ public class WorkflowAgentWorkBridge {
     return true;
   }
 
-  /** 자동 재개를 일으킨 요청 종류 — 이벤트 via(이름)와 reason(문구)이 여기서 나온다(WP-2347). */
-  private enum ResumeVia {
+  /**
+   * 실행이 「담당 없음」(NODE_UNRESPONSIVE, rule UNASSIGNED)으로 멈춰 있는지 본다(WP-3243) — 담당 바꾸기·담당 다시 넣기가 이 멈춤만
+   * 곧바로 풀게 가르는 판정이다. 쓰기는 하지 않는다. 조건: 실행 SUSPENDED · 방문 FAILED · 그 방문의 가장 최근 멈춤 이벤트가 rule UNASSIGNED
+   * 인 NODE_UNRESPONSIVE. 다른 까닭(소식 없음·오프라인·차단·실패)으로 멈춘 실행은 거짓이라 지금처럼 사람 조치가 푼다.
+   */
+  public boolean unassignedSuspended(RunRow run, NodeRunRow visit) {
+    if (run == null
+        || visit == null
+        || !RunState.SUSPENDED.equals(run.status())
+        || !RunState.NODE_FAILED.equals(visit.status())) {
+      return false;
+    }
+    return runRepository
+        .findLatestVisitEvent(run.id(), WorkflowRunWriter.SUSPEND_EVENTS, visit.id())
+        .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+        .filter(
+            e ->
+                UnresponsiveRules.UNASSIGNED.equals(
+                    WorkflowRunWriter.payloadRule(objectMapper, e.payloadJson())))
+        .isPresent();
+  }
+
+  /**
+   * 「담당 없음」 멈춤을 푼다(WP-3243) — 담당 바꾸기·담당 다시 넣기가 새 담당을 채우기 전에 먼저 부른다. 같은 방문을 다시 연다: 방문 FAILED→ACTIVE,
+   * 실행 SUSPENDED→RUNNING(노드·context 그대로, revision+1), 이벤트 NODE_RESUMED(푼 조작을 via 로), 멈출 때 보낸 알림 정리.
+   * 부르는 쪽이 이슈 행을 잠그고 {@link #unassignedSuspended} 를 확인한 뒤 부른다. 푸는 쪽은 담당 AI 가 아니라 사람(또는 담당을 넣은 쪽)이라
+   * 행위자를 그대로 남긴다.
+   *
+   * @return 푼 뒤 다시 읽은 실행(revision+1)과 그 노드의 지금 방문(ACTIVE) — 부르는 쪽이 이어서 쓸 때 낡은 값을 쓰지 않게 한다
+   * @throws WorkflowException 그사이 실행·방문이 바뀌었으면 409 STALE(호출 전체를 되돌린다)
+   */
+  Resumed resumeUnassigned(RunRow run, NodeRunRow visit, ResumeVia via, long actorId, Instant now) {
+    if (!runRepository.compareAndAdvance(
+        run.id(), run.revision(), RunState.RUNNING, run.currentNode(), run.contextJson(), null)) {
+      throw WorkflowException.fromViolation(MoveViolation.stale(run.currentNode(), run.revision()));
+    }
+    if (!runRepository.reopenNodeRun(visit.id())) {
+      throw WorkflowException.fromViolation(
+          MoveViolation.stale(run.currentNode(), run.revision() + 1));
+    }
+    runRepository.insertEvent(
+        run.id(),
+        WorkflowRunWriter.NODE_RESUMED,
+        objectMapper.writeValueAsString(
+            WorkflowRunWriter.map(
+                "node",
+                run.currentNode(),
+                "nodeRunId",
+                visit.id(),
+                "reason",
+                via.reason(),
+                "via",
+                via.name())),
+        actorId,
+        now);
+    runChangeNotifier.changed(run.id());
+    publishNodeResumed(run.id(), run.issueId(), run.currentNode());
+    RunRow refreshed = runRepository.findRun(run.id()).orElseThrow();
+    return new Resumed(
+        refreshed, NodeRunRow.latestVisit(runRepository.findNodeRuns(run.id()), run.currentNode()));
+  }
+
+  /** {@link #resumeUnassigned} 가 돌려주는 푼 뒤의 실행·지금 방문. */
+  public record Resumed(RunRow run, NodeRunRow visit) {}
+
+  /**
+   * 멈춤을 푼 요청 종류 — 이벤트 via(이름)와 reason(문구)이 여기서 나온다(WP-2347). REPORT·MOVE 는 담당 AI 가 살아나 자동으로 푼 것,
+   * REASSIGN·ISSUE_ASSIGN 은 「담당 없음」 멈춤을 사람이 담당을 채워 푼 것이다(WP-3243).
+   */
+  enum ResumeVia {
     REPORT("담당 AI 보고로 자동 재개"),
-    MOVE("담당 AI 이동으로 자동 재개");
+    MOVE("담당 AI 이동으로 자동 재개"),
+    REASSIGN("단계 담당을 바꿈"),
+    ISSUE_ASSIGN("이슈 담당에 AI 를 넣음");
 
     private final String reason;
 

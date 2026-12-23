@@ -328,22 +328,9 @@ class WorkflowRunViews {
     String cause =
         latest
             .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
-            .map(e -> causeOf(e.payloadJson()))
+            .map(e -> WorkflowRunWriter.payloadRule(objectMapper, e.payloadJson()))
             .orElse(null);
     return new SuspendReason(rule, current.error(), cause);
-  }
-
-  /**
-   * 반응 없음 이벤트 payload 의 rule(OFFLINE·SILENCE·PICKUP 등) — 읽지 못하거나 없으면 null(구 이벤트는 cause 없이 기존 문구).
-   */
-  private String causeOf(String payloadJson) {
-    if (payloadJson == null) return null;
-    try {
-      var rule = objectMapper.readTree(payloadJson).path("rule");
-      return rule.isTextual() ? rule.asText() : null;
-    } catch (Exception ex) {
-      return null;
-    }
   }
 
   /**

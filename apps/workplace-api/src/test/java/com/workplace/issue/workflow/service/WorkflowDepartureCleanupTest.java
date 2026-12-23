@@ -96,7 +96,7 @@ class WorkflowDepartureCleanupTest {
     cleanup(full, fallback).onDeparted(event);
 
     assertThat(ran).hasValue(1);
-    verify(bridge).onIssueAssigneesRemoved(eq(100L), eq(List.of(5L)), eq(7L));
+    verify(bridge).removeAgentsAndSuspendIfUnassigned(eq(100L), eq(List.of(5L)), eq(7L));
   }
 
   @Test
@@ -117,12 +117,12 @@ class WorkflowDepartureCleanupTest {
             1L, 10L, 7L, Map.of(100L, List.of(5L), 200L, List.of(5L)));
     doThrow(new DataIntegrityViolationException("bad"))
         .when(bridge)
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
 
     cleanup().run(two);
 
-    verify(bridge).onIssueAssigneesRemoved(eq(100L), any(), any());
-    verify(bridge).onIssueAssigneesRemoved(eq(200L), eq(List.of(5L)), eq(7L));
+    verify(bridge).removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
+    verify(bridge).removeAgentsAndSuspendIfUnassigned(eq(200L), eq(List.of(5L)), eq(7L));
   }
 
   @Test
@@ -130,34 +130,34 @@ class WorkflowDepartureCleanupTest {
     doThrow(new CannotAcquireLockException("deadlock"))
         .doNothing()
         .when(bridge)
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
 
     cleanup().run(event);
 
-    verify(bridge, times(2)).onIssueAssigneesRemoved(eq(100L), any(), any());
+    verify(bridge, times(2)).removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
   }
 
   @Test
   void transient_error_gives_up_after_max_attempts() {
     doThrow(new CannotAcquireLockException("deadlock"))
         .when(bridge)
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
 
     assertThatCode(() -> cleanup().run(event)).doesNotThrowAnyException();
 
     verify(bridge, times(WorkflowDepartureCleanup.MAX_ATTEMPTS))
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
   }
 
   @Test
   void non_transient_error_is_not_retried() {
     doThrow(new DataIntegrityViolationException("bad"))
         .when(bridge)
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
 
     cleanup().run(event);
 
-    verify(bridge, times(1)).onIssueAssigneesRemoved(eq(100L), any(), any());
+    verify(bridge, times(1)).removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
   }
 
   @Test
@@ -168,7 +168,7 @@ class WorkflowDepartureCleanupTest {
 
     cleanup().run(e);
 
-    verify(bridge).onIssueAssigneesRemoved(eq(100L), eq(List.of(8L)), eq(7L));
+    verify(bridge).removeAgentsAndSuspendIfUnassigned(eq(100L), eq(List.of(8L)), eq(7L));
   }
 
   @Test
@@ -177,7 +177,7 @@ class WorkflowDepartureCleanupTest {
 
     cleanup().run(event);
 
-    verify(bridge, never()).onIssueAssigneesRemoved(anyLong(), any(), any());
+    verify(bridge, never()).removeAgentsAndSuspendIfUnassigned(anyLong(), any(), any());
   }
 
   /** 리뷰 후속 1: 실행을 먼저 잠그는 경로가 그 사이 revision 을 올려 단건 규칙이 충돌하면 새 트랜잭션에서 다시 읽어 적용한다. */
@@ -186,11 +186,11 @@ class WorkflowDepartureCleanupTest {
     doThrow(new IllegalStateException("이슈 행을 잠근 뒤인데 실행 revision 이 바뀌었다: run=1"))
         .doNothing()
         .when(bridge)
-        .onIssueAssigneesRemoved(eq(100L), any(), any());
+        .removeAgentsAndSuspendIfUnassigned(eq(100L), any(), any());
 
     cleanup().run(event);
 
-    verify(bridge, times(2)).onIssueAssigneesRemoved(eq(100L), eq(List.of(5L)), eq(7L));
+    verify(bridge, times(2)).removeAgentsAndSuspendIfUnassigned(eq(100L), eq(List.of(5L)), eq(7L));
   }
 
   /** 리뷰 후속 2: 구성원 여부는 이슈마다 잠금 뒤에 다시 읽는다 — 정리 도중 다시 들어온 사람은 뒤 이슈에서 빠지지 않는다. */
@@ -205,8 +205,8 @@ class WorkflowDepartureCleanupTest {
 
     cleanup().run(two);
 
-    verify(bridge).onIssueAssigneesRemoved(eq(100L), eq(List.of(5L)), eq(7L));
-    verify(bridge, never()).onIssueAssigneesRemoved(eq(200L), any(), any());
+    verify(bridge).removeAgentsAndSuspendIfUnassigned(eq(100L), eq(List.of(5L)), eq(7L));
+    verify(bridge, never()).removeAgentsAndSuspendIfUnassigned(eq(200L), any(), any());
     verify(memberRepository, times(2)).findMemberUserIdsByProjects(any());
   }
 

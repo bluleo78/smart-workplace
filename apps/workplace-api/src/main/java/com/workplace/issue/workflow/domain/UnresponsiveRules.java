@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow.domain;
 
 import com.workplace.global.ai.AgentAccountLimit;
+import com.workplace.global.util.KoreanParticles;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.workflow.domain.WorkflowModel.Unresponsive;
 import java.time.Duration;
@@ -43,10 +44,19 @@ public final class UnresponsiveRules {
    */
   public static final String OFFLINE = "OFFLINE";
 
+  /**
+   * 방문 담당이 0명이 된 채 AI 작업 단계에 머묾(WP-3243) — 시간으로 판정하는 규칙이 아니라 담당 빼기·감시가 바로 멈추는 까닭이다. 이벤트 payload 의
+   * rule·알림 까닭으로만 쓰이고 {@code judge} 가 내지는 않는다.
+   */
+  public static final String UNASSIGNED = "UNASSIGNED";
+
   /** 까닭 문구의 시각은 서울 시각으로 적는다(사용자 화면 기준). */
   public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+
+  /** 까닭 문구·댓글에 적는 날짜 시각 표기(M/d HH:mm) — 쓰는 쪽이 서울 시각({@link #SEOUL})으로 바꿔 넣는다. */
+  public static final DateTimeFormatter MONTH_DAY_TIME = DateTimeFormatter.ofPattern("M/d HH:mm");
 
   private UnresponsiveRules() {}
 
@@ -357,6 +367,27 @@ public final class UnresponsiveRules {
       Instant now) {
     String first = message(facts.getFirst(), verdicts.getFirst(), enteredAt, visitBase, now);
     return facts.size() > 1 ? first + " 외 " + (facts.size() - 1) + "명" : first;
+  }
+
+  /**
+   * 「담당 없음」(UNASSIGNED) 멈춤의 까닭 문구(WP-3243). 빠진 AI 가 없으면(감시 경로) 「이 단계를 맡은 담당이 없습니다」, 있으면 「{이름들}이 이슈
+   * 담당에서 빠져 … ({행위자}, {M/d HH:mm})」. 담당 빼기와 감시가 같은 곳에서 문구를 만들어 어긋나지 않게 한다.
+   *
+   * @param removedNames 이번에 빠진 AI 이름들(null·빈 목록이면 감시 문구)
+   * @param actorName 담당을 뺀 사람 이름(시스템이면 「시스템」)
+   * @param at 멈춘 시각 — 서울 시각으로 적는다
+   */
+  public static String unassignedMessage(List<String> removedNames, String actorName, Instant at) {
+    if (removedNames == null || removedNames.isEmpty()) {
+      return "이 단계를 맡은 담당이 없습니다";
+    }
+    return String.join(", ", removedNames)
+        + KoreanParticles.subject(removedNames.getLast())
+        + " 이슈 담당에서 빠져 이 단계를 맡은 담당이 없습니다("
+        + actorName
+        + ", "
+        + MONTH_DAY_TIME.format(at.atZone(SEOUL))
+        + ")";
   }
 
   /** 경과 시간 문구 — 1시간 미만은 「{m}분째」, 정각 시간은 「{h}시간째」, 그 밖은 「{h}시간 {m}분째」. 0 시간 부분을 적지 않는다. */

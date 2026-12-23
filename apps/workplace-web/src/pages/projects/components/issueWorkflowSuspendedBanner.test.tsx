@@ -1,6 +1,6 @@
 // 워크플로우 조치 필요 배너(WP-2362) — 멈춘(SUSPENDED) 실행에만 빨간 배너, 멈춘 까닭, 「조치」 단추와 조치 창.
 // 사람 차례 배너(WAITING)와 상태가 배타인지, 권한·닫힌 이슈에서 단추가 빠지고 안내만 남는지, 카드의 아이콘 단추가 그대로인지 본다.
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -84,6 +84,49 @@ describe('워크플로우 조치 필요 배너', () => {
     expect(screen.getByTestId('issue-workflow-suspended-title')).toHaveTextContent('조치 필요 — 담당 AI 오프라인')
     expect(screen.getByTestId('issue-workflow-suspended-reason')).toHaveTextContent('담당 AI 오프라인 — 담당 AI 봇 2시간째 오프라인 · 마지막 접속 09:10')
     expect(screen.getByTestId('issue-workflow-suspended-reason')).not.toHaveTextContent('반응 없음')
+  })
+
+  // WP-3243 — 담당 없음: 관리자에게 「담당 바꾸기」(주 단추)가 「조치」 앞에 놓이고 누르면 담당 바꾸기 창이 열린다.
+  const unassigned = {
+    ...suspended,
+    currentNode: {
+      ...suspended.currentNode, assignees: [], reassignScope: 'ANY',
+      suspendReason: { rule: 'UNRESPONSIVE', cause: 'UNASSIGNED', message: '봇이 이슈 담당에서 빠져 이 단계를 맡은 담당이 없습니다(나, 12/22 10:00)' },
+    },
+  }
+  test('unassignedCause_managerSeesReassignButtonBeforeRecover_opensReassignDialog', async () => {
+    const { user } = renderScreen(banner({ canEdit: true, isManager: true }), {
+      handlers: [...handlers(unassigned), http.get(`${API}/projects/WP/members`, () => HttpResponse.json([]))],
+    })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.getByTestId('issue-workflow-suspended-title')).toHaveTextContent('개발 — 조치 필요 — 담당 없음')
+    expect(screen.getByTestId('issue-workflow-suspended-reason')).toHaveTextContent('담당 없음 — 봇이 이슈 담당에서 빠져')
+    const reassign = screen.getByRole('button', { name: '담당 바꾸기' })
+    const recover = screen.getByRole('button', { name: '조치' })
+    expect(reassign.compareDocumentPosition(recover) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.click(reassign)
+    // ReassignDialog 만의 표지 — 제목 「담당 바꾸기」 + 범위 부제 + 「남길 말」 입력(조치 창에는 없다).
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: '담당 바꾸기' })).toBeInTheDocument()
+    expect(within(dialog).getByText('개발 · 프로젝트 구성원 누구나')).toBeInTheDocument()
+    expect(within(dialog).getByRole('textbox', { name: '남길 말' })).toBeInTheDocument()
+  })
+  test('unassignedCause_nonManager_noReassignButton', async () => {
+    renderScreen(banner({ canEdit: true, isManager: false }), { handlers: handlers(unassigned) })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '조치' })).toBeInTheDocument()
+  })
+  test('unassignedCause_cannotEdit_onlyGuide', async () => {
+    renderScreen(banner({ canEdit: false, isManager: true }), { handlers: handlers(unassigned) })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('issue-workflow-suspended-guide')).toHaveTextContent('프로젝트 관리자·담당자에게 조치를 요청하세요.')
+  })
+  test('otherCause_managerSeesNoReassignButton', async () => {
+    renderScreen(banner({ canEdit: true, isManager: true }), { handlers: handlers(suspended) })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
   })
 
   test.each([[undefined], [null], ['PICKUP'], ['SILENCE']])('cause_%s_keepsExistingWording', async (cause) => {
