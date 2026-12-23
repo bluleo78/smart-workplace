@@ -5,6 +5,7 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import type { WikiEntityCandidate } from '../../hooks/queries/useWikiEntitySearch'
+import { nearestVisibleIndex } from '../../lib/nearestVisibleIndex'
 import { revealInScrollY } from '../../lib/revealInScrollY'
 import type { WikiMentionType } from '../../types/wiki'
 import type { SuggestionPopupState } from './wikiSuggestionPopup'
@@ -57,45 +58,34 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
     // 고른 후보가 늘 보이게 스크롤한다(WP-3294) — 화살표로 옮길 때와, 내려간 채 후보가 바뀌어 첫 후보로 돌아갈 때.
     // 마우스로 고르거나 굴리다 골라졌을 때는 뺀다 — 스크롤하면 목록이 손 밑에서 움직인다.
     // 그리기 전에(layout effect) 맞춘다 — 후보가 바뀌고 스크롤을 되돌리기 전에 온 scroll 이 첫 후보를 가려진 것으로 보지 않게.
-    const skipReveal = useRef(false)
+    // 스크롤 없이 고른 순번 — 순번으로 기억해, 같은 순간 목록이 바뀌어 선택이 첫 후보로 돌아가면 이 표시를 따르지 않는다.
+    const skipReveal = useRef<number | null>(null)
     useLayoutEffect(() => {
-      if (skipReveal.current) {
-        skipReveal.current = false
-        return
-      }
+      const skip = skipReveal.current === selected
+      skipReveal.current = null
+      if (skip) return
       const option = activeId ? document.getElementById(activeId) : null
       if (option?.parentElement) revealInScrollY(option.parentElement, option)
       // itemsKey — 고르던 후보가 바뀐 목록의 첫 후보가 되면 id 는 그대로지만 자리가 달라진다.
-    }, [activeId, itemsKey])
+    }, [activeId, itemsKey, selected])
 
-    /** 스크롤을 옮기지 않고 고른다. 이미 고른 후보면 effect 가 돌지 않아 표시가 남으므로(다음 화살표의 스크롤을 삼킨다) 바뀔 때만 켠다. */
+    /** 스크롤을 옮기지 않고 고른다. 이미 고른 후보면 effect 가 돌지 않아 표시가 남으므로(뒤이어 목록만 바뀔 때 스크롤을 삼킨다) 바뀔 때만 적는다. */
     function pickWithoutReveal(index: number) {
       if (index === selected) return
-      skipReveal.current = true
+      skipReveal.current = index
       setSelected(index)
     }
 
     function move(step: number) {
-      skipReveal.current = false
       setSelected((i) => (i + step + items.length) % items.length)
     }
 
     /**
      * 휠·터치로 굴려 고른 후보가 가려지면 가장 가까운 보이는 후보를 고른다 — 화면 밖 후보가 Enter 로 들어가지 않게(WP-3294).
-     * 절반 넘게 보이면 그대로 둔다 — 마우스로 고른, 끝이 조금 잘린 후보를 조금 굴렸다고 바꾸지 않게.
      * 화살표가 일으킨 스크롤은 고른 후보를 보이게 한 뒤라 여기서 바꿀 것이 없다.
      */
     function keepSelectedVisible(list: HTMLElement) {
-      const box = list.getBoundingClientRect()
-      const current = list.children[selected]?.getBoundingClientRect()
-      if (!current) return
-      const middle = (current.top + current.bottom) / 2
-      if (middle >= box.top && middle <= box.bottom) return
-      // 다 보이는 후보 가운데 고른 것에 가까운 끝 — 1px 은 소수점 자리 어긋남이다.
-      const rects = Array.from(list.children, (option) => option.getBoundingClientRect())
-      const isShown = (r: DOMRect) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1
-      const next = middle < box.top ? rects.findIndex(isShown) : rects.map(isShown).lastIndexOf(true)
-      if (next >= 0) pickWithoutReveal(next)
+      pickWithoutReveal(nearestVisibleIndex(list, Array.from(list.children), selected))
     }
 
     function select(index: number) {
