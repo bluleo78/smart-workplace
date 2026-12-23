@@ -15,11 +15,14 @@
 #                           이 값을 주었는데 그 뒤 바뀐 코드 파일이 없으면(문서만) 아무 단계도 돌지 않고 통과한다.
 #   FULL_REGRESSION_STAGES_FILE — 단계별 통과 기록 파일(기본: git common dir 의 workplace-fullregression-stages, WP-2417). 테스트 전용 경로 지정용.
 #                           단계 키는 typecheck·web-vitest·web-e2e·admin-e2e·api-gradle — 통과한 단계는 입력이 안 바뀌면 다음 회차에 건너뛴다(stage-record.sh).
-#   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 시작 커밋의 main push CI(`ci.yml` — 웹 vitest 를 돈다) 결과로
+#   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 시작 커밋의 GitHub Actions(4분할 실행 → main push CI `ci.yml`) 결과로
 #                           대신한다(WP-2003). 시작 뒤 HEAD·작업 트리가 바뀌었으면 CI 결과를 쓰지 않고 직접 돈다. web E2E 가 끝난 뒤에 본다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
 #                           이미 통과면 건너뛰고, 실패·결과 없음·기다린 끝에도 진행 중이면 vitest 를 직접 돈다
 #                           (실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
+#                           main CI 는 커밋 뒤 늦게 끝나므로, web E2E 를 돌 회차는 락을 기다리기 전에 web vitest 4분할 실행을
+#                           GitHub Actions 에 띄우고(ci-vitest-dispatch.sh, WP-3268) 그 결과를 먼저 본다 — 나눈 실행이 실패면 main CI 를 보지 않고 직접 돈다.
 #   FULL_REGRESSION_CI_VITEST_WAIT — CI 가 아직 진행 중일 때 E2E 뒤에 더 기다리는 최대 초(기본 600, 0 이면 기다리지 않고 한 번만 본다).
+# 시간 기록(WP-3268): 단계가 끝날 때마다 「단계 시간」 한 줄, 끝날 때(실패 포함) 락 대기·단계별·합계를 모은 「시간 요약」 한 줄을 찍는다.
 
 set -e
 
@@ -72,7 +75,7 @@ case "$GATE_SCOPE" in
   *) echo "[full-regression] 알 수 없는 범위 '$GATE_SCOPE' — full|web|admin|web+admin" >&2; exit 1 ;;
 esac
 export GATE_SCOPE
-if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 web E2E 뒤 main CI 결과로 대신(최대 ${FULL_REGRESSION_CI_VITEST_WAIT}초 기다림)"; fi
+if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 web E2E 뒤 GitHub Actions 결과로 대신(최대 ${FULL_REGRESSION_CI_VITEST_WAIT}초 기다림)"; fi
 export FULL_REGRESSION_CI_VITEST
 echo "[full-regression] 범위: $GATE_SCOPE (기준 $BASE_REF) — $STAGES"
 
@@ -114,8 +117,21 @@ else
   # 게이트 전체를 저장소 전역 락 하나로 감싼다 — 워크트리 간 동시 실행이 겹치면 여기서 대기 (WP-98).
   # 단계별로 락을 잡으면 사이사이 다른 세션이 끼어들어 한 게이트가 길게 늘어지므로 통째로 잡는다.
   . "$HOOK_DIR/test-lock.sh"
+  # web vitest 4분할 실행은 락을 기다리기 전에 띄운다(WP-3268) — 락 대기·web E2E 동안 GitHub 가 돌아 둔다.
+  # CI 모드이고, 작업 트리가 커밋 그대로이며(그래야 그 커밋의 결과를 쓴다), web E2E 를 돌 때(결과를 읽는 곳)만 띄운다.
+  if [ "$FULL_REGRESSION_CI_VITEST" = 1 ] && [ "$CLEAN_AT_START" = 1 ] && [ "$STAGE_RUN_WEB_E2E" = 1 ]; then
+    # 띄우기는 최선 노력이다 — 스크립트가 0 이 아니게 끝나도 set -e 로 풀테스트를 멈추지 않는다.
+    sh "$HOOK_DIR/ci-vitest-dispatch.sh" "$HEAD_AT_START" || true
+  fi
+  # 락을 청한 시각 — 안쪽이 락 대기 시간과 합계를 여기서부터 센다(WP-3268).
+  LOCK_REQUESTED_AT=$(date +%s)
+  export LOCK_REQUESTED_AT
   run_locked sh -c '
     set -e
+    # 락을 잡자마자 대기 시간을 셈한다(WP-3268) — 청한 시각이 없으면(안쪽만 떼어 돌리는 테스트) 0.
+    INNER_STARTED_AT=$(date +%s)
+    LOCK_REQUESTED_AT=${LOCK_REQUESTED_AT:-$INNER_STARTED_AT}
+    . "$HOOK_DIR/duration.sh"
     . "$HOOK_DIR/stage-record.sh"
     . "$HOOK_DIR/noncode.sh"
     . "$HOOK_DIR/test-residue.sh"
@@ -126,6 +142,12 @@ else
     }
     # 범위에 든 앱인가 — full 이면 모두.
     want() { [ "$GATE_SCOPE" = full ] || case "+$GATE_SCOPE+" in *"+$1+"*) return 0 ;; *) return 1 ;; esac; }
+    # 시간 요약 줄에 모을 값(WP-3268) — 단계가 끝날 때마다 run_stage 가 덧붙인다.
+    TIME_SUMMARY="락 대기 $(format_duration $((INNER_STARTED_AT - LOCK_REQUESTED_AT)))"
+    # 락 안쪽이 끝날 때(EXIT trap — 단계 실패로 끝나도) 한 줄로 찍는다. 종료 코드는 건드리지 않게 늘 성공으로 마친다.
+    print_time_summary() {
+      echo "[full-regression] 시간 요약: $TIME_SUMMARY · 합계 $(format_duration $(($(date +%s) - LOCK_REQUESTED_AT)))" || true
+    }
     # run_stage <단계> <함수> — 단계별 통과 기록(WP-2417)을 지키며 단계를 돈다.
     #   STAGE_RUN_<단계> 가 0 이면 앞 회차에 통과했고 입력이 안 바뀐 단계라 건너뛴다. 돌면 결과를 기록한다(작업 트리가 깨끗했을 때만).
     #   실패하면 fail 을 기록하고 같은 종료 코드로 끝낸다 — 다음 회차에 그 단계는 늘 돈다.
@@ -136,9 +158,21 @@ else
       # 건너뛰기 결정은 락 밖에서 HEAD_AT_START 기준으로 냈다 — 그 뒤 트리가 바뀌었으면 결정이 낡았으니 돈다.
       _rs_same=0
       same_tree && _rs_same=1
-      if [ "$_rs_go" = 0 ] && [ "$_rs_same" = 1 ]; then echo "[full-regression] 건너뜀: $_rs_name (앞 회차에 통과, 입력 불변)"; return 0; fi
+      if [ "$_rs_go" = 0 ] && [ "$_rs_same" = 1 ]; then
+        echo "[full-regression] 건너뜀: $_rs_name (앞 회차에 통과, 입력 불변)"
+        TIME_SUMMARY="$TIME_SUMMARY · $_rs_name 건너뜀"
+        return 0
+      fi
       _rs_rc=0
+      # 단계 함수가 시간 뒤에 덧붙일 설명(web-e2e 의 CI 대기·vitest 직접)을 여기 담는다(WP-3268).
+      STAGE_TIME_NOTE=
+      _rs_started=$(date +%s)
       "$@" || _rs_rc=$?
+      _rs_time=$(format_duration $(($(date +%s) - _rs_started)))
+      _rs_failed=
+      [ "$_rs_rc" = 0 ] || _rs_failed="(실패)"
+      echo "[full-regression] 단계 시간: $_rs_name $_rs_time$_rs_failed"
+      TIME_SUMMARY="$TIME_SUMMARY · $_rs_name $_rs_time$STAGE_TIME_NOTE$_rs_failed"
       # 단계를 돈 뒤에도 같은 커밋·같은 트리일 때만 기록한다 — 도중에 바뀌었으면 다른 트리를 검사한 결과를 시작 커밋의 통과로 남기게 된다.
       if [ "$_rs_same" = 1 ] && same_tree; then
         # 기록은 최선 노력이다 — 기록 파일을 못 써도(읽기 전용 등) 통과한 회귀를 중단시키지 않는다.
@@ -157,7 +191,7 @@ else
       (cd apps/workplace-web && pnpm typecheck:e2e) || return $?
       # web 단위·페이지 테스트(vitest 전체, 3분 안팎) — E2E 보다 먼저 돌려 순수 로직 회귀를 빠르게 실패시킨다 (WP-79).
       # 페이지 테스트는 pre-commit 이 빼고 돌므로 여기가 유일한 게이트다 (WP-995)
-      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 vitest 를 여기서 빼고 E2E 뒤에 main push CI 결과로 대신한다(아래) — 그래야 E2E 시간만큼 CI 가 끝날 시간을 번다(WP-2418).
+      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 vitest 를 여기서 빼고 E2E 뒤에 GitHub Actions 결과로 대신한다(아래) — 그래야 E2E 시간만큼 CI 가 끝날 시간을 번다(WP-2418).
       if [ "$FULL_REGRESSION_CI_VITEST" != 1 ]; then
         (cd apps/workplace-web && pnpm test) || return $?
       fi
@@ -173,7 +207,7 @@ else
       (cd apps/workplace-web && PLAYWRIGHT_JSON_OUTPUT_FILE="$REPORT_JSON" E2E_SERVER=preview pnpm test:e2e --reporter=html,json) || e2e_status=$?
       node scripts/e2e-flaky-record.mjs "$REPORT_JSON" "$FLAKY_LOG" || true
       [ "$e2e_status" -eq 0 ] || return "$e2e_status"
-      # E2E 뒤에 같은 커밋의 main CI 웹 vitest 결과를 본다 — 진행 중이면 정한 초까지 기다리고, 통과면 vitest 를 건너뛴다(WP-2418).
+      # E2E 뒤에 같은 커밋의 GitHub Actions 웹 vitest 결과(4분할 실행 → main CI)를 본다 — 진행 중이면 정한 초까지 기다리고, 통과면 vitest 를 건너뛴다(WP-2418).
       # 통과가 아니면(실패·없음·시간 초과) 예전처럼 직접 돈다. stage_web_vitest 가 CI 모드에서 뺀 vitest 를 이 단계가 맡는다.
       # 기다리는 동안도 게이트 락을 잡고 있다 — 락을 풀었다 다시 잡으면 그 사이 끼어든 다른 게이트(수십 분)만큼 이 풀테스트가 늘어나므로,
       # 최대 FULL_REGRESSION_CI_VITEST_WAIT 초의 빈 기다림을 감수한다(그래도 vitest 직접 실행 15분 안팎보다 짧다).
@@ -181,12 +215,22 @@ else
       # 커밋 안 한 변경이 있으면 CI 가 그 코드를 돈 적이 없으니 vitest 를 직접 돈다(WP-2418 리뷰 후속).
       if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
         ci=2
+        ci_started=$(date +%s)
         if same_tree; then
           ci=0; CI_VITEST_WAIT_SECONDS="$FULL_REGRESSION_CI_VITEST_WAIT" sh scripts/husky/ci-vitest-result.sh "$HEAD_AT_START" || ci=$?
         else
           echo "[full-regression] 시작 뒤 HEAD·작업 트리가 바뀌어 CI 결과를 쓰지 않고 web vitest 를 직접 돈다"
         fi
-        [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test) || return $?
+        # 요약에 web-e2e 시간 중 CI 를 기다린 몫과 vitest 를 직접 돈 몫을 따로 적는다(WP-3268).
+        ci_waited=$(format_duration $(($(date +%s) - ci_started)))
+        STAGE_TIME_NOTE="(그중 CI 대기 $ci_waited)"
+        if [ "$ci" != 0 ]; then
+          vitest_started=$(date +%s)
+          vitest_status=0
+          (cd apps/workplace-web && pnpm test) || vitest_status=$?
+          STAGE_TIME_NOTE="(그중 CI 대기 $ci_waited, vitest 직접 $(format_duration $(($(date +%s) - vitest_started))))"
+          [ "$vitest_status" = 0 ] || return "$vitest_status"
+        fi
       fi
       return 0
     }
@@ -200,6 +244,8 @@ else
       (cd apps/workplace-api && ./gradlew test -PnoCoverage -PtestForks=2 -x generateJooq -x jacocoTestReport --build-cache --configuration-cache) || return $?
     }
     # 락을 잡은 뒤 단계 전에 지난 테스트 찌꺼기를 지운다 — 락 밖에서 지우면 같은 워크트리의 다른 게이트 실행 결과를 지울 수 있다(WP-2702).
+    # 여기부터는 통과하든 단계가 실패하든 시간 요약을 남긴다(WP-3268) — Ctrl-C·SIGTERM 으로 끊기면 dash 는 EXIT trap 을 돌지 않아 남지 않는다.
+    trap print_time_summary EXIT
     clear_test_residue
     run_stage typecheck stage_typecheck
     if want web; then

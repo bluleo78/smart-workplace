@@ -181,6 +181,8 @@ out=$($TRAIN stack pc f-p1 WP-31 2>&1 || true)
 check "절차 줄 없는 notes 는 쌓지 않음" "$out" "절차: 줄이 없습니다"
 check "절차 줄 없음 — 기차를 만들지 않음" "[$(git rev-parse --verify --quiet refs/heads/integ/pc-1 || true)]" "[]"
 printf '# WP-31\n절차: 처리 파일 process-issue.md (플러그인 0.1.50) → brainstorming(Skill) → writing-plans(Skill, p.md) → subagent-driven-development(Skill, Task 1개 — 모델 sonnet) → 최종 리뷰 → /code-review medium → /simplify\n' > "$NOTES/WP-31.md"
+# procedure-check 는 SDD 원장도 요구한다 — 계획 파일이 없는 이 예시는 notes 의 원장 절로 확인받는다(WP-3268).
+printf '원장:\n- Task 1: complete\n- 최종 리뷰: 통과\n' >> "$NOTES/WP-31.md"
 out=$($TRAIN stack pc f-p1 WP-31 2>&1 || true)
 check "통과 notes 는 쌓음" "$out" "WP-31 → integ/pc-1"
 out=$($TRAIN check integ/pc-1 2>&1)
