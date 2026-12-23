@@ -49,7 +49,8 @@ public class WikiHtmlPageService {
             spaceId,
             new CreatePageRequest(req.parentId(), req.title()),
             WikiPageKind.HTML);
-    return write(created, created.title(), req.html(), callerId, created.version(), null);
+    // WP-3339: 제목은 방금 넣은 값을 그대로 둔다.
+    return write(created, null, req.html(), callerId, created.version(), null);
   }
 
   /**
@@ -67,8 +68,8 @@ public class WikiHtmlPageService {
     requireWithinLimit(req.html());
     WikiPageDetail current =
         requireHtml(pageService.loadForWrite(callerId, pageId)); // WP-3210: 수정 잠금이면 원본 저장도 거절
-    String title = req.title() != null ? req.title() : current.title();
-    if (req.html().equals(current.html()) && title.equals(current.title())) {
+    boolean sameTitle = req.title() == null || req.title().equals(current.title());
+    if (req.html().equals(current.html()) && sameTitle) {
       locks.afterWrite(current.spaceId(), pageId, callerId, req.lockToken());
       return current;
     }
@@ -79,7 +80,8 @@ public class WikiHtmlPageService {
       throw new WikiConflictException(pageId);
     }
     snapshot(current, ai ? RevisionReason.AI : RevisionReason.SESSION, ai ? callerId : null);
-    return write(current, title, req.html(), callerId, current.version(), req.lockToken());
+    // WP-3339: 요청에 제목이 없으면 null 을 넘긴다 — 앞서 읽은 제목을 다시 쓰면 그 사이 바뀐 제목이 사라진다.
+    return write(current, req.title(), req.html(), callerId, current.version(), req.lockToken());
   }
 
   /**
@@ -92,7 +94,8 @@ public class WikiHtmlPageService {
       return current;
     }
     snapshot(current, RevisionReason.RESTORE, null);
-    return write(current, current.title(), html, callerId, current.version(), null);
+    // WP-3339: 되돌리기는 원본만 바꾼다 — 제목은 지금 행의 값을 둔다.
+    return write(current, null, html, callerId, current.version(), null);
   }
 
   /** 이 페이지가 HTML 문서인지 — 아니면 409(노트에 원본 HTML 을 저장하지 않는다). */
@@ -132,6 +135,7 @@ public class WikiHtmlPageService {
    * <p>잠금 판정은 UPDATE 의 WHERE 에 넣어 쓰기와 한 문장으로 한다(lockToken 과 다른 세션의 살아 있는 잠금이 없을 때만 쓴다). 0 행이면 잠금
    * 때문인지 먼저 보고(409 HTML_LOCKED), 아니면 version 충돌(409)이다.
    *
+   * @param title 바꿀 제목 — null 이면 유지(WP-3339)
    * @param expectedVersion 낙관적 저장 기준 version
    * @param lockToken 편집 「저장」의 편집 세션 표지 — 없으면(null) 누구든 편집 중일 때 막힌다
    */
@@ -155,7 +159,7 @@ public class WikiHtmlPageService {
       throw new WikiConflictException(pageId);
     }
     locks.afterWrite(current.spaceId(), pageId, callerId, lockToken);
-    bodyEffects.afterBodySaved(current.spaceId(), pageId, title, text, callerId);
+    bodyEffects.afterBodySaved(current.spaceId(), pageId, text, callerId);
     return pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
   }
 }

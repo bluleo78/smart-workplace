@@ -1,6 +1,8 @@
 package com.workplace.wiki.service;
 
+import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
+import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiReferenceRepository;
 import java.time.Instant;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class WikiBodyEffects {
+  private final WikiPageRepository pages;
   private final WikiReferenceRepository references;
   private final WikiReferenceParser refParser;
   private final WikiAttachmentService attachments;
@@ -28,11 +31,14 @@ public class WikiBodyEffects {
    * <p>강등 = 즉시 삭제가 아니라 만료 재무장이다 — 잘라내기-붙여넣기·undo 중간 상태가 각각 저장되고, 페이지 간 복사도 원본에서 참조가 빠진 것처럼 보인다. 유예
    * 창 안에 참조가 돌아오면 원상 복구되고, 실제 삭제는 FileCleanupService 스윕이 보존 정책을 한 번 더 확인한 뒤 한다.
    *
+   * <p>알림의 제목은 받지 않고 여기서 다시 읽는다(WP-3339) — 호출자가 저장 전에 읽어 둔 제목은 그 사이 커밋된 제목 저장으로 이미 옛 것일 수 있다.
+   *
    * @param actorId SSE 페이로드의 수정자 — null 허용(편집자 없는 파생 저장에서 직전 수정자도 없을 때)
    */
-  public void afterBodySaved(long spaceId, long pageId, String title, String body, Long actorId) {
+  public void afterBodySaved(long spaceId, long pageId, String body, Long actorId) {
     references.replaceForSource(pageId, refParser.parse(pageId, body));
     attachments.syncReferences(pageId, body);
+    String title = pages.findTitle(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     publisher.publishEvent(
         new WikiPageUpdatedEvent(spaceId, pageId, title, actorId, Instant.now()));
   }

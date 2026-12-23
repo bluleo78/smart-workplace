@@ -1,5 +1,7 @@
 package com.workplace.support;
 
+import static org.awaitility.Awaitility.await;
+
 import com.workplace.global.tenant.TenantContext;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -13,6 +15,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntPredicate;
+import org.jooq.DSLContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -102,7 +107,7 @@ public final class RowLockWaits {
   public static Object race(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true, false, null);
+    return hold(txManager, tenantId, first, second, false, RowLockWaits::awaitLockWaiter);
   }
 
   /**
@@ -117,7 +122,7 @@ public final class RowLockWaits {
       Callable<Object> second,
       CompletableFuture<Integer> secondPid)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true, false, secondPid);
+    return hold(txManager, tenantId, first, second, false, f2 -> awaitLockWaiter(secondPid, f2));
   }
 
   /**
@@ -127,7 +132,7 @@ public final class RowLockWaits {
   public static Object raceRollingBack(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true, true, null);
+    return hold(txManager, tenantId, first, second, true, RowLockWaits::awaitLockWaiter);
   }
 
   /**
@@ -138,22 +143,72 @@ public final class RowLockWaits {
   public static Object whileHolding(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, false, false, null);
+    return hold(txManager, tenantId, first, second, false, null);
   }
 
   /**
-   * race·raceRollingBack·whileHolding 의 공용 몸체 — first 를 커밋 전에 멈춰 잠금을 쥐게 한 뒤 second 를 보낸다.
-   * secondWaits 면 second 가 잠금 대기에 들어선 것을 확인한 뒤 first 를 커밋시키고 second 결과를, 아니면 first 가 잠금을 쥔 동안
-   * second 결과를 먼저 받고 first 를 커밋시킨다. secondPid 가 있으면 잠금 대기를 그 세션으로 좁혀 본다.
+   * {@link #race} 와 같은 순서이되 「second 가 기다린다」를 호출자가 정한 조건으로 확인한다(WP-3339) — 특정 advisory lock 처럼 기본
+   * 확인(「못 얻은 잠금 있음」)보다 좁게 보거나, {@code pg_blocking_pids} 처럼 다르게 볼 때 쓴다. second 는 트랜잭션 안에서 돌고 그 세션의
+   * pid 가 조건에 넘어간다. second 가 예외를 던지면 롤백하고 예외를 결과로 돌려준다.
+   *
+   * @param dsl second 의 트랜잭션에 참여해 pid 를 읽는 DSLContext
+   * @param secondWaiting 그 pid 의 세션이 지금 기다리는 중인가 — 호출 스레드가 반복해서 부른다(second 가 시작하기 전에는 pid 0)
+   * @param description second 가 기다리지 않고 끝났을 때의 실패 설명
+   */
+  public static Object race(
+      PlatformTransactionManager txManager,
+      long tenantId,
+      Runnable first,
+      Callable<Object> second,
+      DSLContext dsl,
+      IntPredicate secondWaiting,
+      String description)
+      throws Exception {
+    AtomicInteger pid = new AtomicInteger();
+    // pid 조회와 second 호출을 같은 트랜잭션에 묶어 관찰하는 DB 연결이 바뀌지 않게 한다.
+    Callable<Object> inTransaction =
+        () ->
+            new TransactionTemplate(txManager)
+                .execute(
+                    st -> {
+                      pid.set(dsl.fetchOne("SELECT pg_backend_pid()").get(0, Integer.class));
+                      try {
+                        return second.call();
+                      } catch (Exception e) {
+                        // 서비스의 예외를 결과로 돌려주되 실패한 작업은 반드시 롤백한다.
+                        st.setRollbackOnly();
+                        return e;
+                      }
+                    });
+    Waiting waiting =
+        f2 -> {
+          await()
+              .pollInSameThread()
+              .atMost(10, TimeUnit.SECONDS)
+              .until(() -> f2.isDone() || secondWaiting.test(pid.get()));
+          // second 가 먼저 끝났으면 잠금이 빠진 것이다 — 그 결과(예외면 원인)를 함께 보인다.
+          if (f2.isDone()) throw new AssertionError(description, finishedBeforeLock(f2));
+        };
+    return hold(txManager, tenantId, first, inTransaction, false, waiting);
+  }
+
+  /** second 가 first 의 잠금을 기다리는 상태가 될 때까지 기다리고, 그러지 않으면 실패한다. */
+  private interface Waiting {
+    void await(Future<?> second) throws Exception;
+  }
+
+  /**
+   * race·raceRollingBack·whileHolding 의 공용 몸체 — first 를 커밋 전에 멈춰 잠금을 쥐게 한 뒤 second 를 보낸다. waiting 이
+   * 있으면 그것으로 second 의 잠금 대기를 확인한 뒤 first 를 커밋시키고 second 결과를, 없으면(null) first 가 잠금을 쥔 동안 second 결과를
+   * 먼저 받고 first 를 커밋시킨다.
    */
   private static Object hold(
       PlatformTransactionManager txManager,
       long tenantId,
       Runnable first,
       Callable<Object> second,
-      boolean secondWaits,
       boolean rollbackFirst,
-      CompletableFuture<Integer> secondPid)
+      Waiting waiting)
       throws Exception {
     CountDownLatch firstDone = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -203,7 +258,7 @@ public final class RowLockWaits {
                   TenantContext.clear();
                 }
               });
-      if (!secondWaits) {
+      if (waiting == null) {
         // first 가 잠금을 쥔 채이므로, second 가 그 잠금을 기다리면 여기서 시간 초과로 실패한다.
         Object result = f2.get(5, TimeUnit.SECONDS);
         release.countDown();
@@ -212,8 +267,7 @@ public final class RowLockWaits {
       }
       // second 가 first 의 잠금을 실제로 기다리는 상태가 된 뒤에 first 를 커밋시킨다 — sleep 으로 가정하면 부하에서 순서가
       // 어긋난다(WP-1646·1647).
-      if (secondPid == null) awaitLockWaiter(f2);
-      else awaitLockWaiter(secondPid, f2);
+      waiting.await(f2);
       release.countDown();
       f1.get(20, TimeUnit.SECONDS);
       return f2.get(20, TimeUnit.SECONDS);

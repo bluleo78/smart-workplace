@@ -127,11 +127,7 @@ public class WikiCollabDocService {
     docs.upsertBodyChanged(pageId, state, version, now, union(pending, req.editorIds()));
     // WikiPageService.save 와 같은 후처리(백링크·첨부·SSE). actorId 는 이번 편집자, 없으면 직전 수정자(그마저 없으면 null).
     bodyEffects.afterBodySaved(
-        current.spaceId(),
-        pageId,
-        current.title(),
-        req.body(),
-        editorId != null ? editorId : current.updatedBy());
+        current.spaceId(), pageId, req.body(), editorId != null ? editorId : current.updatedBy());
     return version;
   }
 
