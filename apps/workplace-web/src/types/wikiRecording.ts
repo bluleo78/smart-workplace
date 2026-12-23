@@ -68,6 +68,28 @@ export interface RecordingUploadSession {
 /** 소리 보관 일수 선택지 — null 은 계속 보관. */
 export type RetentionDays = 30 | 90 | 365 | null
 
+/** 회의록 작업 단계(WP-3234) — 항목 뽑는 중 → 본문에 넣는 중 → 넣음 → 되돌림, 어느 단계든 실패할 수 있다. */
+export type MinutesStatus = 'RUNNING' | 'GENERATED' | 'APPLIED' | 'UNDONE' | 'FAILED'
+
+/** 노트의 회의록 작성 상태 — 작업이 없으면 jobId·status·requestedBy 가 null. */
+export interface MinutesState {
+  /** 가장 최근 작업. */
+  jobId: number | null
+  status: MinutesStatus | null
+  /** 그 작업을 누른 사람. */
+  requestedBy: number | null
+  errorCode: string | null
+  /** 화면에 그대로 보일 서버 문구(사용 한도 대기). */
+  errorMessage: string | null
+  /** 아직 변환 중이라 작성에 쓰지 못하는 녹음 수. */
+  skippedRecordings: number
+  hasMinutes: boolean
+  canAdd: boolean
+  canUndo: boolean
+  /** 되돌릴 작업 id — 뒤에 실패한 「새로 추가」가 있으면 jobId 와 다르다. */
+  undoJobId: number | null
+}
+
 /** 워크스페이스 녹음 정책 — 엔진 이름·호스트는 붙은 음성 변환 엔진이 없으면 null. */
 export interface RecordingPolicy {
   enabled: boolean

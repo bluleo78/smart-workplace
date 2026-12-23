@@ -69,6 +69,15 @@ describe('ProtectedRoute — 로그인 뒤 복귀 대상', () => {
     })
   })
 
+  it('근거 주소(/wiki/recordings/:id?t=)는 남겨 로그인 뒤 그 자리로 돌아온다(WP-3234)', () => {
+    openSignedOut('/wiki/recordings/7?t=83')
+    expect(screen.getByText('로그인 화면')).toBeInTheDocument()
+    expect(JSON.parse(sessionStorage.getItem(PENDING_PUSH_TARGET_KEY) ?? 'null')).toEqual({
+      tenantId: null,
+      url: '/wiki/recordings/7?t=83',
+    })
+  })
+
   // WP-1686: Claude 앱 연결 동의 화면 — 쿼리(OAuth 인가 요청)를 인코딩 그대로 남겨야 로그인 뒤 같은 요청으로 돌아온다.
   it('동의 화면(/oauth/authorize)은 쿼리까지 남겨 로그인 뒤 돌아온다', () => {
     openSignedOut('/oauth/authorize?client_id=swc_1&state=a%2Bb')

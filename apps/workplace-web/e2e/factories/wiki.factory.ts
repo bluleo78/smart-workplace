@@ -1,5 +1,6 @@
 // 위키 E2E 팩토리 — 스페이스·페이지 응답 모킹용.
 import type { WikiHtmlLockStatus, WikiPageDetail, WikiPageSummary, WikiSearchResult, WikiSpace } from '../../src/types/wiki'
+import type { MinutesState, Recording } from '../../src/types/wikiRecording'
 
 export function wikiSpace(over: Partial<WikiSpace> = {}): WikiSpace {
   return {
@@ -83,4 +84,41 @@ export function wikiHtmlPageDetail(over: Partial<WikiPageDetail> = {}): WikiPage
     html: '<!doctype html><html><head><title>분기 대시보드</title></head><body><h1>매출 차트</h1><script>document.body.dataset.ran = "1"</script></body></html>',
     ...over,
   })
+}
+
+/** 노트 녹음 한 건(WP-3234) — 기본은 변환을 마쳐 전문이 있는 1분짜리. */
+export function wikiRecording(over: Partial<Recording> = {}): Recording {
+  return {
+    id: 7,
+    startedAt: new Date(2026, 11, 22, 14, 0).toISOString(),
+    startedAtConfirmed: false,
+    durationMs: 60000,
+    status: 'READY',
+    failedStage: null,
+    errorCode: null,
+    diarized: false,
+    speakers: [],
+    audioDeletedAt: null,
+    audioExpiresAt: null,
+    canRetry: false,
+    utteranceCount: 3,
+    ...over,
+  }
+}
+
+/** 노트의 회의록 상태(WP-3234) — 기본은 작업 없음. */
+export function wikiMinutes(over: Partial<MinutesState> = {}): MinutesState {
+  return {
+    jobId: null,
+    status: null,
+    requestedBy: null,
+    errorCode: null,
+    errorMessage: null,
+    skippedRecordings: 0,
+    hasMinutes: false,
+    canAdd: false,
+    canUndo: false,
+    undoJobId: null,
+    ...over,
+  }
 }

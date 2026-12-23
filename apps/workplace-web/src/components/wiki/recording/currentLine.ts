@@ -29,3 +29,23 @@ export function findCurrentLine(lines: readonly Utterance[], cur: number | null)
   while (first > 0 && lines[first - 1].startMs === lines[last].startMs) first--
   return lines.slice(first, last + 1).find((u) => isInLine(u, cur))
 }
+
+/**
+ * 가리킨 자리(근거 링크의 t)의 줄(WP-3234). 링크의 시각은 줄 시작을 초로 내림한 값이라, 그 1초 안([ms, ms+1000))에서 시작하는 첫 줄을 먼저 고른다.
+ * 없으면 지금 줄(findCurrentLine), 빈틈이면 바로 앞 줄. hasMore(뒤쪽이 더 있음)이고 받은 줄이 아직 그 1초를 지나지 않았으면 needMore —
+ * 이때는 빈틈의 앞 줄을 넘겨짚지 않는다.
+ */
+export function findFocusLine(lines: readonly Utterance[], ms: number, hasMore: boolean): { line: Utterance | undefined; needMore: boolean } {
+  // 시작이 ms 이상인 첫 줄 — 줄이 startMs 순이라 이진 탐색.
+  let lo = 0
+  let hi = lines.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (lines[mid].startMs < ms) lo = mid + 1
+    else hi = mid
+  }
+  const next = lines.at(lo)
+  if (next && next.startMs < ms + 1000) return { line: next, needMore: false }
+  const needMore = hasMore && next == null
+  return { line: findCurrentLine(lines, ms) ?? (needMore ? undefined : lines[lo - 1]), needMore }
+}

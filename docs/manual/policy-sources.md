@@ -34,6 +34,7 @@
 | 10 | 페이지 삭제 시 하위 페이지 함께, 되살릴 수 없음 | `web/components/wiki/WikiDeletePageDialog.tsx:35-38`, `apps/workplace-api/src/main/resources/db/migration/V67__init_wiki.sql:36`, `web/components/wiki/WikiDeleteSpaceDialog.tsx:14` |
 | 10 | 스페이스 역할, 부서는 편집자·보기 전용만 | `web/lib/spaceRoles.ts:20,37`, `api/wiki/service/WikiSpaceService.java:118-221`, `api/wiki/service/WikiShareService.java:549` |
 | 10 | AI 초안·AI 작성은 확인 없이 본문에 바로 들어감 | `web/components/wiki/WikiEditor.tsx:404-478,554-575` |
+| 10 | 회의록 되돌리기는 누른 사람만, 넣은 지 7일 안, 뒤에 다른 작성이 본문을 바꾸지 않았을 때. 화면의 되돌리기는 본문에 들어간 뒤 그 노트를 떠나기 전까지 | `api/wiki/recording/minutes/MinutesService.java`(`KEEP_BODIES`·`undoRefusal`), `web/components/wiki/recording/MinutesButton.tsx`(`mineJobs`), `web/components/wiki/recording/WikiRecordingSection.tsx`(`key={pageId}`) |
 | 11 | 공유 외부 연락처는 만든 사람·관리자만 수정·삭제 | `api/contact/service/ContactService.java:98-101,124,182,232-236`, `web/.../ContactDetailPanel.tsx:150` |
 | 12 | Outlook(M365) 연결 흐름과 문구 | `web/pages/profile/components/MailAccountDialog.tsx:89-92,317-347`, `api/.../M365OAuthController.java:79-106` |
 | 12 | 공통 비서 대체 순서, 공용 메모리 권한 | `api/auth/service/AssistantResolver.java:30-49`, `api/home/service/SharedMemorySpaces.java:25-33,72-83,135-176` |

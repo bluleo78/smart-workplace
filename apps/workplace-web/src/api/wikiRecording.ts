@@ -1,5 +1,6 @@
 // 노트 회의 녹음 API(WP-3231·WP-3232) — wikiApi 와 같이 client 의 AxiosResponse 를 그대로 돌려준다.
 import type {
+  MinutesState,
   Recording,
   RecordingList,
   RecordingPlaybackUrl,
@@ -36,6 +37,15 @@ export const wikiRecordingApi = {
 
   // 실패한 녹음의 「다시 시도」·준비된 녹음의 「다시 변환」.
   retry: (id: number) => client.post<void>(`/wiki/recordings/${id}/retry`),
+
+  // ── 회의록(WP-3234) ── 작성 상태 조회.
+  minutes: (pageId: number) => client.get<MinutesState>(`/wiki/pages/${pageId}/minutes`),
+
+  // 작성 시작 — mode 가 없으면 처음 쓰기이고, 이미 회의록이 있으면 409 MINUTES_EXISTS.
+  startMinutes: (pageId: number, mode?: 'ADD' | 'REPLACE') => client.post<MinutesState>(`/wiki/pages/${pageId}/minutes`, mode ? { mode } : {}),
+
+  // 본문에 넣은 회의록 되돌리기 — 누른 사람만.
+  undoMinutes: (pageId: number, jobId: number) => client.post<MinutesState>(`/wiki/pages/${pageId}/minutes/${jobId}/undo`),
 
   // ── 올리기(나눠 올리기) ── signal 은 취소·신원 바뀜 때 진행 중 요청을 끊으려고 받는다.
   start: (pageId: number, body: { fileName: string; size: number }, signal?: AbortSignal) =>
