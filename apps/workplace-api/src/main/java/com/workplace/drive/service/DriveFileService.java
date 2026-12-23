@@ -1047,6 +1047,8 @@ public class DriveFileService {
             .lockShareRow(driveFileId)
             .filter(r -> r.spaceId() == spaceId)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+    // 기다리는 사이 멤버에서 빠졌거나 역할이 낮아졌거나 공간이 보관됐을 수 있어 권한을 다시 본다(WP-3342).
+    perms.requireFileRole(spaceId, callerId, driveFileId, "EDITOR");
     return copyLocked(callerId, locked, spaceId, targetFolderId);
   }
 

@@ -16,6 +16,9 @@ import com.workplace.support.ExternalClientMockedTestBase;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -129,6 +132,26 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
         owner,
         new DriveShareLinkService.Target.Folder(folderId),
         new CreateShareLinkRequest(audience, null, null));
+  }
+
+  /** 다른 스레드에서 테넌트 1 로 실행한다 — 끝나면 컨텍스트를 지운다. */
+  protected static void inTenant(Runnable body) {
+    TenantContext.set(1L);
+    try {
+      body.run();
+    } finally {
+      TenantContext.clear();
+    }
+  }
+
+  /** 다른 스레드(= 다른 트랜잭션)에서 테넌트 1 로 실행하고 끝날 때까지 기다린다. */
+  protected static void runElsewhere(Runnable body) throws Exception {
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      pool.submit(() -> inTenant(body)).get(20, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   /** 이슈 연결을 건다(연결 대상 id 는 아무 값). */
