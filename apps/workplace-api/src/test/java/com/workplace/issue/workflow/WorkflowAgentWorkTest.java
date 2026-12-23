@@ -1631,6 +1631,13 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     // 담당이 아니라 이른 return — 그래도 표에서는 지운다(이미 비어 있다).
     serverRun(bot, issue, "FINISHED", true, null, runA);
     ok(assign(issue, null, lead, bot), pm);
+    // WP-3243: 유일한 AI 가 빠지면 「담당 없음」으로 멈추지만, AI 를 다시 넣으면 그 교체가 멈춤을 풀고 담당을 채운다.
+    assertThat(
+            dsl.select(WORKFLOW_RUN.STATUS)
+                .from(WORKFLOW_RUN)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                .fetchSingle(WORKFLOW_RUN.STATUS))
+        .isEqualTo("RUNNING");
     String runB = newRun();
     serverRun(bot, issue, "STARTED", true, null, runB);
     assertThat(activeStates(issue, bot)).containsExactly("WORKING");

@@ -292,6 +292,10 @@ public class PushContentService {
         && WorkflowNodeUnresponsive.CAUSE_OFFLINE.equals(e.agentWorkState())) {
       return "조치 필요 — 담당 AI 오프라인";
     }
+    if (e.type() == NotificationType.WORKFLOW_UNRESPONSIVE
+        && WorkflowNodeUnresponsive.CAUSE_UNASSIGNED.equals(e.agentWorkState())) {
+      return "조치 필요 — 담당 없음"; // WP-3243: 방문 담당이 0명이라 멈춘 경우
+    }
     return label(e.type());
   }
 

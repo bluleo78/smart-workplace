@@ -301,6 +301,40 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("UNRESPONSIVE");
   }
 
+  /** 담당 없음 멈춤(WP-3243) — 이슈에 AI 담당이 없고 방문 담당도 비어도 조치 필요로 나오고 까닭 cause 가 UNASSIGNED 로 실린다. */
+  @Test
+  void actionRequired_includesUnassignedRunWithoutAgentAssignee() throws Exception {
+    long t = issue("unassigned-susp", me);
+    suspended(t, agent, "agent_task", "개발", "이 단계를 맡은 담당이 없습니다", "NODE_UNRESPONSIVE");
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.ASSIGNEE_IDS, new Long[0])
+        .where(NODE_RUN.NODE_KEY.eq("node-s"))
+        .and(
+            NODE_RUN.RUN_ID.in(
+                dsl.select(WORKFLOW_RUN.ID).from(WORKFLOW_RUN).where(WORKFLOW_RUN.ISSUE_ID.eq(t))))
+        .execute();
+    dsl.update(WORKFLOW_RUN_EVENT)
+        .set(
+            WORKFLOW_RUN_EVENT.PAYLOAD,
+            org.jooq.impl.DSL.field(
+                "{0} || '{\"rule\":\"UNASSIGNED\"}'::jsonb",
+                org.jooq.JSONB.class, WORKFLOW_RUN_EVENT.PAYLOAD))
+        .where(WORKFLOW_RUN_EVENT.TYPE.eq("NODE_UNRESPONSIVE"))
+        .and(
+            WORKFLOW_RUN_EVENT.RUN_ID.in(
+                dsl.select(WORKFLOW_RUN.ID).from(WORKFLOW_RUN).where(WORKFLOW_RUN.ISSUE_ID.eq(t))))
+        .execute();
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED")))
+        .containsExactly("unassigned-susp");
+    JsonNode s =
+        getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED")
+            .get("items")
+            .get(0)
+            .get("workflowSuspended");
+    assertThat(s.get("suspendReason").get("cause").asString()).isEqualTo("UNASSIGNED");
+  }
+
   /** 조치 필요는 살아 있는 AI 작업이 있어도 우선하고, 다른 상태 칩·필터에서는 빠진다(미완료 보기에는 든다). */
   @Test
   void 조치필요는_살아있는_AI_작업이_있어도_우선하고_다른_칩에서는_빠진다() throws Exception {

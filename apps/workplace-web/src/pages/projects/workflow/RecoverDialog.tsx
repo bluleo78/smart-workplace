@@ -38,6 +38,8 @@ interface Props {
   onReloadGuard?: () => void
   /** 이 실행이 이미 마친(떠난) 노드 키들(서버 view path 중 leftAt 있는 방문) — 경고 문구가 실제로 지난 되돌릴 수 없는 단계만 가리키게 한다. */
   passedNodeKeys?: string[]
+  /** 담당 없음(cause UNASSIGNED)으로 멈춘 실행(WP-3243) — 다시 시도해도 맡을 담당이 없어 곧 다시 멈추므로 「다시 시도」를 막고 담당 바꾸기를 먼저 안내한다. */
+  unassigned?: boolean
   /** 프로젝트 관리 권한 — 「다른 노드로 옮기기」는 관리자만. */
   canManage: boolean
   /**
@@ -77,7 +79,7 @@ export function RecoverDialog({ open, onOpenChange, onClosed, ...rest }: Props) 
 }
 
 function RecoverBody({
-  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, movedAway = false, onSubmitted, onDone, onClose,
+  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, unassigned = false, canManage, movedAway = false, onSubmitted, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange' | 'onClosed'> & { onClose: () => void }) {
   const recover = useRecoverIssueWorkflow(issueId, projectKey)
   // 모델·지금 노드를 모르면 오류 경로의 대상 노드를 알 수 없어 그 경로는 내놓지 않는다.
@@ -86,7 +88,13 @@ function RecoverBody({
   // 옮길 후보 — 지금 노드와 시작 노드는 뺀다(그래서 서버의 「같은 질문 단계 미답 질문」 예외는 고를 수 없다, WP-3084 리뷰 후속 A).
   const moveCandidates = (model?.nodes ?? []).filter((n) => n.key !== currentNode?.key && n.type !== 'start')
   // 기본 선택: 오류 경로가 있으면 그것, 없으면 다시 시도(고르는 것은 늘 사람 — 단추를 눌러야 실행된다).
-  const [action, setAction] = useState<RecoverAction>(onError ? 'ON_ERROR' : 'RETRY')
+  // 열 때 한 번 정한다 — 모델이 늦게 와도 골라진 조치가 저절로 바뀌지 않게.
+  const [defaultAction] = useState<RecoverAction>(onError ? 'ON_ERROR' : 'RETRY')
+  /** 사람이 직접 고른 조치 — 아직 고르지 않았으면 null. */
+  const [pickedAction, setAction] = useState<RecoverAction | null>(null)
+  // 담당 없음이면 기본 선택을 두지 않는다(null — 「확인」이 막힌다, WP-3243). 실행 취소처럼 되돌릴 수 없는 조치가 미리 골라져 「확인」 한 번에 나가지 않게.
+  // 원인이 열린 뒤 늦게 확인돼도(실행 상세의 guardView 지연 로딩) 같다: 기본 선택과 막힌 「다시 시도」는 비우고, 사람이 고른 다른 조치는 그대로 둔다.
+  const action: RecoverAction | null = unassigned ? (pickedAction === 'RETRY' ? null : pickedAction) : (pickedAction ?? defaultAction)
   const [toNode, setToNode] = useState('')
   const [comment, setComment] = useState('')
   // 되돌릴 수 없는 단계 경고 — 고른 노드가 경고 대상이면 「알고 옮기기」 체크가 있어야 보낼 수 있다(WP-2246).
@@ -109,7 +117,7 @@ function RecoverBody({
 
   async function submit() {
     // 실행이 이미 다른 곳에서 움직인 뒤에는 낡은 revision 으로 되돌려 보낸다 — 확인을 막았어도 키 경로는 막는다(리뷰 후속 1).
-    if (movedAway) return
+    if (movedAway || action === null) return
     setError(null)
     // 요청 직전에 제출을 알린다 — 실패해도 이미 보낸 것으로 본다.
     onSubmitted?.()
@@ -139,9 +147,9 @@ function RecoverBody({
     }
   }
 
-  const item = (value: RecoverAction, label: string) => (
-    <label key={value} className="flex cursor-pointer items-center gap-2">
-      <RadioGroupItem value={value} aria-label={label} />
+  const item = (value: RecoverAction, label: string, disabled = false) => (
+    <label key={value} className={disabled ? 'flex items-center gap-2 text-muted-foreground' : 'flex cursor-pointer items-center gap-2'}>
+      <RadioGroupItem value={value} aria-label={label} disabled={disabled} />
       {label}
     </label>
   )
@@ -149,12 +157,13 @@ function RecoverBody({
   return (
     <>
       <div className="space-y-3 text-sm">
-        <RadioGroup aria-label="조치" value={action} onValueChange={(v) => { setAction(v as RecoverAction); setConfirmed(false) }} className="space-y-1">
-          {item('RETRY', '다시 시도')}
+        <RadioGroup aria-label="조치" value={action ?? ''} onValueChange={(v) => { setAction(v as RecoverAction); setConfirmed(false) }} className="space-y-1">
+          {item('RETRY', '다시 시도', unassigned)}
           {onError && item('ON_ERROR', `오류 경로로 보내기 → ${onErrorTarget?.name ?? onError.to}`)}
           {canManage && model && item('MOVE_TO', '다른 노드로 옮기기')}
           {item('CANCEL', '실행 취소')}
         </RadioGroup>
+        {unassigned && <p className="text-sm text-muted-foreground" data-testid="recover-unassigned-guide">{canManage ? '담당 바꾸기를 먼저 해 주세요' : '관리자에게 담당 바꾸기를 요청하세요'}</p>}
         {canManage && !model && <p className="text-sm text-muted-foreground">단계 목록을 불러오지 못했습니다</p>}
         {canManage && model && action === 'MOVE_TO' && (
           <WorkflowSelect aria-label="옮길 노드" value={toNode} onChange={(e) => { setToNode(e.target.value); setConfirmed(false) }}>
@@ -192,7 +201,7 @@ function RecoverBody({
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>취소</Button>
-        <Button type="button" disabled={recover.isPending || movedAway || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsQuestion && !hasVisibleText(comment)) || (needsConfirm && !confirmed)} onClick={() => void submit()}>
+        <Button type="button" disabled={action === null || recover.isPending || movedAway || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsQuestion && !hasVisibleText(comment)) || (needsConfirm && !confirmed)} onClick={() => void submit()}>
           확인
         </Button>
       </DialogFooter>

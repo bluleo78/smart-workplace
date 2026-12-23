@@ -84,6 +84,10 @@ describe('notificationAction — 담당 AI 반응 없음 (WP-2249)', () => {
     expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'WORKING' }))).toBe('조치 필요 — 담당 AI 반응 없음');
     expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: null }))).toBe('조치 필요 — 담당 AI 반응 없음');
   });
+  // WP-3243 — 담당 없음 멈춤: agentWorkState 에 UNASSIGNED.
+  it('까닭이 UNASSIGNED 이면 「담당 없음」 문구', () => {
+    expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'UNASSIGNED' }))).toBe('조치 필요 — 담당 없음');
+  });
   it('다른 알림 종류의 OFFLINE 은 영향을 주지 않는다', () => {
     expect(notificationAction(n({ type: 'COMMENTED', agentWorkState: 'OFFLINE' }))).toBe('님이 코멘트를 남겼습니다');
   });

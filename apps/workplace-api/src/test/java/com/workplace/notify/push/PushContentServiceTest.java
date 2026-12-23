@@ -445,6 +445,16 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(offline.category()).isEqualTo(PushCategory.ISSUE);
   }
 
+  /** 담당 없음 멈춤 푸시(WP-3243) — agentWorkState UNASSIGNED 면 「담당 없음」 문구. */
+  @Test
+  void forInbox_workflowUnresponsive_unassignedCauseUsesUnassignedPhrase() {
+    seedIssue();
+    PushMessage m =
+        content.forInbox(agentWorkEvent(NotificationType.WORKFLOW_UNRESPONSIVE, "UNASSIGNED"));
+
+    assertThat(m.body()).isEqualTo("조치 필요 — 담당 없음");
+  }
+
   /** 검토 요청(WP-913) — ISSUE 분류, 이슈 상세로(챗 드로워 없이). */
   @Test
   void forInbox_aiReviewRequested_buildsIssueMessage() {

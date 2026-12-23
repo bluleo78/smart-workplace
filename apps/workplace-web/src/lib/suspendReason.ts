@@ -16,13 +16,22 @@ export const UNRESPONSIVE_LABEL = '담당 AI 반응 없음'
 /** 담당 AI 가 오프라인이라 멈췄을 때의 말머리(WP-3035) — cause 가 OFFLINE 인 반응 없음 멈춤. */
 export const OFFLINE_LABEL = '담당 AI 오프라인'
 
+/** 이 단계를 맡은 담당이 한 명도 없어 멈췄을 때의 말머리(WP-3243) — cause 가 UNASSIGNED 인 반응 없음 멈춤. */
+export const UNASSIGNED_LABEL = '담당 없음'
+
+/** 반응 없음 멈춤의 cause(또는 알림 agentWorkState)가 UNASSIGNED 인지 — 배너 단추·조치 창·문구가 같은 판정을 쓴다. */
+export function isUnassignedCause(cause: string | null | undefined): boolean {
+  return cause === 'UNASSIGNED'
+}
+
 /** 반응 없음 멈춤의 cause(또는 이벤트 payload rule)가 OFFLINE 인지 — 이 판정을 화면 곳곳이 같이 쓴다. */
 export function isOfflineCause(cause: string | null | undefined): boolean {
   return cause === 'OFFLINE'
 }
 
-/** 반응 없음 멈춤의 말머리 — OFFLINE 이면 「담당 AI 오프라인」, 그 밖(PICKUP·SILENCE·없음)은 「담당 AI 반응 없음」. */
+/** 반응 없음 멈춤의 말머리 — UNASSIGNED 면 「담당 없음」, OFFLINE 이면 「담당 AI 오프라인」, 그 밖(PICKUP·SILENCE·없음)은 「담당 AI 반응 없음」. */
 export function unresponsiveLabel(cause: string | null | undefined): string {
+  if (isUnassignedCause(cause)) return UNASSIGNED_LABEL
   return isOfflineCause(cause) ? OFFLINE_LABEL : UNRESPONSIVE_LABEL
 }
 

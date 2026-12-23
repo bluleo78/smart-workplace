@@ -143,6 +143,12 @@ public final class WorkflowRunEvents {
      * UnresponsiveRules.OFFLINE})과 같은 값이다. 알림 모듈이 이 값일 때만 알림 행의 까닭 칸에 싣고 「담당 AI 오프라인」 문구를 쓴다.
      */
     public static final String CAUSE_OFFLINE = "OFFLINE";
+
+    /**
+     * 방문 담당이 0명이 되어 멈춘 까닭(WP-3243) — 판정 규칙 이름({@code UnresponsiveRules.UNASSIGNED})과 같은 값이다. 알림 모듈이
+     * 이 값일 때 알림 행의 까닭 칸에 싣고 「담당 없음」 문구를 쓴다.
+     */
+    public static final String CAUSE_UNASSIGNED = "UNASSIGNED";
   }
 
   /**

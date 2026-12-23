@@ -10,6 +10,7 @@ import com.workplace.global.realtime.AgentConnectionRepository.LastSeen;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.IssueRow;
+import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.repository.AiAgentRepository;
 import com.workplace.issue.repository.AiAgentRepository.WorkRow;
@@ -188,6 +189,17 @@ public class WorkflowUnresponsiveService {
         if (run == null || !RunState.RUNNING.equals(run.status())) continue;
         WorkflowModel model = cached(models, run.versionId(), modelLoader::find).orElse(null);
         if (model == null) continue;
+        // 담당이 비어 있고 「이슈 담당에서 빠져」 비게 된 AI 작업 단계는 반응 없음 기준(off 여부·시간)과 무관하게 「담당 없음」으로 멈춘다
+        // (WP-3243) — 배포 전에 비어 있던 방문이나 담당 빼기 경로가 놓친 방문을 감시가 잡는다. 기준 거르기보다 먼저 본다. 빈 방문일 때만
+        // 이벤트를 읽어 대부분의 방문은 추가 조회가 없다. 빼기 이력이 없는 빈 방문(WP-2186 대기열)은 일부러 비워 둔 것이라 멈추지 않고 아래 일반
+        // 판정으로 넘긴다.
+        // 이력 조회도 트랜잭션 안에서 한다 — 이벤트가 RLS 테이블이라 밖에서 읽으면 테넌트 GUC 가 없어 늘 0건이다.
+        if (isEmptyAgentVisit(model, visit)
+            && Boolean.TRUE.equals(visitTx.execute(s -> lostAssigneesByRemoval(visit)))) {
+          Boolean acted = visitTx.execute(s -> suspendEmptyVisit(run.issueId(), visit, now));
+          if (Boolean.TRUE.equals(acted)) suspended++;
+          continue;
+        }
         Unresponsive rule = ruleOf(model, visit.nodeKey());
         // 기준 시각(base)은 들어간 시각 이상이므로 들어간 시각으로도 미도달이면 DB 를 읽지 않고 건너뛴다. 한도 대기는 기준을 넘긴 뒤에만
         // 시작되므로 대기 중인 방문은 여기서 걸러지지 않는다.
@@ -217,6 +229,51 @@ public class WorkflowUnresponsiveService {
       }
     }
     return suspended;
+  }
+
+  /** 방문이 agent_task 노드이면서 담당이 0명인지 — 사람 작업 단계는 담당 없음 멈춤 대상이 아니다(WP-3243). */
+  private static boolean isEmptyAgentVisit(WorkflowModel model, NodeRunRow visit) {
+    return WorkflowAgentWorkBridge.isAgentTask(model.nodes().get(visit.nodeKey()))
+        && visit.assigneeIds().isEmpty();
+  }
+
+  /**
+   * 그 방문이 이슈 담당 빼기로 담당을 잃었는지 — 방문의 NODE_ASSIGNEES_CHANGED 중 reason 이 ISSUE_ASSIGNEE_REMOVED 인 이벤트가
+   * 있는지. 왜: 담당이 빈 agent_task 방문에는 두 가지가 있다. 담당이 있다가 빠져 비게 된 방문은 사람이 조치해야 하지만, WP-2186 「대기열」 실행은 담당을
+   * 못 정해 일부러 빈 채로 시작하고 역할 구성원이 이슈 담당이 되면 채워진다(fillEmptyNode). 뒤쪽까지 멈추면 기다리는 이슈마다 「조치 필요」 알림이 쌓이므로
+   * 빼기 이력으로 가른다.
+   */
+  private boolean lostAssigneesByRemoval(NodeRunRow visit) {
+    // 이벤트를 읽어 파싱하지 않고 SQL 로 방문·까닭을 걸러 존재만 본다.
+    return runRepository.existsVisitEvent(
+        visit.runId(),
+        WorkflowRunWriter.NODE_ASSIGNEES_CHANGED,
+        visit.id(),
+        WorkflowRunWriter.REASON_ISSUE_ASSIGNEE_REMOVED);
+  }
+
+  /**
+   * 담당이 빈 AI 작업 방문을 멈춘다(방문 트랜잭션 안). 이슈 행을 먼저 잠근 뒤 실행·지금 방문을 다시 읽어 RUNNING·같은 방문·ACTIVE·여전히 빈 담당일 때만
+   * 쓴다 — 그사이 담당이 채워졌거나 다른 회차가 이미 멈췄으면 아무것도 하지 않아 두 번 멈추거나 알리지 않는다.
+   *
+   * @return 멈췄는지
+   */
+  private boolean suspendEmptyVisit(long issueId, NodeRunRow candidate, Instant now) {
+    IssueRow issue = issueRepository.findActiveByIdForNoKeyUpdate(issueId).orElse(null);
+    // 닫힌 이슈에는 활성 실행이 남아 있을 수 있다 — 멈추거나 알리지 않는다(fillEmptyNode 와 같은 기준).
+    if (issue == null || IssueStatuses.isClosed(issue.status())) return false;
+    RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
+    if (run == null || !RunState.RUNNING.equals(run.status())) return false;
+    NodeRunRow visit =
+        NodeRunRow.latestVisit(runRepository.findNodeRuns(run.id()), run.currentNode());
+    if (visit == null
+        || visit.id() != candidate.id()
+        || !RunState.NODE_ACTIVE.equals(visit.status())
+        || !visit.assigneeIds().isEmpty()
+        || !lostAssigneesByRemoval(visit)) {
+      return false;
+    }
+    return bridge.suspendUnassigned(run, visit, List.of(), null, now);
   }
 
   /** 호출 안 캐시 조회 — 없는 값도 담고, 짧은 트랜잭션(또는 세이브포인트) 안에서 읽는다(타이머와 같다). */

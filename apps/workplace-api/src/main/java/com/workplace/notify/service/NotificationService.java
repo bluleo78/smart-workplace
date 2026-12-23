@@ -320,7 +320,9 @@ public class NotificationService {
     recipients.addAll(repo.findActiveHumanOwnerIds(issueId));
     IssueNotice notice =
         IssueNotice.of(NotificationType.WORKFLOW_UNRESPONSIVE, null, issueId, null);
-    if (WorkflowNodeUnresponsive.CAUSE_OFFLINE.equals(cause)) {
+    // 까닭이 오프라인·담당 없음(WP-3243)이면 알림 행에 실어 웹·푸시가 해당 문구를 고르게 한다.
+    if (WorkflowNodeUnresponsive.CAUSE_OFFLINE.equals(cause)
+        || WorkflowNodeUnresponsive.CAUSE_UNASSIGNED.equals(cause)) {
       notice = notice.withAgentWorkState(cause);
     }
     create(notice, List.copyOf(recipients), false, true);

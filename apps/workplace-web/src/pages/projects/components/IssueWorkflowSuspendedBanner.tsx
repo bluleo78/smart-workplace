@@ -3,14 +3,17 @@
 // 상태가 배타라 둘이 동시에 뜨지 않는다. 멈춘 까닭(suspendReasonText)과 「조치」 단추(RecoverDialog)를 함께 둔다.
 // WP-2439: 보낸 조치 창(hold.retained)은 이슈가 닫히거나 멈춤이 풀려도 남기고, 그동안 버전 모델도 계속 묻는다 — 늦게 온 모델로 선택지를 채우기 위해서다.
 // 권한은 카드와 같다 — 이슈를 고칠 수 있고 닫히지 않은 이슈에만 단추를 그리고, 아니면 안내 문구만 보인다.
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
+import { Button } from '@/components/ui/button'
 import { actionRequiredTitle } from '@/lib/agentWork'
 import { formatRelativeTime } from '@/lib/formatters'
+import { isUnassignedCause } from '@/lib/suspendReason'
 import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
-import { suspendReasonText, useIssueWorkflow } from '@/lib/workflow'
-import { useWorkflowVersion } from '@/lib/workflows'
+import { type IssueWorkflowView, suspendReasonText, useIssueWorkflow } from '@/lib/workflow'
+import { reassignScopeOf, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
+import { ReassignDialog } from '../workflow/ReassignDialog'
 import { RecoverActions } from './RecoverActions'
 
 interface Props {
@@ -54,7 +57,7 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
   // 모양만 없앤다(display: contents, data-testid 없음). 멈춤이 아니면 「조치」 단추는 없고 붙잡은 창이 없으면 아무것도 보이지 않는다.
   return (
     <div className={isSuspended ? 'space-y-2 rounded-md border border-destructive/40 bg-destructive-subtle p-3 text-sm' : 'contents'} data-testid={isSuspended ? 'issue-workflow-suspended-banner' : undefined}>
-      <div className={isSuspended ? 'flex items-start justify-between gap-2' : 'contents'}>
+      <div className={isSuspended ? 'flex flex-wrap items-start justify-between gap-2' : 'contents'}>
         {isSuspended ? (
           <div className="min-w-0 space-y-1">
             <div className="font-medium text-destructive-text" data-testid="issue-workflow-suspended-title">
@@ -70,11 +73,39 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
           </div>
         ) : null}
         {(editable || hold.retained) && (
-          <div className={isSuspended ? 'shrink-0' : 'contents'}>
+          <div className={isSuspended ? 'flex flex-wrap gap-2' : 'contents'}>
+            {isSuspended && isManager && canAct && isUnassignedCause(cur?.suspendReason?.cause) && (
+              <ReassignButton issueId={issueId} projectKey={projectKey} run={run} model={version.data?.model} />
+            )}
             <RecoverActions issueId={issueId} projectKey={projectKey} run={run} isManager={isManager} model={version.data?.model} variant="button" canAct={canAct} hold={hold} />
           </div>
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * 담당 없음 멈춤 배너의 「담당 바꾸기」 주 단추와 창(WP-3243) — 관리자에게만, 「조치」 앞에 둔다.
+ * 왜: 담당이 0명인 멈춤은 다시 시도로 풀리지 않고 담당을 정하면 서버가 바로 재개하므로 가장 먼저 눈에 띄어야 한다.
+ * 창은 이슈 카드와 같은 ReassignDialog 이고, 열 때의 revision 을 고정해 보낸다. 범위를 못 정하면(null) 단추를 그리지 않는다(카드와 같다).
+ */
+function ReassignButton({ issueId, projectKey, run, model }: { issueId: number; projectKey: string; run: IssueWorkflowView; model: WorkflowModel | undefined }) {
+  const [openRevision, setOpenRevision] = useState<number | null>(null)
+  const cur = run.currentNode
+  if (!cur) return null
+  const scope = reassignScopeOf(cur.reassignScope, { roleKey: cur.roleKey, assignDirect: model?.nodes.find((n) => n.key === cur.key)?.assignDirect })
+  if (scope == null) return null
+  return (
+    <>
+      <Button type="button" size="sm" onClick={() => setOpenRevision(run.revision)}>
+        담당 바꾸기
+      </Button>
+      <ReassignDialog
+        open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+        issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+        node={{ key: cur.key, name: cur.name, roleKey: cur.roleKey }} scope={scope} model={model} workflowId={run.workflowId ?? undefined} currentAssignees={cur.assignees} onDone={() => {}}
+      />
+    </>
   )
 }

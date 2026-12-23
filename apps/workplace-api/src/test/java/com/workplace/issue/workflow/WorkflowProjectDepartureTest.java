@@ -170,7 +170,8 @@ class WorkflowProjectDepartureTest extends IntegrationTestBase {
     removeMember(bot);
 
     assertThat(lastVisit(issue).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
-    assertThat(runRevision(issue)).isEqualTo(rev + 1);
+    // WP-3243: 담당 변경 +1, 담당 없음 멈춤 +1
+    assertThat(runRevision(issue)).isEqualTo(rev + 2);
     List<Record> evs = assigneeEvents(issue);
     assertThat(evs).hasSize(1);
     assertThat(payload(evs.getFirst()).get("reason").asString())
@@ -198,7 +199,7 @@ class WorkflowProjectDepartureTest extends IntegrationTestBase {
 
     assertThat(lastVisit(a).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
     assertThat(lastVisit(b).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
-    assertThat(runRevision(b)).isEqualTo(revB + 1);
+    assertThat(runRevision(b)).isEqualTo(revB + 2); // 담당 변경 +1, 담당 없음 멈춤 +1 (WP-3243)
     assertThat(assigneeEvents(a)).hasSize(1);
     assertThat(assigneeEvents(b)).hasSize(1);
     assertThat(issueAssignees(a)).isEmpty();

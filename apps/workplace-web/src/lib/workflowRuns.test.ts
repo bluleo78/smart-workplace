@@ -494,6 +494,15 @@ describe('runLogEvents', () => {
   it('nodeResumed_withoutReason_viaMove_usesMoveDefault', () => {
     expect(runLogEvents([ev(6, 'NODE_RESUMED', { node: 'b', via: 'MOVE' })])[0].text).toBe('자동 재개 — 담당 AI 이동으로 자동 재개')
   })
+  // WP-3243 — 사람이 담당을 채워 푼 재개는 「자동」이라고 적지 않는다.
+  it.each([
+    ['REASSIGN', '단계 담당을 바꿈'],
+    ['ISSUE_ASSIGN', '이슈 담당에 AI 를 넣음'],
+  ])('nodeResumed_via%s_isNotAutomatic', (via, reason) => {
+    const actor = { id: 1, username: 'pm', name: '김관리' }
+    const line = runLogEvents([{ ...ev(8, 'NODE_RESUMED', { node: 'b', via, reason }), actor }])[0]
+    expect(line.text).toBe(`재개 — ${reason} · 김관리`)
+  })
   it('nodeUnresponsive_keepsExistingText', () => {
     const lines = runLogEvents([ev(3, 'NODE_UNRESPONSIVE', { message: '30분 동안 작업을 시작하지 않았습니다' })])
     expect(lines).toEqual([{ kind: 'unresponsive', id: 'ev-3', at: '2026-11-20T01:40:00Z', text: '담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다' }])

@@ -493,6 +493,17 @@ describe('실행 상세', () => {
     expect(posts[0].body).toEqual({ action: 'MOVE_TO', toNode: 'a', comment: '다시 작성', confirmIrreversible: true, expectedRevision: 3 })
   })
 
+  // WP-3243: 이슈 워크플로우 view 의 멈춘 까닭이 UNASSIGNED 면 실행 상세의 조치 창도 다시 시도를 막고 담당 바꾸기를 안내한다.
+  it('suspendedUnassigned_recoverDialog_retryDisabledWithGuide', async () => {
+    const view = { ...issueView(), status: 'SUSPENDED', currentNode: { ...issueView().currentNode, suspendReason: { rule: 'UNRESPONSIVE', cause: 'UNASSIGNED', message: '담당이 없습니다' } } }
+    const { user } = setup(detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }), { canManage: true })
+    const { server } = await import('@/test/msw/server')
+    server.use(http.get(base + '/issues/70/workflow', () => HttpResponse.json(view)))
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(await screen.findByText('담당 바꾸기를 먼저 해 주세요')).toBeVisible()
+    expect(screen.getByRole('radio', { name: '다시 시도' })).toBeDisabled()
+  })
+
   // STALE 이면 토스트로 이유를 보이고 상세를 다시 읽은 뒤 창을 닫는다(열린 채면 고정된 revision 으로 계속 STALE).
   it('recover_stale_toastsClosesDialog_refetchesDetail', async () => {
     const { user, gets } = setup(detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }))

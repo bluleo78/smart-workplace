@@ -61,6 +61,14 @@ describe('notifSection', () => {
     expect(groupNotifications([notif({ id: 3, type: 'WORKFLOW_UNRESPONSIVE' })]).mine[0].deltaSummary).toBe('AI 반응 없음')
   })
 
+  it('담당이 없어 멈춘 알림의 델타는 「담당 없음」 — 반응 없음과 따로 센다 (WP-3243)', () => {
+    const unassigned = notif({ id: 1, type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'UNASSIGNED' })
+    expect(groupNotifications([unassigned]).mine[0].deltaSummary).toBe('담당 없음')
+    expect(
+      groupNotifications([unassigned, { ...unassigned, id: 2 }, notif({ id: 3, type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'SILENCE' })]).mine[0].deltaSummary,
+    ).toBe('담당 없음 2건 · AI 반응 없음')
+  })
+
   it('워크플로우 되돌림 한도는 내 차례, 델타는 「되돌림 한도」, 이슈 상세로 (WP-1985)', () => {
     expect(notifSection(notif({ type: 'WORKFLOW_VISIT_LIMIT' }))).toBe('mine')
     const { mine } = groupNotifications([notif({ id: 1, type: 'WORKFLOW_VISIT_LIMIT' })])

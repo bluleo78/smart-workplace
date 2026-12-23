@@ -175,7 +175,8 @@ public class WorkflowDepartureCleanup {
             .findMemberUserIdsByProjects(Map.of(projectId, Set.copyOf(remaining)))
             .getOrDefault(projectId, Set.of()));
     if (!remaining.isEmpty()) {
-      bridge.onIssueAssigneesRemoved(issueId, remaining, actorId);
+      // 탈퇴 정리는 뒤따르는 채우기가 없어 빼자마자 0명 판정(WP-3243)을 이어서 한다.
+      bridge.removeAgentsAndSuspendIfUnassigned(issueId, remaining, actorId);
     }
   }
 
