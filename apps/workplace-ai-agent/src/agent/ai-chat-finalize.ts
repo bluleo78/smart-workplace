@@ -2,14 +2,12 @@
 // 도구 결과만 근거로 도구 없는 단발 호출을 한 번 더 해 답을 만든다. "오류로 중단됨"으로 작업 결과를 통째로
 // 버리던 문제를 막기 위함이다.
 import { log } from '../logger.js';
-import { cutText } from './cut-text.js';
+import { cutEvidence, TOOL_RESULT_CUT_SUFFIX, TOOL_RESULT_MAX_CHARS } from './cut-text.js';
 import type { AgentRunner, ProviderCredential } from './agent-runner.js';
 import { finalText, finalUsage, resultOk, type RunnerUsage } from './runner-events.js';
 import type { RunnerLimitKind } from './runner-limit.js';
 import type { ToolUseLine } from './sdk-mcp-server.js';
 
-/** 도구 결과 1건당 최대 글자 수 — 큰 목록 조회 결과가 마무리 프롬프트를 독점하지 않게 자른다. */
-const PER_RESULT_MAX_CHARS = 4_000;
 /** 마무리 프롬프트에 싣는 도구 결과 총량 상한 — 넘치면 앞(오래된) 결과부터 버린다. */
 const TOTAL_RESULTS_MAX_CHARS = 40_000;
 /** 마무리 호출 시간 한도 상한 — 실제 값은 호출자가 남은 요청 예산(api 쪽 HTTP 300s) 안으로 줄여 넘긴다. */
@@ -32,7 +30,7 @@ export class ToolResultCollector {
   /** onTool 라인을 받아 결과(tool_result)만 적재한다. 오류 결과는 근거가 아니므로 건너뛴다. */
   add(line: ToolUseLine): void {
     if (line.event !== 'tool_result' || line.isError || !line.result) return;
-    const item = `### ${line.toolName}\n${cutText(line.result, PER_RESULT_MAX_CHARS, '…(생략)')}`;
+    const item = `### ${line.toolName}\n${cutEvidence(line.result, TOOL_RESULT_MAX_CHARS, TOOL_RESULT_CUT_SUFFIX)}`;
     this.items.push(item);
     this.total += item.length;
     // 총량 초과 시 오래된 것부터 버린다 — 최근 조회가 답에 더 가깝다.

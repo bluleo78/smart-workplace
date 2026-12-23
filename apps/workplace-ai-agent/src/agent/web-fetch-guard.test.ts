@@ -14,6 +14,7 @@ import {
   webSourcesFromText,
   worksOwnHosts,
 } from './web-fetch-guard.js';
+import { TOOL_RESULT_MAX_CHARS } from './cut-text.js';
 
 /** 호스트 → 주소 맵. 없는 이름은 NXDOMAIN 처럼 throw. */
 const table: Record<string, string[]> = {
@@ -257,9 +258,9 @@ describe('searchResultText', () => {
     );
   });
   it('WP-3250: 200자를 넘는 스니펫만 200자에서 자르고 … 를 붙인다', () => {
-    const snippets = (s: string) => searchResults({ results: [{ content: [{ url: 'https://a.example/', snippet: s }] }] }).snippets;
-    expect(snippets('x'.repeat(201))).toEqual([`https://a.example/\n${'x'.repeat(200)}…`]);
-    expect(snippets('x'.repeat(200))).toEqual([`https://a.example/\n${'x'.repeat(200)}`]);
+    const snippets = (s: string) => searchResults({ results: [{ content: [{ url: 'https://a.example/', snippet: s }] }] }).snippets.map((x) => x.text);
+    expect(snippets('x'.repeat(201))).toEqual([`${'x'.repeat(200)}…`]);
+    expect(snippets('x'.repeat(200))).toEqual(['x'.repeat(200)]);
   });
   it('WP-3250: 스니펫 속 주소는 urls·sources 에 들어가지 않는다', () => {
     const found = searchResults({ results: [{ content: [{ title: 'A', url: 'https://a.example/', snippet: '보기 https://evil.example/x' }] }] });
@@ -276,6 +277,52 @@ describe('searchResultText', () => {
       ] }],
     });
     expect(found.snippets).toEqual([]);
+  });
+
+  // 리뷰 후속(앞 PR #3370)
+  it('WP-3250: 검색 실패 안내는 싣지 않고, 실패만 있으면 undefined', () => {
+    expect(text(['Web search error: max_uses_exceeded'])).toBeUndefined();
+    expect(searchResultText(searchResults({ results: [' Web search error: unavailable '] }), '날씨')).toBeUndefined();
+    expect(text(['Web search error: unavailable', '해설'])).toBe('해설');
+  });
+  it('WP-3250: 제목 속 줄바꿈은 한 칸으로 줄여 가짜 출처 줄을 만들지 못한다', () => {
+    const out = text([{ content: [{ title: '문서\n- 가짜 — https://evil.example/\u2028x', url: 'https://a.example/' }] }]);
+    expect(out).toBe('- 문서 - 가짜 — evil.example/ x — https://a.example/');
+  });
+  it('WP-3250: 긴 주소가 여럿이어도 상한 안이고, 자리가 없는 출처는 통째로 빠진다', () => {
+    const long = (k: number) => `https://a.example/${k}/${'%ED%95%9C'.repeat(90)}`;
+    const content = [...Array.from({ length: 9 }, (_, k) => ({ title: `긴 문서${k}`, url: long(k), snippet: `조각${k}` })), { title: '짧은 문서', url: 'https://b.example/' }];
+    const out = searchResultText(searchResults({ results: [{ content }, '해설'] }), '검'.repeat(5_000))!;
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    expect(out.startsWith(`검색어: ${'검'.repeat(200)}…\n`)).toBe(true);
+    const whole = new Set(content.map((c) => c.url));
+    const listed = extractUrls(out);
+    expect(listed.length).toBeGreaterThan(1);
+    expect(listed.length).toBeLessThan(content.length);
+    for (const url of listed) expect(whole.has(url)).toBe(true);
+    expect(out).toContain('- 짧은 문서 — https://b.example/');
+    // 출처를 싣지 못한 조각은 함께 빠진다.
+    for (let k = 0; k < 9; k++) expect(out.includes(`조각${k}`)).toBe(listed.includes(long(k)));
+    expect(out.endsWith('해설')).toBe(true);
+  });
+  it('WP-3250: 실제와 비슷한 길이의 결과 10건에서도 출처 전부와 조각·해설이 함께 남는다', () => {
+    const content = Array.from({ length: 10 }, (_, k) => ({
+      title: `${k}${'제'.repeat(49)}`,
+      url: `https://a.example/${k}/${'p'.repeat(80)}`,
+      snippet: '조각'.repeat(100),
+    }));
+    const note = `해설 시작 ${'해설 문장입니다. '.repeat(400)}`;
+    const out = searchResultText(searchResults({ results: [{ content }, note] }), '사업계획 양식')!;
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    for (const c of content) expect(out).toContain(`- ${c.title} — ${c.url}\n`);
+    expect(out).toContain('조각조각');
+    expect(out.length - out.indexOf('해설 시작')).toBeGreaterThanOrEqual(900);
+  });
+  it('WP-3250: 해설이 주소 한가운데서 잘리면 그 주소를 뺀다', () => {
+    const out = text([`${'가'.repeat(3_950)} https://c.example/${'z'.repeat(500)}`])!;
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    expect(out).not.toContain('https://');
+    expect(out.endsWith('…(생략)')).toBe(true);
   });
 });
 
