@@ -19,6 +19,7 @@
 // - 키보드: cmdk 목록이라 ↑↓ 로 섹션을 넘나들며 고르고 Enter 로 더한다. 검색어를 치면 고를 수 있는 첫 후보가 잡혀 바로 Enter 로 더할 수 있다.
 // - 읽기 도구(WP-1065): 후보가 listbox option 이라 펼침 상태·상위 그룹은 이름 안의 화면 밖 글로, → / ← 안내는 검색창 설명으로,
 //   펼치고 접은 결과는 상태 영역(role=status)으로 알린다.
+//   검색어·종류 탭이 바뀌면 검색 중·0건·실패·n건도 따로 둔 상태 영역(ResultStatus)으로 알린다(WP-3261).
 // - 이미 지정한 사람·부서는 비활성 + 「(이미 추가됨)」, 상위 부서가 이미 대상인 부서는 비활성 + 「상위 부서에 포함됨」.
 //   고르면 검색어만 비우고 팝오버는 열어 둔다(연속 추가). 내 그룹은 고르면 하위 그룹 구성원까지 한 명씩 펼쳐 더한다.
 // - 비모달 팝오버 + 휠 전파 차단(WP-1048 → WP-1380): 공유 창(Dialog)이 바깥 스크롤을 막는데(RemoveScroll) 팝오버는 포털이라 그 밖으로 보여,
@@ -31,6 +32,7 @@ import { Building2, ChevronRight, Users } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
+import { ResultStatus } from '@/components/ResultStatus'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { cn, directionParticle, usernameHandle } from '@/lib/utils'
@@ -313,6 +315,25 @@ export function PeopleAndDepartmentPicker({
   // 사람 섹션을 그릴지 — 보일 사람이 없어도 더 받을 게 있으면 그린다(끝 sentinel 이 있어야 이어 받는다 — 받은 쪽이 모두 나·공유를 만든 사람인 경우).
   const peopleVisible = show('people') && (peopleShown.length > 0 || morePeople)
   const nothing = !peopleVisible && departmentRows.length === 0 && personalRows.length === 0
+
+  // 보일 후보가 없을 때의 안내 — 화면(CommandEmpty)과 검색 상태 공지가 같은 값을 써 어긋나지 않게 한다(WP-3261).
+  const emptyText: string | null = !nothing
+    ? null
+    : people.isLoading || groups.isLoading
+      ? '검색 중…'
+      : people.isError && show('people')
+        ? '검색에 실패했습니다'
+        : '결과가 없습니다'
+  // 지금 탭에 보이는 후보 수 — 사람 줄 + 찾은 부서·내 그룹(탭 숫자와 같은 기준, 펼친 줄은 세지 않는다).
+  const resultCount =
+    peopleShown.length + (show('departments') ? departments.count : 0) + (show('groups') ? personalGroups.count : 0)
+  // 검색 상태 공지(WP-3261) — 상태 종류를 먼저 가른다. 빈 문자열은 알릴 것이 없는 상태(검색어 없는 기본 목록 등). 이전 검색어의 결과는 ResultStatus 의 ready 가 막는다.
+  // 보이는 후보가 있을 때의 「받는 중」은 지금 탭에 보이는 섹션만 본다(후보가 없으면 위 화면 문구를 그대로 따른다) — 「사람」 탭에서 조직도를 기다리느라 이미 보이는 사람 수를 늦게 알리지 않는다.
+  const shownLoading =
+    (show('people') && people.isLoading) || ((show('departments') || show('groups')) && groups.isLoading)
+  const resultState = emptyText ?? (!q ? '' : shownLoading ? '검색 중…' : resultCount === 0 ? '' : 'count')
+  const resultText =
+    resultState === 'count' ? `후보 ${resultCount}건${show('people') && morePeople ? ' 이상' : ''}` : resultState
 
   /** 펼친 구성원 행을 고를 수 없는 까닭 — 이미 지정한 사람이거나, 그 조직(또는 상위 조직)이 이미 대상이라 이미 열 수 있다. */
   const memberBlock = (row: Extract<GroupRow, { type: 'member' }>, department: boolean): string | null => {
@@ -597,6 +618,13 @@ export function PeopleAndDepartmentPicker({
           <p role="status" className="sr-only" data-testid={tid('announcement')}>
             {announcement}
           </p>
+          {/* 검색어·탭·상태 종류가 바뀔 때만 다시 알린다 — 건수는 키에 넣지 않아 이어 받기로 수가 늘어도 다시 읽지 않는다(WP-3261). */}
+          <ResultStatus
+            conditionKey={JSON.stringify([q, kind, resultState])}
+            ready={peopleFresh}
+            text={resultText}
+            testId={tid('result-status')}
+          />
           <p id={keyHintId} className="sr-only">
             위·아래 화살표로 후보를 고르고 Enter 로 추가합니다. {expandTargets && `${expandTargets}은 오른쪽 화살표로 펼쳐 하위와 구성원을 보고 왼쪽 화살표로 접습니다. `}
             검색어 가운데에 커서가 있으면 커서만 움직입니다.
@@ -621,14 +649,7 @@ export function PeopleAndDepartmentPicker({
             ))}
           </div>
           <CommandList ref={setListEl} label="사람·팀 후보" className="min-h-0">
-            {nothing &&
-              (people.isLoading || groups.isLoading ? (
-                <CommandEmpty>검색 중…</CommandEmpty>
-              ) : people.isError && show('people') ? (
-                <CommandEmpty>검색에 실패했습니다</CommandEmpty>
-              ) : (
-                <CommandEmpty>결과가 없습니다</CommandEmpty>
-              ))}
+            {emptyText && <CommandEmpty>{emptyText}</CommandEmpty>}
             {peopleQuery && peopleVisible && peopleSection}
             {departmentRows.length > 0 && groupSection(departmentRows, true, departments.hidden)}
             {personalRows.length > 0 && groupSection(personalRows, false, personalGroups.hidden)}
