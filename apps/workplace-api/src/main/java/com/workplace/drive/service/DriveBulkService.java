@@ -94,21 +94,24 @@ public class DriveBulkService {
     Set<Long> nested = new HashSet<>(); // 다른 고른 폴더의 하위
     // 최상위 폴더마다 표시한 서브트리(op id 포함) — 파일 잠금·표시가 이를 다시 조회하지 않고 그대로 쓴다(WP-2532).
     List<DriveFolderRepository.TrashedSubtree> trashedSubtrees = new ArrayList<>();
-    if (folderIds != null) {
-      if (!folderIds.isEmpty()) {
-        // 고른 폴더가 있으면 공간 구조 잠금(advisory)을 먼저 잡는다(WP-2545) — 겹치는 서브트리를 지우는 다른 삭제·이동·복사와 차례를 정해
-        // 폴더 행 잠금 순서가 어긋나 생기는 교착(40P01)을 막는다. 파일만 고른 일괄 삭제는 폴더 구조를 건드리지 않아 잡지 않는다.
-        // 이 잠금보다 앞선 검증(findSpaceId·findRow)은 행을 잠그지 않는 일반 조회여야 한다 — 행을 먼저 잡으면 공간 잠금과 순서가 뒤집혀 다시
-        // 교착한다.
-        folders.lockSpaceTree(spaceId);
-        // WP-3316: 잠금을 기다리는 동안 다른 공간으로 옮겨진 폴더는 권한을 본 공간의 것이 아니다 — 404 로 전체를 되돌린다.
-        // 그사이 휴지통으로 간 폴더(빈 값)는 전처럼 아래에서 건너뛴다.
-        for (Long folderId : folderIds) {
-          if (folders.findSpaceId(folderId).filter(id -> id != spaceId).isPresent()) {
-            throw new DriveFolderNotFoundException(folderId);
-          }
+    if (folderIds != null && !folderIds.isEmpty()) {
+      // 고른 폴더가 있으면 공간 구조 잠금(advisory)을 먼저 잡는다(WP-2545) — 겹치는 서브트리를 지우는 다른 삭제·이동·복사와 차례를 정해
+      // 폴더 행 잠금 순서가 어긋나 생기는 교착(40P01)을 막는다. 파일만 고른 일괄 삭제는 폴더 구조를 건드리지 않아 잡지 않는다.
+      // 이 잠금보다 앞선 검증(findSpaceId·findRow)은 행을 잠그지 않는 일반 조회여야 한다 — 행을 먼저 잡으면 공간 잠금과 순서가 뒤집혀 다시
+      // 교착한다.
+      folders.lockSpaceTree(spaceId);
+      // WP-3316: 잠금을 기다리는 동안 다른 공간으로 옮겨진 폴더는 권한을 본 공간의 것이 아니다 — 404 로 전체를 되돌린다.
+      // 그사이 휴지통으로 간 폴더(빈 값)는 전처럼 아래에서 건너뛴다.
+      for (Long folderId : folderIds) {
+        if (folders.findSpaceId(folderId).filter(id -> id != spaceId).isPresent()) {
+          throw new DriveFolderNotFoundException(folderId);
         }
       }
+    }
+    // 영구 삭제와 차례를 정한다(WP-3382) — 구조 잠금을 잡지 않는 파일만의 삭제도 포함한다. 반드시 구조 잠금 뒤다: 공간 행을 쥔 채 구조 잠금을
+    // 기다리면, 구조 잠금을 쥐고 공간 행을 기다리는 영구 삭제와 교착한다.
+    perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
+    if (folderIds != null) {
       for (Long folderId : folderIds) {
         for (Long sub : folders.findSubtreeFolderIds(folderId)) {
           if (!sub.equals(folderId)) nested.add(sub);
@@ -241,6 +244,10 @@ public class DriveBulkService {
       requireFolderSource(spaceId, folderIds, expectedSource.folderId());
       // 파일도 옮기기 전에 잠그지 않고 한 번 본다 — 폴더 이동의 오류(이름 충돌 등)가 「그사이 옮겨짐」 409 를 가리지 않게. 잠근 확인은 아래에서 다시 한다.
       requireFileSource(spaceId, fileIds, expectedSource.folderId(), false);
+      // 영구 삭제와 차례를 정한다(WP-3382) — 파일만 되돌릴 때는 구조 잠금이 없다. 구조 잠금 뒤, 폴더·파일 행보다 먼저다.
+      if (!fileIds.isEmpty()) {
+        perms.lockSpaceForInsert(spaceId);
+      }
     }
     if (expectedSource == null) {
       lockTreesInOrder(callerId, folderIds);

@@ -10,6 +10,7 @@ import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveSpaceNameDuplicatedException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
+import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveSpaceMemberRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.global.tenant.MembershipGuard;
@@ -28,6 +29,7 @@ public class DriveSpaceService {
   private final DriveSpaceRepository spaces;
   private final DriveSpaceMemberRepository members;
   private final DrivePermissions perms;
+  private final DriveFolderRepository folders;
   private final com.workplace.drive.repository.DriveFileRepository files;
   private final com.workplace.drive.repository.DriveFileVersionRepository versions;
   private final MembershipGuard membershipGuard;
@@ -192,7 +194,11 @@ public class DriveSpaceService {
   public void purgeSpace(long spaceId, long actorId) {
     // 하드삭제 cascade 로 멤버 행(직접·부서)이 사라지므로 삭제 전에 실효 멤버 명단(부서 구성원 포함, WP-1056)을 확보한다.
     List<Long> before = members.audienceUserIds(spaceId);
-    // 진행 중인 공간 간 이동이 끝난 뒤 파일을 모은다(WP-3316) — 먼저 모으면 빠져나간 파일의 blob 까지 만료한다.
+    // 폴더 구조를 바꾸는 쓰기와는 구조 잠금으로 차례를 정한다(WP-3382) — 그 쓰기들은 폴더·파일 행을 여럿 잠그므로, 연쇄 삭제와 겹치면 교착한다.
+    // 순서는 구조 잠금 → 공간 행이다(공간 이동·폴더 복사와 같은 순서).
+    folders.lockSpaceTree(spaceId);
+    // 진행 중인 공간 간 이동이 끝난 뒤 파일을 모은다(WP-3316) — 먼저 모으면 빠져나간 파일의 blob 까지 만료한다. 공간 행을 참조 잠금한 새 행·새
+    // 버전 쓰기도 기다린다(WP-3337·WP-3382) — 먼저 모으면 그 blob 이 만료되지 않고 남는다.
     spaces.lockForUpdate(spaceId);
     // 현재 file 과 전 버전 blob 을 한 집합으로 모아 한 번에 만료(같은 id 가 양쪽에 있으므로 중복 제거).
     var fileIds = new HashSet<Long>(files.allFileIdsInSpace(spaceId));

@@ -165,6 +165,8 @@ public class DriveTransferLinkService {
       throws IOException {
     // 파일 읽기 경로와 같은 가드 — 비멤버도 없는 파일과 같은 404·같은 문구.
     DriveFileRepository.DriveFileRow row = fileService.viewableRow(callerId, driveFileId);
+    // 만료 링크 정리(행 잠금)와 새 행(공간 외래 키 잠금) 전에 공간 행을 먼저 잠근다 — 영구 삭제와 교착하지 않게(WP-3382).
+    perms.lockSpaceOfFile(row.spaceId(), driveFileId);
     FileContentResult meta = fileUpload.getFileContentTrusted(row.fileId()).withName(row.name());
 
     links.deleteExpiredByUser(callerId);
@@ -220,6 +222,8 @@ public class DriveTransferLinkService {
     SafeFileNames.requireUsable(req.name(), "파일");
     String name = SafeFileNames.sanitize(req.name(), "file");
 
+    // 만료 링크 정리(행 잠금)와 새 행(공간 외래 키 잠금) 전에 공간 행을 먼저 잠근다 — 영구 삭제와 교착하지 않게(WP-3382).
+    perms.lockSpaceForInsert(spaceId);
     links.deleteExpiredByUser(callerId);
     String token = CapabilityTokens.generate("ul_");
     OffsetDateTime expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plus(TTL);
@@ -269,6 +273,8 @@ public class DriveTransferLinkService {
   @Transactional
   public DriveUploadLinkResponse issueFileUploadLink(long callerId, long driveFileId) {
     DriveFileRepository.DriveFileRow row = fileService.validateVersionTarget(callerId, driveFileId);
+    // 다운로드 링크 발급과 같은 순서 — 공간 행을 링크 행보다 먼저 잠근다(WP-3382).
+    perms.lockSpaceOfFile(row.spaceId(), driveFileId);
 
     links.deleteExpiredByUser(callerId);
     String token = CapabilityTokens.generate("ul_");
@@ -701,14 +707,23 @@ public class DriveTransferLinkService {
   }
 
   /**
-   * SpaceNotFound 를 받았을 때의 응답 선택(WP-3337). 역할 확인은 공간 비멤버도 SpaceNotFound 로 숨기므로, 루트 링크의 공간 행이 없을 때만
-   * 공간이 영구 삭제된 것(404)이고 그 밖은 권한 상실이다. 폴더·파일 지정 링크는 지금 공간이 링크의 공간과 다를 수 있어 보지 않는다.
+   * SpaceNotFound 를 받았을 때의 응답 선택(WP-3337). 역할 확인은 공간 비멤버도 SpaceNotFound 로 숨기므로, 대상이 정말 사라진 때만 404
+   * 이고 그 밖은 권한 상실(403)이다. 루트 링크는 링크의 공간 행을 본다. 폴더 링크는 폴더가 다른 공간으로 옮겨졌을 수 있어 링크의 공간이 아니라 폴더(휴지통 제외)가
+   * 아직 있는지 본다 — 사전 확인이 폴더의 공간을 읽은 뒤 그 공간이 영구 삭제된 경우다(WP-3382). 파일 지정 링크는 파일 쓰기 가드가 「파일 없음」으로 숨겨 여기
+   * 오지 않는다(와도 권한 상실로 둔다).
    */
   private RuntimeException spaceGoneOrLostPermission(TransferLinkRow link) {
-    boolean rootLink = link.driveFileId() == null && link.folderId() == null;
-    return rootLink && !existsInTx(() -> spaces.exists(link.spaceId()))
-        ? new DriveTransferLinkNotFoundException("올릴 공간을 찾을 수 없습니다. 새 링크를 발급받으세요")
-        : lostUploadPermission();
+    if (link.driveFileId() != null) {
+      return lostUploadPermission();
+    }
+    if (link.folderId() != null) {
+      return existsInTx(() -> folders.findSpaceId(link.folderId()).isPresent())
+          ? lostUploadPermission()
+          : uploadFolderGone();
+    }
+    return existsInTx(() -> spaces.exists(link.spaceId()))
+        ? lostUploadPermission()
+        : new DriveTransferLinkNotFoundException("올릴 공간을 찾을 수 없습니다. 새 링크를 발급받으세요");
   }
 
   /** 있는지를 트랜잭션 안에서 본다 — 저장 트랜잭션이 끝난 뒤의 맨 조회는 테넌트가 걸리지 않아 RLS 가 있는 행도 숨긴다(WP-3337). */

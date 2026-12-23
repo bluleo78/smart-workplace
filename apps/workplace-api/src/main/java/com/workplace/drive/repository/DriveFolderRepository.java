@@ -280,7 +280,8 @@ public class DriveFolderRepository {
 
   /**
    * 공간 단위 폴더 구조 잠금(트랜잭션 종료 시 해제, WP-762). 폴더 이동·복사는 「대상이 내 하위가 아닌지」 확인한 뒤 바꾸므로, 같은 공간의 이동이 동시에 들어오면
-   * 서로의 확인을 지나친 뒤 각자 바꿔 순환이 생겼다. 확인 전에 이 잠금을 잡으면 나중 요청은 먼저 요청이 커밋된 구조로 다시 판정한다.
+   * 서로의 확인을 지나친 뒤 각자 바꿔 순환이 생겼다. 확인 전에 이 잠금을 잡으면 나중 요청은 먼저 요청이 커밋된 구조로 다시 판정한다. 공간 영구 삭제도 이 잠금으로
+   * 구조를 바꾸는 쓰기와 차례를 정한다(WP-3382). 공간·폴더·파일 행을 잠그기 전에 부른다.
    */
   public void lockSpaceTree(long spaceId) {
     dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", DRIVE_TREE_LOCK_CLASS, (int) spaceId);

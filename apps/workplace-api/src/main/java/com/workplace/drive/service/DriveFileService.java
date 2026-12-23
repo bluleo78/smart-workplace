@@ -540,8 +540,8 @@ public class DriveFileService {
   }
 
   /**
-   * 업로드 공유 핵심(권한 검사 뒤) — 할당량 검사(advisory lock) → 새 버전을 붙일 행 잠금 → file core 저장 → 영구화 → drive_file
-   * 바인딩 → 감사 → 추출 이벤트 → 변경 알림.
+   * 업로드 공유 핵심(권한 검사 뒤) — 공간 행 참조 잠금(ID 지정일 때, 이름 경로는 호출자가 이미 잠금) → 할당량 검사(advisory lock) → 새 버전을 붙일
+   * 행 잠금 → file core 저장 → 영구화 → drive_file 바인딩 → 감사 → 추출 이벤트 → 변경 알림.
    *
    * @param targetDriveFileId 새 버전을 더할 파일(WP-369, ID 지정 갱신). null 이면 같은 폴더의 동명 활성 파일을 찾아 있으면 새 버전,
    *     없으면 새 파일 + v1(#79). 어느 쪽이든 붙일 행을 잠가 살아 있는지 다시 보고, 저장 이름은 잠금 아래에서 읽은 지금 이름이다
@@ -558,14 +558,18 @@ public class DriveFileService {
       TextRewrite text,
       boolean createOnly)
       throws IOException {
+    // 영구 삭제와 차례를 정한다(WP-3382) — 이름 경로는 폴더 행보다 먼저여야 해 호출자(uploadInto)가 이미 잠갔다.
+    if (targetDriveFileId != null) {
+      perms.lockSpaceOfFile(spaceId, targetDriveFileId);
+    }
     // 쿼터 강제: 테넌트 단위 직렬화 잠금 후 사용량 검사(동시 업로드 레이스 방지, #81).
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
       quotaRepo.advisoryLockTenant(tenantId);
     }
     // 휴지통·이름 변경·이동 경합(WP-369): 찾은 뒤 휴지통 이동이 커밋되면 휴지통 파일에 버전이 붙는다. 그래서 advisory lock 다음·blob
-    // 저장 전에 붙일 행을 잠그고(FOR UPDATE) trashed_at 을 다시 본다. 순서는 반드시 advisory → 행(롤백과 같은 순서) — 반대로 잡으면 교착할
-    // 수 있다. blob 저장 전이라 거절돼도 고아 blob 이 남지 않는다.
+    // 저장 전에 붙일 행을 잠그고(FOR UPDATE) trashed_at 을 다시 본다. 순서는 반드시 공간 행(WP-3337·WP-3382) →
+    // advisory → 행(롤백과 같은 순서) — 반대로 잡으면 교착할 수 있다. blob 저장 전이라 거절돼도 고아 blob 이 남지 않는다.
     // WP-2704: 이름 경로(ID 지정이 아닐 때)에서 "."·".." 는 400 으로 거절한다. 정리 결과가 대체 이름("file")이 되는 이름(null·빈 이름·
     // 보이지 않는 글자뿐)은 기존 "file" 에 새 판으로 흡수되면 안 되므로 createOnly 와 같이 새 파일로만 만든다(동명이면 409).
     // createOnly(uploadNew: 메일 첨부 저장·이슈 내보내기)는 거절 대상에서 뺀다 — 이름을 사용자가 고칠 수 없고 새 파일로만 만들어
@@ -930,13 +934,14 @@ public class DriveFileService {
         versions
             .findVersion(driveFileId, targetVersionNo)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+    perms.lockSpaceOfFile(row.spaceId(), driveFileId); // 할당량·파일 행보다 먼저
     // 새 blob 이 생기므로 쿼터 검사(테넌트 직렬화 잠금).
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
       quotaRepo.advisoryLockTenant(tenantId);
     }
     // 휴지통 경합(최종 리뷰 I1): findRow 뒤에 휴지통 이동이 커밋되면 휴지통 파일에 버전이 붙고 복제 blob 이 남는다. advisory 다음·복제 전에
-    // 행을 잠가(FOR UPDATE) 살아 있는지 다시 본다 — 업로드 핵심과 같은 advisory → 행 순서. 감사 이름도 잠근 행(지금 이름)에서 읽는다.
+    // 행을 잠가(FOR UPDATE) 살아 있는지 다시 본다 — 업로드 핵심과 같은 공간 행 → advisory → 행 순서. 감사 이름도 잠근 행(지금 이름)에서 읽는다.
     DriveFileRepository.DriveFileRow locked =
         files
             .lockActiveRow(driveFileId)
@@ -1025,6 +1030,7 @@ public class DriveFileService {
   public long move(
       long callerId, long driveFileId, Long targetFolderId, boolean notify, Long expectedSpaceId) {
     DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId, expectedSpaceId);
+    perms.lockSpaceOfFile(row.spaceId(), row.id()); // 폴더·파일 행보다 먼저
     validateTargetSameSpace(row.spaceId(), targetFolderId);
     // 같은 폴더로의 이동은 no-op — 자기 자신과의 이름 충돌로 인한 잘못된 409 방지
     if (java.util.Objects.equals(row.folderId(), targetFolderId)) {

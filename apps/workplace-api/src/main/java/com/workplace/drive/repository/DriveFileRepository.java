@@ -160,8 +160,8 @@ public class DriveFileRepository {
    * 살아 있는 파일 행을 잠가 읽는다(SELECT … FOR UPDATE, WP-369) — 지정 파일에 새 버전을 더하기 직전, 휴지통·이름 변경과의 경합을 막는다. 잠금을
    * 기다린 뒤 READ COMMITTED 가 {@code trashed_at IS NULL} 을 다시 평가하므로, 먼저 커밋된 휴지통 이동이면 빈 값이다.
    *
-   * <p>잠금 순서는 테넌트 advisory lock → 이 행이어야 한다(동명 업로드·롤백이 같은 순서로 drive_file 행을 갱신한다). advisory lock 전에
-   * 부르면 교착 위험이 있다.
+   * <p>잠금 순서는 공간 행(WP-3382) → 테넌트 advisory lock → 이 행이어야 한다(동명 업로드·롤백이 같은 순서로 drive_file 행을 갱신한다).
+   * 앞의 잠금보다 먼저 부르면 교착 위험이 있다.
    */
   public Optional<DriveFileRow> lockActiveRow(long driveFileId) {
     return toRow(activeRowQuery(driveFileId).forUpdate().fetchOne());
