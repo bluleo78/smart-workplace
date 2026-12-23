@@ -18,6 +18,7 @@
     "test:manual": "node --test docs/manual/scripts/*.test.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
     "test:hooks": "for t in scripts/husky/*.test.sh; do sh \"$t\" || exit 1; done",
+    "test:packages": "pnpm --no-bail --workspace-concurrency=1 --filter @smart-workplace/mcp-tools-shared --filter @smart-workplace/wiki-editor-schema --filter @smart-workplace/workplace-mcp --filter @smart-workplace/workplace-ai-agent --filter @smart-workplace/workplace-collab --filter @smart-workplace/workplace-agent-runner --filter @smart-workplace/workplace-admin test",
     "test:full": "sh scripts/husky/full-regression.sh",
     "test:green": "sh scripts/husky/green-regression.sh",
     "train": "sh scripts/husky/train.sh",

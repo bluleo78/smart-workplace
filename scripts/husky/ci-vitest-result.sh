@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # 커밋의 web vitest 가 GitHub Actions 에서 이미 통과했는지 본다(WP-2003·WP-3268).
 # 검토자 풀테스트(full-regression.sh, FULL_REGRESSION_CI_VITEST=1)가 web vitest 를 직접 도는 대신 쓴다 — 15분 안팎을 줄인다.
-# 4분할 실행(web-vitest-shards.yml, ci-vitest-dispatch.sh 가 띄움)을 먼저 보고, 그다음 main push CI(ci.yml — 전체 lint·typecheck·웹 vitest)를 본다.
+# 4분할 실행(web-vitest-shards.yml, ci-vitest-dispatch.sh 가 띄움)을 먼저 보고, 그다음 main push CI(ci.yml — 전체 lint·typecheck·웹 vitest·공유 패키지 테스트)를 본다.
 #   나눈 실행 성공        → 통과
 #   나눈 실행 실패        → main CI 를 보지 않고 직접 돈다
 #   나눈 실행 진행·대기 중 → main CI 가 성공이면 통과, 아니면(실패·없음·조회 실패 포함) 남은 시간만큼 기다린다
