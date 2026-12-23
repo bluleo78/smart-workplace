@@ -21,9 +21,10 @@ import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG_READONLY, nodeAriaLabel } from '
 import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import { parseWorkflowGraphCached, placeNodes, type WorkflowGraph } from './graphYaml'
 import { useStableElements } from './stableElements'
+import { useFitButton } from './useFitButton'
 import { useInitialRefit } from './useInitialRefit'
 import { useOffscreenNodeFocus } from './useOffscreenNodeFocus'
-import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
+import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, shouldVirtualize } from './workflowFit'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
 
 /*
@@ -36,16 +37,6 @@ import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, Workfl
 export const nodeTypes = { workflow: WorkflowNodeView }
 // eslint-disable-next-line react-refresh/only-export-components -- 위와 같다
 export const edgeTypes = { routed: RoutedEdge }
-/**
- * 화면 밖 노드를 그리지 않기 시작하는 노드 수(WP-2805) — 노드 121개 그래프를 처음 열 때 모든 노드·선을 DOM 에 올리느라 메인 스레드가 길게 멈췄다.
- * 이 수 미만의 작은 그래프는 지금처럼 전부 DOM 에 둔다(키보드 Tab·접근성·E2E 가 전부 그려진 노드를 전제로 하고, 가상화 이득도 작다).
- */
-export const VIRTUALIZE_MIN_NODES = 40
-/** 노드 수 기준으로 xyflow onlyRenderVisibleElements 를 켤지 — 편집기·읽기 전용 캔버스가 같은 기준을 쓴다 */
-// eslint-disable-next-line react-refresh/only-export-components -- 편집기·읽기 전용 캔버스가 함께 쓰는 판정이라 캔버스 조각과 같은 파일에 둔다(WP-2805)
-export function shouldVirtualize(nodeCount: number): boolean {
-  return nodeCount >= VIRTUALIZE_MIN_NODES
-}
 /** 간선 끝 화살표 — 위→아래 흐름의 방향을 보인다. */
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
@@ -96,7 +87,7 @@ export function FloatingPanel({ position, testId, className, bare, children }: {
  * 확대·축소·맞춤 단추와 현재 배율. ReactFlow 안(Provider 아래)에서만 쓸 수 있다. 읽기 전용이어도 보기 조작이라 켜 둔다.
  * onZoom — 확대·축소로 배율이 실제로 바뀔 때(한계 배율이 아닐 때) 알린다: 사용자가 배율을 정했으니 편집기는 자동 다시 맞춤을 끈다(WP-2178 리뷰).
  *   단추로 바꾼 시야는 onMoveStart 의 event 가 null 이라 거기서 잡히지 않는다.
- * onFit — 「맞춤」: 편집기가 처음 맞춤으로 바로 돌리고 자동 다시 맞춤을 다시 켠다(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있어 쓰지 않는다).
+ * onFit — 「맞춤」: 편집기가 다음 화면 갱신 뒤 전체 범위로 맞추고 자동 다시 맞춤을 다시 켠다(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있어 쓰지 않는다).
  */
 export function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void }) {
   const { zoomIn, zoomOut } = useReactFlow()
@@ -303,12 +294,7 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
     // 실제로 시야를 걸었는지 알린다(WP-2282) — 노드를 잰 뒤 처음 다시 맞춤이 캔버스 크기 0 등에 막혔는지 가린다
     return true
   }, [flow])
-  const fitFromButton = useCallback(() => {
-    viewTouched.current = false
-    // WP-2282 — 「맞춤」 을 누르면 이후 자동 다시 맞춤도 전체 범위로 맞춘다
-    fitMode.current = 'full'
-    fitNow()
-  }, [fitNow])
+  const { fit: fitFromButton } = useFitButton(fitNow, viewTouched, fitMode)
   // 노드를 다 잰 뒤 한 번 처음 맞춤 — 편집기와 같은 규칙(WP-2282, useInitialRefit)
   const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, false, freshNodes, virtualize)
   // 세 칸 보기의 칸 폭이 바뀌거나 창 크기가 바뀌면 줄어든 캔버스에 다시 맞춘다 — 계속 바뀌는 크기 변화라 애니메이션 없이(0)

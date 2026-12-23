@@ -12,12 +12,12 @@ import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, readWorkflowY
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 
-import { parseWorkflowGraph } from './graphYaml'
+import { parseEditorGraph } from './graphYaml'
 
 // WP-2621 — YAML 보기 키 입력이 그래프 파싱을 부르지 않는지 세기 위해 원본을 그대로 부르는 spy 로 감싼다
 vi.mock('./graphYaml', async () => {
   const actual = await vi.importActual<typeof import('./graphYaml')>('./graphYaml')
-  return { ...actual, parseWorkflowGraph: vi.fn(actual.parseWorkflowGraph) }
+  return { ...actual, parseEditorGraph: vi.fn(actual.parseEditorGraph) }
 })
 
 // 변경이 없어 막힌 게시 — 공용 DisabledReasonTooltip 이 붙이는 접근 이름(`<라벨> — <사유>`)
@@ -1583,11 +1583,11 @@ it('tab_graphBadge_unparsableYaml_keepsPopover', async () => {
 it('workflowTab_yamlView_typingDoesNotParseGraph', async () => {
   renderWorkflow()
   await workflowYamlBox()
-  vi.mocked(parseWorkflowGraph).mockClear()
+  vi.mocked(parseEditorGraph).mockClear()
   for (const text of ['name: 가', 'name: 가나', 'name: 가나다']) await typeWorkflowYaml(text)
   // 입력이 실제로 편집기·초안에 반영돼 다시 그리기 경로가 돌았는데도 파싱이 없었음을 보인다(입력이 안 먹어 호출이 없는 것과 구별)
   expect(readWorkflowYaml()).toBe('name: 가나다')
-  expect(parseWorkflowGraph).not.toHaveBeenCalled()
+  expect(parseEditorGraph).not.toHaveBeenCalled()
 })
 
 // WP-2621 — YAML 보기에서 고친 문서는 그래프 탭으로 가는 순간 그 문서로 파싱해 그린다
@@ -1595,11 +1595,11 @@ it('workflowTab_yamlEditThenGraphView_readsEditedYaml', async () => {
   renderWorkflow()
   const edited = 'name: 정리\nnodes:\n  review: { type: human_task, name: 바뀐이름 }'
   await workflowYamlBox()
-  vi.mocked(parseWorkflowGraph).mockClear()
+  vi.mocked(parseEditorGraph).mockClear()
   await typeWorkflowYaml(edited)
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
   expect(await screen.findByText('바뀐이름')).toBeVisible()
-  expect(parseWorkflowGraph).toHaveBeenCalledWith(edited)
+  expect(parseEditorGraph).toHaveBeenCalledWith(edited)
 })
 
 // WP-2621 — 파싱 안 되는 문서도 그래프 탭에서 기존 문법 오류 안내를 보인다

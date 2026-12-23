@@ -258,6 +258,21 @@ export function parseWorkflowGraphCached(yaml: string): { graph: WorkflowGraph }
   return lruMemo(parseCache, yaml, () => parseWorkflowGraph(yaml))
 }
 
+/** 편집기가 곧 읽을 문서를 미리 파싱해 둔 한 칸 — 읽기 전용 캐시(parseCache)를 밀어내지 않게 따로 둔다. */
+let warmed: { yaml: string; result: ReturnType<typeof parseWorkflowGraph> } | null = null
+
+/** 큰 문서를 반영하기 전에 파싱을 앞선 작업에서 해 둔다(WP-3290) — 반영(다시 그리기) 작업이 파싱까지 떠안지 않게. */
+export function warmEditorGraph(yaml: string): void {
+  warmed = { yaml, result: parseWorkflowGraph(yaml) }
+}
+
+/** 편집기용 파싱 — 미리 읽어 둔 문서면 그 결과의 복사본(편집기가 고쳐도 원본이 남는다), 아니면 새로 파싱한다. */
+export function parseEditorGraph(yaml: string): ReturnType<typeof parseWorkflowGraph> {
+  if (warmed?.yaml === yaml) return structuredClone(warmed.result)
+  warmed = null
+  return parseWorkflowGraph(yaml)
+}
+
 /** 원문 YAML → 평문 루트(파싱 오류면 null) 캐시. */
 const rootCache = new Map<string, Json | null>()
 

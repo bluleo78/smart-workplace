@@ -1408,7 +1408,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       }, { timeout: 5000, intervals: [200], message: '모든 노드가 캔버스 안이고 도구·배율 패널과 겹치지 않아야 한다' }).toBe(true)
     }
     await assertNoNodeUnderTools()
-    await page.getByTestId('workflow-graph-zoom').getByRole('button', { name: '맞춤' }).click()
+    // 맞춤은 다음 화면 갱신 뒤에 돈다(WP-3290) — 먼저 확대해 두고 배율이 되돌아온 것을 본 뒤 판정해야 맞춤 없이 통과하지 않는다
+    const zoomPanel = page.getByTestId('workflow-graph-zoom')
+    const fitted = await zoomPanel.getByText(/%$/).textContent()
+    await zoomPanel.getByRole('button', { name: '확대' }).click()
+    await expect(zoomPanel.getByText(/%$/)).not.toHaveText(fitted!)
+    const zoomed = await zoomPanel.getByText(/%$/).textContent()
+    await zoomPanel.getByRole('button', { name: '맞춤' }).click()
+    await expect(zoomPanel.getByText(/%$/)).not.toHaveText(zoomed!)
     await assertNoNodeUnderTools()
   })
 }
@@ -1519,6 +1526,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
     await assertLayout()
     await page.getByRole('button', { name: '자동 정렬' }).click()
+    // 반영은 화면 갱신 뒤에 일어난다(WP-3290) — 「실행 취소」가 보인 뒤에 판정해 정렬 전 배치를 재지 않는다
+    await expect(page.getByRole('button', { name: '실행 취소' })).toBeVisible()
     await assertLayout()
   })
 }

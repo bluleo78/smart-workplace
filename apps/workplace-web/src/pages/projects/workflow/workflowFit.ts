@@ -32,6 +32,23 @@ export const INITIAL_MAX_ZOOM = 1.2
 /** 처음 맞춤용 ReactFlow fitViewOptions — 여백은 공용, 배율만 80%~120% 로 묶는다 */
 export const INITIAL_FIT_VIEW_OPTIONS = { ...FIT_VIEW_OPTIONS, minZoom: INITIAL_MIN_ZOOM, maxZoom: INITIAL_MAX_ZOOM } as const
 
+/**
+ * 화면 밖 노드를 그리지 않기 시작하는 노드 수(WP-2805) — 노드 121개 그래프를 처음 열 때 모든 노드·선을 DOM 에 올리느라 메인 스레드가 길게 멈췄다.
+ * 이 수 미만의 작은 그래프는 지금처럼 전부 DOM 에 둔다(키보드 Tab·접근성·E2E 가 전부 그려진 노드를 전제로 하고, 가상화 이득도 작다).
+ * 「맞춤」 단추의 애니메이션도 같은 기준으로 끈다(WP-3290).
+ */
+export const VIRTUALIZE_MIN_NODES = 40
+
+/** 노드 수 기준으로 xyflow onlyRenderVisibleElements 를 켤지 — 편집기·읽기 전용 캔버스와 「맞춤」 애니메이션이 같은 기준을 쓴다 */
+export function shouldVirtualize(nodeCount: number): boolean {
+  return nodeCount >= VIRTUALIZE_MIN_NODES
+}
+
+/** 「맞춤」 단추의 애니메이션 시간(ms) — 큰 그래프는 프레임마다 그려지는 노드가 바뀌어 주 스레드를 붙잡으므로 바로 옮긴다(WP-3290) */
+export function fitButtonDuration(nodeCount: number): number {
+  return shouldVirtualize(nodeCount) ? 0 : 200
+}
+
 /** initial: 처음 열 때(80%~120%), full: 「맞춤」 단추(전체 범위) */
 export type FitMode = 'initial' | 'full'
 

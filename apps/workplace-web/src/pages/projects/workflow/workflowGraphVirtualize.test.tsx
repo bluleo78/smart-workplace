@@ -1,19 +1,20 @@
 // 큰 워크플로우 그래프의 화면 밖 노드 가상화(WP-2805) — 노드가 VIRTUALIZE_MIN_NODES 개 이상이면 xyflow 의
 // onlyRenderVisibleElements 를 켜 화면 밖 노드를 그리지 않는다. 40개 미만은 지금처럼 전부 DOM 에 있어야 하고,
 // 켠 그래프에서도 키보드(Tab)로 화면 밖 노드까지 닿고 처음 맞춤(useInitialRefit)이 끝나야 한다.
-import { act, fireEvent, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useMemo } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { afterNextPaint } from '@/lib/afterNextPaint'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { parseWorkflowGraph } from './graphYaml'
 import { fallbackNode } from './useOffscreenNodeFocus'
-import { shouldVirtualize, VIRTUALIZE_MIN_NODES, WorkflowCanvas } from './WorkflowCanvas'
-import { TOOLS_TOP_INSET } from './workflowFit'
+import { WorkflowCanvas } from './WorkflowCanvas'
+import { shouldVirtualize, TOOLS_TOP_INSET, VIRTUALIZE_MIN_NODES } from './workflowFit'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 
 // 서랍의 「역할」 절이 읽는 데이터 — 이 파일의 관심 밖이라 편집기 테스트와 같이 비운다
@@ -27,6 +28,10 @@ vi.mock('@/hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () 
 const spy = vi.hoisted(() => ({
   props: null as null | { onlyRenderVisibleElements?: boolean },
   setViewport: [] as { x: number; y: number; zoom: number }[],
+  // setViewport 에 함께 넘긴 애니메이션 시간(ms) — 「맞춤」 단추 확인용(WP-3290)
+  durations: [] as (number | undefined)[],
+  // true 면 시야 이동을 기록만 한다 — jsdom 의 d3 전환(200ms)이 테스트 끝에 걸쳐 흔들리지 않게
+  stubViewport: false,
   setCenter: [] as { x: number; y: number }[],
   // 시야 이동(setCenter)을 막아 「화면 밖 노드가 끝내 안 그려지는」 상황을 흉내 낸다
   blockCenter: false,
@@ -57,6 +62,8 @@ vi.mock('@xyflow/react', async (importOriginal) => {
         ...flow,
         setViewport: (v: { x: number; y: number; zoom: number }, o?: { duration?: number }) => {
           spy.setViewport.push(v)
+          spy.durations.push(o?.duration)
+          if (spy.stubViewport) return Promise.resolve(true)
           return flow.setViewport(v, o)
         },
         setCenter: (x: number, y: number, o?: { zoom?: number; duration?: number }) => {
@@ -97,6 +104,8 @@ beforeEach(() => {
   canvasHidden = false
   spy.props = null
   spy.setViewport = []
+  spy.durations = []
+  spy.stubViewport = false
   spy.setCenter = []
   spy.blockCenter = false
   spy.centerOverride = null
@@ -226,6 +235,30 @@ describe.each([
     expect(spy.optionsStore!.getState().fitViewQueued).toBe(true)
   })
 
+  it.each([
+    [39, 200],
+    [40, 0],
+  ])('fitButton_%dnodes_duration%d', async (total, duration) => {
+    render(yamlWithTotal(total))
+    await ready()
+    spy.durations = []
+    spy.stubViewport = true
+    fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
+    await waitFor(() => expect(spy.durations).toEqual([duration]))
+  })
+
+  it('fitButton_userZoomsWhileWaiting_fitDropped', async () => {
+    render(yamlWithTotal(40))
+    await ready()
+    spy.durations = []
+    spy.stubViewport = true
+    fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
+    // 맞춤이 돌기 전에 사용자가 확대했다 — 나중 조작이 이긴다
+    fireEvent.click(screen.getByRole('button', { name: '확대' }))
+    await act(() => afterNextPaint())
+    expect(spy.durations).toEqual([])
+  })
+
   it('edgeToOffscreenNode_stillRendersWhenOneEndIsVisible', async () => {
     render(yamlWithTotal(60))
     await ready()
@@ -238,6 +271,20 @@ describe.each([
     const to = order[idx + 1]
     expect(mounted.has(to)).toBe(false)
     expect(document.querySelector(`.react-flow__edge[data-id^="${from}->${to}:"]`)).not.toBeNull()
+  })
+})
+
+describe('편집기 — 「맞춤」 을 기다리는 사이의 조작', () => {
+  it('fitButton_nodeOpenedWhileWaiting_fitDropped', async () => {
+    renderWithProviders(<Editor yaml={yamlWithTotal(40)} />)
+    await ready()
+    spy.durations = []
+    spy.stubViewport = true
+    fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
+    // 맞춤이 돌기 전에 노드를 열었다 — 늦은 맞춤(duration 0)은 버려진다
+    fireEvent.click(document.querySelector('.react-flow__node')!)
+    await act(() => afterNextPaint())
+    expect(spy.durations).not.toContain(0)
   })
 })
 

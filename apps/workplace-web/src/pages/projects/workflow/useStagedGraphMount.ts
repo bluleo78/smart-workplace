@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 
 import { placeNodes, type WorkflowGraph } from './graphYaml'
-import { shouldVirtualize } from './WorkflowCanvas'
+import { shouldVirtualize } from './workflowFit'
 
 /** parseWorkflowGraph 결과 모양 — 오류면 배치할 것이 없다 */
 export type ParsedGraph = { graph: WorkflowGraph } | { error: string }

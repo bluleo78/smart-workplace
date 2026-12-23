@@ -7,6 +7,8 @@ import { useMemo, useState } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
+import { sleep } from '@/lib/abortableWait'
+import { afterNextPaint } from '@/lib/afterNextPaint'
 import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -546,7 +548,85 @@ it('autoLayout_button_writesLayout', async () => {
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   await waitFor(() => expect(screen.getByRole('button', { name: '자동 정렬' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
+  await waitFor(() => expect(onYaml).toHaveBeenCalledTimes(1))
   expect(doc(onYaml.mock.lastCall![0]).layout.triage).toBeDefined()
+})
+
+/** 「자동 정렬」이 미뤄 둔 작업(화면 갱신 뒤 계산·반영)이 모두 끝날 때까지 기다린다(WP-3290). */
+async function flushAutoLayout() {
+  await act(async () => {
+    await afterNextPaint()
+    await sleep(0)
+    await sleep(0)
+    await sleep(0)
+  })
+}
+
+const clickAutoLayout = () => fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
+
+// WP-3290 — 누른 상태가 먼저 그려지게 계산과 반영을 뒤 작업으로 미룬다
+it('자동 정렬은 누른 그 자리에서 계산하지 않고 뒤에 반영한다', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
+  await flushAutoLayout()
+  expect(onYaml).toHaveBeenCalledTimes(1)
+  expect(onYaml.mock.lastCall![0]).toBe(autoLayout(RECOVERY))
+})
+
+it('두 번 눌러도 한 번만 반영한다', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  clickAutoLayout()
+  await flushAutoLayout()
+  await flushAutoLayout()
+  expect(onYaml).toHaveBeenCalledTimes(1)
+})
+
+// WP-3290 — 계산과 반영은 서로 다른 작업이다. 그사이에 입력·그리기가 끼어들 수 있어야 한다
+it('자동 정렬은 계산한 작업에서 바로 반영하지 않는다', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  let callsAfterCompute = -1
+  await act(async () => {
+    // 단추가 건 프레임·타이머 바로 뒤에 줄 선다 — 계산은 끝났고 반영 작업은 아직인 시점이다
+    await afterNextPaint()
+    callsAfterCompute = onYaml.mock.calls.length
+  })
+  expect(callsAfterCompute).toBe(0)
+  await flushAutoLayout()
+  expect(onYaml).toHaveBeenCalledTimes(1)
+})
+
+it('기다리는 사이 YAML 이 바뀌면 반영하지 않는다', async () => {
+  const onYaml = vi.fn()
+  const { rerender } = renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  rerender(<Harness initial={RECOVERY + '\n# 갱신\n'} onYaml={onYaml} />)
+  await flushAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+})
+
+it('기다리는 사이 readOnly 가 되면 반영하지 않는다', async () => {
+  const onYaml = vi.fn()
+  const { rerender } = renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  rerender(<Harness initial={RECOVERY} readOnly onYaml={onYaml} />)
+  await flushAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
+})
+
+it('기다리는 사이 닫히면 반영하지 않는다', async () => {
+  const onYaml = vi.fn()
+  const { unmount } = renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
+  clickAutoLayout()
+  unmount()
+  await flushAutoLayout()
+  expect(onYaml).not.toHaveBeenCalled()
 })
 
 /** 캔버스의 노드 카드를 누른다 — 패널의 도착 노드 목록에도 같은 이름이 있어 글자 대신 ReactFlow 의 data-id 로 찾는다. */
@@ -1110,6 +1190,7 @@ it('autoLayout_undo_restoresPreviousYaml', async () => {
   renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
   expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
+  await waitFor(() => expect(onYaml).toHaveBeenCalledTimes(1))
   expect(doc(onYaml.mock.lastCall![0]).layout.triage).toBeDefined()
   fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }))
   expect(onYaml.mock.lastCall![0]).toBe(RECOVERY)
@@ -1129,7 +1210,10 @@ it('autoLayout_twice_undoStillRestoresOriginal', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
   fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
+  await waitFor(() => expect(onYaml).toHaveBeenCalledTimes(1))
+  // 첫 정렬이 반영된 뒤에 다시 누른다 — 진행 중에 누른 것은 무시되기 때문
   fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
+  await waitFor(() => expect(onYaml).toHaveBeenCalledTimes(2))
   fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }))
   expect(onYaml.mock.lastCall![0]).toBe(RECOVERY)
 })
@@ -1434,12 +1518,6 @@ it('readOnly_disabledToolButtons_stayOpaque', () => {
   }
 })
 
-it('fitButton_click_doesNotThrow', () => {
-  renderWithProviders(<Harness initial={FIXTURE} />)
-  fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
-  expect(screen.getByRole('button', { name: '맞춤' })).toBeInTheDocument()
-})
-
 // WP-2178 — 캔버스 도구는 한 겹(바깥 상자 없이 단추마다 카드 배경·그림자), 맞춤은 위 여백을 남기고, 단추는 좁은 폭에서 터치 크기
 it('graphTools_singleLayer', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
@@ -1485,7 +1563,7 @@ it('graphFit_reservesTopForTools', () => {
 })
 
 // WP-2282 — 처음 맞춤·만지기 전 자동 다시 맞춤은 0.8~1.2, 「맞춤」 단추부터는 전체 범위(0.2~2)
-it('fit_initialThenButton_usesModeRange', () => {
+it('fit_initialThenButton_usesModeRange', async () => {
   const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
   const canvas = screen.getByTestId('workflow-graph-canvas')
   // 세로가 낮은 캔버스 — 전체 범위로 맞추면 0.8 밑으로 줄어야 그래프가 다 들어온다
@@ -1498,7 +1576,13 @@ it('fit_initialThenButton_usesModeRange', () => {
   expect(lastZoom()).toBeGreaterThanOrEqual(INITIAL_MIN_ZOOM)
   expect(lastZoom()).toBeLessThanOrEqual(INITIAL_MAX_ZOOM)
   // (b) 「맞춤」 단추 — 전체 범위라 0.8 밑으로 내려가 그래프 전체를 담는다
+  // 시야를 고정해 실제 이동(애니메이션)은 하지 않는다 — jsdom 에서 d3 전환이 돌면 미니맵이 갱신 한계를 넘긴다
+  flowSpy.viewport = { x: 0, y: 0, zoom: 1 }
+  const beforeClick = flowSpy.setViewport.length
   fireEvent.click(within(screen.getByTestId('workflow-graph-zoom')).getByRole('button', { name: '맞춤' }))
+  // WP-3290 — 누른 상태를 먼저 그리고 다음 프레임 뒤에 맞춘다
+  expect(flowSpy.setViewport).toHaveLength(beforeClick)
+  await waitFor(() => expect(flowSpy.setViewport.length).toBeGreaterThan(beforeClick))
   const full = lastZoom()
   expect(full).toBeLessThan(INITIAL_MIN_ZOOM)
   expect(full).toBeGreaterThanOrEqual(MIN_ZOOM)
