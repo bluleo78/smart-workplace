@@ -1,5 +1,7 @@
 package com.workplace.file.service;
 
+import com.workplace.file.service.ThumbnailResult.Status;
+import com.workplace.file.storage.FileStore;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -9,10 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Iterator;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.IIOException;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageTypeSpecifier;
@@ -23,19 +25,21 @@ import org.springframework.stereotype.Component;
 /**
  * 이미지 썸네일 생성기. ImageIO API 로 디코드·축소한다.
  *
- * <p>PNG/JPEG/GIF 와 WEBP(imageio-webp 읽기 플러그인이 ImageIO 에 등록됨)를 디코드한다. 지원 reader 가 없는 포맷은 빈 결과로
- * 처리한다(원본 업로드는 유지). 디코드는 전체 비트맵을 힙에 적재하므로 상한을 둔다 — 원본 파일 크기 10MB({@link
- * FileUploadService#THUMBNAIL_MAX_SOURCE_BYTES}, 호출부에서 검사), 그리고 여기서 디코드 전에 검사하는 픽셀 수 {@link
- * #MAX_SOURCE_PIXELS} 와 디코드·축소 예상 바이트 {@link #MAX_DECODED_BYTES}. 압축률이 높은 이미지는 파일이 작아도 비트맵이 수백
- * MB~GB 가 되고, 같은 픽셀 수라도 픽셀당 비트 수(16비트 RGBA 는 64)에 따라 메모리가 몇 배 달라지기 때문이다.
+ * <p>PNG/JPEG/GIF 와 WEBP(imageio-webp 읽기 플러그인이 ImageIO 에 등록됨)를 디코드한다. 지원 reader 가 없는 포맷은 {@link
+ * ThumbnailResult.Status#UNSUPPORTED} 로 처리한다(원본 업로드는 유지). 디코드는 전체 비트맵을 힙에 적재하므로 상한을 둔다 — 원본 파일 크기
+ * 10MB({@link FileUploadService#THUMBNAIL_MAX_SOURCE_BYTES}, 호출부에서 검사), 그리고 여기서 디코드 전에 검사하는 픽셀 수
+ * {@link #MAX_SOURCE_PIXELS} 와 디코드·축소 예상 바이트 {@link #MAX_DECODED_BYTES}. 압축률이 높은 이미지는 파일이 작아도 비트맵이
+ * 수백 MB~GB 가 되고, 같은 픽셀 수라도 픽셀당 비트 수(16비트 RGBA 는 64)에 따라 메모리가 몇 배 달라지기 때문이다.
  *
  * <p>동시에 도는 디코드의 예상 바이트 합은 전역 예산({@link #MAX_DECODED_BYTES}, 1MiB 당 permit 하나의 {@link Semaphore})으로
- * 묶는다 — 한 장씩은 상한 안이어도 여럿이 겹치면 메모리가 모자라기 때문이다. 예산을 짧게 기다려도 못 잡으면 썸네일만 건너뛴다. progressive 처럼 여러 스캔으로
- * 나뉜 JPEG 는 libjpeg 가 이미지 전체의 DCT 계수 버퍼를 <b>힙 밖</b>에 더 쥐므로 그만큼을 예상에 더한다({@link
- * #jpegCoefficientBits}).
+ * 묶는다 — 한 장씩은 상한 안이어도 여럿이 겹치면 메모리가 모자라기 때문이다. 예산을 짧게 기다려도 못 잡으면 썸네일만 건너뛴다({@link
+ * ThumbnailResult.Status#BUSY}). progressive 처럼 여러 스캔으로 나뉜 JPEG 는 libjpeg 가 이미지 전체의 DCT 계수 버퍼를 <b>힙
+ * 밖</b>에 더 쥐므로 그만큼을 예상에 더한다({@link #jpegCoefficientBits}).
  *
  * <p>디코드 중 {@link OutOfMemoryError} 가 나도 원본 업로드를 살리려고 썸네일만 건너뛴다(permit 은 항상 돌려준다). 이것은 힙이 모자랄 때만
  * 통한다 — 힙 밖 버퍼가 컨테이너 메모리 한도를 넘으면 예외 없이 프로세스가 죽으므로, 그쪽은 위 예상·예산으로만 막는다.
+ *
+ * <p>PNG 를 쓰다 실패하면 쓰다 만 파일을 지운다(WP-3262).
  */
 @Component
 @Slf4j
@@ -206,32 +210,62 @@ public class ThumbnailGenerator {
     return reader.read(0);
   }
 
+  /** PNG 쓰기. 테스트가 쓰기 도중 실패를 만들 수 있게 분리했다. */
+  void writePng(BufferedImage thumb, Path dest) throws IOException {
+    ImageIO.write(thumb, "png", dest.toFile());
+  }
+
   /**
-   * source 이미지를 읽어 최대 256px 썸네일 PNG 를 destDir 에 쓰고 절대경로를 반환한다. 디코드/IO 실패·디코드 상한 초과·예산
-   * 부족·OutOfMemoryError 는 빈 Optional(원본 업로드 비차단).
+   * source 이미지를 읽어 최대 256px 썸네일 PNG 를 destDir 에 쓴다. 예산은 기본 시간만큼 기다린다. 실패해도 예외를 던지지 않고 결과 종류로 알린다(원본
+   * 업로드 비차단).
    */
-  public Optional<String> generate(Path source, Path destDir) {
+  public ThumbnailResult generate(Path source, Path destDir) {
+    return generate(source, destDir, wait);
+  }
+
+  /** {@link #generate} 와 같되 예산이 바로 비어 있지 않으면 기다리지 않고 BUSY 를 돌려준다(WP-3262). */
+  public ThumbnailResult generateWithoutWaiting(Path source, Path destDir) {
+    return generate(source, destDir, Duration.ZERO);
+  }
+
+  /** 생성 중 난 예외를 결과 종류로 바꾼다 — 저장소 읽기·쓰기 실패와 메모리 부족은 FAILED, 디코드 실패는 UNSUPPORTED. */
+  private ThumbnailResult generate(Path source, Path destDir, Duration maxWait) {
     try {
-      return generateWithinBudget(source, destDir);
+      return generateWithinBudget(source, destDir, maxWait);
+    } catch (ThumbnailWriteException e) {
+      log.warn("썸네일 쓰기 실패(원본 업로드는 유지): {}: {}", source, e.getCause().getMessage());
+      return ThumbnailResult.of(Status.FAILED);
     } catch (IOException | RuntimeException e) {
       log.warn("썸네일 생성 실패(원본 업로드는 유지): {}: {}", source, e.getMessage());
-      return Optional.empty();
+      return ThumbnailResult.of(isStorageReadFailure(e) ? Status.FAILED : Status.UNSUPPORTED);
     } catch (OutOfMemoryError e) {
       log.warn("썸네일 생략(메모리 부족, 원본 업로드는 유지): {}: {}", source, e.getMessage());
-      return Optional.empty();
+      return ThumbnailResult.of(Status.FAILED);
     }
   }
 
+  /**
+   * 원본을 읽다 저장소가 실패한 것인지(다시 하면 될 수 있다). JDK 는 디스크 읽기 오류를 {@link IOException} 그대로 던지고 디코더가 {@link
+   * IIOException} 으로 감싸기도 한다. 깨진 데이터는 EOFException·ZipException 같은 하위 타입이나 원인 없는 IIOException 이라
+   * 정확히 IOException 인 것만 본다.
+   */
+  private static boolean isStorageReadFailure(Exception e) {
+    Throwable root = e instanceof IIOException && e.getCause() != null ? e.getCause() : e;
+    return root.getClass() == IOException.class;
+  }
+
   /** 헤더 판정 → 예산 확보 → 디코드·축소·쓰기. permit 은 축소가 끝날 때까지(원본 비트맵이 살아 있는 동안) 쥔다. */
-  private Optional<String> generateWithinBudget(Path source, Path destDir) throws IOException {
+  private ThumbnailResult generateWithinBudget(Path source, Path destDir, Duration maxWait)
+      throws IOException {
     try (ImageInputStream in = ImageIO.createImageInputStream(source.toFile())) {
       if (in == null) {
-        log.warn("썸네일 생략(이미지 스트림을 열 수 없음, 원본 업로드는 유지): {}", source);
-        return Optional.empty();
+        // ImageIO 는 파일을 열지 못하면(저장소 장애·파일 핸들 부족) 예외 대신 null 을 준다 — 포맷 문제가 아니다.
+        log.warn("썸네일 미룸(원본 파일을 열 수 없음, 원본 업로드는 유지): {}", source);
+        return ThumbnailResult.of(Status.FAILED);
       }
       Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
       if (!readers.hasNext()) {
-        return Optional.empty();
+        return ThumbnailResult.of(Status.UNSUPPORTED);
       }
       ImageReader reader = readers.next();
       try {
@@ -243,7 +277,7 @@ public class ThumbnailGenerator {
         Iterator<ImageTypeSpecifier> types = reader.getImageTypes(0);
         if (!types.hasNext()) {
           log.warn("썸네일 생략(픽셀 형식을 알 수 없음, 원본 업로드는 유지): {}: {}x{}", source, w, h);
-          return Optional.empty();
+          return ThumbnailResult.of(Status.UNSUPPORTED);
         }
         ImageTypeSpecifier type = types.next();
         int bitsPerPixel =
@@ -256,15 +290,25 @@ public class ThumbnailGenerator {
         if (exceedsDecodeLimit(w, h, bitsPerPixel)) {
           log.warn(
               "썸네일 생략(디코드 상한 초과, 원본 업로드는 유지): {}: {}x{}, 픽셀당 예상 {}비트", source, w, h, bitsPerPixel);
-          return Optional.empty();
+          return ThumbnailResult.of(Status.UNSUPPORTED);
         }
         int permits = permitsFor((long) w * h * bitsPerPixel / 8, totalPermits);
-        if (!acquire(permits)) {
-          log.warn("썸네일 생략(디코드 예산 부족, 원본 업로드는 유지): {}: {}x{}, permit {}", source, w, h, permits);
-          return Optional.empty();
+        if (!acquire(permits, maxWait)) {
+          // 대기 없는 호출(재시도 스케줄러)은 바쁘면 물러나는 것이 정상이라 WARN 을 남기지 않는다.
+          if (maxWait.isZero()) {
+            log.debug("썸네일 재생성 미룸(디코드 예산 사용 중): {}: {}x{}, permit {}", source, w, h, permits);
+          } else {
+            log.warn(
+                "썸네일 미룸(디코드 예산 부족, 나중에 다시 만든다, 원본 업로드는 유지): {}: {}x{}, permit {}",
+                source,
+                w,
+                h,
+                permits);
+          }
+          return ThumbnailResult.of(Status.BUSY);
         }
         try {
-          return Optional.of(scaleAndWrite(decode(reader), destDir));
+          return ThumbnailResult.created(scaleAndWrite(decode(reader), destDir));
         } finally {
           budget.release(permits);
         }
@@ -275,9 +319,10 @@ public class ThumbnailGenerator {
   }
 
   /** 예산 permit 을 최대 대기 시간만큼 기다려 잡는다. 인터럽트되면 플래그를 되살리고 실패로 본다. */
-  private boolean acquire(int permits) {
+  private boolean acquire(int permits, Duration maxWait) {
     try {
-      return budget.tryAcquire(permits, wait.toNanos(), TimeUnit.NANOSECONDS);
+      // 대기 0 이어도 시간 지정 tryAcquire 를 써야 공정 순서를 지킨다(tryAcquire(n) 은 대기열에 끼어든다).
+      return budget.tryAcquire(permits, maxWait.toNanos(), TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;
@@ -285,7 +330,7 @@ public class ThumbnailGenerator {
   }
 
   /** 최대 256px 로 축소해 destDir 에 PNG 로 쓰고 절대경로를 반환한다. */
-  private static String scaleAndWrite(BufferedImage img, Path destDir) throws IOException {
+  private String scaleAndWrite(BufferedImage img, Path destDir) throws IOException {
     int w = img.getWidth();
     int h = img.getHeight();
     double scale = Math.min(1.0, (double) MAX_DIM / Math.max(w, h));
@@ -299,10 +344,35 @@ public class ThumbnailGenerator {
     g.drawImage(img, 0, 0, nw, nh, null);
     g.dispose();
 
-    Files.createDirectories(destDir);
     Path dest = destDir.resolve("thumb_" + UUID.randomUUID() + ".png");
-    ImageIO.write(thumb, "png", dest.toFile());
+    try {
+      Files.createDirectories(destDir);
+      writeOrDelete(thumb, dest);
+    } catch (IOException | RuntimeException e) {
+      // 디코드 실패(UNSUPPORTED)와 섞이지 않게 감싼다.
+      throw new ThumbnailWriteException(e);
+    }
     return dest.toAbsolutePath().toString();
+  }
+
+  /** PNG 를 쓰고, 어떤 이유로든(Error 포함) 끝까지 못 쓰면 쓰다 만 파일을 지운다. 원래 실패는 그대로 올라간다. */
+  private void writeOrDelete(BufferedImage thumb, Path dest) throws IOException {
+    boolean written = false;
+    try {
+      writePng(thumb, dest);
+      written = true;
+    } finally {
+      if (!written) {
+        FileStore.deleteQuietly(dest);
+      }
+    }
+  }
+
+  /** 썸네일 저장(디렉터리 생성·PNG 쓰기) 실패. */
+  private static final class ThumbnailWriteException extends IOException {
+    ThumbnailWriteException(Exception cause) {
+      super(cause);
+    }
   }
 
   /**

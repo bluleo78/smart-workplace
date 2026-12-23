@@ -443,6 +443,7 @@ public class Indexes {
     public static final Index IDX_FILE_EXPIRES_AT = Indexes0.IDX_FILE_EXPIRES_AT;
     public static final Index IDX_FILE_PREVIEW_TENANT = Indexes0.IDX_FILE_PREVIEW_TENANT;
     public static final Index IDX_FILE_TENANT = Indexes0.IDX_FILE_TENANT;
+    public static final Index IDX_FILE_THUMBNAIL_RETRY = Indexes0.IDX_FILE_THUMBNAIL_RETRY;
     public static final Index IDX_FILE_UPLOADED_BY = Indexes0.IDX_FILE_UPLOADED_BY;
     public static final Index IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES = Indexes0.IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES;
     public static final Index IDX_HOME_ACTION_PROPOSAL_SESSION = Indexes0.IDX_HOME_ACTION_PROPOSAL_SESSION;
@@ -731,7 +732,7 @@ public class Indexes {
     public static final Index UQ_DRIVE_SPACE_PERSONAL_OWNER = Indexes0.UQ_DRIVE_SPACE_PERSONAL_OWNER;
     public static final Index UQ_DRIVE_STAR_USER_FILE = Indexes0.UQ_DRIVE_STAR_USER_FILE;
     public static final Index UQ_DRIVE_STAR_USER_FOLDER = Indexes0.UQ_DRIVE_STAR_USER_FOLDER;
-    public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Indexes0.UQ_DRIVE_TRANSFER_LINK_TOKEN;
+    public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Indexes1.UQ_DRIVE_TRANSFER_LINK_TOKEN;
     public static final Index UQ_EMAIL_FOLDER_TRASH = Indexes1.UQ_EMAIL_FOLDER_TRASH;
     public static final Index UQ_EVENT_EXTERNAL = Indexes1.UQ_EVENT_EXTERNAL;
     public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Indexes1.UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY;
@@ -968,6 +969,7 @@ public class Indexes {
         public static final Index IDX_FILE_EXPIRES_AT = Internal.createIndex(DSL.name("idx_file_expires_at"), File.FILE, new OrderField[] { File.FILE.EXPIRES_AT }, false);
         public static final Index IDX_FILE_PREVIEW_TENANT = Internal.createIndex(DSL.name("idx_file_preview_tenant"), FilePreview.FILE_PREVIEW, new OrderField[] { FilePreview.FILE_PREVIEW.TENANT_ID }, false);
         public static final Index IDX_FILE_TENANT = Internal.createIndex(DSL.name("idx_file_tenant"), File.FILE, new OrderField[] { File.FILE.TENANT_ID }, false);
+        public static final Index IDX_FILE_THUMBNAIL_RETRY = Internal.createIndex(DSL.name("idx_file_thumbnail_retry"), File.FILE, new OrderField[] { File.FILE.TENANT_ID, File.FILE.THUMBNAIL_RETRY_AT }, false);
         public static final Index IDX_FILE_UPLOADED_BY = Internal.createIndex(DSL.name("idx_file_uploaded_by"), File.FILE, new OrderField[] { File.FILE.UPLOADED_BY }, false);
         public static final Index IDX_GENIA_LOGIN_SESSION_TENANT_EXPIRES = Internal.createIndex(DSL.name("idx_genia_login_session_tenant_expires"), GeniaLoginSession.GENIA_LOGIN_SESSION, new OrderField[] { GeniaLoginSession.GENIA_LOGIN_SESSION.TENANT_ID, GeniaLoginSession.GENIA_LOGIN_SESSION.EXPIRES_AT }, false);
         public static final Index IDX_HOME_ACTION_PROPOSAL_SESSION = Internal.createIndex(DSL.name("idx_home_action_proposal_session"), HomeActionProposal.HOME_ACTION_PROPOSAL, new OrderField[] { HomeActionProposal.HOME_ACTION_PROPOSAL.SESSION_ID, HomeActionProposal.HOME_ACTION_PROPOSAL.STATUS }, false);
@@ -1256,10 +1258,10 @@ public class Indexes {
         public static final Index UQ_DRIVE_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_drive_space_personal_owner"), DriveSpace.DRIVE_SPACE, new OrderField[] { DriveSpace.DRIVE_SPACE.TENANT_ID, DriveSpace.DRIVE_SPACE.OWNER_ID }, true);
         public static final Index UQ_DRIVE_STAR_USER_FILE = Internal.createIndex(DSL.name("uq_drive_star_user_file"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FILE_ID }, true);
         public static final Index UQ_DRIVE_STAR_USER_FOLDER = Internal.createIndex(DSL.name("uq_drive_star_user_folder"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FOLDER_ID }, true);
-        public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Internal.createIndex(DSL.name("uq_drive_transfer_link_token"), DriveTransferLink.DRIVE_TRANSFER_LINK, new OrderField[] { DriveTransferLink.DRIVE_TRANSFER_LINK.TOKEN_HASH }, true);
     }
 
     private static class Indexes1 {
+        public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Internal.createIndex(DSL.name("uq_drive_transfer_link_token"), DriveTransferLink.DRIVE_TRANSFER_LINK, new OrderField[] { DriveTransferLink.DRIVE_TRANSFER_LINK.TOKEN_HASH }, true);
         public static final Index UQ_EMAIL_FOLDER_TRASH = Internal.createIndex(DSL.name("uq_email_folder_trash"), EmailFolder.EMAIL_FOLDER, new OrderField[] { EmailFolder.EMAIL_FOLDER.ACCOUNT_ID }, true);
         public static final Index UQ_EVENT_EXTERNAL = Internal.createIndex(DSL.name("uq_event_external"), CalendarEvent.CALENDAR_EVENT, new OrderField[] { CalendarEvent.CALENDAR_EVENT.CALENDAR_ID, CalendarEvent.CALENDAR_EVENT.EXTERNAL_ID }, true);
         public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Internal.createIndex(DSL.name("uq_issue_project_import_source_key"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.PROJECT_ID, Issue.ISSUE.IMPORT_SOURCE_KEY }, true);
