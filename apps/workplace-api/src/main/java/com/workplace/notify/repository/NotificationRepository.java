@@ -1,5 +1,7 @@
 package com.workplace.notify.repository;
 
+import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT;
+import static com.workplace.jooq.Tables.APPROVAL_LINE_STEP;
 import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
@@ -231,6 +233,22 @@ public class NotificationRepository {
     insert.execute();
   }
 
+  /** 결재 알림(WP-3196) — 받는 사람 수와 상관없이 여러 행 INSERT 한 문장. actorId 는 처리 불가 알림이면 null. */
+  public void insertApprovalNotifications(
+      List<Long> recipientIds, NotificationType type, Long actorId, long documentId) {
+    var insert =
+        dsl.insertInto(
+            NOTIFICATION,
+            NOTIFICATION.RECIPIENT_ID,
+            NOTIFICATION.ACTOR_ID,
+            NOTIFICATION.TYPE,
+            NOTIFICATION.APPROVAL_DOCUMENT_ID);
+    for (Long recipientId : recipientIds) {
+      insert = insert.values(recipientId, actorId, type.name(), documentId);
+    }
+    insert.execute();
+  }
+
   /**
    * 노트 공유 알림 1건 insert(WP-579) — actor 있음, wiki_page_id 사용, message 는 WIKI_SHARED 의 보낸 사람 메시지(없으면
    * null). 노트가 지워지면 FK CASCADE 로 행도 함께 사라진다.
@@ -411,6 +429,19 @@ public class NotificationRepository {
       Field<OffsetDateTime> cursorSortField,
       NotificationCursor cursor,
       OrderField<?>... order) {
+    // 차례 알림에서 받는 사람이 지금 그 문서의 차례 단계 사용자이면 그 단계 종류(APPROVAL·AGREEMENT), 아니면 null(WP-3196).
+    // 다른 결재 알림은 지금 차례 단계가 있어도 null 이다.
+    Field<String> turnKind =
+        DSL.field(
+                DSL.select(APPROVAL_LINE_STEP.KIND)
+                    .from(APPROVAL_LINE_STEP)
+                    .where(NOTIFICATION.TYPE.eq(NotificationType.APPROVAL_TURN.name()))
+                    .and(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(NOTIFICATION.APPROVAL_DOCUMENT_ID))
+                    .and(APPROVAL_LINE_STEP.STATE.eq("CURRENT"))
+                    .and(APPROVAL_LINE_STEP.USER_ID.eq(recipientId))
+                    // 한 사람이 같은 문서의 차례 단계를 둘 가져도 스칼라 서브쿼리가 오류 나지 않게 한 건만
+                    .limit(1))
+            .as("approval_turn_kind");
     // 커서 조건 — 시각은 timestamptz 와 비교하므로 UTC OffsetDateTime 으로 바꿔 넘긴다
     Condition afterCursor =
         cursor == null
@@ -445,7 +476,11 @@ public class NotificationRepository {
             NOTIFICATION.BOARD_POST_ID,
             BOARD_POST.TITLE,
             BOARD_POST.BOARD_ID,
-            BOARD.NAME)
+            BOARD.NAME,
+            NOTIFICATION.APPROVAL_DOCUMENT_ID,
+            APPROVAL_DOCUMENT.TITLE,
+            APPROVAL_DOCUMENT.DOC_NUMBER,
+            turnKind)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(NOTIFICATION.ISSUE_ID))
@@ -459,6 +494,8 @@ public class NotificationRepository {
         .on(BOARD_POST.ID.eq(NOTIFICATION.BOARD_POST_ID))
         .leftJoin(BOARD)
         .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .leftJoin(APPROVAL_DOCUMENT)
+        .on(APPROVAL_DOCUMENT.ID.eq(NOTIFICATION.APPROVAL_DOCUMENT_ID))
         .leftJoin(USER)
         .on(USER.ID.eq(NOTIFICATION.ACTOR_ID))
         .where(
@@ -513,7 +550,11 @@ public class NotificationRepository {
                   r.get(NOTIFICATION.BOARD_POST_ID),
                   r.get(BOARD_POST.TITLE),
                   r.get(BOARD_POST.BOARD_ID),
-                  r.get(BOARD.NAME));
+                  r.get(BOARD.NAME),
+                  r.get(NOTIFICATION.APPROVAL_DOCUMENT_ID),
+                  r.get(APPROVAL_DOCUMENT.TITLE),
+                  r.get(APPROVAL_DOCUMENT.DOC_NUMBER),
+                  r.get(turnKind));
             });
   }
 
@@ -603,7 +644,34 @@ public class NotificationRepository {
     return issueReadable
         .and(eventReadable)
         .and(wikiReadableByRecipient(recipientId))
-        .and(boardReadableByRecipient(recipientId, recipientIsBoardManager));
+        .and(boardReadableByRecipient(recipientId, recipientIsBoardManager))
+        .and(approvalReadableByRecipient(recipientId));
+  }
+
+  /**
+   * 결재 알림이면 받는 사람이 그 문서를 지금도 볼 수 있어야 한다(WP-3196) — 기안자이거나 결재선(결재·합의·참조)에 든 사람. 결재선에서 빠진 사람에게 문서
+   * 제목·번호를 계속 보여 주지 않는다. 결재 모듈을 부르지 않고 jOOQ 표로 직접 판정한다(모듈 경계).
+   */
+  private static Condition approvalReadableByRecipient(long recipientId) {
+    var doc = APPROVAL_DOCUMENT.as("nr_ad");
+    var step = APPROVAL_LINE_STEP.as("nr_as");
+    return NOTIFICATION
+        .APPROVAL_DOCUMENT_ID
+        .isNull()
+        .or(
+            DSL.exists(
+                DSL.selectOne()
+                    .from(doc)
+                    .where(doc.ID.eq(NOTIFICATION.APPROVAL_DOCUMENT_ID))
+                    .and(
+                        doc.DRAFTER_ID
+                            .eq(recipientId)
+                            .or(
+                                DSL.exists(
+                                    DSL.selectOne()
+                                        .from(step)
+                                        .where(step.DOCUMENT_ID.eq(doc.ID))
+                                        .and(step.USER_ID.eq(recipientId)))))));
   }
 
   /**

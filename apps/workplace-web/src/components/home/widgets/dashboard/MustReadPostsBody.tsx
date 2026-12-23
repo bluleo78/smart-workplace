@@ -4,7 +4,6 @@ import { Megaphone } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
-import { CountBadge } from '@/components/CountBadge'
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMustReadPosts } from '@/hooks/queries/useBoardMustRead'
@@ -16,24 +15,14 @@ import type { BoardPostRow } from '@/types/board'
 
 import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
+import { WidgetHeaderCount } from './WidgetHeaderCount'
 
 const ALL_LINK = { label: '게시판·필독 전체 보기', to: '/board/must-read' }
 
 /** 제목 옆 빨간 건수 배지 — 보이는 행 수가 아니라 확인 안 한 전체 수. 0 이면 없다. 낭독은 맨 숫자 대신 「N건」. */
 export function MustReadPostsCount() {
   const { data } = useMustReadPosts()
-  const total = data?.totalElements ?? 0
-  if (total <= 0) return null
-  return (
-    <>
-      <span aria-hidden="true" className="inline-flex">
-        <CountBadge count={total} data-testid="dash-must-read-count" />
-      </span>
-      {/* 앞 공백 — 낭독 이름이 「필독23건」으로 붙지 않게(flex 안 공백 글자는 자리를 차지하지 않는다). */}
-      {' '}
-      <span className="sr-only">{total}건</span>
-    </>
-  )
+  return <WidgetHeaderCount total={data?.totalElements ?? 0} testId="dash-must-read-count" />
 }
 
 export default function MustReadPostsBody({

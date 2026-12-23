@@ -16,6 +16,7 @@ import com.workplace.approval.dto.LineStepInput;
 import com.workplace.approval.exception.ApprovalDocumentConflictException;
 import com.workplace.approval.exception.ApprovalDocumentNotFoundException;
 import com.workplace.global.org.Departments;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.jooq.tables.UserGroup;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -226,6 +227,53 @@ public class ApprovalDocumentRepository {
         .where(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(documentId))
         .and(APPROVAL_LINE_STEP.SEQ.eq(seq))
         .execute();
+  }
+
+  /**
+   * 차례인 결재자 처리 불가를 seq 단계까지 알렸다고 표시한다 — 같은 단계를 다시 알리지 않게(WP-3196).
+   *
+   * @return 아직 진행 중이고 지금 차례가 seq 이며 처음 표시했으면 true. 그사이 회수·처리됐거나 이미 알렸으면 false
+   */
+  @Transactional
+  public boolean markUnavailableNotified(long id, int seq) {
+    return dsl.update(APPROVAL_DOCUMENT)
+            .set(APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ, seq)
+            .where(APPROVAL_DOCUMENT.ID.eq(id))
+            .and(APPROVAL_DOCUMENT.STATUS.eq(DocumentStatus.IN_PROGRESS.name()))
+            .and(APPROVAL_DOCUMENT.CURRENT_SEQ.eq(seq))
+            .and(APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ.isDistinctFrom(seq))
+            .execute()
+        > 0;
+  }
+
+  /** 차례인 사람이 처리할 수 없는데 아직 알리지 않은 문서와 그 차례 단계. */
+  public record TurnRef(long documentId, long drafterId, int seq) {}
+
+  /**
+   * 진행 중(IN_PROGRESS)이고 차례 단계(current_seq)의 사람이 더는 결재할 수 없으며(활성 사람이 아님 — 결재선 배정과 같은 기준), 그 단계를 아직
+   * 처리 불가로 알리지 않은(unavailable_notified_seq 가 다르거나 NULL) 문서를 모은다. 주기 점검의 대상 목록이다.
+   */
+  @Transactional(readOnly = true)
+  public List<TurnRef> findUnavailableTurns() {
+    return dsl.select(
+            APPROVAL_DOCUMENT.ID, APPROVAL_DOCUMENT.DRAFTER_ID, APPROVAL_DOCUMENT.CURRENT_SEQ)
+        .from(APPROVAL_DOCUMENT)
+        .join(APPROVAL_LINE_STEP)
+        .on(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
+        .and(APPROVAL_LINE_STEP.SEQ.eq(APPROVAL_DOCUMENT.CURRENT_SEQ))
+        .where(APPROVAL_DOCUMENT.STATUS.eq(DocumentStatus.IN_PROGRESS.name()))
+        .and(
+            APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ.isDistinctFrom(
+                APPROVAL_DOCUMENT.CURRENT_SEQ))
+        .andNot(
+            Departments.activeHumanMember(
+                APPROVAL_LINE_STEP.USER_ID, DSL.val(TenantContext.require())))
+        .fetch(
+            r ->
+                new TurnRef(
+                    r.get(APPROVAL_DOCUMENT.ID),
+                    r.get(APPROVAL_DOCUMENT.DRAFTER_ID),
+                    r.get(APPROVAL_DOCUMENT.CURRENT_SEQ)));
   }
 
   /** 문서의 지금 차례를 다음 단계로 옮긴다(version 은 {@link #lockVersion} 이 이미 올렸다). */

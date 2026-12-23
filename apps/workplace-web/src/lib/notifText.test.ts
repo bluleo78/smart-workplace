@@ -180,3 +180,15 @@ describe('게시판 새 글 문구 (WP-3158)', () => {
     expect(notificationAction(n({ type: 'BOARD_POST_REMINDED' }))).toBe('님이 필독 글 확인을 요청했습니다');
   });
 });
+
+// WP-3196 — 결재 알림 6종 문구(서버 푸시와 같은 문구).
+describe('notificationAction — 결재 (WP-3196)', () => {
+  it('종류별 문구', () => {
+    expect(notificationAction(n({ type: 'APPROVAL_TURN' }))).toBe('결재 차례입니다');
+    expect(notificationAction(n({ type: 'APPROVAL_REFERENCE' }))).toBe('참조로 지정됐습니다');
+    expect(notificationAction(n({ type: 'APPROVAL_APPROVED' }))).toBe('결재가 완료됐습니다');
+    expect(notificationAction(n({ type: 'APPROVAL_REJECTED' }))).toBe('반려됐습니다');
+    expect(notificationAction(n({ type: 'APPROVAL_HELD' }))).toBe('보류됐습니다');
+    expect(notificationAction(n({ type: 'APPROVAL_APPROVER_UNAVAILABLE' }))).toBe('결재자가 처리할 수 없습니다 — 관리자에게 알리거나, 아직 승인 전이면 회수 뒤 다시 기안해 주세요');
+  });
+});

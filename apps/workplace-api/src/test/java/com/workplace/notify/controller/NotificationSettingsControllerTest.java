@@ -65,10 +65,13 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
   void get_returnsDefaultsMatrix() throws Exception {
     mvc.perform(get(URL).header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.apps", hasSize(6)))
+        .andExpect(jsonPath("$.apps", hasSize(7)))
         .andExpect(
-            jsonPath("$.apps[*].app", contains("ISSUE", "CHAT", "CALENDAR", "WIKI", "BOARD", "AI")))
-        .andExpect(jsonPath("$.apps[*].enabled", contains(true, true, true, true, true, true)))
+            jsonPath(
+                "$.apps[*].app",
+                contains("ISSUE", "CHAT", "CALENDAR", "WIKI", "BOARD", "APPROVAL", "AI")))
+        .andExpect(
+            jsonPath("$.apps[*].enabled", contains(true, true, true, true, true, true, true)))
         .andExpect(jsonPath("$.apps[0].items", hasSize(8)))
         .andExpect(jsonPath("$.apps[1].items", hasSize(2)))
         .andExpect(jsonPath("$.apps[2].items", hasSize(5)))
@@ -76,7 +79,11 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.apps[4].items", hasSize(2)))
         .andExpect(jsonPath(item("BOARD_MUST_READ_REMINDER", "human"), contains(true)))
         .andExpect(jsonPath(item("BOARD_MUST_READ_REMINDER", "agent"), contains(true)))
-        .andExpect(jsonPath("$.apps[5].items", hasSize(3)))
+        .andExpect(jsonPath("$.apps[5].items", hasSize(4)))
+        .andExpect(jsonPath(item("APPROVAL_TURN", "human"), contains(true)))
+        .andExpect(jsonPath(item("APPROVAL_TURN", "agent"), contains(nullValue())))
+        .andExpect(jsonPath(item("APPROVAL_RESULT", "agent"), contains(nullValue())))
+        .andExpect(jsonPath("$.apps[6].items", hasSize(3)))
         .andExpect(jsonPath(item("BOARD_NEW_POST", "human"), contains(true)))
         .andExpect(jsonPath(item("BOARD_NEW_POST", "agent"), contains(true)))
         .andExpect(jsonPath("$.apps[0].items[0].item").value("ISSUE_ASSIGNED"))
@@ -243,7 +250,7 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
 
     mvc.perform(get(URL).header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.apps", hasSize(6)))
+        .andExpect(jsonPath("$.apps", hasSize(7)))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "human"), contains(true)));
   }
 

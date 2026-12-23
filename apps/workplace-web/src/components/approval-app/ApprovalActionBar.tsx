@@ -1,6 +1,5 @@
 // 결재 처리(WP-3194) — 서버 myActions 로만 단추를 보이고, 의견 입력·확인 대화 상자·요청·이동을 한곳에서 맡는다.
 // 단추(머리말 오른쪽 위/모바일 아래 고정)와 의견 칸(본문 아래)이 떨어져 있어 상태를 훅 하나가 쥐고 조각을 내준다.
-import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -17,8 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { approvalKeys } from '@/hooks/queries/approvalKeys'
-import { useApprovalAction } from '@/hooks/queries/useApproval'
+import { useApprovalAction, useRefreshApproval } from '@/hooks/queries/useApproval'
 import { extractApiError } from '@/lib/api-error'
 import { boxPath, documentPath } from '@/lib/approval/boxes'
 import { actionLabel, COMMENT_REQUIRED } from '@/lib/approval/display'
@@ -46,7 +44,7 @@ export interface ApprovalActionParts {
 
 export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionParts {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
+  const refresh = useRefreshApproval()
   const act = useApprovalAction()
   const [comment, setComment] = useState('')
   const [missing, setMissing] = useState(false)
@@ -89,7 +87,7 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
       toast.error(extractApiError(e, `${actionLabel(action)}하지 못했습니다`))
       // 다른 사람이 먼저 처리했거나(409) 그사이 문서 상태가 바뀌어 거절됐다(400·403·404) — 어느 쪽이든
       // 화면의 단추(myActions)가 낡았을 수 있으니 최신 문서·목록을 다시 읽는다.
-      void queryClient.invalidateQueries({ queryKey: approvalKeys.all })
+      void refresh()
     } finally {
       locked.current = false
     }

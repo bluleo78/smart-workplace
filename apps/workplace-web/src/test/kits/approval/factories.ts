@@ -51,6 +51,7 @@ export function createApprovalSummary(over: Partial<ApprovalDocumentSummary> = {
     submittedAt: '2026-12-22T03:00:00Z',
     updatedAt: '2026-12-22T03:00:00Z',
     version: 1,
+    myTurnKind: null,
     ...over,
   }
 }

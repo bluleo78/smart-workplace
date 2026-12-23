@@ -6,6 +6,7 @@ import type { NotificationResponse } from '@/types/notification'
 import {
   aiLimitWaitPath,
   isAiLimitWaitType,
+  isApprovalType,
   isAssistantLoginExpiryType,
   isBoardPostType,
   isMailSendFailedType,
@@ -339,5 +340,32 @@ describe('게시판 새 글 알림', () => {
     expect(notifLabel(post())).toBe('휴무 안내')
     expect(notifLabel(post({ boardPostTitle: null }))).toBe('게시글')
     expect(notifLabel(post({ boardPostTitle: '' }))).toBe('게시글')
+  })
+})
+
+// WP-3196 — 결재 알림은 종류별 목록 문맥(box)을 붙여 문서로 연다(서버 푸시 URL 과 같은 표).
+describe('결재 알림', () => {
+  const doc = (type: NotificationResponse['type'], over: Partial<NotificationResponse> = {}) =>
+    notif({ type, approvalDocumentId: 12, approvalTitle: '휴가 신청', approvalDocNumber: 'HR-2026-0007', ...over })
+
+  it('종류별 box 로 문서를 연다', () => {
+    expect(notifTarget(doc('APPROVAL_TURN'))).toBe('/approval/documents/12?box=pending')
+    expect(notifTarget(doc('APPROVAL_REFERENCE'))).toBe('/approval/documents/12?box=reference')
+    expect(notifTarget(doc('APPROVAL_APPROVED'))).toBe('/approval/documents/12?box=my-approved')
+    expect(notifTarget(doc('APPROVAL_REJECTED'))).toBe('/approval/documents/12?box=my-rejected')
+    expect(notifTarget(doc('APPROVAL_HELD'))).toBe('/approval/documents/12?box=my-in-progress')
+    expect(notifTarget(doc('APPROVAL_APPROVER_UNAVAILABLE'))).toBe('/approval/documents/12?box=my-in-progress')
+  })
+
+  it('문서 id 가 없으면 기존 기본 동작(이슈 키가 남아 있어도 이슈로 새지 않는다)', () => {
+    expect(notifTarget(doc('APPROVAL_TURN', { approvalDocumentId: null, projectKey: '' as never }))).toBe('/me/tasks/assigned')
+  })
+
+  it('제목은 [번호] 제목, 번호가 없으면 제목만', () => {
+    expect(notifLabel(doc('APPROVAL_TURN'))).toBe('[HR-2026-0007] 휴가 신청')
+    expect(notifLabel(doc('APPROVAL_TURN', { approvalDocNumber: null }))).toBe('휴가 신청')
+    expect(notifLabel(doc('APPROVAL_TURN', { approvalTitle: null, approvalDocNumber: null }))).toBe('결재 문서')
+    expect(isApprovalType(doc('APPROVAL_HELD'))).toBe(true)
+    expect(isApprovalType(notif({ type: 'COMMENTED' }))).toBe(false)
   })
 })

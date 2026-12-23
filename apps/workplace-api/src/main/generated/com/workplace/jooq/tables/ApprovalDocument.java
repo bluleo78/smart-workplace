@@ -10,6 +10,7 @@ import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
 import com.workplace.jooq.tables.ApprovalHistory.ApprovalHistoryPath;
 import com.workplace.jooq.tables.ApprovalLineStep.ApprovalLineStepPath;
+import com.workplace.jooq.tables.Notification.NotificationPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.UserGroup.UserGroupPath;
@@ -173,6 +174,12 @@ public class ApprovalDocument extends TableImpl<ApprovalDocumentRecord> {
      * The column <code>public.approval_document.updated_at</code>.
      */
     public final TableField<ApprovalDocumentRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column
+     * <code>public.approval_document.unavailable_notified_seq</code>.
+     */
+    public final TableField<ApprovalDocumentRecord, Integer> UNAVAILABLE_NOTIFIED_SEQ = createField(DSL.name("unavailable_notified_seq"), SQLDataType.INTEGER, this, "");
 
     private ApprovalDocument(Name alias, Table<ApprovalDocumentRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -352,6 +359,19 @@ public class ApprovalDocument extends TableImpl<ApprovalDocumentRecord> {
             _approvalLineStep = new ApprovalLineStepPath(this, null, Keys.APPROVAL_LINE_STEP__APPROVAL_LINE_STEP_DOCUMENT_ID_FKEY.getInverseKey());
 
         return _approvalLineStep;
+    }
+
+    private transient NotificationPath _notification;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.notification</code> table
+     */
+    public NotificationPath notification() {
+        if (_notification == null)
+            _notification = new NotificationPath(this, null, Keys.NOTIFICATION__NOTIFICATION_APPROVAL_DOCUMENT_ID_FKEY.getInverseKey());
+
+        return _notification;
     }
 
     @Override

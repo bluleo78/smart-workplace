@@ -309,6 +309,22 @@ public class ApprovalDocumentRecord extends UpdatableRecordImpl<ApprovalDocument
         return (OffsetDateTime) get(18);
     }
 
+    /**
+     * Setter for
+     * <code>public.approval_document.unavailable_notified_seq</code>.
+     */
+    public void setUnavailableNotifiedSeq(Integer value) {
+        set(19, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.approval_document.unavailable_notified_seq</code>.
+     */
+    public Integer getUnavailableNotifiedSeq() {
+        return (Integer) get(19);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -332,7 +348,7 @@ public class ApprovalDocumentRecord extends UpdatableRecordImpl<ApprovalDocument
     /**
      * Create a detached, initialised ApprovalDocumentRecord
      */
-    public ApprovalDocumentRecord(Long id, Long tenantId, Long formId, JSONB formSnapshot, String title, String body, JSONB fieldValues, Boolean urgent, String status, String docNumber, Long drafterId, Long draftDeptId, Integer currentSeq, Long sourceDocumentId, Integer version, OffsetDateTime submittedAt, OffsetDateTime completedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public ApprovalDocumentRecord(Long id, Long tenantId, Long formId, JSONB formSnapshot, String title, String body, JSONB fieldValues, Boolean urgent, String status, String docNumber, Long drafterId, Long draftDeptId, Integer currentSeq, Long sourceDocumentId, Integer version, OffsetDateTime submittedAt, OffsetDateTime completedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, Integer unavailableNotifiedSeq) {
         super(ApprovalDocument.APPROVAL_DOCUMENT);
 
         setId(id);
@@ -354,6 +370,7 @@ public class ApprovalDocumentRecord extends UpdatableRecordImpl<ApprovalDocument
         setCompletedAt(completedAt);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setUnavailableNotifiedSeq(unavailableNotifiedSeq);
         resetTouchedOnNotNull();
     }
 }

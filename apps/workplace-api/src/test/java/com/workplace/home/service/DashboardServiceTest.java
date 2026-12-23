@@ -44,6 +44,7 @@ class DashboardServiceTest extends IntegrationTestBase {
             "synthesis",
             "quick_actions",
             "must_read_posts",
+            "approval_pending",
             "my_tasks",
             "calendar_today",
             "notifications",
@@ -67,13 +68,14 @@ class DashboardServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void 모바일_기본_레이아웃은_핵심_7종을_count3_펼침으로_반환한다() {
+  void 모바일_기본_레이아웃은_핵심_8종을_count3_펼침으로_반환한다() {
     long userId = insertUser("dashboard_mobile_test_" + System.nanoTime());
     DashboardResponse res = service.get(userId, DashboardDevice.MOBILE);
     assertThat(res.widgets().stream().map(DashboardWidgetConfig::type).toList())
         .containsExactly(
             "synthesis",
             "must_read_posts",
+            "approval_pending",
             "my_tasks",
             "calendar_today",
             "notifications",

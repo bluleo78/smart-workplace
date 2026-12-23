@@ -13,6 +13,7 @@ import com.workplace.approval.dto.ApprovalDocument;
 import com.workplace.approval.dto.ApprovalDocument.LineStep;
 import com.workplace.approval.exception.ApprovalForbiddenException;
 import com.workplace.approval.exception.ApprovalStateException;
+import com.workplace.approval.outbound.ApprovalNotifyKind;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository.DocumentRow;
 import java.util.List;
@@ -32,6 +33,7 @@ public class ApprovalActionService {
 
   private final ApprovalDocumentRepository repository;
   private final ApprovalDocumentService documentService;
+  private final ApprovalNotifier notifier;
 
   /**
    * 처리 한 건(APPROVE·AGREE·DISAGREE·REJECT·HOLD·WITHDRAW) — 처리 뒤 상세를 돌려준다. 처리마다 이력 한 줄(단계 순서·의견)을
@@ -106,20 +108,27 @@ public class ApprovalActionService {
         if (next.isPresent()) {
           repository.setStepState(id, next.get().seq(), StepState.CURRENT);
           repository.moveTurn(id, next.get().seq());
+          notifier.turnStarted(id, row.drafterId(), userId, next.get().userId(), next.get().seq());
         } else {
           repository.finish(id, DocumentStatus.APPROVED);
+          notifier.result(id, ApprovalNotifyKind.APPROVED, userId, row.drafterId());
         }
       }
       case DISAGREE -> {
         repository.decideStep(id, seq, StepState.DISAGREED, comment);
         repository.finish(id, DocumentStatus.REJECTED);
+        notifier.result(id, ApprovalNotifyKind.REJECTED, userId, row.drafterId());
       }
       case REJECT -> {
         repository.decideStep(id, seq, StepState.REJECTED, comment);
         repository.finish(id, DocumentStatus.REJECTED);
+        notifier.result(id, ApprovalNotifyKind.REJECTED, userId, row.drafterId());
       }
       // 보류는 상태·차례를 그대로 두고 표시만 — 같은 사람이 다시 승인·반려한다.
-      case HOLD -> repository.holdStep(id, seq, comment);
+      case HOLD -> {
+        repository.holdStep(id, seq, comment);
+        notifier.result(id, ApprovalNotifyKind.HELD, userId, row.drafterId());
+      }
       default -> throw new IllegalStateException("처리 동작이 아닙니다: " + action);
     }
     repository.insertHistory(id, userId, action, seq, comment);

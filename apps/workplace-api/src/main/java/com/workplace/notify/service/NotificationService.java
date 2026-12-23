@@ -714,6 +714,12 @@ public class NotificationService {
     publishPush(type, PushCategory.of(type), List.of(recipientId), actorId, null, pageId);
   }
 
+  /** 받는 사람이 모두 사람일 때 {@link #allowed} 에 줄 종류 표 — 받는 사람의 종류를 다시 조회하지 않게 한다. */
+  private static Map<Long, String> humanKinds(List<Long> userIds) {
+    return userIds.stream()
+        .collect(Collectors.toMap(id -> id, id -> UserKind.HUMAN, (first, second) -> first));
+  }
+
   /**
    * 게시판 글 알림(새 글 WP-3158·필독 다시 알림 WP-3167) — 받는 사람(게시판이 정한 사람들)에 알림 설정 필터를 걸고 한 문장으로 모두 넣은 뒤
    * SSE·푸시.
@@ -725,10 +731,7 @@ public class NotificationService {
   public void createBoardPostAndFanOut(
       NotificationType type, List<Long> recipientIds, long actorId, long boardId, long postId) {
     // 받는 사람은 이미 사람만이라 종류 조회는 보낸 사람 한 명분이면 된다.
-    Map<Long, String> humans =
-        recipientIds.stream()
-            .collect(Collectors.toMap(id -> id, id -> UserKind.HUMAN, (first, second) -> first));
-    List<Long> recipients = allowed(recipientIds, type, actorId, humans);
+    List<Long> recipients = allowed(recipientIds, type, actorId, humanKinds(recipientIds));
     if (recipients.isEmpty()) return;
     repo.insertBoardPostNotifications(recipients, type, actorId, postId);
     registry.fanOut(
@@ -739,6 +742,29 @@ public class NotificationService {
     if (tenantId == null) return;
     publisher.publishEvent(
         InboxPushRequestedEvent.boardPost(tenantId, type, recipients, actorId, postId));
+  }
+
+  /**
+   * 결재 알림(WP-3196) — 받는 사람(결재가 정해 이미 행위자를 뺀 사람들)에 알림 설정 필터를 걸고 한 문장으로 모두 넣은 뒤 SSE·푸시.
+   *
+   * @param type APPROVAL_* 여섯 종류 중 하나 — 설정 줄이 종류마다 다르다
+   * @param actorId 행위자, 결재자 처리 불가 알림은 null(「사람이」 칸으로 판정)
+   */
+  @Transactional
+  public void createApprovalAndFanOut(
+      NotificationType type, List<Long> recipientIds, Long actorId, long documentId) {
+    // 받는 사람은 결재선·기안자라 사람이다 — 종류 조회는 행위자 한 명분이면 된다.
+    List<Long> recipients = allowed(recipientIds, type, actorId, humanKinds(recipientIds));
+    if (recipients.isEmpty()) return;
+    repo.insertApprovalNotifications(recipients, type, actorId, documentId);
+    registry.fanOut(
+        recipients,
+        "notify.created",
+        Map.of("type", type.name(), "approvalDocumentId", documentId));
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) return;
+    publisher.publishEvent(
+        InboxPushRequestedEvent.approval(tenantId, type, recipients, actorId, documentId));
   }
 
   /**

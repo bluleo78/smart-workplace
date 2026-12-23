@@ -43,6 +43,10 @@ class NotificationSettingItemTest {
           new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true),
           new Row(BOARD_NEW_POST, NotificationApp.BOARD, true, true),
           new Row(BOARD_MUST_READ_REMINDER, NotificationApp.BOARD, true, true),
+          new Row(APPROVAL_TURN, NotificationApp.APPROVAL, true, null),
+          new Row(APPROVAL_REFERENCE, NotificationApp.APPROVAL, true, null),
+          new Row(APPROVAL_RESULT, NotificationApp.APPROVAL, true, null),
+          new Row(APPROVAL_APPROVER_UNAVAILABLE, NotificationApp.APPROVAL, true, null),
           new Row(AI_LIMIT_PERSONAL, NotificationApp.AI, null, true),
           new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true),
           new Row(AGENT_NODE_DISK, NotificationApp.AI, true, null));
@@ -119,6 +123,28 @@ class NotificationSettingItemTest {
       assertThat(item.has(actor)).as("%s/%s 칸 있음", item, actor).isTrue();
       assertThat(item.defaultFor(actor)).as("%s/%s 기본값", item, actor).isEqualTo(expected);
     }
+  }
+
+  /** 결재 알림(WP-3196) 6종 매핑 — 완료·반려·보류는 「결과」 한 줄, 네 줄 모두 「AI가」 칸이 없다. */
+  @Test
+  void approvalTypes_mapToApprovalItems() {
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_TURN)).isEqualTo(APPROVAL_TURN);
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_REFERENCE))
+        .isEqualTo(APPROVAL_REFERENCE);
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_APPROVED))
+        .isEqualTo(APPROVAL_RESULT);
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_REJECTED))
+        .isEqualTo(APPROVAL_RESULT);
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_HELD))
+        .isEqualTo(APPROVAL_RESULT);
+    assertThat(NotificationSettingItem.of(NotificationType.APPROVAL_APPROVER_UNAVAILABLE))
+        .isEqualTo(APPROVAL_APPROVER_UNAVAILABLE);
+    assertThat(APPROVAL_TURN.has(AGENT)).isFalse();
+    assertThat(APPROVAL_REFERENCE.has(AGENT)).isFalse();
+    assertThat(APPROVAL_RESULT.has(AGENT)).isFalse();
+    assertThat(APPROVAL_APPROVER_UNAVAILABLE.has(AGENT)).isFalse();
+    // 행위자가 AI 여도 칸이 없으면 사람 칸으로 판정한다.
+    assertThat(APPROVAL_TURN.column(AGENT)).isEqualTo(HUMAN);
   }
 
   @Test

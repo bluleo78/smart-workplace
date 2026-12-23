@@ -2,10 +2,10 @@
 // 앱·항목·행위자별 알림 설정 타입(WP-913) — 백엔드 NotificationSettingsController 계약(GET/PUT /notification-settings)과 1:1.
 // e2e 팩토리가 상대 경로로 가져다 쓰므로 `@/` 별칭 import 를 두지 않는다.
 
-/** 알림 설정의 앱 묶음 — 응답 순서가 화면 카드 순서(이슈 → 채팅 → 캘린더 → 노트 → 게시판 → AI). */
-export type NotificationApp = 'ISSUE' | 'CHAT' | 'CALENDAR' | 'WIKI' | 'BOARD' | 'AI'
+/** 알림 설정의 앱 묶음 — 응답 순서가 화면 카드 순서(이슈 → 채팅 → 캘린더 → 노트 → 게시판 → 결재 → AI). */
+export type NotificationApp = 'ISSUE' | 'CHAT' | 'CALENDAR' | 'WIKI' | 'BOARD' | 'APPROVAL' | 'AI'
 
-/** 알림 설정의 한 줄(알림 종류 하나). 서버 enum NotificationSettingItem 과 같은 22개. */
+/** 알림 설정의 한 줄(알림 종류 하나). 서버 enum NotificationSettingItem 과 같은 26개. */
 export type NotificationSettingItem =
   | 'ISSUE_ASSIGNED'
   | 'ISSUE_COMMENTED'
@@ -27,6 +27,11 @@ export type NotificationSettingItem =
   | 'WIKI_ACCESS_APPROVED'
   | 'BOARD_NEW_POST' // 게시판 새 글(WP-3158)
   | 'BOARD_MUST_READ_REMINDER' // 필독 글 확인 요청(WP-3167)
+  // 전자결재(WP-3196) — TURN·REFERENCE 는 사람 칸만 있다. RESULT 는 완료·반려·보류를 한 줄로 묶는다.
+  | 'APPROVAL_TURN'
+  | 'APPROVAL_REFERENCE'
+  | 'APPROVAL_RESULT'
+  | 'APPROVAL_APPROVER_UNAVAILABLE'
   // AI 사용 한도 대기 알림 — 관리용 줄은 서버가 현재 워크스페이스 활성 관리자에게만 내려준다(WP-2236)
   | 'AI_LIMIT_PERSONAL'
   | 'AI_LIMIT_MANAGED'

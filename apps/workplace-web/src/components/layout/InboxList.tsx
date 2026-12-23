@@ -17,10 +17,13 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ApprovalQuickActions } from "@/components/approval-app/ApprovalQuickActions";
 import {
+  approvalLabel,
   boardPostLabel,
   isAgentNodeDiskType,
   isAiLimitWaitType,
+  isApprovalType,
   isAssistantLoginExpiryType,
   isBoardPostType,
   isCalendarType,
@@ -162,6 +165,7 @@ function InboxRelativeTime({ createdAt }: { createdAt: string }) {
  * props 가 모두 값이거나 안정 콜백이라 해당 알림·보기·되돌리기 진행 상태가 바뀐 행만 다시 그려진다.
  * @param unarchiving 이 행을 되돌리는 요청이 진행 중인가(aria-disabled 표시)
  * @param onOpen 행 클릭 — 읽음 처리 + 이동(부모가 최신 보기·이동 함수를 쥔 안정 콜백)
+ * @param onHandled 행에서 결재를 바로 처리함 — 이동 없이 읽음 처리만(안정 콜백)
  * @param onUnarchive 되돌리기 클릭(안정 콜백)
  */
 const InboxRow = memo(function InboxRow({
@@ -169,14 +173,18 @@ const InboxRow = memo(function InboxRow({
   isArchive,
   unarchiving,
   onOpen,
+  onHandled,
   onUnarchive,
 }: {
   n: NotificationResponse;
   isArchive: boolean;
   unarchiving: boolean;
   onOpen: (n: NotificationResponse) => void;
+  onHandled: (n: NotificationResponse) => void;
   onUnarchive: (e: React.MouseEvent<HTMLButtonElement>, id: number) => void;
 }) {
+  // 결재 차례 바로 처리(WP-3196) — 서버가 지금 내 차례일 때만 approvalTurnKind 를 싣는다. 보관함에는 두지 않는다.
+  const turnDocId = !isArchive && n.type === "APPROVAL_TURN" && n.approvalTurnKind ? n.approvalDocumentId : null;
   return (
     <li
       // data-inbox-row-id: 포커스 복구 훅(useListFocusRescue)의 행 표식 — 행이 빠지면 같은 자리 행으로 포커스를 옮긴다(WP-1845).
@@ -194,7 +202,9 @@ const InboxRow = memo(function InboxRow({
         onClick={() => onOpen(n)}
         // WP-1844: relative — 안의 sr-only(absolute)가 스크롤 영역 밖 기준으로 잡혀 페이지 넘침을 만들지 않게 한다.
         className={cn(
-          "relative flex w-full min-w-0 items-start gap-2 row-divider px-3 py-2 text-left text-sm hover:bg-accent/50 focus-visible:outline-offset-[-2px]",
+          "relative flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50 focus-visible:outline-offset-[-2px]",
+          // 바로 처리 단추가 붙는 행은 선을 단추 아래에만 긋는다 — 글과 단추 사이에 선이 있으면 어느 문서의 단추인지 헷갈린다.
+          turnDocId == null && "row-divider",
           !n.read && "bg-accent/20",
         )}
       >
@@ -283,6 +293,12 @@ const InboxRow = memo(function InboxRow({
               {n.message && (
                 <InboxMetaLine text={n.message} />
               )}
+            </>
+          ) : isApprovalType(n) ? (
+            // 결재 알림(WP-3196) — 행위자 없는 독립 문구 + 「[번호] 제목」 줄. 이슈 줄은 없다.
+            <>
+              <span className="font-medium">{notificationAction(n)}</span>
+              <InboxMetaLine text={approvalLabel(n)} />
             </>
           ) : isBoardPostType(n) ? (
             // 게시판 새 글(WP-3158) — 「○○님이 「게시판」에 글을 올렸습니다」 + 글 제목. 이슈 줄은 없다.
@@ -388,6 +404,12 @@ const InboxRow = memo(function InboxRow({
         >
           되돌리기
         </button>
+      )}
+      {/* 행 버튼의 형제(버튼 안 버튼 금지)로 제목 아래 줄에 두고, 바탕색을 행과 맞춰 한 덩어리로 보이게 한다. */}
+      {turnDocId != null && n.approvalTurnKind && (
+        <div className={cn("row-divider px-3 pb-2", !n.read && "bg-accent/20")} data-testid="inbox-approval-actions">
+          <ApprovalQuickActions documentId={turnDocId} kind={n.approvalTurnKind} compact onDone={() => onHandled(n)} />
+        </div>
       )}
     </li>
   );
@@ -674,13 +696,17 @@ export function InboxList({
   const latest = useLatestLayout({ isArchive, goTo, markRead, pendingIds, startUnarchive });
   // 상대 시각의 「지금」 — 창이 열려(조회 중) 있는 동안만 1분마다 갱신한다(WP-2886, InboxNowContext).
   const { now } = useMinuteNow(enabled ? "minute" : null);
+  // 읽음 처리만 — 보관함이 아니고 안 읽은 행일 때.
+  const onRowHandled = useCallback((n: NotificationResponse) => {
+    const cur = latest.current;
+    if (!cur.isArchive && !n.read) cur.markRead.mutate(n.id);
+  }, [latest]);
   // 행 클릭: (보관함이 아니고) 안읽음이면 읽음 처리 → onNavigate(패널 닫기 등) → 대상으로 이동.
   // 딥링크 규칙은 notifTarget() 공용 유틸과 동일(캘린더 알림→캘린더, 식별정보 없으면 인박스 대용 폴백).
   const onRowClick = useCallback((n: NotificationResponse) => {
-    const cur = latest.current;
-    if (!cur.isArchive && !n.read) cur.markRead.mutate(n.id);
-    cur.goTo(notifTarget(n));
-  }, [latest]);
+    onRowHandled(n);
+    latest.current.goTo(notifTarget(n));
+  }, [latest, onRowHandled]);
   // 보관함 줄 되돌리기 클릭 — 처리 중인 줄은 무시하고, 받아들인 클릭의 키보드 여부를 기억한 뒤 되돌린다.
   const onUnarchiveClick = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>, id: number) => {
@@ -817,6 +843,7 @@ export function InboxList({
                   isArchive={isArchive}
                   unarchiving={pendingIds.includes(n.id)}
                   onOpen={onRowClick}
+                  onHandled={onRowHandled}
                   onUnarchive={onUnarchiveClick}
                 />
               ))}

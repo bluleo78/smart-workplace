@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.approval.domain.ApprovalBox;
 import com.workplace.approval.domain.DocumentStatus;
+import com.workplace.approval.domain.StepKind;
 import com.workplace.approval.domain.StepState;
 import com.workplace.approval.dto.ApprovalDocumentPage;
 import com.workplace.approval.dto.ApprovalDocumentSummary;
@@ -68,6 +69,17 @@ public class ApprovalDocumentQueryService {
             DSL.field("{0}->>'name'", String.class, APPROVAL_DOCUMENT.FORM_SNAPSHOT),
             APPROVAL_FORM.NAME);
 
+    // 내 차례 종류 — 내가 CURRENT 인 단계의 종류. 한 문서에서 CURRENT 는 한 단계뿐이라 한 건으로 제한해도 같다.
+    ApprovalLineStep turn = APPROVAL_LINE_STEP.as("turn_st");
+    Field<String> myTurnKind =
+        DSL.field(
+            DSL.select(turn.KIND)
+                .from(turn)
+                .where(turn.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
+                .and(turn.USER_ID.eq(userId))
+                .and(turn.STATE.eq(StepState.CURRENT.name()))
+                .limit(1));
+
     List<ApprovalDocumentSummary> items =
         dsl.select(
                 APPROVAL_DOCUMENT.ID,
@@ -82,7 +94,8 @@ public class ApprovalDocumentQueryService {
                 APPROVAL_DOCUMENT.URGENT,
                 APPROVAL_DOCUMENT.SUBMITTED_AT,
                 APPROVAL_DOCUMENT.UPDATED_AT,
-                APPROVAL_DOCUMENT.VERSION)
+                APPROVAL_DOCUMENT.VERSION,
+                myTurnKind)
             .from(APPROVAL_DOCUMENT)
             .join(APPROVAL_FORM)
             .on(APPROVAL_FORM.ID.eq(APPROVAL_DOCUMENT.FORM_ID))
@@ -107,7 +120,8 @@ public class ApprovalDocumentQueryService {
                         r.get(APPROVAL_DOCUMENT.URGENT),
                         instantOrNull(r.get(APPROVAL_DOCUMENT.SUBMITTED_AT)),
                         instantOrNull(r.get(APPROVAL_DOCUMENT.UPDATED_AT)),
-                        r.get(APPROVAL_DOCUMENT.VERSION)));
+                        r.get(APPROVAL_DOCUMENT.VERSION),
+                        r.get(myTurnKind) == null ? null : StepKind.valueOf(r.get(myTurnKind))));
     return new ApprovalDocumentPage(items, total, p, s);
   }
 

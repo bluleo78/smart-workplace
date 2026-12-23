@@ -59,6 +59,8 @@ export interface ApprovalSetting {
 // 결재 DTO 타입(WP-3194) — 서버 com.workplace.approval.dto 와 필드명이 같다.
 export type DocumentStatus = 'DRAFT' | 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN'
 export type StepKind = 'APPROVAL' | 'AGREEMENT' | 'REFERENCE'
+/** 차례가 오는 단계 종류 — 참조는 차례가 없다. */
+export type TurnKind = Exclude<StepKind, 'REFERENCE'>
 export type StepState = 'WAITING' | 'CURRENT' | 'APPROVED' | 'AGREED' | 'REJECTED' | 'DISAGREED' | 'REFERENCE'
 export type HistoryAction = 'SUBMIT' | 'APPROVE' | 'AGREE' | 'DISAGREE' | 'REJECT' | 'HOLD' | 'WITHDRAW' | 'REDRAFT'
 export type ApprovalBox =
@@ -160,6 +162,8 @@ export interface ApprovalDocumentSummary {
   submittedAt: string | null
   updatedAt: string
   version: number
+  /** 내 차례 종류(WP-3196) — 내가 결재 차례면 APPROVAL, 합의 차례면 AGREEMENT, 아니면 null. 목록에서 바로 처리 단추를 고른다. */
+  myTurnKind: TurnKind | null
 }
 
 /** 목록 한 쪽 — page 는 0부터, total 은 함 전체 건수. */

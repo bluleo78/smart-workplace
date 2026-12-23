@@ -314,6 +314,20 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
         return (Long) get(20);
     }
 
+    /**
+     * Setter for <code>public.notification.approval_document_id</code>.
+     */
+    public void setApprovalDocumentId(Long value) {
+        set(21, value);
+    }
+
+    /**
+     * Getter for <code>public.notification.approval_document_id</code>.
+     */
+    public Long getApprovalDocumentId() {
+        return (Long) get(21);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -337,7 +351,7 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
     /**
      * Create a detached, initialised NotificationRecord
      */
-    public NotificationRecord(Long id, Long recipientId, Long actorId, String type, Long issueId, Long commentId, OffsetDateTime readAt, OffsetDateTime createdAt, Long eventId, Long tenantId, Long wikiPageId, String message, String eventTitle, OffsetDateTime eventStartsAt, String statusName, String agentWorkState, OffsetDateTime archivedAt, Long mailDraftId, Boolean mailSendUnknown, String actorLabel, Long boardPostId) {
+    public NotificationRecord(Long id, Long recipientId, Long actorId, String type, Long issueId, Long commentId, OffsetDateTime readAt, OffsetDateTime createdAt, Long eventId, Long tenantId, Long wikiPageId, String message, String eventTitle, OffsetDateTime eventStartsAt, String statusName, String agentWorkState, OffsetDateTime archivedAt, Long mailDraftId, Boolean mailSendUnknown, String actorLabel, Long boardPostId, Long approvalDocumentId) {
         super(Notification.NOTIFICATION);
 
         setId(id);
@@ -361,6 +375,7 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
         setMailSendUnknown(mailSendUnknown);
         setActorLabel(actorLabel);
         setBoardPostId(boardPostId);
+        setApprovalDocumentId(approvalDocumentId);
         resetTouchedOnNotNull();
     }
 }

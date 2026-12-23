@@ -9,7 +9,9 @@ import {
   ClipboardCheck,
   ClipboardList,
   Clock,
+  FileCheck,
   FileText,
+  FileWarning,
   HardDrive,
   MailWarning,
   MailX,
@@ -51,6 +53,12 @@ const TYPE_ICON: Record<NotificationResponse["type"], typeof UserPlus> = {
   WIKI_SHARE_ACCESS_APPROVED: FileText,
   BOARD_POST_CREATED: ClipboardList, // 게시판 새 글(WP-3158)
   BOARD_POST_REMINDED: ClipboardList, // 필독 확인 요청(WP-3167)
+  APPROVAL_TURN: FileCheck, // 전자결재(WP-3196)
+  APPROVAL_REFERENCE: FileCheck,
+  APPROVAL_APPROVED: FileCheck,
+  APPROVAL_REJECTED: FileCheck,
+  APPROVAL_HELD: FileCheck,
+  APPROVAL_APPROVER_UNAVAILABLE: FileWarning, // 결재자 처리 불가 — 다시 기안 필요
   AI_REVIEW_REQUESTED: ClipboardCheck, // AI 작업 검토 요청(WP-913)
   AI_WORK_FAILED: CircleAlert, // AI 작업 실패·거절(WP-913)
   PERSONAL_ASSISTANT_REVOKED: Bot, // 내 개인 비서 AI 연결 해제(WP-1170)

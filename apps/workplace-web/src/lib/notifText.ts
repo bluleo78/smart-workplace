@@ -63,6 +63,13 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   BOARD_POST_CREATED: '님이 게시판에 글을 올렸습니다',
   // WP-3167 필독 확인 요청 — 게시판 이름이 있으면 서버 푸시와 같은 문구.
   BOARD_POST_REMINDED: '님이 필독 글 확인을 요청했습니다',
+  // WP-3196 결재 — 행위자 접두 없는 독립 문구(서버 푸시와 같은 문구). InboxList 가 이름 없이 그린다.
+  APPROVAL_TURN: '결재 차례입니다',
+  APPROVAL_REFERENCE: '참조로 지정됐습니다',
+  APPROVAL_APPROVED: '결재가 완료됐습니다',
+  APPROVAL_REJECTED: '반려됐습니다',
+  APPROVAL_HELD: '보류됐습니다',
+  APPROVAL_APPROVER_UNAVAILABLE: '결재자가 처리할 수 없습니다 — 관리자에게 알리거나, 아직 승인 전이면 회수 뒤 다시 기안해 주세요',
 };
 
 // WP-3035 오프라인 2시간으로 멈춘 알림 — 서버가 알림 행 agentWorkState 에 OFFLINE 을 싣는다. 서버 푸시(PushContentService)와 같은 문구.
