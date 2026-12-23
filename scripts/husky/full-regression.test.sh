@@ -39,6 +39,7 @@ esac
 EOF
 # pnpm — 「pnpm test」(web vitest)는 VITEST_RC, 「pnpm test:e2e」는 E2E_RC, 「pnpm typecheck:e2e」는 TYPECHECK_E2E_RC 로 끝난다.
 # DIRTY_IN_E2E=1 이면 E2E 도중 작업 트리를 바꾼다(WORK 저장소의 추적 파일에 한 줄 덧붙임).
+# 「pnpm --filter @smart-workplace/mcp-tools-shared build」는 「pnpm build-shared」로 적고 BUILD_SHARED_RC, 「pnpm test:packages」는 PACKAGES_RC 로 끝난다(WP-3333).
 # admin 폴더의 test:e2e 는 「pnpm admin-e2e」로 적고 ADMIN_E2E_RC 로 끝난다.
 # E2E 두 종류가 받은 PLAYWRIGHT_HTML_OPEN 은 $CALLS.html 에 남긴다.
 cat > "$TMP/bin/pnpm" <<'EOF'
@@ -48,9 +49,14 @@ if [ "$1" = test:e2e ] && [ "$(basename "$PWD")" = workplace-admin ]; then
   echo "pnpm admin-e2e" >> "$CALLS"
   exit "${ADMIN_E2E_RC:-0}"
 fi
+if [ "$*" = "--filter @smart-workplace/mcp-tools-shared build" ]; then
+  echo "pnpm build-shared" >> "$CALLS"
+  exit "${BUILD_SHARED_RC:-0}"
+fi
 echo "pnpm $1" >> "$CALLS"
 case "$1" in
   test) exit "${VITEST_RC:-0}" ;;
+  test:packages) exit "${PACKAGES_RC:-0}" ;;
   test:e2e)
     # INT_IN_E2E=1 이면 E2E 도중 Ctrl-C 를 흉내 낸다 — 락 안쪽 셸(과 그 서브셸)과 자신에게 INT 를 보내고, 자신은 받아 처리해 INT_E2E_RC 로 끝난다.
     # 프로세스 그룹에는 보내지 않는다: 안쪽 스크립트를 명령줄에 든 조상만 위로 이어지는 동안 모아, 바깥 셸부터 보낸다(서브셸이 먼저 죽으면 경합).
@@ -264,17 +270,17 @@ check "타입 검사 실패 → 종료 코드 그대로" "rc=$rc" "rc=5"
 check "타입 검사 실패 → web-vitest fail 기록" "$(cat "$FULL_REGRESSION_STAGES_FILE")" "fail web-vitest "
 check "타입 검사 실패 → CI 대기 없음" "$(seg web-vitest)" "web-vitest 실패 " "CI 대기"
 
-# ---- 7) 끝까지 돌기(WP-3272) — 다섯 단계가 모두 실패해도 끝까지 돌고, 종료 코드는 첫 실패의 것 ----
+# ---- 7) 끝까지 돌기(WP-3272) — 여섯 단계가 모두 실패해도 끝까지 돌고, 종료 코드는 첫 실패의 것 ----
 SCOPE=full
 export SHARD_RESULT='completed failure'
 export FULL_REGRESSION_KEEP_GOING=1
-export IMAGE_TYPECHECK_RC=5 E2E_RC=7 VITEST_RC=1 ADMIN_E2E_RC=3 GRADLE_RC=4
+export IMAGE_TYPECHECK_RC=5 PACKAGES_RC=6 E2E_RC=7 VITEST_RC=1 ADMIN_E2E_RC=3 GRADLE_RC=4
 run_fr
-unset IMAGE_TYPECHECK_RC E2E_RC VITEST_RC ADMIN_E2E_RC GRADLE_RC
+unset IMAGE_TYPECHECK_RC PACKAGES_RC E2E_RC VITEST_RC ADMIN_E2E_RC GRADLE_RC
 check "모두 실패 → 종료 코드는 첫 실패" "rc=$rc" "rc=5"
 check "모두 실패 → E2E·vitest·admin·gradle 까지 부른다" "e=$(count_of 'pnpm test:e2e') v=$(count_of 'pnpm test') a=$(count_of 'pnpm admin-e2e') g=$(count_of 'gradlew')" "e=1 v=1 a=1 g=1"
-check "실패한 단계 줄" "$out" "[full-regression] 실패한 단계: typecheck web-e2e web-vitest admin-e2e api-gradle"
-check "요약: 다섯 단계 모두 실패" "$summary" "· typecheck 실패 " " 통과 "
+check "실패한 단계 줄" "$out" "[full-regression] 실패한 단계: typecheck packages web-e2e web-vitest admin-e2e api-gradle"
+check "요약: 여섯 단계 모두 실패" "$summary" "· typecheck 실패 " " 통과 "
 check "요약: api-gradle 실패" "$(seg api-gradle)" "api-gradle 실패 "
 
 # ---- 7-1) E2E 만 실패 → 뒤 단계를 돌고, 검증 완료 트리는 기록하지 않는다 ----
@@ -300,7 +306,7 @@ unset KEEP_STAGES
 check "재개 회차 종료 0" "rc=$rc" "rc=0"
 check "E2E 만 부른다" "[$calls]" "[pnpm test:e2e]"
 check "web-vitest 를 건너뛰면 나눈 실행을 띄우지 않는다" "x$calls" "x" "gh workflow run"
-check "나머지는 건너뜀" "$summary" "· typecheck 건너뜀 · web-e2e 통과 "
+check "나머지는 건너뜀" "$summary" "· typecheck 건너뜀 · packages 건너뜀 · web-e2e 통과 "
 check "뒤 단계도 건너뜀" "$summary" "· web-vitest 건너뜀 · admin-e2e 건너뜀 · api-gradle 건너뜀 · 합계 "
 check "성공 회차에는 실패한 단계 줄이 없다" "$out" "결과·시간 요약:" "실패한 단계"
 
@@ -365,6 +371,57 @@ for kind in $SH_KINDS; do
   PATH=$ORIG_PATH
 done
 unset INT_IN_E2E INT_E2E_RC FULL_REGRESSION_KEEP_GOING
+
+# ---- 7-6) packages 만 실패(WP-3333) → 그 종료 코드로 뒤 단계를 돌고 fail 기록, 다시 띄우면 packages 만 돈다 ----
+SCOPE=full
+export FULL_REGRESSION_BASE=root
+export FULL_REGRESSION_CI_VITEST=1
+export SHARD_RESULT='completed success'
+export FULL_REGRESSION_KEEP_GOING=1
+export PACKAGES_RC=6
+rm -f "$PREPUSH_VERIFIED_FILE"
+run_fr
+unset PACKAGES_RC
+check "packages 실패 → 종료 코드 그대로" "rc=$rc" "rc=6"
+check "packages 실패 → 뒤 단계를 돈다" "g=$(count_of 'gradlew')" "g=1"
+check "packages 실패 → fail 기록" "$(cat "$FULL_REGRESSION_STAGES_FILE")" "fail packages "
+check "packages 실패 → 검증 완료 트리 파일이 없다" "$([ -e "$PREPUSH_VERIFIED_FILE" ] && echo exists || echo none)" "none"
+SCOPE=
+KEEP_STAGES=1
+run_fr
+unset KEEP_STAGES
+check "packages 재개 회차 종료 0" "rc=$rc" "rc=0"
+check "packages 재개 → 빌드와 패키지 테스트만 부른다" "[$(printf '%s\n' "$calls" | tr '\n' ',')]" "[pnpm build-shared,pnpm test:packages,]"
+
+# ---- 7-7) 공유 패키지 빌드 실패(WP-3333) → 낡은 dist 로 테스트하지 않고 그 코드로 실패 ----
+SCOPE=full
+export BUILD_SHARED_RC=8
+run_fr
+unset BUILD_SHARED_RC
+check "빌드 실패 → 종료 코드 그대로" "rc=$rc" "rc=8"
+check "빌드 실패 → 패키지 테스트를 돌지 않는다" "n=$(count_of 'pnpm test:packages')" "n=0"
+check "빌드 실패 → packages fail 기록" "$(cat "$FULL_REGRESSION_STAGES_FILE")" "fail packages "
+
+# ---- 7-8) 끝까지 돌기가 꺼져 있으면 packages 실패에서 멈춘다(WP-3333) ----
+unset FULL_REGRESSION_KEEP_GOING
+export PACKAGES_RC=6
+run_fr
+unset PACKAGES_RC
+check "KEEP_GOING 없음 → packages 종료 코드 그대로" "rc=$rc" "rc=6"
+check "KEEP_GOING 없음 → packages 뒤 E2E 를 돌지 않는다" "n=$(count_of 'pnpm test:e2e')" "n=0"
+
+# ---- 7-9) 범위별 packages(WP-3333) — web 은 돌지 않고 admin 은 빌드 뒤에 돈다 ----
+SCOPE=web
+run_fr
+check "web 범위 → 종료 0" "rc=$rc" "rc=0"
+check "web 범위 → packages 를 돌지 않는다" "b=$(count_of 'pnpm build-shared') p=$(count_of 'pnpm test:packages')" "b=0 p=0"
+SCOPE=admin
+run_fr
+check "admin 범위 → 종료 0" "rc=$rc" "rc=0"
+check "admin 범위 → packages 를 한 번 돈다" "p=$(count_of 'pnpm test:packages')" "p=1"
+build_at=$(line_of 'pnpm build-shared')
+pkg_at=$(line_of 'pnpm test:packages')
+check "공유 패키지 빌드가 패키지 테스트보다 먼저" "$([ -n "$build_at" ] && [ -n "$pkg_at" ] && [ "$build_at" -lt "$pkg_at" ] && echo ordered || echo "$calls")" "ordered"
 
 # ---- 8) 시간 표기 ----
 . "$HOOKS/duration.sh"

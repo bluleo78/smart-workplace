@@ -37,13 +37,13 @@ commit_file() {
 # run_fr — 가짜 회귀를 돌려 단계 줄과 STAGE_RUN_* 를 출력한다(기준 origin/green).
 run_fr() {
   FULL_REGRESSION_BASE=origin/green \
-    FULL_REGRESSION_CMD='echo "RUN typecheck=$STAGE_RUN_TYPECHECK web-vitest=$STAGE_RUN_WEB_VITEST web-e2e=$STAGE_RUN_WEB_E2E admin-e2e=$STAGE_RUN_ADMIN_E2E api-gradle=$STAGE_RUN_API_GRADLE"' \
+    FULL_REGRESSION_CMD='echo "RUN typecheck=$STAGE_RUN_TYPECHECK packages=$STAGE_RUN_PACKAGES web-vitest=$STAGE_RUN_WEB_VITEST web-e2e=$STAGE_RUN_WEB_E2E admin-e2e=$STAGE_RUN_ADMIN_E2E api-gradle=$STAGE_RUN_API_GRADLE"' \
     sh "$HOOKS/full-regression.sh" 2>&1
 }
 
-# mark_all <pass|fail> — 지금 HEAD 로 다섯 단계를 모두 기록한다.
+# mark_all <pass|fail> — 지금 HEAD 로 여섯 단계를 모두 기록한다.
 mark_all() {
-  for k in typecheck web-vitest web-e2e admin-e2e api-gradle; do stage_record "$1" "$k" "$(git rev-parse HEAD)"; done
+  for k in typecheck packages web-vitest web-e2e admin-e2e api-gradle; do stage_record "$1" "$k" "$(git rev-parse HEAD)"; done
 }
 
 # ---- 1) 단위: 기록 왕복·상한 ----
@@ -77,44 +77,62 @@ commit_file apps/workplace-api/src/B.java 'b'
 out=$(run_fr)
 check "기록 없음 → 범위 줄" "$out" "범위: full"
 check "기록 없음 → 단계 줄" "$out" "단계: "
-check "기록 없음 → 다섯 단계 모두 돔" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
+check "기록 없음 → 여섯 단계 모두 돔" "$out" "RUN typecheck=1 packages=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
 
 # ---- 3) 모두 통과 뒤 api 테스트 파일만 고침 → api-gradle 만 ----
 mark_all pass
 commit_file apps/workplace-api/src/test/X.java 'x'
 out=$(run_fr)
-check "api 테스트만 고침 → api-gradle 만 돔" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=1"
+check "api 테스트만 고침 → api-gradle 만 돔" "$out" "RUN typecheck=0 packages=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=1"
 check "건너뜀 줄에 기준 커밋이 나온다" "$out" "건너뜀(기준 $(git rev-parse HEAD~1 | cut -c1-7))"
 
-# ---- 4) 모두 통과 뒤 web 파일을 고침 → typecheck·web 두 단계 ----
+# ---- 4) 모두 통과 뒤 web 파일을 고침 → typecheck·web 두 단계(packages 는 건너뜀) ----
 mark_all pass
 commit_file apps/workplace-web/src/a.ts 'a2'
 out=$(run_fr)
-check "web 파일 고침 → typecheck·web-vitest·web-e2e 돔, admin-e2e·api-gradle 건너뜀" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=0 api-gradle=0"
+check "web 파일 고침 → typecheck·web-vitest·web-e2e 돔, packages·admin-e2e·api-gradle 건너뜀" "$out" "RUN typecheck=1 packages=0 web-vitest=1 web-e2e=1 admin-e2e=0 api-gradle=0"
 
-# ---- 5) admin 파일 → typecheck·admin-e2e ----
+# ---- 5) admin 파일 → typecheck·packages·admin-e2e ----
 mark_all pass
 commit_file apps/workplace-admin/src/a.ts 'a2'
 out=$(run_fr)
-check "admin 파일 고침 → typecheck·admin-e2e 만" "$out" "RUN typecheck=1 web-vitest=0 web-e2e=0 admin-e2e=1 api-gradle=0"
+check "admin 파일 고침 → typecheck·packages·admin-e2e 만" "$out" "RUN typecheck=1 packages=1 web-vitest=0 web-e2e=0 admin-e2e=1 api-gradle=0"
 
 # ---- 6) api 소스 → typecheck·web·admin·api 모두 ----
 mark_all pass
 commit_file apps/workplace-api/src/B.java 'b2'
 out=$(run_fr)
-check "api 소스 고침 → 모두 돔" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
+check "api 소스 고침 → 모두 돔" "$out" "RUN typecheck=1 packages=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
 
-# ---- 7) 문서만 고침 → 다섯 단계 모두 건너뜀 ----
+# ---- 7) 문서만 고침 → 여섯 단계 모두 건너뜀 ----
 mark_all pass
 commit_file docs/x.md 'x'
 out=$(run_fr)
-check "문서만 고침 → 모두 건너뜀" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
+check "문서만 고침 → 모두 건너뜀" "$out" "RUN typecheck=0 packages=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
 
 # ---- 8) fail 기록은 입력이 안 바뀌어도 돈다 ----
 mark_all pass
 stage_record fail web-e2e "$(git rev-parse HEAD)"
 out=$(run_fr)
-check "fail 단계는 늘 돔(나머지는 건너뜀)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=1 admin-e2e=0 api-gradle=0"
+check "fail 단계는 늘 돔(나머지는 건너뜀)" "$out" "RUN typecheck=0 packages=0 web-vitest=0 web-e2e=1 admin-e2e=0 api-gradle=0"
+
+# ---- 8-1) 플러그인 파일 → packages 가 돈다(WP-3333) ----
+mark_all pass
+commit_file plugins/genia-works/skills/x/SKILL.md 'x'
+out=$(run_fr)
+check "플러그인 파일 고침 → packages 돔" "$out" "packages=1"
+
+# ---- 8-2) packages 만 fail → packages 만 돈다(WP-3333) ----
+mark_all pass
+stage_record fail packages "$(git rev-parse HEAD)"
+out=$(run_fr)
+check "packages 만 fail → packages 만 돔" "$out" "RUN typecheck=0 packages=1 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
+
+# ---- 8-3) packages 줄만 없는 기록(단계가 새로 생기기 전의 기록) → packages 만 돈다(WP-3333) ----
+rm -f "$FULL_REGRESSION_STAGES_FILE"
+for k in typecheck web-vitest web-e2e admin-e2e api-gradle; do stage_record pass "$k" "$(git rev-parse HEAD)"; done
+out=$(run_fr)
+check "packages 기록만 없음 → packages 만 돔" "$out" "RUN typecheck=0 packages=1 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
 
 # ---- 9) 통과 커밋이 HEAD 의 조상이 아니면 돈다 ----
 mark_all pass
@@ -123,7 +141,7 @@ commit_file docs/o.md 'o'
 git checkout -q t
 stage_record pass api-gradle "$(git rev-parse other)"
 out=$(run_fr)
-check "조상이 아닌 가지의 기록은 무시한다 — 앞선 조상 pass 가 살아 있어 모두 건너뜀(WP-2417 리뷰 후속)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
+check "조상이 아닌 가지의 기록은 무시한다 — 앞선 조상 pass 가 살아 있어 모두 건너뜀(WP-2417 리뷰 후속)" "$out" "RUN typecheck=0 packages=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
 
 # 9-1) 조상 기록이 아예 없고 다른 가지 기록만 있으면 돈다
 rm -f "$FULL_REGRESSION_STAGES_FILE"
@@ -138,7 +156,7 @@ commit_file docs/f.md 'f'
 stage_record fail web-e2e "$(git rev-parse HEAD)"
 stage_record pass web-e2e "$(git rev-parse other)"
 out=$(run_fr)
-check "조상 fail 뒤 다른 가지 pass 가 덮어도 web-e2e 는 돈다(나머지는 건너뜀)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=1 admin-e2e=0 api-gradle=0"
+check "조상 fail 뒤 다른 가지 pass 가 덮어도 web-e2e 는 돈다(나머지는 건너뜀)" "$out" "RUN typecheck=0 packages=0 web-vitest=0 web-e2e=1 admin-e2e=0 api-gradle=0"
 
 # 9-3) mv 가 실패하면 임시 파일을 남기지 않는다
 rm -f "$FULL_REGRESSION_STAGES_FILE"
@@ -155,13 +173,13 @@ mark_all pass
 # ---- 10) 범위 강제는 기록을 보지 않는다 ----
 mark_all pass
 out=$(FULL_REGRESSION_SCOPE=full run_fr)
-check "FULL_REGRESSION_SCOPE=full → 기록 무시하고 모두 돔" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
+check "FULL_REGRESSION_SCOPE=full → 기록 무시하고 모두 돔" "$out" "RUN typecheck=1 packages=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
 
-# ---- 11) 범위 밖 단계는 기록과 무관하게 안 돈다 ----
+# ---- 11) 범위 밖 단계(web 범위의 packages 포함)는 기록과 무관하게 안 돈다 ----
 git checkout -q -b w main
 commit_file apps/workplace-web/src/w.ts 'w'
 out=$(run_fr)
-check "web 범위 → admin-e2e·api-gradle 은 범위 밖이라 안 돔" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=0 api-gradle=0"
+check "web 범위 → packages·admin-e2e·api-gradle 은 범위 밖이라 안 돔" "$out" "RUN typecheck=1 packages=0 web-vitest=1 web-e2e=1 admin-e2e=0 api-gradle=0"
 check "범위 밖 표시" "$out" "범위 밖"
 
 # ---- 12) 작업 트리가 더러우면 건너뛰지 않는다 ----
@@ -170,7 +188,7 @@ mark_all pass
 printf 'dirty\n' >> apps/workplace-web/src/a.ts
 out=$(run_fr)
 git checkout -q -- apps/workplace-web/src/a.ts
-check "작업 트리가 더러우면 범위 안 단계는 모두 돔" "$out" "RUN typecheck=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
+check "작업 트리가 더러우면 범위 안 단계는 모두 돔" "$out" "RUN typecheck=1 packages=1 web-vitest=1 web-e2e=1 admin-e2e=1 api-gradle=1"
 
 # ---- 13) FULL_REGRESSION_CMD 경로는 기록을 바꾸지 않는다 ----
 before=$(cat "$FULL_REGRESSION_STAGES_FILE")

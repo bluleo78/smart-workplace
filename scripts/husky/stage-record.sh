@@ -3,7 +3,7 @@
 # 풀테스트가 실패해 고친 뒤 다시 돌 때, 이미 통과한 단계(web vitest·web E2E 등)를 입력이 안 바뀌었으면 건너뛰게 한다.
 # 기록 파일은 git common dir 에 둬 모든 워크트리가 공유한다. FULL_REGRESSION_STAGES_FILE 로 바꿀 수 있다(테스트용).
 # 한 줄 = 「<pass|fail> <단계> <커밋>」. 단계별 마지막 줄이 그 단계의 현재 상태다.
-# 단계 키: typecheck · web-vitest · web-e2e · admin-e2e · api-gradle.
+# 단계 키: typecheck · packages · web-vitest · web-e2e · admin-e2e · api-gradle.
 # noncode.sh·gate-scope.sh 를 먼저 source 해야 한다(code_files, GATE_SCOPE_WEB_EXTRA_RE).
 # 내부 변수는 호출하는 쪽을 덮지 않게 _sr_ 로 시작한다(sh 에는 local 이 없다).
 
@@ -66,7 +66,10 @@ stage_needed() {
   case "$1" in
     typecheck) [ -z "$_sr_nonapi" ] || _sr_hit=1 ;;
     web-vitest|web-e2e) printf '%s\n' "$_sr_nonapi" | grep -qvE '^(apps/workplace-admin/|$)' && _sr_hit=1 ;;
-    admin-e2e) printf '%s\n' "$_sr_nonapi" | grep -qvE '^(apps/workplace-web/|$)' && _sr_hit=1 ;;
+    # packages 는 admin-e2e 와 입력이 같다 — test:packages 의 대상에 web 앱이 없어 web 파일만 바뀌면 결과가 같다(WP-3333).
+    # 단서: wiki-editor-schema 의 singleInstance 테스트는 web 의 package.json 기준으로 @tiptap/core 를 해석한다. 그래도 의존성이
+    # 바뀌면 pnpm-lock.yaml 도 바뀌어 전체 범위가 되고 packages 가 돈다.
+    packages|admin-e2e) printf '%s\n' "$_sr_nonapi" | grep -qvE '^(apps/workplace-web/|$)' && _sr_hit=1 ;;
     api-gradle)
       printf '%s\n' "$_sr_files" | grep -qvE '^(apps/workplace-(web|admin)/|$)' && _sr_hit=1
       printf '%s\n' "$_sr_files" | grep -qE "$GATE_SCOPE_SHARED_RE" && _sr_hit=1

@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
-# 전체 회귀(이미지 입력 타입 검사 → web vitest → web E2E 전체 → admin E2E → api gradle test — FULL_REGRESSION_CI_VITEST=1 이면 web vitest 는 web E2E 뒤) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
+# 전체 회귀(이미지 입력 타입 검사 → 공유 패키지·서버 앱·admin 의 패키지 테스트 → web vitest → web E2E 전체 → admin E2E → api gradle test — FULL_REGRESSION_CI_VITEST=1 이면 web vitest 는 web E2E 뒤) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
 # 바뀐 곳(origin/main 기준)에 따라 단계를 줄인다(gate-scope.sh, WP-1208): web 만 → 타입 검사·web vitest·web E2E,
-#   admin 만 → 타입 검사·admin E2E, web+admin → gradle 만 건너뜀, 그 밖은 전체.
+#   admin 만 → 타입 검사·패키지 테스트·admin E2E, web+admin → gradle 만 건너뜀, 그 밖은 전체.
+#   패키지 테스트는 web 만 바뀐 회차에는 「범위 밖」이다(까닭은 stage-record.sh, WP-3333).
 # 끝까지 통과하면 지금 커밋의 트리 해시를 「검증 완료 트리」로 그 범위와 함께 기록한다 (WP-446).
 #   같은 트리(스쿼시·--no-ff 머지해도 트리는 같다)를 push 할 때 pre-push 가 회귀를 다시 돌지 않는다.
 #   회귀는 작업 트리를 검사하므로, 추적 파일이 커밋과 같고 커밋하지 않은 코드 파일(noncode.sh 규칙 밖의 추적 안 된 파일)이 없을 때만 기록한다.
@@ -14,7 +15,7 @@
 #                           origin/green 을 준다 — green 은 이미 전체 검사를 통과한 커밋이라 그 뒤 바뀐 앱만 돌면 된다(WP-2003).
 #                           이 값을 주었는데 그 뒤 바뀐 코드 파일이 없으면(문서만) 아무 단계도 돌지 않고 통과한다.
 #   FULL_REGRESSION_STAGES_FILE — 단계별 통과 기록 파일(기본: git common dir 의 workplace-fullregression-stages, WP-2417). 테스트 전용 경로 지정용.
-#                           단계 키는 typecheck·web-vitest·web-e2e·admin-e2e·api-gradle — 통과한 단계는 입력이 안 바뀌면 다음 회차에 건너뛴다(stage-record.sh).
+#                           단계 키는 typecheck·packages·web-vitest·web-e2e·admin-e2e·api-gradle — 통과한 단계는 입력이 안 바뀌면 다음 회차에 건너뛴다(stage-record.sh).
 #                           web-vitest(e2e 타입 검사 + vitest 판정)와 web-e2e 는 따로 기록한다(WP-3272) — 한쪽만 실패하면 다음 회차에 그쪽만 돈다.
 #   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 시작 커밋의 GitHub Actions(4분할 실행 → main push CI `ci.yml`) 결과로
 #                           대신한다(WP-2003). 시작 뒤 HEAD·작업 트리가 바뀌었으면 CI 결과를 쓰지 않고 직접 돈다. web-vitest 단계(e2e 타입 검사 + 판정)를 web E2E 뒤에 돈다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
@@ -75,10 +76,10 @@ else
   GATE_SCOPE=full
 fi
 case "$GATE_SCOPE" in
-  full) STAGES="이미지 타입 검사 · web e2e 타입 검사 · web vitest · web E2E · admin E2E · api gradle" ;;
-  web) STAGES="이미지 타입 검사 · web e2e 타입 검사 · web vitest · web E2E (admin E2E·gradle 건너뜀)" ;;
-  admin) STAGES="이미지 타입 검사 · admin E2E (web vitest·web E2E·gradle 건너뜀)" ;;
-  web+admin) STAGES="이미지 타입 검사 · web e2e 타입 검사 · web vitest · web E2E · admin E2E (gradle 건너뜀)" ;;
+  full) STAGES="이미지 타입 검사 · 패키지 테스트 · web e2e 타입 검사 · web vitest · web E2E · admin E2E · api gradle" ;;
+  web) STAGES="이미지 타입 검사 · web e2e 타입 검사 · web vitest · web E2E (패키지 테스트·admin E2E·gradle 건너뜀)" ;;
+  admin) STAGES="이미지 타입 검사 · 패키지 테스트 · admin E2E (web vitest·web E2E·gradle 건너뜀)" ;;
+  web+admin) STAGES="이미지 타입 검사 · 패키지 테스트 · web e2e 타입 검사 · web vitest · web E2E · admin E2E (gradle 건너뜀)" ;;
   *) echo "[full-regression] 알 수 없는 범위 '$GATE_SCOPE' — full|web|admin|web+admin" >&2; exit 1 ;;
 esac
 export GATE_SCOPE
@@ -94,11 +95,11 @@ export HEAD_AT_START CLEAN_AT_START HOOK_DIR
 FULL_REGRESSION_STAGES_FILE=$STAGES_FILE
 export FULL_REGRESSION_STAGES_FILE
 STAGE_LINE=
-for _fr_k in typecheck web-vitest web-e2e admin-e2e api-gradle; do
+for _fr_k in typecheck packages web-vitest web-e2e admin-e2e api-gradle; do
   case "$_fr_k" in
     typecheck) _fr_in=1 ;;
     web-vitest|web-e2e) case "+$GATE_SCOPE+" in *"+web+"*) _fr_in=1 ;; *) _fr_in=0 ;; esac; [ "$GATE_SCOPE" != full ] || _fr_in=1 ;;
-    admin-e2e) case "+$GATE_SCOPE+" in *"+admin+"*) _fr_in=1 ;; *) _fr_in=0 ;; esac; [ "$GATE_SCOPE" != full ] || _fr_in=1 ;;
+    packages|admin-e2e) case "+$GATE_SCOPE+" in *"+admin+"*) _fr_in=1 ;; *) _fr_in=0 ;; esac; [ "$GATE_SCOPE" != full ] || _fr_in=1 ;;
     api-gradle) if [ "$GATE_SCOPE" = full ]; then _fr_in=1; else _fr_in=0; fi ;;
   esac
   _fr_run=$_fr_in
@@ -204,6 +205,12 @@ else
     stage_typecheck() {
       node scripts/image-typecheck.mjs || return $?
     }
+    # 공유 패키지·서버 앱·admin 의 vitest(test:packages, 2분 안팎, WP-3333) — 깨진 공유 패키지가 green 에 닿지 않게 게이트에서도 돈다.
+    # 공유 패키지를 먼저 빌드한다 — green 워크트리는 다시 쓰므로 낡은 dist 가 남아 깨짐을 가릴 수 있다. 빌드가 실패하면 테스트하지 않는다.
+    stage_packages() {
+      pnpm --filter @smart-workplace/mcp-tools-shared build || return $?
+      pnpm test:packages || return $?
+    }
     # web 단위·페이지 테스트의 판정 — stage_web_vitest 가 부른다. 함수 안에서는 set -e 가 꺼지므로 || return 으로 실패를 돌려준다.
     judge_web_vitest() {
       # web 단위·페이지 테스트(vitest 전체, 3분 안팎) — CI 모드가 아니면 E2E 보다 먼저 돌려 순수 로직 회귀를 빠르게 실패시킨다 (WP-79).
@@ -300,6 +307,8 @@ else
     if [ "$FULL_REGRESSION_KEEP_GOING" = 1 ]; then export PLAYWRIGHT_HTML_OPEN=never; fi
     clear_test_residue
     gate_stage typecheck stage_typecheck
+    # 패키지 테스트는 admin 이 범위에 들 때(full 포함) 돈다 — web 만 바뀐 회차를 빼는 까닭은 stage-record.sh(WP-3333).
+    if want admin; then gate_stage packages stage_packages; fi
     # CI 모드면 web-e2e 를 먼저 — E2E 동안 GitHub 의 vitest 가 끝날 시간을 번다. 아니면 빠른 web-vitest 를 먼저(WP-3272).
     if want web; then
       if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
