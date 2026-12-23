@@ -6,7 +6,7 @@ import '@/components/wiki/wiki-editor.css'
 
 import { EditorContent, useEditor, type UseEditorOptions,useEditorState } from '@tiptap/react'
 import { FileCode } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
   BOLD_ACTION,
@@ -102,14 +102,21 @@ export function InstructionRichEditor({
     [],
   )
 
+  // 읽기 전용이면서 지시가 비었으면 「지시 없음」을 보이고 본문 설명으로 잇는다(WP-3297).
+  // 편집 중에는 늘 false 라 입력으로 value 가 바뀌어도 아래 attributes 참조가 그대로다(WP-3122).
+  const showEmptyHint = readOnly && value.trim() === ''
+  const emptyHintId = useId()
+
   // 읽기 전용을 textbox 로 두면 화면 낭독기가 입력란으로 알려 브라우즈 모드로 제목·목록·표를 훑지 못한다 — 문서로 알린다.
   // 함수형 attributes 는 tiptap 이 생성 때 무시해 객체로 둔다. 전환 때는 setEditable 이 어차피 옵션을 다시 적용해 한글 조합 끊김(WP-3122)에 새 영향이 없다.
+  // tabindex 는 두 모드 모두 직접 단다 — tiptap 은 편집할 수 있을 때만 달아, 잠긴 본문이 Tab 으로 닿지 않고
+  // 본문에 초점이 있는 채 잠기면 초점을 잃는다(WP-3297).
   const attributes = useMemo(
     (): Record<string, string> =>
       readOnly
-        ? { role: 'document', 'aria-label': ariaLabel }
-        : { role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },
-    [ariaLabel, readOnly],
+        ? { role: 'document', 'aria-label': ariaLabel, tabindex: '0', ...(showEmptyHint && { 'aria-describedby': emptyHintId }) }
+        : { role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel, tabindex: '0' },
+    [ariaLabel, readOnly, showEmptyHint, emptyHintId],
   )
 
   const editorProps = useMemo<UseEditorOptions['editorProps']>(
@@ -192,7 +199,15 @@ export function InstructionRichEditor({
   // 읽기 전용이 열린 뒤 바뀌어도(노드가 사라짐 등) 편집칸에 바로 반영한다 — useEditor 는 옵션이 바뀌어 다시 적용할 때도 editable 은 지금 값을 지킨다.
   // emitUpdate=false — 글은 그대로라 update 이벤트(onChange)를 내지 않는다. 내면 부모 초안이 편집기 직렬화 글로 덮인다.
   useEffect(() => {
-    if (editor && editor.isEditable === readOnly) editor.setEditable(!readOnly, false)
+    if (!editor || editor.isEditable !== readOnly) return
+    // 한글 조합 중에 잠기면 초점이 본문에 남아(WP-3297 tabindex) blur 가 없고, 브라우저 조합이 살아 view.composing 이 true 로 남는다.
+    // 그러면 풀린 뒤 첫 글자가 앞서 조합하던 글자를 덮어쓴다 — 잠그기 직전에 초점을 뗐다 다시 줘 조합을 확정시킨다.
+    // 조합 중이 아닐 때는 부르지 않는다(blur/focus 이벤트를 괜히 내지 않는다).
+    if (readOnly && editor.view.composing) {
+      editor.view.dom.blur()
+      editor.view.dom.focus({ preventScroll: true })
+    }
+    editor.setEditable(!readOnly, false)
   }, [editor, readOnly])
 
   // 선택·문서가 바뀔 때 단추 눌림 상태만 다시 읽는다.
@@ -267,19 +282,16 @@ export function InstructionRichEditor({
           마크다운 원문
         </Button>
       </div>
-      {/* 읽기 전용이면서 지시가 비었으면 빈 상자 대신 빈 상태를 보인다. */}
-      {readOnly && value.trim() === '' && (
-        <p className="px-3 py-2 text-sm text-muted-foreground" data-testid="instruction-empty">
+      {showEmptyHint && (
+        <p id={emptyHintId} className="px-3 py-2 text-sm text-muted-foreground" data-testid="instruction-empty">
           지시 없음
         </p>
       )}
       {/* wiki-editor — 노트 본문 CSS(빈 글 안내·링크·표) 스코프. 제목·목록·코드·표 모양은 전역 .ProseMirror 규칙이 노트와 같게 그린다. */}
+      {/* 읽기 전용에서 글이 비어도 숨기지 않는다 — 숨기면 다 지운 채 잠길 때 본문이 초점을 잃는다(WP-3297). */}
       <EditorContent
         editor={editor}
-        className={cn(
-          'wiki-editor min-h-0 flex-1 overflow-y-auto px-3 py-2 text-sm [&_.ProseMirror]:min-h-[240px] [&_.ProseMirror]:outline-none',
-          readOnly && value.trim() === '' && 'hidden',
-        )}
+        className="wiki-editor min-h-0 flex-1 overflow-y-auto px-3 py-2 text-sm [&_.ProseMirror]:min-h-[240px] [&_.ProseMirror]:outline-none"
       />
       <WikiMarkdownSourceDialog open={sourceOpen} onOpenChange={setSourceOpen} title={sourceTitle} markdown={sourceMarkdown} />
     </div>
