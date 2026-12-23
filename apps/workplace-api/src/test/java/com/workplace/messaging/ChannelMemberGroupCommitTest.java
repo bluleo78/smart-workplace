@@ -125,7 +125,7 @@ class ChannelMemberGroupCommitTest extends ExternalClientMockedTestBase {
     callInTenant(
         TENANT,
         () -> {
-          groupService.delete(ownerId, backendId);
+          groupService.delete(ownerId, backendId, List.of());
           return null;
         });
 
@@ -247,7 +247,7 @@ class ChannelMemberGroupCommitTest extends ExternalClientMockedTestBase {
     callInTenant(
         TENANT,
         () -> {
-          groupService.delete(ownerId, ids[1]);
+          groupService.delete(ownerId, ids[1], List.of());
           return null;
         });
 

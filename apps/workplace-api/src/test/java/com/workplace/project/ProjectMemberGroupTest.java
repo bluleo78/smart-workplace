@@ -475,7 +475,7 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
     actAs(ownerId);
     appEvents.clear();
 
-    groupService.delete(ownerId, backendId);
+    groupService.delete(ownerId, backendId, List.of());
 
     List<ProjectDepartmentAudienceShrunk> events =
         appEvents.stream(ProjectDepartmentAudienceShrunk.class).toList();

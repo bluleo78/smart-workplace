@@ -244,7 +244,7 @@ class ChannelMemberGroupTest extends IntegrationTestBase {
     addGroup(backendId, ownerId).andExpect(status().isCreated());
     assertThat(isMember(backendMemberId)).isTrue();
 
-    groupService.delete(ownerId, backendId);
+    groupService.delete(ownerId, backendId, List.of());
     runShrunkListeners();
 
     assertThat(dsl.fetchCount(CHANNEL_MEMBER_GROUP, CHANNEL_MEMBER_GROUP.CHANNEL_ID.eq(channelId)))

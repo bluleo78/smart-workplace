@@ -39,12 +39,14 @@ export function useUpdateUserGroup() {
 export function useDeleteUserGroup() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => userGroupsApi.remove(id).then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: userGroupKeys.all })
-      toast.success('그룹을 삭제했습니다')
-    },
+    mutationFn: ({ id, knownSubgroupIds }: { id: number; knownSubgroupIds: number[] }) =>
+      userGroupsApi.remove(id, knownSubgroupIds).then((r) => r.data),
+    onSuccess: () => toast.success('그룹을 삭제했습니다'),
     onError: (e) => handleApiError(e, '그룹 삭제에 실패했습니다'),
+    // 실패해도 다시 받는다(WP-3360) — 409(모르는 하위가 생김)·404(이미 지워짐)는 화면의 트리가 낡았다는 뜻이다.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: userGroupKeys.all })
+    },
   })
 }
 

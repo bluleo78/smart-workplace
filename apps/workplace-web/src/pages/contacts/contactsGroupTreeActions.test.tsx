@@ -2,10 +2,11 @@
 // 조직도 관리(하위 조직 추가·수정·삭제)는 그룹 보기 카드에서 사이드바 트리 ⋯ 로 옮겼다.
 // 메뉴 항목 → 폼 → API payload, 상위 그룹 후보, 삭제 실패 처리는 브라우저 없이 판정된다(MSW 로 요청 검사).
 // hover·키보드 초점으로 ⋯ 가 드러나는 것은 E2E(@input, contacts-keyboard-actions.spec.ts)가 지킨다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { userGroupKeys } from '@/hooks/queries/userGroupKeys'
 import { MOCK_ADMIN_ROLE, MOCK_USER_ROLE } from '@/test/msw/baseHandlers'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
@@ -242,4 +243,114 @@ test('그룹 조회가 실패하면 트리 목록이 없다 (WP-3180)', async ()
   await screen.findByTestId('group-tree-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
   expect(screen.queryByRole('list', { name: '조직도' })).not.toBeInTheDocument()
   expect(screen.queryByRole('list', { name: '내 그룹' })).not.toBeInTheDocument()
+})
+
+// WP-3360 — 삭제 요청에 확인창을 열 때 본 하위 id 를 싣고, 실패하면 트리를 다시 받는다.
+
+/** 개발본부(10) 아래에 그사이 데이터팀(14)이 생긴 트리. */
+const treeWithNewTeam = {
+  ...groupTree,
+  shared: [
+    { ...groupTree.shared[0], children: [...groupTree.shared[0].children, sharedNode({ id: 14, name: '데이터팀', parentId: 10 })] },
+    groupTree.shared[1],
+  ],
+}
+
+/** DELETE 요청의 knownSubgroupIds 원문 — 파라미터가 아예 없으면 null. */
+const knownIdsParam = (request: Request) => new URL(request.url).searchParams.get('knownSubgroupIds')
+
+/** 원문(쉼표 이음)을 정렬한 숫자 목록으로 — 보내는 순서는 따지지 않는다. */
+const toIds = (raw: string | null | undefined) => (raw ? raw.split(',').map(Number).sort((a, b) => a - b) : [])
+
+const toast = (text: string) => screen.findByText(text, { selector: '[data-sonner-toast] *' })
+
+test.each([
+  ['조직도 개발본부', 'org', 10, [11, 12, 13]],
+  ['내 그룹', 'group', 20, [21]],
+  ['하위 없는 영업본부', 'org', 30, []],
+] as const)('%s 삭제는 하위 id 전부를 knownSubgroupIds 로 보낸다 (WP-3360)', async (_label, prefix, id, expected) => {
+  let sent: string | null = null
+  const { user } = renderPage('/contacts', {
+    roles: ADMIN,
+    handlers: [
+      http.delete(`/api/v1/user-groups/${id}`, ({ request }) => {
+        sent = knownIdsParam(request)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...handlers(),
+    ],
+  })
+  await pick(user, prefix, id, 'delete')
+  await user.click(await screen.findByTestId(`${prefix}-delete-confirm-btn`))
+  expect(await toast('그룹을 삭제했습니다')).toBeInTheDocument()
+  // 하위가 없어도 파라미터는 빈 값으로 싣는다 — 서버가 「모름」과 「하위 없음을 봄」을 가른다.
+  expect(sent).not.toBeNull()
+  expect(toIds(sent)).toEqual(expected)
+})
+
+test('확인창을 연 뒤 트리에 하위가 늘어도 확인창을 열 때의 목록을 보낸다 (WP-3360)', async () => {
+  let current = groupTree
+  let sent: string | null = null
+  const { user, queryClient } = renderPage('/contacts', {
+    roles: ADMIN,
+    handlers: [
+      http.get('/api/v1/user-groups', () => HttpResponse.json(current)),
+      http.delete('/api/v1/user-groups/10', ({ request }) => {
+        sent = knownIdsParam(request)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...handlers(),
+    ],
+  })
+  await pick(user, 'org', 10, 'delete')
+  await screen.findByTestId('org-delete-confirm')
+  current = treeWithNewTeam
+  await act(() => queryClient.refetchQueries({ queryKey: userGroupKeys.tree }))
+  // 확인창이 열려 있으면 뒤의 트리는 접근성 트리에서 가려지지만 DOM 에는 새 행이 있다.
+  expect(await screen.findByTestId('group-node-14')).toBeInTheDocument()
+  await user.click(screen.getByTestId('org-delete-confirm-btn'))
+  await waitFor(() => expect(sent).not.toBeNull())
+  expect(toIds(sent)).toEqual([11, 12, 13])
+})
+
+test('모르는 하위가 있어 409 면 서버 문구를 보이고 트리를 다시 받아 새 하위를 보인다 (WP-3360)', async () => {
+  const message = '그사이 하위 그룹이 추가되어 삭제하지 않았습니다: 데이터팀'
+  let current = groupTree
+  const { user, location } = renderPage('/contacts?group=11', {
+    roles: ADMIN,
+    handlers: [
+      http.get('/api/v1/user-groups', () => HttpResponse.json(current)),
+      http.delete('/api/v1/user-groups/10', () => {
+        current = treeWithNewTeam
+        return HttpResponse.json({ status: 409, message, errors: { code: 'USER_GROUP_SUBTREE_CHANGED' } }, { status: 409 })
+      }),
+      ...handlers(),
+    ],
+  })
+  await screen.findByTestId('group-contact-view', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await pick(user, 'org', 10, 'delete')
+  await user.click(await screen.findByTestId('org-delete-confirm-btn'))
+  expect(await toast(message)).toBeInTheDocument()
+  expect(await screen.findByTestId('group-node-14')).toBeInTheDocument()
+  expect(screen.getByTestId('group-node-10')).toBeInTheDocument()
+  expect(location()).toBe('/contacts?group=11')
+})
+
+test('이미 지워진 그룹(404)이면 오류를 알리고 트리를 다시 받아 행을 없앤다 (WP-3360)', async () => {
+  let current = groupTree
+  const { user } = renderPage('/contacts', {
+    roles: ADMIN,
+    handlers: [
+      http.get('/api/v1/user-groups', () => HttpResponse.json(current)),
+      http.delete('/api/v1/user-groups/10', () => {
+        current = { ...groupTree, shared: [groupTree.shared[1]] }
+        return HttpResponse.json({ status: 404, message: '그룹을 찾을 수 없습니다' }, { status: 404 })
+      }),
+      ...handlers(),
+    ],
+  })
+  await pick(user, 'org', 10, 'delete')
+  await user.click(await screen.findByTestId('org-delete-confirm-btn'))
+  expect(await toast('그룹을 찾을 수 없습니다')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('group-node-10')).not.toBeInTheDocument())
 })

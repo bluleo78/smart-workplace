@@ -545,7 +545,8 @@ public class GlobalExceptionHandler {
     com.workplace.board.exception.BoardPostConflictException.class,
     com.workplace.board.exception.BoardDraftGoneException.class,
     com.workplace.board.exception.BoardPostAlreadyRemindedException.class,
-    com.workplace.board.exception.BoardCommentsDisabledException.class
+    com.workplace.board.exception.BoardCommentsDisabledException.class,
+    com.workplace.user.exception.UserGroupSubtreeChangedException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(
       RuntimeException ex, HttpServletRequest request) {

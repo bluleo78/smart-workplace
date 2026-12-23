@@ -30,6 +30,7 @@ import jakarta.validation.Validator;
 import jakarta.validation.constraints.AssertTrue;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -398,11 +399,13 @@ public class ConfirmActionDispatcher {
       }
       case "contacts.delete_user_group" -> {
         // #839 그룹 삭제는 하위 그룹·멤버십까지 캐스케이드되고 복원 API 가 없어 확인 카드를 거친다.
-        requireOnly(params, "id");
+        // WP-3360: 카드를 만든 AI 가 본 하위 id — 승인 때 모르는 하위가 있으면 지우지 않는다.
+        requireOnly(params, "id", "knownSubgroupIds");
         long id = requireLong(params, "id");
+        List<Long> known = optionalLongs(params, "knownSubgroupIds");
         return new PreparedAction(
-            () -> userGroupService.validateDeletable(callerId, id),
-            deleted(id, () -> userGroupService.delete(callerId, id)));
+            () -> userGroupService.validateDeletable(callerId, id, known),
+            deleted(id, () -> userGroupService.delete(callerId, id, known)));
       }
       default -> {
         return null;
@@ -490,6 +493,25 @@ public class ConfirmActionDispatcher {
       }
     }
     throw new IllegalArgumentException(field + " 는 정수여야 합니다: " + node);
+  }
+
+  /** 선택 정수 배열 필드 — 없거나 null 이면 null. 배열이 아니거나 정수가 아닌 원소가 있으면 조용히 버리지 않고 거절한다. */
+  private List<Long> optionalLongs(JsonNode params, String field) {
+    if (params == null || !params.hasNonNull(field)) {
+      return null;
+    }
+    JsonNode array = params.get(field);
+    if (!array.isArray()) {
+      throw new IllegalArgumentException(field + " 는 정수 배열이어야 합니다: " + array);
+    }
+    List<Long> values = new ArrayList<>();
+    for (JsonNode node : array) {
+      if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+        throw new IllegalArgumentException(field + " 는 정수 배열이어야 합니다: " + array);
+      }
+      values.add(node.asLong(0L));
+    }
+    return values;
   }
 
   /**

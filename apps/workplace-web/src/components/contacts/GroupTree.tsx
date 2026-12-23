@@ -31,7 +31,7 @@ import { cn } from '@/lib/utils'
 import type { UserGroupDetail, UserGroupNode, UserGroupVisibility } from '@/types/userGroup'
 
 import { GroupForm } from './GroupForm'
-import { findNode, parentGroupOptions } from './groupTree.helpers'
+import { collectDescendantIds, findNode, parentGroupOptions } from './groupTree.helpers'
 
 interface NodeProps {
   node: UserGroupNode
@@ -323,7 +323,9 @@ export function GroupTree({ selectedId, onSelect }: Props) {
     if (!deleteTarget) return
     deleteResultRef.current = 'pending'
     try {
-      await del.mutateAsync(deleteTarget.id)
+      // 하위 id 는 확인창을 열 때 잡은 노드에서 모은다(WP-3360). 그사이 다시 받은 최신 트리로 바꾸면 사용자가 보지 못한
+      // 하위까지 「아는 것」이 되어 말없이 함께 지워진다.
+      await del.mutateAsync({ id: deleteTarget.id, knownSubgroupIds: [...collectDescendantIds(deleteTarget)] })
       deleteResultRef.current = 'done'
       // 삭제된 서브트리(자신 또는 자손)를 보고 있었다면 그룹 보기를 푼다 — 캐스케이드로 사라진 그룹 뷰 방지.
       if (selectedId != null && findNode([deleteTarget], selectedId)) onSelect(null)
