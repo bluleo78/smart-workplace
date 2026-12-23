@@ -1,4 +1,5 @@
 // WP-1943: 결과 문구를 스크린리더에 알리는 화면 밖(sr-only) live region — IssueResultStatus 의 범용판.
+// 다른 점: 같은 조건에서 문구가 달라져도 새 문구로 맞추지 않는다(IssueResultStatus 는 WP-3381 부터 소리 없이 맞춘다).
 import { useEffect, useState } from 'react'
 
 /**

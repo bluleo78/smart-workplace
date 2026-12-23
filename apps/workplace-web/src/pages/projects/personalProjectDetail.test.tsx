@@ -1348,6 +1348,30 @@ describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () =>
     expect(p.get('excludeEpics')).toBeNull()
   })
 
+  // WP-3381: 필터에 걸린 이슈를 완료해 건수가 달라지면 안내 문구를 새 건수로 맞춘다 — 편집 중 불쑥 읽히지 않게 그 갱신은 off.
+  test('결과 안내 — 필터에 걸린 이슈를 완료하면 새 건수로 맞춘다', async () => {
+    const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '운동 계획', status: 'TODO', dueDate: null })])
+    // 총계는 메모리 db 를 요청의 status 로 걸러 지금 건수를 답한다. 앞에 끼우는 이유는 위 테스트와 같다.
+    api.handlers.unshift(
+      http.get(`${BASE}/issues/group-counts`, ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status')
+        const count = [...api.db.values()].filter((i) => !status || status.split(',').includes(i.status)).length
+        return HttpResponse.json({ groupBy: 'priority', groups: count ? [{ key: 'MEDIUM', count }] : [] })
+      }),
+    )
+    const { user } = await open(`/projects/${KEY}`, api, 'personal-task-row-1')
+    const region = screen.getByTestId('issue-result-status')
+    await openQuickFacet(user, 'status')
+    await user.click(await screen.findByTestId('facet-value-status-TODO'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(region.textContent).toBe('이슈 1건'))
+    expect(region.getAttribute('aria-live')).toBe('polite')
+    await user.click(screen.getByTestId('personal-task-check-1'))
+    await waitFor(() => expect(screen.queryByTestId('personal-task-row-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(region.textContent).toBe('조건에 맞는 이슈가 없습니다'))
+    expect(region.getAttribute('aria-live')).toBe('off')
+  })
+
   // 기본 요청은 서버 체크리스트 정렬(order·mode=due·오늘·주 끝)이고, 그룹=상태로 바꾸면 mode 만 바꿔 1페이지부터 받으며
   // 체크리스트는 마감 섹션 대신 상태 섹션으로 다시 짜인다(섹션 규칙은 personalGrouping 단위 테스트).
   test('기본 요청 order=checklist·mode=due·today·weekEnd, 그룹=상태 → mode=status 1페이지 + 상태 섹션', async () => {

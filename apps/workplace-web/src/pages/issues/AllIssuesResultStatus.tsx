@@ -1,6 +1,7 @@
 // WP-2486: 「모든 이슈」(/issues)의 필터·검색 결과 건수를 스크린리더에 알리는 화면 밖(sr-only) live region (WCAG 4.1.3).
 // 프로젝트 이슈 탭의 IssueResultStatus(WP-1777)와 같은 규칙이되, 이 화면은 목록이 보고한 건수를 그대로 쓴다
 // (전체 총계 API 가 프로젝트용이라 범위가 다르다). 그래서 건수가 더 있으면(hasMore) 「N건 이상」으로 읽는다.
+// 다른 점: 같은 조건에서 건수가 달라져도 문구를 새 건수로 맞추지 않는다(IssueResultStatus 는 WP-3381 부터 소리 없이 맞춘다).
 import { useEffect, useState } from 'react'
 
 import { allIssuesFailureAnnouncement, allIssuesResultAnnouncement } from '@/lib/issueResultAnnouncement'
