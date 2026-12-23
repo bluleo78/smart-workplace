@@ -38,7 +38,7 @@ import { labelFg } from '../../../lib/labelColors';
 import { failedWithoutData } from '../../../lib/queryFailure';
 import type { IssueFilterOptions, IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
-import { useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
+import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
 import { useShowSubtasks } from '../hooks/useShowSubtasks';
@@ -78,11 +78,6 @@ const EMPTY_GROUP_COUNTS: ReadonlyMap<string, number> = new Map();
 const DEFAULT_ROW_H = 37;
 const DEFAULT_GROUP_HEAD_H = 33;
 const DEFAULT_THEAD_H = 32;
-
-/**
- * 열었던 행이 빠져 스크롤 영역·빈 상태로 초점이 올 때의 링(WP-3253) — 안쪽 outline 이라 스크롤 영역에 잘리지 않는다(알림 목록과 같은 모양).
- */
-const RETURN_FOCUS_RING_CLASS = 'focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2';
 
 /** 에픽 그룹 헤더 ◆ 글자색 — 그룹 첫 이슈의 에픽(직계 부모 또는 하위 태스크의 할아버지 에픽, WP-1692) 유형 색 토큰(배경 없는 글자용 fg). */
 function epicGroupColor(first: IssueResponse | undefined): string {
@@ -329,6 +324,8 @@ export function IssueListView({
     settled: data != null && !searchQuery.isFetching && !refreshing,
     enabled: !isMobile,
     pinRow: setFocusedNumber,
+    // 캐시가 비어 첫 페이지만 돌아왔으면 열 때 불러온 만큼 이어 받는다(WP-3283). 평면 목록은 묶음과 무관하게 한 쿼리다.
+    pager: () => toReturnPager(items.length, searchQuery.hasNextPage, searchQuery.fetchNextPage),
   });
 
   // #606: 다중 선택 상태 — 이슈 number 집합. 필터/그룹 기준(직렬화 값)이 바뀌면 초기화.

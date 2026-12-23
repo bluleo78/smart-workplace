@@ -6,16 +6,20 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { EmptyState } from '@/components/layout/EmptyState'
+import { MENU_ORIGIN_ATTR } from '@/components/overlay/useMenuFocusReturn'
 import { ResultStatus } from '@/components/ResultStatus'
 import { useMyWorkflowTurns } from '@/hooks/queries/useWorkflowRuns'
 import { useAuth } from '@/hooks/useAuth'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { issueChatPath } from '@/lib/agentWork'
 import { issuePath } from '@/lib/appUrl'
 import { formatRelativeTime } from '@/lib/formatters'
+import { cn } from '@/lib/utils'
 import { type MyWorkflowTurn, turnDetailOpenedText } from '@/lib/workflowRuns'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
+import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 /** 고른 줄의 패널 — 넘겨받은 내용(넘긴 사람·질문, 없으면 생략)과 결과 고르기 배너. 제목을 이름으로 가진 영역(region)이라 스크린리더가 상세 범위를 안다(WP-2053). */
 function TurnPanel({ turn, meId, settleList }: { turn: MyWorkflowTurn; meId: number; settleList: () => Promise<unknown> }) {
@@ -33,13 +37,18 @@ function TurnPanel({ turn, meId, settleList }: { turn: MyWorkflowTurn; meId: num
     )
   }, [settleList])
   return (
-    <section aria-labelledby={headingId} className="space-y-3 rounded-md border p-3 text-sm" data-testid="my-turn-panel">
+    <section
+      aria-labelledby={headingId}
+      className="space-y-3 rounded-md border p-3 text-sm"
+      data-testid="my-turn-panel"
+      {...{ [MENU_ORIGIN_ATTR]: turn.issueKey }}
+    >
       <h2 ref={headingRef} id={headingId} className="font-medium text-sm">{`${turn.issueKey} ${turn.title}`}</h2>
       {turn.handedBy && <p className="text-muted-foreground">{`${turn.handedBy.name} 님이 넘김`}</p>}
       {turn.question && <p>{`「${turn.question}」`}</p>}
       {/* 질문 대기(WP-2093) — 결과 단추 대신 이슈 챗에서 답한다(배너는 질문 경로 노드를 그리지 않는다). */}
       {turn.asking && (
-        <Link to={issueChatPath(turn.projectKey, turn.issueNumber)} className="inline-block text-primary hover:underline">
+        <Link to={issueChatPath(turn.projectKey, turn.issueNumber)} data-row-title="" className="inline-block text-primary hover:underline">
           챗에서 답하기
         </Link>
       )}
@@ -79,6 +88,19 @@ export function MyTurnsTab() {
     // items 는 길이만 쓰므로 길이로 의존한다 — 목록 객체가 바뀔 때마다 돌 필요가 없다.
   }, [hasSelected, items.length])
 
+  // 상세를 닫고 돌아오면 그 줄의 「열기」에 초점을 돌린다(WP-3283). 목록이 비어 돌아오면 빈 상태를 감싼 칸에 준다.
+  const isMobile = useIsMobile()
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  const setEmptyEl = useCallback((el: HTMLDivElement | null) => {
+    emptyRef.current = el
+    setRootEl(el)
+  }, [setRootEl])
+  const returnFocus = useIssueReturnFocus({
+    root: rootEl,
+    settled: turns.data != null && !turns.isFetching,
+    enabled: !isMobile,
+  })
+
   if (turns.isPending) return <p className="text-sm text-muted-foreground">불러오는 중…</p>
   // 목록이 아직 없을 때만 전체 오류 — 주기 재조회(WP-2042)가 한 번 실패해도 v5 는 옛 data 를 두고 status 만 error 로 바꾸므로,
   // 그때 목록·열어 둔 패널을 오류 문구로 갈아치우지 않고 받아 둔 목록을 지킨다.
@@ -86,14 +108,18 @@ export function MyTurnsTab() {
   if (items.length === 0) {
     // WP-2055: EmptyState 는 고치지 않고 감싼 요소가 초점을 받는다(보이는 문구 추가 없음).
     return (
-      <div ref={emptyRef}>
+      <div ref={setEmptyEl} className={RETURN_FOCUS_RING_CLASS}>
         <EmptyState title="지금 내 차례인 일이 없습니다" description="워크플로우가 나에게 넘긴 일이 여기에 모입니다" />
       </div>
     )
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div
+      ref={setRootEl}
+      className={cn('grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]', RETURN_FOCUS_RING_CLASS)}
+      onClickCapture={returnFocus.onClickCapture}
+    >
       {/* WP-2053: 줄을 고르면 상세가 열렸음을 스크린리더에 알린다(포커스는 옮기지 않음). 영역은 늘 하나만 마운트. */}
       <ResultStatus
         conditionKey={String(selected?.runId ?? '')} ready={selected !== null && user != null}
@@ -104,6 +130,7 @@ export function MyTurnsTab() {
             <li
               key={t.runId}
               data-testid={`my-turn-row-${t.runId}`}
+              {...{ [MENU_ORIGIN_ATTR]: t.issueKey }}
               className={`flex items-start gap-2 p-3 ${t.runId === selected?.runId ? 'bg-muted' : ''}`}
             >
               <button type="button" className="min-w-0 flex-1 space-y-0.5 text-left text-sm" onClick={() => setSelectedId(t.runId)}>
@@ -117,11 +144,11 @@ export function MyTurnsTab() {
               </button>
               {/* 질문 대기는 이슈를 챗이 열린 채로 연다(WP-2093) — 답이 챗 글이라 바로 쓰게 한다. */}
               {t.asking ? (
-                <Link to={issueChatPath(t.projectKey, t.issueNumber)} className="shrink-0 text-xs text-primary hover:underline">
+                <Link to={issueChatPath(t.projectKey, t.issueNumber)} data-row-title="" className="shrink-0 text-xs text-primary hover:underline">
                   챗에서 답하기
                 </Link>
               ) : (
-                <Link to={issuePath(t.projectKey, t.issueNumber)} className="shrink-0 text-xs text-primary hover:underline">
+                <Link to={issuePath(t.projectKey, t.issueNumber)} data-row-title="" className="shrink-0 text-xs text-primary hover:underline">
                   열기
                 </Link>
               )}

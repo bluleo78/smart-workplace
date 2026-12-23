@@ -3,10 +3,14 @@
 // 실패(빈 상태로 오해하지 않게) → 로딩(스켈레톤) → 필터 0건(+필터 지우기) → 데이터 없음(+다음 행동) → 목록.
 import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query'
 import { ClipboardList, SearchX } from 'lucide-react'
+import { useCallback, useState } from 'react'
 
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { cn } from '@/lib/utils'
+import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 import type { IssueSearchResponse } from '../../types/issue'
 import { IssueListTable } from './IssueListTable'
@@ -43,9 +47,24 @@ export function InfiniteIssueList({
   /** 목록을 감싼 스크롤 요소(Page.Body) — 무한 로드 sentinel 의 root(DS 05 §A-3). 뷰포트로 두면 선행 로드 여유가 스크롤 클리핑에 먹혀 끝에 닿아야 불러온다. */
   scrollRoot?: Element | null
 }) {
-  const { data, hasNextPage, isFetching, isLoading } = query
+  const { data, hasNextPage, isFetching, isLoading, isPlaceholderData, fetchNextPage } = query
 
   const items = data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? []
+
+  // 상세를 닫고 돌아오면 열었던 행에 초점을 돌린다(WP-3283). 바깥 칸은 늘 남아 있어 빈 상태가 돼도 초점 대상이 된다.
+  const isMobile = useIsMobile()
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  const loaded = items.length
+  const returnPager = useCallback(
+    () => toReturnPager(loaded, hasNextPage, fetchNextPage),
+    [loaded, hasNextPage, fetchNextPage],
+  )
+  const returnFocus = useIssueReturnFocus({
+    root: rootEl,
+    settled: data != null && !isFetching && !isPlaceholderData,
+    enabled: !isMobile,
+    pager: returnPager,
+  })
 
   let body
   if (failedWithoutData(query)) {
@@ -90,7 +109,7 @@ export function InfiniteIssueList({
   }
 
   return (
-    <div className="space-y-4">
+    <div ref={setRootEl} className={cn('space-y-4', RETURN_FOCUS_RING_CLASS)} onClickCapture={returnFocus.onClickCapture}>
       {body}
       {/* 목록 끝 — 자동 로드, 다음 페이지 실패 시에만 다시 시도(공용 LoadMoreFooter, WP-183) */}
       <LoadMoreFooter query={query} root={scrollRoot} data-testid={`${rowTestIdPrefix}-more`} />

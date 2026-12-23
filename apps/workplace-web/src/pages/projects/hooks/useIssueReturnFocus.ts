@@ -1,20 +1,43 @@
-// 이슈 상세를 닫고 목록으로 돌아오면 열었던 행으로 초점을 돌린다(WP-3253, WCAG 2.4.3).
+// 이슈 상세를 닫고 돌아오면 열었던 행·카드·항목으로 초점을 돌린다(WP-3253·WP-3283, WCAG 2.4.3).
+// 평면 이슈 목록·사이클 구간 목록·보드·내 작업이 함께 쓴다. 화면은 표식 속성(data-menu-origin·data-row-title·data-row-group)과 「확정 여부」만 준다.
 // 왜: 상세로 가면 목록이 언마운트되고 닫기는 history 뒤로 가기라 목록이 새로 마운트돼 초점이 body 로 떨어진다(대화상자가 기억한
-// 행은 끊긴 옛 요소다). 그래서 히스토리 항목별로 「연 행」을 모듈 수명에 적어 두고, 뒤로 가기(POP)로 돌아온 목록이 그 행을 다시 찾는다.
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+// 행은 끊긴 옛 요소다). 그래서 히스토리 항목별로 「연 행」을 모듈 수명에 적어 두고, 뒤로 가기(POP)로 돌아온 화면이 그 행을 다시 찾는다.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 
 import { MENU_ORIGIN_ATTR } from '@/components/overlay/useMenuFocusReturn';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { focusRow } from '@/hooks/useListFocusRescue';
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit';
 import { liveHistoryKey } from '@/lib/historyParam';
 import { formatIssueKey } from '@/lib/issueKey';
 import type { IssueResponse } from '@/types/issue';
 
-/** 그룹 tbody 에 다는 속성 — 값은 그룹 키. 돌아온 목록에서 열었던 그룹을 다시 찾는다. */
+/** 묶음(그룹 tbody·구간·열·레인) 루트에 다는 속성 — 값은 묶음 키. 돌아온 화면에서 열었던 묶음을 다시 찾는다. */
 const ROW_GROUP_ATTR = 'data-row-group';
 /** 행의 제목 링크에 다는 속성 — 부모 칩 같은 다른 링크와 가른다. */
 const ROW_TITLE_ATTR = 'data-row-title';
+
+/** 열었던 행이 빠져 목록 영역·빈 상태로 초점이 올 때의 링(WP-3253) — 안쪽 outline 이라 스크롤 영역에 잘리지 않는다(알림 목록과 같은 모양). */
+export const RETURN_FOCUS_RING_CLASS = 'focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2';
+
+/** 열었던 행의 묶음을 얼마나 불러왔고 더 받을 수 있는지. loadMore 는 다음 페이지가 없으면 null. */
+export interface ReturnPager {
+  loaded: number;
+  loadMore: (() => void) | null;
+}
+
+/** 화면을 굴리는 키 — 휠과 같이 사용자가 떠난 것으로 본다. */
+const SCROLL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']);
+
+/** 무한 쿼리의 다음 페이지 받기를 ReturnPager 로 — 이미 받는 중인 자동 로드를 끊지 않게 cancelRefetch 를 끈다. */
+export function toReturnPager(
+  loaded: number,
+  hasNextPage: boolean,
+  fetchNextPage: ((options: { cancelRefetch: boolean }) => unknown) | undefined,
+): ReturnPager {
+  return { loaded, loadMore: hasNextPage && fetchNextPage ? () => void fetchNextPage({ cancelRefetch: false }) : null };
+}
 
 /** 연 행 — 이슈 키와 그 행이 있던 그룹(평면 목록은 null). 담당자 그룹은 같은 이슈가 여러 곳에 보인다. */
 interface OpenedRow {
@@ -22,6 +45,8 @@ interface OpenedRow {
   groupKey: string | null;
   /** 그 클릭이 가는 주소 — 떠날 때 주소가 다르면(체크박스만 누르고 검색으로 다른 이슈를 연 경우) 이 행에서 연 것이 아니다. */
   path: string;
+  /** 열 때 그 묶음에서 불러온 건수 — 돌아왔을 때 이만큼까지 이어 받는다(pager 가 없으면 0). */
+  loaded: number;
 }
 
 // 히스토리 항목(location.key) → 그 항목의 목록에서 연 행. 새로고침하면 비워진다.
@@ -42,11 +67,22 @@ function titleLinkOf(row: Element): HTMLAnchorElement | null {
   return row.querySelector<HTMLAnchorElement>(`a[${ROW_TITLE_ATTR}]`);
 }
 
+/** 뒤로 가기로 돌아온 화면이면 열었던 행이 있던 묶음 키(마운트 때 한 번 읽음), 아니면 null(초점을 옮기지 않는 모바일도 null). useIssueReturnFocus 를 부르는 같은 컴포넌트에서 부른다. */
+export function useOpenedGroupKey(): string | null {
+  const navigationType = useNavigationType();
+  const { key: locationKey } = useLocation();
+  const isMobile = useIsMobile();
+  // 첫 렌더에서 읽는다 — 개발 모드(StrictMode)는 효과 정리를 한 번 돌려 기록을 지운다.
+  const [groupKey] = useState(() => (navigationType === 'POP' ? (openedRows.get(locationKey)?.groupKey ?? null) : null));
+  return isMobile ? null : groupKey;
+}
+
 /**
- * 목록 스크롤 영역에 돌려준 onClickCapture 를 단다. 뒤로 가기로 돌아온 목록이면 열었던 행의 제목 링크에 초점을 주고,
+ * 목록 스크롤 영역에 돌려준 onClickCapture 를 단다. 뒤로 가기로 돌아온 화면이면 열었던 행의 제목 링크에 초점을 주고,
  * 그 이슈가 결과에서 빠졌으면 스크롤 영역(결과가 비었으면 빈 상태)에 준다.
+ * 행은 요소 종류와 상관없이 표식 속성으로 찾는다. 캐시가 비어 첫 페이지만 돌아온 화면은 pager 로 열 때만큼 이어 받은 뒤 판정한다(WP-3283).
  * 초점을 준 뒤에도 지켜본다(WP-3253) — 상세에서 바꾼 저장이 늦게 끝나면 확정 결과였던 목록이 다시 조회돼 행이 빠지거나 옮겨 가므로,
- * 링크가 DOM 에서 빠지거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠), 스크롤 영역에 준 때, 언마운트다.
+ * 링크가 DOM 에서 빠지거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠·스크롤 키), 스크롤 영역에 준 때, 언마운트다.
  */
 export function useIssueReturnFocus({
   root,
@@ -54,17 +90,20 @@ export function useIssueReturnFocus({
   settled,
   enabled,
   pinRow,
+  pager,
 }: {
   /** 목록 스크롤 영역 — 결과가 비어 빈 상태를 그린 때는 그 요소. */
   root: HTMLElement | null;
-  /** 불러온 이슈 전부(창 밖 행 포함). */
-  items: readonly IssueResponse[];
+  /** 불러온 이슈 전부(창 밖 행 포함) — 창 렌더링하는 목록만 준다. */
+  items?: readonly IssueResponse[];
   /** 재조회까지 끝난 확정 결과인가. */
   settled: boolean;
   /** 모바일이면 false(터치 초점, WP-2057 선례). */
   enabled: boolean;
-  /** 창 밖 행을 그리게 한다. */
-  pinRow: (issueNumber: number) => void;
+  /** 창 밖 행을 그리게 한다 — 창 렌더링하는 목록만 준다. */
+  pinRow?: (issueNumber: number) => void;
+  /** 그 묶음의 불러온 건수와 다음 페이지 받기 — 페이지를 나눠 받는 목록만 준다. 묶음을 모르면 null. */
+  pager?: (groupKey: string | null) => ReturnPager | null;
 }): { onClickCapture: (e: React.MouseEvent<HTMLElement>) => void } {
   const navigationType = useNavigationType();
   const { key: locationKey } = useLocation();
@@ -72,6 +111,10 @@ export function useIssueReturnFocus({
   const pendingRef = useRef(navigationType === 'POP' ? (openedRows.get(locationKey) ?? null) : null);
   // 우리가 초점을 준 제목 링크 — 여기 남아 있는 동안은 사용자가 옮긴 것이 아니다.
   const givenRef = useRef<Element | null>(null);
+  // 직전에 이어 받기를 부를 때의 불러온 건수 — 늘지 않았으면(요청 실패) 다시 부르지 않는다.
+  const triedLoadedRef = useRef(-1);
+  // 이어 받기를 불렀지만 화면이 아직 「받는 중」을 알리지 않았다 — 그 사이 다른 까닭으로 다시 그려져도 실패로 보지 않는다.
+  const awaitingLoadRef = useRef(false);
 
   // 적어 둔 행의 상세가 아닌 곳으로 떠나면 이 항목의 기록을 버린다 — 체크박스만 누르고 다른 화면에 갔다 온 경우까지 초점을 옮기지 않게.
   // 레이아웃 효과여야 개인 프로젝트의 리다이렉트(일반 효과)가 주소를 바꾸기 전에 상세 주소를 본다. 키는 렌더한 항목의 것
@@ -93,10 +136,12 @@ export function useIssueReturnFocus({
     const leave = (e: Event) => {
       // 우리가 부른 focus() 는 떠남이 아니다.
       if (e.type === 'focusin' && e.target === givenRef.current) return;
+      // 키는 화면을 굴리는 것만 — 이어 받는 동안 키보드로 읽던 화면이 열었던 행으로 튀지 않게(WP-3283).
+      if (e instanceof KeyboardEvent && !SCROLL_KEYS.has(e.key)) return;
       pendingRef.current = null;
       watch.abort();
     };
-    for (const type of ['focusin', 'pointerdown', 'wheel']) {
+    for (const type of ['focusin', 'pointerdown', 'wheel', 'keydown']) {
       document.addEventListener(type, leave, { capture: true, passive: true, signal: watch.signal });
     }
     return () => watch.abort();
@@ -115,30 +160,52 @@ export function useIssueReturnFocus({
       pendingRef.current = null;
       return;
     }
-    const rows = Array.from(root.querySelectorAll(`tr[${MENU_ORIGIN_ATTR}]`)).filter(
+    const rows = Array.from(root.querySelectorAll(`[${MENU_ORIGIN_ATTR}]`)).filter(
       (row) => row.getAttribute(MENU_ORIGIN_ATTR) === pending.issueKey,
     );
-    const row = rows.find((r) => groupKeyOf(r) === pending.groupKey) ?? rows[0];
-    if (row) {
+    const give = (row: Element) => {
       // preventScroll 없이 — 보던 행이 화면에 들어오게.
       const link = titleLinkOf(row);
       if (!link) return;
       // focus() 가 focusin 을 바로 부르므로 먼저 적는다.
       givenRef.current = link;
       link.focus();
+    };
+    const opened = rows.find((r) => groupKeyOf(r) === pending.groupKey);
+    if (opened) {
+      give(opened);
       return;
     }
-    const item = items.find((i) => formatIssueKey(i.projectKey, i.number) === pending.issueKey);
+    // 다른 묶음의 같은 이슈 행 — 열었던 묶음이 아직 오는 중일 수 있어 확정될 때까지 쓰지 않는다(묶음을 따로 받는 화면, WP-3283).
+    const other = rows.at(0);
+    const item = !other && pinRow && items?.find((i) => formatIssueKey(i.projectKey, i.number) === pending.issueKey);
     if (item) {
       // 창 렌더링 밖 — 그리게 한 뒤 다음 렌더에서 다시 찾는다.
       pinRow(item.number);
       return;
     }
-    if (settled) {
-      // 빠진 것이 확정 — 목록 자리에 주고 마친다.
-      pendingRef.current = null;
-      focusRow(root);
+    if (!settled) {
+      awaitingLoadRef.current = false;
+      return;
     }
+    // 열 때보다 덜 불러왔으면 빠진 것이 아닐 수 있다 — 이어 받고 다음 렌더에서 다시 찾는다.
+    const page = pager?.(pending.groupKey);
+    if (page?.loadMore && page.loaded < pending.loaded && page.loaded > triedLoadedRef.current) {
+      triedLoadedRef.current = page.loaded;
+      awaitingLoadRef.current = true;
+      page.loadMore();
+      return;
+    }
+    // 방금 부른 이어 받기의 시작을 아직 못 봤다 — 확정이 옛 상태다. 건수가 이미 늘었으면 받기가 끝난 것이다.
+    if (awaitingLoadRef.current && page && page.loaded <= triedLoadedRef.current) return;
+    if (other) {
+      // 열었던 묶음에는 없는 것이 확정 — 옮겨 간 묶음의 행에 준다.
+      give(other);
+      return;
+    }
+    // 빠진 것이 확정 — 목록 자리에 주고 마친다.
+    pendingRef.current = null;
+    focusRow(root);
   });
 
   // 행 안에서 누른(Enter 포함) 것을 이 히스토리 항목의 「연 행」으로 적는다. 링크의 새 탭 열기(수식키)는 이 화면을 떠나지 않아 적지 않는다
@@ -147,12 +214,13 @@ export function useIssueReturnFocus({
     const target = e.target as Element;
     const clicked = target.closest<HTMLAnchorElement>('a[href]');
     if (e.button !== 0 || (clicked && (e.metaKey || e.ctrlKey || e.shiftKey))) return;
-    const row = target.closest(`tr[${MENU_ORIGIN_ATTR}]`);
+    const row = target.closest(`[${MENU_ORIGIN_ATTR}]`);
     const issueKey = row?.getAttribute(MENU_ORIGIN_ATTR);
     const path = row && (clicked ?? titleLinkOf(row))?.pathname;
     if (!row || !issueKey || !path) return;
-    openedRows.set(liveHistoryKey(), { issueKey, groupKey: groupKeyOf(row), path });
-  }, []);
+    const groupKey = groupKeyOf(row);
+    openedRows.set(liveHistoryKey(), { issueKey, groupKey, path, loaded: pager?.(groupKey)?.loaded ?? 0 });
+  }, [pager]);
 
   return { onClickCapture };
 }

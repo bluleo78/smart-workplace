@@ -2,6 +2,8 @@
 // 색은 토큰만 — 완료 primary, 그중 늦게 완료 warning, 제때 완료 success, 마감 없음 muted(DS 01).
 import { Link } from 'react-router-dom'
 
+import { MENU_ORIGIN_ATTR } from '@/components/overlay/useMenuFocusReturn'
+import { formatIssueKey } from '@/lib/issueKey'
 import { cn } from '@/lib/utils'
 import type { MeOverviewResponse, MetricsBucket, MetricsGranularity } from '@/types/meOverview'
 
@@ -189,11 +191,12 @@ export function DueCard({ className, data }: { className?: string; data: MeOverv
           {late.length > 0 && (
             <div className="space-y-1">
               <p className="px-1 text-xs text-muted-foreground">가장 늦게 완료한 이슈</p>
-              <ul className="space-y-1" data-testid="overview-late-top">
+              <ul className="space-y-1" data-testid="overview-late-top" data-row-group="late">
                 {late.map((i) => (
-                  <li key={i.issueId}>
+                  <li key={i.issueId} {...{ [MENU_ORIGIN_ATTR]: formatIssueKey(i.projectKey, i.number) }}>
                     <Link
                       to={`/projects/${i.projectKey}/issues/${i.number}`}
+                      data-row-title=""
                       className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
                     >
                       <span className="shrink-0 text-xs text-muted-foreground">

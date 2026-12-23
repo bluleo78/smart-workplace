@@ -2,7 +2,9 @@
 // 숫자는 서버가 계산한 값을 그대로 그린다. 넘침(쓴 > 예상)도 색이 아니라 「(150%)」 문구로 말한다.
 import { Link } from 'react-router-dom'
 
+import { MENU_ORIGIN_ATTR } from '@/components/overlay/useMenuFocusReturn'
 import { issuePath } from '@/lib/appUrl'
+import { formatIssueKey } from '@/lib/issueKey'
 import { formatMinutes, overflowAwarePercent } from '@/lib/timeTracking'
 import type { EstimateActual } from '@/types/meOverview'
 
@@ -34,10 +36,10 @@ export function EstimateActualCard({ data }: { data: EstimateActual }) {
           <p className="text-xs text-muted-foreground" data-testid="overview-estimate-actual-list-heading">
             많이 어긋난 이슈
           </p>
-          <ul className="divide-y divide-border" data-testid="overview-estimate-actual-list">
+          <ul className="divide-y divide-border" data-testid="overview-estimate-actual-list" data-row-group="estimate">
             {data.top.map((i) => (
-              <li key={i.issueId}>
-                <Link to={issuePath(i.projectKey, i.number)} className="flex items-center gap-3 rounded px-1 py-2 text-sm hover:bg-muted/50">
+              <li key={i.issueId} {...{ [MENU_ORIGIN_ATTR]: formatIssueKey(i.projectKey, i.number) }}>
+                <Link to={issuePath(i.projectKey, i.number)} data-row-title="" className="flex items-center gap-3 rounded px-1 py-2 text-sm hover:bg-muted/50">
                   <span className="min-w-14 shrink-0 whitespace-nowrap text-xs text-muted-foreground sm:w-20">
                     {i.projectKey}-{i.number}
                   </span>

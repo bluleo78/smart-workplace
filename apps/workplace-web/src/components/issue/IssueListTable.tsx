@@ -8,6 +8,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { EMPTY_GLYPH, formatListDueDate } from '@/lib/formatters'
 import { CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass } from '@/lib/issueClosedTitle'
+import { formatIssueKey } from '@/lib/issueKey'
 import { isOverdue } from '@/lib/issueOverdue'
 import { LIST_HEAD_CELL_CLASS, LIST_ID_HEAD_INDENT_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
@@ -19,6 +20,7 @@ import type { IssueResponse } from '../../types/issue'
 import { IssuePriorityBars } from '../issues/IssuePriorityBars'
 import { IssueStatusIcon } from '../issues/IssueStatusIcon'
 import { IssueTypeBadge } from '../issueTypes/IssueTypeBadge'
+import { MENU_ORIGIN_ATTR } from '../overlay/useMenuFocusReturn'
 import { AssigneeAvatar } from '../users/UserAvatar'
 import { IssueLabelMeta } from './IssueLabelMeta'
 import { ProjectRunHead } from './ProjectRunHead'
@@ -81,7 +83,13 @@ function IssueTableRow({ it, tid, showAssignee }: { it: IssueResponse; tid: stri
   const to = `/projects/${it.projectKey}/issues/${it.number}`
   const overdue = isOverdue(it)
   return (
-    <tr className="group cursor-pointer border-b hover:bg-accent" data-testid={tid} onClick={() => navigate(to)}>
+    // 초점 복귀 표식(WP-3283) — 상세를 닫고 돌아온 화면이 이 행의 제목 링크를 다시 찾는다.
+    <tr
+      className="group cursor-pointer border-b hover:bg-accent"
+      data-testid={tid}
+      {...{ [MENU_ORIGIN_ATTR]: formatIssueKey(it.projectKey, it.number) }}
+      onClick={() => navigate(to)}
+    >
       <td className="py-2"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
       {/* pr-3 — 긴 프로젝트 키(EXTSYS-1203 등)가 제목 글자에 붙지 않게 간격을 둔다. */}
@@ -100,6 +108,7 @@ function IssueTableRow({ it, tid, showAssignee }: { it: IssueResponse; tid: stri
             {/* 공용 표에서도 프로젝트 목록처럼 완료·취소 제목을 구분한다. */}
             <Link
               to={to}
+              data-row-title=""
               onClick={(e) => e.stopPropagation()}
               title={it.title}
               className={cn(

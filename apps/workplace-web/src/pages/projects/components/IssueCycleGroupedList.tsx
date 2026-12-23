@@ -19,10 +19,16 @@ import { failedWithoutData } from '../../../lib/queryFailure';
 import type { CycleProgress, CycleStatus } from '../../../types/cycle';
 import type { IssueFilters } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
+import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus, useOpenedGroupKey } from '../hooks/useIssueReturnFocus';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
 import { BulkBarSpacer, IssueBulkActions } from './IssueBulkActions';
-import { CycleSectionColumnHead, CycleSectionSkeletonRows, IssueCycleSection } from './IssueCycleSection';
+import {
+  CycleSectionColumnHead,
+  type CycleSectionReturnState,
+  CycleSectionSkeletonRows,
+  IssueCycleSection,
+} from './IssueCycleSection';
 import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
@@ -117,7 +123,11 @@ export function IssueCycleGroupedList({
   );
 
   // 구간 펼침 상태 — 사용자가 토글한 구간만 기록하고 나머지는 구간 기본값(진행 중·백로그 펼침, 예정 접힘)을 따른다.
-  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
+  // 상세를 닫고 돌아온 화면이면 열었던 구간은 펼친 채 시작한다(WP-3283) — 기본이 접힌 예정 구간에서 연 행도 다시 찾게. 모바일은 키가 null 이라 그대로다.
+  const openedGroupKey = useOpenedGroupKey();
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>(() =>
+    openedGroupKey ? { [openedGroupKey]: true } : {},
+  );
   const isExpanded = (key: string, fallback: boolean) => expandedOverrides[key] ?? fallback;
   const toggleExpanded = useCallback(
     (key: string) => {
@@ -142,6 +152,30 @@ export function IssueCycleGroupedList({
   // 남은 일수(D-N) 기준 — 렌더마다 새 Date 를 만들면 구간끼리 자정 경계에서 어긋날 수 있어 한 번만 잡는다.
   const [now] = useState(() => new Date());
 
+  // 상세를 닫고 돌아오면 열었던 구간의 행에 초점을 돌린다(WP-3283). 구간마다 따로 받으므로 상태를 키별로 모은다.
+  const [returnStates, setReturnStates] = useState<Record<string, CycleSectionReturnState>>({});
+  const reportReturnState = useCallback((sectionKey: string, state: CycleSectionReturnState | null) => {
+    setReturnStates((prev) => {
+      if ((prev[sectionKey] ?? null) === state) return prev;
+      const next = { ...prev };
+      if (state) next[sectionKey] = state;
+      else delete next[sectionKey];
+      return next;
+    });
+  }, []);
+  // 목록 요소 — 구간이 하나도 없으면 빈 상태를 감싼 칸.
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  // 펼친 구간이 모두 확정돼야 「빠졌다」고 판정한다 — 아직 상태를 알리지 않은 구간은 미확정이다.
+  const returnSettled =
+    cycles.data != null &&
+    !cycles.isFetching &&
+    sections.every((s) => !isExpanded(s.key, s.defaultExpanded) || !!returnStates[s.key]?.settled);
+  const returnPager = useCallback(
+    (groupKey: string | null) => (groupKey ? (returnStates[groupKey] ?? null) : null),
+    [returnStates],
+  );
+  const returnFocus = useIssueReturnFocus({ root: rootEl, settled: returnSettled, enabled: !isMobile, pager: returnPager });
+
   // 사이클 목록을 못 불러오면 구간을 만들 수 없다 — 백로그만 남은 목록이나 「사이클 없음」 대신 실패로 알린다(WP-858).
   // 구간별 이슈 실패는 각 구간(IssueCycleSection)이 따로 알린다. 스켈레톤보다 먼저 본다 — 다시 부르는 동안에도 안내를 둔다(WP-893).
   // 구간 순서 × 구간 안 순서 — 화면에 그려진 순서대로 이은 번호(WP-2313).
@@ -155,10 +189,13 @@ export function IssueCycleGroupedList({
   // 사이클 필터로 고른 사이클이 목록에 없으면(삭제 등) 보여줄 구간이 없다 — 평면 목록 빈 상태와 같은 구성(필터 지우기 포함).
   if (sections.length === 0) {
     return (
-      <IssueFilterEmptyState
-        title="조건에 맞는 사이클이 없습니다"
-        description="선택한 사이클이 삭제되었을 수 있습니다. 필터를 지워 보세요."
-      />
+      // 감싸는 칸은 행이 빠졌을 때의 초점 대상(WP-3283) — 빈 상태 컴포넌트는 다른 화면과 함께 써 그대로 둔다.
+      <div ref={setRootEl} className={RETURN_FOCUS_RING_CLASS}>
+        <IssueFilterEmptyState
+          title="조건에 맞는 사이클이 없습니다"
+          description="선택한 사이클이 삭제되었을 수 있습니다. 필터를 지워 보세요."
+        />
+      </div>
     );
   }
 
@@ -166,7 +203,12 @@ export function IssueCycleGroupedList({
     // 바깥 = 보이는 폭(슬롯 폭)의 크기 컨테이너(@container) — 안쪽 표가 넓어져도 구간 헤더·빈 문구·「더 보기」·일괄 작업 바는
     // `100cqw`(보이는 폭)에 맞추고 sticky left 로 왼쪽에 붙어 가로 스크롤해도 화면 안에 남는다(WP-270).
     // 모바일은 컨테이너를 걸지 않는다 — 레이아웃 격리가 모바일 일괄 작업 바(fixed)의 기준을 이 요소로 바꿔 버린다.
-    <div data-testid="issue-cycle-grouped-list" className={cn(!isMobile && '@container')}>
+    <div
+      ref={setRootEl}
+      data-testid="issue-cycle-grouped-list"
+      className={cn(!isMobile && '@container', RETURN_FOCUS_RING_CLASS)}
+      onClickCapture={returnFocus.onClickCapture}
+    >
       {/* 최소 폭 — 구간 표는 table-fixed 라 열 합이 화면보다 넓어도 표가 넓어지지 않고 제목 칸만 0 으로 줄어든다.
           기본 밖의 열이 켜지면 안쪽을 「열 폭 합 + 구간 왼쪽 여백(pl-3)·테두리」 이상으로 잡아, 바깥 슬롯(ProjectDetailPage, overflow-auto)이
           가로 스크롤한다. 기본 열 구성이면 null — 지금처럼 제목 칸이 줄어든다. */}
@@ -215,6 +257,7 @@ export function IssueCycleGroupedList({
             autoLoadMore={i >= lastExpanded}
             columns={columnDefs}
             onVisibleNumbers={reportVisible}
+            onReturnState={reportReturnState}
           />
         ))}
       </div>
