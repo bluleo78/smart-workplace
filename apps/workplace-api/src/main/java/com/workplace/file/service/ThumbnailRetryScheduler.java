@@ -28,7 +28,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class ThumbnailRetryScheduler {
 
-  /** 시도 횟수 상한 — 매번 실패하거나 서버를 죽이는 이미지는 여기서 멈춘다. */
+  /**
+   * 시도 횟수 상한 — 매번 실패하거나 서버를 죽이는 이미지는 여기서 멈춘다. 만들 수 없다고 판정된 이미지의 행에도 이 값을 적으므로(WP-3277), 올리면 그런 이미지의
+   * 복사본이 다시 시도 대상이 된다.
+   */
   static final int MAX_ATTEMPTS = 5;
 
   /** 한 회차에 테넌트마다 처리하는 파일 수. */
@@ -108,7 +111,8 @@ public class ThumbnailRetryScheduler {
   private void finish(long fileId, int attempts, ThumbnailResult result) {
     switch (result.status()) {
       case CREATED -> attach(fileId, fileStore.toRelative(Path.of(result.path())));
-      case UNSUPPORTED -> tx.executeWithoutResult(status -> repository.giveUp(fileId));
+      case UNSUPPORTED ->
+          tx.executeWithoutResult(status -> repository.giveUp(fileId, MAX_ATTEMPTS));
       case BUSY ->
           tx.executeWithoutResult(
               status -> repository.release(fileId, OffsetDateTime.now().plus(BUSY_DELAY)));

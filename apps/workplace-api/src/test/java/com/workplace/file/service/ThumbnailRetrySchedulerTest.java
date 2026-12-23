@@ -122,6 +122,18 @@ class ThumbnailRetrySchedulerTest extends IntegrationTestBase {
     assertThat(row(fileId).thumbnailPath()).isNotNull();
   }
 
+  /** WP-3277: 만들 수 없는 이미지는 횟수를 상한으로 적는다 — 복사본이 물려받아 다시 디코드하지 않게. */
+  @Test
+  void unsupported_recordsMaxAttempts() throws Exception {
+    long fileId = markedImage();
+    onGenerate(fileId, inv -> ThumbnailResult.of(Status.UNSUPPORTED));
+
+    scheduler.runOnce();
+
+    assertThat(row(fileId).retryAt()).isNull();
+    assertThat(row(fileId).attempts()).isEqualTo(ThumbnailRetryScheduler.MAX_ATTEMPTS);
+  }
+
   @Test
   void failedFiveTimes_stopsRetrying() throws Exception {
     long fileId = markedImage();
