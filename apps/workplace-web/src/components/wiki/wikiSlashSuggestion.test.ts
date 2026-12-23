@@ -22,6 +22,16 @@ vi.mock('@tiptap/react', async (orig) => ({
   },
 }))
 
+// 팝업이 목록 크기를 지켜보는 데 쓴다(WP-3294) — jsdom 에 없고, *.test.ts 는 setup.ts 를 거치지 않아 여기서 빈 구현을 둔다.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+)
+
 import { WikiSlashMenu } from './WikiSlashMenu'
 import { applyBlockCommand, createWikiSlashExtension, filterSlashItems } from './wikiSlashSuggestion'
 

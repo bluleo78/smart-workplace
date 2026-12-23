@@ -15,7 +15,6 @@ import Suggestion, {
   type SuggestionKeyDownProps,
   type SuggestionProps,
 } from '@tiptap/suggestion'
-import tippy, { type Instance as TippyInstance } from 'tippy.js'
 
 // 슬래시('/') suggestion 과 동일 char 가 아니어도 둘 다 @tiptap/suggestion 의 기본 키(suggestion$)를
 // 쓰면 "Adding different instances of a keyed plugin" 충돌이 난다. @ 멘션 전용 키를 부여한다.
@@ -25,6 +24,7 @@ import type { WikiEntityCandidate } from '../../hooks/queries/useWikiEntitySearc
 import { isCodeText } from './wikiBlockExit'
 import { rememberMentionLabel } from './wikiMentionLabels'
 import { WikiMentionList, type WikiMentionListHandle } from './WikiMentionList'
+import { createSuggestionPopup } from './wikiSuggestionPopup'
 
 // 확장이 외부 React 상태를 스테일 없이 참조하기 위한 컨텍스트(전부 ref/콜백).
 export interface WikiMentionContext {
@@ -76,36 +76,37 @@ export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
           },
           render: () => {
             let component: ReactRenderer<WikiMentionListHandle> | null = null
-            let popup: TippyInstance | null = null
             // 가장 최근 props 보관 — 후보 도착 시(refresh) 동일 clientRect 로 갱신.
             let latest: SuggestionProps<WikiEntityCandidate> | null = null
+            // 팝업의 열림·aria·읽기 전용 전환은 슬래시 메뉴와 함께 쓰는 도우미가 맡는다(WP-3294).
+            const popup = createSuggestionPopup()
+            const { onPopupChange } = popup
             return {
               onStart: (props: SuggestionProps<WikiEntityCandidate>) => {
                 latest = props
                 // 후보 도착 시 컴포넌트가 호출할 refresh 등록 — 최신 candidatesRef 로 updateProps.
                 ctx.refresh.current = () => {
                   if (!component || !latest) return
-                  component.updateProps({ ...latest, items: ctx.candidatesRef.current })
+                  component.updateProps({ ...latest, items: ctx.candidatesRef.current, onPopupChange })
                 }
-                component = new ReactRenderer(WikiMentionList, { props, editor: props.editor })
-                popup = tippy(document.body, {
-                  getReferenceClientRect: props.clientRect as () => DOMRect,
-                  appendTo: () => document.body,
-                  content: component.element,
-                  showOnCreate: true,
-                  interactive: true,
-                  trigger: 'manual',
-                  placement: 'bottom-start',
+                // 목록의 첫 알림을 놓치지 않게 만들기 전에 켠다.
+                popup.start(props.editor)
+                component = new ReactRenderer(WikiMentionList, {
+                  props: { ...props, onPopupChange },
+                  editor: props.editor,
                 })
+                popup.show(component.element, props.clientRect)
               },
               onUpdate: (props: SuggestionProps<WikiEntityCandidate>) => {
                 latest = props
-                component?.updateProps(props)
-                popup?.setProps({ getReferenceClientRect: props.clientRect as () => DOMRect })
+                component?.updateProps({ ...props, onPopupChange })
+                popup.move(props.clientRect)
               },
               onKeyDown: (props: SuggestionKeyDownProps) => {
+                // 숨은 후보 목록은 Enter·화살표를 가로채거나 멘션을 넣지 않는다(WP-3294). Escape 는 지금처럼 삼킨다.
+                if (!popup.isOpen()) return props.event.key === 'Escape'
                 if (props.event.key === 'Escape') {
-                  popup?.hide()
+                  popup.hide()
                   return true
                 }
                 return component?.ref?.onKeyDown(props) ?? false
@@ -114,9 +115,8 @@ export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
                 // 팝업이 닫히면 query 를 비워 다음 트리거 전 검색을 비활성화.
                 ctx.onQueryChange('')
                 ctx.refresh.current = () => {}
-                popup?.destroy()
+                popup.destroy()
                 component?.destroy()
-                popup = null
                 component = null
                 latest = null
               },

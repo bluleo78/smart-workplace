@@ -422,10 +422,11 @@ test('위키 멘션 칩 — ISSUE 칩 클릭 시 이슈 상세 경로로 이동(
 
 // ── S4: 백링크 패널 ─────────────────────────────────────────────────────────
 
-// ── 팝업 max-height 회귀 (#250) ─────────────────────────────────────────────
+// ── 팝업 max-height 회귀 (#250)·화살표 스크롤 (WP-3294) ─────────────────────
 // WikiMentionList 에 max-h-60(240px) 이 적용되어 결과가 많아도 팝업이 뷰포트를 넘지 않는다.
+// 스크롤 밖의 후보를 화살표로 고르면 목록이 따라 스크롤된다.
 
-test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 적용으로 스크롤 생성(뷰포트 넘침 방지)', { tag: '@layout' }, async ({
+test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 스크롤이 생기고 화살표로 고른 후보가 늘 보인다', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   // PER_TYPE=5 제한으로 유저·페이지·이슈 각 5개 = 총 15개 항목 렌더 → 팝업 높이가 240px 초과.
@@ -475,11 +476,17 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 적용으�
     customFields: [],
   }))
 
+  // 검색 응답을 붙들어 「결과 없음」으로 작게 열린 뒤에 후보가 도착하게 한다.
+  let releaseSearch = () => {}
+  const searchReleased = new Promise<void>((resolve) => {
+    releaseSearch = resolve
+  })
   await setupWikiMocks(page, { role: 'EDITOR', body: '' })
 
   await page.route(
     (url) => url.pathname === '/api/v1/members',
-    (route) => {
+    async (route) => {
+      await searchReleased
       const body: PageResponse<MemberSummary> = {
         content: MANY_USERS,
         page: 0,
@@ -514,10 +521,15 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 적용으�
   await open(page)
 
   await page.locator('.ProseMirror').click()
+  // 커서를 창 아래쪽에 둔다 — 「결과 없음」으로 작게 열린 팝업이 후보가 도착해 커져도 창 밖으로 나가지 않아야 한다(WP-3294).
+  for (let i = 0; i < 18; i++) await page.keyboard.press('Enter')
   await page.keyboard.type('@문')
+  await expect(page.getByTestId('wiki-mention-empty')).toBeInViewport({ ratio: 1 })
+  releaseSearch()
 
   const popover = page.getByTestId('wiki-mention-popover')
   await expect(popover).toBeVisible()
+  await expect(popover).toBeInViewport({ ratio: 1 })
 
   // max-height(240px = 15rem)가 적용되어 팝업 높이가 240px 이하여야 한다.
   const height = await popover.evaluate((el) => el.getBoundingClientRect().height)
@@ -526,5 +538,32 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 적용으�
   // 넘치는 항목은 스크롤로 접근 가능해야 한다(overflow 존재 = scrollHeight > clientHeight).
   const hasScroll = await popover.evaluate((el) => el.scrollHeight > el.clientHeight)
   expect(hasScroll).toBe(true)
+
+  // 세 종류(유저·페이지·이슈)가 모두 도착한 뒤에 옮긴다 — 후보가 바뀌면 선택이 첫 후보로 돌아간다.
+  const options = popover.getByRole('option')
+  await expect(options).toHaveCount(15)
+
+  // 고른 후보의 사각형이 목록의 보이는 사각형 안에 있는지(1px 오차).
+  const selectedIsVisible = () =>
+    popover.evaluate((list) => {
+      const option = list.querySelector('[aria-selected="true"]')!.getBoundingClientRect()
+      const box = list.getBoundingClientRect()
+      return option.top >= box.top - 1 && option.bottom <= box.bottom + 1
+    })
+
+  // 마우스를 첫 후보 위에 둔 채 키보드로만 옮긴다 — 목록이 스크롤돼도 선택이 마우스 밑 후보로 튀지 않아야 한다.
+  await options.first().hover()
+  for (let i = 1; i < 15; i++) {
+    await page.keyboard.press('ArrowDown')
+    await expect(options.nth(i)).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(selectedIsVisible).toBe(true)
+  }
+  // 마지막에서 한 번 더 누르면 첫 후보로 돌아오고, 그 후보도 보인다.
+  await page.keyboard.press('ArrowDown')
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(selectedIsVisible).toBe(true)
+
+  // 목록만 스크롤되고 화면 전체는 밀리지 않는다 — 팝업은 body 에 붙어 있어 창 밖으로 나가면 문서가 함께 밀린다.
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
 })
 
