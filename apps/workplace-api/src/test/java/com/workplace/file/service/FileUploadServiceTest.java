@@ -771,6 +771,22 @@ class FileUploadServiceTest extends IntegrationTestBase {
     assertThat(retryAtOf(givenUp)).isNull();
   }
 
+  /** WP-3277: 올릴 때 만들 수 없다고 판정된 이미지는 복사해도 다시 만들기를 시도하지 않는다. */
+  @Test
+  void copyFile_unsupportedAtUpload_leavesNoMark() throws IOException {
+    byte[] broken = {1, 2, 3};
+    UploadSource staged =
+        fileUploadService.stageForDrive(UploadSource.ofBytes("a.png", "image/png", broken), GB);
+    long src = fileUploadService.uploadForDrive(staged, testUserId, GB).id();
+    assertThat(thumbnailPathOf(src)).isNull();
+    assertThat(thumbnailAttemptsOf(src)).isEqualTo(ThumbnailRetryScheduler.MAX_ATTEMPTS);
+
+    long copy = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(thumbnailAttemptsOf(copy)).isEqualTo(ThumbnailRetryScheduler.MAX_ATTEMPTS);
+    assertThat(retryAtOf(copy)).isNull();
+  }
+
   /** WP-3277: 행에는 썸네일 경로가 있는데 파일이 없어도 복사는 성공하고 재시도 표시가 남는다. */
   @Test
   void copyFile_thumbnailFileMissing_marksRetry() throws IOException {

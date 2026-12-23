@@ -461,10 +461,15 @@ public class FileUploadService {
         file.writer() instanceof UploadSource.Staged staged ? staged.thumbnail() : null;
     String thumbnailPath = null;
     boolean retryThumbnail = false;
+    int thumbnailAttempts = 0;
     if (isThumbnailTarget(category, file.size())) {
       // 미리 만들지 않았으면(트랜잭션 안 저장·이름이 바뀌어 이미지가 됨) 스케줄러가 만든다.
       thumbnailPath = thumbnail == null ? null : thumbnail.path();
       retryThumbnail = thumbnail == null || thumbnail.retry();
+      // 만들 수 없는 이미지는 횟수를 상한으로 적는다 — 복사본이 물려받아 다시 디코드하지 않게(WP-3277).
+      if (thumbnail != null && thumbnail.unsupported()) {
+        thumbnailAttempts = ThumbnailRetryScheduler.MAX_ATTEMPTS;
+      }
     } else if (thumbnail != null && thumbnail.path() != null) {
       // 이미지가 아니게 됐으면 묶지 않고 지운다. 저장이 롤백돼 discardStaged 가 또 지워도 무해하다.
       fileStore.deleteQuietly(thumbnail.path());
@@ -488,6 +493,7 @@ public class FileUploadService {
             .set(
                 FILE.THUMBNAIL_RETRY_AT,
                 retryThumbnail ? OffsetDateTime.ofInstant(now, ZoneOffset.UTC) : null)
+            .set(FILE.THUMBNAIL_ATTEMPTS, thumbnailAttempts)
             .returning(FILE.ID)
             .fetchOne()
             .getId();
@@ -653,7 +659,8 @@ public class FileUploadService {
     fileStore.copy(record.getStoragePath(), destRel);
     String thumbnail = copyThumbnail(record.getThumbnailPath(), destRel);
     OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-    // 만들다 실패한 횟수는 물려받는다 — 상한까지 실패한(또는 서버를 죽인) 이미지를 복사로 다시 디코드하지 않게. 만들어진 적이 있으면 0 부터 센다.
+    // 만들다 실패한 횟수는 물려받는다 — 상한까지 실패한(또는 서버를 죽인), 만들 수 없다고 판정된 이미지를 복사로 다시 디코드하지 않게. 만들어진 적이 있으면 0 부터
+    // 센다.
     int attempts = record.getThumbnailPath() == null ? record.getThumbnailAttempts() : 0;
     // 썸네일 대상인데 못 가져왔고 시도가 남았으면 바로 재시도 대상이 되게 표시한다.
     boolean retry =

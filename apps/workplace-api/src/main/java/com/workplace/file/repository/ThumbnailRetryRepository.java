@@ -62,9 +62,16 @@ public class ThumbnailRetryRepository {
         .execute();
   }
 
-  /** 더 만들지 않는다 — 표시만 지운다. */
-  public void giveUp(long fileId) {
-    dsl.update(FILE).setNull(FILE.THUMBNAIL_RETRY_AT).where(unfinished(fileId)).execute();
+  /**
+   * 더 만들지 않는다 — 표시를 지우고 횟수를 상한으로 적는다. 파일 복사가 횟수를 물려받으므로(WP-3277), 상한으로 적어 두어야 만들 수 없는 이미지의 복사본을 다시
+   * 디코드하지 않는다.
+   */
+  public void giveUp(long fileId, int maxAttempts) {
+    dsl.update(FILE)
+        .set(FILE.THUMBNAIL_ATTEMPTS, maxAttempts)
+        .setNull(FILE.THUMBNAIL_RETRY_AT)
+        .where(unfinished(fileId))
+        .execute();
   }
 
   /** 시도하지 못했다(예산 부족) — 집을 때 올린 횟수를 돌려주고 다음 시각을 다시 잡는다. */
