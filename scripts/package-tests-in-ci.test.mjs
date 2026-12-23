@@ -1,5 +1,6 @@
 // CI 의 test:packages 검사(WP-3274) — 게이트 밖의 vitest 스위트가 main 에서 깨진 채 남지 않게,
 // 목록(루트 package.json)과 실제 워크스페이스·ci.yml 을 대조한다. pnpm 은 없는 --filter 이름을 조용히 건너뛴다.
+// main 커밋별 결과는 package-tests.yml 이 남기고 ci.yml 은 PR 에서만 돈다(WP-3333).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -51,14 +52,16 @@ test('mcp·ai-agent 가 읽는 mcp-tools-shared 의 dist 를 먼저 빌드한다
   assert.equal(prepare, 'pnpm --filter @smart-workplace/mcp-tools-shared build')
 })
 
-// 이벤트로 가르지 않고(PR·main push 모두) 앞 단계가 실패해도 돌되, 타입 검사가 깨졌으면 테스트 실패는 뜻이 없어 건너뛴다.
+// 앞 단계가 실패해도 돌되, 타입 검사가 깨졌으면 테스트 실패는 뜻이 없어 건너뛴다.
 const AFTER_TYPECHECK = "${{ !cancelled() && steps.typecheck.outcome == 'success' }}"
+// main push 는 package-tests.yml 이 돈다 — 두 번 돌지 않게 PR 에서만 돈다(WP-3333).
+const PR_AFTER_TYPECHECK = "${{ github.event_name == 'pull_request' && !cancelled() && steps.typecheck.outcome == 'success' }}"
 
-test('CI verify 는 PR 과 main push 모두에서 타입 검사 뒤에 test:packages 를 돈다', () => {
+test('CI verify 는 PR 에서만 타입 검사 뒤에 test:packages 를 돈다', () => {
   const { steps } = parse(read('.github/workflows/ci.yml')).jobs.verify
   const index = steps.findIndex((s) => s.run === 'pnpm test:packages')
   assert.notEqual(index, -1)
-  assert.equal(steps[index].if, AFTER_TYPECHECK)
+  assert.equal(steps[index].if, PR_AFTER_TYPECHECK)
   const typecheck = steps.findIndex((s) => s.id === 'typecheck')
   assert.equal(steps[typecheck]?.run, 'pnpm typecheck')
   assert.ok(index > typecheck)
@@ -72,5 +75,40 @@ test('앞 단계가 실패하거나 웹 vitest 가 시간을 넘겨도 뒤 단�
   assert.ok(steps[web]['timeout-minutes'] + 7 <= jobLimit)
   const after = steps.slice(web + 1)
   assert.deepEqual(after.map((s) => s.name), ['package tests', 'scripts test', 'image typecheck'])
-  for (const step of after) assert.equal(step.if, AFTER_TYPECHECK, step.name)
+  for (const step of after) assert.equal(step.if, step.name === 'package tests' ? PR_AFTER_TYPECHECK : AFTER_TYPECHECK, step.name)
+})
+
+const packageTests = () => parse(read('.github/workflows/package-tests.yml'))
+
+test('package-tests 는 main 의 모든 push 와 자신을 고친 PR 에서 돈다', () => {
+  const { on } = packageTests()
+  assert.deepEqual(on.push.branches, ['main'])
+  // 경로로 거르면 결과가 없는 커밋이 생긴다.
+  assert.equal(on.push.paths, undefined)
+  assert.equal(on.push['paths-ignore'], undefined)
+  assert.deepEqual(on.pull_request.paths, ['.github/workflows/package-tests.yml'])
+})
+
+test('package-tests 에는 concurrency 묶음이 없다 — 다음 push 에 밀려 취소되지 않는다', () => {
+  const workflow = packageTests()
+  assert.equal(workflow.concurrency, undefined)
+  for (const [name, job] of Object.entries(workflow.jobs)) assert.equal(job.concurrency, undefined, name)
+})
+
+test('package-tests 는 설치·공유 패키지 빌드 뒤에 test:packages 를 조건 없이 돈다', () => {
+  const jobs = Object.values(packageTests().jobs)
+  assert.equal(jobs.length, 1)
+  const [job] = jobs
+  const runs = [
+    'pnpm install --frozen-lockfile',
+    'pnpm --filter @smart-workplace/mcp-tools-shared build',
+    'pnpm test:packages',
+  ]
+  const found = job.steps.filter((s) => runs.includes(s.run))
+  assert.deepEqual(found.map((s) => s.run), runs)
+  // 실패가 결과에 그대로 남아야 한다 — 건너뛰거나 삼키는 설정을 두지 않는다.
+  for (const step of [job, ...found]) {
+    assert.equal(step.if, undefined)
+    assert.equal(step['continue-on-error'], undefined)
+  }
 })

@@ -18,7 +18,7 @@ pnpm test:green
 FULL_REGRESSION_BASE=origin/green FULL_REGRESSION_CI_VITEST=1 FULL_REGRESSION_KEEP_GOING=1 pnpm test:full
 ```
 
-- 이미지 입력 타입 검사 → web E2E 전체(preview) → web vitest(e2e 타입 검사 포함) → admin E2E → api gradle 전체를 돌리고(`FULL_REGRESSION_CI_VITEST` 가 없으면 web vitest 가 E2E 앞), `test:full` 은 저장소 전역 락을 잡습니다(다른 게이트가 돌고 있으면 기다림 — 락 파일을 지우거나 그 프로세스를 끝내지 않는다).
+- 이미지 입력 타입 검사 → 패키지 테스트(`mcp-tools-shared` build 뒤 `pnpm test:packages`) → web E2E 전체(preview) → web vitest(e2e 타입 검사 포함) → admin E2E → api gradle 전체를 돌리고(`FULL_REGRESSION_CI_VITEST` 가 없으면 web vitest 가 E2E 앞), `test:full` 은 저장소 전역 락을 잡습니다(다른 게이트가 돌고 있으면 기다림 — 락 파일을 지우거나 그 프로세스를 끝내지 않는다).
 - **한 단계가 실패해도 끝까지 돕니다**(`FULL_REGRESSION_KEEP_GOING=1`, WP-3272). 실패는 끝의 「실패한 단계」 줄에 모이고 종료 코드는 첫 실패의 것이며, 실패가 하나라도 있으면 「검증 완료」로 기록하지 않습니다. 첫 실패에서 멈추려면 `FULL_REGRESSION_KEEP_GOING=0 pnpm test:green`. `pnpm test:full`·pre-push 는 첫 실패에서 멈춥니다.
 - 락을 기다리는 게이트는 로그에 `[test-lock] 다른 세션이 테스트 게이트 실행 중 — 대기합니다` 만 있고, 잡으면 `[test-lock] 락 획득 — 게이트 실행` 이 찍힙니다.
 - 통과하면 그 커밋의 트리를 「검증 완료」로 기록하므로, 커밋한 상태에서 돌려야 합니다. 같은 트리(스쿼시·`--no-ff` 머지 결과가 같을 때)를 push 할 때 pre-push 가 회귀를 다시 돌지 않습니다.
@@ -30,14 +30,24 @@ FULL_REGRESSION_BASE=origin/green FULL_REGRESSION_CI_VITEST=1 FULL_REGRESSION_KE
 green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 뒤 바뀐 코드 파일로 범위를 고릅니다(`scripts/husky/gate-scope.sh`).
 
 - `apps/workplace-web` 만 바뀜 → 이미지 타입 검사·web vitest·web E2E
-- `apps/workplace-admin` 만 바뀜 → 이미지 타입 검사·admin E2E
+- `apps/workplace-admin` 만 바뀜 → 이미지 타입 검사·패키지 테스트·admin E2E
 - 두 앱만 바뀜 → gradle 만 건너뜀
 - api·`packages/`·`scripts/`·lockfile·루트 설정·`plugins/` 가 하나라도 있거나 판정할 수 없으면 전체
 - 문서만 바뀜 → 돌 단계 없이 통과
 
-공유 패키지와 mcp·ai-agent·collab·agent-runner·admin 의 vitest 는 풀테스트가 아니라 CI `verify` 의 `pnpm test:packages`(mcp-tools-shared 를 먼저 빌드) 가 PR 과 main push 에서 돕니다(WP-3274).
+공유 패키지와 mcp·ai-agent·collab·agent-runner·admin 의 vitest 는 풀테스트의 패키지 테스트 단계(`packages`, WP-3333), PR 의 CI `verify`(WP-3274), main push 의 `package-tests`(아래 「main 커밋별 패키지 테스트 결과」)가 `pnpm test:packages` 로 돕니다. 풀테스트는 낡은 `dist` 가 깨짐을 가리지 않게 `mcp-tools-shared` 를 먼저 빌드하고, 빌드가 실패하면 그 단계를 실패로 끝냅니다. web 만 바뀐 회차에는 돌지 않습니다 — 대상에 web 앱이 없어 결과가 바뀌지 않습니다(의존성 변경까지 본 까닭은 `scripts/husky/stage-record.sh`).
 
 출력 첫 줄 `[full-regression] 범위: …` 에 고른 범위가 찍힙니다. 전체를 강제하려면 `FULL_REGRESSION_SCOPE=full pnpm test:green`.
+
+## main 커밋별 패키지 테스트 결과 (WP-3333)
+
+main 에 push 할 때마다 `.github/workflows/package-tests.yml` 이 `pnpm test:packages` 를 돕니다. 어느 머지가 패키지 테스트를 깨뜨렸는지는 여기서 찾습니다.
+
+- **보는 곳**: GitHub Actions 의 `package-tests` 워크플로우(실행 이름 `package tests <40자 sha>`) 또는 커밋의 검사 표시.
+- **남는 단위**: push 한 번에 하나입니다. 여러 커밋을 한 번에 push 하면 맨 끝 커밋에만 남습니다. concurrency 묶음이 없어 다음 push 에 밀려 취소되지 않습니다.
+- **웹 vitest·lint 는 커밋마다 남기지 않습니다.** main CI(`ci.yml`)는 한 번에 30분 가까이 걸리고 main push 가 한 묶음이라, 기다리던 실행은 새 push 에 밀려 취소됩니다. 몇 분이면 끝나는 패키지 테스트만 떼었습니다. 대신 보는 곳은 다음과 같습니다.
+  - 웹 vitest: 풀테스트가 띄우는 4개로 나눈 실행(아래 절). 특정 커밋은 손으로 띄웁니다(아래 「띄울 권한과 손으로 띄우기」).
+  - lint: PR 의 CI `verify` 와, 취소되지 않고 끝난 main CI 실행. 풀테스트에는 lint 단계가 없습니다.
 
 ## web vitest 는 GitHub Actions 결과로 대신
 
@@ -97,7 +107,7 @@ gh run list --workflow web-vitest-shards.yml                                    
 
 ```
 [full-regression] 실패한 단계: web-e2e web-vitest
-[full-regression] 결과·시간 요약: 락 대기 <시간> · typecheck 통과 <시간> · web-e2e 실패 <시간> · web-vitest 실패 <시간>(그중 CI 대기 <시간>, vitest 직접 <시간>) · admin-e2e 건너뜀 · api-gradle 통과 <시간> · 합계 <시간>
+[full-regression] 결과·시간 요약: 락 대기 <시간> · typecheck 통과 <시간> · packages 통과 <시간> · web-e2e 실패 <시간> · web-vitest 실패 <시간>(그중 CI 대기 <시간>, vitest 직접 <시간>) · admin-e2e 건너뜀 · api-gradle 통과 <시간> · 합계 <시간>
 ```
 
 - **락 대기**: 전역 테스트 락을 청해 잡을 때까지. **합계**는 락을 청한 때부터라 락 대기를 포함합니다.
@@ -110,10 +120,10 @@ gh run list --workflow web-vitest-shards.yml                                    
 
 풀테스트가 실패해 고친 뒤 다시 돌리면, 이미 통과한 단계는 입력이 안 바뀌었을 때 건너뜁니다. 끝까지 도는 `test:green` 은 첫 실패 뒤의 단계도 기록하므로 다시 띄울 때 실패한 단계(와 그 뒤 입력이 바뀐 단계)만 돕니다.
 
-- **단계 키**: `typecheck`·`web-vitest`(web e2e 타입 검사 + vitest 판정)·`web-e2e`·`admin-e2e`·`api-gradle`
+- **단계 키**: `typecheck`·`packages`(패키지 테스트)·`web-vitest`(web e2e 타입 검사 + vitest 판정)·`web-e2e`·`admin-e2e`·`api-gradle`
 - **web-vitest 와 web-e2e 는 따로 기록**합니다(WP-3272). `web-vitest` 통과는 vitest 가 실제로 통과했을 때(CI 결과 또는 직접 실행)만 남깁니다. vitest 만 실패하면 다시 띄울 때 E2E 는 건너뜁니다. CI 모드에서 첫 실패에서 멈추는 실행(`FULL_REGRESSION_KEEP_GOING=0` 을 준 `test:green`, 또는 `FULL_REGRESSION_CI_VITEST=1` 을 준 `test:full`)은 E2E 가 실패하면 그 회차에 vitest 를 판정하지 않아 기록이 없고, 끝까지 도는 실행(`test:green` 기본)은 E2E 가 실패해도 vitest 를 판정해 그 결과를 기록합니다.
 - **기록**: git common dir 의 `workplace-fullregression-stages`(모든 워크트리 공유, 줄 `<pass|fail> <단계> <커밋>`, 최근 500줄 — `FULL_REGRESSION_STAGES_FILE` 로 경로를 바꿈). 작업 트리가 깨끗할 때만 남깁니다.
-- **건너뛰는 규칙**: 단계의 마지막 기록이 pass 이고, 그 커밋이 HEAD 의 조상이며, 그 뒤 바뀐 코드 파일이 그 단계 입력에 들지 않을 때. 입력은 이렇게 봅니다 — api 테스트(`apps/workplace-api/src/test/`)는 api-gradle 만의 입력, web 파일은 admin-e2e 와 무관, admin 파일은 web 단계와 무관, web·admin 밖 파일은 api-gradle 입력.
+- **건너뛰는 규칙**: 단계의 마지막 기록이 pass 이고, 그 커밋이 HEAD 의 조상이며, 그 뒤 바뀐 코드 파일이 그 단계 입력에 들지 않을 때. 입력은 이렇게 봅니다 — api 테스트(`apps/workplace-api/src/test/`)는 api-gradle 만의 입력, web 파일은 packages·admin-e2e 와 무관, admin 파일은 web 단계와 무관, web·admin 밖 파일은 api-gradle 입력.
 - **그 단계의 마지막 기록이 fail 이면 입력이 안 바뀌어도 돕니다**(다른 워크트리가 뒤에 같은 입력으로 통과해 pass 로 덮었다면 pass 로 봅니다).
 - 기록이 없거나 작업 트리가 더러워도 범위 안 단계는 모두 돕니다. `FULL_REGRESSION_SCOPE` 를 주면(어떤 값이든 — pre-push 는 늘 준다) 기록을 보지 않고 그 범위대로 돕니다. 전체를 강제하려면 `full`.
 - 락을 기다리는 동안이나 단계 도중 HEAD·작업 트리가 바뀌면 그 단계는 건너뛰지도 기록하지도 않습니다.
@@ -127,6 +137,7 @@ gh run list --workflow web-vitest-shards.yml                                    
 |---|---|
 | api | `scripts/husky/run-locked.sh sh -c 'cd apps/workplace-api && ./gradlew test --tests "<클래스>"'` |
 | api ArchUnit(`com.workplace.architecture`, archTest 단계) | `cd apps/workplace-api && ./gradlew archTest --tests "<클래스>"` — `test --tests` 로는 이 패키지가 빠지고 archTest 도 건너뛰어 0건으로 통과한다(WP-2994) |
+| 패키지 테스트 | `pnpm --filter @smart-workplace/mcp-tools-shared build` 뒤 `pnpm --filter @smart-workplace/<이름> exec vitest run <파일>` |
 | web vitest | `cd apps/workplace-web && npx vitest run <파일>` |
 | web E2E | `scripts/husky/run-locked.sh sh -c 'cd apps/workplace-web && E2E_SERVER=preview pnpm test:e2e <spec>'` |
 | admin E2E | `cd apps/workplace-admin && pnpm test:e2e <spec>` |
@@ -171,5 +182,5 @@ scripts/husky/run-locked.sh sh -c 'cd apps/workplace-api && ./gradlew generateJo
 | 회차 | 시간 |
 |---|---|
 | web 만 바뀐 회차 | 15~18분(작업 기한을 잡는 단일 수치는 18분) |
-| api·공유 영역이 바뀐 회차(전체) | 33~45분(단일 수치는 40분) |
+| api·공유 영역이 바뀐 회차(전체) | 35~47분(단일 수치는 42분) |
 | 문서만 바뀐 회차 | 돌 단계 없이 통과 |

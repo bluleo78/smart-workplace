@@ -1,6 +1,8 @@
 // 노드 디스크 측정 출력·압박 신호 해석 순수 함수 테스트(WP-2361).
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { V1Pod } from '@kubernetes/client-node';
 import { blockedOnlyByDiskPressure, duCommand, parseDf, parseDuKb, pressureSignals, probePaths, probePods, topAgents } from './nodeDisk.js';
@@ -171,8 +173,15 @@ describe('duCommand', () => {
   });
   it('runsUnderShAndPrintsKb', () => {
     // 실제 sh 로 돌려 du 합계 한 줄이 나오는지(timeout 이 있든 없든 같은 모양)
-    const out = execFileSync('sh', ['-c', duCommand(tmpdir(), 55)[2]!], { encoding: 'utf8' });
-    expect(parseDuKb(out)).toBeGreaterThan(0);
+    // 작은 임시 폴더를 잰다 — 호스트 tmpdir 전체를 재면 폴더 크기에 따라 5초를 넘긴다(WP-3333).
+    const dir = mkdtempSync(join(tmpdir(), 'du-'));
+    try {
+      writeFileSync(join(dir, 'f'), Buffer.alloc(8192, 1));
+      const out = execFileSync('sh', ['-c', duCommand(dir, 55)[2]!], { encoding: 'utf8' });
+      expect(parseDuKb(out)).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

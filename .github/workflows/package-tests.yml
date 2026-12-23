@@ -1,0 +1,37 @@
+# main push 마다 패키지 테스트 결과를 남긴다(WP-3333) — 어느 머지가 pnpm test:packages 를 깨뜨렸는지 찾는 몫이다.
+# ci.yml 은 main push 전체가 한 concurrency 묶음이라 기다리던 실행이 새 push 에 밀려 취소돼(2026-12-23 에 최근 main 실행 15개 중 14개) 커밋별 결과가 남지 않는다.
+# 그래서 여기에는 concurrency 묶음을 두지 않는다 — 실행마다 따로 끝까지 간다. 두면 같은 일이 되풀이된다.
+# 결과는 push 한 번에 하나다 — 여러 커밋을 한 번에 push 하면 맨 끝 커밋에만 남는다.
+# 같은 이유로 paths 로 거르지 않는다(결과 없는 커밋이 생긴다). PR 은 ci.yml 의 verify 가 돌고, 여기의 pull_request 는 이 파일을 고친 PR 을 머지 전에 확인하려는 것이다.
+name: package-tests
+
+# PR 실행의 github.sha 는 임시 머지 커밋이라 PR 의 끝 커밋을 적는다.
+run-name: package tests ${{ github.event.pull_request.head.sha || github.sha }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/package-tests.yml']
+
+permissions:
+  contents: read
+
+# 준비 단계(pnpm·Node 24·설치·공유 패키지 빌드)는 web-vitest-shards.yml 과 같게 맞춘다. vitest 만 돌아 Java 는 없다.
+jobs:
+  packages:
+    name: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # dist 로 배포하는 공유 패키지는 mcp-tools-shared 뿐이다 — mcp·ai-agent 테스트가 읽는다.
+      - run: pnpm --filter @smart-workplace/mcp-tools-shared build
+      - run: pnpm test:packages
