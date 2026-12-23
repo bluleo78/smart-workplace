@@ -66,7 +66,7 @@ export default function PriorityQuadrantBody({
         data-testid="priority-quadrant-empty"
       >
         <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
-        다 확인했습니다
+        먼저 볼 일이 없습니다
       </div>
     )
   }

@@ -88,7 +88,7 @@ export default function ApprovalPendingBody({
           icon={ClipboardCheck}
           tone="positive"
           title="결재할 문서가 없습니다"
-          description="내 차례가 된 결재 문서가 여기에 모입니다"
+          description="내 차례인 결재 문서가 여기에 표시됩니다"
           cta={ALL_LINK}
           testId="dash-approval-empty"
         />

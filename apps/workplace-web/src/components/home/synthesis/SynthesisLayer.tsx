@@ -1,7 +1,7 @@
 // ① 합성 레이어 — 게이트 §1.1. 클라이언트 단순·설명가능 규칙으로
 // 이미 받아온 위젯 데이터를 재가공한다(새 백엔드·AI 없음).
 //   - 상태 카운트 스트립: 오늘 마감 · @멘션 · 안 읽음(또는 회신 필요) · 오늘 일정 (각 셀 = 모듈 딥링크)
-//   - 지금 신경 쓸 일: 크로스앱 급한 것만(마감 지난/오늘 + 멘션 + 회신 필요 메일), 최상위 포커스 카드 + 행 딥링크
+//   - 먼저 볼 일: 크로스앱 급한 것만(마감 지난/오늘 + 멘션 + 회신 필요 메일), 최상위 포커스 카드 + 행 딥링크
 // 페치 정책: notifications·mail·calendar 훅은 ③ 위젯 바디와 동일 키 → TanStack Query 가 dedupe(이중 페치 없음).
 //   단 useMyIssueDues 는 어느 ③ 바디도 쓰지 않는 합성 전용 추가 쿼리다(마감 마커 — 스펙 허용).
 import { AlertTriangle, CalendarClock, CheckCircle2, Mail, MessageCircle, MessageSquare, X } from 'lucide-react'
@@ -110,11 +110,11 @@ const SOURCE_ICON = {
   메시지: MessageCircle,
 } as const
 
-// WP-2076 · 리뷰 후속 — 「지금 신경 쓸 일」 목록 상한(포커스 1 + 나머지 4). 목록과 스켈레톤 자리 수가
+// WP-2076 · 리뷰 후속 — 「먼저 볼 일」 목록 상한(포커스 1 + 나머지 4). 목록과 스켈레톤 자리 수가
 // 한 곳에서 나와야 자리 수가 어긋나지 않는다.
 const ATTENTION_MAX_ROWS = 5
 
-/** ① 합성 레이어 — 카운트 스트립 + 지금 신경 쓸 일 리스트. 소스별 에러/로딩 격리. */
+/** ① 합성 레이어 — 카운트 스트립 + 먼저 볼 일 리스트. 소스별 에러/로딩 격리. */
 export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreviewData } = {}) {
   // '멘션' 셀 클릭 시 AppRail 의 알림 인박스 패널을 연다(전용 멘션 페이지 없음).
   const { openInbox } = useInboxActions()
@@ -144,7 +144,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const mail = useMailSummary({ enabled: !previewData })
   // 오늘 일정.
   const events = useVisibleCalendarEvents(from, to, { enabled: !previewData })
-  // 메시징 요약 — 회신대기 + AI 발굴 대화 카운트·recent 목록(홈 위젯과 동일 키 → TanStack Query dedupe).
+  // 메시징 요약 — 회신 대기 + AI 발굴 대화 카운트·recent 목록(홈 위젯과 동일 키 → TanStack Query dedupe).
   const messaging = useMessagingSummary({ enabled: !previewData })
 
   // AI 우선순위 점수(15분 배치) — sourceType+sourceId 로 매칭해 정렬 키로 사용. 아직 배치가 못 돈
@@ -161,7 +161,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const messagingData = previewData?.messaging ?? messaging.data
   // KPI 5종 집계는 모바일 접힘 한 줄(useSynthesisCounts)과 같은 순수 함수 하나로 계산한다(WP-161).
   // 메일은 AI 분류 활성이면 "회신 필요 N", 아니면 "안 읽음 N"(classifyOn 으로 라벨 스왑),
-  // 메시징은 회신대기 ∪ AI 발굴 dedup 값(백엔드 attentionCount)을 쓴다.
+  // 메시징은 회신 대기 ∪ AI 발굴 dedup 값(백엔드 attentionCount)을 쓴다.
   const counts = computeSynthesisCounts({
     dues: dueItems,
     notifications: notifItems,
@@ -175,7 +175,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   })
   const classifyOn = counts.classifyOn
 
-  // ── 지금 신경 쓸 일 병합(클라이언트 규칙 — buildAttentionRows) ──────────────────
+  // ── 먼저 볼 일 병합(클라이언트 규칙 — buildAttentionRows) ──────────────────
   // 에러난 소스는 빈 값으로 넘겨 행에서 뺀다(재조회 실패 시에도 이전 data 가 남아 있으므로 isError 로 게이트).
   const ok = (q: { isError: boolean }) => Boolean(previewData) || !q.isError
   const rows = buildAttentionRows({
@@ -196,23 +196,23 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const focusChipId = `${metaIdBase}-focus-chip`
   const focusMetaId = `${metaIdBase}-focus`
   const focusAiId = `${metaIdBase}-focus-ai`
-  // 행을 만드는 소스 중 실패한 것(WP-865) — 하나라도 실패하면 0건이어도 「다 확인했습니다」라고 말할 수 없고,
+  // 행을 만드는 소스 중 실패한 것(WP-865) — 하나라도 실패하면 0건이어도 「먼저 볼 일이 없습니다」라고 말할 수 없고,
   // 행이 있어도 빠진 소스가 있음을 알린다. AI 우선순위(priority)는 정렬 점수만 주고 행을 만들지 않아(없으면 고정 순위로 폴백) 넣지 않는다.
   // 다시 시도는 실패한 소스만 다시 부른다.
-  // 다시 부르는 동안(pending)에도 실패로 둔다 — 안내가 「다 확인했습니다」로 바뀌면 다시 시도의 초점이 사라진다(WP-881).
+  // 다시 부르는 동안(pending)에도 실패로 둔다 — 안내가 「먼저 볼 일이 없습니다」로 바뀌면 다시 시도의 초점이 사라진다(WP-881).
   // 행을 만드는 소스 넷 — 실패 판정(WP-865)과 스켈레톤 게이트(WP-2076)가 같은 집합을 쓰도록 한 곳에서 모은다.
   const attentionSources = [dues, notifs, mail, messaging]
   // 기준일 확정 전(마감 조회 보류)에는 마감 의존분도 로딩으로 본다.
   const dueLoading = !previewData && (!todayReady || dues.isLoading)
   const failedSources = previewData ? [] : attentionSources.filter(showsLoadError)
-  // 행을 만드는 소스 4개 + AI 우선순위 — 빈 목록을 「다 확인했습니다」로 말하기 전에 봐야 할 실패(WP-3047).
+  // 행을 만드는 소스 4개 + AI 우선순위 — 빈 목록을 「먼저 볼 일이 없습니다」로 말하기 전에 봐야 할 실패(WP-3047).
   // 우선순위는 위 주석대로 failedSources(부분 실패 배너·스켈레톤 게이트)에는 넣지 않는다 — 행이 있는데 우선순위만 실패하면 「일부 항목을 불러오지 못했습니다」는 사실이 아니기 때문이다.
   // attentionFailed 에는 failedWithoutData(데이터 없이 실패)만 넣는다 — showsLoadError 은 캐시에 응답이 남은 채 재조회만 실패한
   // 경우(staleTime 5분 뒤 500)까지 안내로 그리는데, 그 실패는 정렬 점수 폴백이라 빈 목록이 맞아 안내를 띄우면 요동친다(WP-881).
   // concat 이 아니라 스프레드 배열 리터럴 — 쿼리 결과 타입이 제각각이라 .concat 은 타입이 안 맞는다.
   const attentionFailed = previewData ? [] : [...failedSources, ...(failedWithoutData(priority) ? [priority] : [])]
 
-  // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 「다 확인했습니다」를 먼저 그렸다가 실패 안내로 바뀌는 플리커를 막는다(WP-3047).
+  // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 「먼저 볼 일이 없습니다」를 먼저 그렸다가 실패 안내로 바뀌는 플리커를 막는다(WP-3047).
   // 다만 이미 실패해 안내를 보이는 동안(다시 시도 중 — TanStack Query 가 데이터 없이 실패한 쿼리를 다시 부르면 status 가 pending
   // 으로 돌아가 isLoading 이 참이 된다, WP-881)은 스켈레톤으로 되돌리지 않는다 — 안내 → 스켈레톤 → 안내 요동을 막는다.
   const attentionLoading =
@@ -228,7 +228,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
 
   // WP-2076 리뷰 후속 ③ — 240px 하한은 로딩 스켈레톤과 데이터(부분 오류 배너 226/234 포함) 분기에만 넣는다.
   // 미리 보기(previewData)에는 넣지 않고, 로딩이 끝난 빈 상태(46px)·오류(94px) 분기는 자연 높이를 그대로 둬
-  // 「다 확인했습니다」 아래 ~190px 의 빈 자리가 남지 않게 한다. 240 은 네 분기 실측(스켈레톤 188·데이터 168·
+  // 「먼저 볼 일이 없습니다」 아래 ~190px 의 빈 자리가 남지 않게 한다. 240 은 네 분기 실측(스켈레톤 188·데이터 168·
   // 부분 오류 배너 226/234)을 덮는 하한이다.
   const attentionMinHeight = previewData ? undefined : 'min-h-[240px]'
 
@@ -253,19 +253,16 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
       ? { label: '회신 필요', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail, ai: true }
       : { label: '안 읽음', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail },
     { label: '오늘 일정', count: counts.event, to: '/calendar', q: previewData ? noQuery : events },
-    // 메시징 KPI — 회신대기 + AI 발굴 합산. AI 신호 배지 표시. 딥링크: /chat.
+    // 메시징 KPI — 회신 대기 + AI 발굴 합산. AI 신호 배지 표시. 딥링크: /chat.
     { label: '확인 필요', count: counts.chat, to: '/chat', q: previewData ? noQuery : messaging, ai: true, testId: 'kpi-messaging' },
   ]
 
   return (
     // 합성 레이어 카드 — 규칙 기반 집계이므로 외부 카드는 표준 Card. AI 발굴 행은 포커스 카드 내 AiContent 로 마킹.
-    // 모바일(lg 미만)에서는 위젯 카드 안에 카드가 한 번 더 들어가 여백이 이중이 되므로 테두리·패딩·그림자·배경을 걷어낸다.
-    // lg: 접두로 데스크톱 값(gap-6·border·py-6·shadow-sm·bg-card)을 그대로 복원한다(WP-142, 데스크톱 불변).
-    <Card
-      data-testid="dashboard-synthesis"
-      className="gap-0 border-0 bg-transparent py-0 shadow-none lg:gap-6 lg:border lg:bg-card lg:py-6 lg:shadow-sm"
-    >
-      <CardContent className="space-y-4 px-0 pt-0 lg:px-6 lg:pt-4">
+    // 위젯 카드 안에 카드가 한 번 더 들어가 여백이 이중이 되지 않게 테두리·패딩·그림자·배경을 걷어낸다
+    // (모바일 WP-142, 데스크톱 WP-3327).
+    <Card data-testid="dashboard-synthesis" className="gap-0 border-0 bg-transparent py-0 shadow-none">
+      <CardContent className="space-y-4 px-0 pt-0">
         {/* 상태 카운트 스트립 — 5셀(이슈·멘션·메일·일정·메시징), 각 셀 모듈 딥링크. */}
         <div className="grid grid-cols-3 gap-2 lg:grid-cols-5 lg:gap-4" data-testid="dashboard-counts">
           {cells.map((c) => (
@@ -290,7 +287,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
           </p>
         )}
 
-        {/* 지금 신경 쓸 일 — 크로스앱(이슈·멘션) 급한 것만. 최상위 1건은 포커스 카드로 강조. 비면 차분한 빈 상태. */}
+        {/* 먼저 볼 일 — 크로스앱(이슈·멘션) 급한 것만. 최상위 1건은 포커스 카드로 강조. 비면 차분한 빈 상태. */}
         <div data-testid="dashboard-attention">
           {/* WP-1885: 요약 위젯(h2) 아래 소제목이므로 h3. */}
           <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
@@ -298,7 +295,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
             <AlertTriangle
               className={`h-4 w-4 ${top.length > 0 ? 'text-destructive' : 'text-muted-foreground'}`}
             />
-            지금 신경 쓸 일{top.length > 0 ? ` (${top.length})` : ''}
+            먼저 볼 일{top.length > 0 ? ` (${top.length})` : ''}
           </h3>
           {/* WP-2076 리뷰 후속: 최소 높이는 로딩 스켈레톤·데이터 분기 안에만 둔다 — 빈 상태·오류 분기와
               미리 보기는 자연 높이를 그대로 둬 빈 자리가 남지 않게 한다(attentionMinHeight). */}
@@ -312,7 +309,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                 className={cn('space-y-2', attentionMinHeight)}
                 role="status"
                 aria-busy="true"
-                aria-label="지금 신경 쓸 일 불러오는 중"
+                aria-label="먼저 볼 일 불러오는 중"
               >
                 <Skeleton className="h-11 rounded-lg border border-dashed" />
                 {Array.from({ length: ATTENTION_MAX_ROWS - 1 }, (_, i) => (
@@ -322,7 +319,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
             ) : top.length === 0 && attentionFailed.length > 0 ? (
               <LoadErrorState
                 variant="inline"
-                title="지금 신경 쓸 일을 불러오지 못했습니다"
+                title="먼저 볼 일을 불러오지 못했습니다"
                 queries={attentionFailed}
                 className="rounded-md border border-border"
                 testId="dashboard-attention-error"
@@ -333,7 +330,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                 data-testid="dashboard-attention-empty"
               >
                 <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
-                다 확인했습니다
+                먼저 볼 일이 없습니다
               </div>
             ) : (
               <div className={cn('space-y-2', attentionMinHeight)}>

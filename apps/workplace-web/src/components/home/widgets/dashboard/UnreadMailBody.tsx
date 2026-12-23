@@ -24,7 +24,7 @@ function initial(item: MailSummaryItem): string {
 
 /**
  * 안 읽은 메일 위젯 — "회신 의무로 분류한 받은편지함 엿보기".
- * 회신필요(AI 판정 && 안 읽음) 먼저 → 최신순. 발신자·제목·미리보기·시각·배지/첨부.
+ * 회신 필요(AI 판정 && 안 읽음) 먼저 → 최신순. 발신자·제목·미리보기·시각·배지/첨부.
  * 행 클릭 = 해당 메일 딥링크(/mail/{accountId}?messageId={id}) — MailInboxPage 가
  * ?messageId 를 읽어 상세 패널을 자동으로 연다(#447). 헤더/프레임은 Dashboard 담당.
  */
@@ -39,7 +39,7 @@ export default function UnreadMailBody({
   const base = useId()
   const query = useMailSummary({ enabled: !previewData })
   const { data: queryData, isLoading, refetch } = query
-  // "회신 필요" 토글 — 켜면 회신필요(AI 판정 && 안 읽음) 메일만 필터(헤더 칩 클릭). 위젯 로컬 상태.
+  // "회신 필요" 토글 — 켜면 회신 필요(AI 판정 && 안 읽음) 메일만 필터(헤더 칩 클릭). 위젯 로컬 상태.
   const [needsReplyOnly, setNeedsReplyOnly] = useState(false)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
@@ -66,13 +66,13 @@ export default function UnreadMailBody({
       <WidgetEmptyState
         icon={Mail}
         title="새 메일이 없습니다"
-        description="읽지 않은 메일이 오면 여기에 모입니다"
+        description="읽지 않은 메일이 오면 여기에 표시됩니다"
         cta={{ label: '메일함 열기', to: '/mail' }}
         testId="dash-mail-empty"
       />
     )
 
-  // 회신필요(분류 활성 시) 먼저 → 최신순. receivedAt nullsLast.
+  // 회신 필요(분류 활성 시) 먼저 → 최신순. receivedAt nullsLast.
   const rows = [...recent].sort((a, b) => {
     if (classificationActive) {
       const ar = a.aiNeedsReply ? 1 : 0
@@ -84,8 +84,8 @@ export default function UnreadMailBody({
     return bt - at
   })
 
-  // WP-146: 단일 술어 — 회신필요 = AI 판정 && 안 읽음.
-  // 토글 켜짐 → 회신 필요만. recent 는 회신필요 우선 정렬이라 상단부터 채워진다.
+  // WP-146: 단일 술어 — 회신 필요 = AI 판정 && 안 읽음.
+  // 토글 켜짐 → 회신 필요만. recent 는 회신 필요 우선 정렬이라 상단부터 채워진다.
   const visible = needsReplyOnly ? rows.filter(isNeedsReply) : rows
 
   return (
@@ -107,15 +107,15 @@ export default function UnreadMailBody({
             >
               회신 필요 {needsReplyCount}
             </button>{' '}
-            · 안읽음 {unreadCount}
+            · 안 읽음 {unreadCount}
           </>
         ) : (
-          <>안읽음 {unreadCount}</>
+          <>안 읽음 {unreadCount}</>
         )}
       </div>
       <ul className="space-y-0.5">
         {visible.slice(0, count).map((m) => {
-          // WP-1899: 이름(aria-label)은 제목만 짧게 두고, 보이는 보조 정보(보낸 사람·회신필요·시간·미리보기)는
+          // WP-1899: 이름(aria-label)은 제목만 짧게 두고, 보이는 보조 정보(보낸 사람·회신 필요·시간·미리보기)는
           // aria-describedby 로 이어 설명으로 읽힌다. 늘 그리는 span 은 id 를 늘 달고, 내용이 없으면 설명에 잇지만 않는다.
           const fromId = `${base}-${m.id}-from`
           const badgeId = `${base}-${m.id}-badge`
@@ -153,11 +153,11 @@ export default function UnreadMailBody({
                     <span id={fromId} className="truncate text-sm font-medium">
                       {mailSender(m)}
                     </span>
-                    {/* 회신필요 배지 — AI action 스타일(빨강 제거). 비-AI 멘션/회신대기 배지와 시각적으로 구분. */}
+                    {/* 회신 필요 배지 — AI action 스타일(빨강 제거). 비-AI 멘션/회신 대기 배지와 시각적으로 구분. */}
                     {/* WP-1899: 배지 root 에 id 를 직접 단다(AiSignalBadge id prop) — 감싸는 요소 없이 레이아웃 그대로. */}
                     {showBadge && (
                       <AiSignalBadge id={badgeId} variant="action" data-testid="dash-mail-badge-reply">
-                        회신필요
+                        회신 필요
                       </AiSignalBadge>
                     )}
                     <span id={timeId} className="ml-auto flex-none text-xs text-muted-foreground">

@@ -1,4 +1,4 @@
-// '지금 신경 쓸 일' 행 병합·정렬 규칙(WP-412) — SynthesisLayer 가 그리던 판단 로직을 순수 함수로 뺐다.
+// '먼저 볼 일' 행 병합·정렬 규칙(WP-412) — SynthesisLayer 가 그리던 판단 로직을 순수 함수로 뺐다.
 // 화면 없이 규칙(어떤 항목이 끼는지·meta 문구·딥링크·정렬 순서)을 단위 테스트로 고정하기 위함이다.
 import type { PriorityItem } from '@/api/priorityItems'
 import { formatRelativeTime, parseUtcDate } from '@/lib/formatters'
@@ -12,7 +12,7 @@ import { notifLabel } from '../notifTarget'
 import { isClosedDue } from './computeSynthesisCounts'
 import { groupMentionNotifs } from './groupMentions'
 
-// 지금 신경 쓸 일 한 행의 표준 모델.
+// 먼저 볼 일 한 행의 표준 모델.
 // source: 소스 앱 구분 — '이슈'(urgency 0), '멘션'·'메시지'(urgency 1), '메일'(urgency 2, AI 회신 필요).
 // isAi: AI 발굴 신호(대화 행의 aiReason) — meta 를 text-ai-accent 로 강조하고, 접근 설명에 「AI 발굴」·리스트 행 AI 아이콘을 둔다(WP-1938).
 export interface AttentionRow {
@@ -25,7 +25,7 @@ export interface AttentionRow {
   // 출처 칩을 접근 설명에 이을지(WP-1902) — 이름(「이슈 열기」·「메일 열기」)이나 meta(「멘션 …」)가 이미 출처를 말하는 행은 false.
   // 행을 만드는 곳에서 이름·meta 와 함께 정한다 — 문구를 바꾸는 사람이 같은 자리에서 이 값도 본다.
   sourceChipDescribed: boolean
-  urgency: number // 작을수록 위(0=마감지남/오늘, 1=멘션·메시지, 2=회신필요메일)
+  urgency: number // 작을수록 위(0=마감지남/오늘, 1=멘션·메시지, 2=회신 필요 메일)
   recency: number // 동일 urgency 내 최신순(epoch ms, 클수록 위)
   isAi?: boolean // AI 발굴 신호(대화 행 aiReason)
   aiScore: number | null // AI 배치 점수합산(없으면 null, 정렬 시 urgency 폴백)
@@ -106,7 +106,7 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
     })
   }
 
-  // 3) 회신 필요 메일(분류 활성 + aiNeedsReply===true && 안읽음) — urgency 2.
+  // 3) 회신 필요 메일(분류 활성 + aiNeedsReply===true && 안 읽음) — urgency 2.
   // pending(aiNeedsReply null)은 제외 — AI 판정 전 상태라 노이즈.
   for (const m of input.mailRecent) {
     if (isNeedsReply(m)) {
@@ -128,7 +128,7 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
   }
 
   // 4) 메시징 어텐션 대화 — urgency 1(멘션과 동렬, recency 로 교차 정렬).
-  // 필터: 멘션·회신대기·AI발굴·새 스레드 답글 중 하나라도 있는 것만.
+  // 필터: 멘션·회신 대기·AI발굴·새 스레드 답글 중 하나라도 있는 것만.
   for (const c of input.messagingRecent) {
     const isAttention = c.mentioned || c.needsReply || c.aiReason != null || c.newThreadReplyCount > 0
     if (!isAttention) continue

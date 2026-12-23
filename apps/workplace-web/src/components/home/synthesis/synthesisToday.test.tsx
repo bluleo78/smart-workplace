@@ -102,7 +102,7 @@ function renderProbe(today: MeDaySummary | 'fail') {
   return { ...utils, dueQueries }
 }
 
-test('데스크톱 요약 + 내 작업이 한 서버 응답을 공유 — 12-08 이슈 2건은 요약 「오늘 마감」 1(12-09 이슈만)·지금 신경 쓸 일 지남, 내 작업 마감 지남 2로 어긋나지 않는다', async () => {
+test('데스크톱 요약 + 내 작업이 한 서버 응답을 공유 — 12-08 이슈 2건은 요약 「오늘 마감」 1(12-09 이슈만)·먼저 볼 일 지남, 내 작업 마감 지남 2로 어긋나지 않는다', async () => {
   const dueQueries: string[] = []
   renderScreen(
     <InboxProvider>
@@ -115,7 +115,7 @@ test('데스크톱 요약 + 내 작업이 한 서버 응답을 공유 — 12-08 
   const dueCell = await screen.findByRole('link', { name: /오늘 마감/ })
   await waitFor(() => expect(dueCell).toHaveTextContent('1'))
   expect(dueCell).not.toHaveTextContent('2')
-  // 지금 신경 쓸 일 — 서버 기준 12-08 은 마감 지남, 12-09 는 오늘 마감.
+  // 먼저 볼 일 — 서버 기준 12-08 은 마감 지남, 12-09 는 오늘 마감.
   const attention = screen.getByTestId('dashboard-attention')
   await waitFor(() => expect(within(attention).getAllByText('마감 지남')).toHaveLength(2))
   expect(within(attention).getAllByText('오늘 마감')).toHaveLength(1)
@@ -525,7 +525,7 @@ test('자정 직후 날짜 확인 전에 다시 그려져도 요약·모바일 �
   expect(new Set(eventFroms)).toEqual(new Set([new Date(2026, 11, 8).toISOString()]))
 })
 
-test('서버·기기 날짜가 다르면 카운트 스트립 뒤·지금 신경 쓸 일 앞에 기준일 한 줄을 그린다', async () => {
+test('서버·기기 날짜가 다르면 카운트 스트립 뒤·먼저 볼 일 앞에 기준일 한 줄을 그린다', async () => {
   renderLayer(TODAY)
   const line = await screen.findByTestId('dashboard-basis-date')
   expect(line).toHaveTextContent(BASIS_TEXT)

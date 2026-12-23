@@ -8,7 +8,7 @@ export type MyTaskBucket =
   | 'ai_followup'
   | 'mention'
   | 'in_progress'
-  | 'todo'         // ⑤-b 미시작 배정(status=TODO, 마감·blocked 없음)
+  | 'todo'         // ⑤-b 시작 전 배정(status=TODO, 마감·blocked 없음)
   | 'watched'
 
 export interface MyTaskRow {
@@ -80,7 +80,7 @@ export function buildMyTaskRows(
     .filter((i) => i.status === 'IN_PROGRESS' && !dueIds.has(i.id) && !blockedIds.has(i.id))
     .sort(compareAssigned)
 
-  // 미시작 배정 — status=TODO 이면서 due/blocked 에 안 잡힌 것. (in_progress 는 status 로 자연 배제)
+  // 시작 전 배정 — status=TODO 이면서 due/blocked 에 안 잡힌 것. (in_progress 는 status 로 자연 배제)
   const todo = active
     .filter((i) => i.status === 'TODO' && !dueIds.has(i.id) && !blockedIds.has(i.id))
     .sort(compareAssigned)
@@ -129,7 +129,7 @@ export function dueLabel(dueDate: string, now: Date): string {
 }
 
 /**
- * 「n건이 나를 기다림」 수 결정(WP-2930) — 목록에 다음 페이지가 없으면 목록이 전부이므로 목록에서 센 수를 그대로 쓴다
+ * 「할 일 n건」 수 결정(WP-2930) — 목록에 다음 페이지가 없으면 목록이 전부이므로 목록에서 센 수를 그대로 쓴다
  * (이슈를 닫은 직후 목록은 다시 받지만 오늘 요약은 최대 5분 늦게 갱신돼, 서버 총수를 쓰면 옛 수가 남는다 — 리뷰 지적).
  * 다음 페이지가 있으면(한 페이지 50건 포화) 서버가 센 담당 열린 이슈 총수를 쓰되, 조회 시점 차로 더 작으면 목록 수를 쓴다.
  * 서버 총수가 없으면(옛 서버·요약 조회 실패) 목록 길이를 쓰되, 다음 페이지가 있으면 more 로 알려 「50+」 처럼 보이게 한다(거짓 정확값 금지).

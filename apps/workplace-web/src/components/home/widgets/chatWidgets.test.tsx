@@ -302,6 +302,8 @@ test('챗 위젯 제목은 문맥이 없으면 h2 헤딩이다 — contacts 조�
   ])
   await screen.findByTestId('contacts-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
   expect(screen.getByRole('heading', { level: 2, name: '연락처' })).toBeInTheDocument()
+  // WP-3327 — 왼쪽 보라 선을 빼는 것은 데스크톱 홈뿐이라 문맥 없는 AI 챗 위젯에는 남는다.
+  expect(screen.getByTestId('home-widget')).toHaveClass('border-l-2', 'border-l-ai-accent')
 })
 
 test('WidgetHeadingLevelProvider level=3 안에서는 h3 — issue_detail 동적 제목', async () => {

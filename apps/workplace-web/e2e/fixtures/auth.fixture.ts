@@ -184,7 +184,7 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   // 대시보드를 검증하는 spec 은 더 구체적 응답을 나중에 등록 → LIFO 로 그쪽이 우선한다.
   await mockApi(page, 'GET', '/api/v1/me/dashboard', { widgets: [] })
   await mockApi(page, 'GET', '/api/v1/me/mail-summary', { unreadCount: 0, recent: [] })
-  // 홈 합성 레이어 「확인 필요」·「지금 신경 쓸 일」 소스 — 실패한 소스가 있으면 「다 확인했습니다」 대신 실패 안내라(WP-865) 빈 기본 스텁.
+  // 홈 합성 레이어 「확인 필요」·「먼저 볼 일」 소스 — 실패한 소스가 있으면 「먼저 볼 일이 없습니다」 대신 실패 안내라(WP-865) 빈 기본 스텁.
   await mockApi(page, 'GET', '/api/v1/me/messaging-summary', {
     unreadConversationCount: 0,
     needsReplyCount: 0,

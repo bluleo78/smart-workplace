@@ -238,16 +238,15 @@ describe('편집 — 포커스 복원 (E2E 에서 옮김)', () => {
   // 이름과 달리 경계 이동이 아니라 위·아래 이동 버튼을 누른 뒤의 포커스 복원이다 — 포커스가 body 로 낙하하지 않고 카드로 돌아온다.
   test('위·아래로 이동해 양 끝이 되어 버튼이 비활성이 돼도 포커스가 카드에 유지된다 (I2)', async () => {
     const view = await openEdit(['my_tasks', 'unread_mail'])
-    const myTasks = card('my_tasks')
-    const down = within(myTasks).getByTestId('widget-move-down')
-    act(() => down.focus())
-    await view.user.click(down)
-    await waitFor(() => expect(down).toBeDisabled())
+    // 옮긴 카드는 다른 열 상자로 가며 새로 만들어지므로(WP-3327) 단추는 누른 뒤 다시 찾는다.
+    const button = (testId: string) => within(card('my_tasks')).getByTestId(testId)
+    act(() => button('widget-move-down').focus())
+    await view.user.click(button('widget-move-down'))
+    await waitFor(() => expect(button('widget-move-down')).toBeDisabled())
     await waitFor(() => expect(card('my_tasks')).toHaveFocus())
-    const up = within(card('my_tasks')).getByTestId('widget-move-up')
-    act(() => up.focus())
-    await view.user.click(up)
-    await waitFor(() => expect(up).toBeDisabled())
+    act(() => button('widget-move-up').focus())
+    await view.user.click(button('widget-move-up'))
+    await waitFor(() => expect(button('widget-move-up')).toBeDisabled())
     await waitFor(() => expect(card('my_tasks')).toHaveFocus())
   })
 
@@ -430,7 +429,7 @@ test('위젯 추가 모달 — 처음엔 첫 카드 프리뷰, 카드를 고르�
   expect(preview).toHaveTextContent('캘린더')
 })
 
-test('위젯 추가 모달 — 「요약」 미리보기에 멘션 수와 「지금 신경 쓸 일」 멘션 줄이 보인다(WP-1141)', async () => {
+test('위젯 추가 모달 — 「요약」 미리보기에 멘션 수와 「먼저 볼 일」 멘션 줄이 보인다(WP-1141)', async () => {
   const view = await openEdit(['my_tasks'])
   const modal = await openAddModal(view)
   const preview = within(modal).getByTestId('add-widget-preview')

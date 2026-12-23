@@ -1,13 +1,13 @@
 // 홈 대시보드 편집 모드의 충돌 판정(WP-2734에서 DashboardWidgetList 로부터 분리) — 순수 함수라 DOM 없이 테스트한다.
-import { closestCenter, type CollisionDetection, pointerWithin, rectIntersection } from '@dnd-kit/core'
+import { type ClientRect, closestCenter, type CollisionDetection, pointerWithin, rectIntersection } from '@dnd-kit/core'
 
 // 키보드로 "이동했다"고 보는 최소 거리(px) — 부동소수 오차를 넘겨 실제로 옮겨진 경우만 센다.
 const MOVED_EPSILON = 1
 
 // 충돌 판정 — closestCenter 는 "드래그 중인 카드 자체의 rect 중심"과 다른 카드 rect 중심 간의
-// 거리로 over 를 정한다. wide(col-span-3) 위젯을 드래그하면 그 오버레이도 전체 폭(3컬럼) 크기를
-// 그대로 유지하므로 중심 x 좌표가 그리드 가운데(2번째 컬럼) 근처에 고정돼, 실제 마우스 포인터가
-// 1번째 컬럼 카드 위에 있어도 2번째 컬럼 카드가 더 가깝게 계산되어 엉뚱한 위치로 건너뛴다(#645).
+// 거리로 over 를 정한다. 전체 폭 위젯을 드래그하면 끄는 카드도 전체 폭 크기를 그대로 유지하므로
+// 중심 x 좌표가 가운데 열 근처에 고정돼, 실제 마우스 포인터가 왼쪽 열 카드 위에 있어도
+// 가운데 열 카드가 더 가깝게 계산되어 엉뚱한 위치로 건너뛴다(#645).
 // 포인터의 실제 좌표가 어느 카드 rect 안에 들어있는지로 판정하는 pointerWithin 을 우선 사용하면
 // 드래그 중인 카드의 크기/모양과 무관하게 정확한 over 를 얻을 수 있다. 포인터가 카드 사이 여백 등
 // 어떤 rect 에도 속하지 않는 경우를 위해 rectIntersection → closestCenter 순으로 폴백한다.
@@ -35,4 +35,56 @@ export const dashboardCollisionDetection: CollisionDetection = (args) => {
     return rectCollisions
   }
   return closestCenter(args)
+}
+
+/** 값 v 가 구간 [min, max] 에서 떨어진 거리 — 안이면 0. */
+function gapTo(v: number, min: number, max: number): number {
+  return Math.max(0, min - v, v - max)
+}
+
+/**
+ * 카드 밖 빈 곳에 있는 포인터가 가리키는 카드(WP-3327) — 열 높이가 제각각이라 짧은 열 아래가 넓게 빈다.
+ * 포인터가 있는 열에서 세로로 가장 가까운 카드, 그 열에 카드가 없으면 같은 높이의 옆 열에서 가로로 가장 가까운 카드.
+ * 같은 높이에 있는 옆 카드와 가로로 겹치는 카드는 위아래 전체 폭 카드라 그 열의 카드로 치지 않는다.
+ */
+function cardNearPointer(args: Parameters<CollisionDetection>[0]) {
+  const { pointerCoordinates: pointer, droppableRects, droppableContainers } = args
+  if (!pointer) return undefined
+  const cards = droppableContainers.flatMap((container) => {
+    const rect = droppableRects.get(container.id)
+    return rect ? [{ container, rect }] : []
+  })
+  const gapX = (r: ClientRect) => gapTo(pointer.x, r.left, r.right)
+  const gapY = (r: ClientRect) => gapTo(pointer.y, r.top, r.bottom)
+  const beside = cards.filter(({ rect }) => gapY(rect) === 0)
+  const inColumn = cards.filter(
+    ({ rect }) => gapX(rect) === 0 && !beside.some((b) => rect.left < b.rect.right && b.rect.left < rect.right),
+  )
+  const [nearest] =
+    inColumn.length > 0
+      ? inColumn.sort((a, b) => gapY(a.rect) - gapY(b.rect))
+      : beside.sort((a, b) => gapX(a.rect) - gapX(b.rect))
+  return nearest?.container
+}
+
+// 데스크톱 세 열 배치(WP-3327) — 키보드 좌표(columnKeyboardCoordinates)는 끄는 카드의 왼쪽 위를 목표 카드의 왼쪽 위에 맞춘다.
+// 카드마다 폭·높이가 달라 겹침 비율로는 목표를 알 수 없으므로, 왼쪽 위가 가장 가까운 카드(집은 직후는 자기 자신)를 over 로 잡는다.
+// 포인터로 끌 때는 포인터 아래 카드가 먼저고, 카드 밖 빈 곳이면 그 열의 가까운 카드(cardNearPointer)다 — 끄는 카드의 겹침으로
+// 고르면 짧은 열 아래에 놓은 카드가 제자리에 남거나 옆 열로 간다.
+export const desktopCollisionDetection: CollisionDetection = (args) => {
+  if (args.pointerCoordinates != null) {
+    const hits = pointerWithin(args)
+    if (hits.length > 0) return hits
+    const near = cardNearPointer(args)
+    return near ? [{ id: near.id, data: { droppableContainer: near, value: 0 } }] : dashboardCollisionDetection(args)
+  }
+  const { collisionRect, droppableRects, droppableContainers } = args
+  return droppableContainers
+    .flatMap((droppableContainer) => {
+      const rect = droppableRects.get(droppableContainer.id)
+      if (!rect) return []
+      const value = Math.hypot(rect.left - collisionRect.left, rect.top - collisionRect.top)
+      return [{ id: droppableContainer.id, data: { droppableContainer, value } }]
+    })
+    .sort((a, b) => a.data.value - b.data.value)
 }

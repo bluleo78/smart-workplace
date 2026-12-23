@@ -1,7 +1,7 @@
-// 홈 대시보드 — 위젯 그리드 + 편집 모드.
-// synthesis/quick_actions 같은 합성·액션 위젯도 다른 시스템 위젯과 동일하게 그리드 항목으로 렌더된다(고정
-// 풀폭 레이어 아님). wide 로 표시된 위젯만 lg:col-span-3(전체 폭)으로 넓게 렌더한다.
-// 편집 모드는 그리드 전체에 적용: 표시/숨김·순서 이동·항목 수·설정(카탈로그)·삭제(카탈로그)·되돌리기 → 저장/취소.
+// 홈 대시보드 — 위젯 열 배치 + 편집 모드.
+// synthesis/quick_actions 같은 합성·액션 위젯도 다른 시스템 위젯과 동일하게 저장 순서의 항목으로 렌더된다(고정
+// 풀폭 레이어 아님). 데스크톱은 세 열에 돌아가며 놓고 wide 로 표시된 위젯만 한 줄 전체를 쓴다(dashboard/columnLayout).
+// 편집 모드는 배치 전체에 적용: 표시/숨김·순서 이동·항목 수·설정(카탈로그)·삭제(카탈로그)·되돌리기 → 저장/취소.
 // 위젯은 두 종류다 — 시스템 위젯(싱글턴, count 기반)과 카탈로그 위젯(다중 인스턴스, params 기반,
 // chatWidgetRegistry 컴포넌트를 그대로 재사용).
 // 구성(WP-161): 이 파일은 머리·편집 배너·위젯 추가 모달만 그린다. 편집 초안·액션은 useDashboardEditDraft,
@@ -79,7 +79,7 @@ export function Dashboard() {
   // 실패 뒤 다시 부르는 중(isLoading 이 다시 참)에도 스켈레톤으로 바꾸지 않고 오류 안내를 유지한다(초점 보존, WP-881·WP-1850).
   if (isLoading && !loadFailed)
     return (
-      <Page>
+      <Page width="home">
         <Page.Header data-testid="canvas-header" title="홈" icon={homeIcon} />
         <Page.Body>
           <DashboardSkeleton />
@@ -92,7 +92,7 @@ export function Dashboard() {
   const absentSystemWidgets = allDashboardWidgets().filter((w) => !draftSystemTypes.has(w.type))
 
   return (
-    <Page>
+    <Page width="home">
       <Page.Header
         data-testid="canvas-header"
         title="홈"

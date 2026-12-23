@@ -1,6 +1,6 @@
 // 홈 대시보드 보기 모드 — 화면 컴포넌트 테스트(WP-971, WP-982).
 // 위젯 헤더·행 딥링크, 카탈로그 위젯 params → 헤더 URL 쿼리, 이슈 목록 위젯 쿼리 파라미터, 빈 상태, 알림 헤더·멘션 셀의 인박스 열기,
-// 합성(카운트 스트립·주의 필요) 집계·빈 상태·아이콘 색, attention 스켈레톤·min-h 래퍼(WP-2076), 빠른 액션 링크, tall 클래스,
+// 합성(카운트 스트립·주의 필요) 집계·빈 상태·아이콘 색, attention 스켈레톤·min-h 래퍼(WP-2076), 새로 만들기 링크, 열 배치,
 // 위젯 실패 격리, 항목 수 렌더는 브라우저 없이 판정되므로 e2e/pages/home.spec.ts 에서 옮겼다.
 // 홈 화면 배선(라우트 → 대시보드 → 위젯 API)은 그 spec 의 @wiring 이 지킨다.
 // 대시보드 + 인박스 패널만 renderScreen 으로 띄운다(dashboardKit-b1).
@@ -213,14 +213,14 @@ test('합성 — 마감 지난 이슈가 주의 필요 행(마감 지남)으로 
 test('합성 — 급한 항목이 없으면 차분한 빈 상태(이모지 없음)와 중립색 헤더 아이콘을 보인다 (#280·#293)', async () => {
   await renderDashboard(layout(['synthesis']), { widgets: false })
   const empty = await screen.findByTestId('dashboard-attention-empty')
-  expect(empty).toHaveTextContent('다 확인했습니다')
+  expect(empty).toHaveTextContent('먼저 볼 일이 없습니다')
   expect(empty).not.toHaveTextContent('✅')
   const icon = screen.getByTestId('dashboard-attention').querySelector('svg')!
   expect(icon).toHaveClass('text-muted-foreground')
   expect(icon).not.toHaveClass('text-destructive')
 })
 
-test('빠른 액션 — 각 버튼이 실제 라우트로 연결된다', async () => {
+test('새로 만들기 — 각 버튼이 실제 라우트로 연결된다', async () => {
   await renderDashboard(layout(['quick_actions']), { widgets: false })
   const qa = await screen.findByTestId('dashboard-quickactions')
   expect(within(qa).getByRole('link', { name: '새 이슈' })).toHaveAttribute('href', '/projects')
@@ -228,11 +228,14 @@ test('빠른 액션 — 각 버튼이 실제 라우트로 연결된다', async (
   expect(within(qa).getByRole('link', { name: '새 대화' })).toHaveAttribute('href', '/chat/new')
 })
 
-test('그리드 — 저장 순서로 5종 위젯을 그리고, 알림 위젯만 tall(lg:row-span-2)이다', async () => {
-  await renderDashboard(layout(['my_tasks', 'calendar_today', 'notifications', 'recent_chats', 'unread_mail']))
-  expect(order()).toEqual(['my_tasks', 'calendar_today', 'notifications', 'recent_chats', 'unread_mail'])
-  expect(card('notifications')).toHaveClass('lg:row-span-2')
-  expect(card('my_tasks')).not.toHaveClass('lg:row-span-2')
+test('저장 순서대로 세 열에 돌아가며 놓고 숨긴 위젯은 자리를 차지하지 않는다', async () => {
+  await renderDashboard(
+    layout(['my_tasks', { id: 'calendar_today', type: 'calendar_today', count: 5, hidden: true }, 'notifications', 'recent_chats', 'unread_mail']),
+  )
+  const columns = screen
+    .getAllByTestId('dashboard-column')
+    .map((col) => within(col).getAllByTestId('dashboard-widget').map((el) => el.getAttribute('data-widget')))
+  expect(columns).toEqual([['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']])
 })
 
 // 메일 요약만 500 — 메일 위젯은 오류+다시 시도, 내 작업은 정상. 메일 위젯이 거짓 빈/정상 상태를 보이면 안 된다.
@@ -404,12 +407,12 @@ test('편집 중 레이아웃 캐시가 지워져 다시 받기만 하면 초안
 })
 
 // WP-1885 — 위젯 제목이 헤딩이 아니라 div 라 스크린리더 헤딩 탐색에서 빠졌다. 제목=h2, 요약 소제목=h3.
-test('위젯 제목은 h2 로, 요약 안 「지금 신경 쓸 일」은 h3 로 그려진다(WP-1885)', async () => {
+test('위젯 제목은 h2 로, 요약 안 「먼저 볼 일」은 h3 로 그려진다(WP-1885)', async () => {
   await renderDashboard(layout(['synthesis', 'my_tasks', 'notifications', 'unread_mail']))
   await screen.findByTestId('dashboard-attention')
   const names = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
   expect(names).toEqual(expect.arrayContaining(['내 작업', '알림', '메일']))
-  expect(screen.getByRole('heading', { level: 3, name: /지금 신경 쓸 일/ })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 3, name: /먼저 볼 일/ })).toBeInTheDocument()
   // 링크 머리는 h2 안의 링크, 인박스를 여는 알림 머리는 h2 안의 단추 — 헤딩이 단추를 감싼다.
   const mail = screen.getByRole('heading', { level: 2, name: '메일' })
   expect(within(mail).getByRole('link')).toHaveAttribute('href', '/mail')
@@ -432,7 +435,7 @@ test('위젯 제목 h2 는 섹션 제목 토큰(heading-body-section)을 쓴다(
 
 test('제목을 숨긴(chromeless) 위젯도 보이지 않는 h2 제목이 있다(WP-1885)', async () => {
   await renderDashboard(layout([{ id: 'quick_actions', type: 'quick_actions', count: 5, hidden: false, chromeless: true }]))
-  const h = await screen.findByRole('heading', { level: 2, name: '빠른 액션' })
+  const h = await screen.findByRole('heading', { level: 2, name: '새로 만들기' })
   expect(h).toHaveClass('sr-only')
 })
 
@@ -446,6 +449,9 @@ test('카탈로그 위젯 제목은 카드 안에서 h3 — 카드 제목 아래
   const c = cardById('w-projects')
   expect(await within(c).findByRole('heading', { level: 3, name: '프로젝트' })).toBeInTheDocument()
   expect(within(c).getByTestId('home-widget').querySelector('h2')).toBeNull()
+  // WP-3327 — 데스크톱 홈의 카드 안 위젯 틀에는 왼쪽 보라 선이 없다(AI 챗 쪽은 chatWidgets.test).
+  // 클래스마다 따로 본다 — 한 번에 주면 둘 다 있을 때만 실패한다.
+  for (const cls of ['border-l-2', 'border-l-ai-accent']) expect(within(c).getByTestId('home-widget')).not.toHaveClass(cls)
 })
 
 // 제목을 숨긴 카탈로그 카드는 위젯 자체 제목 하나만 h2 — sr-only h2 를 따로 두지 않아 두 번 읽히지 않는다(WP-1888).
@@ -460,10 +466,10 @@ test.each([undefined, '내 일감'])('제목을 숨긴 카탈로그 위젯은 �
   expect(within(c).getByTestId('home-widget')).toContainElement(h)
 })
 
-// ── WP-2076 · 리뷰 후속 — 「지금 신경 쓸 일」 영역 CLS: 로딩 스켈레톤 게이팅 + 분기별 min-h ──────────
+// ── WP-2076 · 리뷰 후속 — 「먼저 볼 일」 영역 CLS: 로딩 스켈레톤 게이팅 + 분기별 min-h ──────────
 // 데이터 도착 전후로 영역 높이가 바뀌면 아래 카드가 밀리며 CLS 가 난다. 로딩 중에는 실제와 같은 자리 수의
 // 스켈레톤을, 240px 최소 높이는 로딩 스켈레톤·데이터(부분 오류 배너) 분기에만 둔다 — 로딩이 끝난 빈 상태·
-// 오류 분기는 자연 높이를 써 「다 확인했습니다」 아래 빈 자리를 없앤다(리뷰 후속 ③).
+// 오류 분기는 자연 높이를 써 「먼저 볼 일이 없습니다」 아래 빈 자리를 없앤다(리뷰 후속 ③).
 // jsdom 은 레이아웃을 재지 못하므로 높이 수치(CLS)는 단언하지 않고 스켈레톤 게이팅·min-h DOM 구조만 고정한다.
 
 /** 마감(due) 소스 응답을 늦춰 행을 아직 만들 수 없는 pending 상태를 만든다(WP-2076 — 스켈레톤 게이팅 확인용). */
@@ -491,7 +497,7 @@ test('합성 — 응답이 도착하면 스켈레톤이 실제 콘텐츠로 바�
 })
 
 // 240px 최소 높이는 로딩 스켈레톤·데이터 분기에만 있다 — 로딩이 끝난 빈 상태·오류 분기는 자연 높이를 써
-// 「다 확인했습니다」 아래 ~190px 의 빈 자리가 남지 않는다(WP-2076 리뷰 후속 ③). 분기별 핸들러를 한 맵으로
+// 「먼저 볼 일이 없습니다」 아래 ~190px 의 빈 자리가 남지 않는다(WP-2076 리뷰 후속 ③). 분기별 핸들러를 한 맵으로
 // 둔다 — 중첩 삼항 대신 분기가 늘어나도 한 자리에서 고친다.
 type AttentionBranch = '로딩' | '빈 상태' | '데이터' | '에러'
 const attentionBranchHandlers: Record<AttentionBranch, RequestHandler[]> = {
@@ -517,7 +523,7 @@ test('attention 스켈레톤은 로딩을 aria 로 알리고 자리 수는 한 �
   await renderDashboard(layout(['synthesis']), { widgets: false, handlers: attentionBranchHandlers['로딩'] })
   const skeleton = await screen.findByTestId('dashboard-attention-skeleton')
   expect(skeleton).toHaveAttribute('aria-busy', 'true')
-  expect(skeleton).toHaveAccessibleName('지금 신경 쓸 일 불러오는 중')
+  expect(skeleton).toHaveAccessibleName('먼저 볼 일 불러오는 중')
   // role="status" — role 없는 div 의 aria-label 은 AT 가 무시할 수 있어 라이브 리전임을 role 로 밝힌다(WP-2076 리뷰).
   expect(skeleton).toHaveAttribute('role', 'status')
   // 포커스 자리 1 + 행 자리 4 = ATTENTION_MAX_ROWS(5) — 상수가 바뀌면 이 자리 수도 함께 바뀐다.

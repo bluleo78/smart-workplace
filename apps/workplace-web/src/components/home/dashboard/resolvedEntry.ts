@@ -74,14 +74,19 @@ export function entryDeepLink(entry: ResolvedEntry): string | undefined {
 }
 
 /**
- * 항목 수 선택 노출 조건 — count 를 쓰는 시스템 위젯만. wide 시스템 위젯(요약·빠른 액션·AI 우선순위)과 카탈로그
+ * 항목 수 선택 노출 조건 — count 를 쓰는 시스템 위젯만. wide 시스템 위젯(요약·새로 만들기·AI 우선순위)과 카탈로그
  * 위젯은 count 를 무시하므로 선택 UI 자체를 숨긴다 — 보여줘도 동작하지 않는 컨트롤은 혼란만 준다.
  */
 export function hasCountSelect(entry: ResolvedEntry): boolean {
   return entry.kind === 'system' && !entry.def.wide
 }
 
-/** wide: 카운트 스트립·2x2 분면처럼 1/3 폭에 찌그러지는 시스템 위젯 — lg:col-span-3(전체 폭). */
+/** inline: 본문이 단추 한 줄뿐이라 데스크톱 보기 카드에서 제목과 본문을 한 줄에 두는 시스템 위젯(WP-3327). */
+export function isInlineEntry(entry: ResolvedEntry): boolean {
+  return entry.kind === 'system' && Boolean(entry.def.inline)
+}
+
+/** wide: 카운트 스트립·2x2 분면처럼 1/3 폭에 찌그러지는 시스템 위젯 — 열에 넣지 않고 한 줄 전체를 쓴다(layoutBlocks). */
 export function isWideEntry(entry: ResolvedEntry): boolean {
   return entry.kind === 'system' && Boolean(entry.def.wide)
 }

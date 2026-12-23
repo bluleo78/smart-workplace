@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DashboardWidgetConfig } from '@/types/dashboard'
 
-import { isWideEntry, resolveEntries, visibleEntries } from './resolvedEntry'
+import { isInlineEntry, isWideEntry, resolveEntries, visibleEntries } from './resolvedEntry'
 
 const cfg = (type: string, over: Partial<DashboardWidgetConfig> = {}): DashboardWidgetConfig => ({
   id: type,
@@ -38,7 +38,7 @@ describe('visibleEntries', () => {
 })
 
 describe('isWideEntry', () => {
-  it('요약·빠른 액션·AI 우선순위 시스템 위젯만 wide(전체 폭)다', () => {
+  it('요약·새로 만들기·AI 우선순위 시스템 위젯만 wide(전체 폭)다', () => {
     const wide = resolveEntries(
       ['synthesis', 'quick_actions', 'priority_quadrant', 'my_tasks', 'issue_list'].map((t) => cfg(t)),
     ).map((e) => [e.cfg.type, isWideEntry(e)])
@@ -49,5 +49,14 @@ describe('isWideEntry', () => {
       ['my_tasks', false],
       ['issue_list', false],
     ])
+  })
+})
+
+describe('isInlineEntry', () => {
+  it('새로 만들기 시스템 위젯만 제목과 본문을 한 줄에 둔다', () => {
+    const inline = resolveEntries(['quick_actions', 'synthesis', 'my_tasks', 'issue_list'].map((t) => cfg(t)))
+      .filter(isInlineEntry)
+      .map((e) => e.cfg.type)
+    expect(inline).toEqual(['quick_actions'])
   })
 })

@@ -18,11 +18,9 @@ import { widgetPreviewFixtures } from './widgetPreviewFixtures'
 const ALL_CATEGORY = '전체'
 const SYSTEM_CATEGORY = '기본'
 
-// 시스템 위젯 크기 라벨 — tall(행 2칸)·wide(그리드 전체 폭 3칸) 조합에 따라 실제 그리드 점유 크기를 표시.
+// 시스템 위젯 크기 라벨 — 높이는 내용만큼이라 폭(한 줄 전체 / 열 하나)만 알린다.
 function systemSizeLabel(w: DashboardWidget): string {
-  const cols = w.wide ? 3 : 1
-  const rows = w.tall ? 2 : 1
-  return `${cols}×${rows}`
+  return w.wide ? '한 줄 전체' : '한 칸'
 }
 
 type CardEntry =
@@ -148,7 +146,7 @@ export function AddWidgetModal({
                   <Icon className="h-5 w-5 text-muted-foreground" />
                   <span className="text-sm font-medium">{widget.title}</span>
                   <span className="text-xs text-muted-foreground">
-                    {kind === 'system' ? `기본 위젯 · ${systemSizeLabel(widget)}` : `${widget.category} · ${widget.size}`}
+                    {kind === 'system' ? `기본 위젯 · ${systemSizeLabel(widget)}` : `${widget.category} · 한 칸`}
                   </span>
                   {/* 모바일에선 본문 대신 한 줄 타일로 보이는 위젯 — 고르기 전에 알 수 있게 카드에 바로 표시. */}
                   {mobile && !widget.mobile.body && (

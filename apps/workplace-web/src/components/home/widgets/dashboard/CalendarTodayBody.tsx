@@ -61,7 +61,7 @@ export default function CalendarTodayBody({
       <WidgetEmptyState
         icon={CalendarDays}
         title="오늘 일정이 없습니다"
-        description="예정된 회의·마감이 없는 여유로운 하루입니다"
+        description="일정을 추가하면 여기에 표시됩니다"
         cta={{ label: '새 일정', to: '/calendar?new=true' }}
         testId="dash-calendar-empty"
       />

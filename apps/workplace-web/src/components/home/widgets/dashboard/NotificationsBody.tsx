@@ -128,8 +128,8 @@ export default function NotificationsBody({
         <WidgetEmptyState
           icon={Bell}
           tone="positive"
-          title="다 따라잡았습니다 🎉"
-          description="새로운 알림이 생기면 여기에 모입니다"
+          title="새 알림이 없습니다"
+          description="새 알림이 오면 여기에 표시됩니다"
           cta={{ label: '알림 설정', to: '/settings/notifications' }}
           testId="dash-notif-empty"
         />
@@ -193,7 +193,7 @@ export default function NotificationsBody({
                     className={`px-1 pt-1 text-xs text-muted-foreground hover:text-foreground hover:underline ${HOME_FOCUS_RING}`}
                     data-testid="dash-notif-overflow"
                   >
-                    +{updatesHidden}건 더 — 알림에서 모두 보기
+                    {updatesHidden}건 더 보기
                   </button>
                 </li>
               )}

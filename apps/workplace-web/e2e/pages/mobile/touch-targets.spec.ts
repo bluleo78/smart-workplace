@@ -53,9 +53,9 @@ test('홈 — 메일 분류 안내의 「닫기」·「켜기」와 위젯 머�
   // HIT_AREA_COARSE_TIGHT 를 걷어내면 실패한다 — 박스 안쪽만 찌르면 확장 유무를 못 가린다(리뷰 지적).
   await page.getByTestId('dash-mytasks-today').scrollIntoViewIfNeeded()
   await expectTouchTarget(page.getByTestId('dash-mytasks-today'), 36)
-  // 브라우저 접근 이름은 요소 경계에 공백이 붙어 「1건 이 나를 기다림」으로 잡힌다 — \s* 로 받되 수 표기까지
+  // 브라우저 접근 이름은 요소 경계에 공백이 붙어 「할 일 1건」으로 잡힌다 — \s* 로 받되 수 표기까지
   // 묶어야 WP-2930 의 「+건」 표기 회귀를 놓치지 않는다(리뷰 지적 3).
-  const waiting = page.getByRole('link', { name: /^\d+\+?건\s*이 나를 기다림$/ })
+  const waiting = page.getByRole('link', { name: /^할 일\s*\d+\+?건$/ })
   await waiting.scrollIntoViewIfNeeded()
   await expectTouchTarget(waiting, 36)
 })

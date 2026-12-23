@@ -230,9 +230,9 @@ export async function runManualSeed({ client, slug, password, people, agent, pro
 }
 
 // ── 매뉴얼 홈 장면용 보강(WP-1196) ─────────────────────────────────────────────
-// 홈 「요약」·「지금 신경 쓸 일」은 김서연에게 맡긴 이슈 중 마감이 오늘이거나 지난 것(완료·취소 제외, GET /me/issues?assignee=me)과
+// 홈 「요약」·「먼저 볼 일」은 김서연에게 맡긴 이슈 중 마감이 오늘이거나 지난 것(완료·취소 제외, GET /me/issues?assignee=me)과
 // 안 읽은 코멘트 멘션 알림(ISSUE_COMMENT_MENTION)으로 채워진다(web: computeSynthesisCounts·buildAttentionRows).
-// 소개 자료 시드에는 그런 항목이 없어 홈이 「다 확인했습니다」로 비므로, 매뉴얼 테넌트에만 최소한으로 더한다.
+// 소개 자료 시드에는 그런 항목이 없어 홈이 「먼저 볼 일이 없습니다」로 비므로, 매뉴얼 테넌트에만 최소한으로 더한다.
 
 /** 보강 이슈 제목 — 이미 넣었는지 알아보는 표식이기도 하다(둘 중 하나라도 있으면 다시 넣지 않는다). */
 export const EXTRAS = {
@@ -330,7 +330,7 @@ export async function seedManualExtras({ client, ids, tokens, projectKey, now = 
   const admin = tokens.pm;
   const typeId = await taskTypeId(client, admin, projectKey);
   const create = (fields) => call(admin, 'POST', `/projects/${projectKey}/issues`, { assigneeIds: [ids.pm], typeId, ...fields });
-  // 오늘 마감 — 「오늘 마감」 칸과 「지금 신경 쓸 일」의 오늘 마감 줄. 생성 API 는 상태를 받지 않아 만든 뒤 진행 중으로 옮긴다.
+  // 오늘 마감 — 「오늘 마감」 칸과 「먼저 볼 일」의 오늘 마감 줄. 생성 API 는 상태를 받지 않아 만든 뒤 진행 중으로 옮긴다.
   const today = await create({
     title: EXTRAS.dueToday,
     body: '베타 오픈 판단 회의 전에 출시 체크리스트 항목별 담당·완료 여부를 확정한다.',
@@ -340,7 +340,7 @@ export async function seedManualExtras({ client, ids, tokens, projectKey, now = 
     parentNumber: 1,
   });
   await call(admin, 'PATCH', `/projects/${projectKey}/issues/${today.number}/status`, { status: 'IN_PROGRESS' });
-  // 마감 지남 — 「지금 신경 쓸 일」의 마감 지남 줄(아직 할 일).
+  // 마감 지남 — 「먼저 볼 일」의 마감 지남 줄(아직 할 일).
   const overdue = await create({
     title: EXTRAS.overdue,
     body: '페이링크가 보낸 결제 연동 계약서 초안을 검토해 수정 의견을 회신한다.',
@@ -349,7 +349,7 @@ export async function seedManualExtras({ client, ids, tokens, projectKey, now = 
     dueDate: kstDay(-2, now),
     parentNumber: 2,
   });
-  // 멘션 — 「멘션」 칸과 「지금 신경 쓸 일」의 멘션 줄(안 읽은 코멘트 멘션 알림).
+  // 멘션 — 「멘션」 칸과 「먼저 볼 일」의 멘션 줄(안 읽은 코멘트 멘션 알림).
   await call(tokens.dev, 'POST', `/issues/${today.id}/comments`, {
     body: `<@${ids.pm}> 체크리스트에 iOS 17 수량 버그(MOB-7) 수정 빌드 확인 항목도 넣어 주세요. 오늘 오후에 빌드 드릴게요.`,
   });

@@ -1,4 +1,4 @@
-// buildAttentionRows(WP-412) — '지금 신경 쓸 일' 행 병합·정렬 규칙 단위 테스트.
+// buildAttentionRows(WP-412) — '먼저 볼 일' 행 병합·정렬 규칙 단위 테스트.
 // 홈 E2E 가 화면으로 확인하던 규칙(메일 제외/포함, 어텐션 대화 필터, 크로스앱 정렬, AI 점수 정렬·폴백)을 여기로 옮겼다.
 import { describe, expect, it } from 'vitest'
 

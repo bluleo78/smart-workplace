@@ -52,8 +52,6 @@ export interface CatalogWidget {
   description: string
   icon: LucideIcon
   category: string
-  /** 그리드 크기 표기(카드 갤러리 UI 전용, row-span 미연동). */
-  size: '1×1' | '1×2'
   /** 추가 즉시 적용되는 기본 params — 필터 없이 바로 위젯이 렌더된다. */
   defaultParams: Record<string, unknown>
   /** 설정 팝오버에 렌더할 필드 목록. 빈 배열이면 "필터 없음" 위젯(예: 채널/프로젝트/드라이브). */
@@ -104,7 +102,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '내가 담당한 이슈를 우선순위 순으로 보여줍니다.',
     icon: ListTodo,
     category: '이슈',
-    size: '1×1',
     defaultParams: { assignee: 'me' },
     fields: [
       // 저장한 뷰(WP-2319) — 고르면 그 뷰의 조건·결과를 쓰므로 아래 개별 조건 필드는 숨긴다.
@@ -143,7 +140,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '선택한 폴더의 최근 메일을 보여줍니다.',
     icon: Mail,
     category: '메일',
-    size: '1×1',
     // 계정(accountId) 선택은 엔티티 피커가 필요해 범위 밖 — 미지정 시 위젯이 첫 계정으로 기본 처리(알려진 한계).
     defaultParams: { folder: 'INBOX' },
     fields: [
@@ -169,7 +165,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '오늘 또는 이번 주 일정을 보여줍니다.',
     icon: CalendarDays,
     category: '캘린더',
-    size: '1×1',
     defaultParams: {},
     fields: [
       {
@@ -192,7 +187,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '이슈 생성·변경 등 최근 활동을 보여줍니다.',
     icon: Bell,
     category: '채널·활동',
-    size: '1×2',
     defaultParams: {},
     fields: [
       {
@@ -215,7 +209,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '접근 가능한 노트 스페이스 목록을 보여줍니다.',
     icon: ClipboardList,
     category: '노트',
-    size: '1×1',
     // 스페이스(spaceId) 선택은 엔티티 피커가 필요해 범위 밖 — 미지정 시 전체 스페이스 대상 검색(알려진 한계).
     defaultParams: {},
     fields: [{ key: 'query', label: '검색어', kind: 'text', placeholder: '페이지 제목 검색' }],
@@ -229,7 +222,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '구성원·외부 연락처를 검색하고 보여줍니다.',
     icon: Contact,
     category: '연락처',
-    size: '1×1',
     defaultParams: {},
     fields: [
       { key: 'search', label: '검색어', kind: 'text' },
@@ -262,7 +254,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '참여 중인 프로젝트 목록을 보여줍니다.',
     icon: Folder,
     category: '프로젝트',
-    size: '1×1',
     defaultParams: {},
     fields: [],
     deepLink: () => '/projects',
@@ -274,7 +265,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '접근 가능한 드라이브 스페이스 목록을 보여줍니다.',
     icon: Folder,
     category: '드라이브',
-    size: '1×1',
     defaultParams: {},
     fields: [],
     deepLink: () => '/drive',
@@ -286,7 +276,6 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     description: '내가 속한 채널 목록을 보여줍니다.',
     icon: Hash,
     category: '채널·활동',
-    size: '1×1',
     defaultParams: {},
     fields: [],
     deepLink: () => '/chat',

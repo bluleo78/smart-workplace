@@ -96,7 +96,7 @@ const sampleMailSummary: MailSummaryItem[] = [
 ]
 
 // notifications: '내 차례'(ASSIGNED·코멘트 멘션) + '업데이트'(COMMENTED·STATUS_CHANGED) 구분을 위해 서로 다른 이슈로 배치.
-// 코멘트 멘션(ISSUE_COMMENT_MENTION)은 「종합」 미리보기의 멘션 수·「지금 신경 쓸 일」 멘션 줄을 채운다 —
+// 코멘트 멘션(ISSUE_COMMENT_MENTION)은 「종합」 미리보기의 멘션 수·「먼저 볼 일」 멘션 줄을 채운다 —
 // COMMENTED 는 멘션이 아니어서(WP-1092) 이것이 없으면 미리보기가 멘션 0·멘션 줄 없음으로 보인다(WP-1141).
 const sampleNotifications: NotificationResponse[] = [
   {
@@ -122,7 +122,7 @@ const sampleNotifications: NotificationResponse[] = [
 ]
 
 // synthesis 전용 — dueDate 는 "오늘" 여부와 무관하게 항상 지난 날짜로 고정해 실제 조회 시점과
-// 무관하게 "마감 지남"으로 '지금 신경 쓸 일' 목록에 안정적으로 나타나게 한다.
+// 무관하게 "마감 지남"으로 '먼저 볼 일' 목록에 안정적으로 나타나게 한다.
 const sampleDues: IssueDueMarker[] = [
   { issueId: 1, projectKey: 'SW', number: 101, title: '로그인 세션 만료 버그 수정', dueDate: '2026-07-01' },
 ]

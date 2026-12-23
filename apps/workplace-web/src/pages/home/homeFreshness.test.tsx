@@ -45,9 +45,9 @@ test('메일함에서 동기화하면 홈으로 돌아왔을 때 안 읽은 메�
     ],
   })
 
-  // 1) 홈 진입 — 동기화 전 상태(안읽음 2).
+  // 1) 홈 진입 — 동기화 전 상태(안 읽음 2).
   const widget = await screen.findByTestId('dash-mail', {}, { timeout: PAGE_LOAD_TIMEOUT })
-  await waitFor(() => expect(widget).toHaveTextContent('안읽음 2'))
+  await waitFor(() => expect(widget).toHaveTextContent('안 읽음 2'))
 
   // 2) 레일 「메일」 → 메일함으로 SPA 이동. 메일을 열지 않는다 — 열어서 읽으면 읽음 처리 무효화로 요약이 갱신돼 동기화 무효화를 가린다.
   await user.click(screen.getByTestId('rail-link-/mail'))
@@ -61,7 +61,7 @@ test('메일함에서 동기화하면 홈으로 돌아왔을 때 안 읽은 메�
   await user.click(screen.getByTestId('rail-link-/'))
   await waitFor(() => expect(location()).toBe('/'))
   const back = await screen.findByTestId('dash-mail')
-  await waitFor(() => expect(back).toHaveTextContent('안읽음 3'))
+  await waitFor(() => expect(back).toHaveTextContent('안 읽음 3'))
   expect(back).toHaveTextContent('긴급 공지')
 })
 
