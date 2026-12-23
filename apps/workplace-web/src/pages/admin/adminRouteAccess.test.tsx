@@ -47,8 +47,8 @@ describe('권한으로 여는 화면', () => {
     expect(screen.queryByTestId('audit-log-total')).not.toBeInTheDocument()
   })
 
-  // 에이전트는 ADMIN 전용이고 휴무일은 holiday:manage 가 있어도 아직 권한으로 열지 않아(opened:false) — 둘 다 필요한 권한 대신 「ADMIN 역할 필요」.
-  test.each(['/settings/agents', '/settings/holidays'])(
+  // 에이전트·AI 정책(WP-3368)은 ADMIN 전용이고 휴무일은 holiday:manage 가 있어도 아직 권한으로 열지 않아(opened:false) — 모두 필요한 권한 대신 「ADMIN 역할 필요」.
+  test.each(['/settings/agents', '/settings/holidays', '/settings/ai-policy'])(
     'audit:read 구성원이 %s 를 열면 홈으로 가지 않고 「권한 없음」·「ADMIN 역할 필요」와 「설정으로」가 보인다',
     async (path) => {
       const { location } = renderPage(path, { handlers: [myPermissionsHandler(['audit:read'])] })
