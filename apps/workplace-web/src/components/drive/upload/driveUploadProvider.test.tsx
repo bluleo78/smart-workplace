@@ -9,8 +9,10 @@ import { type ReactNode, useState } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
+import { m365DriveApi } from '@/api/m365Drive'
 import { AuthContext } from '@/hooks/auth-context-value'
 import { driveKeys } from '@/hooks/queries/driveKeys'
+import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
 import { emitIdentityChange } from '@/lib/auth/identityChange'
 import { files } from '@/pages/drive/uploadTestUtils'
 import { testAuthValue } from '@/test/renderWithProviders'
@@ -26,7 +28,8 @@ import {
 import { DriveUploadPanelHost } from './DriveUploadPanelHost'
 import { DriveUploadProvider } from './DriveUploadProvider'
 
-const ROOT = { sid: 1, folderId: 1 }
+const ROOT = { kind: 'space' as const, sid: 1, folderId: 1 }
+const M365_ROOT = { kind: 'm365' as const, driveId: 'd1', itemId: 'F1', accountId: 7 }
 
 /** 렌더 중 읽은 값을 테스트 쪽 상자에 담는다 — 컴포넌트 안에서 바깥 객체를 직접 고치면 React Compiler lint 가 막는다. */
 function capture<T>(box: { current: T | null }, value: T) {
@@ -123,7 +126,7 @@ describe('DriveUploadProvider', () => {
     })
     await flush()
     expect(t.upload).toHaveBeenCalledTimes(1)
-    expect(t.upload).toHaveBeenCalledWith(ROOT, 1, list[0].file, expect.any(AbortSignal), expect.any(Function))
+    expect(t.upload).toHaveBeenCalledWith(ROOT, 1, list[0].file, expect.any(AbortSignal), expect.any(Function), undefined)
   })
 
   test('로그아웃(user → null)하면 진행 중 요청을 끊고 큐를 비운다', async () => {
@@ -515,5 +518,54 @@ describe('안쪽(inline) 호스트 (WP-1534)', () => {
     const panel = screen.getByTestId('drive-upload-panel')
     expect(panel).toHaveAttribute('data-placement', 'floating')
     expect(within(panel).getByText('업로드 0/1')).toBeTruthy()
+  })
+})
+
+describe('라이브러리 배치(WP-3310)', () => {
+  test('끝나면 그 라이브러리의 폴더 목록만 무효화한다', async () => {
+    const t = setup()
+    act(() => {
+      t.ref.current!.start(files(1), M365_ROOT)
+    })
+    await flush()
+    t.gates[0].resolve(undefined)
+    await flush()
+    expect(t.invalidate.mock.calls).toEqual([[{ queryKey: m365DriveKeys.childrenOf('d1') }]])
+  })
+
+  test('공간 배치는 지금처럼 공간 목록과 사용량만 무효화한다', async () => {
+    const t = setup()
+    act(() => {
+      t.ref.current!.start(files(1), ROOT)
+    })
+    await flush()
+    t.gates[0].resolve(undefined)
+    await flush()
+    expect(t.invalidate.mock.calls).toEqual([[{ queryKey: driveKeys.itemsAll(1) }], [{ queryKey: driveKeys.quota }]])
+  })
+
+  test('기본 전송은 라이브러리 자리면 SharePoint API 로 보내고 처리 방법이 없으면 FAIL 이다', async () => {
+    const createEmptyFile = vi.spyOn(m365DriveApi, 'createEmptyFile').mockResolvedValue({} as never)
+    const ref: { current: DriveUploadContextValue | null } = { current: null }
+    function Probe() {
+      capture(ref, useDriveUpload())
+      return null
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthContext.Provider value={testAuthValue}>
+          <DriveUploadProvider>
+            <Probe />
+          </DriveUploadProvider>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    act(() => {
+      ref.current!.start([{ file: new File([], '빈.txt'), path: [] }], M365_ROOT)
+    })
+    await flush()
+    expect(createEmptyFile).toHaveBeenCalledWith('d1', { accountId: 7, itemId: 'F1', fileName: '빈.txt', conflict: 'FAIL' }, expect.any(AbortSignal))
+    expect(ref.current!.batch!.items[0].status).toBe('done')
+    createEmptyFile.mockRestore()
   })
 })

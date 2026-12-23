@@ -13,7 +13,7 @@ import { makeFile } from './uploadTestUtils'
 /** 테스트 배치 — 항목·상태만 주면 id·자리(root)를 채운다. */
 type BatchInput = Omit<UploadBatch, 'id' | 'root'>
 function toBatch(input: BatchInput): UploadBatch {
-  return { id: 1, root: { sid: 1, folderId: null }, ...input }
+  return { id: 1, root: { kind: 'space', sid: 1, folderId: null }, ...input }
 }
 
 /** 배치 항목 하나를 만든다 — id 는 이름으로 둬 콜백 인자를 읽기 쉽게 한다. */

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
+import { AxiosError, type AxiosResponse } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { makeFile } from './uploadTestUtils'
 import { useDriveUploadQueue } from './useDriveUploadQueue'
 
 /** 배치를 올릴 자리 — 공간 1 의 폴더 1. */
-const ROOT = { sid: 1, folderId: 1 }
+const ROOT = { kind: 'space' as const, sid: 1, folderId: 1 }
 
 /** 밖에서 해결/거절할 수 있는 약속. */
 function deferred<T = unknown>() {
@@ -210,14 +211,14 @@ describe('useDriveUploadQueue', () => {
           { file: makeFile('b.txt'), path: ['x'] },
           { file: makeFile('c.txt'), path: [] },
         ],
-        { sid: 1, folderId: 7 },
+        { kind: 'space', sid: 1, folderId: 7 },
       )
     })
     await flush()
     // 콜백은 배치의 자리(root)를 함께 받는다
     expect(resolveFolder.mock.calls).toEqual([
-      [{ sid: 1, folderId: 7 }, 7, 'x'],
-      [{ sid: 1, folderId: 7 }, 101, 'y'],
+      [{ kind: 'space', sid: 1, folderId: 7 }, 7, 'x'],
+      [{ kind: 'space', sid: 1, folderId: 7 }, 101, 'y'],
     ])
     expect((upload.mock.calls as unknown as unknown[][]).map((c) => c[1])).toEqual([102, 101, 7])
   })
@@ -414,5 +415,60 @@ describe('useDriveUploadQueue', () => {
     expect(result.current.batch?.items[0].percent).toBe(11)
     d.resolve(undefined)
     await flush()
+  })
+})
+
+describe('useDriveUploadQueue — 라이브러리(WP-3310)', () => {
+  const M365_ROOT = { kind: 'm365' as const, driveId: 'd1', itemId: null, accountId: 7 }
+
+  /** 서버 오류 코드를 실은 axios 오류. */
+  const coded = (status: number, code: string) =>
+    new AxiosError('x', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status,
+      data: { errors: { code }, message: `안내 ${code}` },
+    } as AxiosResponse)
+
+  it.each([
+    [403, 'SHAREPOINT_UPLOAD_FORBIDDEN', false],
+    [409, 'SHAREPOINT_NAME_CONFLICT', false],
+    [400, 'SHAREPOINT_INVALID_NAME', false],
+    [423, 'SHAREPOINT_FILE_LOCKED', true],
+    [507, 'SHAREPOINT_QUOTA_EXCEEDED', true],
+  ])('%i %s 실패 행의 다시 시도 가능 여부는 %s', async (status, code, retryable) => {
+    const upload = vi.fn(async () => Promise.reject(coded(status, code)))
+    const { result } = setup({ upload: upload as never })
+    act(() => {
+      result.current.start([{ file: makeFile('a.txt'), path: [] }], M365_ROOT)
+    })
+    await flush()
+    expect(result.current.batch!.items[0]).toMatchObject({ status: 'failed', retryable, error: `안내 ${code}` })
+  })
+
+  it('처리 방법(conflict)은 다시 시도에도 같은 값으로 넘어간다', async () => {
+    const upload = vi.fn(async () => undefined).mockRejectedValueOnce(coded(423, 'SHAREPOINT_FILE_LOCKED'))
+    const { result } = setup({ upload: upload as never })
+    act(() => {
+      result.current.start([{ file: makeFile('a.txt'), path: [], conflict: 'REPLACE' }], M365_ROOT)
+    })
+    await flush()
+    act(() => result.current.retry('0'))
+    await flush()
+    const calls = upload.mock.calls as unknown as unknown[][]
+    expect(calls.map((c) => [c[0], c[1], c[5]])).toEqual([
+      [M365_ROOT, null, 'REPLACE'],
+      [M365_ROOT, null, 'REPLACE'],
+    ])
+    expect(result.current.batch!.items[0]).toMatchObject({ status: 'done', conflict: 'REPLACE' })
+  })
+
+  it('1GB 를 넘는 파일은 라이브러리에도 요청 없이 실패 행이 된다', async () => {
+    const big = makeFile('big.bin', 1024 ** 3 + 1)
+    const { result, upload } = setup()
+    act(() => {
+      result.current.start([{ file: big, path: [] }], M365_ROOT)
+    })
+    await flush()
+    expect(upload).not.toHaveBeenCalled()
+    expect(result.current.batch!.items[0]).toMatchObject({ status: 'failed', retryable: false })
   })
 })

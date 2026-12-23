@@ -86,7 +86,7 @@ import { DriveCrumbCurrent, DriveCrumbDropButton, DriveDndProvider } from '../..
 import { DriveFolderNameDialog, type DriveFolderNameDialogHandle } from '../../components/drive/DriveFolderNameDialog'
 import { FolderPickerModal } from '../../components/drive/FolderPickerModal'
 import { ShareLinkModal } from '../../components/drive/ShareLinkModal'
-import { useDriveUpload, useDriveUploadFloatingPanelHeight, useDriveUploadPanelLift } from '../../components/drive/upload/driveUploadContext'
+import { uploadPanelPadding, useDriveUpload, useDriveUploadFloatingPanelHeight, useDriveUploadPanelLift } from '../../components/drive/upload/driveUploadContext'
 import { VersionHistoryModal } from '../../components/drive/VersionHistoryModal'
 import { FilterLine } from '../../components/filter/FilterLine'
 import { Breadcrumb, type BreadcrumbItem, type BreadcrumbRenderItem } from '../../components/layout/Breadcrumb'
@@ -108,6 +108,7 @@ import type { DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem }
 import type { DriveRowEnv, RowTarget } from './DriveListRows'
 import { DriveRowList } from './DriveRowList'
 import { readDroppedTree } from './folderUpload'
+import { notifyUploadBusy } from './uploadBusyToast'
 import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import { useDialogSubmit } from './useDialogSubmit'
 import { useDriveRowHighlight } from './useDriveRowHighlight'
@@ -330,7 +331,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const floatingPanelHeight = useDriveUploadFloatingPanelHeight()
   // 지금 보는 곳이 올리고 있는 그 폴더인지 — 빈 폴더 안내는 여기서만 숨긴다(곧 파일이 생길 폴더). 다른 빈 폴더는 평소처럼 안내한다.
   const batchRoot = uploadQueue.batch?.root
-  const uploadingHere = uploadQueue.busy && batchRoot?.sid === sid && batchRoot.folderId === (folderId ?? null)
+  const uploadingHere =
+    uploadQueue.busy && batchRoot?.kind === 'space' && batchRoot.sid === sid && batchRoot.folderId === (folderId ?? null)
 
   const [dragOver, setDragOver] = useState(false)
 
@@ -609,16 +611,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     folderNav.goRoot()
   }
 
-  // 올리는 중에 또 올리려 하면 — 첫 배치의 컨트롤러를 덮어쓰지 않도록 막고 끝난 뒤 다시 하라고 알린다(Review Focus 1).
-  // 끌고 있는 동안 여러 번 와도 토스트는 하나만 남게 id 를 고정한다.
-  function notifyUploadBusy() {
-    toast.message('올리는 중인 파일이 끝난 뒤 다시 놓아 주세요.', { id: 'drive-upload-busy' })
-  }
-
-  // WP-1531: 배치를 시작한다 — 자리는 지금 공간·폴더. 이미 올리는 중이면 큐가 거절한다.
+  // WP-1531: 배치를 시작한다 — 자리는 지금 공간·폴더. 이미 올리는 중이면 첫 배치의 컨트롤러를 덮어쓰지 않게 큐가 거절한다.
   function startUpload(targets: Array<{ file: File; path: string[] }>) {
     if (targets.length === 0) return
-    if (!uploadQueue.start(targets, { sid, folderId: folderId ?? null })) notifyUploadBusy()
+    if (!uploadQueue.start(targets, { kind: 'space', sid, folderId: folderId ?? null })) notifyUploadBusy()
   }
 
   // 만들기·업로드·놓기의 마지막 관문 — 단추를 숨기는 것과 별개로 핸들러에서 한 번 더 본다. 새 진입점이 생겨도
@@ -1553,10 +1549,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           'min-h-0 flex-1 overflow-y-auto py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
           pageGutterClass,
         )}
-        // 업로드 패널이 떠 있는 동안 맨 아래 공간 = 패널 높이 + 패널이 스크롤 영역 아래 끝에서 뜬 거리(데스크톱 bottom-4 16px,
-        // 모바일 8px — 모바일 스크롤 영역은 이미 탭바·선택 막대 위에서 끝나 패널과의 거리는 늘 8px) + 숨 쉴 틈 8px.
         style={{
-          ...(uploadQueue.batch && floatingPanelHeight > 0 ? { paddingBottom: floatingPanelHeight + (isMobile ? 8 : 16) + 8 } : null),
+          ...(uploadQueue.batch && floatingPanelHeight > 0 ? { paddingBottom: uploadPanelPadding(floatingPanelHeight, isMobile) } : null),
           ...(dragOver ? { outline: '2px solid var(--color-primary)', borderRadius: '0.375rem' } : null),
         }}
         data-testid="drive-dropzone"

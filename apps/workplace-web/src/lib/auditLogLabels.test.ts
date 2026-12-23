@@ -45,6 +45,12 @@ describe('formatAuditAction / formatAuditResource (#109, #778, WP-335, WP-369)',
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('WP-3310: SharePoint 업로드 기록이 한글 라벨로', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(formatAuditAction('SHAREPOINT_FILE_UPLOAD')).toBe('SharePoint 파일 업로드');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('WP-3175: AI 비서 웹 검색 설정 변경 기록이 한글 라벨로 보이고 필터 목록에도 있다', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(formatAuditAction('WORKSPACE_AI_SETTINGS_CHANGED')).toBe('AI 비서 웹 검색 설정 변경');

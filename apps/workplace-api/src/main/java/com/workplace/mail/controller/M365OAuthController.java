@@ -28,8 +28,9 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>{@code GET /api/v1/mail/oauth/m365/status} — 인증 필수. 메일 계정 추가 시 Outlook 을 기본 공급자로
  *       고를지(WP-879).
- *   <li>{@code GET /api/v1/mail/oauth/m365/start[?sharepoint=true]} — 인증 필수. AAD 인가 URL을
- *       JSON(200)으로 반환. 프론트가 인증된 axios로 받아 window.location.href로 이동한다(C1: Bearer 헤더 유실 방지).
+ *   <li>{@code GET /api/v1/mail/oauth/m365/start[?sharepoint=true|sharepointWrite=true]} — 인증 필수.
+ *       AAD 인가 URL을 JSON(200)으로 반환. 프론트가 인증된 axios로 받아 window.location.href로 이동한다(C1: Bearer 헤더 유실
+ *       방지).
  *   <li>{@code POST /api/v1/mail/oauth/m365/complete} — 인증 필수(WP-1289). 프론트 콜백 라우트가 code/state 를
  *       JSON 으로 중계 → state 검증 + state 주인이 지금 로그인한 사용자인지 확인 → token 교환 → 계정 upsert → JSON 응답(302
  *       없음).
@@ -77,12 +78,14 @@ public class M365OAuthController {
    *
    * @param userId JWT 필터가 주입한 현재 사용자 ID (null 이면 인증 미완료 — 401)
    * @param sharepoint true 면 SharePoint 읽기 범위를 더해 요청한다(기본 false)
+   * @param sharepointWrite true 면 읽기 범위에 업로드용 쓰기 범위까지 더해 요청한다(WP-3310, 기본 false)
    * @return 200 JSON {authorizeUrl} 또는 401 (userId null 방어)
    */
   @GetMapping("/start")
   public ResponseEntity<M365AuthorizeUrlResponse> start(
       @AuthenticationPrincipal Long userId,
-      @RequestParam(defaultValue = "false") boolean sharepoint) {
+      @RequestParam(defaultValue = "false") boolean sharepoint,
+      @RequestParam(defaultValue = "false") boolean sharepointWrite) {
     // userId null 방어: SecurityConfig 상 /api/v1/** 은 authenticated() 이므로 정상 경로에선 불가하나
     // 방어적 검사로 명시적 401 반환(NPE 500 방지)
     if (userId == null) {
@@ -94,11 +97,15 @@ public class M365OAuthController {
     String state = stateStore.issue(userId, tenantId);
 
     // AAD 인가 URL 조립 — M365GraphProperties.SCOPE 단일 출처 참조(openid 포함 → id_token 수신)
-    String scope =
-        encode(
-            sharepoint
-                ? M365GraphProperties.SCOPE + " " + M365GraphProperties.SHAREPOINT_SCOPE
-                : M365GraphProperties.SCOPE);
+    String requested = M365GraphProperties.SCOPE;
+    // 업로드 권한 요청은 읽기 범위를 포함한다 — 올리려면 라이브러리를 볼 수 있어야 한다(WP-3310)
+    if (sharepoint || sharepointWrite) {
+      requested += " " + M365GraphProperties.SHAREPOINT_SCOPE;
+    }
+    if (sharepointWrite) {
+      requested += " " + M365GraphProperties.SHAREPOINT_WRITE_SCOPE;
+    }
+    String scope = encode(requested);
     String authorizeUrl =
         "https://login.microsoftonline.com/"
             + props.tenantId()

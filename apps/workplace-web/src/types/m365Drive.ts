@@ -63,6 +63,48 @@ export interface SharePointFolderResponse {
   truncated: boolean
 }
 
+/** 올릴 자리(WP-3310) — 라이브러리·폴더와 그 목록을 읽은 계정. itemId 가 null 이면 라이브러리 루트. */
+export interface M365UploadPlace {
+  driveId: string
+  itemId: string | null
+  accountId: number
+}
+
+/** 같은 이름이 있을 때의 처리 방법(WP-3310) — 실패 / 새 이름으로 / 덮어쓰기. */
+export type UploadConflict = 'FAIL' | 'RENAME' | 'REPLACE'
+
+/** 이름 확인에서 겹친 것 하나 — name 은 요청에 보낸 문자열 그대로, item 은 이미 있는 항목. */
+export interface M365UploadNameConflict {
+  name: string
+  item: SharePointItem
+}
+
+/** 세션 시작·빈 파일 만들기의 본문 — itemId 가 없으면 라이브러리 루트. */
+export interface M365EmptyFileBody {
+  accountId: number
+  itemId?: string
+  fileName: string
+  conflict: UploadConflict
+}
+
+export interface M365UploadStartBody extends M365EmptyFileBody {
+  size: number
+}
+
+/** 업로드 세션 — token 은 서버가 업로드 주소를 암호화한 값이라 헤더로만 되돌려 보낸다. */
+export interface M365UploadSession {
+  token: string
+  chunkSize: number
+  receivedBytes: number
+  size: number
+}
+
+/** 조각 응답 — item 은 이 조각으로 업로드가 끝났을 때만 온다(그때는 complete 를 부르지 않는다). */
+export interface M365UploadChunkResult {
+  receivedBytes: number
+  item?: SharePointItem
+}
+
 export interface SharePointItemResponse {
   driveId: string
   accountId: number

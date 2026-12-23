@@ -20,6 +20,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -49,6 +50,18 @@ public class GraphApiClient {
 
   /** 첨부 업로드 요청 타임아웃(WP-574) — 3MB 남짓 조각·첨부 한 건이 느린 회선에서도 끝나도록 넉넉히, 그러나 무기한 걸리지 않게. */
   static final Duration UPLOAD_TIMEOUT = Duration.ofMinutes(2);
+
+  /**
+   * 업로드 확정 타임아웃(WP-3310) — 큰 파일은 SharePoint 가 확정에 오래 걸리는데, 먼저 끊으면 파일은 생겼는데 실패로 보여 다시 시도가 중복을 만든다.
+   * 인그레스 대기(600초, deploy/helm/values.yaml — WP-1519)보다 짧게 둬 응답이 화면까지 닿게 한다.
+   */
+  private static final Duration COMPLETE_TIMEOUT = Duration.ofMinutes(5);
+
+  /** 업로드 흐름의 조각 PUT·확정이 아닌 요청 타임아웃(WP-3310) — 사용자가 화면에서 기다리는 호출이라 무기한 걸리지 않게 끊는다. */
+  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+
+  /** Graph `$batch` 한 번에 담을 수 있는 요청 수. */
+  private static final int BATCH_LIMIT = 20;
 
   private final HttpClient http;
   private final ObjectMapper mapper;
@@ -553,6 +566,319 @@ public class GraphApiClient {
     sendWrite(req, "sendDraft");
   }
 
+  // ---- WP-3310: SharePoint 업로드 — 2xx 가 아니면 GraphHttpException(상태·코드)이라 호출부가 실패를 분류한다 ----
+
+  /**
+   * `$batch` GET 한 건의 결과(WP-3310).
+   *
+   * @param status 항목 HTTP 상태(응답에 빠진 항목은 0)
+   * @param body 항목 본문(없으면 null)
+   */
+  public record GetResult(int status, JsonNode body) {}
+
+  /**
+   * 업로드 세션(WP-3310).
+   *
+   * @param uploadUrl 조각을 올릴 사전 인증 주소 — 토큰과 같은 비밀이라 응답·로그·예외에 넣지 않는다
+   */
+  public record UploadSession(String uploadUrl) {
+    /** 객체를 통째로 로그에 남겨도 주소가 새지 않게 가린다. */
+    @Override
+    public String toString() {
+      return "UploadSession[uploadUrl=***]";
+    }
+  }
+
+  /**
+   * 업로드 진행 상태(WP-3310).
+   *
+   * @param nextOffset 다음에 보낼 바이트 위치(다 받았으면 null)
+   * @param item 200·201 로 업로드가 끝난 때의 driveItem(그 밖에는 null)
+   */
+  public record UploadProgress(Long nextOffset, JsonNode item) {}
+
+  /**
+   * GET 여러 건을 `$batch` 로 20건씩 나눠 보내고 **요청 순서대로** 돌려준다(WP-3310 — 같은 이름 확인). {@link #batch} 와 달리 최상위
+   * 실패에 상태를 실어, 401 이면 새 토큰으로 다시 시도할 수 있다.
+   *
+   * @param paths Graph 상대경로
+   * @throws GraphHttpException 최상위 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·해석 실패
+   */
+  public List<GetResult> getAll(String accessToken, List<String> paths) {
+    List<GetResult> out = new ArrayList<>();
+    for (int from = 0; from < paths.size(); from += BATCH_LIMIT) {
+      int to = Math.min(from + BATCH_LIMIT, paths.size());
+      out.addAll(getBatch(accessToken, paths.subList(from, to)));
+    }
+    return out;
+  }
+
+  /** {@link #getAll} 의 한 묶음(최대 20건). 응답에 빠진 항목은 상태 0 이다. */
+  private List<GetResult> getBatch(String accessToken, List<String> paths) {
+    List<Map<String, Object>> requests = new ArrayList<>();
+    for (int i = 0; i < paths.size(); i++) {
+      // id 는 요청 순번 — 응답 순서가 달라도 이 값으로 되맞춘다
+      requests.add(Map.of("id", String.valueOf(i), "method", "GET", "url", paths.get(i)));
+    }
+    byte[] json = toJsonBytes(Map.of("requests", requests));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "batchGet",
+            () ->
+                authorized(GRAPH_BASE_URL + "/$batch", accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json)));
+    Map<String, GetResult> byId = new LinkedHashMap<>();
+    for (JsonNode n : readJson("batchGet", resp).path("responses")) {
+      byId.put(
+          n.path("id").asString(""), new GetResult(n.path("status").asInt(0), batchItemBody(n)));
+    }
+    List<GetResult> out = new ArrayList<>();
+    for (int i = 0; i < paths.size(); i++) {
+      out.add(byId.getOrDefault(String.valueOf(i), new GetResult(0, null)));
+    }
+    return out;
+  }
+
+  /**
+   * 파일 업로드 세션을 만든다(WP-3310 — createUploadSession). `deferCommit` 이라 조각을 다 올려도 {@link
+   * #completeUpload} 를 부르기 전에는 파일이 생기지 않는다.
+   *
+   * @param path 세션 생성 Graph 상대경로
+   * @param conflictBehavior 같은 이름이 있을 때의 처리(`@microsoft.graph.conflictBehavior`)
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·uploadUrl 이 없는 응답
+   */
+  public UploadSession createUploadSession(
+      String accessToken, String path, String conflictBehavior) {
+    byte[] json =
+        toJsonBytes(
+            Map.of(
+                "item",
+                Map.of("@microsoft.graph.conflictBehavior", conflictBehavior),
+                "deferCommit",
+                true));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "createUploadSession",
+            () ->
+                authorized(GRAPH_BASE_URL + path, accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json)));
+    JsonNode session = readJson("createUploadSession", resp);
+    String uploadUrl = session.path("uploadUrl").asString("");
+    if (uploadUrl.isBlank()) {
+      throw new MailSyncException("Graph 업로드 세션 응답에 uploadUrl 없음");
+    }
+    return new UploadSession(uploadUrl);
+  }
+
+  /**
+   * 업로드 세션에 한 조각을 PUT 한다(WP-3310). 사전 인증 주소라 Authorization 을 보내지 않는다.
+   *
+   * @param chunk 이번 조각
+   * @param offset 파일 안에서 조각이 시작하는 위치
+   * @param totalSize 파일 전체 크기
+   * @throws GraphHttpException 2xx 외 응답(이미 받은 범위는 416)
+   * @throws MailSyncException 네트워크 실패
+   */
+  public UploadProgress putUploadChunk(
+      String uploadUrl, byte[] chunk, long offset, long totalSize) {
+    HttpResponse<String> resp =
+        sendForStatus(
+            "putUploadChunk",
+            () ->
+                HttpRequest.newBuilder()
+                    .uri(URI.create(uploadUrl))
+                    .header("Content-Type", "application/octet-stream")
+                    .header(
+                        "Content-Range",
+                        "bytes " + offset + "-" + (offset + chunk.length - 1) + "/" + totalSize)
+                    .timeout(UPLOAD_TIMEOUT)
+                    .PUT(HttpRequest.BodyPublishers.ofByteArray(chunk)));
+    // 마지막 조각의 202 는 더 받을 범위가 없으면 본문·nextExpectedRanges 를 빼고 올 수 있다 — 「다 받음」으로 본다
+    boolean lastChunk = offset + chunk.length == totalSize;
+    if (lastChunk
+        && resp.statusCode() == 202
+        && (resp.body().isBlank() || !readJson("putUploadChunk", resp).has("nextExpectedRanges"))) {
+      return new UploadProgress(null, null);
+    }
+    return uploadProgress("putUploadChunk", resp);
+  }
+
+  /**
+   * 업로드 세션이 어디까지 받았는지 묻는다(WP-3310 — 이어 올리기).
+   *
+   * @throws GraphHttpException 2xx 외 응답(만료된 세션은 404)
+   * @throws MailSyncException 네트워크 실패
+   */
+  public UploadProgress uploadStatus(String uploadUrl) {
+    HttpResponse<String> resp =
+        sendForStatus(
+            "uploadStatus",
+            () ->
+                HttpRequest.newBuilder().uri(URI.create(uploadUrl)).timeout(REQUEST_TIMEOUT).GET());
+    return uploadProgress("uploadStatus", resp);
+  }
+
+  /**
+   * 다 올린 세션을 확정해 파일을 만든다(WP-3310 — 빈 본문 POST). {@link #sendDraft} 와 같은 까닭(HTTP/2 빈 본문의 411)으로
+   * HTTP/1.1 로 보낸다.
+   *
+   * @return 만든 driveItem
+   * @throws GraphHttpException 2xx 외 응답(같은 이름은 409)
+   * @throws MailSyncException 네트워크 실패
+   */
+  public JsonNode completeUpload(String uploadUrl) {
+    HttpResponse<String> resp =
+        sendForStatus(
+            "completeUpload",
+            () ->
+                HttpRequest.newBuilder()
+                    .uri(URI.create(uploadUrl))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .timeout(COMPLETE_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.noBody()));
+    return requireDriveItem("completeUpload", readJson("completeUpload", resp));
+  }
+
+  /**
+   * 업로드 세션을 버린다(WP-3310). 404 는 이미 없는 세션이라 성공으로 본다.
+   *
+   * @throws GraphHttpException 2xx·404 외 응답
+   * @throws MailSyncException 네트워크 실패
+   */
+  public void cancelUpload(String uploadUrl) {
+    try {
+      sendForStatus(
+          "cancelUpload",
+          () ->
+              HttpRequest.newBuilder().uri(URI.create(uploadUrl)).timeout(REQUEST_TIMEOUT).DELETE(),
+          404);
+    } catch (GraphHttpException e) {
+      if (e.status() != 404) {
+        throw e;
+      }
+    }
+  }
+
+  /**
+   * 파일 내용을 한 번에 올린다(WP-3310 — 빈 파일은 업로드 세션을 쓸 수 없다). 빈 본문에도 Content-Length 가 붙게 HTTP/1.1 로 보낸다.
+   *
+   * @return 만든 driveItem
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패
+   */
+  public JsonNode putContent(String accessToken, String path, byte[] content) {
+    HttpResponse<String> resp =
+        sendForStatus(
+            "putContent",
+            () ->
+                authorized(GRAPH_BASE_URL + path, accessToken)
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .header("Content-Type", "application/octet-stream")
+                    .timeout(REQUEST_TIMEOUT)
+                    .PUT(HttpRequest.BodyPublishers.ofByteArray(content)));
+    return requireDriveItem("putContent", readJson("putContent", resp));
+  }
+
+  /** Bearer 인증을 붙인 요청 빌더. */
+  private static HttpRequest.Builder authorized(String url, String accessToken) {
+    return HttpRequest.newBuilder()
+        .uri(URI.create(url))
+        .header("Authorization", "Bearer " + accessToken);
+  }
+
+  /**
+   * 업로드 호출 공통 전송(WP-3310). 요청 만들기까지 여기서 감싸는 까닭: JDK 의 URI 오류·네트워크 오류 문구에는 요청 주소가 그대로 들어갈 수 있어, 원인
+   * 예외를 잇지 않고 종류 이름만 남긴다. 로그에도 작업 이름·상태·오류 코드만 적는다.
+   */
+  private HttpResponse<String> sendForStatus(String op, Supplier<HttpRequest.Builder> request) {
+    return sendForStatus(op, request, 0);
+  }
+
+  /**
+   * {@link #sendForStatus(String, Supplier)} 와 같되, 호출부가 정상으로 보는 상태({@code expected})는 경고 로그를 남기지
+   * 않는다.
+   */
+  private HttpResponse<String> sendForStatus(
+      String op, Supplier<HttpRequest.Builder> request, int expected) {
+    HttpResponse<String> resp;
+    try {
+      resp = http.send(request.get().build(), HttpResponse.BodyHandlers.ofString());
+    } catch (IllegalArgumentException e) {
+      throw new MailSyncException("Graph " + op + " 요청 주소가 올바르지 않음");
+    } catch (IOException e) {
+      log.warn("Graph 호출 네트워크 오류: op={} error={}", op, e.getClass().getSimpleName());
+      throw new MailSyncException("Graph " + op + " 네트워크 오류: " + e.getClass().getSimpleName());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MailSyncException("Graph " + op + " 요청이 중단됨");
+    }
+    int status = resp.statusCode();
+    if (status < 200 || status >= 300) {
+      String errorCode = extractErrorCode(resp.body());
+      if (status != expected) {
+        log.warn("Graph 호출 오류: op={} status={} errorCode={}", op, status, errorCode);
+      }
+      throw new GraphHttpException(status, errorCode);
+    }
+    return resp;
+  }
+
+  /** 2xx 응답 본문을 JSON 객체로 읽는다 — 해석 오류 문구에도 본문(업로드 주소)이 섞일 수 있어 원인을 잇지 않는다. */
+  private JsonNode readJson(String op, HttpResponse<String> resp) {
+    try {
+      JsonNode node = mapper.readTree(resp.body());
+      if (node.isObject()) {
+        return node;
+      }
+    } catch (JacksonException e) {
+      // 아래의 공통 오류로 던진다
+    }
+    throw new MailSyncException("Graph " + op + " 응답을 읽지 못함");
+  }
+
+  /**
+   * 업로드 완료 응답이 파일 정보(id 있는 driveItem)인지 확인한다(WP-3310) — 2xx 여도 빈 객체나 `nextExpectedRanges` 만 온 202 를
+   * 업로드 성공으로 보지 않는다. 오류 문구에는 작업 이름만 담는다.
+   */
+  private static JsonNode requireDriveItem(String op, JsonNode node) {
+    if (node.path("id").asString("").isEmpty()) {
+      throw new MailSyncException("Graph " + op + " 응답에 파일 정보가 없음");
+    }
+    return node;
+  }
+
+  /**
+   * 조각 PUT·상태 조회 응답을 진행 상태로 바꾼다(WP-3310). 상태 조회는 200 으로도 `nextExpectedRanges` 를 주므로 상태 코드보다 이 필드를
+   * 먼저 본다.
+   */
+  private UploadProgress uploadProgress(String op, HttpResponse<String> resp) {
+    JsonNode body = readJson(op, resp);
+    JsonNode ranges = body.get("nextExpectedRanges");
+    if (ranges != null) {
+      if (ranges.isEmpty()) {
+        return new UploadProgress(null, null);
+      }
+      // "26-" 또는 "26-99" — 첫 범위의 시작만 쓴다
+      String first = ranges.get(0).asString("");
+      try {
+        return new UploadProgress(Long.parseLong(first.split("-", 2)[0]), null);
+      } catch (NumberFormatException e) {
+        throw new MailSyncException("Graph " + op + " 응답의 범위를 읽지 못함");
+      }
+    }
+    // 완료로 보려면 driveItem 의 id 가 있어야 한다 — 빈 200 을 완료로 믿지 않는다
+    if ((resp.statusCode() == 200 || resp.statusCode() == 201) && body.has("id")) {
+      return new UploadProgress(null, body);
+    }
+    throw new MailSyncException("Graph " + op + " 응답에 nextExpectedRanges·id 없음");
+  }
+
   /** 요청 본문을 JSON 바이트로 직렬화한다(문자열을 거치지 않아 큰 contentBytes 복사를 줄인다) — 실패는 쓰기 실패로 던진다. */
   private byte[] toJsonBytes(Object body) {
     try {
@@ -697,16 +1023,21 @@ public class GraphApiClient {
     JsonNode resp = post(accessToken, "/$batch", json, JsonNode.class, BATCH_TIMEOUT);
     List<GraphBatchResponse> out = new ArrayList<>();
     for (JsonNode n : resp.path("responses")) {
-      // 항목 본문은 옮기기(WP-962)처럼 결과 값이 필요한 요청을 위해 함께 싣는다 — 없으면 null
-      JsonNode body = n.get("body");
+      // 항목 본문은 옮기기(WP-962)처럼 결과 값이 필요한 요청을 위해 함께 싣는다
       out.add(
           new GraphBatchResponse(
               n.path("id").asString(""),
               n.path("status").asInt(0),
-              body == null || body.isNull() ? null : body,
+              batchItemBody(n),
               retryAfterSeconds(n.path("headers"))));
     }
     return out;
+  }
+
+  /** `$batch` 항목 응답의 본문 — 없거나 null 이면 null. */
+  private static JsonNode batchItemBody(JsonNode item) {
+    JsonNode body = item.get("body");
+    return body == null || body.isNull() ? null : body;
   }
 
   /**

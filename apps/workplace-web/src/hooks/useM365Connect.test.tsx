@@ -25,22 +25,23 @@ const START = '/api/v1/mail/oauth/m365/start'
 /** 가짜 팝업 창 — location.href 로 인가 주소가 실렸는지 본다. */
 const fakePopup = () => ({ location: { href: '' }, closed: false, close: vi.fn() })
 
-function setup() {
+function setup(options?: { onConnected?: () => void }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
-  const hook = renderHook(() => useM365Connect(), { wrapper })
+  const hook = renderHook(() => useM365Connect(options), { wrapper })
   return { ...hook, invalidate }
 }
 
 /** /start 응답을 받고 sharepoint 쿼리를 기록한다(없으면 null). */
 function startApi(status = 200) {
-  const seen: { sharepoint: string | null }[] = []
+  const seen: { sharepoint: string | null; search: string }[] = []
   server.use(
     http.get(START, ({ request }) => {
-      seen.push({ sharepoint: new URL(request.url).searchParams.get('sharepoint') })
+      const url = new URL(request.url)
+      seen.push({ sharepoint: url.searchParams.get('sharepoint'), search: url.search })
       if (status !== 200) return HttpResponse.json({ message: 'x' }, { status })
       return HttpResponse.json({ authorizeUrl: 'https://login.microsoftonline.com/auth' })
     }),
@@ -70,7 +71,7 @@ describe('useM365Connect', () => {
     act(() => result.current.start())
     expect(result.current.phase).toBe('connecting')
     await waitFor(() => expect(popup.location.href).toBe('https://login.microsoftonline.com/auth'))
-    expect(seen).toEqual([{ sharepoint: null }])
+    expect(seen).toEqual([{ sharepoint: null, search: '' }])
   })
 
   test('start({ sharepoint: true }) 는 ?sharepoint=true 로 부른다', async () => {
@@ -80,6 +81,28 @@ describe('useM365Connect', () => {
     act(() => result.current.start({ sharepoint: true }))
     await waitFor(() => expect(seen).toHaveLength(1))
     expect(seen[0].sharepoint).toBe('true')
+  })
+
+  test('start({ sharepointWrite: true }) 는 ?sharepointWrite=true 만 부른다(WP-3310)', async () => {
+    const seen = startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start({ sharepointWrite: true }))
+    await waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0].search).toBe('?sharepointWrite=true')
+  })
+
+  test('onConnected 는 연결에 성공했을 때만 부른다(WP-3310)', async () => {
+    startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const onConnected = vi.fn()
+    const { result } = setup({ onConnected })
+    act(() => result.current.start())
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(onConnected).not.toHaveBeenCalled()
+    act(() => result.current.start())
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(onConnected).toHaveBeenCalledTimes(1)
   })
 
   test('팝업이 막히면 차단 토스트를 보이고 /start 를 부르지 않는다', async () => {

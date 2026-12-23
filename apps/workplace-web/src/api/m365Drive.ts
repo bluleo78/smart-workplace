@@ -1,4 +1,4 @@
-// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처.
+// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처, 라이브러리에 올리기(WP-3310).
 import axios from 'axios'
 
 import type { ViewerItem, ViewerItemSource } from '@/components/viewer/types'
@@ -6,7 +6,12 @@ import { dispositionFileName, downloadBlob } from '@/lib/download'
 import { M365_VIEWER_KEY_PREFIX } from '@/lib/m365Drive'
 import { canonicalMime } from '@/lib/mimeFromFilename'
 import type {
+  M365EmptyFileBody,
   M365LibrariesResponse,
+  M365UploadChunkResult,
+  M365UploadNameConflict,
+  M365UploadSession,
+  M365UploadStartBody,
   SharePointFolderResponse,
   SharePointItem,
   SharePointItemResponse,
@@ -16,6 +21,17 @@ import { fetchBlobByPath, stripApiPrefix } from './blobContent'
 import { client } from './client'
 
 const BASE = '/drive/m365'
+
+/** 열린 업로드 세션 주소 — 어느 세션인지는 주소가 아니라 토큰 헤더로 가른다(토큰이 접근 기록에 남지 않게). */
+const SESSION = `${BASE}/upload-sessions/current`
+
+/** 이름 확인 한 번에 보낼 수 있는 이름 수(서버 상한). */
+const NAME_CHECK_BATCH = 100
+
+/** 업로드 토큰 헤더. */
+function uploadToken(token: string) {
+  return { 'X-Upload-Token': token }
+}
 
 /** 값이 있는 쿼리만 담는다. */
 function params(accountId: number | null, extra: Record<string, unknown> = {}) {
@@ -47,6 +63,85 @@ export const m365DriveApi = {
     const { data } = await client.get<SharePointItemResponse>(
       `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`,
       { params: params(accountId) },
+    )
+    return data
+  },
+
+  // ── 라이브러리에 올리기(WP-3310) ── 흐름은 lib/drive/m365Upload.ts 가 맡는다.
+
+  /** 올릴 폴더에 이미 있는 이름 찾기 — 100개씩 나눠 차례로 부른다(Graph 호출이 한꺼번에 몰리지 않게). */
+  checkUploadNames: async (
+    driveId: string,
+    itemId: string | null,
+    accountId: number,
+    names: string[],
+    signal: AbortSignal,
+  ): Promise<M365UploadNameConflict[]> => {
+    const conflicts: M365UploadNameConflict[] = []
+    for (let from = 0; from < names.length; from += NAME_CHECK_BATCH) {
+      const { data } = await client.post<{ conflicts: M365UploadNameConflict[] }>(
+        `${BASE}/drives/${encodeURIComponent(driveId)}/upload-checks`,
+        { accountId, ...(itemId != null ? { itemId } : {}), names: names.slice(from, from + NAME_CHECK_BATCH) },
+        { signal },
+      )
+      conflicts.push(...data.conflicts)
+    }
+    return conflicts
+  },
+
+  /** 업로드 세션 열기(1바이트 이상). */
+  startUploadSession: async (driveId: string, body: M365UploadStartBody, signal?: AbortSignal): Promise<M365UploadSession> => {
+    const { data } = await client.post<M365UploadSession>(
+      `${BASE}/drives/${encodeURIComponent(driveId)}/upload-sessions`,
+      body,
+      { signal },
+    )
+    return data
+  },
+
+  /** 세션 상태 — 이어 올릴 때 받은 바이트를 확인한다. 만료·없음·남의 것은 404. */
+  getUploadSession: async (token: string, signal?: AbortSignal): Promise<M365UploadSession> => {
+    const { data } = await client.get<M365UploadSession>(SESSION, { headers: uploadToken(token), signal })
+    return data
+  },
+
+  /** 조각 하나(원시 바이트) 보내기 — onLoaded 는 이 조각에서 보낸 바이트 수. */
+  putUploadChunk: async (
+    token: string,
+    offset: number,
+    chunk: Blob,
+    signal?: AbortSignal,
+    onLoaded?: (loadedBytes: number) => void,
+  ): Promise<M365UploadChunkResult> => {
+    const { data } = await client.put<M365UploadChunkResult>(`${SESSION}/chunks`, chunk, {
+      params: { offset },
+      headers: { ...uploadToken(token), 'Content-Type': 'application/octet-stream' },
+      signal,
+      onUploadProgress: onLoaded ? (e) => onLoaded(e.loaded) : undefined,
+    })
+    return data
+  },
+
+  /** 다 보낸 세션 마치기 — 만들어진 항목을 돌려준다. */
+  completeUploadSession: async (token: string, signal?: AbortSignal): Promise<SharePointItem> => {
+    const { data } = await client.post<SharePointItem>(`${SESSION}/complete`, undefined, {
+      headers: uploadToken(token),
+      signal,
+    })
+    return data
+  },
+
+  /** 세션 취소. */
+  cancelUploadSession: async (token: string): Promise<void> => {
+    await client.delete<void>(SESSION, { headers: uploadToken(token) })
+  },
+
+  /** 0바이트 파일 만들기 — 세션은 1바이트부터라 따로 부른다. */
+  createEmptyFile: async (driveId: string, body: M365EmptyFileBody, signal?: AbortSignal): Promise<SharePointItem> => {
+    const { data } = await client.post<SharePointItem>(
+      `${BASE}/drives/${encodeURIComponent(driveId)}/empty-files`,
+      body,
+      { signal },
     )
     return data
   },

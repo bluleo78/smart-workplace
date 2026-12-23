@@ -45,6 +45,48 @@ test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
     expect(menu.x + menu.width).toBeLessThanOrEqual(390)
   })
 
+  test('업로드 확인 창은 겹친 파일이 20개여도 가로로 넘치지 않고 목록만 스크롤하며 단추가 화면 안에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const names = Array.from({ length: 20 }, (_, i) => `${i + 1}-${LONG_NAME}`)
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', (r) => r.fulfill(json(m365Libraries())))
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', (r) => r.fulfill(json(sharePointFolder())))
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/upload-checks',
+      (r) => r.fulfill(json({ conflicts: names.map((name, i) => ({ name, item: sharePointItem({ id: `E${i}`, name, lastModifiedBy: LONG_PERSON }) })) })),
+    )
+    await page.goto('/drive/m365/drives/b!t1')
+
+    await expect(page.getByTestId('drive-m365-empty')).toBeVisible()
+    // 모바일은 헤더 ⋯ 메뉴의 「업로드」로 고른다 — 메뉴가 닫혀도 파일 입력이 남아 고른 파일이 전해져야 한다.
+    await page.getByTestId('mobile-header-more').click()
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: '업로드' }).click()
+    await (await chooser).setFiles(names.map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('x') })))
+    const dialog = page.getByRole('dialog', { name: '같은 이름의 파일 20개' })
+    await expect(dialog).toBeVisible()
+
+    // 창·목록 모두 가로로 넘치지 않는다.
+    const list = page.getByTestId('drive-m365-conflict-list')
+    for (const el of [dialog, list]) {
+      const [scrollWidth, clientWidth] = await el.evaluate((n) => [n.scrollWidth, n.clientWidth])
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+    }
+    // 창은 스크롤하지 않고 목록만 스크롤한다.
+    const [dialogScroll, dialogClient] = await dialog.evaluate((n) => [n.scrollHeight, n.clientHeight])
+    expect(dialogScroll).toBeLessThanOrEqual(dialogClient)
+    const [listScroll, listClient] = await list.evaluate((n) => [n.scrollHeight, n.clientHeight])
+    expect(listScroll).toBeGreaterThan(listClient)
+
+    // 마지막 줄까지 내려도 단추는 화면 안에 그대로다.
+    await list.evaluate((n) => n.scrollTo(0, n.scrollHeight))
+    for (const name of ['파일 20개 업로드', '취소']) {
+      await expect(dialog.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+    }
+
+    // 닫으면 초점은 목록 영역으로 — 「업로드」 단추는 닫힌 ⋯ 메뉴 안이라 초점을 받지 못한다.
+    await dialog.getByRole('button', { name: '취소' }).click()
+    await expect(page.getByTestId('drive-m365-dropzone')).toBeFocused()
+  })
+
   test('사이드바의 긴 사이트 이름은 줄바꿈되고, 머리 줄 높이는 「공간」과 같으며 제목을 누르면 접힌다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const [account] = m365Libraries().accounts
     const site = {

@@ -52,6 +52,11 @@ export interface ChunkedAdapter<Id, R> {
    * 없으면 문자열을 그대로 id 로 쓴다(드라이브).
    */
   parseSavedId?(raw: string): Id | null
+  /**
+   * 다시 해도 결과가 같은 「끝난 실패」인가(WP-3310) — 참이면 재시도·409 위치 맞추기 없이 바로 던지고 세션 키를 지운다(조각·완료 모두).
+   * 상태 코드만으로는 못 가르는 실패(이름 충돌 409·용량 부족 507)가 있는 어댑터만 준다. 없으면 상태 코드 규칙만 따른다(드라이브·녹음).
+   */
+  isFinal?(err: unknown): boolean
 }
 
 /** 바깥 의존성 — 기본값은 localStorage·타이머·online 이벤트. 테스트는 가짜를 넣는다. */
@@ -176,7 +181,7 @@ export async function runChunkedUpload<Id extends string | number, R>(
         slot.remove()
         return result
       } catch (err) {
-        if (statusOf(err) !== 409 || signal?.aborted) throw err
+        if (statusOf(err) !== 409 || signal?.aborted || adapter.isFinal?.(err)) throw err
         // 서버가 아직 다 받지 못했다(UPLOAD_INCOMPLETE) — 응답의 받은 바이트(없으면 상태 조회)로 맞추고 남은 조각을 보낸다.
         const received = conflictReceivedBytes(err) ?? (await adapter.status(opened.id)).receivedBytes
         if (received >= file.size) throw err
@@ -191,7 +196,8 @@ export async function runChunkedUpload<Id extends string | number, R>(
     }
     // 재시도로 풀리지 않는 4xx(세션 없음 404·권한 403·형식 400·크기 413 등) — 남긴 키로는 이어 갈 수 없으니 지운다.
     // 네트워크 오류·5xx 등 일시적 실패는 키를 남겨 다음에 같은 파일을 고르면 잇는다.
-    if (shouldForgetSession(err)) slot.remove()
+    // 어댑터가 끝난 실패로 본 것은 409·5xx 라도 지운다.
+    if (adapter.isFinal?.(err) || shouldForgetSession(err)) slot.remove()
     throw err
   }
 
@@ -213,7 +219,7 @@ export async function runChunkedUpload<Id extends string | number, R>(
         )
         return receivedBytes
       } catch (err) {
-        if (signal?.aborted || axios.isCancel(err)) throw err
+        if (signal?.aborted || axios.isCancel(err) || adapter.isFinal?.(err)) throw err
         if (statusOf(err) === 409) {
           const synced = conflictReceivedBytes(err) ?? (await adapter.status(id)).receivedBytes
           if (synced !== offset) return synced

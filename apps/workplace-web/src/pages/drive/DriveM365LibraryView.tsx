@@ -1,15 +1,17 @@
-// 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — SharePoint·Teams 문서 라이브러리를 읽기 전용으로 오간다.
-// 올리기·이름 변경·이동·삭제는 SharePoint 에서 하므로 이 화면에는 쓰기 단추를 두지 않는다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
+// 이름 변경·이동·삭제는 SharePoint 에서 하므로 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
 import { Download, ExternalLink, Folder, MoreHorizontal } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { type ChangeEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { toast } from 'sonner'
 
 import { m365ViewerItem } from '@/api/m365Drive'
 import { ActionMenuItems } from '@/components/ActionMenuItems'
 import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
+import { uploadPanelPadding, useDriveUploadFloatingPanelHeight } from '@/components/drive/upload/driveUploadContext'
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
@@ -25,7 +27,9 @@ import { useM365Children, useM365Item, useM365Libraries } from '@/hooks/queries/
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useM365Connect } from '@/hooks/useM365Connect'
 import { appUrl } from '@/lib/appUrl'
+import { droppedFilesWithoutFolders, isFileDrag } from '@/lib/clipboardFiles'
 import { ROW_ICON_BUTTON } from '@/lib/driveRecent'
 import { formatDateOnly } from '@/lib/formatters'
 import {
@@ -43,16 +47,19 @@ import { cn } from '@/lib/utils'
 import type { SharePointItem } from '@/types/m365Drive'
 
 import { M365QueryState } from './m365/M365QueryState'
+import { M365UploadConflictDialog } from './m365/M365UploadConflictDialog'
+import { M365WriteConsentNotice } from './m365/M365WriteConsentNotice'
+import { useM365Upload } from './m365/useM365Upload'
 
 /** 표 열 — 이름(남는 폭) · 수정한 사람 · 수정한 날 · 크기 · 메뉴. 좁은 폭은 이름 칸(메타 한 줄 포함)과 메뉴 칸만 둔다. */
 const ROW_GRID =
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3'
 
-/** 「SharePoint · 읽기 전용」 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
-function ReadonlyBadge() {
+/** 「SharePoint」 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
+function SharePointBadge() {
   return (
-    <Badge variant="outline" data-testid="drive-m365-readonly-badge" className="text-[11px] text-muted-foreground">
-      SharePoint · 읽기 전용
+    <Badge variant="outline" data-testid="drive-m365-badge" className="text-[11px] text-muted-foreground">
+      SharePoint
     </Badge>
   )
 }
@@ -131,6 +138,45 @@ export function DriveM365LibraryView() {
     openKey: (k) => previewParam.open(k.slice(M365_VIEWER_KEY_PREFIX.length)),
   })
 
+  // ── 올리기(WP-3310) ── 목록을 받은 뒤에만 — 어느 계정으로 올릴지(data.accountId)가 그때 정해진다.
+  const upload = useM365Upload()
+  // 권한 요청 팝업의 결과는 화면이 받는다 — 안내는 폴더를 옮겨 목록을 읽는 동안 내려가므로, 훅이 그 안에 있으면 연결 결과를 놓친다.
+  const writeConsent = useM365Connect({ onConnected: upload.clearConsent })
+  const fileInput = useRef<HTMLInputElement>(null)
+  const uploadButton = useRef<HTMLButtonElement>(null)
+  const dropzone = useRef<HTMLDivElement>(null)
+  const [dragOver, setDragOver] = useState(false)
+  const panelHeight = useDriveUploadFloatingPanelHeight()
+  const startUpload = (picked: File[]) => {
+    if (data) void upload.pick(picked, { driveId, itemId: itemId ?? null, accountId: data.accountId })
+  }
+  const onFilesPicked = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? [])
+    // 같은 파일을 다시 골라도 change 가 오게 비운다.
+    e.target.value = ''
+    startUpload(picked)
+  }
+  /** 파일을 끄는 동안만 놓기를 받는다 — 막지 않으면 브라우저가 파일을 열어 버린다. */
+  const onDragOver = (e: DragEvent) => {
+    if (!isFileDrag(e.dataTransfer)) return
+    e.preventDefault()
+    if (data) setDragOver(true)
+    else e.dataTransfer.dropEffect = 'none'
+  }
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault()
+    setDragOver(false)
+    if (!data) return
+    const { files: dropped, skippedFolder } = droppedFilesWithoutFolders(e.dataTransfer)
+    if (skippedFolder) toast.message('폴더는 올릴 수 없습니다')
+    startUpload(dropped)
+  }
+  /** 확인 창이 닫힌 뒤 초점 — 업로드 단추, 올리기 시작해 꺼졌으면(또는 모바일 메뉴 안이면) 목록 영역. */
+  const returnFocus = () => {
+    uploadButton.current?.focus()
+    if (document.activeElement !== uploadButton.current) dropzone.current?.focus()
+  }
+
   /** 행 ⋯ 메뉴 — 링크는 공유용이라 계정 쿼리 없는 주소를 쓴다. */
   function rowActions(item: SharePointItem): MobileSheetAction[] {
     const links = rowLinkActions({
@@ -169,7 +215,7 @@ export function DriveM365LibraryView() {
     body = (
       <>
         <p className={cn('py-2 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-notice">
-          내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 올리기·이름 변경·이동은 SharePoint 에서 합니다
+          내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다
         </p>
         {data.items.length === 0 ? (
           <div data-testid="drive-m365-empty">
@@ -211,27 +257,72 @@ export function DriveM365LibraryView() {
         srTitle={`Microsoft 365 — ${currentName}`}
         title={isMobile ? currentName : undefined}
         leadingGrow
-        leading={<Breadcrumb {...crumbProps} trailing={<ReadonlyBadge />} />}
+        leading={<Breadcrumb {...crumbProps} trailing={<SharePointBadge />} />}
         actions={
-          data?.folder.webUrl ? (
-            <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
-              <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
-                SharePoint에서 열기
-              </a>
-            </Button>
+          data ? (
+            <>
+              <Button
+                ref={uploadButton}
+                type="button"
+                size="sm"
+                disabled={upload.busy || upload.checking}
+                onClick={() => fileInput.current?.click()}
+                data-testid="drive-m365-upload"
+              >
+                {upload.busy ? '업로드 중…' : upload.checking ? '확인 중…' : '업로드'}
+              </Button>
+              {/* 입력은 actions 안에 둔다 — 모바일 ⋯ 메뉴는 패널을 늘 마운트해 두어 고르는 동안 사라지지 않는다. */}
+              <input ref={fileInput} type="file" multiple hidden onChange={onFilesPicked} data-testid="drive-m365-file-input" />
+              {data.folder.webUrl && (
+                <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
+                  <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
+                    SharePoint에서 열기
+                  </a>
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       />
-      <Page.Body inset={false}>
-        {/* 모바일 — 헤더의 leading 은 그리지 않으므로 본문 첫 줄에 경로와 배지를 둔다. */}
-        {isMobile && (
-          <div className={cn('flex min-w-0 items-center gap-2 py-2', pageGutterClass)}>
-            <Breadcrumb {...crumbProps} />
-            <ReadonlyBadge />
-          </div>
-        )}
-        {body}
+      {/* 빈 폴더에서도 화면 전체가 놓는 곳이 되게 Body 의 스크롤 칸을 직접 둔다. */}
+      <Page.Body padded={false}>
+        <div
+          ref={dropzone}
+          tabIndex={-1}
+          className="min-w-0 flex-1 overflow-y-auto outline-none"
+          data-testid="drive-m365-dropzone"
+          onDragOver={onDragOver}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onDrop}
+          style={{
+            // 업로드 패널이 마지막 줄을 가리지 않게 — 드라이브 공간과 같은 셈.
+            ...(panelHeight > 0 ? { paddingBottom: uploadPanelPadding(panelHeight, isMobile) } : null),
+            ...(dragOver ? { outline: '2px solid var(--color-primary)', outlineOffset: '-2px', borderRadius: '0.375rem' } : null),
+          }}
+        >
+          {/* 모바일 — 헤더의 leading 은 그리지 않으므로 본문 첫 줄에 경로와 배지를 둔다. */}
+          {isMobile && (
+            <div className={cn('flex min-w-0 items-center gap-2 py-2', pageGutterClass)}>
+              <Breadcrumb {...crumbProps} />
+              <SharePointBadge />
+            </div>
+          )}
+          {data && upload.consentAccountId === data.accountId && (
+            <M365WriteConsentNotice phase={writeConsent.phase} onRequest={() => writeConsent.start({ sharepointWrite: true })} />
+          )}
+          {body}
+        </div>
       </Page.Body>
+      {/* 끌어다 놓기 영역 밖에 둔다 — 포털의 이벤트도 React 트리를 따라 올라오기 때문. */}
+      {upload.pending && (
+        <M365UploadConflictDialog
+          rows={upload.pending.rows}
+          totalCount={upload.pending.files.length}
+          onConfirm={upload.confirm}
+          onCancel={upload.cancel}
+          returnFocus={returnFocus}
+        />
+      )}
       {viewer.bundle && (
         <AttachmentViewer
           items={viewer.bundle.items}

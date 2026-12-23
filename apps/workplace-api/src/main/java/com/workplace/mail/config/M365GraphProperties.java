@@ -49,6 +49,12 @@ public record M365GraphProperties(
    */
   public static final String SHAREPOINT_SCOPE = "Sites.Read.All Files.Read.All Team.ReadBasic.All";
 
+  /**
+   * SharePoint 문서 라이브러리 업로드용 범위(WP-3310). 읽기 {@link #SHAREPOINT_SCOPE} 와도 따로 받는다 — 쓰기 동의가 없는 테넌트에서도
+   * 탐색은 계속 되어야 해서다.
+   */
+  public static final String SHAREPOINT_WRITE_SCOPE = "Files.ReadWrite.All";
+
   /** Outlook 연결에 필요한 앱 값(client-id·secret·디렉터리 ID)이 모두 있는지(WP-879). 하나라도 비면 인가·토큰 교환이 실패한다. */
   public boolean isConfigured() {
     return StringUtils.hasText(clientId)

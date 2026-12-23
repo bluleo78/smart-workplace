@@ -17,8 +17,9 @@ const FAILED = 'Microsoft 계정을 연결하지 못했습니다. 다시 시도�
 /**
  * 연결 팝업 훅 — start 가 팝업을 동기로 열고(차단 회피) 인가 주소로 보낸다.
  * 성공하면 m365 쿼리를 무효화해 사이드바가 새로 받게 하고, 차단·실패는 토스트, 사용자가 팝업을 닫으면 조용히 idle 로 돌아간다.
+ * onConnected 는 연결에 성공했을 때만 부른다 — 화면이 스스로 띄운 권한 안내를 지우는 자리(WP-3310).
  */
-export function useM365Connect() {
+export function useM365Connect(options?: { onConnected?: () => void }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<M365ConnectPhase>('idle')
   const popupRef = useRef<Window | null>(null)
@@ -30,6 +31,7 @@ export function useM365Connect() {
       void queryClient.invalidateQueries({ queryKey: m365DriveKeys.all })
       void queryClient.invalidateQueries({ queryKey: mailAccountKeys.all })
       void queryClient.invalidateQueries({ queryKey: calendarKeys.calendars })
+      options?.onConnected?.()
     } else toast.error(FAILED)
   }, phase === 'connecting')
 
@@ -42,7 +44,7 @@ export function useM365Connect() {
     return () => window.clearInterval(timer)
   }, [phase])
 
-  const start = (opts?: { sharepoint?: boolean }) => {
+  const start = (opts?: { sharepoint?: boolean; sharepointWrite?: boolean }) => {
     // 동기 open 필수 — 비동기 뒤에는 사용자 제스처가 풀려 팝업이 차단된다.
     const popup = window.open('', 'm365-oauth', 'width=520,height=640')
     if (!popup) {

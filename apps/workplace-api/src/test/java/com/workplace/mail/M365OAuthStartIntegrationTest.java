@@ -71,4 +71,40 @@ class M365OAuthStartIntegrationTest extends IntegrationTestBase {
     assertThat(scopeOf(uri)).isEqualTo(M365GraphProperties.SCOPE);
     assertThat(uri.getQueryParams().getFirst("prompt")).isEqualTo("select_account");
   }
+
+  /** 업로드 권한 요청(WP-3310) — 읽기 범위에 쓰기 범위 하나를 더해 요청한다. */
+  @Test
+  void start_sharepointWrite_addsWriteScope() throws Exception {
+    var uri = start("sharepointWrite=true");
+    assertThat(scopeOf(uri))
+        .isEqualTo(
+            M365GraphProperties.SCOPE
+                + " "
+                + M365GraphProperties.SHAREPOINT_SCOPE
+                + " Files.ReadWrite.All");
+    assertThat(uri.getQueryParams().getFirst("prompt")).isEqualTo("select_account");
+  }
+
+  /*
+   * 기존 주소 불변 — 요청 뒤 테넌트 컨텍스트가 지워져 테스트당 start 는 한 번만 부를 수 있어 경우마다 나눈다. 상수가 함께 바뀌어도 잡히도록 지금
+   * 값을 그대로 적는다.
+   */
+  private static final String DEFAULT_SCOPE =
+      "Mail.ReadWrite Mail.Send Calendars.ReadWrite offline_access openid profile email";
+
+  @Test
+  void start_noOption_scopeIsUnchanged() throws Exception {
+    assertThat(scopeOf(start(null))).isEqualTo(DEFAULT_SCOPE);
+  }
+
+  @Test
+  void start_sharepointOnly_scopeIsUnchanged() throws Exception {
+    assertThat(scopeOf(start("sharepoint=true")))
+        .isEqualTo(DEFAULT_SCOPE + " Sites.Read.All Files.Read.All Team.ReadBasic.All");
+  }
+
+  @Test
+  void start_sharepointWriteFalse_sameAsDefault() throws Exception {
+    assertThat(scopeOf(start("sharepointWrite=false"))).isEqualTo(DEFAULT_SCOPE);
+  }
 }

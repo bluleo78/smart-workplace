@@ -77,6 +77,18 @@ export function parseAccount(raw: string | null): number | null {
   return raw != null && /^\d+$/.test(raw) ? Number(raw) : null
 }
 
+/** 다시 올려도 결과가 같은 업로드 실패 코드(WP-3310) — 폴더 권한이나 이름을 바꿔야 풀린다. */
+const UNRETRYABLE_UPLOAD_CODES = new Set([
+  'SHAREPOINT_UPLOAD_FORBIDDEN',
+  'SHAREPOINT_NAME_CONFLICT',
+  'SHAREPOINT_INVALID_NAME',
+])
+
+/** 업로드 실패 행에 「다시 시도」를 둘지 — 위 코드만 아니면(코드 없는 실패 포함) 둔다. */
+export function isUploadRetryable(err: unknown): boolean {
+  return !UNRETRYABLE_UPLOAD_CODES.has(extractApiErrorCode(err) ?? '')
+}
+
 export type M365ErrorKind = 'not-connected' | 'consent' | 'forbidden' | 'not-found' | 'other'
 
 /** 서버 오류 코드로 화면 안내 종류를 가른다 — 코드가 없으면 other. */
