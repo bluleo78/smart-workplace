@@ -9,9 +9,11 @@ import {
   checkWebFetchUrl,
   displayFetchUrl,
   extractUrls,
+  fetchResultText,
   normalizeUrl,
   redirectTargetUrl,
   searchResults,
+  searchResultText,
   WEB_FETCH_BLOCKED_REASON,
   WEB_FETCH_PORT_REASON,
   WEB_FETCH_UNSEEN_REASON,
@@ -108,6 +110,7 @@ export interface WebToolHookOptions {
  * 단계 줄: 라우터(메인 스레드)의 호출만 낸다(서브에이전트 안 호출은 hook input 에 agent_id 가 있다). 입력은 WebSearch {query}·WebFetch {url} 만 싣는다.
  * 시작 줄은 도구가 실제로 돌 때(WebSearch 는 Pre, WebFetch 는 가드 통과 뒤) 내고 결과 줄은 같은 seq 로 낸다. 짝은 tool_use_id 로만 짓는다 —
  * id 가 없으면 줄을 내지 않는다(도구 이름을 키로 쓰면 동시 호출 둘이 서로 덮어 다른 단계가 실패로 닫히고 출처가 엇갈린다. SDK 는 늘 id 를 준다).
+ * WP-3250: 성공 결과 줄에는 응답을 짧게 바꾼 글(result)을 싣는다 — 한도 정리 답의 수집기(ToolResultCollector)가 근거로 모은다(SSE 로는 나가지 않는다).
  * close 는 실행이 끝날 때 결과 줄 없이 남은 단계(중단·시간 초과·턴 한도·취소)를 isError 결과 줄로 닫는다 — 남은 seq 만, 한 번만.
  */
 export function webToolHooks(
@@ -164,15 +167,23 @@ export function webToolHooks(
     const args = name === 'WebSearch' ? { query: input.tool_input?.query } : { url: displayFetchUrl(input.tool_input?.url) };
     toolLog.onTool({ seq, event: 'tool_use_start', toolName: name, args });
   };
-  const resultLine = (input: HookInput, name: WebToolName, failed: boolean, toolUseID?: string, sources: WebSource[] = []) => {
+  // WP-3250: text 는 훅이 만든 정리 답 근거 글 — 오류가 아니고 글이 있을 때만 result 키를 싣는다(undefined 값도 넣지 않는다).
+  const resultLine = (input: HookInput, name: WebToolName, failed: boolean, toolUseID?: string, extra: { sources?: WebSource[]; text?: string } = {}) => {
     if (!toolLog || input.agent_id) return;
     const id = idOf(input, toolUseID);
     const open = id ? pending.get(id) : undefined;
     if (!id || !open) return; // 시작 줄이 없던 호출(거절·id 없음 등)은 결과 줄도 없다.
     pending.delete(id);
     const isError = failed || isErrorResponse(input.tool_response);
-    const shown = name === 'WebSearch' && !isError ? sources : [];
-    toolLog.onTool({ seq: open.seq, event: 'tool_result', toolName: name, isError, ...(shown.length > 0 ? { webSources: shown } : {}) });
+    const { sources = [], text } = isError ? {} : extra;
+    toolLog.onTool({
+      seq: open.seq,
+      event: 'tool_result',
+      toolName: name,
+      isError,
+      ...(sources.length > 0 ? { webSources: sources } : {}),
+      ...(text ? { result: text } : {}),
+    });
   };
 
   // WebFetch 가드 — 막으면 줄 없이 거절하고, 통과하면 시작 줄을 낸다.
@@ -202,9 +213,9 @@ export function webToolHooks(
   // WebSearch 결과 — results 의 url 필드만 search 로 모으고(스니펫·해설 속 주소는 아니다), 같은 파싱의 출처를 결과 줄에 싣는다.
   const postSearch: HookFn = async (raw, toolUseID) => {
     const input = raw as HookInput;
-    const { urls, sources } = searchResults(input.tool_response);
+    const { urls, sources, snippets, notes } = searchResults(input.tool_response);
     for (const u of urls) collect('search', u);
-    resultLine(input, 'WebSearch', false, toolUseID, sources);
+    resultLine(input, 'WebSearch', false, toolUseID, { sources, text: searchResultText({ sources, snippets, notes }, input.tool_input?.query) });
     return {};
   };
   // WebFetch 결과 — 페이지 글의 링크는 모으지 않고 정확한 리다이렉트 안내의 목적지(redirect)와 읽은 주소(fetched)만 모은다.
@@ -212,7 +223,7 @@ export function webToolHooks(
     const input = raw as HookInput;
     collect('redirect', redirectTargetUrl(input.tool_response, input.tool_input?.url));
     collect('fetched', fetchedUrl(input));
-    resultLine(input, 'WebFetch', false, toolUseID);
+    resultLine(input, 'WebFetch', false, toolUseID, { text: fetchResultText(input.tool_response, input.tool_input?.url) });
     return {};
   };
   // 도구가 던져 실패한 호출 — 시작 줄이 나갔다면 실패 결과 줄로 닫아 단계가 돌고만 있지 않게 한다.

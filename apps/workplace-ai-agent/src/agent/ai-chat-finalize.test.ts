@@ -3,6 +3,8 @@ vi.mock('../logger.js', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.
 
 import { buildFinalizeUserMessage, finalizeAfterLimit, ToolResultCollector } from './ai-chat-finalize.js';
 import type { AgentRunner } from './agent-runner.js';
+import { webToolHooks } from './sdk-runner.js';
+import { searchResults, searchResultText } from './web-fetch-guard.js';
 
 // 한도 도달 마무리 — 도구 결과 수집 상한과 마무리 호출 결과 처리.
 describe('ToolResultCollector', () => {
@@ -32,6 +34,43 @@ describe('ToolResultCollector', () => {
     const c = new ToolResultCollector();
     c.add({ seq: 1, event: 'tool_result', toolName: 'x', result: 'r' });
     expect(buildFinalizeUserMessage('현재 요청: 질문', c)).toBe('현재 요청: 질문\n\n## 지금까지 조회한 결과\n### x\nr');
+  });
+});
+
+// WP-3250: 웹 도구는 MCP 어댑터를 거치지 않으므로 훅이 낸 줄이 수집기까지 닿는지 이어서 확인한다.
+describe('ToolResultCollector 와 웹 도구 훅', () => {
+  it('WP-3250: 훅이 낸 웹 검색·페이지 읽기 줄이 조회 결과 블록에 들어간다', async () => {
+    const c = new ToolResultCollector();
+    let n = 0;
+    const { hooks } = webToolHooks('https://a.example/ 읽어줘', async () => ({ ok: true }), {
+      toolLog: { onTool: (l) => c.add(l), nextSeq: () => (n += 1) },
+    });
+    const sig = { signal: new AbortController().signal };
+    // 해당 도구에 걸린 Pre → Post 훅을 차례로 돌린다.
+    const call = async (tool: string, id: string, tool_input: object, tool_response: object) => {
+      for (const ev of ['PreToolUse', 'PostToolUse'] as const) {
+        const input = { hook_event_name: ev, tool_name: tool, tool_use_id: id, tool_input, tool_response };
+        for (const m of hooks[ev]!.filter((x) => x.matcher === tool)) for (const h of m.hooks) await h(input as never, id, sig);
+      }
+    };
+    await call('WebSearch', 's1', { query: 'q' }, { results: [{ content: [{ title: '문서', url: 'https://b.example/x' }] }] });
+    await call('WebFetch', 'f1', { url: 'https://a.example/' }, { code: 200, result: '읽은 글' });
+    expect(c.toBlock()).toBe('### WebSearch\n검색어: q\n- 문서 — https://b.example/x\n\n### WebFetch\nhttps://a.example/\n읽은 글');
+  });
+});
+
+// WP-3250: 결과 1건 상한에서 잘려도 앞에 적은 출처 주소는 모두 남아야 한다.
+describe('ToolResultCollector 와 긴 웹 검색 결과', () => {
+  it('WP-3250: 긴 스니펫·해설로 블록이 잘려도 출처 10건의 주소와 해설 앞부분이 남는다', () => {
+    const content = Array.from({ length: 10 }, (_, k) => ({ title: `문서${k}`, url: `https://a.example/${k}`, snippet: 's'.repeat(1_000) }));
+    const found = searchResults({ results: ['해'.repeat(5_000), { content }] });
+    const c = new ToolResultCollector();
+    c.add({ seq: 1, event: 'tool_result', toolName: 'WebSearch', result: searchResultText(found) });
+    const block = c.toBlock();
+    expect(block).toContain('문서0\nssss');
+    expect(block).toContain('해해해');
+    expect(block).toContain('…(생략)');
+    for (const { url } of content) expect(block).toContain(`— ${url}\n`);
   });
 });
 
