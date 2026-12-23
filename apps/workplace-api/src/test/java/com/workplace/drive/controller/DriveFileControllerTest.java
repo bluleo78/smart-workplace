@@ -20,6 +20,7 @@ import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.FileUploadService.ThumbnailLookup;
 import com.workplace.file.service.UploadSource;
 import com.workplace.fileai.dto.ExtractedTextSlice;
 import com.workplace.fileai.service.AttachmentViewService;
@@ -80,14 +81,28 @@ class DriveFileControllerTest extends WebMvcSliceTestBase {
     when(permissionService.getUserPermissions(1L)).thenReturn(Set.of());
   }
 
-  /** 썸네일 없음 → 404. */
+  /** 썸네일 없음 → 404. 다시 물어도 없으므로 Retry-After 는 없다. */
   @Test
   void thumbnail_missing_returns404() throws Exception {
-    when(fileService.thumbnail(anyLong(), anyLong())).thenReturn(Optional.empty());
+    when(fileService.thumbnail(anyLong(), anyLong()))
+        .thenReturn(new ThumbnailLookup(Optional.empty(), false));
     mockMvc
         .perform(
             get("/api/v1/drive/files/1/thumbnail").header("Authorization", "Bearer test-token"))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isNotFound())
+        .andExpect(header().doesNotExist("Retry-After"));
+  }
+
+  /** WP-3262: 곧 만들어질 썸네일 → 404 에 다시 물을 간격(Retry-After)을 싣는다. */
+  @Test
+  void thumbnail_pending_returns404WithRetryAfter() throws Exception {
+    when(fileService.thumbnail(anyLong(), anyLong()))
+        .thenReturn(new ThumbnailLookup(Optional.empty(), true));
+    mockMvc
+        .perform(
+            get("/api/v1/drive/files/1/thumbnail").header("Authorization", "Bearer test-token"))
+        .andExpect(status().isNotFound())
+        .andExpect(header().string("Retry-After", "30"));
   }
 
   /** 썸네일 있음 → 200 image/png. */
@@ -96,9 +111,11 @@ class DriveFileControllerTest extends WebMvcSliceTestBase {
     byte[] data = "png-bytes".getBytes();
     when(fileService.thumbnail(anyLong(), anyLong()))
         .thenReturn(
-            Optional.of(
-                new FileContentResult(
-                    new ByteArrayResource(data), "image/png", "thumbnail.png", data.length)));
+            new ThumbnailLookup(
+                Optional.of(
+                    new FileContentResult(
+                        new ByteArrayResource(data), "image/png", "thumbnail.png", data.length)),
+                false));
     mockMvc
         .perform(
             get("/api/v1/drive/files/1/thumbnail").header("Authorization", "Bearer test-token"))

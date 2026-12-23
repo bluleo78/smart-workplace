@@ -21,6 +21,7 @@ import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
 import com.workplace.file.service.FileUploadService;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.FileUploadService.ThumbnailLookup;
 import com.workplace.file.service.MimeNormalizer;
 import com.workplace.file.service.UploadSource;
 import com.workplace.file.storage.FilePathBuilder;
@@ -786,9 +787,9 @@ public class DriveFileService {
         .fileId();
   }
 
-  /** 썸네일. drive 권한(VIEWER+)으로 인가한 뒤 file core 신뢰 read. 없으면 빈 Optional → 컨트롤러 404. */
+  /** 썸네일. drive 권한(VIEWER+)으로 인가한 뒤 file core 신뢰 read. 없으면 빈 content → 컨트롤러 404. */
   @Transactional(readOnly = true)
-  public Optional<FileContentResult> thumbnail(long callerId, long driveFileId) throws IOException {
+  public ThumbnailLookup thumbnail(long callerId, long driveFileId) throws IOException {
     DriveFileRepository.DriveFileRow row = viewableRow(callerId, driveFileId);
     return fileUpload.getThumbnailContentTrusted(row.fileId());
   }

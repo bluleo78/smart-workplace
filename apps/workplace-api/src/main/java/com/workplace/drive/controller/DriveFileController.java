@@ -12,6 +12,7 @@ import com.workplace.drive.service.DriveFileActivityRecorder;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveStagedUpload;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.FileUploadService.ThumbnailLookup;
 import com.workplace.file.service.UploadSource;
 import com.workplace.fileai.controller.ViewImageResponses;
 import com.workplace.fileai.dto.ExtractedTextSlice;
@@ -24,7 +25,6 @@ import com.workplace.global.util.SafeFileNames;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
@@ -151,16 +151,23 @@ public class DriveFileController {
     return ResponseEntity.ok().headers(headers).body(c.resource());
   }
 
-  /** 썸네일 — 없으면 404(프론트가 원본 인라인으로 폴백). */
+  /** 곧 만들어질 썸네일을 다시 물을 간격(초) — 재시도 스케줄러가 1분마다 돌므로 그 절반이면 만들어진 뒤 늦지 않게 보인다. */
+  private static final String THUMBNAIL_RETRY_AFTER_SECONDS = "30";
+
+  /** 썸네일 — 없으면 404(프론트가 아이콘으로 폴백). 곧 만들어질 것이면 Retry-After 를 실어 프론트가 그동안만 다시 묻게 한다(WP-3262). */
   @GetMapping("/files/{id}/thumbnail")
   public ResponseEntity<Resource> thumbnail(
       @AuthenticationPrincipal Long callerId, @PathVariable("id") long driveFileId)
       throws IOException {
-    Optional<FileContentResult> opt = fileService.thumbnail(callerId, driveFileId);
-    if (opt.isEmpty()) {
-      return ResponseEntity.notFound().build();
+    ThumbnailLookup found = fileService.thumbnail(callerId, driveFileId);
+    if (found.content().isEmpty()) {
+      return found.pending()
+          ? ResponseEntity.notFound()
+              .header(HttpHeaders.RETRY_AFTER, THUMBNAIL_RETRY_AFTER_SECONDS)
+              .build()
+          : ResponseEntity.notFound().build();
     }
-    FileContentResult c = opt.get();
+    FileContentResult c = found.content().get();
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(MediaType.IMAGE_PNG);
     headers.setContentLength(c.size());

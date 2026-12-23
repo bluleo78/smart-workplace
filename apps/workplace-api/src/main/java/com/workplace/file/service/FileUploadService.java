@@ -590,10 +590,16 @@ public class FileUploadService {
   }
 
   /**
-   * 썸네일 콘텐츠를 업로더 검증 없이 반환한다(drive 처럼 자체 권한 모델 호출자용). thumbnail_path 가 없거나(비이미지/생성실패) 디스크에 파일이 없으면 빈
-   * Optional → 호출자는 404 로 매핑한다.
+   * 썸네일 조회 결과. content 가 비었을 때 pending 이면 「아직 없음」(재시도 스케줄러가 곧 만든다, WP-3262), 아니면 「없음」이다 — 화면이 둘을 갈라
+   * 앞의 것만 다시 묻는다.
    */
-  public Optional<FileContentResult> getThumbnailContentTrusted(Long fileId) throws IOException {
+  public record ThumbnailLookup(Optional<FileContentResult> content, boolean pending) {}
+
+  /**
+   * 썸네일 콘텐츠를 업로더 검증 없이 반환한다(drive 처럼 자체 권한 모델 호출자용). thumbnail_path 가 없거나(비이미지/생성실패) 디스크에 파일이 없으면 빈
+   * content → 호출자는 404 로 매핑한다.
+   */
+  public ThumbnailLookup getThumbnailContentTrusted(Long fileId) throws IOException {
     var record = dsl.selectFrom(FILE).where(FILE.ID.eq(fileId)).fetchOne();
     if (record == null) {
       throw new FileNotFoundException(fileId);
@@ -601,17 +607,18 @@ public class FileUploadService {
     // 중간 변수로 보존 — 인라인 시 게이트 패턴에 걸릴 수 있어 변수로 분리.
     String tp = record.getThumbnailPath();
     if (tp == null) {
-      return Optional.empty();
+      return new ThumbnailLookup(Optional.empty(), record.getThumbnailRetryAt() != null);
     }
     // fileStore.resolve() 로 상대/레거시 절대경로 모두 복원.
     // 존재 확인은 FileStore API를 경유하여 추상화 경계를 유지한다.
     if (!fileStore.exists(tp)) {
-      return Optional.empty();
+      return new ThumbnailLookup(Optional.empty(), false);
     }
     Path thumbPath = fileStore.resolve(tp);
     long size = fileStore.size(tp);
     Resource resource = new FileSystemResource(thumbPath);
-    return Optional.of(new FileContentResult(resource, "image/png", "thumbnail.png", size));
+    return new ThumbnailLookup(
+        Optional.of(new FileContentResult(resource, "image/png", "thumbnail.png", size)), false);
   }
 
   /**
