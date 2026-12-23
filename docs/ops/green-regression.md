@@ -35,7 +35,7 @@ green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 �
 - api·`packages/`·`scripts/`·lockfile·루트 설정·`plugins/` 가 하나라도 있거나 판정할 수 없으면 전체
 - 문서만 바뀜 → 돌 단계 없이 통과
 
-공유 패키지와 mcp·ai-agent·collab·agent-runner·admin 의 vitest 는 풀테스트가 아니라 CI `verify` 의 `pnpm test:packages` 가 PR 과 main push 에서 돕니다(WP-3274).
+공유 패키지와 mcp·ai-agent·collab·agent-runner·admin 의 vitest 는 풀테스트가 아니라 CI `verify` 의 `pnpm test:packages`(mcp-tools-shared 를 먼저 빌드) 가 PR 과 main push 에서 돕니다(WP-3274).
 
 출력 첫 줄 `[full-regression] 범위: …` 에 고른 범위가 찍힙니다. 전체를 강제하려면 `FULL_REGRESSION_SCOPE=full pnpm test:green`.
 
@@ -63,6 +63,8 @@ main 에서 띄운 나눈 실행 중 이 커밋의 가장 최근 것을 먼저 �
 | failure | main CI 를 보지 않고 직접 돎 |
 | 진행·대기 중 | main CI 가 success 면 통과, 아니면 끝날 때까지 기다림 |
 | 그 밖(없음·취소·조회 실패 등) | main CI 결과로만 판정 — success 면 통과, 진행 중이면 기다림, 실패·없음이면 직접 돎 |
+
+main CI 실행이 실패·취소로 끝났어도 그 안의 `web vitest` 단계가 통과했으면 success 로 봅니다 — 뒤의 패키지·scripts 테스트만 깨진 것이라 web vitest 를 다시 돌 까닭이 없습니다(WP-3274).
 
 - 기다림은 최대 10분(`FULL_REGRESSION_CI_VITEST_WAIT` 초, 기본 600, 0 이면 기다리지 않고 한 번만 봄)입니다. 조회에 걸린 시간도 포함합니다.
 - 진행 중인 것을 한 번 본 뒤의 나눈 실행 조회 실패는 계속 진행 중으로 봅니다.

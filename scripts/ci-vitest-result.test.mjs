@@ -11,8 +11,15 @@ const script = fileURLToPath(new URL('./husky/ci-vitest-result.sh', import.meta.
 const runsScript = fileURLToPath(new URL('./husky/ci-vitest-runs.sh', import.meta.url))
 
 // 호출될 때마다 시퀀스 파일의 첫 줄을 내고 지우는 가짜 gh — 비면 마지막 줄을 계속 낸다. 호출 횟수도 센다.
+// 단계 조회(gh run view)는 FAKE_STEP 을 내고 받은 실행 번호를 .views 에 남긴다(WP-3274).
 // 나눈 실행 조회(web-vitest-shards.yml)는 main CI 와 다른 시퀀스·횟수 파일(.shard)을 쓴다(WP-3268).
 const FAKE_GH = `#!/bin/sh
+if [ "$1 $2" = 'run view' ]; then
+  echo "$3" >> "$FAKE_GH_SEQ.views"
+  [ "$FAKE_STEP" != FAIL ] || exit 1
+  echo "$FAKE_STEP"
+  exit 0
+fi
 for a in "$@"; do
   if [ "$a" = web-vitest-shards.yml ]; then FAKE_GH_SEQ="$FAKE_GH_SEQ.shard"; fi
 done
@@ -75,13 +82,14 @@ function run(seq, env = {}, args = ['abc123'], shardSeq = ['null null'], spawn =
     calls: lines(seqFile + '.count').length,
     shardCalls: lines(seqFile + '.shard.count').length,
     sleeps: lines(seqFile + '.sleeps'),
+    views: lines(seqFile + '.views'),
   }
 }
 
 test('CI 통과면 0', () => {
   const r = run(['completed success'])
   assert.equal(r.status, 0)
-  assert.match(r.stdout, /main CI 통과/)
+  assert.match(r.stdout, /main CI 의 web vitest 통과/)
 })
 
 test('WAIT 0 이면 진행 중일 때 기다리지 않고 2', () => {
@@ -101,6 +109,38 @@ test('기다리는 동안 CI 실패면 바로 2', () => {
   assert.equal(r.status, 2)
   assert.equal(r.calls, 2)
   assert.match(r.stdout, /main CI 실패/)
+})
+
+// --- main CI 가 실패해도 web vitest 단계가 통과했으면 통과다 — 뒤의 패키지 테스트만 깨졌을 수 있다(WP-3274) ---
+
+test('main CI 가 실패·취소여도 web vitest 단계가 통과했으면 0', () => {
+  for (const conclusion of ['failure', 'cancelled', 'timed_out']) {
+    const r = run([`completed ${conclusion}|77`], { FAKE_STEP: 'success' })
+    assert.equal(r.status, 0, conclusion)
+    assert.deepEqual(r.views, ['77'], conclusion)
+  }
+})
+
+test('web vitest 단계가 실패했으면 2 이고 단계 결론을 적는다', () => {
+  const r = run(['completed failure|77'], { FAKE_STEP: 'failure' })
+  assert.equal(r.status, 2)
+  assert.match(r.stdout, /main CI 실패\(completed failure · web vitest failure\)/)
+})
+
+test('단계를 못 읽거나 단계가 없으면 실행 결론대로 2', () => {
+  for (const step of ['FAIL', '']) {
+    const r = run(['completed failure|77'], { FAKE_STEP: step })
+    assert.equal(r.status, 2)
+    assert.match(r.stdout, /main CI 실패\(completed failure\)/)
+  }
+})
+
+test('통과·진행 중·실행 없음은 단계를 따로 보지 않는다', () => {
+  assert.equal(run(['completed success|77']).status, 0)
+  for (const state of ['completed success|77', 'in_progress |77', 'null null|null']) {
+    assert.deepEqual(run([state], { FAKE_STEP: 'success' }).views, [], state)
+  }
+  assert.match(run(['null null|null']).stdout, /실행이 없다/)
 })
 
 test('시간 초과면 2', () => {
@@ -277,38 +317,59 @@ test('진행 중을 본 뒤 조회 실패가 이어져도 기다림 시간 안�
 
 const hasJq = spawnSync('jq', ['--version']).status === 0
 
+// 받은 --jq 식을 고정 JSON(<하위 명령>.json — list·view)에 그대로 돌리는 가짜 gh. 인자는 <하위 명령>.args 에 남긴다.
+const JQ_GH = `#!/bin/sh
+json="$FAKE_DIR/$2.json"
+echo "$*" > "$FAKE_DIR/$2.args"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --jq ]; then exec jq -r "$2" "$json"; fi
+  shift
+done
+exit 1
+`
+
+// 조회 함수 하나를 가짜 gh 로 불러 stdout 을 돌려준다.
+const callRunsFn = (dir, fn, sha) =>
+  spawnSync('sh', ['-c', `. "$0"; ${fn} "$1"`, runsScript, sha], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: dir + ':' + process.env.PATH, FAKE_DIR: dir },
+  }).stdout.trim()
+
+test('main_ci_state 는 실제 응답 모양에서 web vitest 단계만 고른다', { skip: !hasJq && 'jq 없음' }, () => {
+  const dir = tempDir()
+  writeExe(dir, 'gh', JQ_GH)
+  writeFileSync(join(dir, 'list.json'), JSON.stringify([{ databaseId: 77, status: 'completed', conclusion: 'failure' }]))
+  const state = (steps) => {
+    writeFileSync(join(dir, 'view.json'), JSON.stringify({ jobs: [{ name: 'verify', steps }] }))
+    return callRunsFn(dir, 'main_ci_state', 'abc123')
+  }
+  const passed = [
+    { name: 'typecheck', conclusion: 'success' },
+    { name: 'web vitest', conclusion: 'success' },
+    { name: 'package tests', conclusion: 'failure' },
+  ]
+  assert.equal(state(passed), 'completed success')
+  assert.equal(state([{ name: 'web vitest', conclusion: 'skipped' }]), 'completed failure · web vitest skipped')
+  // 취소된 실행은 단계 목록이 비기도 한다.
+  assert.equal(state([]), 'completed failure')
+})
+
 test('shard_state 는 이 sha 의 가장 최근 실행을 고른다', { skip: !hasJq && 'jq 없음' }, () => {
   const dir = tempDir()
-  // gh run list 는 최근 것부터 낸다 — 받은 --jq 식을 고정 JSON 에 그대로 돌린다.
-  const json = join(dir, 'runs.json')
+  writeExe(dir, 'gh', JQ_GH)
+  // gh run list 는 최근 것부터 낸다.
   writeFileSync(
-    json,
+    join(dir, 'list.json'),
     JSON.stringify([
       { status: 'completed', conclusion: 'success', displayTitle: 'web vitest other' },
       { status: 'completed', conclusion: 'failure', displayTitle: 'web vitest abc123' },
       { status: 'completed', conclusion: 'success', displayTitle: 'web vitest abc123' },
     ]),
   )
-  writeExe(
-    dir,
-    'gh',
-    `#!/bin/sh
-echo "$*" > "$FAKE_RUNS_JSON.args"
-while [ $# -gt 0 ]; do
-  if [ "$1" = --jq ]; then exec jq -r "$2" "$FAKE_RUNS_JSON"; fi
-  shift
-done
-exit 1
-`,
-  )
-  const pick = (sha) =>
-    spawnSync('sh', ['-c', '. "$0"; shard_state "$1"', runsScript, sha], {
-      encoding: 'utf8',
-      env: { ...process.env, PATH: dir + ':' + process.env.PATH, FAKE_RUNS_JSON: json },
-    }).stdout.trim()
+  const pick = (sha) => callRunsFn(dir, 'shard_state', sha)
   assert.equal(pick('abc123'), 'completed failure')
   // main 에서 띄운 실행만 센다 — 워크플로우를 고친 브랜치의 수동 실행은 통과로 보지 않는다.
-  assert.match(readFileSync(json + '.args', 'utf8'), / --branch main /)
+  assert.match(readFileSync(join(dir, 'list.args'), 'utf8'), / --branch main /)
   assert.equal(pick('def456'), 'null null')
   // 앞부분만 같은 sha 는 다른 커밋이다.
   assert.equal(pick('abc'), 'null null')

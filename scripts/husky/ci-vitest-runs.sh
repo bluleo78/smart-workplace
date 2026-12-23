@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # 커밋의 web vitest CI 상태를 읽는 함수(WP-3268) — ci-vitest-dispatch.sh·ci-vitest-result.sh 가 source 해 함께 쓴다.
 # 두 함수 모두 stdout 에 「<status> <conclusion>」(진행 중이면 conclusion 이 비어 "in_progress "), 실행이 없으면 「null null」을 낸다.
+# main_ci_state 는 실행 전체가 아니라 web vitest 를 기준으로 낸다(아래 함수 주석).
 # gh 조회가 실패하면(제한 시간 초과 포함) 종료 1.
 
 # seconds <값> <기본값> — 숫자만인 값의 앞자리 0 을 뗀 10진수, 아니면(비숫자·음수·여섯 자리 이상) 기본값. 다 0 이면 0.
@@ -35,7 +36,25 @@ shard_state() {
     --jq "[.[] | select(.displayTitle == \"web vitest $1\")][0] | \"\(.status) \(.conclusion)\"" 2>/dev/null || return 1
 }
 
-# main_ci_state <sha> — main push CI(ci.yml). 같은 커밋에 push 실행이 여럿이면(다시 돌림) 가장 최근 것을 본다.
+# main_ci_state <sha> — main push CI(ci.yml)의 web vitest 결과. 같은 커밋에 push 실행이 여럿이면(다시 돌림) 가장 최근 것을 본다.
+# verify 는 web vitest 뒤에 패키지·scripts 테스트와 이미지 타입 검사도 돌아, 실행이 실패해도 web vitest 는 통과했을 수 있다(WP-3274).
+# 그래서 성공 아닌 결론으로 끝난 실행은 「web vitest」 단계를 따로 본다 — 단계가 통과했으면 「completed success」,
+# 아니면 「completed <실행 결론> · web vitest <단계 결론>」. 단계를 못 읽으면 실행 결론만 낸다.
+# 단계 이름은 ci.yml 과 같아야 한다(scripts/package-tests-in-ci.test.mjs 가 이름을 지킨다).
 main_ci_state() {
-  gh_limited run list --commit "$1" --workflow ci.yml --event push --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || return 1
+  _run=$(gh_limited run list --commit "$1" --workflow ci.yml --event push --limit 1 --json databaseId,status,conclusion \
+    --jq '.[0] | "\(.status) \(.conclusion)|\(.databaseId)"' 2>/dev/null) || return 1
+  _state=${_run%%|*}
+  case $_run in
+    'completed success|'*) ;;
+    completed\ *'|'[0-9]*)
+      _step=$(gh_limited run view "${_run##*|}" --json jobs \
+        --jq '[.jobs[].steps[] | select(.name == "web vitest") | .conclusion][0] // ""' 2>/dev/null) || _step=
+      case $_step in
+        success) _state='completed success' ;;
+        ?*) _state="$_state · web vitest $_step" ;;
+      esac
+      ;;
+  esac
+  echo "$_state"
 }
