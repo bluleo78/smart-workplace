@@ -122,7 +122,8 @@ test('관리자: 조직도 행 ⋯ 「수정」 → 상위 후보는 조직도 �
   await user.type(within(dialog).getByTestId('g-name'), '플랫폼팀(수정)')
   await user.click(within(dialog).getByTestId('g-save'))
   await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
-  expect(body).toEqual({ name: '플랫폼팀(수정)', parentId: 10 })
+  // 고친 칸만 보낸다(WP-3275) — 상위 그룹은 그대로라 넣지 않는다.
+  expect(body).toEqual({ name: '플랫폼팀(수정)' })
 })
 
 test('관리자: 조직도 수정을 서버가 거부(사이클 400)하면 그 메시지를 토스트로 보인다', async () => {
@@ -160,7 +161,8 @@ test('내 그룹 행 ⋯ 「수정」 → 상위 후보는 내 그룹에서 자�
   await user.type(within(dialog).getByTestId('g-name'), '내 분류(수정)')
   await user.click(within(dialog).getByTestId('g-save'))
   await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
-  expect(body).toEqual({ name: '내 분류(수정)', moveToRoot: true })
+  // 고친 칸만 보낸다(WP-3275) — 상위 그룹은 그대로라 넣지 않는다.
+  expect(body).toEqual({ name: '내 분류(수정)' })
 })
 
 test('관리자: 보던 조직의 상위를 ⋯ 「삭제」 → 확인 → DELETE 뒤 그룹 보기를 푼다', async () => {
