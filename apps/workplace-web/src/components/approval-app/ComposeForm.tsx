@@ -17,7 +17,7 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { useDefaultLine, useSaveApproval } from '@/hooks/queries/useApprovalCompose'
-import { useAllMembers } from '@/hooks/queries/useMembers'
+import { useMemberNames } from '@/hooks/queries/useMemberNames'
 import { useAttachmentDraft } from '@/hooks/useAttachmentDraft'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
@@ -32,10 +32,12 @@ import {
   draftOfDocument,
   isSameDraft,
   lineRequest,
+  nameFieldUser,
   nameLineUser,
   newDraft,
   nextBody,
   orNull,
+  refusedFieldUser,
   retiredFormOf,
   toFieldValues,
   toInputs,
@@ -56,6 +58,8 @@ const SENDING_DESCRIPTION = '나가도 취소되지 않습니다. 끝나면 결�
 /** 기본 결재선을 아직 모를 때 상신을 막는 문구 — 빈 결재선으로 보내지 않는다. */
 const LINE_LOADING = '기본 결재선을 불러오는 중입니다. 잠시 뒤 다시 상신해 주세요'
 const LINE_FAILED = '기본 결재선을 다시 불러오거나 결재자를 지정해 주세요'
+/** 사람 칸에 고른 사람을 서버가 거절했을 때 그 칸에 붙이는 문구 — 이름은 칸에 보인다. */
+const FIELD_USER_REFUSED = '선택할 수 없는 사용자입니다. 다른 사람을 골라 주세요'
 
 interface Props {
   /** 사용 중인 양식 — 다시 받으면 바뀔 수 있다. 새 기안이면 열 때 하나 이상 있다. */
@@ -70,7 +74,6 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   const isMobile = useIsMobile()
   const { user } = useAuth()
   const drafterId = user?.id ?? 0
-  const members = useAllMembers()
 
   const [draft, setDraft] = useState<ComposeDraft>(() => (doc ? draftOfDocument(doc) : newDraft(forms[0])))
   // 서버에 있는 문서 — 새 기안은 만들기가 끝나면 생기고, 그 뒤 상신이 막혀도 남아 다시 눌러도 문서가 둘이 되지 않는다.
@@ -88,8 +91,11 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
     rejectOversize: true,
     maxFiles: MAX_ATTACHMENTS,
     limitMessage: `첨부는 ${MAX_ATTACHMENTS}개까지 할 수 있습니다`,
-    initial: doc?.attachments.map(toPending),
+    initial: doc?.attachments?.map(toPending),
   })
+
+  // 옛 서버(배포가 섞인 동안)의 응답이라 첨부를 모르는가 — 빈 목록으로 저장하면 서버가 있던 첨부를 모두 지운다.
+  const [attachmentsUnknown, setAttachmentsUnknown] = useState(doc != null && doc.attachments == null)
 
   // 양식 — 켜진 양식은 목록의 것을 쓴다. 목록에 없으면 꺼진 양식이라 알던 것(고른 때의 양식·문서에 남은 양식)으로 보인다.
   const [picked, setPicked] = useState<ComposeFormChoice>(() => (doc ? retiredFormOf(doc) : forms[0]))
@@ -100,6 +106,13 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   // 다른 양식으로 옮겨도 저장된 양식이면 돌아올 수 있게 칩을 남긴다(서버는 저장된 양식이 꺼졌어도 고치기를 받는다).
   if (savedForm?.id === base.draft.formId && !choices.some((f) => f.id === savedForm.id)) choices.push(savedForm)
   const inputs = toInputs(form.fields, draft.inputs[form.id] ?? {})
+  // 이름을 찾을 사람 — 사람 칸에 고른 사람과, 서버가 거절한 사람(칸을 비워도 배너의 이름이 번호로 돌아가지 않게).
+  const refusedId = failure && refusedFieldUser(failure.message)
+  const userIds = form.fields.flatMap((f) => {
+    const input = inputs[f.key]
+    return f.type === 'USER' && typeof input === 'number' ? [input] : []
+  })
+  const userName = useMemberNames(refusedId == null ? userIds : [...userIds, refusedId])
 
   // 기안 부서 — 저장된 부서를 떠났으면 서버가 400 을 주므로, 처음에는 부서 없이 불러 내 소속을 안 뒤 그 안에 있을 때만 쓴다.
   const [mine, setMine] = useState<DefaultLineSuggestion | null>(null)
@@ -192,6 +205,8 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
     setFailure(null)
     // 입력은 끝날 때까지 막혀 있어, 서버에 닿은 내용은 지금 이 값이다.
     const sent = { draft, fileIds: attachments.fileIds }
+    // 저장된 양식 — 나중에 꺼져 목록에서 빠져도 돌아올 칩을 남긴다. 칩은 목록에 없을 때만 쓰이므로 「사용 중지」다.
+    const sentForm: ComposeFormChoice = { ...form, enabled: false }
     let createdId: number | null = null
     save.mutate(
       {
@@ -207,12 +222,14 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
           // 기본 결재선을 아직 모르면 빈 결재선을 보낸다 — 빼면 서버가 저장된 옛 결재선을 유지해 화면과 달라진다.
           // 빈 결재선은 다시 열 때 손대지 않은 것으로 읽어 기본 결재선을 보인다(draftOfDocument).
           line: lineRequest(steps),
-          attachmentFileIds: sent.fileIds,
+          // 빼면 서버가 있던 첨부를 그대로 둔다.
+          attachmentFileIds: attachmentsUnknown ? undefined : sent.fileIds,
         },
         onSaved: (created) => {
           createdId = created.id
           setSaved({ id: created.id, version: created.version })
           setBase(sent)
+          setSavedForm(sentForm)
           onCreated?.(created.id)
         },
       },
@@ -220,6 +237,7 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
         onSuccess: (result) => {
           setSaved({ id: result.id, version: result.version })
           setBase(sent)
+          setSavedForm(sentForm)
           toast.success(submit ? '상신했습니다' : '임시 저장했습니다')
           if (submit) guard.leaveTo(documentPath(result.id, 'my-in-progress'))
           else if (createdId != null) guard.leaveTo(documentEditPath(createdId))
@@ -227,10 +245,12 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
           else guard.stay()
         },
         onError: (error) => {
-          setFailure({
-            conflict: isConflictError(error),
-            message: nameLineUser(extractApiError(error, submit ? '상신하지 못했습니다' : '임시 저장하지 못했습니다'), steps),
-          })
+          const reason = extractApiError(error, submit ? '상신하지 못했습니다' : '임시 저장하지 못했습니다')
+          // 사람 칸의 사람을 거절했으면 그 사람을 고른 칸마다 오류를 붙인다 — 번호로는 어느 칸인지 모른다.
+          const refused = refusedFieldUser(reason)
+          const refusedKeys = form.fields.filter((f) => f.type === 'USER' && refused != null && inputs[f.key] === refused).map((f) => f.key)
+          if (refusedKeys.length > 0) setErrors({ fields: Object.fromEntries(refusedKeys.map((key) => [key, FIELD_USER_REFUSED])) })
+          setFailure({ conflict: isConflictError(error), message: nameLineUser(reason, steps) })
           // 만들기는 됐고 상신만 막혔다 — 새로고침해도 같은 문서이게 주소를 바꾼다. 폼과 안내는 남는다.
           if (createdId != null) guard.leaveTo(documentEditPath(createdId))
         },
@@ -248,11 +268,13 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
       if (!latest.myActions.includes('EDIT')) return guard.leaveTo(documentPath(latest.id))
       const next = draftOfDocument(latest)
       setDraft(next)
-      setBase({ draft: next, fileIds: latest.attachments.map((a) => a.fileId) })
+      const files = latest.attachments ?? []
+      setBase({ draft: next, fileIds: files.map((a) => a.fileId) })
       setSaved({ id: latest.id, version: latest.version })
       setPicked(retiredFormOf(latest))
       setSavedForm(retiredFormOf(latest))
-      attachments.replace(latest.attachments.map(toPending))
+      setAttachmentsUnknown(latest.attachments == null)
+      attachments.replace(files.map(toPending))
       setErrors({ fields: {} })
       setFailure(null)
       setSeed((n) => n + 1)
@@ -283,7 +305,8 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
       {/* 스크롤 본문 밖 — 긴 기안의 끝에서 저장해도 실패 안내가 보이게. */}
       {failure && (
         <SaveFailureBanner
-          message={failure.message}
+          // 이름은 늦게 올 수 있어 그릴 때 찾는다.
+          message={nameFieldUser(failure.message, userName)}
           widthClass={pageSettingsWidthClass}
           onReload={failure.conflict && saved ? () => setConfirmingReload(true) : undefined}
           reloadDisabled={busy}
@@ -319,7 +342,7 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
               fields={form.fields}
               inputs={inputs}
               errors={errors.fields}
-              userName={(id) => members.data?.find((m) => m.userId === id)?.name}
+              userName={userName}
               onChange={(key, value) => {
                 setDraft((d) => ({ ...d, inputs: { ...d.inputs, [form.id]: { ...d.inputs[form.id], [key]: value } } }))
                 setErrors((e) => ({ ...e, fields: Object.fromEntries(Object.entries(e.fields).filter(([k]) => k !== key)) }))
@@ -335,15 +358,21 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
                 />
               </FormField>
             </div>
-            <ComposeAttachments
-              draft={attachments}
-              onPickDrive={(driveFileId, name) =>
-                void attachments.addStaged(
-                  () => approvalApi.copyFromDrive(driveFileId).then((r) => toPending(r.data)),
-                  `「${name}」 파일을 첨부하지 못했습니다`,
-                )
-              }
-            />
+            {attachmentsUnknown ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                첨부를 불러오지 못했습니다. 지금 저장해도 있던 첨부는 그대로입니다. 첨부를 고치려면 잠시 뒤 새로고침해 주세요
+              </p>
+            ) : (
+              <ComposeAttachments
+                draft={attachments}
+                onPickDrive={(driveFileId, name) =>
+                  void attachments.addStaged(
+                    () => approvalApi.copyFromDrive(driveFileId).then((r) => toPending(r.data)),
+                    `「${name}」 파일을 첨부하지 못했습니다`,
+                  )
+                }
+              />
+            )}
           </div>
           <div data-error-area="line" className="min-w-0 rounded-md border p-4">
             <ComposeLinePanel

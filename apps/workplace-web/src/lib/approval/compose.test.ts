@@ -12,8 +12,10 @@ import {
   isSameDraft,
   lineRequest,
   moneyCaret,
+  nameFieldUser,
   nameLineUser,
   nextBody,
+  refusedFieldUser,
   toFieldValues,
   toInputs,
   validateDraft,
@@ -176,7 +178,7 @@ describe('validateDraft', () => {
   it('MONEY 는 정확히 담을 수 있는 0 이상 정수만 통과한다', () => {
     const f = field('m', 'MONEY')
     expect(draftFieldError(f, '9,007,199,254,740,991')).toBeUndefined()
-    for (const bad of ['9,007,199,254,740,992', '9,007,199,254,740,992.00', '-1', '.', 'abc']) {
+    for (const bad of ['9,007,199,254,740,992', '9,007,199,254,740,992.00', '-', '.', 'abc']) {
       expect(draftFieldError(f, bad), bad).toMatch(/^숫자를 입력해 주세요/)
     }
   })
@@ -283,6 +285,16 @@ describe('formatMoneyInput', () => {
     ['0.5', '0.5'],
     ['.5', '.5'],
     ['1234.5678원', '1,234.5678'],
+    ['-50,000', '-50,000'],
+    ['−50000', '-50,000'],
+    ['₩ -50,000.5', '-50,000.5'],
+    ['-', '-'],
+    ['50-000', '50,000'],
+    ['–50,000', '-50,000'],
+    ['-50,000', '-50,000'],
+    ['(50,000)', '-50,000'],
+    ['금액 -50,000원', '-50,000'],
+    ['공급가 - 50,000원', '50,000'],
   ])('%s → %s', (raw, shown) => {
     expect(formatMoneyInput(raw)).toBe(shown)
   })
@@ -339,6 +351,32 @@ describe('moneyCaret — 금액을 꾸민 뒤 커서 자리', () => {
 
   it('Delete 로 쉼표를 지우면 쉼표 뒤로 간다', () => {
     expect(moneyCaret('1234', 1, '1,234', true)).toBe(2)
+  })
+})
+
+describe('음수 금액', () => {
+  it('붙여 넣은 음수는 양수로 바뀌지 않고 임시 저장·상신 모두 막힌다', () => {
+    const f = field('m', 'MONEY')
+    const m = formatMoneyInput('-50,000')
+    expect(draftFieldError(f, m)).toBe('0 이상의 금액을 입력해 주세요')
+    expect(validateSubmit(check({ fields: [f], inputs: { m } }))?.fields.m).toBe('0 이상의 금액을 입력해 주세요')
+  })
+})
+
+describe('refusedFieldUser', () => {
+  it('사람 칸을 거절한 문구의 번호만 읽는다', () => {
+    expect(refusedFieldUser('선택할 수 없는 사용자입니다: 12')).toBe(12)
+    expect(refusedFieldUser('결재선에 넣을 수 없는 사용자입니다: 12')).toBeNull()
+    expect(refusedFieldUser('상신하지 못했습니다')).toBeNull()
+  })
+})
+
+describe('nameFieldUser', () => {
+  it('아는 이름만 바꾸고 다른 문구는 그대로 둔다', () => {
+    const nameOf = (id: number) => (id === 12 ? '김재무' : undefined)
+    expect(nameFieldUser('선택할 수 없는 사용자입니다: 12', nameOf)).toBe('선택할 수 없는 사용자입니다: 김재무')
+    expect(nameFieldUser('선택할 수 없는 사용자입니다: 9', nameOf)).toBe('선택할 수 없는 사용자입니다: 9')
+    expect(nameFieldUser('다른 오류: 12', nameOf)).toBe('다른 오류: 12')
   })
 })
 

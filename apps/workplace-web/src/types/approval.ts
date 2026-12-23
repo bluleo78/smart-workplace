@@ -167,7 +167,8 @@ export interface ApprovalDocument {
   sourceDocumentId: number | null
   line: LineStep[]
   history: HistoryEntry[]
-  attachments: ApprovalAttachment[]
+  /** 배포가 섞인 동안 옛 서버의 응답에는 없다 — 읽는 쪽이 빈 목록으로 본다. */
+  attachments?: ApprovalAttachment[]
   version: number
   submittedAt: string | null
   completedAt: string | null
