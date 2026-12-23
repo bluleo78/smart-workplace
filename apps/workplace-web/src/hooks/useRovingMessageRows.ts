@@ -80,6 +80,8 @@ export function useRovingMessageRows({ enabled, resetKey }: { enabled: boolean; 
         // 누르는 동안이라도 초점이 행 안에 있으면 되살린다 — 누름의 초점 이동은 끝났고, 빠른 입력에서는 타이머가 늦게 돈다.
         if (row === stop && (pressTimer === undefined || row.contains(node))) row.setAttribute('tabindex', '0')
         else row.removeAttribute('tabindex')
+        // 접힌 행(WP-3282)은 안이 비어 맞출 요소가 없다 — 긴 목록은 대부분 접힌 행이고 접고 펼칠 때마다 여기가 돈다.
+        if (row.childElementCount === 0) continue
         // 초점이 행 안에 있는 행과 수정 중 행만 안쪽 요소를 Tab 순서에 둔다.
         if (isEditingRow(row) || (row !== node && row.contains(node))) restore(row)
         else suppress(row)

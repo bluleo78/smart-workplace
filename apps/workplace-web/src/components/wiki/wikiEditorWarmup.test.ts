@@ -26,13 +26,14 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 
+// 첫 테스트가 에디터 모듈을 처음 불러오는 시간이 기본 제한 5초의 경계에 있어 늘린다(WP-3106).
 test('두 번 불러도 에디터는 한 번만 만들고 body 에 요소가 남지 않는다', async () => {
   const { warmWikiEditor } = await import('./wikiEditorWarmup')
   warmWikiEditor()
   warmWikiEditor()
   expect(created.count).toBe(1)
   expect(document.body.children).toHaveLength(0)
-})
+}, 20_000)
 
 test('에디터 생성이 실패해도 예외를 던지지 않고 host 를 치운다', async () => {
   created.fail = true

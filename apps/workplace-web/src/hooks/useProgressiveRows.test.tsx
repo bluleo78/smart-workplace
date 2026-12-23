@@ -1,5 +1,7 @@
 // useProgressiveRows 훅 테스트(WP-2550) — 끝 15행만 먼저 그리고 나머지는 한 태스크에 10행씩 늘리는지 확인한다.
 import { act, renderHook } from '@testing-library/react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MAX_SYNC_REVEAL_ROUNDS, PROGRESSIVE_CHUNK_ROWS, PROGRESSIVE_INITIAL_ROWS, useProgressiveRows } from './useProgressiveRows';
@@ -159,5 +161,31 @@ describe('useProgressiveRows', () => {
       renderHook(() => useProgressiveRows(50, true, { beforeChunk, needsMore }));
       expect(beforeChunk).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('useProgressiveRows 묶음 커밋 (WP-3282)', () => {
+  // 위치를 재는 beforeChunk 와 그 묶음의 커밋 사이에 다른 커밋(행 접기 창)이 끼면 재 둔 기준이 덮인다 — 같은 태스크에서 커밋해야 한다.
+  it('위치를 잰 태스크 안에서 묶음을 커밋한다', () => {
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const env = g.IS_REACT_ACT_ENVIRONMENT;
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const beforeChunk = vi.fn();
+    function Probe() {
+      return <>{useProgressiveRows(50, true, { beforeChunk }).hidden}</>;
+    }
+    try {
+      flushSync(() => root.render(<Probe />));
+      expect(host.textContent).toBe('35');
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersByTime(1);
+      expect(beforeChunk).toHaveBeenCalledTimes(1);
+      expect(host.textContent).toBe('25');
+    } finally {
+      root.unmount();
+      g.IS_REACT_ACT_ENVIRONMENT = env;
+    }
   });
 });

@@ -7,6 +7,8 @@
 // 찾는 표식이라, 메시지가 아닌 행이 같은 값을 달면 그 행이 메시지 대신 강조된다(WP-1845).
 import { useEffect, useRef, useState } from 'react';
 
+import { MESSAGE_ROW_COLLAPSE_EVENT } from '@/lib/messageRowWindow';
+
 /** 기본 행 표식 — 채팅 메시지·이슈 코멘트 행. */
 const DEFAULT_ROW_SELECTOR = '[data-message-id]';
 
@@ -85,9 +87,15 @@ export function useListFocusRescue(
       const overlay = next.closest(TRANSIENT_OVERLAY_SELECTOR);
       if (!overlay || overlay.contains(list)) last.current = null;
     };
+    // 화면에서 멀어 접힌 행(WP-3282)의 컨트롤은 사용자가 지운 것이 아니다 — 접는 순간 잊는다.
+    const onCollapse = (e: Event) => {
+      if (last.current && e.target === last.current.row) last.current = null;
+    };
+    list.addEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
     list.addEventListener('focusin', onFocusIn);
     list.addEventListener('focusout', onFocusOut);
     return () => {
+      list.removeEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
       list.removeEventListener('focusin', onFocusIn);
       list.removeEventListener('focusout', onFocusOut);
     };

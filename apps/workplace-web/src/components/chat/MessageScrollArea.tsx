@@ -108,10 +108,11 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
   const pendingAnchor = useRef<{ el: Element; top: number } | null>(null)
   const keeper = useMemo(
     () => ({
-      save: () => {
+      save: (given?: Element | null) => {
         const el = stickRef.current
         // 행은 data-message-id 를 단다(MessageRow) — 이 영역 안 첫 행이 지금 맨 위에 그려진 행, 곧 묶음이 붙을 자리 바로 아래다.
-        const anchor = el && el.clientHeight > 0 ? el.querySelector('[data-message-id]') : null
+        // 기준 행을 받으면(WP-3282, 행 접고 펼치기) 그것을 잰다.
+        const anchor = el && el.clientHeight > 0 ? (given ?? el.querySelector('[data-message-id]')) : null
         pendingAnchor.current = anchor ? { el: anchor, top: anchor.getBoundingClientRect().top } : null
       },
       restore: () => {
@@ -126,6 +127,7 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
         stickRef.resync()
         saveDistance()
       },
+      resync: () => stickRef.resync(),
       // WP-3214: 내용이 영역을 못 채우는가. 영역을 못 찾거나 높이 0(숨은 컬럼)이면 못 채운 것도 찬 것도 아닌 「잴 수 없음」이라 null —
       // true 면 나눠 그리기가 전부를 한 번에 그려 버리고, false 면 「찼다」로 래치돼 컬럼이 보일 때 동기 드러내기가 꺼진다(리뷰 후속).
       underfilled: (node?: Element | null) => {

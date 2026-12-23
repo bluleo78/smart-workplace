@@ -28,6 +28,7 @@ import { useUpdateMessage } from '@/hooks/queries/useUpdateMessage'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
+import { useMessageRowWindow } from '@/hooks/useMessageRowWindow'
 import { useCloseSheetWhenUnopenable, useMessageSheet } from '@/hooks/useMessageSheet'
 import { useProgressiveRows } from '@/hooks/useProgressiveRows'
 import { useRovingMessageRows } from '@/hooks/useRovingMessageRows'
@@ -36,7 +37,9 @@ import { CATCHUP_TOP_ANCHOR_ID } from '@/lib/chatEntryAnchor'
 import { deleteMessageWithUndo } from '@/lib/deleteWithUndo'
 import { shouldStartNewGroup, startsNewDay } from '@/lib/messageGrouping'
 import { messageShareTarget } from '@/lib/messageLinkJump'
+import { supportsScrollAnchoring } from '@/lib/messageRowWindow'
 import { readersByMessage } from '@/lib/readReceipts'
+import { ROW_WINDOW_THRESHOLD } from '@/lib/rowWindow'
 import type { ShareTarget } from '@/lib/shareTarget'
 import type { ChannelReadState, MessageResponse } from '@/types/messaging'
 
@@ -84,6 +87,10 @@ interface ListRowProps {
   hasLinkTarget: boolean
   // 최신 행 동작을 든 고정 ref(.current 는 이벤트 처리기에서만 읽는다)
   handlers: RefObject<RowHandlers>
+  // 화면에서 먼 행(WP-3282) — 주면 안쪽을 그리지 않고 이 높이만 차지한다.
+  collapsedHeight: number | undefined
+  // 접지 않을 행(WP-3282) — 지금 열린 스레드의 원글.
+  keepMounted: boolean
 }
 
 /** 읽은 사람 목록이 내용으로 같은지 — 목록이 다시 그려질 때마다 읽음 계산이 새 배열을 만들어도 같은 사람·같은 시각이면 같은 것으로 본다. */
@@ -123,9 +130,13 @@ const ListRow = memo(function ListRow({
   readers,
   hasLinkTarget,
   handlers,
+  collapsedHeight,
+  keepMounted,
 }: ListRowProps) {
   return (
     <MessageRow
+      collapsedHeight={collapsedHeight}
+      keepMounted={keepMounted}
       message={m}
       channelId={channelId}
       currentUserId={currentUserId}
@@ -206,13 +217,27 @@ interface MessageListProps {
   progressiveFromStart?: boolean
   // 나눠 그리기가 끝났는지 알린다(WP-2550) — complete 가 바뀔 때마다, 처음 값도 한 번. 부모가 스크롤 보정 시점을 잡는 데 쓴다.
   onRowsComplete?: (complete: boolean) => void
+  // 화면에서 먼 행의 안쪽을 그리지 않는다(WP-3282) — 채널·DM 화면에서만 켜고, 메시지가 ROW_WINDOW_THRESHOLD 를 넘을 때 동작한다.
+  windowed?: boolean
+  // 지금 열린 스레드의 원글 id(WP-3282) — 그 행은 접지 않는다(칸을 닫을 때 초점이 돌아갈 단추가 있다).
+  openThreadId?: number | null
   // 목록의 접근 이름(WP-3164) — 스레드 패널은 부모 목록과 답글 목록이 함께 있어 서로 다른 이름을 준다.
   listLabel?: string
 }
 
-export function MessageList({ messages, channelId, rovingKey, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete, listLabel = '메시지 목록' }: MessageListProps) {
+export function MessageList({ messages, channelId, rovingKey, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete, windowed = false, openThreadId = null, listLabel = '메시지 목록' }: MessageListProps) {
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
   const ordered = useMemo(() => [...messages].reverse(), [messages])
+  // 묶음 시작·날짜 구분선 자리 — 먼 행을 접고 펼치는 동안(WP-3282) 목록이 프레임마다 다시 그려져도 날짜를 다시 풀지 않게 한 번만 계산한다.
+  const boundaries = useMemo(
+    () =>
+      ordered.map((m, i) => {
+        const prev = i > 0 ? ordered[i - 1] : null
+        // 날짜가 바뀌는 지점(또는 첫 메시지) 앞에 날짜 구분선을 넣는다.
+        return { startsGroup: shouldStartNewGroup(prev, m), showDateDivider: startsNewDay(prev, m) }
+      }),
+    [ordered],
+  )
   // WP-2550: progressive 면 선택한 방향의 hidden 행은 아직 마운트하지 않는다. 다른 경로는 계속 전체 ordered 를 쓴다.
   // 묶음이 위에 붙어도 보던 위치를 지킨다(WP-2550 리뷰 후속, 까닭은 messageScrollContext.ts) — 묶음 setState 직전에 재고(save),
   // 묶음이 붙은 이 커밋의 레이아웃 이펙트(페인트 전)에서 되돌린다(restore). 재 두지 않은 커밋이면 restore 는 아무것도 하지 않는다.
@@ -229,6 +254,16 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
   useLayoutEffect(() => {
     scrollKeeper.restore()
   }, [hidden, scrollKeeper])
+  // 먼 행은 접는다(WP-3282). 처음 열 때는 먼저 그리는 쪽과 미읽음 구분선 주변만 펼친 채 시작한다.
+  const collapsedRows = useMessageRowWindow({
+    rows: ordered,
+    enabled: windowed && ordered.length > ROW_WINDOW_THRESHOLD && supportsScrollAnchoring(),
+    fromStart: progressiveFromStart,
+    around: unreadDividerBeforeId ?? null,
+    drawnKey: hidden,
+    listRef: listNodeRef,
+    keeper: scrollKeeper,
+  })
   // 콜백은 ref 로 들고 complete 에만 반응한다 — 부모가 매 렌더 새 함수를 줘도 알림이 다시 나가지 않게(WP-2550).
   const onRowsCompleteRef = useLatestRef(onRowsComplete)
   // 조회가 끝나기 전엔 완료로 알리지 않는다(WP-2550) — 로딩 중엔 행이 0개라 complete 가 true 인데, 그대로 알리면 메시지가 도착하는
@@ -417,10 +452,7 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
           // 전체 ordered 기준 인덱스 — isLast·startsGroup·날짜 구분선이 숨긴 행 때문에 달라지지 않게(처음 보이는 행도 연속 행 레이아웃 유지).
           const idx = fromStart ? i : i + hidden
           const isLast = idx === ordered.length - 1
-          const prev = idx > 0 ? ordered[idx - 1] : null
-          const startsGroup = shouldStartNewGroup(prev, m)
-          // 날짜가 바뀌는 지점(또는 첫 메시지) 앞에 날짜 구분선 삽입.
-          const showDateDivider = startsNewDay(prev, m)
+          const { startsGroup, showDateDivider } = boundaries[idx]
 
           return (
             <Fragment key={m.id}>
@@ -447,6 +479,8 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
                 readers={readers?.get(m.id)}
                 hasLinkTarget={linkTargetFor != null}
                 handlers={rowHandlers}
+                collapsedHeight={collapsedRows.get(m.id)}
+                keepMounted={m.id === openThreadId}
               />
             </Fragment>
           )

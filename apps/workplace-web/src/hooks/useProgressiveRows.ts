@@ -5,6 +5,7 @@
 // 규칙: total 이 처음 0 보다 커질 때 hidden 과 그리는 방향을 한 번 정한다(이후 total 이 늘어도 hidden 은 늘지 않는다).
 //       enabled 가 false 면(처음부터든 도중이든) 그 렌더에서 바로 0 으로 파생하고, 다시 true 가 돼도 숨기지 않는다.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { useLatest, useLatestLayout } from '@/hooks/useLatest';
 
@@ -76,7 +77,11 @@ export function useProgressiveRows(
     const raf = requestAnimationFrame(() => {
       timer = setTimeout(() => {
         beforeChunkRef.current?.();
-        setBatch((current) => current && { ...current, hidden: Math.max(0, current.hidden - PROGRESSIVE_CHUNK_ROWS) });
+        // 위치를 잰 태스크 안에서 커밋한다(WP-3282) — 렌더를 미루면 그 사이 행 접기 창의 커밋이 같은 기준(keeper)을 덮고 비워,
+        // 이 묶음의 위치 되돌리기가 아무것도 하지 않는다.
+        flushSync(() => {
+          setBatch((current) => current && { ...current, hidden: Math.max(0, current.hidden - PROGRESSIVE_CHUNK_ROWS) });
+        });
       }, 0);
     });
     return () => {

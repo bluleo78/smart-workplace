@@ -4,6 +4,7 @@ import { act, render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
+import { MESSAGE_ROW_COLLAPSE_EVENT } from '@/lib/messageRowWindow'
 
 /** 행마다 지우기 버튼이 있는 목록 — attr 이름으로 행 표식을 달고, selector 를 넘기면 훅에 그대로 준다. */
 function List({ ids, attr, selector }: { ids: number[]; attr: string; selector?: string }) {
@@ -73,5 +74,37 @@ describe('useListFocusRescue rowTarget', () => {
     act(() => screen.getByText('지우기 2').focus())
     rerender(<TargetList ids={[1, 3]} target={nullTarget} />)
     expect(document.activeElement).toHaveAttribute('data-row-id', '3')
+  })
+})
+
+/** 메시지 목록처럼 행은 남긴 채 안쪽만 내릴 수 있는 목록(WP-3282 의 행 껍데기). */
+function ShellList({ items, collapsed }: { items: number[]; collapsed: ReadonlySet<number> }) {
+  const ref = useListFocusRescue(items)
+  return (
+    <div ref={ref}>
+      {items.map((id) => (
+        <div key={id} data-message-id={id}>
+          {!collapsed.has(id) && <button type="button">반응 {id}</button>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+describe('useListFocusRescue 접힌 행', () => {
+  test('접는다고 알린 행의 단추는 잊어, 목록 변화 없이 다시 펼쳐진 뒤에도 끌어오지 않는다', () => {
+    const none = new Set<number>()
+    // 행 접기는 항목을 바꾸지 않는다 — 같은 배열을 넘긴다.
+    const items = [1, 2]
+    const { rerender } = render(<ShellList items={items} collapsed={none} />)
+    act(() => screen.getByText('반응 1').focus())
+    // 빈 곳을 누른 것처럼 초점만 body 로 — 목록은 마지막 초점을 잊지 않는다.
+    act(() => screen.getByText('반응 1').blur())
+    const row = screen.getByText('반응 1').parentElement!
+    rerender(<ShellList items={items} collapsed={new Set([1])} />)
+    act(() => void row.dispatchEvent(new CustomEvent(MESSAGE_ROW_COLLAPSE_EVENT, { bubbles: true })))
+    rerender(<ShellList items={items} collapsed={none} />)
+    rerender(<ShellList items={[1, 2, 3]} collapsed={none} />)
+    expect(document.activeElement).toBe(document.body)
   })
 })

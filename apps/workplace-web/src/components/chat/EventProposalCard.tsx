@@ -119,6 +119,8 @@ export function EventProposalCard({
   return (
     <div
       data-testid={`event-proposal-card-${proposal.id}`}
+      // 위임자가 고칠 수 있는 동안은 채팅 목록이 이 행을 접지 않는다(WP-3282) — 접으면 고친 값이 AI 원래 값으로 돌아간다.
+      data-keep-mounted={isPending && isDelegator ? '' : undefined}
       className="@container rounded-md border bg-card p-3 text-sm"
     >
       <AiContent label="AI 제안">
