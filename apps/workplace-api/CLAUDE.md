@@ -41,6 +41,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 테스트는 Testcontainers 로 격리 DB 자동 기동(Docker 데몬만 필요). `bootRun` 은 dev DB(5434) 필요 → `pnpm db:up`.
 
+Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮추면 `compileTestJava` 가 GC thrashing 으로 멈춘다, WP-3269). `GRADLE_USER_HOME`(기본 `~/.gradle`)의 `gradle.properties` 에 `org.gradle.jvmargs` 가 있으면 그 값이 저장소 값을 덮으므로 두지 않는다.
+
 ## Architecture
 
 패키지 베이스: `com.workplace`. Feature-sliced 모듈 구조, 각 모듈은 `controller/` → `service/` → `repository/` + `dto/`, `exception/`.

@@ -3,6 +3,7 @@
 # 출하되는 런타임 스테이지에만 적용한다 (정책 A: 런타임만 DHI).
 FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
 
+# 래퍼 클라이언트(gradlew)의 힙일 뿐이고, 빌드를 돌리는 데몬의 힙은 gradle.properties 가 정한다.
 ENV GRADLE_OPTS="-Xmx512m"
 WORKDIR /app
 
@@ -10,7 +11,8 @@ WORKDIR /app
 COPY gradle/ gradle/
 # lombok.config 도 함께 — 없으면 @RequiredArgsConstructor 생성자에 필드의 @Value·@Qualifier 가 옮겨지지 않아
 # 이미지에서만 기동이 깨진다(v0.9.69 SmtpMailTransport 「bean of type 'int'」).
-COPY gradlew build.gradle.kts settings.gradle.kts lombok.config ./
+# gradle.properties 도 함께 — 빠지면 --no-daemon 이 띄우는 일회용 데몬에 데몬 힙 설정이 닿지 않는다(WP-3269).
+COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties lombok.config ./
 RUN chmod +x gradlew && ./gradlew dependencies --no-daemon || true
 
 COPY src/ src/
