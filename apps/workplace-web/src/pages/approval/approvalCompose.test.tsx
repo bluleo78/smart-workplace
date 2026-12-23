@@ -586,7 +586,7 @@ describe('임시 저장 고치기', () => {
 
   test('없는 문서면 안내한다', async () => {
     open('/approval/documents/8/edit')
-    expect(await screen.findByText('없는 결재 문서입니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(await screen.findByText('결재 문서를 찾을 수 없습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
   })
 
   test('문서 화면의 「수정」이 고치기 주소로 간다', async () => {

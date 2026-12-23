@@ -18,6 +18,7 @@ import { useAllMembers } from '@/hooks/queries/useMembers'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { boxBackPath, type BoxDef, boxFromSlug, parseDocumentId } from '@/lib/approval/boxes'
 import { displayTitle } from '@/lib/approval/display'
 import { formatDateTimeMinute } from '@/lib/formatters'
@@ -36,7 +37,9 @@ function ApprovalDocumentView({ id }: { id: number | null }) {
   const box = boxFromSlug(params.get('box') ?? undefined)
   const backPath = boxBackPath(params.get('box'))
 
-  if (id == null || (query.isError && !query.data)) {
+  // 다시 조회가 404·403 이면 TanStack Query 가 마지막 문서를 남기므로, 문서 유무보다 먼저 본다 — 볼 수 없게 된 문서의 내용이 남지 않게(WP-3195).
+  const gone = query.isError && isNotFoundOrForbiddenError(query.error)
+  if (id == null || gone || (query.isError && !query.data)) {
     return <ApprovalDocumentError id={id} query={query} backPath={backPath} />
   }
   if (!query.data) {

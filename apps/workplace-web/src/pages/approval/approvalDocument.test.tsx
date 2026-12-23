@@ -338,16 +338,38 @@ describe('결재 문서 화면', () => {
     expect(list).toHaveLength(1)
   })
 
+  // 서버는 볼 수 없는 문서도 404 로 답하므로 404 글은 「지워짐」과 「볼 권한 없음」을 함께 말하고, 403 은 결재를 쓸 수 없는 역할일 때만 온다(WP-3195).
   test.each([
-    ['/approval/documents/3', 403, '볼 수 없는 결재 문서입니다'],
-    ['/approval/documents/3', 404, '없는 결재 문서입니다'],
-  ])('%s 조회가 %i 이면 「%s」', async (path, status, text) => {
-    renderScreen(ui, { path, handlers: [http.get('/api/v1/approval/documents/3', () => new HttpResponse(null, { status })), members] })
-    expect(await screen.findByText(text)).toBeInTheDocument()
+    [403, '결재를 쓸 권한이 없습니다', '결재를 쓰려면 관리자에게 문의해 주세요.', '홈으로', '/'],
+    [404, '결재 문서를 찾을 수 없습니다', '삭제되었거나 볼 권한이 없는 문서입니다.', '결재함으로', '/approval/pending'],
+  ])('조회가 %i 이면 「%s」', async (status, title, description, action, to) => {
+    const { user, location } = renderScreen(ui, {
+      path: '/approval/documents/3',
+      handlers: [http.get('/api/v1/approval/documents/3', () => new HttpResponse(null, { status })), members],
+    })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(title)
+    expect(alert).toHaveTextContent(description)
+    await user.click(screen.getByRole('button', { name: action }))
+    expect(location()).toBe(to)
   })
 
-  test('숫자가 아닌 주소는 요청 없이 「없는 결재 문서입니다」', async () => {
+  test('보던 문서를 다시 조회했을 때 404 면 남은 내용 대신 「찾을 수 없습니다」', async () => {
+    let gone = false
+    const { queryClient } = renderScreen(ui, {
+      path: '/approval/documents/3',
+      handlers: [http.get('/api/v1/approval/documents/3', () => (gone ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(myTurn()))), members],
+    })
+    await screen.findByRole('button', { name: '승인' })
+    gone = true
+    await act(() => queryClient.invalidateQueries())
+    expect(await screen.findByText('결재 문서를 찾을 수 없습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+  })
+
+  test('숫자가 아닌 주소는 요청 없이 「결재 문서를 찾을 수 없습니다」', async () => {
     renderScreen(ui, { path: '/approval/documents/abc' })
-    expect(await screen.findByText('없는 결재 문서입니다')).toBeInTheDocument()
+    expect(await screen.findByText('결재 문서를 찾을 수 없습니다')).toBeInTheDocument()
+    expect(screen.getByText('주소가 잘못되었습니다. 주소를 다시 확인해 주세요.')).toBeInTheDocument()
   })
 })
