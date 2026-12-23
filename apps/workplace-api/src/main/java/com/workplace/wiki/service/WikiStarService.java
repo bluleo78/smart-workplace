@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -137,7 +138,9 @@ public class WikiStarService {
   /** 거른 줄들로 응답을 만든다 — 조상 제목은 쪽 전체를 쿼리 한 번으로 채운다. */
   private WikiStarredPageResponse build(List<Picked> picked, String next) {
     Map<Long, List<String>> chains =
-        pages.ancestorTitleChains(picked.stream().map(p -> p.row().pageId()).toList());
+        pages.ancestorTitleChains(
+            picked.stream()
+                .collect(Collectors.toMap(p -> p.row().pageId(), p -> p.card().spaceId())));
     List<WikiStarredPageItem> items = new ArrayList<>();
     for (Picked p : picked) {
       StarRow r = p.row();

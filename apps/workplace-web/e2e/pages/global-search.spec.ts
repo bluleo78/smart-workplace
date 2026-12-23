@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { wikiSearchResult } from '../factories/wiki.factory'
 import { expect, test } from '../fixtures/auth.fixture'
@@ -279,6 +279,8 @@ for (const width of [1280, 390]) {
           json: [
             wikiSearchResult({ id: 101, title: '회의록', ancestorTitles: ancestors }),
             wikiSearchResult({ id: 102, title: '회의록', ancestorTitles: [longParent] }),
+            wikiSearchResult({ id: 103, title: '회의록', spaceName: '팀', ancestorTitles: ['주간 회의록 12월'] }),
+            wikiSearchResult({ id: 104, title: '회의록', spaceName: '팀', ancestorTitles: ['팀', '회의록'] }),
           ],
         }),
     )
@@ -288,28 +290,50 @@ for (const width of [1280, 390]) {
     await page.getByTestId('global-search-input').fill('회의')
     const palette = page.getByTestId('global-search')
 
+    // 꼬리가 잘린 폭 — 소수점으로 잰다. scrollWidth·clientWidth 는 정수라, 1px 미만으로 줄어 끝 글자가 … 로 바뀐 것을 놓친다.
+    const clippedWidth = (el: Locator) =>
+      el.evaluate((node) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return range.getBoundingClientRect().width - node.getBoundingClientRect().width
+      })
+
+    // 경로의 글자 조각 — [앞부분(공간 이름부터), 꼬리(바로 위 노트 이름)]
+    const pieces = (path: Locator) => path.locator('span:not(:has(span))')
+
     const row = page.getByTestId('global-search-hit-wiki:101')
     const path = row.getByTitle(['팀 위키', ...ancestors].join(' › '))
     await expect(path).toBeVisible()
-    const head = path.locator(':scope > span').first()
-    const tail = path.locator(':scope > span').last()
+    await expect(pieces(path)).toHaveCount(2)
+    const head = pieces(path).first()
+    const tail = pieces(path).last()
     await expect(async () => {
       // 앞부분은 줄어들고, 바로 위 노트 이름은 잘리지 않는다.
       expect(await head.evaluate((el) => el.scrollWidth - el.clientWidth), '앞부분이 줄지 않았다').toBeGreaterThan(0)
-      // 꼬리는 소수점으로 잰다 — scrollWidth·clientWidth 는 정수라, 1px 미만으로 줄어 끝 글자가 … 로 바뀐 것을 놓친다.
       // 허용 오차 0.02px 는 배치 단위(1/64px ≒ 0.016px)의 반올림만 받아 준다.
-      const clipped = await tail.evaluate((el) => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        return range.getBoundingClientRect().width - el.getBoundingClientRect().width
-      })
-      expect(clipped, '바로 위 노트 이름이 잘렸다').toBeLessThanOrEqual(0.02)
+      expect(await clippedWidth(tail), '바로 위 노트 이름이 잘렸다').toBeLessThanOrEqual(0.02)
     }).toPass()
+
+    // 앞부분이 짧고 자리가 충분한 경로는 어느 조각도 잘리지 않는다 — 앞부분에 남기는 폭이 꼬리를 깎지 않는다.
+    for (const [id, title] of [[103, '팀 › 주간 회의록 12월'], [104, '팀 › 팀 › 회의록']] as const) {
+      const short = pieces(page.getByTestId(`global-search-hit-wiki:${id}`).getByTitle(title))
+      await expect(short).toHaveCount(2)
+      for (const piece of await short.all()) {
+        expect(await clippedWidth(piece), `짧은 경로가 잘렸다: ${title}`).toBeLessThanOrEqual(0.02)
+      }
+      // 경로 폭은 글자 폭 그대로다 — 빈 폭이 남으면 오른쪽 끝이 다른 줄과 어긋난다.
+      const box = await measureBox(page.getByTestId(`global-search-hit-wiki:${id}`).getByTitle(title), title)
+      const last = await measureBox(short.last(), `${title} 꼬리`)
+      expect(box.x + box.width - (last.x + last.width), `경로 오른쪽에 빈 폭이 있다: ${title}`).toBeLessThanOrEqual(1.1)
+    }
 
     // 부모 이름 하나가 줄보다 길어도 줄과 경로가 팔레트 밖으로 넘치지 않는다.
     const longRow = page.getByTestId('global-search-hit-wiki:102')
     const longPath = longRow.getByTitle(`팀 위키 › ${longParent}`)
     await expect(async () => {
+      // 공간 이름이 일부라도 보인다 — 0px 로 줄면 공간이 다른 같은 제목 노트가 다시 똑같아 보인다. 24px 은 12px 글자 두 자 폭.
+      const space = await measureBox(pieces(longPath).first(), '공간 이름')
+      expect(space.width, '공간 이름이 사라졌다').toBeGreaterThanOrEqual(24)
       const p = await measureBox(palette, 'global-search')
       for (const [name, el] of [['행', longRow], ['경로', longPath]] as const) {
         const box = await measureBox(el, name)

@@ -51,6 +51,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -1057,9 +1058,11 @@ public class WikiPageService {
     String pattern = "%" + escapeLike(q.trim()) + "%";
     List<WikiSearchResult> hits = pages.search(callerId, spaceId, pattern, size, offset);
     // 같은 제목 노트를 구분할 상위 제목(WP-3385) — 결과 한 쪽을 쿼리 한 번으로 읽는다(결과가 비면 저장소가 읽지 않는다).
-    // 권한은 공간 단위이고 부모는 늘 같은 공간이라, 호출자가 볼 수 없는 제목이 경로로 드러나지 않는다.
+    // 권한은 공간 단위로 위 검색이 확인했다. 두 조회 사이에 노트가 옮겨져도 결과 행의 공간에 있는 상위 노트만 실어, 볼 수 없는 공간의 제목이 드러나지 않는다.
     Map<Long, List<String>> chains =
-        pages.ancestorTitleChains(hits.stream().map(WikiSearchResult::id).toList());
+        pages.ancestorTitleChains(
+            hits.stream()
+                .collect(Collectors.toMap(WikiSearchResult::id, WikiSearchResult::spaceId)));
     return hits.stream()
         .map(h -> h.withAncestorTitles(chains.getOrDefault(h.id(), List.of())))
         .toList();

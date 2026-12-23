@@ -11,6 +11,7 @@ import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.WikiSearchResult;
 import com.workplace.wiki.dto.WikiSpaceResponse;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.repository.WikiPageRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +30,7 @@ class WikiSearchServiceTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired WikiPageService pageService;
   @Autowired WikiSpaceService spaceService;
+  @Autowired WikiPageRepository pages;
 
   @BeforeEach
   void setTenant() {
@@ -246,6 +248,37 @@ class WikiSearchServiceTest extends IntegrationTestBase {
     assertThat(paths.get(week.id())).isEmpty();
     assertThat(paths.get(child.id())).containsExactly("주간 회의록 12월 4주");
     assertThat(paths.get(grandchild.id())).containsExactly("주간 회의록 12월 4주", "회의록");
+  }
+
+  /** 권한을 확인한 공간 밖의 상위 제목은 싣지 않는다 — 확인과 조회 사이에 노트가 다른 공간으로 옮겨진 상황(WP-3385). */
+  @Test
+  void ancestorTitleChains_pageMovedToOtherSpace_hidesTitlesOutsideCheckedSpace() {
+    long u = seedUser();
+    long checked = spaceService.ensurePersonalSpace(u).id();
+    long other = spaceService.ensurePersonalSpace(seedUser()).id();
+    var root = pageService.create(u, checked, new CreatePageRequest(null, "비밀 상위"));
+    var parent = pageService.create(u, checked, new CreatePageRequest(root.id(), "부모"));
+    var child = pageService.create(u, checked, new CreatePageRequest(parent.id(), "회의록"));
+
+    assertThat(pages.ancestorTitleChains(Map.of(child.id(), checked)).get(child.id()))
+        .containsExactly("비밀 상위", "부모");
+
+    // 하위 트리가 통째로 옮겨졌다 — 확인한 공간에 없는 노트라 상위 제목이 하나도 없다.
+    movePagesToSpace(other, root.id(), parent.id(), child.id());
+    assertThat(pages.ancestorTitleChains(Map.of(child.id(), checked)).get(child.id())).isEmpty();
+
+    // 노트와 부모는 그대로인데 그 위만 다른 공간이면, 같은 공간의 부모까지만 싣는다.
+    movePagesToSpace(checked, parent.id(), child.id());
+    assertThat(pages.ancestorTitleChains(Map.of(child.id(), checked)).get(child.id()))
+        .containsExactly("부모");
+  }
+
+  /** 노트의 공간만 바꾼다 — 두 조회 사이에 다른 요청이 옮긴 결과를 흉내 낸다. */
+  private void movePagesToSpace(long spaceId, Long... pageIds) {
+    dsl.update(WIKI_PAGE)
+        .set(WIKI_PAGE.SPACE_ID, spaceId)
+        .where(WIKI_PAGE.ID.in(pageIds))
+        .execute();
   }
 
   /** 검색 결과가 마지막으로 고친 사람 이름을 싣는다(WP-1701) — 고친 사람이 없으면 null. */
