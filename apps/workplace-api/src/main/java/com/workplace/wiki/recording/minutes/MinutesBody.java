@@ -3,6 +3,7 @@ package com.workplace.wiki.recording.minutes;
 import com.workplace.wiki.recording.minutes.MinutesItem.EvidenceRef;
 import com.workplace.wiki.recording.minutes.MinutesItem.Section;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +30,7 @@ public final class MinutesBody {
   /** 조립 결과 — 새 본문과, 이번에 만든 사실 줄(다음 바꾸기에서 사람이 고쳤는지 비교하는 기준). */
   record Composed(String body, List<String> factLines) {}
 
+  /** 항목 한 줄에 다는 근거 링크 수 — 녹음마다 하나는 이 수를 넘어도 남긴다({@link #shownRefs}). */
   private static final int MAX_REFS = 3;
 
   /** 근거 링크 「[▶ 18:42](/wiki/recordings/7?t=1122)」 — 정규화로 붙은 역슬래시·절대 주소도 받는다. */
@@ -509,19 +511,31 @@ public final class MinutesBody {
     StringBuilder sb = new StringBuilder("- ").append(literal(it.text()));
     if (it.owner() != null && !it.owner().isBlank()) sb.append(" · ").append(literal(it.owner()));
     if (it.due() != null && !it.due().isBlank()) sb.append(" · ").append(literal(it.due()));
-    if (it.refs() != null) {
-      for (EvidenceRef r : it.refs().stream().limit(MAX_REFS).toList()) {
-        long sec = r.startMs() / 1000;
-        sb.append(" [▶ ")
-            .append(clock(sec))
-            .append("](/wiki/recordings/")
-            .append(r.recordingId())
-            .append("?t=")
-            .append(sec)
-            .append(")");
-      }
+    for (EvidenceRef r : shownRefs(it.refs())) {
+      long sec = r.startMs() / 1000;
+      sb.append(" [▶ ")
+          .append(clock(sec))
+          .append("](/wiki/recordings/")
+          .append(r.recordingId())
+          .append("?t=")
+          .append(sec)
+          .append(")");
     }
     return sb.toString();
+  }
+
+  /**
+   * 줄에 달 근거 — 앞에서 {@value #MAX_REFS}개까지, 그 뒤로는 아직 링크가 없는 녹음의 첫 근거만. 본문의 링크로 「쓴 녹음」 을 세므로({@link
+   * #scan}) 근거로 쓴 녹음의 링크가 하나도 없으면 안 쓴 녹음으로 보여 「새로 추가」 가 같은 내용을 또 넣는다.
+   */
+  private static List<EvidenceRef> shownRefs(List<EvidenceRef> refs) {
+    List<EvidenceRef> out = new ArrayList<>();
+    if (refs == null) return out;
+    Set<Long> linked = new HashSet<>();
+    for (EvidenceRef r : refs) {
+      if (linked.add(r.recordingId()) || out.size() < MAX_REFS) out.add(r);
+    }
+    return out;
   }
 
   private static String clock(long sec) {
@@ -564,12 +578,32 @@ public final class MinutesBody {
    */
   static boolean landed(String base, String next, String current) {
     if (next == null || current == null) return false;
+    Set<String> added = addedKeys(base, next);
+    if (added.isEmpty()) return next.strip().equals(current.strip());
+    return !Collections.disjoint(added, itemKeys(current));
+  }
+
+  /**
+   * 이 작업(base → next)이 이미 본문에서 되돌려졌는지 — 결과를 모르는 되돌리기(응답을 잃은 병합)를 실패로 끝내기 전에 본다. 지금 본문(current)이 넣기
+   * 전 본문과 같거나, 되돌리기 직전(before)에는 있던 이 작업의 항목 줄이 지금은 하나도 없으면 되돌린 것이다. 직전에도 없었으면(사람이 먼저 지움) 없다는 것만으로는
+   * 되돌렸다고 볼 수 없다 — 제목·사실 줄이 남아 있을 수 있다.
+   *
+   * @param before 되돌리기 직전 본문. 병합이 거절된 것이 분명하면 null — 그때는 넣기 전 본문과 같은지만 본다
+   */
+  static boolean reverted(String base, String next, String before, String current) {
+    if (base == null || next == null || current == null) return false;
+    if (base.strip().equals(current.strip())) return true;
+    if (before == null) return false;
+    Set<String> added = addedKeys(base, next);
+    return !Collections.disjoint(added, itemKeys(before))
+        && Collections.disjoint(added, itemKeys(current));
+  }
+
+  /** next 가 base 에 새로 넣은 항목 줄(비교용 글자). */
+  private static Set<String> addedKeys(String base, String next) {
     Set<String> added = itemKeys(next);
     added.removeAll(itemKeys(base));
-    if (added.isEmpty()) return next.strip().equals(current.strip());
-    Set<String> now = itemKeys(current);
-    for (String key : added) if (now.contains(key)) return true;
-    return false;
+    return added;
   }
 
   /** 본문의 항목 줄(코드 울타리 밖, 근거 링크가 든 목록 줄)을 비교용 글자로. */

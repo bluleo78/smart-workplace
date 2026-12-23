@@ -438,4 +438,49 @@ class MinutesBodyTest {
     assertThat(MinutesBody.landed(base, base, base)).isTrue();
     assertThat(MinutesBody.landed(base, base, base + "\n동료 줄")).isFalse();
   }
+
+  @Test
+  void 네_번째_뒤의_근거로만_쓰인_녹음도_링크_하나는_남는다() {
+    var c =
+        MinutesBody.compose(
+            "",
+            MinutesBody.Mode.FILL,
+            new MinutesFacts(null, null, null),
+            List.of(
+                item(
+                    Section.AGENDA,
+                    "예산",
+                    null,
+                    null,
+                    new EvidenceRef(1, 1000),
+                    new EvidenceRef(1, 2000),
+                    new EvidenceRef(1, 3000),
+                    new EvidenceRef(1, 4000),
+                    new EvidenceRef(2, 5000),
+                    new EvidenceRef(2, 6000),
+                    new EvidenceRef(3, 7000))),
+            null,
+            List.of(),
+            Set.of());
+    assertThat(c.body())
+        .contains(
+            "- 예산 [▶ 0:01](/wiki/recordings/1?t=1) [▶ 0:02](/wiki/recordings/1?t=2)"
+                + " [▶ 0:03](/wiki/recordings/1?t=3) [▶ 0:05](/wiki/recordings/2?t=5)"
+                + " [▶ 0:07](/wiki/recordings/3?t=7)")
+        .doesNotContain("?t=4")
+        .doesNotContain("?t=6");
+    assertThat(MinutesBody.referencedRecordings(c.body())).containsExactlyInAnyOrder(1L, 2L, 3L);
+  }
+
+  @Test
+  void 되돌려졌는지는_넣은_항목_줄이_사라졌는지로_본다() {
+    String base = "메모";
+    String next = "메모\n\n## 안건\n\n- 예산 [▶ 0:01](/wiki/recordings/7?t=1)";
+    // 아직 있음 · 넣기 전 본문과 같음 · 그사이 동료가 쓴 줄이 있어도 항목은 사라짐
+    assertThat(MinutesBody.reverted(base, next, next, next + "\n동료 줄")).isFalse();
+    assertThat(MinutesBody.reverted(base, next, next, base)).isTrue();
+    assertThat(MinutesBody.reverted(base, next, next, base + "\n동료 줄")).isTrue();
+    // 되돌리기 전에 이미 사람이 항목을 지웠으면 없다는 것만으로 되돌렸다고 보지 않는다.
+    assertThat(MinutesBody.reverted(base, next, "메모\n\n## 안건", "메모\n\n## 안건")).isFalse();
+  }
 }

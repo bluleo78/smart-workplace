@@ -18,11 +18,13 @@ import static org.mockito.Mockito.when;
 import com.workplace.calendar.repository.CalendarEventNoteRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.CollabClient.CollabApplyResult;
 import com.workplace.wiki.outbound.CollabClient.MergeBase;
 import com.workplace.wiki.recording.dto.MinutesState;
 import com.workplace.wiki.recording.exception.RecordingException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -83,14 +85,18 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
     MergeBase base = inv.getArgument(2);
     String body = inv.getArgument(3);
     sent.add(new Sent(base.body(), body, inv.getArgument(8)));
-    if (beforeMerge != null) {
-      Runnable r = beforeMerge;
-      beforeMerge = null;
-      r.run();
-    }
+    runBeforeMerge();
     String merged = merge(base.body(), body(page), body);
     int version = save(page, merged);
     return new CollabApplyResult(version, merged);
+  }
+
+  /** 걸어 둔 {@link #beforeMerge} 를 한 번만 돌린다. */
+  private void runBeforeMerge() {
+    if (beforeMerge == null) return;
+    Runnable r = beforeMerge;
+    beforeMerge = null;
+    r.run();
   }
 
   /** 다음 병합 한 번만 바꾼다 — merged 면 본문에 병합한 뒤(응답을 잃은 것처럼) error 를 던지고, 아니면 병합 없이 던진다. 그 뒤는 정상 병합. */
@@ -102,6 +108,7 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
               } else {
                 MergeBase base = inv.getArgument(2);
                 sent.add(new Sent(base.body(), inv.getArgument(3), inv.getArgument(8)));
+                runBeforeMerge();
               }
               throw error;
             })
@@ -317,6 +324,76 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
     // 기준본은 병합 뒤 본문이 아니라 우리가 만들어 보낸 본문 — 동료 줄은 기준본에 없어 지워지지 않는다.
     assertThat(sent.get(sent.size() - 1).base()).doesNotContain("동료 줄");
     assertThat(body(pageId)).isEqualTo("메모\n동료 줄");
+  }
+
+  @Test
+  void 응답을_잃은_되돌리기는_본문을_보고_UNDONE_으로_마친다() {
+    recording(pageId, utterances(2, 10));
+    long jobId = write(owner, pageId, null);
+    beforeMerge = () -> setBody(pageId, body(pageId) + "\n동료 줄");
+    nextApply(true, new CollabUnavailableException("read timeout", null));
+
+    MinutesState after = minutes.undo(owner, pageId, jobId);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("UNDONE");
+    assertThat(job(jobId).getLeaseUntil()).isNull();
+    assertThat(after.canUndo()).isFalse();
+    assertThat(body(pageId)).isEqualTo("메모\n동료 줄");
+  }
+
+  @Test
+  void 병합되지_않은_되돌리기_실패는_다시_되돌릴_수_있다() {
+    recording(pageId, utterances(2, 10));
+    long jobId = write(owner, pageId, null);
+    nextApply(false, new CollabUnavailableException("down", null));
+
+    assertThatThrownBy(() -> minutes.undo(owner, pageId, jobId))
+        .isInstanceOf(CollabUnavailableException.class);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("APPLIED");
+    assertThat(minutes.state(owner, pageId).canUndo()).isTrue();
+    minutes.undo(owner, pageId, jobId);
+    assertThat(job(jobId).getStatus()).isEqualTo("UNDONE");
+    assertThat(body(pageId)).isEqualTo("메모");
+  }
+
+  @Test
+  void 되돌리는_동안_선점이_끝나_다른_되돌리기가_잡았어도_UNDONE_으로_적는다() {
+    recording(pageId, utterances(2, 10));
+    long jobId = write(owner, pageId, null);
+    // 병합이 선점보다 오래 걸린 사이 다른 되돌리기가 새 선점을 잡은 것처럼 표식을 바꾼다.
+    beforeMerge =
+        () -> {
+          expireLease(jobId);
+          callInTenant(1L, () -> jobs.claimUndo(jobId, Duration.ofMinutes(5)));
+          TenantContext.set(1L);
+        };
+
+    minutes.undo(owner, pageId, jobId);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("UNDONE");
+    assertThat(minutes.state(owner, pageId).canUndo()).isFalse();
+    // 다른 되돌리기의 선점은 남는다 — 그쪽 병합이 끝날 때까지 새 작업을 시작하지 않는다.
+    assertThat(job(jobId).getLeaseUntil()).isNotNull();
+    assertThatThrownBy(() -> minutes.start(owner, pageId, null))
+        .isInstanceOfSatisfying(
+            RecordingException.class,
+            e -> assertThat(e.errors()).containsEntry("code", "MINUTES_UNDO_BUSY"));
+  }
+
+  @Test
+  void 거절된_되돌리기는_그새_동료가_항목을_지웠어도_UNDONE_으로_보지_않는다() {
+    recording(pageId, utterances(2, 10));
+    long jobId = write(owner, pageId, null);
+    // 병합 없이 충돌로 거절되고, 그사이 동료가 항목 줄만 지웠다 — 제목은 남아 있어 되돌린 것이 아니다.
+    beforeMerge = () -> setBody(pageId, body(pageId).replaceAll("(?m)^- .*recordings.*$", ""));
+    nextApply(false, new WikiConflictException(pageId));
+
+    assertThatThrownBy(() -> minutes.undo(owner, pageId, jobId))
+        .isInstanceOf(WikiConflictException.class);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("APPLIED");
+    assertThat(job(jobId).getLeaseUntil()).isNull();
   }
 
   @Test
