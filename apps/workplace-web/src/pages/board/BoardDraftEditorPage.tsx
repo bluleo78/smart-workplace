@@ -11,7 +11,7 @@ import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useBoardDraft } from '@/hooks/queries/useBoardDrafts'
 import { isNotFoundError } from '@/lib/api-error'
-import { boardPath, parseBoardRouteId } from '@/lib/boardPaths'
+import { boardDraftsPath, parseBoardRouteId } from '@/lib/boardPaths'
 
 export function BoardDraftEditorPage() {
   const { draftId = '' } = useParams()
@@ -50,5 +50,6 @@ function DraftEditor({ draftId }: { draftId: number | null }) {
     )
   }
   if (!fresh) return <BoardEditorLoading />
-  return <BoardEditorForbidden title="글을 쓸 권한이 없습니다" to={boardPath(fresh.boardId)} label="게시판으로" />
+  // 그 게시판을 읽지도 못할 수 있다 — 초안을 버릴 수 있는 목록으로 보낸다.
+  return <BoardEditorForbidden title="글을 쓸 권한이 없습니다" to={boardDraftsPath} label="AI 초안으로" />
 }

@@ -59,7 +59,8 @@ export const getBoardPostInput = z.object({ postId: id, ...readRangeShape });
 export const listMustReadPostsInput = z.object(paging);
 export const createBoardPostDraftInput = z.object({
   boardId: id,
-  title: z.string().min(1),
+  // 서버의 제목 상한 — 서버는 앞뒤 공백 등을 다듬은 뒤 잰다.
+  title: z.string().min(1).max(200),
   body: z.string(),
   reviewer: nullAsOmitted(z.string()),
 });
@@ -93,7 +94,8 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
       async handler(args) {
         const input = listBoardPostsInput.parse(args);
         const boardId = input.boardId ?? undefined;
-        const q = input.q || undefined;
+        // 공백뿐인 검색어를 보내면 전체 목록이 검색 결과로 읽힌다 — 생략한 것으로 본다.
+        const q = input.q?.trim() || undefined;
         if (boardId === undefined) {
           // 최근 글 API 에는 검색어가 없다 — 버리고 부르면 검색 결과로 읽힌다.
           if (q !== undefined) throw new Error('검색(q)은 게시판 하나에서만 됩니다. list_boards 로 boardId 를 골라 함께 보내세요.');

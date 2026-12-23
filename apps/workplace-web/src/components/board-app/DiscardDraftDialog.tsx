@@ -17,7 +17,8 @@ export function DiscardDraftDialog({
       entityName="초안"
       itemName={draft?.title ?? ''}
       title="초안을 버릴까요?"
-      description="버린 초안은 되돌릴 수 없습니다."
+      // 비슷한 초안이 여럿일 수 있어 어느 것인지 제목을 보인다.
+      description={`「${draft?.title ?? ''}」 초안을 버립니다. 버린 초안은 되돌릴 수 없습니다.`}
       actionLabel="버리기"
       open={open}
       onOpenChange={onOpenChange}

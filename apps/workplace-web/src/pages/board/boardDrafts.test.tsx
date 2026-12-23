@@ -201,10 +201,20 @@ describe('초안으로 글쓰기', () => {
     await waitFor(() => expect(location()).toBe('/board'))
   })
 
-  test('canPublish 가 거짓이면 권한 안내', async () => {
-    renderScreen(ui, { path: '/board/drafts/1', handlers: [...boardHandlers, draftDetail(1, { canPublish: false })] })
+  test('canPublish 가 거짓이면 권한 안내를 보이고, 초안을 버릴 수 있는 목록으로 보낸다', async () => {
+    const { user, location } = renderScreen(ui, {
+      path: '/board/drafts/1',
+      handlers: [
+        ...boardHandlers,
+        draftDetail(1, { canPublish: false }),
+        http.get('/api/v1/board-post-drafts', () => HttpResponse.json(page([createBoardDraftRow({ id: 1, title: '못 올리는 초안' })]))),
+      ],
+    })
     expect(await screen.findByRole('heading', { name: '글을 쓸 권한이 없습니다' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '제목' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'AI 초안으로' }))
+    await waitFor(() => expect(location()).toBe('/board/drafts'))
+    expect(await screen.findByRole('button', { name: '버리기: 못 올리는 초안' })).toBeInTheDocument()
   })
 })
 
@@ -255,10 +265,48 @@ describe('확인할 초안 목록', () => {
 
     await user.click(within(first).getByRole('button', { name: /버리기/ }))
     expect(deleted).toEqual([])
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(/「AI 계정이 쓴 것」/)
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '버리기' }))
     await waitFor(() => expect(deleted).toEqual(['1']))
     await waitFor(() => expect(screen.queryByText('AI 계정이 쓴 것')).not.toBeInTheDocument())
     await waitFor(() => expect(counts).toEqual({ list: 2, unread: 2 }))
+  })
+
+  test('확인 창을 연 초안이 다른 탭에서 게시돼 목록에서 빠지면 창을 닫는다', async () => {
+    let current = rows
+    const { user, queryClient } = renderScreen(ui, {
+      path: '/board/drafts',
+      handlers: [http.get('/api/v1/board-post-drafts', () => HttpResponse.json(page(current)))],
+    })
+    await user.click(await screen.findByRole('button', { name: '버리기: AI 계정이 쓴 것' }))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    current = [rows[1]]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+
+  test('확인 창을 연 초안이 다음 쪽으로 밀리면 창을 닫고, 그 쪽으로 넘겨도 다시 열지 않는다', async () => {
+    let pages = [[rows[0]], [rows[1]]]
+    const { user, queryClient } = renderScreen(ui, {
+      path: '/board/drafts',
+      handlers: [
+        http.get('/api/v1/board-post-drafts', ({ request }) => {
+          const n = Number(new URL(request.url).searchParams.get('page'))
+          return HttpResponse.json(page(pages[n], { page: n, totalElements: 21, totalPages: 2 }))
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '버리기: AI 계정이 쓴 것' }))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+
+    pages = [[rows[1]], [rows[0]]]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: /다음/ }))
+    expect(await screen.findByRole('button', { name: '버리기: AI 계정이 쓴 것' })).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
   test('마지막 줄을 버려 쪽이 비면 앞 쪽으로 간다', async () => {
