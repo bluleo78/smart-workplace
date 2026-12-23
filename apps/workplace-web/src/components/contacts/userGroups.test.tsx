@@ -864,6 +864,147 @@ test('검색어를 지우면 늦게 온 앞 결과가 다시 뜨지 않는다 (W
   expect(screen.queryByTestId('g-member-result-MEMBER-1')).not.toBeInTheDocument()
 })
 
+// ── 검색 실패·결과 없음 (WP-3336) ─────────────────────────────
+
+/**
+ * 검색 요청마다 reply(몇 번째, 검색어)로 답하는 연락처 목록. 검색어 없는 요청(화면 목록)은 빈 목록.
+ * asked 는 서버에 온 검색어 — 요청 수를 센다.
+ */
+function searchReplies(reply: (n: number, search: string) => Response | Promise<Response>) {
+  const asked: string[] = []
+  const handler = http.get('/api/v1/contacts', ({ request }) => {
+    const search = new URL(request.url).searchParams.get('search')
+    if (!search) return HttpResponse.json(makePage([]))
+    asked.push(search)
+    return reply(asked.length, search)
+  })
+  return { handler, asked }
+}
+
+const failed = () => HttpResponse.json({ message: 'boom' }, { status: 500 })
+const found = (...items: ReturnType<typeof member>[]) => HttpResponse.json(makePage(items))
+
+/** 멤버 검색 칸의 값을 바꾼다. */
+const typeSearch = (value: string) => fireEvent.change(screen.getByTestId('g-member-search'), { target: { value } })
+
+/** 새 그룹 창을 열고 term 을 검색한다. */
+async function searchInNewGroup(handler: RequestHandler, term = '김') {
+  const view = await open('/contacts', [handler, ...base()])
+  await view.user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  typeSearch(term)
+  return view
+}
+
+test('멤버 검색이 실패하면 안내하고, 다시 시도하면 결과가 뜬다 (WP-3336)', async () => {
+  const { promise, release } = gate()
+  const { handler, asked } = searchReplies(async (n) => {
+    if (n === 1) return failed()
+    await promise
+    return found(member({ id: 1 }))
+  })
+  const { user } = await searchInNewGroup(handler)
+
+  expect(await screen.findByTestId('g-member-search-error')).toHaveTextContent('검색에 실패했습니다')
+  expect(screen.queryByTestId('g-member-search-empty')).toBeNull()
+
+  await clickRetryAndExpectErrorKept(user, 'g-member-search-error', () => asked.length)
+  await act(async () => { release() })
+  const row = await screen.findByTestId('g-member-result-MEMBER-1')
+  expect(screen.queryByTestId('g-member-search-error')).toBeNull()
+  await waitFor(() => expect(row).toHaveFocus())
+})
+
+test('다시 시도가 또 실패하면 안내가 남아 다시 누를 수 있다 (WP-3336)', async () => {
+  const { promise, release } = gate()
+  const { handler, asked } = searchReplies(async (n) => {
+    if (n === 2) await promise
+    return failed()
+  })
+  const { user } = await searchInNewGroup(handler)
+
+  const retry = await clickRetryAndExpectErrorKept(user, 'g-member-search-error', () => asked.length)
+  await act(async () => { release() })
+  await waitFor(() => expect(retry).not.toHaveAttribute('aria-busy'))
+  expect(screen.getByTestId('g-member-search-error')).toBeInTheDocument()
+  await user.click(retry)
+  await waitFor(() => expect(asked).toHaveLength(3))
+})
+
+test('다시 시도해 맞는 사람이 없으면 초점이 검색 칸으로 간다 (WP-3336)', async () => {
+  const { handler } = searchReplies((n) => (n === 1 ? failed() : found()))
+  const { user } = await searchInNewGroup(handler)
+
+  await user.click(await screen.findByTestId('g-member-search-error-retry'))
+  expect(await screen.findByTestId('g-member-search-empty')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('g-member-search')).toHaveFocus())
+})
+
+test('맞는 사람이 없으면 결과가 없다고 보이고 읽힌다 (WP-3336)', async () => {
+  const { handler } = searchReplies(() => found())
+  await searchInNewGroup(handler)
+
+  expect(await screen.findByTestId('g-member-search-empty')).toHaveTextContent('검색 결과가 없습니다')
+  await waitFor(() => expect(screen.getByTestId('g-member-search-status')).toHaveTextContent('검색 결과가 없습니다'))
+  expect(screen.queryByTestId('g-member-search-error')).toBeNull()
+})
+
+test('검색어를 바꾸면 앞 검색어의 안내가 바로 사라진다 (WP-3336)', async () => {
+  // 「김」은 결과 없음, 「박」은 실패. 「이」·「최」는 디바운스 전에 바꾸거나 테스트가 끝나 요청이 나가지 않는다 —
+  // 새 응답을 기다리지 않고 글자를 바꾸는 즉시 앞 안내가 없어야 한다.
+  const { handler, asked } = searchReplies((_n, search) => (search === '박' ? failed() : found()))
+  await searchInNewGroup(handler)
+
+  await screen.findByTestId('g-member-search-empty')
+  typeSearch('이')
+  expect(screen.queryByTestId('g-member-search-empty')).toBeNull()
+
+  typeSearch('박')
+  await screen.findByTestId('g-member-search-error')
+  // 끝에 공백만 더한 것은 같은 검색이라 안내가 남고 다시 부르지 않는다.
+  const count = asked.length
+  typeSearch('박 ')
+  await settleAbsence(400)
+  expect(screen.getByTestId('g-member-search-error')).toBeInTheDocument()
+  expect(asked).toHaveLength(count)
+
+  typeSearch('최')
+  expect(screen.queryByTestId('g-member-search-error')).toBeNull()
+})
+
+test('다시 시도하는 중에 검색어를 바꾸면 늦게 온 결과가 덮지 않는다 (WP-3336)', async () => {
+  const { promise, release } = gate()
+  const { handler, asked } = searchReplies(async (n, search) => {
+    if (search !== '김') return found(member({ id: 2, name: '이개발' }))
+    if (n === 1) return failed()
+    await promise
+    return found(member({ id: 1, name: '김멤버' }))
+  })
+  const spy = vi.spyOn(contactsApi, 'list')
+  const { user } = await searchInNewGroup(handler)
+
+  await user.click(await screen.findByTestId('g-member-search-error-retry'))
+  await waitFor(() => expect(asked).toHaveLength(2))
+  const held = spy.mock.calls.map(([params]) => params.search).lastIndexOf('김')
+  typeSearch('이')
+  await screen.findByTestId('g-member-result-MEMBER-2')
+
+  await releaseAndSettle(release, spy.mock.results[held].value as Promise<unknown>)
+  expect(screen.getByTestId('g-member-result-MEMBER-2')).toBeInTheDocument()
+  expect(screen.queryByTestId('g-member-result-MEMBER-1')).toBeNull()
+})
+
+// 검색 칸은 placeholder 만으로는 이름이 약하고, × 단추는 누구를 빼는지 읽히지 않는다.
+test('멤버 검색 칸과 멤버 빼기 단추에 이름이 있다 (WP-3336)', async () => {
+  const { user } = await searchInNewGroup(twoMembers(), '멤버')
+  await user.click(await screen.findByTestId('g-member-result-MEMBER-1'))
+  await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
+
+  expect(screen.getByLabelText('멤버')).toBe(screen.getByTestId('g-member-search'))
+  expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toHaveAccessibleName('김멤버 빼기')
+  expect(screen.getByTestId('g-picked-remove-MEMBER-2')).toHaveAccessibleName('이개발 빼기')
+})
+
 // ── 관리자 조직도 편집 ─────────────────────────────────────────────
 
 // 일반 사용자는 조직도 헤더 ＋ 도, 조직도 노드의 하위 추가·수정·삭제 액션도 없다(읽기 전용).
