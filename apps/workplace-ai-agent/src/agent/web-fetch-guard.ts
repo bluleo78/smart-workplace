@@ -3,6 +3,7 @@
 // DNS 는 주입할 수 있게 해 테스트가 네트워크 없이 돈다. 거절 사유(reason)는 로그용 짧은 영어 코드다.
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
+import { cutText } from './cut-text.js';
 
 // WP-3238: 가드가 확인한 주소의 종류 — user(사용자가 쓴 글)·search(검색 결과)·redirect(리다이렉트 목적지)·fetched(실제로 읽은 주소).
 // 다음 회차 WebFetch 허용 주소 시드를 AI 답 글이 아니라 이 주소들로만 만들기 위해 서버가 저장한다.
@@ -79,43 +80,73 @@ export interface WebSource {
 const WEB_SOURCE_MAX = 10;
 const WEB_SOURCE_URL_MAX = 2000;
 const WEB_SOURCE_TITLE_MAX = 300;
+// WP-3250: 정리 답 근거에 싣는 검색 스니펫 한 건의 최대 길이 — 10건이 다 차도 수집기의 한 건 상한(4,000자) 안에 뒤의 해설 자리가 남게 한다.
+const WEB_SNIPPET_MAX = 200;
 
 /**
- * 출처 목록에 한 건을 더한다(WP-3188) — http/https 만, 길이 한도 안, URL 중복은 첫 것만, 최대 10개.
+ * 출처 목록에 한 건을 더한다(WP-3188) — http/https 만, 길이 한도 안, URL 중복은 첫 것만, 최대 10개. 더한 출처를 돌려준다(버리면 undefined).
  * javascript:·data: 같은 스킴이 링크로 렌더되지 않게 여기서 한 번 더 거른다(API·웹도 다시 검증한다).
  */
-function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): void {
+function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): WebSource | undefined {
   if (out.length >= WEB_SOURCE_MAX || typeof rawUrl !== 'string') return;
   const url = normalizeUrl(rawUrl);
   if (url === null || !/^https?:\/\//i.test(url) || url.length > WEB_SOURCE_URL_MAX) return;
   if (out.some((s) => s.url === url)) return;
-  const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, WEB_SOURCE_TITLE_MAX) : '';
-  out.push(title ? { title, url } : { url });
+  const title = typeof rawTitle === 'string' ? cutText(rawTitle.trim(), WEB_SOURCE_TITLE_MAX, '') : '';
+  const source: WebSource = title ? { title, url } : { url };
+  out.push(source);
+  return source;
+}
+
+/** 검색 스니펫을 한 줄로 줄이고 상한에서 자른다(WP-3250). 문자열이 아니면 빈 글. */
+function snippetText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return cutText(raw.replace(/\s+/g, ' ').trim(), WEB_SNIPPET_MAX, '…');
 }
 
 /**
  * WebSearch 결과를 한 번만 읽어 검색 결과 주소(urls)와 「웹 출처」 목록(sources)을 함께 만든다 — SDK WebSearchOutput 의
- * results[].content[] 의 url·title(옛 모양 results[].url·title 도 받는다)만 본다. 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는
+ * results[].content[] 의 url·title(옛 모양 results[].url·title 도 받는다)만 주소로 본다. 스니펫·모델 해설(문자열 항목)처럼 제3자가 쓴 글 속 주소는
  * 모으지 않는다 — 그 주소까지 허용하면 프롬프트 주입이 업무 자료를 쿼리에 실은 주소를 글에 심어 내보낼 수 있다(WP-3187 리뷰 후속).
  * urls 는 WebFetch 허용 주소용(스킴 제한 없음), sources 는 화면 링크용(WP-3188 — http(s)·길이·중복·10개 한도).
+ * notes 는 results 의 문자열 항목(모델 해설)이다 — 한도 정리 답의 근거 글일 뿐이며 그 안의 주소는 urls·sources 에 모으지 않는다(WP-3250).
+ * snippets 는 출처로 받은 항목의 「제목(없으면 주소) 줄 + snippet」 글을 sources 순서대로 담는다 — notes 와 같이 근거 글에만 쓴다(WP-3250).
  * 모듈 상태(캐시)를 두지 않는다 — 실행 사이에 한 사용자의 검색 응답이 남지 않게. 훅은 응답마다 이 함수를 한 번만 부른다(sdk-runner).
  */
-export function searchResults(response: unknown): { urls: string[]; sources: WebSource[] } {
+export function searchResults(response: unknown): { urls: string[]; sources: WebSource[]; snippets: string[]; notes: string[] } {
   const urls = new Set<string>();
   const sources: WebSource[] = [];
+  const snippets: string[] = [];
+  const notes: string[] = [];
   const results = (parseToolResponse(response) as { results?: unknown } | null)?.results;
-  if (!Array.isArray(results)) return { urls: [], sources };
+  if (!Array.isArray(results)) return { urls: [], sources, snippets, notes };
   for (const r of results) {
+    if (typeof r === 'string' && r.trim()) notes.push(r.trim());
     const content = (r as { content?: unknown } | null)?.content;
     for (const item of [r, ...(Array.isArray(content) ? content : [])]) {
       if (!item || typeof item !== 'object') continue; // 문자열 항목은 모델 해설 글이다.
-      const { url, title } = item as { url?: unknown; title?: unknown };
+      const { url, title, snippet } = item as { url?: unknown; title?: unknown; snippet?: unknown };
       const n = typeof url === 'string' ? normalizeUrl(url) : null;
       if (n) urls.add(n);
-      pushSource(sources, url, title);
+      const source = pushSource(sources, url, title);
+      const text = source ? snippetText(snippet) : '';
+      if (source && text) snippets.push(`${source.title ?? source.url}\n${text}`);
     }
   }
-  return { urls: [...urls], sources };
+  return { urls: [...urls], sources, snippets, notes };
+}
+
+/**
+ * 검색 결과를 한도 정리 답의 근거 글로 바꾼다(WP-3250) — 확인할 수 있는 출처(제목 — 주소)를 먼저, 이어 스니펫, 모델 해설 순으로 적는다.
+ * 출처를 앞에 두는 것은 수집기가 긴 글의 뒤를 자르기 때문이다(ai-chat-finalize).
+ * 첫 줄에 검색어를 적는다 — 검색을 여러 번 했을 때 어느 결과가 무엇을 찾은 것인지 가려야 한다.
+ * 실을 것이 없으면 undefined.
+ */
+export function searchResultText(found: { sources: WebSource[]; snippets: string[]; notes: string[] }, query?: unknown): string | undefined {
+  const list = found.sources.map((s) => (s.title ? `- ${s.title} — ${s.url}` : `- ${s.url}`)).join('\n');
+  const body = [list, ...found.snippets, ...found.notes].filter(Boolean).join('\n\n');
+  if (!body) return undefined;
+  return typeof query === 'string' && query.trim() ? `검색어: ${query.trim()}\n${body}` : body;
 }
 
 /** WebSearch 결과의 검색 결과 주소만 정규화해 준다(WebFetch 허용 목록용). */
@@ -178,14 +209,15 @@ export function webSourcesFromText(text: unknown): WebSource[] {
 /**
  * 단계 줄(args)에 실을 WebFetch 주소 — userinfo·쿼리·조각을 떼어 낸다(WP-3188 리뷰 후속).
  * 단계 줄은 home_message.tool_calls 에 저장되고 SSE 로도 나가므로 토큰·자격 증명이 실릴 수 있는 부분을 남기지 않는다. URL 이 아니면 undefined.
+ * keepQuery 는 저장·SSE 로 나가지 않는 정리 답 근거 글(fetchResultText)만 쓴다(WP-3250).
  */
-export function displayFetchUrl(raw: unknown): string | undefined {
+export function displayFetchUrl(raw: unknown, opts: { keepQuery?: boolean } = {}): string | undefined {
   if (typeof raw !== 'string') return undefined;
   try {
     const url = new URL(raw);
     url.username = '';
     url.password = '';
-    url.search = '';
+    if (!opts.keepQuery) url.search = '';
     url.hash = '';
     return url.href;
   } catch {
@@ -198,6 +230,22 @@ export function displayFetchUrl(raw: unknown): string | undefined {
 const REDIRECT_HEAD = 'REDIRECT DETECTED:';
 const REDIRECT_ORIGINAL = /^[ \t]*Original URL: (\S+)[ \t]*$/gm;
 const REDIRECT_TARGET = /^[ \t]*Redirect URL(?: \([^)\n]*\))?: (\S+)[ \t]*$/gm;
+
+/**
+ * 읽은 페이지 응답을 한도 정리 답의 근거 글로 바꾼다(WP-3250) — 첫 줄에 읽은 주소, 다음에 글.
+ * 주소는 userinfo·조각만 떼고 쿼리는 남긴다 — `?id=…` 로 글을 가르는 사이트에서 다른 페이지가 되지 않게(이 글은 저장·SSE 로 나가지 않는다).
+ * 성공(2xx)이 아닌 응답과 리다이렉트 안내는 읽은 내용이 아니므로 싣지 않는다(code 가 없으면 글만 보고 판단한다).
+ * 실을 글이 없으면 undefined.
+ */
+export function fetchResultText(response: unknown, requestedUrl: unknown): string | undefined {
+  const { code, result } = (parseToolResponse(response) ?? {}) as { code?: unknown; result?: unknown };
+  if (typeof code === 'number' && (code < 200 || code > 299)) return undefined;
+  if (typeof result !== 'string' || result.startsWith(REDIRECT_HEAD)) return undefined;
+  const body = result.trim();
+  if (!body) return undefined;
+  const url = displayFetchUrl(requestedUrl, { keepQuery: true });
+  return url ? `${url}\n${body}` : body;
+}
 
 /**
  * WebFetch 결과가 리다이렉트 안내면 그 목적지 주소 하나를, 아니면 null 을 준다(WP-3187 리뷰 후속).

@@ -640,8 +640,19 @@ describe('webFetchGuardHooks 도구 줄(WP-3188)', () => {
     await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: '날씨' }, tool_response: searchResponse } as never, 'u1', sig);
     expect(lines).toEqual([
       { seq: 101, event: 'tool_use_start', toolName: 'WebSearch', args: { query: '날씨' } },
-      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ title: '문서', url: 'https://a.example/x' }] },
+      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ title: '문서', url: 'https://a.example/x' }], result: '검색어: 날씨\n- 문서 — https://a.example/x' },
     ]);
+  });
+  it('WP-3250: 스니펫은 정리 답 글(result)에만 싣고 webSources 는 {title, url} 뿐', async () => {
+    const { lines, pre, post } = setup();
+    const tool_response = { results: [{ content: [{ title: '문서', url: 'https://a.example/x', snippet: '본문 조각' }] }] };
+    await pre('WebSearch')({ hook_event_name: 'PreToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' } } as never, 'u1', sig);
+    await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_use_id: 'u1', tool_input: { query: 'q' }, tool_response } as never, 'u1', sig);
+    expect(lines[1]).toEqual({
+      seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false,
+      webSources: [{ title: '문서', url: 'https://a.example/x' }],
+      result: '검색어: q\n- 문서 — https://a.example/x\n\n문서\n본문 조각',
+    });
   });
   it('WebSearch 오류 응답은 isError 이고 webSources 가 없다', async () => {
     const { lines, pre, post } = setup();
@@ -656,8 +667,17 @@ describe('webFetchGuardHooks 도구 줄(WP-3188)', () => {
     await post('WebFetch')({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' }, tool_response: { code: 200, result: '본문' } } as never, 'u2', sig);
     expect(lines).toEqual([
       { seq: 101, event: 'tool_use_start', toolName: 'WebFetch', args: { url: 'https://a.example/' } },
-      { seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: false },
+      { seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: false, result: 'https://a.example/\n본문' },
     ]);
+  });
+  // WP-3250: 리다이렉트 안내는 읽은 내용이 아니므로 정리 답 근거(result)로 싣지 않는다.
+  it('WebFetch 리다이렉트 안내는 result 없는 성공 줄', async () => {
+    const { lines, pre, post } = setup('https://a.example/ 읽어줘');
+    await pre('WebFetch')({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' } } as never, 'u2', sig);
+    const tool_response = { code: 301, result: 'REDIRECT DETECTED: 다른 호스트\nOriginal URL: https://a.example/\nRedirect URL: https://b.example/' };
+    await post('WebFetch')({ hook_event_name: 'PostToolUse', tool_name: 'WebFetch', tool_use_id: 'u2', tool_input: { url: 'https://a.example/' }, tool_response } as never, 'u2', sig);
+    expect(lines[1]).toEqual({ seq: 101, event: 'tool_result', toolName: 'WebFetch', isError: false });
+    expect(lines[1]).not.toHaveProperty('result');
   });
   // 리뷰 후속: 단계 줄은 tool_calls 저장·SSE 로 나가므로 userinfo·쿼리(토큰이 실릴 수 있다)를 뗀 주소만 싣는다.
   it('WebFetch 시작 줄 args 의 주소는 userinfo·쿼리·조각을 뗀다', async () => {
@@ -747,8 +767,8 @@ describe('webFetchGuardHooks 도구 줄(WP-3188)', () => {
     await post('WebSearch')({ hook_event_name: 'PostToolUse', tool_name: 'WebSearch', tool_input: { query: '1' }, tool_response: resp('https://a.example/') } as never, 'a', sig);
     close();
     expect(lines.filter((l) => l.event === 'tool_result')).toEqual([
-      { seq: 102, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://b.example/' }] },
-      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://a.example/' }] },
+      { seq: 102, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://b.example/' }], result: '검색어: 2\n- https://b.example/' },
+      { seq: 101, event: 'tool_result', toolName: 'WebSearch', isError: false, webSources: [{ url: 'https://a.example/' }], result: '검색어: 1\n- https://a.example/' },
     ]);
   });
   // 한 훅 구조: 도구·이벤트마다 항목이 하나뿐이고(가드·주소 모으기·단계 줄이 한 훅에서), 주소 저장(onUrl)과 단계 줄이 함께 돈다.

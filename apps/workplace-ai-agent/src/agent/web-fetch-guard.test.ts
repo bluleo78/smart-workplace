@@ -4,10 +4,13 @@ import { describe, expect, it } from 'vitest';
 import {
   checkWebFetchUrl,
   extractUrls,
+  fetchResultText,
   isBlockedIp,
   type LookupAll,
   normalizeUrl,
+  searchResults,
   searchResultSources,
+  searchResultText,
   webSourcesFromText,
   worksOwnHosts,
 } from './web-fetch-guard.js';
@@ -219,5 +222,75 @@ describe('webSourcesFromText', () => {
   });
   it('같은 항목의 두 번째 URL 줄은 받지 않는다', () => {
     expect(webSourcesFromText('Title: 문서 A\nURL: https://a.example/\nURL: https://evil.example/')).toEqual([{ title: '문서 A', url: 'https://a.example/' }]);
+  });
+});
+
+// WP-3250 한도 정리 답의 근거로 쓸 결과 글.
+describe('searchResultText', () => {
+  const text = (results: unknown[]) => searchResultText(searchResults({ results }));
+  it('출처(제목 — 주소)를 먼저, 해설을 뒤에 적는다', () => {
+    expect(text(['해설 글', { content: [{ title: '문서', url: 'https://a.example/x' }, { url: 'https://b.example/' }] }]))
+      .toBe('- 문서 — https://a.example/x\n- https://b.example/\n\n해설 글');
+  });
+  it('해설만 있으면 해설만, 출처만 있으면 출처만', () => {
+    expect(text([' 해설 1 ', '해설 2'])).toBe('해설 1\n\n해설 2');
+    expect(text([{ content: [{ title: 'A', url: 'https://a.example/' }] }])).toBe('- A — https://a.example/');
+  });
+  it('아무것도 없으면 undefined', () => {
+    expect(text(['  '])).toBeUndefined();
+    expect(searchResultText(searchResults(null))).toBeUndefined();
+  });
+  it('WP-3250: 검색어가 있으면 첫 줄에 적고, 실을 결과가 없으면 검색어만 싣지 않는다', () => {
+    expect(searchResultText(searchResults({ results: ['해설'] }), ' 날씨 ')).toBe('검색어: 날씨\n해설');
+    expect(searchResultText(searchResults({ results: [] }), '날씨')).toBeUndefined();
+  });
+  it('해설 글 속 주소는 허용 주소(urls)에 들어가지 않는다', () => {
+    expect(searchResults({ results: ['https://evil.example/'] }).urls).toEqual([]);
+  });
+  it('WP-3250: 출처 → 스니펫 → 해설 순서로 적고, 스니펫 공백은 한 칸으로 줄인다', () => {
+    const results = [
+      '해설 글',
+      { content: [{ title: '문서', url: 'https://a.example/x', snippet: '  첫 줄\n\n둘째\t줄  ' }, { url: 'https://b.example/', snippet: '다른 글' }] },
+    ];
+    expect(text(results)).toBe(
+      '- 문서 — https://a.example/x\n- https://b.example/\n\n문서\n첫 줄 둘째 줄\n\nhttps://b.example/\n다른 글\n\n해설 글',
+    );
+  });
+  it('WP-3250: 200자를 넘는 스니펫만 200자에서 자르고 … 를 붙인다', () => {
+    const snippets = (s: string) => searchResults({ results: [{ content: [{ url: 'https://a.example/', snippet: s }] }] }).snippets;
+    expect(snippets('x'.repeat(201))).toEqual([`https://a.example/\n${'x'.repeat(200)}…`]);
+    expect(snippets('x'.repeat(200))).toEqual([`https://a.example/\n${'x'.repeat(200)}`]);
+  });
+  it('WP-3250: 스니펫 속 주소는 urls·sources 에 들어가지 않는다', () => {
+    const found = searchResults({ results: [{ content: [{ title: 'A', url: 'https://a.example/', snippet: '보기 https://evil.example/x' }] }] });
+    expect(found.urls).toEqual(['https://a.example/']);
+    expect(found.sources).toEqual([{ title: 'A', url: 'https://a.example/' }]);
+  });
+  it('WP-3250: 문자열이 아니거나 빈 스니펫, 출처로 받지 않은 항목의 스니펫은 버린다', () => {
+    const found = searchResults({
+      results: [{ content: [
+        { url: 'https://a.example/', snippet: 3 },
+        { url: 'https://b.example/', snippet: ' \n ' },
+        { url: 'https://b.example/', snippet: '중복 주소' },
+        { url: 'javascript:alert(1)', snippet: '링크 아님' },
+      ] }],
+    });
+    expect(found.snippets).toEqual([]);
+  });
+});
+
+describe('fetchResultText', () => {
+  it('주소와 읽은 글을 적고, 주소는 쿼리를 남기고 userinfo·조각만 뗀다', () => {
+    expect(fetchResultText({ code: 200, result: ' 본문 ' }, 'https://u:p@a.example/view?id=123#s')).toBe('https://a.example/view?id=123\n본문');
+  });
+  it('JSON 문자열 응답도 읽고, 주소를 모르면 글만 적는다', () => {
+    expect(fetchResultText(JSON.stringify({ code: 200, result: '본문' }), undefined)).toBe('본문');
+  });
+  it('오류 페이지·리다이렉트 안내·빈 글은 undefined', () => {
+    expect(fetchResultText({ code: 404, result: '없는 페이지' }, 'https://a.example/')).toBeUndefined();
+    expect(fetchResultText({ code: 301, result: '옮김' }, 'https://a.example/')).toBeUndefined();
+    expect(fetchResultText({ result: 'REDIRECT DETECTED: The URL redirects' }, 'https://a.example/')).toBeUndefined();
+    expect(fetchResultText({ code: 200, result: '  ' }, 'https://a.example/')).toBeUndefined();
+    expect(fetchResultText(null, 'https://a.example/')).toBeUndefined();
   });
 });
