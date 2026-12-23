@@ -15,14 +15,26 @@ import {
   windowedSegments,
 } from '@/lib/rowWindow'
 
-import { useMailRevealAnchor } from './useMailRevealAnchor'
+import { useMailEnableAnchor, useMailRevealAnchor } from './useMailRevealAnchor'
 
 /** 잰 높이와 그때의 어림 높이 — 보기가 바뀌어 배지가 달라지면(어림이 다르면) 옛 높이를 쓰지 않는다. */
 type Measured = { height: number; estimate: number }
 
+/** 행 높이 — 잰 적이 있고 그때와 어림이 같으면 잰 높이, 아니면 어림 높이. */
+function rowOffsets(heightKeys: readonly string[], estimates: readonly number[], heights: ReadonlyMap<string, Measured>): number[] {
+  return prefixOffsets(
+    heightKeys.map((key, i) => {
+      const seen = heights.get(key)
+      return seen && seen.estimate === estimates[i] ? seen.height : estimates[i]
+    }),
+  )
+}
+
 type Options = {
   /** 화면 순서의 행 키(메일 id). */
   keys: readonly string[]
+  /** keys 와 같은 길이의 높이 키 — 잰 높이를 이 키로 기억한다. 같은 행도 펼침처럼 높이가 다른 모양이면 다른 키를 준다. */
+  heightKeys: readonly string[]
   /** keys 와 같은 길이의 어림 높이(px). */
   estimates: readonly number[]
   /** 스크롤 요소 — 상태로 받아 붙는 즉시 구독이 걸린다. */
@@ -36,25 +48,16 @@ type Options = {
 }
 
 /** 메일 목록의 창 렌더링 조각을 계산한다. segments 가 null 이면 창이 꺼진 것(100행 이하)이라 전부 그린다. */
-export function useMailRowWindow({ keys, estimates, scrollEl, listEl, pinnedKeys, resetKey }: Options) {
+export function useMailRowWindow({ keys, heightKeys, estimates, scrollEl, listEl, pinnedKeys, resetKey }: Options) {
   const enabled = keys.length > ROW_WINDOW_THRESHOLD
-  // 키별 잰 높이 — 원본은 ref(감시 콜백이 최신 값과 견준다), 바뀐 값이 있을 때만 새 Map 을 상태에 올린다.
+  // 높이 키별 잰 높이 — 원본은 ref(감시 콜백이 최신 값과 견준다), 바뀐 값이 있을 때만 새 Map 을 상태에 올린다.
   const heightsRef = useRef<ReadonlyMap<string, Measured>>(new Map())
   const [heights, setHeights] = useState<ReadonlyMap<string, Measured>>(() => new Map())
   const [headOffset, setHeadOffset] = useState(0)
   // 한 번 재 본 뒤부터 앵커를 기록한다 — 어림 좌표로 기록하면 잰 뒤 튄다(useDriveRowWindow 와 같다).
   const [measured, setMeasured] = useState(false)
 
-  const offsets = useMemo(
-    () =>
-      prefixOffsets(
-        keys.map((key, i) => {
-          const seen = heights.get(key)
-          return seen && seen.estimate === estimates[i] ? seen.height : estimates[i]
-        }),
-      ),
-    [keys, estimates, heights],
-  )
+  const offsets = useMemo(() => rowOffsets(heightKeys, estimates, heights), [heightKeys, estimates, heights])
   // 앵커용 오프셋은 스크롤 내용 좌표로 옮긴다 — 목록 위 배너는 sticky 가 아니라 headOffset 으로 넘기면 앵커 행이 어긋난다.
   const anchorOffsets = useMemo(() => (headOffset === 0 ? offsets : offsets.map((o) => o + headOffset)), [offsets, headOffset])
 
@@ -66,13 +69,25 @@ export function useMailRowWindow({ keys, estimates, scrollEl, listEl, pinnedKeys
     setHeadOffset(Math.max(0, Math.round(top)))
   })
 
+  const latestOffsets = useCallback(() => rowOffsets(heightKeys, estimates, heightsRef.current), [heightKeys, estimates])
+  // 창이 꺼진 동안 보던 행은 켜지는 커밋에서 맞춘다(useScrollAnchor 는 꺼진 동안 앵커를 두지 않는다).
+  useMailEnableAnchor({
+    scrollEl,
+    enabled,
+    measured,
+    keys,
+    offsets: anchorOffsets,
+    headOffset,
+    latestOffsets,
+    resetKey,
+  })
   // 숨은 동안 바뀐 목록은 다시 보일 때 맞춘다(useScrollAnchor 는 숨으면 앵커를 잃는다).
   useMailRevealAnchor(scrollEl, enabled && measured, keys, anchorOffsets, resetKey)
   // 반드시 useRowWindow 앞 — 범위 계산이 보정된 scrollTop 을 읽는다.
   useScrollAnchor(scrollEl, enabled && measured, keys, anchorOffsets, 0, resetKey)
   const range = useRowWindow(scrollEl, offsets, enabled, headOffset)
 
-  // 행 요소 → 키·어림 높이. 커밋 시점의 값으로 잡아, 감시 콜백이 뒤늦게 와도 그 요소의 행에 기록한다.
+  // 행 요소 → 높이 키·어림 높이. 커밋 시점의 값으로 잡아, 감시 콜백이 뒤늦게 와도 그 요소의 행에 기록한다.
   const rowOfRef = useRef(new WeakMap<Element, { key: string; estimate: number }>())
   const watchRef = useRef<{ observer: ResizeObserver; rows: Set<Element> } | null>(null)
 
@@ -118,7 +133,7 @@ export function useMailRowWindow({ keys, estimates, scrollEl, listEl, pinnedKeys
     let position = 0
     for (const row of rows) {
       const i = enabled ? Number(row.getAttribute('data-index')) : position++
-      if (keys[i] !== undefined) rowOfRef.current.set(row, { key: keys[i], estimate: estimates[i] })
+      if (heightKeys[i] !== undefined) rowOfRef.current.set(row, { key: heightKeys[i], estimate: estimates[i] })
     }
     const watch = watchRef.current
     if (watch) {
