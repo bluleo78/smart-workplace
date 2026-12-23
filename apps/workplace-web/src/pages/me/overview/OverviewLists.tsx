@@ -59,15 +59,15 @@ export function UpcomingCard({
 }: {
   upcoming: Upcoming
   today: string
-  /** 상세를 닫고 돌아온 화면이 열었던 묶음 키 — 그 묶음의 타일을 골라 둔 채 시작한다(WP-3283). 다른 목록의 키면 무시한다. */
+  /** 상세를 닫고 돌아온 화면이 열었던 묶음 키 — 그 묶음의 타일을 골라 둔 채 시작한다(WP-3283). 다른 목록의 키이거나 그 타일이 0건이면 무시한다. */
   initialGroupKey?: string | null
 }) {
-  const [choice, setChoice] = useState<TileChoice<TileKey, Upcoming> | null>(() => {
-    const key = TILES.find((t) => upcomingGroupKey(t.key) === initialGroupKey)?.key
-    return key ? { key, source: upcoming } : null
-  })
+  const [choice, setChoice] = useState<TileChoice<TileKey, Upcoming> | null>(null)
+  // 열었던 타일 — 누른 선택이 아니라 처음 보일 타일로만 쓴다. 0건이면 건수 있는 첫 타일로 간다. 화면 폭이 바뀌어도 타일이 바뀌지 않게 마운트 때 값을 쓴다.
+  const [opened] = useState(() => TILES.find((t) => upcomingGroupKey(t.key) === initialGroupKey)?.key)
   // 렌더 중에 데이터에서 파생한다 — 처음 값만 state 로 고정하면 데이터가 바뀌어도 빈 타일에 머문다.
-  const tile = visibleTile(choice, upcoming, (k) => upcoming[k], firstTile(upcoming))
+  const first = opened && upcoming[opened] > 0 ? opened : firstTile(upcoming)
+  const tile = visibleTile(choice, upcoming, (k) => upcoming[k], first)
   const items = TOP_OF[tile](upcoming)
   const nothing = upcoming.openAssigned === 0 && upcoming.waiting === 0
   return (

@@ -1,6 +1,6 @@
 // 상세에서 돌아온 목록의 초점 복귀 훅(WP-3253) 중 창 렌더링 밖 행 처리 — jsdom 은 창이 켜지지 않아 작은 목록 컴포넌트로 흉내 낸다.
 // 화면 연결(행 기록·복귀·재조회)은 ../issueReturnFocus.test.tsx 가 본다.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactElement, useState } from 'react'
 import { BrowserRouter } from 'react-router-dom'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -271,4 +271,32 @@ test('스크롤과 상관없는 키는 대기를 끝내지 않는다', () => {
 
   view.rerender(<Groups />)
   expect(screen.getByRole('link', { name: 'cycle-2' })).toHaveFocus()
+})
+
+test.each(['ArrowDown', ' ', 'End', 'PageDown'])('초점을 돌려준 링크에서 스크롤 키(%j)를 눌러도 계속 지켜봐, 늦게 행이 옮겨 가면 그 행에 다시 준다', async (key) => {
+  openAndLeave(<Groups />, 'cycle-2')
+  const view = render(<Groups />, { wrapper: BrowserRouter })
+  const given = screen.getByRole('link', { name: 'cycle-2' })
+  await waitFor(() => expect(given).toHaveFocus())
+  fireEvent.keyDown(given, { key })
+
+  // 늦은 저장으로 열었던 묶음에서 행이 빠진다.
+  const other = screen.getByRole('link', { name: 'cycle-1' })
+  const focus = vi.spyOn(other, 'focus')
+  view.rerender(<Groups mine={false} />)
+  await waitFor(() => expect(other).toHaveFocus())
+  // 굴려 읽던 자리가 옮겨 간 행으로 튀지 않는다.
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+})
+
+test('초점을 돌려준 뒤 사용자가 다른 링크로 옮겼으면 행이 빠져도 빼앗지 않는다', async () => {
+  openAndLeave(<Groups />, 'cycle-1')
+  const view = render(<Groups />, { wrapper: BrowserRouter })
+  await waitFor(() => expect(screen.getByRole('link', { name: 'cycle-1' })).toHaveFocus())
+  const moved = screen.getByRole('link', { name: 'cycle-2' })
+  act(() => moved.focus())
+
+  // 옮긴 링크의 행이 사라져 초점을 잃어도, 이미 떠났으니 되돌리지 않는다.
+  view.rerender(<Groups mine={false} />)
+  expect(document.body).toHaveFocus()
 })

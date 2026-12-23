@@ -56,4 +56,19 @@ describe('맡은 이슈 타일 선택', () => {
     expect(screen.getByTestId('upcoming-tile-dueSoon')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('overview-upcoming-list')).toHaveTextContent('마감 임박 일')
   })
+
+  test('되살린 타일은 건수가 있을 때만 보인다 — 0건이면 건수 있는 첫 타일, 재조회로 건수가 생기면 열었던 타일', () => {
+    const ui = (data: Upcoming) => (
+      <MemoryRouter>
+        <UpcomingCard upcoming={data} today="2026-11-10" initialGroupKey="upcoming-other" />
+      </MemoryRouter>
+    )
+    const empty = upcoming({ dueSoon: 1, dueSoonTop: [createUpcomingItem(3, '마감 임박 일', '2026-11-13')] })
+    const { rerender } = render(ui(empty))
+    expect(screen.getByTestId('upcoming-tile-dueSoon')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('overview-upcoming-list')).toHaveTextContent('마감 임박 일')
+
+    rerender(ui({ ...empty, other: 1, otherTop: [createUpcomingItem(2, '그 밖의 일', null)] }))
+    expect(screen.getByTestId('upcoming-tile-other')).toHaveAttribute('aria-pressed', 'true')
+  })
 })
