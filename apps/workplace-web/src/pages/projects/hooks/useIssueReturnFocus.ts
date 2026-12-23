@@ -10,8 +10,6 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { focusRow } from '@/hooks/useListFocusRescue';
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit';
 import { liveHistoryKey } from '@/lib/historyParam';
-import { formatIssueKey } from '@/lib/issueKey';
-import type { IssueResponse } from '@/types/issue';
 
 /** 묶음(그룹 tbody·구간·열·레인) 루트에 다는 속성 — 값은 묶음 키. 돌아온 화면에서 열었던 묶음을 다시 찾는다. */
 const ROW_GROUP_ATTR = 'data-row-group';
@@ -86,7 +84,6 @@ export function useOpenedGroupKey(): string | null {
  */
 export function useIssueReturnFocus({
   root,
-  items,
   settled,
   enabled,
   pinRow,
@@ -94,14 +91,15 @@ export function useIssueReturnFocus({
 }: {
   /** 목록 스크롤 영역 — 결과가 비어 빈 상태를 그린 때는 그 요소. */
   root: HTMLElement | null;
-  /** 불러온 이슈 전부(창 밖 행 포함) — 창 렌더링하는 목록만 준다. */
-  items?: readonly IssueResponse[];
   /** 재조회까지 끝난 확정 결과인가. */
   settled: boolean;
   /** 모바일이면 false(터치 초점, WP-2057 선례). */
   enabled: boolean;
-  /** 창 밖 행을 그리게 한다 — 창 렌더링하는 목록만 준다. */
-  pinRow?: (issueNumber: number) => void;
+  /**
+   * 그 묶음(평면 목록은 null, 생략하면 어느 묶음이든)에 불러온 행이 있으면 창 밖이어도 그리게 하고 true, 없으면 false
+   * — 창 렌더링하는 목록만 준다. true 는 다음 렌더에 그 묶음 키를 가진 행이 그려진다는 약속이다(어기면 초점이 끝없이 기다린다).
+   */
+  pinRow?: (issueKey: string, groupKey?: string | null) => boolean;
   /** 그 묶음의 불러온 건수와 다음 페이지 받기 — 페이지를 나눠 받는 목록만 준다. 묶음을 모르면 null. */
   pager?: (groupKey: string | null) => ReturnPager | null;
 }): { onClickCapture: (e: React.MouseEvent<HTMLElement>) => void } {
@@ -187,14 +185,8 @@ export function useIssueReturnFocus({
       give(opened);
       return;
     }
-    // 다른 묶음의 같은 이슈 행 — 열었던 묶음이 아직 오는 중일 수 있어 확정될 때까지 쓰지 않는다(묶음을 따로 받는 화면, WP-3283).
-    const other = rows.at(0);
-    const item = !other && pinRow && items?.find((i) => formatIssueKey(i.projectKey, i.number) === pending.issueKey);
-    if (item) {
-      // 창 렌더링 밖 — 그리게 한 뒤 다음 렌더에서 다시 찾는다.
-      pinRow(item.number);
-      return;
-    }
+    // 열었던 묶음의 행이 창 렌더링 밖 — 다른 묶음의 행보다 먼저, 그리게 한 뒤 다음 렌더에서 다시 찾는다(WP-3345).
+    if (pinRow?.(pending.issueKey, pending.groupKey)) return;
     if (!settled) {
       awaitingLoadRef.current = false;
       return;
@@ -209,11 +201,15 @@ export function useIssueReturnFocus({
     }
     // 방금 부른 이어 받기의 시작을 아직 못 봤다 — 확정이 옛 상태다. 건수가 이미 늘었으면 받기가 끝난 것이다.
     if (awaitingLoadRef.current && page && page.loaded <= triedLoadedRef.current) return;
+    // 다른 묶음의 같은 이슈 행 — 열었던 묶음이 아직 오는 중일 수 있어 확정될 때까지 쓰지 않는다(묶음을 따로 받는 화면, WP-3283).
+    const other = rows.at(0);
     if (other) {
       // 열었던 묶음에는 없는 것이 확정 — 옮겨 간 묶음의 행에 준다.
       give(other);
       return;
     }
+    // 옮겨 간 묶음의 행이 창 밖 — 그리게 한 뒤 다음 렌더에서 위의 other 로 준다.
+    if (pinRow?.(pending.issueKey)) return;
     // 빠진 것이 확정 — 목록 자리에 주고 마친다.
     pendingRef.current = null;
     focusRow(root);

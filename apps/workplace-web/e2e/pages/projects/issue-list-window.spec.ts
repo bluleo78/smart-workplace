@@ -4,7 +4,7 @@
 // 여기서는 브라우저에서만 판정되는 것만 둔다: DOM 행 수 감소·끝까지 스크롤 길이, Tab 초점 유지, 묶음 보기 앵커 보정.
 // 상세를 닫고 돌아왔을 때 열었던 행의 초점 복귀(WP-3253, 창 밖 행 포함)도 실제 Enter·Esc 와 화면 안 여부로 여기서 본다.
 // 전체선택(창 밖 행 포함)·스크롤로 새로 그려진 행 클릭 이동은 IssueListView.window.test.tsx 가 지킨다(WP-2419).
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mockApi } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
@@ -12,6 +12,7 @@ import { createIssue, createIssueDetail, createIssueSearchResponse } from '../..
 import { createMember, createProject } from '../../factories/project.factory';
 import { gate, nextFrame } from '../../fixtures/wait';
 import type { IssuePriority } from '../../../src/types/issue';
+import type { UserSummary } from '../../../src/types/user';
 
 const KEY = 'WP';
 /** 목록 건수 — 창 렌더링 임계(100)를 충분히 넘는 값. */
@@ -55,17 +56,37 @@ async function mockDetail(page: Page, n: number) {
   for (const sub of ['watchers', 'labels', 'attachments']) await mockApi(page, 'GET', `${base}/${sub}`, []);
 }
 
-/** 제목 링크에서 Enter 로 상세를 열고, 상세가 그려진 뒤 Esc 로 닫아 목록 주소로 돌아온다(WP-3253). */
-async function openByEnterAndCloseByEsc(page: Page, n: number) {
-  await titleLink(page, n).focus();
+/**
+ * 제목 링크에서 Enter 로 상세를 열고, 상세가 그려진 뒤 Esc 로 닫아 목록 주소로 돌아온다(WP-3253).
+ * 같은 번호의 행이 여러 그룹에 보이면 `link` 로 열 행을 고르고(WP-3345), `onDetail` 은 상세에 머무는 동안 할 일이다.
+ */
+async function openByEnterAndCloseByEsc(
+  page: Page,
+  n: number,
+  { link = titleLink(page, n), onDetail }: { link?: Locator; onDetail?: () => Promise<void> } = {},
+) {
+  await link.focus();
   // 목록 주소는 여는 시점의 것을 그대로 쓴다 — 닫기는 이 주소로 되감는 것이다.
   const listUrl = page.url();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/issues/${n}$`));
   // 상세가 그려지기 전에 누른 Esc 는 닫기로 이어지지 않는다.
   await expect(page.getByTestId('issue-back')).toBeVisible();
+  await onDetail?.();
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(listUrl);
+}
+
+/** 목록 끝까지 내린다 — 다음 쪽이 붙거나 추정 높이가 실제 높이로 바뀌면 끝이 멀어지므로 target 이 보일 때까지 되풀이한다. */
+async function scrollToEndUntilVisible(page: Page, target: Locator) {
+  await expect
+    .poll(async () => {
+      await page.getByTestId('issue-list-scroll').evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      return target.isVisible();
+    })
+    .toBe(true);
 }
 
 /** 지금 DOM 에 그려진 행(issue-row-<번호> tr)의 수. 스페이서 tr 은 testid 가 없어 세지 않는다. */
@@ -258,14 +279,7 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     // 처음 화면에는 그려지지 않는 아래쪽 행이다(대조).
     await expect(page.getByTestId(`issue-row-${TOTAL}`)).toHaveCount(0);
 
-    await expect
-      .poll(async () => {
-        await page.getByTestId('issue-list-scroll').evaluate((el) => {
-          el.scrollTop = el.scrollHeight;
-        });
-        return page.getByTestId(`issue-row-${TOTAL}`).isVisible();
-      })
-      .toBe(true);
+    await scrollToEndUntilVisible(page, page.getByTestId(`issue-row-${TOTAL}`));
     await openByEnterAndCloseByEsc(page, TOTAL);
 
     // 돌아온 뒤에는 테스트가 스크롤하지 않는다 — 화면에 들어오는 것까지 앱의 몫이다.
@@ -331,5 +345,77 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     const after = await scroll.evaluate((el) => el.scrollTop);
     expect(Math.abs(after - before)).toBeLessThanOrEqual(40);
     expect(await renderedRowCount(page)).toBeLessThan(100);
+  });
+
+  // 담당자 그룹에서는 함께 맡은 이슈가 여러 그룹에 보인다 — 목록 캐시가 비워져 첫 쪽부터 다시 받는 동안에도
+  // 위쪽 그룹(창 안)의 행이 아니라 열었던 아래쪽 그룹(창 밖)의 행이 초점을 받아야 한다(WP-3345).
+  // 캐시가 남아 있으면 첫 그리기가 전체 행을 그려 결함이 나지 않으므로, 시계를 넘겨 캐시를 비운다.
+  test('목록 캐시가 비워진 뒤 돌아와도, 담당자 그룹 둘에 보이는 이슈는 열었던 아래쪽 그룹의 행이 초점을 받는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    // 담당자 그룹은 이름순 — 가영(위) → 나리 → 하준(아래).
+    const [gayoung, nari, hajun]: UserSummary[] = ['가영', '나리', '하준'].map((name, i) => ({
+      id: 11 + i,
+      username: `user${11 + i}@example.com`,
+      name,
+      kind: 'HUMAN',
+    }));
+    const make = (number: number, assignees: UserSummary[]) =>
+      createIssue({ id: number, number, title: `창 렌더링 이슈 ${number}`, assignees });
+    // 1쪽 150건(가영 4건·나리 146건), 2쪽은 하준 20건 뒤에 가영·하준이 함께 맡은 1건.
+    const page1 = Array.from({ length: 150 }, (_, i) => make(i + 1, [i < 4 ? gayoung : nari]));
+    const shared = 171;
+    const page2 = [...Array.from({ length: 20 }, (_, i) => make(151 + i, [hajun])), make(shared, [gayoung, hajun])];
+    const issuesPath = `/api/v1/projects/${KEY}/issues`;
+    await mockApi(page, 'GET', `/api/v1/projects/${KEY}`, createProject());
+    await mockApi(page, 'GET', `${issuesPath}/group-counts`, {
+      groupBy: 'assignee',
+      groups: [
+        { key: String(gayoung.id), count: 5 },
+        { key: String(nari.id), count: 146 },
+        { key: String(hajun.id), count: 21 },
+      ],
+    });
+    await page.route(
+      (url) => url.pathname === issuesPath,
+      (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const hasCursor = new URL(route.request().url()).searchParams.has('cursor');
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(hasCursor ? createIssueSearchResponse(page2, null) : createIssueSearchResponse(page1, 'c2')),
+        });
+      },
+    );
+    await mockDetail(page, shared);
+    const firstPageRequests = trackRequests(page, 'GET', (url) => url.pathname === issuesPath && !url.searchParams.has('cursor'));
+
+    // 캐시 수명(gcTime) 타이머를 넘길 수 있게 앱이 뜨기 전에 시계를 갈아 끼운다.
+    await page.clock.install();
+    await page.goto(`/projects/${KEY}?group=assignee`);
+    const linkIn = (user: UserSummary) =>
+      page.locator(`[data-row-group="u-${user.id}"] tr[data-menu-origin="${KEY}-${shared}"] a[data-row-title]`);
+    const link = linkIn(hajun);
+    // 끝까지 내려 2쪽을 받고 맨 아래 하준 그룹의 행까지 간다.
+    await scrollToEndUntilVisible(page, link);
+
+    let requestsBeforeReturn = 0;
+    await openByEnterAndCloseByEsc(page, shared, {
+      link,
+      onDetail: async () => {
+        requestsBeforeReturn = firstPageRequests.count();
+        await page.clock.fastForward('40:00');
+      },
+    });
+
+    // 돌아온 뒤에는 테스트가 스크롤하지 않는다 — 이어 받기와 화면에 들어오는 것까지 앱의 몫이다.
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    await nextFrame(page);
+    await expect(link).toBeInViewport();
+    expect(await renderedRowCount(page)).toBeLessThan(100);
+    // 위쪽 가영 그룹에도 같은 이슈의 행이 있다(대조) — 없으면 이 테스트는 그룹을 가리는지 재지 못한다.
+    await expect(linkIn(gayoung)).toHaveCount(1);
+    // 캐시가 정말 비워졌다(대조) — 남아 있었다면 첫 쪽을 다시 요청하지 않고도 통과할 수 있다.
+    expect(firstPageRequests.count()).toBeGreaterThan(requestsBeforeReturn);
   });
 });

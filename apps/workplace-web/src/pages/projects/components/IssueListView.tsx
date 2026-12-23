@@ -49,7 +49,7 @@ import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { columnHeadCells, issueListColumnCount, issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
 import { countsJudgments, headerCount } from './issueListHeaderCount';
 import { ISSUE_LIST_COLUMN_COUNT_MOBILE, IssueRow } from './IssueListRow';
-import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices, rowPinKey } from './issueListWindow';
+import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices, returnRowNumber, rowPinKey } from './issueListWindow';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
 import { SortableTh } from './IssueSortHeader';
 
@@ -301,16 +301,19 @@ export function IssueListView({
   // 끌기 중인 이슈 번호 — 끌다가 자동 스크롤돼 원본 행이 창 밖으로 나가 unmount 되면 dnd-kit 이 끌기 데이터를 잃어 놓기가 무시되므로 늘 그린다.
   // provider 밖(null)이면 끌기가 없다.
   const dragNumber = useIssueDnd()?.activeIssue?.number ?? null;
-  /** 번호로 행을 고정한다(상세에서 돌아온 창 밖 행) — null 이면 푼다. */
-  const pinRow = useCallback((number: number | null) => pinKey(number == null ? null : rowPinKey(number)), [pinKey]);
+  // 돌아온 초점이 찾는 행이 창 밖이면 초점 행 고정으로 그리게 한다(WP-3345).
+  const pinReturnRow = (issueKey: string, groupKey?: string | null): boolean => {
+    const number = returnRowNumber(entries, issueKey, groupKey);
+    if (number != null) pinKey(rowPinKey(number));
+    return number != null;
+  };
 
-  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253). 창 밖 행은 초점 행 고정(pinRow)으로 그리게 한다.
+  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253).
   const returnFocus = useIssueReturnFocus({
     root: scrollEl ?? emptyEl,
-    items,
     settled: data != null && !searchQuery.isFetching && !refreshing,
     enabled: !isMobile,
-    pinRow,
+    pinRow: pinReturnRow,
     // 캐시가 비어 첫 페이지만 돌아왔으면 열 때 불러온 만큼 이어 받는다(WP-3283). 평면 목록은 묶음과 무관하게 한 쿼리다.
     pager: () => toReturnPager(items.length, searchQuery.hasNextPage, searchQuery.fetchNextPage),
   });

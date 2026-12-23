@@ -1,13 +1,14 @@
 // issueListWindow — 이슈 목록 창 렌더링(WP-2241)이 쓰는 항목 배열과 높이.
 // 그룹 머리·이슈 행을 한 줄로 늘어놓은 "항목" 단위로 행 범위를 계산해야 접힌 그룹·머리 행까지 같은 오프셋 표에 담긴다.
 // 이 파일은 DOM 을 모르는 순수 함수만 둔다(범위 계산은 lib/rowWindow, 구독은 hooks/useRowWindow).
+import { formatIssueKey } from '@/lib/issueKey'
 import type { RowWindowSegment } from '@/lib/rowWindow'
 import type { IssueResponse } from '@/types/issue'
 
-/** 목록의 한 줄 — 그룹 머리, 또는 이슈 행(groupKey 는 그룹 모드에서 속한 그룹, 평면이면 null). */
+/** 목록의 한 줄 — 그룹 머리, 또는 이슈 행(number 는 여러 프로젝트를 함께 보면 겹칠 수 있어 issueKey 를 함께 둔다. groupKey 는 그룹 모드에서 속한 그룹, 평면이면 null). */
 export type ListEntry =
   | { kind: 'head'; groupKey: string }
-  | { kind: 'row'; number: number; groupKey: string | null }
+  | { kind: 'row'; number: number; issueKey: string; groupKey: string | null }
 
 /**
  * 화면에 그려지는 순서대로 항목을 만든다.
@@ -19,12 +20,14 @@ export function buildListEntries(
   groups: { key: string; issues: IssueResponse[] }[] | null,
   collapsed: ReadonlySet<string>,
 ): ListEntry[] {
-  if (!groups) return items.map((it) => ({ kind: 'row', number: it.number, groupKey: null }))
+  if (!groups) return items.map((it) => ({ kind: 'row', number: it.number, issueKey: formatIssueKey(it.projectKey, it.number), groupKey: null }))
   const entries: ListEntry[] = []
   for (const g of groups) {
     entries.push({ kind: 'head', groupKey: g.key })
     if (collapsed.has(g.key)) continue
-    for (const it of g.issues) entries.push({ kind: 'row', number: it.number, groupKey: g.key })
+    for (const it of g.issues) {
+      entries.push({ kind: 'row', number: it.number, issueKey: formatIssueKey(it.projectKey, it.number), groupKey: g.key })
+    }
   }
   return entries
 }
@@ -70,6 +73,18 @@ export function entryKey(entry: ListEntry): string {
 /** 초점 고정(useRowFocusPin)의 행 키 — 묶음과 무관하게 번호만 쓴다. 상태를 바꿔 묶음이 달라지거나 여러 묶음에 보여도 같은 키다(WP-3302). */
 export function rowPinKey(number: number): string {
   return `row:${number}`
+}
+
+/**
+ * 상세에서 돌아온 초점이 찾는 행의 이슈 번호 — 그 묶음 키를 가진 행이 없으면 null(WP-3345).
+ * groupKey 는 행이 가진 묶음 키 그대로 비교한다(평면 행은 null). 생략하면 어느 묶음이든 본다.
+ * 실제로 그리는 항목에서 찾아야 한다 — 접힌 그룹이나 묶음 방식이 바뀐 목록에서 있다고 답하면 오지 않을 행을 끝없이 기다린다.
+ */
+export function returnRowNumber(entries: readonly ListEntry[], issueKey: string, groupKey?: string | null): number | null {
+  for (const e of entries) {
+    if (e.kind === 'row' && e.issueKey === issueKey && (groupKey === undefined || e.groupKey === groupKey)) return e.number
+  }
+  return null
 }
 
 /** 항목의 초점 고정 키 — 행은 rowPinKey, 그룹 머리는 `head:<그룹 키>`. 스크롤 앵커용 entryKey 와 달리 같은 이슈의 행은 키가 같다. */

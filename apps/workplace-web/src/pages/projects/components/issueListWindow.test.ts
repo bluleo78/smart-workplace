@@ -4,17 +4,18 @@ import { describe, expect, test } from 'vitest'
 import type { IssueResponse } from '@/types/issue'
 
 import { createIssue } from '../../../../e2e/factories/issue.factory'
-import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices } from './issueListWindow'
+import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices, returnRowNumber } from './issueListWindow'
 
 const issue = (n: number): IssueResponse => createIssue({ id: n, number: n })
+const keyOf = (n: number) => `${issue(n).projectKey}-${n}`
 
 describe('buildListEntries', () => {
   test('평면 목록은 행 항목만 순서대로 만든다', () => {
     const entries = buildListEntries([issue(1), issue(2), issue(3)], null, new Set())
     expect(entries).toEqual([
-      { kind: 'row', number: 1, groupKey: null },
-      { kind: 'row', number: 2, groupKey: null },
-      { kind: 'row', number: 3, groupKey: null },
+      { kind: 'row', number: 1, issueKey: keyOf(1), groupKey: null },
+      { kind: 'row', number: 2, issueKey: keyOf(2), groupKey: null },
+      { kind: 'row', number: 3, issueKey: keyOf(3), groupKey: null },
     ])
   })
 
@@ -26,8 +27,8 @@ describe('buildListEntries', () => {
     const entries = buildListEntries([], groups, new Set(['b']))
     expect(entries).toEqual([
       { kind: 'head', groupKey: 'a' },
-      { kind: 'row', number: 1, groupKey: 'a' },
-      { kind: 'row', number: 2, groupKey: 'a' },
+      { kind: 'row', number: 1, issueKey: keyOf(1), groupKey: 'a' },
+      { kind: 'row', number: 2, issueKey: keyOf(2), groupKey: 'a' },
       { kind: 'head', groupKey: 'b' },
     ])
   })
@@ -72,13 +73,13 @@ describe('clipSegments', () => {
 
 describe('entryKey', () => {
   test('행은 번호와 그룹(없으면 flat), 머리는 그룹 키로 항목을 유일하게 가리킨다', () => {
-    expect(entryKey({ kind: 'row', number: 7, groupKey: 'HIGH' })).toBe('row:7@HIGH')
-    expect(entryKey({ kind: 'row', number: 7, groupKey: null })).toBe('row:7@flat')
+    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'HIGH' })).toBe('row:7@HIGH')
+    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: null })).toBe('row:7@flat')
     expect(entryKey({ kind: 'head', groupKey: 'HIGH' })).toBe('head:HIGH')
   })
 
   test('같은 번호가 여러 그룹에 있어도 키가 다르다', () => {
-    expect(entryKey({ kind: 'row', number: 7, groupKey: 'a' })).not.toBe(entryKey({ kind: 'row', number: 7, groupKey: 'b' }))
+    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'a' })).not.toBe(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'b' }))
   })
 })
 
@@ -120,5 +121,36 @@ describe('pinnedEntryIndices', () => {
 
   test('아무것도 없으면 빈 집합이다', () => {
     expect(pinnedEntryIndices(entries, { focusedKey: null, menuNumber: null })).toEqual(new Set())
+  })
+})
+
+describe('returnRowNumber', () => {
+  const a = { key: 'a', issues: [issue(1), issue(2)] }
+  const none = new Set<string>()
+  const both = [a, { key: 'b', issues: [issue(3), issue(1)] }]
+
+  test('묶음을 주면 그 묶음에 있을 때만, 생략하면 어느 묶음에 있든 번호를 준다', () => {
+    const onlyA = buildListEntries([], [a, { key: 'b', issues: [issue(3)] }], none)
+    expect(returnRowNumber(buildListEntries([], both, none), keyOf(1), 'b')).toBe(1)
+    expect(returnRowNumber(onlyA, keyOf(1), 'b')).toBeNull()
+    expect(returnRowNumber(onlyA, keyOf(1))).toBe(1)
+  })
+
+  test('접힌 그룹의 행은 없는 것으로 본다', () => {
+    expect(returnRowNumber(buildListEntries([], both, new Set(['b'])), keyOf(1), 'b')).toBeNull()
+    expect(returnRowNumber(buildListEntries([], both, new Set(['a', 'b'])), keyOf(1))).toBeNull()
+  })
+
+  test('평면 목록의 묶음은 null 이다 — 묶음 방식이 바뀌어 돌아오면 열었던 묶음에는 없다', () => {
+    const flat = buildListEntries([issue(1)], null, none)
+    expect(returnRowNumber(flat, keyOf(1), null)).toBe(1)
+    expect(returnRowNumber(flat, keyOf(1))).toBe(1)
+    expect(returnRowNumber(flat, keyOf(1), 'cycle-2')).toBeNull()
+    expect(returnRowNumber(buildListEntries([], both, none), keyOf(1), null)).toBeNull()
+  })
+
+  test('번호가 같아도 다른 프로젝트의 이슈는 아니다', () => {
+    const other = createIssue({ id: 9, number: 1, projectKey: 'OTHER' })
+    expect(returnRowNumber(buildListEntries([other], null, none), keyOf(1))).toBeNull()
   })
 })
