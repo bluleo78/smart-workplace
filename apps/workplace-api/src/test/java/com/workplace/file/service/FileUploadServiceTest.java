@@ -5,8 +5,12 @@ import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.exception.FileNotFoundException;
@@ -18,9 +22,12 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.user.AvatarTestImages;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
@@ -36,7 +44,7 @@ class FileUploadServiceTest extends IntegrationTestBase {
   @Autowired private FileUploadService fileUploadService;
 
   @Autowired private DSLContext dsl;
-  @Autowired private FileStore fileStore;
+  @MockitoSpyBean private FileStore fileStore;
   @MockitoSpyBean private ThumbnailGenerator thumbnailGenerator;
 
   private Long testUserId;
@@ -680,14 +688,196 @@ class FileUploadServiceTest extends IntegrationTestBase {
     assertThat(c.originalName()).isEqualTo("doc.txt");
   }
 
+  private int thumbnailAttemptsOf(Long fileId) {
+    return dsl.select(FILE.THUMBNAIL_ATTEMPTS)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOne(FILE.THUMBNAIL_ATTEMPTS);
+  }
+
+  private String storagePathOf(Long fileId) {
+    return dsl.select(FILE.STORAGE_PATH)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOne(FILE.STORAGE_PATH);
+  }
+
+  /** 썸네일이 이미 만들어진 PNG 원본 — 준비 중의 생성기 호출 기록은 지워 둔다. */
+  private long thumbnailedSource() throws IOException {
+    UploadSource staged =
+        fileUploadService.stageForDrive(UploadSource.ofBytes("a.png", "image/png", tinyPng()), GB);
+    long id = fileUploadService.uploadForDrive(staged, testUserId, GB).id();
+    assertThat(thumbnailPathOf(id)).isNotNull();
+    clearInvocations(thumbnailGenerator);
+    return id;
+  }
+
+  /** WP-3277: 복사본은 원본 썸네일을 파일째 복사해 갖는다(디코드 없음). */
+  @Test
+  void copyFile_copiesThumbnail_withoutDecoding() throws IOException {
+    long src = thumbnailedSource();
+
+    long copy = fileUploadService.copyFile(src, otherUserId);
+
+    String thumbnail = thumbnailPathOf(copy);
+    assertThat(thumbnail).isNotNull().isNotEqualTo(thumbnailPathOf(src));
+    assertThat(Path.of(thumbnail).isAbsolute()).isFalse();
+    assertThat(Path.of(thumbnail).getFileName().toString()).startsWith("thumb_").endsWith(".png");
+    assertThat(Path.of(thumbnail).getParent()).isEqualTo(Path.of(storagePathOf(copy)).getParent());
+    assertThat(fileStore.readAllBytes(thumbnail))
+        .isEqualTo(fileStore.readAllBytes(thumbnailPathOf(src)));
+    assertThat(retryAtOf(copy)).isNull();
+    verifyNoInteractions(thumbnailGenerator);
+  }
+
+  /** WP-3277: 원본에 썸네일이 없으면 스케줄러가 만들도록 재시도 표시를 남긴다. */
+  @Test
+  void copyFile_imageWithoutThumbnail_marksRetry() throws IOException {
+    long src =
+        fileUploadService
+            .upload(UploadSource.ofBytes("a.png", "image/png", tinyPng()), testUserId)
+            .id();
+
+    long copy = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(thumbnailPathOf(copy)).isNull();
+    assertThat(retryAtOf(copy)).isNotNull().isBeforeOrEqualTo(OffsetDateTime.now());
+    verifyNoInteractions(thumbnailGenerator);
+  }
+
+  /** WP-3277: 만들다 실패한 횟수를 물려받는다 — 상한까지 실패한 이미지를 복사로 다시 디코드하지 않게. */
+  @Test
+  void copyFile_inheritsThumbnailAttempts() throws IOException {
+    long src =
+        fileUploadService
+            .upload(UploadSource.ofBytes("a.png", "image/png", tinyPng()), testUserId)
+            .id();
+    dsl.update(FILE).set(FILE.THUMBNAIL_ATTEMPTS, 2).where(FILE.ID.eq(src)).execute();
+
+    long retried = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(thumbnailAttemptsOf(retried)).isEqualTo(2);
+    assertThat(retryAtOf(retried)).isNotNull();
+
+    dsl.update(FILE)
+        .set(FILE.THUMBNAIL_ATTEMPTS, ThumbnailRetryScheduler.MAX_ATTEMPTS)
+        .setNull(FILE.THUMBNAIL_RETRY_AT)
+        .where(FILE.ID.eq(src))
+        .execute();
+
+    long givenUp = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(thumbnailAttemptsOf(givenUp)).isEqualTo(ThumbnailRetryScheduler.MAX_ATTEMPTS);
+    assertThat(retryAtOf(givenUp)).isNull();
+  }
+
+  /** WP-3277: 행에는 썸네일 경로가 있는데 파일이 없어도 복사는 성공하고 재시도 표시가 남는다. */
+  @Test
+  void copyFile_thumbnailFileMissing_marksRetry() throws IOException {
+    long src = thumbnailedSource();
+    fileStore.deleteIfExists(thumbnailPathOf(src));
+    // 마지막 시도에 성공한 원본 — 만들어진 적이 있으므로 실패 횟수를 물려받지 않는다.
+    dsl.update(FILE)
+        .set(FILE.THUMBNAIL_ATTEMPTS, ThumbnailRetryScheduler.MAX_ATTEMPTS)
+        .where(FILE.ID.eq(src))
+        .execute();
+
+    long copy = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(thumbnailPathOf(copy)).isNull();
+    assertThat(thumbnailAttemptsOf(copy)).isZero();
+    assertThat(retryAtOf(copy)).isNotNull();
+  }
+
+  /** WP-3277: 썸네일 복사 실패는 원본 복사를 막지 않고, 쓰다 만 썸네일은 지운다. */
+  @Test
+  void copyFile_thumbnailCopyFails_keepsCopy_andMarksRetry() throws IOException {
+    long src = thumbnailedSource();
+    AtomicReference<String> partial = new AtomicReference<>();
+    doAnswer(
+            invocation -> {
+              String dest = invocation.getArgument(1);
+              partial.set(dest);
+              fileStore.storeBytes(dest, new byte[] {1, 2, 3});
+              throw new UncheckedIOException(new IOException("저장소 오류"));
+            })
+        .when(fileStore)
+        .copy(eq(thumbnailPathOf(src)), any());
+
+    long copy = fileUploadService.copyFile(src, testUserId);
+
+    FileContentResult content = fileUploadService.getFileContentTrusted(copy);
+    try (InputStream in = content.resource().getInputStream()) {
+      assertThat(in.readAllBytes()).isEqualTo(tinyPng());
+    }
+    assertThat(thumbnailPathOf(copy)).isNull();
+    assertThat(retryAtOf(copy)).isNotNull();
+    assertThat(partial.get()).isNotNull();
+    assertThat(fileStore.exists(partial.get())).isFalse();
+  }
+
+  /** WP-3277: 이미지가 아니거나 10MB 를 넘는 이미지의 복사본에는 썸네일도 표시도 없다. */
+  @Test
+  void copyFile_notThumbnailTarget_leavesNoMark() throws IOException {
+    byte[] png = tinyPng();
+    long text =
+        fileUploadService.upload(UploadSource.ofBytes("a.txt", "text/plain", png), testUserId).id();
+    UploadSource bigSource =
+        new UploadSource(
+            "big.png",
+            "image/png",
+            10L * 1024 * 1024 + 1,
+            (store, path) -> store.storeBytes(path, png));
+    long big = fileUploadService.uploadForDrive(bigSource, testUserId, GB).id();
+
+    for (long src : List.of(text, big)) {
+      long copy = fileUploadService.copyFile(src, testUserId);
+
+      assertThat(thumbnailPathOf(copy)).isNull();
+      assertThat(retryAtOf(copy)).isNull();
+    }
+  }
+
+  /** WP-3277: 복사 트랜잭션이 롤백되면 새로 쓴 복사본과 썸네일이 디스크에 남지 않는다. */
+  @Test
+  void copyFile_rolledBack_deletesCopiedFiles() throws IOException {
+    long src = thumbnailedSource();
+    String srcPath = storagePathOf(src);
+    String srcThumbnail = thumbnailPathOf(src);
+    long copy = fileUploadService.copyFile(src, testUserId);
+    String copyPath = storagePathOf(copy);
+    String copyThumbnail = thumbnailPathOf(copy);
+    assertThat(copyThumbnail).isNotNull();
+
+    // 지워진 것과 애초에 없던 것을 가른다.
+    assertThat(fileStore.exists(copyPath)).isTrue();
+    assertThat(fileStore.exists(copyThumbnail)).isTrue();
+
+    TestTransaction.flagForRollback();
+    TestTransaction.end();
+
+    assertThat(fileStore.exists(copyPath)).isFalse();
+    assertThat(fileStore.exists(copyThumbnail)).isFalse();
+    // 원본 행도 롤백돼 @AfterEach 가 못 찾으므로 여기서 지운다.
+    fileStore.deleteIfExists(srcPath);
+    fileStore.deleteIfExists(srcThumbnail);
+  }
+
   @AfterEach
   void cleanupUploadedFilesFromDisk() {
     // 상대경로로 저장된 파일을 fileStore.deleteIfExists() 로 정리(Path.of() 직접 사용 시 CWD 기준으로 해석되어 오류).
-    List<String> paths =
-        dsl.select(FILE.STORAGE_PATH)
-            .from(FILE)
-            .where(FILE.UPLOADED_BY.eq(testUserId).or(FILE.UPLOADED_BY.eq(otherUserId)))
-            .fetchInto(String.class);
+    // 썸네일도 함께 지운다 — 미리 만든 원본 썸네일은 롤백 정리가 걸리지 않는다(WP-3277).
+    List<String> paths = new ArrayList<>();
+    dsl.select(FILE.STORAGE_PATH, FILE.THUMBNAIL_PATH)
+        .from(FILE)
+        .where(FILE.UPLOADED_BY.eq(testUserId).or(FILE.UPLOADED_BY.eq(otherUserId)))
+        .forEach(
+            r -> {
+              paths.add(r.value1());
+              if (r.value2() != null) {
+                paths.add(r.value2());
+              }
+            });
     for (String p : paths) {
       try {
         fileStore.deleteIfExists(p);

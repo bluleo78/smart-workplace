@@ -324,7 +324,7 @@ public class DriveFolderService {
    * 복사 — 폴더 서브트리 전체를 대상 부모 밑으로 재귀 복제. 각 파일은 blob 물리 복제(영구).
    *
    * <p>단일 `@Transactional` — 중간 실패 시 복제된 모든 folder·file·drive_file row 가 함께 롤백된다(부분 커밋 없음). 단일 txn
-   * 이라 임시-expiry→promote 단계는 불필요. 디스크 blob 고아 가능성(드문 실패경로)은 copyFile 주석 참조.
+   * 이라 임시-expiry→promote 단계는 불필요. 롤백 때 디스크 blob 을 지우는 규칙은 copyFile 주석 참조.
    */
   @Transactional
   public DriveFolderResponse copy(long callerId, long folderId, Long targetParentId)
@@ -341,7 +341,7 @@ public class DriveFolderService {
       throw new DriveDuplicateNameException(src.name());
     }
     // 쿼터 강제(WP-697): 서브트리 파일을 모두 새 blob 으로 복제하므로 파일 복사·업로드와 같이 advisory lock + 검사를 한다.
-    // 복제 전에 합계로 한 번 검사해 넘치면 blob 을 하나도 만들지 않는다(파일마다 검사하면 실패 전 복제분이 디스크 고아로 남는다).
+    // 복제 전에 합계로 한 번 검사해 넘치면 blob 을 하나도 만들지 않는다(파일마다 검사하면 롤백 때 지울 파일을 헛되이 복제한다).
     quota.assertWithinQuotaLocked(folders.sumLiveFileBytesInSubtree(folderId));
     long newRootId =
         copyTree(callerId, spaceId, folderId, targetParentId, src.name(), new HashSet<>());
