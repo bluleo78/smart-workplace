@@ -122,9 +122,12 @@ export function MailAccountDialog({
   // state 는 검사 중에도 버튼을 잠긴 모양(aria-disabled)·「테스트 중…」으로 보이게 한다(EventDialog submittingRef 와 같은 패턴).
   const testingRef = useRef(false);
   const [testing, setTesting] = useState(false);
-  // 열림 세션 번호 — 다이얼로그를 닫았다 다시 열면 올린다. 이전 열림에서 아직 기다리던 onTest 가 늦게 끝나
-  // 새 열림의 잠금을 풀거나 옛 결과(검사 안 한 입력의 통과)를 새 화면에 쓰지 못하게 onTest 가 시작 때의 번호와 비교한다.
-  const testSessionRef = useRef(0);
+  // 저장 진행 잠금(WP-3270) — 저장 중 단추를 disabled 로 두지 않아 누름·칸의 Enter 제출이 그대로 들어온다.
+  // testingRef 와 같은 까닭으로 ref 를 쓴다 — 다시 그려지기 전의 두 번째 제출도 막는다.
+  const savingRef = useRef(false);
+  // 열림 세션 번호 — 다이얼로그를 닫았다 다시 열면 올린다. 이전 열림에서 시작한 비동기 작업(연결 테스트·저장)이 늦게 끝나
+  // 새 열림의 잠금을 풀거나 옛 결과(검사 안 한 입력의 통과)를 쓰거나 새 화면을 닫지 못하게 시작 때의 번호와 비교한다.
+  const openSessionRef = useRef(0);
   // 공급자 선택 — 추가 모드에서만 선택 가능(수정 모드는 기존 provider 고정). null = 아직 고르지 않음.
   const [chosenProvider, setChosenProvider] = useState<MailProvider | null>(null);
   // WP-879: Microsoft 로그인을 켠 워크스페이스는 추가 모드 기본 공급자를 Outlook 으로. 다이얼로그가 페이지에 늘 마운트돼 있어
@@ -142,6 +145,9 @@ export function MailAccountDialog({
   // error=일반 연결 실패, blocked=팝업 차단(window.open null). 메시지 분기를 phase 로 명시(popupRef 비대칭 제거).
   const [oauthPhase, setOauthPhase] = useState<'idle' | 'connecting' | 'error' | 'blocked' | 'cancelled'>('idle');
   const popupRef = useRef<Window | null>(null);
+  // 인증 상태가 바뀔 때 초점을 둘 자리(WP-3270) — Outlook 안내 묶음과 연결 단추
+  const oauthGroupRef = useRef<HTMLDivElement>(null);
+  const connectButtonRef = useRef<HTMLButtonElement>(null);
   const pollRef = useRef<number | null>(null);
 
   // 팝업 결과 수신(postMessage + BroadcastChannel) — connecting 동안에만 듣는다. 결과를 받으면 phase 가 바뀌어 수신이 멈춘다.
@@ -178,6 +184,21 @@ export function MailAccountDialog({
         pollRef.current = null;
       }
     };
+  }, [oauthPhase]);
+
+  // 인증 상태에 맞춰 초점을 옮긴다(WP-3270). 연결 단추는 인증 중에 사라져 그대로 두면 초점이 대화상자 밖(body)·틀로 흩어진다.
+  // 인증 중에는 안내 묶음에 두고, 실패·취소로 단추가 다시 생기면 거기로 돌려준다 — 단, 초점이 묶음이나 그 바깥 틀
+  // (대화상자·body)에 머물러 있을 때만. 사용자가 다른 칸으로 옮겼다면 빼앗지 않는다.
+  useEffect(() => {
+    const group = oauthGroupRef.current;
+    if (!group) return;
+    if (oauthPhase === 'connecting') group.focus();
+    else if (
+      (oauthPhase === 'error' || oauthPhase === 'cancelled') &&
+      document.activeElement?.contains(group)
+    ) {
+      connectButtonRef.current?.focus();
+    }
   }, [oauthPhase]);
 
   // "Outlook 계정 연결" 클릭: 동기 window.open(팝업 차단 회피) → /start → popup.location.
@@ -221,14 +242,20 @@ export function MailAccountDialog({
   // 보이는 실패 결과가 지금 값으로 테스트한 것이 아니다 — 성공한 쪽도 「연결됨」(초록)으로 두지 않고 보조 문구를 붙인다.
   const shownStale = shownResult !== null && !testFresh;
 
+  // 열 때마다 새 세션 — 이전 열림의 진행 중 테스트·저장이 남긴 잠금을 끊고, 그 늦은 결과·해제는 무시된다.
+  // 아래 폼 초기화와 나눈다 — 열린 동안 defaultAiEnabled 가 바뀌어 다시 돌면 저장이 성공해도 창이 닫히지 않는다(WP-3270)
+  useEffect(() => {
+    if (!open) return;
+    openSessionRef.current += 1;
+    testingRef.current = false;
+    setTesting(false);
+    savingRef.current = false;
+  }, [open]);
+
   // 다이얼로그가 열릴 때마다 폼 초기화 + 공급자 초기화
   useEffect(() => {
     if (!open) return;
     setTested(null);
-    // 열 때마다 새 세션 — 이전 열림의 진행 중 테스트가 남긴 잠금을 끊고, 그 테스트의 늦은 결과·해제는 무시된다
-    testSessionRef.current += 1;
-    testingRef.current = false;
-    setTesting(false);
     // OAuth 팝업 상태도 재오픈 시 idle 로 복귀 — stale 한 error/cancelled 잔존 방지
     setOauthPhase('idle');
     popupRef.current = null;
@@ -275,7 +302,7 @@ export function MailAccountDialog({
     testingRef.current = true;
     setTesting(true);
     // 이 호출이 속한 열림 세션 — await 뒤 다이얼로그가 다시 열렸다면(번호가 달라짐) 결과·잠금 해제를 건드리지 않는다
-    const session = testSessionRef.current;
+    const session = openSessionRef.current;
     try {
       const valid = await form.trigger();
       if (!valid) return;
@@ -289,34 +316,43 @@ export function MailAccountDialog({
         isEdit && account
           ? await testConnExisting.mutateAsync({ id: account.id, body })
           : await testConn.mutateAsync(body);
-      if (session === testSessionRef.current) setTested({ result, fingerprint });
+      if (session === openSessionRef.current) setTested({ result, fingerprint });
     } catch (e) {
       // 요청 실패(axios 오류)는 mutation onError 가 이미 토스트로 알렸으니 삼킨다. 그 밖의 오류(schema.parse 등 코드 결함)는 숨기지 않고 다시 던진다.
       if (!isAxiosError(e)) throw e;
     } finally {
       // 성공·검사 실패·오류 어느 쪽이든 잠금을 풀어 다시 누를 수 있게 한다 — 단 다시 열린 새 세션의 잠금은 건드리지 않는다
-      if (session === testSessionRef.current) {
+      if (session === openSessionRef.current) {
         testingRef.current = false;
         setTesting(false);
       }
     }
   };
 
+  const saving = create.isPending || update.isPending;
+
   /** 저장 제출 — 성공 시 다이얼로그 닫기 */
   const onSubmit: SubmitHandler<MailAccountFormData> = async (data) => {
+    // 이미 저장 중이면 무시 — 같은 계정이 두 번 만들어지거나 저장되지 않게 한다(WP-3270).
+    // saving 도 본다 — 저장 중 닫았다 다시 열면 잠금은 새로 시작하지만 앞 요청은 아직 끝나지 않았다.
+    if (savingRef.current || saving) return;
+    savingRef.current = true;
+    const session = openSessionRef.current;
     try {
       if (isEdit && account) {
         await update.mutateAsync({ id: account.id, body: data });
       } else {
         await create.mutateAsync(data);
       }
-      onOpenChange(false);
+      // 성공하면 잠금을 풀지 않는다 — 닫히는 애니메이션 동안 단추가 초점을 쥔 채 남아 Enter 가 한 번 더 저장한다. 다시 열 때 푼다.
+      // 저장 중 닫았다 다시 연 화면은 앞 저장이 끝나도 닫지 않는다 — 새로 입력하던 값이 사라진다.
+      if (session === openSessionRef.current) onOpenChange(false);
     } catch {
-      /* 토스트는 mutation onError 가 처리 */
+      // 실패하면 잠금을 풀어 다시 저장할 수 있게 한다 — 토스트는 mutation onError 가 처리
+      savingRef.current = false;
     }
   };
 
-  const saving = create.isPending || update.isPending;
   // OAuth 공급자는 저장 버튼 자체를 숨김(콜백이 계정 생성). IMAP은 연결 테스트 성공 후 허용.
   const isOAuth = provider === 'M365_GRAPH';
   // 인증 진행 여부 — 진행 안내 리전의 모양·내용과 「다시 시도」 단추 표시가 같은 기준을 쓴다.
@@ -373,7 +409,12 @@ export function MailAccountDialog({
               리전과 내용이 같은 렌더에 생기면 스크린리더가 안내를 건너뛰기 때문이다(WP-1901 리뷰 반려).
               내용이 없는 IMAP 에서는 이 래퍼가 흐름에서 빠진다(sr-only) — 빈 리전이 공급자 칸과 IMAP 칸 사이
               간격을 더 만들지 않고, 안의 리전은 계속 role=status 로 남아 전환 뒤에도 같은 노드다(WP-1934). */}
-          <div className={isOAuth ? 'space-y-4 py-2' : 'sr-only'}>
+          {/* tabIndex=-1 — 인증 중 단추가 사라진 동안 초점을 받아 두는 자리(WP-3270). 탭 순서에는 들지 않는다. */}
+          <div
+            ref={oauthGroupRef}
+            tabIndex={-1}
+            className={isOAuth ? 'space-y-4 py-2 outline-none' : 'sr-only'}
+          >
             {/* 오류 두 개는 polite 리전 밖 — 같은 안내가 alert·status 두 경로로 두 번 읽히지 않게 (WP-1901) */}
             {isOAuth && oauthPhase === 'blocked' && (
               <FormError className={OAUTH_ERROR_BOX_CLASS}>
@@ -387,6 +428,7 @@ export function MailAccountDialog({
             )}
             {/* 진행·취소 안내를 담는 polite 리전 — 인증 중에는 예전처럼 가운데 모아 그린다(flex gap-3 py-4) */}
             <div
+              data-testid="mail-oauth-status"
               role="status"
               aria-live="polite"
               className={isOAuth && connecting ? 'flex flex-col items-center gap-3 py-4 text-center' : 'space-y-4'}
@@ -412,7 +454,7 @@ export function MailAccountDialog({
             {/* 인증 중에는 단추가 없어 빈 상자를 남기지 않는다 */}
             {isOAuth && !connecting && (
               <div className="space-y-4">
-                <Button type="button" className="w-full" onClick={handleConnectOutlook}>
+                <Button ref={connectButtonRef} type="button" className="w-full" onClick={handleConnectOutlook}>
                   {oauthPhase === 'error' || oauthPhase === 'blocked' || oauthPhase === 'cancelled'
                     ? '다시 시도'
                     : 'Outlook 계정 연결'}
@@ -591,17 +633,26 @@ export function MailAccountDialog({
               </p>
 
               {/* 연결 테스트 결과 인라인 표시 */}
-              {shownResult && (
-                <div data-testid="mail-test-result" role="status" className="rounded border p-2 text-sm">
-                  <TestResultRow testId="mail-test-imap" label="IMAP" ok={shownResult.imapOk} error={shownResult.imapError} stale={shownStale} />
-                  <TestResultRow testId="mail-test-smtp" label="SMTP" ok={shownResult.smtpOk} error={shownResult.smtpError} stale={shownStale} />
-                  {shownStale && (
-                    <p data-testid="mail-test-stale" className="mt-1 text-xs text-muted-foreground">
-                      값을 바꿨습니다 — 다시 테스트하세요.
-                    </p>
-                  )}
-                </div>
-              )}
+              {/* 안내 영역은 늘 두고 내용만 바꾼다 — 결과와 같은 렌더에 생긴 리전은 많은 스크린리더가 읽지 않는다(WP-3270).
+                  비었을 때는 sr-only 로 흐름에서 빼 폼 간격(space-y-3)을 더하지 않는다(WP-1934 와 같은 방식). */}
+              <div
+                data-testid="mail-test-status"
+                role="status"
+                aria-live="polite"
+                className={shownResult ? undefined : 'sr-only'}
+              >
+                {shownResult && (
+                  <div data-testid="mail-test-result" className="rounded border p-2 text-sm">
+                    <TestResultRow testId="mail-test-imap" label="IMAP" ok={shownResult.imapOk} error={shownResult.imapError} stale={shownStale} />
+                    <TestResultRow testId="mail-test-smtp" label="SMTP" ok={shownResult.smtpOk} error={shownResult.smtpError} stale={shownStale} />
+                    {shownStale && (
+                      <p data-testid="mail-test-stale" className="mt-1 text-xs text-muted-foreground">
+                        값을 바꿨습니다 — 다시 테스트하세요.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <div className="flex justify-between gap-2 pt-2">
                 {/* 테스트 중에는 disabled 가 아닌 aria-disabled 로 막는다(WP-3259) — 방금 누른 버튼에 disabled 를 달면 초점이
@@ -631,9 +682,13 @@ export function MailAccountDialog({
                   >
                     취소
                   </Button>
+                  {/* 저장 중에는 disabled 대신 aria-disabled — disabled 는 누른 단추의 초점을 body 로 떨군다(WP-3270). 중복 제출은 onSubmit 이 막는다.
+                      pointer-events 는 막지 않는다 — 막으면 누름이 뒤의 대화상자로 새어 단추가 초점을 잃는다. */}
                   <Button
                     type="submit"
-                    disabled={saving || !canSave}
+                    disabled={!canSave}
+                    aria-disabled={saving || undefined}
+                    className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     aria-describedby={saveBlockedReason ? 'mail-save-blocked-reason' : undefined}
                     data-testid="mail-save-button"
                   >

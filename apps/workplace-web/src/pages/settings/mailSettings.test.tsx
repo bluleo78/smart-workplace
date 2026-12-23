@@ -8,6 +8,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailAccountResponse } from '@/types/mailAccount'
 
@@ -55,12 +57,16 @@ type Opts = {
   startStatus?: number
   /** 연결 테스트 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼내 그 값이 풀릴 때까지 응답을 미룬다(WP-1770). */
   testGates?: Array<Promise<void>>
+  /** 계정 수정(PUT) 응답 상태 — 부를 때마다 앞에서 하나씩 꺼낸다(비면 200, WP-3270). */
+  updateStatus?: number[]
+  /** 계정 수정(PUT) 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3270). */
+  updateGates?: Array<Promise<void>>
   /** 임시보관 개수 응답의 보내기 대기 수(WP-1786, 계정 삭제 확인창 안내). */
   queued?: number
 }
 
 /** 메일 계정 화면을 띄운다 — 서버 목록은 상태로 들고 생성·삭제·AI 토글을 반영한다. 쓰기 요청은 calls 에 쌓인다. */
-async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0 }: Opts = {}) {
+async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [] }: Opts = {}) {
   let list = [...accounts]
   const calls: Call[] = []
   const record = async (request: Request) => {
@@ -101,6 +107,13 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
         const created = account()
         list = [created]
         return HttpResponse.json(created)
+      }),
+      // 계정 수정 — 요청은 받자마자 적고, 응답은 updateGates·updateStatus 대로 낸다(WP-3270)
+      http.put('/api/v1/mail/accounts/:id', async ({ request }) => {
+        await record(request)
+        await updateGates.shift()
+        const status = updateStatus.shift() ?? 200
+        return status === 200 ? HttpResponse.json(account()) : HttpResponse.json({ message: 'server error' }, { status })
       }),
       http.patch('/api/v1/mail/accounts/ai-enabled', async ({ request }) => {
         const { body } = await record(request)
@@ -171,6 +184,33 @@ describe('계정 추가', () => {
     fireEvent.click(button)
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
     expect(testCalls(calls)).toHaveLength(1)
+  })
+
+  // WP-3270 — 결과와 같은 렌더에 생긴 status 리전은 스크린리더가 건너뛰기 쉬우므로, 리전은 미리 두고 내용만 바꾼다.
+  test('연결 테스트 결과는 미리 떠 있는 안내 영역에 채워진다 (WP-3270)', async () => {
+    const hold = gate()
+    const { user } = await openMail({ testGates: [Promise.resolve(), hold.promise] })
+    await openAdd(user)
+    const region = screen.getByTestId('mail-test-status')
+    expect(region).toHaveAttribute('role', 'status')
+    expect(region).toBeEmptyDOMElement()
+    // 빈 리전은 흐름에서 빠져 폼 간격을 더하지 않는다
+    expect(region).toHaveClass('sr-only')
+
+    await fillImap(user)
+    const button = screen.getByTestId('mail-test-button')
+    await user.click(button)
+    expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
+    expect(screen.getByTestId('mail-test-status')).toBe(region)
+    expect(region).toHaveTextContent('IMAP 연결됨')
+    expect(region).not.toHaveClass('sr-only')
+
+    // 같은 결과로 다시 테스트해도 비었다가 다시 채워져야 새로 읽힌다
+    await user.click(button)
+    await waitFor(() => expect(region).toBeEmptyDOMElement())
+    hold.release()
+    await waitFor(() => expect(region).toHaveTextContent('IMAP 연결됨'))
+    expect(screen.getByTestId('mail-test-status')).toBe(region)
   })
 
   test('연결 테스트가 서버 오류로 끝나도 다시 누를 수 있다 (WP-1770)', async () => {
@@ -472,6 +512,91 @@ describe('계정 목록', () => {
     expect(testCalls(calls).map((c) => c.path)).toEqual(['/api/v1/mail/accounts/1/test'])
   })
 
+  /** 계정 1 의 수정 대화상자를 연다 — 비밀번호 없이 바로 저장할 수 있다. */
+  async function openEdit(user: User) {
+    await user.click(within(await screen.findByTestId('mail-account-row-1')).getByRole('button', { name: '수정' }))
+    await screen.findByTestId('mail-account-dialog')
+  }
+  const putCalls = (calls: Call[]) => calls.filter((c) => c.method === 'PUT')
+
+  // WP-3270 — 저장 중 단추를 disabled 로 두면 초점이 body 로 떨어진다. aria-disabled 로만 알리고 중복 제출은 코드로 막는다.
+  test('저장 중에 다시 누르거나 칸에서 Enter 를 쳐도 요청은 한 번만 나간다 (WP-3270)', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateGates: [hold.promise] })
+    await openEdit(user)
+    const save = screen.getByTestId('mail-save-button')
+    // 첫 누름부터 같은 틱에 두 번 — 다시 그려지기 전이라 화면 상태(saving)만으로는 막지 못한다
+    act(() => {
+      save.click()
+      save.click()
+    })
+    await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'true'))
+    expect(save).not.toBeDisabled()
+    expect(save).toHaveTextContent('저장 중…')
+    await user.click(save)
+    await user.click(byId('mail-display'))
+    await user.keyboard('{Enter}')
+    // 두 번째 제출이 요청까지 갔다면 기록될 틈을 준 뒤 센다
+    await settleAbsence(50)
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    expect(putCalls(calls)).toHaveLength(1)
+  })
+
+  test('저장 중 닫았다 다시 연 대화상자는 앞 저장이 끝나도 닫히지 않는다 (WP-3270)', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateGates: [hold.promise] })
+    await openEdit(user)
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    await openEdit(user)
+    // 앞 저장이 끝나기 전에는 새로 연 화면에서도 저장이 나가지 않는다
+    await user.click(screen.getByTestId('mail-save-button'))
+    await settleAbsence(50)
+    expect(putCalls(calls)).toHaveLength(1)
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.getByTestId('mail-save-button')).toHaveTextContent(/^저장$/))
+    expect(screen.getByTestId('mail-account-dialog')).toBeInTheDocument()
+    // 앞 저장이 끝났으니 새 화면에서 다시 저장할 수 있다
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(2))
+  })
+
+  test('저장 중 전역 개인 비서 값이 바뀌어도 성공하면 닫힌다 (WP-3270)', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateGates: [hold.promise] })
+    await openEdit(user)
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    // 다른 탭·앞선 토글의 늦은 목록 갱신을 흉내 낸다 — 대화상자 뒤 토글이라 user-event 대신 직접 누른다
+    fireEvent.click(screen.getByTestId('mail-ai-global'))
+    await waitFor(() => expect(screen.getByTestId('mail-ai-global')).toHaveAttribute('aria-checked', 'true'))
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  test('저장이 실패하면 대화상자가 열린 채 다시 저장할 수 있다 (WP-3270)', async () => {
+    const { user, calls } = await openMail({ accounts: [account()], updateStatus: [500] })
+    await openEdit(user)
+    const save = screen.getByTestId('mail-save-button')
+    await user.click(save)
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    await waitFor(() => expect(save).toHaveTextContent(/^저장$/))
+    expect(save).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByTestId('mail-account-dialog')).toBeInTheDocument()
+    await user.click(save)
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    expect(putCalls(calls)).toHaveLength(2)
+  })
+
   test('계정 삭제는 확인 대화상자 뒤에만 실행되고, 취소하면 행이 남는다 (#182)', async () => {
     const { user, calls } = await openMail({ accounts: [account()] })
     await user.click(await screen.findByTestId('mail-delete-1'))
@@ -580,8 +705,10 @@ describe('Outlook 연결 팝업', () => {
     const view = await openMail()
     await openAdd(view.user)
     const dialog = await screen.findByTestId('mail-account-dialog')
-    const region = () => within(dialog).getByRole('status')
+    // IMAP 화면에는 연결 테스트 결과 리전도 있어 testid 로 고른다(WP-3270)
+    const region = () => within(dialog).getByTestId('mail-oauth-status')
     const before = region()
+    expect(before).toHaveAttribute('role', 'status')
     // IMAP 에서는 빈 리전을 감싼 상자가 흐름에서 빠져(sr-only) 공급자 칸과 IMAP 칸 사이 간격을 더 만들지 않는다(WP-1934).
     expect(before.parentElement).toHaveClass('sr-only')
     await choose(view.user, '공급자', 'Outlook (Microsoft 365)')
@@ -664,6 +791,70 @@ describe('Outlook 연결 팝업', () => {
     await user.click(screen.getByRole('button', { name: 'Outlook 계정 연결' }))
     const progress = await within(screen.getByTestId('mail-account-dialog')).findByRole('status')
     expect(progress).toHaveTextContent(/Microsoft 창에서 인증을 진행하세요/)
+  })
+
+  // WP-3270 — 키보드로 연결을 누른 뒤에도 초점이 대화상자 안의 뜻있는 자리에 남는다(단추는 인증 중 사라진다).
+  /** 단추에 초점을 두고 Enter 로 누른다. */
+  async function pressByKeyboard(user: User, name: string) {
+    act(() => screen.getByRole('button', { name }).focus())
+    await user.keyboard('{Enter}')
+  }
+  const oauthGroup = () => screen.getByTestId('mail-oauth-status').parentElement
+
+  test('인증 중에는 초점이 안내 묶음에, 실패하면 「다시 시도」에 있다 (WP-3270)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    expect(oauthGroup()).toHaveFocus()
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus()
+  })
+
+  test('팝업을 닫아 취소해도 초점이 「다시 시도」로 간다 (WP-3270)', async () => {
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    popup.closed = true
+    // 닫힘은 600ms 주기로 살핀다 — 기본 대기(1초)보다 넉넉히 둔다
+    await screen.findByText('연결이 취소되었습니다.', undefined, { timeout: 3000 })
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus()
+  })
+
+  test('인증 중 다른 칸으로 옮긴 초점은 빼앗지 않는다 (WP-3270)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    const provider = screen.getByRole('combobox', { name: '공급자' })
+    act(() => provider.focus())
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(provider).toHaveFocus()
+  })
+
+  // 인증 중 대화상자 빈 곳을 누르면 초점이 틀로 간다 — 뜻있는 자리가 아니므로 실패하면 단추로 돌려준다.
+  test('인증 중 초점이 대화상자 틀에 있었으면 실패 뒤 「다시 시도」로 간다 (WP-3270)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    const dialog = screen.getByRole('dialog')
+    act(() => dialog.focus())
+    expect(dialog).toHaveFocus()
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus()
+  })
+
+  // 단추가 사라지지 않는 경로 — 고치기 전에도 통과하는 고정용.
+  test('팝업이 차단되면 초점이 단추에 남는다 (WP-3270)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/팝업이 차단되었습니다/)
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus()
   })
 
   test('/start 조회가 실패하면 팝업 차단이 아니라 일반 연결 실패 오류를 보인다', async () => {
