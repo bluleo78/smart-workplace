@@ -220,6 +220,33 @@ test('admin: 최상위 공유 그룹 이름 중복(400) → 인라인 에러 + �
   expect(screen.getByTestId('group-form-dialog')).toBeInTheDocument()
 })
 
+test('admin: 만들기 창 제목·설명이 연 단추의 그룹 종류와 같다 (WP-3265)', async () => {
+  const { user } = await open('/contacts', base(), ADMIN)
+  // 조직도 ＋
+  await user.click(screen.getByTestId('org-create'))
+  expect(await screen.findByRole('dialog', { name: '새 조직 그룹' })).toHaveAccessibleDescription('새 조직 그룹')
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  // 내 그룹 ＋ — 앞 창의 제목이 남지 않는다
+  await user.click(screen.getByTestId('group-create'))
+  expect(await screen.findByRole('dialog', { name: '새 그룹' })).toHaveAccessibleDescription('새 그룹')
+})
+
+// 행 ⋯ 「하위 조직 추가」도 조직 그룹 생성이다.
+test('admin: 「하위 조직 추가」로 연 창도 「새 조직 그룹」이다 (WP-3265)', async () => {
+  const { user } = await open('/contacts', base(), ADMIN)
+  await user.click(screen.getByTestId('org-more-10'))
+  await user.click(await screen.findByTestId('org-add-10'))
+  expect(await screen.findByRole('dialog', { name: '새 조직 그룹' })).toHaveAccessibleDescription('새 조직 그룹')
+})
+
+test('admin: 조직 그룹 수정 창은 「그룹 수정」 그대로다 (WP-3265)', async () => {
+  const { user } = await open('/contacts', base(), ADMIN)
+  await user.click(screen.getByTestId('org-more-10'))
+  await user.click(await screen.findByTestId('org-edit-10'))
+  expect(await screen.findByRole('dialog', { name: '그룹 수정' })).toHaveAccessibleDescription('그룹 수정')
+})
+
 // WP-1870: 머리 + 단추는 아이콘만 있어 hover·focus 툴팁으로 이름을 보인다(실제 크기는 E2E @layout 「user-groups」 가 잰다).
 test('WP-1870 그룹 추가 + 단추에 마우스를 올리면 툴팁 「새 그룹」', async () => {
   const { user } = await open('/contacts', base())
