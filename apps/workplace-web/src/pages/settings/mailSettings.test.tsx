@@ -904,6 +904,26 @@ describe('Outlook 연결 팝업', () => {
     expect(popup.location.href).toBe('')
   })
 
+  // 창 이름이 같아 떠난 화면과 돌아온 화면이 같은 팝업을 쓴다 — 떠난 쪽의 늦은 응답이 새 로그인 창을 닫으면 안 된다.
+  test.each([
+    ['성공', 200],
+    ['실패', 500],
+  ])('화면을 떠났다 돌아와 다시 연결하면 앞 요청이 늦게 %s해도 새 로그인 창을 닫지 않는다 (WP-3284)', async (_name, status) => {
+    const { popup, hold, unmount } = await connectHeld({ startStatuses: [status] })
+    unmount()
+    const { user } = await openOutlook()
+    await connect(user)
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    // 사용자가 로그인을 진행해 팝업이 다른 주소로 넘어간 상태
+    popup.location.href = 'https://login.microsoftonline.com/signing-in'
+    await releaseStale(hold)
+    expect(popup.close).not.toHaveBeenCalled()
+    expect(popup.location.href).toBe('https://login.microsoftonline.com/signing-in')
+    expectStillConnecting()
+    await postResult({ source: 'm365-oauth', ok: true })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
   test('다시 시도가 차단되면 앞 요청의 늦은 실패가 차단 안내를 바꾸지 않는다 (WP-3284)', async () => {
     const { user, popup, hold, open } = await connectHeld({ startStatuses: [500] })
     await cancelByClosing(popup)
