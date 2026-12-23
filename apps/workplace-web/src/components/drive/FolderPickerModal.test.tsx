@@ -235,6 +235,24 @@ describe('FolderPickerModal 저장 모드', () => {
     expect(onConfirm).toHaveBeenCalledWith(null, 5, [])
   })
 
+  // WP-3313: 공간은 종류와 무관하게 드라이브 모양 — 폴더 줄의 폴더 모양과 구분된다.
+  it('선택지와 경로 막대의 공간 아이콘은 드라이브 모양이고 폴더 줄은 폴더 모양이다', async () => {
+    renderSave()
+    // 경로 막대 — 공간 이름 단계 바로 옆의 아이콘.
+    const bar = screen.getByTestId('folder-picker-space-root').parentElement
+    expect(bar?.querySelector(':scope > svg')).toHaveClass('lucide-hard-drive')
+
+    const folderRow = screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })
+    expect(folderRow.querySelector('svg.lucide-folder')).toBeInTheDocument()
+    expect(folderRow.querySelector('svg.lucide-hard-drive')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByTestId('folder-picker-space-select'))
+    for (const name of ['내 드라이브', '마케팅팀']) {
+      const option = await screen.findByRole('option', { name })
+      expect(option.querySelector('svg.lucide-hard-drive')).toBeInTheDocument()
+    }
+  })
+
   it('공간이 하나뿐이면 ▾ 가 없다', () => {
     renderSave([SPACES[0]])
     expect(screen.queryByTestId('folder-picker-space-select')).not.toBeInTheDocument()

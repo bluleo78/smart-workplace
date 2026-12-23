@@ -264,6 +264,19 @@ describe('머리말·사용량·공간 목록', () => {
     expect(sidebar).not.toHaveTextContent('마케팅')
   })
 
+  // WP-3313: 공간 줄 아이콘은 종류(개인·팀)와 무관하게 드라이브 모양 — 채널 공간은 줄 자체가 없다.
+  test('개인·팀 공간 줄의 아이콘은 모두 드라이브 모양이다', async () => {
+    renderSidebar([
+      personalSpace,
+      { ...personalSpace, id: 2, type: 'TEAM', name: '기획팀' },
+      { ...personalSpace, id: 3, type: 'CHANNEL', name: '마케팅', role: 'EDITOR' },
+    ])
+    const spaceList = await screen.findByTestId('drive-space-list')
+    const icons = within(spaceList).getAllByTestId('drive-space-icon')
+    expect(icons).toHaveLength(2)
+    for (const icon of icons) expect(icon).toHaveClass('lucide-hard-drive')
+  })
+
   // #81·#822: 사용량/한도 문구는 모든 구간에서 유지(색만으로 알리지 않음), 막대 색은 <80% 기본 · 80~99% warning · ≥100% destructive(배타),
   // 초과분은 폭 100% 로 클램프.
   const QUOTA = 10_737_418_240

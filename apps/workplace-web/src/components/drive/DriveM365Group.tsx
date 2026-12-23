@@ -1,19 +1,23 @@
 // 드라이브 사이드바 「Microsoft 365」 묶음 — 연결 상태·권한에 따라 SharePoint·Teams 라이브러리 입구를 보인다(WP-2992).
-import { Globe, Library, Users } from 'lucide-react'
+import { ChevronDown, ChevronRight, Globe, HardDrive } from 'lucide-react'
+import { useId } from 'react'
 import { NavLink } from 'react-router-dom'
 
 import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { Button } from '@/components/ui/button'
 import { useM365Libraries } from '@/hooks/queries/useM365Drive'
 import { useM365Connect } from '@/hooks/useM365Connect'
+import { usePersistentToggle } from '@/hooks/usePersistentToggle'
+import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { m365LibraryLabel, m365LibraryPath } from '@/lib/m365Drive'
 import type { M365AccountLibraries, M365SiteLibraries, M365TeamLibraries } from '@/types/m365Drive'
 
-/** 소제목(「내가 속한 팀」·계정 이메일 등) 공통 모양. */
+/** 계정 이메일 소제목 모양. */
 const SUBHEAD_CLASS = 'px-3 pt-2 text-xs text-muted-foreground'
 
 /**
- * 팀·사이트 묶음 하나 — 소제목 아래 라이브러리 줄들.
+ * 팀 또는 사이트의 라이브러리 줄들 — 소제목 없이 「공간」 줄과 같은 모양으로 한 목록에 잇는다(WP-3313).
+ * 팀인지 사이트인지는 아이콘(드라이브·지구본)과 줄 설명(title)이 알려 준다.
  * 라이브러리가 하나면 팀·사이트 이름만, 둘 이상이면 「이름 · 라이브러리」로 줄을 가른다(m365LibraryLabel).
  * 줄의 주소에만 ?account 를 붙여 어느 계정으로 읽을지 화면에 넘긴다.
  */
@@ -22,34 +26,28 @@ function OwnerRows({
   accountId,
   title,
   icon: Icon,
+  hiddenDriveIds,
 }: {
   owners: (M365TeamLibraries | M365SiteLibraries)[]
   accountId: number
   title: string
-  icon: typeof Users
+  icon: typeof HardDrive
+  /** 다른 줄이 이미 보여 주는 라이브러리 — 줄만 빼고 이름 규칙의 개수에는 그대로 센다. */
+  hiddenDriveIds?: Set<string>
 }) {
-  const withLibraries = owners.filter((o) => o.libraries.length > 0)
-  if (withLibraries.length === 0) return null
-  return (
-    <>
-      <div className={`${SUBHEAD_CLASS} flex items-center gap-1`}>
-        <Icon className="h-3 w-3 shrink-0" aria-hidden />
-        {title}
-      </div>
-      {withLibraries.flatMap((owner) =>
-        owner.libraries.map((lib) => (
-          <NavLink
-            key={lib.driveId}
-            to={m365LibraryPath(lib.driveId, accountId)}
-            data-testid={`drive-m365-library-${lib.driveId}`}
-            className={sidebarLinkClass}
-          >
-            <Library className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 break-words">{m365LibraryLabel(owner.name, lib, owner.libraries.length)}</span>
-          </NavLink>
-        )),
-      )}
-    </>
+  return owners.flatMap((owner) =>
+    owner.libraries.filter((lib) => !hiddenDriveIds?.has(lib.driveId)).map((lib) => (
+      <NavLink
+        key={lib.driveId}
+        to={m365LibraryPath(lib.driveId, accountId)}
+        title={title}
+        data-testid={`drive-m365-library-${lib.driveId}`}
+        className={sidebarLinkClass}
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">{m365LibraryLabel(owner.name, lib, owner.libraries.length)}</span>
+      </NavLink>
+    )),
   )
 }
 
@@ -80,11 +78,14 @@ function AccountBody({
   if (empty) {
     return <p className="px-3 pt-2 text-xs text-muted-foreground">표시할 라이브러리가 없습니다</p>
   }
+  // 속한 팀의 사이트를 팔로우하면 같은 라이브러리가 양쪽에 온다 — 한 목록에서는 같은 줄이 둘로 보여 팀 줄만 남긴다.
+  const teamDriveIds = new Set(account.teams.flatMap((team) => team.libraries.map((lib) => lib.driveId)))
   return (
-    <>
-      <OwnerRows owners={account.teams} accountId={account.accountId} title="내가 속한 팀" icon={Users} />
-      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} />
-    </>
+    // 「공간」 목록과 같은 간격(mt-2 space-y-1) — 팀 다음에 사이트.
+    <div className="mt-2 space-y-1">
+      <OwnerRows owners={account.teams} accountId={account.accountId} title="내가 속한 팀" icon={HardDrive} />
+      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} hiddenDriveIds={teamDriveIds} />
+    </div>
   )
 }
 
@@ -92,49 +93,71 @@ function AccountBody({
  * 사이드바 「Microsoft 365」 묶음 — 조회 결과가 와야 그린다.
  * 로딩 중·조회 실패(앱 설정 여부를 알 수 없음)·앱 미설정이면 머리까지 통째로 숨겨, Microsoft 앱이 없는 서버에서 머리가 깜박이거나 오류만 남지 않게 한다.
  * 그린 뒤에는 미연결이면 연결 단추를, 계정이 둘 이상이면 이메일 소제목으로 나눈다.
+ * 머리 줄을 누르면 본문을 접고 펼치며, 상태는 이 브라우저에 기억한다(WP-3313).
  */
 export function DriveM365Group() {
   const query = useM365Libraries()
   const { phase, start } = useM365Connect()
   const connecting = phase === 'connecting'
   const data = query.data
+  const [open, toggle] = usePersistentToggle('drive.m365.open', true)
+  // 펼친 본문 id — 사이드바가 두 번 그려지는 화면이 있어도 겹치지 않게 useId 로 만든다.
+  const bodyId = useId()
 
   // 데이터가 없으면(로딩·실패) 숨긴다. 앱 설정이 없으면 연결 흐름이 동작하지 않으므로 이 경우도 묶음 전체를 숨긴다.
   if (!data || data.configured === false) return null
   const accounts = data.accounts
+  const Chevron = open ? ChevronDown : ChevronRight
 
   return (
     <div data-testid="drive-m365">
       {/* 구분선은 묶음이 보일 때만 — 숨겨질 때 홀로 남지 않게 여기서 그린다. */}
       <div className="my-3 border-t" data-testid="drive-m365-divider" />
       <div className="flex items-center justify-between px-3" data-testid="drive-m365-header">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Microsoft 365</span>
+        {/* 머리 줄 전체가 단추. 모바일 목록 래퍼는 `.justify-between > .uppercase` 로 섹션 머리말을 알아보므로 바깥에 uppercase 를 두고,
+            「Microsoft 365」는 고유명사라 글자만 normal-case 로 되돌린다.
+            min-h-6(WCAG 2.5.8 최소 24px)은 -my-1 로 상쇄해 머리 줄 높이를 「공간」과 같게 둔다. 터치 영역은 「공간」의 ＋ 와 같다.
+            글자색을 단추에서 물려받지 않는 까닭: 모바일 래퍼가 머리말 단추를 본문색으로 바꿔 「공간」 라벨보다 진해진다. */}
+        <button
+          type="button"
+          data-testid="drive-m365-toggle"
+          aria-expanded={open}
+          aria-controls={open ? bodyId : undefined}
+          onClick={toggle}
+          className={`group -my-1 flex min-h-6 w-full items-center justify-between rounded text-muted-foreground uppercase hover:text-foreground ${HIT_AREA_COARSE_TIGHT}`}
+        >
+          <span className="text-xs font-semibold text-muted-foreground normal-case group-hover:text-foreground">Microsoft 365</span>
+          <Chevron className="h-4 w-4 shrink-0" aria-hidden />
+        </button>
       </div>
-      {!data.connected && (
-        <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
-          <p>Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다</p>
-          <Button variant="outline" size="sm" disabled={connecting} onClick={() => start()}>
-            Microsoft 계정 연결
-          </Button>
-        </div>
-      )}
-      {data.connected && (
-        <nav aria-label="Microsoft 365 라이브러리" data-testid="drive-m365-libraries" className="space-y-1">
-          {accounts.map((account) => (
-            <div key={account.accountId} className="space-y-1">
-              {accounts.length >= 2 && (
-                <div className={SUBHEAD_CLASS} data-testid={`drive-m365-account-${account.accountId}`}>
-                  {account.email}
-                </div>
-              )}
-              <AccountBody
-                account={account}
-                connecting={connecting}
-                onRequestConsent={() => start({ sharepoint: true })}
-              />
+      {open && (
+        <div id={bodyId}>
+          {!data.connected ? (
+            <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
+              <p>Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다</p>
+              <Button variant="outline" size="sm" disabled={connecting} onClick={() => start()}>
+                Microsoft 계정 연결
+              </Button>
             </div>
-          ))}
-        </nav>
+          ) : (
+            <nav aria-label="Microsoft 365 라이브러리" data-testid="drive-m365-libraries" className="space-y-1">
+              {accounts.map((account) => (
+                <div key={account.accountId} className="space-y-1">
+                  {accounts.length >= 2 && (
+                    <div className={SUBHEAD_CLASS} data-testid={`drive-m365-account-${account.accountId}`}>
+                      {account.email}
+                    </div>
+                  )}
+                  <AccountBody
+                    account={account}
+                    connecting={connecting}
+                    onRequestConsent={() => start({ sharepoint: true })}
+                  />
+                </div>
+              ))}
+            </nav>
+          )}
+        </div>
       )}
     </div>
   )

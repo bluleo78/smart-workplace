@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Folder, FolderOpen, FolderPlus } from 'lucide-react'
+import { ChevronRight, Folder, FolderOpen, FolderPlus, HardDrive } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useState } from 'react'
 
@@ -15,7 +15,6 @@ import { driveKeys } from '../../hooks/queries/driveKeys'
 import { useDriveItems } from '../../hooks/queries/useDriveItems'
 import { type SaveTargetSpaces,spaceDisplayName } from '../../lib/driveSpaces'
 import { cn } from '../../lib/utils'
-import type { DriveSpace } from '../../types/drive'
 import {
   Dialog,
   DialogContent,
@@ -26,7 +25,6 @@ import {
 } from '../ui/dialog'
 import { DriveThumbnail } from './DriveThumbnail'
 import { FileTypeIcon } from './FileTypeIcon'
-import { SpaceTypeIcon } from './SpaceTypeIcon'
 
 /** 저장 모드(WP-1526) props — 저장할 파일, 고를 수 있는 공간 후보, 처음 열 폴더 경로. */
 export interface FolderPickerSaveProps {
@@ -72,13 +70,11 @@ interface Props {
  */
 function SaveSpaceSelect({
   spaces,
-  activeSpace,
   activeSpaceId,
   rootLabel,
   onChange,
 }: {
   spaces: SaveTargetSpaces
-  activeSpace: DriveSpace | undefined
   activeSpaceId: number
   rootLabel: ReactNode
   onChange: (value: string) => void
@@ -86,7 +82,7 @@ function SaveSpaceSelect({
   return (
     <span className="flex min-w-0 items-stretch overflow-hidden rounded-md border">
       <span className="flex min-w-0 items-center gap-1.5 px-2 py-1">
-        <SpaceTypeIcon type={activeSpace?.type} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
         {rootLabel}
       </span>
       {spaces.all.length > 1 && (
@@ -110,7 +106,7 @@ function SaveSpaceSelect({
                     <SelectLabel>{label}</SelectLabel>
                     {group.map((s) => (
                       <SelectItem key={s.id} value={String(s.id)}>
-                        <SpaceTypeIcon type={s.type} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                         {spaceDisplayName(s)}
                       </SelectItem>
                     ))}
@@ -287,7 +283,6 @@ export function FolderPickerModal({
             {save ? (
               <SaveSpaceSelect
                 spaces={save.spaces}
-                activeSpace={activeSpace}
                 activeSpaceId={activeSpaceId}
                 rootLabel={rootLabel}
                 onChange={changeSpace}
