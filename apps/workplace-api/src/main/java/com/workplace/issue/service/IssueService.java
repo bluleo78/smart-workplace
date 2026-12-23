@@ -1451,7 +1451,8 @@ public class IssueService {
 
     // 권한: 멤버/ADMIN 은 전 필드(내용+워크플로), OPEN reporter 는 내용(제목/본문)만.
     //   - 비멤버는 먼저 assertContentWritable 로 내용 편집 자격(=OPEN reporter 본인)을 강제한다(아니면 403).
-    //   - 워크플로 필드(상태/우선순위/마감일)는 절대 비멤버에게 열리지 않는다 — touchesWorkflow 면 403.
+    //   - 워크플로 필드(상태·우선순위·시작일·마감일·마일스톤·예상/남은 시간)는 절대 비멤버에게 열리지 않는다 — touchesWorkflow 면 403.
+    //     조건에 항목을 더하면 거절 문구도 함께 고친다(WP-3300).
     //   - updateStatus() 는 update() 를 호출하므로 비멤버 reporter 의 상태 변경도 여기서 자동 차단된다.
     boolean fullEdit = !enforcePermission || accessGuard.isMemberOrAdmin(project, callerId);
     if (!fullEdit) {
@@ -1469,7 +1470,7 @@ public class IssueService {
               // WP-2306 예상·남은 시간도 처리팀이 정하는 칸이다.
               || req.touchesTime();
       if (touchesWorkflow) {
-        throw new ProjectAccessDeniedException("상태·우선순위·마감일은 처리팀(멤버)만 변경할 수 있습니다");
+        throw new ProjectAccessDeniedException("상태·우선순위·일정·마일스톤·예상/남은 시간은 처리팀(멤버)만 변경할 수 있습니다");
       }
     }
 
