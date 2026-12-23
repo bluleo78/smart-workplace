@@ -10,6 +10,7 @@ import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { focusLost, isKeyboardFocused } from '@/hooks/useRestoreFocusOnExit'
 import { parseId } from '@/lib/historyParam'
+import { FOCUS_RETURN_ATTR } from '@/lib/messageRowWindow'
 import type { MessageResponse } from '@/types/messaging'
 
 /**
@@ -17,8 +18,18 @@ import type { MessageResponse } from '@/types/messaging'
  * 패널이 실제로 그려질 때만(루트를 찾았을 때만) 모바일 탭바를 숨긴다 — ?thread 만 보고 숨기면 첫 페이지에 없는 루트·삭제된 루트에서
  * 빈 전체폭 화면이 된다.
  */
-/** 스레드를 키보드로 연 요소와, 그 open() 이 연 스레드 id(openThreadId 와 같게 parseId 로 읽은 값). */
-type Opener = { el: HTMLElement; threadId: number | null }
+/** 스레드를 키보드로 연 요소와 그 메시지 행, 그 open() 이 연 스레드 id(openThreadId 와 같게 parseId 로 읽은 값). */
+type Opener = { el: HTMLElement; row: Element | null; threadId: number | null }
+
+/**
+ * 연 요소를 기억하거나(opener) 잊는다(null) — 기억하는 동안 그 메시지 행에 표식을 달아, 멀리 스크롤해도 목록이 행을 접어 단추를
+ * 없애지 않게 한다(WP-3282). 행을 함께 기억하는 까닭 — 메시지를 수정하면 단추가 사라져, 뗄 때는 단추에서 행을 찾을 수 없다.
+ */
+function rememberOpener(ref: { current: Opener | null }, opener: Opener | null) {
+  ref.current?.row?.removeAttribute(FOCUS_RETURN_ATTR)
+  opener?.row?.setAttribute(FOCUS_RETURN_ATTR, '')
+  ref.current = opener
+}
 
 export function useOpenThread(messages: MessageResponse[]) {
   const location = useLocation()
@@ -31,7 +42,7 @@ export function useOpenThread(messages: MessageResponse[]) {
   const openWithOpener = useCallback(
     (id: string) => {
       const el = keyboardFocusedElement()
-      openerRef.current = el ? { el, threadId: parseId(id) } : null
+      rememberOpener(openerRef, el ? { el, row: el.closest('[data-message-id]'), threadId: parseId(id) } : null)
       open(id)
     },
     [open],
@@ -88,11 +99,11 @@ function useReturnFocusOnThreadClose(
     if (before && !threadShown) {
       // 열린 칸에서 안 불린 루트로 바꿈 — 닫힘이 아니라 새 칸을 기다리는 중이라 기억을 남긴다.
       if (threadValue != null && matches) return
-      openerRef.current = null
+      rememberOpener(openerRef, null)
       if (opener.el.isConnected && focusLost()) opener.el.focus()
       return
     }
     // 칸이 떠 있지 않던 사이 ?thread 가 기억한 값에서 벗어났다 — 이 기억이 연 칸의 닫힘은 오지 않는다.
-    if (!before && !matches) openerRef.current = null
+    if (!before && !matches) rememberOpener(openerRef, null)
   }, [threadShown, threadValue, openerRef])
 }

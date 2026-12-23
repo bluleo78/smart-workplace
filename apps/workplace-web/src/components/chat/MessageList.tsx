@@ -17,7 +17,7 @@ import { UnreadDivider } from '@/components/chat/UnreadDivider'
 import { messagePlainText } from '@/components/mentions/parseMessageSegments'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { ReactorsOverlay } from '@/components/reactions/ReactorsOverlay'
-import { findChatBundle, teamChatBundle } from '@/components/viewer/viewerItems'
+import { findChatBundle, parseChatViewerKey, teamChatBundle } from '@/components/viewer/viewerItems'
 import { messageReactorSource } from '@/hooks/queries/messageReactorSource'
 import { useDeleteMessage } from '@/hooks/queries/useDeleteMessage'
 import { useDismissLinkPreviews } from '@/hooks/queries/useDismissLinkPreviews'
@@ -25,8 +25,10 @@ import { useMarkMessageRead } from '@/hooks/queries/useMarkMessageRead'
 import { useProposalActions } from '@/hooks/queries/useProposalActions'
 import { useToggleReaction } from '@/hooks/queries/useToggleReaction'
 import { useUpdateMessage } from '@/hooks/queries/useUpdateMessage'
+import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
+import { useLinkedMessageId } from '@/hooks/useMessageLinkJump'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
 import { useMessageRowWindow } from '@/hooks/useMessageRowWindow'
 import { useCloseSheetWhenUnopenable, useMessageSheet } from '@/hooks/useMessageSheet'
@@ -89,7 +91,7 @@ interface ListRowProps {
   handlers: RefObject<RowHandlers>
   // 화면에서 먼 행(WP-3282) — 주면 안쪽을 그리지 않고 이 높이만 차지한다.
   collapsedHeight: number | undefined
-  // 접지 않을 행(WP-3282) — 지금 열린 스레드의 원글.
+  // 접지 않을 행(WP-3282) — 지금 열린 스레드의 원글, 첨부 뷰어로 보고 있는 메시지.
   keepMounted: boolean
 }
 
@@ -254,12 +256,13 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
   useLayoutEffect(() => {
     scrollKeeper.restore()
   }, [hidden, scrollKeeper])
-  // 먼 행은 접는다(WP-3282). 처음 열 때는 먼저 그리는 쪽과 미읽음 구분선 주변만 펼친 채 시작한다.
+  const linkedMessageId = useLinkedMessageId()
+  // 먼 행은 접는다(WP-3282). 처음 열 때는 먼저 그리는 쪽과 미읽음 구분선·링크 대상 주변만 펼친 채 시작한다.
   const collapsedRows = useMessageRowWindow({
     rows: ordered,
     enabled: windowed && ordered.length > ROW_WINDOW_THRESHOLD && supportsScrollAnchoring(),
     fromStart: progressiveFromStart,
-    around: unreadDividerBeforeId ?? null,
+    around: [unreadDividerBeforeId, linkedMessageId].filter((id) => id != null),
     drawnKey: hidden,
     listRef: listNodeRef,
     keeper: scrollKeeper,
@@ -278,6 +281,9 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
     (key: string) => findChatBundle(key, 'msg', messages, (m) => teamChatBundle(channelId, m)),
     [messages, channelId],
   )
+  // 첨부 뷰어로 보고 있는 메시지(WP-3282) — 닫으면 초점이 돌아갈 썸네일이 있는 행이라 접지 않는다.
+  const viewed = parseChatViewerKey(useHistoryParam(TEAM_CHAT_PREVIEW_KEY, { mode: 'state' }).value)
+  const viewedMessageId = viewed?.surface === 'msg' ? viewed.messageId : null
   // 현재 인라인 수정 중인 메시지 id (한 번에 하나).
   const [editingId, setEditingId] = useState<number | null>(null)
 
@@ -480,7 +486,7 @@ export function MessageList({ messages, channelId, rovingKey, currentUserId, mem
                 hasLinkTarget={linkTargetFor != null}
                 handlers={rowHandlers}
                 collapsedHeight={collapsedRows.get(m.id)}
-                keepMounted={m.id === openThreadId}
+                keepMounted={m.id === openThreadId || m.id === viewedMessageId}
               />
             </Fragment>
           )

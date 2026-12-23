@@ -30,6 +30,8 @@ function PreviewImage({ messageId, preview, version }: { messageId: number; prev
   const { url, blob, error } = useAuthedBlob(
     preview.hasImage && messageId > 0 ? `lp/${messageId}/${preview.position}/${version}` : null,
     () => messagingApi.fetchLinkPreviewImage(messageId, preview.position, version),
+    // 채널·DM 목록이 먼 행을 접었다 펼 때 다시 받지 않게(WP-3282). 원본이 아니라 서버가 받아 둔 미리보기 그림이다.
+    { keep: true },
   )
   // blob 은 받았지만 이미지로 읽히지 않는 경우(img onError). 링크가 바뀌면 호출처가 key(version)로 새로 마운트해 초기화된다.
   const [broken, setBroken] = useState(false)

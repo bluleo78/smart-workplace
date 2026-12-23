@@ -31,6 +31,12 @@ function useMessageLinkTarget(): { messageId: number | null; threadRootId: numbe
   return { messageId: parseId(params.get('message')), threadRootId: parseId(params.get('thread')) }
 }
 
+/** 본 대화 목록에서 찾아갈 링크 대상 id — 스레드 답글 링크(칸 안에서 찾는다)이거나 링크가 없으면 null. */
+export function useLinkedMessageId(): number | null {
+  const { messageId, threadRootId } = useMessageLinkTarget()
+  return threadRootId == null ? messageId : null
+}
+
 /** 대화 메시지 목록(무한 조회)에서 링크 찾아가기에 쓰는 것만. */
 interface ConversationMessages {
   data?: { pages: { items: unknown[] }[] }
@@ -57,8 +63,8 @@ export function useConversationLinkJump(query: ConversationMessages, rowsReady =
     },
     pages?.reduce((n, p) => n + p.items.length, 0) ?? 0,
   )
-  const { messageId, threadRootId } = useMessageLinkTarget()
-  return messageId != null && threadRootId == null ? { id: messageDomId(messageId), align: 'center' } : undefined
+  const messageId = useLinkedMessageId()
+  return messageId != null ? { id: messageDomId(messageId), align: 'center' } : undefined
 }
 
 /** 스레드 칸(열려 있으면)과 그 안의 답글 행. */

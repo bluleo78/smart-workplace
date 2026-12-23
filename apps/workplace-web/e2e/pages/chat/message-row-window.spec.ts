@@ -170,6 +170,7 @@ test.describe('메시지 행 껍데기 (WP-3282)', () => {
   });
 
   test('위로 천천히 올리는 동안 화면에 빈 행이 없고 보던 메시지가 튀지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    test.slow(); // 휠 20번마다 자리가 멎기를 기다려 25초 안팎이 든다 — 부하가 걸리면 기본 30초를 넘는다.
     await openChannel(page);
     await loadAll(page);
     await scrollToBottom(page);

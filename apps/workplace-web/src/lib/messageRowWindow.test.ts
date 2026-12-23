@@ -17,8 +17,8 @@ import {
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 const collapsedIds = (s: MessageRowWindow) => [...s.collapsed.keys()].sort((a, b) => a - b)
 
-const OFF = { active: false, fromStart: false, around: null }
-const ON = { active: true, fromStart: false, around: null }
+const OFF = { active: false, fromStart: false, around: [] as number[] }
+const ON = { active: true, fromStart: false, around: [] as number[] }
 
 describe('syncMessageRowWindow', () => {
   test('정해진 값', () => {
@@ -51,8 +51,13 @@ describe('syncMessageRowWindow', () => {
   })
 
   test('around 주변 ±15행은 처음부터 펼친다', () => {
-    const s = syncMessageRowWindow(EMPTY_MESSAGE_ROW_WINDOW, range(1, 150), { ...ON, around: 70 })
+    const s = syncMessageRowWindow(EMPTY_MESSAGE_ROW_WINDOW, range(1, 150), { ...ON, around: [70] })
     expect(collapsedIds(s)).toEqual([...range(1, 54), ...range(86, 135)])
+  })
+
+  test('around 가 여럿이면 각 주변을 펼치고, 없는 id 는 무시한다', () => {
+    const s = syncMessageRowWindow(EMPTY_MESSAGE_ROW_WINDOW, range(1, 150), { ...ON, around: [30, 90, 999] })
+    expect(collapsedIds(s)).toEqual([...range(1, 14), ...range(46, 74), ...range(106, 135)])
   })
 
   test('새 메시지·낙관 id·확정 교체는 접지 않는다', () => {
