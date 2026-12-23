@@ -4,10 +4,11 @@
 // 그리고 담당자 후보에는 부서로 들어온 사람도 들어가는지를 MSW 로 본다. 개인/팀 모드 분기는 MemberManagement.test.tsx 가 본다.
 // 선택 창의 사람 이어 받기(WP-1225 — 목록 끝에 닿으면 다음 20명, 다 받으면 탭 수가 정확한 수)도 여기서 본다. 실제 스크롤로 끝에 닿는 것은
 // E2E(e2e/pages/projects/member-picker-scroll.spec.ts, @layout)가 맡는다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
+import { controlIntersection } from '@/test/kits/layout'
 import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { MemberGroupViewerImpact, MemberResponse, ProjectMemberGroup } from '@/types/project'
@@ -421,40 +422,6 @@ describe('프로젝트 멤버 — 조직도 부서(WP-1057)', () => {
 })
 
 describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  /** IntersectionObserver 를 기록해 두고, 지금 붙어 있는 sentinel 에 「화면에 들어옴」을 보내는 함수를 돌려준다(userList.test 와 같은 방식). */
-  function stubIntersection() {
-    const observers: Array<{ cb: IntersectionObserverCallback; nodes: Element[] }> = []
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        private entry: { cb: IntersectionObserverCallback; nodes: Element[] }
-        constructor(cb: IntersectionObserverCallback) {
-          this.entry = { cb, nodes: [] }
-          observers.push(this.entry)
-        }
-        observe(node: Element) {
-          this.entry.nodes.push(node)
-        }
-        unobserve() {}
-        disconnect() {
-          this.entry.nodes = []
-        }
-        takeRecords() {
-          return []
-        }
-      },
-    )
-    return () =>
-      act(() => {
-        for (const o of observers)
-          for (const target of o.nodes) o.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], {} as IntersectionObserver)
-      })
-  }
-
   /** 페이지별 디렉터리 응답 — 받은 요청의 page·size·kind·search 를 모은다. */
   function pagedDirectory(pages: ReturnType<typeof createMember>[][], totalElements: number) {
     const requests: { page: string | null; size: string | null; kind: string | null; search: string | null }[] = []
@@ -471,7 +438,7 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     Array.from({ length: count }, (_, i) => createMember({ userId: from + i, username: `p${from + i}`, name: `구성원${from + i}` }))
 
   test('검색어 없이 사람 목록 끝에 닿으면 다음 20명을 받아 이어 붙이고, 다 받으면 탭 수가 「N+」에서 정확한 수가 된다', async () => {
-    const intersect = stubIntersection()
+    const io = controlIntersection()
     // 첫 페이지: 이미 멤버인 김하나(2) + 19명. 둘째 페이지: 2명 + AI 개발자7(에이전트) — 예전엔 둘째 페이지를 받을 길이 없었다.
     const { handler, requests } = pagedDirectory(
       [
@@ -494,8 +461,7 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     expect(firstRows[0]).toHaveTextContent('(이미 추가됨)')
     expect(requests).toEqual([{ page: '0', size: '20', kind: 'ALL', search: '' }])
 
-    intersect()
-    expect(await screen.findByTestId('project-member-picker-person-200')).toHaveTextContent('AI 개발자7')
+    expect(await io.setUntil(() => screen.getByTestId('project-member-picker-person-200'))).toHaveTextContent('AI 개발자7')
     expect(requests.at(-1)).toEqual({ page: '1', size: '20', kind: 'ALL', search: '' })
     // 다 받았다 — 정확한 수, 더 받을 sentinel 은 없다.
     await waitFor(() => expect(screen.getByTestId('project-member-picker-tab-people')).toHaveTextContent(/^사람23$/))
@@ -509,7 +475,7 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
   })
 
   test('받은 사람이 모두 이미 추가된 사람이면 비활성 줄로 보이고, 끝 sentinel 로 다음 페이지를 이어 받는다', async () => {
-    const intersect = stubIntersection()
+    const io = controlIntersection()
     const { handler, requests } = pagedDirectory(
       [[createMember({ userId: 2, username: 'hana', name: '김하나' })], [createMember({ userId: 8, username: 'yujin', name: '최유진' })]],
       2,
@@ -520,14 +486,13 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     expect(await screen.findByTestId('project-member-picker-person-2')).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByTestId('project-member-picker-people-more')).toBeInTheDocument()
     expect(screen.queryByText('결과가 없습니다')).not.toBeInTheDocument()
-    intersect()
-    expect(await screen.findByTestId('project-member-picker-person-8')).toHaveAttribute('aria-disabled', 'false')
+    expect(await io.setUntil(() => screen.getByTestId('project-member-picker-person-8'))).toHaveAttribute('aria-disabled', 'false')
     expect(requests.map((r) => r.page)).toEqual(['0', '1'])
     await waitFor(() => expect(screen.getByTestId('project-member-picker-tab-people')).toHaveTextContent(/^사람2$/))
   })
 
   test('창이 닫혀 있으면 사람 목록을 받지 않고, 끝까지 받은 뒤 닫았다 다시 열면 첫 페이지만 다시 받는다', async () => {
-    const intersect = stubIntersection()
+    const io = controlIntersection()
     const { handler, requests } = pagedDirectory([people(100, 20), people(120, 2)], 22)
     const { user } = openSection([], true, false, handler)
     // 닫힌 창은 조회하지 않는다 — 닫혀도 마운트된 창이 받아 둔 페이지를 모두 다시 받지 않게.
@@ -535,8 +500,7 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     expect(requests).toEqual([])
     await openPicker(user)
     await screen.findByTestId('project-member-picker-person-100')
-    intersect()
-    await screen.findByTestId('project-member-picker-person-121')
+    await io.setUntil(() => screen.getByTestId('project-member-picker-person-121'))
     expect(requests.map((r) => r.page)).toEqual(['0', '1'])
     // 닫으면 받아 둔 페이지를 첫 페이지만 남긴다 — 다시 열어도 둘째 페이지까지 차례로 다시 받지 않고, 이어 받을 자리가 다시 생긴다.
     await user.keyboard('{Escape}')

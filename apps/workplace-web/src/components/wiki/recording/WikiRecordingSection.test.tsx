@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { Recording, Utterance } from '@/types/wikiRecording'
 
@@ -446,12 +447,13 @@ describe('WikiRecordingSection', () => {
     })
     await user.click(await (await findRow(1)).findByRole('button', { name: '전문' }))
     await screen.findByText('둘째 줄')
-    await waitFor(() => io.set(() => true))
-    await screen.findByText('셋째 줄')
+    await io.setUntil(() => expect(screen.getByText('셋째 줄')).toBeInTheDocument())
     expect(afters).toEqual([null, '200'])
     expect(screen.getByText('첫 줄')).toBeInTheDocument()
+    // 마지막 쪽 뒤에도 잘못 지켜본다면 그 지켜보기가 붙을 틈을, 요청을 보낸다면 닿을 틈을 준 뒤에 센다(WP-3288).
+    await settleAbsence(50)
     io.set(() => true)
-    await new Promise((r) => setTimeout(r, 50))
+    await settleAbsence(50)
     expect(afters).toHaveLength(2)
   })
 
