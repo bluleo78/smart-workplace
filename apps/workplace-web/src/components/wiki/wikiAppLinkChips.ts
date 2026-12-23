@@ -2,9 +2,10 @@ import { Extension } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { type EditorState, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
-import { CalendarDays, ClipboardList, File as FileIcon, FileText, Folder, HardDrive, type LucideIcon, Mail, MessageSquare, SquareKanban } from 'lucide-react'
 
 import { type AppLinkCard, shareCardDrivePath } from '@/api/appLinks'
+import { MAX_APP_LINK_CHIPS } from '@/components/links/appLinkChipCap'
+import { APP_LINK_KIND_ICON } from '@/components/links/appLinkKindIcon'
 import { APP_LINK_KIND_LABEL, type AppHosts, type AppLink, parseAppLink } from '@/lib/appLinks'
 import { ISSUE_STATUS_DOT_CLASS } from '@/lib/issueStatusBadgeType'
 import { CHAT_LINK_RULES, splitLinks } from '@/lib/textLinks'
@@ -43,9 +44,6 @@ export interface AppLinkRange {
 function navOf(href: string, link: AppLink): string {
   return `${link.to}${new URL(href).hash}`
 }
-
-/** 한 노트에서 칩 카드를 받는 최대 대상 수 — 링크가 아주 많은 노트가 요청을 쏟아내지 않게. 넘는 링크는 원래 링크로 남는다. */
-export const MAX_WIKI_APP_LINK_CHIPS = 50
 
 /** 받은 카드 — 대상 경로(link.to) → 카드. 화면(useWikiAppLinkChips)이 보는 사람 권한으로 받아 거래 메타로 넘긴다. */
 export type AppLinkCards = ReadonlyMap<string, AppLinkCard>
@@ -125,7 +123,7 @@ function targetsOf(ranges: AppLinkRange[], prev: AppLink[]): AppLink[] {
     if (seen.has(r.link.to)) continue
     seen.add(r.link.to)
     out.push(r.link)
-    if (out.length === MAX_WIKI_APP_LINK_CHIPS) break
+    if (out.length === MAX_APP_LINK_CHIPS) break
   }
   return out.length === prev.length && out.every((l, i) => l.to === prev[i].to) ? prev : out
 }
@@ -133,23 +131,6 @@ function targetsOf(ranges: AppLinkRange[], prev: AppLink[]): AppLink[] {
 /** 지금 본문에서 카드를 받을 대상 — 화면이 읽는다. */
 export function appLinkChipTargets(state: EditorState): AppLink[] {
   return appLinkChipsKey.getState(state)?.targets ?? []
-}
-
-/** 종류별 아이콘 — 채팅 카드(AppLinkCard)의 아이콘과 같은 lucide 컴포넌트에서 모양을 읽는다(WP-1185). 메일 칩(AppLinkChipLabel)도 같이 쓴다. */
-export const APP_LINK_KIND_ICON: Record<AppLink['kind'], LucideIcon> = {
-  ISSUE: SquareKanban,
-  PAGE: FileText,
-  FILE: FileIcon,
-  // 드라이브 폴더·공간 첫 화면(WP-1536) — 채팅 카드와 같은 아이콘.
-  FOLDER: Folder,
-  DRIVE_SPACE: HardDrive,
-  MESSAGE: MessageSquare,
-  EVENT: CalendarDays,
-  MAIL: Mail,
-  // 드라이브 공유 링크(WP-1474) — 파일 칩과 같은 아이콘.
-  SHARE: FileIcon,
-  // 게시판 글(WP-3168) — 게시판 메뉴·채팅 카드와 같은 아이콘.
-  BOARD_POST: ClipboardList,
 }
 
 // 멘션 칩(WikiMentionChipView)과 같은 바탕 — 이슈 멘션과 이슈 링크 칩이 나란히 있어도 같아 보이게.

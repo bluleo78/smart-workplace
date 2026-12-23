@@ -462,8 +462,8 @@ export function InlineEditableBody({
       >
         {/* 뷰 모드 = 마크다운 렌더(## 제목·**볼드**·- [ ] 체크박스). 편집 모드(편집칸)는 원문 — 대비 확보. */}
         {body ? (
-          // 본문 글자 크기(WP-2269) — 개인 설정을 따른다(bodyText).
-          <MarkdownMessage bodyText renderImage={renderImage} mentions={mentionUsers} renderMention={renderMention}>
+          // 본문 글자 크기(WP-2269) — 개인 설정을 따른다(bodyText). 주소 그대로인 앱 링크는 제목 칩(WP-3174, appLinkChips).
+          <MarkdownMessage bodyText appLinkChips renderImage={renderImage} mentions={mentionUsers} renderMention={renderMention}>
             {body}
           </MarkdownMessage>
         ) : (

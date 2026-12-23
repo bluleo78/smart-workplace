@@ -7,6 +7,8 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { appLinksApi } from '@/api/appLinks'
+import { MarkdownMessage } from '@/components/ai/MarkdownMessage'
 import { readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
 import { ISSUE_BODY_MAX_LENGTH } from '@/lib/validations/issue'
 import { editorOf } from '@/test/kits/richEditor'
@@ -607,5 +609,93 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
     expect(screen.getByTestId('issue-body-textarea')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('issue-body-cancel'))
     expect(screen.queryByTestId('issue-body-textarea')).not.toBeInTheDocument()
+  })
+})
+
+// WP-3174: 본문의 주소 그대로인 앱 링크는 제목 칩 — 저장된 글은 바뀌지 않고 화면에서만 바뀐다.
+describe('InlineEditableBody 앱 링크 칩', () => {
+  const URL_TEXT = `${window.location.origin}/projects/DEMO/issues/1`
+
+  /** 카드 조회를 고정 답으로 바꾼다. */
+  function mockCard() {
+    const spy = vi.spyOn(appLinksApi, 'card').mockResolvedValue({ kind: 'ISSUE', title: '대상 제목', issueKey: 'DEMO-1' })
+    onTestFinished(() => spy.mockRestore())
+    return spy
+  }
+
+  it('주소만 적은 이슈 링크는 제목 칩이고 밑줄·글자색이 섞이지 않는다', async () => {
+    mockCard()
+    renderBody({ body: `참고 ${URL_TEXT}` })
+    const chip = await screen.findByTestId('app-link-chip')
+    expect(chip).toHaveTextContent('대상 제목')
+    expect(chip).toHaveAttribute('href', URL_TEXT)
+    expect(chip).not.toHaveClass('underline')
+    expect(chip.closest('a.underline')).toBeNull()
+  })
+
+  it('한글 쿼리가 든 주소(href 는 퍼센트 인코딩)도 칩이다', async () => {
+    mockCard()
+    renderBody({ body: `${URL_TEXT}?q=한글` })
+    expect(await screen.findByTestId('app-link-chip')).toHaveAttribute('href', `${URL_TEXT}?q=${encodeURIComponent('한글')}`)
+  })
+
+  it.each([
+    ['조각의 한글', '#회의', `#${encodeURIComponent('회의')}`],
+    ['둘째 쿼리 값의 한글', '?tab=a&q=메모', `?tab=a&q=${encodeURIComponent('메모')}`],
+  ])('%s은 주소의 일부라 자르지 않는다', (_name, tail, encoded) => {
+    mockCard()
+    renderBody({ body: `${URL_TEXT}${tail}` })
+    expect(screen.getByRole('link')).toHaveAttribute('href', `${URL_TEXT}${encoded}`)
+  })
+
+  it.each([
+    ['(확인)', `${URL_TEXT}(확인)`],
+    ['낫표', `「${URL_TEXT}」에서`],
+    ['낫표만', `「${URL_TEXT}」`],
+    ['빗금 뒤 조사', `${URL_TEXT}/에서`],
+  ])('주소 뒤 %s 은 떼고 칩이 된다', async (_name, body) => {
+    mockCard()
+    renderBody({ body })
+    expect(await screen.findByTestId('app-link-chip')).toHaveAttribute('href', expect.stringMatching(/issues\/1\/?$/))
+    const rest = body.slice(body.indexOf(URL_TEXT) + URL_TEXT.length).replace(/^\//, '')
+    expect(screen.getByTestId('markdown-content')).toHaveTextContent(rest)
+  })
+
+  it('글자를 따로 붙인 링크는 그 글자 그대로다', () => {
+    const spy = mockCard()
+    renderBody({ body: `[라벨](${URL_TEXT})` })
+    expect(screen.getByRole('link', { name: '라벨' })).toHaveAttribute('href', URL_TEXT)
+    expect(screen.queryByTestId('app-link-chip')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('칩을 눌러도 편집에 들어가지 않고, 편집에 들어가면 원문 주소다', async () => {
+    mockCard()
+    renderBody({ body: `참고 ${URL_TEXT}` })
+    const chip = await screen.findByTestId('app-link-chip')
+    // 테스트 DOM 이 링크를 실제로 따라가지 않게 막는다.
+    chip.addEventListener('click', (e) => e.preventDefault())
+    await userEvent.click(chip)
+    expect(screen.queryByTestId('issue-body-textarea')).toBeNull()
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    expect(screen.queryByTestId('issue-body-textarea')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+    expect(screen.getByTestId('issue-body-textarea')).toHaveTextContent(`참고 ${URL_TEXT}`)
+  })
+
+  it('칩이 그려져도 본문 이미지는 다시 마운트되지 않는다', async () => {
+    mockCard()
+    renderBody({ body: `![그림](https://example.org/a.png)\n\n${URL_TEXT}` })
+    const image = screen.getByRole('img', { name: '그림' })
+    await screen.findByTestId('app-link-chip')
+    expect(screen.getByRole('img', { name: '그림' })).toBe(image)
+  })
+
+  it('appLinkChips 를 주지 않은 마크다운은 주소 글자 그대로이고 카드를 묻지 않는다', () => {
+    const spy = mockCard()
+    renderWithProviders(<MarkdownMessage>{URL_TEXT}</MarkdownMessage>)
+    expect(screen.getByRole('link', { name: URL_TEXT })).toHaveClass('underline')
+    expect(screen.queryByTestId('app-link-chip')).toBeNull()
+    expect(spy).not.toHaveBeenCalled()
   })
 })

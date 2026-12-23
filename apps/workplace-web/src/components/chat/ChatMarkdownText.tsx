@@ -7,7 +7,8 @@
 import type { PhrasingContent, RootContent } from 'mdast';
 import { Fragment, type ReactNode, useMemo } from 'react';
 
-import { LinkedText, TextLink } from '@/components/LinkedText';
+import { LinkedText } from '@/components/LinkedText';
+import { TextLink } from '@/components/links/TextLink';
 import { blankLinesBetween, MENTION_TOKEN, parseChatMarkdown, safeHref } from '@/components/mentions/chatMarkdown';
 import { mentionSeg, type RenderMention } from '@/components/mentions/parseMessageSegments';
 import type { MentionUser } from '@/components/mentions/types';

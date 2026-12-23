@@ -6,7 +6,7 @@ import { useState } from 'react'
 
 import { messagingApi } from '@/api/messaging'
 import { AppLinkCard } from '@/components/chat/AppLinkCard'
-import { TextLink } from '@/components/LinkedText'
+import { TextLink } from '@/components/links/TextLink'
 import { useAuthedBlob } from '@/hooks/useAuthedBlob'
 import type { AppLink } from '@/lib/appLinks'
 import { linkVersion } from '@/lib/textLinks'

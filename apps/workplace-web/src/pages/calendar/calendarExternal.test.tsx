@@ -280,6 +280,28 @@ describe('읽기 전용 일정 — 상세 보기(WP-708·710)', () => {
     expect(within(within(view).getByTestId('event-detail-description')).getByRole('link', { name: teamsUrl })).toHaveAttribute('href', teamsUrl)
   })
 
+  test('설명 본문의 앱 링크는 제목 칩이고, 접힌 Teams 안내문의 링크는 원문 그대로다 (WP-3174)', async () => {
+    const appUrl = `${window.location.origin}/projects/DEMO/issues/1`
+    const sep = '_'.repeat(80)
+    const ev = calendarEvent({
+      id: 45, title: '앱 링크 일정', calendarId: 10, calendarName: 'M365 캘린더',
+      description: `안건: ${appUrl}\n${sep}\nMicrosoft Teams 모임\n자료: ${appUrl}\n${sep}`,
+      onlineMeeting: { provider: 'TEAMS', joinUrl: 'https://teams.microsoft.com/meet/1' },
+      external: true, myRole: 'ATTENDEE', attendees: [],
+    })
+    const { user } = renderCalendarPage('/calendar', [
+      http.get('/api/v1/app-links/*', () => HttpResponse.json({ kind: 'ISSUE', title: '칩 제목', issueKey: 'DEMO-1' })),
+      ...calendarHandlers({ calendars: [LOCAL, M365_READONLY], events: [ev] }),
+    ])
+    await user.click(await screen.findByTestId('calendar-event-45'))
+    const view = await screen.findByTestId('event-detail-view')
+    expect(await within(view).findByTestId('app-link-chip')).toHaveAttribute('href', appUrl)
+    await user.click(within(view).getByTestId('event-detail-meeting-info-toggle'))
+    const info = within(view).getByTestId('event-detail-meeting-info')
+    expect(within(info).getByRole('link', { name: appUrl })).toHaveAttribute('href', appUrl)
+    expect(within(info).queryByTestId('app-link-chip')).not.toBeInTheDocument()
+  })
+
   test('반복 일정 회차를 열면 상세(시리즈 마스터)가 와도 누른 회차의 날짜를 보인다 (WP-708)', async () => {
     // 다른 사람 캘린더(99)의 매주 회의에 초대받았다 — 상세 GET 은 첫 회차(마스터) 시각을 돌려준다.
     const occ = ['2026-06-08T01:00:00Z', '2026-06-15T01:00:00Z', '2026-06-22T01:00:00Z']

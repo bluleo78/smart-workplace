@@ -280,7 +280,8 @@ export function EventDetailView({ event, calendarLabel, readOnlyLabel, showRsvp,
             <DetailRow icon={<AlignLeft className="h-4 w-4" />} label="설명" testId="event-detail-description">
               {description.body && (
                 <p className="whitespace-pre-wrap break-words text-foreground/90">
-                  <LinkedText text={description.body} rules={CALENDAR_LINK_RULES} />
+                  {/* 설명 속 앱 링크는 제목 칩(WP-3174). Teams 안내문(MeetingInfoText)은 바꾸지 않는다 */}
+                  <LinkedText text={description.body} rules={CALENDAR_LINK_RULES} appLinkChips />
                 </p>
               )}
               {description.boilerplate && (

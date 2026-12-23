@@ -58,6 +58,19 @@ describe('진입 번들', () => {
     expect(violations).toEqual([])
   })
 
+  // WP-3174: 앱 링크 칩은 캘린더·AI 채팅처럼 편집기 없는 화면에도 실린다 — 그 정적 그래프가 편집기 스택에 닿지 않게 지킨다.
+  it.each(['components/ai/MarkdownMessage.tsx', 'components/LinkedText.tsx'])('%s 의 정적 import 는 편집기 스택을 끌지 않는다', (entry) => {
+    const graph = collectStaticImports(path.join(SRC_ROOT, entry), SRC_ROOT)
+
+    // 칩 표시부까지 실제로 걸었는지 먼저 확인한다 — 해석 실패로 빈 위반이 통과하지 않게.
+    expect([...graph.files.keys()]).toContain(path.join(SRC_ROOT, 'components/links/AppLinkChipLabel.tsx'))
+
+    const violations = [...graph.packages]
+      .filter(([specifier]) => isForbidden(specifier))
+      .map(([specifier, chain]) => [specifier, ...[...chain].reverse()].join(' ← '))
+    expect(violations).toEqual([])
+  })
+
   describe('금지 판정(isForbidden)', () => {
     it('정확 일치·접두사·yjs 하위 경로는 금지하고, 편집기 래퍼 패키지의 가벼운 서브패스는 허용한다', () => {
       // 정확 일치: 래퍼 루트와 /merge 는 금지, 서브패스 /collab-protocol·/schema-fingerprint 와 이름이 비슷한 다른 패키지는 허용
