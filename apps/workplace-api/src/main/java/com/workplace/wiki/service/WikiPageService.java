@@ -752,12 +752,12 @@ public class WikiPageService {
 
     snapshotIfDue(current, req.body(), forcedReason);
 
-    String title = req.title() != null ? req.title() : current.title();
     String body = req.body();
     // WP-3210: 사람 경로면 「아직 풀려 있음」도 쓰기 조건 — 저장 도중 잠기면 0 행이 되고 잠금 409 로 알린다.
     // 서버 쓰기(saveAsSystem)는 조건 없이 쓴다(잠겨도 리포트 페이지는 계속 쓴다는 판정).
+    // WP-3339: 요청에 제목이 없으면 null 을 그대로 넘긴다 — 앞서 읽은 current.title() 을 다시 쓰면 동시에 바뀐 제목을 덮는다.
     int affected =
-        pages.saveIfVersion(pageId, title, body, req.version(), callerId, requireUnlocked);
+        pages.saveIfVersion(pageId, req.title(), body, req.version(), callerId, requireUnlocked);
     if (affected == 0) {
       if (requireUnlocked) {
         pages.throwIfEditLocked(pageId);
@@ -765,7 +765,7 @@ public class WikiPageService {
       throw new WikiConflictException(pageId);
     }
     // 백링크 교체·첨부 영구화/강등·SSE — 동기화 서버 파생 저장과 같은 후처리(WikiBodyEffects).
-    bodyEffects.afterBodySaved(current.spaceId(), pageId, title, body, callerId);
+    bodyEffects.afterBodySaved(current.spaceId(), pageId, body, callerId);
     return detailRecordingBase(pageId);
   }
 

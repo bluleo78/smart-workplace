@@ -375,6 +375,11 @@ public class WikiPageRepository {
    * 도중 누가 잠가도 version 검사만으로는 막지 못한다. 잠금 판정을 쓰기와 같은 문장에 넣어 그 사이 잠금을 놓치지 않는다. 0 이면 호출자가 잠금·version 중
    * 무엇 때문인지 가린다.
    *
+   * <p>WP-3339: title 이 null 이면 제목 컬럼을 그대로 둔다(자기 자신으로 set). 제목만 바꾸는 저장은 version 을 올리지 않아 version
+   * 검사로는 알 수 없으므로, 앞서 읽은 제목을 다시 쓰면 그 사이 커밋된 새 제목이 사라진다. 자기 대입은 행 잠금을 기다린 뒤 최신 행으로 다시 계산되어 그 제목이
+   * 남는다.
+   *
+   * @param title 바꿀 제목 — null 이면 유지
    * @param requireUnlocked 사람 경로면 true — 수정 잠금을 무시하는 서버 쓰기(saveAsSystem)는 false
    */
   public int saveIfVersion(
@@ -385,7 +390,7 @@ public class WikiPageRepository {
       long editorId,
       boolean requireUnlocked) {
     return dsl.update(WIKI_PAGE)
-        .set(WIKI_PAGE.TITLE, title)
+        .set(WIKI_PAGE.TITLE, titleOrKeep(title))
         .set(WIKI_PAGE.BODY, body)
         .set(WIKI_PAGE.SEARCH_TEXT, WikiPlainText.fromMarkdown(body))
         .set(WIKI_PAGE.VERSION, WIKI_PAGE.VERSION.plus(1))
@@ -395,6 +400,11 @@ public class WikiPageRepository {
         .and(WIKI_PAGE.VERSION.eq(expectedVersion))
         .and(unlockedIf(requireUnlocked))
         .execute();
+  }
+
+  /** 저장이 제목 컬럼에 넣을 값(WP-3339) — null 이면 컬럼 자신이다. 제목을 안 실은 저장은 읽어 둔 값이 아니라 지금 행의 값을 둔다. */
+  private static Field<String> titleOrKeep(String title) {
+    return title != null ? DSL.val(title, WIKI_PAGE.TITLE) : WIKI_PAGE.TITLE;
   }
 
   /**
@@ -424,11 +434,15 @@ public class WikiPageRepository {
    * <p>WP-1308: 편집 잠금도 같은 문장에서 본다 — lockToken 과 다른 편집 세션의 살아 있는 잠금이 있으면 바꾸지 않는다(0). 따로 읽고 쓰면 그 사이에
    * 잡힌 잠금을 놓친다. 0 이면 호출자가 잠금·version 중 무엇 때문인지 가린다.
    *
+   * <p>WP-3210: 수정 잠금이 풀린 행만 바꾼다(EDIT_LOCKED_BY IS NULL, {@link #saveIfVersion} 와 같은 이유) — HTML 원본
+   * 쓰기(만들기·저장·되돌리기)는 모두 사람 경로라 잠금을 무시하는 서버 쓰기가 없어 조건을 늘 건다.
+   *
+   * <p>WP-3339: title 이 null 이면 제목 컬럼을 그대로 둔다({@link #saveIfVersion} 와 같은 이유).
+   *
+   * @param title 바꿀 제목 — null 이면 유지
    * @param text 원본에서 뽑은 본문 글자(줄 유지) — body 에 두어 검색·요약·미리보기가 태그 대신 글자를 읽게 한다
    * @param lockToken 저장하는 편집 세션(없으면 null — 살아 있는 잠금이 하나라도 있으면 막힌다)
    * @param lockCutoff 이보다 오래전에 마지막으로 입력한 잠금은 풀린 것으로 본다
-   *     <p>WP-3210: 수정 잠금이 풀린 행만 바꾼다(EDIT_LOCKED_BY IS NULL, {@link #saveIfVersion} 와 같은 이유) — HTML
-   *     원본 쓰기(만들기·저장·되돌리기)는 모두 사람 경로라 잠금을 무시하는 서버 쓰기가 없어 조건을 늘 건다.
    */
   public int saveHtmlIfVersion(
       long pageId,
@@ -440,7 +454,7 @@ public class WikiPageRepository {
       UUID lockToken,
       OffsetDateTime lockCutoff) {
     return dsl.update(WIKI_PAGE)
-        .set(WIKI_PAGE.TITLE, title)
+        .set(WIKI_PAGE.TITLE, titleOrKeep(title))
         .set(WIKI_PAGE.HTML_SOURCE, html)
         .set(WIKI_PAGE.BODY, text)
         // 뽑은 글자는 이미 평문이다 — 마크다운 정리(fromMarkdown)를 거치면 화면 글자의 '*'·'#'·'<…>' 등이 지워져 검색에 빠진다. 공백만 접는다.

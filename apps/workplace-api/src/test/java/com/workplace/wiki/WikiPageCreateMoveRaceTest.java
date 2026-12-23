@@ -1,16 +1,15 @@
 package com.workplace.wiki;
 
 import static com.workplace.jooq.Tables.AUDIT_LOG;
-import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.MovePageRequest;
@@ -23,12 +22,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,7 +53,7 @@ class WikiPageCreateMoveRaceTest extends IntegrationTestBase {
   @BeforeEach
   void seed() {
     TenantContext.set(1L);
-    owner = user("owner");
+    owner = user();
     sourceId = space("이동원본");
     targetId = space("이동대상");
     parentId = pageService.create(owner, sourceId, new CreatePageRequest(null, "옮길 부모")).id();
@@ -144,25 +137,11 @@ class WikiPageCreateMoveRaceTest extends IntegrationTestBase {
     return id;
   }
 
-  private long user(String prefix) {
-    String s = UUID.randomUUID().toString().substring(0, 8);
-    long id =
-        baseDsl
-            .insertInto(USER)
-            .set(USER.USERNAME, prefix + "-" + s)
-            .set(USER.PASSWORD, "pw")
-            .set(USER.NAME, prefix)
-            .set(USER.EMAIL, prefix + "-" + s + "@example.com")
-            .returning(USER.ID)
-            .fetchOne()
-            .getId();
-    Long roleId = baseDsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("USER")).fetchOne(ROLE.ID);
-    baseDsl
-        .insertInto(USER_ROLE)
-        .set(USER_ROLE.USER_ID, id)
-        .set(USER_ROLE.ROLE_ID, roleId)
-        .execute();
-    TestFixtures.addMember(baseDsl, id, 1L);
+  /** USER 역할과 테넌트#1 멤버십을 가진 사람 한 명. */
+  private long user() {
+    long id = TestFixtures.createHuman(baseDsl);
+    grantUserRole(id);
+    withMembership(id);
     users.add(id);
     return id;
   }
@@ -185,73 +164,16 @@ class WikiPageCreateMoveRaceTest extends IntegrationTestBase {
   }
 
   /**
-   * first 를 커밋 전에 멈추고 second 가 공간 advisory lock을 실제로 기다리는지 확인한 뒤 first 를 커밋한다. second 의 결과(값 또는
-   * 예외)를 돌려주며, 시간 경과만으로 경합이 발생했다고 간주하지 않는다.
+   * first 를 커밋 전에 멈추고 second 가 공간 advisory lock을 실제로 기다리는지 확인한 뒤 커밋한다. second 의 결과(값 또는 예외)를 돌려준다.
    */
   private Object race(Runnable first, Callable<Object> second) throws Exception {
-    CountDownLatch firstDone = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    AtomicInteger secondPid = new AtomicInteger();
-    ExecutorService pool = Executors.newFixedThreadPool(2);
-    try {
-      Future<?> f1 =
-          pool.submit(
-              () -> {
-                TenantContext.set(1L);
-                try {
-                  new TransactionTemplate(txManager)
-                      .executeWithoutResult(
-                          st -> {
-                            first.run();
-                            firstDone.countDown();
-                            try {
-                              release.await(20, TimeUnit.SECONDS);
-                            } catch (InterruptedException e) {
-                              Thread.currentThread().interrupt();
-                            }
-                          });
-                } finally {
-                  TenantContext.clear();
-                }
-              });
-      assertThat(firstDone.await(10, TimeUnit.SECONDS)).as("첫 트랜잭션의 작업 완료").isTrue();
-      Future<Object> f2 =
-          pool.submit(
-              () -> {
-                TenantContext.set(1L);
-                try {
-                  // PID 조회와 두 번째 호출을 같은 트랜잭션에 묶어 관찰하는 DB 연결이 바뀌지 않게 한다.
-                  return new TransactionTemplate(txManager)
-                      .execute(
-                          st -> {
-                            secondPid.set(
-                                baseDsl.fetchOne("SELECT pg_backend_pid()").get(0, Integer.class));
-                            try {
-                              return second.call();
-                            } catch (Exception e) {
-                              // 서비스의 예외를 결과로 돌려주되 실패한 작업은 반드시 롤백한다.
-                              st.setRollbackOnly();
-                              return e;
-                            }
-                          });
-                } finally {
-                  TenantContext.clear();
-                }
-              });
-      // 두 번째 작업이 먼저 끝나면 잠금 누락이므로 즉시 실패한다. 실제 대기를 본 뒤에만 첫 잠금을 해제한다.
-      await()
-          .atMost(10, TimeUnit.SECONDS)
-          .until(() -> f2.isDone() || waitsForSpaceTreeLock(secondPid.get()));
-      assertThat(waitsForSpaceTreeLock(secondPid.get()))
-          .as("두 번째 트랜잭션이 공간 트리 advisory lock을 기다린다")
-          .isTrue();
-      release.countDown();
-      f1.get(20, TimeUnit.SECONDS);
-      return f2.get(20, TimeUnit.SECONDS);
-    } finally {
-      release.countDown();
-      pool.shutdownNow();
-      pool.awaitTermination(30, TimeUnit.SECONDS);
-    }
+    return RowLockWaits.race(
+        txManager,
+        1L,
+        first,
+        second,
+        baseDsl,
+        this::waitsForSpaceTreeLock,
+        "두 번째 트랜잭션이 공간 트리 advisory lock을 기다린다");
   }
 }
