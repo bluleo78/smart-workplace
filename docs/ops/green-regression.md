@@ -12,13 +12,14 @@ pnpm --filter @smart-workplace/mcp-tools-shared build   # dist 는 git 무시라
 pnpm test:green
 ```
 
-`pnpm test:green` 은 `scripts/husky/green-regression.sh` 를 부르고, 그것이 아래 두 환경변수를 **이미 설정된 값이 없을 때만** 세워 `scripts/husky/full-regression.sh`(`pnpm test:full`)를 실행합니다. 인자는 그대로 넘깁니다. 풀어 쓰면 다음과 같습니다.
+`pnpm test:green` 은 `scripts/husky/green-regression.sh` 를 부르고, 그것이 아래 세 환경변수를 **이미 설정된 값이 없을 때만** 세워 `scripts/husky/full-regression.sh`(`pnpm test:full`)를 실행합니다. 인자는 그대로 넘깁니다. 풀어 쓰면 다음과 같습니다.
 
 ```sh
-FULL_REGRESSION_BASE=origin/green FULL_REGRESSION_CI_VITEST=1 pnpm test:full
+FULL_REGRESSION_BASE=origin/green FULL_REGRESSION_CI_VITEST=1 FULL_REGRESSION_KEEP_GOING=1 pnpm test:full
 ```
 
-- 이미지 입력 타입 검사 → web vitest → web E2E 전체(preview) → admin E2E → api gradle 전체를 돌리고, `test:full` 은 저장소 전역 락을 잡습니다(다른 게이트가 돌고 있으면 기다림 — 락 파일을 지우거나 그 프로세스를 끝내지 않는다).
+- 이미지 입력 타입 검사 → web E2E 전체(preview) → web vitest(e2e 타입 검사 포함) → admin E2E → api gradle 전체를 돌리고(`FULL_REGRESSION_CI_VITEST` 가 없으면 web vitest 가 E2E 앞), `test:full` 은 저장소 전역 락을 잡습니다(다른 게이트가 돌고 있으면 기다림 — 락 파일을 지우거나 그 프로세스를 끝내지 않는다).
+- **한 단계가 실패해도 끝까지 돕니다**(`FULL_REGRESSION_KEEP_GOING=1`, WP-3272). 실패는 끝의 「실패한 단계」 줄에 모이고 종료 코드는 첫 실패의 것이며, 실패가 하나라도 있으면 「검증 완료」로 기록하지 않습니다. 첫 실패에서 멈추려면 `FULL_REGRESSION_KEEP_GOING=0 pnpm test:green`. `pnpm test:full`·pre-push 는 첫 실패에서 멈춥니다.
 - 락을 기다리는 게이트는 로그에 `[test-lock] 다른 세션이 테스트 게이트 실행 중 — 대기합니다` 만 있고, 잡으면 `[test-lock] 락 획득 — 게이트 실행` 이 찍힙니다.
 - 통과하면 그 커밋의 트리를 「검증 완료」로 기록하므로, 커밋한 상태에서 돌려야 합니다. 같은 트리(스쿼시·`--no-ff` 머지 결과가 같을 때)를 push 할 때 pre-push 가 회귀를 다시 돌지 않습니다.
 - 병렬·부하에서만 깨지는 테스트는 제외하지 말고 원인을 고칩니다(시간 단언·실시간 데드라인을 없애 결정적으로).
@@ -38,7 +39,7 @@ green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 �
 
 ## web vitest 는 GitHub Actions 결과로 대신
 
-풀테스트는 web vitest 를 E2E 앞에서 빼고 **web E2E 가 끝난 뒤** 시작 커밋의 GitHub Actions 결과를 봅니다(`scripts/husky/ci-vitest-result.sh`, WP-2418). main push CI `verify` 만 기다리면 E2E 뒤에도 끝나지 않는 일이 있어, 풀테스트가 그 커밋의 web vitest 를 4개로 나눠 도는 실행(`.github/workflows/web-vitest-shards.yml`, 실행 이름 `web vitest <40자 sha>`)을 먼저 띄웁니다(WP-3268).
+풀테스트는 web-vitest 단계(e2e 타입 검사 + vitest 판정)를 **web E2E 가 끝난 뒤**에 돌며 시작 커밋의 GitHub Actions 결과를 봅니다(`scripts/husky/ci-vitest-result.sh`, WP-2418). main push CI `verify` 만 기다리면 E2E 뒤에도 끝나지 않는 일이 있어, 풀테스트가 그 커밋의 web vitest 를 4개로 나눠 도는 실행(`.github/workflows/web-vitest-shards.yml`, 실행 이름 `web vitest <40자 sha>`)을 먼저 띄웁니다(WP-3268).
 
 ### 언제 띄우나
 
@@ -46,7 +47,7 @@ green 은 이미 전체를 통과한 커밋이라 `origin/green` 과 갈라진 �
 
 - `FULL_REGRESSION_CI_VITEST=1`(`pnpm test:green` 은 기본)
 - 시작할 때 작업 트리가 커밋 그대로
-- 이번 회차에 web E2E 를 돎(범위 밖이거나 앞 회차 통과로 건너뛰면 띄우지 않음)
+- 이번 회차에 web vitest 를 돎(`web-vitest` 단계가 범위 밖이거나 앞 회차 통과로 건너뛰면 띄우지 않음, web E2E 는 건너뛰어도 띄움)
 
 이 커밋의 나눈 실행이 이미 통과했거나 돌고 있으면 새로 띄우지 않고, main CI 가 이미 통과했으면 띄우지 않습니다(나눈 실행이 실패로 남아 있으면 main CI 가 통과여도 새로 띄웁니다).
 
@@ -86,24 +87,27 @@ gh workflow run web-vitest-shards.yml --ref main -f sha="$(git rev-parse HEAD)" 
 gh run list --workflow web-vitest-shards.yml                                      # 확인
 ```
 
-## 시간 요약 읽기 (WP-3268)
+## 결과·시간 요약 읽기 (WP-3268·WP-3272)
 
-단계가 끝날 때마다 `[full-regression] 단계 시간: <단계> <시간>`(실패면 뒤에 `(실패)`)이 찍히고, 풀테스트가 끝날 때(실패로 끝나도) 한 줄로 모읍니다.
+단계가 끝날 때마다 `[full-regression] 단계 시간: <단계> <시간>`(실패면 뒤에 `(실패)`)이 찍히고, 풀테스트가 끝날 때(실패로 끝나도) 한 줄로 모읍니다. 실패가 있으면 그 앞 줄에 실패한 단계를 공백으로 나눠 적습니다.
 
 ```
-[full-regression] 시간 요약: 락 대기 <시간> · typecheck <시간> · web-vitest <시간> · web-e2e <시간>(그중 CI 대기 <시간>, vitest 직접 <시간>) · 합계 <시간>
+[full-regression] 실패한 단계: web-e2e web-vitest
+[full-regression] 결과·시간 요약: 락 대기 <시간> · typecheck 통과 <시간> · web-e2e 실패 <시간> · web-vitest 실패 <시간>(그중 CI 대기 <시간>, vitest 직접 <시간>) · admin-e2e 건너뜀 · api-gradle 통과 <시간> · 합계 <시간>
 ```
 
 - **락 대기**: 전역 테스트 락을 청해 잡을 때까지. **합계**는 락을 청한 때부터라 락 대기를 포함합니다.
 - **건너뜀**: 앞 회차에 통과해 돌지 않은 단계는 `<단계> 건너뜀`. 범위 밖 단계는 적지 않습니다.
-- **web-vitest**: CI 모드에서는 web e2e 타입 검사만 든 시간입니다.
-- **web-e2e**: CI 모드에서는 괄호 안에 CI 를 기다린 시간과, 직접 돌았을 때만 `vitest 직접` 시간을 적습니다(둘 다 web-e2e 시간에 포함). E2E 자체가 실패하면 괄호가 없습니다.
+- **중단**: Ctrl-C 로 끊으면 돌던 단계가 `<단계> 중단` 으로 적히고 뒤 단계는 돌지 않습니다(종료 코드 130).
+- **web-vitest**: web e2e 타입 검사와 vitest 판정의 시간입니다. CI 모드에서는 web-e2e 뒤에 적히고, 괄호 안에 CI 를 기다린 시간과 직접 돌았을 때만 `vitest 직접` 시간을 적습니다(둘 다 web-vitest 시간에 포함). e2e 타입 검사가 실패하면 첫 실패에서 멈추는 실행은 괄호가 없고, 끝까지 도는 실행은 vitest 판정까지 해 괄호가 붙습니다.
+- **web-e2e**: E2E 와 flaky 기록만 든 시간입니다.
 
 ## 단계별 재개 (WP-2417)
 
-풀테스트가 실패해 고친 뒤 다시 돌리면, 이미 통과한 단계는 입력이 안 바뀌었을 때 건너뜁니다.
+풀테스트가 실패해 고친 뒤 다시 돌리면, 이미 통과한 단계는 입력이 안 바뀌었을 때 건너뜁니다. 끝까지 도는 `test:green` 은 첫 실패 뒤의 단계도 기록하므로 다시 띄울 때 실패한 단계(와 그 뒤 입력이 바뀐 단계)만 돕니다.
 
-- **단계 키**: `typecheck`·`web-vitest`(web e2e 타입 검사 포함)·`web-e2e`·`admin-e2e`·`api-gradle`
+- **단계 키**: `typecheck`·`web-vitest`(web e2e 타입 검사 + vitest 판정)·`web-e2e`·`admin-e2e`·`api-gradle`
+- **web-vitest 와 web-e2e 는 따로 기록**합니다(WP-3272). `web-vitest` 통과는 vitest 가 실제로 통과했을 때(CI 결과 또는 직접 실행)만 남깁니다. vitest 만 실패하면 다시 띄울 때 E2E 는 건너뜁니다. CI 모드에서 첫 실패에서 멈추는 실행(`FULL_REGRESSION_KEEP_GOING=0` 을 준 `test:green`, 또는 `FULL_REGRESSION_CI_VITEST=1` 을 준 `test:full`)은 E2E 가 실패하면 그 회차에 vitest 를 판정하지 않아 기록이 없고, 끝까지 도는 실행(`test:green` 기본)은 E2E 가 실패해도 vitest 를 판정해 그 결과를 기록합니다.
 - **기록**: git common dir 의 `workplace-fullregression-stages`(모든 워크트리 공유, 줄 `<pass|fail> <단계> <커밋>`, 최근 500줄 — `FULL_REGRESSION_STAGES_FILE` 로 경로를 바꿈). 작업 트리가 깨끗할 때만 남깁니다.
 - **건너뛰는 규칙**: 단계의 마지막 기록이 pass 이고, 그 커밋이 HEAD 의 조상이며, 그 뒤 바뀐 코드 파일이 그 단계 입력에 들지 않을 때. 입력은 이렇게 봅니다 — api 테스트(`apps/workplace-api/src/test/`)는 api-gradle 만의 입력, web 파일은 admin-e2e 와 무관, admin 파일은 web 단계와 무관, web·admin 밖 파일은 api-gradle 입력.
 - **그 단계의 마지막 기록이 fail 이면 입력이 안 바뀌어도 돕니다**(다른 워크트리가 뒤에 같은 입력으로 통과해 pass 로 덮었다면 pass 로 봅니다).
@@ -152,7 +156,7 @@ scripts/husky/run-locked.sh sh -c 'cd apps/workplace-api && ./gradlew generateJo
 
 ## 예상 시간
 
-대략값이며 락 대기는 빠져 있습니다.
+대략값이며 락 대기는 빠져 있습니다. `test:green` 은 단계가 실패해도 끝까지 돌기 때문에 실패한 회차도 통과한 회차와 시간이 같습니다(WP-3272).
 
 | 회차 | 시간 |
 |---|---|
