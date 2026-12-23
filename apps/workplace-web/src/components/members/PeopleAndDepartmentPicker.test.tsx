@@ -7,10 +7,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createMember } from '../../../e2e/factories/auth.factory'
 import { createPageResponse } from '../../../e2e/fixtures/api-mock'
+import { userGroupKeys } from '../../hooks/queries/userGroupKeys'
 import type { UserGroupNode } from '../../types/userGroup'
 import { PeopleAndDepartmentPicker } from './PeopleAndDepartmentPicker'
 
@@ -164,7 +166,7 @@ describe('PeopleAndDepartmentPicker', () => {
       queryRetry?: number
     } = {},
   ) {
-    const { user } = renderScreen(
+    const { user, queryClient } = renderScreen(
       <PeopleAndDepartmentPicker
         open
         onOpenChange={vi.fn()}
@@ -193,7 +195,7 @@ describe('PeopleAndDepartmentPicker', () => {
       await user.click(combobox)
       await user.paste(text)
     }
-    return { user, search }
+    return { user, search, queryClient }
   }
 
   describe('검색 상태 공지(WP-3261)', () => {
@@ -554,6 +556,80 @@ describe('PeopleAndDepartmentPicker', () => {
       expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument()
       expect(failureLine()).not.toBeInTheDocument()
       expect(status().textContent).toBe('후보 20건 이상')
+    })
+
+    const announcement = () => screen.getByTestId('share-target-announcement')
+    const myGroup: UserGroupNode = { ...devTeam, id: 30, name: '점심모임', ownerId: 1, visibility: 'PERSONAL' }
+    const member = { targetType: 'MEMBER', targetId: 7, name: '박구성', title: null }
+    /** 펼친 그룹의 구성원 조회 — 조직도 부서는 하위 포함 찾기, 내 그룹은 그룹 상세. */
+    const memberHandlers = [
+      http.get('/api/v1/user-groups/10/members/search', () =>
+        HttpResponse.json([{ ...member, groupId: 10, groupPath: ['개발팀'] }]),
+      ),
+      http.get('/api/v1/user-groups/30', () => HttpResponse.json({ ...myGroup, members: [member] })),
+    ]
+
+    it.each([
+      { kind: '부서', node: devTeam, testId: 'share-target-department-10' },
+      { kind: '내 그룹', node: myGroup, testId: 'share-target-personal-group-30' },
+    ])(
+      '연결이 끊긴 채 $kind 펼치면 줄과 공지가 실패를 말하고, 다시 연결되면 구성원을 보인다(WP-3370)',
+      async ({ node, testId }) => {
+        const personal = node.visibility === 'PERSONAL'
+        const { user } = renderPicker(() => page([person(1, '김하나')]), {
+          onSelectDepartment: vi.fn(),
+          groups: () => HttpResponse.json({ shared: personal ? [] : [node], personal: personal ? [node] : [] }),
+        })
+        server.use(...memberHandlers)
+        await screen.findByRole('option', { name: /김하나/ })
+        await screen.findByTestId(testId)
+        goOffline()
+        await user.click(screen.getByTestId(`share-target-expand-${node.id}`))
+
+        expect(await screen.findByText('구성원을 불러오지 못했습니다')).toBeInTheDocument()
+        expect(announcement().textContent).toBe(`${node.name} 펼침 — 구성원을 불러오지 못했습니다`)
+        expect(screen.queryByText(/불러오는 중/)).not.toBeInTheDocument()
+
+        goOnline()
+        await screen.findByRole('option', { name: /박구성/ })
+        expect(announcement().textContent).toBe(`${node.name} 펼침 — 하위 0개, 구성원 1명`)
+        expect(screen.queryByText('구성원을 불러오지 못했습니다')).not.toBeInTheDocument()
+      },
+    )
+
+    it('이미 받은 구성원은 연결이 끊긴 뒤에도 그대로 보인다(WP-3370)', async () => {
+      const { user, queryClient } = renderPicker(() => page([person(1, '김하나')]), {
+        shared: [devTeam],
+        onSelectDepartment: vi.fn(),
+      })
+      server.use(...memberHandlers)
+      await user.click(await screen.findByTestId('share-target-expand-10'))
+      await screen.findByRole('option', { name: /박구성/ })
+      goOffline()
+      // 신선한 동안에는 다시 받지 않으므로 무효화해 재조회를 일으킨다 — 끝나지 않으니 기다리지 않는다.
+      act(() => void queryClient.invalidateQueries())
+      await waitFor(() =>
+        expect(queryClient.getQueryState(userGroupKeys.memberSearch(10, ''))?.fetchStatus).toBe('paused'),
+      )
+      // 멈춤이 화면까지 그려진 뒤에 본다 — 캐시 상태가 관찰자 알림보다 먼저 바뀐다.
+      await afterFill()
+
+      expect(screen.getByRole('option', { name: /박구성/ })).toBeInTheDocument()
+      expect(screen.queryByText('구성원을 불러오지 못했습니다')).not.toBeInTheDocument()
+      expect(announcement().textContent).toBe('개발팀 펼침 — 하위 0개, 구성원 1명')
+    })
+
+    it('연결이 끊긴 채 목록 끝에 닿으면 나머지를 받지 못했다고 알리고, 다시 연결되면 이어 받는다(WP-3370)', async () => {
+      const io = controlIntersection()
+      renderPicker((_q, pageNo) => (pageNo === 0 ? firstOfTwoPages() : page([person(21, '사람21')], 2)))
+      await screen.findByRole('option', { name: /사람20/ })
+      goOffline()
+      await io.setUntil(() =>
+        expect(screen.getByTestId('share-target-people-more').textContent).toBe('연결이 끊겨 더 불러오지 못했습니다'),
+      )
+
+      goOnline()
+      await screen.findByRole('option', { name: /사람21/ })
     })
   })
 })

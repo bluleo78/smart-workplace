@@ -36,7 +36,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { ResultStatus } from '@/components/ResultStatus'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
-import { failedWithoutData, type QueryFailureState } from '@/lib/queryFailure'
+import { failedWithoutData, pausedWithoutData, type QueryFailureState } from '@/lib/queryFailure'
 import { cn, directionParticle, usernameHandle } from '@/lib/utils'
 import type { UserKind } from '@/types/user'
 
@@ -138,7 +138,21 @@ const NO_ONE: ReadonlySet<number> = new Set()
  * errorUpdateCount 도 걸리지 않아 「결과가 없습니다」로 보였다(재시도를 기다리다 끊긴 경우도 같다). 다시 연결되면 조회가 이어진다.
  */
 function withoutData(q: QueryFailureState & { fetchStatus: FetchStatus }): boolean {
-  return failedWithoutData(q) || ((q.data === undefined || q.isPlaceholderData === true) && q.fetchStatus === 'paused')
+  return failedWithoutData(q) || pausedWithoutData(q)
+}
+
+/**
+ * 펼친 그룹의 구성원 조회 상태 — 구성원 줄과 펼침 공지가 같은 판정을 쓴다(WP-3370). 연결이 끊겨 멈춘 첫 조회는 isError 가 아니라
+ * pending 으로 남아 「불러오는 중」이 끝나지 않으므로 실패로 본다. 실패 뒤 다시 받는 중(pending·fetching)은 받는 중이다.
+ */
+function memberLoad(q: {
+  data?: unknown
+  isError: boolean
+  isPending: boolean
+  fetchStatus: FetchStatus
+}): 'loading' | 'failed' | 'ready' {
+  if (q.isError || pausedWithoutData(q)) return 'failed'
+  return q.isPending ? 'loading' : 'ready'
 }
 
 /** 트리를 id → 노드로 — 검색으로 찾은 그룹(평면 목록)을 펼칠 때 하위 노드를 찾는다. */
@@ -288,14 +302,15 @@ export function PeopleAndDepartmentPicker({
           depth: depth + 1,
         })
       }
-      if (detail?.isPending)
+      const load = detail && memberLoad(detail)
+      if (load === 'loading')
         rows.push({
           type: 'note',
           groupId: option.id,
           text: '구성원을 불러오는 중…',
           depth: depth + 1,
         })
-      else if (detail?.isError)
+      else if (load === 'failed')
         rows.push({
           type: 'note',
           groupId: option.id,
@@ -609,8 +624,9 @@ export function PeopleAndDepartmentPicker({
     // 펼침 여부는 expanded 에서 읽는다 — 상위를 접어 함께 접힌 경우도 같은 값이다.
     if (!expanded.has(node.id)) return `${node.name} 접힘`
     const detail = detailOf.get(node.id)
-    if (!detail || detail.isPending) return `${node.name} 펼침 — 구성원을 불러오는 중`
-    if (detail.isError) return `${node.name} 펼침 — 구성원을 불러오지 못했습니다`
+    const load = detail ? memberLoad(detail) : 'loading'
+    if (load === 'loading') return `${node.name} 펼침 — 구성원을 불러오는 중`
+    if (load === 'failed') return `${node.name} 펼침 — 구성원을 불러오지 못했습니다`
     return `${node.name} 펼침 — 하위 ${(node.children ?? []).length}개, 구성원 ${visibleMembers(node.id).length}명`
   })()
 
