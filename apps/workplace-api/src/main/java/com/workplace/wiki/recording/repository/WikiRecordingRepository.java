@@ -504,6 +504,12 @@ public class WikiRecordingRepository {
         .fetch(WIKI_RECORDING.ID);
   }
 
+  /** 이 녹음의 소리가 지금 보관 기간이 지났는지 — 고른 뒤 상태가 바뀌었는지 잠근 채 다시 볼 때 쓴다. */
+  public boolean isAudioExpired(long recordingId, int retentionDays) {
+    return dsl.fetchExists(
+        WIKI_RECORDING, WIKI_RECORDING.ID.eq(recordingId).and(audioExpired(retentionDays)));
+  }
+
   /** 보관 기간을 retentionDays 로 두면 지금 소리가 지워질 녹음 수 — 관리자 미리보기용. */
   public int countAudioExpired(int retentionDays) {
     return dsl.fetchCount(WIKI_RECORDING, audioExpired(retentionDays));

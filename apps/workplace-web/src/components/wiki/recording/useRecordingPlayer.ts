@@ -22,6 +22,8 @@ export interface RecordingPlayer {
   play(recordingId: number, atMs?: number): void
   pause(): void
   seek(ms: number): void
+  /** 곧 재생할 차례를 잡는다 — 돌려준 함수는 그 뒤 다른 재생·정지·차례 잡기가 없었을 때만 true 다. */
+  reserve(): () => boolean
   state: RecordingPlayerState
 }
 
@@ -146,7 +148,8 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
       if (!audio) return
       reissuedRef.current.delete(id)
       if (loadedIdRef.current === id && audio.src) {
-        // 이미 올려 둔 녹음 — 자리만 옮겨 이어 재생한다.
+        // 이미 올려 둔 녹음 — 자리만 옮겨 이어 재생한다. 다른 녹음의 주소를 받는 중이었으면 그 요청이 돌아와 가로채지 못하게 무효로 만든다.
+        requestRef.current++
         if (atMs != null) audio.currentTime = atMs / 1000
         setState({ id, playing: true, positionMs: audio.currentTime * 1000 })
         void audio.play().catch(() => setState((s) => ({ ...s, playing: false })))
@@ -169,5 +172,10 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
     setState((s) => ({ ...s, positionMs: ms }))
   }, [])
 
-  return useMemo(() => ({ play, pause, seek, state, audioRef: setAudio }), [play, pause, seek, state, setAudio])
+  const reserve = useCallback(() => {
+    const req = ++requestRef.current
+    return () => req === requestRef.current
+  }, [])
+
+  return useMemo(() => ({ play, pause, seek, reserve, state, audioRef: setAudio }), [play, pause, seek, reserve, state, setAudio])
 }

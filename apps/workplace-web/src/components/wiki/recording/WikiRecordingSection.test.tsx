@@ -3,6 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { createRef } from 'react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
@@ -531,6 +532,121 @@ describe('WikiRecordingSection', () => {
       handle.current?.openAt(1, 1122000)
       const line = (await screen.findByText('그 자리')).closest('li')
       expect(line).toHaveAttribute('aria-current', 'true')
+    })
+
+    test('목록이 오기 전에 부르면 목록이 온 뒤 그 자리를 재생한다', async () => {
+      const pb = playbackHandler()
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let lists = 0
+      const { handle } = renderWithHandle({
+        handlers: [
+          http.get(`${API}/pages/${PAGE}/recordings`, async () => {
+            lists++
+            await gate
+            return HttpResponse.json({ usable: true, items: [rec(1)] })
+          }),
+          pb.h,
+        ],
+      })
+      await waitFor(() => expect(lists).toBe(1))
+      handle.current?.openAt(1, 1122000)
+      expect(pb.calls).toEqual([])
+      release()
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(audioEl().currentTime).toBe(1122)
+      expect(lists).toBe(1)
+    })
+
+    test('목록에 없는 녹음이면 다시 받아 열고, 그래도 없으면 아무것도 하지 않는다', async () => {
+      const pb = playbackHandler()
+      let items = [rec(1)]
+      let lists = 0
+      const { handle } = renderWithHandle({
+        handlers: [
+          listHandler(() => {
+            lists++
+            return items
+          }),
+          pb.h,
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(2, 5000)
+      await waitFor(() => expect(lists).toBe(2))
+      // 다시 받은 응답이 처리될 틈을 준 뒤에도 아무 일이 없어야 한다.
+      await new Promise((r) => setTimeout(r, 50))
+      expect(pb.calls).toEqual([])
+      expect(screen.queryByTestId(/^recording-transcript-/)).toBeNull()
+      items = [rec(1), rec(3)]
+      handle.current?.openAt(3, 7000)
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(pb.calls).toEqual([3])
+      expect(audioEl().currentTime).toBe(7)
+    })
+
+    test('목록을 다시 받지 못하면 알린다', async () => {
+      let fail = false
+      const { handle } = renderWithHandle({
+        handlers: [
+          http.get(`${API}/pages/${PAGE}/recordings`, () =>
+            fail ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json({ usable: true, items: [rec(1)] }),
+          ),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      fail = true
+      const toastError = vi.spyOn(toast, 'error')
+      handle.current?.openAt(3, 7000)
+      await waitFor(() => expect(toastError).toHaveBeenCalled())
+    })
+
+    test('목록을 기다리는 사이 사람이 다른 녹음을 재생하면 그 재생을 지킨다', async () => {
+      const pb = playbackHandler()
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let lists = 0
+      const { handle, user } = renderWithHandle({
+        handlers: [
+          http.get(`${API}/pages/${PAGE}/recordings`, async () => {
+            if (++lists > 1) await gate
+            return HttpResponse.json({ usable: true, items: lists > 1 ? [rec(1), rec(2)] : [rec(1)] })
+          }),
+          pb.h,
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(2, 5000)
+      await user.click(row(1).getByRole('button', { name: '재생' }))
+      release()
+      await screen.findByTestId('recording-row-2')
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(pb.calls).toEqual([1])
+    })
+
+    test('변환 중인 녹음을 열면 준비된 뒤에도 전문이 저절로 펼쳐지지 않는다', async () => {
+      let status: Recording['status'] = 'CONVERTING'
+      const { handle, queryClient } = renderWithHandle({ handlers: [listHandler(() => [rec(1, { status })])] })
+      await screen.findByText('변환 중')
+      handle.current?.openAt(1, 1000)
+      status = 'READY'
+      await queryClient.invalidateQueries()
+      await (await findRow(1)).findByRole('button', { name: '전문' })
+      expect(screen.queryByTestId('recording-transcript-1')).toBeNull()
+    })
+
+    test('목록을 기다리는 사이 다른 녹음을 열면 앞 요청은 버린다', async () => {
+      const pb = playbackHandler()
+      let items = [rec(1)]
+      const { handle } = renderWithHandle({ handlers: [listHandler(() => items), pb.h] })
+      await screen.findByTestId('recording-row-1')
+      items = [rec(1), rec(2)]
+      handle.current?.openAt(2, 5000)
+      handle.current?.openAt(1, 9000)
+      await screen.findByTestId('recording-row-2')
+      await waitFor(() => expect(audioEl().src).toContain('/play/token1'))
+      expect(pb.calls).toEqual([1])
+      expect(audioEl().currentTime).toBe(9)
     })
   })
 })

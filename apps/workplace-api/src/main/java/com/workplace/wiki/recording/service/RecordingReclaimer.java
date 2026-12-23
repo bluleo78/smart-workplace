@@ -3,7 +3,6 @@ package com.workplace.wiki.recording.service;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AfterCommit;
-import com.workplace.wiki.recording.dto.RecordingStatus;
 import com.workplace.wiki.recording.repository.RecordingRow;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository;
 import com.workplace.wiki.recording.repository.WikiRecordingRepository.LockedRecording;
@@ -64,17 +63,16 @@ public class RecordingReclaimer {
    * 보관 기간이 지난 녹음의 소리만 지운다 — 원본·변환한 소리의 file 행을 지우고(FK 가 원본·조각의 file id 를 NULL 로 바꾼다) 소리를 지웠다고 표시한다.
    * 전문·화자는 남긴다. 쓰기 트랜잭션 안에서 부른다.
    *
-   * @return 지웠으면 잠근 녹음 행(부르는 쪽이 알림에 쓴다). 이미 지워졌거나, 올리는 중이거나, 변환·전사가 선점 중이면(읽던 파일이 사라지면 실패로 끝난다) 빈 값
-   *     — 다음 회차에 다시 본다
+   * <p>고른 뒤 잠그기 전에 「다시 변환」이 끼어들 수 있어, 잠근 뒤 보관 기간이 지난 녹음이 맞는지 다시 본다 — 변환이 읽을 소리를 지우지 않게.
+   *
+   * @param retentionDays 고를 때 쓴 보관 기간
+   * @return 지웠으면 잠근 녹음 행(부르는 쪽이 알림에 쓴다). 이제 대상이 아니거나(이미 지워짐·진행 중·새로 준비됨) 변환·전사가 선점 중이면 빈 값 — 다음 회차에
+   *     다시 본다
    */
-  public Optional<RecordingRow> removeAudio(long recordingId) {
+  public Optional<RecordingRow> removeAudio(long recordingId, int retentionDays) {
     Optional<RecordingRow> locked = recordings.lock(recordingId);
-    if (locked.isEmpty()) {
-      return Optional.empty();
-    }
-    RecordingRow row = locked.get();
-    if (row.audioDeletedAt() != null
-        || row.status() == RecordingStatus.UPLOADING
+    if (locked.isEmpty()
+        || !recordings.isAudioExpired(recordingId, retentionDays)
         || recordings.isLeased(recordingId)) {
       return Optional.empty();
     }
