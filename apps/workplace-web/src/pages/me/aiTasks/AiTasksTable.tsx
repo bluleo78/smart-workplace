@@ -303,11 +303,10 @@ export function AiTasksTable({ items, done = false, resetKey = '' }: { items: Is
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[6.5rem]')}>{done ? '종료' : '마지막 보고'}</th>
           </tr>
         </thead>
-        {/* 구간 key 는 키 + 첫 행 id — 같은 프로젝트가 떨어져 두 번 나와도(이론상) 중복되지 않게. */}
         {runs.map(({ run, entries }, i) => {
           const tid = `ai-project-${run.key}-head`
           return (
-            <tbody key={`${run.key}-${run.items[0].id}`} data-testid={`ai-project-${run.key}`}>
+            <tbody key={run.key} data-testid={`ai-project-${run.key}`}>
               <tr className="row-divider" data-testid={tid}>
                 {/* 접히는 두 칸(진행률·에이전트 유형)은 colSpan 에 넣지 않고 같은 숨김 클래스의 빈 칸으로 둔다 —
                     colSpan=10 이면 칸이 숨는 폭에서 table-fixed 가 빈 열 2개를 더 만들어 제목 칸 폭을 나눠 가진다(WP-917). */}

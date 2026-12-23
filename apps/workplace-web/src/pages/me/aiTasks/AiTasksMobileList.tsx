@@ -148,7 +148,7 @@ export function AiTasksMobileList({ items }: { items: IssueResponse[] }) {
       {splitByProject(items).map((run, i) => {
         const tid = `ai-project-${run.key}-head`
         return (
-          <Fragment key={`${run.key}-${run.items[0].id}`}>
+          <Fragment key={run.key}>
             <li className={cn('border-b px-1 pb-2', i === 0 ? 'pt-1' : 'pt-6')} data-testid={tid}>
               <ProjectRunHead run={run} tid={tid} />
             </li>

@@ -38,6 +38,17 @@ describe('splitByProject', () => {
     expect(out.map((r) => r.key)).toEqual(['HR', 'WP', 'MKT'])
     expect(out[1].items.map((i) => i.number)).toEqual([2, 3])
   })
+  it('떨어져 다시 온 프로젝트의 행은 앞 구간에 합친다 — 구간 순서는 처음 나온 순서(WP-3363)', () => {
+    const out = splitByProject([row('WP', 1), row('HR', 2), row('WP', 3)])
+    expect(out.map((r) => r.key)).toEqual(['WP', 'HR'])
+    expect(out.map((r) => r.items.map((i) => i.number))).toEqual([[1, 3], [2]])
+    // 서버 건수가 없으면 합친 구간의 행 수로 센다.
+    expect(out.map((r) => r.size)).toEqual([2, 1])
+  })
+  it('이어 받는 사이 늘어난 건수는 가장 나중에 받은 행의 서버 값으로(WP-3363)', () => {
+    const out = splitByProject([row('WP', 1, { name: '웍스', size: 1 }), row('WP', 2, { name: '웍스', size: 2 })])
+    expect(out).toMatchObject([{ name: '웍스', size: 2 }])
+  })
   it('빈 목록은 빈 배열', () => {
     expect(splitByProject([])).toEqual([])
   })
