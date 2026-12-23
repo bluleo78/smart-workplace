@@ -144,10 +144,91 @@ describe('resolveAnchor', () => {
     ['바로 다음 항목과 자리만 바뀌어도 다음 항목', ['a', 'b', 'd', 'c', 'e', 'f'], 2, 3],
     ['다음 항목도 사라졌으면 그다음', ['a', 'b', 'e', 'f', 'c'], 2, 4],
     ['마지막 항목이 옮겨 가면 뒤가 없어 앞의 가장 가까운 항목', ['f', 'a', 'b', 'c', 'd', 'e'], 5, 4],
-    ['이웃과 묶음째 옮겨 가면 앵커를 따라간다', ['e', 'f', 'a', 'b', 'c', 'd'], 4, 4],
     ['순서가 통째로 뒤집히면 앵커를 따라간다', ['f', 'e', 'd', 'c', 'b', 'a'], 2, 2],
+    ['순서를 지킨 항목이 꼭 절반이면 앵커를 따라간다', ['d', 'e', 'f', 'a', 'b', 'c'], 1, 1],
+    ['앞·뒤 이웃이 함께 뒤로 옮겨 가도 앵커 그대로', ['b', 'd', 'e', 'f', 'a', 'c'], 1, 1],
+    ['다음 항목과 함께 옮겨 가면 그다음 항목', ['a', 'd', 'e', 'f', 'b', 'c'], 1, 3],
+    ['옮겨 가면서 다른 항목이 끼고 빠져도 남은 항목으로 판단한다', ['x', 'b', 'e', 'y', 'f', 'c'], 2, 4],
+    ['함께 남은 항목이 앵커뿐이면 앵커', ['x', 'c', 'y'], 2, 2],
+    ['끝의 묶음째 앞으로 옮겨 가면 뒤가 없어 앞의 가장 가까운 항목', ['e', 'f', 'a', 'b', 'c', 'd'], 4, 3],
   ])('%s', (_name, next, index, expected) => {
     expect(resolveAnchor(prev, next, index)).toEqual({ from: expected, to: next.indexOf(prev[expected]) })
+  })
+
+  it('앞·뒤 이웃이 함께 앞으로 옮겨 가도 앵커 그대로 (WP-3301)', () => {
+    const eight = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    expect(resolveAnchor(eight, ['c', 'e', 'a', 'b', 'd', 'f', 'g', 'h'], 3)).toEqual({ from: 3, to: 4 })
+  })
+
+  it('이웃과 함께 옮겨 간 앵커를 따라가지 않는다 — 순서를 지킨 행이 동률이어도 (WP-3301)', () => {
+    expect(resolveAnchor(['a', 'b', 'c', 'd', 'e'], ['a', 'd', 'e', 'b', 'c'], 1)).toEqual({ from: 3, to: 1 })
+  })
+
+  it('보이던 뒤 항목이 모두 함께 옮겨 갔으면 화면 밖의 먼 항목 대신 앞 항목을 기준으로 삼는다 (WP-3301)', () => {
+    // a b [c d] e f g — 화면에는 c·d 만 보였고 둘 다 맨 뒤로 갔다
+    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const next = ['a', 'b', 'e', 'f', 'g', 'c', 'd']
+    expect(resolveAnchor(seven, next, 2, (i) => i < 4)).toEqual({ from: 1, to: 1 })
+    // 앞에 순서를 지킨 항목이 없으면 보던 항목이 계속 보이게 앵커
+    expect(resolveAnchor(seven, ['c', 'd', 'e', 'f', 'g', 'a', 'b'], 0, (i) => i < 2)).toEqual({ from: 0, to: 5 })
+  })
+
+  describe('화면에 보이던 행부터 본다 (WP-3301)', () => {
+    /** r0..r299, 보던 행 r30, 화면에는 15행. */
+    const rows = Array.from({ length: 300 }, (_, i) => `r${i}`)
+    const visible = (i: number) => i < 45
+    /** moved 를 뺀 목록의 맨 앞(front)이나 맨 뒤에 moved 를 붙인다. */
+    const relocate = (moved: readonly string[], front = true) => {
+      const rest = rows.filter((row) => !moved.includes(row))
+      return front ? [...moved, ...rest] : [...rest, ...moved]
+    }
+
+    it.each([
+      ['건너뛴 구간과 같은 수의 아래 행이 맨 앞으로 가도 보던 행', relocate(rows.slice(45, 91)), 30],
+      ['건너뛴 구간보다 많은 아래 행이 맨 앞으로 가도 보던 행', relocate(rows.slice(45, 200)), 30],
+      ['그때 보던 행도 함께 맨 앞으로 가면 다음 행', relocate(['r30', ...rows.slice(45, 200)]), 31],
+      ['보던 행을 포함해 몇 행이 맨 앞으로 가면 남은 첫 행', relocate(['r30', 'r31', 'r33']), 32],
+      ['보이던 행의 절반이 맨 앞으로 가도 남은 첫 행', relocate(rows.slice(30, 38)), 38],
+      ['보던 화면이 통째로 맨 뒤로 가면 바로 위 행', relocate(rows.slice(30, 60), false), 29],
+      ['보던 화면이 통째로 맨 앞으로 가면 바로 위 행', relocate(rows.slice(30, 55)), 29],
+      ['보던 행만 남고 보이던 나머지가 모두 맨 앞으로 가도 보던 행', relocate(rows.slice(31, 45)), 30],
+      ['보이던 행의 2/3 가 맨 앞으로 가도 보던 행', relocate(rows.slice(31, 41)), 30],
+      ['보이는 행 사이에 50행이 끼어도(그룹 펼치기) 보던 행', [...rows.slice(0, 33), ...Array.from({ length: 50 }, (_, i) => `x${i}`), ...rows.slice(33)], 30],
+      ['보던 행 바로 뒤 10행이 빠져도(그룹 접기) 보던 행', rows.filter((_, i) => i < 31 || i > 40), 30],
+      ['순서가 통째로 뒤집히면 보던 행', [...rows].reverse(), 30],
+    ])('%s', (_name, next, expected) => {
+      expect(resolveAnchor(rows, next, 30, visible)).toEqual({ from: expected, to: next.indexOf(`r${expected}`) })
+    })
+
+    /** from 부터 count 행을 떼어 남은 목록의 at 자리에 넣는다. */
+    const shift = (from: number, count: number, at: number) => {
+      const next = [...rows]
+      const moved = next.splice(from, count)
+      next.splice(at, 0, ...moved)
+      return next
+    }
+
+    it.each([
+      ['보던 행이 한 화면보다 짧게 위로 가면 다음 행', 12, shift(12, 1, 0), 13],
+      ['보던 행이 몇 칸 위로 가면 다음 행', 30, shift(30, 1, 20), 31],
+      ['보던 행이 몇 칸 아래로 가면 다음 행', 30, shift(30, 1, 36), 31],
+      ['보던 네 행이 몇 칸 위로 가면 남은 첫 행', 30, shift(30, 4, 20), 34],
+      ['다음 행이 바로 위로 가도 보던 행', 30, shift(31, 1, 28), 30],
+      ['다음 행이 몇 칸 아래로 가도 보던 행', 30, shift(31, 1, 36), 30],
+      ['보던 행이 바로 위 여덟 행과 함께 맨 앞으로 가면 다음 행', 30, relocate(rows.slice(22, 31)), 31],
+      ['첫 행을 보는 중 아래의 많은 행이 맨 앞으로 가도 보던 행', 0, relocate(rows.slice(45)), 0],
+      ['다음 행과 위의 두 행이 함께 맨 앞으로 가도 보던 행', 30, relocate(['r28', 'r29', 'r31']), 30],
+      ['보이던 행 일부와 화면 밖의 많은 행이 함께 맨 앞으로 가면 남은 첫 행', 30, relocate([...rows.slice(30, 35), ...rows.slice(45, 200)]), 35],
+    ])('%s', (_name, index, next, expected) => {
+      expect(resolveAnchor(rows, next, index, (i) => i < index + 15)).toEqual({ from: expected, to: next.indexOf(`r${expected}`) })
+    })
+
+    it.each([
+      ['아래의 많은 행이 맨 앞으로 가도 보던 행', relocate(rows.slice(45, 200)), 30],
+      ['보던 행과 이웃 몇 행이 맨 앞으로 가면 바로 위 남은 행', relocate(rows.slice(29, 34)), 28],
+    ])('두 행만 보일 때 %s', (_name, next, expected) => {
+      expect(resolveAnchor(rows, next, 30, (i) => i < 32)).toEqual({ from: expected, to: next.indexOf(`r${expected}`) })
+    })
   })
 
   it('앵커가 새 목록에 없으면 null 이다', () => {

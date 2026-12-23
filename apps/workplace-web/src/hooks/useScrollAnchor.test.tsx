@@ -100,6 +100,45 @@ describe('useScrollAnchor', () => {
     expect(writes).toEqual([1234])
   })
 
+  it('보던 행의 위아래 행이 함께 맨 앞으로 옮겨 가도 보던 행을 제자리에 둔다 (WP-3301)', () => {
+    const { el, writes } = makeScrollEl(0)
+    const keys = keysOf(100)
+    const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {
+      initialProps: { keys, offsets: offsetsOf(100) },
+    })
+    scrollTo(el, 1234) // 앵커 k30, 위아래 행 k29·k31
+    writes.length = 0
+    // k30 앞에 한 행(k31)이 늘었으니 한 칸(40px)만 늘린다.
+    rerender({ keys: ['k29', 'k31', ...keys.filter((k) => k !== 'k29' && k !== 'k31')], offsets: offsetsOf(100) })
+    expect(writes).toEqual([1234 + 40])
+  })
+
+  it('보던 행이 다음 행과 함께 맨 앞으로 옮겨 가면 그다음 행을 제자리에 둔다 (WP-3301)', () => {
+    const { el, writes } = makeScrollEl(0)
+    const keys = keysOf(100)
+    const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {
+      initialProps: { keys, offsets: offsetsOf(100) },
+    })
+    scrollTo(el, 1234) // 앵커 k30, 다음 행 k31, 그다음 k32
+    writes.length = 0
+    // 새 행(new)도 맨 앞에 끼어 k32 가 한 칸(40px) 밀린다 — 그만큼만 늘린다(보정을 포기한 것과 가린다).
+    rerender({ keys: ['new', 'k30', 'k31', ...keys.filter((k) => k !== 'k30' && k !== 'k31')], offsets: offsetsOf(101) })
+    expect(writes).toEqual([1234 + 40])
+  })
+
+  it('화면 밖의 많은 행이 한꺼번에 맨 앞으로 옮겨 가도 보던 행을 제자리에 둔다 (WP-3301)', () => {
+    const { el, writes } = makeScrollEl(0) // 600px = 15행
+    const keys = keysOf(100)
+    const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {
+      initialProps: { keys, offsets: offsetsOf(100) },
+    })
+    scrollTo(el, 1234) // 앵커 k30
+    writes.length = 0
+    // 화면 아래의 k50~k99(건너뛴 k0~k49 와 같은 수)가 맨 앞으로 — k30 앞에 는 50행만큼 늘린다.
+    rerender({ keys: [...keys.slice(50), ...keys.slice(0, 50)], offsets: offsetsOf(100) })
+    expect(writes).toEqual([1234 + 50 * 40])
+  })
+
   it('앵커 키가 사라지면(필터·접힘) 보정하지 않는다', () => {
     const { el, writes } = makeScrollEl(0)
     const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32), {

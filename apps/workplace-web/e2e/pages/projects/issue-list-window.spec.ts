@@ -1,12 +1,13 @@
 // 이슈 목록 창 렌더링 E2E(WP-2241) — 항목이 100건을 넘으면 보이는 행만 DOM 에 그린다.
 // 몇 행이 그려지는지·스크롤 길이·키보드 초점은 실제 레이아웃이 있어야만 잰다(jsdom 은 높이가 0).
 // 범위 계산 순수 함수(lib/rowWindow)와 창 연결 로직은 IssueListView.window.test.tsx·rowWindow 단위 테스트가 지키고,
-// 여기서는 브라우저에서만 판정되는 것만 둔다: DOM 행 수 감소·끝까지 스크롤 길이, Tab 초점 유지, 묶음 보기 앵커 보정.
+// 여기서는 브라우저에서만 판정되는 것만 둔다: DOM 행 수 감소·끝까지 스크롤 길이, Tab 초점 유지, 묶음 보기·재조회 앵커 보정(WP-3301).
 // 상세를 닫고 돌아왔을 때 열었던 행의 초점 복귀(WP-3253, 창 밖 행 포함)도 실제 Enter·Esc 와 화면 안 여부로 여기서 본다.
 // 전체선택(창 밖 행 포함)·스크롤로 새로 그려진 행 클릭 이동은 IssueListView.window.test.tsx 가 지킨다(WP-2419).
 import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mockApi } from '../../fixtures/api-mock';
+import { pushHeldEvents, resourceChangedFrame } from '../../fixtures/gatedEvents';
 import { trackRequests } from '../../fixtures/requests';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createMember, createProject } from '../../factories/project.factory';
@@ -23,6 +24,7 @@ const makeIssues = () => Array.from({ length: TOTAL }, (_, i) => createIssue({ i
 /**
  * 300건을 커서 없이 한 번에 내려주는 목 — 한 번에 모두 로드되므로 스크롤 중 추가 로드가 끼지 않는다.
  * 테스트 도중 목록이 바뀌어야 하면 getIssues 로 그때의 목록을 준다.
+ * getIssues 없이 쓰면 돌려준 배열의 순서를 바꿔 다음 조회부터 그 순서로 내려가게 할 수 있다.
  */
 async function mockIssues(page: Page, getIssues?: () => ReturnType<typeof makeIssues>, project?: Parameters<typeof createProject>[0]) {
   const fixed = makeIssues();
@@ -40,6 +42,7 @@ async function mockIssues(page: Page, getIssues?: () => ReturnType<typeof makeIs
       });
     },
   );
+  return fixed;
 }
 
 /** 행 번호의 제목 링크. */
@@ -236,6 +239,55 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     expect(after).not.toBeNull();
     expect(after!.number).toBe(before!.number);
     expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(2);
+  });
+
+  test('보던 행의 위아래 행이 맨 앞으로 옮겨 간 목록을 다시 받아도 보던 행이 같은 자리에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const issues = await mockIssues(page);
+    await page.goto(`/projects/${KEY}`);
+    await expect(page.getByTestId('issue-row-1')).toBeVisible();
+    await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
+
+    const scroll = page.getByTestId('issue-list-scroll');
+    /** 보던 행 번호 — 목록 중간의 행. */
+    const viewed = 150;
+    /** 그 행의 화면 y — 그려져 있지 않으면 null. */
+    const viewedY = () =>
+      scroll.evaluate((el, n) => el.querySelector(`tr[data-testid="issue-row-${n}"]`)?.getBoundingClientRect().top ?? null, viewed);
+
+    // 보던 행이 화면 맨 위(thead 바로 아래)에 윗부분이 10px 가려진 채 걸치게 내린다 — 훅이 기준으로 삼는 행이 바로 이 행이 된다.
+    await expect
+      .poll(() =>
+        scroll.evaluate((el, n) => {
+          const headBottom = el.querySelector('thead')!.getBoundingClientRect().bottom;
+          const tr = el.querySelector(`tr[data-testid="issue-row-${n}"]`);
+          // 아직 창 밖이면 균일한 행 높이로 어림해 그 근처로 먼저 내린다.
+          if (!tr) {
+            el.scrollTop = (n - 1) * el.querySelector('tr[data-testid^="issue-row-"]')!.getBoundingClientRect().height;
+            return null;
+          }
+          const off = tr.getBoundingClientRect().top - (headBottom - 10);
+          el.scrollTop += off;
+          return Math.abs(off) <= 1;
+        }, viewed),
+      )
+      .toBe(true);
+    await nextFrame(page);
+    const before = await viewedY();
+    expect(before).not.toBeNull();
+
+    // 바로 위·아래 행이 맨 앞으로 옮겨 간 순서로 바꾸고, 변경 알림(SSE)으로 목록을 다시 받게 한다.
+    const moved = [issues[viewed - 2], issues[viewed]];
+    issues.splice(viewed, 1);
+    issues.splice(viewed - 2, 1);
+    issues.unshift(...moved);
+    await pushHeldEvents(page, resourceChangedFrame({ resource: 'issue', op: 'updated', projectKey: KEY }));
+    // 새 순서가 그려지면 아래 행이 더는 보던 행 바로 뒤에 있지 않다.
+    await expect(page.locator(`tr[data-testid="issue-row-${viewed}"] + tr[data-testid="issue-row-${viewed + 1}"]`)).toHaveCount(0);
+    await nextFrame(page);
+
+    const after = await viewedY();
+    expect(after, '보던 행이 그대로 그려져 있다').not.toBeNull();
+    expect(Math.abs(after! - before!)).toBeLessThanOrEqual(2);
   });
 
   // 상세로 가면 목록이 언마운트돼, 돌아온 목록이 열었던 행을 다시 찾지 않으면 초점이 body 로 떨어진다(WP-3253, WCAG 2.4.3).
