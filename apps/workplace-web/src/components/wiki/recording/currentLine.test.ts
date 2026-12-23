@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { Utterance } from '@/types/wikiRecording'
 
-import { findCurrentLine } from './currentLine'
+import { findCurrentLine, findFocusLine } from './currentLine'
 
 const utt = (seq: number, startMs: number, endMs: number): Utterance => ({ seq, startMs, endMs, speakerNo: null, text: `줄 ${seq}` })
 
@@ -26,5 +26,43 @@ describe('findCurrentLine', () => {
     const lines = [utt(1, 1000, 1000), utt(2, 1000, 3000)]
     expect(findCurrentLine(lines, 1000)?.seq).toBe(1)
     expect(findCurrentLine(lines, 2000)?.seq).toBe(2)
+  })
+})
+
+describe('findFocusLine', () => {
+  const lines = [utt(1, 0, 2400), utt(2, 2500, 5000), utt(3, 8000, 9000)]
+  const seqAt = (ms: number, hasMore = false) => findFocusLine(lines, ms, hasMore).line?.seq
+
+  test('정확히 그 시각에 시작하는 줄을 고른다', () => {
+    expect(findFocusLine(lines, 8000, false)).toEqual({ line: lines[2], needMore: false })
+    expect(seqAt(0)).toBe(1)
+  })
+
+  test('초로 내림한 시각은 그 1초 안에서 시작하는 첫 줄을 고른다', () => {
+    expect(seqAt(2000)).toBe(2)
+    const close = [utt(1, 0, 2100), utt(2, 2100, 2500), utt(3, 2600, 3000)]
+    expect(findFocusLine(close, 2000, false).line?.seq).toBe(2)
+    // 1초 뒤에 시작하는 줄은 고르지 않는다.
+    expect(seqAt(1500)).toBe(1)
+  })
+
+  test('1초 안에 시작하는 줄이 없으면 품은 줄, 빈틈이면 바로 앞 줄이다', () => {
+    expect(seqAt(4000)).toBe(2)
+    expect(seqAt(6000)).toBe(2)
+    expect(seqAt(20000)).toBe(3)
+    expect(findFocusLine([utt(1, 5000, 6000)], 1000, false).line).toBeUndefined()
+    expect(findFocusLine([], 1000, false)).toEqual({ line: undefined, needMore: false })
+  })
+
+  test('쪽 경계 — 1초 안의 줄이 뒤쪽에 있을 수 있으면 더 받는다', () => {
+    // 받은 마지막 줄이 가리킨 자리를 품어도, 다음 쪽에서 그 초에 시작하는 줄이 있을 수 있다.
+    const first = lines.slice(0, 1)
+    expect(findFocusLine(first, 2000, true)).toEqual({ line: first[0], needMore: true })
+    // 아직 모르는 동안 빈틈의 앞 줄로 넘겨짚지 않는다.
+    expect(findFocusLine(lines, 20000, true)).toEqual({ line: undefined, needMore: true })
+    expect(findFocusLine([], 1000, true).needMore).toBe(true)
+    // 그 초에서 시작하는 줄을 찾았거나 이미 지나쳤으면 그만 받는다.
+    expect(findFocusLine(lines, 8000, true).needMore).toBe(false)
+    expect(findFocusLine(lines, 6000, true)).toEqual({ line: lines[1], needMore: false })
   })
 })

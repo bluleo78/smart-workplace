@@ -21,10 +21,12 @@ import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { appUrl, wikiPagePath } from '@/lib/appUrl'
+import { parseId } from '@/lib/historyParam'
 import { isKKey } from '@/lib/platform'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { normalizeSingleLineInput } from '@/lib/singleLine'
 import { cn } from '@/lib/utils'
+import { recordingAtMs } from '@/lib/wikiRecordingLinks'
 
 import {
   useWikiEntitySearch,
@@ -57,7 +59,7 @@ import type {
   WikiPageSummary,
   WikiSharePermission,
 } from '../../types/wiki'
-import { WikiRecordingSection } from './recording/WikiRecordingSection'
+import { type RecordingSectionHandle, WikiRecordingSection } from './recording/WikiRecordingSection'
 import { useTocLayout } from './toc/useTocLayout'
 import { useWikiToc } from './toc/useWikiToc'
 import { WikiTocList } from './toc/WikiTocList'
@@ -66,6 +68,7 @@ import { useWikiAppLinkChips } from './useWikiAppLinkChips'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
 import { registerWikiEditorView, useWikiImageUpload } from './useWikiImageUpload'
 import { useWikiLinkUi } from './useWikiLinkUi'
+import { useWikiRecordingChips } from './useWikiRecordingChips'
 import { useWikiRevisionHistory } from './useWikiRevisionHistory'
 import { type GenerateActionKey, type TransformActionKey } from './wikiAiActions'
 import { aiAttributionLabel } from './wikiAiAttribution'
@@ -407,6 +410,19 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 회의 녹음(WP-3232) — 목록은 녹음 칸이 같은 키로 쓰고, 여기선 usable(올릴 수 있는가)만 읽는다. 공유 화면은 요청하지 않는다.
   const recordingList = useWikiRecordings(page.id, features.recording)
   const recordingInputRef = useRef<HTMLInputElement>(null)
+  // 녹음 칸 — 본문 근거 칩과 근거 주소가 그 녹음의 그 자리를 연다(WP-3234). 공유 화면은 칸이 없어 null 이다.
+  const recordingSectionRef = useRef<RecordingSectionHandle>(null)
+  // 근거 주소로 들어온 ?recording=&t= — 한 번 열고 두 표시만 지운다(새로고침·뒤로 가기에 다시 재생하지 않게, 다른 쿼리·state 는 둔다).
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const recording = params.get('recording')
+    if (recording == null) return
+    const recordingId = parseId(recording)
+    if (recordingId != null) recordingSectionRef.current?.openAt(recordingId, recordingAtMs(params.get('t')))
+    params.delete('recording')
+    params.delete('t')
+    navigate({ search: params.toString() }, { replace: true, state: location.state })
+  }, [location.search, location.state, navigate])
   // 고른 파일 올리기 시작 — 1GB 를 넘으면 요청 없이 알린다(서버 거절까지 수 분 올리지 않게). 실패는 공용 오류 처리.
   const onRecordingFile = useCallback(
     (file: File) => {
@@ -781,6 +797,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
 
   // 본문 앱 링크 칩의 카드를 보는 사람 권한으로 받는다(WP-1147).
   useWikiAppLinkChips(editor)
+  // 본문 근거 칩(WP-3234) — 이 화면의 녹음 목록에 있는 것만 누를 수 있다. 공유 화면은 전부 글자.
+  useWikiRecordingChips(editor, features.recording, recordingList.data)
 
   // 업로드 중 에디터가 재마운트돼도(셸 전환) 새 뷰에서 업로드를 마무리하도록 살아 있는 뷰를 등록한다.
   useEffect(() => {
@@ -1027,20 +1045,53 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     const r = ed && !ed.isDestroyed ? target.resolve(ed) : null
     openAttachmentLink(target.href, r && ed ? ed.state.doc.textBetween(r.from, r.to) : '')
   }
+  // 터치 셸 편집 중 칩이 가린 링크 — 링크 시트를 열고, 맨 주소면 커서를 그 자리에 둬 원래 글자를 드러낸다(화살표 키가 없어 달리 고칠 길이 없다).
+  const editChipSource = useCallback(
+    (ed: Editor, chip: Element) => {
+      const { pos, anchor } = chipSource(ed.view, chip)
+      if (anchor) openSheetFromAnchor(anchor)
+      else ed.chain().focus().setTextSelection(pos + 1).run()
+    },
+    [openSheetFromAnchor],
+  )
+  // 터치 셸 편집 중 칩을 눌렀으면 이동·재생 대신 원래 링크를 고치게 하고 true — 그 밖에는 아무것도 하지 않고 false.
+  const editIfTouch = useCallback(
+    (e: React.MouseEvent, chip: Element): boolean => {
+      const ed = editorRef.current
+      if (!isTouchShell || !ed?.isEditable) return false
+      e.preventDefault()
+      editChipSource(ed, chip)
+      return true
+    },
+    [isTouchShell, editChipSource],
+  )
+  // 지워진 녹음의 흐린 근거 글자(WP-3234) — 터치 편집에서는 탭이 커서를 옮기면 누름 전에 원래 글자로 바뀌므로 기본 동작을 막는다.
+  const onBodyMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (isTouchShell && editorRef.current?.isEditable && (e.target as Element).closest('[data-wiki-recording-text]')) e.preventDefault()
+    },
+    [isTouchShell],
+  )
   const onBodyClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      // 근거 시각 칩(WP-3234) — 녹음 칸에서 그 자리를 연다. 터치 편집에서도 링크 시트 없이 바로 재생하므로 아래 링크 처리보다 먼저 본다.
+      const recordingChip = (e.target as Element).closest<HTMLElement>('[data-wiki-recording]')
+      if (recordingChip) {
+        e.preventDefault()
+        recordingSectionRef.current?.openAt(Number(recordingChip.dataset.recordingId), Number(recordingChip.dataset.atMs))
+        return
+      }
+      // 지워진 녹음의 근거 글자(WP-3234) — 터치 편집에서만 다른 칩처럼 원래 링크를 고치게 하고, 그 밖에는 아무 일도 하지 않는다.
+      const goneRecording = (e.target as Element).closest('[data-wiki-recording-text]')
+      if (goneRecording) {
+        editIfTouch(e, goneRecording)
+        return
+      }
       // 첨부 칩 — 터치 셸 편집 중엔 앱 링크 칩과 같이 링크 시트로 이름·링크를 고치게 하고(시트의 「미리 보기」로 뷰어), 그 밖엔 뷰어를 연다.
       // 링크 열기(wikiLinkHrefToOpen)보다 먼저 본다 — 칩 주소는 로그인 경로라 새 탭으로 열면 401 이다.
       const attachmentChip = (e.target as Element).closest('[data-wiki-attachment]')
       if (attachmentChip) {
-        const ed = editorRef.current
-        if (isTouchShell && ed?.isEditable) {
-          e.preventDefault()
-          const { pos, anchor } = chipSource(ed.view, attachmentChip)
-          if (anchor) openSheetFromAnchor(anchor)
-          else ed.chain().focus().setTextSelection(pos + 1).run()
-          return
-        }
+        if (editIfTouch(e, attachmentChip)) return
         openAttachmentChip(e)
         return
       }
@@ -1050,13 +1101,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         e.preventDefault()
         // 터치 셸 편집 중엔 떠나지 않는다 — 화살표 키가 없어 칩이 가린 링크를 고치거나 지울 길이 없어진다. 주소에 건 링크면 다른 링크처럼
         // 링크 시트(열기·고치기·해제)를, 맨 주소면 커서를 그 자리에 둬 원래 글자를 드러낸다.
-        const ed = editorRef.current
-        if (isTouchShell && ed?.isEditable) {
-          const { pos, anchor } = chipSource(ed.view, chip)
-          if (anchor) openSheetFromAnchor(anchor)
-          else ed.chain().focus().setTextSelection(pos + 1).run()
-          return
-        }
+        if (editIfTouch(e, chip)) return
         const to = chip.getAttribute('data-app-link-to')!
         // 앱 밖 화면으로 가는 칩(구성원이 아닌 공유 링크 /s/<token> 등, WP-1474 — chipElement 가 data-app-link-new-tab 을 단다)은 늘 새 탭으로 연다.
         if (e.metaKey || e.ctrlKey || chip.hasAttribute('data-app-link-new-tab')) window.open(to, '_blank', 'noopener,noreferrer')
@@ -1083,7 +1128,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       }
       onChipClick(e)
     },
-    [canEdit, onChipClick, isTouchShell, openSheetFromAnchor, navigate, openAttachmentChip],
+    [canEdit, onChipClick, isTouchShell, openSheetFromAnchor, editIfTouch, navigate, openAttachmentChip],
   )
 
   // 생성 취소 — ESC 또는 버튼. abort 후 상태 복귀. 결과는 완료 시에만 삽입하므로 받은 부분 결과는 버려진다(WP-255).
@@ -1183,6 +1228,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   const [tocSheetOpen, setTocSheetOpen] = useState(false)
   const [tocPopoverOpen, setTocPopoverOpen] = useState(false)
   const tocBoxRef = useRef<HTMLDivElement>(null)
+  // 회의록 결과 막대 자리(WP-3234) — 스크롤 영역의 형제라 본문을 스크롤해도 오른쪽 아래에 남는다. 녹음 칸이 포털로 그린다.
+  const [minutesBarSlot, setMinutesBarSlot] = useState<HTMLDivElement | null>(null)
   // 목차를 둘 수 있는 화면인가 — 공유 화면(features.toc)과 버전 미리보기(editorCovered)에는 두지 않는다.
   const tocAvailable = features.toc && !editorCovered
   const tocLayout = useTocLayout(tocBoxRef, { isMobile, fullWidth }, tocAvailable)
@@ -1256,247 +1303,260 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
             미리보기 중엔 inert 로 가린다(덮개 아래에 그대로 두어 스크롤 위치·동기화·미전송 입력이 남는다). */}
         {/* 목차 줄(WP-3209) — 스크롤 영역과 오른쪽 고정 패널을 나란히 둔다. 본문 칼럼 폭은 그대로. 이 줄의 폭이 패널 가능 여부를 정한다. */}
         <div ref={tocBoxRef} className="flex min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          data-testid="wiki-editor-scroll"
-          inert={editorCovered}
-          aria-hidden={editorCovered || undefined}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none]"
-        >
-          {/* 미전송·접근 불가·삭제됨 등 동기화 안내 — 스크롤 영역 맨 위 sticky 띠(칼럼 밖·BubbleMenu 형제 목록 밖에 둔다). */}
-          <WikiSyncNotice status={syncStatus} listPath={listPath} scrollRef={scrollRef} fullWidth={fullWidth} />
-          <div data-testid="page-body-content" className={cn('flex flex-col', pageBodyInsetClass, wikiBodyColumnClass(fullWidth))}>
-            {/* 선택 텍스트 변형 툴바(톤/번역/확장/축약/다듬기) — 뷰어·생성 중엔 비노출.
-                roleCanEdit(EDITOR/OWNER)일 때만 onCreateIssue 를 전달해 "이슈로 만들기" 버튼을 노출한다.
+        {/* 결과 막대를 겹쳐 놓을 상대 위치 래퍼(WP-3234) — 스크롤 영역의 폭·높이는 그대로다. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <div
+            ref={scrollRef}
+            data-testid="wiki-editor-scroll"
+            inert={editorCovered}
+            aria-hidden={editorCovered || undefined}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+          >
+            {/* 미전송·접근 불가·삭제됨 등 동기화 안내 — 스크롤 영역 맨 위 sticky 띠(칼럼 밖·BubbleMenu 형제 목록 밖에 둔다). */}
+            <WikiSyncNotice status={syncStatus} listPath={listPath} scrollRef={scrollRef} fullWidth={fullWidth} />
+            <div data-testid="page-body-content" className={cn('flex flex-col', pageBodyInsetClass, wikiBodyColumnClass(fullWidth))}>
+              {/* 선택 텍스트 변형 툴바(톤/번역/확장/축약/다듬기) — 뷰어·생성 중엔 비노출.
+                  roleCanEdit(EDITOR/OWNER)일 때만 onCreateIssue 를 전달해 "이슈로 만들기" 버튼을 노출한다.
 
-                형제 목록의 **맨 앞**에 둔다(시각 위치와 무관): BubbleMenu 는 마운트 시 자기 DOM 노드를
-                트리에서 떼어내(element.remove()) tippy 에 넘기므로, 그 앞에 조건부 형제가 있으면 해당
-                형제가 언마운트될 때 React 가 사라진 앵커에 insertBefore 를 시도해 NotFoundError 로
-                페이지 전체가 죽는다. 맨 앞에 두면 뒤따르는 조건부 노드(충돌 배너·빈 CTA 등)가 안전하다. */}
-            <WikiAiBubbleToolbar
-              editor={editor}
-              disabled={!roleCanEdit || !editable || aiBusy}
-              // 링크 주소 입력이 열린 동안은 감춘다.
-              suppressed={linkInputOpen}
-              onAction={runTransform}
-              // 공유 화면(WP-579)은 AI 변형·「이슈로 만들기」 없이 서식·링크만.
-              aiHidden={!features.ai}
-              onCreateIssue={roleCanEdit && canEdit && features.issueCreate ? onCreateIssue : undefined}
-              onLink={() => openLinkInput()}
-            />
-            <WikiTableToolbar editor={editor} disabled={!editable} />
-            {/* 상자 막대(WP-1303) — 상자 통째 선택 때 상자 위에. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
-            <WikiBoxToolbar editor={editor} disabled={!editable} />
-            {/* 사진 막대(WP-2524) — 사진 통째 선택 때 사진 위에 폭 단계. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
-            <WikiImageToolbar editor={editor} disabled={!editable} />
-            {/* 붙여넣기 칩(WP-1306) — 노트 밖 HTML 을 붙인 자리 아래 「모양 유지 | 글만」. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
-            <WikiPasteChip editor={editor} disabled={!editable} />
-            {/* 링크 버블(WP-312). BubbleMenu 라 조건부 형제(표 우클릭 메뉴의 인라인 트리거)보다 앞에 둔다(insertBefore 함정). */}
-            <WikiLinkBubble
-              editor={editor}
-              disabled={!editable || isTouchShell}
-              suppressed={linkInputOpen}
-              canModify={editable}
-              onEdit={() => openLinkInput()}
-              onUnlink={linkUi.unlink}
-            />
-            <WikiTableContextMenu editor={editor} disabled={!editable} />
-            {/* 페이지 스타일 고치기 창(WP-1304) — 칩 「페이지 스타일」을 누르면 열린다. 닫혀 있으면 DOM 이 없고 열리면 포털이라 형제 순서와 무관하다. */}
-            <WikiPageStyleDialog editor={editor} disabled={!editable} />
-            {/* 제목 — 한 줄 값이지만 화면에선 줄바꿈해 보이도록 rows=1 자동 높이 textarea(WP-315·317).
-                개행은 넣지 않는다: Enter 는 아래 핸들러가 본문 이동으로 쓰고, 붙여넣기 등으로 들어온 개행은 공백으로 바꾼다
-                (제목에 개행이 남으면 트리·탭·검색 표시가 깨진다). */}
-            <textarea
-              ref={titleFieldRef}
-              rows={1}
-              // 가상 키보드 Enter 는 본문으로 넘어가는 "다음" — 줄바꿈이 아니다.
-              enterKeyHint="next"
-              value={title}
-              readOnly={readOnly}
-              onChange={(e) => {
-                // 개행 → 공백(커서 유지).
-                const next = normalizeSingleLineInput(e.target)
-                // 원격(서버) 제목으로 되돌렸고 응답 대기도 없으면 보낼 것이 없다 — 실패 재시도도 버리고 원격 제목을 다시 따른다.
-                if (needsTitleSave(titleSync, next)) titleSaverRef.current?.schedule(next)
-                else titleSaverRef.current?.cancel()
-                dispatchTitle({ type: 'change', title: next })
-              }}
-              onFocus={() => dispatchTitle({ type: 'focus' })}
-              // 떠날 때 대기 중인 제목을 바로 보낸다 — 그 뒤 원격 제목 반영은 저장이 끝난 다음(wikiTitleSync).
-              onBlur={() => {
-                titleSaverRef.current?.flush()
-                dispatchTitle({ type: 'blur' })
-              }}
-              onCompositionEnd={titleEnter.onCompositionEnd}
-              onKeyDown={(e) => {
-                // Enter 는 제목에 줄바꿈을 넣지 않고(이후 타이핑이 제목에 이어붙는 것도 막고)
-                // 본문 에디터로 포커스를 넘긴다(#786).
-                titleEnter.handleEnter(e, () => {
-                  // commands.focus 는 다음 animation frame 에 포커스를 옮겨, Enter 직후 빠른 타이핑의 앞 글자가
-                  // 제목에 붙는다 → view.focus() 로 동기 이동 후 커서만 시작으로 둔다.
-                  editor?.view.focus()
-                  editor?.commands.focus('start')
-                })
-              }}
-              placeholder="제목 없음"
-              aria-label="페이지 제목"
-              // 제목 저장 실패 표시(WP-2951) — 안내가 있는 동안만 칸을 오류로 보고 안내에 잇는다.
-              aria-invalid={titleSync.saveError ? true : undefined}
-              aria-describedby={titleSync.saveError ? 'wiki-title-save-error' : undefined}
-              // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도, 읽기 전용이어도 보인다.
-              className={`mb-4 block w-full resize-none overflow-hidden rounded-sm border-0 bg-transparent p-0 break-words break-keep outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground ${pageTitleClass}`}
-            />
-            {/* 제목 저장 실패 표시(WP-2951) — 알림이 사라져도 실패한 제목이 입력란에 남는 동안은 계속 보인다. 제출 실패 안내라 role=alert(WP-1901). */}
-            {titleSync.saveError !== null && (
-              <FormError id="wiki-title-save-error" data-testid="wiki-title-save-error">{`이 제목은 저장되지 않았습니다 — ${titleSync.saveError}`}</FormError>
-            )}
-            {/* 수정 잠금 띠(WP-3210) — 제목 아래·본문 위. 잠기지 않았으면 아무것도 그리지 않는다. */}
-            <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
-            {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
-            {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
-            {/* 회의 녹음 칸(WP-3232) — 요약 카드 바로 아래. 녹음도 올리는 중도 없으면 아무것도 그리지 않는다. 수정 잠금과 무관하게 보인다. */}
-            {features.recording && <WikiRecordingSection pageId={page.id} canEdit={roleCanEdit} />}
-            {/* 빈 페이지 AI CTA — 초안 작성이 가장 유효한 순간(#733). 본문이 채워지면 사라진다.
-                동기화 연결(live) 뒤에만 보인다 — 처음 열 때 서버 본문이 오기 전 빈 에디터에 잠깐 깜빡이지 않게(WP-287).
-                에디터 아래가 아니라 제목 바로 밑에 둔다: 본문 클릭영역(min-h 300px) 뒤에 두면
-                placeholder 와 300px 떨어져 시각적 연결이 끊긴다.
-                점선 테두리는 디자인시스템에 규정이 없어 일반 border + bg-muted 표면을 쓴다. */}
-            {/* 공유 화면(WP-579)은 AI 를 쓰지 않는다 — 편집 공유의 빈 페이지에도 AI 초안 안내를 두지 않는다. */}
-            {/* 잠긴 페이지는 AI 작성이 막혀(409) 안내를 두지 않는다 — aiState 는 잠금에도 'ready' 라 editLocked 를 직접 본다. */}
-            {features.ai && bodyEmpty && aiState === 'ready' && !editLocked && !aiBusy && syncStatus === 'live' && (
-              <div
-                data-testid="wiki-ai-empty-cta"
-                className="mb-4 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-muted px-3 py-2"
-              >
-                <AiLabel>AI</AiLabel>
-                {/* bg-muted 표면 위라 text-muted-foreground 는 대비 마진이 좁다(다크에서 muted 는
-                    흰색 5% 알파로 표면 명도가 거의 오르지 않음) → 본문색을 쓴다. AI 강조는 AiLabel 담당. */}
-                <span className="text-sm leading-5 text-foreground">
-                  빈 페이지입니다. 주제만 알려주면 AI가 초안을 작성합니다.
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setDraftOpen(true)}
-                  data-testid="wiki-ai-empty-draft"
-                >
-                  AI 초안 작성
-                </Button>
-              </div>
-            )}
-            {/* 멘션 칩 클릭 내비게이션·링크 Ctrl/⌘+클릭은 래퍼 onClick 에서 위임 처리(closest[data-mtype] / closest a).
-                wiki-editor 클래스는 placeholder CSS 의 스코프(wiki-editor.css).
-                칩 NodeView 는 EditorContent 가 렌더하는 포털이라 라벨 Provider 로 여기만 감싸면 된다(WP-294).
-                클릭 위임은 EditorContent 가 아니라 바깥 div 에 둔다 — 포털은 EditorContent 의 div 형제로 렌더돼
-                React 합성 이벤트가 그 div 의 onClick 까지 버블되지 않는다(바깥 div 는 DOM·React 트리 모두 조상). */}
-            {/* 첫 동기화 전엔 본문 대신 skeleton(WP-287) — 빈 문서와 입력 안내가 잠깐 보였다가 서버 본문으로 바뀌지 않게.
-                첫 연결이 끝내 안 되면 skeleton 대신 연결 못 함 안내(붙으면 본문으로). */}
-            {ready ? (
-              <WikiMentionLabelsProvider pageId={page.id}>
-                <WikiHtmlEmbedAiProvider value={htmlEmbedAi}>
-                {/* 노트 HTML 블록 스크립트 차단·점검(WP-1290) — 블록들이 소스를 알리고, 본문 위 줄 하나로 노트 전체를 켜고 끈다. */}
-                <WikiHtmlBlockScopeProvider scope={blockScope}>
-                  <WikiHtmlScriptBar />
-                  <div onClick={onBodyClick} data-presence-stale={stale ? '' : undefined}>
-                    <EditorContent
-                      editor={editor}
-                      // wiki-note-body body-text-scaled: 본문 글자 크기(WP-2269) — 기준 16px × 개인 설정 배율. 제목·코드 비율은 wiki-editor.css.
-                      className={`${NOTE_BODY_CLASS} [&_.ProseMirror]:min-h-[300px] [&_.ProseMirror]:outline-none`}
-                    />
-                  </div>
-                </WikiHtmlBlockScopeProvider>
-                </WikiHtmlEmbedAiProvider>
-              </WikiMentionLabelsProvider>
-            ) : body === 'unreachable' ? (
-              <WikiSyncUnreachable />
-            ) : (
-              <WikiPageSkeleton withTitle={false} testId="wiki-body-skeleton" />
-            )}
-            {/* 슬래시 메뉴 '이미지' 항목(#751) 전용 숨은 file input. accept 는 서버 매직바이트
-                판정과 동일 집합(SVG 제외 — 서버가 거부한다). 같은 파일을 연속 선택해도 onChange
-                가 다시 발화하도록 선택 직후 value 를 비운다. */}
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              className="hidden"
-              data-testid="wiki-image-slash-input"
-              onChange={(e) => {
-                insertImagesAtCursor(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            {/* 슬래시 메뉴 '파일' 항목(WP-1545) 전용 숨은 file input — 형식 제한 없음(이미지를 고르면 이미지로, 그 밖은 파일 칩으로 들어간다). */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              data-testid="wiki-file-slash-input"
-              onChange={(e) => {
-                insertImagesAtCursor(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            {attachmentViewer}
-            {/* 헤더 「녹음 › 파일 올리기」(WP-3232) 전용 숨은 파일 input — 같은 파일을 다시 골라도 change 가 나도록 값을 비운다. */}
-            {features.recording && (
-              <input
-                ref={recordingInputRef}
-                type="file"
-                accept={RECORDING_ACCEPT}
-                className="hidden"
-                data-testid="wiki-recording-input"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (file) onRecordingFile(file)
-                }}
+                  형제 목록의 **맨 앞**에 둔다(시각 위치와 무관): BubbleMenu 는 마운트 시 자기 DOM 노드를
+                  트리에서 떼어내(element.remove()) tippy 에 넘기므로, 그 앞에 조건부 형제가 있으면 해당
+                  형제가 언마운트될 때 React 가 사라진 앵커에 insertBefore 를 시도해 NotFoundError 로
+                  페이지 전체가 죽는다. 맨 앞에 두면 뒤따르는 조건부 노드(충돌 배너·빈 CTA 등)가 안전하다. */}
+              <WikiAiBubbleToolbar
+                editor={editor}
+                disabled={!roleCanEdit || !editable || aiBusy}
+                // 링크 주소 입력이 열린 동안은 감춘다.
+                suppressed={linkInputOpen}
+                onAction={runTransform}
+                // 공유 화면(WP-579)은 AI 변형·「이슈로 만들기」 없이 서식·링크만.
+                aiHidden={!features.ai}
+                onCreateIssue={roleCanEdit && canEdit && features.issueCreate ? onCreateIssue : undefined}
+                onLink={() => openLinkInput()}
               />
-            )}
-            {/* 슬래시 메뉴 'HTML 파일 넣기'(WP-1241) 전용 숨은 파일 input. */}
-            <WikiHtmlFileInput inputRef={htmlImportInputRef} testId="wiki-html-import-input" onFile={(f) => void onHtmlFile(f)} />
-            {/* 노트→이슈 생성 다이얼로그 — AI 역할 게이트는 onCreateIssue 전달 여부로 이미 처리됨. */}
-            <WikiCreateIssueDialog
-              open={issueDialog.open}
-              initialTitle={issueDialog.title}
-              initialBody={issueDialog.body}
-              onCreated={onIssueCreated}
-              onClose={() => setIssueDialog((s) => ({ ...s, open: false }))}
-            />
-            {/* 연결된 일정 패널(WP-1703) — 백링크 위. 둘이 이어 나오면 구분선·큰 여백은 위 패널만 갖는다(sibling 선택자).
-                공유 페이지는 features.backlinks 가 꺼져 둘 다 숨는다. */}
-            {features.backlinks && (
-              <div className="[&>section+section]:mt-4 [&>section+section]:border-t-0 [&>section+section]:pt-0">
-                <WikiLinkedEventsPanel pageId={page.id} />
-                <WikiBacklinksPanel pageId={page.id} />
-              </div>
-            )}
-            {/* 스크린리더용 라이브 리전 — 상시 렌더하고 내부 텍스트만 토글한다.
-                조건부로 노드째 삽입하면 라이브 리전이 등록되기 전에 내용이 들어가 공지가 누락된다. */}
-            <div aria-live="polite" aria-atomic="true" className="sr-only">
-              {aiBusy ? 'AI 생성 중' : ''}
-            </div>
-            {/* AI 생성 중 시각 표시 + 취소 — 결과는 완료 시 한 번에 삽입되므로 그동안 헤더 스피너와 함께 진행을 알린다(WP-255). */}
-            {aiBusy && (
-              <div className="flex items-center gap-2 pt-2 text-xs leading-4 text-muted-foreground">
-                <span className="flex items-center gap-2" data-testid="wiki-ai-busy">
-                  <AiLabel>생성 중…</AiLabel>
+              <WikiTableToolbar editor={editor} disabled={!editable} />
+              {/* 상자 막대(WP-1303) — 상자 통째 선택 때 상자 위에. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
+              <WikiBoxToolbar editor={editor} disabled={!editable} />
+              {/* 사진 막대(WP-2524) — 사진 통째 선택 때 사진 위에 폭 단계. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
+              <WikiImageToolbar editor={editor} disabled={!editable} />
+              {/* 붙여넣기 칩(WP-1306) — 노트 밖 HTML 을 붙인 자리 아래 「모양 유지 | 글만」. BubbleMenu 라 조건부 형제보다 앞에 둔다(insertBefore 함정). */}
+              <WikiPasteChip editor={editor} disabled={!editable} />
+              {/* 링크 버블(WP-312). BubbleMenu 라 조건부 형제(표 우클릭 메뉴의 인라인 트리거)보다 앞에 둔다(insertBefore 함정). */}
+              <WikiLinkBubble
+                editor={editor}
+                disabled={!editable || isTouchShell}
+                suppressed={linkInputOpen}
+                canModify={editable}
+                onEdit={() => openLinkInput()}
+                onUnlink={linkUi.unlink}
+              />
+              <WikiTableContextMenu editor={editor} disabled={!editable} />
+              {/* 페이지 스타일 고치기 창(WP-1304) — 칩 「페이지 스타일」을 누르면 열린다. 닫혀 있으면 DOM 이 없고 열리면 포털이라 형제 순서와 무관하다. */}
+              <WikiPageStyleDialog editor={editor} disabled={!editable} />
+              {/* 제목 — 한 줄 값이지만 화면에선 줄바꿈해 보이도록 rows=1 자동 높이 textarea(WP-315·317).
+                  개행은 넣지 않는다: Enter 는 아래 핸들러가 본문 이동으로 쓰고, 붙여넣기 등으로 들어온 개행은 공백으로 바꾼다
+                  (제목에 개행이 남으면 트리·탭·검색 표시가 깨진다). */}
+              <textarea
+                ref={titleFieldRef}
+                rows={1}
+                // 가상 키보드 Enter 는 본문으로 넘어가는 "다음" — 줄바꿈이 아니다.
+                enterKeyHint="next"
+                value={title}
+                readOnly={readOnly}
+                onChange={(e) => {
+                  // 개행 → 공백(커서 유지).
+                  const next = normalizeSingleLineInput(e.target)
+                  // 원격(서버) 제목으로 되돌렸고 응답 대기도 없으면 보낼 것이 없다 — 실패 재시도도 버리고 원격 제목을 다시 따른다.
+                  if (needsTitleSave(titleSync, next)) titleSaverRef.current?.schedule(next)
+                  else titleSaverRef.current?.cancel()
+                  dispatchTitle({ type: 'change', title: next })
+                }}
+                onFocus={() => dispatchTitle({ type: 'focus' })}
+                // 떠날 때 대기 중인 제목을 바로 보낸다 — 그 뒤 원격 제목 반영은 저장이 끝난 다음(wikiTitleSync).
+                onBlur={() => {
+                  titleSaverRef.current?.flush()
+                  dispatchTitle({ type: 'blur' })
+                }}
+                onCompositionEnd={titleEnter.onCompositionEnd}
+                onKeyDown={(e) => {
+                  // Enter 는 제목에 줄바꿈을 넣지 않고(이후 타이핑이 제목에 이어붙는 것도 막고)
+                  // 본문 에디터로 포커스를 넘긴다(#786).
+                  titleEnter.handleEnter(e, () => {
+                    // commands.focus 는 다음 animation frame 에 포커스를 옮겨, Enter 직후 빠른 타이핑의 앞 글자가
+                    // 제목에 붙는다 → view.focus() 로 동기 이동 후 커서만 시작으로 둔다.
+                    editor?.view.focus()
+                    editor?.commands.focus('start')
+                  })
+                }}
+                placeholder="제목 없음"
+                aria-label="페이지 제목"
+                // 제목 저장 실패 표시(WP-2951) — 안내가 있는 동안만 칸을 오류로 보고 안내에 잇는다.
+                aria-invalid={titleSync.saveError ? true : undefined}
+                aria-describedby={titleSync.saveError ? 'wiki-title-save-error' : undefined}
+                // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도, 읽기 전용이어도 보인다.
+                className={`mb-4 block w-full resize-none overflow-hidden rounded-sm border-0 bg-transparent p-0 break-words break-keep outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground ${pageTitleClass}`}
+              />
+              {/* 제목 저장 실패 표시(WP-2951) — 알림이 사라져도 실패한 제목이 입력란에 남는 동안은 계속 보인다. 제출 실패 안내라 role=alert(WP-1901). */}
+              {titleSync.saveError !== null && (
+                <FormError id="wiki-title-save-error" data-testid="wiki-title-save-error">{`이 제목은 저장되지 않았습니다 — ${titleSync.saveError}`}</FormError>
+              )}
+              {/* 수정 잠금 띠(WP-3210) — 제목 아래·본문 위. 잠기지 않았으면 아무것도 그리지 않는다. */}
+              <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
+              {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
+              {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
+              {/* 회의 녹음 칸(WP-3232) — 요약 카드 바로 아래. 녹음도 올리는 중도 없으면 아무것도 그리지 않는다. 수정 잠금과 무관하게 보인다. */}
+              {features.recording && (
+                <WikiRecordingSection
+                  ref={recordingSectionRef}
+                  pageId={page.id}
+                  canEdit={roleCanEdit}
+                  minutesBlocked={syncStatus !== 'live' || editLocked}
+                  barSlot={minutesBarSlot}
+                />
+              )}
+              {/* 빈 페이지 AI CTA — 초안 작성이 가장 유효한 순간(#733). 본문이 채워지면 사라진다.
+                  동기화 연결(live) 뒤에만 보인다 — 처음 열 때 서버 본문이 오기 전 빈 에디터에 잠깐 깜빡이지 않게(WP-287).
+                  에디터 아래가 아니라 제목 바로 밑에 둔다: 본문 클릭영역(min-h 300px) 뒤에 두면
+                  placeholder 와 300px 떨어져 시각적 연결이 끊긴다.
+                  점선 테두리는 디자인시스템에 규정이 없어 일반 border + bg-muted 표면을 쓴다. */}
+              {/* 공유 화면(WP-579)은 AI 를 쓰지 않는다 — 편집 공유의 빈 페이지에도 AI 초안 안내를 두지 않는다. */}
+              {/* 잠긴 페이지는 AI 작성이 막혀(409) 안내를 두지 않는다 — aiState 는 잠금에도 'ready' 라 editLocked 를 직접 본다. */}
+              {features.ai && bodyEmpty && aiState === 'ready' && !editLocked && !aiBusy && syncStatus === 'live' && (
+                <div
+                  data-testid="wiki-ai-empty-cta"
+                  className="mb-4 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-muted px-3 py-2"
+                >
+                  <AiLabel>AI</AiLabel>
+                  {/* bg-muted 표면 위라 text-muted-foreground 는 대비 마진이 좁다(다크에서 muted 는
+                      흰색 5% 알파로 표면 명도가 거의 오르지 않음) → 본문색을 쓴다. AI 강조는 AiLabel 담당. */}
+                  <span className="text-sm leading-5 text-foreground">
+                    빈 페이지입니다. 주제만 알려주면 AI가 초안을 작성합니다.
+                  </span>
                   <Button
                     type="button"
+                    variant="outline"
                     size="sm"
-                    variant="ghost"
-                    onClick={cancelAi}
-                    data-testid="wiki-ai-cancel"
+                    onClick={() => setDraftOpen(true)}
+                    data-testid="wiki-ai-empty-draft"
                   >
-                    취소
+                    AI 초안 작성
                   </Button>
-                </span>
+                </div>
+              )}
+              {/* 멘션 칩 클릭 내비게이션·링크 Ctrl/⌘+클릭은 래퍼 onClick 에서 위임 처리(closest[data-mtype] / closest a).
+                  wiki-editor 클래스는 placeholder CSS 의 스코프(wiki-editor.css).
+                  칩 NodeView 는 EditorContent 가 렌더하는 포털이라 라벨 Provider 로 여기만 감싸면 된다(WP-294).
+                  클릭 위임은 EditorContent 가 아니라 바깥 div 에 둔다 — 포털은 EditorContent 의 div 형제로 렌더돼
+                  React 합성 이벤트가 그 div 의 onClick 까지 버블되지 않는다(바깥 div 는 DOM·React 트리 모두 조상). */}
+              {/* 첫 동기화 전엔 본문 대신 skeleton(WP-287) — 빈 문서와 입력 안내가 잠깐 보였다가 서버 본문으로 바뀌지 않게.
+                  첫 연결이 끝내 안 되면 skeleton 대신 연결 못 함 안내(붙으면 본문으로). */}
+              {ready ? (
+                <WikiMentionLabelsProvider pageId={page.id}>
+                  <WikiHtmlEmbedAiProvider value={htmlEmbedAi}>
+                  {/* 노트 HTML 블록 스크립트 차단·점검(WP-1290) — 블록들이 소스를 알리고, 본문 위 줄 하나로 노트 전체를 켜고 끈다. */}
+                  <WikiHtmlBlockScopeProvider scope={blockScope}>
+                    <WikiHtmlScriptBar />
+                    <div onClick={onBodyClick} onMouseDown={onBodyMouseDown} data-presence-stale={stale ? '' : undefined}>
+                      <EditorContent
+                        editor={editor}
+                        // wiki-note-body body-text-scaled: 본문 글자 크기(WP-2269) — 기준 16px × 개인 설정 배율. 제목·코드 비율은 wiki-editor.css.
+                        className={`${NOTE_BODY_CLASS} [&_.ProseMirror]:min-h-[300px] [&_.ProseMirror]:outline-none`}
+                      />
+                    </div>
+                  </WikiHtmlBlockScopeProvider>
+                  </WikiHtmlEmbedAiProvider>
+                </WikiMentionLabelsProvider>
+              ) : body === 'unreachable' ? (
+                <WikiSyncUnreachable />
+              ) : (
+                <WikiPageSkeleton withTitle={false} testId="wiki-body-skeleton" />
+              )}
+              {/* 슬래시 메뉴 '이미지' 항목(#751) 전용 숨은 file input. accept 는 서버 매직바이트
+                  판정과 동일 집합(SVG 제외 — 서버가 거부한다). 같은 파일을 연속 선택해도 onChange
+                  가 다시 발화하도록 선택 직후 value 를 비운다. */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                className="hidden"
+                data-testid="wiki-image-slash-input"
+                onChange={(e) => {
+                  insertImagesAtCursor(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+              {/* 슬래시 메뉴 '파일' 항목(WP-1545) 전용 숨은 file input — 형식 제한 없음(이미지를 고르면 이미지로, 그 밖은 파일 칩으로 들어간다). */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                data-testid="wiki-file-slash-input"
+                onChange={(e) => {
+                  insertImagesAtCursor(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+              {attachmentViewer}
+              {/* 헤더 「녹음 › 파일 올리기」(WP-3232) 전용 숨은 파일 input — 같은 파일을 다시 골라도 change 가 나도록 값을 비운다. */}
+              {features.recording && (
+                <input
+                  ref={recordingInputRef}
+                  type="file"
+                  accept={RECORDING_ACCEPT}
+                  className="hidden"
+                  data-testid="wiki-recording-input"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (file) onRecordingFile(file)
+                  }}
+                />
+              )}
+              {/* 슬래시 메뉴 'HTML 파일 넣기'(WP-1241) 전용 숨은 파일 input. */}
+              <WikiHtmlFileInput inputRef={htmlImportInputRef} testId="wiki-html-import-input" onFile={(f) => void onHtmlFile(f)} />
+              {/* 노트→이슈 생성 다이얼로그 — AI 역할 게이트는 onCreateIssue 전달 여부로 이미 처리됨. */}
+              <WikiCreateIssueDialog
+                open={issueDialog.open}
+                initialTitle={issueDialog.title}
+                initialBody={issueDialog.body}
+                onCreated={onIssueCreated}
+                onClose={() => setIssueDialog((s) => ({ ...s, open: false }))}
+              />
+              {/* 연결된 일정 패널(WP-1703) — 백링크 위. 둘이 이어 나오면 구분선·큰 여백은 위 패널만 갖는다(sibling 선택자).
+                  공유 페이지는 features.backlinks 가 꺼져 둘 다 숨는다. */}
+              {features.backlinks && (
+                <div className="[&>section+section]:mt-4 [&>section+section]:border-t-0 [&>section+section]:pt-0">
+                  <WikiLinkedEventsPanel pageId={page.id} />
+                  <WikiBacklinksPanel pageId={page.id} />
+                </div>
+              )}
+              {/* 스크린리더용 라이브 리전 — 상시 렌더하고 내부 텍스트만 토글한다.
+                  조건부로 노드째 삽입하면 라이브 리전이 등록되기 전에 내용이 들어가 공지가 누락된다. */}
+              <div aria-live="polite" aria-atomic="true" className="sr-only">
+                {aiBusy ? 'AI 생성 중' : ''}
               </div>
-            )}
+              {/* AI 생성 중 시각 표시 + 취소 — 결과는 완료 시 한 번에 삽입되므로 그동안 헤더 스피너와 함께 진행을 알린다(WP-255). */}
+              {aiBusy && (
+                <div className="flex items-center gap-2 pt-2 text-xs leading-4 text-muted-foreground">
+                  <span className="flex items-center gap-2" data-testid="wiki-ai-busy">
+                    <AiLabel>생성 중…</AiLabel>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={cancelAi}
+                      data-testid="wiki-ai-cancel"
+                    >
+                      취소
+                    </Button>
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
+          {/* 미리보기 덮개가 있는 동안은 감춘다(WP-3234). */}
+          <div ref={setMinutesBarSlot} className={cn('absolute right-4 bottom-4 z-10', editorCovered && 'hidden')} />
         </div>
         {tocAvailable && tocLayout === 'panel' && tocOn && (
           <WikiTocPanel items={toc.items} activeIndex={toc.activeIndex} onSelect={toc.scrollToItem} />

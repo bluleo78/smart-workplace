@@ -124,6 +124,10 @@ const WikiRecentView = lazy(() => import('./pages/wiki/WikiRecentView').then((m)
 const WikiStarredView = lazy(() => import('./pages/wiki/WikiStarredView').then((m) => ({ default: m.WikiStarredView })))
 // WP-579 노트 알림 입구 — 멤버면 노트로, 공유 대상이면 공유 화면으로 보낸다.
 const WikiOpenPage = lazy(() => import('./pages/wiki/WikiOpenPage').then((m) => ({ default: m.WikiOpenPage })))
+// 회의록 근거 주소 입구(WP-3234).
+const WikiRecordingOpenPage = lazy(() =>
+  import('./pages/wiki/WikiRecordingOpenPage').then((m) => ({ default: m.WikiRecordingOpenPage })),
+)
 const WikiPublicSharePage = lazy(() =>
   import('./pages/wiki/WikiPublicSharePage').then((m) => ({ default: m.WikiPublicSharePage })),
 )
@@ -449,6 +453,7 @@ export default function App() {
 
                 {/* 노트 알림 입구(WP-579) — 갈 곳을 정해 바로 넘기므로 노트 사이드바(모듈 레이아웃) 밖에 둔다. */}
                 <Route path="wiki/open/:pageId" element={<WikiOpenPage />} />
+                <Route path="wiki/recordings/:recordingId" element={<WikiRecordingOpenPage />} />
 
                 {/* 위키 모듈 — 2차 사이드바(스페이스/페이지 트리) 가 감싼다 */}
                 <Route element={<WikiModuleLayout />}>

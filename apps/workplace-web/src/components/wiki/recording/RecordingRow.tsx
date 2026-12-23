@@ -28,8 +28,8 @@ interface Props {
   player: RecordingPlayer
   transcriptOpen: boolean
   onToggleTranscript: (open: boolean) => void
-  /** 소리 없는 녹음의 openAt 이 가리킨 자리(밀리초). */
-  focusMs: number | null
+  /** 소리 없는 녹음에서 가리킨 자리(밀리초) — seq 는 부를 때마다 는다. */
+  focus: { ms: number; seq: number } | null
   /** 올리기 취소 뒤 목록을 다시 받게 알린다. */
   onCancelled: () => void
 }
@@ -57,7 +57,7 @@ export function RecordingRow({
   player,
   transcriptOpen,
   onToggleTranscript,
-  focusMs,
+  focus,
   onCancelled,
 }: Props) {
   const [dialog, setDialog] = useState<'delete' | 'time' | null>(null)
@@ -155,7 +155,7 @@ export function RecordingRow({
         </div>
       </div>
       {transcriptOpen && hasTranscript && (
-        <RecordingTranscript pageId={pageId} recording={r} canEdit={canEdit} hasAudio={hasAudio} player={player} focusMs={focusMs} />
+        <RecordingTranscript pageId={pageId} recording={r} canEdit={canEdit} hasAudio={hasAudio} player={player} focus={focus} />
       )}
       <DeleteConfirmDialog
         entityName="녹음"

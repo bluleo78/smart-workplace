@@ -2,6 +2,9 @@
 // 노트 에디터 덥히기(WP-2790) — 한 번만 만들고, 문서에 흔적(host)을 남기지 않고, 실패를 삼킨다.
 import { beforeEach, expect, test, vi } from 'vitest'
 
+// 매 테스트가 모듈을 비우고 에디터 전체를 다시 불러와, 기계가 바쁘면 첫 테스트가 기본 5초를 넘긴다(WP-3234).
+vi.setConfig({ testTimeout: 30_000 })
+
 const created = vi.hoisted(() => ({ count: 0, fail: false, names: [] as string[] }))
 
 // 실제 Editor 를 감싸 생성 횟수를 센다 — fail 이면 생성에서 예외를 던져 삼키는지 본다.

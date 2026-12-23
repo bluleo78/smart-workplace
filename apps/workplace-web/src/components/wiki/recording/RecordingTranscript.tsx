@@ -5,10 +5,11 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useRecordingUtterances, useRenameSpeaker } from '@/hooks/queries/useWikiRecordings'
 import { formatPlaybackTime } from '@/lib/recordingTime'
+import { revealInScrollY } from '@/lib/revealInScrollY'
 import { cn } from '@/lib/utils'
 import type { Recording, Utterance } from '@/types/wikiRecording'
 
-import { findCurrentLine } from './currentLine'
+import { findCurrentLine, findFocusLine } from './currentLine'
 import { RecordingSpeakerEditor } from './RecordingSpeakerEditor'
 import type { RecordingPlayer } from './useRecordingPlayer'
 
@@ -19,8 +20,8 @@ interface Props {
   /** 소리가 있으면 시각이 재생 단추가 되고, 없으면(만료) 글자로만 보인다. */
   hasAudio: boolean
   player: RecordingPlayer
-  /** 재생 중이 아닐 때 강조할 자리(밀리초) — 소리 없는 녹음의 openAt 이 가리킨 자리. */
-  focusMs: number | null
+  /** 재생 중이 아닐 때 강조할 자리(밀리초) — 소리 없는 녹음에서 가리킨 자리. seq 가 바뀌면 같은 자리라도 다시 그 줄로 간다. */
+  focus: { ms: number; seq: number } | null
 }
 
 interface LineProps {
@@ -68,16 +69,21 @@ const TranscriptLine = memo(function TranscriptLine({ u, isCurrent, hasAudio, ca
 })
 
 /** 전문 목록. 열린 동안만 마운트되어 그때 처음 받는다. */
-export function RecordingTranscript({ pageId, recording, canEdit, hasAudio, player, focusMs }: Props) {
+export function RecordingTranscript({ pageId, recording, canEdit, hasAudio, player, focus }: Props) {
   const q = useRecordingUtterances(pageId, recording.id, true)
   const rename = useRenameSpeaker(pageId)
   // LoadMoreFooter 가 이 스크롤 칸 안에서 끝을 감시하도록 칸 요소를 root 로 넘긴다.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   const [editingNo, setEditingNo] = useState<number | null>(null)
   const lines = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data])
-  // 소리가 지워진 녹음은 재생기에 옛 자리가 남아 있어도 openAt 이 가리킨 자리를 본다.
-  const cur = hasAudio && player.state.id === recording.id ? player.state.positionMs : focusMs
-  const currentSeq = findCurrentLine(lines, cur)?.seq
+  // 소리가 지워진 녹음은 재생기에 옛 자리가 남아 있어도 가리킨 자리를 본다.
+  const following = hasAudio && player.state.id === recording.id
+  const cur = following ? player.state.positionMs : null
+  const focusSeq = focus?.seq
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = q
+  // 가리킨 자리는 초로 내림한 시각이라 재생 따라가기와 다른 규칙으로 고른다.
+  const focused = !following && focus ? findFocusLine(lines, focus.ms, hasNextPage) : null
+  const currentSeq = focused ? focused.line?.seq : findCurrentLine(lines, cur)?.seq
   // 화자 번호 → 보이는 이름(이름이 없으면 「화자 N」) — 줄마다 speakers 를 뒤지지 않게 한 번만 만든다.
   const speakerLabels = useMemo(() => new Map(recording.speakers.map((sp) => [sp.no, sp.name || `화자 ${sp.no}`])), [recording.speakers])
   const labelOf = (no: number) => speakerLabels.get(no) ?? `화자 ${no}`
@@ -85,11 +91,26 @@ export function RecordingTranscript({ pageId, recording, canEdit, hasAudio, play
   const play = player.play
   const onPlay = useCallback((ms: number) => play(recordingId, ms), [play, recordingId])
 
-  // 강조한 줄이 보이게 스크롤 — 재생을 따라가는 것과 openAt 이 가리킨 자리 모두.
+  // 재생 자리가 받은 마지막 줄 뒤거나 가리킨 자리의 줄이 뒤쪽에 있을 수 있으면 이어 받는다. 실패하면 멈춘다(아래 「다시 시도」 로만 잇는다).
+  const lastEndMs = lines.at(-1)?.endMs
+  const needMore = focused ? focused.needMore : cur != null && lastEndMs != null && cur >= lastEndMs
+  useEffect(() => {
+    if (!needMore) return
+    // 다시 받는 중(isFetching)에는 기다린다 — 끝나면 이 효과가 다시 돈다.
+    if (!hasNextPage || isFetching || isFetchingNextPage || isFetchNextPageError) return
+    void fetchNextPage()
+  // lines.length — 한 쪽을 더 받고도 더 필요하면 다시 돈다.
+  }, [needMore, lines.length, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
+
+  // 강조한 줄이 보이게 스크롤. 재생을 따라갈 때는 전문 칸만 움직인다 — 바깥(본문)까지 움직이면 읽던 자리에서 끌려간다.
+  // 가리켜 연 자리는 바깥까지 움직여 보여 준다.
   useEffect(() => {
     if (currentSeq == null || !scroller) return
-    scroller.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [currentSeq, scroller])
+    const line = scroller.querySelector('[aria-current="true"]')
+    if (!line) return
+    if (following) revealInScrollY(scroller, line)
+    else line.scrollIntoView?.({ block: 'nearest' })
+  }, [currentSeq, focusSeq, following, scroller])
 
   return (
     <div ref={setScroller} className="max-h-[50vh] overflow-y-auto border-t px-3 py-2" data-testid={`recording-transcript-${recording.id}`}>

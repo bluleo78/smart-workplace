@@ -29,6 +29,8 @@ export const wikiKeys = {
   recordings: (pageId: number) => ['wiki', 'recordings', pageId] as const,
   // 녹음 전문(WP-3232) — recordings(pageId) 의 하위라 목록 무효화에 함께 걸린다.
   utterances: (pageId: number, id: number) => ['wiki', 'recordings', pageId, 'utterances', id] as const,
+  // 노트의 회의록 작성 상태(WP-3234) — recordings(pageId) 의 하위라 녹음 알림의 목록 무효화에 함께 걸린다.
+  minutes: (pageId: number) => ['wiki', 'recordings', pageId, 'minutes'] as const,
   // 워크스페이스 녹음 정책(WP-3232) — 설정 › 앱 설정 › 노트.
   recordingPolicy: () => ['wiki', 'recordingPolicy'] as const,
   // 버전 기록(WP-282). 한 판 키는 목록 키의 접두가 아니다 — 복원 뒤 목록만 무효화할 때 바뀌지 않는 판 본문 캐시까지 다시 받지 않게.
@@ -41,6 +43,8 @@ export const wikiKeys = {
   shareLink: (token: string) => ['wiki', 'shareLink', token] as const,
   // 다른 스페이스로 옮기기 미리보기(WP-988) — 옮기기 직전의 사실이라 캐시하지 않고 쓴다.
   movePreview: (pageId: number, targetSpaceId: number) => ['wiki', 'movePreview', pageId, targetSpaceId] as const,
+  // 근거 주소로 연 녹음이 놓인 노트 — /wiki/recordings/:recordingId(WP-3234).
+  recordingLocation: (recordingId: number) => ['wiki', 'recording-location', recordingId] as const,
   // 알림에서 연 노트의 입구 판정(멤버·공유 대상) — /wiki/open/:pageId.
   entry: (pageId: number) => ['wiki', 'entry', pageId] as const,
   // 「HTML 문서」 편집 잠금 상태(WP-1308) — page(id) 접두가 아니다(본문 재조회가 잠금을, 잠금 이벤트가 본문을 다시 받지 않게).

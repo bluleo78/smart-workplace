@@ -22,8 +22,10 @@ export interface RecordingPlayer {
   play(recordingId: number, atMs?: number): void
   pause(): void
   seek(ms: number): void
-  /** 곧 재생할 차례를 잡는다 — 돌려준 함수는 그 뒤 다른 재생·정지·차례 잡기가 없었을 때만 true 다. */
-  reserve(): () => boolean
+  /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지가 없었을 때만 true 다. 도는 중인 재생 요청은 건드리지 않는다. */
+  snapshot(): () => boolean
+  /** 주소를 기다리는 재생 요청을 버린다 — 이미 소리가 나는 재생은 그대로 둔다. */
+  cancelPending(): void
   state: RecordingPlayerState
 }
 
@@ -32,8 +34,9 @@ export type AudioRef = (el: HTMLAudioElement | null) => void
 
 /**
  * 재생기 훅. onAudioDeleted 는 소리가 이미 지워진 녹음(409 RECORDING_AUDIO_DELETED)일 때 불린다 — 호출부가 목록을 다시 받는다.
+ * atMs 는 자리를 지정한 재생(근거 칩·전문 시각)이었으면 그 자리, 아니면 null 이다 — 호출부가 전문의 그 자리를 대신 연다(WP-3234).
  */
-export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => void): RecordingPlayer & { audioRef: AudioRef } {
+export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, atMs: number | null) => void): RecordingPlayer & { audioRef: AudioRef } {
   const qc = useQueryClient()
   const { user, activeTenant } = useAuth()
   const [audioEl, setAudioEl] = useState<HTMLAudioElement | null>(null)
@@ -62,6 +65,8 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
   const brokenRef = useRef(false)
   /** 가장 나중에 낸 재생 요청 번호 — 늦게 도착한 앞 요청의 응답을 버린다. */
   const requestRef = useRef(0)
+  /** 마지막 재생이 지정한 자리 — 쥐고 있던 주소가 거절돼 다시 받을 때도 같은 자리를 알리려고 둔다(지정 없으면 null). */
+  const targetRef = useRef<number | null>(null)
   const onDeletedRef = useRef(onAudioDeleted)
   useEffect(() => {
     onDeletedRef.current = onAudioDeleted
@@ -86,6 +91,18 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
     [qc, urlKey],
   )
 
+  /**
+   * 버린 요청이 화면 상태를 바꿔 놓았으면 실제로 올려 둔 녹음으로 되돌린다 — 요청할 때 앞 소리를 멈췄으니 대개 멈춘 모양이다.
+   * 지정한 자리도 버린 요청의 것이라 지운다.
+   */
+  const restoreLoaded = useCallback(() => {
+    const loaded = loadedIdRef.current
+    const audio = elRef.current
+    targetRef.current = null
+    if (stateRef.current.id === loaded) return
+    update({ id: loaded, playing: !!audio && !audio.paused, positionMs: (audio?.currentTime ?? 0) * 1000 })
+  }, [update])
+
   /** 주소를 받아 audio 에 물리고 atMs 부터 재생한다. */
   const start = useCallback(
     async (id: number, atMs: number) => {
@@ -100,9 +117,10 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
         url = (await issueUrl(id)).url
       } catch (err) {
         if (req !== requestRef.current) return
+        // 앞 소리는 이미 멈췄으니 이 녹음이 멈춘 것으로 둔다 — 다시 누르면 화면의 자리에서 시작한다.
         update({ playing: false })
         // 소리가 이미 지워진 녹음이면 호출부가 목록을 다시 받아 줄이 만료로 바뀌게 한다.
-        if (extractApiErrorCode(err) === 'RECORDING_AUDIO_DELETED') onDeletedRef.current?.(id)
+        if (extractApiErrorCode(err) === 'RECORDING_AUDIO_DELETED') onDeletedRef.current?.(id, targetRef.current)
         else handleApiError(err, '소리를 불러오지 못했습니다')
         return
       }
@@ -172,6 +190,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
       const audio = elRef.current
       if (!audio) return
       reissuedRef.current.delete(id)
+      targetRef.current = atMs ?? null
       if (loadedIdRef.current === id && !brokenRef.current) {
         // 이미 올려 둔 녹음 — 자리만 옮겨 이어 재생한다. 다른 녹음의 주소를 받는 중이었으면 그 요청이 돌아와 가로채지 못하게 무효로 만든다.
         requestRef.current++
@@ -204,10 +223,18 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number) => voi
     [update],
   )
 
-  const reserve = useCallback(() => {
-    const req = ++requestRef.current
+  const snapshot = useCallback(() => {
+    const req = requestRef.current
     return () => req === requestRef.current
   }, [])
 
-  return useMemo(() => ({ play, pause, seek, reserve, state, audioRef: setAudio }), [play, pause, seek, reserve, state, setAudio])
+  const cancelPending = useCallback(() => {
+    requestRef.current++
+    restoreLoaded()
+  }, [restoreLoaded])
+
+  return useMemo(
+    () => ({ play, pause, seek, snapshot, cancelPending, state, audioRef: setAudio }),
+    [play, pause, seek, snapshot, cancelPending, state, setAudio],
+  )
 }

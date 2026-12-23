@@ -13,7 +13,7 @@ import { isOutsideSpaPath } from '@/sw/logic'
 import type { IssueStatus } from '@/types/issue'
 
 import { lucideSvg } from './lucideSvg'
-import { isCodeText } from './wikiBlockExit'
+import { chipDecorationPair, chipViewTracker, eachTextblock, linkRunsInTextblock, touchedKey, touches } from './wikiLinkChips'
 
 /**
  * 노트 본문의 앱 링크 칩(WP-1147) — 본문에 붙인 Gen:iA Works 이슈·노트·파일 주소를 그 자리의 인라인 칩으로 보인다.
@@ -24,8 +24,6 @@ import { isCodeText } from './wikiBlockExit'
  *
  * 칩이 되는 것: 링크 글자가 주소 그대로인 링크(붙여 넣은 주소)와 링크를 걸지 않은 맨 주소. 글자를 따로 적은 링크(「[여기](…)」)는
  * 쓴 사람의 문장이라 그대로 둔다(Confluence 스마트 링크도 같다). 편집 중 커서가 그 링크에 닿으면 원래 글자를 드러내 고칠 수 있게 한다.
- *
- * TODO: 칩 데코 골격이 wikiAttachmentChips.ts(WP-1545 파일 칩)와 이 파일에 겹친다 — 칩이 하나 더 생기면 공용 도우미로 묶는다.
  */
 
 /** 본문 안 앱 링크 한 자리 — [from, to) 가 주소 글자 범위. */
@@ -60,58 +58,36 @@ interface ChipsState {
 
 export const appLinkChipsKey = new PluginKey<ChipsState>('wikiAppLinkChips')
 
-/** 문단 하나의 앱 링크 자리 — 링크 마크는 같은 href 로 이어진 글자를 한 덩어리로(굵게 등으로 갈려도), 맨 주소는 글자 조각 안에서 찾는다. */
+/** 문단 하나의 앱 링크 자리 — 링크 마크는 덩어리째 보고, 맨 주소는 링크가 아닌 글자 조각 안에서 찾는다. */
 function rangesInTextblock(block: PmNode, start: number, appHosts: AppHosts, out: AppLinkRange[]) {
-  let run: { from: number; to: number; href: string; text: string } | null = null
-  const flush = () => {
-    // 글자가 주소 그대로일 때만 — 끝 「/」 차이는 같은 주소로 본다. 링크 안 공백까지 숨기지 않게 다듬지 않고 비교한다.
-    if (run && run.text.replace(/\/$/, '') === run.href.replace(/\/$/, '')) {
-      const link = parseAppLink(run.href, appHosts)
-      if (link) out.push({ from: run.from, to: run.to, link, nav: navOf(run.href, link) })
-    }
-    run = null
-  }
-  block.forEach((child, offset) => {
-    const pos = start + offset
-    if (!child.isText || !child.text) {
-      flush()
-      return
-    }
-    const href = child.marks.find((m) => m.type.name === 'link')?.attrs.href as string | undefined
-    if (href) {
-      if (run && run.href === href && run.to === pos) {
-        run.to = pos + child.nodeSize
-        run.text += child.text
-      } else {
-        flush()
-        run = { from: pos, to: pos + child.nodeSize, href, text: child.text }
+  linkRunsInTextblock(
+    block,
+    start,
+    ({ from, to, href, text }) => {
+      // 글자가 주소 그대로일 때만 — 끝 「/」 차이는 같은 주소로 본다. 링크 안 공백까지 숨기지 않게 다듬지 않고 비교한다.
+      if (text.replace(/\/$/, '') !== href.replace(/\/$/, '')) return
+      const link = parseAppLink(href, appHosts)
+      if (link) out.push({ from, to, link, nav: navOf(href, link) })
+    },
+    (child, pos) => {
+      // 코드 안의 주소는 글자 그대로 둔다(예시로 적은 주소).
+      if (child.marks.some((m) => m.type.name === 'code')) return
+      let at = 0
+      for (const seg of splitLinks(child.text ?? '', CHAT_LINK_RULES)) {
+        if (seg.type === 'link') {
+          const link = parseAppLink(seg.href, appHosts)
+          if (link) out.push({ from: pos + at, to: pos + at + seg.text.length, link, nav: navOf(seg.href, link) })
+        }
+        at += seg.text.length
       }
-      return
-    }
-    flush()
-    // 코드 안의 주소는 글자 그대로 둔다(예시로 적은 주소).
-    if (child.marks.some((m) => m.type.name === 'code')) return
-    let at = 0
-    for (const seg of splitLinks(child.text, CHAT_LINK_RULES)) {
-      if (seg.type === 'link') {
-        const link = parseAppLink(seg.href, appHosts)
-        if (link) out.push({ from: pos + at, to: pos + at + seg.text.length, link, nav: navOf(seg.href, link) })
-      }
-      at += seg.text.length
-    }
-  })
-  flush()
+    },
+  )
 }
 
 /** 본문 전체의 앱 링크 자리 — 문서 순서. 코드 블록 안은 건너뛴다. */
 export function collectAppLinkRanges(doc: PmNode, appHosts: AppHosts): AppLinkRange[] {
   const out: AppLinkRange[] = []
-  doc.descendants((node, pos) => {
-    if (isCodeText(node)) return false
-    if (!node.isTextblock) return true
-    rangesInTextblock(node, pos + 1, appHosts, out)
-    return false
-  })
+  eachTextblock(doc, (block, start) => rangesInTextblock(block, start, appHosts, out))
   return out
 }
 
@@ -189,21 +165,6 @@ export function chipSource(view: EditorView, chip: Element): { pos: number; anch
   return { pos, anchor: el?.closest('.ProseMirror a[href]') ?? null }
 }
 
-/** 편집 중 선택이 그 자리에 닿았는가 — 닿으면 원래 글자를 드러내 고칠 수 있게 한다. */
-function touches(state: EditorState, r: AppLinkRange): boolean {
-  const { from, to } = state.selection
-  return from <= r.to && to >= r.from
-}
-
-/**
- * 편집 중 선택이 닿은 자리 — 칩 대신 원래 글자를 드러낼 자리의 목록(문자열 키). 보기 전용이면 늘 비어 있다.
- * 선택만 바뀐 거래는 이 값이 같으면 칩을 다시 만들지 않는다 — 커서가 글자 사이를 움직일 때마다 문서 전체 칩을 다시 만들지 않게(WP-1185).
- */
-function touchedKey(state: EditorState, ranges: AppLinkRange[], editable: boolean): string {
-  if (!editable) return ''
-  return ranges.flatMap((r) => (touches(state, r) ? [`${r.from}-${r.to}`] : [])).join(',')
-}
-
 /** 칩 데코레이션 — 카드를 받은 자리마다 원래 글자를 숨기고 그 앞에 칩을 둔다. */
 export function chipDecorations(state: EditorState, ranges: AppLinkRange[], cards: AppLinkCards, editable: boolean) {
   const decos: Decoration[] = []
@@ -216,10 +177,7 @@ export function chipDecorations(state: EditorState, ranges: AppLinkRange[], card
     // key 에 보이는 칸을 넣는다 — 원격 입력마다 같은 칩 DOM 을 다시 쓰고, 제목·상태·이동 경로가 바뀌면 새로 그린다.
     // 새 탭 여부도 이동 경로(nav)로만 정해지므로 nav 가 key 에 있으면 충분하다.
     const key = `app-link:${nav}:${card.title}:${card.statusCategory ?? ''}:${card.statusName ?? ''}`
-    decos.push(
-      Decoration.widget(r.from, () => chipElement(r.link, nav, card), { key, side: -1, stopEvent: () => true }),
-      Decoration.inline(r.from, r.to, { class: 'hidden', 'data-app-link-src': '' }),
-    )
+    decos.push(...chipDecorationPair(r, () => chipElement(r.link, nav, card), key, { 'data-app-link-src': '' }))
   }
   return decos.length ? DecorationSet.create(state.doc, decos) : DecorationSet.empty
 }
@@ -244,8 +202,8 @@ export const WikiAppLinkChips = Extension.create<WikiAppLinkChipsOptions>({
   },
   addProseMirrorPlugins() {
     const { appHosts } = this.options
-    // 편집 가능 여부·한글 조합 여부는 뷰에만 있어 플러그인 view 로 잡아 둔다.
-    let view: EditorView | null = null
+    // 편집 가능 여부·한글 조합 여부는 뷰에만 있어 도우미로 잡아 둔다.
+    const tracker = chipViewTracker((v) => refreshAppLinkChips(v))
     return [
       new Plugin<ChipsState>({
         key: appLinkChipsKey,
@@ -262,45 +220,20 @@ export const WikiAppLinkChips = Extension.create<WikiAppLinkChipsOptions>({
             const hosts = appHosts()
             const recollect = tr.docChanged || hosts !== prev.hosts
             // 선택만 바뀌었으면 커서가 칩 경계를 넘었을 때(닿은 자리가 달라졌을 때)만 다시 만든다(WP-1185).
-            const editable = view?.editable ?? false
+            const editable = tracker.current()?.editable ?? false
             if (!recollect && !meta && touchedKey(oldState, prev.ranges, editable) === touchedKey(newState, prev.ranges, editable)) return prev
             const ranges = recollect ? collectAppLinkRanges(newState.doc, hosts) : prev.ranges
             const targets = recollect ? targetsOf(ranges, prev.targets) : prev.targets
             const cards = meta?.cards ?? prev.cards
             // 한글 조합 중에는 칩을 다시 고르지 않고 자리만 옮긴다 — 조합 중인 글자 옆 DOM 이 바뀌면 조합이 깨진다(WP-333 과 같은 결).
-            if (view?.composing) return { hosts, ranges, targets, cards, decos: prev.decos.map(tr.mapping, tr.doc) }
+            if (tracker.current()?.composing) return { hosts, ranges, targets, cards, decos: prev.decos.map(tr.mapping, tr.doc) }
             return { hosts, ranges, targets, cards, decos: chipDecorations(newState, ranges, cards, editable) }
           },
         },
-        view(v) {
-          view = v
-          // 편집 가능 여부는 거래 없이(setEditable) 바뀐다 — 바뀔 때마다 칩을 다시 고른다(커서가 닿은 링크의 드러냄이 따라가게).
-          let editable = v.editable
-          return {
-            update() {
-              if (v.editable === editable) return
-              editable = v.editable
-              queueMicrotask(() => {
-                if (view === v) refreshAppLinkChips(v)
-              })
-            },
-            destroy() {
-              view = null
-            },
-          }
-        },
+        view: tracker.view,
         props: {
           decorations: (state) => appLinkChipsKey.getState(state)?.decos ?? DecorationSet.empty,
-          handleDOMEvents: {
-            // 조합 중에는 칩을 다시 고르지 않았으니 조합이 끝나면 한 번 다시 고른다 — 조합 뒤 문서가 더 바뀌지 않으면 주소가 칩이
-            // 되지 않거나 지운 주소의 칩이 남았다(WP-1185). 조합 끝 처리(composing 해제)는 이 처리 뒤에 돌아 마이크로태스크로 미룬다.
-            compositionend: (v) => {
-              queueMicrotask(() => {
-                if (view === v && !v.composing) refreshAppLinkChips(v)
-              })
-              return false
-            },
-          },
+          handleDOMEvents: { compositionend: tracker.compositionend },
         },
       }),
     ]
