@@ -105,8 +105,13 @@ Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮�
 ### Auth & Permission
 
 - **JWT**: HS384. Access 30분(응답 body), Refresh 7일(HttpOnly 쿠키)
-- **`@RequirePermission("code")`**: 컨트롤러 메서드/클래스에 선언, `PermissionInterceptor` 가 검증
-- **공개 엔드포인트**: `/api/v1/auth/{signup,signup-available,login,refresh}`, `GET /api/v1/auth/sso/{status,start,callback}`(WP-48), `/api/v1/health`
+- **`@RequirePermission("code")`**: 컨트롤러 메서드/클래스에 선언, `PermissionInterceptor` 가 검증. `/api/v1/**` 에서만 동작한다
+- **공개 엔드포인트**: 로그인 없이 열리는 경로와 메서드는 `global/config/SecurityConfig.java` 의 `permitAll()` 이 정한다. 아래는 묶음별 대표일 뿐이니 전체는 거기서 확인한다. `/api/v1/**` 는 거기서 따로 열지 않으면 인증이 필요하다
+  - 로그인 전에 부르는 것: `/api/v1/auth/{signup,signup-available,login,refresh}`, `GET /api/v1/auth/sso/{status,start,callback}`(WP-48), `POST /api/v1/oauth/{register,token}`, 운영자 콘솔 `/api/platform/auth/{login,refresh}`
+  - 주소에 든 토큰·해시가 곧 권한인 것: `/api/v1/public/` 아래의 공개 링크(드라이브·노트 공유, 캘린더 구독 등 — 접두사째 연 것이 아니라 링크 종류마다 따로 연다), 프로필 아바타 이미지 `GET /api/v1/avatars/**`
+  - 다른 방법으로 인증하는 것(컨트롤러·WebSocket 핸드셰이크가 직접 검증): AI 처리 기록 수신 `POST /api/v1/internal/ai-runs`, AI 작업 화면 WebSocket `GET /api/v1/admin/agent-screen`·`GET /api/v1/internal/agent-screen/**`
+  - 상태 확인: `GET /api/v1/health`
+  - `/api/v1`·`/api/platform` 밖의 경로 전부(`anyRequest().permitAll()`): `/internal/**`(컨트롤러가 내부 토큰을 직접 검증), `/actuator/{health,info}`, `/.well-known/oauth-authorization-server` 등. `SecurityConfig` 에 하나씩 나오지 않으니 컨트롤러 매핑·actuator 설정에서 찾고, 새로 만들면 `@RequirePermission` 이 동작하지 않으니 컨트롤러가 인증을 직접 검사한다
 - **SSO(WP-48)**: 전역 멀티테넌트 Entra 앱(`SSO_M365_*`). 세션에 `amr=sso` → SSO 켜진(`tenant.sso_enabled`) 워크스페이스만. 설계: `docs/superpowers/specs/2026-09-29-m365-sso-login-design.md`
 - **`Authentication.getPrincipal()`**: `Long userId`
 
