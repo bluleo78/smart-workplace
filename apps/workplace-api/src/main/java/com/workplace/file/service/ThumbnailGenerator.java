@@ -76,6 +76,9 @@ public class ThumbnailGenerator {
   /** 첫 스캔 앞에서 읽을 JPEG 마커 수 상한. 정상 파일은 수백 개를 넘지 않는다 — 잘게 쪼갠 헤더로 읽기를 끄는 파일을 막는다. */
   static final int MAX_JPEG_HEADER_MARKERS = 1000;
 
+  /** 첫 스캔 앞에서 마커를 찾으며 건너뛸 여분·채움 바이트 총량 상한(64KiB). 마커 없는 긴 쓰레기 값으로 읽기를 끄는 파일을 막는다. */
+  static final int MAX_JPEG_STRAY_BYTES = 64 * 1024;
+
   /** 기본 예산 대기 시간. */
   static final Duration DEFAULT_WAIT = Duration.ofSeconds(1);
 
@@ -131,19 +134,32 @@ public class ThumbnailGenerator {
     }
   }
 
-  /** SOI 다음부터 첫 스캔(SOS)까지 마커를 따라가며 프레임(SOF)의 성분 구성을 읽어 계수 버퍼 비트를 구한다. */
+  /**
+   * SOI 다음부터 첫 스캔(SOS)까지 마커를 따라가며 프레임(SOF)의 성분 구성을 읽어 계수 버퍼 비트를 구한다. libjpeg 처럼 구간 사이의 여분 바이트는 건너뛴다
+   * — 디코드되는 파일을 깨진 헤더로 보고 최댓값을 더하면 썸네일이 괜히 빠진다.
+   */
   private static int scanJpegHeader(ImageInputStream in) throws IOException {
     boolean progressive = false;
     int components = 0;
     int bits = 0;
+    int strayBytes = 0;
     for (int i = 0; i < MAX_JPEG_HEADER_MARKERS; i++) {
-      if (in.readUnsignedByte() != 0xFF) {
-        break; // 마커 자리가 아니다 — 깨진 헤더는 넉넉히 잡는다.
-      }
+      // 다음 마커(FF 뒤의 00·FF 아닌 값)까지 건너뛴다. FF 00 은 마커가 아니고 FF FF 는 채움이다.
+      int previous = in.readUnsignedByte();
       int marker = in.readUnsignedByte();
-      if (marker == 0xFF) {
-        in.seek(in.getStreamPosition() - 1); // 채움 바이트(FF FF …)
-        continue;
+      while (previous != 0xFF || marker == 0x00 || marker == 0xFF) {
+        if (++strayBytes > MAX_JPEG_STRAY_BYTES) {
+          return UNKNOWN_JPEG_COEFFICIENT_BITS;
+        }
+        previous = marker;
+        marker = in.readUnsignedByte();
+      }
+      if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+        continue; // TEM·RSTn 은 길이 칸이 없다.
+      }
+      if (marker == 0xD8 || marker == 0xD9) {
+        // 표만 든 머리(SOI…EOI) 뒤에 이미지가 이어질 수 있다. 길이로 읽으면 엉뚱한 자리의 가짜 헤더에 속으므로 최댓값으로 잡는다.
+        return UNKNOWN_JPEG_COEFFICIENT_BITS;
       }
       long end = in.getStreamPosition() + in.readUnsignedShort();
       if (marker == 0xDA) { // SOS
@@ -218,8 +234,8 @@ public class ThumbnailGenerator {
         return Optional.empty();
       }
       ImageReader reader = readers.next();
-      int coefficientBits = jpegCoefficientBits(in);
       try {
+        int coefficientBits = jpegCoefficientBits(in);
         reader.setInput(in, true, true);
         int w = reader.getWidth(0);
         int h = reader.getHeight(0);
