@@ -160,6 +160,25 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
       pickWithoutReveal(nearestVisibleIndex(list, options, selected))
     }
 
+    // 「표」 더블클릭의 두 번째 누름이 팝업 밖에 떨어질 수 있다 — 메뉴가 커서 위로 열렸으면 목록이 낮은 크기 선택으로 바뀌며
+    // 상자가 커서 쪽으로 내려간다. 그대로 두면 팝업이 닫히고 커서가 옮겨 가므로, 크기 선택 중의 이어진 누름은 막는다(WP-3346).
+    // document 가 아니라 window 의 캡처 단계다 — 바깥 누름을 듣는 tippy 의 document 캡처 리스너보다 먼저 들어야 한다.
+    // 새로 누르기 시작하면(detail 1) 바로 뗀다 — 바깥을 눌러 팝업만 숨으면 이 컴포넌트는 남아 있어, 제목 등을 더블클릭해 낱말을 고르는 것까지 막게 된다.
+    useEffect(() => {
+      if (mode !== 'tableSize') return
+      const stop = () => window.removeEventListener('mousedown', blockRepeatedPress, true)
+      function blockRepeatedPress(e: globalThis.MouseEvent) {
+        if (e.detail <= 1) {
+          stop()
+          return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      window.addEventListener('mousedown', blockRepeatedPress, true)
+      return stop
+    }, [mode])
+
     function select(index: number) {
       const item = items[index]
       if (!item) return
@@ -264,6 +283,8 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
         <div
           className="w-56 rounded-md border bg-popover p-2 shadow-md"
           data-testid="wiki-slash-popover"
+          // 칸뿐 아니라 글자·여백을 눌러도 편집 영역의 초점과 선택이 남아야 키보드로 이어 고른다(WP-3346).
+          onMouseDown={(e) => e.preventDefault()}
         >
           <p
             className="pb-2 text-center text-xs text-muted-foreground"
@@ -304,8 +325,10 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
                           // 같은 칸 안에서 움직이는 동안에는 이전 상태를 돌려줘 다시 그리지 않는다.
                           setSize((s) => (s.rows === row && s.cols === col ? s : { rows: row, cols: col }))
                         }}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
+                        onClick={(e) => {
+                          // 「표」를 더블클릭하면 두 번째 클릭이 같은 자리에 뜬 칸에 떨어진다 — 이어진 클릭은 확정으로 보지 않는다(WP-3346).
+                          // 브라우저는 칸이 아니라 시간과 포인터가 움직인 거리로 센다 — 몇 px 넘게 옮겨 누르면 1 부터 다시 세어 빠른 클릭도 들어간다.
+                          if (e.detail > 1) return
                           setSize({ rows: row, cols: col })
                           const table = items.find((it) => it.key === 'table')
                           if (table) command({ ...table, rows: row, cols: col })

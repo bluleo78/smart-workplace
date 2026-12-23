@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { computedBgs } from '../../fixtures/selection'
+import { centerOf } from '../../fixtures/touch'
 import { nextFrame } from '../../fixtures/wait'
 import { mockWikiPageEditor, wikiEditorOpener, savedMarkdown } from '../../fixtures/wiki-mock'
 
@@ -231,6 +232,113 @@ test('그리드 피커 — 멈춘 마우스 밑에 떠도 3 × 3 이고, 움직�
   await expect(page.getByTestId('wiki-table-size-grid')).toHaveCount(0)
   await page.keyboard.press('Enter')
   await expectDefaultUnderPointer()
+
+  await page.keyboard.press('Enter')
+  const t = page.locator('.ProseMirror table')
+  await expect(t.locator('th')).toHaveCount(3)
+  await expect(t.locator('tr')).toHaveCount(3)
+})
+
+/** 빈 본문에 '/' 를 쳐 목록을 열고 「표」 줄의 자리를 잰다. */
+const openSlashAtTable = async (page: Page) => {
+  await setup(page, '')
+  await open(page)
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.type('/')
+  return (await page.getByTestId('wiki-slash-option-table').boundingBox())!
+}
+
+// 요소가 바뀌어도 이어지는 클릭 횟수는 실제 브라우저만 센다.
+test('그리드 피커 — 「표」를 더블클릭해도 표가 들어가지 않고 3 × 3 으로 열려 있다 (WP-3346)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const b = await openSlashAtTable(page)
+  const label = page.getByTestId('wiki-table-size-label')
+
+  // 「표」 줄의 아래쪽 끝만 칸과 겹치므로, 칸이 오는 자리를 먼저 잰다.
+  await page.keyboard.press('Enter')
+  const box = (await page.getByTestId('wiki-table-size-cell-1-5').boundingBox())!
+  await page.keyboard.press('Escape') // 목록
+  await expect(page.getByTestId('wiki-slash-option-table')).toBeVisible()
+  const x = box.x + box.width / 2
+  const y = box.y + 2
+  expect(y).toBeGreaterThan(b.y)
+  expect(y).toBeLessThan(b.y + b.height)
+
+  await page.mouse.dblclick(x, y)
+  await expect(label).toHaveText('3 × 3')
+  // 칸이 포인터 밑에 없으면 이 테스트는 아무것도 확인하지 못한다.
+  await expect(page.locator('[data-testid="wiki-table-size-cell-1-5"]:hover')).toHaveCount(1)
+  await expect(page.locator('.ProseMirror table')).toHaveCount(0)
+
+  await page.getByTestId('wiki-table-size-cell-2-6').click()
+  const t = page.locator('.ProseMirror table')
+  await expect(t.locator('th')).toHaveCount(6)
+  await expect(t.locator('tr')).toHaveCount(2)
+})
+
+test('그리드 피커 — 「표」 가운데를 더블클릭한 뒤에도 바로 키보드로 고른다 (WP-3346)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const b = await openSlashAtTable(page)
+  const label = page.getByTestId('wiki-table-size-label')
+
+  await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2)
+  await expect(label).toHaveText('3 × 3')
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('')
+  await page.keyboard.press('ArrowRight')
+  await expect(label).toHaveText('3 × 4')
+  await page.keyboard.press('Enter')
+
+  const t = page.locator('.ProseMirror table')
+  await expect(t.locator('th')).toHaveCount(4)
+  await expect(t.locator('tr')).toHaveCount(3)
+})
+
+test('그리드 피커 — 「표」를 누르고 다른 칸으로 옮겨 곧바로 눌러도 들어간다 (WP-3346)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const b = await openSlashAtTable(page)
+
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  const cell = await centerOf(page.getByTestId('wiki-table-size-cell-4-3'))
+  await page.mouse.click(cell.x, cell.y)
+
+  const t = page.locator('.ProseMirror table')
+  await expect(t.locator('th')).toHaveCount(3)
+  await expect(t.locator('tr')).toHaveCount(4)
+})
+
+// 목록이 낮은 크기 선택으로 바뀌면 상자가 커서 쪽으로 내려가 두 번째 누름이 본문에 떨어진다 — 팝업 배치는 실제 브라우저만 안다.
+test('그리드 피커 — 메뉴가 위로 열려도 「표」 더블클릭에 크기 선택이 닫히지 않는다 (WP-3346)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setup(page, Array.from({ length: 40 }, (_, i) => `문단 ${i + 1}`).join('\n\n'))
+  await open(page)
+  await page.locator('.ProseMirror p').filter({ hasText: '문단 40' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/')
+
+  const popover = page.getByTestId('wiki-slash-popover')
+  const option = page.getByTestId('wiki-slash-option-table')
+  await expect(option).toBeVisible()
+  // 위로 열리지 않으면 이 테스트는 아무것도 확인하지 못한다.
+  const line = (await page.locator('.ProseMirror p').last().boundingBox())!
+  await expect.poll(async () => {
+    const list = (await popover.boundingBox())!
+    return list.y + list.height
+  }).toBeLessThanOrEqual(line.y)
+
+  const { x, y } = await centerOf(option)
+  await page.mouse.dblclick(x, y)
+
+  await expect(page.getByTestId('wiki-table-size-label')).toHaveText('3 × 3')
+  await expect(page.locator('.ProseMirror table')).toHaveCount(0)
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('')
+  // 두 번째 누름의 자리가 크기 선택 상자 안이면 이 테스트는 아무것도 확인하지 못한다.
+  const size = (await popover.boundingBox())!
+  expect(x < size.x || x > size.x + size.width || y < size.y || y > size.y + size.height).toBe(true)
 
   await page.keyboard.press('Enter')
   const t = page.locator('.ProseMirror table')
