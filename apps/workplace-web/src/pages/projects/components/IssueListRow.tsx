@@ -335,6 +335,8 @@ function IssueRowTitleLink({ issue: it, to, menuOpen }: { issue: IssueResponse; 
   return (
     <Link
       to={to}
+      // 상세를 닫고 돌아온 목록이 이 링크를 찾아 초점을 준다(WP-3253).
+      data-row-title=""
       onClick={(e) => e.stopPropagation()}
       // WP-2775 — truncate 로 잘린 제목의 뒷부분을 호버(title)로 읽게 한다. 접근 이름은 링크 텍스트라 스크린리더 중복 낭독은 없다.
       title={it.title}
