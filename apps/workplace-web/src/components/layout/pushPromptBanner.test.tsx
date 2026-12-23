@@ -1,4 +1,5 @@
 // 인박스 「알림 켜기」 배너(WP-1933) — 권한 거부 시 닫지 않고 차단 안내로 바꾸는지, 닫음 저장 조건을 본다.
+// 켜기 성공·X 로 배너가 사라진 뒤 초점이 인박스 탭으로 가는지(WP-3279)도 본다.
 // 푸시 지원 상태·구독 함수는 브라우저 API 라 vi.mock 으로 제어하고, 서버 config 만 MSW 로 준다.
 import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
@@ -7,6 +8,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { PushPromptBanner } from '@/components/layout/PushPromptBanner'
 import { enablePush, requestPushPermission } from '@/lib/push/subscription'
 import { getPushSupport, PUSH_DENIED_GUIDE } from '@/lib/push/support'
+import { InboxHarness, inboxSupportHandlers } from '@/test/kits/notifications/inboxTestKit'
 import { renderScreen } from '@/test/renderScreen'
 
 vi.mock('@/lib/push/support', async (importOriginal) => ({
@@ -40,6 +42,30 @@ function holdEnablePush() {
       }),
   )
   return (error: Error) => reject(error)
+}
+
+/** enablePush 를 붙들고, 원하는 때 성공시키는 손잡이를 돌려준다. */
+function holdEnablePushSuccess() {
+  let resolve: () => void = () => {}
+  vi.mocked(enablePush).mockImplementation(
+    () =>
+      new Promise<void>((done) => {
+        resolve = done
+      }),
+  )
+  return () => resolve()
+}
+
+/** 탭과 배너가 함께 있는 실제 InboxList 를 띄운다. 배너가 보이도록 이 파일의 push 설정 핸들러를 앞에 둔다(먼저 맞는 것이 이긴다). */
+function renderInboxWithBanner() {
+  return renderScreen(<InboxHarness />, {
+    handlers: [
+      ...handlers,
+      http.get('/api/v1/notifications', () => HttpResponse.json([])),
+      http.get('/api/v1/notifications/archived', () => HttpResponse.json([])),
+      ...inboxSupportHandlers(),
+    ],
+  })
 }
 
 /** 배너를 띄운다. onNavigate 스파이를 함께 돌려준다. */
@@ -175,14 +201,50 @@ describe('PushPromptBanner', () => {
     expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument()
   })
 
-  test('구독 실패면 배너가 남는다', async () => {
+  // WP-3279 — 권한은 허용됐는데 구독이 실패하면 지원 상태가 granted 로 바뀐다. 다시 시도할 길이 남아야 한다.
+  test('구독 실패면 배너가 남고 다시 누를 수 있다 (WP-3279)', async () => {
     vi.mocked(getPushSupport).mockReturnValue('default')
-    vi.mocked(enablePush).mockRejectedValue(new Error('boom'))
+    const reject = holdEnablePush()
     const { user } = renderBanner()
-    await user.click(await screen.findByTestId('push-prompt-enable'))
-    await waitFor(() => expect(enablePush).toHaveBeenCalled())
-    expect(await screen.findByTestId('push-prompt-enable')).toBeInTheDocument()
+    const button = await screen.findByTestId('push-prompt-enable')
+    await user.click(button)
+    // 요청 중 상태를 확인한 뒤 실패시켜, 아래 단언이 실패 뒤의 화면을 읽게 한다
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(enablePush).toHaveBeenCalledTimes(1)
+    vi.mocked(getPushSupport).mockReturnValue('granted')
+    reject(new Error('boom'))
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    expect(screen.getByTestId('push-prompt-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('push-prompt-enable')).toBe(button)
     expect(localStorage.getItem('pushPromptDismissed')).toBeNull()
+
+    // 재시도 요청 중에도 단추는 남고 잠긴다
+    holdEnablePush()
+    await user.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(enablePush).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('push-prompt-enable')).toBe(button)
+  })
+
+  // WP-3279 — 권한 창에서 허용한 직후(구독 요청 중) 다시 그려져도 단추가 사라지면 안 된다.
+  test('첫 요청 중 지원 상태가 granted 가 된 채 다시 그려져도 단추와 초점이 남는다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    holdEnablePush()
+    const { user, queryClient } = renderBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+
+    vi.mocked(getPushSupport).mockReturnValue('granted')
+    vi.mocked(getPushSupport).mockClear()
+    act(() => {
+      queryClient.setQueryData(['push', 'config'], { enabled: true, vapidPublicKey: 'BKEY2' })
+    })
+    // 실제로 다시 그려졌는지 확인한 뒤 단추를 본다
+    await waitFor(() => expect(getPushSupport).toHaveBeenCalled())
+    expect(screen.getByTestId('push-prompt-enable')).toBe(button)
+    expect(button).toHaveFocus()
   })
 
   test('구독 성공이면 닫음을 저장한다', async () => {
@@ -237,5 +299,98 @@ describe('PushPromptBanner', () => {
     // 지원 상태는 config 조회가 끝난 뒤에야 읽힌다 — 읽힌 것을 확인한 뒤 배너가 없어야 한다(조회 전에 통과하지 않게)
     await waitFor(() => expect(getPushSupport).toHaveBeenCalled())
     expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument()
+  })
+
+  // WP-3279 — 켜기 성공·X 로 배너가 사라지면 초점이 body 로 떨어지지 않고 선택된 인박스 탭에 남는다.
+  const gone = () => waitFor(() => expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument())
+
+  test('켜기에 실패한 뒤 보관함에 다녀와도 배너가 남아 다시 누를 수 있다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    vi.mocked(enablePush).mockImplementation(async () => {
+      vi.mocked(getPushSupport).mockReturnValue('granted')
+      throw new Error('boom')
+    })
+    const { user } = renderInboxWithBanner()
+    await user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByTestId('inbox-tab-archive'))
+    // 배너는 받은 알림 보기에서만 보인다
+    expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('inbox-tab-inbox'))
+    await user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(2))
+  })
+
+  test('키보드로 켜기에 성공하면 초점이 인박스 탭으로 간다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    vi.mocked(enablePush).mockResolvedValue(undefined)
+    const { user } = renderInboxWithBanner()
+    ;(await screen.findByTestId('push-prompt-enable')).focus()
+    await user.keyboard('{Enter}')
+    await gone()
+    await waitFor(() => expect(screen.getByTestId('inbox-tab-inbox')).toHaveFocus())
+  })
+
+  test.each(['default', 'denied'] as const)('%s 상태에서 키보드로 닫으면 초점이 인박스 탭으로 간다 (WP-3279)', async (support) => {
+    vi.mocked(getPushSupport).mockReturnValue(support)
+    const { user } = renderInboxWithBanner()
+    ;(await screen.findByTestId('push-prompt-dismiss')).focus()
+    await user.keyboard('{Enter}')
+    await gone()
+    await waitFor(() => expect(screen.getByTestId('inbox-tab-inbox')).toHaveFocus())
+  })
+
+  test('마우스로 닫으면 초점을 옮기지 않는다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const { user } = renderInboxWithBanner()
+    await user.click(await screen.findByTestId('push-prompt-dismiss'))
+    await gone()
+    expect(document.body).toHaveFocus()
+  })
+
+  test('키보드로 켠 뒤 요청 중에 마우스로 닫으면 초점을 옮기지 않는다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const resolve = holdEnablePushSuccess()
+    const { user } = renderInboxWithBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(screen.getByTestId('push-prompt-dismiss'))
+    await gone()
+    expect(document.body).toHaveFocus()
+    await act(async () => resolve())
+    expect(document.body).toHaveFocus()
+  })
+
+  test('키보드로 켠 뒤 요청 중에 키보드로 닫아도 초점이 인박스 탭으로 간다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const resolve = holdEnablePushSuccess()
+    const { user } = renderInboxWithBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    screen.getByTestId('push-prompt-dismiss').focus()
+    await user.keyboard('{Enter}')
+    await gone()
+    await waitFor(() => expect(screen.getByTestId('inbox-tab-inbox')).toHaveFocus())
+    await act(async () => resolve())
+    expect(screen.getByTestId('inbox-tab-inbox')).toHaveFocus()
+  })
+
+  test('요청 중 다른 곳으로 옮긴 초점은 성공 뒤에도 그대로다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const resolve = holdEnablePushSuccess()
+    const { user } = renderInboxWithBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    const other = screen.getByTestId('inbox-tab-archive')
+    other.focus()
+    await act(async () => resolve())
+    await gone()
+    expect(other).toHaveFocus()
   })
 })
