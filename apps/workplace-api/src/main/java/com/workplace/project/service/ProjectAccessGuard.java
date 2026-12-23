@@ -54,7 +54,9 @@ public class ProjectAccessGuard {
 
   /**
    * 프로젝트 존재만 확인하고 row 반환 (멤버십 미검증). 멤버십 분기 전에 프로젝트를 먼저 resolve 해야 하는 경우 사용한다 (예: #418 — 이슈 담당자면
-   * 비멤버여도 상세 조회 허용).
+   * 비멤버여도 상세 조회 허용). 이 뒤에 이슈를 찾아 없다고 답하면 볼 수 없는 프로젝트의 번호가 드러나므로, 이슈 쓰기 진입점은 {@link
+   * #assertReadable}·{@link #assertMember} 로 시작한다(WP-3338). 예외는 이슈 삭제(IssueService.checkDeletable)
+   * — 볼 수 없는 프로젝트의 자기 제보를 지울 수 있어 스스로 canRead 로 숨긴다.
    *
    * @throws ProjectNotFoundException 프로젝트가 없거나 soft-deleted 인 경우
    */

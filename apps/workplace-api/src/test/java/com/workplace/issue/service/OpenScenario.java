@@ -143,7 +143,7 @@ public final class OpenScenario {
   }
 
   /** project_member 행 삽입. */
-  private static void insertMember(DSLContext dsl, Long projectId, long userId, String role) {
+  static void insertMember(DSLContext dsl, Long projectId, long userId, String role) {
     dsl.insertInto(PROJECT_MEMBER)
         .set(PROJECT_MEMBER.PROJECT_ID, projectId)
         .set(PROJECT_MEMBER.USER_ID, userId)

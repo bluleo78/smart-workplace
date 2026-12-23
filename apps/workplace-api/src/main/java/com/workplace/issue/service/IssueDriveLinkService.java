@@ -110,9 +110,13 @@ public class IssueDriveLinkService {
   /** 권한 검증을 마친 project 와 이슈 번호·id. */
   private record ResolvedIssue(ProjectRow project, int number, long issueId) {}
 
-  /** 본문 편집 권한(assertContentWritable) 검사 후 반환 — 링크 추가 전용. reporter 판정에 이슈 row 가 필요해 이슈를 먼저 조회한다. */
+  /**
+   * 본문 편집 권한(assertContentWritable) 검사 후 반환 — 링크 추가 전용. 볼 수 있는지 본 뒤 이슈를 찾고, 그 reporter 로 쓰기 권한을
+   * 판정한다.
+   */
   private ResolvedIssue resolveWritableIssue(long callerId, String key, int number) {
-    var project = accessGuard.resolve(key);
+    // WP-3338 이슈를 찾기 전에 볼 수 있는지 본다 — 번호가 드러나지 않게.
+    var project = accessGuard.assertReadable(key, callerId);
     var issue =
         issueRepository
             .findByProjectAndNumber(project.id(), number)
