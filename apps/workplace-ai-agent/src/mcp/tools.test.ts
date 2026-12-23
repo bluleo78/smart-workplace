@@ -1936,6 +1936,33 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
     });
   });
 
+  it('propose_update_event 의 「반복이 꺼집니다」는 시리즈를 바꾸는 범위에만 붙는다 — THIS 에는 붙지 않는다 (WP-3351)', async () => {
+    await withSidecar(async (sidecar) => {
+      const t = find(buildTools(client(), 7, 'assistant'), 'propose_update_event');
+      const common = {
+        eventId: 42, title: '팀 회의', startsAt: '2026-07-01T10:00:00+09:00', endsAt: '2026-07-01T11:00:00+09:00',
+        occurrenceDate: '2026-07-01T09:00:00+09:00', recurrenceRule: null, summary: '#42 시간 변경',
+      };
+      for (const scope of ['THIS', 'THIS_AND_FOLLOWING', 'ALL']) await t.handler({ ...common, scope });
+      expect(readLines(sidecar).map((w) => w.summary)).toEqual([
+        '#42 시간 변경',
+        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)',
+        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)',
+      ]);
+    });
+  });
+
+  it('propose_update_event 는 빈 recurrenceRule 도 「반복 끄기」로 카드에 적는다 — 서버가 null 과 같게 본다 (WP-3351)', async () => {
+    await withSidecar(async (sidecar) => {
+      const t = find(buildTools(client(), 7, 'assistant'), 'propose_update_event');
+      await t.handler({
+        eventId: 42, title: '팀 회의', startsAt: '2026-07-01T10:00:00+09:00', endsAt: '2026-07-01T11:00:00+09:00',
+        recurrenceRule: ' ', summary: '#42 제목 변경',
+      });
+      expect(readLines(sidecar)[0].summary).toBe('#42 제목 변경 (반복 일정이면 반복이 꺼집니다)');
+    });
+  });
+
   it('propose_delete_event 는 eventId 를 params.id 로 옮긴다', async () => {
     await withSidecar(async (sidecar) => {
       await find(buildTools(client(), 7, 'assistant'), 'propose_delete_event').handler({ eventId: 55, scope: 'ALL', summary: '#55 삭제' });
