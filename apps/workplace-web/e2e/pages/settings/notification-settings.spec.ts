@@ -1,6 +1,6 @@
 // e2e/pages/settings/notification-settings.spec.ts
 // 설정 > 알림 — 기기 푸시 켜기(권한→구독→서버 등록, 실제 서비스워커 @platform), 매트릭스 저장·새로고침 배선(@wiring), 저장 중 키보드 초점(@input),
-// 인박스 배너 터치 영역(@layout).
+// 인박스 배너 터치 영역(@layout)·「알림 켜기」 거부 때 키보드 초점(@input).
 // 푸시 끄기·권한 거부·iOS 안내·로그아웃 때 구독 해제와 3초 상한·서버 키 바뀐 기기 재등록은 notificationSettings.test.tsx·
 // src/hooks/authIdentityChange.test.tsx·src/lib/push/subscription.test.ts 로 옮겼다.
 // 매트릭스 기본값·칸 payload·앱 전체 끄기·채팅 카드 안내·서버 푸시 비활성 안내는 src/pages/settings/notificationSettings.test.tsx,
@@ -107,7 +107,8 @@ test.describe('알림 설정', () => {
 test.describe('인박스 배너', () => {
   test.use({ serviceWorkers: 'allow' })
 
-  // 배너 노출·닫음 저장·거부 안내는 src/components/layout/pushPromptBanner.test.tsx 가 본다. 여기선 jsdom 이 못 재는 ::after 터치 영역만 잰다.
+  // 배너 노출·닫음 저장·거부 안내는 src/components/layout/pushPromptBanner.test.tsx 가 본다.
+  // 여기선 jsdom 이 못 재는 ::after 터치 영역과 요청 중 초점 유지만 본다.
   test('알림 켜기 배너의 두 버튼은 ::after 로 넓힌 터치 영역이 44px 이상이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     // headless Chromium 은 알림 권한 기본값이 'denied' 라(grantPermissions 미호출 시) 배너 조건(permission
     // 'default')을 충족 못 한다. 배너를 띄우려는 목적이므로 permission getter 만 'default' 로 스텁.
@@ -128,5 +129,44 @@ test.describe('인박스 배너', () => {
       expect(hit.w, id).toBeGreaterThanOrEqual(44)
       expect(hit.h, id).toBeGreaterThanOrEqual(44)
     }
+  })
+
+  // WP-3266: jsdom 은 disabled 가 된 단추에서 초점을 빼지 않아 거짓으로 통과하므로 실제 브라우저에서 본다.
+  test('키보드로 알림 켜기를 눌러 거부되면 초점이 요청 중에는 단추에, 끝나면 알림 설정 링크에 있다 (WP-3266)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    // 권한 창을 흉내 낸다 — 테스트가 풀 때까지 붙들었다가 거부로 바꾼다. 요청 횟수도 센다.
+    await page.addInitScript(() => {
+      let permission: NotificationPermission = 'default'
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const state = { requests: 0, release: () => release() }
+      Object.assign(window, { __permissionPrompt: state })
+      Object.defineProperty(Notification, 'permission', { get: () => permission, configurable: true })
+      Notification.requestPermission = async () => {
+        state.requests += 1
+        await gate
+        permission = 'denied'
+        return permission
+      }
+    })
+    await installPushManagerStub(page)
+    await mockPushApis(page)
+    await mockApi(page, 'GET', '/api/v1/notifications', [])
+    await page.goto('/')
+    await page.getByTestId('inbox-trigger').click()
+
+    const enable = page.getByTestId('push-prompt-enable')
+    await enable.focus()
+    await page.keyboard.press('Enter')
+    await expect(enable).toHaveAttribute('aria-disabled', 'true')
+    await expect(enable).toBeFocused()
+    await page.keyboard.press('Enter')
+
+    await page.evaluate(() => (window as unknown as { __permissionPrompt: { release: () => void } }).__permissionPrompt.release())
+
+    await expect(page.getByTestId('push-prompt-denied')).toHaveAttribute('role', 'status')
+    await expect(page.getByTestId('push-prompt-settings-link')).toBeFocused()
+    expect(await page.evaluate(() => (window as unknown as { __permissionPrompt: { requests: number } }).__permissionPrompt.requests)).toBe(1)
   })
 })
