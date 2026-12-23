@@ -707,8 +707,11 @@ describe('알림 인박스', () => {
     io.set(() => false)
     expect(offsets).not.toContain('20')
 
-    io.set(() => true)
-    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(25))
+    // 푸터를 지켜보기 전에 보낸 신호는 사라지므로 25행이 될 때까지 다시 보낸다(WP-3264)
+    await waitFor(() => {
+      if (screen.getAllByTestId('inbox-item').length < 25) io.set(() => true)
+      expect(screen.getAllByTestId('inbox-item')).toHaveLength(25)
+    })
     expect(offsets).toContain('20')
     const items = screen.getAllByTestId('inbox-item')
     expect(items[20]).toHaveTextContent('WP-100')
