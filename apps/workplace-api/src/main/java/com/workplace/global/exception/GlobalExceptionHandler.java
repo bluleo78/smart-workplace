@@ -541,6 +541,7 @@ public class GlobalExceptionHandler {
     com.workplace.mail.exception.SharePointConsentRequiredException.class,
     com.workplace.board.exception.BoardConflictException.class,
     com.workplace.board.exception.BoardPostConflictException.class,
+    com.workplace.board.exception.BoardDraftGoneException.class,
     com.workplace.board.exception.BoardPostAlreadyRemindedException.class,
     com.workplace.board.exception.BoardCommentsDisabledException.class
   })
@@ -555,6 +556,7 @@ public class GlobalExceptionHandler {
   @ExceptionHandler({
     com.workplace.board.exception.BoardNotFoundException.class,
     com.workplace.board.exception.BoardPostNotFoundException.class,
+    com.workplace.board.exception.BoardDraftNotFoundException.class,
     com.workplace.board.exception.BoardCommentNotFoundException.class,
     com.workplace.board.exception.BoardFileNotFoundException.class
   })

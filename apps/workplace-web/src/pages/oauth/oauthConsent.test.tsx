@@ -116,7 +116,7 @@ describe('OAuth 동의 화면 — 요청 확인과 카드', () => {
     expect(within(account).getByText('Tester')).toHaveClass('font-semibold')
     expect(within(account).getByText('tester@example.com')).toBeInTheDocument()
     expect(valueOf('권한')).toHaveTextContent('내 권한 그대로 · 읽기·쓰기')
-    expect(valueOf('권한')).toHaveTextContent('이슈·노트·드라이브·메일·채널·캘린더·결재·연락처')
+    expect(valueOf('권한')).toHaveTextContent('이슈·노트·드라이브·메일·채널·캘린더·게시판·결재·연락처')
     expect(screen.getByText('연결 끊기: 설정 › API 토큰 › 연결된 앱')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /연결 끊기/ })).toBeNull()
   })

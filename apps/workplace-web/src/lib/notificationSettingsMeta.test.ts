@@ -47,8 +47,8 @@ describe('ITEM_META', () => {
     expect(ITEM_META.AGENT_NODE_DISK.description).toBe('AI 실행 환경 노드 디스크가 기준을 넘거나, 디스크 부족으로 AI Pod 가 쫓겨남·못 뜸 (관리자)')
   })
 
-  it('23개 항목을 모두 가진다', () => {
-    expect(Object.keys(ITEM_META)).toHaveLength(23)
+  it('24개 항목을 모두 가진다', () => {
+    expect(Object.keys(ITEM_META)).toHaveLength(24)
   })
 
   it('앱 이름', () => {
@@ -95,6 +95,7 @@ describe('knownApps', () => {
     expect(APP_LABEL.BOARD).toBe('게시판')
     expect(ITEM_META.BOARD_NEW_POST).toEqual({ label: '새 글' })
     expect(ITEM_META.BOARD_MUST_READ_REMINDER).toEqual({ label: '필독 확인 요청' }) // WP-3167
+    expect(ITEM_META.BOARD_DRAFT_REVIEW).toEqual({ label: '게시판 초안 확인' }) // WP-3169
     const apps: NotificationAppSetting[] = [{ app: 'BOARD', enabled: true, items: [{ item: 'BOARD_NEW_POST', human: true, agent: true }] }]
     expect(knownApps(apps)).toEqual(apps)
   })

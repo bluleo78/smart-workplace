@@ -8,11 +8,13 @@ import { describe, expect, test, vi } from 'vitest'
 import { BoardSidebar } from '@/components/board-app/BoardSidebar'
 import { boardKeys } from '@/hooks/queries/boardKeys'
 import { BoardPostPage } from '@/pages/board/BoardPostPage'
+import { currentScreenContext, ScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
+import { withAppProviders } from '@/test/kits/appProviders'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { BoardPostDetail } from '@/types/board'
 
-import { createBoardPostDetail, createBoardSummary } from '../../test/kits/board/factories'
+import { createBoardPostDetail, createBoardSummary, createPersonRef } from '../../test/kits/board/factories'
 
 // 인증 그림 요청은 끊고 고정 blob 주소를 준다 — 어떤 경로를 인증으로 받는지만 본다.
 const blobPaths: string[] = []
@@ -61,6 +63,23 @@ function open(post: BoardPostDetail | number, { strict = false, viewStatus = 204
 const views = (calls: string[]) => calls.filter((c) => c.endsWith('/view')).length
 
 describe('게시글 상세', () => {
+  // AI 작성자 표식(WP-3169) — 「AI 초안」(사람이 AI 초안을 게시한 글)과 다른 표식이다.
+  test('AI 가 쓴 글은 글쓴이 이름 옆에 「AI」 하나가 붙는다', async () => {
+    open(createBoardPostDetail({ author: createPersonRef({ name: '공지 도우미', kind: 'AGENT', department: null }) }))
+    const meta = await screen.findByTestId('board-post-meta')
+    expect(meta).toHaveTextContent('공지 도우미 AI · 2026-12-22 12:00')
+    expect(within(meta).getAllByText('AI')).toHaveLength(1)
+    expect(within(meta).queryByText('AI 초안')).not.toBeInTheDocument()
+  })
+
+  test.each(['HUMAN', null] as const)('글쓴이 kind 가 %s 이면 「AI」 가 없고 「AI 초안」 표식은 그대로다', async (kind) => {
+    open(createBoardPostDetail({ author: createPersonRef({ name: '김경영', kind }), aiDrafted: true }))
+    const meta = await screen.findByTestId('board-post-meta')
+    expect(within(meta).queryByText('AI')).not.toBeInTheDocument()
+    expect(within(meta).getByText('AI 초안')).toBeInTheDocument()
+    expect(meta).toHaveTextContent('김경영 · 경영지원팀 · 2026-12-22 12:00')
+  })
+
   test('renders markdown, attachments, meta', async () => {
     const { user } = open(
       createBoardPostDetail({
@@ -225,5 +244,45 @@ describe('게시글 상세', () => {
     )
     expect(within(sidebar).getByRole('link', { name: '공지사항' })).not.toHaveAttribute('aria-current')
     expect(within(sidebar).getByRole('link', { name: '글쓰기' })).toHaveAttribute('href', '/board/2/write')
+  })
+})
+
+// 화면 맥락(WP-3169) — 「이 글 요약해 줘」가 되게 글을 불러온 뒤에만 postId·boardId 를 싣는다.
+describe('게시글 상세 — AI 화면 맥락', () => {
+  const probed = withAppProviders(
+    <>
+      {ui}
+      <ScreenContextProbe />
+    </>,
+  )
+
+  test('불러오기 전에는 등록하지 않고, 불러온 뒤 refs 를 싣는다', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    renderScreen(probed, {
+      path: '/board/posts/101',
+      handlers: [
+        http.get('/api/v1/board-posts/101', async () => {
+          await gate
+          return HttpResponse.json(createBoardPostDetail({ title: '연말 휴무' }))
+        }),
+        http.get('/api/v1/board-posts/101/comments', () => HttpResponse.json([])),
+        http.post('/api/v1/board-posts/101/view', () => new HttpResponse(null, { status: 204 })),
+      ],
+    })
+    await screen.findByRole('status', { name: '글을 불러오는 중' })
+    expect(currentScreenContext()).toBeNull()
+    release()
+    await screen.findByRole('heading', { name: '연말 휴무', level: 1 })
+    await waitFor(() => expect(currentScreenContext()?.focus?.refs).toEqual({ postId: '101', boardId: '1' }))
+  })
+
+  test('볼 수 없는 글이면 등록하지 않는다', async () => {
+    renderScreen(probed, {
+      path: '/board/posts/101',
+      handlers: [http.get('/api/v1/board-posts/101', () => HttpResponse.json({ message: '없음' }, { status: 404 }))],
+    })
+    expect(await screen.findByText('없는 글입니다')).toBeInTheDocument()
+    expect(currentScreenContext()).toBeNull()
   })
 })

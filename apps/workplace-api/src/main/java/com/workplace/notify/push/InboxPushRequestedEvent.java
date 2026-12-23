@@ -5,8 +5,8 @@ import java.util.List;
 
 /**
  * 인박스 알림이 생성됐음을 알리는 notify 내부 이벤트. NotificationService 가 insert 직후 발행하고, 커밋 후 PushDispatcher 가 푸시로
- * 내보낸다. recipientIds 는 실제 insert 된 수신자(actor 제외·중복 제거 후). issueId/eventId/wikiPageId/boardPostId 중
- * 유형에 맞는 하나만 채워진다.
+ * 내보낸다. recipientIds 는 실제 insert 된 수신자(actor 제외·중복 제거 후).
+ * issueId/eventId/wikiPageId/boardPostId/boardPostDraftId 중 유형에 맞는 하나만 채워진다.
  *
  * <p>category 는 이 수신자 묶음의 푸시 페이로드 분류(서비스워커 표시·억제·미리보기 가림 단위 — 받을지 여부는 알림 설정이 insert 전에 이미 걸렀다,
  * WP-913). 대개 {@link PushCategory#of} 그대로지만, 같은 알림 유형이라도 수신자마다 분류가 다를 수 있어(AI_QUESTION — 멘션된 사람은
@@ -32,7 +32,31 @@ public record InboxPushRequestedEvent(
     Long mailDraftId,
     boolean mailSendUnknown,
     String actorLabel,
-    Long boardPostId) {
+    Long boardPostId,
+    Long boardPostDraftId) {
+
+  /** 글 초안 확인 부탁(WP-3169) — 확인할 사람 한 명, 가리키는 대상은 boardPostDraftId 하나다. */
+  public static InboxPushRequestedEvent boardDraft(
+      long tenantId, long reviewerId, long actorId, long draftId) {
+    NotificationType type = NotificationType.BOARD_POST_DRAFT_REVIEW;
+    return new InboxPushRequestedEvent(
+        tenantId,
+        type,
+        PushCategory.of(type),
+        List.of(reviewerId),
+        actorId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        draftId);
+  }
 
   /** 게시판 글 알림(새 글 WP-3158·필독 다시 알림 WP-3167) — 가리키는 대상은 boardPostId 하나다. */
   public static InboxPushRequestedEvent boardPost(
@@ -56,7 +80,8 @@ public record InboxPushRequestedEvent(
         null,
         false,
         null,
-        boardPostId);
+        boardPostId,
+        null);
   }
 
   /** boardPostId 없이 만드는 생성자 — 게시판 글 알림이 아닌 알림용. */
@@ -90,6 +115,7 @@ public record InboxPushRequestedEvent(
         mailDraftId,
         mailSendUnknown,
         actorLabel,
+        null,
         null);
   }
 

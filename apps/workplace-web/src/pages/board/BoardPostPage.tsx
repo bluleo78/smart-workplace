@@ -4,8 +4,11 @@ import { Bookmark, MoreHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
+import { AiLabel } from '@/components/ai/AiLabel'
+import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { AttachmentList } from '@/components/attachments/AttachmentList'
 import { BoardAccessError } from '@/components/board-app/BoardAccessError'
+import { BoardAiMark } from '@/components/board-app/BoardAiMark'
 import { BoardCommentSection } from '@/components/board-app/BoardCommentSection'
 import { BoardConfirmBox } from '@/components/board-app/BoardConfirmBox'
 import { PostNoticeBadges } from '@/components/board-app/BoardPostBadges'
@@ -27,6 +30,7 @@ import {
 } from '@/hooks/queries/useBoardPost'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { buildBoardPostContext } from '@/lib/aiScreenContext/builders/board'
 import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { boardPath, boardPostEditPath, parseBoardRouteId } from '@/lib/boardPaths'
 import { formatDateTimeMinute } from '@/lib/formatters'
@@ -81,6 +85,10 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   useRecordViewOnce(post.boardId, post.id)
   useDocumentTitle([post.title, '게시판'])
+  // 이 화면은 글을 받은 뒤에만 그려지므로 불러오기 전·볼 수 없는 글은 싣지 않는다(WP-3169).
+  useRegisterAiScreenContext(
+    buildBoardPostContext({ boardId: post.boardId, boardName: post.boardName, postId: post.id, title: post.title }),
+  )
   // 모바일 상세 바의 「게시판」은 제목이 아니라 글 제목이 화면의 h1 이다.
   useRegisterMobilePageHeading(true)
 
@@ -112,8 +120,8 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
       <Link to={boardPostEditPath(post.id)}>수정</Link>
     </Button>
   )
+  // 글쓴이 이름은 AI 표식을 사이에 두려고 따로 그린다(WP-3169).
   const meta = [
-    post.author.name,
     post.author.department,
     formatDateTimeMinute(post.createdAt),
     `조회 ${post.viewCount}`,
@@ -207,7 +215,15 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
                   <PostNoticeBadges post={post} />
                   <h1 className="text-xl font-semibold break-words">{post.title}</h1>
                   <p data-testid="board-post-meta" className="text-sm text-muted-foreground">
+                    {post.author.name} <BoardAiMark kind={post.author.kind} />
+                    {' · '}
                     {meta.filter(Boolean).join(' · ')}
+                    {post.aiDrafted && (
+                      <>
+                        {' · '}
+                        <AiLabel>AI 초안</AiLabel>
+                      </>
+                    )}
                   </p>
                 </header>
                 <BoardPostBody boardId={post.boardId} body={post.body} mentions={post.mentions} />

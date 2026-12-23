@@ -30,6 +30,9 @@ import java.time.Instant;
  * @param archivedAt 보관한 시각(WP-2373) — 보관함 목록의 keyset 커서가 쓰는 정렬 시각. 보관하지 않은 알림은 null
  * @param boardPostId 게시판 글 알림(BOARD_POST_CREATED WP-3158·BOARD_POST_REMINDED WP-3167)이 가리키는 글 id —
  *     누르면 /board/posts/{boardPostId}. boardPostTitle·boardId·boardName 과 함께 그 외 유형은 null
+ * @param boardPostDraftId 초안 확인 부탁(BOARD_POST_DRAFT_REVIEW, WP-3169)이 가리키는 초안 id — 누르면
+ *     /board/drafts/{boardPostDraftId}. 이때 boardPostId 는 null 이고 boardPostTitle·boardId·boardName 은
+ *     초안의 값이다. 그 외 유형은 null
  */
 public record NotificationResponse(
     Long id,
@@ -58,4 +61,5 @@ public record NotificationResponse(
     Long boardPostId,
     String boardPostTitle,
     Long boardId,
-    String boardName) {}
+    String boardName,
+    Long boardPostDraftId) {}

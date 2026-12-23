@@ -4,6 +4,8 @@
 import '@/components/board-app/BoardModuleLayout'
 import '@/pages/board/BoardBookmarksPage'
 import '@/pages/board/BoardCreatePage'
+import '@/pages/board/BoardDraftEditorPage'
+import '@/pages/board/BoardDraftsPage'
 import '@/pages/board/BoardHomePage'
 import '@/pages/board/BoardPostEditorPage'
 import '@/pages/board/BoardPostListPage'
@@ -20,6 +22,8 @@ import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
 import {
   createBoardDetail,
+  createBoardDraftDetail,
+  createBoardDraftRow,
   createBoardPostDetail,
   createBoardPostRow,
   createBoardSummary,
@@ -37,6 +41,11 @@ function handlers(requests: string[] = []) {
     http.get('/api/v1/board-posts/recent', () => HttpResponse.json(createPostPage([createBoardPostRow()]))),
     http.get('/api/v1/boards/1', () => HttpResponse.json(createBoardDetail())),
     http.get('/api/v1/boards/1/posts', () => HttpResponse.json(createPostPage([createBoardPostRow()]))),
+    http.get('/api/v1/board-post-drafts', () =>
+      HttpResponse.json({ content: [createBoardDraftRow()], page: 0, size: 20, totalElements: 1, totalPages: 1 }),
+    ),
+    http.get('/api/v1/board-post-drafts/1', () => HttpResponse.json(createBoardDraftDetail())),
+    http.get('/api/v1/boards/1/mention-candidates', () => HttpResponse.json([])),
     http.get('/api/v1/board-posts/101', () => HttpResponse.json(createBoardPostDetail())),
     http.get('/api/v1/board-posts/101/comments', () => HttpResponse.json([])),
     http.post('/api/v1/board-posts/101/view', () => new HttpResponse(null, { status: 204 })),
@@ -80,6 +89,19 @@ describe('게시판 라우트', () => {
     await heading('공지사항')
     expect(location()).toBe('/board/1')
     await waitFor(() => expect(document.title).toBe('공지사항 · 게시판 · Gen:iA Works'))
+  })
+
+  test('/board/drafts 는 초안 목록이다', async () => {
+    renderPage('/board/drafts', { handlers: handlers() })
+    await heading('AI 초안')
+    expect(await screen.findByRole('link', { name: '열어서 확인: 연말 휴무 안내' })).toHaveAttribute('href', '/board/drafts/1')
+    await waitFor(() => expect(document.title).toBe('AI 초안 · 게시판 · Gen:iA Works'))
+  })
+
+  test('/board/drafts/:draftId 는 초안으로 채운 글쓰기다', async () => {
+    renderPage('/board/drafts/1', { handlers: handlers() })
+    await heading('글쓰기')
+    expect(await screen.findByRole('textbox', { name: '제목' })).toHaveValue('연말 휴무 안내')
   })
 
   test('글 화면의 문서 제목은 글 제목이다', async () => {

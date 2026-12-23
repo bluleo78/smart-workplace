@@ -5,6 +5,7 @@ import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.outbound.PersonalAssistantCredentialRevokedEvent;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
+import com.workplace.board.outbound.BoardPostDraftCreatedEvent;
 import com.workplace.board.outbound.BoardPostRemindedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarAttendeeInvitedEvent;
 import com.workplace.calendar.outbound.CalendarAttendeeEvents.CalendarEventNoticeEvent;
@@ -658,6 +659,22 @@ public class NotificationDispatcher {
         e.actorId(),
         e.boardId(),
         e.postId());
+  }
+
+  /** 글 초안 확인 부탁(WP-3169) → 확인할 사람 한 명에게 BOARD_POST_DRAFT_REVIEW. 커밋 뒤 비동기라 이벤트의 테넌트를 다시 세운다. */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onBoardPostDraftCreated(BoardPostDraftCreatedEvent e) {
+    try {
+      TenantContext.runAs(
+          e.tenantId(),
+          () ->
+              service.createBoardDraftAndFanOut(
+                  e.reviewerId(), e.actorId(), e.boardId(), e.draftId()));
+    } catch (Exception ex) {
+      // 알림 실패는 로그만 — 초안은 이미 커밋됐고 초안 목록에서 찾을 수 있다.
+      log.warn("[notify] 글 초안 알림 실패 draftId={}: {}", e.draftId(), ex.getMessage());
+    }
   }
 
   /** 게시글 알림 리스너 공통 뼈대 — 이벤트의 테넌트를 다시 세워 알리고, 실패는 로그만 남긴다(이미 커밋된 글·하루 한 번 표시를 되돌리지 않는다). */

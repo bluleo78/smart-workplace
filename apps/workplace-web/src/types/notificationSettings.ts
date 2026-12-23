@@ -27,6 +27,7 @@ export type NotificationSettingItem =
   | 'WIKI_ACCESS_APPROVED'
   | 'BOARD_NEW_POST' // 게시판 새 글(WP-3158)
   | 'BOARD_MUST_READ_REMINDER' // 필독 글 확인 요청(WP-3167)
+  | 'BOARD_DRAFT_REVIEW' // 게시판 글 초안 확인(WP-3169)
   // AI 사용 한도 대기 알림 — 관리용 줄은 서버가 현재 워크스페이스 활성 관리자에게만 내려준다(WP-2236)
   | 'AI_LIMIT_PERSONAL'
   | 'AI_LIMIT_MANAGED'

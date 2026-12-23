@@ -9,6 +9,8 @@ import com.workplace.board.dto.SavePostRequest;
 import com.workplace.board.service.BoardPostService;
 import com.workplace.board.service.BoardReadStatusService;
 import com.workplace.global.dto.PageResponse;
+import com.workplace.global.dto.WithWebUrl;
+import com.workplace.global.util.AppWebLinks;
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class BoardPostController {
 
   private final BoardPostService postService;
   private final BoardReadStatusService readStatusService;
+  private final AppWebLinks webLinks;
 
   /** 게시판의 글 목록·검색. */
   @GetMapping("/boards/{boardId}/posts")
@@ -47,12 +50,12 @@ public class BoardPostController {
 
   /** 글쓰기(201). */
   @PostMapping("/boards/{boardId}/posts")
-  public ResponseEntity<PostDetail> create(
+  public ResponseEntity<WithWebUrl<PostDetail>> create(
       @AuthenticationPrincipal Long userId,
       @PathVariable long boardId,
       @Valid @RequestBody SavePostRequest request) {
     return ResponseEntity.status(HttpStatus.CREATED)
-        .body(postService.create(boardId, userId, request));
+        .body(withUrl(postService.create(boardId, userId, request)));
   }
 
   /** 본문 멘션 후보. */
@@ -110,17 +113,17 @@ public class BoardPostController {
 
   /** 글 상세. */
   @GetMapping("/board-posts/{id}")
-  public PostDetail get(@AuthenticationPrincipal Long userId, @PathVariable long id) {
-    return postService.get(id, userId);
+  public WithWebUrl<PostDetail> get(@AuthenticationPrincipal Long userId, @PathVariable long id) {
+    return withUrl(postService.get(id, userId));
   }
 
   /** 글 고치기. */
   @PutMapping("/board-posts/{id}")
-  public PostDetail update(
+  public WithWebUrl<PostDetail> update(
       @AuthenticationPrincipal Long userId,
       @PathVariable long id,
       @Valid @RequestBody SavePostRequest request) {
-    return postService.update(id, userId, request);
+    return withUrl(postService.update(id, userId, request));
   }
 
   /** 글 지우기(204). */
@@ -151,5 +154,10 @@ public class BoardPostController {
       @AuthenticationPrincipal Long userId, @PathVariable long id) {
     postService.unbookmark(id, userId);
     return ResponseEntity.noContent().build();
+  }
+
+  /** 글 화면 절대 주소를 덧붙인다(WP-3169). */
+  private WithWebUrl<PostDetail> withUrl(PostDetail post) {
+    return WithWebUrl.of(post, webLinks.boardPost(post.id()));
   }
 }

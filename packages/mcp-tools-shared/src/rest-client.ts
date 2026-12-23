@@ -693,6 +693,26 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       return (await http.post(`/approval/documents/${id}/withdraw`, body)).data;
     },
 
+    // ── 게시판(WP-3169) ──
+    async listBoards() {
+      return (await http.get('/boards')).data ?? [];
+    },
+    async listBoardPosts(boardId, params) {
+      return (await http.get(`/boards/${boardId}/posts`, { params })).data;
+    },
+    async listRecentBoardPosts(params) {
+      return (await http.get('/board-posts/recent', { params })).data;
+    },
+    async listMustReadPosts(params) {
+      return (await http.get('/board-posts/must-read', { params })).data;
+    },
+    async getBoardPost(postId) {
+      return (await http.get(`/board-posts/${postId}`)).data;
+    },
+    async createBoardPostDraft(boardId, body) {
+      return (await http.post(`/boards/${boardId}/post-drafts`, body)).data;
+    },
+
     // ── 구성원·연락처 ──
     async searchMembers(params) {
       return (await searchMembersPage(params)).items;

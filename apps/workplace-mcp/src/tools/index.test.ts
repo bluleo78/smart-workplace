@@ -122,4 +122,11 @@ describe('selectTools (WP-350)', () => {
       'withdraw_approval',
     ]);
   });
+
+  // WP-3169: 게시판 — 읽기 전용은 조회 4종과 reviewer username 확인용 search_members 만, 쓰기 연결은 초안 저장까지. 게시 도구는 없다.
+  it('board 읽기 전용은 조회와 search_members 만 싣고, 쓰기 연결은 초안 저장을 더한다', () => {
+    const read = ['get_board_post', 'list_board_posts', 'list_boards', 'list_must_read_posts', 'search_members'];
+    expect(names(selectTools(all, { apps: ['board'], readOnly: true })).sort()).toEqual(read);
+    expect(names(selectTools(all, { apps: ['board'], readOnly: false })).sort()).toEqual(['create_board_post_draft', ...read]);
+  });
 });

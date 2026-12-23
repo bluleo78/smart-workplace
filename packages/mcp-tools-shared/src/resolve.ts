@@ -213,9 +213,9 @@ export async function unknownStatusMessage(
   return `상태 '${name}' 을(를) 찾을 수 없습니다. 사용 가능: ${rows.map((r) => r.name).join(', ') || '(없음)'}`;
 }
 
-/** 호출자 본인 조회(GET /auth/me) — 담당자 "me" 를 호출자로 치환할 때 쓴다. */
+/** 호출자 본인 조회(GET /auth/me) — 담당자 "me" 를 호출자로 치환하거나, 부른 계정이 AI 인지(kind) 볼 때 쓴다. */
 export interface CurrentUserClient {
-  getMe(): Promise<{ id: number; username: string }>;
+  getMe(): Promise<{ id: number; username: string; kind?: string }>;
 }
 
 /** 담당자 리졸브에 필요한 클라이언트 — 프로젝트 멤버 + 호출자 조회. */

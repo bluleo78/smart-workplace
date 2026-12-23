@@ -69,6 +69,25 @@ describe('게시판 글 목록', () => {
     expect(screen.getByRole('heading', { level: 1, name: '공지사항' })).toBeInTheDocument()
   })
 
+  // AI 작성자 표식(WP-3169) — AGENT 만 이름 옆 「AI」 하나.
+  test('AI 가 쓴 글은 작성자 칸 이름 옆에 「AI」 하나만 붙고, 사람·알 수 없는 작성자에는 없다', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: listHandlers(() =>
+        createPostPage([
+          createBoardPostRow({ id: 201, author: createPersonRef({ name: '공지 도우미', kind: 'AGENT', department: null }) }),
+          createBoardPostRow({ id: 202, author: createPersonRef({ name: '이인사', kind: 'HUMAN' }) }),
+          createBoardPostRow({ id: 203, author: createPersonRef({ userId: null, name: '알 수 없음', kind: null }) }),
+        ]),
+      ),
+    })
+    const [, agent, human, unknown] = within(await screen.findByRole('table')).getAllByRole('row')
+    expect(within(agent).getAllByText('AI')).toHaveLength(1)
+    expect(within(agent).getAllByRole('cell')[2]).toHaveTextContent('공지 도우미 AI')
+    expect(within(human).queryByText('AI')).not.toBeInTheDocument()
+    expect(within(unknown).queryByText('AI')).not.toBeInTheDocument()
+  })
+
   test('title is a link', async () => {
     const { user, location } = renderScreen(
       <Routes>
@@ -388,6 +407,22 @@ describe('카드 목록', () => {
     expect(within(second).queryByText('필독')).not.toBeInTheDocument()
     expect(within(second).getByText('보통 글')).not.toHaveClass('font-semibold')
     expect(second).toHaveTextContent('조회 32')
+  })
+
+  test('AI 가 쓴 글 카드는 이름 옆에 「AI」 하나, 사람·알 수 없는 작성자 카드에는 없다(WP-3169)', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: cards(
+        createBoardPostRow({ id: 201, author: createPersonRef({ name: '공지 도우미', kind: 'AGENT' }) }),
+        createBoardPostRow({ id: 202, author: createPersonRef({ name: '이인사', kind: 'HUMAN' }) }),
+        createBoardPostRow({ id: 203, author: createPersonRef({ userId: null, name: '알 수 없음', kind: null }) }),
+      ),
+    })
+    const [agent, human, unknown] = within(await screen.findByRole('list', { name: '게시글 목록' })).getAllByRole('link')
+    expect(within(agent).getAllByText('AI')).toHaveLength(1)
+    expect(agent).toHaveAccessibleName(/공지 도우미 AI/)
+    expect(within(human).queryByText('AI')).not.toBeInTheDocument()
+    expect(within(unknown).queryByText('AI')).not.toBeInTheDocument()
   })
 
   test('검색 결과도 카드다', async () => {

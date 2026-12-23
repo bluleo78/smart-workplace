@@ -138,7 +138,7 @@ test.describe('/settings/tokens', () => {
       await expect(scopeGuide).toContainText('/mcp/x/issue,wiki');
       await expect(scopeGuide).toContainText('이슈·노트 도구만');
       await expect(scopeGuide).toContainText('/mcp/readonly');
-      await expect(scopeGuide).toContainText('issue, project, wiki, drive, mail, messaging, calendar, approval, contacts, notify, member');
+      await expect(scopeGuide).toContainText('issue, project, wiki, drive, mail, messaging, calendar, board, approval, contacts, notify, member');
 
       // ④ 모달 닫으면 목록에 새 행 추가(prefix만, 평문 없음) — 만료일도 반영
       await page.keyboard.press('Escape');

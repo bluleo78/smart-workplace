@@ -10,7 +10,7 @@ import { withAppProviders } from '@/test/kits/appProviders'
 import { renderScreen } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
 
-import { createBoardDetail, createBoardPostRow, createPostPage } from '../../test/kits/board/factories'
+import { createBoardDetail, createBoardPostRow, createPersonRef, createPostPage } from '../../test/kits/board/factories'
 
 mockViewport()
 
@@ -111,4 +111,19 @@ test('모바일 행도 고정 핀·필독 배지·굵은 제목을 보이고 조
   expect(within(second).queryByText('필독')).not.toBeInTheDocument()
   expect(within(second).getByText('보통 글')).not.toHaveClass('font-semibold')
   expect(second).toHaveTextContent('조회 32')
+})
+
+test('좁은 줄의 AI 작성자는 링크 이름에 「AI」가 하나 들어가고, 사람·알 수 없는 작성자에는 없다(WP-3169)', async () => {
+  const posts = [
+    createBoardPostRow({ id: 201, author: createPersonRef({ name: '공지 도우미', kind: 'AGENT' }) }),
+    createBoardPostRow({ id: 202, author: createPersonRef({ name: '이인사', kind: 'HUMAN' }) }),
+    createBoardPostRow({ id: 203, author: createPersonRef({ userId: null, name: '알 수 없음', kind: null }) }),
+  ]
+  renderList(false, [http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage(posts)))])
+  const [agent, human, unknown] = within(await screen.findByRole('list', { name: '게시글 목록' })).getAllByRole('link')
+  expect(within(agent).getAllByText('AI')).toHaveLength(1)
+  expect(agent).toHaveAccessibleName(/공지 도우미 AI ?· 2026-12-22 · 조회 32/)
+  expect(within(human).queryByText('AI')).not.toBeInTheDocument()
+  expect(human).toHaveTextContent('이인사 · 2026-12-22 · 조회 32')
+  expect(within(unknown).queryByText('AI')).not.toBeInTheDocument()
 })

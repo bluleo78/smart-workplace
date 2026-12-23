@@ -97,6 +97,7 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             null,
             null,
             null,
+            null,
             null);
     when(service.listRecent(eq(1L), eq(20), eq(0L), isNull())).thenReturn(List.of(n));
 
@@ -275,6 +276,7 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             false,
             true,
             Instant.now(),
+            null,
             null,
             null,
             null,

@@ -45,6 +45,8 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   await mockProjectFavorites(page)
   // 게시판 사이드바가 부르는 「확인할 필독」 배지 질의(WP-3167) — 기본 빈 목록.
   await mockApi(page, 'GET', '/api/v1/board-posts/must-read', { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })
+  // 게시판 사이드바의 「AI 초안」 배지(WP-3169)
+  await mockApi(page, 'GET', '/api/v1/board-post-drafts', { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })
   await mockApi(page, 'POST', '/api/v1/auth/refresh', token)
   await mockApi(page, 'POST', '/api/v1/auth/login', token)
   await mockApi(page, 'GET', '/api/v1/users/me', { ...user, roles })

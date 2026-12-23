@@ -743,6 +743,25 @@ public class NotificationService {
         InboxPushRequestedEvent.boardPost(tenantId, type, recipients, actorId, postId));
   }
 
+  /** 글 초안 확인 부탁(WP-3169) — 확인할 사람 한 명에게 알림 설정을 거쳐 넣고 SSE·푸시. 나에게 온 부탁이라 게시판 새 글 알림 끄기는 보지 않는다. */
+  @Transactional
+  public void createBoardDraftAndFanOut(long reviewerId, long actorId, long boardId, long draftId) {
+    NotificationType type = NotificationType.BOARD_POST_DRAFT_REVIEW;
+    // 확인할 사람은 게시판이 사람만 지정한다(AI 수신자는 설정과 무관하게 남는 규칙을 타지 않게 종류를 알려 준다).
+    if (allowed(List.of(reviewerId), type, actorId, Map.of(reviewerId, UserKind.HUMAN)).isEmpty()) {
+      return;
+    }
+    repo.insertBoardDraftNotification(reviewerId, actorId, draftId);
+    registry.fanOut(
+        List.of(reviewerId),
+        "notify.created",
+        Map.of("type", type.name(), "boardId", boardId, "boardPostDraftId", draftId));
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) return;
+    publisher.publishEvent(
+        InboxPushRequestedEvent.boardDraft(tenantId, reviewerId, actorId, draftId));
+  }
+
   /**
    * 개인 비서 연결 회수 알림(WP-1170) — 주인이 아닌 사람이 주인의 개인 비서 AI 연결을 회수했을 때 주인에게. 내 비서가 멈춘 것을 알리는 계정 알림이라 알림
    * 설정과 무관하게 늘 보낸다(설정 줄이 없다). 주인이 직접 회수하면(actor==recipient) 만들지 않는다. insert 후 SSE fan-out·푸시.

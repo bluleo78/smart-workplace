@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-import { isBoardPostType } from '@/components/home/notifTarget';
+import { isBoardDraftType, isBoardPostType } from '@/components/home/notifTarget';
 
 import { boardKeys } from './queries/boardKeys';
 import { mailDraftKeys } from './queries/mailDraftKeys';
@@ -20,6 +20,10 @@ export function handleNotifyEvent(qc: QueryClient, eventName: string, data?: unk
     const type = (data as { type?: unknown } | undefined)?.type;
     if (type === 'MAIL_SEND_FAILED') {
       void qc.invalidateQueries({ queryKey: mailDraftKeys.all() });
+    }
+    // WP-3169: 초안 확인 부탁이면 초안 목록·배지를 다시 읽는다.
+    if (isBoardDraftType({ type })) {
+      void qc.invalidateQueries({ queryKey: boardKeys.draftsAll() });
     }
     if (isBoardPostType({ type })) {
       void qc.invalidateQueries({ queryKey: boardKeys.mustReadAll() });

@@ -20,7 +20,9 @@ public record SavePostRequest(
     List<Long> attachmentFileIds,
     Long version,
     // 필독·상단 고정(WP-3167) — null 이면 만들 때는 없음, 고칠 때는 그대로.
-    PostNotice notice) {
+    PostNotice notice,
+    // 게시할 초안(WP-3169) — 글을 만들 때만 쓴다. 고칠 때 오면 400.
+    Long draftId) {
 
   /** 본문 최대 글자 수 — 노트 본문과 같다. 그림은 첨부로 따로 올라가 본문엔 주소만 들어간다. */
   public static final int BODY_MAX = 1_000_000;

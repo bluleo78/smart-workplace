@@ -33,6 +33,25 @@ describe('위젯 본문', () => {
     expect(screen.getByRole('link', { name: '게시판·필독 전체 보기' })).toHaveAttribute('href', '/board/must-read')
   })
 
+  // 링크 이름은 「글 열기: 제목」이라 작성자는 설명(aria-describedby)으로 읽힌다(WP-3169).
+  test('AI 작성자는 행 설명에 「AI」가 하나 들어가고, 사람·알 수 없는 작성자에는 없다', async () => {
+    const posts = [
+      createBoardPostRow({ id: 301, title: 'AI 글', author: createPersonRef({ name: '공지 도우미', kind: 'AGENT' }) }),
+      createBoardPostRow({ id: 302, title: '사람 글', author: createPersonRef({ name: '박공지', kind: 'HUMAN' }) }),
+      createBoardPostRow({ id: 303, title: '지운 글쓴이', author: createPersonRef({ userId: null, name: '알 수 없음', kind: null }) }),
+    ]
+    renderScreen(<MustReadPostsBody />, { handlers: [mustRead(posts)] })
+    const agent = await screen.findByRole('link', { name: '글 열기: AI 글' })
+    const date = formatDateOnly(posts[0].createdAt)
+    expect(agent).toHaveAccessibleDescription(new RegExp(`공지 도우미 AI ?· ${date}`))
+    expect(within(agent).getAllByText('AI')).toHaveLength(1)
+    expect(within(agent).getByTitle(`공지사항 · 공지 도우미 AI · ${date}`)).toBeInTheDocument()
+    const human = screen.getByRole('link', { name: '글 열기: 사람 글' })
+    expect(within(human).queryByText('AI')).not.toBeInTheDocument()
+    expect(human).toHaveAccessibleDescription(`공지사항 · 박공지 · ${date}`)
+    expect(within(screen.getByRole('link', { name: '글 열기: 지운 글쓴이' })).queryByText('AI')).not.toBeInTheDocument()
+  })
+
   test('빈 상태', async () => {
     renderScreen(<MustReadPostsBody />, { handlers: [mustRead([])] })
     expect(await screen.findByTestId('dash-must-read-empty')).toHaveTextContent('확인할 필독이 없습니다')

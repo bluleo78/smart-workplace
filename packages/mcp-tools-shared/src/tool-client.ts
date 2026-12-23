@@ -710,6 +710,78 @@ export interface MailTodoListRaw {
   defaultProjectKey: string | null;
 }
 
+// ── 게시판(WP-3169) ──
+/** 서버 PersonRef — userId 는 도구 출력에 싣지 않는다. */
+export interface BoardPersonRow {
+  userId?: number | null;
+  name: string;
+  kind?: string | null;
+}
+
+export interface BoardSummaryRow {
+  id: number;
+  name: string;
+  description?: string | null;
+  scope: string;
+  departmentName?: string | null;
+  canWrite: boolean;
+}
+
+export interface BoardPostListRow {
+  id: number;
+  boardId: number;
+  boardName: string;
+  title: string;
+  author: BoardPersonRow;
+  createdAt: string;
+  commentCount: number;
+  hasAttachment: boolean;
+  summary: string;
+  mustRead: boolean;
+  pinned: boolean;
+  url?: string;
+}
+
+/** 서버 PageResponse 그대로. */
+export interface BoardPage {
+  content: BoardPostListRow[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface BoardPostDetailRow extends Omit<BoardPostListRow, 'summary'> {
+  body: string;
+  mentions: unknown[];
+  attachments: { name: string }[];
+  updatedAt: string;
+  edited: boolean;
+  mustReadUntil?: string | null;
+  confirmedAt?: string | null;
+  canConfirm: boolean;
+  aiDrafted: boolean;
+}
+
+export interface BoardDraftRow {
+  id: number;
+  boardName: string;
+  title: string;
+  reviewer: BoardPersonRow;
+  url?: string;
+}
+
+/** 게시판 도구(board-tools)가 쓰는 메서드. 게시·「확인」·조회수 메서드는 일부러 두지 않는다. */
+export interface BoardToolClient extends CurrentUserClient, Pick<MemberToolClient, 'getMember'> {
+  /** GET /boards — 내가 읽을 수 있는 게시판. */
+  listBoards(): Promise<BoardSummaryRow[]>;
+  listBoardPosts(boardId: number, p: { q?: string; page: number; size: number }): Promise<BoardPage>;
+  listRecentBoardPosts(p: { page: number; size: number }): Promise<BoardPage>;
+  listMustReadPosts(p: { page: number; size: number }): Promise<BoardPage>;
+  getBoardPost(postId: number): Promise<BoardPostDetailRow>;
+  createBoardPostDraft(boardId: number, body: { title: string; body: string; reviewer?: string }): Promise<BoardDraftRow>;
+}
+
 export interface MemberToolClient {
   /** 행 배열만 — 담당자·멘션·참석자 해석처럼 한 건을 찾는 내부 용도(페이지 정보가 필요 없다). */
   searchMembers(params: MemberSearchParams): Promise<MemberRow[]>;

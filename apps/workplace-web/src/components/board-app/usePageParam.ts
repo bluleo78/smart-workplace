@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 /** 서버의 int 범위를 넘지 않게 막는 상한 — 이보다 큰 값은 어차피 마지막 쪽으로 보낸다. */
@@ -22,4 +23,22 @@ export function usePageParam() {
       { replace },
     )
   return [page, setPage] as const
+}
+
+/**
+ * 범위를 넘은 쪽 번호를 마지막 쪽으로 옮긴다 — 주소가 잘못됐거나 마지막 줄을 지워 그 쪽이 비었을 때. 옮기는 중이면 true.
+ * 앞 결과를 이어 보이는 중(placeholder)에는 판단하지 않는다.
+ */
+export function useClampPage(
+  query: { data?: { totalPages: number }; isPlaceholderData: boolean },
+  page: number,
+  setPage: (page: number, options?: { replace?: boolean }) => void,
+) {
+  const lastPage = query.data ? Math.max(query.data.totalPages - 1, 0) : 0
+  const outOfRange = query.data != null && !query.isPlaceholderData && page > lastPage
+  const clamp = useEffectEvent((to: number) => setPage(to, { replace: true }))
+  useEffect(() => {
+    if (outOfRange) clamp(lastPage)
+  }, [outOfRange, lastPage])
+  return outOfRange
 }

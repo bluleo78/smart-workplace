@@ -252,6 +252,9 @@ public final class TenantPurgePlan {
           // 필독 확인(WP-3167) — 글보다 먼저.
           BOARD_POST_CONFIRMATION,
           BOARD_POST,
+          // 글 초안(WP-3169) — 게시판보다 먼저. 초안 알림(notification.board_post_draft_id)은 위의 NOTIFICATION 에서
+          // 이미 지워진다.
+          BOARD_POST_DRAFT,
           BOARD_MEMBER_GROUP,
           BOARD_MEMBER,
           BOARD_ADMIN,

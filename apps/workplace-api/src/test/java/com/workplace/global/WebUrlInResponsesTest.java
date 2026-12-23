@@ -225,10 +225,17 @@ class WebUrlInResponsesTest extends IntegrationTestBase {
         .isEqualTo("https://works.example.com/drive/spaces/5?folderId=9&preview=6");
     assertThat(links.calendarEvent(7)).isEqualTo("https://works.example.com/calendar?eventId=7");
     assertThat(links.issue(null, 1)).isNull();
+    // 게시판 글·초안(WP-3169).
+    assertThat(links.boardPost(8)).isEqualTo("https://works.example.com/board/posts/8");
+    assertThat(links.boardDraft(9)).isEqualTo("https://works.example.com/board/drafts/9");
+    assertThat(new AppWebLinks("").boardPost(8)).isNull();
+    assertThat(new AppWebLinks("").boardDraft(9)).isNull();
     // 상대 경로(알림·우선순위·첨부 출처 딥링크) — 옮기기 전 손으로 만들던 글자와 같다.
     assertThat(AppWebLinks.issuePath("WP", 12)).isEqualTo("/projects/WP/issues/12");
     assertThat(AppWebLinks.wikiPagePath(3, 4)).isEqualTo("/wiki/spaces/3/pages/4");
     assertThat(AppWebLinks.calendarEventPath(7)).isEqualTo("/calendar?eventId=7");
+    assertThat(AppWebLinks.boardPostPath(8)).isEqualTo("/board/posts/8");
+    assertThat(AppWebLinks.boardDraftPath(9)).isEqualTo("/board/drafts/9");
   }
 
   /** USER 역할의 활성 구성원 — 이슈·일정 쓰기 권한이 있다. */

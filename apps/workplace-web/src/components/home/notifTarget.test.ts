@@ -7,7 +7,7 @@ import {
   aiLimitWaitPath,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
-  isBoardPostType,
+  isBoardDraftType, isBoardPostType,
   isMailSendFailedType,
   isMailTodoDelayedType,
   isMentionLike,
@@ -339,5 +339,24 @@ describe('게시판 새 글 알림', () => {
     expect(notifLabel(post())).toBe('휴무 안내')
     expect(notifLabel(post({ boardPostTitle: null }))).toBe('게시글')
     expect(notifLabel(post({ boardPostTitle: '' }))).toBe('게시글')
+  })
+})
+
+// WP-3169 — AI 가 만든 초안의 확인 부탁은 글쓰기 화면으로 연다.
+describe('게시판 초안 확인 알림', () => {
+  const draft = (over: Partial<NotificationResponse> = {}) =>
+    notif({ type: 'BOARD_POST_DRAFT_REVIEW', boardPostDraftId: 7, boardPostTitle: '점검 안내', boardId: 4, boardName: '공지', ...over })
+
+  it('opens /board/drafts/{id}', () => {
+    expect(notifTarget(draft())).toBe('/board/drafts/7')
+    expect(isBoardDraftType(draft())).toBe(true)
+    // 게시글 알림이 아니다 — 확인할 필독 무효화·글 id 대상과 섞이지 않는다.
+    expect(isBoardPostType(draft())).toBe(false)
+    expect(notifLabel(draft())).toBe('점검 안내')
+    expect(notifLabel(draft({ boardPostTitle: null }))).toBe('글 초안')
+  })
+
+  it('초안 id 가 없으면 인박스 대용으로 폴백한다', () => {
+    expect(notifTarget(draft({ boardPostDraftId: null }))).toBe('/me/tasks/assigned')
   })
 })

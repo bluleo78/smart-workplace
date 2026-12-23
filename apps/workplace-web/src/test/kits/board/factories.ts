@@ -3,6 +3,8 @@ import type {
   BoardComment,
   BoardDetail,
   BoardPostDetail,
+  BoardPostDraftDetail,
+  BoardPostDraftRow,
   BoardPostRow,
   BoardReadStatus,
   BoardSummary,
@@ -70,6 +72,7 @@ export function createBoardPostRow(over: Partial<BoardPostRow> = {}): BoardPostR
     pinned: false,
     readCount: null,
     targetCount: null,
+    url: 'https://works.example/board/posts/101',
     ...over,
   }
 }
@@ -100,6 +103,7 @@ export function createBoardPostDetail(over: Partial<BoardPostDetail> = {}): Boar
     canConfirm: false,
     confirmedAt: null,
     canViewReadStatus: false,
+    aiDrafted: false,
     ...over,
   }
 }
@@ -131,6 +135,31 @@ export function createReadStatus(over: Partial<BoardReadStatus> = {}): BoardRead
     ],
     remindedToday: false,
     canRemind: true,
+    ...over,
+  }
+}
+
+/** 확인할 AI 초안 목록 한 줄(WP-3169). */
+export function createBoardDraftRow(over: Partial<BoardPostDraftRow> = {}): BoardPostDraftRow {
+  return {
+    id: 1,
+    boardId: 1,
+    boardName: '공지사항',
+    title: '연말 휴무 안내',
+    createdBy: createPersonRef({ userId: 9, name: '공지 도우미', kind: 'AGENT' }),
+    createdAt: '2026-12-23T01:00:00Z',
+    ...over,
+  }
+}
+
+/** 초안 상세 — 확인할 사람은 로그인 사용자(id 1)이고 게시할 수 있다. */
+export function createBoardDraftDetail(over: Partial<BoardPostDraftDetail> = {}): BoardPostDraftDetail {
+  return {
+    ...createBoardDraftRow(),
+    body: '31일은 쉽니다',
+    mentions: [],
+    canPublish: true,
+    reviewer: createPersonRef({ userId: 1, name: 'Tester' }),
     ...over,
   }
 }

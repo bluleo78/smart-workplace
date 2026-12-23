@@ -18,10 +18,10 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import {
-  boardPostLabel,
   isAgentNodeDiskType,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
+  isBoardDraftType,
   isBoardPostType,
   isCalendarType,
   isMailSendFailedType,
@@ -32,6 +32,7 @@ import {
   isWorkflowTurnType,
   mailSendFailedLabel,
   notifIssueTarget,
+  notifLabel,
   notifTarget,
 } from "@/components/home/notifTarget";
 import { EmptyState } from "@/components/layout/EmptyState";
@@ -284,8 +285,8 @@ const InboxRow = memo(function InboxRow({
                 <InboxMetaLine text={n.message} />
               )}
             </>
-          ) : isBoardPostType(n) ? (
-            // 게시판 새 글(WP-3158) — 「○○님이 「게시판」에 글을 올렸습니다」 + 글 제목. 이슈 줄은 없다.
+          ) : isBoardPostType(n) || isBoardDraftType(n) ? (
+            // 게시판 새 글(WP-3158)·초안 확인 부탁(WP-3169) — 「○○님이 「게시판」에 …」 + 글(초안) 제목. 이슈 줄은 없다.
             <>
               <span className="font-medium">
                 {n.actorName ?? "시스템"}
@@ -297,7 +298,7 @@ const InboxRow = memo(function InboxRow({
               <span className="text-muted-foreground">
                 {notificationAction(n)}
               </span>
-              <InboxMetaLine text={boardPostLabel(n)} />
+              <InboxMetaLine text={notifLabel(n)} />
             </>
           ) : isWikiShareType(n) ? (
             // 노트 공유 알림(WP-579) — 문구에 노트 제목이 들어간다. 공유받음은 보낸 사람의 메시지를 한 줄 더 보인다.

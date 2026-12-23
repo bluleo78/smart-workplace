@@ -145,6 +145,11 @@ public class BoardPost extends TableImpl<BoardPostRecord> {
      */
     public final TableField<BoardPostRecord, LocalDate> LAST_REMINDED_ON = createField(DSL.name("last_reminded_on"), SQLDataType.LOCALDATE, this, "");
 
+    /**
+     * The column <code>public.board_post.ai_drafted</code>.
+     */
+    public final TableField<BoardPostRecord, Boolean> AI_DRAFTED = createField(DSL.name("ai_drafted"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
+
     private BoardPost(Name alias, Table<BoardPostRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

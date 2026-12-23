@@ -3,6 +3,7 @@
 // (각 앱의 패리티 테스트가 이를 강제) — 정의가 두 벌이면 파라미터 이름·기본값이 조용히 어긋난다.
 import { buildApprovalTools } from './approval-tools.js';
 import { buildAttachmentTools } from './attachment-tools.js';
+import { buildBoardTools } from './board-tools.js';
 import { buildCalendarTools } from './calendar-tools.js';
 import { buildContactTools } from './contact-tools.js';
 import { buildDriveTools } from './drive-tools.js';
@@ -21,6 +22,7 @@ import { buildReactionTools } from './reaction-tools.js';
 import type {
   ApprovalToolClient,
   AttachmentToolClient,
+  BoardToolClient,
   CalendarToolClient,
   ContactToolClient,
   DriveToolClient,
@@ -54,7 +56,8 @@ export type SharedToolClient = IssueToolClient &
   FileToolClient &
   HelpToolClient &
   WorkflowToolClient &
-  ApprovalToolClient;
+  ApprovalToolClient &
+  BoardToolClient;
 
 /**
  * 앱별 옵션 — 메시징(parentMessageIdFor)과 read_file 의 이미지 입력(WP-250: imageInput 기본 true)·이슈 챗 출처 안내(WP-392: issueChatSource
@@ -63,7 +66,7 @@ export type SharedToolClient = IssueToolClient &
  */
 export type SharedToolOptions = MessagingToolOptions & FileToolOptions & { imageInput?: boolean; issueChatSource?: boolean };
 
-/** 공유 도구 전체(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·연락처 그룹·메시징·드라이브·알림·홈 개요·첨부 읽기·첨부용 파일 올리기·제품 매뉴얼·워크플로우·결재). 이름 목록은 스냅샷 테스트가 고정한다. */
+/** 공유 도구 전체(이슈·프로젝트·노트·캘린더·메일·구성원/연락처·연락처 그룹·메시징·드라이브·알림·홈 개요·첨부 읽기·첨부용 파일 올리기·제품 매뉴얼·워크플로우·결재·게시판). 이름 목록은 스냅샷 테스트가 고정한다. */
 export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptions = {}): SharedTool[] {
   return [
     ...buildSharedIssueTools(client),
@@ -85,5 +88,7 @@ export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptio
     ...buildWorkflowTools(client, opts),
     // WP-3197: 결재(approval 앱). 같은 이유로 맨 뒤에 붙인다.
     ...buildApprovalTools(client),
+    // WP-3169: 게시판(board 앱). 같은 이유로 맨 뒤에 붙인다.
+    ...buildBoardTools(client),
   ];
 }

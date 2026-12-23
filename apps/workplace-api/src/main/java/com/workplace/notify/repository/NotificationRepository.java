@@ -2,6 +2,7 @@ package com.workplace.notify.repository;
 
 import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_POST;
+import static com.workplace.jooq.Tables.BOARD_POST_DRAFT;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
 import static com.workplace.jooq.Tables.EVENT_ATTENDEE;
 import static com.workplace.jooq.Tables.ISSUE;
@@ -231,6 +232,16 @@ public class NotificationRepository {
     insert.execute();
   }
 
+  /** 글 초안 확인 부탁 알림 1건(WP-3169). 초안이 게시·버려지면 FK CASCADE 로 행도 함께 사라진다. */
+  public void insertBoardDraftNotification(long reviewerId, long actorId, long draftId) {
+    dsl.insertInto(NOTIFICATION)
+        .set(NOTIFICATION.RECIPIENT_ID, reviewerId)
+        .set(NOTIFICATION.ACTOR_ID, actorId)
+        .set(NOTIFICATION.TYPE, NotificationType.BOARD_POST_DRAFT_REVIEW.name())
+        .set(NOTIFICATION.BOARD_POST_DRAFT_ID, draftId)
+        .execute();
+  }
+
   /**
    * 노트 공유 알림 1건 insert(WP-579) — actor 있음, wiki_page_id 사용, message 는 WIKI_SHARED 의 보낸 사람 메시지(없으면
    * null). 노트가 지워지면 FK CASCADE 로 행도 함께 사라진다.
@@ -443,9 +454,10 @@ public class NotificationRepository {
             NOTIFICATION.CREATED_AT,
             NOTIFICATION.ARCHIVED_AT,
             NOTIFICATION.BOARD_POST_ID,
-            BOARD_POST.TITLE,
-            BOARD_POST.BOARD_ID,
-            BOARD.NAME)
+            BOARD_TITLE,
+            BOARD_ID,
+            BOARD.NAME,
+            NOTIFICATION.BOARD_POST_DRAFT_ID)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(NOTIFICATION.ISSUE_ID))
@@ -457,8 +469,10 @@ public class NotificationRepository {
         .on(WIKI_PAGE.ID.eq(NOTIFICATION.WIKI_PAGE_ID))
         .leftJoin(BOARD_POST)
         .on(BOARD_POST.ID.eq(NOTIFICATION.BOARD_POST_ID))
+        .leftJoin(BOARD_POST_DRAFT)
+        .on(BOARD_POST_DRAFT.ID.eq(NOTIFICATION.BOARD_POST_DRAFT_ID))
         .leftJoin(BOARD)
-        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .on(BOARD.ID.eq(DSL.coalesce(BOARD_POST.BOARD_ID, BOARD_POST_DRAFT.BOARD_ID)))
         .leftJoin(USER)
         .on(USER.ID.eq(NOTIFICATION.ACTOR_ID))
         .where(
@@ -511,9 +525,10 @@ public class NotificationRepository {
                   created == null ? null : created.toInstant(),
                   archived == null ? null : archived.toInstant(),
                   r.get(NOTIFICATION.BOARD_POST_ID),
-                  r.get(BOARD_POST.TITLE),
-                  r.get(BOARD_POST.BOARD_ID),
-                  r.get(BOARD.NAME));
+                  r.get(BOARD_TITLE),
+                  r.get(BOARD_ID),
+                  r.get(BOARD.NAME),
+                  r.get(NOTIFICATION.BOARD_POST_DRAFT_ID));
             });
   }
 
@@ -527,6 +542,13 @@ public class NotificationRepository {
   private static final org.jooq.Field<OffsetDateTime> EVENT_STARTS_AT =
       DSL.coalesce(NOTIFICATION.EVENT_STARTS_AT, CALENDAR_EVENT.STARTS_AT)
           .as("event_starts_at_shown");
+
+  /** 게시판 알림의 제목·게시판 — 글 알림이면 글, 초안 확인 부탁(WP-3169)이면 초안의 값. 한 알림은 둘 중 하나만 가리킨다. */
+  private static final Field<String> BOARD_TITLE =
+      DSL.coalesce(BOARD_POST.TITLE, BOARD_POST_DRAFT.TITLE).as("board_title_shown");
+
+  private static final Field<Long> BOARD_ID =
+      DSL.coalesce(BOARD_POST.BOARD_ID, BOARD_POST_DRAFT.BOARD_ID).as("board_id_shown");
 
   /** 안읽음 수. listRecent() 와 동일하게 소프트삭제된 이슈를 참조하는 알림은 제외한다(#618, 뱃지-목록 카운트 불일치 방지). */
   public long countUnread(long recipientId) {
@@ -603,7 +625,22 @@ public class NotificationRepository {
     return issueReadable
         .and(eventReadable)
         .and(wikiReadableByRecipient(recipientId))
-        .and(boardReadableByRecipient(recipientId, recipientIsBoardManager));
+        .and(boardReadableByRecipient(recipientId, recipientIsBoardManager))
+        .and(draftReviewedByRecipient(recipientId));
+  }
+
+  /** 초안 확인 부탁(WP-3169)이면 받는 사람이 그 초안의 확인할 사람이어야 한다 — 초안은 그 사람만 보므로 게시판 읽기 권한은 보지 않는다. */
+  private static Condition draftReviewedByRecipient(long recipientId) {
+    var draft = BOARD_POST_DRAFT.as("nr_dr");
+    return NOTIFICATION
+        .BOARD_POST_DRAFT_ID
+        .isNull()
+        .or(
+            DSL.exists(
+                DSL.selectOne()
+                    .from(draft)
+                    .where(draft.ID.eq(NOTIFICATION.BOARD_POST_DRAFT_ID))
+                    .and(draft.REVIEWER_ID.eq(recipientId))));
   }
 
   /**

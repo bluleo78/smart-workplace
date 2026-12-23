@@ -4,6 +4,7 @@ import { Megaphone } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
+import { BoardAiMark } from '@/components/board-app/BoardAiMark'
 import { CountBadge } from '@/components/CountBadge'
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -75,7 +76,9 @@ export default function MustReadPostsBody({
       <ul className="space-y-0.5">
         {posts.slice(0, count).map((post) => {
           const metaId = `${base}-${post.id}-meta`
-          const meta = `${post.boardName} · ${post.author.name} · ${formatDateOnly(post.createdAt)}`
+          // AI 작성자는 이름과 날짜 사이에 표식이 끼어 조각으로 그린다(WP-3169). meta 는 마우스 툴팁 글이다.
+          const date = formatDateOnly(post.createdAt)
+          const meta = `${post.boardName} · ${post.author.name}${post.author.kind === 'AGENT' ? ' AI' : ''} · ${date}`
           return (
             <li key={post.id}>
               <Link
@@ -88,8 +91,13 @@ export default function MustReadPostsBody({
                 <span className="block truncate text-sm font-medium" title={post.title}>
                   {post.title}
                 </span>
-                <span id={metaId} className="block truncate text-xs text-muted-foreground" title={meta}>
-                  {meta}
+                <span id={metaId} className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={meta}>
+                  {/* 게시판·작성자 이름은 따로 줄어 긴 게시판 이름이 작성자를 밀어내지 않는다. */}
+                  <span className="truncate">{post.boardName}</span>{' '}
+                  <span className="shrink-0">·</span>{' '}
+                  <span className="truncate">{post.author.name}</span>{' '}
+                  <BoardAiMark kind={post.author.kind} />{' '}
+                  <span className="shrink-0">· {date}</span>
                 </span>
               </Link>
             </li>

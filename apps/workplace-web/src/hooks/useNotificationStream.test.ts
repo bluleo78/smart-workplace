@@ -60,4 +60,13 @@ describe('handleNotifyEvent', () => {
     handleNotifyEvent(qc, 'notify.created', undefined);
     expect(spy).not.toHaveBeenCalledWith({ queryKey: boardKeys.mustReadAll() });
   });
+
+  // WP-3169: 초안 확인 부탁은 초안 목록·배지만 다시 읽는다 — 확인할 필독과 무관하다.
+  it('BOARD_POST_DRAFT_REVIEW 알림이면 초안을 무효화하고 필독은 건드리지 않는다', () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    handleNotifyEvent(qc, 'notify.created', { type: 'BOARD_POST_DRAFT_REVIEW', boardId: 1, boardPostDraftId: 7 });
+    expect(spy).toHaveBeenCalledWith({ queryKey: boardKeys.draftsAll() });
+    expect(spy).not.toHaveBeenCalledWith({ queryKey: boardKeys.mustReadAll() });
+  });
 });

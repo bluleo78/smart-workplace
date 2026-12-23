@@ -12,6 +12,7 @@ import com.workplace.jooq.tables.BoardMember.BoardMemberPath;
 import com.workplace.jooq.tables.BoardMemberGroup.BoardMemberGroupPath;
 import com.workplace.jooq.tables.BoardMute.BoardMutePath;
 import com.workplace.jooq.tables.BoardPost.BoardPostPath;
+import com.workplace.jooq.tables.BoardPostDraft.BoardPostDraftPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
@@ -341,6 +342,19 @@ public class Board extends TableImpl<BoardRecord> {
             _boardPost = new BoardPostPath(this, null, Keys.BOARD_POST__BOARD_POST_BOARD_ID_FKEY.getInverseKey());
 
         return _boardPost;
+    }
+
+    private transient BoardPostDraftPath _boardPostDraft;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_draft</code> table
+     */
+    public BoardPostDraftPath boardPostDraft() {
+        if (_boardPostDraft == null)
+            _boardPostDraft = new BoardPostDraftPath(this, null, Keys.BOARD_POST_DRAFT__BOARD_POST_DRAFT_BOARD_ID_FKEY.getInverseKey());
+
+        return _boardPostDraft;
     }
 
     private transient BoardPostImagePath _boardPostImage;

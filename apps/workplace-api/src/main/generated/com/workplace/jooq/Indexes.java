@@ -45,6 +45,7 @@ import com.workplace.jooq.tables.BoardMute;
 import com.workplace.jooq.tables.BoardPost;
 import com.workplace.jooq.tables.BoardPostAttachment;
 import com.workplace.jooq.tables.BoardPostConfirmation;
+import com.workplace.jooq.tables.BoardPostDraft;
 import com.workplace.jooq.tables.BoardPostImage;
 import com.workplace.jooq.tables.Calendar;
 import com.workplace.jooq.tables.CalendarDeletedMeeting;
@@ -326,6 +327,10 @@ public class Indexes {
     public static final Index IDX_BOARD_POST_AUTHOR = Indexes0.IDX_BOARD_POST_AUTHOR;
     public static final Index IDX_BOARD_POST_CONFIRMATION_TENANT = Indexes0.IDX_BOARD_POST_CONFIRMATION_TENANT;
     public static final Index IDX_BOARD_POST_CONFIRMATION_USER = Indexes0.IDX_BOARD_POST_CONFIRMATION_USER;
+    public static final Index IDX_BOARD_POST_DRAFT_BOARD = Indexes0.IDX_BOARD_POST_DRAFT_BOARD;
+    public static final Index IDX_BOARD_POST_DRAFT_CREATED_BY = Indexes0.IDX_BOARD_POST_DRAFT_CREATED_BY;
+    public static final Index IDX_BOARD_POST_DRAFT_REVIEWER = Indexes0.IDX_BOARD_POST_DRAFT_REVIEWER;
+    public static final Index IDX_BOARD_POST_DRAFT_TENANT = Indexes0.IDX_BOARD_POST_DRAFT_TENANT;
     public static final Index IDX_BOARD_POST_IMAGE_BOARD = Indexes0.IDX_BOARD_POST_IMAGE_BOARD;
     public static final Index IDX_BOARD_POST_IMAGE_POST = Indexes0.IDX_BOARD_POST_IMAGE_POST;
     public static final Index IDX_BOARD_POST_IMAGE_TENANT = Indexes0.IDX_BOARD_POST_IMAGE_TENANT;
@@ -548,6 +553,7 @@ public class Indexes {
     public static final Index IDX_NODE_RUN_TENANT = Indexes0.IDX_NODE_RUN_TENANT;
     public static final Index IDX_NOTIFICATION_ARCHIVED_AT = Indexes0.IDX_NOTIFICATION_ARCHIVED_AT;
     public static final Index IDX_NOTIFICATION_BOARD_POST = Indexes0.IDX_NOTIFICATION_BOARD_POST;
+    public static final Index IDX_NOTIFICATION_BOARD_POST_DRAFT = Indexes0.IDX_NOTIFICATION_BOARD_POST_DRAFT;
     public static final Index IDX_NOTIFICATION_READ_UNARCHIVED = Indexes0.IDX_NOTIFICATION_READ_UNARCHIVED;
     public static final Index IDX_NOTIFICATION_RECIPIENT_ARCHIVED = Indexes0.IDX_NOTIFICATION_RECIPIENT_ARCHIVED;
     public static final Index IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE = Indexes0.IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE;
@@ -726,11 +732,11 @@ public class Indexes {
     public static final Index UQ_DRIVE_STAR_USER_FILE = Indexes0.UQ_DRIVE_STAR_USER_FILE;
     public static final Index UQ_DRIVE_STAR_USER_FOLDER = Indexes0.UQ_DRIVE_STAR_USER_FOLDER;
     public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Indexes0.UQ_DRIVE_TRANSFER_LINK_TOKEN;
-    public static final Index UQ_EMAIL_FOLDER_TRASH = Indexes0.UQ_EMAIL_FOLDER_TRASH;
-    public static final Index UQ_EVENT_EXTERNAL = Indexes0.UQ_EVENT_EXTERNAL;
-    public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Indexes0.UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY;
-    public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Indexes0.UQ_ISSUE_RELATION_TYPE_CODE;
-    public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Indexes0.UQ_ISSUE_TEMPLATE_DEFAULT;
+    public static final Index UQ_EMAIL_FOLDER_TRASH = Indexes1.UQ_EMAIL_FOLDER_TRASH;
+    public static final Index UQ_EVENT_EXTERNAL = Indexes1.UQ_EVENT_EXTERNAL;
+    public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Indexes1.UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY;
+    public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Indexes1.UQ_ISSUE_RELATION_TYPE_CODE;
+    public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Indexes1.UQ_ISSUE_TEMPLATE_DEFAULT;
     public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Indexes1.UQ_MAIL_DRAFT_ATTACHMENT_FILE;
     public static final Index UQ_NODE_RUN_OPEN = Indexes1.UQ_NODE_RUN_OPEN;
     public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Indexes1.UQ_OAUTH_CONNECTION_ACTIVE;
@@ -846,6 +852,10 @@ public class Indexes {
         public static final Index IDX_BOARD_POST_AUTHOR = Internal.createIndex(DSL.name("idx_board_post_author"), BoardPost.BOARD_POST, new OrderField[] { BoardPost.BOARD_POST.AUTHOR_ID }, false);
         public static final Index IDX_BOARD_POST_CONFIRMATION_TENANT = Internal.createIndex(DSL.name("idx_board_post_confirmation_tenant"), BoardPostConfirmation.BOARD_POST_CONFIRMATION, new OrderField[] { BoardPostConfirmation.BOARD_POST_CONFIRMATION.TENANT_ID }, false);
         public static final Index IDX_BOARD_POST_CONFIRMATION_USER = Internal.createIndex(DSL.name("idx_board_post_confirmation_user"), BoardPostConfirmation.BOARD_POST_CONFIRMATION, new OrderField[] { BoardPostConfirmation.BOARD_POST_CONFIRMATION.USER_ID }, false);
+        public static final Index IDX_BOARD_POST_DRAFT_BOARD = Internal.createIndex(DSL.name("idx_board_post_draft_board"), BoardPostDraft.BOARD_POST_DRAFT, new OrderField[] { BoardPostDraft.BOARD_POST_DRAFT.BOARD_ID }, false);
+        public static final Index IDX_BOARD_POST_DRAFT_CREATED_BY = Internal.createIndex(DSL.name("idx_board_post_draft_created_by"), BoardPostDraft.BOARD_POST_DRAFT, new OrderField[] { BoardPostDraft.BOARD_POST_DRAFT.CREATED_BY }, false);
+        public static final Index IDX_BOARD_POST_DRAFT_REVIEWER = Internal.createIndex(DSL.name("idx_board_post_draft_reviewer"), BoardPostDraft.BOARD_POST_DRAFT, new OrderField[] { BoardPostDraft.BOARD_POST_DRAFT.REVIEWER_ID, BoardPostDraft.BOARD_POST_DRAFT.CREATED_AT.desc(), BoardPostDraft.BOARD_POST_DRAFT.ID.desc() }, false);
+        public static final Index IDX_BOARD_POST_DRAFT_TENANT = Internal.createIndex(DSL.name("idx_board_post_draft_tenant"), BoardPostDraft.BOARD_POST_DRAFT, new OrderField[] { BoardPostDraft.BOARD_POST_DRAFT.TENANT_ID }, false);
         public static final Index IDX_BOARD_POST_IMAGE_BOARD = Internal.createIndex(DSL.name("idx_board_post_image_board"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.BOARD_ID, BoardPostImage.BOARD_POST_IMAGE.UPLOADED_BY }, false);
         public static final Index IDX_BOARD_POST_IMAGE_POST = Internal.createIndex(DSL.name("idx_board_post_image_post"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.POST_ID }, false);
         public static final Index IDX_BOARD_POST_IMAGE_TENANT = Internal.createIndex(DSL.name("idx_board_post_image_tenant"), BoardPostImage.BOARD_POST_IMAGE, new OrderField[] { BoardPostImage.BOARD_POST_IMAGE.TENANT_ID }, false);
@@ -1068,6 +1078,7 @@ public class Indexes {
         public static final Index IDX_NODE_RUN_TENANT = Internal.createIndex(DSL.name("idx_node_run_tenant"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.TENANT_ID }, false);
         public static final Index IDX_NOTIFICATION_ARCHIVED_AT = Internal.createIndex(DSL.name("idx_notification_archived_at"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.ARCHIVED_AT }, false);
         public static final Index IDX_NOTIFICATION_BOARD_POST = Internal.createIndex(DSL.name("idx_notification_board_post"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.BOARD_POST_ID }, false);
+        public static final Index IDX_NOTIFICATION_BOARD_POST_DRAFT = Internal.createIndex(DSL.name("idx_notification_board_post_draft"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.BOARD_POST_DRAFT_ID }, false);
         public static final Index IDX_NOTIFICATION_READ_UNARCHIVED = Internal.createIndex(DSL.name("idx_notification_read_unarchived"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.READ_AT }, false);
         public static final Index IDX_NOTIFICATION_RECIPIENT_ARCHIVED = Internal.createIndex(DSL.name("idx_notification_recipient_archived"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.RECIPIENT_ID, Notification.NOTIFICATION.ARCHIVED_AT.desc() }, false);
         public static final Index IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE = Internal.createIndex(DSL.name("idx_notification_recipient_created_active"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.RECIPIENT_ID, Notification.NOTIFICATION.CREATED_AT.desc() }, false);
@@ -1246,14 +1257,14 @@ public class Indexes {
         public static final Index UQ_DRIVE_STAR_USER_FILE = Internal.createIndex(DSL.name("uq_drive_star_user_file"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FILE_ID }, true);
         public static final Index UQ_DRIVE_STAR_USER_FOLDER = Internal.createIndex(DSL.name("uq_drive_star_user_folder"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FOLDER_ID }, true);
         public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Internal.createIndex(DSL.name("uq_drive_transfer_link_token"), DriveTransferLink.DRIVE_TRANSFER_LINK, new OrderField[] { DriveTransferLink.DRIVE_TRANSFER_LINK.TOKEN_HASH }, true);
+    }
+
+    private static class Indexes1 {
         public static final Index UQ_EMAIL_FOLDER_TRASH = Internal.createIndex(DSL.name("uq_email_folder_trash"), EmailFolder.EMAIL_FOLDER, new OrderField[] { EmailFolder.EMAIL_FOLDER.ACCOUNT_ID }, true);
         public static final Index UQ_EVENT_EXTERNAL = Internal.createIndex(DSL.name("uq_event_external"), CalendarEvent.CALENDAR_EVENT, new OrderField[] { CalendarEvent.CALENDAR_EVENT.CALENDAR_ID, CalendarEvent.CALENDAR_EVENT.EXTERNAL_ID }, true);
         public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Internal.createIndex(DSL.name("uq_issue_project_import_source_key"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.PROJECT_ID, Issue.ISSUE.IMPORT_SOURCE_KEY }, true);
         public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Internal.createIndex(DSL.name("uq_issue_relation_type_code"), IssueRelationType.ISSUE_RELATION_TYPE, new OrderField[] { IssueRelationType.ISSUE_RELATION_TYPE.TENANT_ID, IssueRelationType.ISSUE_RELATION_TYPE.CODE }, true);
         public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Internal.createIndex(DSL.name("uq_issue_template_default"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TYPE_ID }, true);
-    }
-
-    private static class Indexes1 {
         public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Internal.createIndex(DSL.name("uq_mail_draft_attachment_file"), MailDraftAttachment.MAIL_DRAFT_ATTACHMENT, new OrderField[] { MailDraftAttachment.MAIL_DRAFT_ATTACHMENT.FILE_ID }, true);
         public static final Index UQ_NODE_RUN_OPEN = Internal.createIndex(DSL.name("uq_node_run_open"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.RUN_ID }, true);
         public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);
