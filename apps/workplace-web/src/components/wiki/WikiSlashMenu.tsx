@@ -4,7 +4,16 @@
 // 원래 AI 전용 메뉴였으나 #748 에서 표 삽입이 들어오며 일반 명령 메뉴가 됐다. AI 여부는
 // kind 로 구분하고, 실행 분기는 wikiSlashSuggestion 의 command 가 담당한다.
 
-import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import {
+  forwardRef,
+  type MouseEvent,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { ResultStatus } from '@/components/ResultStatus'
@@ -69,6 +78,12 @@ const MAX_ROWS = 5
 const MAX_COLS = 8
 // 초기값은 기존 기본값(3×3)과 같게 둬서, 바로 Enter 를 눌러도 이전과 동일한 표가 나온다.
 const DEFAULT_SIZE = { rows: 3, cols: 3 }
+
+// 사용자가 마우스를 실제로 움직였는가 — 멈춘 포인터 밑에 항목·칸이 나타나도 고르지 않기 위한 판정(WP-3329).
+// 움직이지 않았는데도 mousemove 를 내는 브라우저가 있어 이동량으로 거른다.
+function movedByUser(e: MouseEvent<HTMLElement>) {
+  return e.movementX !== 0 || e.movementY !== 0
+}
 
 export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>(
   ({ items, command, onPopupChange }, ref) => {
@@ -224,8 +239,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           data-testid={`wiki-slash-option-${item.key}`}
           // mouseenter 가 아니라 mousemove — 목록이 스크롤되면 멈춘 마우스에도 mouseenter 가 나 선택이 튄다.
           onMouseMove={(e) => {
-            // 움직이지 않았는데도 mousemove 를 내는 브라우저가 있어 이동량으로 거른다.
-            if (e.movementX === 0 && e.movementY === 0) return
+            if (!movedByUser(e)) return
             pickWithoutReveal(idx)
           }}
           onMouseDown={(e) => e.preventDefault()}
@@ -257,7 +271,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           >
             {size.rows} × {size.cols}
           </p>
-          {/* 행 × 열 그리드. 셀에 마우스를 올리거나 화살표로 크기를 바꾸고 클릭·Enter 로 확정한다. */}
+          {/* 행 × 열 그리드. 셀 위에서 마우스를 움직이거나 화살표로 크기를 바꾸고 클릭·Enter 로 확정한다. */}
           <div
             id={gridId}
             className="grid gap-0.5"
@@ -273,6 +287,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
                   {Array.from({ length: MAX_COLS }, (_, c) => {
                     const col = c + 1
                     const on = row <= size.rows && col <= size.cols
+                    const picked = row === size.rows && col === size.cols
                     return (
                       <button
                         key={col}
@@ -281,16 +296,24 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
                         role="gridcell"
                         aria-label={`${row} × ${col}`}
                         // 색칠은 범위 전체지만, 선택은 확정될 크기를 가리키는 끝 칸 하나다.
-                        aria-selected={row === size.rows && col === size.cols}
+                        aria-selected={picked}
                         data-testid={`wiki-table-size-cell-${row}-${col}`}
-                        onMouseEnter={() => setSize({ rows: row, cols: col })}
+                        // 그리드는 「표」를 고른 자리에 떠 멈춘 포인터 밑에 칸이 올 수 있다 — mouseenter 로 고르지 않는다(WP-3329).
+                        onMouseMove={(e) => {
+                          if (!movedByUser(e)) return
+                          // 같은 칸 안에서 움직이는 동안에는 이전 상태를 돌려줘 다시 그리지 않는다.
+                          setSize((s) => (s.rows === row && s.cols === col ? s : { rows: row, cols: col }))
+                        }}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           setSize({ rows: row, cols: col })
                           const table = items.find((it) => it.key === 'table')
                           if (table) command({ ...table, rows: row, cols: col })
                         }}
-                        className={`h-4 w-4 rounded-[2px] border ${on ? 'border-primary bg-primary' : 'border-border'}`}
+                        // 멈춘 마우스 밑의 칸은 고른 크기와 다를 수 있고, 누르면 그 칸의 크기가 들어간다 — 테두리로 알린다(WP-3329).
+                        className={`h-4 w-4 rounded-[2px] border ${on ? 'border-primary bg-primary' : 'border-border'} ${
+                          picked ? '' : 'hover:ring-1 hover:ring-primary hover:ring-offset-1 hover:ring-offset-popover'
+                        }`}
                       />
                     )
                   })}
