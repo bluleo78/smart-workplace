@@ -1,5 +1,6 @@
 package com.workplace.mail.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -36,6 +38,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -196,6 +199,30 @@ class EmailAccountControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.imapOk").value(true))
         .andExpect(jsonPath("$.smtpOk").value(true));
+  }
+
+  /** 수정 창은 aiEnabled 를 보내지 않는다 — 키가 없어도 400 이 아니라 null 로 서비스에 넘어가야 한다(WP-3372). */
+  @Test
+  void update_withoutAiEnabled_passesNull() throws Exception {
+    when(service.update(eq(1L), eq(10L), any())).thenReturn(sampleResponse());
+    String body =
+        """
+        {"emailAddress":"box@test.local","displayName":"박스",
+         "imapHost":"imap.x.com","imapPort":993,"imapSecurity":"SSL_TLS",
+         "imapUsername":"box@test.local",
+         "smtpHost":"smtp.x.com","smtpPort":587,"smtpSecurity":"STARTTLS",
+         "smtpUsername":"box@test.local","password":""}
+        """;
+    mockMvc
+        .perform(
+            put("/api/v1/mail/accounts/10")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isOk());
+    ArgumentCaptor<EmailAccountRequest> captor = ArgumentCaptor.forClass(EmailAccountRequest.class);
+    verify(service).update(eq(1L), eq(10L), captor.capture());
+    assertThat(captor.getValue().aiEnabled()).isNull();
   }
 
   @Test

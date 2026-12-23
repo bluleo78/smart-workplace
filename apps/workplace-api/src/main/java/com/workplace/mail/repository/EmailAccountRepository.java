@@ -45,7 +45,8 @@ public class EmailAccountRepository {
         .set(EMAIL_ACCOUNT.SMTP_SECURITY, req.smtpSecurity().name())
         .set(EMAIL_ACCOUNT.SMTP_USERNAME, req.smtpUsername())
         .set(EMAIL_ACCOUNT.ENCRYPTED_PASSWORD, encryptedPassword)
-        .set(EMAIL_ACCOUNT.AI_ENABLED, req.aiEnabled()) // AI 비서 활성화 여부
+        // AI 비서 활성화 여부 — 요청에 값이 없으면 꺼짐(WP-3372)
+        .set(EMAIL_ACCOUNT.AI_ENABLED, Boolean.TRUE.equals(req.aiEnabled()))
         .set(EMAIL_ACCOUNT.LAST_TESTED_AT, OffsetDateTime.now())
         .returning(EMAIL_ACCOUNT.ID)
         .fetchOne()
@@ -266,7 +267,11 @@ public class EmailAccountRepository {
         .set(EMAIL_ACCOUNT.SMTP_SECURITY, req.smtpSecurity().name())
         .set(EMAIL_ACCOUNT.SMTP_USERNAME, req.smtpUsername())
         .set(EMAIL_ACCOUNT.ENCRYPTED_PASSWORD, encryptedPassword)
-        .set(EMAIL_ACCOUNT.AI_ENABLED, req.aiEnabled()) // AI 비서 활성화 여부
+        // 값이 없으면 기존 열을 그대로 쓴다. 미리 읽은 값이 아니라 UPDATE 문 안에서 참조해야 연결 검증이 도는 몇 초 사이 바뀐 설정도
+        // 지킨다(WP-3372).
+        .set(
+            EMAIL_ACCOUNT.AI_ENABLED,
+            DSL.coalesce(val(req.aiEnabled(), EMAIL_ACCOUNT.AI_ENABLED), EMAIL_ACCOUNT.AI_ENABLED))
         .set(EMAIL_ACCOUNT.LAST_TESTED_AT, OffsetDateTime.now())
         .set(EMAIL_ACCOUNT.UPDATED_AT, OffsetDateTime.now())
         .where(EMAIL_ACCOUNT.ID.eq(id))

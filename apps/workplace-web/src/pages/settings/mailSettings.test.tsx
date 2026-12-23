@@ -595,6 +595,22 @@ describe('계정 목록', () => {
   }
   const putCalls = (calls: Call[]) => calls.filter((c) => c.method === 'PUT')
 
+  // WP-3372 — 창을 열 때의 AI 설정을 함께 보내면 그사이 다른 탭에서 바꾼 값이 되돌아간다. 요청에서 빼면 서버가 기존 값을 둔다.
+  test('수정 창에서 표시 이름만 고쳐 저장하면 AI 설정은 요청에 실리지 않는다 (WP-3372)', async () => {
+    const { user, calls, queryClient } = await openMail({ accounts: [account({ aiEnabled: true })] })
+    await openEdit(user)
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [account({ aiEnabled: false })])
+      await delay(50)
+    })
+    await user.clear(byId('mail-display'))
+    await user.type(byId('mail-display'), '새 이름')
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    expect(putCalls(calls)[0].body).toMatchObject({ displayName: '새 이름' })
+    expect(putCalls(calls)[0].body).not.toHaveProperty('aiEnabled')
+  })
+
   // WP-3270 — 저장 중 단추를 disabled 로 두면 초점이 body 로 떨어진다. aria-disabled 로만 알리고 중복 제출은 코드로 막는다.
   test('저장 중에 다시 누르거나 칸에서 Enter 를 쳐도 요청은 한 번만 나간다 (WP-3270)', async () => {
     const hold = gate()
