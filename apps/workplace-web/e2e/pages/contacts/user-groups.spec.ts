@@ -1,8 +1,11 @@
-// 사용자 그룹·조직도 E2E — 조직도 선택 → 트리·직속 멤버 배선(@wiring), 새 그룹 창의 긴 이름 폭(@layout) (page.route 모킹).
+// 사용자 그룹·조직도 E2E — 조직도 선택 → 트리·직속 멤버 배선(@wiring), 새 그룹 창의 긴 이름 폭(@layout),
+// 누르고 있는 Enter 로 멤버 빼기(@input) (page.route 모킹).
 // 선택 표시·퀵필터·버튼 이름, 개인/공유 그룹 생성·수정·하위 추가·삭제 payload, 관리자 전용 노출, 오류 토스트·인라인 오류는
 // src/components/contacts/userGroups.test.tsx 가 지킨다(WP-966).
 import type { Locator, Page } from '@playwright/test'
 
+import type { ContactSummary } from '../../../src/types/contact'
+import { member, page as makePage } from '../../factories/contacts.factory'
 import { personalDetail, sharedDetail, tree } from '../../factories/userGroups.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectGroupHeadersAligned } from '../../fixtures/group-tree-header'
@@ -32,14 +35,14 @@ async function stubDetail(page: Page) {
 }
 
 // ContactsPage 마운트 시 useContacts 가 GET /contacts 를 페치하므로 ECONNREFUSED 누수 방지
-async function stubContacts(page: Page) {
+async function stubContacts(page: Page, items: ContactSummary[] = []) {
   await page.route(
     (url) => url.pathname === '/api/v1/contacts',
     (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ items: [], nextCursor: null, hasMore: false }),
+        body: JSON.stringify(makePage(items)),
       }),
   )
 }
@@ -108,6 +111,27 @@ for (const viewport of [
     expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   })
 }
+
+// WP-3353: 멤버를 빼면 초점이 다음 × 로 바로 옮겨 가므로, 누르고 있는 Enter 의 반복 입력이 다음 멤버까지 빼면 안 된다.
+// 반복 keydown 이 클릭이 되는 것은 실제 브라우저에서만 일어난다.
+test('Enter 를 누르고 있어도 고른 멤버가 하나만 빠진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stubTree(page)
+  const people = [member({ id: 1, name: '김멤버' }), member({ id: 2, name: '이개발' }), member({ id: 3, name: '박기획' })]
+  await stubContacts(page, people)
+  await page.goto('/contacts')
+  await page.getByTestId('group-create').click()
+  await page.getByTestId('g-member-search').fill('멤버')
+  for (const { id } of people) await page.getByTestId(`g-member-result-MEMBER-${id}`).click()
+
+  await page.getByTestId('g-picked-remove-MEMBER-1').focus()
+  // 떼지 않고 거듭 down 하면 둘째부터 반복 입력(repeat)이 된다.
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+
+  await expect(page.getByTestId('g-picked-remove-MEMBER-1')).toHaveCount(0)
+  await expect(page.getByTestId('g-picked-remove-MEMBER-2')).toBeFocused()
+  await expect(page.getByTestId('g-picked-remove-MEMBER-3')).toBeVisible()
+})
 
 // WP-1870: 사이드바 머리 「＋」(새 그룹)은 데스크톱 32×32 로 눌리고(14px 맨 아이콘이던 것), 단추가 머리 줄 안에 들어
 // 바로 아래 줄(첫 그룹 줄·빈 안내)을 덮지 않는다 — 덮으면 그 줄의 탭·클릭을 가로챈다(코드 리뷰 지적). jsdom 이 못 재는 기하.

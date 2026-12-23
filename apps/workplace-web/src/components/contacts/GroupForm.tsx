@@ -413,8 +413,17 @@ export function GroupForm({
                     data-testid={`g-picked-remove-${p.targetType}-${p.targetId}`}
                     // 「×」만으로는 누구를 빼는지 알 수 없어 이름을 담는다(WP-3336).
                     aria-label={`${p.name} 빼기`}
-                    onClick={() => {
-                      if (!locked) setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
+                    onClick={(e) => {
+                      if (locked) return
+                      // 누른 단추는 사라지므로 빼기 전에 초점을 다음 → 앞 멤버, 없으면 검색 칸으로 옮긴다(WP-3353).
+                      const chip = e.currentTarget.parentElement
+                      const neighbor = chip?.nextElementSibling ?? chip?.previousElementSibling
+                      ;(neighbor?.querySelector('button') ?? searchInputRef.current)?.focus()
+                      setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
+                    }}
+                    // 초점이 다음 × 로 옮겨 가므로, 누르고 있는 Enter 가 멤버를 이어서 빼지 않게 막는다(WP-3353).
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && e.repeat) e.preventDefault()
                     }}
                     aria-disabled={locked || undefined}
                     className={cn('shrink-0 text-muted-foreground hover:text-foreground', locked && LOCKED_REMOVE_CLASS)}
