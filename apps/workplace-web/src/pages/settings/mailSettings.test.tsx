@@ -179,6 +179,12 @@ async function choose(user: User, combobox: string, option: string) {
   await user.click(await screen.findByRole('option', { name: option }))
 }
 
+/** 계정 1 의 수정 대화상자를 연다 — 비밀번호 없이 바로 저장할 수 있다. */
+async function openEdit(user: User) {
+  await user.click(within(await screen.findByTestId('mail-account-row-1')).getByRole('button', { name: '수정' }))
+  await screen.findByTestId('mail-account-dialog')
+}
+const putCalls = (calls: Call[]) => calls.filter((c) => c.method === 'PUT')
 const testCalls = (calls: Call[]) => calls.filter((c) => c.path.endsWith('/test'))
 
 describe('계정 추가', () => {
@@ -276,7 +282,7 @@ describe('계정 추가', () => {
       await delay(50)
     })
     expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument()
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
     const button = screen.getByTestId('mail-test-button')
     expect(button).not.toHaveAttribute('aria-disabled')
     await user.click(button)
@@ -291,21 +297,21 @@ describe('계정 추가', () => {
     await fillImap(user)
     await user.click(screen.getByTestId('mail-test-button'))
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
-    expect(screen.getByTestId('mail-save-button')).toBeEnabled()
+    expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled')
     await fill(user, 'mail-display', '내 메일')
-    expect(screen.getByTestId('mail-save-button')).toBeEnabled()
+    expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled')
     expect(screen.getByTestId('mail-test-imap')).toBeInTheDocument()
     await fill(user, 'mail-imap-host', 'imap.other.com')
     expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument()
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent(
       '저장하려면 먼저 「연결 테스트」로 IMAP·SMTP 연결을 확인하세요.',
     )
     await fill(user, 'mail-imap-host', 'imap.x.com')
     expect(screen.getByTestId('mail-test-imap')).toBeInTheDocument()
-    expect(screen.getByTestId('mail-save-button')).toBeEnabled()
+    expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled')
     await fill(user, 'mail-pw', 'other')
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
     expect(testCalls(calls)).toHaveLength(1)
   })
 
@@ -326,11 +332,11 @@ describe('계정 추가', () => {
     // 응답이 실제로 도착해 테스트가 끝났다(버튼이 다시 눌린다) — 그 뒤에도 결과는 보이지 않고 저장은 막혀 있다
     await waitFor(() => expect(screen.getByTestId('mail-test-button')).not.toHaveAttribute('aria-disabled'))
     expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument()
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
     // 테스트한 값으로 되돌리면 늦게 온 통과 결과가 그 값의 결과로 보인다 — 결과가 버려진 게 아니라 지문으로 가려졌던 것
     await fill(user, 'mail-smtp-host', 'smtp.x.com')
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
-    expect(screen.getByTestId('mail-save-button')).toBeEnabled()
+    expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled')
   })
 
   // WP-1790 — 통과 뒤 다른 빠른 설정을 고르면 호스트·포트가 바뀌어 결과가 무효가 된다(프리셋은 결과를 직접 지우지 않고 지문 비교에 맡긴다).
@@ -344,10 +350,10 @@ describe('계정 추가', () => {
     await fill(user, 'mail-pw', 'app-password')
     await user.click(screen.getByTestId('mail-test-button'))
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
-    expect(screen.getByTestId('mail-save-button')).toBeEnabled()
+    expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled')
     await choose(user, '빠른 설정(provider)', 'Naver')
     await waitFor(() => expect(screen.queryByTestId('mail-test-imap')).not.toBeInTheDocument())
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
   })
 
   // WP-1790 리뷰 후속 — 실패 결과는 연결 칸을 고쳐도 남긴다(고치는 동안 오류를 봐야 한다). 지금 값이 아니라는 보조 문구만 붙고 저장은 그대로 막힌다.
@@ -363,7 +369,7 @@ describe('계정 추가', () => {
     // 성공했던 쪽은 테스트 안 한 값이라 「연결됨」(통과)으로 보이지 않는다
     expect(screen.getByTestId('mail-test-imap')).toHaveTextContent('IMAP 바꾸기 전 값으로 연결됨')
     expect(screen.getByTestId('mail-test-stale')).toHaveTextContent('값을 바꿨습니다 — 다시 테스트하세요.')
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent(
       '값을 바꿨습니다 — 바꾼 값으로 다시 연결 테스트를 해야 저장할 수 있습니다.',
     )
@@ -440,7 +446,7 @@ describe('계정 추가', () => {
     await fill(user, 'mail-smtp-user', 'me@example.com')
     await fill(user, 'mail-pw', 'app-password')
     // 테스트 전 저장 버튼은 비활성.
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(screen.getByTestId('mail-test-button'))
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
@@ -468,7 +474,7 @@ describe('계정 추가', () => {
     await fillImap(user, 'bad')
     await user.click(screen.getByTestId('mail-test-button'))
     expect(await screen.findByTestId('mail-test-result')).toHaveTextContent('인증 실패')
-    expect(screen.getByTestId('mail-save-button')).toBeDisabled()
+    expect(screen.getByTestId('mail-save-button')).toHaveAttribute('aria-disabled', 'true')
   })
 
   // WP-907 — 포트 칸을 비우거나 소수를 넣으면 zod 영어 원문 대신 한국어 안내를 보이고 연결 테스트를 보내지 않는다.
@@ -490,7 +496,7 @@ describe('계정 추가', () => {
     const { user } = await openMail({ tests: [{ imapOk: false, imapError: '인증 실패', smtpOk: true, smtpError: null }, ok] })
     await openAdd(user)
     const save = screen.getByTestId('mail-save-button')
-    expect(save).toBeDisabled()
+    expect(save).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent('저장하려면 먼저 「연결 테스트」로 IMAP·SMTP 연결을 확인하세요.')
     expect(save).toHaveAttribute('aria-describedby', 'mail-save-blocked-reason')
 
@@ -502,7 +508,7 @@ describe('계정 추가', () => {
 
     await user.click(screen.getByTestId('mail-test-button'))
     await waitFor(() => expect(screen.queryByTestId('mail-save-blocked-reason')).not.toBeInTheDocument())
-    expect(save).toBeEnabled()
+    expect(save).not.toHaveAttribute('aria-disabled')
     expect(save).not.toHaveAttribute('aria-describedby')
   })
 
@@ -543,6 +549,42 @@ describe('저장 중 「저장」 단추', () => {
       hold.release()
     })
     await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // 검증이 잠금보다 먼저 돌면 저장 중에 고친 칸의 오류가 뜨고 초점이 그 칸으로 튄다.
+  test('저장 중에 칸을 잘못 고치고 다시 눌러도 검증 오류가 뜨거나 초점이 옮겨 가지 않는다 (WP-3304)', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateGates: [hold.promise] })
+    await openEdit(user)
+    const save = screen.getByTestId('mail-save-button')
+    await user.click(save)
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    await fill(user, 'mail-imap-host', '')
+    await user.click(save)
+    // 검증은 비동기라 오류가 그려질 틈을 준 뒤 본다
+    await settleAbsence(50)
+    expect(screen.queryByText('IMAP 호스트를 입력하세요')).not.toBeInTheDocument()
+    expect(save).toHaveFocus()
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // disabled 가 아니라 aria-disabled 라 누름과 칸의 Enter 가 폼까지 온다 — 폼이 직접 막아야 한다.
+  test('연결 테스트 전에는 「저장」을 누르거나 칸에서 Enter 를 쳐도 요청도 검증 오류도 없다 (WP-3304)', async () => {
+    const { user, calls } = await openMail()
+    await openAdd(user)
+    await user.click(screen.getByTestId('mail-save-button'))
+    await user.click(byId('mail-display'))
+    await user.keyboard('{Enter}')
+    await settleAbsence(50)
+    expect(screen.queryByText('IMAP 호스트를 입력하세요')).not.toBeInTheDocument()
+    // 값을 다 채워도 테스트 전이면 저장되지 않는다
+    await fillImap(user)
+    await user.click(screen.getByTestId('mail-save-button'))
+    await settleAbsence(50)
+    expect(calls).toHaveLength(0)
   })
 })
 
@@ -587,13 +629,6 @@ describe('계정 목록', () => {
     expect(await screen.findByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
     expect(testCalls(calls).map((c) => c.path)).toEqual(['/api/v1/mail/accounts/1/test'])
   })
-
-  /** 계정 1 의 수정 대화상자를 연다 — 비밀번호 없이 바로 저장할 수 있다. */
-  async function openEdit(user: User) {
-    await user.click(within(await screen.findByTestId('mail-account-row-1')).getByRole('button', { name: '수정' }))
-    await screen.findByTestId('mail-account-dialog')
-  }
-  const putCalls = (calls: Call[]) => calls.filter((c) => c.method === 'PUT')
 
   // WP-3270 — 저장 중 단추를 disabled 로 두면 초점이 body 로 떨어진다. aria-disabled 로만 알리고 중복 제출은 코드로 막는다.
   test('저장 중에 다시 누르거나 칸에서 Enter 를 쳐도 요청은 한 번만 나간다 (WP-3270)', async () => {

@@ -8,7 +8,7 @@ import { expect, test } from '../../fixtures/auth.fixture';
 import { mailAccount } from '../../factories/mail.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
-import { gate, resizeAndSettle } from '../../fixtures/wait';
+import { expectStays, gate, resizeAndSettle } from '../../fixtures/wait';
 
 /** 단추의 겉모양(shadow 는 초점 링 포함) — 진행 중 전환(transition-all)이 끝난 뒤에 읽는다. 도중 값을 읽으면 「안 바뀐다」가 거짓 통과한다. */
 const look = (button: Locator) =>
@@ -18,6 +18,16 @@ const look = (button: Locator) =>
     return { background: s.backgroundColor, color: s.color, opacity: s.opacity, shadow: s.boxShadow };
   });
 const setDark = (page: Page, on: boolean) => page.evaluate((v) => document.documentElement.classList.toggle('dark', v), on);
+/** 연결 테스트가 요청까지 가도록 필수 칸을 채운다 */
+const fillRequired = async (page: Page) => {
+  const dialog = page.getByTestId('mail-account-dialog');
+  await dialog.locator('#mail-email').fill('me@example.com');
+  await dialog.locator('#mail-imap-host').fill('imap.x.com');
+  await dialog.locator('#mail-imap-user').fill('me@example.com');
+  await dialog.locator('#mail-smtp-host').fill('smtp.x.com');
+  await dialog.locator('#mail-smtp-user').fill('me@example.com');
+  await dialog.locator('#mail-pw').fill('pw');
+};
 
 test.describe('메일 계정 설정', () => {
   test('목록 비어있을 때 안내 노출 + 추가 다이얼로그 열림', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
@@ -183,8 +193,10 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
 
   // 키 자동 반복과 입력 칸의 암묵적 제출은 실제 브라우저만 만든다 — 실패로 잠금이 풀린 뒤의 반복이 문제다.
   test('저장이 실패하는 동안 Enter 를 누르고 있어도 요청은 1건, 뗐다 다시 누르면 새로 저장한다 (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    let hold = gate();
     await page.route(`**/api/v1/mail/accounts/${account.id}`, async (route) => {
       if (route.request().method() !== 'PUT') return route.fallback();
+      await hold.p;
       await route.fulfill({ status: 500, json: { message: 'server error' } });
     });
     const puts = trackRequests(page, 'PUT', `/api/v1/mail/accounts/${account.id}`);
@@ -198,13 +210,19 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
       return seen;
     });
     const submitCount = () => submits.evaluate((seen) => seen.count);
+    /** 붙든 저장을 실패로 끝낸다 — 저장 중 표시가 그려진 것을 본 뒤에 풀어야, 그려지기 전의 단추를 「끝났다」로 읽지 않는다. */
+    const failSave = async () => {
+      await expect(save).toHaveAttribute('aria-disabled', 'true');
+      hold.release();
+      await expect(save).not.toHaveAttribute('aria-disabled');
+      hold = gate();
+    };
 
     let expected = 0;
     for (const target of [save, dialog.getByLabel('표시 이름(선택)')]) {
       await target.focus();
       await page.keyboard.down('Enter');
-      await puts.waitFor(expected + 1);
-      await expect(save).not.toHaveAttribute('aria-disabled');
+      await failSave();
       // 떼지 않고 다시 down 하면 자동 반복(repeat) 입력으로 간다 — 저장이 실패해 잠금이 풀린 뒤라 잠금이 막아 주지 않는다
       await page.keyboard.down('Enter');
       await page.keyboard.down('Enter');
@@ -214,11 +232,44 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
 
       await page.keyboard.press('Enter');
       expect(await submitCount()).toBe(expected + 2);
-      await puts.waitFor(expected + 2);
-      await expect(save).not.toHaveAttribute('aria-disabled');
+      await failSave();
       expected += 2;
       expect(puts.count()).toBe(expected);
     }
+  });
+
+  // 추가 창은 연결 칸을 고치면 저장 조건이 풀린다 — 그때 disabled 가 되면 실제 브라우저만 초점을 body 로 떨군다.
+  test('추가 창에서 저장 중 연결 칸을 고친 뒤 저장이 실패해도 「저장」이 초점을 지킨다 (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await mockApi(page, 'GET', '/api/v1/mail/oauth/m365/status', { preferred: false });
+    await mockApi(page, 'POST', '/api/v1/mail/accounts/test', { imapOk: true, imapError: null, smtpOk: true, smtpError: null });
+    const hold = gate();
+    await page.route('**/api/v1/mail/accounts', async (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      await hold.p;
+      await route.fulfill({ status: 500, json: { message: 'server error' } });
+    });
+    const posts = trackRequests(page, 'POST', '/api/v1/mail/accounts');
+
+    await page.goto('/settings/mail');
+    await page.getByTestId('mail-add-trigger').click();
+    const dialog = page.getByTestId('mail-account-dialog');
+    await fillRequired(page);
+    await dialog.getByTestId('mail-test-button').click();
+    await expect(dialog.getByTestId('mail-test-imap')).toBeVisible();
+
+    const save = dialog.getByTestId('mail-save-button');
+    await save.press('Enter');
+    await expect(save).toHaveText('저장 중…');
+    await dialog.locator('#mail-imap-host').fill('imap2.example.test');
+    await save.focus();
+    hold.release();
+    await expect(save).toHaveText('저장');
+    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).toBeFocused();
+    // 저장 조건이 풀렸으니 다시 눌러도 요청은 나가지 않는다
+    await page.keyboard.press('Enter');
+    await expectStays(page, posts.count, 1);
+    await expect(save).toBeFocused();
   });
 });
 
@@ -281,17 +332,6 @@ test.describe('연결 테스트 뒤에도 초점이 단추에 남는다 (WP-3259
     await page.getByTestId('mail-add-trigger').click();
     await expect(page.getByTestId('mail-account-dialog')).toBeVisible();
   });
-
-  /** 연결 테스트가 요청까지 가도록 필수 칸을 채운다 */
-  const fillRequired = async (page: Page) => {
-    const dialog = page.getByTestId('mail-account-dialog');
-    await dialog.locator('#mail-email').fill('me@example.com');
-    await dialog.locator('#mail-imap-host').fill('imap.x.com');
-    await dialog.locator('#mail-imap-user').fill('me@example.com');
-    await dialog.locator('#mail-smtp-host').fill('smtp.x.com');
-    await dialog.locator('#mail-smtp-user').fill('me@example.com');
-    await dialog.locator('#mail-pw').fill('pw');
-  };
 
   test('칸을 비운 채 Enter 로 누르면 오류가 떠도 초점이 단추에 남는다', async ({ authenticatedPage: page }) => {
     const button = page.getByTestId('mail-test-button');
