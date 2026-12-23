@@ -26,6 +26,14 @@ async function setup(over: Partial<{ value: string; readOnly: boolean; onSubmitS
   return { onChange, box, user: userEvent.setup() }
 }
 
+/** 고칠 수 있게 연 뒤 연 채로 잠그고 푸는 테스트용 — 같은 편집기를 다시 그리며 readOnly 만 바꾼다. */
+async function setupToggle(value: string) {
+  const ui = (readOnly: boolean) => <InstructionRichEditor value={value} onChange={vi.fn()} readOnly={readOnly} ariaLabel="지시" sourceTitle="t" />
+  const { rerender } = render(ui(false))
+  const box = await screen.findByRole('textbox', { name: '지시' })
+  return { box, setReadOnly: (readOnly: boolean) => rerender(ui(readOnly)) }
+}
+
 /** 편집칸 전체를 고른다 — Ctrl+A(jsdom 은 mac 이 아니라 Mod=Ctrl). */
 function selectAll(box: HTMLElement) {
   fireEvent.keyDown(box, { key: 'a', ctrlKey: true })
@@ -97,6 +105,38 @@ describe('InstructionRichEditor', () => {
     }
     // 원문 보기는 읽기만 하므로 읽기 전용에서도 쓸 수 있다.
     expect(within(bar).getByRole('button', { name: '마크다운 원문' })).toBeEnabled()
+  })
+
+  // tiptap 은 편집할 수 있을 때만 tabindex 를 달아, 잠긴 본문이 Tab 으로 닿지 않고 키보드로 스크롤되지 않던 결함(WP-3297).
+  it('읽기_전용이어도_본문이_Tab_순서에_들어간다', async () => {
+    const { box, user } = await setup({ readOnly: true })
+    expect(box).toHaveAttribute('tabindex', '0')
+    screen.getByRole('button', { name: '마크다운 원문' }).focus()
+    await user.tab()
+    expect(box).toHaveFocus()
+  })
+
+  // 잠길 때 tabindex 가 한순간이라도 빠지면 브라우저가 본문의 초점을 거둔다(WP-3297).
+  it('잠기고_풀리는_동안_tabindex가_한_번도_빠지지_않는다', async () => {
+    const { box, setReadOnly } = await setupToggle('처음')
+    expect(box).toHaveAttribute('tabindex', '0')
+    const set = vi.spyOn(box, 'setAttribute')
+    const remove = vi.spyOn(box, 'removeAttribute')
+    for (const readOnly of [true, false]) {
+      setReadOnly(readOnly)
+      await waitFor(() => expect(box).toHaveAttribute('contenteditable', String(!readOnly)))
+      expect(box).toHaveAttribute('tabindex', '0')
+    }
+    expect(remove).not.toHaveBeenCalledWith('tabindex')
+    for (const [name, v] of set.mock.calls) if (name === 'tabindex') expect(v).toBe('0')
+  })
+
+  // 다 지운 채 잠길 때 본문을 숨기면 초점이 창 밖(body)으로 떨어진다(WP-3297).
+  it('글을_다_지운_채_잠겨도_본문이_숨지_않는다', async () => {
+    const { box, setReadOnly } = await setupToggle('')
+    setReadOnly(true)
+    expect(screen.getByTestId('instruction-empty')).toBeInTheDocument()
+    expect(box.closest('.wiki-editor')).not.toHaveClass('hidden')
   })
 
   it('읽기_전용으로_열면_문서로_알리고_입력란이_아니다', async () => {
@@ -266,14 +306,29 @@ describe('InstructionRichEditor', () => {
     expect(box.textContent).not.toContain('노트')
   })
 
-  it('읽기 전용인데 지시가 비어 있으면 빈 상태 글을 보인다', async () => {
-    await setup({ value: '', readOnly: true })
+  it('읽기 전용인데 지시가 비어 있으면 빈 상태 글을 보이고 본문 설명으로 잇는다', async () => {
+    const { box } = await setup({ value: '', readOnly: true })
     expect(screen.getByTestId('instruction-empty')).toBeTruthy()
+    expect(box).toHaveAccessibleDescription('지시 없음')
   })
 
-  it('고칠 수 있을 때는 비어 있어도 빈 상태 글이 없다', async () => {
-    await setup({ value: '' })
+  it('고칠 수 있을 때는 비어 있어도 빈 상태 글이 없고 본문 설명도 없다', async () => {
+    const { box } = await setup({ value: '' })
     expect(screen.queryByTestId('instruction-empty')).toBeNull()
+    expect(box).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('읽기 전용이어도 지시가 있으면 본문 설명이 없다', async () => {
+    const { box } = await setup({ readOnly: true })
+    expect(box).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('연 채 잠겼다 풀리면 빈 지시의 본문 설명도 붙었다 떨어진다', async () => {
+    const { box, setReadOnly } = await setupToggle('')
+    setReadOnly(true)
+    await waitFor(() => expect(box).toHaveAccessibleDescription('지시 없음'))
+    setReadOnly(false)
+    await waitFor(() => expect(box).not.toHaveAttribute('aria-describedby'))
   })
 
   it('value·onChange가_바뀌는_리렌더에서는_setOptions를_부르지_않고_ariaLabel이_바뀔_때만_부른다', async () => {

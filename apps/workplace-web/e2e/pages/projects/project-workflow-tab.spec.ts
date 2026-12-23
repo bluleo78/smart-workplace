@@ -45,7 +45,7 @@ function gutterNumbers(page: Page) {
 }
 
 /** 실제 라우터가 읽는 등록된 초안과 검증 응답을 스텁한다. */
-async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task') {
+async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task', draftUpdatedAt = '2026-11-22T10:00:00Z') {
   await page.route('**/api/v1/projects/WP', (route) => route.fulfill({
     json: createProject({ id: 7, key: 'WP', viewerRole: 'OWNER' }),
   }))
@@ -55,7 +55,7 @@ async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  r
   await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
     json: {
       id: 42, projectId: 7, name: '작업 정리', enabled: false, activeVersion: null,
-      draftYaml: yaml, draftUpdatedAt: '2026-11-22T10:00:00Z', draftProblems: [],
+      draftYaml: yaml, draftUpdatedAt, draftProblems: [],
     },
   }))
   await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({
@@ -1025,6 +1025,109 @@ test('workflowGraph_instructionEditor_wideBesideAiPanel', { tag: '@layout' }, as
   await dialog.getByRole('button', { name: '저장' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('region', { name: '지시' }).getByText(/## 절차!/)).toBeVisible()
+})
+
+/**
+ * 다른 사람이 저장한 초안을 연결이 돌아오며 다시 받게 한다(나중에 등록한 라우트가 우선).
+ * 화면을 열기 전에 page.clock.install() 을 해 둬야 조회 staleTime 을 시계로 넘길 수 있다.
+ */
+async function refetchDraft(page: Page, draftYaml: string, draftUpdatedAt: string) {
+  await mockWorkflow(page, draftYaml, draftUpdatedAt)
+  await page.clock.fastForward(31_000)
+  await page.context().setOffline(true)
+  await page.context().setOffline(false)
+}
+
+// WP-3297 — 쓰는 중에 창이 읽기 전용으로 잠겨도(노드가 사라진 초안을 다시 받음) 초점이 지시 본문에 남고 키보드로 스크롤된다.
+// 잠김 때 브라우저가 초점을 거두는지와 키 스크롤은 jsdom 이 가려 주지 못해 실제 브라우저로 본다. 다 지운 채 잠겨도 같아야 한다.
+for (const { label, cleared } of [{ label: '쓰는중', cleared: false }, { label: '다지운채', cleared: true }]) {
+  test(`workflowGraph_instructionEditor_keepsFocusWhenLocked_${label}`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    // 조회 staleTime(30초)을 기다리지 않고 넘기려면 화면을 열기 전에 시계를 깔아야 한다
+    await page.clock.install()
+    const paragraphs = Array.from({ length: 60 }, (_, i) => [`      ${i + 1}번째 단계를 읽고 확인한다.`, '']).flat()
+    await mockWorkflow(page, ['name: 작업 정리', 'nodes:', '  review:', '    type: agent_task', '    instructions: |', '      ## 절차', '', ...paragraphs].join('\n'))
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/projects/WP/workflow')
+    await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
+    await page.getByRole('button', { name: '지시 편집' }).click()
+    const dialog = page.getByRole('dialog', { name: 'review 지시' })
+    const input = dialog.getByRole('textbox', { name: '지시' })
+    await input.getByRole('heading', { name: '절차' }).click()
+    if (cleared) {
+      await page.keyboard.press('ControlOrMeta+A')
+      await page.keyboard.press('Delete')
+      await expect(input).toHaveText('')
+    } else {
+      await page.keyboard.type('내 글 ')
+      await expect(input).toContainText('내 글')
+    }
+    await expect(input).toBeFocused()
+
+    // 다른 사람이 review 노드를 없앤 초안을 저장했다
+    await refetchDraft(page, 'name: 작업 정리\nnodes:\n  other:\n    type: agent_task', '2026-11-22T11:00:00Z')
+    await expect(dialog.getByText('이 노드가 사라져 저장할 수 없습니다')).toBeVisible()
+
+    const body = dialog.getByRole('document', { name: '지시' })
+    await expect(body).toBeFocused()
+    if (cleared) return
+
+    const scroller = dialog.locator('.wiki-editor')
+    const scrollTop = () => scroller.evaluate((el) => el.scrollTop)
+    const before = await scrollTop()
+    await page.keyboard.press('PageDown')
+    await expect.poll(scrollTop).toBeGreaterThan(before)
+
+    // 초점이 상자 밖(바닥 「닫기」)일 때의 그림자를 재 두고, Tab 으로 본문에 닿으면 초점 링이 더해지는지 본다
+    const box = dialog.getByTestId('instruction-rich-editor')
+    await dialog.getByRole('button', { name: '닫기' }).focus()
+    const unfocusedShadow = await box.evaluate((el) => getComputedStyle(el).boxShadow)
+    await dialog.getByRole('button', { name: '마크다운 원문' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(body).toBeFocused()
+    await expect(box).not.toHaveCSS('box-shadow', unfocusedShadow)
+
+    // 본문에서 Esc 는 창을 닫는 길이다 — 쓴 글이 있으므로 버릴지 먼저 묻는다
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeVisible()
+  })
+}
+
+// WP-3297 — 한글 조합 중에 잠기면 초점이 본문에 남아 조합이 끝나지 않고, 풀린 뒤 첫 글자가 조합하던 글자를 덮어썼다.
+// 조합(composing) 상태와 그 뒤의 글자 반영은 실제 브라우저에서만 생긴다.
+test('workflowGraph_instructionEditor_keepsComposedTextWhenLocked', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.clock.install()
+  const yaml = ['name: 작업 정리', 'nodes:', '  review:', '    type: agent_task', '    instructions: |', '      ## 절차', '', '      본문'].join('\n')
+  await mockWorkflow(page, yaml)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
+  await page.getByRole('button', { name: '지시 편집' }).click()
+  const dialog = page.getByRole('dialog', { name: 'review 지시' })
+  const input = dialog.getByRole('textbox', { name: '지시' })
+  await input.getByText('본문').click()
+  await page.keyboard.press('End')
+
+  const first = await startImeComposition(page, '한')
+  try {
+    await expect(input).toContainText('본문한')
+    await refetchDraft(page, 'name: 작업 정리\nnodes:\n  other:\n    type: agent_task', '2026-11-22T11:00:00Z')
+    await expect(dialog.getByRole('document', { name: '지시' })).toBeFocused()
+    await first.commit('한')
+  } finally {
+    await first.detach()
+  }
+
+  // 노드가 다시 있는 초안을 받아 풀린 뒤, 본문을 누르지 않고 이어 쓴다
+  await refetchDraft(page, yaml, '2026-11-22T12:00:00Z')
+  await expect(input).toHaveAttribute('contenteditable', 'true')
+  await expect(input).toBeFocused()
+  const second = await startImeComposition(page, '글')
+  try {
+    await second.commit('글')
+  } finally {
+    await second.detach()
+  }
+  await expect(input).toContainText('본문한글')
 })
 
 // 빈 캔버스를 끌어 화면을 옮기기만 해서는 워크플로우 개요가 열리지 않는다(드래그 끝의 click 이 빈 곳 클릭으로 오인되면 안 된다)
