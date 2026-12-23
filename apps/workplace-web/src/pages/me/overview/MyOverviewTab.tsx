@@ -11,8 +11,10 @@ import { StatCard } from '@/components/metrics/StatCard'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMeOverview } from '@/hooks/queries/useMeOverview'
 import { useMeReportLookup } from '@/hooks/queries/useMeReports'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { wikiPagePath } from '@/lib/appUrl'
 import { cn } from '@/lib/utils'
+import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus, useOpenedGroupKey } from '@/pages/projects/hooks/useIssueReturnFocus'
 import type { MeDaySummary, MeOverviewPeriod, MeOverviewResponse, MetricsGranularity } from '@/types/meOverview'
 
 import { EstimateActualCard } from './EstimateActualCard'
@@ -72,6 +74,15 @@ export function MyOverviewTab() {
   const period = parsePeriod(params.get(PERIOD_PARAM))
   const [granularity, setGranularity] = useState<MetricsGranularity>('DAY')
   const query = useMeOverview(period, granularity)
+  // 상세를 닫고 돌아오면 열었던 목록의 항목에 초점을 돌린다(WP-3283). 맡은 이슈 목록은 열었던 타일을 다시 골라야 그 항목이 그려진다.
+  const isMobile = useIsMobile()
+  const openedGroupKey = useOpenedGroupKey()
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  const returnFocus = useIssueReturnFocus({
+    root: rootEl,
+    settled: query.data != null && !query.isFetching,
+    enabled: !isMobile,
+  })
 
   if (query.isError && !query.data)
     return (
@@ -98,7 +109,7 @@ export function MyOverviewTab() {
 
   const data = query.data
   return (
-    <div className="space-y-4" data-testid="overview">
+    <div ref={setRootEl} className={cn('space-y-4', RETURN_FOCUS_RING_CLASS)} data-testid="overview" onClickCapture={returnFocus.onClickCapture}>
       <DaySection day={data.day} />
       <StatCards data={data} />
       <div className="grid gap-4 lg:grid-cols-12">
@@ -108,7 +119,7 @@ export function MyOverviewTab() {
       <WorkProfileCard period={period} />
       {/* 옛 API(배포 중 섞인 파드)의 응답에는 칸이 없다 — 개요 전체를 깨지 않게 카드만 뺀다. */}
       {data.estimateActual && <EstimateActualCard data={data.estimateActual} />}
-      <UpcomingCard upcoming={data.upcoming} today={data.day.today} />
+      <UpcomingCard upcoming={data.upcoming} today={data.day.today} initialGroupKey={openedGroupKey} />
     </div>
   )
 }

@@ -5,7 +5,7 @@
 import { type DragEndEvent, useDndMonitor, useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Inbox, Plus } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { EmptyState } from '@/components/layout/EmptyState';
@@ -44,6 +44,7 @@ import type {
 } from '../../../types/issue';
 import type { ProjectStatus } from '../../../types/projectStatus';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
+import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useKeyboardDropFocus } from '../hooks/useKeyboardDropFocus';
 import { BoardCategoryBand } from './board/BoardCategoryBand';
@@ -157,6 +158,28 @@ function IssueBoardViewInner({
     key: filtersToParams(filters, 'board', groupBy ?? null).toString(),
     refreshing: columns.some(refreshingOf),
   };
+
+  // 상세를 닫고 돌아오면 열었던 카드에 초점을 돌린다(WP-3283). 카드가 빠졌으면 보드 스크롤 영역에 준다.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // 결과가 모두 확정돼야 「빠졌다」·「다른 열·레인으로 옮겨 갔다」고 판정한다. 받아 둔 결과의 재조회가 실패한 것도 확정이다(data 가 남는다).
+  // 첫 조회 실패는 보드 전체가 실패 안내로 바뀌어(아래 failedQueries) 판정할 보드가 없다. 그룹 보드는 마지막 페이지까지(또는 이어 받기 실패까지) 본다.
+  const settledQuery = (q: BoardColumnQuery | typeof groupQuery) =>
+    q.data !== undefined && !q.isFetching && !q.isPlaceholderData;
+  const returnSettled = grouped
+    ? settledQuery(groupQuery) && (!groupHasNext || groupNextError)
+    : columns.every((s) => {
+        const q = columnQueries[s.id];
+        return !q || settledQuery(q);
+      });
+  // 상태 보드는 컬럼마다 페이지를 나눠 받으므로 열 때만큼 이어 받는다. 그룹 보드는 스스로 끝까지 받는다(useFetchAllPages).
+  const returnPager = (groupKey: string | null) => {
+    const q = grouped || groupKey === null ? undefined : columnQueries[Number(groupKey)];
+    if (!q) return null;
+    const loaded = q.data?.pages.reduce((n, p) => n + (p.items?.length ?? 0), 0) ?? 0;
+    return toReturnPager(loaded, q.hasNextPage, q.fetchNextPage);
+  };
+  const { onClickCapture } = useIssueReturnFocus({ root: scrollEl, settled: returnSettled, enabled: !isMobile, pager: returnPager });
+  const returnFocus = { setRoot: setScrollEl, onClickCapture };
 
   // 응답 모양이 예상과 다른 경우(p.items 누락) flatMap 이 [undefined] 를 만들지 못하게 방어.
   // 상태 보드는 모든 컬럼 쿼리를 합친 뒤 id 로 중복 제거하고 아래 byStatusId 에서 it.statusId 로 다시 나눈다 —
@@ -340,7 +363,7 @@ function IssueBoardViewInner({
         <BoardStatusDropMonitor onDragEnd={handleDragEnd} />
         {/* 그룹 보드는 쿼리 하나라 보드 전체를 함께 흐린다(WP-1049) — 진행 막대는 스크롤과 상관없이 보드 위에 보인다. */}
         <RefreshingResults refreshing={groupQuery.isPlaceholderData} className="h-full">
-          <BoardScroll footer={groupFooter('mt-3')} scrollReset={scrollReset}>
+          <BoardScroll footer={groupFooter('mt-3')} scrollReset={scrollReset} returnFocus={returnFocus}>
             <BoardSwimlanes
               columns={columns}
               groups={groups}
@@ -361,12 +384,12 @@ function IssueBoardViewInner({
   }
 
   // 방어 — 호출부 관문(ProjectStatusesGate)이 목록을 받은 뒤에 그리므로 보통 오지 않는다. 범주 컬럼으로 대신 그리지 않는다.
-  if (columns.length === 0) return <BoardScroll />;
+  if (columns.length === 0) return <BoardScroll returnFocus={returnFocus} />;
 
   return (
     <IssueCardMenuContext.Provider value={cardMenu}>
       <BoardStatusDropMonitor onDragEnd={handleDragEnd} />
-      <BoardScroll columnCount={columns.length} band={showCategoryBand} scrollReset={scrollReset}>
+      <BoardScroll columnCount={columns.length} band={showCategoryBand} scrollReset={scrollReset} returnFocus={returnFocus}>
         {showCategoryBand && (
           <BoardCategoryBand
             spans={categorySpans(columns)}
@@ -454,6 +477,7 @@ function BoardScroll({
   columnCount,
   band = false,
   scrollReset,
+  returnFocus,
 }: {
   children?: ReactNode;
   footer?: ReactNode;
@@ -461,11 +485,26 @@ function BoardScroll({
   band?: boolean;
   /** 새 조건(key)의 결과가 모두 들어오면 세로 스크롤을 맨 위로(useScrollTopWhenSettled, WP-1049). 가로 위치는 그대로 둔다. */
   scrollReset?: { key: string; refreshing: boolean };
+  /** 상세를 닫고 돌아왔을 때의 초점 복귀(WP-3283) — 이 스크롤 영역에서 연 카드를 적고, 빠졌으면 여기에 초점을 준다(모바일은 훅이 옮기지 않는다). */
+  returnFocus: { setRoot: (el: HTMLDivElement | null) => void; onClickCapture: (e: React.MouseEvent<HTMLElement>) => void };
 }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const { setRoot, onClickCapture } = returnFocus;
+  const attach = useCallback(
+    (node: HTMLDivElement | null) => {
+      setEl(node);
+      setRoot(node);
+    },
+    [setRoot],
+  );
   useScrollTopWhenSettled(el, scrollReset?.key ?? '', scrollReset?.refreshing ?? false);
   return (
-    <div ref={setEl} className="h-full overflow-auto" data-testid="board-scroll">
+    <div
+      ref={attach}
+      className={cn('h-full overflow-auto', RETURN_FOCUS_RING_CLASS)}
+      data-testid="board-scroll"
+      onClickCapture={onClickCapture}
+    >
       <BoardScrollRootContext.Provider value={el}>
         {columnCount ? (
           <div
@@ -553,6 +592,8 @@ function BoardColumn({
       aria-label={`${status.name} 컬럼`}
       data-testid={`board-col-${status.id}`}
       data-status-id={status.id}
+      // 상세를 닫고 돌아온 보드가 열었던 컬럼을 다시 찾는 표식(WP-3283).
+      data-row-group={String(status.id)}
       className={`min-h-[200px] min-w-0 rounded-md border p-2 ${isOver ? 'bg-accent/30' : ''}`}
     >
       {/* 범주 띠가 있으면 sticky 띠(h-9) 바로 아래에 붙는다 — 세로 스크롤해도 띠와 헤더가 함께 보인다. */}

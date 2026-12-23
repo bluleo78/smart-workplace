@@ -120,3 +120,8 @@ export function visibleTile<K extends string, S>(choice: TileChoice<K, S> | null
   if (choice && (choice.source === source || count(choice.key) > 0)) return choice.key
   return first
 }
+
+/** 고른 타일의 맡은 이슈 목록 묶음 키(data-row-group) — 상세를 닫고 돌아온 화면이 열었던 타일을 되살릴 때도 견준다(WP-3283). */
+export function upcomingGroupKey(tile: string): string {
+  return `upcoming-${tile}`
+}

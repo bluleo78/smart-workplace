@@ -37,6 +37,7 @@ import { failedWithoutData } from '../../../lib/queryFailure';
 import type { CycleProgress } from '../../../types/cycle';
 import { CYCLE_STATUS_LABEL } from '../../../types/cycle';
 import type { IssueFilters, IssueResponse } from '../../../types/issue';
+import { type ReturnPager, toReturnPager } from '../hooks/useIssueReturnFocus';
 import type { OpenRowMenu } from '../hooks/useIssueRowActions';
 import { type ColumnDefs, columnHeadCells } from './issueListColumnDefs';
 import { IssueRow } from './IssueListRow';
@@ -87,6 +88,12 @@ export function CycleSectionSkeletonRows() {
   return <TableSkeletonRows columns={4} rows={3} widths={['w-4', 'w-12', 'w-full', 'w-6']} />;
 }
 
+/** 펼친 구간의 초점 복귀용 상태 — 상세를 닫고 돌아온 목록이 열었던 행을 기다리거나 이어 받는 데 쓴다(WP-3283). */
+export interface CycleSectionReturnState extends ReturnPager {
+  /** 재조회·이어 받기까지 끝난 확정 결과인가. */
+  settled: boolean;
+}
+
 export function IssueCycleSection({
   def,
   expanded,
@@ -107,6 +114,7 @@ export function IssueCycleSection({
   autoLoadMore = true,
   columns,
   onVisibleNumbers,
+  onReturnState,
 }: {
   def: CycleSectionDef;
   expanded: boolean;
@@ -141,6 +149,8 @@ export function IssueCycleSection({
   columns: ColumnDefs;
   /** 이 구간이 화면에 그리는 이슈 번호(위→아래 순서)를 알린다 — 접힌 구간은 빈 배열. 고른 이슈를 화면 순서로 내보내려는 목록이 쓴다(WP-2313). */
   onVisibleNumbers?: (sectionKey: string, numbers: number[]) => void;
+  /** 초점 복귀용 상태를 알린다 — 접히거나 사라지면 null. */
+  onReturnState?: (sectionKey: string, state: CycleSectionReturnState | null) => void;
 }) {
   const bodyId = useId();
   // 모바일은 @container·가로 스크롤이 없어 헤더·「더 보기」에 sticky/cqw 폭을 주지 않는다(sectionVisible 주석 참고).
@@ -260,6 +270,27 @@ export function IssueCycleSection({
     return () => onVisibleNumbers?.(defKey, []);
   }, [onVisibleNumbers, defKey, expanded, gathering, rows]);
 
+  // 초점 복귀용 상태(WP-3283) — 값이 바뀔 때만 새 객체를 만들어 목록이 되풀이해 다시 그려지지 않게 한다.
+  // 첫 조회 실패(받는 중이 아님)도 확정이다 — 미확정으로 두면 목록 어디에도 초점을 주지 못한다. 실패하면 hasNext 가 없어 collecting 은 꺼진다.
+  const returnSettled = (!!query?.data || !!query?.isError) && !fetchBusy && !placeholder && !collecting;
+  // 묶기용 자동 이어 받기 중에는 그쪽에 맡긴다.
+  const canLoadMore = hasNext && !collecting;
+  const loadedCount = items.length;
+  const returnState = useMemo<CycleSectionReturnState | null>(
+    () =>
+      expanded
+        ? {
+            settled: returnSettled,
+            ...toReturnPager(loadedCount, canLoadMore, fetchNextPage),
+          }
+        : null,
+    [expanded, returnSettled, loadedCount, canLoadMore, fetchNextPage],
+  );
+  useEffect(() => {
+    onReturnState?.(defKey, returnState);
+    return () => onReturnState?.(defKey, null);
+  }, [onReturnState, defKey, returnState]);
+
   const active = cycle?.status === 'ACTIVE';
   const title = cycle ? cycle.name : '백로그';
   // 남은 일수는 진행 중 사이클에만 의미가 있다(예정·완료는 기간만).
@@ -310,6 +341,8 @@ export function IssueCycleSection({
     <section
       ref={setNodeRef}
       data-testid={`list-cycle-section-${def.key}`}
+      // 묶음 표식 — 상세에서 돌아올 때 열었던 구간의 행을 다시 찾는다(WP-3283).
+      data-row-group={def.key}
       data-drop-target={dropTarget ? 'true' : undefined}
       data-drop-blocked={blocked ? 'true' : undefined}
       data-active={active ? 'true' : undefined}

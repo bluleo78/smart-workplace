@@ -3,11 +3,13 @@ import { Bot } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { MENU_ORIGIN_ATTR } from '@/components/overlay/useMenuFocusReturn'
+import { formatIssueKey } from '@/lib/issueKey'
 import { cn } from '@/lib/utils'
 import type { Upcoming, UpcomingItem } from '@/types/meOverview'
 
 import { OverviewCard } from './OverviewCard'
-import { type TileChoice, upcomingDueLabel, visibleTile } from './overviewModel'
+import { type TileChoice, upcomingDueLabel, upcomingGroupKey, visibleTile } from './overviewModel'
 
 type TileKey = 'overdue' | 'dueSoon' | 'waiting' | 'other'
 
@@ -50,8 +52,20 @@ function AiTags({ names, className }: { names: string[]; className?: string }) {
 }
 
 /** 맡은 이슈 — 열린 이슈 수, 타일 넷(누르면 아래 상위 3건이 바뀐다), 「할당 탭에서 보기」. 기간과 무관. 개요 화면의 마지막 카드다. */
-export function UpcomingCard({ upcoming, today }: { upcoming: Upcoming; today: string }) {
-  const [choice, setChoice] = useState<TileChoice<TileKey, Upcoming> | null>(null)
+export function UpcomingCard({
+  upcoming,
+  today,
+  initialGroupKey,
+}: {
+  upcoming: Upcoming
+  today: string
+  /** 상세를 닫고 돌아온 화면이 열었던 묶음 키 — 그 묶음의 타일을 골라 둔 채 시작한다(WP-3283). 다른 목록의 키면 무시한다. */
+  initialGroupKey?: string | null
+}) {
+  const [choice, setChoice] = useState<TileChoice<TileKey, Upcoming> | null>(() => {
+    const key = TILES.find((t) => upcomingGroupKey(t.key) === initialGroupKey)?.key
+    return key ? { key, source: upcoming } : null
+  })
   // 렌더 중에 데이터에서 파생한다 — 처음 값만 state 로 고정하면 데이터가 바뀌어도 빈 타일에 머문다.
   const tile = visibleTile(choice, upcoming, (k) => upcoming[k], firstTile(upcoming))
   const items = TOP_OF[tile](upcoming)
@@ -95,13 +109,14 @@ export function UpcomingCard({ upcoming, today }: { upcoming: Upcoming; today: s
           {items.length === 0 ? (
             <p className="py-3 text-center text-xs text-muted-foreground">해당하는 이슈가 없습니다</p>
           ) : (
-            <ul className="divide-y divide-border" data-testid="overview-upcoming-list">
+            <ul className="divide-y divide-border" data-testid="overview-upcoming-list" data-row-group={upcomingGroupKey(tile)}>
               {items.map((i) => {
                 const due = upcomingDueLabel(i, today)
                 return (
-                  <li key={i.issueId}>
+                  <li key={i.issueId} {...{ [MENU_ORIGIN_ATTR]: formatIssueKey(i.projectKey, i.number) }}>
                     <Link
                       to={`/projects/${i.projectKey}/issues/${i.number}`}
+                      data-row-title=""
                       className="flex items-center gap-3 rounded px-1 py-2 text-sm hover:bg-muted/50"
                     >
                       {/* 좁은 폭(모바일)에선 제목이 우선 — 키 칸을 줄이고 AI 태그를 숨긴다(390px 에서 제목이 「모바일 …」로 잘렸다). */}

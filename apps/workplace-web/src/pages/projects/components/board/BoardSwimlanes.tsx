@@ -184,7 +184,8 @@ function Lane({
     else byStatus.set(it.statusId, [it]);
   }
   return (
-    <section aria-label={`${group.label} 레인`} data-testid={laneTestId(group.key)} className="flex flex-col gap-2">
+    // data-row-group — 같은 카드가 여러 레인에 보일 수 있어, 상세를 닫고 돌아온 보드가 열었던 레인의 카드를 가려 초점을 준다(WP-3283, useIssueReturnFocus).
+    <section aria-label={`${group.label} 레인`} data-testid={laneTestId(group.key)} data-row-group={group.key} className="flex flex-col gap-2">
       <div className="border-b pb-1.5">
         {/* sticky left — 가로로 굴려도 레인 이름·개수·요약이 보인다. 아래 칸과 겹치지 않아 z 는 낮게 둔다. */}
         <div className="sticky left-0 z-10 flex w-fit max-w-full items-center gap-2 bg-background pr-2">

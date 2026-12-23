@@ -318,6 +318,8 @@ export function IssueCard({
           to={linkTo}
           aria-label={`${identifier} ${issue.title} 상세 보기`}
           data-testid={`issue-card-${issue.number}-link`}
+          // 상세를 닫고 돌아왔을 때 초점을 받는 대표 링크(WP-3283) — 카드 안 부모 칩 링크와 가른다.
+          data-row-title=""
           className="absolute inset-0"
         />
       )}

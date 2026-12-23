@@ -8,10 +8,11 @@ import '@/pages/projects/personal/PersonalProjectDetail'
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { resetIssueOriginForTest } from '@/hooks/useIssueOrigin'
 import { resetIssueReturnFocusForTest } from '@/pages/projects/hooks/useIssueReturnFocus'
+import { stubFirstVisitSentinel } from '@/test/firstVisitSentinel'
 import { goBack, settleHistory } from '@/test/history'
 import { issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
@@ -142,6 +143,9 @@ describe('이슈 상세를 닫으면 열었던 목록 행으로 초점 복귀 (W
   beforeEach(() => {
     resetIssueReturnFocusForTest()
     resetIssueOriginForTest()
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   test('개인 프로젝트 이슈를 Enter 로 열고 Esc 로 닫으면 /issues 의 그 행 링크에 초점이 돌아온다', async () => {
@@ -329,6 +333,26 @@ describe('이슈 상세를 닫으면 열었던 목록 행으로 초점 복귀 (W
     const view = renderPage('/projects/WP/issues', { handlers })
     await screen.findByTestId('issue-row-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
     fireEvent.click(screen.getByTestId('issue-row-2-title-cell'), { metaKey: true })
+    await escapeFromDetail(view)
+
+    await waitFor(() => expect(document.activeElement).toBe(titleLink('WP-2')))
+  })
+
+  test('캐시가 비어 첫 페이지만 돌아오면 이어 받아 2페이지 행에 초점이 돌아온다', async () => {
+    const stopScrolling = stubFirstVisitSentinel()
+    const { handlers } = api([FIRST, SECOND])
+    // 앞선 핸들러가 이긴다 — 첫 페이지는 첫째, 다음 페이지(cursor)는 둘째.
+    const paged = http.get('/api/v1/projects/WP/issues', ({ request }) =>
+      new URL(request.url).searchParams.get('cursor')
+        ? HttpResponse.json(createIssueSearchResponse([SECOND], null))
+        : HttpResponse.json(createIssueSearchResponse([FIRST], 'p2')),
+    )
+    const view = renderPage('/projects/WP/issues', { handlers: [paged, ...handlers] })
+    await screen.findByTestId('issue-row-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    stopScrolling()
+    await openRow(view, 'WP-2')
+    await detailShown()
+    view.queryClient.removeQueries({ queryKey: ['issues', 'search'] })
     await escapeFromDetail(view)
 
     await waitFor(() => expect(document.activeElement).toBe(titleLink('WP-2')))
