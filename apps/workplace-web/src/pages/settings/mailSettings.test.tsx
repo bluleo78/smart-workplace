@@ -61,6 +61,8 @@ type Opts = {
   startStatuses?: number[]
   /** 연결 테스트 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼내 그 값이 풀릴 때까지 응답을 미룬다(WP-1770). */
   testGates?: Array<Promise<void>>
+  /** 계정 생성(POST) 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3304). */
+  createGates?: Array<Promise<void>>
   /** 계정 수정(PUT) 응답 상태 — 부를 때마다 앞에서 하나씩 꺼낸다(비면 200, WP-3270). */
   updateStatus?: number[]
   /** 계정 수정(PUT) 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3270). */
@@ -70,7 +72,7 @@ type Opts = {
 }
 
 /** 메일 계정 화면을 띄운다 — 서버 목록은 상태로 들고 생성·삭제·AI 토글을 반영한다. 쓰기 요청은 calls 에 쌓인다. */
-async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [] }: Opts = {}) {
+async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [], createGates = [] }: Opts = {}) {
   let list = [...accounts]
   const calls: Call[] = []
   const record = async (request: Request) => {
@@ -108,6 +110,7 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
       }),
       http.post('/api/v1/mail/accounts', async ({ request }) => {
         await record(request)
+        await createGates.shift()
         const created = account()
         list = [created]
         return HttpResponse.json(created)
@@ -516,6 +519,33 @@ describe('계정 추가', () => {
   })
 })
 
+describe('저장 중 「저장」 단추', () => {
+  // WP-3304 — 추가 모드는 저장 중 연결 칸을 고치면 저장 조건이 풀린다. 그때 disabled 가 겹치면 두 번 흐려지고 초점이 떨어진다.
+  test('저장 중에 연결 칸을 고쳐도 「저장」은 disabled 가 되지 않고, 다시 눌러도 요청은 한 번이다 (WP-3304)', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ createGates: [hold.promise] })
+    const postCalls = () => calls.filter((c) => c.method === 'POST' && c.path === '/api/v1/mail/accounts')
+    await openAdd(user)
+    await fillImap(user)
+    await user.click(screen.getByTestId('mail-test-button'))
+    await screen.findByTestId('mail-test-imap')
+    const save = screen.getByTestId('mail-save-button')
+    await user.click(save)
+    await waitFor(() => expect(postCalls()).toHaveLength(1))
+    await fill(user, 'mail-imap-host', 'imap.y.com')
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(save).not.toBeDisabled()
+    await user.click(save)
+    // 두 번째 제출이 요청까지 갔다면 기록될 틈을 준 뒤 센다
+    await settleAbsence(50)
+    expect(postCalls()).toHaveLength(1)
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+})
+
 describe('계정 목록', () => {
   test('전역 개인 비서 토글을 켜면 PATCH /ai-enabled 를 보내고 토스트를 띄운다', async () => {
     const { user, calls } = await openMail({ accounts: [account({ aiEnabled: false })] })
@@ -641,6 +671,18 @@ describe('계정 목록', () => {
     await user.click(save)
     await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
     expect(putCalls(calls)).toHaveLength(2)
+  })
+
+  // WP-3304 — 누르고 있는 Enter 는 저장·테스트가 끝날 때마다 다시 시작시킨다. 폼에서 반복 입력만 버린다(입력 칸의 암묵적 제출 포함).
+  test('Enter 자동 반복은 저장 단추와 입력 칸에서 버리고, 첫 Enter 와 다른 키 반복은 그대로 둔다 (WP-3304)', async () => {
+    const { user } = await openMail({ accounts: [account()] })
+    await openEdit(user)
+    // fireEvent 는 preventDefault 되면 false 를 돌려준다
+    for (const el of [screen.getByTestId('mail-save-button'), byId('mail-display'), screen.getByTestId('mail-test-button')]) {
+      expect(fireEvent.keyDown(el, { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(el, { key: 'Enter' })).toBe(true)
+    }
+    expect(fireEvent.keyDown(byId('mail-display'), { key: 'Backspace', repeat: true })).toBe(true)
   })
 
   test('계정 삭제는 확인 대화상자 뒤에만 실행되고, 취소하면 행이 남는다 (#182)', async () => {
@@ -1019,6 +1061,20 @@ describe('Outlook 연결 팝업', () => {
     expect(dialog).toHaveFocus()
     await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
     expect(screen.getByRole('button', { name: '다시 시도' })).toHaveFocus()
+  })
+
+  // WP-3304 — 초점만 받고 역할·이름·링이 없으면 키보드·스크린리더 사용자는 초점이 어디 있는지 모른다.
+  test('인증 중 초점을 받는 안내 묶음은 이름 있는 그룹이고, IMAP 에서는 그룹이 아니다 (WP-3304)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { user } = await openOutlook()
+    await pressByKeyboard(user, 'Outlook 계정 연결')
+    await screen.findByText(/Microsoft 창에서 인증을 진행하세요/)
+    const group = screen.getByRole('group', { name: 'Outlook 계정 연결' })
+    expect(group).toHaveFocus()
+    expect(group).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-ring')
+    // IMAP 의 빈 상자는 읽을 것이 없으니 이름 붙은 그룹이 아니어야 한다
+    await choose(user, '공급자', 'IMAP (앱 비밀번호)')
+    expect(screen.queryByRole('group', { name: 'Outlook 계정 연결' })).not.toBeInTheDocument()
   })
 
   // 단추가 사라지지 않는 경로 — 고치기 전에도 통과하는 고정용.

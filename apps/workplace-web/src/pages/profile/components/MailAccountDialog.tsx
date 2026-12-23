@@ -406,7 +406,17 @@ export function MailAccountDialog({
         </DialogHeader>
 
         {/* noValidate — 이메일 칸(type=email)의 브라우저 기본 검증이 제출을 먼저 막아 zod 의 한국어 안내 대신 말풍선만 뜨고 화면엔 문구가 남지 않았다(WP-912). 검증은 zod 스키마가 한다. */}
-        <form noValidate onSubmit={form.handleSubmit(onSubmit)} onChange={pinProvider} className="space-y-3">
+        {/* onKeyDown — Enter 를 누르고 있으면 자동 반복마다 click·암묵적 제출(입력 칸)이 나와, 저장이 실패할 때마다·연결 테스트가 끝날 때마다
+            다시 시작된다. 단추마다가 아니라 폼 한 곳에서 반복 입력만 버린다(WP-3259·WP-3304). */}
+        <form
+          noValidate
+          onSubmit={form.handleSubmit(onSubmit)}
+          onChange={pinProvider}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.repeat) e.preventDefault();
+          }}
+          className="space-y-3"
+        >
           {/* 선택칸 이름은 FormField 라벨(label[for])에서 온다 — aria-label 을 달면 보이는 라벨을 덮는다(WP-1772) */}
           {/* 추가 모드에서만 공급자 선택 드롭다운 표시 — 수정 모드는 기존 공급자 고정 */}
           {!isEdit && (
@@ -436,11 +446,16 @@ export function MailAccountDialog({
               리전과 내용이 같은 렌더에 생기면 스크린리더가 안내를 건너뛰기 때문이다(WP-1901 리뷰 반려).
               내용이 없는 IMAP 에서는 이 래퍼가 흐름에서 빠진다(sr-only) — 빈 리전이 공급자 칸과 IMAP 칸 사이
               간격을 더 만들지 않고, 안의 리전은 계속 role=status 로 남아 전환 뒤에도 같은 노드다(WP-1934). */}
-          {/* tabIndex=-1 — 인증 중 단추가 사라진 동안 초점을 받아 두는 자리(WP-3270). 탭 순서에는 들지 않는다. */}
+          {/* tabIndex=-1 — 인증 중 단추가 사라진 동안 초점을 받아 두는 자리(WP-3270). 탭 순서에는 들지 않는다.
+              초점을 받으므로 무엇에 있는지 보이고 읽히게 이름 있는 그룹 + 초점 링을 둔다. IMAP 에서는 빈 상자라 달지 않는다(WP-3304). */}
           <div
             ref={oauthGroupRef}
             tabIndex={-1}
-            className={isOAuth ? 'space-y-4 py-2 outline-none' : 'sr-only'}
+            role={isOAuth ? 'group' : undefined}
+            aria-label={isOAuth ? 'Outlook 계정 연결' : undefined}
+            className={
+              isOAuth ? 'space-y-4 rounded-md py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring' : 'sr-only'
+            }
           >
             {/* 오류 두 개는 polite 리전 밖 — 같은 안내가 alert·status 두 경로로 두 번 읽히지 않게 (WP-1901) */}
             {isOAuth && oauthPhase === 'blocked' && (
@@ -692,10 +707,6 @@ export function MailAccountDialog({
                   onClick={() => void onTest()}
                   disabled={saving}
                   aria-disabled={testing || undefined}
-                  // Enter 를 누르고 있으면 자동 반복마다 click 이 나와 테스트가 끝날 때마다 새로 시작된다 — 반복 입력은 버린다(WP-3259)
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && e.repeat) e.preventDefault();
-                  }}
                   className="aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground aria-disabled:hover:bg-background aria-disabled:hover:text-muted-foreground dark:aria-disabled:hover:bg-input/30"
                   data-testid="mail-test-button"
                 >
@@ -710,12 +721,14 @@ export function MailAccountDialog({
                     취소
                   </Button>
                   {/* 저장 중에는 disabled 대신 aria-disabled — disabled 는 누른 단추의 초점을 body 로 떨군다(WP-3270). 중복 제출은 onSubmit 이 막는다.
-                      pointer-events 는 막지 않는다 — 막으면 누름이 뒤의 대화상자로 새어 단추가 초점을 잃는다. */}
+                      저장 중 연결 칸을 고쳐 저장 조건이 풀려도 disabled 를 겹치지 않는다(두 번 흐려지고 초점이 떨어진다, WP-3304).
+                      pointer-events 는 막지 않는다 — 막으면 누름이 뒤의 대화상자로 새어 단추가 초점을 잃는다.
+                      흐리기는 배경색으로만 — opacity 는 초점 링까지 흐려 대비 3:1(WP-3227·WP-3259)을 깬다(WP-3304). */}
                   <Button
                     type="submit"
-                    disabled={!canSave}
+                    disabled={!saving && !canSave}
                     aria-disabled={saving || undefined}
-                    className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                    className="aria-disabled:cursor-not-allowed aria-disabled:bg-primary/50 aria-disabled:hover:bg-primary/50"
                     aria-describedby={saveBlockedReason ? 'mail-save-blocked-reason' : undefined}
                     data-testid="mail-save-button"
                   >
