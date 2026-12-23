@@ -3,6 +3,7 @@
 // 푸시 지원 상태·구독 함수는 브라우저 API 라 vi.mock 으로 제어하고, 서버 config 만 MSW 로 준다.
 import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { PushPromptBanner } from '@/components/layout/PushPromptBanner'
@@ -29,6 +30,15 @@ function denyOnEnable() {
   vi.mocked(enablePush).mockImplementation(async () => {
     vi.mocked(getPushSupport).mockReturnValue('denied')
     throw new Error('PERMISSION_DENIED')
+  })
+}
+
+/** 켜기가 구독 단계에서 실패해 권한만 허용(granted)된 상태가 되게 한다. */
+function failOnEnable() {
+  vi.mocked(getPushSupport).mockReturnValue('default')
+  vi.mocked(enablePush).mockImplementation(async () => {
+    vi.mocked(getPushSupport).mockReturnValue('granted')
+    throw new Error('boom')
   })
 }
 
@@ -66,6 +76,19 @@ function renderInboxWithBanner() {
       ...inboxSupportHandlers(),
     ],
   })
+}
+
+/** 알림 창을 닫았다 여는 것처럼 배너만 언마운트·다시 마운트한다(QueryClient 는 남는다). */
+function ReopenableBanner() {
+  const [open, setOpen] = useState(true)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)}>
+        알림 창
+      </button>
+      {open && <PushPromptBanner />}
+    </>
+  )
 }
 
 /** 배너를 띄운다. onNavigate 스파이를 함께 돌려준다. */
@@ -305,11 +328,7 @@ describe('PushPromptBanner', () => {
   const gone = () => waitFor(() => expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument())
 
   test('켜기에 실패한 뒤 보관함에 다녀와도 배너가 남아 다시 누를 수 있다 (WP-3279)', async () => {
-    vi.mocked(getPushSupport).mockReturnValue('default')
-    vi.mocked(enablePush).mockImplementation(async () => {
-      vi.mocked(getPushSupport).mockReturnValue('granted')
-      throw new Error('boom')
-    })
+    failOnEnable()
     const { user } = renderInboxWithBanner()
     await user.click(await screen.findByTestId('push-prompt-enable'))
     await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(1))
@@ -392,5 +411,76 @@ describe('PushPromptBanner', () => {
     await act(async () => resolve())
     await gone()
     expect(other).toHaveFocus()
+  })
+
+  test('켜기에 실패한 뒤 배너를 새로 열어도 남고, 성공하면 실패 표시를 지운다 (WP-3279)', async () => {
+    failOnEnable()
+    const first = renderBanner()
+    await first.user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    vi.mocked(enablePush).mockResolvedValue(undefined)
+    const second = renderBanner()
+    await second.user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(localStorage.getItem('pushPromptDismissed')).toBe('1'))
+    expect(localStorage.getItem('pushPromptEnableAttempted')).not.toBe('1')
+  })
+
+  test('켜기에 실패한 뒤 배너를 닫으면 실패 표시를 지운다 (WP-3279)', async () => {
+    failOnEnable()
+    const { user } = renderBanner()
+    await user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(localStorage.getItem('pushPromptEnableAttempted')).toBe('1'))
+    await user.click(screen.getByTestId('push-prompt-dismiss'))
+    expect(localStorage.getItem('pushPromptEnableAttempted')).toBe('0')
+  })
+
+  test('요청 중 배너가 닫혔다가(알림 창 닫기) 실패해도 다시 열면 남는다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const reject = holdEnablePush()
+    const first = renderBanner()
+    await first.user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(1))
+    first.unmount()
+    vi.mocked(getPushSupport).mockReturnValue('granted')
+    await act(async () => reject(new Error('boom')))
+
+    renderBanner()
+    expect(await screen.findByTestId('push-prompt-enable')).toBeInTheDocument()
+  })
+
+  test('요청 중에 다시 연 배너는 단추를 잠그고, 열지 않은 사이 성공해도 시도 표시를 지운다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const resolve = holdEnablePushSuccess()
+    const { user } = renderScreen(<ReopenableBanner />, { handlers })
+    await user.click(await screen.findByTestId('push-prompt-enable'))
+    await waitFor(() => expect(enablePush).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByText('알림 창'))
+    await user.click(screen.getByText('알림 창'))
+
+    const button = await screen.findByTestId('push-prompt-enable')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await user.click(button)
+    expect(enablePush).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByText('알림 창'))
+
+    await act(async () => resolve())
+    await waitFor(() => expect(localStorage.getItem('pushPromptEnableAttempted')).toBeNull())
+  })
+
+  test('키보드로 켠 뒤 보관함으로 옮기면 성공해도 초점을 보관함 탭으로 가져가지 않는다 (WP-3279)', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const resolve = holdEnablePushSuccess()
+    const { user } = renderInboxWithBanner()
+    const button = await screen.findByTestId('push-prompt-enable')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(screen.getByTestId('inbox-tab-archive'))
+    screen.getByTestId('inbox-tab-archive').blur()
+    await act(async () => resolve())
+    await waitFor(() => expect(localStorage.getItem('pushPromptDismissed')).toBe('1'))
+    expect(document.body).toHaveFocus()
   })
 })

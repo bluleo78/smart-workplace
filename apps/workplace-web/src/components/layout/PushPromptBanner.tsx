@@ -3,15 +3,17 @@
 // - 권한 미결정 + 미구독: 「알림 켜기」 유도
 // - 권한 거부(denied): 차단 안내 + 「알림 설정」 링크(WP-1933). 클릭으로 거부당해도 조용히 사라지지 않고 안내로 바뀐다.
 // - 켜기 실패: 권한은 허용됐는데 구독이 실패해도(granted) 요청 중·실패 뒤에는 배너를 남겨 다시 누를 수 있게 한다(WP-3279).
+//   알림 창을 닫거나 새로고침해도 남게 시도 표시를 컴포넌트 밖(localStorage)에 두고, 구독에 성공(useEnablePush)하거나 배너를 닫으면 지운다.
 // 거부 안내는 role=status 로 공지하고, 키보드로 눌러 거부되면 사라진 단추 대신 「알림 설정」 링크로 초점을 잇는다(WP-3266).
 // 키보드로 켜기에 성공하거나 X 로 닫아 배너가 사라지면 선택된 인박스 탭으로 초점을 잇는다(WP-3279).
 // 닫음(X)은 구독 성공·사용자가 X 를 누른 경우에만 저장한다 — 거부·실패에 영구 닫음을 남기면 다시 켤 길이 막힌다.
+import { useIsMutating } from '@tanstack/react-query'
 import { BellRing, X } from 'lucide-react'
-import { useId, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { selectedInboxTab } from '@/components/layout/inboxFocus'
-import { useDevicePush, useEnablePush, usePushConfig } from '@/hooks/queries/usePush'
+import { PUSH_ENABLE_ATTEMPT_KEY, pushKeys, useDevicePush, useEnablePush, usePushConfig } from '@/hooks/queries/usePush'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { requestPushPermission } from '@/lib/push/subscription'
@@ -22,12 +24,14 @@ const DISMISS_KEY = 'pushPromptDismissed'
 // 「알림 켜기」·「알림 설정」 공통 모양 — 보이는 크기는 작게 두고 보이지 않는 ::after 로 터치 영역을 44px 이상으로 넓힌다(WP-922).
 const ACTION_CLASS = "relative font-medium text-primary hover:underline after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-['']"
 
-// hidden: 보관함 보기처럼 잠시 감출 때 쓴다 — 언마운트하면 「켜기를 시도했다」는 상태가 사라져 실패 뒤 다시 누를 단추를 잃는다(WP-3279).
+// hidden: 보관함 보기처럼 잠시 감출 때 쓴다 — 언마운트하면 요청의 성공 콜백(닫음 저장)과 초점 복원을 잃는다(WP-3279).
 export function PushPromptBanner({ onNavigate, hidden = false }: { onNavigate?: () => void; hidden?: boolean }) {
   const config = usePushConfig()
   const device = useDevicePush()
   const enablePush = useEnablePush()
   const [dismissed, , setDismissed] = usePersistentToggle(DISMISS_KEY, false)
+  // 이 배너에서 켜기를 시도했는지 — 누를 때 적어 둔다(언마운트되면 실패 콜백이 오지 않는다). 그때만 granted 상태에서도 남긴다(처음부터 granted 면 띄우지 않는다).
+  const [attempted, , setAttempted] = usePersistentToggle(PUSH_ENABLE_ATTEMPT_KEY, false)
 
   const messageId = useId()
   const settingsLinkRef = useRef<HTMLAnchorElement>(null)
@@ -37,11 +41,11 @@ export function PushPromptBanner({ onNavigate, hidden = false }: { onNavigate?: 
   // 지원 상태는 렌더마다 다시 읽는다 — 「알림 켜기」가 거부로 끝나면 뮤테이션 상태 변화(pending → error)로 다시 그려지며 안내형으로 바뀐다.
   const support = ready ? getPushSupport() : null
   const denied = support === 'denied'
-  // WP-3279: 이 배너에서 켜기를 시도했는지(요청 중·실패) — 그때만 granted 상태에서도 남긴다(처음부터 granted 면 띄우지 않는다).
-  const tried = enablePush.isPending || enablePush.isError
+  // WP-3279: 배너를 닫았다 다시 열어도 앞선 요청이 도는 동안은 잠근다 — isPending 은 언마운트된 옛 관찰자의 것이라 보이지 않는다.
+  const pending = useIsMutating({ mutationKey: pushKeys.enable }) > 0
   // 거부 안내는 구독과 무관하게 보이고, 그 밖에는 미구독일 때만 「알림 켜기」를 보인다.
   const visible =
-    denied || ((support === 'default' || (support === 'granted' && tried)) && device.data?.subscribed === false)
+    denied || ((support === 'default' || (support === 'granted' && attempted)) && device.data?.subscribed === false)
 
   // WP-3266·WP-3279: 켜기 단추가 사라지면 초점을 잇는다 — 거부면 「알림 설정」 링크, 성공(배너가 사라짐)이면 인박스 탭.
   // 끝의 기준을 isPending 이 아니라 거부·표시 여부로 두는 까닭 — 거부가 즉시 끝나면 진행 중 상태가 한 번도 그려지지 않는다.
@@ -52,11 +56,21 @@ export function PushPromptBanner({ onNavigate, hidden = false }: { onNavigate?: 
   // WP-3279: X 로 닫을 때의 복원. 켜기용과 합치지 않는 까닭 — 거부 안내 상태에서는 켜기용 active 가 이미 false 라 닫아도 돌지 않는다.
   const closeFocus = useRestoreFocusAfterAction({ active: visible, getTarget: selectedInboxTab })
 
+  // 감춘 동안 성공하면 켜기용 표지가 보관함 탭으로 초점을 옮긴다 — 감추는 순간 거둔다.
+  const clearFocus = focus.clear
+  useEffect(() => {
+    if (hidden) clearFocus()
+  }, [hidden, clearFocus])
+
   if (hidden || !ready || !visible) return null
 
-  const dismiss = () => setDismissed(true)
+  const dismiss = () => {
+    setAttempted(false)
+    setDismissed(true)
+  }
   const onEnable = () => {
     // requestPushPermission() 은 사용자 동작(클릭) 안에서 동기로 불러야 권한 창이 뜬다.
+    setAttempted(true)
     enablePush.mutate(
       { vapidPublicKey: key, permission: requestPushPermission() },
       {
@@ -94,8 +108,8 @@ export function PushPromptBanner({ onNavigate, hidden = false }: { onNavigate?: 
           className={`${ACTION_CLASS} aria-disabled:cursor-default aria-disabled:text-muted-foreground aria-disabled:hover:no-underline`}
           // WP-3266: 네이티브 disabled 는 초점을 body 로 떨어뜨린다 — aria-disabled 로 잠그고, 요청 중에는 누름 처리를 아예 달지 않는다
           // (요청 중 마우스로 다시 눌러도 키보드로 눌렀다는 표지가 지워지지 않는다).
-          aria-disabled={enablePush.isPending || undefined}
-          {...(enablePush.isPending ? {} : focus.triggerProps(onEnable))}
+          aria-disabled={pending || undefined}
+          {...(pending ? {} : focus.triggerProps(onEnable))}
           data-testid="push-prompt-enable"
         >
           알림 켜기

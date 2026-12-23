@@ -6,12 +6,18 @@ import { toast } from 'sonner'
 import { pushApi } from '../../api/push'
 import { handleApiError } from '../../lib/api-error'
 import { currentSubscription, disablePush, enablePush } from '../../lib/push/subscription'
+import { writeStored } from '../../lib/storageWithFallback'
 
 export const pushKeys = {
   all: ['push'] as const,
   config: ['push', 'config'] as const,
   device: ['push', 'device'] as const,
+  enable: ['push', 'enable'] as const,
 }
+
+// 인박스 배너의 「켜기를 눌렀는데 아직 성공하지 못했다」 표시(WP-3279). 배너가 언마운트된 사이의 성공·설정 화면에서 켠 것도
+// 지워야 해서 훅 수준 onSuccess 에서 지운다.
+export const PUSH_ENABLE_ATTEMPT_KEY = 'pushPromptEnableAttempted'
 
 export function usePushConfig() {
   return useQuery({ queryKey: pushKeys.config, queryFn: pushApi.config, staleTime: 5 * 60_000 })
@@ -35,10 +41,12 @@ export function useDevicePush() {
 export function useEnablePush({ successToast = true }: { successToast?: boolean } = {}) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: pushKeys.enable,
     mutationFn: ({ vapidPublicKey, permission }: { vapidPublicKey: string; permission: Promise<NotificationPermission> }) =>
       enablePush(vapidPublicKey, permission),
     onSuccess: () => {
       qc.setQueryData(pushKeys.device, { subscribed: true })
+      writeStored(PUSH_ENABLE_ATTEMPT_KEY, null)
       if (successToast) toast.success('이 기기에서 알림을 받습니다')
     },
     onError: (e) => {
