@@ -91,7 +91,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     n.type === "BOARD_POST_REMINDED" || // WP-3167
     isBoardDraftType(n) || // WP-3169 확인하고 게시할 사람은 나뿐
     (n.type === "APPROVAL_TURN" && !!n.approvalTurnKind) || // WP-3196 지금도 내 결재 차례일 때만 행동 필요 — 처리하면 서버가 종류를 비운다
-    n.type === "APPROVAL_APPROVER_UNAVAILABLE" || // WP-3196 회수 뒤 다시 기안해야 함
+    (n.type === "APPROVAL_APPROVER_UNAVAILABLE" && !!n.approverUnavailable) || // WP-3196 문서가 아직 그 차례에 멈춰 있을 때만 — 끝나거나 결재자가 복귀하면 서버가 끈다
     isMentionLike(n)
     ? "mine"
     : "updates";

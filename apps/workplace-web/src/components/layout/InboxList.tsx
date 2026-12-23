@@ -185,9 +185,26 @@ const InboxRow = memo(function InboxRow({
   onUnarchive: (e: React.MouseEvent<HTMLButtonElement>, id: number) => void;
 }) {
   // 결재 차례 바로 처리(WP-3196) — 서버가 지금 내 차례일 때만 approvalTurnKind 를 싣는다. 보관함에는 두지 않는다.
-  const turnDocId = !isArchive && n.type === "APPROVAL_TURN" && n.approvalTurnKind ? n.approvalDocumentId : null;
+  // 반려 의견을 쓰는 중이면 그사이 차례가 지나가도 쓰던 글이 사라지지 않게 단추 묶음을 그대로 둔다.
+  const [writingKind, setWritingKind] = useState<NotificationResponse["approvalTurnKind"]>(null);
+  const turnKind = writingKind ?? n.approvalTurnKind;
+  const turnDocId = !isArchive && n.type === "APPROVAL_TURN" && turnKind ? n.approvalDocumentId : null;
+  const rowRef = useRef<HTMLLIElement>(null);
+  // 단추 묶음이 사라지기 전에 초점을 행 버튼으로 옮긴다 — 사용자가 이미 행 밖으로 옮겼으면 빼앗지 않는다.
+  const focusRowButton = () => {
+    const row = rowRef.current;
+    const active = document.activeElement;
+    if (row && (focusLost() || row.contains(active) || active?.contains(row)))
+      row.querySelector("button")?.focus({ preventScroll: true });
+  };
+  // 처리했거나 이미 처리된 차례 — 쓰던 의견을 더 붙잡지 않는다(다시 읽은 알림에 차례가 없으면 단추 묶음이 빠진다).
+  const leaveTurn = () => {
+    setWritingKind(null);
+    focusRowButton();
+  };
   return (
     <li
+      ref={rowRef}
       // data-inbox-row-id: 포커스 복구 훅(useListFocusRescue)의 행 표식 — 행이 빠지면 같은 자리 행으로 포커스를 옮긴다(WP-1845).
       // data-message-id 를 쓰지 않는다 — 메시지 링크 이동(useMessageLinkJump)이 문서 전체에서 그 표식을 찾아, 알림 창이 열려
       // 있으면 같은 id 의 알림 행이 실제 메시지 대신 강조된다.
@@ -407,9 +424,23 @@ const InboxRow = memo(function InboxRow({
         </button>
       )}
       {/* 행 버튼의 형제(버튼 안 버튼 금지)로 제목 아래 줄에 두고, 바탕색을 행과 맞춰 한 덩어리로 보이게 한다. */}
-      {turnDocId != null && n.approvalTurnKind && (
+      {turnDocId != null && turnKind && (
         <div className={cn("row-divider px-3 pb-2", !n.read && "bg-accent/20")} data-testid="inbox-approval-actions">
-          <ApprovalQuickActions documentId={turnDocId} kind={n.approvalTurnKind} compact onDone={() => onHandled(n)} />
+          <ApprovalQuickActions
+            documentId={turnDocId}
+            title={n.approvalTitle}
+            kind={turnKind}
+            compact
+            onDone={() => {
+              leaveTurn();
+              onHandled(n);
+            }}
+            onStale={leaveTurn}
+            onOpenChange={(open) => {
+              setWritingKind(open ? turnKind : null);
+              if (!open && !n.approvalTurnKind) focusRowButton();
+            }}
+          />
         </div>
       )}
     </li>

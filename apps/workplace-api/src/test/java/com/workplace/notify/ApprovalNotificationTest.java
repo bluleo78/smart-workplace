@@ -1,5 +1,6 @@
 package com.workplace.notify;
 
+import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import com.workplace.approval.dto.FormField;
 import com.workplace.approval.outbound.ApprovalNotifyEvent;
 import com.workplace.approval.outbound.ApprovalNotifyKind;
 import com.workplace.approval.repository.ApprovalFormRepository;
+import com.workplace.approval.service.ApprovalNotifier;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.notify.dto.NotificationActor;
@@ -67,6 +69,7 @@ class ApprovalNotificationTest extends IntegrationTestBase {
   @Autowired NotificationService notifications;
   @Autowired NotificationSettingRepository settings;
   @Autowired PushContentService pushContent;
+  @Autowired ApprovalNotifier notifier;
 
   private NotificationDispatcher dispatcher;
   private long drafter;
@@ -196,6 +199,33 @@ class ApprovalNotificationTest extends IntegrationTestBase {
     assertThat(n.type()).isEqualTo("APPROVAL_APPROVER_UNAVAILABLE");
     assertThat(n.actorId()).isNull();
     assertThat(notifications.listRecent(off, 20, 0)).isEmpty();
+  }
+
+  /** 처리 불가 알림은 문서가 그 차례에 멈춰 있는 동안만 approverUnavailable 이다 — 회수하면 거짓. */
+  @Test
+  void approver_unavailable_only_while_stuck() throws Exception {
+    long id = submitted(step("APPROVAL", a));
+    TestFixtures.suspendMember(dsl, a, 1L);
+    assertThat(notifier.unavailable(id, drafter, 0)).isTrue();
+    flush();
+    assertThat(notifications.listRecent(drafter, 20, 0).getFirst().approverUnavailable()).isTrue();
+
+    // 결재자가 복귀하면 주기 점검을 기다리지 않고 바로 꺼진다.
+    setMembership(a, "ACTIVE");
+    assertThat(notifications.listRecent(drafter, 20, 0).getFirst().approverUnavailable()).isFalse();
+    setMembership(a, "SUSPENDED");
+    assertThat(notifications.listRecent(drafter, 20, 0).getFirst().approverUnavailable()).isTrue();
+
+    act(id, "withdraw", drafter, 1, null).andExpect(status().isOk());
+    assertThat(notifications.listRecent(drafter, 20, 0).getFirst().approverUnavailable()).isFalse();
+  }
+
+  /** 결재자의 워크스페이스 멤버십 상태를 바꾼다(정지·복귀). */
+  private void setMembership(long userId, String status) {
+    dsl.update(MEMBERSHIP)
+        .set(MEMBERSHIP.STATUS, status)
+        .where(MEMBERSHIP.USER_ID.eq(userId).and(MEMBERSHIP.TENANT_ID.eq(1L)))
+        .execute();
   }
 
   @Test

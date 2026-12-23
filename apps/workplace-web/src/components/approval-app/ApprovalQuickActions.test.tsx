@@ -98,7 +98,7 @@ describe('ApprovalQuickActions', () => {
   })
 
   test('conflict 409 toast', async () => {
-    const rec = recorder([], 409)
+    const rec = recorder(['APPROVE', 'REJECT'], 409)
     const { user, queryClient } = renderScreen(<ApprovalQuickActions documentId={3} kind="APPROVAL" version={5} />, { handlers: rec.handlers })
     const spy = vi.spyOn(queryClient, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: '승인' }))
@@ -106,6 +106,15 @@ describe('ApprovalQuickActions', () => {
     // 알림 행의 단추는 알림 조회가 근거라 함께 다시 읽어야 낡은 단추가 사라진다.
     expect(spy).toHaveBeenCalledWith({ queryKey: approvalKeys.all })
     expect(spy).toHaveBeenCalledWith({ queryKey: notificationKeys.all })
+  })
+
+  test('409 on a finished document says already handled', async () => {
+    const rec = recorder([], 409)
+    const onStale = vi.fn()
+    const { user } = renderScreen(<ApprovalQuickActions documentId={3} kind="APPROVAL" version={5} onStale={onStale} />, { handlers: rec.handlers })
+    await user.click(screen.getByRole('button', { name: '승인' }))
+    expect(await screen.findByText('이미 처리된 문서입니다')).toBeInTheDocument()
+    expect(onStale).toHaveBeenCalledOnce()
   })
 
   test('403 (no longer my turn) says already handled', async () => {

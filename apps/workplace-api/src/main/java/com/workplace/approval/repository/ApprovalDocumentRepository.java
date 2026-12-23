@@ -256,8 +256,25 @@ public class ApprovalDocumentRepository {
         > 0;
   }
 
-  /** 차례인 사람이 처리할 수 없는데 아직 알리지 않은 문서와 그 차례 단계. */
-  public record TurnRef(long documentId, long drafterId, int seq) {}
+  /**
+   * seq 단계의 처리 불가 표시를 비운다 — 결재자가 복귀했을 때(WP-3196).
+   *
+   * @return 아직 진행 중이고 지금 차례가 seq 이며 표시가 있었으면 true
+   */
+  @Transactional
+  public boolean clearUnavailableNotified(long id, int seq) {
+    return dsl.update(APPROVAL_DOCUMENT)
+            .setNull(APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ)
+            .where(APPROVAL_DOCUMENT.ID.eq(id))
+            .and(APPROVAL_DOCUMENT.STATUS.eq(DocumentStatus.IN_PROGRESS.name()))
+            .and(APPROVAL_DOCUMENT.CURRENT_SEQ.eq(seq))
+            .and(APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ.eq(seq))
+            .execute()
+        > 0;
+  }
+
+  /** 주기 점검이 다룰 문서와 그 차례 단계·차례인 사람. */
+  public record TurnRef(long documentId, long drafterId, long turnUserId, int seq) {}
 
   /**
    * 진행 중(IN_PROGRESS)이고 차례 단계(current_seq)의 사람이 더는 결재할 수 없으며(활성 사람이 아님 — 결재선 배정과 같은 기준), 그 단계를 아직
@@ -265,24 +282,50 @@ public class ApprovalDocumentRepository {
    */
   @Transactional(readOnly = true)
   public List<TurnRef> findUnavailableTurns() {
+    return findTurns(
+        APPROVAL_DOCUMENT
+            .UNAVAILABLE_NOTIFIED_SEQ
+            .isDistinctFrom(APPROVAL_DOCUMENT.CURRENT_SEQ)
+            .andNot(turnUserActive()));
+  }
+
+  /**
+   * 지금 차례 단계를 처리 불가로 표시해 두었는데(unavailable_notified_seq = current_seq) 그 사람이 다시 결재할 수 있게 된 진행 중 문서.
+   */
+  @Transactional(readOnly = true)
+  public List<TurnRef> findRecoveredTurns() {
+    return findTurns(
+        APPROVAL_DOCUMENT
+            .UNAVAILABLE_NOTIFIED_SEQ
+            .eq(APPROVAL_DOCUMENT.CURRENT_SEQ)
+            .and(turnUserActive()));
+  }
+
+  /** 차례 단계의 사람이 결재할 수 있는가(활성 사람) — 결재선 배정과 같은 기준. */
+  private static Condition turnUserActive() {
+    return Departments.activeHumanMember(
+        APPROVAL_LINE_STEP.USER_ID, DSL.val(TenantContext.require()));
+  }
+
+  /** 진행 중 문서를 차례 단계와 조인해 조건에 맞는 것만 — 두 점검 목록의 본체. */
+  private List<TurnRef> findTurns(Condition condition) {
     return dsl.select(
-            APPROVAL_DOCUMENT.ID, APPROVAL_DOCUMENT.DRAFTER_ID, APPROVAL_DOCUMENT.CURRENT_SEQ)
+            APPROVAL_DOCUMENT.ID,
+            APPROVAL_DOCUMENT.DRAFTER_ID,
+            APPROVAL_LINE_STEP.USER_ID,
+            APPROVAL_DOCUMENT.CURRENT_SEQ)
         .from(APPROVAL_DOCUMENT)
         .join(APPROVAL_LINE_STEP)
         .on(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
         .and(APPROVAL_LINE_STEP.SEQ.eq(APPROVAL_DOCUMENT.CURRENT_SEQ))
         .where(APPROVAL_DOCUMENT.STATUS.eq(DocumentStatus.IN_PROGRESS.name()))
-        .and(
-            APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ.isDistinctFrom(
-                APPROVAL_DOCUMENT.CURRENT_SEQ))
-        .andNot(
-            Departments.activeHumanMember(
-                APPROVAL_LINE_STEP.USER_ID, DSL.val(TenantContext.require())))
+        .and(condition)
         .fetch(
             r ->
                 new TurnRef(
                     r.get(APPROVAL_DOCUMENT.ID),
                     r.get(APPROVAL_DOCUMENT.DRAFTER_ID),
+                    r.get(APPROVAL_LINE_STEP.USER_ID),
                     r.get(APPROVAL_DOCUMENT.CURRENT_SEQ)));
   }
 

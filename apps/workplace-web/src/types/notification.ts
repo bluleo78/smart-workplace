@@ -106,6 +106,8 @@ export interface NotificationResponse {
   approvalTitle?: string | null;
   approvalDocNumber?: string | null;
   approvalTurnKind?: TurnKind | null;
+  // approverUnavailable: 처리 불가 알림의 문서가 지금도 그 차례에 멈춰 있을 때만 true(완료·회수·결재자 복귀 뒤에는 false).
+  approverUnavailable?: boolean;
   // STATUS_CHANGED 알림의 새 상태 이름(WP-869) — 이름을 남기기 전 알림·그 외 유형·구 서버면 없다(기존 문구로 폴백).
   statusName?: string | null;
   // AI 작업 알림의 작업 상태(WP-913) — AI_QUESTION(INPUT_REQUIRED·AUTH_REQUIRED·BLOCKED)·AI_WORK_FAILED(FAILED·REJECTED)·

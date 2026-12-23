@@ -20,6 +20,7 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 
 import com.workplace.global.dto.UserSummary;
+import com.workplace.global.org.Departments;
 import com.workplace.global.share.BoardAccess;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.WikiShareTargets;
@@ -453,6 +454,24 @@ public class NotificationRepository {
                     // 한 사람이 같은 문서의 차례 단계를 둘 가져도 스칼라 서브쿼리가 오류 나지 않게 한 건만
                     .limit(1))
             .as("approval_turn_kind");
+    // 처리 불가 알림에서 그 문서가 지금도 처리할 수 없는 사람의 차례에 멈춰 있는가(WP-3196) — 끝났거나 차례가 넘어갔거나 결재자가 복귀했으면 거짓.
+    // 알림 재발송용 표시(unavailable_notified_seq)는 점검 때만 바뀌어 늦으므로, 문서 상세와 같이 차례인 사람의 활성 여부로 본다.
+    Field<Boolean> approverUnavailable =
+        DSL.field(
+                NOTIFICATION
+                    .TYPE
+                    .eq(NotificationType.APPROVAL_APPROVER_UNAVAILABLE.name())
+                    .and(APPROVAL_DOCUMENT.STATUS.eq("IN_PROGRESS"))
+                    .and(
+                        DSL.exists(
+                            DSL.selectOne()
+                                .from(APPROVAL_LINE_STEP)
+                                .where(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(APPROVAL_DOCUMENT.ID))
+                                .and(APPROVAL_LINE_STEP.SEQ.eq(APPROVAL_DOCUMENT.CURRENT_SEQ))
+                                .andNot(
+                                    Departments.activeHumanMember(
+                                        APPROVAL_LINE_STEP.USER_ID, NOTIFICATION.TENANT_ID)))))
+            .as("approver_unavailable");
     // 커서 조건 — 시각은 timestamptz 와 비교하므로 UTC OffsetDateTime 으로 바꿔 넘긴다
     Condition afterCursor =
         cursor == null
@@ -492,7 +511,8 @@ public class NotificationRepository {
             NOTIFICATION.APPROVAL_DOCUMENT_ID,
             APPROVAL_DOCUMENT.TITLE,
             APPROVAL_DOCUMENT.DOC_NUMBER,
-            turnKind)
+            turnKind,
+            approverUnavailable)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(NOTIFICATION.ISSUE_ID))
@@ -569,7 +589,8 @@ public class NotificationRepository {
                   r.get(NOTIFICATION.APPROVAL_DOCUMENT_ID),
                   r.get(APPROVAL_DOCUMENT.TITLE),
                   r.get(APPROVAL_DOCUMENT.DOC_NUMBER),
-                  r.get(turnKind));
+                  r.get(turnKind),
+                  Boolean.TRUE.equals(r.get(approverUnavailable)));
             });
   }
 

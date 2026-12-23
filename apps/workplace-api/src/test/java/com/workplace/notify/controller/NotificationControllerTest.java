@@ -102,7 +102,8 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             null,
             null,
             null,
-            null);
+            null,
+            false);
     when(service.listRecent(eq(1L), eq(20), eq(0L), isNull())).thenReturn(List.of(n));
 
     mockMvc
@@ -289,7 +290,8 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             null,
             null,
             null,
-            null);
+            null,
+            false);
     when(service.listArchived(eq(1L), eq(20), eq(0L), isNull())).thenReturn(List.of(n));
 
     mockMvc

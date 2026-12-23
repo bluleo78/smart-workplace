@@ -1,6 +1,7 @@
 package com.workplace.approval;
 
 import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT;
+import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -138,6 +139,54 @@ class ApprovalUnavailableSweepTest extends IntegrationTestBase {
     assertThat(notifiedSeq(id)).isNull();
   }
 
+  /** 정지된 동안 차례가 넘어온 결재자 — 복귀하면 점검이 차례를 한 번 알리고 표시를 비운다. */
+  @Test
+  void recovered_turn_user_gets_turn_once() throws Exception {
+    long id = submitted(step("AGREEMENT", a), step("APPROVAL", b));
+    TestFixtures.suspendMember(dsl, b, 1L);
+    act(id, "agree", a, 1).andExpect(status().isOk());
+    assertThat(notifiedSeq(id)).isEqualTo(1);
+    assertThat(turnEventsTo(b)).isEmpty();
+
+    activate(b);
+    assertThat(sweeper.sweepTenant(1L)).isZero();
+    assertThat(turnEventsTo(b)).hasSize(1);
+    assertThat(turnEventsTo(b).get(0).actorId()).isNull();
+    assertThat(notifiedSeq(id)).isNull();
+
+    sweeper.sweepTenant(1L);
+    assertThat(turnEventsTo(b)).hasSize(1);
+  }
+
+  /** 복귀했다가 같은 단계에서 다시 정지되면 기안자에게 다시 알린다. */
+  @Test
+  void suspended_again_after_recovery_renotifies() throws Exception {
+    long id = submitted(step("APPROVAL", a));
+    TestFixtures.suspendMember(dsl, a, 1L);
+    assertThat(sweeper.sweepTenant(1L)).isEqualTo(1);
+    activate(a);
+    assertThat(sweeper.sweepTenant(1L)).isZero();
+    TestFixtures.suspendMember(dsl, a, 1L);
+    assertThat(sweeper.sweepTenant(1L)).isEqualTo(1);
+    assertThat(unavailableEvents()).hasSize(2);
+    assertThat(notifiedSeq(id)).isEqualTo(0);
+  }
+
+  /** 기안자도 정지됐으면 알림은 나가지 않지만 표시는 남아, 결재자가 복귀하면 차례를 알린다. */
+  @Test
+  void suspended_drafter_not_notified_but_marked() throws Exception {
+    long id = submitted(step("APPROVAL", a));
+    TestFixtures.suspendMember(dsl, a, 1L);
+    TestFixtures.suspendMember(dsl, drafter, 1L);
+    sweeper.sweepTenant(1L);
+    assertThat(unavailableEvents()).isEmpty();
+    assertThat(notifiedSeq(id)).isEqualTo(0);
+    int before = turnEventsTo(a).size();
+    activate(a);
+    sweeper.sweepTenant(1L);
+    assertThat(turnEventsTo(a)).hasSize(before + 1);
+  }
+
   @Test
   void active_turn_user_not_notified() throws Exception {
     submitted(step("APPROVAL", a));
@@ -149,6 +198,20 @@ class ApprovalUnavailableSweepTest extends IntegrationTestBase {
     return events.stream(ApprovalNotifyEvent.class)
         .filter(e -> e.kind() == ApprovalNotifyKind.APPROVER_UNAVAILABLE)
         .toList();
+  }
+
+  private List<ApprovalNotifyEvent> turnEventsTo(long userId) {
+    return events.stream(ApprovalNotifyEvent.class)
+        .filter(e -> e.kind() == ApprovalNotifyKind.TURN && e.recipientIds().contains(userId))
+        .toList();
+  }
+
+  /** 정지된 구성원을 다시 활성으로. */
+  private void activate(long userId) {
+    dsl.update(MEMBERSHIP)
+        .set(MEMBERSHIP.STATUS, "ACTIVE")
+        .where(MEMBERSHIP.USER_ID.eq(userId).and(MEMBERSHIP.TENANT_ID.eq(1L)))
+        .execute();
   }
 
   private Integer notifiedSeq(long id) {

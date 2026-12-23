@@ -37,6 +37,8 @@ import java.time.Instant;
  *     approvalTitle·approvalDocNumber 와 함께 그 외 유형은 null
  * @param approvalTurnKind APPROVAL_TURN 알림에서 받는 사람이 지금도 그 문서의 차례 단계 사용자일 때만 그 단계
  *     종류(APPROVAL|AGREEMENT). 이미 처리했거나 차례가 넘어갔으면 null — 웹이 바로 처리 단추를 보일지 정한다
+ * @param approverUnavailable APPROVAL_APPROVER_UNAVAILABLE 알림의 문서가 지금도 처리할 수 없는 결재자 차례에 멈춰 있는가. 문서가
+ *     끝났거나 차례가 넘어갔거나 결재자가 복귀했으면 false — 웹이 「내 차례」에 둘지 정한다. 다른 유형은 늘 false
  */
 public record NotificationResponse(
     Long id,
@@ -70,4 +72,5 @@ public record NotificationResponse(
     Long approvalDocumentId,
     String approvalTitle,
     String approvalDocNumber,
-    String approvalTurnKind) {}
+    String approvalTurnKind,
+    boolean approverUnavailable) {}
