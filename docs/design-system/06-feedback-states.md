@@ -53,11 +53,18 @@ function PageSkeleton() {
 버튼/인라인 요소 내부에서 처리 중임을 나타낸다. Lucide `Loader2` + `animate-spin`.
 
 ```tsx
-<Button type="submit" disabled={isSubmitting}>
-  {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+<Button
+  type="submit"
+  aria-disabled={isSubmitting || undefined}
+  aria-busy={isSubmitting || undefined}
+  className={cn(isSubmitting && 'cursor-progress bg-primary/50 hover:bg-primary/50')}
+>
+  {isSubmitting && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}
   저장
 </Button>
 ```
+
+저장 중에도 `disabled` 로 끄지 않는다. 까닭과 중복 제출 막기는 [09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)를 따른다.
 
 ### 4. Widget Spinner (위젯 중앙 스피너)
 
@@ -295,7 +302,7 @@ function ErrorPage({ error, reset }: { error: Error; reset: () => void }) {
 ### 현재(As-Is) 표준 패턴
 
 ```tsx
-const onSubmit = form.handleSubmit(async (data) => {
+const submit = form.handleSubmit(async (data) => {
   try {
     await mutateAsync(data);
     toast.success("저장되었습니다");
@@ -305,6 +312,8 @@ const onSubmit = form.handleSubmit(async (data) => {
   }
 });
 ```
+
+이 예시는 토스트를 띄우는 자리만 보여 준다. 저장 오류를 `submit` 안에서 처리해 바깥에서는 성공과 실패를 구분할 수 없으므로, `submit` 을 감싸 막지 말고 중복 제출을 막고 푸는 자리까지 [09 표준 폼 구조](./09-form-patterns.md#f-standard-form-structure-표준-폼-구조)의 예시를 통째로 따른다.
 
 > 다수의 mutation 은 TanStack Query 의 `onError` 에서 `handleApiError` 를 한 번만 처리하고, 컴포넌트의 `catch` 는 비워 두기도 한다(`GroupForm.tsx` 참고). 둘 중 하나로 에러 토스트가 **중복되지 않게** 한다.
 

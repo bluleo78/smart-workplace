@@ -91,9 +91,11 @@ export function FormField({ label, htmlFor, error, hint, required, children, cla
 <Input
   {...form.register("name")}
   aria-invalid={!!errors.name}   // Error 상태 활성화 (빨간 테두리/Ring)
-  disabled={isSubmitting}        // Disabled 상태 활성화
+  disabled={!canEdit}            // Disabled 상태 활성화(편집 권한 없음 등)
 />
 ```
+
+저장하는 동안의 입력 잠금에는 `disabled` 를 쓰지 않는다 — [저장 중 제출 단추](#저장-중-제출-단추)를 따른다.
 
 ---
 
@@ -139,6 +141,8 @@ React Hook Form + Zod 표준 패턴. Zod 스키마는 `lib/validations/` 에서 
 
 ```tsx
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Loader2 } from "lucide-react";
+import { useEffect, useRef, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -147,8 +151,14 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { handleApiError } from "@/lib/api-error";
+import { cn } from "@/lib/utils";
 import { issueSchema, type IssueFormData } from "@/lib/validations/issue";
 
+// 저장 중 잠근 입력의 모양 — opacity 를 쓰지 않아 초점 링은 그대로 남는다
+const LOCKED_FIELD_CLASS =
+  "cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50";
+
+// 닫으면 언마운트되는 폼이다. open 만 바뀌고 남아 있는 창은 아래 「저장 중 제출 단추」를 본다
 function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: () => void }) {
   const form = useForm<IssueFormData>({
     resolver: zodResolver(issueSchema),
@@ -156,15 +166,40 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
   });
   const { errors, isSubmitting } = form.formState;
 
-  const onSubmit = form.handleSubmit(async (data) => {
-    try {
-      await createIssue(data);
-      toast.success("이슈가 생성되었습니다");
-      onSuccess();
-    } catch (err) {
-      handleApiError(err, "이슈 생성에 실패했습니다");
-    }
-  });
+  // 저장 중의 제출을 막는 표시와, 폼이 아직 화면에 있는지 — 아래 「저장 중 제출 단추」
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const submit = form.handleSubmit(
+    async (data) => {
+      try {
+        await createIssue(data); // useMutation 의 mutateAsync — 목록 갱신은 그 훅의 onSuccess 가 한다
+        toast.success("이슈가 생성되었습니다");
+        // 저장 중에 취소해 닫은 폼이면 다시 연 창을 닫지 않는다
+        if (mountedRef.current) onSuccess();
+      } catch (err) {
+        submittingRef.current = false;
+        handleApiError(err, "이슈 생성에 실패했습니다");
+      }
+    },
+    () => {
+      submittingRef.current = false; // 검증 실패
+    },
+  );
+
+  // 저장 중의 제출은 handleSubmit 을 부르기 전에 무시한다
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    void submit(e);
+  };
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
@@ -177,6 +212,8 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
         <Input
           id="title"
           {...form.register("title")}
+          readOnly={isSubmitting}
+          className={cn(isSubmitting && LOCKED_FIELD_CLASS)}
           aria-invalid={!!errors.title}
           placeholder="이슈 제목을 입력하세요"
         />
@@ -186,6 +223,8 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
         <Textarea
           id="description"
           {...form.register("description")}
+          readOnly={isSubmitting}
+          className={cn(isSubmitting && LOCKED_FIELD_CLASS)}
           aria-invalid={!!errors.description}
           placeholder="설명을 입력하세요 (선택)"
           rows={4}
@@ -193,11 +232,16 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
       </FormField>
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
+        <Button type="button" variant="outline" onClick={onCancel}>
           취소
         </Button>
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        <Button
+          type="submit"
+          aria-disabled={isSubmitting || undefined}
+          aria-busy={isSubmitting || undefined}
+          className={cn(isSubmitting && "cursor-progress bg-primary/50 hover:bg-primary/50")}
+        >
+          {isSubmitting && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}
           저장
         </Button>
       </div>
@@ -205,6 +249,23 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
   );
 }
 ```
+
+### 저장 중 제출 단추
+
+- 제출 단추를 저장 중에 `disabled` 로 끄지 않는다. 삭제·보내기처럼 누른 뒤 처리하는 동안 못 쓰게 되는 다른 단추도 같다. 방금 누른 단추가 꺼지면 키보드 초점이 본문으로 떨어져, 저장이 실패하거나 확인 창이 닫힌 뒤 돌아올 곳이 없다. `aria-disabled`·`aria-busy` 로 알린다.
+- `aria-disabled` 는 누르기를 막지 않으므로 저장 중의 제출은 처리 함수에서 무시한다. `handleSubmit` 을 부르기 전에 ref 로 막는다 — `isSubmitting` 상태만 보면 다시 그리기 전의 두 번째 제출을 놓치고, `handleSubmit` 안에서 막으면 무시한 제출이 끝나며 `isSubmitting` 을 먼저 false 로 돌린다.
+- 저장이 끝나면 닫히는 폼은 검증·저장이 실패했을 때만 막기를 푼다 — 성공 뒤 닫히는 동안 다시 누르면 두 번 만들어진다. 저장 뒤에도 남는 폼은 `finally` 에서 푼다([05 설정/폼 페이지](./05-page-patterns.md)).
+- 위 예시는 **닫으면 언마운트되는 폼**용이다. `DialogContent` 안의 폼은 닫히는 애니메이션 동안 남아 있으므로, 그사이 다시 열려도 새 폼이 되게 열 때마다 `key` 를 바꾼다. `open` 만 바뀌고 계속 마운트돼 있는 창에 그대로 쓰면 막기가 풀리지 않아 다시 연 창의 저장이 무시되고, 저장 중에 취소하고 다시 연 창을 앞 저장이 닫는다. 이런 창은 이렇게 한다(참조: `GroupForm` 의 `sessionRef`·`locked`).
+  - 여닫을 때마다 막기 표시를 담은 회차 객체를 새로 만들고(`sessionRef.current = { saving: false }`), 열 때 잠금 상태를 풀고 폼을 초기화한다.
+  - 저장은 시작할 때의 회차를 끝까지 쓴다. 창을 닫거나 잠금을 푸는 일은 `sessionRef.current` 가 아직 그 회차일 때만 한다.
+  - 잠금 표시는 `isSubmitting` 대신 따로 둔 상태로 한다 — `isSubmitting` 은 앞 회차의 저장이 끝날 때도 바뀐다.
+  - 닫히는 동안(`open` 이 false)의 제출은 무시한다.
+- 저장이 끝나면 닫히는 폼은 저장 중에 입력도 잠근다 — 그동안 고친 글은 저장되지 않고 사라진다. `disabled` 는 초점을 잃으므로 `readOnly` 를 쓴다. Select 처럼 `readOnly` 가 듣지 않는 것은 `aria-disabled` 로 알리고, `open` 을 제어해 목록이 열리지 않게 하며, 변경을 처리 함수에서 무시한다.
+- 잠근 입력은 잠긴 것이 보이게 한다 — `readOnly` 만으로는 평소와 똑같아 보인다. 초점 링은 두고 글자·테두리 색만 옅게 하며(예시의 `LOCKED_FIELD_CLASS`), Select 처럼 호버로 바탕색이 바뀌는 칸은 그 색도 멈춘다(`GroupForm` 의 `LOCKED_FIELD_CLASS`).
+- 단추든 입력이든 저장 중에도 초점 표시가 흐려지지 않아야 한다. 단추에 `opacity-*` 를 주면 초점 링까지 옅어지니 배경색만 옅게 한다(`bg-primary/50 hover:bg-primary/50`). 이 클래스는 기본(default) 단추용이고, 다른 변형은 그 변형의 배경색을 옅게 한다.
+- 취소 단추는 저장 중에도 끄지 않는다. 닫은 뒤 끝난 저장이 다시 연 창을 닫지 않게, 폼이 아직 화면에 있을 때만 `onSuccess` 를 부른다. 그래서 `onSuccess` 는 창 닫기만 맡는다. 목록 갱신처럼 창이 닫혀도 해야 하는 일은 mutation 훅(`useMutation`)의 `onSuccess` 에서 한다 — 폼의 `onSuccess` 에 두면 저장 중에 취소했을 때 빠진다.
+- 권한이 없거나 고른 것이 없는 등 누르기 전부터 쓸 수 없는 단추는 `disabled` 를 써도 된다.
+- 참조 구현: `apps/workplace-web/src/components/contacts/GroupForm.tsx`. 계속 마운트돼 있는 창의 회차 처리와 단추·잠근 입력의 모양을 참조한다. 이 창은 `isSubmitting` 을 쓰지 않아 `handleSubmit` 안에서 막는다 — `isSubmitting` 으로 표시하는 폼은 위 예시처럼 앞에서 막는다. 이미 `disabled` 를 쓰는 화면은 그 화면을 고칠 때 함께 바꾼다.
 
 ---
 

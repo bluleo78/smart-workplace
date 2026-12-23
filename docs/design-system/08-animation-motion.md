@@ -244,11 +244,8 @@ AI 플로팅 챗(`FloatingChat`)이 상단 런처에서 아래로 내려오며 �
 // 이슈 목록 행 — hover 색상 전환
 <TableRow className="row-hover transition-colors hover:bg-muted/50" />
 
-// 버튼 내 스피너
-<Button disabled={isPending}>
-  {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" />}
-  저장
-</Button>
+// 버튼 내 스피너 — 저장 중 단추의 속성·모양은 09-form-patterns.md 「저장 중 제출 단추」
+{isPending && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}
 
 // hover 시 액션 표시
 <div className="group relative">

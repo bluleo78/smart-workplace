@@ -68,7 +68,7 @@ UI primitive 는 shadcn/ui (new-york) 로 추가하며, 그 기반은 **Radix UI
 | `aria-current="page"` | ~5 | 앱 레일 활성 모듈 링크 (`AppRail`) |
 | `aria-sort` | ~4 | 정렬 가능한 테이블 헤더 (`SortableHeader`) |
 | `aria-expanded` | ~2 | combobox / 펼침 컨트롤 |
-| `aria-disabled` | ~2 | 예정(비활성) 모듈 표시 |
+| `aria-disabled` | ~40 | 예정(비활성) 모듈 표시, 저장 중 제출 단추([09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)) |
 
 > 이슈 트래커가 핵심이라 데이터 테이블 a11y 가 비교적 성숙하다. shadcn 기본 `Table` 에는 없던 정렬 기능을 `SortableHeader` 헬퍼로 추가하며 `aria-sort` 표준값(`ascending`/`descending`/`none`)을 부착했다(이슈 #80). 헤더 영역 전체가 `<button>` 이라 Enter/Space 로도 정렬을 토글할 수 있다.
 
