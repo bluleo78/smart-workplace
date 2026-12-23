@@ -53,8 +53,8 @@ Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮�
 
 | Module | 책임 |
 |--------|------|
-| `auth` | JWT signup/login/refresh/logout. Access token → body, refresh → HttpOnly 쿠키. 로그인 실패 카운터(`login_attempts`) 로 브루트포스 방어 |
-| `user` | 사용자 CRUD·프로필·역할 할당 |
+| `auth` | 가입·로그인·토큰 갱신·로그아웃(JWT)·로그인 실패 횟수 제한(`login_attempts`), SSO(`sso`)·외부 앱 OAuth 연결(`oauth`)·개인 API 토큰, AI 관리 API(AI 등록·삭제·목록 그룹·AI 키·제공자 연결·모델 목록)와 개인·공용 비서 설정·워크스페이스 AI 설정. AI 가 쓰는 모델 계정은 `agentaccount` |
+| `user` | 사용자 CRUD·프로필·아바타·비밀번호 변경·역할 할당·활성 전환, 사용자 그룹(조직도), 본인 화면 설정·AI 사용 설정, AI 사용자·AI 목록 그룹의 저장(API 와 AI 삭제 절차는 `auth`) |
 | `role` | 역할 CRUD·권한 할당. 시스템 역할(ADMIN/USER) 수정 불가 |
 | `permission` | 권한 목록 조회. 코드 형식 `{resource}:{action}` (예: `user:read`) |
 | `tenant` | 테넌트·소속(membership) 저장·조회와 테넌트 전원에게 보내는 실시간 이벤트의 수신자 계산. 테넌트 생성·정지·삭제는 `platform`, 워크스페이스 안 구성원 추가·정지는 `user` |
@@ -67,9 +67,9 @@ Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮�
 | `drive` | 드라이브 — 공간·폴더·파일·버전·휴지통·검색·공유 링크·나눠 올리기·용량 한도, 이슈·챗·메시지에 파일 연결과 백링크, M365 연동(`m365`) |
 | `health` | `/api/v1/health`, Actuator 헬스 |
 | `global` | SecurityConfig, JwtAuthenticationFilter, GlobalExceptionHandler, `@RequirePermission`, 공통 DTO, EncryptionService(AES-256-GCM) |
-| `home` | 홈 대시보드 집계 — 내 이슈·워치·활동 |
+| `home` | 홈 대시보드(위젯 배치·내 담당/워치 이슈 활동)·AI 우선순위 항목, 홈 AI 챗(대화 세션·첨부·추천 질문·AI 제안 확인 카드), AI 메모리(개인·공용), 앱 링크 카드 |
 | `project` | 프로젝트 CRUD·멤버·권한·custom field |
-| `issue` | 이슈 CRUD·상태/우선순위/유형·subtask·의존성·관계(관련·중복·복제·원인, 다른 프로젝트 포함)·외부 링크(Jira 등 URL)·다중 assignee·이벤트 발행 · 관계 유형 관리(`/admin/issue-relation-types`, `issue_relation_type:manage`) · 관리자·프로젝트 소유자용 가져오기(`/import/issues`·외부 링크 포함, 모두 가져온 뒤 `/import/relations` 관계 일괄, 이관 때 남긴 PARENT_EPIC 외부 링크를 부모로 바꾸는 `/admin/issues/parent-epic-links/convert`, 사용법 docs/integrations/issue-import-api.md) |
+| `issue` | 이슈 CRUD·상태/우선순위/유형·subtask·의존성·관계(관련·중복·복제·원인, 다른 프로젝트 포함)·외부 링크(Jira 등 URL)·다중 assignee·이벤트 발행 · AI 워크플로우 정의·실행(`workflow`) · 관계 유형 관리(`/admin/issue-relation-types`, `issue_relation_type:manage`) · 관리자·프로젝트 소유자용 가져오기(`/import/issues`·외부 링크 포함, 모두 가져온 뒤 `/import/relations` 관계 일괄, 이관 때 남긴 PARENT_EPIC 외부 링크를 부모로 바꾸는 `/admin/issues/parent-epic-links/convert`, 사용법 docs/integrations/issue-import-api.md) |
 | `label` | 라벨 CRUD·이슈 라벨링 |
 | `component` | 프로젝트 구성요소 목록 관리와 구성요소별 담당자 자동 지정 설정 |
 | `version` | 프로젝트 버전 목록 관리와 출시·출시 취소 |
@@ -99,12 +99,12 @@ Gradle 데몬 힙은 `gradle.properties` 가 정하며 낮추지 않는다(낮�
 - Repository 는 `DSLContext` 로 type-safe SQL 작성
 - 코드젠 결과: `src/main/generated/` (public 스키마)
 - 빌드와 codegen 은 분리(`generateSchemaSourceOnCompilation = false`) — 스키마 변경 후 명시적으로 `./gradlew generateJooq`
-- Flyway 마이그레이션: `src/main/resources/db/migration/V{n}__*.sql` (현재 V160 까지)
+- Flyway 마이그레이션: 경로·번호·작성 규칙은 아래 「Flyway Rules」
 - pgvector(V110, `vector` 타입) 사용 — 코드젠/테스트 이미지는 반드시 `pgvector/pgvector:pg18` 이어야 함
 
 ### Auth & Permission
 
-- **JWT**: HS384. Access 30분, Refresh 7일 (HttpOnly 쿠키)
+- **JWT**: HS384. Access 30분(응답 body), Refresh 7일(HttpOnly 쿠키)
 - **`@RequirePermission("code")`**: 컨트롤러 메서드/클래스에 선언, `PermissionInterceptor` 가 검증
 - **공개 엔드포인트**: `/api/v1/auth/{signup,signup-available,login,refresh}`, `GET /api/v1/auth/sso/{status,start,callback}`(WP-48), `/api/v1/health`
 - **SSO(WP-48)**: 전역 멀티테넌트 Entra 앱(`SSO_M365_*`). 세션에 `amr=sso` → SSO 켜진(`tenant.sso_enabled`) 워크스페이스만. 설계: `docs/superpowers/specs/2026-09-29-m365-sso-login-design.md`
@@ -148,7 +148,7 @@ docker exec smart-workplace-db-1 psql -U app -d workplace -c 'SELECT * FROM "use
 
 ## Flyway Rules
 
-- 마이그레이션 경로: `src/main/resources/db/migration/V{n}__*.sql`, 번호 순차 증가
+- 마이그레이션 경로: `src/main/resources/db/migration/V{n}__*.sql`, 번호 순차 증가 — 새 번호는 `git fetch` 뒤 origin/main 과 지금 브랜치의 `V` 파일 중 숫자가 가장 큰 번호 다음
 - 적용은 `./gradlew bootRun` 이 자동 수행. 적용 후 `./gradlew generateJooq` 로 코드 재생성
 - **롤링 배포 호환(expand/contract)**: 구·신 버전이 공존해도 구 코드가 새 스키마에서 동작해야 한다 — 삭제·rename·NOT NULL·제약 강화는 다음 배포로. 상세는 [코딩 컨벤션 — DB 마이그레이션](../../docs/CODING_CONVENTION.md#db-마이그레이션--롤링-배포-호환expandcontract)
 - 머지된 마이그레이션 파일은 수정 금지 (checksum 변경 → 다른 환경 검증 실패). 정정은 V{n+1} 로
