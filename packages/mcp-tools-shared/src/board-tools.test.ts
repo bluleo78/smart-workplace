@@ -85,6 +85,16 @@ describe('게시판 도구 (WP-3169)', () => {
     expect(client.listBoardPosts).not.toHaveBeenCalled();
   });
 
+  it('공백뿐인 q 는 생략한 것으로 보고, 앞뒤 공백은 떼고 보낸다', async () => {
+    const { client, run } = setup();
+    await run('list_board_posts', { q: '  ' });
+    expect(client.listRecentBoardPosts).toHaveBeenCalledWith({ page: 0, size: 20 });
+    await run('list_board_posts', { boardId: 4, q: ' \t' });
+    expect(client.listBoardPosts).toHaveBeenLastCalledWith(4, { page: 0, size: 20 });
+    await run('list_board_posts', { boardId: 4, q: ' 점검 ' });
+    expect(client.listBoardPosts).toHaveBeenLastCalledWith(4, { q: '점검', page: 0, size: 20 });
+  });
+
   it('목록 줄은 글쓴이 이름·url 을 싣고 요약에 남은 멘션 토큰을 지운다. 다음 쪽이 있으면 알린다', async () => {
     const { run } = setup({ listRecentBoardPosts: vi.fn().mockResolvedValue(page([row], { totalElements: 21, totalPages: 2 })) });
     const out = await run('list_board_posts');
@@ -187,6 +197,13 @@ describe('게시판 도구 (WP-3169)', () => {
     });
     await run('create_board_post_draft', { boardId: 4, title: '초안', body: '', reviewer: null });
     expect(client.createBoardPostDraft).toHaveBeenLastCalledWith(4, { title: '초안', body: '' });
+  });
+
+  it('초안 제목은 서버 상한인 200자까지만 받는다', async () => {
+    const { client, tool } = setup();
+    await tool('create_board_post_draft').handler({ boardId: 4, title: '가'.repeat(200), body: '' });
+    await expect(tool('create_board_post_draft').handler({ boardId: 4, title: '가'.repeat(201), body: '' })).rejects.toThrow();
+    expect(client.createBoardPostDraft).toHaveBeenCalledTimes(1);
   });
 
   it('저장된 뒤 사람 조회가 실패해도 성공이고, url 이 없으면 만들지 않는다', async () => {

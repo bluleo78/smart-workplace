@@ -21,6 +21,7 @@ import com.workplace.board.exception.BoardDraftGoneException;
 import com.workplace.board.outbound.BoardPostDraftCreatedEvent;
 import com.workplace.board.service.BoardPostService;
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.global.util.MentionParser;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
@@ -273,16 +274,73 @@ class BoardPostDraftApiTest extends IntegrationTestBase {
   }
 
   @Test
-  void board_delete_removes_drafts_and_body_mentions_resolve() throws Exception {
+  void body_mention_tokens_become_plain_names() throws Exception {
     long person = human(baseDsl);
     long mentioned = human(baseDsl);
     long boardId = companyBoard();
-    JsonNode made = json(person, create(boardId), draft("t", "<@" + mentioned + "> 확인", null), 201);
-    long id = made.get("id").asLong();
+    long foreigner = TestFixtures.createHuman(baseDsl);
+    String name =
+        baseDsl.select(USER.NAME).from(USER).where(USER.ID.eq(mentioned)).fetchSingle(USER.NAME);
 
-    JsonNode mentions = json(person, get(one(id)), 200).get("mentions");
-    assertThat(mentions).hasSize(1);
-    assertThat(mentions.get(0).get("id").asLong()).isEqualTo(mentioned);
+    String body = "<@" + mentioned + "> 확인, <@" + foreigner + "> 확인";
+    JsonNode made = json(person, create(boardId), draft("t", body, null), 201);
+
+    // 다른 워크스페이스 사람의 이름은 드러내지 않는다.
+    assertThat(made.get("body").asString()).isEqualTo("@" + name + " 확인, @사용자 확인");
+    assertThat(made.get("mentions")).isEmpty();
+  }
+
+  /** 이름은 본인이 바꿀 수 있다 — 링크·멘션 토큰·서식 모양 이름이 확인자의 글에서 효력을 갖지 않게 글자로 넣는다. */
+  @Test
+  void mentioned_name_stays_plain_text() throws Exception {
+    long person = human(baseDsl);
+    long victim = human(baseDsl);
+    long mentioned = human(baseDsl);
+    long boardId = companyBoard();
+
+    assertThat(draftBodyFor(person, mentioned, boardId, "[공지](https://evil.example)"))
+        .isEqualTo("@\\[공지\\](https：//evil.example) 확인");
+    assertThat(draftBodyFor(person, mentioned, boardId, "WWW.evil.example"))
+        .isEqualTo("@WWW．evil.example 확인");
+    assertThat(draftBodyFor(person, mentioned, boardId, "kim_dev_")).isEqualTo("@kim\\_dev\\_ 확인");
+    assertThat(draftBodyFor(person, mentioned, boardId, "김개발(영업)")).isEqualTo("@김개발(영업) 확인");
+    assertThat(draftBodyFor(person, mentioned, boardId, "<@" + victim + ">"))
+        .isEqualTo("@＜＠" + victim + "＞ 확인");
+  }
+
+  /** 바꾼 이름이 둘레 글자와 이어져 새 토큰이 되면 글자로 남긴다. */
+  @Test
+  void tokens_formed_around_a_replaced_name_stay_text() throws Exception {
+    long person = human(baseDsl);
+    long mentioned = human(baseDsl);
+    long boardId = companyBoard();
+    rename(mentioned, "1");
+
+    String body = "<<@" + mentioned + ">2>";
+    JsonNode made = json(person, create(boardId), draft("t", body, null), 201);
+
+    assertThat(made.get("body").asString()).isEqualTo("＜＠12＞");
+    assertThat(made.get("mentions")).isEmpty();
+  }
+
+  private String draftBodyFor(long person, long mentioned, long boardId, String name)
+      throws Exception {
+    rename(mentioned, name);
+    JsonNode made = json(person, create(boardId), draft("t", "<@" + mentioned + "> 확인", null), 201);
+    assertThat(MentionParser.parse(made.get("body").asString())).isEmpty();
+    assertThat(made.get("mentions")).isEmpty();
+    return made.get("body").asString();
+  }
+
+  private void rename(long userId, String name) {
+    baseDsl.update(USER).set(USER.NAME, name).where(USER.ID.eq(userId)).execute();
+  }
+
+  @Test
+  void board_delete_removes_drafts() throws Exception {
+    long person = human(baseDsl);
+    long boardId = companyBoard();
+    long id = json(person, create(boardId), draft("t", "b", null), 201).get("id").asLong();
 
     baseDsl.deleteFrom(BOARD).where(BOARD.ID.eq(boardId)).execute();
     call(person, get(one(id)), 404);

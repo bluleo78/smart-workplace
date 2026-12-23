@@ -34,8 +34,12 @@ function DraftList() {
   const [page, setPage] = usePageParam()
   const drafts = useBoardDrafts(page)
   const { user } = useAuth()
+  // 버릴 초안은 창이 닫힌 뒤에도 둔다 — 닫히는 동안 창의 제목이 비지 않게.
   const [discarding, setDiscarding] = useState<BoardPostDraftRow | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const data = drafts.data
+  // 다른 탭에서 게시했거나 새 초안에 밀려 보이는 쪽에서 빠지면 닫는다 — 열림을 남기면 그 초안이 있는 쪽으로 갈 때 창이 저절로 열린다.
+  if (confirming && !data?.content.some((draft) => draft.id === discarding?.id)) setConfirming(false)
   // 앞 쪽의 결과를 이어 보이는 중에는 건수를 싣지 않는다.
   const current = drafts.isPlaceholderData ? undefined : data
   useRegisterAiScreenContext(
@@ -91,7 +95,10 @@ function DraftList() {
               variant="ghost"
               size="sm"
               aria-label={`버리기: ${draft.title}`}
-              onClick={() => setDiscarding(draft)}
+              onClick={() => {
+                setDiscarding(draft)
+                setConfirming(true)
+              }}
             >
               버리기
             </Button>
@@ -101,8 +108,8 @@ function DraftList() {
       <SimplePagination page={page} totalPages={data.totalPages} onPageChange={setPage} totalElements={data.totalElements} />
       <DiscardDraftDialog
         draft={discarding}
-        open={discarding != null}
-        onOpenChange={(open) => !open && setDiscarding(null)}
+        open={confirming}
+        onOpenChange={setConfirming}
       />
     </div>
   )
