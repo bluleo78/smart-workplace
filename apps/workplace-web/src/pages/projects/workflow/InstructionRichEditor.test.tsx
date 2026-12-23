@@ -8,7 +8,7 @@ import { InstructionRichEditor } from './InstructionRichEditor'
 
 const TEXT = '## 목표\n\n본문 문단'
 
-/** 편집기를 띄우고 편집칸(role=textbox)을 돌려준다. */
+/** 편집기를 띄우고 편집칸(읽기 전용이면 role=document, 아니면 textbox)을 돌려준다. */
 async function setup(over: Partial<{ value: string; readOnly: boolean; onSubmitShortcut: () => void; onEscape: () => void }> = {}) {
   const onChange = vi.fn()
   render(
@@ -22,7 +22,7 @@ async function setup(over: Partial<{ value: string; readOnly: boolean; onSubmitS
       sourceTitle="분석 지시"
     />,
   )
-  const box = await screen.findByRole('textbox', { name: '지시' })
+  const box = await screen.findByRole(over.readOnly ? 'document' : 'textbox', { name: '지시' })
   return { onChange, box, user: userEvent.setup() }
 }
 
@@ -97,6 +97,31 @@ describe('InstructionRichEditor', () => {
     }
     // 원문 보기는 읽기만 하므로 읽기 전용에서도 쓸 수 있다.
     expect(within(bar).getByRole('button', { name: '마크다운 원문' })).toBeEnabled()
+  })
+
+  it('읽기_전용으로_열면_문서로_알리고_입력란이_아니다', async () => {
+    const { box } = await setup({ readOnly: true })
+    expect(box).toHaveAttribute('role', 'document')
+    expect(box).not.toHaveAttribute('aria-multiline')
+    expect(screen.queryByRole('textbox', { name: '지시' })).toBeNull()
+  })
+
+  it('연_채_읽기_전용이_바뀌면_역할도_따라_바뀌고_고친_글은_남는다', async () => {
+    const ui = (readOnly: boolean) => <InstructionRichEditor value="처음" onChange={vi.fn()} readOnly={readOnly} ariaLabel="지시" sourceTitle="t" />
+    const { rerender } = render(ui(false))
+    const box = (await screen.findByRole('textbox', { name: '지시' })) as HTMLElement & { editor: Editor }
+    act(() => {
+      box.editor.chain().focus('end').insertContent('!').run()
+    })
+    rerender(ui(true))
+    const doc = await screen.findByRole('document', { name: '지시' })
+    expect(doc).toBe(box)
+    expect(doc).not.toHaveAttribute('aria-multiline')
+    expect(doc).toHaveTextContent('처음!')
+    rerender(ui(false))
+    expect(await screen.findByRole('textbox', { name: '지시' })).toBe(box)
+    expect(box).toHaveAttribute('aria-multiline', 'true')
+    expect(box).toHaveTextContent('처음!')
   })
 
   it('마크다운_원문_단추가_지금_글의_원문_대화상자를_연다', async () => {

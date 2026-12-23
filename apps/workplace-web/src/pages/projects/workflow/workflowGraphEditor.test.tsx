@@ -588,9 +588,9 @@ async function expandOutput(title: string | RegExp) {
   return outputs
 }
 
-/** 지시 편집 창의 서식 편집칸(role=textbox, WP-2177). */
-async function instructionBox(): Promise<HTMLElement & { editor: Editor }> {
-  return (await screen.findByRole('textbox', { name: '지시' })) as HTMLElement & { editor: Editor }
+/** 지시 편집 창의 서식 편집칸(WP-2177) — 고칠 수 있으면 role=textbox, 창이 잠기면 document. */
+async function instructionBox(role: 'textbox' | 'document' = 'textbox'): Promise<HTMLElement & { editor: Editor }> {
+  return (await screen.findByRole(role, { name: '지시' })) as HTMLElement & { editor: Editor }
 }
 
 /** 편집칸 글을 마크다운으로 통째로 바꾼다 — jsdom 은 contenteditable 입력을 흉내 내지 못해 편집기 명령으로 넣는다(사용자 입력과 같은 onUpdate). */
@@ -2187,12 +2187,12 @@ it('instructionEditor_nodeGone_keepsDialogReadOnlyWithNotice', async () => {
   rerender(<Harness initial={FIXTURE.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없습니다')
-  expect((await instructionBox()).textContent).toBe('고친 지시')
+  expect((await instructionBox('document')).textContent).toBe('고친 지시')
   expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
   // YAML 이 깨져 그래프 편집기가 오류 안내로 바뀌어도 창이 남는다
   rerender(<Harness initial={FIXTURE + '\n  : : bad'} onYaml={onYaml} />)
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect((await instructionBox()).textContent).toBe('고친 지시')
+  expect((await instructionBox('document')).textContent).toBe('고친 지시')
   // 노드가 돌아오면 다시 저장할 수 있다
   rerender(<Harness initial={FIXTURE} onYaml={onYaml} />)
   expect(screen.queryByRole('status')).toBeNull()
@@ -2217,7 +2217,7 @@ it('instructionEditor_typeWithoutInstructions_readOnlyWithNotice', async () => {
   rerender(<Harness initial={FIXTURE.replace('    type: agent_task\n    name: 개발', '    type: decision\n    name: 개발')} onYaml={onYaml} />)
   expect(screen.getByRole('status')).toHaveTextContent('이 노드 유형은 지시를 받지 않아 저장할 수 없습니다')
   expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
-  expect((await instructionBox()).textContent).toBe('고친 지시')
+  expect((await instructionBox('document')).textContent).toBe('고친 지시')
 })
 
 // 리뷰 후속(WP-2092) — YAML 문법 오류는 노드가 사라진 것과 다른 안내(고치면 다시 저장할 수 있다)
