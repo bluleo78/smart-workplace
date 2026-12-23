@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { clearWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { stubChartResize } from '@/test/kits/chartResize'
+import { flushAutoLayout } from '@/test/kits/projects/workflowAutoLayout'
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, readWorkflowYamlCursor, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
@@ -500,6 +501,38 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
   expect(screen.getByRole('alert')).toHaveTextContent(/오류.*게시/)
   expect(publish).toBeDisabled()
   expect(publishRequest).not.toHaveBeenCalled()
+})
+
+// WP-3290 리뷰 후속 — 확인 창은 열 때의 초안을 게시한다. 그 뒤 정렬이 초안을 바꾸면 게시와 함께 지워진다
+it('자동 정렬 직후 게시 확인 창을 열면 기다리던 정렬을 버리고 화면의 초안을 게시한다', async () => {
+  renderWorkflow()
+  const changed = 'name: 수정\nnodes:\n  review: {}'
+  let saved: { yaml?: string } | undefined
+  server.use(
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
+    http.put('/api/v1/workflows/42/draft', async ({ request }) => {
+      saved = await request.json() as { yaml?: string }
+      return HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [] })
+    }),
+    http.post('/api/v1/workflows/42/publish', () => HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions: 0 })),
+    http.get('/api/v1/workflows/42/versions/3', () => HttpResponse.json({ versionNo: 3, sourceYaml: changed, model: { nodes: [] } })),
+  )
+  await workflowYamlBox()
+  await typeWorkflowYaml(changed)
+  await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
+  const autoLayoutButton = await screen.findByRole('button', { name: '자동 정렬' })
+  const publish = screen.getByRole('button', { name: '게시' })
+  await waitFor(() => expect(publish).toBeEnabled())
+  fireEvent.click(autoLayoutButton)
+  fireEvent.click(publish)
+  await flushAutoLayout()
+  const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: '게시' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  // 정렬이 반영됐다면 「실행 취소」 단추가 생긴다
+  expect(screen.queryByRole('button', { name: '실행 취소', hidden: true })).not.toBeInTheDocument()
+  fireEvent.click(confirm)
+  await waitFor(() => expect(saved?.yaml).toBe(changed))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })
 
 // WP-2813 — 충돌 배너가 뜬 동안에는 저장·되돌리기·게시가 잠기므로 그래프 편집 도구도 함께 잠긴다.

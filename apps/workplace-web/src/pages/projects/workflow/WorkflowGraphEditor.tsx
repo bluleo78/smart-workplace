@@ -66,9 +66,11 @@ const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl/e
  * 서랍 상태(drawer)는 부모가 든다 — 탭 머리 검사 배지도 같은 서랍을 열어야 하기 때문이다.
  * 지역 상태는 드래그 중 좌표·질문 경로 펼침·자동 정렬 실행 취소 기억뿐이다 — 원본을 둘로 들지 않으려는 것이다.
  */
-function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
+function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
   yaml: string
   readOnly: boolean
+  /** 게시 확인 창·저장 요청처럼 지금 문서를 붙잡아 둔 동안 true — 기다리던 「자동 정렬」을 버린다(WP-3290). 다시 그리기 전에도 최신이어야 해서 부를 때 읽는 함수다 */
+  isLayoutHeld?: () => boolean
   onChange: (yaml: string) => void
   graph: WorkflowGraph
   drawer: DrawerState
@@ -188,9 +190,14 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const [undoLayout, setUndoLayout] = useState<{ before: string; after: string } | null>(null)
   // 「자동 정렬」은 누른 상태를 먼저 그린 뒤 계산·반영을 서로 다른 작업에서 한다(WP-3290) — 큰 그래프에서 클릭이 주 스레드를 오래 붙잡지 않게.
   // 그사이 문서·읽기 전용이 바뀔 수 있으니 반영할 때는 최신 값을 읽는다 — layout effect 에서 고쳐, 커밋 직후에 도는 타이머도 옛 값을 보지 않는다.
-  const latest = useLatestLayout({ yaml, readOnly, onChange })
+  const latest = useLatestLayout({ yaml, readOnly, isLayoutHeld, onChange })
   // 진행 중에 또 누른 것은 무시한다 — 단추를 끄면 초점이 빠지므로 ref 로 막는다
   const layoutPending = useRef(false)
+  // 「자동 정렬」을 기다리는 사이 노드나 연결선을 끌기 시작했는지 — 끄는 도중에 모든 노드가 옮겨 가지 않게 정렬을 버린다(WP-3290).
+  // 「끄는 중」이 아니라 「끌었음」으로 두는 것은 끝 알림(dragging:false) 없이 끊긴 끌기가 이후 정렬을 막지 않게 하려는 것이다
+  const draggedSinceLayout = useRef(false)
+  // ReactFlow 는 처리기가 바뀔 때마다 옵션 저장소를 다시 쓰므로 고정한다
+  const markConnectStarted = useCallback(() => { draggedSinceLayout.current = true }, [])
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -199,10 +206,11 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const runAutoLayout = async () => {
     if (layoutPending.current) return
     layoutPending.current = true
+    draggedSinceLayout.current = false
     const base = yaml
     try {
       // 닫혔거나 읽기 전용이 됐거나 그사이 다른 편집이 있었으면 버린다 — 옛 문서의 결과로 덮지 않는다
-      const stale = () => !mounted.current || latest.current.readOnly || latest.current.yaml !== base
+      const stale = () => !mounted.current || latest.current.readOnly || latest.current.isLayoutHeld?.() || draggedSinceLayout.current || latest.current.yaml !== base
       await afterNextPaint()
       if (stale()) return
       const after = autoLayout(base)
@@ -517,8 +525,10 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // v13 의 변경 묶음은 배열이 아니라 Changeset 이라 getByType 으로 position 변경만 꺼낸다
   const handleNodesChange: OnNodesChange<Node<FlowNodeData>> = (changes) => {
     onNodesChange(changes)
+    const positions = changes.getByType('position')
+    if (positions.some((c) => c.dragging)) draggedSinceLayout.current = true
     // 끌기가 끝난 노드(dragging:false) — 키보드 이동도 같은 변경으로 온다
-    const dropped = changes.getByType('position').filter((c) => c.dragging === false && c.position)
+    const dropped = positions.filter((c) => c.dragging === false && c.position)
     if (dropped.length === 0) return
     // 질문 경로를 펼친 보기는 보기 전용 배치라 그 좌표를 저장하지 않는다 — 놓인 자리를 그대로 두지 않고 파생 자리로 되돌린다
     if (readOnly || showAsk) { restoreDerivedPositions(dropped.map((c) => c.id)); return }
@@ -585,6 +595,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             maxZoom={MAX_ZOOM}
             // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null
             onMoveStart={(event) => { if (event) markViewTouched() }}
+            onConnectStart={markConnectStarted}
             onNodeDragStart={markViewTouched}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
@@ -708,11 +719,13 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
  * 워크플로우 초안을 그래프로 보고 고치는 편집기. 그래프의 모든 편집은 graphYaml 함수로 YAML 문자열을 고쳐
  * onChange 로 올릴 뿐이다 — 원본은 언제나 YAML 이다.
  */
-export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
+export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow, isLayoutHeld }: {
   yaml: string
   /** yaml 을 부모가 이미 읽은 결과 — 부모(탭 머리 배지 판정)와 같은 파싱을 한 번만 하려고 받는다 */
   parsed: ReturnType<typeof parseWorkflowGraph>
   readOnly: boolean
+  /** 게시 확인 창·저장 요청처럼 지금 문서를 붙잡아 둔 동안 true — 기다리던 「자동 정렬」을 버린다(WP-3290). 다시 그리기 전에도 최신이어야 해서 부를 때 읽는 함수다 */
+  isLayoutHeld?: () => boolean
   onChange: (yaml: string) => void
   /** YAML 보기로 넘어간다 — 문법 오류 안내·노드 서랍·「문제」 절에서 노드로 갈 수 없는 문제 줄이 쓴다 */
   onOpenYaml: () => void
@@ -761,6 +774,7 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
           <Canvas
             yaml={yaml}
             readOnly={readOnly}
+            isLayoutHeld={isLayoutHeld}
             onChange={onChange}
             graph={parsed.graph}
             drawer={drawer}
