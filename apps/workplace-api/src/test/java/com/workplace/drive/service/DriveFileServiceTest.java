@@ -102,7 +102,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
     DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
     DriveFileResponse f = fileService.upload(u, sp.id(), null, stagedPng());
 
-    Optional<FileContentResult> thumb = fileService.thumbnail(u, f.id());
+    Optional<FileContentResult> thumb = fileService.thumbnail(u, f.id()).content();
 
     assertThat(thumb).isPresent();
     assertThat(thumb.get().mimeType()).isEqualTo("image/png");
@@ -115,7 +115,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
     DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
     DriveFileResponse f = fileService.upload(u, sp.id(), null, txt());
 
-    assertThat(fileService.thumbnail(u, f.id())).isEmpty();
+    assertThat(fileService.thumbnail(u, f.id()).content()).isEmpty();
   }
 
   /**
@@ -154,7 +154,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
     spaceService.addMember(owner, sp.id(), viewer, "VIEWER");
     DriveFileResponse f = fileService.upload(owner, sp.id(), null, stagedPng());
 
-    assertThat(fileService.thumbnail(viewer, f.id())).isPresent();
+    assertThat(fileService.thumbnail(viewer, f.id()).content()).isPresent();
     assertThat(fileService.listVersions(viewer, f.id())).hasSize(1);
     assertThat(fileService.downloadVersion(viewer, f.id(), 1)).isNotNull();
   }

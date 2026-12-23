@@ -68,6 +68,9 @@ public class ThumbnailGenerator {
    */
   static final int WEBP_ALPHA_BITS = 32;
 
+  /** 맞는 reader 가 없을 때 저장소가 읽히는지 확인하려고 읽는 머리 바이트 수 — 형식 판정이 보는 범위를 넉넉히 덮는다. */
+  static final int HEAD_PROBE_BYTES = 4096;
+
   /** 예산 permit 한 개가 뜻하는 바이트(1MiB). */
   static final long PERMIT_BYTES = 1024L * 1024;
 
@@ -205,6 +208,11 @@ public class ThumbnailGenerator {
         : Math.ceilDiv(samples * COEFFICIENT_BITS, mcuSamples);
   }
 
+  /** 원본 열기. 열 수 없으면 null. 테스트가 읽기 오류를 만들 수 있게 분리했다. */
+  ImageInputStream openSource(Path source) throws IOException {
+    return ImageIO.createImageInputStream(source.toFile());
+  }
+
   /** 실제 디코드. 테스트가 막거나 OOM 을 던지도록 하위 클래스에서 바꿀 수 있다. */
   BufferedImage decode(ImageReader reader) throws IOException {
     return reader.read(0);
@@ -257,13 +265,21 @@ public class ThumbnailGenerator {
   /** 헤더 판정 → 예산 확보 → 디코드·축소·쓰기. permit 은 축소가 끝날 때까지(원본 비트맵이 살아 있는 동안) 쥔다. */
   private ThumbnailResult generateWithinBudget(Path source, Path destDir, Duration maxWait)
       throws IOException {
-    try (ImageInputStream in = ImageIO.createImageInputStream(source.toFile())) {
+    try (ImageInputStream in = openSource(source)) {
       if (in == null) {
         // ImageIO 는 파일을 열지 못하면(저장소 장애·파일 핸들 부족) 예외 대신 null 을 준다 — 포맷 문제가 아니다.
         log.warn("썸네일 미룸(원본 파일을 열 수 없음, 원본 업로드는 유지): {}", source);
         return ThumbnailResult.of(Status.FAILED);
       }
       Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+      if (!readers.hasNext()) {
+        // ImageIO 는 형식을 알아보다 난 읽기 오류를 삼키고 「맞는 reader 없음」으로 답한다 — 머리를 직접 읽어 저장소 오류면 여기서 던져지게 한다.
+        in.seek(0);
+        in.read(new byte[HEAD_PROBE_BYTES]);
+        // 읽힌다면 오류가 잠깐이었을 수 있으니 한 번 더 알아본다.
+        in.seek(0);
+        readers = ImageIO.getImageReaders(in);
+      }
       if (!readers.hasNext()) {
         return ThumbnailResult.of(Status.UNSUPPORTED);
       }

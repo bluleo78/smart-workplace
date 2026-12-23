@@ -1,5 +1,7 @@
 // 드라이브 REST API client. 모든 함수는 AxiosResponse 반환 — 호출처에서 .data unwrap.
 
+import { isAxiosError } from 'axios'
+
 import { downloadBlob } from '../lib/download'
 import type {
   BulkMoveBody,
@@ -386,17 +388,22 @@ export const driveApi = {
   search: (spaceId: number, q: string) =>
     client.get<DriveSearchResult>(`/drive/spaces/${spaceId}/search`, { params: { q } }),
 
-  // 썸네일 blob. 메모리 Bearer 라 <img> 가 헤더를 못 실으므로 axios 로 받아 blob 반환.
-  // 404(썸네일 없음/생성 실패)면 null 반환 — React Query 캐시(#615)가 재요청을 억제하므로
-  // objectURL 생성은 호출처(useDriveThumbnail)가 캐시 라이프사이클에 맞춰 책임진다.
-  fetchThumbnailBlob: async (driveFileId: number): Promise<Blob | null> => {
+  // 썸네일. 메모리 Bearer 라 <img> 가 헤더를 못 실으므로 axios 로 받아 blob 반환.
+  // 404(썸네일 없음/생성 실패)면 blob 이 null — React Query 캐시(#615)가 재요청을 억제하므로
+  // objectURL 생성은 호출처(DriveThumbnail)가 캐시 라이프사이클에 맞춰 책임진다.
+  // 연결 오류·5xx 는 「없음」이 아니므로 그대로 던진다 — 기다리던 중이면 이전 답이 남아 다시 묻기가 이어진다.
+  // 서버가 곧 만들 썸네일이면 404 에 Retry-After(초)를 싣는다 — 다시 물을 간격을 retryAfterMs 로 준다(WP-3262).
+  fetchThumbnail: async (driveFileId: number): Promise<{ blob: Blob | null; retryAfterMs: number | null }> => {
     try {
       const { data } = await client.get<Blob>(`/drive/files/${driveFileId}/thumbnail`, {
         responseType: 'blob',
       })
-      return data
-    } catch {
-      return null
+      return { blob: data, retryAfterMs: null }
+    } catch (error) {
+      const response = isAxiosError(error) ? error.response : undefined
+      if (!response || response.status >= 500) throw error
+      const seconds = Number(response.headers['retry-after'])
+      return { blob: null, retryAfterMs: seconds > 0 ? seconds * 1000 : null }
     }
   },
 

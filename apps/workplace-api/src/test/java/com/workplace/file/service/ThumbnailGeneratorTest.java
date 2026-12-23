@@ -33,6 +33,7 @@ import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.plugins.jpeg.JPEGImageWriteParam;
 import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.ImageInputStreamImpl;
 import javax.imageio.stream.ImageOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -102,6 +103,69 @@ class ThumbnailGeneratorTest {
         .isEqualTo(Status.FAILED);
     assertThat(failingDecode(new IIOException("broken")).generate(src, dir).status())
         .isEqualTo(Status.UNSUPPORTED);
+  }
+
+  /** 형식을 알아보는 동안 난 저장소 읽기 오류는 ImageIO 가 삼켜 「맞는 reader 없음」으로 보이지만, 포맷 문제가 아니므로 FAILED 다. */
+  @Test
+  void generate_fails_whenStorageErrorHitsFormatDetection(@TempDir Path dir) throws Exception {
+    Path src = writePng(dir, 64, 64, BufferedImage.TYPE_INT_RGB);
+
+    assertThat(failingInput(false).generate(src, dir).status()).isEqualTo(Status.FAILED);
+  }
+
+  /** 형식을 알아보는 동안에만 난 잠깐의 오류는 다시 알아봐서 그 자리에서 만든다. */
+  @Test
+  void generate_creates_whenStorageRecoversAfterFormatDetection(@TempDir Path dir)
+      throws Exception {
+    Path src = writePng(dir, 64, 64, BufferedImage.TYPE_INT_RGB);
+
+    assertThat(failingInput(true).generate(src, dir).status()).isEqualTo(Status.CREATED);
+  }
+
+  /** 원본이 {@link FailingInput} 으로 열리는 생성기. */
+  private static ThumbnailGenerator failingInput(boolean recovers) {
+    return new ThumbnailGenerator() {
+      @Override
+      ImageInputStream openSource(Path source) throws IOException {
+        return new FailingInput(Files.readAllBytes(source), recovers);
+      }
+    };
+  }
+
+  /** 열리기는 하지만 읽을 때마다 디스크 오류가 나는 입력. recovers 면 머리를 한꺼번에 읽는 확인 때부터 정상으로 돌아온다. */
+  private static final class FailingInput extends ImageInputStreamImpl {
+    private final byte[] data;
+    private final boolean recovers;
+    private boolean failing = true;
+
+    FailingInput(byte[] data, boolean recovers) {
+      this.data = data;
+      this.recovers = recovers;
+    }
+
+    @Override
+    public int read() throws IOException {
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : one[0] & 0xFF;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      if (recovers && len == ThumbnailGenerator.HEAD_PROBE_BYTES) {
+        failing = false;
+      }
+      if (failing) {
+        throw new IOException("Input/output error");
+      }
+      bitOffset = 0;
+      if (streamPos >= data.length) {
+        return -1;
+      }
+      int n = (int) Math.min(len, data.length - streamPos);
+      System.arraycopy(data, (int) streamPos, b, off, n);
+      streamPos += n;
+      return n;
+    }
   }
 
   /** 디코드가 주어진 예외로 실패하는 생성기. */

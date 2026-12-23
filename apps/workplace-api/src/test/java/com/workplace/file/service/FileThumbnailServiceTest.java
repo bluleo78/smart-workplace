@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doReturn;
 
 import com.workplace.file.dto.FileUploadResponse;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.FileUploadService.ThumbnailLookup;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import java.awt.image.BufferedImage;
@@ -99,12 +100,13 @@ class FileThumbnailServiceTest extends IntegrationTestBase {
 
     String tp = thumbnailPathOf(uploaded.id());
     assertThat(tp).isNotNull();
-    Optional<FileContentResult> thumb = callInTenant(1L, () -> trustedThumbnail(uploaded.id()));
+    Optional<FileContentResult> thumb =
+        callInTenant(1L, () -> trustedThumbnail(uploaded.id())).content();
     assertThat(thumb).isPresent();
     assertThat(thumb.get().mimeType()).isEqualTo("image/png");
   }
 
-  /** 비IMAGE 업로드 → thumbnail_path null + 신뢰 read 빈 결과. */
+  /** 비IMAGE 업로드 → thumbnail_path null + 신뢰 read 는 「없음」(곧 만들어질 것이 아니다). */
   @Test
   void textUpload_hasNoThumbnail() throws Exception {
     long u = seedUser();
@@ -115,10 +117,12 @@ class FileThumbnailServiceTest extends IntegrationTestBase {
 
     String tp = thumbnailPathOf(uploaded.id());
     assertThat(tp).isNull();
-    assertThat(callInTenant(1L, () -> trustedThumbnail(uploaded.id()))).isEmpty();
+    ThumbnailLookup found = callInTenant(1L, () -> trustedThumbnail(uploaded.id()));
+    assertThat(found.content()).isEmpty();
+    assertThat(found.pending()).isFalse();
   }
 
-  /** WP-3262: 코어 업로드에서 예산이 바쁘면 원본은 저장하고 재시도 표시를 남긴다. */
+  /** WP-3262: 코어 업로드에서 예산이 바쁘면 원본은 저장하고 재시도 표시를 남긴다 — 조회는 「곧 만들어짐」으로 알린다. */
   @Test
   void busyThumbnail_coreUpload_marksRetry() throws Exception {
     long u = seedUser();
@@ -139,9 +143,12 @@ class FileThumbnailServiceTest extends IntegrationTestBase {
                     .where(FILE.ID.eq(uploaded.id()))
                     .fetchOne(FILE.THUMBNAIL_RETRY_AT));
     assertThat(retryAt).isNotNull();
+    ThumbnailLookup found = callInTenant(1L, () -> trustedThumbnail(uploaded.id()));
+    assertThat(found.content()).isEmpty();
+    assertThat(found.pending()).isTrue();
   }
 
-  private Optional<FileContentResult> trustedThumbnail(long fileId) {
+  private ThumbnailLookup trustedThumbnail(long fileId) {
     try {
       return fileUploadService.getThumbnailContentTrusted(fileId);
     } catch (java.io.IOException e) {
