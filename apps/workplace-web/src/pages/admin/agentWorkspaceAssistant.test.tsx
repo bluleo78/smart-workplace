@@ -327,8 +327,6 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
       }),
       // 목록 「실행」 열 요약(WP-1255) — 이 테스트는 실행 설정 없는 AI 만 쓴다.
       ...agentRuntimeApi().handlers,
-      // WP-3175: 관리자에게는 탭 위 「AI 비서 웹 검색」 절이 이 값을 읽는다.
-      http.get('/api/v1/admin/workspace-ai-settings', () => HttpResponse.json({ webSearchAllowed: true })),
     ]
     return { ...renderScreen(<AgentManagementPage />, { path: '/settings/agents', handlers, auth: ADMIN }), includes, counts }
   }

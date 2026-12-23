@@ -52,6 +52,7 @@ describe('routeTitleParts', () => {
     ['/approval/documents/9', ['결재']],
     ['/settings/profile', ['프로필', '설정']],
     ['/settings/users/4', ['구성원', '설정']],
+    ['/settings/ai-policy', ['AI 정책', '설정']],
     ['/settings', ['설정']],
     // 앱 설정(WP-887) — 세 번째 조각이 앱.
     ['/settings/apps/work', ['작업 관리', '설정']],

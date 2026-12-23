@@ -30,6 +30,8 @@ describe('findAdminScreen', () => {
     expect(findAdminScreen('/settings/agents/accounts')?.label).toBe('에이전트')
     expect(findAdminScreen('/settings/agents/7')?.label).toBe('에이전트')
     expect(findAdminScreen('/settings/ai-status/history')?.label).toBe('AI 현황')
+    // WP-3368 끝 슬래시 주소도 AI 정책 화면이다
+    expect(findAdminScreen('/settings/ai-policy/')?.label).toBe('AI 정책')
   })
 
   it('경로 경계가 아니거나 관리 화면이 아니면 undefined', () => {
@@ -105,6 +107,7 @@ describe('requiredPermissionLabel', () => {
   it('ADMIN 전용 화면·화면 없음은 ADMIN 역할 필요', () => {
     expect(requiredPermissionLabel(screenOf('/settings/agents'))).toBe('ADMIN 역할 필요')
     expect(requiredPermissionLabel(screenOf('/settings/ai-status'))).toBe('ADMIN 역할 필요')
+    expect(requiredPermissionLabel(screenOf('/settings/ai-policy'))).toBe('ADMIN 역할 필요')
     expect(requiredPermissionLabel(undefined)).toBe('ADMIN 역할 필요')
   })
 })
@@ -115,6 +118,7 @@ describe('ADMIN_SCREENS', () => {
       '/settings/users',
       '/settings/agents',
       '/settings/ai-status',
+      '/settings/ai-policy',
       '/settings/roles',
       '/settings/sso',
       '/settings/holidays',
@@ -126,16 +130,17 @@ describe('ADMIN_SCREENS', () => {
     ])
   })
 
-  it('그룹은 admin 8개 뒤에 apps 3개', () => {
+  it('그룹은 admin 9개 뒤에 apps 3개', () => {
     expect(ADMIN_SCREENS.map((s) => s.group)).toEqual([
-      'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'apps', 'apps', 'apps',
+      'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'admin', 'apps', 'apps', 'apps',
     ])
   })
 
-  it('휴무일·에이전트·AI 현황만 닫혀 있다', () => {
+  it('휴무일·에이전트·AI 현황·AI 정책만 닫혀 있다', () => {
     expect(ADMIN_SCREENS.filter((s) => !s.opened).map((s) => s.href)).toEqual([
       '/settings/agents',
       '/settings/ai-status',
+      '/settings/ai-policy',
       '/settings/holidays',
     ])
   })
