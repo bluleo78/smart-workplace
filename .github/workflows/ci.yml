@@ -27,7 +27,8 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
-    # main push 는 웹 vitest 만 21~25분이라 전체가 30분에 가깝다 — package tests 를 더하며 45분으로 늘렸다(WP-3274).
+    # 웹 vitest 가 보통 22분이지만 25분 30초에도 끝나지 않아 30분 제한에 취소된 main 실행이 있었다(2026-12-23) — 45분으로 늘렸다(WP-3274).
+    # 웹 vitest 앞의 준비·lint·typecheck 가 약 5분, 뒤 단계가 약 2분이다. 이 값을 바꾸면 웹 vitest 단계의 제한(35분)도 함께 본다.
     timeout-minutes: 45
     steps:
       # 마이그레이션 번호 확인이 첫 부모(HEAD^1 — PR 이면 머지 대상 main, main push 면 직전 main)를 읽으므로 2단계까지 받는다.
@@ -66,17 +67,18 @@ jobs:
         id: typecheck
         run: pnpm typecheck
 
-      # 웹 vitest(21~25분)는 main push 에서만 돌린다(WP-1218) — PR 은 이미 커밋 훅·개발자 push 게이트·
+      # 웹 vitest(보통 22분, 느린 러너에서는 25분을 넘음)는 main push 에서만 돌린다(WP-1218) — PR 은 이미 커밋 훅·개발자 push 게이트·
       # 검토자 합친 검사에서 같은 테스트를 거쳐, PR 에서 또 돌리면 머지만 늦어진다.
       # main push 결과는 남긴다 — 어느 머지가 main 을 깨뜨렸는지 찾는 몫이다.
       # push 게이트를 건너뛴 PR(--no-verify)은 검토자가 합친 상태로 웹 vitest 전체를 돌린다(검토자 머지 절차 — plugins/genia-works/skills/work-loop/review-pr.md·docs/ops/green-regression.md, WP-2708 전에는 .work-loop/project.md 7절).
+      # 제한 35분은 작업 제한(45분)보다 짧아야 한다 — 작업째 취소되면 아래 단계가 하나도 돌지 않는다. 단계만 끊기면 실패로 남고 뒤가 돈다.
       - name: web vitest
         if: github.event_name == 'push'
+        timeout-minutes: 35
         run: pnpm --filter @smart-workplace/workplace-web test
 
       # 웹 말고 vitest 를 쓰는 공유 패키지·앱(admin·agent-runner·ai-agent·collab·mcp) — CI·풀테스트가 돌리지 않아
       # main 에서 깨진 채 아무도 몰랐다(WP-3274). 로컬 4코어에서 약 100초. PR·main push 모두에서 돈다.
-      # mcp-tools-shared 의 dist 를 위 typecheck 가 빌드하므로 그 뒤에 둔다.
       # web vitest 뒤에 둔다 — 앞이면 이 단계의 실패가 main 커밋의 웹 결과(어느 머지가 깨뜨렸는지)를 가린다.
       # 거꾸로 웹 vitest 가 실패해도 돈다 — 건너뛰면 패키지가 깨진 것을 또 모른다.
       - name: package tests
@@ -84,9 +86,12 @@ jobs:
         run: pnpm test:packages
 
       # 루트 scripts/ 의 node:test(.dockerignore 해석 등) — 아래 이미지 입력 검사가 기대는 로직을 먼저 본다.
+      # 이 단계와 다음 단계도 앞 테스트가 실패해도 돈다 — 한 번의 실행에서 실패를 모두 본다.
       - name: scripts test
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         run: pnpm test:scripts
 
       # 이미지 빌드와 같은 입력(.dockerignore 반영)으로 타입 검사 — 원본 작업 트리는 건드리지 않고 임시 복사본에서 돈다(WP-1026).
       - name: image typecheck
+        if: ${{ !cancelled() && steps.typecheck.outcome == 'success' }}
         run: pnpm typecheck:image
