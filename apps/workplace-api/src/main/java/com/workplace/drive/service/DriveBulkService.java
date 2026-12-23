@@ -8,7 +8,9 @@ import com.workplace.drive.dto.BulkMoveRequest;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
+import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveMoveSourceChangedException;
+import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -98,6 +101,13 @@ public class DriveBulkService {
         // 이 잠금보다 앞선 검증(findSpaceId·findRow)은 행을 잠그지 않는 일반 조회여야 한다 — 행을 먼저 잡으면 공간 잠금과 순서가 뒤집혀 다시
         // 교착한다.
         folders.lockSpaceTree(spaceId);
+        // WP-3316: 잠금을 기다리는 동안 다른 공간으로 옮겨진 폴더는 권한을 본 공간의 것이 아니다 — 404 로 전체를 되돌린다.
+        // 그사이 휴지통으로 간 폴더(빈 값)는 전처럼 아래에서 건너뛴다.
+        for (Long folderId : folderIds) {
+          if (folders.findSpaceId(folderId).filter(id -> id != spaceId).isPresent()) {
+            throw new DriveFolderNotFoundException(folderId);
+          }
+        }
       }
       for (Long folderId : folderIds) {
         for (Long sub : folders.findSubtreeFolderIds(folderId)) {
@@ -128,6 +138,13 @@ public class DriveBulkService {
     // IN 조회가 돌고, 아주 큰 폴더면 바인드 값 상한(32767)에 닿아 일괄 삭제 전체가 실패한다.
     Set<Long> pickedLocked = new HashSet<>(fileRows.keySet());
     pickedLocked.retainAll(lockedIds);
+    // WP-3316: 잠그기 전에 다른 공간으로 옮겨진 파일이 있으면 404 로 전체를 되돌린다(권한은 이 공간만 봤다).
+    files
+        .findAnyOutsideSpace(pickedLocked, spaceId)
+        .ifPresent(
+            id -> {
+              throw new DriveFileNotFoundException(id);
+            });
     Map<Long, Long> trashOps = files.findTrashOpIds(pickedLocked);
     List<Long> notifiedFileIds = new ArrayList<>();
     for (DriveFileRepository.DriveFileRow row : fileRows.values()) {
@@ -183,13 +200,10 @@ public class DriveBulkService {
   @Transactional
   public void bulkMove(
       long callerId, long spaceId, List<Long> fileIds, List<Long> folderIds, Long targetFolderId) {
-    bulkMove(callerId, spaceId, fileIds, folderIds, targetFolderId, null);
+    bulkMove(callerId, spaceId, fileIds, folderIds, targetFolderId, null, null);
   }
 
-  /**
-   * 벌크 이동 + 기대 출발 폴더 검사(WP-2522). expectedSource 가 있으면 모든 항목의 현재 부모가 그 폴더(null=루트)일 때만 옮기고, 하나라도
-   * 다르면 아무것도 옮기지 않고 DriveMoveSourceChangedException(409)을 던진다. 되돌리기가 그사이 다른 곳으로 옮겨진 항목을 덮지 않게 한다.
-   */
+  /** 벌크 이동 + 기대 출발 폴더 검사 — 항목이 있어야 하는 공간은 따지지 않는다(아래 본체에 null). */
   @Transactional
   public void bulkMove(
       long callerId,
@@ -198,6 +212,25 @@ public class DriveBulkService {
       List<Long> folderIds,
       Long targetFolderId,
       BulkMoveRequest.ExpectedSource expectedSource) {
+    bulkMove(callerId, spaceId, fileIds, folderIds, targetFolderId, expectedSource, null);
+  }
+
+  /**
+   * 벌크 이동 + 기대 출발 폴더 검사(WP-2522). expectedSource 가 있으면 모든 항목의 현재 부모가 그 폴더(null=루트)일 때만 옮기고, 하나라도
+   * 다르면 아무것도 옮기지 않고 DriveMoveSourceChangedException(409)을 던진다. 되돌리기가 그사이 다른 곳으로 옮겨진 항목을 덮지 않게 한다.
+   *
+   * @param expectedSpaceId 모든 항목이 있어야 하는 공간(WP-3316) — 다른 공간 항목이 있으면 없는 항목과 같은 404 로 전체를 되돌린다. null
+   *     이면 전처럼 항목마다 자기 공간에서 옮긴다
+   */
+  @Transactional
+  public void bulkMove(
+      long callerId,
+      long spaceId,
+      List<Long> fileIds,
+      List<Long> folderIds,
+      Long targetFolderId,
+      BulkMoveRequest.ExpectedSource expectedSource,
+      Long expectedSpaceId) {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 같은 id 반복은 한 번만, 개수는 상한까지(WP-795) — 같은 id 2만 개로 요청 하나가 16초 걸렸다.
     DriveBulkSelection selection = DriveBulkSelection.of(fileIds, folderIds);
@@ -209,12 +242,16 @@ public class DriveBulkService {
       // 파일도 옮기기 전에 잠그지 않고 한 번 본다 — 폴더 이동의 오류(이름 충돌 등)가 「그사이 옮겨짐」 409 를 가리지 않게. 잠근 확인은 아래에서 다시 한다.
       requireFileSource(spaceId, fileIds, expectedSource.folderId(), false);
     }
+    if (expectedSource == null) {
+      lockTreesInOrder(callerId, folderIds);
+    }
     // 항목별 단건 move 는 각자의 공간에서 검증되므로, 통지는 실제 이동된 항목의 공간별로 묶는다.
     // 단건 move 가 해결한 공간 id 를 반환하므로 항목마다 공간을 사전 조회하지 않는다(없는 항목은 move 가 404 를 던진다).
     Map<Long, List<Long>> idsBySpace = new LinkedHashMap<>();
     if (folderIds != null) {
       for (Long folderId : folderIds) {
-        long fSpace = folderService.move(callerId, folderId, targetFolderId, false);
+        long fSpace =
+            folderService.move(callerId, folderId, targetFolderId, false, expectedSpaceId);
         idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(folderId);
       }
     }
@@ -231,11 +268,41 @@ public class DriveBulkService {
       requireFileSource(spaceId, fileIds, expectedSource.folderId(), true);
     }
     for (Long fileId : fileIds) {
-      long fSpace = fileService.move(callerId, fileId, targetFolderId, false);
+      long fSpace = fileService.move(callerId, fileId, targetFolderId, false, expectedSpaceId);
       idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(fileId);
     }
     // 단건 move 는 notify=false 로 발행을 껐으므로 여기서 공간당 1건으로 묶어 발행한다(같은 공간이면 1건).
     idsBySpace.forEach((sid, ids) -> notifier.itemsChanged(OP_UPDATED, sid, ids, callerId));
+  }
+
+  /**
+   * 고른 폴더가 여러 공간에 걸치면 트리 잠금을 공간 id 오름차순으로 먼저 잡는다(WP-3316) — 고른 순서대로 단건 move 가 잡으면 공간을 넘는 이동(오름차순)과
+   * 교착할 수 있다. 결과는 바꾸지 않는다: 없는 폴더·권한 없는 공간은 잠그지 않고 넘겨 단건 move 가 전과 같은 오류를 낸다. 한 개면 순서 문제가 없어 조회하지
+   * 않는다.
+   */
+  private void lockTreesInOrder(long callerId, List<Long> folderIds) {
+    if (folderIds.size() < 2) {
+      return;
+    }
+    Set<Long> spaceIds = new TreeSet<>();
+    for (Long folderId : folderIds) {
+      folders.findSpaceId(folderId).ifPresent(spaceIds::add);
+    }
+    for (Long id : spaceIds) {
+      if (canEdit(id, callerId)) {
+        folders.lockSpaceTree(id);
+      }
+    }
+  }
+
+  /** 편집할 수 있는 공간인지 — 오류를 내지 않고 묻는다. */
+  private boolean canEdit(long spaceId, long callerId) {
+    try {
+      perms.requireRole(spaceId, callerId, "EDITOR");
+      return true;
+    } catch (DriveSpaceNotFoundException | DriveForbiddenException e) {
+      return false;
+    }
   }
 
   /**

@@ -118,6 +118,22 @@ public class DriveFileRefRecord extends UpdatableRecordImpl<DriveFileRefRecord> 
         return (Long) get(6);
     }
 
+    /**
+     * Setter for <code>public.drive_file_ref.linked_space_id</code>. 연결 당시 파일이
+     * 있던 공간. NULL = 이 링크를 건 뒤로 공간을 옮긴 적이 없다. 공간이 지워져도 남도록 FK 없음
+     */
+    public void setLinkedSpaceId(Long value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.drive_file_ref.linked_space_id</code>. 연결 당시 파일이
+     * 있던 공간. NULL = 이 링크를 건 뒤로 공간을 옮긴 적이 없다. 공간이 지워져도 남도록 FK 없음
+     */
+    public Long getLinkedSpaceId() {
+        return (Long) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -141,7 +157,7 @@ public class DriveFileRefRecord extends UpdatableRecordImpl<DriveFileRefRecord> 
     /**
      * Create a detached, initialised DriveFileRefRecord
      */
-    public DriveFileRefRecord(Long id, Long driveFileId, String sourceType, Long sourceId, Long createdBy, OffsetDateTime createdAt, Long tenantId) {
+    public DriveFileRefRecord(Long id, Long driveFileId, String sourceType, Long sourceId, Long createdBy, OffsetDateTime createdAt, Long tenantId, Long linkedSpaceId) {
         super(DriveFileRef.DRIVE_FILE_REF);
 
         setId(id);
@@ -151,6 +167,7 @@ public class DriveFileRefRecord extends UpdatableRecordImpl<DriveFileRefRecord> 
         setCreatedBy(createdBy);
         setCreatedAt(createdAt);
         setTenantId(tenantId);
+        setLinkedSpaceId(linkedSpaceId);
         resetTouchedOnNotNull();
     }
 }

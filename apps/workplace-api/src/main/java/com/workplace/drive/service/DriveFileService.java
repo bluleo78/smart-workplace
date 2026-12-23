@@ -557,6 +557,10 @@ public class DriveFileService {
           files
               .lockActiveRow(targetDriveFileId)
               .orElseThrow(() -> new DriveFileNotFoundException(targetDriveFileId));
+      // 권한을 본 뒤 다른 공간으로 옮겨졌으면 그 공간의 권한은 확인하지 않았으므로 404(WP-3316).
+      if (locked.spaceId() != spaceId) {
+        throw new DriveFileNotFoundException(targetDriveFileId);
+      }
     } else if (noAbsorb) {
       // 새 파일로만(WP-1400): advisory lock 아래에서 동명 활성 파일을 다시 보고 있으면 버전 흡수 대신 409.
       // blob 저장 전에 거절하므로 보통은 저장소에 아무것도 쓰지 않는다(잠금을 타지 않는 경로와의 좁은 경합은 아래 인덱스 위반 처리 참고).
@@ -669,7 +673,12 @@ public class DriveFileService {
       Optional<DriveFileRepository.DriveFileRow> locked =
           found
               .flatMap(files::lockActiveRow)
-              .filter(r -> r.name().equals(name) && Objects.equals(r.folderId(), folderId));
+              // 루트 업로드는 폴더 잠금이 없어, 다른 공간의 루트로 옮겨진 파일도 폴더·이름이 같다 — 공간까지 본다(WP-3316).
+              .filter(
+                  r ->
+                      r.spaceId() == spaceId
+                          && r.name().equals(name)
+                          && Objects.equals(r.folderId(), folderId));
       if (locked.isPresent()) {
         return locked.get();
       }
@@ -736,8 +745,20 @@ public class DriveFileService {
    * 로 들어오는 쓰기 경로는 반드시 이 한 곳을 거친다(공간 없음 문구로 파일 존재가 새지 않게).
    */
   private DriveFileRepository.DriveFileRow editableRow(long callerId, long driveFileId) {
+    return editableRow(callerId, driveFileId, null);
+  }
+
+  /**
+   * {@link #editableRow(long, long)} 와 같되, expectedSpaceId 가 있는데 파일이 다른 공간이면 권한을 보기 전에 없는 파일과 같은
+   * 404(WP-3316) — 요청이 정한 공간을 벗어난 파일을 같은 공간 이동·복사로 건드리지 않게 한다.
+   */
+  private DriveFileRepository.DriveFileRow editableRow(
+      long callerId, long driveFileId, Long expectedSpaceId) {
     DriveFileRepository.DriveFileRow row =
-        files.findRow(driveFileId).orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+        files
+            .findRow(driveFileId)
+            .filter(r -> expectedSpaceId == null || r.spaceId() == expectedSpaceId)
+            .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
     perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
     return row;
   }
@@ -814,10 +835,9 @@ public class DriveFileService {
   /** 삭제 = 휴지통으로(soft). drive_file 행 보존·trashed 표시. blob 은 영구삭제 시점까지 보존. */
   @Transactional
   public void delete(long callerId, long driveFileId) {
-    DriveFileRepository.DriveFileRow row = checkDeletable(callerId, driveFileId);
+    DriveFileRepository.DriveFileRow row = lockInSameSpace(checkDeletable(callerId, driveFileId));
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
-    // 행 잠금을 기다리는 사이 동시 삭제가 먼저 휴지통으로 보냈으면 0행 — 감사·알림을 중복으로 남기지 않고
-    // 404 로 끝낸다(트랜잭션 롤백, WP-2539). 잠그기 전에 읽은 row 의 살아 있음을 믿지 않는다.
+    // 동시 삭제가 먼저 휴지통으로 보냈으면 위 잠금에서 404 로 끝난다(WP-2539) — 0행은 그 방어다. 감사·알림을 중복으로 남기지 않는다.
     if (files.markTrashed(driveFileId, opId) == 0) {
       throw new DriveFileNotFoundException(driveFileId);
     }
@@ -896,6 +916,8 @@ public class DriveFileService {
     DriveFileRepository.DriveFileRow locked =
         files
             .lockActiveRow(driveFileId)
+            // 권한을 본 공간에 그대로 있어야 한다(WP-3316).
+            .filter(r -> r.spaceId() == row.spaceId())
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
     quota.assertWithinQuota(target.sizeBytes());
     // 복제 + 내용 추출 요청(WP-695) — 되돌린 버전이 원본의 검색·요약을 잃지 않게.
@@ -938,8 +960,9 @@ public class DriveFileService {
    */
   @Transactional
   public DriveFileResponse rename(long callerId, long driveFileId, String name) {
-    DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId);
+    DriveFileRepository.DriveFileRow seen = editableRow(callerId, driveFileId);
     String newName = SafeFileNames.validate(name, "파일");
+    DriveFileRepository.DriveFileRow row = lockInSameSpace(seen);
     if (!newName.equals(row.name())) {
       requireNameFree(row.spaceId(), row.folderId(), newName);
       files.rename(driveFileId, newName);
@@ -965,16 +988,19 @@ public class DriveFileService {
   /** 이동 — 같은 공간 다른 폴더로 folder_id 변경. 같은 폴더면 no-op. 동명 충돌 시 409. */
   @Transactional
   public void move(long callerId, long driveFileId, Long targetFolderId) {
-    move(callerId, driveFileId, targetFolderId, true);
+    move(callerId, driveFileId, targetFolderId, true, null);
   }
 
   /**
    * 이동 본체. notify=false 면 resource.changed 를 발행하지 않는다 — 벌크 이동이 항목마다 발행하지 않고 끝에서 1건으로 묶기 위함(WP-63).
    * 반환값은 파일이 속한 공간 id(no-op 이동 포함) — 벌크 이동이 공간별 통지를 묶을 때 항목마다 사전 조회하지 않게 한다.
+   *
+   * @param expectedSpaceId 파일이 있어야 하는 공간(WP-3316, null 이면 보지 않는다) — 다른 공간에 있으면 없는 파일과 같은 404
    */
   @Transactional
-  public long move(long callerId, long driveFileId, Long targetFolderId, boolean notify) {
-    DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId);
+  public long move(
+      long callerId, long driveFileId, Long targetFolderId, boolean notify, Long expectedSpaceId) {
+    DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId, expectedSpaceId);
     validateTargetSameSpace(row.spaceId(), targetFolderId);
     // 같은 폴더로의 이동은 no-op — 자기 자신과의 이름 충돌로 인한 잘못된 409 방지
     if (java.util.Objects.equals(row.folderId(), targetFolderId)) {
@@ -982,7 +1008,7 @@ public class DriveFileService {
     }
     requireNameFree(row.spaceId(), targetFolderId, row.name());
     // 읽은 뒤 동시 폴더 삭제가 이 파일을 먼저 휴지통으로 보냈으면 0 건 — 덮어쓰지 않고 404 (WP-2894)
-    if (files.updateFolder(driveFileId, targetFolderId) == 0) {
+    if (files.updateFolder(driveFileId, row.spaceId(), targetFolderId) == 0) {
       throw new DriveFileNotFoundException(driveFileId);
     }
     if (notify) {
@@ -991,17 +1017,46 @@ public class DriveFileService {
     return row.spaceId();
   }
 
-  /** 복사 — blob 물리 복제(영구) 후 새 drive_file 바인딩. 단일 txn(promote 단계 없음). */
-  @Transactional
+  /** 복사 — 파일이 있어야 하는 공간을 따지지 않는 {@link #copy(long, long, Long, Long)}. */
+  @Transactional(rollbackFor = IOException.class)
   public DriveFileResponse copy(long callerId, long driveFileId, Long targetFolderId)
       throws IOException {
-    DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId);
+    return copy(callerId, driveFileId, targetFolderId, null);
+  }
+
+  /**
+   * 복사 — blob 물리 복제(영구) 후 새 drive_file 바인딩. 단일 txn(promote 단계 없음).
+   *
+   * @param expectedSpaceId 파일이 있어야 하는 공간(WP-3316, null 이면 보지 않는다) — 다른 공간에 있으면 없는 파일과 같은 404
+   */
+  @Transactional(rollbackFor = IOException.class)
+  public DriveFileResponse copy(
+      long callerId, long driveFileId, Long targetFolderId, Long expectedSpaceId)
+      throws IOException {
+    DriveFileRepository.DriveFileRow row = editableRow(callerId, driveFileId, expectedSpaceId);
     validateTargetSameSpace(row.spaceId(), targetFolderId);
     // 쿼터 강제: 복사도 새 바이트를 소비하므로 upload 와 동일하게 advisory lock + 검사(#81).
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
       quotaRepo.advisoryLockTenant(tenantId);
     }
+    // 용량 잠금을 기다리는 사이 휴지통이나 다른 공간으로 갔으면 없는 파일과 같다(WP-3316) — 이름·본문은 잠근 행의 것을 복사한다.
+    long spaceId = row.spaceId();
+    DriveFileRepository.DriveFileRow locked =
+        files
+            .lockShareRow(driveFileId)
+            .filter(r -> r.spaceId() == spaceId)
+            .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+    return copyLocked(callerId, locked, spaceId, targetFolderId);
+  }
+
+  /**
+   * 파일 복사의 본체 — 할당량 검사 → 동명 검사 → blob 복제 → 대상 공간에 v1 로 바인딩. 권한·대상 폴더 확인과 테넌트 용량 잠금은 호출자가 끝낸 뒤 부른다.
+   * 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
+   */
+  DriveFileResponse copyLocked(
+      long callerId, DriveFileRepository.DriveFileRow row, long targetSpaceId, Long targetFolderId)
+      throws IOException {
     // 복사 원본의 파일 크기를 FILE 테이블에서 직접 조회한다.
     Long copiedSizeBytes =
         dsl.select(com.workplace.jooq.Tables.FILE.SIZE_BYTES)
@@ -1009,20 +1064,20 @@ public class DriveFileService {
             .where(com.workplace.jooq.Tables.FILE.ID.eq(row.fileId()))
             .fetchOne(com.workplace.jooq.Tables.FILE.SIZE_BYTES);
     quota.assertWithinQuota(copiedSizeBytes == null ? 0L : copiedSizeBytes);
-    requireNameFree(row.spaceId(), targetFolderId, row.name());
+    requireNameFree(targetSpaceId, targetFolderId, row.name());
     // 복제 + 내용 추출 요청(WP-695) — 복사본도 내용 검색·AI 요약 대상.
     long newFileId = blobCopier.copy(row.fileId(), callerId);
     // insertWithInitialVersion 으로 복사본도 v1 버전 행을 즉시 생성(#79 불변식 — copy 도 quota 집계·purge 대상)
     long newDriveFileId =
         files.insertWithInitialVersion(
-            row.spaceId(),
+            targetSpaceId,
             targetFolderId,
             newFileId,
             row.name(),
             copiedSizeBytes == null ? 0L : copiedSizeBytes,
             callerId);
-    notifier.itemsChanged(OP_CREATED, row.spaceId(), List.of(newDriveFileId), callerId);
-    return files.listInFolder(row.spaceId(), targetFolderId).stream()
+    notifier.itemsChanged(OP_CREATED, targetSpaceId, List.of(newDriveFileId), callerId);
+    return files.listInFolder(targetSpaceId, targetFolderId).stream()
         .filter(f -> f.id() == newDriveFileId)
         .findFirst()
         .orElseThrow(() -> new DriveFileNotFoundException(newDriveFileId));
@@ -1040,8 +1095,18 @@ public class DriveFileService {
         .orElse(String.valueOf(userId));
   }
 
-  /** 폴더에 같은 이름의 활성 파일이 있으면 409(#79 부분 유니크 인덱스 대응) — 이름 변경·이동·복사 공용. */
-  private void requireNameFree(long spaceId, Long folderId, String name) {
+  /**
+   * 권한을 본 파일 행을 잠그고 다시 읽는다(WP-3316). 그사이 휴지통으로 갔거나 다른 공간으로 옮겨졌으면(그 공간의 권한은 보지 않았다) 없는 파일과 같은 404.
+   */
+  private DriveFileRepository.DriveFileRow lockInSameSpace(DriveFileRepository.DriveFileRow seen) {
+    return files
+        .lockActiveRow(seen.id())
+        .filter(r -> r.spaceId() == seen.spaceId())
+        .orElseThrow(() -> new DriveFileNotFoundException(seen.id()));
+  }
+
+  /** 폴더에 같은 이름의 활성 파일이 있으면 409(#79 부분 유니크 인덱스 대응) — 이름 변경·이동·복사·공간 이동 공용. */
+  void requireNameFree(long spaceId, Long folderId, String name) {
     if (files.findActiveByName(spaceId, folderId, name).isPresent()) {
       throw new DriveDuplicateNameException(name);
     }
@@ -1056,7 +1121,7 @@ public class DriveFileService {
    * 대상 폴더(있으면)가 같은 공간의 활성 폴더인지 검증. null = 공간 루트(항상 같은 공간). 없거나 휴지통이거나 다른 공간이면 404(구분 불가, WP-2644).
    * lock 이면 대상 폴더 행을 공유 잠금한 채 확인해, 동시에 그 폴더를 지우는 요청과 차례를 정한다(WP-764) — 쓰기 경로는 모두 lock.
    */
-  private void validateTargetSameSpace(long spaceId, Long targetFolderId, boolean lock) {
+  void validateTargetSameSpace(long spaceId, Long targetFolderId, boolean lock) {
     if (targetFolderId == null) {
       return;
     }

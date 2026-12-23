@@ -192,4 +192,38 @@ public class DriveSpaceRepository {
   public void deleteSpace(long spaceId) {
     dsl.deleteFrom(DRIVE_SPACE).where(DRIVE_SPACE.ID.eq(spaceId)).execute();
   }
+
+  /** 공간 행 공유 잠금(트랜잭션 끝까지, WP-3316) — 옮기는 동안 영구 삭제를 막는다. 공간이 있으면 true. */
+  public boolean lockForShare(long spaceId) {
+    return dsl.select(DRIVE_SPACE.ID)
+        .from(DRIVE_SPACE)
+        .where(DRIVE_SPACE.ID.eq(spaceId))
+        .forShare()
+        .fetchOptional()
+        .isPresent();
+  }
+
+  /**
+   * 공간 행 참조 잠금을 기다리지 않고 잡는다(WP-3316). 파일·폴더 행을 먼저 잠가야 공간을 알 수 있는 쓰기가, 공간을 가리키는 행을 넣기 전에 부른다 — 영구
+   * 삭제는 공간 행을 쥔 채 그 파일·폴더 행을 기다리므로, 여기서 기다리면 교착한다. 공간이 없거나 지워지는 중이면 false.
+   */
+  public boolean tryLockForReference(long spaceId) {
+    return dsl.select(DRIVE_SPACE.ID)
+        .from(DRIVE_SPACE)
+        .where(DRIVE_SPACE.ID.eq(spaceId))
+        .forKeyShare()
+        .skipLocked()
+        .fetchOptional()
+        .isPresent();
+  }
+
+  /** 공간 행 배타 잠금(WP-3316) — 영구 삭제가 진행 중인 이동을 기다린 뒤 파일을 모은다. 공간이 있으면 true. */
+  public boolean lockForUpdate(long spaceId) {
+    return dsl.select(DRIVE_SPACE.ID)
+        .from(DRIVE_SPACE)
+        .where(DRIVE_SPACE.ID.eq(spaceId))
+        .forUpdate()
+        .fetchOptional()
+        .isPresent();
+  }
 }

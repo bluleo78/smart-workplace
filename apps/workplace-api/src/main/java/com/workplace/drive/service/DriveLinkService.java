@@ -13,15 +13,18 @@ import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
+import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRefRepository;
 import com.workplace.drive.repository.DriveFileRefRepository.RefRow;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFileRepository.LinkMeta;
 import com.workplace.drive.repository.DriveFolderRepository;
+import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.file.service.FileUploadService;
 import com.workplace.global.util.SafeFileNames;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -42,6 +45,7 @@ public class DriveLinkService {
   private final DriveFileRefRepository refRepo;
   private final DriveFileRepository fileRepo;
   private final DriveFolderRepository folderRepo;
+  private final DriveSpaceRepository spaceRepo;
   private final DrivePermissions perms;
   private final FileUploadService fileUpload;
 
@@ -58,6 +62,7 @@ public class DriveLinkService {
       DriveFileRefRepository refRepo,
       DriveFileRepository fileRepo,
       DriveFolderRepository folderRepo,
+      DriveSpaceRepository spaceRepo,
       DrivePermissions perms,
       FileUploadService fileUpload,
       DriveChangeNotifier notifier,
@@ -66,6 +71,7 @@ public class DriveLinkService {
     this.refRepo = refRepo;
     this.fileRepo = fileRepo;
     this.folderRepo = folderRepo;
+    this.spaceRepo = spaceRepo;
     this.perms = perms;
     this.fileUpload = fileUpload;
     this.notifier = notifier;
@@ -78,21 +84,29 @@ public class DriveLinkService {
   }
 
   /**
+   * 여러 파일을 {@link #createLink} 로 걸기 전에 한 번 불러 파일 행을 id 오름차순으로 먼저 잠근다(WP-3316) — 요청한 순서대로 하나씩 잠그면 일괄
+   * 이동과 순서가 엇갈려 교착한다. 없는 파일은 여기서 거절하지 않는다(createLink 가 기존 순서대로 404). 호출자의 트랜잭션 안에서 불러야 잠금이 유지된다.
+   */
+  public void lockFilesForLink(Collection<Long> driveFileIds) {
+    fileRepo.lockShareRows(driveFileIds);
+  }
+
+  /**
    * 링크 생성: 요청자가 파일에 ≥VIEWER 여야 함. 중복은 무시(멱등). 휴지통 파일은 드라이브 화면에서처럼 없는 파일로 본다(404, WP-685).
    *
    * <p>볼 수 없는 파일(비멤버 — 「공간 없음」)도 없는 파일과 같은 {@link DriveFileNotFoundException} 으로 돌려준다 — 문구가 달라
    * 메시지·이슈의 driveFileIds 로 파일 id 존재 여부를 알아낼 수 있었다(WP-1421, {@link
    * DrivePermissions#requireFileViewer}).
+   *
+   * <p>권한을 보기 전에 파일 행을 공유 잠금한다(WP-3316) — 공간을 넘는 이동과 겹치면 이동이 끝난 뒤의 공간으로 판정하거나, 이동이 이 연결까지 보고 원래 공간을
+   * 적는다. 잠그지 않으면 원래 공간이 비어 「옮긴 적 없음」으로 보이는 연결이 남는다.
    */
   public void createLink(long callerId, long driveFileId, String sourceType, long sourceId) {
-    var meta =
+    var row =
         fileRepo
-            .findLinkMeta(driveFileId)
+            .lockShareRow(driveFileId)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
-    perms.requireFileViewer(meta.spaceId(), callerId, driveFileId);
-    if (meta.trashed()) {
-      throw new DriveFileNotFoundException(driveFileId);
-    }
+    perms.requireFileViewer(row.spaceId(), callerId, driveFileId);
     refRepo.insertIgnore(driveFileId, sourceType, sourceId, callerId);
   }
 
@@ -355,12 +369,17 @@ public class DriveLinkService {
     //     — 원본 이슈/메시지의 첨부가 보호된다.
     // 첨부 저장소는 원본 파일명을 그대로 저장하므로, 드라이브 이름이 될 때 경로·제어·양방향 문자를 "_" 로 바꾼다(WP-339).
     String name = SafeFileNames.sanitize(fileRepo.findFileOriginalName(fileId), "file");
+    // 공간 행을 폴더 행보다 먼저 잠근다(WP-3316) — 폴더를 쥔 채 공간을 기다리면, 공간을 쥐고 폴더를 지우는 영구 삭제와 교착한다.
+    if (!spaceRepo.lockForShare(spaceId)) {
+      throw new DriveSpaceNotFoundException(spaceId);
+    }
     // 대상 폴더는 같은 스페이스여야 하고(다른 스페이스 폴더에 넣으면 행이 어긋난다), 같은 폴더에 같은 이름의 활성 파일이 있으면
     // DB 부분 유니크 인덱스(uq_drive_file_active_name) 위반이 500 으로 번지기 전에 409 로 알린다(WP-354).
     if (folderId != null) {
       long folderSpace =
           folderRepo
-              .findSpaceId(folderId)
+              // 공유 잠금 — 동시 폴더 삭제·공간 이동과 차례를 정한다(WP-3316).
+              .lockLiveSpaceId(folderId)
               .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
       if (folderSpace != spaceId) {
         // WP-2644: 다른 공간의 실재 폴더도 없는 id 와 같은 404 로 거절한다.

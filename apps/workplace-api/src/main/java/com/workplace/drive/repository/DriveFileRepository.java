@@ -187,6 +187,51 @@ public class DriveFileRepository {
         .fetch(DRIVE_FILE.ID);
   }
 
+  /** 폴더들 바로 아래의 살아 있는 파일 id — 잠그지 않는 조회용(WP-3316). */
+  public List<Long> findLiveIdsInFolders(Collection<Long> folderIds) {
+    if (folderIds.isEmpty()) return List.of();
+    return dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.FOLDER_ID.in(folderIds))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .fetch(DRIVE_FILE.ID);
+  }
+
+  /** 살아 있는 파일 행을 공유 잠금해 읽는다(WP-3316) — 진행 중인 공간 이동을 기다려 옮겨진 뒤의 공간을 본다. */
+  public Optional<DriveFileRow> lockShareRow(long driveFileId) {
+    return toRow(activeRowQuery(driveFileId).forShare().fetchOne());
+  }
+
+  /**
+   * 살아 있는 파일 행들을 한 쿼리로 id 오름차순 공유 잠금한다(WP-3316). 여러 파일을 차례로 잠그는 호출자가 먼저 불러, 일괄 이동({@link
+   * #lockLiveRowsByIdsOrFolders}, id 오름차순)과 잠금 순서를 맞춘다. 없는 id 는 건너뛴다.
+   */
+  public void lockShareRows(Collection<Long> driveFileIds) {
+    if (driveFileIds.isEmpty()) return;
+    dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.ID.in(driveFileIds))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .orderBy(DRIVE_FILE.ID)
+        .forShare()
+        .fetch();
+  }
+
+  /**
+   * 폴더들 바로 아래의 살아 있는 파일 행을 id 오름차순 공유 잠금한다(WP-3316) — 폴더 복사처럼 원본을 읽기만 하는 동안 삭제·이동·새 버전을 막되, 최근 기록
+   * 같은 FK 참조 쓰기는 막지 않는다. 파일 id 가 아니라 폴더 id 로 받아 파일이 아주 많아도 바인드 상한에 걸리지 않는다.
+   */
+  public void lockShareRowsInFolders(Collection<Long> folderIds) {
+    if (folderIds.isEmpty()) return;
+    dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.FOLDER_ID.in(folderIds))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .orderBy(DRIVE_FILE.ID)
+        .forShare()
+        .fetch();
+  }
+
   /** findRow·lockActiveRow 가 같이 쓰는 "살아 있는 파일 한 행" 조회. */
   private SelectConditionStep<Record5<Long, Long, Long, String, Long>> activeRowQuery(
       long driveFileId) {
@@ -248,6 +293,17 @@ public class DriveFileRepository {
         .fetchMap(DRIVE_FILE.ID, DRIVE_FILE.TRASH_OP_ID);
   }
 
+  /** 고른 파일 중 그 공간에 있지 않은 것(휴지통 포함, WP-3316) — 잠근 뒤 권한을 본 공간인지 다시 확인하는 데 쓴다. */
+  public Optional<Long> findAnyOutsideSpace(Collection<Long> driveFileIds, long spaceId) {
+    if (driveFileIds.isEmpty()) return Optional.empty();
+    return dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.ID.in(driveFileIds))
+        .and(DRIVE_FILE.SPACE_ID.ne(spaceId))
+        .limit(1)
+        .fetchOptional(DRIVE_FILE.ID);
+  }
+
   /**
    * 이동 — 소속 폴더 변경(null = 공간 루트). 살아 있는 행만 바꾸고 바꾼 행 수를 돌려준다.
    *
@@ -255,12 +311,62 @@ public class DriveFileRepository {
    * 는 행 잠금을 기다린다. READ COMMITTED 에서는 잠금이 풀린 뒤 WHERE 를 다시 평가하므로, 먼저 커밋된 휴지통 행은 건너뛰어 0 건이 된다 — 호출자는 0
    * 이면 이미 휴지통으로 간 파일로 보고 404 로 처리한다.
    */
-  public int updateFolder(long driveFileId, Long targetFolderId) {
+  public int updateFolder(long driveFileId, long spaceId, Long targetFolderId) {
     return dsl.update(DRIVE_FILE)
         .set(DRIVE_FILE.FOLDER_ID, targetFolderId)
         .set(DRIVE_FILE.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(DRIVE_FILE.ID.eq(driveFileId))
+        // 읽은 뒤 다른 공간으로 옮겨졌으면 건너뛴다(WP-3316) — 폴더와 공간이 어긋난 행을 만들지 않는다.
+        .and(DRIVE_FILE.SPACE_ID.eq(spaceId))
         .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .execute();
+  }
+
+  /** 파일을 다른 공간의 폴더(null = 루트)로 옮긴다(WP-3316). 살아 있고 원본 공간일 때 1, 아니면 0. */
+  public int moveToSpace(
+      long driveFileId, long sourceSpaceId, long targetSpaceId, Long targetFolderId) {
+    return dsl.update(DRIVE_FILE)
+        .set(DRIVE_FILE.SPACE_ID, targetSpaceId)
+        .set(DRIVE_FILE.FOLDER_ID, targetFolderId)
+        .set(DRIVE_FILE.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(DRIVE_FILE.ID.eq(driveFileId))
+        .and(DRIVE_FILE.SPACE_ID.eq(sourceSpaceId))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .execute();
+  }
+
+  /**
+   * 옮기는 폴더들 안의 살아 있는 파일을 id 오름차순으로 잠근 뒤 공간을 바꾸고 옮긴 id 를 돌려준다(WP-3316). 잠금을 기다리는 동안 폴더 밖으로 나간 파일은 다시
+   * 평가돼 빠진다.
+   */
+  public List<Long> moveFolderFilesToSpace(
+      List<Long> folderIds, long sourceSpaceId, long targetSpaceId) {
+    if (folderIds.isEmpty()) return List.of();
+    List<Long> ids =
+        dsl.select(DRIVE_FILE.ID)
+            .from(DRIVE_FILE)
+            .where(DRIVE_FILE.FOLDER_ID.in(folderIds))
+            .and(DRIVE_FILE.SPACE_ID.eq(sourceSpaceId))
+            .and(DRIVE_FILE.TRASHED_AT.isNull())
+            .orderBy(DRIVE_FILE.ID)
+            .forUpdate()
+            .fetch(DRIVE_FILE.ID);
+    if (!ids.isEmpty()) {
+      dsl.update(DRIVE_FILE)
+          .set(DRIVE_FILE.SPACE_ID, targetSpaceId)
+          .where(DRIVE_FILE.ID.in(ids))
+          .execute();
+    }
+    return ids;
+  }
+
+  /** 옮긴 폴더에 남은 원본 공간 파일(휴지통)은 폴더를 끊어 원본 루트로 복원되게 한다(WP-3316). */
+  public void detachTrashedFiles(List<Long> folderIds, long sourceSpaceId) {
+    if (folderIds.isEmpty()) return;
+    dsl.update(DRIVE_FILE)
+        .setNull(DRIVE_FILE.FOLDER_ID)
+        .where(DRIVE_FILE.FOLDER_ID.in(folderIds))
+        .and(DRIVE_FILE.SPACE_ID.eq(sourceSpaceId))
         .execute();
   }
 

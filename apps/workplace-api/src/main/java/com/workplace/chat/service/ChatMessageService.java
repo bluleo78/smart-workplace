@@ -180,6 +180,8 @@ public class ChatMessageService {
     // 선업로드 첨부 바인딩 + 영구 승격(같은 트랜잭션 — RLS 컨텍스트 공유).
     attachmentService.bindToMessage(callerId, messageId, req.fileIds());
     // 드라이브 파일 교차링크 — 발신자 thread 멤버 + 각 파일 ≥VIEWER 검증은 createLink 내부.
+    // 파일 행은 먼저 id 순으로 한꺼번에 잠근다 — 드라이브 일괄 이동과의 교착 방지(WP-3316). 연결 순서는 요청 그대로.
+    driveLinkService.lockFilesForLink(req.driveFileIds());
     for (Long driveFileId : req.driveFileIds()) {
       driveLinkService.createLink(
           callerId, driveFileId, ChatMessageHydrator.SOURCE_TYPE, messageId);

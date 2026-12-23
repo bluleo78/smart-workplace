@@ -249,6 +249,11 @@ public class DriveFolderRepository {
     return collectSubtree(folderId, false);
   }
 
+  /** 살아 있는 서브트리 id(자기 포함, 휴지통 하위 제외) — 잠그지 않는 조회용(WP-3316). */
+  public List<Long> findLiveSubtreeIds(long folderId) {
+    return collectSubtree(folderId, true);
+  }
+
   /**
    * 폴더 서브트리 id(자기 포함)를 BFS 로 모은다. liveOnly 면 휴지통 하위 폴더는 건너뛴다.
    *
@@ -538,5 +543,75 @@ public class DriveFolderRepository {
         .on(DRIVE_FILE.ID.eq(com.workplace.jooq.Tables.DRIVE_FILE_VERSION.DRIVE_FILE_ID))
         .where(DRIVE_FILE.FOLDER_ID.in(subtree))
         .fetch(com.workplace.jooq.Tables.DRIVE_FILE_VERSION.FILE_ID);
+  }
+
+  /**
+   * 살아 있는 서브트리(루트 포함)를 FOR UPDATE 로 잠그고 잠근 id 를 돌려준다(WP-3316) — 옮기는 동안 폴더 안으로 넣는 쓰기까지 막는다. 잠금을 기다리는
+   * 동안 들어온 하위가 있을 수 있어 새 id 가 없을 때까지 다시 모은다. 루트가 없거나 휴지통이면 빈 목록.
+   *
+   * <p>전제: 호출자가 그 공간의 {@link #lockSpaceTree} 를 쥐고 있어야 한다. 폴더 이동은 트리 잠금으로만 막히므로, 쥐지 않으면 모으는 사이 하위가
+   * 밖으로 나가거나 들어와 결과가 서브트리와 어긋날 수 있다.
+   */
+  public List<Long> lockLiveSubtree(long rootId) {
+    return lockLiveSubtree(rootId, false);
+  }
+
+  /**
+   * {@link #lockLiveSubtree(long)} 의 공유 잠금판 — 원본을 읽기만 하는 복사용(WP-3316). 하위 폴더의 삭제·이동은 막지만 폴더 안으로 넣는
+   * 쓰기(새 폴더·업로드 등)는 막지 않으므로, 돌려준 뒤에도 새 하위가 생길 수 있다.
+   */
+  public List<Long> lockShareLiveSubtree(long rootId) {
+    return lockLiveSubtree(rootId, true);
+  }
+
+  /** 서브트리 잠금의 본체 — 더 잠글 새 하위가 없을 때까지 모으고 잠근다. share 면 공유, 아니면 배타 잠금. */
+  private List<Long> lockLiveSubtree(long rootId, boolean share) {
+    Set<Long> locked = new LinkedHashSet<>();
+    List<Long> fresh = collectSubtree(rootId, true);
+    while (!fresh.isEmpty()) {
+      var rows =
+          dsl.select(DRIVE_FOLDER.ID)
+              .from(DRIVE_FOLDER)
+              .where(DRIVE_FOLDER.ID.in(fresh))
+              .and(DRIVE_FOLDER.TRASHED_AT.isNull())
+              .orderBy(DRIVE_FOLDER.ID);
+      List<Long> got = (share ? rows.forShare() : rows.forUpdate()).fetch(DRIVE_FOLDER.ID);
+      locked.addAll(got);
+      if (got.isEmpty() || !locked.contains(rootId)) {
+        break;
+      }
+      fresh = collectSubtree(rootId, true).stream().filter(id -> !locked.contains(id)).toList();
+    }
+    return locked.contains(rootId) ? new ArrayList<>(locked) : List.of();
+  }
+
+  /**
+   * 폴더 행의 공간만 바꾼다(WP-3316). parent_id 는 그대로다.
+   *
+   * <p>전제: 같은 트랜잭션에서 방금 {@link #lockLiveSubtree} 로 잠근 id 만 넘긴다 — 휴지통·원본 공간 여부를 여기서 다시 확인하지 않는다.
+   *
+   * <p>이름 유일 인덱스가 (space, parent, name) 이라 루트를 옮길 때 {@link #updateParent} 와의 순서가 중요하다. 지금 부모가 null
+   * 이고 새 부모가 있으면 updateParent 를 먼저(아니면 대상 루트의 동명 폴더와 부딪친다), 그 밖에는 이 메서드를 먼저 부른다(아니면 원본 루트의 동명 폴더와
+   * 부딪친다).
+   */
+  public void moveToSpace(List<Long> folderIds, long targetSpaceId) {
+    if (folderIds.isEmpty()) return;
+    dsl.update(DRIVE_FOLDER)
+        .set(DRIVE_FOLDER.SPACE_ID, targetSpaceId)
+        .where(DRIVE_FOLDER.ID.in(folderIds))
+        .execute();
+  }
+
+  /**
+   * {@link #moveToSpace} 뒤에 부른다(WP-3316). 옮긴 폴더의 자식 중 아직 원본 공간인 것(휴지통 폴더)은 원본에 남기고 부모를 끊는다 — 복원하면
+   * 원본 공간 루트로 돌아간다.
+   */
+  public void detachTrashedChildren(List<Long> folderIds, long sourceSpaceId) {
+    if (folderIds.isEmpty()) return;
+    dsl.update(DRIVE_FOLDER)
+        .setNull(DRIVE_FOLDER.PARENT_ID)
+        .where(DRIVE_FOLDER.PARENT_ID.in(folderIds))
+        .and(DRIVE_FOLDER.SPACE_ID.eq(sourceSpaceId))
+        .execute();
   }
 }

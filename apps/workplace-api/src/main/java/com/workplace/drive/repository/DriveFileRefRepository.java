@@ -3,6 +3,7 @@ package com.workplace.drive.repository;
 import static com.workplace.jooq.Tables.DRIVE_FILE_REF;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -129,6 +130,16 @@ public class DriveFileRefRepository {
                     r.get(DRIVE_FILE_REF.DRIVE_FILE_ID),
                     r.get(DRIVE_FILE_REF.CREATED_BY),
                     r.get(DRIVE_FILE_REF.CREATED_AT)));
+  }
+
+  /** 공간을 옮기는 파일의 연결에 원본 공간을 적는다(WP-3316). 이미 값이 있는 행은 처음 공간을 지킨다. */
+  public void stampLinkedSpace(Collection<Long> driveFileIds, long sourceSpaceId) {
+    if (driveFileIds.isEmpty()) return;
+    dsl.update(DRIVE_FILE_REF)
+        .set(DRIVE_FILE_REF.LINKED_SPACE_ID, sourceSpaceId)
+        .where(DRIVE_FILE_REF.DRIVE_FILE_ID.in(driveFileIds))
+        .and(DRIVE_FILE_REF.LINKED_SPACE_ID.isNull())
+        .execute();
   }
 
   /** 특정 드라이브 파일에 연결된 소스 엔티티 목록 조회. */

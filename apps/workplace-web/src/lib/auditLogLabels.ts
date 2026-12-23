@@ -75,6 +75,9 @@ export const AUDIT_ACTION_TYPES = [
   // WP-1532: 드라이브 영상·오디오 재생 주소 발급(= 열람) — 범위 요청마다가 아니라 발급 때 한 번 남는다.
   { value: 'FILE_PLAYBACK', label: '파일 재생' },
   { value: 'FILE_SHARE', label: '공유 링크 생성' },
+  // 드라이브 공간을 넘는 이동·복사(WP-3316).
+  { value: 'DRIVE_SPACE_MOVE', label: '드라이브 공간 이동' },
+  { value: 'DRIVE_SPACE_COPY', label: '드라이브 공간 복사' },
   { value: 'FOLDER_SHARE', label: '폴더 공유 링크 생성' },
   { value: 'SHARE_LINK_LOCKED', label: '공유 링크 잠금' },
   { value: 'TRANSFER_LINK_CREATE', label: '전송 링크 발급' },

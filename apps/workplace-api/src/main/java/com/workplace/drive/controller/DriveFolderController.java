@@ -4,12 +4,15 @@ import com.workplace.drive.dto.CreateFolderRequest;
 import com.workplace.drive.dto.DriveFolderPathSegment;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveItemListResponse;
+import com.workplace.drive.dto.DriveMoveResult;
 import com.workplace.drive.dto.RenameFolderRequest;
 import com.workplace.drive.dto.TargetParentRequest;
 import com.workplace.drive.service.DriveFolderService;
+import com.workplace.drive.service.DriveSpaceTransfers;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +33,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/drive")
 public class DriveFolderController {
   private final DriveFolderService folderService;
+
+  /** 공간을 넘는 이동(WP-3316). */
+  private final DriveSpaceTransfers spaceTransfers;
 
   /** 폴더의 조상 경로(루트→대상) — breadcrumb 용. */
   @GetMapping("/folders/{id}/path")
@@ -86,12 +92,19 @@ public class DriveFolderController {
     return ResponseEntity.noContent().build();
   }
 
+  /** 이동 — 같은 공간이면 204, 다른 공간(targetSpaceId)이면 200 + 끊긴 공유 링크 수(WP-3316). */
   @PatchMapping("/folders/{id}/move")
-  public ResponseEntity<Void> move(
+  public ResponseEntity<DriveMoveResult> move(
       @AuthenticationPrincipal Long callerId,
       @PathVariable("id") long folderId,
       @RequestBody TargetParentRequest req) {
-    folderService.move(callerId, folderId, req.targetParentId());
+    Optional<DriveMoveResult> moved =
+        spaceTransfers.moveFolder(callerId, folderId, req.targetSpaceId(), req.targetParentId());
+    if (moved.isPresent()) {
+      return ResponseEntity.ok(moved.get());
+    }
+    // targetSpaceId 를 줬으면 그사이 다른 공간으로 옮겨진 폴더는 404 다.
+    folderService.move(callerId, folderId, req.targetParentId(), true, req.targetSpaceId());
     return ResponseEntity.noContent().build();
   }
 
@@ -101,7 +114,13 @@ public class DriveFolderController {
       @PathVariable("id") long folderId,
       @RequestBody TargetParentRequest req)
       throws IOException {
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .body(folderService.copy(callerId, folderId, req.targetParentId()));
+    // 다른 공간(targetSpaceId)이면 공간 간 복사, 아니면 같은 공간 복사(WP-3316).
+    Optional<DriveFolderResponse> across =
+        spaceTransfers.copyFolder(callerId, folderId, req.targetSpaceId(), req.targetParentId());
+    DriveFolderResponse copied =
+        across.isPresent()
+            ? across.get()
+            : folderService.copy(callerId, folderId, req.targetParentId(), req.targetSpaceId());
+    return ResponseEntity.status(HttpStatus.CREATED).body(copied);
   }
 }

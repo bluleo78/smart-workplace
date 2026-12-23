@@ -3,6 +3,7 @@ package com.workplace.drive.repository;
 import static com.workplace.jooq.Tables.DRIVE_TRANSFER_LINK;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
@@ -108,6 +109,28 @@ public class DriveTransferLinkRepository {
                     kind)
                 .fetchOne())
         .map(DriveTransferLinkRepository::toRow);
+  }
+
+  /** 옮긴 파일·폴더를 가리키는 전송 링크의 공간을 바꾼다(WP-3316). */
+  public void moveToSpace(
+      Collection<Long> fileIds, Collection<Long> folderIds, long targetSpaceId) {
+    if (fileIds.isEmpty() && folderIds.isEmpty()) return;
+    dsl.update(DRIVE_TRANSFER_LINK)
+        .set(DRIVE_TRANSFER_LINK.SPACE_ID, targetSpaceId)
+        // 링크 발급은 만료 링크 행을 먼저 잠그고(정리) 폴더 FK 잠금을 기다릴 수 있다 — 폴더를 쥔 이동이 그 행을 기다리면 교착하므로 잠긴 행은
+        // 건너뛴다(완료가 대상의 지금 공간을 다시 읽는다).
+        .where(
+            DRIVE_TRANSFER_LINK.ID.in(
+                dsl.select(DRIVE_TRANSFER_LINK.ID)
+                    .from(DRIVE_TRANSFER_LINK)
+                    .where(
+                        DRIVE_TRANSFER_LINK
+                            .DRIVE_FILE_ID
+                            .in(fileIds)
+                            .or(DRIVE_TRANSFER_LINK.FOLDER_ID.in(folderIds)))
+                    .forUpdate()
+                    .skipLocked()))
+        .execute();
   }
 
   private static TransferLinkRow toRow(Record r) {

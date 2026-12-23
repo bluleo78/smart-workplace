@@ -123,7 +123,7 @@ public class DriveTrashService {
     // WP-2547: 부모 생존 확인과 되살리기 사이에 부모 삭제·이동이 끼지 않게 공간 구조 잠금을 먼저 잡고,
     // 기다리는 사이 바뀐 휴지통 상태(이미 복원·부모 삭제)를 다시 읽어 그 값으로 진행한다.
     folders.lockSpaceTree(meta.spaceId());
-    meta = folderTrashRoot(folderId);
+    meta = folderTrashRootIn(meta.spaceId(), folderId);
     // 1) 부모 보정 — 원래 부모가 없거나(영구삭제) 아직 휴지통이면 루트로. 부모 행을 공유 잠금하며 확인한다(WP-2547) —
     // 공간 잠금을 잡지 않는 삭제와도 차례가 정해진다: 삭제가 먼저면 커밋을 기다렸다가 휴지통으로 보고 루트로, 복원이 먼저면
     // 삭제의 서브트리 표시가 이 잠금을 기다렸다가 되살린 폴더까지 함께 표시한다(폴더 안으로 넣는 쓰기와 같은 방식, WP-764).
@@ -168,7 +168,7 @@ public class DriveTrashService {
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
     // WP-2547: 폴더 복원과 같다 — 공간 구조 잠금을 먼저 잡고, 기다리는 사이 바뀐 휴지통 상태를 다시 읽는다.
     folders.lockSpaceTree(meta.spaceId());
-    meta = fileTrashRoot(driveFileId);
+    meta = fileTrashRootIn(meta.spaceId(), driveFileId);
     // 1) 복원 대상 폴더 확정 — 원래 부모가 없거나 아직 휴지통이면 루트. 폴더 복원처럼 부모 행을 공유 잠금하며 확인한다(WP-2547).
     Long targetFolderId = meta.folderId();
     if (targetFolderId != null && folders.lockLiveSpaceId(targetFolderId).isEmpty()) {
@@ -229,11 +229,35 @@ public class DriveTrashService {
         .orElseThrow(() -> new DriveNotInTrashException("folder", folderId));
   }
 
+  /**
+   * 공간 잠금 뒤 다시 읽는 휴지통 폴더 정보(WP-3316) — 기다리는 사이 복원돼 다른 공간으로 옮겨진 뒤 다시 휴지통에 들어갔으면 권한을 본 공간이 아니므로, 볼 수
+   * 없는 항목과 같은 404 다.
+   */
+  private DriveFolderRepository.TrashRootMeta folderTrashRootIn(long spaceId, long folderId) {
+    var meta = folderTrashRoot(folderId);
+    if (meta.spaceId() != spaceId) {
+      throw new DriveNotInTrashException("folder", folderId);
+    }
+    return meta;
+  }
+
   /** 휴지통 최상위 파일의 복원 정보 — 없으면(휴지통이 아님·이미 복원) 404. */
   private DriveFileRepository.TrashRootMeta fileTrashRoot(long driveFileId) {
     return files
         .findTrashRoot(driveFileId)
         .orElseThrow(() -> new DriveNotInTrashException("file", driveFileId));
+  }
+
+  /**
+   * 공간 잠금 뒤 다시 읽는 휴지통 파일 정보(WP-3316) — 기다리는 사이 복원돼 다른 공간으로 옮겨진 뒤 다시 휴지통에 들어갔으면 권한을 본 공간이 아니므로, 볼 수
+   * 없는 항목과 같은 404 다.
+   */
+  private DriveFileRepository.TrashRootMeta fileTrashRootIn(long spaceId, long driveFileId) {
+    var meta = fileTrashRoot(driveFileId);
+    if (meta.spaceId() != spaceId) {
+      throw new DriveNotInTrashException("file", driveFileId);
+    }
+    return meta;
   }
 
   /** 파일 영구삭제 — trash_root 확인 후 blob 만료 + 행 하드삭제. EDITOR. */
@@ -243,7 +267,7 @@ public class DriveTrashService {
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
     // WP-2551: 복원과 같은 공간 구조 잠금을 먼저 잡고 상태를 다시 읽는다 — 그 사이 복원됐으면 404, 살아난 파일은 지우지 않는다.
     folders.lockSpaceTree(meta.spaceId());
-    meta = fileTrashRoot(driveFileId);
+    meta = fileTrashRootIn(meta.spaceId(), driveFileId);
     // 현재 버전뿐 아니라 전 버전 blob 모두 만료 처리 (#79)
     files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
     files.delete(driveFileId);
@@ -257,7 +281,7 @@ public class DriveTrashService {
     requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
     // WP-2551: 공간 잠금 후 재확인 — 복원이 먼저 끝났으면 404, 살아난 폴더·하위 파일 blob 은 유지한다.
     folders.lockSpaceTree(meta.spaceId());
-    meta = folderTrashRoot(folderId);
+    meta = folderTrashRootIn(meta.spaceId(), folderId);
     files.expireFiles(folders.findFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
     folders.delete(folderId); // CASCADE
     notifier.itemsChanged(OP_DELETED, meta.spaceId(), List.of(folderId), callerId);

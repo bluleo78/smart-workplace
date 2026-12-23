@@ -128,6 +128,8 @@ public class MessageService {
     // 선업로드된 첨부를 이 메시지에 바인딩 + 영구 승격 (같은 트랜잭션).
     attachmentService.bindToMessage(callerId, messageId, req.fileIds());
     // 드라이브 파일 교차링크 생성 — 발신자 채널 멤버(ensureMember 통과) + 각 파일 ≥VIEWER 권한 검증.
+    // 파일 행은 먼저 id 순으로 한꺼번에 잠근다 — 드라이브 일괄 이동과의 교착 방지(WP-3316). 연결 순서는 요청 그대로.
+    driveLinkService.lockFilesForLink(req.driveFileIds());
     for (Long driveFileId : req.driveFileIds()) {
       driveLinkService.createLink(callerId, driveFileId, "MESSAGE", messageId);
     }
