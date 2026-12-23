@@ -11,7 +11,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { useSortableItem } from '@/lib/dnd/useSortableItem'
 import { DROP_TARGET_CLASS } from '@/lib/dndDropClass'
 
-import { type CatalogConfigPatch, entryTitle, type ResolvedEntry } from './resolvedEntry'
+import { type CatalogConfigPatch, entryTitle, isWideEntry, type ResolvedEntry } from './resolvedEntry'
 import { WidgetControlTooltip, WidgetCountSelect, WidgetEditControls } from './WidgetEditControls'
 
 /** 편집 모드 위젯 카드 — 본문 + 표시/숨김·이동·(시스템)항목수/(카탈로그)설정·삭제 컨트롤. 숨김은 dimmed 로 잔류(재표시 경로). */
@@ -53,8 +53,9 @@ export function EditableWidgetCard({
   const title = entryTitle(entry)
   const { cfg } = entry
   // 드래그앤드랍 재배치 — 핸들(GripVertical)에서만 드래그 시작(카드 내 다른 버튼과 제스처 분리).
+  // data.wide — 충돌 판정(dashboardCollision)이 전체 폭 카드로 위아래 묶음을 가른다.
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } =
-    useSortableItem({ id: cfg.id })
+    useSortableItem({ id: cfg.id, data: { wide: isWideEntry(entry) } })
   // 놓을 자리 표시(WP-3327) — 다른 카드를 밀지 않으므로 올라가 있는 카드를 표시해 알린다.
   const isDropTarget = isOver && !isDragging
   const dragStyle = { transform: CSS.Translate.toString(transform), transition }

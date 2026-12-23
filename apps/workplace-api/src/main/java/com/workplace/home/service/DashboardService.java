@@ -39,7 +39,7 @@ public class DashboardService {
       List.of(
           "synthesis",
           "quick_actions",
-          // 확인하지 않은 필독(WP-3167) — 배치를 저장한 사용자에게는 끼워 넣지 않는다(「위젯 추가」로 넣는다).
+          // 확인할 필독 글(WP-3167) — 배치를 저장한 사용자에게는 끼워 넣지 않는다(「위젯 추가」로 넣는다).
           "must_read_posts",
           // 결재 대기(WP-3196) — 저장한 배치에는 끼워 넣지 않는다(「위젯 추가」로 넣는다).
           "approval_pending",

@@ -15,25 +15,38 @@ const ACTIONS_SELECTOR = '[data-ai-actions]'
 /** 상단 가운데 틀 표식(TopCenterSlot 의 data-ai-chip — 폭이 칩 폭과 같다, 검색은 absolute). */
 const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 
-/** 칩과 액션의 현재 폭(읽기만 — 쓰기와 섞으면 쓰기 뒤 읽기가 강제 레이아웃을 또 부른다, WP-2078). */
-function readGeometry(chip: HTMLElement, actions: HTMLElement | null) {
+/** 페이지 좌우 여백(pageGutterClass px-4) — 칩 오프셋의 「여백 16」이 이미 세는 몫이라 액션 자리에서 뺀다. */
+const PAGE_GUTTER = 16
+
+/**
+ * 액션 왼쪽 끝에서 본문 오른쪽 끝(여백 제외)까지의 거리 — 보통은 액션이 본문 오른쪽 끝에 붙어 액션 폭과 같다.
+ * 홈은 제목 줄을 가운데 1440px 로 모아 액션 오른쪽이 비므로 그 빈 폭까지 더해야 칩이 액션 앞에서 멈춘다(WP-3327).
+ */
+function readActionsRoom(header: HTMLElement | null, actions: HTMLElement | null) {
+  if (!header || !actions) return 0
+  const box = actions.getBoundingClientRect()
+  return Math.max(box.width, header.getBoundingClientRect().right - PAGE_GUTTER - box.left)
+}
+
+/** 액션 자리와 칩 폭(읽기만 — 쓰기와 섞으면 쓰기 뒤 읽기가 강제 레이아웃을 또 부른다, WP-2078). */
+function readGeometry(chip: HTMLElement, header: HTMLElement | null, actions: HTMLElement | null) {
   return {
-    actionsWidth: actions?.getBoundingClientRect().width ?? 0,
+    actionsRoom: readActionsRoom(header, actions),
     chipWidth: chip.getBoundingClientRect().width,
   }
 }
 
 /** 읽어 둔 폭을 위치 CSS 변수로 쓴다(쓰기만) — 같은 배치에서 정지선을 계산한다. */
-function writeGeometry(chip: HTMLElement, { actionsWidth, chipWidth }: { actionsWidth: number; chipWidth: number }) {
-  chip.style.setProperty('--ai-actions-width', `${actionsWidth}px`)
+function writeGeometry(chip: HTMLElement, { actionsRoom, chipWidth }: { actionsRoom: number; chipWidth: number }) {
+  chip.style.setProperty('--ai-actions-width', `${actionsRoom}px`)
   chip.style.setProperty('--ai-chip-offset', `${128 + Math.max(0, (chipWidth - 32) / 2)}px`)
 }
 
 /**
- * [data-ai-actions] 의 폭을 --ai-actions-width 로, [data-ai-chip] 의 폭을 --ai-chip-offset 로 복사한다.
+ * [data-ai-actions] 가 차지하는 오른쪽 자리(readActionsRoom)를 --ai-actions-width 로, [data-ai-chip] 의 폭을 --ai-chip-offset 로 복사한다.
  * 액션이 없으면(모바일·헤더 없는 화면) 0px — 3 번째 항이 100%-오프셋 가 돼 기본 중앙보다 항상 크므로 영향 없음.
  * 액션은 칩보다 늦게 마운트될 수 있어(페이지 헤더가 포털 이후 렌더) MutationObserver 로 등장까지 기다린다.
- * 재측정: 액션 크기·칩 크기(동그라미↔일반 전환)·창 resize·액션 등장/사라짐.
+ * 재측정: 헤더 크기(가운데로 모은 제목 줄은 패널을 열면 액션 자리가 바뀐다)·액션 크기·칩 크기(동그라미↔일반 전환)·창 resize·액션 등장/사라짐.
  *
  * 타이밍(WP-2078): 앱 셸 첫 커밋 안에서는 레이아웃을 읽지 않는다(첫 커밋의 13~20% 가 강제 레이아웃이었다).
  *  - 첫 값은 ResizeObserver 의 첫 알림이 넣는다 — 브라우저 자기 레이아웃 뒤·페인트 전이라 첫 프레임에 이미 맞는다.
@@ -69,7 +82,7 @@ export function useAiActionsWidth() {
     // 밀도 단계의 폭 변경은 위치 보정과 한 페인트에 반영한다. ResizeObserver까지 기다리면
     // 동그라미→알약의 첫 프레임이 옛 오프셋을 써 검색이 액션에 54px 겹친다.
     // 읽기를 먼저 모은 뒤 전환을 끄고 쓴다 — 끄기를 먼저 쓰면 읽기에서 스타일·레이아웃이 한 번 더 강제된다.
-    const geometry = readGeometry(chip, actions)
+    const geometry = readGeometry(chip, header, actions)
     const transition = chip.style.transitionProperty
     chip.style.transitionProperty = 'none'
     writeGeometry(chip, geometry)
@@ -98,7 +111,7 @@ export function useAiActionsWidth() {
       // RO 시점에는 레이아웃이 깨끗해 두 요소를 한 번에 읽어도 강제 레이아웃이 아니다 — entry.borderBoxSize 는 알림 온 요소만
       // 줘서 다른 쪽 폭을 따로 캐시해야 하므로 getBoundingClientRect 로 함께 읽는다.
       // 읽기를 먼저 — 아래 전환 끄기(쓰기) 뒤에 읽으면 스타일·레이아웃이 한 번 더 강제된다.
-      const geometry = readGeometry(target, actions)
+      const geometry = readGeometry(target, header, actions)
       if (!applied.has(target)) {
         // 그 칩의 첫 적용: 새 값으로 위치가 전환을 타고 따라가지 않게 끄고, 다음 프레임에 되돌린다.
         applied.add(target)
@@ -128,7 +141,11 @@ export function useAiActionsWidth() {
         ro.disconnect()
         actions = nextActions
         chip = nextChip
-        if (actions) ro.observe(actions)
+        // 헤더는 액션이 있을 때만 — 액션 자리를 재는 기준(본문 오른쪽 끝)이다.
+        if (header && actions) {
+          ro.observe(header)
+          ro.observe(actions)
+        }
         if (chip) ro.observe(chip)
         // 새로 observe 한 요소는 ResizeObserver 가 첫 알림을 준다 — 즉시 읽지 않는다(커밋 안 강제 레이아웃 방지).
       }
