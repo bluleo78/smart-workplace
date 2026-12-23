@@ -1,7 +1,7 @@
 // 사용자 그룹·조직도 E2E — 조직도 선택 → 트리·직속 멤버 배선(@wiring), 새 그룹 창의 긴 이름 폭(@layout) (page.route 모킹).
 // 선택 표시·퀵필터·버튼 이름, 개인/공유 그룹 생성·수정·하위 추가·삭제 payload, 관리자 전용 노출, 오류 토스트·인라인 오류는
 // src/components/contacts/userGroups.test.tsx 가 지킨다(WP-966).
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { personalDetail, sharedDetail, tree } from '../../factories/userGroups.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -177,9 +177,15 @@ test('저장하는 동안과 실패한 뒤에도 초점이 창에 남는다', { 
   await page.getByTestId('group-create').click()
   const name = page.getByTestId('g-name')
   const save = page.getByTestId('g-save')
+  /** 초점 링이 온전히 보이는가 — 불투명한 링이 제 굵기(칸 3px, 단추는 틈까지 5px)로 있고, 흐리기(opacity)가 링까지 옅게 하지 않는다. */
+  const expectFullRing = async (el: Locator, width: '3px' | '5px') => {
+    // 색에 알파(/)가 있으면 맞지 않는다
+    await expect(el).toHaveCSS('box-shadow', new RegExp(`oklch\\([^/)]+\\) 0px 0px 0px ${width}`))
+    await expect(el).toHaveCSS('opacity', '1')
+  }
   await name.fill('신규 그룹')
 
-  // (1) 저장 단추를 눌러 저장
+  // (1) 저장 단추를 마우스로 눌러 저장
   await save.click()
   await expect.poll(() => requests).toBe(1)
   await expect(save).toHaveAttribute('aria-disabled', 'true')
@@ -188,13 +194,23 @@ test('저장하는 동안과 실패한 뒤에도 초점이 창에 남는다', { 
   await expect(save).not.toHaveAttribute('aria-disabled')
   await expect(save).toBeFocused()
 
-  // (2) 이름 칸에서 Enter 로 저장
+  // (2) 저장 단추를 키보드로 눌러 저장 — 초점 링은 키보드로 다룰 때만 그려진다
+  await page.keyboard.press('Enter')
+  await expect.poll(() => requests).toBe(2)
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toBeFocused()
+  await expectFullRing(save, '5px')
+  held.release()
+  await expect(save).not.toHaveAttribute('aria-disabled')
+
+  // (3) 이름 칸에서 Enter 로 저장
   await name.focus()
   await page.keyboard.press('End')
   await page.keyboard.press('Enter')
-  await expect.poll(() => requests).toBe(2)
+  await expect.poll(() => requests).toBe(3)
   await expect(name).toHaveAttribute('readonly')
   await expect(name).toBeFocused()
+  await expectFullRing(name, '3px')
   held.release()
   await expect(name).not.toHaveAttribute('readonly')
   await expect(name).toBeFocused()

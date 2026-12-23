@@ -62,8 +62,16 @@ const toPicked = (c: ContactSummary): PickedMember => ({ targetType: c.type, tar
 /**
  * 잠겼거나 바쁜 칸·단추의 모양(WP-3291). disabled 로 끄면 쓰던 칸·누른 단추의 초점이 body 로 빠지므로,
  * readOnly·aria-disabled 로 알리고 값 변경·제출은 처리 함수에서 무시하며 직접 흐리게 한다.
+ * 요소에 opacity 를 걸면 초점 링까지 흐려져 초점 자리가 보이지 않으므로, 글자·테두리·바탕 색(또는 자식)만 옅게 하고 호버 색도 멈춘다.
  */
-const LOCKED_CLASS = 'cursor-progress opacity-50'
+const LOCKED_FIELD_CLASS =
+  'cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50 dark:hover:bg-input/30'
+/** 잠긴 검색 결과 줄 — 안의 글자마다 색이 달라 자식을 흐린다. */
+const LOCKED_ROW_CLASS = 'cursor-progress hover:bg-transparent *:opacity-50'
+/** 잠긴 멤버 빼기(×) 단추. */
+const LOCKED_REMOVE_CLASS = 'cursor-progress text-muted-foreground/50 hover:text-muted-foreground/50'
+/** 바쁜 저장 단추. */
+const BUSY_SUBMIT_CLASS = 'cursor-progress bg-primary/50 hover:bg-primary/50'
 
 /** 개인/공유 그룹 생성·편집 + 멤버 통합 검색 피커. visibility prop 으로 그룹 종류를 구분. */
 export function GroupForm({
@@ -254,7 +262,7 @@ export function GroupForm({
               data-testid="g-name"
               {...form.register('name')}
               readOnly={locked}
-              className={cn(locked && LOCKED_CLASS)}
+              className={cn(locked && LOCKED_FIELD_CLASS)}
             />
           </FormField>
           <FormField label="상위 그룹" htmlFor="g-parent">
@@ -273,7 +281,7 @@ export function GroupForm({
                 id="g-parent"
                 data-testid="g-parent"
                 aria-disabled={locked || undefined}
-                className={cn('w-full', locked && LOCKED_CLASS)}
+                className={cn('w-full', locked && LOCKED_FIELD_CLASS)}
               >
                 <SelectValue />
               </SelectTrigger>
@@ -299,7 +307,7 @@ export function GroupForm({
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
               readOnly={locked}
-              className={cn(locked && LOCKED_CLASS)}
+              className={cn(locked && LOCKED_FIELD_CLASS)}
             />
             {results.length > 0 && (
               <div className="max-h-40 overflow-y-auto rounded-md border">
@@ -312,7 +320,7 @@ export function GroupForm({
                     aria-disabled={locked || undefined}
                     className={cn(
                       'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50',
-                      locked && LOCKED_CLASS,
+                      locked && LOCKED_ROW_CLASS,
                     )}
                   >
                     {/* min-w-0: flex 자식은 기본 min-width:auto 라 truncate 가 안 먹어 긴 이름이 창을 옆으로 늘렸다(WP-548) */}
@@ -345,7 +353,7 @@ export function GroupForm({
                       if (!locked) setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
                     }}
                     aria-disabled={locked || undefined}
-                    className={cn('shrink-0 text-muted-foreground hover:text-foreground', locked && LOCKED_CLASS)}
+                    className={cn('shrink-0 text-muted-foreground hover:text-foreground', locked && LOCKED_REMOVE_CLASS)}
                   >
                     ×
                   </button>
@@ -363,7 +371,7 @@ export function GroupForm({
               // 저장 중의 제출은 onSubmit 이 무시한다(WP-3291).
               aria-disabled={saving || undefined}
               aria-busy={saving || undefined}
-              className={cn(saving && LOCKED_CLASS)}
+              className={cn(saving && BUSY_SUBMIT_CLASS)}
               data-testid="g-save"
             >
               {saving ? '저장 중…' : '저장'}
