@@ -2,12 +2,15 @@
 // 인박스 상단 "알림 켜기" 배너 — 서버 푸시 가능 + 닫은 적 없음일 때 노출. 자동 권한 요청은 하지 않는다.
 // - 권한 미결정 + 미구독: 「알림 켜기」 유도
 // - 권한 거부(denied): 차단 안내 + 「알림 설정」 링크(WP-1933). 클릭으로 거부당해도 조용히 사라지지 않고 안내로 바뀐다.
+// - 켜기 실패: 권한은 허용됐는데 구독이 실패해도(granted) 요청 중·실패 뒤에는 배너를 남겨 다시 누를 수 있게 한다(WP-3279).
 // 거부 안내는 role=status 로 공지하고, 키보드로 눌러 거부되면 사라진 단추 대신 「알림 설정」 링크로 초점을 잇는다(WP-3266).
+// 키보드로 켜기에 성공하거나 X 로 닫아 배너가 사라지면 선택된 인박스 탭으로 초점을 잇는다(WP-3279).
 // 닫음(X)은 구독 성공·사용자가 X 를 누른 경우에만 저장한다 — 거부·실패에 영구 닫음을 남기면 다시 켤 길이 막힌다.
 import { BellRing, X } from 'lucide-react'
 import { useId, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
+import { selectedInboxTab } from '@/components/layout/inboxFocus'
 import { useDevicePush, useEnablePush, usePushConfig } from '@/hooks/queries/usePush'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
@@ -19,7 +22,8 @@ const DISMISS_KEY = 'pushPromptDismissed'
 // 「알림 켜기」·「알림 설정」 공통 모양 — 보이는 크기는 작게 두고 보이지 않는 ::after 로 터치 영역을 44px 이상으로 넓힌다(WP-922).
 const ACTION_CLASS = "relative font-medium text-primary hover:underline after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-['']"
 
-export function PushPromptBanner({ onNavigate }: { onNavigate?: () => void }) {
+// hidden: 보관함 보기처럼 잠시 감출 때 쓴다 — 언마운트하면 「켜기를 시도했다」는 상태가 사라져 실패 뒤 다시 누를 단추를 잃는다(WP-3279).
+export function PushPromptBanner({ onNavigate, hidden = false }: { onNavigate?: () => void; hidden?: boolean }) {
   const config = usePushConfig()
   const device = useDevicePush()
   const enablePush = useEnablePush()
@@ -33,14 +37,22 @@ export function PushPromptBanner({ onNavigate }: { onNavigate?: () => void }) {
   // 지원 상태는 렌더마다 다시 읽는다 — 「알림 켜기」가 거부로 끝나면 뮤테이션 상태 변화(pending → error)로 다시 그려지며 안내형으로 바뀐다.
   const support = ready ? getPushSupport() : null
   const denied = support === 'denied'
-  // WP-3266: 거부되면 누른 단추가 사라지므로 초점을 링크로 옮긴다. 끝의 기준을 isPending 이 아니라 거부 여부로 두는 까닭 —
-  // 거부가 즉시 끝나면 진행 중 상태가 한 번도 그려지지 않는다.
-  const focus = useRestoreFocusAfterAction({ active: !denied, getTarget: () => settingsLinkRef.current })
+  // WP-3279: 이 배너에서 켜기를 시도했는지(요청 중·실패) — 그때만 granted 상태에서도 남긴다(처음부터 granted 면 띄우지 않는다).
+  const tried = enablePush.isPending || enablePush.isError
+  // 거부 안내는 구독과 무관하게 보이고, 그 밖에는 미구독일 때만 「알림 켜기」를 보인다.
+  const visible =
+    denied || ((support === 'default' || (support === 'granted' && tried)) && device.data?.subscribed === false)
 
-  if (!ready) return null
-  if (support !== 'default' && support !== 'denied') return null
-  // 구독 여부는 권한 미결정일 때만 따진다(거부 상태 안내는 구독과 무관하게 보인다).
-  if (support === 'default' && device.data?.subscribed !== false) return null
+  // WP-3266·WP-3279: 켜기 단추가 사라지면 초점을 잇는다 — 거부면 「알림 설정」 링크, 성공(배너가 사라짐)이면 인박스 탭.
+  // 끝의 기준을 isPending 이 아니라 거부·표시 여부로 두는 까닭 — 거부가 즉시 끝나면 진행 중 상태가 한 번도 그려지지 않는다.
+  const focus = useRestoreFocusAfterAction({
+    active: visible && !denied,
+    getTarget: () => settingsLinkRef.current ?? selectedInboxTab(),
+  })
+  // WP-3279: X 로 닫을 때의 복원. 켜기용과 합치지 않는 까닭 — 거부 안내 상태에서는 켜기용 active 가 이미 false 라 닫아도 돌지 않는다.
+  const closeFocus = useRestoreFocusAfterAction({ active: visible, getTarget: selectedInboxTab })
+
+  if (hidden || !ready || !visible) return null
 
   const dismiss = () => setDismissed(true)
   const onEnable = () => {
@@ -92,7 +104,11 @@ export function PushPromptBanner({ onNavigate }: { onNavigate?: () => void }) {
       <button
         type="button"
         aria-label="배너 닫기"
-        onClick={dismiss}
+        // 켜기 요청 중에 닫으면 켜기용 표지를 거둔다 — 마우스로 닫았는데 앞선 키보드 누름 때문에 초점이 옮겨지지 않게(WP-3279).
+        {...closeFocus.triggerProps(() => {
+          focus.clear()
+          dismiss()
+        })}
         className="relative -mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded after:absolute after:-inset-2 after:content-['']"
         data-testid="push-prompt-dismiss"
       >

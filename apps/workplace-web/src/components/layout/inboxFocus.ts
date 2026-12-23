@@ -1,5 +1,6 @@
 // src/components/layout/inboxFocus.ts
 // 알림 목록의 포커스 이동 도우미 — 버튼이 비활성화되는 동작(모두 읽음) 뒤 포커스가 BODY 로 떨어지지 않게 한다(WP-1845).
+// 알림 켜기 배너가 사라질 때의 도착지(선택된 인박스 탭)도 여기서 찾는다(WP-3279).
 
 /** 알림 목록 스크롤 영역(tabpanel)의 testid — 포커스 대상 탐색과 영역 속성에 같이 쓴다. */
 export const INBOX_SCROLL_TESTID = 'inbox-scroll-area'
@@ -14,6 +15,14 @@ export const INBOX_FOCUS_RING_ATTR = 'data-focus-ring'
  */
 export const INBOX_SCROLL_FOCUS_RING_CLASS =
   'focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 data-[focus-ring]:outline-2 data-[focus-ring]:outline-ring data-[focus-ring]:-outline-offset-2'
+
+/**
+ * 선택된 인박스 탭(「알림」·「보관함」)을 찾는다(WP-3279). 알림 켜기 배너가 켜기 성공·닫기로 사라진 뒤 초점의 도착지다.
+ * 문서에서 찾는 까닭: 모바일은 탭(InboxViewTabs)이 InboxList 트리 밖 화면 머리에 있어 배너가 ref 를 받을 수 없다.
+ */
+export function selectedInboxTab(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"][data-testid^="inbox-tab-"]')
+}
 
 /**
  * 목록 스크롤 영역에 포커스를 둔다. 영역이 없으면 아무것도 하지 않는다.
