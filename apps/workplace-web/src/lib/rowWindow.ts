@@ -123,33 +123,111 @@ export function firstVisibleEntry(
 }
 
 /**
- * 목록이 prevKeys 에서 keys 로 바뀔 때 화면 위치의 기준으로 삼을 항목의 이전 인덱스(from)와 새 인덱스(to) — 보통은 앵커(index) 자신이다.
- * 앵커가 혼자 옮겨 갔으면(이름순 목록에서 이름이 바뀜) 따라가지 않고 그 뒤 항목(없으면 앞 항목)을 돌려준다 — 따라가면 보던 자리를 떠나
- * 그 항목의 새 자리로 튄다(WP-3278 리뷰 후속). 「혼자 옮겨 갔다」 = 새 목록에도 남은 앞·뒤 이웃은 순서가 그대로인데 앵커가 그 사이에 없다.
- * 이웃의 순서도 바뀌었으면(정렬이 통째로 바뀜·그룹째 옮김) 앵커를 그대로 따라간다. 앵커가 새 목록에 없으면 null.
+ * values 의 최장 증가 부분 수열을 이루는 자리(values 의 인덱스, 오름차순). O(n log n).
+ * tails[k] = 길이 k+1 인 증가 수열 중 끝값이 가장 작은 것의 끝 자리, before[i] = i 앞에 오는 자리(-1 = 처음).
  */
-export function resolveAnchor(prevKeys: readonly string[], keys: readonly string[], index: number): { from: number; to: number } | null {
+function longestIncreasing(values: readonly number[]): number[] {
+  const tails: number[] = []
+  const before = new Array<number>(values.length)
+  for (let i = 0; i < values.length; i++) {
+    const k = firstIndex(0, tails.length, (j) => values[tails[j]] >= values[i])
+    before[i] = k > 0 ? tails[k - 1] : -1
+    tails[k] = i
+  }
+  const picked = new Array<number>(tails.length)
+  for (let k = tails.length - 1, i = tails[k] ?? -1; k >= 0; k--, i = before[i]) picked[k] = i
+  return picked
+}
+
+/** 두 목록에 모두 있는 항목 — 이전 인덱스(from)와 새 인덱스(to). */
+interface MovedRow {
+  from: number
+  to: number
+}
+
+/**
+ * rows(이전 순서) 가운데 새 목록에서도 순서를 지킨 행. 앵커(anchorFrom)를 빼도 길이가 줄지 않으면 앵커 없는 수열을 돌려준다 —
+ * 그때 앵커는 옮겨 간 것으로 본다(자리 맞바꿈 같은 동률 포함).
+ */
+function keptRows(rows: readonly MovedRow[], anchorFrom: number): MovedRow[] {
+  const pick = (from: readonly MovedRow[]) => longestIncreasing(from.map((row) => row.to)).map((i) => from[i])
+  const all = pick(rows)
+  const others = pick(rows.filter((row) => row.from !== anchorFrom))
+  return others.length < all.length ? all : others
+}
+
+/** 보이던 행과 견줄 위쪽 행의 최소 수 — 보이던 행이 한두 개뿐이어도 옮겨 간 이웃 몇 행에 흔들리지 않게 한다. */
+const MIN_ROWS_ABOVE = 10
+
+/**
+ * 화면에 보이던 행이 제자리일 때 그 기준 행 — 앵커나 보이던 행 대부분이 바로 위 행 대부분(가운데 값)과 같은 만큼 움직였으면 화면 밖의 행이 끼거나 건너뛴 것이라 제자리로 본다.
+ * 목록 전체의 순서로는 화면 밖의 많은 행이 보던 자리를 건너뛸 때 보이던 쪽이 옮겨 간 것처럼 보여서 먼저 본다(WP-3301).
+ * 둘 다 다르면 어느 쪽이 옮겨 갔는지 여기서 알 수 없어 undefined(목록 전체로 판단한다).
+ * - rows 는 두 목록에 모두 있는 항목(이전 순서). 움직임은 이 항목들끼리의 순번으로 잰다 — 그룹을 펼치거나 접어 사이에 행이 끼고 빠져도 0 이다.
+ * - 견주는 위쪽 행은 한 화면(보이던 행 수, 적어도 MIN_ROWS_ABOVE)이고, 한 화면까지의 차이는 같은 것으로 본다 — 몇 행이 이웃과 자리를 바꾼 만큼은 어긋난다.
+ * - 멀리 옮겨 간 행부터 빼고 순서를 지킨 첫 행을 고른다. 멀리 간 행을 남기면 그 행이 제자리인 앵커 대신 순서를 잇는다.
+ * - 한계: 보이던 행 대부분과 위쪽 행 대부분이 한 묶음으로 함께 옮겨 가면 화면 밖의 묶음이 건너뛴 것과 구별할 수 없어 따라간다 — 보던 행들은 계속 보인다.
+ */
+function settledVisibleRow(
+  rows: readonly MovedRow[],
+  anchorFrom: number,
+  isVisible: (from: number) => boolean,
+): MovedRow | undefined {
+  const rank = new Map([...rows].sort((a, b) => a.to - b.to).map((row, i) => [row.from, i]))
+  const moves = rows.map((row, i) => ({ row, by: rank.get(row.from)! - i }))
+  const at = rows.findIndex((row) => row.from === anchorFrom)
+  const visible = moves.slice(at).filter(({ row }) => isVisible(row.from))
+  const reach = Math.max(visible.length, MIN_ROWS_ABOVE)
+  const above = moves.slice(Math.max(0, at - reach), at)
+  if (visible.length === 0 || above.length === 0) return undefined
+  const middle = (part: typeof moves) => part.map(({ by }) => by).sort((a, b) => a - b)[part.length >> 1]
+  const base = middle(above)
+  const seen = middle(visible)
+  const isNear = (by: number) => Math.abs(by - base) <= visible.length
+  // 앵커만 위쪽 행들과 같이 움직였고 위쪽에 보이던 행 대부분과 같이 움직인 행이 섞여 있으면, 앵커가 위쪽 행들과 함께 옮겨 간 것일 수 있다.
+  const splitAbove = above.some(({ by }) => Math.abs(by - seen) <= reach)
+  if (!isNear(seen) && (!isNear(moves[at].by) || splitAbove)) return undefined
+  const near = [...above, ...visible].filter(({ by }) => isNear(by)).map(({ row }) => row)
+  return keptRows(near, anchorFrom).find((row) => row.from >= anchorFrom)
+}
+
+/**
+ * 목록이 prevKeys 에서 keys 로 바뀔 때 화면 위치의 기준으로 삼을 항목의 이전 인덱스(from)와 새 인덱스(to) — 보통은 앵커(index) 자신이다.
+ * 앵커가 옮겨 갔으면(이름순 목록에서 이름이 바뀜) 따라가지 않고 화면에 보이던(isVisible) 뒤 항목 중 순서를 지킨 가장 가까운 것을 돌려준다 —
+ * 따라가면 보던 자리를 떠나 그 항목의 새 자리로 튄다(WP-3278 리뷰 후속). 보이던 뒤 항목이 모두 옮겨 갔으면 순서를 지킨 앞 항목이 기준이다 —
+ * 화면 밖의 먼 뒤 항목을 제자리에 두면 옮겨 간 만큼 목록이 위로 밀린다(WP-3301). 앞 항목도 없으면 앵커를 따라간다.
+ * 옮겨 갔는지는 가까운 이웃이 아니라 두 목록에 함께 있는 항목들의 최장 증가 부분 수열(= 순서를 지킨 항목)로 판단한다 —
+ * 이웃은 앵커와 함께(또는 앵커 곁에서) 옮겨 갔을 수 있어 몇 행이 움직이면 틀린다(WP-3301).
+ * - isVisible 을 주면 화면에 보이던 행들이 제자리인지부터 본다(settledVisibleRow). 알 수 없으면 목록 전체로 판단한다.
+ * - 앵커를 빼도 그 길이가 줄지 않으면 앵커는 옮겨 간 것이다(자리 맞바꿈처럼 동률이면 다음 항목이 기준). 줄면 제자리다.
+ * - 순서를 지킨 항목이 함께 있는 항목의 절반 이하면 정렬이 통째로 바뀐 것이라 앵커를 따라간다.
+ * - 한계: 길이가 같은 수열이 여럿이면 그중 하나를 쓴다. 목록 맨 앞·맨 뒤 근처에서는 어느 쪽이 옮겨 갔는지 순서만으로 가릴 수 없어,
+ *   옮겨 간 항목 수 안팎만큼 움직일 수 있다.
+ * 앵커가 새 목록에 없으면 null.
+ */
+export function resolveAnchor(
+  prevKeys: readonly string[],
+  keys: readonly string[],
+  index: number,
+  isVisible?: (from: number) => boolean,
+): MovedRow | null {
   const nextIndex = new Map(keys.map((key, i) => [key, i]))
-  const locate = (from: number) => {
-    const to = nextIndex.get(prevKeys[from])
-    return to === undefined ? null : { from, to }
-  }
-  /** step 방향으로 새 목록에도 남은 가장 가까운 이웃. */
-  const neighbor = (step: 1 | -1) => {
-    for (let i = index + step; i >= 0 && i < prevKeys.length; i += step) {
-      const found = locate(i)
-      if (found) return found
-    }
-    return null
-  }
-  const anchor = locate(index)
-  if (!anchor) return null
-  const before = neighbor(-1)
-  const after = neighbor(1)
-  const lo = before?.to ?? -1
-  const hi = after?.to ?? keys.length
-  const movedAlone = lo < hi && (anchor.to < lo || anchor.to > hi)
-  return movedAlone ? (after ?? before) : anchor
+  const anchorTo = nextIndex.get(prevKeys[index])
+  if (anchorTo === undefined) return null
+  const anchor = { from: index, to: anchorTo }
+  /** 두 목록에 모두 있는 항목(이전 순서). */
+  const common = prevKeys.flatMap((key, from) => {
+    const to = nextIndex.get(key)
+    return to === undefined ? [] : [{ from, to }]
+  })
+  const stayed = keptRows(common, index)
+  if (common.length >= 2 && stayed.length * 2 <= common.length) return anchor
+  const settled = isVisible && settledVisibleRow(common, index, isVisible)
+  if (settled) return settled
+  if (stayed.some((row) => row.from === index)) return anchor
+  const after = stayed.find((row) => row.from > index)
+  if (after && (isVisible?.(after.from) ?? true)) return after
+  return stayed.filter((row) => row.from < index).at(-1) ?? anchor
 }
 
 /**
