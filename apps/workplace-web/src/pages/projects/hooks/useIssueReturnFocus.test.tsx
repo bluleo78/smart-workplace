@@ -11,24 +11,32 @@ import { resetIssueReturnFocusForTest, type ReturnPager, useIssueReturnFocus, us
 const ITEM = createIssue({ id: 9, number: 9, projectKey: 'WP', title: '아래쪽 이슈' })
 
 /** 행을 창 밖(그리지 않음)에 둘 수 있는 목록 — pinRow 가 불리면 그 행을 그린다. */
-function List({ drawn, onPin, enabled = true }: { drawn: boolean; onPin: (n: number) => void; enabled?: boolean }) {
+function List({
+  drawn,
+  onPin,
+  enabled = true,
+}: {
+  drawn: boolean
+  onPin: (issueKey: string, groupKey?: string | null) => void
+  enabled?: boolean
+}) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
-  const [pinned, setPinned] = useState<number | null>(null)
+  const [pinned, setPinned] = useState(false)
   const { onClickCapture } = useIssueReturnFocus({
     root,
-    items: [ITEM],
     settled: true,
     enabled,
-    pinRow: (n) => {
-      onPin(n)
-      setPinned(n)
+    pinRow: (issueKey, groupKey) => {
+      onPin(issueKey, groupKey)
+      setPinned(true)
+      return true
     },
   })
   return (
     <div ref={setRoot} onClickCapture={onClickCapture}>
       <table>
         <tbody>
-          {(drawn || pinned === ITEM.number) && (
+          {(drawn || pinned) && (
             <tr data-menu-origin="WP-9">
               <td data-testid="issue-row-9-title-cell">
                 <a href="/projects/WP/issues/9" data-row-title="" onClick={(e) => e.preventDefault()}>
@@ -46,7 +54,7 @@ function List({ drawn, onPin, enabled = true }: { drawn: boolean; onPin: (n: num
 beforeEach(() => resetIssueReturnFocusForTest())
 
 /**
- * 표가 아닌 카드 목록 — items·pinRow 없이 훅을 쓴다. loaded 가 열 때(60) 이상이어야 카드를 그린다(removed 면 결과에서 빠진 것).
+ * 표가 아닌 카드 목록 — pinRow 없이 훅을 쓴다. loaded 가 열 때(60) 이상이어야 카드를 그린다(removed 면 결과에서 빠진 것).
  * grow 면 이어 받기가 60건으로 늘리고, 아니면 받는 중(settled false)만 거치고 그대로다(요청 실패).
  */
 function Cards({
@@ -138,6 +146,53 @@ function Groups({ mine = true, settled = true, loadMore = null }: { mine?: boole
   )
 }
 
+/**
+ * 창 렌더링하는 묶음 목록 — has 는 이슈가 든 묶음, drawn 은 처음부터 그리는 묶음.
+ * 나머지는 pinRow 가 불려야 그린다(IssueListView 처럼 고정하면 든 묶음의 행을 모두 그린다).
+ */
+function WindowedGroups({
+  has = ['cycle-1', 'cycle-2'],
+  drawn,
+  settled = true,
+  onPin,
+  onFocusRow,
+}: {
+  has?: string[]
+  drawn: string[]
+  settled?: boolean
+  onPin?: (issueKey: string, groupKey?: string | null) => void
+  onFocusRow?: (groupKey: string) => void
+}) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const { onClickCapture } = useIssueReturnFocus({
+    root,
+    settled,
+    enabled: true,
+    pinRow: (issueKey, groupKey) => {
+      onPin?.(issueKey, groupKey)
+      const found = groupKey === undefined ? has.length > 0 : has.some((k) => k === groupKey)
+      if (found) setPinned(true)
+      return found
+    },
+  })
+  return (
+    <div ref={setRoot} onClickCapture={onClickCapture}>
+      {['cycle-1', 'cycle-2'].map((key) => (
+        <section key={key} data-row-group={key}>
+          {has.includes(key) && (pinned || drawn.includes(key)) && (
+            <div data-menu-origin="WP-9">
+              <a href="/projects/WP/issues/9" data-row-title="" onClick={(e) => e.preventDefault()} onFocus={() => onFocusRow?.(key)}>
+                {key}
+              </a>
+            </div>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
 /** 목록에서 행을 열고 상세로 떠났다가 목록 주소로 돌아온 상태를 만든다. */
 function openAndLeave(list: ReactElement = <List drawn onPin={() => {}} />, linkName: string = ITEM.title) {
   window.history.replaceState(null, '', '/projects/WP/issues')
@@ -156,7 +211,7 @@ test('창 밖 행이면 pinRow 를 부르고, 그려진 뒤 그 링크에 초점
   render(<List drawn={false} onPin={onPin} />, { wrapper: BrowserRouter })
 
   await waitFor(() => expect(screen.getByRole('link', { name: ITEM.title })).toHaveFocus())
-  expect(onPin).toHaveBeenCalledWith(9)
+  expect(onPin).toHaveBeenCalledWith('WP-9', null)
 })
 
 test('모바일 폭으로 돌아왔으면 나중에 화면을 넓혀도 초점을 옮기지 않는다', () => {
@@ -299,4 +354,28 @@ test('초점을 돌려준 뒤 사용자가 다른 링크로 옮겼으면 행이 
   // 옮긴 링크의 행이 사라져 초점을 잃어도, 이미 떠났으니 되돌리지 않는다.
   view.rerender(<Groups mine={false} />)
   expect(document.body).toHaveFocus()
+})
+
+test('다른 묶음의 같은 이슈 행이 그려져 있어도, 열었던 묶음의 행이 창 밖이면 그리게 한 뒤 그 행에 초점을 준다', async () => {
+  const onPin = vi.fn()
+  const onFocusRow = vi.fn()
+  openAndLeave(<WindowedGroups drawn={['cycle-1', 'cycle-2']} />, 'cycle-2')
+  render(<WindowedGroups drawn={['cycle-1']} onPin={onPin} onFocusRow={onFocusRow} />, { wrapper: BrowserRouter })
+
+  await waitFor(() => expect(screen.getByRole('link', { name: 'cycle-2' })).toHaveFocus())
+  expect(onPin).toHaveBeenNthCalledWith(1, 'WP-9', 'cycle-2')
+  expect(onFocusRow).not.toHaveBeenCalledWith('cycle-1')
+})
+
+test('열었던 묶음에서 빠졌고 남은 묶음의 행이 창 밖이면, 확정된 뒤 그 행을 그리게 해 초점을 준다', async () => {
+  const onPin = vi.fn()
+  openAndLeave(<WindowedGroups drawn={['cycle-1', 'cycle-2']} />, 'cycle-2')
+  const view = render(<WindowedGroups has={['cycle-1']} drawn={[]} settled={false} onPin={onPin} />, { wrapper: BrowserRouter })
+  // 재조회 중에는 다른 묶음의 행을 부르지 않는다.
+  expect(document.body).toHaveFocus()
+  expect(onPin.mock.calls.every(([, groupKey]) => groupKey === 'cycle-2')).toBe(true)
+
+  view.rerender(<WindowedGroups has={['cycle-1']} drawn={[]} onPin={onPin} />)
+  await waitFor(() => expect(screen.getByRole('link', { name: 'cycle-1' })).toHaveFocus())
+  expect(onPin).toHaveBeenCalledWith('WP-9', undefined)
 })

@@ -42,6 +42,7 @@ function api() {
     rows: { '1': [SHARED], '2': [ONLY_HOTFIX, SHARED], '3': [PLANNED], null: [BACKLOG] } as Record<string, IssueResponse[]>,
     hold: {} as Record<string, Promise<void>>,
     fail: new Set<string>(),
+    cycles: CYCLES,
   }
   const handlers = [
     // 앞선 핸들러가 이긴다 — 목록 검색·사이클은 아래 projectScreen 의 것보다 먼저 둔다.
@@ -51,7 +52,7 @@ function api() {
       if (db.fail.has(key)) return new HttpResponse(null, { status: 500 })
       return HttpResponse.json(createIssueSearchResponse(db.rows[key] ?? [], null))
     }),
-    http.get('/api/v1/projects/WP/cycles', () => HttpResponse.json(CYCLES)),
+    http.get('/api/v1/projects/WP/cycles', () => HttpResponse.json(db.cycles)),
     http.get('/api/v1/projects/WP/cycles/progress', () => HttpResponse.json([])),
     ...[SHARED, ONLY_HOTFIX, PLANNED, BACKLOG].flatMap((it) =>
       issueDetailSubHandlers({ key: 'WP', number: it.number, detail: createIssueDetail({ summary: it }) }),
@@ -180,6 +181,21 @@ describe('이슈 상세를 닫으면 열었던 사이클 구간 행으로 초점
     held.release()
     await waitFor(() => expect(rowIn('cycle-2', number)).toBeInTheDocument())
     await focused('cycle-2', number)
+  })
+
+  test('구간에서 연 뒤 열린 사이클이 모두 끝나 평면 목록으로 돌아오면 그 이슈의 행에 초점이 간다', async () => {
+    // 주소에 group 이 없으면 열린 사이클이 있을 때만 구간 목록이다 — 같은 주소가 다른 모양으로 돌아온다(WP-3345).
+    const path = '/projects/WP/issues'
+    const { handlers, db } = api()
+    db.rows.flat = [SHARED, ONLY_HOTFIX]
+    const view = renderPage(path, { handlers })
+    await openRow(view, 'cycle-2', 21)
+    db.cycles = CYCLES.map((c) => ({ ...c, status: 'COMPLETED' }))
+    view.queryClient.removeQueries({ queryKey: ['cycles'] })
+    await escape(view, path)
+
+    const link = () => screen.getByTestId('issue-list-scroll').querySelector('[data-menu-origin="WP-21"] a[data-row-title]')
+    await waitFor(() => expect(link()).toHaveFocus())
   })
 
   test('캐시가 비어 구간의 첫 페이지만 돌아오면 이어 받아 2페이지 행에 초점이 돌아온다', async () => {

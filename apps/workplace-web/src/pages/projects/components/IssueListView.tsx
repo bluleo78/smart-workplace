@@ -48,7 +48,7 @@ import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { columnHeadCells, issueListColumnCount, issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
 import { countsJudgments, headerCount } from './issueListHeaderCount';
 import { ISSUE_LIST_COLUMN_COUNT_MOBILE, IssueRow } from './IssueListRow';
-import { buildListEntries, clipSegments, entryHeights, entryKey, pinnedEntryIndices } from './issueListWindow';
+import { buildListEntries, clipSegments, entryHeights, entryKey, pinnedEntryIndices, returnRowNumber } from './issueListWindow';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
 import { SortableTh } from './IssueSortHeader';
 
@@ -317,13 +317,19 @@ export function IssueListView({
     setFocusedHeadKey(null);
   }, []);
 
-  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253). 창 밖 행은 초점 행 고정(focusedNumber)으로 그리게 한다.
+  // 돌아온 초점이 찾는 행이 창 밖이면 초점 행 고정으로 그리게 한다(WP-3345).
+  const pinReturnRow = (issueKey: string, groupKey?: string | null): boolean => {
+    const number = returnRowNumber(entries, issueKey, groupKey);
+    if (number != null) setFocusedNumber(number);
+    return number != null;
+  };
+
+  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253).
   const returnFocus = useIssueReturnFocus({
     root: scrollEl ?? emptyEl,
-    items,
     settled: data != null && !searchQuery.isFetching && !refreshing,
     enabled: !isMobile,
-    pinRow: setFocusedNumber,
+    pinRow: pinReturnRow,
     // 캐시가 비어 첫 페이지만 돌아왔으면 열 때 불러온 만큼 이어 받는다(WP-3283). 평면 목록은 묶음과 무관하게 한 쿼리다.
     pager: () => toReturnPager(items.length, searchQuery.hasNextPage, searchQuery.fetchNextPage),
   });
