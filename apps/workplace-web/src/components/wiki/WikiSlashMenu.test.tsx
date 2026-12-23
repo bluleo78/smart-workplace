@@ -1,7 +1,7 @@
 // 슬래시 메뉴가 활성 항목 id 를 알리는지 검증(WP-3256) — 편집 영역 aria-activedescendant 가 이 값을 그대로 쓴다.
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRef } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WikiSlashMenu, type WikiSlashMenuHandle, type WikiSlashPopupState } from './WikiSlashMenu'
 import { filterSlashItems } from './wikiSlashSuggestion'
@@ -112,6 +112,46 @@ describe('WikiSlashMenu 활성 항목 알림', () => {
     })
   })
 
+  it('표 크기 선택은 grid → row → gridcell 이고 고른 크기의 끝 칸만 선택으로 표시한다', () => {
+    const { press, last } = setup()
+    press('Enter')
+    const grid = screen.getByRole('grid')
+    const rows = Array.from(grid.children)
+    expect(rows.map((r) => r.getAttribute('role'))).toEqual(Array(5).fill('row'))
+    for (const row of rows) expect(within(row as HTMLElement).getAllByRole('gridcell')).toHaveLength(8)
+    const selected = () => within(grid).getAllByRole('gridcell', { selected: true })
+    expect(selected().map((c) => c.getAttribute('aria-label'))).toEqual(['3 × 3'])
+    expect(selected()[0].id).toBe(last().activeId)
+    press('ArrowRight')
+    expect(selected().map((c) => c.getAttribute('aria-label'))).toEqual(['3 × 4'])
+  })
+
+  it('맞는 명령이 없으면 알림 영역에 안내를 채우고, 생기면 비운다', async () => {
+    const { press, update } = setup()
+    const status = screen.getByRole('status')
+    expect(status.textContent).toBe('')
+    update([])
+    await waitFor(() => expect(status.textContent).toBe('일치하는 명령이 없습니다'))
+    // listbox 의 자식은 option/group 뿐이어야 하므로 알림 영역은 밖에 둔다.
+    expect(screen.getByRole('listbox').contains(status)).toBe(false)
+    update(ALL)
+    expect(status.textContent).toBe('')
+    update([])
+    expect(status.textContent).toBe('')
+    await waitFor(() => expect(status.textContent).toBe('일치하는 명령이 없습니다'))
+    update(ALL)
+    press('Enter')
+    expect(screen.getByRole('grid')).toBeTruthy()
+    expect(screen.getByRole('status')).toBe(status)
+  })
+
+  it('처음부터 맞는 명령이 없는 채로 열려도 알린다', async () => {
+    setup([])
+    const status = screen.getByRole('status')
+    expect(status.textContent).toBe('')
+    await waitFor(() => expect(status.textContent).toBe('일치하는 명령이 없습니다'))
+  })
+
   it('메뉴 둘을 함께 그려도 겹치는 id 가 없고, 그룹 제목은 자기 메뉴 안의 것을 가리킨다', () => {
     setup()
     setup()
@@ -125,5 +165,130 @@ describe('WikiSlashMenu 활성 항목 알림', () => {
         expect(group.contains(title)).toBe(true)
       }
     }
+  })
+})
+
+describe('WikiSlashMenu 고른 항목 스크롤', () => {
+  // jsdom 은 레이아웃이 없어 위치를 흉내 낸다 — 목록 높이 40, 항목은 한 칸 40 씩 쌓이고 목록 스크롤만큼 올라간다.
+  const ROW = 40
+  // 첫 항목 위에 붙은 그룹 제목의 높이 — 제목이 맨 위인 목록을 흉내 낼 때만 준다.
+  let titleHeight = 0
+
+  beforeEach(() => {
+    titleHeight = 0
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const list = this.closest('[role="listbox"]')
+      let top = 0
+      if (list && list !== this) {
+        const index = Array.from(list.querySelectorAll('[role="option"]')).indexOf(this)
+        top = titleHeight + index * ROW - list.scrollTop
+      }
+      return DOMRect.fromRect({ y: top, height: ROW })
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const scrollTop = () => screen.getByRole('listbox').scrollTop
+  const selectedIndex = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')
+  /** jsdom 의 MouseEvent 에는 movementX·Y 가 없어 직접 단다. */
+  const mouseMove = (el: Element, movement: number) => {
+    const event = new MouseEvent('mousemove', { bubbles: true })
+    Object.defineProperties(event, { movementX: { value: movement }, movementY: { value: 0 } })
+    fireEvent(el, event)
+  }
+
+  it('화살표로 옮기면 고른 항목이 보이게 목록만 스크롤하고, 첫 항목이면 맨 위로 간다', () => {
+    const { press } = setup()
+    press('ArrowDown')
+    press('ArrowDown')
+    expect(scrollTop()).toBe(2 * ROW)
+    press('ArrowUp')
+    expect(scrollTop()).toBe(ROW)
+    press('ArrowUp')
+    expect(scrollTop()).toBe(0)
+    press('ArrowUp') // 첫 항목에서 위로 — 끝 항목
+    expect(scrollTop()).toBe((ALL.length - 1) * ROW)
+    press('ArrowDown')
+    expect(scrollTop()).toBe(0)
+  })
+
+  it('그룹 제목이 맨 위인 목록에서 첫 항목으로 돌아오면 제목까지 보이게 맨 위로 간다', () => {
+    // 표 셀 안에서 연 메뉴처럼 삽입 항목이 없으면 「서식」 제목이 맨 위다.
+    titleHeight = 24
+    const { press } = setup(ALL.filter((item) => item.kind !== 'insert'))
+    press('ArrowUp') // 첫 항목에서 위로 — 끝 항목
+    expect(scrollTop()).toBeGreaterThan(titleHeight)
+    press('ArrowDown')
+    expect(selectedIndex()).toBe(0)
+    expect(scrollTop()).toBe(0)
+  })
+
+  it('이미 고른 항목 위에서 마우스가 움직여도 다음 화살표 이동은 스크롤한다', () => {
+    const { press } = setup()
+    mouseMove(screen.getAllByRole('option')[0], 3)
+    press('ArrowDown')
+    expect(scrollTop()).toBe(ROW)
+  })
+
+  it('내려간 채 검색어로 목록이 바뀌면 첫 항목이 보인다', () => {
+    const { press, update } = setup()
+    press('ArrowDown')
+    press('ArrowDown')
+    update(ALL.slice(3))
+    expect(scrollTop()).toBe(0)
+  })
+
+  it('고르던 항목이 새 목록의 첫 항목이 돼도 맨 위로 간다', () => {
+    const { press, update } = setup()
+    press('ArrowDown')
+    expect(scrollTop()).toBe(ROW)
+    update(ALL.slice(1))
+    expect(scrollTop()).toBe(0)
+  })
+
+  it('표 크기에서 Escape 로 돌아온 목록에서도 고른 항목을 따라간다', () => {
+    const { press } = setup()
+    press('Enter')
+    press('Escape')
+    press('ArrowUp')
+    expect(scrollTop()).toBe((ALL.length - 1) * ROW)
+  })
+
+  it('마우스로 고른 뒤 키 입력 없이 검색어가 바뀌어도(한글 조합) 첫 항목이 보이고 멈춘 포인터를 무시한다', () => {
+    const { press, update } = setup()
+    press('ArrowUp') // 끝까지 내려간 상태
+    mouseMove(screen.getAllByRole('option')[5], 3)
+    expect(scrollTop()).toBe((ALL.length - 1) * ROW)
+    update(ALL.slice(3))
+    expect(scrollTop()).toBe(0)
+    fireEvent.mouseEnter(screen.getAllByRole('option')[2])
+    expect(selectedIndex()).toBe(0)
+  })
+
+  it('휠로 굴린 뒤에는 멈춘 포인터 밑 항목을 고르고, 키를 누르면 다시 멈춘 포인터를 무시한다', () => {
+    const { press } = setup()
+    const options = screen.getAllByRole('option')
+    fireEvent.wheel(screen.getByRole('listbox'))
+    fireEvent.mouseEnter(options[5])
+    expect(selectedIndex()).toBe(5)
+    expect(scrollTop()).toBe(0) // 마우스로 골랐으니 목록은 그대로다.
+    press('ArrowDown')
+    expect(scrollTop()).toBe(6 * ROW)
+    fireEvent.mouseEnter(options[2])
+    expect(selectedIndex()).toBe(6)
+  })
+
+  it('마우스로 고르면 스크롤하지 않고, 움직이지 않은 mousemove 는 고르지 않는다', () => {
+    const { press } = setup()
+    const options = screen.getAllByRole('option')
+    mouseMove(options[3], 0) // 목록이 스크롤돼 멈춘 마우스 밑에 항목이 온 경우
+    expect(selectedIndex()).toBe(0)
+    mouseMove(options[3], 3)
+    expect(selectedIndex()).toBe(3)
+    expect(scrollTop()).toBe(0)
+    press('ArrowDown')
+    expect(scrollTop()).toBe(4 * ROW)
   })
 })

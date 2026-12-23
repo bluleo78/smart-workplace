@@ -130,3 +130,42 @@ test('그리드 피커 — 방향키로 크기를 바꾸고 Enter 로 삽입, Es
   await expect(t.locator('th')).toHaveCount(4)
   await expect(t.locator('tr')).toHaveCount(4)
 })
+
+test('슬래시 메뉴 — 화살표로 고른 항목이 늘 목록 안에 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setup(page, '')
+  await open(page)
+
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.type('/')
+  const popover = page.getByTestId('wiki-slash-popover')
+  await expect(popover).toBeVisible()
+  const options = popover.getByRole('option')
+  const count = await options.count()
+  // 목록이 넘치지 않으면 이 테스트는 아무것도 확인하지 못한다.
+  expect(await popover.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  // 마우스를 첫 항목에 올려 둔 채 둔다 — 목록이 스크롤돼 다른 항목이 밑에 와도 선택이 튀지 않아야 한다.
+  await options.first().hover()
+
+  /** i 번째 항목이 골라졌고 목록의 보이는 영역 안에 있는지 확인한다. */
+  const expectShown = async (i: number) => {
+    await expect(options.nth(i)).toHaveAttribute('aria-selected', 'true')
+    // 목록에 잘린 부분은 빼고 센다. 소수점 좌표 오차만 봐준다.
+    await expect(options.nth(i)).toBeInViewport({ ratio: 0.97 })
+  }
+
+  await expectShown(0)
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press('ArrowDown')
+    await expectShown(i)
+  }
+  await page.keyboard.press('ArrowDown') // 끝에서 한 번 더 — 첫 항목
+  await expectShown(0)
+  await page.keyboard.press('ArrowUp') // 첫 항목에서 위로 — 끝 항목
+  await expectShown(count - 1)
+  // 휠로 굴리면 멈춘 포인터 밑에 온 항목이 골라진다 — 고른 항목이 화면 밖에 남지 않는다.
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(() => popover.evaluate((el) => el.scrollTop)).toBe(0)
+  await expectShown(0)
+  // 목록만 스크롤하고 문서는 그대로다.
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
+})
