@@ -41,6 +41,10 @@ public class PushContentService {
         || e.type() == NotificationType.BOARD_POST_REMINDED) {
       return forBoardPost(e, category, actor);
     }
+    // 글 초안 확인 부탁(WP-3169) — 이슈 분기(issueId 없으면 null)로 빠지지 않게 먼저 본다.
+    if (e.type() == NotificationType.BOARD_POST_DRAFT_REVIEW) {
+      return forBoardDraft(e, category, actor);
+    }
     // 개인 비서 연결 회수(WP-1170) — 가리킬 이슈·일정이 없다. 다시 연결할 내 비서 설정으로 보낸다(프론트 notifTarget 과 같은 경로).
     if (e.type() == NotificationType.PERSONAL_ASSISTANT_REVOKED) {
       return new PushMessage(
@@ -233,8 +237,28 @@ public class PushContentService {
                                 : "」에 글을 올렸습니다"),
                         120),
                     Texts.truncateCodePoints(post.title(), 120),
-                    "/board/posts/" + e.boardPostId(),
+                    AppWebLinks.boardPostPath(e.boardPostId()),
                     "board-post-" + e.boardPostId(),
+                    "normal",
+                    INBOX_TTL))
+        .orElse(null);
+  }
+
+  /** 글 초안 확인 부탁(WP-3169) 푸시 — 누르면 글쓰기 화면. 그사이 게시·버려졌으면 null. */
+  private PushMessage forBoardDraft(
+      InboxPushRequestedEvent e, PushCategory category, String actor) {
+    if (e.boardPostDraftId() == null) return null;
+    return repo.findBoardDraft(e.boardPostDraftId())
+        .map(
+            draft ->
+                new PushMessage(
+                    e.tenantId(),
+                    category,
+                    Texts.truncateCodePoints(
+                        actor + "님이 「" + draft.boardName() + "」 글 초안 확인을 부탁했습니다", 120),
+                    Texts.truncateCodePoints(draft.title(), 120),
+                    AppWebLinks.boardDraftPath(e.boardPostDraftId()),
+                    "board-draft-" + e.boardPostDraftId(),
                     "normal",
                     INBOX_TTL))
         .orElse(null);
@@ -355,6 +379,8 @@ public class PushContentService {
       case BOARD_POST_CREATED -> "님이 게시판에 글을 올렸습니다";
       // 필독 다시 알림(WP-3167)도 forBoardPost 의 전용 문구를 쓴다.
       case BOARD_POST_REMINDED -> "님이 필독 글 확인을 요청했습니다";
+      // 초안 확인 부탁(WP-3169)은 forBoardDraft 의 전용 문구를 쓴다.
+      case BOARD_POST_DRAFT_REVIEW -> "님이 게시판 글 초안 확인을 부탁했습니다";
       case CALENDAR_EVENT_UPDATED -> "님이 일정을 변경했습니다";
       case CALENDAR_EVENT_CANCELED -> "님이 일정을 취소했습니다";
       // AI 작업 상태 알림(WP-913) — 실패의 기본 문구는 FAILED, 거절(REJECTED)은 issueLabel 이 따로 고른다.

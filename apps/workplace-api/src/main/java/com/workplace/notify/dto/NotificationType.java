@@ -72,7 +72,9 @@ public enum NotificationType {
   // 게시판 새 글(WP-3158) — 범위 안 사람과 게시판 관리자(쓴 사람·끈 사람·AI 제외). 가리키는 대상은 board_post_id
   BOARD_POST_CREATED,
   // 필독 글 다시 알림(WP-3167) — 아직 확인하지 않은 대상(보낸 사람 제외, 새 글 알림 끄기는 무시). 가리키는 대상은 board_post_id
-  BOARD_POST_REMINDED;
+  BOARD_POST_REMINDED,
+  // 글 초안 확인 부탁(WP-3169) — 초안을 확인할 사람 한 명(만든 쪽과 다를 때만, 게시판 알림 끄기와 무관). 가리키는 대상은 board_post_draft_id
+  BOARD_POST_DRAFT_REVIEW;
 
   /** 워크플로우 차례 알림(진입 WP-2267·타이머 WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {

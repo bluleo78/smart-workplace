@@ -49,6 +49,16 @@ public class AppWebLinks {
     return "/calendar?eventId=" + eventId;
   }
 
+  /** 게시판 글 화면 경로 — /board/posts/{id} (WP-3169). */
+  public static String boardPostPath(long postId) {
+    return "/board/posts/" + postId;
+  }
+
+  /** 게시판 글 초안의 글쓰기 화면 경로 — /board/drafts/{id} (WP-3169). */
+  public static String boardDraftPath(long draftId) {
+    return "/board/drafts/" + draftId;
+  }
+
   /** 이슈 상세 절대 주소. 키가 없거나 기준 주소가 비면 null. */
   public String issue(String projectKey, int number) {
     if (projectKey == null || projectKey.isBlank()) return null;
@@ -77,6 +87,16 @@ public class AppWebLinks {
   /** 일정 절대 주소. */
   public String calendarEvent(long eventId) {
     return absolute(calendarEventPath(eventId));
+  }
+
+  /** 게시판 글 절대 주소. */
+  public String boardPost(long postId) {
+    return absolute(boardPostPath(postId));
+  }
+
+  /** 게시판 글 초안 절대 주소. */
+  public String boardDraft(long draftId) {
+    return absolute(boardDraftPath(draftId));
   }
 
   // 기준 주소가 없으면 null — JSON 에서 빠져(@JsonInclude NON_NULL) AI 가 상대 경로를 받지 않는다.

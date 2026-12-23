@@ -38,6 +38,8 @@ describe('routeTitleParts', () => {
     ['/board/7', ['게시판']],
     ['/board/posts/5', ['게시판']],
     ['/board/must-read', ['필독', '게시판']],
+    ['/board/drafts', ['AI 초안', '게시판']],
+    ['/board/drafts/7', ['AI 초안', '게시판']],
     ['/board/recent', ['최근 글', '게시판']],
     ['/board/bookmarks', ['북마크', '게시판']],
     ['/board/new', ['게시판 만들기', '게시판']],

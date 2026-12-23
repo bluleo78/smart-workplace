@@ -328,6 +328,11 @@ const showWikiPageInput = z.object({
   params: z.object({ pageId: z.number().int().positive() }),
   layout: layoutSchema,
 });
+// WP-3169: 홈 AI 가 만든 게시판 초안 카드 — 초안 번호는 create_board_post_draft 결과의 draftId.
+const showBoardPostDraftInput = z.object({
+  params: z.object({ draftId: z.number().int().positive() }),
+  layout: layoutSchema,
+});
 const showContactsInput = z.object({
   params: z.object({
     search: z.string().optional(), type: z.string().optional(),
@@ -504,6 +509,7 @@ export const ASSISTANT_ROUTER_TOOLS: readonly string[] = [
   'show_my_tasks', 'show_issue_list', 'show_issue_detail', 'show_activity', 'show_mail_list',
   'show_calendar', 'show_event', 'show_channels', 'show_wiki', 'show_wiki_page',
   'show_contacts', 'show_contact', 'show_projects', 'show_project', 'show_drive',
+  'show_board_post_draft', // WP-3169: 게시판 초안 카드(읽기·초안 저장은 board-agent)
 ];
 
 /**
@@ -1415,7 +1421,7 @@ export function buildTools(
   const submitResponseTool: McpTool = {
     name: 'submit_response',
     description:
-      '작업을 마치고 사용자에게 보여줄 최종 답변을 제출합니다. 서브에이전트는 작업 완료 후 반드시 이 도구를 호출해 답변을 제출해야 합니다. 자유 텍스트로 끝내지 마세요. text 에 사용자에게 보여줄 한국어 최종 답변을 넣습니다.',
+      '작업을 마치고 사용자에게 보여줄 최종 답변을 제출합니다. 서브에이전트는 작업 완료 후 반드시 이 도구를 호출해 답변을 제출해야 합니다. 자유 텍스트로 끝내지 마세요. text 에 사용자에게 보여줄 한국어 최종 답변을 넣습니다. 단, 당신의 지침이 라우터에게 넘길 식별자 한 줄을 요구하면 제출한 뒤 그 한 줄만 씁니다. 이때도 답을 자유 텍스트로 되풀이하지 않습니다.',
     inputSchema: z.object({ text: z.string().min(1) }),
     async handler(args) {
       const { text } = z.object({ text: z.string().min(1) }).parse(args);
@@ -1492,6 +1498,9 @@ export function buildTools(
       sharedTool('archive_read_notifications'), // WP-1689: 읽은 알림 모두 보관(되돌릴 수 있음)
       sharedTool('get_home_overview'), // WP-357: 홈 현황 읽기 — 라우터 직접 도구(ASSISTANT_ROUTER_TOOLS)
       sharedTool('manual'), // WP-1511: 제품 매뉴얼 검색·절 읽기 — 라우터 직접 도구(ASSISTANT_ROUTER_TOOLS), 읽기 전용
+      // WP-3169: 게시판 읽기와 게시 초안 저장(board-agent 가 쓴다 — 게시는 사람이 글쓰기 화면에서 한다).
+      sharedTool('list_boards'), sharedTool('list_board_posts'), sharedTool('get_board_post'), sharedTool('list_must_read_posts'),
+      sharedTool('create_board_post_draft'),
       // #333 M4: 드라이브 쓰기(직접 실행). WP-369: 파일·폴더 이름변경·이동은 rename_drive_item·move_drive_item 하나씩으로 합쳐졌다.
       sharedTool('create_drive_folder'), sharedTool('rename_drive_item'), sharedTool('move_drive_item'),
       // WP-354: 복사·첨부 가져오기 — 확인 카드가 없는 되돌릴 수 있는 쓰기라 직접 실행(공유). 롤백은 확인 카드 대상이라 도구로 두지 않는다.
@@ -1554,6 +1563,7 @@ export function buildTools(
       { name: 'show_channels', description: '내가 속한 채널·DM 목록을 화면에 표시합니다. 채널 목록/확인 요청에 사용.', inputSchema: showChannelsInput, handler: displayed },
       { name: 'show_wiki', description: '노트 페이지 목록/검색 결과를 화면에 표시합니다. query 로 검색, spaceId 로 특정 스페이스 트리.', inputSchema: showWikiInput, handler: displayed },
       { name: 'show_wiki_page', description: '단일 노트 페이지 본문(pageId 지정)을 화면에 표시합니다. pageId 를 모르면 먼저 search_wiki 로 확보하세요.', inputSchema: showWikiPageInput, handler: displayed },
+      { name: 'show_board_post_draft', description: '게시 전 게시판 초안 카드를 화면에 표시합니다. draftId 는 board-agent 가 돌려준 초안 번호입니다.', inputSchema: showBoardPostDraftInput, handler: displayed },
       { name: 'show_contacts', description: '연락처 목록을 화면에 표시합니다. search/org/title/type 로 좁힙니다. 단순 조회 전용 — 생성·수정·삭제는 contacts-agent 위임.', inputSchema: showContactsInput, handler: displayed },
       { name: 'show_contact', description: '외부 연락처 1건의 상세를 화면에 표시합니다. externalId 는 list_contacts 의 EXTERNAL 항목이 주는 값입니다 — 구성원(MEMBER) 항목은 표시할 수 없습니다.', inputSchema: showContactInput, handler: displayed },
       { name: 'show_projects', description: '프로젝트 목록을 화면에 표시합니다. 단순 조회 전용 — 생성·삭제·멤버추가는 project-agent 위임.', inputSchema: showProjectsInput, handler: displayed },

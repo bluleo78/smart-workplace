@@ -63,6 +63,20 @@ public class BoardPermissions {
         boardId, userId, hasManage, BoardAccess.canWrite(BOARD.ID, DSL.val(userId), hasManage));
   }
 
+  /**
+   * 쓸 수 있는가(WP-3169) — 거절을 예외로 던지지 않는다. {@link #requireWrite} 의 예외를 잡아 쓰면 바깥 트랜잭션이 롤백 전용이 된다. 없는
+   * 게시판은 거짓.
+   */
+  @Transactional(readOnly = true)
+  public boolean canWrite(long boardId, long userId) {
+    boolean hasManage = hasManagePermission(userId);
+    return boards
+        .findGuarded(
+            boardId, userId, hasManage, BoardAccess.canWrite(BOARD.ID, DSL.val(userId), hasManage))
+        .map(BoardRepository.Guarded::allowed)
+        .orElse(false);
+  }
+
   /** 관리할 수 있어야 한다. */
   @Transactional(readOnly = true)
   public BoardRow requireManage(long boardId, long userId) {

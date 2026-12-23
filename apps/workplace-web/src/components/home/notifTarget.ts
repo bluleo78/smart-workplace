@@ -3,7 +3,7 @@
 import type { IssueRef } from '@/hooks/queries/prefetchIssueOnIntent'
 import { issueChatPath } from '@/lib/agentWork'
 import { calendarEventPath } from '@/lib/appUrl'
-import { boardPostPath } from '@/lib/boardPaths'
+import { boardDraftPath, boardPostPath } from '@/lib/boardPaths'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
 import { mailDraftPath } from '@/lib/mailDraftLink'
 import { MAIL_TODO_DELAYED_LABEL } from '@/lib/notifText'
@@ -47,6 +47,16 @@ export function isWikiShareType(n: NotificationResponse): boolean {
 /** 게시판 알림 판별 — 새 글(WP-3158)·필독 확인 요청(WP-3167). issueId/eventId/wikiPageId 없이 boardPostId 만 채워진다. */
 export function isBoardPostType(n: { type?: unknown }): boolean {
   return n.type === 'BOARD_POST_CREATED' || n.type === 'BOARD_POST_REMINDED'
+}
+
+/** 게시판 글 초안 확인 부탁(WP-3169) — 글 알림과 달리 boardPostDraftId 를 가리킨다. */
+export function isBoardDraftType(n: { type?: unknown }): boolean {
+  return n.type === 'BOARD_POST_DRAFT_REVIEW'
+}
+
+/** 초안 확인 부탁의 행 제목(WP-3169) — 초안 제목. 비어 오면 「글 초안」. */
+export function boardDraftLabel(n: NotificationResponse): string {
+  return n.boardPostTitle || '글 초안'
 }
 
 /** 게시판 새 글 알림의 행 제목(WP-3158) — 글 제목. 비어 오면 「게시글」. */
@@ -209,6 +219,8 @@ export function notifTarget(n: NotificationResponse): string {
   // WP-2394: 이슈 분기보다 먼저 — 계정 알림이라 이슈 키가 없다.
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_PATH
   // WP-3158: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
+  // WP-3169: 초안 확인 부탁은 글쓰기 화면으로.
+  if (isBoardDraftType(n)) return n.boardPostDraftId != null ? boardDraftPath(n.boardPostDraftId) : '/me/tasks/assigned'
   if (isBoardPostType(n)) return n.boardPostId != null ? boardPostPath(n.boardPostId) : '/me/tasks/assigned'
   if (isWikiShareType(n)) {
     if (n.wikiPageId == null) return '/me/tasks/assigned'
@@ -257,6 +269,7 @@ export function notifLabel(n: NotificationResponse): string {
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL // WP-2394
+  if (isBoardDraftType(n)) return boardDraftLabel(n)
   if (isBoardPostType(n)) return boardPostLabel(n) // WP-3158
   // 빈 문자열도 폴백한다 — 접근 이름이 「알림 열기: 」로 비지 않게(WP-2782 코드 리뷰).
   if (isWikiShareType(n)) return n.wikiPageTitle || '노트'

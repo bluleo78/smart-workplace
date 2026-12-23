@@ -5,6 +5,7 @@ import { boardsApi } from '../../api/boards'
 import { handleApiError } from '../../lib/api-error'
 import type { BoardPostDetail, SaveBoardPostRequest } from '../../types/board'
 import { boardKeys } from './boardKeys'
+import { invalidateDrafts } from './useBoardDrafts'
 
 /** 글 상세 조회 옵션 — 화면과 사이드바가 같은 캐시를 본다. */
 const postQuery = (postId: number | null) =>
@@ -49,11 +50,16 @@ export function useSaveBoardPost(boardId: number, postId: number | null) {
   return useMutation({
     mutationFn: (body: SaveBoardPostRequest) =>
       (postId == null ? boardsApi.createPost(boardId, body) : boardsApi.updatePost(postId, body)).then((r) => r.data),
-    onSuccess: (saved) => {
+    onSuccess: (saved, { draftId }) => {
+      if (draftId != null) void invalidateDrafts(queryClient)
       queryClient.setQueryData(boardKeys.post(saved.id), saved)
       // 필독 날짜가 바뀌면 글쓴이 확인·대상도 달라진다(WP-3167).
       void queryClient.invalidateQueries({ queryKey: boardKeys.readStatus(saved.id) })
       void invalidatePostLists(queryClient, boardId)
+    },
+    // 초안이 그사이 게시·버려졌으면(409) 목록·배지에도 남아 있지 않게 다시 받는다.
+    onError: (_, { draftId }) => {
+      if (draftId != null) void invalidateDrafts(queryClient)
     },
   })
 }

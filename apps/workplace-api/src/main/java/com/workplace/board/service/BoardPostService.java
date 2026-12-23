@@ -6,6 +6,7 @@ import com.workplace.board.dto.PostDetail;
 import com.workplace.board.dto.PostNotice;
 import com.workplace.board.dto.PostRow;
 import com.workplace.board.dto.SavePostRequest;
+import com.workplace.board.exception.BoardDraftGoneException;
 import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardNotFoundException;
 import com.workplace.board.exception.BoardPostConflictException;
@@ -13,6 +14,7 @@ import com.workplace.board.exception.BoardPostNotFoundException;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
 import com.workplace.board.repository.BoardConfirmationRepository;
 import com.workplace.board.repository.BoardFileRepository;
+import com.workplace.board.repository.BoardPostDraftRepository;
 import com.workplace.board.repository.BoardPostRepository;
 import com.workplace.board.repository.BoardRepository;
 import com.workplace.board.repository.BoardRow;
@@ -23,6 +25,7 @@ import com.workplace.global.dto.PageResponse;
 import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.util.AppWebLinks;
 import com.workplace.global.util.MentionParser;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -59,6 +62,8 @@ public class BoardPostService {
   private final ApplicationEventPublisher events;
   private final BoardConfirmationRepository confirmations;
   private final BoardReadStatusService readStatus;
+  private final BoardPostDraftRepository drafts;
+  private final AppWebLinks webLinks;
 
   /** 게시판의 글 목록(읽기 권한). */
   @Transactional(readOnly = true)
@@ -119,7 +124,10 @@ public class BoardPostService {
     return new PostLink(r.title(), r.boardName(), author.name(), r.createdAt());
   }
 
-  /** 글쓰기(쓰기 권한) — 번호 뽑기와 INSERT 가 한 트랜잭션이라 번호가 겹치지 않는다. */
+  /**
+   * 글쓰기(쓰기 권한) — 번호 뽑기와 INSERT 가 한 트랜잭션이라 번호가 겹치지 않는다. draftId 가 있으면 초안을 게시한다(WP-3169): 초안 삭제와 글
+   * 만들기가 한 트랜잭션이고, 글쓴이는 게시한 사람이다. 잠금 순서는 게시판 → 초안.
+   */
   @Transactional
   public PostDetail create(long boardId, long callerId, SavePostRequest request) {
     BoardRow board = permissions.requireWrite(boardId, callerId);
@@ -128,6 +136,11 @@ public class BoardPostService {
     BoardRepository.NoticeFeatures features =
         boards.lockForPostWrite(boardId).orElseThrow(BoardNotFoundException::new);
     requireValidNotice(features, new PostNotice(null, null), notice);
+    Long draftId = request.draftId();
+    // 내 것이고 이 게시판의 초안이어야 한다 — 먼저 게시·버린 쪽이 있으면 여기서 거절해 글이 두 번 생기지 않는다.
+    if (draftId != null && !drafts.deleteForPublish(draftId, boardId, callerId)) {
+      throw new BoardDraftGoneException();
+    }
     int postNo = posts.nextPostNo(boardId).orElseThrow(BoardNotFoundException::new);
     long postId =
         posts.insert(
@@ -137,7 +150,8 @@ public class BoardPostService {
             request.body(),
             callerId,
             notice.mustReadUntil(),
-            notice.pinnedUntil());
+            notice.pinnedUntil(),
+            draftId != null);
     // 글쓴이는 필독을 켤 때 자동으로 확인된다(WP-3167).
     if (notice.mustReadUntil() != null) {
       confirmations.confirm(postId, callerId);
@@ -167,6 +181,9 @@ public class BoardPostService {
     ReadablePost access = editable(postId, userId);
     if (request.version() == null) {
       throw new IllegalArgumentException("글 버전이 필요합니다");
+    }
+    if (request.draftId() != null) {
+      throw new IllegalArgumentException("글을 고칠 때는 초안을 게시할 수 없습니다");
     }
     // 권한을 확인한 뒤 지워졌으면 충돌이 아니라 없음이다.
     BoardRepository.NoticeFeatures features =
@@ -310,11 +327,11 @@ public class BoardPostService {
     return board.canManage() || Objects.equals(authorId, userId);
   }
 
-  private static int page(int page) {
+  static int page(int page) {
     return Math.max(page, 0);
   }
 
-  private static int size(int size) {
+  static int size(int size) {
     return Math.max(1, Math.min(size, MAX_SIZE));
   }
 
@@ -332,7 +349,7 @@ public class BoardPostService {
   }
 
   /** 목록 한 줄의 응답. */
-  private static PostRow row(
+  private PostRow row(
       BoardPostRepository.ListRow r, PersonRef author, BoardReadStatusService.Counts counts) {
     BoardPostExcerpt.Excerpt excerpt = BoardPostExcerpt.of(r.boardId(), r.bodyHead());
     return new PostRow(
@@ -352,7 +369,8 @@ public class BoardPostService {
         r.mustRead(),
         r.pinned(),
         counts == null ? null : counts.read(),
-        counts == null ? null : counts.target());
+        counts == null ? null : counts.target(),
+        webLinks.boardPost(r.id()));
   }
 
   private PostDetail detail(long postId, BoardRow board, long userId) {
@@ -396,11 +414,12 @@ public class BoardPostService {
         found.pinnedUntil(),
         canConfirm,
         confirmedAt,
-        BoardReadStatusService.canViewReadStatus(found, board, userId));
+        BoardReadStatusService.canViewReadStatus(found, board, userId),
+        found.aiDrafted());
   }
 
   /** 본문 멘션 토큰의 사용자. 토큰은 누구나 쓸 수 있고 사용자 표는 워크스페이스를 가리지 않으므로, 이 워크스페이스 구성원(정지 포함)만 싣는다. */
-  private List<MentionResponse> mentions(String body) {
+  public List<MentionResponse> mentions(String body) {
     List<Long> ids = MentionParser.parse(body);
     if (ids.isEmpty()) {
       return List.of();

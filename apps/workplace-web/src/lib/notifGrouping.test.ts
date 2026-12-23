@@ -116,6 +116,7 @@ const ALL_TYPES = Object.keys({
   WORKFLOW_UNRESPONSIVE: true, // WP-2249
   BOARD_POST_CREATED: true, // WP-3158
   BOARD_POST_REMINDED: true, // WP-3167
+  BOARD_POST_DRAFT_REVIEW: true, // WP-3169
 } satisfies Record<NotificationResponse['type'], true>) as NotificationResponse['type'][]
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
@@ -130,6 +131,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'AGENT_NODE_DISK',
         'ASSIGNED',
         'BOARD_POST_REMINDED', // WP-3167
+        'BOARD_POST_DRAFT_REVIEW', // WP-3169
         'ISSUE_CHAT_MENTION',
         'ISSUE_COMMENT_MENTION',
         'MAIL_SEND_FAILED',
@@ -603,4 +605,15 @@ describe('게시판 새 글 묶음 (WP-3158)', () => {
       ['휴무 안내', '새 글 · 확인 요청', '/board/posts/31'],
     ])
   })
+})
+
+// WP-3169 — 초안 확인 부탁은 초안마다 한 줄, 내가 할 일.
+it('BOARD_POST_DRAFT_REVIEW 는 초안마다 한 줄, 내 차례', () => {
+  const draft = (id: number, boardPostDraftId: number) =>
+    notif({ id, type: 'BOARD_POST_DRAFT_REVIEW', boardPostDraftId, boardPostTitle: `초안 ${boardPostDraftId}` })
+  const { mine } = groupNotifications([draft(2, 8), draft(1, 7)])
+  expect(mine.map((g) => [g.key, g.title, g.deltaSummary, g.target])).toEqual([
+    ['board-draft:8', '초안 8', '초안 확인', '/board/drafts/8'],
+    ['board-draft:7', '초안 7', '초안 확인', '/board/drafts/7'],
+  ])
 })

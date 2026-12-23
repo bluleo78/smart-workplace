@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { BoardAiMark } from '@/components/board-app/BoardAiMark'
 import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-app/BoardPostBadges'
 import { boardImageSource } from '@/components/mentions/bodyImageSource'
 import { useApiBlobUrl } from '@/hooks/queries/useApiBlobUrl'
@@ -95,7 +96,8 @@ export function BoardPostCards({ posts }: { posts: BoardPostRow[] }) {
                 {/* 요약이 비어도 두 줄 높이를 지킨다(그림만 있는 글). 긴 주소는 아무 데서나 접어야 말줄임이 붙는다. */}
                 <span className="line-clamp-2 min-h-10 text-sm leading-5 wrap-anywhere text-muted-foreground">{post.summary}</span>
                 <span className="mt-auto flex items-center gap-1 pt-1 text-xs text-muted-foreground">
-                  <span className="truncate">{post.author.name}</span>
+                  <span className="truncate">{post.author.name}</span>{' '}
+                  <BoardAiMark kind={post.author.kind} />{' '}
                   <span className="shrink-0">
                     · {formatMonthDayNumeric(post.createdAt)} · 댓글 {post.commentCount} · <ReadOrViewCount post={post} />
                   </span>

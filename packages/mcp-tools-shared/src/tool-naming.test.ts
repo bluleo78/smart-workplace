@@ -103,8 +103,11 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  * 24,250 → 25,400: 2026-12-23 WP-3197 결재 도구 7종(list_approval_forms·list_approvals·get_approval·create/update_approval_draft·submit/withdraw_approval)을
  *   열었다(등록 전 측정 24,087, 등록 직후 25,236, 한 번 줄여 25,173). 검토 반영으로 get_approval 에 본문 구간 입력(offset·limit)과 설명의 쓰기 안내
  *   (칸 값 형식·결재선·회수 조건)를 더하고, list_approval_forms 에 formId 입력(본문 틀 조회)을 더해 측정 25,352 — 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
+ * 25,400 → 26,050: 2026-12-23 WP-3169 게시판 도구 5종(list_boards·list_board_posts·get_board_post·list_must_read_posts·create_board_post_draft)을 열었다
+ *   (등록 전 측정 25,352, 등록 뒤 25,985 = +633). 설명은 처음부터 한두 문장이고 게시되지 않음·AI 의 reviewer 필수·확인은 사람 몫 안내는 뺄 수 없어
+ *   50 단위로 올렸다(여유 약 65). 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 25_400;
+const DEFINITION_TOKEN_CAP = 26_050;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

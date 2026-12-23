@@ -54,6 +54,7 @@ import com.workplace.jooq.tables.BoardMute;
 import com.workplace.jooq.tables.BoardPost;
 import com.workplace.jooq.tables.BoardPostAttachment;
 import com.workplace.jooq.tables.BoardPostConfirmation;
+import com.workplace.jooq.tables.BoardPostDraft;
 import com.workplace.jooq.tables.BoardPostImage;
 import com.workplace.jooq.tables.Calendar;
 import com.workplace.jooq.tables.CalendarDeletedMeeting;
@@ -523,6 +524,11 @@ public class Public extends SchemaImpl {
      * 필독 글 「확인」(사람별) (WP-3167)
      */
     public final BoardPostConfirmation BOARD_POST_CONFIRMATION = BoardPostConfirmation.BOARD_POST_CONFIRMATION;
+
+    /**
+     * 게시글 초안 — 확인할 사람이 고쳐 게시하거나 버린다 (WP-3169)
+     */
+    public final BoardPostDraft BOARD_POST_DRAFT = BoardPostDraft.BOARD_POST_DRAFT;
 
     /**
      * 본문 그림 — post_id 가 NULL 이면 올렸지만 아직 글에 묶이지 않은 것 (WP-3158)
@@ -1571,6 +1577,7 @@ public class Public extends SchemaImpl {
             BoardPost.BOARD_POST,
             BoardPostAttachment.BOARD_POST_ATTACHMENT,
             BoardPostConfirmation.BOARD_POST_CONFIRMATION,
+            BoardPostDraft.BOARD_POST_DRAFT,
             BoardPostImage.BOARD_POST_IMAGE,
             Calendar.CALENDAR,
             CalendarDeletedMeeting.CALENDAR_DELETED_MEETING,

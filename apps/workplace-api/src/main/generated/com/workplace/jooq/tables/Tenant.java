@@ -53,6 +53,7 @@ import com.workplace.jooq.tables.BoardMute.BoardMutePath;
 import com.workplace.jooq.tables.BoardPost.BoardPostPath;
 import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
 import com.workplace.jooq.tables.BoardPostConfirmation.BoardPostConfirmationPath;
+import com.workplace.jooq.tables.BoardPostDraft.BoardPostDraftPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Calendar.CalendarPath;
 import com.workplace.jooq.tables.CalendarDeletedMeeting.CalendarDeletedMeetingPath;
@@ -807,6 +808,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _boardPostConfirmation = new BoardPostConfirmationPath(this, null, Keys.BOARD_POST_CONFIRMATION__BOARD_POST_CONFIRMATION_TENANT_ID_FKEY.getInverseKey());
 
         return _boardPostConfirmation;
+    }
+
+    private transient BoardPostDraftPath _boardPostDraft;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_draft</code> table
+     */
+    public BoardPostDraftPath boardPostDraft() {
+        if (_boardPostDraft == null)
+            _boardPostDraft = new BoardPostDraftPath(this, null, Keys.BOARD_POST_DRAFT__BOARD_POST_DRAFT_TENANT_ID_FKEY.getInverseKey());
+
+        return _boardPostDraft;
     }
 
     private transient BoardPostImagePath _boardPostImage;

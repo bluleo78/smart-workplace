@@ -409,7 +409,7 @@ class BoardReminderTest extends IntegrationTestBase {
                   () -> mustReadEnabled(boardId, false),
                   () ->
                       posts.update(
-                          postId, author, new SavePostRequest("대기", "본문", null, 0L, later))))
+                          postId, author, new SavePostRequest("대기", "본문", null, 0L, later, null))))
           .isInstanceOf(IllegalArgumentException.class)
           .hasToString("java.lang.IllegalArgumentException: 이 게시판은 필독 지정을 쓰지 않습니다");
       callInTenant(TENANT, () -> mustReadEnabled(boardId, true));
@@ -420,7 +420,9 @@ class BoardReminderTest extends IntegrationTestBase {
                   () -> mustReadEnabled(boardId, false),
                   () ->
                       posts.create(
-                          boardId, author, new SavePostRequest("새 글", "본문", null, null, later))))
+                          boardId,
+                          author,
+                          new SavePostRequest("새 글", "본문", null, null, later, null))))
           .isInstanceOf(IllegalArgumentException.class)
           .hasToString("java.lang.IllegalArgumentException: 이 게시판은 필독 지정을 쓰지 않습니다");
       callInTenant(TENANT, () -> mustReadEnabled(boardId, true));
@@ -487,7 +489,7 @@ class BoardReminderTest extends IntegrationTestBase {
     posts.update(
         postId,
         author,
-        new SavePostRequest("점검 안내", "본문", null, version, new PostNotice(until, null)));
+        new SavePostRequest("점검 안내", "본문", null, version, new PostNotice(until, null), null));
   }
 
   private int mustReadEnabled(long boardId, boolean enabled) {

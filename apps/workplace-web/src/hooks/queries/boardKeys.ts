@@ -12,6 +12,11 @@ export const boardKeys = {
   bookmarks: (page: number) => [...boardKeys.bookmarksAll(), page] as const,
   mustReadAll: () => ['boards', 'must-read'] as const,
   mustRead: (page: number) => [...boardKeys.mustReadAll(), page] as const,
+  // 확인할 AI 초안(WP-3169) — 목록·배지·상세를 한 앞부분으로 무효화한다.
+  draftsAll: () => ['boards', 'drafts'] as const,
+  draftLists: () => [...boardKeys.draftsAll(), 'list'] as const,
+  drafts: (page: number) => [...boardKeys.draftLists(), page] as const,
+  draft: (id: number) => [...boardKeys.draftsAll(), 'detail', id] as const,
   readStatus: (postId: number) => ['boards', 'read-status', postId] as const,
   post: (id: number) => ['boards', 'post', id] as const,
   comments: (postId: number) => ['boards', 'comments', postId] as const,

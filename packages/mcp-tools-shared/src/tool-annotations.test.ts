@@ -153,6 +153,12 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   update_user_group: ['write', true, true, false],
   update_wiki_page: ['write', true, false, false],
   watch_issue: ['write', true, true, false],
+  // WP-3169: 게시판 — 초안 저장은 추가만 하고 부를 때마다 하나씩 쌓인다.
+  list_boards: ['read', R, R, R],
+  list_board_posts: ['read', R, R, R],
+  get_board_post: ['read', R, R, R],
+  list_must_read_posts: ['read', R, R, R],
+  create_board_post_draft: ['write', false, false, false],
   // WP-3197: 결재 — 만들기는 추가만(비멱등), 고치기는 덮어쓰고 상신·회수는 문서 상태를 바꿔 destructive. 버전 잠금이라 재호출은 409(비멱등).
   list_approval_forms: ['read', R, R, R],
   list_approvals: ['read', R, R, R],

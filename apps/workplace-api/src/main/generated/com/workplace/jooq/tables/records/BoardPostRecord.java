@@ -231,6 +231,20 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
         return (LocalDate) get(14);
     }
 
+    /**
+     * Setter for <code>public.board_post.ai_drafted</code>.
+     */
+    public void setAiDrafted(Boolean value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.board_post.ai_drafted</code>.
+     */
+    public Boolean getAiDrafted() {
+        return (Boolean) get(15);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -254,7 +268,7 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
     /**
      * Create a detached, initialised BoardPostRecord
      */
-    public BoardPostRecord(Long id, Long tenantId, Long boardId, Integer postNo, String title, String body, Long authorId, Long version, Integer viewCount, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean edited, LocalDate mustReadUntil, LocalDate pinnedUntil, LocalDate lastRemindedOn) {
+    public BoardPostRecord(Long id, Long tenantId, Long boardId, Integer postNo, String title, String body, Long authorId, Long version, Integer viewCount, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean edited, LocalDate mustReadUntil, LocalDate pinnedUntil, LocalDate lastRemindedOn, Boolean aiDrafted) {
         super(BoardPost.BOARD_POST);
 
         setId(id);
@@ -272,6 +286,7 @@ public class BoardPostRecord extends UpdatableRecordImpl<BoardPostRecord> {
         setMustReadUntil(mustReadUntil);
         setPinnedUntil(pinnedUntil);
         setLastRemindedOn(lastRemindedOn);
+        setAiDrafted(aiDrafted);
         resetTouchedOnNotNull();
     }
 }

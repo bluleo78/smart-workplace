@@ -3,6 +3,7 @@
 import { Paperclip } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { BoardAiMark } from '@/components/board-app/BoardAiMark'
 import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-app/BoardPostBadges'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -51,9 +52,20 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
                 <span className={cn('truncate text-sm', post.mustRead && 'font-semibold')}>{post.title}</span>
                 <PostMarks post={post} />
               </span>
-              <span className="block truncate text-xs text-muted-foreground">
-                {showBoardName && `${post.boardName} · `}
-                {post.author.name} · {formatDateOnly(post.createdAt)} · <ReadOrViewCount post={post} />
+              {/* 좁으면 게시판·작성자 이름만 따로 줄여(긴 게시판 이름이 작성자를 밀어내지 않게) AI 표식·날짜·수는 남긴다(WP-3169).
+                  {' '} 는 읽는 이름의 띄어쓰기다. */}
+              <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                {showBoardName && (
+                  <>
+                    <span className="truncate">{post.boardName}</span>{' '}
+                    <span className="shrink-0">·</span>{' '}
+                  </>
+                )}
+                <span className="truncate">{post.author.name}</span>{' '}
+                <BoardAiMark kind={post.author.kind} />{' '}
+                <span className="shrink-0">
+                  · {formatDateOnly(post.createdAt)} · <ReadOrViewCount post={post} />
+                </span>
               </span>
             </Link>
           </li>
@@ -96,11 +108,18 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
                   <PostMarks post={post} />
                 </span>
               </TableCell>
-              <TableCell className="truncate">
-                {post.author.name}
-                {post.author.department && (
-                  <span className="ml-1 text-xs text-muted-foreground">{post.author.department}</span>
-                )}
+              <TableCell>
+                {/* 좁으면 부서가 먼저, 그다음 이름이 줄고 AI 표식은 남는다(WP-3169). */}
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="truncate">{post.author.name}</span>{' '}
+                  <BoardAiMark kind={post.author.kind} />
+                  {post.author.department && (
+                    <>
+                      {' '}
+                      <span className="shrink-[100] truncate text-xs text-muted-foreground">{post.author.department}</span>
+                    </>
+                  )}
+                </span>
               </TableCell>
               <TableCell className="text-muted-foreground">{formatDateOnly(post.createdAt)}</TableCell>
               <TableCell className="truncate text-right text-muted-foreground">

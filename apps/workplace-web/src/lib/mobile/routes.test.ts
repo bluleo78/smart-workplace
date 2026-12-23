@@ -8,7 +8,7 @@ describe('isTabRoot', () => {
     '/', '/chat', '/mail', '/mail/3', '/tasks', '/calendar', '/drive', '/wiki', '/wiki/spaces/1',
     '/contacts', '/apps',
     // 게시판(WP-3158) — 게시판 글 목록·최근 글·북마크가 목록 화면이다.
-    '/board', '/board/7', '/board/recent', '/board/bookmarks', '/board/must-read',
+    '/board', '/board/7', '/board/recent', '/board/bookmarks', '/board/must-read', '/board/drafts',
     // 결재(WP-3194) — 결재 앱 첫 화면과 각 함 목록이 목록 화면이다.
     '/approval', '/approval/pending', '/approval/my-drafts',
   ])('%s 는 탭 루트', (p) => expect(isTabRoot(p)).toBe(true))
@@ -24,7 +24,7 @@ describe('isTabRoot', () => {
     '/projects', '/projects/MOB', '/projects/MOB/issues/1', '/me/tasks/assigned', '/me/ai-tasks',
     '/drive/spaces/5', '/drive/attachments', '/wiki/spaces/1/pages/2',
     '/settings/profile', '/settings', '/profile', '/apps/tabs',
-    '/board/new', '/board/7/settings', '/board/7/write', '/board/posts/5', '/board/posts/5/edit',
+    '/board/new', '/board/7/settings', '/board/7/write', '/board/posts/5', '/board/posts/5/edit', '/board/drafts/7',
     '/approval/documents/9',
   ])('%s 는 상세', (p) => expect(isTabRoot(p)).toBe(false))
 
@@ -71,6 +71,7 @@ describe('moduleRootFor', () => {
     ['/board/posts/5/edit', '/board/posts/5'],
     ['/board/posts/5', '/board'],
     ['/board/new', '/board'],
+    ['/board/drafts/7', '/board/drafts'],
     // 결재(WP-3194) — 문서는 모듈 루트로, 함 목록은 탭 루트라 자기 자신.
     ['/approval/documents/9', '/approval'],
     ['/approval/pending', '/approval'],

@@ -41,6 +41,7 @@ import com.workplace.jooq.tables.BoardMute.BoardMutePath;
 import com.workplace.jooq.tables.BoardPost.BoardPostPath;
 import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
 import com.workplace.jooq.tables.BoardPostConfirmation.BoardPostConfirmationPath;
+import com.workplace.jooq.tables.BoardPostDraft.BoardPostDraftPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.Calendar.CalendarPath;
 import com.workplace.jooq.tables.CalendarDeletedMeeting.CalendarDeletedMeetingPath;
@@ -977,6 +978,34 @@ public class User extends TableImpl<UserRecord> {
             _boardPostConfirmation = new BoardPostConfirmationPath(this, null, Keys.BOARD_POST_CONFIRMATION__BOARD_POST_CONFIRMATION_USER_ID_FKEY.getInverseKey());
 
         return _boardPostConfirmation;
+    }
+
+    private transient BoardPostDraftPath _boardPostDraftCreatedByFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_draft</code> table, via the
+     * <code>board_post_draft_created_by_fkey</code> key
+     */
+    public BoardPostDraftPath boardPostDraftCreatedByFkey() {
+        if (_boardPostDraftCreatedByFkey == null)
+            _boardPostDraftCreatedByFkey = new BoardPostDraftPath(this, null, Keys.BOARD_POST_DRAFT__BOARD_POST_DRAFT_CREATED_BY_FKEY.getInverseKey());
+
+        return _boardPostDraftCreatedByFkey;
+    }
+
+    private transient BoardPostDraftPath _boardPostDraftReviewerIdFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.board_post_draft</code> table, via the
+     * <code>board_post_draft_reviewer_id_fkey</code> key
+     */
+    public BoardPostDraftPath boardPostDraftReviewerIdFkey() {
+        if (_boardPostDraftReviewerIdFkey == null)
+            _boardPostDraftReviewerIdFkey = new BoardPostDraftPath(this, null, Keys.BOARD_POST_DRAFT__BOARD_POST_DRAFT_REVIEWER_ID_FKEY.getInverseKey());
+
+        return _boardPostDraftReviewerIdFkey;
     }
 
     private transient BoardPostImagePath _boardPostImage;

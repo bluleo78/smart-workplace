@@ -12,6 +12,7 @@ export const TOOL_APPS = [
   'mail',
   'messaging',
   'calendar',
+  'board',
   'approval',
   'contacts',
   'notify',
@@ -57,20 +58,23 @@ export interface ToolAppGuide {
 // WP-2973 리뷰 후속: mail 쓰기에 「complete」를 더하며 2,048자 상한(instructions 테스트가 지킨다)에 맞춰 다른 앱 안내의 쉼표 나열 5곳을 「/」로 줄였다.
 // WP-2396: mail 읽기에 「to-dos」(할 일 제안), 쓰기에 「accept/dismiss to-dos」를 더하며 2,048자 상한을 지키려고 notify 읽기의 「thread inbox」→「threads」, contacts 읽기의 「and」→「/」, drive 쓰기의 「or text」→「/text」·「restore from trash」→「restore trash」, wiki 읽기의 「revision history」→「history」, project 쓰기의 「labels, milestones, cycles」→「labels/milestones/cycles」로 줄였다(뜻은 그대로).
 // WP-3197: 결재(approval) 한 줄을 더하며(2,151자) 2,048자 상한을 지키려고 앱 이름이 이미 말하는 목적어(issues·projects·pages·files·mail·channels·events·members·「for this app」)를 빼고 「user groups」→「groups」로 줄였다(뜻은 그대로).
+// WP-3169: 게시판(board) 한 줄을 더하며(2,150자) 2,048자 상한을 지키려고 project·messaging·calendar·approval·member 의 두 번째 시작 도구를 뺐다(그다음에 부르는 도구라 첫 도구만으로 시작할 수 있다).
 export const TOOL_APP_GUIDES: Record<ToolApp, ToolAppGuide> = {
   issue: { label: 'Issues (이슈)', read: 'find/read (incl. watched), attachments', write: 'create/update, comment/link/watch, attach files, report work, workflows', entry: ['list_issues', 'get_issue_detail'] },
-  project: { label: 'Projects (프로젝트)', read: 'members, issue types, labels/milestones/cycles, custom fields', write: 'create/rename, add members, create/edit labels/milestones/cycles', entry: ['list_projects', 'get_project'] },
+  project: { label: 'Projects (프로젝트)', read: 'members, issue types, labels/milestones/cycles, custom fields', write: 'create/rename, add members, create/edit labels/milestones/cycles', entry: ['list_projects'] },
   wiki: { label: 'Wiki (노트)', read: 'search/read, summaries, history, backlinks', write: 'create/edit/move, attach files, restore revisions', entry: ['search_wiki', 'get_wiki_page'] },
   drive: { label: 'Drive (드라이브)', read: 'find/summarize/read, versions, backlinks, trash', write: 'create folders; rename/move/copy; upload files/text; download links; import attachments; restore trash', entry: ['list_drive_items', 'search_drive'] },
   // WP-1523: 「(no sending)」은 instructions 의 「No deletion or mail sending.」과 겹쳐 2,048자 상한을 위해 뺐다.
   mail: { label: 'Mail (메일)', read: 'read/summarize, attachments, draft replies/issues, to-dos', write: 'mark read/unread/star, recategorize, sync, create issues, accept/complete/dismiss to-dos', entry: ['list_mail_accounts', 'list_mail'] },
-  messaging: { label: 'Channels and DMs (채널·DM)', read: 'channels/messages/threads', write: 'post/edit own messages, attach files, react, mark read, create/join/leave, invite, open DMs', entry: ['list_channels', 'list_channel_messages'] },
-  calendar: { label: 'Calendar (캘린더)', read: 'events', write: 'create/update, attendees, RSVP', entry: ['list_events', 'get_event'] },
+  messaging: { label: 'Channels and DMs (채널·DM)', read: 'channels/messages/threads', write: 'post/edit own messages, attach files, react, mark read, create/join/leave, invite, open DMs', entry: ['list_channels'] },
+  calendar: { label: 'Calendar (캘린더)', read: 'events', write: 'create/update, attendees, RSVP', entry: ['list_events'] },
+  // WP-3169: 게시판 — 게시는 사람이 하므로 쓰기는 초안뿐이다.
+  board: { label: 'Boards (게시판)', read: 'posts, must-read', write: 'save drafts', entry: ['list_board_posts'] },
   // WP-3197: 결재 — 승인·반려는 도구로 두지 않아 쓰기는 기안 쪽만 적는다.
-  approval: { label: 'Approvals (결재)', read: 'forms, inbox, documents', write: 'draft/submit/withdraw', entry: ['list_approvals', 'get_approval'] },
+  approval: { label: 'Approvals (결재)', read: 'forms, inbox, documents', write: 'draft/submit/withdraw', entry: ['list_approvals'] },
   contacts: { label: 'Contacts (연락처)', read: 'contacts/groups', write: 'favorites, groups, external contacts', entry: ['list_contacts', 'list_user_groups'] },
   notify: { label: 'Notifications (알림)', read: 'inbox, home overview (priorities, mail/chat summaries, activity, threads)', write: 'mark read/archive', entry: ['list_notifications', 'get_home_overview'] },
-  member: { label: 'Members (구성원)', read: 'find, contact cards', write: '', entry: ['search_members', 'get_member'] },
+  member: { label: 'Members (구성원)', read: 'find, contact cards', write: '', entry: ['search_members'] },
   // WP-1510: 제품 매뉴얼(사용법) — 읽기 전용이라 write 는 비운다.
   help: { label: 'Help (도움말)', read: 'how-to manual', write: '', entry: ['manual'] },
 };

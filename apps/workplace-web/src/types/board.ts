@@ -91,6 +91,8 @@ export interface BoardPostRow {
   /** 필독 중이고 게시판이 읽음 현황을 켰을 때만, 아니면 null. */
   readCount: number | null
   targetCount: number | null
+  /** 글 화면 절대 주소(WP-3169) — 서버에 공개 웹 주소가 없으면 빠진다. */
+  url?: string
 }
 
 /** 글 첨부 — 업로드 응답과 상세의 항목이 같은 모양. */
@@ -116,6 +118,8 @@ export interface SaveBoardPostRequest {
   version?: number
   /** 빼면 만들 때는 없음, 고칠 때는 그대로. 있으면 두 날짜를 통째로 바꾼다(WP-3167). */
   notice?: BoardPostNotice
+  /** 게시할 AI 초안(WP-3169) — 새 글에만. 그사이 게시·버려졌으면 409 BOARD_DRAFT_GONE. */
+  draftId?: number
 }
 
 /** 글 상세 — 목록 전용 요약·표지는 없다. */
@@ -137,6 +141,8 @@ export interface BoardPostDetail extends Omit<BoardPostRow, 'summary' | 'coverIm
   canConfirm: boolean
   confirmedAt: string | null
   canViewReadStatus: boolean
+  /** AI 초안에서 게시한 글(WP-3169). */
+  aiDrafted: boolean
 }
 
 /** 댓글 한 건. */
@@ -159,4 +165,26 @@ export interface BoardReadStatus {
   unread: PersonRef[]
   remindedToday: boolean
   canRemind: boolean
+}
+
+/** 내가 확인할 AI 초안 한 줄(WP-3169). */
+export interface BoardPostDraftRow {
+  id: number
+  boardId: number
+  boardName: string
+  title: string
+  /** 만든 쪽 — AI 계정이거나, 홈 AI 처럼 요청한 사람 이름으로 부른 경우 나 자신. */
+  createdBy: PersonRef
+  createdAt: string
+}
+
+/** 초안 상세(WP-3169) — 글쓰기 화면이 채우는 값. */
+export interface BoardPostDraftDetail extends BoardPostDraftRow {
+  body: string
+  mentions: MentionResponse[]
+  /** 확인할 사람이 지금 그 게시판에 쓸 수 있는가. */
+  canPublish: boolean
+  reviewer: PersonRef
+  /** 글쓰기 화면의 절대 주소 — 서버에 공개 웹 주소가 없으면 빠진다. */
+  url?: string
 }

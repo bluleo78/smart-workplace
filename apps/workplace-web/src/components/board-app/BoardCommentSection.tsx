@@ -2,6 +2,7 @@
 import { Loader2 } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
+import { BoardAiMark } from '@/components/board-app/BoardAiMark'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
@@ -147,9 +148,8 @@ function CommentRow({
       <div className="min-w-0 flex-1 space-y-1">
         <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
           <span className="font-medium">{author.name}</span>
-          {(agent || author.department) && (
-            <span className="text-xs text-muted-foreground">{agent ? 'AI' : author.department}</span>
-          )}
+          <BoardAiMark kind={author.kind} />
+          {!agent && author.department && <span className="text-xs text-muted-foreground">{author.department}</span>}
           <span className="text-xs text-muted-foreground">{formatDateTimeMinute(comment.createdAt)}</span>
           {comment.edited && <span className="text-xs text-muted-foreground">(수정됨)</span>}
         </p>

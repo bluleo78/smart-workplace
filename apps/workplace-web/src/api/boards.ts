@@ -5,6 +5,8 @@ import type {
   BoardComment,
   BoardDetail,
   BoardPostDetail,
+  BoardPostDraftDetail,
+  BoardPostDraftRow,
   BoardPostRow,
   BoardReadStatus,
   BoardSummary,
@@ -50,6 +52,13 @@ export const boardsApi = {
   readStatus: (postId: number) => client.get<BoardReadStatus>(`/board-posts/${postId}/read-status`),
   /** 안 읽은 사람에게 다시 알림 — 글마다 하루 한 번(409). */
   remind: (postId: number) => client.post<{ recipientCount: number }>(`/board-posts/${postId}/remind`),
+
+  /** 내가 확인할 AI 초안(WP-3169) — totalElements 가 배지 수다. */
+  drafts: (params: { page: number; size: number }) =>
+    client.get<PageResponse<BoardPostDraftRow>>('/board-post-drafts', { params }),
+  draft: (draftId: number) => client.get<BoardPostDraftDetail>(`/board-post-drafts/${draftId}`),
+  /** 초안 버리기(204). */
+  discardDraft: (draftId: number) => client.delete<void>(`/board-post-drafts/${draftId}`),
 
   post: (postId: number) => client.get<BoardPostDetail>(`/board-posts/${postId}`),
   createPost: (boardId: number, body: SaveBoardPostRequest) =>

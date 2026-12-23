@@ -167,7 +167,7 @@ export function OAuthConsentCard({ request, search, user, onLeave, onFatal }: Pr
             <dt className="shrink-0 text-muted-foreground">권한</dt>
             <dd className={VALUE}>
               <span className="block">내 권한 그대로 · 읽기·쓰기</span>
-              <span className="block text-xs text-muted-foreground">이슈·노트·드라이브·메일·채널·캘린더·결재·연락처</span>
+              <span className="block text-xs text-muted-foreground">이슈·노트·드라이브·메일·채널·캘린더·게시판·결재·연락처</span>
             </dd>
           </div>
         </dl>

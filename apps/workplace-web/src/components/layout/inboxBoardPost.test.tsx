@@ -37,3 +37,22 @@ test('게시판·제목·행위자가 비어 와도 행이 깨지지 않는다',
   // 이슈 키 모양(WP-12)이 섞이지 않는다.
   expect(row).not.toHaveTextContent(/[A-Z][A-Z0-9]*-\d+/)
 })
+
+test('초안 확인 부탁은 만든 AI 표식·게시판·제목을 보인다(WP-3169)', async () => {
+  renderInbox({
+    inbox: [
+      boardPost({
+        type: 'BOARD_POST_DRAFT_REVIEW',
+        actorName: '공지 도우미',
+        actorKind: 'AGENT',
+        boardPostId: null,
+        boardPostDraftId: 7,
+        boardPostTitle: '점검 안내',
+      }),
+    ],
+  })
+  const row = await screen.findByTestId('inbox-item')
+  expect(row).toHaveTextContent('님이 「공지」 글 초안 확인을 부탁했습니다')
+  expect(within(row).getByText('에이전트')).toBeInTheDocument()
+  expect(within(row).getByText('점검 안내')).toHaveAttribute('title', '점검 안내')
+})

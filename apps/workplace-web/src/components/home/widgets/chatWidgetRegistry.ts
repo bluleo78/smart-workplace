@@ -40,6 +40,8 @@ const chatWidgetRegistry: Record<WidgetType, WidgetComponent> = {
   project: lazy(() => import('./ProjectWidget')),
   // #460: 드라이브 위젯 — show_drive 지시를 받아 스페이스 목록 또는 아이템 목록 표시.
   drive: lazy(() => import('./DriveWidget')),
+  // WP-3169: 게시 전 게시판 초안 카드 — 챗 전용(대시보드 위젯 추가 목록에는 없다).
+  board_post_draft: lazy(() => import('./BoardPostDraftWidget')),
 };
 
 /** 위젯 타입 → 컴포넌트. 미등록 타입이면 undefined(렌더 측에서 skip). */

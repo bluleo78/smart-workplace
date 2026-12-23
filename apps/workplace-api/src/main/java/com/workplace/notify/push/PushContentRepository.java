@@ -2,6 +2,7 @@ package com.workplace.notify.push;
 
 import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_POST;
+import static com.workplace.jooq.Tables.BOARD_POST_DRAFT;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.PROJECT;
@@ -68,6 +69,16 @@ public class PushContentRepository {
         .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
         .where(BOARD_POST.ID.eq(postId))
         .fetchOptional(r -> new BoardPostInfo(r.get(BOARD.NAME), r.get(BOARD_POST.TITLE)));
+  }
+
+  /** 글 초안 제목·게시판 이름 조회(WP-3169) — 게시·버려졌으면 empty. */
+  public Optional<BoardPostInfo> findBoardDraft(long draftId) {
+    return dsl.select(BOARD.NAME, BOARD_POST_DRAFT.TITLE)
+        .from(BOARD_POST_DRAFT)
+        .join(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST_DRAFT.BOARD_ID))
+        .where(BOARD_POST_DRAFT.ID.eq(draftId))
+        .fetchOptional(r -> new BoardPostInfo(r.get(BOARD.NAME), r.get(BOARD_POST_DRAFT.TITLE)));
   }
 
   /** 사용자 표시 이름 조회 — 행위자 문구(actor + label) 조립에 쓴다. */

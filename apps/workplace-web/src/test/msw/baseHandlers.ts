@@ -122,8 +122,11 @@ export const attendeeFreeBusyBaseHandlers = [
   http.get(`${API}/calendar/company-holidays`, () => HttpResponse.json([])),
 ]
 
-// 게시판 사이드바가 부르는 「확인할 필독」 배지 질의(WP-3167) — renderScreen 의 낮은 우선순위 기본(빈 목록).
+// 게시판 사이드바가 부르는 「확인할 필독」(WP-3167)·「AI 초안」(WP-3169) 배지 질의 — renderScreen 의 낮은 우선순위 기본(빈 목록).
 export const boardBaseHandlers = [
+  http.get(`${API}/board-post-drafts`, () =>
+    HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
+  ),
   http.get(`${API}/board-posts/must-read`, () =>
     HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
   ),

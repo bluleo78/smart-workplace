@@ -15,8 +15,11 @@ import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.board.dto.CreatePostDraftRequest;
 import com.workplace.board.dto.SavePostRequest;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
+import com.workplace.board.outbound.BoardPostDraftCreatedEvent;
+import com.workplace.board.service.BoardPostDraftService;
 import com.workplace.board.service.BoardPostService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.notify.dto.NotificationActor;
@@ -58,6 +61,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class BoardNotificationTest extends IntegrationTestBase {
 
   @Autowired private BoardPostService posts;
+  @Autowired private BoardPostDraftService drafts;
   @Autowired private NotificationDispatcher dispatcherProxy;
   @Autowired private NotificationService notifications;
   @Autowired private NotificationSettingRepository settings;
@@ -261,7 +265,7 @@ class BoardNotificationTest extends IntegrationTestBase {
     member(baseDsl, boardId, reader);
     long postId = publish(boardId, author, "점검 안내");
 
-    posts.update(postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L, null));
+    posts.update(postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L, null, null));
 
     assertThat(created()).hasSize(1);
     assertThat(recipients(postId)).containsExactly(reader);
@@ -316,6 +320,115 @@ class BoardNotificationTest extends IntegrationTestBase {
     }
   }
 
+  /* ───────── 초안 확인 부탁(WP-3169) ───────── */
+
+  @Test
+  void ai_draft_notifies_only_reviewer_even_if_board_muted() {
+    long boardId = board(baseDsl, "사내 공지", "COMPANY", null);
+    long reviewer = human(baseDsl);
+    long bystander = human(baseDsl);
+    admin(baseDsl, boardId, bystander);
+    long agent = createAgentUserWithMembership("draft-notify");
+    baseDsl
+        .insertInto(BOARD_MUTE)
+        .set(BOARD_MUTE.BOARD_ID, boardId)
+        .set(BOARD_MUTE.USER_ID, reviewer)
+        .execute();
+
+    long draftId = draft(boardId, agent, reviewer, "점검 안내");
+
+    assertThat(draftRecipients(draftId)).containsExactly(reviewer);
+    NotificationResponse seen = notifications.listRecent(reviewer, 20, 0).getFirst();
+    assertThat(seen.type()).isEqualTo("BOARD_POST_DRAFT_REVIEW");
+    assertThat(seen.boardPostDraftId()).isEqualTo(draftId);
+    assertThat(seen.boardPostId()).isNull();
+    assertThat(seen.boardPostTitle()).isEqualTo("점검 안내");
+    assertThat(seen.boardId()).isEqualTo(boardId);
+    assertThat(seen.boardName()).isEqualTo("사내 공지");
+    assertThat(seen.actorId()).isEqualTo(agent);
+    assertThat(seen.actorKind()).isEqualTo("AGENT");
+    assertThat(notifications.countUnread(reviewer)).isEqualTo(1);
+
+    InboxPushRequestedEvent push = pushEvent();
+    assertThat(push.recipientIds()).containsExactly(reviewer);
+    PushMessage message = pushContent.forInbox(push);
+    assertThat(message.title()).endsWith("님이 「사내 공지」 글 초안 확인을 부탁했습니다");
+    assertThat(message.body()).isEqualTo("점검 안내");
+    assertThat(message.url()).isEqualTo("/board/drafts/" + draftId);
+  }
+
+  @Test
+  void own_draft_sends_nothing() {
+    long boardId = board(baseDsl, "공지", "COMPANY", null);
+    long person = human(baseDsl);
+
+    drafts.create(boardId, person, new CreatePostDraftRequest("내 초안", "본문", null));
+
+    assertThat(events.stream(BoardPostDraftCreatedEvent.class)).isEmpty();
+    assertThat(notifications.listRecent(person, 20, 0)).isEmpty();
+  }
+
+  @Test
+  void draft_setting_off_blocks() {
+    long boardId = board(baseDsl, "공지", "COMPANY", null);
+    long appOff = human(baseDsl);
+    long itemOff = human(baseDsl);
+    long agent = createAgentUserWithMembership("draft-notify");
+    settings.upsertApp(appOff, NotificationApp.BOARD, false);
+    // 만든 쪽이 AI 라 「AI가」 칸을 끈다.
+    settings.upsertCell(
+        itemOff, NotificationSettingItem.BOARD_DRAFT_REVIEW, NotificationActor.AGENT, false);
+
+    long first = draft(boardId, agent, appOff, "하나");
+    long second = draft(boardId, agent, itemOff, "둘");
+
+    assertThat(draftRecipients(first)).isEmpty();
+    assertThat(draftRecipients(second)).isEmpty();
+    assertThat(events.stream(InboxPushRequestedEvent.class)).isEmpty();
+  }
+
+  @Test
+  void draft_row_is_visible_to_reviewer_only() {
+    long boardId = board(baseDsl, "비밀", "COMPANY", null);
+    long reviewer = human(baseDsl);
+    long stranger = human(baseDsl);
+    long agent = createAgentUserWithMembership("draft-notify");
+    long draftId = draft(boardId, agent, reviewer, "비밀 초안");
+    // 초안의 확인할 사람이 아닌 받는 사람의 행 — 제목이 새지 않아야 한다.
+    baseDsl
+        .insertInto(NOTIFICATION)
+        .set(NOTIFICATION.RECIPIENT_ID, stranger)
+        .set(NOTIFICATION.ACTOR_ID, agent)
+        .set(NOTIFICATION.TYPE, "BOARD_POST_DRAFT_REVIEW")
+        .set(NOTIFICATION.BOARD_POST_DRAFT_ID, draftId)
+        .execute();
+    // 게시판을 못 읽게 돼도 확인할 사람에게는 남는다 — 초안은 그 사람에게 온 것이다.
+    baseDsl.update(BOARD).set(BOARD.SCOPE, "MEMBERS").where(BOARD.ID.eq(boardId)).execute();
+
+    assertThat(notifications.listRecent(stranger, 20, 0)).isEmpty();
+    assertThat(notifications.countUnread(stranger)).isZero();
+    assertThat(notifications.listRecent(reviewer, 20, 0))
+        .extracting(NotificationResponse::boardPostTitle)
+        .containsExactly("비밀 초안");
+    assertThat(notifications.countUnread(reviewer)).isEqualTo(1);
+  }
+
+  @Test
+  void publishing_or_discarding_draft_removes_notification() {
+    long boardId = board(baseDsl, "공지", "COMPANY", null);
+    long reviewer = human(baseDsl);
+    long agent = createAgentUserWithMembership("draft-notify");
+    long published = draft(boardId, agent, reviewer, "게시할 초안");
+    long discarded = draft(boardId, agent, reviewer, "버릴 초안");
+    assertThat(notifications.countUnread(reviewer)).isEqualTo(2);
+
+    posts.create(boardId, reviewer, new SavePostRequest("게시", "본문", null, null, null, published));
+    drafts.discard(discarded, reviewer);
+
+    assertThat(notifications.listRecent(reviewer, 20, 0)).isEmpty();
+    assertThat(notifications.countUnread(reviewer)).isZero();
+  }
+
   /* ───────── 실행 ───────── */
 
   /** 글을 쓰고 게시판이 낸 이벤트를 알림 리스너에 넘긴다. */
@@ -325,8 +438,32 @@ class BoardNotificationTest extends IntegrationTestBase {
     return postId;
   }
 
+  /** AI 가 초안을 만들고 게시판이 낸 이벤트를 알림 리스너에 넘긴다. */
+  private long draft(long boardId, long agentId, long reviewerId, String title) {
+    String username =
+        baseDsl
+            .select(USER.USERNAME)
+            .from(USER)
+            .where(USER.ID.eq(reviewerId))
+            .fetchSingle()
+            .value1();
+    long draftId =
+        drafts.create(boardId, agentId, new CreatePostDraftRequest(title, "본문", username)).id();
+    dispatcher.onBoardPostDraftCreated(
+        events.stream(BoardPostDraftCreatedEvent.class).toList().getLast());
+    return draftId;
+  }
+
+  private List<Long> draftRecipients(long draftId) {
+    return baseDsl
+        .select(NOTIFICATION.RECIPIENT_ID)
+        .from(NOTIFICATION)
+        .where(NOTIFICATION.BOARD_POST_DRAFT_ID.eq(draftId))
+        .fetch(NOTIFICATION.RECIPIENT_ID);
+  }
+
   private static SavePostRequest request(String title) {
-    return new SavePostRequest(title, "본문", null, null, null);
+    return new SavePostRequest(title, "본문", null, null, null, null);
   }
 
   private List<BoardPostCreatedEvent> created() {

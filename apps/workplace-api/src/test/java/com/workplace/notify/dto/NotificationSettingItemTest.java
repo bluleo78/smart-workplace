@@ -43,6 +43,7 @@ class NotificationSettingItemTest {
           new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true),
           new Row(BOARD_NEW_POST, NotificationApp.BOARD, true, true),
           new Row(BOARD_MUST_READ_REMINDER, NotificationApp.BOARD, true, true),
+          new Row(BOARD_DRAFT_REVIEW, NotificationApp.BOARD, true, true),
           new Row(AI_LIMIT_PERSONAL, NotificationApp.AI, null, true),
           new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true),
           new Row(AGENT_NODE_DISK, NotificationApp.AI, true, null));

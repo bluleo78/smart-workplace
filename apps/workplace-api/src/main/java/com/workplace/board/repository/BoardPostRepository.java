@@ -124,7 +124,8 @@ public class BoardPostRepository {
       boolean edited,
       LocalDate mustReadUntil,
       LocalDate pinnedUntil,
-      LocalDate lastRemindedOn) {}
+      LocalDate lastRemindedOn,
+      boolean aiDrafted) {}
 
   /** 접근 판정용 한 행. 없는 글이면 empty. */
   public Optional<PostRowRecord> findRow(long postId) {
@@ -253,7 +254,8 @@ public class BoardPostRepository {
             BOARD_POST.EDITED,
             BOARD_POST.MUST_READ_UNTIL,
             BOARD_POST.PINNED_UNTIL,
-            BOARD_POST.LAST_REMINDED_ON));
+            BOARD_POST.LAST_REMINDED_ON,
+            BOARD_POST.AI_DRAFTED));
     return dsl.select(fields)
         .from(BOARD_POST)
         .join(BOARD)
@@ -269,7 +271,8 @@ public class BoardPostRepository {
                     r.get(BOARD_POST.EDITED),
                     r.get(BOARD_POST.MUST_READ_UNTIL),
                     r.get(BOARD_POST.PINNED_UNTIL),
-                    r.get(BOARD_POST.LAST_REMINDED_ON)));
+                    r.get(BOARD_POST.LAST_REMINDED_ON),
+                    r.get(BOARD_POST.AI_DRAFTED)));
   }
 
   /**
@@ -292,7 +295,8 @@ public class BoardPostRepository {
       String body,
       long authorId,
       LocalDate mustReadUntil,
-      LocalDate pinnedUntil) {
+      LocalDate pinnedUntil,
+      boolean aiDrafted) {
     return dsl.insertInto(BOARD_POST)
         .set(BOARD_POST.BOARD_ID, boardId)
         .set(BOARD_POST.POST_NO, postNo)
@@ -301,6 +305,7 @@ public class BoardPostRepository {
         .set(BOARD_POST.AUTHOR_ID, authorId)
         .set(BOARD_POST.MUST_READ_UNTIL, mustReadUntil)
         .set(BOARD_POST.PINNED_UNTIL, pinnedUntil)
+        .set(BOARD_POST.AI_DRAFTED, aiDrafted)
         .returning(BOARD_POST.ID)
         .fetchOne()
         .getId();

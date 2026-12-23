@@ -1,6 +1,8 @@
 // 게시판 화면의 기하와 모바일 틀(WP-3158) — 1440·390 가로 넘침, 저장 실패 안내의 위치, ☰ 바텀시트, 상세 화면의 ‹, ⋯ 에서 연 확인 창의 포커스 복귀.
 import type { Page } from '@playwright/test'
 
+import { createBoardPostRow, createPersonRef, createPostPage } from '../../../src/test/kits/board/factories'
+import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectBodyNoHorizontalOverflow, expectNoHorizontalOverflow } from '../../fixtures/mobile.fixture'
 import { LONG_TITLE, stubBoard } from './board-mocks'
@@ -155,3 +157,33 @@ test.describe('모바일', () => {
     await expect(more).toBeFocused()
   })
 })
+
+/** 긴 AI 작성자 이름·긴 게시판 이름 — 줄임은 이름에만 걸리고 「AI」 표식은 줄 안에 남아야 한다(WP-3169). */
+const AGENT_AUTHOR = createPersonRef({ name: '전사 공지와 복리후생 안내를 대신 작성하는 도우미 에이전트', kind: 'AGENT' })
+const AGENT_POST = createBoardPostRow({ author: AGENT_AUTHOR, boardName: '경영지원팀 복리후생 및 근태 안내 게시판', mustRead: true })
+
+for (const width of [1440, 390]) {
+  test.describe(`${width} 폭 AI 작성자`, () => {
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test('작성자 이름이 길어도 「AI」 표식은 잘리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+      await stubBoard(page)
+      await mockApi(page, 'GET', '/api/v1/board-posts/recent', createPostPage([AGENT_POST]))
+      await page.goto('/board/recent')
+      const mark = page.getByRole(width === 390 ? 'list' : 'table', { name: '게시글 목록' }).getByText('AI', { exact: true })
+      await expect(mark).toBeVisible()
+      // 표식을 담은 줄 안에 통째로 있고, 표식 자체도 눌려 줄지 않는다.
+      const fit = await mark.evaluate((el) => {
+        const own = el.getBoundingClientRect()
+        const row = el.parentElement!.getBoundingClientRect()
+        return { inside: own.left >= row.left && own.right <= row.right + 0.5, clipped: el.scrollWidth > el.clientWidth + 1 }
+      })
+      expect(fit).toEqual({ inside: true, clipped: false })
+      // 긴 게시판 이름이 있어도 작성자 이름이 통째로 밀려나지 않는다(말줄임이 될 만큼은 남는다).
+      const name = await page.getByText(AGENT_AUTHOR.name, { exact: true }).boundingBox()
+      expect(name!.width).toBeGreaterThan(40)
+      await expectNoHorizontalOverflow(page)
+      await page.screenshot({ path: `test-results/tc/board/agent-author-${width}.png` })
+    })
+  })
+}

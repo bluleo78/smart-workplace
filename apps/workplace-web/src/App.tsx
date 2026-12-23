@@ -178,6 +178,11 @@ const BoardCreatePage = lazy(() => import('./pages/board/BoardCreatePage').then(
 const BoardSettingsPage = lazy(() =>
   import('./pages/board/BoardSettingsPage').then((m) => ({ default: m.BoardSettingsPage })),
 )
+// AI 초안 목록·글쓰기(WP-3169)
+const BoardDraftsPage = lazy(() => import('./pages/board/BoardDraftsPage').then((m) => ({ default: m.BoardDraftsPage })))
+const BoardDraftEditorPage = lazy(() =>
+  import('./pages/board/BoardDraftEditorPage').then((m) => ({ default: m.BoardDraftEditorPage })),
+)
 const BoardPostPage = lazy(() => import('./pages/board/BoardPostPage').then((m) => ({ default: m.BoardPostPage })))
 const BoardPostEditorPage = lazy(() =>
   import('./pages/board/BoardPostEditorPage').then((m) => ({ default: m.BoardPostEditorPage })),
@@ -459,10 +464,12 @@ export default function App() {
                   <Route path="approval/:box" element={<ApprovalBoxPage />} />
                 </Route>
 
-                {/* 게시판 모듈(WP-3158) — 고정 경로(must-read·recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}
+                {/* 게시판 모듈(WP-3158) — 고정 경로(must-read·drafts·recent·bookmarks·new·posts)는 :boardId 보다 먼저 맞는다. */}
                 <Route element={<BoardModuleLayout />}>
                   <Route path="board" element={<BoardHomePage />} />
                   <Route path="board/must-read" element={<BoardMustReadPage />} />
+                  <Route path="board/drafts" element={<BoardDraftsPage />} />
+                  <Route path="board/drafts/:draftId" element={<BoardDraftEditorPage />} />
                   <Route path="board/recent" element={<BoardRecentPage />} />
                   <Route path="board/bookmarks" element={<BoardBookmarksPage />} />
                   <Route path="board/new" element={<BoardCreatePage />} />

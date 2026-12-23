@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApprovalTools } from './approval-tools.js';
 import { buildAttachmentTools } from './attachment-tools.js';
+import { buildBoardTools } from './board-tools.js';
 import { buildCalendarTools } from './calendar-tools.js';
 import { buildDriveTools } from './drive-tools.js';
 import { buildHomeTools } from './home-tools.js';
@@ -697,6 +698,50 @@ describe('결재 (WP-3197)', () => {
       const body = out(await find(tools, name).handler(args));
       expect(userIdLeaks(body), name).toEqual([]);
       expect(body.line[0], name).toMatchObject({ username: 'minsu' });
+    }
+  });
+});
+
+describe('게시판 (WP-3169)', () => {
+  // 서버 PostRow·PostDetail·PostDraftDetail 의 사람 필드(PersonRef.userId·멘션 id·본문 토큰)를 그대로 담는다.
+  const author = { userId: 3, name: '김민수', kind: 'HUMAN', department: null, avatarUrl: null };
+  const row = {
+    id: 31, boardId: 4, boardName: '공지', postNo: 1, title: 't', author, createdAt: 't', viewCount: 0, commentCount: 0,
+    hasAttachment: false, bookmarked: false, summary: '<@3> 확인', coverImageUrl: null, mustRead: true, pinned: false,
+    readCount: null, targetCount: null,
+  };
+  const detail = {
+    ...row, body: '<@3> <@404>', mentions: [{ id: 3, username: 'minsu', name: '김민수', kind: 'HUMAN' }], attachments: [],
+    canConfirm: true, confirmedAt: null, mustReadUntil: '2026-12-31', aiDrafted: true,
+  };
+  const draft = { id: 5, boardId: 4, boardName: '공지', title: 't', createdBy: author, createdAt: 't', body: '<@3>', mentions: detail.mentions, canPublish: true, reviewer: author };
+  const rows = { content: [row], page: 0, size: 20, totalElements: 1, totalPages: 1 };
+  const client = {
+    listBoards: vi.fn().mockResolvedValue([{ id: 4, name: '공지', scope: 'COMPANY', canWrite: true }]),
+    listBoardPosts: vi.fn().mockResolvedValue(rows),
+    listRecentBoardPosts: vi.fn().mockResolvedValue(rows),
+    listMustReadPosts: vi.fn().mockResolvedValue(rows),
+    getBoardPost: vi.fn().mockResolvedValue(detail),
+    createBoardPostDraft: vi.fn().mockResolvedValue(draft),
+    getMe: vi.fn().mockResolvedValue({ id: 3, username: 'minsu' }),
+    getMember: vi.fn().mockResolvedValue({ userId: 3, username: 'minsu', name: '김민수' }),
+  };
+  const tools = buildBoardTools(client as never) as never as Parameters<typeof find>[0];
+
+  it('목 점검: 가공 전 목에는 숫자 사용자 ID 가 실제로 들어 있다', () => {
+    for (const raw of [row, detail, draft]) expect(userIdLeaks(raw).length).toBeGreaterThan(0);
+  });
+
+  it('게시판 도구 다섯 개의 출력에는 숫자 사용자 ID 가 없다', async () => {
+    for (const [name, args] of [
+      ['list_boards', {}],
+      ['list_board_posts', {}],
+      ['get_board_post', { postId: 31 }],
+      ['list_must_read_posts', {}],
+      ['create_board_post_draft', { boardId: 4, title: 't', body: 'b', reviewer: 'minsu' }],
+    ] as const) {
+      const body = out(await find(tools, name).handler(args));
+      expect(userIdLeaks(body), name).toEqual([]);
     }
   });
 });

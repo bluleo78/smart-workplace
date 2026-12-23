@@ -10,6 +10,7 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, buildSharedTools, isDisplayableTool, MEMORY
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { z } from 'zod';
 
+import { loadSubagents } from '../agent/subagent-loader.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { AGENT_IDENTITY_OMITTED_FIELDS, AI_AGENT_EXCLUDED_SHARED_TOOLS, ASSISTANT_ROUTER_TOOLS, buildTools, CARD_ONLY_SHARED_TOOLS, confidentialSummary, RECURRING_RUN_DIRECT_ACTIONS, RECURRING_RUN_ISSUE_CHAT_TOOLS, RECURRING_RUN_SELF_WRITE_TOOLS, RECURRING_RUN_TOOLS, RECURRING_RUN_WRITE_TOOLS, RECURRING_TEST_GATED_TOOLS, RECURRING_TEST_PAUSED_MESSAGE, routerToolsFor, type HostBridge, type McpProfile } from './tools.js';
 
@@ -262,6 +263,13 @@ function sharedMock(): MockedShared {
     updateApprovalDraft: vi.fn(),
     submitApproval: vi.fn(),
     withdrawApproval: vi.fn(),
+    // WP-3169: 게시판(BoardToolClient) — 타입을 채운다.
+    listBoards: vi.fn(),
+    listBoardPosts: vi.fn(),
+    listRecentBoardPosts: vi.fn(),
+    listMustReadPosts: vi.fn(),
+    getBoardPost: vi.fn(),
+    createBoardPostDraft: vi.fn(),
     // WP-1510: 제품 매뉴얼(manual) — SharedToolClient 모양을 채운다(WP-1511 부터 assistant 라우터가 직접 쓴다).
     searchManual: vi.fn(),
     getManualSection: vi.fn(),
@@ -526,6 +534,8 @@ describe('프로필 구성', () => {
       'show_my_tasks', 'show_issue_list', 'show_issue_detail', 'show_activity', 'show_mail_list',
       'show_calendar', 'show_event', 'show_channels', 'show_wiki', 'show_wiki_page',
       'show_contacts', 'show_contact', 'show_projects', 'show_project', 'show_drive',
+      // WP-3169: 게시판 도구(board-agent 가 쓴다)와 초안 카드.
+      'list_boards', 'list_board_posts', 'get_board_post', 'list_must_read_posts', 'create_board_post_draft', 'show_board_post_draft',
     ]) {
       expect(names).toContain(n);
     }
@@ -552,6 +562,14 @@ describe('프로필 구성', () => {
     }
     // 표시 위젯은 전부 라우터에 있다
     for (const t of tools.filter((x) => x.name.startsWith('show_'))) expect(ASSISTANT_ROUTER_TOOLS).toContain(t.name);
+  });
+
+  // WP-3169: 게시판 읽기·초안 저장은 board-agent 만 — 라우터는 초안 카드 표시만 한다.
+  it('라우터에는 게시판 도구가 없고 초안 카드(show_board_post_draft)만 있다', () => {
+    for (const n of ['list_boards', 'list_board_posts', 'get_board_post', 'list_must_read_posts', 'create_board_post_draft']) {
+      expect(ASSISTANT_ROUTER_TOOLS, n).not.toContain(n);
+    }
+    expect(ASSISTANT_ROUTER_TOOLS).toContain('show_board_post_draft');
   });
 
   // WP-55: 메모리 도구는 "라우터는 쓰기 도구 없음" 규칙의 이름 붙은 예외 — assistant 프로필·라우터 목록에만 있고(로컬 도구라 힌트 없음),
@@ -2218,6 +2236,17 @@ describe('HostBridge 콜백 (#462 슬라이스4)', () => {
     const bridge: HostBridge = { onProposal: () => {}, onSubmitResponse: (t) => { submitted = t; }, onUnassignResult: () => {} };
     await find(buildTools(client(), 1, 'assistant', undefined, undefined, bridge), 'submit_response').handler({ text: '최종 답변' });
     expect(submitted).toBe('최종 답변');
+  });
+
+  // WP-3169: 도구 설명(자유 텍스트 금지)과 board-agent 의 draftId= 한 줄 지시가 서로 어긋나지 않아야 라우터가 카드를 띄운다.
+  it('submit_response 설명은 지침이 요구한 라우터용 식별자 한 줄만 허용하고, 답을 자유 텍스트로 되풀이하지 못하게 한다', () => {
+    const { description } = find(buildTools(client(), 1, 'assistant'), 'submit_response');
+    expect(description).toContain('자유 텍스트로 끝내지 마세요');
+    expect(description).toMatch(/지침이[^.]*라우터[^.]*식별자 한 줄[^.]*요구하면/);
+    expect(description).toContain('답을 자유 텍스트로 되풀이하지 않습니다');
+
+    const board = loadSubagents(path.resolve(import.meta.dirname, '../agent/subagents'))['board-agent'];
+    expect(board.prompt).toMatch(/submit_response[^\n]*호출한 뒤[^\n]*라우터[^\n]*`draftId=<번호> url=<주소>` 한 줄/);
   });
 
   it('unassign_self 성공 시 onUnassignResult({ok:true})', async () => {

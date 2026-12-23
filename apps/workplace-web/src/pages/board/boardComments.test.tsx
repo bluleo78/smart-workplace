@@ -102,6 +102,25 @@ describe('게시글 댓글', () => {
     expect(sent).toEqual([])
   })
 
+  test('AI 가 쓴 댓글은 이름 옆에 「AI」 표식이 한 번만 나오고, 사람·알 수 없는 작성자에는 없다(WP-3169)', async () => {
+    open({
+      initial: [
+        createBoardComment({ id: 701, author: createPersonRef({ userId: 9, name: '공지 도우미', kind: 'AGENT' }) }),
+        createBoardComment({ id: 702, author: createPersonRef({ name: '이인사', kind: 'HUMAN' }) }),
+        createBoardComment({ id: 703, author: createPersonRef({ userId: null, name: '알 수 없음', kind: null, department: null }) }),
+      ],
+    })
+    const list = await screen.findByRole('list', { name: '댓글 목록' })
+    const [agent, human, unknown] = within(list).getAllByRole('listitem')
+    expect(within(agent).getAllByText('AI')).toHaveLength(1)
+    // 맨 글자가 아니라 AI 표식(AiLabel, 아이콘 포함)이다. 에이전트의 부서는 전처럼 보이지 않는다.
+    expect(within(agent).getByText('AI').querySelector('svg')).not.toBeNull()
+    expect(agent).not.toHaveTextContent('경영지원팀')
+    expect(within(human).queryByText('AI')).not.toBeInTheDocument()
+    expect(within(human).getByText('경영지원팀')).toBeInTheDocument()
+    expect(within(unknown).queryByText('AI')).not.toBeInTheDocument()
+  })
+
   test('disabled board hides composer but lists comments', async () => {
     open({ enabled: false })
     expect(await screen.findByText('내 댓글')).toBeInTheDocument()

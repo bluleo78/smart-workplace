@@ -42,6 +42,25 @@ describe('createSharedToolClient 연락처 부가 기능 경로(#839)', () => {
   });
 });
 
+describe('createSharedToolClient 게시판 경로(WP-3169)', () => {
+  it('읽기는 GET 이고 조회수·확인 경로를 부르지 않으며, 초안만 POST 한다', async () => {
+    const { http, client } = mockHttp();
+    await client.listBoards();
+    expect(http.get).toHaveBeenLastCalledWith('/boards');
+    await client.listBoardPosts(4, { q: '점검', page: 1, size: 5 });
+    expect(http.get).toHaveBeenLastCalledWith('/boards/4/posts', { params: { q: '점검', page: 1, size: 5 } });
+    await client.listRecentBoardPosts({ page: 0, size: 20 });
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/recent', { params: { page: 0, size: 20 } });
+    await client.listMustReadPosts({ page: 0, size: 20 });
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/must-read', { params: { page: 0, size: 20 } });
+    await client.getBoardPost(31);
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/31');
+    expect(http.post).not.toHaveBeenCalled();
+    await client.createBoardPostDraft(4, { title: 't', body: 'b', reviewer: 'minsu' });
+    expect(http.post).toHaveBeenLastCalledWith('/boards/4/post-drafts', { title: 't', body: 'b', reviewer: 'minsu' });
+  });
+});
+
 describe('createSharedToolClient 결재 경로(WP-3197)', () => {
   it('양식·목록·문서 읽기는 GET 이고 목록 응답은 그대로 돌려준다', async () => {
     const { http, client } = mockHttp();

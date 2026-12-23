@@ -16,6 +16,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "complete_mail_todo": "write",
   "copy_drive_item": "write",
   "create_approval_draft": "write",
+  "create_board_post_draft": "write",
   "create_channel": "write",
   "create_drive_download_link": "write",
   "create_drive_file": "write",
@@ -36,6 +37,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "flag_mail": "write",
   "get_agent_availability": "read",
   "get_approval": "read",
+  "get_board_post": "read",
   "get_contact_facets": "read",
   "get_cycle_review": "read",
   "get_drive_file_summary": "read",
@@ -63,6 +65,8 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "link_issues": "write",
   "list_approval_forms": "read",
   "list_approvals": "read",
+  "list_board_posts": "read",
+  "list_boards": "read",
   "list_channel_messages": "read",
   "list_channels": "read",
   "list_contacts": "read",
@@ -74,6 +78,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "list_mail": "read",
   "list_mail_accounts": "read",
   "list_mail_todos": "read",
+  "list_must_read_posts": "read",
   "list_my_drive_files": "read",
   "list_my_wiki_pages": "read",
   "list_my_workflow_turns": "read",
@@ -651,6 +656,43 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "formId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "create_board_post_draft",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "boardId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "body": {
+          "type": "string",
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "boardId",
+        "title",
+        "body",
       ],
       "type": "object",
     },
@@ -1672,6 +1714,48 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
     },
   },
   {
+    "name": "get_board_post",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "maximum": 32000,
+              "minimum": 1,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "postId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "postId",
+      ],
+      "type": "object",
+    },
+  },
+  {
     "name": "get_contact_facets",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2416,6 +2500,71 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
     },
   },
   {
+    "name": "list_board_posts",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "boardId": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "page": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "q": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "size": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
+    "name": "list_boards",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+    },
+  },
+  {
     "name": "list_channel_messages",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2858,6 +3007,40 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "required": [
         "status",
       ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "list_must_read_posts",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "size": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
       "type": "object",
     },
   },

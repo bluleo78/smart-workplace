@@ -775,3 +775,44 @@ describe('assistantSystemPrompt 웹 검색 절 (WP-3187)', () => {
     expect(base).not.toMatch(/웹 검색|웹 출처|WebSearch|WebFetch|websearch|인터넷/);
   });
 });
+
+// WP-3169: 게시판 — 필독 요약·공지 초안은 board-agent 에 맡기고, 초안 카드는 라우터가 띄운다.
+describe.each(['claude', 'opencode'] as const)('board-agent 라우팅·라벨 (%s)', (runner) => {
+  const prompt = assistantSystemPrompt(runner);
+
+  it('필독 요약·공지 초안 요청이 board-agent 로 간다', () => {
+    const row = prompt.split('\n').find((l) => l.startsWith('|') && l.includes('**board-agent**'));
+    expect(row).toContain('확인 안 한 필독 요약해 줘');
+    expect(row).toContain('공지 초안 써 줘');
+    expect(row).toContain('이 글 요약해 줘');
+    expect(delegationLabel('board-agent')).toBe('게시판 전문가에게 위임 중');
+  });
+
+  it('초안 번호를 받으면 show_board_post_draft, 번호가 없으면 url 링크만', () => {
+    const rule = prompt.split('\n').find((l) => l.includes('show_board_post_draft'));
+    expect(rule).toContain('draftId');
+    expect(rule).toMatch(/번호가 없으면.*url 링크만/);
+    expect(rule).toMatch(/게시했다고 말하지 않/);
+  });
+
+  // 초안을 읽는 도구가 없어 라우터가 이 대화의 제목·본문을 넘겨야 고쳐 쓸 수 있다.
+  it('초안 고쳐 쓰기는 앞 제목·본문·게시판과 바꿀 점을 넘기고, 본문이 없으면 지어내지 않는다', () => {
+    const rule = prompt.split('\n').find((l) => l.includes('게시판 초안 고쳐 쓰기'));
+    expect(rule).toMatch(/제목·본문 전문·게시판[^\n]*바꿀 점[^\n]*board-agent/);
+    expect(rule).toContain('고쳐 쓰기라고');
+    expect(rule).toContain('새 초안');
+    expect(rule).toMatch(/앞 초안은[^\n]*남아[^\n]*「AI 초안」[^\n]*버릴/);
+    expect(rule).toMatch(/본문이 이 대화에 없[^\n]*지어내지/);
+    expect(rule).toContain('글쓰기 화면');
+  });
+
+  it('게시판도 찾을 곳이다 — 이슈 검색으로 답하지 않고 board-agent 에 위임한다', () => {
+    const rule = prompt.split('\n').find((l) => l.startsWith('- **찾을 곳**'));
+    expect(rule).toMatch(/"게시판에", "게시판에서"[^\n]*board-agent/);
+    expect(rule).toContain('게시판에 휴무 공지 올라온 적 있어?');
+  });
+
+  it('화면의 글 식별자를 위임에 옮겨 적는다', () => {
+    expect(prompt).toMatch(/postId.*boardId|boardId.*postId/);
+  });
+});
