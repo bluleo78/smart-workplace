@@ -86,8 +86,8 @@ describe('entryKey', () => {
 
 describe('entryPinKey', () => {
   test('행은 번호만, 머리는 그룹 키로 초점 고정 키를 만든다 — 묶음이 달라져도 행의 키는 같다', () => {
-    expect(entryPinKey({ kind: 'row', number: 7, groupKey: 'HIGH' })).toBe('row:7')
-    expect(entryPinKey({ kind: 'row', number: 7, groupKey: null })).toBe('row:7')
+    expect(entryPinKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'HIGH' })).toBe('row:7')
+    expect(entryPinKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: null })).toBe('row:7')
     expect(entryPinKey({ kind: 'head', groupKey: 'HIGH' })).toBe('head:HIGH')
   })
 })
