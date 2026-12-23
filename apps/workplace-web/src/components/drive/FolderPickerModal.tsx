@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Folder, FolderOpen, FolderPlus, HardDrive } from 'lucide-react'
+import { ChevronRight, Files, Folder, FolderOpen, FolderPlus, HardDrive } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useState } from 'react'
 
@@ -34,8 +34,23 @@ export interface FolderPickerSaveProps {
   initialTrail?: { id: number; name: string }[]
 }
 
+/** 이동·복사의 대상(WP-3315) — 제목 아래 종류 아이콘 + 이름 한 줄. 여러 개면 kind='many' 와 「N개 항목」. */
+export interface FolderPickerSubject {
+  label: string
+  kind: 'file' | 'folder' | 'many'
+  mimeType?: string
+}
+
 interface Props {
   spaceId: number
+  /** 제목 아래에 보일 대상 — 저장 모드는 save 의 파일을 보이므로 무시한다. */
+  subject?: FolderPickerSubject
+  /** 확정 단추의 동작(WP-3315) — 생략하면 이동. 'move' 는 지금 위치(currentFolderId)를 고르면 꺼진다. */
+  action?: 'move' | 'copy'
+  /** 이동·복사 창을 처음 열 폴더 경로 — 마운트할 때의 값만 쓴다. 저장 모드는 save.initialTrail 을 쓴다. */
+  initialTrail?: { id: number; name: string }[]
+  /** 대상이 지금 놓인 폴더(null=루트) — 생략하면 위치 때문에 끄지 않는다. */
+  currentFolderId?: number | null
   /** 이동·복사·파일 고르기 모드의 첫 경로 이름(지금 보는 공간 이름) — 호출부가 넘긴다. 없으면 「루트」. 저장 모드는 spaces 에서 찾으므로 무시한다. */
   rootLabel?: string
   title: string
@@ -46,8 +61,8 @@ interface Props {
    * 보기 전용·보관된 공간처럼 만들 수 없는 곳은 호출부가 false 로 넘긴다. mode='file' 에서는 값과 상관없이 숨긴다.
    */
   canCreateFolder?: boolean
-  // 비활성화할 폴더(이동 중인 폴더 자신) — 진입·선택 불가. 하위 폴더(서브트리) 차단은 백엔드(400)가 담당.
-  disabledFolderId?: number
+  // 비활성화할 폴더들(이동·복사 중인 폴더 자신, 일괄 이동은 고른 폴더 전부) — 진입·선택 불가. 들어갈 수 없으니 하위 폴더도 고를 수 없다.
+  disabledFolderIds?: readonly number[]
   /**
    * mode='folder' 일 때 확정 콜백 — spaceId 는 확정한 공간(저장 모드에서 창 안에서 바꿀 수 있다),
    * path 는 루트 → 대상 폴더까지의 폴더 이름(루트면 빈 배열). 저장 위치 안내에 쓴다(WP-1525).
@@ -65,16 +80,17 @@ interface Props {
 }
 
 /**
- * 저장 모드 경로 막대의 공간 선택 — 아이콘 + 공간 이름 단계(rootLabel) + ▾ 묶음. 후보가 둘 이상일 때만 ▾ 를 보인다.
+ * 경로 막대의 공간 상자 — 아이콘 + 공간 이름 단계(rootLabel). 모든 모드가 같은 모양이고(WP-3315),
+ * 저장 모드에서 후보(spaces)가 둘 이상일 때만 ▾ 를 붙인다.
  * 값 글자는 옆 공간 이름 단추가 대신하므로 트리거는 ▾ 만 보이고 스크린리더에는 현재 공간 이름을 읽어 준다.
  */
-function SaveSpaceSelect({
+function SpaceBox({
   spaces,
   activeSpaceId,
   rootLabel,
   onChange,
 }: {
-  spaces: SaveTargetSpaces
+  spaces?: SaveTargetSpaces
   activeSpaceId: number
   rootLabel: ReactNode
   onChange: (value: string) => void
@@ -85,10 +101,10 @@ function SaveSpaceSelect({
         <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
         {rootLabel}
       </span>
-      {spaces.all.length > 1 && (
+      {spaces && spaces.all.length > 1 && (
         <Select value={String(activeSpaceId)} onValueChange={onChange}>
           <SelectTrigger
-            className="h-auto w-auto rounded-none border-0 border-l px-1.5 py-1 shadow-none data-[size=default]:h-auto"
+            className="h-auto w-auto shrink-0 rounded-none border-0 border-l px-1.5 py-1 shadow-none data-[size=default]:h-auto"
             aria-label="저장할 공간"
             data-testid="folder-picker-space-select"
           >
@@ -132,17 +148,21 @@ function SaveLocationSummary({ names }: { names: string[] }) {
 }
 
 /**
- * 같은 공간의 폴더 트리를 탐색해 이동/복사 대상 폴더(또는 루트)를 고르는 모달.
+ * 같은 공간의 폴더 트리를 탐색해 이동/복사 대상 폴더(또는 루트)를 고르는 모달. 이동·복사·저장·파일 고르기가 한 틀을 쓴다(WP-3315).
  * mode='file' 시 파일 행도 렌더하고 클릭 시 onPickFile 호출 (footer 확정 버튼 숨김).
  * shadcn Dialog로 래핑하여 Esc 닫기·오버레이 클릭 닫기·포커스 트랩을 Radix가 자동 처리.
  */
 export function FolderPickerModal({
   spaceId,
+  subject,
+  action,
+  initialTrail,
+  currentFolderId,
   rootLabel: rootLabelProp,
   title,
   mode = 'folder',
   canCreateFolder,
-  disabledFolderId,
+  disabledFolderIds = [],
   onConfirm,
   onPickFile,
   save,
@@ -152,8 +172,8 @@ export function FolderPickerModal({
   const [savedSpaceId, setSavedSpaceId] = useState(spaceId)
   const activeSpaceId = save ? savedSpaceId : spaceId
   // 루트부터 지금 폴더까지 들어온 경로(이름 포함) — 경로 표시와 중간 단계로 돌아가기에 쓴다(WP-530).
-  // 저장 모드는 마지막에 저장한 폴더 안에서 열 수 있게 initialTrail 로 시작한다.
-  const [trail, setTrail] = useState<{ id: number; name: string }[]>(save?.initialTrail ?? [])
+  // 저장 모드는 마지막에 저장한 폴더, 이동·복사는 지금 폴더 안에서 열 수 있게 initialTrail 로 시작한다.
+  const [trail, setTrail] = useState<{ id: number; name: string }[]>(save?.initialTrail ?? initialTrail ?? [])
   const current = trail.at(-1)?.id ?? null
   // WP-63: 현재 탐색 폴더의 내용 — DrivePage 와 같은 ['drive','items',spaceId,folderId] 키로 캐시를 공유해
   // resource.changed 무효화 시 함께 갱신된다. 폴더·파일은 응답에서 그대로 분리해 쓴다(미로드 시 빈 목록).
@@ -233,7 +253,7 @@ export function FolderPickerModal({
     go([])
   }
 
-  /** 경로 첫 단계(공간 이름) — 저장 모드는 아이콘+이름+▾ 묶음, 이동/복사는 글자만. 지금 위치가 아니면 눌러 루트로 돌아간다. */
+  /** 경로 첫 단계(공간 이름) 글자 — SpaceBox 안에 놓인다. 지금 위치가 아니면 눌러 루트로 돌아간다. */
   const rootLabel =
     trail.length > 0 ? (
       <button
@@ -251,11 +271,26 @@ export function FolderPickerModal({
       </span>
     )
 
+  // 제목 아래 한 줄 — 저장 모드는 저장할 파일, 이동·복사는 호출부가 넘긴 대상.
+  const shown: FolderPickerSubject | undefined = save ? { label: save.fileName, kind: 'file', mimeType: save.mimeType } : subject
+  // 경로 줄은 늘 한 줄(창 높이 고정) — 단계는 줄어들며 말줄임하고 구분 기호·`…` 는 줄지 않는다.
+  // 폴더가 3단계를 넘으면 마지막 두 단계만 보이고 앞은 `…` 하나로 접는다(WP-3315).
+  const hidden = trail.length > 3 ? trail.slice(0, -2) : []
+  const hiddenNames = hidden.map((t) => t.name).join(' › ')
+  const separator = <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+  // 목록에 보일 줄이 하나도 없으면 가운데 빈 상태, 파일 고르기에서 폴더만 있으면 폴더 아래 짧게 「파일 없음」.
+  const listEmpty = mode === 'folder' ? folders.length === 0 : files.length === 0
+  const noRows = folders.length === 0 && listEmpty
+  const emptyText = mode === 'file' ? '파일 없음' : '폴더 없음'
+  // 목록 행 공통 — 높이 36px, 배경 호버, 초점 링은 스크롤 상자에 잘리지 않게 안쪽에 그린다.
+  const rowClass =
+    'flex h-9 w-full items-center gap-2 px-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-hidden'
+
   return (
     // open 고정 true — 부모가 마운트/언마운트로 열기·닫기 제어함
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent
-        className={save ? 'sm:max-w-md' : 'w-80'}
+        className="sm:max-w-md"
         data-testid="folder-picker"
         // 입력 줄이 열려 있으면 Esc 는 창을 닫지 않는다.
         // 요청 중·IME 조합 중(조합 취소용)이면 입력 줄도 두고, 그 밖에는 입력 줄만 닫는다.
@@ -265,174 +300,183 @@ export function FolderPickerModal({
           if (!newBusy && !isImeComposing(e)) closeNew()
         }}
       >
-        <DialogHeader>
-          <DialogTitle className={cn('font-semibold', save ? 'text-base' : 'text-sm')}>{title}</DialogTitle>
-          {save ? (
-            // 저장할 파일 — 스크린리더용 설명을 겸한다.
+        {/* 좁은 폭에서도 제목은 아래 이름 줄과 함께 왼쪽 정렬(WP-3315) — 오른쪽 여백(닫기 단추 자리)은 남긴다. */}
+        <DialogHeader className="min-w-0 text-left">
+          <DialogTitle className="pl-0">{title}</DialogTitle>
+          {shown ? (
+            // 대상(저장할 파일·옮길 항목) — 스크린리더용 설명을 겸한다.
             <DialogDescription className="flex min-w-0 items-center gap-2" data-testid="folder-picker-file">
-              <FileTypeIcon mimeType={save.mimeType} />
-              <span className="truncate" title={save.fileName}>{save.fileName}</span>
+              {shown.kind === 'file' ? (
+                <FileTypeIcon mimeType={shown.mimeType ?? ''} />
+              ) : shown.kind === 'folder' ? (
+                <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              ) : (
+                <Files className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              )}
+              <span className="truncate" title={shown.label}>{shown.label}</span>
             </DialogDescription>
           ) : (
             <DialogDescription className="sr-only">{title}</DialogDescription>
           )}
         </DialogHeader>
-        {/* 경로 막대 + 「새 폴더」 — 버튼은 같은 줄 오른쪽 끝(WP-1527) */}
-        <div className="mb-2 flex min-w-0 items-center gap-2">
-          <nav aria-label="폴더 경로" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5 text-xs" data-testid="folder-picker-path">
-            {save ? (
-              <SaveSpaceSelect
-                spaces={save.spaces}
+        {/* 경로 줄·안내·목록은 한 묶음 — 경로와 목록 사이는 16px. */}
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* 경로 막대 + 「새 폴더」 — 버튼은 같은 줄 오른쪽 끝(WP-1527) */}
+          <div className="flex min-w-0 items-center gap-2">
+            <nav aria-label="폴더 경로" className="flex min-w-0 flex-1 items-center gap-x-1 text-sm" data-testid="folder-picker-path">
+              <SpaceBox
+                spaces={save?.spaces}
                 activeSpaceId={activeSpaceId}
                 rootLabel={rootLabel}
                 onChange={changeSpace}
               />
-            ) : (
-              rootLabel
-            )}
-            {trail.map((step, i) => (
-              <span key={step.id} className="flex min-w-0 items-center gap-1">
-                {save ? (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-                ) : (
-                  <span className="text-muted-foreground" aria-hidden>/</span>
-                )}
-                {i < trail.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => go(trail.slice(0, i + 1))}
-                    className="max-w-40 truncate text-primary hover:underline"
-                    title={step.name}
-                  >
-                    {step.name}
-                  </button>
-                ) : (
-                  <span aria-current="location" className="max-w-40 truncate font-medium" title={step.name}>
-                    {step.name}
-                  </span>
-                )}
-              </span>
-            ))}
-          </nav>
-          {canCreate && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                // 열 때마다 빈 입력·오류 없음으로 시작한다.
-                setDraft({ name: '', error: null })
-              }}
-              disabled={draft !== null}
-              className="shrink-0 text-muted-foreground"
-              data-testid="folder-picker-new"
-            >
-              <FolderPlus aria-hidden />
-              새 폴더
-            </Button>
-          )}
-        </div>
-        {goneNotice && (
-          <p role="status" className="mb-2 text-xs text-muted-foreground" data-testid="folder-picker-gone-notice">
-            폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다
-          </p>
-        )}
-        <ul className={cn('mb-3 max-h-60 divide-y divide-border overflow-auto', save && 'min-h-52 rounded-md border px-2')}>
-          {draft && (
-            <li className="py-1.5">
-              <div className="flex items-center gap-2">
-                <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                <Input
-                  autoFocus
-                  value={draft.name}
-                  onChange={(e) => setDraft({ name: e.target.value, error: null })}
-                  onKeyDown={onNewKey}
-                  onCompositionEnd={onCompositionEnd}
-                  placeholder="새 폴더 이름"
-                  aria-label="새 폴더 이름"
-                  aria-invalid={draft.error ? true : undefined}
-                  readOnly={newBusy}
-                  aria-busy={newBusy || undefined}
-                  className="h-8 text-sm"
-                  data-testid="folder-picker-new-input"
-                />
-              </div>
-              {draft.error && (
-                <p role="alert" className="mt-1 pl-6 text-xs text-destructive" data-testid="folder-picker-new-error">
-                  {draft.error}
-                </p>
+              {hidden.length > 0 && (
+                <span className="relative flex shrink-0 items-center gap-1">
+                  {separator}
+                  <span className="text-muted-foreground" title={hiddenNames} aria-hidden>…</span>
+                  {/* 접힌 폴더 이름은 화면 읽기 프로그램에 그대로 읽어 준다. */}
+                  <span className="sr-only">{hiddenNames}</span>
+                </span>
               )}
-            </li>
-          )}
-          {folders.map((f) => (
-            <li key={f.id}>
-              <button
+              {trail.slice(hidden.length).map((step, shownIndex) => {
+                // 접힌 만큼 밀어 원래 경로의 자리를 쓴다 — 중간 단계로 돌아갈 때 이 자리까지 자른다.
+                const i = hidden.length + shownIndex
+                return (
+                  <span key={step.id} className="flex min-w-0 items-center gap-1">
+                    {separator}
+                    {i < trail.length - 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => go(trail.slice(0, i + 1))}
+                        className="max-w-40 truncate text-primary hover:underline"
+                        title={step.name}
+                      >
+                        {step.name}
+                      </button>
+                    ) : (
+                      <span aria-current="location" className="max-w-40 truncate font-medium" title={step.name}>
+                        {step.name}
+                      </span>
+                    )}
+                  </span>
+                )
+              })}
+            </nav>
+            {canCreate && (
+              <Button
                 type="button"
-                disabled={f.id === disabledFolderId}
-                onClick={() => go([...trail, { id: f.id, name: f.name }])}
-                className="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:underline disabled:opacity-40"
+                variant="ghost"
+                size="sm"
+                aria-label="새 폴더"
+                onClick={() => {
+                  // 열 때마다 빈 입력·오류 없음으로 시작한다.
+                  setDraft({ name: '', error: null })
+                }}
+                disabled={draft !== null}
+                className="shrink-0 text-muted-foreground"
+                data-testid="folder-picker-new"
               >
-                {/* 폴더 아이콘 — lucide Folder SVG, DrivePage와 일관성 유지 */}
-                <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                {/* WP-2739: 말줄임으로 잘린 폴더 이름을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). */}
-                <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
-                {save && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
-              </button>
-            </li>
-          ))}
-          {/* file 모드: 파일 행도 렌더. 클릭 시 onPickFile 즉시 호출 */}
-          {mode === 'file' &&
-            files.map((f) => (
-              <li key={`file-${f.id}`}>
+                <FolderPlus aria-hidden />
+                {/* 좁은 폭은 아이콘만 — 접근 이름은 aria-label 이 지킨다. */}
+                <span className="hidden sm:inline">새 폴더</span>
+              </Button>
+            )}
+          </div>
+          {goneNotice && (
+            <p role="status" className="text-xs text-muted-foreground" data-testid="folder-picker-gone-notice">
+              폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다
+            </p>
+          )}
+          <ul className="h-60 overflow-auto rounded-md border p-1">
+            {draft && (
+              <li className="px-2 py-1">
+                <div className="flex items-center gap-2">
+                  <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <Input
+                    autoFocus
+                    value={draft.name}
+                    onChange={(e) => setDraft({ name: e.target.value, error: null })}
+                    onKeyDown={onNewKey}
+                    onCompositionEnd={onCompositionEnd}
+                    placeholder="새 폴더 이름"
+                    aria-label="새 폴더 이름"
+                    aria-invalid={draft.error ? true : undefined}
+                    readOnly={newBusy}
+                    aria-busy={newBusy || undefined}
+                    className="h-8 text-sm"
+                    data-testid="folder-picker-new-input"
+                  />
+                </div>
+                {draft.error && (
+                  <p role="alert" className="mt-1 pl-6 text-xs text-destructive" data-testid="folder-picker-new-error">
+                    {draft.error}
+                  </p>
+                )}
+              </li>
+            )}
+            {folders.map((f) => (
+              <li key={f.id}>
                 <button
                   type="button"
-                  onClick={() => onPickFile?.(f.id, f.name)}
-                  className="flex w-full items-center gap-2 py-1.5 text-left text-sm hover:bg-accent/50"
-                  data-testid={`file-picker-file-${f.id}`}
+                  disabled={disabledFolderIds.includes(f.id)}
+                  onClick={() => go([...trail, { id: f.id, name: f.name }])}
+                  className={cn(rowClass, 'disabled:opacity-40 disabled:hover:bg-transparent')}
                 >
-                  <DriveThumbnail fileId={f.fileId} category={f.category} mimeType={f.mimeType} name={f.name} />
-                  <span className="truncate" title={f.name}>{f.name}</span>
+                  {/* 폴더 아이콘 — lucide Folder SVG, DrivePage와 일관성 유지 */}
+                  <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  {/* WP-2739: 말줄임으로 잘린 폴더 이름을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). */}
+                  <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 </button>
               </li>
             ))}
-          {/* WP-63: 첫 조회 중엔 빈 목록 문구를 숨긴다 — 폴더 이동 직후 거짓 "없음" 깜빡임 방지 */}
-          {!isLoading && !draft && (mode === 'folder' ? folders.length === 0 : files.length === 0) && (
-            <li
-              className={cn(
-                'text-center text-xs text-muted-foreground',
-                save ? 'flex min-h-52 flex-col items-center justify-center gap-1 py-6' : 'py-4',
-              )}
-            >
-              {mode === 'file' ? (
-                '파일 없음'
-              ) : save ? (
-                <>
-                  <FolderOpen className="h-5 w-5" aria-hidden />
-                  폴더 없음
-                </>
-              ) : (
-                '하위 폴더 없음'
-              )}
-            </li>
-          )}
-        </ul>
+            {/* file 모드: 파일 행도 렌더. 클릭 시 onPickFile 즉시 호출 */}
+            {mode === 'file' &&
+              files.map((f) => (
+                <li key={`file-${f.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => onPickFile?.(f.id, f.name)}
+                    className={rowClass}
+                    data-testid={`file-picker-file-${f.id}`}
+                  >
+                    <DriveThumbnail fileId={f.fileId} category={f.category} mimeType={f.mimeType} name={f.name} />
+                    <span className="truncate" title={f.name}>{f.name}</span>
+                  </button>
+                </li>
+              ))}
+            {/* WP-63: 첫 조회 중엔 빈 목록 문구를 숨긴다 — 폴더 이동 직후 거짓 "없음" 깜빡임 방지 */}
+            {!isLoading && !draft && listEmpty && (
+              <li
+                className={cn(
+                  'text-center text-xs text-muted-foreground',
+                  noRows ? 'flex h-full flex-col items-center justify-center gap-1' : 'py-2',
+                )}
+              >
+                {noRows && <FolderOpen className="h-5 w-5" aria-hidden />}
+                {emptyText}
+              </li>
+            )}
+          </ul>
+        </div>
         <DialogFooter className={cn(save && 'flex-col items-stretch sm:flex-row sm:items-center sm:justify-between')}>
           {save && <SaveLocationSummary names={[spaceName, ...trail.map((t) => t.name)]} />}
-          <div className={cn('flex gap-2', save && 'w-full sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none')}>
-            <button type="button" onClick={onClose} className="rounded border px-2 py-1 text-sm">
+          {/* 좁은 폭에서는 단추가 반반 — flex-1 은 테두리 있는 「취소」만 2px 넓어져 같은 폭의 격자 열을 쓴다. */}
+          <div className="grid w-full auto-cols-fr grid-flow-col gap-2 sm:flex sm:w-auto">
+            <Button type="button" variant="outline" onClick={onClose}>
               취소
-            </button>
+            </Button>
             {/* folder 모드에서만 확정 버튼 표시 */}
             {mode === 'folder' && (
-              <button
+              <Button
                 type="button"
-                disabled={current === disabledFolderId || newBusy}
+                // 이동은 고른 곳이 지금 위치면 할 일이 없어 끈다 — 복사는 서버가 판단한다(같은 이름 거절).
+                disabled={(current != null && disabledFolderIds.includes(current)) || newBusy || (action !== 'copy' && current === currentFolderId)}
                 onClick={() => onConfirm?.(current, activeSpaceId, trail.map((s) => s.name))}
-                className="rounded bg-primary px-2 py-1 text-sm text-primary-foreground disabled:opacity-40"
                 data-testid="folder-picker-confirm"
               >
-                {save ? '여기에 저장' : '여기로'}
-              </button>
+                {save ? '여기에 저장' : action === 'copy' ? '여기로 복사' : '여기로 이동'}
+              </Button>
             )}
           </div>
         </DialogFooter>

@@ -28,6 +28,13 @@ import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
 
 import { createFile, createFolder, createSpace, makeTrashList } from '../../../e2e/factories/drive.factory'
 
+/** 실제 시간을 ms 만큼 act 안에서 흘려 보낸다 — 뒤따르는 갱신·타이머까지 반영한 뒤 판정하려는 것. */
+async function flush(ms: number) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  })
+}
+
 const SPACE_ID = 1
 
 type Items = { folders: DriveFolder[]; files: DriveFile[] }
@@ -1567,13 +1574,20 @@ describe('이동 창', () => {
     await confirmPickerAtDocs(user)
   }
 
-  /** 요청이 간 뒤 창이 닫히고(실패면 finally 의 재조회까지 끝난 뒤) 끌어 옮기기 토스트가 그대로인지 본다. */
+  /** 성공해 창이 닫힌 뒤 끌어 옮기기 토스트가 그대로인지 본다. */
   async function expectDragToastKept() {
     await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
     expect(screen.getByText('되돌리기')).toBeInTheDocument()
   }
 
-  // 파일 ⋯ → 이동 → 창에서 폴더로 들어가 「여기로」 → PATCH /files/:id/move { targetFolderId } 뒤 루트 목록에서 빠진다.
+  /** 실패는 창이 남으므로 오류 토스트가 뜨고 닫힘 애니메이션(sonner 200ms)까지 지난 뒤 끌어 옮기기 토스트를 본다. */
+  async function expectDragToastKeptAfterFailure() {
+    expect(await screen.findByText('이동할 수 없는 위치입니다')).toBeInTheDocument()
+    await flush(400)
+    expect(screen.getByText('되돌리기')).toBeInTheDocument()
+  }
+
+  // 파일 ⋯ → 이동 → 창에서 폴더로 들어가 「여기로 이동」 → PATCH /files/:id/move { targetFolderId } 뒤 루트 목록에서 빠진다.
   test('파일을 폴더로 옮기면 targetFolderId 로 요청하고 목록에서 빠진다', async () => {
     const state = oneFileState()
     const moves: unknown[] = []
@@ -1617,7 +1631,7 @@ describe('이동 창', () => {
     expect(screen.getByTestId('drive-dropzone')).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-ring')
   })
 
-  test('파일 이동이 400 이면 완료 문구를 내지 않는다', async () => {
+  test('파일 이동이 400 이면 완료 문구를 내지 않고 창을 둔다', async () => {
     const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
     const { user } = await openDrive(() => state, {
       handlers: [http.patch(`${API}/files/20/move`, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))],
@@ -1626,14 +1640,12 @@ describe('이동 창', () => {
     const picker = await screen.findByTestId('folder-picker')
     await user.click(within(picker).getByRole('button', { name: '문서' }))
     await user.click(within(picker).getByTestId('folder-picker-confirm'))
-    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
-    // 오류 토스트가 뜬 뒤(요청 실패가 처리된 뒤)에 판정한다 — 창이 닫히는 순간만 보면 늦게 오는 성공 문구를 놓친다.
+    // 오류 토스트가 뜬 뒤(요청 실패가 처리된 뒤)에 판정한다 — 늦게 오는 성공 문구를 놓치지 않게.
     expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
     // 재조회·포커스 복귀(setTimeout 0)까지 지나가게 한 틱 흘린다.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    })
+    await flush(50)
     expect(screen.queryByText(/옮겼습니다/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('folder-picker')).toBeInTheDocument()
   })
 
   test('파일 복사 성공 — 복사 완료 문구가 토스트로 뜬다', async () => {
@@ -1662,13 +1674,13 @@ describe('이동 창', () => {
         }),
       ],
     })
-    await screen.findByText('memo.txt')
-    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await selectFiles(user, 'memo.txt', 'plan.txt')
     await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
     const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByTestId('folder-picker-file')).toHaveTextContent('2개 항목')
     await user.click(within(picker).getByRole('button', { name: '문서' }))
     await user.click(within(picker).getByTestId('folder-picker-confirm'))
-    const message = await screen.findByText(/3개 항목을 「.+」(으)?로 옮겼습니다/)
+    const message = await screen.findByText(/2개 항목을 「.+」(으)?로 옮겼습니다/)
     expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
   })
 
@@ -1677,17 +1689,14 @@ describe('이동 창', () => {
     const { user } = await openDrive(() => state, {
       handlers: [http.patch(`${API}/spaces/:sid/items/move`, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))],
     })
-    await screen.findByText('memo.txt')
-    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await selectFiles(user, 'memo.txt')
     await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
     const picker = await screen.findByTestId('folder-picker')
     await user.click(within(picker).getByRole('button', { name: '문서' }))
     await user.click(within(picker).getByTestId('folder-picker-confirm'))
     // 오류 토스트가 뜬 뒤에 판정한다 — 늦게 오는 성공 문구를 놓치지 않게.
     expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    })
+    await flush(50)
     expect(screen.queryByText(/옮겼습니다/)).not.toBeInTheDocument()
   })
 
@@ -1721,9 +1730,7 @@ describe('이동 창', () => {
     await pickFileTarget(user, '이동')
     await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
     // 닫힌 토스트는 사라지는 애니메이션(sonner 200ms) 뒤에야 DOM 에서 빠진다 — 그만큼 흘려 보낸 뒤에도 남아 있어야 거짓 통과가 아니다.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    })
+    await flush(400)
     await expectDragToastKept()
   })
 
@@ -1758,7 +1765,7 @@ describe('이동 창', () => {
     await showDragMoveToast()
     await pickFileTarget(user, '이동')
     await waitFor(() => expect(requested).toBe(1))
-    await expectDragToastKept()
+    await expectDragToastKeptAfterFailure()
   })
 
   test('창으로 복사에 성공해도 끌어 옮기기 토스트는 그대로 둔다', async () => {
@@ -1814,10 +1821,10 @@ describe('이동 창', () => {
     await showDragMoveToast()
     await bulkMoveToDocs(user)
     await waitFor(() => expect(requested).toBe(1))
-    await expectDragToastKept()
+    await expectDragToastKeptAfterFailure()
   })
 
-  // WP-1527: 이동 창에서 「새 폴더」로 만든 폴더 안으로 들어가 「여기로」 → 만든 폴더 id 가 이동 대상이다.
+  // WP-1527: 이동 창에서 「새 폴더」로 만든 폴더 안으로 들어가 「여기로 이동」 → 만든 폴더 id 가 이동 대상이다.
   // 보기 전용·보관 공간은 행 메뉴의 이동·복사가 막혀 창을 열 수 없으므로(DrivePage readOnly) 창 안의 버튼 숨김은 FolderPickerModal 테스트가 맡는다.
   test('이동 창에서 새 폴더를 만들면 그 폴더가 이동 대상이 된다', async () => {
     const state: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] }
@@ -1870,11 +1877,263 @@ describe('이동 창', () => {
     await user.click(within(picker).getByRole('button', { name: '2026 마케팅 자료' }))
     await user.click(await within(picker).findByRole('button', { name: '분기 보고서' }))
     const path = within(picker).getByTestId('folder-picker-path')
-    await waitFor(() => expect(path).toHaveTextContent('팀 공간/2026 마케팅 자료/분기 보고서'))
+    await waitFor(() => expect(path).toHaveTextContent('팀 공간2026 마케팅 자료분기 보고서'))
     await user.click(within(path).getByRole('button', { name: '2026 마케팅 자료' }))
-    expect(path).toHaveTextContent('팀 공간/2026 마케팅 자료')
+    expect(path).toHaveTextContent('팀 공간2026 마케팅 자료')
     await user.click(within(picker).getByTestId('folder-picker-confirm'))
     await waitFor(() => expect(moves).toEqual([{ targetParentId: 10 }]))
+  })
+
+  // WP-3315: 하위 폴더에서 연 이동 창은 그 폴더 경로에서 시작하고, 지금 위치라 이동이 꺼진다. 요청 모양은 그대로다.
+  test('하위 폴더에서 이동을 열면 그 경로에서 열리고, 루트를 골라 확정하면 targetFolderId null 로 요청한다', async () => {
+    const state: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt', folderId: 10 })] }
+    const moves: unknown[] = []
+    const { user } = await openDrive(() => state, {
+      search: '?folderId=10',
+      handlers: [
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }])),
+        http.patch(`${API}/files/20/move`, async ({ request }) => {
+          moves.push(await request.json())
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    // 상단 경로가 뜬 뒤(폴더 경로 조회 완료)에 연다.
+    await screen.findAllByText('문서함', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByRole('heading', { name: '이동' })).toBeInTheDocument()
+    expect(within(picker).getByTestId('folder-picker-file')).toHaveTextContent('memo.txt')
+    expect(within(picker).getByTestId('folder-picker-path')).toHaveTextContent('팀 공간문서함')
+    expect(within(picker).getByTestId('folder-picker-confirm')).toBeDisabled()
+    await user.click(within(picker).getByTestId('folder-picker-space-root'))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await waitFor(() => expect(moves).toEqual([{ targetFolderId: null }]))
+  })
+
+  // WP-3315: 복사는 지금 위치를 골라도 켜져 있다(이동만 끈다).
+  test('하위 폴더에서 복사를 열면 그 경로에서 열리고 「여기로 복사」가 켜져 있다', async () => {
+    const state: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt', folderId: 10 })] }
+    const { user } = await openDrive(() => state, {
+      search: '?folderId=10',
+      handlers: [http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }]))],
+    })
+    await screen.findAllByText('문서함', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await pickRowMenu(user, 'memo.txt', '복사')
+    const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByTestId('folder-picker-path')).toHaveTextContent('팀 공간문서함')
+    const confirm = within(picker).getByTestId('folder-picker-confirm')
+    expect(confirm).toHaveTextContent('여기로 복사')
+    expect(confirm).toBeEnabled()
+  })
+
+  // WP-3315: 「지금 위치」는 창을 연 시점의 폴더다 — 창이 열린 채 뒤로 가도 경로와 이동 끔 판정이 어긋나지 않는다.
+  test('이동 창이 열린 채 뒤로 가도 연 시점의 폴더에서는 「여기로 이동」이 꺼져 있다', async () => {
+    const root: Items = { folders: [createFolder({ id: 10, name: '문서함' })], files: [] }
+    const inside: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt', folderId: 10 })] }
+    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? inside : root), {
+      handlers: [http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }]))],
+    })
+    await user.click(await screen.findByRole('button', { name: '문서함' }))
+    await screen.findByText('memo.txt')
+    // 상단 경로가 뜬 뒤(폴더 경로 조회 완료)에 연다.
+    await screen.findAllByText('문서함')
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByTestId('folder-picker-confirm')).toBeDisabled()
+    act(() => window.history.back())
+    // 창 뒤의 목록이 루트로 바뀐 뒤에 판정한다.
+    await waitFor(() => expect(screen.queryByText('memo.txt', { selector: 'li *' })).not.toBeInTheDocument())
+    expect(within(picker).getByTestId('folder-picker-path')).toHaveTextContent('팀 공간문서함')
+    expect(within(picker).getByTestId('folder-picker-confirm')).toBeDisabled()
+  })
+
+  // WP-3315: 일괄 이동은 창을 연 시점의 선택(개수·본문)을 쓴다 — 뒤로 가면 화면 선택이 비워져 「0개 항목」·빈 이동이 됐었다.
+  test('일괄 이동 창이 열린 채 뒤로 가도 연 시점의 선택 개수를 보이고 그 항목을 옮긴다', async () => {
+    const root: Items = { folders: [createFolder({ id: 10, name: '문서함' })], files: [] }
+    const inside: Items = {
+      folders: [],
+      files: [createFile({ id: 20, name: 'memo.txt', folderId: 10 }), createFile({ id: 21, name: 'plan.txt', folderId: 10 })],
+    }
+    const moves: unknown[] = []
+    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? inside : root), {
+      handlers: [
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }])),
+        http.patch(`${API}/spaces/:sid/items/move`, async ({ request }) => {
+          moves.push(await request.json())
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '문서함' }))
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+    expect(within(picker).getByTestId('folder-picker-file')).toHaveTextContent('2개 항목')
+    await user.click(within(picker).getByTestId('folder-picker-space-root'))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await waitFor(() => expect(moves).toEqual([{ fileIds: [20, 21], folderIds: [], targetFolderId: null }]))
+    expect(await screen.findByText(/2개 항목을 「.+」(으)?로 옮겼습니다/)).toBeInTheDocument()
+  })
+
+  // WP-3315: 폴더 전환 중에는 이전 폴더의 행이 남는다 — 「지금 위치」는 주소가 아니라 항목이 놓인 폴더다.
+  test('폴더 전환 중 남아 있는 이전 폴더 행에서 이동을 열면 그 항목의 폴더가 지금 위치다', async () => {
+    const listing = gate()
+    const root: Items = { folders: [createFolder({ id: 10, name: '문서함' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(root, {
+      handlers: [
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }])),
+        http.get(`${API}/spaces/:sid/items`, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('parentId') !== '10') return HttpResponse.json(root)
+          await listing.promise
+          return HttpResponse.json({ folders: [], files: [] })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '문서함' }))
+    // 상단 경로(지금 폴더 10)가 뜬 뒤에 남아 있는 루트 행에서 연다.
+    await screen.findByTestId('drive-crumb-10')
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByTestId('folder-picker-path')).toHaveTextContent(/^팀 공간$/)
+    expect(within(picker).getByTestId('folder-picker-confirm')).toBeDisabled()
+    listing.release()
+  })
+
+  /** 행 체크박스로 파일을 고른다. */
+  async function selectFiles(user: ReturnType<typeof renderScreen>['user'], ...names: string[]) {
+    for (const name of names) await user.click(await screen.findByRole('checkbox', { name: `${name} 선택` }))
+  }
+
+  // 공간마다 다른 목록 — 2번 공간에서 1번 공간으로 옮겨 간 뒤 뒤로 가 공간 전환을 만든다.
+  async function openSpace1FromSpace2() {
+    const { user } = renderDrivePage(2, {
+      extra: <Link to="/drive/spaces/1">1번 공간</Link>,
+      handlers: [
+        http.get(`${API}/spaces/:sid/items`, ({ params }) =>
+          HttpResponse.json({ folders: [], files: [createFile({ id: Number(params.sid) * 100, name: `space${String(params.sid)}.txt` })] }),
+        ),
+        ...driveBaseHandlers({ items: { folders: [], files: [] } }),
+      ],
+    })
+    await screen.findByText('space2.txt', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('link', { name: '1번 공간' }))
+    await screen.findByText('space1.txt')
+    return user
+  }
+
+  /** 창이 열린 채 뒤로 가 공간이 바뀌면 창이 닫힌다. */
+  async function expectPickerClosedOnBack() {
+    await screen.findByTestId('folder-picker')
+    act(() => window.history.back())
+    expect(await screen.findByText('space2.txt')).toBeInTheDocument()
+    expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument()
+  }
+
+  test('이동 창이 열린 채 공간이 바뀌면 닫는다', async () => {
+    const user = await openSpace1FromSpace2()
+    await pickRowMenu(user, 'space1.txt', '이동')
+    await expectPickerClosedOnBack()
+  })
+
+  test('일괄 이동 창이 열린 채 공간이 바뀌면 닫는다', async () => {
+    const user = await openSpace1FromSpace2()
+    await selectFiles(user, 'space1.txt')
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    await expectPickerClosedOnBack()
+  })
+
+  test('복사가 실패하면 창이 남고, 다시 고른 위치로 성공하면 닫힌다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state), {
+      handlers: [
+        http.post(`${API}/files/20/copy`, async ({ request }) => {
+          const { targetFolderId } = (await request.json()) as { targetFolderId: number | null }
+          return targetFolderId == null
+            ? HttpResponse.json({ message: '같은 이름의 파일이 있습니다' }, { status: 409 })
+            : HttpResponse.json(createFile({ id: 21, name: 'memo.txt' }))
+        }),
+      ],
+    })
+    await pickRowMenu(user, 'memo.txt', '복사')
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    expect(await screen.findByText('같은 이름의 파일이 있습니다')).toBeInTheDocument()
+    await flush(50)
+    expect(screen.getByTestId('folder-picker')).toBeInTheDocument()
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
+  })
+
+  test('일괄 이동이 실패하면 창과 선택이 남는다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [http.patch(`${API}/spaces/:sid/items/move`, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))],
+    })
+    await selectFiles(user, 'memo.txt')
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
+    await flush(50)
+    expect(screen.getByTestId('folder-picker')).toBeInTheDocument()
+    await user.click(within(picker).getByRole('button', { name: '취소' }))
+    expect(screen.getByTestId('bulk-toolbar')).toHaveTextContent('선택 1개')
+  })
+
+  /** 두 파일을 골라 일괄 이동 창을 연 뒤, 다른 사람이 remaining 만 남긴 것처럼 목록을 다시 불러온다. */
+  async function openBulkThenRemoveOthers(remaining: DriveFile[]) {
+    const state: Items = {
+      folders: [createFolder({ id: 10, name: '문서' })],
+      files: [createFile({ id: 20, name: 'memo.txt' }), createFile({ id: 21, name: 'plan.txt' })],
+    }
+    const moves: unknown[] = []
+    const view = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state), {
+      handlers: [
+        http.patch(`${API}/spaces/:sid/items/move`, async ({ request }) => {
+          moves.push(await request.json())
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await selectFiles(view.user, 'memo.txt', 'plan.txt')
+    await view.user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    state.files = remaining
+    await act(() => view.queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(SPACE_ID) }))
+    await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
+    expect(within(picker).getByTestId('folder-picker-file')).toHaveTextContent('2개 항목')
+    await view.user.click(within(picker).getByRole('button', { name: '문서' }))
+    await view.user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
+    return moves
+  }
+
+  test('일괄 이동 창이 열린 사이 사라진 항목은 빼고 옮긴다', async () => {
+    const moves = await openBulkThenRemoveOthers([createFile({ id: 21, name: 'plan.txt' })])
+    expect(moves).toEqual([{ fileIds: [21], folderIds: [], targetFolderId: 10 }])
+    expect(await screen.findByText(/1개 항목을 「문서」(으)?로 옮겼습니다/)).toBeInTheDocument()
+  })
+
+  test('일괄 이동 창의 항목이 모두 사라졌으면 요청 없이 닫고 알린다', async () => {
+    const moves = await openBulkThenRemoveOthers([])
+    expect(await screen.findByText('옮길 항목이 이미 삭제되었거나 다른 곳으로 옮겨졌습니다.')).toBeInTheDocument()
+    expect(moves).toEqual([])
+  })
+
+  test('일괄 이동 창에서 고른 폴더는 들어갈 수 없다', async () => {
+    const { user } = await openDrive({ folders: [createFolder({ id: 10, name: '문서' }), createFolder({ id: 11, name: '자료' })], files: [] })
+    await user.click(await screen.findByRole('checkbox', { name: '문서 선택' }))
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    expect(within(picker).getByRole('button', { name: '문서' })).toBeDisabled()
+    expect(within(picker).getByRole('button', { name: '자료' })).toBeEnabled()
   })
 
   // #319: 폴더 선택 창은 Esc·바깥(오버레이) 누름으로 닫힌다(shadcn Dialog).
@@ -1938,7 +2197,7 @@ describe('썸네일', () => {
       await user.click(screen.getByTestId('drive-root'))
       await screen.findByText('broken.png')
     }
-    await act(() => new Promise((r) => setTimeout(r, 50)))
+    await flush(50)
     expect(thumbs).toBe(1)
   })
 })
