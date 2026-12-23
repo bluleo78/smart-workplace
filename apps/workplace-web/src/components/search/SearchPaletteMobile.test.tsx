@@ -3,14 +3,17 @@
 // 휴대폰 뷰포트는 파일 맨 위에서 한 번 정한다(matchMedia 결과가 파일 안에서 캐시된다). 데스크톱 동작은 SearchPalette.test.tsx 가 지킨다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { Suspense } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { HelpPanelProvider } from '@/components/help/HelpPanelContext'
 import { Page } from '@/components/layout/Page'
 import { MobileListHeader } from '@/components/mobile/MobileListHeader'
 import { ChatSessionContext } from '@/hooks/chat-session-context'
 import { hasLiveStateMark } from '@/lib/historyParam'
-import { settleHistory } from '@/test/history'
+import { goBack, settleHistory } from '@/test/history'
+import { clearLocationHold, Gate, holdLocation } from '@/test/holdLocation'
 import { renderScreen } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
 
@@ -74,6 +77,8 @@ beforeEach(() => {
   ai.value = null
   localStorage.clear()
 })
+
+afterEach(() => clearLocationHold())
 
 test('탭 첫 화면 목록 헤더 — 🔍 → 「?」 → 알림 벨 순서이고, 벨을 숨긴 화면에는 🔍·「?」도 없다', async () => {
   const { unmount } = renderHelpScreen(<MobileListHeader title="대화" />, { path: '/chat', handlers: emptyApis() })
@@ -203,4 +208,45 @@ test('「AI에게 검색 요청하기」는 검색 항목을 걷어 낸 뒤에 A
   // AI 시트는 검색 항목이 빠진 뒤(열기 전 항목으로 돌아온 뒤)에 열린다 — 먼저 열면 AI 항목까지 함께 되돌려진다.
   await waitFor(() => expect(open).toHaveBeenCalledWith('side'))
   expect(atOpen).toEqual([{ idx: before, mark: false }])
+})
+
+/** 다른 화면으로 옮기는 단추. */
+function Leave() {
+  const navigate = useNavigate()
+  return <button onClick={() => navigate('/other')}>다른 화면</button>
+}
+
+test('위치가 따라오기 전에 뒤로 가도 AI 시트를 한 번 연다', async () => {
+  const atOpen: { idx: number | undefined; mark: boolean }[] = []
+  const open = vi.fn(() => atOpen.push({ idx: historyIdx(), mark: hasLiveStateMark(SEARCH_PALETTE_HISTORY_KEY) }))
+  ai.value = { mode: 'closed', open, dismiss: vi.fn() }
+  const { user, location } = renderHelpScreen(
+    <ChatSessionContext.Provider value={{ newSession: vi.fn(), submitQuery: vi.fn().mockResolvedValue(true) } as never}>
+      <Suspense fallback={null}>
+        <Shell />
+        <Leave />
+        <Gate />
+      </Suspense>
+    </ChatSessionContext.Provider>,
+    { path: '/chat', handlers: emptyApis() },
+  )
+  const before = historyIdx()
+  const release = holdLocation()
+  // 붙든 동안의 클릭은 async act 로 — 동기 act 안에서 멈춘 transition 이 있으면 뒤 렌더가 act 큐에 갇힌다.
+  await act(async () => void fireEvent.click(screen.getByTestId('mobile-search-button')))
+  const input = await screen.findByTestId('global-search-input')
+  await act(async () => void fireEvent.change(input, { target: { value: '배포' } }))
+  const askAi = await screen.findByTestId('global-search-ask-ai')
+  await act(async () => void fireEvent.click(askAi))
+  await act(settleHistory)
+  expect(open).not.toHaveBeenCalled()
+
+  await act(goBack)
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(atOpen).toEqual([{ idx: before, mark: false }])
+
+  await release()
+  await user.click(screen.getByRole('button', { name: '다른 화면' }))
+  await waitFor(() => expect(location()).toBe('/other'))
+  expect(open).toHaveBeenCalledTimes(1)
 })

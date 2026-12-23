@@ -14,9 +14,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useLocation } from 'react-router-dom';
 
 import { SIDE_DEFAULT_WIDTH, SIDE_MAX_WIDTH, SIDE_MIN_WIDTH } from '@/components/ai/aiSidePanelWidth';
+import { useAfterEntryWithdrawn } from '@/hooks/useAfterEntryWithdrawn';
 import { useTriggerActivity } from '@/hooks/useChatStreams';
 import { useHistoryParam, useStripStaleStateMark } from '@/hooks/useHistoryParam';
 import { getIsMobile, useIsMobile } from '@/hooks/useIsMobile';
@@ -24,7 +24,7 @@ import { type AiActivity } from '@/lib/ai/aiActivity';
 import { chatStreams } from '@/lib/ai/chatStreams';
 import { type PromptSeed } from '@/lib/ai/promptSeed';
 import { clampWidth } from '@/lib/clampWidth';
-import { hasLiveStateMark, isHistoryEntryWithdrawn } from '@/lib/historyParam';
+import { hasLiveStateMark } from '@/lib/historyParam';
 import { isAiToggleKey } from '@/lib/platform';
 import type { AiHelpContext } from '@/types/aiScreenContext';
 
@@ -167,20 +167,17 @@ export function AIAssistantProvider({ children, hotkeysEnabled }: { children: Re
   const close = useCallback(() => transition('closed'), [transition]);
 
   // WP-1511 closeThen — 휴대폰은 close() 가 히스토리 항목을 걷는 중이라 그 뒤(위치 key 가 따라온 뒤)에 action 을 불러야 한다.
-  // MobileHelpSheet 의 pendingAi 와 같은 판정(isHistoryEntryWithdrawn): 닫힘 + AI 표식 없음 + 브라우저의 key 가 렌더한 위치 key 와 같음. 타이머로 추정하지 않는다.
-  const pendingAfterClose = useRef<(() => void) | null>(null);
-  const { key: locationKey } = useLocation();
-  useEffect(() => {
-    const action = pendingAfterClose.current;
-    if (!action || mode !== 'closed' || !isHistoryEntryWithdrawn(AI_HISTORY_KEY, locationKey)) return;
-    pendingAfterClose.current = null;
-    action();
-  }, [mode, locationKey]);
+  // 닫힘 + 걷힘 판정은 useAfterEntryWithdrawn 이 한다. 타이머로 추정하지 않는다.
+  const [pendingAfterClose, setPendingAfterClose] = useState<{ run: () => void } | null>(null);
+  useAfterEntryWithdrawn(AI_HISTORY_KEY, pendingAfterClose != null && mode === 'closed', () => {
+    setPendingAfterClose(null);
+    pendingAfterClose?.run();
+  });
   const closeThen = useCallback(
     (action: () => void) => {
       const cur = latestRef.current;
       if (cur.mode === 'fullscreen' && getIsMobile()) {
-        pendingAfterClose.current = action;
+        setPendingAfterClose({ run: action });
         transition('closed');
       } else if (cur.mode === 'fullscreen') {
         // 데스크톱 전체 화면 — 옆 패널로 내려 화면이 보이게 한 뒤, 다음 프레임에(레이아웃이 바뀐 뒤) 한다.

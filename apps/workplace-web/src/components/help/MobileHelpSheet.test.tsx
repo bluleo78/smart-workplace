@@ -2,12 +2,14 @@
 // 한 번에 하나는 양쪽 방향을 다 본다: 도움말이 열린 채 AI 가 열리면 도움말을 닫고, AI 가 열린 채 도움말을 열면 AI 를 닫는다.
 // 둘 다 히스토리 항목(뒤로 가기 = 닫기)을 가지므로, 닫은 쪽 항목이 걷힌 뒤 남은 쪽이 열려 있어야 한다(뒤로 가기가 엇갈리지 않게).
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { Suspense } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AIAssistantProvider, useAssistant } from '@/components/ai/AIAssistantContext'
 import { AiScreenContextProvider } from '@/components/ai/screen-context/AiScreenContextProvider'
 import { MobileHelpButton } from '@/components/mobile/MobileHelpButton'
-import { settleHistory } from '@/test/history'
+import { goBack, settleHistory } from '@/test/history'
+import { clearLocationHold, Gate, holdLocation } from '@/test/holdLocation'
 import { helpBundleHandlers, helpSearchHandler } from '@/test/kits/help/helpBundleKit'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -50,6 +52,8 @@ async function openSheet() {
 }
 
 describe('MobileHelpSheet', () => {
+  afterEach(() => clearLocationHold())
+
   it('열면 전체 화면 시트에 도움말을 보이고, ✕ 로 닫힌다', async () => {
     const { user } = renderScreen(ui, { path: '/', handlers: helpBundleHandlers() })
     await openSheet()
@@ -221,5 +225,33 @@ describe('MobileHelpSheet', () => {
     expect(seed.text).toBe('위젯')
     expect(seed.send).toBe(true)
     expect(seed.help.query).toBe('위젯')
+  })
+
+  it('위치가 따라오기 전에 뒤로 가도 AI 가 열리고, 다시 뒤로 가면 AI 만 닫힌다', async () => {
+    renderScreen(
+      <Suspense fallback={null}>
+        {ui}
+        <Gate />
+      </Suspense>,
+      { path: '/', handlers: helpBundleHandlers() },
+    )
+    const release = holdLocation()
+    await openSheet()
+    // 붙든 동안의 클릭은 async act 로 — 동기 act 안에서 멈춘 transition 이 있으면 뒤 렌더가 act 큐에 갇힌다.
+    const askAi = screen.getByRole('button', { name: '✦ AI에게 묻기' })
+    await act(async () => void fireEvent.click(askAi))
+    await act(settleHistory)
+    expect(screen.getByTestId('ai-mode')).toHaveTextContent('closed')
+
+    await act(goBack)
+    await waitFor(() => expect(screen.getByTestId('ai-mode')).toHaveTextContent('fullscreen'))
+    await release()
+    expect(screen.getByTestId('ai-mode')).toHaveTextContent('fullscreen')
+
+    await act(goBack)
+    await waitFor(() => expect(screen.getByTestId('ai-mode')).toHaveTextContent('closed'))
+    await act(settleHistory)
+    expect(screen.queryByTestId('help-sheet')).toBeNull()
+    expect(screen.getByTestId('help-open')).toHaveTextContent('closed')
   })
 })

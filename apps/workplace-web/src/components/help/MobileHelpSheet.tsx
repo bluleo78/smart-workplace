@@ -9,13 +9,13 @@
 // 모달 대화상자(Radix)로 그린다 — 그림 확대 대화상자·⌄ 목록 팝오버·경로 「…」 메뉴가 시트 위에 뜨고, 포커스가 시트 안에 갇힌다.
 // 대화상자가 열려 있으면 `?` 단축키는 무시되므로(isHelpShortcut) 휴대폰 시트는 ✕·뒤로 가기로 닫는다.
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { useCallback, useEffect, useRef } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { AI_HISTORY_KEY, useAssistant } from '@/components/ai/AIAssistantContext'
 import { RawSheetContent, RawSheetRoot } from '@/components/mobile/RawSheetContent'
+import { useAfterEntryWithdrawn } from '@/hooks/useAfterEntryWithdrawn'
 import { useSheetHistory } from '@/hooks/useSheetHistory'
-import { hasLiveStateMark, isHistoryEntryWithdrawn } from '@/lib/historyParam'
+import { hasLiveStateMark } from '@/lib/historyParam'
 import type { AiHelpContext } from '@/types/aiScreenContext'
 
 import { useHelpPanel } from './HelpPanelContext'
@@ -38,10 +38,9 @@ export function MobileHelpSheet() {
 
   useSheetHistory({ historyKey: HISTORY_KEY, open: visible, hasContent: false, onClose: () => setOpen(false), onBlockedBack: noop })
 
-  // 도움말 항목이 걷힌 뒤 열 AI(①·③). ③ 「AI에게 묻기」면 보낼 질의와 넘길 도움말 문맥(help)을 함께 든다(WP-1511) —
+  // 도움말 항목이 걷힌 뒤 열 AI(①·③). ask 는 ③ 「AI에게 묻기」의 보낼 질의와 넘길 도움말 문맥(help)이고 ①은 null 이다(WP-1511) —
   // 도움말이 닫히면 AI 화면 참고의 도움말 층이 풀리므로, 닫기 전에 값을 챙겨 두었다가 AI 를 열며 넘긴다.
-  const pendingAi = useRef(false)
-  const pendingAsk = useRef<{ query: string; help: AiHelpContext | null } | null>(null)
+  const [pendingAi, setPendingAi] = useState<{ ask: { query: string; help: AiHelpContext | null } | null } | null>(null)
 
   // 한 번에 하나 — 어느 쪽이 나중에 열렸는지 기억해 닫을 쪽을 고른다.
   const lastOpened = useRef<'help' | 'ai' | null>(null)
@@ -60,30 +59,28 @@ export function MobileHelpSheet() {
       // 도움말을 닫는 뒤로 가기가 그 위 AI 항목까지 걷고 나면 아래 효과가 AI 를 다시 연다.
       // AI 가 항목 없이 열렸으면(브라우저 기록에도 AI 표식이 없음) 기다릴 것 없이 바로 같은 순서를 밟는다 — 걷는 것은 도움말 항목뿐이다.
       // 기록에는 AI 표식이 있는데 라우터 위치가 아직 따라오지 않았으면(push 직후 렌더) historyOpen 이 켜질 때까지 기다린다.
-      pendingAi.current = true
+      // 이 이펙트는 AI·도움말의 열림 변화에 맞추는 자리라, 함께 부르는 닫기와 같은 커밋에 미룬 일을 남긴다.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPendingAi({ ask: null })
       ai.dismiss()
       setOpen(false)
     }
   }, [open, aiOpen, ai, setOpen])
 
   // 도움말 항목이 걷혔으면 미뤄 둔 AI 를 연다. 걷을 항목이 없었으면(새로고침 뒤 등) 바로 연다.
-  // 브라우저가 이미 돌아갔어도 라우터 위치가 따라오기 전이면(isHistoryEntryWithdrawn) 기다린다 — AI 의 히스토리 push 는
-  // 낡은 위치에서 부르면 아무 일도 하지 않아(useHistoryParam 스냅숏 검사) 뒤로 가기로 닫히지 않는 AI 가 된다.
-  const { key } = useLocation()
-  useEffect(() => {
-    if (!pendingAi.current || open || !isHistoryEntryWithdrawn(HISTORY_KEY, key)) return
-    pendingAi.current = false
-    const ask = pendingAsk.current
-    pendingAsk.current = null
+  // 라우터 위치가 따라오기 전에는 기다린다 — AI 의 히스토리 push 는 낡은 위치에서 부르면 아무 일도 하지 않아
+  // (useHistoryParam 스냅숏 검사) 뒤로 가기로 닫히지 않는 AI 가 된다.
+  useAfterEntryWithdrawn(HISTORY_KEY, pendingAi != null && !open, () => {
+    setPendingAi(null)
+    const ask = pendingAi?.ask
     // 묻기면 질의를 바로 보내고(질의가 없으면 입력창 포커스만) 도움말 문맥을 잃지 않게 넘긴다. ①은 그냥 연다.
     if (ask) ai.askWithPrompt(ask.query, { send: ask.query !== '', help: ask.help })
     else ai.open('side')
-  }, [key, open, ai])
+  })
 
   // ③ 「✦ AI에게 묻기」 — 도움말을 먼저 닫고 AI 는 미룬다.
   const askAi = useCallback((ask: { query: string; help: AiHelpContext | null }) => {
-    pendingAsk.current = ask
-    pendingAi.current = true
+    setPendingAi({ ask })
     setOpen(false)
   }, [setOpen])
 
