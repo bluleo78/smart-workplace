@@ -32,6 +32,14 @@ export function useAppHosts(): readonly string[] {
   return useSyncExternalStore(subscribeAppHosts, currentAppHosts, currentAppHosts)
 }
 
+const noAppHosts = () => null
+
+/** 앱 링크를 다루는 본문만 호스트를 따른다 — 끄면 늘 null 이라 호스트가 바뀌어도 다시 그리지 않는다(WP-3174). */
+export function useAppHostsWhen(enabled: boolean): readonly string[] | null {
+  const snapshot = enabled ? currentAppHosts : noAppHosts
+  return useSyncExternalStore(subscribeAppHosts, snapshot, snapshot)
+}
+
 /** 메일 작성창의 앱 호스트 — 공개 호스트가 정해지면 그것만 남도록 다시 그린다(WP-3173). */
 export function useMailAppHosts(): readonly string[] {
   return useSyncExternalStore(subscribeAppHosts, mailAppHosts, mailAppHosts)

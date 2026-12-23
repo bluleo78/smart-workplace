@@ -1,16 +1,12 @@
 // 메일 앱 링크 칩 노드뷰(WP-3173) — 보는 사람 권한으로 받은 카드로 제목을 그린다. 제목은 이 화면에만 있고 문서·HTML·text 에는 주소만 있다.
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
 
-import { type AppLinkCard, isAppLinkDenied } from '@/api/appLinks';
+import { isAppLinkDenied } from '@/api/appLinks';
 import { AppLinkChipLabel } from '@/components/links/AppLinkChipLabel';
+import { shownKind } from '@/components/links/shownKind';
 import { useAppLinkCard, useMailAppHosts } from '@/hooks/queries/useAppLinks';
 import { APP_LINK_KIND_LABEL, type AppLink, parseAppLink } from '@/lib/appLinks';
 import { cn } from '@/lib/utils';
-
-/** 화면에 보일 종류 — 폴더를 공유한 링크(SHARE)는 아이콘·이름 모두 폴더로 본다. */
-function shownKind(link: AppLink, card: AppLinkCard): AppLink['kind'] {
-  return link.kind === 'SHARE' && card.shareTarget === 'FOLDER' ? 'FOLDER' : link.kind;
-}
 
 /** 제목을 보일 수 없을 때(받는 중·볼 수 없음·조회 실패) — 주소 글자 그대로. */
 function AddressText({ href, selected }: { href: string; selected: boolean }) {

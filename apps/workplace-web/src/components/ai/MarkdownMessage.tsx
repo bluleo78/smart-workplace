@@ -2,9 +2,14 @@ import { type ReactNode, useMemo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { Link, useInRouterContext, useLocation } from 'react-router-dom'
 
+import { AppLinkAnchor } from '@/components/links/AppLinkAnchor'
+import { createAppLinkChipGate } from '@/components/links/appLinkChipCap'
 import { mentionSeg, parseMessageSegments, type RenderMention } from '@/components/mentions/parseMessageSegments'
 import type { MentionUser } from '@/components/mentions/types'
+import { useAppHostsWhen } from '@/hooks/queries/useAppLinks'
 import { chatLinkSessionId, isInternalHref, withChatParam } from '@/lib/aiChatLink'
+import { type AppHosts, parseAppLink } from '@/lib/appLinks'
+import { cutBareUrl, hasSuffixMark, isBareLink } from '@/lib/bareLink'
 import { BODY_CODE_SIZE_CLASS, BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { mayContainIssueKey, type RenderIssueRef, splitIssueKeys } from '@/lib/issueKeyRefs'
 import { markdownBasePlugins } from '@/lib/markdownBasePlugins'
@@ -99,23 +104,92 @@ function splitIssueKeyTokens(node: HastNode) {
 const splitMentionPlugin = () => splitMentionTokens
 const splitIssueKeyPlugin = () => splitIssueKeyTokens
 
+/**
+ * GFM 자동 링크는 뒤에 붙여 쓴 조사·괄호까지 주소로 삼는다(「…/issues/1에서」) — 앱 링크면 주소 부분(cutBareUrl)만 링크로 두고
+ * 나머지는 글자로 돌려준다. 뒤에 이어 붙은 주소도 같은 방법으로 나누며 글자를 잃지 않는다. 나눌 것이 없으면 null(외부 주소는 그대로).
+ * 인코딩되지 않은 글자를 봐야 해서 href 가 아니라 링크 글자를 나눈다.
+ */
+function splitTrailingSuffix(node: HastNode, text: string, appHosts: AppHosts): HastNode[] | null {
+  if (!hasSuffixMark(text)) return null
+  const url = cutBareUrl(text)
+  if (!hasSuffixMark(text.slice(url.length)) || !parseAppLink(url, appHosts)) return null
+  const out: HastNode[] = []
+  let pos = 0
+  for (const match of text.matchAll(/https?:\/\//g)) {
+    if (match.index < pos) continue
+    const value = cutBareUrl(text.slice(match.index))
+    if (match.index > pos) out.push({ type: 'text', value: text.slice(pos, match.index) })
+    out.push({ ...node, properties: { ...node.properties, href: value }, children: [{ type: 'text', value }] })
+    pos = match.index + value.length
+  }
+  if (pos < text.length) out.push({ type: 'text', value: text.slice(pos) })
+  return out
+}
+
+/**
+ * 칩이 될 링크에 표식을 단다(WP-3174) — 글자가 주소 그대로인 앱 링크만(라벨·서식·이미지를 붙인 링크는 쓴 사람의 말이라 그대로),
+ * 문서 순서로 상한까지. 그리는 중에 세지 않고 트리에서 정해, 다시 그려도 결과가 같고 components 를 바꾸지 않아도 된다.
+ * 주소 뒤에 붙은 조사는 먼저 떼어 내고(splitTrailingSuffix), 상한은 떼어 낸 주소로 센다.
+ */
+function markAppLinkChips(appHosts: AppHosts) {
+  return () => (tree: HastNode) => {
+    const allow = createAppLinkChipGate(appHosts)
+    const mark = (node: HastNode) => {
+      const href = node.properties?.href
+      const text = node.children?.[0]?.value
+      if (typeof href === 'string' && text && allow(href)) node.properties = { ...node.properties, dataAppLinkChip: true }
+    }
+    const walk = (node: HastNode) => {
+      const kids = node.children
+      if (!kids) return
+      // 문서 순서로 돌며 조사를 떼어 내 나뉜 링크 자리만 제자리에서 바꾼다.
+      for (let i = 0; i < kids.length; i++) {
+        const child = kids[i]
+        if (child.tagName !== 'a') {
+          walk(child)
+          continue
+        }
+        const href = child.properties?.href
+        const only = child.children?.length === 1 ? child.children[0] : undefined
+        if (typeof href !== 'string' || only?.type !== 'text' || !isBareLink(href, only.value ?? '')) {
+          walk(child)
+          continue
+        }
+        const parts = splitTrailingSuffix(child, only.value ?? '', appHosts)
+        if (!parts) {
+          mark(child)
+          continue
+        }
+        parts.filter((part) => part.tagName === 'a').forEach(mark)
+        kids.splice(i, 1, ...parts)
+        i += parts.length - 1
+      }
+    }
+    walk(tree)
+  }
+}
+
 /** 쓸 rehype 단계 묶음 — 멘션·이슈 키 나누기는 본문에 그 글자가 있을 수 있을 때만 끼운다(useMemo 로 조합이 바뀔 때만 새 배열). */
-function rehypePluginsFor(withMention: boolean, withIssue: boolean, figureId: string | null | undefined) {
+function rehypePluginsFor(withMention: boolean, withIssue: boolean, figureId: string | null | undefined, chipHosts: AppHosts | null) {
   return [
     ...REHYPE_PLUGINS,
     ...(withMention ? [splitMentionPlugin] : []),
     ...(withIssue ? [splitIssueKeyPlugin] : []),
     // figureId 는 도움말 답(helpAnswer)일 때만 string|null 이다 — undefined 면 도움말 답이 아니라 끼우지 않는다.
     ...(figureId !== undefined ? [markFirstFigure(figureId)] : []),
+    ...(chipHosts ? [markAppLinkChips(chipHosts)] : []),
   ]
 }
+
+/** 답·본문 링크 모양. */
+const LINK_CLASS_NAME = 'text-primary underline'
 
 /** 새 탭 링크 — 외부 링크와 라우터 밖(정적 렌더) 링크 공용. */
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
   // 주소가 비었으면(help:·figure:·dialog:·manual-gap: 표식을 helpAnswer 없이 그려 기본 변환이 주소를 지운 경우) 빈 링크 대신 글자만 남긴다.
   if (!href) return <>{children}</>
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="text-primary underline">
+    <a href={href} target="_blank" rel="noreferrer" className={LINK_CLASS_NAME}>
       {children}
     </a>
   )
@@ -133,7 +207,7 @@ function AiLink({ href, children, onPageLink }: { href?: string; children?: Reac
   if (!inRouter || !isInternalHref(href)) return <ExternalLink href={href}>{children}</ExternalLink>
   const chatId = chatLinkSessionId(href)
   return chatId ? <ChatLink id={chatId}>{children}</ChatLink> : (
-    <Link to={href} onClick={onPageLink} data-testid="markdown-internal-link" className="text-primary underline">
+    <Link to={href} onClick={onPageLink} data-testid="markdown-internal-link" className={LINK_CLASS_NAME}>
       {children}
     </Link>
   )
@@ -148,10 +222,25 @@ function ChatLink({ id, children }: { id: string; children?: ReactNode }) {
       replace
       state={location.state}
       data-testid="markdown-internal-link"
-      className="text-primary underline"
+      className={LINK_CLASS_NAME}
     >
       {children}
     </Link>
+  )
+}
+
+/**
+ * 앱 링크 칩을 켠 본문의 링크(WP-3174) — markAppLinkChips 가 표식을 단 링크만 칩이다.
+ * 칩은 새 탭 링크를 감싸지 않고 대신 그려 밑줄·글자색이 섞이지 않는다. 모듈 범위에 두어 components 를 다시 만들어도 칩이 다시 마운트되지 않는다.
+ */
+const AppLinkOrExternal: NonNullable<Components['a']> = ({ node, href, children }) => {
+  const link = <ExternalLink href={href}>{children}</ExternalLink>
+  return href && node?.properties?.dataAppLinkChip ? (
+    <AppLinkAnchor href={href} className={LINK_CLASS_NAME}>
+      {children}
+    </AppLinkAnchor>
+  ) : (
+    link
   )
 }
 
@@ -272,6 +361,7 @@ export function MarkdownMessage({
   renderIssueRef,
   helpAnswer,
   bodyText,
+  appLinkChips,
 }: {
   children: string
   className?: string
@@ -280,6 +370,8 @@ export function MarkdownMessage({
    * 제목·코드·표도 그 크기에 비례한다. 없으면(AI 패널·도움말·새 소식 등) 지금처럼 14px 고정.
    */
   bodyText?: boolean
+  /** WP-3174: 주소 그대로인 앱 링크를 보는 사람 권한의 제목 칩으로 보인다(이슈 본문). 기본은 끔 — 주소 글자 그대로. internalLinks 를 켜면 그 링크 규칙이 앞선다. */
+  appLinkChips?: boolean
   renderImage?: (props: { src?: string; alt?: string }) => ReactNode
   /** WP-1009: 채팅의 AI 글·이슈 코멘트(WP-1093) — 멘션 토큰 <@id> 를 사람 글과 같은 칩으로 그린다(이름·종류는 mentions). 없으면 토큰을 다루지 않는다. */
   mentions?: MentionUser[]
@@ -330,17 +422,23 @@ export function MarkdownMessage({
           },
         } as Components)
       : withMentions
+    const withAppLinks: Components = appLinkChips ? { ...withIssueRefs, a: AppLinkOrExternal } : withIssueRefs
     const withLinks: Components = internalLinks
-      ? { ...withIssueRefs, a: ({ href, children: c }) => <AiLink href={href} onPageLink={onPageLink}>{c}</AiLink> }
-      : withIssueRefs
+      ? { ...withAppLinks, a: ({ href, children: c }) => <AiLink href={href} onPageLink={onPageLink}>{c}</AiLink> }
+      : withAppLinks
     return actions ? withHelpAnswerComponents(withLinks) : withLinks
-  }, [bodyText, renderImage, internalLinks, onPageLink, mentionById, renderMention, renderIssueRef, actions])
+  }, [bodyText, appLinkChips, renderImage, internalLinks, onPageLink, mentionById, renderMention, renderIssueRef, actions])
   const withMention = !!renderMention && body.includes('<@')
   // 이슈 키가 있을 수도 없으면 나누기 단계를 끼우지 않는다(대부분의 글). 원문은 서식 기호(`_WP-12_`)가 섞여 있어
   // 경계를 보지 않는 느슨한 후보로만 거른다 — 정확한 판정은 글자 조각마다 splitIssueKeyTokens 가 한다.
   const withIssue = !!renderIssueRef && mayContainIssueKey(body)
   const figureId = parsed ? parsed.figureId : undefined
-  const rehypePlugins = useMemo(() => rehypePluginsFor(withMention, withIssue, figureId), [withMention, withIssue, figureId])
+  // 공개 앱 호스트가 늦게 오면 표식을 다시 단다. 칩을 켜지 않은 본문은 단계를 끼우지 않는다.
+  const chipHosts = useAppHostsWhen(!!appLinkChips)
+  const rehypePlugins = useMemo(
+    () => rehypePluginsFor(withMention, withIssue, figureId, chipHosts),
+    [withMention, withIssue, figureId, chipHosts],
+  )
   const helpValue = useMemo(() => (actions && parsed ? { actions, sourceId: parsed.sourceId } : null), [actions, parsed])
   const content = (
     <div

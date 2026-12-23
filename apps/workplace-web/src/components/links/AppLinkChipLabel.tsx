@@ -1,6 +1,6 @@
 import { Lock } from 'lucide-react';
 
-import { APP_LINK_KIND_ICON } from '@/components/wiki/wikiAppLinkChips';
+import { APP_LINK_KIND_ICON } from '@/components/links/appLinkKindIcon';
 import { APP_LINK_KIND_LABEL, type AppLink } from '@/lib/appLinks';
 
 interface AppLinkChipLabelProps {

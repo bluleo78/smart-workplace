@@ -8,9 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 
 import type { AppLinkCard } from '@/api/appLinks'
+import { MAX_APP_LINK_CHIPS } from '@/components/links/appLinkChipCap'
 
 import { lucideSvg } from './lucideSvg'
-import { appLinkChipsKey, appLinkChipTargets, chipSource, collectAppLinkRanges, MAX_WIKI_APP_LINK_CHIPS, refreshAppLinkChips, WikiAppLinkChips } from './wikiAppLinkChips'
+import { appLinkChipsKey, appLinkChipTargets, chipSource, collectAppLinkRanges, refreshAppLinkChips, WikiAppLinkChips } from './wikiAppLinkChips'
 
 // 노트 본문 앱 링크 칩(WP-1147) — 어느 글자가 칩이 되는지, 받은 카드로만 칩을 그리고 원래 글자를 숨기는지, 편집 중 커서가 닿으면
 // 원래 글자를 드러내는지, 칩이 공유 문서(Yjs)에 들어가지 않는지 브라우저 없이 본다.
@@ -102,10 +103,10 @@ describe('collectAppLinkRanges — 칩이 되는 글자', () => {
 
 describe('appLinkChipTargets — 카드를 받을 대상', () => {
   it('같은 대상은 한 번, 문서 순서로 상한까지이고 대상이 그대로면 같은 배열이다', () => {
-    const many = Array.from({ length: MAX_WIKI_APP_LINK_CHIPS + 5 }, (_, i) => `https://${HOST}/projects/WP/issues/${i + 1}`)
+    const many = Array.from({ length: MAX_APP_LINK_CHIPS + 5 }, (_, i) => `https://${HOST}/projects/WP/issues/${i + 1}`)
     const { editor } = makeEditor(`<p>${ISSUE} ${PAGE} ${ISSUE}</p><p>${many.join(' ')}</p>`, { editable: true })
     const targets = appLinkChipTargets(editor.state)
-    expect(targets).toHaveLength(MAX_WIKI_APP_LINK_CHIPS)
+    expect(targets).toHaveLength(MAX_APP_LINK_CHIPS)
     expect(targets.slice(0, 3).map((l) => l.to)).toEqual(['/projects/WP/issues/12', '/wiki/spaces/3/pages/45', '/projects/WP/issues/1'])
     editor.commands.insertContentAt(1, '앞 ')
     expect(appLinkChipTargets(editor.state)).toBe(targets)
