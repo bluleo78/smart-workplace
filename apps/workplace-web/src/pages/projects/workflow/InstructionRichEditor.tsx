@@ -67,7 +67,7 @@ const CLIP_MARK = 'data-wp-instruction-clip="1"'
 
 /**
  * 노드 지시 서식 편집칸 — 비제어 편집기. `## `·`- `·`1. ` 입력과 마크다운 표 붙여넣기는 공용 스키마의 입력 규칙·붙여넣기 변환으로 바로 서식이 된다.
- * 단축키 콜백은 마운트 때 굳는 에디터 옵션 대신 ref 로 최신 값을 읽는다.
+ * 단축키 콜백은 에디터 옵션에 직접 넣지 않고 ref 로 최신 값을 읽는다 — 옵션이 바뀌면 다시 적용되며 한글 조합이 끊긴다(WP-3122).
  */
 export function InstructionRichEditor({
   value,
@@ -102,6 +102,16 @@ export function InstructionRichEditor({
     [],
   )
 
+  // 읽기 전용을 textbox 로 두면 화면 낭독기가 입력란으로 알려 브라우즈 모드로 제목·목록·표를 훑지 못한다 — 문서로 알린다.
+  // 함수형 attributes 는 tiptap 이 생성 때 무시해 객체로 둔다. 전환 때는 setEditable 이 어차피 옵션을 다시 적용해 한글 조합 끊김(WP-3122)에 새 영향이 없다.
+  const attributes = useMemo(
+    (): Record<string, string> =>
+      readOnly
+        ? { role: 'document', 'aria-label': ariaLabel }
+        : { role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },
+    [ariaLabel, readOnly],
+  )
+
   const editorProps = useMemo<UseEditorOptions['editorProps']>(
     () => ({
       // 서식 붙여넣기(웹·워드의 span style·div align 등)는 지시에 HTML 로 저장되므로 글자만 붙인다 — 마크다운 글(## 제목·표)은 transformPastedText 가 서식으로 바꾼다.
@@ -118,7 +128,7 @@ export function InstructionRichEditor({
         view.pasteText(plain)
         return true
       },
-      attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },
+      attributes,
       handleKeyDown: (_view, e) => {
         // 한글 조합 중의 Enter·Esc 는 조합 확정용이다 — 저장·닫기로 받지 않는다.
         if (isImeComposing(e)) return false
@@ -136,7 +146,7 @@ export function InstructionRichEditor({
         return false
       },
     }),
-    [ariaLabel],
+    [attributes],
   )
 
   const editor = useEditor({
@@ -179,7 +189,7 @@ export function InstructionRichEditor({
     }
   }, [editor])
 
-  // 읽기 전용이 열린 뒤 바뀌어도(노드가 사라짐 등) 편집칸에 바로 반영한다 — useEditor 옵션은 마운트 때 굳는다.
+  // 읽기 전용이 열린 뒤 바뀌어도(노드가 사라짐 등) 편집칸에 바로 반영한다 — useEditor 는 옵션이 바뀌어 다시 적용할 때도 editable 은 지금 값을 지킨다.
   // emitUpdate=false — 글은 그대로라 update 이벤트(onChange)를 내지 않는다. 내면 부모 초안이 편집기 직렬화 글로 덮인다.
   useEffect(() => {
     if (editor && editor.isEditable === readOnly) editor.setEditable(!readOnly, false)

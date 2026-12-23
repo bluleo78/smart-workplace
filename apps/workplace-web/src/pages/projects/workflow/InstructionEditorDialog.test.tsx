@@ -48,9 +48,9 @@ function setup(over: Partial<{ text: string; readOnly: boolean; notice: string |
   }
 }
 
-/** 서식 편집칸(role=textbox). */
-function box(): HTMLElement & { editor: Editor } {
-  return screen.getByRole('textbox', { name: '지시' }) as HTMLElement & { editor: Editor }
+/** 서식 편집칸 — 고칠 수 있으면 role=textbox, 읽기 전용이면 document. */
+function box(role: 'textbox' | 'document' = 'textbox'): HTMLElement & { editor: Editor } {
+  return screen.getByRole(role, { name: '지시' }) as HTMLElement & { editor: Editor }
 }
 
 /** 편집칸 글을 마크다운으로 통째로 바꾼다 — jsdom 은 contenteditable 입력을 흉내 내지 못해 편집기 명령으로 넣는다(사용자 입력과 같은 onUpdate 를 탄다). */
@@ -104,7 +104,7 @@ describe('InstructionEditorDialog', () => {
     expect(within(dialog).getByRole('button', { name: '닫기' })).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: '저장' })).toBeNull()
     expect(within(dialog).queryByRole('button', { name: '취소' })).toBeNull()
-    expect(box()).toHaveAttribute('contenteditable', 'false')
+    expect(box('document')).toHaveAttribute('contenteditable', 'false')
   })
 
   it('안_고치고_저장하면_onApply_없이_닫힌다', async () => {
@@ -271,8 +271,8 @@ describe('InstructionEditorDialog', () => {
     const { rerender } = setup()
     typeMarkdown('고친 글')
     rerender(undefined, true)
-    expect(box()).toHaveAttribute('contenteditable', 'false')
-    expect(box().textContent).toBe('고친 글')
+    expect(box('document')).toHaveAttribute('contenteditable', 'false')
+    expect(box('document').textContent).toBe('고친 글')
     expect(screen.getByRole('button', { name: '닫기' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
   })
