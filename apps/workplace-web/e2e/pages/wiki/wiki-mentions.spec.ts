@@ -23,6 +23,7 @@ import { wikiSearchResult } from '../../factories/wiki.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { seedCollabFor } from '../../fixtures/collab'
 import { trackRequests } from '../../fixtures/requests'
+import { computedBgs } from '../../fixtures/selection'
 import { expectStays } from '../../fixtures/wait'
 import { savedMarkdown, wikiEditorOpener } from '../../fixtures/wiki-mock'
 
@@ -562,6 +563,24 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 스크롤�
   await page.keyboard.press('ArrowDown')
   await expect(options.first()).toHaveAttribute('aria-selected', 'true')
   await expect.poll(selectedIsVisible).toBe(true)
+
+  // 휠로 굴리면 고른 후보도 보이는 영역 안으로 따라온다 — 아니면 화면 밖 후보가 Enter 로 들어간다.
+  const scrollTop = () => popover.evaluate((el) => el.scrollTop)
+  await options.first().hover()
+  await page.mouse.wheel(0, 2000)
+  await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+  await expect(options.last()).toBeInViewport()
+  await expect.poll(selectedIsVisible).toBe(true)
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(scrollTop).toBe(0)
+  await expect.poll(selectedIsVisible).toBe(true)
+
+  // 멈춘 마우스는 첫 후보 위에 있고 고른 후보는 그 아래다 — 마우스 밑 후보는 고른 후보와도, 보통 후보와도 다른 배경이다.
+  await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+  const [selectedBg, plainBg] = await computedBgs(popover.locator('[aria-selected="true"]'), options.nth(1))
+  const hoveredBg = async () => (await computedBgs(options.first()))[0]
+  await expect.poll(hoveredBg).not.toBe(plainBg)
+  expect(await hoveredBg()).not.toBe(selectedBg)
 
   // 목록만 스크롤되고 화면 전체는 밀리지 않는다 — 팝업은 body 에 붙어 있어 창 밖으로 나가면 문서가 함께 밀린다.
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)

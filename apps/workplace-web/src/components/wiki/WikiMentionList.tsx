@@ -2,7 +2,7 @@
 // forwardRef 의 onKeyDown 으로 노출(suggestion render 가 위임 호출). 각 행에 타입 배지(유저/페이지/이슈)
 // + label + sublabel. 디자인 시스템 시맨틱 토큰만 사용(hex 금지).
 
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import type { WikiEntityCandidate } from '../../hooks/queries/useWikiEntitySearch'
 import { revealInScrollY } from '../../lib/revealInScrollY'
@@ -55,11 +55,12 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
     }, [hasItems, listId, activeId, onPopupChange])
 
     // 고른 후보가 늘 보이게 스크롤한다(WP-3294) — 화살표로 옮길 때와, 내려간 채 후보가 바뀌어 첫 후보로 돌아갈 때.
-    // 마우스로 고를 때만 뺀다 — 스크롤하면 목록이 손 밑에서 움직인다.
-    const pickedByMouse = useRef(false)
-    useEffect(() => {
-      if (pickedByMouse.current) {
-        pickedByMouse.current = false
+    // 마우스로 고르거나 굴리다 골라졌을 때는 뺀다 — 스크롤하면 목록이 손 밑에서 움직인다.
+    // 그리기 전에(layout effect) 맞춘다 — 후보가 바뀌고 스크롤을 되돌리기 전에 온 scroll 이 첫 후보를 가려진 것으로 보지 않게.
+    const skipReveal = useRef(false)
+    useLayoutEffect(() => {
+      if (skipReveal.current) {
+        skipReveal.current = false
         return
       }
       const option = activeId ? document.getElementById(activeId) : null
@@ -67,9 +68,34 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
       // itemsKey — 고르던 후보가 바뀐 목록의 첫 후보가 되면 id 는 그대로지만 자리가 달라진다.
     }, [activeId, itemsKey])
 
+    /** 스크롤을 옮기지 않고 고른다. 이미 고른 후보면 effect 가 돌지 않아 표시가 남으므로(다음 화살표의 스크롤을 삼킨다) 바뀔 때만 켠다. */
+    function pickWithoutReveal(index: number) {
+      if (index === selected) return
+      skipReveal.current = true
+      setSelected(index)
+    }
+
     function move(step: number) {
-      pickedByMouse.current = false
+      skipReveal.current = false
       setSelected((i) => (i + step + items.length) % items.length)
+    }
+
+    /**
+     * 휠·터치로 굴려 고른 후보가 가려지면 가장 가까운 보이는 후보를 고른다 — 화면 밖 후보가 Enter 로 들어가지 않게(WP-3294).
+     * 절반 넘게 보이면 그대로 둔다 — 마우스로 고른, 끝이 조금 잘린 후보를 조금 굴렸다고 바꾸지 않게.
+     * 화살표가 일으킨 스크롤은 고른 후보를 보이게 한 뒤라 여기서 바꿀 것이 없다.
+     */
+    function keepSelectedVisible(list: HTMLElement) {
+      const box = list.getBoundingClientRect()
+      const current = list.children[selected]?.getBoundingClientRect()
+      if (!current) return
+      const middle = (current.top + current.bottom) / 2
+      if (middle >= box.top && middle <= box.bottom) return
+      // 다 보이는 후보 가운데 고른 것에 가까운 끝 — 1px 은 소수점 자리 어긋남이다.
+      const rects = Array.from(list.children, (option) => option.getBoundingClientRect())
+      const isShown = (r: DOMRect) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1
+      const next = middle < box.top ? rects.findIndex(isShown) : rects.map(isShown).lastIndexOf(true)
+      if (next >= 0) pickWithoutReveal(next)
     }
 
     function select(index: number) {
@@ -116,6 +142,7 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
         aria-label="멘션 후보"
         className="max-h-60 w-80 overflow-auto rounded-md border bg-popover shadow-md"
         data-testid="wiki-mention-popover"
+        onScroll={(e) => keepSelectedVisible(e.currentTarget)}
       >
         {items.map((item, idx) => (
           <button
@@ -129,18 +156,15 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
             onMouseMove={(e) => {
               // 스크롤 뒤 포인터가 움직이지 않았는데도 mousemove 를 내는 브라우저가 있어, 이동량이 0 이면 넘긴다.
               if (e.movementX === 0 && e.movementY === 0) return
-              // 이미 고른 후보면 effect 가 돌지 않아 표시가 남는다 — 다음 화살표의 스크롤을 삼키지 않게 바뀔 때만 켠다.
-              if (idx === selected) return
-              pickedByMouse.current = true
-              setSelected(idx)
+              pickWithoutReveal(idx)
             }}
             // 누르는 순간 에디터가 포커스를 잃지 않게 한다(WP-302) — 잃으면 삽입 명령이 다음 프레임에 포커스를 되돌리기 전까지
             // 친 키가 에디터 밖으로 샌다. 슬래시 메뉴·버블 툴바와 같은 방식.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => select(idx)}
-            // hover 배경은 두지 않는다 — 목록이 스크롤되면 멈춘 마우스 밑 후보와 고른 후보가 함께 강조된다(WP-3294).
+            // 마우스 밑 후보는 고른 후보보다 옅게 — 목록이 굴러간 뒤 둘이 다를 수 있고, 클릭하면 마우스 밑 후보가 들어간다(WP-3294).
             className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
-              idx === selected ? 'bg-accent' : ''
+              idx === selected ? 'bg-accent' : 'hover:bg-accent/50'
             }`}
           >
             {/* 타입 배지 — 시맨틱 토큰만(hex 금지). */}
