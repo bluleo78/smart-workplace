@@ -189,6 +189,22 @@ class ApprovalDocumentAccessApiTest extends IntegrationTestBase {
   }
 
   @Test
+  void pending_list_has_my_turn_kind() throws Exception {
+    long d1 = submitted(step("AGREEMENT", a), step("APPROVAL", b));
+    // 차례인 합의자 a 의 받은 함 행 — 종류 AGREEMENT. 기안자의 기안함 행·차례 아닌 b 의 예정함 행은 null.
+    assertThat(list(a, "PENDING").get("items").get(0).get("myTurnKind").asText())
+        .isEqualTo("AGREEMENT");
+    assertThat(list(drafter, "MY_IN_PROGRESS").get("items").get(0).get("myTurnKind").isNull())
+        .isTrue();
+    assertThat(list(b, "UPCOMING").get("items").get(0).get("myTurnKind").isNull()).isTrue();
+    // 차례가 b 로 넘어가면 b 는 APPROVAL, a 의 완료함 행은 null.
+    act(d1, "agree", a, 1, null).andExpect(status().isOk());
+    assertThat(list(b, "PENDING").get("items").get(0).get("myTurnKind").asText())
+        .isEqualTo("APPROVAL");
+    assertThat(list(a, "DONE").get("items").get(0).get("myTurnKind").isNull()).isTrue();
+  }
+
+  @Test
   void myActions_는_역할과_상태에_맞는다() throws Exception {
     long draft = createDraft(step("APPROVAL", a));
     assertThat(actions(draft, drafter)).containsExactly("EDIT", "DELETE", "SUBMIT");

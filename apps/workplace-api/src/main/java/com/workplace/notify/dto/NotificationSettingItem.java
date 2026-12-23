@@ -1,6 +1,7 @@
 package com.workplace.notify.dto;
 
 import static com.workplace.notify.dto.NotificationApp.AI;
+import static com.workplace.notify.dto.NotificationApp.APPROVAL;
 import static com.workplace.notify.dto.NotificationApp.BOARD;
 import static com.workplace.notify.dto.NotificationApp.CALENDAR;
 import static com.workplace.notify.dto.NotificationApp.CHAT;
@@ -34,6 +35,11 @@ public enum NotificationSettingItem {
   BOARD_NEW_POST(BOARD, true, true), // 게시판 새 글(WP-3158)
   BOARD_MUST_READ_REMINDER(BOARD, true, true), // 필독 글 확인 요청(WP-3167)
   BOARD_DRAFT_REVIEW(BOARD, true, true), // 게시판 글 초안 확인 부탁(WP-3169)
+  // 결재(WP-3196) — AI 는 결재선에 들어가지 않아 행위자가 늘 사람(처리 불가는 행위자 없음)이라 「AI가」 칸이 없다.
+  APPROVAL_TURN(APPROVAL, true, null),
+  APPROVAL_REFERENCE(APPROVAL, true, null),
+  APPROVAL_RESULT(APPROVAL, true, null),
+  APPROVAL_APPROVER_UNAVAILABLE(APPROVAL, true, null),
   // AI 사용 한도 대기 알림(WP-2236) — 「AI가」 칸만 있고 기본 켬(관리자 전용 줄은 서비스가 따로 가린다).
   AI_LIMIT_PERSONAL(AI, null, true), // 내 개인 비서가 한도에 걸려 쉼
   AI_LIMIT_MANAGED(AI, null, true), // 워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼
@@ -121,6 +127,11 @@ public enum NotificationSettingItem {
       case BOARD_POST_CREATED -> BOARD_NEW_POST;
       case BOARD_POST_REMINDED -> BOARD_MUST_READ_REMINDER;
       case BOARD_POST_DRAFT_REVIEW -> BOARD_DRAFT_REVIEW;
+      case APPROVAL_TURN -> APPROVAL_TURN;
+      case APPROVAL_REFERENCE -> APPROVAL_REFERENCE;
+      // 완료·반려·보류는 기안자가 받는 「결재 결과」 한 줄로 모은다.
+      case APPROVAL_APPROVED, APPROVAL_REJECTED, APPROVAL_HELD -> APPROVAL_RESULT;
+      case APPROVAL_APPROVER_UNAVAILABLE -> APPROVAL_APPROVER_UNAVAILABLE;
       // 개인 비서 연결 회수(WP-1170)는 설정 줄이 없다 — 늘 보내므로 설정 판정을 거치지 않는다(NotificationService).
       // 새 앱 연결(WP-1686)도 모르는 연결을 알아채게 하는 계정 알림이라 같은 이유로 줄이 없다.
       // 메일 발송 실패(WP-1786)도 내 메일이 안 나간 것을 알리는 계정 알림이라 줄이 없다.

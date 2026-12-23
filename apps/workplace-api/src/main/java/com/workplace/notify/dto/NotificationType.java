@@ -74,7 +74,20 @@ public enum NotificationType {
   // 필독 글 다시 알림(WP-3167) — 아직 확인하지 않은 대상(보낸 사람 제외, 새 글 알림 끄기는 무시). 가리키는 대상은 board_post_id
   BOARD_POST_REMINDED,
   // 글 초안 확인 부탁(WP-3169) — 초안을 확인할 사람 한 명(만든 쪽과 다를 때만, 게시판 알림 끄기와 무관). 가리키는 대상은 board_post_draft_id
-  BOARD_POST_DRAFT_REVIEW;
+  BOARD_POST_DRAFT_REVIEW,
+  // 결재 알림(WP-3196) — 가리키는 대상은 approval_document_id. 차례·참조는 결재선 사람, 완료·반려·보류·처리 불가는 기안자가 받는다
+  APPROVAL_TURN,
+  APPROVAL_REFERENCE,
+  APPROVAL_APPROVED,
+  APPROVAL_REJECTED,
+  APPROVAL_HELD,
+  // 결재자가 처리할 수 없는 상태(탈퇴·정지 등)라 흐름이 멈춤 — 행위자 없음(null)
+  APPROVAL_APPROVER_UNAVAILABLE;
+
+  /** 결재 알림(WP-3196) 여섯 종류인지 — 가리키는 대상이 결재 문서라 푸시가 따로 다룬다. */
+  public boolean isApproval() {
+    return name().startsWith("APPROVAL_");
+  }
 
   /** 워크플로우 차례 알림(진입 WP-2267·타이머 WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {

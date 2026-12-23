@@ -1,9 +1,10 @@
 // apps/workplace-web/src/components/home/widgets/widgetPreviewFixtures.ts
-// 위젯 추가 모달의 라이브 프리뷰용 고정 목데이터 — 18개 위젯(카탈로그 9 + 시스템 9) 대상.
+// 위젯 추가 모달의 라이브 프리뷰용 고정 목데이터 — 19개 위젯(카탈로그 9 + 시스템 10) 대상.
 // 실제 API 호출 없이 각 위젯 컴포넌트를 그대로 렌더하기 위한 previewData 소스(#브레인스토밍 2026-07-03).
 // 예외 1종: quick_actions 는 데이터 없는 순수 버튼 행이라 undefined 유지(QuickActionsBody 가 무시).
 import type { PriorityItem } from '@/api/priorityItems'
 import type { SynthesisPreviewData } from '@/components/home/synthesis/SynthesisLayer'
+import type { ApprovalDocumentSummary } from '@/types/approval'
 import type { BoardPostRow } from '@/types/board'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 import type { ContactSummary } from '@/types/contact'
@@ -153,6 +154,11 @@ const sampleMustReadPosts: BoardPostRow[] = ['정보보안 서약서 갱신 안�
   mustRead: true, pinned: false, readCount: null, targetCount: null,
 }))
 
+const sampleApprovalPending: ApprovalDocumentSummary[] = [['연말 출장비 정산 요청', true], ['신규 장비 구매 품의', false]].map(([title, urgent], i) => ({
+  id: i + 1, docNumber: `품의-2026-00${i + 1}`, formName: '품의서', title: title as string, drafterId: 2, drafterName: '박기안',
+  status: 'IN_PROGRESS', doneSteps: 0, totalSteps: 2, urgent: urgent as boolean, submittedAt: now, updatedAt: now, version: 1, myTurnKind: 'APPROVAL',
+}))
+
 // synthesis: SynthesisLayer 가 합성하는 6개 하위 신호(마감·멘션·메일·일정·메시징·AI우선순위)를
 // 그대로 미러링 — 위 개별 위젯 픽스처를 재사용해 다른 프리뷰와 일관된 이야기(SW-101 등)를 유지한다.
 const sampleSynthesis: SynthesisPreviewData = {
@@ -176,7 +182,7 @@ export const widgetPreviewFixtures: Record<string, unknown> = {
   projects: sampleProjects,
   drive: sampleDriveSpaces,
   channels: sampleChannels,
-  // 시스템 위젯 9종
+  // 시스템 위젯 10종
   // my_tasks: MyTasksBody 가 소비하는 useMyIssues/useWatchedIssues 응답(IssueSearchResponse)과 동일 형태.
   my_tasks: { assigned: sampleIssues, watched: sampleIssues },
   calendar_today: sampleEvents,
@@ -184,6 +190,7 @@ export const widgetPreviewFixtures: Record<string, unknown> = {
   notifications: sampleNotifications,
   recent_chats: sampleConversations,
   must_read_posts: sampleMustReadPosts,
+  approval_pending: sampleApprovalPending,
   unread_mail: sampleMailSummary,
   synthesis: sampleSynthesis,
   // quick_actions: QuickActions 는 데이터 없는 순수 버튼 행 — 프리뷰/실사용 렌더가 동일해 전용

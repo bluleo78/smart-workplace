@@ -68,13 +68,14 @@ class DashboardEndpointTest extends IntegrationTestBase {
     long userId = createUser("d");
     mvc.perform(get("/api/v1/me/dashboard").header("Authorization", "Bearer " + tokenFor(userId)))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(8))
+        .andExpect(jsonPath("$.widgets.length()").value(9))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"))
         .andExpect(jsonPath("$.widgets[1].type").value("quick_actions"))
         .andExpect(jsonPath("$.widgets[2].type").value("must_read_posts"))
-        .andExpect(jsonPath("$.widgets[3].type").value("my_tasks"))
-        .andExpect(jsonPath("$.widgets[3].count").value(5))
-        .andExpect(jsonPath("$.widgets[3].hidden").value(false));
+        .andExpect(jsonPath("$.widgets[3].type").value("approval_pending"))
+        .andExpect(jsonPath("$.widgets[4].type").value("my_tasks"))
+        .andExpect(jsonPath("$.widgets[4].count").value(5))
+        .andExpect(jsonPath("$.widgets[4].hidden").value(false));
   }
 
   @Test
@@ -422,10 +423,10 @@ class DashboardEndpointTest extends IntegrationTestBase {
   @Test
   void blank_device_falls_back_to_desktop() throws Exception {
     long userId = createUser("dv2");
-    // ?device= (빈 값)은 생략과 같다 — 400 이 아니라 데스크톱 기본 8종.
+    // ?device= (빈 값)은 생략과 같다 — 400 이 아니라 데스크톱 기본 9종.
     mvc.perform(getDash(userId, ""))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(8));
+        .andExpect(jsonPath("$.widgets.length()").value(9));
   }
 
   @Test
@@ -433,14 +434,15 @@ class DashboardEndpointTest extends IntegrationTestBase {
     long userId = createUser("dv3");
     mvc.perform(getDash(userId, "mobile"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(7))
+        .andExpect(jsonPath("$.widgets.length()").value(8))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"))
         .andExpect(jsonPath("$.widgets[1].type").value("must_read_posts"))
-        .andExpect(jsonPath("$.widgets[2].type").value("my_tasks"))
-        .andExpect(jsonPath("$.widgets[3].type").value("calendar_today"))
-        .andExpect(jsonPath("$.widgets[4].type").value("notifications"))
-        .andExpect(jsonPath("$.widgets[5].type").value("unread_mail"))
-        .andExpect(jsonPath("$.widgets[6].type").value("recent_chats"))
+        .andExpect(jsonPath("$.widgets[2].type").value("approval_pending"))
+        .andExpect(jsonPath("$.widgets[3].type").value("my_tasks"))
+        .andExpect(jsonPath("$.widgets[4].type").value("calendar_today"))
+        .andExpect(jsonPath("$.widgets[5].type").value("notifications"))
+        .andExpect(jsonPath("$.widgets[6].type").value("unread_mail"))
+        .andExpect(jsonPath("$.widgets[7].type").value("recent_chats"))
         .andExpect(jsonPath("$.widgets[1].count").value(3))
         .andExpect(jsonPath("$.widgets[1].collapsed").value(false))
         .andExpect(jsonPath("$.widgets[1].hidden").value(false));
@@ -451,16 +453,16 @@ class DashboardEndpointTest extends IntegrationTestBase {
     long userId = createUser("dv4");
     mvc.perform(getDash(userId, "MOBILE"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.widgets.length()").value(7));
+        .andExpect(jsonPath("$.widgets.length()").value(8));
   }
 
   @Test
   void mobile_and_desktop_layouts_are_independent() throws Exception {
     long userId = createUser("dv5");
-    // 모바일 PUT 은 데스크톱 행을 만들거나 바꾸지 않는다 → 데스크톱은 여전히 기본 8종.
+    // 모바일 PUT 은 데스크톱 행을 만들거나 바꾸지 않는다 → 데스크톱은 여전히 기본 9종.
     mvc.perform(putDash(userId, "mobile", List.of(new DashboardWidgetConfig("my_tasks", 3, false))))
         .andExpect(status().isOk());
-    mvc.perform(getDash(userId, "desktop")).andExpect(jsonPath("$.widgets.length()").value(8));
+    mvc.perform(getDash(userId, "desktop")).andExpect(jsonPath("$.widgets.length()").value(9));
     // 반대로 데스크톱 PUT 은 모바일 행을 건드리지 않는다.
     mvc.perform(
             putDash(userId, "desktop", List.of(new DashboardWidgetConfig("unread_mail", 5, false))))
@@ -528,7 +530,7 @@ class DashboardEndpointTest extends IntegrationTestBase {
         .set(USER_DASHBOARD.WIDGETS, JSONB.valueOf("[\"calendar_today\"]"))
         .execute();
     mvc.perform(getDash(userId, "mobile"))
-        .andExpect(jsonPath("$.widgets.length()").value(7))
+        .andExpect(jsonPath("$.widgets.length()").value(8))
         .andExpect(jsonPath("$.widgets[0].type").value("synthesis"));
     // 모바일 행 안의 미등록 타입·시스템 위젯 중복은 GET 이 관용적으로 정리한다(PUT 은 400 — 기존 정책 공통).
     dsl.insertInto(USER_DASHBOARD)

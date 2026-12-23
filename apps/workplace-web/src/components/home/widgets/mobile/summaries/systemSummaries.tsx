@@ -5,6 +5,7 @@ import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
 import { useSynthesisCounts } from '@/components/home/synthesis/useSynthesisCounts'
 import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
 import { MailConfidentialPrefix } from '@/components/mail/MailConfidentialBadge'
+import { useApprovalBoxCount } from '@/hooks/queries/useApproval'
 import { useMustReadPosts } from '@/hooks/queries/useBoardMustRead'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
@@ -155,6 +156,16 @@ export function MustReadPostsSummary({ render }: MobileSummaryProps) {
     const latest = q.data?.content[0]
     if (!latest) return { status: 'ready', text: <Muted>확인할 필독이 없습니다</Muted> }
     return { status: 'ready', count: q.data?.totalElements, text: latest.title }
+  })
+}
+
+/** 결재 대기(WP-3196) — 「결재 대기 n건」. 건수는 본문 배지와 같은 함 건수. */
+export function ApprovalPendingSummary({ render }: MobileSummaryProps) {
+  const total = useApprovalBoxCount('PENDING')
+  return summarize(render, [total], () => {
+    const n = total.data ?? 0
+    if (n <= 0) return { status: 'ready', text: <Muted>결재할 문서가 없습니다</Muted> }
+    return { status: 'ready', count: n, text: `결재 대기 ${n}건` }
   })
 }
 

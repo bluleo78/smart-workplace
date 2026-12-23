@@ -3,11 +3,13 @@
 import {
   AGENT_NODE_DISK_LABEL,
   AI_LIMIT_WAIT_LABEL,
+  approvalLabel,
   assistantLoginExpiryLabel,
   boardDraftLabel,
   boardPostLabel,
   isAgentNodeDiskType,
   isAiLimitWaitType,
+  isApprovalType,
   isAssistantLoginExpiryType,
   isBoardDraftType,
   isBoardPostType,
@@ -88,6 +90,8 @@ export function notifSection(n: NotificationResponse): NotifSection {
     isMailTodoDelayedType(n) || // WP-2394 답이 늦은 일 — 다시 연락해야 함
     n.type === "BOARD_POST_REMINDED" || // WP-3167
     isBoardDraftType(n) || // WP-3169 확인하고 게시할 사람은 나뿐
+    (n.type === "APPROVAL_TURN" && !!n.approvalTurnKind) || // WP-3196 지금도 내 결재 차례일 때만 행동 필요 — 처리하면 서버가 종류를 비운다
+    n.type === "APPROVAL_APPROVER_UNAVAILABLE" || // WP-3196 회수 뒤 다시 기안해야 함
     isMentionLike(n)
     ? "mine"
     : "updates";
@@ -117,6 +121,9 @@ function groupKey(n: NotificationResponse): string {
   // 게시판 알림(새 글 WP-3158·확인 요청 WP-3167)은 글마다 한 줄.
   if (isBoardPostType(n))
     return n.boardPostId != null ? `board-post:${n.boardPostId}` : `id:${n.id}`;
+  // 결재 알림(WP-3196)은 문서마다 한 줄 — 같은 문서의 차례·완료 알림이 그 줄에 쌓인다.
+  if (isApprovalType(n))
+    return n.approvalDocumentId != null ? `approval:${n.approvalDocumentId}` : `id:${n.id}`;
   // 노트 공유 알림(WP-579)은 같은 노트라도 유형별로 따로 둔다 — 접근 요청(행동 필요·공유 창을 여는 딥링크)이 공유받음과 한 줄로 섞이지 않게.
   if (isWikiShareType(n))
     return n.wikiPageId != null
@@ -140,6 +147,7 @@ function repTitle(n: NotificationResponse): string {
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL; // WP-2394
   if (isBoardDraftType(n)) return boardDraftLabel(n); // WP-3169
   if (isBoardPostType(n)) return boardPostLabel(n); // WP-3158
+  if (isApprovalType(n)) return approvalLabel(n); // WP-3196
   // 빈 문자열도 폴백한다(WP-2782 코드 리뷰) — 빈 제목이면 행 제목과 접근 이름이 비어 무슨 알림인지 알 수 없다.
   if (isWikiShareType(n)) return n.wikiPageTitle || "노트";
   if (isCalendarType(n)) return n.eventTitle || "일정 알림";
@@ -176,6 +184,12 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "BOARD_POST_CREATED", // WP-3158
   "BOARD_POST_REMINDED", // WP-3167
   "BOARD_POST_DRAFT_REVIEW", // WP-3169
+  "APPROVAL_TURN", // WP-3196
+  "APPROVAL_APPROVER_UNAVAILABLE",
+  "APPROVAL_REJECTED",
+  "APPROVAL_HELD",
+  "APPROVAL_APPROVED",
+  "APPROVAL_REFERENCE",
   "PERSONAL_ASSISTANT_REVOKED", // WP-1170
   "AI_ASSISTANT_LIMIT_WAIT", // WP-2108
   "AGENT_NODE_DISK", // WP-2361
@@ -246,6 +260,12 @@ function deltaSummary(group: NotificationResponse[]): string {
     else if (t === "BOARD_POST_CREATED") parts.push("새 글"); // WP-3158 — 글마다 한 줄이라 건수를 붙이지 않는다
     else if (t === "BOARD_POST_REMINDED") parts.push("확인 요청"); // WP-3167
     else if (t === "BOARD_POST_DRAFT_REVIEW") parts.push("초안 확인"); // WP-3169
+    else if (t === "APPROVAL_TURN") parts.push("결재 차례"); // WP-3196 — 문서마다 한 줄이라 건수를 붙이지 않는다
+    else if (t === "APPROVAL_REFERENCE") parts.push("참조");
+    else if (t === "APPROVAL_APPROVED") parts.push("결재 완료");
+    else if (t === "APPROVAL_REJECTED") parts.push("반려");
+    else if (t === "APPROVAL_HELD") parts.push("보류");
+    else if (t === "APPROVAL_APPROVER_UNAVAILABLE") parts.push("결재자 처리 불가");
     else if (t === "PERSONAL_ASSISTANT_REVOKED")
       parts.push(c > 1 ? `개인 비서 연결 해제 ${c}건` : "개인 비서 연결 해제"); // WP-1170
     else if (t === "AI_ASSISTANT_LIMIT_WAIT")

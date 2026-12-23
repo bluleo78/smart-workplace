@@ -4,10 +4,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ApprovalActRoute, approvalApi } from '../../api/approval'
 import type { ApprovalAction, ApprovalBox, ApprovalDocument } from '../../types/approval'
 import { approvalKeys } from './approvalKeys'
+import { notificationKeys } from './notificationKeys'
 
 /** 함 한 쪽의 문서 목록. */
 export function useApprovalBox(box: ApprovalBox, page: number) {
   return useQuery({ queryKey: approvalKeys.box(box, page), queryFn: () => approvalApi.list(box, page).then((r) => r.data) })
+}
+
+/** 함의 앞쪽 size 건(홈 「결재 대기」 위젯) — 첫 쪽만 받는다. previewData 가 있으면 요청하지 않는다. */
+export function useApprovalBoxTop(box: ApprovalBox, size: number, { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: approvalKeys.top(box, size),
+    queryFn: () => approvalApi.list(box, 0, size).then((r) => r.data),
+    enabled,
+  })
 }
 
 /** 함 건수 — 한 건만 받아 total 만 쓴다(사이드바 배지). */
@@ -42,11 +52,24 @@ const ROUTES: Partial<Record<ApprovalAction, ApprovalActRoute>> = {
 }
 
 /**
- * 처리 동작 하나를 서버에 보낸다 — 성공하면 결재 캐시 전체를 무효화(문서·목록·건수).
+ * 결재 캐시 전체(문서·목록·건수)와 알림(차례 알림 행의 단추가 지금 차례인지로 갈린다, WP-3196)을 다시 읽는다 — 처리한 뒤와,
+ * 처리가 거절돼 화면의 단추가 낡았을 때 쓴다. 돌려주는 약속은 결재 캐시만 기다린다.
+ */
+export function useRefreshApproval() {
+  const queryClient = useQueryClient()
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: notificationKeys.all })
+    return queryClient.invalidateQueries({ queryKey: approvalKeys.all })
+  }
+}
+
+/**
+ * 처리 동작 하나를 서버에 보낸다 — 성공하면 결재 캐시 전체와 알림을 무효화한다.
  * 결과는 처리 뒤 문서이고, 삭제는 null. 의견은 비면 보내지 않는다.
  */
 export function useApprovalAction() {
   const queryClient = useQueryClient()
+  const refresh = useRefreshApproval()
   return useMutation({
     mutationFn: async ({
       doc,
@@ -79,7 +102,7 @@ export function useApprovalAction() {
           predicate: (q) => !(q.queryKey[1] === 'detail' && q.queryKey[2] === doc.id),
         })
       }
-      return queryClient.invalidateQueries({ queryKey: approvalKeys.all })
+      return refresh()
     },
   })
 }

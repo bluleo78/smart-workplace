@@ -552,6 +552,7 @@ public class Indexes {
     public static final Index IDX_NODE_RUN_ACTOR = Indexes0.IDX_NODE_RUN_ACTOR;
     public static final Index IDX_NODE_RUN_COMMENT = Indexes0.IDX_NODE_RUN_COMMENT;
     public static final Index IDX_NODE_RUN_TENANT = Indexes0.IDX_NODE_RUN_TENANT;
+    public static final Index IDX_NOTIFICATION_APPROVAL_DOCUMENT = Indexes0.IDX_NOTIFICATION_APPROVAL_DOCUMENT;
     public static final Index IDX_NOTIFICATION_ARCHIVED_AT = Indexes0.IDX_NOTIFICATION_ARCHIVED_AT;
     public static final Index IDX_NOTIFICATION_BOARD_POST = Indexes0.IDX_NOTIFICATION_BOARD_POST;
     public static final Index IDX_NOTIFICATION_BOARD_POST_DRAFT = Indexes0.IDX_NOTIFICATION_BOARD_POST_DRAFT;
@@ -731,7 +732,7 @@ public class Indexes {
     public static final Index UQ_DRIVE_SPACE_CHANNEL = Indexes0.UQ_DRIVE_SPACE_CHANNEL;
     public static final Index UQ_DRIVE_SPACE_PERSONAL_OWNER = Indexes0.UQ_DRIVE_SPACE_PERSONAL_OWNER;
     public static final Index UQ_DRIVE_STAR_USER_FILE = Indexes0.UQ_DRIVE_STAR_USER_FILE;
-    public static final Index UQ_DRIVE_STAR_USER_FOLDER = Indexes0.UQ_DRIVE_STAR_USER_FOLDER;
+    public static final Index UQ_DRIVE_STAR_USER_FOLDER = Indexes1.UQ_DRIVE_STAR_USER_FOLDER;
     public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Indexes1.UQ_DRIVE_TRANSFER_LINK_TOKEN;
     public static final Index UQ_EMAIL_FOLDER_TRASH = Indexes1.UQ_EMAIL_FOLDER_TRASH;
     public static final Index UQ_EVENT_EXTERNAL = Indexes1.UQ_EVENT_EXTERNAL;
@@ -1078,6 +1079,7 @@ public class Indexes {
         public static final Index IDX_NODE_RUN_ACTOR = Internal.createIndex(DSL.name("idx_node_run_actor"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.ACTOR_ID }, false);
         public static final Index IDX_NODE_RUN_COMMENT = Internal.createIndex(DSL.name("idx_node_run_comment"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.COMMENT_ID }, false);
         public static final Index IDX_NODE_RUN_TENANT = Internal.createIndex(DSL.name("idx_node_run_tenant"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.TENANT_ID }, false);
+        public static final Index IDX_NOTIFICATION_APPROVAL_DOCUMENT = Internal.createIndex(DSL.name("idx_notification_approval_document"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.APPROVAL_DOCUMENT_ID }, false);
         public static final Index IDX_NOTIFICATION_ARCHIVED_AT = Internal.createIndex(DSL.name("idx_notification_archived_at"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.ARCHIVED_AT }, false);
         public static final Index IDX_NOTIFICATION_BOARD_POST = Internal.createIndex(DSL.name("idx_notification_board_post"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.BOARD_POST_ID }, false);
         public static final Index IDX_NOTIFICATION_BOARD_POST_DRAFT = Internal.createIndex(DSL.name("idx_notification_board_post_draft"), Notification.NOTIFICATION, new OrderField[] { Notification.NOTIFICATION.BOARD_POST_DRAFT_ID }, false);
@@ -1257,10 +1259,10 @@ public class Indexes {
         public static final Index UQ_DRIVE_SPACE_CHANNEL = Internal.createIndex(DSL.name("uq_drive_space_channel"), DriveSpace.DRIVE_SPACE, new OrderField[] { DriveSpace.DRIVE_SPACE.LINKED_CHANNEL_ID }, true);
         public static final Index UQ_DRIVE_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_drive_space_personal_owner"), DriveSpace.DRIVE_SPACE, new OrderField[] { DriveSpace.DRIVE_SPACE.TENANT_ID, DriveSpace.DRIVE_SPACE.OWNER_ID }, true);
         public static final Index UQ_DRIVE_STAR_USER_FILE = Internal.createIndex(DSL.name("uq_drive_star_user_file"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FILE_ID }, true);
-        public static final Index UQ_DRIVE_STAR_USER_FOLDER = Internal.createIndex(DSL.name("uq_drive_star_user_folder"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FOLDER_ID }, true);
     }
 
     private static class Indexes1 {
+        public static final Index UQ_DRIVE_STAR_USER_FOLDER = Internal.createIndex(DSL.name("uq_drive_star_user_folder"), DriveStar.DRIVE_STAR, new OrderField[] { DriveStar.DRIVE_STAR.USER_ID, DriveStar.DRIVE_STAR.DRIVE_FOLDER_ID }, true);
         public static final Index UQ_DRIVE_TRANSFER_LINK_TOKEN = Internal.createIndex(DSL.name("uq_drive_transfer_link_token"), DriveTransferLink.DRIVE_TRANSFER_LINK, new OrderField[] { DriveTransferLink.DRIVE_TRANSFER_LINK.TOKEN_HASH }, true);
         public static final Index UQ_EMAIL_FOLDER_TRASH = Internal.createIndex(DSL.name("uq_email_folder_trash"), EmailFolder.EMAIL_FOLDER, new OrderField[] { EmailFolder.EMAIL_FOLDER.ACCOUNT_ID }, true);
         public static final Index UQ_EVENT_EXTERNAL = Internal.createIndex(DSL.name("uq_event_external"), CalendarEvent.CALENDAR_EVENT, new OrderField[] { CalendarEvent.CALENDAR_EVENT.CALENDAR_ID, CalendarEvent.CALENDAR_EVENT.EXTERNAL_ID }, true);

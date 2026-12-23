@@ -45,6 +45,7 @@ public class PushContentService {
     if (e.type() == NotificationType.BOARD_POST_DRAFT_REVIEW) {
       return forBoardDraft(e, category, actor);
     }
+    if (e.type().isApproval()) return forApproval(e, category);
     // 개인 비서 연결 회수(WP-1170) — 가리킬 이슈·일정이 없다. 다시 연결할 내 비서 설정으로 보낸다(프론트 notifTarget 과 같은 경로).
     if (e.type() == NotificationType.PERSONAL_ASSISTANT_REVOKED) {
       return new PushMessage(
@@ -219,6 +220,56 @@ public class PushContentService {
         .orElse(null);
   }
 
+  /**
+   * 결재 알림 푸시(WP-3196) — 제목은 문서 제목, 본문은 종류별 고정 문구(웹 notifText 와 같은 문구). 문서가 지워졌으면 null. 차례 알림은 「내 결재
+   * 대기」 목록 문맥(box=pending)으로 연다.
+   */
+  private PushMessage forApproval(InboxPushRequestedEvent e, PushCategory category) {
+    if (e.approvalDocumentId() == null) return null;
+    return repo.findApprovalTitle(e.approvalDocumentId())
+        .map(
+            title ->
+                new PushMessage(
+                    e.tenantId(),
+                    category,
+                    Texts.truncateCodePoints(title, 120),
+                    approvalBody(e.type()),
+                    "/approval/documents/"
+                        + e.approvalDocumentId()
+                        + "?box="
+                        + approvalBox(e.type()),
+                    "approval-" + e.approvalDocumentId(),
+                    "normal",
+                    INBOX_TTL))
+        .orElse(null);
+  }
+
+  /** 결재 알림이 열 목록 문맥(box) — 웹 notifTarget 과 같은 표. */
+  private static String approvalBox(NotificationType t) {
+    return switch (t) {
+      case APPROVAL_TURN -> "pending";
+      case APPROVAL_REFERENCE -> "reference";
+      case APPROVAL_APPROVED -> "my-approved";
+      case APPROVAL_REJECTED -> "my-rejected";
+      case APPROVAL_HELD, APPROVAL_APPROVER_UNAVAILABLE -> "my-in-progress";
+      default -> throw new IllegalArgumentException(t + " 는 결재 알림이 아니다");
+    };
+  }
+
+  /** 결재 알림 본문 문구. */
+  private static String approvalBody(NotificationType t) {
+    return switch (t) {
+      case APPROVAL_TURN -> "결재 차례입니다";
+      case APPROVAL_REFERENCE -> "참조로 지정됐습니다";
+      case APPROVAL_APPROVED -> "결재가 완료됐습니다";
+      case APPROVAL_REJECTED -> "반려됐습니다";
+      case APPROVAL_HELD -> "보류됐습니다";
+      case APPROVAL_APPROVER_UNAVAILABLE ->
+          "결재자가 처리할 수 없습니다 — 관리자에게 알리거나, 아직 승인 전이면 회수 뒤 다시 기안해 주세요";
+      default -> throw new IllegalArgumentException(t + " 는 결재 알림이 아니다");
+    };
+  }
+
   /** 게시판 새 글(WP-3158)·필독 다시 알림(WP-3167) 푸시 — 제목은 「누가 어느 게시판에」, 본문은 글 제목. 글이 지워졌으면 null. */
   private PushMessage forBoardPost(InboxPushRequestedEvent e, PushCategory category, String actor) {
     if (e.boardPostId() == null) return null;
@@ -385,6 +436,14 @@ public class PushContentService {
       case BOARD_POST_REMINDED -> "님이 필독 글 확인을 요청했습니다";
       // 초안 확인 부탁(WP-3169)은 forBoardDraft 의 전용 문구를 쓴다.
       case BOARD_POST_DRAFT_REVIEW -> "님이 게시판 글 초안 확인을 부탁했습니다";
+      // 결재 알림(WP-3196)은 forApproval 이 이름 접두 없는 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
+      case APPROVAL_TURN,
+          APPROVAL_REFERENCE,
+          APPROVAL_APPROVED,
+          APPROVAL_REJECTED,
+          APPROVAL_HELD,
+          APPROVAL_APPROVER_UNAVAILABLE ->
+          approvalBody(t);
       case CALENDAR_EVENT_UPDATED -> "님이 일정을 변경했습니다";
       case CALENDAR_EVENT_CANCELED -> "님이 일정을 취소했습니다";
       // AI 작업 상태 알림(WP-913) — 실패의 기본 문구는 FAILED, 거절(REJECTED)은 issueLabel 이 따로 고른다.

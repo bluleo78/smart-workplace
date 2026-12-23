@@ -1,5 +1,6 @@
 package com.workplace.notify.push;
 
+import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT;
 import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.BOARD_POST_DRAFT;
@@ -79,6 +80,14 @@ public class PushContentRepository {
         .on(BOARD.ID.eq(BOARD_POST_DRAFT.BOARD_ID))
         .where(BOARD_POST_DRAFT.ID.eq(draftId))
         .fetchOptional(r -> new BoardPostInfo(r.get(BOARD.NAME), r.get(BOARD_POST_DRAFT.TITLE)));
+  }
+
+  /** 결재 문서 제목 조회(WP-3196) — 지워졌으면 empty(푸시 스킵). 제목을 비운 임시 문서는 없어 상신된 문서만 알림 대상이다. */
+  public Optional<String> findApprovalTitle(long documentId) {
+    return dsl.select(APPROVAL_DOCUMENT.TITLE)
+        .from(APPROVAL_DOCUMENT)
+        .where(APPROVAL_DOCUMENT.ID.eq(documentId))
+        .fetchOptional(APPROVAL_DOCUMENT.TITLE);
   }
 
   /** 사용자 표시 이름 조회 — 행위자 문구(actor + label) 조립에 쓴다. */

@@ -1,7 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-import { isBoardDraftType, isBoardPostType } from '@/components/home/notifTarget';
+import { isApprovalType, isBoardDraftType, isBoardPostType } from '@/components/home/notifTarget';
 
+import { approvalKeys } from './queries/approvalKeys';
 import { boardKeys } from './queries/boardKeys';
 import { mailDraftKeys } from './queries/mailDraftKeys';
 import { notificationKeys } from './queries/notificationKeys';
@@ -27,6 +28,10 @@ export function handleNotifyEvent(qc: QueryClient, eventName: string, data?: unk
     }
     if (isBoardPostType({ type })) {
       void qc.invalidateQueries({ queryKey: boardKeys.mustReadAll() });
+    }
+    // 결재 알림(WP-3196)이면 결재 대기 위젯·사이드바 건수·함 목록도 다시 읽는다 — 차례·완료 등이 곧바로 보이게.
+    if (isApprovalType({ type })) {
+      void qc.invalidateQueries({ queryKey: approvalKeys.all });
     }
   }
 }

@@ -1,6 +1,7 @@
 package com.workplace.notify.outbound;
 
 import com.workplace.agentruntime.outbound.AgentNodeDiskNoticeEvent;
+import com.workplace.approval.outbound.ApprovalNotifyEvent;
 import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.outbound.PersonalAssistantCredentialRevokedEvent;
@@ -674,6 +675,25 @@ public class NotificationDispatcher {
     } catch (Exception ex) {
       // 알림 실패는 로그만 — 초안은 이미 커밋됐고 초안 목록에서 찾을 수 있다.
       log.warn("[notify] 글 초안 알림 실패 draftId={}: {}", e.draftId(), ex.getMessage());
+    }
+  }
+
+  /**
+   * 결재 알림(WP-3196) → 결재가 정한 받는 사람에게 APPROVAL_&lt;종류&gt;. 커밋 뒤 비동기라 이벤트의 테넌트를 다시 세운다(다른 워크스페이스 문맥에서
+   * 만들지 않는다). 실패는 로그만 남긴다 — 이미 커밋된 결재 처리를 되돌리지 않는다.
+   */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onApprovalNotify(ApprovalNotifyEvent e) {
+    NotificationType type = NotificationType.valueOf("APPROVAL_" + e.kind().name());
+    try {
+      TenantContext.runAs(
+          e.tenantId(),
+          () ->
+              service.createApprovalAndFanOut(type, e.recipientIds(), e.actorId(), e.documentId()));
+    } catch (Exception ex) {
+      log.warn(
+          "[notify] 결재 알림 실패 type={} documentId={}: {}", type, e.documentId(), ex.getMessage());
     }
   }
 

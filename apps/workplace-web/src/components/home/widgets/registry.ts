@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Bell,
   CalendarDays,
+  ClipboardCheck,
   ClipboardList,
   type LucideIcon,
   Mail,
@@ -18,6 +19,7 @@ import { AiIcon } from '@/components/ai/AiIcon'
 // 한 번에 밀리며 CLS 를 만든다 (실측: 본문 청크 그래프 550ms > 레이아웃 조회 30ms — 미리 받기를 늦춰도 이기지 못한다).
 // 정적 import 면 카드는 본문과 같은 렌더에서 처음부터 그려지고, 이후 로딩·데이터 전환은 각 본문의 스켈레톤·min-h 가 잡는다.
 // (Suspense 는 이제 카탈로그 본문만 감싼다 — 시스템 본문에는 지연 로딩이 없다, WP-2076 리뷰 후속 ④)
+import ApprovalPendingBody, { ApprovalPendingCount } from './dashboard/ApprovalPendingBody'
 import CalendarTodayBody from './dashboard/CalendarTodayBody'
 import ConversationsBody from './dashboard/ConversationsBody'
 import MustReadPostsBody, { MustReadPostsCount } from './dashboard/MustReadPostsBody'
@@ -28,6 +30,7 @@ import QuickActionsBody from './dashboard/QuickActionsBody'
 import SynthesisBody from './dashboard/SynthesisBody'
 import UnreadMailBody from './dashboard/UnreadMailBody'
 import {
+  ApprovalPendingSummary,
   CalendarTodaySummary,
   MustReadPostsSummary,
   MyTasksSummary,
@@ -151,6 +154,16 @@ const dashboardRegistry: Record<string, DashboardWidget> = {
     HeaderBadge: MustReadPostsCount,
     deepLink: '/board/must-read',
     mobile: { body: true, Summary: MustReadPostsSummary },
+  },
+  approval_pending: {
+    type: 'approval_pending',
+    title: '결재 대기',
+    description: '내 차례인 결재 문서를 보여주고 바로 승인·반려합니다.',
+    icon: ClipboardCheck,
+    Component: ApprovalPendingBody,
+    HeaderBadge: ApprovalPendingCount,
+    deepLink: '/approval/pending',
+    mobile: { body: true, Summary: ApprovalPendingSummary },
   },
   priority_quadrant: {
     type: 'priority_quadrant',

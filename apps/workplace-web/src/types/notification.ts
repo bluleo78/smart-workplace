@@ -1,3 +1,5 @@
+import type { TurnKind } from "./approval";
+
 // 백엔드 NotificationResponse 와 1:1 매칭.
 export interface NotificationResponse {
   id: number;
@@ -66,7 +68,14 @@ export interface NotificationResponse {
     | "BOARD_POST_CREATED"
     | "BOARD_POST_REMINDED" // WP-3167 필독 확인 요청
     // WP-3169: AI 가 만든 글 초안을 확인해 달라는 부탁 — boardPostDraftId 와 board* 를 채운다. 누르면 글쓰기 화면으로 간다.
-    | "BOARD_POST_DRAFT_REVIEW";
+    | "BOARD_POST_DRAFT_REVIEW"
+    // WP-3196: 전자결재 알림 6종 — 이슈·일정·노트 id 없이 approval* 만 채운다. 누르면 그 문서로 간다.
+    | "APPROVAL_TURN"
+    | "APPROVAL_REFERENCE"
+    | "APPROVAL_APPROVED"
+    | "APPROVAL_REJECTED"
+    | "APPROVAL_HELD"
+    | "APPROVAL_APPROVER_UNAVAILABLE";
   actorId: number | null;
   actorName: string | null;
   actorKind: string | null; // 'HUMAN' | 'AGENT' | 'SYSTEM'(연동이 바꾼 알림, WP-2367) | null
@@ -91,6 +100,12 @@ export interface NotificationResponse {
   boardName?: string | null;
   // WP-3169 초안 확인 부탁(BOARD_POST_DRAFT_REVIEW) 전용 — 가리키는 초안 id. 이때 boardPostTitle·board* 는 초안의 값이다.
   boardPostDraftId?: number | null;
+  // WP-3196 결재 알림 전용 — 그 외 유형은 null, 구 서버(롤링 배포 중)면 없다.
+  // approvalTurnKind: TURN 알림이고 받는 사람이 지금 그 단계 차례일 때만 채워진다(바로 처리 단추의 근거).
+  approvalDocumentId?: number | null;
+  approvalTitle?: string | null;
+  approvalDocNumber?: string | null;
+  approvalTurnKind?: TurnKind | null;
   // STATUS_CHANGED 알림의 새 상태 이름(WP-869) — 이름을 남기기 전 알림·그 외 유형·구 서버면 없다(기존 문구로 폴백).
   statusName?: string | null;
   // AI 작업 알림의 작업 상태(WP-913) — AI_QUESTION(INPUT_REQUIRED·AUTH_REQUIRED·BLOCKED)·AI_WORK_FAILED(FAILED·REJECTED)·

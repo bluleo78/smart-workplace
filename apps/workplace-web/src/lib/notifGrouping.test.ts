@@ -125,6 +125,12 @@ const ALL_TYPES = Object.keys({
   BOARD_POST_CREATED: true, // WP-3158
   BOARD_POST_REMINDED: true, // WP-3167
   BOARD_POST_DRAFT_REVIEW: true, // WP-3169
+  APPROVAL_TURN: true, // WP-3196
+  APPROVAL_REFERENCE: true,
+  APPROVAL_APPROVED: true,
+  APPROVAL_REJECTED: true,
+  APPROVAL_HELD: true,
+  APPROVAL_APPROVER_UNAVAILABLE: true,
 } satisfies Record<NotificationResponse['type'], true>) as NotificationResponse['type'][]
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
@@ -137,6 +143,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'AI_WORK_FAILED',
         'AI_ASSISTANT_LIMIT_WAIT',
         'AGENT_NODE_DISK',
+        'APPROVAL_APPROVER_UNAVAILABLE', // WP-3196 다시 기안해야 함
         'ASSIGNED',
         'BOARD_POST_REMINDED', // WP-3167
         'BOARD_POST_DRAFT_REVIEW', // WP-3169
@@ -624,4 +631,38 @@ it('BOARD_POST_DRAFT_REVIEW 는 초안마다 한 줄, 내 차례', () => {
     ['board-draft:8', '초안 8', '초안 확인', '/board/drafts/8'],
     ['board-draft:7', '초안 7', '초안 확인', '/board/drafts/7'],
   ])
+})
+
+// WP-3196 — 결재 알림은 문서마다 한 줄, 번호·제목 라벨, 종류별 box 로 이동.
+describe('결재 알림 묶음 (WP-3196)', () => {
+  const appr = (over: Partial<NotificationResponse>) =>
+    notif({
+      type: 'APPROVAL_TURN',
+      projectKey: null,
+      issueNumber: null,
+      issueTitle: null,
+      issueId: null,
+      approvalDocumentId: 12,
+      approvalTitle: '휴가 신청',
+      approvalDocNumber: 'HR-1',
+      approvalTurnKind: 'APPROVAL',
+      ...over,
+    } as unknown as Partial<NotificationResponse>)
+
+  it('문서마다 한 줄이고 내 차례는 mine, 완료 알림은 updates', () => {
+    const g = groupNotifications([appr({ id: 1 }), appr({ id: 2, approvalDocumentId: 13, type: 'APPROVAL_APPROVED' })])
+    expect(g.mine.map((r) => [r.title, r.target])).toEqual([['[HR-1] 휴가 신청', '/approval/documents/12?box=pending']])
+    expect(g.updates.map((r) => [r.title, r.target])).toEqual([['[HR-1] 휴가 신청', '/approval/documents/13?box=my-approved']])
+  })
+
+  it('이미 처리해 내 차례가 아니면 차례 알림도 updates', () => {
+    const g = groupNotifications([appr({ id: 1, approvalTurnKind: null })])
+    expect(g.mine).toEqual([])
+    expect(g.updates).toHaveLength(1)
+  })
+
+  it('같은 문서의 알림은 같은 줄에 쌓인다', () => {
+    const g = groupNotifications([appr({ id: 2, type: 'APPROVAL_REFERENCE' }), appr({ id: 1 })])
+    expect([...g.mine, ...g.updates]).toHaveLength(1)
+  })
 })

@@ -57,6 +57,7 @@ public class ApprovalDocumentService {
   private final ApprovalSettingService settingService;
   private final ApprovalAttachmentService attachmentService;
   private final ApprovalAttachmentRepository attachmentRepository;
+  private final ApprovalNotifier notifier;
 
   /** 임시 저장 만들기 — 내용을 느슨히(모양만) 검증해 DRAFT 로 저장하고 상세를 돌려준다. */
   @Transactional
@@ -167,6 +168,15 @@ public class ApprovalDocumentService {
     repository.markSubmitted(id, docNumber, snapshot, first);
     repository.setStepState(id, first, StepState.CURRENT);
     repository.insertHistory(id, userId, HistoryAction.SUBMIT, null, null);
+    // 알림(WP-3196) — 첫 차례 사람과 참조 단계 사람 전원. 참조는 상신 때 한 번뿐이다.
+    notifier.turnStarted(id, userId, userId, line.get(first).userId(), first);
+    notifier.references(
+        id,
+        userId,
+        line.stream()
+            .filter(s -> s.kind() == StepKind.REFERENCE)
+            .map(LineStepInput::userId)
+            .toList());
     return getDetail(userId, id);
   }
 

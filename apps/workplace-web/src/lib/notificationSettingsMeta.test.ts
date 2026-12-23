@@ -47,12 +47,12 @@ describe('ITEM_META', () => {
     expect(ITEM_META.AGENT_NODE_DISK.description).toBe('AI 실행 환경 노드 디스크가 기준을 넘거나, 디스크 부족으로 AI Pod 가 쫓겨남·못 뜸 (관리자)')
   })
 
-  it('24개 항목을 모두 가진다', () => {
-    expect(Object.keys(ITEM_META)).toHaveLength(24)
+  it('28개 항목을 모두 가진다', () => {
+    expect(Object.keys(ITEM_META)).toHaveLength(28)
   })
 
   it('앱 이름', () => {
-    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트', BOARD: '게시판', AI: 'AI' })
+    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트', BOARD: '게시판', APPROVAL: '결재', AI: 'AI' })
   })
 })
 
@@ -117,5 +117,36 @@ describe('knownApps', () => {
   it('서버가 관리용 줄을 빼고 보내면(관리자 아님) 화면도 한 줄만 그린다', () => {
     const apps: NotificationAppSetting[] = [{ app: 'AI', enabled: true, items: [{ item: 'AI_LIMIT_PERSONAL', human: null, agent: true }] }]
     expect(knownApps(apps)[0].items.map((it) => it.item)).toEqual(['AI_LIMIT_PERSONAL'])
+  })
+})
+
+// WP-3196 — 결재 앱 카드와 4줄. 모두 사람 칸만(AI 칸 없음)이다.
+describe('결재 알림 설정', () => {
+  it('섹션 「결재」와 줄 이름', () => {
+    expect(APP_LABEL.APPROVAL).toBe('결재')
+    expect(ITEM_META.APPROVAL_TURN.label).toBe('내 결재 차례')
+    expect(ITEM_META.APPROVAL_REFERENCE.label).toBe('참조로 지정됨')
+    expect(ITEM_META.APPROVAL_RESULT.label).toBe('내 기안의 완료·반려·보류')
+    expect(ITEM_META.APPROVAL_APPROVER_UNAVAILABLE.label).toBe('결재자가 처리할 수 없음')
+  })
+
+  it('AI 칸은 null 이라 스위치를 그리지 않고, 앱 카드가 그대로 남는다', () => {
+    const apps: NotificationAppSetting[] = [
+      {
+        app: 'APPROVAL',
+        enabled: true,
+        items: [
+          { item: 'APPROVAL_TURN', human: true, agent: null },
+          { item: 'APPROVAL_REFERENCE', human: true, agent: null },
+          { item: 'APPROVAL_RESULT', human: true, agent: null },
+          { item: 'APPROVAL_APPROVER_UNAVAILABLE', human: true, agent: null },
+        ],
+      },
+    ]
+    expect(knownApps(apps)).toEqual(apps)
+    for (const row of apps[0].items) {
+      expect(cellView(true, row.human).present).toBe(true)
+      expect(cellView(true, row.agent).present).toBe(false)
+    }
   })
 })

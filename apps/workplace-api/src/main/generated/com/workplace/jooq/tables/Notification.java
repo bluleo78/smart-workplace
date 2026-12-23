@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.ApprovalDocument.ApprovalDocumentPath;
 import com.workplace.jooq.tables.BoardPost.BoardPostPath;
 import com.workplace.jooq.tables.BoardPostDraft.BoardPostDraftPath;
 import com.workplace.jooq.tables.CalendarEvent.CalendarEventPath;
@@ -177,6 +178,11 @@ public class Notification extends TableImpl<NotificationRecord> {
      */
     public final TableField<NotificationRecord, Long> BOARD_POST_DRAFT_ID = createField(DSL.name("board_post_draft_id"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.notification.approval_document_id</code>.
+     */
+    public final TableField<NotificationRecord, Long> APPROVAL_DOCUMENT_ID = createField(DSL.name("approval_document_id"), SQLDataType.BIGINT, this, "");
+
     private Notification(Name alias, Table<NotificationRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -246,7 +252,7 @@ public class Notification extends TableImpl<NotificationRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_NOTIFICATION_ARCHIVED_AT, Indexes.IDX_NOTIFICATION_BOARD_POST, Indexes.IDX_NOTIFICATION_BOARD_POST_DRAFT, Indexes.IDX_NOTIFICATION_READ_UNARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_ARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE, Indexes.IDX_NOTIFICATION_TENANT, Indexes.IDX_NOTIFICATION_UNREAD_ACTIVE, Indexes.IDX_NOTIFICATION_UNRESPONSIVE_UNREAD, Indexes.IDX_NOTIFICATION_WIKI_PAGE);
+        return Arrays.asList(Indexes.IDX_NOTIFICATION_APPROVAL_DOCUMENT, Indexes.IDX_NOTIFICATION_ARCHIVED_AT, Indexes.IDX_NOTIFICATION_BOARD_POST, Indexes.IDX_NOTIFICATION_BOARD_POST_DRAFT, Indexes.IDX_NOTIFICATION_READ_UNARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_ARCHIVED, Indexes.IDX_NOTIFICATION_RECIPIENT_CREATED_ACTIVE, Indexes.IDX_NOTIFICATION_TENANT, Indexes.IDX_NOTIFICATION_UNREAD_ACTIVE, Indexes.IDX_NOTIFICATION_UNRESPONSIVE_UNREAD, Indexes.IDX_NOTIFICATION_WIKI_PAGE);
     }
 
     @Override
@@ -261,7 +267,7 @@ public class Notification extends TableImpl<NotificationRecord> {
 
     @Override
     public List<ForeignKey<NotificationRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.NOTIFICATION__FK_NOTIFICATION_TENANT, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_DRAFT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_EVENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_ISSUE_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_RECIPIENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_WIKI_PAGE_ID_FKEY);
+        return Arrays.asList(Keys.NOTIFICATION__FK_NOTIFICATION_TENANT, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_APPROVAL_DOCUMENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_DRAFT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_BOARD_POST_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_EVENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_ISSUE_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_RECIPIENT_ID_FKEY, Keys.NOTIFICATION__NOTIFICATION_WIKI_PAGE_ID_FKEY);
     }
 
     private transient TenantPath _tenant;
@@ -287,6 +293,19 @@ public class Notification extends TableImpl<NotificationRecord> {
             _notificationActorIdFkey = new UserPath(this, Keys.NOTIFICATION__NOTIFICATION_ACTOR_ID_FKEY, null);
 
         return _notificationActorIdFkey;
+    }
+
+    private transient ApprovalDocumentPath _approvalDocument;
+
+    /**
+     * Get the implicit join path to the <code>public.approval_document</code>
+     * table.
+     */
+    public ApprovalDocumentPath approvalDocument() {
+        if (_approvalDocument == null)
+            _approvalDocument = new ApprovalDocumentPath(this, Keys.NOTIFICATION__NOTIFICATION_APPROVAL_DOCUMENT_ID_FKEY, null);
+
+        return _approvalDocument;
     }
 
     private transient BoardPostDraftPath _boardPostDraft;

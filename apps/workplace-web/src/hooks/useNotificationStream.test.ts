@@ -2,6 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 
+import { approvalKeys } from './queries/approvalKeys';
 import { boardKeys } from './queries/boardKeys';
 import { mailDraftKeys } from './queries/mailDraftKeys';
 import { notificationKeys } from './queries/notificationKeys';
@@ -51,6 +52,21 @@ describe('handleNotifyEvent', () => {
     const spy = vi.spyOn(qc, 'invalidateQueries');
     handleNotifyEvent(qc, 'notify.created', { type, boardId: 1, boardPostId: 101 });
     expect(spy).toHaveBeenCalledWith({ queryKey: boardKeys.mustReadAll() });
+  });
+
+  // WP-3196: 결재 알림이 오면 결재 대기 위젯·건수가 다시 읽힌다.
+  it.each(['APPROVAL_TURN', 'APPROVAL_RESULT'])('%s 알림이면 결재 쿼리를 무효화한다', (type) => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    handleNotifyEvent(qc, 'notify.created', { type, approvalDocumentId: 5 });
+    expect(spy).toHaveBeenCalledWith({ queryKey: approvalKeys.all });
+  });
+
+  it('결재 알림이 아니면 결재 쿼리를 건드리지 않는다', () => {
+    const qc = new QueryClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    handleNotifyEvent(qc, 'notify.created', { type: 'MENTIONED' });
+    expect(spy).not.toHaveBeenCalledWith({ queryKey: approvalKeys.all });
   });
 
   it('게시판 글이 아닌 알림은 확인할 필독을 건드리지 않는다', () => {

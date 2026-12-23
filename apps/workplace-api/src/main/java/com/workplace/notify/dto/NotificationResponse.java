@@ -33,6 +33,10 @@ import java.time.Instant;
  * @param boardPostDraftId 초안 확인 부탁(BOARD_POST_DRAFT_REVIEW, WP-3169)이 가리키는 초안 id — 누르면
  *     /board/drafts/{boardPostDraftId}. 이때 boardPostId 는 null 이고 boardPostTitle·boardId·boardName 은
  *     초안의 값이다. 그 외 유형은 null
+ * @param approvalDocumentId 결재 알림(APPROVAL_*, WP-3196)이 가리키는 문서 id —
+ *     approvalTitle·approvalDocNumber 와 함께 그 외 유형은 null
+ * @param approvalTurnKind APPROVAL_TURN 알림에서 받는 사람이 지금도 그 문서의 차례 단계 사용자일 때만 그 단계
+ *     종류(APPROVAL|AGREEMENT). 이미 처리했거나 차례가 넘어갔으면 null — 웹이 바로 처리 단추를 보일지 정한다
  */
 public record NotificationResponse(
     Long id,
@@ -62,4 +66,8 @@ public record NotificationResponse(
     String boardPostTitle,
     Long boardId,
     String boardName,
-    Long boardPostDraftId) {}
+    Long boardPostDraftId,
+    Long approvalDocumentId,
+    String approvalTitle,
+    String approvalDocNumber,
+    String approvalTurnKind) {}

@@ -265,7 +265,7 @@ class ThumbnailGeneratorTest {
     Path base = writeJpeg(dir.resolve("b.jpg"), 4800, 4800, false);
     Files.write(base, insertAfterApp0(Files.readAllBytes(base), new byte[] {0, 0x12, 0x34}));
 
-    assertThat(generator.generate(base, dir)).isPresent();
+    assertThat(generator.generate(base, dir).status()).isEqualTo(Status.CREATED);
   }
 
   /** progressive JPEG 는 계수 버퍼(24+24=48비트, 약 138MB)가 상한을 넘어 건너뛰고, 같은 크기 baseline 은 통과한다. */

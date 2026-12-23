@@ -2,6 +2,7 @@
 // (NotificationsBody 의 로컬 함수를 추출해 규칙이 드리프트되지 않게 단일화.)
 import type { IssueRef } from '@/hooks/queries/prefetchIssueOnIntent'
 import { issueChatPath } from '@/lib/agentWork'
+import { documentPath } from '@/lib/approval/boxes'
 import { calendarEventPath } from '@/lib/appUrl'
 import { boardDraftPath, boardPostPath } from '@/lib/boardPaths'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
@@ -57,6 +58,27 @@ export function isBoardDraftType(n: { type?: unknown }): boolean {
 /** 초안 확인 부탁의 행 제목(WP-3169) — 초안 제목. 비어 오면 「글 초안」. */
 export function boardDraftLabel(n: NotificationResponse): string {
   return n.boardPostTitle || '글 초안'
+}
+
+/** 결재 알림 판별(WP-3196) — 6종 모두. issueId/eventId 없이 approvalDocumentId 만 채워진다. */
+export function isApprovalType(n: { type?: unknown }): boolean {
+  return typeof n.type === 'string' && n.type.startsWith('APPROVAL_')
+}
+
+/** 결재 알림의 행 제목(WP-3196) — 「[문서번호] 제목」, 번호가 없으면 제목만, 제목도 없으면 「결재 문서」. */
+export function approvalLabel(n: NotificationResponse): string {
+  const title = n.approvalTitle || '결재 문서'
+  return n.approvalDocNumber ? `[${n.approvalDocNumber}] ${title}` : title
+}
+
+/** 결재 알림 종류 → 문서 목록 문맥(box) — 서버 푸시 URL 과 같은 표. */
+const APPROVAL_BOX: Record<string, string> = {
+  APPROVAL_TURN: 'pending',
+  APPROVAL_REFERENCE: 'reference',
+  APPROVAL_APPROVED: 'my-approved',
+  APPROVAL_REJECTED: 'my-rejected',
+  APPROVAL_HELD: 'my-in-progress',
+  APPROVAL_APPROVER_UNAVAILABLE: 'my-in-progress',
 }
 
 /** 게시판 새 글 알림의 행 제목(WP-3158) — 글 제목. 비어 오면 「게시글」. */
@@ -222,6 +244,12 @@ export function notifTarget(n: NotificationResponse): string {
   // WP-3169: 초안 확인 부탁은 글쓰기 화면으로.
   if (isBoardDraftType(n)) return n.boardPostDraftId != null ? boardDraftPath(n.boardPostDraftId) : '/me/tasks/assigned'
   if (isBoardPostType(n)) return n.boardPostId != null ? boardPostPath(n.boardPostId) : '/me/tasks/assigned'
+  // WP-3196: 결재 알림은 이슈 분기보다 먼저 — 종류별 box 를 붙여 그 문서로 연다. 문서 id 가 없으면 기본 동작.
+  if (isApprovalType(n)) {
+    return n.approvalDocumentId != null
+      ? documentPath(n.approvalDocumentId, APPROVAL_BOX[n.type] ?? 'pending')
+      : '/me/tasks/assigned'
+  }
   if (isWikiShareType(n)) {
     if (n.wikiPageId == null) return '/me/tasks/assigned'
     const base = `/wiki/open/${n.wikiPageId}`
@@ -271,6 +299,7 @@ export function notifLabel(n: NotificationResponse): string {
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL // WP-2394
   if (isBoardDraftType(n)) return boardDraftLabel(n)
   if (isBoardPostType(n)) return boardPostLabel(n) // WP-3158
+  if (isApprovalType(n)) return approvalLabel(n) // WP-3196
   // 빈 문자열도 폴백한다 — 접근 이름이 「알림 열기: 」로 비지 않게(WP-2782 코드 리뷰).
   if (isWikiShareType(n)) return n.wikiPageTitle || '노트'
   return isCalendarType(n) ? (n.eventTitle || '일정 알림') : issueTitleOrFallback(n)
