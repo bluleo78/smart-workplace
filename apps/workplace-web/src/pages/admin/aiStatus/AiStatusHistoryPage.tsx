@@ -7,13 +7,12 @@ import { useSearchParams } from 'react-router-dom'
 import type { AiRunActorType, AiRunListItem, AiRunStatus } from '@/api/aiStatus'
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter'
 import { EmptyState } from '@/components/layout/EmptyState'
+import { SettingsLoadMoreFooter } from '@/components/layout/SettingsLoadMoreFooter'
 import { SettingsPage } from '@/components/layout/SettingsPage'
-import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { PeriodToggle } from '@/components/metrics/PeriodToggle'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Button } from '@/components/ui/button'
-import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { SearchInput } from '@/components/ui/search-input'
 import { useAiStatusRuns } from '@/hooks/queries/useAiStatusRuns'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -119,7 +118,6 @@ export default function AiStatusHistoryPage() {
   const baseMs = useMemo(() => nowMs(), [baseKey])
   const params = useMemo(() => toRunsParams(filter, baseMs), [filter, baseMs])
   const query = useAiStatusRuns(params)
-  const scrollRoot = useSettingsScrollRoot()
   // 상세 시트 — 선택한 행(null 이면 닫힘). 모바일은 아래에서 올라온다.
   const [selected, setSelected] = useState<AiRunListItem | null>(null)
   const isMobile = useIsMobile()
@@ -205,7 +203,7 @@ export default function AiStatusHistoryPage() {
             }
           />
         )}
-        <LoadMoreFooter query={query} root={scrollRoot} />
+        <SettingsLoadMoreFooter query={query} data-testid="ai-run-load-more" />
       </>
     )
   }
