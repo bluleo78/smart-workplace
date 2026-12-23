@@ -41,6 +41,11 @@ interface BaseProps {
   confirmTestId?: string;
   /** 확인창이 열렸을 때 도움말 패널이 보일 매뉴얼 도움말 id(WP-1507) — 호출부가 글자 그대로 넘겨 manual:check 가 짝을 본다. */
   'data-help'?: string;
+  /**
+   * 닫힐 때 초점 처리를 호출부가 맡는다(WP-3302) — preventDefault 하면 기본 복원을 건너뛴다. 연 요소가 창이 열릴 때 이미 사라지는
+   * 경우(이슈 행 메뉴처럼 트리거를 aria-labelledby 로 거슬러 찾을 수 없는 메뉴)에 쓴다.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -68,6 +73,7 @@ export function DeleteConfirmDialog({
   contentTestId,
   confirmTestId,
   'data-help': dataHelp,
+  onCloseAutoFocus,
 }: DeleteConfirmDialogProps) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -76,7 +82,7 @@ export function DeleteConfirmDialog({
           {trigger}
         </AlertDialogTrigger>
       )}
-      <AlertDialogContent onClick={(e) => e.stopPropagation()} data-testid={contentTestId} data-help={dataHelp}>
+      <AlertDialogContent onClick={(e) => e.stopPropagation()} data-testid={contentTestId} data-help={dataHelp} onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title ?? `${entityName} 삭제`}</AlertDialogTitle>
           <AlertDialogDescription>

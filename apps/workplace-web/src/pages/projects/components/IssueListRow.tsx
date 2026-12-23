@@ -23,6 +23,7 @@ import { cn } from '../../../lib/utils';
 import type { IssueResponse } from '../../../types/issue';
 import { type OpenRowMenu, openRowMenuAtPointer } from '../hooks/useIssueRowActions';
 import { type ColumnDefs, type IssueListColumnDef } from './issueListColumnDefs';
+import { entryPosition } from './issueListWindow';
 import { IssueRowMobileCell } from './IssueRowMobileCell';
 import { RowMenuButton } from './RowMenuButton';
 
@@ -54,7 +55,7 @@ export const IssueRow = memo(function IssueRow({
   hideEpic = false,
   columns,
   selectable = true,
-  ariaRowIndex,
+  entryIndex,
   treeChild = false,
 }: {
   issue: IssueResponse;
@@ -84,8 +85,8 @@ export const IssueRow = memo(function IssueRow({
   columns: ColumnDefs;
   /** 일괄 선택 체크박스를 둘지 — 「모든 이슈」(여러 프로젝트, WP-2316)는 끈다(일괄 작업이 프로젝트 단위라). 칸은 비워 열 정렬을 지킨다. */
   selectable?: boolean;
-  /** 창 렌더링 중 이 행의 표 안 순번(1부터, 머리 행 포함) — 그리지 않은 행이 있어도 화면 읽기 도구가 전체 표 안의 위치를 안내하게 한다(WP-2241 리뷰 후속). 없으면 붙이지 않는다. */
-  ariaRowIndex?: number;
+  /** 창 렌더링 중 이 행의 항목 배열 인덱스(0부터) — data-index·aria-rowindex 를 단다(entryPosition, WP-2241·WP-3302). 창을 쓰지 않으면 없다. */
+  entryIndex?: number;
   /** 트리 하위 행(WP-2652) — 상위 아래 들여써 묶인 하위 태스크. └ 안내선을 그리고 상위가 바로 위에 있으니 부모 칩은 숨긴다. */
   treeChild?: boolean;
 }) {
@@ -173,7 +174,7 @@ export const IssueRow = memo(function IssueRow({
         selected && MULTI_SELECTED_ROW_CLASS,
       )}
       aria-selected={isMobile && selectionMode ? selected : undefined}
-      aria-rowindex={ariaRowIndex}
+      {...entryPosition(entryIndex)}
       data-testid={`issue-row-${it.number}`}
       data-tree-child={treeChild ? 'true' : undefined}
     >

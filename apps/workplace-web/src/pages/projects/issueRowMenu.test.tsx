@@ -325,6 +325,15 @@ describe('이슈 카드 메뉴 — 보드', () => {
     await waitFor(() => expect(document.activeElement).toBe(menuButton))
   })
 
+  test('카드 ⋯ → 삭제 → 취소하면 초점이 그 카드 안에 있다(WP-3302)', async () => {
+    const { user } = await open('board')
+    await user.click(screen.getByTestId('issue-card-7-menu'))
+    await user.click(await screen.findByTestId('row-menu-delete'))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.getByTestId('issue-card-7').contains(document.activeElement)).toBe(true))
+  })
+
   test('카드 우클릭으로도 같은 메뉴가 열린다', async () => {
     const { user } = await open('board')
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-card-7') })

@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest'
 import type { IssueResponse } from '@/types/issue'
 
 import { createIssue } from '../../../../e2e/factories/issue.factory'
-import { buildListEntries, clipSegments, entryHeights, entryKey, pinnedEntryIndices } from './issueListWindow'
+import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices } from './issueListWindow'
 
 const issue = (n: number): IssueResponse => createIssue({ id: n, number: n })
 
@@ -83,6 +83,21 @@ describe('entryKey', () => {
 })
 
 
+describe('entryPinKey', () => {
+  test('행은 번호만, 머리는 그룹 키로 초점 고정 키를 만든다 — 묶음이 달라져도 행의 키는 같다', () => {
+    expect(entryPinKey({ kind: 'row', number: 7, groupKey: 'HIGH' })).toBe('row:7')
+    expect(entryPinKey({ kind: 'row', number: 7, groupKey: null })).toBe('row:7')
+    expect(entryPinKey({ kind: 'head', groupKey: 'HIGH' })).toBe('head:HIGH')
+  })
+})
+
+describe('entryPosition', () => {
+  test('창을 쓰지 않으면(undefined) 아무 속성도 없고, 쓰면 항목 인덱스와 순번(머리 행이 1번)을 준다', () => {
+    expect(entryPosition(undefined)).toEqual({})
+    expect(entryPosition(0)).toEqual({ 'data-index': 0, 'aria-rowindex': 2 })
+  })
+})
+
 describe('pinnedEntryIndices', () => {
   const groups = [
     { key: 'a', issues: [issue(1), issue(2)] },
@@ -91,19 +106,19 @@ describe('pinnedEntryIndices', () => {
   const entries = buildListEntries([], groups, new Set())
 
   test('초점 행 번호·메뉴 행 번호가 같은 모든 행(여러 그룹에 보이는 이슈)을 고정한다', () => {
-    expect(pinnedEntryIndices(entries, { rowNumber: 2, headKey: null, menuNumber: null })).toEqual(new Set([2, 4]))
-    expect(pinnedEntryIndices(entries, { rowNumber: null, headKey: null, menuNumber: 1 })).toEqual(new Set([1]))
+    expect(pinnedEntryIndices(entries, { focusedKey: 'row:2', menuNumber: null })).toEqual(new Set([2, 4]))
+    expect(pinnedEntryIndices(entries, { focusedKey: null, menuNumber: 1 })).toEqual(new Set([1]))
   })
 
   test('초점이 있는 그룹 머리도 고정한다', () => {
-    expect(pinnedEntryIndices(entries, { rowNumber: null, headKey: 'b', menuNumber: null })).toEqual(new Set([3]))
+    expect(pinnedEntryIndices(entries, { focusedKey: 'head:b', menuNumber: null })).toEqual(new Set([3]))
   })
 
   test('끌기 중인 이슈 행도 고정한다 — 자동 스크롤로 원본 행이 사라지면 놓기가 무시된다', () => {
-    expect(pinnedEntryIndices(entries, { rowNumber: null, headKey: null, menuNumber: null, dragNumber: 1 })).toEqual(new Set([1]))
+    expect(pinnedEntryIndices(entries, { focusedKey: null, menuNumber: null, dragNumber: 1 })).toEqual(new Set([1]))
   })
 
   test('아무것도 없으면 빈 집합이다', () => {
-    expect(pinnedEntryIndices(entries, { rowNumber: null, headKey: null, menuNumber: null })).toEqual(new Set())
+    expect(pinnedEntryIndices(entries, { focusedKey: null, menuNumber: null })).toEqual(new Set())
   })
 })

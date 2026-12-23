@@ -56,5 +56,6 @@ export function useRowFocusPin(keys: readonly string[], enabled: boolean, listEl
     },
     [setFocusedKey],
   )
-  return { focusedKey, onFocusCapture, onBlurCapture }
+  // pinKey — 초점이 항목에 없어도(우클릭 메뉴·상세에서 돌아온 창 밖 행) 그 항목을 고정한다(WP-3302).
+  return { focusedKey, onFocusCapture, onBlurCapture, pinKey: setFocusedKey }
 }

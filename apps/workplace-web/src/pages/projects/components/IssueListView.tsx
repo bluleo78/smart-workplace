@@ -10,6 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { SelectAllCheckbox } from '@/components/SelectAllCheckbox';
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useRowFocusPin } from '@/hooks/useRowFocusPin';
 import { useRowWindow } from '@/hooks/useRowWindow';
 import { useScrollAnchor } from '@/hooks/useScrollAnchor';
 import { LIST_HEAD_CELL_CLASS, LIST_ID_HEAD_INDENT_CLASS } from '@/lib/listStyles';
@@ -39,7 +40,7 @@ import { failedWithoutData } from '../../../lib/queryFailure';
 import type { IssueFilterOptions, IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
-import { useIssueRowActions } from '../hooks/useIssueRowActions';
+import { type OpenRowMenu, useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
 import { useShowSubtasks } from '../hooks/useShowSubtasks';
 import { BulkBarSpacer, IssueBulkActions } from './IssueBulkActions';
@@ -48,7 +49,7 @@ import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { columnHeadCells, issueListColumnCount, issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
 import { countsJudgments, headerCount } from './issueListHeaderCount';
 import { ISSUE_LIST_COLUMN_COUNT_MOBILE, IssueRow } from './IssueListRow';
-import { buildListEntries, clipSegments, entryHeights, entryKey, pinnedEntryIndices } from './issueListWindow';
+import { buildListEntries, clipSegments, entryHeights, entryKey, entryPinKey, entryPosition, pinnedEntryIndices, rowPinKey } from './issueListWindow';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
 import { SortableTh } from './IssueSortHeader';
 
@@ -293,37 +294,23 @@ export function IssueListView({
     return () => observer.disconnect();
     // columnDefs.defs — 열 정의(커스텀 필드 열 등)가 늦게 로드돼 열이 바뀌면 행 높이도 달라질 수 있어 다시 잰다(위 앵커 보정이 점프를 막는다).
   }, [windowEnabled, scrollEl, columns, groupBy, columnDefs.defs]);
-  // 초점을 가진 행의 번호·그룹 머리의 키 — 그 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
+  // 초점을 가진 행·그룹 머리의 고정 키 — 그 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
+  // 행 메뉴·확인 창에 초점이 가 있는 동안에도 고정이 남아, 그 사이 행이 멀리 옮겨 가도 닫으면 초점이 돌아온다(WP-3302).
+  const pinKeys = useMemo(() => entries.map(entryPinKey), [entries]);
+  const { focusedKey, onFocusCapture, onBlurCapture, pinKey } = useRowFocusPin(pinKeys, windowEnabled, scrollEl);
   // 끌기 중인 이슈 번호 — 끌다가 자동 스크롤돼 원본 행이 창 밖으로 나가 unmount 되면 dnd-kit 이 끌기 데이터를 잃어 놓기가 무시되므로 늘 그린다.
   // provider 밖(null)이면 끌기가 없다.
   const dragNumber = useIssueDnd()?.activeIssue?.number ?? null;
-  const [focusedNumber, setFocusedNumber] = useState<number | null>(null);
-  const [focusedHeadKey, setFocusedHeadKey] = useState<string | null>(null);
-  /** 초점이 들어온 요소가 속한 행의 번호·그룹 머리의 키를 기억한다 — 해당 없으면 null. 같은 값이면 상태가 바뀌지 않아 다시 그리지 않는다. */
-  const trackFocusedEntry = useCallback((target: EventTarget) => {
-    const tr = target instanceof Element ? target.closest('tr[data-testid^="issue-row-"]') : null;
-    const n = tr ? Number(tr.getAttribute('data-testid')?.slice('issue-row-'.length)) : null;
-    const head = target instanceof Element ? target.closest('tr[data-group-head]') : null;
-    const h = head ? head.getAttribute('data-group-head') : null;
-    setFocusedNumber(n);
-    setFocusedHeadKey(h);
-  }, []);
-  /** 표 안에서 초점이 빠졌을 때 고정을 푼다. 창을 바꿨다 돌아오는 blur(relatedTarget 없음 + 문서 초점 없음)는 돌아오면 초점이 복원되므로 푸지 않는다. */
-  const releaseFocusPin = useCallback((e: React.FocusEvent<HTMLTableElement>) => {
-    const next = e.relatedTarget as Node | null;
-    if (e.currentTarget.contains(next)) return;
-    if (next === null && !document.hasFocus()) return;
-    setFocusedNumber(null);
-    setFocusedHeadKey(null);
-  }, []);
+  /** 번호로 행을 고정한다(상세에서 돌아온 창 밖 행) — null 이면 푼다. */
+  const pinRow = useCallback((number: number | null) => pinKey(number == null ? null : rowPinKey(number)), [pinKey]);
 
-  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253). 창 밖 행은 초점 행 고정(focusedNumber)으로 그리게 한다.
+  // 이슈 상세를 닫고 뒤로 가기로 돌아오면 열었던 행에 초점을 돌린다(WP-3253). 창 밖 행은 초점 행 고정(pinRow)으로 그리게 한다.
   const returnFocus = useIssueReturnFocus({
     root: scrollEl ?? emptyEl,
     items,
     settled: data != null && !searchQuery.isFetching && !refreshing,
     enabled: !isMobile,
-    pinRow: setFocusedNumber,
+    pinRow,
     // 캐시가 비어 첫 페이지만 돌아왔으면 열 때 불러온 만큼 이어 받는다(WP-3283). 평면 목록은 묶음과 무관하게 한 쿼리다.
     pager: () => toReturnPager(items.length, searchQuery.hasNextPage, searchQuery.fetchNextPage),
   });
@@ -346,11 +333,20 @@ export function IssueListView({
     projectKey: listProjectKey, canEdit: canEdit && !isAll, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
     selected, onBulkSettled: settleBulk, closedHiding,
   });
+  // 행 메뉴를 열 때 그 행을 고정한다 — 우클릭은 행에 초점이 없을 수 있다(WP-3302). 참조가 바뀌면 memo 된 행이 모두 다시 그려져 안정화한다.
+  const { openMenu } = rowActions;
+  const openRowMenu = useCallback<OpenRowMenu>(
+    (issue, anchor) => {
+      pinKey(rowPinKey(issue.number));
+      openMenu(issue, anchor);
+    },
+    [pinKey, openMenu],
+  );
   // 모든 이슈(isAll)는 읽기 전용 — 드래그·길게 누르기·행 메뉴·선택을 끄는 행 속성을 그룹 행·평면 행이 함께 쓰도록 한 번만 만든다.
   const rowScopeProps = {
     canDrag: canDrag && !isAll,
     onLongPress: isAll ? undefined : rowActions.open,
-    onOpenMenu: isAll ? undefined : rowActions.openMenu,
+    onOpenMenu: isAll ? undefined : openRowMenu,
     selectable: !isAll,
   };
   // 체크한 줄이 하나면 ⇧⌘,·⌘. 가 그 이슈의 링크·키를 복사한다(WP-1236) — 목록 화면에는 다른 대상이 없어 selection 층으로 둔다.
@@ -459,13 +455,14 @@ export function IssueListView({
   // (같은 번호가 여러 그룹에 보이면 모두 고정). range 가 null(작은 목록·모바일·첫 레이아웃 전)이면 segments 도 null — 전부 그린다.
   let segments: RowWindowSegment[] | null = null;
   if (range) {
-    const pinned = pinnedEntryIndices(entries, { rowNumber: focusedNumber, headKey: focusedHeadKey, menuNumber: rowActions.menuIssueNumber, dragNumber });
+    const pinned = pinnedEntryIndices(entries, { focusedKey, menuNumber: rowActions.menuIssueNumber, dragNumber });
     segments = windowedSegments(entries.length, range, pinned);
   }
-  // 창 렌더링 중 표 안 순번(aria-rowindex)·전체 행 수(aria-rowcount) — 그리지 않은 행이 있어도 화면 읽기 도구가 300행 표를 20~30행으로 안내하지 않게 한다(WP-2241 리뷰 후속).
+  // 창 렌더링 중 항목의 인덱스(data-index·aria-rowindex, entryPosition)·전체 행 수(aria-rowcount) — 그리지 않은 행이 있어도 화면 읽기 도구가 300행 표를 20~30행으로 안내하지 않게 한다(WP-2241 리뷰 후속).
+  // segments 가 아니라 windowEnabled 일 때 붙인다 — 창이 켜진 첫 커밋(범위 계산 전)에 useRowFocusPin 이 data-index 로 지금 초점 행을 찾는다(WP-3302).
   // 머리 행(thead)이 1번이고 항목은 그 뒤부터다(창은 데스크톱에서만 켜지므로 머리 행이 늘 있다). 창을 쓰지 않을 때는 붙이지 않는다(전부 그리면 브라우저가 알아서 센다).
   // 아직 못 받은 쪽이 있으면(hasMore) 전체 행 수를 모르므로 ARIA 의 「모름」 값 -1 로 둔다.
-  const ariaRowIndexOf = (entryIndex: number): number | undefined => (segments ? entryIndex + 2 : undefined);
+  const entryIndexOf = (entryIndex: number): number | undefined => (windowEnabled ? entryIndex : undefined);
   // 그룹별 시작 항목 인덱스 — 그룹마다 [머리, (접히지 않았으면) 행들] 이 이어지므로 앞 그룹 길이를 누적한다.
   const groupStarts: number[] = [];
   if (groups) {
@@ -512,6 +509,10 @@ export function IssueListView({
           // 창 렌더링 중에는 spacer 높이가 바뀌어도 브라우저가 스크롤 위치를 보정하지 않게 한다(overflow-anchor) — 보정이 끼면 scroll 이벤트가 되먹임돼 범위가 흔들린다.
           style={range ? { overflowAnchor: 'none' } : undefined}
           data-testid="issue-list-scroll"
+          // 창 렌더링 중 초점이 있는 행·그룹 머리를 기억해 창 밖으로 나가도 DOM 에 남긴다(위 pinned). 훅에 넘긴 목록 요소(scrollEl)에 단다 —
+          // 행 밖(표 머리·「다시 시도」 단추)으로 가면 비운다.
+          onFocusCapture={windowEnabled ? onFocusCapture : undefined}
+          onBlurCapture={windowEnabled ? onBlurCapture : undefined}
         >
           {/* lg:scroll-pt-9 — 키보드 초점이 sticky thead(32px) 뒤로 가려지지 않게 머리글 + 초점 링(36px)만큼 위 여백(WP-2068). 머리 칸(LIST_HEAD_CELL_CLASS) 높이를 바꾸면 함께 바꾼다. */}
           {/* table-fixed — 칸 폭을 머리 행의 열 폭이 정하고 내용(긴 값·헤더 이름·칩)이 넓히지 못한다(WP-1143).
@@ -522,16 +523,13 @@ export function IssueListView({
             className="w-full table-fixed text-sm"
             style={isMobile || minWidthRem == null ? undefined : { minWidth: `${minWidthRem}rem` }}
             role="table"
-            aria-rowcount={segments ? (hasMore ? -1 : entries.length + 1) : undefined}
-            // 창 렌더링 중 초점이 있는 행·그룹 머리를 기억해 창 밖으로 나가도 DOM 에 남긴다(위 pinned). 둘 밖(표 머리 등)으로 가면 비운다.
-            onFocusCapture={windowEnabled ? (e) => trackFocusedEntry(e.target) : undefined}
-            onBlurCapture={windowEnabled ? releaseFocusPin : undefined}
+            aria-rowcount={windowEnabled ? (hasMore ? -1 : entries.length + 1) : undefined}
           >
             {!isMobile && (
               <thead className="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--color-border)]">
                 {/* 이 행의 w-* 가 열 폭이다(table-fixed) — 폭을 주지 않은 제목 칸이 남은 폭을 가져간다. */}
                 {/* 열 머리 모양은 공용 LIST_HEAD_CELL_CLASS — 사이클 구간 목록 헤더·내 작업과 같다(WP-919). */}
-                <tr aria-rowindex={segments ? 1 : undefined}>
+                <tr aria-rowindex={windowEnabled ? 1 : undefined}>
                   <th className={cn(LIST_HEAD_CELL_CLASS, 'w-9')}>
                     {!isAll && (
                       <SelectAllCheckbox
@@ -572,7 +570,7 @@ export function IssueListView({
                       // 머리 항목
                       if (part.index === start) {
                         return (
-                          <tr key={`head-${g.key}`} className="bg-muted/40 border-b" data-group-head={g.key} aria-rowindex={ariaRowIndexOf(start)}>
+                          <tr key={`head-${g.key}`} className="bg-muted/40 border-b" data-group-head={g.key} {...entryPosition(entryIndexOf(start))}>
                             <td
                               colSpan={listColSpan}
                               className="px-1 py-0"
@@ -623,7 +621,7 @@ export function IssueListView({
                           selectionMode={isMobile && selected.size > 0}
                           hideEpic={hideEpic}
                           columns={columnDefs}
-                          ariaRowIndex={ariaRowIndexOf(part.index)}
+                          entryIndex={entryIndexOf(part.index)}
                         />
                       );
                     })}
@@ -648,7 +646,7 @@ export function IssueListView({
                       selectionMode={isMobile && selected.size > 0}
                       hideEpic={hideEpic}
                       columns={columnDefs}
-                      ariaRowIndex={ariaRowIndexOf(part.index)}
+                      entryIndex={entryIndexOf(part.index)}
                     />
                   );
                 })}

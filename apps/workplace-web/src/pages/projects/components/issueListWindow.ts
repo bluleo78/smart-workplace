@@ -67,11 +67,27 @@ export function entryKey(entry: ListEntry): string {
   return entry.kind === 'head' ? `head:${entry.groupKey}` : `row:${entry.number}@${entry.groupKey ?? 'flat'}`
 }
 
+/** 초점 고정(useRowFocusPin)의 행 키 — 묶음과 무관하게 번호만 쓴다. 상태를 바꿔 묶음이 달라지거나 여러 묶음에 보여도 같은 키다(WP-3302). */
+export function rowPinKey(number: number): string {
+  return `row:${number}`
+}
 
-/** 범위 밖이어도 늘 그려야 하는 항목을 고르는 조건 — 초점 행·초점 그룹 머리·행 메뉴가 열린 행(없으면 null). */
+/** 항목의 초점 고정 키 — 행은 rowPinKey, 그룹 머리는 `head:<그룹 키>`. 스크롤 앵커용 entryKey 와 달리 같은 이슈의 행은 키가 같다. */
+export function entryPinKey(entry: ListEntry): string {
+  return entry.kind === 'head' ? `head:${entry.groupKey}` : rowPinKey(entry.number)
+}
+
+/**
+ * 창 렌더링 중 항목 요소(행·그룹 머리 tr)에 다는 위치 속성. index 는 항목 배열의 인덱스(0부터), 창을 쓰지 않으면 undefined 라 아무것도 달지 않는다.
+ * data-index 는 초점 고정 훅이 항목을 찾는 표식이고, aria-rowindex 는 그리지 않은 행이 있어도 화면 읽기 도구가 표 안 위치를 안내하게 한다(머리 행이 1번).
+ */
+export function entryPosition(index: number | undefined): { 'data-index'?: number; 'aria-rowindex'?: number } {
+  return index === undefined ? {} : { 'data-index': index, 'aria-rowindex': index + 2 }
+}
+
+/** 범위 밖이어도 늘 그려야 하는 항목을 고르는 조건 — 초점 항목의 고정 키·행 메뉴가 열린 행(없으면 null). */
 export interface PinnedTargets {
-  rowNumber: number | null
-  headKey: string | null
+  focusedKey: string | null
   menuNumber: number | null
   /** 끌기 중인 이슈 번호 — 끌다가 목록이 자동 스크롤돼도 원본 행(useDraggable)이 사라져 놓기가 무시되지 않게 고정한다. */
   dragNumber?: number | null
@@ -84,11 +100,12 @@ export interface PinnedTargets {
 export function pinnedEntryIndices(entries: readonly ListEntry[], targets: PinnedTargets): Set<number> {
   const pinned = new Set<number>()
   // 고정할 대상이 하나도 없으면(대부분의 렌더) 항목을 훑지 않는다.
-  if (targets.rowNumber == null && targets.headKey == null && targets.menuNumber == null && targets.dragNumber == null) return pinned
+  if (targets.focusedKey == null && targets.menuNumber == null && targets.dragNumber == null) return pinned
   entries.forEach((e, i) => {
-    if (e.kind === 'row') {
-      if (e.number === targets.rowNumber || e.number === targets.menuNumber || e.number === targets.dragNumber) pinned.add(i)
-    } else if (e.groupKey === targets.headKey) {
+    if (
+      entryPinKey(e) === targets.focusedKey ||
+      (e.kind === 'row' && (e.number === targets.menuNumber || e.number === targets.dragNumber))
+    ) {
       pinned.add(i)
     }
   })
