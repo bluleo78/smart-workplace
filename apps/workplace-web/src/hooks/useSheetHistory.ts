@@ -3,9 +3,18 @@
 // 열리면 URL 변경 없이 항목을 push(공용 useHistoryParam state 모드)하고, back 으로 그 항목이 빠지면 시트를 닫거나(내용 없음)
 // 항목을 다시 push 한 뒤 호출부의 확인창을 띄운다(내용 있음). 다른 경로로 닫히면 남은 항목을 되돌려 다음 back 이 헛돌지 않게 한다.
 import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useHistoryParam, useStripStaleStateMark } from '@/hooks/useHistoryParam'
-import { currentHistoryIdx, currentHistoryState, hasLiveStateMark, readOpenMark } from '@/lib/historyParam'
+import { currentHistoryIdx, currentHistoryState, hasLiveStateMark, liveHistoryKey, readOpenMark } from '@/lib/historyParam'
+
+/**
+ * 지금 브라우저 항목이 이 시트가 쌓은 것인지 — 표식은 위에 겹친 오버레이의 항목도 이어받으므로 마크 값(열 때 idx)으로 가른다.
+ * 표식이 없으면 null === null 이 될 수 있어, 표식이 있는 것을 확인한 뒤에 부른다.
+ */
+function isOwnEntry(historyKey: string): boolean {
+  return readOpenMark(currentHistoryState(), historyKey) === currentHistoryIdx()
+}
 
 interface Options {
   /** state 모드 표식 키(시트마다 고유). */
@@ -21,10 +30,13 @@ interface Options {
 export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlockedBack }: Options) {
   const { value, open: pushMark, close: popMark } = useHistoryParam(historyKey, { mode: 'state' })
 
+  const navigate = useNavigate()
+  const { key: locationKey } = useLocation()
+
   // 이벤트 핸들러·이펙트가 호출 시점 최신 값을 읽도록 ref 에 둔다(리스너를 렌더마다 갈아끼우지 않게).
-  const latest = useRef({ open, hasContent, onClose, onBlockedBack, pushMark, popMark })
+  const latest = useRef({ open, hasContent, onClose, onBlockedBack, pushMark, popMark, navigate, locationKey })
   useLayoutEffect(() => {
-    latest.current = { open, hasContent, onClose, onBlockedBack, pushMark, popMark }
+    latest.current = { open, hasContent, onClose, onBlockedBack, pushMark, popMark, navigate, locationKey }
   })
 
   // 열리는 순간 표식이 없으면 push. live 확인은 StrictMode 이중 실행 중복 push 방지.
@@ -46,11 +58,13 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
     if (open) withdrawing.current = false
     else if (justClosed) withdrawing.current = true
     if (!withdrawing.current) return
-    const onOwnEntry = readOpenMark(currentHistoryState(), historyKey) === currentHistoryIdx()
-    if (!hasLiveStateMark(historyKey) || ((justClosed || onOwnEntry) && popMark())) withdrawing.current = false
+    if (!hasLiveStateMark(historyKey) || ((justClosed || isOwnEntry(historyKey)) && popMark())) withdrawing.current = false
   }, [open, historyKey, popMark])
 
-  // 열린 채로 언마운트되면(MobileEpicSheet 처럼 열 때만 마운트하는 호출부는 닫기 = 언마운트) 남은 표식을 되돌린다.
+  // 열린 채로 언마운트되면(SendToChatMobileFrame 처럼 열 때만 마운트하는 호출부는 닫기 = 언마운트), 또는 닫고 걷기를 미룬 채
+  // 언마운트되면 남은 표식을 되돌린다. 그려진 위치가 낡았으면(라우터가 브라우저를 못 따라옴) popMark 가 듣지 않고 다시 시도할
+  // 이펙트도 없으므로, 지금 항목이 이 시트가 쌓은 것일 때 라우터로 한 칸 뒤로 간다(WP-3340). 화면을 옮기며 언마운트될 때도
+  // 낡은 것으로 보이는데, 새 항목은 표식이 없거나 idx 가 달라 걸러진다(표식을 남긴 채 다른 화면으로 replace 하지 않는다는 전제).
   // StrictMode 이중 실행(언마운트→즉시 재마운트)은 마이크로태스크에서 재마운트 여부를 보고 거른다.
   const mounted = useRef(false)
   useEffect(() => {
@@ -59,7 +73,13 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
       mounted.current = false
       const wasOpenOnUnmount = latest.current.open
       void Promise.resolve().then(() => {
-        if (!mounted.current && wasOpenOnUnmount && hasLiveStateMark(historyKey)) latest.current.popMark()
+        if (mounted.current || !hasLiveStateMark(historyKey)) return
+        const { popMark, navigate, locationKey } = latest.current
+        if (liveHistoryKey() === locationKey) {
+          if (wasOpenOnUnmount) popMark()
+        } else if ((wasOpenOnUnmount || withdrawing.current) && isOwnEntry(historyKey)) {
+          void navigate(-1)
+        }
       })
     }
   }, [historyKey])
