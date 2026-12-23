@@ -102,6 +102,11 @@ const EMPTY: MailAccountFormData = {
   aiEnabled: false,
 };
 
+// 마지막 연결 시도 번호와 로그인 팝업을 마지막으로 연 시도(WP-3284). 창 이름이 같아 화면을 떠났다 돌아와 연결해도 브라우저가 같은 창을 돌려주므로,
+// 「누가 이 창을 쓰나」는 화면마다가 아니라 컴포넌트 밖에 하나로 둔다. 번호도 화면끼리 겹치지 않게 여기서 매긴다.
+let lastConnectAttempt = 0;
+let popupOwnerAttempt = 0;
+
 export function MailAccountDialog({
   open,
   onOpenChange,
@@ -145,8 +150,8 @@ export function MailAccountDialog({
   // error=일반 연결 실패, blocked=팝업 차단(window.open null). 메시지 분기를 phase 로 명시(popupRef 비대칭 제거).
   const [oauthPhase, setOauthPhase] = useState<'idle' | 'connecting' | 'error' | 'blocked' | 'cancelled'>('idle');
   const popupRef = useRef<Window | null>(null);
-  // 연결 시도 번호(WP-3284) — 연결을 누르거나 폼을 초기화할 때 올려, 지난 요청의 늦은 응답을 가려낸다.
-  const connectAttemptRef = useRef(0);
+  // 이 화면이 결과를 기다리는 연결 시도(WP-3284) — 취소·폼 초기화·화면 떠남이면 비워, 지난 요청의 늦은 응답을 가려낸다.
+  const connectAttemptRef = useRef<number | null>(null);
   // 인증 상태가 바뀔 때 초점을 둘 자리(WP-3270) — Outlook 안내 묶음과 연결 단추
   const oauthGroupRef = useRef<HTMLDivElement>(null);
   const connectButtonRef = useRef<HTMLButtonElement>(null);
@@ -178,7 +183,7 @@ export function MailAccountDialog({
         if (pollRef.current != null) window.clearInterval(pollRef.current);
         pollRef.current = null;
         // 취소한 시도도 지난 것이 된다 — 늦은 실패가 취소 안내를 오류로 바꾸지 않게(WP-3284)
-        connectAttemptRef.current += 1;
+        connectAttemptRef.current = null;
         setOauthPhase('cancelled');
       }
     }, 600);
@@ -193,7 +198,7 @@ export function MailAccountDialog({
   // 화면을 떠나면 결과를 들을 곳이 없다 — 기다리던 요청을 지난 것으로 돌려, 늦게 성공해도 로그인 화면 대신 팝업을 닫는다(WP-3284)
   useEffect(
     () => () => {
-      connectAttemptRef.current += 1;
+      connectAttemptRef.current = null;
       popupRef.current = null;
     },
     [],
@@ -216,8 +221,9 @@ export function MailAccountDialog({
 
   // "Outlook 계정 연결" 클릭: 동기 window.open(팝업 차단 회피) → /start → popup.location.
   const handleConnectOutlook = () => {
-    // 팝업이 차단돼도 앞 요청은 지난 것이 되어야 하므로 맨 먼저 올린다(WP-3284)
-    const attempt = ++connectAttemptRef.current;
+    // 팝업이 차단돼도 앞 요청은 지난 것이 되어야 하므로 맨 먼저 바꾼다(WP-3284)
+    const attempt = ++lastConnectAttempt;
+    connectAttemptRef.current = attempt;
     // ⚠️ 동기 open 필수 — 비동기 fetch 이후 open 은 사용자 제스처가 풀려 팝업 차단됨.
     const popup = window.open('', 'm365-oauth', 'width=520,height=640');
     if (!popup) {
@@ -226,12 +232,13 @@ export function MailAccountDialog({
       return; // 차단 → blocked 상태(아래 안내 문구 분기)
     }
     popupRef.current = popup;
+    popupOwnerAttempt = attempt;
     setOauthPhase('connecting');
-    // 지난 시도의 응답은 상태·주소를 건드리지 않는다. 창 이름이 같아 새 연결이 같은 창을 돌려받을 수 있으므로,
-    // 지금 쓰는 창이 아닐 때만 남은 팝업을 닫는다(WP-3284)
+    // 지난 시도의 응답은 상태·주소를 건드리지 않는다. 남은 팝업은 닫되, 더 새로운 시도(화면을 떠났다 돌아와 시작한 것 포함)가
+    // 같은 창을 돌려받아 쓰고 있으면 그대로 둔다. 드라이브 연결(useM365Connect)이 쓰는 같은 이름의 창은 아직 가리지 않는다(WP-3371)
     const discardIfStale = () => {
       if (attempt === connectAttemptRef.current) return false;
-      if (popupRef.current !== popup) popup.close();
+      if (popupOwnerAttempt === attempt) popup.close();
       return true;
     };
     void getM365AuthorizeUrl()
@@ -285,7 +292,7 @@ export function MailAccountDialog({
     setOauthPhase('idle');
     popupRef.current = null;
     // 앞서 보낸 연결 요청은 지난 것이 된다(WP-3284)
-    connectAttemptRef.current += 1;
+    connectAttemptRef.current = null;
     // 공급자 선택을 비운다 — 수정 모드는 기존 계정 공급자, 추가 모드는 워크스페이스 기본값(WP-879)으로 돌아간다.
     setChosenProvider(null);
     if (account) {
