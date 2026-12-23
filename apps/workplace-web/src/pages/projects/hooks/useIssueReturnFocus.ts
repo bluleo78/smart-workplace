@@ -27,7 +27,7 @@ export interface ReturnPager {
   loadMore: (() => void) | null;
 }
 
-/** 화면을 굴리는 키 — 휠과 같이 사용자가 떠난 것으로 본다. */
+/** 화면을 굴리는 키 — 초점을 주기 전에는 휠과 같이 사용자가 떠난 것으로 본다. */
 const SCROLL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']);
 
 /** 무한 쿼리의 다음 페이지 받기를 ReturnPager 로 — 이미 받는 중인 자동 로드를 끊지 않게 cancelRefetch 를 끈다. */
@@ -82,7 +82,7 @@ export function useOpenedGroupKey(): string | null {
  * 그 이슈가 결과에서 빠졌으면 스크롤 영역(결과가 비었으면 빈 상태)에 준다.
  * 행은 요소 종류와 상관없이 표식 속성으로 찾는다. 캐시가 비어 첫 페이지만 돌아온 화면은 pager 로 열 때만큼 이어 받은 뒤 판정한다(WP-3283).
  * 초점을 준 뒤에도 지켜본다(WP-3253) — 상세에서 바꾼 저장이 늦게 끝나면 확정 결과였던 목록이 다시 조회돼 행이 빠지거나 옮겨 가므로,
- * 링크가 DOM 에서 빠지거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠·스크롤 키), 스크롤 영역에 준 때, 언마운트다.
+ * 링크가 DOM 에서 빠지거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠, 준 링크 밖에서 누른 스크롤 키), 스크롤 영역에 준 때, 언마운트다.
  */
 export function useIssueReturnFocus({
   root,
@@ -111,6 +111,8 @@ export function useIssueReturnFocus({
   const pendingRef = useRef(navigationType === 'POP' ? (openedRows.get(locationKey) ?? null) : null);
   // 우리가 초점을 준 제목 링크 — 여기 남아 있는 동안은 사용자가 옮긴 것이 아니다.
   const givenRef = useRef<Element | null>(null);
+  // 준 링크에서 스크롤 키로 화면을 굴렸다 — 그 뒤 초점을 다시 줄 때는 읽던 자리를 옮기지 않는다.
+  const scrolledRef = useRef(false);
   // 직전에 이어 받기를 부를 때의 불러온 건수 — 늘지 않았으면(요청 실패) 다시 부르지 않는다.
   const triedLoadedRef = useRef(-1);
   // 이어 받기를 불렀지만 화면이 아직 「받는 중」을 알리지 않았다 — 그 사이 다른 까닭으로 다시 그려져도 실패로 보지 않는다.
@@ -134,10 +136,19 @@ export function useIssueReturnFocus({
     if (!pendingRef.current) return;
     const watch = new AbortController();
     const leave = (e: Event) => {
-      // 우리가 부른 focus() 는 떠남이 아니다.
-      if (e.type === 'focusin' && e.target === givenRef.current) return;
-      // 키는 화면을 굴리는 것만 — 이어 받는 동안 키보드로 읽던 화면이 열었던 행으로 튀지 않게(WP-3283).
-      if (e instanceof KeyboardEvent && !SCROLL_KEYS.has(e.key)) return;
+      const onGiven = e.target === givenRef.current;
+      if (e instanceof KeyboardEvent) {
+        // 키는 화면을 굴리는 것만 — 이어 받는 동안 키보드로 읽던 화면이 열었던 행으로 튀지 않게(WP-3283).
+        if (!SCROLL_KEYS.has(e.key)) return;
+        // 준 링크에서 굴린 것은 떠남이 아니다 — 여기서 끝내면 늦은 저장으로 행이 빠질 때 초점이 body 로 떨어진다.
+        if (onGiven) {
+          scrolledRef.current = true;
+          return;
+        }
+      } else if (onGiven && e.type === 'focusin') {
+        // 우리가 부른 focus() 는 떠남이 아니다.
+        return;
+      }
       pendingRef.current = null;
       watch.abort();
     };
@@ -164,12 +175,12 @@ export function useIssueReturnFocus({
       (row) => row.getAttribute(MENU_ORIGIN_ATTR) === pending.issueKey,
     );
     const give = (row: Element) => {
-      // preventScroll 없이 — 보던 행이 화면에 들어오게.
       const link = titleLinkOf(row);
       if (!link) return;
       // focus() 가 focusin 을 바로 부르므로 먼저 적는다.
       givenRef.current = link;
-      link.focus();
+      // 보던 행이 화면에 들어오게 굴린다 — 돌아온 뒤 사용자가 직접 굴렸으면 그대로 둔다.
+      link.focus({ preventScroll: scrolledRef.current });
     };
     const opened = rows.find((r) => groupKeyOf(r) === pending.groupKey);
     if (opened) {
