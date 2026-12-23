@@ -4,9 +4,11 @@
 // 원래 AI 전용 메뉴였으나 #748 에서 표 삽입이 들어오며 일반 명령 메뉴가 됐다. AI 여부는
 // kind 로 구분하고, 실행 분기는 wikiSlashSuggestion 의 command 가 담당한다.
 
-import { forwardRef, useEffect, useId, useImperativeHandle, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
+import { ResultStatus } from '@/components/ResultStatus'
+import { revealInScrollY } from '@/lib/revealInScrollY'
 
 export type WikiAiAction =
   | 'draft'
@@ -44,6 +46,8 @@ export interface WikiSlashItem {
 export interface WikiSlashMenuHandle {
   onKeyDown: (props: { event: KeyboardEvent }) => boolean
 }
+
+const EMPTY_MESSAGE = '일치하는 명령이 없습니다'
 
 /** 메뉴가 지금 보이는 모습 — 편집 영역 aria 속성으로 옮긴다. activeId=null 은 고를 항목 없음. */
 export interface WikiSlashPopupState {
@@ -104,6 +108,26 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
       onPopupChange?.({ kind, popupId, activeId })
     }, [kind, popupId, activeId, onPopupChange])
 
+    // 고른 항목이 목록의 보이는 높이 밖이면 목록만 굴려 따라간다(WP-3295).
+    // 마우스로 고른 항목은 이미 포인터 밑에 있으므로 굴리지 않는다 — 굴리면 다른 항목이 포인터 밑에 온다.
+    const listRef = useRef<HTMLDivElement>(null)
+    // 마지막 입력이 마우스(이동·휠)였나 — 키를 누르면 false 로 돌아간다.
+    const usingMouse = useRef(false)
+    // 한글을 조합하는 동안에는 onKeyDown 이 불리지 않으므로, 검색어로 목록이 바뀐 것도 키 입력으로 친다(아래 스크롤보다 먼저).
+    useLayoutEffect(() => {
+      usingMouse.current = false
+    }, [itemsKey])
+    useEffect(() => {
+      if (usingMouse.current) return
+      const list = listRef.current
+      const option = activeId ? document.getElementById(activeId) : null
+      if (!list || !option) return // 표 크기 선택이거나 맞는 명령이 없다
+      // 첫 항목은 맨 위로 — 위에 붙은 그룹 제목까지 다시 보인다.
+      if (selected === 0) list.scrollTop = 0
+      else revealInScrollY(list, option)
+      // itemsKey 는 목록이 바뀌어도 고른 항목(activeId)이 같은 경우를 위해 둔다.
+    }, [activeId, itemsKey, selected])
+
     function select(index: number) {
       const item = items[index]
       if (!item) return
@@ -122,6 +146,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
 
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
+        usingMouse.current = false
         if (mode === 'tableSize') {
           // 그리드 모드에서는 화살표가 크기 조절, Enter 가 확정, Escape 가 목록 복귀다.
           const delta: Record<string, [number, number]> = {
@@ -181,10 +206,20 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           role="option"
           aria-selected={idx === selected}
           data-testid={`wiki-slash-option-${item.key}`}
-          onMouseEnter={() => setSelected(idx)}
+          // 화살표로 목록이 스크롤되면 멈춘 포인터 밑에 다른 항목이 와 mouseenter 가 난다 — 그때 고르면 선택이 튄다.
+          // 휠로 굴렸을 때는 그 mouseenter 로 고른다 — 안 고르면 고른 항목이 화면 밖에 남는다.
+          onMouseEnter={() => {
+            if (usingMouse.current) setSelected(idx)
+          }}
+          onMouseMove={(e) => {
+            // 움직이지 않았는데도 mousemove 를 내는 브라우저가 있어 이동량으로 거른다.
+            if (e.movementX === 0 && e.movementY === 0) return
+            usingMouse.current = true
+            setSelected(idx)
+          }}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => select(idx)}
-          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent ${
+          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
             idx === selected ? 'bg-accent' : ''
           }`}
         >
@@ -193,8 +228,9 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
       )
     }
 
+    let menu
     if (mode === 'tableSize') {
-      return (
+      menu = (
         <div
           className="w-56 rounded-md border bg-popover p-2 shadow-md"
           data-testid="wiki-slash-popover"
@@ -208,83 +244,115 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           {/* 행 × 열 그리드. 셀에 마우스를 올리거나 화살표로 크기를 바꾸고 클릭·Enter 로 확정한다. */}
           <div
             id={gridId}
-            className="grid grid-cols-8 gap-0.5"
+            className="grid gap-0.5"
             role="grid"
             aria-label="표 크기 선택"
             data-testid="wiki-table-size-grid"
           >
-            {Array.from({ length: MAX_ROWS * MAX_COLS }, (_, i) => {
-              const row = Math.floor(i / MAX_COLS) + 1
-              const col = (i % MAX_COLS) + 1
-              const on = row <= size.rows && col <= size.cols
+            {Array.from({ length: MAX_ROWS }, (_, r) => {
+              const row = r + 1
               return (
-                <button
-                  key={i}
-                  type="button"
-                  id={cellId(row, col)}
-                  role="gridcell"
-                  aria-label={`${row} × ${col}`}
-                  aria-selected={on}
-                  data-testid={`wiki-table-size-cell-${row}-${col}`}
-                  onMouseEnter={() => setSize({ rows: row, cols: col })}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setSize({ rows: row, cols: col })
-                    const table = items.find((it) => it.key === 'table')
-                    if (table) command({ ...table, rows: row, cols: col })
-                  }}
-                  className={`h-4 w-4 rounded-[2px] border ${on ? 'border-primary bg-primary' : 'border-border'}`}
-                />
+                // grid 의 자식은 row, 칸은 그 안의 gridcell 이어야 보조기술이 행·열 위치를 읽는다(WP-3295).
+                <div key={row} role="row" className="grid grid-cols-8 gap-0.5">
+                  {Array.from({ length: MAX_COLS }, (_, c) => {
+                    const col = c + 1
+                    const on = row <= size.rows && col <= size.cols
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        id={cellId(row, col)}
+                        role="gridcell"
+                        aria-label={`${row} × ${col}`}
+                        // 색칠은 범위 전체지만, 선택은 확정될 크기를 가리키는 끝 칸 하나다.
+                        aria-selected={row === size.rows && col === size.cols}
+                        data-testid={`wiki-table-size-cell-${row}-${col}`}
+                        onMouseEnter={() => setSize({ rows: row, cols: col })}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setSize({ rows: row, cols: col })
+                          const table = items.find((it) => it.key === 'table')
+                          if (table) command({ ...table, rows: row, cols: col })
+                        }}
+                        className={`h-4 w-4 rounded-[2px] border ${on ? 'border-primary bg-primary' : 'border-border'}`}
+                      />
+                    )
+                  })}
+                </div>
               )
             })}
           </div>
         </div>
       )
+    } else {
+      menu = (
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label="슬래시 명령"
+          className="max-h-60 w-56 overflow-auto rounded-md border bg-popover shadow-md"
+          data-testid="wiki-slash-popover"
+          onWheel={() => {
+            usingMouse.current = true
+          }}
+        >
+          {/* 보조기술에는 아래 ResultStatus 가 알린다 — listbox 안의 글은 규칙에 어긋나고 두 번 읽힌다(WP-3295). */}
+          {items.length === 0 && (
+            <p
+              aria-hidden="true"
+              className="px-3 py-2 text-sm text-muted-foreground"
+              data-testid="wiki-slash-empty"
+            >
+              {EMPTY_MESSAGE}
+            </p>
+          )}
+          {insertItems.map((item, i) => option(item, i))}
+          {/* 서식 그룹(#687) — 제목1/제목2/불릿·번호 목록/인용/구분선. 블록 삽입은 AI 액션이 아니므로
+              섹션 헤더로 명확히 구분해 둘이 섞이지 않게 한다(listbox 자식은 option/group 이어야
+              하므로 aria-labelledby 로 제목을 연결). */}
+          {blockItems.length > 0 && (
+            <div role="group" aria-labelledby={blockGroupId}>
+              <div
+                id={blockGroupId}
+                className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground"
+              >
+                서식
+              </div>
+              {blockItems.map((item, i) => option(item, insertItems.length + i))}
+            </div>
+          )}
+          {/* AI 행들은 group 으로 묶고 마킹을 그룹 헤더에서 한 번만 한다(07-iconography §7.2
+              "마킹은 컨테이너 레벨에서 한 번만"). 행마다 AiLabel 을 붙이면 마커가 과포화되고,
+              AiLabel 의 text-xs 가 본문 행의 text-sm 과 섞여 타이포도 어긋난다. 메뉴가 AI 전용이던
+              시절엔 listbox 의 aria-label="AI 액션" 이 이 역할을 했는데, 표 삽입(#748)이 들어오며
+              그 컨테이너 마킹이 사라져 여기서 복원한다. listbox 자식은 option/group 이어야 하므로
+              섹션 제목은 group 밖이 아니라 aria-labelledby 로 연결한다. */}
+          {aiItems.length > 0 && (
+            <div role="group" aria-labelledby={aiGroupId}>
+              <div id={aiGroupId} className="px-3 pb-1 pt-2">
+                <AiLabel>AI</AiLabel>
+              </div>
+              {aiItems.map((item, i) => option(item, insertItems.length + blockItems.length + i))}
+            </div>
+          )}
+        </div>
+      )
     }
 
+    // 맞는 명령이 없음을 알리는 영역(WP-3295). listbox 는 option/group 만 자식으로 둘 수 있어 밖에 두고,
+    // 목록·표 크기 전환에도 같은 DOM 요소로 남게 늘 같은 자리에 그린다. 붙여넣기·커서 이동으로 처음부터 빈 채 열려도 알린다.
     return (
-      <div
-        id={listId}
-        role="listbox"
-        aria-label="슬래시 명령"
-        className="max-h-60 w-56 overflow-auto rounded-md border bg-popover shadow-md"
-        data-testid="wiki-slash-popover"
-      >
-        {items.length === 0 && (
-          <p className="px-3 py-2 text-sm text-muted-foreground" data-testid="wiki-slash-empty">
-            일치하는 명령이 없습니다
-          </p>
-        )}
-        {insertItems.map((item, i) => option(item, i))}
-        {/* 서식 그룹(#687) — 제목1/제목2/불릿·번호 목록/인용/구분선. 블록 삽입은 AI 액션이 아니므로
-            섹션 헤더로 명확히 구분해 둘이 섞이지 않게 한다(listbox 자식은 option/group 이어야
-            하므로 aria-labelledby 로 제목을 연결). */}
-        {blockItems.length > 0 && (
-          <div role="group" aria-labelledby={blockGroupId}>
-            <div
-              id={blockGroupId}
-              className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground"
-            >
-              서식
-            </div>
-            {blockItems.map((item, i) => option(item, insertItems.length + i))}
-          </div>
-        )}
-        {/* AI 행들은 group 으로 묶고 마킹을 그룹 헤더에서 한 번만 한다(07-iconography §7.2
-            "마킹은 컨테이너 레벨에서 한 번만"). 행마다 AiLabel 을 붙이면 마커가 과포화되고,
-            AiLabel 의 text-xs 가 본문 행의 text-sm 과 섞여 타이포도 어긋난다. 메뉴가 AI 전용이던
-            시절엔 listbox 의 aria-label="AI 액션" 이 이 역할을 했는데, 표 삽입(#748)이 들어오며
-            그 컨테이너 마킹이 사라져 여기서 복원한다. listbox 자식은 option/group 이어야 하므로
-            섹션 제목은 group 밖이 아니라 aria-labelledby 로 연결한다. */}
-        {aiItems.length > 0 && (
-          <div role="group" aria-labelledby={aiGroupId}>
-            <div id={aiGroupId} className="px-3 pb-1 pt-2">
-              <AiLabel>AI</AiLabel>
-            </div>
-            {aiItems.map((item, i) => option(item, insertItems.length + blockItems.length + i))}
-          </div>
-        )}
-      </div>
+      <>
+        {menu}
+        <ResultStatus
+          conditionKey={String(items.length === 0)}
+          ready={items.length === 0}
+          text={EMPTY_MESSAGE}
+          testId="wiki-slash-status"
+          announceInitial
+        />
+      </>
     )
   },
 )

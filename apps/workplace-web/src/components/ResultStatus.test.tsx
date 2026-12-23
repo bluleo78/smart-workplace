@@ -30,6 +30,12 @@ describe('ResultStatus', () => {
     expect(el().className).toContain('left-0')
   })
 
+  it('announceInitial 이면 첫 키도 비운 채 그린 뒤 채운다(WP-3295)', async () => {
+    render(<ResultStatus conditionKey="a" ready text="결과 없음" testId="rs" announceInitial />)
+    expect(el().textContent).toBe('')
+    await waitFor(() => expect(el().textContent).toBe('결과 없음'))
+  })
+
   it('키가 바뀌고 준비되면 채운다', async () => {
     const { update } = setup({ conditionKey: 'a', ready: true, text: '연락처 3명' })
     update({ conditionKey: 'b', ready: true, text: '연락처 1명' })
