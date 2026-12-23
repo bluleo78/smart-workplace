@@ -57,7 +57,7 @@ describe('위젯 본문', () => {
   test('내 차례 종류가 없는 행은 단추가 없다', async () => {
     renderScreen(<ApprovalPendingBody />, { handlers: [pending([doc(1, { myTurnKind: null })])] })
     await screen.findByTestId('dash-approval-row')
-    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /승인|반려/ })).not.toBeInTheDocument()
   })
 
   test('quick action approves and list refetches', async () => {
@@ -74,11 +74,66 @@ describe('위젯 본문', () => {
       ],
     })
     const row = (await screen.findAllByTestId('dash-approval-row'))[0]
-    await user.click(within(row).getByRole('button', { name: '승인' }))
+    await user.click(within(row).getByRole('button', { name: '승인: 결재 문서 1' }))
     await waitFor(() => expect(screen.getAllByTestId('dash-approval-row')).toHaveLength(1))
     expect(posts).toHaveLength(1)
     expect(posts[0].body).toEqual({ version: 4 })
     expect(screen.queryByRole('link', { name: '문서 열기: 결재 문서 1' })).not.toBeInTheDocument()
+    // 처리한 행이 빠지면 초점은 같은 자리로 온 행으로 이어진다(본문으로 떨어지지 않는다).
+    await waitFor(() => expect(screen.getByRole('link', { name: '문서 열기: 결재 문서 2' })).toHaveFocus())
+  })
+
+  /** 승인하면 after 로 목록이 바뀌는 서버. */
+  const shrinking = (before: ApprovalDocumentSummary[], after: ApprovalDocumentSummary[]) => {
+    let items = before
+    return [
+      http.get('/api/v1/approval/documents', () => HttpResponse.json({ items, total: items.length, page: 0, size: 5 })),
+      http.post('/api/v1/approval/documents/:id/:action', () => {
+        items = after
+        return HttpResponse.json({ id: 1 })
+      }),
+    ]
+  }
+
+  test('마지막 문서를 처리하면 초점이 빈 상태의 링크로 간다', async () => {
+    const { user } = renderScreen(<ApprovalPendingBody />, { handlers: shrinking([doc(1)], []) })
+    await user.click(await screen.findByRole('button', { name: '승인: 결재 문서 1' }))
+    const empty = await screen.findByTestId('dash-approval-empty')
+    await waitFor(() => expect(within(empty).getByRole('link')).toHaveFocus())
+  })
+
+  test('의견을 쓰는 중에 문서가 목록에서 빠져도 쓰던 글이 남고, 취소하면 행이 사라진다', async () => {
+    // 문서 2를 승인하는 사이 문서 1도 다른 곳에서 처리돼 목록에서 함께 빠진다.
+    const { user } = renderScreen(<ApprovalPendingBody />, { handlers: shrinking([doc(1), doc(2), doc(3)], [doc(3)]) })
+    await user.click(await screen.findByRole('button', { name: '반려: 결재 문서 1' }))
+    await user.type(screen.getByRole('textbox', { name: '의견: 결재 문서 1' }), '금액 확인')
+    await user.click(screen.getByRole('button', { name: '승인: 결재 문서 2' }))
+    await waitFor(() => expect(screen.queryByRole('link', { name: '문서 열기: 결재 문서 2' })).not.toBeInTheDocument())
+    expect(screen.getByRole('textbox', { name: '의견: 결재 문서 1' })).toHaveValue('금액 확인')
+    // 제자리(첫 행)에 남는다.
+    expect(within(screen.getAllByTestId('dash-approval-row')[0]).getByRole('textbox', { name: '의견: 결재 문서 1' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '취소: 결재 문서 1' }))
+    expect(screen.queryByRole('link', { name: '문서 열기: 결재 문서 1' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('link', { name: '문서 열기: 결재 문서 3' })).toHaveFocus())
+  })
+
+  test('의견을 보냈는데 이미 처리된 문서면 알리고 행이 빠진다', async () => {
+    let items = [doc(1), doc(2)]
+    const { user } = renderScreen(<ApprovalPendingBody />, {
+      handlers: [
+        http.get('/api/v1/approval/documents', () => HttpResponse.json({ items, total: items.length, page: 0, size: 5 })),
+        http.post('/api/v1/approval/documents/301/reject', () => {
+          items = [doc(2)]
+          return HttpResponse.json({ status: 403, message: '권한이 없습니다' }, { status: 403 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '반려: 결재 문서 1' }))
+    await user.type(screen.getByRole('textbox', { name: '의견: 결재 문서 1' }), '금액 확인')
+    await user.click(screen.getByRole('button', { name: '반려 보내기: 결재 문서 1' }))
+    expect(await screen.findByText('이미 처리된 문서입니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('link', { name: '문서 열기: 결재 문서 1' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('link', { name: '문서 열기: 결재 문서 2' })).toHaveFocus())
   })
 })
 
@@ -98,7 +153,7 @@ describe('위젯 추가 미리보기', () => {
       handlers: [http.all('/api/v1/approval/*', ({ request }) => { calls.push(request.url); return HttpResponse.json({}) })],
     })
     expect(await screen.findAllByTestId('dash-approval-row')).toHaveLength(2)
-    expect(screen.queryByRole('button', { name: '승인' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /승인|반려/ })).toBeNull()
     expect(calls).toHaveLength(0)
   })
 })

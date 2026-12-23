@@ -135,7 +135,8 @@ const ALL_TYPES = Object.keys({
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
   it('모든 유형의 받은편지함 구역을 고정한다 — 멘션 없는 일반 댓글(COMMENTED)은 업데이트', () => {
-    const mine = ALL_TYPES.filter((type) => notifSection(notif({ type })) === 'mine').sort()
+    // 처리 불가 알림은 문서가 아직 멈춰 있을 때(approverUnavailable)만 내 차례다 — 아래 결재 묶음 테스트가 꺼진 때를 본다.
+    const mine = ALL_TYPES.filter((type) => notifSection(notif({ type, approverUnavailable: true })) === 'mine').sort()
     expect(mine).toEqual(
       [
         'AI_QUESTION',
@@ -659,6 +660,14 @@ describe('결재 알림 묶음 (WP-3196)', () => {
     const g = groupNotifications([appr({ id: 1, approvalTurnKind: null })])
     expect(g.mine).toEqual([])
     expect(g.updates).toHaveLength(1)
+  })
+
+  it('결재자 처리 불가는 문서가 아직 그 차례에 멈춰 있을 때만 mine', () => {
+    const stuck = (approverUnavailable: boolean) =>
+      groupNotifications([appr({ id: 1, type: 'APPROVAL_APPROVER_UNAVAILABLE', approvalTurnKind: null, approverUnavailable })])
+    expect(stuck(true).mine).toHaveLength(1)
+    expect(stuck(false).mine).toEqual([])
+    expect(stuck(false).updates).toHaveLength(1)
   })
 
   it('같은 문서의 알림은 같은 줄에 쌓인다', () => {

@@ -11,6 +11,7 @@ import com.workplace.approval.dto.FormField;
 import com.workplace.approval.outbound.ApprovalNotifyEvent;
 import com.workplace.approval.outbound.ApprovalNotifyKind;
 import com.workplace.approval.repository.ApprovalFormRepository;
+import com.workplace.approval.service.ApprovalNotifier;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
@@ -46,6 +47,7 @@ class ApprovalNotifyEventTest extends IntegrationTestBase {
   @Autowired JwtTokenProvider jwt;
   @Autowired ApprovalFormRepository formRepository;
   @Autowired ApplicationEvents events;
+  @Autowired ApprovalNotifier notifier;
 
   private long drafter;
   private long a;
@@ -170,6 +172,19 @@ class ApprovalNotifyEventTest extends IntegrationTestBase {
                 .where(APPROVAL_DOCUMENT.ID.eq(id))
                 .fetchOne(APPROVAL_DOCUMENT.UNAVAILABLE_NOTIFIED_SEQ))
         .isEqualTo(1);
+  }
+
+  /** 정지된 기안자·참조자에게는 결과·참조 알림(문서 제목이 담긴 푸시)을 보내지 않는다. */
+  @Test
+  void suspended_drafter_and_reference_get_nothing() throws Exception {
+    long id = submitted(step("APPROVAL", a));
+    TestFixtures.suspendMember(dsl, drafter, 1L);
+    int before = notifyEvents().size();
+    act(id, "approve", a, 1, null).andExpect(status().isOk());
+    assertThat(notifyEvents()).hasSize(before);
+
+    notifier.references(id, a, List.of(b, drafter, c));
+    assertThat(notifyEvents().getLast().recipientIds()).containsExactly(b, c);
   }
 
   private List<ApprovalNotifyEvent> notifyEvents() {
