@@ -65,6 +65,10 @@ const body = (page: Page) => page.getByTestId('page-body');
 /** n 번째 구성원 이름의 화면 위 자리(px). */
 const linkTop = (page: Page, n: number) => memberLink(page, n).evaluate((a) => a.getBoundingClientRect().top);
 
+/** 역할 열의 폭(px). */
+const roleColumnWidth = (page: Page) =>
+  page.getByRole('columnheader', { name: '역할' }).evaluate((el) => el.getBoundingClientRect().width);
+
 /** 바닥으로 거듭 내려 last 번째 구성원까지 받는다(기본은 300명 전부) — 그 행이 보이면 끝. */
 async function scrollToEnd(page: Page, last = TOTAL) {
   await expect(async () => {
@@ -207,20 +211,39 @@ test.describe('설정 › 구성원 창 렌더링 (WP-3292)', { tag: '@layout' }
     expect(Math.abs((await linkTop(page, 150)) - before)).toBeLessThanOrEqual(2);
   });
 
+  test('넓은 배지 행이 화면 밖인 채 100명을 넘어 창이 켜져도 역할 열 폭이 줄지 않는다', async ({ adminPage: page }) => {
+    // 긴 역할은 3번 한 명뿐 — 100명까지는 전부 그려 화면 밖이어도 열을 넓히지만, 창이 켜지면 그 행이 빠진다.
+    const members = MEMBERS.map((m, i) => ({ ...m, roles: rolesOf(i + 1 === 3 ? 35 : 1) }));
+    const held = gate();
+    await openList(page, { members, hold: { page: 2, until: held.p } });
+    await scrollToEnd(page, 100);
+    await settle(page);
+    const wideName = page.getByText('WORKSPACE_SECURITY_AUDIT_MANAGER');
+    await expect(wideName.first()).toBeAttached();
+    await expect(memberLink(page, 3)).not.toBeInViewport();
+    const wide = await roleColumnWidth(page);
+    // 긴 배지가 정말 열을 넓혔을 때만 아래 비교에 뜻이 있다(배지 없는 열은 66px 안팎).
+    expect(wide).toBeGreaterThan(200);
+
+    held.release();
+    await expect(page.getByRole('table', { name: '사용자 목록' })).toHaveAttribute('aria-rowcount', String(TOTAL + 1));
+    await expect(wideName).toHaveCount(0);
+    expect(await roleColumnWidth(page)).toBeGreaterThanOrEqual(wide - 0.5);
+  });
+
   test('넓은 배지 행이 창 밖으로 나가도 역할 열 폭이 줄지 않는다', async ({ adminPage: page }) => {
     // 높이 700 이면 52번을 가운데 뒀을 때 그려지는 행이 36~69번 안이라 긴 역할 행(35·70번)이 빠진다.
     await page.setViewportSize({ width: 1440, height: 700 });
     await openList(page);
     await scrollToEnd(page);
-    const width = () => page.getByRole('columnheader', { name: '역할' }).evaluate((el) => el.getBoundingClientRect().width);
     const wideName = page.getByText('WORKSPACE_SECURITY_AUDIT_MANAGER');
 
     await scrollToRow(page, 35);
     await expect(wideName.first()).toBeAttached();
-    const wide = await width();
+    const wide = await roleColumnWidth(page);
 
     await scrollToRow(page, 52);
     await expect(wideName).toHaveCount(0);
-    expect(await width()).toBeGreaterThanOrEqual(wide - 0.5);
+    expect(await roleColumnWidth(page)).toBeGreaterThanOrEqual(wide - 0.5);
   });
 });

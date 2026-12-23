@@ -820,7 +820,10 @@ describe('행 창 렌더링 (WP-3292)', () => {
     expect(link(7)).toBeNull()
   })
 
-  /** 100명 한 쪽 + 50명 한 쪽 목록을 띄운다. 돌려주는 loadNext 가 다음 쪽 센티널을 보이게 한다. */
+  /**
+   * 100명 한 쪽 + 50명 한 쪽 목록을 띄운다. 돌려주는 loadNext 는 목록 끝을 보이게 해 150명이 될 때까지 기다린다 —
+   * 느린 CI 에서 목록 끝을 지켜보기 전에 보낸 신호가 사라져도 다시 보낸다(WP-3288).
+   */
   function openTwoPages() {
     const io = controlIntersection()
     const pages = [many(100), many(50, 101)]
@@ -833,7 +836,7 @@ describe('행 창 렌더링 (WP-3292)', () => {
         }),
       ],
     })
-    return { loadNext: () => io.set(() => true) }
+    return { loadNext: () => io.setUntil(() => expect(table()).toHaveAttribute('aria-rowcount', '151')) }
   }
 
   test('다음 쪽이 붙어 100명을 넘어도 화면의 행이 같은 요소로 남는다', async () => {
@@ -842,8 +845,7 @@ describe('행 창 렌더링 (WP-3292)', () => {
     const row = first.closest('tr')
     expect(row).not.toHaveAttribute('aria-rowindex')
 
-    loadNext()
-    await waitFor(() => expect(table()).toHaveAttribute('aria-rowcount', '151'))
+    await loadNext()
     expect(link(1)).toBe(first)
     expect(first.closest('tr')).toBe(row)
     expect(row).toHaveAttribute('data-index', '0')
@@ -878,11 +880,27 @@ describe('행 창 렌더링 (WP-3292)', () => {
       act(() => focused.focus())
       const before = topRow()
 
-      loadNext()
-      await waitFor(() => expect(table()).toHaveAttribute('aria-rowcount', '151'))
+      await loadNext()
       expect(topRow()).toEqual(before)
       expect(focused.isConnected).toBe(true)
       expect(document.activeElement).toBe(focused)
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = flatRect
+    }
+  })
+
+  test('최소 폭보다 1px 안쪽으로 넓게 재지는 머리 칸은 렌더마다 자라지 않는다', async () => {
+    // 분수 배율에서는 최소 폭을 준 칸이 그보다 조금 넓게 재진다 — 그때마다 키우면 끝없이 다시 그린다.
+    const flatRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.tagName !== 'TH') return flatRect.call(this)
+      return new DOMRect(0, 0, this.style.minWidth ? parseFloat(this.style.minWidth) + 0.6 : 100.4, 0)
+    }
+    try {
+      await openList(150)
+      await scrollTo(ROW_H * 50)
+      await scrollTo(ROW_H * 60)
+      expect(screen.getByRole('columnheader', { name: '역할' }).style.minWidth).toBe('101px')
     } finally {
       HTMLElement.prototype.getBoundingClientRect = flatRect
     }
