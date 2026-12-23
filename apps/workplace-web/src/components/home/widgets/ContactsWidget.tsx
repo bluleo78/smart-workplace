@@ -14,7 +14,7 @@ import { WidgetFrame } from './WidgetFrame'
 /**
  * #460: 연락처 목록 위젯 — show_contacts 지시를 받아 연락처 목록을 표시한다.
  * params: { search?, type?, org?, title? }
- * org 파라미터는 useContacts 의 organization 인자로 매핑한다.
+ * org 파라미터는 useContacts 의 organizations 인자(한 곳짜리 목록)로 매핑한다.
  * 무한스크롤 없이 첫 페이지(최대 20개)만 표시.
  */
 export default function ContactsWidget({
@@ -27,11 +27,11 @@ export default function ContactsWidget({
   const search = (params?.search as string) ?? ''
   // type 이 없거나 알려진 값이 아니면 전체 조회 'ALL'(WP-3240).
   const typeFilter = parseContactTypeFilter(params?.type)
-  // show_contacts 에서 'org' 로 전달 — useContacts 의 organization 인자로 매핑.
+  // show_contacts 에서 'org' 로 전달 — useContacts 의 organizations 인자로 매핑.
   const org = (params?.org as string) || undefined
   const title = (params?.title as string) || undefined
 
-  const query = useContacts(search, typeFilter, org, title, {
+  const query = useContacts(search, typeFilter, org ? [org] : [], title, {
     enabled: !previewData,
   })
   const { data, isLoading, refetch } = query

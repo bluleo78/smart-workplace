@@ -1,5 +1,6 @@
 package com.workplace.contacts.controller;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -12,11 +13,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.workplace.auth.repository.AgentApiKeyRepository;
 import com.workplace.auth.repository.UserApiTokenRepository;
+import com.workplace.contacts.dto.ContactFacets;
 import com.workplace.contacts.dto.ContactPage;
 import com.workplace.contacts.dto.ExternalContactDetail;
 import com.workplace.contacts.dto.MemberDetail;
@@ -73,12 +76,74 @@ class ContactControllerTest extends WebMvcSliceTestBase {
   @Test
   void list_returnsPage() throws Exception {
     when(service.list(
-            eq(1L), isNull(), eq("ALL"), eq(false), isNull(), isNull(), isNull(), anyInt()))
+            eq(1L),
+            isNull(),
+            eq("ALL"),
+            eq(false),
+            eq(List.of()),
+            isNull(),
+            eq(false),
+            eq(false),
+            isNull(),
+            anyInt()))
         .thenReturn(new ContactPage(List.of(), null, false));
     mockMvc
         .perform(get("/api/v1/contacts").header("Authorization", "Bearer v"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items").isArray());
+  }
+
+  /** WP-3320: 쉼표가 든 소속은 쪼개지 않고 하나로 넘긴다. */
+  @Test
+  void list_organizationWithComma_staysSingle() throws Exception {
+    assertOrganizations(List.of("Acme, Inc."), "Acme, Inc.");
+  }
+
+  /** WP-3320: 반복 파라미터는 모두 넘기고 빈 값은 버린다. sort·matchProfile 도 전달한다. */
+  @Test
+  void list_repeatedOrganization_sortAndMatchProfile() throws Exception {
+    assertOrganizations(List.of("A", "B"), "A", "", "  ", "B");
+  }
+
+  private void assertOrganizations(List<String> expected, String... params) throws Exception {
+    when(service.list(
+            eq(1L),
+            isNull(),
+            eq("ALL"),
+            eq(false),
+            eq(expected),
+            isNull(),
+            eq(true),
+            eq(true),
+            isNull(),
+            anyInt()))
+        .thenReturn(new ContactPage(List.of(), "next", true));
+    mockMvc
+        .perform(
+            get("/api/v1/contacts")
+                .param("organization", params)
+                .param("sort", "organization")
+                .param("matchProfile", "true")
+                .header("Authorization", "Bearer v"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.nextCursor").value("next"));
+  }
+
+  /** WP-3320: 소속 없음 항목은 organization 키를 빼지 않고 null 로 싣는다(화면 계약). */
+  @Test
+  void facets_blankOrganization_isSerializedAsNull() throws Exception {
+    when(service.facets(1L))
+        .thenReturn(
+            new ContactFacets(
+                List.of("A"),
+                List.of(),
+                List.of(
+                    new ContactFacets.OrganizationCount("A", 2),
+                    new ContactFacets.OrganizationCount(null, 1))));
+    mockMvc
+        .perform(get("/api/v1/contacts/facets").header("Authorization", "Bearer v"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(containsString("{\"organization\":null,\"count\":1}")));
   }
 
   @Test

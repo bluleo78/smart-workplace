@@ -21,6 +21,10 @@ export async function record(list: Recorded[], request: Request) {
 /** 그룹 트리 GET — 사이드바가 늘 부른다. 그룹을 쓰지 않는 테스트도 비어 있지 않은 트리를 주면 화면이 실제와 같다. */
 export const emptyTree = () => http.get('/api/v1/user-groups', () => HttpResponse.json({ shared: [], personal: [] }))
 
+/** 빈 소속 후보 GET — 외부 연락처 대화상자가 열리면 부른다(WP-3320). */
+const emptyFacets = () =>
+  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] }))
+
 /**
  * /contacts 화면(사이드바 + 목록·상세)을 띄운다. 라우트 모양을 앱과 같게(레이아웃 → contacts) 둬 Outlet 이 본문을 그린다.
  * 첫 findBy* 는 기본 timeout 으로 충분하다 — 모듈을 정적으로 불러온다.
@@ -35,7 +39,8 @@ export function renderContacts(
         <Route path="/contacts" element={<ContactsPage />} />
       </Route>
     </Routes>,
-    { path, handlers, auth },
+    // 외부 연락처 대화상자가 열리면 소속 추천 후보를 받는다(WP-3320) — 기본은 빈 후보, 테스트 핸들러가 앞이라 우선한다.
+    { path, handlers: [...handlers, emptyFacets()], auth },
   )
 }
 

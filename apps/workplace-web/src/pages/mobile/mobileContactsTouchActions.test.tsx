@@ -23,8 +23,8 @@ const baseHandlers = [
   http.get('/api/v1/user-groups', () => HttpResponse.json(tree())),
   http.get('/api/v1/user-groups/10', () => HttpResponse.json(sharedDetail())),
   http.get('/api/v1/user-groups/20', () => HttpResponse.json(personalDetail())),
-  // 외부 필터의 조직·직책 고르기 후보.
-  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] })),
+  // 외부 보기 소속 칩의 후보.
+  http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
 ]
 
 /** /contacts 화면(모듈 레이아웃 + 목록)을 띄운다. */
@@ -95,16 +95,17 @@ test('내 그룹: 사이드바 시트 안 ⋯ → 액션 시트 → 삭제 확�
   await waitFor(() => expect(deletes).toBe(1))
 })
 
-// WP-578 — 시트 안 타입 필터·그룹은 버튼이라 골라도 시트가 남아 바뀐 목록을 덮었다. 외부 필터(조직·직책 필터가 이어 나옴)는 남긴다.
+// WP-578 — 시트 안 타입 필터·그룹은 버튼이라 골라도 시트가 남아 바뀐 목록을 덮었다. 고급 필터가 없어진 뒤(WP-3320)로는 외부도 닫는다.
 // 검색창은 헤더 🔍 로 옮겨 시트에 없다(WP-976).
-test('☰ 시트 — 외부 필터는 시트를 두고, 다른 타입 필터를 고르면 시트가 닫힌다', async () => {
+test('☰ 시트 — 외부를 포함해 어느 타입 필터를 골라도 시트가 닫힌다', async () => {
   const { user, location } = renderContacts('/contacts', { handlers: baseHandlers })
   const sheet = await openSidebar(user)
   expect(within(sheet).queryByTestId('contact-search')).not.toBeInTheDocument()
   await user.click(within(sheet).getByTestId('contact-filter-EXTERNAL'))
   await waitFor(() => expect(location()).toMatch(/type=EXTERNAL/))
-  expect(await within(screen.getByTestId('mobile-sidebar-sheet')).findByTestId('contact-advanced-filter')).toBeInTheDocument()
-  await user.click(within(screen.getByTestId('mobile-sidebar-sheet')).getByTestId('contact-filter-FAVORITE'))
+  await waitFor(() => expect(screen.queryByTestId('mobile-sidebar-sheet')).not.toBeInTheDocument())
+  const reopened = await openSidebar(user)
+  await user.click(within(reopened).getByTestId('contact-filter-FAVORITE'))
   await waitFor(() => expect(location()).toMatch(/type=FAVORITE/))
   await waitFor(() => expect(screen.queryByTestId('mobile-sidebar-sheet')).not.toBeInTheDocument())
 })

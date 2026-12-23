@@ -81,9 +81,9 @@ test('같은 그룹을 다시 눌러도 해제되지 않는다(토글 없음)', 
   expect(screen.getByTestId('group-node-10')).toHaveAttribute('aria-current', 'page')
 })
 
-test('그룹을 고르면 이전 보기의 타입·조직·직책 필터가 함께 풀리고 검색어는 남는다', async () => {
+test('그룹을 고르면 이전 보기의 타입·소속·직책 필터가 함께 풀리고 검색어는 남는다', async () => {
   const { user, location } = renderPage('/contacts?type=EXTERNAL&organization=삼정&q=이수', {
-    handlers: [...contactsHandlers(), http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] }))],
+    handlers: [...contactsHandlers(), http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] }))],
   })
   await user.click(await screen.findByTestId('group-node-10', {}, { timeout: PAGE_LOAD_TIMEOUT }))
   await waitFor(() => expect(location()).toBe('/contacts?q=%EC%9D%B4%EC%88%98&group=10'))

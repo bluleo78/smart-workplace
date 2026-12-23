@@ -13,19 +13,25 @@ import type {
 import { client } from './client'
 
 export const contactsApi = {
-  // 멤버+외부 통합 목록/검색. cursor 없으면 첫 페이지. organization·title 은 외부 고급 필터(정확 일치).
+  // 멤버+외부 통합 목록/검색. cursor 없으면 첫 페이지. organization(여럿이면 OR)·title 은 외부 전용 조건(정확 일치).
   list: (params: {
     search?: string
     type?: ContactTypeFilter
     favorite?: boolean
-    organization?: string
+    organization?: string[]
     title?: string
+    /** 생략 = 이름순. organization 이면 외부 연락처를 소속순으로(WP-3320). */
+    sort?: 'organization'
+    /** true 면 검색어가 외부 연락처의 소속·직책에도 맞는다(WP-3320). */
+    matchProfile?: boolean
     cursor?: string
     /** 한 페이지 건수(생략 시 서버 기본 30, 최대 100) — 모바일 홈 타일 요약처럼 앞 몇 명만 필요할 때(WP-160). */
     limit?: number
-  }, signal?: AbortSignal) => client.get<ContactPage>('/contacts', { params, signal }),
+  }, signal?: AbortSignal) =>
+    // organization 은 `organization=a&organization=b` 로 보낸다 — 쉼표가 든 소속이 쪼개지지 않게(WP-3320).
+    client.get<ContactPage>('/contacts', { params, signal, paramsSerializer: { indexes: null } }),
 
-  // 외부 연락처 조직·직책 distinct 목록 — 고급 필터 드롭다운 옵션.
+  // 외부 연락처의 소속·직책 distinct 목록과 소속별 인원 수.
   getFacets: () => client.get<ContactFacets>('/contacts/facets'),
 
   getMember: (userId: number) => client.get<MemberDetail>(`/contacts/members/${userId}`),

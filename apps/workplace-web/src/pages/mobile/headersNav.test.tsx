@@ -155,6 +155,8 @@ describe('헤더 없는 상세·연락처', () => {
           creates.push(await request.json())
           return HttpResponse.json(externalDetail({ id: 200, name: '신규연락처' }), { status: 201 })
         }),
+        // 대화상자의 소속 추천 후보(WP-3320).
+        http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
       ],
     })
     await user.click(await screen.findByTestId('contact-create'))

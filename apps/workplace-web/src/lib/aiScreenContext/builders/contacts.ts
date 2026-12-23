@@ -9,7 +9,8 @@ const TYPE_LABEL = { ALL: null, MEMBER: '구성원', EXTERNAL: '외부', FAVORIT
 export interface ContactsContextInput {
   q: string;
   type: 'ALL' | 'MEMBER' | 'EXTERNAL' | 'FAVORITE';
-  organization: string | null;
+  /** 걸린 소속(여럿이면 OR) — 「소속」 한 항목에 `, ` 로 이어 싣는다(WP-3320). */
+  organizations: string[];
   title: string | null;
   groupId: number | null;
   groupName: string | null;
@@ -36,7 +37,7 @@ export function buildContactsContext(input: ContactsContextInput): AiScreenConte
       facts: buildFacts([
         ['검색어', input.q],
         ['유형', TYPE_LABEL[input.type]],
-        ['소속', input.organization],
+        ['소속', input.organizations.join(', ')],
         ['직함', input.title],
         ['그룹', input.groupId != null ? (input.groupName ?? `#${input.groupId}`) : null],
       ]),

@@ -778,7 +778,7 @@ describe('연락처', () => {
       const all = [contactMember(), contactExternal({ id: 55, name: '김철수', email: 'cs@corp.com', organization: '에이사' })]
       return HttpResponse.json(contactsPage(type === 'ALL' ? all : all.filter((c) => c.type === type)))
     }),
-    http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] })),
+    http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
     http.get('/api/v1/contacts/external/55', () =>
       HttpResponse.json(contactExternalDetail({ id: 55, name: '김철수', email: 'cs@corp.com', organization: '에이사' })),
     ),

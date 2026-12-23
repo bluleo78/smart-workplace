@@ -283,7 +283,7 @@ describe('에러 상태 다시 시도 (#134)', () => {
   test('연락처 목록 실패 — 다시 시도 버튼으로 재조회한다', async () => {
     const contacts = failingThenOk('/api/v1/contacts', contactPage([]))
     const { user } = renderPage('/contacts', {
-      handlers: [contacts.handler, http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] }))],
+      handlers: [contacts.handler, http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] }))],
     })
     expect(await screen.findByText('연락처를 불러오지 못했습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     contacts.state.recover()
@@ -347,7 +347,7 @@ describe('알림·연락처·메일 실시간 반영 (WP-64)', () => {
       handlers: [
         events.handler,
         http.get('/api/v1/contacts', () => HttpResponse.json(contactPage(items))),
-        http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] })),
+        http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
       ],
     })
     await screen.findByTestId('contact-row-MEMBER-1', {}, { timeout: PAGE_LOAD_TIMEOUT })

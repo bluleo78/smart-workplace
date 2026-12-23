@@ -135,7 +135,9 @@ export function buildContactTools(client: ContactToolClient & Pick<MemberToolCli
         'Returns organizations and titles used by external contacts (exact list_contacts filter values).',
       inputSchema: z.object({}),
       async handler() {
-        return JSON.stringify(await client.getContactFacets());
+        // 화면용 소속별 인원 수(WP-3320)는 뺀다 — 소속 목록이 AI 문맥에 두 번 실리지 않게.
+        const { organizations, titles } = (await client.getContactFacets()) as { organizations?: unknown; titles?: unknown };
+        return JSON.stringify({ organizations, titles });
       },
     },
     {

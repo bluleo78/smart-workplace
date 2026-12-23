@@ -2,12 +2,14 @@ package com.workplace.contacts;
 
 import static com.workplace.jooq.Tables.CONTACT_ENTRY;
 import static com.workplace.jooq.Tables.CONTACT_FAVORITE;
+import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.contacts.dto.ContactFacets;
 import com.workplace.contacts.dto.ContactPage;
 import com.workplace.contacts.dto.ContactSummary;
 import com.workplace.contacts.exception.ContactNotFoundException;
@@ -15,6 +17,8 @@ import com.workplace.contacts.repository.FavoriteRepository;
 import com.workplace.contacts.service.ContactService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.user.outbound.AgentDeleted;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
@@ -665,5 +669,214 @@ class ContactServiceTest extends IntegrationTestBase {
     assertThat(favoriteRows(contact)).isZero();
     assertThat(groupMemberRows(contact)).isZero();
     assertThat(favoriteRows(kept)).isEqualTo(1);
+  }
+
+  // === WP-3320 여러 소속·소속순·소속 검색·인원 수 ===
+
+  private static String uniq() {
+    return "w" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+  }
+
+  /** 소속순 목록(EXTERNAL) 한 페이지. */
+  private ContactPage byOrganization(long caller, String search, String cursor, int limit) {
+    return service.list(caller, search, "ALL", false, List.of(), null, true, false, cursor, limit);
+  }
+
+  @Test
+  void list_multipleOrganizations_areOred_andForceExternal() {
+    long c = caller();
+    String t = uniq();
+    long a = seedExternalFull(t + "_1", c, "PERSONAL", t + "A", null);
+    long b = seedExternalFull(t + "_2", c, "PERSONAL", t + "B", null);
+    seedExternalFull(t + "_3", c, "PERSONAL", t + "C", null);
+
+    ContactPage p =
+        service.list(
+            c, null, "ALL", false, List.of(t + "A", t + "B"), null, false, false, null, 20);
+
+    assertThat(p.items()).extracting(ContactSummary::id).containsExactly(a, b);
+    assertThat(p.items()).extracting(ContactSummary::type).containsOnly("EXTERNAL");
+  }
+
+  /** limit=2 로 끝까지 이어 받아도 한 번에 받은 것과 순서가 같고 빠지거나 겹치지 않는다. */
+  @Test
+  void list_sortByOrganization_pagesThroughWholeOrder() {
+    long c = caller();
+    String t = uniq();
+    // 이름은 소속 순서와 반대로 두어 이름순과 구분한다. 접두어를 뗀 키가 같은 소속 셋, 같은 소속·같은 이름 둘, 소속 없음(null·공백) 끝.
+    long g2 = seedExternalFull(t + "_b", c, "PERSONAL", "다상사" + t, null);
+    long g1 = seedExternalFull(t + "_c", c, "PERSONAL", "다상사" + t, null);
+    long g3 = seedExternalFull(t + "_b", c, "PERSONAL", "다상사" + t, null);
+    long pre1 = seedExternalFull(t + "_d", c, "PERSONAL", "(주)나상사" + t, null);
+    long pre2 = seedExternalFull(t + "_e", c, "PERSONAL", "㈜나상사" + t, null);
+    long pre3 = seedExternalFull(t + "_f", c, "PERSONAL", "주식회사 나상사" + t, null);
+    long plain = seedExternalFull(t + "_g", c, "PERSONAL", "나상사" + t, null);
+    long first = seedExternalFull(t + "_h", c, "PERSONAL", "  (주) 가상사" + t, null);
+    long none1 = seedExternalFull(t + "_a", c, "PERSONAL", null, null);
+    long none2 = seedExternalFull(t + "_i", c, "PERSONAL", "   ", null);
+    long none3 = seedExternalFull(t + "_j", c, "PERSONAL", "", null);
+
+    List<ContactSummary> whole = byOrganization(c, t, null, 100).items();
+
+    List<ContactSummary> paged = new ArrayList<>();
+    String cursor = null;
+    do {
+      ContactPage page = byOrganization(c, t, cursor, 2);
+      paged.addAll(page.items());
+      cursor = page.nextCursor();
+      assertThat(paged.size()).isLessThanOrEqualTo(11);
+    } while (cursor != null);
+
+    assertThat(paged).containsExactlyElementsOf(whole);
+    List<Long> ids = paged.stream().map(ContactSummary::id).toList();
+    assertThat(ids)
+        .containsExactlyInAnyOrder(g1, g2, g3, pre1, pre2, pre3, plain, first, none1, none2, none3);
+    // 접두어를 뗀 키 순: 가 < 나 < 다 < 소속 없음(이름순)
+    assertThat(ids.get(0)).isEqualTo(first);
+    assertThat(ids.subList(1, 5)).containsExactlyInAnyOrder(pre1, pre2, pre3, plain);
+    assertThat(ids.subList(5, 8)).containsExactly(g2, g3, g1);
+    assertThat(ids.subList(8, 11)).containsExactly(none1, none2, none3);
+  }
+
+  /** 접두어를 뗀 키가 같은 두 소속은 이름이 엇갈려도 섞이지 않고 소속 원문별로 이어진다. */
+  @Test
+  void list_sortByOrganization_keepsEachOrganizationContiguous() {
+    long c = caller();
+    String t = uniq();
+    long a = seedExternalFull(t + "_a", c, "PERSONAL", "(주)나상사" + t, null);
+    long d = seedExternalFull(t + "_d", c, "PERSONAL", "(주)나상사" + t, null);
+    long b = seedExternalFull(t + "_b", c, "PERSONAL", "나상사" + t, null);
+    long cc = seedExternalFull(t + "_c", c, "PERSONAL", "나상사" + t, null);
+
+    List<Long> ids =
+        byOrganization(c, t, null, 100).items().stream().map(ContactSummary::id).toList();
+
+    // 어느 소속이 앞인지는 DB 정렬 규칙에 맡기고, 각 소속의 두 행이 붙어 있는지만 본다.
+    assertThat(List.of(ids.subList(0, 2), ids.subList(2, 4)))
+        .containsExactlyInAnyOrder(List.of(a, d), List.of(b, cc));
+  }
+
+  @Test
+  void list_cursorOfOtherSort_startsFromFirstPage() {
+    long c = caller();
+    String t = uniq();
+    long a = seedExternalFull(t + "_a", c, "PERSONAL", "나" + t, null);
+    long b = seedExternalFull(t + "_b", c, "PERSONAL", "가" + t, null);
+
+    String nameCursor = service.list(c, t, "EXTERNAL", false, null, null, null, 1).nextCursor();
+    String orgCursor = byOrganization(c, t, null, 1).nextCursor();
+
+    assertThat(byOrganization(c, t, nameCursor, 10).items())
+        .extracting(ContactSummary::id)
+        .containsExactly(b, a);
+    assertThat(service.list(c, t, "EXTERNAL", false, null, null, orgCursor, 10).items())
+        .extracting(ContactSummary::id)
+        .containsExactly(a, b);
+  }
+
+  @Test
+  void list_sortByOrganization_forcesExternal() {
+    long c = caller();
+    String t = uniq();
+    long e = seedExternalFull(t + "_ext", c, "PERSONAL", "Acme", null);
+    dsl.update(USER).set(USER.NAME, t + "_member").where(USER.ID.eq(c)).execute();
+
+    ContactPage p = service.list(c, t, "MEMBER", false, List.of(), null, true, false, null, 20);
+
+    assertThat(p.items()).extracting(ContactSummary::id).containsExactly(e);
+    assertThat(p.items()).extracting(ContactSummary::type).containsOnly("EXTERNAL");
+  }
+
+  @Test
+  void list_matchProfile_searchesExternalOrganizationAndTitleOnly() {
+    long c = caller();
+    String t = uniq();
+    long byOrg = seedExternalFull("가" + uniq(), c, "PERSONAL", t + "_org", null);
+    long byTitle = seedExternalFull("나" + uniq(), c, "PERSONAL", null, t + "_title");
+    long member = caller();
+    dsl.update(USER).set(USER.TITLE, t + "_title").where(USER.ID.eq(member)).execute();
+    dsl.insertInto(MEMBERSHIP)
+        .set(MEMBERSHIP.USER_ID, member)
+        .set(MEMBERSHIP.TENANT_ID, 1L)
+        .set(MEMBERSHIP.STATUS, "ACTIVE")
+        .execute();
+
+    assertThat(service.list(c, t, "ALL", false, List.of(), null, false, false, null, 20).items())
+        .isEmpty();
+    // 순서는 보지 않는다 — 임의 접미사를 붙인 한글 이름은 DB 정렬 순서가 실행마다 달라진다(정렬 규칙 영향으로 보임).
+    assertThat(service.list(c, t, "ALL", false, List.of(), null, false, true, null, 20).items())
+        .extracting(ContactSummary::id)
+        .containsExactlyInAnyOrder(byOrg, byTitle);
+    // 와일드카드는 글자 그대로
+    assertThat(
+            service.list(c, t + "%", "ALL", false, List.of(), null, false, true, null, 20).items())
+        .isEmpty();
+  }
+
+  /** 남의 PERSONAL 연락처는 소속 필터·검색·소속순·인원 수 어디에도 드러나지 않는다. */
+  @Test
+  void organizationViews_neverExposeOthersPersonal() {
+    long owner = caller();
+    long other = caller();
+    String t = uniq();
+    int blankBefore = blankCount(service.facets(other));
+    seedExternalFull(t + "_p1", owner, "PERSONAL", t + "비밀", null);
+    seedExternalFull(t + "_p2", owner, "PERSONAL", t + "공용", null);
+    seedExternalFull(t + "_p3", owner, "PERSONAL", null, null);
+    long shared = seedExternalFull(t + "_s", owner, "SHARED", t + "공용", null);
+
+    assertThat(
+            service
+                .list(other, null, "ALL", false, List.of(t + "비밀"), null, false, false, null, 20)
+                .items())
+        .isEmpty();
+    assertThat(service.list(other, t, "ALL", false, List.of(), null, false, true, null, 20).items())
+        .extracting(ContactSummary::id)
+        .containsExactly(shared);
+    assertThat(byOrganization(other, t, null, 20).items())
+        .extracting(ContactSummary::id)
+        .containsExactly(shared);
+    ContactFacets facets = service.facets(other);
+    assertThat(facets.organizationCounts())
+        .filteredOn(o -> o.organization() != null && o.organization().startsWith(t))
+        .containsExactly(new ContactFacets.OrganizationCount(t + "공용", 1));
+    assertThat(facets.organizations()).contains(t + "공용").doesNotContain(t + "비밀");
+    assertThat(blankCount(facets)).isEqualTo(blankBefore);
+  }
+
+  private static int blankCount(ContactFacets facets) {
+    return facets.organizationCounts().stream()
+        .filter(o -> o.organization() == null)
+        .mapToInt(ContactFacets.OrganizationCount::count)
+        .sum();
+  }
+
+  @Test
+  void facets_organizationCounts_followListOrder_blankLast() {
+    long c = caller();
+    String t = uniq();
+    int blankBefore = blankCount(service.facets(c));
+    seedExternalFull(t + "_1", c, "PERSONAL", "다" + t, null);
+    seedExternalFull(t + "_2", c, "PERSONAL", "다" + t, null);
+    seedExternalFull(t + "_3", c, "PERSONAL", "(주)나" + t, null);
+    seedExternalFull(t + "_4", c, "PERSONAL", "가" + t, null);
+    seedExternalFull(t + "_5", c, "PERSONAL", null, null);
+    seedExternalFull(t + "_6", c, "PERSONAL", "  ", null);
+    seedExternalFull(t + "_7", c, "PERSONAL", "", null);
+
+    ContactFacets f = service.facets(c);
+
+    assertThat(f.organizationCounts())
+        .filteredOn(o -> o.organization() != null && o.organization().endsWith(t))
+        .containsExactly(
+            new ContactFacets.OrganizationCount("가" + t, 1),
+            new ContactFacets.OrganizationCount("(주)나" + t, 1),
+            new ContactFacets.OrganizationCount("다" + t, 2));
+    assertThat(f.organizations())
+        .filteredOn(o -> o.endsWith(t))
+        .containsExactly("가" + t, "(주)나" + t, "다" + t);
+    assertThat(f.organizationCounts()).filteredOn(o -> o.organization() == null).hasSize(1);
+    assertThat(f.organizationCounts().getLast().organization()).isNull();
+    assertThat(blankCount(f)).isEqualTo(blankBefore + 3);
   }
 }

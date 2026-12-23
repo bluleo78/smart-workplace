@@ -1,13 +1,15 @@
-import { Plus, SearchX, Star, Users, X } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Plus, SearchX, Star, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
+import { type FacetDef, type FilterValue, QuickFilterBar } from '@/components/filter'
 import { FilterLine } from '@/components/filter/FilterLine'
 import { ListEmptyState } from '@/components/issue/ListEmptyState'
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
+import { PeriodToggle } from '@/components/metrics/PeriodToggle'
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
@@ -17,7 +19,9 @@ import { ResultStatus } from '@/components/ResultStatus'
 import { Button } from '@/components/ui/button'
 import { FilterInput } from '@/components/ui/filter-input'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
+import { useContactFacets } from '@/hooks/queries/useContactFacets'
 import { useUserGroupDetail } from '@/hooks/queries/useUserGroupDetail'
+import { useAuth } from '@/hooks/useAuth'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatest } from '@/hooks/useLatest'
@@ -27,103 +31,54 @@ import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
 import { pickContactAfterDelete } from '@/lib/contactDeleteFocus'
 import { decodeContactParam, encodeContactParam } from '@/lib/contactParam'
 import { contactResultAnnouncement, contactResultKey } from '@/lib/contactResultAnnouncement'
+import { contactRowKey, groupByOrganization, organizationOf } from '@/lib/contactRows'
+import { effectiveContactSort, isExternalView, readContactSort, writeContactSort } from '@/lib/contactSortPrefs'
 import { flattenUniqueCursorPages } from '@/lib/cursorPaging'
 import { failedWithoutData } from '@/lib/queryFailure'
-import { SELECTED_SURFACE_CLASS } from '@/lib/selectionStyles'
 import { andParticle, cn } from '@/lib/utils'
 
 import { ContactDetailPanel } from '../../components/contacts/ContactDetailPanel'
+import { ContactRow } from '../../components/contacts/ContactRow'
 import { ExternalContactFormDialog } from '../../components/contacts/ExternalContactFormDialog'
-import { FAVORITE_TOGGLE_CLASS } from '../../components/contacts/favoriteToggle'
 import { GroupContactView } from '../../components/contacts/GroupContactView'
 import { findGroupPath, findNode, parseGroupId } from '../../components/contacts/groupTree.helpers'
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
 import { useContactDetail } from '../../hooks/queries/useContactDetail'
 import { readContactsListFilters, useContacts } from '../../hooks/queries/useContacts'
-import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
 import { useGroupMemberSearch } from '../../hooks/queries/useGroupMemberSearch'
 import { useUserGroups } from '../../hooks/queries/useUserGroups'
-import type { ContactSummary, ContactTypeFilter } from '../../types/contact'
+import type { ContactFacets, ContactSort, ContactSummary, ContactTypeFilter } from '../../types/contact'
 
-/** 연락처 행의 고유 키 — 멤버·외부 연락처는 id 공간이 달라 종류를 함께 쓴다. 합본 중복 거르기와 React key 가 같은 규칙을 쓰게 한곳에 둔다(WP-2898). */
-const contactRowKey = (c: Pick<ContactSummary, 'type' | 'id'>) => `${c.type}-${c.id}`
+// 보기 방식 단추·기본 칩 — 렌더마다 새 배열이 되지 않게 모듈에 둔다(WP-3320).
+const SORT_OPTIONS: { value: ContactSort; label: string }[] = [
+  { value: 'name', label: '이름순' },
+  { value: 'organization', label: '소속별' },
+]
+const ORGANIZATION_CHIPS = ['organization'] as const
 
-// 한 줄 목록 항목 — 멤버/외부 배지 + 이름·보조정보 + 호버 시 즐겨찾기 별 버튼.
-// 중첩 button 방지를 위해 행 컨테이너는 div, 선택 클릭은 inner button, 별은 형제 button.
-// WP-1948: memo + 안정된 onSelect(행이 자기 type·id 로 호출)라 props(c·active)가 안 바뀐 행은 다시 그리지 않는다.
-// 행 컨테이너의 content-visibility:auto 는 화면 밖 행의 스타일·레이아웃·페인트를 브라우저가 건너뛰게 한다(DOM 은 그대로).
-const ContactRow = memo(function ContactRow({
-  c,
-  active,
-  onSelect,
-}: {
-  c: ContactSummary
-  active: boolean
-  onSelect: (sel: ContactSelection) => void
-}) {
-  const toggle = useToggleFavorite()
-  const favoritePending = useFavoritePending(c.type, c.id)
-  // 보조 줄에 그리는 글 — 줄 글과 호버 title 이 같은 값을 쓰게 한 번만 계산한다(WP-2746).
-  const sub = c.email || c.organization || c.title || ''
-  return (
-    // WP-3179: 「연락처 목록」 list 의 항목 — 화면 읽기가 행 경계·순서·전체 개수를 알린다.
-    <div
-      role="listitem"
-      data-testid={`contact-row-${c.type}-${c.id}`}
-      className={cn(
-        'group flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors',
-        // 화면 밖 행의 스타일·레이아웃·페인트 생략(React 렌더·DOM 은 그대로) + 건너뛴 행의 추정 높이(두 줄 행 61px — py-3 + 두 줄 글자). auto 라 한 번 그린 행은 실제 높이를 기억해 스크롤바 튐을 줄인다.
-        '[content-visibility:auto] [contain-intrinsic-size:auto_61px]',
-        // 목록 안 보조 줄(이메일 등)까지 굵어지지 않게 막대+배경만 쓴다(이름은 이미 font-medium).
-        active ? SELECTED_SURFACE_CLASS : 'hover:bg-accent/50',
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => onSelect({ type: c.type, id: c.id })}
-        aria-current={active ? 'true' : undefined}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-      >
-        <span
-          className={cn(
-            'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
-            c.type === 'MEMBER' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
-          )}
-        >
-          {c.type === 'MEMBER' ? '멤버' : '외부'}
+/**
+ * 소속 칩 정의(WP-3320) — 옵션은 소속 이름 + 인원 수, 「소속 없음」은 고를 수 없어 뺀다.
+ * 주소에만 있고 후보에 없는 소속(후보를 받기 전·지워진 소속)도 옵션에 넣어 「(알 수 없음)」 대신 이름을 보이고 풀 수 있게 한다.
+ */
+function organizationFacet(counts: ContactFacets['organizationCounts'] | undefined, selected: string[]): FacetDef {
+  const known = (counts ?? []).filter((c): c is { organization: string; count: number } => c.organization != null)
+  // 후보에 없는 선택값은 인원 수 없이 뒤에 붙인다.
+  const extra = selected.filter((o) => !known.some((k) => k.organization === o)).map((o) => ({ organization: o, count: undefined }))
+  return {
+    key: 'organization',
+    label: '소속',
+    options: [...known, ...extra].map(({ organization, count }) => ({
+      value: organization,
+      label: organization,
+      render: (
+        <span className="flex min-w-0 flex-1 items-center justify-between gap-2 text-sm">
+          <span className="truncate" title={organization}>{organization}</span>
+          {count != null && <span className="shrink-0 text-xs text-muted-foreground">{count}</span>}
         </span>
-        <span className="min-w-0 flex-1">
-          {/* WP-2746: 말줄임(truncate)으로 잘린 긴 이름·보조 줄을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). 보조 줄이 비면 title 도 없다. */}
-          <span className="block truncate text-sm font-medium" title={c.name}>{c.name}</span>
-          <span className="block truncate text-xs text-muted-foreground" title={sub || undefined}>
-            {sub}
-          </span>
-        </span>
-      </button>
-      {/* 즐겨찾기 토글 — hover·키보드 초점 시 표시, 이미 즐겨찾기면 항상 표시.
-          WP-237: 터치 기기(coarse)에선 hover 가 없어 안 보이는 ★ 가 오터치로 즐겨찾기될 수 있어 탭을 막는다(추가는 상세 패널 ★ 로). */}
-      <button
-        type="button"
-        data-testid={`contact-fav-${c.type}-${c.id}`}
-        // 행마다 반복되는 버튼이라 연락처 이름을 넣는다(WP-923). 상태는 aria-pressed 와 문구가 함께 전한다.
-        aria-label={`${c.name} ${c.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}`}
-        aria-pressed={c.isFavorite}
-        aria-disabled={favoritePending}
-        onClick={() => {
-          if (!favoritePending) toggle.mutate({ targetType: c.type, targetId: c.id, isFavorite: c.isFavorite })
-        }}
-        className={cn(
-          FAVORITE_TOGGLE_CLASS,
-          'transition-opacity',
-          // 행 안 키보드 초점(group-kbd)에서도 보인다 — 투명한 채 초점만 가 있으면 어디 있는지 알 수 없다(WP-844). 그룹 트리와 같은 규칙.
-          c.isFavorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-kbd:opacity-100 pointer-coarse:pointer-events-none',
-        )}
-      >
-        <Star className={cn('h-4 w-4', c.isFavorite && 'fill-yellow-400 text-yellow-400')} />
-      </button>
-    </div>
-  )
-})
+      ),
+    })),
+  }
+}
 
 // WP-54: 연락처 화면 컨텍스트 등록 — 목록 필터 + 선택 연락처. 컨텍스트는 직렬화 키로 중복 제거되므로 useMemo 없이 매 렌더 만든다.
 // 미로드 데이터는 보내지 않는다: 건수·hasMore 는 통합 목록 조회가 끝난 뒤(그룹 뷰에서는 통합 목록이 화면에 없어 생략)에만,
@@ -131,7 +86,7 @@ const ContactRow = memo(function ContactRow({
 function useContactsScreenContext(input: {
   q: string
   type: ContactTypeFilter
-  organization: string
+  organizations: string[]
   title: string
   groupId: number | null
   selected: ContactSelection | null
@@ -139,7 +94,7 @@ function useContactsScreenContext(input: {
   listLoaded: boolean
   hasMore: boolean
 }) {
-  const { q, type, organization, title, groupId, selected, items, listLoaded, hasMore } = input
+  const { q, type, organizations, title, groupId, selected, items, listLoaded, hasMore } = input
   const detail = useContactDetail(selected).data
   const tree = useUserGroups().data
   // 그룹 트리 전체 탐색은 트리·그룹이 바뀔 때만 — 목록 로드·선택 변경 렌더마다 반복하지 않는다.
@@ -155,7 +110,7 @@ function useContactsScreenContext(input: {
   const ctx = buildContactsContext({
     q,
     type,
-    organization: organization || null,
+    organizations,
     title: title || null,
     groupId,
     groupName,
@@ -238,7 +193,7 @@ type ContactResultStatusProps = {
   search: string
   shownQuery: string
   type: ContactTypeFilter
-  organization: string
+  organizations: string[]
   title: string
   searching: boolean
   itemCount: number
@@ -280,7 +235,7 @@ function useListResultStatus(props: ContactResultStatusProps): ContactResultStat
       mode: 'list',
       query: props.shownQuery,
       type: props.type,
-      organization: props.organization,
+      organizations: props.organizations,
       title: props.title,
     }),
     ready: props.listReady,
@@ -328,22 +283,29 @@ function ContactSearchInput({
   scopeName,
   onWrite,
   cancelKey,
+  placeholder,
+  inputRef,
 }: {
   search: string
   groupId: number | null
   scopeName: string
   onWrite: (q: string) => void
   cancelKey: unknown
+  /** 찾는 기준 — 보기마다 다르다(외부는 소속·직책까지, WP-3320). */
+  placeholder: string
+  /** 「필터 지우기」 뒤 초점을 돌려줄 입력 요소. */
+  inputRef: React.Ref<HTMLInputElement>
 }) {
   const { draft, setDraft } = useSearchDraft(search, onWrite, 300, cancelKey)
   return (
     <FilterInput
-      placeholder="이름·이메일"
+      placeholder={placeholder}
       value={draft}
       onChange={setDraft}
       // 그룹 보기 검색은 하위 조직까지 찾는다(WP-1000) — 범위 안내는 placeholder 가 아니라 접근성 이름으로 둔다.
       aria-label={groupId != null ? `${scopeName}${andParticle(scopeName)} 하위 조직에서 검색` : '연락처 검색'}
       inputTestId="contact-search"
+      inputRef={inputRef}
     />
   )
 }
@@ -405,12 +367,32 @@ const DELETE_FOCUS_HOLD_CHECKS = 3
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
   // 목록 필터 읽기는 첫 진입 미리 요청과 같은 함수(WP-3217) — 쿼리 키가 같아야 미리 받은 목록을 그대로 쓴다
-  const { search, type, organization, title } = readContactsListFilters(params)
+  const { search, type, organizations, title } = readContactsListFilters(params)
   const groupParam = params.get('group')
   const groupId = parseGroupId(groupParam)
+  // WP-3320: 보기 전환(이름순·소속별)은 외부 보기에만 있고, 고른 값은 사용자·워크스페이스별로 남는다.
+  const { user, activeTenant } = useAuth()
+  const externalView = isExternalView(groupId, type)
+  const tenantId = activeTenant?.tenantId ?? null
+  const [savedSort, setSavedSort] = useState<ContactSort>(() => (user ? readContactSort(user.id, tenantId) : 'name'))
+  const sort = effectiveContactSort(groupId, type, savedSort)
+  const changeSort = (next: ContactSort): void => {
+    setSavedSort(next)
+    if (user) writeContactSort(user.id, tenantId, next)
+  }
+  // 소속 칩 — 외부 보기, 또는 주소에 소속이 걸린 보기. 그룹 보기는 그룹 안에서만 거르므로 두지 않는다.
+  const showOrganizationChip = groupId == null && (type === 'EXTERNAL' || organizations.length > 0)
+  const facets = useContactFacets(showOrganizationChip)
+  // 칩의 값·옵션은 주소가 바뀔 때만 새로 만든다 — 렌더마다 새 객체면 useFacetToggle 의 낙관 상태가 되돌아가 연달아 고른 첫 값을 잃는다.
+  const organizationKey = JSON.stringify(organizations)
+  const filterValue = useMemo(() => ({ organization: JSON.parse(organizationKey) as string[] }), [organizationKey])
+  const organizationFacets = useMemo(
+    () => [organizationFacet(facets.data?.organizationCounts, filterValue.organization)],
+    [facets.data, filterValue],
+  )
 
   // 열린 연락처 = URL ?contact(상태의 단일 원천, WP-206). 행 클릭은 push → 시스템 뒤로가기가 상세만 닫는다.
-  // 필터(q·type·조직·직책·그룹) 변경은 그 navigate(ContactSidebar.patch·writeQuery·leaveGroup)가 contact 를 함께 지운다 —
+  // 필터(q·type·소속·직책·그룹) 변경은 그 navigate(ContactSidebar.patch·writeQuery·leaveGroup)가 contact 를 함께 지운다 —
   // 같은 히스토리 항목에서 처리해 리셋 이펙트 경합·이중 항목이 없다. 그룹 보기의 검색어 변경만 예외로 상세를 둔다(WP-999 — writeQuery).
   const contactParam = useHistoryParam('contact')
   const selected = decodeContactParam(contactParam.value)
@@ -473,11 +455,18 @@ export function ContactsPage() {
   // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
   const clearSearch = (): void => writeQuery('')
 
-  // 필터 초기화 — 조직·직책 조건만 풀고(타입·검색어는 유지) 열린 상세도 닫는다(WP-1869).
-  const resetFilters = (): void =>
+  // 「필터 지우기」를 누르면 그 단추가 사라져 초점이 body 로 떨어진다 — 검색 칸으로 돌려준다(WP-3320).
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  // 필터 지우기(WP-3320) — 검색어·소속·직책을 모두 풀고(보기는 유지) 열린 상세도 닫는다. 필터 줄과 빈 결과가 같이 쓴다.
+  // 남은 검색 debounce 도 접는다 — 접지 않으면 예약된 q 쓰기가 지운 검색어를 되살린다.
+  const clearFilters = (): void => {
+    searchInputRef.current?.focus()
+    setSearchCancel((n) => n + 1)
     setParams(
       (prev) => {
         const sp = new URLSearchParams(prev)
+        sp.delete('q')
         sp.delete('organization')
         sp.delete('title')
         sp.delete('contact')
@@ -485,9 +474,28 @@ export function ContactsPage() {
       },
       { replace: true },
     )
+  }
+
+  // 소속 칩 변경 — 반복 파라미터로 쓴다(쉼표가 든 소속이 쪼개지지 않게). 바뀐 목록에 없는 상세가 남지 않게 함께 닫는다.
+  const changeOrganizations = (next: FilterValue): void =>
+    setParams(
+      (prev) => {
+        const sp = new URLSearchParams(prev)
+        sp.delete('organization')
+        for (const o of next.organization ?? []) sp.append('organization', String(o))
+        sp.delete('contact')
+        return sp
+      },
+      { replace: true },
+    )
 
   // 그룹 보기의 검색은 GroupContactView 가 소속 멤버 안에서 거른다 — 통합 목록 조회는 쓰지 않으니 끈다.
-  const contactsQuery = useContacts(search, type, organization, title, { enabled: groupId == null })
+  const contactsQuery = useContacts(search, type, organizations, title, {
+    enabled: groupId == null,
+    sort,
+    // 검색어가 외부 연락처의 소속·직책에도 맞게 한다 — 외부 보기뿐 아니라 전체·즐겨찾기의 외부 행에도 적용되고 멤버는 이름·이메일만이다.
+    matchProfile: true,
+  })
   // 오류 화면은 첫 페이지 실패만(failedWithoutData) — LoadMoreFooter 참조. 다시 시도 중(pending)에도 안내를 남긴다(WP-1820).
   const { data, isLoading, hasNextPage } = contactsQuery
   // 목록 스크롤 요소 — 무한 스크롤 sentinel 의 root(WP-182). 콜백 ref 라 마운트 후 재부착된다.
@@ -495,6 +503,30 @@ export function ContactsPage() {
 
   // 이름이 커서 키라 받는 사이 개명되면 같은 연락처가 두 페이지에 온다 — 행 key 와 같은 규칙으로 한 번만(WP-2898)
   const items = flattenUniqueCursorPages(data?.pages, contactRowKey)
+  // WP-3320: 소속별 보기 — 접은 소속(null = 「소속 없음」)은 화면에만 두고 저장하지 않는다.
+  const grouped = sort === 'organization'
+  // 접힘은 그때의 검색어·소속·직책 조건에만 붙는다 — 조건을 바꾸면 펼쳐 보여 결과가 접힌 제목 뒤에 숨지 않는다.
+  const collapseKey = JSON.stringify([search.trim(), organizations, title])
+  const [collapsedFor, setCollapsedFor] = useState<{ key: string; set: ReadonlySet<string | null> } | null>(null)
+  const collapsed: ReadonlySet<string | null> = collapsedFor?.key === collapseKey ? collapsedFor.set : new Set()
+  const toggleCollapsed = (organization: string | null): void => {
+    const next = new Set(collapsed)
+    if (!next.delete(organization)) next.add(organization)
+    setCollapsedFor({ key: collapseKey, set: next })
+  }
+  const groups = grouped ? groupByOrganization(items) : []
+  // 인원 수는 서버의 소속 전체 수라 검색어·직책으로 좁힌 목록에는 붙이지 않는다.
+  const showGroupCount = search.trim() === '' && title === ''
+  const renderRow = (c: ContactSummary) => (
+    <ContactRow
+      key={contactRowKey(c)}
+      c={c}
+      active={selected?.type === c.type && selected?.id === c.id}
+      grouped={grouped}
+      onSelect={selectRow}
+    />
+  )
+
   // WP-2875: 삭제 확인 뒤 초점 복귀. 확인 창이 닫히는 순간 Radix 가 아직 살아 있는 삭제 단추로 초점을 돌리고,
   // 삭제 성공 뒤 상세가 닫히며 그 단추가 사라져 초점이 BODY 로 떨어진다 — 상세를 닫은 뒤 초점이 사라졌을 때만
   // 인접 행(다음 → 이전) → 검색 칸 → 「새 외부 연락처」 로 옮긴다. 목록 갱신 지연을 위해 50ms 간격 최대 8회 다시 확인한다.
@@ -510,7 +542,11 @@ export function ContactsPage() {
   const latestSelected = useLatest(selected)
   const handleContactDeleted = (): void => {
     const deleted = selected
-    const next = deleted ? pickContactAfterDelete(items, deleted) : null
+    // 접힌 소속의 행은 화면에 없으니 건너뛴다. 지운 행은 자리를 알아야 하므로 접혀 있어도 남긴다(WP-3320).
+    const reachable = items.filter(
+      (c) => !grouped || !collapsed.has(organizationOf(c)) || (c.type === deleted?.type && c.id === deleted.id),
+    )
+    const next = deleted ? pickContactAfterDelete(reachable, deleted) : null
     contactParam.close()
     if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
     let waits = 0
@@ -565,16 +601,16 @@ export function ContactsPage() {
     retry()
   }
 
-  // 0건일 때 검색·조직·직책 조건이 하나라도 있으면 「검색 결과 없음」, 없으면 진짜 빈 목록(WP-1869).
+  // 0건일 때 검색·소속·직책 조건이 하나라도 있으면 「검색 결과 없음」, 없으면 진짜 빈 목록(WP-1869).
   // 검색어 앞뒤 공백은 보이는 문구·판정에서 뺀다(useSearchDraft 는 q 의 앞뒤 공백을 그대로 둔다 — 그룹 보기 문구와 같게).
   const shownQuery = search.trim()
-  const searching = shownQuery !== '' || organization !== '' || title !== ''
-  // 복구 버튼 — 걸린 조건에 해당하는 것만 둔다. 둘 다면 검색어 지우기가 앞, 필터 초기화가 옆(WP-1869).
+  const hasFilter = organizations.length > 0 || title !== ''
+  const searching = shownQuery !== '' || hasFilter
+  // 복구 버튼 — 걸린 조건에 해당하는 것만 둔다. 둘 다면 검색어 지우기가 앞, 필터 지우기가 옆(WP-1869).
   const clearAction = shownQuery !== '' ? { label: '검색어 지우기', onClick: clearSearch, testId: 'contact-empty-clear-search' } : undefined
-  const resetAction =
-    organization !== '' || title !== '' ? { label: '필터 초기화', onClick: resetFilters, testId: 'contact-empty-reset-filters' } : undefined
+  const resetAction = hasFilter ? { label: '필터 지우기', onClick: clearFilters, testId: 'contact-empty-reset-filters' } : undefined
 
-  // 즐겨찾기 빈 상태의 「전체 연락처 보기」 — 타입만 풀어 전체(ALL) 목록으로 돌아간다(WP-2467). 검색·조직·직책 조건은 없는 분기에서만 쓴다.
+  // 즐겨찾기 빈 상태의 「전체 연락처 보기」 — 타입만 풀어 전체(ALL) 목록으로 돌아간다(WP-2467). 검색·소속·직책 조건은 없는 분기에서만 쓴다.
   const showAllContacts = (): void =>
     setParams(
       (prev) => {
@@ -609,7 +645,7 @@ export function ContactsPage() {
   const { name: detailName, groupName } = useContactsScreenContext({
     q: search,
     type,
-    organization,
+    organizations,
     title,
     groupId,
     selected,
@@ -673,7 +709,7 @@ export function ContactsPage() {
             search={search}
             shownQuery={shownQuery}
             type={type}
-            organization={organization}
+            organizations={organizations}
             title={title}
             searching={searching}
             itemCount={items.length}
@@ -692,7 +728,9 @@ export function ContactsPage() {
             {/* 스크린리더 헤딩 탐색용 숨은 구역 제목(WP-1889) — 목록 칸을 h2 로 알린다(보이는 제목은 따로 없음). */}
             <h2 className="sr-only">연락처 목록</h2>
             {/* 목록 위 필터 줄(WP-1355) — 키워드(→ q) 다음에 그룹 범위 칩. 데스크톱·모바일 같은 줄이 폭에 맞춰 한 줄/두 줄로 바뀐다(돋보기 없음).
-                자리표시는 통합 목록이 찾는 기준(이름·이메일)만 쓴다 — 소속(organization)은 통합 검색 대상이 아니다. */}
+                실제 찾는 범위(WP-3320): 외부 보기는 이름·이메일·소속·직책, 멤버 보기는 이름·이메일. 전체·즐겨찾기는 이름·이메일에 더해
+                외부 연락처 행만 소속·직책도 맞는다(자리표시는 「이름·이메일」). 그룹 보기는 서버의 그룹 구성원 검색이라
+                이름·이메일·직책(외부 연락처는 소속까지)을 찾는다. */}
             {/* 모바일에서 상세가 열려도 필터 줄은 내리지 않는다(WP-1948) — 목록 칸 전체가 hidden 이라 보이지 않고,
                 내리면 검색 draft 가 사라져 상세를 열기 직전 친 글자가 입력칸에서 증발한다. 행을 고르면 남은 debounce 를
                 접어(searchCancel) 예약된 q 쓰기가 방금 연 상세를 닫지 않게 한다. */}
@@ -700,9 +738,40 @@ export function ContactsPage() {
               data-testid="contact-filter-line"
               className="border-b px-4 py-2"
               keyword={
-                <ContactSearchInput search={search} groupId={groupId} scopeName={scopeName} onWrite={writeQuery} cancelKey={searchCancel} />
+                <ContactSearchInput
+                  search={search}
+                  groupId={groupId}
+                  scopeName={scopeName}
+                  onWrite={writeQuery}
+                  cancelKey={searchCancel}
+                  placeholder={externalView ? '이름·이메일·소속·직책' : '이름·이메일'}
+                  inputRef={searchInputRef}
+                />
               }
-              chips={groupId != null ? <SearchScopeChip name={scopeName} onClear={leaveGroup} className="max-w-48" /> : undefined}
+              chips={
+                groupId != null ? (
+                  <SearchScopeChip name={scopeName} onClear={leaveGroup} className="max-w-48" />
+                ) : showOrganizationChip ? (
+                  <QuickFilterBar
+                    facets={organizationFacets}
+                    value={filterValue}
+                    onChange={changeOrganizations}
+                    defaultChips={ORGANIZATION_CHIPS}
+                  />
+                ) : undefined
+              }
+              end={
+                externalView ? (
+                  <PeriodToggle aria-label="보기 방식" options={SORT_OPTIONS} value={sort} onChange={changeSort} />
+                ) : undefined
+              }
+              clear={
+                groupId == null && hasFilter ? (
+                  <Button variant="ghost" size="sm" data-testid="contact-filter-clear" onClick={clearFilters}>
+                    필터 지우기
+                  </Button>
+                ) : undefined
+              }
             />
             {groupId != null ? (
               <GroupContactView
@@ -720,7 +789,7 @@ export function ContactsPage() {
             ) : isLoading ? (
               <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
             ) : items.length === 0 ? (
-              // 빈 상태 — 검색·조직·직책 조건이 있으면 「검색 결과 없음」(연락처가 사라진 것처럼 읽히던 문제, WP-1869),
+              // 빈 상태 — 검색·소속·직책 조건이 있으면 「검색 결과 없음」(연락처가 사라진 것처럼 읽히던 문제, WP-1869),
               // 없으면 첫 사용 빈 목록(즐겨찾기 모드는 전용 문구). design.md 2.2·2.5(empty vs no results).
               // 이 분기는 그룹 보기가 아닐 때만 렌더되므로 그룹 조건은 보지 않는다.
               // 목록 칸은 좌우 여백이 없어(Page.Body padded=false) 긴 검색어·버튼이 칸 끝에 붙지 않게 px-4 를 준다.
@@ -732,7 +801,7 @@ export function ContactsPage() {
                     ? plainEmptyDescription
                     : shownQuery
                       ? `「${shownQuery}」에 맞는 연락처가 없습니다`
-                      : '선택한 조직·직책 조건에 맞는 연락처가 없습니다'
+                      : '선택한 소속·직책 조건에 맞는 연락처가 없습니다'
                 }
                 action={searching ? (clearAction ?? resetAction) : plainEmptyAction}
                 secondaryAction={clearAction && resetAction}
@@ -741,18 +810,44 @@ export function ContactsPage() {
               />
             ) : (
               <div ref={setListScrollEl} className="flex-1 overflow-y-auto">
-                {/* WP-3179: 행만 담은 목록(role=list) — 더 불러오기 줄은 연락처가 아니라 항목 수에 섞이지 않게 목록 밖 형제로 둔다. */}
-                <div role="list" aria-label="연락처 목록">
-                  {items.map((c) => (
-                    <ContactRow
-                      key={contactRowKey(c)}
-                      c={c}
-                      active={selected?.type === c.type && selected?.id === c.id}
-                      onSelect={selectRow}
-                    />
-                  ))}
-                </div>
-                {/* WP-182: 끝에 닿으면 자동 로드 — 실패했을 때만 다시 시도 버튼 */}
+                {/* WP-3179: 행만 담은 목록(role=list) — 더 불러오기 줄은 연락처가 아니라 항목 수에 섞이지 않게 목록 밖 형제로 둔다.
+                    소속별 보기는 제목 줄(h3) + 소속마다 목록 하나(WP-3320). */}
+                {grouped ? (
+                  groups.map((g) => {
+                    const label = g.organization ?? '소속 없음'
+                    const open = !collapsed.has(g.organization)
+                    const Chevron = open ? ChevronDown : ChevronRight
+                    const count = showGroupCount
+                      ? facets.data?.organizationCounts?.find((o) => o.organization === g.organization)?.count
+                      : undefined
+                    return (
+                      <div key={JSON.stringify(g.organization)}>
+                        <h3>
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() => toggleCollapsed(g.organization)}
+                            className="flex w-full min-w-0 items-center gap-2 border-b px-4 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50"
+                          >
+                            <Chevron aria-hidden="true" className="size-3.5 shrink-0" />
+                            <span className="min-w-0 truncate" title={label}>{label}</span>
+                            {count != null && <span className="shrink-0 tabular-nums">{count}</span>}
+                          </button>
+                        </h3>
+                        {open && (
+                          <div role="list" aria-label={label}>
+                            {g.items.map(renderRow)}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                ) : (
+                  <div role="list" aria-label="연락처 목록">
+                    {items.map(renderRow)}
+                  </div>
+                )}
+                {/* WP-182: 끝에 닿으면 자동 로드 — 실패했을 때만 다시 시도 버튼. 소속을 모두 접어도 뒤 소속의 제목까지 닿게 계속 받는다. */}
                 <LoadMoreFooter query={contactsQuery} root={listScrollEl} data-testid="contact-load-more" />
               </div>
             )}

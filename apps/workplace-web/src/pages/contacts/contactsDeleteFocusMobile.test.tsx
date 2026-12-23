@@ -32,7 +32,7 @@ async function deleteExternalAndConfirm(ids: number[], openId: number, onDeleted
     http.get('/api/v1/contacts', () =>
       HttpResponse.json(makePage(ids.filter((i) => !deleted.has(i)).map((i) => external({ id: i, name: `연락처${i}` })))),
     ),
-    http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [] })),
+    http.get('/api/v1/contacts/facets', () => HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] })),
     http.get('/api/v1/contacts/external/:id', ({ params }) =>
       HttpResponse.json(externalDetail({ id: Number(params.id), name: `연락처${params.id}` })),
     ),

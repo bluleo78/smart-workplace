@@ -21,6 +21,11 @@ import { calendar as makeCalendar } from '../../e2e/factories/calendar.factory'
 import { externalDetail } from '../../e2e/factories/contacts.factory'
 import { createChannel } from '../../e2e/factories/messaging.factory'
 
+/** 외부 연락처 대화상자가 열리면 받는 소속 추천 후보(WP-3320) — 추천을 보지 않는 테스트는 빈 목록. */
+const emptyContactFacets = http.get('/api/v1/contacts/facets', () =>
+  HttpResponse.json({ organizations: [], titles: [], organizationCounts: [] }),
+)
+
 /** 응답을 붙잡아 두는 지연 — release() 전까지 요청이 끝나지 않아 「제출 중」 상태를 관찰할 수 있다. */
 function hold() {
   let release!: () => void
@@ -57,11 +62,51 @@ describe('역할 추가 대화상자 (#178)', () => {
 describe('외부 연락처 대화상자 — 필수 표시', () => {
   // FormField 의 required 가 라벨 끝에 붉은 별표(text-destructive *)를 그린다 — 이름만 필수다.
   test('이름 라벨에 필수 표시(*)가 있다', async () => {
-    renderScreen(<ExternalContactFormDialog open onOpenChange={() => {}} />)
+    renderScreen(<ExternalContactFormDialog open onOpenChange={() => {}} />, { handlers: [emptyContactFacets] })
     const dialog = await screen.findByTestId('external-contact-dialog')
     const label = dialog.querySelector('label[for="c-name"]') as HTMLElement
     expect(label).toHaveTextContent('*')
     expect(label.querySelector('span.text-destructive')).toHaveTextContent('*')
+  })
+})
+
+describe('외부 연락처 대화상자 — 소속 입력 추천 (WP-3320)', () => {
+  /** 소속 후보와 생성 요청 바디를 모으는 핸들러와 함께 새 연락처 대화상자를 띄운다. */
+  function renderCreate() {
+    const bodies: unknown[] = []
+    const r = renderScreen(<ExternalContactFormDialog open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get('/api/v1/contacts/facets', () =>
+          HttpResponse.json({ organizations: ['가나상사', '다라물산'], titles: [], organizationCounts: [] }),
+        ),
+        http.post('/api/v1/contacts/external', async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json(externalDetail({ id: 8 }))
+        }),
+      ],
+    })
+    return { ...r, bodies }
+  }
+
+  test('「소속」 칸이 기존 소속 목록(datalist)에 이어져 있다', async () => {
+    renderCreate()
+    const input = await screen.findByTestId('c-org')
+    await waitFor(() => {
+      const list = document.getElementById(input.getAttribute('list') ?? '')
+      const values = Array.from(list?.querySelectorAll('option') ?? [], (o) => o.value)
+      expect(values).toEqual(['가나상사', '다라물산'])
+    })
+  })
+
+  test('목록에 없는 새 소속도 입력한 그대로 저장한다', async () => {
+    const { user, bodies } = renderCreate()
+    await user.click(await screen.findByTestId('c-name'))
+    await user.paste('박외부')
+    await user.click(screen.getByTestId('c-org'))
+    await user.paste('마바 연구소')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ name: '박외부', organization: '마바 연구소' })
   })
 })
 
@@ -75,6 +120,7 @@ describe('외부 연락처 수정 — 저장된 옛 형식 이메일 (WP-2837 �
     const forced: string[] = []
     const r = renderScreen(<ExternalContactFormDialog open onOpenChange={() => {}} contact={contact} />, {
       handlers: [
+        emptyContactFacets,
         http.patch('/api/v1/contacts/external/7', async ({ request }) => {
           bodies.push(await request.json())
           const force = new URL(request.url).searchParams.get('force') ?? ''

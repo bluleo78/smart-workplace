@@ -22,6 +22,21 @@ export function writeActiveTenant(m: Membership | null) {
   else localStorage.removeItem(ACTIVE_TENANT_KEY);
 }
 
+/** JWT 본문을 객체로 푼다. JWT 로 읽을 수 없으면 undefined. 서명 검증은 하지 않는다. */
+function payloadOf(token: string | null | undefined): Record<string, unknown> | undefined {
+  if (!token) return undefined;
+  const parts = token.split('.');
+  if (parts.length !== 3) return undefined;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const payload: unknown = JSON.parse(atob(padded));
+    return typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * access 토큰(JWT) 의 tenant 클레임.
  * - number: tenant-scoped 토큰
@@ -30,20 +45,20 @@ export function writeActiveTenant(m: Membership | null) {
  * 서명 검증은 하지 않는다 — 신뢰 판단이 아니라 서버가 이미 정한 테넌트를 화면 상태와 맞추는 용도다.
  */
 export function tenantClaimOf(token: string | null | undefined): number | null | undefined {
-  if (!token) return undefined;
-  const parts = token.split('.');
-  if (parts.length !== 3) return undefined;
-  try {
-    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-    const payload: unknown = JSON.parse(atob(padded));
-    if (typeof payload !== 'object' || payload === null) return undefined;
-    const tenant = (payload as Record<string, unknown>).tenant;
-    if (tenant === undefined || tenant === null) return null;
-    return typeof tenant === 'number' ? tenant : undefined;
-  } catch {
-    return undefined;
-  }
+  const payload = payloadOf(token);
+  if (!payload) return undefined;
+  const tenant = payload.tenant;
+  if (tenant === undefined || tenant === null) return null;
+  return typeof tenant === 'number' ? tenant : undefined;
+}
+
+/**
+ * access 토큰의 sub(사용자 id). 읽을 수 없으면 undefined.
+ * users/me 응답 전에 사용자별 저장 설정으로 미리 요청 키를 맞출 때만 쓴다(WP-3320).
+ */
+export function userIdClaimOf(token: string | null | undefined): number | undefined {
+  const id = Number(payloadOf(token)?.sub);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
 /**

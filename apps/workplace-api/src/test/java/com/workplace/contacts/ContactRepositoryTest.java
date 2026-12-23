@@ -14,6 +14,7 @@ import com.workplace.contacts.dto.MemberDetail;
 import com.workplace.contacts.repository.ContactCursorCodec;
 import com.workplace.contacts.repository.ContactRepository;
 import com.workplace.support.IntegrationTestBase;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -387,6 +388,41 @@ class ContactRepositoryTest extends IntegrationTestBase {
         repo.findPage(TENANT_ID, caller, p, "EXTERNAL", false, null, null, cursor, 2);
     assertThat(page2).extracting(ContactSummary::id).containsExactly(c);
     assertThat(page2).extracting(ContactSummary::id).doesNotContain(a, b);
+  }
+
+  /** WP-3320: DB 기본 정렬 규칙(en_US)은 한글을 글자 수 순으로 세운다 — 소속순은 가나다여야 하고, 쪽을 넘겨도 같아야 한다. */
+  @Test
+  void organizationSort_ordersHangulAlphabetically_acrossPages() {
+    long caller = seedUser("hs_" + tag(), "HUMAN");
+    String t = tag();
+    List<String> organizations = List.of("하늘전자" + t, "바다소프트" + t);
+    for (String[] row :
+        new String[][] {{"하준", "하늘전자"}, {"남궁민수", "바다소프트"}, {"이지", "바다소프트"}, {"강민서", "바다소프트"}}) {
+      repo.insert(
+          caller,
+          new ExternalContactRequest(row[0], null, null, row[1] + t, null, null, "PERSONAL"));
+    }
+    List<String> names = new ArrayList<>();
+    ContactCursorCodec.Decoded cursor = null;
+    for (int page = 0; page < 4; page++) {
+      ContactSummary row =
+          repo.findPage(
+                  TENANT_ID,
+                  caller,
+                  null,
+                  "EXTERNAL",
+                  false,
+                  organizations,
+                  null,
+                  true,
+                  false,
+                  cursor,
+                  1)
+              .get(0);
+      names.add(row.name());
+      cursor = new ContactCursorCodec.Decoded(row.organization(), row.name(), row.type(), row.id());
+    }
+    assertThat(names).containsExactly("강민서", "남궁민수", "이지", "하준");
   }
 
   // --- existsDuplicate(#790 소프트 중복 경고) ---
