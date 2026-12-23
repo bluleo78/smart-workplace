@@ -66,7 +66,7 @@ function AuditLogDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-2xl" onCloseAutoFocus={() => onClosed?.()}>
+      <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={() => onClosed?.()}>
         <DialogHeader>
           <DialogTitle>감사 로그 상세</DialogTitle>
           <DialogDescription className="sr-only">감사 로그 상세</DialogDescription>

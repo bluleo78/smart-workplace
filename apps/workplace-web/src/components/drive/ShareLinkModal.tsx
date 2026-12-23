@@ -250,7 +250,7 @@ export function ShareLinkModal({ target, archived = false, onClose }: ShareLinkM
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-lg" data-testid="share-link-modal">
+      <DialogContent data-testid="share-link-modal">
         <DialogHeader>
           <DialogTitle>공유 링크</DialogTitle>
           {/* 어느 파일·폴더의 링크인지 제목 아래에 보인다(예전엔 스크린리더 전용) — 폴더는 목록과 같은 폴더 아이콘, 긴 이름은 한 줄로 줄인다. */}

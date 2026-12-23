@@ -34,7 +34,7 @@ export function WikiSharedPagesDialog({
   const list = useWikiSharedPages(spaceId, open)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg" data-testid="wiki-shared-pages-dialog">
+      <DialogContent data-testid="wiki-shared-pages-dialog">
         <DialogHeader>
           <DialogTitle>공유 중인 페이지</DialogTitle>
           <DialogDescription>{spaceName}에서 링크로 공유하고 있는 페이지입니다.</DialogDescription>
