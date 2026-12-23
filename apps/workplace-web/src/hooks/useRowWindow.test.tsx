@@ -86,6 +86,17 @@ describe('useRowWindow', () => {
     expect(result.current).toEqual({ start: 0, end: 13 }) // ceil(1000/80)
   })
 
+  it('resetKey 가 바뀌면 offsets 가 같아도 지금 스크롤 위치로 범위를 다시 계산한다', () => {
+    const el = makeScrollEl(600, 2000)
+    const { result, rerender } = renderHook(({ k }) => useRowWindow(el, OFFSETS, true, 0, k), {
+      initialProps: { k: 'a' },
+    })
+    expect(result.current).toEqual({ start: 40, end: 75 })
+    el.scrollTop = 0 // scroll 이벤트 없이 위치만 바뀐다
+    rerender({ k: 'b' })
+    expect(result.current).toEqual({ start: 0, end: 25 })
+  })
+
   it('unmount 하면 달았던 scroll 리스너를 같은 함수로 뗀다', () => {
     const el = makeScrollEl(600)
     const add = vi.spyOn(el, 'addEventListener')

@@ -6,6 +6,7 @@ import { useOverflowAnchorOff } from '@/hooks/useOverflowAnchorOff'
 import { useRowFocusPin } from '@/hooks/useRowFocusPin'
 import { useRowWindow } from '@/hooks/useRowWindow'
 import { useScrollAnchor } from '@/hooks/useScrollAnchor'
+import { useScrollTopWhenSettled } from '@/hooks/useScrollTopWhenSettled'
 import {
   computeRowWindow,
   prefixOffsets,
@@ -29,10 +30,17 @@ type Options = {
   isMobile: boolean
   /** 범위 밖이어도 늘 그릴 행(도착 강조·끌기). 초점 행과 그 앞·뒤 행은 이 훅이 더한다. */
   pinnedKeys: readonly string[]
+  /** 지금 보는 위치(`공간:폴더`) — 바뀌고 새 목록이 그려지면 맨 위로 간다(WP-3293). */
+  location: string
+  /** 새 위치의 행이 아직 안 그려졌는가 — 그동안은 앞 목록의 스크롤을 움직이지 않는다. */
+  refreshing: boolean
 }
 
 /** 드라이브 목록의 창 렌더링 조각을 계산한다. segments 가 null 이면 창이 꺼진 것(100행 이하)이라 전부 그린다. */
-export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys }: Options) {
+export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys, location, refreshing }: Options) {
+  // 다른 폴더·공간의 목록은 맨 위부터(WP-3293). 아래 레이아웃 효과들이 올라간 scrollTop 을 읽도록 가장 먼저 부르고,
+  // 창이 꺼진 100행 이하 폴더도 스크롤되므로 늘 부른다.
+  const topKey = useScrollTopWhenSettled(scrollEl, location, refreshing)
   const enabled = keys.length > ROW_WINDOW_THRESHOLD
   // 잰 행 높이는 잰 화면 종류(모바일 여부)와 함께 둔다 — 전환 직후 다른 폭에서 잰 값을 쓰지 않는다.
   const [measuredRow, setMeasuredRow] = useState<{ mobile: boolean; h: number } | null>(null)
@@ -54,8 +62,8 @@ export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys
   })
 
   // 반드시 useRowWindow 앞 — 범위 계산이 보정된 scrollTop 을 읽는다.
-  useScrollAnchor(scrollEl, enabled && measured, keys, anchorOffsets, 0)
-  const range = useRowWindow(scrollEl, offsets, enabled, headOffset)
+  useScrollAnchor(scrollEl, enabled && measured, keys, anchorOffsets, 0, topKey)
+  const range = useRowWindow(scrollEl, offsets, enabled, headOffset, topKey)
 
   // 행 높이 재기 — 범위가 바뀌면 지금 그려진 첫 행으로 다시 재고 감시도 옮긴다. jsdom 처럼 0 이면 기본값을 유지한다.
   useLayoutEffect(() => {

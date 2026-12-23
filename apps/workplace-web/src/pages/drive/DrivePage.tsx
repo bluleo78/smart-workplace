@@ -349,12 +349,17 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const previewId = parseId(previewParam.value)
   // 지금 폴더 목록 조회가 끝났는가(실패 포함, placeholder 아님) — 미리보기 딥링크·도착 강조가 「목록에 없음」을 이 뒤에만 판정한다.
   const listSettled = !itemsQuery.isPlaceholderData && (itemsQuery.isSuccess || itemsQuery.isError)
+  // 지금 폴더의 행이 화면에 그려졌는가 — 도착 강조와 「맨 위로」(DriveRowList)가 이 뒤에만 움직인다(WP-3293).
+  const rowsReady = listSettled && rowsSettled
+  // 목록 스크롤 영역 — 창 렌더링(DriveRowList)이 붙는 즉시 스크롤을 구독하게 상태로 든다(WP-3278).
+  // 도착 강조도 이것을 기다린다: 캐시된 폴더로 새로 들어오면 첫 커밋에 강조 스크롤이 나고, 영역이 붙은 뒤의 「맨 위로」가 덮는다(WP-3293).
+  const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
   // 「드라이브에서 열기」 도착 강조(WP-1732) — ?highlight=<파일 id> 행을 잠시 강조하고 스크롤한 뒤 주소에서 지운다(뷰어는 열지 않는다).
   // 판정은 화면에 실제로 그린 행(거르기 뒤)으로, 캐시된 목록이면 재조회가 끝난 뒤에 한다(낡은 목록에 방금 옮긴 파일이 없을 수 있다).
   // 임베드(채널 파일 드로워)는 주소 규칙이 달라 판정하지 않는다(ready 거짓).
   const highlightedFileId = useDriveRowHighlight({
-    // 강조 행으로 스크롤하려면 그 행이 DOM 에 있어야 하므로 행이 따라잡은 뒤(rowsSettled)에 판정한다.
-    ready: !embedded && listSettled && rowsSettled,
+    // 강조 행으로 스크롤하려면 그 행이 DOM 에 있어야 하므로 행이 따라잡은 뒤(rowsReady)에 판정한다.
+    ready: !embedded && listScrollEl != null && rowsReady,
     query: itemsQuery,
     files: viewItems.files,
     scope: selLocation,
@@ -799,12 +804,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 목록 영역은 평소 포커스를 받지 않는다 — 돌려받는 순간에만 tabindex=-1 을 달고 포커스를 잃으면 뗀다
   // (늘 달아 두면 빈 곳 클릭이 body 대신 이 영역을 활성 요소로 만들어 body 를 「포커스 없음」으로 보는 다른 복구 로직을 어긋나게 한다).
   const listRegionRef = useRef<HTMLDivElement>(null)
-  // 같은 요소를 상태로도 든다 — 창 렌더링(DriveRowList)이 붙는 즉시 스크롤을 구독하게(WP-3278).
-  const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
   const setListRegion = useCallback((el: HTMLDivElement | null) => {
     listRegionRef.current = el
     setListScrollEl(el)
-  }, [])
+  }, [setListScrollEl])
   // 행이 따라잡은 뒤(rowsSettled)에만 판정한다 — 그 전엔 이동한 행이 아직 있어 포커스가 트리거에 남아 있다. 못 한 요청은 pending 으로 남겨 아래 효과가 잇는다.
   const focusRestorePending = useRef(false)
   const rowsSettledRef = useRef(true)
@@ -1582,6 +1585,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             highlightedFileId={highlightedFileId}
             env={rowEnv}
             scrollEl={listScrollEl}
+            location={selLocation}
+            refreshing={!rowsReady}
           >
             {/* WP-1356: 거르기에 맞는 항목이 없음 — 폴더는 비어 있지 않다. 거르기를 풀거나, 하위 폴더·다른 공간까지 상단 검색(드라이브 탭)으로 찾는다.
                 「드라이브 전체에서 찾기」는 상단 검색이 찾을 수 있는 길이(MIN_SEARCH_ALL_LEN)일 때만 — 짧으면 팔레트가 아무것도 찾지 않는다. */}
