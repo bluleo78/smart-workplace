@@ -2,12 +2,13 @@
 // 누르고 있는 Enter 로 멤버 빼기(@input) (page.route 모킹).
 // 선택 표시·퀵필터·버튼 이름, 개인/공유 그룹 생성·수정·하위 추가·삭제 payload, 관리자 전용 노출, 오류 토스트·인라인 오류는
 // src/components/contacts/userGroups.test.tsx 가 지킨다(WP-966).
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 import type { ContactSummary } from '../../../src/types/contact'
 import { member, page as makePage } from '../../factories/contacts.factory'
 import { personalDetail, sharedDetail, tree } from '../../factories/userGroups.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { expectFullRing } from '../../fixtures/focus-ring'
 import { expectGroupHeadersAligned } from '../../fixtures/group-tree-header'
 import { gate } from '../../fixtures/wait'
 
@@ -201,12 +202,6 @@ test('저장하는 동안과 실패한 뒤에도 초점이 창에 남는다', { 
   await page.getByTestId('group-create').click()
   const name = page.getByTestId('g-name')
   const save = page.getByTestId('g-save')
-  /** 초점 링이 온전히 보이는가 — 불투명한 링이 제 굵기(칸 3px, 단추는 틈까지 5px)로 있고, 흐리기(opacity)가 링까지 옅게 하지 않는다. */
-  const expectFullRing = async (el: Locator, width: '3px' | '5px') => {
-    // 색에 알파(/)가 있으면 맞지 않는다
-    await expect(el).toHaveCSS('box-shadow', new RegExp(`oklch\\([^/)]+\\) 0px 0px 0px ${width}`))
-    await expect(el).toHaveCSS('opacity', '1')
-  }
   await name.fill('신규 그룹')
 
   // (1) 저장 단추를 마우스로 눌러 저장

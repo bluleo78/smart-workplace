@@ -1,5 +1,6 @@
 // 회의록을 쓴 사람에게 편집 영역 오른쪽 아래에 남는 「회의록 작성됨 · 되돌리기」 막대(WP-3234). 알림은 녹음 칸의 status 영역이 맡아 role 을 달지 않는다.
 import { Button } from '@/components/ui/button'
+import { BUSY_OUTLINE_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 
 export interface MinutesResultBarProps {
@@ -20,7 +21,7 @@ export function MinutesResultBar({ pending, blocked, onUndo }: MinutesResultBarP
         variant="outline"
         size="sm"
         aria-disabled={locked || undefined}
-        className={cn(locked && 'opacity-50', pending && 'cursor-progress')}
+        className={cn(locked && BUSY_OUTLINE_CLASS, pending && 'cursor-progress')}
         onClick={() => !locked && onUndo()}
       >
         되돌리기

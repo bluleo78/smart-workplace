@@ -33,6 +33,7 @@ import { Separator } from '@/components/ui/separator';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { focusRow } from '@/hooks/useListFocusRescue';
 import { appUrl, issuePath } from '@/lib/appUrl';
+import { BUSY_OUTLINE_CLASS } from '@/lib/busyControl';
 import { hasIssueChatParam, ISSUE_CHAT_OPEN, ISSUE_CHAT_PARAM } from '@/lib/issueChatParam';
 import { commentIdFromHash } from '@/lib/issueCommentLink';
 import { isClosedStatus } from '@/lib/issueGrouping';
@@ -472,7 +473,7 @@ export default function IssueDetailPage() {
         data-testid="watch-toggle"
         aria-disabled={toggleWatch.isPending || undefined}
         aria-busy={toggleWatch.isPending || undefined}
-        className={cn(toggleWatch.isPending && 'cursor-progress opacity-50')}
+        className={cn(toggleWatch.isPending && ['cursor-progress', BUSY_OUTLINE_CLASS])}
       >
         {isWatching ? <Eye className="h-4 w-4 mr-1" /> : <EyeOff className="h-4 w-4 mr-1" />}
         {isMobile ? (

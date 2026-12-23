@@ -9,8 +9,9 @@ import type { WikiPageDetail, WikiRole, WikiSpace } from '../../../src/types/wik
 import { createIssue, createIssueDetail } from '../../factories/issue.factory'
 import { createProject } from '../../factories/project.factory'
 import { mockApi } from '../../fixtures/api-mock'
-import { tokenColor } from '../../fixtures/contrast'
+import { expectTheme, tokenColor } from '../../fixtures/contrast'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
+import { gate } from '../../fixtures/wait'
 
 const KEY = 'WP'
 const NUM = 2
@@ -246,6 +247,53 @@ test('R6 이슈 ⋯(구독 중): "구독 중 · n명"', { tag: '@layout' }, asyn
   const [look, primary] = await Promise.all([textLook(watch), tokenColor(page, '--primary')])
   expect(look).toEqual({ color: primary, fontWeight: '600' })
 })
+
+// WP-3328: 요청 중인 구독 단추는 요소 opacity 대신 글자색으로 옅어진다 — 메뉴·인라인의 색 규칙이 그 색을 덮어 평소와 똑같아 보인 적이 있어 실제 색을 잰다.
+for (const c of [
+  { name: '⋯ 메뉴 안(구독 전)', watching: false, single: false, token: '--foreground' },
+  { name: '⋯ 메뉴 안(구독 중)', watching: true, single: false, token: '--primary' },
+  { name: '항목이 하나뿐인 인라인', watching: false, single: true, token: '--primary' },
+]) {
+  test(`구독 처리 중에는 글자가 옅고 바탕이 없다(라이트·다크, 호버) — ${c.name}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await stubIssueDetail(page, c.watching ? [{ userId: 1 }] : [])
+    if (c.single) {
+      // 삭제 권한이 없고 구성원도 아니면 보조 항목은 구독 하나 — ⋯ 없이 헤더에 바로 놓인다(U3-R7).
+      await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill({ json: createProject({ viewerIsMember: false }) }))
+      await page.route((u) => u.pathname === `/api/v1/projects/${KEY}/issues/${NUM}`, (r) =>
+        r.fulfill({ json: { ...createIssueDetail({ summary: createIssue({ id: NUM, number: NUM }), comments: [], history: [] }), viewerCanDelete: false } }))
+    }
+    const held = gate()
+    await page.route((u) => u.pathname === `/api/v1/projects/${KEY}/issues/${NUM}/watch`, async (r) => {
+      await held.p
+      await r.fulfill({ status: 204, body: '' })
+    })
+    await page.goto(`/projects/${KEY}/issues/${NUM}`)
+    const more = page.getByTestId('mobile-header-more')
+    const watch = page
+      .getByTestId(c.single ? 'mobile-header-inline-action' : 'mobile-header-more-menu')
+      .getByTestId('watch-toggle')
+    if (!c.single) await more.click()
+    await expect(watch).toHaveAttribute('aria-pressed', String(c.watching))
+    await expect(watch).toHaveCSS('color', await tokenColor(page, c.token))
+    await watch.click()
+    // 누르면 메뉴가 닫힌다 — 다시 열어 처리 중인 모양을 본다.
+    if (!c.single) await more.click()
+    await expect(watch).toHaveAttribute('aria-disabled', 'true')
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme })
+      await expectTheme(page, theme)
+      await page.mouse.move(0, 0)
+      await expect(watch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await watch.hover()
+      await expect(watch).toHaveCSS('color', await tokenColor(page, c.token, 50))
+      await expect(watch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    }
+
+    held.release()
+    await expect(watch).not.toHaveAttribute('aria-disabled', 'true')
+    await expect(watch).toHaveCSS('color', await tokenColor(page, c.token))
+  })
+}
 
 test('R7 ⋯ 에 담길 항목이 하나뿐이면 ⋯ 없이 헤더에 바로 둔다(메일 설정 "계정 추가")', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockApi(page, 'GET', '/api/v1/mail/accounts', [])

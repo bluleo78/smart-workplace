@@ -11,6 +11,7 @@ import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { useAuth } from '@/hooks/useAuth'
 import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { apiErrorResponse, extractApiErrorCode, handleApiError } from '@/lib/api-error'
+import { BUSY_DESTRUCTIVE_LINK_CLASS, BUSY_OUTLINE_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 import type { MinutesState, Recording } from '@/types/wikiRecording'
 
@@ -132,7 +133,12 @@ export function MinutesButton({ pageId, recordings, usable, canEdit, blocked, ba
           size="sm"
           aria-disabled={locked || undefined}
           aria-describedby={describedBy}
-          className={cn(retryAsLink && 'text-destructive underline', locked && 'opacity-50', busy && 'cursor-progress')}
+          // 잠김의 옅은 색은 링크 모양의 빨간 글자 뒤에 와야 이긴다(WP-3328).
+          className={cn(
+            retryAsLink && 'text-destructive underline',
+            locked && (retryAsLink ? BUSY_DESTRUCTIVE_LINK_CLASS : BUSY_OUTLINE_CLASS),
+            busy && 'cursor-progress',
+          )}
           onClick={() => !locked && request()}
         >
           {busy && <Loader2 className="animate-spin" aria-hidden="true" />}

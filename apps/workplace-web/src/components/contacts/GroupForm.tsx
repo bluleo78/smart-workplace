@@ -23,6 +23,7 @@ import {
   useUpdateUserGroup,
 } from '@/hooks/queries/useUserGroupMutations'
 import { extractApiError } from '@/lib/api-error'
+import { BUSY_PRIMARY_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 import { type UserGroupFormData, userGroupSchema } from '@/lib/validations/userGroup'
 import type { ContactSummary } from '@/types/contact'
@@ -73,8 +74,6 @@ const LOCKED_FIELD_CLASS =
 const LOCKED_ROW_CLASS = 'cursor-progress hover:bg-transparent *:opacity-50'
 /** 잠긴 멤버 빼기(×) 단추. */
 const LOCKED_REMOVE_CLASS = 'cursor-progress text-muted-foreground/50 hover:text-muted-foreground/50'
-/** 바쁜 저장 단추. */
-const BUSY_SUBMIT_CLASS = 'cursor-progress bg-primary/50 hover:bg-primary/50'
 
 /** 멤버 검색에 맞는 사람이 없을 때의 문구 — 보이는 글과 낭독이 함께 쓴다(WP-3336). */
 const NO_MATCH_TEXT = '검색 결과가 없습니다'
@@ -444,7 +443,7 @@ export function GroupForm({
               // 저장 중의 제출은 onSubmit 이 무시한다(WP-3291).
               aria-disabled={saving || undefined}
               aria-busy={saving || undefined}
-              className={cn(saving && BUSY_SUBMIT_CLASS)}
+              className={cn(saving && ['cursor-progress', BUSY_PRIMARY_CLASS])}
               data-testid="g-save"
             >
               {saving ? '저장 중…' : '저장'}
