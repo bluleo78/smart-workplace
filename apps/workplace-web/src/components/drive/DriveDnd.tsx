@@ -54,6 +54,8 @@ type DriveDndState = {
   active: DriveActiveDrag | null
   // 지금 보고 있는 폴더(null=루트) — 여기로는 놓아도 변화가 없다.
   currentFolderId: number | null
+  // 진행 중인 드래그를 키보드(Space)로 시작했는가.
+  keyboard: boolean
 }
 
 // 놓은 대상 요소(data-drop-id)에 포커스.
@@ -61,7 +63,14 @@ function focusDropTarget(id: string) {
   document.querySelector<HTMLElement>(`[data-drop-id="${id}"]`)?.focus()
 }
 
-const DriveDndCtx = createContext<DriveDndState>({ enabled: false, active: null, currentFolderId: null })
+const DriveDndCtx = createContext<DriveDndState>({ enabled: false, active: null, currentFolderId: null, keyboard: false })
+
+// 진행 중인 드래그의 잡은 항목(lead)과 키보드 끌기 여부 — 창 렌더링 목록이 그 행들을 DOM 에 남기는 데 쓴다(WP-3278).
+// eslint-disable-next-line react-refresh/only-export-components -- 컨텍스트를 읽는 훅이라 provider 와 한 파일에 둔다(컨텍스트를 밖으로 내보내지 않게).
+export function useDriveActiveDrag(): { lead: DriveDragItem | null; keyboard: boolean } {
+  const { active, keyboard } = useContext(DriveDndCtx)
+  return { lead: active?.[0] ?? null, keyboard }
+}
 
 export function DriveDndProvider({
   enabled,
@@ -78,7 +87,9 @@ export function DriveDndProvider({
   onMove: (items: DriveDragItem[], target: DriveDropData) => void
   children: ReactNode
 }) {
-  const [active, setActive] = useState<DriveActiveDrag | null>(null)
+  const [drag, setDrag] = useState<{ items: DriveActiveDrag; keyboard: boolean } | null>(null)
+  const active = drag?.items ?? null
+  const keyboard = drag?.keyboard ?? false
   const sensors = useSensors(useSensor(PointerSensor, POINTER_OPTIONS), useSensor(KeyboardSensor, KEYBOARD_OPTIONS))
   // 스크린리더 안내 — 항목·폴더 이름(한국어), 원시 id 는 읽지 않는다.
   // dnd-kit 포커스 복원은 끈다 — 끈 행에 포커스를 되돌리는데, 옮긴 행은 곧 목록에서 빠져 포커스가 body 로 사라졌다(WP-840).
@@ -106,17 +117,16 @@ export function DriveDndProvider({
   function handleDragStart(e: DragStartEvent) {
     pendingFocus.current = null
     const lead = e.active.data.current as DriveDragItem | undefined
-    if (lead) setActive(resolveItems(lead))
+    if (lead) setDrag({ items: resolveItems(lead), keyboard: e.activatorEvent instanceof KeyboardEvent })
   }
 
   function handleDragEnd(e: DragEndEvent) {
-    const drag = active
-    setActive(null)
+    setDrag(null)
     const dst = e.over?.data.current
-    if (!drag || !isDriveDropData(dst)) return
+    if (!active || !isDriveDropData(dst)) return
     // 비허용 대상은 droppable 이 disabled 라 over 가 되지 않지만, 규칙을 한 번 더 확인해 방어한다.
-    if (driveDropState(drag, dst.folderId, currentFolderId) !== 'allowed') return
-    onMove(drag, dst)
+    if (driveDropState(active, dst.folderId, currentFolderId) !== 'allowed') return
+    onMove(active, dst)
     // 키보드로 옮겼으면 놓은 대상(폴더 행·경로 버튼)으로 포커스를 옮긴다 — 옮긴 행은 목록에서 빠지므로, 키보드 사용자가 화면
     // 처음부터 다시 Tab 하지 않고 옮긴 곳에서 이어서 조작할 수 있게.
     if (e.over && e.activatorEvent instanceof KeyboardEvent) {
@@ -126,7 +136,7 @@ export function DriveDndProvider({
     }
   }
 
-  const value = useMemo(() => ({ enabled, active, currentFolderId }), [enabled, active, currentFolderId])
+  const value = useMemo(() => ({ enabled, active, currentFolderId, keyboard }), [enabled, active, currentFolderId, keyboard])
 
   return (
     <DriveDndCtx.Provider value={value}>
@@ -136,7 +146,7 @@ export function DriveDndProvider({
         accessibility={accessibility}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
-        onDragCancel={() => setActive(null)}
+        onDragCancel={() => setDrag(null)}
       >
         {children}
         {/* 칩은 포인터 오른쪽 아래에 띄운다 — 경로처럼 작은 대상 위에서도 「여기에 놓임」 강조가 가려지지 않게. */}

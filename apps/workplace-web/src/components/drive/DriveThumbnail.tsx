@@ -7,7 +7,7 @@ import {
   Presentation,
   Video,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useDriveThumbnail } from '../../hooks/queries/useDriveThumbnail'
 import { canonicalMime, isVideoFile } from '../../lib/mimeFromFilename'
@@ -20,8 +20,8 @@ import { isPresentationMime } from '../../lib/previewKind'
  * 목록 재방문(리스트 재마운트)마다 동일 요청을 반복하지 않는다(#615).
  * objectURL 은 캐시된 blob 이 바뀔 때만 새로 생성하고, 이전 objectURL 은 그때/언마운트 시 revoke.
  *
- * #701: 목록(공간 루트/폴더/검색결과/폴더선택모달)이 windowing 없이 전체 파일을 한 번에 마운트하므로,
- * 뷰포트 밖 항목까지 즉시 썸네일 쿼리를 발사하면 파일 수에 비례해 요청이 폭증(N+1)한다.
+ * #701: 검색결과·폴더선택모달·100행 이하 폴더는 전체 파일을 한 번에 마운트하고(100행을 넘는 폴더만 창 렌더링, WP-3278)
+ * 창 안의 덧그림 행도 화면 밖이므로, 뷰포트 밖 항목까지 즉시 썸네일 쿼리를 발사하면 파일 수에 비례해 요청이 폭증(N+1)한다.
  * IntersectionObserver 로 요소가 뷰포트(rootMargin 200px 여유)에 들어올 때만 쿼리를 활성화하고,
  * 최초 진입 후에는 재요청 방지를 위해 즉시 disconnect — 스크롤로 벗어나도 언로드하지 않는다.
  */
@@ -66,7 +66,9 @@ export function DriveThumbnail({
   const { data: blob } = useDriveThumbnail(fileId, inView && available && category === 'IMAGE')
   const [url, setUrl] = useState<string | null>(null)
 
-  useEffect(() => {
+  // 페인트 전에 URL 을 만든다(layout effect) — 창 렌더링에서 다시 붙는 행(WP-3278)은 blob 이 이미 캐시에 있어(조회가 꺼진 동안에도 돌려준다)
+  // 첫 화면부터 이미지여야 한다. 그린 뒤에 만들면 아이콘이 한 번 깜빡인다.
+  useLayoutEffect(() => {
     if (!blob) {
       setUrl(null)
       return

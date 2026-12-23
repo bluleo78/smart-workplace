@@ -105,7 +105,8 @@ import { useDriveSpace } from '../../hooks/queries/useDriveSpace'
 import { useSetDriveStar } from '../../hooks/queries/useDriveStars'
 import { useDriveTrash } from '../../hooks/queries/useDriveTrash'
 import type { DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
-import { DriveFileListRow, DriveFolderListRow, type DriveRowEnv, type RowTarget } from './DriveListRows'
+import type { DriveRowEnv, RowTarget } from './DriveListRows'
+import { DriveRowList } from './DriveRowList'
 import { readDroppedTree } from './folderUpload'
 import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import { useDriveRowHighlight } from './useDriveRowHighlight'
@@ -141,7 +142,7 @@ function filterByName(list: DriveItemList, term: string): DriveItemList {
   }
 }
 
-// 원소가 같으면 이전 Set 인스턴스를 그대로 돌려준다 — 거르기 입력마다 새 Set 이 만들어져 행 묶음(rowsJsx) 의존성이 바뀌는 것을 막는다.
+// 원소가 같으면 이전 Set 인스턴스를 그대로 돌려준다 — 거르기 입력마다 새 Set 이 만들어져 행 목록(DriveRowList)의 행 메모가 깨지는 것을 막는다.
 function useSameMembers(next: Set<number>): Set<number> {
   // 렌더 중 state 조정 — ref 를 렌더에서 쓰지 않고, 원소가 달라졌을 때만 보관한 Set 을 바꾼다.
   const [kept, setKept] = useState(next)
@@ -335,7 +336,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // 화면에 그리는 목록 — 거르기가 있으면 이름이 맞는 항목만(WP-1356). 폴더 전환 중 placeholder(이전 폴더)도 같은 기준으로 거른다.
   const shownItems = useMemo(() => filterByName(items, filterTerm), [items, filterTerm])
-  // WP-2792: 행 묶음(rowsJsx)이 그리는 목록만 한 박자 늦게 따라가게 한다. 폴더 6 + 파일 151 행을 한 번에 그리면 행당 훅·hover 묶음(⋯ 메뉴 Radix 루트)
+  // WP-2792: 행 목록(DriveRowList)이 그리는 목록만 한 박자 늦게 따라가게 한다. 폴더 6 + 파일 151 행을 한 번에 그리면 행당 훅·hover 묶음(⋯ 메뉴 Radix 루트)
   // 렌더가 한 작업으로 ~100ms @4× 메인 스레드를 막는다. 비긴급 값으로 두면 데이터 도착·거르기 입력 같은 긴급 렌더는 가볍게 끝나고,
   // 행 렌더는 React 가 5ms 마다 양보하며 시간을 나눠 한다. 건수 표시·빈 목록 안내·선택·강조·전체선택 판정은 즉시 값(shownItems·viewItems)을 그대로 쓴다.
   const rowItems = useDeferredValue(shownItems)
@@ -773,7 +774,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     })
   }
 
-  // WP-2536: 행 이벤트가 `누를 때의 최신 함수`를 부르게 하는 다리 — 행 묶음을 useMemo 로 감싸도 낡은 클로저(옛 space·선택·뷰어)를 부르지 않는다.
+  // WP-2536: 행 이벤트가 `누를 때의 최신 함수`를 부르게 하는 다리 — 행을 메모해도 낡은 클로저(옛 space·선택·뷰어)를 부르지 않는다.
   // ref 는 레이아웃 effect 에서 고친다 — 화면에 그려지기 전에 바뀌므로, 새로 그린 행을 누르는 순간 늘 그 렌더의 함수다.
   // (useLatest 의 일반 effect 는 그림 뒤에 돌아, 메모된 행이 다시 그려진 직후 그 틈에 누르면 직전 렌더 함수를 부를 수 있다.)
   const rowLive = useRef<{ openFile: (f: DriveFile) => void; openFolder: typeof openFolder; rowActionsFor: typeof rowActionsFor } | null>(null)
@@ -798,6 +799,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 목록 영역은 평소 포커스를 받지 않는다 — 돌려받는 순간에만 tabindex=-1 을 달고 포커스를 잃으면 뗀다
   // (늘 달아 두면 빈 곳 클릭이 body 대신 이 영역을 활성 요소로 만들어 body 를 「포커스 없음」으로 보는 다른 복구 로직을 어긋나게 한다).
   const listRegionRef = useRef<HTMLDivElement>(null)
+  // 같은 요소를 상태로도 든다 — 창 렌더링(DriveRowList)이 붙는 즉시 스크롤을 구독하게(WP-3278).
+  const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
+  const setListRegion = useCallback((el: HTMLDivElement | null) => {
+    listRegionRef.current = el
+    setListScrollEl(el)
+  }, [])
   // 행이 따라잡은 뒤(rowsSettled)에만 판정한다 — 그 전엔 이동한 행이 아직 있어 포커스가 트리거에 남아 있다. 못 한 요청은 pending 으로 남겨 아래 효과가 잇는다.
   const focusRestorePending = useRef(false)
   const rowsSettledRef = useRef(true)
@@ -1262,28 +1269,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     [isMobile, mobileSelecting, tabletRowMenu, space, readOnlyRole, validSid],
   )
 
-  // WP-2536: 행 묶음 메모 — 미리보기를 열면 ?preview URL 만 바뀌어 DrivePage 가 다시 그려지는데, 행 수백 개를 매번 다시 만들면 클릭이 느리다.
-  // 행 컴포넌트가 React.memo 라 선택·강조가 바뀐 행의 껍데기만 다시 그린다(WP-2880).
-  const rowsJsx = useMemo(
-    () => (
-      <>
-        {rowItems.folders.map((f) => (
-          <DriveFolderListRow key={`folder-${f.id}`} folder={f} selected={visibleSelFolders.has(f.id)} env={rowEnv} />
-        ))}
-        {rowItems.files.map((f) => (
-          <DriveFileListRow
-            key={`file-${f.id}`}
-            file={f}
-            selected={visibleSelFiles.has(f.id)}
-            highlighted={highlightedFileId === f.id}
-            env={rowEnv}
-          />
-        ))}
-      </>
-    ),
-    [rowItems, visibleSelFiles, visibleSelFolders, highlightedFileId, rowEnv],
-  )
-
   // WP-529: 공간을 열 수 없으면 목록·업로드 대신 「찾을 수 없음」 상태 — 프로젝트·노트와 같은 ResourceErrorState.
   // 모든 훅 호출 뒤에서 분기한다(훅 순서 유지). 헤더는 남겨 모바일에서도 사이드바 시트로 다른 공간에 갈 수 있게 한다.
   if (spaceUnavailable) {
@@ -1446,7 +1431,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         />
       )}
       <div
-        ref={listRegionRef}
+        ref={setListRegion}
         // 이동·복사 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517).
         // 돌려받은 포커스가 키보드 사용자에게 보이도록 기본 outline 대신 focus-visible 링을 둔다(WCAG 2.4.7) — 스크롤 영역 안쪽에 그리려 inset.
         className={cn(
@@ -1590,8 +1575,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
               )
             )}
-          <ul className="divide-y divide-border">
-            {rowsJsx}
+          <DriveRowList
+            items={rowItems}
+            selectedFolders={visibleSelFolders}
+            selectedFiles={visibleSelFiles}
+            highlightedFileId={highlightedFileId}
+            env={rowEnv}
+            scrollEl={listScrollEl}
+          >
             {/* WP-1356: 거르기에 맞는 항목이 없음 — 폴더는 비어 있지 않다. 거르기를 풀거나, 하위 폴더·다른 공간까지 상단 검색(드라이브 탭)으로 찾는다.
                 「드라이브 전체에서 찾기」는 상단 검색이 찾을 수 있는 길이(MIN_SEARCH_ALL_LEN)일 때만 — 짧으면 팔레트가 아무것도 찾지 않는다. */}
             {filterTerm !== '' && !itemsQuery.isPlaceholderData && items.folders.length + items.files.length > 0 && shownItems.folders.length + shownItems.files.length === 0 && (
@@ -1641,7 +1632,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 )}
               </li>
             )}
-          </ul>
+          </DriveRowList>
           </>
         )}
 
