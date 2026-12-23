@@ -30,6 +30,7 @@ import {
   useCreateExternalContact,
   useUpdateExternalContact,
 } from '@/hooks/queries/useExternalContactMutations'
+import { BUSY_PRIMARY_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 import {
   buildExternalContactSchema,
@@ -189,7 +190,7 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
                 // 중복 경고(409)를 닫거나 저장이 실패한 뒤 초점이 돌아올 곳이 없다(WP-1085, 같은 방식 WP-847).
                 aria-disabled={saving || undefined}
                 aria-busy={saving || undefined}
-                className={cn(saving && 'cursor-progress opacity-50')}
+                className={cn(saving && ['cursor-progress', BUSY_PRIMARY_CLASS])}
                 data-testid="c-save"
               >
                 {saving ? '저장 중…' : '저장'}

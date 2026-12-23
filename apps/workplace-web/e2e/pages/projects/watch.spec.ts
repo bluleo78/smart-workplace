@@ -2,6 +2,7 @@
 // 구독/해제 POST·DELETE·aria 반영과 실패 토스트는 src/pages/projects/issueDetailFields.test.tsx 페이지 테스트가 지킨다(WP-971).
 
 import { expect, test } from '../../fixtures/auth.fixture';
+import { expectFullRingInBothThemes } from '../../fixtures/focus-ring';
 import { trackRequests } from '../../fixtures/requests';
 import { createIssueDetail, createIssue } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
@@ -49,6 +50,8 @@ test.describe('이슈 watcher', () => {
     await posts.waitFor();
     await expect(btn).toHaveAttribute('aria-disabled', 'true');
     await expect(btn).toBeFocused();
+    // 잠긴 동안에도 초점 링은 흐려지지 않는다 — 라이트·다크(WP-3328). outline 단추는 틈 없이 3px.
+    await expectFullRingInBothThemes(btn, '3px');
     // 잠긴 동안 다시 눌러도 요청을 더 보내지 않는다.
     await page.keyboard.press('Enter');
 

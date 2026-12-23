@@ -419,6 +419,31 @@ test('외부 연락처 생성 — payload·닫힘·목록 갱신', async () => {
   expect(await screen.findByTestId('contact-row-EXTERNAL-200')).toBeInTheDocument()
 })
 
+// WP-3328: 저장 중인 단추를 통째로 흐리면 초점 링까지 옅어진다 — 바탕 색만 옅게 한다.
+test('외부 연락처 저장 중인 단추는 opacity 없이 바탕만 옅다', async () => {
+  const held = gate()
+  const { user } = renderContacts('/contacts', {
+    handlers: [
+      emptyTree(),
+      listHandler([], () => [external()]),
+      http.post('/api/v1/contacts/external', async () => {
+        await held.promise
+        return HttpResponse.json(externalDetail({ id: 200, name: '신규연락처' }), { status: 201 })
+      }),
+    ],
+  })
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await openCreate(user)
+  fill('c-name', '신규연락처')
+  const save = screen.getByTestId('c-save')
+  await user.click(save)
+  await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'true'))
+  expect(save).toHaveClass('bg-primary/50')
+  expect(save).not.toHaveClass('opacity-50')
+  held.release()
+  await waitFor(() => expect(screen.queryByTestId('external-contact-dialog')).not.toBeInTheDocument())
+})
+
 // WP-636: 전화 칸은 휴대폰 전화 키패드용 type=tel 이고, 입력한 번호가 그대로 payload 로 간다.
 test('외부 연락처 생성 — 전화 칸은 type=tel 이고 번호를 그대로 저장한다', async () => {
   const posts: Recorded[] = []

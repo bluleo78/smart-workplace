@@ -11,6 +11,7 @@ import { openIssueDetailScreen, renderIssueDetailScreen } from '@/test/kits/proj
 import { issueDetailSubHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { API, type Call, projectScreen, toCall } from '@/test/kits/projects/projectScreens'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { gate } from '@/test/loadErrorRetry'
 import type { IssueDetailResponse, IssueResponse } from '@/types/issue'
 import type { IssueRecurrence } from '@/types/issueRecurrence'
 import type { MilestoneResponse } from '@/types/milestone'
@@ -273,6 +274,26 @@ describe('구독(watch)', () => {
     await waitFor(() => expect(btn).toHaveAttribute('aria-pressed', 'false'))
     expect(btn).toHaveAttribute('aria-label', '구독')
     expect(calls).toEqual(['POST', 'DELETE'])
+  })
+
+  // WP-3328: 요청 중인 단추를 통째로 흐리면 초점 링까지 옅어진다 — 글자(구독자 수 포함)·테두리 색만 옅게 한다.
+  test('구독 요청 중인 단추는 opacity 없이 색만 옅다', async () => {
+    const held = gate()
+    const { user } = await openDetail(detailWith({}), {
+      extra: [
+        http.post(`${ISSUE}/watch`, async () => {
+          await held.promise
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    const btn = screen.getByTestId('watch-toggle')
+    await user.click(btn)
+    await waitFor(() => expect(btn).toHaveAttribute('aria-busy', 'true'))
+    expect(btn).toHaveClass('text-foreground/50', '[&_.text-muted-foreground]:text-muted-foreground/50')
+    expect(btn).not.toHaveClass('opacity-50')
+    held.release()
+    await waitFor(() => expect(btn).not.toHaveAttribute('aria-busy'))
   })
 
   // 구독 변경이 500 이면 실패 토스트.

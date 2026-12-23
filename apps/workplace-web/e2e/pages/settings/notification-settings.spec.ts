@@ -7,6 +7,7 @@
 // 사이드바 「알림」 메뉴 이동은 src/pages/settings/settingsNav.test.tsx(페이지 테스트)가 지킨다.
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { expectFullRingInBothThemes } from '../../fixtures/focus-ring'
 import {
   FAKE_ENDPOINT,
   installPushManagerStub,
@@ -88,6 +89,9 @@ test.describe('알림 설정', () => {
     expect(n).toBeGreaterThan(20)
     for (let i = 0; i < n; i++) await expect(switches.nth(i)).toHaveAttribute('aria-disabled', 'true')
     await expect(invited).toBeFocused()
+    // 저장 중에도 초점 링은 흐려지지 않는다 — 라이트·다크(WP-3328). 스위치는 틈까지 5px.
+    await expect(invited).toHaveAttribute('aria-busy', 'true')
+    await expectFullRingInBothThemes(invited, '5px')
 
     // 잠긴 동안 다시 누르거나 다른 칸을 눌러도 요청을 더 보내지 않고 값도 그대로다.
     await page.keyboard.press('Space')

@@ -65,14 +65,16 @@ export async function textContrast(locator: Locator): Promise<number> {
 /**
  * CSS 변수(디자인 토큰)를 브라우저가 해석한 실제 색 문자열로 푼다 — 요소의 계산값(toHaveCSS·getComputedStyle)과 비교할 때 쓴다.
  * 토큰 원문(oklch 표기)과 계산값은 표기가 달라 직접 비교하지 않고, 같은 토큰을 칠한 탐침의 계산값을 쓴다(지금 테마 기준).
+ * percent 를 주면 그만큼 옅은 색이다(Tailwind `/50` 과 같은 식).
  */
-export async function tokenColor(page: Page, token: string): Promise<string> {
-  return page.evaluate((t) => {
+export async function tokenColor(page: Page, token: string, percent = 100): Promise<string> {
+  const color = percent === 100 ? `var(${token})` : `color-mix(in oklab, var(${token}) ${percent}%, transparent)`
+  return page.evaluate((css) => {
     const probe = document.createElement('span')
-    probe.style.color = `var(${t})`
+    probe.style.color = css
     document.body.appendChild(probe)
     const c = getComputedStyle(probe).color
     probe.remove()
     return c
-  }, token)
+  }, color)
 }

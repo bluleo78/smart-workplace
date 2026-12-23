@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
 
 import { Switch } from '@/components/ui/switch'
+import { BUSY_SWITCH_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 
 /**
@@ -29,7 +30,8 @@ export function BusySwitch({
       {...props}
       aria-disabled={inert || undefined}
       aria-busy={busy || undefined}
-      className={cn(inert && 'opacity-50', busy ? 'cursor-progress' : locked && 'cursor-not-allowed', className)}
+      // 진짜 disabled 면 Switch 가 이미 흐리므로 색까지 옅게 하지 않는다(WP-3328).
+      className={cn(inert && !props.disabled && BUSY_SWITCH_CLASS, busy ? 'cursor-progress' : locked && 'cursor-not-allowed', className)}
       onCheckedChange={(checked) => {
         if (!inert) onCheckedChange?.(checked)
       }}

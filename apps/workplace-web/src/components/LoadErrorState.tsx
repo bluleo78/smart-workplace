@@ -19,6 +19,7 @@ import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
 import { Button } from '@/components/ui/button'
 import { koreanServerMessage } from '@/lib/api-error'
+import { BUSY_OUTLINE_CLASS } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 
 /** 안내가 사라진 뒤 초점을 받을 수 있는 요소. */
@@ -291,7 +292,7 @@ export function LoadErrorState({
       }}
       aria-disabled={retrying || undefined}
       aria-busy={retrying || undefined}
-      className={cn(retryClassName, retrying && 'cursor-progress opacity-50')}
+      className={cn(retryClassName, retrying && ['cursor-progress', BUSY_OUTLINE_CLASS])}
       data-testid={`${testId}-retry`}
       data-load-error-retry=""
     >

@@ -105,6 +105,9 @@ describe('MinutesButton', () => {
     const b = await button()
     expect(b).toHaveAttribute('aria-disabled', 'true')
     expect(b).not.toBeDisabled()
+    // 요소를 통째로 흐리면 초점 링까지 옅어진다(WP-3328).
+    expect(b).toHaveClass('text-foreground/50')
+    expect(b).not.toHaveClass('opacity-50')
     await user.click(b)
     await loaded(s)
     expect(s.posts).toEqual([])
@@ -308,6 +311,8 @@ describe('MinutesButton', () => {
     const undo = await undoButton()
     expect(undo).toHaveAttribute('aria-disabled', 'true')
     expect(undo).not.toBeDisabled()
+    expect(undo).toHaveClass('text-foreground/50')
+    expect(undo).not.toHaveClass('opacity-50')
     await user.click(undo)
     await new Promise((r) => setTimeout(r, 30))
     expect(s.undos).toEqual([])
@@ -433,6 +438,17 @@ describe('MinutesButton', () => {
     expect(s.posts).toEqual([{}])
     // 같은 단추가 작성 중으로 바뀌어 초점이 남는다.
     expect(await button('회의록 작성 중')).toHaveFocus()
+  })
+
+  // 링크 모양 단추는 빨간 글자만 옅게 — 바탕·테두리가 생기면 안 된다(WP-3328).
+  test('실패한 뒤 잠기면 링크 모양 그대로 글자만 옅다', async () => {
+    setup(server(failed()), { blocked: true })
+    const retry = await button('회의록 작성 실패 · 다시 시도')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    expect(retry).toHaveClass('text-destructive/50')
+    expect(retry).not.toHaveClass('border-border/50')
+    expect(retry).not.toHaveClass('bg-background')
+    expect(retry).not.toHaveClass('opacity-50')
   })
 
   test('한도 대기면 서버 문구', async () => {

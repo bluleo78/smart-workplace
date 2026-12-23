@@ -24,6 +24,16 @@ describe('LoadErrorState', () => {
     expect(onRetry).not.toHaveBeenCalled()
   })
 
+  // 요소를 통째로 흐리면 초점 링까지 옅어진다 — 글자·테두리 색만 옅게 하고, 끝나면 평소 모양으로(WP-3328).
+  it('다시 부르는 중인 단추는 opacity 없이 색만 옅고, 끝나면 돌아온다', () => {
+    const { rerender } = render(<LoadErrorState title="t" onRetry={() => {}} retrying testId="x" />)
+    const button = screen.getByTestId('x-retry')
+    expect(button).toHaveClass('text-foreground/50', 'cursor-progress', 'hover:bg-background', 'dark:hover:bg-input/30')
+    expect(button).not.toHaveClass('opacity-50')
+    rerender(<LoadErrorState title="t" onRetry={() => {}} retrying={false} testId="x" />)
+    expect(button).not.toHaveClass('text-foreground/50')
+  })
+
   // 전체 화면 실패 안내는 대표 제목(h1)이 필요하다 — 기본은 p(WP-3049)
   it('titleAs=h1 이면 block 제목이 h1 이고 기본은 제목 태그가 아니다', () => {
     const { rerender } = render(<LoadErrorState title="t" onRetry={() => {}} testId="x" />)
