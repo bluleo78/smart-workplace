@@ -1498,11 +1498,15 @@ public class IssueService {
             ? bodyImageService.resolveStagedPlaceholders(project, callerId, req.body())
             : null;
     String newBody = resolvedBody != null ? resolvedBody.body() : before.body();
+    // WP-3332 본문 없는 이슈(null)에 빈 본문을 보낸 것도 바뀐 것이 아니다 — 저장값 그대로 두어 아래 비교들이 변경으로 보지 않게 한다.
+    if (before.body() == null && newBody != null && newBody.isEmpty()) {
+      newBody = null;
+    }
     // WP-2113: version 없는 글 필드(제목·본문) 변경은 값이 실제로 바뀔 때만 막는다 — 에코(같은 값 재전송)는
     // 아무것도 지우지 못하므로 통과시키고, 남이 저장한 글을 알림 없이 덮는 경우만 409 로 막는다.
     // 단일 값 필드(상태·우선순위 등)의 version 없는 변경은 위 #611 주석대로 그대로 둔다.
     boolean titleChanged = req.title() != null && !newTitle.equals(before.title());
-    boolean bodyChanged = req.body() != null && !newBody.equals(before.body());
+    boolean bodyChanged = req.body() != null && !Objects.equals(newBody, before.body());
     if (req.version() == null && (titleChanged || bodyChanged)) {
       throw new IssueTextWriteRequiresVersionException(project.key() + "-" + number);
     }
@@ -1567,19 +1571,35 @@ public class IssueService {
       }
     }
 
-    issueRepository.updateAll(
-        before.id(),
-        newTitle,
-        newBody,
-        newStatus,
-        resolved.id(),
-        newPriority,
-        newDue,
-        newStart,
-        newMilestoneId,
-        newClosedAt,
-        newEstimate,
-        newRemaining);
+    // WP-3332 병합 결과가 저장값과 모두 같으면 이슈 행을 다시 쓰지 않는다 — version 이 오르면 앞서 읽은 다른 편집자가 이유 없이 409 를
+    // 받고, updated_at 이 올라 「최근 수정 순」도 흔들린다. updateAll 에 칸을 더하면 이 비교에도 더해야 한다(빠지면 그 칸만 바꾼 저장이 버려진다).
+    boolean rowChanged =
+        !(Objects.equals(newTitle, before.title())
+            && Objects.equals(newBody, before.body())
+            && Objects.equals(newStatus, before.status())
+            && Objects.equals(resolved.id(), before.statusId())
+            && Objects.equals(newPriority, before.priority())
+            && Objects.equals(newDue, before.dueDate())
+            && Objects.equals(newStart, before.startDate())
+            && Objects.equals(newMilestoneId, before.milestoneId())
+            && Objects.equals(newClosedAt, before.closedAt())
+            && Objects.equals(newEstimate, before.estimateMinutes())
+            && Objects.equals(newRemaining, before.remainingMinutes()));
+    if (rowChanged) {
+      issueRepository.updateAll(
+          before.id(),
+          newTitle,
+          newBody,
+          newStatus,
+          resolved.id(),
+          newPriority,
+          newDue,
+          newStart,
+          newMilestoneId,
+          newClosedAt,
+          newEstimate,
+          newRemaining);
+    }
     // 종료 상태(DONE/CANCELED)로 진입하면 그 이슈의 진행 중 AI 작업을 전부 끝낸다(WP-377 §4.3).
     // DONE 은 COMPLETED(착수 전 SUBMITTED 만 CANCELED), CANCELED 는 CANCELED 로 닫고, 재오픈은 되살리지 않는다.
     // 알림은 아래 changeNotifier.updated 가 이미 보내므로 여기서는 기록만 닫는다.

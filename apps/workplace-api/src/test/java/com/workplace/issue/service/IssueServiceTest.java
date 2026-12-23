@@ -15,6 +15,7 @@ import com.workplace.issue.exception.InvalidParentException;
 import com.workplace.issue.exception.IssueConflictException;
 import com.workplace.issue.exception.IssueNotFoundException;
 import com.workplace.issue.exception.IssueTextWriteRequiresVersionException;
+import com.workplace.issue.support.IssueSeeds;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.ProjectResponse;
@@ -611,8 +612,8 @@ class IssueServiceTest extends IntegrationTestBase {
         issueService.update(ownerId, projectKey, created.number(), titleOnly("같은 제목", null));
 
     assertThat(echoed.summary().title()).isEqualTo("같은 제목");
-    // 409 없이 정상 통과 — updateAll 은 늘 그렇듯 version 을 1 올린다.
-    assertThat(echoed.summary().version()).isEqualTo(2);
+    // 409 없이 정상 통과 — 바뀐 값이 없으므로 version 은 그대로다(WP-3332).
+    assertThat(echoed.summary().version()).isEqualTo(1);
   }
 
   /** WP-2113: 단일 값 필드는 version 없이도 그대로 반영된다(보드 드래그·일괄 변경). */
@@ -642,18 +643,73 @@ class IssueServiceTest extends IntegrationTestBase {
     assertThat(updated.summary().version()).isEqualTo(2);
   }
 
-  /**
-   * version 을 보내지 않는 호출자(보드 드래그·AI 도구) — 글 필드 값을 바꾸지 않으면(에코) 여전히 #611·WP-2113 검사 없이 반영되고 version 은
-   * 오른다. 실제로 값을 바꾸는 version 없는 제목·본문 PATCH 는 위 WP-2113 테스트대로 409 로 거절된다.
-   */
+  /** 상태·우선순위만 싣거나 비우는 요청 — version 없는 단일 값 필드 저장(보드 드래그·AI 도구)을 흉내 낸다. */
+  private static UpdateIssueRequest singleValues(String status, String priority, boolean clear) {
+    return new UpdateIssueRequest(
+        null, null, status, priority, null, clear, null, clear, null, clear, null, null, null);
+  }
+
+  /** WP-3332: 저장된 것과 같은 제목(앞뒤 공백만 다름)·본문을 다시 보내면 version·수정일이 그대로다. */
   @Test
-  void update_versionlessEcho_skipsCheck() {
-    IssueResponse created = newIssue("v");
-    issueService.update(ownerId, projectKey, created.number(), titleOnly("v", null));
-    IssueDetailResponse again =
-        issueService.update(ownerId, projectKey, created.number(), titleOnly("v", null));
-    assertThat(again.summary().title()).isEqualTo("v");
-    assertThat(again.summary().version()).isEqualTo(3);
+  void update_unchangedText_keepsVersionAndUpdatedAt() {
+    IssueResponse created =
+        issueService.create(
+            ownerId,
+            projectKey,
+            new CreateIssueRequest("같은 제목", "같은 본문", null, null, null, null, null, null));
+    var rewound = IssueSeeds.rewindUpdatedAt(dsl, created.id());
+
+    issueService.update(ownerId, projectKey, created.number(), titleOnly("  같은 제목  ", null));
+    issueService.update(ownerId, projectKey, created.number(), bodyOnly("같은 본문", 1));
+
+    assertThat(IssueSeeds.version(dsl, created.id())).isEqualTo(1);
+    assertThat(IssueSeeds.updatedAt(dsl, created.id())).isEqualTo(rewound);
+  }
+
+  /** WP-3332: 지금과 같은 상태·우선순위, 이미 빈 날짜·마일스톤의 clear 는 무변경이다. */
+  @Test
+  void update_unchangedSingleValues_keepsVersionAndUpdatedAt() {
+    IssueResponse created = newIssue("s");
+    var current = issueRepository.findById(created.id()).orElseThrow();
+    var rewound = IssueSeeds.rewindUpdatedAt(dsl, created.id());
+
+    issueService.update(
+        ownerId,
+        projectKey,
+        created.number(),
+        singleValues(current.status(), current.priority(), true));
+
+    assertThat(IssueSeeds.version(dsl, created.id())).isEqualTo(1);
+    assertThat(IssueSeeds.updatedAt(dsl, created.id())).isEqualTo(rewound);
+  }
+
+  /** WP-3332: 닫힌 이슈에 같은 상태를 다시 보내도 version·수정일·종료 시각이 그대로다. */
+  @Test
+  void update_sameClosedStatus_keepsClosedAtAndVersion() {
+    IssueResponse created = newIssue("c");
+    issueService.update(ownerId, projectKey, created.number(), singleValues("DONE", null, false));
+    var closedAt = issueRepository.findById(created.id()).orElseThrow().closedAt();
+    var version = IssueSeeds.version(dsl, created.id());
+    var rewound = IssueSeeds.rewindUpdatedAt(dsl, created.id());
+
+    issueService.update(ownerId, projectKey, created.number(), singleValues("DONE", null, false));
+
+    assertThat(closedAt).isNotNull();
+    assertThat(IssueSeeds.version(dsl, created.id())).isEqualTo(version);
+    assertThat(IssueSeeds.updatedAt(dsl, created.id())).isEqualTo(rewound);
+    assertThat(issueRepository.findById(created.id()).orElseThrow().closedAt()).isEqualTo(closedAt);
+  }
+
+  /** WP-3332: 실제로 바뀐 저장은 전처럼 version 이 1 오르고 수정일이 갱신된다. */
+  @Test
+  void update_changedValue_stillBumpsVersionAndUpdatedAt() {
+    IssueResponse created = newIssue("p");
+    var rewound = IssueSeeds.rewindUpdatedAt(dsl, created.id());
+
+    issueService.update(ownerId, projectKey, created.number(), singleValues(null, "HIGH", false));
+
+    assertThat(IssueSeeds.version(dsl, created.id())).isEqualTo(2);
+    assertThat(IssueSeeds.updatedAt(dsl, created.id())).isAfter(rewound);
   }
 
   /** 유형·부모 변경은 PATCH 가 덮어쓰는 필드가 아니라 version 을 올리지 않는다 — 제목·본문 편집 중 유형을 바꿔도 거짓 409 가 나지 않게. */

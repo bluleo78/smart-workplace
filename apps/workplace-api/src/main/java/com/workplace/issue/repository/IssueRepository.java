@@ -643,7 +643,7 @@ public class IssueRepository {
   /**
    * 모든 변경 가능 필드 일괄 갱신. updated_at = now(), version + 1(#611). closedAt 은 호출자가 계산하여 전달. type 변경은 별도
    * {@link #updateType}. status(범주)와 statusId(프로젝트 상태)는 같은 상태를 가리켜야 한다(WP-807, 복합 FK). 예상·남은
-   * 시간(WP-2306)도 이 PATCH 가 함께 쓴다 — 호출자가 옛 값과 요청을 병합해 넘긴다.
+   * 시간(WP-2306)도 이 PATCH 가 함께 쓴다 — 호출자가 옛 값과 요청을 병합해 넘긴다. 병합 결과가 저장값과 모두 같으면 호출자는 부르지 않는다(WP-3332).
    */
   public void updateAll(
       Long id,
