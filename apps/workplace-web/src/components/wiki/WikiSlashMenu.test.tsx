@@ -22,7 +22,14 @@ function setup(items = ALL) {
   /** 검색어나 노트가 바뀌어 항목이 새로 온 것처럼 다시 그린다. */
   const update = (next: typeof ALL, onChange = onPopupChange) =>
     view.rerender(<WikiSlashMenu ref={ref} items={next} command={command} onPopupChange={onChange} />)
-  return { press, last, onPopupChange, update }
+  return { press, last, command, onPopupChange, update }
+}
+
+/** jsdom 의 MouseEvent 에는 movementX·Y 가 없어 직접 단다. */
+function mouseMove(el: Element, movementX: number, movementY = 0) {
+  const event = new MouseEvent('mousemove', { bubbles: true })
+  Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: movementY } })
+  fireEvent(el, event)
 }
 
 // 지금 알린 칸의 이름표(예: "3 × 4").
@@ -192,12 +199,6 @@ describe('WikiSlashMenu 고른 항목 스크롤', () => {
 
   const scrollTop = () => screen.getByRole('listbox').scrollTop
   const selectedIndex = () => screen.getAllByRole('option').findIndex((o) => o.getAttribute('aria-selected') === 'true')
-  /** jsdom 의 MouseEvent 에는 movementX·Y 가 없어 직접 단다. */
-  const mouseMove = (el: Element, movement: number) => {
-    const event = new MouseEvent('mousemove', { bubbles: true })
-    Object.defineProperties(event, { movementX: { value: movement }, movementY: { value: 0 } })
-    fireEvent(el, event)
-  }
 
   it('화살표로 옮기면 고른 항목이 보이게 목록만 스크롤하고, 첫 항목이면 맨 위로 간다', () => {
     const { press } = setup()
@@ -290,5 +291,51 @@ describe('WikiSlashMenu 고른 항목 스크롤', () => {
     expect(scrollTop()).toBe(0)
     press('ArrowDown')
     expect(scrollTop()).toBe(4 * ROW)
+  })
+})
+
+// 표 크기 그리드는 「표」를 고른 자리에 뜨므로 멈춘 마우스 밑에 칸이 나타날 수 있다.
+describe('WikiSlashMenu 표 크기와 마우스 (WP-3329)', () => {
+  const cell = (name: string) => screen.getByRole('gridcell', { name })
+
+  it('멈춘 마우스 밑에 칸이 나타나도 3 × 3 이고 Enter 로 3 × 3 표를 넣는다', () => {
+    const { press, last, command } = setup()
+    press('Enter')
+    fireEvent.mouseEnter(cell('5 × 7'))
+    mouseMove(cell('5 × 7'), 0) // 움직이지 않았는데 브라우저가 내는 mousemove
+    expect(cellLabel(last())).toBe('3 × 3')
+    press('Enter')
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ key: 'table', rows: 3, cols: 3 }))
+  })
+
+  it('마우스가 가로로든 세로로든 움직이면 그 칸의 크기를 고른다', () => {
+    const { press, last } = setup()
+    press('Enter')
+    mouseMove(cell('5 × 7'), 3)
+    expect(cellLabel(last())).toBe('5 × 7')
+    mouseMove(cell('2 × 7'), 0, -3)
+    expect(cellLabel(last())).toBe('2 × 7')
+  })
+
+  it('화살표로 바꾼 크기를 멈춘 마우스가 되돌리지 않는다', () => {
+    const { press, last } = setup()
+    press('Enter')
+    press('ArrowRight')
+    fireEvent.mouseEnter(cell('5 × 7'))
+    expect(cellLabel(last())).toBe('3 × 4')
+  })
+
+  it('마우스로 표를 눌러 열어도 움직이기 전에는 3 × 3 이고, 그대로 누르면 마우스 밑 칸의 크기가 들어간다', () => {
+    const { last, command } = setup()
+    const table = screen.getAllByRole('option')[0]
+    mouseMove(table, 3)
+    fireEvent.click(table)
+    fireEvent.mouseEnter(cell('1 × 5'))
+    expect(cellLabel(last())).toBe('3 × 3')
+    // 고른 칸이 아닌 칸은 마우스 밑에 있을 때 테두리로 드러난다.
+    expect(cell('1 × 5').className).toContain('hover:ring-1')
+    expect(cell('3 × 3').className).not.toContain('hover:ring-1')
+    fireEvent.click(cell('1 × 5'))
+    expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'table', rows: 1, cols: 5 }))
   })
 })

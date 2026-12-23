@@ -2,6 +2,7 @@
 // 문단으로 합쳐져 깨지던 회귀를 막는다. AI 생성물(/ai 초안·이어쓰기)이 표를 자주 만들어 체감 결함이 컸다.
 import type { Page } from '@playwright/test'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { nextFrame } from '../../fixtures/wait'
 import { mockWikiPageEditor, wikiEditorOpener, savedMarkdown } from '../../fixtures/wiki-mock'
 
 const SPACE_ID = 1
@@ -168,4 +169,63 @@ test('슬래시 메뉴 — 화살표로 고른 항목이 늘 목록 안에 보�
   await expectShown(0)
   // 목록만 스크롤하고 문서는 그대로다.
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
+})
+
+// 표 크기 선택은 「표」를 고른 자리에 떠 멈춘 마우스 밑에 칸이 온다 — 브라우저가 내는 가짜 마우스 이벤트는 jsdom 으로 확인할 수 없다.
+test('그리드 피커 — 멈춘 마우스 밑에 떠도 3 × 3 이고, 움직이면 그 칸을 고른다 (WP-3329)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setup(page, '')
+  await open(page)
+
+  const popover = page.getByTestId('wiki-slash-popover')
+  const label = page.getByTestId('wiki-table-size-label')
+  const cell = page.getByTestId('wiki-table-size-cell-5-7')
+
+  /** '/' 를 치고 Enter — 첫 항목인 「표」가 골라져 크기 선택이 열린다. */
+  const openGrid = async () => {
+    await page.keyboard.type('/')
+    await expect(page.getByTestId('wiki-slash-option-table')).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Enter')
+    await expect(label).toBeVisible()
+  }
+
+  /** 브라우저가 멈춘 포인터에 마우스 이벤트를 낼 시간(두 프레임)을 주고, 칸이 포인터 밑에 있는데도 3 × 3 인지 본다. */
+  const expectDefaultUnderPointer = async () => {
+    await nextFrame(page)
+    // 칸이 포인터를 덮지 않으면 이 테스트는 아무것도 확인하지 못한다.
+    await expect(page.locator('[data-testid="wiki-table-size-cell-5-7"]:hover')).toHaveCount(1)
+    await expect(label).toHaveText('3 × 3')
+  }
+
+  // 1) 칸이 뜨는 자리를 먼저 잰 뒤 모두 닫고 '/' 를 지운다.
+  await page.locator('.ProseMirror').click()
+  await openGrid()
+  const box = (await cell.boundingBox())!
+  await page.keyboard.press('Escape') // 목록
+  await page.keyboard.press('Escape') // 닫힘
+  await page.keyboard.press('Backspace')
+  await expect(popover).toHaveCount(0)
+
+  // 2) 그 자리에 마우스를 멈춰 둔 채 다시 연다.
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await openGrid()
+  await expectDefaultUnderPointer()
+
+  // 3) 실제로 움직이면 그 칸을 고른다.
+  await page.mouse.move(x + 2, y)
+  await expect(label).toHaveText('5 × 7')
+
+  // 4) 마우스를 둔 채 키보드로 닫았다 다시 열어도 기본 크기다.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('wiki-table-size-grid')).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expectDefaultUnderPointer()
+
+  await page.keyboard.press('Enter')
+  const t = page.locator('.ProseMirror table')
+  await expect(t.locator('th')).toHaveCount(3)
+  await expect(t.locator('tr')).toHaveCount(3)
 })
