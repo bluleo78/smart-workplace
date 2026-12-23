@@ -53,10 +53,15 @@ export interface ChunkedAdapter<Id, R> {
    */
   parseSavedId?(raw: string): Id | null
   /**
-   * 다시 해도 결과가 같은 「끝난 실패」인가(WP-3310) — 참이면 재시도·409 위치 맞추기 없이 바로 던지고 세션 키를 지운다(조각·완료 모두).
+   * 다시 해도 결과가 같은 「끝난 실패」인가(WP-3310) — 참이면 재시도·409 위치 맞추기 없이 바로 던지고 세션 키를 지운다(조각·완료 모두, keepsSession 이 참이면 남긴다).
    * 상태 코드만으로는 못 가르는 실패(이름 충돌 409·용량 부족 507)가 있는 어댑터만 준다. 없으면 상태 코드 규칙만 따른다(드라이브·녹음).
    */
   isFinal?(err: unknown): boolean
+  /**
+   * 실패했지만 서버 세션은 살아 있어 나중에 이어 갈 수 있는가(WP-3310) — 참이면 isFinal·4xx 라도 세션 키를 남긴다.
+   * 파일이 잠겼거나 용량이 모자란 경우처럼, 사용자가 원인을 푼 뒤 다시 시도할 때 처음부터 다시 올리지 않게 하려는 것이다.
+   */
+  keepsSession?(err: unknown): boolean
 }
 
 /** 바깥 의존성 — 기본값은 localStorage·타이머·online 이벤트. 테스트는 가짜를 넣는다. */
@@ -196,8 +201,8 @@ export async function runChunkedUpload<Id extends string | number, R>(
     }
     // 재시도로 풀리지 않는 4xx(세션 없음 404·권한 403·형식 400·크기 413 등) — 남긴 키로는 이어 갈 수 없으니 지운다.
     // 네트워크 오류·5xx 등 일시적 실패는 키를 남겨 다음에 같은 파일을 고르면 잇는다.
-    // 어댑터가 끝난 실패로 본 것은 409·5xx 라도 지운다.
-    if (adapter.isFinal?.(err) || shouldForgetSession(err)) slot.remove()
+    // 어댑터가 끝난 실패로 본 것은 409·5xx 라도 지우고, 세션이 살아 있다고 본 것은 남긴다.
+    if (!adapter.keepsSession?.(err) && (adapter.isFinal?.(err) || shouldForgetSession(err))) slot.remove()
     throw err
   }
 

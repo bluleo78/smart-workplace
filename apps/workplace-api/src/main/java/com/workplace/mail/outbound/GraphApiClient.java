@@ -701,16 +701,15 @@ public class GraphApiClient {
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(chunk)));
     // 마지막 조각의 202 는 더 받을 범위가 없으면 본문·nextExpectedRanges 를 빼고 올 수 있다 — 「다 받음」으로 본다
     boolean lastChunk = offset + chunk.length == totalSize;
-    if (lastChunk
-        && resp.statusCode() == 202
-        && (resp.body().isBlank() || !readJson("putUploadChunk", resp).has("nextExpectedRanges"))) {
+    if (lastChunk && resp.statusCode() == 202 && lacksRanges("putUploadChunk", resp)) {
       return new UploadProgress(null, null);
     }
     return uploadProgress("putUploadChunk", resp);
   }
 
   /**
-   * 업로드 세션이 어디까지 받았는지 묻는다(WP-3310 — 이어 올리기).
+   * 업로드 세션이 어디까지 받았는지 묻는다(WP-3310 — 이어 올리기). 바이트를 모두 받은 세션은 본문·nextExpectedRanges 없이 답할 수 있어 「다
+   * 받음」으로 본다 — 오류로 보면 확정이 실패한 뒤 「다시 시도」가 매번 여기서 막힌다. 실제로 덜 받았더라도 확정이 거절되고 파일은 생기지 않는다.
    *
    * @throws GraphHttpException 2xx 외 응답(만료된 세션은 404)
    * @throws MailSyncException 네트워크 실패
@@ -721,6 +720,9 @@ public class GraphApiClient {
             "uploadStatus",
             () ->
                 HttpRequest.newBuilder().uri(URI.create(uploadUrl)).timeout(REQUEST_TIMEOUT).GET());
+    if (lacksRanges("uploadStatus", resp)) {
+      return new UploadProgress(null, null);
+    }
     return uploadProgress("uploadStatus", resp);
   }
 
@@ -851,6 +853,11 @@ public class GraphApiClient {
       throw new MailSyncException("Graph " + op + " 응답에 파일 정보가 없음");
     }
     return node;
+  }
+
+  /** 남은 범위(nextExpectedRanges)를 말하지 않은 응답인가 — 본문이 비었거나 그 칸이 없다. JSON 이 아닌 본문은 오류로 던진다(WP-3310). */
+  private boolean lacksRanges(String op, HttpResponse<String> resp) {
+    return resp.body().isBlank() || !readJson(op, resp).has("nextExpectedRanges");
   }
 
   /**
