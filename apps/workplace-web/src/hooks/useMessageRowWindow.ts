@@ -5,11 +5,13 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { flushSync } from 'react-dom'
 
 import type { ScrollDistanceKeeper } from '@/components/chat/messageScrollContext'
+import { flipToolbarIfClipped } from '@/components/chat/messageToolbar'
 import { useLatestLayout } from '@/hooks/useLatest'
 import {
   collapseRows,
   EMPTY_MESSAGE_ROW_WINDOW,
   expandRows,
+  FOCUS_RETURN_ATTR,
   MESSAGE_ROW_COLLAPSE_EVENT,
   MESSAGE_ROW_REVEAL_EVENT,
   type MessageRowRevealDetail,
@@ -28,8 +30,11 @@ const OPEN_SELECTOR = '[aria-expanded="true"], [data-state="open"]'
 
 const messageIdOf = (el: HTMLElement) => Number(el.dataset.messageId)
 
-/** 접지 말라고 스스로 알리는 행·내용의 표식 — 수정 중인 행, 열린 스레드의 원글, 링크 메뉴를 연 행, 고친 값을 가진 카드(위임자의 대기 중 AI 제안). */
-const KEEP_SELECTOR = '[data-keep-mounted], [data-editing]'
+/**
+ * 접지 말라고 스스로 알리는 행·내용의 표식 — 수정 중인 행, 열린 스레드의 원글, 첨부 뷰어를 연 행, 링크 메뉴를 연 행, 고친 값을 가진
+ * 카드(위임자의 대기 중 AI 제안), 스레드 칸을 닫으면 초점이 돌아갈 단추가 있는 행.
+ */
+const KEEP_SELECTOR = `[data-keep-mounted], [data-editing], [${FOCUS_RETURN_ATTR}]`
 
 /** 화면(view)에서 떨어진 거리 — 0 이면 보이는 중이다. */
 function distanceFrom(el: Element, view: DOMRect): number {
@@ -77,7 +82,7 @@ interface RowWindowController {
 /**
  * 메시지 목록의 접힌 행(id → 높이)을 돌려준다. enabled 가 거짓이면 늘 비어 있다.
  * @param o.rows 오래된→최신 순 전체 메시지.
- * @param o.fromStart·o.around 처음 열 때 펼칠 쪽과 그 주변을 펼칠 메시지(미읽음 구분선).
+ * @param o.fromStart·o.around 처음 열 때 펼칠 쪽과 그 주변을 펼칠 메시지들(미읽음 구분선·링크 대상).
  * @param o.drawnKey 아직 그리지 않은 행 수 — 바뀌면 관찰 대상을 다시 맞춘다.
  */
 export function useMessageRowWindow({
@@ -92,7 +97,7 @@ export function useMessageRowWindow({
   rows: readonly MessageResponse[]
   enabled: boolean
   fromStart: boolean
-  around: number | null
+  around: readonly number[]
   drawnKey: number
   listRef: RefObject<HTMLElement | null>
   keeper: ScrollDistanceKeeper
@@ -110,9 +115,18 @@ export function useMessageRowWindow({
 
   // 순서 중요: 위치 되돌리기가 onReady(그 행으로 스크롤)보다 먼저 선언돼야 같은 커밋에서 먼저 돈다.
   // 재 두지 않은 커밋에서는 restore 가 아무것도 하지 않는다.
+  const shownCollapsed = useRef(next.collapsed)
   useLayoutEffect(() => {
     latest.current.keeper.restore()
-  }, [next.collapsed, latest])
+    // 접힌 채 초점을 받았거나(Home·End) 멈춘 포인터 아래로 온 행은 그때 잴 툴바가 없었다 — 펼쳐져 제자리에 선 지금 위 끝에 잘리는지 잰다.
+    const before = shownCollapsed.current
+    shownCollapsed.current = next.collapsed
+    const rows = listRef.current?.querySelectorAll<HTMLElement>(':scope > :is(:focus, :hover)[data-message-id]') ?? []
+    for (const row of rows) {
+      const id = messageIdOf(row)
+      if (before.has(id) && !next.collapsed.has(id)) flipToolbarIfClipped(row)
+    }
+  }, [next.collapsed, latest, listRef])
   useLayoutEffect(() => {
     if (!reveal) return
     // 펼치며 바뀐 높이를 하단 고정의 기준에 먼저 알린다 — 안 그러면 이어지는 스크롤을 「높이가 자라 밀린 것」으로 보고 바닥으로 끌어내린다.

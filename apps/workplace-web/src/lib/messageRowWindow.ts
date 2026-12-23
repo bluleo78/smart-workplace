@@ -17,6 +17,12 @@ export const REVEAL_RADIUS = 15
 export const MESSAGE_ROW_COLLAPSE_EVENT = 'message-row-collapse'
 
 /**
+ * 열린 칸을 닫으면 초점이 돌아갈 단추가 있는 행의 표식 — 창이 그 행을 접지 않는다. 앞·뒤로 가기로 다른 스레드로 바뀌어도 남아야 해서
+ * 지금 열린 스레드의 원글(data-keep-mounted)과 따로 둔다. 초점을 돌려줄 쪽(useOpenThread)이 DOM 에 직접 달고 뗀다.
+ */
+export const FOCUS_RETURN_ATTR = 'data-focus-return'
+
+/**
  * 접혀 있을 수 있는 행으로 가기 전에 그 행(또는 목록 안 요소)에 보내는 이벤트 — bubbles·cancelable 이어야 한다.
  * 창이 켜진 목록이면 preventDefault 하고 주변을 펼친 뒤 onReady 를 부른다. 아무도 막지 않으면 보낸 쪽이 바로 이어 간다.
  */
@@ -65,12 +71,12 @@ export function rowsAround(ids: readonly number[], id: number, radius: number): 
  * - 꺼져 있으면(active 거짓) 모두 펼친다.
  * - 켜진 채 처음 보는 목록이면 처음 그리는 쪽(fromStart 면 앞, 아니면 끝) PROGRESSIVE_INITIAL_ROWS 행만 펼치고 나머지를 접는다.
  * - 그 뒤에는 새로 받은 앞 페이지(가장 오래된 id 보다 오래된 행)만 접힌 채 시작한다. 새 메시지·낙관 id(음수)는 펼친 채다.
- * around 가 있으면 그 행 주변(±REVEAL_RADIUS)은 새로 접지 않는다(미읽음 구분선·링크 대상).
+ * around 의 행마다 그 주변(±REVEAL_RADIUS)은 새로 접지 않는다(미읽음 구분선·링크 대상).
  */
 export function syncMessageRowWindow(
   s: MessageRowWindow,
   ids: readonly number[],
-  { active, fromStart, around }: { active: boolean; fromStart: boolean; around: number | null },
+  { active, fromStart, around }: { active: boolean; fromStart: boolean; around: readonly number[] },
 ): MessageRowWindow {
   const oldest = ids.find((id) => id > 0)
   if (!active) {
@@ -85,7 +91,7 @@ export function syncMessageRowWindow(
   else if (oldest < previousFirst) candidates = ids.filter((id) => id < previousFirst)
   else return s
 
-  const revealed = new Set(around === null ? [] : rowsAround(ids, around, REVEAL_RADIUS))
+  const revealed = new Set(around.flatMap((id) => rowsAround(ids, id, REVEAL_RADIUS)))
   const estimate = s.measuredCount > 0 ? s.measuredSum / s.measuredCount : COLLAPSED_ROW_ESTIMATE_PX
   const collapsed = new Map(s.collapsed)
   for (const id of candidates) {

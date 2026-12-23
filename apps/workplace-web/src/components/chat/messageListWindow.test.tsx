@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { MESSAGE_ROW_REVEAL_EVENT, type MessageRowRevealDetail } from '@/lib/messageRowWindow'
+import { FOCUS_RETURN_ATTR, MESSAGE_ROW_REVEAL_EVENT, type MessageRowRevealDetail } from '@/lib/messageRowWindow'
 import { revealMessageRow } from '@/lib/revealMessageRow'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -101,8 +101,9 @@ function mount(
     windowed = true,
     keeper,
     linkDm,
+    path,
     ...listProps
-  }: { windowed?: boolean; keeper?: ScrollDistanceKeeper; linkDm?: boolean; unreadDividerBeforeId?: number; progressiveFromStart?: boolean; openThreadId?: number | null } = {},
+  }: { path?: string; windowed?: boolean; keeper?: ScrollDistanceKeeper; linkDm?: boolean; unreadDividerBeforeId?: number; progressiveFromStart?: boolean; openThreadId?: number | null; ready?: boolean } = {},
 ) {
   let update: (next: MessageResponse[]) => void = () => {}
   function Harness() {
@@ -119,7 +120,7 @@ function mount(
       <MessageScrollArea depKey={messages.length}>{list}</MessageScrollArea>
     )
   }
-  renderScreen(<Harness />)
+  renderScreen(<Harness />, { path })
   return (next: MessageResponse[]) => act(() => update(next))
 }
 
@@ -173,6 +174,11 @@ describe('MessageList 행 창', () => {
     cleanup()
     mount(range(1, 150), { progressiveFromStart: true })
     expect(collapsedIds()).toEqual(ids(16, 150))
+  })
+
+  test('링크로 연 메시지 주변도 펼친 채 시작한다', () => {
+    mount(range(1, 150), { path: '/?message=60' })
+    expect(collapsedIds()).toEqual([...ids(1, 44), ...ids(76, 135)])
   })
 
   test('windowed 가 아니면 100건을 넘어도 접지 않는다', () => {
@@ -412,6 +418,34 @@ describe('MessageList 행 창', () => {
     notify([1, 2], false)
     frame(2)
     expect(collapsedIds()).toEqual([2])
+  })
+
+  test('초점이 돌아갈 단추가 있는 행과 첨부 뷰어로 보고 있는 행은 접지 않는다', () => {
+    // 첨부 조회 전(ready=false)이라 열림 표식이 지워지지 않는다 — 뷰어 자체는 그리지 않는다.
+    const update = mount(range(1, 100), { ready: false })
+    update(range(1, 101))
+    row(1).setAttribute(FOCUS_RETURN_ATTR, '')
+    act(() => {
+      window.history.pushState({ usr: { teamChatPreview: 'msg:2:file:9' } }, '')
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
+    })
+    notify([1, 2, 3], false)
+    frame(2)
+    expect(collapsedIds()).toEqual([3])
+  })
+
+  test('접힌 채 초점을 받은 행은 펼쳐진 뒤 툴바가 위에서 잘리면 아래로 뒤집는다', () => {
+    mount(range(1, 150))
+    // 접힌 행이 초점을 받는다 — 목록이 정지점 행에 tabindex 를 단다(Home·End 와 같은 상태).
+    row(50).setAttribute('tabindex', '0')
+    act(() => row(50).focus())
+    onScreen.add(50)
+    onScreen.add(51)
+    notify([50, 51], true)
+    expect(isCollapsed(50)).toBe(false)
+    // 가짜 기하에서 툴바는 늘 화면 위(-5000px)에 있다.
+    expect(row(50)).toHaveAttribute('data-toolbar-flip', 'true')
+    expect(row(51)).not.toHaveAttribute('data-toolbar-flip')
   })
 
   test('스크롤 앵커링이 없는 브라우저에서는 창을 켜지 않는다', () => {

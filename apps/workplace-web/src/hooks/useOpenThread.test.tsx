@@ -31,7 +31,7 @@ function Thread({ loaded = messages }: { loaded?: MessageResponse[] }) {
         </button>
       ))}
       {messages.map((m) => (
-        <div key={m.id}>
+        <div key={m.id} data-message-id={m.id} data-testid={`row-${m.id}`}>
           <button type="button" data-testid={`message-reply-${m.id}`} onClick={() => threadParam.open(String(m.id))}>
             스레드
           </button>
@@ -206,6 +206,27 @@ describe('useOpenThread — 닫힘 초점 복귀(WP-1804)', () => {
     screen.getByTestId('thread-close').focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByTestId('message-reply-1')).toHaveFocus())
+  })
+
+  test('연 단추가 있는 행은 칸이 떠 있는 동안(다른 스레드로 바뀌어도) 접지 말라는 표식을 갖고, 닫으면 뗀다(WP-3282)', async () => {
+    const user = userEvent.setup()
+    renderThread()
+    screen.getByTestId('message-reply-1').focus()
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByTestId('deeplink-2'))
+    await waitFor(() => expect(screen.getByTestId('thread-close')).toHaveAttribute('data-parent', '2'))
+    expect(screen.getByTestId('row-1')).toHaveAttribute('data-focus-return')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.getByTestId('thread-close')).toHaveAttribute('data-parent', '1'))
+    // 다른 단추로 다시 열면 표식이 옮겨 간다.
+    screen.getByTestId('message-reply-2').focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('row-1')).not.toHaveAttribute('data-focus-return')
+    expect(screen.getByTestId('row-2')).toHaveAttribute('data-focus-return')
+    // 수정 중처럼 단추가 사라진 채 닫아도 행의 표식은 남지 않는다.
+    screen.getByTestId('message-reply-2').remove()
+    await user.click(screen.getByTestId('thread-close'))
+    await waitFor(() => expect(screen.getByTestId('row-2')).not.toHaveAttribute('data-focus-return'))
   })
 
   test('열린 칸에서 안 불린 루트로 바꿔 칸이 잠시 사라져도, 루트가 불려 뜬 칸을 닫으면 연 단추로 돌아온다', async () => {
