@@ -20,11 +20,12 @@ import type {
 } from '../../../src/types/wiki'
 import { createMember } from '../../factories/auth.factory'
 import { wikiSearchResult } from '../../factories/wiki.factory'
+import { createPageResponse, mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { seedCollabFor } from '../../fixtures/collab'
 import { trackRequests } from '../../fixtures/requests'
 import { computedBgs } from '../../fixtures/selection'
-import { expectStays } from '../../fixtures/wait'
+import { expectStays, nextFrame, stableBox } from '../../fixtures/wait'
 import { savedMarkdown, wikiEditorOpener } from '../../fixtures/wiki-mock'
 
 const SPACE_ID = 1
@@ -477,7 +478,7 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 스크롤�
     customFields: [],
   }))
 
-  // 검색 응답을 붙들어 「결과 없음」으로 작게 열린 뒤에 후보가 도착하게 한다.
+  // 검색 응답을 붙들어 「검색 중…」 한 줄로 작게 열린 뒤에 후보가 도착하게 한다.
   let releaseSearch = () => {}
   const searchReleased = new Promise<void>((resolve) => {
     releaseSearch = resolve
@@ -522,10 +523,10 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 스크롤�
   await open(page)
 
   await page.locator('.ProseMirror').click()
-  // 커서를 창 아래쪽에 둔다 — 「결과 없음」으로 작게 열린 팝업이 후보가 도착해 커져도 창 밖으로 나가지 않아야 한다(WP-3294).
+  // 커서를 창 아래쪽에 둔다 — 「검색 중…」으로 작게 열린 팝업이 후보가 도착해 커져도 창 밖으로 나가지 않아야 한다(WP-3294).
   for (let i = 0; i < 18; i++) await page.keyboard.press('Enter')
   await page.keyboard.type('@문')
-  await expect(page.getByTestId('wiki-mention-empty')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByTestId('wiki-mention-searching')).toBeInViewport({ ratio: 1 })
   releaseSearch()
 
   const popover = page.getByTestId('wiki-mention-popover')
@@ -586,3 +587,87 @@ test('위키 @ 멘션 팝업 — 결과 多 경우 max-height(240px) 스크롤�
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
 })
 
+// ── 팝업 자리 유지·다시 치기 (WP-3314) ──────────────────────────────────────
+
+test('위키 @ 멘션 — 커서가 창 아래쪽일 때 글자를 이어 쳐도 목록이 줄 위에 머문다(WP-3314)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  // 검색어마다 구성원 수가 달라 목록 높이가 크게 → 작게 → 크게 바뀐다. 페이지·이슈는 빈 결과.
+  const COUNTS: Record<string, number> = { 문: 5, 문서: 1, 문서연: 5 }
+  const MEMBERS = Array.from({ length: 5 }, (_, i) =>
+    createMember({ userId: 100 + i, username: `m${i}`, email: `m${i}@example.com`, name: `문서연 ${i + 1}` }),
+  )
+  await setupWikiMocks(page, { role: 'EDITOR', body: Array.from({ length: 8 }, (_, i) => `문단 ${i + 1}`).join('\n\n') })
+  await page.route(
+    (url) => url.pathname === '/api/v1/members',
+    (route) => {
+      const content = MEMBERS.slice(0, COUNTS[new URL(route.request().url()).searchParams.get('search') ?? ''] ?? 0)
+      return route.fulfill({ json: createPageResponse(content, { size: 5 }) })
+    },
+  )
+  await mockApi(page, 'GET', '/api/v1/wiki/search', [])
+  await mockApi(page, 'GET', '/api/v1/me/issues', { items: [], nextCursor: null, hasMore: false } satisfies IssueSearchResponse)
+
+  await open(page)
+  const lastLine = page.locator('.ProseMirror > p').last()
+  await lastLine.click()
+  await page.keyboard.press('End')
+  // 커서 줄 하나는 아래에 더 들어가지만 후보 5개짜리 목록은 안 들어가는 높이로 창을 줄인다.
+  const { y } = await stableBox(lastLine)
+  await page.setViewportSize({ width: 1280, height: Math.round(y + 120) })
+
+  const popover = page.getByTestId('wiki-mention-popover')
+  const options = popover.getByRole('option')
+  // 목록 아래끝이 입력 중인 줄의 위끝보다 위에 있는지(1px 오차).
+  const isAboveLine = () =>
+    page.evaluate(() => {
+      const list = document.querySelector('[data-testid="wiki-mention-popover"]')!.getBoundingClientRect()
+      const line = document.querySelector('.ProseMirror .suggestion')!.getBoundingClientRect()
+      return list.bottom <= line.top + 1
+    })
+
+  await page.keyboard.type(' @문')
+  await expect(options).toHaveCount(5)
+  await expect.poll(isAboveLine).toBe(true)
+
+  // 목록이 한 줄로 줄어 아래에도 들어가게 되어도 옮기지 않는다.
+  await page.keyboard.type('서')
+  await expect(options).toHaveCount(1)
+  await nextFrame(page)
+  await expectStays(page, isAboveLine, true)
+
+  await page.keyboard.type('연')
+  await expect(options).toHaveCount(5)
+  await nextFrame(page)
+  await expectStays(page, isAboveLine, true)
+})
+
+test('위키 @ 멘션 — 같은 말을 닫고 다시 쳐도 후보가 보인다(WP-3314)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, { role: 'EDITOR', body: '' })
+  const search = await setupSearchMocks(page)
+
+  await open(page)
+  await page.locator('.ProseMirror').click()
+  const popover = page.getByTestId('wiki-mention-popover')
+  const searching = page.getByTestId('wiki-mention-searching')
+
+  await page.keyboard.type('@온보')
+  await expect.poll(() => search.users.lastUrl()?.searchParams.get('search')).toBe('온보')
+  await expect(popover).toBeVisible()
+  await expect(searching).toHaveCount(0)
+  const requests = search.users.count()
+
+  await page.keyboard.press('Escape')
+  await expect(popover).toBeHidden()
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
+  await page.keyboard.type('@온보')
+
+  // 캐시에서 바로 나온 결과도 검색 중·결과 없음에 머물지 않는다.
+  await expect(popover).toBeVisible()
+  await expect(searching).toHaveCount(0)
+  await expect(page.getByTestId('wiki-mention-empty')).toHaveCount(0)
+  await expect(popover.getByRole('option').first()).toBeVisible()
+  expect(search.users.count()).toBe(requests)
+})
