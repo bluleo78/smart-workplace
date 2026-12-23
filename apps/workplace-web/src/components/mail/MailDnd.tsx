@@ -263,6 +263,12 @@ export function useMailDragActive(): boolean {
   return useContext(MailDndCtx).active != null
 }
 
+/** 끄는 묶음에서 잡은 메일 id(끄는 중이 아니면 null) — 목록 창 렌더링이 끄는 행을 빼지 않게 고정하는 데 쓴다(WP-3280). */
+// eslint-disable-next-line react-refresh/only-export-components -- 훅은 이 provider 와 한 쌍이라 같은 파일에 둔다(MailComposeContext 와 같은 방식)
+export function useMailActiveDragLead(): number | null {
+  return useContext(MailDndCtx).active?.[0]?.id ?? null
+}
+
 /**
  * 사이드바 드롭 대상 — 받은편지함·보관·휴지통·내 메일함 한 줄이 이 훅으로 놓을 곳이 된다.
  * 막힌 대상(지금 메일함·묶음 메일함)도 droppable 은 켜 둔다 — 접힌 묶음 위에서도 hover 펼침이 되게 isOver 를 받아야 해서다.

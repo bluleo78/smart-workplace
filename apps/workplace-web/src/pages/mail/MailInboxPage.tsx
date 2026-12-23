@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, MoreHorizontal, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, ZoomIn } from 'lucide-react'
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -69,6 +69,8 @@ import { type MailMoveActions, mailMoveAvailability, mailMoveRowPatch, mailMoveT
 import { scheduleMailMove, useMailMoveHidden, useMailMovePatches } from '@/lib/mailMoveQueue'
 import { buildQuote, plainTextToMailHtml } from '@/lib/mailQuote'
 import { replyAllCc } from '@/lib/mailRecipients'
+import { mailRowBadges } from '@/lib/mailRowBadges'
+import { estimateMailRowHeight } from '@/lib/mailRowHeight'
 import { bulkOverLimit, EMPTY_MAIL_SELECTION, MAIL_BULK_LIMIT_MESSAGE, type MailSelection, pruneSelection, rangeSelection, selectAllSelection, toggleSelection } from '@/lib/mailSelection'
 import { mailSubjectText } from '@/lib/mailSubject'
 import { firstSummaryLine } from '@/lib/mailSummary'
@@ -86,7 +88,7 @@ import { MailCalendarInviteCard } from '../../components/mail/MailCalendarInvite
 import { MailCategoryItems, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
 import { type ComposeDraft, useMailCompose, useMailComposeLayout } from '../../components/mail/MailComposeContext'
 import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
-import { useMailDragSource } from '../../components/mail/MailDnd'
+import { useMailActiveDragLead, useMailDragSource } from '../../components/mail/MailDnd'
 import { MailMarkAllReadDialog } from '../../components/mail/MailMarkAllReadDialog'
 import { MAIL_MOVE_MENU_CONTENT_CLASS, MailMoveTargetItems, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
 import { type MailRowMenuHandlers, PermanentDeleteItem } from '../../components/mail/MailRowContextMenu'
@@ -145,6 +147,8 @@ import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
 import { MessageRow } from './MailMessageRow'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
+import { MailRowList } from './MailRowList'
+import { nextMenuRowId } from './mailRowPosition'
 import { MailScheduledPage } from './MailScheduledPage'
 import { MailTodoPage } from './MailTodoPage'
 import { MailToIssueDialog } from './MailToIssueDialog'
@@ -2056,6 +2060,10 @@ function MailInbox() {
     [selectable, view, folders, messages, selectedSet, startMoveRef, grouping],
   )
   useMailDragSource(dragSource)
+  const dragLeadId = useMailActiveDragLead()
+  // WP-3280 우클릭 메뉴를 연 행 — 메뉴는 행의 상태라 행이 창에서 빠지면 함께 사라진다(메뉴로 초점이 가면 초점 고정도 풀린다).
+  const [menuRowId, setMenuRowId] = useState<number | null>(null)
+  const setRowMenu = (id: number, open: boolean) => setMenuRowId((current) => nextMenuRowId(current, id, open))
   // WP-2982 대화 묶음 행으로 그리고 다루는 행인가 — 대화로 묶기이고 2통 이상 대화일 때.
   // 위 끌기 메모보다 뒤에 둔다 — grouping 을 잡은 함수가 앞에 있으면 React Compiler 가 메모 의존값(grouping)이 바뀔 수 있다고 보고 최적화를 건너뛴다.
   const isGroupRow = (m: EmailMessageSummary) => grouping && isConversationRow(m)
@@ -2285,6 +2293,19 @@ function MailInbox() {
   const sheetMessages = messages ?? EMPTY_MESSAGES
   const sheet = useMessageSheet(sheetMessages)
   const longPress = useMessageListLongPress(touchShell, (id) => sheetMessages.some((m) => m.id === id), sheet.show)
+  // WP-3280 창 렌더링이 아직 재지 않은 행의 어림 높이 — 배지 줄 조건은 MessageRow 와 같다(틀려도 그려지면 잰 값으로 바뀐다).
+  const pendingVisible = view.kind !== 'sent' && !folderView && !flaggedView && classificationActive
+  const activeCategory = view.activeCategory
+  // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
+  const aiSignalsFor = useCallback((m: EmailMessageSummary) => !folderView && (!flaggedView || m.folderRole === 'INBOX'), [folderView, flaggedView])
+  const estimateRow = useCallback(
+    (m: EmailMessageSummary) =>
+      estimateMailRowHeight({
+        hasSnippet: !!m.snippet,
+        badges: mailRowBadges(m, { aiSignalsVisible: aiSignalsFor(m), viewCategory: activeCategory, pendingVisible }),
+      }),
+    [aiSignalsFor, activeCategory, pendingVisible],
+  )
   // 답장·전달·AI 이슈 초안은 본문이 필요하다 — 상세를 받아 기존 핸들러로 넘긴다. 상세 조회는 읽음 처리하지 않으므로(WP-214)
   // 안 읽은 메일이면 여는 것과 같이 읽음 요청을 따로 보낸다(F21 — 목록·안 읽은 수·홈 요약 갱신은 applyToggle 이 맡는다).
   // 실패는 다른 메일 작업과 같이 토스트로 알린다(시트는 이미 닫혀 있다).
@@ -2844,21 +2865,29 @@ function MailInbox() {
                 )}
                 {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
                 <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" {...longPress}>
-                  {/* WP-3162 행만 목록으로 감싼다 — 목록 끝·빈 상태 등은 list 밖(직계 자식은 listitem 만). 블록 div 라 스크롤·레이아웃은 그대로. */}
-                  <div role="list" aria-label="메일 목록" data-testid="mail-list-items">
-                    {messages.map((m) => {
+                  <MailRowList
+                    messages={messages}
+                    scrollEl={listScrollEl}
+                    resetKey={keepKey}
+                    // WP-3280 범위 밖이어도 그릴 행 — 열린 메일, 상세를 닫고 초점을 돌려줄 행, 작업 시트·우클릭 메뉴의 대상, 끄는 메일, 펼친 대화.
+                    pinnedIds={[selectedId, closeFocus?.rowId, sheet.open ? sheet.target?.id : null, menuRowId, dragLeadId, ...expandedConv].filter(
+                      (id): id is number => id != null,
+                    )}
+                    estimate={estimateRow}
+                    renderRow={(m, position, setSize) => {
                       // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).
                       if (isGroupRow(m)) {
                         return (
                           <ConversationRow
-                            key={m.id}
                             m={m}
+                            position={position}
+                            setSize={setSize}
+                            onMenuOpenChange={(open) => setRowMenu(m.id, open)}
                             open={selectedId === m.id}
                             sheetTarget={sheet.open && sheet.target?.id === m.id}
                             onSelect={() => mailParam.open(String(m.id))}
-                            pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
-                            // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
-                            aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
+                            pendingVisible={pendingVisible}
+                            aiSignalsVisible={aiSignalsFor(m)}
                             showFolder={flaggedView}
                             // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
                             viewCategory={view.activeCategory}
@@ -2892,14 +2921,15 @@ function MailInbox() {
                       }
                       return (
                         <MessageRow
-                          key={m.id}
                           m={m}
+                          position={position}
+                          setSize={setSize}
+                          onMenuOpenChange={(open) => setRowMenu(m.id, open)}
                           open={selectedId === m.id}
                           sheetTarget={sheet.open && sheet.target?.id === m.id}
                           onSelect={() => mailParam.open(String(m.id))}
-                          pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
-                          // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
-                          aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
+                          pendingVisible={pendingVisible}
+                          aiSignalsVisible={aiSignalsFor(m)}
                           showFolder={flaggedView}
                           // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
                           viewCategory={view.activeCategory}
@@ -2914,8 +2944,8 @@ function MailInbox() {
                           onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
                         />
                       )
-                    })}
-                  </div>
+                    }}
+                  />
                   {listEnd}
                 </div>
                 </>

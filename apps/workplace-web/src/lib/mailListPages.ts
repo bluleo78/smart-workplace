@@ -30,6 +30,18 @@ export function mapMailListCache(
 }
 
 /**
+ * 앞 max 페이지만 남긴다(WP-3280) — 깊이 내린 목록을 떠날 때 캐시를 줄여 돌아올 때 다시 받는 요청 수를 막는다.
+ * pageParams 도 같이 잘라야 다음 페이지 커서가 맞는다. 이미 max 이하면 같은 참조를 돌려준다.
+ */
+export function trimMailPages(
+  data: InfiniteData<EmailMessageSummary[], MailListCursor | null>,
+  max: number,
+): InfiniteData<EmailMessageSummary[], MailListCursor | null> {
+  if (data.pages.length <= max) return data
+  return { pages: data.pages.slice(0, max), pageParams: data.pageParams.slice(0, max) }
+}
+
+/**
  * 로컬이 바닥났을 때 서버에서 이전 메일을 더 가져올 폴더. 받은편지함 전체·업무 보기(옛 메일은 미분류라 업무에 보인다)와 보낸편지함만 —
  * 검색·안 읽은 메일만·다른 분류·회신필요·서버 메일함 보기는 가져온 메일이 그 보기에 안 보일 수 있어 가져오지 않는다(끝이 계속 보여 끝없이 받게 된다).
  */

@@ -2,13 +2,13 @@
 
 import { hashKey, type InfiniteData, infiniteQueryOptions, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 
 import { cancelMailSend, coachDraft, fetchMailAttachmentDataUri, fetchOlderMail, generateIssueDraft, generateMailSummary, generateReplyDraft, getLinkedIssue, getMailSummary, getMessage, getSyncStatus, getUnreadCounts, getUnreadSummary, listMailFolders, listMessages, type MailViewScope, markAllRead, markMessageRead, markMessageUnread, promoteMailToIssue, respondToInvite, sendMail, setMessageFlagged, syncMailbox, syncMailFolder } from '../../api/mailMessages';
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import { replaceCidRefs, resolveCidTargets } from '../../lib/mailInlineImages';
-import { MAIL_PAGE_SIZE, type MailListCache, mapMailListCache, nextMailCursor } from '../../lib/mailListPages';
+import { MAIL_PAGE_SIZE, type MailListCache, mapMailListCache, nextMailCursor, trimMailPages } from '../../lib/mailListPages';
 import {
   beginOwnMailMarkAll,
   beginOwnMailRead,
@@ -75,6 +75,7 @@ export function mailMessagesInfiniteQuery(
  * options(folderId·flagged·view)의 뜻은 정의 함수 mailMessagesInfiniteQuery 의 주석에 있다.
  * WP-965: {@link MAIL_PAGE_SIZE}통씩 페이지로 받는다 — 끝까지 내리면 fetchNextPage 로 다음 페이지를 잇는다(커서 = 앞 페이지 마지막 행).
  * data 는 페이지를 이어 붙인 배열이라 쓰는 쪽은 예전처럼 한 목록으로 본다. 주기 재조회는 받은 페이지를 모두 차례로 다시 받으며 커서를 새로 잡는다.
+ * WP-3280: 목록 키를 바꾸거나 화면을 벗어나면 떠난 목록의 캐시를 앞 {@link POLL_MAX_PAGES}페이지로 자른다(trimLeftMailList).
  */
 export function useMailMessages(
   accountId: number | undefined,
@@ -85,12 +86,26 @@ export function useMailMessages(
   needsReply = false,
   options?: { enabled?: boolean; folderId?: number | null; flagged?: boolean; view?: 'conversation' },
 ) {
+  const listOptions = mailMessagesInfiniteQuery(accountId ?? 0, folder, query, unread, category, needsReply, {
+    folderId: options?.folderId,
+    flagged: options?.flagged,
+    view: options?.view,
+  });
+  const qc = useQueryClient();
+  // 키 배열은 렌더마다 새로 만들어지므로 해시를 effect 의존값으로 쓰고, 실제 키는 캐시에서 다시 찾는다.
+  const keyHash = hashKey(listOptions.queryKey);
+  useEffect(
+    () => () => {
+      // 키가 바뀌는 커밋에서는 관찰자가 아직 옛 쿼리에 붙어 있어 한 박자 미룬다(StrictMode 의 이중 마운트도 이 사이에 다시 붙는다).
+      queueMicrotask(() => {
+        const left = qc.getQueryCache().get(keyHash);
+        if (left) void trimLeftMailList(qc, left.queryKey);
+      });
+    },
+    [qc, keyHash],
+  );
   return useInfiniteQuery({
-    ...mailMessagesInfiniteQuery(accountId ?? 0, folder, query, unread, category, needsReply, {
-      folderId: options?.folderId,
-      flagged: options?.flagged,
-      view: options?.view,
-    }),
+    ...listOptions,
     select: selectFlatPages,
     enabled: (options?.enabled ?? true) && !!accountId,
   });
@@ -103,6 +118,25 @@ function selectFlatPages(data: InfiniteData<EmailMessageSummary[], MailListCurso
 
 /** 60초 주기 재조회를 하는 최대 페이지 수 — 넘게 내린 목록은 주기 재조회를 멈춘다(재조회 한 번에 페이지 수만큼 요청이 나간다). */
 const POLL_MAX_PAGES = 3;
+
+/**
+ * WP-3280 아무도 보지 않게 된 깊은 목록을 앞 {@link POLL_MAX_PAGES}페이지로 자른다 — 무한 쿼리는 다시 받을 때 캐시의 모든 페이지를
+ * 차례로 받아, 1,000통 내린 목록으로 돌아오면 요청 20번이 나간다. 받은 시각·무효화 표시는 그대로 둔다(자른다고 새 목록이 되지 않는다).
+ */
+export async function trimLeftMailList(qc: QueryClient, queryKey: readonly unknown[]): Promise<void> {
+  const query = qc.getQueryCache().find<InfiniteData<EmailMessageSummary[], MailListCursor | null>>({ queryKey, exact: true });
+  const isLeftDeep = () => !!query && query.getObserversCount() === 0 && (query.state.data?.pages.length ?? 0) > POLL_MAX_PAGES;
+  if (!query || !isLeftDeep()) return;
+  const { isInvalidated } = query.state;
+  // 진행 중이던 조회의 응답이 자른 목록을 다시 깊게 덮지 않게 먼저 멈춘다.
+  await qc.cancelQueries({ queryKey, exact: true });
+  // 멈추는 사이 누가 다시 보기 시작했으면 손대지 않는다.
+  const { data, dataUpdatedAt } = query.state;
+  if (!data || !isLeftDeep()) return;
+  qc.setQueryData(query.queryKey, trimMailPages(data, POLL_MAX_PAGES), { updatedAt: dataUpdatedAt });
+  // setQueryData 는 무효화 표시를 지운다 — 되살려 돌아올 때 다시 받게 한다.
+  if (isInvalidated) await qc.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+}
 
 /**
  * WP-965 받은편지함·보낸편지함 이전 메일 더 가져오기 — 목록을 끝까지 내려 로컬이 바닥났을 때 부른다.
