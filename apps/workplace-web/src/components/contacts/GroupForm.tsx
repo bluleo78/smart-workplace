@@ -301,8 +301,13 @@ export function GroupForm({
           {/* 멤버 통합 검색 피커 */}
           <div className="space-y-2">
             <span className="text-sm font-medium">멤버</span>
+            {/* 검색 칸은 폼 안이라 Enter 가 곧 저장이 된다 — 기본 동작을 막는다(WP-3323).
+                한글 조합을 확정하는 Enter 뒤에 Enter 가 한 번 더 따라올 수 있어 조합 여부로 가르지 않는다. */}
             <Input
               data-testid="g-member-search"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault()
+              }}
               placeholder="멤버·외부 연락처 검색"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
