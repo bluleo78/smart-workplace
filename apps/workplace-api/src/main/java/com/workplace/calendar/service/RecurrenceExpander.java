@@ -4,12 +4,14 @@ import java.math.BigInteger;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -156,14 +158,13 @@ public class RecurrenceExpander {
    * 옮긴 뒤, BYDAY 요일은 7일 주기로 순환 이동하고(월요일 +1일 → 화요일) BYMONTHDAY 날짜는 이동량을 더한다(15일 +2일 → 17일).
    *
    * <p>후보는 그대로 쓰지 않는다 — 호출자가 {@link #shiftsBy} 로 (옛 시작, 옛 규칙) 과 (새 시작, 이 후보) 의 전개를 견본 뒤 통과한 쪽을 쓴다.
-   * 옮길 수 없는 조건에서는 IllegalArgumentException 을 던진다: nth 요일(BYDAY=1MO — 「이달의 첫 월요일 +1일 ≠ 첫 화요일」), 정수
-   * 날짜가 아닌 이동량(요일·날짜를 시간 단위로 못 민다), 그리고 {@link #UNSHIFTABLE_POSITIONAL_PARTS}. 전개가 이동량을 따라가지 못하는
-   * 규칙을 조용히 고치면 회차가 어긋나 앞 회차가 사라지고 새 회차가 생기기 때문이다.
+   * 날짜가 바뀌는데 옮길 수 없는 규칙이면 IllegalArgumentException 을 던진다: nth 요일(BYDAY=1MO — 「이달의 첫 월요일 +1일 ≠ 첫
+   * 화요일」)과 {@link #UNSHIFTABLE_POSITIONAL_PARTS}. 전개가 이동량을 따라가지 못하는 규칙을 조용히 고치면 회차가 어긋나 앞 회차가 사라지고
+   * 새 회차가 생기기 때문이다.
    *
    * @param rrule 이동 전 규칙(요청 본문의 원문)
    * @param delta 이동량
-   * @param newStart 이동 뒤 마스터 시작 — 후보 <b>생성</b>에는 쓰지 않는다(검증은 호출자의 {@link #shiftsBy} 몫). 호출자가 같은 값으로
-   *     견적 검증을 돌릴 수 있게 함께 받는다.
+   * @param newStart 이동 뒤 마스터 시작 — 옮기기 전 시작({@code newStart - delta})과의 한국 날짜 차이만큼 요일·날짜를 옮긴다
    * @return 이동량을 반영한 규칙 후보(요일·날짜 파트가 없으면 UNTIL 만 옮긴 원문)
    * @throws IllegalArgumentException 이동할 수 없는 반복 규칙일 때 — 메시지는 {@link #SHIFT_RULE_MESSAGE}
    */
@@ -194,9 +195,11 @@ public class RecurrenceExpander {
     if (bydayIdx < 0 && bymonthdayIdx < 0) {
       return moved;
     }
-    // c. 파트를 옮기려면 이동량이 정수 날짜여야 한다 — 3시간 이동은 요일·날짜를 밀 수 없다.
-    if (!Duration.ofDays(delta.toDays()).equals(delta)) {
-      throw new IllegalArgumentException(SHIFT_RULE_MESSAGE);
+    // c. 요일·날짜는 전개와 같은 한국 날짜로 센다(WP-3351) — 이동량을 24시간으로 나누면 월 09:00 → 화 14:00 이나 자정을 넘는 이동을 못 옮긴다.
+    long dayDelta =
+        ChronoUnit.DAYS.between(expansionDate(newStart.minus(delta)), expansionDate(newStart));
+    if (dayDelta == 0) {
+      return moved; // 같은 날 안에서 시각만 바뀌면 요일·날짜는 그대로다.
     }
     // e-1. 그 밖의 위치 파트는 이동량을 따로 옮길 수 없다 — 후보를 만들지 않고 거절한다.
     for (String part : parts) {
@@ -204,7 +207,6 @@ public class RecurrenceExpander {
         throw new IllegalArgumentException(SHIFT_RULE_MESSAGE);
       }
     }
-    long dayDelta = delta.toDays();
     if (bydayIdx >= 0) {
       parts.set(bydayIdx, "BYDAY=" + shiftByDayValues(partValue(parts.get(bydayIdx)), dayDelta));
     }
@@ -261,6 +263,11 @@ public class RecurrenceExpander {
       moved.add(Long.toString(next));
     }
     return String.join(",", moved);
+  }
+
+  /** 회차를 펼치는 시간대({@link #EXPANSION_ZONE})에서 본 날짜. */
+  private static LocalDate expansionDate(OffsetDateTime at) {
+    return at.atZoneSameInstant(EXPANSION_ZONE.toZoneId()).toLocalDate();
   }
 
   /** RRULE 파트의 키(= 앞부분) — 대문자로 맞춰 비교한다(원문 키는 소문자일 수 있다). */

@@ -1919,6 +1919,23 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
     });
   });
 
+  // WP-3351: 반복 끄기는 null 로 보낸다. 서버는 키 없음=기존 반복 유지, null=반복 끄기로 가른다.
+  // 그래서 null 은 params 에 그대로 남아야 하고, 생략한 키는 params 에 아예 없어야 한다(undefined 값이 아니라 키 부재).
+  it('propose_update_event 는 recurrenceRule null(반복 끄기)을 그대로 싣고, 생략하면 싣지 않는다 (WP-3351)', async () => {
+    await withSidecar(async (sidecar) => {
+      const t = find(buildTools(client(), 7, 'assistant'), 'propose_update_event');
+      const common = { eventId: 42, title: '팀 회의', startsAt: '2026-07-01T10:00:00+09:00', endsAt: '2026-07-01T11:00:00+09:00', summary: '#42 반복 끄기' };
+      await t.handler({ ...common, recurrenceRule: null });
+      await t.handler(common);
+      const [w1, w2] = readLines(sidecar);
+      expect(w1.params).toHaveProperty('recurrenceRule', null);
+      // 확인 카드 요약에 반복이 꺼진다고 드러난다 — 모델의 요약에 빠져 있어도 승인하는 사람이 안다.
+      expect(w1.summary).toBe('#42 반복 끄기 (반복 일정이면 반복이 꺼집니다)');
+      expect(w2.summary).toBe('#42 반복 끄기');
+      expect(w2.params).not.toHaveProperty('recurrenceRule');
+    });
+  });
+
   it('propose_delete_event 는 eventId 를 params.id 로 옮긴다', async () => {
     await withSidecar(async (sidecar) => {
       await find(buildTools(client(), 7, 'assistant'), 'propose_delete_event').handler({ eventId: 55, scope: 'ALL', summary: '#55 삭제' });

@@ -9,6 +9,8 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** RRULE 회차 전개 순수 단위 테스트(DB 무관). fastForward 회귀 가드 포함. */
 class RecurrenceExpanderTest {
@@ -352,20 +354,37 @@ class RecurrenceExpanderTest {
         .hasMessage(RecurrenceExpander.SHIFT_RULE_MESSAGE);
   }
 
-  /**
-   * WP-1927: 이동량이 정수 날짜가 아니면(3시간 이동) 요일 파트를 밀 수 없다 — 요일을 밀지 않은 규칙은 전개 견적에서 이동량과 어긋나므로 후보를 만들지 않고
-   * 거절한다.
-   */
+  /** 같은 한국 날짜 안에서 시각만 옮기면(월 18:00 → 21:00) 요일은 그대로다. */
   @Test
-  void shiftRule_partOfDayDelta_rejectedForByday() {
-    assertThatThrownBy(
-            () ->
-                RecurrenceExpander.shiftRule(
-                    "FREQ=WEEKLY;BYDAY=MO;COUNT=4",
-                    Duration.ofHours(3),
-                    OffsetDateTime.parse("2026-11-02T12:00:00Z")))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(RecurrenceExpander.SHIFT_RULE_MESSAGE);
+  void shiftRule_sameDayDelta_keepsWeekday() {
+    String moved =
+        RecurrenceExpander.shiftRule(
+            "FREQ=WEEKLY;BYDAY=MO;COUNT=4",
+            Duration.ofHours(3),
+            OffsetDateTime.parse("2026-11-02T21:00:00+09:00"));
+
+    assertThat(moved).isEqualTo("FREQ=WEEKLY;BYDAY=MO;COUNT=4");
+  }
+
+  /**
+   * WP-3351: 요일·날짜는 이동량의 24시간 배수가 아니라 한국 날짜 차이만큼 옮긴다 — 날짜와 시각을 함께 바꾼 이동(월 09:00 → 화 14:00)과 자정을 넘는
+   * 이동(월 23:00 → 화 02:00, 화 01:00 → 월 22:00)도 전개가 이동량을 그대로 따른다.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    "FREQ=WEEKLY;BYDAY=MO;COUNT=4, 2026-11-02T09:00:00+09:00, 2026-11-03T14:00:00+09:00, BYDAY=TU",
+    "FREQ=WEEKLY;BYDAY=MO;COUNT=4, 2026-11-02T23:00:00+09:00, 2026-11-03T02:00:00+09:00, BYDAY=TU",
+    "FREQ=WEEKLY;BYDAY=TU;COUNT=4, 2026-11-03T01:00:00+09:00, 2026-11-02T22:00:00+09:00, BYDAY=MO",
+    "FREQ=MONTHLY;BYMONTHDAY=15;COUNT=4, 2026-11-15T09:00:00+09:00, 2026-11-17T08:00:00+09:00, BYMONTHDAY=17"
+  })
+  void shiftRule_movesPartsByKoreanDateDifference(
+      String oldRule, OffsetDateTime oldStart, OffsetDateTime newStart, String expectedPart) {
+    Duration delta = Duration.between(oldStart, newStart);
+
+    String moved = RecurrenceExpander.shiftRule(oldRule, delta, newStart);
+
+    assertThat(moved).contains(expectedPart);
+    assertThat(expander.shiftsBy(oldRule, oldStart, moved, newStart, delta)).isTrue();
   }
 
   /** expand 도 잘못된 규칙이면 동일하게 IllegalArgumentException(list per-master 격리 대상). */

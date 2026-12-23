@@ -135,6 +135,9 @@ public class CalendarEventController {
    * <p>occurrenceDate 와 함께 ALL 을 주면 대상 회차를 옮긴 만큼 시리즈 전체를 같은 양만큼 밀어 재기준하지 않는다(WP-1915) — 마스터 기준일을 옮긴
    * 날짜로 다시 잡지 않는다.
    *
+   * <p>recurrenceRule(WP-3351) — 키를 빼면 기존 반복을 이어 쓴다(회차를 옮기면 UNTIL·요일·날짜도 옮긴 만큼 맞춘다. 못 맞추는 규칙이거나,
+   * ALL 로 시작을 바꾸면서 occurrenceDate 를 빼면 400). null 이나 빈 문자열을 보내면 반복을 끈다. 다른 필드는 지금처럼 전체 교체다.
+   *
    * <p>expectedUpdatedAt(WP-1920) — 화면이 일정을 읽을 때 받은 updatedAt. 주면 그 뒤 다른 사람이 고친 일정은
    * 409(EVENT_CONFLICT)로 막는다. 없으면(AI·MCP) 검사 없이 덮어쓴다.
    */

@@ -568,7 +568,7 @@ export interface ApprovalToolClient {
 
 /**
  * 일정 생성·수정 본문 — 서버 CalendarEventRequest 와 1:1(WP-348). 수정(PATCH)도 전체 교체라 같은 모양이다:
- * null·생략한 선택 필드는 서버에서 비워진다(reminderMinutes 생략=리마인더 제거, recurrenceRule 생략=단일 일정).
+ * null·생략한 선택 필드는 서버에서 비워진다(reminderMinutes 생략=리마인더 제거). 단 recurrenceRule·showAs 는 예외다: showAs 는 생략하면 현재 값을 유지하고, recurrenceRule 은 키를 생략하면 수정은 현재 반복을 유지하고(생성은 단일 일정), null 이면 반복을 끈다(WP-3351).
  * calendarId 는 싣지 않는다 — 생성은 기본 캘린더(항상 로컬), 수정은 소속 캘린더를 유지한다.
  */
 export interface CalendarEventBody {
