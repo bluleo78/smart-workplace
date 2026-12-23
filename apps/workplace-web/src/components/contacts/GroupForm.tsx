@@ -1,18 +1,21 @@
 // 그룹 생성/편집 다이얼로그(개인 그룹·조직도 공유) + 멤버 통합 검색 피커.
 import { zodResolver } from '@hookform/resolvers/zod'
 import axios from 'axios'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 
 import { contactsApi } from '@/api/contacts'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/overlay/select'
+import { ResultStatus } from '@/components/ResultStatus'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   useAddGroupMember,
   useCreateUserGroup,
@@ -73,6 +76,9 @@ const LOCKED_REMOVE_CLASS = 'cursor-progress text-muted-foreground/50 hover:text
 /** 바쁜 저장 단추. */
 const BUSY_SUBMIT_CLASS = 'cursor-progress bg-primary/50 hover:bg-primary/50'
 
+/** 멤버 검색에 맞는 사람이 없을 때의 문구 — 보이는 글과 낭독이 함께 쓴다(WP-3336). */
+const NO_MATCH_TEXT = '검색 결과가 없습니다'
+
 /** 개인/공유 그룹 생성·편집 + 멤버 통합 검색 피커. visibility prop 으로 그룹 종류를 구분. */
 export function GroupForm({
   open, onOpenChange, group, parentOptions, visibility = 'PERSONAL', defaultParentId = null,
@@ -90,6 +96,16 @@ export function GroupForm({
   const [picked, setPicked] = useState<PickedMember[]>([])
   const [memberSearch, setMemberSearch] = useState('')
   const [results, setResults] = useState<ContactSummary[]>([])
+  // 지금 검색어의 검색 상태(WP-3336) — 응답 전이면 null. 실패를 「맞는 사람 없음」과 가른다.
+  // retrying 은 실패 뒤 다시 시도하는 중 — 안내를 띄운 채 단추만 잠근다.
+  const [outcome, setOutcome] = useState<'ok' | 'failed' | 'retrying' | null>(null)
+  const noMatch = outcome === 'ok' && results.length === 0
+  // 검색 요청 순번 — 순번이 지난 요청의 응답·실패는 버린다(WP-3275).
+  const searchSeq = useRef(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const resultListRef = useRef<HTMLDivElement>(null)
+  // 실제로 보내는 검색어 — 끝에 공백만 더한 것은 같은 검색이다(WP-3336).
+  const term = memberSearch.trim()
   // 저장 회차(WP-3275) — 창을 여닫을 때마다 새 객체로 바꾼다. 앞 저장은 자기 회차만 고치고 새 창은 건드리지 않는다.
   // saving 은 그 회차의 제출이 이미 시작됐다는 표시다 — 다시 그리기 전(같은 틱)의 두 번째 제출을 막는다(WP-3291).
   const sessionRef = useRef<{ saved: SavedGroup | null; saving: boolean }>({ saved: null, saving: false })
@@ -119,32 +135,37 @@ export function GroupForm({
     setCreatedId(null)
     setMemberSearch('')
     setResults([])
+    setOutcome(null)
   }, [open, group, form, defaultParentId])
 
-  // 멤버 검색 — contacts 통합 목록 재사용(디바운스 300ms)
+  // 멤버 검색 — contacts 통합 목록 재사용. 디바운스와 「다시 시도」가 함께 쓴다(WP-3336).
+  const runSearch = useCallback((search: string) => {
+    const seq = ++searchSeq.current
+    const finish = (items: ContactSummary[], next: 'ok' | 'failed') => {
+      // 그새 검색어가 바뀌었으면 늦게 온 응답·실패가 지금 목록을 덮지 않게 버린다(WP-3275).
+      if (seq !== searchSeq.current) return
+      setResults(items)
+      setOutcome(next)
+    }
+    contactsApi
+      .list({ search })
+      .then((r) => finish(r.data.items, 'ok'))
+      .catch(() => finish([], 'failed'))
+  }, [])
+
+  // 디바운스 300ms. 새 응답이 올 때까지 앞 목록은 그대로 둔다(글자마다 목록이 사라졌다 나타나지 않게).
   useEffect(() => {
-    if (!memberSearch.trim()) {
+    if (!term) {
       setResults([])
       return
     }
-    // 검색어가 바뀌거나 지워지면 앞 요청은 무효 — 늦게 온 응답·실패가 지금 목록을 덮지 않게 한다(WP-3275).
-    // 새 응답이 올 때까지 앞 목록은 그대로 둔다(글자마다 목록이 사라졌다 나타나지 않게).
-    let stale = false
-    const handle = setTimeout(() => {
-      contactsApi
-        .list({ search: memberSearch.trim() })
-        .then((r) => {
-          if (!stale) setResults(r.data.items)
-        })
-        .catch(() => {
-          if (!stale) setResults([])
-        })
-    }, 300)
+    const handle = setTimeout(() => runSearch(term), 300)
     return () => {
-      stale = true
+      // 검색어가 바뀌거나 지워지면 앞 요청은 무효(WP-3275).
+      searchSeq.current += 1
       clearTimeout(handle)
     }
-  }, [memberSearch])
+  }, [term, runSearch])
 
   const isPicked = (c: ContactSummary) => picked.some((p) => sameMember(p, toPicked(c)))
 
@@ -300,22 +321,58 @@ export function GroupForm({
 
           {/* 멤버 통합 검색 피커 */}
           <div className="space-y-2">
-            <span className="text-sm font-medium">멤버</span>
+            {/* 검색 칸의 이름이 되게 연결한다 — placeholder 만으로는 스크린리더의 이름으로 약하다(WP-3336). */}
+            <Label htmlFor="g-member-search">멤버</Label>
             {/* 검색 칸은 폼 안이라 Enter 가 곧 저장이 된다 — 기본 동작을 막는다(WP-3323).
                 한글 조합을 확정하는 Enter 뒤에 Enter 가 한 번 더 따라올 수 있어 조합 여부로 가르지 않는다. */}
             <Input
+              id="g-member-search"
               data-testid="g-member-search"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.preventDefault()
               }}
               placeholder="멤버·외부 연락처 검색"
               value={memberSearch}
-              onChange={(e) => setMemberSearch(e.target.value)}
+              ref={searchInputRef}
+              onChange={(e) => {
+                const next = e.target.value
+                // 검색어가 달라지면 앞 검색어의 실패·결과 없음 안내를 바로 지운다(WP-3336).
+                if (next.trim() !== term) setOutcome(null)
+                setMemberSearch(next)
+              }}
               readOnly={locked}
               className={cn(locked && LOCKED_FIELD_CLASS)}
             />
+            {/* 실패를 「없는 사람」처럼 보이지 않게 안내와 다시 시도를 둔다(WP-3336). 읽기는 안내의 role="alert" 가 한다. */}
+            {(outcome === 'failed' || outcome === 'retrying') && (
+              <LoadErrorState
+                variant="inline"
+                title="검색에 실패했습니다"
+                className="rounded-md border"
+                testId="g-member-search-error"
+                retrying={outcome === 'retrying'}
+                onRetry={() => {
+                  setOutcome('retrying')
+                  runSearch(term)
+                }}
+                // 안내가 사라지면 초점은 첫 결과, 없으면 검색 칸 — 멤버 빼기 단추로 새지 않게.
+                focusAfterRetry={() => resultListRef.current?.querySelector('button') ?? searchInputRef.current}
+              />
+            )}
+            {noMatch && (
+              <p data-testid="g-member-search-empty" className="px-3 py-2 text-sm text-muted-foreground">
+                {NO_MATCH_TEXT}
+              </p>
+            )}
+            {/* 결과 없음만 읽는다 — 실패까지 넣으면 두 번 읽힌다(WP-3336). */}
+            <ResultStatus
+              conditionKey={term}
+              ready={noMatch}
+              text={NO_MATCH_TEXT}
+              testId="g-member-search-status"
+            />
             {results.length > 0 && (
-              <div className="max-h-40 overflow-y-auto rounded-md border">
+              <div ref={resultListRef} className="max-h-40 overflow-y-auto rounded-md border">
                 {results.map((c) => (
                   <button
                     key={`${c.type}-${c.id}`}
@@ -354,6 +411,8 @@ export function GroupForm({
                   <button
                     type="button"
                     data-testid={`g-picked-remove-${p.targetType}-${p.targetId}`}
+                    // 「×」만으로는 누구를 빼는지 알 수 없어 이름을 담는다(WP-3336).
+                    aria-label={`${p.name} 빼기`}
                     onClick={() => {
                       if (!locked) setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
                     }}
