@@ -3,13 +3,13 @@
 // 앱 안 이동(<Link>·코드의 navigate) = 라우터 navigator 의 push·replace 를 감싼다.
 // UNSAFE_NavigationContext 를 쓰는 까닭: 알림 클릭·검색 결과·사용자 메뉴처럼 코드가 부르는 navigate 를 막을 공개 API 가 없다.
 // react-router 내부에 기대므로 이 훅 밖에서는 쓰지 않는다.
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { type Navigator, parsePath, UNSAFE_NavigationContext, useLocation, useNavigate } from 'react-router-dom'
 
 import { useMobileBack } from '@/components/mobile/useMobileBack'
+import { useAfterEntryWithdrawn } from '@/hooks/useAfterEntryWithdrawn'
 import { useSheetHistory } from '@/hooks/useSheetHistory'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
-import { isHistoryEntryWithdrawn } from '@/lib/historyParam'
 
 const HISTORY_KEY = 'boardPostEditor'
 
@@ -45,7 +45,7 @@ export function useLeaveGuard(dirty: boolean, fallback: string) {
   const navigate = useNavigate()
   const goBack = useMobileBack(fallback)
   const { navigator } = useContext(UNSAFE_NavigationContext)
-  const { key: locationKey, pathname } = useLocation()
+  const { pathname } = useLocation()
   // 확인 창이 묻는 갈 곳.
   const [asking, setAsking] = useState<Destination | null>(null)
   // 나가기로 정한 곳 — 켜지면 확인 장치를 모두 끈다.
@@ -68,15 +68,12 @@ export function useLeaveGuard(dirty: boolean, fallback: string) {
   }, [guarded, navigator, pathname])
 
   // 뒤로 가기 확인용 히스토리 표식이 걷힌 뒤에 옮긴다 — 걷히기 전에 옮기면 표식 항목만 바뀌어 폼이 히스토리에 남는다.
-  const moved = useRef(false)
-  useEffect(() => {
-    if (!leaving) moved.current = false
-    if (!leaving || moved.current || !isHistoryEntryWithdrawn(HISTORY_KEY, locationKey)) return
-    moved.current = true
+  useAfterEntryWithdrawn(HISTORY_KEY, leaving != null, () => {
+    if (!leaving) return
     // 확인 장치는 leaving 과 함께 걷혔으므로 여기서의 이동은 묻지 않는다.
     if (!leaving.back) leaving.run()
     else goBack()
-  }, [leaving, locationKey, goBack])
+  })
 
   return {
     /** 확인 창이 떠 있는가. */

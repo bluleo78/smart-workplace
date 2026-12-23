@@ -6,7 +6,6 @@
 // WP-1833: 저장하지 않은 초안(changed)으로 ‹ 를 누르면 바로 나가지 않고 버릴지 묻는다(칸이 덜 찬 초안 포함).
 // WP-1849: 시스템 뒤로가기(popstate)도 같은 확인을 띄운다 — 바뀐 초안 동안만 useSheetHistory 의 표식 항목(historyKey 'tabEdit')을 둔다.
 import { useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
 
 import { useTabSlots } from '@/components/mobile/MobileChromeContext'
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
@@ -21,10 +20,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { useAfterEntryWithdrawn } from '@/hooks/useAfterEntryWithdrawn'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useSheetHistory } from '@/hooks/useSheetHistory'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
-import { isHistoryEntryWithdrawn } from '@/lib/historyParam'
 import { ALL_TAB_IDS, MOBILE_TABS, type MobileTabId } from '@/lib/mobile/tabs'
 import { eulReul, euroRo } from '@/lib/utils'
 
@@ -54,7 +53,7 @@ export default function TabEditPage() {
     setPrevSlotCount(slotCount)
     setDraft(saved)
     setConfirmLeave(false)
-    // 알림 문구를 비운다(초점 대기 ref 는 아래 효과가 비운다). leaving 은 끄지 않는다 — 나가기는 언마운트로 끝나는 한 방향이고 navigated ref 와 짝이다.
+    // 알림 문구를 비운다(초점 대기 ref 는 아래 효과가 비운다). leaving 은 끄지 않는다 — 나가기는 언마운트로 끝나는 한 방향이다.
     setLive('')
   }
   // 탭바 사용자 칸 수(AI·앱 제외) — 지금 화면에서 보이는 칸 수.
@@ -78,21 +77,13 @@ export default function TabEditPage() {
     onClose: () => {},
     onBlockedBack: () => setConfirmLeave(true),
   })
-  const { key: locationKey } = useLocation()
-  // 나가는 이동(back)을 이미 불렀는지 — navigate(-1) 은 비동기라 위치가 그대로인 동안 두 번 부르지 않게 한다.
-  // 되돌리지 않는다 — leaving 도 한 번 켜면 끄지 않는다(하나만 끄면 그 뒤 나가기가 모두 막힌다).
-  const navigated = useRef(false)
-  useEffect(() => {
-    // 나가는 중이고 라우터 위치가 표식 없는 브라우저 항목을 따라잡았을 때 한 번만 이동한다(표식 정리 중에 back 하면 낡은 위치에서 움직인다).
-    if (!leaving || navigated.current || !isHistoryEntryWithdrawn('tabEdit', locationKey)) return
-    navigated.current = true
-    back()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- leaving·위치가 바뀔 때만 확인(back 은 렌더마다 새 함수)
-  }, [leaving, locationKey])
+  // 표식이 걷힌 위치에서 한 번만 back 한다(걷는 중에 back 하면 낡은 위치에서 움직인다).
+  // leaving 은 한 번 켜면 끄지 않아 back 도 한 번뿐이다.
+  useAfterEntryWithdrawn('tabEdit', leaving, back)
 
   /**
    * 「버리고 나가기」·「저장」 — leaving 을 켜 훅의 open 을 끄면(막힌 back 직후 대기 중인 재심기도 막는다) 훅이 표식을 걷고,
-   * 위 효과가 걷힌 위치에서 back 한다(표식이 이미 없으면 바로). 그냥 back 하면 표식만 걷히고 훅이 다시 심어 확인창이 또 뜬다(WP-1849).
+   * useAfterEntryWithdrawn 이 걷힌 위치에서 back 한다(표식이 이미 없으면 바로). 그냥 back 하면 표식만 걷히고 훅이 다시 심어 확인창이 또 뜬다(WP-1849).
    */
   function leave(): void {
     setLeaving(true)
