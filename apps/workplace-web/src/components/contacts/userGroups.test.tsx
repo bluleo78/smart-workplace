@@ -174,16 +174,26 @@ test('개인 그룹 생성 + 멤버 편입 — 생성·편입 payload', async ()
 
 // ── 멤버 추가 실패 뒤 다시 저장 (WP-3275) ─────────────────────────────
 
+/** 「멤버」 검색에 멤버 1·2 를 돌려주는 연락처 목록. */
+const twoMembers = () =>
+  http.get('/api/v1/contacts', ({ request }) =>
+    HttpResponse.json(
+      makePage(new URL(request.url).searchParams.get('search') ? [member({ id: 1, name: '김멤버' }), member({ id: 2, name: '이개발' })] : []),
+    ),
+  )
+
+/** 새 그룹 창에서 「멤버」를 검색해 결과가 뜰 때까지 기다린다. */
+async function searchMembers() {
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '멤버' } })
+  await screen.findByTestId('g-member-result-MEMBER-1')
+}
+
 /** 새 그룹(id 99) 저장에서 생성은 되고 멤버 2 편입만 400 으로 실패하는 서버. 쓰기 요청을 종류별로 모은다. */
 function failingMemberServer() {
   const sent = { creates: [] as Recorded[], adds: [] as Recorded[], updates: [] as Recorded[], removes: [] as Recorded[] }
   const created = () => personalDetail({ id: 99, name: '신규 그룹', members: [] })
   const handlers = [
-    http.get('/api/v1/contacts', ({ request }) =>
-      HttpResponse.json(
-        makePage(new URL(request.url).searchParams.get('search') ? [member({ id: 1, name: '김멤버' }), member({ id: 2, name: '이개발' })] : []),
-      ),
-    ),
+    twoMembers(),
     // 생성 뒤 다시 읽는 트리에는 만든 그룹이 들어 있다.
     http.get('/api/v1/user-groups', () =>
       HttpResponse.json(
@@ -223,12 +233,12 @@ async function saveWithFailingMember() {
   await user.click(screen.getByTestId('group-create'))
   await screen.findByTestId('group-form-dialog')
   fireEvent.change(screen.getByTestId('g-name'), { target: { value: '신규 그룹' } })
-  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '멤버' } })
-  await user.click(await screen.findByTestId('g-member-result-MEMBER-1'))
+  await searchMembers()
+  await user.click(screen.getByTestId('g-member-result-MEMBER-1'))
   await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
   await user.click(screen.getByTestId('g-save'))
   await waitFor(() => expect(sent.adds).toHaveLength(2))
-  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  await waitFor(() => expect(screen.getByTestId('g-save')).not.toHaveAttribute('aria-disabled'))
   return { sent, user }
 }
 
@@ -292,7 +302,7 @@ test('수정 창에서 멤버 추가가 실패한 뒤 다시 저장하면 이미
   await user.click(await screen.findByTestId('g-member-result-MEMBER-2'))
   await user.click(screen.getByTestId('g-save'))
   await waitFor(() => expect(adds).toHaveLength(1))
-  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  await waitFor(() => expect(screen.getByTestId('g-save')).not.toHaveAttribute('aria-disabled'))
 
   await user.click(screen.getByTestId('g-picked-remove-MEMBER-2'))
   await user.click(screen.getByTestId('g-save'))
@@ -361,7 +371,7 @@ test('저장 중 취소하고 새 창을 열면 앞 저장이 끝나도 새 창�
 
   await act(async () => { release() })
   // 앞 저장이 끝나면 「저장 중…」이 풀린다 — 그 뒤에도 새 창과 입력이 남아야 한다.
-  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
+  await waitFor(() => expect(screen.getByTestId('g-save')).not.toHaveAttribute('aria-disabled'))
   expect(screen.getByTestId('g-name')).toHaveValue('둘째')
 
   await user.click(screen.getByTestId('g-save'))
@@ -403,7 +413,6 @@ function keepClosingDialog() {
 /** 닫히는 중인 창의 「저장」을 누르고, 잘못된 요청이 있었다면 나갔을 만큼 기다린다. */
 async function saveWhileClosing() {
   await waitFor(() => expect(screen.getByTestId('group-form-dialog')).toHaveAttribute('data-state', 'closed'))
-  await waitFor(() => expect(screen.getByTestId('g-save')).toBeEnabled())
   fireEvent.click(screen.getByTestId('g-save'))
   await settleAbsence()
 }
@@ -445,6 +454,221 @@ test('저장에 성공해 닫히는 동안 저장이 또 눌려도 그룹을 하
   await saveName(user, '신규 그룹')
   await saveWhileClosing()
   expect(creates).toHaveLength(1)
+})
+
+// 저장한 적 없는 새 창은 잠금도 저장 중 표시도 없어, 닫히는 동안의 저장을 막는 것은 창 열림 확인뿐이다.
+test('새 그룹 창을 취소한 뒤 닫히는 동안 저장이 눌려도 만들지 않는다 (WP-3291)', async () => {
+  keepClosingDialog()
+  const { creates, handler, release } = heldCreate()
+  release()
+  const { user } = await openCreate([handler])
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await saveWhileClosing()
+  expect(creates).toHaveLength(0)
+})
+
+// ── 저장하는 동안 (WP-3291) ─────────────────────────────
+
+/** 만들기 응답(기본은 성공)을 release() 까지 붙드는 서버. 받은 만들기 요청을 모은다. */
+function heldCreate(
+  respond = () => HttpResponse.json(personalDetail({ id: 99, name: '신규 그룹', members: [] }), { status: 201 }),
+) {
+  const creates: Recorded[] = []
+  const { promise, release } = gate()
+  const handler = http.post('/api/v1/user-groups', async ({ request }) => {
+    await record(creates, request)
+    await promise
+    return respond()
+  })
+  return { creates, handler, release }
+}
+
+/** 새 개인 그룹 창을 열고 이름을 채운다. */
+async function openCreate(handlers: RequestHandler[]) {
+  const view = await open('/contacts', [...handlers, ...base()])
+  await view.user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '신규 그룹' } })
+  return view
+}
+
+test('같은 틱에 저장이 두 번 눌려도 만들기 요청은 한 번이다 (WP-3291)', async () => {
+  const toastSuccess = vi.spyOn(toast, 'success')
+  const { creates, handler, release } = heldCreate()
+  await openCreate([handler])
+  const save = screen.getByTestId('g-save')
+  // fireEvent 는 매번 다시 그리므로, 다시 그리기 전의 두 번 누름은 한 act 안에서 만든다.
+  act(() => {
+    save.click()
+    save.click()
+  })
+  await waitFor(() => expect(creates).toHaveLength(1))
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(creates).toHaveLength(1)
+  expect(toastSuccess.mock.calls).toEqual([['그룹을 생성했습니다']])
+})
+
+test('저장하는 동안 Enter 로 또 제출해도 요청은 한 번이다 (WP-3291)', async () => {
+  const { creates, handler, release } = heldCreate()
+  const { user } = await openCreate([handler])
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+  // jsdom 은 Enter 의 암묵 제출 대신 폼 submit 을 직접 일으킨다.
+  fireEvent.submit(screen.getByTestId('g-name').closest('form')!)
+  await settleAbsence()
+  expect(creates).toHaveLength(1)
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+})
+
+test('이름 중복으로 실패하면 이름을 고쳐 다시 저장할 수 있다 (WP-3291)', async () => {
+  const creates: Recorded[] = []
+  const { user } = await openCreate([
+    http.post('/api/v1/user-groups', async ({ request }) => {
+      await record(creates, request)
+      return creates.length === 1
+        ? HttpResponse.json({ message: '이미 존재하는 그룹 이름입니다: 신규 그룹' }, { status: 400 })
+        : HttpResponse.json(personalDetail({ id: 99, name: '고친 그룹', members: [] }), { status: 201 })
+    }),
+  ])
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(document.getElementById('g-name-error')).toHaveTextContent('이미 존재하는 그룹 이름입니다'))
+  expect(screen.getByTestId('g-save')).not.toHaveAttribute('aria-disabled')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '고친 그룹' } })
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(creates.map((c) => (c.body as { name: string }).name)).toEqual(['신규 그룹', '고친 그룹'])
+})
+
+test('저장하는 동안 저장 단추는 꺼지지 않고 바쁨만 알린다 (WP-3291)', async () => {
+  const { creates, handler, release } = heldCreate()
+  const { user } = await openCreate([handler])
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+  const save = screen.getByTestId('g-save')
+  expect(save).toBeEnabled()
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(save).toHaveAttribute('aria-busy', 'true')
+  expect(save).toHaveTextContent('저장 중…')
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+})
+
+test('저장하는 동안 이름과 멤버를 바꿀 수 없다 (WP-3291)', async () => {
+  const adds: Recorded[] = []
+  const { creates, handler, release } = heldCreate()
+  const { user } = await openCreate([
+    twoMembers(),
+    handler,
+    http.post('/api/v1/user-groups/99/members', async ({ request }) => {
+      await record(adds, request)
+      return HttpResponse.json(personalDetail({ id: 99, name: '신규 그룹' }))
+    }),
+  ])
+  await searchMembers()
+  await user.click(screen.getByTestId('g-member-result-MEMBER-1'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+
+  const name = screen.getByTestId('g-name')
+  expect(name).toHaveAttribute('readonly')
+  expect(screen.getByTestId('g-member-search')).toHaveAttribute('readonly')
+  await user.type(name, '추가')
+  expect(name).toHaveValue('신규 그룹')
+  await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
+  await user.click(screen.getByTestId('g-picked-remove-MEMBER-1'))
+  expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toBeInTheDocument()
+  expect(screen.queryByTestId('g-picked-remove-MEMBER-2')).not.toBeInTheDocument()
+  // 눌리지 않는 것은 알리되 disabled 로 끄지는 않는다(초점이 남게).
+  for (const button of [screen.getByTestId('g-member-result-MEMBER-2'), screen.getByTestId('g-picked-remove-MEMBER-1')]) {
+    expect(button).toBeEnabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+  }
+
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(adds.map((a) => (a.body as { targetId: number }).targetId)).toEqual([1])
+})
+
+test('저장하는 동안 상위 그룹을 바꿀 수 없다 (WP-3291)', async () => {
+  const { creates, handler, release } = heldCreate(() => HttpResponse.json({ message: 'boom' }, { status: 500 }))
+  const { user } = await openCreate([handler])
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+
+  const parent = screen.getByTestId('g-parent')
+  await user.click(parent)
+  await settleAbsence()
+  expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  // Radix 는 닫힌 칸에서 글자를 치면 값을 바꾼다 — 그것도 막아야 한다.
+  act(() => parent.focus())
+  await user.keyboard('내')
+  expect(parent).toHaveTextContent('최상위')
+  expect(parent).toBeEnabled()
+  expect(parent).toHaveAttribute('aria-disabled', 'true')
+
+  // 실패하면 다시 열려 고를 수 있다.
+  await act(async () => { release() })
+  await waitFor(() => expect(parent).not.toHaveAttribute('aria-disabled'))
+  await user.click(parent)
+  await user.click(await screen.findByRole('option', { name: '내 분류' }))
+  expect(parent).toHaveTextContent('내 분류')
+})
+
+test('저장 중 취소하고 연 새 창은 입력을 받는다 (WP-3291)', async () => {
+  const { creates, handler, release } = heldCreate()
+  const { user } = await openCreate([handler])
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+
+  expect(screen.getByTestId('g-name')).not.toHaveAttribute('readonly')
+  expect(screen.getByTestId('g-member-search')).not.toHaveAttribute('readonly')
+  expect(screen.getByTestId('g-parent')).not.toHaveAttribute('aria-disabled')
+  // 앞 저장이 도는 동안에는 저장만 막힌다.
+  expect(screen.getByTestId('g-save')).toHaveAttribute('aria-disabled', 'true')
+
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.getByTestId('g-save')).not.toHaveAttribute('aria-disabled'))
+})
+
+test('멤버를 여럿 넣는 동안에도 잠금이 풀리지 않는다 (WP-3291)', async () => {
+  const adds: Recorded[] = []
+  const second = gate()
+  const { creates, handler, release } = heldCreate()
+  const { user } = await openCreate([
+    twoMembers(),
+    handler,
+    http.post('/api/v1/user-groups/99/members', async ({ request }) => {
+      await record(adds, request)
+      if (adds.length === 2) await second.promise
+      return HttpResponse.json(personalDetail({ id: 99, name: '신규 그룹' }))
+    }),
+  ])
+  await searchMembers()
+  await user.click(screen.getByTestId('g-member-result-MEMBER-1'))
+  await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(creates).toHaveLength(1))
+
+  // 만들기 응답부터 두 번째 멤버 요청까지, 요청 사이에 readonly 가 한 번이라도 빠졌다 붙었는지 지켜본다.
+  const name = screen.getByTestId('g-name')
+  expect(name).toHaveAttribute('readonly')
+  const changes: MutationRecord[] = []
+  const observer = new MutationObserver((records) => changes.push(...records))
+  observer.observe(name, { attributeFilter: ['readonly'] })
+  await act(async () => { release() })
+  await waitFor(() => expect(adds).toHaveLength(2))
+  changes.push(...observer.takeRecords())
+  observer.disconnect()
+  expect(name).toHaveAttribute('readonly')
+  expect(changes).toHaveLength(0)
+
+  await act(async () => { second.release() })
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
 })
 
 // ── 늦게 온 수정 정보 (WP-3275) ─────────────────────────────
