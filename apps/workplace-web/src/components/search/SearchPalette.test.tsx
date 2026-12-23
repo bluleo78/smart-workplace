@@ -54,8 +54,10 @@ function emptyApis() {
   ]
 }
 
-const wikiRow = (id: number, title = `배포 문서 ${id}`) => ({
+const wikiRow = (id: number, title = `배포 문서 ${id}`, ancestorTitles?: string[]) => ({
   id,
+  // WP-3385: 상위 노트 제목(루트 → 부모). 주지 않으면 JSON 에서 빠져 옛 서버 응답과 같다.
+  ancestorTitles,
   spaceId: 3,
   spaceName: '개발',
   title,
@@ -440,6 +442,22 @@ test('현재 앱 탭 목록 끝에는 「다른 앱에서도 찾기 → 전체�
   await screen.findByTestId('global-search-hit-wiki:7')
   await user.click(screen.getByTestId('global-search-go-all'))
   expect(screen.getByTestId('global-search-tab-all')).toHaveAttribute('aria-selected', 'true')
+})
+
+// WP-3385: 같은 공간의 같은 제목 노트를 상위 노트 경로로 구분한다.
+test('노트 결과는 상위 노트까지 경로로 보이고 같은 제목을 구분한다', async () => {
+  const { user } = renderScreen(<SearchTrigger />, {
+    path: '/wiki',
+    handlers: [wikiHandler([wikiRow(1, '회의록', ['주간 회의록 12월 4주']), wikiRow(2, '회의록', [])]), ...emptyApis()],
+  })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '회의' } })
+  const nested = await screen.findByTestId('global-search-hit-wiki:1')
+  const root = screen.getByTestId('global-search-hit-wiki:2')
+  expect(within(nested).getByTestId('global-search-hit-meta-group').textContent).toBe('개발 › 주간 회의록 12월 4주')
+  expect(within(root).getByTestId('global-search-hit-meta-group').textContent).toBe('개발')
+  // 좁아서 줄어도 마우스를 올리면 전체 경로가 보인다.
+  expect(within(nested).getByTitle('개발 › 주간 회의록 12월 4주')).toBeInTheDocument()
 })
 
 test('snippet 의 HTML 은 태그를 벗겨 글자로만 그린다', async () => {

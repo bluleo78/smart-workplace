@@ -1055,7 +1055,14 @@ public class WikiPageService {
       perms.requireRole(spaceId, callerId, "VIEWER");
     }
     String pattern = "%" + escapeLike(q.trim()) + "%";
-    return pages.search(callerId, spaceId, pattern, size, offset);
+    List<WikiSearchResult> hits = pages.search(callerId, spaceId, pattern, size, offset);
+    // 같은 제목 노트를 구분할 상위 제목(WP-3385) — 결과 한 쪽을 쿼리 한 번으로 읽는다(결과가 비면 저장소가 읽지 않는다).
+    // 권한은 공간 단위이고 부모는 늘 같은 공간이라, 호출자가 볼 수 없는 제목이 경로로 드러나지 않는다.
+    Map<Long, List<String>> chains =
+        pages.ancestorTitleChains(hits.stream().map(WikiSearchResult::id).toList());
+    return hits.stream()
+        .map(h -> h.withAncestorTitles(chains.getOrDefault(h.id(), List.of())))
+        .toList();
   }
 
   /** LIKE 특수문자(\, %, _)를 이스케이프해 사용자 입력을 리터럴로 취급한다. */

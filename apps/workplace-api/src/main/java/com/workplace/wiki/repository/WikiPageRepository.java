@@ -953,7 +953,9 @@ public class WikiPageRepository {
                   r.get(WIKI_PAGE.TITLE),
                   snippet,
                   r.get(WIKI_PAGE.UPDATED_AT),
-                  r.get(UPDATER.NAME));
+                  r.get(UPDATER.NAME),
+                  // 상위 제목은 서비스가 쪽 전체를 모아 한 번에 채운다(WP-3385).
+                  List.of());
             });
   }
 

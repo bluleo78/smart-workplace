@@ -36,6 +36,8 @@ export interface SearchHit {
   title: string
   href: string
   meta?: string
+  /** meta 뒤에 ` › `(화면이 붙인다)로 이어지는 마지막 경로 조각 — 좁으면 meta 가 먼저 줄고 이 조각은 남는다(WP-3385, 노트의 바로 위 노트 이름). */
+  metaTail?: string
   /** 둘째 줄 보조 글 — 반드시 HTML 이 없는 평문(provider 가 출처에서 태그를 벗긴다). 화면은 그대로 텍스트 노드로 그린다. */
   snippet?: string
   /** 있으면 snippet 앞에 「라벨: 」을 붙이고 snippet 의 맞은 곳도 강조한다(캘린더의 「장소: …」·「참석자: …」). */
@@ -360,15 +362,22 @@ const wikiProvider: SearchProvider = {
       offset,
       signal,
     })
-    const hits = data.map<SearchHit>((r) => ({
-      key: `wiki:${r.id}`,
-      app: 'wiki',
-      title: r.title,
-      href: wikiSpacePagePath(r.spaceId, r.id),
-      meta: r.spaceName,
-      // 서버 snippet 은 `<b>일치</b>` 같은 HTML 이 섞여 온다 — 출처에서 벗겨 SearchHit.snippet 을 평문으로 지킨다.
-      snippet: stripHtmlTags(r.snippet),
-    }))
+    const hits = data.map<SearchHit>((r) => {
+      // WP-3385: 같은 제목 노트를 구분하게 「공간 › 상위 › 부모」 경로를 보인다. 부모만 떼어 두어 좁아도 남긴다.
+      // 배포 중 옛 서버 응답에는 ancestorTitles 가 없어 공간 이름만 보인다.
+      // 빈 제목은 트리·빵부스러기처럼 「제목 없음」으로 채운다 — '' 그대로면 부모 조각이나 결과 제목이 빈칸이 된다(WP-3385).
+      const ancestors = (r.ancestorTitles ?? []).map((t) => t || '제목 없음')
+      return {
+        key: `wiki:${r.id}`,
+        app: 'wiki',
+        title: r.title || '제목 없음',
+        href: wikiSpacePagePath(r.spaceId, r.id),
+        meta: [r.spaceName, ...ancestors.slice(0, -1)].join(' › '),
+        metaTail: ancestors.at(-1),
+        // 서버 snippet 은 `<b>일치</b>` 같은 HTML 이 섞여 온다 — 출처에서 벗겨 SearchHit.snippet 을 평문으로 지킨다.
+        snippet: stripHtmlTags(r.snippet),
+      }
+    })
     // 서버가 더 있는지 알려 주지 않는다 — 꽉 찬 쪽이면 다음이 있을 수 있다고 본다.
     return { hits, next: data.length === size ? offset + size : null }
   },
