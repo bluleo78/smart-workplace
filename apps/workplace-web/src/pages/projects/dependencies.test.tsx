@@ -9,6 +9,7 @@ import { describe, expect, test } from 'vitest'
 
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { settleAbsence } from '@/test/nextFrames'
 import type { IssueLinkSummary, IssueResponse } from '@/types/issue'
 
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
@@ -92,6 +93,32 @@ describe('의존성', () => {
     expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent('#7')
     expect(screen.getByTestId('issue-relation-submit')).toBeEnabled()
     expect(screen.queryByTestId('issue-link-row-7')).not.toBeInTheDocument()
+  })
+
+  // WP-3335 — 검색 칸 Enter 가 폼을 암묵 제출해 차단 관계가 걸리던 것.
+  test('차단 관계도 찾기 입력의 Enter 로는 저장하지 않는다 (WP-3335)', async () => {
+    let posts = 0
+    const { user } = await openIssue(() => base(), [
+      http.post(`${ISSUE}/dependencies`, () => {
+        posts++
+        return HttpResponse.json({}, { status: 201 })
+      }),
+      http.get('/api/v1/issues/lookup', () => HttpResponse.json([{ projectKey: KEY, number: 7, title: '이슈 7', status: 'TODO', type: taskType }])),
+    ])
+    await openRelations(user)
+    await user.click(await screen.findByTestId('issue-relation-add'))
+    await screen.findByTestId('issue-relation-dialog')
+    await pickOption(user, screen.getByTestId('issue-relation-type-select'), '차단됨 (선행 필요)')
+    const input = screen.getByTestId('issue-relation-search')
+    await user.click(input)
+    await user.paste('#7')
+    await user.click(await screen.findByTestId(`issue-relation-result-${KEY}-7`))
+    await user.type(input, '{Enter}')
+    await settleAbsence()
+    expect(posts).toBe(0)
+    expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent('#7')
+    expect(input).toHaveValue('#7')
   })
 
   // WP-2509 — 다른 프로젝트 이슈를 차단으로 걸면 otherProjectKey 를 보내고, 같은 프로젝트면 보내지 않는다.

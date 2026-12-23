@@ -373,6 +373,11 @@ function IssueSearch({
         placeholder="번호(#12)·키(WPV-28)·제목"
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
+        // 창 전체가 폼이라 이 칸의 Enter 는 암묵 제출 — 이슈를 고른 뒤에는 곧 관계 저장이 된다(WP-3335).
+        // 검색 칸의 Enter 에는 할 일이 없으므로 조합 여부(isComposing)로 가르지 않고 모두 막는다 — 한글 조합을 확정하는 Enter 도 저장하면 안 된다.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.preventDefault();
+        }}
         autoComplete="off"
         data-testid="issue-relation-search"
       />
