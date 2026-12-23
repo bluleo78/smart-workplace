@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 
 import { ListEmptyState } from '@/components/issue/ListEmptyState'
 import { LoadErrorState } from '@/components/LoadErrorState'
+import { ResultStatus } from '@/components/ResultStatus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -92,6 +93,14 @@ function ChannelBrowserBody({ onClose }: { onClose: () => void }) {
         onChange={(e) => setQuery(e.target.value)}
         placeholder="채널 이름으로 검색"
         aria-label="채널 검색"
+      />
+      {/* WP-3260: 목록이 바뀌어도 화면 낭독기는 스스로 읽지 않아 개수·0건을 알린다. 결과 상자에 role=status 를 달면 행 전체가 읽혀 따로 둔다.
+          늘 마운트해야 바뀐 문구가 읽힌다. 다시 받는 중(캐시의 옛 목록)·조회 실패(데이터 없음)에는 읽지 않는다. */}
+      <ResultStatus
+        conditionKey={term}
+        ready={channels !== undefined && !discover.isFetching}
+        text={channels?.length ? `채널 ${channels.length}개` : term ? '검색 결과가 없습니다' : '공개 채널이 없습니다'}
+        testId="channel-browser-result-status"
       />
       <div ref={resultsRef} className="max-h-80 space-y-1 overflow-y-auto">
         {failed && (
