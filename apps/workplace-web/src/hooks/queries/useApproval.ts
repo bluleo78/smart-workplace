@@ -18,12 +18,16 @@ export function useApprovalBoxCount(box: ApprovalBox) {
   })
 }
 
-/** 결재 문서 한 건 — id 가 null(숫자가 아닌 주소)이면 요청하지 않는다. */
-export function useApprovalDocument(id: number | null) {
+/**
+ * 결재 문서 한 건 — id 가 null(숫자가 아닌 주소)이면 요청하지 않는다.
+ * fresh 는 고치기 화면용(WP-3193) — 캐시가 있어도 다시 받아, 옛 version 으로 폼을 열지 않게 한다.
+ */
+export function useApprovalDocument(id: number | null, { fresh = false }: { fresh?: boolean } = {}) {
   return useQuery({
     queryKey: approvalKeys.detail(id ?? 0),
     queryFn: () => approvalApi.get(id as number).then((r) => r.data),
     enabled: id != null,
+    refetchOnMount: fresh ? 'always' : true,
   })
 }
 
@@ -57,7 +61,7 @@ export function useApprovalAction() {
         await approvalApi.remove(doc.id, doc.version)
         return null
       }
-      if (action === 'SUBMIT') return (await approvalApi.submit(doc.id, doc.version)).data
+      if (action === 'SUBMIT') return (await approvalApi.submit(doc.id, { version: doc.version })).data
       if (action === 'REDRAFT') return (await approvalApi.redraft(doc.id)).data
       const route = ROUTES[action]
       if (!route) throw new Error(`처리할 수 없는 동작입니다: ${action}`)

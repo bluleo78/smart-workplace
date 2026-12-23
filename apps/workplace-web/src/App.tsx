@@ -154,6 +154,9 @@ const ApprovalModuleLayout = lazy(() =>
   import('./components/approval-app/ApprovalModuleLayout').then((m) => ({ default: m.ApprovalModuleLayout })),
 )
 const ApprovalBoxPage = lazy(() => import('./pages/approval/ApprovalBoxPage').then((m) => ({ default: m.ApprovalBoxPage })))
+const ApprovalComposePage = lazy(() =>
+  import('./pages/approval/ApprovalComposePage').then((m) => ({ default: m.ApprovalComposePage })),
+)
 const ApprovalDocumentPage = lazy(() =>
   import('./pages/approval/ApprovalDocumentPage').then((m) => ({ default: m.ApprovalDocumentPage })),
 )
@@ -452,9 +455,11 @@ export default function App() {
                   <Route path="wiki/spaces/:spaceId/pages/:pageId" element={<WikiPage />} />
                 </Route>
 
-                {/* 결재 모듈(WP-3194) — 고정 경로 documents/:id 가 :box 보다 먼저 맞는다. */}
+                {/* 결재 모듈(WP-3194) — 고정 경로 new·documents/:id 가 :box 보다 먼저 맞는다. 새 기안과 고치기는 한 화면이다(WP-3193). */}
                 <Route element={<ApprovalModuleLayout />}>
                   <Route path="approval" element={<Navigate to="/approval/pending" replace />} />
+                  <Route path="approval/new" element={<ApprovalComposePage />} />
+                  <Route path="approval/documents/:id/edit" element={<ApprovalComposePage />} />
                   <Route path="approval/documents/:id" element={<ApprovalDocumentPage />} />
                   <Route path="approval/:box" element={<ApprovalBoxPage />} />
                 </Route>

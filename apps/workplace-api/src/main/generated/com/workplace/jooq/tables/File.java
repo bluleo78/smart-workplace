@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.ApprovalDocumentAttachment.ApprovalDocumentAttachmentPath;
 import com.workplace.jooq.tables.BoardPostAttachment.BoardPostAttachmentPath;
 import com.workplace.jooq.tables.BoardPostImage.BoardPostImagePath;
 import com.workplace.jooq.tables.ChatMessageAttachment.ChatMessageAttachmentPath;
@@ -248,6 +249,19 @@ public class File extends TableImpl<FileRecord> {
             _tenant = new TenantPath(this, Keys.FILE__FK_FILE_TENANT, null);
 
         return _tenant;
+    }
+
+    private transient ApprovalDocumentAttachmentPath _approvalDocumentAttachment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document_attachment</code> table
+     */
+    public ApprovalDocumentAttachmentPath approvalDocumentAttachment() {
+        if (_approvalDocumentAttachment == null)
+            _approvalDocumentAttachment = new ApprovalDocumentAttachmentPath(this, null, Keys.APPROVAL_DOCUMENT_ATTACHMENT__APPROVAL_DOCUMENT_ATTACHMENT_FILE_ID_FKEY.getInverseKey());
+
+        return _approvalDocumentAttachment;
     }
 
     private transient BoardPostAttachmentPath _boardPostAttachment;

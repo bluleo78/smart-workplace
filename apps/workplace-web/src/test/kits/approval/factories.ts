@@ -1,5 +1,11 @@
 // 결재 화면 테스트 데이터(WP-3194) — 서버 DTO(com.workplace.approval.dto)와 같은 모양의 기본값을 만들고 필요한 필드만 덮는다.
-import type { ApprovalDocument, ApprovalDocumentPage, ApprovalDocumentSummary } from '@/types/approval'
+import type {
+  ApprovalDocument,
+  ApprovalDocumentPage,
+  ApprovalDocumentSummary,
+  ApprovalForm,
+  DefaultLineSuggestion,
+} from '@/types/approval'
 
 /** 결재 문서 상세 — 단계 순번(seq)은 서버처럼 0부터, 참조 단계도 같은 순번 체계. 진행 중, 합의 CURRENT·결재 WAITING·참조 REFERENCE. */
 export function createApprovalDocument(over: Partial<ApprovalDocument> = {}): ApprovalDocument {
@@ -30,7 +36,36 @@ export function createApprovalDocument(over: Partial<ApprovalDocument> = {}): Ap
     completedAt: null,
     updatedAt: '2026-12-22T03:00:00Z',
     myActions: [],
+    attachments: [],
     currentApproverUnavailable: false,
+    ...over,
+  }
+}
+
+/** 사용 중인 양식 — 금액 칸 하나, 조직 결재자 자동 포함. */
+export function createApprovalForm(over: Partial<ApprovalForm> = {}): ApprovalForm {
+  return {
+    id: 1,
+    builtInCode: null,
+    name: '업무 기안',
+    description: '',
+    bodyTemplate: '',
+    fields: [{ key: 'amount', label: '금액', type: 'MONEY', required: false, options: [], help: '' }],
+    defaultLine: { orgApprovers: true, steps: [] },
+    enabled: true,
+    sortOrder: 0,
+    version: 1,
+    updatedAt: '2026-12-22T03:00:00Z',
+    ...over,
+  }
+}
+
+/** 기본 결재선 — 부서 하나, 결재자 한 명. */
+export function createDefaultLine(over: Partial<DefaultLineSuggestion> = {}): DefaultLineSuggestion {
+  return {
+    departments: [{ id: 10, name: '경영지원팀' }],
+    departmentId: 10,
+    steps: [{ kind: 'APPROVAL', userId: 4, userName: '박결재' }],
     ...over,
   }
 }

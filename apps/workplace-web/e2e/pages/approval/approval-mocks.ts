@@ -1,7 +1,13 @@
 // 결재 E2E 공용 응답(WP-3194) — 데이터는 화면 테스트와 같은 팩토리를 쓴다.
 import type { Page } from '@playwright/test'
 
-import { createApprovalDocument, createApprovalPage, createApprovalSummary } from '../../../src/test/kits/approval/factories'
+import {
+  createApprovalDocument,
+  createApprovalForm,
+  createApprovalPage,
+  createApprovalSummary,
+  createDefaultLine,
+} from '../../../src/test/kits/approval/factories'
 import type { ApprovalDocument, LineStep } from '../../../src/types/approval'
 import { mockApi } from '../../fixtures/api-mock'
 
@@ -41,4 +47,43 @@ export async function stubApproval(page: Page, over: Partial<ApprovalDocument> =
       ...over,
     }),
   )
+}
+
+/** 기안 화면(WP-3193)의 양식 6개 — 첫 양식은 금액 칸, 이름은 칩 줄이 넘치기 쉽게 길다. */
+export const COMPOSE_FORMS = [
+  '업무 기안',
+  '지출 결의서(법인카드·개인 비용 정산 통합 양식)',
+  '휴가 신청서',
+  '연구 장비 일괄 구매 및 설치 공사 계약 체결 품의서',
+  '국내외 출장 신청 및 여비 지급 요청서',
+  '외부 용역 계약 검토 요청서',
+].map((name, i) => createApprovalForm({ id: i + 1, name, sortOrder: i }))
+
+/** 결재란에서 말줄임이 걸려야 하는 긴 부서·사람 이름 — 띄어쓰기 없이 한 덩어리다. */
+export const LONG_DEPT = '차세대플랫폼기술연구개발본부데이터인프라운영혁신추진팀'
+export const LONG_APPROVER = '박결재_차세대플랫폼기술연구개발본부데이터인프라운영혁신추진팀장겸본부장직무대행'
+
+/** 기안 화면 응답 — 양식 6개, 긴 이름의 기본 결재선, 만들기·상신 뒤 열리는 문서 9번. 함 목록·문서 1번은 stubApproval 이 준다. */
+export async function stubCompose(page: Page) {
+  await stubApproval(page)
+  await mockApi(page, 'GET', '/api/v1/approval/forms', COMPOSE_FORMS)
+  const line = createDefaultLine({
+    departments: [
+      { id: 10, name: LONG_DEPT },
+      { id: 11, name: '경영지원팀' },
+    ],
+    steps: [
+      { kind: 'AGREEMENT', userId: 3, userName: '이합의' },
+      { kind: 'APPROVAL', userId: 4, userName: LONG_APPROVER },
+      { kind: 'REFERENCE', userId: 5, userName: '최참조' },
+    ],
+  })
+  for (const form of COMPOSE_FORMS) await mockApi(page, 'GET', `/api/v1/approval/forms/${form.id}/default-line`, line)
+  const draft = createApprovalDocument({ id: 9, status: 'DRAFT', docNumber: null, submittedAt: null, title: '노트북 구매 요청' })
+  const submitted = createApprovalDocument({ id: 9, title: '노트북 구매 요청' })
+  const create = await mockApi(page, 'POST', '/api/v1/approval/documents', draft, { capture: true })
+  await mockApi(page, 'POST', '/api/v1/approval/documents/9/submit', submitted)
+  await mockApi(page, 'GET', '/api/v1/approval/documents/9', submitted)
+  // 만들기 요청 — 화면에 친 값이 실려 갔는지 테스트가 본다.
+  return { create }
 }

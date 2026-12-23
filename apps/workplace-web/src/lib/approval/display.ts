@@ -24,6 +24,12 @@ const STATUS_LABELS: Record<DocumentStatus, string> = {
 
 export const statusLabel = (status: DocumentStatus) => STATUS_LABELS[status]
 
+/** 문서 제목 — 임시 저장은 제목 없이도 되므로(WP-3193) 비면 열 수 있는 이름을 준다. */
+export const displayTitle = (title: string) => title || '제목 없음'
+
+/** 이름을 모르는 사용자(지워졌거나 디렉터리가 아직 안 옴) — 누구인지 가릴 수 있게 번호를 붙인다. */
+export const unknownUserLabel = (id: number) => `알 수 없는 사용자 #${id}`
+
 /** 목록의 진행 칸 — 진행 중이면 n/m, 그 밖은 상태 이름. */
 export function progressText(s: Pick<ApprovalDocumentSummary, 'status' | 'doneSteps' | 'totalSteps'>) {
   return s.status === 'IN_PROGRESS' ? `진행 중 ${s.doneSteps}/${s.totalSteps}` : statusLabel(s.status)

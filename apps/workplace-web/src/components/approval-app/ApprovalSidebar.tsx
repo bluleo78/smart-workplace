@@ -1,10 +1,11 @@
-// 결재 2차 사이드바(WP-3194) — 결재함(결재 대기·결재 예정·참조·결재 완료)·기안함(진행 중·완료·반려·회수·임시 저장)·부서 문서함(완료 문서) 세 묶음의 링크와 건수 배지.
-import { FileSignature } from 'lucide-react'
+// 결재 2차 사이드바(WP-3194) — 새 기안(WP-3193) 단추와 결재함(결재 대기·결재 예정·참조·결재 완료)·기안함(진행 중·완료·반려·회수·임시 저장)·부서 문서함(완료 문서) 세 묶음의 링크와 건수 배지.
+import { FileSignature, Plus } from 'lucide-react'
 import { Link, useMatch, useSearchParams } from 'react-router-dom'
 
 import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { Button } from '@/components/ui/button'
 import { useApprovalBoxCount } from '@/hooks/queries/useApproval'
-import { BOX_DEFS, type BoxDef, boxPath } from '@/lib/approval/boxes'
+import { BOX_DEFS, type BoxDef, boxPath, COMPOSE_PATH } from '@/lib/approval/boxes'
 
 /** 함 한 줄 — 건수를 보이는 함은 total 을 읽어 0 이 아닐 때만 배지를 그린다. */
 function BoxLink({ def, active }: { def: BoxDef; active: boolean }) {
@@ -37,11 +38,12 @@ function BoxCount({ def }: { def: BoxDef }) {
 }
 
 export function ApprovalSidebar() {
-  // 지금 함 — 함 화면은 주소의 슬러그, 문서 화면은 어느 함에서 왔는지 실은 ?box= 슬러그.
+  // 지금 함 — 함 화면은 주소의 슬러그, 문서 화면은 어느 함에서 왔는지 실은 ?box= 슬러그, 고치기 화면은 늘 임시 저장이다.
   const boxMatch = useMatch('/approval/:box')
   const docMatch = useMatch('/approval/documents/:id')
+  const editMatch = useMatch('/approval/documents/:id/edit')
   const [search] = useSearchParams()
-  const currentSlug = docMatch ? search.get('box') : boxMatch?.params.box
+  const currentSlug = editMatch ? 'my-drafts' : docMatch ? search.get('box') : boxMatch?.params.box
   const groups = Array.from(new Set(BOX_DEFS.map((b) => b.group)))
 
   return (
@@ -50,7 +52,13 @@ export function ApprovalSidebar() {
         <FileSignature className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
         결재
       </div>
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+        <Button asChild className="w-full">
+          <Link to={COMPOSE_PATH}>
+            <Plus aria-hidden="true" />
+            새 기안
+          </Link>
+        </Button>
         <nav aria-label="결재 목록" className="space-y-3">
           {groups.map((group) => (
             <div key={group} role="group" aria-label={group} className="space-y-1">

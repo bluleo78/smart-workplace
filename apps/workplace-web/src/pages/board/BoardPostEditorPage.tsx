@@ -7,8 +7,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { boardsApi } from '@/api/boards'
+import { DraftAttachmentList } from '@/components/attachments/AttachmentList'
 import { BoardAccessError } from '@/components/board-app/BoardAccessError'
-import { BoardDraftAttachments } from '@/components/board-app/BoardAttachments'
 import { BoardNoticeFields } from '@/components/board-app/BoardNoticeFields'
 import { BoardPostBody } from '@/components/board-app/BoardPostBody'
 import { ConfirmDiscard, SaveFailureBanner } from '@/components/board-app/SaveConflict'
@@ -32,6 +32,7 @@ import { useComposerFileDrop } from '@/hooks/useComposerFileDrop'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { apiErrorStatus, extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
+import { toAttachmentFile, toPending, uploadEach } from '@/lib/attachmentDraft'
 import { effectiveNotice, NO_NOTICE, NOTICE_FIELDS, noticeError, type NoticeKey, sameNotice } from '@/lib/boardNotice'
 import { boardPath, boardPostPath, parseBoardRouteId } from '@/lib/boardPaths'
 import { isIncompleteDateInput } from '@/lib/dateInput'
@@ -119,28 +120,6 @@ function saveFailure(error: unknown): SaveFailure {
   return { conflict: false, message: extractApiError(error, '글을 저장하지 못했습니다') }
 }
 
-/** 첨부를 한 개씩 올린다 — 실패한 파일만 알리고 올라간 것은 남긴다. */
-async function uploadAttachments(boardId: number, files: File[]) {
-  const data = []
-  for (const file of files) {
-    try {
-      const uploaded = (await boardsApi.uploadAttachment(boardId, file)).data
-      data.push(toPending(uploaded))
-    } catch (error) {
-      // 여러 개를 함께 올리므로 서버 문구에도 파일 이름을 붙인다.
-      toast.error(`「${file.name}」 ${extractApiError(error, '업로드에 실패했습니다')}`)
-    }
-  }
-  return { data }
-}
-
-const toPending = (a: BoardPostDetail['attachments'][number]) => ({
-  fileId: a.fileId,
-  originalName: a.name,
-  mimeType: a.mimeType,
-  sizeBytes: a.sizeBytes,
-})
-
 /** 새 글의 멘션 — 참조가 바뀌지 않게 한 값을 쓴다. */
 const NO_MENTIONS: MentionUser[] = []
 
@@ -168,19 +147,14 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
 
   const isMobile = useIsMobile()
   const save = useSaveBoardPost(boardId, post?.id ?? null)
-  const attachments = useAttachmentDraft((files) => uploadAttachments(boardId, files), {
+  const attachments = useAttachmentDraft((files) => uploadEach(files, (file) => boardsApi.uploadAttachment(boardId, file)), {
     drive: false,
     rejectOversize: true,
     maxFiles: MAX_ATTACHMENTS,
     limitUnit: '글',
     initial: post?.attachments.map(toPending),
   })
-  const files = attachments.pending.map((p) => ({
-    fileId: p.fileId,
-    name: p.originalName,
-    mimeType: p.mimeType,
-    sizeBytes: p.sizeBytes,
-  }))
+  const files = attachments.pending.map(toAttachmentFile)
   const drop = useComposerFileDrop((dropped) => void attachments.onFiles(dropped))
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -432,7 +406,7 @@ function PostForm({ boardId, post }: { boardId: number; post?: BoardPostDetail }
 
           <section aria-label="첨부" className="relative space-y-2" {...drop.dropProps}>
             {drop.isDragging && <ComposerDropOverlay />}
-            <BoardDraftAttachments files={files} onRemove={attachments.removeFile} />
+            <DraftAttachmentList files={files} onRemove={attachments.removeFile} />
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-3">
               <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
                 파일 첨부

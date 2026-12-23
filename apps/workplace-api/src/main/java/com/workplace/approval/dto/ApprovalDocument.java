@@ -4,6 +4,7 @@ import com.workplace.approval.domain.DocumentStatus;
 import com.workplace.approval.domain.HistoryAction;
 import com.workplace.approval.domain.StepKind;
 import com.workplace.approval.domain.StepState;
+import com.workplace.global.share.AttachmentFilePort;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.Map;
  *
  * @param docNumber 문서 번호(상신 전에는 null)
  * @param fields 칸 정의 — 임시 저장은 지금 양식, 상신 뒤에는 상신 때 복사한 양식
+ * @param attachments 첨부(보여 주는 순서, 없으면 빈 목록)
  * @param myActions 지금 이 사람이 할 수 있는
  *     동작(EDIT·DELETE·SUBMIT·APPROVE·AGREE·REJECT·DISAGREE·HOLD·WITHDRAW·REDRAFT)
  * @param currentApproverUnavailable 차례인 사람이 정지·비활성인지(진행 중일 때만 true 가 될 수 있다)
@@ -35,6 +37,7 @@ public record ApprovalDocument(
     Long sourceDocumentId,
     List<LineStep> line,
     List<HistoryEntry> history,
+    List<AttachmentFilePort.Attachment> attachments,
     int version,
     Instant submittedAt,
     Instant completedAt,

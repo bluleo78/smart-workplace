@@ -20,16 +20,16 @@ import { Textarea } from '@/components/ui/textarea'
 import { approvalKeys } from '@/hooks/queries/approvalKeys'
 import { useApprovalAction } from '@/hooks/queries/useApproval'
 import { extractApiError } from '@/lib/api-error'
-import { boxPath, documentPath } from '@/lib/approval/boxes'
+import { boxPath, documentEditPath, documentPath } from '@/lib/approval/boxes'
 import { actionLabel, COMMENT_REQUIRED } from '@/lib/approval/display'
 import { cn } from '@/lib/utils'
 import type { ApprovalAction, ApprovalDocument } from '@/types/approval'
 
-/** 단추 순서 — 보조 단추들 다음 주 단추(오른쪽 끝). EDIT 는 이 화면에서 단추를 두지 않는다(WP-3193). */
-const ORDER: ApprovalAction[] = ['REDRAFT', 'WITHDRAW', 'DELETE', 'REJECT', 'DISAGREE', 'HOLD', 'APPROVE', 'AGREE', 'SUBMIT']
+/** 단추 순서 — 보조 단추들 다음 주 단추(오른쪽 끝). */
+const ORDER: ApprovalAction[] = ['REDRAFT', 'WITHDRAW', 'DELETE', 'EDIT', 'REJECT', 'DISAGREE', 'HOLD', 'APPROVE', 'AGREE', 'SUBMIT']
 const PRIMARY: ApprovalAction[] = ['APPROVE', 'AGREE', 'SUBMIT']
 /** 의견을 받지 않는 동작 — 이것만 있으면 의견 칸을 두지 않는다. */
-const NO_COMMENT: ApprovalAction[] = ['SUBMIT', 'DELETE', 'REDRAFT']
+const NO_COMMENT: ApprovalAction[] = ['SUBMIT', 'DELETE', 'EDIT', 'REDRAFT']
 /** 한 번 더 묻는 동작 — 문구는 동작마다 따로 둔다. */
 const CONFIRM: Partial<Record<ApprovalAction, { title: string; verb: string; description: string }>> = {
   // 회수는 다시 기안할 수 있어 「되돌릴 수 없다」고 하지 않는다 — 삭제만 되돌릴 수 없다.
@@ -97,8 +97,9 @@ export function useApprovalActionParts(doc: ApprovalDocument): ApprovalActionPar
     }
   }
 
-  // 확인이 필요한 동작은 대화 상자를 먼저 연다.
+  // 확인이 필요한 동작은 대화 상자를 먼저 연다. 수정은 요청이 아니라 고치기 화면으로 간다(WP-3193).
   const press = (action: ApprovalAction) => {
+    if (action === 'EDIT') return void navigate(documentEditPath(doc.id))
     if (!CONFIRM[action]) return void run(action)
     setConfirming(action)
     setConfirmOpen(true)

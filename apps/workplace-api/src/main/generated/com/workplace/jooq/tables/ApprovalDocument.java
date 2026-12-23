@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.ApprovalDocumentAttachment.ApprovalDocumentAttachmentPath;
 import com.workplace.jooq.tables.ApprovalForm.ApprovalFormPath;
 import com.workplace.jooq.tables.ApprovalHistory.ApprovalHistoryPath;
 import com.workplace.jooq.tables.ApprovalLineStep.ApprovalLineStepPath;
@@ -326,6 +327,19 @@ public class ApprovalDocument extends TableImpl<ApprovalDocumentRecord> {
             _tenant = new TenantPath(this, Keys.APPROVAL_DOCUMENT__APPROVAL_DOCUMENT_TENANT_ID_FKEY, null);
 
         return _tenant;
+    }
+
+    private transient ApprovalDocumentAttachmentPath _approvalDocumentAttachment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.approval_document_attachment</code> table
+     */
+    public ApprovalDocumentAttachmentPath approvalDocumentAttachment() {
+        if (_approvalDocumentAttachment == null)
+            _approvalDocumentAttachment = new ApprovalDocumentAttachmentPath(this, null, Keys.APPROVAL_DOCUMENT_ATTACHMENT__APPROVAL_DOCUMENT_ATTACHMENT_DOCUMENT_ID_FKEY.getInverseKey());
+
+        return _approvalDocumentAttachment;
     }
 
     private transient ApprovalHistoryPath _approvalHistory;

@@ -47,5 +47,14 @@ export const boxPath = (slug: string) => `/approval/${slug}`
 /** 문서에서 돌아갈 함 주소 — 주소의 ?box= 가 아는 함이면 그 함, 모르거나 없으면 결재 대기. 데스크톱 돌아가기와 모바일 ‹ 가 같은 곳으로 가게 한곳에 둔다. */
 export const boxBackPath = (slug: string | null | undefined) => boxPath(boxFromSlug(slug ?? undefined)?.slug ?? 'pending')
 
+/** 주소의 문서 번호 — 숫자만 받고 그 밖(abc·1a)은 null 로 요청 없이 「없는 문서」. */
+export const parseDocumentId = (raw: string | undefined) => (raw && /^\d+$/.test(raw) ? Number(raw) : null)
+
+/** 새 기안 화면 주소(WP-3193). */
+export const COMPOSE_PATH = '/approval/new'
+
+/** 임시 저장 고치기 화면 주소. */
+export const documentEditPath = (id: number) => `/approval/documents/${id}/edit`
+
 /** 문서 주소 — 어느 함에서 왔는지 box 쿼리로 실어 돌아갈 곳을 안다. */
 export const documentPath = (id: number, slug?: string) => `/approval/documents/${id}${slug ? `?box=${slug}` : ''}`

@@ -21,6 +21,7 @@ export type PendingDriveFile = { driveFileId: number; name: string }
  * 거절해 쓸모없는 업로드를 기다리게 했다. 메인 AI 채팅은 이미지를 줄인 뒤 크기를 따로 보므로 켜지 않는다.
  * options.maxFiles 가 있으면 초안 칩 + 업로드 중 파일 + 이번 묶음이 그 수를 넘을 때 올리기 전에 묶음째 거절하고 남은 자리를 알린다(WP-1857)
  * — 나눠 붙여 한도를 넘기면 전송 때 서버가 409 로 막던 것을 앞당긴다. 25MB 거름 뒤 남은 파일로 센다. limitUnit 은 그 안내의 「○○당」.
+ * options.limitMessage 를 주면 개수 안내를 그 문구로 바꾼다(결재는 「메시지당」이 아니라 문서의 한도다, WP-3193).
  * options.initial 은 처음부터 든 칩(게시글 고치기의 기존 첨부, WP-3158) — 개수에도 든다. replace 로 통째로 바꾼다(최신 글 다시 불러오기).
  */
 export function useAttachmentDraft(
@@ -30,6 +31,7 @@ export function useAttachmentDraft(
     rejectOversize?: boolean
     maxFiles?: number
     limitUnit?: string
+    limitMessage?: string
     initial?: PendingFile[]
   } = {},
 ) {
@@ -67,6 +69,34 @@ export function useAttachmentDraft(
     setSpacesResolved(true)
   }, [spacesQuery.isSuccess, spacesQuery.isError, spacesQuery.data])
 
+  /**
+   * 파일 count 개를 임시 파일로 만드는 일(run)을 한도·「올리는 중」 집계에 넣어 돌리고 결과를 칩으로 더한다.
+   * 직접 올리기(onFiles)와 서버가 만드는 사본(addStaged)이 같은 한도를 나눠 쓰게 한곳에 둔다.
+   */
+  const stage = async (count: number, run: () => Promise<PendingFile[]>, failMessage: string) => {
+    // 개수 한도 — 넘으면 묶음째 올리지 않는다. 고정 id 로 연달아 거절돼도 토스트는 한 장만 보인다(WP-1842 와 같은 방식).
+    const check =
+      options.maxFiles === undefined
+        ? undefined
+        : checkDraftFileCount(count, pendingRef.current.length + queued.current, options.maxFiles, options.limitUnit)
+    if (check && !check.ok) {
+      toast.error(options.limitMessage ?? check.message, { id: 'attachment-count-limit' })
+      return
+    }
+    queued.current += count
+    setInFlight((n) => n + 1)
+    try {
+      const data = await run()
+      // finally 가 queued 를 내리기 전에 칩으로 옮겨 두 집계 사이에 틈이 없게 한다.
+      commitPending([...pendingRef.current, ...data])
+    } catch (err) {
+      handleApiError(err, failMessage)
+    } finally {
+      queued.current -= count
+      setInFlight((n) => n - 1)
+    }
+  }
+
   // 파일 선택·붙여넣기·드롭 공용 진입점 — FileList(input) 와 File[](paste/drop, WP-235) 모두 받는다.
   const onFiles = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return
@@ -76,28 +106,10 @@ export function useAttachmentDraft(
       list = list.filter((f) => f.size <= ATTACHMENT_MAX_BYTES)
       if (list.length === 0) return
     }
-    // 개수 한도 — 넘으면 묶음째 올리지 않는다. 고정 id 로 연달아 거절돼도 토스트는 한 장만 보인다(WP-1842 와 같은 방식).
-    const check =
-      options.maxFiles === undefined
-        ? undefined
-        : checkDraftFileCount(list.length, pendingRef.current.length + queued.current, options.maxFiles, options.limitUnit)
-    if (check && !check.ok) {
-      toast.error(check.message, { id: 'attachment-count-limit' })
-      return
-    }
-    queued.current += list.length
-    setInFlight((n) => n + 1)
-    try {
-      const { data } = await uploadFn(list)
-      // finally 가 queued 를 내리기 전에 칩으로 옮겨 두 집계 사이에 틈이 없게 한다.
-      commitPending([...pendingRef.current, ...data])
-    } catch (err) {
-      handleApiError(err, '첨부 업로드에 실패했습니다')
-    } finally {
-      queued.current -= list.length
-      setInFlight((n) => n - 1)
-    }
+    await stage(list.length, () => uploadFn(list).then((r) => r.data), '첨부 업로드에 실패했습니다')
   }
+  /** 서버가 만들어 주는 임시 파일 하나(드라이브 사본 등)를 더한다(WP-3193) — 올린 파일과 같은 한도에 든다. */
+  const addStaged = (run: () => Promise<PendingFile>, failMessage: string) => stage(1, () => run().then((f) => [f]), failMessage)
 
   const removeFile = (fileId: number) => {
     commitPending(pendingRef.current.filter((x) => x.fileId !== fileId))
@@ -129,6 +141,7 @@ export function useAttachmentDraft(
     personalSpaceId,
     spacesResolved,
     onFiles,
+    addStaged,
     removeFile,
     removeDrive,
     addDrive,

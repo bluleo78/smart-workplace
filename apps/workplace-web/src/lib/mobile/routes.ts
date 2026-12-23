@@ -54,8 +54,11 @@ const BOARD_LIST = /^\/board\/(?:\d+|recent|bookmarks|must-read)$/
 // 게시판 하위 화면의 뒤로가기 대상(WP-3158) — 쓰기·설정은 그 게시판, 글 고치기는 그 글.
 const BOARD_SUB = /^(\/board\/(?:\d+|posts\/\d+))\/(?:write|settings|edit)$/
 
-// 결재의 목록 화면(WP-3194) — /approval 은 결재 대기로 넘어가므로 각 함(/approval/:슬러그)이 탭 루트다. 문서(documents/:id)는 상세.
-const APPROVAL_BOX = /^\/approval\/(?!documents$)[^/]+$/
+// 결재의 목록 화면(WP-3194) — /approval 은 결재 대기로 넘어가므로 각 함(/approval/:슬러그)이 탭 루트다. 문서(documents/:id)와 새 기안(new, WP-3193)은 상세.
+const APPROVAL_BOX = /^\/approval\/(?!(?:documents|new)$)[^/]+$/
+
+// 임시 저장 고치기의 뒤로가기 대상은 그 문서(WP-3193).
+const APPROVAL_EDIT = /^(\/approval\/documents\/\d+)\/edit$/
 
 /**
  * 탭바를 표시할 탭 루트 경로인가.
@@ -83,6 +86,8 @@ export function moduleRootFor(pathname: string): string {
   if (project) return project[1]
   const board = BOARD_SUB.exec(p)
   if (board) return board[1]
+  const approvalEdit = APPROVAL_EDIT.exec(p)
+  if (approvalEdit) return approvalEdit[1]
   const extra = EXTRA_ROOTS.find(([match]) => match(p))
   if (extra) return extra[1]
   // 그 외엔 경로가 속한 탭(상세 포함 match)의 루트로. 어느 탭에도 속하지 않으면 홈.

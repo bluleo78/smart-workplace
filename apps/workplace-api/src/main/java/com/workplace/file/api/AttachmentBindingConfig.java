@@ -1,5 +1,6 @@
 package com.workplace.file.api;
 
+import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD_POST_IMAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
@@ -84,6 +85,12 @@ public class AttachmentBindingConfig {
         dsl,
         ISSUE_BODY_IMAGE.FILE_ID,
         ISSUE_BODY_IMAGE.ISSUE_ID.isNotNull().and(ISSUE_BODY_IMAGE.DEMOTED_AT.isNull()));
+  }
+
+  /** 결재 문서 첨부(WP-3193). */
+  @Bean
+  AttachmentBindingLookup approvalDocumentAttachmentBindingLookup(DSLContext dsl) {
+    return JunctionBindingLookup.visible(dsl, APPROVAL_DOCUMENT_ATTACHMENT.FILE_ID);
   }
 
   /** 게시글 첨부(WP-3158). */

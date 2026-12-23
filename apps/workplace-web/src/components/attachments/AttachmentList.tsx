@@ -1,4 +1,5 @@
-// 게시글 첨부 목록(WP-3158). 상세(postId)는 눌러서 첨부 뷰어로 보고, 쓰기 화면(onRemove)은 뺄 수 있다
+// 첨부 줄 목록(WP-3158·WP-3193) — 게시판과 결재가 같은 줄 모양·뷰어를 쓴다. 내용 경로만 앱마다 다르다.
+// 읽는 화면(AttachmentList)은 눌러서 첨부 뷰어로 보고, 쓰는 화면(DraftAttachmentList)은 뺄 수 있다
 // — 새로 올린 파일은 저장 전까지 내용을 받을 주소가 없어 열지 않는다.
 import { Paperclip, X } from 'lucide-react'
 
@@ -9,11 +10,19 @@ import { fileViewerKey } from '@/components/viewer/viewerItems'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { formatFileSize } from '@/lib/formatters'
 import { attachmentMime } from '@/lib/mimeFromFilename'
-import type { BoardAttachment } from '@/types/board'
+
+/** 첨부 한 줄에 필요한 값 — 게시판·결재 DTO 가 같은 모양이다. */
+export interface AttachmentFile {
+  fileId: number
+  name: string
+  mimeType: string
+  sizeBytes: number
+}
 
 const ROW_CLASS = 'flex w-full min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-sm'
 
-function RowText({ file }: { file: BoardAttachment }) {
+/** 줄 안의 글 — 클립·이름(길면 줄임)·크기. */
+function RowText({ file }: { file: AttachmentFile }) {
   return (
     <>
       <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -25,9 +34,8 @@ function RowText({ file }: { file: BoardAttachment }) {
   )
 }
 
-/** 첨부 → 뷰어 항목. 게시판 API 는 내용 경로만 있다(변환·점검·드라이브 가져오기 없음). */
-function viewerItem(postId: number, file: BoardAttachment): ViewerItem {
-  const path = `/board-posts/${postId}/attachments/${file.fileId}/content`
+/** 첨부 → 뷰어 항목. 내용 경로만 있다(변환·점검·드라이브 가져오기 없음). */
+function viewerItem(file: AttachmentFile, path: string): ViewerItem {
   return {
     key: fileViewerKey(file.fileId),
     name: file.name,
@@ -38,10 +46,10 @@ function viewerItem(postId: number, file: BoardAttachment): ViewerItem {
   }
 }
 
-/** 상세의 첨부 — 열림은 주소(?preview)에 둬 뒤로 가기가 뷰어를 닫는다. */
-export function BoardAttachments({ postId, files }: { postId: number; files: BoardAttachment[] }) {
+/** 읽는 화면의 첨부 — 열림은 주소(?preview)에 둬 뒤로 가기가 뷰어를 닫는다. */
+export function AttachmentList({ files, contentPath }: { files: AttachmentFile[]; contentPath: (fileId: number) => string }) {
   const preview = useHistoryParam('preview')
-  const items = files.map((file) => viewerItem(postId, file))
+  const items = files.map((file) => viewerItem(file, contentPath(file.fileId)))
   const index = items.findIndex((item) => item.key === preview.value)
   if (files.length === 0) return null
   return (
@@ -71,13 +79,13 @@ export function BoardAttachments({ postId, files }: { postId: number; files: Boa
   )
 }
 
-/** 쓰기 화면의 첨부 — 저장할 순서 그대로, 하나씩 뺄 수 있다. */
-export function BoardDraftAttachments({ files, onRemove }: { files: BoardAttachment[]; onRemove: (fileId: number) => void }) {
+/** 쓰는 화면의 첨부 — 저장할 순서 그대로, 하나씩 뺄 수 있다. */
+export function DraftAttachmentList({ files, onRemove }: { files: AttachmentFile[]; onRemove: (fileId: number) => void }) {
   if (files.length === 0) return null
   return (
     <ul aria-label="첨부 파일" className="space-y-2">
       {files.map((file) => (
-        <li key={file.fileId} className="flex items-center gap-1">
+        <li key={file.fileId} className="flex min-w-0 items-center gap-1">
           <span className={ROW_CLASS}>
             <RowText file={file} />
           </span>

@@ -1,5 +1,6 @@
 package com.workplace.drive.repository;
 
+import static com.workplace.jooq.Tables.APPROVAL_DOCUMENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD_POST_IMAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
@@ -61,7 +62,7 @@ public class DriveQuotaRepository {
     ISSUE,
     /** 이슈챗 첨부(chat_message_attachment). */
     ISSUE_CHAT,
-    /** 채팅·홈 메시지·메일 초안 첨부 + 로컬 보낸 메일의 유일 사본 blob. */
+    /** 채팅·홈 메시지·메일 초안·결재 문서 첨부 + 로컬 보낸 메일의 유일 사본 blob. */
     OTHER_ATTACHMENTS,
     /** 어디에도 묶이지 않은 file — 올리는 중이거나 만료를 기다리는 임시 업로드. */
     UNLINKED
@@ -206,6 +207,7 @@ public class DriveQuotaRepository {
             .unionAll(tag(CHAT_MESSAGE_ATTACHMENT.FILE_ID, Kind.ISSUE_CHAT))
             .unionAll(tag(MESSAGE_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(HOME_MESSAGE_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
+            .unionAll(tag(APPROVAL_DOCUMENT_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(BOARD_POST_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(BOARD_POST_IMAGE.FILE_ID, Kind.OTHER_ATTACHMENTS))
             .unionAll(tag(MAIL_DRAFT_ATTACHMENT.FILE_ID, Kind.OTHER_ATTACHMENTS));

@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { documentPath } from '@/lib/approval/boxes'
-import { progressText } from '@/lib/approval/display'
+import { displayTitle, progressText } from '@/lib/approval/display'
 import { EMPTY_GLYPH, formatDateMonthDayPadded } from '@/lib/formatters'
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink'
 import { cn } from '@/lib/utils'
@@ -38,7 +38,7 @@ export function ApprovalDocumentTable({ documents, slug }: { documents: Approval
             <Link to={documentPath(doc.id, slug)} className="block space-y-0.5 px-3 py-2.5 hover:bg-muted/50">
               <span className="flex items-center gap-1.5">
                 {doc.urgent && <UrgentMark />}
-                <span className="truncate text-sm">{doc.title}</span>
+                <span className="truncate text-sm">{displayTitle(doc.title)}</span>
               </span>
               <span className="block truncate text-xs text-muted-foreground">
                 {doc.docNumber ?? EMPTY_GLYPH} · {doc.drafterName} · {draftedAt(doc)} · {progressText(doc)}
@@ -75,9 +75,9 @@ export function ApprovalDocumentTable({ documents, slug }: { documents: Approval
                     to={documentPath(doc.id, slug)}
                     onClick={(e) => e.stopPropagation()}
                     className={cn(ROW_ENTRY_LINK_CLASS, 'truncate')}
-                    title={doc.title}
+                    title={displayTitle(doc.title)}
                   >
-                    {doc.title}
+                    {displayTitle(doc.title)}
                   </Link>
                 </span>
               </TableCell>

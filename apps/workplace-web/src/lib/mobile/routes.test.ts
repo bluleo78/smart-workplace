@@ -25,7 +25,7 @@ describe('isTabRoot', () => {
     '/drive/spaces/5', '/drive/attachments', '/wiki/spaces/1/pages/2',
     '/settings/profile', '/settings', '/profile', '/apps/tabs',
     '/board/new', '/board/7/settings', '/board/7/write', '/board/posts/5', '/board/posts/5/edit',
-    '/approval/documents/9',
+    '/approval/documents/9', '/approval/new', '/approval/documents/9/edit',
   ])('%s 는 상세', (p) => expect(isTabRoot(p)).toBe(false))
 
   it('끝 슬래시를 무시한다', () => expect(isTabRoot('/chat/')).toBe(true))
@@ -74,6 +74,9 @@ describe('moduleRootFor', () => {
     // 결재(WP-3194) — 문서는 모듈 루트로, 함 목록은 탭 루트라 자기 자신.
     ['/approval/documents/9', '/approval'],
     ['/approval/pending', '/approval'],
+    // 새 기안·고치기(WP-3193) — 고치기는 그 문서로.
+    ['/approval/new', '/approval'],
+    ['/approval/documents/9/edit', '/approval/documents/9'],
   ])('%s → %s', (p, root) => expect(moduleRootFor(p)).toBe(root))
 })
 

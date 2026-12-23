@@ -4,8 +4,8 @@ import { Bookmark, MoreHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
+import { AttachmentList } from '@/components/attachments/AttachmentList'
 import { BoardAccessError } from '@/components/board-app/BoardAccessError'
-import { BoardAttachments } from '@/components/board-app/BoardAttachments'
 import { BoardCommentSection } from '@/components/board-app/BoardCommentSection'
 import { BoardConfirmBox } from '@/components/board-app/BoardConfirmBox'
 import { PostNoticeBadges } from '@/components/board-app/BoardPostBadges'
@@ -211,7 +211,7 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
                   </p>
                 </header>
                 <BoardPostBody boardId={post.boardId} body={post.body} mentions={post.mentions} />
-                <BoardAttachments postId={post.id} files={post.attachments} />
+                <AttachmentList files={post.attachments} contentPath={(fileId) => `/board-posts/${post.id}/attachments/${fileId}/content`} />
               </article>
               <BoardConfirmBox post={post} />
             </div>

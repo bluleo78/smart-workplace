@@ -21,6 +21,7 @@ import com.workplace.approval.dto.LineStepInput;
 import com.workplace.approval.exception.ApprovalForbiddenException;
 import com.workplace.approval.exception.ApprovalFormNotFoundException;
 import com.workplace.approval.exception.ApprovalStateException;
+import com.workplace.approval.repository.ApprovalAttachmentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository.DocumentRow;
 import com.workplace.approval.repository.ApprovalFormRepository;
@@ -54,6 +55,8 @@ public class ApprovalDocumentService {
   private final ApprovalOrgRepository orgRepository;
   private final ObjectMapper objectMapper;
   private final ApprovalSettingService settingService;
+  private final ApprovalAttachmentService attachmentService;
+  private final ApprovalAttachmentRepository attachmentRepository;
 
   /** 임시 저장 만들기 — 내용을 느슨히(모양만) 검증해 DRAFT 로 저장하고 상세를 돌려준다. */
   @Transactional
@@ -71,6 +74,7 @@ public class ApprovalDocumentService {
         repository.insertDraft(
             userId, form.id(), title, body, values, Boolean.TRUE.equals(req.urgent()), deptId);
     repository.replaceLine(id, line);
+    attachmentService.sync(id, userId, req.attachmentFileIds());
     return getDetail(userId, id);
   }
 
@@ -109,6 +113,7 @@ public class ApprovalDocumentService {
     if (line != null) {
       repository.replaceLine(id, line);
     }
+    attachmentService.sync(id, userId, req.attachmentFileIds());
     return getDetail(userId, id);
   }
 
@@ -150,6 +155,7 @@ public class ApprovalDocumentService {
         req.urgent() == null ? row.urgent() : req.urgent(),
         deptId);
     repository.replaceLine(id, line);
+    attachmentService.sync(id, userId, req.attachmentFileIds());
 
     // 지금 양식을 복사해 이후 양식을 고쳐도 문서는 그대로 두고, 번호는 같은 트랜잭션에서 내준다.
     String snapshot =
@@ -195,6 +201,7 @@ public class ApprovalDocumentService {
   public void deleteDraft(long userId, long id, Integer version) {
     loadForDraftWrite(userId, id, version);
     repository.lockVersion(id, version);
+    attachmentService.expireAll(id);
     repository.delete(id);
   }
 
@@ -247,6 +254,7 @@ public class ApprovalDocumentService {
         row.sourceDocumentId(),
         line,
         history,
+        attachmentRepository.attachments(id),
         row.version(),
         instantOrNull(row.submittedAt()),
         instantOrNull(row.completedAt()),

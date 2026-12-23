@@ -60,6 +60,45 @@ describe('useAttachmentDraft maxFiles (WP-1857)', () => {
   })
 })
 
+describe('addStaged·limitMessage (WP-3193)', () => {
+  beforeEach(() => vi.clearAllMocks())
+  const copied: PendingFile = { fileId: 90, originalName: '사본.pdf', mimeType: 'application/pdf', sizeBytes: 1 }
+
+  it('서버에서 만든 임시 파일도 올리는 중으로 보이고 같은 한도에 든다', async () => {
+    let finish!: (file: PendingFile) => void
+    const { result } = renderHook(
+      () => useAttachmentDraft(fakeUpload, { drive: false, maxFiles: 2, limitMessage: '첨부는 2개까지 할 수 있습니다' }),
+      { wrapper },
+    )
+    let adding: Promise<void> = Promise.resolve()
+    act(() => {
+      adding = result.current.addStaged(() => new Promise((resolve) => (finish = resolve)), '실패')
+    })
+    expect(result.current.uploading).toBe(true)
+    // 만드는 중인 사본 1개 + 2개 — 한도를 넘어 묶음째 거절하고, 부르는 쪽 문구를 쓴다.
+    await act(() => result.current.onFiles(mk(2)))
+    expect(toast.error).toHaveBeenCalledWith('첨부는 2개까지 할 수 있습니다', { id: 'attachment-count-limit' })
+    await act(async () => {
+      finish(copied)
+      await adding
+    })
+    expect(result.current.uploading).toBe(false)
+    expect(result.current.fileIds).toEqual([90])
+    await act(() => result.current.onFiles(mk(1)))
+    const run = vi.fn(() => Promise.resolve(copied))
+    await act(() => result.current.addStaged(run, '실패'))
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('만들지 못하면 알리고 아무것도 더하지 않는다', async () => {
+    const { result } = renderHook(() => useAttachmentDraft(fakeUpload, { drive: false }), { wrapper })
+    await act(() => result.current.addStaged(() => Promise.reject(new Error('x')), '드라이브 파일을 첨부하지 못했습니다'))
+    expect(toast.error).toHaveBeenCalledWith('드라이브 파일을 첨부하지 못했습니다')
+    expect(result.current.pending).toEqual([])
+    expect(result.current.uploading).toBe(false)
+  })
+})
+
 describe('commitSent (WP-1868)', () => {
   beforeEach(() => vi.clearAllMocks())
 
