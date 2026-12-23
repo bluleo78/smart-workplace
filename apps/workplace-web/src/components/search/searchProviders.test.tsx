@@ -73,6 +73,37 @@ describe('wiki', () => {
     })
     expect(page.next).toBe(22)
   })
+
+  // WP-3385: 상위 노트 경로 — 마지막 조각(바로 위 노트)은 좁아도 남도록 metaTail 로 따로 준다.
+  it('상위 노트가 있으면 경로를 meta 와 metaTail 로 나눈다', async () => {
+    const row = (id: number, ancestorTitles?: string[]) => ({
+      id,
+      spaceId: 3,
+      spaceName: '개발',
+      title: '회의록',
+      snippet: '…',
+      updatedAt: '2026-01-01T00:00:00Z',
+      ancestorTitles,
+    })
+    server.use(
+      http.get(`${API}/wiki/search`, () =>
+        // 넷째 행은 옛 서버 응답 — 필드 자체가 없다(JSON 직렬화에서 undefined 는 빠진다).
+        HttpResponse.json([row(1, ['로드맵', '1분기']), row(2, ['주간 회의록 12월 4주']), row(3, []), row(4), row(5, ['']), row(6, ['', '1분기']), { ...row(7, []), title: '' }]),
+      ),
+    )
+    const page = await providers().wiki.fetchPage('회의', null, 20)
+    expect(page.hits.map((h) => ({ meta: h.meta, metaTail: h.metaTail }))).toEqual([
+      { meta: '개발 › 로드맵', metaTail: '1분기' },
+      { meta: '개발', metaTail: '주간 회의록 12월 4주' },
+      { meta: '개발', metaTail: undefined },
+      { meta: '개발', metaTail: undefined },
+      // 제목 없는 상위 노트 — 사라지거나 빈칸이 되지 않고 「제목 없음」으로 보인다.
+      { meta: '개발', metaTail: '제목 없음' },
+      { meta: '개발 › 제목 없음', metaTail: '1분기' },
+      { meta: '개발', metaTail: undefined },
+    ])
+    expect(page.hits.at(-1)?.title).toBe('제목 없음')
+  })
 })
 
 describe('drive', () => {

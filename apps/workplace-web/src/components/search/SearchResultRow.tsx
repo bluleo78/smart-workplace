@@ -85,10 +85,30 @@ export function SearchResultRow({ hit, q, active, id, onPick, onHover, compact }
           <Highlighted text={hit.title} q={q} />
         </span>
         {(meta || hit.time) && (
-          <span className="flex basis-full items-center gap-1 pl-6 pt-0.5 text-xs text-muted-foreground lg:contents" data-testid="global-search-hit-meta-group">
+          /* min-w-0: 휴대폰에서 둘째 줄이 긴 경로·공간 이름의 내용 폭만큼 벌어지지 않게(WP-3385, lg 는 contents 라 영향 없다). */
+          <span
+            className="flex min-w-0 basis-full items-center gap-1 pl-6 pt-0.5 text-xs text-muted-foreground lg:contents"
+            data-testid="global-search-hit-meta-group"
+          >
             {meta && (
-              <span className="flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground lg:max-w-[55%] lg:shrink-0">
-                <span className="truncate">{meta}</span>
+              // 노트의 상위 경로는 길어지기 쉬워 40% 까지만 준다 — 55% 를 채우면 노트 제목이 먼저 잘린다(WP-3385).
+              <span
+                className={cn(
+                  'flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground lg:shrink-0',
+                  hit.metaTail ? 'lg:max-w-[40%]' : 'lg:max-w-[55%]',
+                )}
+              >
+                {hit.metaTail ? (
+                  // WP-3385: 상위 경로 — 좁으면 앞부분(meta)만 줄고 바로 위 노트 이름(꼬리)은 남는다. title 로 전체 경로를 보인다.
+                  // 꼬리가 shrink-0 인 이유: 조금이라도 줄게 두면 1px 미만으로 함께 줄어, 자리가 충분한데도 브라우저가 끝 글자를 … 로 바꾼다.
+                  // 부모 이름 하나가 줄보다 길 때만 max-w-full 이 꼬리를 경로 폭에 묶어 truncate 가 잘라낸다.
+                  <span className="flex min-w-0" title={`${meta} › ${hit.metaTail}`}>
+                    <span className="min-w-0 truncate">{meta}</span>
+                    <span className="max-w-full shrink-0 truncate whitespace-pre">{` › ${hit.metaTail}`}</span>
+                  </span>
+                ) : (
+                  <span className="truncate">{meta}</span>
+                )}
                 {tag && (
                   <>
                     <span aria-hidden>·</span>

@@ -12,7 +12,9 @@ import com.workplace.wiki.dto.WikiSearchResult;
 import com.workplace.wiki.dto.WikiSpaceResponse;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -224,6 +226,26 @@ class WikiSearchServiceTest extends IntegrationTestBase {
         u, id, new com.workplace.wiki.dto.SavePageRequest(null, "**나중 글**", cur.version(), false));
     assertThat(pageService.search(u, "처음 글", sp.id(), 50, 0)).isEmpty();
     assertThat(pageService.search(u, "나중 글", sp.id(), 50, 0)).hasSize(1);
+  }
+
+  /** 같은 제목 노트를 구분하도록 각 행이 제 상위 제목(공간 루트 → 부모 순)을 싣는다(WP-3385). 루트 직속은 빈 목록. */
+  @Test
+  void search_sameTitlePages_carryOwnAncestorTitles() {
+    long u = seedUser();
+    long space = spaceService.ensurePersonalSpace(u).id();
+    var root = pageService.create(u, space, new CreatePageRequest(null, "회의록"));
+    var week = pageService.create(u, space, new CreatePageRequest(null, "주간 회의록 12월 4주"));
+    var child = pageService.create(u, space, new CreatePageRequest(week.id(), "회의록"));
+    var grandchild = pageService.create(u, space, new CreatePageRequest(child.id(), "회의록"));
+
+    Map<Long, List<String>> paths =
+        pageService.search(u, "회의록", null, 50, 0).stream()
+            .collect(Collectors.toMap(WikiSearchResult::id, WikiSearchResult::ancestorTitles));
+
+    assertThat(paths.get(root.id())).isEmpty();
+    assertThat(paths.get(week.id())).isEmpty();
+    assertThat(paths.get(child.id())).containsExactly("주간 회의록 12월 4주");
+    assertThat(paths.get(grandchild.id())).containsExactly("주간 회의록 12월 4주", "회의록");
   }
 
   /** 검색 결과가 마지막으로 고친 사람 이름을 싣는다(WP-1701) — 고친 사람이 없으면 null. */

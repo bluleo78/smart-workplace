@@ -1,10 +1,46 @@
+import type { Page } from '@playwright/test'
+
+import { wikiSearchResult } from '../factories/wiki.factory'
 import { expect, test } from '../fixtures/auth.fixture'
+import { stubChat } from '../fixtures/mobile.fixture'
 import { measureBox } from '../fixtures/wait'
+import { mockWikiNoSpaces } from '../fixtures/wiki-mock'
 
 // global-search.spec.ts — 통합 검색 팔레트(WP-1353)의 브라우저 판정분.
 // 탭 순서·묶음·키보드 이동·최근 검색·AI 요청 같은 동작은 vitest(src/components/search/SearchPalette.test.tsx)가 지킨다.
 // 여기서는 jsdom 이 잴 수 없는 기하(트리거와 페이지 헤더 버튼이 겹치지 않음, 팔레트 폭·가운데)와
 // 실제 키보드 입력(「/」 단축키, 입력 중 「/」 무시, Esc)만 본다. 한 글자·빈 입력은 요청을 보내지 않으므로 검색 API 모킹이 필요 없다.
+
+/**
+ * 모든 검색 제공자(searchProviders)의 URL 에 성공한 0건 응답을 준다 — 검색 API 가 실패하면 결과 없음이 아닌 「다시 시도」가 나온다.
+ * 특정 앱의 결과가 필요하면 이 뒤에 page.route 를 걸어 덮어쓴다(나중에 건 것이 이긴다).
+ */
+async function mockEmptySearch(page: Page) {
+  // 페이지형 응답은 앱마다 모양이 달라(items·content) 두 모양을 함께 담은 빈 페이지를 준다. 목록형은 빈 배열.
+  const emptyPage = { items: [], content: [], hasMore: false, nextCursor: null, truncated: false, page: 0, size: 20, totalElements: 0, totalPages: 0 }
+  const emptyBodies: Record<string, unknown> = {
+    '/messaging/channels': [],
+    '/messaging/channels/discover': [],
+    '/messaging/dms': [],
+    '/wiki/search': [],
+    '/search/messages': emptyPage,
+    '/search/mail': emptyPage,
+    '/search/drive': emptyPage,
+    '/search/ai-conversations': emptyPage,
+    '/me/issues': emptyPage,
+    '/contacts': emptyPage,
+    '/calendar/events/search': emptyPage,
+    '/projects': emptyPage,
+  }
+  const apiPath = (url: URL) => url.pathname.replace(/^.*\/api\/v1/, '')
+  await page.route(
+    (url) => apiPath(url) in emptyBodies,
+    (route) => {
+      const body = emptyBodies[apiPath(new URL(route.request().url()))]
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    },
+  )
+}
 
 for (const width of [1024, 1280]) {
   test(`${width}px 에서 검색 트리거는 페이지 헤더 버튼과 겹치지 않고 팔레트는 폭 680px 이하로 가운데 선다`, { tag: '@layout' }, async ({
@@ -197,33 +233,9 @@ test(
   { tag: '@layout' },
   async ({ authenticatedPage: page }) => {
     // WP-3246 — 공백 없는 긴 검색어가 overflow:hidden 팔레트 밖으로 넘쳐 문구 끝(「맞는 것이 없습니다」)이 잘리던 결함.
-    // jsdom 은 넘침(scrollWidth·박스 폭)을 못 재므로 브라우저로 본다. 검색 API 가 실패하면 결과 없음이 아닌 「다시 시도」가 나오므로
-    // 각 제공자(searchProviders)가 치는 URL 에 성공한 0건 응답을 준다.
+    // jsdom 은 넘침(scrollWidth·박스 폭)을 못 재므로 브라우저로 본다.
     await page.setViewportSize({ width: 1280, height: 800 })
-    // 페이지형 응답은 앱마다 모양이 달라(items·content) 두 모양을 함께 담은 빈 페이지를 준다. 목록형은 빈 배열.
-    const emptyPage = { items: [], content: [], hasMore: false, nextCursor: null, truncated: false, page: 0, size: 20, totalElements: 0, totalPages: 0 }
-    const emptyBodies: Record<string, unknown> = {
-      '/messaging/channels': [],
-      '/messaging/channels/discover': [],
-      '/messaging/dms': [],
-      '/wiki/search': [],
-      '/search/messages': emptyPage,
-      '/search/mail': emptyPage,
-      '/search/drive': emptyPage,
-      '/search/ai-conversations': emptyPage,
-      '/me/issues': emptyPage,
-      '/contacts': emptyPage,
-      '/calendar/events/search': emptyPage,
-      '/projects': emptyPage,
-    }
-    const apiPath = (url: URL) => url.pathname.replace(/^.*\/api\/v1/, '')
-    await page.route(
-      (url) => apiPath(url) in emptyBodies,
-      (route) => {
-        const body = emptyBodies[apiPath(new URL(route.request().url()))]
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-      },
-    )
+    await mockEmptySearch(page)
     await page.goto('/')
     await page.getByTestId('global-search-toggle').click()
     const palette = page.getByTestId('global-search')
@@ -250,3 +262,60 @@ test(
     await expectWrapped(page.getByTestId('global-search-empty').locator('p'))
   },
 )
+
+// WP-3385 — 말줄임이 어느 조각에서 일어나는지와 줄의 넘침은 jsdom 이 잴 수 없어 브라우저로 본다.
+for (const width of [1280, 390]) {
+  test(`${width}px 에서 노트 결과의 긴 경로는 바로 위 노트 이름을 남기고 줄 안에서 줄어든다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await stubChat(page)
+    await mockWikiNoSpaces(page, 999)
+    await mockEmptySearch(page)
+    const ancestors = ['제품 기획팀 2026년 하반기 운영 자료', '고객사별 정기 미팅과 후속 조치 모음', '아이에이클라우드']
+    const longParent = '가'.repeat(80)
+    await page.route(
+      (url) => url.pathname === '/api/v1/wiki/search',
+      (route) =>
+        route.fulfill({
+          json: [
+            wikiSearchResult({ id: 101, title: '회의록', ancestorTitles: ancestors }),
+            wikiSearchResult({ id: 102, title: '회의록', ancestorTitles: [longParent] }),
+          ],
+        }),
+    )
+    await page.goto('/wiki')
+    // 휴대폰 셸에는 상단 트리거가 없어 헤더 🔍 로 연다 — 둘 다 노트 탭에서 시작한다.
+    await page.getByTestId(width < 1024 ? 'mobile-search-button' : 'global-search-toggle').click()
+    await page.getByTestId('global-search-input').fill('회의')
+    const palette = page.getByTestId('global-search')
+
+    const row = page.getByTestId('global-search-hit-wiki:101')
+    const path = row.getByTitle(['팀 위키', ...ancestors].join(' › '))
+    await expect(path).toBeVisible()
+    const head = path.locator(':scope > span').first()
+    const tail = path.locator(':scope > span').last()
+    await expect(async () => {
+      // 앞부분은 줄어들고, 바로 위 노트 이름은 잘리지 않는다.
+      expect(await head.evaluate((el) => el.scrollWidth - el.clientWidth), '앞부분이 줄지 않았다').toBeGreaterThan(0)
+      // 꼬리는 소수점으로 잰다 — scrollWidth·clientWidth 는 정수라, 1px 미만으로 줄어 끝 글자가 … 로 바뀐 것을 놓친다.
+      // 허용 오차 0.02px 는 배치 단위(1/64px ≒ 0.016px)의 반올림만 받아 준다.
+      const clipped = await tail.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return range.getBoundingClientRect().width - el.getBoundingClientRect().width
+      })
+      expect(clipped, '바로 위 노트 이름이 잘렸다').toBeLessThanOrEqual(0.02)
+    }).toPass()
+
+    // 부모 이름 하나가 줄보다 길어도 줄과 경로가 팔레트 밖으로 넘치지 않는다.
+    const longRow = page.getByTestId('global-search-hit-wiki:102')
+    const longPath = longRow.getByTitle(`팀 위키 › ${longParent}`)
+    await expect(async () => {
+      const p = await measureBox(palette, 'global-search')
+      for (const [name, el] of [['행', longRow], ['경로', longPath]] as const) {
+        const box = await measureBox(el, name)
+        expect(box.x + box.width, `${name} 오른쪽 끝이 팔레트 밖`).toBeLessThanOrEqual(p.x + p.width + 1)
+      }
+      expect(await longRow.evaluate((el) => el.scrollWidth - el.clientWidth), '행 내용이 넘친다').toBeLessThanOrEqual(0)
+    }).toPass()
+  })
+}
