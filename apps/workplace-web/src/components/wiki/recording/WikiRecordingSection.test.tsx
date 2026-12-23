@@ -63,6 +63,7 @@ async function playRow(user: ReturnType<typeof renderScreen>['user'], id: number
   await (await findRow(id)).findByRole('button', { name: '일시 정지' })
 }
 const audioEl = () => document.querySelector('audio') as HTMLAudioElement
+const slider = (id: number) => row(id).getByRole('slider', { name: '재생 위치' })
 
 beforeEach(() => {
   mockUploads = []
@@ -70,8 +71,15 @@ beforeEach(() => {
   server.use(
     http.get(`${API}/pages/${PAGE}/minutes`, () => HttpResponse.json(wikiMinutes())),
   )
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  // 진짜 요소처럼 paused 가 재생·정지를 따라간다 — 재생기가 pause 이벤트 때 정말 멈췄는지를 이 값으로 가른다(WP-3299).
+  let paused = true
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {
+    paused = false
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {
+    paused = true
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(() => paused)
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -513,15 +521,14 @@ describe('WikiRecordingSection', () => {
     const secondUrl = () => HttpResponse.json({ url: '/api/v1/public/wiki/recordings/play/second', expiresAt: '2026-12-23T00:00:00Z' })
     const secondFails = () => HttpResponse.json({}, { status: 500 })
     /** 녹음 2의 응답을 release() 를 부를 때까지 붙잡는다. */
-    function heldSecond() {
+    function heldSecond(response: () => Response = secondUrl) {
       const { promise, release } = gate()
       const respond = async () => {
         await promise
-        return secondUrl()
+        return response()
       }
       return { respond, release }
     }
-    const slider = (id: number) => row(id).getByRole('slider', { name: '재생 위치' })
 
     test('다른 녹음의 주소를 받는 동안 앞 소리를 멈추고, 앞 소리의 위치를 새 막대에 쓰지 않는다', async () => {
       const held = heldSecond()
@@ -611,6 +618,17 @@ describe('WikiRecordingSection', () => {
       await waitFor(() => expect(queryClient.isFetching()).toBe(0))
       expect(audio.src).toContain('/play/token1')
     })
+
+    test('주소를 받는 중에 화면을 떠나면 늦게 온 실패를 알리지 않는다', async () => {
+      const toastError = vi.spyOn(toast, 'error')
+      const held = heldSecond(secondFails)
+      const { user, unmount, queryClient } = await playFirst(held.respond)
+      await user.click(row(2).getByRole('button', { name: '재생' }))
+      unmount()
+      held.release()
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+      expect(toastError).not.toHaveBeenCalled()
+    })
   })
 
   describe('소리 오류 뒤 다시 누르기', () => {
@@ -664,6 +682,153 @@ describe('WikiRecordingSection', () => {
       await playRow(user, 1)
       expect(pb.calls).toEqual([1])
       expect(audioEl().currentTime).toBe(300)
+    })
+
+    /** 소리 오류를 내고 새 주소 tokenN 이 물려 재생이 시작될 때까지 기다린다. */
+    async function errorToToken(n: number) {
+      fireEvent.error(audioEl())
+      await waitFor(() => expect(audioEl().src).toContain(`/play/token${n}`))
+      await (await findRow(1)).findByRole('button', { name: '일시 정지' })
+    }
+    /** 재생이 시작돼 sec 초 자리까지 나아간 것처럼 이벤트를 낸다. */
+    function playedTo(sec: number) {
+      fireEvent.playing(audioEl())
+      audioEl().currentTime = sec
+      fireEvent.timeUpdate(audioEl())
+    }
+
+    test('재생 중에 깨지는 순간 브라우저가 이미 멈춘 것으로 알려도 새 주소로 잇는다', async () => {
+      const { pb } = await playToError()
+      // Chrome 은 네트워크 오류로 깨지면 error 를 처리하는 도중에 paused 를 true 로 바꾼다.
+      audioEl().pause()
+      await errorToToken(2)
+      expect(audioEl().currentTime).toBe(300)
+      expect(pb.calls).toHaveLength(2)
+    })
+
+    test('미디어 키처럼 단추 밖에서 멈춘 녹음도 소리 오류가 나면 저절로 재생하지 않는다', async () => {
+      const { pb, queryClient } = await playToError()
+      audioEl().pause()
+      fireEvent.pause(audioEl())
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(1)
+    })
+
+    test('브라우저가 자동 재생을 막은 녹음은 소리 오류가 나도 다시 받지 않는다', async () => {
+      const { pb, user, queryClient } = await playToError()
+      vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException('막힘', 'NotAllowedError'))
+      fireEvent.error(audioEl())
+      await waitFor(() => expect(audioEl().src).toContain('/play/token2'))
+      await (await findRow(1)).findByRole('button', { name: '재생' })
+      fireEvent.change(slider(1), { target: { value: '600000' } })
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+      await user.click(row(1).getByRole('button', { name: '재생' }))
+      await waitFor(() => expect(audioEl().src).toContain('/play/token3'))
+    })
+
+    test('미디어 키로 멈췄다가 미디어 키로 다시 튼 녹음은 깨지면 새 주소로 잇는다', async () => {
+      const { pb } = await playToError()
+      audioEl().pause()
+      fireEvent.pause(audioEl())
+      // 단추를 거치지 않은 재생 — 요소가 스스로 다시 돌고 playing 만 알린다.
+      await audioEl().play()
+      fireEvent.playing(audioEl())
+      await errorToToken(2)
+      expect(pb.calls).toHaveLength(2)
+    })
+
+    test('이미 올려 둔 녹음을 다시 틀 때 브라우저가 막았으면 소리 오류가 나도 다시 받지 않는다', async () => {
+      const { user, pb, queryClient } = await playToError()
+      await user.click(row(1).getByRole('button', { name: '일시 정지' }))
+      vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException('막힘', 'NotAllowedError'))
+      await user.click(row(1).getByRole('button', { name: '재생' }))
+      await row(1).findByRole('button', { name: '재생' })
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(1)
+    })
+
+    test('일시 정지한 녹음은 소리 오류가 나도 저절로 재생하지 않고, 다시 누르면 새 주소로 그 자리에서 잇는다', async () => {
+      const { user, pb, queryClient } = await playToError()
+      await user.click(row(1).getByRole('button', { name: '일시 정지' }))
+      fireEvent.change(slider(1), { target: { value: '600000' } })
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toEqual([1])
+      expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+      expect(slider(1)).toHaveValue('600000')
+      await playRow(user, 1)
+      expect(audioEl().src).toContain('/play/token2')
+      expect(audioEl().currentTime).toBe(600)
+    })
+
+    test('새 주소를 물린 뒤 멈췄으면 그 소리가 깨져도 다시 받지 않는다', async () => {
+      const { user, pb, queryClient } = await playToError()
+      await errorToToken(2)
+      await user.click(row(1).getByRole('button', { name: '일시 정지' }))
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+    })
+
+    test('같은 자리에서 거듭 깨지면 재생이 잠깐 시작됐어도 한 번만 다시 받고 멈춘다', async () => {
+      const { pb, queryClient } = await playToError()
+      await errorToToken(2)
+      playedTo(302)
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+      expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    })
+
+    test('다시 받은 뒤 5초 넘게 들었으면 또 깨져도 다시 받는다', async () => {
+      await playToError()
+      await errorToToken(2)
+      playedTo(306)
+      await errorToToken(3)
+      expect(audioEl().currentTime).toBe(306)
+    })
+
+    test('거듭 깨져 멈춘 뒤 막대를 옮기고 다시 누르면 옮긴 자리에서 한 번 더 다시 받는다', async () => {
+      const { user } = await playToError()
+      await errorToToken(2)
+      fireEvent.error(audioEl())
+      fireEvent.change(slider(1), { target: { value: '600000' } })
+      await playRow(user, 1)
+      expect(audioEl().src).toContain('/play/token3')
+      expect(audioEl().currentTime).toBe(600)
+      await errorToToken(4)
+    })
+
+    test('다시 받은 뒤 재생 중에 막대를 옮겼으면 깨졌을 때 다시 받는다', async () => {
+      await playToError()
+      await errorToToken(2)
+      fireEvent.playing(audioEl())
+      fireEvent.change(slider(1), { target: { value: '60000' } })
+      await errorToToken(3)
+      expect(audioEl().currentTime).toBe(60)
+    })
+
+    test('다시 받은 뒤 5초 넘게 들어 표시가 풀렸어도 일시 정지한 녹음은 다시 받지 않는다', async () => {
+      const { user, pb, queryClient } = await playToError()
+      await errorToToken(2)
+      playedTo(306)
+      await user.click(row(1).getByRole('button', { name: '일시 정지' }))
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
+    })
+
+    test('다시 받은 뒤 위치가 0 으로 보이는 것만으로는 다시 받기를 또 허용하지 않는다', async () => {
+      const { pb, queryClient } = await playToError()
+      await errorToToken(2)
+      playedTo(0)
+      fireEvent.error(audioEl())
+      expect(queryClient.isFetching()).toBe(0)
+      expect(pb.calls).toHaveLength(2)
     })
   })
 
@@ -859,10 +1024,14 @@ describe('WikiRecordingSection', () => {
     const EXPIRED = { audioDeletedAt: '2026-12-01T00:00:00Z' }
     const line = async (text: string) => (await screen.findByText(text)).closest('li') as HTMLLIElement
 
-    /** 첫 요청은 first, 그 뒤 요청은 later 를 주는 목록 — 캐시가 서버보다 늦은 상황을 만든다. */
-    function changingList(first: Recording[], later: Recording[]) {
+    /** 첫 요청은 first, 그 뒤 요청은 later 를 주는 목록 — 캐시가 서버보다 늦은 상황을 만든다. hold 를 주면 그 뒤 요청의 응답을 풀릴 때까지 붙잡는다. */
+    function changingList(first: Recording[], later: Recording[], hold?: Promise<void>) {
       const count = { lists: 0 }
-      const h = listHandler(() => (++count.lists > 1 ? later : first))
+      const h = http.get(`${API}/pages/${PAGE}/recordings`, async () => {
+        const items = ++count.lists > 1 ? later : first
+        if (items === later) await hold
+        return HttpResponse.json({ usable: true, items })
+      })
       return { h, count }
     }
 
@@ -1043,6 +1212,180 @@ describe('WikiRecordingSection', () => {
       await settle()
       expect(play).not.toHaveBeenCalled()
       for (const id of [1, 3]) expect(row(id).getByRole('button', { name: '재생' })).toBeInTheDocument()
+    })
+
+    test('사람이 누른 재생의 주소를 받는 중에 소리 없는 녹음을 열어도 그 재생은 이어진다', async () => {
+      const g = gate()
+      const { handle, user } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1), rec(2, EXPIRED)]),
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            await g.wait
+            return playUrl()
+          }),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      g.release()
+      await waitFor(() => expect(audioEl().src).toContain('/play/late'))
+      await (await findRow(1)).findByRole('button', { name: '일시 정지' })
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+    })
+
+    test('앞 근거를 기다리다 사람이 다른 녹음을 눌렀으면, 소리 없는 녹음을 열어도 사람의 재생을 지킨다', async () => {
+      const g = gate()
+      const { handle, user } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1), rec(2, EXPIRED), rec(3)]),
+          http.post(`${API}/recordings/1/playback-url`, playUrl),
+          http.post(`${API}/recordings/3/playback-url`, async () => {
+            await g.wait
+            return playUrl()
+          }),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1000)
+      await user.click(row(3).getByRole('button', { name: '재생' }))
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      g.release()
+      await (await findRow(3)).findByRole('button', { name: '일시 정지' })
+    })
+
+    test('사람이 막대로 낸 재생이 409 로 돌아와도, 그 사이 연 근거의 강조를 뺏지 않는다', async () => {
+      const g = gate()
+      let asked = 0
+      const list = changingList([rec(1), rec(2, EXPIRED)], [rec(1, EXPIRED), rec(2, EXPIRED)])
+      const { handle } = renderWithHandle({
+        handlers: [
+          list.h,
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            asked++
+            await g.wait
+            return deletedAudio()
+          }),
+          utterancesOf(1, '첫 녹음 줄'),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      fireEvent.change(slider(1), { target: { value: '1000' } })
+      await waitFor(() => expect(asked).toBe(1))
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      g.release()
+      await waitFor(() => expect(row(1).getByText('소리 보관 기간 만료')).toBeInTheDocument())
+      await settle()
+      expect(screen.queryByTestId('recording-transcript-1')).toBeNull()
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+    })
+
+    test('근거를 연 뒤 듣던 녹음의 소리가 지워져 다시 받기가 409 여도 강조를 뺏지 않는다', async () => {
+      let asked = 0
+      const list = changingList([rec(1), rec(2, EXPIRED)], [rec(1, EXPIRED), rec(2, EXPIRED)])
+      const { handle } = renderWithHandle({
+        handlers: [
+          list.h,
+          http.post(`${API}/recordings/1/playback-url`, () => (++asked === 1 ? playUrl() : deletedAudio())),
+          utterancesOf(1, '첫 녹음 줄'),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      fireEvent.change(slider(1), { target: { value: '1000' } })
+      await row(1).findByRole('button', { name: '일시 정지' })
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      fireEvent.error(audioEl())
+      await waitFor(() => expect(row(1).getByText('소리 보관 기간 만료')).toBeInTheDocument())
+      await settle()
+      expect(asked).toBe(2)
+      expect(screen.queryByTestId('recording-transcript-1')).toBeNull()
+    })
+
+    test('409 뒤 목록을 받는 사이 다른 근거가 전문을 열었으면 강조를 뺏지 않는다', async () => {
+      const url = gate()
+      const lists = gate()
+      let asked = 0
+      const list = changingList([rec(1)], [rec(1, EXPIRED), rec(3, EXPIRED)], lists.wait)
+      const { handle } = renderWithHandle({
+        handlers: [
+          list.h,
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            asked++
+            await url.wait
+            return deletedAudio()
+          }),
+          utterancesOf(1, '첫 녹음 줄'),
+          utterancesOf(3, '셋째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      fireEvent.change(slider(1), { target: { value: '1000' } })
+      await waitFor(() => expect(asked).toBe(1))
+      handle.current?.openAt(3, 1000)
+      await waitFor(() => expect(list.count.lists).toBe(2))
+      url.release()
+      await settle()
+      lists.release()
+      expect(await line('셋째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      await settle()
+      // 앞 녹음의 전문이 먼저 펼쳐질 수는 있어도 강조는 나중에 연 근거에 남는다.
+      expect(await line('셋째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      expect(document.querySelectorAll('[aria-current="true"]')).toHaveLength(1)
+    })
+
+    test('목록을 받는 사이 듣던 소리가 깨져 주소를 다시 받아도 그 근거는 열린다', async () => {
+      const g = gate()
+      const list = changingList([rec(1)], [rec(1), rec(3, EXPIRED)], g.wait)
+      const { handle, user } = renderWithHandle({
+        handlers: [
+          list.h,
+          http.post(`${API}/recordings/1/playback-url`, playUrl),
+          utterancesOf(3, '셋째 녹음 줄'),
+        ],
+      })
+      await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+      await row(1).findByRole('button', { name: '일시 정지' })
+      handle.current?.openAt(3, 1000)
+      await waitFor(() => expect(list.count.lists).toBe(2))
+      fireEvent.error(audioEl())
+      await row(1).findByRole('button', { name: '일시 정지' })
+      g.release()
+      expect(await line('셋째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+    })
+
+    test('근거로 튼 소리가 깨져 주소를 다시 받는 중에 소리 없는 녹음을 열면 그 소리를 다시 내지 않는다', async () => {
+      const g = gate()
+      let asked = 0
+      const { handle } = renderWithHandle({
+        handlers: [
+          listHandler(() => [rec(1), rec(2, EXPIRED)]),
+          http.post(`${API}/recordings/1/playback-url`, async () => {
+            if (++asked > 1) await g.wait
+            return playUrl()
+          }),
+          utterancesOf(2, '둘째 녹음 줄'),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      handle.current?.openAt(1, 1000)
+      await row(1).findByRole('button', { name: '일시 정지' })
+      const play = vi.mocked(HTMLMediaElement.prototype.play)
+      play.mockClear()
+      fireEvent.error(audioEl())
+      await waitFor(() => expect(asked).toBe(2))
+      handle.current?.openAt(2, 1000)
+      expect(await line('둘째 녹음 줄')).toHaveAttribute('aria-current', 'true')
+      g.release()
+      await settle()
+      expect(play).not.toHaveBeenCalled()
+      expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
     })
 
     test('409 뒤 목록을 받는 사이 사람이 다른 녹음을 재생하면 전문을 펼치지 않는다', async () => {
