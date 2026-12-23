@@ -194,6 +194,9 @@ function useDriveScreenContext(input: {
   useRegisterAiScreenContext(ctx)
 }
 
+/** 이동·복사 창을 연 시점의 폴더(null=루트)와 그 경로(WP-3315). */
+type PickerOrigin = { folderId: number | null; trail: DriveFolderPathSegment[] }
+
 /** 폴더 브라우저 — 브레드크럼 + 이 폴더 거르기(WP-1356) + 폴더·파일 목록 + 업로드/새폴더/이름변경/삭제/미리보기/다운로드.
  *  spaceId prop 이 오면 임베드(드로워) 모드 — 폴더 탐색은 드로워 안 `?filesFolder` 키(풀페이지 folderId 와 별도, push)로 보관한다(WP-207).
  *  미지정 시 URL(useParams/useSearchParams) 로 구동하는 풀페이지 모드. */
@@ -258,7 +261,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const actualItems = itemsQuery.isPlaceholderData ? EMPTY_ITEMS : items
   const fileInput = useRef<HTMLInputElement>(null)
   const [picker, setPicker] = useState<
-    { mode: 'move' | 'copy'; kind: 'file' | 'folder'; id: number; name: string } | null
+    (PickerOrigin & { mode: 'move' | 'copy'; kind: 'file' | 'folder'; id: number; name: string; mimeType?: string }) | null
   >(null)
   // 미리보기 = URL ?preview=<드라이브 파일 id>(시스템 뒤로가기로 닫힘, WP-208). 단건 조회 API 가 없어
   // 현재 폴더 목록에서 찾고, 재조회·placeholder 로 잠깐 빠져도 깜빡이지 않게 마지막으로 연 파일을 기억한다.
@@ -318,7 +321,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // #82: 멀티셀렉트 상태 — 선택된 파일/폴더 id 집합 + 벌크 이동 picker 가시성.
   const [selFiles, setSelFiles] = useState<Set<number>>(new Set())
   const [selFolders, setSelFolders] = useState<Set<number>>(new Set())
-  const [bulkPicker, setBulkPicker] = useState(false)
+  const [bulkPicker, setBulkPicker] = useState<
+    // 요청 본문은 창을 연 시점의 선택 — 창이 열린 채 뒤로 가면 선택이 비워지므로 함께 담는다(WP-3315).
+    (PickerOrigin & { body: ReturnType<typeof selectionBody> }) | null
+  >(null)
 
   // 폴더/공간 변경 시 선택 초기화 — stale 선택이 벌크 작업에 섞이지 않도록(기존 reload effect 의 동작 유지).
   // effect 대신 렌더 중 state 조정 패턴으로 이전 위치와 비교해 바뀌었을 때만 비운다.
@@ -330,6 +336,15 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setSelFolders(new Set())
     // 거르기도 지금 폴더에 대한 것이라 폴더·공간을 옮기면 비운다(WP-1356).
     setNameFilter('')
+  }
+
+  // 이동·복사 창은 연 공간의 항목 id 를 들고 있다 — 페이지는 공간별 key 가 없어 창이 남으면(뒤로 가기) 다른 공간의
+  // 이름·요청으로 앞 공간 항목을 옮기게 되므로, 공간이 바뀌면 닫는다(WP-3315). sid 는 NaN 일 수 있어 validSid 로 비교한다.
+  const [pickerSpaceId, setPickerSpaceId] = useState(validSid)
+  if (pickerSpaceId !== validSid) {
+    setPickerSpaceId(validSid)
+    setPicker(null)
+    setBulkPicker(null)
   }
 
   // 스페이스 전환은 사이드바 링크가 search 를 새로 써 ?view 가 함께 빠진다 — 휴지통이 다른 공간으로 따라가지 않는다(WP-208).
@@ -489,6 +504,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }
   }, [folderId])
 
+  // 창을 연 시점의 위치(WP-3315) — 창이 열린 채 폴더가 바뀌어도(뒤로 가기) 처음 경로와 「지금 위치」 판정이 어긋나지 않게 상태에 함께 담는다.
+  // 위치는 대상 항목이 놓인 폴더(parentId)다 — 폴더 전환 중에는 이전 폴더의 행이 남아 주소의 folderId 와 다를 수 있다.
+  // 조상 경로는 그 폴더의 것일 때만 쓴다(로드 전·다른 폴더 것이면 루트에서 연다).
+  const pickerOriginOf = (parentId: number | null): PickerOrigin => ({
+    folderId: parentId,
+    trail: crumbs.at(-1)?.id === parentId ? crumbs : [],
+  })
+
   // WP-54: 드라이브 화면 컨텍스트 등록(early return 전 — 훅 순서 보장).
   useDriveScreenContext({
     embedded,
@@ -645,7 +668,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           <button
             type="button"
             data-testid="bulk-move"
-            onClick={() => setBulkPicker(true)}
+            onClick={openBulkPicker}
             disabled={!!space?.archived}
             className={cn(btn, 'ml-auto')}
           >
@@ -711,8 +734,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         starAction('FOLDER', f.id, f.starred),
         { key: 'share', label: '공유 링크', icon: <Link2 />, onSelect: () => setShareTarget({ kind: 'folder', id: f.id, name: f.name }), disabled: off.share },
         { key: 'rename', label: '이름 변경', icon: <Pencil />, onSelect: () => onRenameFolder(f.id, f.name), disabled: off.rename },
-        { key: 'move', label: '이동', icon: <FolderInput />, onSelect: () => setPicker({ mode: 'move', kind: 'folder', id: f.id, name: f.name }), disabled: off.move },
-        { key: 'copy', label: '복사', icon: <Copy />, onSelect: () => setPicker({ mode: 'copy', kind: 'folder', id: f.id, name: f.name }), disabled: off.copy },
+        { key: 'move', label: '이동', icon: <FolderInput />, onSelect: () => setPicker({ ...pickerOriginOf(f.parentId), mode: 'move', kind: 'folder', id: f.id, name: f.name }), disabled: off.move },
+        { key: 'copy', label: '복사', icon: <Copy />, onSelect: () => setPicker({ ...pickerOriginOf(f.parentId), mode: 'copy', kind: 'folder', id: f.id, name: f.name }), disabled: off.copy },
         { key: 'delete', label: '삭제', icon: <Trash2 />, onSelect: () => onDeleteFolder(f.id), disabled: off.delete, destructive: true },
       ], readOnlyRole)
     }
@@ -725,8 +748,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       starAction('FILE', f.id, f.starred),
       { key: 'share', label: '공유 링크', icon: <Link2 />, onSelect: () => setShareTarget({ kind: 'file', id: f.id, name: f.name }), disabled: off.share },
       { key: 'rename', label: '이름 변경', icon: <Pencil />, onSelect: () => setRenameFile(f), disabled: off.rename },
-      { key: 'move', label: '이동', icon: <FolderInput />, onSelect: () => setPicker({ mode: 'move', kind: 'file', id: f.id, name: f.name }), disabled: off.move },
-      { key: 'copy', label: '복사', icon: <Copy />, onSelect: () => setPicker({ mode: 'copy', kind: 'file', id: f.id, name: f.name }), disabled: off.copy },
+      { key: 'move', label: '이동', icon: <FolderInput />, onSelect: () => setPicker({ ...pickerOriginOf(f.folderId), mode: 'move', kind: 'file', id: f.id, name: f.name, mimeType: f.mimeType }), disabled: off.move },
+      { key: 'copy', label: '복사', icon: <Copy />, onSelect: () => setPicker({ ...pickerOriginOf(f.folderId), mode: 'copy', kind: 'file', id: f.id, name: f.name, mimeType: f.mimeType }), disabled: off.copy },
       { key: 'versions', label: '버전 이력', icon: <History />, onSelect: () => setVersionFile(f), disabled: off.versions },
       { key: 'delete', label: '삭제', icon: <Trash2 />, onSelect: () => onDeleteFile(f.id), disabled: off.delete, destructive: true },
     ], readOnlyRole)
@@ -874,7 +897,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   async function onPickTarget(targetId: number | null, _spaceId: number, path: string[]) {
     if (!picker) return
     const { mode, kind, id } = picker
-    let ok = false
     try {
       if (kind === 'file') {
         if (mode === 'move') await driveApi.moveFile(id, targetId)
@@ -883,7 +905,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         if (mode === 'move') await driveApi.moveFolder(id, targetId)
         else await driveApi.copyFolder(id, targetId)
       }
-      ok = true
       // WP-2519: 창으로 옮긴 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
       // 복사는 원본이 그대로라 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
       if (mode === 'move' && dragMoveOverlaps({ fileIds: kind === 'file' ? [id] : [], folderIds: kind === 'folder' ? [id] : [] })) {
@@ -896,16 +917,24 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     } catch (e) {
       // 표준 토스트로 통일(기존 window.alert 대체) — 다른 mutation 과 피드백 일관성 확보.
       handleApiError(e, '이동/복사할 수 없는 위치입니다.')
-    } finally {
-      setPicker(null)
-      await reloadAndClear()
-      if (ok) restoreFocusToList()
+      // 실패하면 창을 둬 다른 위치를 고를 수 있게 하고, 목록만 다시 불러온다(선택 유지).
+      await reload()
+      return
     }
+    // 요청 중에 닫고 새로 연 창은 닫지 않는다.
+    setPicker((p) => (p === picker ? null : p))
+    await reloadAndClear()
+    restoreFocusToList()
   }
 
   // #82: 벌크 작업 공통 선택 body 생성.
   function selectionBody() {
     return { fileIds: [...visibleSelFiles], folderIds: [...visibleSelFolders] }
+  }
+
+  // 일괄 이동 창 열기 — 위치·본문을 지금 선택으로 굳힌다.
+  function openBulkPicker() {
+    setBulkPicker({ ...pickerOriginOf(folderId ?? null), body: selectionBody() })
   }
 
   async function onBulkZip() {
@@ -959,19 +988,36 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   }
 
   async function onBulkMoveTarget(targetId: number | null, _spaceId: number, path: string[]) {
-    // 개수는 호출 시점 선택 수 — 재조회 뒤엔 옮겨진 항목이 선택에서 빠져 0 이 된다.
-    const count = selCount
-    const body = selectionBody()
-    const ok = await moveItems(body, targetId)
-    // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
-    // WP-2519: 일괄 이동한 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 실패하면 그대로 둔다.
-    if (ok) {
+    if (!bulkPicker) return
+    // 본문은 창을 연 시점의 선택 — 그사이 뒤로 가기로 화면 선택이 비어도 그대로 옮긴다.
+    let { body } = bulkPicker
+    // 연 폴더를 그대로 보고 있고 지금 목록을 믿을 수 있으면, 그사이 지워졌거나 옮겨진 항목은 뺀다 — 남겨 두면
+    // 이동 전체가 실패하거나 다른 폴더에서 항목을 끌어온다. 전환 중·미로드 목록으로는 판정하지 않는다.
+    if ((folderId ?? null) === bulkPicker.folderId && itemsQuery.data && !itemsQuery.isPlaceholderData) {
+      const liveFiles = new Set(actualItems.files.map((f) => f.id))
+      const liveFolders = new Set(actualItems.folders.map((f) => f.id))
+      body = {
+        fileIds: body.fileIds.filter((id) => liveFiles.has(id)),
+        folderIds: body.folderIds.filter((id) => liveFolders.has(id)),
+      }
+    }
+    const count = body.fileIds.length + body.folderIds.length
+    if (count === 0) {
+      toast.message('옮길 항목이 이미 삭제되었거나 다른 곳으로 옮겨졌습니다.')
+    } else {
+      // 실패하면 창과 선택을 두고 목록만 다시 불러온다 — 다시 확정하면 새 목록으로 거른다.
+      if (!(await moveItems(body, targetId))) {
+        await reload()
+        return
+      }
+      // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
+      // WP-2519: 일괄 이동한 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
       if (dragMoveOverlaps(body)) toast.dismiss(DRAG_MOVE_TOAST_ID)
       toast.success(moveToastMessage(count, pickedTargetName(path)))
     }
-    setBulkPicker(false)
+    setBulkPicker((p) => (p === bulkPicker ? null : p))
     await reloadAndClear()
-    if (ok) restoreFocusToList()
+    restoreFocusToList()
   }
 
   // WP-364: 끌어 옮기기 묶음 — 잡은 행이 선택돼 있으면 보이는 선택 전체(폴더 먼저), 아니면 그 항목 하나.
@@ -1155,7 +1201,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           <button
             type="button"
             data-testid="bulk-move"
-            onClick={() => setBulkPicker(true)}
+            onClick={openBulkPicker}
             disabled={!!space?.archived}
             className={cn(BULK_TOOLBAR_BTN, 'text-muted-foreground disabled:opacity-50')}
           >
@@ -1640,8 +1686,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           <FolderPickerModal
             spaceId={sid}
             rootLabel={pickerRootLabel}
-            title={`${picker.name} ${picker.mode === 'move' ? '이동' : '복사'}`}
-            disabledFolderId={picker.kind === 'folder' ? picker.id : undefined}
+            title={picker.mode === 'move' ? '이동' : '복사'}
+            subject={{ label: picker.name, kind: picker.kind, mimeType: picker.mimeType }}
+            action={picker.mode}
+            initialTrail={picker.trail}
+            currentFolderId={picker.folderId}
+            disabledFolderIds={picker.kind === 'folder' ? [picker.id] : undefined}
             canCreateFolder={!readOnly}
             onConfirm={onPickTarget}
             onClose={() => setPicker(null)}
@@ -1652,10 +1702,15 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           <FolderPickerModal
             spaceId={sid}
             rootLabel={pickerRootLabel}
-            title={`${selCount}개 항목 이동`}
+            title="이동"
+            subject={{ label: `${bulkPicker.body.fileIds.length + bulkPicker.body.folderIds.length}개 항목`, kind: 'many' }}
+            action="move"
+            initialTrail={bulkPicker.trail}
+            currentFolderId={bulkPicker.folderId}
+            disabledFolderIds={bulkPicker.body.folderIds}
             canCreateFolder={!readOnly}
             onConfirm={onBulkMoveTarget}
-            onClose={() => setBulkPicker(false)}
+            onClose={() => setBulkPicker(null)}
           />
         )}
         {viewer.bundle && (

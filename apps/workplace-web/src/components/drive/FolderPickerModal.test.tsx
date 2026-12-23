@@ -67,16 +67,16 @@ describe('FolderPickerModal 이동/복사 모드', () => {
     fireEvent.click(screen.getByRole('button', { name: '분기별 보고서' }))
     fireEvent.click(screen.getByRole('button', { name: '최종본' }))
 
-    expect(path()).toHaveTextContent('내 드라이브/2026 마케팅 캠페인 기획 자료 모음/분기별 보고서/최종본')
+    expect(path()).toHaveTextContent('내 드라이브2026 마케팅 캠페인 기획 자료 모음분기별 보고서최종본')
     expect(path()).not.toHaveTextContent('폴더 3')
     expect(within(path()).getByText('최종본')).toHaveAttribute('aria-current', 'location')
-    // 이동 모드는 제목·「여기로」 그대로, 저장 모드 요소 없음
+    // 이동 모드의 확정 글자, 저장 모드 요소 없음
     expect(screen.getByRole('heading', { name: '이동할 위치' })).toBeInTheDocument()
-    expect(screen.getByTestId('folder-picker-confirm')).toHaveTextContent('여기로')
+    expect(screen.getByTestId('folder-picker-confirm')).toHaveTextContent(/^여기로 이동$/)
     expect(screen.queryByTestId('folder-picker-space-select')).not.toBeInTheDocument()
     expect(screen.queryByTestId('folder-picker-location')).not.toBeInTheDocument()
-    // 빈 폴더 → 예전 문구 「하위 폴더 없음」(저장 모드만 「폴더 없음」)
-    expect(screen.getByText('하위 폴더 없음')).toBeInTheDocument()
+    // 빈 폴더 문구는 저장 모드와 같은 「폴더 없음」(WP-3315)
+    expect(screen.getByText('폴더 없음')).toBeInTheDocument()
 
     fireEvent.click(within(path()).getByRole('button', { name: '분기별 보고서' }))
     expect(path()).not.toHaveTextContent('최종본')
@@ -163,6 +163,97 @@ describe('FolderPickerModal 이동/복사 모드', () => {
     itemsErrorValue = new AxiosError('boom', 'ERR_BAD_RESPONSE', undefined, undefined, { status: 500 } as never)
     view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
     expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('2026 마케팅 캠페인 기획 자료 모음')
+  })
+})
+
+// WP-3315 — 확정 디자인: 제목 아래 대상 이름 줄, 지금 폴더에서 열기, 지금 위치면 이동 끔, 깊은 경로 접기.
+describe('FolderPickerModal 확정 디자인', () => {
+  const trail = [
+    { id: 1, name: '2026 마케팅 캠페인 기획 자료 모음' },
+    { id: 2, name: '분기별 보고서' },
+  ]
+  const renderModal = (extra: Partial<Parameters<typeof FolderPickerModal>[0]> = {}) =>
+    renderWithProviders(<FolderPickerModal spaceId={1} rootLabel="내 드라이브" title="이동" action="move" onClose={() => {}} {...extra} />)
+  const confirm = () => screen.getByTestId('folder-picker-confirm')
+
+  it('제목은 「이동」, 대상 이름은 아래 줄에 말줄임 title 로 보인다', () => {
+    renderModal({ subject: { label: 'memo.txt', kind: 'file', mimeType: 'text/plain' } })
+    expect(screen.getByRole('heading', { name: '이동' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('folder-picker-file')).getByText('memo.txt')).toHaveAttribute('title', 'memo.txt')
+  })
+
+  it.each([
+    ['folder', 'lucide-folder'],
+    ['many', 'lucide-files'],
+  ] as const)('대상 종류 %s 의 아이콘', (kind, icon) => {
+    renderModal({ subject: { label: '3개 항목', kind } })
+    expect(screen.getByTestId('folder-picker-file').querySelector(`svg.${icon}`)).toBeInTheDocument()
+  })
+
+  it('initialTrail 의 폴더에서 열리고, 그 자리가 지금 위치면 이동 단추가 꺼진다', () => {
+    renderModal({ initialTrail: trail, currentFolderId: 2 })
+    expect(within(screen.getByTestId('folder-picker-path')).getByText('분기별 보고서')).toHaveAttribute('aria-current', 'location')
+    expect(confirm()).toBeDisabled()
+    // 다른 폴더로 옮겨 가면 켜지고, 돌아오면 다시 꺼진다.
+    fireEvent.click(screen.getByRole('button', { name: '최종본' }))
+    expect(confirm()).toBeEnabled()
+    fireEvent.click(within(screen.getByTestId('folder-picker-path')).getByRole('button', { name: '분기별 보고서' }))
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(screen.getByTestId('folder-picker-space-root'))
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('루트가 지금 위치면 루트에서 꺼진다', () => {
+    renderModal({ currentFolderId: null })
+    expect(confirm()).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('복사는 지금 위치여도 켜져 있고 글자는 「여기로 복사」', () => {
+    renderModal({ title: '복사', action: 'copy', initialTrail: trail, currentFolderId: 2 })
+    expect(confirm()).toBeEnabled()
+    expect(confirm()).toHaveTextContent(/^여기로 복사$/)
+  })
+
+  it('폴더가 3단계까지는 모두 보이고, 넘으면 앞을 `…` 로 접고 남은 단계는 제자리로 돌아간다', () => {
+    const deep = [...trail, { id: 3, name: '최종본' }]
+    const view = renderModal({ initialTrail: deep })
+    const path = () => screen.getByTestId('folder-picker-path')
+    expect(path()).not.toHaveTextContent('…')
+    view.unmount()
+
+    const onConfirm = vi.fn()
+    renderModal({ initialTrail: [...deep, { id: 10, name: '보관' }], onConfirm })
+    // `…` 뒤에는 접힌 이름이 화면 읽기 전용 글자로 붙는다.
+    const names = '2026 마케팅 캠페인 기획 자료 모음 › 분기별 보고서'
+    expect(path()).toHaveTextContent(`내 드라이브…${names}최종본보관`)
+    expect(within(path()).getByText(names)).toHaveClass('sr-only')
+    expect(within(path()).getByText('…')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(path()).getByText('…')).toHaveAttribute('title', '2026 마케팅 캠페인 기획 자료 모음 › 분기별 보고서')
+    fireEvent.click(within(path()).getByRole('button', { name: '최종본' }))
+    fireEvent.click(confirm())
+    expect(onConfirm).toHaveBeenCalledWith(3, 1, ['2026 마케팅 캠페인 기획 자료 모음', '분기별 보고서', '최종본'])
+  })
+
+  it('파일 모드는 폴더가 있고 파일이 없으면 「파일 없음」, 공간 선택은 없다', () => {
+    renderModal({ mode: 'file', title: '파일 고르기', action: undefined })
+    expect(screen.getByText('파일 없음')).toBeInTheDocument()
+    expect(screen.queryByTestId('folder-picker-space-select')).not.toBeInTheDocument()
+  })
+})
+
+describe('FolderPickerModal 비활성 폴더', () => {
+  const props = { spaceId: 1, title: '이동', onClose: () => {}, onConfirm: () => {} }
+
+  it('목록의 비활성 폴더는 모두 들어갈 수 없다', () => {
+    renderWithProviders(<FolderPickerModal {...props} disabledFolderIds={[10, 1]} />)
+    expect(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })).toBeDisabled()
+  })
+
+  it('지금 위치가 비활성 폴더면 확정할 수 없다', () => {
+    renderWithProviders(<FolderPickerModal {...props} initialTrail={[{ id: 2, name: '분기별 보고서' }]} disabledFolderIds={[9, 2]} />)
+    expect(screen.getByTestId('folder-picker-confirm')).toBeDisabled()
   })
 })
 
@@ -499,7 +590,7 @@ describe('FolderPickerModal 새 폴더', () => {
     release()
     await waitFor(() => expect(screen.queryByTestId('folder-picker-new-input')).not.toBeInTheDocument())
     // 요청을 시작한 위치(루트) 아래 만든 폴더로만 들어간다
-    expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('루트/회의록')
+    expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('루트회의록')
   })
 
   it('다른 폴더로 들어가면 입력 줄이 닫힌다', async () => {
@@ -516,9 +607,9 @@ describe('FolderPickerModal 새 폴더', () => {
     fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
     fireEvent.click(screen.getByRole('button', { name: '분기별 보고서' }))
     fireEvent.click(screen.getByRole('button', { name: '최종본' }))
-    expect(screen.getByText('하위 폴더 없음')).toBeInTheDocument()
+    expect(screen.getByText('폴더 없음')).toBeInTheDocument()
     await open()
-    expect(screen.queryByText('하위 폴더 없음')).not.toBeInTheDocument()
+    expect(screen.queryByText('폴더 없음')).not.toBeInTheDocument()
     expect(screen.getByTestId('folder-picker-new')).toBeDisabled()
   })
 
@@ -532,12 +623,12 @@ describe('FolderPickerModal 새 폴더', () => {
     expect(screen.queryByTestId('folder-picker-new')).not.toBeInTheDocument()
   })
 
-  it('만든 폴더 안에서도 disabledFolderId 규칙은 그대로다 — 이동 중인 폴더 자신은 들어갈 수 없다', async () => {
-    renderMove({ disabledFolderId: 1 })
+  it('만든 폴더 안에서도 disabledFolderIds 규칙은 그대로다 — 이동 중인 폴더 자신은 들어갈 수 없다', async () => {
+    renderMove({ disabledFolderIds: [1] })
     expect(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })).toBeDisabled()
     await userEvent.type(await open(), '회의록{Enter}')
     await waitFor(() => expect(screen.queryByTestId('folder-picker-new-input')).not.toBeInTheDocument())
-    // 만든 폴더(99)는 disabledFolderId 가 아니므로 「여기로」가 활성
+    // 만든 폴더(99)는 disabledFolderIds 에 없으므로 확정 단추가 활성
     expect(screen.getByTestId('folder-picker-confirm')).toBeEnabled()
   })
 })

@@ -1,6 +1,6 @@
 // 드라이브 파일 미리보기(통합 첨부 뷰어) route 모킹 — 데스크톱(e2e/pages/drive/attachment-viewer)·모바일(attachment-viewer-mobile) spec 이 공유한다(WP-278).
 // 공간·목록·파일별 콘텐츠/썸네일(404)/요약/참조된 곳을 page.route 로 막는다. 두 spec 의 기본값 차이(요약 기본·다운로드 경로)는 옵션으로 고른다.
-import type { Page, Route } from '@playwright/test'
+import { expect, type Locator, type Page, type Route } from '@playwright/test'
 
 import { createSpace, personalSpace } from '../factories/drive.factory'
 import { type PreviewStub, routePreviewSequence } from './preview-stub'
@@ -171,3 +171,23 @@ export const videoFile = (id: number, name: string, extra: Partial<DriveStubFile
 })
 /** 실제 mp3 오디오 드라이브 파일(WP-281). */
 export const audioFile = (id: number, name: string): DriveStubFile => ({ id, name, mimeType: 'audio/mpeg', body: SAMPLE_MP3 })
+
+/**
+ * 파일 한 개를 막고 드라이브 화면에서 행 메뉴의 동작으로 창(기본: 이동)을 연다 — 휴대폰 폭은 ⋮ 시트, 데스크톱은 hover ⋯ 메뉴다.
+ * 창이 보이면 돌려준다(확대 애니메이션은 기다리지 않는다).
+ */
+export async function openDriveFileDialog(page: Page, fileName: string, action: '이동' | '복사' | '버전 이력' = '이동'): Promise<Locator> {
+  await stubDriveFiles(page, [{ id: 20, name: fileName, mimeType: 'text/plain', body: '' }])
+  await page.goto('/drive/spaces/1')
+  if (page.viewportSize()!.width < 768) {
+    await page.getByTestId('drive-row-more-file-20').click()
+    await page.getByRole('button', { name: action, exact: true }).click()
+  } else {
+    await page.getByRole('listitem').filter({ hasText: fileName }).hover()
+    await page.getByRole('button', { name: `${fileName} 더보기` }).click()
+    await page.getByRole('menuitem', { name: action, exact: true }).click()
+  }
+  const dialog = page.getByTestId(action === '버전 이력' ? 'version-history-modal' : 'folder-picker')
+  await expect(dialog).toBeVisible()
+  return dialog
+}

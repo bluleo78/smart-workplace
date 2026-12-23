@@ -440,13 +440,14 @@ describe('여러 개 선택', () => {
     await user.click(screen.getByTestId('drive-confirm-confirm'))
     await waitFor(() => expect(bodies.delete).toEqual([{ fileIds: [20], folderIds: [10] }]))
 
-    // 삭제 뒤 선택이 풀렸으면 파일만 다시 골라 루트로 옮긴다.
+    // 삭제 뒤 선택이 풀렸으면 파일만 다시 골라 폴더로 옮긴다(지금 위치인 루트로는 이동이 꺼져 있다, WP-3315).
     if (screen.queryByTestId('bulk-toolbar')) await user.click(screen.getByTestId('bulk-clear'))
     await user.click(await screen.findByTestId('select-file-20'))
     await user.click(screen.getByTestId('bulk-move'))
     const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: FOLDER.name }))
     await user.click(within(picker).getByTestId('folder-picker-confirm'))
-    await waitFor(() => expect(bodies.move).toMatchObject([{ fileIds: [20], folderIds: [] }]))
+    await waitFor(() => expect(bodies.move).toMatchObject([{ fileIds: [20], folderIds: [], targetFolderId: FOLDER.id }]))
   })
 })
 
