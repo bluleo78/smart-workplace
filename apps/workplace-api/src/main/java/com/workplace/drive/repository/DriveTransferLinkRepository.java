@@ -62,12 +62,21 @@ public class DriveTransferLinkRepository {
    * 발급자의 만료 뒤 하루가 지난 링크 행을 지운다(발급 시 정리 — 주기 정리는 {@link #purgeExpired}). 막 만료·사용된 행은 남겨 그 링크를 다시 쓰려는
    * 요청이 404 가 아니라 410 을 받게 한다.
    *
+   * <p>다른 트랜잭션이 잠근 행은 건너뛴다(WP-3382) — 이 정리는 공간을 가리지 않아, 영구 삭제 중인 다른 공간의 링크 행을 연쇄 삭제와 다른 순서로 잠그면 교착할
+   * 수 있다. 건너뛴 행은 다음 발급이나 주기 정리가 지운다.
+   *
    * @return 지운 행 수
    */
   public int deleteExpiredByUser(long userId) {
     return dsl.deleteFrom(DRIVE_TRANSFER_LINK)
-        .where(DRIVE_TRANSFER_LINK.USER_ID.eq(userId))
-        .and(DRIVE_TRANSFER_LINK.EXPIRES_AT.lt(PURGE_CUTOFF))
+        .where(
+            DRIVE_TRANSFER_LINK.ID.in(
+                dsl.select(DRIVE_TRANSFER_LINK.ID)
+                    .from(DRIVE_TRANSFER_LINK)
+                    .where(DRIVE_TRANSFER_LINK.USER_ID.eq(userId))
+                    .and(DRIVE_TRANSFER_LINK.EXPIRES_AT.lt(PURGE_CUTOFF))
+                    .forUpdate()
+                    .skipLocked()))
         .execute();
   }
 
@@ -117,8 +126,8 @@ public class DriveTransferLinkRepository {
     if (fileIds.isEmpty() && folderIds.isEmpty()) return;
     dsl.update(DRIVE_TRANSFER_LINK)
         .set(DRIVE_TRANSFER_LINK.SPACE_ID, targetSpaceId)
-        // 링크 발급은 만료 링크 행을 먼저 잠그고(정리) 폴더 FK 잠금을 기다릴 수 있다 — 폴더를 쥔 이동이 그 행을 기다리면 교착하므로 잠긴 행은
-        // 건너뛴다(완료가 대상의 지금 공간을 다시 읽는다).
+        // 링크 발급은 공간 행을 참조 잠금한 뒤 만료 링크 행을 잠그고(정리) 폴더 FK 잠금을 기다릴 수 있다 — 폴더를 쥔 이동이 그 행을
+        // 기다리면 교착하므로 잠긴 행은 건너뛴다(완료가 대상의 지금 공간을 다시 읽는다).
         .where(
             DRIVE_TRANSFER_LINK.ID.in(
                 dsl.select(DRIVE_TRANSFER_LINK.ID)

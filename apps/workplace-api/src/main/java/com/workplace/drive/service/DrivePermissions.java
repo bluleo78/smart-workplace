@@ -123,13 +123,27 @@ public class DrivePermissions {
   }
 
   /**
-   * 공간에 새 행을 넣는 쓰기의 공간 행 선잠금(WP-3337) — 역할 확인 뒤, 폴더·파일 행을 잠그기 전에 부른다. 영구 삭제가 먼저였으면 그 끝을 기다린 뒤 404.
+   * 공간에 새 행을 넣거나(WP-3337, 폴더·루트 업로드 링크 발급 포함) 여러 항목을 한꺼번에 바꾸는(WP-3382) 쓰기의 공간 행 선잠금 — 역할 확인 뒤,
+   * 폴더·파일·링크 행을 잠그기 전에 부른다. 구조 잠금({@code lockSpaceTree})도 잡는 쓰기는 그 뒤에 부른다. 영구 삭제가 먼저였으면 그 끝을 기다린 뒤
+   * 404.
    *
    * @throws DriveSpaceNotFoundException 공간이 지워짐
    */
   public void lockSpaceForInsert(long spaceId) {
     if (!spaces.lockForReference(spaceId)) {
       throw new DriveSpaceNotFoundException(spaceId);
+    }
+  }
+
+  /**
+   * 있는 파일에 새 버전을 더하거나 파일을 옮기거나 파일 지정 전송 링크를 발급하는 쓰기의 공간 행 선잠금(WP-3382) — 역할 확인 뒤, 폴더 행·할당량·파일·링크 행을
+   * 잠그기 전에 부른다. 영구 삭제가 먼저였으면 그 끝을 기다린 뒤 404. 파일 id 로 들어온 요청이라 「공간 없음」이 아니라 「파일 없음」이다.
+   *
+   * @throws DriveFileNotFoundException 공간이 지워짐
+   */
+  public void lockSpaceOfFile(long spaceId, long driveFileId) {
+    if (!spaces.lockForReference(spaceId)) {
+      throw new DriveFileNotFoundException(driveFileId);
     }
   }
 

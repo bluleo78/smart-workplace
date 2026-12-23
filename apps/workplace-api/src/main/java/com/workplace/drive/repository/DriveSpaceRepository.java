@@ -218,9 +218,13 @@ public class DriveSpaceRepository {
   }
 
   /**
-   * 공간 행 참조 잠금(FOR KEY SHARE, 트랜잭션 끝까지, WP-3337). 공간에 새 행을 넣는 쓰기가 폴더·파일 행을 잠그기 <b>전에</b> 부른다 — 영구
-   * 삭제는 공간 행을 쥔 채 연쇄 삭제로 그 행들을 기다리므로, 뒤에 잡으면(외래 키 잠금 포함) 교착한다. {@link #lockForShare} 와 달리 키가 아닌 열의
-   * 갱신(이름 변경·보관)은 막지 않는다. 지워지는 중이면 그 끝을 기다린다. 공간이 있으면 true.
+   * 공간 행 참조 잠금(FOR KEY SHARE, 트랜잭션 끝까지, WP-3337). 공간에 새 행을 넣는 쓰기와, 구조 잠금 없이 있는 파일을 바꾸는 쓰기(새
+   * 버전·이동·일괄 작업, WP-3382)가 폴더·파일 행을 잠그기 <b>전에</b> 부른다 — 영구 삭제는 공간 행을 쥔 채 연쇄 삭제로 그 행들을 기다리므로, 뒤에
+   * 잡으면(외래 키 잠금 포함) 교착한다. {@link #lockForShare} 와 달리 키가 아닌 열의 갱신(이름 변경·보관)은 막지 않는다. 지워지는 중이면 그 끝을
+   * 기다린다. 공간이 있으면 true.
+   *
+   * <p>잠금 순서: 구조 잠금({@link DriveFolderRepository#lockSpaceTree}) → 공간 행 → 폴더 행 → 테넌트 할당량 → 파일 행. 공간
+   * 행을 쥔 채 구조 잠금을 기다리면 영구 삭제(구조 잠금 → 공간 행)와 교착한다.
    */
   public boolean lockForReference(long spaceId) {
     return dsl.select(DRIVE_SPACE.ID)
@@ -231,7 +235,7 @@ public class DriveSpaceRepository {
         .isPresent();
   }
 
-  /** 공간 행 배타 잠금(WP-3316) — 영구 삭제가 진행 중인 이동을 기다린 뒤 파일을 모은다. 공간이 있으면 true. */
+  /** 공간 행 배타 잠금(WP-3316) — 영구 삭제가 구조 잠금 뒤에 불러, 진행 중인 이동을 기다린 뒤 파일을 모은다. 공간이 있으면 true. */
   public boolean lockForUpdate(long spaceId) {
     return dsl.select(DRIVE_SPACE.ID)
         .from(DRIVE_SPACE)

@@ -145,7 +145,7 @@ public class DriveTrashService {
               resolveFolderName(folderMeta.spaceId(), parentForName, folderMeta.name(), folderId);
           if (!name.equals(folderMeta.name())) folders.rename(folderId, name);
           // 안전한 이름/부모 확정 후 op 단위 일괄 복원(trashed_at=NULL)
-          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 행을 지웠으면 바꾼 행이 없다 —
+          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·계정 정리 등 바깥 경로)가 그 사이 행을 지웠으면 바꾼 행이 없다 —
           // 공간 잠금으로는 막지 못하는 이 겹침의 안전망으로, 성공·알림 대신 404 로 끝낸다.
           int restoredFolders = folders.restoreByOp(folderMeta.opId());
           files.restoreByOp(folderMeta.opId());
@@ -187,7 +187,7 @@ public class DriveTrashService {
           String name = resolveFileName(fileMeta.spaceId(), folderForName, fileMeta.name());
           if (!name.equals(fileMeta.name())) files.rename(driveFileId, name);
           // 안전한 이름 확정 후 op 단위 복원(trashed_at=NULL)
-          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 지웠으면 바꾼 행이 없다 —
+          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·계정 정리 등 바깥 경로)가 그 사이 지웠으면 바꾼 행이 없다 —
           // 그 겹침의 안전망으로 성공·알림 대신 404.
           folders.restoreByOp(fileMeta.opId());
           if (files.restoreByOp(fileMeta.opId()) == 0) {
