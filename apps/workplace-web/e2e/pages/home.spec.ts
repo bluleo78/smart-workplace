@@ -670,6 +670,21 @@ async function openAddWidgetModal(page: Page) {
   await page.getByTestId('dashboard-add-widget-open').click()
 }
 
+// WP-3334 — 낮은 화면(570px)에서 고정한 행 높이가 창 최대 높이를 넘으면 컬럼 안 스크롤에 창 바깥 스크롤이 겹친다.
+test('위젯 추가 모달 — 낮은 화면에서도 창 바깥 스크롤이 생기지 않는다 (WP-3334)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 570 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['my_tasks']))
+  await page.goto('/')
+  await openAddWidgetModal(page)
+
+  const modal = page.getByTestId('add-widget-modal')
+  await expect(modal.getByTestId('add-widget-grid')).toBeVisible()
+  expect(await modal.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0)
+})
+
 // WP-368 — 현재 고른 카테고리 탭만 선택 표시(막대 + bg-selected), 다른 탭엔 없다. 바꾸면 따라 옮겨 간다.
 test('위젯 추가 모달 — 현재 카테고리 탭만 bg-selected·selection-bar 를 갖는다 (WP-368)', { tag: '@layout' }, async ({
   authenticatedPage: page,

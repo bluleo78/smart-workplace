@@ -98,15 +98,16 @@ export function AddWidgetModal({
           찌그러지는 원인) — 반드시 동일 variant(sm:)로 지정해야 실제로 덮어써진다.
           max-h + overflow-y-auto: 좁은 화면에선 카테고리·카드·미리보기가 세로로 쌓여 모달이 화면보다 길어지는데,
           기본 DialogContent 는 높이 상한이 없어 위아래가 잘리고 「+ 위젯 추가」에 닿을 수 없었다(WP-648). */}
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-6xl" data-testid="add-widget-modal">
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-6xl lg:flex lg:flex-col" data-testid="add-widget-modal">
         <DialogHeader>
           <DialogTitle>위젯 추가</DialogTitle>
         </DialogHeader>
-        {/* lg 이상에서 행 높이를 고정(h-[70vh])해 카테고리 전환 시 카드 개수에 따라 모달 크기가
+        {/* lg 이상에서 행 높이를 고정(70vh)해 카테고리 전환 시 카드 개수에 따라 모달 크기가
             요동치지 않게 한다 — 각 컬럼은 내부 overflow-y-auto 로만 스크롤.
+            lg:min-h-0: 낮은 화면에서는 창(세로 flex)에 남는 높이만큼 줄어 창 바깥 스크롤이 겹치지 않는다(WP-3334).
             min-w-0: DialogContent 는 grid 라 자식 최소 폭이 내용(가로 스크롤 카테고리 탭)만큼 커져 좁은 화면에서
             오른쪽 여백이 사라진다(WP-142, 375px). lg 이상은 기존 렌더 그대로(min-w-auto). */}
-        <div className="flex min-w-0 flex-col gap-4 lg:h-[70vh] lg:min-w-auto lg:flex-row">
+        <div className="flex min-w-0 flex-col gap-4 lg:h-[70vh] lg:min-h-0 lg:min-w-auto lg:flex-row">
           <div className="flex shrink-0 gap-1 overflow-x-auto lg:h-full lg:w-32 lg:flex-col lg:overflow-y-auto lg:space-y-1" data-testid="add-widget-categories">
             {categories.map((c) => (
               <button

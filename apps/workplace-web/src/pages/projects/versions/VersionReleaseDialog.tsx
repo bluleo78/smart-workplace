@@ -86,7 +86,7 @@ function ReleaseForm({
       {/* DialogContent 는 grid 라 자식이 min-width:auto 로 줄바꿈 없는 긴 버전 이름 폭까지 늘어나 창을 넘친다(WP-1137).
           자식(RadioGroup 도 grid 라 그 안의 칸까지)에 min-w-0 을 주어 창 폭에 묶고, 제목의 닫기(X) 자리 비우기·줄바꿈은 공용 DialogTitle 이 맡고(WP-3306) 고르는 칸은 말줄임으로 자른다. */}
       <DialogHeader className="min-w-0">
-        <DialogTitle className="leading-snug">{version.name} 출시</DialogTitle>
+        <DialogTitle>{version.name} 출시</DialogTitle>
         <DialogDescription className="sr-only">{version.name} 출시</DialogDescription>
       </DialogHeader>
       <form

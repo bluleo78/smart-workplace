@@ -44,7 +44,7 @@ Vercel Geist 3-tier 시스템(Heading / Body / Label)을 참고하여 의미론�
 |---------------|------|-----------------|------|-------------|--------|----------|
 | `heading-page` ⭐신규 | 페이지 타이틀 (H1) | `text-[28px] leading-9 font-semibold tracking-tight` | 28px | 36px | 600 | -0.025em |
 | `heading-section` | 섹션 제목 (H2) — 현 페이지 제목 | `text-2xl leading-8 font-semibold tracking-tight` | 24px | 32px | 600 | -0.025em |
-| `heading-card` | 카드/다이얼로그 제목 (H3) | `text-lg leading-7 font-semibold` | 18px | 28px | 600 | normal |
+| `heading-card` | 카드/다이얼로그 제목 (H3) — 창 제목은 공용 `DialogTitle` 이 이 값을 갖는다(창마다 줄 높이를 따로 주지 않는다, WP-3334) | `text-lg leading-7 font-semibold` | 18px | 28px | 600 | normal |
 | `heading-app-title` | 사이드바/홈 앱 타이틀 | `text-[15px] leading-5 font-bold tracking-tight` | 15px | 20px | 700 | -0.025em |
 | `heading-body-section` | 헤더 바 아래 본문 섹션 제목 (H2) — `heading-column` 과 값이 같은 별칭. 빈 상태 제목은 쓰지 않는다(06 §B 규격 14px/500, WP-1924) | `text-sm leading-5 font-semibold` | 14px | 20px | 600 | normal |
 | `heading-group` | 폼/설정 그룹 헤딩 (H4) | `text-base leading-6 font-medium` | 16px | 24px | 500 | normal |

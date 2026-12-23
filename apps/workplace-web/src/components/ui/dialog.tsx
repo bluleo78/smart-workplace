@@ -177,8 +177,9 @@ function DialogTitle({
       // 모든 폭에서 왼쪽 정렬인 제목·flex 제목은 창이 pl-0 을, 머리가 이미 단추 자리를 비운 창은 p-0 을 준다.
       // 창 여백을 p-6 보다 줄인 창에 길어질 수 있는 제목을 넣으면 여기 여백도 그만큼 늘려야 한다.
       // 띄어쓰기 없는 긴 이름도 창 밖으로 넘치지 않게 줄바꿈(wrap-anywhere)은 늘 켠다.
+      // 줄 높이는 디자인 문서 `heading-card` 와 같다 — 긴 이름이 여러 줄로 접혀도 붙지 않게(WP-3334).
       className={cn(
-        "text-lg leading-none font-semibold wrap-anywhere",
+        "text-lg leading-7 font-semibold wrap-anywhere",
         hasCloseButton && "px-6 sm:pl-0",
         className
       )}
