@@ -47,8 +47,18 @@ interface Props {
   subject?: FolderPickerSubject
   /** 확정 단추의 동작(WP-3315) — 생략하면 이동. 'move' 는 지금 위치(currentFolderId)를 고르면 꺼진다. */
   action?: 'move' | 'copy'
-  /** 이동·복사 창을 처음 열 폴더 경로 — 마운트할 때의 값만 쓴다. 저장 모드는 save.initialTrail 을 쓴다. */
+  /**
+   * 이동·복사 창을 처음 열 폴더 경로 — 마운트할 때의 값을 쓴다. 단 pathStatus 를 주고 연 창은 pathStatus 가 없어질 때의 값을 한 번 더 쓴다.
+   * 저장 모드는 save.initialTrail 을 쓴다.
+   */
   initialTrail?: { id: number; name: string }[]
+  /**
+   * 처음 경로를 아직 모름(WP-3315) — 'loading' 은 받는 중, 'failed' 는 받지 못함. 생략하면 initialTrail 이 확정된 것.
+   * 모르는 동안은 사용자가 위치를 직접 고르기 전까지 확정·새 폴더를 끈다(화면의 루트는 고른 위치가 아니다).
+   */
+  pathStatus?: 'loading' | 'failed'
+  /** 확정한 요청을 처리하는 중(WP-3315) — 확정 단추를 끈다. 닫기는 그대로 둔다. */
+  submitting?: boolean
   /** 대상이 지금 놓인 폴더(null=루트) — 생략하면 위치 때문에 끄지 않는다. */
   currentFolderId?: number | null
   /** 이동·복사·파일 고르기 모드의 첫 경로 이름(지금 보는 공간 이름) — 호출부가 넘긴다. 없으면 「루트」. 저장 모드는 spaces 에서 찾으므로 무시한다. */
@@ -157,6 +167,8 @@ export function FolderPickerModal({
   subject,
   action,
   initialTrail,
+  pathStatus,
+  submitting,
   currentFolderId,
   rootLabel: rootLabelProp,
   title,
@@ -175,6 +187,12 @@ export function FolderPickerModal({
   // 저장 모드는 마지막에 저장한 폴더, 이동·복사는 지금 폴더 안에서 열 수 있게 initialTrail 로 시작한다.
   const [trail, setTrail] = useState<{ id: number; name: string }[]>(save?.initialTrail ?? initialTrail ?? [])
   const current = trail.at(-1)?.id ?? null
+  // 지금 위치가 정해졌는가 — 늦은 경로가 도착했거나 사용자가 직접 고르면 참. 한 번 참이면 늦은 경로로 옮기지 않는다.
+  const [settled, setSettled] = useState(pathStatus === undefined)
+  if (!settled && pathStatus === undefined) {
+    setSettled(true)
+    setTrail(initialTrail ?? [])
+  }
   // WP-63: 현재 탐색 폴더의 내용 — DrivePage 와 같은 ['drive','items',spaceId,folderId] 키로 캐시를 공유해
   // resource.changed 무효화 시 함께 갱신된다. 폴더·파일은 응답에서 그대로 분리해 쓴다(미로드 시 빈 목록).
   const { data, isLoading, isError, error } = useDriveItems(activeSpaceId, current ?? undefined)
@@ -214,6 +232,7 @@ export function FolderPickerModal({
     if (newBusy) return
     closeNew()
     setGoneNotice(false)
+    setSettled(true)
     setTrail(next)
   }
 
@@ -255,7 +274,8 @@ export function FolderPickerModal({
 
   /** 경로 첫 단계(공간 이름) 글자 — SpaceBox 안에 놓인다. 지금 위치가 아니면 눌러 루트로 돌아간다. */
   const rootLabel =
-    trail.length > 0 ? (
+    // 위치가 정해지기 전에는 루트도 눌러서 골라야 한다.
+    trail.length > 0 || !settled ? (
       <button
         type="button"
         onClick={() => go([])}
@@ -372,7 +392,7 @@ export function FolderPickerModal({
                   // 열 때마다 빈 입력·오류 없음으로 시작한다.
                   setDraft({ name: '', error: null })
                 }}
-                disabled={draft !== null}
+                disabled={draft !== null || !settled}
                 className="shrink-0 text-muted-foreground"
                 data-testid="folder-picker-new"
               >
@@ -382,6 +402,17 @@ export function FolderPickerModal({
               </Button>
             )}
           </div>
+          {!settled && pathStatus && (
+            <p
+              role="status"
+              className="text-xs text-muted-foreground"
+              data-testid={pathStatus === 'failed' ? 'folder-picker-path-failed' : undefined}
+            >
+              {pathStatus === 'loading'
+                ? '위치를 불러오는 중…'
+                : '지금 폴더 위치를 불러오지 못했습니다. 공간 이름이나 폴더를 눌러 위치를 골라 주세요'}
+            </p>
+          )}
           {goneNotice && (
             <p role="status" className="text-xs text-muted-foreground" data-testid="folder-picker-gone-notice">
               폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다
@@ -471,7 +502,7 @@ export function FolderPickerModal({
               <Button
                 type="button"
                 // 이동은 고른 곳이 지금 위치면 할 일이 없어 끈다 — 복사는 서버가 판단한다(같은 이름 거절).
-                disabled={(current != null && disabledFolderIds.includes(current)) || newBusy || (action !== 'copy' && current === currentFolderId)}
+                disabled={submitting || !settled || (current != null && disabledFolderIds.includes(current)) || newBusy || (action !== 'copy' && current === currentFolderId)}
                 onClick={() => onConfirm?.(current, activeSpaceId, trail.map((s) => s.name))}
                 data-testid="folder-picker-confirm"
               >

@@ -13,6 +13,8 @@ export const driveKeys = {
   itemsAll: (spaceId: number | undefined) => ['drive', 'items', spaceId] as const,
   /** 특정 폴더 목록 — 루트는 null. */
   items: (spaceId: number | undefined, folderId?: number | null) => ['drive', 'items', spaceId, folderId ?? null] as const,
+  /** 이동·복사 창이 따로 받는 원래 폴더의 조상 경로(WP-3315). */
+  folderPath: (folderId: number | null) => ['drive', 'folder-path', folderId] as const,
   trash: (spaceId: number | undefined) => ['drive', 'trash', spaceId] as const,
   quota: ['drive', 'quota'] as const,
   /** 공유받은 항목(WP-1539) — 사이드바 개수와 목록 화면이 같은 키를 쓴다. */
