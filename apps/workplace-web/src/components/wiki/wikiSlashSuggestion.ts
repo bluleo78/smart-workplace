@@ -6,7 +6,7 @@
 // 동적으로 차단한다(VIEWER → allow false → onStart 미발화 → 팝업 미노출). 액션 콜백·게이트는
 // 스테일 클로저를 피하려 ref 로 주입(RichInput 의 membersRef/onSubmitRef 패턴).
 
-import { type ChainedCommands, Extension } from '@tiptap/core'
+import { type ChainedCommands, type Editor, Extension } from '@tiptap/core'
 import { PluginKey } from '@tiptap/pm/state'
 import { ReactRenderer } from '@tiptap/react'
 import Suggestion, {
@@ -27,6 +27,7 @@ import {
   type WikiSlashItem,
   WikiSlashMenu,
   type WikiSlashMenuHandle,
+  type WikiSlashPopupState,
 } from './WikiSlashMenu'
 
 // 삽입 계열 — LLM 을 거치지 않고 에디터 트랜잭션만으로 끝나는 명령. '표' 선택 시 메뉴가
@@ -126,6 +127,22 @@ export function applyBlockCommand(chain: ChainedCommands, key: WikiBlockCommand)
   BLOCK_COMMANDS[key](chain).run()
 }
 
+/**
+ * 메뉴가 보이는 모습을 편집 영역 속성으로 옮긴다(WP-3256) — 포커스가 편집 영역에 남아, 이것이 없으면 스크린리더가 고른 항목을 읽지 못한다.
+ * null(닫힘)이면 모두 걷는다. aria-expanded 는 role=textbox 에 무효라 달지 않는다.
+ */
+function setSlashPopupAria(dom: HTMLElement, state: WikiSlashPopupState | null): void {
+  const attrs = {
+    'aria-haspopup': state?.kind,
+    'aria-controls': state?.popupId,
+    'aria-activedescendant': state?.activeId,
+  }
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value) dom.setAttribute(name, value)
+    else dom.removeAttribute(name)
+  }
+}
+
 /** 슬래시 AI 메뉴 확장 생성. ctx 의 ref 를 통해 게이트/액션을 동적으로 주입. */
 export function createWikiSlashExtension(ctx: WikiSlashContext): Extension {
   return Extension.create({
@@ -213,9 +230,31 @@ export function createWikiSlashExtension(ctx: WikiSlashContext): Extension {
           render: () => {
             let component: ReactRenderer<WikiSlashMenuHandle> | null = null
             let popup: TippyInstance | null = null
+            // 편집 영역 DOM 과 메뉴가 보이는지(WP-3256) — 숨긴 뒤에도 제안 플러그인은 살아 있어 갱신·키 입력이 계속 온다.
+            let dom: HTMLElement | null = null
+            let open = false
+            const onPopupChange = (state: WikiSlashPopupState) => {
+              if (open && dom) setSlashPopupAria(dom, state)
+            }
+            const close = () => {
+              open = false
+              if (dom) setSlashPopupAria(dom, null)
+            }
+            // 메뉴가 열린 채 읽기 전용이 되면(권한 강등·미리 보기가 덮음) 숨긴다(WP-3256).
+            // setEditable 은 트랜잭션 없이 update 이벤트만 내서 제안 플러그인의 갱신·종료가 불리지 않는다.
+            const onEditorUpdate = ({ editor }: { editor: Editor }) => {
+              if (!editor.isEditable) popup?.hide()
+            }
             return {
               onStart: (props: SuggestionProps<WikiSlashItem>) => {
-                component = new ReactRenderer(WikiSlashMenu, { props, editor: props.editor })
+                dom = props.editor.view.dom
+                props.editor.on('update', onEditorUpdate)
+                // 메뉴의 첫 알림을 놓치지 않게 만들기 전에 켠다.
+                open = true
+                component = new ReactRenderer(WikiSlashMenu, {
+                  props: { ...props, onPopupChange },
+                  editor: props.editor,
+                })
                 popup = tippy(document.body, {
                   getReferenceClientRect: props.clientRect as () => DOMRect,
                   appendTo: () => document.body,
@@ -224,13 +263,20 @@ export function createWikiSlashExtension(ctx: WikiSlashContext): Extension {
                   interactive: true,
                   trigger: 'manual',
                   placement: 'bottom-start',
+                  // tippy 기본값(role=tooltip, 기준 요소 body 에 aria-expanded)은 메뉴의 뜻을 흐려 끈다(WP-3256).
+                  role: '',
+                  aria: { content: null, expanded: false },
+                  // Escape 뿐 아니라 바깥 클릭으로도 숨으므로, 속성은 숨는 순간 여기서 걷는다.
+                  onHide: close,
                 })
               },
               onUpdate: (props: SuggestionProps<WikiSlashItem>) => {
-                component?.updateProps(props)
+                component?.updateProps({ ...props, onPopupChange })
                 popup?.setProps({ getReferenceClientRect: props.clientRect as () => DOMRect })
               },
               onKeyDown: (props: SuggestionKeyDownProps) => {
+                // 숨은 메뉴는 Enter·화살표를 가로채거나 명령을 실행하지 않는다. Escape 는 지금처럼 삼킨다.
+                if (!open) return props.event.key === 'Escape'
                 // 메뉴에 먼저 위임한다. 그리드 모드의 Escape 는 팝업을 닫는 게 아니라
                 // 목록으로 돌아가는 동작이라, 여기서 먼저 hide 하면 그 복귀가 불가능해진다.
                 if (component?.ref?.onKeyDown(props)) return true
@@ -240,7 +286,9 @@ export function createWikiSlashExtension(ctx: WikiSlashContext): Extension {
                 }
                 return false
               },
-              onExit: () => {
+              onExit: (props: SuggestionProps<WikiSlashItem>) => {
+                props.editor.off('update', onEditorUpdate)
+                close()
                 popup?.destroy()
                 component?.destroy()
                 popup = null
