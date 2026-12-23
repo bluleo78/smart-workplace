@@ -2,6 +2,7 @@
 import { expect, test } from '../../fixtures/auth.fixture'
 import { mockApi } from '../../fixtures/api-mock'
 import { expectBodyNoHorizontalOverflow, expectNoHorizontalOverflow } from '../../fixtures/mobile.fixture'
+import { typeAndClickAtOnce } from '../../fixtures/slow-device'
 import { COMPOSE_FORMS, LONG_APPROVER, stubCompose } from './approval-mocks'
 
 test(
@@ -19,6 +20,23 @@ test(
     // 친 제목과 고른 양식이 만들기 요청에 실린다.
     expect(create.lastRequest()?.payload).toMatchObject({ formId: 1, title: '노트북 구매 요청' })
     // 쓰기 화면과 이탈 확인용 표식이 히스토리에 남지 않는다.
+    await page.goBack()
+    await expect(page).toHaveURL(/\/approval\/pending$/)
+  },
+)
+
+// 첫 입력이 심은 뒤로 가기 확인용 표식을 라우터 위치가 따라오기 전에 저장이 끝나면 화면이 멈췄다(WP-3321).
+test(
+  '제목을 쓰자마자 상신해도 문서 화면이 열리고, 뒤로 가기 한 번에 함으로 돌아간다',
+  { tag: '@input' },
+  async ({ authenticatedPage: page }) => {
+    const { create } = await stubCompose(page)
+    await page.goto('/approval/pending')
+    await page.getByRole('link', { name: '새 기안' }).click()
+    await expect(page.getByRole('list', { name: '결재선 단계' })).toContainText(LONG_APPROVER)
+    await typeAndClickAtOnce(page, { inputId: 'approval-title', value: '노트북 구매 요청', button: '상신', url: /\/approval\/documents\/9\?box=my-in-progress$/ })
+    await expect(page.getByRole('heading', { name: '노트북 구매 요청' })).toBeVisible()
+    expect(create.lastRequest()?.payload).toMatchObject({ title: '노트북 구매 요청' })
     await page.goBack()
     await expect(page).toHaveURL(/\/approval\/pending$/)
   },
