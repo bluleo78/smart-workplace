@@ -34,10 +34,15 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
 
   // 시트가 (back 이 아닌 경로로) 닫혔는데 현재 항목에 표식이 남아 있으면 되돌린다. back 으로 닫힌 경우는 이미 표식이 없다.
   // 열렸다 닫힌 전이에서만 — 닫힌 채 마운트(새로고침 뒤 남은 표식)에서는 뒤로 가면 안 된다.
+  // 열린 직후에 닫히면 라우터 위치가 아직 브라우저를 못 따라와 popMark 가 무시된다(false, WP-3321). 「걷는 중」을 기억해 두면
+  // 위치가 따라오며 popMark 가 새로 만들어질 때 이 이펙트가 다시 돈다. 다시 열렸거나, 걷었거나, 표식이 없어졌으면 그만둔다.
   const wasOpen = useRef(false)
+  const withdrawing = useRef(false)
   useEffect(() => {
-    if (wasOpen.current && !open && hasLiveStateMark(historyKey)) popMark()
+    if (open) withdrawing.current = false
+    else if (wasOpen.current) withdrawing.current = true
     wasOpen.current = open
+    if (withdrawing.current && (!hasLiveStateMark(historyKey) || popMark())) withdrawing.current = false
   }, [open, historyKey, popMark])
 
   // 열린 채로 언마운트되면(MobileEpicSheet 처럼 열 때만 마운트하는 호출부는 닫기 = 언마운트) 남은 표식을 되돌린다.
@@ -60,6 +65,9 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
   const repush = useRef(false)
   useEffect(() => {
     const onPop = () => {
+      // 걷기를 기다리는 사이 사용자가 뒤로 가 표식이 빠졌으면 그만둔다 — 위치가 그대로라 위 이펙트가 다시 안 돌 수 있고,
+      // 남겨 두면 나중에 앞으로 가기로 표식 항목에 왔을 때 걷어 버린다(WP-3321).
+      if (!hasLiveStateMark(historyKey)) withdrawing.current = false
       const cur = latest.current
       if (!cur.open || hasLiveStateMark(historyKey)) return
       if (cur.hasContent) {

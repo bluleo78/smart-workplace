@@ -1,5 +1,8 @@
 // 게시판 배선과 실제 브라우저 입력(WP-3158). 목록·상세·편집기의 내용과 분기는 src/pages/board/*.test.tsx 가 지킨다.
 import { expect, test } from '../../fixtures/auth.fixture'
+import { createBoardPostDetail } from '../../../src/test/kits/board/factories'
+import { mockApi } from '../../fixtures/api-mock'
+import { typeAndClickAtOnce } from '../../fixtures/slow-device'
 import { LONG_TITLE, stubBoard } from './board-mocks'
 
 test('레일의 게시판 → 첫 게시판 목록 → 글', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
@@ -34,6 +37,27 @@ test('쓰던 글이 있으면 브라우저 뒤로 가기가 묻고, 계속 쓰�
   // 한 번 더 눌러도 다시 묻는다.
   await page.goBack()
   await confirm.getByRole('button', { name: '버리고 나가기' }).click()
+  await expect(page).toHaveURL(/\/board\/1$/)
+  await expect(page.getByRole('table', { name: '게시글 목록' })).toBeVisible()
+})
+
+// 첫 입력이 심은 뒤로 가기 확인용 표식을 라우터 위치가 따라오기 전에 저장이 끝나면 화면이 멈췄다(WP-3321).
+test('제목을 쓰자마자 등록해도 글 화면이 열리고, 뒤로 가기 한 번에 목록으로 돌아간다', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await stubBoard(page)
+  const saved = createBoardPostDetail({ id: 201, title: '바로 올린 글' })
+  const create = await mockApi(page, 'POST', '/api/v1/boards/1/posts', saved, { capture: true })
+  await mockApi(page, 'GET', '/api/v1/board-posts/201', saved)
+  await mockApi(page, 'GET', '/api/v1/board-posts/201/comments', [])
+  await mockApi(page, 'POST', '/api/v1/board-posts/201/view', {}, { status: 204 })
+  await page.goto('/board/1')
+  await page.getByRole('complementary', { name: '게시판 사이드바' }).getByRole('link', { name: '글쓰기' }).click()
+  await expect(page.locator('#board-post-title')).toBeVisible()
+  await typeAndClickAtOnce(page, { inputId: 'board-post-title', value: '바로 올린 글', button: '등록', url: /\/board\/posts\/201$/ })
+  await expect(page.getByRole('heading', { level: 1, name: '바로 올린 글' })).toBeVisible()
+  expect(create.lastRequest()?.payload).toMatchObject({ title: '바로 올린 글' })
+  await page.goBack()
   await expect(page).toHaveURL(/\/board\/1$/)
   await expect(page.getByRole('table', { name: '게시글 목록' })).toBeVisible()
 })
