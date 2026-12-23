@@ -18,7 +18,7 @@ import { server } from '@/test/msw/server'
 import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 
-import { member, page as makePage } from '../../../e2e/factories/contacts.factory'
+import { external, member, page as makePage } from '../../../e2e/factories/contacts.factory'
 import {
   personalDetail,
   personalNode,
@@ -578,6 +578,8 @@ test('저장하는 동안 이름과 멤버를 바꿀 수 없다 (WP-3291)', asyn
   expect(name).toHaveValue('신규 그룹')
   await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
   await user.click(screen.getByTestId('g-picked-remove-MEMBER-1'))
+  // 잠긴 동안은 초점도 옮기지 않는다(WP-3353).
+  expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toHaveFocus()
   expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toBeInTheDocument()
   expect(screen.queryByTestId('g-picked-remove-MEMBER-2')).not.toBeInTheDocument()
   // 눌리지 않는 것은 알리되 disabled 로 끄지는 않는다(초점이 남게).
@@ -1003,6 +1005,37 @@ test('멤버 검색 칸과 멤버 빼기 단추에 이름이 있다 (WP-3336)', 
   expect(screen.getByLabelText('멤버')).toBe(screen.getByTestId('g-member-search'))
   expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toHaveAccessibleName('김멤버 빼기')
   expect(screen.getByTestId('g-picked-remove-MEMBER-2')).toHaveAccessibleName('이개발 빼기')
+})
+
+// 빼면 누른 단추가 사라지므로 초점을 옮겨야 키보드로 이어서 쓸 수 있다. 누르고 있는 Enter 는 E2E(user-groups.spec.ts)가 지킨다.
+test('멤버를 빼면 초점이 다음, 없으면 앞 멤버의 빼기 단추로, 다 빼면 검색 칸으로 간다 (WP-3353)', async () => {
+  // 외부 연락처는 멤버 1 과 id 가 같다 — 종류까지 봐야 갈린다.
+  const { handler } = searchReplies(() => found(member({ id: 1 }), member({ id: 2, name: '이개발' }), external({ id: 1 })))
+  const { user } = await searchInNewGroup(handler)
+  await user.click(await screen.findByTestId('g-member-result-MEMBER-1'))
+  await user.click(screen.getByTestId('g-member-result-MEMBER-2'))
+  await user.click(screen.getByTestId('g-member-result-EXTERNAL-1'))
+  const removeByKeyboard = async (key: string) => {
+    screen.getByTestId(`g-picked-remove-${key}`).focus()
+    await user.keyboard('{Enter}')
+  }
+
+  await removeByKeyboard('MEMBER-2')
+  expect(screen.getByTestId('g-picked-remove-EXTERNAL-1')).toHaveFocus()
+  await removeByKeyboard('EXTERNAL-1')
+  expect(screen.getByTestId('g-picked-remove-MEMBER-1')).toHaveFocus()
+  await removeByKeyboard('MEMBER-1')
+  expect(screen.getByTestId('g-picked')).toBeEmptyDOMElement()
+  expect(screen.getByTestId('g-member-search')).toHaveFocus()
+})
+
+test('수정 창에서 멤버를 빼도 초점이 검색 칸으로 간다 (WP-3353)', async () => {
+  const { user } = await open('/contacts', base())
+  await user.click(screen.getByTestId('group-more-20'))
+  await user.click(await screen.findByTestId('group-edit-20'))
+  await screen.findByTestId('group-form-dialog')
+  await user.click(await screen.findByTestId('g-picked-remove-MEMBER-1'))
+  expect(screen.getByTestId('g-member-search')).toHaveFocus()
 })
 
 // ── 관리자 조직도 편집 ─────────────────────────────────────────────
