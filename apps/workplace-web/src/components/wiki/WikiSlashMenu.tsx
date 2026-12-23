@@ -4,7 +4,7 @@
 // 원래 AI 전용 메뉴였으나 #748 에서 표 삽입이 들어오며 일반 명령 메뉴가 됐다. AI 여부는
 // kind 로 구분하고, 실행 분기는 wikiSlashSuggestion 의 command 가 담당한다.
 
-import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useState } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 
@@ -45,9 +45,18 @@ export interface WikiSlashMenuHandle {
   onKeyDown: (props: { event: KeyboardEvent }) => boolean
 }
 
+/** 메뉴가 지금 보이는 모습 — 편집 영역 aria 속성으로 옮긴다. activeId=null 은 고를 항목 없음. */
+export interface WikiSlashPopupState {
+  kind: 'listbox' | 'grid'
+  popupId: string
+  activeId: string | null
+}
+
 interface WikiSlashMenuProps {
   items: WikiSlashItem[]
   command: (item: WikiSlashItem) => void
+  /** 처음 그릴 때와 목록·그리드 전환, 활성 항목이 바뀔 때 부른다(WP-3256). */
+  onPopupChange?: (state: WikiSlashPopupState) => void
 }
 
 // 그리드 상한 — 그 이상은 삽입 후 툴바로 늘린다. 팝업 폭(w-56)에 8열이 들어가는 크기다.
@@ -57,18 +66,43 @@ const MAX_COLS = 8
 const DEFAULT_SIZE = { rows: 3, cols: 3 }
 
 export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>(
-  ({ items, command }, ref) => {
+  ({ items, command, onPopupChange }, ref) => {
     const [selected, setSelected] = useState(0)
     const [mode, setMode] = useState<'list' | 'tableSize'>('list')
     const [size, setSize] = useState(DEFAULT_SIZE)
 
     // 쿼리가 바뀌어 항목이 갱신되면 목록 모드로 되돌린다(그리드가 떠 있는 채로 필터가
     // 바뀌면 사용자가 무엇을 고르는 중인지 알 수 없다).
-    useEffect(() => {
+    // 배열이 아니라 항목 키로 견준다 — 다른 사람이 노트 앞쪽을 고치기만 해도 새 배열이 와 고르던 것을 잃는다(WP-3256).
+    // effect 가 아니라 렌더 중에 되돌린다 — 옛 순번의 엉뚱한 항목이 한 번 그려져 스크린리더에 알려지지 않게.
+    const itemsKey = items.map((item) => item.key).join()
+    const [shownItemsKey, setShownItemsKey] = useState(itemsKey)
+    if (itemsKey !== shownItemsKey) {
+      setShownItemsKey(itemsKey)
       setSelected(0)
       setMode('list')
       setSize(DEFAULT_SIZE)
-    }, [items])
+    }
+
+    // 편집 영역에는 포커스가 남으므로, 고른 항목을 보조기술이 읽으려면 id 로 알려야 한다(WP-3256).
+    // 메뉴가 둘 이상 떠도 겹치지 않게 useId 를 바탕으로 만든다.
+    const baseId = useId()
+    const listId = `${baseId}-list`
+    const gridId = `${baseId}-grid`
+    // 그룹 제목도 고정 id 면 메뉴 둘이 뜰 때 aria-labelledby 가 남의 제목을 가리킨다(WP-3256).
+    const blockGroupId = `${baseId}-block-group`
+    const aiGroupId = `${baseId}-ai-group`
+    const optionId = (item: WikiSlashItem) => `${baseId}-opt-${item.key}`
+    const cellId = (row: number, col: number) => `${baseId}-cell-${row}-${col}`
+
+    const kind = mode === 'tableSize' ? 'grid' : 'listbox'
+    const popupId = kind === 'grid' ? gridId : listId
+    const activeItem = items[selected]
+    const activeId =
+      kind === 'grid' ? cellId(size.rows, size.cols) : activeItem ? optionId(activeItem) : null
+    useEffect(() => {
+      onPopupChange?.({ kind, popupId, activeId })
+    }, [kind, popupId, activeId, onPopupChange])
 
     function select(index: number) {
       const item = items[index]
@@ -143,6 +177,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
         <button
           type="button"
           key={item.key}
+          id={optionId(item)}
           role="option"
           aria-selected={idx === selected}
           data-testid={`wiki-slash-option-${item.key}`}
@@ -172,6 +207,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
           </p>
           {/* 행 × 열 그리드. 셀에 마우스를 올리거나 화살표로 크기를 바꾸고 클릭·Enter 로 확정한다. */}
           <div
+            id={gridId}
             className="grid grid-cols-8 gap-0.5"
             role="grid"
             aria-label="표 크기 선택"
@@ -185,6 +221,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
                 <button
                   key={i}
                   type="button"
+                  id={cellId(row, col)}
                   role="gridcell"
                   aria-label={`${row} × ${col}`}
                   aria-selected={on}
@@ -207,6 +244,7 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
 
     return (
       <div
+        id={listId}
         role="listbox"
         aria-label="슬래시 명령"
         className="max-h-60 w-56 overflow-auto rounded-md border bg-popover shadow-md"
@@ -222,9 +260,9 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
             섹션 헤더로 명확히 구분해 둘이 섞이지 않게 한다(listbox 자식은 option/group 이어야
             하므로 aria-labelledby 로 제목을 연결). */}
         {blockItems.length > 0 && (
-          <div role="group" aria-labelledby="wiki-slash-block-group">
+          <div role="group" aria-labelledby={blockGroupId}>
             <div
-              id="wiki-slash-block-group"
+              id={blockGroupId}
               className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground"
             >
               서식
@@ -239,8 +277,8 @@ export const WikiSlashMenu = forwardRef<WikiSlashMenuHandle, WikiSlashMenuProps>
             그 컨테이너 마킹이 사라져 여기서 복원한다. listbox 자식은 option/group 이어야 하므로
             섹션 제목은 group 밖이 아니라 aria-labelledby 로 연결한다. */}
         {aiItems.length > 0 && (
-          <div role="group" aria-labelledby="wiki-slash-ai-group">
-            <div id="wiki-slash-ai-group" className="px-3 pb-1 pt-2">
+          <div role="group" aria-labelledby={aiGroupId}>
+            <div id={aiGroupId} className="px-3 pb-1 pt-2">
               <AiLabel>AI</AiLabel>
             </div>
             {aiItems.map((item, i) => option(item, insertItems.length + blockItems.length + i))}
