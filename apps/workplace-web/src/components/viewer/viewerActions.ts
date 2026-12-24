@@ -1,7 +1,7 @@
-// 모바일 하단 액션 바(⬇ 저장 · ⤴ 공유 · ☁ 드라이브 · ✨ 요약)와 저장·공유 방식 판정 순수 로직(WP-278, 스펙 §4.2·§5.4·§8.1).
+// 모바일 하단 액션 바(⬇ 저장 · ⤴ 공유 · ☁ 드라이브 또는 편집 · ✨ 요약)와 저장·공유 방식 판정 순수 로직(WP-278, 스펙 §4.2·§5.4·§8.1).
 // 칸 위치는 4칸 고정 — 없는 기능은 빈칸으로 두어 넘겨도 다른 버튼이 움직이지 않게 한다(판정 R12).
 
-export type SlotId = 'save' | 'share' | 'drive' | 'summary'
+export type SlotId = 'save' | 'share' | 'drive' | 'edit' | 'summary'
 export type SlotState = 'enabled' | 'disabled' | 'empty'
 export interface ActionSlot {
   id: SlotId
@@ -25,17 +25,23 @@ export function resolveShareState(i: { supported: boolean; fetches: boolean; blo
   return i.fetches ? 'loading' : 'unavailable'
 }
 
-/** 하단 4칸 상태 — 순서 save·share·drive·summary 고정. */
+/**
+ * 하단 4칸 상태 — 순서 save·share·(drive|edit)·summary 고정.
+ * 셋째 칸: Office 편집 대상(Microsoft 365 파일)은 드라이브 저장 대상이 없어 늘 비던 자리에 편집을 둔다(WP-3355).
+ */
 export function actionSlots(i: {
   unavailable: boolean
   share: ShareState
   importable: 'none' | 'ready' | 'disabled'
   summary: boolean
+  officeEdit: boolean
 }): ActionSlot[] {
   return [
     { id: 'save', state: i.unavailable ? 'empty' : 'enabled' },
     { id: 'share', state: i.unavailable || i.share === 'none' ? 'empty' : i.share === 'ready' ? 'enabled' : 'disabled' },
-    { id: 'drive', state: i.importable === 'none' ? 'empty' : i.importable === 'ready' ? 'enabled' : 'disabled' },
+    i.officeEdit
+      ? { id: 'edit', state: i.unavailable ? 'empty' : 'enabled' }
+      : { id: 'drive', state: i.importable === 'none' ? 'empty' : i.importable === 'ready' ? 'enabled' : 'disabled' },
     { id: 'summary', state: i.summary ? 'enabled' : 'empty' },
   ]
 }

@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Cloud, Download, Minus, Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Cloud, Download, Minus, Plus, SquarePen, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 
@@ -330,11 +330,13 @@ export function AttachmentViewer({
       share: shareState,
       importable: importTarget == null ? 'none' : canImport ? 'ready' : 'disabled',
       summary: panelAvailable,
+      officeEdit: !!item.officeEditUrl,
     })
   /**
    * 하단 칸 누름. 공유·iOS 저장은 클릭 핸들러 안에서 await 없이 바로 공유 시트를 연다(제스처 직후 호출 규칙, 스펙 §5.4).
    * 저장 기본은 downloadViewerItem — 감사 경로가 따로 없으면 메모리 blob, 드라이브는 /download 로 다시 받는다. iOS 홈 화면 앱만 메모리 blob 을 공유 시트로(판정 R13).
    * 드라이브는 ☁ 와 같은 드라이브에 저장, 요약은 패널(모바일은 시트) 토글.
+   * 편집(WP-3355)은 Office 웹을 새 창으로 — 역시 클릭과 같은 틱에 연다.
    */
   const onSlot = (id: SlotId) => {
     if (id === 'share') {
@@ -344,6 +346,7 @@ export function AttachmentViewer({
       if (method === 'share' && shareableFile) void shareFile(shareableFile)
       else void downloadViewerItem(item, blob)
     } else if (id === 'drive') startImport()
+    else if (id === 'edit') window.open(item.officeEditUrl, '_blank', 'noopener')
     else if (id === 'summary') {
       // 하단 칸은 모바일 배치에만 있다 — 데스크톱 패널(과 저장된 상태)은 건드리지 않고 시트만 토글.
       sheetFocus.current = sheetOpen ? 'close' : 'open'
@@ -602,6 +605,15 @@ export function AttachmentViewer({
             <div className="flex shrink-0 items-center gap-1">
               {/* 본문이 머리줄에 내놓는 컨트롤 자리(WP-1282) — 지금은 HTML 스크립트 컨트롤(점검 칩·실행 스위치)이 포털로 들어온다. 비면 자리를 차지하지 않는다. */}
               <div ref={setToolbarSlot} className="flex items-center gap-1 empty:hidden" data-testid="viewer-toolbar-slot" />
+              {/* Office 웹 편집(WP-3355) — 편집 주소가 있는 항목(Microsoft 365 의 docx·xlsx·pptx)만. */}
+              {item.officeEditUrl && !item.unavailable && (
+                <Button asChild size="sm" className="pointer-coarse:h-11">
+                  <a href={item.officeEditUrl} target="_blank" rel="noopener noreferrer" data-testid="viewer-office-edit">
+                    <SquarePen />
+                    Office에서 편집
+                  </a>
+                </Button>
+              )}
               {/* 헤더 아이콘 버튼(다운로드·☁)의 툴팁은 한 Provider 를 나눠 쓴다 — 버튼 사이를 옮겨 갈 때 지연 없이 바로 바뀐다.
                   폴더 창이 닫혀 포커스가 ☁ 로 돌아오면 ☁ 툴팁이 뜰 수 있고 첫 Esc 는 그 툴팁을 닫는다 — 다운로드·🔗 와 같은 Radix 기본 동작이다.
                   (☁ 는 조회 중에도 disabled 가 아닌 aria-disabled 라 포커스를 잃지 않아, 폴더 창이 닫히면 실제로 ☁ 로 돌아온다.) */}

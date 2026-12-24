@@ -34,6 +34,8 @@ export interface ViewerItem {
   driveOpen?: DriveOpenTarget
   /** 있으면 ⋯ "원본으로 이동". */
   sourceLink?: string
+  /** 있으면 뷰어가 「Office에서 편집」(모바일 하단 「편집」)을 둔다(WP-3355 — Microsoft 365 의 docx·xlsx·pptx). */
+  officeEditUrl?: string
   /**
    * 있으면 영상·오디오를 blob 으로 통째 받지 않고 이 드라이브 파일의 서명 재생 주소를 미디어 요소에 바로 넣어 재생한다(WP-1532 — Range 로 받으며
    * 재생, 받는 중 %·10MB 확인 없음). 드라이브 화면의 파일(driveFileItem)에만 둔다 — 발급이 드라이브 볼 권한을 보므로, 이슈·채팅의 드라이브 링크

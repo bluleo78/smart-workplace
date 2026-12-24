@@ -45,6 +45,35 @@ test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
     expect(menu.x + menu.width).toBeLessThanOrEqual(390)
   })
 
+  test('Office 편집은 목록 줄에 없고 ⋯ 메뉴와 미리 보기 하단 칸에서 화면 안에 보인다(WP-3355)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', (r) => r.fulfill(json(m365Libraries())))
+    const folder = sharePointFolder({ items: [sharePointItem({ id: 'X1', name: LONG_NAME, lastModifiedBy: LONG_PERSON })] })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', (r) => r.fulfill(json(folder)))
+    // 내용은 이 판정과 무관하다 — 미리 보기 창과 바만 있으면 된다.
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/items/X1/content', (r) => r.fulfill({ ...json({}), status: 500 }))
+    await page.goto('/drive/m365/drives/b!t1')
+
+    await expect(page.getByTestId('drive-m365-row-X1')).toBeVisible()
+    await expect(page.getByTestId('drive-m365-edit-X1')).toBeHidden()
+
+    await page.getByTestId('drive-m365-menu-X1').click()
+    for (const name of ['Office에서 편집', 'SharePoint에서 열기']) {
+      const item = page.getByRole('menuitem', { name })
+      // 한 줄 — 글자가 두 줄이 되면 line-height 두 배를 넘는다.
+      const lineHeight = await item.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight))
+      expect((await boxOf(item)).height, name).toBeLessThan(lineHeight * 2)
+    }
+    const menu = await boxOf(page.getByRole('menu'))
+    expect(menu.x).toBeGreaterThanOrEqual(0)
+    expect(menu.x + menu.width).toBeLessThanOrEqual(390)
+    await page.keyboard.press('Escape')
+
+    await page.getByRole('button', { name: LONG_NAME, exact: true }).click()
+    const slot = page.getByTestId('viewer-slot-edit')
+    await expect(slot).toBeInViewport({ ratio: 1 })
+    await expectNoHorizontalOverflow(page)
+  })
+
   test('업로드 확인 창은 겹친 파일이 20개여도 가로로 넘치지 않고 목록만 스크롤하며 단추가 화면 안에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const names = Array.from({ length: 20 }, (_, i) => `${i + 1}-${LONG_NAME}`)
     await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', (r) => r.fulfill(json(m365Libraries())))

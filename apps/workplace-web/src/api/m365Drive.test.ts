@@ -1,8 +1,10 @@
 // SharePoint 업로드 API(WP-3310) — 서버 계약(주소·헤더·본문)과 이름 확인의 100개 나눔을 지킨다.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { SharePointItem } from '@/types/m365Drive'
+
 import { client } from './client'
-import { m365DriveApi } from './m365Drive'
+import { m365DriveApi, m365ViewerItem } from './m365Drive'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -70,5 +72,40 @@ describe('m365DriveApi 업로드', () => {
       ['/drive/m365/drives/d/upload-sessions', { ...body, size: 3 }],
       ['/drive/m365/drives/d/empty-files', body],
     ])
+  })
+})
+
+describe('m365ViewerItem(WP-3355)', () => {
+  const file = (over: Partial<SharePointItem> = {}): SharePointItem => ({
+    id: 'X1',
+    name: 'a.docx',
+    folder: false,
+    childCount: null,
+    size: 1,
+    mimeType: null,
+    lastModifiedBy: null,
+    lastModifiedAt: '2026-03-05T10:00:00Z',
+    webUrl: 'https://c/d?action=default',
+    ...over,
+  })
+  const content = '/drive/m365/drives/d/items/X1/content?accountId=7'
+
+  it('수정 시각을 원본·PDF 경로에 v 로 싣고 다운로드에는 싣지 않는다', () => {
+    const item = m365ViewerItem('d', 7, file())
+    expect(item.contentPath).toBe(`${content}&v=2026-03-05T10%3A00%3A00Z`)
+    expect(item.previewPath).toBe(`${content}&format=pdf&v=2026-03-05T10%3A00%3A00Z`)
+    expect(item.downloadPath).toBe(`${content}&download=true`)
+  })
+
+  it('수정 시각이 없으면 v 가 없고, 시각이 달라도 key 는 같다', () => {
+    const none = m365ViewerItem('d', 7, file({ lastModifiedAt: null }))
+    expect(none.contentPath).toBe(content)
+    expect(none.previewPath).toBe(`${content}&format=pdf`)
+    expect(none.key).toBe(m365ViewerItem('d', 7, file()).key)
+  })
+
+  it('Office 파일만 편집 주소를 든다', () => {
+    expect(m365ViewerItem('d', 7, file()).officeEditUrl).toBe('https://c/d?action=edit')
+    expect(m365ViewerItem('d', 7, file({ name: 'a.pdf' }))).not.toHaveProperty('officeEditUrl')
   })
 })

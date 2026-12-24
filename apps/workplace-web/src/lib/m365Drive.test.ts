@@ -19,6 +19,7 @@ import {
   m365ParentFolderId,
   m365SizeLabel,
   MY_ONEDRIVE_NAME,
+  officeEditUrl,
   parseAccount,
 } from './m365Drive'
 
@@ -169,5 +170,49 @@ describe('업로드 실패 분류(WP-3310)', () => {
     const prefix = m365DriveKeys.childrenOf('d1')
     expect(prefix).toEqual(['m365-drive', 'children', 'd1'])
     expect(m365DriveKeys.children('d1', 'F1', null).slice(0, 3)).toEqual(prefix)
+  })
+})
+
+describe('officeEditUrl(WP-3355)', () => {
+  const url = (webUrl: string | null) => officeEditUrl(item({ webUrl }))
+
+  test('action=default 만 action=edit 로 바꾸고 나머지 글자는 그대로', () => {
+    const base = 'https://c.sharepoint.com/_layouts/15/Doc.aspx?sourcedoc=%7BA%7D&file=a%20b.docx'
+    expect(url(`${base}&action=default&mobileredirect=true`)).toBe(`${base}&action=edit&mobileredirect=true`)
+  })
+
+  test.each([
+    ['https://c/d?action=default&x=1', 'https://c/d?action=edit&x=1'],
+    ['https://c/d?x=1&action=default', 'https://c/d?x=1&action=edit'],
+    ['https://c/d?action=default', 'https://c/d?action=edit'],
+    ['https://c/d?action=default#top', 'https://c/d?action=edit#top'],
+  ])('자리와 무관하게 바꾼다 — %s', (from, to) => {
+    expect(url(from)).toBe(to)
+  })
+
+  test.each([
+    'https://c/d?reaction=default&x=1',
+    'https://c/d?x=1&reaction=default',
+    'https://c/d?action=defaultx',
+    'https://c/action=default/a.docx',
+    'https://c/&action=default/a.docx?x=1',
+    'https://c/d?x=1',
+    'https://c/d',
+  ])('바꿀 action 이 없으면 webUrl 그대로 — %s', (webUrl) => {
+    expect(url(webUrl)).toBe(webUrl)
+  })
+
+  test.each(['보고서.DOCX', 'a.xlsx', 'a.pptx'])('Office 파일 %s 는 주소가 있다(mimeType 은 보지 않는다)', (name) => {
+    expect(officeEditUrl(item({ name, mimeType: null, webUrl: 'https://c/d' }))).toBe('https://c/d')
+  })
+
+  test.each(['a.doc', 'a.xls', 'a.ppt', 'a.pdf', 'a.png', 'docx'])('%s 는 null', (name) => {
+    expect(officeEditUrl(item({ name, webUrl: 'https://c/d' }))).toBeNull()
+  })
+
+  test('폴더·webUrl 없음은 null', () => {
+    expect(officeEditUrl(item({ name: '모음.docx', folder: true, webUrl: 'https://c/d' }))).toBeNull()
+    expect(url(null)).toBeNull()
+    expect(url('')).toBeNull()
   })
 })

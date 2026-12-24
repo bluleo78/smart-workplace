@@ -1,4 +1,4 @@
-import { Cloud, Download, Loader2, type LucideIcon, Share2, X } from 'lucide-react'
+import { Cloud, Download, Loader2, type LucideIcon, Share2, SquarePen, X } from 'lucide-react'
 
 import { TOGGLE_ON_TEXT_CLASS } from '../../lib/selectionStyles'
 import { cn } from '../../lib/utils'
@@ -101,6 +101,7 @@ const SLOT_META: Record<SlotId, { label: string; icon: LucideIcon; testId: strin
   save: { label: '저장', icon: Download, testId: 'preview-download' },
   share: { label: '공유', icon: Share2, testId: 'viewer-slot-share' },
   drive: { label: '드라이브', icon: Cloud, testId: 'viewer-slot-drive' },
+  edit: { label: '편집', icon: SquarePen, testId: 'viewer-slot-edit' },
   summary: { label: '요약', icon: AiIcon, testId: 'viewer-slot-summary' },
 }
 
@@ -108,6 +109,7 @@ const SLOT_META: Record<SlotId, { label: string; icon: LucideIcon; testId: strin
 function slotAriaLabel(id: SlotId, share: ShareState): string {
   if (id === 'share') return share === 'ready' ? '공유' : share === 'loading' ? '공유 (받는 중)' : '공유할 수 없음'
   if (id === 'drive') return '드라이브에 저장'
+  if (id === 'edit') return 'Office에서 편집'
   if (id === 'summary') return 'AI 요약'
   return '저장'
 }

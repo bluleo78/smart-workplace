@@ -75,6 +75,31 @@ describe('모바일 ⬆︎ 공유 시트', () => {
   })
 })
 
+describe('모바일 Office 편집 칸(WP-3355)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  test('편집 주소가 있는 항목만 「편집」 칸이 있고, 넘기면 그 칸이 비고 칸 수는 그대로다', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const url = 'https://sp/x?action=edit'
+    const { user } = renderScreen(<Harness items={[{ ...md(74), officeEditUrl: url }, md(75)]} />, {
+      handlers: [...fileHandlers(74, '본문', 'text/markdown'), ...fileHandlers(75, '본문', 'text/markdown')],
+    })
+    const slot = await screen.findByTestId('viewer-slot-edit')
+    expect(slot).toHaveAccessibleName('Office에서 편집')
+    expect(slot).toHaveTextContent('편집')
+    await user.click(slot)
+    expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener')
+
+    await user.click(screen.getByLabelText('다음 파일'))
+    await waitFor(() => expect(screen.queryByTestId('viewer-slot-edit')).toBeNull())
+    const slots = [...screen.getByTestId('viewer-action-bar').querySelectorAll('[data-slot-id]')]
+    expect(slots).toHaveLength(4)
+    expect(slots[2]).toHaveAttribute('data-state', 'empty')
+  })
+})
+
 describe('모바일 AI 요약 시트', () => {
   test('열면 초점이 시트로 가고 아래 액션 바는 inert, 닫으면 ✨ 칸으로 돌아온다 — 저장된 데스크톱 패널 상태는 그대로', async () => {
     // 데스크톱 마지막 상태 = 펼침(모바일에서 열고 닫아도 이 값을 덮지 않는다).

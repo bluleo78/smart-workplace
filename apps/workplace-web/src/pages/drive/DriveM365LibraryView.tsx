@@ -1,8 +1,9 @@
 // 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — OneDrive(WP-3354)·SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
-// 이름 변경·이동·삭제는 원본 서비스(OneDrive·SharePoint)에서 하므로 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 이름 변경·이동·삭제는 원본 서비스(OneDrive·SharePoint)에서 하므로 이 화면의 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// Office 파일은 Office 웹을 새 창으로 열어 편집한다(WP-3355) — 저장은 Microsoft 쪽이라 Works 서버를 거치지 않는다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
-import { Download, ExternalLink, Folder, MoreHorizontal } from 'lucide-react'
+import { Download, ExternalLink, Folder, MoreHorizontal, SquarePen } from 'lucide-react'
 import { type ChangeEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -28,10 +29,12 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useM365Connect } from '@/hooks/useM365Connect'
+import { useWindowReturn } from '@/hooks/useWindowReturn'
 import { appUrl } from '@/lib/appUrl'
 import { droppedFilesWithoutFolders, isFileDrag } from '@/lib/clipboardFiles'
 import { ROW_ICON_BUTTON } from '@/lib/driveRecent'
 import { formatDateOnly } from '@/lib/formatters'
+import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
 import {
   isMyOneDrive,
   M365_VIEWER_KEY_PREFIX,
@@ -42,6 +45,7 @@ import {
   m365MetaLine,
   m365ParentFolderId,
   m365SizeLabel,
+  officeEditUrl,
   parseAccount,
 } from '@/lib/m365Drive'
 import { cn } from '@/lib/utils'
@@ -52,9 +56,12 @@ import { M365UploadConflictDialog } from './m365/M365UploadConflictDialog'
 import { M365WriteConsentNotice } from './m365/M365WriteConsentNotice'
 import { useM365Upload } from './m365/useM365Upload'
 
-/** 표 열 — 이름(남는 폭) · 수정한 사람 · 수정한 날 · 크기 · 메뉴. 좁은 폭은 이름 칸(메타 한 줄 포함)과 메뉴 칸만 둔다. */
+/**
+ * 표 열 — 이름(남는 폭) · 수정한 사람 · 수정한 날 · 크기 · 메뉴. 좁은 폭은 이름 칸(메타 한 줄 포함)과 메뉴 칸만 둔다.
+ * lg 부터 마지막 칸은 「편집」 단추까지 담는 6rem(WP-3355) — 행마다 따로 그리드라 auto 면 머리 줄과 어긋난다.
+ */
 const ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3'
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3 lg:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_6rem]'
 
 /** 원본 서비스별 화면 문구(WP-3354) — 화면이 어느 쪽인지 한 번 정하고 배지·단추·안내·표 이름·행 메뉴가 함께 쓴다. */
 const SOURCE_COPY = {
@@ -140,10 +147,11 @@ export function DriveM365LibraryView() {
   // 서버는 폴더 목록을 1000개에서 자르므로, 잘린 목록에 없는 파일(파일 링크로 온 뒤쪽 파일)은 항목 조회로 따로 받아 묶음에 넣는다.
   // 잘리지 않은 목록에 없으면 정말 없는 파일이라 조회하지 않고 그대로 「찾을 수 없습니다」로 둔다.
   // 한 번 받은 항목은 이 폴더 화면이 떠 있는 동안 기억한다 — 이전·다음으로 목록 파일로 갔다 돌아와도 묶음에 남게(폴더가 바뀌면 버린다).
+  // 기억한 파일을 보는 동안에도 조회는 켜 둔다(WP-3355) — 창으로 돌아와 다시 읽은 새 수정 시각을 받아야 한다.
   const keptScope = `${driveId}|${itemId ?? ''}`
   const [kept, setKept] = useState<{ scope: string; item: SharePointItem } | null>(null)
   const keptItem = kept && kept.scope === keptScope ? kept.item : null
-  const needsItem = !!preview && !!data?.truncated && !listed.some((it) => it.id === preview) && keptItem?.id !== preview
+  const needsItem = !!preview && !!data?.truncated && !listed.some((it) => it.id === preview)
   const itemQuery = useM365Item(driveId, preview ?? '', account, needsItem)
   // 추가 항목 조회의 진행·실패는 그 조회가 필요할 때만 뜻이 있다.
   const itemLoading = needsItem && itemQuery.isPending
@@ -152,9 +160,11 @@ export function DriveM365LibraryView() {
   const fetched = needsItem ? itemQuery.data : undefined
   const fetchedItem =
     fetched && !fetched.item.folder && (m365ParentFolderId(fetched.path) ?? undefined) === itemId ? fetched.item : null
-  // 렌더 중 보정 — 받은 항목을 기억한다(같은 항목이면 다시 set 하지 않아 수렴한다).
-  if (fetchedItem && (kept?.scope !== keptScope || kept.item.id !== fetchedItem.id)) setKept({ scope: keptScope, item: fetchedItem })
-  const extra = fetchedItem ?? keptItem
+  // 렌더 중 보정 — 받은 항목을 기억한다. 다시 읽어 내용이 바뀌면 객체가 달라지고, 같은 객체면 다시 set 하지 않아 수렴한다.
+  if (fetchedItem && (kept?.scope !== keptScope || kept.item !== fetchedItem)) setKept({ scope: keptScope, item: fetchedItem })
+  // 기억한 파일이 다시 읽은 목록 안에 들어왔으면 목록 것을 쓴다 — 묶음에 두 번 넣지 않는다.
+  const remembered = fetchedItem ?? keptItem
+  const extra = remembered && !listed.some((it) => it.id === remembered.id) ? remembered : null
   // 잘린 목록 뒤 파일은 목록 끝에 붙인다(원래 목록 순서 밖이라 「다음」 끝에 온다).
   const files = useMemo(() => (extra ? [...listed, extra] : listed), [listed, extra])
   const toItem = useCallback((it: SharePointItem) => m365ViewerItem(driveId, viewerAccountId, it), [driveId, viewerAccountId])
@@ -165,6 +175,14 @@ export function DriveM365LibraryView() {
     // 추가 항목 조회가 끝나기 전에는 「찾을 수 없습니다」를 띄우지 않는다.
     ready: (query.isSuccess || query.isError) && !itemLoading,
     openKey: (k) => previewParam.open(k.slice(M365_VIEWER_KEY_PREFIX.length)),
+  })
+
+  // ── 돌아왔을 때 새로 읽기(WP-3355) ── Office 에서 고치고 온 것을 30초(staleTime)를 기다리지 않고 보인다.
+  // 받은 적이 있는 것만 다시 읽는다(오류 화면은 그대로). cancelRefetch:false 라 두 복귀 이벤트가 겹쳐도 요청은 하나다.
+  useWindowReturn(() => {
+    if (query.data) void query.refetch({ cancelRefetch: false })
+    // refetch 는 enabled 를 보지 않으므로 잘린 목록 뒤 파일을 보고 있을 때만 부른다. 조회 캐시가 비었어도 기억한 파일을 보이는 중이면 다시 읽는다.
+    if (needsItem && (itemQuery.data || keptItem?.id === preview)) void itemQuery.refetch({ cancelRefetch: false })
   })
 
   // ── 올리기(WP-3310) ── 목록을 받은 뒤에만 — 어느 계정으로 올릴지(data.accountId)가 그때 정해진다.
@@ -214,6 +232,16 @@ export function DriveM365LibraryView() {
       title: item.name,
     })
     const actions: MobileSheetAction[] = []
+    const editUrl = officeEditUrl(item)
+    if (editUrl) {
+      actions.push({
+        key: 'edit-office',
+        label: 'Office에서 편집',
+        icon: <SquarePen />,
+        // 클릭과 같은 틱에 연다(팝업 차단 방지). noopener 면 반환값이 늘 null 이라 차단으로 보지 않는다.
+        onSelect: () => void window.open(editUrl, '_blank', 'noopener'),
+      })
+    }
     if (!item.folder) {
       actions.push({
         key: 'download',
@@ -372,8 +400,9 @@ export function DriveM365LibraryView() {
   )
 }
 
-/** 목록 한 줄 — 이름(행 메뉴 항목은 메뉴가 열릴 때만 만든다 — actions 는 빌더)(아이콘·이름 / 모바일 메타) · 수정한 사람 · 수정한 날 · 크기. 마지막 칸은 ⋯ 메뉴. */
+/** 목록 한 줄 — 이름(행 메뉴 항목은 메뉴가 열릴 때만 만든다 — actions 는 빌더)(아이콘·이름 / 모바일 메타) · 수정한 사람 · 수정한 날 · 크기. 마지막 칸은 「편집」(lg 이상, Office 파일만)과 ⋯ 메뉴. */
 function M365Row({ item, actions, onOpen }: { item: SharePointItem; actions: () => MobileSheetAction[]; onOpen: () => void }) {
+  const editUrl = officeEditUrl(item)
   return (
     <div role="row" data-testid={`drive-m365-row-${item.id}`} className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}>
       <div role="cell" className="flex min-w-0 items-center gap-3">
@@ -400,14 +429,23 @@ function M365Row({ item, actions, onOpen }: { item: SharePointItem; actions: () 
       <span role="cell" className="hidden truncate text-muted-foreground sm:block">
         {m365SizeLabel(item)}
       </span>
-      <div role="cell" className="flex justify-end">
+      <div role="cell" className="flex items-center justify-end gap-1 pointer-coarse:gap-2.5">
+        {/* lg 미만은 모바일 셸 — ⋯ 메뉴와 미리 보기로 편집한다(WP-3355). 터치에서는 ⋯ 가 사방 10px 더 눌리므로 그만큼 벌려 「편집」을 덮지 않게 한다. */}
+        {editUrl && (
+          <Button asChild variant="outline" size="xs" className={cn('hidden lg:inline-flex', HIT_AREA_Y_COARSE)}>
+            <a href={editUrl} target="_blank" rel="noopener noreferrer" aria-label={`${item.name} 편집`} data-testid={`drive-m365-edit-${item.id}`}>
+              <SquarePen />
+              편집
+            </a>
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={`${item.name} 메뉴`} data-testid={`drive-m365-menu-${item.id}`} className={ROW_ICON_BUTTON}>
               <MoreHorizontal className="h-4 w-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44 max-w-[calc(100vw-2rem)]">
+          <DropdownMenuContent align="end" className="w-52 max-w-[calc(100vw-2rem)]">
             <ActionMenuItems actions={actions()} itemTestId={(key) => `drive-m365-action-${key}`} />
           </DropdownMenuContent>
         </DropdownMenu>
