@@ -3,6 +3,7 @@
 import { type ComponentProps, createContext, useContext, useState } from 'react'
 
 import { Select as UiSelect, SelectContent as UiSelectContent, SelectTrigger as UiSelectTrigger } from '@/components/ui/select'
+import { LOCKED_FIELD_CLASS } from '@/lib/busyControl'
 import { useMobileTabBarHeight, withTabBarCollisionPadding } from '@/lib/mobileTabBar'
 import { cn } from '@/lib/utils'
 
@@ -41,29 +42,59 @@ const SELECT_DEFAULT_COLLISION_PADDING = 10
 // 목록을 열 때 탭바가 보였는가 — Select 가 열림 이벤트에서 찍어 SelectContent 에 넘긴다. null = 아직 연 적 없음(지금 값을 쓴다).
 const OpenedWithTabBarContext = createContext<boolean | null>(null)
 
+// 저장하는 동안 잠긴 선택 창인가 — Select 의 locked 를 SelectTrigger 에 넘긴다(WP-3427).
+const LockedContext = createContext(false)
+
 /**
  * 선택 창 루트 — 열리는 순간의 탭바 유무를 찍어 둔다.
  * 왜: 배치(popper/item-aligned)를 탭바 높이의 현재 값으로 고르면, 열린 채로 탭바가 나타나거나 사라질 때 배치가 바뀌어
  * Radix 가 목록을 다시 마운트한다(스크롤·포커스가 날아감). 열 때 정한 배치를 닫을 때까지 유지한다.
  * 열림을 부모가 open 으로만 바꾸면(onOpenChange 없이) 찍을 기회가 없어 지금 값을 쓴다.
+ *
+ * locked — 저장하는 동안 잠근다(WP-3427). disabled 는 칸의 초점을 잃게 하므로, 목록이 열리지 않게 하고 값 변경을 무시한다
+ * (닫힌 칸에서 글자를 쳐도 Radix 가 값을 바꾼다). 잠글 수 있는 칸은 처음부터 true/false 로 넘긴다 — 넘기면 열림을 여기서 제어한다.
  */
-export function Select({ onOpenChange, ...props }: ComponentProps<typeof UiSelect>) {
+export function Select({
+  open,
+  onOpenChange,
+  onValueChange,
+  locked,
+  ...props
+}: ComponentProps<typeof UiSelect> & { locked?: boolean }) {
   const tabBar = useMobileTabBarHeight()
   const [openedWithTabBar, setOpenedWithTabBar] = useState<boolean | null>(null)
-  const handleOpenChange = (open: boolean) => {
-    if (open) setOpenedWithTabBar(tabBar > 0)
-    onOpenChange?.(open)
+  // locked 를 받은 칸의 열림 — 부모가 open 을 주지 않아도 잠긴 동안 닫아 둘 수 있게 한다.
+  const [innerOpen, setInnerOpen] = useState(false)
+  const handleOpenChange = (next: boolean) => {
+    if (next && locked) return
+    if (next) setOpenedWithTabBar(tabBar > 0)
+    setInnerOpen(next)
+    onOpenChange?.(next)
   }
   return (
     <OpenedWithTabBarContext.Provider value={openedWithTabBar}>
-      <UiSelect onOpenChange={handleOpenChange} {...props} />
+      <LockedContext.Provider value={!!locked}>
+        <UiSelect
+          open={locked === undefined ? open : (open ?? innerOpen) && !locked}
+          onOpenChange={handleOpenChange}
+          onValueChange={locked ? undefined : onValueChange}
+          {...props}
+        />
+      </LockedContext.Provider>
     </OpenedWithTabBarContext.Provider>
   )
 }
 
-/** 선택 칸 — ui 의 SelectTrigger 에 값 칸 말줄임 클래스(VALUE_CELL_CLASS)만 더한다. 호출부 className 이 뒤에 와서 우선한다. */
+/** 선택 칸 — ui 의 SelectTrigger 에 값 칸 말줄임 클래스(VALUE_CELL_CLASS)와 잠긴 모양(Select 의 locked)만 더한다. 호출부 className 이 말줄임 클래스보다 뒤에 와서 우선한다. */
 export function SelectTrigger({ className, ...props }: ComponentProps<typeof UiSelectTrigger>) {
-  return <UiSelectTrigger className={cn(VALUE_CELL_CLASS, className)} {...props} />
+  const locked = useContext(LockedContext)
+  return (
+    <UiSelectTrigger
+      aria-disabled={locked || undefined}
+      className={cn(VALUE_CELL_CLASS, className, locked && LOCKED_FIELD_CLASS)}
+      {...props}
+    />
+  )
 }
 
 /**

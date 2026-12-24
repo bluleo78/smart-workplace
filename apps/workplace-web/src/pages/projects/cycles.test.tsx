@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest'
 import { CycleCompleteDialog } from '@/components/cycle/CycleCompleteDialog'
 import { CyclePickerPopover } from '@/components/cycle/CyclePickerPopover'
 import { emptyCycleProgress } from '@/lib/cycleMeta'
-import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -645,10 +645,30 @@ describe('사이클 완료 (WP-1578)', () => {
     })
     pressEnter(name)
     expect(await within(dialog).findByTestId('cycle-complete-name-error')).toHaveTextContent('이미 존재하는 사이클 이름입니다')
-    await waitFor(() => expect(within(dialog).getByTestId('cycle-complete-submit')).toBeEnabled())
+    await waitFor(() => expectReadyButton(within(dialog).getByTestId('cycle-complete-submit')))
     fireEvent.change(name, { target: { value: 'GW-8 마무리' } })
     pressEnter(name)
     await waitFor(() => expect(bodies).toEqual([{ ...NEW_PAYLOAD, newCycleName: 'GW-8' }, NEW_PAYLOAD]))
+  })
+
+  test('완료하는 동안 이름·기간을 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다 (WP-3427)', async () => {
+    const gate = createGate()
+    const { dialog, name } = await openNameField(
+      () => gate.opened.then(() => HttpResponse.json({ status: 500, message: '완료 실패' }, { status: 500 })) as unknown as Response,
+    )
+    const submit = within(dialog).getByTestId('cycle-complete-submit')
+    submit.focus()
+    fireEvent.click(submit)
+    expectBusyButton(submit)
+    for (const field of [name, within(dialog).getByLabelText('새 사이클 시작일'), within(dialog).getByLabelText('새 사이클 종료일')]) {
+      expect(field).toHaveAttribute('readonly')
+    }
+    expect(within(dialog).getByTestId('cycle-complete-destination')).toHaveAttribute('aria-disabled', 'true')
+    gate.release()
+    expect(await within(dialog).findByText('완료 실패')).toBeInTheDocument()
+    await waitFor(() => expectReadyButton(submit))
+    expect(submit).toHaveFocus()
+    expect(name).not.toHaveAttribute('readonly')
   })
 
   test('Esc 로 닫히는 애니메이션 중 남은 이름 칸 Enter → 완료하지 않는다 (WP-3427)', async () => {
@@ -1271,6 +1291,24 @@ describe('완료 창 — 기간 안에 완료한 다른 이슈 (WP-2497)', () =>
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0].includeIssueNumbers).toEqual([31])
     expect(await screen.findByText('GW-7 완료 · 완료 이슈 1개 넣음')).toBeInTheDocument()
+  })
+
+  test('완료하는 동안에는 후보 체크가 바뀌지 않는다 (WP-3427)', async () => {
+    const gate = createGate()
+    const { user } = openDialog(
+      () => HttpResponse.json(TWO),
+      P7,
+      () => gate.opened.then(() => HttpResponse.json({ status: 500, message: '완료 실패' }, { status: 500 })) as unknown as Response,
+    )
+    const other = await screen.findByTestId('cycle-complete-include-32')
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(other).toHaveAttribute('aria-disabled', 'true'))
+    await user.click(other)
+    expect(other).not.toBeChecked()
+    gate.release()
+    expect(await screen.findByText('완료 실패')).toBeInTheDocument()
+    await user.click(other)
+    expect(other).toBeChecked()
   })
 
   test('다른 사이클 이슈를 체크하면 함께 보낸다 — 오름차순', async () => {

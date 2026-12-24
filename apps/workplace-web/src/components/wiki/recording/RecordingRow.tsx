@@ -1,6 +1,6 @@
 // 녹음 한 줄(WP-3232) — ▶ 날짜 ━━━ 길이 [전문] ···. 좁은 화면(sm 미만)은 첫 줄 재생·날짜, 둘째 줄 막대·길이·전문·메뉴.
 import { Loader2, Pause, Play } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { wikiRecordingApi } from '@/api/wikiRecording'
 import { Button } from '@/components/ui/button'
@@ -8,8 +8,10 @@ import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useDeleteRecording, useRetryRecording, useUpdateStartedAt } from '@/hooks/queries/useWikiRecordings'
+import { useSaveSession } from '@/hooks/useSaveSession'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { handleApiError } from '@/lib/api-error'
+import { busyPrimaryProps, lockedFieldProps } from '@/lib/busyControl'
 import { formatPlaybackTime, formatRecordingDate, fromDatetimeLocalValue, toDatetimeLocalValue } from '@/lib/recordingTime'
 import { cn } from '@/lib/utils'
 import { cancelRecordingUpload } from '@/lib/wikiRecordingUpload'
@@ -179,19 +181,18 @@ function StartedAtDialog({ pageId, recording, onClose }: { pageId: number; recor
   const iso = fromDatetimeLocalValue(value)
   // 시각 칸 Enter 제출 — 자동 반복 Enter 를 거른다(WP-3427).
   const enterKey = useSingleLineEnter()
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 사라진다).
-  const submittingRef = useRef(false)
+  // 저장 회차(WP-3427) — 저장을 한 번만 시작한다. 닫으면 이 창이 언마운트되어 아래 mutate 콜백이 불리지 않으므로 늦은 닫기는 없다.
+  const { saving, begin } = useSaveSession()
   // 「저장」 단추와 Enter 가 함께 쓰는 저장 — 단추의 비활성 조건을 여기서도 본다(WP-3427).
   const save = () => {
-    if (iso == null || update.isPending || submittingRef.current) return
-    submittingRef.current = true
+    if (iso == null) return
+    const attempt = begin()
+    if (!attempt) return
     update.mutate(
       { id: recording.id, startedAt: iso },
       {
         onSuccess: onClose,
-        onError: () => {
-          submittingRef.current = false
-        },
+        onError: attempt.release,
       },
     )
   }
@@ -206,6 +207,7 @@ function StartedAtDialog({ pageId, recording, onClose }: { pageId: number; recor
           type="datetime-local"
           aria-label="녹음 시작 시각"
           value={value}
+          {...lockedFieldProps(saving)}
           onChange={(e) => setValue(e.target.value)}
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={(e) => enterKey.handleEnter(e, save)}
@@ -214,7 +216,7 @@ function StartedAtDialog({ pageId, recording, onClose }: { pageId: number; recor
           <Button type="button" variant="outline" onClick={onClose}>
             취소
           </Button>
-          <Button type="button" disabled={iso == null || update.isPending} onClick={save}>
+          <Button type="button" disabled={iso == null} {...busyPrimaryProps(saving)} onClick={save}>
             저장
           </Button>
         </DialogFooter>

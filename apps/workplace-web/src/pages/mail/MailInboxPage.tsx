@@ -2503,6 +2503,11 @@ function MailInbox() {
     dismissIssueDraftToasts(messageId)
     return seq
   }
+  /** 이슈 만들기 창을 닫는다 — 닫은 창의 초안은 버린다. 다시 열면 새로 받으므로 메일 id 별 초안이 세션 내내 쌓이지 않게. */
+  function closeIssueDialog(messageId: number) {
+    setDraftsById((m) => withoutDraft(m, messageId))
+    setIssueDialog(null)
+  }
   async function onAiIssue(d: EmailMessageDetail) {
     const seq = bumpIssueRequest(d.id)
     const isLatest = () => issueReqSeqRef.current.latest.get(d.id) === seq
@@ -3077,13 +3082,14 @@ function MailInbox() {
           mailSubject={issueDialog.subject}
           draft={draftsById.get(issueDialog.messageId) ?? null}
           onOpenChange={(v) => {
-            if (v) return
-            // 닫은 대화상자의 초안은 버린다 — 다시 열면 새로 받으므로 메일 id 별 초안이 세션 내내 쌓이지 않게.
-            setDraftsById((m) => withoutDraft(m, issueDialog.messageId))
-            setIssueDialog(null)
+            if (!v) closeIssueDialog(issueDialog.messageId)
           }}
           // linked-issue 무효화는 usePromoteToIssue 훅이 처리. WP-3018 리뷰 후속: 이슈를 만든 메일의 남은 초안 요청·「열기」는 낡게 한다(중복 이슈 방지).
-          onCreated={() => { bumpIssueRequest(issueDialog.messageId) }}
+          onCreated={(createdId) => {
+            bumpIssueRequest(createdId)
+            // 만드는 중에 닫고 다시 연 창도 같은 메일의 것이면 닫는다 — 초안 요청이 낡아 「작성 중」에 멈추지 않게. 다른 메일의 창은 둔다(WP-3427).
+            if (issueDialogRef.current?.messageId === createdId) closeIssueDialog(createdId)
+          }}
         />
       )}
     </Page>

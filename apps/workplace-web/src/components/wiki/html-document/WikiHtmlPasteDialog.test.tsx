@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 
-import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 
 import { WikiHtmlPasteDialog } from './WikiHtmlPasteDialog'
 
@@ -91,4 +91,31 @@ test('Esc 로 닫히는 애니메이션 중 남은 제목 칸 Enter → 만들�
   pressEnter(input)
   await settle()
   expect(onCreate).not.toHaveBeenCalled()
+})
+
+test('만드는 동안 칸을 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다', async () => {
+  const gate = createGate()
+  const { user } = setup(vi.fn(async () => { await gate.opened; return false }))
+  fillSource()
+  const submit = screen.getByTestId('wiki-html-paste-create')
+  await user.click(submit)
+  expectBusyButton(submit)
+  expect(titleInput()).toHaveAttribute('readonly')
+  expect(sourceInput()).toHaveAttribute('readonly')
+  gate.release()
+  await waitFor(() => expectReadyButton(submit))
+  expect(submit).toHaveFocus()
+  expect(sourceInput()).not.toHaveAttribute('readonly')
+})
+
+test('만드는 중 취소하고 다시 연 창은 앞 만들기가 끝나도 열려 있다', async () => {
+  const gate = createGate()
+  const { user } = setup(vi.fn(async () => { await gate.opened; return true }))
+  fillSource()
+  await user.click(screen.getByTestId('wiki-html-paste-create'))
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await user.click(screen.getByRole('button', { name: '다시 열기' }))
+  gate.release()
+  await settle()
+  expect(screen.getByTestId('wiki-html-paste-dialog')).toBeInTheDocument()
 })

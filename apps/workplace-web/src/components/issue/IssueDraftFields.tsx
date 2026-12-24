@@ -13,6 +13,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
+import { lockedFieldProps } from '@/lib/busyControl'
 
 import { assigneeCandidates } from '../../lib/assigneeCandidates'
 import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../lib/assigneeSections'
@@ -53,10 +54,12 @@ export interface IssueDraftFieldsProps {
    * 주지 않으면 Enter 를 가로채지 않는다. editable=true 브랜치에만 쓴다.
    */
   onTitleEnter?: () => void
+  /** 저장하는 동안 모든 칸을 잠근다(WP-3427) — 그동안 고친 값은 보내지지 않는다. editable=true 브랜치에만 쓴다. */
+  locked?: boolean
 }
 
 export function IssueDraftFields(props: IssueDraftFieldsProps) {
-  const { value, onChange, candidateProjects, members, editable, showProject = true, showAssignee = true, onTitleEnter } = props
+  const { value, onChange, candidateProjects, members, editable, showProject = true, showAssignee = true, onTitleEnter, locked = false } = props
   // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427). early return 전에 부른다.
   const enterKey = useSingleLineEnter()
   // 담당 단일 선택(현재 스코프: 0 또는 1명). '' = 미지정.
@@ -88,6 +91,7 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
           id="issue-draft-title"
           data-testid="issue-draft-title"
           value={value.title}
+          {...lockedFieldProps(locked)}
           onChange={(e) => onChange({ title: e.target.value })}
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={onTitleEnter ? (e) => enterKey.handleEnter(e, onTitleEnter) : undefined}
@@ -102,6 +106,7 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
           data-testid="issue-draft-body"
           rows={6}
           value={value.body}
+          {...lockedFieldProps(locked)}
           onChange={(e) => onChange({ body: e.target.value })}
         />
       </div>
@@ -109,6 +114,7 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
         <div className="space-y-1">
           <label className="text-sm font-medium">프로젝트</label>
           <Select
+            locked={locked}
             value={value.projectKey}
             onValueChange={(v) => onChange({ projectKey: v, assigneeIds: [] })}
           >
@@ -127,6 +133,7 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
         <div className="space-y-1">
           <label className="text-sm font-medium">우선순위</label>
           <Select
+            locked={locked}
             value={value.priority}
             onValueChange={(v) =>
               onChange({ priority: v as IssueDraftValue['priority'] })
@@ -147,6 +154,7 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
           <div className="space-y-1">
             <label className="text-sm font-medium">담당</label>
             <Select
+              locked={locked}
               value={assignee !== undefined ? String(assignee) : ''}
               onValueChange={(v) => onChange({ assigneeIds: v ? [Number(v)] : [] })}
             >

@@ -255,14 +255,16 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
 
 - 제출 단추를 저장 중에 `disabled` 로 끄지 않는다. 삭제·보내기처럼 누른 뒤 처리하는 동안 못 쓰게 되는 다른 단추도 같다. 방금 누른 단추가 꺼지면 키보드 초점이 본문으로 떨어져, 저장이 실패하거나 확인 창이 닫힌 뒤 돌아올 곳이 없다. `aria-disabled`·`aria-busy` 로 알린다.
 - `aria-disabled` 는 누르기를 막지 않으므로 저장 중의 제출은 처리 함수에서 무시한다. `handleSubmit` 을 부르기 전에 ref 로 막는다 — `isSubmitting` 상태만 보면 다시 그리기 전의 두 번째 제출을 놓치고, `handleSubmit` 안에서 막으면 무시한 제출이 끝나며 `isSubmitting` 을 먼저 false 로 돌린다.
+- 꺼지지 않는 단추는 Enter 를 누르고 있으면 반복해서 눌린다 — 저장이 바로 실패해 막기가 풀리면 요청이 되풀이된다. 누르고 있는 Enter 의 반복 입력(`e.repeat`)은 막는다. `busyPrimaryProps`(`lib/busyControl.ts`)를 펼치면 함께 막히고, 쓰지 않는 단추는 같은 파일의 `preventHeldEnter` 를 `onKeyDown` 에 건다.
 - 저장이 끝나면 닫히는 폼은 검증·저장이 실패했을 때만 막기를 푼다 — 성공 뒤 닫히는 동안 다시 누르면 두 번 만들어진다. 저장 뒤에도 남는 폼은 `finally` 에서 푼다([05 설정/폼 페이지](./05-page-patterns.md)).
 - 위 예시는 **닫으면 언마운트되는 폼**용이다. `DialogContent` 안의 폼은 닫히는 애니메이션 동안 남아 있으므로, 그사이 다시 열려도 새 폼이 되게 열 때마다 `key` 를 바꾼다. `open` 만 바뀌고 계속 마운트돼 있는 창에 그대로 쓰면 막기가 풀리지 않아 다시 연 창의 저장이 무시되고, 저장 중에 취소하고 다시 연 창을 앞 저장이 닫는다. 이런 창은 이렇게 한다(참조: `GroupForm` 의 `sessionRef`·`locked`).
   - 여닫을 때마다 막기 표시를 담은 회차 객체를 새로 만들고(`sessionRef.current = { saving: false }`), 열 때 잠금 상태를 풀고 폼을 초기화한다.
   - 저장은 시작할 때의 회차를 끝까지 쓴다. 창을 닫거나 잠금을 푸는 일은 `sessionRef.current` 가 아직 그 회차일 때만 한다.
   - 잠금 표시는 `isSubmitting` 대신 따로 둔 상태로 한다 — `isSubmitting` 은 앞 회차의 저장이 끝날 때도 바뀐다.
   - 닫히는 동안(`open` 이 false)의 제출은 무시한다.
-- 저장이 끝나면 닫히는 폼은 저장 중에 입력도 잠근다 — 그동안 고친 글은 저장되지 않고 사라진다. `disabled` 는 초점을 잃으므로 `readOnly` 를 쓴다. Select 처럼 `readOnly` 가 듣지 않는 것은 `aria-disabled` 로 알리고, `open` 을 제어해 목록이 열리지 않게 하며, 변경을 처리 함수에서 무시한다.
-- 잠근 입력은 잠긴 것이 보이게 한다 — `readOnly` 만으로는 평소와 똑같아 보인다. 초점 링은 두고 글자·테두리 색만 옅게 하며(예시의 `LOCKED_FIELD_CLASS`), Select 처럼 호버로 바탕색이 바뀌는 칸은 그 색도 멈춘다(`GroupForm` 의 `LOCKED_FIELD_CLASS`).
+  - 위 네 가지는 공용 훅 `useSaveSession`(`apps/workplace-web/src/hooks/useSaveSession.ts`)이 한다. `react-hook-form` 을 쓰지 않는 대화상자는 직접 만들지 않고 이 훅을 쓴다 — 저장 함수에서 `begin()` 이 null 이면 그만두고, 성공하면 `attempt.isCurrent()` 일 때만 닫고, 실패하면 `attempt.release()` 를 부른다. 닫으면 언마운트되는 폼도 같다(부모가 다시 연 창을 앞 저장이 닫지 않게).
+- 저장이 끝나면 닫히는 폼은 저장 중에 입력도 잠근다 — 그동안 고친 글은 저장되지 않고 사라진다. `disabled` 는 초점을 잃으므로 `readOnly` 를 쓴다. Select 처럼 `readOnly` 가 듣지 않는 것은 `aria-disabled` 로 알리고, `open` 을 제어해 목록이 열리지 않게 하며, 변경을 처리 함수에서 무시한다 — 공용 `Select`(`components/overlay/select`)는 `locked` 를 넘기면 이 셋과 잠긴 모양을 함께 한다.
+- 잠근 입력은 잠긴 것이 보이게 한다 — `readOnly` 만으로는 평소와 똑같아 보인다. 초점 링은 두고 글자·테두리 색만 옅게 하며(`lib/busyControl.ts` 의 `LOCKED_FIELD_CLASS`), Select 처럼 호버로 바탕색이 바뀌는 칸은 그 색도 멈춘다. Input·Textarea 는 `lockedFieldProps(saving)`, 체크박스는 `lockedCheckboxProps(saving, 바꾸는 함수)`, 기본 단추는 `busyPrimaryProps(saving)`(같은 파일)를 펼쳐 쓴다.
 - 단추든 입력이든 저장 중에도 초점 표시가 흐려지지 않아야 한다. 단추에 `opacity-*` 를 주면 초점 링까지 옅어지고, 바탕색만 옅게 하면 바탕이 거의 없는 outline·link 는 잠긴 것이 보이지 않는다. 색을 직접 적지 않고 `apps/workplace-web/src/lib/busyControl.ts` 의 변형별 클래스를 쓴다 — 기본(default) 단추는 `BUSY_PRIMARY_CLASS`, outline 은 `BUSY_OUTLINE_CLASS` 이고, 나머지는 그 파일의 주석을 본다. 맞는 것이 없는 변형은 이 파일에 더한다. `cn()` 에서는 단추에 직접 준 색 클래스보다 뒤에 둔다(앞에 두면 그 색에 밀린다).
 - 취소 단추는 저장 중에도 끄지 않는다. 닫은 뒤 끝난 저장이 다시 연 창을 닫지 않게, 폼이 아직 화면에 있을 때만 `onSuccess` 를 부른다. 그래서 `onSuccess` 는 창 닫기만 맡는다. 목록 갱신처럼 창이 닫혀도 해야 하는 일은 mutation 훅(`useMutation`)의 `onSuccess` 에서 한다 — 폼의 `onSuccess` 에 두면 저장 중에 취소했을 때 빠진다.
 - 권한이 없거나 고른 것이 없는 등 누르기 전부터 쓸 수 없는 단추는 `disabled` 를 써도 된다.
@@ -275,20 +277,34 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
 
 ```tsx
 const enterKey = useSingleLineEnter(); // @/hooks/useSingleLineEnter
+const { saving, begin } = useSaveSession(open); // @/hooks/useSaveSession
+
+const submit = async () => {
+  if (!name.trim()) return; // 단추의 비활성 조건
+  const attempt = begin(); // 저장 중이거나 닫히는 중이면 null
+  if (!attempt) return;
+  try {
+    await save({ name });
+    if (attempt.isCurrent()) onOpenChange(false);
+  } catch {
+    attempt.release();
+  }
+};
 
 <Input
   value={name}
+  {...lockedFieldProps(saving)}
   onChange={(e) => setName(e.target.value)}
   onCompositionEnd={enterKey.onCompositionEnd}
   onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
 />
-<Button onClick={() => void submit()} disabled={!name.trim()}>저장</Button>
+<Button onClick={() => void submit()} disabled={!name.trim()} {...busyPrimaryProps(saving)}>저장</Button>
 ```
 
-- 단추와 Enter 는 같은 함수를 부른다. Enter 는 단추의 `disabled` 를 거치지 않으므로, 그 함수 맨 앞에서 비활성 조건, ref 막기([저장 중 제출 단추](#저장-중-제출-단추)), 닫히는 중(`open` 이 false)인지를 본다.
+- 단추와 Enter 는 같은 함수를 부른다. Enter 는 단추의 `disabled` 를 거치지 않으므로, 그 함수 맨 앞에서 비활성 조건을 보고 `begin()` 으로 저장 중·닫히는 중을 거른다([저장 중 제출 단추](#저장-중-제출-단추)).
 - 날짜·시각 칸은 그 칸 하나만 있는 창(예: 메일 예약, 녹음 시각 고치기)에서만 Enter 로 제출한다. 다른 칸과 함께 있는 날짜 칸에는 걸지 않는다 — 날짜를 고르는 중에 나머지를 채우지 못한 채 제출된다.
 - 예외: 여러 줄 칸(Textarea)의 Enter 는 줄바꿈이다. 검색칸은 제출 대상이 아니다. 이름을 입력해 확인하는 삭제 창(`DeleteBoardDialog`)은 Enter 로 지우지 않는다.
-- 참조 구현(Enter 연결과 ref 막기): `apps/workplace-web/src/pages/projects/components/SaveAsTemplateDialog.tsx`. 저장 중 단추·입력의 모양은 위 [저장 중 제출 단추](#저장-중-제출-단추)를 따른다.
+- 참조 구현(Enter 연결·저장 중 잠금·회차): `apps/workplace-web/src/pages/projects/components/SaveAsTemplateDialog.tsx`.
 
 ---
 

@@ -1,7 +1,8 @@
 // 테스트 공용 — 입력 대화상자 Enter 제출 테스트의 대기·닫힘 애니메이션 도우미(WP-3427).
 import { act, fireEvent } from '@testing-library/react'
-import { onTestFinished } from 'vitest'
+import { expect, onTestFinished } from 'vitest'
 
+import { gate } from './loadErrorRetry'
 import { settleAbsence } from './nextFrames'
 
 /** 요청이 나갔다면 도착할 만큼 기다린다 — 「안 보냄」·「한 번만」 단언용. */
@@ -26,4 +27,31 @@ export function keepClosingDialogContent() {
   const style = document.head.appendChild(document.createElement('style'))
   style.textContent = '[data-state="open"] { animation-name: enter } [data-state="closed"] { animation-name: exit }'
   onTestFinished(() => style.remove())
+}
+
+/** 손으로 여는 문 — 응답을 붙들어 저장 중 화면을 보거나, 창을 닫은 뒤 앞 저장을 끝낼 때 쓴다. */
+export function createGate() {
+  const { promise, release } = gate()
+  return { opened: promise, release: () => act(() => release()) }
+}
+
+/** 누르고 있는 Enter 의 반복 입력은 단추의 클릭이 되지 않는다 — 저장이 실패해 풀리는 순간 다시 저장되지 않게(WP-3427). */
+function expectHeldEnterIgnored(button: HTMLElement) {
+  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
+  expect(pressEnter(button)).toBe(true)
+}
+
+/** 저장 중 단추 — disabled 로 꺼지지 않아 초점이 남고, 바쁨만 알린다(09-form-patterns 「저장 중 제출 단추」). */
+export function expectBusyButton(button: HTMLElement) {
+  expect(button).toBeEnabled()
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  expectHeldEnterIgnored(button)
+}
+
+/** 저장이 끝나(실패) 다시 누를 수 있는 단추. */
+export function expectReadyButton(button: HTMLElement) {
+  expect(button).toBeEnabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expectHeldEnterIgnored(button)
 }

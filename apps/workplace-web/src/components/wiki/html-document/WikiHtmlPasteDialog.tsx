@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -11,7 +11,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useSaveSession } from '@/hooks/useSaveSession'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
+import { busyPrimaryProps, lockedFieldProps } from '@/lib/busyControl'
 
 import { htmlDocumentTitle } from './wikiHtmlDocument'
 
@@ -42,25 +44,24 @@ export function WikiHtmlPasteDialog({
       setHtml('')
     }
   }
-  const canCreate = html.trim().length > 0 && !pending
+  const hasSource = html.trim().length > 0
   // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427). 소스 칸(여러 줄)에는 걸지 않는다.
   const enterKey = useSingleLineEnter()
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 풀고, 다시 열릴 때도 푼다.
-  const submittingRef = useRef(false)
-  useEffect(() => {
-    if (open) submittingRef.current = false
-  }, [open])
+  // 저장 회차(WP-3427) — 만들기를 한 번만 시작하고, 만드는 중 취소하고 다시 연 창을 앞 만들기가 닫지 않게 한다.
+  // 닫히는 애니메이션 중(open 이 false)의 제출도 begin 이 거른다.
+  const { saving, begin } = useSaveSession(open)
   const submit = async () => {
-    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 제목 칸의 Enter 로 만들지 않게(WP-3427).
-    if (!open || !canCreate || submittingRef.current) return
-    submittingRef.current = true
+    // pending — 다른 노트를 만드는 중이거나 앞 창의 만들기가 아직 도는 중이다.
+    if (!hasSource || pending) return
+    const attempt = begin()
+    if (!attempt) return
     let ok = false
     try {
       ok = await onCreate({ title: title.trim() || htmlDocumentTitle(html) || '', html })
     } finally {
-      if (!ok) submittingRef.current = false
+      if (!ok) attempt.release()
     }
-    if (ok) onOpenChange(false)
+    if (ok && attempt.isCurrent()) onOpenChange(false)
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -71,6 +72,7 @@ export function WikiHtmlPasteDialog({
         </DialogHeader>
         <Input
           value={title}
+          {...lockedFieldProps(saving)}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="제목(비우면 소스의 <title>)"
           aria-label="제목"
@@ -85,14 +87,14 @@ export function WikiHtmlPasteDialog({
           placeholder="<!doctype html>…"
           aria-label="HTML 소스"
           spellCheck={false}
-          className="h-72 resize-y font-mono text-xs"
+          {...lockedFieldProps(saving, 'h-72 resize-y font-mono text-xs')}
           data-testid="wiki-html-paste-source"
         />
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             취소
           </Button>
-          <Button type="button" onClick={() => void submit()} disabled={!canCreate} data-testid="wiki-html-paste-create">
+          <Button type="button" onClick={() => void submit()} disabled={!hasSource} {...busyPrimaryProps(saving || pending)} data-testid="wiki-html-paste-create">
             만들기
           </Button>
         </DialogFooter>

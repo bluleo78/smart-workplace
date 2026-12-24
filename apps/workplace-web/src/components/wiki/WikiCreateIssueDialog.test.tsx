@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { expect, test } from 'vitest'
 
 import { useAllProjects } from '@/hooks/queries/useProjects'
-import { pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderScreen } from '@/test/renderScreen'
 
 import { WikiCreateIssueDialog } from './WikiCreateIssueDialog'
@@ -28,7 +28,7 @@ function Harness() {
 }
 
 /** 화면을 띄우고 대화상자를 연다 — 생성 요청 본문을 모은다. firstStatus 를 주면 첫 요청만 실패한다. */
-async function setup({ firstStatus }: { firstStatus?: number } = {}) {
+async function setup({ firstStatus, gate }: { firstStatus?: number; gate?: Promise<void> } = {}) {
   const bodies: unknown[] = []
   const view = renderScreen(<Harness />, {
     handlers: [
@@ -37,6 +37,7 @@ async function setup({ firstStatus }: { firstStatus?: number } = {}) {
       ),
       http.post(`${API}/actions/confirm`, async ({ request }) => {
         bodies.push(await request.json())
+        await gate
         if (firstStatus && bodies.length === 1) return new HttpResponse(null, { status: firstStatus })
         return HttpResponse.json({ id: 9, projectKey: 'WP', number: 9, title: '선택 제목' }, { status: 201 })
       }),
@@ -79,4 +80,37 @@ test('4xx 로 실패하면 Enter 로 다시 보낸다', async () => {
   expect(await screen.findByText('이슈 생성에 실패했습니다.')).toBeInTheDocument()
   pressEnter(titleInput())
   await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
+})
+
+test('만드는 동안 칸을 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다', async () => {
+  const gate = createGate()
+  const { user } = await setup({ firstStatus: 500, gate: gate.opened })
+  const submit = screen.getByTestId('wiki-create-issue-confirm')
+  await user.click(submit)
+  expectBusyButton(submit)
+  expect(titleInput()).toHaveAttribute('readonly')
+  expect(screen.getByTestId('issue-draft-body')).toHaveAttribute('readonly')
+  // 선택 칸은 눌러도 목록이 열리지 않는다.
+  await user.click(screen.getByTestId('issue-draft-priority'))
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(screen.getByTestId('issue-draft-priority')).toHaveAttribute('aria-disabled', 'true')
+  submit.focus()
+  gate.release()
+  await waitFor(() => expectReadyButton(submit))
+  expect(submit).toHaveFocus()
+  expect(titleInput()).not.toHaveAttribute('readonly')
+  await user.click(screen.getByTestId('issue-draft-priority'))
+  expect(await screen.findByRole('listbox')).toBeInTheDocument()
+})
+
+test('만드는 중 취소하고 다시 연 창은 앞 요청이 끝나도 열려 있다', async () => {
+  const gate = createGate()
+  const { user, bodies } = await setup({ gate: gate.opened })
+  await user.click(screen.getByTestId('wiki-create-issue-confirm'))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await user.click(screen.getByRole('button', { name: '열기' }))
+  gate.release()
+  await settle()
+  expect(screen.getByTestId('wiki-create-issue-dialog')).toBeInTheDocument()
 })

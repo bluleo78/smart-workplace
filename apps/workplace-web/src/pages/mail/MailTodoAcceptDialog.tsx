@@ -1,7 +1,7 @@
 // 메일 할 일 제안 담기 대화상자(WP-2392) — 제목·프로젝트·마감을 확인하고 이슈로 담는다.
 // 바뀐 필드만 요청에 싣는다(서버가 제안 값을 쓴다). 다른 제안으로 다시 열리면 item.id 로 key 를 바꿔 입력을 새로 채운다.
 // 프로젝트 목록은 내가 실제 멤버인 프로젝트만 보인다(WP-2392 리뷰 후속 — ADMIN 은 목록에 비멤버 프로젝트도 받는데 서버가 그 담기를 400 으로 막는다).
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -15,10 +15,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
+import { useSaveSession } from '@/hooks/useSaveSession'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { ASSIGNEE_SECTION_HEADING_CLASS } from '@/lib/assigneeSections'
+import { busyPrimaryProps, LOCKED_LABEL_CLASS, lockedCheckboxProps, lockedFieldProps } from '@/lib/busyControl'
 import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
 import { canHoldMailTodo } from '@/lib/projectPermissions'
+import { cn } from '@/lib/utils'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
 
 import { isStaleMailTodoAcceptError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
@@ -85,6 +88,10 @@ function AcceptForm({
   // 이 제안의 담기가 어디서든(닫았다 다시 연 앞 폼 포함) 도는 중인지 — 다시 담지 못하게 막는다.
   const acceptingIds = useAcceptingMailTodoIds()
   const pending = accept.isPending || acceptingIds.has(item.id)
+  // 저장 회차(WP-3427) — 담기를 한 번만 시작하고, 닫히는 애니메이션 중(open 이 false)의 제출을 거른다.
+  const { saving, begin } = useSaveSession(open)
+  // 담는 동안 입력을 잠근다 — 그동안 고친 값은 보내지지 않는다. 앞 폼의 담기가 도는 중이어도 끝나면 이 창이 닫히므로 같다.
+  const locked = saving || pending
   const projects = (projectsQuery.data?.content ?? []).filter(canHoldMailTodo)
   // 개인 프로젝트를 맨 위 「개인」 묶음, 그 아래 「팀」·「접수함」 묶음으로 나눈다(WP-2972).
   const groups = groupMailTodoProjects(projects)
@@ -104,20 +111,18 @@ function AcceptForm({
 
   // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
   const enterKey = useSingleLineEnter()
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다.
-  const submittingRef = useRef(false)
 
   const onSubmit = async () => {
-    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 제목 칸의 Enter 로 담지 않게.
-    if (!open || !title.trim() || !projectKey || pending || submittingRef.current) return
-    submittingRef.current = true
+    if (!title.trim() || !projectKey || pending) return
+    const attempt = begin()
+    if (!attempt) return
     try {
       const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due, done) })
       toast.success(done ? `${issueKey} 를 완료로 담았습니다` : `${issueKey} 에 담았습니다`)
       // 닫기는 이 제안 id 로 — 요청 중에 취소하고 다른 제안을 열었으면 그 대화상자는 그대로 둔다(부모가 id 를 맞춰 본다).
       onSettled(item.id)
     } catch (e) {
-      submittingRef.current = false
+      attempt.release()
       // 실패 토스트는 훅(handleApiError)이 띄운다 — 대화상자는 열어 두되, 이미 처리됐거나(409) 없는(404) 제안이면 닫는다(목록은 훅이 다시 받는다). 단 「완료로 담기」를 못 닫은 409(TODO_CONFIRM_NOT_ALLOWED)는 제안이 그대로라 열어 둔다.
       if (isStaleMailTodoAcceptError(e)) onSettled(item.id)
     }
@@ -139,6 +144,7 @@ function AcceptForm({
             id="mail-todo-accept-title"
             data-testid="mail-todo-accept-title"
             value={title}
+            {...lockedFieldProps(locked)}
             maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             onCompositionEnd={enterKey.onCompositionEnd}
@@ -147,7 +153,7 @@ function AcceptForm({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="mail-todo-accept-project" className="text-xs font-medium text-muted-foreground">프로젝트</Label>
-          <Select value={projectKey} onValueChange={setPickedKey} disabled={projects.length === 0}>
+          <Select locked={locked} value={projectKey} onValueChange={setPickedKey} disabled={projects.length === 0}>
             <SelectTrigger id="mail-todo-accept-project" data-testid="mail-todo-accept-project">
               <SelectValue placeholder="프로젝트 선택" />
             </SelectTrigger>
@@ -182,6 +188,7 @@ function AcceptForm({
             type="date"
             data-testid="mail-todo-accept-due"
             value={due}
+            {...lockedFieldProps(locked)}
             onChange={(e) => setDue(e.target.value)}
           />
         </div>
@@ -191,13 +198,13 @@ function AcceptForm({
         </div>
         <div className="space-y-1">
           {/* 체크박스와 글자를 label 로 감싸 둘 다 누를 수 있게 — 보이는 버튼에 직접 이름을 단다(래핑 label 은 숨은 input 에만 붙는다) */}
-          <label className="flex cursor-pointer items-center gap-2 text-sm select-none">
+          <label className={cn('flex cursor-pointer items-center gap-2 text-sm select-none', locked && LOCKED_LABEL_CLASS)}>
             <Checkbox
               aria-label="완료로 담기"
               aria-describedby="mail-todo-accept-done-help"
               data-testid="mail-todo-accept-done"
               checked={done}
-              onCheckedChange={(v) => setDone(v === true)}
+              {...lockedCheckboxProps(locked, setDone)}
             />
             완료로 담기
           </label>
@@ -215,10 +222,11 @@ function AcceptForm({
         <Button variant="outline" onClick={onCancel}>취소</Button>
         <Button
           data-testid="mail-todo-accept-submit"
-          disabled={!title.trim() || !projectKey || pending}
-          onClick={onSubmit}
+          disabled={!title.trim() || !projectKey}
+          {...busyPrimaryProps(locked)}
+          onClick={() => void onSubmit()}
         >
-          {pending ? '담는 중…' : done ? '완료로 담기' : '담기'}
+          {locked ? '담는 중…' : done ? '완료로 담기' : '담기'}
         </Button>
       </DialogFooter>
     </>
