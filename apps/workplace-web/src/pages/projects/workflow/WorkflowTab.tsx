@@ -28,14 +28,16 @@ import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
 import { cn, withEul } from '@/lib/utils'
 import { normalizeSingleLine } from '@/lib/visibleText'
+import { withTimeout } from '@/lib/withTimeout'
 import { ACTIVE_RUN_STATUSES } from '@/lib/workflow'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
 import {
   getWorkflowDraftGeneration, getWorkflowDraftSessions, subscribeWorkflowDraftSessions,
   updateWorkflowDraftSession, workflowDraftStorageKey,
 } from '@/lib/workflowDraftSessions'
+import { WORKFLOW_RUN_REFETCH_MS } from '@/lib/workflowRuns'
 import {
-  useWorkflow, useWorkflowAssignments, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowAssignments, type WorkflowDetail, workflowKeys, type WorkflowProblem,
+  useWorkflow, useWorkflowAssignments, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowAssignments, type WorkflowDetail, workflowKeys, type WorkflowProblem, type WorkflowVersionSummary,
 } from '@/lib/workflows'
 
 import { useRequiredName } from '../hooks/useRequiredName'
@@ -73,6 +75,13 @@ const NOT_PARSED: ReturnType<typeof parseWorkflowGraph> = { error: '그래프 �
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
 const PANE = 'min-h-0 flex-1 overflow-y-auto p-4'
 const NO_PROBLEMS: WorkflowProblem[] = []
+/** 삭제를 눌렀을 때 진행 중 실행 수를 다시 읽기를 기다리는 한도 — 넘으면(오프라인·느린 응답) 확인 창의 잠금을 풀고 판정은 서버에 맡긴다(WP-3326) */
+const DELETE_RECOUNT_WAIT_MS = 3_000
+
+/** 게시 버전들의 진행 중 실행 수 합 — 목록을 못 읽었으면 null(모름) */
+function sumActiveRuns(versions: WorkflowVersionSummary[] | undefined): number | null {
+  return versions?.reduce((total, version) => total + version.activeRuns, 0) ?? null
+}
 // 게시 안 한 변경이 0 이라 게시를 끈 이유 — 단추 옆에 보이는 글자(WP-2043).
 const NO_CHANGES_REASON = '바꾼 내용이 없어 게시할 것이 없습니다.'
 
@@ -520,7 +529,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const { askWithPrompt } = useAssistant()
   // 게시 응답의 번호와 확인한 원문을 먼저 쓰고, 게시본 상세는 서버에서 다시 받는다.
   const activeVersionNo = Math.max(publishedHere?.versionNo ?? 0, activeVersion?.no ?? 0) || null
-  const versions = useWorkflowVersions(id, activeVersionNo !== null || view === 'versions')
+  // 열린 삭제 창 — checking(확인 창을 띄운 채 건수 확인 중)·confirm(확인)·blocked(거절)·null(닫힘). 거절 창이 열린 동안에는 실행이 끝났는지 버전 목록을 주기적으로 다시 읽는다(WP-3326)
+  const [deleteDialog, setDeleteDialog] = useState<'checking' | 'confirm' | 'blocked' | null>(null)
+  const versions = useWorkflowVersions(id, activeVersionNo !== null || view === 'versions', deleteDialog === 'blocked' ? WORKFLOW_RUN_REFETCH_MS : undefined)
   // 실행 옮기기 창(WP-2491) — undefined 는 닫힘, null 은 이전 버전 전체, 숫자는 그 버전만.
   const [migrateFrom, setMigrateFrom] = useState<number | null | undefined>(undefined)
   const publishedByThisEditor = publishedHere?.versionNo === activeVersionNo
@@ -545,7 +556,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const badgeProblems = badgeStale ? (validation.lastProblems ?? detail.draftProblems) : problems
   const yaml = edit?.yaml ?? detail.draftYaml
   const expected = edit?.expectedDraftUpdatedAt ?? detail.draftUpdatedAt
-  const running = activeVersionNo === null ? 0 : versions.data?.reduce((total, version) => total + version.activeRuns, 0) ?? null
+  const running = activeVersionNo === null ? 0 : sumActiveRuns(versions.data)
   // WP-2238: 보기 탭 「실행 N」은 실행 보기 머리의 「진행 중 N」과 같은 출처(run-counts 활성 상태 합)를 쓴다 — 버전 요약과 어긋나던 것을 막는다.
   // 같은 쿼리 키라 요청이 늘지 않고 주기 재조회도 함께 받는다. 아직 못 읽었거나 실패했으면 「진행 중 없음」과 구별되도록 버전 요약 합계로 대신 보인다.
   const runCounts = useWorkflowRunCounts(id, activeVersionNo !== null)
@@ -737,18 +748,33 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     }
   }
 
-  // 삭제(WP-2180) — 「⋯」·서랍 메뉴의 「워크플로우 삭제」가 연다. 읽어 둔 진행 중 실행이 있으면 거절 창, 없거나 모르면 확인 창(WP-3326).
+  // 삭제(WP-2180) — 「⋯」·서랍 메뉴의 「워크플로우 삭제」가 연다. 다시 읽은 진행 중 실행이 있으면 거절 창, 없거나 모르면 확인 창(WP-3326).
   // 마지막 판정은 서버라, 확인 창에서 지운 요청이 409 면 토스트로 알리고 「실행 보기」로 안내한다.
   const [renameOpen, setRenameOpen] = useState(false)
-  // 열린 삭제 창 — confirm(확인)·blocked(거절)·null(닫힘)
-  const [deleteDialog, setDeleteDialog] = useState<'confirm' | 'blocked' | null>(null)
-  // 삭제를 연 「⋯」 — 거절 창과 확인 창이 서로 바뀌면 새 창이 기억하는 연 요소는 사라진 창의 단추라 여기서 든다(WP-3326)
-  const deleteOpenerRef = useRef<HTMLElement | null>(null)
-  const openDelete = () => {
-    deleteOpenerRef.current = currentRestoreTarget()
-    setDeleteDialog('confirm')
-    // 이미 끝난 실행의 낡은 건수로 막지 않게 한 번 다시 읽는다 — 확인 창을 열고 보니 실행이 있으면 거절 창으로 바뀐다
-    if (activeVersionNo !== null) void versions.refetch()
+  // 이름 바꾸기·삭제 창을 연 「⋯」 — 창이 열린 사이 폭이 바뀌면 「⋯」가 새로 그려져 창이 기억한 연 요소가 사라지므로 여기서 든다(WP-3326)
+  const menuOpenerRef = useRef<HTMLElement | null>(null)
+  // 마지막으로 삭제를 누른 차례 — 닫고 다시 눌렀을 때 먼저 누른 쪽의 답이 새 창을 정하지 않게 한다
+  const recountRef = useRef(0)
+  const openRename = () => {
+    menuOpenerRef.current = currentRestoreTarget()
+    setRenameOpen(true)
+  }
+  const openDelete = async () => {
+    menuOpenerRef.current = currentRestoreTarget()
+    const turn = recountRef.current += 1
+    if (activeVersionNo === null) {
+      setDeleteDialog('confirm')
+      return
+    }
+    // 이미 끝난 실행의 낡은 건수로 막지 않게 다시 읽은 건수로 창을 정한다. 읽는 동안에는 「삭제」를 잠근 확인 창을 띄워
+    // 누른 반응이 바로 보이고 다른 조작과 겹치지 않게 한다. 읽지 못했거나 늦으면 「모름」으로 보고 확인 창 그대로 잠금만 푼다.
+    setDeleteDialog('checking')
+    const recount = await withTimeout(versions.refetch(), DELETE_RECOUNT_WAIT_MS)
+    if (recountRef.current !== turn) return
+    const blocked = recount !== undefined && !recount.isError && (sumActiveRuns(recount.data) ?? 0) > 0
+    // 정해진 뒤에는 저절로 다른 창으로 바뀌지 않는다 — 「실행 보기」를 누르려던 클릭이 되돌릴 수 없는 「삭제」가 되지 않게.
+    // 확인하는 사이 닫았으면 다시 열지 않는다.
+    setDeleteDialog((current) => (current === 'checking' ? (blocked ? 'blocked' : 'confirm') : current))
   }
   const deleteWorkflow = useMutation({
     mutationFn: async () => {
@@ -775,12 +801,6 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       }
     },
   })
-
-  // 삭제를 누른 뒤 보일 창 — 버전 목록을 못 읽었으면 지난 건수가 있어도 「모름」으로 보고 확인 창을 연다. 삭제 요청 중에는 바꾸지 않는다.
-  const deleteBlocked = !deleteWorkflow.isPending && !versions.isError && (running ?? 0) > 0
-  // 거절 창 → 확인 창으로는 저절로 바뀌지 않는다(WP-3326) — 「실행 보기」를 누르려던 클릭이 되돌릴 수 없는 「삭제」가 되지 않게.
-  // 닫고 다시 삭제를 누르면 openDelete 가 확인 창부터 시작해 그때의 건수로 판정한다(렌더 중 상태 보정)
-  if (deleteDialog === 'confirm' && deleteBlocked) setDeleteDialog('blocked')
 
   // 전환 중에도 같은 정의로 돌아오면 쓰기 응답이 올 때까지 입력을 막는다.
   const busy = useIsMutating({ mutationKey: workflowKeys.detail(id), exact: true }) > 0
@@ -938,14 +958,14 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const picker = renderPicker(narrow)
   // 선택 상자·「+」 옆 「⋯」(WP-3326) — 넓음·좁음 모두 같은 자리
   const workflowMenu = canManage && (
-    <WorkflowMenu narrow={narrow} disabled={editLocked} onRename={() => setRenameOpen(true)} onDelete={openDelete} />
+    <WorkflowMenu narrow={narrow} disabled={editLocked} onRename={openRename} onDelete={() => void openDelete()} />
   )
 
-  // 삭제의 두 창이 닫힐 때 초점 — 처음 연 「⋯」로 돌린다. 두 창이 서로 바뀌는 중(다른 창이 열려 있음)에는 옮기지 않는다(WP-3326)
-  const restoreDeleteFocus = (event: Event) => {
+  // 이름 바꾸기·삭제 창이 닫힐 때 초점 — 연 「⋯」로 돌린다. 확인 창이 거절 창으로 바뀌는 중(다른 창이 열려 있음)에는 옮기지 않는다(WP-3326)
+  const restoreMenuFocus = (event: Event) => {
     event.preventDefault()
-    const opener = deleteOpenerRef.current
-    // 연 단추가 사라졌으면(서랍에서 열고 「실행 보기」로 옮김 등) 선택된 보기 탭이 받는다.
+    const opener = menuOpenerRef.current
+    // 연 단추가 사라졌으면(폭이 바뀌어 머리가 다시 그려짐, 서랍에서 열고 「실행 보기」로 옮김 등) 선택된 보기 탭이 받는다.
     // 삭제에 성공해 다른 워크플로우로 옮긴 때는 이 화면이 내려가 둘 다 없고, 새 선택 상자가 초점을 받는다(WP-2593)
     const target = opener?.isConnected ? opener : tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
     if (target && noOtherDialogCovers(target)) target.focus()
@@ -1087,7 +1107,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             workflowName={detail.name}
             projectKey={project.key}
             onRenameWorkflow={renameWorkflow}
-            onDeleteWorkflow={openDelete}
+            onDeleteWorkflow={() => void openDelete()}
           />
           </StagedGraphMount>
         ) : (
@@ -1204,7 +1224,13 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       )}
       {/* 이름 바꾸기·삭제 창은 머리 밖에 둔다 — 폭이 바뀌어 머리가 다시 그려져도 입력이 남는다(WP-3326) */}
       {canManage && (
-        <RenameWorkflowDialog open={renameOpen} onOpenChange={setRenameOpen} name={detail.name} onRename={renameWorkflow} />
+        <RenameWorkflowDialog
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          name={detail.name}
+          onRename={renameWorkflow}
+          onCloseAutoFocus={restoreMenuFocus}
+        />
       )}
       {canManage && (
         <WorkflowDeleteBlockedDialog
@@ -1213,16 +1239,17 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           name={detail.name}
           running={running ?? 0}
           onShowRuns={() => setView('runs')}
-          onCloseAutoFocus={restoreDeleteFocus}
+          onCloseAutoFocus={restoreMenuFocus}
         />
       )}
       {canManage && (
         <DeleteConfirmDialog
           entityName="워크플로우"
           itemName={detail.name}
-          open={deleteDialog === 'confirm'}
-          onCloseAutoFocus={restoreDeleteFocus}
+          open={deleteDialog === 'checking' || deleteDialog === 'confirm'}
+          onCloseAutoFocus={restoreMenuFocus}
           onOpenChange={(open) => { if (!open && !deleteWorkflow.isPending) setDeleteDialog(null) }}
+          confirmDisabled={deleteDialog === 'checking'}
           pending={deleteWorkflow.isPending}
           onConfirm={() => deleteWorkflow.mutate()}
         />

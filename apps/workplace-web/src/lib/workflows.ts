@@ -229,12 +229,16 @@ export function useIsAssignmentSaving(id: number): boolean {
   return useIsMutating({ mutationKey: workflowKeys.assignmentUpdate(id) }) > 0
 }
 
-/** 비교와 실행 수를 읽는 게시 버전 목록. */
-export function useWorkflowVersions(id: number, enabled = true) {
+/**
+ * 비교와 실행 수를 읽는 게시 버전 목록.
+ * `pollMs` 를 주면 그 간격으로, 그리고 창으로 돌아올 때도 다시 읽는다 — 실행이 끝나기를 기다리는 화면이 켠다(WP-3326).
+ */
+export function useWorkflowVersions(id: number, enabled = true, pollMs?: number) {
   return useQuery({
     queryKey: workflowKeys.versions(id),
     queryFn: ({ signal }) => client.get<WorkflowVersionSummary[]>(`/workflows/${id}/versions`, { signal }).then((r) => r.data),
     enabled,
+    ...(pollMs ? { refetchInterval: pollMs, refetchOnWindowFocus: 'always' as const } : {}),
   })
 }
 

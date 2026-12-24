@@ -1,26 +1,27 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 
-import { useWorkflowRename, WORKFLOW_NAME_MAX } from './useWorkflowRename'
+import { useWorkflowRename } from './useWorkflowRename'
 
 /**
  * 「⋯」 › 「이름 바꾸기」 창(WP-3326) — 지금 이름이 선택된 채 열리고, 서버 거절(겹치는 이름 등)은 입력 아래에 보이며 창을 연 채 둔다.
  * 저장 중에는 입력·단추를 잠그고 Esc·바깥 누름·✕ 로도 닫지 않는다.
  */
-export function RenameWorkflowDialog({ open, onOpenChange, name, onRename }: {
+export function RenameWorkflowDialog({ open, onOpenChange, name, onRename, onCloseAutoFocus }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   name: string
   /** 정리한 이름을 저장한다 — reject 하면 메시지를 입력 아래에 보인다 */
   onRename: (name: string) => Promise<void>
+  /** 닫힐 때 초점 — 연 단추가 사라졌을 수 있어 호출부가 맡는다 */
+  onCloseAutoFocus: (event: Event) => void
 }) {
-  const { draft, setDraft, saving, error, canSave, save, reset } = useWorkflowRename({
+  const { inputRef, inputProps, saving, error, errorId, canSave, save, reset } = useWorkflowRename({
     name, onRename, onSaved: () => onOpenChange(false),
   })
   // 열 때마다 지금 이름에서 다시 시작한다 — 지난번에 버린 글자·오류가 남지 않게(렌더 중 상태 보정)
@@ -29,14 +30,6 @@ export function RenameWorkflowDialog({ open, onOpenChange, name, onRename }: {
     setWasOpen(open)
     if (open) reset()
   }
-  // Enter 저장 — 한글 조합 확정 Enter 와 macOS Chrome 이 뒤이어 보내는 꼬리 Enter 는 거른다
-  const enterKey = useSingleLineEnter()
-  const inputRef = useRef<HTMLInputElement>(null)
-  const errorId = useId()
-  // 저장 중 잠긴 입력은 초점을 잃는다 — 실패하면 바로 고칠 수 있게 돌려준다
-  useEffect(() => {
-    if (error) inputRef.current?.focus()
-  }, [error])
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next) }}>
@@ -47,6 +40,7 @@ export function RenameWorkflowDialog({ open, onOpenChange, name, onRename }: {
           inputRef.current?.focus()
           inputRef.current?.select()
         }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
           <DialogTitle>워크플로우 이름 바꾸기</DialogTitle>
@@ -58,17 +52,7 @@ export function RenameWorkflowDialog({ open, onOpenChange, name, onRename }: {
         }}>
           <label className="grid gap-1 text-sm font-medium">
             이름
-            <Input
-              ref={inputRef}
-              maxLength={WORKFLOW_NAME_MAX}
-              disabled={saving}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onCompositionEnd={enterKey.onCompositionEnd}
-              onKeyDown={(event) => enterKey.handleEnter(event, () => void save())}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
-            />
+            <Input ref={inputRef} {...inputProps} />
           </label>
           {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>

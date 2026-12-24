@@ -35,6 +35,8 @@ interface BaseProps {
    * 넘기지 않으면 지금처럼 확인 즉시 닫힌다(기존 호출부 영향 없음).
    */
   pending?: boolean;
+  /** 확인 버튼만 잠근다(WP-3326) — 지워도 되는지 아직 확인하는 중일 때. 지우는 중(pending)과 달리 스피너를 보이지 않는다. */
+  confirmDisabled?: boolean;
   /** 확인창 본문(AlertDialogContent)의 data-testid — E2E 가 특정 확인창을 집을 때 */
   contentTestId?: string;
   /** 확인(삭제) 버튼의 data-testid */
@@ -70,6 +72,7 @@ export function DeleteConfirmDialog({
   title,
   actionLabel = '삭제',
   pending,
+  confirmDisabled = false,
   contentTestId,
   confirmTestId,
   'data-help': dataHelp,
@@ -97,7 +100,7 @@ export function DeleteConfirmDialog({
           {/* 파괴적 작업임을 시각적으로 표시 — 실수 클릭 방지 */}
           <AlertDialogAction
             variant="destructive"
-            disabled={pending === true}
+            disabled={pending === true || confirmDisabled}
             onClick={(e) => {
               // pending 을 넘긴 호출부는 끝날 때 스스로 닫는다 — Radix 의 기본 닫기를 막는다.
               if (pending !== undefined) e.preventDefault();

@@ -3179,31 +3179,34 @@ it('delete_runCountUnknown_confirmsThenServerRejectsWithToast', async () => {
   await waitFor(() => expect(menu).toHaveFocus())
 })
 
-// 거절 창이 열린 뒤 건수가 0 이 되어도 확인 창으로 바뀌지 않는다 — 「실행 보기」를 누르려던 클릭이 「삭제」가 되지 않게(WP-3326)
-it('delete_blocked_recountZero_keepsDialogAndChangesText_reopenShowsConfirm', async () => {
-  const hold = gate()
-  onTestFinished(() => hold.release())
+// 거절 창이 열린 동안 주기적으로 다시 읽어 글이 바뀐다. 건수가 0 이 되어도 확인 창으로 바뀌지 않는다 — 「실행 보기」를 누르려던 클릭이 「삭제」가 되지 않게(WP-3326)
+it('delete_blocked_pollsWhileOpen_changesTextOnly_reopenShowsConfirm', async () => {
+  // 주기 재조회(setInterval)만 가짜 시계로 돌린다 — 나머지 대기는 실제 시간
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  let runs = 1
   let calls = 0
   renderWorkflow({
     search: '?view=versions',
-    handlers: [http.get('/api/v1/workflows/42/versions', async () => {
-      calls += 1
-      if (calls === 1) return versionRuns(1)
-      await hold.promise
-      return versionRuns(0)
-    })],
+    handlers: [http.get('/api/v1/workflows/42/versions', () => { calls += 1; return versionRuns(runs) })],
   })
   await versionsLoaded()
+  // 창이 열리기 전에는 주기적으로 읽지 않는다
+  const before = calls
+  act(() => { vi.advanceTimersByTime(60_000) })
+  expect(calls).toBe(before)
   const menu = await chooseHeaderMenu('워크플로우 삭제')
   const dialog = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
   const close = within(dialog).getByRole('button', { name: '닫기' })
   const showRuns = within(dialog).getByRole('button', { name: '실행 보기' })
-  hold.release()
+  runs = 0
+  act(() => { vi.advanceTimersByTime(30_000) })
   expect(await screen.findByRole('alertdialog', { name: '진행 중인 실행이 끝났습니다' })).toBe(dialog)
   expect(dialog).toHaveTextContent('"작업 정리" 워크플로우를 이제 삭제할 수 있습니다. 창을 닫고 「워크플로우 삭제」를 다시 눌러 주세요.')
   expect(dialog).not.toHaveTextContent('0건')
   // 단추는 같은 것이 같은 자리에 남고 「삭제」는 생기지 않는다
   expect(within(dialog).getAllByRole('button')).toEqual([close, showRuns])
+  vi.useRealTimers()
   await userEvent.click(close)
   await waitFor(() => expect(menu).toHaveFocus())
   await chooseHeaderMenu('워크플로우 삭제')
@@ -3212,8 +3215,11 @@ it('delete_blocked_recountZero_keepsDialogAndChangesText_reopenShowsConfirm', as
   await waitFor(() => expect(menu).toHaveFocus())
 })
 
-// 확인 창을 열고 보니 실행이 있으면 거절 창으로 바뀌고, 닫으면 처음 연 「⋯」로 초점이 돌아간다
-it('delete_confirmToBlocked_afterRecount_returnsFocusToMenu', async () => {
+// 읽어 둔 건수가 낡았어도 다시 읽은 건수로 창을 정한다 — 읽는 동안에는 「삭제」가 잠긴 확인 창이 보인다(WP-3326 리뷰 후속)
+it.each([
+  ['finishedSince', 1, 0, '워크플로우 삭제'],
+  ['startedSince', 0, 1, '워크플로우를 삭제할 수 없습니다'],
+])('delete_%s_opensDialogByRecount', async (_label, stale, fresh, name) => {
   const hold = gate()
   onTestFinished(() => hold.release())
   let calls = 0
@@ -3221,19 +3227,95 @@ it('delete_confirmToBlocked_afterRecount_returnsFocusToMenu', async () => {
     search: '?view=versions',
     handlers: [http.get('/api/v1/workflows/42/versions', async () => {
       calls += 1
-      if (calls === 1) return versionRuns(0)
+      if (calls === 1) return versionRuns(stale)
       await hold.promise
+      return versionRuns(fresh)
+    })],
+  })
+  await versionsLoaded()
+  const menu = await chooseHeaderMenu('워크플로우 삭제')
+  const checking = await screen.findByRole('alertdialog')
+  expect(checking).toHaveAccessibleName('워크플로우 삭제')
+  expect(within(checking).getByRole('button', { name: '삭제' })).toBeDisabled()
+  hold.release()
+  const dialog = await screen.findByRole('alertdialog', { name })
+  if (fresh === 0) await waitFor(() => expect(within(dialog).getByRole('button', { name: '삭제' })).toBeEnabled())
+  await userEvent.click(within(dialog).getByRole('button', { name: /닫기|취소/ }))
+  await waitFor(() => expect(menu).toHaveFocus())
+})
+
+// 다시 읽기가 실패하면 지난 건수가 있어도 「모름」으로 보고 확인 창을 연다
+it('delete_recountFails_opensConfirm', async () => {
+  let calls = 0
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', () => {
+      calls += 1
+      return calls === 1 ? versionRuns(1) : HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+    })],
+  })
+  await versionsLoaded()
+  await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '삭제' })).toBeEnabled())
+})
+
+// 확인하는 사이 닫으면 늦게 온 답이 창을 다시 열지 않는다
+it('delete_closedWhileChecking_staysClosed', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  let calls = 0
+  let answered = 0
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', async () => {
+      calls += 1
+      if (calls > 1) await hold.promise
+      answered += 1
       return versionRuns(1)
     })],
   })
   await versionsLoaded()
   const menu = await chooseHeaderMenu('워크플로우 삭제')
-  expect(await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })).toBeInTheDocument()
-  hold.release()
-  const next = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
-  await waitFor(() => expect(next).toContainElement(document.activeElement as HTMLElement))
-  await userEvent.click(within(next).getByRole('button', { name: '닫기' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  await userEvent.click(within(dialog).getByRole('button', { name: '취소' }))
   await waitFor(() => expect(menu).toHaveFocus())
+  hold.release()
+  await waitFor(() => expect(answered).toBe(2))
+  await act(() => delay(50))
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+})
+
+// 다시 읽기가 끝나지 않으면(오프라인 등) 3초 뒤 잠금을 푼다 — 판정은 서버에 맡긴다
+it('delete_recountHangs_unlocksConfirmAfterWait', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  let calls = 0
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', async () => {
+      calls += 1
+      if (calls > 1) await hold.promise
+      return versionRuns(1)
+    })],
+  })
+  await versionsLoaded()
+  await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  expect(within(dialog).getByRole('button', { name: '삭제' })).toBeDisabled()
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '삭제' })).toBeEnabled(), { timeout: 5_000 })
+})
+
+// 이름 바꾸기 창을 연 채 폭이 기준을 넘나들면 「⋯」가 새로 그려진다 — 닫을 때 선택된 보기 탭이 초점을 받는다(WP-3326 리뷰 후속)
+it('rename_narrowCrossingWhileOpen_closeFocusesActiveTab', async () => {
+  const resizeTo = stubResizableWidth(1200)
+  renderWorkflow()
+  await workflowYamlBox()
+  const { menu, dialog } = await openRenameDialog()
+  resizeTo(900)
+  await waitFor(() => expect(menu).not.toBeInTheDocument())
+  await userEvent.click(within(dialog).getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
 })
 
 // 서랍에서 연 거절 창은 「실행 보기」로 옮기면 연 단추가 사라진다 — 선택된 보기 탭이 초점을 받는다

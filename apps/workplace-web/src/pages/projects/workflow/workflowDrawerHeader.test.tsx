@@ -1,8 +1,9 @@
 // 워크플로우 서랍 머리(이름 ✎·저장/취소·⋯ 삭제 메뉴, WP-2180) — 이름 바꾸기 저장·취소·실패, 삭제 메뉴, 읽기 전용.
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
+import { fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { WorkflowDrawerHeader } from './WorkflowDrawerHeader'
@@ -79,7 +80,37 @@ it('rename_reject_showsMessageAndKeepsEditing', async () => {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '겹침' } })
   await userEvent.click(screen.getByRole('button', { name: '저장' }))
   expect(await screen.findByText('같은 이름의 워크플로우가 있습니다.')).toHaveClass('text-destructive')
-  expect(screen.getByRole('textbox')).toBeInTheDocument()
+  // 저장 중 잠겼던 입력이 초점을 되찾고, 오류가 입력의 설명으로 이어진다(WP-3326 리뷰 후속)
+  const input = screen.getByRole('textbox')
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(input).toHaveAccessibleDescription('같은 이름의 워크플로우가 있습니다.')
+})
+
+// 저장을 기다리는 사이 다른 칸으로 옮겨 갔으면 실패해도 초점을 빼앗지 않는다(WP-3326 리뷰 후속)
+it('rename_reject_afterMovingElsewhere_keepsFocusThere', async () => {
+  let fail: (error: Error) => void = () => {}
+  const onRename = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject }))
+  setup({ onRename })
+  await userEvent.click(screen.getByRole('button', { name: '이름 바꾸기' }))
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '겹침' } })
+  await userEvent.click(screen.getByRole('button', { name: '저장' }))
+  const elsewhere = screen.getByRole('button', { name: '워크플로우 메뉴' })
+  act(() => { elsewhere.focus() })
+  await act(async () => { fail(new Error('같은 이름의 워크플로우가 있습니다.')) })
+  expect(screen.getByText('같은 이름의 워크플로우가 있습니다.')).toBeInTheDocument()
+  expect(elsewhere).toHaveFocus()
+})
+
+// macOS Chrome 은 한글 조합 확정 뒤 조합 아닌 Enter 를 한 번 더 보낸다 — 쓰다 만 이름이 저장되지 않는다(WP-3326 리뷰 후속)
+it('rename_imeTrailingEnter_doesNotSave_nextEnterSaves', async () => {
+  const { onRename } = setup()
+  await userEvent.click(screen.getByRole('button', { name: '이름 바꾸기' }))
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: '쓰다 만' } })
+  fireImeTrailingEnter(input, '만')
+  expect(onRename).not.toHaveBeenCalled()
+  fireEnterAfterImeWindow(input)
+  await waitFor(() => expect(onRename).toHaveBeenCalledWith('쓰다 만'))
 })
 
 it('menu_delete_callsOnDelete', async () => {
