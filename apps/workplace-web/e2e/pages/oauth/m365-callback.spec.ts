@@ -41,6 +41,6 @@ test.describe('M365 OAuth 콜백 페이지', () => {
     const posted = await page.evaluate(
       () => (window as unknown as { __posted: unknown[] }).__posted,
     )
-    expect(posted).toContainEqual({ source: 'm365-oauth', ok: true })
+    expect(posted).toContainEqual({ source: 'm365-oauth', ok: true, state: 'STATE123' })
   })
 })

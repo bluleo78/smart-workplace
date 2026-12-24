@@ -59,6 +59,8 @@ type Opts = {
   preferred?: boolean | Promise<boolean>
   /** /mail/oauth/m365/start 응답 상태(기본 200). */
   startStatus?: number
+  /** /start 가 돌려주는 인가 주소(WP-3420). */
+  authorizeUrl?: string
   /** /start 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3284). */
   startGates?: Array<Promise<void>>
   /** /start 응답 상태 — 부를 때마다 앞에서 하나씩 꺼낸다(비면 startStatus, WP-3284). */
@@ -78,7 +80,7 @@ type Opts = {
 }
 
 /** 메일 계정 화면을 띄운다 — 서버 목록은 상태로 들고 생성·삭제·AI 토글을 반영한다. 쓰기 요청은 calls 에 쌓인다. */
-async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [], createGates = [], listGates = [] }: Opts = {}) {
+async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [], createGates = [], listGates = [], authorizeUrl = 'https://login.microsoftonline.com/authorize?x=1' }: Opts = {}) {
   let list = [...accounts]
   const calls: Call[] = []
   const record = async (request: Request) => {
@@ -156,7 +158,7 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
         const status = startStatuses.shift() ?? startStatus
         await hold
         return status === 200
-          ? HttpResponse.json({ authorizeUrl: 'https://login.microsoftonline.com/authorize?x=1' })
+          ? HttpResponse.json({ authorizeUrl })
           : HttpResponse.json({ message: 'server error' }, { status })
       }),
     ],
@@ -1329,6 +1331,17 @@ describe('Outlook 연결 팝업', () => {
     await releaseStale(hold)
     expect(popup.close).toHaveBeenCalledTimes(1)
     expect(popup.location.href).toBe('')
+  })
+
+  test('다른 연결의 성공으로는 메일 계정 창을 닫거나 연결됐다고 알리지 않는다 (WP-3420)', async () => {
+    await connectLoaded({ authorizeUrl: 'https://login.microsoftonline.com/authorize?state=mine' })
+    await postResult({ source: 'm365-oauth', ok: true, state: 'other' })
+    await settleAbsence()
+    expectStillConnecting()
+    expect(screen.queryByText(CONNECTED)).not.toBeInTheDocument()
+    await postResult({ source: 'm365-oauth', ok: true, state: 'mine' })
+    expect(await screen.findByText(CONNECTED)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
   })
 
   // 드라이브 연결(useM365Connect)도 같은 이름의 창을 쓴다.
