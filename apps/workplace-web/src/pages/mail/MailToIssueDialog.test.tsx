@@ -78,6 +78,23 @@ test('제목이 비거나 한글 확정 Enter·본문 칸 Enter 는 보내지 �
   expect(bodies).toEqual([])
 })
 
+// WP-3438 — 서버는 공백뿐인 제목을 400 으로 거절하므로 보내지 않는다. 글자가 있으면 앞뒤 공백은 그대로 보낸다.
+test('제목이 공백뿐이면 단추가 꺼지고 Enter 도 보내지 않는다', async () => {
+  const { bodies, user } = setup()
+  const submit = screen.getByTestId('mail-to-issue-submit')
+  fireEvent.change(titleInput(), { target: { value: '   ' } })
+  expect(submit).toBeDisabled()
+  pressEnter(titleInput())
+  await user.click(submit)
+  await settle()
+  expect(bodies).toEqual([])
+
+  fireEvent.change(titleInput(), { target: { value: ' 견적 회신 ' } })
+  expect(submit).toBeEnabled()
+  pressEnter(titleInput())
+  await waitFor(() => expect(bodies).toEqual([{ ...PAYLOAD, title: ' 견적 회신 ' }]))
+})
+
 test('4xx 로 실패하면 Enter 로 다시 보낸다', async () => {
   const { bodies } = setup({ firstStatus: 409 })
   pressEnter(titleInput())
