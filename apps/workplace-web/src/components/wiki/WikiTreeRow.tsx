@@ -149,9 +149,24 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
   // selected 에만 걸어 목록 재조회·끌기·접기에는 다시 굴리지 않는다.
   const innerRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (!selected || !innerRef.current) return
-    const scroller = innerRef.current.closest<HTMLElement>('[data-tree-scroller]')
-    if (scroller) revealInScrollY(scroller, innerRef.current)
+    const row = innerRef.current
+    const scroller = selected ? row?.closest<HTMLElement>('[data-tree-scroller]') : null
+    if (!row || !scroller) return
+    // 드러냈으면 true — 숨어 있어 잴 크기가 없으면 아무것도 하지 않는다.
+    const reveal = () => {
+      if (row.getClientRects().length === 0) return false
+      revealInScrollY(scroller, row)
+      return true
+    }
+    if (reveal()) return
+    // 노트 메뉴가 숨은(display:none) 동안 선택되면 잴 크기가 없다 — 메뉴가 열려 크기가 생길 때 한 번만 드러낸다(WP-3398).
+    // 메뉴 상태 문맥을 구독하지 않아 여닫을 때 행이 다시 그려지지 않고, 숨긴 동안 선택이 그대로면 스크롤 위치도 그대로다
+    // (다른 페이지에 갔다 돌아온 것은 보이는 메뉴에서처럼 새 선택으로 보고 드러낸다).
+    const observer = new ResizeObserver(() => {
+      if (reveal()) observer.disconnect()
+    })
+    observer.observe(row)
+    return () => observer.disconnect()
   }, [selected])
   const coarse = useIsCoarsePointer()
   // 삭제는 메뉴/시트가 닫힌 뒤 다이얼로그를 연다 — 닫히는 오버레이의 포커스 복귀·pointer-events 정리와 겹치지 않게.
