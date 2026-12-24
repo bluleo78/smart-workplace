@@ -4,7 +4,7 @@
 // 실패하면 토스트(훅)만 띄우고 창과 입력은 그대로 둔다 — 고쳐서 다시 누를 수 있게.
 
 import type { KeyboardEvent } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   Select,
@@ -100,6 +100,7 @@ export function AddIssueRelationDialog({
             issueNumber={issueNumber}
             types={types.data}
             editing={editing ?? null}
+            open={open}
             onDone={() => onOpenChange(false)}
           />
         ) : types.isError ? (
@@ -118,12 +119,15 @@ function RelationDialogBody({
   issueNumber,
   types,
   editing,
+  open,
   onDone,
 }: {
   projectKey: string;
   issueNumber: number;
   types: IssueRelationType[];
   editing: IssueExternalLinkView | null;
+  /** 창이 열려 있는지 — 닫히는 애니메이션 중에는 false 라 저장하지 않는다(WP-3414). */
+  open: boolean;
   onDone: () => void;
 }) {
   // 고치는 링크의 지금 선택지(서버가 준 유형·쪽)는 숨긴 유형이어도 남긴다.
@@ -157,6 +161,13 @@ function RelationDialogBody({
   const addExternal = useAddIssueExternalLink(projectKey, issueNumber);
   const updateExternal = useUpdateIssueExternalLink(projectKey, issueNumber);
   const pending = addDependency.isPending || addRelation.isPending || addExternal.isPending || updateExternal.isPending;
+
+  // 같은 틱 두 번 누름 가드(WP-3414) — isPending 은 다시 그린 뒤에야 true 라 ref 로 막는다.
+  // 실패했을 때와 창이 다시 열릴 때만 푼다 — 성공 뒤에 풀면 닫히는 중에 한 번 더 저장된다.
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    if (open) submittingRef.current = false;
+  }, [open]);
 
   const enterKey = useSingleLineEnter();
 
@@ -194,6 +205,12 @@ function RelationDialogBody({
 
   async function submit() {
     if (!valid || !option) return;
+    // 막기는 입력 검사를 지난 뒤에 켠다 — 오류가 있으면 고쳐서 다시 누를 수 있어야 한다(WP-3414).
+    if (tab === 'external' && (urlError || keyError || titleError)) {
+      setShowErrors(true);
+      return;
+    }
+    submittingRef.current = true;
     try {
       if (tab === 'issue') {
         if (!selected) return; // valid 가 보장한다 — 타입 좁히기용.
@@ -213,10 +230,6 @@ function RelationDialogBody({
           });
         }
       } else {
-        if (urlError || keyError || titleError) {
-          setShowErrors(true);
-          return;
-        }
         // 보이지 않는 글자뿐인 키는 없는 키로 보낸다 — 빈 키 칩이 생기지 않게(WP-1171).
         const key = trimmedKey || null;
         if (editing) {
@@ -231,13 +244,16 @@ function RelationDialogBody({
       }
       onDone();
     } catch {
+      submittingRef.current = false;
       // 토스트는 훅이 띄운다 — 창과 입력은 그대로 둔다.
     }
   }
 
   // form 제출과 입력 칸 Enter 가 같이 부른다 — 저장 중에는 다시 보내지 않는다.
+  // 닫히는 중(open=false)에도 본문이 남아 있어 함께 막는다(WP-3414).
   function submitIfReady(): void {
-    if (canSubmit) void submit();
+    if (!open || !canSubmit || submittingRef.current) return;
+    void submit();
   }
 
   // 외부 링크 칸(주소·키·제목)이 나눠 쓰는 Enter 처리 — 한글을 확정하는 Enter 가 암묵 제출로 쓰다 만 값을 저장하지 않게(WP-3367).
