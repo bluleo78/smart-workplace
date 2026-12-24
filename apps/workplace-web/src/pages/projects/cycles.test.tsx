@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest'
 import { CycleCompleteDialog } from '@/components/cycle/CycleCompleteDialog'
 import { CyclePickerPopover } from '@/components/cycle/CyclePickerPopover'
 import { emptyCycleProgress } from '@/lib/cycleMeta'
-import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectClosingWith, expectReadyButton, keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -566,6 +566,50 @@ describe('사이클 관리', () => {
     await waitFor(() => expect(deletes).toEqual(['DELETE']))
     expect(await screen.findByText('사이클을 삭제했습니다')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('cycle-row-1')).not.toBeInTheDocument())
+  })
+
+  // 확인 창이 닫히는 동안(WP-3487) — 창은 애니메이션 동안 남아 눌린다.
+  const CLOSING_TEXTS = ['"스프린트 1"', '이슈 4개']
+
+  /** 삭제 확인 창을 연다. DELETE 뒤의 진행률은 빈 배열이고 목록은 그대로다(행이 남는다). */
+  async function openDeleteDialog() {
+    const deletes: string[] = []
+    const { user } = await openCycles({ current: [createCycle()] }, async () =>
+      HttpResponse.json(deletes.length ? [] : [{ cycleId: 1, total: 4, done: 1, byStatus: { TODO: 3, DONE: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }]),
+    )
+    server.use(
+      http.delete(`${CYCLES}/1`, () => {
+        deletes.push('DELETE')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('cycle-progress-1')).toHaveTextContent('1/4 완료'))
+    await user.click(screen.getByTestId('cycle-delete-1'))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByTestId('delete-impact')).toHaveTextContent('이슈 4개')
+    keepClosingDialogContent()
+    return { deletes, dialog }
+  }
+
+  test('삭제 확인을 취소하면 닫히는 동안 이름·안내가 그대로이고, 다시 누른 「삭제」는 지우지 않는다 (WP-3487)', async () => {
+    const { deletes, dialog } = await openDeleteDialog()
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, CLOSING_TEXTS)
+    fireEvent.click(within(dialog).getByText('삭제'))
+    await settle()
+    expect(deletes).toEqual([])
+  })
+
+  test('삭제를 확인하면 진행률이 갱신돼도 글이 그대로이고, 다시 눌러도 DELETE 는 한 번이다 (WP-3487)', async () => {
+    const { deletes, dialog } = await openDeleteDialog()
+    fireEvent.click(within(dialog).getByText('삭제'))
+    expectClosingWith(dialog, CLOSING_TEXTS)
+    // 진행률 재조회가 화면에 반영된 뒤에도 안내가 남는다.
+    await waitFor(() => expect(screen.getByTestId('cycle-progress-1')).not.toHaveTextContent('1/4 완료'))
+    expectClosingWith(dialog, CLOSING_TEXTS)
+    fireEvent.click(within(dialog).getByText('삭제'))
+    await settle()
+    expect(deletes).toEqual(['DELETE'])
   })
 })
 

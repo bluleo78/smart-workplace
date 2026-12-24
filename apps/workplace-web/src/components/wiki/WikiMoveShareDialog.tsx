@@ -8,6 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { useLastPresent } from '@/hooks/useLastPresent'
 
 import { blockedShareNotice, coveringShareName as shareName, type ShareMoveImpact } from './wikiShare'
 
@@ -25,9 +26,12 @@ export function WikiMoveShareDialog({
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const leaving = state?.impact.leaving ?? []
-  const entering = state?.impact.entering ?? []
-  const blocked = state?.impact.blocked ?? []
+  // 닫는 순간 state 는 null 이 되지만 창은 닫힘 애니메이션 동안 남는다 — 글은 마지막 대상으로 그린다(WP-3487).
+  // 열림 여부는 살아 있는 state 를 본다.
+  const shown = useLastPresent(state)
+  const leaving = shown?.impact.leaving ?? []
+  const entering = shown?.impact.entering ?? []
+  const blocked = shown?.impact.blocked ?? []
   // 제외된 페이지를 옮기면 공유 범위는 그대로다(blocked 가 있으면 leaving·entering 은 늘 비어 있다 — impactOf)
   // — 「바뀝니다」 대신 열리지 않는다는 제목을 단다.
   const unchanged = blocked.length > 0
@@ -38,7 +42,7 @@ export function WikiMoveShareDialog({
           <AlertDialogTitle>{unchanged ? '새 위치의 공유 링크로는 열리지 않습니다' : '공유 범위가 바뀝니다'}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-2">
-              <p>「{state?.title || '제목 없음'}」 페이지(하위 페이지 포함)를 여기로 옮기면</p>
+              <p>「{shown?.title || '제목 없음'}」 페이지(하위 페이지 포함)를 여기로 옮기면</p>
               <ul className="list-disc space-y-1 pl-5">
                 {leaving.map((s) => (
                   <li key={`out-${s.pageId}`}>{shareName(s)}로 더 이상 보이지 않습니다.</li>

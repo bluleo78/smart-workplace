@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -92,5 +93,50 @@ describe('오픈 프로젝트 보고자 피커 (WP-967)', () => {
     const picker = await screen.findByTestId('reporter-picker')
     expect(await within(picker).findByText('검색에 실패했습니다')).toBeInTheDocument()
     expect(within(picker).queryByText('결과 없음')).toBeNull()
+  })
+})
+
+describe('보고자 넘기기 확인 창이 닫히는 동안 (WP-3487)', () => {
+  const TEXTS = ['보고자를 박외부님에게 넘길까요?', '박외부님에게 갑니다']
+
+  /** 지금 보고자(5) 본인이 다른 사람을 골라 확인 창을 띄운다. */
+  async function openHandOver() {
+    keepClosingDialogContent()
+    const api = openProjectApi(() => [dirMember(10, '박외부', 'park')])
+    renderWithProviders(
+      <IssueReporterField
+        reporter={KIM}
+        createdAt="2026-10-26T00:00:00Z"
+        layout="rail"
+        edit={{ projectKey: KEY, issueNumber: NUMBER, currentUserId: 5, isOpenProject: true }}
+      />,
+    )
+    fireEvent.click(await screen.findByTestId('reporter-picker-trigger'))
+    fireEvent.click(await screen.findByTestId('reporter-option-10'))
+    const dialog = await screen.findByTestId('reporter-handover-confirm')
+    return { api, dialog, ok: within(dialog).getByTestId('reporter-handover-confirm-ok') }
+  }
+
+  test('취소해도 글이 남고, 닫히는 창의 「넘기기」는 요청하지 않는다', async () => {
+    const { api, dialog, ok } = await openHandOver()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }))
+    expectClosingWith(dialog, TEXTS)
+
+    fireEvent.click(ok)
+    await settle()
+    expect(api.putBodies).toEqual([])
+  })
+
+  test('넘기면 글이 남고, 다시 눌러도 요청은 한 번이다', async () => {
+    const { api, dialog, ok } = await openHandOver()
+
+    fireEvent.click(ok)
+    expectClosingWith(dialog, TEXTS)
+
+    fireEvent.click(ok)
+    await waitFor(() => expect(api.putBodies).toEqual([{ userId: 10 }]))
+    await settle()
+    expect(api.putBodies).toEqual([{ userId: 10 }])
   })
 })

@@ -17,6 +17,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { CandidateAvatar, UserAvatar } from '@/components/users/UserAvatar';
 import { useAuth } from '@/hooks/useAuth';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useLastPresent, useValueWhileOpen } from '@/hooks/useLastPresent';
 import { appUrl, issuePath } from '@/lib/appUrl';
 import { copyText } from '@/lib/copyText';
 import { epicTypeSummary } from '@/lib/epicColor';
@@ -283,28 +284,32 @@ export function useIssueRowActions({
     setPendingDelete(null);
   };
 
+  // 확인 창 글은 마지막 대상으로 그린다 — 닫히는 애니메이션 동안 제목·설명이 바뀌지 않게(WP-3487). 열림·확인은 pendingDelete 를 본다.
+  const shownDelete = useLastPresent(pendingDelete);
+  // WP-482: 함께 지워질 하위 수 — 선택된 행은 화면에 있으니 검색 캐시에서 찾는다.
+  // 지우면 캐시에서 행이 빠져 수가 달라지므로 닫힌 뒤에는 마지막으로 보인 수를 굳힌다(WP-3487).
+  const cascadedCount = useValueWhileOpen(
+    pendingDelete && pendingDelete.numbers.length > 1
+      ? countCascadedChildren(pendingDelete.numbers.map((n) => findIssueInSearchCache(qc, projectKey, n)))
+      : 0,
+    pendingDelete != null,
+  );
   // 다중 선택·하위 태스크가 있을 때만 기본 문구(「"제목" 이슈를 정말 삭제…」) 대신 경고를 덧붙인다.
-  const deleteCount = pendingDelete?.numbers.length ?? 0;
-  const deleteChildren = pendingDelete?.issue.childCount ?? 0;
+  const deleteCount = shownDelete?.numbers.length ?? 0;
+  const deleteChildren = shownDelete?.issue.childCount ?? 0;
   const deleteDialog = (
     <DeleteConfirmDialog
       open={pendingDelete != null}
       onOpenChange={(o) => !o && setPendingDelete(null)}
-      entityName={issueDeleteEntityName(deleteCount > 1 ? null : pendingDelete?.issue.type?.name)}
-      itemName={pendingDelete?.issue.title ?? ''}
+      entityName={issueDeleteEntityName(deleteCount > 1 ? null : shownDelete?.issue.type?.name)}
+      itemName={shownDelete?.issue.title ?? ''}
       onConfirm={confirmDelete}
       onCloseAutoFocus={deleteOrigin ? deleteFocusReturn.onCloseAutoFocus : undefined}
       description={
         deleteCount > 1
-          ? bulkDeleteDescription(
-              deleteCount,
-              // WP-482: 함께 지워질 하위 수 — 선택된 행은 화면에 있으니 검색 캐시에서 찾는다.
-              countCascadedChildren(
-                (pendingDelete?.numbers ?? []).map((n) => findIssueInSearchCache(qc, projectKey, n)),
-              ),
-            )
+          ? bulkDeleteDescription(deleteCount, cascadedCount)
           // 에픽이면 하위 이슈가 남고 에픽 연결만 풀린다고 알린다(WP-469·WP-1038). 하위가 없으면 기본 문구.
-          : (issueDeleteChildrenWarning(pendingDelete?.issue.type?.name, deleteChildren, pendingDelete?.issue.title) ?? undefined)
+          : (issueDeleteChildrenWarning(shownDelete?.issue.type?.name, deleteChildren, shownDelete?.issue.title) ?? undefined)
       }
     />
   );

@@ -2,10 +2,11 @@
 // ⋯ → 액션 시트 → 삭제(취소는 유지·확인은 DELETE)와 행 탭 → 사이클 상세 화면 이동(WP-2504)은 요청·주소라
 // e2e/pages/mobile/cycles.spec.ts 에서 옮겼다. 2줄 요약 말줄임·⋯ 44px 같은 기하는 그 E2E 가 지킨다.
 // 앱 셸을 보지 않으므로 사이클 화면만 renderScreen 으로 띄운다 — 행 탭 뒤 상세 화면은 그리지 않고 이동 주소만 본다(WP-1002).
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { mockViewport } from '@/test/viewport'
@@ -56,6 +57,49 @@ test('⋯ → 삭제 → 취소는 요청 없이 유지, 다시 ⋯ → 삭제 �
   await user.click(within(await screen.findByTestId('cycle-sheet')).getByTestId('mobile-action-delete'))
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
   await waitFor(() => expect(deletes).toEqual([2]))
+})
+
+// 확인 창이 닫히는 동안(WP-3487) — 대상 상태는 닫는 순간 비지만 창은 애니메이션 동안 남아 눌린다.
+const CLOSING_TEXTS = ['"결제 모듈 재구축 1차"', '이슈 20개']
+
+/** 진행 중 사이클의 삭제 확인 창을 연다. DELETE 뒤의 진행률은 빈 배열이고 목록은 그대로다(행이 남는다). */
+async function openDeleteDialog() {
+  const deletes: number[] = []
+  const hs = [
+    http.get(`/api/v1/projects/${KEY}/cycles/progress`, () => HttpResponse.json(deletes.length ? [] : PROGRESS)),
+    ...handlers(deletes),
+  ]
+  const { user } = renderMobileRoute('/projects/:key/cycles', <InProjectTabs><CyclesPage /></InProjectTabs>, { path: `/projects/${KEY}/cycles`, handlers: hs })
+  await user.click(await screen.findByTestId('cycle-more-1'))
+  await user.click(within(await screen.findByTestId('cycle-sheet')).getByTestId('mobile-action-delete'))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(await within(dialog).findByTestId('delete-impact')).toHaveTextContent('이슈 20개')
+  // 시트 닫힘에는 영향이 없도록 확인 창이 열린 뒤에 건다.
+  keepClosingDialogContent()
+  return { deletes, dialog }
+}
+
+test('삭제 확인을 취소하면 닫히는 동안 이름·안내가 그대로이고, 다시 누른 「삭제」는 지우지 않는다 (WP-3487)', async () => {
+  const { deletes, dialog } = await openDeleteDialog()
+  fireEvent.click(within(dialog).getByText('취소'))
+  expectClosingWith(dialog, CLOSING_TEXTS)
+  fireEvent.click(within(dialog).getByText('삭제'))
+  await settle()
+  expect(deletes).toEqual([])
+})
+
+test('삭제를 확인하면 진행률이 갱신돼도 글이 그대로이고, 다시 눌러도 DELETE 는 한 번이다 (WP-3487)', async () => {
+  const { deletes, dialog } = await openDeleteDialog()
+  const meta = screen.getByTestId('cycle-row-meta-1')
+  const before = meta.textContent
+  fireEvent.click(within(dialog).getByText('삭제'))
+  expectClosingWith(dialog, CLOSING_TEXTS)
+  // 진행률 재조회가 화면에 반영된 뒤에도 안내가 남는다.
+  await waitFor(() => expect(meta.textContent).not.toBe(before))
+  expectClosingWith(dialog, CLOSING_TEXTS)
+  fireEvent.click(within(dialog).getByText('삭제'))
+  await settle()
+  expect(deletes).toEqual([1])
 })
 
 test('메타 글 끝에 「담은 양 34/40시간」이 붙는다 (WP-2308)', async () => {
