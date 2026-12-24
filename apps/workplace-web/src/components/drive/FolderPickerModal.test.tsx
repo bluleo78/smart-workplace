@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { saveTargetSpaces } from '../../lib/driveSpaces'
+import { showElementsWithin } from '../../test/loadErrorRetry'
 import { server } from '../../test/msw/server'
 import { renderScreen } from '../../test/renderScreen'
 import { renderWithProviders } from '../../test/renderWithProviders'
@@ -27,12 +28,24 @@ let itemsError = false
 let rootFiles: { id: number; fileId: number; name: string; mimeType: string; category: string }[] = []
 // 조회 오류 객체 — 404 인지 아닌지를 가르는 테스트(WP-2576)가 바꾼다.
 let itemsErrorValue: unknown = new Error('x')
+// 오류인데 앞서 받은 목록이 캐시에 남은 경우, 오프라인이라 첫 조회가 멈춘 경우(WP-3373).
+let itemsKeptData = false
+let itemsPaused = false
+let itemsFetching = false
+const refetch = vi.fn()
 vi.mock('../../hooks/queries/useDriveItems', () => ({
   useDriveItems: (_spaceId: number, folderId?: number) => ({
-    data: itemsError ? undefined : { folders: tree[folderId == null ? 'root' : String(folderId)] ?? [], files: folderId == null ? rootFiles : [] },
+    data: (itemsError && !itemsKeptData) || itemsPaused
+      ? undefined
+      : { folders: tree[folderId == null ? 'root' : String(folderId)] ?? [], files: folderId == null ? rootFiles : [] },
     isLoading: false,
     isError: itemsError,
+    errorUpdateCount: itemsError ? 1 : 0,
     error: itemsError ? itemsErrorValue : null,
+    isPending: itemsPaused || (itemsError && !itemsKeptData),
+    isFetching: itemsFetching,
+    fetchStatus: itemsPaused ? 'paused' : itemsFetching ? 'fetching' : 'idle',
+    refetch,
   }),
 }))
 
@@ -52,6 +65,10 @@ beforeEach(() => {
   rootFiles = []
   itemsError = false
   itemsErrorValue = new Error('x')
+  itemsKeptData = false
+  itemsPaused = false
+  itemsFetching = false
+  refetch.mockClear()
 })
 
 const FILE = { fileName: '2026 3분기 매출 보고서.pdf', mimeType: 'application/pdf' }
@@ -255,6 +272,44 @@ describe('FolderPickerModal 비활성 폴더', () => {
   it('지금 위치가 비활성 폴더면 확정할 수 없다', () => {
     renderWithProviders(<FolderPickerModal {...props} initialTrail={[{ id: 2, name: '분기별 보고서' }]} disabledFolderIds={[9, 2]} />)
     expect(screen.getByTestId('folder-picker-confirm')).toBeDisabled()
+  })
+})
+
+// 요청 중 disabled 로 끄면 실패해 창이 남을 때 초점이 본문으로 사라진다(WP-3373).
+describe('FolderPickerModal 확정 요청 중', () => {
+  it('submitting 이면 확정 단추는 aria-disabled 이고 초점을 지키며 눌러도 onConfirm 을 부르지 않는다', async () => {
+    const onConfirm = vi.fn()
+    const modal = (submitting: boolean) => (
+      <FolderPickerModal spaceId={1} title="이동" submitting={submitting} onConfirm={onConfirm} onClose={() => {}} />
+    )
+    const view = renderWithProviders(modal(false))
+    const confirm = screen.getByTestId('folder-picker-confirm')
+    confirm.focus()
+    view.rerender(modal(true))
+
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    expect(confirm).toHaveAttribute('aria-busy', 'true')
+    expect(confirm).not.toBeDisabled()
+    expect(confirm).toHaveFocus()
+    await userEvent.click(confirm)
+    await userEvent.keyboard('{Enter}')
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
+  // 고른 폴더가 지워져 요청이 실패한 뒤 곧바로 Enter 를 다시 누르면, 돌아온 루트로 옮기게 된다.
+  it('고른 폴더가 지워져 루트로 돌아오면 초점은 켜져 있는 확정 단추가 아니라 「취소」로 간다', () => {
+    const modal = () => <FolderPickerModal spaceId={1} title="이동" onConfirm={() => {}} onClose={() => {}} />
+    const view = renderWithProviders(modal())
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    const confirm = screen.getByTestId('folder-picker-confirm')
+    confirm.focus()
+    itemsError = true
+    itemsErrorValue = new AxiosError('nf', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 } as never)
+    view.rerender(modal())
+
+    expect(screen.getByTestId('folder-picker-gone-notice')).toBeInTheDocument()
+    expect(confirm).toBeEnabled()
+    expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
   })
 })
 
@@ -712,6 +767,16 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
   }
   const confirm = () => screen.getByTestId('folder-picker-confirm')
   const notice = () => screen.queryByTestId('drive-transfer-notice')
+  // 링크를 세는 중의 잠금은 disabled 가 아니라 aria-disabled 라(WP-3373), 누를 수 있는지는 둘 다 본다.
+  const expectReady = (el: HTMLElement) => {
+    expect(el).toBeEnabled()
+    expect(el).not.toHaveAttribute('aria-disabled')
+  }
+  const expectBusy = (el: HTMLElement) => {
+    expect(el).toHaveAttribute('aria-disabled', 'true')
+    expect(el).toHaveAttribute('aria-busy', 'true')
+    expect(el).not.toBeDisabled()
+  }
 
   // 앱의 QueryClient 는 staleTime 30초다 — 그대로면 원본을 거쳐 다시 고를 때 옛 링크 수를 새 것처럼 보인다.
   const renderWithAppStaleTime = () => {
@@ -742,11 +807,11 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     })
     await choose('마케팅팀')
     await waitFor(() => expect(counts).toHaveLength(2))
-    expect(confirm()).toBeDisabled()
+    expectBusy(confirm())
     expect(notice()).not.toHaveTextContent('공유 링크')
     release()
     await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 3개가 끊깁니다.'))
-    expect(confirm()).toBeEnabled()
+    expectReady(confirm())
   })
 
   // WP-3318: 링크 수 질의 키에 대상 공간이 없으면 다른 공간끼리 바로 갈아탈 때 앞 수를 그대로 쓴다.
@@ -769,7 +834,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
     expect(counts).toHaveLength(2)
     expect(notice()).not.toHaveTextContent('1개')
-    expect(confirm()).toBeEnabled()
+    expectReady(confirm())
   })
 
   it('묶음은 개인·팀 스페이스·채널이고 상자 이름은 동작에 따른다', async () => {
@@ -811,7 +876,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     renderTransfer()
     expect(confirm()).toBeDisabled()
     await choose('마케팅팀')
-    await waitFor(() => expect(confirm()).toBeEnabled())
+    await waitFor(() => expectReady(confirm()))
     expect(confirm()).toHaveTextContent(/^여기로 이동$/)
     await choose('내 드라이브')
     expect(confirm()).toBeDisabled()
@@ -822,7 +887,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     renderTransfer({ onConfirm, initialTrail: [{ id: 10, name: '보고서' }], currentFolderId: 10 })
     await choose('공지')
     expect(screen.getByTestId('folder-picker-path')).not.toHaveTextContent('보고서')
-    await waitFor(() => expect(confirm()).toBeEnabled())
+    await waitFor(() => expectReady(confirm()))
     fireEvent.click(confirm())
     expect(onConfirm).toHaveBeenCalledWith(null, 7, [])
   })
@@ -834,7 +899,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     await choose('마케팅팀')
     expect(row()).toBeEnabled()
     fireEvent.click(row())
-    await waitFor(() => expect(confirm()).toBeEnabled())
+    await waitFor(() => expectReady(confirm()))
   })
 
   it('복사는 링크 수를 묻지 않고 링크 문구 없이 바로 누를 수 있다', async () => {
@@ -842,7 +907,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     await choose('마케팅팀')
     expect(notice()).toHaveTextContent('「마케팅팀」 멤버가 볼 수 있게 됩니다.')
     expect(notice()).not.toHaveTextContent('링크')
-    expect(confirm()).toBeEnabled()
+    expectReady(confirm())
     expect(counts).toHaveLength(0)
   })
 
@@ -856,10 +921,10 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     renderTransfer()
     await choose('마케팅팀')
     await waitFor(() => expect(counts).toHaveLength(1))
-    expect(confirm()).toBeDisabled()
+    expectBusy(confirm())
     expect(notice()).not.toHaveTextContent('링크')
     release()
-    await waitFor(() => expect(confirm()).toBeEnabled())
+    await waitFor(() => expectReady(confirm()))
     expect(notice()).not.toHaveTextContent('링크')
   })
 
@@ -868,7 +933,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     renderTransfer()
     await choose('마케팅팀')
     await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
-    expect(confirm()).toBeEnabled()
+    expectReady(confirm())
   })
 
   it('오프라인이어도 링크 수를 요청해 실패로 끝내고 확정을 켠다', async () => {
@@ -878,7 +943,7 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
       renderTransfer()
       await choose('마케팅팀')
       await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
-      expect(confirm()).toBeEnabled()
+      expectReady(confirm())
     } finally {
       onlineManager.setOnline(true)
     }
@@ -901,13 +966,37 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     )
     const view = renderWithProviders(modal(SPACES3))
     await choose('마케팅팀')
-    await waitFor(() => expect(confirm()).toBeEnabled())
+    await waitFor(() => expectReady(confirm()))
 
     view.rerender(modal([SPACES3[0], SPACES3[2]]))
     expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('보고서')
     expect(screen.getByRole('status')).toHaveTextContent('고른 공간을 더는 쓸 수 없어 처음 위치로 돌아왔습니다')
     expect(notice()).not.toBeInTheDocument()
     expect(confirm()).toBeDisabled()
+  })
+
+  it('확정 단추에 초점이 있는데 고른 공간이 빠져 단추가 꺼지면 초점은 「취소」로 간다', async () => {
+    const modal = (spaces: DriveSpace[]) => (
+      <FolderPickerModal
+        spaceId={1}
+        title="이동"
+        action="move"
+        initialTrail={[{ id: 10, name: '보고서' }]}
+        currentFolderId={10}
+        transfer={{ spaces, items: ITEMS }}
+        onConfirm={() => {}}
+        onClose={() => {}}
+      />
+    )
+    const view = renderWithProviders(modal(SPACES3))
+    await choose('마케팅팀')
+    await waitFor(() => expectReady(confirm()))
+    confirm().focus()
+    expect(confirm()).toHaveFocus()
+
+    view.rerender(modal([SPACES3[0], SPACES3[2]]))
+    expect(confirm()).toBeDisabled()
+    expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
   })
 
   it('다른 공간에서는 원본이 만들기를 막아도 「새 폴더」를 그 공간에 만든다', async () => {
@@ -924,5 +1013,84 @@ describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
     await userEvent.click(screen.getByTestId('folder-picker-new'))
     await userEvent.type(screen.getByTestId('folder-picker-new-input'), '회의록{Enter}')
     await waitFor(() => expect(posts).toEqual([{ name: '회의록', parentId: null }]))
+  })
+})
+
+// 목록 조회 실패(5xx·연결 끊김)를 「없음」으로 보이지 않는다(WP-3373).
+describe('FolderPickerModal 목록 조회 실패', () => {
+  const MOVE = { title: '이동할 위치', onClose: () => {} }
+
+  it('이동 창에서 조회가 500 이면 「폴더 없음」 대신 실패 안내와 다시 시도가 보인다', () => {
+    itemsError = true
+    renderWithProviders(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.queryByText('폴더 없음')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('폴더 목록을 불러오지 못했습니다')
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('파일 고르기에서 조회가 실패하면 「파일 없음」 대신 「파일 목록을 불러오지 못했습니다」', () => {
+    itemsError = true
+    renderWithProviders(<FolderPickerModal spaceId={1} mode="file" onPickFile={() => {}} {...MOVE} />)
+    expect(screen.queryByText('파일 없음')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('파일 목록을 불러오지 못했습니다')
+  })
+
+  it('저장 창의 루트 조회가 실패해도 실패 안내가 보이고 「여기에 저장」은 그대로 켜져 있다', () => {
+    itemsError = true
+    renderWithProviders(
+      <FolderPickerModal
+        spaceId={1}
+        title="드라이브에 저장"
+        onClose={() => {}}
+        onConfirm={() => {}}
+        save={{ ...FILE, spaces: saveTargetSpaces(SPACES) }}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('폴더 목록을 불러오지 못했습니다')
+    expect(screen.getByTestId('folder-picker-confirm')).toBeEnabled()
+  })
+
+  it('오프라인이라 첫 조회가 멈추면 실패 안내가 보인다', () => {
+    itemsPaused = true
+    renderWithProviders(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.queryByText('폴더 없음')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('폴더 목록을 불러오지 못했습니다')
+  })
+
+  it('파일 고르기에서 폴더 행이 남은 채 재조회가 실패하면 폴더 행을 두고 실패 안내를 보인다', () => {
+    itemsError = true
+    itemsKeptData = true
+    renderWithProviders(<FolderPickerModal spaceId={1} mode="file" onPickFile={() => {}} {...MOVE} />)
+    expect(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })).toBeInTheDocument()
+    expect(screen.queryByText('파일 없음')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('파일 목록을 불러오지 못했습니다')
+  })
+
+  // 안내만 사라지고 놓였던 줄은 남아야 초점이 창으로 빠지지 않는다.
+  it('폴더 행이 남은 채 실패한 파일 고르기에서 다시 시도에 성공하면 초점이 첫 폴더 단추로 간다', async () => {
+    itemsError = true
+    itemsKeptData = true
+    showElementsWithin('[data-testid="folder-picker"]')
+    const ui = () => <FolderPickerModal spaceId={1} mode="file" onPickFile={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui())
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    itemsFetching = true
+    view.rerender(ui())
+    itemsFetching = false
+    itemsError = false
+    view.rerender(ui())
+    const first = screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })
+    await waitFor(() => expect(document.activeElement).toBe(first))
+  })
+
+  it('새 폴더 입력 줄이 열려 있으면 실패 안내 대신 입력 줄이 보인다', () => {
+    itemsError = true
+    renderWithProviders(<FolderPickerModal spaceId={1} canCreateFolder onConfirm={() => {}} {...MOVE} />)
+    fireEvent.click(screen.getByTestId('folder-picker-new'))
+    expect(screen.getByTestId('folder-picker-new-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('folder-picker-load-error')).not.toBeInTheDocument()
   })
 })

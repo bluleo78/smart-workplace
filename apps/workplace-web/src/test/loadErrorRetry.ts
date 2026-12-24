@@ -2,7 +2,7 @@
 // TanStack Query 는 데이터 없이 실패한 쿼리를 다시 부르면 status 를 pending 으로 돌린다 — 그 동안에도 오류 안내·초점이 남는지 본다.
 import { screen, waitFor, within } from '@testing-library/react'
 import type userEvent from '@testing-library/user-event'
-import { expect } from 'vitest'
+import { expect, onTestFinished, vi } from 'vitest'
 
 /**
  * MSW 핸들러에서 응답을 붙잡아 두는 문. 핸들러가 `await promise` 로 멈추고, 테스트가 `release()` 로 푼다.
@@ -37,4 +37,17 @@ export async function clickRetryAndExpectErrorKept(
   expect(screen.queryByText('불러오는 중…')).toBeNull()
   expect(document.activeElement).toBe(retry)
   return retry
+}
+
+/**
+ * selector 안의 요소를 보이는 것으로 둔다 — jsdom 은 getClientRects 가 비어 LoadErrorState 가 다시 시도 뒤 초점을 옮기지 않는다.
+ * 그 테스트가 끝날 때 되돌린다.
+ */
+export function showElementsWithin(selector: string) {
+  const original = Element.prototype.getClientRects
+  const rects = vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+    if (this.closest(selector)) return [new DOMRect(0, 0, 1, 1)] as unknown as DOMRectList
+    return original.call(this)
+  })
+  onTestFinished(() => rects.mockRestore())
 }

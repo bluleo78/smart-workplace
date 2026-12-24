@@ -1021,8 +1021,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           return
         }
         refreshAfterFailedMove(targetSpaceId)
-        // reload 를 먼저 불러야 정리의 조회가 진행 중인 재조회에 합류한다.
-        await Promise.all([reload(), closeGonePicker(picker, items)])
+        // 정리를 기다리지 않아야 확정 잠금이 바로 풀린다(WP-3373). reload 를 먼저 불러야 정리의 조회가 진행 중인 재조회에 합류한다.
+        void reload()
+        void closeGonePicker(picker, items)
         return
       }
       // WP-2519: 창으로 옮긴 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
@@ -1043,7 +1044,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         handleApiError(e, '이동/복사할 수 없는 위치입니다.')
         refreshSpacesIfDenied(e, targetSpaceId)
         // 실패하면 창을 둬 다른 위치를 고를 수 있게 하고, 목록만 다시 불러온다(선택 유지).
-        await reload()
+        // 기다리지 않아야 확정 잠금이 바로 풀린다(WP-3373).
+        void reload()
         return
       } finally {
         // 다른 공간의 목록은 성공·실패 모두 다시 읽는다.
@@ -1200,9 +1202,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 행 메뉴 이동 실패 뒤 — 항목이 연 폴더에서 사라졌으면 같은 창으로는 다시 해도 실패하므로 알리고 닫는다.
   async function closeGonePicker(opened: NonNullable<typeof picker>, items: BulkSelection) {
     const body = await stillListed(opened.folderId, items)
+    // 그사이 같은 창에서 다시 확정했으면 그 요청의 결과에 맡긴다 — 성공할 이동을 「사라졌다」고 닫지 않는다(WP-3373).
+    if (pickerSubmit.isLocked(opened)) return
     // 조회하는 사이 창을 닫았거나 새로 열었으면 이 창의 안내·초점 이동은 하지 않는다.
     if (!body || openPickerRef.current !== opened || countMoveItems(body) > 0) return
-    toast.message(MOVE_ITEMS_GONE_MESSAGE)
+    // 연달아 실패한 두 정리가 같은 조회로 함께 끝나도 안내는 하나다.
+    toast.message(MOVE_ITEMS_GONE_MESSAGE, { id: 'drive-move-items-gone' })
     setPicker(null)
     restoreFocusToList()
   }
