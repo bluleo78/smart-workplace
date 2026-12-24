@@ -12,6 +12,7 @@ import { fireAtTimeStamp, fireEnterAfterImeWindow, fireImeTrailingEnter } from '
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { IssueRelationServer, relationHandlers } from '@/test/kits/projects/relations'
+import { gate } from '@/test/loadErrorRetry'
 import { server as mswServer } from '@/test/msw/server'
 import { settleAbsence } from '@/test/nextFrames'
 import type { ScreenUser } from '@/test/renderScreen'
@@ -444,6 +445,14 @@ describe('저장은 한 번만 (WP-3414)', () => {
   const titleField = () => screen.getByTestId('issue-relation-title')
   const waitClosing = () => waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'closed'))
 
+  /** 서버에 미리 붙어 있는 외부 링크를 하나 둔다 — 추가 화면을 거치지 않는다. */
+  function seedLink(server: IssueRelationServer, id: number, key: string, title: string) {
+    server.externals.push({
+      owner: { projectKey: KEY, number: 1 }, id, typeId: 2, typeCode: 'RELATES', label: '관련', side: 'source',
+      url: `https://iacloud.atlassian.net/browse/${key}`, key, title,
+    })
+  }
+
   /** 닫히는 창에서 Enter 와 단추를 눌러 본다 — 창이 DOM 에 남아 있는 동안이다. */
   async function pressWhileClosing() {
     await waitClosing()
@@ -465,11 +474,7 @@ describe('저장은 한 번만 (WP-3414)', () => {
   test('외부 링크를 고친 뒤 닫히는 중에 Enter·단추를 눌러도 한 번만 저장한다', async () => {
     keepClosingDialogContent()
     const { server, requests } = setup()
-    // 서버에 미리 붙어 있는 외부 링크 — 추가 화면을 거치지 않고 시드한다.
-    server.externals.push({
-      owner: { projectKey: KEY, number: 1 }, id: 900, typeId: 2, typeCode: 'RELATES', label: '관련', side: 'source',
-      url: JIRA, key: 'CL-1867', title: '에픽',
-    })
+    seedLink(server, 900, 'CL-1867', '에픽')
     const { user } = await openIssue(server)
     await user.click(await screen.findByTestId('issue-external-link-edit-900'))
     await screen.findByTestId('issue-relation-title')
@@ -572,5 +577,89 @@ describe('저장은 한 번만 (WP-3414)', () => {
         expect.objectContaining({ url: `${JIRA}-2`, title: '다른 링크' }),
       ]),
     )
+  })
+
+  test('닫히는 중에 다시 열면 앞 입력이 남지 않는다', async () => {
+    keepClosingDialogContent()
+    const { server } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    fireEvent.keyDown(titleField(), { key: 'Escape' })
+    await waitClosing()
+    // 닫히는 동안에는 내용이 그대로다 — 비워지는 것은 다시 열 때다.
+    expect(titleField()).toHaveValue('에픽')
+    fireEvent.click(screen.getByTestId('issue-relation-add'))
+    await waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'open'))
+    // 처음 연 창처럼 「이슈」 탭부터 시작하고, 외부 링크 칸은 비어 있다.
+    expect(screen.getByTestId('issue-relation-search')).toHaveValue('')
+    fireEvent.mouseDown(screen.getByTestId('issue-relation-tab-external'))
+    expect(await screen.findByTestId('issue-relation-url')).toHaveValue('')
+    expect(titleField()).toHaveValue('')
+  })
+
+  test('닫히는 중에 다른 외부 링크의 수정 창을 열면 그 링크의 값으로 저장한다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    seedLink(server, 900, 'CL-1', '첫 링크')
+    seedLink(server, 901, 'CL-2', '둘째 링크')
+    const { user } = await openIssue(server)
+    await user.click(await screen.findByTestId('issue-external-link-edit-900'))
+    fireEvent.keyDown(await screen.findByTestId('issue-relation-title'), { key: 'Escape' })
+    await waitClosing()
+    fireEvent.click(screen.getByTestId('issue-external-link-edit-901'))
+    await waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'open'))
+    expect(titleField()).toHaveValue('둘째 링크')
+    expect(screen.getByTestId('issue-relation-key')).toHaveValue('CL-2')
+    fireEvent.click(submitButton())
+    await waitFor(() =>
+      expect(requests.bodies('PUT', `${EXT}/901`)).toEqual([{ typeId: 2, side: 'source', key: 'CL-2', title: '둘째 링크' }]),
+    )
+    expect(requests.count('PUT', `${EXT}/900`)).toBe(0)
+  })
+
+  test('고친 직후 상세를 다시 받기 전에 같은 링크의 수정 창을 열어도 고친 값에서 시작한다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    seedLink(server, 900, 'CL-1', '첫 링크')
+    const { user } = await openIssue(server)
+    await user.click(await screen.findByTestId('issue-external-link-edit-900'))
+    fireEvent.change(await screen.findByTestId('issue-relation-title'), { target: { value: '고친 링크' } })
+    // 저장 뒤의 상세 다시 받기를 붙잡아 둔다 — 화면은 저장 응답만으로 고친 값을 알아야 한다.
+    const held = gate()
+    mswServer.use(http.get('/api/v1/projects/:key/issues/:n', async () => { await held.promise }))
+    fireEvent.click(submitButton())
+    await waitFor(() => expect(requests.count('PUT', `${EXT}/900`)).toBe(1))
+    await waitClosing()
+    fireEvent.click(screen.getByTestId('issue-external-link-edit-900'))
+    await waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'open'))
+    expect(titleField()).toHaveValue('고친 링크')
+    held.release()
+  })
+
+  test.each([
+    ['닫히는 중에', true],
+    ['다 닫힌 뒤에', false],
+  ])('저장을 기다리는 동안 Esc 로 닫고 %s 다시 열면, 늦게 온 성공이 새 창을 닫지 않는다', async (_name, closing) => {
+    if (closing) keepClosingDialogContent()
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    // 첫 저장의 응답을 테스트가 풀 때까지 붙잡는다 — 그 뒤 처리는 원래 모킹 서버가 한다.
+    const held = gate()
+    mswServer.use(http.post('/api/v1/projects/:key/issues/:n/external-links', async () => { await held.promise }, { once: true }))
+    await openExternalTab(user, JIRA, '에픽')
+    fireEvent.click(submitButton())
+    await waitFor(() => expect(requests.count('POST', EXT)).toBe(1))
+    fireEvent.keyDown(titleField(), { key: 'Escape' })
+    if (closing) await waitClosing()
+    else await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('issue-relation-add'))
+    await waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'open'))
+    fireEvent.mouseDown(screen.getByTestId('issue-relation-tab-external'))
+    fireEvent.change(await screen.findByTestId('issue-relation-title'), { target: { value: '새로 쓰는 제목' } })
+    held.release()
+    expect(await screen.findByText('외부 링크를 추가했습니다')).toBeInTheDocument()
+    await settle()
+    expect(dialog()).toHaveAttribute('data-state', 'open')
+    expect(titleField()).toHaveValue('새로 쓰는 제목')
   })
 })
