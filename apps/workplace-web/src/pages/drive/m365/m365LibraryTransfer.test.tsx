@@ -155,6 +155,7 @@ function server(options: Options = {}) {
     http.post('/api/v1/drive/m365/drives/:driveId/folders', async ({ request }) => {
       const body = (await request.json()) as { itemId?: string; name: string }
       creates.push(body)
+      if (options.hold) await options.hold.promise
       if (options.createError) return errorResponse(options.createError)
       const made = folder('N1', body.name)
       folders[body.itemId ?? 'root'].push(made)
@@ -204,6 +205,14 @@ async function moveToF2(user: ScreenUser, id = 'I1') {
   await openMove(user, id)
   await user.click(await pickerFolder('자료'))
   await user.click(confirmButton())
+}
+
+/** 창에서 「새 폴더」를 열고 이름을 넣어 Enter. */
+async function createInPicker(user: ScreenUser, name = '새 자료') {
+  await user.click(await screen.findByTestId('folder-picker-new'))
+  await user.click(screen.getByTestId('folder-picker-new-input'))
+  await user.paste(name)
+  await user.keyboard('{Enter}')
 }
 
 const noDialog = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -275,18 +284,23 @@ describe('이동', () => {
     expect(await pickerFolder('자료')).toBeEnabled()
   })
 
-  test('연타해도 요청은 한 번이고 처리 중에는 단추가 꺼진다', async () => {
+  test('연타해도 요청은 한 번이고 처리 중에는 초점을 지킨 채 잠긴다', async () => {
     const hold = gate()
     const api = server({ hold })
     const { user } = renderView(api.handlers)
     await openMove(user)
     await user.click(await pickerFolder('자료'))
     const button = confirmButton()
+    button.focus()
     act(() => {
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    await waitFor(() => expect(button).toBeDisabled())
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toBeEnabled()
+    expect(button).toHaveFocus()
+    await user.click(button)
     hold.release()
     await noDialog()
     expect(api.moves).toHaveLength(1)
@@ -299,6 +313,28 @@ const KEPT_OPEN: ApiError[] = [
   { status: 400, code: 'SHAREPOINT_INVALID_TARGET', message: '이 위치로는 옮기거나 복사할 수 없습니다' },
 ]
 const CONFLICT: ApiError = { status: 409, code: 'SHAREPOINT_NAME_CONFLICT', message: '같은 이름의 파일이나 폴더가 있습니다' }
+
+/** 열린 폴더를 다른 사람이 지워 다시 읽기가 404 가 되면 확정 단추가 꺼진다. */
+test('폴더가 사라져 이동 단추가 꺼지면 단추에 있던 초점은 「취소」로 간다', async () => {
+  const api = server()
+  let gone = false
+  const { user, queryClient } = renderView([
+    http.get('/api/v1/drive/m365/drives/:driveId/children', ({ request }) =>
+      gone && new URL(request.url).searchParams.get('itemId') === 'F2'
+        ? errorResponse({ status: 404, code: 'SHAREPOINT_NOT_FOUND', message: '찾을 수 없습니다' })
+        : undefined,
+    ),
+    ...api.handlers,
+  ])
+  const dialog = await openMove(user)
+  await user.click(await pickerFolder('자료'))
+  await within(dialog).findByText('폴더 없음')
+  confirmButton().focus()
+  gone = true
+  act(() => void queryClient.invalidateQueries({ queryKey: ['m365-drive'] }))
+  await waitFor(() => expect(confirmButton()).toBeDisabled())
+  expect(within(dialog).getByRole('button', { name: '취소' })).toHaveFocus()
+})
 
 describe('이동 실패', () => {
   test('409 — 창이 열린 채 이유를 알리고 폴더를 바꾸면 지운다. 다시 실패하면 또 보인다', async () => {
@@ -378,14 +414,6 @@ describe('이동 실패', () => {
 })
 
 describe('창의 새 폴더', () => {
-  /** 창에서 「새 폴더」를 열고 이름을 넣어 Enter. */
-  async function createInPicker(user: ScreenUser, name: string) {
-    await user.click(await screen.findByTestId('folder-picker-new'))
-    await user.click(screen.getByTestId('folder-picker-new-input'))
-    await user.paste(name)
-    await user.keyboard('{Enter}')
-  }
-
   test('만들고 그 폴더로 들어간다 — 루트에서는 itemId 가 없다', async () => {
     const api = server()
     const { user } = renderView(api.handlers)
@@ -420,14 +448,6 @@ describe('창의 새 폴더', () => {
 
 describe('창의 새 폴더 — 동의 안내 해제와 늦은 실패', () => {
   const FOLDERS = '/api/v1/drive/m365/drives/:driveId/folders'
-
-  /** 창에서 「새 폴더」를 열고 이름을 넣어 Enter. */
-  async function createInPicker(user: ScreenUser) {
-    await user.click(await screen.findByTestId('folder-picker-new'))
-    await user.click(screen.getByTestId('folder-picker-new-input'))
-    await user.paste('새 자료')
-    await user.keyboard('{Enter}')
-  }
 
   test('만들기에 성공하면 남아 있던 권한 안내가 사라진다', async () => {
     const api = server()
@@ -845,6 +865,57 @@ describe('접수 중 신원이 바뀌면', () => {
     expect(toasts.error).not.toHaveBeenCalled()
     expect(api.copyChecks).toEqual([])
     expect(screen.queryByTestId('drive-m365-write-consent')).not.toBeInTheDocument()
+  })
+
+  const LATE: [string, ApiError | undefined][] = [
+    ['성공', undefined],
+    ['404', { status: 404, code: 'SHAREPOINT_NOT_FOUND', message: '찾을 수 없습니다' }],
+    ['이름 겹침', CONFLICT],
+    ['동의 없음', NO_CONSENT],
+  ]
+  /** 신원이 바뀐 뒤 늦은 응답을 보내고 알림이 없는지 본다 — 창을 닫아 실패가 토스트로 가는 때로 본다. */
+  async function expectSilent(user: ScreenUser, hold: ReturnType<typeof gate>) {
+    await user.keyboard('{Escape}')
+    await noDialog()
+    act(() => emitIdentityChange())
+    hold.release()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    expect(toasts.success).not.toHaveBeenCalled()
+    expect(toasts.error).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('drive-m365-write-consent')).not.toBeInTheDocument()
+  }
+
+  test.each(LATE)('이동의 늦은 응답(%s)은 알리지 않는다', async (_, error) => {
+    const hold = gate()
+    const api = server({ hold, error })
+    const { user } = renderView(api.handlers)
+    await moveToF2(user)
+    await waitFor(() => expect(api.moves).toHaveLength(1))
+    await expectSilent(user, hold)
+  })
+
+  test.each(LATE)('새 폴더의 늦은 응답(%s)은 알리지 않는다', async (_, createError) => {
+    const hold = gate()
+    const api = server({ hold, createError })
+    const { user } = renderView(api.handlers)
+    await openMove(user)
+    await createInPicker(user)
+    await waitFor(() => expect(api.creates).toHaveLength(1))
+    await user.click(within(await picker()).getByRole('button', { name: '취소' }))
+    await expectSilent(user, hold)
+  })
+
+  test('새 폴더를 기다리다 신원이 바뀌면 열린 창에도 실패로 보이지 않는다', async () => {
+    const hold = gate()
+    const api = server({ hold })
+    const { user } = renderView(api.handlers)
+    await openMove(user)
+    await createInPicker(user)
+    await waitFor(() => expect(api.creates).toHaveLength(1))
+    act(() => emitIdentityChange())
+    await waitFor(() => expect(screen.getByTestId('folder-picker-new-input')).not.toHaveAttribute('aria-busy'))
+    expect(screen.queryByTestId('folder-picker-new-error')).not.toBeInTheDocument()
+    hold.release()
   })
 })
 

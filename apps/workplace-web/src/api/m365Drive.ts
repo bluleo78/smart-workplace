@@ -81,8 +81,8 @@ export const m365DriveApi = {
   // ── 정리(WP-3356·3357) ── 모두 목록을 읽은 그 계정(accountId)으로만 한다.
 
   /** 새 폴더 — itemId 가 없으면 라이브러리 루트에 만든다. */
-  createFolder: async (driveId: string, body: M365FolderCreateBody): Promise<SharePointItem> => {
-    const { data } = await client.post<SharePointItem>(`${BASE}/drives/${encodeURIComponent(driveId)}/folders`, body)
+  createFolder: async (driveId: string, body: M365FolderCreateBody, signal?: AbortSignal): Promise<SharePointItem> => {
+    const { data } = await client.post<SharePointItem>(`${BASE}/drives/${encodeURIComponent(driveId)}/folders`, body, { signal })
     return data
   },
 
@@ -96,10 +96,11 @@ export const m365DriveApi = {
   },
 
   /** 같은 라이브러리 안에서 파일·폴더 이동 — 옮긴 항목을 돌려준다. */
-  moveItem: async (driveId: string, itemId: string, body: M365MoveBody): Promise<SharePointItem> => {
+  moveItem: async (driveId: string, itemId: string, body: M365MoveBody, signal?: AbortSignal): Promise<SharePointItem> => {
     const { data } = await client.post<SharePointItem>(
       `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/move`,
       body,
+      { signal },
     )
     return data
   },

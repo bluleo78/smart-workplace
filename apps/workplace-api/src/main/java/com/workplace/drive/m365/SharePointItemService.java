@@ -66,13 +66,16 @@ public class SharePointItemService {
     JsonNode folderNode = graph.get(token, base + "?$select=" + SELECT, JsonNode.class);
     SharePointItem folder = toItem(folderNode);
     // 하위 폴더는 추가 호출 없이 parentReference 의 드라이브 종류로 OneDrive 인지 안다
-    boolean oneDrive =
-        isOneDrive(folderNode.path("parentReference").path("driveType").asString(""));
+    String driveType = folderNode.path("parentReference").path("driveType").asString("");
+    boolean oneDrive = isOneDrive(driveType);
     if (isRoot(folderNode)) {
       // 루트 항목의 이름은 Graph 가 "root" 로 주므로 라이브러리(드라이브) 이름으로 바꿔 보여 준다. 루트는 종류가 없을 수 있어 드라이브 메타도 본다
       DriveMeta drive = driveMeta(token, driveId, folder.name());
       folder = folder.withName(drive.name());
       oneDrive = oneDrive || drive.oneDrive();
+    } else if (driveType.isEmpty() && parentId(folderNode).isEmpty()) {
+      // 항목만 공유받은 폴더는 부모 참조와 함께 드라이브 종류도 빠질 수 있다 — 종류만 드라이브 메타로 확인한다
+      oneDrive = driveMeta(token, driveId, folder.name()).oneDrive();
     }
     GraphPager.PagedValues page =
         GraphPager.collect(
@@ -260,7 +263,7 @@ public class SharePointItemService {
         break;
       }
       up.add(new PathSegment(cur.path("id").asString(""), cur.path("name").asString("")));
-      String parentId = cur.path("parentReference").path("id").asString("");
+      String parentId = parentId(cur);
       if (parentId.isEmpty()) {
         break;
       }
@@ -279,9 +282,17 @@ public class SharePointItemService {
     return up;
   }
 
-  /** 라이브러리 루트인지 — root 패싯이 있거나 부모 참조가 없다. */
+  /**
+   * 라이브러리 루트인지 — root 패싯으로만 본다. 항목만 공유받은 폴더는 부모 id 가 없을 수 있어, 부모 참조가 없다고 루트로 보면 그 폴더의 경로가 비어 이동·복사
+   * 창이 라이브러리 맨 위에서 열린다.
+   */
   private static boolean isRoot(JsonNode n) {
-    return n.has("root") || n.path("parentReference").path("id").asString("").isEmpty();
+    return n.has("root");
+  }
+
+  /** 부모 폴더의 id — 없으면 빈 문자열(루트이거나 항목만 공유받은 것). */
+  private static String parentId(JsonNode n) {
+    return n.path("parentReference").path("id").asString("");
   }
 
   /** Graph driveItem → DTO. 업로드 결과({@link SharePointUploadService})도 같은 모양으로 바꾼다. */

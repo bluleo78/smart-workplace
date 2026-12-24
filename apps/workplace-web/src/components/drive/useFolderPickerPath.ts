@@ -1,5 +1,6 @@
 // 폴더 고르기 창의 위치·새 폴더 상태(WP-3357) — 드라이브 창(FolderPickerModal)과 Microsoft 365 창(M365FolderPicker)이 함께 쓴다.
 // 조회·API 호출은 갖지 않는다(만들기 요청은 create 로 받는다). 보이는 틀은 FolderPickerView.
+import axios from 'axios'
 import type { KeyboardEvent } from 'react'
 import { useState } from 'react'
 
@@ -90,7 +91,8 @@ export function useFolderPickerPath<Id extends string | number>({
       setTrail([...trail, { id: folder.id, name: folder.name }])
       onNavigate?.()
     } catch (e) {
-      setDraft({ name, error: describeError(e) })
+      // 쓰는 쪽이 스스로 끊은 요청(신원 바뀜)은 실패로 보이지 않는다.
+      setDraft({ name, error: axios.isCancel(e) ? null : describeError(e) })
     } finally {
       setNewBusy(false)
     }
