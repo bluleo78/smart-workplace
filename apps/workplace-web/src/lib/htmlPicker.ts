@@ -47,7 +47,7 @@ export type HtmlPickerCommand =
   | { cmd: 'clear' }
   | { cmd: 'remove'; index: number }
   | { cmd: 'highlight'; index: number }
-  | { cmd: 'restore'; items: Pick<PickedElement, 'path' | 'html'>[] }
+  | { cmd: 'restore'; items: PickedElement[] }
 
 /**
  * iframe 안에서 도는 순수 판정(이름표·선택자 경로·요소 정보) — 스크립트 글자 그대로 넣고, vitest 는 같은 글자를 jsdom 에서 돌려 확인한다.
@@ -79,7 +79,8 @@ function htmlPickerText(el,n){return (el.innerText||el.textContent||'').replace(
 function htmlPickerPath(el){
   var parts=[];
   while(el&&el.nodeType===1&&el!==el.ownerDocument.documentElement){
-    var t=el.tagName.toLowerCase();
+    // localName — HTML 요소는 소문자, SVG 는 foreignObject·linearGradient 처럼 원래 글자라야 선택자로 다시 찾힌다.
+    var t=el.localName;
     if(el.id&&/^[A-Za-z][\\w-]*$/.test(el.id)){parts.unshift(t+'#'+el.id);break}
     var i=1,s=el.previousElementSibling;
     while(s){if(s.tagName===el.tagName)i++;s=s.previousElementSibling}
@@ -126,16 +127,27 @@ export function htmlPickerScript(token: string): string {
     // TOKEN·TYPE·post·fromParent — 글자 고치기 스크립트와 같은 머리(lib/frameMessages).
     frameScriptPrelude(HTML_PICKER_MESSAGE, token) +
     // picks = [{el, info}] — 요소 정보는 고를 때 한 번만 만든다(상태를 보낼 때마다 outerHTML·계산 스타일을 다시 읽지 않게).
-    "var enabled=false,restoring=null,picks=[],hover=null,hoverLabel='',layer=null,flash=-1,queued=false;" +
-    // 상태를 알리면(사람이 고르거나 풀면) 기다리던 다시 고르기는 그만둔다.
-    "function state(){restoring=null;post({event:'state',enabled:enabled,items:picks.map(function(p){return p.info})})}" +
-    // 다시 고르기(WP-3478) — 고를 때의 경로로 찾는다. 경로가 여럿에 맞으면(같은 id 가 겹친 문서) HTML 이 같은 것만 고른다.
-    // 스크립트가 늦게 그리는 요소가 있어 0.1초마다 left 번까지 다시 찾고, 그래도 없는 것은 뺀 채 부모에 알린다(그동안 부모의 목록은 그대로다).
-    'function find(it){var a=[];try{a=Array.prototype.slice.call(document.querySelectorAll(it.path))}catch(x){}' +
-    'if(a.length<2)return a[0]||null;for(var i=0;i<a.length;i++)if(htmlPickerHtml(a[i])===it.html)return a[i];return null}' +
-    'function restore(items,left){if(restoring!==items)return;var els=items.map(find);' +
-    'if(left>0&&els.indexOf(null)>=0){setTimeout(function(){restore(items,left-1)},100);return}' +
-    'picks=[];els.forEach(function(el){if(el&&indexOf(el)<0)picks.push({el:el,info:htmlPickerInfo(el)})});draw();state()}' +
+    // el 이 null 이면 다시 고르기(restore)가 아직 찾는 중인 것 — 목록에는 있어 빼기·더하기가 그대로 듣고, 표시만 그리지 않는다.
+    "var enabled=false,seekTimer=0,picks=[],hover=null,hoverLabel='',layer=null,flash=-1,queued=false;" +
+    "function state(){post({event:'state',enabled:enabled,items:picks.map(function(p){return p.info})})}" +
+    // 다시 고르기(WP-3478) — 고를 때의 경로로 찾되 HTML 까지 같아야 그 요소로 본다. 편집 중 만든 빈 문단은 새 문서에 없어 순번이 밀리고,
+    // 경로만 보면 옆 문단이 골라진다. HTML 은 300자에서 잘리므로 다 찬 것은 글자도 견준다. 이미 고른 요소는 뺀다.
+    "function same(list,it){return Array.prototype.filter.call(list,function(el){" +
+    "return indexOf(el)<0&&htmlPickerHtml(el)===it.html&&(it.html.length<300||htmlPickerText(el,80)===it.text)})}" +
+    // loose 는 넓혀 찾기(마지막 시도·눌렀을 때). 같은 태그에서 HTML 이 같은 것이 하나뿐이면 그것(순번이 밀림), 아니면 경로에 하나 맞는 것 가운데
+    // 자기 id 가 있거나 글자가 같은 것(폭에 맞춰 다시 그려 속성만 달라진 차트). 글자가 없으면 견줄 것이 없어 문서에 하나뿐인 태그일 때만 —
+    // 옆 차트를 고르느니 뺀다. 처음부터 넓히면 아직 안 그려진 요소 대신 HTML 이 같은 다른 것을 고른다.
+    "function find(it,loose){var a=[];try{a=document.querySelectorAll(it.path)}catch(x){}" +
+    "var hit=same(a,it);if(hit.length||!loose)return hit[0]||null;" +
+    "var self=it.path.split(' > ').pop(),all=document.getElementsByTagName(self.split(/[#:]/)[0]);hit=same(all,it);if(hit.length===1)return hit[0];" +
+    "var el=a.length===1&&indexOf(a[0])<0?a[0]:null;" +
+    "return el&&(self.indexOf('#')>0||(it.text?htmlPickerText(el,80)===it.text:all.length===1))?el:null}" +
+    // 0.1초마다 left 번까지 다시 찾는다(스크립트가 늦게 그리는 요소). 찾은 것은 그 자리에 채우고 끝내 못 찾은 것은 뺀다. 달라졌을 때만 부모에 알린다.
+    "function seek(left){var changed=false;picks=picks.filter(function(p){if(p.el)return true;var el=find(p.info,!left);" +
+    "if(el){p.el=el;p.info=htmlPickerInfo(el);return changed=true}if(left)return true;flash=-1;changed=true;return false});" +
+    "if(picks.some(function(p){return !p.el}))seekTimer=setTimeout(function(){seek(left-1)},100);if(changed){draw();state()}}" +
+    // 누른 요소의 자리 — 아직 찾는 중인 것이 이 요소면 그 자리다(기다리는 사이 Shift+클릭으로 뺄 수 있게).
+    "function pickedAt(el){var at=indexOf(el);for(var i=0;at<0&&i<picks.length;i++)if(!picks[i].el&&find(picks[i].info,true)===el)at=i;return at}" +
     'function indexOf(el){for(var i=0;i<picks.length;i++)if(picks[i].el===el)return i;return -1}' +
     "function box(r,solid){var d=document.createElement('div');" +
     "d.style.cssText='position:absolute;box-sizing:border-box;pointer-events:none;border-radius:4px;'+" +
@@ -153,7 +165,7 @@ export function htmlPickerScript(token: string): string {
     "if(!layer||!layer.isConnected){layer=document.createElement('div');layer.setAttribute('data-wp-html-picker-layer','');" +
     "layer.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:2147483647';document.documentElement.appendChild(layer)}" +
     "layer.textContent='';" +
-    'picks.forEach(function(p,i){if(!p.el.isConnected)return;var b=box(p.el.getBoundingClientRect(),true);' +
+    'picks.forEach(function(p,i){if(!p.el||!p.el.isConnected)return;var b=box(p.el.getBoundingClientRect(),true);' +
     "if(i===flash)b.style.boxShadow='0 0 0 4px rgba(99,102,241,.35)';b.appendChild(tag(String(i+1),true));layer.appendChild(b)});" +
     'if(enabled&&hover&&indexOf(hover)<0&&hover.isConnected){var h=box(hover.getBoundingClientRect(),false);' +
     'h.appendChild(tag(hoverLabel,false));layer.appendChild(h)}}' +
@@ -169,7 +181,7 @@ export function htmlPickerScript(token: string): string {
     // Shift+클릭이 만든 글자 선택은 지운다 — 고른 요소 위에 파란 선택이 남지 않게.
     "if(e.shiftKey&&window.getSelection)window.getSelection().removeAllRanges();" +
     'var el=target(e);if(!enabled){enabled=true;setHover(el)}if(!el){draw();state();return}' +
-    'var at=indexOf(el),p={el:el,info:htmlPickerInfo(el)};if(e.shiftKey){if(at>=0)picks.splice(at,1);else picks.push(p)}else{picks=[p]}' +
+    'var at=pickedAt(el),p={el:el,info:htmlPickerInfo(el)};if(e.shiftKey){if(at>=0)picks.splice(at,1);else picks.push(p)}else{picks=[p]}' +
     'flash=-1;draw();state()},true);' +
     "['auxclick','submit','dblclick'].forEach(function(k){window.addEventListener(k,function(e){if(enabled)stop(e)},true)});" +
     // 누름·뗌으로 움직이는 블록 처리기(드롭다운·차트 라이브러리 등)도 고르는 중엔 받지 않게 전파만 끊는다 — 기본 동작(iframe 포커스)은 남겨 Esc 를 받는다.
@@ -182,8 +194,8 @@ export function htmlPickerScript(token: string): string {
     "else if(d.cmd==='disable'){enabled=false;setHover(null);picks=[];draw();state()}" +
     "else if(d.cmd==='clear'){picks=[];draw();state()}" +
     "else if(d.cmd==='remove'){if(d.index>=0&&d.index<picks.length){picks.splice(d.index,1);flash=-1;draw();state()}}" +
-    "else if(d.cmd==='highlight'){var p=picks[d.index];if(p){flash=d.index;if(p.el.scrollIntoView)p.el.scrollIntoView({block:'nearest'});draw()}}" +
-    "else if(d.cmd==='restore'){enabled=true;restoring=d.items;restore(restoring,20)}});" +
+    "else if(d.cmd==='highlight'){var p=picks[d.index];if(p&&p.el){flash=d.index;if(p.el.scrollIntoView)p.el.scrollIntoView({block:'nearest'});draw()}}" +
+    "else if(d.cmd==='restore'){enabled=true;clearTimeout(seekTimer);picks=d.items.map(function(it){return {el:null,info:it}});seek(20)}});" +
     "post({event:'ready'})" +
     '})()</script>'
   )
