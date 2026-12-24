@@ -69,22 +69,28 @@ export function useUpdateStartedAt(pageId: number) {
   })
 }
 
-/** 녹음 삭제 — 전문·화자·소리가 함께 사라진다. */
-export function useDeleteRecording(pageId: number) {
+/** 녹음 삭제 — 전문·화자·소리가 함께 사라진다. onAccepted 는 서버가 받아들인 직후, 목록을 다시 받기 전에 불린다. */
+export function useDeleteRecording(pageId: number, onAccepted: (id: number) => void) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => wikiRecordingApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: wikiKeys.recordings(pageId) }),
+    onSuccess: (_, id) => {
+      onAccepted(id)
+      return qc.invalidateQueries({ queryKey: wikiKeys.recordings(pageId) })
+    },
     onError: (e) => handleApiError(e, '녹음을 지우지 못했습니다'),
   })
 }
 
-/** 실패한 녹음 「다시 시도」·준비된 녹음 「다시 변환」. */
-export function useRetryRecording(pageId: number) {
+/** 실패한 녹음 「다시 시도」·준비된 녹음 「다시 변환」. onAccepted 는 서버가 받아들인 직후, 목록을 다시 받기 전에 불린다. */
+export function useRetryRecording(pageId: number, onAccepted: (id: number) => void) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => wikiRecordingApi.retry(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: wikiKeys.recordings(pageId) }),
+    onSuccess: (_, id) => {
+      onAccepted(id)
+      return qc.invalidateQueries({ queryKey: wikiKeys.recordings(pageId) })
+    },
     onError: (e) => handleApiError(e, '다시 시도하지 못했습니다'),
   })
 }
