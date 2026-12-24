@@ -174,6 +174,13 @@ class WikiPageFullWidthTest extends IntegrationTestBase {
     assertThat(appEvents.stream(WikiPageUpdatedEvent.class).count()).isEqualTo(before + 1);
     call(putFullWidth(pageId, true, null), editorId).andExpect(status().isOk());
     assertThat(appEvents.stream(WikiPageUpdatedEvent.class).count()).isEqualTo(before + 1);
+
+    // 제목과 폭을 함께 바꿔도 알림은 한 번만(WP-3362).
+    Map<String, Object> both = new LinkedHashMap<>();
+    both.put("title", "둘 다");
+    both.put("fullWidth", false);
+    call(putRaw(pageId, both, null), editorId).andExpect(status().isOk());
+    assertThat(appEvents.stream(WikiPageUpdatedEvent.class).count()).isEqualTo(before + 2);
   }
 
   // ── 도우미 ─────────────────────────────────────────────────────────────
