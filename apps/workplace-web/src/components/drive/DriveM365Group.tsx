@@ -12,9 +12,9 @@ import { useM365Connect } from '@/hooks/useM365Connect'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { readM365Unconfigured, writeM365Unconfigured } from '@/lib/m365ConfiguredMemory'
-import { m365LibraryLabel, m365LibraryPath, MY_ONEDRIVE_NAME } from '@/lib/m365Drive'
+import { type M365LibraryGroup, m365LibraryGroups, m365LibraryPath, MY_ONEDRIVE_NAME } from '@/lib/m365Drive'
 import { failedWithoutData, pausedWithoutData } from '@/lib/queryFailure'
-import type { M365AccountLibraries, M365SiteLibraries, M365TeamLibraries } from '@/types/m365Drive'
+import type { M365AccountLibraries } from '@/types/m365Drive'
 
 /** 계정 이메일 소제목 모양. */
 const SUBHEAD_CLASS = 'px-3 pt-2 text-xs text-muted-foreground'
@@ -48,36 +48,13 @@ function LibraryRow({
 }
 
 /**
- * 팀 또는 사이트의 라이브러리 줄들 — 소제목 없이 「공간」 줄과 같은 모양으로 한 목록에 잇는다(WP-3313).
- * 팀인지 사이트인지는 아이콘(드라이브·지구본)과 줄 설명(title)이 알려 준다.
- * 라이브러리가 하나면 팀·사이트 이름만, 둘 이상이면 「이름 · 라이브러리」로 줄을 가른다(m365LibraryLabel).
+ * 종류별 줄 모양 — 팀·사이트는 소제목 없이 「공간」 줄과 같은 모양으로 한 목록에 잇고(WP-3313), 어느 쪽인지는 아이콘(드라이브·지구본)과
+ * 줄 설명(title)이 알려 준다.
  */
-function OwnerRows({
-  owners,
-  accountId,
-  title,
-  icon,
-  hiddenDriveIds,
-}: {
-  owners: (M365TeamLibraries | M365SiteLibraries)[]
-  accountId: number
-  title: string
-  icon: typeof HardDrive
-  /** 다른 줄이 이미 보여 주는 라이브러리 — 줄만 빼고 이름 규칙의 개수에는 그대로 센다. */
-  hiddenDriveIds?: Set<string>
-}) {
-  return owners.flatMap((owner) =>
-    owner.libraries.filter((lib) => !hiddenDriveIds?.has(lib.driveId)).map((lib) => (
-      <LibraryRow
-        key={lib.driveId}
-        driveId={lib.driveId}
-        accountId={accountId}
-        label={m365LibraryLabel(owner.name, lib, owner.libraries.length)}
-        title={title}
-        icon={icon}
-      />
-    )),
-  )
+const ROW_KINDS: Record<M365LibraryGroup['libraries'][number]['kind'], { icon: typeof HardDrive; title?: string }> = {
+  onedrive: { icon: Cloud },
+  team: { icon: HardDrive, title: '내가 속한 팀' },
+  site: { icon: Globe, title: '팔로우한 사이트' },
 }
 
 /** 계정 하나의 본문 — 권한 없음·오류·빈 목록·내 OneDrive/팀/사이트 줄을 상태별로 가른다. */
@@ -113,20 +90,17 @@ function AccountBody({
       </>
     )
   }
-  const empty = !oneDrive && ![...account.teams, ...account.sites].some((o) => o.libraries.length > 0)
-  if (empty) {
+  // 순서·중복 제거·이름은 복사 창의 선택지와 같은 규칙(m365LibraryGroups).
+  const libraries = m365LibraryGroups(account).flatMap((group) => group.libraries)
+  if (libraries.length === 0) {
     return <p className="px-3 pt-2 text-xs text-muted-foreground">표시할 라이브러리가 없습니다</p>
   }
-  // 속한 팀의 사이트를 팔로우하면 같은 라이브러리가 양쪽에 온다 — 한 목록에서는 같은 줄이 둘로 보여 팀 줄만 남긴다.
-  // 내 OneDrive 가 사이트 라이브러리로도 오면 맨 위 줄만 남긴다.
-  const siteHiddenDriveIds = new Set(account.teams.flatMap((team) => team.libraries.map((lib) => lib.driveId)))
-  if (oneDrive) siteHiddenDriveIds.add(oneDrive.driveId)
   return (
-    // 「공간」 목록과 같은 간격(mt-2 space-y-1) — 내 OneDrive, 팀, 사이트 순.
+    // 「공간」 목록과 같은 간격(mt-2 space-y-1).
     <div className="mt-2 space-y-1">
-      {oneDriveRow}
-      <OwnerRows owners={account.teams} accountId={account.accountId} title="내가 속한 팀" icon={HardDrive} />
-      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} hiddenDriveIds={siteHiddenDriveIds} />
+      {libraries.map((l) => (
+        <LibraryRow key={l.driveId} driveId={l.driveId} accountId={account.accountId} label={l.name} {...ROW_KINDS[l.kind]} />
+      ))}
     </div>
   )
 }

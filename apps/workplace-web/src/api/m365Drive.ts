@@ -1,4 +1,4 @@
-// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처, 라이브러리에 올리기(WP-3310)·정리(WP-3356).
+// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처, 라이브러리에 올리기(WP-3310)·정리(WP-3356)·이동·복사(WP-3357).
 import axios from 'axios'
 
 import type { ViewerItem, ViewerItemSource } from '@/components/viewer/types'
@@ -6,9 +6,12 @@ import { dispositionFileName, downloadBlob } from '@/lib/download'
 import { M365_VIEWER_KEY_PREFIX, officeEditUrl } from '@/lib/m365Drive'
 import { canonicalMime } from '@/lib/mimeFromFilename'
 import type {
+  M365CopyBody,
+  M365CopyStatus,
   M365EmptyFileBody,
   M365FolderCreateBody,
   M365LibrariesResponse,
+  M365MoveBody,
   M365RenameBody,
   M365UploadChunkResult,
   M365UploadNameConflict,
@@ -29,6 +32,12 @@ const SESSION = `${BASE}/upload-sessions/current`
 
 /** 이름 확인 한 번에 보낼 수 있는 이름 수(서버 상한). */
 const NAME_CHECK_BATCH = 100
+
+/**
+ * 복사 상태 확인 한 번의 제한 시간 — 매달린 요청이 추적을 붙잡지 않게. 서버가 Microsoft 를 기다리는 30초보다 길어야 한다. 같으면 서버가
+ * 실패를 감사에 남긴 뒤 화면이 끊고 다시 물어 같은 실패가 또 남는다.
+ */
+const COPY_STATUS_TIMEOUT_MS = 45_000
 
 /** 업로드 토큰 헤더. */
 function uploadToken(token: string) {
@@ -69,7 +78,7 @@ export const m365DriveApi = {
     return data
   },
 
-  // ── 정리(WP-3356) ── 셋 다 목록을 읽은 그 계정(accountId)으로만 한다.
+  // ── 정리(WP-3356·3357) ── 모두 목록을 읽은 그 계정(accountId)으로만 한다.
 
   /** 새 폴더 — itemId 가 없으면 라이브러리 루트에 만든다. */
   createFolder: async (driveId: string, body: M365FolderCreateBody): Promise<SharePointItem> => {
@@ -83,6 +92,35 @@ export const m365DriveApi = {
       `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`,
       body,
     )
+    return data
+  },
+
+  /** 같은 라이브러리 안에서 파일·폴더 이동 — 옮긴 항목을 돌려준다. */
+  moveItem: async (driveId: string, itemId: string, body: M365MoveBody): Promise<SharePointItem> => {
+    const { data } = await client.post<SharePointItem>(
+      `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/move`,
+      body,
+    )
+    return data
+  },
+
+  /** 파일·폴더 복사 접수 — 다른 라이브러리도 된다. 결과는 돌려받은 토큰으로 확인한다. */
+  copyItem: async (driveId: string, itemId: string, body: M365CopyBody, signal?: AbortSignal): Promise<{ token: string }> => {
+    const { data } = await client.post<{ token: string }>(
+      `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/copy`,
+      body,
+      { signal },
+    )
+    return data
+  },
+
+  /** 접수한 복사의 상태 — 토큰은 접근 기록에 남지 않게 헤더로만 보낸다. 만료·남의 것은 404. */
+  copyStatus: async (token: string, signal?: AbortSignal): Promise<M365CopyStatus> => {
+    const { data } = await client.get<M365CopyStatus>(`${BASE}/copies/current`, {
+      headers: { 'X-Copy-Token': token },
+      signal,
+      timeout: COPY_STATUS_TIMEOUT_MS,
+    })
     return data
   },
 

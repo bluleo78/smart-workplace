@@ -1,20 +1,19 @@
 // 라이브러리 화면의 정리 창(WP-3356) — 새 폴더·이름 변경·삭제. 창 상태·요청·실패 처리를 여기 모으고 화면은 핸들만 부른다.
 // 창은 여는 순간의 자리(라이브러리·폴더·계정)와 항목을 붙잡는다 — 그 사이 화면이 다른 폴더로 옮겨 가도 대상이 바뀌지 않는다.
 // 이름 변경·삭제는 열 때마다 늘어나는 회차(round)를 갖는다 — 늦게 끝난 앞 요청이 뒤에 연 창을 닫거나 건드리지 않게.
-import { useQueryClient } from '@tanstack/react-query'
-import axios from 'axios'
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { m365DriveApi } from '@/api/m365Drive'
 import { DriveFolderNameDialog, type DriveFolderNameDialogHandle } from '@/components/drive/DriveFolderNameDialog'
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
 import { RenameDialog } from '@/components/ui/rename-dialog'
-import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
-import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundError, isServerError } from '@/lib/api-error'
+import { extractApiError, handleApiError } from '@/lib/api-error'
 import { fileStemLength } from '@/lib/fileName'
 import { eulReul } from '@/lib/utils'
 import type { M365UploadPlace, SharePointItem } from '@/types/m365Drive'
+
+import { isUnknownOutcome, unknownMessage, useM365EditRun } from './useM365EditRun'
 
 type Service = 'OneDrive' | 'SharePoint'
 
@@ -34,19 +33,6 @@ interface ItemDialog {
   item: SharePointItem
 }
 
-/** 요청의 끝 — 됐다 / 대상이 없어졌다 / 쓰기 동의가 없다. 그 밖의 실패는 던져진다. */
-type Outcome = 'done' | 'gone' | 'consent'
-
-/**
- * 결과를 모르는 실패인가 — 응답이 없거나 5xx 인데 도메인 코드가 없다. Microsoft 에서는 이미 됐을 수 있고 서버 문구도 내부 문구라
- * 그대로 보이지 않는다. 코드가 있는 5xx 는 서버가 이유를 아는 실패다.
- */
-function isUnknownOutcome(err: unknown): boolean {
-  return axios.isAxiosError(err) && (!err.response || isServerError(err)) && extractApiErrorCode(err) == null
-}
-
-/** 결과를 모르는 실패의 문구 — 무엇을 못 했는지 앞에 붙인다. */
-const unknownMessage = (failed: string) => `${failed}. 목록을 확인한 뒤 다시 시도하세요`
 const CREATE_UNKNOWN = unknownMessage('만들지 못했습니다')
 const RENAME_UNKNOWN = unknownMessage('이름을 변경하지 못했습니다')
 const DELETE_UNKNOWN = unknownMessage('삭제하지 못했습니다')
@@ -69,7 +55,7 @@ export function M365EditDialogs({
   /** 새 폴더 창을 닫은 뒤의 초점. */
   returnFolderFocus: () => void
 }) {
-  const queryClient = useQueryClient()
+  const { run, left } = useM365EditRun({ onConsentRequired, onConsentOk })
   const folderDialog = useRef<DriveFolderNameDialogHandle>(null)
   const [folderPlace, setFolderPlace] = useState<M365UploadPlace | null>(null)
   const [renaming, setRenaming] = useState<ItemDialog | null>(null)
@@ -82,15 +68,6 @@ export function M365EditDialogs({
   const renameUnknown = useRef(false)
   // 항목 창이 닫히며 초점을 목록 영역으로 보낼지 — 행이 사라질 때만.
   const focusList = useRef(false)
-
-  // 화면을 떠났는지 — 떠난 뒤에 온 실패는 창에도 동의 안내 줄에도 보일 곳이 없어 토스트로 알린다.
-  const left = useRef(false)
-  useEffect(() => {
-    left.current = false
-    return () => {
-      left.current = true
-    }
-  }, [])
 
   // 핸들은 한 번만 만든다 — setState 와 ref 만 써서 낡을 값이 없다.
   useImperativeHandle(
@@ -112,39 +89,6 @@ export function M365EditDialogs({
     }),
     [],
   )
-
-  /** 그 라이브러리의 폴더 목록·항목 조회를 새로 읽는다 — 기다리지 않는다(재조회 실패를 정리 실패로 보이지 않게). */
-  const refresh = (driveId: string) => {
-    void queryClient.invalidateQueries({ queryKey: m365DriveKeys.childrenOf(driveId) })
-    void queryClient.invalidateQueries({ queryKey: m365DriveKeys.itemsOf(driveId) })
-  }
-
-  /**
-   * 셋의 공통 처리 — 동의 없음·404 는 여기서 알리고 정상으로 끝내 창이 닫히게 한다. 그 밖은 다시 던지되, 결과를 모르는 실패는 목록을
-   * 먼저 다시 읽는다.
-   */
-  const run = async (place: M365UploadPlace, request: () => Promise<unknown>): Promise<Outcome> => {
-    try {
-      await request()
-    } catch (err) {
-      // 이름 겹침도 409 라 상태가 아니라 코드로 가른다.
-      if (extractApiErrorCode(err) === 'SHAREPOINT_WRITE_CONSENT_REQUIRED') {
-        if (left.current) handleApiError(err, '쓰기 권한이 아직 없습니다')
-        else onConsentRequired(place.accountId)
-        return 'consent'
-      }
-      if (!isNotFoundError(err)) {
-        if (isUnknownOutcome(err)) refresh(place.driveId)
-        throw err
-      }
-      toast.error('찾을 수 없습니다')
-      refresh(place.driveId)
-      return 'gone'
-    }
-    onConsentOk(place.accountId)
-    refresh(place.driveId)
-    return 'done'
-  }
 
   /** 새 폴더 — 앞뒤 공백은 떼고 보낸다(남는 것이 없으면 서버가 이유를 답한다). */
   const submitFolder = async (_: unknown, name: string) => {

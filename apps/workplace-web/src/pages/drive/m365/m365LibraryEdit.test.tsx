@@ -723,14 +723,14 @@ describe('늦게 온 결과는 뒤에 연 창을 건드리지 않는다', () => 
   })
 })
 
-test('행 메뉴 순서 — 편집·다운로드·링크·보내기·이름 변경·원본·삭제(빨간색)', async () => {
+test('행 메뉴 순서 — 편집·다운로드·링크·보내기·이름 변경·이동·복사·원본·삭제(빨간색)', async () => {
   const api = server()
   const { user } = renderView(api.handlers)
   await row('I1')
   await user.click(screen.getByTestId('drive-m365-menu-I1'))
   const items = await screen.findAllByRole('menuitem')
   expect(items.map((el) => el.getAttribute('data-testid'))).toEqual(
-    ['edit-office', 'download', 'copy-link', 'send-to-chat', 'rename', 'open-sharepoint', 'delete'].map((k) => `drive-m365-action-${k}`),
+    ['edit-office', 'download', 'copy-link', 'send-to-chat', 'rename', 'move', 'copy', 'open-sharepoint', 'delete'].map((k) => `drive-m365-action-${k}`),
   )
   expect(items.at(-1)).toHaveAttribute('data-variant', 'destructive')
 })

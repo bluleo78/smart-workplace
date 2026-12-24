@@ -75,6 +75,32 @@ describe('m365DriveApi 업로드', () => {
   })
 })
 
+describe('m365DriveApi 이동(WP-3357)', () => {
+  it('항목의 move 주소로 본문을 보낸다', async () => {
+    const post = vi.spyOn(client, 'post').mockResolvedValue({ data: {} })
+    await m365DriveApi.moveItem('b!d', 'I 1', { accountId: 7, targetItemId: 'F1' })
+    expect(post).toHaveBeenCalledWith('/drive/m365/drives/b!d/items/I%201/move', { accountId: 7, targetItemId: 'F1' })
+  })
+})
+
+describe('m365DriveApi 복사(WP-3357)', () => {
+  it('항목의 copy 주소로 본문을 보내고 토큰을 받는다', async () => {
+    const post = vi.spyOn(client, 'post').mockResolvedValue({ data: { token: 'tok' } })
+    const body = { accountId: 7, targetDriveId: 'b!od', targetItemId: 'F1' }
+    await expect(m365DriveApi.copyItem('b!d', 'I 1', body)).resolves.toEqual({ token: 'tok' })
+    expect(post).toHaveBeenCalledWith('/drive/m365/drives/b!d/items/I%201/copy', body, { signal: undefined })
+  })
+
+  it('상태 확인은 토큰을 헤더로만 보내고 제한 시간을 둔다', async () => {
+    const get = vi.spyOn(client, 'get').mockResolvedValue({ data: { status: 'IN_PROGRESS' } })
+    const { signal } = new AbortController()
+    await m365DriveApi.copyStatus('secret-token', signal)
+    expect(get.mock.calls).toEqual([
+      ['/drive/m365/copies/current', { headers: { 'X-Copy-Token': 'secret-token' }, signal, timeout: 45_000 }],
+    ])
+  })
+})
+
 describe('m365ViewerItem(WP-3355)', () => {
   const file = (over: Partial<SharePointItem> = {}): SharePointItem => ({
     id: 'X1',

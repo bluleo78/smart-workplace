@@ -2,6 +2,7 @@
 // 메타 줄이 한 줄로 말줄임 되며 ⋯ 단추가 화면 안에 남는지는 jsdom 이 폭을 잴 수 없어 브라우저에서 본다(@layout).
 // 사이드바 「Microsoft 365」 묶음의 긴 이름 줄바꿈·머리 줄 높이(WP-3313)도 여기서 본다.
 // 정리(WP-3356)의 머리 줄 ⋯ 메뉴·행 메뉴·창 셋(새 폴더·이름 변경·삭제)이 390px 안에 드는지도 여기서 본다.
+// 이동·복사 창과 복사의 라이브러리 고르기 목록(WP-3357)도 여기서 본다.
 // 목록 동작은 src/pages/drive/driveM365.test.tsx, 사이드바 → 화면 배선은 e2e/pages/drive/drive-m365.spec.ts.
 import type { Locator, Page } from '@playwright/test'
 
@@ -184,6 +185,8 @@ test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
       '링크 복사',
       '채팅·이슈로 보내기',
       '이름 변경',
+      '이동',
+      '복사',
       'SharePoint에서 열기',
       '삭제',
     ])
@@ -197,6 +200,57 @@ test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
     await rowMenu.click()
     await page.getByRole('menuitem', { name: '삭제' }).click()
     await expectDialogFits(page, page.getByTestId('drive-m365-delete-dialog'), ['취소', '삭제'])
+  })
+
+  test('이동·복사 창과 라이브러리 고르기 목록이 화면 안에 들고 확정 단추가 보인다(WP-3357)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const [account] = m365Libraries().accounts
+    // 띄어 쓸 곳이 없는 긴 라이브러리 이름 — ▾ 목록과 공간 상자의 넘침이 드러난다.
+    const site = {
+      id: 'site-1',
+      name: UNBROKEN_NAME,
+      webUrl: 'https://contoso.sharepoint.com/sites/long',
+      libraries: [{ driveId: 'b!s1', name: 'Documents', webUrl: 'https://contoso.sharepoint.com/sites/long/docs' }],
+    }
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/m365/libraries',
+      (r) => r.fulfill(json(m365Libraries({ accounts: [{ ...account, sites: [site] }] }))),
+    )
+    const folder = sharePointFolder({
+      items: [
+        sharePointItem({ id: 'F1', name: UNBROKEN_NAME, folder: true, childCount: 0, size: null, mimeType: null }),
+        sharePointItem({ id: 'X1', name: UNBROKEN_NAME, lastModifiedBy: LONG_PERSON }),
+      ],
+    })
+    await page.route((u) => /\/drive\/m365\/drives\/[^/]+\/children$/.test(u.pathname), (r) => r.fulfill(json(folder)))
+    await page.goto('/drive/m365/drives/b!t1')
+
+    const dialog = page.getByTestId('folder-picker')
+    /** 행 메뉴에서 창을 열고 창·확정 단추가 화면 안인지 본다. */
+    const openAndMeasure = async (menu: string, confirm: string) => {
+      await page.getByTestId('drive-m365-menu-X1').click()
+      // 「링크 복사」가 함께 걸리지 않게 이름 전체로 찾는다.
+      await page.getByRole('menuitem', { name: menu, exact: true }).click()
+      await expectDialogFits(page, dialog, ['취소', confirm])
+      const box = await boxOf(dialog)
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(390)
+    }
+    await openAndMeasure('이동', '여기로 이동')
+    await dialog.getByRole('button', { name: '취소' }).click()
+    await expect(dialog).toHaveCount(0)
+    await openAndMeasure('복사', '여기로 복사')
+
+    // 복사 창의 라이브러리 목록.
+    await page.getByTestId('folder-picker-space-select').click()
+    const list = page.getByRole('listbox')
+    await expect(list.getByRole('option')).toHaveCount(2)
+    await expect(list).toBeInViewport({ ratio: 1 })
+    const [scrollWidth, clientWidth] = await list.evaluate((n) => [n.scrollWidth, n.clientWidth])
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+
+    // 긴 이름의 라이브러리를 골라도 창이 넘치지 않는다.
+    await list.getByRole('option', { name: UNBROKEN_NAME }).click()
+    await expectDialogFits(page, dialog, ['취소', '여기로 복사'])
   })
 
   test('사이드바의 긴 사이트 이름은 줄바꿈되고, 머리 줄 높이는 「공간」과 같으며 제목을 누르면 접힌다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

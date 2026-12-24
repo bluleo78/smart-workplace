@@ -9,6 +9,7 @@ import type { M365LibrariesResponse, M365Library, SharePointItem } from '@/types
 import {
   isMyOneDrive,
   isUploadRetryable,
+  m365CopyTargets,
   m365ErrorKind,
   m365FilePath,
   m365FolderPath,
@@ -214,5 +215,48 @@ describe('officeEditUrl(WP-3355)', () => {
     expect(officeEditUrl(item({ name: '모음.docx', folder: true, webUrl: 'https://c/d' }))).toBeNull()
     expect(url(null)).toBeNull()
     expect(url('')).toBeNull()
+  })
+})
+
+describe('m365CopyTargets(WP-3357)', () => {
+  const lib = (driveId: string, name = '문서') => ({ driveId, name, webUrl: 'https://sp' })
+  const data: M365LibrariesResponse = {
+    configured: true,
+    connected: true,
+    accounts: [
+      {
+        accountId: 7,
+        email: 'a@b.c',
+        status: 'OK',
+        oneDrive: lib('od', 'OneDrive'),
+        teams: [{ id: 'T', name: '영업팀', libraries: [lib('t1'), lib('t2', '계약서')] }],
+        sites: [
+          { id: 'S', name: '영업 사이트', webUrl: 'https://sp', libraries: [lib('t1'), lib('s1', '자료')] },
+          { id: 'P', name: '개인 사이트', webUrl: 'https://sp', libraries: [lib('od')] },
+        ],
+      },
+      { accountId: 8, email: 'x@y.z', status: 'OK', oneDrive: lib('other'), teams: [], sites: [] },
+    ],
+  }
+
+  test('내 OneDrive·팀·사이트 순, 사이드바와 같은 이름이고 겹치는 것은 앞 것만, 다른 계정은 없다', () => {
+    expect(m365CopyTargets(data, 7, { driveId: 't1', name: '영업팀 · 문서' })).toEqual([
+      { label: '내 OneDrive', libraries: [{ driveId: 'od', name: '내 OneDrive', kind: 'onedrive' }] },
+      {
+        label: '팀',
+        libraries: [
+          { driveId: 't1', name: '영업팀 · 문서', kind: 'team' },
+          { driveId: 't2', name: '영업팀 · 계약서', kind: 'team' },
+        ],
+      },
+      // 사이트의 라이브러리 개수는 겹친 것을 빼기 전 값이라 사이드바처럼 「이름 · 라이브러리」다.
+      { label: '사이트', libraries: [{ driveId: 's1', name: '영업 사이트 · 자료', kind: 'site' }] },
+    ])
+  })
+
+  test('목록에 없는 지금 라이브러리는 맨 앞에 넣는다(목록을 못 받았어도)', () => {
+    const current = { label: '지금 라이브러리', libraries: [{ driveId: 'z', name: '남의 자료', kind: 'site' }] }
+    expect(m365CopyTargets(data, 7, { driveId: 'z', name: '남의 자료' })[0]).toEqual(current)
+    expect(m365CopyTargets(undefined, 7, { driveId: 'z', name: '남의 자료' })).toEqual([current])
   })
 })
