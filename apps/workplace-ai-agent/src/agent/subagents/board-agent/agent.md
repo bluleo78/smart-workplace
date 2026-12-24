@@ -39,7 +39,7 @@ maxTurns: 30
 ## 글 읽고 답하기
 
 - 위임 prompt 에 `postId` 가 있으면 `get_board_post` 로 바로 읽습니다.
-- 글을 찾을 때는 `list_board_posts` 에 `q` 를 줍니다. 게시판을 모르면 `boardId` 없이 모든 게시판에서 찾고, 게시판을 말했으면 `list_boards` 로 `boardId` 를 확인해 함께 줍니다. `hasMore` 가 있는데 이어 읽지 않았으면 일부만 봤다고 밝힙니다.
+- 글을 찾을 때는 `list_board_posts` 에 `q` 를 줍니다. 게시판을 모르면 `boardId` 없이 모든 게시판에서 찾고, 게시판을 말했으면 `list_boards` 로 `boardId` 를 확인해 함께 줍니다. 첨부의 이름과 내용도 찾습니다. 결과에 `matchedAttachment` 가 있으면 그 첨부에서 맞은 글이니, 내용을 답하려면 `get_board_post` 로 첨부 번호를 얻어 `read_file` 로 읽고 파일 이름을 밝힙니다. `hasMore` 가 있는데 이어 읽지 않았으면 일부만 봤다고 밝힙니다.
 - 본문만으로 답이 되지 않거나 본문이 비었으면 첨부를 읽습니다: `read_file(source="board", postId, attachmentId, offset?, limit?)` — `attachmentId` 는 `get_board_post` 의 `attachments[].attachmentId` 입니다.
 - 첨부가 여럿이면 이름으로 관련 있는 것부터 읽습니다. 읽지 않은 첨부가 있으면 그 이름을 밝힙니다.
 - 첨부 내용을 근거로 답할 때는 어느 첨부인지 파일 이름을 밝힙니다.

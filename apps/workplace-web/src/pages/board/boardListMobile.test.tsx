@@ -49,7 +49,7 @@ test('모바일은 두 줄 행으로 보이고 알림·설정은 ⋯ 메뉴에 �
   expect(link).toHaveTextContent('댓글 [3]')
   expect(link).toHaveTextContent('김경영 · 2026-12-22 · 조회 32')
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
-  expect(screen.getByRole('textbox', { name: '제목·내용·작성자' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: '제목·내용·작성자·첨부' })).toBeInTheDocument()
   // 머리말에는 ⋯ 만 — 알림·설정 단추가 밖에 나와 있지 않다.
   const menu = screen.getByTestId('mobile-header-more-menu')
   const mute = within(menu).getByRole('menuitem', { name: '새 글 알림 끄기' })
@@ -126,4 +126,11 @@ test('좁은 줄의 AI 작성자는 링크 이름에 「AI」가 하나 들어�
   expect(within(human).queryByText('AI')).not.toBeInTheDocument()
   expect(human).toHaveTextContent('이인사 · 2026-12-22 · 조회 32')
   expect(within(unknown).queryByText('AI')).not.toBeInTheDocument()
+})
+
+test('모바일 두 줄 행은 작성자·날짜 줄 다음에 맞은 첨부를 보인다(WP-3451)', async () => {
+  const post = createBoardPostRow({ matchedAttachment: { fileName: '취업규칙_2026.pdf', excerpt: '…제32조(연차 휴가) 회사는…' } })
+  renderList(false, [http.get('/api/v1/boards/:id/posts', () => HttpResponse.json(createPostPage([post])))])
+  const link = within(await screen.findByRole('list', { name: '게시글 목록' })).getByRole('link')
+  expect(link).toHaveTextContent(/김경영 · 2026-12-22 · 조회 32.*첨부에서 찾음.*취업규칙_2026\.pdf: …제32조/)
 })

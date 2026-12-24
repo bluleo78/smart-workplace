@@ -78,9 +78,9 @@ export function BoardPostSection({
   return (
     <div className="space-y-4">
       {layout === 'CARD' ? (
-        <BoardPostCards posts={data.content} />
+        <BoardPostCards posts={data.content} q={q} />
       ) : (
-        <BoardPostTable posts={data.content} showBoardName={showBoardName} />
+        <BoardPostTable posts={data.content} showBoardName={showBoardName} q={q} />
       )}
       <SimplePagination
         page={page}

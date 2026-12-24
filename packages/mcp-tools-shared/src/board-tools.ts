@@ -36,6 +36,10 @@ function rowView(row: BoardPostListRow) {
     mustRead: row.mustRead || undefined,
     pinned: row.pinned || undefined,
     url: row.url,
+    // WP-3451: 첨부에서 맞은 글 — 파일 이름은 다른 첨부 출력과 같이 name 으로 낸다.
+    matchedAttachment: row.matchedAttachment
+      ? dropEmpty({ name: row.matchedAttachment.fileName, excerpt: row.matchedAttachment.excerpt })
+      : undefined,
   });
 }
 
@@ -88,7 +92,7 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
       app: 'board',
       kind: 'read',
       description:
-        'Board posts (게시글), newest first: all readable boards, or boardId (pinned first); q searches title, body, author. ' +
+        'Board posts (게시글), newest first: all readable boards, or boardId (pinned first); q searches title, body, author, attachments. ' +
         'page from 0, size default 20. items.id = postId.',
       inputSchema: listBoardPostsInput,
       async handler(args) {

@@ -1,6 +1,7 @@
 package com.workplace.board.dto;
 
 import com.workplace.global.util.SingleLineTitles;
+import com.workplace.global.util.UnicodeNames;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -34,5 +35,8 @@ public record SavePostRequest(
   public SavePostRequest {
     // 제목은 한 줄로 다듬는다 — 보이지 않는 문자만 있는 제목은 비어 위 검증이 거절한다.
     title = SingleLineTitles.normalize(title);
+    // 본문도 제목처럼 NFC 로 맞춘다(WP-3451) — 검색어를 늘 NFC 로 바꾸므로 분해형(맥에서 붙여 넣은 한글 등)으로 저장하면 찾아지지 않는다. null 은
+    // 그대로 두어 위 검증이 거절한다.
+    body = UnicodeNames.toNfc(body);
   }
 }

@@ -5,26 +5,10 @@ import type { MouseEvent } from 'react'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { cn } from '@/lib/utils'
 
+import { Highlighted } from './Highlighted'
+import { LabeledSnippet } from './LabeledSnippet'
 import { SEARCH_TABS } from './searchApps'
 import type { SearchHit } from './searchProviders'
-import { highlightParts } from './searchRules'
-
-/** 제목에서 검색어와 맞은 곳을 <mark> 로 강조한다. */
-function Highlighted({ text, q }: { text: string; q: string }) {
-  return (
-    <>
-      {highlightParts(text, q).map((p, i) =>
-        p.match ? (
-          <mark key={i} className="rounded-sm bg-primary/15 px-0.5 text-foreground">
-            {p.text}
-          </mark>
-        ) : (
-          <span key={i}>{p.text}</span>
-        ),
-      )}
-    </>
-  )
-}
 
 interface Props {
   hit: SearchHit
@@ -139,10 +123,9 @@ export function SearchResultRow({ hit, q, active, id, onPick, onHover, compact }
         )}
       </span>
       {hit.snippet && (
-        <span className="truncate pl-6 text-xs text-muted-foreground">
+        <span className="flex min-w-0 pl-6 text-xs text-muted-foreground">
           {/* 둘째 줄도 맞은 곳을 강조한다 — 본문·메시지에서 맞은 결과는 제목에 검색어가 없어 어디가 맞았는지 보여야 한다. */}
-          {hit.snippetLabel && `${hit.snippetLabel}: `}
-          <Highlighted text={hit.snippet} q={q} />
+          <LabeledSnippet label={hit.snippetLabel} text={hit.snippet} q={q} textTitle={hit.snippet} />
         </span>
       )}
     </a>

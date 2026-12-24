@@ -1,5 +1,6 @@
 package com.workplace.board.service;
 
+import com.workplace.board.dto.MatchedAttachment;
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.board.dto.PersonRef;
 import com.workplace.board.dto.PostDetail;
@@ -28,6 +29,7 @@ import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.global.util.MentionParser;
+import com.workplace.global.util.UnicodeNames;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
@@ -84,21 +86,27 @@ public class BoardPostService {
     permissions.requireRead(boardId, userId);
     int p = page(page);
     int s = size(size);
+    // 저장된 파일 이름이 NFC 라 분해형(맥에서 복사한 한글) 검색어를 맞춘다(WP-3451).
+    String term = UnicodeNames.toNfc(q);
     return response(
-        posts.findByBoard(boardId, q, userId, BoardDates.today(), (long) p * s, s), p, s);
+        posts.findByBoard(boardId, term, userId, BoardDates.today(), (long) p * s, s), p, s, term);
   }
 
-  /** 읽을 수 있는 모든 게시판의 최근 글. q 가 있으면 제목·본문·작성자 이름으로 거른다. */
+  /** 읽을 수 있는 모든 게시판의 최근 글. q 가 있으면 제목·본문·작성자 이름·첨부(이름·추출 글자)로 거른다. */
   @Transactional(readOnly = true)
   public PageResponse<PostRow> recent(long userId, String q, int page, int size) {
     int p = page(page);
     int s = size(size);
     boolean hasManage = permissions.hasManagePermission(userId);
+    String term = UnicodeNames.toNfc(q);
     return response(
-        posts.findRecent(userId, hasManage, q, BoardDates.today(), (long) p * s, s), p, s);
+        posts.findRecent(userId, hasManage, term, BoardDates.today(), (long) p * s, s), p, s, term);
   }
 
-  /** 통합 검색 한 건(WP-3444). excerpt 는 본문에만 맞은 글의 맞은 곳 둘레 평문, 그 밖은 null. */
+  /**
+   * 통합 검색 한 건(WP-3444). excerpt 는 본문에만 맞은 글의 맞은 곳 둘레 평문, 그 밖은 null. matchedAttachment 는 첨부로만 맞은 글의
+   * 맞은 첨부(WP-3451), 그 밖은 null.
+   */
   public record SearchHit(
       long id,
       long boardId,
@@ -106,7 +114,8 @@ public class BoardPostService {
       String title,
       String authorName,
       OffsetDateTime createdAt,
-      String excerpt) {}
+      String excerpt,
+      MatchedAttachment matchedAttachment) {}
 
   /** 통합 검색 한 쪽. hasMore 는 다음 쪽이 있는가. */
   public record SearchHits(List<SearchHit> items, boolean hasMore) {}
@@ -114,11 +123,12 @@ public class BoardPostService {
   /** 읽을 수 있는 모든 게시판에서 검색(최신순, 최대 size 건). beforeAt·beforeId 는 이전 쪽 마지막 글 — 둘 다 있을 때만 쓴다. */
   @Transactional(readOnly = true)
   public SearchHits search(long userId, String q, Instant beforeAt, Long beforeId, int size) {
+    String term = UnicodeNames.toNfc(q);
     List<BoardPostRepository.SearchRow> rows =
         posts.searchReadable(
             userId,
             permissions.hasManagePermission(userId),
-            q,
+            term,
             beforeAt == null ? null : beforeAt.atOffset(ZoneOffset.UTC),
             beforeId,
             size + 1);
@@ -127,6 +137,14 @@ public class BoardPostService {
     List<BoardPostRepository.SearchRow> page = hasMore ? rows.subList(0, size) : rows;
     Map<Long, PersonRef> authors =
         people.byIds(page.stream().map(BoardPostRepository.SearchRow::authorId).toList());
+    Map<Long, MatchedAttachment> matched =
+        posts.matchedAttachments(
+            // 본문이 맞은 글에는 맞은 첨부를 붙이지 않는다 — 넘기면 긴 본문을 다시 훑기만 한다.
+            page.stream()
+                .filter(r -> r.matchedBody() == null)
+                .map(BoardPostRepository.SearchRow::id)
+                .toList(),
+            term);
     List<SearchHit> items =
         page.stream()
             .map(
@@ -138,7 +156,8 @@ public class BoardPostService {
                         r.title(),
                         PersonRefs.of(authors, r.authorId()).name(),
                         r.createdAt(),
-                        BoardPostExcerpt.around(r.matchedBody(), q)))
+                        BoardPostExcerpt.around(r.matchedBody(), term),
+                        matched.get(r.id())))
             .toList();
     return new SearchHits(items, hasMore);
   }
@@ -150,7 +169,7 @@ public class BoardPostService {
     int s = size(size);
     boolean hasManage = permissions.hasManagePermission(userId);
     return response(
-        posts.findBookmarked(userId, hasManage, BoardDates.today(), (long) p * s, s), p, s);
+        posts.findBookmarked(userId, hasManage, BoardDates.today(), (long) p * s, s), p, s, null);
   }
 
   /** 확인할 필독(WP-3167) — totalElements 가 배지 수다. 대상이 아닌 사람(AI 포함)은 빈 목록. */
@@ -158,7 +177,7 @@ public class BoardPostService {
   public PageResponse<PostRow> mustRead(long userId, int page, int size) {
     int p = page(page);
     int s = size(size);
-    return response(posts.findMustRead(userId, BoardDates.today(), (long) p * s, s), p, s);
+    return response(posts.findMustRead(userId, BoardDates.today(), (long) p * s, s), p, s, null);
   }
 
   /** 글 상세 — 조회수는 바꾸지 않는다. */
@@ -493,14 +512,28 @@ public class BoardPostService {
     return Math.max(1, Math.min(size, MAX_SIZE));
   }
 
-  /** 한 쪽의 글쓴이를 한 번에 읽어 붙인다. */
-  private PageResponse<PostRow> response(BoardPostRepository.Slice slice, int page, int size) {
+  /** 한 쪽의 글쓴이를 한 번에 읽어 붙인다. q(검색어)가 있으면 첨부로만 맞은 글의 맞은 첨부도 붙인다. */
+  private PageResponse<PostRow> response(
+      BoardPostRepository.Slice slice, int page, int size, String q) {
     Map<Long, PersonRef> authors =
         people.byIds(slice.rows().stream().map(BoardPostRepository.ListRow::authorId).toList());
     Map<Long, BoardReadStatusService.Counts> counts = readStatus.counts(slice.rows());
+    Map<Long, MatchedAttachment> matched =
+        posts.matchedAttachments(
+            slice.rows().stream()
+                .filter(BoardPostRepository.ListRow::hasAttachment)
+                .map(BoardPostRepository.ListRow::id)
+                .toList(),
+            q);
     List<PostRow> rows =
         slice.rows().stream()
-            .map(r -> row(r, PersonRefs.of(authors, r.authorId()), counts.get(r.id())))
+            .map(
+                r ->
+                    row(
+                        r,
+                        PersonRefs.of(authors, r.authorId()),
+                        counts.get(r.id()),
+                        matched.get(r.id())))
             .toList();
     return new PageResponse<>(
         rows, page, size, slice.total(), (int) Math.ceil((double) slice.total() / size));
@@ -508,7 +541,10 @@ public class BoardPostService {
 
   /** 목록 한 줄의 응답. */
   private PostRow row(
-      BoardPostRepository.ListRow r, PersonRef author, BoardReadStatusService.Counts counts) {
+      BoardPostRepository.ListRow r,
+      PersonRef author,
+      BoardReadStatusService.Counts counts,
+      MatchedAttachment matchedAttachment) {
     BoardPostExcerpt.Excerpt excerpt = BoardPostExcerpt.of(r.boardId(), r.bodyHead());
     return new PostRow(
         r.id(),
@@ -528,6 +564,7 @@ public class BoardPostService {
         r.pinned(),
         counts == null ? null : counts.read(),
         counts == null ? null : counts.target(),
+        matchedAttachment,
         webLinks.boardPost(r.id()));
   }
 

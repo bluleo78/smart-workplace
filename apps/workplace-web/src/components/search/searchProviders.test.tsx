@@ -805,6 +805,20 @@ describe('board', () => {
     expect(seen[1].get('beforeId')).toBe('2')
   })
 
+  it('첨부로만 맞은 글의 둘째 줄 — 내용이 맞으면 파일 이름을 라벨에, 이름이 맞으면 파일 이름을 글에(WP-3451)', async () => {
+    const at = '2026-03-01T00:00:00Z'
+    const items = [
+      { ...post(5, at, null), matchedAttachment: { fileName: '취업규칙_2026.pdf', excerpt: '…제32조(연차 휴가)…' } },
+      { ...post(4, at, null), matchedAttachment: { fileName: '휴가신청서_양식.docx', excerpt: null } },
+      { ...post(3, at, '…본문 휴가…'), matchedAttachment: null },
+    ]
+    server.use(http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items, hasMore: false })))
+    const { hits } = await providers().board.fetchPage('휴가', null, 20)
+    expect(hits[0]).toMatchObject({ snippetLabel: '첨부 취업규칙_2026.pdf', snippet: '…제32조(연차 휴가)…' })
+    expect(hits[1]).toMatchObject({ snippetLabel: '첨부', snippet: '휴가신청서_양식.docx' })
+    expect(hits[2]).toMatchObject({ snippetLabel: '본문', snippet: '…본문 휴가…' })
+  })
+
   it('hasMore 가 false 면 다음이 없다', async () => {
     server.use(
       http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items: [post(1, '2026-03-01T00:00:00Z', null)], hasMore: false })),

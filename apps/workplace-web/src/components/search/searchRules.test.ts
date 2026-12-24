@@ -38,6 +38,26 @@ describe('highlightParts', () => {
     ])
   })
 
+  it('분해형(NFD) 검색어로도 완성형 글을 강조한다', () => {
+    // 서버가 검색어를 NFC 로 맞춰 찾으므로, 강조도 맞추지 않으면 찾아진 결과에 맞은 곳이 안 보인다(macOS 에서 복사한 파일 이름 등).
+    const q = '휴가'.normalize('NFD')
+    expect(q).not.toBe('휴가')
+    expect(highlightParts('여름 휴가 안내', q)).toEqual([
+      { text: '여름 ', match: false },
+      { text: '휴가', match: true },
+      { text: ' 안내', match: false },
+    ])
+  })
+
+  it('분해형(NFD) 글도 완성형 검색어로 강조한다', () => {
+    // 분해형으로 저장된 파일 이름·본문은 화면 글자가 같아도 코드가 달라, 글도 맞추지 않으면 맞은 곳이 안 보인다.
+    expect(highlightParts('여름 휴가 안내'.normalize('NFD'), '휴가')).toEqual([
+      { text: '여름 ', match: false },
+      { text: '휴가', match: true },
+      { text: ' 안내', match: false },
+    ])
+  })
+
   it('검색어가 비었거나 맞지 않으면 통째 하나', () => {
     expect(highlightParts('읽음 표시', '  ')).toEqual([{ text: '읽음 표시', match: false }])
     expect(highlightParts('읽음 표시', '메일')).toEqual([{ text: '읽음 표시', match: false }])

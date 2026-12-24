@@ -740,6 +740,8 @@ export interface BoardPostListRow {
   mustRead: boolean;
   pinned: boolean;
   url?: string;
+  /** 첨부로만 맞은 검색 결과의 그 첨부(WP-3451). 이름만 맞으면 excerpt 는 null. */
+  matchedAttachment?: { fileName: string; excerpt: string | null } | null;
 }
 
 /** 서버 PageResponse 그대로. */
@@ -751,7 +753,7 @@ export interface BoardPage {
   totalPages: number;
 }
 
-export interface BoardPostDetailRow extends Omit<BoardPostListRow, 'summary'> {
+export interface BoardPostDetailRow extends Omit<BoardPostListRow, 'summary' | 'matchedAttachment'> {
   body: string;
   mentions: unknown[];
   attachments: { fileId: number; name: string }[];

@@ -25,8 +25,8 @@ public class SearchBoardPostController {
   private final SearchBoardPostService service;
 
   /**
-   * 호출자가 읽을 수 있는 모든 게시판의 글을 제목·본문·작성자 이름으로 찾는다(작성일 최신순). q 가 2자 미만이면 빈 결과. 다음 쪽은 이전 쪽 마지막 행의
-   * createdAt·id 를 beforeAt·beforeId 로 넘긴다(createdAt 은 받은 문자열 그대로).
+   * 호출자가 읽을 수 있는 모든 게시판의 글을 제목·본문·작성자 이름·첨부(파일 이름·추출 글자)로 찾는다(작성일 최신순). q 가 2자 미만이면 빈 결과. 다음 쪽은 이전
+   * 쪽 마지막 행의 createdAt·id 를 beforeAt·beforeId 로 넘긴다(createdAt 은 받은 문자열 그대로).
    */
   @GetMapping("/board-posts")
   public ResponseEntity<BoardPostSearchPage> boardPosts(

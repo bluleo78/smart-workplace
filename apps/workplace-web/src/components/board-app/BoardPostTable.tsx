@@ -4,6 +4,7 @@ import { Paperclip } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { BoardAiMark } from '@/components/board-app/BoardAiMark'
+import { BoardMatchedAttachment } from '@/components/board-app/BoardMatchedAttachment'
 import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-app/BoardPostBadges'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -33,7 +34,16 @@ function PostMarks({ post }: { post: BoardPostRow }) {
 }
 
 /** showBoardName — 최근 글·북마크처럼 여러 게시판이 섞이면 번호 대신 게시판 이름을 보인다. */
-export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardPostRow[]; showBoardName?: boolean }) {
+export function BoardPostTable({
+  posts,
+  showBoardName = false,
+  q,
+}: {
+  posts: BoardPostRow[]
+  showBoardName?: boolean
+  /** 검색어 — 맞은 첨부 줄의 강조에 쓴다(WP-3451). */
+  q: string
+}) {
   const isMobile = useIsMobile()
   const navigate = useNavigate()
   // 번호가 있는 게시판 목록만 고정 글을 위로 올린다 — 섞인 목록은 순서·첫 열을 그대로 둔다.
@@ -67,6 +77,7 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
                   · {formatDateOnly(post.createdAt)} · <ReadOrViewCount post={post} />
                 </span>
               </span>
+              {post.matchedAttachment && <BoardMatchedAttachment match={post.matchedAttachment} q={q} />}
             </Link>
           </li>
         ))}
@@ -107,6 +118,7 @@ export function BoardPostTable({ posts, showBoardName = false }: { posts: BoardP
                   </Link>
                   <PostMarks post={post} />
                 </span>
+                {post.matchedAttachment && <BoardMatchedAttachment match={post.matchedAttachment} q={q} className="mt-0.5" />}
               </TableCell>
               <TableCell>
                 {/* 좁으면 부서가 먼저, 그다음 이름이 줄고 AI 표식은 남는다(WP-3169). */}

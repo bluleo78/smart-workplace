@@ -109,6 +109,24 @@ describe('게시판 도구 (WP-3169)', () => {
     });
   });
 
+  // WP-3451: 첨부로만 맞은 글은 어느 첨부의 어디가 맞았는지 알려 준다.
+  it('list_board_posts 는 맞은 첨부를 이름·발췌로 주고, 발췌가 없으면 이름만, 첨부로 맞은 글이 아니면 키를 뺀다', async () => {
+    const listed = async (over: object) => {
+      const { run } = setup({ listRecentBoardPosts: vi.fn().mockResolvedValue(page([{ ...row, ...over }])) });
+      return (await run('list_board_posts', { q: '휴가' })).items[0];
+    };
+    const hit = await listed({ matchedAttachment: { fileName: '취업규칙.pdf', excerpt: '…휴가…' } });
+    expect(hit.matchedAttachment).toEqual({ name: '취업규칙.pdf', excerpt: '…휴가…' });
+    const nameOnly = await listed({ matchedAttachment: { fileName: '취업규칙.pdf', excerpt: null } });
+    expect(nameOnly.matchedAttachment).toEqual({ name: '취업규칙.pdf' });
+    expect(await listed({ matchedAttachment: null })).not.toHaveProperty('matchedAttachment');
+    expect(await listed({})).not.toHaveProperty('matchedAttachment');
+  });
+
+  it('list_board_posts 설명은 첨부도 검색한다고 알린다', () => {
+    expect(setup().tool('list_board_posts').description).toContain('attachments');
+  });
+
   it('get_board_post 는 멘션을 @이름(username) 으로, 모르는 id 는 숫자 없이 바꾸고 조회수·확인은 건드리지 않는다', async () => {
     const { client, run } = setup();
     const out = await run('get_board_post', { postId: 31 });

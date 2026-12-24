@@ -68,6 +68,12 @@ export interface SaveBoardRequest {
   version?: number
 }
 
+/** 첨부로만 맞은 글의 맞은 첨부(WP-3451) — 이름이 맞았으면 excerpt 는 null. */
+export interface MatchedAttachment {
+  fileName: string
+  excerpt: string | null
+}
+
 /** 게시판·최근·북마크 목록의 한 줄. */
 export interface BoardPostRow {
   id: number
@@ -93,6 +99,8 @@ export interface BoardPostRow {
   targetCount: number | null
   /** 글 화면 절대 주소(WP-3169) — 서버에 공개 웹 주소가 없으면 빠진다. */
   url?: string
+  /** 검색 결과에서 첨부로만 맞은 글에만(WP-3451). */
+  matchedAttachment?: MatchedAttachment | null
 }
 
 /** 글 첨부 — 업로드 응답과 상세의 항목이 같은 모양. */

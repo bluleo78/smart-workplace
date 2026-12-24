@@ -9,7 +9,7 @@ import { contactsApi } from '@/api/contacts'
 import { fetchMeIssues } from '@/api/meIssues'
 import { messagingApi } from '@/api/messaging'
 import { searchAiConversations } from '@/api/searchAiConversations'
-import { type BoardPostSearchCursor, searchBoardPosts } from '@/api/searchBoardPosts'
+import { type BoardPostSearchCursor, type BoardPostSearchItem, searchBoardPosts } from '@/api/searchBoardPosts'
 import { searchDriveByName } from '@/api/searchDrive'
 import { type MailSearchCursor, type MailSearchItem, searchMail } from '@/api/searchMail'
 import { type MessageSearchCursor, type MessageSearchItem, searchMessages } from '@/api/searchMessages'
@@ -42,7 +42,7 @@ export interface SearchHit {
   metaTail?: string
   /** 둘째 줄 보조 글 — 반드시 HTML 이 없는 평문(provider 가 출처에서 태그를 벗긴다). 화면은 그대로 텍스트 노드로 그린다. */
   snippet?: string
-  /** 있으면 snippet 앞에 「라벨: 」을 붙이고 snippet 의 맞은 곳도 강조한다(캘린더의 「장소: …」·「참석자: …」). */
+  /** 있으면 snippet 앞에 「라벨: 」을 붙이고 snippet 의 맞은 곳도 강조한다(「장소: …」·「본문: …」·「첨부 파일 이름: …」 등). */
   snippetLabel?: string
   /** 「전체」 탭 묶음처럼 좁은 자리에서 쓰는 짧은 meta — 없으면 meta. */
   metaShort?: string
@@ -388,6 +388,16 @@ const wikiProvider: SearchProvider = {
 // ── 게시판 ───────────────────────────────────────────────────
 
 /**
+ * 게시판 결과의 둘째 줄 — 본문이 맞았으면 「본문: …」, 첨부로만 맞았으면(WP-3451) 내용은 「첨부 파일 이름: …」·이름은 「첨부: 파일 이름」.
+ */
+function boardSnippet({ excerpt, matchedAttachment }: BoardPostSearchItem): Pick<SearchHit, 'snippet' | 'snippetLabel'> {
+  if (excerpt) return { snippet: excerpt, snippetLabel: '본문' }
+  if (!matchedAttachment) return {}
+  const { fileName, excerpt: found } = matchedAttachment
+  return found ? { snippet: found, snippetLabel: `첨부 ${fileName}` } : { snippet: fileName, snippetLabel: '첨부' }
+}
+
+/**
  * 내가 읽을 수 있는 모든 게시판의 글을 한 API 로 최신순으로 찾는다(WP-3444).
  * 다음 쪽 커서는 이번 쪽 마지막 글의 (createdAt, id) — createdAt 은 서버 문자열 그대로 넘긴다.
  */
@@ -402,8 +412,7 @@ const boardProvider: SearchProvider = {
       href: boardPostPath(p.id),
       meta: `${p.boardName} · ${p.authorName}`,
       time: formatListTime(p.createdAt),
-      // 본문에서 맞은 곳이 있을 때만 둘째 줄을 「본문: …」로 보인다.
-      ...(p.excerpt ? { snippet: p.excerpt, snippetLabel: '본문' } : {}),
+      ...boardSnippet(p),
     }))
     const last = res.items[res.items.length - 1]
     const next: BoardPostSearchCursor | null = res.hasMore && last ? { beforeAt: last.createdAt, beforeId: last.id } : null

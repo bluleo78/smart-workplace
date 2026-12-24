@@ -7,19 +7,26 @@ import static com.workplace.jooq.Tables.BOARD_MUTE;
 import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.BOARD_POST_ATTACHMENT;
 import static com.workplace.jooq.Tables.BOARD_POST_CONFIRMATION;
+import static com.workplace.jooq.Tables.FILE;
+import static com.workplace.jooq.Tables.FILE_EXTRACTION;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.board.dto.MatchedAttachment;
 import com.workplace.board.dto.MentionCandidate;
 import com.workplace.global.share.BoardAccess;
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.global.util.MentionParser;
+import com.workplace.global.util.Texts;
 import com.workplace.jooq.tables.BoardPost;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -68,6 +75,27 @@ public class BoardPostRepository {
                   .from(HEAD_POST)
                   .where(HEAD_POST.ID.eq(BOARD_POST.ID)))
           .as("body_head");
+
+  /** 첨부 발췌에서 맞은 곳 앞에 둘 글자 수 — 좁은 화면에서 긴 파일 이름과 함께 보여도 맞은 글자가 잘리지 않게 짧게 둔다(WP-3451). */
+  private static final int ATTACHMENT_EXCERPT_LEAD = 8;
+
+  /** 첨부 발췌의 최대 길이(글자, 「…」 빼고). */
+  private static final int ATTACHMENT_EXCERPT_MAX = 160;
+
+  /**
+   * 맞은 자리 앞으로, 그리고 발췌 길이에 더해 뒤로 DB 에서 넉넉히 잘라 오는 글자 수 — 긴 추출 글자를 통째로 가져오지 않으면서, 공백을 접고도 발췌가 짧아지지 않게
+   * 한다.
+   */
+  private static final int ATTACHMENT_EXCERPT_SLACK = 400;
+
+  /**
+   * 추출 글자에서 쪽 표식이 차지한 줄(SQL 정규식, 줄 단위) — 워커가 PDF 의 쪽 사이에 "\n\n[페이지 N]\n\n" 을 넣는다(workplace-worker
+   * extract.py). 문서에 있는 말이 아니므로 검색·발췌에서 뺀다.
+   */
+  private static final String PAGE_MARKER_LINE = "(?n)^\\[페이지 [0-9]+\\]$";
+
+  /** 발췌에서 한 칸으로 접는 공백 — 문서 추출 글자에 흔한 줄바꿈 안 되는 공백도 넣는다. */
+  private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0]++");
 
   private static final Field<Boolean> MUST_READ = DSL.field(DSL.name("must_read"), Boolean.class);
   private static final Field<Boolean> PINNED = DSL.field(DSL.name("pinned"), Boolean.class);
@@ -186,8 +214,8 @@ public class BoardPostRepository {
   }
 
   /**
-   * 게시판의 글 — 상단 고정 중 먼저(WP-3167), 그다음 작성일 내림차순, 작성일이 같으면 번호 내림차순(WP-3446). q 가 있으면 제목·본문·작성자 이름 부분
-   * 일치.
+   * 게시판의 글 — 상단 고정 중 먼저(WP-3167), 그다음 작성일 내림차순, 작성일이 같으면 번호 내림차순(WP-3446). q 가 있으면 제목·본문·작성자
+   * 이름·첨부(이름·추출 글자) 부분 일치.
    */
   public Slice findByBoard(
       long boardId, String q, long userId, LocalDate today, long offset, int limit) {
@@ -222,6 +250,105 @@ public class BoardPostRepository {
     return q == null || q.isBlank() ? DSL.noCondition() : matches(q.strip());
   }
 
+  /**
+   * 글마다 맞은 첨부 하나(WP-3451) — 제목·작성자·본문은 맞지 않고 첨부로만 맞은 글만 담는다. 파일 이름이 맞은 것 먼저, 그다음 첨부 순서다. postIds 는
+   * 읽기 권한과 쪽 나누기를 이미 거친 글이어야 한다(여기서는 권한을 보지 않는다).
+   */
+  public Map<Long, MatchedAttachment> matchedAttachments(Collection<Long> postIds, String q) {
+    if (postIds.isEmpty() || q == null || q.isBlank()) {
+      return Map.of();
+    }
+    String term = q.strip();
+    // 이 글들의 첨부를 먼저 모은다 — matchesAttachment 처럼 OFFSET 0 이 있어야 한다.
+    // 없으면 Postgres 가 첨부 조건을 먼저 걸어 다른 글의 첨부 글자까지 모두 읽는다.
+    Table<?> attached =
+        DSL.select(
+                BOARD_POST.ID,
+                BOARD_POST_ATTACHMENT.POSITION,
+                BOARD_POST_ATTACHMENT.FILE_ID,
+                FILE.ORIGINAL_NAME,
+                FILE_EXTRACTION.EXTRACTED_TEXT)
+            .from(BOARD_POST)
+            .join(BOARD_POST_ATTACHMENT)
+            .on(BOARD_POST_ATTACHMENT.POST_ID.eq(BOARD_POST.ID))
+            .join(FILE)
+            .on(FILE.ID.eq(BOARD_POST_ATTACHMENT.FILE_ID))
+            .leftJoin(FILE_EXTRACTION)
+            .on(FILE_EXTRACTION.FILE_ID.eq(FILE.ID))
+            .where(BOARD_POST.ID.in(postIds))
+            .and(matchesText(term).not())
+            .offset(DSL.inline(0))
+            .asTable("attached");
+    Field<Long> postId = attached.field(BOARD_POST.ID);
+    Field<String> fileName = attached.field(FILE.ORIGINAL_NAME);
+    Field<String> extracted = attached.field(FILE_EXTRACTION.EXTRACTED_TEXT);
+    Field<Boolean> nameHit = DSL.field(nameContains(fileName, term)).as("name_hit");
+    Table<?> picked =
+        DSL.select(postId, fileName, extracted, nameHit)
+            .distinctOn(postId)
+            .from(attached)
+            .where(attachmentContains(fileName, extracted, term))
+            .orderBy(
+                postId,
+                nameHit.desc(),
+                attached.field(BOARD_POST_ATTACHMENT.POSITION),
+                attached.field(BOARD_POST_ATTACHMENT.FILE_ID))
+            .asTable("picked");
+    // 표식 빼기와 맞은 자리 찾기를 고른 첨부마다 한 번만 한다 — OFFSET 0 이 없으면 Postgres 가 서브쿼리를 펼쳐, 자리를 쓰는 곳마다 글자를 다시 훑는다.
+    // 이름이 맞은 첨부는 발췌가 없으므로 글자를 읽지 않는다.
+    Field<String> text = DSL.field(DSL.name("source", "text"), String.class);
+    Table<?> source =
+        DSL.select(withoutPageMarkers(picked.field(FILE_EXTRACTION.EXTRACTED_TEXT)).as("text"))
+            .where(picked.field(nameHit).isFalse())
+            .offset(DSL.inline(0))
+            .asTable("source");
+    Field<Integer> at = DSL.field(DSL.name("hit", "at"), Integer.class);
+    Table<?> hit =
+        DSL.select(DSL.greatest(DSL.inline(1), positionOf(term, text)).as("at"))
+            .offset(DSL.inline(0))
+            .asTable("hit");
+    Field<String> before =
+        DSL.substring(
+                text,
+                DSL.greatest(DSL.inline(1), at.minus(DSL.inline(ATTACHMENT_EXCERPT_SLACK))),
+                DSL.least(at.minus(DSL.inline(1)), DSL.inline(ATTACHMENT_EXCERPT_SLACK)))
+            .as("before_hit");
+    Field<String> from =
+        DSL.substring(text, at, DSL.inline(ATTACHMENT_EXCERPT_MAX + ATTACHMENT_EXCERPT_SLACK))
+            .as("from_hit");
+    return dsl.select(picked.field(BOARD_POST.ID), picked.field(FILE.ORIGINAL_NAME), before, from)
+        .from(picked)
+        .leftJoin(DSL.lateral(source))
+        .on(DSL.trueCondition())
+        .leftJoin(DSL.lateral(hit))
+        .on(DSL.trueCondition())
+        .fetchMap(
+            r -> r.get(picked.field(BOARD_POST.ID)),
+            r ->
+                new MatchedAttachment(
+                    r.get(picked.field(FILE.ORIGINAL_NAME)), excerpt(r.get(before), r.get(from))));
+  }
+
+  /**
+   * 맞은 자리 앞뒤로 넉넉히 잘라 온 글자의 공백을 접고, 맞은 곳 앞 {@link #ATTACHMENT_EXCERPT_LEAD}자부터 {@link
+   * #ATTACHMENT_EXCERPT_MAX}자를 남긴다. 글자가 없으면(이름이 맞은 첨부) null.
+   */
+  private static String excerpt(String before, String from) {
+    if (from == null) {
+      return null;
+    }
+    String lead = SPACES.matcher(before).replaceAll(" ").stripLeading();
+    String rest = SPACES.matcher(from).replaceAll(" ").stripTrailing();
+    // 잘라 온 창이 꽉 찼으면 그 너머에도 글자가 있다고 본다 — 공백만 수백 자 이어지는 문서는 없다시피 하다.
+    return Texts.excerptAt(
+        lead + rest,
+        lead.length(),
+        ATTACHMENT_EXCERPT_LEAD,
+        ATTACHMENT_EXCERPT_MAX,
+        before.codePointCount(0, before.length()) >= ATTACHMENT_EXCERPT_SLACK,
+        from.codePointCount(0, from.length()) >= ATTACHMENT_EXCERPT_MAX + ATTACHMENT_EXCERPT_SLACK);
+  }
+
   /** 통합 검색 한 행(WP-3444). matchedBody 는 본문에만 맞은 글의 본문 전체(발췌용), 그 밖은 null. */
   public record SearchRow(
       long id,
@@ -243,10 +370,9 @@ public class BoardPostRepository {
       // 정렬 키와 같은 튜플 비교라 작성 시각이 같은 글이 쪽 경계에 걸려도 빠지거나 겹치지 않는다.
       where = where.and(DSL.row(BOARD_POST.CREATED_AT, BOARD_POST.ID).lt(beforeAt, beforeId));
     }
-    // 제목·작성자에 맞은 글은 발췌가 없으므로 본문(최대 1MB)을 읽지 않는다.
+    // 제목·작성자에 맞았거나 첨부로만 맞은 글은 본문 발췌가 없으므로 본문(최대 1MB)을 읽지 않는다.
     Field<String> matchedBody =
-        DSL.when(matchesTitleOrAuthor(q), DSL.inline((String) null))
-            .otherwise(BOARD_POST.BODY)
+        DSL.when(matchesTitleOrAuthor(q).not().and(matchesBody(q)), BOARD_POST.BODY)
             .as("matched_body");
     return dsl.select(
             BOARD_POST.ID,
@@ -505,20 +631,98 @@ public class BoardPostRepository {
             .where(BoardAccess.canRead(BOARD.ID, DSL.val(userId), hasManage)));
   }
 
-  /**
-   * 제목·본문·작성자 이름 부분 일치 — % · _ 는 글자 그대로 찾는다. 본문은 화면에 글자로 보이지 않는 그림 마크다운과 멘션 토큰을 빼고 찾는다. 뺀 자리에는 줄바꿈을
-   * 두어 앞뒤 글자가 이어 붙어 걸리지 않게 한다. 정규식 치환은 원문이 맞은 글에만 한다.
-   */
+  /** 검색 조건 — 글 자체({@link #matchesText}) 또는 첨부. 값싼 글 쪽 조건을 앞에 둔다. % · _ 는 글자 그대로 찾는다. */
   private static Condition matches(String q) {
+    return DSL.or(matchesText(q), matchesAttachment(q));
+  }
+
+  /** 제목·작성자 이름·본문 부분 일치 — 검색 조건과 「첨부로만 맞은 글」 판정이 함께 쓴다. */
+  private static Condition matchesText(String q) {
+    return DSL.or(matchesTitleOrAuthor(q), matchesBody(q));
+  }
+
+  /**
+   * 본문 부분 일치 — 화면에 글자로 보이지 않는 그림 마크다운과 멘션 토큰을 빼고 찾는다. 뺀 자리에는 줄바꿈을 두어 앞뒤 글자가 이어 붙어 걸리지 않게 한다. 정규식
+   * 치환은 원문이 맞은 글에만 한다.
+   */
+  private static Condition matchesBody(String q) {
     String pattern = LikePatternUtils.containsPattern(q);
+    return BOARD_POST
+        .BODY
+        .likeIgnoreCase(pattern, '\\')
+        .and(
+            DSL.regexpReplaceAll(BOARD_POST.BODY, hiddenInBody(), DSL.inline("\n"))
+                .likeIgnoreCase(pattern, '\\'));
+  }
+
+  /**
+   * 그 글의 첨부 가운데 하나라도 맞는가 — 조인이 아니라 EXISTS 라 글은 한 번만 나오고 건수도 글 수다.
+   *
+   * <p>OFFSET 0 은 결과를 바꾸지 않지만 지우면 안 된다. 없으면 Postgres 가 EXISTS 를 「맞은 첨부 전체를 먼저 모으는」 hashed SubPlan
+   * 으로 바꿔, 게시판 하나만 찾아도 모든 게시판의 첨부 글자를 읽는다. 있으면 앞 조건을 통과한 글의 첨부만 글마다 읽는다.
+   */
+  private static Condition matchesAttachment(String q) {
+    return DSL.exists(
+        DSL.selectOne()
+            .from(BOARD_POST_ATTACHMENT)
+            .join(FILE)
+            .on(FILE.ID.eq(BOARD_POST_ATTACHMENT.FILE_ID))
+            .leftJoin(FILE_EXTRACTION)
+            .on(FILE_EXTRACTION.FILE_ID.eq(FILE.ID))
+            .where(BOARD_POST_ATTACHMENT.POST_ID.eq(BOARD_POST.ID))
+            .and(attachmentContains(FILE.ORIGINAL_NAME, FILE_EXTRACTION.EXTRACTED_TEXT, q))
+            .offset(DSL.inline(0)));
+  }
+
+  /** 파일 이름 또는 추출 글자 부분 일치. 추출 행이 없거나 글자가 없으면 이름으로만 맞는다(추출 상태는 보지 않는다). */
+  private static Condition attachmentContains(Field<String> name, Field<String> text, String q) {
+    Condition raw = textContains(text, q);
+    // 쪽 표식에 걸릴 수 있는 검색어면 표식을 뺀 글자로 한 번 더 본다 — 정규식 치환은 원문이 맞은 첨부에만 한다.
     return DSL.or(
-        matchesTitleOrAuthor(q),
-        BOARD_POST
-            .BODY
-            .likeIgnoreCase(pattern, '\\')
-            .and(
-                DSL.regexpReplaceAll(BOARD_POST.BODY, hiddenInBody(), DSL.inline("\n"))
-                    .likeIgnoreCase(pattern, '\\')));
+        nameContains(name, q),
+        canHitPageMarker(q) ? raw.and(textContains(withoutPageMarkers(text), q)) : raw);
+  }
+
+  /** 파일 이름 부분 일치 — 검색 조건과 「이름이 맞은 첨부 먼저」 판정이 함께 쓴다. */
+  private static Condition nameContains(Field<String> name, String q) {
+    return name.likeIgnoreCase(LikePatternUtils.containsPattern(q), '\\');
+  }
+
+  /** 쪽 표식 줄을 뺀 추출 글자. 글자 전체에 정규식을 돌리므로 여러 첨부를 훑는 조건에서는 꼭 필요할 때만 쓴다. */
+  private static Field<String> withoutPageMarkers(Field<String> text) {
+    return DSL.regexpReplaceAll(text, DSL.inline(PAGE_MARKER_LINE), DSL.inline("\n"));
+  }
+
+  /**
+   * 쪽 표식 안에서 맞을 수 있는 검색어인가 — 표식은 앞뒤가 줄바꿈이라 줄바꿈 없는 검색어는 「[페이지 N]」의 일부일 때만 걸린다. 쪽 번호는 무엇이든 될 수 있어 숫자는
+   * 하나로 본다.
+   */
+  private static boolean canHitPageMarker(String q) {
+    return "[페이지 0]".contains(q.replaceAll("[0-9]+", "0"));
+  }
+
+  /**
+   * 긴 글자의 부분 일치. 대소문자가 없는 검색어(한글·숫자 등)는 LIKE 로 찾는다 — 결과는 ILIKE 와 같고, 글자 전체를 소문자로 바꾸지 않아 훨씬 빠르다(첨부
+   * 1,000개·123MB 에서 1.38초 → 0.34초).
+   */
+  private static Condition textContains(Field<String> text, String q) {
+    String pattern = LikePatternUtils.containsPattern(q);
+    return isCaseless(q) ? text.like(pattern, '\\') : text.likeIgnoreCase(pattern, '\\');
+  }
+
+  /**
+   * 맞은 자리(1부터, 없으면 0) — {@link #textContains} 와 같은 까닭으로 대소문자가 있을 때만 소문자로 바꾼다. 글자 그대로 찾으므로 이스케이프하지
+   * 않는다.
+   */
+  private static Field<Integer> positionOf(String q, Field<String> text) {
+    return isCaseless(q)
+        ? DSL.field("strpos({0}, {1})", Integer.class, text, DSL.val(q))
+        : DSL.field("strpos(lower({0}), lower({1}))", Integer.class, text, DSL.val(q));
+  }
+
+  /** 대소문자를 바꿔도 그대로인 검색어인가. */
+  private static boolean isCaseless(String q) {
+    return q.equals(q.toLowerCase(Locale.ROOT)) && q.equals(q.toUpperCase(Locale.ROOT));
   }
 
   /** 제목 또는 작성자 이름 부분 일치 — 검색 조건과 「발췌가 필요 없는 글」 판정이 함께 쓴다. */

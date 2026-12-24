@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { BoardAiMark } from '@/components/board-app/BoardAiMark'
+import { BoardMatchedAttachment } from '@/components/board-app/BoardMatchedAttachment'
 import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-app/BoardPostBadges'
 import { boardImageSource } from '@/components/mentions/bodyImageSource'
 import { useApiBlobUrl } from '@/hooks/queries/useApiBlobUrl'
@@ -73,7 +74,7 @@ function Cover({ boardId, src }: { boardId: number; src: string | null }) {
 }
 
 /** 열 수는 화면이 아니라 목록 칸의 폭으로 정한다(사이드바·AI 패널에 따라 달라진다) — 3·2·1열, 휴대폰은 1열. */
-export function BoardPostCards({ posts }: { posts: BoardPostRow[] }) {
+export function BoardPostCards({ posts, q }: { posts: BoardPostRow[]; q: string }) {
   return (
     <div className="@container">
       <ul aria-label="게시글 목록" data-layout="card" className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
@@ -95,6 +96,7 @@ export function BoardPostCards({ posts }: { posts: BoardPostRow[] }) {
                 </span>
                 {/* 요약이 비어도 두 줄 높이를 지킨다(그림만 있는 글). 긴 주소는 아무 데서나 접어야 말줄임이 붙는다. */}
                 <span className="line-clamp-2 min-h-10 text-sm leading-5 wrap-anywhere text-muted-foreground">{post.summary}</span>
+                {post.matchedAttachment && <BoardMatchedAttachment match={post.matchedAttachment} q={q} />}
                 <span className="mt-auto flex items-center gap-1 pt-1 text-xs text-muted-foreground">
                   <span className="truncate">{post.author.name}</span>{' '}
                   <BoardAiMark kind={post.author.kind} />{' '}
