@@ -7,8 +7,8 @@ import { flushSync } from 'react-dom'
 import { AiLabel } from '@/components/ai/AiLabel'
 import { Button } from '@/components/ui/button'
 import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
+import { useHtmlFrameReload } from '@/hooks/useHtmlFrameReload'
 import { useLatest } from '@/hooks/useLatest'
-import { htmlTextEditEventFromMessage } from '@/lib/htmlTextEdit'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -91,32 +91,22 @@ export function WikiHtmlVisualEditor({
     rebasing.current = true
     void flush().then((edits) => onRebase(prepared.apply(edits)))
   }, [allowed, pageScripts, flush, onRebase, prepared])
-  // 붙인 iframe 과 그때의 창 — 창이 달라졌는지(다시 로드됐는지) 견준다(WP-3478).
-  const attachedRef = useRef<{ el: HTMLIFrameElement; win: Window } | null>(null)
+  // WP-3478: 새 창이 옛 기준 문서를 다시 로드하면 지금 소스로 iframe 만 다시 띄운다(알아채기는 useHtmlFrameReload — WP-3488).
+  const track = useHtmlFrameReload(token, () => {
+    // 고친 것은 이미 지금 소스에 들어 있다 — 새 기준에서 다시 모은다.
+    prepareReload()
+    const next = currentRef.current
+    // 바로 그린다 — 목록을 비운 뒤 새 기준이 자리 잡기 전에 「저장」이 끼면 옛 원본이 저장된다.
+    flushSync(() => setFrame((prev) => ({ base: next, generation: prev.generation + 1 })))
+  })
   const frameRef = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (!el?.contentWindow) return undefined
-      attachedRef.current = { el, win: el.contentWindow }
+      track(el, el.contentWindow)
       return attach(el.contentWindow)
     },
-    [attach],
+    [attach, track],
   )
-  // WP-3478: 통로는 붙일 때의 창만 듣는다 — 새 창의 ready 는 여기서 받아 지금 소스로 다시 띄운다. 처음 뜰 때(같은 창)의 ready 는 건드리지 않는다.
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      const attached = attachedRef.current
-      const win = attached?.el.contentWindow
-      if (!attached || !win || win === attached.win) return
-      if (htmlTextEditEventFromMessage(event, win, token)?.event !== 'ready') return
-      // 고친 것은 이미 지금 소스에 들어 있다 — 새 기준에서 다시 모은다.
-      prepareReload()
-      const next = currentRef.current
-      // 바로 그린다 — 목록을 비운 뒤 새 기준이 자리 잡기 전에 「저장」이 끼면 옛 원본이 저장된다.
-      flushSync(() => setFrame((prev) => ({ base: next, generation: prev.generation + 1 })))
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [currentRef, prepareReload, token])
 
   const [aiOpen, setAiOpen] = useState(false)
   const [aiPrompt, setAiPrompt] = useState('')

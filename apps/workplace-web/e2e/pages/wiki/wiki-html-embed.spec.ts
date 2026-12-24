@@ -16,6 +16,7 @@ import type { WikiPublicShare } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { caretAtEnd, caretBeforeChar } from '../../fixtures/collab'
 import { trackRequests } from '../../fixtures/requests'
+import { resizeAndAwaitReload } from '../../fixtures/wait'
 import {
   buildWikiAiSse,
   htmlScriptsHash,
@@ -559,6 +560,40 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     await expect(frame.locator('#t')).toHaveText('3분기 회고 최종')
     await turnOnNoteScripts(page)
     await expect(frame.locator('#rt')).toHaveText('그림')
+  })
+  // WP-3488: 폭이 lg(1024px) 경계를 넘으면 셸이 바뀌어 블록 iframe 이 새 창으로 다시 로드된다 — 옮긴 iframe 이 다시 로드되는 것은 브라우저만 안다(@platform).
+  test('「글자 고치기」 중 창 폭을 줄였다 늘려도 고친 글자가 화면에 남고, 같은 곳을 이어 고친 것까지 저장된다(WP-3488)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
+    const pageId = 75
+    const source = '<h1 id="t">3분기 회고</h1><p id="p">요약</p>'
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '폭 바꾸며 글자 고치기', body: ['앞 문단', '', '```html-embed', source, '```'].join('\n'), role: 'EDITOR' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const block = page.getByTestId('wiki-html-embed')
+    const frame = page.frameLocator('[data-testid="wiki-html-embed-frame"]')
+    const title = frame.locator('#t')
+    const typeAtTitleEnd = async (text: string) => {
+      await title.click()
+      await page.keyboard.press('End')
+      await page.keyboard.type(text)
+    }
+
+    await block.getByTestId('wiki-html-embed-text-edit').click()
+    await typeAtTitleEnd(' (넓게)')
+    // 폭을 바꾸기 전에 고친 것이 노트에 들어간 것을 확인한다.
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 (넓게)</h1>')
+
+    await resizeAndAwaitReload(page, frame, { width: 390, height: 800 })
+    await expect(title).toHaveText('3분기 회고 (넓게)')
+    await typeAtTitleEnd(' (좁게)')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 (넓게) (좁게)</h1>')
+
+    await resizeAndAwaitReload(page, frame, { width: 1280, height: 800 })
+    await expect(title).toHaveText('3분기 회고 (넓게) (좁게)')
+    await block.getByTestId('wiki-html-embed-text-edit').click()
+    await expect(block.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 (넓게) (좁게)</h1>')
+    expect(await savedMarkdown(page, pageId)).not.toContain('data-wp-')
+    await expect(title).toHaveText('3분기 회고 (넓게) (좁게)')
   })
   // WP-1290 × WP-1309 — 노트 스크립트가 멈춘 채 「글자 고치기」: 실제 브라우저에서 CSP nonce 로 우리 스크립트만 돌고 문서 스크립트는 막히는지(@platform).
   test('스크립트가 멈춘 블록에서도 「글자 고치기」는 우리 스크립트만 돌려 고칠 수 있고, 블록 스크립트는 돌지 않는다', { tag: ['@platform', '@input'] }, async ({ authenticatedPage: page }) => {

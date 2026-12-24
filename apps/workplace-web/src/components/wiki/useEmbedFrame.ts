@@ -7,7 +7,7 @@ export interface EmbedFrameOptions {
   /** 문서 끝에 더 붙일 스크립트(블록의 고르기 스크립트 등) — 없으면 높이 보고 스크립트만. */
   extraScript?: string
   /** iframe 창이 붙을 때 함께 등록할 것(고르기 등) — 돌려준 함수로 떨어질 때 해제한다. 정체가 바뀌면 다시 붙는다. */
-  onAttach?: (frameWindow: Window) => () => void
+  onAttach?: (frameWindow: Window, el: HTMLIFrameElement) => () => void
 }
 
 /**

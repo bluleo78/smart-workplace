@@ -5,13 +5,13 @@
 // 편집 중 창 폭이 lg 경계를 넘어 iframe 이 다시 로드돼도 고친 글자가 화면과 저장 결과에 남는다(@platform, WP-3478).
 // 보기/편집/소스 권한·저장 payload·409·잠금 띠·이어 고치기·잠금 풀기·내려받기 형식·버전 미리보기는
 // src/components/wiki/html-document/WikiHtmlDocumentView.test.tsx 가 지킨다.
-import type { FrameLocator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
 import type { WikiHtmlLockStatus } from '../../../src/types/wiki'
 import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '../../factories/wiki.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { pushHeldEvents } from '../../fixtures/gatedEvents'
-import { resizeAndSettle } from '../../fixtures/wait'
+import { resizeAndAwaitReload } from '../../fixtures/wait'
 import { mockHtmlScriptsCheck, turnOnNoteScripts } from '../../fixtures/wiki-mock'
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -286,21 +286,6 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
   await turnOnNoteScripts(page)
   await expect(page.frameLocator('[data-testid="wiki-html-frame"]').locator('#rt')).toHaveText('스크립트가 그림')
 })
-
-/**
- * 창 폭을 바꾸고 iframe 이 새 창으로 다시 로드될 때까지 기다린다(WP-3478).
- * 바꾸기 전 화면에도 고친 글자가 있어, 옛 창에 심은 표지가 사라진 것을 먼저 확인해야 그 뒤 글자 단언이 재로드 뒤 화면을 본다.
- */
-async function resizeAndAwaitReload(page: Page, frame: FrameLocator, size: { width: number; height: number }) {
-  await frame.locator('body').evaluate(() => {
-    ;(window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize = true
-  })
-  await resizeAndSettle(page, size)
-  await expect
-    // 재로드 도중이라 읽지 못하면 다음 차례에 다시 본다.
-    .poll(() => frame.locator('body').evaluate(() => (window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize).catch(() => true))
-    .toBeUndefined()
-}
 
 // WP-3478: 폭이 lg(1024px) 경계를 넘으면 셸이 바뀌어 iframe 이 새 창으로 다시 로드된다 — 옮긴 iframe 이 다시 로드되는 것은 브라우저만 안다(@platform).
 test('편집 중 창을 휴대폰 폭으로 줄였다 늘려도 고친 글자가 화면에 남고, 그 뒤 고친 것까지 저장된다(WP-3478)', { tag: ['@platform'] }, async ({

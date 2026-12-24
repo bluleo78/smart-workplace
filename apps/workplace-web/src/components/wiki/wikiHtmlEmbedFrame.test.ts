@@ -169,7 +169,7 @@ describe('watchEmbedFrame (WP-2626)', () => {
     const detach = vi.fn()
     const onWindow = vi.fn(() => detach)
     const stop = watchEmbedFrame(iframe, { onHeight: (h) => got.push(h), onWindow })
-    expect(onWindow).toHaveBeenCalledWith(iframe.contentWindow)
+    expect(onWindow).toHaveBeenCalledWith(iframe.contentWindow, iframe)
     post(iframe.contentWindow, 320)
     expect(got).toEqual([320])
     stop()

@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { IN_PROGRESS_POLLS } from '@/lib/driveSummary'
+import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { doneView, htmlScriptsCheckHandlers, htmlScriptsHash } from '@/test/kits/wiki/htmlScriptsCheck'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -719,6 +720,107 @@ describe('HTML 블록 글자 고치기', () => {
     expect(embedSources(ed)).toEqual([`${TEXT_SOURCE}<p>동료</p>`])
     expect(toast.info).toHaveBeenCalledWith(TEXT_EDIT_CONFLICT_MESSAGE)
     await waitFor(() => expect(screen.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false'))
+  })
+
+  /** 폭이 바뀜 — iframe 을 옮기고 새 창의 글자 고치기 스크립트가 ready 를 보낸 것까지. */
+  const resize = () => {
+    moveIframe(frame())
+    sendEdit(frame(), { event: 'ready' })
+  }
+  /** 지금 iframe 의 제목을 고친 것으로 알린다. */
+  const editHeading = (html: string) => sendEdit(frame(), { event: 'edits', items: [{ ref: 's:' + indexOf(frame(), 'h1'), html }] })
+  const headingReplaced = (title: string) => TEXT_SOURCE.replace('3분기 회고</h1>', title + '</h1>')
+  /** 고르기가 제목을 골랐을 때 알리는 항목. */
+  const PICKED = { path: 'h1:nth-of-type(1)', tag: 'h1', kind: '제목', text: '3분기 회고', html: '<h1>', rect: { x: 0, y: 0, width: 10, height: 10 } }
+  const textEditButton = () => screen.getByTestId('wiki-html-embed-text-edit')
+
+  it('폭이 바뀌어 iframe 이 새 창으로 다시 떠도 고친 글자가 남고, 같은 곳을 이어 고친 것까지 소스에 들어간다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 (1)')
+    resize()
+    expect(frame().getAttribute('srcdoc')).toContain('회고 (1)</h1>')
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'true')
+    editHeading('회고 (1) (2)')
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 (1) (2)')])
+    // 되풀이해도 매번 그때까지 고친 것이 남는다.
+    resize()
+    expect(frame().getAttribute('srcdoc')).toContain('회고 (1) (2)</h1>')
+    editHeading('회고 (1) (2) (3)')
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 (1) (2) (3)')])
+    expect(embedSources(ed)[0]).not.toContain('data-wp-')
+  })
+
+  it('한 자도 고치지 않고 폭이 바뀌어도 iframe 을 다시 띄우고 그 뒤 고친 글자가 들어간다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const before = await startTextEdit()
+    resize()
+    expect(frame()).not.toBe(before)
+    editHeading('나중 고침')
+    expect(embedSources(ed)).toEqual([headingReplaced('나중 고침')])
+  })
+
+  it('동료가 블록을 고친 뒤 폭이 바뀌면 덮지 않고 글자 고치기를 끝내며 알린다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    vi.mocked(toast.info).mockClear()
+    const pos = embedTextPos(ed)
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', pos + TEXT_SOURCE.length))
+    })
+    resize()
+    expect(toast.info).toHaveBeenCalledTimes(1)
+    expect(toast.info).toHaveBeenCalledWith(TEXT_EDIT_CONFLICT_MESSAGE)
+    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'))
+    expect(embedSources(ed)).toEqual([TEXT_SOURCE + '<p>동료</p>'])
+  })
+
+  it('「글자 고치기 완료」가 답을 기다리는 사이 폭이 바뀌어도 받은 고침이 남고 끝난다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('받은 고침')
+    vi.mocked(toast.info).mockClear()
+    fireEvent.click(textEditButton()) // flush 답은 보내지 않는다
+    resize()
+    // 다시 띄우며 기다리던 flush 를 바로 풀어 준다 — 시간 초과(500ms)를 기다리지 않는다.
+    await act(async () => {})
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
+    expect(toast.info).not.toHaveBeenCalled() // 충돌이 아니라 정상 완료
+  })
+
+  it('폭이 바뀐 뒤에도 높이 보고와 고른 요소를 이어 받는다(WP-3488)', async () => {
+    await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    sendPickerMessage(frame(), { event: 'state', enabled: true, items: [PICKED] })
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
+    // WebKit 의 순서(실측): 옮긴 iframe 의 load → 새 창(옛 기준 문서)의 고르기 ready → 글자 고치기 ready.
+    moveIframe(frame())
+    fireEvent.load(frame())
+    sendPickerMessage(frame(), { event: 'ready' })
+    sendEdit(frame(), { event: 'ready' })
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
+    const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
+    sendPickerMessage(frame(), { event: 'ready' })
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore' }), '*')
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'wp-html-embed-height', height: 321 }, source: frame().contentWindow }))
+    })
+    expect(frame().style.height).toBe('321px')
+    // 고르기를 켠 채 다시 떴으니 새 문서의 글자 고치기에 멈춤을 다시 보낸다.
+    postSpy.mockClear()
+    sendEdit(frame(), { event: 'ready' })
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-edit', cmd: 'pause' }), '*')
+  })
+
+  it('글자 고치기를 켜지 않은 블록은 iframe 이 새 창이 되면 load 때 통로를 다시 붙인다(WP-3488)', async () => {
+    await mountEditor(TEXT_BODY, true)
+    await waitFor(frame)
+    moveIframe(frame())
+    fireEvent.load(frame())
+    sendPickerMessage(frame(), { event: 'state', enabled: true, items: [PICKED] })
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
   })
 
   it('고르기를 켜면 글자 고치기를 멈추고, 끄면 다시 켠다 — 소스 칸을 연 동안은 「글자 고치기」가 없다', async () => {
