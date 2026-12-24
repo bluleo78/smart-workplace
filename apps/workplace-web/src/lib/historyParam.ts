@@ -280,6 +280,39 @@ export function traverseAppHistory(delta: number): Promise<unknown> | null {
   return Promise.all([committed, finished])
 }
 
+/** traverseTo 를 못 쓸 때(API 없음 · 목표 항목이 목록에 없음), go 가 먹지 않았다고 보고 대안을 쓰기까지 기다리는 시간(WP-3430). */
+const GO_FALLBACK_MS = 300
+
+/**
+ * 앱 기록을 delta 칸 되돌린다 — 상위 창의 목표 항목으로 곧장(traverseAppHistory), 못 쓰면 go(delta),
+ * 그래도 부른 위치에 그대로면 onStuck(WP-3430·WP-3454).
+ * onStuck 은 아직 부른 그 위치에 머물러 있을 때만 부른다 — 이미 옮겨 갔으면 남의 화면을 바꾸게 된다.
+ */
+export function goInAppHistory(delta: number, go: (delta: number) => void, onStuck?: () => void): void {
+  const startKey = liveHistoryKey()
+  const fallback = () => {
+    if (liveHistoryKey() === startKey) onStuck?.()
+  }
+  const traversal = traverseAppHistory(delta)
+  if (traversal) {
+    // 다른 이동에 끊기는 등으로 거절되면 대안으로 넘어간다.
+    traversal.catch(fallback)
+    return
+  }
+  // 목표 항목이 없을 때도 바로 대안을 쓰지 않고 go 를 먼저 해 본다 — WebKit 의 복원·폐기 탭은 entries() 에 현재 항목만 있어도
+  // history.state(idx·마크)가 남아 go 로는 원래 목록에 돌아갈 수 있다.
+  // go 는 결과를 알려주지 않는다 — 잠시 뒤에도 popstate 가 없고 같은 위치면 먹지 않은 것으로 본다. go 를 되풀이하지는 않는다.
+  // 상위 창에 popstate 가 오면 go 가 먹은 것이라 거둔다(iframe 만 되돌아가면 오지 않는다). 거두지 않으면 곧바로
+  // 앞으로 가기로 돌아온 화면(같은 key)에 대안을 다시 쓴다.
+  const cancel = () => window.clearTimeout(timer)
+  const timer = window.setTimeout(() => {
+    window.removeEventListener('popstate', cancel)
+    fallback()
+  }, GO_FALLBACK_MS)
+  window.addEventListener('popstate', cancel, { once: true })
+  go(delta)
+}
+
 /**
  * 「히스토리 항목이 걷히고 위치 key 가 따라왔는가」(WP-1511) — 시트가 넣은 state 표식 항목이 걷혔고(표식 없음),
  * 브라우저가 가리키는 key 가 렌더한 위치 key 와 같을 때 true. 브라우저가 이미 돌아갔어도 라우터 위치가 따라오기 전이면 false 라

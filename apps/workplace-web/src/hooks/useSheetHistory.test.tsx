@@ -7,7 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { useLeaveGuard } from '@/components/board-app/useLeaveGuard'
 import { useSheetHistory } from '@/hooks/useSheetHistory'
 import { currentHistoryIdx, hasLiveStateMark } from '@/lib/historyParam'
-import { goBack, settleHistory } from '@/test/history'
+import { goBack, installNavigation, removeNavigation, settleHistory } from '@/test/history'
 import { clearLocationHold, Gate, holdLocation } from '@/test/holdLocation'
 
 const KEY = 'sheet'
@@ -64,6 +64,7 @@ function renderSheet(extra?: ReactNode) {
 afterEach(() => {
   clearLocationHold()
   vi.restoreAllMocks()
+  removeNavigation()
 })
 
 /** 위치를 붙든 채 시트를 연다 — 표식 항목은 브라우저에 쌓였지만 라우터 위치는 아직 이전 것이다. */
@@ -328,6 +329,23 @@ test('겹친 오버레이 아래에서 언마운트되면 오버레이를 두고
   await act(settleHistory)
   expect(hasLiveStateMark(KEY)).toBe(false)
   expect(currentHistoryIdx()).toBe(startIdx)
+})
+
+// WP-3454 — 걷기도 history.go 로 하면 문서 안 이동 칸만 되돌아갈 수 있어 상위 창 항목으로 곧장 간다.
+test('걷기를 미룬 시트는 상위 창의 앞 항목으로 걷는다', async () => {
+  const { go } = await mountUnderOverlay()
+  await act(async () => host.show(false))
+  await act(settleHistory)
+  // 겹친 창이 닫힌 뒤 서 있을 시트 항목이 e1 이다.
+  const traverseTo = installNavigation(3, { index: 1 })
+
+  // 겹친 창을 뒤로 가기로 닫아 시트 항목으로 돌아온다.
+  await goBack()
+  await act(settleHistory)
+
+  expect(overlay.isOpen).toBe(false)
+  expect(traverseTo).toHaveBeenCalledExactlyOnceWith('e0')
+  expect(go).not.toHaveBeenCalled()
 })
 
 test('겹친 오버레이가 뒤로 가기를 막아도 오버레이는 남고, 닫으면 연 자리로 돌아온다', async () => {

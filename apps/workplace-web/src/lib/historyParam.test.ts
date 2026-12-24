@@ -1,9 +1,10 @@
 // useHistoryParam 판정 테스트 — 가짜 히스토리 스택(react-router createBrowserHistory 의 idx 규칙만 흉내)으로
 // 열기 push·전환 replace·닫기 3규칙·하위 push·forward·state 모드·닫기 가드를 고정한다(WP-205).
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   createCloseGuard,
+  goInAppHistory,
   hasAnyOpenMark,
   hasOpenMark,
   type HistoryPlan,
@@ -350,5 +351,108 @@ describe('traverseAppHistory — 상위 창의 목표 항목으로 곧장 이동
     const aborted = () => Promise.reject(new Error('aborted'))
     stubNavigation({ committed: aborted(), finished: aborted() })
     await expect(traverseAppHistory(-1)).rejects.toThrow('aborted')
+  })
+})
+
+// WP-3454 — 「상위 창 항목으로 곧장 → 안 되면 go → 그래도 그대로면 대안」 규칙의 공용 함수.
+describe('goInAppHistory — 앱 기록으로 되돌아가고, 못 가면 대안', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /**
+   * 위치 key 'c'(항목 a·b·c 중 마지막)인 가짜 window. traversal 을 주면 Navigation API 가 있고 그 결과로 이동한다.
+   * moveTo 는 다른 위치로 옮겨 간 것을, popstate 는 상위 창의 popstate 를 흉내 낸다.
+   */
+  function stubWindow(traversal?: () => Promise<unknown>) {
+    const target = new EventTarget()
+    const history = { state: { key: 'c' } }
+    const traverseTo = vi.fn(() => {
+      const done = traversal!()
+      return { committed: done, finished: done }
+    })
+    vi.stubGlobal('window', {
+      history,
+      navigation: traversal && {
+        entries: () => [{ key: 'a' }, { key: 'b' }, { key: 'c' }],
+        currentEntry: { index: 2 },
+        traverseTo,
+      },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+      clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    })
+    return {
+      traverseTo,
+      moveTo: (key: string) => {
+        history.state = { key }
+      },
+      popstate: () => target.dispatchEvent(new Event('popstate')),
+    }
+  }
+
+  const aborted = () => Promise.reject(new Error('aborted'))
+
+  it('목표 항목이 있으면 traverseTo 만 하고 go·대안은 부르지 않는다', async () => {
+    const { traverseTo } = stubWindow(() => Promise.resolve())
+    const go = vi.fn()
+    const onStuck = vi.fn()
+    goInAppHistory(-1, go, onStuck)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(traverseTo).toHaveBeenCalledExactlyOnceWith('b')
+    expect(go).not.toHaveBeenCalled()
+    expect(onStuck).not.toHaveBeenCalled()
+  })
+
+  it('이동이 거절됐고 같은 위치면 대안을 부른다', async () => {
+    stubWindow(aborted)
+    const go = vi.fn()
+    const onStuck = vi.fn()
+    goInAppHistory(-1, go, onStuck)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onStuck).toHaveBeenCalledOnce()
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('이동이 거절됐어도 이미 다른 위치면 대안을 부르지 않는다', async () => {
+    const { moveTo } = stubWindow(aborted)
+    const onStuck = vi.fn()
+    goInAppHistory(-1, vi.fn(), onStuck)
+    moveTo('x')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onStuck).not.toHaveBeenCalled()
+  })
+
+  it('API 가 없으면 go 를 하고, 300ms 뒤에도 같은 위치면 대안을 부른다', () => {
+    stubWindow()
+    const go = vi.fn()
+    const onStuck = vi.fn()
+    goInAppHistory(-1, go, onStuck)
+    expect(go).toHaveBeenCalledExactlyOnceWith(-1)
+    vi.advanceTimersByTime(299)
+    expect(onStuck).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(onStuck).toHaveBeenCalledOnce()
+  })
+
+  it('API 가 없어도 popstate 가 오면 대안을 부르지 않는다', () => {
+    const { popstate } = stubWindow()
+    const onStuck = vi.fn()
+    goInAppHistory(-1, vi.fn(), onStuck)
+    popstate()
+    vi.advanceTimersByTime(300)
+    expect(onStuck).not.toHaveBeenCalled()
+  })
+
+  it('API 가 없고 기다리는 사이 다른 위치로 갔으면 대안을 부르지 않는다', () => {
+    const { moveTo } = stubWindow()
+    const onStuck = vi.fn()
+    goInAppHistory(-1, vi.fn(), onStuck)
+    moveTo('x')
+    vi.advanceTimersByTime(300)
+    expect(onStuck).not.toHaveBeenCalled()
   })
 })
