@@ -68,7 +68,7 @@ public class MailHostGuard {
       return UNKNOWN_HOST_MESSAGE;
     }
     for (InetAddress a : addresses) {
-      if (InternalAddresses.isInternal(a)) return INTERNAL_MESSAGE;
+      if (InternalAddresses.isUnsafeTarget(a)) return INTERNAL_MESSAGE;
     }
     return null;
   }

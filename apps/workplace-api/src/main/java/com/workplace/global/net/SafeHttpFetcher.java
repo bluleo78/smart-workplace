@@ -37,8 +37,9 @@ import org.apache.hc.core5.util.Timeout;
  * 한 곳에 모은다.
  *
  * <p>규칙: scheme http/https 만, 포트 80/443(또는 생략)만, {@code localhost}·{@code *.localhost} 거절, 호스트를 모든
- * IP 로 풀어 하나라도 {@link InternalAddresses#isInternal} 이면 거절(풀리지 않아도 거절 — fail-closed). 리다이렉트는 자동 추적하지
- * 않고 최대 3회 수동으로 따라가며 매 홉 같은 검사를 다시 한다. 연결·읽기 타임아웃 3초, 리다이렉트를 포함한 전체 5초, 본문은 호출자가 정한 상한을 넘으면 중단한다.
+ * IP 로 풀어 하나라도 {@link InternalAddresses#isUnsafeTarget} 이면 거절(풀리지 않아도 거절 — fail-closed). 리다이렉트는 자동
+ * 추적하지 않고 최대 3회 수동으로 따라가며 매 홉 같은 검사를 다시 한다. 연결·읽기 타임아웃 3초, 리다이렉트를 포함한 전체 5초, 본문은 호출자가 정한 상한을 넘으면
+ * 중단한다.
  *
  * <p>DNS 재바인딩 방지: 검사 시점과 연결 시점에 이름을 따로 풀면 그 사이 공격자 DNS 가 내부 IP 를 돌려줄 수 있다. JDK HttpClient 는 이름 해석을
  * 갈아끼울 수 없고 IP 로 직접 붙으면 TLS SNI·인증서 호스트 검증이 깨진다. 그래서 Apache HttpClient5 의 {@link DnsResolver} 를
@@ -301,7 +302,7 @@ public class SafeHttpFetcher {
     // localhost 이름은 checkUri 가 먼저 거르고, 그래도 여기 오면 루프백으로 풀려 아래 대역 검사에 걸린다.
     InetAddress[] addresses = resolver.resolve(host);
     if (addresses == null || addresses.length == 0) throw new UnknownHostException(host);
-    if (Arrays.stream(addresses).anyMatch(InternalAddresses::isInternal)
+    if (Arrays.stream(addresses).anyMatch(InternalAddresses::isUnsafeTarget)
         && !trustedHosts.contains(host)) {
       throw new BlockedAddressException(host);
     }

@@ -3,7 +3,7 @@
 // DNS 는 주입할 수 있게 해 테스트가 네트워크 없이 돈다. 거절 사유(reason)는 로그용 짧은 영어 코드다.
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
-import { mappedIpv4, parseV6, v4From } from '../clients/ipv6.js';
+import { isBlockedV6 } from '../clients/ipv6.js';
 import { cutEvidence, cutText, TOOL_RESULT_CUT_SUFFIX, TOOL_RESULT_MAX_CHARS } from './cut-text.js';
 import { oneLine } from './memory-block.js';
 
@@ -485,34 +485,13 @@ function isBlockedV4(ip: string): boolean {
 
 /**
  * 막는 IP 인가 — IPv4: 0/8·10/8·100.64/10·127/8·169.254/16·172.16/12·192.168/16·224 이상.
- * IPv6: ::/96(::·::1·IPv4 호환 ::a.b.c.d)·::ffff:0:x(SIIT)·64:ff9b::/96(NAT64 — 게이트웨이가 안의 IPv4 로 보내므로 사설 대역을 탈 수 있다)·
- * fc00::/7·fe80::/10·fec0::/10(옛 사이트 로컬)·ff00::/8(멀티캐스트). ::ffff:x 사상은 안의 IPv4 로 판정(점·16진 표기 모두). 그 밖 IPv6 은 공인으로 본다.
+ * IPv6 대역은 모델 서버 가드와 함께 쓰는 {@link isBlockedV6} 가 정한다.
  * IP 가 아닌 문자열은 안전하게 막는다.
  */
 export function isBlockedIp(ip: string): boolean {
   const kind = isIP(ip);
   if (kind === 4) return isBlockedV4(ip);
-  if (kind !== 6) return true;
-  const g = parseV6(ip);
-  if (!g) return true;
-  const mapped = mappedIpv4(g);
-  if (mapped) return isBlockedV4(mapped);
-  // ::/96 — :: 와 ::1, IPv4 호환(::a.b.c.d)까지 통째로 막는다(공인 IPv4 를 이 꼴로 쓸 일은 없다).
-  if (g.slice(0, 6).every((x) => x === 0)) return true;
-  // ::ffff:0:a.b.c.d(SIIT 변환 주소)도 안의 IPv4 를 가리키므로 막는다.
-  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true;
-  // 64:ff9b::/96 NAT64 — 안의 IPv4 가 사설이어도 게이트웨이를 거쳐 닿을 수 있어 통째로 막는다.
-  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true;
-  // 2002::/16 6to4 — 둘째·셋째 묶음이 안의 IPv4 다(2002:c0a8:0101:: = 192.168.1.1). 그 IPv4 로 판정한다.
-  if (g[0] === 0x2002) return isBlockedV4(v4From(g[1]!, g[2]!));
-  // 2001::/32 Teredo — 터널 뒤 주소를 가늠할 수 없어 통째로 막는다.
-  if (g[0] === 0x2001 && g[1] === 0) return true;
-  return (
-    (g[0]! & 0xfe00) === 0xfc00 || // fc00::/7
-    (g[0]! & 0xffc0) === 0xfe80 || // fe80::/10
-    (g[0]! & 0xffc0) === 0xfec0 || // fec0::/10
-    (g[0]! & 0xff00) === 0xff00 // ff00::/8
-  );
+  return kind === 6 ? isBlockedV6(ip, isBlockedV4) : true;
 }
 
 /** 사내 이름인가 — localhost·사내 접미사·점 없는 단일 이름. host 는 소문자·끝 점 제거 상태. */
