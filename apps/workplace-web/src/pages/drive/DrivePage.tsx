@@ -434,6 +434,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 목록 스크롤 영역 — 창 렌더링(DriveRowList)이 붙는 즉시 스크롤을 구독하게 상태로 든다(WP-3278).
   // 도착 강조도 이것을 기다린다: 캐시된 폴더로 새로 들어오면 첫 커밋에 강조 스크롤이 나고, 영역이 붙은 뒤의 「맨 위로」가 덮는다(WP-3293).
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
+  // 휴지통은 폴더 목록과 같은 스크롤 영역에 그려지므로 붙을 때 맨 위로 올린다(WP-3350). 안정적인 콜백이라 휴지통 재조회에는 움직이지 않는다. 공간별 key 로 다시 붙여 다른 공간의 휴지통으로 바로 가도 올라간다.
+  const scrollTrashToTop = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node) listScrollEl?.scrollTo({ top: 0 })
+    },
+    [listScrollEl],
+  )
   // 「드라이브에서 열기」 도착 강조(WP-1732) — ?highlight=<파일 id> 행을 잠시 강조하고 스크롤한 뒤 주소에서 지운다(뷰어는 열지 않는다).
   // 판정은 화면에 실제로 그린 행(거르기 뒤)으로, 캐시된 목록이면 재조회가 끝난 뒤에 한다(낡은 목록에 방금 옮긴 파일이 없을 수 있다).
   // 임베드(채널 파일 드로워)는 주소 규칙이 달라 판정하지 않는다(ready 거짓).
@@ -1786,7 +1793,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           </div>
         )}
         {trash != null ? (
-          <div data-testid="trash-view">
+          <div ref={scrollTrashToTop} key={validSid} data-testid="trash-view">
             <div className="mb-2 flex items-center justify-between">
               {/* 구역 머리는 level 2 헤딩 — 화면 낭독기의 제목 이동으로 찾게 한다(WP-3258). 전역 h2 스타일은 없어(preflight 초기화) 모양은 className 그대로다. */}
               <h2 className="text-sm text-muted-foreground">휴지통 ({trash.length})</h2>
