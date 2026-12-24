@@ -12,8 +12,8 @@ export type PushSyncResult = 'done' | 'retry'
 let disableCount = 0
 /** 켜기 횟수 — 끈 뒤 다시 켰으면 버려진 재등록이 구독을 해지하지 않는다 (WP-3359). */
 let enableCount = 0
-/** 서버로 나가 있는 재등록 요청 — 로그아웃의 삭제보다 늦게 처리되면 매핑이 되살아난다 (WP-3359). */
-let registering: Promise<void> | undefined
+/** 서버로 나가 있는 재등록 요청들 — 로그아웃의 삭제보다 늦게 처리되면 매핑이 되살아난다. 겹칠 수 있어 모두 모아 둔다 (WP-3359). */
+const registering = new Set<Promise<void>>()
 /** 로그아웃을 다른 탭에 알리는 저장 키 — 그 탭의 남은 재시도가 로그아웃한 계정으로 다시 등록하지 않게 한다 (WP-3359). */
 export const PUSH_LOGOUT_KEY = 'pushLoggedOutAt'
 
@@ -118,11 +118,12 @@ export async function syncPushOnLogin(isCancelled: () => boolean = () => false):
     if (created && disableCount !== startedAt && enableCount === enabledAt) await sub.unsubscribe().catch(() => undefined)
     const beforeRegister = abandoned()
     if (beforeRegister) return beforeRegister
-    registering = pushApi.subscribe(sub.toJSON())
+    const request = pushApi.subscribe(sub.toJSON())
+    registering.add(request)
     try {
-      await registering
+      await request
     } finally {
-      registering = undefined
+      registering.delete(request)
     }
     return abandoned() ?? 'done'
   } catch {
@@ -134,16 +135,20 @@ export async function syncPushOnLogin(isCancelled: () => boolean = () => false):
 /**
  * 로그아웃 직전 — 이 기기의 서버 매핑만 삭제.
  * 나가 있는 재등록이 있으면 끝난 뒤 한 번 더 지운다. 먼저 한 번 지워 두므로 그 요청이 멈춰도 삭제는 남는다 (WP-3359).
+ * isLogoutOver 가 참이면 삭제를 새로 보내지 않는다 — 로그아웃이 토큰을 비운 뒤의 삭제는 다음 사용자의 토큰으로 나가
+ * 그 사람의 등록을 지우거나, 401 로 로그인 화면을 다시 띄운다 (WP-3359).
  */
-export async function clearPushOnLogout(): Promise<void> {
+export async function clearPushOnLogout(isLogoutOver: () => boolean = () => false): Promise<void> {
   writeStored(PUSH_LOGOUT_KEY, String(Date.now()))
-  const pending = registering
+  const pending = [...registering]
   try {
     const sub = await currentSubscription()
-    if (!sub) return
-    await pushApi.unsubscribe(sub.endpoint)
-    if (!pending) return
-    await pending.catch(() => undefined)
+    if (!sub || isLogoutOver()) return
+    // 첫 삭제의 실패는 따로 삼킨다 — 나가 있는 재등록 뒤의 삭제는 그래도 해야 한다 (WP-3359).
+    await pushApi.unsubscribe(sub.endpoint).catch(() => undefined)
+    if (pending.length === 0) return
+    await Promise.allSettled(pending)
+    if (isLogoutOver()) return
     await pushApi.unsubscribe(sub.endpoint)
   } catch {
     // 로그아웃을 막지 않는다
