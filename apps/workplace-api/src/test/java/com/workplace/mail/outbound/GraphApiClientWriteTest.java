@@ -3,17 +3,13 @@ package com.workplace.mail.outbound;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import com.workplace.mail.config.M365GraphProperties;
 import com.workplace.mail.exception.MailSendException;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -31,16 +27,9 @@ class GraphApiClientWriteTest {
   // M365GraphProperties 는 record — 테스트에서는 null 필드로 인스턴스 생성(네트워크 미호출이므로 무방)
   private final M365GraphProperties props = new M365GraphProperties(null, null, null, null);
 
-  /** 지정 상태코드·바디를 반환하는 HttpResponse 스텁 — 바디는 쓰기면 문자열, 조회(get)면 스트림이다(WP-3441). */
-  @SuppressWarnings("unchecked")
-  private HttpClient clientReturning(int status, Object body) throws Exception {
-    HttpResponse<Object> resp = mock(HttpResponse.class);
-    doReturn(status).when(resp).statusCode();
-    doReturn(body).when(resp).body();
-    HttpClient http = mock(HttpClient.class);
-    // send() 는 제네릭 반환형이라 타입 추론을 위해 doReturn 사용
-    doReturn(resp).when(http).send(any(), any());
-    return http;
+  /** 지정 상태코드·바디를 반환하는 HttpResponse 스텁. */
+  private HttpClient clientReturning(int status, String body) throws Exception {
+    return StubHttp.returning(status, body);
   }
 
   record CreatedId(String id) {}
@@ -306,12 +295,7 @@ class GraphApiClientWriteTest {
   /** 초안의 실제 internetMessageId 조회 — $select 로 그 필드만 읽는다(WP-574). */
   @Test
   void getInternetMessageId_selectsField() throws Exception {
-    HttpClient http =
-        clientReturning(
-            200,
-            new ByteArrayInputStream(
-                "{\"internetMessageId\":\"<y@prod.outlook.com>\"}"
-                    .getBytes(StandardCharsets.UTF_8)));
+    HttpClient http = clientReturning(200, "{\"internetMessageId\":\"<y@prod.outlook.com>\"}");
     GraphApiClient api =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 

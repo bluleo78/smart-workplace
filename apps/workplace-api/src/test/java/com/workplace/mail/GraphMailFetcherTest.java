@@ -6,6 +6,8 @@ import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 import com.workplace.global.security.EncryptionService;
@@ -13,6 +15,8 @@ import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.dto.MailSecurity;
 import com.workplace.mail.dto.MailSyncResult;
+import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailFolderRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
@@ -25,9 +29,11 @@ import com.workplace.mail.service.graph.GraphMessage.Recipient;
 import com.workplace.mail.service.graph.GraphMessageMapper;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -599,6 +605,42 @@ class GraphMailFetcherTest extends ExternalClientMockedTestBase {
     assertThat(r.sentSaved()).isZero();
     assertThat(messageRepo.findByProviderId(accountId, inboxId(accountId), "I1")).isPresent();
     assertThat(folderRepo.getDeltaLink(sentItems.id())).isEmpty();
+  }
+
+  /** WP-3441: 네트워크 오류·중단·일시 오류 응답은 커서 탓이 아니므로 보낸편지함 커서를 그대로 둔다 — 지우면 그사이 서버에서 지운 메일이 앱에 남는다. */
+  @Test
+  void fetchNewMessages_sentItemsTransientFailure_keepsSentCursor() {
+    assertThat(sentCursorAfter(new MailSyncException("네트워크 오류", new IOException("timeout"))))
+        .contains("SENT_CURSOR");
+    assertThat(sentCursorAfter(new MailSyncException("중단됨", new InterruptedException())))
+        .contains("SENT_CURSOR");
+    assertThat(sentCursorAfter(new GraphHttpException(429))).contains("SENT_CURSOR");
+    assertThat(sentCursorAfter(new GraphHttpException(503))).contains("SENT_CURSOR");
+  }
+
+  /** WP-3441: 다시 해도 같은 오류 응답(400)이면 지금처럼 커서를 지워 다음 동기화가 첫 범위부터 다시 시작한다. */
+  @Test
+  void fetchNewMessages_sentItemsPermanentFailure_resetsSentCursor() {
+    assertThat(sentCursorAfter(new GraphHttpException(400))).isEmpty();
+  }
+
+  /** 새 계정의 보낸편지함 delta 가 failure 로 실패한 뒤 남은 커서. */
+  private Optional<String> sentCursorAfter(RuntimeException failure) {
+    long userId = TestFixtures.createHuman(dsl);
+    long accountId = seedGraphAccount(userId);
+    when(graphTokenService.getAccessToken(userId, accountId)).thenReturn("FAKE_TOKEN");
+    var sentItems = folderRepo.ensureServerSentFolder(accountId, "sentitems").orElseThrow();
+    folderRepo.setDeltaLink(sentItems.id(), "SENT_CURSOR");
+    doReturn(new GraphDeltaPage(List.of(), null, "INBOX_DELTA"))
+        .when(graphApiClient)
+        .get(eq("FAKE_TOKEN"), any(String.class), eq(GraphDeltaPage.class));
+    doThrow(failure)
+        .when(graphApiClient)
+        .get(eq("FAKE_TOKEN"), eq("SENT_CURSOR"), eq(GraphDeltaPage.class));
+
+    graphMailFetcher.fetchNewMessages(userId, accountId, accountOf(accountId));
+
+    return folderRepo.getDeltaLink(sentItems.id());
   }
 
   /** WP-2030: 확장 속성 목록을 실은 delta 항목 — 기밀 판정 재료(PidTagSensitivity). */

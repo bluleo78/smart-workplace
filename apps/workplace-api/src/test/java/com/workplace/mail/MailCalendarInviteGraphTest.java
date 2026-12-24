@@ -14,6 +14,7 @@ import com.workplace.calendar.service.CalendarService;
 import com.workplace.mail.dto.BodyTarget;
 import com.workplace.mail.dto.CalendarInvite;
 import com.workplace.mail.dto.ParsedMessage;
+import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphCalendarClient;
@@ -236,13 +237,29 @@ class MailCalendarInviteGraphTest extends ExternalClientMockedTestBase {
     assertThat(messageService.get(user, id, false).calendarInvite()).isNotNull();
   }
 
-  /** 초대 원문 조회가 Graph 오류 응답이면 초대 없이 적재를 마친다. */
+  /** 초대 원문 조회가 일시 오류 응답이면 초대 없음으로 확정하지 않고, 다시 부르면 초대가 기록된다. */
+  @Test
+  void inviteMimeTransientResponse_retriesLater() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = MailTestSupport.seedGraphAccount(dsl, user);
+    long id = seedGraphMessage(accountId, "G-429");
+    stubMeetingMessageFailingOnce("G-429", new GraphHttpException(429));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, id).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(user, target, null)).isFalse();
+    assertThat(messageRepo.findBodyTarget(accountId, id).orElseThrow().bodyFetchedAt()).isNull();
+
+    assertThat(graphBodyLoader.loadBody(user, target, null)).isTrue();
+    assertThat(messageService.get(user, id, false).calendarInvite()).isNotNull();
+  }
+
+  /** 초대 원문 조회가 다시 해도 같은 Graph 오류 응답(403)이면 초대 없이 적재를 마친다. */
   @Test
   void inviteMimeErrorResponse_completesWithoutInvite() throws Exception {
     long user = TestFixtures.createHuman(dsl);
     long accountId = MailTestSupport.seedGraphAccount(dsl, user);
     long id = seedGraphMessage(accountId, "G-ERR");
-    stubMeetingMessageFailingOnce("G-ERR", new MailSyncException("Graph API 호출 실패: 500"));
+    stubMeetingMessageFailingOnce("G-ERR", new GraphHttpException(403));
     BodyTarget target = messageRepo.findBodyTarget(accountId, id).orElseThrow();
 
     assertThat(graphBodyLoader.loadBody(user, target, null)).isTrue();

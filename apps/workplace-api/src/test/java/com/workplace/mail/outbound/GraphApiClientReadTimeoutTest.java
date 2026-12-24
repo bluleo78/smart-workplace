@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,11 +92,11 @@ class GraphApiClientReadTimeoutTest {
   }
 
   @Test
-  @DisplayName("get: 오류 응답의 본문이 멈춰도 끝난다")
-  void get_finishes_when_error_body_stalls() {
-    String url = serve(ex -> stallAfter(ex, 500, "{\"error\":"));
+  @DisplayName("get: 오류 응답의 본문이 멈춰도 받은 상태를 알린다")
+  void get_keeps_status_when_error_body_stalls() {
+    String url = serve(ex -> stallAfter(ex, 401, "{\"error\":"));
 
-    assertNetworkError(() -> client.get("at", url, Map.class));
+    assertStatus(401, () -> client.get("at", url, Map.class));
   }
 
   @Test
@@ -130,11 +131,24 @@ class GraphApiClientReadTimeoutTest {
   @Test
   @DisplayName("get: 본문을 읽다가 중단되면 네트워크 오류가 아니라 중단으로 알리고 중단 표시를 남긴다")
   void get_reports_interruption_while_reading_body() {
+    assertInterrupted(200, (slow, url) -> slow.get("at", url, Map.class));
+  }
+
+  @Test
+  @DisplayName("get·openStream: 오류 응답의 본문을 읽다가 중단되면 상태가 아니라 중단으로 알린다")
+  void reports_interruption_while_reading_error_body() {
+    assertInterrupted(401, (slow, url) -> slow.get("at", url, Map.class));
+    server.removeContext("/r");
+    assertInterrupted(401, (slow, url) -> slow.openStream("at", url));
+  }
+
+  /** 본문을 읽는 도중 이 스레드를 중단시켜, 중단으로 끝나고 중단 표시가 남는지 본다. */
+  private void assertInterrupted(int status, BiConsumer<GraphApiClient, String> call) {
     Thread reader = Thread.currentThread();
     String url =
         serve(
             ex -> {
-              ex.sendResponseHeaders(200, 0);
+              ex.sendResponseHeaders(status, 0);
               ex.getResponseBody().write('{');
               ex.getResponseBody().flush();
               // 읽는 쪽이 본문 대기에 들어간 뒤 중단시킨다
@@ -149,7 +163,7 @@ class GraphApiClientReadTimeoutTest {
     GraphApiClient slow = clientWith(Duration.ofSeconds(30));
 
     try {
-      assertThatThrownBy(() -> slow.get("at", url, Map.class))
+      assertThatThrownBy(() -> call.accept(slow, url))
           .isInstanceOf(MailSyncException.class)
           .hasMessage("Graph API 요청이 중단됨");
       assertThat(reader.isInterrupted()).isTrue();
@@ -191,6 +205,19 @@ class GraphApiClientReadTimeoutTest {
   }
 
   @Test
+  @DisplayName("getBytes: 오류 응답은 상태를 담는다")
+  void getBytes_keeps_status() {
+    String url =
+        serve(
+            ex -> {
+              ex.sendResponseHeaders(429, -1);
+              ex.close();
+            });
+
+    assertStatus(429, () -> client.getBytes("at", url));
+  }
+
+  @Test
   @DisplayName("getBytes: 조각이 계속 오면 제한보다 오래 걸려도 받는다")
   void getBytes_reads_whole_body_while_chunks_keep_arriving() {
     byte[] body = KOREAN_JSON.getBytes(StandardCharsets.UTF_8);
@@ -208,11 +235,11 @@ class GraphApiClientReadTimeoutTest {
   }
 
   @Test
-  @DisplayName("openStream: 오류 응답의 본문이 멈춰도 끝난다")
-  void openStream_finishes_when_error_body_stalls() {
-    String url = serve(ex -> stallAfter(ex, 500, "{\"error\":"));
+  @DisplayName("openStream: 오류 응답의 본문이 멈춰도 받은 상태를 알린다")
+  void openStream_keeps_status_when_error_body_stalls() {
+    String url = serve(ex -> stallAfter(ex, 410, "{\"error\":"));
 
-    assertNetworkError(() -> client.openStream("at", url));
+    assertStatus(410, () -> client.openStream("at", url));
   }
 
   @Test
@@ -249,6 +276,16 @@ class GraphApiClientReadTimeoutTest {
                 .isInstanceOf(MailSyncException.class)
                 .isNotInstanceOf(GraphHttpException.class)
                 .hasMessage("Graph API 네트워크 오류"));
+  }
+
+  /** 본문이 멈춰도 받은 상태가 예외에 실리는지 본다. */
+  private static void assertStatus(int status, ThrowingCallable call) {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () ->
+            assertThatThrownBy(call)
+                .isInstanceOfSatisfying(
+                    GraphHttpException.class, e -> assertThat(e.status()).isEqualTo(status)));
   }
 
   /** 처리기를 붙이고 그 절대 주소를 돌려준다. */

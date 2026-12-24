@@ -161,7 +161,7 @@ public class GraphMailFetcher implements MailFetcher {
    * 시작한다 — 경계 (synced_since)가 있으면 그 경계부터(WP-965 — 이어 받은 옛 보낸 메일의 읽음·삭제도 delta 로 받게, 메일함과 같다), 없으면
    * 최근 {@value #SENT_INITIAL_WINDOW_DAYS}일로 시작하고 그 시작을 경계로 기록한다(이전 메일 더 가져오기가 그 앞부터 잇는다). 실패는 경고 로그
    * 후 null — 만료된 deltaLink(410 등)로 매번 같은 실패를 되풀이하지 않게 커서를 지워 다음 동기화가 첫 범위부터 다시 시작한다(이미 있는 메일은
-   * UPSERT 라 중복되지 않는다).
+   * UPSERT 라 중복되지 않는다). 네트워크 오류(멈춤 포함)·중단·일시 오류 응답이면 커서를 둔다(WP-3441) — 지우면 그사이 서버에서 지운 메일이 앱에 남는다.
    */
   private MailSyncResult syncSent(long accountId, String token) {
     // WP-2625 2회차: 보낸편지함 커서를 쓰는 다른 동기화(보낸 메일 삭제의 사전 동기화)가 있으면 기다리지 않고 이번 단계는 건너뛴다(다음 동기화가 이어 받는다)
@@ -176,8 +176,9 @@ public class GraphMailFetcher implements MailFetcher {
             return syncSentOrThrow(accountId, folderId, token);
           } catch (Exception e) {
             log.warn("M365 보낸편지함 동기화 실패(받은편지함은 완료): accountId={} {}", accountId, e.toString());
-            // 정기 동기화만 실패한 커서를 지운다 — 만료된 deltaLink 로 같은 실패를 되풀이하지 않게(실패 종류를 가리지 않는 기존 동작)
-            if (sentFolderId != null) {
+            // 정기 동기화만 실패한 커서를 지운다 — 만료된 deltaLink 로 같은 실패를 되풀이하지 않게. 다시 하면 풀릴 실패는 커서 탓이 아니라 둔다
+            boolean keepCursor = e instanceof MailSyncException sync && sync.isTransient();
+            if (sentFolderId != null && !keepCursor) {
               long folderId = sentFolderId;
               txTemplate.executeWithoutResult(s -> folderRepo.setDeltaLink(folderId, null));
             }

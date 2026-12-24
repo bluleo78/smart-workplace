@@ -917,13 +917,35 @@ class GraphBodyLoaderTest extends IntegrationTestBase {
     assertThat(fetchedAtOf(accountId, messageId)).isNull();
   }
 
-  /** 첨부 목록 조회가 Graph 오류 응답이면 첨부 없음으로 흡수하고 적재를 마친다. */
+  /** 첨부 목록 조회가 일시 오류 응답(429·503)이면 첨부 없음으로 확정하지 않고 다음에 다시 받는다. */
+  @Test
+  void loadBody_attachmentListTransientResponse_retriesLater() {
+    long userId = TestFixtures.createHuman(dsl);
+    long accountId = seedGraphAccount(userId, "TEST_AT");
+    for (int status : new int[] {429, 503}) {
+      String pmid = "G63-" + status;
+      long messageId = seedGraphMessage(accountId, pmid);
+      stubAttachmentListFailingOnce(
+          pmid, new com.workplace.mail.exception.GraphHttpException(status));
+      BodyTarget target = messageRepo.findBodyTarget(accountId, messageId).orElseThrow();
+
+      assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isFalse();
+      assertThat(fetchedAtOf(accountId, messageId)).isNull();
+
+      assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isTrue();
+      assertThat(messageRepo.findDetailByIdAndUser(userId, messageId).orElseThrow().attachments())
+          .extracting("filename")
+          .containsExactly("a.pdf");
+    }
+  }
+
+  /** 첨부 목록 조회가 다시 해도 같은 Graph 오류 응답(403)이면 첨부 없음으로 흡수하고 적재를 마친다. */
   @Test
   void loadBody_attachmentListErrorResponse_completesWithoutAttachments() {
     long userId = TestFixtures.createHuman(dsl);
     long accountId = seedGraphAccount(userId, "TEST_AT");
     long messageId = seedGraphMessage(accountId, "G61");
-    stubAttachmentListFailingOnce("G61", new com.workplace.mail.exception.GraphHttpException(500));
+    stubAttachmentListFailingOnce("G61", new com.workplace.mail.exception.GraphHttpException(403));
     BodyTarget target = messageRepo.findBodyTarget(accountId, messageId).orElseThrow();
 
     assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isTrue();

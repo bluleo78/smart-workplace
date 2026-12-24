@@ -19,7 +19,6 @@ import com.workplace.mail.util.MailerHeaders;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,8 +44,8 @@ import org.springframework.stereotype.Service;
  *   <li>bodyPreview: 스니펫(최대 255자, Graph 응답 그대로 사용).
  *   <li>첨부 메타: GET /me/messages/{id}/attachments?$select=id,name,contentType,size,isInline. 본문이
  *       cid: 를 참조하면 인라인 첨부만 단건 조회해 Content-ID 저장(WP-68).
- *   <li>첨부 목록·일정 원문 조회의 Graph 오류 응답과 해석 실패는 best-effort 로 삼킨다(로그만, 토큰 평문 미출력). 네트워크 오류(멈춤 포함)와 중단은
- *       「첨부 없음·초대 없음」으로 확정하지 않고 적재 실패로 두어 다음에 다시 받는다(WP-3441).
+ *   <li>첨부 목록·일정 원문 조회의 Graph 오류 응답과 해석 실패는 best-effort 로 삼킨다(로그만, 토큰 평문 미출력). 네트워크 오류(멈춤 포함)·중단·일시
+ *       오류 응답(429·503 등)은 「첨부 없음·초대 없음」으로 확정하지 않고 적재 실패로 두어 다음에 다시 받는다(WP-3441).
  * </ul>
  */
 @Slf4j
@@ -194,7 +193,7 @@ public class GraphBodyLoader implements MailBodyLoader {
 
   /**
    * Graph 첨부 메타를 조회한다(DB 쓰기 없음 — 삽입은 {@link EmailAttachmentRepository#insertAll}). Graph 오류 응답·해석
-   * 실패는 best-effort 로 빈 목록이고, 목록 조회의 네트워크 오류·중단은 그대로 던진다(WP-3441 — 호출부가 다음에 다시 받게).
+   * 실패는 best-effort 로 빈 목록이고, 목록 조회의 네트워크 오류·중단·일시 오류 응답은 그대로 던진다(WP-3441 — 호출부가 다음에 다시 받게).
    *
    * <p>GET /me/messages/{id}/attachments?$select=id,name,contentType,size,isInline —
    * 바이너리(contentBytes) 는 요청하지 않는다(메타만). id 를 provider_attachment_id 로 저장해 다운로드 시 ordinal 의존 없이 직접
@@ -236,7 +235,7 @@ public class GraphBodyLoader implements MailBodyLoader {
       }
       return result;
     } catch (Exception e) {
-      rethrowIfCutOff(e);
+      rethrowIfTransient(e);
       // 첨부 메타 조회 실패는 best-effort — 본문 적재는 계속(첨부 없음으로 처리)
       log.warn("Graph 첨부 메타 조회 실패 (messageId={}): {}", messageId, e.toString());
       return List.of();
@@ -271,7 +270,7 @@ public class GraphBodyLoader implements MailBodyLoader {
    * WP-986: 메시지 원문 MIME({@code /me/messages/{id}/$value})에서 iCalendar 원문을 꺼낸다. Graph 의 eventMessage
    * JSON 에는 SEQUENCE·METHOD 가 없어(옛 초대·취소 판정 재료) IMAP 과 같은 iCalendar 를 읽으려고 원문을 받는다 — 일정 메일에만 한 번 더
    * 부른다. 같은 원문의 From·Sender 주소도 함께 돌려준다(주최자가 보낸 메일인지 판정 — IMAP 과 같은 규칙). Graph 오류 응답·해석 실패는 초대 없음으로
-   * 흡수하고(본문 적재는 계속), 네트워크 오류·중단은 그대로 던진다(WP-3441).
+   * 흡수하고(본문 적재는 계속), 네트워크 오류·중단·일시 오류 응답은 그대로 던진다(WP-3441).
    */
   CalendarMailPart fetchCalendarPart(String accessToken, String providerMessageId, long messageId) {
     try {
@@ -284,20 +283,18 @@ public class GraphBodyLoader implements MailBodyLoader {
           new MimeMessage(Session.getInstance(new Properties()), new ByteArrayInputStream(mime));
       return parser.extractCalendarPartQuietly(msg);
     } catch (Exception e) {
-      rethrowIfCutOff(e);
+      rethrowIfTransient(e);
       log.warn("Graph 일정 메일 원문 조회 실패 — 초대 카드 없이 둔다 (messageId={}): {}", messageId, e.toString());
       return new CalendarMailPart(null, List.of());
     }
   }
 
   /**
-   * WP-3441: 네트워크 오류(멈춤 포함)나 스레드 중단이면 다시 던진다. 일시적인 끊김을 빈 결과로 적재하면 적재 완료로 표시돼 첨부·초대를 영영 다시 받지 않는다.
-   * 클라이언트는 이 둘을 원인이 IOException·InterruptedException 인 {@link MailSyncException} 으로 알린다.
+   * WP-3441: 네트워크 오류(멈춤 포함)·스레드 중단·일시 오류 응답(429·503 등)이면 다시 던진다. 일시적인 실패를 빈 결과로 적재하면 적재 완료로 표시돼
+   * 첨부·초대를 영영 다시 받지 않는다.
    */
-  private static void rethrowIfCutOff(Exception e) {
-    if (e instanceof MailSyncException sync
-        && (sync.getCause() instanceof IOException
-            || sync.getCause() instanceof InterruptedException)) {
+  private static void rethrowIfTransient(Exception e) {
+    if (e instanceof MailSyncException sync && sync.isTransient()) {
       throw sync;
     }
   }

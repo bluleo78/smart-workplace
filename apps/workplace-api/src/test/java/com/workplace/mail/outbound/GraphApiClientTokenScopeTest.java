@@ -46,14 +46,8 @@ class GraphApiClientTokenScopeTest {
   }
 
   /** 지정 상태·바디를 돌려주는 문자열 응답 스텁 클라이언트. */
-  @SuppressWarnings("unchecked")
   private HttpClient stringClient(int status, String body) throws Exception {
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    doReturn(status).when(resp).statusCode();
-    doReturn(body).when(resp).body();
-    HttpClient http = mock(HttpClient.class);
-    doReturn(resp).when(http).send(any(), any());
-    return http;
+    return StubHttp.returning(status, body);
   }
 
   @SuppressWarnings("unchecked")
