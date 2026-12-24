@@ -27,6 +27,7 @@ import { driveFileItem, driveViewerKey, parseViewerKey } from '@/components/view
 import { ViewerNotFound } from '@/components/viewer/ViewerNotFound'
 import type { ViewerStar } from '@/components/viewer/ViewerStarButton'
 import { useSetDriveStar, useStarredDriveItems } from '@/hooks/queries/useDriveStars'
+import { useFetchAllPages } from '@/hooks/queries/useFetchAllPages'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
 import { DRIVE_MISSING_ORIGINAL_MESSAGE } from '@/lib/driveRowActions'
@@ -82,12 +83,16 @@ export function DriveStarredView() {
     list: viewerFiles,
     toItem: driveFileItem,
     currentKey: previewId != null ? driveViewerKey(previewId) : null,
-    ready: query.isSuccess || query.isError,
+    // 남은 묶음이 없을 때만 「찾을 수 없음」으로 판정한다 — 아직 안 받은 묶음에 있을 수 있다(WP-3407).
+    // 다음 묶음을 받다 실패한 것도 「없음」이 아니다 — 안내로 덮지 않고 목록 끝의 「다시 시도」로 이어 받게 한다.
+    ready: !query.isPending && !query.hasNextPage,
     openKey: (key) => {
       const parsed = parseViewerKey(key)
       if (parsed?.kind === 'drive') previewParam.open(String(parsed.id))
     },
   })
+  // 주소로 연 파일이 받은 묶음에 없으면 찾을 때까지 이어 받는다 — 뒤쪽 파일을 연 채 새로 고쳐도 보기 창이 다시 열린다(WP-3407).
+  useFetchAllPages(query, previewId != null && viewer.bundle == null)
 
   /**
    * 별표 넣기·빼기 — 실패하면 훅이 캐시를 되돌리고 알린다. 빼기에 성공하면 토스트 「별표 뺌」에 「되돌리기」를 단다.

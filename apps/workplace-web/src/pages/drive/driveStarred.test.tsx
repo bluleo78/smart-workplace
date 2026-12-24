@@ -55,6 +55,9 @@ const folderItem: DriveStarredItem = {
 
 const otherFile: DriveStarredItem = { ...fileItem, id: 71, name: '예산.txt', fileId: 971 }
 
+/** 주소의 파일이 별표 목록에 없을 때의 안내 문구. */
+const NOT_FOUND = '별표를 뺐거나 더 이상 볼 수 없는 파일입니다.'
+
 /** 「별표」 목록 서버 — GET 은 지금 별표(커서로 나눠), PUT·DELETE 는 본문을 모으고 상태를 바꾼다. pageSize 로 한 페이지 크기를 정한다. */
 function starredServer(initial: DriveStarredItem[], { pageSize = 50 } = {}) {
   const all = [...initial]
@@ -142,6 +145,72 @@ describe('「별표」 목록', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  test('아직 안 받은 묶음의 파일을 주소로 열면 「찾을 수 없음」 없이 이어 받아 보기 창을 열고, 찾으면 멈춘다', async () => {
+    const files = [70, 71, 72, 73].map((id) => ({ ...fileItem, id, name: `파일${id}.txt`, fileId: 900 + id }))
+    const { handlers, state } = starredServer(files, { pageSize: 1 })
+    const hold = gate()
+    renderScreen(<DriveStarredView />, {
+      path: '/drive/starred?preview=72',
+      handlers: [
+        // 둘째 묶음을 붙들어, 받는 동안 성급한 안내가 뜨지 않는지 본다.
+        http.get(`${API}/starred`, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('cursor') === '1') await hold.promise
+          return undefined
+        }),
+        http.get(`${API}/files/72/content`, () => new HttpResponse('본문', { headers: { 'Content-Type': 'text/plain' } })),
+        ...fileSideHandlers(72),
+        ...handlers,
+      ],
+    })
+    expect(await screen.findByTestId('drive-starred-row-file-70')).toBeInTheDocument()
+    await act(async () => { await delay(50) })
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+
+    await act(async () => { hold.release() })
+    const dialog = await screen.findByRole('dialog')
+    // 이름은 줄임표 처리로 여러 요소에 나뉘어 그려진다
+    expect(dialog).toHaveTextContent('파일72.txt')
+    await act(async () => { await delay(50) })
+    expect(state.cursors).toEqual([null, '1', '2'])
+  })
+
+  test('주소의 파일이 끝 묶음까지 없으면 그때 「찾을 수 없음」을 알린다', async () => {
+    const { handlers, state } = starredServer([fileItem, otherFile, folderItem], { pageSize: 1 })
+    renderScreen(<DriveStarredView />, { path: '/drive/starred?preview=999', handlers })
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(state.cursors).toEqual([null, '1', '2'])
+  })
+
+  test('이어 받다 실패하면 「찾을 수 없음」이라 하지 않고, 목록 끝에서 다시 시도하면 보기 창을 연다', async () => {
+    const { handlers } = starredServer([fileItem, otherFile], { pageSize: 1 })
+    let failed = false
+    const { user } = renderScreen(<DriveStarredView />, {
+      path: '/drive/starred?preview=71',
+      handlers: [
+        http.get(`${API}/starred`, ({ request }) => {
+          if (failed || !new URL(request.url).searchParams.has('cursor')) return undefined
+          failed = true
+          return new HttpResponse(null, { status: 500 })
+        }),
+        http.get(`${API}/files/71/content`, () => new HttpResponse('본문', { headers: { 'Content-Type': 'text/plain' } })),
+        ...fileSideHandlers(71),
+        ...handlers,
+      ],
+    })
+    const retry = await screen.findByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+    await user.click(retry)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('예산.txt')
+  })
+
+  test('보기 창을 열지 않으면 나머지 묶음을 미리 받지 않는다', async () => {
+    const { handlers, state } = starredServer([fileItem, otherFile], { pageSize: 1 })
+    renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
+    expect(await screen.findByTestId('drive-starred-row-file-70')).toBeInTheDocument()
+    await act(async () => { await delay(50) })
+    expect(state.cursors).toEqual([null])
   })
 
   test('별표 단추로 빼면 DELETE 하고 행이 빠지며, 「되돌리기」는 그 항목을 다시 넣는다', async () => {
