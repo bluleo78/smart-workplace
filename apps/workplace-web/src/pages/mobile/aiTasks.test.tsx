@@ -3,7 +3,7 @@
 // 브라우저 없이 판정되므로 e2e/pages/mobile/ai-tasks.spec.ts 에서 옮겼다.
 // 메타 줄 잘림·칩 줄 가로 스크롤(@layout)과 대표 행 구조(@wiring)는 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 AI 위임 작업 화면 컴포넌트만 renderScreen 으로 띄운다(WP-1002).
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -154,5 +154,21 @@ describe('모바일 AI 위임 작업', () => {
     expect(within(card).getByTestId('ai-agent-11-lead')).toHaveTextContent('AI별로 보고 싶다')
     expect(within(card).getByTestId('ai-agent-11-work-WP-1090')).toBeInTheDocument()
     expect(within(card).getByTestId('ai-agent-11-slots')).toHaveTextContent('1/5')
+  })
+
+  // WP-3423: 30초 갱신으로 링크가 사라지면 초점이 body 로 떨어지지 않고 그 AI 의 카드에 남는다.
+  test('마지막 일이 끝나면 그 AI 의 카드에 초점이 간다', async () => {
+    let roster = [createAiAgentStatus(11, 'AI 개발자1', { works: [createAiAgentWork({ number: 1090, title: '초점 유지' })] })]
+    const view = renderScreen(<AiDelegatedTasksPage />, {
+      path: '/me/ai-tasks?view=agents',
+      handlers: [http.get('/api/v1/me/ai-agents', () => HttpResponse.json(createAiAgentsResponse(roster)))],
+    })
+    const card = await screen.findByTestId('ai-agent-11')
+    const link = within(screen.getByTestId('ai-agent-11-lead')).getByRole('link')
+    act(() => link.focus())
+    roster = [createAiAgentStatus(11, 'AI 개발자1')]
+    await act(async () => void (await view.queryClient.invalidateQueries()))
+    await waitFor(() => expect(link).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(card))
   })
 })

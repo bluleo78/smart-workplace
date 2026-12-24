@@ -263,6 +263,8 @@ describe('메시지 목록 키보드 이동', () => {
     await mount()
     act(() => focusRow(row(1)))
     focus(screen.getByRole('button', { name: '뒤' }))
+    // focusRow 의 tabindex 정리는 마이크로태스크 뒤다 — 그 뒤에도 정지점이 남아야 한다(WP-3423).
+    await act(async () => {})
     expect(stops()).toEqual([1])
   })
 

@@ -30,6 +30,12 @@ function rowsOf(list: HTMLElement, rowSelector: string): HTMLElement[] {
   return Array.from(list.querySelectorAll<HTMLElement>(rowSelector));
 }
 
+/** 지금 그 요소가 있는 행과 자리. */
+function snapshot(list: HTMLElement, el: HTMLElement, rowSelector: string): LastFocus {
+  const row = el.closest<HTMLElement>(rowSelector);
+  return { el, row, index: row ? rowsOf(list, rowSelector).indexOf(row) : -1 };
+}
+
 /**
  * 포커스가 갈 곳을 잃었는지 — body, 지워진 요소(브라우저가 body 로 돌리는 처리를 다음 렌더링 단계로 미루면 커밋 직후에는
  * 지워진 요소가 activeElement 로 남는다), 또는 목록을 담은 바깥 컨테이너(이슈 채팅 드로어: Radix 대화상자는 안의 포커스된 요소가
@@ -43,11 +49,21 @@ function focusLost(list: HTMLElement): boolean {
 /**
  * 탭 순서에 없는 행(·보드 열 같은 컨테이너)에 포커스를 준다 — 그동안만 tabindex=-1 을 달고 떠나면 뗀다(늘 달아 두면 빈 곳 클릭이
  * 그 요소를 포커스해 키보드 단축키 판정 등 body 포커스를 전제로 한 동작이 달라진다).
+ * blur 를 받자마자 떼지 않고 마이크로태스크 뒤에 정말 떠났는지 본다 — Chromium 은 React 가 초점 둔 행을 DOM 에서 옮길 때도
+ * blur 를 낸다. 그때 바로 떼면 React 가 초점을 되돌리지 못해 body 로 떨어진다(WP-3423).
  */
 export function focusRow(row: HTMLElement) {
   if (!row.hasAttribute('tabindex')) {
     row.setAttribute('tabindex', '-1');
-    row.addEventListener('blur', () => row.removeAttribute('tabindex'), { once: true });
+    const onBlur = () => {
+      queueMicrotask(() => {
+        if (document.activeElement === row) return;
+        row.removeEventListener('blur', onBlur);
+        // 그사이 다른 쪽(채팅 로빙 정지점의 tabindex=0)이 값을 바꿨으면 그쪽 것이니 두고 간다.
+        if (row.getAttribute('tabindex') === '-1') row.removeAttribute('tabindex');
+      });
+    };
+    row.addEventListener('blur', onBlur);
   }
   row.focus({ preventScroll: true });
 }
@@ -60,6 +76,8 @@ export function focusRow(row: HTMLElement) {
  * - 남은 행이 없으면 fallback(예: 작성 입력칸)으로 옮긴다.
  * rowTarget 은 효과 의존성이라 안정된 참조(모듈 수준 함수 또는 useCallback)로 넘긴다 — 렌더마다 새로 만들면 효과가 매번 다시 돈다.
  * rowTarget 을 주면 행 대신 그 안의 요소(예: 이름 링크)로 옮긴다 — 행 자체는 탭 순서에 없고 키보드 진입점이 행 안 링크인 목록용(WP-2577).
+ * forgetOnPointer 를 켜면 기억한 컨트롤 밖을 누르는 순간 잊는다 — 빈 곳을 누르면 초점이 body 로 가 지워진 것과 구분되지 않아서다(WP-3423).
+ * 사용자가 지우지 않아도 주기 갱신으로 행이 빠지는 목록용이고, 메뉴·확인창을 눌러 지우는 목록은 켜지 않는다(누르는 순간 잊어 복구하지 못한다).
  * 목록 요소는 상태로 들고 있다 — 빈 목록이면 다른 화면을 그리다 첫 메시지가 오면 목록을 그리는 곳(이슈 채팅)에서도 그때 리스너를 단다
  * (ref 객체를 효과 의존성으로 두면 마운트 때 목록이 없을 경우 영영 달지 못한다).
  */
@@ -68,6 +86,7 @@ export function useListFocusRescue(
   fallback?: () => HTMLElement | null,
   rowSelector: string = DEFAULT_ROW_SELECTOR,
   rowTarget?: (row: HTMLElement) => HTMLElement | null,
+  forgetOnPointer = false,
 ) {
   const [list, setList] = useState<HTMLElement | null>(null);
   const last = useRef<LastFocus | null>(null);
@@ -75,9 +94,7 @@ export function useListFocusRescue(
   useEffect(() => {
     if (!list) return;
     const onFocusIn = (e: FocusEvent) => {
-      if (!(e.target instanceof HTMLElement)) return;
-      const row = e.target.closest<HTMLElement>(rowSelector);
-      last.current = { el: e.target, row, index: row ? rowsOf(list, rowSelector).indexOf(row) : -1 };
+      if (e.target instanceof HTMLElement) last.current = snapshot(list, e.target, rowSelector);
     };
     const onFocusOut = (e: FocusEvent) => {
       const next = e.relatedTarget;
@@ -94,6 +111,9 @@ export function useListFocusRescue(
     list.addEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
     list.addEventListener('focusin', onFocusIn);
     list.addEventListener('focusout', onFocusOut);
+    // 리스너를 달기 전에 이미 초점이 안에 있으면 focusin 을 못 받는다(마운트 직후 상세에서 돌아온 초점 복귀, WP-3423) — 지금 기억한다.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== list && list.contains(active)) last.current = snapshot(list, active, rowSelector);
     return () => {
       list.removeEventListener(MESSAGE_ROW_COLLAPSE_EVENT, onCollapse);
       list.removeEventListener('focusin', onFocusIn);
@@ -101,11 +121,27 @@ export function useListFocusRescue(
     };
   }, [list, rowSelector]);
 
+  // 새로 누른 컨트롤은 뒤따르는 focusin 이 다시 기억한다. 이미 초점인 컨트롤을 누르면 focusin 이 없으므로 잊지 않는다.
+  useEffect(() => {
+    if (!list || !forgetOnPointer) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !last.current?.el.contains(e.target)) last.current = null;
+    };
+    document.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+    return () => document.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  }, [list, forgetOnPointer]);
+
   // 행 안의 더 좁은 복구가 먼저 돌게 일반 효과로 둔다 — 반응 컨트롤(useReactionFocusRestore, 레이아웃 효과)과 수정 종료 뒤
   // 「수정」 버튼 복귀(useRestoreFocusOnExit, 자식의 일반 효과)가 먼저 포커스를 잡으면 body 가 아니어서 여기선 손대지 않는다.
   useEffect(() => {
     const prev = last.current;
-    if (!list || !prev || prev.el.isConnected || !focusLost(list)) return;
+    if (!list || !prev) return;
+    if (prev.el.isConnected) {
+      // 초점은 그대로여도 다른 행이 옮겨 가면 자리가 달라진다 — 나중에 이 행이 빠질 때를 위해 지금 자리를 다시 기억한다(WP-3423).
+      last.current = snapshot(list, prev.el, rowSelector);
+      return;
+    }
+    if (!focusLost(list)) return;
     // 행에 초점을 줄 때 — rowTarget 이 가리키는 요소가 있으면 그쪽(이미 탭 순서에 있어 tabindex 를 달지 않는다), 없으면 행 자체
     // 비활성·숨김 등으로 rowTarget 에 포커스가 안 갔으면 행 자체로 되돌린다(WP-2577)
     const focusIn = (row: HTMLElement) => {

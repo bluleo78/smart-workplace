@@ -3,6 +3,18 @@ import { Link } from 'react-router-dom'
 import { AiIcon } from './AiIcon'
 import { aiSignalBadgeClass, type AiSignalVariant } from './aiMarker'
 
+/** 배지 안의 AI 표식 — ✨ 아이콘은 장식(aria-hidden)이고, AI 판단 신호임은 sr-only 글자로 스크린리더에 전한다
+ *  (action 배지처럼 children 에 "AI"가 없는 경우에도 SR 사용자가 AI 표식을 인지). 링크 하나를 유지해야 해 배지를 쓰지 못하는
+ *  AI별 보기 칩(WP-3423)도 이것을 쓴다. */
+export function AiSignalMark({ hideIcon }: { hideIcon?: boolean }) {
+  return (
+    <>
+      <span className="sr-only">AI </span>
+      {!hideIcon && <AiIcon className="h-3 w-3" aria-hidden="true" />}
+    </>
+  )
+}
+
 // ③ AI 판단신호 배지 — AI가 기존 콘텐츠에 매긴 라벨(회신필요/분류/확인필요 등).
 // icon-led: action/info 둘 다 미니 ✨ 보유(아이콘 유무로 비-AI 신호와 구분). reason 있으면 호버 툴팁(title).
 // to 주어지면 <Link>(페이지 이동 — ctrl/cmd/가운데 클릭 새 탭 등 기본 동작 유지), onClick 이면 <button>(필터 등 인터랙션), 아니면 <span>.
@@ -16,7 +28,6 @@ export function AiSignalBadge({
   children,
   hideIcon,
   'data-testid': testId,
-  'data-row-title': rowTitle,
 }: {
   variant: AiSignalVariant
   reason?: string
@@ -29,24 +40,19 @@ export function AiSignalBadge({
   hideIcon?: boolean
   children: React.ReactNode
   'data-testid'?: string
-  // WP-3344: 목록 행의 제목 링크 표식 — 상세를 닫고 돌아온 초점이 이 링크를 찾는다. 링크(to)일 때만 단다.
-  'data-row-title'?: boolean
 }) {
   const cls = className
     ? `${aiSignalBadgeClass(variant)} ${className}`
     : aiSignalBadgeClass(variant)
   const inner = (
     <>
-      {/* ✨ 아이콘은 장식(aria-hidden) — AI 판단 신호임은 sr-only 텍스트로 스크린리더에 전달.
-          (action 배지처럼 children 에 "AI"가 없는 경우에도 SR 사용자가 AI 표식을 인지) */}
-      <span className="sr-only">AI </span>
-      {!hideIcon && <AiIcon className="h-3 w-3" aria-hidden="true" />}
+      <AiSignalMark hideIcon={hideIcon} />
       {children}
     </>
   )
   if (to) {
     return (
-      <Link to={to} id={id} data-testid={testId} data-row-title={rowTitle || undefined} title={reason} className={`${cls} hover:opacity-90`}>
+      <Link to={to} id={id} data-testid={testId} title={reason} className={`${cls} hover:opacity-90`}>
         {inner}
       </Link>
     )

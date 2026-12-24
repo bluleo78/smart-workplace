@@ -157,7 +157,7 @@ export function useRovingMessageRows({ enabled, resetKey }: { enabled: boolean; 
       sync(e.target)
     }
     // 떠나는 중에는 activeElement 가 아직 body 라 가는 곳(relatedTarget)으로 맞춘다. 모든 focusout 에서 다시 맞추는 까닭 —
-    // 지운 메시지 초점 복구(focusRow)가 행에 단 tabindex 를 blur 때 통째로 떼어 정지점이 사라질 수 있다.
+    // 지운 메시지 초점 복구(focusRow)가 행에 단 tabindex 를 blur 뒤에 떼어(값이 -1 그대로일 때) 정지점이 사라질 수 있다.
     // 목록 안에서 옮기는 것은 뒤따르는 focusin 이 맞추므로 건너뛴다.
     const onFocusOut = (e: FocusEvent) => {
       if (!(e.relatedTarget instanceof Node && list.contains(e.relatedTarget))) sync(e.relatedTarget)

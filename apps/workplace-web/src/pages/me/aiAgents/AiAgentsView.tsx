@@ -1,7 +1,7 @@
 // AI 위임 작업 「AI별」 보기 본문(WP-1201) — 상태별 칩 + AI 명단(데스크톱 표 / 모바일 카드).
 // 범위(나와 관련·전체)는 이슈별 보기와 같은 URL 값(scope)을, 상태 필터는 roster 값을 쓴다.
 import { Bot, SearchX } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -10,10 +10,11 @@ import { ListLoadingSkeleton } from '@/components/issue/ListLoadingSkeleton'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useAiAgents } from '@/hooks/queries/useAiAgents'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { focusRow, useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { parseRosterState, ROSTER_LABEL, rosterCounts, rosterRows, type RosterState } from '@/lib/aiRoster'
 import { buildAiAgentsContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
-import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
+import { RETURN_FOCUS_RING_CLASS, titleLinkOf, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 import { AiRosterChips, AiRosterMobileList, AiRosterTable } from './AiRoster'
 
@@ -60,6 +61,22 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
     enabled: !isMobile,
   })
 
+  // 30초 갱신으로 초점 둔 링크·AI 행이 사라지면 같은 AI 행의 첫 링크, 링크가 없으면 그 행(행이 빠졌으면 같은 자리의 AI), AI 가 하나도 없으면 목록 영역으로 옮긴다(WP-3423).
+  // useIssueReturnFocus 뒤에 불러야 한다 — 선언 순서가 효과 순서라 상세에서 돌아온 초점이 먼저 판단하고, 여기선 남은 것만 구한다.
+  // 빈 곳을 눌러 떠난 뒤의 갱신이 초점을 끌어오지 않게 누르면 잊는다(마지막 인자).
+  const focusList = useCallback(() => {
+    if (rootEl) focusRow(rootEl)
+    return null
+  }, [rootEl])
+  const rescueRef = useListFocusRescue(shown, focusList, '[data-roster-row]', titleLinkOf, true)
+  const listRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setRootEl(el)
+      rescueRef(el)
+    },
+    [rescueRef],
+  )
+
   return (
     <>
       {failedWithoutData(query) ? (
@@ -74,7 +91,7 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
       ) : (
         <>
           <AiRosterChips state={filter} counts={counts} onChange={setFilter} />
-          <div ref={setRootEl} data-testid="ai-agents-list" className={RETURN_FOCUS_RING_CLASS} onClickCapture={returnFocus.onClickCapture}>
+          <div ref={listRef} data-testid="ai-agents-list" className={RETURN_FOCUS_RING_CLASS} onClickCapture={returnFocus.onClickCapture}>
             {shown.length === 0 ? (
               <AiAgentsEmptyState
                 filtered={filter != null}

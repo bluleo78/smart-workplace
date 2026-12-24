@@ -381,6 +381,46 @@ test('AI별 보기로 바꾸면 AI 현황 API 결과가 AI 한 줄씩 보인다'
   expect(agents.lastRequest()?.searchParams.get('scope')).toBe('MINE')
 })
 
+// AI별 보기의 30초 갱신(WP-3423) — 초점을 이어 받은 AI 행이 다음 갱신에서 자리를 옮겨도 초점이 남는다.
+// Chromium 은 초점 둔 요소를 DOM 에서 옮기면 blur 를 내지만 jsdom 은 내지 않아 실제 브라우저로만 판정된다.
+test('AI별 보기에서 초점을 받은 AI 행이 다음 갱신에 아래로 밀려도 초점이 그 행에 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const AGENTS = '/api/v1/me/ai-agents'
+  const work = createAiAgentWork({ number: 1090, title: 'AI별로 보고 싶다' })
+  const respond = (xWorks: typeof work[], yWorks: typeof work[]) =>
+    mockApi(page, 'GET', AGENTS, createAiAgentsResponse([
+      createAiAgentStatus(11, 'AI 개발자1', { works: xWorks }),
+      createAiAgentStatus(12, 'AI 개발자2', { works: yWorks }),
+    ]))
+  await page.clock.install()
+  await setup(page)
+  await respond([work], [])
+  await page.goto('/me/ai-tasks?view=agents')
+  const x = page.getByTestId('ai-agent-11')
+  const lead = page.getByTestId('ai-agent-11-lead').getByRole('link')
+  await expect(lead).toBeVisible()
+
+  // 키보드로 「지금 하는 일」 링크까지 — 뷰 전환 단추에서 Tab(칸 수에 묶이지 않게 상한만 둔다).
+  await page.getByTestId('ai-view-agents').focus()
+  for (let i = 0; i < 15; i++) {
+    if (await lead.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
+  }
+  await expect(lead).toBeFocused()
+
+  // 첫 갱신 — X 의 일이 끝나 링크가 사라지면 X 의 행이 초점을 받는다.
+  await respond([], [])
+  await page.clock.fastForward(31_000)
+  await expect(lead).toHaveCount(0)
+  await expect(x).toBeFocused()
+
+  // 다음 갱신 — 쉬던 Y 가 일을 시작해 X 위로 온다. X 의 행은 DOM 에서 옮겨져도 초점을 지킨다.
+  await respond([], [createAiAgentWork({ number: 1091, title: '새로 맡은 일' })])
+  await page.clock.fastForward(31_000)
+  await expect(page.getByTestId('ai-agent-12-work-WP-1091')).toBeVisible()
+  await expect(page.locator('[data-roster-row]').first()).toHaveAttribute('data-testid', 'ai-agent-12')
+  await expect(x).toBeFocused()
+})
+
 // 행 ⋯ 메뉴(WP-2834) — 마지막 칸에 「무소식 아이콘 + 시각 + ⋯」가 한 줄로 들어가야 한다(가장 긴 「23시간 전」 무소식 행 기준).
 // 글자가 줄바꿈하거나 ⋯ 와 겹치거나 칸 밖으로 넘치면 정리 대상 행(끊긴 기록)이 가장 먼저 깨진다.
 const STALE_LONG = createIssue({
