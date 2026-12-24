@@ -1,7 +1,7 @@
 // 그룹 생성/편집 다이얼로그(개인 그룹·조직도 공유) + 멤버 통합 검색 피커.
 import { zodResolver } from '@hookform/resolvers/zod'
 import axios from 'axios'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 
@@ -65,6 +65,11 @@ const sameMember = (a: PickedMember, b: PickedMember) =>
 
 /** 검색 결과 한 줄을 고른 멤버 모양으로 바꾼다. */
 const toPicked = (c: ContactSummary): PickedMember => ({ targetType: c.type, targetId: c.id, name: c.name })
+
+/** 누르고 있는 Enter 의 반복 입력은 클릭이 되지 않게 막는다 — 첫 입력과, 뗐다가 다시 누른 입력은 그대로 눌린다. */
+const preventHeldEnter = (e: KeyboardEvent<HTMLButtonElement>): void => {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault()
+}
 
 /**
  * 잠겼거나 바쁜 칸·단추의 모양(WP-3291). disabled 로 끄면 쓰던 칸·누른 단추의 초점이 body 로 빠지므로,
@@ -449,6 +454,9 @@ export function GroupForm({
                     type="button"
                     data-testid={`g-member-result-${c.type}-${c.id}`}
                     onClick={() => togglePick(c)}
+                    // 줄은 누른 뒤에도 초점이 남아, 누르고 있는 Enter 가 고르기·빼기를 번갈아 일으키지 않게 막는다(WP-3375).
+                    // 「다시 시도」를 누른 채 초점이 첫 결과로 옮겨 온 때도 그 사람이 골라지지 않는다.
+                    onKeyDown={preventHeldEnter}
                     aria-disabled={locked || undefined}
                     className={cn(
                       'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50',
@@ -500,9 +508,7 @@ export function GroupForm({
                       setPicked((prev) => prev.filter((x) => !sameMember(x, p)))
                     }}
                     // 초점이 다음 × 로 옮겨 가므로, 누르고 있는 Enter 가 멤버를 이어서 빼지 않게 막는다(WP-3353).
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && e.repeat) e.preventDefault()
-                    }}
+                    onKeyDown={preventHeldEnter}
                     aria-disabled={locked || undefined}
                     className={cn('shrink-0 text-muted-foreground hover:text-foreground', locked && LOCKED_REMOVE_CLASS)}
                   >

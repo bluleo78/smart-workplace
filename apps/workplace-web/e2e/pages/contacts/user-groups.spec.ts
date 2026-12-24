@@ -1,5 +1,5 @@
 // 사용자 그룹·조직도 E2E — 조직도 선택 → 트리·직속 멤버 배선(@wiring), 새 그룹 창의 긴 이름 폭(@layout),
-// 누르고 있는 Enter 로 멤버 빼기(@input) (page.route 모킹).
+// 누르고 있는 Enter 로 멤버 고르기·빼기와 다시 시도(@input) (page.route 모킹).
 // 선택 표시·퀵필터·버튼 이름, 개인/공유 그룹 생성·수정·하위 추가·삭제 payload, 관리자 전용 노출, 오류 토스트·인라인 오류는
 // src/components/contacts/userGroups.test.tsx 가 지킨다(WP-966).
 import type { Page } from '@playwright/test'
@@ -46,6 +46,12 @@ async function stubContacts(page: Page, items: ContactSummary[] = []) {
         body: JSON.stringify(makePage(items)),
       }),
   )
+}
+
+// Enter 를 누르고 있기 — 떼지 않고 거듭 down 하면 둘째부터 반복 입력(repeat)이 된다. 짝수 번 뒤집히면 처음으로 돌아가므로 4번 누른다.
+async function holdEnter(page: Page) {
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
 }
 
 test('조직도(공유) 선택 시 트리+직속 멤버 렌더', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
@@ -125,13 +131,69 @@ test('Enter 를 누르고 있어도 고른 멤버가 하나만 빠진다', { tag
   for (const { id } of people) await page.getByTestId(`g-member-result-MEMBER-${id}`).click()
 
   await page.getByTestId('g-picked-remove-MEMBER-1').focus()
-  // 떼지 않고 거듭 down 하면 둘째부터 반복 입력(repeat)이 된다.
-  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
-  await page.keyboard.up('Enter')
+  await holdEnter(page)
 
   await expect(page.getByTestId('g-picked-remove-MEMBER-1')).toHaveCount(0)
   await expect(page.getByTestId('g-picked-remove-MEMBER-2')).toBeFocused()
   await expect(page.getByTestId('g-picked-remove-MEMBER-3')).toBeVisible()
+})
+
+// WP-3375: 검색 결과 줄은 누른 뒤에도 초점이 남으므로, 누르고 있는 Enter 의 반복 입력이 고르기·빼기를 번갈아 일으키면 안 된다.
+test('검색 결과에서 Enter 를 누르고 있어도 고르기·빼기가 한 번만 일어난다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stubTree(page)
+  await stubContacts(page, [member({ id: 1, name: '김멤버' }), member({ id: 2, name: '이개발' })])
+  await page.goto('/contacts')
+  await page.getByTestId('group-create').click()
+  await page.getByTestId('g-member-search').fill('멤버')
+
+  const row = page.getByTestId('g-member-result-MEMBER-1')
+  const chip = page.getByTestId('g-picked-remove-MEMBER-1')
+
+  await row.focus()
+  await holdEnter(page)
+  await expect(chip).toBeVisible()
+  // 뗐다가 다시 누르면 그때마다 바뀐다.
+  await page.keyboard.press('Enter')
+  await expect(chip).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(chip).toBeVisible()
+  // 이미 고른 사람의 줄에서 길게 눌러도 한 번만 빠진다.
+  await holdEnter(page)
+  await expect(chip).toHaveCount(0)
+  await expect(row).toBeFocused()
+  await expect(page.getByTestId('g-picked-remove-MEMBER-2')).toHaveCount(0)
+})
+
+// WP-3375: 「다시 시도」를 누른 Enter 가 눌린 채면 초점이 옮겨 간 첫 결과에 반복 입력이 이어진다 — 그 사람이 골라지면 안 된다.
+test('「다시 시도」를 Enter 로 누르고 있어도 초점이 옮겨 간 첫 결과가 골라지지 않는다', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await stubTree(page)
+  // 검색어가 있는 첫 요청만 실패하고 다음부터는 김멤버를 돌려준다. 검색어 없는 목록 조회는 빈 목록이다.
+  let searches = 0
+  await page.route(
+    (url) => url.pathname === '/api/v1/contacts',
+    (route) => {
+      const searching = new URL(route.request().url()).searchParams.has('search')
+      if (searching && ++searches === 1) {
+        return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'boom' }) })
+      }
+      const items = searching ? [member({ id: 1, name: '김멤버' })] : []
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(makePage(items)) })
+    },
+  )
+  await page.goto('/contacts')
+  await page.getByTestId('group-create').click()
+  await page.getByTestId('g-member-search').fill('멤버')
+
+  await page.getByTestId('g-member-search-error').getByRole('button').focus()
+  await page.keyboard.down('Enter')
+  await expect(page.getByTestId('g-member-result-MEMBER-1')).toBeFocused()
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+
+  await expect(page.getByTestId('g-member-result-MEMBER-1')).toBeFocused()
+  await expect(page.getByTestId('g-picked').getByRole('button')).toHaveCount(0)
 })
 
 // WP-1870: 사이드바 머리 「＋」(새 그룹)은 데스크톱 32×32 로 눌리고(14px 맨 아이콘이던 것), 단추가 머리 줄 안에 들어
