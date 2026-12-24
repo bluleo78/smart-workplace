@@ -15,15 +15,15 @@ const WATCH_MS = 600
 
 /**
  * 내 시도가 끝난 까닭마다 한 번 — 버린 시도의 늦은 응답과 다른 연결의 결과에는 부르지 않는다.
- * 밀려난 시도라도 감시(WATCH_MS)가 놓기 전에 내 state 가 실린 결과가 오면 성공·실패를 알린다.
+ * 밀려난 시도라도 감시(WATCH_MS)가 놓기 전에 내 state 가 실린 성공이 오면 알린다. 밀려난 시도의 실패는 밀려남으로만 본다.
  */
 interface M365LoginHandlers {
   onSuccess: () => void
-  /** 연결 실패 또는 인가 주소 조회 실패 */
+  /** 연결 실패 또는 인가 주소 조회 실패 — 창을 넘겨준 시도의 실패 결과는 여기가 아니라 onSuperseded 로 간다 */
   onFailure: () => void
   /** 사용자가 결과 없이 로그인 창을 닫음 */
   onCancel?: () => void
-  /** 다른 자리가 같은 창으로 새 로그인을 시작함 — 놓은 뒤에 온 이 시도의 결과는 목록만 다시 받는다 */
+  /** 다른 자리가 같은 창으로 새 로그인을 시작함(그 뒤 이 시도의 실패가 온 경우 포함) — 놓은 뒤에 온 이 시도의 결과는 목록만 다시 받는다 */
   onSuperseded?: () => void
 }
 
@@ -49,8 +49,9 @@ export function useM365LoginAttempt(handlers: M365LoginHandlers) {
     if (!attempt || !attempt.isOwnResult(result.state)) return
     attempt.abandon()
     setAttempt(null)
-    // state 가 없는 결과는 누구 것인지 알 수 없어, 창을 넘겨준 시도는 밀려남으로만 본다.
-    if (result.state === undefined && attempt.isSuperseded()) handlers.onSuperseded?.()
+    // 창을 넘겨준 시도는 내 state 의 성공만 알린다 — 실패는 새 로그인이 앞 콜백 화면의 완료 요청을 끊어 생긴 것일 수 있고,
+    // state 가 없는 결과는 누구 것인지 알 수 없다. 둘 다 밀려남으로 본다.
+    if (attempt.isSuperseded() && (!result.ok || result.state === undefined)) handlers.onSuperseded?.()
     else if (result.ok) handlers.onSuccess()
     else handlers.onFailure()
   })

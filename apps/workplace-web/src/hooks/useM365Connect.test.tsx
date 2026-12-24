@@ -424,6 +424,25 @@ describe('useM365Connect', () => {
     expect(onB).not.toHaveBeenCalled()
     expect(b.result.current.phase).toBe('connecting')
   })
+
+  test('창을 넘겨준 시도에 내 state 의 실패가 오면 알리지 않고 풀린다(WP-3420)', async () => {
+    let calls = 0
+    server.use(
+      http.get(START, () => HttpResponse.json({ authorizeUrl: `https://login.microsoftonline.com/auth?state=s${++calls}` })),
+    )
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const a = setup({ onConnected: vi.fn() })
+    const b = setup({ onConnected: vi.fn() })
+    act(() => a.result.current.start())
+    await waitFor(() => expect(popup.location.href).toContain('state=s1'))
+    act(() => b.result.current.start())
+    // 앞 콜백 화면의 완료 요청이 새 로그인에 끊겨 실패로 오는 경우
+    await postResult({ source: 'm365-oauth', ok: false, state: 's1', error: 'connect_failed' })
+    expect(toastError).not.toHaveBeenCalled()
+    expect(a.result.current.phase).toBe('idle')
+    expect(b.result.current.phase).toBe('connecting')
+  })
 })
 
 describe('m365ViewerSource', () => {
