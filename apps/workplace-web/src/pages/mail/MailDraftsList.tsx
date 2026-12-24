@@ -1,11 +1,13 @@
 // 임시보관함 목록(WP-577) — 받은편지함 목록 열 자리에 그린다. 행을 누르면 상세 패널이 아니라 작성창이 그 내용으로 열린다.
 // 삭제는 데스크톱 행 hover 휴지통 단추(WP-2624)와 ⋯ 메뉴에 둔다(모바일 스와이프는 없다). 지운 뒤 토스트 「되돌리기」로 다시 만든다.
 import { FilePen, PenLine, Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorState } from '@/components/LoadErrorState'
+import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
+import { useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
 import { DropdownMenuItem } from '@/components/overlay/dropdown-menu'
-import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { draftRecipientsLabel } from '@/lib/mailDraftCompose'
 import { formatReceivedAt } from '@/lib/mailListTime'
@@ -93,9 +95,12 @@ function DraftRow({
   )
 }
 
-/** 임시보관함 목록 열 — 로딩·오류·빈 상태·행 목록. */
+/** 임시보관함 목록 열 — 끊김·오류·로딩·빈 상태·행 목록. */
 export function MailDraftsList({ accountId }: { accountId: number }) {
-  const { data, isLoading, isError, refetch } = useMailDrafts(accountId)
+  const draftsQuery = useMailDrafts(accountId)
+  const { data, isLoading } = draftsQuery
+  // 받은 적 없이 끊긴 목록을 「없습니다」로 보이지 않게(WP-3473).
+  const { paused, errorProps } = useMailListUnavailable(draftsQuery, accountId, '임시보관함을 불러오지 못했습니다')
   const openDraft = useOpenMailDraft()
   const del = useDeleteMailDraft(accountId)
   // 휴대폰에는 hover 가 없어 행 휴지통 단추를 그리지 않는다 — ⋯ 「삭제」로 지운다(WP-2624).
@@ -119,19 +124,12 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
     }
   }
 
-  if (isLoading) return <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
-  if (isError) {
-    return (
-      <div className="p-6 text-center">
-        <p className="mb-2 text-sm text-destructive">임시보관함을 불러오지 못했습니다</p>
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          다시 시도
-        </Button>
-      </div>
-    )
-  }
-  if (!data || data.length === 0) {
-    return (
+  let body: ReactNode
+  // 안내를 로딩보다 먼저 본다 — 다시 부르는 동안에도 단추·초점이 남게.
+  if (errorProps) body = <LoadErrorState {...errorProps} testId="mail-drafts-error" />
+  else if (isLoading) body = <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
+  else if (!data || data.length === 0) {
+    body = (
       <EmptyState
         testId="mail-drafts-empty"
         className="gap-2 py-16"
@@ -140,14 +138,21 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
         description="쓰다가 닫은 메일은 여기에 저장됩니다."
       />
     )
+  } else {
+    body = (
+      <div data-testid="mail-drafts-list" className="flex-1 overflow-y-auto">
+        {data.map((d) => (
+          // 임시보관함에서 여는 것은 새 작성이라 작성 방식 기본값대로 연다(WP-1744).
+          <DraftRow key={d.id} d={d} onOpen={() => void openDraft(d.id, { placement: 'default' })} onDelete={() => void deleteDraft(d)} showTrash={!isMobile} deleting={deletingIds.has(d.id)} />
+        ))}
+      </div>
+    )
   }
   return (
-    <div data-testid="mail-drafts-list" className="flex-1 overflow-y-auto">
-      {data.map((d) => (
-        // 임시보관함에서 여는 것은 새 작성이라 작성 방식 기본값대로 연다(WP-1744).
-        <DraftRow key={d.id} d={d} onOpen={() => void openDraft(d.id, { placement: 'default' })} onDelete={() => void deleteDraft(d)} showTrash={!isMobile} deleting={deletingIds.has(d.id)} />
-      ))}
-    </div>
+    <>
+      <MailPausedStatus paused={paused} />
+      {body}
+    </>
   )
 }
 

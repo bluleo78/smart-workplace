@@ -17,8 +17,9 @@ import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { GeniaWorksSenderMark } from '@/components/mail/GeniaWorksSenderMark'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
-import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE } from '@/components/mail/mailEmptyCopy'
+import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE, MAIL_PAUSED_DESCRIPTION } from '@/components/mail/mailEmptyCopy'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
+import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -29,7 +30,6 @@ import { ShareSheetButton } from '@/components/share/ShareSheetButton'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { FilterInput } from '@/components/ui/filter-input'
-import { LiveStatus } from '@/components/ui/live-status'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useCanScrollRight } from '@/hooks/useCanScrollRight'
@@ -169,8 +169,6 @@ function mailShareTarget(accountId: number, m: Pick<EmailMessageSummary, 'id' | 
 type MailFolderState = 'paused' | 'loading' | 'folders-failed' | 'missing' | 'syncing' | 'sync-failed' | 'list-failed' | 'not-synced' | 'ready'
 
 const MAIL_FOLDER_PROGRESS = { title: '메일함을 가져오는 중…', description: '잠시만 기다려 주세요.' }
-// 끊긴 채 받은 적 없는 목록(WP-3473) — 서버 메일함 빈 화면과 목록 본문 안내가 같은 설명을 쓴다.
-const MAIL_PAUSED_DESCRIPTION = '다시 연결되면 저절로 불러옵니다.'
 const MAIL_FOLDER_STATE_COPY: Record<MailFolderState, { title: string; description?: string }> = {
   paused: { title: LIST_PAUSED_LABEL, description: MAIL_PAUSED_DESCRIPTION },
   loading: MAIL_FOLDER_PROGRESS,
@@ -1381,8 +1379,10 @@ function MailInbox() {
   const nextPageFailed = nextPage.key === keepKey && nextPage.failed
   const listFailed = showsLoadError(messagesQuery) && !isFetchNextPageError && !nextPageFailed
   // WP-3473 받은 적 없는 목록이 끊겨 멈춤 — 빈 화면(「없음」) 대신 끊김을 알린다. listInterrupted 는 다시 연결돼 받는 동안에도 참이라
-  // 안내·단추·초점이 남는다. 기억의 키가 목록 키(mailListQueryKey)가 아닌 까닭: 다시 연결되면 설정이 와 묶음 보기로 목록 키만 바뀔 수 있다.
-  const listInterrupted = useInterruptedWithoutData(messagesQuery, keepKey)
+  // 안내·단추·초점이 남는다. 기억의 키는 계정·검색어·주소의 보기뿐이다 — 다시 연결되면 목록보다 설정·분류 사용 여부가 먼저 와
+  // 목록 키(mailListQueryKey, 묶음 보기)나 keepKey(분류를 끈 계정은 업무 → 받은편지함)가 바뀔 수 있어, 분류를 켠 것으로 보고 정한 보기를 쓴다.
+  const addressViewKey = resolveMailView(params, true, { inAppSelection: hasOpenMark(location.state, 'messageId') }).key
+  const listInterrupted = useInterruptedWithoutData(messagesQuery, `${accountId ?? ''}|${search}|${addressViewKey}`)
   const listFirstPaused = pausedWithoutData(messagesQuery)
   // 받은 적 없이 실패했거나 끊겼다 — 본문 자리에 로딩·빈 화면 대신 안내를 그린다.
   const listUnavailable = failedWithoutData(messagesQuery) || listInterrupted
@@ -1776,13 +1776,14 @@ function MailInbox() {
   const syncForFolder = !autoSyncWaiting && syncFolder.variables?.folderId === view.folderId
   // 빈 메일함은 가져오기가 성공해도 마지막 시각이 없을 수 있다. 현재 요청의 완료 응답도 성공 근거로 쓴다.
   const syncCompleted = syncForFolder && syncFolder.isSuccess && !syncFolder.data.running
-  // 메일함 목록을 받기 전에 끊겨 멈춤(WP-3473) — 첫 실패 뒤의 멈춤은 메일함 목록 실패 안내(mail-box-folders-error)가 맡는다.
-  const foldersFirstPaused = folderView && pausedWithoutData(foldersQuery) && !failedWithoutData(foldersQuery)
+  // 메일함 목록을 받은 적 없이 끊겨 멈춤(WP-3473) — 실패한 뒤 끊긴 채 다시 시도한 것도 같다. interrupted 는 다시 받는 동안에도 참, paused 는 실제 멈춤.
+  const foldersInterrupted = useInterruptedWithoutData(foldersQuery, accountIdNum) && folderView
+  const foldersPaused = folderView && pausedWithoutData(foldersQuery)
   let folderState: MailFolderState | null = null
   if (folderView) {
     // WP-3473 못 받은 채 끊긴 목록이 가장 먼저다 — 「가져오는 중」·빈 메일함으로 보이지 않게. 다시 연결돼 받는 동안에도 남아(listInterrupted)
     // 안내가 실패나 다른 모양으로 바뀌지 않는다. 같은 메일함의 다른 필터를 받은 적 있어도 이 보기의 목록이 끊겼으면 끊김이다.
-    if ((listInterrupted && !messages?.length) || foldersFirstPaused) folderState = 'paused'
+    if ((listInterrupted && !messages?.length) || foldersInterrupted) folderState = 'paused'
     else if (autoSyncWaiting || (currentFolder && syncForFolder && syncFolder.isPending)) folderState = 'syncing'
     else if (failedWithoutData(foldersQuery)) folderState = 'folders-failed'
     else if (!folders || foldersQuery.isLoading) folderState = 'loading'
@@ -2598,7 +2599,7 @@ function MailInbox() {
     // WP-3473 끊김을 읽는 status — 로딩 → 끊김으로 바뀌어도 같은 노드가 남게 두 갈래를 같은 자리에서 감싼다.
     const withStatus = (content: ReactNode) => (
       <>
-        <LiveStatus>{accountsPaused ? LIST_PAUSED_LABEL : ''}</LiveStatus>
+        <MailPausedStatus />
         {content}
       </>
     )
@@ -2688,6 +2689,10 @@ function MailInbox() {
     <Page>
       {/* WP-2541 선택 개수 낭독 — 막대 밖에 늘 마운트한다(막대와 함께 생기는 영역은 낭독되지 않는다, WP-2065 와 같은 방식). */}
       <ResultStatus conditionKey={String(liveSel.ids.length)} ready text={bulkSelectionAnnouncement(liveSel.ids.length)} testId="mail-bulk-status" />
+      {/* WP-3473 첫 목록·메일함 목록·계정 목록(사이드바)의 끊김을 읽기 도구에 한 번 알린다 — 실제로 멈춘 동안만. 처음부터 붙어 있는 이 노드가 읽고,
+          그동안 서버 메일함의 빈 상태(mail-box-empty)·메일함 목록 안내와 사이드바는 따로 읽지 않는다(새로 붙는 status 는 안 읽힐 수 있고, 두 번 읽지 않게).
+          목록 칸 밖에 둔다 — 좁은 창에서 메일을 열면 목록 칸이 숨어(display:none) 안의 status 는 읽히지 않는다. */}
+      <MailPausedStatus paused={listFirstPaused || foldersPaused} />
       {/* 전폭 헤더 — 폴더명(경로). 검색·동기화 상태는 목록 위 FilterLine 이 맡는다(WP-1355). */}
       {showListChrome && (
         // 크게 보기에서도 헤더는 숨기지 않는다 — 이 h-14 줄이 화면 위 가운데 떠 있는 AI·검색 단추 자리를 받치고(숨기면 단추가 메일 제목을 덮는다)
@@ -2780,9 +2785,6 @@ function MailInbox() {
             text={mailListResultText(messages?.length, search !== '', view.unreadOnly, listHasMore)}
             testId="mail-list-result-status"
           />
-          {/* WP-3473 첫 목록·메일함 목록·계정 목록(사이드바)의 끊김을 읽기 도구에 한 번 알린다 — 실제로 멈춘 동안만. 처음부터 붙어 있는 이 노드가 읽고,
-              그동안 서버 메일함의 빈 상태(mail-box-empty)와 사이드바는 따로 읽지 않는다(새로 붙는 status 는 안 읽힐 수 있고, 두 번 읽지 않게). */}
-          <LiveStatus>{listFirstPaused || foldersFirstPaused || accountsPaused ? LIST_PAUSED_LABEL : ''}</LiveStatus>
           {/* WP-1682 휴지통 보기 — 메일함 상태 줄 위에 「휴지통 비우기」 줄(서버 휴지통 수·진행 + 단추). */}
           {folderView && currentFolder?.role === 'TRASH' && accountIdNum != null && (
             <MailTrashEmptyRow accountId={accountIdNum} folder={currentFolder} listEmpty={(messages?.length ?? 0) === 0} />
@@ -2799,10 +2801,14 @@ function MailInbox() {
           )}
           {folderView && failedWithoutData(foldersQuery) && (
             // 메일함 목록 첫 조회 실패는 상태 줄만으로 재시도할 수 없으므로 명시적 복구 동작을 함께 둔다.
+            // 끊긴 채 다시 시도하면(WP-3473) 같은 요소가 끊김을 말해 단추·초점이 이어진다. 끊김은 위 MailPausedStatus 가 읽으므로 silent.
             <LoadErrorState
-              title="메일함 목록을 불러오지 못했습니다"
+              title={foldersInterrupted ? LIST_PAUSED_LABEL : '메일함 목록을 불러오지 못했습니다'}
               queries={[foldersQuery]}
-              {...foldersErrorProps}
+              {...(foldersInterrupted ? undefined : foldersErrorProps)}
+              paused={foldersPaused}
+              muted={foldersInterrupted}
+              silent={foldersInterrupted}
               testId="mail-box-folders-error"
               variant="inline"
               className="px-4 py-3"
@@ -2829,14 +2835,15 @@ function MailInbox() {
                   두 안내가 함께 뜨고 배너의 다시 시도가 이미 받은 페이지까지 다시 받게 하던 것을 막는다(리뷰 반려).
                   다음 페이지 실패였다는 기록(nextPageFailed)도 함께 본다 — 배경 재조회 중에는 fetchMeta 가 비어
                   isFetchNextPageError 가 풀려 배너가 되살아나기 때문이다(리뷰 반려 2차). */}
-              {/* 서버 메일함에서 실패 뒤 다시 시도가 끊겨 멈춰도('paused') 배너와 그 단추·초점은 남기고, 빈 화면과 같은 끊김으로 말한다(WP-3473). */}
+              {/* 서버 메일함에서 실패 뒤 다시 시도가 끊겨 멈춰도('paused') 배너와 그 단추·초점은 남기고, 빈 화면과 같은 끊김으로 말한다(WP-3473).
+                  문구는 이 목록의 상태로만 정한다 — 메일함 목록만 끊겼는데('paused') 실제로 실패한 목록의 서버 사유·설정 단추를 지우지 않게. */}
               {listFailed && (!folderView || folderState === 'list-failed' || folderState === 'folders-failed' || folderState === 'paused') && (
                 <LoadErrorState
-                  title={folderState === 'paused' ? LIST_PAUSED_LABEL : failedWithoutData(messagesQuery) ? '목록을 불러오지 못했습니다' : '목록을 다시 불러오지 못했습니다'}
+                  title={listInterrupted ? LIST_PAUSED_LABEL : failedWithoutData(messagesQuery) ? '목록을 불러오지 못했습니다' : '목록을 다시 불러오지 못했습니다'}
                   queries={[messagesQuery]}
-                  {...(folderState === 'paused' ? undefined : listErrorProps)}
-                  paused={listFirstPaused || foldersFirstPaused}
-                  muted={folderState === 'paused'}
+                  {...(listInterrupted ? undefined : listErrorProps)}
+                  paused={listFirstPaused}
+                  muted={listInterrupted}
                   testId="mail-list-error"
                   variant="banner"
                   className="px-4 py-3"
@@ -2844,7 +2851,7 @@ function MailInbox() {
               )}
               {folderEmpty ? (
                 // WP-1963 진행에서 실패·완료로 바뀌어도 같은 status 노드에서 안내한다.
-                // 끊김은 위 LiveStatus 가 읽으므로 role 만 뺀다 — grouped 로 묶음은 남겨 다음 상태가 같은 요소에 그려진다(WP-3473).
+                // 끊김은 위 MailPausedStatus 가 읽으므로 role 만 뺀다 — grouped 로 묶음은 남겨 다음 상태가 같은 요소에 그려진다(WP-3473).
                 <EmptyState
                   testId="mail-box-empty"
                   className="gap-2 py-16"

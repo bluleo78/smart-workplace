@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
+import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTabNavigate } from '@/hooks/useTabNavigate'
@@ -203,6 +204,8 @@ export function MailTodoPage() {
     <Page>
       <Page.Header title="할 일 제안" meta={<span className="text-xs text-muted-foreground">최근 14일 받은·보낸 메일</span>} />
       <Page.Body inset>
+        {/* 계정 목록(사이드바)이 끊긴 것을 읽는 자리(WP-3473) — 사이드바 안내는 읽지 않는다. */}
+        <MailPausedStatus />
         <div className="mx-auto w-full max-w-2xl space-y-4">
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList>

@@ -2,12 +2,14 @@
 // 보낼 시각(주색)이다. 행을 누르면 예약을 풀고(cancel-send → 임시보관함으로 돌아옴) 그 임시저장을 쓰기 창으로 연다.
 // ⋯ 메뉴: 「바로 보내기」(지금 나간다)·「예약 취소」(예약만 풀어 임시보관함으로 옮긴다). 늦었으면(409·404) 훅이 「이미 보냄」으로 알린다.
 import { Clock, Send, Undo2 } from 'lucide-react'
-import { useRef } from 'react'
+import { type ReactNode, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { EmptyState } from '@/components/layout/EmptyState'
+import { LoadErrorState } from '@/components/LoadErrorState'
+import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
+import { useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
 import { DropdownMenuItem } from '@/components/overlay/dropdown-menu'
-import { Button } from '@/components/ui/button'
 import { parseAddressList, recipientShortName } from '@/lib/mailRecipients'
 import { formatScheduleLabel } from '@/lib/mailSchedule'
 import { mailSubjectText } from '@/lib/mailSubject'
@@ -83,9 +85,12 @@ function ScheduledRow({
   )
 }
 
-/** 예약됨 목록 열 — 로딩·오류·빈 상태·행 목록(보낼 시각 오름차순은 서버 순서 그대로). */
+/** 예약됨 목록 열 — 끊김·오류·로딩·빈 상태·행 목록(보낼 시각 오름차순은 서버 순서 그대로). */
 export function MailScheduledList({ accountId }: { accountId: number }) {
-  const { data, isLoading, isError, refetch } = useScheduledMailDrafts(accountId)
+  const scheduledQuery = useScheduledMailDrafts(accountId)
+  const { data, isLoading } = scheduledQuery
+  // 받은 적 없이 끊긴 목록을 「없음」으로 보이지 않게(WP-3473).
+  const { paused, errorProps } = useMailListUnavailable(scheduledQuery, accountId, '예약한 메일을 불러오지 못했습니다')
   const openDraft = useOpenMailDraft()
   const sendNow = useSendScheduledNow(accountId)
   const cancel = useCancelScheduledMail(accountId)
@@ -96,29 +101,6 @@ export function MailScheduledList({ accountId }: { accountId: number }) {
    * 「이미 보냄」을 잘못 알리고 첫 요청의 열기가 사라지므로, 진행 중인 행은 무시한다.
    */
   const busy = useRef(new Set<number>())
-
-  if (isLoading) return <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
-  if (isError) {
-    return (
-      <div className="p-6 text-center">
-        <p className="mb-2 text-sm text-destructive">예약한 메일을 불러오지 못했습니다</p>
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          다시 시도
-        </Button>
-      </div>
-    )
-  }
-  if (!data || data.length === 0) {
-    return (
-      <EmptyState
-        testId="mail-scheduled-empty"
-        className="gap-2 py-16"
-        icon={Clock}
-        title="예약한 메일 없음"
-        description="쓰기 창의 보내기 옆 ▾ 에서 보낼 시각을 정할 수 있습니다."
-      />
-    )
-  }
 
   /** busy 로 감싸 한 행에 한 번에 하나만 돌린다. 실패는 훅이 토스트로 알리므로 여기서는 삼킨다. */
   const guarded = (id: number, run: () => Promise<void>) => {
@@ -144,19 +126,41 @@ export function MailScheduledList({ accountId }: { accountId: number }) {
       toast('임시보관함으로 옮겼습니다')
     })
 
+  let body: ReactNode
+  // 안내를 로딩보다 먼저 본다 — 다시 부르는 동안에도 단추·초점이 남게.
+  if (errorProps) body = <LoadErrorState {...errorProps} testId="mail-scheduled-error" />
+  else if (isLoading) body = <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
+  else if (!data || data.length === 0) {
+    body = (
+      <EmptyState
+        testId="mail-scheduled-empty"
+        className="gap-2 py-16"
+        icon={Clock}
+        title="예약한 메일 없음"
+        description="쓰기 창의 보내기 옆 ▾ 에서 보낼 시각을 정할 수 있습니다."
+      />
+    )
+  } else {
+    body = (
+      <div data-testid="mail-scheduled-list" className="flex-1 overflow-y-auto">
+        {data.map((d) => (
+          <ScheduledRow
+            key={d.id}
+            d={d}
+            now={now}
+            onOpen={() => open(d.id)}
+            onSendNow={() => sendNowRow(d.id)}
+            onCancel={() => cancelRow(d.id)}
+          />
+        ))}
+      </div>
+    )
+  }
   return (
-    <div data-testid="mail-scheduled-list" className="flex-1 overflow-y-auto">
-      {data.map((d) => (
-        <ScheduledRow
-          key={d.id}
-          d={d}
-          now={now}
-          onOpen={() => open(d.id)}
-          onSendNow={() => sendNowRow(d.id)}
-          onCancel={() => cancelRow(d.id)}
-        />
-      ))}
-    </div>
+    <>
+      <MailPausedStatus paused={paused} />
+      {body}
+    </>
   )
 }
 

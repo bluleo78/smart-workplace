@@ -2,12 +2,13 @@
 // 사이드바·라우팅은 Task 5 의 e2e 가 본다. 여기서는 MailTodoPage 만 renderScreen 으로 띄운다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { beforeEach, expect, test } from 'vitest'
 
 import { currentHistoryIdx } from '@/lib/historyParam'
 import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { goBack } from '@/test/history'
 import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
 import { pressTab } from '@/test/pressTab'
 import { renderScreen } from '@/test/renderScreen'
 import type { PageResponse } from '@/types/common'
@@ -17,6 +18,9 @@ import type { ProjectResponse, ProjectType } from '@/types/project'
 import { MailTodoPage } from './MailTodoPage'
 
 const API = '/api/v1'
+
+// 화면의 끊김 status(MailPausedStatus)가 사이드바와 같은 계정 목록을 읽는다 — 이 파일의 관심사가 아니라 빈 목록으로 답한다(WP-3473).
+beforeEach(() => server.use(http.get(`${API}/mail/accounts`, () => HttpResponse.json([]))))
 
 /** 제안 한 건 — 마감·근거 등은 케이스별로 덮어쓴다. */
 function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {

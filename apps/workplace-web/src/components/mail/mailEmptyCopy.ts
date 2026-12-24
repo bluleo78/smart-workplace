@@ -9,5 +9,8 @@ export const MAIL_NO_ACCOUNT_TITLE = '연결된 메일 계정이 없습니다'
 /** 연결된 메일 계정이 없을 때 `/settings/mail`로 이동하는 링크·버튼 라벨. */
 export const MAIL_CONNECT_ACCOUNT_LABEL = '메일 계정 연결'
 
+/** 받은 적 없는 목록이 끊겨 멈췄을 때 본문 안내의 설명(WP-3473) — 제목은 LIST_PAUSED_LABEL. */
+export const MAIL_PAUSED_DESCRIPTION = '다시 연결되면 저절로 불러옵니다.'
+
 /** 이미 1개 이상의 메일 계정이 연결되어 있을 때 사이드바 하단에 표시하는 설정 이동 링크 라벨. */
 export const MAIL_MANAGE_ACCOUNTS_LABEL = '계정 관리'

@@ -19,9 +19,14 @@ export function controlOnline() {
   }
 }
 
-/** 읽기 도구 안내(status) 가운데 끊김을 말하는 것이 있는지 — 첫 묶음·다시 받기의 멈춤은 LIST_PAUSED_LABEL 을 준다. */
+/** 읽기 도구 안내(status) 가운데 끊김을 말하는 것들 — 두 번 읽지 않는지는 개수로 본다. 첫 묶음·다시 받기의 멈춤은 LIST_PAUSED_LABEL 을 준다. */
+export function pausedStatuses(label = NEXT_PAGE_PAUSED_LABEL): HTMLElement[] {
+  return screen.queryAllByRole('status').filter((el) => el.textContent === label)
+}
+
+/** 끊김을 말하는 안내가 있는지. */
 export function pausedAnnounced(label = NEXT_PAGE_PAUSED_LABEL): boolean {
-  return screen.queryAllByRole('status').some((el) => el.textContent === label)
+  return pausedStatuses(label).length > 0
 }
 
 /** 목록 끝 감시 줄(data-testid 가 testId 인 요소나 그 안)이 화면에 들어온 것처럼 알린다 — 지켜보기를 시작한 뒤에 보낸다. */

@@ -136,7 +136,7 @@ export function MailSidebar() {
       <div className="flex-1 overflow-y-auto p-3">
         {accountsFailed || accountsInterrupted ? (
           // WP-1761: 목록을 못 받았을 때(앱 공용 실패 안내) — 판정 설명은 위 accountsFailed 주석.
-          // 실패 ↔ 끊김(WP-3473)이 같은 요소라 단추·초점이 이어진다. 끊김은 본문의 status 가 읽으므로 silent.
+          // 실패 ↔ 끊김(WP-3473)이 같은 요소라 단추·초점이 이어진다. 끊김은 본문마다 있는 MailPausedStatus 가 읽으므로 silent.
           <LoadErrorState
             variant="inline"
             title={accountsInterrupted ? LIST_PAUSED_LABEL : '계정을 불러오지 못했습니다'}
