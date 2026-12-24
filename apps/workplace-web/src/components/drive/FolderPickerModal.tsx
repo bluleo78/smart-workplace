@@ -1,5 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Files, Folder, FolderOpen, FolderPlus, HardDrive } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Files, Folder, FolderOpen, FolderPlus, HardDrive, Info } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useState } from 'react'
 
@@ -13,8 +13,14 @@ import { isImeComposing } from '@/lib/imeKey'
 import { driveApi } from '../../api/drive'
 import { driveKeys } from '../../hooks/queries/driveKeys'
 import { useDriveItems } from '../../hooks/queries/useDriveItems'
-import { type SaveTargetSpaces,spaceDisplayName } from '../../lib/driveSpaces'
+import {
+  driveTransferNotice,
+  isDriveSpaceReadOnly,
+  type SaveTargetSpaces,
+  spaceDisplayName,
+} from '../../lib/driveSpaces'
 import { cn } from '../../lib/utils'
+import type { BulkSelection, DriveSpace, DriveSpaceType } from '../../types/drive'
 import {
   Dialog,
   DialogContent,
@@ -41,8 +47,30 @@ export interface FolderPickerSubject {
   mimeType?: string
 }
 
+/** 이동·복사에서 다른 공간을 고를 때(WP-3318) — 후보 공간(transferTargetSpaces 결과)과 옮기거나 복사할 항목. */
+export interface FolderPickerTransfer {
+  spaces: DriveSpace[]
+  items: BulkSelection
+}
+
+/** 공간 상자의 선택지 묶음 하나. */
+interface SpaceGroup {
+  label: string
+  spaces: DriveSpace[]
+}
+
+/** 이동·복사 창의 묶음 이름 — 적은 순서대로 보인다. */
+const TRANSFER_GROUPS: [DriveSpaceType, string][] = [
+  ['PERSONAL', '개인'],
+  ['TEAM', '팀 스페이스'],
+  ['CHANNEL', '채널'],
+]
+
 interface Props {
+  /** 대상이 놓인 원본 공간 — transfer·save 가 있으면 처음 고른 공간이기도 하다. */
   spaceId: number
+  /** 있으면 이동·복사에서 다른 공간을 고를 수 있다(WP-3318). 저장·파일 고르기 모드에서는 무시한다. */
+  transfer?: FolderPickerTransfer
   /** 제목 아래에 보일 대상 — 저장 모드는 save 의 파일을 보이므로 무시한다. */
   subject?: FolderPickerSubject
   /** 확정 단추의 동작(WP-3315) — 생략하면 이동. 'move' 는 지금 위치(currentFolderId)를 고르면 꺼진다. */
@@ -61,7 +89,7 @@ interface Props {
   submitting?: boolean
   /** 대상이 지금 놓인 폴더(null=루트) — 생략하면 위치 때문에 끄지 않는다. */
   currentFolderId?: number | null
-  /** 이동·복사·파일 고르기 모드의 첫 경로 이름(지금 보는 공간 이름) — 호출부가 넘긴다. 없으면 「루트」. 저장 모드는 spaces 에서 찾으므로 무시한다. */
+  /** 이동·복사·파일 고르기 모드의 첫 경로 이름(지금 보는 공간 이름) — 호출부가 넘긴다. 없으면 「루트」. 저장 모드·transfer 는 spaces 에서 찾는다. */
   rootLabel?: string
   title: string
   /** 선택 모드: 'folder'(기본) = 폴더 탐색 후 대상 확정, 'file' = 파일 클릭으로 즉시 선택 */
@@ -74,7 +102,7 @@ interface Props {
   // 비활성화할 폴더들(이동·복사 중인 폴더 자신, 일괄 이동은 고른 폴더 전부) — 진입·선택 불가. 들어갈 수 없으니 하위 폴더도 고를 수 없다.
   disabledFolderIds?: readonly number[]
   /**
-   * mode='folder' 일 때 확정 콜백 — spaceId 는 확정한 공간(저장 모드에서 창 안에서 바꿀 수 있다),
+   * mode='folder' 일 때 확정 콜백 — spaceId 는 확정한 공간(저장 모드·transfer 는 창 안에서 바꿀 수 있다),
    * path 는 루트 → 대상 폴더까지의 폴더 이름(루트면 빈 배열). 저장 위치 안내에 쓴다(WP-1525).
    */
   onConfirm?: (targetId: number | null, spaceId: number, path: string[]) => void
@@ -91,16 +119,18 @@ interface Props {
 
 /**
  * 경로 막대의 공간 상자 — 아이콘 + 공간 이름 단계(rootLabel). 모든 모드가 같은 모양이고(WP-3315),
- * 저장 모드에서 후보(spaces)가 둘 이상일 때만 ▾ 를 붙인다.
+ * 저장 모드·이동·복사(WP-3318)에서 후보(groups 합계)가 둘 이상일 때만 ▾ 를 붙인다.
  * 값 글자는 옆 공간 이름 단추가 대신하므로 트리거는 ▾ 만 보이고 스크린리더에는 현재 공간 이름을 읽어 준다.
  */
 function SpaceBox({
-  spaces,
+  groups = [],
+  ariaLabel,
   activeSpaceId,
   rootLabel,
   onChange,
 }: {
-  spaces?: SaveTargetSpaces
+  groups?: SpaceGroup[]
+  ariaLabel: string
   activeSpaceId: number
   rootLabel: ReactNode
   onChange: (value: string) => void
@@ -111,11 +141,11 @@ function SpaceBox({
         <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
         {rootLabel}
       </span>
-      {spaces && spaces.all.length > 1 && (
+      {groups.reduce((n, g) => n + g.spaces.length, 0) > 1 && (
         <Select value={String(activeSpaceId)} onValueChange={onChange}>
           <SelectTrigger
-            className="h-auto w-auto shrink-0 rounded-none border-0 border-l px-1.5 py-1 shadow-none data-[size=default]:h-auto"
-            aria-label="저장할 공간"
+            className="h-auto w-auto shrink-0 rounded-none border-0 border-l px-1.5 py-1 shadow-none focus-visible:ring-inset data-[size=default]:h-auto"
+            aria-label={ariaLabel}
             data-testid="folder-picker-space-select"
           >
             {/* 공간 이름은 왼쪽에 이미 보이므로 ▾ 안의 값은 화면 읽기 프로그램에만 읽힌다.
@@ -124,16 +154,17 @@ function SpaceBox({
               <SelectValue />
             </span>
           </SelectTrigger>
-          <SelectContent position="popper">
-            {([['개인', spaces.personal], ['팀 스페이스', spaces.team]] as const).map(
-              ([label, group]) =>
-                group.length > 0 && (
-                  <SelectGroup key={label}>
-                    <SelectLabel>{label}</SelectLabel>
-                    {group.map((s) => (
+          {/* 긴 공간 이름이 좁은 화면 밖으로 나가지 않게 폭을 막고 이름은 줄바꿈한다. */}
+          <SelectContent position="popper" className="max-w-[calc(100vw-2rem)]">
+            {groups.map(
+              (group) =>
+                group.spaces.length > 0 && (
+                  <SelectGroup key={group.label}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.spaces.map((s) => (
                       <SelectItem key={s.id} value={String(s.id)}>
                         <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                        {spaceDisplayName(s)}
+                        <span className="min-w-0 break-all whitespace-normal">{spaceDisplayName(s)}</span>
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -144,6 +175,14 @@ function SpaceBox({
       )}
     </span>
   )
+}
+
+/** 저장 후보는 개인·팀 두 묶음 — 채널은 후보에 없다. */
+function saveGroups({ personal, team }: SaveTargetSpaces): SpaceGroup[] {
+  return [
+    { label: '개인', spaces: personal },
+    { label: '팀 스페이스', spaces: team },
+  ]
 }
 
 /** 저장 모드 푸터의 저장될 위치 요약 — 「공간 › 폴더 › …」. */
@@ -158,12 +197,13 @@ function SaveLocationSummary({ names }: { names: string[] }) {
 }
 
 /**
- * 같은 공간의 폴더 트리를 탐색해 이동/복사 대상 폴더(또는 루트)를 고르는 모달. 이동·복사·저장·파일 고르기가 한 틀을 쓴다(WP-3315).
+ * 폴더 트리를 탐색해 이동/복사 대상 폴더(또는 루트)를 고르는 모달 — transfer 를 주면 다른 공간도 고른다(WP-3318). 이동·복사·저장·파일 고르기가 한 틀을 쓴다(WP-3315).
  * mode='file' 시 파일 행도 렌더하고 클릭 시 onPickFile 호출 (footer 확정 버튼 숨김).
  * shadcn Dialog로 래핑하여 Esc 닫기·오버레이 클릭 닫기·포커스 트랩을 Radix가 자동 처리.
  */
 export function FolderPickerModal({
   spaceId,
+  transfer: transferProp,
   subject,
   action,
   initialTrail,
@@ -180,9 +220,13 @@ export function FolderPickerModal({
   save,
   onClose,
 }: Props) {
-  // 저장 모드만 창 안에서 공간을 바꾸므로 내부 상태(처음 값은 spaceId) — 다른 모드는 spaceId prop 을 그대로 따른다(파생값).
-  const [savedSpaceId, setSavedSpaceId] = useState(spaceId)
-  const activeSpaceId = save ? savedSpaceId : spaceId
+  // 저장 모드와 transfer(이동·복사)만 창 안에서 공간을 바꾸므로 내부 상태(처음 값은 spaceId) — 다른 모드는 spaceId prop 을 그대로 따른다(파생값).
+  const transfer = !save && mode === 'folder' ? transferProp : undefined
+  const [pickedSpaceId, setPickedSpaceId] = useState(spaceId)
+  const activeSpaceId = save || transfer ? pickedSpaceId : spaceId
+  // 원본이 아닌 공간을 고른 상태(WP-3318) — 원본 기준의 위치·폴더 제한은 적용하지 않고 안내를 보인다.
+  const isOtherSpace = Boolean(transfer) && activeSpaceId !== spaceId
+  const blockedFolderIds = isOtherSpace ? [] : disabledFolderIds
   // 루트부터 지금 폴더까지 들어온 경로(이름 포함) — 경로 표시와 중간 단계로 돌아가기에 쓴다(WP-530).
   // 저장 모드는 마지막에 저장한 폴더, 이동·복사는 지금 폴더 안에서 열 수 있게 initialTrail 로 시작한다.
   const [trail, setTrail] = useState<{ id: number; name: string }[]>(save?.initialTrail ?? initialTrail ?? [])
@@ -202,27 +246,77 @@ export function FolderPickerModal({
   // 새 폴더 입력 줄 상태(WP-1527) — draft 가 null 이면 닫힘, 아니면 열려 있고 이름·서버 오류를 든다. newBusy 는 요청 중.
   const [draft, setDraft] = useState<{ name: string; error: string | null } | null>(null)
   const [newBusy, setNewBusy] = useState(false)
-  // 이동·복사·파일 고르기에서 폴더가 지워졌거나 볼 수 없어 루트로 돌아왔다는 안내(WP-2576) — 사용자가 다른 폴더로 이동하면 사라진다.
-  const [goneNotice, setGoneNotice] = useState(false)
+  // 폴더나 고른 공간이 없어져 위치를 되돌렸다는 안내(WP-2576·3318) — 사용자가 다른 폴더로 이동하면 사라진다.
+  const [goneNotice, setGoneNotice] = useState<string | null>(null)
   const { handleEnter, onCompositionEnd } = useSingleLineEnter()
+  // 공간 이름·권한: 저장 모드와 transfer 는 넘겨받은 후보에서 고른 공간을 찾는다.
+  const activeSpace = (save?.spaces.all ?? transfer?.spaces)?.find((s) => s.id === activeSpaceId)
   // 폴더 고르기 모드에서만, 호출부가 막지 않았을 때만 만들 수 있다.
-  const canCreate = mode === 'folder' && (canCreateFolder ?? Boolean(save))
+  // canCreateFolder 는 원본 공간 기준이라 다른 공간에서는 그 공간의 쓰기 가능 여부를 본다(WP-3318).
+  const canCreate =
+    mode === 'folder' &&
+    (isOtherSpace ? Boolean(activeSpace) && !isDriveSpaceReadOnly(activeSpace) : (canCreateFolder ?? Boolean(save)))
+
+  // 다른 공간으로 옮기면 끊기는 공유 링크 수(WP-3318) — 복사는 원본 링크가 그대로라 묻지 않는다.
+  // 사용자가 이 수를 보고 확정하므로 공간을 고를 때마다 새로 센다 — 요청 내용은 대상과 무관하지만 키에 대상 공간을 넣어야
+  // 다른 공간끼리 바로 갈아탈 때도 다시 센다. staleTime 0 은 앱 기본 30초를 끄고, gcTime 0 은 더 보지 않는 결과를 버린다.
+  const needsLinkCount = isOtherSpace && action !== 'copy'
+  const fileIds = transfer?.items.fileIds ?? []
+  const folderIds = transfer?.items.folderIds ?? []
+  const linkCount = useQuery({
+    queryKey: driveKeys.linkCount(spaceId, fileIds, folderIds, activeSpaceId),
+    queryFn: () => driveApi.linkCount(spaceId, { fileIds, folderIds }),
+    enabled: needsLinkCount,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    // 오프라인에서도 멈춰 두지 않고 바로 보내 실패 안내로 끝낸다 — 멈추면 확정 단추가 계속 꺼진다.
+    networkMode: 'always',
+  })
+  // 다시 세는 동안(isFetching)도 세는 중이다. 셀 필요가 없는 때(원본 공간·복사)는 확정을 막지 않게 needsLinkCount 와 함께 본다.
+  const countingLinks = needsLinkCount && linkCount.isFetching
+  const noticeLines =
+    isOtherSpace && activeSpace
+      ? driveTransferNotice({
+          action: action ?? 'move',
+          target: activeSpace,
+          // 세는 동안은 처음 조회 전처럼 비운다 — 옛 수나 앞선 실패 안내를 지금 것처럼 보이지 않게.
+          links: countingLinks ? undefined : linkCount.isError ? 'failed' : linkCount.data,
+        })
+      : []
+
+  const hasNotice = noticeLines.length > 0
 
   /** 입력 줄을 닫고 비운다 — Esc·위치가 바뀔 때. */
   const closeNew = () => setDraft(null)
+  // 고른 다른 공간이 후보에서 빠지면(권한 회수·보관) 원본 공간의 처음 위치로 돌아간다(WP-3318) — 원본 이름을 보인 채
+  // 다른 공간을 가리키지 않게. 루트가 아니라 처음 위치라 이동 단추는 꺼진 채다. 처음 경로는 위의 늦은 경로 처리가 되살린다.
+  const spaceGone = isOtherSpace && !activeSpace
+  if (!newBusy && spaceGone) {
+    closeNew()
+    setPickedSpaceId(spaceId)
+    setSettled(false)
+    // 처음 경로가 아직 안 왔거나 실패한 때에도 빠진 공간의 폴더 이름·id 가 남지 않게 비운다.
+    setTrail([])
+    setGoneNotice('고른 공간을 더는 쓸 수 없어 처음 위치로 돌아왔습니다')
+  }
   // 저장 모드: 기억한 폴더가 지워졌거나 못 읽으면(조회 오류) 루트로 돌아간다 — 렌더 중 state 조정.
   // 이동·복사·파일 고르기: 404·403(들어간 폴더가 지워졌거나 볼 수 없음, WP-2576)일 때만 루트로, 그 밖의 오류는 예전처럼 경로를 유지한다.
   const gone = isError && isNotFoundOrForbiddenError(error)
   // 새 폴더를 만드는 중(newBusy)에는 건너뛴다 — 끝났을 때 옛 경로와 어긋나지 않게 요청이 끝난 뒤 다시 판단한다.
-  if (!newBusy && trail.length > 0 && ((save && isError) || gone)) {
+  // 공간이 빠진 렌더의 조회 오류는 위에서 처리한다.
+  if (!newBusy && !spaceGone && trail.length > 0 && ((save && isError) || gone)) {
     closeNew()
     setTrail([])
-    if (!save) setGoneNotice(true)
+    if (!save) setGoneNotice('폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다')
   }
 
-  // 공간 이름: 저장 모드는 넘겨받은 후보에서, 이동·복사·파일 고르기는 호출부가 넘긴 rootLabel(없으면 예전과 같은 「루트」).
-  const activeSpace = save?.spaces.all.find((s) => s.id === activeSpaceId)
-  const spaceName = save ? (activeSpace ? spaceDisplayName(activeSpace) : '루트') : (rootLabelProp ?? '루트')
+  // 공간 이름: 후보에서 찾으면 그 이름, 아니면 호출부가 넘긴 rootLabel(저장 모드 제외), 둘 다 없으면 「루트」.
+  const spaceName = activeSpace ? spaceDisplayName(activeSpace) : ((save ? undefined : rootLabelProp) ?? '루트')
+  const spaceGroups = save
+    ? saveGroups(save.spaces)
+    : transfer && TRANSFER_GROUPS.map(([type, label]) => ({ label, spaces: transfer.spaces.filter((s) => s.type === type) }))
+  const spaceBoxLabel = save ? '저장할 공간' : action === 'copy' ? '복사할 공간' : '옮길 공간'
 
   /**
    * 사용자가 경로를 바꾼다 — 열린 입력 줄은 이전 위치 기준이라 함께 닫는다. 사용자 이동은 모두 이 함수를 지난다(성공 이동은 submitNew 가 직접).
@@ -231,7 +325,7 @@ export function FolderPickerModal({
   const go = (next: { id: number; name: string }[]) => {
     if (newBusy) return
     closeNew()
-    setGoneNotice(false)
+    setGoneNotice(null)
     setSettled(true)
     setTrail(next)
   }
@@ -253,7 +347,7 @@ export function FolderPickerModal({
       // newBusy 가 아직 true 라 go 가 막으므로 직접 닫고 이동한다.
       closeNew()
       // 새 폴더로 들어가면 루트 복귀 안내(WP-2576)도 걷는다 — go 를 거치지 않는 이동이라 여기서 끈다.
-      setGoneNotice(false)
+      setGoneNotice(null)
       setTrail([...trail, { id: folder.id, name: folder.name }])
     } catch (e) {
       setDraft({ name, error: extractApiError(e, '폴더를 만들지 못했습니다.') })
@@ -268,7 +362,7 @@ export function FolderPickerModal({
   const changeSpace = (value: string) => {
     // go 의 요청 중 가드보다 먼저 공간 state 를 바꾸므로 여기서도 막는다(아니면 요청 중에 공간만 바뀐다).
     if (newBusy) return
-    setSavedSpaceId(Number(value))
+    setPickedSpaceId(Number(value))
     go([])
   }
 
@@ -345,7 +439,8 @@ export function FolderPickerModal({
           <div className="flex min-w-0 items-center gap-2">
             <nav aria-label="폴더 경로" className="flex min-w-0 flex-1 items-center gap-x-1 text-sm" data-testid="folder-picker-path">
               <SpaceBox
-                spaces={save?.spaces}
+                groups={spaceGroups}
+                ariaLabel={spaceBoxLabel}
                 activeSpaceId={activeSpaceId}
                 rootLabel={rootLabel}
                 onChange={changeSpace}
@@ -415,7 +510,7 @@ export function FolderPickerModal({
           )}
           {goneNotice && (
             <p role="status" className="text-xs text-muted-foreground" data-testid="folder-picker-gone-notice">
-              폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다
+              {goneNotice}
             </p>
           )}
           <ul className="h-60 overflow-auto rounded-md border p-1">
@@ -449,7 +544,7 @@ export function FolderPickerModal({
               <li key={f.id}>
                 <button
                   type="button"
-                  disabled={disabledFolderIds.includes(f.id)}
+                  disabled={blockedFolderIds.includes(f.id)}
                   onClick={() => go([...trail, { id: f.id, name: f.name }])}
                   className={cn(rowClass, 'disabled:opacity-40 disabled:hover:bg-transparent')}
                 >
@@ -489,6 +584,32 @@ export function FolderPickerModal({
               </li>
             )}
           </ul>
+          {/* 다른 공간을 골랐을 때만 — 누가 보게 되는지와 끊기는 공유 링크(WP-3318).
+              알림 영역은 내용보다 먼저 있어야 화면 읽기 도구가 첫 문구를 읽는다. 비었을 때는 sr-only 라 배치에 끼지 않는다.
+              역할(status)은 달지 않는다 — 경로를 불러오는 알림과 status 가 둘이 된다. */}
+          {transfer && (
+            <div
+              aria-live="polite"
+              aria-atomic="true"
+              className={
+                hasNotice
+                  ? 'flex gap-2 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground'
+                  : 'sr-only'
+              }
+              data-testid={hasNotice ? 'drive-transfer-notice' : undefined}
+            >
+              {hasNotice && (
+                <>
+                  <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  <div className="min-w-0 break-words">
+                    {noticeLines.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
         <DialogFooter className={cn(save && 'flex-col items-stretch sm:flex-row sm:items-center sm:justify-between')}>
           {save && <SaveLocationSummary names={[spaceName, ...trail.map((t) => t.name)]} />}
@@ -501,8 +622,16 @@ export function FolderPickerModal({
             {mode === 'folder' && (
               <Button
                 type="button"
-                // 이동은 고른 곳이 지금 위치면 할 일이 없어 끈다 — 복사는 서버가 판단한다(같은 이름 거절).
-                disabled={submitting || !settled || (current != null && disabledFolderIds.includes(current)) || newBusy || (action !== 'copy' && current === currentFolderId)}
+                // 이동은 고른 곳이 지금 위치(원본 공간의 지금 폴더)면 할 일이 없어 끈다 — 복사는 서버가 판단한다(같은 이름 거절).
+                // 링크 수를 읽는 동안에도 끈다 — 수를 보고 누르게(WP-3318).
+                disabled={
+                  submitting ||
+                  !settled ||
+                  newBusy ||
+                  countingLinks ||
+                  (current != null && blockedFolderIds.includes(current)) ||
+                  (!isOtherSpace && action !== 'copy' && current === currentFolderId)
+                }
                 onClick={() => onConfirm?.(current, activeSpaceId, trail.map((s) => s.name))}
                 data-testid="folder-picker-confirm"
               >

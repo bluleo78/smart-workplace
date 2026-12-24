@@ -1,4 +1,4 @@
-import type { DriveSpace, DriveSpaceType } from '../types/drive'
+import type { DriveLinkCount, DriveSpace, DriveSpaceType } from '../types/drive'
 import { canEditSpaceRole } from './spaceRoles'
 
 /** 드라이브 space 유형의 화면 표기(WP-522) — 영문 enum 코드를 그대로 보이지 않게 한다. */
@@ -77,4 +77,38 @@ export function saveTargetSpaces(spaces: DriveSpace[]): SaveTargetSpaces {
   const personal = usable.filter((s) => s.type === 'PERSONAL')
   const team = usable.filter((s) => s.type !== 'PERSONAL')
   return { personal, team, all: [...personal, ...team] }
+}
+
+/**
+ * 이동·복사 창에서 고를 수 있는 공간(WP-3318) — 편집 권한이 있고 보관되지 않은 공간(채널 포함), 입력 순서 그대로(묶음은 창이 나눈다).
+ * 원본 공간은 조건과 상관없이 넣는다 — 창은 늘 지금 위치에서 시작해야 한다.
+ */
+export function transferTargetSpaces(spaces: DriveSpace[], sourceSpaceId: number): DriveSpace[] {
+  return spaces.filter((s) => s.id === sourceSpaceId || !isDriveSpaceReadOnly(s))
+}
+
+/**
+ * 다른 공간을 골랐을 때 안내 상자에 보일 줄(WP-3318). 첫 줄은 누가 보게 되는지, 둘째 줄은 이동으로 끊기는 공유 링크.
+ * links: undefined = 아직 모름(둘째 줄 없음), 'failed' = 조회 실패(수를 모른 채 경고만). 복사는 원본 링크가 그대로라 둘째 줄이 없다.
+ */
+export function driveTransferNotice({
+  action,
+  target,
+  links,
+}: {
+  action: 'move' | 'copy'
+  target: Pick<DriveSpace, 'type' | 'name'>
+  links: DriveLinkCount | 'failed' | undefined
+}): string[] {
+  const lines = [
+    target.type === 'PERSONAL' ? '나만 볼 수 있게 됩니다.' : `「${target.name}」 멤버가 볼 수 있게 됩니다.`,
+  ]
+  if (action === 'copy' || links === undefined) return lines
+  if (links === 'failed') return [...lines, '공유 링크가 있으면 끊깁니다.']
+  const revoked = [
+    links.external > 0 ? `외부 공유 링크 ${links.external}개` : null,
+    links.internal > 0 ? `사내 공유 링크 ${links.internal}개` : null,
+  ].filter((part) => part !== null)
+  if (revoked.length > 0) lines.push(`${revoked.join(', ')}가 끊깁니다.`)
+  return lines
 }

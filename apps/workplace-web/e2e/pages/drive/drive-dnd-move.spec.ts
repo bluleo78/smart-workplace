@@ -23,7 +23,7 @@ const DESIGN = 22
 type MoveBody = { fileIds: number[]; folderIds: number[]; targetFolderId: number | null; expectedSource?: { folderId: number | null } }
 
 // 공간·경로·목록·이동 API 를 모킹한다. 목록은 이동 요청을 반영하는 가변 상태(옮겨진 항목은 기획 폴더에서 빠진다).
-async function setup(page: Page, opts: { moveStatus?: number; undoStatus?: number } = {}) {
+async function setup(page: Page, opts: { moveStatus?: number; moveMessage?: string; undoStatus?: number } = {}) {
   const state: { folders: DriveFolder[]; files: DriveFile[] } = {
     folders: [
       createFolder({ id: MEETING, parentId: PLAN, name: '회의록' }),
@@ -58,7 +58,7 @@ async function setup(page: Page, opts: { moveStatus?: number; undoStatus?: numbe
     (url) => url.pathname === `/api/v1/drive/spaces/${SPACE_ID}/items/move`,
     (route) => {
       if (opts.moveStatus && opts.moveStatus >= 400) {
-        return route.fulfill(json({ message: '같은 이름의 항목이 이미 있습니다.' }, opts.moveStatus))
+        return route.fulfill(json({ message: opts.moveMessage ?? '같은 이름의 항목이 이미 있습니다.' }, opts.moveStatus))
       }
       const body = route.request().postDataJSON() as MoveBody
       if (body.targetFolderId === PLAN) {
@@ -129,7 +129,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-folder-${MEETING}`)
 
     await moves.waitFor(1)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: MEETING })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: MEETING, expectedSource: { folderId: PLAN } })
     await expect(page.getByText('1개 항목을 「회의록」으로 옮겼습니다')).toBeVisible()
     // 재조회로 옮겨진 파일이 목록에서 빠진다.
     await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
@@ -171,7 +171,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await dropDnd(page)
 
     await moves.waitFor(1)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [REFS], targetFolderId: null })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [REFS], targetFolderId: null, expectedSource: { folderId: PLAN } })
     // 루트 단계는 공간 이름으로 보이므로 토스트도 공간 이름으로 알린다(WP-979).
     await expect(page.getByText('2개 항목을 「팀 공간」으로 옮겼습니다')).toBeVisible()
   })
@@ -190,7 +190,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await moves.waitFor(1)
     expect(moves.count()).toBe(1)
     // 선택한 DESIGN 은 함께 가지 않는다 — 선택 밖 행(회의록)만 옮긴다.
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [], folderIds: [MEETING], targetFolderId: REFS })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [], folderIds: [MEETING], targetFolderId: REFS, expectedSource: { folderId: PLAN } })
   })
 
   test('연달아 옮기면 되돌리기는 마지막 이동만 가리킨다 — 이전 이동의 되돌리기가 남지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -229,6 +229,18 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toBeVisible()
   })
 
+  // WP-3318: 다른 공간으로 가 버렸거나 지워진 항목·대상은 404 — 서버 문구를 보이고 목록을 다시 읽는다.
+  test('끌어 놓은 이동이 404 면 사유를 보이고 목록을 다시 읽는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const { moves } = await setup(page, { moveStatus: 404, moveMessage: '드라이브 파일을 찾을 수 없습니다' })
+    const lists = trackRequests(page, 'GET', `/api/v1/drive/spaces/${SPACE_ID}/items`)
+    await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-folder-${MEETING}`)
+    await moves.waitFor(1)
+    await expect(page.getByText('드라이브 파일을 찾을 수 없습니다')).toBeVisible()
+    await lists.waitFor(1)
+    await expect(page.getByText(/옮겼습니다/)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '되돌리기' })).toHaveCount(0)
+  })
+
   test('키보드로도 옮길 수 있다 — Space 로 집고 방향키로 폴더를 고른 뒤 Space', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page)
     const row = page.getByTestId(`drive-row-file-${SPEC}`)
@@ -245,7 +257,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByTestId(`drive-row-folder-${REFS}`)).toHaveAttribute('data-drop-state', 'over')
     await page.keyboard.press('Space')
     await moves.waitFor(1)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: REFS })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: REFS, expectedSource: { folderId: PLAN } })
     // 옮긴 행이 목록에서 빠져도 포커스는 body 로 빠지지 않고 놓은 폴더 행에 남는다(WP-840).
     await expect(row).toHaveCount(0)
     await expect(page.getByTestId(`drive-row-folder-${REFS}`)).toBeFocused()
@@ -264,7 +276,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByTestId('drive-root')).toHaveAttribute('data-drop-state', 'over')
     await page.keyboard.press('Enter')
     await moves.waitFor(1)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [], targetFolderId: null })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [], targetFolderId: null, expectedSource: { folderId: PLAN } })
     // 경로에 놓으면 그 경로 버튼에 포커스가 남는다(WP-840).
     await expect(page.getByTestId(`drive-row-file-${DESIGN}`)).toHaveCount(0)
     await expect(page.getByTestId('drive-root')).toBeFocused()

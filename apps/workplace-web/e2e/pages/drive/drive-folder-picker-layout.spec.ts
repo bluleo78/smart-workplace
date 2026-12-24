@@ -1,7 +1,7 @@
 // 이동 창의 폭·넘침·단추 배치 E2E (WP-3315, 백엔드 없이 page.route 모킹) — jsdom 이 못 재는 기하라 브라우저(@layout)로 본다.
 import type { Locator, Page } from '@playwright/test'
 
-import { createFolder } from '../../factories/drive.factory'
+import { createFolder, createSpace, personalSpace } from '../../factories/drive.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { openDriveFileDialog } from '../../fixtures/drive-mock'
 import { boxOf } from '../../fixtures/layout'
@@ -44,6 +44,54 @@ test.describe('이동 창 배치 (390px)', () => {
     const cancel = await boxOf(dialog.getByRole('button', { name: '취소' }))
     const confirm = await boxOf(dialog.getByTestId('folder-picker-confirm'))
     expect(Math.abs(cancel.width - confirm.width), `취소 ${cancel.width} vs 확정 ${confirm.width}`).toBeLessThanOrEqual(1)
+  })
+
+  test('긴 이름의 다른 공간을 골라 안내 두 줄이 보여도 가로 넘침이 없고 안내는 목록과 단추 사이다', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    // 줄바꿈 지점 없는 긴 공간 이름 — 경로의 공간 상자와 안내 첫 줄에 함께 들어간다.
+    const spaceName = 'Very_Long_Unbroken_Team_Space_Name_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789'
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/spaces/5/items',
+      (r) => r.fulfill({ json: { folders: [], files: [] } }),
+    )
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/spaces/1/items/link-count',
+      (r) => r.fulfill({ json: { external: 2, internal: 1 } }),
+    )
+    const dialog = await openDriveFileDialog(page, LONG_NAME, '이동', {
+      spaces: [personalSpace(), createSpace({ id: 5, name: spaceName })],
+    })
+    await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    await dialog.getByTestId('folder-picker-space-select').click()
+    await page.getByRole('option', { name: spaceName }).click()
+    const notice = dialog.getByTestId('drive-transfer-notice')
+    await expect(notice).toContainText(`「${spaceName}」 멤버가 볼 수 있게 됩니다.`)
+    await expect(notice).toContainText('외부 공유 링크 2개, 사내 공유 링크 1개가 끊깁니다.')
+
+    const overflow = await dialog.evaluate((el) => ({
+      dialog: el.scrollWidth - el.clientWidth,
+      document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }))
+    expect(overflow.dialog, '창 가로 넘침').toBeLessThanOrEqual(0)
+    expect(overflow.document, '문서 가로 넘침').toBeLessThanOrEqual(0)
+    const content = await boxOf(dialog)
+    const box = await boxOf(notice)
+    expect(box.x, '안내 왼쪽').toBeGreaterThanOrEqual(content.x)
+    expect(box.x + box.width, '안내 오른쪽').toBeLessThanOrEqual(content.x + content.width)
+    const list = await boxOf(dialog.locator('ul'))
+    expect(list.y + list.height, '목록 아래 ≤ 안내 위').toBeLessThanOrEqual(box.y)
+    for (const button of [dialog.getByRole('button', { name: '취소' }), dialog.getByTestId('folder-picker-confirm')]) {
+      expect(box.y + box.height, '안내 아래 ≤ 단추 위').toBeLessThanOrEqual((await boxOf(button)).y)
+    }
+    // 긴 공간 이름이 있어도 공간 목록은 화면 안에 있고 이름이 잘리지 않는다.
+    await dialog.getByTestId('folder-picker-space-select').click()
+    const listbox = page.getByRole('listbox')
+    const listBox = await boxOf(listbox)
+    expect(listBox.x).toBeGreaterThanOrEqual(0)
+    expect(listBox.x + listBox.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    const option = listbox.getByRole('option', { name: spaceName })
+    expect(await option.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   })
 
   test('깊고 긴 폴더로 들어가도 경로는 한 줄이고 창 높이가 그대로다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

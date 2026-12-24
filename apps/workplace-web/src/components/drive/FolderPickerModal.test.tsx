@@ -1,6 +1,6 @@
 // FolderPickerModal — 경로 표시(WP-530)·공간 이름 첫 단계·「폴더 없음」·저장 모드(WP-1526).
 // 폴더 내용·공간 훅은 끊고 폴더 id 별 고정 목록을 돌려준다. Radix Select 는 userEvent 로 연다.
-import { QueryClient } from '@tanstack/react-query'
+import { onlineManager, QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
@@ -9,6 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { saveTargetSpaces } from '../../lib/driveSpaces'
 import { server } from '../../test/msw/server'
+import { renderScreen } from '../../test/renderScreen'
 import { renderWithProviders } from '../../test/renderWithProviders'
 import type { DriveSpace } from '../../types/drive'
 import { FolderPickerModal } from './FolderPickerModal'
@@ -668,5 +669,260 @@ describe('FolderPickerModal 저장 모드 긴 이름 툴팁', () => {
     const location = screen.getByTestId('folder-picker-location')
     expect(within(location).getByText(/보고서/)).toHaveAttribute('title', '내 드라이브 › 보고서')
     expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('title', '내 드라이브')
+  })
+})
+
+// WP-3318 — 이동·복사 창에서 다른 공간 고르기: 공간 상자, 안내 상자, 공유 링크 수 조회.
+describe('FolderPickerModal 다른 공간으로 이동·복사', () => {
+  const COUNT_URL = '/api/v1/drive/spaces/1/items/link-count'
+  const SPACES3: DriveSpace[] = [...SPACES, { id: 7, type: 'CHANNEL', name: '공지', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '' }]
+  const ITEMS = { fileIds: [3], folderIds: [4] }
+  let counts: unknown[]
+
+  /** 링크 수 핸들러 — 요청 body 를 모은다. respond 로 응답을 바꾼다(오류·지연). */
+  const useCount = (respond?: () => Response | Promise<Response>) => {
+    server.use(
+      http.post(COUNT_URL, async ({ request }) => {
+        counts.push(await request.json())
+        return respond ? respond() : HttpResponse.json({ external: 2, internal: 1 })
+      }),
+    )
+  }
+  beforeEach(() => {
+    counts = []
+    useCount()
+  })
+
+  const renderTransfer = (extra: Partial<Parameters<typeof FolderPickerModal>[0]> = {}, spaces = SPACES3) =>
+    renderWithProviders(
+      <FolderPickerModal
+        spaceId={1}
+        title="이동"
+        action="move"
+        currentFolderId={null}
+        transfer={{ spaces, items: ITEMS }}
+        onConfirm={() => {}}
+        onClose={() => {}}
+        {...extra}
+      />,
+    )
+  const choose = async (name: string) => {
+    await userEvent.click(screen.getByTestId('folder-picker-space-select'))
+    await userEvent.click(await screen.findByRole('option', { name }))
+  }
+  const confirm = () => screen.getByTestId('folder-picker-confirm')
+  const notice = () => screen.queryByTestId('drive-transfer-notice')
+
+  // 앱의 QueryClient 는 staleTime 30초다 — 그대로면 원본을 거쳐 다시 고를 때 옛 링크 수를 새 것처럼 보인다.
+  const renderWithAppStaleTime = () => {
+    renderScreen(
+      <FolderPickerModal
+        spaceId={1}
+        title="이동"
+        action="move"
+        currentFolderId={null}
+        transfer={{ spaces: SPACES3, items: ITEMS }}
+        onConfirm={() => {}}
+        onClose={() => {}}
+      />,
+    )
+  }
+
+  it('원본을 거쳐 다시 고르면 링크 수를 새로 세고, 세는 동안은 옛 수를 보이지 않고 확정을 끈다', async () => {
+    useCount(() => HttpResponse.json({ external: 1, internal: 0 }))
+    renderWithAppStaleTime()
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 1개가 끊깁니다.'))
+    await choose('내 드라이브')
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    useCount(async () => {
+      await held
+      return HttpResponse.json({ external: 3, internal: 0 })
+    })
+    await choose('마케팅팀')
+    await waitFor(() => expect(counts).toHaveLength(2))
+    expect(confirm()).toBeDisabled()
+    expect(notice()).not.toHaveTextContent('공유 링크')
+    release()
+    await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 3개가 끊깁니다.'))
+    expect(confirm()).toBeEnabled()
+  })
+
+  // WP-3318: 링크 수 질의 키에 대상 공간이 없으면 다른 공간끼리 바로 갈아탈 때 앞 수를 그대로 쓴다.
+  it('다른 공간에서 또 다른 공간으로 바로 바꿔도 링크 수를 다시 센다', async () => {
+    renderWithAppStaleTime()
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 2개'))
+    await choose('공지')
+    await waitFor(() => expect(counts).toHaveLength(2))
+  })
+
+  it('다시 세기가 실패하면 옛 수 대신 세지 못함 안내를 보이고 확정은 켠다', async () => {
+    useCount(() => HttpResponse.json({ external: 1, internal: 0 }))
+    renderWithAppStaleTime()
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 1개가 끊깁니다.'))
+    await choose('내 드라이브')
+    useCount(() => new HttpResponse(null, { status: 500 }))
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
+    expect(counts).toHaveLength(2)
+    expect(notice()).not.toHaveTextContent('1개')
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('묶음은 개인·팀 스페이스·채널이고 상자 이름은 동작에 따른다', async () => {
+    renderTransfer()
+    expect(screen.getByRole('combobox', { name: '옮길 공간' })).toBe(screen.getByTestId('folder-picker-space-select'))
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveTextContent('내 드라이브')
+    await userEvent.click(screen.getByTestId('folder-picker-space-select'))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['내 드라이브', '마케팅팀', '공지'])
+    for (const label of ['개인', '팀 스페이스', '채널']) expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('복사의 상자 이름은 「복사할 공간」', () => {
+    renderTransfer({ action: 'copy', title: '복사' })
+    expect(screen.getByRole('combobox', { name: '복사할 공간' })).toBeInTheDocument()
+  })
+
+  it('후보가 하나면 ▾ 가 없다', () => {
+    renderTransfer({}, [SPACES[0]])
+    expect(screen.queryByTestId('folder-picker-space-select')).not.toBeInTheDocument()
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveTextContent('내 드라이브')
+  })
+
+  it('다른 공간을 고르면 안내가 나오고 원래 공간으로 돌리면 사라진다', async () => {
+    renderTransfer()
+    expect(notice()).not.toBeInTheDocument()
+    expect(counts).toHaveLength(0)
+
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('외부 공유 링크 2개, 사내 공유 링크 1개가 끊깁니다.'))
+    expect(notice()).toHaveTextContent('「마케팅팀」 멤버가 볼 수 있게 됩니다.')
+    // 링크 수는 원본 공간에 고른 항목 그대로 묻는다.
+    expect(counts).toEqual([ITEMS])
+
+    await choose('내 드라이브')
+    expect(notice()).not.toBeInTheDocument()
+  })
+
+  it('루트의 항목을 다른 공간 루트로는 옮길 수 있고, 원래 공간 루트에서는 다시 꺼진다', async () => {
+    renderTransfer()
+    expect(confirm()).toBeDisabled()
+    await choose('마케팅팀')
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    expect(confirm()).toHaveTextContent(/^여기로 이동$/)
+    await choose('내 드라이브')
+    expect(confirm()).toBeDisabled()
+  })
+
+  it('공간을 바꾸면 경로가 비고, 확정은 고른 공간 id 를 넘긴다', async () => {
+    const onConfirm = vi.fn()
+    renderTransfer({ onConfirm, initialTrail: [{ id: 10, name: '보고서' }], currentFolderId: 10 })
+    await choose('공지')
+    expect(screen.getByTestId('folder-picker-path')).not.toHaveTextContent('보고서')
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    fireEvent.click(confirm())
+    expect(onConfirm).toHaveBeenCalledWith(null, 7, [])
+  })
+
+  it('원본에서 막은 폴더 id 는 다른 공간에서는 막지 않는다', async () => {
+    renderTransfer({ disabledFolderIds: [1] })
+    const row = () => screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' })
+    expect(row()).toBeDisabled()
+    await choose('마케팅팀')
+    expect(row()).toBeEnabled()
+    fireEvent.click(row())
+    await waitFor(() => expect(confirm()).toBeEnabled())
+  })
+
+  it('복사는 링크 수를 묻지 않고 링크 문구 없이 바로 누를 수 있다', async () => {
+    renderTransfer({ action: 'copy', title: '복사' })
+    await choose('마케팅팀')
+    expect(notice()).toHaveTextContent('「마케팅팀」 멤버가 볼 수 있게 됩니다.')
+    expect(notice()).not.toHaveTextContent('링크')
+    expect(confirm()).toBeEnabled()
+    expect(counts).toHaveLength(0)
+  })
+
+  it('링크 수를 읽는 동안에는 확정을 끈다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    useCount(async () => {
+      await gate
+      return HttpResponse.json({ external: 0, internal: 0 })
+    })
+    renderTransfer()
+    await choose('마케팅팀')
+    await waitFor(() => expect(counts).toHaveLength(1))
+    expect(confirm()).toBeDisabled()
+    expect(notice()).not.toHaveTextContent('링크')
+    release()
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    expect(notice()).not.toHaveTextContent('링크')
+  })
+
+  it('링크 수 조회가 500 이면 경고만 보이고 확정은 켠다', async () => {
+    useCount(() => HttpResponse.json({ message: 'x' }, { status: 500 }))
+    renderTransfer()
+    await choose('마케팅팀')
+    await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('오프라인이어도 링크 수를 요청해 실패로 끝내고 확정을 켠다', async () => {
+    useCount(() => HttpResponse.error())
+    onlineManager.setOnline(false)
+    try {
+      renderTransfer()
+      await choose('마케팅팀')
+      await waitFor(() => expect(notice()).toHaveTextContent('공유 링크가 있으면 끊깁니다.'))
+      expect(confirm()).toBeEnabled()
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('고른 공간이 후보에서 빠지면 처음 위치로 돌아와 알리고 이동을 끈다', async () => {
+    const trail = [{ id: 10, name: '보고서' }]
+    const modal = (spaces: DriveSpace[]) => (
+      <FolderPickerModal
+        spaceId={1}
+        title="이동"
+        action="move"
+        rootLabel="내 드라이브"
+        initialTrail={trail}
+        currentFolderId={10}
+        transfer={{ spaces, items: ITEMS }}
+        onConfirm={() => {}}
+        onClose={() => {}}
+      />
+    )
+    const view = renderWithProviders(modal(SPACES3))
+    await choose('마케팅팀')
+    await waitFor(() => expect(confirm()).toBeEnabled())
+
+    view.rerender(modal([SPACES3[0], SPACES3[2]]))
+    expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('보고서')
+    expect(screen.getByRole('status')).toHaveTextContent('고른 공간을 더는 쓸 수 없어 처음 위치로 돌아왔습니다')
+    expect(notice()).not.toBeInTheDocument()
+    expect(confirm()).toBeDisabled()
+  })
+
+  it('다른 공간에서는 원본이 만들기를 막아도 「새 폴더」를 그 공간에 만든다', async () => {
+    const posts: unknown[] = []
+    server.use(
+      http.post('/api/v1/drive/spaces/5/folders', async ({ request }) => {
+        posts.push(await request.json())
+        return HttpResponse.json({ id: 99, name: '회의록' })
+      }),
+    )
+    renderTransfer({ action: 'copy', title: '복사', canCreateFolder: false })
+    expect(screen.queryByTestId('folder-picker-new')).not.toBeInTheDocument()
+    await choose('마케팅팀')
+    await userEvent.click(screen.getByTestId('folder-picker-new'))
+    await userEvent.type(screen.getByTestId('folder-picker-new-input'), '회의록{Enter}')
+    await waitFor(() => expect(posts).toEqual([{ name: '회의록', parentId: null }]))
   })
 })

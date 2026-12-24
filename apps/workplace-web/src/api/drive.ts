@@ -11,9 +11,11 @@ import type {
   DriveFolder,
   DriveFolderPathSegment,
   DriveItemList,
+  DriveLinkCount,
   DriveLocation,
   DriveMember,
   DriveMemberGroup,
+  DriveMoveResult,
   DrivePlaybackUrl,
   DriveQuota,
   DriveRecentPage,
@@ -133,6 +135,9 @@ export async function listStarredDriveItems(cursor: string | null): Promise<Driv
 export function shareLandingUrl(token: string): string {
   return `${window.location.origin}/s/${token}`
 }
+
+/** 공유 링크 수 조회의 시간 제한(ms) — 이 요청에만 둔다. */
+const LINK_COUNT_TIMEOUT_MS = 10_000
 
 export const driveApi = {
   listSpaces: () => client.get<DriveSpace[]>('/drive/spaces'),
@@ -255,17 +260,12 @@ export const driveApi = {
   renameFile: (driveFileId: number, name: string) =>
     client.patch<DriveFile>(`/drive/files/${driveFileId}`, { name }),
 
-  moveFile: (driveFileId: number, targetFolderId: number | null) =>
-    client.patch<void>(`/drive/files/${driveFileId}/move`, { targetFolderId }),
+  // targetSpaceId(WP-3318): 화면은 고른 공간을 늘 보낸다(같은 공간 포함) — 그사이 원본이 다른 공간으로 옮겨졌으면 서버가 거절하게. 생략하면 원본의 지금 공간.
+  copyFile: (driveFileId: number, targetFolderId: number | null, targetSpaceId?: number) =>
+    client.post<DriveFile>(`/drive/files/${driveFileId}/copy`, { targetFolderId, targetSpaceId }),
 
-  copyFile: (driveFileId: number, targetFolderId: number | null) =>
-    client.post<DriveFile>(`/drive/files/${driveFileId}/copy`, { targetFolderId }),
-
-  moveFolder: (folderId: number, targetParentId: number | null) =>
-    client.patch<void>(`/drive/folders/${folderId}/move`, { targetParentId }),
-
-  copyFolder: (folderId: number, targetParentId: number | null) =>
-    client.post<DriveFolder>(`/drive/folders/${folderId}/copy`, { targetParentId }),
+  copyFolder: (folderId: number, targetParentId: number | null, targetSpaceId?: number) =>
+    client.post<DriveFolder>(`/drive/folders/${folderId}/copy`, { targetParentId, targetSpaceId }),
 
   // #526: 파일 콘텐츠 요약(파이프라인 저장본) 조회.
   // #735: reason — SKIPPED/FAILED 사유 사용자 문구(서버가 raw error 를 매핑해 내려줌).
@@ -275,8 +275,18 @@ export const driveApi = {
     ),
 
   // #82: 벌크 이동 — 선택된 파일·폴더를 targetFolderId(null=루트) 로 일괄 이동.
-  bulkMove: (spaceId: number, body: BulkMoveBody) =>
-    client.patch<void>(`/drive/spaces/${spaceId}/items/move`, body),
+  // WP-3318: targetSpaceId 로 다른 공간에 옮기면 200 + 끊긴 링크 수, 같은 공간은 204(빈 본문 '' 를 undefined 로 맞춘다).
+  bulkMove: async (spaceId: number, body: BulkMoveBody): Promise<DriveMoveResult | undefined> => {
+    const { data } = await client.patch<DriveMoveResult | ''>(`/drive/spaces/${spaceId}/items/move`, body)
+    return data || undefined
+  },
+
+  // WP-3318: 고른 항목을 다른 공간으로 옮기면 끊길 공유 링크 수 — 옮기기 전 안내용(spaceId 는 원본 공간).
+  linkCount: async (spaceId: number, body: BulkSelection): Promise<DriveLinkCount> => {
+    // 창의 확정 단추가 이 응답을 기다리므로 멈춘 요청은 10초에 끊어 실패 안내로 넘긴다.
+    const { data } = await client.post<DriveLinkCount>(`/drive/spaces/${spaceId}/items/link-count`, body, { timeout: LINK_COUNT_TIMEOUT_MS })
+    return data
+  },
 
   // #82: 벌크 삭제 — 선택된 파일·폴더를 일괄 휴지통 이동.
   bulkDelete: (spaceId: number, body: BulkSelection) =>
