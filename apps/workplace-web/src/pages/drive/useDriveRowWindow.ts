@@ -40,7 +40,7 @@ type Options = {
 export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys, location, refreshing }: Options) {
   // 다른 폴더·공간의 목록은 맨 위부터(WP-3293). 아래 레이아웃 효과들이 올라간 scrollTop 을 읽도록 가장 먼저 부르고,
   // 창이 꺼진 100행 이하 폴더도 스크롤되므로 늘 부른다.
-  const topKey = useScrollTopWhenSettled(scrollEl, location, refreshing)
+  const topKey = useScrollTopWhenSettled(scrollEl, location, refreshing, { pendingOnMount: true })
   const enabled = keys.length > ROW_WINDOW_THRESHOLD
   // 잰 행 높이는 잰 화면 종류(모바일 여부)와 함께 둔다 — 전환 직후 다른 폭에서 잰 값을 쓰지 않는다.
   const [measuredRow, setMeasuredRow] = useState<{ mobile: boolean; h: number } | null>(null)

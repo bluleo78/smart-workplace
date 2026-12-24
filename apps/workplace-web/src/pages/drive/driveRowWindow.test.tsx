@@ -2,13 +2,14 @@
 // 드라이브 폴더의 행이 100개를 넘으면 화면 근처 행만 그린다(WP-3278) — 파일 1,000건에서 첫 렌더가 1초 가까이 막히던 것을 막는다.
 // jsdom 은 레이아웃이 없어 스크롤 영역(drive-dropzone)의 clientHeight 와 목록(ul)의 화면 위치만 흉내 낸다. 행 높이는 잴 수 없어 기본값(49px)이 쓰인다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { http, type HttpHandler, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { API, driveBaseHandlers, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
+import type { DriveTrashItem } from '@/types/drive'
 
-import { createFile, createFolder } from '../../../e2e/factories/drive.factory'
+import { createFile, createFolder, makeTrashList } from '../../../e2e/factories/drive.factory'
 
 // 행 렌더 횟수 — DrivePressRow 를 얇게 감싸 호출될 때마다 센다(첫 커밋에 전부 그렸는지 가른다).
 const rowRenders = vi.hoisted(() => ({ count: 0 }))
@@ -245,12 +246,18 @@ describe('폴더를 옮길 때 스크롤', () => {
    * 내려 둔 하위 폴더(?folderId=1)를 띄운다. 경로 단추로 처음 폴더로 옮긴다.
    * holdRoot 면 처음 폴더 응답을 release() 때까지 붙잡는다. getSubFiles 는 재조회마다 다시 읽는다.
    */
-  async function openScrolledSubFolder({ holdRoot = false, getSubFiles = () => subFiles } = {}) {
+  async function openScrolledSubFolder({
+    holdRoot = false,
+    getSubFiles = () => subFiles,
+    getTrash = (): DriveTrashItem[] => [],
+    extra = [] as HttpHandler[],
+  } = {}) {
     let release = () => {}
     const gate = holdRoot ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve()
     const view = renderDrivePage(SPACE_ID, {
       search: '?folderId=1',
       handlers: [
+        ...extra,
         http.get(`${API}/spaces/:id/items`, async ({ request, params }) => {
           if (params.id === String(OTHER_SPACE_ID)) return HttpResponse.json({ folders: otherFolders, files })
           if (new URL(request.url).searchParams.get('parentId') === '1') return HttpResponse.json({ folders: subFolders, files: getSubFiles() })
@@ -258,7 +265,7 @@ describe('폴더를 옮길 때 스크롤', () => {
           return HttpResponse.json({ folders, files })
         }),
         http.get(`${API}/folders/1/path`, () => HttpResponse.json([{ id: 1, name: '폴더-01' }])),
-        http.get(`${API}/spaces/:id/trash`, () => HttpResponse.json({ items: [] })),
+        http.get(`${API}/spaces/:id/trash`, () => HttpResponse.json({ items: getTrash() })),
         ...driveBaseHandlers(),
       ],
     })
@@ -335,6 +342,50 @@ describe('폴더를 옮길 때 스크롤', () => {
     await go(`/drive/spaces/${SPACE_ID}`)
     await waitFor(() => expect(screen.getByTestId('drive-row-folder-1')).toHaveAttribute('aria-posinset', '1'))
     expect(zone.scrollTop).toBe(0)
+  })
+
+  // 휴지통은 폴더 목록과 같은 스크롤 영역에 그려져, 올리지 않으면 내려 둔 위치에서 시작한다(WP-3350).
+  test('폴더를 내린 채 휴지통을 열면 목록 영역을 맨 위로 올린다', async () => {
+    const { user, zone } = await openScrolledSubFolder()
+    const scroll = vi.spyOn(zone, 'scrollTo')
+    await user.click(screen.getByTestId('trash-toggle'))
+    await screen.findByTestId('trash-view')
+    expect(scroll).toHaveBeenCalledWith({ top: 0 })
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  test('휴지통 재조회 뒤에는 스크롤을 움직이지 않는다', async () => {
+    let trash = makeTrashList().items
+    const restore = http.post(`${API}/files/:id/restore`, () => {
+      trash = []
+      return new HttpResponse(null, { status: 204 })
+    })
+    const { user, zone } = await openScrolledSubFolder({ getTrash: () => trash, extra: [restore] })
+    const scroll = vi.spyOn(zone, 'scrollTo')
+    await user.click(screen.getByTestId('trash-toggle'))
+    const view = await screen.findByTestId('trash-view')
+    expect(scroll).toHaveBeenCalledWith({ top: 0 })
+    scroll.mockClear()
+
+    await user.click(await within(view).findByRole('button', { name: '복원' }))
+    await screen.findByText('휴지통이 비어 있습니다')
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  test('휴지통에서 아직 안 불러온 폴더로 나가면 새 목록이 올 때 맨 위로 간다', async () => {
+    const { zone, release } = await openScrolledSubFolder({ holdRoot: true })
+    await go(`/drive/spaces/${SPACE_ID}?folderId=1&view=trash`)
+    await screen.findByTestId('trash-view')
+    await go(`/drive/spaces/${SPACE_ID}`)
+    // 받는 동안은 앞 목록이 보인다 — 여기서 내린 뒤의 호출만 센다(붙을 때의 「맨 위로」는 제외).
+    await screen.findByTestId('drive-row-folder-101')
+    const scroll = vi.spyOn(zone, 'scrollTo')
+    await scrollTo(ROW_H * 500)
+
+    release()
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: 0 }))
+    expect(zone.scrollTop).toBe(0)
+    expect(screen.getByTestId('drive-row-folder-1')).toHaveAttribute('aria-posinset', '1')
   })
 
   test('같은 폴더를 다시 불러오면 보던 자리에 있다', async () => {
