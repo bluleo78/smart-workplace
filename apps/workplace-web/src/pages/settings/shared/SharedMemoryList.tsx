@@ -1,14 +1,15 @@
 // WP-386 고른 공간의 공용 메모리 — 제목(데스크톱) · n / 50 · (기록 보기, Task 17 headerAction) · 안내 문구, 검색칸(서버 q, 300ms) · 「＋ 직접 추가」(canAdd),
-// 목록은 인피니트 스크롤(30개씩 — 설정 본문 스크롤을 root 로 끝 sentinel 이 보이면 다음 묶음). 「N개 더 보기」 버튼은 쓰지 않는다(디자인 시스템 §A-3).
+// 목록은 인피니트 스크롤(30개씩 — 끝은 공용 SettingsLoadMoreFooter: 자동 로드·불러오는 중·실패 안내와 다시 시도, WP-3408). 「N개 더 보기」 버튼은 쓰지 않는다(디자인 시스템 §A-3).
 import { type ReactNode, useMemo, useState } from 'react';
 
-import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
+import { SettingsLoadMoreFooter } from '@/components/layout/SettingsLoadMoreFooter';
+import { LoadErrorState } from '@/components/LoadErrorState';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/search-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useCreateSharedAiMemory, useSharedAiMemories } from '@/hooks/queries/useSharedAiMemories';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
-import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
+import { showsUnavailable } from '@/lib/queryFailure';
 import { refOf, spaceHint, spaceLabel } from '@/lib/sharedAiMemory';
 import { andParticle } from '@/lib/utils';
 import { AiMemoryContentEditor } from '@/pages/settings/AiMemoryContentEditor';
@@ -17,14 +18,14 @@ import type { SharedMemorySpace } from '@/types/sharedAiMemory';
 
 export function SharedMemoryList({ space, headerAction }: { space: SharedMemorySpace; headerAction?: ReactNode }) {
   const ref = useMemo(() => refOf(space), [space]);
-  const scrollRoot = useSettingsScrollRoot();
   const [query, setQuery] = useState('');
   const q = useDebounceValue(query.trim(), 300);
   const list = useSharedAiMemories(ref, q);
+  // isError 는 다음 묶음·재조회 실패에도 참이라 받은 목록을 덮는다 — 데이터 없이 실패했거나 볼 수 없게 됐을 때(403·404)만 목록 대신 오류 글(WP-3408).
+  const unavailable = showsUnavailable(list);
   const create = useCreateSharedAiMemory(ref);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
-  const sentinel = useLoadMoreSentinel(list, scrollRoot);
   const items = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
   const count = list.data?.pages[0]?.count ?? space.count;
   const limit = list.data?.pages[0]?.limit ?? space.limit;
@@ -107,16 +108,28 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
         </div>
       )}
 
-      {q && list.isSuccess && (
+      {q && list.data && !unavailable && (
         <p data-testid="shared-memory-matched" className="text-xs text-muted-foreground">
           {items.length > 0 ? `${items.length}개 일치` : `'${q}'${andParticle(q.trim())} 일치하는 공용 메모리가 없습니다.`}
         </p>
       )}
 
-      {list.isPending ? (
-        <Skeleton className="h-16 w-full" />
-      ) : list.isError ? (
+      {/* 다시 읽기만 실패하면 목록은 두고 알린다 — 방금 추가한 것이 안 보여 또 추가하지 않게. 다음 묶음 실패는 목록 끝 푸터가 알린다. */}
+      {list.isRefetchError && !unavailable && (
+        <LoadErrorState
+          variant="banner"
+          title="최신 목록을 불러오지 못했습니다"
+          queries={[list]}
+          className="rounded-md border"
+          retryClassName="pointer-coarse:h-11"
+          testId="shared-memory-stale"
+        />
+      )}
+
+      {unavailable ? (
         <p className="text-sm text-destructive">공용 메모리를 불러오지 못했습니다.</p>
+      ) : list.isPending ? (
+        <Skeleton className="h-16 w-full" />
       ) : items.length === 0 ? (
         !q &&
         !adding && (
@@ -131,16 +144,8 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
           ))}
         </ul>
       )}
-      {/* 인피니트 스크롤 sentinel — 목록 끝이 보이면 다음 30개. 더 없거나 실패하면 observer 가 꺼진다. */}
-      <div ref={sentinel} data-testid="shared-memory-sentinel" aria-hidden className="h-px" />
-      {list.isFetchingNextPage && <p className="py-2 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-      {list.isFetchNextPageError && (
-        <div className="py-2 text-center">
-          <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={() => void list.fetchNextPage()}>
-            다시 시도
-          </Button>
-        </div>
-      )}
+      {/* 터치 기기에서는 푸터의 다시 시도 단추를 44px 이상으로 */}
+      {!unavailable && <SettingsLoadMoreFooter query={list} className="pointer-coarse:[&_button]:min-h-11" data-testid="shared-memory-sentinel" />}
     </div>
   );
 }

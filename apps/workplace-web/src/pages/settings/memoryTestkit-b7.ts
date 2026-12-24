@@ -173,13 +173,31 @@ export const memoryChange = (id: number, over: Partial<AiMemoryChange> = {}): Ai
 export const UNDONE_AT = '2026-10-15T03:00:00Z'
 
 /**
+ * 조회 GET 실패 규칙 — 판정이 참인 요청을 실패로 돌려준다(기본 500, hold 로 붙들 수 있다). set(null) 이면 정상으로 돌아온다.
+ * 붙들린 요청은 풀려난 뒤 지금 규칙으로 다시 판정한다 — 그사이 실패 설정이 풀렸거나 이 요청에 맞지 않는 규칙으로 바뀌었으면 성공으로 이어진다
+ * (다시 시도 응답 전 상태를 본 뒤 성공시키려고, WP-1820). 같은 조건의 규칙으로 바꿨으면 그대로 실패한다.
+ */
+function failRule() {
+  let rule: { when: (url: URL) => boolean; hold?: Promise<void>; status: number } | null = null
+  return {
+    set: (when: ((url: URL) => boolean) | null, hold?: Promise<void>, status = 500) => void (rule = when ? { when, hold, status } : null),
+    /** 실패로 돌려줄 응답 — 규칙에 맞지 않으면 null. */
+    respond: async (url: URL) => {
+      if (!rule?.when(url)) return null
+      if (rule.hold) await rule.hold
+      return rule?.when(url) ? errorResponse(rule.status, 'INTERNAL', '오류') : null
+    },
+  }
+}
+
+/**
  * 「AI가 정리한 기록」 목(e2e mockMemoryChanges 와 같은 규칙) — pages[i] 를 cursor "c<i>" 로 잇는다. 되돌리면 그 항목에 UNDONE_AT 을 붙여 돌려준다.
- * failList 를 주면 그 판정이 참인 목록 GET 을 500 으로 돌려준다(hold 로 붙들 수 있다).
+ * failListWhen 을 주면 그 판정이 참인 목록 GET 을 실패로 돌려준다(failRule).
  */
 export function memoryChangesApi(pages: AiMemoryChange[][], count30d = pages.flat().length) {
   const state = pages.map((p) => [...p])
   let refusal: { status: number; code: string } | null = null
-  let failList: { when: (url: URL) => boolean; hold?: Promise<void> } | null = null
+  const listRule = failRule()
   const lists: URL[] = []
   const undos: URL[] = []
   const markUndone = (id: number) => {
@@ -195,12 +213,8 @@ export function memoryChangesApi(pages: AiMemoryChange[][], count30d = pages.fla
     http.get(`${API}/users/me/ai-memories/changes`, async ({ request }) => {
       const url = new URL(request.url)
       lists.push(url)
-      if (failList?.when(url)) {
-        if (failList.hold) await failList.hold
-        // 풀려난 뒤 지금 규칙으로 다시 판정한다 — 붙들린 사이 실패 설정이 풀렸거나(failListWhen(null)) 이 요청에 맞지 않는 규칙으로 바뀌었으면 성공으로 이어진다.
-        // 다시 시도 응답 전 상태를 본 뒤 성공시키려고(WP-1820). 같은 조건의 규칙으로 바꿨으면 그대로 실패한다.
-        if (failList?.when(url)) return HttpResponse.json({ code: 'INTERNAL', message: '오류' }, { status: 500 })
-      }
+      const fail = await listRule.respond(url)
+      if (fail) return fail
       const cursor = url.searchParams.get('cursor')
       const i = cursor ? Number(cursor.slice(1)) : 0
       return HttpResponse.json({ items: state[i] ?? [], nextCursor: i + 1 < state.length ? `c${i + 1}` : null, count30d })
@@ -222,7 +236,7 @@ export function memoryChangesApi(pages: AiMemoryChange[][], count30d = pages.fla
     undos,
     refuseNext: (status: number, code: string) => void (refusal = { status, code }),
     markUndone: (id: number) => void markUndone(id),
-    failListWhen: (when: ((url: URL) => boolean) | null, hold?: Promise<void>) => void (failList = when ? { when, hold } : null),
+    failListWhen: listRule.set,
   }
 }
 
@@ -296,6 +310,8 @@ export function sharedMemoryApi(opts: {
   let nextId = 1000
   let failure: { status: number; code: string; message: string } | null = null
   let failChangeList: Promise<void> | null | 'off' = 'off'
+  const listRule = failRule()
+  const spacesRule = failRule()
   const calls: Call[] = []
   const takeFailure = () => {
     const f = failure
@@ -304,9 +320,11 @@ export function sharedMemoryApi(opts: {
   }
   const of = (method: string, path: RegExp) => calls.filter((c) => c.method === method && path.test(c.url.pathname))
   const handlers = [
-    http.get(`${API}/shared-ai-memories/spaces`, () =>
-      HttpResponse.json({ items: opts.spaces.map((s) => ({ ...s, count: items[paramOf(s)]?.length ?? 0 })) }),
-    ),
+    http.get(`${API}/shared-ai-memories/spaces`, async ({ request }) => {
+      const fail = await spacesRule.respond(new URL(request.url))
+      if (fail) return fail
+      return HttpResponse.json({ items: opts.spaces.map((s) => ({ ...s, count: items[paramOf(s)]?.length ?? 0 })) })
+    }),
     http.get(`${API}/shared-ai-memories/changes`, async ({ request }) => {
       const url = (await record(calls, request)).url
       if (failChangeList !== 'off') {
@@ -332,6 +350,8 @@ export function sharedMemoryApi(opts: {
     }),
     http.get(`${API}/shared-ai-memories`, async ({ request }) => {
       const url = (await record(calls, request)).url
+      const fail = await listRule.respond(url)
+      if (fail) return fail
       const all = items[paramOfUrl(url)] ?? []
       const space = opts.spaces.find((s) => paramOf(s) === paramOfUrl(url))
       const q = url.searchParams.get('q')
@@ -387,6 +407,10 @@ export function sharedMemoryApi(opts: {
     changeLists: () => of('GET', /\/shared-ai-memories\/changes$/),
     undos: () => of('POST', /\/undo$/),
     failNext: (status: number, code: string, message = '오류') => void (failure = { status, code, message }),
+    /** 판정이 참인 목록 GET 을 실패로 돌려준다(failRule). */
+    failListWhen: listRule.set,
+    /** 공간 목록 GET 을 500 으로 돌려준다(failRule, hold 로 붙들 수 있다). */
+    failSpaces: (hold?: Promise<void>) => spacesRule.set(() => true, hold),
     /** 기록 목록 GET 을 500 으로 돌려준다(hold 를 주면 그동안 붙든다). null 이면 정상으로 돌아온다. */
     failChangeLists: (hold: Promise<void> | null | 'off') => void (failChangeList = hold),
   }

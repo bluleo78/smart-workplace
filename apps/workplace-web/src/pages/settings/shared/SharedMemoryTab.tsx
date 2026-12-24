@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSharedMemorySpaces } from '@/hooks/queries/useSharedAiMemories';
+import { failedWithoutData } from '@/lib/queryFailure';
 import { MEMORY_TAB_PARAM, parseSpaceParam, refOf, sameSpace, SPACE_PARAM, spaceParam } from '@/lib/sharedAiMemory';
 import { SharedMemoryHistoryButton } from '@/pages/settings/shared/SharedMemoryHistory';
 import { SharedMemoryList } from '@/pages/settings/shared/SharedMemoryList';
@@ -30,14 +31,15 @@ export function SharedMemoryTab() {
       { replace: true },
     );
 
-  if (spaces.isPending) return <Skeleton data-testid="shared-memory-tab" className="h-24 w-full" />;
-  if (spaces.isError) {
+  // 재조회 실패(isError)로는 받은 목록을 내리지 않는다 — 데이터 없이 실패했을 때만 오류 글. 다시 부르는 중(pending)에도 남게 isPending 보다 먼저 본다(WP-3408).
+  if (failedWithoutData(spaces)) {
     return (
       <p data-testid="shared-memory-tab" className="text-sm text-destructive">
         공용 메모리를 불러오지 못했습니다.
       </p>
     );
   }
+  if (spaces.isPending) return <Skeleton data-testid="shared-memory-tab" className="h-24 w-full" />;
   if (!space) {
     return (
       <p data-testid="shared-memory-tab" className="text-sm text-muted-foreground">

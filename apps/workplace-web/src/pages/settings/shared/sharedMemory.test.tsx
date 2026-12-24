@@ -7,6 +7,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
+import { controlIntersection } from '@/test/kits/layout'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedMemoryOrigin } from '@/types/sharedAiMemory'
 
@@ -182,6 +183,140 @@ describe('공용 메모리 목록', () => {
     await waitFor(() => expect(screen.getByTestId('shared-space-count')).toHaveTextContent('49 / 50'))
     expect(screen.getByTestId('shared-memory-add')).toBeEnabled()
     expect(screen.queryByTestId('shared-memory-full-hint')).not.toBeInTheDocument()
+  })
+})
+
+// WP-3408 — 다음 묶음·재조회 실패는 받은 목록을 지우지 않고, 첫 실패만 목록 자리를 오류 안내로 바꾼다.
+describe('공용 메모리 목록 — 불러오기 실패 (WP-3408)', () => {
+  const ERROR = '공용 메모리를 불러오지 못했습니다.'
+  const opts = { spaces: [WP], items: { 'PROJECT:12': Array.from({ length: 45 }, (_, i) => sharedItem(45 - i)) } }
+
+  /** 실패가 화면에 반영될 틈을 준다 — 쿼리 알림은 타이머로 묶여 나간다. */
+  const flush = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+  test('처음부터 실패하면 오류 안내를 보이고, 다시 부르는 동안에도 남는다', async () => {
+    const api = sharedMemoryApi(opts)
+    api.failListWhen(() => true)
+    const { queryClient } = renderScreen(<SharedMemoryTab />, { path: '/settings/assistant?memoryTab=shared&space=PROJECT:12', handlers: api.handlers })
+    expect(await screen.findByText(ERROR)).toBeInTheDocument()
+    expect(rows()).toHaveLength(0)
+
+    const held = gate()
+    api.failListWhen(() => true, held.p)
+    const before = api.lists().length
+    act(() => void queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'space'] }))
+    await waitFor(() => expect(api.lists().length).toBe(before + 1))
+    expect(screen.getByText(ERROR)).toBeInTheDocument()
+    await act(async () => held.release())
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(screen.getByText(ERROR)).toBeInTheDocument()
+  })
+
+  test('받은 뒤 다시 읽기가 실패하면 목록과 일치 개수를 두고 위에서 알리며, 다시 시도하면 안내가 사라진다', async () => {
+    const { user, api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    await fill(user, screen.getByTestId('shared-memory-search'), '공용')
+    await waitFor(() => expect(rows()).toHaveLength(45))
+
+    api.failListWhen(() => true)
+    const before = api.lists().length
+    await act(() => queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'space'], type: 'active' }))
+    expect(api.lists().length).toBe(before + 1)
+    await flush()
+    expect(rows()).toHaveLength(45)
+    expect(screen.getByTestId('shared-memory-matched')).toHaveTextContent('45개 일치')
+    expect(screen.queryByText(ERROR)).not.toBeInTheDocument()
+    const stale = screen.getByTestId('shared-memory-stale')
+    expect(stale).toHaveTextContent('최신 목록을 불러오지 못했습니다')
+
+    api.failListWhen(null)
+    await user.click(within(stale).getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument())
+    expect(rows()).toHaveLength(45)
+  })
+
+  test('다시 읽기가 404(볼 수 없게 된 공간)면 받아 둔 목록을 남기지 않는다', async () => {
+    const { api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    api.failListWhen(() => true, undefined, 404)
+    await act(() => queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'space'], type: 'active' }))
+    expect(await screen.findByText(ERROR)).toBeInTheDocument()
+    expect(rows()).toHaveLength(0)
+    expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('shared-memory-sentinel')).not.toBeInTheDocument()
+  })
+
+  test('다음 묶음을 받지 못하면 받은 목록을 두고 목록 끝에서 알리며, 다시 시도하면 그 묶음부터 이어 받는다', async () => {
+    const FAILED = '불러오지 못했습니다 — 다시 시도'
+    const io = controlIntersection()
+    const { user, api } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    const cursorLists = () => api.lists().filter((c) => c.url.searchParams.has('cursor'))
+    const isNext = (url: URL) => url.searchParams.has('cursor')
+    api.failListWhen(isNext)
+    await io.setUntil(() => expect(screen.getByRole('button', { name: FAILED })).toBeInTheDocument())
+    expect(screen.getAllByRole('status').map((el) => el.textContent)).toContain(FAILED)
+    expect(rows()).toHaveLength(30)
+    expect(screen.queryByText(ERROR)).not.toBeInTheDocument()
+    // 목록 끝에서만 알린다 — 위쪽 「최신 목록」 안내와 겹치지 않는다.
+    expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument()
+
+    // 응답을 붙든 채 다시 시도 — 같은 단추가 남아 초점을 지키고, 또 눌러도 요청이 겹치지 않는다.
+    const held = gate()
+    api.failListWhen(isNext, held.p)
+    const button = screen.getByRole('button', { name: FAILED })
+    const before = cursorLists().length
+    await user.click(button)
+    await waitFor(() => expect(button).toHaveAccessibleName('불러오는 중…'))
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
+    await waitFor(() => expect(cursorLists()).toHaveLength(before + 1))
+    await user.click(button)
+    await flush()
+    expect(cursorLists()).toHaveLength(before + 1)
+
+    api.failListWhen(null)
+    await act(async () => held.release())
+    await waitFor(() => expect(rows()).toHaveLength(45))
+    expect(cursorLists().at(-1)!.url.searchParams.get('cursor')).toBe('30')
+    expect(screen.queryByRole('button', { name: FAILED })).not.toBeInTheDocument()
+  })
+
+  test('공간 목록을 다시 읽다 실패해도 받은 목록과 검색어가 남는다', async () => {
+    const { user, api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await fill(user, screen.getByTestId('shared-memory-search'), '공용')
+    await waitFor(() => expect(rows()).toHaveLength(45))
+
+    api.failSpaces()
+    await act(() => queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'spaces'] }))
+    await flush()
+    expect(queryClient.getQueryCache().find({ queryKey: ['sharedAiMemories', 'spaces'], exact: false })?.state.status).toBe('error')
+    expect(rows()).toHaveLength(45)
+    expect(screen.getByTestId('shared-memory-search')).toHaveValue('공용')
+    expect(screen.queryByText(ERROR)).not.toBeInTheDocument()
+  })
+
+  test('공간 목록을 처음부터 받지 못하면 오류 안내를 보이고, 다시 부르는 동안에도 남는다', async () => {
+    const api = sharedMemoryApi(opts)
+    api.failSpaces()
+    const { queryClient } = renderScreen(<SharedMemoryTab />, { path: '/settings/assistant?memoryTab=shared', handlers: api.handlers })
+    expect(await screen.findByText(ERROR)).toBeInTheDocument()
+
+    const held = gate()
+    api.failSpaces(held.p)
+    act(() => void queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'spaces'] }))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(1))
+    await flush()
+    expect(screen.getByText(ERROR)).toBeInTheDocument()
+    await act(async () => held.release())
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(screen.getByText(ERROR)).toBeInTheDocument()
+  })
+
+  test('더 받을 묶음이 없으면 목록 끝에 아무것도 없다', async () => {
+    await openShared({ spaces: [WP], items: { 'PROJECT:12': [sharedItem(2), sharedItem(1)] } }, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect(screen.queryByTestId('shared-memory-sentinel')).not.toBeInTheDocument()
   })
 })
 
