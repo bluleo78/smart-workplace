@@ -222,6 +222,41 @@ class DriveFolderServiceTest extends IntegrationTestBase {
     assertThat(renamed.name()).isEqualTo("new");
   }
 
+  /** 같은 위치의 다른 폴더와 같은 이름이면 만들기·이동과 같은 안내를 준다 — 전에는 DB 유일 제약 오류의 막연한 409 였다(WP-3341). */
+  @Test
+  void rename_toSiblingName_throwsDuplicateName() {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    var box = folderService.create(u, sp.id(), null, "상자");
+    for (Long parentId : new Long[] {null, box.id()}) {
+      folderService.create(u, sp.id(), parentId, "문서");
+      var f = folderService.create(u, sp.id(), parentId, "보고서");
+
+      // 앞뒤 공백을 지운 이름으로 견준다.
+      assertThatThrownBy(() -> folderService.rename(u, f.id(), " 문서 "))
+          .isInstanceOf(DriveDuplicateNameException.class)
+          .hasMessage("같은 폴더에 이미 '문서' 이름이 있습니다.");
+      assertThat(folderService.listItems(u, sp.id(), parentId).folders())
+          .extracting(DriveFolderResponse::name)
+          .contains("문서", "보고서");
+    }
+  }
+
+  /** 지금 이름 그대로, 다른 위치의 폴더나 휴지통 폴더와 같은 이름은 겹치지 않는다(WP-3341). */
+  @Test
+  void rename_toOwnOrNonSiblingName_succeeds() {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    var f = folderService.create(u, sp.id(), null, "보고서");
+    folderService.create(u, sp.id(), f.id(), "안쪽");
+    var trashed = folderService.create(u, sp.id(), null, "지운 폴더");
+    folderService.delete(u, trashed.id());
+
+    for (String name : new String[] {"보고서", "안쪽", "지운 폴더"}) {
+      assertThat(folderService.rename(u, f.id(), name).name()).isEqualTo(name);
+    }
+  }
+
   /**
    * #799: 목록 3열(이름/크기/수정일) 노출용 updatedAt 회귀 — DTO 프로젝션이 drive_folder.updated_at 을 정확히 반영하는지(생성 직후
    * createdAt 과 동일), 이름변경 후에도 DB 컬럼값과 DTO 값이 계속 일치하는지 확인(#799 이슈 코멘트 전제조건 — "거짓 수정일" 방지).

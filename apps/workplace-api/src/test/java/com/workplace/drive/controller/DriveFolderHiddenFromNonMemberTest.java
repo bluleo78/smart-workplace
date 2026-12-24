@@ -131,6 +131,10 @@ class DriveFolderHiddenFromNonMemberTest extends IntegrationTestBase {
         .containsExactly(FOLDER_NAME);
   }
 
+  /**
+   * 그 사용자의 토큰으로 요청한다. 인증 필터가 요청을 마치며 같은 스레드의 {@code TenantContext} 를 비우므로, 뒤이은 서비스 호출·DB 조회가 테넌트 없이
+   * 돌지 않게 다시 넣는다. 요청 앞에서도 넣어 직전 호출이 무엇을 남겼든 같은 상태에서 시작한다.
+   */
   private ResultActions call(MockHttpServletRequestBuilder request, long userId) throws Exception {
     TenantContext.set(1L);
     ResultActions r =
