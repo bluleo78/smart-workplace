@@ -5,7 +5,9 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { mobileWikiListClass } from '@/components/mobile/sidebarListClass'
+import { projectKeys } from '@/hooks/queries/useProjects'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
+import { editHtmlSource, htmlEditHandlers } from '@/test/kits/wiki/htmlEditHandlers'
 import { attachSilentCollab, editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import { mockViewport } from '@/test/viewport'
@@ -96,6 +98,26 @@ describe('프로젝트 노트 탭 — 모바일', () => {
     await user.click(screen.getByTestId('mobile-back'))
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes`))
     expect(await screen.findByTestId('wiki-tree-row-21')).toBeInTheDocument()
+  })
+
+  // 머리줄·탭 줄이 없는 모바일 노트 화면에서도 저장 안 한 입력을 지킨다(WP-3477).
+  test('고친 내용이 있는 채 프로젝트를 볼 수 없게 되면 띠와 본문이 남는다', async () => {
+    let lost = false
+    const { user, queryClient } = open(`/projects/${KEY}/notes/21`, TREE, [
+      ...htmlEditHandlers(21, SPACE_ID, '첫번째'),
+      http.get(`/api/v1/projects/${KEY}`, () =>
+        lost ? HttpResponse.json({ message: '볼 수 없음' }, { status: 403 }) : HttpResponse.json(createProject({ key: KEY, name: '워크플레이스' })),
+      ),
+    ])
+    await screen.findByTestId('wiki-html-mode-edit', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    const source = await editHtmlSource(user)
+
+    lost = true
+    await queryClient.invalidateQueries({ queryKey: projectKeys.detail(KEY) })
+
+    expect(await screen.findByTestId('project-access-lost-notice')).toHaveTextContent('이 프로젝트를 더 볼 수 없습니다.')
+    expect(screen.getByTestId('wiki-html-source')).toBe(source)
+    expect(source.value).toContain('<p>고친 글</p>')
   })
 
   test('목록 화면에는 새 페이지 만들기 단추가 보인다', async () => {

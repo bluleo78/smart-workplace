@@ -36,6 +36,7 @@ import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
 import { syncWikiSummaryVersion } from '../../hooks/queries/useWikiSummary'
 import { useWikiTree } from '../../hooks/queries/useWikiTree'
 import { wikiKeys } from '../../hooks/queries/wikiKeys'
+import { useHoldScreenWhileUnsaved } from '../../hooks/unsavedHold'
 import { useAuth } from '../../hooks/useAuth'
 import { useCollabSession } from '../../hooks/useCollabSession'
 import { usePresence } from '../../hooks/usePresence'
@@ -310,7 +311,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 권한은 있는데 잠금 때문에만 읽기 전용인 상태 — 삭제·이동 같은 권한 동작은 그대로 두고(잠금은 권한이 아니다),
   // 「읽기 전용」 칩 대신 실제 연결 상태를 보이고 이유는 잠금 띠가 알린다.
   const lockOnlyReadOnly = editLocked && roleCanEdit
-  const { session, status: syncStatus, readOnly, body, stale, resume } = useCollabSession(page.id, {
+  const { session, status: syncStatus, readOnly, body, stale, unsynced, resume } = useCollabSession(page.id, {
     // 잠긴 페이지는 서버가 VIEWER 로 낮춰 주므로 처음부터 읽기 전용으로 붙는다(WP-3210).
     readOnly: !roleCanEdit || editLocked,
     chipIgnoresReadOnly: lockOnlyReadOnly,
@@ -318,6 +319,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     // 공유 화면은 공유 토큰으로 붙는다(쿼리 share) — 같은 페이지의 멤버 세션과 따로 캐시된다.
     shareToken,
   })
+  // 못 보낸 글이 있는 동안에는 프로젝트 화면이 본문을 「볼 수 없음」으로 바꾸지 않게 알린다(WP-3477). 노트 앱에서는 아무 일도 없다.
+  useHoldScreenWhileUnsaved(unsynced)
   const ready = body === 'ready'
   const readOnlyByPermission = readOnly && !lockOnlyReadOnly
   // 본문 편집 가능 — 권한(readOnly)과 첫 동기화(ready) 둘 다. 제목은 REST 라 readOnly 만 본다.

@@ -1,19 +1,21 @@
 // 프로젝트 화면 탭 레이아웃(WP-1477) — /projects/:key(홈)·/projects/:key/issues(이슈 탭)와 그 탭 길(overview·notes·timeline·cycles·workflow·versions)을 감싼다. 개인 프로젝트의 워크플로우 주소는 이슈 화면으로 보낸다(WP-2638).
 // 프로젝트 로딩·오류 화면, 개인/팀 분기(이 레이아웃에서만), 화면 틀(머리줄·탭 줄)과 새 이슈 대화상자를 맡고 본문은 <Outlet/>.
 // 탭 사이를 오가도 이 레이아웃은 그대로라 머리줄·탭 줄이 다시 그려지지 않는다.
-import { ArrowLeft, Plus } from 'lucide-react'
+import { ArrowLeft, Ban, Plus } from 'lucide-react'
 import { type ComponentProps, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Outlet, useMatch, useNavigate, useParams } from 'react-router-dom'
 
-import { Page } from '@/components/layout/Page'
+import { Page, pageGutterClass } from '@/components/layout/Page'
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction'
 import { Button } from '@/components/ui/button'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useWikiProjectSpace } from '@/hooks/queries/useWikiProjectSpace'
+import { type RegisterHold, UnsavedHoldProvider, useUnsavedHold } from '@/hooks/unsavedHold'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { DESTRUCTIVE_NOTICE_CLASS } from '@/lib/noticeStyles'
 import { showsUnavailable } from '@/lib/queryFailure'
 import { pruneWorkflowDraftSessions, workflowDraftStorageKey } from '@/lib/workflowDraftSessions'
 import { useProjectWorkflows } from '@/lib/workflows'
@@ -120,6 +122,10 @@ export function ProjectTabsLayout() {
     setOpen(false)
     setCreateStatusId(undefined)
   }
+  // 탭 본문에 「저장 안 한 입력」이 있는 동안에는 프로젝트를 볼 수 없게 돼도 본문을 지킨다(WP-3477).
+  const unavailable = showsUnavailable(project)
+  const { register: registerHold, held } = useUnsavedHold(unavailable)
+
   // 탭 화면에 넘기는 값 — 개인·팀 모든 분기에 같이 씌운다. 개인 프로젝트에는 대화상자를 두지 않아 openCreate 를 부르는 곳이 없다.
   const context = useMemo<ProjectTabsValue | null>(
     () =>
@@ -137,7 +143,9 @@ export function ProjectTabsLayout() {
 
   // 조회 실패 안내는 isLoading 보다 먼저 — 다시 시도로 다시 부르는 동안(pending)에도 안내를 지켜 「로딩 중…」으로 바뀌지 않게 한다(WP-3049).
   // WP-3057: 데이터가 있는 채 일시 실패한 재조회는 화면을 유지한다 — 판정은 showsUnavailable.
-  if (showsUnavailable(project)) return <ProjectUnavailableState query={project} projectKey={key} />
+  // WP-3477: 저장 안 한 입력이 있으면 바꾸지 않고, 아래 화면 틀이 본문 위에 안내 띠를 얹는다.
+  if (unavailable && (!held || !context)) return <ProjectUnavailableState query={project} projectKey={key} />
+  const hold = { register: registerHold, accessLost: unavailable }
   // 실패 기록 없이 데이터도 없으면(오프라인으로 멈춘 첫 조회 등) 어느 안내로도 단정하지 않고 로딩으로 둔다(WP-3049).
   if (project.isLoading || !context) return tabFallback
 
@@ -155,6 +163,7 @@ export function ProjectTabsLayout() {
     else
       body = (
         <ProjectScreenFrame
+          hold={hold}
           testId="project-personal-page"
           workflowContext={{ canManage, workflows }}
           header={{
@@ -181,7 +190,7 @@ export function ProjectTabsLayout() {
   if (isMobile && tab === 'notes' && notesPageId != null) {
     return (
       <ProjectTabsContext.Provider value={context}>
-        <ProjectScreenFrame />
+        <ProjectScreenFrame hold={hold} />
       </ProjectTabsContext.Provider>
     )
   }
@@ -193,6 +202,7 @@ export function ProjectTabsLayout() {
   return (
     <ProjectTabsContext.Provider value={context}>
       <ProjectScreenFrame
+        hold={hold}
         header={{
           title: context.project.name,
           meta: <span className="text-muted-foreground">{context.project.key}</span>,
@@ -246,6 +256,7 @@ function notesTabVisible(team: boolean, space: { data?: unknown; isError: boolea
  * 프로젝트 화면 틀 하나 — Page(세로 flex 전체 높이) + (있으면) 머리줄 + (팀만) 탭 줄 + 탭 본문(<Outlet/>, 모듈을 불러오는 동안 tabFallback).
  * 팀과 개인 화면(타임라인·사이클·버전)은 머리줄 props 와 탭 줄 유무만 다르다. 본문이 Page 안에 있어야 스크롤·타임라인 고정 높이가 산다.
  * header 를 주지 않으면 머리줄·탭 줄 없는 맨 틀(모바일 노트 페이지 전체 화면). children 은 본문 뒤에 붙는 것(팀의 새 이슈 대화상자).
+ * hold 는 본문이 화면을 붙잡는 통로와, 붙잡는 중이라 안내 띠를 보일지(accessLost) — 띠는 고정된 자리라 본문을 다시 마운트하지 않는다.
  */
 function ProjectScreenFrame({
   testId,
@@ -253,7 +264,9 @@ function ProjectScreenFrame({
   tabBar,
   children,
   workflowContext,
+  hold,
 }: {
+  hold: { register: RegisterHold; accessLost: boolean }
   testId?: string
   header?: ComponentProps<typeof Page.Header>
   tabBar?: ReactNode
@@ -264,11 +277,30 @@ function ProjectScreenFrame({
     <Page data-testid={testId}>
       {header && <Page.Header {...header} />}
       {tabBar}
-      <Suspense fallback={tabFallback}>
-        <Outlet context={workflowContext} />
-      </Suspense>
+      {hold.accessLost && <AccessLostNotice />}
+      <UnsavedHoldProvider register={hold.register} accessLost={hold.accessLost}>
+        <Suspense fallback={tabFallback}>
+          <Outlet context={workflowContext} />
+        </Suspense>
+      </UnsavedHoldProvider>
       {children}
     </Page>
+  )
+}
+
+/** 프로젝트를 더 볼 수 없는데 고치던 내용 때문에 본문을 남겨 둔 동안의 안내(WP-3477) — 모양은 노트의 동기화 안내 띠와 같다. */
+function AccessLostNotice() {
+  return (
+    <div className={`border-b py-2 ${pageGutterClass}`}>
+      <div
+        role="alert"
+        data-testid="project-access-lost-notice"
+        className={DESTRUCTIVE_NOTICE_CLASS}
+      >
+        <Ban className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+        <span>이 프로젝트를 더 볼 수 없습니다. 고치던 내용은 저장되지 않으니 떠나기 전에 복사해 두세요.</span>
+      </div>
+    </div>
   )
 }
 

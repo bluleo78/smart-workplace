@@ -344,6 +344,16 @@ describe('collab session cache', () => {
     expect(acquireCollabSession(11)).toBe(b)
   })
 
+  // 프로젝트 화면이 이 값으로 고치던 노트를 지킨다(WP-3477) — 권한을 잃는 순간 거짓이 되면 못 보낸 글이 화면에서 사라진다.
+  it('못 보낸 입력이 있는 채 권한 없음으로 닫혀도 unsynced 는 참으로 남는다', () => {
+    const a = acquireCollabSession(14)
+    goLive(a)
+    setUnsynced(a, 1)
+    fake(a).emit('disconnect', { event: { code: 4403, reason: 'forbidden' } })
+    expect(a.getState()).toMatchObject({ terminal: 'forbidden', unsynced: true })
+    releaseCollabSession(a)
+  })
+
   // 4404 — 페이지가 삭제됐다. 4403 과 같이 재연결을 멈추되 종단을 'deleted' 로 둬 화면이 "삭제되었습니다"를 고른다.
   it('stops reconnecting on 4404 as deleted and never reuses that session', () => {
     const a = acquireCollabSession(12)
