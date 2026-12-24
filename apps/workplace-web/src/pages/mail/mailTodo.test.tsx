@@ -4,7 +4,10 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { currentHistoryIdx } from '@/lib/historyParam'
+import { goBack } from '@/test/history'
 import { gate } from '@/test/loadErrorRetry'
+import { pressTab } from '@/test/pressTab'
 import { renderScreen } from '@/test/renderScreen'
 import type { PageResponse } from '@/types/common'
 import type { MailTodoList, MailTodoSuggestion } from '@/types/mailTodo'
@@ -1081,4 +1084,21 @@ test('담은 할 일 탭 — 이슈가 다시 열린 완료로 담기 행(status
   const card = await screen.findByTestId('mail-todo-card-31')
   expect(within(card).getByRole('link', { name: 'P1-7' })).toHaveAttribute('href', '/projects/P1/issues/7')
   expect(screen.queryByTestId('mail-todo-completed-31')).not.toBeInTheDocument()
+})
+
+test('탭을 한 번 누르면 방문 기록이 하나만 쌓여 뒤로 가기 한 번에 앞 탭으로 돌아온다(WP-3433)', async () => {
+  const { location } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list(THREE)))],
+  })
+  await screen.findByTestId('mail-todo-card-1')
+  const start = currentHistoryIdx()!
+  pressTab(screen.getByRole('tab', { name: /담은 할 일/ }))
+  await waitFor(() => expect(location()).toBe('/mail/1?folder=todos&tab=accepted'))
+  expect(currentHistoryIdx()).toBe(start + 1)
+
+  // goBack 은 history.back() 뒤 settleHistory() 까지 기다린다.
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/mail/1?folder=todos'))
+  expect(screen.getByRole('tab', { name: /제안/ })).toHaveAttribute('aria-selected', 'true')
 })
