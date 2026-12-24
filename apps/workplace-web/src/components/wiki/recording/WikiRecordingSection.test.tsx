@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
-import { pressEnterTwiceSameTick } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, pressEnterTwiceSameTick } from '@/test/dialogSubmit'
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
@@ -295,13 +295,14 @@ describe('WikiRecordingSection', () => {
   // 시각 고치기 창의 Enter 제출(WP-3427) — 「저장」 단추와 같게 동작하는지, 보내지 말아야 할 때는 안 보내는지.
   describe('시각 고치기 Enter', () => {
     /** 창을 열고 값을 채운다 — PATCH 본문을 모으고, firstStatus 를 주면 첫 요청만 그 코드로 실패한다. */
-    async function openTimeDialog(value: string, firstStatus?: number) {
+    async function openTimeDialog(value: string, firstStatus?: number, gate?: Promise<void>) {
       const bodies: unknown[] = []
       const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} minutesBlocked={false} barSlot={null} canEdit />, {
         handlers: [
           listHandler(() => [rec(1)]),
           http.patch(`${API}/recordings/1`, async ({ request }) => {
             bodies.push(await request.json())
+            await gate
             if (firstStatus && bodies.length === 1) return HttpResponse.json({ message: '저장 실패' }, { status: firstStatus })
             return HttpResponse.json(rec(1))
           }),
@@ -312,7 +313,7 @@ describe('WikiRecordingSection', () => {
       await user.click(await screen.findByRole('menuitem', { name: '시각 고치기' }))
       const input = await screen.findByLabelText('녹음 시작 시각')
       fireEvent.change(input, { target: { value } })
-      return { input, bodies }
+      return { input, bodies, user }
     }
     const PAYLOAD = { startedAt: new Date(2026, 11, 22, 9, 5).toISOString() }
 
@@ -346,6 +347,19 @@ describe('WikiRecordingSection', () => {
       await settleAbsence(50)
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
+    })
+
+    test('저장하는 동안 시각 칸을 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다', async () => {
+      const gate = createGate()
+      const { input, user } = await openTimeDialog('2026-12-22T09:05', 500, gate.opened)
+      const save = screen.getByRole('button', { name: '저장' })
+      await user.click(save)
+      expectBusyButton(save)
+      expect(input).toHaveAttribute('readonly')
+      gate.release()
+      await waitFor(() => expectReadyButton(save))
+      expect(save).toHaveFocus()
+      expect(input).not.toHaveAttribute('readonly')
     })
   })
 

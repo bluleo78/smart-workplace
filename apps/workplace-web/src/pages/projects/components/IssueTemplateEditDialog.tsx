@@ -1,7 +1,7 @@
 // 이슈 템플릿 추가·고치기 창(WP-2310) — 이름·유형·「이 유형의 기본」·기본 라벨·기본 우선순위·본문(마크다운 미리보기).
 // 서버가 거절하면(이름 중복 409 등) 그 문구를 창 안에 보이고 닫지 않는다(유형·라벨 편집 창과 같은 방식, WP-660).
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
@@ -16,9 +16,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useSaveSession } from '@/hooks/useSaveSession';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { extractApiError } from '@/lib/api-error';
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize';
+import { busyPrimaryProps, LOCKED_LABEL_CLASS, lockedFieldProps } from '@/lib/busyControl';
 import { markdownBasePlugins } from '@/lib/markdownBasePlugins';
 import { markdownListClass } from '@/lib/markdownListClass';
 import { cn } from '@/lib/utils';
@@ -102,11 +104,10 @@ function EditForm({
   const [body, setBody] = useState(editing?.body ?? '');
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  // 저장 회차(WP-3427) — 저장을 한 번만 시작하고, 저장 중 취소하고 다시 연 창을 앞 저장이 닫지 않게 한다.
+  const { saving, begin } = useSaveSession();
   // 이름 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
   const enterKey = useSingleLineEnter();
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 닫혀 폼이 언마운트된다).
-  const submittingRef = useRef(false);
   // 이미 기본인 템플릿은 여기서 끌 수 없다 — 다른 템플릿을 기본으로 정하면 그때 내려간다(서버 규칙).
   const lockedDefault = editing?.isDefault === true;
   // 구성원은 기본 지정을 못 한다(WP-2355) — 컨트롤을 끄고, 이미 기본인 것을 고칠 땐 같은 값(true)을 그대로 보낸다.
@@ -114,10 +115,10 @@ function EditForm({
 
   async function save() {
     const trimmed = name.trim();
-    if (!trimmed || submittingRef.current) return;
-    submittingRef.current = true;
+    if (!trimmed) return;
+    const attempt = begin();
+    if (!attempt) return;
     setError(null);
-    setSaving(true);
     try {
       await onSave({
         ...(editing ? {} : { typeId }),
@@ -127,16 +128,15 @@ function EditForm({
         isDefault: lockedDefault || (canSetDefault && isDefault),
         labelIds,
       });
-      onClose();
+      if (attempt.isCurrent()) onClose();
     } catch (e) {
-      submittingRef.current = false;
+      attempt.release();
       setError(extractApiError(e, '저장하지 못했습니다'));
-    } finally {
-      setSaving(false);
     }
   }
 
   function toggleLabel(id: number) {
+    if (saving) return;
     setLabelIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   }
 
@@ -154,6 +154,7 @@ function EditForm({
             <Input
               id="issue-template-name"
               value={name}
+              {...lockedFieldProps(saving)}
               maxLength={TEMPLATE_NAME_MAX}
               onChange={(e) => { setName(e.target.value); setError(null); }}
               onCompositionEnd={enterKey.onCompositionEnd}
@@ -163,7 +164,7 @@ function EditForm({
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium" htmlFor="issue-template-type">유형</label>
-            <Select value={String(typeId)} disabled={editing != null} onValueChange={(v) => setTypeId(Number(v))}>
+            <Select locked={saving} value={String(typeId)} disabled={editing != null} onValueChange={(v) => setTypeId(Number(v))}>
               <SelectTrigger id="issue-template-type" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -178,7 +179,7 @@ function EditForm({
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <label className="text-sm font-medium" htmlFor="issue-template-priority">기본 우선순위</label>
-            <Select value={priority === '' ? NO_PRIORITY : priority} onValueChange={(v) => setPriority(v === NO_PRIORITY ? '' : (v as IssuePriority))}>
+            <Select locked={saving} value={priority === '' ? NO_PRIORITY : priority} onValueChange={(v) => setPriority(v === NO_PRIORITY ? '' : (v as IssuePriority))}>
               <SelectTrigger id="issue-template-priority" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -190,12 +191,13 @@ function EditForm({
               </SelectContent>
             </Select>
           </div>
-          <label className="flex items-center gap-2 text-sm self-end h-9">
+          <label className={cn('flex items-center gap-2 text-sm self-end h-9', saving && LOCKED_LABEL_CLASS)}>
             <input
               type="checkbox"
               checked={lockedDefault || (canSetDefault && isDefault)}
               disabled={defaultDisabled}
-              onChange={(e) => setIsDefault(e.target.checked)}
+              aria-disabled={saving || undefined}
+              onChange={(e) => { if (!saving) setIsDefault(e.target.checked); }}
             />
             이 유형의 기본 템플릿
           </label>
@@ -211,8 +213,9 @@ function EditForm({
                   key={l.id}
                   type="button"
                   aria-pressed={labelIds.includes(l.id)}
+                  aria-disabled={saving || undefined}
                   onClick={() => toggleLabel(l.id)}
-                  className={cn('rounded', labelIds.includes(l.id) ? 'ring-2 ring-foreground' : 'opacity-60')}
+                  className={cn('rounded', labelIds.includes(l.id) ? 'ring-2 ring-foreground' : 'opacity-60', saving && 'cursor-progress *:opacity-50')}
                 >
                   <LabelChip label={l} />
                 </button>
@@ -260,7 +263,7 @@ function EditForm({
               value={body}
               maxLength={TEMPLATE_BODY_MAX}
               rows={10}
-              className="font-mono"
+              {...lockedFieldProps(saving, 'font-mono')}
               onChange={(e) => setBody(e.target.value)}
               placeholder={'## 재현 절차\n1. \n\n## 기대 결과\n\n## 실제 결과'}
             />
@@ -270,7 +273,7 @@ function EditForm({
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>취소</Button>
-        <Button onClick={() => void save()} disabled={!name.trim() || saving}>저장</Button>
+        <Button onClick={() => void save()} disabled={!name.trim()} {...busyPrimaryProps(saving)}>저장</Button>
       </DialogFooter>
     </DialogContent>
   );

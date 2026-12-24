@@ -4,7 +4,9 @@
 import { useMemo } from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import { LOCKED_LABEL_CLASS, lockedCheckboxProps } from '@/lib/busyControl';
 import { formatClosedDay, groupCompleteCandidates, hasNoCycle } from '@/lib/cycleComplete';
+import { cn } from '@/lib/utils';
 import type { CompleteCandidate } from '@/types/cycle';
 
 /** 묶음 하나 — 머리(고정)와 행들. 묶음이 비면 그리지 않는다. */
@@ -14,7 +16,7 @@ function Group({
   items,
   projectKey,
   selected,
-  disabled,
+  locked,
   onToggle,
 }: {
   testId: string;
@@ -22,7 +24,8 @@ function Group({
   items: CompleteCandidate[];
   projectKey: string;
   selected: Set<number>;
-  disabled: boolean;
+  /** 완료하는 동안 — disabled 는 초점을 잃으므로 aria-disabled 로 알리고 누르기를 무시한다(WP-3427). */
+  locked: boolean;
   onToggle: (n: number) => void;
 }) {
   if (items.length === 0) return null;
@@ -31,11 +34,10 @@ function Group({
       {/* 스크롤해도 어느 묶음인지 보이게 머리를 위에 붙인다. */}
       <div className="sticky top-0 bg-background px-3 py-1 text-xs font-medium text-muted-foreground">{label}</div>
       {items.map((c) => (
-        <label key={c.number} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm">
+        <label key={c.number} className={cn('flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm', locked && LOCKED_LABEL_CLASS)}>
           <Checkbox
             checked={selected.has(c.number)}
-            disabled={disabled}
-            onCheckedChange={() => onToggle(c.number)}
+            {...lockedCheckboxProps(locked, () => onToggle(c.number))}
             data-testid={`cycle-complete-include-${c.number}`}
           />
           {/* 1줄째 키·제목(말줄임), 2줄째 완료일(+다른 사이클 이름) — 이름이 길어도 가로로 넘치지 않게 min-w-0 열에 둔다. */}
@@ -67,7 +69,7 @@ export function CycleCompleteIncludeSection({
   total,
   isError,
   selected,
-  disabled,
+  locked,
   onToggle,
 }: {
   projectKey: string;
@@ -75,7 +77,8 @@ export function CycleCompleteIncludeSection({
   total: number;
   isError: boolean;
   selected: Set<number>;
-  disabled: boolean;
+  /** 완료하는 동안 — disabled 는 초점을 잃으므로 aria-disabled 로 알리고 누르기를 무시한다(WP-3427). */
+  locked: boolean;
   onToggle: (n: number) => void;
 }) {
   // 훅은 조기 반환 앞에서 — 묶음 나누기는 items 가 바뀔 때만.
@@ -115,7 +118,7 @@ export function CycleCompleteIncludeSection({
             {...g}
             projectKey={projectKey}
             selected={selected}
-            disabled={disabled}
+            locked={locked}
             onToggle={onToggle}
           />
         ))}

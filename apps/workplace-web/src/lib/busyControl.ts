@@ -1,6 +1,9 @@
 // 처리 중(aria-busy)·잠긴(aria-disabled) 단추·스위치의 옅은 모양(WP-3328, 같은 방식 WP-3291).
 // 요소에 opacity 를 걸면 초점 링까지 흐려져 초점 자리가 보이지 않으므로 글자·테두리·바탕 색만 옅게 하고 호버 색도 멈춘다.
 // Tailwind 가 소스에서 클래스를 찾으므로 문자열을 조립하지 않고 그대로 적는다. 커서 모양은 쓰는 자리가 정한다.
+import type { KeyboardEvent } from 'react'
+
+import { cn } from '@/lib/utils'
 
 /** default(채움) 단추. */
 export const BUSY_PRIMARY_CLASS = 'bg-primary/50 hover:bg-primary/50'
@@ -15,3 +18,46 @@ export const BUSY_DESTRUCTIVE_LINK_CLASS = 'text-destructive/50 hover:text-destr
 /** 스위치 — 다크는 손잡이가 밝아 손잡이도 옅게 한다. */
 export const BUSY_SWITCH_CLASS =
   'data-[state=checked]:bg-primary/50 data-[state=unchecked]:bg-input/50 data-[state=unchecked]:border-switch-off-border/50 dark:data-[state=unchecked]:bg-input/40 dark:*:opacity-50'
+
+/** 잠긴 입력칸·선택 칸 — disabled 대신 readOnly·aria-disabled 로 잠근 칸에 쓴다(WP-3291). */
+export const LOCKED_FIELD_CLASS =
+  'cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50 dark:hover:bg-input/30'
+
+/** 잠긴 체크박스(ui/checkbox) — 채움·테두리만 옅게 한다. */
+export const LOCKED_CHECKBOX_CLASS =
+  'cursor-progress border-input/50 data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/50 dark:data-[state=checked]:bg-primary/50'
+
+/** 잠긴 체크·라디오의 글자(label). */
+export const LOCKED_LABEL_CLASS = 'cursor-progress text-foreground/50'
+
+/** 누르고 있는 Enter 의 반복 입력은 클릭이 되지 않게 막는다 — 첫 입력과, 뗐다가 다시 누른 입력은 그대로 눌린다. */
+export function preventHeldEnter(e: KeyboardEvent<HTMLElement>): void {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault()
+}
+
+/**
+ * 저장하는 기본(채움) 단추의 속성 — 누르기는 막지 않으므로 처리 함수가 무시해야 한다(WP-3427).
+ * 단추가 꺼지지 않아, Enter 를 누르고 있는 동안 저장이 실패해 잠금이 풀리면 반복 입력이 다시 저장한다 — 그래서 반복 Enter 는 늘 막는다.
+ */
+export function busyPrimaryProps(busy: boolean) {
+  return {
+    'aria-disabled': busy || undefined,
+    'aria-busy': busy || undefined,
+    className: busy ? `cursor-progress ${BUSY_PRIMARY_CLASS}` : undefined,
+    onKeyDown: preventHeldEnter,
+  }
+}
+
+/** 저장하는 동안 잠그는 체크박스(ui/checkbox)의 속성 — 알림·모양·누르기 무시를 함께 준다(WP-3427). 글자(label)에는 LOCKED_LABEL_CLASS 를 따로 단다. */
+export function lockedCheckboxProps(locked: boolean, onChange: (checked: boolean) => void) {
+  return {
+    'aria-disabled': locked || undefined,
+    className: locked ? LOCKED_CHECKBOX_CLASS : undefined,
+    onCheckedChange: (checked: boolean | 'indeterminate') => { if (!locked) onChange(checked === true) },
+  }
+}
+
+/** 저장하는 동안 잠그는 Input·Textarea 의 속성 — 칸에 따로 준 클래스는 className 으로 넘긴다(WP-3427). */
+export function lockedFieldProps(locked: boolean, className?: string) {
+  return { readOnly: locked, className: cn(className, locked && LOCKED_FIELD_CLASS) }
+}

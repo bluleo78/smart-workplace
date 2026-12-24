@@ -2,9 +2,10 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
+import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 
-import { pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderScreen } from '@/test/renderScreen'
 
 import { SaveAsTemplateDialog, type SaveAsTemplateIssue } from './SaveAsTemplateDialog'
@@ -134,4 +135,59 @@ test('4xx 로 실패하면 Enter 로 다시 보낸다', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('저장 거절')
   pressEnter(name)
   await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
+})
+
+// ---- 저장 중 잠금·늦게 끝난 저장(WP-3427) ----
+
+/** 저장 응답을 붙들어 둔 채 창을 연다 — 닫아도 「다시 열기」로 같은 창을 연다. */
+function openHeld(status: number) {
+  const gate = createGate()
+  function Harness() {
+    const [isOpen, setOpen] = useState(true)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>다시 열기</button>
+        <SaveAsTemplateDialog open={isOpen} onOpenChange={setOpen} projectKey="WP" issue={issue} />
+      </>
+    )
+  }
+  let calls = 0
+  const { user } = renderScreen(<Harness />, {
+    handlers: [http.post('/api/v1/projects/WP/issue-templates', async () => {
+      calls += 1
+      await gate.opened
+      return HttpResponse.json(status === 200 ? { id: 1 } : { message: '저장 거절' }, { status })
+    })],
+  })
+  return { user, gate, calls: () => calls, save: () => screen.getByRole('button', { name: '저장' }) }
+}
+
+test('저장하는 동안 칸·체크를 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다', async () => {
+  const { user, gate, save } = openHeld(409)
+  await user.click(save())
+  expectBusyButton(save())
+  expect(screen.getByLabelText('이름')).toHaveAttribute('readonly')
+  expect(screen.getByLabelText(/본문/)).toHaveAttribute('readonly')
+  const withMeta = screen.getByLabelText('라벨·우선순위 함께 저장')
+  await user.click(withMeta)
+  expect(withMeta).toBeChecked()
+  save().focus()
+  gate.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('저장 거절')
+  expectReadyButton(save())
+  expect(save()).toHaveFocus()
+  expect(screen.getByLabelText('이름')).not.toHaveAttribute('readonly')
+  await user.click(withMeta)
+  expect(withMeta).not.toBeChecked()
+})
+
+test('저장 중 취소하고 다시 연 창은 앞 저장이 끝나도 열려 있다', async () => {
+  const { user, gate, calls, save } = openHeld(200)
+  await user.click(save())
+  await waitFor(() => expect(calls()).toBe(1))
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await user.click(screen.getByRole('button', { name: '다시 열기' }))
+  gate.release()
+  await settle()
+  expect(screen.getByTestId('save-as-template-dialog')).toBeInTheDocument()
 })

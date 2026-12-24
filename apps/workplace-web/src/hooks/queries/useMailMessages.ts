@@ -703,10 +703,25 @@ export function useMailDraftPending(kind: MailDraftKind, messageId: number | nul
   }).some((id) => messageId != null && id === messageId)
 }
 
+/** 메일→이슈 승격 mutation 의 키 — 만드는 훅과 진행 중 판정 훅이 같은 값을 쓰게 한 곳에 둔다(WP-3427). */
+const PROMOTE_TO_ISSUE_KEY = ['mail', 'promoteToIssue'] as const
+
+/**
+ * 이 메일로 이슈를 만드는 중인가(WP-3427) — 창을 닫으면 대화상자가 언마운트돼 훅의 isPending 이 사라지므로,
+ * 만드는 중에 취소하고 다시 연 창도 알 수 있게 진행 중 mutation 의 variables(메일 id)를 본다.
+ */
+export function useMailPromotePending(messageId: number): boolean {
+  return useMutationState({
+    filters: { mutationKey: PROMOTE_TO_ISSUE_KEY, status: 'pending' },
+    select: (m) => (m.state.variables as { messageId: number }).messageId,
+  }).includes(messageId)
+}
+
 /** #520 메일→이슈 승격(생성). 성공 시 linked-issue 무효화로 배지 갱신. */
 export function usePromoteToIssue() {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: PROMOTE_TO_ISSUE_KEY,
     mutationFn: ({ messageId, payload }: { messageId: number; payload: PromoteToIssuePayload }) =>
       promoteMailToIssue(messageId, payload),
     // 성공이든 실패든 연결 이슈 배지를 다시 불러온다 — #859 이미 이 메일로 만든 이슈가 있으면 서버가 409 로 거절하므로 그 이슈를 드러낸다.

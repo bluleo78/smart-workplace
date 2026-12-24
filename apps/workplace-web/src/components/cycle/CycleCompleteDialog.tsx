@@ -1,7 +1,7 @@
 // 사이클 완료 창(WP-1578, 시안 B안) — 진행 중 사이클을 끝내며 미완료 이슈를 보낼 곳(새 사이클 / 예정 사이클 / 없음)을
 // 드롭다운 하나로 고른다. 새 사이클은 다음 이름·기간을 추천해 요약 한 줄로 보이고 「수정」을 눌러야 칸이 펼쳐진다.
 // 서버가 한 요청·한 트랜잭션으로 완료+이동을 처리하므로(POST /cycles/{id}/complete) 실패하면 창을 남기고 오류를 창 안에 보인다.
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -28,7 +28,10 @@ import { FieldError, FormError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useFieldHint } from '@/hooks/useFieldHint';
+import { useSaveSession } from '@/hooks/useSaveSession';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
+import { busyPrimaryProps, LOCKED_LABEL_CLASS, lockedCheckboxProps, lockedFieldProps } from '@/lib/busyControl';
+import { cn } from '@/lib/utils';
 
 import {
   useCompleteCycle,
@@ -135,7 +138,7 @@ export function CycleCompleteDialog({
             projectKey={projectKey}
             cycle={cycle}
             open={open}
-            saving={complete.isPending}
+            requestPending={complete.isPending}
             onSubmit={(body) => complete.mutateAsync({ cycleId: cycle.id, body })}
             onDone={() => onOpenChange(false)}
           />
@@ -150,7 +153,7 @@ function CompleteBody({
   projectKey,
   cycle,
   open,
-  saving,
+  requestPending,
   onSubmit,
   onDone,
 }: {
@@ -158,7 +161,8 @@ function CompleteBody({
   cycle: CycleResponse;
   /** 창이 열려 있는지 — 닫히는 애니메이션 중에는 false 라 제출하지 않는다(WP-3427). */
   open: boolean;
-  saving: boolean;
+  /** 완료 요청이 나가 있는지 — 이 동안 창은 닫히지 않는다. */
+  requestPending: boolean;
   onSubmit: (body: CycleCompleteRequest) => Promise<CycleCompleteResponse>;
   onDone: () => void;
 }) {
@@ -225,12 +229,9 @@ function CompleteBody({
   // 서버 오류 — 이름 중복(409)은 이름 칸 아래, 그 밖은 완료 버튼 위.
   const [nameError, setNameError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  // 같은 틱 두 번 클릭·Enter 가드(WP-1554 와 같은 이유) — isPending 은 다시 그린 뒤에야 true 라 ref 로 막는다.
-  // 실패했을 때와 창이 다시 열릴 때만 푼다(WP-3427) — 닫히는 애니메이션이 끝나기 전에 다시 열리면 본문이 그대로 남아 있다.
-  const submittingRef = useRef(false);
-  useEffect(() => {
-    if (open) submittingRef.current = false;
-  }, [open]);
+  // 저장 회차(WP-3427) — 같은 틱 두 번 클릭·Enter 로도 완료를 한 번만 시작하고(WP-1554 와 같은 이유), 닫히는 애니메이션 중의 제출을 거른다.
+  const { saving: started, begin } = useSaveSession(open);
+  const saving = started || requestPending;
   // 새 사이클 이름 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
   const enterKey = useSingleLineEnter();
   const labelId = useId();
@@ -285,9 +286,9 @@ function CompleteBody({
   }
 
   async function submit() {
-    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 이름 칸의 Enter 로 완료하지 않게(WP-3427).
-    if (!open || submittingRef.current || blocked) return;
-    submittingRef.current = true;
+    if (blocked) return;
+    const attempt = begin();
+    if (!attempt) return;
     setFormError(null);
     setNameError(null);
     try {
@@ -297,7 +298,7 @@ function CompleteBody({
       );
       onDone();
     } catch (e) {
-      submittingRef.current = false;
+      attempt.release();
       // 훅은 토스트를 띄우지 않는다 — 창을 남기고 서버 메시지를 창 안에 보인다.
       if (isConflictError(e) && effectiveDest.kind === 'NEW') {
         // 이름 중복 — 요약 줄이었다면 칸을 펼쳐 이름 칸 아래에 보인다.
@@ -356,14 +357,14 @@ function CompleteBody({
           total={candidatesFailed ? 0 : (candidates.data?.total ?? 0)}
           isError={candidatesFailed}
           selected={included}
-          disabled={saving}
+          locked={saving}
           onToggle={toggleIncluded}
         />
 
         {dataReady && incomplete > 0 && (
           <div className="space-y-2">
             <Label id={labelId}>미완료 이슈 {incomplete}개 보낼 곳</Label>
-            <Select value={toSelectValue(dest)} onValueChange={(v) => setChosen(fromSelectValue(v))} disabled={saving}>
+            <Select locked={saving} value={toSelectValue(dest)} onValueChange={(v) => setChosen(fromSelectValue(v))}>
               <SelectTrigger className="w-full" aria-labelledby={labelId} data-testid="cycle-complete-destination">
                 <SelectValue>{triggerLabel}</SelectValue>
               </SelectTrigger>
@@ -405,6 +406,7 @@ function CompleteBody({
                     <Input
                       id={`${labelId}-name`}
                       value={newName}
+                      {...lockedFieldProps(saving)}
                       onChange={(e) => {
                         setNewName(e.target.value);
                         setNameError(null);
@@ -436,6 +438,7 @@ function CompleteBody({
                       <Input
                         type="date"
                         value={newStart}
+                        {...lockedFieldProps(saving)}
                         onChange={(e) => setNewStart(e.target.value)}
                         aria-label="새 사이클 시작일"
                         {...rangeHint.inputProps}
@@ -444,6 +447,7 @@ function CompleteBody({
                       <Input
                         type="date"
                         value={newEnd}
+                        {...lockedFieldProps(saving)}
                         onChange={(e) => setNewEnd(e.target.value)}
                         aria-label="새 사이클 종료일"
                         {...rangeHint.inputProps}
@@ -491,9 +495,9 @@ function CompleteBody({
                   <Checkbox
                     id={`${labelId}-start`}
                     checked={startImmediately}
-                    onCheckedChange={(v) => setStartImmediately(v === true)}
+                    {...lockedCheckboxProps(saving, setStartImmediately)}
                   />
-                  <Label htmlFor={`${labelId}-start`} className="font-normal">
+                  <Label htmlFor={`${labelId}-start`} className={cn('font-normal', saving && LOCKED_LABEL_CLASS)}>
                     {target.name} 바로 시작
                   </Label>
                 </div>
@@ -513,7 +517,13 @@ function CompleteBody({
         <Button variant="outline" onClick={onDone} disabled={saving}>
           취소
         </Button>
-        <Button onClick={submit} disabled={blocked} data-testid="cycle-complete-submit">
+        {/* 완료하는 동안은 disabled 로 끄지 않는다 — 실패했을 때 초점이 본문으로 떨어진다(WP-3427). 누르기는 submit 이 무시한다. */}
+        <Button
+          onClick={() => void submit()}
+          disabled={blocked && !saving}
+          {...busyPrimaryProps(saving)}
+          data-testid="cycle-complete-submit"
+        >
           완료
         </Button>
       </DialogFooter>

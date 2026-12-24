@@ -1,7 +1,7 @@
 // #520 메일→이슈 승격 모달. AI 초안으로 사전채움 → 사용자 수정 → 생성.
 // 담당 드롭다운은 선택 프로젝트 멤버(사람+AGENT). 프로젝트 변경 시 멤버 재조회.
 // 보고자(WP-954) — 「나」/「보낸 사람」. 기본은 보낸 사람이 그 프로젝트 멤버이거나 OPEN 이면 보낸 사람, 아니면 나. 프로젝트를 바꾸면 그 프로젝트의 기본으로 다시 맞춘다.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -12,9 +12,12 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { usePromoteToIssue } from '@/hooks/queries/useMailMessages'
+import { useMailPromotePending, usePromoteToIssue } from '@/hooks/queries/useMailMessages'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
+import { useSaveSession } from '@/hooks/useSaveSession'
+import { busyPrimaryProps, LOCKED_LABEL_CLASS } from '@/lib/busyControl'
 import { type MailIssueReporter,mailReporterChoice } from '@/lib/mailIssueReporter'
+import { cn } from '@/lib/utils'
 import type { MailIssueDraft } from '@/types/mailMessage'
 
 export function MailToIssueDialog({
@@ -25,7 +28,8 @@ export function MailToIssueDialog({
   draft: MailIssueDraft | null
   mailSubject: string
   onOpenChange: (v: boolean) => void
-  onCreated: (issueKey: string) => void
+  /** 이슈를 만들었다 — 만들기를 시작한 메일 id 를 넘긴다. 창을 닫는 일은 지금 어떤 메일의 창이 열려 있는지 아는 부모가 한다(WP-3427). */
+  onCreated: (messageId: number) => void
 }) {
   const promote = usePromoteToIssue()
   // 초기 프로젝트: AI 추천 → 없으면 첫 후보.
@@ -58,17 +62,20 @@ export function MailToIssueDialog({
   // assignable(WP-2639)을 떨어뜨리면 IssueDraftFields 의 담당 후보가 허용 밖 AI 를 거르지 못하므로 그대로 넘긴다. agentGroup(WP-2918)도 구역 나누기에 쓰여 함께 넘긴다.
   const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind, assignable: m.assignable, agentGroup: m.agentGroup }))
 
-  // 제출 조건 — 단추의 비활성 조건에 open 을 더한다: 닫히는 애니메이션 중에도 제목 칸이 남아 Esc 직후 Enter 가 닿는다(WP-3427).
-  const canSubmit = open && !!draft && !!value.title && !!value.projectKey && !promote.isPending
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때, 그리고 창이 다시 열릴 때 푼다.
-  const submittingRef = useRef(false)
-  useEffect(() => {
-    if (open) submittingRef.current = false
-  }, [open])
+  const canSubmit = !!draft && !!value.title && !!value.projectKey
+  // 저장 회차(WP-3427) — 생성을 한 번만 시작하고, 다른 메일로 바뀐 창의 잠금을 앞 생성이 풀지 않게 한다.
+  // 닫히는 애니메이션 중에도 제목 칸이 남아 Esc 직후 Enter 가 닿는데, 그 제출도 begin 이 거른다.
+  const { saving, begin } = useSaveSession(open, messageId)
+
+  // 취소하고 다시 연 창에서도 앞 생성이 끝날 때까지 새로 만들지 않는다(같은 메일이 두 번 만들어지지 않게).
+  // 앞 생성이 성공하면 부모가 그 창을 닫으므로, 그동안 고친 글이 사라지지 않게 칸도 함께 잠근다.
+  const promoting = useMailPromotePending(messageId)
+  const busy = saving || promoting
 
   const onSubmit = async () => {
-    if (!canSubmit || submittingRef.current) return
-    submittingRef.current = true
+    if (!canSubmit || busy) return
+    const attempt = begin()
+    if (!attempt) return
     try {
       const { issueKey } = await promote.mutateAsync({
         messageId,
@@ -83,10 +90,9 @@ export function MailToIssueDialog({
         },
       })
       toast.success(`이슈 ${issueKey} 를 만들었습니다`)
-      onCreated(issueKey)
-      onOpenChange(false)
+      onCreated(messageId)
     } catch {
-      submittingRef.current = false
+      attempt.release()
       // handleApiError 가 훅에서 토스트 처리.
     }
   }
@@ -110,6 +116,7 @@ export function MailToIssueDialog({
             members={memberOpts}
             editable
             onTitleEnter={() => void onSubmit()}
+            locked={busy}
           />
         ) : (
           <div className="py-8 text-center text-sm text-muted-foreground">이슈 작성 중…</div>
@@ -119,20 +126,28 @@ export function MailToIssueDialog({
             <Label className="text-xs font-medium text-muted-foreground">보고자</Label>
             <RadioGroup
               value={reporter}
-              onValueChange={(v) => setPicked({ projectKey: value.projectKey, reporter: v as MailIssueReporter })}
+              // 저장하는 동안 고른 값은 보내지지 않으므로 무시한다(WP-3427).
+              onValueChange={(v) => { if (!busy) setPicked({ projectKey: value.projectKey, reporter: v as MailIssueReporter }) }}
+              aria-disabled={busy || undefined}
               className="flex flex-wrap gap-2"
               aria-describedby={reporterChoice.reason ? 'mail-to-issue-reporter-reason' : undefined}
             >
               <Label
                 htmlFor="mail-to-issue-reporter-me"
-                className="flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-normal has-[[data-state=checked]]:border-primary"
+                className={cn(
+                  'flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-normal has-[[data-state=checked]]:border-primary',
+                  busy && LOCKED_LABEL_CLASS,
+                )}
               >
                 <RadioGroupItem id="mail-to-issue-reporter-me" value="ME" data-testid="mail-to-issue-reporter-me" />
                 나
               </Label>
               <Label
                 htmlFor="mail-to-issue-reporter-sender"
-                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-normal has-[[data-state=checked]]:border-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
+                className={cn(
+                  'flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-normal has-[[data-state=checked]]:border-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50',
+                  busy && LOCKED_LABEL_CLASS,
+                )}
               >
                 <RadioGroupItem
                   id="mail-to-issue-reporter-sender"
@@ -159,10 +174,11 @@ export function MailToIssueDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>취소</Button>
           <Button
             data-testid="mail-to-issue-submit"
-            disabled={!draft || !value.title || !value.projectKey || promote.isPending}
-            onClick={onSubmit}
+            disabled={!canSubmit}
+            {...busyPrimaryProps(busy)}
+            onClick={() => void onSubmit()}
           >
-            {promote.isPending ? '생성 중…' : '이슈 생성'}
+            {busy ? '생성 중…' : '이슈 생성'}
           </Button>
         </DialogFooter>
       </DialogContent>

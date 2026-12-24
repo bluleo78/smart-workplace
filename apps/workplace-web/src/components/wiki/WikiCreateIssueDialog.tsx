@@ -1,5 +1,5 @@
 // 위키 노트→이슈 생성 다이얼로그. 공용 IssueDraftFields(editable) + POST /api/v1/actions/confirm.
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { confirmAction } from '@/api/actions'
@@ -13,6 +13,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAllProjects } from '@/hooks/queries/useProjects'
+import { useSaveSession } from '@/hooks/useSaveSession'
+import { busyPrimaryProps } from '@/lib/busyControl'
 
 export interface CreatedIssue {
   id: number
@@ -45,19 +47,17 @@ function WikiCreateIssueForm({
     projectKey: initialProjectKey,
     assigneeIds: [],
   })
-  const [busy, setBusy] = useState(false)
+  // 저장 회차(WP-3427) — 저장을 한 번만 시작하고, 저장 중 취소하고 다시 연 창을 앞 저장이 닫지 않게 한다.
+  const { saving, begin } = useSaveSession()
 
   const onChange = (patch: Partial<IssueDraftValue>) => {
     setDraft((s) => ({ ...s, ...patch }))
   }
 
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 닫혀 폼이 언마운트된다).
-  const submittingRef = useRef(false)
-
   const onConfirm = async () => {
-    if (!draft.projectKey || !draft.title.trim() || submittingRef.current) return
-    submittingRef.current = true
-    setBusy(true)
+    if (!draft.projectKey || !draft.title.trim()) return
+    const attempt = begin()
+    if (!attempt) return
     try {
       const issue = await confirmAction<CreatedIssue>({
         actionType: 'issue.create',
@@ -69,12 +69,10 @@ function WikiCreateIssueForm({
         },
       })
       onCreated(issue)
-      onClose()
+      if (attempt.isCurrent()) onClose()
     } catch {
-      submittingRef.current = false
+      attempt.release()
       toast.error('이슈 생성에 실패했습니다.')
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -88,12 +86,13 @@ function WikiCreateIssueForm({
         members={[]}
         showAssignee={false}
         onTitleEnter={() => void onConfirm()}
+        locked={saving}
       />
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>
           취소
         </Button>
-        <Button data-testid="wiki-create-issue-confirm" onClick={onConfirm} disabled={busy}>
+        <Button data-testid="wiki-create-issue-confirm" onClick={() => void onConfirm()} {...busyPrimaryProps(saving)}>
           이슈 생성
         </Button>
       </DialogFooter>

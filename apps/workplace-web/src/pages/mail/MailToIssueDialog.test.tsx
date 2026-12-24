@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { expect, test } from 'vitest'
 
-import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailIssueDraft } from '@/types/mailMessage'
 
@@ -28,19 +28,20 @@ function Harness({ draft }: { draft: MailIssueDraft }) {
   return (
     <>
       <button onClick={() => setOpen(true)}>다시 열기</button>
-      <MailToIssueDialog open={open} messageId={11} draft={draft} mailSubject="견적 요청" onOpenChange={setOpen} onCreated={() => {}} />
+      <MailToIssueDialog open={open} messageId={11} draft={draft} mailSubject="견적 요청" onOpenChange={setOpen} onCreated={() => setOpen(false)} />
     </>
   )
 }
 
 /** 화면 설정 — 생성 요청 본문을 모은다. firstStatus 를 주면 첫 요청만 그 코드로 실패한다. */
-function setup({ draft = DRAFT, firstStatus }: { draft?: MailIssueDraft; firstStatus?: number } = {}) {
+function setup({ draft = DRAFT, firstStatus, gate }: { draft?: MailIssueDraft; firstStatus?: number; gate?: Promise<void> } = {}) {
   const bodies: unknown[] = []
   const view = renderScreen(<Harness draft={draft} />, {
     handlers: [
       http.get(`${API}/projects/:key/members`, () => HttpResponse.json([])),
       http.post(`${API}/mail/messages/11/issue`, async ({ request }) => {
         bodies.push(await request.json())
+        await gate
         if (firstStatus && bodies.length === 1) return HttpResponse.json({ message: '생성 거절' }, { status: firstStatus })
         return HttpResponse.json({ issueKey: 'WP-9' })
       }),
@@ -81,7 +82,7 @@ test('4xx 로 실패하면 Enter 로 다시 보낸다', async () => {
   const { bodies } = setup({ firstStatus: 409 })
   pressEnter(titleInput())
   expect(await screen.findByText('생성 거절')).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId('mail-to-issue-submit')).toBeEnabled())
+  await waitFor(() => expectReadyButton(screen.getByTestId('mail-to-issue-submit')))
   pressEnter(titleInput())
   await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
 })
@@ -104,4 +105,27 @@ test('Esc 로 닫히는 애니메이션 중 남은 제목 칸 Enter → 보내�
   pressEnter(input)
   await settle()
   expect(bodies).toEqual([])
+})
+
+test('만드는 동안 칸·보고자를 잠그고 단추는 초점을 지킨다 — 실패하면 풀린다', async () => {
+  const gate = createGate()
+  // 보낸 사람이 기본 보고자인 초안 — 「나」로 바꿀 수 있는 상태에서 잠기는지 본다.
+  const draft: MailIssueDraft = {
+    ...DRAFT,
+    sender: { address: 'kim@example.com', name: '김보냄', member: true, self: false },
+    candidateProjects: [{ key: 'WP', name: 'WP 팀', senderSelectable: true, senderDefault: true }],
+  }
+  const { user } = setup({ draft, firstStatus: 409, gate: gate.opened })
+  const submit = screen.getByTestId('mail-to-issue-submit')
+  await user.click(submit)
+  expectBusyButton(submit)
+  expect(titleInput()).toHaveAttribute('readonly')
+  expect(screen.getByTestId('issue-draft-project')).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByTestId('mail-to-issue-reporter-me'))
+  expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeChecked()
+  submit.focus()
+  gate.release()
+  await waitFor(() => expectReadyButton(submit))
+  expect(submit).toHaveFocus()
+  expect(titleInput()).not.toHaveAttribute('readonly')
 })

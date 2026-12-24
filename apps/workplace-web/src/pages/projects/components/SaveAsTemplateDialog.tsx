@@ -3,7 +3,7 @@
 // 서버가 거절하면(같은 유형 안 이름 중복 409 등) 그 문구를 창 안에 보이고 닫지 않는다(IssueTemplateEditDialog 와 같은 방식).
 // 편집 창(IssueTemplateEditDialog)과 폼이 달라(유형 고정·체크박스) 재사용하지 않고 별도 컴포넌트로 둔다.
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -16,8 +16,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useSaveSession } from '@/hooks/useSaveSession';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { extractApiError } from '@/lib/api-error';
+import { busyPrimaryProps, LOCKED_LABEL_CLASS, lockedFieldProps } from '@/lib/busyControl';
+import { cn } from '@/lib/utils';
 
 import { useCreateIssueTemplate } from '../../../hooks/queries/useIssueTemplates';
 import { getIssueTypeLabel } from '../../../lib/issueTypeLabels';
@@ -57,20 +60,19 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
   const [body, setBody] = useState(issue.body ?? '');
   const [withMeta, setWithMeta] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  // 저장 회차(WP-3427) — 저장을 한 번만 시작하고, 저장 중 취소하고 다시 연 창을 앞 저장이 닫지 않게 한다.
+  const { saving, begin } = useSaveSession();
   // 이름 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
   const enterKey = useSingleLineEnter();
-  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 닫혀 폼이 언마운트된다).
-  const submittingRef = useRef(false);
   // 이슈 본문이 템플릿 상한보다 길면 자르지 않고 저장을 막아 사용자가 줄이게 한다.
   const bodyTooLong = body.length > TEMPLATE_BODY_MAX;
 
   async function save() {
     const trimmed = name.trim();
-    if (!trimmed || bodyTooLong || submittingRef.current) return;
-    submittingRef.current = true;
+    if (!trimmed || bodyTooLong) return;
+    const attempt = begin();
+    if (!attempt) return;
     setError(null);
-    setSaving(true);
     try {
       await create.mutateAsync({
         typeId: issue.typeId,
@@ -81,12 +83,10 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
         isDefault: false,
         labelIds: withMeta ? issue.labelIds : [],
       });
-      onClose();
+      if (attempt.isCurrent()) onClose();
     } catch (e) {
-      submittingRef.current = false;
+      attempt.release();
       setError(extractApiError(e, '저장하지 못했습니다'));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -104,6 +104,7 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
             <Input
               id="save-template-name"
               value={name}
+              {...lockedFieldProps(saving)}
               maxLength={TEMPLATE_NAME_MAX}
               onChange={(e) => { setName(e.target.value); setError(null); }}
               onCompositionEnd={enterKey.onCompositionEnd}
@@ -115,8 +116,13 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
             <Input id="save-template-type" value={getIssueTypeLabel(issue.typeName)} readOnly />
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={withMeta} onChange={(e) => setWithMeta(e.target.checked)} />
+        <label className={cn('flex items-center gap-2 text-sm', saving && LOCKED_LABEL_CLASS)}>
+          <input
+            type="checkbox"
+            checked={withMeta}
+            aria-disabled={saving || undefined}
+            onChange={(e) => { if (!saving) setWithMeta(e.target.checked); }}
+          />
           라벨·우선순위 함께 저장
         </label>
         <div className="flex flex-col gap-1">
@@ -125,7 +131,7 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
             id="save-template-body"
             value={body}
             rows={10}
-            className="font-mono"
+            {...lockedFieldProps(saving, 'font-mono')}
             onChange={(e) => setBody(e.target.value)}
           />
           {bodyTooLong && (
@@ -138,7 +144,7 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>취소</Button>
-        <Button onClick={() => void save()} disabled={!name.trim() || saving || bodyTooLong}>저장</Button>
+        <Button onClick={() => void save()} disabled={!name.trim() || bodyTooLong} {...busyPrimaryProps(saving)}>저장</Button>
       </DialogFooter>
     </DialogContent>
   );

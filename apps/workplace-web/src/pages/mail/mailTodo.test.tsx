@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { keepClosingDialogContent, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectReadyButton, keepClosingDialogContent, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { PageResponse } from '@/types/common'
@@ -546,8 +546,9 @@ test('담기 요청 중 취소하고 같은 제안을 다시 열면 담기는 �
   await waitFor(() => expect(screen.queryByTestId('mail-todo-accept-dialog')).not.toBeInTheDocument())
   const again = await openAccept(user)
   const submit = within(again).getByTestId('mail-todo-accept-submit')
-  expect(submit).toBeDisabled()
+  expectBusyButton(submit)
   expect(submit).toHaveTextContent('담는 중…')
+  await user.click(submit)
   releaseFirst()
   expect(await screen.findByText('SALES-9 에 담았습니다')).toBeInTheDocument()
   expect(calls).toBe(1)
@@ -1126,7 +1127,7 @@ test('담기 — 4xx 로 실패하면 Enter 로 다시 담는다', async () => {
   const input = await openAcceptTitle(user)
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(await screen.findByText('담기 거절')).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId('mail-todo-accept-submit')).toBeEnabled())
+  await waitFor(() => expectReadyButton(screen.getByTestId('mail-todo-accept-submit')))
   fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(bodies).toHaveLength(2))
 })
@@ -1140,4 +1141,26 @@ test('담기 — Esc 로 닫히는 애니메이션 중 남은 제목 칸 Enter �
   fireEvent.keyDown(input, { key: 'Enter' })
   await settle()
   expect(bodies).toEqual([])
+})
+
+test('담기 — 담는 동안 칸·체크를 잠그고 단추는 초점을 지킨다, 실패하면 풀린다', async () => {
+  const gate = createGate()
+  const { user } = setupAccept({
+    accept: () => gate.opened.then(() => HttpResponse.json({ message: '담기 거절' }, { status: 400 })) as unknown as Response,
+  })
+  const input = await openAcceptTitle(user)
+  const submit = screen.getByTestId('mail-todo-accept-submit')
+  await user.click(submit)
+  expectBusyButton(submit)
+  expect(input).toHaveAttribute('readonly')
+  expect(screen.getByTestId('mail-todo-accept-due')).toHaveAttribute('readonly')
+  expect(screen.getByTestId('mail-todo-accept-project')).toHaveAttribute('aria-disabled', 'true')
+  const done = screen.getByTestId('mail-todo-accept-done')
+  await user.click(done)
+  expect(done).not.toBeChecked()
+  submit.focus()
+  gate.release()
+  await waitFor(() => expectReadyButton(submit))
+  expect(submit).toHaveFocus()
+  expect(input).not.toHaveAttribute('readonly')
 })
