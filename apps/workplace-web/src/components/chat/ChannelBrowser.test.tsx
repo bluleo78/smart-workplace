@@ -517,7 +517,7 @@ describe('ChannelBrowser 결과 안내(WP-3260)', () => {
     await waitFor(() => expect(status()).toHaveTextContent('공개 채널이 없습니다'))
   })
 
-  test('검색어 뒤에 공백만 더하면 다시 읽지 않는다', async () => {
+  test('검색어 뒤에 공백만 더하면 다시 읽지 않고 개수만 소리 없이 맞춘다', async () => {
     renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
       handlers: [
         http.get(DISCOVER, ({ request }) => {
@@ -531,12 +531,13 @@ describe('ChannelBrowser 결과 안내(WP-3260)', () => {
     await waitFor(() => expect(status()).toHaveTextContent('채널 2개'))
 
     search('일반 ')
-    // 공백을 더한 검색어의 새 목록(1개)이 보인 뒤에도 문구는 바뀌지 않는다.
+    // 공백을 더한 검색어는 같은 조건이라, 새 목록(1개)의 개수는 낭독 없이 문구만 맞춘다(WP-3395).
     await waitFor(() => expect(screen.queryByTestId('channel-browser-row-6')).not.toBeInTheDocument())
     await screen.findByTestId('channel-browser-row-5')
     await tick()
 
-    expect(status()).toHaveTextContent('채널 2개')
+    expect(status()).toHaveTextContent('채널 1개')
+    expect(status()).toHaveAttribute('aria-live', 'off')
   })
 
   test('조회가 실패하면 비워 둔다', async () => {

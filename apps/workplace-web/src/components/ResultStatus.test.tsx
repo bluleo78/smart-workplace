@@ -1,8 +1,9 @@
-// ResultStatus 컴포넌트 테스트(WP-1943) — 키가 바뀐 뒤에만, 준비되면 한 번 채우는 live region.
+// ResultStatus 컴포넌트 테스트(WP-1943) — 키가 바뀐 뒤에만, 준비되면 채우는 live region. 같은 키의 갱신은 소리 없이 맞춘다(WP-3395).
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { nextFrames } from '@/test/nextFrames'
+import { recordAnnouncements } from '@/test/recordAnnouncements'
 
 import { ResultStatus } from './ResultStatus'
 
@@ -79,13 +80,86 @@ describe('ResultStatus', () => {
     await waitFor(() => expect(el().textContent).toBe('연락처 2명'))
   })
 
-  it('같은 키의 재조회로는 바꾸지 않는다', async () => {
+  /** a → b 로 키를 바꿔 '연락처 1명' 까지 알린 상태. */
+  async function announceB() {
     const { update } = setup({ conditionKey: 'a', ready: true, text: '연락처 3명' })
     update({ conditionKey: 'b', ready: true, text: '연락처 1명' })
     await waitFor(() => expect(el().textContent).toBe('연락처 1명'))
+    return { update }
+  }
+  const live = () => el().getAttribute('aria-live')
+  /** b 에서 '연락처 5명' 으로 소리 없이 맞춘 상태. */
+  async function quietB() {
+    const { update } = await announceB()
     update({ conditionKey: 'b', ready: true, text: '연락처 5명' })
+    await waitFor(() => expect(el().textContent).toBe('연락처 5명'))
+    expect(live()).toBe('off')
+    return { update }
+  }
+
+  it('같은 키에서 문구가 달라지면 소리 없이 맞춘다(WP-3395)', async () => {
+    const { update } = await announceB()
+    const { records, stop } = recordAnnouncements(el())
+    update({ conditionKey: 'b', ready: true, text: '연락처 5명' })
+    await waitFor(() => expect(el().textContent).toBe('연락처 5명'))
+    expect(records).toEqual([['연락처 5명', 'off']])
+    stop()
+  })
+
+  it('조용히 맞춘 뒤 키가 바뀌면 polite 로 다시 읽는다', async () => {
+    const { update } = await quietB()
+    update({ conditionKey: 'c', ready: true, text: '연락처 5명' })
+    expect(el().textContent).toBe('')
+    expect(live()).toBe('polite')
+    await waitFor(() => expect(el().textContent).toBe('연락처 5명'))
+    expect(live()).toBe('polite')
+  })
+
+  it('조용히 맞춘 뒤 다른 키가 채워지기 전에 돌아와도 polite 로 다시 읽는다', async () => {
+    const { update } = await quietB()
+    update({ conditionKey: 'c', ready: false, text: '연락처 9명' })
+    update({ conditionKey: 'b', ready: true, text: '연락처 5명' })
+    expect(el().textContent).toBe('')
+    expect(live()).toBe('polite')
+    await waitFor(() => expect(el().textContent).toBe('연락처 5명'))
+    expect(live()).toBe('polite')
+  })
+
+  it('다시 받는 동안(ready 거짓)은 옛 문구를 두고 끝나면 맞춘다', async () => {
+    const { update } = await announceB()
+    update({ conditionKey: 'b', ready: false, text: '연락처 9명' })
     await nextFrames()
     expect(el().textContent).toBe('연락처 1명')
+    update({ conditionKey: 'b', ready: true, text: '연락처 2명' })
+    await waitFor(() => expect(el().textContent).toBe('연락처 2명'))
+    expect(live()).toBe('off')
+  })
+
+  it('문구가 그대로면 낭독 설정도 그대로다', async () => {
+    const { update } = await announceB()
+    update({ conditionKey: 'b', ready: false, text: '연락처 1명' })
+    update({ conditionKey: 'b', ready: true, text: '연락처 1명' })
+    await nextFrames()
+    expect(el().textContent).toBe('연락처 1명')
+    expect(live()).toBe('polite')
+  })
+
+  it('알린 뒤 같은 키에서 문구가 비면 비우고, 돌아오면 소리 없이 채운다', async () => {
+    const { update } = await announceB()
+    update({ conditionKey: 'b', ready: true, text: '' })
+    await waitFor(() => expect(el().textContent).toBe(''))
+    expect(live()).toBe('off')
+    update({ conditionKey: 'b', ready: true, text: '연락처 1명' })
+    await waitFor(() => expect(el().textContent).toBe('연락처 1명'))
+    expect(live()).toBe('off')
+  })
+
+  it('첫 키는 문구가 달라져도 읽지 않는다', async () => {
+    const { update } = setup({ conditionKey: 'a', ready: true, text: '연락처 3명' })
+    update({ conditionKey: 'a', ready: true, text: '연락처 5명' })
+    await nextFrames()
+    expect(el().textContent).toBe('')
+    expect(live()).toBe('polite')
   })
 
   it('앞서 알린 키로 돌아와도 새로 채운다', async () => {

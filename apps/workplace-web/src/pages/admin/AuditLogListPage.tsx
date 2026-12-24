@@ -277,7 +277,7 @@ export default function AuditLogListPage() {
   // 결과 공지(WP-2613, WP-1943 관례) — 검색·필터로 목록이 바뀌어도 스크린리더는 화면 변화를 알 수 없어 건수를 live region 으로 알린다.
   // 조건 키는 쿼리에 실제로 넘기는 값 전부(디바운스된 검색어 포함) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
   // 조회 실패·로딩 중·총 건수 미확정이면 ready=false 라 비워 둔다. 다시 불러오는 중(isFetching)에도 기다린다 —
-  // 캐시된 검색어로 돌아오면 옛 건수를 먼저 읽고 새 건수는 키마다 한 번만 채우는 규칙 때문에 읽지 못하므로(ContactsPage 와 같은 방식).
+  // 캐시된 검색어로 돌아오면 옛 건수를 먼저 소리 내어 읽고 새 건수는 소리 없이 바뀌므로(ContactsPage 와 같은 방식).
   const resultKey = JSON.stringify(queryParams);
   const resultReady = !isLoading && !isLoadingError && !isFetching && totalElements != null;
   // 결과 공지 문구(WP-3132) — 0건은 검색어가 있을 때만 「검색 결과」를 말한다(WP-2769 메일 목록과 같은 규칙),

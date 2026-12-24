@@ -14,6 +14,7 @@ import { withAppProviders } from '@/test/kits/appProviders'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
 import { gate } from '@/test/loadErrorRetry'
+import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
@@ -215,6 +216,103 @@ describe('모든 이슈 화면 — 결과 건수 안내(WP-2486, 4.1.3)', () => 
     optionsFail = false
     await user.click(await screen.findByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+  })
+
+  /** 목록 응답의 건수·실패를 테스트 도중에 바꾼다 — 조건은 그대로 두고 서버 데이터만 달라진 상황. */
+  function mutableList(initial: number | 'error') {
+    const server = { count: initial, calls: 0 }
+    const handler = http.get('/api/v1/me/issues', () => {
+      server.calls += 1
+      return server.count === 'error'
+        ? HttpResponse.json({ message: 'x' }, { status: 500 })
+        : HttpResponse.json(
+            createIssueSearchResponse(Array.from({ length: server.count }, (_, i) => createIssue({ id: 11 + i, projectKey: 'CLA', number: 1 + i }))),
+          )
+    })
+    return { server, handler }
+  }
+
+  /** 검색어를 걸어 「이슈 2건」을 polite 로 알린 상태까지 만든다. */
+  async function announceTwo() {
+    const { server, handler } = mutableList(2)
+    const view = renderAllIssues('/issues', [handler])
+    await screen.findByTestId('list-group-CLA')
+    await view.user.click(screen.getByLabelText('이슈 필터: 제목·키'))
+    await view.user.paste('고객')
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    return { ...view, server }
+  }
+
+  test('조건을 건 채 이슈가 바뀌어 건수가 달라지면 소리 없이 맞춘다(WP-3395)', async () => {
+    const { server, queryClient } = await announceTwo()
+    const { records, stop } = recordAnnouncements(region())
+    server.count = 1
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+    expect(records).toEqual([['이슈 1건', 'off']])
+    stop()
+  })
+
+  test('다시 받아도 건수가 그대로면 낭독 설정도 그대로다', async () => {
+    const { server, queryClient } = await announceTwo()
+    const before = server.calls
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(server.calls).toBeGreaterThan(before))
+    // 「바뀌지 않음」의 부재 확인 — 채우는 타이머가 돌 시간을 둔다.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(region().textContent).toBe('이슈 2건')
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+  })
+
+  test('조용히 맞춘 뒤 필터를 바꾸면 polite 로 다시 읽는다', async () => {
+    const { server, queryClient, user } = await announceTwo()
+    server.count = 1
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(region()).toHaveAttribute('aria-live', 'off'))
+    const { records, stop } = recordAnnouncements(region())
+    await user.type(screen.getByLabelText('이슈 필터: 제목·키'), '객')
+    await waitFor(() => expect(records.at(-1)).toEqual(['이슈 1건', 'polite']))
+    expect(records.every(([, live]) => live === 'polite')).toBe(true)
+    stop()
+  })
+
+  test('첫 진입 실패를 다시 시도로 회복한 뒤 건수가 달라져도 조용히 맞춘다', async () => {
+    const { server, handler } = mutableList('error')
+    const { user, queryClient } = renderAllIssues('/issues', [handler])
+    await waitFor(() => expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다'))
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    server.count = 2
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    const { records, stop } = recordAnnouncements(region())
+    server.count = 1
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+    expect(records).toEqual([['이슈 1건', 'off']])
+    stop()
+  })
+
+  // 캐시가 있는 재조회 실패와, 목록이 실패 화면으로 바뀌는 실패(정렬만 바꿔 새 요청이 실패 — 조건 키는 같다) 둘 다 본다.
+  test('건수를 알린 뒤 다시 받기가 실패하면 건수 문구를 두고, 회복하면 새 건수로 조용히 맞춘다', async () => {
+    const { server, queryClient, user } = await announceTwo()
+    const { records, stop } = recordAnnouncements(region())
+    server.count = 'error'
+    await queryClient.invalidateQueries()
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-key-priority'))
+    // 열린 정렬 메뉴를 닫아야 「다시 시도」가 눌린다.
+    await user.keyboard('{Escape}')
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    // 「덮지 않음」의 부재 확인 — 실패 문구 타이머가 돌 시간을 둔다.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(records).toEqual([])
+    server.count = 1
+    await user.click(retry)
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+    expect(records).toEqual([['이슈 1건', 'off']])
+    stop()
   })
 
   test('검색 입력의 aria-controls 가 결과 영역 id 와 같다', async () => {
