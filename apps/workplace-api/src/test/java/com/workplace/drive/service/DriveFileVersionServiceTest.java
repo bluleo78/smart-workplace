@@ -123,6 +123,31 @@ class DriveFileVersionServiceTest extends IntegrationTestBase {
     assertThat(c.size()).isEqualTo("v1-content".length());
   }
 
+  /** WP-3465: 되돌리기는 옛 버전 파일을 복사하므로, 정리 규칙 전에 저장된 이름(U+202E)이 새 버전에 옮겨지면 안 된다. */
+  @Test
+  void rollback_정리되지_않은_이름을_새_버전에_옮기지_않는다() throws Exception {
+    long u = seedUser();
+    var sp = spaceService.createTeamSpace(u, "팀");
+    var first = fileService.upload(u, sp.id(), null, txt("v1"));
+    long v1FileId = fileService.listVersions(u, first.id()).get(0).fileId();
+    dsl.update(com.workplace.jooq.Tables.FILE)
+        .set(com.workplace.jooq.Tables.FILE.ORIGINAL_NAME, "invoice\u202Efdp.exe")
+        .where(com.workplace.jooq.Tables.FILE.ID.eq(v1FileId))
+        .execute();
+    fileService.upload(u, sp.id(), null, txt("v2"));
+
+    fileService.rollback(u, first.id(), 1);
+
+    var latest = fileService.listVersions(u, first.id()).get(0);
+    assertThat(latest.versionNo()).isEqualTo(3);
+    assertThat(
+            dsl.select(com.workplace.jooq.Tables.FILE.ORIGINAL_NAME)
+                .from(com.workplace.jooq.Tables.FILE)
+                .where(com.workplace.jooq.Tables.FILE.ID.eq(latest.fileId()))
+                .fetchOne(com.workplace.jooq.Tables.FILE.ORIGINAL_NAME))
+        .isEqualTo("invoice_fdp.exe");
+  }
+
   @Test
   void 쿼터_모든버전_산입() throws Exception {
     long u = seedUser();
