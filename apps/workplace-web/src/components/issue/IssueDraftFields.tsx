@@ -12,6 +12,7 @@ import {
 } from '@/components/overlay/select'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 
 import { assigneeCandidates } from '../../lib/assigneeCandidates'
 import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../lib/assigneeSections'
@@ -47,10 +48,17 @@ export interface IssueDraftFieldsProps {
    * editable=false 브랜치에도 동일하게 적용된다.
    */
   showAssignee?: boolean
+  /**
+   * 제목 칸에서 Enter 를 눌렀을 때(WP-3427) — 소비처의 주 단추와 같은 제출 함수를 넘긴다.
+   * 주지 않으면 Enter 를 가로채지 않는다. editable=true 브랜치에만 쓴다.
+   */
+  onTitleEnter?: () => void
 }
 
 export function IssueDraftFields(props: IssueDraftFieldsProps) {
-  const { value, onChange, candidateProjects, members, editable, showProject = true, showAssignee = true } = props
+  const { value, onChange, candidateProjects, members, editable, showProject = true, showAssignee = true, onTitleEnter } = props
+  // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427). early return 전에 부른다.
+  const enterKey = useSingleLineEnter()
   // 담당 단일 선택(현재 스코프: 0 또는 1명). '' = 미지정.
   const assignee = value.assigneeIds[0]
   const projectName =
@@ -81,6 +89,8 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
           data-testid="issue-draft-title"
           value={value.title}
           onChange={(e) => onChange({ title: e.target.value })}
+          onCompositionEnd={enterKey.onCompositionEnd}
+          onKeyDown={onTitleEnter ? (e) => enterKey.handleEnter(e, onTitleEnter) : undefined}
         />
       </div>
       <div className="space-y-1">

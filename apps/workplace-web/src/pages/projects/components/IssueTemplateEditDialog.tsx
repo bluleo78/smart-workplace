@@ -1,7 +1,7 @@
 // 이슈 템플릿 추가·고치기 창(WP-2310) — 이름·유형·「이 유형의 기본」·기본 라벨·기본 우선순위·본문(마크다운 미리보기).
 // 서버가 거절하면(이름 중복 409 등) 그 문구를 창 안에 보이고 닫지 않는다(유형·라벨 편집 창과 같은 방식, WP-660).
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { extractApiError } from '@/lib/api-error';
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize';
 import { markdownBasePlugins } from '@/lib/markdownBasePlugins';
@@ -102,6 +103,10 @@ function EditForm({
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // 이름 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
+  const enterKey = useSingleLineEnter();
+  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 닫혀 폼이 언마운트된다).
+  const submittingRef = useRef(false);
   // 이미 기본인 템플릿은 여기서 끌 수 없다 — 다른 템플릿을 기본으로 정하면 그때 내려간다(서버 규칙).
   const lockedDefault = editing?.isDefault === true;
   // 구성원은 기본 지정을 못 한다(WP-2355) — 컨트롤을 끄고, 이미 기본인 것을 고칠 땐 같은 값(true)을 그대로 보낸다.
@@ -109,7 +114,8 @@ function EditForm({
 
   async function save() {
     const trimmed = name.trim();
-    if (!trimmed || saving) return;
+    if (!trimmed || submittingRef.current) return;
+    submittingRef.current = true;
     setError(null);
     setSaving(true);
     try {
@@ -123,6 +129,7 @@ function EditForm({
       });
       onClose();
     } catch (e) {
+      submittingRef.current = false;
       setError(extractApiError(e, '저장하지 못했습니다'));
     } finally {
       setSaving(false);
@@ -149,6 +156,8 @@ function EditForm({
               value={name}
               maxLength={TEMPLATE_NAME_MAX}
               onChange={(e) => { setName(e.target.value); setError(null); }}
+              onCompositionEnd={enterKey.onCompositionEnd}
+              onKeyDown={(e) => enterKey.handleEnter(e, () => void save())}
               placeholder="예: 기능 결함"
             />
           </div>

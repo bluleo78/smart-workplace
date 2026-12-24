@@ -268,6 +268,28 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
 - 권한이 없거나 고른 것이 없는 등 누르기 전부터 쓸 수 없는 단추는 `disabled` 를 써도 된다.
 - 참조 구현: `apps/workplace-web/src/components/contacts/GroupForm.tsx`. 계속 마운트돼 있는 창의 회차 처리와 단추·잠근 입력의 모양을 참조한다. 이 창은 `isSubmitting` 을 쓰지 않아 `handleSubmit` 안에서 막는다 — `isSubmitting` 으로 표시하는 폼은 위 예시처럼 앞에서 막는다. 이미 `disabled` 를 쓰는 화면은 그 화면을 고칠 때 함께 바꾼다.
 
+### 입력 대화상자는 Enter 로 제출한다
+
+- 입력 대화상자의 이름·제목 같은 한 줄 입력칸에서 Enter 는 주 단추(저장·만들기 등)와 같은 동작을 한다.
+- react-hook-form 등 폼으로 만든 창은 `<form onSubmit>` 과 submit 단추를 쓴다. 그 밖에는 `useSingleLineEnter` 를 입력칸에 건다. 이름·제목처럼 한글을 넣는 칸은 훅을 쓴다 — 훅은 글자를 확정하는 조합 Enter, 확정 직후의 꼬리 Enter, 누르고 있어 생긴 자동 반복 Enter 를 동작으로 보지 않는다.
+
+```tsx
+const enterKey = useSingleLineEnter(); // @/hooks/useSingleLineEnter
+
+<Input
+  value={name}
+  onChange={(e) => setName(e.target.value)}
+  onCompositionEnd={enterKey.onCompositionEnd}
+  onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
+/>
+<Button onClick={() => void submit()} disabled={!name.trim()}>저장</Button>
+```
+
+- 단추와 Enter 는 같은 함수를 부른다. Enter 는 단추의 `disabled` 를 거치지 않으므로, 그 함수 맨 앞에서 비활성 조건, ref 막기([저장 중 제출 단추](#저장-중-제출-단추)), 닫히는 중(`open` 이 false)인지를 본다.
+- 날짜·시각 칸은 그 칸 하나만 있는 창(예: 메일 예약, 녹음 시각 고치기)에서만 Enter 로 제출한다. 다른 칸과 함께 있는 날짜 칸에는 걸지 않는다 — 날짜를 고르는 중에 나머지를 채우지 못한 채 제출된다.
+- 예외: 여러 줄 칸(Textarea)의 Enter 는 줄바꿈이다. 검색칸은 제출 대상이 아니다. 이름을 입력해 확인하는 삭제 창(`DeleteBoardDialog`)은 Enter 로 지우지 않는다.
+- 참조 구현(Enter 연결과 ref 막기): `apps/workplace-web/src/pages/projects/components/SaveAsTemplateDialog.tsx`. 저장 중 단추·입력의 모양은 위 [저장 중 제출 단추](#저장-중-제출-단추)를 따른다.
+
 ---
 
 ## G. Error Display Pattern (에러 표시 패턴)

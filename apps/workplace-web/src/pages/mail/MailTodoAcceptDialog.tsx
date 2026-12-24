@@ -1,7 +1,7 @@
 // 메일 할 일 제안 담기 대화상자(WP-2392) — 제목·프로젝트·마감을 확인하고 이슈로 담는다.
 // 바뀐 필드만 요청에 싣는다(서버가 제안 값을 쓴다). 다른 제안으로 다시 열리면 item.id 로 key 를 바꿔 입력을 새로 채운다.
 // 프로젝트 목록은 내가 실제 멤버인 프로젝트만 보인다(WP-2392 리뷰 후속 — ADMIN 은 목록에 비멤버 프로젝트도 받는데 서버가 그 담기를 400 으로 막는다).
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -15,6 +15,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { ASSIGNEE_SECTION_HEADING_CLASS } from '@/lib/assigneeSections'
 import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
 import { canHoldMailTodo } from '@/lib/projectPermissions'
@@ -56,6 +57,7 @@ export function MailTodoAcceptDialog({
           <AcceptForm
             key={shown.id}
             item={shown}
+            open={open && !!item}
             defaultProjectKey={defaultProjectKey}
             onCancel={() => onOpenChange(false)}
             onSettled={onSettled}
@@ -68,9 +70,11 @@ export function MailTodoAcceptDialog({
 
 /** 대화상자 안 폼 — 제안마다 새로 마운트되어 초기값이 그 제안 값이 된다. */
 function AcceptForm({
-  item, defaultProjectKey, onCancel, onSettled,
+  item, open, defaultProjectKey, onCancel, onSettled,
 }: {
   item: MailTodoSuggestion
+  /** 대화상자가 열려 있는지 — 닫히는 애니메이션 중에는 false 라 제출하지 않는다(WP-3427). */
+  open: boolean
   defaultProjectKey: string | null
   onCancel: () => void
   onSettled: (itemId: number) => void
@@ -98,13 +102,22 @@ function AcceptForm({
   const sender = item.fromName || item.fromAddress || ''
   const noProjects = projectsQuery.isSuccess && projects.length === 0
 
+  // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
+  const enterKey = useSingleLineEnter()
+  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다.
+  const submittingRef = useRef(false)
+
   const onSubmit = async () => {
+    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 제목 칸의 Enter 로 담지 않게.
+    if (!open || !title.trim() || !projectKey || pending || submittingRef.current) return
+    submittingRef.current = true
     try {
       const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due, done) })
       toast.success(done ? `${issueKey} 를 완료로 담았습니다` : `${issueKey} 에 담았습니다`)
       // 닫기는 이 제안 id 로 — 요청 중에 취소하고 다른 제안을 열었으면 그 대화상자는 그대로 둔다(부모가 id 를 맞춰 본다).
       onSettled(item.id)
     } catch (e) {
+      submittingRef.current = false
       // 실패 토스트는 훅(handleApiError)이 띄운다 — 대화상자는 열어 두되, 이미 처리됐거나(409) 없는(404) 제안이면 닫는다(목록은 훅이 다시 받는다). 단 「완료로 담기」를 못 닫은 409(TODO_CONFIRM_NOT_ALLOWED)는 제안이 그대로라 열어 둔다.
       if (isStaleMailTodoAcceptError(e)) onSettled(item.id)
     }
@@ -128,6 +141,8 @@ function AcceptForm({
             value={title}
             maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
+            onCompositionEnd={enterKey.onCompositionEnd}
+            onKeyDown={(e) => enterKey.handleEnter(e, () => void onSubmit())}
           />
         </div>
         <div className="space-y-1.5">

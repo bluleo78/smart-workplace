@@ -1,5 +1,5 @@
 // 위키 노트→이슈 생성 다이얼로그. 공용 IssueDraftFields(editable) + POST /api/v1/actions/confirm.
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { confirmAction } from '@/api/actions'
@@ -51,8 +51,12 @@ function WikiCreateIssueForm({
     setDraft((s) => ({ ...s, ...patch }))
   }
 
+  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 푼다(성공하면 창이 닫혀 폼이 언마운트된다).
+  const submittingRef = useRef(false)
+
   const onConfirm = async () => {
-    if (!draft.projectKey || !draft.title.trim()) return
+    if (!draft.projectKey || !draft.title.trim() || submittingRef.current) return
+    submittingRef.current = true
     setBusy(true)
     try {
       const issue = await confirmAction<CreatedIssue>({
@@ -67,6 +71,7 @@ function WikiCreateIssueForm({
       onCreated(issue)
       onClose()
     } catch {
+      submittingRef.current = false
       toast.error('이슈 생성에 실패했습니다.')
     } finally {
       setBusy(false)
@@ -82,6 +87,7 @@ function WikiCreateIssueForm({
         candidateProjects={candidateProjects}
         members={[]}
         showAssignee={false}
+        onTitleEnter={() => void onConfirm()}
       />
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>

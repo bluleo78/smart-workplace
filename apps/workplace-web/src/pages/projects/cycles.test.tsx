@@ -12,6 +12,7 @@ import { describe, expect, test } from 'vitest'
 import { CycleCompleteDialog } from '@/components/cycle/CycleCompleteDialog'
 import { CyclePickerPopover } from '@/components/cycle/CyclePickerPopover'
 import { emptyCycleProgress } from '@/lib/cycleMeta'
+import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -596,6 +597,69 @@ describe('사이클 완료 (WP-1578)', () => {
     await user.click(within(await screen.findByTestId('cycle-row-7')).getByRole('button', { name: 'GW-7 사이클 완료' }))
     return screen.findByTestId('cycle-complete-dialog')
   }
+
+  /** 창을 열고 「수정」으로 이름 칸을 펼친 뒤 완료할 수 있을 때까지 기다린다(WP-3427). */
+  async function openNameField(reply?: () => Response) {
+    const { user } = await openCycles({ current: [GW7] }, [P7])
+    const bodies = captureComplete(reply)
+    const dialog = await openComplete(user)
+    await user.click(within(dialog).getByRole('button', { name: '수정' }))
+    await waitFor(() => expect(within(dialog).getByTestId('cycle-complete-submit')).toBeEnabled())
+    return { dialog, bodies, name: within(dialog).getByLabelText('새 사이클 이름') }
+  }
+  const NEW_PAYLOAD = { id: 7, destination: 'NEW', newCycleName: 'GW-8 마무리', newCycleStartDate: '2026-11-17', newCycleEndDate: '2026-11-30' }
+  test('새 사이클 이름 칸 Enter → 고친 이름으로 한 번 완료한다 (WP-3427)', async () => {
+    const { bodies, name } = await openNameField()
+    fireEvent.change(name, { target: { value: 'GW-8 마무리' } })
+    pressEnter(name)
+    await waitFor(() => expect(screen.queryByTestId('cycle-complete-dialog')).not.toBeInTheDocument())
+    expect(bodies).toEqual([NEW_PAYLOAD])
+  })
+
+  test('이름 칸에서 같은 틱 Enter 두 번 → 한 번만 보낸다 (WP-3427)', async () => {
+    const { bodies, name } = await openNameField()
+    pressEnterTwiceSameTick(name)
+    await settle()
+    expect(bodies).toHaveLength(1)
+  })
+
+  test('빈 이름·한글 확정 Enter·날짜 칸 Enter 는 완료하지 않는다 (WP-3427)', async () => {
+    const { dialog, bodies, name } = await openNameField()
+    fireEvent.compositionStart(name)
+    fireEvent.keyDown(name, { key: 'Enter', isComposing: true, keyCode: 229 })
+    pressEnter(within(dialog).getByLabelText('새 사이클 시작일'))
+    pressEnter(within(dialog).getByLabelText('새 사이클 종료일'))
+    fireEvent.change(name, { target: { value: '  ' } })
+    pressEnter(name)
+    await settle()
+    expect(bodies).toEqual([])
+  })
+
+  test('409 뒤 이름을 고쳐 Enter → 다시 보낸다 (WP-3427)', async () => {
+    let calls = 0
+    const { dialog, bodies, name } = await openNameField(() => {
+      calls += 1
+      return calls === 1
+        ? HttpResponse.json({ status: 409, message: '이미 존재하는 사이클 이름입니다: GW-8' }, { status: 409 })
+        : HttpResponse.json({ completedCycle: { ...GW7, status: 'COMPLETED' }, targetCycle: null })
+    })
+    pressEnter(name)
+    expect(await within(dialog).findByTestId('cycle-complete-name-error')).toHaveTextContent('이미 존재하는 사이클 이름입니다')
+    await waitFor(() => expect(within(dialog).getByTestId('cycle-complete-submit')).toBeEnabled())
+    fireEvent.change(name, { target: { value: 'GW-8 마무리' } })
+    pressEnter(name)
+    await waitFor(() => expect(bodies).toEqual([{ ...NEW_PAYLOAD, newCycleName: 'GW-8' }, NEW_PAYLOAD]))
+  })
+
+  test('Esc 로 닫히는 애니메이션 중 남은 이름 칸 Enter → 완료하지 않는다 (WP-3427)', async () => {
+    keepClosingDialogContent()
+    const { dialog, bodies, name } = await openNameField()
+    fireEvent.keyDown(name, { key: 'Escape' })
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    pressEnter(name)
+    await settle()
+    expect(bodies).toEqual([])
+  })
 
   test('진행 중 사이클에만 관리자에게 「사이클 완료」 버튼이 보인다', async () => {
     await openCycles({ current: [GW7, GW9, GW6] }, [P7])
