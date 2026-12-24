@@ -45,6 +45,17 @@ function q(testid: string) {
   return document.querySelector(`[data-testid="${testid}"]`) as HTMLElement
 }
 
+/** 행(row) 안에 ⋯ 단추와 일반 단추가 있는 DOM 을 문서에 붙인다. */
+function makeRow() {
+  const row = document.createElement('div')
+  const inner = document.createElement('button')
+  const more = document.createElement('button')
+  more.setAttribute('aria-haspopup', 'menu')
+  row.append(inner, more)
+  document.body.appendChild(row)
+  return { row, inner, more }
+}
+
 describe('useMenuFocusReturn', () => {
   it('닫힌 뒤 초점이 body 면 연 요소로 돌려준다', async () => {
     const handleRef = { current: null as Handle | null }
@@ -124,17 +135,6 @@ describe('useMenuFocusReturn', () => {
   })
 
   describe('origin(메뉴를 연 요소)이 주어졌을 때', () => {
-    /** 행(row) 안에 ⋯ 단추와 일반 단추가 있는 DOM 을 문서에 붙인다. */
-    function makeRow() {
-      const row = document.createElement('div')
-      const inner = document.createElement('button')
-      const more = document.createElement('button')
-      more.setAttribute('aria-haspopup', 'menu')
-      row.append(inner, more)
-      document.body.appendChild(row)
-      return { row, inner, more }
-    }
-
     it('우클릭처럼 초점이 origin 밖(무관한 입력 칸)이면 행의 ⋯ 단추로 돌려준다', async () => {
       const handleRef = { current: null as Handle | null }
       const { row, more } = makeRow()
@@ -334,5 +334,79 @@ describe('useMenuFocusReturn', () => {
       expect(document.activeElement).toBe(q('input2'))
       s.cleanup()
     })
+  })
+})
+
+describe('메뉴가 연 창이 메뉴의 복귀보다 먼저 닫히면(WP-3475)', () => {
+  // 단언이 실패해도 행이 문서에 남지 않게 afterEach 에서 뗀다.
+  const rows: HTMLElement[] = []
+  afterEach(() => {
+    for (const r of rows.splice(0)) r.remove()
+  })
+
+  /**
+   * 우클릭으로 메뉴(훅 A)를 열고 그 메뉴가 창(훅 B)을 연 뒤 둘 다 닫은 상태를 만든다.
+   * A 는 행에 초점이 있을 때, B 는 초점이 body 일 때 열린다. 호출 순서는 테스트가 정한다.
+   */
+  function openMenuAndDialog({ withMore = true, withDialog = true }: { withMore?: boolean; withDialog?: boolean } = {}) {
+    const { row, inner, more } = makeRow()
+    rows.push(row)
+    row.tabIndex = 0
+    if (!withMore) more.remove()
+    const menuRef = { current: null as Handle | null }
+    const dialogRef = { current: null as Handle | null }
+    const ui = (menuOpen: boolean, dialogOpen: boolean) => (
+      <>
+        <Harness open={menuOpen} showButton={false} handleRef={menuRef} origin={row} />
+        <Harness open={dialogOpen} showButton={false} handleRef={dialogRef} origin={row} />
+      </>
+    )
+    const { rerender } = render(ui(false, false))
+    row.focus()
+    rerender(ui(true, false))
+    row.blur()
+    if (withDialog) rerender(ui(true, true))
+    rerender(ui(false, false))
+    const close = (handleRef: { current: Handle | null }) => handleRef.current!.onCloseAutoFocus(new Event('x', { cancelable: true }))
+    return { row, inner, more, closeMenu: () => close(menuRef), closeDialog: () => close(dialogRef) }
+  }
+
+  it('메뉴 훅이 먼저 행에 돌려줬어도 창 훅이 ⋯ 로 돌려준다', async () => {
+    const s = openMenuAndDialog()
+    s.closeMenu()
+    s.closeDialog()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.more)
+  })
+
+  it('메뉴 하나만 우클릭으로 열고 닫으면 행에 남는다', async () => {
+    const s = openMenuAndDialog({ withDialog: false })
+    s.closeMenu()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.row)
+  })
+
+  it('행 안의 다른 요소가 초점을 가져갔으면 빼앗지 않는다', async () => {
+    const s = openMenuAndDialog()
+    s.closeDialog()
+    s.inner.focus()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.inner)
+  })
+
+  it('창 훅이 먼저 ⋯ 로 돌려줬으면 메뉴 훅은 그대로 둔다', async () => {
+    const s = openMenuAndDialog()
+    s.closeDialog()
+    s.closeMenu()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.more)
+  })
+
+  it('행에 ⋯ 단추가 없으면 행에 남는다', async () => {
+    const s = openMenuAndDialog({ withMore: false })
+    s.closeMenu()
+    s.closeDialog()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.row)
   })
 })
