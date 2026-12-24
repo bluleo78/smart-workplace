@@ -75,4 +75,13 @@ test('일반 노트: 못 보낸 글이 있는 채 프로젝트에서 빠져도 �
   await expect(page.getByTestId('wiki-forbidden-notice')).toBeVisible({ timeout: 60_000 })
   await expect(editor).toContainText('아직 못 보낸 글')
   await expect(unavailable).toHaveCount(0)
+  // 남은 글의 마지막 자리라 탭 닫기·새로고침도 막는다(막히면 dispatchEvent 가 false).
+  const leaveAllowed = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  expect(await leaveAllowed()).toBe(false)
+  // 다시 멤버가 돼도 닫힌 세션은 이어지지 않아 글이 아직 화면에만 있다.
+  lost = false
+  await membershipChanged('created')
+  await expect(notice).toHaveCount(0)
+  await expect(editor).toContainText('아직 못 보낸 글')
+  expect(await leaveAllowed()).toBe(false)
 })

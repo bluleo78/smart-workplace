@@ -40,6 +40,7 @@ import { useHoldScreenWhileUnsaved } from '../../hooks/unsavedHold'
 import { useAuth } from '../../hooks/useAuth'
 import { useCollabSession } from '../../hooks/useCollabSession'
 import { usePresence } from '../../hooks/usePresence'
+import { useUnsavedChangesWarning } from '../../hooks/useUnsavedChangesWarning'
 import { startWikiAiStream } from '../../hooks/useWikiAiStream'
 import { extractApiError, handleApiError } from '../../lib/api-error'
 import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
@@ -320,7 +321,10 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     shareToken,
   })
   // 못 보낸 글이 있는 동안에는 프로젝트 화면이 본문을 「볼 수 없음」으로 바꾸지 않게 알린다(WP-3477). 노트 앱에서는 아무 일도 없다.
-  useHoldScreenWhileUnsaved(unsynced)
+  const screenAccessLost = useHoldScreenWhileUnsaved(unsynced)
+  // 권한을 잃으면 이 화면이 못 보낸 글의 마지막 자리다 — 「권한 없음」으로 닫힌 세션은 collabSession 이 탭 닫기 경고에서 빼므로, 여기서
+  // 탭 닫기와 새 버전 자동 새로고침(PwaUpdatePrompt)을 막는다(WP-3477). 닫힌 세션은 다시 멤버가 돼도 이어지지 않아 그 상태도 따로 본다.
+  useUnsavedChangesWarning(unsynced && (screenAccessLost || syncStatus === 'forbidden'))
   const ready = body === 'ready'
   const readOnlyByPermission = readOnly && !lockOnlyReadOnly
   // 본문 편집 가능 — 권한(readOnly)과 첫 동기화(ready) 둘 다. 제목은 REST 라 readOnly 만 본다.
