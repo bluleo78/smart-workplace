@@ -47,7 +47,7 @@ const driveHandlers = (created: { space: DriveSpace | null }) => [
 /** 드라이브를 열고 「팀 공간 만들기」 대화상자를 띄운다. */
 async function openCreateDialog(extra: NonNullable<Parameters<typeof renderScreen>[1]> = {}) {
   const created: { space: DriveSpace | null } = { space: null }
-  const view = renderScreen(<DriveSidebar />, { ...extra, path: '/drive', handlers: [...(extra.handlers ?? []), ...driveHandlers(created)] })
+  const view = renderScreen(<DriveSidebar />, { path: '/drive', ...extra, handlers: [...(extra.handlers ?? []), ...driveHandlers(created)] })
   await view.user.click(await screen.findByRole('button', { name: '팀 공간 만들기' }))
   await screen.findByTestId('space-name-dialog')
   return { ...view, created }
@@ -235,6 +235,59 @@ test('만든 팀 공간이 사이드바 목록에 나타난다(#148)', async () 
   await user.type(screen.getByTestId('space-name-input'), '신규팀')
   await user.click(screen.getByTestId('space-name-confirm'))
   expect(await within(screen.getByTestId('drive-space-list')).findByText('신규팀')).toBeInTheDocument()
+})
+
+describe('공간을 만드는 동안 옮긴 화면(WP-3485)', () => {
+  /** 만들기를 눌러 요청이 나간 채로 멈춘다 — release 하면 새 공간이 목록에 생긴다. */
+  async function submitHeld(path: string) {
+    const gate = createGate()
+    let requested = false
+    const view = await openCreateDialog({
+      path,
+      handlers: [
+        http.post('/api/v1/drive/spaces', async () => {
+          requested = true
+          await gate.opened
+          view.created.space = { ...personalSpace, id: NEW_SPACE_ID, type: 'TEAM', name: '신규팀' }
+          return HttpResponse.json(view.created.space, { status: 201 })
+        }),
+      ],
+    })
+    setInputValue(screen.getByTestId('space-name-input'), '신규팀')
+    await view.user.click(screen.getByTestId('space-name-confirm'))
+    await waitFor(() => expect(requested).toBe(true))
+    return { ...view, gate }
+  }
+
+  // 같은 공간 안에서 폴더만 바꿔도(쿼리만 다름) 옮긴 것이다.
+  test.each(['/drive/recent', '/drive/spaces/1?folderId=7'])('%s 에서 다른 화면으로 옮기면 새 공간으로 끌려오지 않는다', async (path) => {
+    const { user, location, gate } = await submitHeld(path)
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    const list = screen.getByTestId('drive-space-list')
+    await user.click(within(list).getByRole('link', { name: '내 드라이브' }))
+    expect(location()).toBe('/drive/spaces/1')
+    await gate.release()
+    // 만든 공간은 목록에 보이고, 보던 화면은 그대로다.
+    expect(await within(list).findByText('신규팀')).toBeInTheDocument()
+    await settle()
+    expect(location()).toBe('/drive/spaces/1')
+  })
+
+  test('드라이브를 떠나면 떠난 화면에 그대로 있다', async () => {
+    const { unmount, gate, created } = await submitHeld('/drive/spaces/1')
+    unmount()
+    window.history.pushState(null, '', '/mail')
+    await gate.release()
+    await waitFor(() => expect(created.space).not.toBeNull())
+    await settle()
+    expect(window.location.pathname).toBe('/mail')
+  })
+
+  test('시작한 화면에 그대로 있으면 새 공간으로 간다', async () => {
+    const { location, gate } = await submitHeld('/drive/spaces/1?folderId=7')
+    await gate.release()
+    await waitFor(() => expect(location()).toBe(`/drive/spaces/${NEW_SPACE_ID}`))
+  })
 })
 
 describe('머리말·사용량·공간 목록', () => {
@@ -521,9 +574,25 @@ describe('팀 공간 ⋯ 메뉴', () => {
     },
   )
 
-  test('보고 있던 공간을 지우면 드라이브 홈으로 간다(WP-3485)', async () => {
-    const { user, location } = await openSpaceMenu(team, deletingHandlers().handlers, '/drive/spaces/2?folderId=7')
+  // WP-3485: 목록 재조회가 늦어도 없는 공간의 화면에 머물지 않는다.
+  test('보고 있던 공간을 지우면 목록을 다시 받기 전에 드라이브 홈으로 간다(WP-3485)', async () => {
+    const gate = createGate()
+    const { state, handlers } = deletingHandlers()
+    const { user, location } = await openSpaceMenu(
+      team,
+      [
+        // 삭제 뒤의 목록 조회만 붙든다 — 그 앞의 조회는 다음 핸들러로 넘긴다.
+        http.get('/api/v1/drive/spaces', async () => {
+          if (state.responded) await gate.opened
+        }),
+        ...handlers,
+      ],
+      '/drive/spaces/2?folderId=7',
+    )
     await confirmDelete(user)
+    await waitFor(() => expect(location()).toBe('/drive'))
+    expect(screen.getByTestId('drive-space-list')).toHaveTextContent('기획팀')
+    await gate.release()
     await waitForSpaceRemoved()
     expect(location()).toBe('/drive')
   })

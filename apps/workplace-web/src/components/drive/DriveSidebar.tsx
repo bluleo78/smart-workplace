@@ -206,6 +206,9 @@ function UsageLine({
   )
 }
 
+/** 지금 주소(폴더 쿼리까지) — 요청을 기다린 뒤에는 렌더 때의 주소가 낡아, 브라우저 주소를 바로 읽는다(WP-3485). */
+const currentLocation = () => window.location.pathname + window.location.search
+
 // WP-63: 공간 목록 미로드 시 빈 배열 — 매 렌더 새 배열을 만들지 않도록 모듈 상수로 둔다.
 const EMPTY_SPACES: DriveSpace[] = []
 
@@ -249,7 +252,7 @@ export function DriveSidebar() {
   const [membersTargetId, setMembersTargetId] = useState<number | null>(null)
   const membersTarget = spaces.find((s) => s.id === membersTargetId)
 
-  // 생성·이름 변경·삭제 후 공간 목록 갱신 — 재조회 완료까지 대기해 이후 navigate 시점에 목록이 최신이게 한다.
+  // 생성·이름 변경·삭제 후 공간 목록 갱신 — 재조회가 끝날 때까지 기다린다.
   async function reload() {
     await queryClient.invalidateQueries({ queryKey: driveKeys.spaces() })
   }
@@ -257,6 +260,7 @@ export function DriveSidebar() {
   /**
    * 팀 공간 생성 — 다이얼로그 확인 시 호출. 이름 중복(409)이면 다이얼로그를 유지한 채
    * 인라인 에러로 표시한다(#696) — 성공했을 때만 닫는다.
+   * 새 공간으로는 만들기를 시작한 화면에 그대로 있을 때만 간다(WP-3485).
    */
   async function submitCreate() {
     // 동기적 중복 제출 가드 — ref 는 즉시 반영되므로 같은 틱 내 두 번째 클릭을 차단.
@@ -266,12 +270,14 @@ export function DriveSidebar() {
     isCreatingRef.current = true
     setCreating(true)
     setSpaceNameError(null)
+    const startedAt = currentLocation()
     try {
       const { data } = await driveApi.createSpace(trimmed)
       setSpaceDialogOpen(false)
       setSpaceName('')
+      // 기다리는 동안 다른 화면으로 옮겼으면 끌어오지 않는다. 목록보다 먼저 옮겨, 재조회를 기다리는 사이의 이동과도 겨루지 않는다(WP-3485).
+      if (currentLocation() === startedAt) navigate(`/drive/spaces/${data.id}`)
       await reload()
-      navigate(`/drive/spaces/${data.id}`)
     } catch (err) {
       setSpaceNameError(extractApiError(err, '공간 생성에 실패했습니다.'))
     } finally {
@@ -304,10 +310,11 @@ export function DriveSidebar() {
       await reload()
       return
     }
-    await reload()
     // 렌더 때 주소가 아니라 지금 주소를 본다 — 기다리는 동안 다른 공간·다른 앱으로 옮겼으면 끌어오지 않는다(WP-3485).
+    // 목록보다 먼저 옮긴다 — 재조회를 기다리는 동안 없는 공간의 화면이 보이지 않게.
     const viewing = matchPath('/drive/spaces/:spaceId', window.location.pathname)?.params.spaceId
     if (viewing === String(deleteTarget.id)) navigate('/drive')
+    await reload()
   }
 
   // 채널 연동 space(type==='CHANNEL')는 드라이브 사이드바에 노출하지 않는다.
