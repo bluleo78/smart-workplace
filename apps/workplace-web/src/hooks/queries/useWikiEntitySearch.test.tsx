@@ -60,6 +60,8 @@ describe('useWikiEntitySearch 실패 판정 (WP-3412)', () => {
   const issues = vi.mocked(fetchMeIssues)
   const down = () => Promise.reject(new Error('down'))
   const noUsers = () => Promise.resolve({ data: { content: [] } }) as unknown as ReturnType<typeof membersApi.getMembers>
+  const noPages = () => Promise.resolve({ data: [] }) as unknown as ReturnType<typeof wikiApi.search>
+  const noIssues = () => Promise.resolve({ items: [] }) as unknown as ReturnType<typeof fetchMeIssues>
 
   beforeEach(() => {
     vi.resetAllMocks()
@@ -98,10 +100,19 @@ describe('useWikiEntitySearch 실패 판정 (WP-3412)', () => {
     expect(result.current.isError).toBe(false)
   })
 
-  it('두 검색은 실패하고 하나가 0건이면 빈 결과다', async () => {
+  it('하나라도 실패하고 나머지가 0건이면 빈 결과로 남기지 않고 실패로 끝난다', async () => {
+    users.mockImplementation(down)
+    pages.mockImplementation(noPages)
+    issues.mockImplementation(noIssues)
+    const result = search()
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.data).toBeUndefined()
+  })
+
+  it('셋 다 성공하고 0건이면 빈 결과다', async () => {
     users.mockImplementation(noUsers)
-    pages.mockImplementation(down)
-    issues.mockImplementation(down)
+    pages.mockImplementation(noPages)
+    issues.mockImplementation(noIssues)
     const result = search()
     await waitFor(() => expect(result.current.data).toEqual([]))
     expect(result.current.isError).toBe(false)
@@ -110,25 +121,44 @@ describe('useWikiEntitySearch 실패 판정 (WP-3412)', () => {
 
 describe('toMentionResult (WP-3412)', () => {
   const found: WikiEntityCandidate[] = [{ mtype: 'PAGE', id: 1, label: '로그' }]
-  const state = { data: undefined, isLoading: false, isError: false, isPaused: false }
+  const state = { data: undefined, isFetching: false, isError: false, isPaused: false }
 
   const previous = { query: '', items: [] }
 
   it('불러오는 중 + 앞 결과가 실패면 아직 어느 검색어의 결과도 아닌 것으로 바꾼다', () => {
     const before = { query: '앨', items: [], failed: true }
-    expect(toMentionResult('앨', { ...state, isLoading: true }, before)).toEqual({ query: null, items: [] })
+    expect(toMentionResult('앨', { ...state, isFetching: true }, before)).toEqual({ query: null, items: [] })
   })
 
   it('불러오는 중 + 앞 결과가 후보면 후보만 남기고 앞 검색어는 버린다', () => {
     const before = { query: '로', items: found }
-    expect(toMentionResult('로그', { ...state, isLoading: true }, before)).toEqual({ query: null, items: found })
+    expect(toMentionResult('로그', { ...state, isFetching: true }, before)).toEqual({ query: null, items: found })
   })
 
   it.each([
     ['실패', { isError: true }],
     ['멈춤(오프라인)', { isPaused: true }],
-  ])('데이터 없이 %s 면 failed', (_, flags) => {
+    ['앞서 0건이다가 실패', { data: [], isError: true }],
+    ['앞서 0건이다가 멈춤(오프라인)', { data: [], isPaused: true }],
+  ])('후보 없이 %s 면 failed', (_, flags) => {
     expect(toMentionResult('로그', { ...state, ...flags }, previous)).toEqual({ query: '로그', items: [], failed: true })
+  })
+
+  it('앞서 0건이던 검색어를 실패한 뒤 다시 찾는 동안은 검색 중이다', () => {
+    const before = { query: '로그', items: [], failed: true }
+    expect(toMentionResult('로그', { ...state, data: [], isError: true, isFetching: true }, before)).toEqual({ query: null, items: [] })
+  })
+
+  it('0건으로 찾은 검색어를 다시 찾는 동안은 Enter 를 삼키지 않게 빈 결과를 둔다', () => {
+    expect(toMentionResult('로그', { ...state, data: [], isFetching: true }, previous)).toEqual({ query: '로그', items: [] })
+  })
+
+  it('받은 후보가 있으면 다시 찾는 동안에도 그 후보를 준다', () => {
+    expect(toMentionResult('로그', { ...state, data: found, isFetching: true }, previous)).toEqual({ query: '로그', items: found })
+  })
+
+  it('찾았는데 0건이면 빈 결과이고 실패가 아니다', () => {
+    expect(toMentionResult('로그', { ...state, data: [] }, previous)).toEqual({ query: '로그', items: [] })
   })
 
   it('받은 후보가 있으면 재조회가 실패해도 그 후보를 준다', () => {

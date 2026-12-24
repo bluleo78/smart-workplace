@@ -37,17 +37,18 @@ export interface WikiMentionResult {
 }
 
 /**
- * 검색 훅의 상태를 목록에 넘길 결과 묶음으로 바꾼다. 불러오는 중이면 앞 후보만 남겨 「검색 중」으로 그린다(WP-3314).
+ * 검색 훅의 상태를 목록에 넘길 결과 묶음으로 바꾼다. 받은 결과가 없거나 실패한 뒤 불러오는 중이면 앞 후보만 남겨 「검색 중」으로 그린다(WP-3314).
+ * 0건으로 찾은 검색어의 재조회는 「결과 없음」을 둔다 — 「검색 중」이면 목록이 Enter·화살표를 삼킨다(WP-3412).
  * 앞 검색어·실패는 버린다 — 같은 검색어를 다시 가져오는 동안(지웠다 되돌림·연결 복구) 앞 실패 안내가 남지 않게(WP-3412).
- * 받은 후보가 있으면 재조회가 실패해도 그 후보를 쓰고, 후보 없이 실패·멈춤(오프라인)이면 failed 다(WP-3412).
+ * 받은 후보가 1건 이상이면 재조회가 실패해도 그 후보를 쓰고, 후보 없이(앞서 0건 포함) 실패·멈춤(오프라인)이면 failed 다(WP-3412).
  */
 export function toMentionResult(
   query: string,
-  search: { data?: WikiEntityCandidate[]; isLoading: boolean; isError: boolean; isPaused: boolean },
+  search: { data?: WikiEntityCandidate[]; isFetching: boolean; isError: boolean; isPaused: boolean },
   previous: WikiMentionResult,
 ): WikiMentionResult {
-  if (search.isLoading) return { query: null, items: previous.items }
-  if (search.data) return { query, items: search.data }
+  if (search.data?.length) return { query, items: search.data }
+  if (search.isFetching && (!search.data || search.isError)) return { query: null, items: previous.items }
   if (search.isError || search.isPaused) return { query, items: [], failed: true }
   return { query, items: [] }
 }
