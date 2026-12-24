@@ -217,6 +217,7 @@ final class WorkflowModelBuilder {
         WorkflowModel.ScheduleFrequency.fromKey(str(fields.get("frequency"))),
         LocalTime.parse(str(fields.get("time"))),
         strings(fields.get("daysOfWeek")).stream().map(DayOfWeek::valueOf).toList(),
+        WorkflowModel.ScheduleOverlap.fromKey(str(fields.get("overlap"))),
         new WorkflowModel.ScheduledIssueTemplate(
             str(template.get("title")),
             str(template.get("type")),

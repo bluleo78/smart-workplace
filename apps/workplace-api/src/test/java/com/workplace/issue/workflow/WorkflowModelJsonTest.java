@@ -434,6 +434,38 @@ class WorkflowModelJsonTest {
         .isEqualTo(JsonMappers.JACKSON2.readTree(published).get("triggers"));
   }
 
+  /** 겹침 설정은 게시 JSON 으로 왕복하고, 기본값은 키를 쓰지 않아 옛 게시본과 같은 꼴이다(WP-3364). */
+  @Test
+  @DisplayName("게시 JSON 은 겹침 설정을 보존하고 ALLOW 는 키를 쓰지 않는다")
+  void schedule_overlapRoundTrip() {
+    String published =
+        """
+        {"schema":"genia/workflow@1","triggers":[
+          {"kind":"SCHEDULE","schedule":{"frequency":"daily","time":"00:00"%s,
+            "issueTemplate":{"title":"일일 점검","type":"태스크"}}}
+        ]}
+        """;
+
+    var replace = WorkflowModelJson.read(published.formatted(",\"overlap\":\"replace\""));
+    String saved = WorkflowModelJson.write(replace);
+    assertThat(replace.triggers().get(0).schedule().overlap())
+        .isEqualTo(WorkflowModel.ScheduleOverlap.REPLACE);
+    assertThat(WorkflowModelJson.read(saved)).isEqualTo(replace);
+
+    // 키가 없는 옛 JSON 은 ALLOW 로 읽고, 다시 써도 키가 생기지 않는다.
+    var legacy = WorkflowModelJson.read(published.formatted(""));
+    assertThat(legacy.triggers().get(0).schedule().overlap())
+        .isEqualTo(WorkflowModel.ScheduleOverlap.ALLOW);
+    assertThat(
+            JsonMappers.JACKSON2
+                .readTree(WorkflowModelJson.write(legacy))
+                .get("triggers")
+                .get(0)
+                .get("schedule")
+                .has("overlap"))
+        .isFalse();
+  }
+
   @Test
   @DisplayName("트리거 키가 없는 옛 JSON 은 triggers=null 로 읽혀 수동 시작·담당 지정이 그대로다")
   void legacyJsonWithoutTriggers_readsNull() {

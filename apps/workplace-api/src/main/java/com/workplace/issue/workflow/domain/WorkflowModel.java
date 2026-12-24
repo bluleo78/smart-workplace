@@ -530,16 +530,18 @@ public record WorkflowModel(
     }
   }
 
-  /** 예약 시작 설정. 시각은 KST 현지 시각이고, 매주 일정만 ISO 요일 목록을 쓴다. */
+  /** 예약 시작 설정. 시각은 KST 현지 시각이고, 매주 일정만 ISO 요일 목록을 쓴다. overlap 은 이전 실행이 남았을 때의 동작(WP-3364). */
   public record Schedule(
       ScheduleFrequency frequency,
       LocalTime time,
       List<DayOfWeek> daysOfWeek,
+      ScheduleOverlap overlap,
       ScheduledIssueTemplate issueTemplate) {
 
-    /** 요일의 원문 순서를 복사하고, 선택이 없는 매일 일정은 빈 목록으로 둔다. */
+    /** 요일의 원문 순서를 복사하고, 선택이 없는 매일 일정은 빈 목록으로 둔다. 겹침 설정이 없으면 함께 시작이다(WP-3364). */
     public Schedule {
       daysOfWeek = daysOfWeek == null ? List.of() : List.copyOf(daysOfWeek);
+      overlap = overlap == null ? ScheduleOverlap.ALLOW : overlap;
     }
   }
 
@@ -567,6 +569,37 @@ public record WorkflowModel(
         }
       }
       return null;
+    }
+  }
+
+  /** 일정 시각에 이전 실행이 남아 있을 때의 동작(WP-3364). YAML 과 게시 JSON 에서 같은 글로 쓴다. */
+  public enum ScheduleOverlap {
+    /** 함께 시작(기본). */
+    ALLOW("allow"),
+    /** 이번 회차를 건너뛴다. */
+    SKIP("skip"),
+    /** 남은 실행을 취소하고 시작한다. */
+    REPLACE("replace");
+
+    private final String key;
+
+    ScheduleOverlap(String key) {
+      this.key = key;
+    }
+
+    /** YAML 과 게시 JSON 에 저장하는 소문자 값. */
+    public String key() {
+      return key;
+    }
+
+    /** 키가 없거나 모르는 값이면 기본(함께 시작) — 실행을 취소·건너뛰는 쪽으로 읽지 않는다. */
+    public static ScheduleOverlap fromKey(String key) {
+      for (ScheduleOverlap o : values()) {
+        if (o.key.equals(key)) {
+          return o;
+        }
+      }
+      return ALLOW;
     }
   }
 

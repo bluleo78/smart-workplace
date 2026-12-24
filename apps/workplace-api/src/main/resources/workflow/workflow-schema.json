@@ -322,6 +322,7 @@
           "description": "매주 실행할 ISO 요일 목록(한 개 이상, 중복 불가). 매일 일정은 생략한다.",
           "items": { "type": "string", "enum": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] }
         },
+        "overlap": { "type": "string", "enum": ["allow", "skip", "replace"], "description": "일정 시각에 같은 워크플로우의 일정이 시작한 이전 실행이 남아 있을 때(사람이 시작한 실행 제외): allow(기본)=함께 시작, skip=이번 회차 건너뜀, replace=남은 이슈·실행을 취소하고 시작" },
         "issueTemplate": { "$ref": "#/$defs/ScheduledIssueTemplate" }
       }
     },

@@ -2007,6 +2007,38 @@ describe('graphYaml 일정 트리거(WP-2185)', () => {
     expect(updateTriggerSchedule(y, 3, { time: '10:00' })).toBe(y)
   })
 
+  // ───── 겹침 설정 schedule.overlap (WP-3364) ─────
+  const overlapYaml = (line: string) =>
+    "triggers:\n  - on: schedule\n    schedule:\n      frequency: daily\n      time: '09:00' # 아침\n" + line + '      issueTemplate:\n        title: 점검\n      custom: keep\n' + base
+
+  it('overlap 을 적힌 글 그대로 읽고, 키가 없으면 속성을 두지 않는다', () => {
+    expect(readTriggers(overlapYaml('      overlap: replace\n')).triggers[0].schedule?.overlap).toBe('replace')
+    expect(readTriggers(overlapYaml('')).triggers[0].schedule).not.toHaveProperty('overlap')
+  })
+
+  it('overlap 을 고치면 issueTemplate 앞에 적고, allow 면 키를 지운다 — 주석과 다른 키는 그대로', () => {
+    const y = overlapYaml('')
+    const out = updateTriggerSchedule(y, 0, { overlap: 'skip' })
+    expect(parse(out).triggers[0].schedule.overlap).toBe('skip')
+    expect(out.indexOf('overlap:')).toBeGreaterThan(-1)
+    expect(out.indexOf('overlap:')).toBeLessThan(out.indexOf('issueTemplate:'))
+    expect(out).toContain('# 아침')
+    expect(out).toContain('custom: keep')
+    const back = updateTriggerSchedule(out, 0, { overlap: 'allow' })
+    expect(parse(back).triggers[0].schedule).not.toHaveProperty('overlap')
+    expect(back).toBe(y)
+  })
+
+  it('issueTemplate 이 없으면 overlap 을 끝에 적는다', () => {
+    const y = 'triggers:\n  - on: schedule\n    schedule:\n      frequency: daily\n' + base
+    expect(updateTriggerSchedule(y, 0, { overlap: 'replace' })).toContain('      frequency: daily\n      overlap: replace\n')
+  })
+
+  it('모르는 overlap 값은 다른 칸을 고쳐도 남는다', () => {
+    const out = updateTriggerSchedule(overlapYaml('      overlap: queue\n'), 0, { time: '10:00' })
+    expect(parse(out).triggers[0].schedule.overlap).toBe('queue')
+  })
+
   it('triggerSummary — 일정 · 매일 01:00 / 일정 · 매주 월·금 08:05', () => {
     expect(triggerSummary({ index: 0, kind: 'schedule', schedule: { frequency: 'daily', time: '01:00', daysOfWeek: [], issueTemplate: {} } })).toBe('일정 · 매일 01:00')
     expect(triggerSummary({ index: 0, kind: 'schedule', schedule: { frequency: 'weekly', time: '08:05', daysOfWeek: ['MONDAY', 'FRIDAY'], issueTemplate: {} } })).toBe('일정 · 매주 월·금 08:05')
