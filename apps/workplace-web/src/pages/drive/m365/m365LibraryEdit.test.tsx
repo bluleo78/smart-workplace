@@ -608,6 +608,34 @@ describe('창을 닫은 뒤에 온 실패는 토스트로 알린다', () => {
   })
 })
 
+describe('처리 중에 다른 화면으로 나가도 뒤에 온 실패는 토스트로 알린다', () => {
+  test.each([
+    ['새 폴더', 'creates', KEPT_OPEN[0]],
+    ['이름 변경', 'renames', KEPT_OPEN[0]],
+    ['삭제', 'deletes', KEPT_OPEN[2]],
+    // 동의 안내 줄을 그릴 화면이 없으니 이것도 토스트로.
+    ['새 폴더', 'creates', CONSENT],
+    ['이름 변경', 'renames', CONSENT],
+    ['삭제', 'deletes', CONSENT],
+  ] as const)('%s · %s · %o', async (name, requests, error) => {
+    const hold = gate()
+    const api = server({ hold, error })
+    const { user } = renderView(api.handlers)
+    await row('I1')
+    await OPERATIONS.find(([n]) => n === name)![1](user)
+    await waitFor(() => expect(api[requests]).toHaveLength(1))
+    // 창이 열린 채 떠난다 — 창 밖은 눌리지 않으므로 브라우저 뒤로 가기처럼 주소만 바꾼다.
+    act(() => {
+      window.history.pushState({}, '', '/elsewhere')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.queryByTestId('drive-m365-dropzone')).not.toBeInTheDocument())
+    expect(toasts.error).not.toHaveBeenCalled()
+    await releaseAndSettle(hold)
+    expect(toasts.error).toHaveBeenCalledExactlyOnceWith(error.message)
+  })
+})
+
 describe('늦게 온 결과는 뒤에 연 창을 건드리지 않는다', () => {
   test.each([
     ['성공', undefined],

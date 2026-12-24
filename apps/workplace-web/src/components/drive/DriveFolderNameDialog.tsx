@@ -42,7 +42,7 @@ export function DriveFolderNameDialog({
   onCloseAutoFocus?: (e: Event) => void
   /** 실패 문구를 고르는 법(WP-3356) — 기본은 서버 문구, 없으면 fallback. */
   describeError?: (error: unknown, fallback: string) => string
-  /** 창을 닫은 뒤에 온 실패의 문구를 받는다(WP-3356) — 없으면 알리지 않는다. */
+  /** 창을 닫거나 화면을 떠난 뒤에 온 실패의 문구를 받는다(WP-3356) — 없으면 알리지 않는다. */
   onLateError?: (message: string) => void
 }) {
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
@@ -66,6 +66,13 @@ export function DriveFolderNameDialog({
     nameRoundRef.current++
     nameInFlightRef.current = false
   }, [nameDialog])
+  // 화면을 떠나도 닫은 것과 같다 — 뒤에 온 실패가 사라진 창에 적히지 않고 onLateError 로 간다.
+  useEffect(
+    () => () => {
+      nameRoundRef.current = -1 // 어느 회차와도 같지 않은 값
+    },
+    [],
+  )
   // 폴더 이름 Enter 저장 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 저장으로 보지 않는다(WP-331, WP-335 에서 함께 적용).
   const folderNameEnter = useSingleLineEnter()
 

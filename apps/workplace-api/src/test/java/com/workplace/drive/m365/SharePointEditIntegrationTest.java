@@ -20,6 +20,7 @@ import com.workplace.global.security.EncryptionService;
 import com.workplace.mail.config.M365GraphProperties;
 import com.workplace.mail.exception.AadTokenException;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.support.ExternalClientMockedTestBase;
@@ -435,6 +436,98 @@ class SharePointEditIntegrationTest extends ExternalClientMockedTestBase {
     JsonNode meta = audits().getFirst().meta();
     assertThat(meta.path("itemId").asString("")).isEqualTo("I1");
     assertThat(meta.has("itemName")).isFalse();
+  }
+
+  // ───── 결과를 모르는 실패 ─────
+
+  /** 쓰기 요청을 보낸 뒤 Microsoft 에서 됐는지 알 수 없는 실패들. */
+  private static final List<MailSyncException> UNKNOWN =
+      List.of(
+          new MailSyncException("Graph op 네트워크 오류: HttpTimeoutException"),
+          new MailSyncException("Graph op 네트워크 오류: IOException"),
+          new MailSyncException("Graph op 응답을 읽지 못함"),
+          new GraphHttpException(500, "generalException"),
+          new GraphHttpException(503),
+          new GraphHttpException(504));
+
+  /** 코드 없는 502 — 결과를 모른다는 것은 감사에만 남고 응답은 그대로다. */
+  private static void assertPlain502(MockHttpServletResponse res) throws Exception {
+    assertThat(res.getStatus()).isEqualTo(502);
+    assertThat(json(res).path("errors").path("code").asString("")).isEmpty();
+  }
+
+  @Test
+  void unknown_outcome_after_the_write_is_audited_once_and_response_is_unchanged()
+      throws Exception {
+    setup();
+    String unknown = " FAILURE:SHAREPOINT_OUTCOME_UNKNOWN";
+    List<String> expected = new ArrayList<>();
+    for (MailSyncException e : UNKNOWN) {
+      doThrow(e).when(graphApiClient).createFolder(anyString(), anyString(), anyString());
+      doThrow(e).when(graphApiClient).renameItem(anyString(), anyString(), anyString());
+      doThrow(e).when(graphApiClient).deleteItem(anyString(), anyString());
+
+      assertPlain502(create(accountId, "P", "n"));
+      assertPlain502(rename(accountId, "I1", "new.txt"));
+      assertPlain502(remove(accountId, "I1"));
+
+      expected.addAll(List.of(FOLDER_CREATE + unknown, RENAME + unknown, DELETE + unknown));
+    }
+
+    assertThat(auditSummaries()).containsExactlyElementsOf(expected);
+    // 누가 무엇에 시도했는지 — 만들지 못했을 수 있는 폴더는 id 없이 부모와 요청 이름만 남는다
+    JsonNode created = audits().get(0).meta();
+    assertThat(created.path("parentItemId").asString("")).isEqualTo("P");
+    assertThat(created.path("itemName").asString("")).isEqualTo("n");
+    assertThat(created.has("itemId")).isFalse();
+    JsonNode renamed = audits().get(1).meta();
+    assertThat(renamed.path("itemName").asString("")).isEqualTo("old.txt");
+    assertThat(renamed.path("newName").asString("")).isEqualTo("new.txt");
+    JsonNode deleted = audits().get(2).meta();
+    assertThat(deleted.path("itemId").asString("")).isEqualTo("I1");
+    assertThat(deleted.path("itemName").asString("")).isEqualTo("old.txt");
+  }
+
+  /** 삭제는 이름을 정하지 않으므로 이름 관련 코드가 실린 5xx 도 이유를 아는 거절이 아니다. */
+  @Test
+  void naming_code_on_a_5xx_delete_is_audited_as_unknown() throws Exception {
+    setup();
+    doThrow(new GraphHttpException(500, "nameAlreadyExists"))
+        .when(graphApiClient)
+        .deleteItem(anyString(), anyString());
+
+    assertPlain502(remove(accountId, "I1"));
+
+    assertThat(auditSummaries()).containsExactly(DELETE + " FAILURE:SHAREPOINT_OUTCOME_UNKNOWN");
+  }
+
+  @Test
+  void failure_before_the_write_is_not_audited_as_unknown() throws Exception {
+    setup();
+    for (MailSyncException e : UNKNOWN) {
+      doThrow(e).when(graphApiClient).getItem(anyString(), startsWith(ITEM + "?"));
+
+      assertPlain502(rename(accountId, "I1", "new.txt"));
+      assertPlain502(remove(accountId, "I1"));
+    }
+
+    verifyNoWrites();
+    assertThat(auditSummaries()).isEmpty();
+  }
+
+  /** 쓰기가 401 로 거절된 뒤의 재시도가 사전 조회에서 끝나면 아무것도 바뀌지 않았다 — 결과를 모르는 실패가 아니다. */
+  @Test
+  void prior_read_failure_on_the_401_retry_is_not_audited() throws Exception {
+    setup();
+    when(graphApiClient.getItem(anyString(), startsWith(ITEM + "?")))
+        .thenReturn(item("I1", "old.txt"))
+        .thenThrow(new GraphHttpException(503));
+    doThrow(new GraphHttpException(401)).when(graphApiClient).deleteItem(anyString(), anyString());
+
+    assertPlain502(remove(accountId, "I1"));
+
+    verify(graphApiClient, times(1)).deleteItem(anyString(), anyString());
+    assertThat(auditSummaries()).isEmpty();
   }
 
   // ───── 토큰·동의·계정 ─────

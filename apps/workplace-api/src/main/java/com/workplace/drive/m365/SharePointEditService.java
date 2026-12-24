@@ -7,6 +7,7 @@ import com.workplace.drive.m365.exception.SharePointEditException;
 import com.workplace.drive.m365.exception.SharePointUploadException;
 import com.workplace.global.util.UnicodeNames;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.exception.SharePointWriteConsentRequiredException;
 import com.workplace.mail.outbound.GraphApiClient;
 import java.util.LinkedHashMap;
@@ -28,6 +29,9 @@ class SharePointEditService {
   private static final String FOLDER_CREATE = "SHAREPOINT_FOLDER_CREATE";
   private static final String ITEM_RENAME = "SHAREPOINT_ITEM_RENAME";
   private static final String ITEM_DELETE = "SHAREPOINT_ITEM_DELETE";
+
+  /** 감사에만 남기는 코드 — 쓰기 요청은 보냈는데 Microsoft 에서 됐는지 모른다. 응답에는 싣지 않는다. */
+  private static final String OUTCOME_UNKNOWN = "SHAREPOINT_OUTCOME_UNKNOWN";
 
   private final SharePointTokenCall tokenCall;
   private final GraphApiClient graph;
@@ -54,7 +58,7 @@ class SharePointEditService {
                       userId,
                       req.accountId(),
                       true,
-                      token -> graph.createFolder(token, path, name)));
+                      token -> sent(true, () -> graph.createFolder(token, path, name))));
           meta.put("itemId", created.id());
           meta.put("itemName", created.name());
           return created;
@@ -105,8 +109,12 @@ class SharePointEditService {
                 false,
                 token -> {
                   requireNotRoot(token, driveId, itemId, meta);
-                  graph.deleteItem(token, SharePointItemService.itemPath(driveId, itemId));
-                  return null;
+                  return sent(
+                      false,
+                      () -> {
+                        graph.deleteItem(token, SharePointItemService.itemPath(driveId, itemId));
+                        return null;
+                      });
                 }));
   }
 
@@ -116,7 +124,7 @@ class SharePointEditService {
    */
   private JsonNode patchName(String token, String path, String name) {
     try {
-      return graph.renameItem(token, path, name);
+      return sent(true, () -> graph.renameItem(token, path, name));
     } catch (GraphHttpException e) {
       if (e.status() == 401) {
         throw e;
@@ -136,6 +144,36 @@ class SharePointEditService {
     // 부모 id 가 없는 것만으로는 루트로 보지 않는다 — 항목만 공유받으면 Graph 가 부모 id 를 빼고 줄 수 있다
     if (node.has("root")) {
       throw SharePointEditException.forbidden();
+    }
+  }
+
+  /**
+   * 쓰기 요청 하나를 보낸다. 결과를 모르는 실패(시간 초과·연결 끊김·읽지 못한 응답·이유를 모르는 5xx)는 이미 됐을 수 있어 {@link OutcomeUnknown}
+   * 으로 싸서 올린다. 쓰기 호출만 감싸므로 토큰 발급·사전 조회의 실패는 섞이지 않는다.
+   *
+   * @param naming 이름을 정하는 요청인지 — 이 요청의 오류를 {@code fromGraph} 로 바꿀 때 쓰는 값과 같아야 한다
+   */
+  private static <T> T sent(boolean naming, Supplier<T> request) {
+    try {
+      return request.get();
+    } catch (GraphHttpException e) {
+      // 공간 부족(507)처럼 정리 API 오류로 바뀌는 5xx 는 이유를 아는 거절이다
+      if (e.status() >= 500 && SharePointEditException.fromGraph(e, naming) == e) {
+        throw new OutcomeUnknown(e);
+      }
+      throw e;
+    } catch (MailSyncException e) {
+      throw new OutcomeUnknown(e);
+    }
+  }
+
+  /** 결과를 모르는 실패의 표지 — {@link #audited} 가 감사를 남기고 원래 예외로 되돌린다. */
+  private static final class OutcomeUnknown extends RuntimeException {
+    private final MailSyncException failure;
+
+    OutcomeUnknown(MailSyncException failure) {
+      super(failure);
+      this.failure = failure;
     }
   }
 
@@ -162,7 +200,8 @@ class SharePointEditService {
   }
 
   /**
-   * 성공은 SUCCESS, 표의 거절은 FAILURE 로 남긴다. 404·5xx 등은 남기지 않는다(업로드와 같은 범위).
+   * 성공은 SUCCESS, 표의 거절은 FAILURE 로 남긴다. 쓰기를 보낸 뒤 결과를 모르는 실패도 이미 됐을 수 있어 FAILURE 로 남긴다. 그 밖의 404·쓰기 전
+   * 조회 실패 등은 남기지 않는다.
    *
    * @param meta 실행 중에 채워지는 메타데이터 — 끝난 시점의 값을 남긴다
    */
@@ -182,6 +221,10 @@ class SharePointEditService {
       String code = e.errors().get("code");
       audit.record(userId, action, driveId, label + " 실패: " + targetName(meta), code, meta);
       throw e;
+    } catch (OutcomeUnknown e) {
+      String description = label + " 결과를 모름: " + targetName(meta);
+      audit.record(userId, action, driveId, description, OUTCOME_UNKNOWN, meta);
+      throw e.failure;
     }
     audit.record(userId, action, driveId, label + ": " + targetName(meta), null, meta);
     return result;

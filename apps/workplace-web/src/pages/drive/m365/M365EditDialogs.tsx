@@ -3,7 +3,7 @@
 // 이름 변경·삭제는 열 때마다 늘어나는 회차(round)를 갖는다 — 늦게 끝난 앞 요청이 뒤에 연 창을 닫거나 건드리지 않게.
 import { useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
-import { type Ref, useImperativeHandle, useRef, useState } from 'react'
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { m365DriveApi } from '@/api/m365Drive'
@@ -83,6 +83,15 @@ export function M365EditDialogs({
   // 항목 창이 닫히며 초점을 목록 영역으로 보낼지 — 행이 사라질 때만.
   const focusList = useRef(false)
 
+  // 화면을 떠났는지 — 떠난 뒤에 온 실패는 창에도 동의 안내 줄에도 보일 곳이 없어 토스트로 알린다.
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => {
+      left.current = true
+    }
+  }, [])
+
   // 핸들은 한 번만 만든다 — setState 와 ref 만 써서 낡을 값이 없다.
   useImperativeHandle(
     ref,
@@ -120,7 +129,8 @@ export function M365EditDialogs({
     } catch (err) {
       // 이름 겹침도 409 라 상태가 아니라 코드로 가른다.
       if (extractApiErrorCode(err) === 'SHAREPOINT_WRITE_CONSENT_REQUIRED') {
-        onConsentRequired(place.accountId)
+        if (left.current) handleApiError(err, '쓰기 권한이 아직 없습니다')
+        else onConsentRequired(place.accountId)
         return 'consent'
       }
       if (!isNotFoundError(err)) {
@@ -174,7 +184,7 @@ export function M365EditDialogs({
   /** 이름 변경 실패 문구. */
   const renameError = (e: unknown) => (isUnknownOutcome(e) ? RENAME_UNKNOWN : extractApiError(e, '이름을 변경하지 못했습니다.'))
 
-  /** 이름 변경 — 창을 닫은 뒤에 온 실패는 보일 창이 없으니 토스트로 알린다. */
+  /** 이름 변경 — 창을 닫거나 화면을 떠난 뒤에 온 실패는 보일 창이 없으니 토스트로 알린다. */
   const submitRename = async ({ round: own, place, item }: ItemDialog, name: string) => {
     // 결과를 모르는 요청이 있었으면 이름이 이미 바뀌었을 수 있어, 처음 이름으로 되돌리는 것도 보낸다.
     if (name === item.name && !renameUnknown.current) return
@@ -182,7 +192,7 @@ export function M365EditDialogs({
       const outcome = await run(place, () => m365DriveApi.renameItem(place.driveId, item.id, { accountId: place.accountId, name }))
       if (outcome === 'gone' && round.current === own) focusList.current = true
     } catch (err) {
-      if (round.current !== own) {
+      if (left.current || round.current !== own) {
         toast.error(renameError(err))
         return
       }
