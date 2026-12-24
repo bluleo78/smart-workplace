@@ -92,7 +92,7 @@ function writeLinks(qc: QueryClient, q: Query, state: ReadState, fresh: FreshLin
   setDataKeepingFreshness<LinkedData>(qc, q, { ...data, pages });
 }
 
-/** 범위에 드는 링크를 한 번 읽어 끼운다. 읽기에 실패하면 false. */
+/** 범위에 드는 링크를 한 번 읽어 끼운다. 읽기에 실패하거나 못 찾은 메시지가 남으면 false. */
 async function readLinks(qc: QueryClient, q: Query, fetchPage: FetchPage, state: ReadState, scope: DriveLinkScope) {
   // 이미 가져오는 중이면 끝난 뒤 시작한다 — 그 응답이 이 이벤트보다 먼저 만들어졌을 수 있다.
   if (q.state.fetchStatus !== 'idle') await q.promise?.catch(() => undefined);
@@ -120,16 +120,15 @@ async function readLinks(qc: QueryClient, q: Query, fetchPage: FetchPage, state:
       cursor = data.nextCursor;
     }
   } catch {
-    // 읽기 실패 — 화면은 그대로 두고 낡음 표시만 남긴다.
-    if (isCachedQuery(qc, q)) q.invalidate();
-    return false;
+    // 읽기 실패 — 화면은 그대로 두고, 못 찾은 메시지가 남은 것으로 아래에서 함께 다룬다.
   }
-  // 끝내 못 찾은 메시지가 남으면 다음에 열 때 다시 읽게 한다.
-  if (missing.size > 0 && isCachedQuery(qc, q)) q.invalidate();
-  return true;
+  if (missing.size === 0 || !isCachedQuery(qc, q)) return true;
+  // 못 읽은 메시지가 남았다. 낡음 표시만으로는 메시지 이벤트의 캐시 쓰기가 지우므로 범위도 남긴다.
+  q.invalidate();
+  return false;
 }
 
-/** 모아 둔 범위가 빌 때까지 읽는다. 실패한 범위는 남겨 다음 이벤트의 읽기가 이어받는다. */
+/** 모아 둔 범위가 빌 때까지 읽는다. 실패한 범위는 남겨 다음 이벤트나 다시 열 때의 읽기가 이어받는다. */
 async function drainReads(qc: QueryClient, q: Query, fetchPage: FetchPage, state: ReadState) {
   while (state.pending) {
     const scope = state.pending;
@@ -154,24 +153,62 @@ async function refreshQuery(qc: QueryClient, q: Query, fetchPage: FetchPage, sco
   if (state.running) return state.running;
   const affected = affectedIds(q, state.pending).size > 0;
   // 가져오는 중(첫 조회 포함)이면 그 응답에 옛 링크가 실려 올 수 있어, 지금은 영향이 없어도 끝난 뒤 다시 판정한다(WP-3411).
-  if (!q.isActive() || (!affected && q.state.fetchStatus === 'idle')) {
-    // 닫힌 화면은 요청 없이 낡음 표시만 한다 — 다시 열 때 읽는다.
-    if (affected) q.invalidate();
+  if (!affected && q.state.fetchStatus === 'idle') {
     state.pending = null;
+    return;
+  }
+  if (!q.isActive()) {
+    // 닫힌 화면은 요청 없이 낡음 표시만 하고, 범위를 들고 있다가 다시 열릴 때 읽는다 — 표시는 메시지 이벤트의
+    // 캐시 쓰기나 도는 중이던 조회의 응답이 지울 수 있다(WP-3411 리뷰 후속).
+    if (affected) q.invalidate();
     return;
   }
   state.running = drainReads(qc, q, fetchPage, state);
   return state.running;
 }
 
+/** 다시 열림을 지켜보는 QueryClient — 한 번만 건다. */
+const watched = new WeakSet<QueryClient>();
+
+/** 읽지 못한 범위가 남은 쿼리가 다시 열리면 그 범위로 링크를 읽는다(WP-3411 리뷰 후속). */
+function watchReopen(qc: QueryClient) {
+  if (watched.has(qc)) return;
+  watched.add(qc);
+  qc.getQueryCache().subscribe((event) => {
+    if (event.type !== 'observerAdded') return;
+    const q: Query = event.query;
+    const state = reads.get(q);
+    const fetchPage = pageFetcher(q);
+    if (!state?.pending || state.running || !fetchPage) return;
+    const wasIdle = q.state.fetchStatus === 'idle';
+    // 화면이 열리며 시작하는 조회는 이 알림 바로 뒤에 걸리므로, 그것까지 보고 정한다.
+    queueMicrotask(() => {
+      if (!state.pending || !q.isActive()) return;
+      const scope = state.pending;
+      const reread = () => void refreshQuery(qc, q, fetchPage, scope);
+      // 전부터 돌던 조회는 옛 링크를 줄 수 있어 믿지 않는다.
+      if (!wasIdle || q.state.fetchStatus === 'idle') return reread();
+      // 지금 막 통째로 다시 읽기 시작했으면 그 응답이 새 링크를 준다. 실패하거나 그사이 닫혀 끊기면 범위를 되살린다.
+      state.pending = null;
+      q.promise?.catch(reread);
+    });
+  });
+}
+
 /** 영향받는 링크가 든 메시지 캐시의 driveLinks 를 다시 읽는다. */
 export async function refreshMessageDriveLinks(qc: QueryClient, scope: DriveLinkScope): Promise<void> {
+  watchReopen(qc);
   // 이슈 챗 첫 화면의 시드(recentMessages)는 스레드 응답이라 그 스레드 쿼리를 통째로 다시 읽는다.
   for (const q of qc.getQueryCache().findAll({ queryKey: chatKeys.threads() })) {
-    const seed = (q.state.data as { recentMessages?: LinkedMessage[] } | undefined)?.recentMessages;
-    if (seed?.some((m) => hasAffectedLink(m, scope))) {
-      void qc.invalidateQueries({ queryKey: q.queryKey, exact: true });
-    }
+    const check = () => {
+      const seed = (q.state.data as { recentMessages?: LinkedMessage[] } | undefined)?.recentMessages;
+      if (seed?.some((m) => hasAffectedLink(m, scope))) {
+        void qc.invalidateQueries({ queryKey: q.queryKey, exact: true });
+      }
+    };
+    // 가져오는 중이면 그 응답에 옛 링크가 실려 올 수 있어 끝난 뒤 판정한다(실패하면 새로 실린 것이 없다).
+    if (q.state.fetchStatus === 'idle') check();
+    else void q.promise?.then(check, check);
   }
   const tasks = qc
     .getQueryCache()

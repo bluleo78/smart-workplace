@@ -20,12 +20,19 @@ const toItem = (r: Row): ViewerItem => ({
 
 const row: Row = { id: 1 }
 
+interface Props {
+  list: Row[]
+  isRevoked?: (r: Row) => boolean
+  /** null 이면 뷰어가 닫힌 상태다. */
+  currentKey?: string | null
+}
+
 /** 목록·회수 판정을 바꿔 가며 다시 그리는 훅 렌더 — 처음엔 항목이 목록에 있어 스냅숏이 찍힌다. */
 function setup() {
   return renderHook(
-    ({ list, isRevoked }: { list: Row[]; isRevoked?: (r: Row) => boolean }) =>
-      useViewerBundle({ list, toItem, currentKey: 'file:1', ready: true, openKey: vi.fn(), isRevoked }),
-    { initialProps: { list: [row] } as { list: Row[]; isRevoked?: (r: Row) => boolean } },
+    ({ list, isRevoked, currentKey = 'file:1' }: Props) =>
+      useViewerBundle({ list, toItem, currentKey, ready: true, openKey: vi.fn(), isRevoked }),
+    { initialProps: { list: [row] } as Props },
   )
 }
 
@@ -53,6 +60,29 @@ describe('useViewerBundle — 스냅숏 회수', () => {
     rerender({ list: [], isRevoked: () => false })
     expect(result.current.bundle).toBeNull()
     expect(result.current.revoked).toBe(true)
+  })
+
+  it('닫아 둔 사이 잠기고 목록에서도 사라지면 뒤로 가기로 다시 열어도 옛 스냅숏이 보이지 않는다', () => {
+    const { result, rerender } = setup()
+    rerender({ list: [row], currentKey: null })
+    rerender({ list: [], isRevoked: () => true, currentKey: null })
+    // 닫힌 동안에는 보여 줄 회수 안내도 없다.
+    expect(result.current.revoked).toBe(false)
+    expect(result.current.missing).toBe(false)
+    rerender({ list: [], isRevoked: () => false, currentKey: null })
+    rerender({ list: [], isRevoked: () => false })
+    expect(result.current.bundle).toBeNull()
+    expect(result.current.revoked).toBe(true)
+  })
+
+  it('닫아 둔 사이 잠겼다가 목록에 돌아온 뒤 빠지면 회수로 알리지 않는다', () => {
+    const { result, rerender } = setup()
+    rerender({ list: [], isRevoked: () => true, currentKey: null })
+    rerender({ list: [row], isRevoked: () => false, currentKey: null })
+    rerender({ list: [], isRevoked: () => false, currentKey: null })
+    rerender({ list: [], isRevoked: () => false })
+    expect(result.current.revoked).toBe(false)
+    expect(result.current.bundle?.items[0]?.name).toBe('파일1')
   })
 
   it('isRevoked 를 넘기지 않으면 유지한다', () => {

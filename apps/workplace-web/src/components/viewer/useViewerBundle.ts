@@ -48,11 +48,16 @@ export function useViewerBundle<T>({
   // 회수 표시가 있으면 같은 원본이어도 다시 찍어 표시를 푼다.
   if (hit != null && (hit !== snapshot || snap?.revoked)) setSnapshot(hit)
   const snapItem = useMemo(() => (snapshot != null ? toItem(snapshot) : null), [snapshot, toItem])
-  // 회수 판정은 현재 키의 스냅숏에만 적용한다 — 스냅숏은 한 칸이라 다른 키의 것일 수 있다.
-  const revoked =
-    hit == null && snapshot != null && snapItem?.key === currentKey && (snap?.revoked === true || isRevoked?.(snapshot) === true)
+  // 닫아 둔 사이 회수된 항목이 목록에 돌아오면 표시를 푼다 — 열려 있을 때는 위의 hit 가 푼다.
+  const restored = hit == null && snap?.revoked && snapItem != null ? list[items.findIndex((i) => i.key === snapItem.key)] : undefined
+  if (restored !== undefined && isRevoked?.(restored) !== true) setSnapshot(restored)
+  // 들고 있는 스냅숏이 회수됐는가 — 뷰어가 닫혀 있어도(키 없음) 판정한다. 닫은 사이 잠기고 링크까지 제거되면
+  // 뒤로 가기로 다시 열 때 회수된 줄 알 길이 없다(WP-3411 리뷰 후속).
+  const snapRevoked = hit == null && snapshot != null && (snap?.revoked === true || isRevoked?.(snapshot) === true)
   // 회수를 스냅숏에 새겨 둔다(렌더 중 갱신 — 한 번 새기면 다시 set 하지 않는다). 다음 조회에서 잠긴 항목이 빠져도 유지된다.
-  if (revoked && snap != null && !snap.revoked) setSnap({ ...snap, revoked: true })
+  if (snapRevoked && snap != null && !snap.revoked) setSnap({ ...snap, revoked: true })
+  // 화면에는 현재 키의 것일 때만 회수로 알린다 — 스냅숏은 한 칸이라 다른 키의 것일 수 있다.
+  const revoked = snapRevoked && snapItem?.key === currentKey
   const bundle = resolveBundle(items, currentKey, revoked ? null : snapItem)
   // 묶음 항목과 같은 순서의 원본 — 목록 묶음이면 목록, 스냅숏 묶음이면 [스냅숏].
   const sources: T[] = listIndex >= 0 ? list : bundle && snapshot != null ? [snapshot] : []
