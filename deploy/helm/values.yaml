@@ -140,6 +140,7 @@ api:
   # 노트 녹음의 음성 변환 엔진(WP-3231). none 이면 녹음 올리기를 받지 않는다. http 로 켜려면 먼저 existingSecret 에
   # WIKI_STT_API_KEY 를 넣는다(없으면 api 가 뜨지 않는다). baseUrl 은 https 이거나 내부망 http 주소여야 한다.
   # 아래 stt 를 켜고 baseUrl 을 비워 두면 차트가 http://stt:7100 을 넣는다. 직접 적은 주소가 있으면 그쪽을 쓴다.
+  # http 인데 baseUrl 이 비고 stt 도 꺼져 있으면 렌더가 실패한다 — stt 를 끌 때는 type 도 none 으로 되돌린다.
   wikiStt:
     type: none
     baseUrl: ""

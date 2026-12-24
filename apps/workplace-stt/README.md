@@ -100,7 +100,7 @@ Mac 없이 클러스터에서 돌린다. 운영 차트(`deploy/helm`)에 들어 
    - 화자 구분은 `stt.diarizeMaxMinutes`(기본 120분) 이하의 녹음에만 한다. pyannote 군집화 메모리가 녹음 길이의 제곱으로 늘어(4시간이면 군집화에만 수 GB — 실제 모델로 재지 않은 추정) 8Gi 를 넘으면 Pod 가 죽고 전문까지 잃기 때문이다. 한도 안에서도 화자 구분이 오류로 실패하면 글만 남긴다. 한도를 늘리려면 메모리(`stt.resources` 의 requests·limits)도 함께 늘린다.
    - 볼륨 `stt-data`(기본 30Gi, `stt.storage.size`·`storageClass`)에 작업 파일(업로드 임시 파일 포함)과 모델이 쌓인다. 작업 DB 가 SQLite 라 로컬·블록 볼륨을 권한다. 운영의 유일한 StorageClass 는 NFS 다 — 연결 하나만 쓰므로 돌 수는 있지만, Pod 나 노드가 갑자기 죽으면 NFS 잠금이 늦게 풀려 다음 Pod 가 한동안 다시 뜨기를 되풀이할 수 있다. 처음 켤 때 Pod 를 한 번 다시 띄워 작업이 이어지는지 확인한다.
 
-6. **끄기** — ① `values.prod.yaml` 에서 `api.wikiStt.type: none`(새 녹음 올리기를 막는다. 진행 중이던 녹음은 24시간 기다린 뒤 실패한다 — 먼저 끝나기를 기다리는 편이 낫다) ② `stt.enabled: false` ③ 커밋·머지하고 새 릴리스 태그로 반영한다. `type` 은 반드시 함께(또는 먼저) 되돌린다 — `http` 인 채 stt 만 끄면 주소가 비어 api 가 뜨지 않는다. 볼륨 `stt-data` 는 남는다(`helm.sh/resource-policy: keep`). 다시 켜면 모델을 새로 받지 않는다. 영영 지우려면 `kubectl $NS delete pvc stt-data`.
+6. **끄기** — ① `values.prod.yaml` 에서 `api.wikiStt.type: none`(새 녹음 올리기를 막는다. 진행 중이던 녹음은 24시간 기다린 뒤 실패한다 — 먼저 끝나기를 기다리는 편이 낫다) ② `stt.enabled: false` ③ 커밋·머지하고 새 릴리스 태그로 반영한다. `type` 은 반드시 함께(또는 먼저) 되돌린다 — `http` 이고 `baseUrl` 이 빈 채 stt 만 끄면 까닭을 적은 오류로 차트 렌더가 실패해 반영되지 않는다(api 는 빈 주소로 뜨지 못한다). 볼륨 `stt-data` 는 남는다(`helm.sh/resource-policy: keep`). 다시 켜면 모델을 새로 받지 않는다. 영영 지우려면 `kubectl $NS delete pvc stt-data`.
 
 ### 끊긴 작업
 
