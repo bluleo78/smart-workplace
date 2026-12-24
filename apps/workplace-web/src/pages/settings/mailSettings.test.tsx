@@ -4,11 +4,15 @@
 // Outlook(M365) 팝업 흐름(성공·실패 메시지·팝업 차단·/start 실패)은 브라우저 없이 판정되므로 e2e/pages/profile/mail-accounts.spec.ts·
 // settings-layout.spec.ts 에서 옮겼다. 메일 계정 화면 배선(@wiring)은 mail-accounts.spec.ts, 긴 주소의 가로 넘침(@layout)은 settings-layout.spec.ts 에 남는다.
 // 팝업은 window.open 을 가짜 창으로 바꾸고, 팝업이 보내는 결과는 같은 출처의 message 이벤트로 흉내 낸다(E2E 도 같은 방식이었다).
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { useM365Connect } from '@/hooks/useM365Connect'
 import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
 import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailAccountResponse } from '@/types/mailAccount'
@@ -833,6 +837,7 @@ describe('Outlook 연결 팝업', () => {
     await choose(view.user, '공급자', 'Outlook (Microsoft 365)')
     return view
   }
+  const FAILED = 'Outlook 계정 연결에 실패했습니다. 다시 시도하세요.'
   const postResult = (data: unknown) =>
     act(() => {
       window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin }))
@@ -966,19 +971,20 @@ describe('Outlook 연결 팝업', () => {
     expect(popup.close).not.toHaveBeenCalled()
   })
 
+  // 다시 연 창은 연결을 누르지 않았어도 앞 로그인을 계속 기다린다 — 결과는 토스트와 목록으로 알린다(WP-3371).
   test('다시 열고 연결하지 않았으면 앞 요청이 끝날 때 빈 팝업을 닫는다 (WP-3284)', async () => {
     const { popup, hold } = await connectThenReopen({ startStatuses: [500] })
     await releaseStale(hold)
     expect(popup.close).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('mail-account-dialog')).queryByRole('alert')).not.toBeInTheDocument()
+    expect(await screen.findByText(FAILED)).toBeInTheDocument()
   })
 
-  // 결과를 들을 화면이 없는데 로그인 화면으로 보내면 사용자가 로그인해도 아무 일이 없다 — 주소를 싣지 않고 닫는다.
-  test('다시 열고 연결하지 않았으면 앞 요청이 늦게 성공해도 로그인 화면으로 보내지 않고 팝업을 닫는다 (WP-3284)', async () => {
+  test('다시 열고 연결하지 않았어도 앞 요청의 주소가 오면 로그인 화면으로 보낸다 (WP-3371)', async () => {
     const { popup, hold } = await connectThenReopen()
     await releaseStale(hold)
-    expect(popup.close).toHaveBeenCalledTimes(1)
-    expect(popup.location.href).toBe('')
+    expect(popup.location.href).toContain('login.microsoftonline.com')
+    expect(popup.close).not.toHaveBeenCalled()
   })
 
   test('취소한 연결 요청이 늦게 실패해도 취소 안내가 오류로 바뀌지 않는다 (WP-3284)', async () => {
@@ -1026,6 +1032,130 @@ describe('Outlook 연결 팝업', () => {
     await releaseStale(hold)
     expect(screen.getByText(/팝업이 차단되었습니다/)).toBeInTheDocument()
     expect(screen.queryByText(/Outlook 계정 연결에 실패했습니다/)).not.toBeInTheDocument()
+  })
+
+  // WP-3371 — 로그인 결과는 창이 열려 있는지, 어느 공급자를 보고 있는지와 상관없이 반영한다.
+  const CONNECTED = 'Outlook 메일 계정이 연결되었습니다.'
+  const NEW_ADDRESS = 'new@contoso.com'
+  /** 계정 목록 조회가 로그인으로 생긴 새 계정을 돌려주게 한다. */
+  const serveNewAccount = () =>
+    server.use(http.get('/api/v1/mail/accounts', () => HttpResponse.json([account({ provider: 'M365_GRAPH', emailAddress: NEW_ADDRESS })])))
+  async function closeDialog(user: User) {
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  }
+  /** 연결을 누르고 로그인 화면으로 넘어간 상태까지 간다. */
+  async function connectLoaded(opts: Opts = {}) {
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const view = await openOutlook(opts)
+    await connect(view.user)
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    return { ...view, popup }
+  }
+  const expectTypedValueKept = () => {
+    expect(screen.getByTestId('mail-account-dialog')).toBeInTheDocument()
+    expect(byId('mail-email')).toHaveValue('typing@example.com')
+  }
+
+  test('메일 계정 창을 닫은 뒤 로그인을 마치면 목록과 안내에 반영된다 (WP-3371)', async () => {
+    const { user } = await connectLoaded()
+    await closeDialog(user)
+    serveNewAccount()
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(await screen.findByText(CONNECTED)).toBeInTheDocument()
+    expect(await screen.findByText(NEW_ADDRESS)).toBeInTheDocument()
+  })
+
+  test('닫았다 다시 연 창은 앞 로그인이 끝나도 닫히지 않고 쓰던 IMAP 값이 남는다 (WP-3371)', async () => {
+    const { user } = await connectLoaded()
+    await closeDialog(user)
+    await openAdd(user)
+    await fill(user, 'mail-email', 'typing@example.com')
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(await screen.findByText(CONNECTED)).toBeInTheDocument()
+    await settleAbsence()
+    expectTypedValueKept()
+  })
+
+  test('로그인을 기다리다 IMAP 으로 바꿔 쓰는 중 로그인이 끝나도 쓰던 값이 남는다 (WP-3371)', async () => {
+    const { user } = await connectLoaded()
+    await choose(user, '공급자', 'IMAP (앱 비밀번호)')
+    await fill(user, 'mail-email', 'typing@example.com')
+    serveNewAccount()
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(await screen.findByText(CONNECTED)).toBeInTheDocument()
+    expect(await screen.findByText(NEW_ADDRESS)).toBeInTheDocument()
+    await settleAbsence()
+    expectTypedValueKept()
+  })
+
+  test('연결을 누르지 않았어도 다른 탭의 연결이 성공하면 목록만 새로 받고 쓰던 값은 남는다 (WP-3371)', async () => {
+    const { user } = await openMail()
+    await openAdd(user)
+    await fill(user, 'mail-email', 'typing@example.com')
+    serveNewAccount()
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(await screen.findByText(NEW_ADDRESS)).toBeInTheDocument()
+    await settleAbsence()
+    expectTypedValueKept()
+    expect(screen.queryByText(CONNECTED)).not.toBeInTheDocument()
+  })
+
+  test('IMAP 을 쓰는 중 로그인이 실패하면 토스트로 알리고 창은 남는다 (WP-3371)', async () => {
+    const { user } = await connectLoaded()
+    await choose(user, '공급자', 'IMAP (앱 비밀번호)')
+    await fill(user, 'mail-email', 'typing@example.com')
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(await screen.findByText(FAILED)).toBeInTheDocument()
+    expectTypedValueKept()
+  })
+
+  test('메일 계정 창을 닫은 뒤 주소를 못 받으면 빈 로그인 창을 닫고 토스트로 알린다 (WP-3371)', async () => {
+    const { user, popup, hold } = await connectHeld({ startStatuses: [500] })
+    await closeDialog(user)
+    await releaseStale(hold)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(FAILED)).toBeInTheDocument()
+  })
+
+  test('메일 계정 창과 로그인 창을 모두 닫고 다시 열면 취소 안내가 남지 않는다 (WP-3371)', async () => {
+    const { user, popup } = await connectLoaded()
+    await closeDialog(user)
+    popup.closed = true
+    // 닫힘 감시는 600ms 주기다
+    await act(() => delay(700))
+    await openAdd(user)
+    await choose(user, '공급자', 'Outlook (Microsoft 365)')
+    expect(screen.queryByText('연결이 취소되었습니다.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Outlook 계정 연결' })).toBeInTheDocument()
+  })
+
+  test('다른 탭의 결과를 받은 뒤 늦게 온 주소로는 보내지 않고 창을 닫는다 (WP-3371)', async () => {
+    const { popup, hold } = await connectHeld()
+    await postResult({ source: 'm365-oauth', ok: true })
+    await releaseStale(hold)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
+  })
+
+  // 드라이브 연결(useM365Connect)도 같은 이름의 창을 쓴다.
+  test.each([
+    ['성공', 200],
+    ['실패', 500],
+  ])('메일에서 연결하다 드라이브에서 다시 연결하면 메일 쪽 늦은 %s 응답이 새 로그인 창을 건드리지 않는다 (WP-3371)', async (_name, status) => {
+    const { popup, hold, unmount } = await connectHeld({ startStatuses: [status] })
+    unmount()
+    const queryClient = new QueryClient()
+    const drive = renderHook(() => useM365Connect(), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    })
+    act(() => drive.result.current.start())
+    await waitFor(() => expect(popup.location.href).toContain('login.microsoftonline.com'))
+    popup.location.href = 'https://login.microsoftonline.com/signing-in'
+    await releaseStale(hold)
+    expect(popup.close).not.toHaveBeenCalled()
+    expect(popup.location.href).toBe('https://login.microsoftonline.com/signing-in')
   })
 
   test('실패 메시지를 받으면 인라인 오류를 보인다', async () => {

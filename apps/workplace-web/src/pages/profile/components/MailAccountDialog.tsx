@@ -3,13 +3,12 @@
 // - 수정 모드: 기존 값 프리필. 비밀번호 빈 값이면 서버에서 기존 유지. 저장 버튼 항상 활성화.
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { Check, Loader2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type SubmitHandler, useForm, useWatch } from 'react-hook-form';
+import { toast } from 'sonner';
 
-import { getM365AuthorizeUrl } from '@/api/mailAccounts';
 import {
   Select,
   SelectContent,
@@ -34,12 +33,12 @@ import {
   useTestMailConnectionForAccount,
   useUpdateMailAccount,
 } from '@/hooks/queries/useMailAccounts';
+import { useM365LoginAttempt } from '@/hooks/useM365LoginAttempt';
 import {
   MAIL_PROVIDER_OPTIONS,
   MAIL_PROVIDER_PRESETS,
   MAIL_SECURITY_OPTIONS,
 } from '@/lib/constants/mailAccount';
-import { type M365OAuthResult, useM365OAuthResult } from '@/lib/m365-oauth';
 import { MAIL_CONNECTION_FIELDS, mailConnectionFingerprint } from '@/lib/mailConnectionFingerprint';
 import {
   type MailAccountFormData,
@@ -101,11 +100,6 @@ const EMPTY: MailAccountFormData = {
   password: '',
 };
 
-// 마지막 연결 시도 번호와 로그인 팝업을 마지막으로 연 시도(WP-3284). 창 이름이 같아 화면을 떠났다 돌아와 연결해도 브라우저가 같은 창을 돌려주므로,
-// 「누가 이 창을 쓰나」는 화면마다가 아니라 컴포넌트 밖에 하나로 둔다. 번호도 화면끼리 겹치지 않게 여기서 매긴다.
-let lastConnectAttempt = 0;
-let popupOwnerAttempt = 0;
-
 export function MailAccountDialog({
   open,
   onOpenChange,
@@ -144,64 +138,33 @@ export function MailAccountDialog({
   // 내지 않아, 고정하지 않으면 늦게 온 기본값이 사용자가 쓰던 화면을 바꿔 버린다.
   const pinProvider = () => setChosenProvider((c) => c ?? provider);
 
-  const queryClient = useQueryClient();
-  // M365 OAuth 팝업 흐름 상태. idle→connecting→(success 는 닫힘으로 표현)/error/blocked/cancelled.
-  // error=일반 연결 실패, blocked=팝업 차단(window.open null). 메시지 분기를 phase 로 명시(popupRef 비대칭 제거).
+  // M365 OAuth 팝업 흐름 상태. idle→connecting→(success 는 idle)/error/blocked/cancelled.
+  // error=일반 연결 실패, blocked=팝업 차단. 메시지 분기를 phase 로 명시한다.
   const [oauthPhase, setOauthPhase] = useState<'idle' | 'connecting' | 'error' | 'blocked' | 'cancelled'>('idle');
-  const popupRef = useRef<Window | null>(null);
-  // 이 화면이 결과를 기다리는 연결 시도(WP-3284) — 취소·폼 초기화·화면 떠남이면 비워, 지난 요청의 늦은 응답을 가려낸다.
-  const connectAttemptRef = useRef<number | null>(null);
   // 인증 상태가 바뀔 때 초점을 둘 자리(WP-3270) — Outlook 안내 묶음과 연결 단추
   const oauthGroupRef = useRef<HTMLDivElement>(null);
   const connectButtonRef = useRef<HTMLButtonElement>(null);
-  const pollRef = useRef<number | null>(null);
 
-  // 팝업 결과 수신(postMessage + BroadcastChannel) — connecting 동안에만 듣는다. 결과를 받으면 phase 가 바뀌어 수신이 멈춘다.
-  const handleOAuthResult = (result: M365OAuthResult) => {
-    if (pollRef.current != null) {
-      window.clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-    if (result.ok) {
+  // 사용자가 지금 이 연결의 진행 안내를 보고 있는가 — 보고 있을 때만 창 안에서 알리거나 창을 닫는다(WP-3371).
+  const watching = open && provider === 'M365_GRAPH' && oauthPhase === 'connecting';
+
+  // 로그인 시도는 창의 열림·공급자와 따로 산다(WP-3371) — 창을 닫거나 다시 열어도, 공급자를 바꿔도 이어서 기다린다.
+  const login = useM365LoginAttempt({
+    onSuccess: () => {
       setOauthPhase('idle');
-      void queryClient.invalidateQueries({ queryKey: ['mail-accounts'] });
-      onOpenChange(false);
-      // 성공 토스트는 부모(MailSettingsPage) 패턴과 일관되게 여기서 표시
-      void import('sonner').then(({ toast }) => toast.success('Outlook 메일 계정이 연결되었습니다.'));
-    } else {
-      setOauthPhase('error');
-    }
-  };
-  useM365OAuthResult(handleOAuthResult, oauthPhase === 'connecting');
-
-  // 사용자 취소 감지 — 결과 없이 팝업이 닫히면 취소로 간주(connecting 동안만)
-  useEffect(() => {
-    if (oauthPhase !== 'connecting') return;
-    pollRef.current = window.setInterval(() => {
-      if (popupRef.current?.closed) {
-        if (pollRef.current != null) window.clearInterval(pollRef.current);
-        pollRef.current = null;
-        // 취소한 시도도 지난 것이 된다 — 늦은 실패가 취소 안내를 오류로 바꾸지 않게(WP-3284)
-        connectAttemptRef.current = null;
-        setOauthPhase('cancelled');
-      }
-    }, 600);
-    return () => {
-      if (pollRef.current != null) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
-    };
-  }, [oauthPhase]);
-
-  // 화면을 떠나면 결과를 들을 곳이 없다 — 기다리던 요청을 지난 것으로 돌려, 늦게 성공해도 로그인 화면 대신 팝업을 닫는다(WP-3284)
-  useEffect(
-    () => () => {
-      connectAttemptRef.current = null;
-      popupRef.current = null;
+      // 다시 연 창이나 IMAP 에 쓰던 값이 사라지지 않게, 보고 있을 때만 닫는다.
+      if (watching) onOpenChange(false);
+      toast.success('Outlook 메일 계정이 연결되었습니다.');
     },
-    [],
-  );
+    // 보고 있으면 창 안의 오류 상자, 아니면 토스트로 알리고 상태를 되돌린다.
+    onFailure: () => {
+      setOauthPhase(watching ? 'error' : 'idle');
+      if (!watching) toast.error('Outlook 계정 연결에 실패했습니다. 다시 시도하세요.');
+    },
+    // 다시 연 창(idle)에는 취소 안내를 띄우지 않는다.
+    onCancel: () => setOauthPhase((phase) => (phase === 'connecting' ? 'cancelled' : phase)),
+    onSuperseded: () => setOauthPhase('idle'),
+  });
 
   // 인증 상태에 맞춰 초점을 옮긴다(WP-3270). 연결 단추는 인증 중에 사라져 그대로 두면 초점이 대화상자 밖(body)·틀로 흩어진다.
   // 인증 중에는 안내 묶음에 두고, 실패·취소로 단추가 다시 생기면 거기로 돌려준다 — 단, 초점이 묶음이나 그 바깥 틀
@@ -218,41 +181,7 @@ export function MailAccountDialog({
     }
   }, [oauthPhase]);
 
-  // "Outlook 계정 연결" 클릭: 동기 window.open(팝업 차단 회피) → /start → popup.location.
-  const handleConnectOutlook = () => {
-    // 팝업이 차단돼도 앞 요청은 지난 것이 되어야 하므로 맨 먼저 바꾼다(WP-3284)
-    const attempt = ++lastConnectAttempt;
-    connectAttemptRef.current = attempt;
-    // ⚠️ 동기 open 필수 — 비동기 fetch 이후 open 은 사용자 제스처가 풀려 팝업 차단됨.
-    const popup = window.open('', 'm365-oauth', 'width=520,height=640');
-    if (!popup) {
-      setOauthPhase('blocked');
-      popupRef.current = null;
-      return; // 차단 → blocked 상태(아래 안내 문구 분기)
-    }
-    popupRef.current = popup;
-    popupOwnerAttempt = attempt;
-    setOauthPhase('connecting');
-    // 지난 시도의 응답은 상태·주소를 건드리지 않는다. 남은 팝업은 닫되, 더 새로운 시도(화면을 떠났다 돌아와 시작한 것 포함)가
-    // 같은 창을 돌려받아 쓰고 있으면 그대로 둔다. 드라이브 연결(useM365Connect)이 쓰는 같은 이름의 창은 아직 가리지 않는다(WP-3371)
-    const discardIfStale = () => {
-      if (attempt === connectAttemptRef.current) return false;
-      if (popupOwnerAttempt === attempt) popup.close();
-      return true;
-    };
-    void getM365AuthorizeUrl()
-      .then((url) => {
-        if (discardIfStale()) return;
-        popup.location.href = url;
-      })
-      .catch(() => {
-        if (discardIfStale()) return;
-        // 인가 URL 조회 실패(일반 연결 실패) — 팝업 닫고 ref 정리 후 error 상태
-        popup.close();
-        popupRef.current = null;
-        setOauthPhase('error');
-      });
-  };
+  const handleConnectOutlook = () => setOauthPhase(login.start() ? 'connecting' : 'blocked');
 
   // z.coerce 로 input·output 타입이 달라 RHF 3-제네릭(input, context, output) 사용
   const form = useForm<MailAccountFormInput, unknown, MailAccountFormData>({
@@ -287,11 +216,8 @@ export function MailAccountDialog({
   useEffect(() => {
     if (!open) return;
     setTested(null);
-    // OAuth 팝업 상태도 재오픈 시 idle 로 복귀 — stale 한 error/cancelled 잔존 방지
+    // OAuth 안내는 재오픈 시 idle 로 복귀(stale 한 error/cancelled 잔존 방지) — 기다리는 로그인 시도는 그대로 둔다(WP-3371)
     setOauthPhase('idle');
-    popupRef.current = null;
-    // 앞서 보낸 연결 요청은 지난 것이 된다(WP-3284)
-    connectAttemptRef.current = null;
     // 공급자 선택을 비운다 — 수정 모드는 기존 계정 공급자, 추가 모드는 워크스페이스 기본값(WP-879)으로 돌아간다.
     setChosenProvider(null);
     if (account) {
