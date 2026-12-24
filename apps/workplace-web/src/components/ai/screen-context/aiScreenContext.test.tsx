@@ -35,6 +35,7 @@ import {
   createThreadInboxItem,
 } from '../../../../e2e/factories/messaging.factory'
 import { createProject } from '../../../../e2e/factories/project.factory'
+import { createBoardPostDetail, createBoardSummary } from '../../../test/kits/board/factories'
 
 /** POST /api/v1/ai/chat 시작 본문 — 화면 컨텍스트·앱이 여기에 실린다. */
 type ChatStartBody = { query: string; correlationId: string; screenContext?: AiScreenContext; app?: string }
@@ -557,6 +558,39 @@ describe('메일', () => {
       view: '메일함',
       focus: { type: '메일', label: '견적 요청', refs: { messageId: '91' } },
     })
+  })
+})
+
+describe('게시판', () => {
+  // WP-3450: 게시글 첨부 미리 보기를 열면 파일이 focus(source=board·postId·attachmentId)로 실려 AI 가 read_file 로 읽고,
+  // 닫으면 글 focus 로 돌아온다. 키 이름은 read_file 인자명 그대로여야 한다.
+  test('게시글 첨부 미리 보기 — 파일 focus 에 source=board·postId·attachmentId 가 실리고 닫으면 글로 돌아온다', async () => {
+    const view = await openPanelAt('/board/posts/31', [
+      http.get('/api/v1/board-posts/31', () =>
+        HttpResponse.json(
+          createBoardPostDetail({
+            id: 31,
+            title: '취업 규칙 안내',
+            attachments: [{ fileId: 55, name: '취업규칙.txt', mimeType: 'text/plain', sizeBytes: 1024 }],
+          }),
+        ),
+      ),
+      http.get('/api/v1/board-posts/31/comments', () => HttpResponse.json([])),
+      http.post('/api/v1/board-posts/31/view', () => new HttpResponse(null, { status: 204 })),
+      http.get('/api/v1/boards', () => HttpResponse.json([createBoardSummary()])),
+      http.get('/api/v1/board-posts/31/attachments/55/content', () => new HttpResponse('제1조', { headers: { 'content-type': 'text/plain' } })),
+    ])
+    await view.user.click(await screen.findByRole('button', { name: /취업규칙\.txt/ }))
+    await chipHas('파일 취업규칙.txt')
+    expect((await send(view, '이 파일 요약해 줘')).screenContext).toMatchObject({
+      focus: { type: '파일', label: '취업규칙.txt', refs: { source: 'board', postId: '31', attachmentId: '55' } },
+    })
+
+    await view.user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '닫기' }))
+    await chipHas('취업 규칙 안내')
+    const refs = (await send(view, '이 글은?')).screenContext?.focus?.refs
+    expect(refs?.postId).toBe('31')
+    expect(refs).not.toHaveProperty('source')
   })
 })
 

@@ -11,8 +11,10 @@ export const SOURCE_FIELDS = {
   wiki: { required: ['pageId', 'attachmentId'], from: '노트 본문 이미지 주소 .../attachments/{attachmentId}/content' },
   message: { required: ['channelId', 'messageId', 'attachmentId'], from: 'list_channel_messages·list_thread_replies 항목의 id 와 attachments[].fileId, 그 채널의 channelId' },
   mail: { required: ['attachmentId'], from: 'get_mail 의 attachments[].attachmentId' },
+  // WP-3450: 게시글 첨부.
+  board: { required: ['postId', 'attachmentId'], from: 'get_board_post 의 id 와 attachments[].attachmentId' },
 } as const;
-export const IDENTIFIER_FIELDS = ['issueKey', 'attachmentId', 'driveFileId', 'pageId', 'channelId', 'messageId'] as const;
+export const IDENTIFIER_FIELDS = ['issueKey', 'attachmentId', 'driveFileId', 'pageId', 'channelId', 'messageId', 'postId'] as const;
 
 /**
  * source 별 필수 식별자가 다 있는지, 다른 source 의 식별자를 함께 주지 않았는지 확인한다(superRefine 본문).

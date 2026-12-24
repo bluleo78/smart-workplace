@@ -61,7 +61,7 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 - 앱 이름은 URL·헤더에 쓰는 값이라 소문자 영문이다: `issue`·`project`·`wiki`·`drive`·`mail`·`messaging`·`calendar`·`board`·`approval`·`contacts`·`notify`·`member`·`help`. 새 앱은 `TOOL_APPS` 와 `TOOL_APP_GUIDES` 에 함께 추가한다.
 - 분류는 파일이 아니라 **도구 단위**다. `list_issues` 는 `project-tools.ts` 에 있지만 `issue`, `list_contacts`·`get_external_contact` 는 `member-tools.ts` 에 있지만 `contacts` 다.
 - **한 도구가 여러 앱에 속할 수 있다**(`app: ['issue', 'drive']`). 그 앱 중 하나만 골라도 도구가 보여야 그 앱 안에서 일이 끊기기 때문이다. 꼭 필요한 선행 조회만 겹치고, "있으면 편한" 수준으로는 퍼뜨리지 않는다.
-  - `read_file`: 이슈·노트·메시지·메일 첨부와 드라이브 파일을 모두 읽는다(WP-358) → `issue`, `drive`, `wiki`, `mail`, `messaging`.
+  - `read_file`: 이슈·노트·메시지·메일·게시글 첨부와 드라이브 파일을 모두 읽는다(WP-358, 게시글은 WP-3450) → `issue`, `drive`, `wiki`, `mail`, `messaging`, `board`.
   - `upload_file`: 이슈·메시지·노트 쓰기 도구의 `fileIds` 에 넘길 파일을 먼저 올려 두는 공통 선행 단계다(WP-421) → `issue`, `messaging`, `wiki`, `project`(WP-2228 — `validate_workflow`·`update_workflow` 의 `fileId` 경로, project 앱만 고른 연결에서도 보이게). 설명은 붙일 도구를 이름 대신 입력(`fileIds`)으로 가리킨다 — 이름을 적으면 아래 교차 참조 규칙에 걸리고 앱 도구를 나열하면 정의만 커진다.
   - `list_projects`·`get_project`: 이슈 작업의 출발점(projectKey·담당자·라벨·마일스톤 목록)이다 → `project`, `issue`.
   - `search_members`: username 을 받는 도구(일정 참석자·프로젝트/채널 멤버·DM·멘션·그룹 멤버)가 설명에서 이 도구로 확인하라고 한다 → `member`, `calendar`, `project`, `messaging`, `contacts`, `approval`(결재선·사용자 칸을 username 으로 받는 쓰기의 선행 조회 — 결재 도구 설명은 이 도구를 가리키지 않고 선행 조회라서만 싣는다, WP-3197), `board`(초안 저장의 reviewer 가 username, WP-3169). `mail`·`issue` 에는 싣지 않는다 — `create_issue`(`_from_mail`)의 assignees 는 선택 입력이고("me" 가능) 안내가 `get_project` 의 members 를 가리키며, 어느 설명도 `search_members` 를 가리키지 않는다.
@@ -76,7 +76,7 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 | `messaging` | `list_channels` `list_channel_messages` `list_thread_replies` `add_channel_message` `create_channel` `open_dm` `hide_dm` `leave_channel` `join_channel` `update_channel_message` `mark_channel_read` `add_channel_member` + 겹침: `search_members` `read_file` `upload_file` `react` (16개 — 앱당 상한 19) |
 | `mail` | `list_mail_accounts` `list_mail` `get_mail` `get_mail_conversation` `get_mail_summary` `draft_mail_reply` `draft_issue_from_mail` `create_issue_from_mail` `mark_mail_read` `flag_mail` `list_mail_todos` `accept_mail_todo` `complete_mail_todo` `dismiss_mail_todo` `restore_mail` `update_mail_category` `sync_mail` + 겹침: `read_file` |
 | `calendar` | `list_events` `get_free_busy` `get_event` `rsvp_event` `create_event` `update_event` `link_event_note` `unlink_event_note` + 겹침: `search_members` |
-| `board` | `list_boards` `list_board_posts` `get_board_post` `list_must_read_posts` `create_board_post_draft` + 겹침: `search_members`(WP-3169 — 게시·「확인」·조회수는 도구로 두지 않는다) |
+| `board` | `list_boards` `list_board_posts` `get_board_post` `list_must_read_posts` `create_board_post_draft` + 겹침: `search_members` `read_file`(WP-3169 — 게시·「확인」·조회수는 도구로 두지 않는다. `read_file` 은 WP-3450 게시글 첨부) |
 | `approval` | `list_approval_forms` `list_approvals` `get_approval` `create_approval_draft` `update_approval_draft` `submit_approval` `withdraw_approval` + 겹침: `search_members`(WP-3197 — 승인·반려는 도구로 두지 않는다. AI Chat 에는 싣지 않는다) |
 | `contacts` | `list_contacts` `get_external_contact` `get_contact_facets` `add_contact_favorite` `remove_contact_favorite` `list_user_groups` `get_user_group` `create_user_group` `update_user_group` `add_user_group_member` `remove_user_group_member` `create_external_contact` `update_external_contact` + 겹침: `search_members` |
 | `notify` | `list_notifications` `mark_notification_read` `mark_all_notifications_read` `archive_read_notifications` `get_home_overview` |
@@ -219,8 +219,9 @@ AI Chat 에는 라벨·마일스톤·사이클 생성·수정 확인 카드가 �
 | `wiki` | `pageId`·`attachmentId` | `get_wiki_page` **본문**의 이미지 주소 `/api/v1/wiki/pages/{pageId}/attachments/{attachmentId}/content` (첨부 목록 필드는 없다) | 스페이스 VIEWER 이상(비멤버 404) |
 | `message` | `channelId`·`messageId`·`attachmentId` | `list_channel_messages`·`list_thread_replies` 항목의 `id` 와 `attachments[].fileId`. `channelId` 는 그 메시지를 읽은 호출의 입력이다(답글 뷰는 `channelId` 를 빼므로 스레드 루트를 읽은 채널) | 채널 멤버(비멤버 403) |
 | `mail` | `attachmentId` | `get_mail` 의 `attachments[].attachmentId` | 본인 소유 첨부(아니면 404) |
+| `board` | `postId`·`attachmentId` | `get_board_post` 의 `attachments[].attachmentId` (WP-3450) | 게시판 읽기 권한(글 없음 404 · 읽을 수 없는 게시판 403 · 다른 글의 것·지운 첨부 404) |
 
-- **식별자 재사용**: 정의 크기 때문에 첨부 id 는 `attachmentId` 하나를 이슈·노트·메시지·메일이 같이 쓴다. 새 입력은 `pageId`·`channelId`·`messageId` 뿐이고, 이름은 다른 도구의 입력과 같다. 출력에서도 서버 `fileId` 는 `attachmentId` 로 바꿔 내보낸다. 메일의 `get_mail` 첨부 행은 서버의 `id` 를 `attachmentId` 로 바꿔 준다(이슈 첨부와 같은 이름, 입출력 이름 일치).
+- **식별자 재사용**: 정의 크기 때문에 첨부 id 는 `attachmentId` 하나를 이슈·노트·메시지·메일·게시글이 같이 쓴다. 첨부가 달린 곳은 `pageId`·`channelId`·`messageId`·`postId` 로 가리키고, 이름은 다른 도구의 입력과 같다. 출력에서도 서버 `fileId` 는 `attachmentId` 로 바꿔 내보낸다. 메일의 `get_mail` 첨부 행은 서버의 `id` 를 `attachmentId` 로 바꿔 준다(이슈 첨부와 같은 이름, 입출력 이름 일치).
 - **메일 첫 호출은 `PENDING`**: 서버가 첫 `/text` 요청에서 바이트를 가져와(IMAP·Graph, 첨부 캐시) 추출용 사본을 만들고 추출을 시작한다. 도구는 `PENDING` 응답에 "잠시 뒤 같은 인자로 다시 호출" 안내(`note`)를 붙인다. 사본의 file 행은 생성 후 고정 7일(`workplace.storage.mail.extract-ttl-days`, 읽어도 늘지 않는다)이고, 평문 사본 바이너리는 추출이 확정되는 즉시 지운다(추출 텍스트는 file 행에 남아 계속 읽힌다). 원본 메일이 사라지면 사본은 곧 만료된다.
 - **이미지**: 이슈·드라이브와 같은 규칙(JPEG·PNG·GIF·WebP, 3.75MB 이하만 이미지 블록, 그 밖에는 사유). `/text` 가 `SKIPPED·IMAGE` 를 주면 `/content` 로 원본을 받는다(권한이 `/text` 와 같다). 노트·메시지·메일에는 첨부 목록이나 크기 메타가 없어 크기는 다운로드 상한(`maxContentLength`)으로, 형식은 응답 Content-Type 으로 판단한다. **노트 업로드는 이미지만 받으므로 `wiki` 갈래는 사실상 이미지 읽기**다. 새 첨부는 `SKIPPED·IMAGE`, 배포 전에 올린 첨부는 추출 행이 없어(노트는 백필하지 않는다) `NONE` 인데, `wiki` 갈래는 `NONE` 도 `/content` 로 받아 이미지로 돌려준다(이미지가 아니면 Content-Type 검사가 형식 사유로 막는다). 메시지·메일의 `NONE` 은 상태만 돌려준다.
 - **크기**: 정의 14,942 → 14,989 토큰(상한 15,000). `read_file` 설명에 source 별 id 출처를 더하면서 그 설명과 `list_channels` 설명(`discover_channels` 접기)을 압축해 맞췄다. `tool-apps.test.ts` 의 `CROSS_REF_ALLOWED` 는 `read_file` 분을 source 갈래별 출처 도구 표에서 만든다.
@@ -514,7 +515,7 @@ AI 가 `report_agent_work`(`INPUT_REQUIRED` + `message`)로 사람에게 물을 
 
 1. **도메인 접두 id**: 숫자 식별자는 무엇의 id 인지 이름에 드러낸다.
    - 예: `eventId`, `pageId`, `spaceId`, `channelId`, `accountId`, `messageId`, `folderId`, `driveFileId`, `attachmentId`, `externalId`, `commentId`, `notificationId`
-   - **출력도 같은 이름**이다(WP-353): 채널 목록·검색·생성은 `channelId`, 드라이브 폴더 목록·검색·생성·이름변경·휴지통은 `folderId`, 이슈·노트·메시지·메일 첨부는 `attachmentId`(서버의 core file id(메일은 첨부 행 id) — 드라이브 `driveFileId`·채팅 첨부 `fileId` 와 섞이지 않게 이름을 달리했다. 이슈 챗 전용 `read_chat_thread_attachment` 의 `fileId` 는 같은 이슈 첨부를 가리키므로 `read_file` 의 `attachmentId` 와 같은 값이다). 입력 이름과 출력 이름이 어긋나면 모델이 `id` 를 아무 데나 넣는다.
+   - **출력도 같은 이름**이다(WP-353): 채널 목록·검색·생성은 `channelId`, 드라이브 폴더 목록·검색·생성·이름변경·휴지통은 `folderId`, 이슈·노트·메시지·메일·게시글 첨부는 `attachmentId`(서버의 core file id(메일은 첨부 행 id) — 드라이브 `driveFileId`·채팅 첨부 `fileId` 와 섞이지 않게 이름을 달리했다. 이슈 챗 전용 `read_chat_thread_attachment` 의 `fileId` 는 같은 이슈 첨부를 가리키므로 `read_file` 의 `attachmentId` 와 같은 값이다). 입력 이름과 출력 이름이 어긋나면 모델이 `id` 를 아무 데나 넣는다.
    - `messageId` 는 메일(`get_mail`)과 채팅 메시지(`list_thread_replies`)에서 같이 쓴다. 도구 이름이 도메인을 정하므로 설명에 어느 결과의 id 인지 적는다.
    - 맨 이름 `id` 는 입력 파라미터로 쓰지 않는다. 실행기나 서버가 `id` 를 읽는다면 핸들러가 옮겨 담는다. 예: `propose_update_event` 는 `{ id: eventId }` 로 옮긴다.
 2. **같은 것은 같은 이름**: 조회 도구와 쓰기 도구, 표시 위젯이 같은 대상을 같은 이름으로 가리킨다.

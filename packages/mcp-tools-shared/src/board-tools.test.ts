@@ -110,13 +110,24 @@ describe('게시판 도구 (WP-3169)', () => {
     const out = await run('get_board_post', { postId: 31 });
     expect(out.body).toBe('@김민수(minsu) 님과 @(알 수 없는 사용자) 님, 확인해 주세요');
     expect(out).toMatchObject({
-      id: 31, title: '점검 안내', author: { username: 'minsu', name: '김민수' }, attachments: ['일정.pdf'],
+      id: 31, title: '점검 안내', author: { username: 'minsu', name: '김민수' }, attachments: [{ name: '일정.pdf', attachmentId: 900 }],
       mustRead: true, mustReadUntil: '2026-12-31', canConfirm: true, aiDrafted: false, url: 'https://w.example/board/posts/31',
     });
     expect(out).not.toHaveProperty('mentions');
     expect(out).not.toHaveProperty('bodyTruncated');
     expect(client.viewBoardPost).not.toHaveBeenCalled();
     expect(client.confirmBoardPost).not.toHaveBeenCalled();
+  });
+
+  // WP-3450: read_file(source board)이 받는 이름(attachmentId)으로만 첨부를 가리킨다.
+  it('get_board_post 는 첨부를 이름과 attachmentId 로 주고 fileId 는 내보내지 않는다. 첨부가 없으면 필드를 뺀다', async () => {
+    const attached = { fileId: 55, name: '취업규칙.pdf', mimeType: 'application/pdf', sizeBytes: 5 };
+    const some = setup({ getBoardPost: vi.fn().mockResolvedValue({ ...detail, attachments: [attached] }) });
+    const out = await some.run('get_board_post', { postId: 31 });
+    expect(out.attachments).toEqual([{ name: '취업규칙.pdf', attachmentId: 55 }]);
+    expect(JSON.stringify(out)).not.toContain('fileId');
+    const none = setup({ getBoardPost: vi.fn().mockResolvedValue({ ...detail, attachments: [] }) });
+    expect(await none.run('get_board_post', { postId: 31 })).not.toHaveProperty('attachments');
   });
 
   // 필독을 끈 글에도 서버에는 끝 날짜가 남는다 — 지금 필독이 아니면 AI 가 기한으로 읽지 않게 뺀다.

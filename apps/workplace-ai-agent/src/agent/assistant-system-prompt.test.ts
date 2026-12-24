@@ -816,3 +816,32 @@ describe.each(['claude', 'opencode'] as const)('board-agent 라우팅·라벨 (%
     expect(prompt).toMatch(/postId.*boardId|boardId.*postId/);
   });
 });
+
+// WP-3450: 게시글 첨부 — 화면에서 연 파일은 라우터가 직접 읽고, 글 자체는 종전대로 board-agent 에 맡긴다.
+describe.each(['claude', 'opencode'] as const)('게시판 첨부 읽기 (%s)', (runner) => {
+  const prompt = assistantSystemPrompt(runner);
+  const line = (head: string) => prompt.split('\n').find((l) => l.startsWith(head));
+
+  it('첨부 본문 문단에 게시판 식별자가 있다', () => {
+    expect(line('- **첨부·드라이브 파일 본문**')).toContain('{source:"board", postId, attachmentId}');
+  });
+
+  // WP-3450: 일부만 읽고 전체를 읽은 것처럼 답하지 않게 한다.
+  it('이어 읽지 않았거나 truncated 면 일부만 읽었다고 답에 밝힌다', () => {
+    expect(line('- **첨부·드라이브 파일 본문**')).toMatch(/이어 읽지 않았거나 `truncated` 면 일부만 읽었다고 답에 밝히/);
+  });
+
+  it('화면 대상이 source=board 파일이면 내용 질문은 직접 읽고, 글이면 board-agent 에 위임한다', () => {
+    const rule = line('- **게시판**(WP-3169)');
+    expect(rule).toMatch(/`source=board` 파일이고 그 파일 내용을 묻는 질문이면 위임하지 않고 `read_file` 로 직접 읽/);
+    expect(rule).toMatch(/글\(파일 아님\)이면[^\n]*board-agent 에 위임/);
+  });
+
+  // WP-3450: 초안 도구는 board-agent 에만 있어, 첨부로 초안을 쓰는 요청은 식별자를 넘겨 위임한다.
+  it('첨부 파일로 초안을 써 달라면 source·postId·attachmentId 를 적어 board-agent 에 위임한다', () => {
+    expect(line('- **게시판**(WP-3169)')).toMatch(
+      /그 파일로 공지·글 초안[^\n]*`source`·`postId`·`attachmentId`[^\n]*board-agent 에 위임/,
+    );
+    expect(line('- 대상이 파일(첨부 미리 보기)이면')).toMatch(/`source=board`[^\n]*초안[^\n]*위임/);
+  });
+});

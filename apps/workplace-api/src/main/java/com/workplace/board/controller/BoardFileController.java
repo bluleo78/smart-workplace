@@ -5,6 +5,9 @@ import com.workplace.board.dto.PostDetail;
 import com.workplace.board.service.BoardAttachmentService;
 import com.workplace.board.service.BoardFileContent;
 import com.workplace.board.service.BoardImageService;
+import com.workplace.fileai.controller.ViewImageResponses;
+import com.workplace.fileai.dto.ExtractedTextSlice;
+import com.workplace.fileai.service.AttachmentViewService;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +36,7 @@ public class BoardFileController {
 
   private final BoardAttachmentService attachmentService;
   private final BoardImageService imageService;
+  private final AttachmentViewService attachmentView;
 
   /** 첨부로 쓸 파일 임시 업로드(201) — 돌려준 fileId 를 글 저장의 attachmentFileIds 에 담는다. */
   @PostMapping(
@@ -54,6 +58,28 @@ public class BoardFileController {
     return ResponseEntity.ok()
         .headers(headers(file, ContentDisposition.attachment()))
         .body(new FileSystemResource(file.path()));
+  }
+
+  /** 첨부 추출 글자 구간 읽기(WP-3450) — 다른 첨부의 /text 와 같은 응답. limit 상한 32,000자(초과는 줄인다). */
+  @GetMapping("/board-posts/{postId}/attachments/{fileId}/text")
+  public ResponseEntity<ExtractedTextSlice> attachmentText(
+      @AuthenticationPrincipal Long userId,
+      @PathVariable long postId,
+      @PathVariable long fileId,
+      @RequestParam(defaultValue = "0") int offset,
+      @RequestParam(defaultValue = "32000") int limit) {
+    return ResponseEntity.ok(attachmentService.readText(userId, postId, fileId, offset, limit));
+  }
+
+  /** 첨부를 모델 입력용 이미지로 보여 준다(WP-3450) — 형식·쪽 규칙은 {@link AttachmentViewService} 참조. */
+  @GetMapping("/board-posts/{postId}/attachments/{fileId}/view")
+  public ResponseEntity<byte[]> attachmentView(
+      @AuthenticationPrincipal Long userId,
+      @PathVariable long postId,
+      @PathVariable long fileId,
+      @RequestParam(required = false) Integer page) {
+    return ViewImageResponses.of(
+        attachmentView.view(attachmentService.resolveViewFileId(userId, postId, fileId), page));
   }
 
   /** 본문 그림 올리기(201). */

@@ -43,6 +43,7 @@ function mockClient(): AttachmentToolClient {
     readWikiAttachmentText: vi.fn().mockResolvedValue(READY),
     readMessageAttachmentText: vi.fn().mockResolvedValue(READY),
     readMailAttachmentText: vi.fn().mockResolvedValue(READY),
+    readBoardAttachmentText: vi.fn().mockResolvedValue(READY),
     readIssueChatAttachmentText: vi.fn().mockResolvedValue(READY),
     viewIssueAttachment: vi.fn().mockResolvedValue(VIEW),
     viewDriveFile: vi.fn().mockResolvedValue(VIEW),
@@ -50,6 +51,7 @@ function mockClient(): AttachmentToolClient {
     viewMessageAttachment: vi.fn().mockResolvedValue(VIEW),
     viewIssueChatAttachment: vi.fn().mockResolvedValue(VIEW),
     viewMailAttachment: vi.fn().mockResolvedValue(VIEW),
+    viewBoardAttachment: vi.fn().mockResolvedValue(VIEW),
   };
 }
 
@@ -60,7 +62,7 @@ describe('read_file 입력 스키마', () => {
   // 서버 레이어가 inputSchema.shape 를 registerTool 에 넘기므로 superRefine 뒤에도 z.object 여야 한다.
   it('최상위는 z.object 이고 shape 에 source·식별자·범위·pages 가 있다', () => {
     expect(readFileInput).toBeInstanceOf(z.ZodObject);
-    expect(Object.keys(readFileInput.shape).sort()).toEqual(['attachmentId', 'channelId', 'driveFileId', 'issueKey', 'limit', 'messageId', 'offset', 'pageId', 'pages', 'source']);
+    expect(Object.keys(readFileInput.shape).sort()).toEqual(['attachmentId', 'channelId', 'driveFileId', 'issueKey', 'limit', 'messageId', 'offset', 'pageId', 'pages', 'postId', 'source']);
   });
 
   // WP-250: 이미지를 볼 수 없는 모델에는 pages 를 아예 보여 주지 않는다(입력·설명 모두) — 못 쓰는 인자를 부르지 않게.
@@ -85,7 +87,7 @@ describe('read_file 입력 스키마', () => {
     const js = z.toJSONSchema(readFileInput) as { type: string; required: string[]; properties: Record<string, unknown> };
     expect(js.type).toBe('object');
     expect(js.required).toEqual(['source']);
-    expect(js.properties.source).toMatchObject({ enum: ['issue', 'issue_chat', 'drive', 'wiki', 'message', 'mail'] });
+    expect(js.properties.source).toMatchObject({ enum: ['issue', 'issue_chat', 'drive', 'wiki', 'message', 'mail', 'board'] });
   });
 
   it('source 별 필수 필드를 확인하고, 다른 source 의 식별자를 섞으면 거부한다', () => {
@@ -266,6 +268,16 @@ const NEW_SOURCES = [
     image: (c: AttachmentToolClient) => c.viewMailAttachment,
     textArgs: [55],
     imageArgs: [55, undefined],
+    block: JPEG_BLOCK,
+  },
+  // WP-3450: 게시글 첨부도 같은 계약이다.
+  {
+    name: '게시판(board)',
+    args: { source: 'board', postId: 31, attachmentId: 55 },
+    readText: (c: AttachmentToolClient) => c.readBoardAttachmentText,
+    image: (c: AttachmentToolClient) => c.viewBoardAttachment,
+    textArgs: [31, 55],
+    imageArgs: [31, 55, undefined],
     block: JPEG_BLOCK,
   },
 ] as const;
@@ -561,5 +573,53 @@ describe('read_file — 이슈 챗 첨부 (WP-373)', () => {
   it('channelId 를 주거나 messageId 가 없으면 거부한다', () => {
     expect(() => readFileInput.parse({ ...args, channelId: 3 })).toThrow(/channelId 를 주지/);
     expect(() => readFileInput.parse({ source: 'issue_chat', issueKey: 'WP-1', attachmentId: 55 })).toThrow(/messageId/);
+  });
+});
+
+// WP-3450: 게시글 첨부만의 갈래 — 식별자 검사, PDF 쪽 이미지, 추출 상태별 안내.
+describe('read_file — 게시글 첨부 (WP-3450)', () => {
+  const args = { source: 'board', postId: 31, attachmentId: 55 };
+  const run = async (c: AttachmentToolClient, over: Record<string, unknown> = {}) =>
+    JSON.parse(resultText(await readAttachment(c).handler({ ...args, ...over })));
+
+  it.each([
+    ['postId 누락', { source: 'board', attachmentId: 55 }, /postId·attachmentId 가 필요/],
+    ['pageId 섞기', { ...args, pageId: 7 }, /pageId 를 주지/],
+    ['다른 source 에 postId', { source: 'issue', issueKey: 'WP-1', attachmentId: 55, postId: 31 }, /postId 를 주지/],
+  ])('%s: 서버를 부르지 않고 오류', async (_label, input, message) => {
+    const c = mockClient();
+    await expect(readAttachment(c).handler(input)).rejects.toThrow(message);
+    for (const fn of Object.values(c)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('pages: 텍스트 대신 쪽 이미지 — 라벨은 게시글·첨부 번호', async () => {
+    const c = mockClient();
+    const out = (await readAttachment(c).handler({ ...args, pages: [1] })) as McpContent[];
+    expect(c.viewBoardAttachment).toHaveBeenCalledWith(31, 55, 1);
+    expect(c.readBoardAttachmentText).not.toHaveBeenCalled();
+    expect(out[0]).toEqual({ type: 'text', text: expect.stringContaining('게시글(postId 31) 첨부(attachmentId 55)') });
+    expect(out).toContainEqual(JPEG_BLOCK);
+  });
+
+  it('PENDING 은 다시 부르라는 note, 스캔 PDF 는 pages 안내 note', async () => {
+    const c = mockClient();
+    vi.mocked(c.readBoardAttachmentText).mockResolvedValueOnce(slice('PENDING'));
+    expect((await run(c)).note).toContain('다시 호출');
+    vi.mocked(c.readBoardAttachmentText).mockResolvedValueOnce(slice('SKIPPED', { reasonCode: 'SCANNED_PDF', reason: '스캔' }));
+    expect((await run(c)).note).toContain('pages');
+    expect(c.viewBoardAttachment).not.toHaveBeenCalled();
+  });
+
+  // 이 기능 전에 올린 첨부는 백필이 닿을 때까지 사유 없는 NONE 이다 — 「못 읽는 파일」로 답하지 않게 까닭을 note 로 준다.
+  it('NONE 은 이미지로 가정하지 않고 상태와 「아직 준비 전」 note 를 준다', async () => {
+    const c = mockClient();
+    vi.mocked(c.readBoardAttachmentText).mockResolvedValue(slice('NONE'));
+    expect(await run(c)).toMatchObject({ attachmentId: 55, status: 'NONE', note: expect.stringMatching(/아직 준비되지 않았습니다.*pages/) });
+    // 이미지를 볼 수 없는 모델에는 pages 를 권하지 않는다.
+    const textOnly = buildAttachmentTools(c, false).find((t) => t.name === 'read_file')!;
+    const out = JSON.parse(resultText(await textOnly.handler(args)));
+    expect(out.note).toContain('아직 준비되지 않았습니다');
+    expect(out.note).not.toContain('pages');
+    expect(c.viewBoardAttachment).not.toHaveBeenCalled();
   });
 });

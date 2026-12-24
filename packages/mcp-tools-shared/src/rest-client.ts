@@ -970,6 +970,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async readWikiAttachmentText(pageId, fileId, range) {
       return (await http.get(`/wiki/pages/${pageId}/attachments/${fileId}/text`, rangeParams(range))).data;
     },
+    // WP-3450: 게시글 첨부
+    async readBoardAttachmentText(postId, fileId, range) {
+      return (await http.get(`/board-posts/${postId}/attachments/${fileId}/text`, rangeParams(range))).data;
+    },
     async readMessageAttachmentText(channelId, messageId, fileId, range) {
       return (await http.get(`/messaging/channels/${channelId}/messages/${messageId}/attachments/${fileId}/text`, rangeParams(range))).data;
     },
@@ -989,6 +993,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     },
     async viewWikiAttachment(pageId, fileId, page) {
       return getBytes(http, viewUrl(`/wiki/pages/${pageId}/attachments/${fileId}`, page));
+    },
+    async viewBoardAttachment(postId, fileId, page) {
+      return getBytes(http, viewUrl(`/board-posts/${postId}/attachments/${fileId}`, page));
     },
     async viewMessageAttachment(channelId, messageId, fileId, page) {
       return getBytes(http, viewUrl(`/messaging/channels/${channelId}/messages/${messageId}/attachments/${fileId}`, page));

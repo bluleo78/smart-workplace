@@ -56,6 +56,7 @@ const ATTACHMENT_SOURCE_REFS: Record<string, string[]> = {
   wiki: [],
   messaging: ['list_channel_messages', 'list_thread_replies'],
   mail: ['get_mail'],
+  board: ['get_board_post'], // WP-3450
 };
 
 function readAttachmentCrossRefs(): Record<string, string> {
@@ -78,7 +79,7 @@ const CROSS_REF_ALLOWED: Record<string, string> = {
   'import_attachment_to_drive@drive -> list_channel_messages': '채팅 첨부 갈래의 id 출처(이슈 첨부 갈래에는 불필요)',
   // WP-1400: 메일 첨부 갈래(mailAttachmentId)의 id 출처 — 이슈·채팅 첨부 갈래에는 불필요.
   'import_attachment_to_drive@drive -> get_mail': '메일 첨부 갈래의 id 출처(이슈·채팅 첨부 갈래에는 불필요)',
-  // 첨부 읽기는 source 다섯 갈래(WP-358) — 각 갈래의 id 출처를 모두 적었을 뿐, 한 앱만 골라도 자기 갈래는 닫힌다. 도구가 속한 앱마다 다른 갈래의 출처를 나열한다.
+  // 첨부 읽기는 source 갈래가 여럿(WP-358·WP-3450) — 각 갈래의 id 출처를 모두 적었을 뿐, 한 앱만 골라도 자기 갈래는 닫힌다. 도구가 속한 앱마다 다른 갈래의 출처를 나열한다.
   ...readAttachmentCrossRefs(),
   // WP-2228: project 앱의 upload_file 은 workflow fileId 경로(content 모드)용이다 — source 갈래 설명이 read_file 과 같은 식별자라고 가리킬 뿐, project 앱에서는 쓰지 않는다.
   'upload_file@project -> read_file': 'source(첨부 복사) 갈래의 식별자 안내 — project 앱은 content 모드만 쓴다',

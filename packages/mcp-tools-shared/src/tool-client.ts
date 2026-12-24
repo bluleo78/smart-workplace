@@ -754,7 +754,7 @@ export interface BoardPage {
 export interface BoardPostDetailRow extends Omit<BoardPostListRow, 'summary'> {
   body: string;
   mentions: unknown[];
-  attachments: { name: string }[];
+  attachments: { fileId: number; name: string }[];
   updatedAt: string;
   edited: boolean;
   mustReadUntil?: string | null;
@@ -1213,6 +1213,8 @@ export interface AttachmentToolClient {
   readWikiAttachmentText(pageId: number, fileId: number, range: TextRange): Promise<ExtractedTextSlice>;
   /** GET /messaging/channels/{id}/messages/{msgId}/attachments/{fileId}/text(WP-358) — 채널 멤버만(비멤버 403). */
   readMessageAttachmentText(channelId: number, messageId: number, fileId: number, range: TextRange): Promise<ExtractedTextSlice>;
+  /** GET /board-posts/{postId}/attachments/{fileId}/text(WP-3450) — 게시판을 읽을 수 있어야 한다(아니면 403, 그 글의 첨부가 아니면 404). */
+  readBoardAttachmentText(postId: number, fileId: number, range: TextRange): Promise<ExtractedTextSlice>;
   /** GET /mail/attachments/{attachmentId}/text(WP-358) — 본인 소유 첨부만(아니면 404). 응답 fileId 는 요청한 attachmentId 다. 첫 호출은 PENDING. */
   readMailAttachmentText(attachmentId: number, range: TextRange): Promise<ExtractedTextSlice>;
   /** 이슈 챗 첨부 텍스트(WP-373) — 스레드 id 는 이슈 키로 구한다. GET /chat/threads/{id}/attachments/{fileId}/text. */
@@ -1227,6 +1229,8 @@ export interface AttachmentToolClient {
   viewWikiAttachment(pageId: number, fileId: number, page?: number): Promise<FileBytes>;
   /** GET /messaging/channels/{id}/messages/{msgId}/attachments/{fileId}/view[?page=N]. */
   viewMessageAttachment(channelId: number, messageId: number, fileId: number, page?: number): Promise<FileBytes>;
+  /** GET /board-posts/{postId}/attachments/{fileId}/view[?page=N](WP-3450). */
+  viewBoardAttachment(postId: number, fileId: number, page?: number): Promise<FileBytes>;
   /** 이슈 챗 첨부(WP-373) — 스레드 id 는 이슈 키로 구한다. GET /chat/threads/{id}/attachments/{fileId}/view[?page=N]. */
   viewIssueChatAttachment(issueKey: string, fileId: number, page?: number): Promise<FileBytes>;
   /** 메일 첨부(WP-388) — 본인 소유만(아니면 404). 서버가 요청마다 원본을 받아 그린다. GET /mail/attachments/{attachmentId}/view[?page=N]. */
