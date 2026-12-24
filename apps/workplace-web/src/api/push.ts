@@ -3,10 +3,11 @@
 import type { PushConfig } from '../types/push'
 import { client } from './client'
 
+// signal 은 로그아웃이 나가 있는 요청을 끊는 데 쓴다 (WP-3461).
 export const pushApi = {
-  config: () => client.get<PushConfig>('/push/config').then((r) => r.data),
-  subscribe: (json: PushSubscriptionJSON) =>
-    client.post<void>('/push/subscriptions', { endpoint: json.endpoint, keys: json.keys }).then(() => undefined),
-  unsubscribe: (endpoint: string) =>
-    client.delete<void>('/push/subscriptions', { data: { endpoint } }).then(() => undefined),
+  config: (signal?: AbortSignal) => client.get<PushConfig>('/push/config', { signal }).then((r) => r.data),
+  subscribe: (json: PushSubscriptionJSON, signal?: AbortSignal) =>
+    client.post<void>('/push/subscriptions', { endpoint: json.endpoint, keys: json.keys }, { signal }).then(() => undefined),
+  unsubscribe: (endpoint: string, signal?: AbortSignal) =>
+    client.delete<void>('/push/subscriptions', { data: { endpoint }, signal }).then(() => undefined),
 }

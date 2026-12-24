@@ -111,7 +111,7 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
 
   @Test
   void selectTenant_keepsAmrInIssuedTokens() {
-    var token = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
+    var token = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
     assertThat(jwt.getAuthMethodFromToken(token.accessToken())).isEqualTo("sso");
     assertThat(jwt.getAuthMethodFromToken(token.refreshToken())).isEqualTo("sso");
   }
@@ -122,8 +122,8 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
    */
   @Test
   void refresh_afterSsoDisabled_ssoSessionMovesToRemainingSsoTenant() {
-    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
-    var pw = authService.selectTenant(userId, ssoA, null);
+    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
+    var pw = authService.selectTenant(userId, ssoA, null, null);
     dsl.update(TENANT).set(TENANT.SSO_ENABLED, false).where(TENANT.ID.eq(ssoA)).execute();
 
     var ssoRotated = authService.refresh(sso.refreshToken());
@@ -138,7 +138,7 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
   /** SSO 켜진 워크스페이스가 하나도 남지 않으면 SSO 세션은 tenant-less 로 발급된다(예외로 끊지 않는다). */
   @Test
   void refresh_afterSsoDisabledEverywhere_ssoSessionGoesTenantless() {
-    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
+    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
     dsl.update(TENANT).set(TENANT.SSO_ENABLED, false).where(TENANT.ID.in(ssoA, ssoB)).execute();
 
     var ssoRotated = authService.refresh(sso.refreshToken());
@@ -153,8 +153,8 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
    */
   @Test
   void refresh_afterTenantDeleted_ssoSessionFallsBackToRemainingSsoTenant() {
-    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
-    var pw = authService.selectTenant(userId, ssoA, null);
+    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
+    var pw = authService.selectTenant(userId, ssoA, null, null);
     dsl.update(TENANT).set(TENANT.STATUS, "DELETED").where(TENANT.ID.eq(ssoA)).execute();
 
     var ssoRotated = authService.refresh(sso.refreshToken());
@@ -174,8 +174,8 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
    */
   @Test
   void refresh_afterTenantDeleted_ssoSessionGoesTenantlessWhenOnlySsoDisabledTenantRemains() {
-    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
-    var pw = authService.selectTenant(userId, ssoA, null);
+    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
+    var pw = authService.selectTenant(userId, ssoA, null, null);
     dsl.update(TENANT).set(TENANT.STATUS, "DELETED").where(TENANT.ID.in(ssoA, ssoB)).execute();
 
     var ssoRotated = authService.refresh(sso.refreshToken());
@@ -190,7 +190,7 @@ class SsoSessionConstraintTest extends SsoIntegrationTestBase {
 
   @Test
   void refresh_rotatesAndKeepsAmr() {
-    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO);
+    var sso = authService.selectTenant(userId, ssoA, AuthDetails.SSO, null);
     var rotated = authService.refresh(sso.refreshToken());
     assertThat(jwt.getAuthMethodFromToken(rotated.refreshToken())).isEqualTo("sso");
   }

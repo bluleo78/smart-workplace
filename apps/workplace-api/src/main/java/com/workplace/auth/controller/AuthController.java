@@ -2,6 +2,7 @@ package com.workplace.auth.controller;
 
 import com.workplace.auth.dto.LoginRequest;
 import com.workplace.auth.dto.LoginResponse;
+import com.workplace.auth.dto.LogoutRequest;
 import com.workplace.auth.dto.SelectTenantRequest;
 import com.workplace.auth.dto.SignupAvailableResponse;
 import com.workplace.auth.dto.SignupRequest;
@@ -95,7 +96,11 @@ public class AuthController {
     // 2단계: tenant-less(또는 기존) access 토큰으로 인증된 사용자가 활성 테넌트를 선택/전환
     Long userId = (Long) authentication.getPrincipal();
     TokenResponse token =
-        authService.selectTenant(userId, request.tenantId(), requireBrowserSession(authentication));
+        authService.selectTenant(
+            userId,
+            request.tenantId(),
+            requireBrowserSession(authentication),
+            AuthDetails.sessionIdOf(authentication));
     addRefreshTokenCookie(response, token.refreshToken());
     TokenResponse body =
         new TokenResponse(token.accessToken(), null, token.tokenType(), token.expiresIn());
@@ -137,14 +142,22 @@ public class AuthController {
     return ResponseEntity.ok(body);
   }
 
-  /** 로그아웃 — 이 기기의 refresh 쿠키(경로 /api/v1/auth 라 함께 실려 온다)로 이 세션만 끊는다(WP-627). */
+  /**
+   * 로그아웃 — access 토큰의 세션과 이 기기의 refresh 쿠키(경로 /api/v1/auth 라 함께 실려 온다)의 세션만 끊는다(WP-627, WP-3461).
+   * 선택 본문의 pushEndpoint 가 있으면 이 기기의 푸시 등록도 지운다(WP-3461).
+   */
   @PostMapping("/logout")
   public ResponseEntity<Void> logout(
       Authentication authentication,
       @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken,
+      @RequestBody(required = false) LogoutRequest request,
       HttpServletResponse response) {
     Long userId = (Long) authentication.getPrincipal();
-    authService.logout(userId, refreshToken);
+    authService.logout(
+        userId,
+        AuthDetails.sessionIdOf(authentication),
+        refreshToken,
+        request == null ? null : request.pushEndpoint());
     clearRefreshTokenCookie(response);
     return ResponseEntity.noContent().build();
   }

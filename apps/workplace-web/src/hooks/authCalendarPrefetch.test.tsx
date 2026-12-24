@@ -22,7 +22,7 @@ vi.mock('@/api/auth', () => ({
   authApi: { login: vi.fn(), logout: vi.fn(), refresh: vi.fn(), memberships: vi.fn(), selectTenant: vi.fn(), signup: vi.fn() },
 }))
 vi.mock('@/api/users', () => ({ usersApi: { getMe: vi.fn() } }))
-vi.mock('@/lib/push/subscription', () => ({ clearPushOnLogout: vi.fn() }))
+vi.mock('@/lib/push/subscription', () => ({ beginPushLogout: vi.fn() }))
 // 미리 요청 목은 평범한 함수로 감싼다 — vi.fn 은 돌려준 promise 에 자기 처리기를 붙여 처리 안 된 reject 판정을 가린다.
 // 호출 기록·기본 반환값은 spy(vi.fn)가 맡고, plainImpl 이 있으면 그 반환값을 vitest 가 건드리지 않고 그대로 돌려준다.
 const prefetchMock = vi.hoisted(() => ({

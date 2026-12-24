@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
 import { onIdentityChange } from '../lib/auth/identityChange'
-import { PUSH_LOGOUT_KEY, syncPushOnLogin } from '../lib/push/subscription'
+import { abortPushRequests, PUSH_LOGOUT_KEY, syncPushOnLogin } from '../lib/push/subscription'
 import { pushKeys } from './queries/usePush'
 
 /** 실패 뒤 다시 시도하기까지의 대기 — 마지막 간격은 성공할 때까지 반복한다 (WP-3359). */
@@ -44,9 +44,11 @@ export function usePushSyncOnLogin(userId: number | undefined): void {
       cancelled = true
       window.clearTimeout(timer)
     }
-    // 다른 탭에서 로그아웃하면 이 탭의 토큰이 남아 있어도 다시 등록하지 않는다 (WP-3359).
+    // 다른 탭에서 로그아웃하면 이 탭의 토큰이 남아 있어도 다시 등록하지 않고(WP-3359), 나가 있는 등록도 끊는다(WP-3461).
     const onStorage = (e: StorageEvent) => {
-      if (e.key === PUSH_LOGOUT_KEY) stop()
+      if (e.key !== PUSH_LOGOUT_KEY) return
+      stop()
+      abortPushRequests()
     }
 
     // 로그아웃은 서버 매핑을 지운 뒤에야 user 를 비운다 — 그 사이의 다시 시도가 등록을 되살리지 않게 시작하는 즉시 멈춘다 (WP-3359).

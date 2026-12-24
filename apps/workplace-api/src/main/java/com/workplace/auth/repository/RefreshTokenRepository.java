@@ -17,6 +17,9 @@ public class RefreshTokenRepository {
 
   private static final Field<UUID> FAMILY_ID = field("family_id", UUID.class);
 
+  /** 로그인 세션(family) advisory lock 의 classId(WP-3461). */
+  private static final int SESSION_LOCK_CLASS = 3461;
+
   private final DSLContext dsl;
 
   /** 토큰 재사용/grace 판단에 필요한 정보. familyId 는 이 토큰이 속한 family. */
@@ -83,6 +86,15 @@ public class RefreshTokenRepository {
                     r.get(REFRESH_TOKEN.REVOKED),
                     r.get(REFRESH_TOKEN.REVOKED_AT),
                     r.get(FAMILY_ID)));
+  }
+
+  /**
+   * 이 세션(family)을 트랜잭션 끝까지 잠근다(WP-3461). 푸시 등록·삭제·로그아웃·갱신·워크스페이스 선택이 잡아 차례로 돈다 — 등록이 끝난 세션을 산 것으로
+   * 보거나, 갱신이 넣은 새 행이 로그아웃의 폐기를 빠져나가지 않게. 행을 고치기 전에 잡는다. 행 잠금은 동시에 생긴 새 행을 막지 못해 쓰지 않는다.
+   */
+  public void lockFamily(UUID familyId) {
+    dsl.execute(
+        "SELECT pg_advisory_xact_lock(?, hashtext(?))", SESSION_LOCK_CLASS, familyId.toString());
   }
 
   /** family 안에 아직 살아있는(폐기되지 않고 만료되지 않은) 토큰이 있는지 — grace period 적용의 필수 조건(#grace-period). */

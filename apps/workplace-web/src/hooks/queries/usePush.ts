@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { pushApi } from '../../api/push'
 import { handleApiError } from '../../lib/api-error'
-import { currentSubscription, disablePush, enablePush } from '../../lib/push/subscription'
+import { currentSubscription, disablePush, enablePush, PUSH_ABORTED } from '../../lib/push/subscription'
 import { writeStored } from '../../lib/storageWithFallback'
 
 export const pushKeys = {
@@ -21,7 +21,8 @@ export const pushKeys = {
 export const PUSH_ENABLE_ATTEMPT_KEY = 'pushPromptEnableAttempted'
 
 export function usePushConfig() {
-  return useQuery({ queryKey: pushKeys.config, queryFn: pushApi.config, staleTime: 5 * 60_000 })
+  // React Query 가 넘기는 인자가 signal 자리에 들어가지 않게 감싼다 (WP-3461).
+  return useQuery({ queryKey: pushKeys.config, queryFn: () => pushApi.config(), staleTime: 5 * 60_000 })
 }
 
 /** 이 기기 구독 여부(브라우저 기준). */
@@ -55,6 +56,8 @@ export function useEnablePush({ successToast = true }: { successToast?: boolean 
       // 요청 창을 그냥 닫아 default 로 남은 경우는 안내 없이 다시 누를 수 있다.
       // 두 경우 모두 조용히 끝낸다 — DENIED 는 배너 안내, DISMISSED(창 닫기)는 토스트·안내 없이 토글만 꺼진 채 (WP-2614).
       if (e instanceof Error && (e.message === 'PERMISSION_DENIED' || e.message === 'PERMISSION_DISMISSED')) return
+      // 로그아웃이 끊은 켜기는 실패가 아니다 (WP-3461).
+      if (e instanceof Error && e.message === PUSH_ABORTED) return
       handleApiError(e, '알림을 켜지 못했습니다')
     },
   })

@@ -117,7 +117,7 @@ class MembershipSuspendTest extends IntegrationTestBase {
     membershipRepository.create(u.id(), tenantB, "ACTIVE");
     // 정지 전 T_A 세션의 refresh 토큰 — 정지 후 이 토큰으로 갱신하면 T_A 를 계속 쓰면 안 된다.
     String refreshA =
-        authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD).refreshToken();
+        authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD, null).refreshToken();
 
     useTenant(tenantA);
     userService.setUserActive(u.id(), false, null);
@@ -134,10 +134,10 @@ class MembershipSuspendTest extends IntegrationTestBase {
 
     // T_B 선택·갱신은 정상, T_A 선택은 거부.
     String refreshB =
-        authService.selectTenant(u.id(), tenantB, AuthDetails.PASSWORD).refreshToken();
+        authService.selectTenant(u.id(), tenantB, AuthDetails.PASSWORD, null).refreshToken();
     assertThat(jwtTokenProvider.getTenantIdFromToken(authService.refresh(refreshB).accessToken()))
         .isEqualTo(tenantB);
-    assertThatThrownBy(() -> authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD))
+    assertThatThrownBy(() -> authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD, null))
         .isInstanceOf(TenantAccessDeniedException.class);
 
     // 정지 전 T_A refresh 토큰은 T_A 로 재발급되지 않는다 — 로그인과 같은 규칙으로 남은 T_B 로 다시 고른다(WP-341 설계).
@@ -150,7 +150,7 @@ class MembershipSuspendTest extends IntegrationTestBase {
     userService.setUserActive(u.id(), true, null);
     assertThat(membershipStatus(u.id(), tenantA)).isEqualTo("ACTIVE");
     assertThat(userService.getUserById(u.id()).isActive()).isTrue();
-    assertThat(authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD).accessToken())
+    assertThat(authService.selectTenant(u.id(), tenantA, AuthDetails.PASSWORD, null).accessToken())
         .isNotBlank();
   }
 

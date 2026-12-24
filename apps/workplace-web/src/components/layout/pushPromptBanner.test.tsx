@@ -21,6 +21,7 @@ vi.mock('@/lib/push/subscription', () => ({
   requestPushPermission: vi.fn(async () => 'default'),
   enablePush: vi.fn(),
   disablePush: vi.fn(),
+  PUSH_ABORTED: 'PUSH_ABORTED',
 }))
 
 const handlers = [http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: true, vapidPublicKey: 'BKEY' }))]

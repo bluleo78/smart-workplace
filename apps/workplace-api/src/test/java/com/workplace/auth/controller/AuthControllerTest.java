@@ -214,6 +214,8 @@ class AuthControllerTest extends WebMvcSliceTestBase {
   void logout_returnsNoContent() throws Exception {
     when(jwtTokenProvider.validateAccessToken("valid-token")).thenReturn(true);
     when(jwtTokenProvider.getUserIdFromToken("valid-token")).thenReturn(1L);
+    java.util.UUID sessionId = java.util.UUID.randomUUID();
+    when(jwtTokenProvider.getSessionIdFromToken("valid-token")).thenReturn(sessionId);
 
     mockMvc
         .perform(
@@ -224,8 +226,25 @@ class AuthControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isNoContent())
         .andExpect(header().exists("Set-Cookie"));
 
-    // 이 기기의 refresh 쿠키를 넘겨 그 세션만 끊는다(WP-627).
-    verify(authService).logout(1L, "rt-this-device");
+    // 토큰의 세션과 이 기기의 refresh 쿠키를 넘겨 그 세션만 끊는다(WP-627, WP-3461).
+    verify(authService).logout(1L, sessionId, "rt-this-device", null);
+  }
+
+  /** 본문의 pushEndpoint 는 서비스로 넘어가 이 기기의 푸시 등록을 지우는 데 쓰인다(WP-3461). */
+  @Test
+  void logout_passesPushEndpoint() throws Exception {
+    when(jwtTokenProvider.validateAccessToken("valid-token")).thenReturn(true);
+    when(jwtTokenProvider.getUserIdFromToken("valid-token")).thenReturn(1L);
+
+    mockMvc
+        .perform(
+            post("/api/v1/auth/logout")
+                .header("Authorization", "Bearer valid-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"pushEndpoint\":\"https://203.0.113.10/push/a\"}"))
+        .andExpect(status().isNoContent());
+
+    verify(authService).logout(1L, null, null, "https://203.0.113.10/push/a");
   }
 
   /**

@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 
 import { markTenantChanged, readActiveTenant, tenantChangedSince } from '@/lib/activeTenant';
 import { isTransientRequestError } from '@/lib/api-error';
@@ -122,6 +122,8 @@ let isRefreshing = false;
 let failedQueue: Array<{
   resolve: (token: string) => void;
   reject: (error: unknown) => void;
+  // 대기 요청의 끊기 신호 — 갱신이 거절됐을 때 아직 기다리는 요청이 있는지 가린다(WP-3461).
+  signal?: InternalAxiosRequestConfig['signal'];
 }> = [];
 
 const MAX_QUEUE_SIZE = 100;
@@ -145,6 +147,8 @@ client.interceptors.response.use(
     if (error.response?.status === 401 && !originalRequest._retry) {
       // 테넌트 변경 리로드 대기 중이면 refresh 를 다시 하지 않고 결과를 미룬다(새 토큰 설치·재시도·에러 UI 없음).
       if (tenantReloadPending) return pendingForever();
+      // 이미 끊긴 요청(로그아웃이 끊은 푸시 요청 등)의 늦은 401 은 갱신·재시도·로그인 이동 없이 끝낸다(WP-3461).
+      if (originalRequest.signal?.aborted) return Promise.reject(error);
       // /auth/login 또는 /auth/refresh 요청의 401은 토큰 갱신 시도 없이 그대로 reject
       // — 로그인 시도 실패 시 무한 refresh 루프와 강제 리다이렉트를 방지하기 위함
       const url = originalRequest.url ?? '';
@@ -157,7 +161,7 @@ client.interceptors.response.use(
           return Promise.reject(new Error('Too many queued requests'));
         }
         return new Promise<string>((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
+          failedQueue.push({ resolve, reject, signal: originalRequest.signal });
         }).then((token) => {
           // 대기 중 다른 경로가 테넌트 변경 리로드를 시작했으면 재시도하지 않는다.
           if (tenantReloadPending) return pendingForever();
@@ -183,14 +187,19 @@ client.interceptors.response.use(
         }
         // 일시 실패면 refresh 의 오류로, 거절이면 원래 401 로 — 원래 요청과 대기 요청이 같은 값으로 실패한다.
         const failure = result.outcome === 'error' ? result.error : error;
+        // 결과를 기다리는 요청이 하나라도 남았는가 — 끊긴 요청이 갱신을 시작했어도 대기열의 살아 있는 요청(React Query 도 signal 을 넘긴다)은
+        // 로그인 화면이 필요하다. processQueue 가 대기열을 비우기 전에 판정한다(WP-3461).
+        const stillAwaited = [originalRequest, ...failedQueue].some((r) => !r.signal?.aborted);
         processQueue(failure, null);
         // 일시 실패(배포 중 502·서버 500·네트워크) — refresh 쿠키는 살아 있을 수 있어 세션을 지우거나 로그인으로 보내지 않는다(WP-859).
         // 이 요청만 refresh 의 오류(5xx·네트워크)로 실패시켜 — 원래 401 로 돌리면 호출부가 만료로 오판한다 — 화면이 오류를 보이고,
         // 다음 요청의 401 이 다시 refresh 를 시도한다.
         if (result.outcome === 'error') return Promise.reject(failure);
-        // 거절(401·403 — 만료·폐기·정지) — 세션을 정리하고 로그인으로.
-        localStorage.removeItem(AUTH_FLAG_KEY);
-        window.location.href = '/login';
+        // 거절(401·403 — 만료·폐기·정지) — 세션을 정리하고 로그인으로. 기다리던 요청이 모두 끊겼으면 화면은 그대로 둔다(WP-3461).
+        if (stillAwaited) {
+          localStorage.removeItem(AUTH_FLAG_KEY);
+          window.location.href = '/login';
+        }
         return Promise.reject(error);
       } finally {
         isRefreshing = false;
