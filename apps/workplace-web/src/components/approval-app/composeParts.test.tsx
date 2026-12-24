@@ -9,10 +9,12 @@ import { describe, expect, test, vi } from 'vitest'
 import { ComposeAttachments } from '@/components/approval-app/ApprovalAttachments'
 import { ApprovalFieldInputs } from '@/components/approval-app/ApprovalFieldInputs'
 import { ApprovalStepRows } from '@/components/approval-app/ApprovalStepRows'
+import { ComposeDeptField } from '@/components/approval-app/ComposeDeptField'
 import { ComposeLinePanel } from '@/components/approval-app/ComposeLinePanel'
 import { useDefaultLine } from '@/hooks/queries/useApprovalCompose'
 import { useAttachmentDraft } from '@/hooks/useAttachmentDraft'
 import type { ComposeStep, FieldInput, FieldInputs } from '@/lib/approval/compose'
+import { ATTACHMENT_LIMIT_TEXT, oversizeFileMessage } from '@/lib/attachmentLimits'
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
 import { formatFileSize } from '@/lib/formatters'
 import { ApprovalDocumentPage } from '@/pages/approval/ApprovalDocumentPage'
@@ -197,20 +199,14 @@ describe('결재선 단계 편집', () => {
 })
 
 /** 새 기안 화면이 할 일을 흉내낸다 — 손대기 전에는 기본 결재선, 손댄 뒤에는 자기 결재선. */
-function Panel({ onDeptChange = () => {}, error }: { onDeptChange?: (id: number) => void; error?: string }) {
-  const [deptId, setDeptId] = useState<number | null>(null)
+function Panel({ error }: { error?: string }) {
   const [own, setOwn] = useState<ComposeStep[] | null>(null)
-  const suggestion = useDefaultLine(1, deptId)
+  const suggestion = useDefaultLine(1, null)
   return (
     <ComposeLinePanel
       suggestion={suggestion}
       steps={own ?? suggestion.data?.steps ?? []}
       customized={own != null}
-      deptId={deptId}
-      onDeptChange={(id) => {
-        onDeptChange(id)
-        setDeptId(id)
-      }}
       onStepsChange={setOwn}
       onReset={() => setOwn(null)}
       drafterId={1}
@@ -219,82 +215,132 @@ function Panel({ onDeptChange = () => {}, error }: { onDeptChange?: (id: number)
   )
 }
 
+/** 기안 부서 칸 — 고른 부서로 기본 결재선을 다시 부른다. */
+function Dept({ onDeptChange = () => {} }: { onDeptChange?: (id: number) => void }) {
+  const [deptId, setDeptId] = useState<number | null>(null)
+  const suggestion = useDefaultLine(1, deptId)
+  return (
+    <ComposeDeptField
+      suggestion={suggestion}
+      deptId={deptId}
+      onDeptChange={(id) => {
+        onDeptChange(id)
+        setDeptId(id)
+      }}
+    />
+  )
+}
+
 const LINE = '/api/v1/approval/forms/1/default-line'
-const lineItems = () => within(screen.getByRole('list', { name: '결재선 단계' })).getAllByRole('listitem').map((li) => li.textContent)
+const lineItems = () =>
+  within(screen.getByRole('list', { name: '결재선 단계' }))
+    .getAllByRole('listitem')
+    .map((li) =>
+      ['[data-part="number"]', '[data-part="name"]', '[data-slot="badge"]'].map((s) => li.querySelector(s)?.textContent).join(' '),
+    )
 
 describe('결재선 패널', () => {
-  test('기본 결재선을 보이고 바꾸기 → 완료, 기본 결재선으로 되돌린다', async () => {
+  test('기본 결재선을 보이고 편집 → 완료, 기본 결재선으로 되돌린다', async () => {
     const { user } = renderScreen(<Panel />, { handlers: [members, http.get(LINE, () => HttpResponse.json(createDefaultLine()))] })
     expect(await screen.findByRole('list', { name: '결재선 단계' })).toBeInTheDocument()
-    expect(lineItems()).toEqual(['결재박결재'])
-    expect(screen.getByText('양식 기본 결재선(조직도 기준)')).toBeInTheDocument()
-    // 부서가 하나면 이름만.
-    expect(screen.getByText('경영지원팀')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: '기안 부서' })).not.toBeInTheDocument()
+    expect(lineItems()).toEqual(['1 박결재 결재'])
+    expect(screen.getByText('조직도 기준 기본 결재선')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '기본 결재선으로' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await user.click(screen.getByRole('button', { name: '편집' }))
     await user.selectOptions(screen.getByLabelText('1번째 단계 종류'), 'AGREEMENT')
     await user.click(screen.getByRole('button', { name: '완료' }))
-    expect(lineItems()).toEqual(['합의박결재'])
-    expect(screen.queryByText('양식 기본 결재선(조직도 기준)')).not.toBeInTheDocument()
+    expect(lineItems()).toEqual(['1 박결재 합의'])
+    expect(screen.queryByText('조직도 기준 기본 결재선')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '기본 결재선으로' }))
-    expect(lineItems()).toEqual(['결재박결재'])
+    expect(lineItems()).toEqual(['1 박결재 결재'])
   })
 
-  test('실패하면 다시 시도가 다시 부른다', async () => {
+  test('실패하면 「편집」이 보이고 다시 시도가 다시 부른다', async () => {
     let calls = 0
     const { user } = renderScreen(<Panel />, {
       handlers: [http.get(LINE, () => (++calls === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(createDefaultLine())))],
     })
     expect(await screen.findByText('기본 결재선을 불러오지 못했습니다')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '편집' })).toBeInTheDocument()
+    expect(screen.queryByText('결재자가 없습니다')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(await screen.findByText('박결재')).toBeInTheDocument()
     expect(calls).toBe(2)
   })
 
-  test('부서가 둘이면 고를 수 있고 바꾸면 onDeptChange, 받는 동안에도 선택은 남는다', async () => {
-    const onDeptChange = vi.fn()
-    const departments = [{ id: 10, name: '경영지원팀' }, { id: 20, name: '개발팀' }]
-    const requested: (string | null)[] = []
-    const { user } = renderScreen(<Panel onDeptChange={onDeptChange} />, {
-      handlers: [
-        http.get(LINE, ({ request }) => {
-          const dept = new URL(request.url).searchParams.get('deptId')
-          requested.push(dept)
-          return HttpResponse.json(createDefaultLine({ departments, departmentId: Number(dept ?? 10), steps: [] }))
-        }),
-      ],
-    })
-    const select = await screen.findByRole('combobox', { name: '기안 부서' })
-    expect(select).toHaveValue('10')
-    expect(screen.getByText('결재자를 지정해 주세요')).toBeInTheDocument()
-    await user.selectOptions(select, '20')
-    expect(onDeptChange).toHaveBeenCalledWith(20)
-    expect(screen.getByRole('combobox', { name: '기안 부서' })).toBe(select)
-    await waitFor(() => expect(requested).toEqual([null, '20']))
-    expect(select).toHaveValue('20')
-  })
-
-  test('받는 중에는 스켈레톤이고 바꾸기가 없다, 부서가 없으면 숨긴다', async () => {
+  test('받는 중에는 스켈레톤이고 편집이 없다, 비었으면 「결재자 추가」만 있다', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
     renderScreen(<Panel error="결재자를 지정해 주세요" />, {
       handlers: [
         http.get(LINE, async () => {
           await gate
-          return HttpResponse.json(createDefaultLine({ departments: [], departmentId: null, steps: [] }))
+          return HttpResponse.json(createDefaultLine({ steps: [] }))
         }),
       ],
     })
     expect(screen.getByRole('status', { name: '기본 결재선을 불러오는 중' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '바꾸기' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '편집' })).not.toBeInTheDocument()
+    expect(screen.queryByText('결재자가 없습니다')).not.toBeInTheDocument()
     release()
-    expect(await screen.findByRole('button', { name: '바꾸기' })).toBeInTheDocument()
-    // 오류가 빈 안내와 같은 문구면 한 번만 보인다.
+    expect(await screen.findByRole('button', { name: '결재자 추가' })).toBeInTheDocument()
+    expect(screen.getByText('결재자가 없습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '편집' })).not.toBeInTheDocument()
     expect(screen.getAllByText('결재자를 지정해 주세요')).toHaveLength(1)
     expect(screen.getByRole('alert')).toHaveTextContent('결재자를 지정해 주세요')
+  })
+})
+
+describe('기안 부서', () => {
+  const departments = [{ id: 10, name: '경영지원팀' }, { id: 20, name: '개발팀' }]
+
+  test('부서가 하나면 글자, 없으면 「기안 부서」가 없다', async () => {
+    const one = renderScreen(<Dept />, { handlers: [http.get(LINE, () => HttpResponse.json(createDefaultLine()))] })
+    expect(await screen.findByText('경영지원팀')).toBeInTheDocument()
+    expect(screen.getByText('기안 부서')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: '기안 부서' })).not.toBeInTheDocument()
+    one.unmount()
+
+    let answered = false
+    renderScreen(<Dept />, {
+      handlers: [
+        http.get(LINE, () => {
+          answered = true
+          return HttpResponse.json(createDefaultLine({ departments: [], departmentId: null }))
+        }),
+      ],
+    })
+    await waitFor(() => expect(answered).toBe(true))
+    await waitFor(() => expect(screen.queryByTestId('approval-dept-skeleton')).not.toBeInTheDocument())
     expect(screen.queryByText('기안 부서')).not.toBeInTheDocument()
+  })
+
+  test('처음 불러오는 동안은 자리를 잡아 둔다', () => {
+    renderScreen(<Dept />, { handlers: [http.get(LINE, () => new Promise<never>(() => {}))] })
+    expect(screen.getByTestId('approval-dept-skeleton')).toBeInTheDocument()
+  })
+
+  test('부서가 둘이면 고를 수 있고 바꾸면 onDeptChange, 받는 동안에도 선택은 남는다', async () => {
+    const onDeptChange = vi.fn()
+    const requested: (string | null)[] = []
+    const { user } = renderScreen(<Dept onDeptChange={onDeptChange} />, {
+      handlers: [
+        http.get(LINE, ({ request }) => {
+          const dept = new URL(request.url).searchParams.get('deptId')
+          requested.push(dept)
+          return HttpResponse.json(createDefaultLine({ departments, departmentId: Number(dept ?? 10) }))
+        }),
+      ],
+    })
+    const select = await screen.findByRole('combobox', { name: '기안 부서' })
+    expect(select).toHaveTextContent('경영지원팀')
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: '개발팀' }))
+    expect(onDeptChange).toHaveBeenCalledWith(20)
+    expect(screen.getByRole('combobox', { name: '기안 부서' })).toBe(select)
+    await waitFor(() => expect(requested).toEqual([null, '20']))
+    expect(select).toHaveTextContent('개발팀')
   })
 })
 
@@ -306,11 +352,21 @@ function Attachments({ onPickDrive }: { onPickDrive: (id: number, name: string) 
 }
 
 describe('첨부', () => {
+  test('용량 안내는 한도 상수에서 온다', () => {
+    expect(ATTACHMENT_LIMIT_TEXT).toBe('25MB')
+    expect(oversizeFileMessage('보고서.pdf')).toBe(`보고서.pdf는 ${ATTACHMENT_LIMIT_TEXT} 한도를 초과합니다`)
+    renderScreen(<Attachments onPickDrive={() => {}} />, {
+      handlers: [http.get('/api/v1/drive/spaces', () => HttpResponse.json([]))],
+    })
+    expect(screen.getByRole('heading', { level: 2, name: '첨부' })).toBeInTheDocument()
+    expect(screen.getByText(`파일당 ${ATTACHMENT_LIMIT_TEXT}`)).toBeInTheDocument()
+  })
+
   const spaces = http.get('/api/v1/drive/spaces', () => HttpResponse.json([{ id: 5, type: 'PERSONAL', name: '내 드라이브' }]))
 
   test('파일을 고르거나 끌어 놓으면 첨부 줄이 생기고 뺄 수 있다', async () => {
     const { user } = renderScreen(<Attachments onPickDrive={() => {}} />, { handlers: [spaces] })
-    expect(screen.getByText('파일을 끌어 놓거나 드라이브에서 고르기')).toBeInTheDocument()
+    expect(screen.getByText('여기로 끌어 놓아도 됩니다')).toBeInTheDocument()
     await user.upload(screen.getByTestId('approval-attachment-input'), new File(['abc'], '견적서.txt', { type: 'text/plain' }))
     const list = await screen.findByRole('list', { name: '첨부 파일' })
     expect(list).toHaveTextContent('견적서.txt')

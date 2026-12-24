@@ -5,9 +5,12 @@ import { eunNeun } from '@/lib/utils';
 /** 파일당 업로드 상한 — 서버 workplace.storage.attachment 와 같은 25MB. */
 export const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 
+/** 화면에 적는 한도 — 문구가 상한과 어긋나지 않게 여기서 만든다. */
+export const ATTACHMENT_LIMIT_TEXT = `${ATTACHMENT_MAX_BYTES / 1024 / 1024}MB`;
+
 /** 파일 하나가 한도를 넘었을 때 안내 — 이슈 첨부·팀 채팅·이슈 챗이 같은 문구를 쓴다(WP-848). 예: 「보고서.pdf는 25MB 한도를 초과합니다」. */
 export function oversizeFileMessage(name: string): string {
-  return `${name}${eunNeun(name)} 25MB 한도를 초과합니다`;
+  return `${name}${eunNeun(name)} ${ATTACHMENT_LIMIT_TEXT} 한도를 초과합니다`;
 }
 
 /** 개수 판정 결과 — ok=false 면 message 를 토스트로 보이고 이번 묶음 전체를 올리지 않는다. */

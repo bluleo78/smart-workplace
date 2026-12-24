@@ -1,4 +1,4 @@
-// 기안 양식의 칸 입력(WP-3193) — 라벨 열이 있는 표 모양(모바일은 라벨이 위). 값은 lib/approval/compose 의 FieldInput 모양으로 올린다.
+// 기안 양식의 칸 입력(WP-3193·WP-3399) — 라벨이 위에 있는 칸. 부르는 쪽의 @container 가 480px 이상이면 두 열이다. 값은 lib/approval/compose 의 FieldInput 모양으로 올린다.
 import { X } from 'lucide-react'
 import { useId, useState } from 'react'
 
@@ -26,7 +26,7 @@ interface Props {
 export function ApprovalFieldInputs({ fields, inputs, errors, onChange, userName }: Props) {
   if (fields.length === 0) return null
   return (
-    <div className="border-t">
+    <div className="grid gap-4 @min-[480px]:grid-cols-2">
       {fields.map((f) => (
         <FieldRow key={f.key} field={f} value={inputs[f.key]} error={errors[f.key]} onChange={(v) => onChange(f.key, v)} userName={userName} />
       ))}
@@ -42,7 +42,7 @@ interface RowProps {
   userName: Props['userName']
 }
 
-/** 칸 한 줄 — 라벨 열 + 입력 + 도움말·오류. */
+/** 칸 하나 — 라벨 + 입력 + 도움말·오류. 긴 글 칸은 두 열을 다 쓴다. */
 function FieldRow({ field, value, error, onChange, userName }: RowProps) {
   const id = useId()
   // 덜 넣은 날짜는 값이 '' 로 올라와 빈 칸과 구분되지 않으므로 칸을 벗어날 때 입력 요소를 읽어 알린다(WP-1625).
@@ -59,14 +59,15 @@ function FieldRow({ field, value, error, onChange, userName }: RowProps) {
   // 기간은 입력이 둘이라 라벨을 하나에 잇지 않는다(각 입력이 이름을 가진다). 사람 칸의 단추도 고른 이름이 가려지지 않게 잇지 않는다.
   const linked = field.type !== 'DATE_RANGE' && field.type !== 'USER'
   const Label = linked ? 'label' : 'span'
+  const wide = field.type === 'TEXT' || field.type === 'TEXTAREA'
 
   return (
     // data-error-area — 작성 화면이 저장을 막을 때 이 칸으로 초점을 옮기고 날짜 입력을 읽는다.
     <div
       data-error-area={`field:${field.key}`}
-      className="flex flex-col gap-1 border-b py-2 sm:grid sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-start sm:gap-3"
+      className={cn('flex min-w-0 flex-col gap-2', wide && '@min-[480px]:col-span-2')}
     >
-      <Label htmlFor={linked ? id : undefined} className="text-xs font-medium break-words text-muted-foreground sm:pt-2.5">
+      <Label htmlFor={linked ? id : undefined} className="text-sm leading-none font-medium break-words">
         {field.label}
         {field.required && (
           <span aria-hidden="true" className="ml-0.5 text-destructive">
@@ -147,17 +148,18 @@ function FieldControl({ id, field, value, a11y, onChange, onDateBlur, userName }
         </div>
       )
     case 'DATE':
-      return <Input id={id} type="date" className="w-full sm:w-44" value={text} onChange={(e) => onChange(e.target.value)} onBlur={(e) => onDateBlur(e.target)} {...a11y} />
+      return <Input id={id} type="date" value={text} onChange={(e) => onChange(e.target.value)} onBlur={(e) => onDateBlur(e.target)} {...a11y} />
     case 'DATE_RANGE': {
       const range = typeof value === 'object' && value !== null ? value : { start: '', end: '' }
       return (
-        <div className="flex flex-wrap items-center gap-2">
+        // 두 날짜는 한 칸 안에서 나란히 줄어든다. 좁은 열(2열의 가장 좁은 폭)에서도 연도가 잘리지 않게 안쪽 여백을 줄인다.
+        <div className="grid grid-cols-2 gap-1.5">
           {(['start', 'end'] as const).map((side) => (
             <Input
               key={side}
               type="date"
               aria-label={`${field.label} ${side === 'start' ? '시작일' : '종료일'}`}
-              className="w-full sm:w-44"
+              className="min-w-0 px-1.5 [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:p-0"
               value={range[side]}
               onChange={(e) => onChange({ ...range, [side]: e.target.value })}
               onBlur={(e) => onDateBlur(e.target)}
@@ -221,7 +223,6 @@ function UserControl({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             className="max-w-full min-w-0 aria-invalid:border-destructive"
             aria-label={`${field.label}${field.required ? '(필수)' : ''}: ${name ?? '사람 고르기'}`}
             aria-invalid={a11y['aria-invalid']}

@@ -49,7 +49,11 @@ export async function stubApproval(page: Page, over: Partial<ApprovalDocument> =
   )
 }
 
-/** 기안 화면(WP-3193)의 양식 6개 — 첫 양식은 금액 칸, 이름은 칩 줄이 넘치기 쉽게 길다. */
+/** 띄어쓰기 없이 긴 낱말이 섞인 설명 — 카드의 두 줄 말줄임과 낱말 중간 줄바꿈이 걸려야 한다. */
+const LONG_DESCRIPTION =
+  'CorporateCardAndPersonalExpenseSettlementIntegratedFormWithMandatoryReceipts 법인카드와개인비용정산을한번에처리하는통합양식으로증빙서류를반드시첨부해야합니다. 정산 기한은 사용일로부터 30일이며 기한이 지나면 사유를 본문에 함께 적어 주세요.'
+
+/** 기안 화면(WP-3193)의 양식 6개 — 첫 양식은 금액 칸, 이름은 카드와 제목이 넘치기 쉽게 길고 짝수 번째는 긴 설명이 있다. */
 export const COMPOSE_FORMS = [
   '업무 기안',
   '지출 결의서(법인카드·개인 비용 정산 통합 양식)',
@@ -57,7 +61,7 @@ export const COMPOSE_FORMS = [
   '연구 장비 일괄 구매 및 설치 공사 계약 체결 품의서',
   '국내외 출장 신청 및 여비 지급 요청서',
   '외부 용역 계약 검토 요청서',
-].map((name, i) => createApprovalForm({ id: i + 1, name, sortOrder: i }))
+].map((name, i) => createApprovalForm({ id: i + 1, name, sortOrder: i, description: i % 2 === 1 ? LONG_DESCRIPTION : '' }))
 
 /** 결재란에서 말줄임이 걸려야 하는 긴 부서·사람 이름 — 띄어쓰기 없이 한 덩어리다. */
 export const LONG_DEPT = '차세대플랫폼기술연구개발본부데이터인프라운영혁신추진팀'

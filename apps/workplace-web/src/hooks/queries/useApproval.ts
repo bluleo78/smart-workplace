@@ -95,7 +95,7 @@ export function useApprovalAction() {
     },
     onSuccess: (_next, { doc, action }) => {
       // 삭제했으면 그 문서의 상세는 무효화하지 않는다 — 문서 화면이 아직 떠 있는 동안 무효화(또는 캐시 제거)하면
-      // 이미 없는 문서를 다시 읽어 404 요청이 나간다. 화면은 곧 기안함으로 옮겨 가고, 남은 캐시는 쓰는 곳이 없어 저절로 치워진다.
+      // 이미 없는 문서를 다시 읽어 404 요청이 나간다. 화면은 곧 임시 저장 목록으로 옮겨 가고, 남은 캐시는 쓰는 곳이 없어 저절로 치워진다.
       if (action === 'DELETE') {
         return queryClient.invalidateQueries({
           queryKey: approvalKeys.all,

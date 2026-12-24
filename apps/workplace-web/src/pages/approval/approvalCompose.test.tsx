@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 새 기안·임시 저장 고치기 화면(WP-3193) — 폼 입력 → 만들기·고치기·상신 요청 본문, 결재선, 실패·409, 나가기 확인, 주소 이동.
+// 새 기안·임시 저장 고치기 화면(WP-3193) — 양식 고르기·바꾸기(WP-3399), 폼 입력 → 만들기·고치기·상신 요청 본문, 결재선, 실패·409, 나가기 확인, 주소 이동.
 // 실제 라우트 트리(App)로 띄운다 — 새 기안이 고치기 주소로 바뀔 때 같은 폼이 남는지는 라우트를 거쳐야 보인다.
 import '@/components/approval-app/ApprovalModuleLayout'
 import '@/pages/approval/ApprovalBoxPage'
@@ -8,7 +8,7 @@ import '@/pages/approval/ApprovalDocumentPage'
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { approvalKeys } from '@/hooks/queries/approvalKeys'
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
@@ -104,21 +104,53 @@ function open(path: string, { forms = [work, leave], docs = [], extra = [] }: Op
   return { ...view, calls, lineCalls, stored }
 }
 
-const titleInput = () => screen.getByRole('textbox', { name: '제목' })
+type User = ReturnType<typeof renderPage>['user']
+
+/** 제목 라벨에는 필수 표시 * 가 붙는다. */
+const titleInput = () => screen.getByRole('textbox', { name: /^제목/ })
 const bodyInput = () => screen.getByRole('textbox', { name: '본문' })
 const change = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
 const button = (name: string) => screen.getByRole('button', { name })
-const chip = (name: string | RegExp) => within(screen.getByRole('radiogroup', { name: '양식' })).getByRole('radio', { name })
+const heading = (name: string) => screen.findByRole('heading', { level: 1, name })
+/** 「모든 양식」 묶음 — 고르기 화면이 뜬 표시이기도 하다. */
+const allForms = () => screen.findByRole('region', { name: '모든 양식' }, { timeout: PAGE_LOAD_TIMEOUT })
+/** 고르기 화면에서 양식 카드를 누른다. */
+const openCard = async (user: User, name: string) => user.click(within(await allForms()).getByRole('link', { name }))
+/** 「양식 바꾸기」 다이얼로그를 연다. */
+async function openChooser(user: User) {
+  await user.click(button('양식 바꾸기'))
+  return screen.findByRole('dialog', { name: '양식 바꾸기' })
+}
+/** 다이얼로그에서 양식을 골라 닫힐 때까지 기다린다. */
+async function changeForm(user: User, name: string) {
+  const dialog = await openChooser(user)
+  await user.click(within(within(dialog).getByRole('region', { name: '모든 양식' })).getByRole('button', { name }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+}
+/** 나가기 확인 창의 단추를 누른다. */
+const answer = async (user: User, name: string) =>
+  user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name }))
+/** 뒤로 가기 — jsdom 이 이동을 끝낼 때까지 기다린다. */
+const goBack = () =>
+  act(async () => {
+    window.history.back()
+    await settleHistory()
+  })
+/** 결재선 단계 줄을 「번호 이름 종류」 로 읽는다 — 아바타 첫 글자가 섞이지 않게 조각을 따로 읽는다. */
 const lineItems = () =>
-  within(screen.getByRole('list', { name: '결재선 단계' })).getAllByRole('listitem').map((li) => li.textContent)
+  within(screen.getByRole('list', { name: '결재선 단계' }))
+    .getAllByRole('listitem')
+    .map((li) =>
+      ['[data-part="number"]', '[data-part="name"]', '[data-slot="badge"]'].map((s) => li.querySelector(s)?.textContent).join(' '),
+    )
 const lineShown = (...items: string[]) => waitFor(() => expect(lineItems()).toEqual(items))
-const ready = () => screen.findByRole('textbox', { name: '제목' }, { timeout: PAGE_LOAD_TIMEOUT })
+const ready = () => screen.findByRole('textbox', { name: /^제목/ }, { timeout: PAGE_LOAD_TIMEOUT })
 
-/** 새 기안을 열고 기본 결재선까지 기다린다. */
+/** 업무 기안으로 새 기안을 열고 기본 결재선까지 기다린다. */
 async function openNew(options?: Options) {
-  const view = open('/approval/new', options)
+  const view = open('/approval/new?form=1', options)
   await ready()
-  await lineShown('결재박결재')
+  await lineShown('1 박결재 결재')
   return view
 }
 async function openEdit(doc = draftDoc(), options: Options = {}) {
@@ -135,23 +167,27 @@ function fill() {
 const refuse = (status: number, message: string) => HttpResponse.json({ status, message }, { status })
 
 describe('새 기안', () => {
-  test('사이드바 「새 기안」으로 열고 첫 양식의 칸이 보인다', async () => {
+  test('사이드바 「새 기안」으로 열고 고른 양식의 칸이 보인다', async () => {
     const { user, location } = open('/approval/pending')
     await user.click(await screen.findByRole('link', { name: '새 기안' }, { timeout: PAGE_LOAD_TIMEOUT }))
+    await openCard(user, '업무 기안')
     await ready()
-    expect(location()).toBe('/approval/new')
-    expect(chip('업무 기안')).toBeChecked()
-    expect(chip('휴가 신청')).not.toBeChecked()
+    expect(location()).toBe('/approval/new?form=1')
     expect(screen.getByLabelText('금액')).toBeInTheDocument()
     expect(screen.getByLabelText(/^사유/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: '새 기안 · 업무 기안' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '업무 기안' })).toBeInTheDocument()
     expect(document.title).toBe('새 기안 · 결재 · Gen:iA Works')
+    const chooser = within(await openChooser(user))
+    // 마우스 기기는 열자마자 이름으로 좁힐 수 있게 입력 칸에 초점이 간다.
+    expect(chooser.getByPlaceholderText('양식 이름')).toHaveFocus()
+    expect(chooser.getByRole('button', { name: '업무 기안' })).toHaveAttribute('aria-current', 'true')
+    expect(chooser.getByRole('button', { name: '휴가 신청' })).not.toHaveAttribute('aria-current')
   })
 
   test('채워서 상신하면 만들고 이어 상신한 뒤 진행 중 문서로 간다', async () => {
     const { user, calls, location } = await openNew()
     change(titleInput(), ' 장비 구매 ')
-    await user.click(screen.getByRole('checkbox', { name: '긴급' }))
+    await user.click(screen.getByRole('switch', { name: '긴급' }))
     change(screen.getByLabelText('금액'), '3420000')
     change(screen.getByLabelText(/^사유/), '교체')
     change(bodyInput(), '노트북')
@@ -172,7 +208,7 @@ describe('새 기안', () => {
   test('결재선에 단계를 더하고 순서를 바꾸면 그 순서로 보낸다', async () => {
     const { user, calls } = await openNew()
     fill()
-    await user.click(button('바꾸기'))
+    await user.click(button('편집'))
     await user.click(button('단계 추가'))
     await user.click(button('사람 고르기'))
     await user.click(await screen.findByTestId('member-search-row-12'))
@@ -185,19 +221,96 @@ describe('새 기안', () => {
   })
 
   test('기본 결재선이 비면 상신을 막는다', async () => {
-    const { user, calls } = open('/approval/new', {
+    const { user, calls } = open('/approval/new?form=1', {
       extra: [http.get('/api/v1/approval/forms/:id/default-line', () => HttpResponse.json(createDefaultLine({ steps: [] })))],
     })
     await ready()
-    await screen.findByText('결재자를 지정해 주세요')
+    await screen.findByText('결재자가 없습니다')
+    // 옛 빈 안내 문구는 검증 오류로만 보인다.
+    expect(screen.queryByText('결재자를 지정해 주세요')).not.toBeInTheDocument()
     fill()
     await user.click(button('상신'))
     expect(await screen.findByRole('alert')).toHaveTextContent('결재자를 지정해 주세요')
+    expect(button('결재자 추가')).toHaveFocus()
     await expectNoRequest(calls)
   })
 
+  test('빈 결재선 — 「결재자 추가」로 한 줄이 열리고 초점이 사람 고르기로, 고르면 상신된다', async () => {
+    const { user, calls } = open('/approval/new?form=1', {
+      extra: [http.get('/api/v1/approval/forms/:id/default-line', () => HttpResponse.json(createDefaultLine({ steps: [] })))],
+    })
+    await ready()
+    await screen.findByText('결재자가 없습니다')
+    expect(screen.queryByRole('button', { name: '편집' })).not.toBeInTheDocument()
+    fill()
+    await user.click(button('결재자 추가'))
+    expect(screen.getByLabelText('1번째 단계 종류')).toHaveValue('APPROVAL')
+    expect(button('사람 고르기')).toHaveFocus()
+    await user.click(button('사람 고르기'))
+    await user.click(await screen.findByTestId('member-search-row-12'))
+    await user.click(button('상신'))
+    await screen.findByText('상신했습니다')
+    const line = [{ kind: 'APPROVAL', userId: 12 }]
+    expect(calls.map((c) => c.body)).toEqual([expect.objectContaining({ line }), expect.objectContaining({ line })])
+  })
+
+  test('단계를 모두 지우고 「완료」하면 초점이 「결재자 추가」로 간다', async () => {
+    const { user } = await openNew()
+    await user.click(button('편집'))
+    await user.click(button('1번째 단계 삭제'))
+    await user.click(button('완료'))
+    expect(button('결재자 추가')).toHaveFocus()
+  })
+
+  // 첫 단추가 「기본 결재선으로」면 Enter 한 번에 결재선이 되돌아간다.
+  test('손댄 빈 결재선으로 상신하면 초점이 「결재자 추가」로 간다', async () => {
+    const { user, calls } = await openNew()
+    fill()
+    await user.click(button('편집'))
+    await user.click(button('1번째 단계 삭제'))
+    await user.click(button('완료'))
+    await user.click(button('상신'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('결재자를 지정해 주세요')
+    expect(button('결재자 추가')).toHaveFocus()
+    await expectNoRequest(calls)
+  })
+
+  test('편집 중 단계를 다 지우고 상신하면 초점이 「단계 추가」로 간다', async () => {
+    const { user } = await openNew()
+    fill()
+    await user.click(button('편집'))
+    await user.click(button('1번째 단계 삭제'))
+    await user.click(button('상신'))
+    expect(button('단계 추가')).toHaveFocus()
+  })
+
+  test('손댄 결재선에 오류가 있으면 초점이 「기본 결재선으로」가 아니라 「편집」으로 간다', async () => {
+    const { user } = await openNew()
+    fill()
+    await user.click(button('편집'))
+    await user.selectOptions(screen.getByLabelText('1번째 단계 종류'), 'REFERENCE')
+    await user.click(button('완료'))
+    await user.click(button('상신'))
+    expect(button('편집')).toHaveFocus()
+  })
+
+  test('기안 부서 → 제목 → 양식 칸 → 본문 → 첨부 순서', async () => {
+    await openNew()
+    const order = [
+      screen.getByText('기안 부서'),
+      titleInput(),
+      screen.getByLabelText('금액'),
+      bodyInput(),
+      screen.getByRole('region', { name: '첨부' }),
+    ]
+    order.slice(1).forEach((el, i) =>
+      expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(),
+    )
+    expect(titleInput()).toHaveAttribute('aria-required', 'true')
+  })
+
   test('기본 결재선을 받는 중이면 상신을 막고, 임시 저장은 빈 결재선으로 보낸다', async () => {
-    const { user, calls } = open('/approval/new', {
+    const { user, calls } = open('/approval/new?form=1', {
       extra: [http.get('/api/v1/approval/forms/:id/default-line', () => new Promise<never>(() => {}))],
     })
     await ready()
@@ -214,7 +327,7 @@ describe('새 기안', () => {
 
   test('기본 결재선을 못 받으면 막고, 다시 시도해 받으면 상신된다', async () => {
     let fail = true
-    const { user, calls } = open('/approval/new', {
+    const { user, calls } = open('/approval/new?form=1', {
       extra: [
         http.get('/api/v1/approval/forms/:id/default-line', () =>
           fail ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(createDefaultLine()),
@@ -229,7 +342,7 @@ describe('새 기안', () => {
     await expectNoRequest(calls)
     fail = false
     await user.click(button('다시 시도'))
-    await lineShown('결재박결재')
+    await lineShown('1 박결재 결재')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.click(button('상신'))
     await screen.findByText('상신했습니다')
@@ -250,7 +363,7 @@ describe('새 기안', () => {
 
   test('덜 넣은 날짜는 임시 저장도 막는다', async () => {
     const { user, calls } = await openNew()
-    await user.click(chip('휴가 신청'))
+    await changeForm(user, '휴가 신청')
     const day = screen.getByLabelText('휴가일')
     setBadInput(day, true)
     await user.click(button('임시 저장'))
@@ -314,7 +427,7 @@ describe('새 기안', () => {
 
     // 주소가 바뀐 뒤에도 나가기 확인이 살아 있다.
     change(input, '저장 안 한 제목')
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리고 나가기' }))
     await waitFor(() => expect(location()).toBe('/approval/done'))
   })
@@ -326,8 +439,9 @@ describe('새 기안', () => {
     await waitFor(() => expect(location()).toBe('/approval/documents/50/edit'))
     await user.click(screen.getByRole('link', { name: '새 기안' }))
     await waitFor(() => expect(location()).toBe('/approval/new'))
-    await waitFor(() => expect(titleInput()).toHaveValue(''))
-    await lineShown('결재박결재')
+    await openCard(user, '업무 기안')
+    expect(await ready()).toHaveValue('')
+    await lineShown('1 박결재 결재')
     fill()
     await user.click(button('임시 저장'))
     await waitFor(() => expect(calls).toHaveLength(2))
@@ -349,9 +463,9 @@ describe('새 기안', () => {
   test('저장 안 한 채 사이드바 링크를 누르면 묻고 「계속 쓰기」면 남는다', async () => {
     const { user, location } = await openNew()
     change(titleInput(), '쓰는 중')
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '계속 쓰기' }))
-    expect(location()).toBe('/approval/new')
+    expect(location()).toBe('/approval/new?form=1')
     expect(titleInput()).toHaveValue('쓰는 중')
   })
 
@@ -362,37 +476,243 @@ describe('새 기안', () => {
   })
 })
 
+describe('양식 고르기', () => {
+  test('새 기안 → 카드 → 작성 → 뒤로 가면 목록', async () => {
+    const { user, location, lineCalls } = open('/approval/new')
+    expect(await allForms()).toBeInTheDocument()
+    expect(await heading('새 기안')).toBeInTheDocument()
+    expect(document.title).toBe('새 기안 · 결재 · Gen:iA Works')
+    expect(lineCalls).toEqual([])
+    await openCard(user, '휴가 신청')
+    await ready()
+    expect(location()).toBe('/approval/new?form=2')
+    expect(await heading('휴가 신청')).toBeInTheDocument()
+    expect(bodyInput()).toHaveValue('휴가 내용을 적어 주세요')
+    await lineShown('1 이팀장 결재')
+    expect(lineCalls).toEqual(['2'])
+    await goBack()
+    expect(await allForms()).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+    expect(screen.queryByRole('textbox', { name: /^제목/ })).not.toBeInTheDocument()
+  })
+
+  test.each(['?form=99', '?form=abc', '?form='])('%s 면 목록을 보인다', async (search) => {
+    open('/approval/new' + search)
+    expect(await allForms()).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: /^제목/ })).not.toBeInTheDocument()
+  })
+
+  test('한 번 연 새 기안은 양식이 모두 꺼져도 닫히지 않는다', async () => {
+    const forms = [work, leave]
+    const { queryClient } = await openNew({ extra: [http.get('/api/v1/approval/forms', () => HttpResponse.json(forms))] })
+    change(titleInput(), '쓰는 중')
+    forms.length = 0
+    await act(() => queryClient.invalidateQueries({ queryKey: approvalKeys.forms() }))
+    expect(await screen.findByText('사용 중지')).toBeInTheDocument()
+    expect(titleInput()).toHaveValue('쓰는 중')
+  })
+
+  // 앱 안 이력 없이 작성 주소를 바로 열었으면 버리고 나갈 곳은 결재 대기가 아니라 양식 고르기다.
+  test('바로 연 새 기안에서 뒤로 가기 → 버리고 나가면 양식 고르기다', async () => {
+    const { user, location } = await openNew()
+    change(titleInput(), '쓰는 중')
+    await goBack()
+    await answer(user, '버리고 나가기')
+    expect(await allForms()).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+  })
+
+  test('쓰던 중 「새 기안」을 누르면 묻고, 버리면 목록이다', async () => {
+    const { user, location } = await openNew()
+    change(titleInput(), '쓰는 중')
+    await user.click(screen.getByRole('link', { name: '새 기안' }))
+    await answer(user, '계속 쓰기')
+    expect(titleInput()).toHaveValue('쓰는 중')
+    expect(location()).toBe('/approval/new?form=1')
+    await user.click(screen.getByRole('link', { name: '새 기안' }))
+    await answer(user, '버리고 나가기')
+    expect(await allForms()).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+    // 버린 내용은 같은 양식을 다시 골라도 없다.
+    await openCard(user, '업무 기안')
+    expect(await ready()).toHaveValue('')
+  })
+
+  test('아무것도 쓰지 않고 「새 기안」을 누르면 묻지 않고 목록', async () => {
+    const { user } = await openNew()
+    await user.click(screen.getByRole('link', { name: '새 기안' }))
+    expect(await allForms()).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  test('저장한 양식이 최근 쓴 양식에 보인다', async () => {
+    const { user, location } = open('/approval/new')
+    await allForms()
+    expect(screen.queryByRole('region', { name: '최근 쓴 양식' })).not.toBeInTheDocument()
+    await openCard(user, '휴가 신청')
+    await ready()
+    await user.click(button('임시 저장'))
+    await waitFor(() => expect(location()).toBe('/approval/documents/50/edit'))
+    await user.click(screen.getByRole('link', { name: '새 기안' }))
+    const recent = within(await screen.findByRole('region', { name: '최근 쓴 양식' }))
+    expect(recent.getAllByRole('link')).toHaveLength(1)
+    expect(recent.getByRole('link', { name: '휴가 신청' })).toBeInTheDocument()
+  })
+})
+
 describe('양식 바꾸기', () => {
+  test('양식을 바꾸면 이력을 쌓지 않고 주소가 바뀌고 같은 입력 요소가 남는다', async () => {
+    const { user, location } = await openNew()
+    change(titleInput(), '남는 제목')
+    // 첫 입력이 뒤로 가기 확인용 표식을 쌓은 뒤부터 센다.
+    await act(settleHistory)
+    const input = titleInput()
+    const entries = window.history.length
+    await changeForm(user, '휴가 신청')
+    await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+    expect(await heading('휴가 신청')).toBeInTheDocument()
+    expect(window.history.length).toBe(entries)
+    expect(titleInput()).toBe(input)
+    expect(input).toHaveValue('남는 제목')
+    // 닫히면 초점은 단추로 돌아온다.
+    expect(button('양식 바꾸기')).toHaveFocus()
+  })
+
+  test('지금 양식을 누르면 닫기만 한다', async () => {
+    const { user, location } = await openNew()
+    change(bodyInput(), '쓰던 본문')
+    await changeForm(user, '업무 기안')
+    expect(bodyInput()).toHaveValue('쓰던 본문')
+    expect(location()).toBe('/approval/new?form=1')
+    expect(button('양식 바꾸기')).toHaveFocus()
+  })
+
+  test('쓰지 않은 채 바꿨다 되돌리면 표식이 남지 않아 뒤로 가기 한 번에 목록이다', async () => {
+    const { user, location } = open('/approval/new')
+    await openCard(user, '업무 기안')
+    await ready()
+    await changeForm(user, '휴가 신청')
+    await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+    await changeForm(user, '업무 기안')
+    await waitFor(() => expect(location()).toBe('/approval/new?form=1'))
+    await act(settleHistory)
+    await goBack()
+    expect(await allForms()).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  test('쓰고 양식을 바꾼 뒤 뒤로 가기 → 계속 쓰기면 내용과 새 양식이 남고 주소도 ?form=2 다', async () => {
+    const { user, location } = open('/approval/new')
+    await openCard(user, '업무 기안')
+    await ready()
+    change(titleInput(), '남는 제목')
+    await changeForm(user, '휴가 신청')
+    await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+    const input = titleInput()
+    // 두 번 되풀이해도 표식이 살아 있어 다시 묻는다.
+    for (let i = 0; i < 2; i++) {
+      await goBack()
+      await answer(user, '계속 쓰기')
+      await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+      expect(titleInput()).toBe(input)
+      expect(input).toHaveValue('남는 제목')
+      expect(await heading('휴가 신청')).toBeInTheDocument()
+      await act(settleHistory)
+    }
+    await goBack()
+    await answer(user, '버리고 나가기')
+    expect(await allForms()).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+  })
+
+  test('쓰고 양식을 바꾼 뒤 상신하면 문서로 간다', async () => {
+    const { user, calls, location } = open('/approval/new')
+    await openCard(user, '업무 기안')
+    await ready()
+    change(titleInput(), '연차')
+    await changeForm(user, '휴가 신청')
+    await lineShown('1 이팀장 결재')
+    await user.click(button('상신'))
+    await screen.findByText('상신했습니다')
+    await waitFor(() => expect(location()).toBe('/approval/documents/50?box=my-in-progress'))
+    expect(calls.map((c) => c.path)).toEqual(['/documents', '/documents/50/submit'])
+    expect(calls[0].body).toMatchObject({ formId: 2, title: '연차' })
+    // 쓰기 화면은 이력에 남지 않는다 — 뒤로 가기 한 번이면 양식 고르기다.
+    await act(settleHistory)
+    await goBack()
+    expect(await allForms()).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+  })
+
+  test('저장 중에는 「양식 바꾸기」가 막힌다', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { user, calls } = await openNew({ extra: [http.post('/api/v1/approval/documents', async () => void (await gate))] })
+    fill()
+    await user.click(button('임시 저장'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(button('양식 바꾸기')).toBeDisabled()
+    release()
+    await screen.findByText('임시 저장했습니다')
+    await waitFor(() => expect(button('양식 바꾸기')).toBeEnabled())
+  })
+
   test('결재선·기본 글이 새 양식을 따르고, 돌아오면 앞 양식의 칸 값이 그대로다', async () => {
     const { user } = await openNew()
     change(titleInput(), '남는 제목')
     change(screen.getByLabelText('금액'), '5000')
-    await user.click(chip('휴가 신청'))
-    await lineShown('결재이팀장')
+    await changeForm(user, '휴가 신청')
+    await lineShown('1 이팀장 결재')
     expect(bodyInput()).toHaveValue('휴가 내용을 적어 주세요')
     expect(screen.queryByLabelText('금액')).not.toBeInTheDocument()
     expect(titleInput()).toHaveValue('남는 제목')
     change(screen.getByLabelText('휴가일'), '2026-12-24')
-    await user.click(chip('업무 기안'))
+    await changeForm(user, '업무 기안')
     expect(screen.getByLabelText('금액')).toHaveValue('5,000')
     expect(bodyInput()).toHaveValue('')
-    await user.click(chip('휴가 신청'))
+    await changeForm(user, '휴가 신청')
     expect(screen.getByLabelText('휴가일')).toHaveValue('2026-12-24')
     // 손댄 본문은 바꾸지 않는다.
     change(bodyInput(), '제주도')
-    await user.click(chip('업무 기안'))
+    await changeForm(user, '업무 기안')
     expect(bodyInput()).toHaveValue('제주도')
   })
 
   test('손댄 결재선은 양식을 바꿔도 남고 「기본 결재선으로」 누르면 새 기본값이다', async () => {
     const { user } = await openNew()
-    await user.click(button('바꾸기'))
+    await user.click(button('편집'))
     await user.selectOptions(screen.getByLabelText('1번째 단계 종류'), 'AGREEMENT')
     await user.click(button('완료'))
-    await user.click(chip('휴가 신청'))
-    await lineShown('합의박결재')
+    await changeForm(user, '휴가 신청')
+    await lineShown('1 박결재 합의')
     await user.click(button('기본 결재선으로'))
-    await lineShown('결재이팀장')
+    await lineShown('1 이팀장 결재')
+  })
+})
+
+describe('결재선 보기', () => {
+  test('참조가 앞에 저장돼 있어도 번호는 결재·합의만, 보내는 순서는 그대로다', async () => {
+    const saved = (seq: number, kind: 'APPROVAL' | 'AGREEMENT' | 'REFERENCE', userId: number, userName: string) => ({
+      seq, kind, userId, userName, state: 'WAITING' as const, held: false, comment: null, actedAt: null,
+    })
+    const { user, calls } = await openEdit(
+      draftDoc({ line: [saved(0, 'REFERENCE', 5, '최참조'), saved(1, 'APPROVAL', 4, '박결재'), saved(2, 'AGREEMENT', 6, '이합의')] }),
+    )
+    expect(lineItems()).toEqual(['1 박결재 결재', '2 이합의 합의'])
+    expect(within(screen.getByRole('list', { name: '참조' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['최참조'])
+    await user.click(button('임시 저장'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].body).toMatchObject({
+      line: [{ kind: 'REFERENCE', userId: 5 }, { kind: 'APPROVAL', userId: 4 }, { kind: 'AGREEMENT', userId: 6 }],
+    })
+  })
+
+  test('참조만 있으면 번호 목록은 없고 참조만 보인다', async () => {
+    await openEdit(
+      draftDoc({ line: [{ seq: 0, kind: 'REFERENCE', userId: 5, userName: '최참조', state: 'WAITING', held: false, comment: null, actedAt: null }] }),
+    )
+    expect(screen.getByRole('list', { name: '참조' })).toHaveTextContent('최참조')
+    expect(screen.queryByRole('list', { name: '결재선 단계' })).not.toBeInTheDocument()
   })
 })
 
@@ -406,7 +726,7 @@ describe('기본 결재선을 모른 채 임시 저장', () => {
     await user.click(button('임시 저장'))
     await waitFor(() => expect(location()).toBe('/approval/documents/50/edit'))
     expect(calls[0].body).toMatchObject({ formId: 1, line: [{ kind: 'APPROVAL', userId: 4 }] })
-    await user.click(chip('휴가 신청'))
+    await changeForm(user, '휴가 신청')
     await screen.findByText('기본 결재선을 불러오지 못했습니다')
     await waitFor(() => expect(button('임시 저장')).toBeEnabled())
     await user.click(button('임시 저장'))
@@ -438,7 +758,7 @@ describe('기본 결재선을 모른 채 임시 저장', () => {
     await expectNoRequest(calls)
     fail = false
     await user.click(button('다시 시도'))
-    await lineShown('결재박결재')
+    await lineShown('1 박결재 결재')
     await user.click(button('상신'))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]).toMatchObject({ path: '/documents/7/submit', body: { line: [{ kind: 'APPROVAL', userId: 4 }] } })
@@ -454,12 +774,13 @@ describe('기안 부서', () => {
   })
 
   test('부서를 바꾸면 그 부서의 결재선으로 바뀌고 보낸다', async () => {
-    const { user, calls } = open('/approval/new', { extra: [byDept] })
+    const { user, calls } = open('/approval/new?form=1', { extra: [byDept] })
     await ready()
-    await lineShown('결재경영장')
+    await lineShown('1 경영장 결재')
     fill()
-    await user.selectOptions(screen.getByRole('combobox', { name: '기안 부서' }), '20')
-    await lineShown('결재개발장')
+    await user.click(screen.getByRole('combobox', { name: '기안 부서' }))
+    await user.click(await screen.findByRole('option', { name: '개발팀' }))
+    await lineShown('1 개발장 결재')
     await user.click(button('임시 저장'))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0].body).toMatchObject({ draftDeptId: 20, line: [{ kind: 'APPROVAL', userId: 20 }] })
@@ -467,14 +788,14 @@ describe('기안 부서', () => {
 
   test('저장된 부서가 내 소속이면 그 부서로 부른다', async () => {
     const { lineCalls } = await openEdit(draftDoc({ draftDeptId: 20, line: [] }), { extra: [byDept] })
-    await lineShown('결재개발장')
+    await lineShown('1 개발장 결재')
     expect(lineCalls).toEqual(['1', '1?deptId=20'])
-    expect(screen.getByRole('combobox', { name: '기안 부서' })).toHaveValue('20')
+    expect(screen.getByRole('combobox', { name: '기안 부서' })).toHaveTextContent('개발팀')
   })
 
   test('저장된 부서를 떠났으면 deptId 없이 첫 소속으로 채운다', async () => {
     const { user, calls, lineCalls } = await openEdit(draftDoc({ draftDeptId: 99, line: [] }))
-    await lineShown('결재박결재')
+    await lineShown('1 박결재 결재')
     expect(lineCalls).toEqual(['1'])
     await user.click(button('임시 저장'))
     await waitFor(() => expect(calls).toHaveLength(1))
@@ -489,9 +810,9 @@ describe('임시 저장 고치기', () => {
     expect(titleInput()).toHaveValue('모니터 구매')
     expect(bodyInput()).toHaveValue('두 대')
     expect(screen.getByLabelText('금액')).toHaveValue('12,000')
-    expect(screen.getByRole('checkbox', { name: '긴급' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: '긴급' })).toBeChecked()
     expect(screen.getByText('견적.pdf')).toBeInTheDocument()
-    expect(lineItems()).toEqual(['결재최부장'])
+    expect(lineItems()).toEqual(['1 최부장 결재'])
     expect(button('기본 결재선으로')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('경영지원팀')).toBeInTheDocument())
     change(titleInput(), '모니터 세 대')
@@ -543,7 +864,7 @@ describe('임시 저장 고치기', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리고 불러오기' }))
     await waitFor(() => expect(titleInput()).toHaveValue('최신 제목'))
     expect(screen.getByLabelText('금액')).toHaveValue('700')
-    await lineShown('결재박결재')
+    await lineShown('1 박결재 결재')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.click(button('임시 저장'))
     await screen.findByText('임시 저장했습니다')
@@ -566,16 +887,26 @@ describe('임시 저장 고치기', () => {
     const { user, calls } = await openEdit(
       draftDoc({ formId: 9, formName: '옛 지출', fields: [field('memo', { label: '메모' })], fieldValues: { memo: '적요' } }),
     )
-    expect(chip(/옛 지출/)).toBeChecked()
+    expect(await heading('옛 지출')).toBeInTheDocument()
     expect(screen.getByText('사용 중지')).toBeInTheDocument()
     expect(screen.getByLabelText('메모')).toHaveValue('적요')
+    // 오류 글은 스크롤 본문 맨 위에 있어, 아래로 내려 둔 채면 보이지 않는다 — 보이게 스크롤해야 한다.
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
     await user.click(button('상신'))
-    expect(await screen.findByText('사용이 중지된 양식입니다. 다른 양식을 골라 주세요')).toBeInTheDocument()
+    // 꺼진 양식을 상신하면 본문 위에 알리고 초점이 「양식 바꾸기」로 간다.
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('사용이 중지된 양식입니다. 다른 양식을 골라 주세요')
+    expect(alert.compareDocumentPosition(titleInput()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button('양식 바꾸기')).toHaveFocus()
+    expect(button('양식 바꾸기')).toHaveAccessibleDescription('사용이 중지된 양식입니다. 다른 양식을 골라 주세요')
+    expect(scroll.mock.contexts).toContain(alert)
+    expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' })
+    scroll.mockRestore()
     await expectNoRequest(calls)
     await user.click(button('임시 저장'))
     await screen.findByText('임시 저장했습니다')
     expect(calls[0].body).toMatchObject({ formId: 9, fieldValues: { memo: '적요' } })
-    await user.click(chip('휴가 신청'))
+    await changeForm(user, '휴가 신청')
     expect(bodyInput()).toHaveValue('두 대')
   })
 
@@ -588,9 +919,9 @@ describe('임시 저장 고치기', () => {
     forms.shift()
     await act(() => queryClient.invalidateQueries({ queryKey: approvalKeys.forms() }))
     expect(await screen.findByText('사용 중지')).toBeInTheDocument()
-    await user.click(chip('휴가 신청'))
+    await changeForm(user, '휴가 신청')
     expect(screen.queryByLabelText(/^사유/)).not.toBeInTheDocument()
-    await user.click(chip(/업무 기안/))
+    await changeForm(user, '업무 기안')
     expect(screen.getByLabelText(/^사유/)).toHaveValue('교체')
   })
 
@@ -728,7 +1059,7 @@ describe('보내는 중에 나가기', () => {
     // 보내는 동안 입력은 막혀 있다.
     expect(titleInput().closest('[inert]')).not.toBeNull()
 
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '나가기' }))
     await waitFor(() => expect(location()).toBe('/approval/done'))
 
@@ -738,12 +1069,27 @@ describe('보내는 중에 나가기', () => {
     expect(location()).toBe('/approval/done')
   })
 
+  // 만들기가 끝나 문서는 있지만 주소는 아직 새 기안이다 — 같은 pathname 이라 놓치면 묻지 않고 폼이 사라진다.
+  test('새 기안의 상신 중에 「새 기안」을 눌러도 묻고, 나가면 양식 목록에 남는다', async () => {
+    const held = holdSubmit()
+    const { user, calls, location } = await openNew({ extra: [held.handler] })
+    fill()
+    await user.click(button('상신'))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    await user.click(screen.getByRole('link', { name: '새 기안' }))
+    await answer(user, '나가기')
+    expect(await allForms()).toBeInTheDocument()
+    held.release()
+    expect(await screen.findByText('상신했습니다')).toBeInTheDocument()
+    expect(location()).toBe('/approval/new')
+  })
+
   test('보내는 중의 확인 창은 버린다고 하지 않고, 나간 뒤 상신되면 토스트로 알린다', async () => {
     const held = holdSubmit()
     const { user, calls, location } = await openEdit(draftDoc(), { extra: [held.handler] })
     await user.click(button('상신'))
     await waitFor(() => expect(calls).toHaveLength(1))
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     const dialog = await screen.findByRole('alertdialog', { name: '상신하는 중입니다. 나갈까요?' })
     expect(dialog).toHaveTextContent('나가도 취소되지 않습니다')
     await user.click(within(dialog).getByRole('button', { name: '나가기' }))
@@ -777,7 +1123,7 @@ describe('보내는 중에 나가기', () => {
     change(titleInput(), '고친 제목')
     await user.click(button('임시 저장'))
     await waitFor(() => expect(calls).toHaveLength(1))
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     await screen.findByRole('alertdialog', { name: '임시 저장하는 중입니다. 나갈까요?' })
     release()
     await screen.findByText('임시 저장했습니다')
@@ -802,7 +1148,7 @@ describe('보내는 중에 나가기', () => {
     const { user, calls, location } = await openEdit(draftDoc(), { extra: [held.handler] })
     await user.click(button('상신'))
     await waitFor(() => expect(calls).toHaveLength(1))
-    await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+    await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
     await screen.findByRole('alertdialog')
     held.release()
     await waitFor(() => expect(location()).toBe('/approval/documents/7?box=my-in-progress'))
@@ -817,7 +1163,7 @@ test('저장한 뒤에는 나갈 때 묻지 않는다', async () => {
   await screen.findByText('임시 저장했습니다')
   await waitFor(() => expect(button('임시 저장')).toBeEnabled())
   await act(settleHistory)
-  await user.click(screen.getByRole('link', { name: /^결재 완료/ }))
+  await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
   await waitFor(() => expect(location()).toBe('/approval/done'))
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
 })

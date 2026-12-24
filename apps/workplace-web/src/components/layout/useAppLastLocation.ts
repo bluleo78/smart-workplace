@@ -6,7 +6,7 @@ import type { MouseEvent } from 'react'
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
-import { useAuth } from '@/hooks/useAuth'
+import { useStorageOwner } from '@/hooks/useStorageOwner'
 import {
   clearAppLastLocation,
   lastLocationAppForRailHref,
@@ -15,7 +15,6 @@ import {
   writeAppLastLocation,
 } from '@/lib/appLastLocation'
 import { checkAppLastLocation } from '@/lib/appLastLocationCheck'
-import type { StorageOwner } from '@/lib/userScopedKey'
 import { withTimeout } from '@/lib/withTimeout'
 
 import type { RailItem } from './appRailModules'
@@ -25,14 +24,6 @@ import type { RailItem } from './appRailModules'
  * 이 시간 안에 끝나지 않으면 확인 실패(error)로 보고 앱 첫 화면으로 보낸다(기록은 남긴다).
  */
 const CHECK_TIMEOUT_MS = 3000
-
-/** 지금 로그인 사용자·워크스페이스의 저장 주인. 로그인 전이면 null(기록·복원하지 않는다). */
-function useStorageOwner(): StorageOwner | null {
-  const { user, activeTenant } = useAuth()
-  const userId = user?.id
-  const tenantId = activeTenant?.tenantId ?? null
-  return userId === undefined ? null : { userId, tenantId }
-}
 
 /**
  * 앱별 마지막 위치를 기록하고, 레일 링크 클릭 처리기를 돌려준다.

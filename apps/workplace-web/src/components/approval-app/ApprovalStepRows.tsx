@@ -55,7 +55,7 @@ export function ApprovalStepRows({ steps, onChange, max, excludeUserIds }: Props
                 setOpenIndex(null)
               }}
               trigger={
-                <Button type="button" variant="outline" size="sm" className="max-w-full min-w-0">
+                <Button type="button" variant="outline" size="sm" className="max-w-full min-w-0" data-step-person>
                   <span className="truncate">{s.userId == null ? '사람 고르기' : (s.userName ?? unknownUserLabel(s.userId))}</span>
                 </Button>
               }
