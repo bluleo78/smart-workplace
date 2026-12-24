@@ -393,6 +393,24 @@ describe('사이드바 Microsoft 365 묶음', () => {
     await waitFor(() => expect(within(list).getAllByRole('link')[0]).toHaveFocus())
   })
 
+  test('다시 시도가 앱 미설정으로 끝나 묶음이 통째로 사라지면 초점을 「팀 공간 만들기」 단추로 옮긴다', async () => {
+    const response = gate()
+    const { calls, handlers } = librariesHandlers(async (n) => {
+      if (n === 1) return fail()
+      await response.promise
+      return HttpResponse.json({ configured: false, connected: false, accounts: [] })
+    })
+    const { user } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    const retry = await screen.findByTestId('drive-m365-group-error-retry')
+    act(() => retry.focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(calls.count).toBe(2))
+    expect(retry).toHaveFocus()
+    act(() => response.release())
+    await waitFor(() => expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: '팀 공간 만들기' })).toHaveFocus())
+  })
+
   test('접어 둔 상태에서 실패하면 안내도 접힌 채다', async () => {
     window.localStorage.setItem('drive.m365.open', '0')
     const { handlers } = librariesHandlers(fail)

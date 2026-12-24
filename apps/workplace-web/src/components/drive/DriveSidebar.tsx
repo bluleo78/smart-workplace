@@ -214,6 +214,8 @@ export function DriveSidebar() {
   // WP-63: 공간 목록 — useDriveSpaces(['drive','spaces']) 로 조회해 resource.changed 무효화 대상이 되게 한다.
   const spacesQuery = useDriveSpaces()
   const spaces = spacesQuery.data ?? EMPTY_SPACES
+  // 「팀 공간 만들기」 단추 — 사이드바에 늘 있어, Microsoft 365 묶음이 통째로 사라질 때 초점을 받는다(WP-3421).
+  const addSpaceButtonRef = useRef<HTMLButtonElement>(null)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   // 팀 공간 생성 다이얼로그 — window.prompt 대체 (#148).
@@ -347,6 +349,7 @@ export function DriveSidebar() {
             공간
           </span>
           <button
+            ref={addSpaceButtonRef}
             type="button"
             aria-label="팀 공간 만들기"
             onClick={() => setSpaceDialogOpen(true)}
@@ -433,7 +436,7 @@ export function DriveSidebar() {
           </nav>
         )}
         {/* Microsoft 365(WP-2992) — SharePoint·Teams 문서 라이브러리 입구. 공간 목록 아래·첨부 모아보기 위. */}
-        <DriveM365Group />
+        <DriveM365Group focusWhenHidden={() => addSpaceButtonRef.current} />
       </div>
 
       {/* 하단 그룹 — 첨부 모아보기 + 저장 공간을 한 영역에(사이 구분선 없음). 상단만 스크롤 영역과 구분선.
