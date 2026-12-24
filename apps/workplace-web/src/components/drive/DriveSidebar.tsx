@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Clock, HardDrive, MoreHorizontal, Paperclip, Plus, Star, UserRoundPlus } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { matchPath, NavLink, useNavigate } from 'react-router-dom'
 
 import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
 import { sidebarLinkClass } from '@/components/layout/sidebar-link'
@@ -291,7 +291,7 @@ export function DriveSidebar() {
     await reload()
   }
 
-  /** 삭제 확정 — 내용물 통째 영구삭제. 보고 있던 공간이면 드라이브 홈으로 이동. */
+  /** 삭제 확정 — 내용물 통째 영구삭제. 끝난 순간 그 공간을 보고 있을 때만 드라이브 홈으로 가고, 실패하면 알리고 목록을 다시 받는다. */
   async function submitDelete() {
     // 대상이 남아 있으므로 닫히는 창을 다시 눌러도 넘기지 않는다(WP-3466).
     if (!deleteOpen || !deleteTarget) return
@@ -300,10 +300,14 @@ export function DriveSidebar() {
       await driveApi.deleteSpace(deleteTarget.id)
     } catch (e) {
       handleApiError(e, '공간을 삭제하지 못했습니다.')
+      // 다른 소유자가 먼저 지웠을 수 있다 — 목록을 다시 받아 없는 공간이 사이드바에 남지 않게 한다(WP-3485).
+      await reload()
       return
     }
     await reload()
-    navigate('/drive')
+    // 렌더 때 주소가 아니라 지금 주소를 본다 — 기다리는 동안 다른 공간·다른 앱으로 옮겼으면 끌어오지 않는다(WP-3485).
+    const viewing = matchPath('/drive/spaces/:spaceId', window.location.pathname)?.params.spaceId
+    if (viewing === String(deleteTarget.id)) navigate('/drive')
   }
 
   // 채널 연동 space(type==='CHANNEL')는 드라이브 사이드바에 노출하지 않는다.

@@ -265,9 +265,12 @@ const RULES: Record<string, Rule> = {
   ],
   // 멤버 목록도 함께(WP-582) — 다른 소유자가 멤버를 바꾸면 열어 둔 멤버 창에 바로 보이게(노트 wiki-space 와 같은 규칙).
   // 「별표」 목록(WP-1698)도 — 구성원에서 빠지거나 공간이 지워지면 그 공간의 별표한 항목이 목록에서 빠진다.
+  // 「최근」·「공유받은 항목」도 같다 — 그 화면에 머문 채 공간을 지울 수 있어, 지운 공간의 파일이 남지 않게 한다(WP-3485).
   'drive-space': (p) => [
     { queryKey: driveKeys.spaces() },
     { queryKey: driveKeys.starred() },
+    { queryKey: driveKeys.recent() },
+    { queryKey: driveKeys.sharedWithMe() },
     ...(p.spaceId != null
       ? [
           { queryKey: driveKeys.space(p.spaceId) },

@@ -12,9 +12,9 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
-import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
+import { createGate, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { fireAtTimeStamp } from '@/test/imeEvents'
-import { renderScreen } from '@/test/renderScreen'
+import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { DriveMember, DriveQuota, DriveSpace } from '@/types/drive'
 
 import { createMember } from '../../../e2e/factories/auth.factory'
@@ -374,9 +374,9 @@ describe('팀 공간 ⋯ 메뉴', () => {
   const team: DriveSpace = { ...personalSpace, id: 2, type: 'TEAM', name: '기획팀' }
 
   /** 사이드바(공간 목록: 개인 + 팀) — 테스트별 PATCH/DELETE/멤버 핸들러를 더한다. */
-  async function openSpaceMenu(space: DriveSpace, handlers: Parameters<typeof renderScreen>[1] extends infer O ? (O extends { handlers?: infer H } ? NonNullable<H> : never) : never = []) {
+  async function openSpaceMenu(space: DriveSpace, handlers: Parameters<typeof renderScreen>[1] extends infer O ? (O extends { handlers?: infer H } ? NonNullable<H> : never) : never = [], path = '/drive/spaces/1') {
     const view = renderScreen(<DriveSidebar />, {
-      path: '/drive/spaces/1',
+      path,
       handlers: [
         ...handlers,
         http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 ** 3 })),
@@ -474,12 +474,98 @@ describe('팀 공간 ⋯ 메뉴', () => {
       http.delete('/api/v1/drive/spaces/2', () => new HttpResponse(null, { status: 500 })),
     ])
     const at = location()
-    await user.click(await screen.findByTestId('drive-space-delete-2'))
-    await user.click(await screen.findByTestId('drive-space-delete-confirm'))
+    await confirmDelete(user)
     const message = await screen.findByText(/공간을 삭제하지 못했습니다/)
     expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
     expect(within(screen.getByTestId('drive-space-list')).getByText('기획팀')).toBeInTheDocument()
     expect(location()).toBe(at)
+  })
+
+  /** DELETE 뒤의 목록 조회가 지운 공간을 빼는 핸들러. hold 를 주면 응답을 그때까지 붙들고, respond 로 응답(기본 204)을 바꾼다. */
+  function deletingHandlers({ hold, respond = () => new HttpResponse(null, { status: 204 }) }: { hold?: Promise<unknown>; respond?: () => Response } = {}) {
+    const state = { requested: false, responded: false }
+    let deleted = false
+    const handlers = [
+      http.delete('/api/v1/drive/spaces/2', async () => {
+        state.requested = true
+        await hold
+        deleted = true
+        state.responded = true
+        return respond()
+      }),
+      http.get('/api/v1/drive/spaces', () => HttpResponse.json(deleted ? [personalSpace] : [personalSpace, team])),
+    ]
+    return { state, handlers }
+  }
+
+  /** ⋯ 가 열린 상태에서 삭제를 확정한다. */
+  async function confirmDelete(user: ScreenUser) {
+    await user.click(await screen.findByTestId('drive-space-delete-2'))
+    await user.click(await screen.findByTestId('drive-space-delete-confirm'))
+  }
+
+  /** 지운 공간이 목록에서 빠지고 뒤따르는 이동까지 끝날 때까지 기다린다 — 「이동 안 함」이 거짓 통과하지 않게. */
+  async function waitForSpaceRemoved() {
+    await waitFor(() => expect(screen.getByTestId('drive-space-list')).not.toHaveTextContent('기획팀'))
+    await settle()
+  }
+
+  // WP-3485: 다른 곳을 보며 지웠으면 보던 폴더(쿼리까지)를 잃지 않는다. 번호 앞부분이 같은 공간(21)도 다른 공간이다.
+  test.each(['/drive/spaces/1?folderId=7', '/drive/spaces/21', '/drive/recent'])(
+    '보고 있지 않은 공간을 지우면 보던 화면에 그대로 있다(WP-3485) — %s',
+    async (path) => {
+      const { user, location } = await openSpaceMenu(team, deletingHandlers().handlers, path)
+      await confirmDelete(user)
+      await waitForSpaceRemoved()
+      expect(location()).toBe(path)
+    },
+  )
+
+  test('보고 있던 공간을 지우면 드라이브 홈으로 간다(WP-3485)', async () => {
+    const { user, location } = await openSpaceMenu(team, deletingHandlers().handlers, '/drive/spaces/2?folderId=7')
+    await confirmDelete(user)
+    await waitForSpaceRemoved()
+    expect(location()).toBe('/drive')
+  })
+
+  // WP-3485: 누른 때가 아니라 삭제가 끝난 때 보는 화면으로 판정한다.
+  test('삭제를 기다리는 동안 다른 공간으로 옮기면 옮긴 화면에 그대로 있다(WP-3485)', async () => {
+    const gate = createGate()
+    const { state, handlers } = deletingHandlers({ hold: gate.opened })
+    const { user, location } = await openSpaceMenu(team, handlers, '/drive/spaces/2')
+    await confirmDelete(user)
+    await waitFor(() => expect(state.requested).toBe(true))
+    await user.click(within(screen.getByTestId('drive-space-list')).getByRole('link', { name: '내 드라이브' }))
+    expect(location()).toBe('/drive/spaces/1')
+    await gate.release()
+    await waitForSpaceRemoved()
+    expect(location()).toBe('/drive/spaces/1')
+  })
+
+  // WP-3485: 사이드바가 사라진 뒤(다른 앱으로 이동) 끝난 삭제가 화면을 드라이브로 끌어오지 않는다.
+  test('삭제를 기다리는 동안 드라이브를 떠나면 떠난 화면에 그대로 있다(WP-3485)', async () => {
+    const gate = createGate()
+    const { state, handlers } = deletingHandlers({ hold: gate.opened })
+    const { user, unmount } = await openSpaceMenu(team, handlers, '/drive/spaces/2')
+    await confirmDelete(user)
+    await waitFor(() => expect(state.requested).toBe(true))
+    unmount()
+    window.history.pushState(null, '', '/mail')
+    await gate.release()
+    await waitFor(() => expect(state.responded).toBe(true))
+    await settle()
+    expect(window.location.pathname).toBe('/mail')
+  })
+
+  // WP-3485: 다른 소유자가 먼저 지운 공간 — 실패를 알리고 목록을 다시 받아 남아 있지 않게 한다.
+  test('이미 없어진 공간의 삭제가 실패하면 알리고 목록에서 뺀다(WP-3485)', async () => {
+    const { handlers } = deletingHandlers({ respond: () => HttpResponse.json({ message: '공간을 찾을 수 없습니다' }, { status: 404 }) })
+    const { user, location } = await openSpaceMenu(team, handlers)
+    await confirmDelete(user)
+    const message = await screen.findByText('공간을 찾을 수 없습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    await waitForSpaceRemoved()
+    expect(location()).toBe('/drive/spaces/1')
   })
 
   // WP-582: 소유자 — ⋯ → 멤버 창: 명단·마지막 소유자 잠금, 추가(POST 편집자)·역할 변경(PATCH)·제거(확인 뒤 DELETE)가 다시 조회돼 반영된다.
