@@ -814,6 +814,7 @@ describe('프로필 구성', () => {
     for (const p of ['recurring', 'recurring-test'] as const) {
       const move = find(buildTools(c, AGENT_ID, p), 'move_drive_item');
       await expect(move.handler({ driveFileId: 1, targetSpaceId: 7 })).rejects.toThrow('반복 실행');
+      await expect(move.handler({ driveFileId: 1, targetSpaceId: 7 })).rejects.toThrow('같은 공간 안 이동이어도 targetSpaceId 는 빼고');
     }
     expect(moveDriveFile).not.toHaveBeenCalled();
     await find(buildTools(c, AGENT_ID, 'recurring'), 'move_drive_item').handler({ driveFileId: 1, targetSpaceId: null });

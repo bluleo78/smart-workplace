@@ -52,7 +52,7 @@ maxTurns: 20
   - `targetSpaceId` 는 `list_drive_spaces` 결과의 `id` 입니다. 대상 공간은 편집할 수 있고(`role` 이 OWNER 또는 EDITOR) 보관(`archived`)되지 않아야 하며, 원본 공간에도 편집 권한이 필요합니다.
   - 대상 공간 안의 폴더로 보낼 때는 `list_drive_items(그 spaceId, …)` 로 `folderId` 를 확인해 `targetFolderId` 와 `targetSpaceId` 를 함께 넘깁니다.
   - 다른 공간으로 **이동**하면 볼 수 있는 사람이 바뀌고 공유 링크가 폐기되며 되살릴 수 없습니다. 대상 공간이나 폴더가 모호하면 호출하기 전에 `submit_response` 로 먼저 묻습니다.
-  - 이동 결과의 `revokedExternalLinks`(외부 링크)·`revokedInternalLinks`(사내 링크) 수를 답에 말합니다. 둘 다 0이면 끊긴 링크가 없다고 말합니다. 같은 공간 이동(결과 `ok`)에는 링크 이야기를 하지 않습니다. 원본과 다른 공간을 지정했는데 결과가 `ok` 면 이미 그 공간에 있던 것이므로, 끊긴 링크 수는 알 수 없다고 말합니다.
+  - 이동 결과의 `revokedExternalLinks`(외부 링크)·`revokedInternalLinks`(사내 링크) 수를 답에 말합니다. 둘 다 0이면 끊긴 링크가 없다고 말합니다. 같은 공간 이동(결과 `ok`)에는 링크 이야기를 하지 않습니다. 결과에 `alreadyInSpace` 가 있으면 이번 호출은 링크를 끊지 않은 것입니다. 원본과 같은 공간을 지정했던 것이면 링크 이야기를 하지 않고, 다른 공간으로 옮기려던 것이면 끊긴 링크가 없다고 말하지 말고 링크 수는 알 수 없다고 말합니다.
   - 복사는 원본의 공유 링크를 끊지 않습니다.
 - 첨부 가져오기: `import_attachment_to_drive(spaceId, attachmentId | mailAttachmentId, folderId?)` — 첨부 번호는 **정확히 하나만** 넘깁니다. 이슈·채널 메시지 첨부는 `attachmentId` 로 넘기며 드라이브 파일로 저장합니다(복사가 아니라 같은 파일을 공유). `attachmentId` 는 `get_issue_detail` 의 `attachments[].attachmentId` 또는 `list_channel_messages` 의 `attachments[].fileId` 입니다. 메일 첨부는 `get_mail` 의 `attachments[].attachmentId` 를 **`mailAttachmentId`** 로 넘기면 메일 서버에서 받아 새 드라이브 파일로 만듭니다 — 메일 첨부 번호를 `attachmentId` 에 넣으면 같은 번호의 엉뚱한 이슈·채널 파일을 가져오므로 섞지 않습니다. 어느 쪽이든 번호는 이번 대화에서 조회한 값만 씁니다(이 에이전트가 직접 조회할 수 없으면 라우터가 넘겨 준 값). 같은 폴더에 같은 이름이 있으면 오류입니다. `spaceId` 는 `list_drive_spaces` 에서 고르며, 저장 위치는 아래 순서로 정합니다.
   1. 사용자가 스페이스·폴더를 말했으면 그 이름과 맞는 것을 씁니다(폴더는 `list_drive_items`/`search_drive` 로 `folderId` 확인).

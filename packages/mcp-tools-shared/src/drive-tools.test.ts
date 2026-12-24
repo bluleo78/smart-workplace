@@ -432,6 +432,11 @@ describe('폴더·파일 정리 (#333 M4, #840, WP-343)', () => {
       }
       vi.mocked(method).mockResolvedValueOnce(null);
       expect(await tool(c, 'move_drive_item').handler(args)).toBe('ok');
+      // 대상 공간을 줬는데 204 면 이미 그 공간이라, 끊긴 링크가 없었다고 읽히지 않게 「알 수 없음」을 돌려준다.
+      vi.mocked(method).mockResolvedValueOnce(null);
+      expect(await tool(c, 'move_drive_item').handler({ ...args, targetSpaceId: 7 })).toBe(
+        '{"moved":true,"alreadyInSpace":true,"revokedLinks":"unknown","note":"This call revoked no links; if an earlier call moved it across spaces, that count is unknown."}',
+      );
     }
   });
 
