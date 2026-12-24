@@ -1,7 +1,7 @@
 // AI 위임 작업 「AI별」 보기 본문(WP-1201) — 상태별 칩 + AI 명단(데스크톱 표 / 모바일 카드).
 // 범위(나와 관련·전체)는 이슈별 보기와 같은 URL 값(scope)을, 상태 필터는 roster 값을 쓴다.
 import { Bot, SearchX } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -13,6 +13,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { parseRosterState, ROSTER_LABEL, rosterCounts, rosterRows, type RosterState } from '@/lib/aiRoster'
 import { buildAiAgentsContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 import { AiRosterChips, AiRosterMobileList, AiRosterTable } from './AiRoster'
 
@@ -51,6 +52,14 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
     setParams(next, { replace: true })
   }
 
+  // 상세를 닫고 돌아오면 열었던 링크·칩에 초점을 돌린다(WP-3344). 감싼 칸은 명단이 비어 빈 상태가 돼도 남아 초점 대상이 된다.
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  const returnFocus = useIssueReturnFocus({
+    root: rootEl,
+    settled: query.data != null && !query.isFetching && !query.isPlaceholderData,
+    enabled: !isMobile,
+  })
+
   return (
     <>
       {failedWithoutData(query) ? (
@@ -65,18 +74,20 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
       ) : (
         <>
           <AiRosterChips state={filter} counts={counts} onChange={setFilter} />
-          {shown.length === 0 ? (
-            <AiAgentsEmptyState
-              filtered={filter != null}
-              scope={scope}
-              onResetFilter={() => setFilter(null)}
-              onSwitchToAll={switchToAllScope}
-            />
-          ) : isMobile ? (
-            <AiRosterMobileList rows={shown} now={now} />
-          ) : (
-            <AiRosterTable rows={shown} now={now} />
-          )}
+          <div ref={setRootEl} data-testid="ai-agents-list" className={RETURN_FOCUS_RING_CLASS} onClickCapture={returnFocus.onClickCapture}>
+            {shown.length === 0 ? (
+              <AiAgentsEmptyState
+                filtered={filter != null}
+                scope={scope}
+                onResetFilter={() => setFilter(null)}
+                onSwitchToAll={switchToAllScope}
+              />
+            ) : isMobile ? (
+              <AiRosterMobileList rows={shown} now={now} />
+            ) : (
+              <AiRosterTable rows={shown} now={now} />
+            )}
+          </div>
         </>
       )}
     </>

@@ -16,6 +16,7 @@ export function AiSignalBadge({
   children,
   hideIcon,
   'data-testid': testId,
+  'data-row-title': rowTitle,
 }: {
   variant: AiSignalVariant
   reason?: string
@@ -28,6 +29,8 @@ export function AiSignalBadge({
   hideIcon?: boolean
   children: React.ReactNode
   'data-testid'?: string
+  // WP-3344: 목록 행의 제목 링크 표식 — 상세를 닫고 돌아온 초점이 이 링크를 찾는다. 링크(to)일 때만 단다.
+  'data-row-title'?: boolean
 }) {
   const cls = className
     ? `${aiSignalBadgeClass(variant)} ${className}`
@@ -43,7 +46,7 @@ export function AiSignalBadge({
   )
   if (to) {
     return (
-      <Link to={to} id={id} data-testid={testId} title={reason} className={`${cls} hover:opacity-90`}>
+      <Link to={to} id={id} data-testid={testId} data-row-title={rowTitle || undefined} title={reason} className={`${cls} hover:opacity-90`}>
         {inner}
       </Link>
     )

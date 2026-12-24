@@ -1,7 +1,7 @@
 // AI 위임 작업 「이슈별」 보기 본문(WP-377) — AI 진행 빠른 필터 칩 + 이슈 목록(무한 스크롤).
 // 조회는 서버 조건(/me/ai-tasks: 범위·AI 진행 상태·facet)이고 정렬도 서버 순서(급한 순) 그대로 쓴다.
 // 칩 건수·AI 화면 컨텍스트 건수는 /me/ai-tasks/counts 에서 받는다(로드된 행 수가 아니라 서버 건수).
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -12,6 +12,8 @@ import { useAiTaskCounts, useAiTasks } from '@/hooks/queries/useAiTasks'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { buildAiTasksContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
+import type { IssueResponse } from '@/types/issue'
 
 import { aiTaskParams, QUICK_STATE_META, QUICK_STATES } from './aiTaskParams'
 import { AiTasksEmptyState } from './AiTasksEmptyState'
@@ -70,6 +72,24 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
   const [dataKey, setDataKey] = useState(listKey)
   if (!query.isPlaceholderData && dataKey !== listKey) setDataKey(listKey)
 
+  // 상세를 닫고 돌아오면 열었던 행·에픽 머리에 초점을 돌린다(WP-3344). 감싼 칸은 빈 상태에서도 남아, 열었던 항목이 빠졌을 때 초점을 받는다.
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  // 표가 끝까지 붙인 배열 — items 와 같아야 「행이 없다」를 빠진 것으로 판정할 수 있다(표는 나눠 붙인다).
+  const [committedItems, setCommittedItems] = useState<IssueResponse[] | null>(null)
+  const { hasNextPage, fetchNextPage } = query
+  const loaded = items.length
+  const returnPager = useCallback(
+    () => toReturnPager(loaded, hasNextPage, fetchNextPage),
+    [loaded, hasNextPage, fetchNextPage],
+  )
+  const returnFocus = useIssueReturnFocus({
+    root: rootEl,
+    settled:
+      query.data != null && !query.isFetching && !query.isPlaceholderData && (items.length === 0 || committedItems === items),
+    enabled: !isMobile,
+    pager: returnPager,
+  })
+
   return (
     <>
       <ToggleChips chips={chips} label="AI 진행 빠른 필터" testIds={{ row: 'ai-quick-chips', chip: 'ai-quick', count: 'ai-quick-count' }} />
@@ -77,21 +97,26 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
         // 첫 페이지 실패만 오류 화면 — 다음 페이지 실패는 받은 행을 두고 LoadMoreFooter 가 다시 시도를 보인다.
         // (이 분기가 없으면 실패가 "맡긴 작업 없음" 빈 상태로 보인다.) 로딩보다 먼저 본다 — 다시 시도로 부르는 동안(pending)에도
         // 안내를 두어 키보드 초점이 다시 시도에 남게 한다(WP-893, 내 작업·프로젝트 목록과 같은 기준).
+        // 목록 칸 밖에 둔다 — 안내는 사라질 때 자기 부모 안에서 다음 초점을 찾아, 칸 안에 있으면 누를 것이 없는 빈 상태에서 초점을 잃는다(WP-3344).
         <LoadErrorState
           title="AI 위임 작업을 불러오지 못했습니다"
           description="잠시 후 다시 시도해 주세요."
           queries={[query]}
           testId="ai-tasks-error"
         />
-      ) : query.isLoading ? (
-        // 첫 로딩 — 표 자리 스켈레톤(DS 06 §A-2). 내 작업 목록과 같은 모양(모바일은 행이 높아 3행).
-        <ListLoadingSkeleton label="AI 위임 작업 불러오는 중" />
-      ) : empty ? (
-        <AiTasksEmptyState filtered={filtered} doneView={doneView} />
-      ) : isMobile ? (
-        <AiTasksMobileList items={items} />
       ) : (
-        <AiTasksTable items={items} done={state === 'DONE'} resetKey={dataKey} />
+        <div ref={setRootEl} data-testid="ai-tasks-list" className={RETURN_FOCUS_RING_CLASS} onClickCapture={returnFocus.onClickCapture}>
+          {query.isLoading ? (
+            // 첫 로딩 — 표 자리 스켈레톤(DS 06 §A-2). 내 작업 목록과 같은 모양(모바일은 행이 높아 3행).
+            <ListLoadingSkeleton label="AI 위임 작업 불러오는 중" />
+          ) : empty ? (
+            <AiTasksEmptyState filtered={filtered} doneView={doneView} />
+          ) : isMobile ? (
+            <AiTasksMobileList items={items} />
+          ) : (
+            <AiTasksTable items={items} done={state === 'DONE'} resetKey={dataKey} onRowsCommitted={setCommittedItems} />
+          )}
+        </div>
       )}
       {/* 목록 끝 — 자동 로드, 다음 페이지 실패 시에만 다시 시도(공용 LoadMoreFooter). */}
       <LoadMoreFooter query={query} root={scrollEl} data-testid="ai-row-more" />

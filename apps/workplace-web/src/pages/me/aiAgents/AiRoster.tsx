@@ -37,7 +37,8 @@ export function RosterStateBadge({ state, 'data-testid': testId }: { state: Rost
   return <Badge variant="outline" className="text-muted-foreground" data-testid={testId}>{label}</Badge>
 }
 
-/** 맡은 일 칩 — 이슈 키를 작업 상태 톤(작업 행 배지와 같다)으로. 누르면 그 이슈(답변 필요는 이슈 챗). 제목·보고는 툴팁. */
+/** 맡은 일 칩 — 이슈 키를 작업 상태 톤(작업 행 배지와 같다)으로. 누르면 그 이슈(답변 필요는 이슈 챗). 제목·보고는 툴팁.
+ *  두 갈래 링크 모두 data-row-title 을 단다 — 상세를 닫고 돌아오면 이 링크에 초점을 돌린다(WP-3344). */
 function WorkChip({ w, testId }: { w: AiAgentWork; testId: string }) {
   const tone = agentStateTone(w.state)
   const to = w.state === 'INPUT_REQUIRED' ? issueChatPath(w.projectKey, w.number) : issuePath(w)
@@ -45,7 +46,7 @@ function WorkChip({ w, testId }: { w: AiAgentWork; testId: string }) {
   const title = `${w.title}${w.note ? ` — ${w.note}` : ''}`
   if (tone === 'action' || tone === 'info')
     return (
-      <AiSignalBadge variant={tone} to={to} reason={title} className="font-mono" data-testid={testId}>
+      <AiSignalBadge variant={tone} to={to} reason={title} className="font-mono" data-testid={testId} data-row-title>
         {label}
       </AiSignalBadge>
     )
@@ -55,7 +56,7 @@ function WorkChip({ w, testId }: { w: AiAgentWork; testId: string }) {
       variant={tone === 'warning' ? 'warning' : 'outline'}
       className={cn('font-mono', tone !== 'warning' && 'text-muted-foreground')}
     >
-      <Link to={to} title={title} data-testid={testId}>
+      <Link to={to} title={title} data-testid={testId} data-row-title>
         {label}
       </Link>
     </Badge>
@@ -100,10 +101,17 @@ function WorkChips({ row, tid }: { row: RosterRow; tid: string }) {
   const hidden = row.agent.hiddenWorks
   if (row.active.length === 0 && hidden === 0 && row.reviews === 0) return DASH
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {row.active.map((w) => (
-        <WorkChip key={`${w.projectKey}-${w.number}`} w={w} testId={`${tid}-work-${w.projectKey}-${w.number}`} />
-      ))}
+    // 묶음 키(data-row-group) — 같은 이슈가 「지금 하는 일」·다른 AI 에도 보여, 돌아온 초점이 연 자리를 찾게 한다(WP-3344).
+    <div className="flex flex-wrap items-center gap-1" data-row-group={`${tid}-work`}>
+      {row.active.map((w) => {
+        const issueKey = formatIssueKey(w.projectKey, w.number)
+        return (
+          // 초점 복귀 훅은 표식 요소의 자손에서 링크를 찾아 칩을 감싼다. contents 라 배치는 그대로다(WP-3344).
+          <span key={issueKey} className="contents" data-menu-origin={issueKey}>
+            <WorkChip w={w} testId={`${tid}-work-${issueKey}`} />
+          </span>
+        )
+      })}
       {hidden > 0 && (
         <span className="text-xs text-muted-foreground" title="볼 수 없는 프로젝트의 작업" data-testid={`${tid}-hidden`}>
           +다른 프로젝트 {hidden}
@@ -148,10 +156,19 @@ function AgentName({ row, tid }: { row: RosterRow; tid: string }) {
 function LeadWork({ row, tid }: { row: RosterRow; tid: string }) {
   const w = row.lead
   if (!w) return <span className="text-muted-foreground" data-testid={`${tid}-lead`}>맡은 일 없음</span>
+  const issueKey = formatIssueKey(w.projectKey, w.number)
   return (
-    <div className="flex min-w-0 flex-col gap-0.5" data-testid={`${tid}-lead`}>
-      <Link to={issuePath(w)} className="flex min-w-0 items-baseline gap-2 hover:underline" title={w.title}>
-        <span className="shrink-0 font-mono text-xs text-muted-foreground">{formatIssueKey(w.projectKey, w.number)}</span>
+    // 초점 복귀 표식(WP-3344) — 상세를 닫고 돌아오면 이 이슈·이 묶음의 제목 링크를 다시 찾는다.
+    // key 는 대표 작업이 바뀌면 링크를 새로 만들게 한다 — 같은 요소를 다시 쓰면 돌아온 초점이 다른 이슈의 링크에 남는다.
+    <div
+      key={issueKey}
+      className="flex min-w-0 flex-col gap-0.5"
+      data-testid={`${tid}-lead`}
+      data-menu-origin={issueKey}
+      data-row-group={`${tid}-lead`}
+    >
+      <Link to={issuePath(w)} className="flex min-w-0 items-baseline gap-2 hover:underline" title={w.title} data-row-title>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{issueKey}</span>
         <span className="truncate font-medium">{w.title}</span>
       </Link>
       {w.note && <span className="truncate text-xs text-muted-foreground" title={w.note}>{w.note}</span>}
