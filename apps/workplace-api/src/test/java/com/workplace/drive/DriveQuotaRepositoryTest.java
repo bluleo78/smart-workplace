@@ -120,7 +120,7 @@ class DriveQuotaRepositoryTest extends IntegrationTestBase {
 
   @Test
   void 첨부에서_가져온_드라이브_파일은_버전_행이_없어도_DRIVE_휴지통이면_TRASH() throws Exception {
-    // 첨부 가져오기(DriveLinkService.importAttachment)는 버전 행 없이 같은 file 을 가리키는 drive_file 만 만든다 —
+    // WP-3459 이전의 첨부 가져오기는 버전 행 없이 같은 file 을 가리키는 drive_file 만 만들었고, 그런 행이 남을 수 있다 —
     // drive_file.file_id 도 봐야 이슈 첨부가 아니라 드라이브로, 휴지통에 넣으면 휴지통으로 잡힌다.
     long usedBefore = quota.sumUsedBytes();
     Map<Kind, Long> before = quota.breakdown();

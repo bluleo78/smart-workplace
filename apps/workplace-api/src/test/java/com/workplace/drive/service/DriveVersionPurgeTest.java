@@ -144,7 +144,7 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
     assertThat(driveFileExists(trashed)).isFalse();
   }
 
-  /** 첨부에서 가져온 파일처럼 버전 행이 없어도 지금 file 은 만료된다. */
+  /** WP-3459 이전 서버가 첨부에서 가져온 파일처럼 버전 행이 없어도 지금 file 은 만료된다. */
   @Test
   void emptyTrash_expiresFileWithoutVersionRows() throws Exception {
     long u = seedUser();

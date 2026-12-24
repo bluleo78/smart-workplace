@@ -20,6 +20,7 @@ import com.workplace.drive.repository.DriveFileRefRepository.LinkedFile;
 import com.workplace.drive.repository.DriveFileRefRepository.RefRow;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFileRepository.LinkMeta;
+import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.file.service.FileUploadService;
@@ -47,6 +48,10 @@ public class DriveLinkService {
 
   private final DriveFileRefRepository refRepo;
   private final DriveFileRepository fileRepo;
+
+  /** 가져온 파일의 v1 버전 행 적재(WP-3459). */
+  private final DriveFileVersionRepository versionRepo;
+
   private final DriveFolderRepository folderRepo;
   private final DriveSpaceRepository spaceRepo;
   private final DrivePermissions perms;
@@ -64,6 +69,7 @@ public class DriveLinkService {
   public DriveLinkService(
       DriveFileRefRepository refRepo,
       DriveFileRepository fileRepo,
+      DriveFileVersionRepository versionRepo,
       DriveFolderRepository folderRepo,
       DriveSpaceRepository spaceRepo,
       DrivePermissions perms,
@@ -73,6 +79,7 @@ public class DriveLinkService {
       List<AttachmentSourceProvider> providerList) {
     this.refRepo = refRepo;
     this.fileRepo = fileRepo;
+    this.versionRepo = versionRepo;
     this.folderRepo = folderRepo;
     this.spaceRepo = spaceRepo;
     this.perms = perms;
@@ -426,10 +433,8 @@ public class DriveLinkService {
       throw new DriveForbiddenException("첨부에 접근할 수 없습니다");
     }
     // 동일 file.id 로 drive_file 생성(바이트 공유, 복사 없음).
-    // ★ 버전 모델(#79) 제외 설계: importAttachment 는 drive_file_version 행을 생성하지 않는다.
-    //   - 이유: 이 drive_file 은 원본 첨부(이슈/메시지)의 blob 을 공유할 뿐이며,
-    //     새로운 물리 바이트를 소비하지 않는다. 사용량은 file 행 기준이라 공유 file 은 한 번만 세고(WP-1391),
-    //     내역에서는 DriveQuotaRepository 가 drive_file.file_id 로 드라이브(휴지통이면 휴지통)로 분류한다.
+    // ★ 버전 모델(#79): 원본 첨부의 blob 이 버전 1 이다(WP-3459) — 새 버전을 올려도 원래 내용이 이력에 남는다.
+    //   - 사용량: file 행 기준이라 공유 file 은 v1 행이 있어도 한 번만 센다(WP-1391).
     //   - 영구화(promoteFile): 원본 첨부의 file.expires_at 을 NULL 로 만들어 만료를 방지한다.
     //     휴지통 비우기는 이 blob 도 만료 대상으로 넘기지만(WP-3402), DriveFileRepository.expireFiles 가
     //     아직 보이는 첨부에 묶인 file 을 걸러(notVisiblyBound) 원본 이슈/메시지의 첨부가 보호된다.
@@ -456,6 +461,7 @@ public class DriveLinkService {
       throw new DriveDuplicateNameException(name);
     }
     long driveFileId = fileRepo.insert(spaceId, folderId, fileId, name);
+    versionRepo.ensureInitialVersion(driveFileId); // 원래 내용 = v1
     fileRepo.promoteFile(fileId); // expires_at = NULL(영구화)
     // 공간·폴더·file 행을 기다렸을 수 있어 마지막 쓰기 뒤에 권한을 다시 본다 — 거절되면 만료 해제까지 롤백(WP-3405).
     perms.requireRole(spaceId, callerId, "EDITOR");

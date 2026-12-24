@@ -635,6 +635,8 @@ public class DriveFileService {
     // 잠근 행(지정 파일 또는 동명 활성 파일)이 있으면 새 버전으로 흡수, 없으면 새 파일 + v1 (#79)
     if (locked != null) {
       driveFileId = locked.id();
+      // 버전 행 없이 남은 파일(옛 서버가 가져온 것)은 지금 내용을 먼저 v1 로 남긴다(WP-3459) — 행 잠금 아래라 경합이 없다.
+      versions.ensureInitialVersion(driveFileId);
       versionNo = versions.nextVersionNo(driveFileId);
       versions.insert(driveFileId, versionNo, uploaded.id(), uploaded.fileSize(), callerId, null);
       files.setCurrentVersion(driveFileId, uploaded.id(), versionNo);

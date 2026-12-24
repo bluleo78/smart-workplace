@@ -13,6 +13,7 @@ import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
+import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.file.service.FileUploadService;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -33,6 +34,7 @@ class DriveRowWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
   @Autowired DrivePermissions perms;
   @Autowired FileUploadService fileUpload;
   @Autowired DriveChangeNotifier notifier;
+  @Autowired DriveFileVersionRepository versionRepository;
 
   /** 원본 공간 루트의 파일 a.txt 와 b.txt. */
   private long file;
@@ -80,6 +82,7 @@ class DriveRowWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
         new DriveLinkService(
             refs,
             fileRepository,
+            versionRepository,
             folderRepository,
             spaces,
             perms,
