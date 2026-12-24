@@ -4,8 +4,12 @@ import com.workplace.board.repository.BoardPostRepository;
 import com.workplace.global.util.ChatMarkdownText;
 import com.workplace.global.util.MentionParser;
 import com.workplace.global.util.Texts;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -124,6 +128,9 @@ final class BoardPostExcerpt {
   private static final Pattern TASK_BOX =
       Pattern.compile("^([ \\t]*+(?:[-*+]|\\d{1,3}+[.)])[ \\t]++)\\[[ xX]\\](?=\\s|$)");
 
+  /** 긴 줄에서 {@code ](} 자리마다 맞춰 보는 주소 괄호. */
+  private static final Pattern LONG_DEST = Pattern.compile(DEST);
+
   /** 앞부분만 읽어 닫히지 않은 채 끝난 링크·그림. 링크로 감싼 그림에서 바깥 링크만 잘렸으면 온전한 안쪽 그림(1)은 남긴다(표지가 될 수 있다). */
   private static final Pattern CUT_LINK =
       Pattern.compile(
@@ -209,10 +216,18 @@ final class BoardPostExcerpt {
     int[] spent = {0};
     walk(
         body,
-        (line, start, code) -> {
+        (source, start, code) -> {
           // 원문에 검색어가 없는 줄은 평문으로 바꿔 보지 않는다 — 1MB 본문도 빠르게 지나간다.
+          if (!raw.matcher(source).find(start)) {
+            return true;
+          }
+          // 긴 줄은 링크 주소를 걷어 낸 뒤 자른다 — 자른 자리가 링크 안이면 보이지 않는 주소 조각이 글자로 남는다.
+          String line =
+              !code && source.length() - start > LONG_LINE
+                  ? withoutAddresses(source, start)
+                  : source;
           Matcher hit = raw.matcher(line);
-          // 긴 줄은 맞은 곳 둘레씩 본다 — 그 둘레에 보이는 일치가 없으면(링크 주소 등) 같은 줄의 다음 일치로 넘어간다.
+          // 긴 줄은 맞은 곳 둘레씩 본다 — 그 둘레에 보이는 일치가 없으면 같은 줄의 다음 일치로 넘어간다.
           int next = start;
           while (hit.find(next)) {
             int from = start;
@@ -257,6 +272,102 @@ final class BoardPostExcerpt {
   /** 대소문자를 무시하고 글자 그대로 찾는 정규식. */
   private static Pattern literal(String q) {
     return Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  }
+
+  /** 아직 닫히지 않은 여는 대괄호. start 는 결과에서의 시작 위치(그림은 느낌표). */
+  private record OpenBracket(int start, boolean image) {}
+
+  /**
+   * 긴 줄의 start 뒤에서 그림은 지우고 링크는 이름만 남긴다. 화면에 주소가 보이는 이름 없는 링크와 인라인 코드는 그대로 둔다. {@link #plain} 의 정규식을
+   * 줄 전체에 돌리면 1MB 줄에서 수백 ms 가 걸려, 한 번 지나가며 {@code ](} 자리에서만 주소를 맞춰 본다. 되짚지 않도록 여는 대괄호는 스택에 쌓고, 지울
+   * 대괄호는 NUL(DB 본문에 없는 글자)로 바꿔 두었다가 끝에 한꺼번에 지운다.
+   */
+  private static String withoutAddresses(String line, int start) {
+    if (line.indexOf("](", start) < 0) {
+      return line;
+    }
+    StringBuilder out = new StringBuilder(line.length()).append(line, 0, start);
+    Matcher dest = LONG_DEST.matcher(line);
+    Map<Integer, Integer> lastTicks = lastBackticksByLength(line);
+    Deque<OpenBracket> brackets = new ArrayDeque<>();
+    // 결과의 마지막 글자(공백 아님) 위치 — 여는 대괄호보다 뒤가 아니면 이름이 빈 링크다.
+    int ink = -1;
+    int p = start;
+    while (p < line.length()) {
+      char c = line.charAt(p);
+      int end = p + 1;
+      if (c == '\\') {
+        // 이스케이프한 글자는 문법이 아니다.
+        end = Math.min(p + 2, line.length());
+      } else if (c == '`') {
+        end = codeEnd(line, p, lastTicks);
+      } else if (c == '[' || line.startsWith("![", p)) {
+        boolean image = c == '!';
+        brackets.push(new OpenBracket(out.length(), image));
+        end = image ? p + 2 : end;
+      } else if (c == ']' && !brackets.isEmpty()) {
+        OpenBracket open = brackets.pop();
+        if (dest.region(end, line.length()).lookingAt()) {
+          end = dest.end();
+          if (open.image()) {
+            out.setLength(open.start());
+            out.append(' ');
+            // 그림만 감싼 링크는 주소가 화면에 나오지 않는다 — 지운 그림도 이름으로 친다.
+            ink = open.start();
+            p = end;
+            continue;
+          }
+          if (ink > open.start()) {
+            out.setCharAt(open.start(), '\0');
+            p = end;
+            continue;
+          }
+        }
+      }
+      out.append(line, p, end);
+      if (!Character.isWhitespace(c)) {
+        ink = out.length() - 1;
+      }
+      p = end;
+    }
+    return out.toString().replace("\0", "");
+  }
+
+  /** 백틱 묶음의 길이 → 그 길이의 마지막 묶음 위치. 닫는 짝이 없는 코드를 줄 끝까지 찾지 않게 한다. */
+  private static Map<Integer, Integer> lastBackticksByLength(String line) {
+    Map<Integer, Integer> last = new HashMap<>();
+    for (int p = line.indexOf('`'); p >= 0; ) {
+      int end = backticksEnd(line, p);
+      last.put(end - p, p);
+      p = line.indexOf('`', end);
+    }
+    return last;
+  }
+
+  /** p 의 백틱 묶음이 여는 인라인 코드의 끝 — 같은 길이의 묶음이 닫는다. 닫히지 않으면 묶음만 지난 위치. */
+  private static int codeEnd(String line, int p, Map<Integer, Integer> lastTicks) {
+    int open = backticksEnd(line, p);
+    int length = open - p;
+    if (lastTicks.getOrDefault(length, -1) <= p) {
+      return open;
+    }
+    int q = line.indexOf('`', open);
+    while (q >= 0) {
+      int end = backticksEnd(line, q);
+      if (end - q == length) {
+        return end;
+      }
+      q = line.indexOf('`', end);
+    }
+    return open;
+  }
+
+  /** p 부터 이어지는 백틱의 끝 위치. */
+  private static int backticksEnd(String line, int p) {
+    while (p < line.length() && line.charAt(p) == '`') {
+      p++;
+    }
+    return p;
   }
 
   /** 긴 줄에서 자를 시작 위치 — 공백까지 당기고, 서로게이트 쌍은 가르지 않는다. */
