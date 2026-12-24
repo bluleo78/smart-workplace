@@ -476,6 +476,39 @@ class ContactRepositoryTest extends IntegrationTestBase {
     }
   }
 
+  /** WP-3404: 직책 필터 후보도 글자 수와 상관없이 가나다로 서고, 같은 직책은 한 번만, 영문은 대소문자를 가리지 않고 앞에 선다. */
+  @Test
+  void externalFacets_ordersTitlesAlphabetically() {
+    long caller = seedUser("ft_" + tag(), "HUMAN");
+    String t = tag();
+    for (String title : List.of("팀장", "대표이사", "과장", "수석연구원", "과장", "CTO", "cfo")) {
+      repo.insert(
+          caller, new ExternalContactRequest("직책", null, null, null, title + t, null, "PERSONAL"));
+    }
+
+    // 공유 DB 라 시드한 직책만 골라 차례를 본다.
+    assertThat(repo.distinctExternalFacets(caller).titles())
+        .filteredOn(title -> title.endsWith(t))
+        .containsExactly("cfo" + t, "CTO" + t, "과장" + t, "대표이사" + t, "수석연구원" + t, "팀장" + t);
+  }
+
+  /** WP-3404: 구성원 상세의 소속 그룹도 글자 수와 상관없이 가나다로 선다. */
+  @Test
+  void getMember_groups_orderedAlphabetically() {
+    long target = seedUser("Tgt" + tag(), "HUMAN");
+    String t = tag();
+    for (String name : List.of("품질", "경영지원본부", "인사", "디자인실", "QA", "infra")) {
+      dsl.insertInto(USER_GROUP_MEMBER)
+          .set(USER_GROUP_MEMBER.GROUP_ID, seedGroup(name + t, "SHARED", null))
+          .set(USER_GROUP_MEMBER.TARGET_TYPE, "MEMBER")
+          .set(USER_GROUP_MEMBER.TARGET_ID, target)
+          .execute();
+    }
+
+    assertThat(repo.findMember(TENANT_ID, target, target).orElseThrow().groups())
+        .containsExactly("infra" + t, "QA" + t, "경영지원본부" + t, "디자인실" + t, "인사" + t, "품질" + t);
+  }
+
   // --- existsDuplicate(#790 소프트 중복 경고) ---
 
   @Test

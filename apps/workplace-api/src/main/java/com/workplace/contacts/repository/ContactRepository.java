@@ -244,7 +244,7 @@ public class ContactRepository {
   /**
    * 가시 외부 연락처의 organization·title distinct 목록과 소속별 인원 수. 가시성은 목록과 동일(SHARED 전체 + 본인 PERSONAL)으로 적용해
    * 타인 PERSONAL 값·인원 누출을 막는다. 소속은 소속순 목록과 같은 순서이며 소속 없음(null·공백)은 인원 수에만 null 한 항목으로 맨 끝에 둔다. 직책은
-   * null/공백 제외, 알파벳 오름차순. 멤버(user)는 외부 전용 필터라 미포함.
+   * null/공백 제외, 이름순과 같은 규칙(대소문자 무시, 한글 가나다). 멤버(user)는 외부 전용 필터라 미포함.
    */
   public ContactFacets distinctExternalFacets(long callerId) {
     Condition visible =
@@ -271,13 +271,15 @@ public class ContactRepository {
     List<String> orgs =
         counts.stream().map(OrganizationCount::organization).filter(Objects::nonNull).toList();
 
+    // SELECT DISTINCT 는 고른 컬럼으로만 정렬할 수 있어 GROUP BY 로 한 번씩만 뽑는다.
     List<String> titles =
-        dsl.selectDistinct(CONTACT_ENTRY.TITLE)
+        dsl.select(CONTACT_ENTRY.TITLE)
             .from(CONTACT_ENTRY)
             .where(visible)
             .and(CONTACT_ENTRY.TITLE.isNotNull())
             .and(DSL.trim(CONTACT_ENTRY.TITLE).ne(""))
-            .orderBy(CONTACT_ENTRY.TITLE.asc())
+            .groupBy(CONTACT_ENTRY.TITLE)
+            .orderBy(nameKey(CONTACT_ENTRY.TITLE), codePointOrder(CONTACT_ENTRY.TITLE))
             .fetch(CONTACT_ENTRY.TITLE);
 
     return new ContactFacets(orgs, titles, counts);
@@ -315,7 +317,7 @@ public class ContactRepository {
         DSL.when(isBlankOrganization(organization), DSL.inline("")).otherwise(organization));
   }
 
-  /** 이름 정렬 키(대소문자 무시) — 이름순과 소속순(같은 소속 안)의 정렬·커서 비교가 함께 쓴다. */
+  /** 이름 정렬 키(대소문자 무시) — 이름순과 소속순(같은 소속 안)의 정렬·커서 비교, 직책·그룹 이름의 정렬이 함께 쓴다. */
   private static Field<String> nameKey(Field<String> name) {
     return codePointOrder(DSL.lower(name));
   }
@@ -363,7 +365,7 @@ public class ContactRepository {
             // 공유 그룹과 호출자 본인의 개인 그룹만 — 남의 PERSONAL 그룹 이름(사용자 메모 성격)이 카드로 새지 않게(WP-545).
             // 그룹 트리 조회(UserGroupRepository.findAccessible)와 같은 술어다.
             .and(USER_GROUP.OWNER_ID.isNull().or(USER_GROUP.OWNER_ID.eq(callerId)))
-            .orderBy(USER_GROUP.NAME.asc())
+            .orderBy(nameKey(USER_GROUP.NAME), codePointOrder(USER_GROUP.NAME))
             .fetch(USER_GROUP.NAME);
 
     return Optional.of(
