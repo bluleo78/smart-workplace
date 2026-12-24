@@ -128,3 +128,17 @@ export async function imageViewBlocks(label: string, view: () => Promise<FileByt
     return `${label}: ${viewErrorText(e)}`;
   }
 }
+
+/**
+ * 이미지인지 모르는 파일(추출 행이 없는 NONE, WP-3450)을 이미지로 먼저 받아 본다. 서버가 이미지가 아니라고 답하면 undefined 를 돌려줘
+ * 호출자가 제 안내를 하게 한다 — 415 는 볼 수 없는 형식, 400 은 쪽 번호가 필요한 PDF 다(쪽 없이 부르므로 다른 400 은 없다).
+ * 그 밖의 실패(손상 422·렌더 실패 503·권한 403 등)는 imageViewBlocks 와 같이 사유를 text 로 준다.
+ */
+export async function imageViewBlocksIfImage(label: string, view: () => Promise<FileBytes>): Promise<McpToolResult | undefined> {
+  try {
+    return viewBlocks(label, await view());
+  } catch (e) {
+    const status = (e as { response?: { status?: number } })?.response?.status;
+    return status === 415 || status === 400 ? undefined : `${label}: ${viewErrorText(e)}`;
+  }
+}

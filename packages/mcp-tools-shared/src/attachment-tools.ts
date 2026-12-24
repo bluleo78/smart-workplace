@@ -7,7 +7,7 @@
 import { z } from 'zod';
 
 import { readRangeShape, resolveRange } from './attachment-read.js';
-import { imageViewBlocks, pageBlocks, withPages } from './attachment-view.js';
+import { imageViewBlocks, imageViewBlocksIfImage, pageBlocks, withPages } from './attachment-view.js';
 import type { McpToolResult } from './mcp-content.js';
 import type { SharedTool } from './mcp-tool.js';
 import { checkSourceFields } from './source-fields.js';
@@ -232,14 +232,17 @@ export function buildAttachmentTools(client: AttachmentToolClient, imageInput = 
             return JSON.stringify({ attachmentId, ...rest, ...noteField(pdfNote(slice, imageInput)) });
           }
           case 'board': {
-            // WP-3450: 게시글 첨부 — 방금 올린 글의 첨부도 곧바로 읽으므로 PENDING 이면 다시 부르라고, 아직 추출 전(NONE)이면 그 까닭을 알린다.
+            // WP-3450: 게시글 첨부 — 방금 올린 글의 첨부도 곧바로 읽으므로 PENDING 이면 다시 부르라고 알린다.
+            // 아직 추출 전(NONE)이면 형식을 모르므로 이미지로 먼저 보고(예전 글의 그림은 지금도 볼 수 있다), 이미지가 아닐 때만 그 까닭을 알린다.
             const postId = p.postId!;
             const attachmentId = p.attachmentId!;
             const slice = await client.readBoardAttachmentText(postId, attachmentId, range);
-            if (isImageSkip(slice)) {
-              return imageViewBlocks(`게시글(postId ${postId}) 첨부 이미지(attachmentId ${attachmentId})`, () =>
-                client.viewBoardAttachment(postId, attachmentId, undefined),
-              );
+            const label = `게시글(postId ${postId}) 첨부 이미지(attachmentId ${attachmentId})`;
+            const view = () => client.viewBoardAttachment(postId, attachmentId, undefined);
+            if (isImageSkip(slice)) return imageViewBlocks(label, view);
+            if (slice.status === 'NONE') {
+              const image = await imageViewBlocksIfImage(label, view);
+              if (image) return image;
             }
             const { fileId: _coreFileId, ...rest } = slice;
             return JSON.stringify({ attachmentId, ...rest, ...noteField(pendingNote(slice), notPreparedNote(slice, imageInput), pdfNote(slice, imageInput)) });

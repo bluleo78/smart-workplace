@@ -45,7 +45,8 @@ describe('board-agent 정의 (WP-3169)', () => {
     expect(p).toContain('본문이 비었으면 첨부를 읽습니다');
     expect(p).toContain('파일 이름을 밝힙니다');
     expect(p).toMatch(/PENDING[^\n]*한 번만 다시 부르고[^\n]*잠시 뒤 다시 물어/);
-    expect(p).toMatch(/NONE[^\n]*아직 준비되지 않았으니[^\n]*잠시 뒤 다시 물어/);
+    // 추출 전 PDF 는 쪽 이미지로 먼저 읽고, 못 읽을 때만 다시 물어 달라고 한다.
+    expect(p).toMatch(/`NONE`[^\n]*먼저 `pages`[^\n]*읽을 수 없을 때만 잠시 뒤 다시 물어/);
     expect(p).toMatch(/`SKIPPED`·`FAILED`[^\n]*이유를 그대로 알리[^\n]*짐작하지 않/);
     expect(p).toMatch(/nextOffset[^\n]*이어 읽/);
     expect(p).toMatch(/truncated[^\n]*일부만 읽었다/);
@@ -54,6 +55,8 @@ describe('board-agent 정의 (WP-3169)', () => {
     // 필독 요약 절에도 본문 없이 첨부만 있는 글을 읽는 규칙이 있다.
     const mustRead = p.split('## 필독 요약')[1].split('## ')[0];
     expect(mustRead).toMatch(/본문이 비었거나 첨부를 보라는 말뿐이면[^\n]*read_file[^\n]*읽지 않은 첨부/);
+    // 글 10건의 첨부까지 읽어도 maxTurns 안에 끝나게 — 함께 부르고, 글마다 읽는 양에 한도를 둔다.
+    expect(mustRead).toMatch(/여러 글의 첨부는 한 번에 함께 부르고[^\n]*첨부 하나의 첫 구간[^\n]*일부만 읽었으면/);
     // 첨부로 초안을 쓸 때는 먼저 읽고, 읽지 못하면 저장하지 않는다.
     const draft = p.split('## 공지 초안')[1].split('## ')[0];
     expect(draft).toMatch(/attachmentId[^\n]*먼저[^\n]*read_file[^\n]*초안을 만들지 말고/);
