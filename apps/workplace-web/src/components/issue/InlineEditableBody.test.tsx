@@ -569,6 +569,8 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
     await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
     typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    // 훅은 다시 쓰기와 함께 충돌을 지운다.
+    view.rerender(<InlineEditableBody {...view.base} conflict={null} />)
     await screen.findByTestId('issue-body-draft-banner')
     return view
   }
@@ -581,7 +583,7 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
     expect(onRestoreMine).toHaveBeenCalledWith('남의 최신 본문')
   })
 
-  it('되살린 내 글이 최신 값과 같으면 onRestoreMine 을 부르지 않는다', async () => {
+  it('되살린 내 글이 최신 값과 같으면 충돌을 열지 않는다', async () => {
     const onRestoreMine = vi.fn()
     // 최신 값과 같은 옛 초안을 남긴다(편집 → 고침 → 내려감).
     const first = renderBody()
@@ -589,16 +591,18 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
     typeAtEnd(' 최신')
     first.unmount()
 
-    renderBody({ conflict, onTakeLatest: () => '원본 본문 최신', onRestoreMine })
+    const view = renderBody({ conflict, onTakeLatest: () => '원본 본문 최신', onRestoreMine })
     await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
     typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    view.rerender(<InlineEditableBody {...view.base} conflict={null} />)
     // 첫 [불러오기]는 방금 내 글 — 최신 값과 다르니 충돌을 다시 연다. 둘째는 최신 값과 같은 옛 초안이라 열지 않는다.
     await userEvent.click(await screen.findByTestId('issue-body-draft-restore'))
     expect(onRestoreMine).toHaveBeenCalledTimes(1)
     await userEvent.click(screen.getByTestId('issue-body-draft-restore'))
     expect(screen.getByTestId('issue-body-textarea')).toHaveTextContent(/^원본 본문 최신$/)
-    expect(onRestoreMine).toHaveBeenCalledTimes(1)
+    // 다시 열지 않고, 첫 [불러오기] 가 연 충돌을 닫는다.
+    expect(onRestoreMine.mock.calls).toEqual([['원본 본문 최신'], [null]])
   })
 
   it('conflict 가 있는 동안 저장 단추·Cmd+Enter 는 onSave 를 부르지 않고 토스트를 띄우며 편집을 유지한다, 취소는 된다', async () => {
@@ -1009,6 +1013,115 @@ describe('InlineEditableBody 답하지 않은 초안과 새로 친 글(WP-3480)'
       { text: '원본 본문 옛', baseBody: '원본 본문' },
       { text: '남이 바꾼 본문 새!', baseVersion: 7, baseBody: '남이 바꾼 본문' },
     ])
+  })
+
+  it.each([
+    ['버리기', 'issue-body-draft-discard', /^원본 본문$/, ['원본 본문 새']],
+    ['불러오기', 'issue-body-draft-restore', /^원본 본문 옛$/, ['원본 본문 새', '원본 본문 옛']],
+  ])('[%s]를 더블클릭해도 맨 앞 초안 하나만 처리한다', async (_name, button, text, stored) => {
+    const view = await typeOverBanner()
+    view.unmount()
+    renderBody()
+    await edit()
+    await userEvent.dblClick(screen.getByTestId(button))
+    expect(textbox()).toHaveTextContent(text)
+    expect(storedTexts()).toEqual(stored)
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 있습니다')
+  })
+
+  it('저장 응답을 기다리는 사이 떠났다 돌아와 바꾼 초안은, 늦게 온 응답이 되돌리지 않는다', async () => {
+    let finish: (ok: boolean) => void = () => {}
+    const view = await typeOverBanner({ onSave: () => new Promise<boolean>((resolve) => (finish = resolve)) })
+    await userEvent.click(screen.getByTestId('issue-body-save'))
+    view.unmount()
+    const back = renderBody()
+    await edit()
+    // 맨 앞의 옛 초안을 버리고 새로 쓴다.
+    await discard()
+    typeAtEnd(' 돌아와 씀')
+    await passDraftDebounce()
+    expect(storedTexts()).toEqual(['원본 본문 새', '원본 본문 돌아와 씀'])
+    await act(async () => finish(true))
+    expect(storedTexts()).toEqual(['원본 본문 돌아와 씀'])
+    // 저장된 본문을 다시 받으면 배너에서도 빠지고, 이어 쳐도 저장소에 되살아나지 않는다.
+    back.rerender(<InlineEditableBody {...back.base} body="원본 본문 새" />)
+    expect(banner()).toBeNull()
+    typeAtEnd('!')
+    await passDraftDebounce()
+    expect(storedTexts()).toEqual(['원본 본문 돌아와 씀!'])
+  })
+
+  it('저장 공간이 모자라 마지막 글을 초안에 못 썼어도, 저장에 성공하면 앞서 자동 저장한 글이 남지 않는다', async () => {
+    await typeOverBanner()
+    await passDraftDebounce()
+    typeAtEnd(' 더 긴 글')
+    const real = window.localStorage
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => real.getItem(key),
+      removeItem: (key: string) => real.removeItem(key),
+      setItem: () => {
+        throw new DOMException('가득 참', 'QuotaExceededError')
+      },
+    })
+    try {
+      fireEvent.click(screen.getByTestId('issue-body-save'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    await waitFor(() => expect(storedTexts()).toEqual(['원본 본문 옛']))
+  })
+
+  it('[버리기]에서 Enter 를 누르고 있어도 되풀이 누름은 처리하지 않는다', async () => {
+    await typeOverBanner()
+    const button = screen.getByTestId('issue-body-draft-discard')
+    // 브라우저는 keydown 이 막히면 click 을 만들지 않는다 — fireEvent 는 막혔으면 false 다.
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
+  })
+
+  it('덮어쓰기가 실패한 뒤 불러온 초안은 덮어쓰려던 최신 본문과 견주어 충돌을 연다', async () => {
+    await leaveOldDraft()
+    const onRestoreMine = vi.fn()
+    // 옛 초안은 지금 body(원본 본문) 위에 쓴 글이라, 최신 값을 모르면 충돌이 없다고 본다.
+    const view = renderBody({ conflict: { latest: '남의 최신 본문', latestVersion: 9 }, onOverwrite: vi.fn(), onSave: async () => false, onRestoreMine })
+    await edit()
+    typeAtEnd(' 새')
+    await userEvent.click(screen.getByTestId('issue-edit-conflict-body-overwrite'))
+    await userEvent.click(await screen.findByRole('button', { name: '덮어쓰기' }))
+    view.rerender(<InlineEditableBody {...view.base} conflict={null} />)
+    await userEvent.click(await screen.findByTestId('issue-body-draft-restore'))
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(onRestoreMine).toHaveBeenCalledExactlyOnceWith('남의 최신 본문')
+  })
+
+  it('고치지 않은 채 [최신 본문으로 다시 쓰기]하면 옛 본문을 초안에 넣지 않는다', async () => {
+    await leaveOldDraft()
+    const view = renderBody({ conflict: { latest: '남의 최신 본문', latestVersion: 9 }, onTakeLatest: () => '남의 최신 본문' })
+    await edit()
+    // 편집 중 상세를 다시 받아 body 가 바뀐 뒤다 — 편집칸에는 편집을 시작한 옛 본문이 있다.
+    view.rerender(<InlineEditableBody {...view.base} body="남의 최신 본문" />)
+    await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+  })
+
+  it('저장이 만난 충돌이 떠 있으면 [불러오기]가 안내의 최신 본문을 바꾸지 않고, 초안의 기준도 지킨다', async () => {
+    await leaveOldDraft({ draftBaseVersion: () => 5 })
+    const onRestoreMine = vi.fn()
+    // body 는 충돌이 알려 준 값보다 옛것이다.
+    renderBody({
+      body: '중간 본문',
+      currentVersion: 7,
+      draftBaseVersion: () => 7,
+      conflict: { latest: '남의 최신 본문', latestVersion: 9 },
+      onRestoreMine,
+    })
+    await edit()
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(onRestoreMine).not.toHaveBeenCalled()
+    expect(storedEntries()).toEqual([{ text: '원본 본문 옛', baseVersion: 5, baseBody: '원본 본문' }])
   })
 
   it('저장이 만난 충돌은 충돌 없는 글을 불러와도 닫지 않는다', async () => {
