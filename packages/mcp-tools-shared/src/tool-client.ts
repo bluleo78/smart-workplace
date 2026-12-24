@@ -982,16 +982,19 @@ export interface DriveToolClient {
   createDriveFolder(spaceId: number, parentId: number | null, name: string): Promise<unknown>;
   /** PATCH /drive/folders/{id} — 이름 변경. 변경된 폴더 반환. */
   renameDriveFolder(folderId: number, name: string): Promise<unknown>;
-  /** PATCH /drive/folders/{id}/move — targetParentId null=스페이스 루트. 같은 공간 안에서만, 자신·하위로는 거부. 204. */
-  moveDriveFolder(folderId: number, targetParentId: number | null): Promise<void>;
-  /** PATCH /drive/files/{id}/move — targetFolderId null=스페이스 루트. 같은 이름 충돌이면 409. 204. */
-  moveDriveFile(driveFileId: number, targetFolderId: number | null): Promise<void>;
+  /**
+   * PATCH /drive/folders/{id}/move — targetParentId null=스페이스 루트, 자신·하위로는 거부. targetSpaceId 생략이면 같은 공간(204 → null),
+   * 다른 공간이면 양쪽 EDITOR 가 필요하고 끊긴 공유 링크 수를 돌려준다(WP-3319).
+   */
+  moveDriveFolder(folderId: number, targetParentId: number | null, targetSpaceId?: number): Promise<DriveMoveResult | null>;
+  /** PATCH /drive/files/{id}/move — targetFolderId null=스페이스 루트. 같은 이름 충돌이면 409. 공간·반환 규칙은 moveDriveFolder 와 같다. */
+  moveDriveFile(driveFileId: number, targetFolderId: number | null, targetSpaceId?: number): Promise<DriveMoveResult | null>;
   /** PATCH /drive/files/{id} — 파일 이름 변경(WP-335). 같은 폴더에 같은 이름의 활성 파일이 있으면 409. 변경된 파일 행 반환. */
   renameDriveFile(driveFileId: number, name: string): Promise<unknown>;
-  /** POST /drive/files/{id}/copy — 같은 스페이스의 targetFolderId(null=루트)로 복사. 같은 이름이 있으면 409. 새 파일 행 반환. */
-  copyDriveFile(driveFileId: number, targetFolderId: number | null): Promise<unknown>;
-  /** POST /drive/folders/{id}/copy — 폴더와 하위 전부를 같은 스페이스의 targetParentId(null=루트) 밑으로 복사. 새 폴더 행 반환. */
-  copyDriveFolder(folderId: number, targetParentId: number | null): Promise<unknown>;
+  /** POST /drive/files/{id}/copy — targetFolderId(null=루트)로 복사, targetSpaceId 생략이면 같은 공간. 같은 이름이 있으면 409. 새 파일 행 반환. */
+  copyDriveFile(driveFileId: number, targetFolderId: number | null, targetSpaceId?: number): Promise<unknown>;
+  /** POST /drive/folders/{id}/copy — 폴더와 하위 전부를 targetParentId(null=루트) 밑으로 복사, targetSpaceId 생략이면 같은 공간. 새 폴더 행 반환. */
+  copyDriveFolder(folderId: number, targetParentId: number | null, targetSpaceId?: number): Promise<unknown>;
   /** GET /drive/files/{id}/versions — 최신 버전이 먼저 온다(version_no DESC). read_file 의 이미지 크기 확인과 같은 호출. */
   listDriveFileVersions(driveFileId: number): Promise<DriveFileVersionRow[]>;
   /** GET /drive/files/{id}/backlinks — 파일을 링크한 이슈·메시지 중 호출자가 볼 수 있는 것만. */
@@ -1248,6 +1251,12 @@ export interface ThreadReplyPage {
 export interface DriveContentSearchResult {
   hits: { fileId: number; [key: string]: unknown }[];
   [key: string]: unknown;
+}
+
+/** 다른 공간으로 이동한 결과(WP-3319) — 이동하면서 끊긴 외부·사내 공유 링크 수. */
+export interface DriveMoveResult {
+  revokedExternalLinks: number;
+  revokedInternalLinks: number;
 }
 
 /** 알림 행(GET /notifications) — 뷰 가공(숫자 id 제거·이슈키 조립)이 읽는 필드만 고정한다. */

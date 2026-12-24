@@ -873,20 +873,24 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async renameDriveFolder(folderId, name) {
       return (await http.patch(`/drive/folders/${folderId}`, { name })).data;
     },
-    async moveDriveFolder(folderId, targetParentId) {
-      await http.patch(`/drive/folders/${folderId}/move`, { targetParentId });
+    async moveDriveFolder(folderId, targetParentId, targetSpaceId) {
+      // 다른 공간 이동은 200 + 끊긴 링크 수, 같은 공간은 204 — axios 의 빈 본문('')은 null 로 바꾼다(WP-3319).
+      const res = await http.patch(`/drive/folders/${folderId}/move`, { targetParentId, ...(targetSpaceId != null && { targetSpaceId }) });
+      return res.data || null;
     },
-    async moveDriveFile(driveFileId, targetFolderId) {
-      await http.patch(`/drive/files/${driveFileId}/move`, { targetFolderId });
+    async moveDriveFile(driveFileId, targetFolderId, targetSpaceId) {
+      // 다른 공간 이동은 200 + 끊긴 링크 수, 같은 공간은 204 — axios 의 빈 본문('')은 null 로 바꾼다(WP-3319).
+      const res = await http.patch(`/drive/files/${driveFileId}/move`, { targetFolderId, ...(targetSpaceId != null && { targetSpaceId }) });
+      return res.data || null;
     },
     async renameDriveFile(driveFileId, name) {
       return (await http.patch(`/drive/files/${driveFileId}`, { name })).data;
     },
-    async copyDriveFile(driveFileId, targetFolderId) {
-      return (await http.post(`/drive/files/${driveFileId}/copy`, { targetFolderId })).data;
+    async copyDriveFile(driveFileId, targetFolderId, targetSpaceId) {
+      return (await http.post(`/drive/files/${driveFileId}/copy`, { targetFolderId, ...(targetSpaceId != null && { targetSpaceId }) })).data;
     },
-    async copyDriveFolder(folderId, targetParentId) {
-      return (await http.post(`/drive/folders/${folderId}/copy`, { targetParentId })).data;
+    async copyDriveFolder(folderId, targetParentId, targetSpaceId) {
+      return (await http.post(`/drive/folders/${folderId}/copy`, { targetParentId, ...(targetSpaceId != null && { targetSpaceId }) })).data;
     },
     async listDriveFileBacklinks(driveFileId) {
       const data = (await http.get(`/drive/files/${driveFileId}/backlinks`)).data;

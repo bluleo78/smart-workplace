@@ -976,6 +976,32 @@ describe('createSharedToolClient WP-343 이동 도구 경로', () => {
     expect(http.patch).toHaveBeenLastCalledWith('/drive/files/5/move', { targetFolderId: 10 });
   });
 
+  it('WP-3319 이동·복사: targetSpaceId 는 줄 때만 본문에 싣고, 이동은 200 본문 그대로·204(빈 문자열)는 null', async () => {
+    const { http, client } = mockHttp();
+    const moved = { revokedExternalLinks: 3, revokedInternalLinks: 1 };
+    http.patch.mockResolvedValueOnce({ data: moved });
+    expect(await client.moveDriveFile(5, 10, 7)).toEqual(moved);
+    expect(http.patch).toHaveBeenLastCalledWith('/drive/files/5/move', { targetFolderId: 10, targetSpaceId: 7 });
+    http.patch.mockResolvedValueOnce({ data: moved });
+    expect(await client.moveDriveFolder(8, null, 7)).toEqual(moved);
+    expect(http.patch).toHaveBeenLastCalledWith('/drive/folders/8/move', { targetParentId: null, targetSpaceId: 7 });
+    http.patch.mockResolvedValueOnce({ data: '' });
+    expect(await client.moveDriveFile(5, 10)).toBeNull();
+    expect(http.patch.mock.lastCall![1]).not.toHaveProperty('targetSpaceId');
+    http.patch.mockResolvedValueOnce({ data: '' });
+    expect(await client.moveDriveFolder(8, 10)).toBeNull();
+    expect(http.patch.mock.lastCall![1]).not.toHaveProperty('targetSpaceId');
+
+    await client.copyDriveFile(5, 3, 7);
+    expect(http.post).toHaveBeenLastCalledWith('/drive/files/5/copy', { targetFolderId: 3, targetSpaceId: 7 });
+    await client.copyDriveFolder(8, null, 7);
+    expect(http.post).toHaveBeenLastCalledWith('/drive/folders/8/copy', { targetParentId: null, targetSpaceId: 7 });
+    await client.copyDriveFile(5, 3);
+    expect(http.post.mock.lastCall![1]).not.toHaveProperty('targetSpaceId');
+    await client.copyDriveFolder(8, null);
+    expect(http.post.mock.lastCall![1]).not.toHaveProperty('targetSpaceId');
+  });
+
   it('외부 연락처 생성·수정: force 는 true 일 때만 쿼리로 붙는다(#839)', async () => {
     const { http, client } = mockHttp();
     const body = { name: '신규', visibility: 'SHARED' as const };

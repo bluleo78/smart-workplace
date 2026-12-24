@@ -806,6 +806,20 @@ describe('프로필 구성', () => {
     expect(c.validateAction).not.toHaveBeenCalled();
   });
 
+  // WP-3319: 다른 공간 이동은 공유 링크를 되살릴 수 없게 끊어 지켜보는 사람 없는 회차에서는 하지 않는다.
+  it('WP-3319: recurring 의 move_drive_item 은 targetSpaceId 가 있으면 API 를 부르지 않고 거절하고, 없으면 옮긴다', async () => {
+    const c = client();
+    const moveDriveFile = vi.fn().mockResolvedValue(null);
+    c.sc.moveDriveFile = moveDriveFile;
+    for (const p of ['recurring', 'recurring-test'] as const) {
+      const move = find(buildTools(c, AGENT_ID, p), 'move_drive_item');
+      await expect(move.handler({ driveFileId: 1, targetSpaceId: 7 })).rejects.toThrow('반복 실행');
+    }
+    expect(moveDriveFile).not.toHaveBeenCalled();
+    await find(buildTools(c, AGENT_ID, 'recurring'), 'move_drive_item').handler({ driveFileId: 1, targetSpaceId: null });
+    expect(moveDriveFile).toHaveBeenCalledTimes(1);
+  });
+
   // WP-1313: 「지금 실행」(테스트 실행) — recurring 과 같은 도구를 싣되, 되돌릴 수 없는 쓰기는 실행하지 않고 멈춘다(호스트에 알린다).
   describe('recurring-test 프로필', () => {
     const bridge = () => ({ onProposal: vi.fn(), onSubmitResponse: vi.fn(), onUnassignResult: vi.fn() }) satisfies HostBridge;
@@ -2456,9 +2470,9 @@ describe('공유로 옮긴 쓰기 도구는 에이전트 신원(toolClient(agent
   it('move_drive_item — 폴더는 대상 생략 시 루트(null)로, 파일은 driveFileId 를 sc.moveDriveFile 에 넘기고 옛 fileId 파라미터는 거부한다', async () => {
     const c = client();
     expect(await find(buildTools(c, 7, 'assistant'), 'move_drive_item').handler({ folderId: 4 })).toBe('ok');
-    expect(c.sc.moveDriveFolder).toHaveBeenCalledWith(4, null);
+    expect(c.sc.moveDriveFolder).toHaveBeenCalledWith(4, null, undefined);
     await find(buildTools(c, 7, 'assistant'), 'move_drive_item').handler({ driveFileId: 5, targetFolderId: 3 });
-    expect(c.sc.moveDriveFile).toHaveBeenCalledWith(5, 3);
+    expect(c.sc.moveDriveFile).toHaveBeenCalledWith(5, 3, undefined);
     await expect(find(buildTools(c, 7, 'assistant'), 'move_drive_item').handler({ fileId: 812, targetFolderId: 3 })).rejects.toThrow();
   });
 
@@ -2466,7 +2480,7 @@ describe('공유로 옮긴 쓰기 도구는 에이전트 신원(toolClient(agent
   it('copy_drive_item·import_attachment_to_drive 는 공유 클라이언트(sc)로 호출된다', async () => {
     const c = client();
     await find(buildTools(c, 7, 'assistant'), 'copy_drive_item').handler({ folderId: 8, targetFolderId: 3 });
-    expect(c.sc.copyDriveFolder).toHaveBeenCalledWith(8, 3);
+    expect(c.sc.copyDriveFolder).toHaveBeenCalledWith(8, 3, undefined);
     await find(buildTools(c, 7, 'assistant'), 'import_attachment_to_drive').handler({ spaceId: 2, attachmentId: 900 });
     expect(c.sc.importAttachmentToDrive).toHaveBeenCalledWith(2, null, 900);
     // WP-1400: 메일 첨부(mailAttachmentId)도 같은 공유 클라이언트로 메일 첨부 저장을 부른다.

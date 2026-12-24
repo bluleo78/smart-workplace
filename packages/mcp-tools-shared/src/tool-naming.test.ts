@@ -106,8 +106,10 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  * 25,400 → 26,050: 2026-12-23 WP-3169 게시판 도구 5종(list_boards·list_board_posts·get_board_post·list_must_read_posts·create_board_post_draft)을 열었다
  *   (등록 전 측정 25,352, 등록 뒤 25,985 = +633). 설명은 처음부터 한두 문장이고 게시되지 않음·AI 의 reviewer 필수·확인은 사람 몫 안내는 뺄 수 없어
  *   50 단위로 올렸다(여유 약 65). 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
+ * 26,050 → 26,100: 2026-12-24 WP-3319 move_drive_item·copy_drive_item 에 targetSpaceId 입력과 다른 공간 안내 한 구절씩이 더해져 측정 26,092 가 됐다.
+ *   50 단위로 올렸다(여유 8). 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 26_050;
+const DEFINITION_TOKEN_CAP = 26_100;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

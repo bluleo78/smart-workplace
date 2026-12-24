@@ -334,20 +334,20 @@ describe('폴더·파일 정리 (#333 M4, #840, WP-343)', () => {
   it('move_drive_item → folderId 면 moveDriveFolder(folderId, targetFolderId), 대상 생략·null 은 루트(null)', async () => {
     const c = mockClient();
     expect(await tool(c, 'move_drive_item').handler({ folderId: 4 })).toBe('ok');
-    expect(c.moveDriveFolder).toHaveBeenCalledWith(4, null);
+    expect(c.moveDriveFolder).toHaveBeenCalledWith(4, null, undefined);
     await tool(c, 'move_drive_item').handler({ folderId: 4, targetFolderId: 9 });
-    expect(c.moveDriveFolder).toHaveBeenLastCalledWith(4, 9);
+    expect(c.moveDriveFolder).toHaveBeenLastCalledWith(4, 9, undefined);
     await tool(c, 'move_drive_item').handler({ folderId: 4, targetFolderId: null });
-    expect(c.moveDriveFolder).toHaveBeenLastCalledWith(4, null);
+    expect(c.moveDriveFolder).toHaveBeenLastCalledWith(4, null, undefined);
     expect(c.moveDriveFile).not.toHaveBeenCalled();
   });
 
   it('move_drive_item → driveFileId 면 moveDriveFile, 옛 fileId·targetParentId 파라미터만으로는 거부한다(#840)', async () => {
     const c = mockClient();
     expect(await tool(c, 'move_drive_item').handler({ driveFileId: 5, targetFolderId: 3 })).toBe('ok');
-    expect(c.moveDriveFile).toHaveBeenCalledWith(5, 3);
+    expect(c.moveDriveFile).toHaveBeenCalledWith(5, 3, undefined);
     await tool(c, 'move_drive_item').handler({ driveFileId: 5 });
-    expect(c.moveDriveFile).toHaveBeenLastCalledWith(5, null);
+    expect(c.moveDriveFile).toHaveBeenLastCalledWith(5, null, undefined);
     expect(c.moveDriveFolder).not.toHaveBeenCalled();
     await expect(tool(c, 'move_drive_item').handler({ fileId: 812, targetFolderId: 3 })).rejects.toThrow(/정확히 하나/);
     await expect(tool(c, 'move_drive_item').handler({ driveFileId: 5, folderId: 4 })).rejects.toThrow(/정확히 하나/);
@@ -356,13 +356,13 @@ describe('폴더·파일 정리 (#333 M4, #840, WP-343)', () => {
   it('copy_drive_item → driveFileId 면 파일 복사, folderId 면 폴더 복사, 대상 생략·null 은 루트(null) (WP-354)', async () => {
     const c = mockClient();
     const file = await tool(c, 'copy_drive_item').handler({ driveFileId: 5, targetFolderId: 3 });
-    expect(c.copyDriveFile).toHaveBeenCalledWith(5, 3);
+    expect(c.copyDriveFile).toHaveBeenCalledWith(5, 3, undefined);
     expect(JSON.parse(resultText(file))).toEqual({ driveFileId: 6, folderId: 3, name: '보고서.pdf' });
     const folder = await tool(c, 'copy_drive_item').handler({ folderId: 8 });
-    expect(c.copyDriveFolder).toHaveBeenCalledWith(8, null);
+    expect(c.copyDriveFolder).toHaveBeenCalledWith(8, null, undefined);
     expect(JSON.parse(resultText(folder))).toEqual({ folderId: 11, parentId: 3, name: '자료' });
     await tool(c, 'copy_drive_item').handler({ folderId: 8, targetFolderId: null });
-    expect(c.copyDriveFolder).toHaveBeenLastCalledWith(8, null);
+    expect(c.copyDriveFolder).toHaveBeenLastCalledWith(8, null, undefined);
   });
 
   it('copy_drive_item → 둘 다 주거나 둘 다 없으면 거절(시퀀스가 달라 모호하다)', async () => {
@@ -385,17 +385,53 @@ describe('폴더·파일 정리 (#333 M4, #840, WP-343)', () => {
     await tool(c, 'rename_drive_item').handler({ driveFileId: 5, folderId: null, name: '새이름.pdf' });
     expect(c.renameDriveFile).toHaveBeenCalledWith(5, '새이름.pdf');
     await tool(c, 'move_drive_item').handler({ driveFileId: null, folderId: 4, targetFolderId: 9 });
-    expect(c.moveDriveFolder).toHaveBeenCalledWith(4, 9);
+    expect(c.moveDriveFolder).toHaveBeenCalledWith(4, 9, undefined);
     await tool(c, 'move_drive_item').handler({ driveFileId: 5, folderId: null, targetFolderId: null });
-    expect(c.moveDriveFile).toHaveBeenCalledWith(5, null);
+    expect(c.moveDriveFile).toHaveBeenCalledWith(5, null, undefined);
     await tool(c, 'copy_drive_item').handler({ driveFileId: null, folderId: 8, targetFolderId: 3 });
-    expect(c.copyDriveFolder).toHaveBeenCalledWith(8, 3);
+    expect(c.copyDriveFolder).toHaveBeenCalledWith(8, 3, undefined);
     await tool(c, 'copy_drive_item').handler({ driveFileId: 5, folderId: null });
-    expect(c.copyDriveFile).toHaveBeenCalledWith(5, null);
+    expect(c.copyDriveFile).toHaveBeenCalledWith(5, null, undefined);
     // 둘 다 null 이면 둘 다 없는 것과 같다 — 거절하고 서버를 부르지 않는다.
     await expect(tool(c, 'restore_drive_item').handler({ driveFileId: null, folderId: null })).rejects.toThrow(/정확히 하나/);
     for (const m of [c.restoreDriveFile, c.restoreDriveFolder, c.renameDriveFile, c.renameDriveFolder, c.moveDriveFile, c.moveDriveFolder, c.copyDriveFile, c.copyDriveFolder]) {
       expect(m).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  // WP-3319: 이동·복사가 다른 공간(targetSpaceId)을 받는다. 생략·null 은 클라이언트에 undefined 로 넘긴다.
+  it('move·copy 는 targetSpaceId 를 파일·폴더 클라이언트에 그대로 넘기고, 생략·null 은 undefined 다', async () => {
+    const c = mockClient();
+    for (const [name, method, args] of [
+      ['move_drive_item', c.moveDriveFile, { driveFileId: 5 }],
+      ['move_drive_item', c.moveDriveFolder, { folderId: 8 }],
+      ['copy_drive_item', c.copyDriveFile, { driveFileId: 5 }],
+      ['copy_drive_item', c.copyDriveFolder, { folderId: 8 }],
+    ] as const) {
+      const id = 'driveFileId' in args ? args.driveFileId : args.folderId;
+      await tool(c, name).handler({ ...args, targetFolderId: 3, targetSpaceId: 7 });
+      expect(method).toHaveBeenLastCalledWith(id, 3, 7);
+      await tool(c, name).handler({ ...args, targetSpaceId: null });
+      expect(method).toHaveBeenLastCalledWith(id, null, undefined);
+      await tool(c, name).handler(args);
+      expect(method).toHaveBeenLastCalledWith(id, null, undefined);
+    }
+  });
+
+  it('move_drive_item 은 다른 공간 이동 결과의 끊긴 링크 수를 돌려주고(0 이어도), 204(null)는 ok 다', async () => {
+    const c = mockClient();
+    for (const [method, args] of [
+      [c.moveDriveFile, { driveFileId: 5 }],
+      [c.moveDriveFolder, { folderId: 8 }],
+    ] as const) {
+      for (const [ext, int] of [[3, 1], [0, 0]]) {
+        vi.mocked(method).mockResolvedValueOnce({ revokedExternalLinks: ext, revokedInternalLinks: int });
+        expect(await tool(c, 'move_drive_item').handler({ ...args, targetSpaceId: 7 })).toBe(
+          `{"moved":true,"revokedExternalLinks":${ext},"revokedInternalLinks":${int}}`,
+        );
+      }
+      vi.mocked(method).mockResolvedValueOnce(null);
+      expect(await tool(c, 'move_drive_item').handler(args)).toBe('ok');
     }
   });
 

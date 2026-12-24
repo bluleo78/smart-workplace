@@ -77,11 +77,13 @@ export const renameDriveItemInput = z
   .refine(exactlyOneItem, exactlyOneItemMessage);
 // 대상은 파일·폴더 모두 targetFolderId 하나다(copy_drive_item 과 같은 이름) — 폴더 이동 API 의 targetParentId 로는 핸들러가 옮겨 담는다.
 // 생략과 null 이 모두 스페이스 루트다(서버 move 가 null 폴더를 루트로 받는다).
+// targetSpaceId(WP-3319)는 다른 공간으로 옮길 때만 준다 — 생략·null 은 같은 공간이라 클라이언트에 넘기지 않는다(복사도 같다).
 export const moveDriveItemInput = z
   .object({
     driveFileId: nullAsOmitted(z.number().int().positive()),
     folderId: nullAsOmitted(z.number().int().positive()),
     targetFolderId: nullAsOmitted(z.number().int().positive()),
+    targetSpaceId: nullAsOmitted(z.number().int().positive()),
   })
   .refine(exactlyOneItem, exactlyOneItemMessage);
 // 복사 원본은 파일·폴더 중 하나다(restore_drive_item 과 같은 이유로 둘 다 오면 모호). 대상 폴더는 생략과 null 이 모두 스페이스 루트.
@@ -90,6 +92,7 @@ export const copyDriveItemInput = z
     driveFileId: nullAsOmitted(z.number().int().positive()),
     folderId: nullAsOmitted(z.number().int().positive()),
     targetFolderId: nullAsOmitted(z.number().int().positive()),
+    targetSpaceId: nullAsOmitted(z.number().int().positive()),
   })
   .refine(exactlyOneItem, exactlyOneItemMessage);
 // WP-1400: 첨부 출처는 서로 다른 인자로 받는다 — attachmentId(이슈·채팅 첨부 core file id) 또는 mailAttachmentId(get_mail 의
@@ -370,14 +373,20 @@ export function buildDriveTools(client: DriveToolClient): SharedTool[] {
       // 위치를 바꾼다(destructive, move_wiki_page 와 같은 기준). 이미 그 위치면 서버가 no-op 이라 다시 불러도 같은 결과(멱등).
       hints: { destructive: true, idempotent: true },
       description:
-        'Moves a file (driveFileId) or folder (folderId) into targetFolderId (a folderId) of the same space, or the root when omitted; give ' +
-        'exactly one. Needs EDITOR.',
+        'Moves driveFileId or folderId (exactly one) into targetFolderId (a folderId) or root; needs EDITOR. targetSpaceId (from ' +
+        'list_drive_spaces) moves across spaces (EDITOR on both), revoking share links: tell the user the counts.',
       inputSchema: moveDriveItemInput,
       async handler(args) {
-        const { driveFileId, folderId, targetFolderId } = moveDriveItemInput.parse(args);
-        if (driveFileId != null) await client.moveDriveFile(driveFileId, targetFolderId ?? null);
-        else await client.moveDriveFolder(folderId!, targetFolderId ?? null);
-        return 'ok';
+        const { driveFileId, folderId, targetFolderId, targetSpaceId } = moveDriveItemInput.parse(args);
+        const spaceId = targetSpaceId ?? undefined;
+        const moved =
+          driveFileId != null
+            ? await client.moveDriveFile(driveFileId, targetFolderId ?? null, spaceId)
+            : await client.moveDriveFolder(folderId!, targetFolderId ?? null, spaceId);
+        // 같은 공간 이동은 204 라 결과가 없다. 다른 공간 이동은 끊긴 공유 링크 수를 알려야 해 0 이어도 그대로 돌려준다(WP-3319).
+        if (!moved) return 'ok';
+        const { revokedExternalLinks, revokedInternalLinks } = moved;
+        return JSON.stringify({ moved: true, revokedExternalLinks, revokedInternalLinks });
       },
     },
     {
@@ -387,15 +396,16 @@ export function buildDriveTools(client: DriveToolClient): SharedTool[] {
       // 새 항목을 만든다(destructive 아님). 같은 이름이 이미 있으면 서버가 409 라 다시 부르면 오류 — 멱등이 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Copies a file (driveFileId) or folder with contents (folderId); give exactly one. Keeps its name, into targetFolderId (a folderId) ' +
-        'of the same space or the root; fails if the name is taken there (always in its own folder). Needs EDITOR.',
+        'Copies driveFileId or folderId with contents (exactly one) into targetFolderId (a folderId) or root; targetSpaceId (from ' +
+        'list_drive_spaces) copies to another space. Keeps name, fails if taken there (always in its own folder). EDITOR (both spaces).',
       inputSchema: copyDriveItemInput,
       async handler(args) {
-        const { driveFileId, folderId, targetFolderId } = copyDriveItemInput.parse(args);
+        const { driveFileId, folderId, targetFolderId, targetSpaceId } = copyDriveItemInput.parse(args);
+        const spaceId = targetSpaceId ?? undefined;
         if (driveFileId != null) {
-          return JSON.stringify(toDriveFileView((await client.copyDriveFile(driveFileId, targetFolderId ?? null)) as { id: number; fileId: number }));
+          return JSON.stringify(toDriveFileView((await client.copyDriveFile(driveFileId, targetFolderId ?? null, spaceId)) as { id: number; fileId: number }));
         }
-        return JSON.stringify(toDriveFolderView((await client.copyDriveFolder(folderId!, targetFolderId ?? null)) as { id: number }));
+        return JSON.stringify(toDriveFolderView((await client.copyDriveFolder(folderId!, targetFolderId ?? null, spaceId)) as { id: number }));
       },
     },
     {
