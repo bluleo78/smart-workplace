@@ -31,8 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 잡지 않기 위해서다. RLS 테넌트 GUC 는 트랜잭션이 시작될 때만 걸리므로 파일 행 읽기는 {@link #readOnlyTx}, page_count 채우기는 {@link
  * #writeTx} 로 각각 짧게 감싼다. 호출자도 트랜잭션 밖에서 불러야 이 의도가 지켜진다.
  *
- * <p><b>응답</b>: 도메인 컨트롤러 7곳(이슈·챗·노트·메시지·드라이브·홈·메일)의 {@code GET .../view} 가 {@code
- * ViewImageResponses.of(...)} 로 같은 응답을 낸다. 코어 file 행이 있는 6곳(이슈·챗·노트·메시지·드라이브·홈)은 {@code return
+ * <p><b>응답</b>: 도메인 컨트롤러 8곳(이슈·챗·노트·메시지·드라이브·홈·게시판·메일)의 {@code GET .../view} 가 {@code
+ * ViewImageResponses.of(...)} 로 같은 응답을 낸다. 코어 file 행이 있는 7곳(이슈·챗·노트·메시지·드라이브·홈·게시판)은 {@code return
  * ViewImageResponses.of(attachmentView.view(service.resolveViewFileId(...), page));} 한 줄이다 — PDF 는
  * {@code ?page=N}(1부터), 이미지 파일은 page 없이 부르고, 권한은 그 도메인의 {@code /text} 와 같다. 도메인 가드({@code
  * resolveViewFileId}, 읽기 전용 트랜잭션)가 끝난 뒤 이 서비스를 부르므로 컨트롤러는 트랜잭션을 걸지 않는다(R5). file 행이 없는 메일 첨부

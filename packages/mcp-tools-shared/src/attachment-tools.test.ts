@@ -610,16 +610,32 @@ describe('read_file — 게시글 첨부 (WP-3450)', () => {
     expect(c.viewBoardAttachment).not.toHaveBeenCalled();
   });
 
-  // 이 기능 전에 올린 첨부는 백필이 닿을 때까지 사유 없는 NONE 이다 — 「못 읽는 파일」로 답하지 않게 까닭을 note 로 준다.
-  it('NONE 은 이미지로 가정하지 않고 상태와 「아직 준비 전」 note 를 준다', async () => {
+  // 이 기능 전에 올린 첨부는 백필이 닿을 때까지 사유 없는 NONE 이다 — 그림은 지금도 볼 수 있으니 먼저 이미지로 받는다.
+  it('NONE 인 그림은 이미지로 준다', async () => {
     const c = mockClient();
     vi.mocked(c.readBoardAttachmentText).mockResolvedValue(slice('NONE'));
+    const out = (await readAttachment(c).handler(args)) as McpContent[];
+    expect(c.viewBoardAttachment).toHaveBeenCalledWith(31, 55, undefined);
+    expect(out[1]).toEqual(JPEG_BLOCK);
+  });
+
+  // 이미지가 아니면 「못 읽는 파일」로 답하지 않게 까닭을 note 로 준다 — 415 는 문서, 400 은 쪽 번호가 필요한 PDF.
+  it.each([415, 400])('NONE 인데 서버가 이미지가 아니라고 하면(%i) 상태와 「아직 준비 전」 note 를 준다', async (status) => {
+    const c = mockClient();
+    vi.mocked(c.readBoardAttachmentText).mockResolvedValue(slice('NONE'));
+    vi.mocked(c.viewBoardAttachment).mockRejectedValue({ response: { status, data: { message: '거절' } } });
     expect(await run(c)).toMatchObject({ attachmentId: 55, status: 'NONE', note: expect.stringMatching(/아직 준비되지 않았습니다.*pages/) });
     // 이미지를 볼 수 없는 모델에는 pages 를 권하지 않는다.
     const textOnly = buildAttachmentTools(c, false).find((t) => t.name === 'read_file')!;
     const out = JSON.parse(resultText(await textOnly.handler(args)));
     expect(out.note).toContain('아직 준비되지 않았습니다');
     expect(out.note).not.toContain('pages');
-    expect(c.viewBoardAttachment).not.toHaveBeenCalled();
+  });
+
+  it('NONE 인 그림을 그리지 못하면(503) 준비 전이라고 하지 않고 그 사유를 준다', async () => {
+    const c = mockClient();
+    vi.mocked(c.readBoardAttachmentText).mockResolvedValue(slice('NONE'));
+    vi.mocked(c.viewBoardAttachment).mockRejectedValue({ response: { status: 503, data: { message: '페이지 이미지를 만들지 못했습니다.' } } });
+    expect(await readAttachment(c).handler(args)).toContain('페이지 이미지를 만들지 못했습니다.');
   });
 });
