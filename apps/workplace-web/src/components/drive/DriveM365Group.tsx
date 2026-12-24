@@ -76,12 +76,17 @@ function AccountBody({
   connecting,
   onRequestConsent,
   selectedDriveId,
+  query,
+  focusAfterRetry,
 }: {
   account: M365AccountLibraries
   /** 이 계정에서 선택 표시할 라이브러리 — 다른 계정이 선택됐으면 null. */
   selectedDriveId: string | null
   connecting: boolean
   onRequestConsent: () => void
+  /** 안내의 「다시 시도」가 다시 받을 목록 조회 — 계정별 조회가 없어 모든 계정을 함께 다시 받는다. */
+  query: ReturnType<typeof useM365Libraries>
+  focusAfterRetry: () => HTMLElement | null
 }) {
   if (account.status === 'CONSENT_REQUIRED') {
     return (
@@ -95,7 +100,8 @@ function AccountBody({
   }
   // 순서·중복 제거·이름은 복사 창의 선택지와 같은 규칙(m365LibraryGroups).
   const libraries = m365LibraryGroups(account).flatMap((group) => group.libraries)
-  // ERROR 는 팀·사이트 목록 중 한쪽만 실패했을 수도 있다 — 읽은 줄은 열 수 있게 남기고 안내를 아래에 붙인다.
+  // ERROR 는 팀·사이트 목록 중 한쪽만 실패했을 수도 있다 — 읽은 줄은 열 수 있게 남기고, 일부만 실패했다는 안내를 아래에 붙인다.
+  // 응답은 200 이라 캐시(5분)에 남으므로, 새로 고치지 않고도 다시 받게 「다시 시도」를 둔다(WP-3409).
   const failed = account.status === 'ERROR'
   if (libraries.length === 0 && !failed) {
     return <p className="px-3 pt-2 text-xs text-muted-foreground">표시할 라이브러리가 없습니다</p>
@@ -117,7 +123,17 @@ function AccountBody({
           ))}
         </div>
       )}
-      {failed && <p className="px-3 pt-2 text-xs text-muted-foreground">불러오지 못했습니다</p>}
+      {failed && (
+        <LoadErrorState
+          variant="inline"
+          title={libraries.length > 0 ? '일부 목록을 불러오지 못했습니다' : '불러오지 못했습니다'}
+          // 좁은 사이드바에서 「못했습/니다」처럼 낱말 가운데서 끊기지 않게 한다.
+          className="break-keep"
+          queries={[query]}
+          focusAfterRetry={focusAfterRetry}
+          testId={`drive-m365-account-error-${account.accountId}`}
+        />
+      )}
     </>
   )
 }
@@ -173,6 +189,7 @@ export function DriveM365Group({
 }) {
   // 묶음이 아직 그려져 있는지 가르는 데 쓴다 — 사라지면 null 이 된다.
   const groupRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
   const query = useM365Libraries()
   const { phase, start } = useM365Connect()
   const connecting = phase === 'connecting'
@@ -194,6 +211,15 @@ export function DriveM365Group({
   // 앱 설정이 없으면 연결 흐름이 동작하지 않으므로 묶음 전체를 숨긴다. 데이터가 없으면 기억으로 판정한다.
   if (data ? data.configured === false : rememberedUnconfigured) return null
   const Chevron = open ? ChevronDown : ChevronRight
+  // 묶음이 남아 있으면 null — LoadErrorState 의 기본 순서대로 불러온 목록의 줄로 간다.
+  const focusAfterRetry = () => (groupRef.current ? null : focusWhenHidden())
+  // 계정 안내는 계정 자리 안에서만 줄을 찾는다 — 다시 받은 계정에 누를 것이 없거나(빈 목록) 계정이 사라졌으면 묶음 제목 단추로 보낸다.
+  const focusAfterAccountRetry = (accountId: number) => () => {
+    if (!groupRef.current) return focusWhenHidden()
+    return (
+      groupRef.current.querySelector<HTMLElement>(`[data-m365-account="${accountId}"] :is(a, button)`) ?? toggleRef.current
+    )
+  }
 
   return (
     <div ref={groupRef} data-testid="drive-m365">
@@ -205,6 +231,7 @@ export function DriveM365Group({
             min-h-6(WCAG 2.5.8 최소 24px)은 -my-1 로 상쇄해 머리 줄 높이를 「공간」과 같게 둔다. 터치 영역은 「공간」의 ＋ 와 같다.
             글자색을 단추에서 물려받지 않는 까닭: 모바일 래퍼가 머리말 단추를 본문색으로 바꿔 「공간」 라벨보다 진해진다. */}
         <button
+          ref={toggleRef}
           type="button"
           data-testid="drive-m365-toggle"
           aria-expanded={open}
@@ -219,11 +246,7 @@ export function DriveM365Group({
       {open && (
         <div id={bodyId}>
           {data === undefined ? (
-            <PendingBody
-              query={query}
-              // 묶음이 남아 있으면 null — LoadErrorState 의 기본 순서대로 불러온 첫 줄로 간다.
-              focusAfterRetry={() => (groupRef.current ? null : focusWhenHidden())}
-            />
+            <PendingBody query={query} focusAfterRetry={focusAfterRetry} />
           ) : !data.connected ? (
             <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
               <p>Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다</p>
@@ -234,7 +257,7 @@ export function DriveM365Group({
           ) : (
             <nav aria-label="Microsoft 365 라이브러리" data-testid="drive-m365-libraries" className="space-y-1">
               {data.accounts.map((account) => (
-                <div key={account.accountId} className="space-y-1">
+                <div key={account.accountId} className="space-y-1" data-m365-account={account.accountId}>
                   {data.accounts.length >= 2 && (
                     <div className={SUBHEAD_CLASS} data-testid={`drive-m365-account-${account.accountId}`}>
                       {account.email}
@@ -245,6 +268,8 @@ export function DriveM365Group({
                     selectedDriveId={account.accountId === selectedAccountId ? selectedDriveId : null}
                     connecting={connecting}
                     onRequestConsent={() => start({ sharepoint: true })}
+                    query={query}
+                    focusAfterRetry={focusAfterAccountRetry(account.accountId)}
                   />
                 </div>
               ))}

@@ -355,10 +355,11 @@ describe('사이드바 Microsoft 365 묶음', () => {
     const subhead = screen.getByTestId('drive-m365-account-7')
     const row = screen.getByTestId('drive-m365-library-b!t1')
     expect(subhead.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(screen.getByTestId('drive-m365')).getByText('불러오지 못했습니다')).toBeInTheDocument()
+    // 읽은 것이 없는 계정의 안내 — 계정마다 따로 붙는다.
+    expect(screen.getByTestId('drive-m365-account-error-8')).toHaveTextContent('불러오지 못했습니다')
   })
 
-  test('ERROR 계정도 읽은 내 OneDrive 는 보이고 그 아래에 「불러오지 못했습니다」', async () => {
+  test('ERROR 계정도 읽은 내 OneDrive 는 보이고 그 아래에 「일부 목록을 불러오지 못했습니다」', async () => {
     renderScreen(<DriveSidebar />, {
       path: '/drive/spaces/1',
       handlers: sidebarHandlers({
@@ -369,31 +370,35 @@ describe('사이드바 Microsoft 365 묶음', () => {
     })
     const row = await screen.findByTestId('drive-m365-library-b!od')
     expect(row).toHaveTextContent('내 OneDrive')
-    const error = screen.getByText('불러오지 못했습니다')
+    const error = screen.getByText('일부 목록을 불러오지 못했습니다')
     expect(row.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   /** ERROR 계정 하나로 사이드바를 띄우고, 안내가 보인 뒤의 링크 줄과 안내를 돌려준다. */
   async function errorAccountRows(over: Partial<M365AccountLibraries>) {
     const links = await libraryLinks([okAccount({ status: 'ERROR', oneDrive: ONE_DRIVE, ...over })])
-    return { links, error: screen.getByText('불러오지 못했습니다') }
+    return { links, error: screen.getByTestId('drive-m365-account-error-7') }
   }
 
-  test('사이트 목록만 실패하면 팀 줄이 남고 그 아래에 「불러오지 못했습니다」', async () => {
+  test('사이트 목록만 실패하면 팀 줄이 남고 그 아래에 「일부 목록을 불러오지 못했습니다」', async () => {
     const { links, error } = await errorAccountRows({ sites: [] })
     expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '영업팀'])
     expect(links[1]).toHaveAttribute('href', '/drive/m365/drives/b!t1?account=7')
+    expect(error).toHaveTextContent('일부 목록을 불러오지 못했습니다')
     expect(links[1].compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  test('팀 목록만 실패하면 사이트 줄이 남고 그 아래에 「불러오지 못했습니다」', async () => {
+  test('팀 목록만 실패하면 사이트 줄이 남고 그 아래에 「일부 목록을 불러오지 못했습니다」', async () => {
     const { links, error } = await errorAccountRows({ teams: [] })
     expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '인사 사이트'])
+    expect(error).toHaveTextContent('일부 목록을 불러오지 못했습니다')
     expect(links[1].compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   test('ERROR 인데 읽은 것이 없으면 「불러오지 못했습니다」만 보인다', async () => {
-    const { links } = await errorAccountRows({ oneDrive: null, teams: [], sites: [] })
+    const { links, error } = await errorAccountRows({ oneDrive: null, teams: [], sites: [] })
+    expect(error).toHaveTextContent('불러오지 못했습니다')
+    expect(error).not.toHaveTextContent('일부')
     expect(screen.queryByText('표시할 라이브러리가 없습니다')).not.toBeInTheDocument()
     expect(links).toHaveLength(0)
   })
@@ -418,6 +423,10 @@ describe('사이드바 Microsoft 365 묶음', () => {
     ]
     return { calls, handlers }
   }
+
+  /** jsdom 은 레이아웃이 없어 getClientRects 가 비어 모두 「보이지 않음」이다 — LoadErrorState 의 초점 이동을 보려면 흉내 낸다. */
+  const mockVisible = () =>
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
 
   const fail = () => HttpResponse.json({ message: 'x' }, { status: 500 })
   const succeed = () => HttpResponse.json({ configured: true, connected: true, accounts: [okAccount()] })
@@ -457,8 +466,7 @@ describe('사이드바 Microsoft 365 묶음', () => {
   })
 
   test('조회 실패 — 제목은 남고 안내와 다시 시도가 보이며, 누르면 목록이 나온다', async () => {
-    // jsdom 은 레이아웃이 없어 getClientRects 가 비어 모두 「보이지 않음」이다 — LoadErrorState 의 초점 이동을 보려면 흉내 낸다.
-    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+    mockVisible()
     const response = gate()
     const { calls, handlers } = librariesHandlers((n) => (n === 1 ? fail() : succeedAfter(response.promise)))
     const { user } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
@@ -470,6 +478,45 @@ describe('사이드바 Microsoft 365 묶음', () => {
     act(() => response.release())
     const list = await screen.findByTestId('drive-m365-libraries')
     await waitFor(() => expect(within(list).getAllByRole('link')[0]).toHaveFocus())
+  })
+
+  test('한쪽만 실패한 계정의 「다시 시도」를 누르면 목록을 다시 받아 안내가 사라지고, 초점은 목록에 남는다', async () => {
+    mockVisible()
+    const response = gate()
+    const partial = () =>
+      HttpResponse.json({ configured: true, connected: true, accounts: [okAccount({ status: 'ERROR', sites: [] })] })
+    const { calls, handlers } = librariesHandlers((n) => (n === 1 ? partial() : succeedAfter(response.promise)))
+    const { user } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await screen.findByTestId('drive-m365-account-error-7')
+    // 다시 받는 동안 읽은 줄과 안내가 그대로 남는다.
+    await clickRetryAndExpectErrorKept(user, 'drive-m365-account-error-7', () => calls.count)
+    expect(screen.getByTestId('drive-m365-library-b!t1')).toBeInTheDocument()
+    act(() => response.release())
+    expect(await screen.findByTestId('drive-m365-library-b!s1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-account-error-7')).not.toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByTestId('drive-m365-libraries')).getAllByRole('link')[0]).toHaveFocus())
+  })
+
+  test.each([
+    ['빈 목록으로 끝나면', [okAccount({ teams: [], sites: [] })]],
+    ['그 계정이 사라졌으면', [okAccount({ accountId: 8, email: 'b@corp.com' })]],
+  ])('계정 안내의 「다시 시도」가 %s 초점을 묶음 제목 단추로 옮긴다', async (_, accounts) => {
+    mockVisible()
+    const response = gate()
+    const { calls, handlers } = librariesHandlers(async (n) => {
+      if (n > 1) await response.promise
+      return HttpResponse.json({
+        configured: true,
+        connected: true,
+        accounts: n === 1 ? [okAccount({ status: 'ERROR', teams: [], sites: [] })] : accounts,
+      })
+    })
+    const { user } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await screen.findByTestId('drive-m365-account-error-7')
+    await clickRetryAndExpectErrorKept(user, 'drive-m365-account-error-7', () => calls.count)
+    act(() => response.release())
+    await waitFor(() => expect(screen.queryByTestId('drive-m365-account-error-7')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('drive-m365-toggle')).toHaveFocus())
   })
 
   test('다시 시도가 앱 미설정으로 끝나 묶음이 통째로 사라지면 초점을 「팀 공간 만들기」 단추로 옮긴다', async () => {
