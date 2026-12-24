@@ -13,7 +13,7 @@ import { controlIntersection } from '@/test/kits/layout'
 import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate, showElementsWithin } from '@/test/loadErrorRetry'
 import { settleAbsence } from '@/test/nextFrames'
-import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
+import { controlOnline, pausedAnnounced, pausedStatuses, reachEnd } from '@/test/offline'
 
 import { detail, mailAccount, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
 
@@ -548,9 +548,8 @@ test('받은 적 없는 서버 메일함의 끊김은 옮기기 전부터 있던
   goOffline()
   await user.click(link)
   const empty = await screen.findByTestId('mail-box-empty')
-  const announced = () => screen.queryAllByRole('status').filter((el) => el.textContent === LIST_PAUSED_LABEL)
-  await waitFor(() => expect(announced()).toHaveLength(1))
-  const status = announced()[0]
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  const status = pausedStatuses(LIST_PAUSED_LABEL)[0]
   expect(before).toContain(status)
   expect(within(empty).queryByRole('status')).toBeNull()
 
@@ -640,7 +639,7 @@ test('끊긴 채 /mail 을 열면 「계정 없음」 대신 끊김을 알리고
   expect(sidebar).toHaveTextContent(LIST_PAUSED_LABEL)
   // 읽는 곳은 본문의 status 하나뿐이다.
   expect(sidebar).not.toHaveAttribute('role')
-  expect(screen.getAllByRole('status').filter((el) => el.textContent === LIST_PAUSED_LABEL)).toHaveLength(1)
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
   expectNoAccountClaim()
 
   goOnline()
@@ -761,5 +760,158 @@ test('끊긴 채 연 보기에서 이미 받은 보기로 옮기면 끊김 안�
   await user.click(screen.getByTestId('mail-folder-inbox'))
   await screen.findByTestId('mail-row-11')
   expect(screen.queryByTestId('mail-list-error')).toBeNull()
+  expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
+})
+
+// ── 리뷰 후속(WP-3473) ──
+
+test('분류를 끈 계정을 끊긴 채 열어도 다시 연결돼 목록보다 계정·안 읽은 수가 먼저 오면 안내와 초점이 남는다(WP-3473)', async () => {
+  showElementsWithin('[data-testid="mail-list"]')
+  const { promise, release } = gate()
+  const list = record('get', LIST, async () => {
+    await promise
+    return HttpResponse.json(shortList)
+  })
+  goOffline()
+  renderMail('/mail/1', {
+    accounts: [mailAccount({ id: 1, classificationActive: false })],
+    handlers: [
+      list.handler,
+      http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({ classificationActive: false }))),
+    ],
+  })
+  const retry = within(await screen.findByTestId('mail-list-error')).getByRole('button', { name: '다시 시도' })
+  act(() => retry.focus())
+
+  goOnline()
+  // 계정이 와서 분류를 끈 계정임을 알면 보기가 업무에서 받은편지함으로 바뀌고 목록 요청도 다시 나간다.
+  await screen.findByTestId('mail-account-switcher')
+  await waitFor(() => expect(list.calls.some((c) => !c.url.searchParams.get('category'))).toBe(true))
+  expect(screen.getByTestId('mail-list-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(within(screen.getByTestId('mail-list-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+  expect(retry).toHaveFocus()
+
+  release()
+  expect(await screen.findByTestId('mail-row-11')).toBeInTheDocument()
+})
+
+test.each([
+  ['임시보관함', 'drafts', 'mail-drafts-error', 'mail-drafts-empty'],
+  ['예약됨', 'scheduled', 'mail-scheduled-error', 'mail-scheduled-empty'],
+])('%s을 끊긴 채 처음 열면 「없음」 대신 끊김을 알리고, 다시 연결되면 받는다(WP-3473)', async (_name, folder, errorId, emptyId) => {
+  goOffline()
+  renderMail(`/mail/1?folder=${folder}`, { handlers: [http.get('/api/v1/mail/drafts/scheduled', () => HttpResponse.json([]))] })
+  const error = await screen.findByTestId(errorId)
+  expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(within(error).getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.queryByTestId(emptyId)).toBeNull()
+  // 목록과 사이드바의 계정 목록이 함께 끊겨도 한 번만 읽는다.
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+  goOnline()
+  expect(await screen.findByTestId(emptyId)).toBeInTheDocument()
+  expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
+})
+
+test('임시보관함이 실패한 뒤 끊긴 채 다시 시도하면 같은 단추가 끊김을 알리고 초점이 남는다(WP-3473)', async () => {
+  const drafts = record('get', '/api/v1/mail/drafts', (_call, count) =>
+    count === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([]))
+  const { user } = renderMail('/mail/1?folder=drafts', { handlers: [drafts.handler] })
+  const error = await screen.findByTestId('mail-drafts-error')
+  expect(error).toHaveTextContent('임시보관함을 불러오지 못했습니다')
+  const retry = within(error).getByRole('button', { name: '다시 시도' })
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(error).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(within(screen.getByTestId('mail-drafts-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+  expect(retry).toHaveFocus()
+
+  goOnline()
+  expect(await screen.findByTestId('mail-drafts-empty')).toBeInTheDocument()
+})
+
+test('할 일 제안에서도 사이드바 계정 목록의 끊김을 한 번 읽는다(WP-3473)', async () => {
+  goOffline()
+  renderMail('/mail/1?folder=todos')
+  expect(await screen.findByTestId('mail-sidebar-accounts-error')).not.toHaveAttribute('role')
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+})
+
+test.each(['/mail', '/mail/1', '/mail/1?folder=drafts'])('끊긴 채 %s 를 처음 열면 status 가 빈 채 붙은 뒤 같은 노드가 끊김을 말한다(WP-3473)', async (path) => {
+  goOffline()
+  renderMail(path)
+  // 그린 직후 — 안내는 이미 보이지만 status 는 아직 비어 있다(문구를 담은 채 붙으면 읽지 않는 리더가 많다).
+  expect(screen.getAllByText(LIST_PAUSED_LABEL).length).toBeGreaterThan(0)
+  expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  const before = screen.getAllByRole('status')
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  expect(before).toContain(pausedStatuses(LIST_PAUSED_LABEL)[0])
+})
+
+test('메일 목록과 메일함 목록이 함께 실패한 뒤 메일함 목록만 끊긴 채 다시 시도하면 메일 목록은 실패와 서버 사유를 그대로 보인다(WP-3473)', async () => {
+  const failed = (message: string) => HttpResponse.json({ status: 400, message }, { status: 400 })
+  const { user } = renderMail('/mail/1?box=5', {
+    handlers: [
+      http.get(LIST, () => failed('메일 비밀번호를 읽지 못했습니다')),
+      http.get('/api/v1/mail/accounts/1/folders', () => failed('메일함을 읽지 못했습니다')),
+    ],
+  })
+  const banner = await screen.findByTestId('mail-list-error')
+  const foldersError = await screen.findByTestId('mail-box-folders-error')
+  expect(banner).toHaveTextContent('메일 비밀번호를 읽지 못했습니다')
+
+  goOffline()
+  await user.click(within(foldersError).getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(foldersError).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(screen.getByTestId('mail-list-error')).toHaveTextContent('메일 비밀번호를 읽지 못했습니다')
+  expect(screen.getByTestId('mail-list-error')).toHaveAttribute('role', 'alert')
+})
+
+test('좁은 창에서 메일을 연 채 끊겨도 읽히게 status 는 숨는 목록 칸 밖에 있다(WP-3473)', async () => {
+  goOffline()
+  // 상세는 받지 못한 채로 둔다 — 이 테스트는 목록 칸과 status 의 자리만 본다.
+  renderMail('/mail/1?messageId=11', { handlers: [http.get('/api/v1/mail/messages/11', () => new Promise<never>(() => {}))] })
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  expect(screen.getByTestId('mail-list')).not.toContainElement(pausedStatuses(LIST_PAUSED_LABEL)[0])
+})
+
+test('메일함 목록이 실패한 뒤 끊긴 채 다시 시도하면 끊김을 알리고, 다시 받는 동안에도 단추와 초점이 남는다(WP-3473)', async () => {
+  const { promise, release } = gate()
+  const box = mailServerFolder({ id: 5, displayName: '프로젝트', folderSyncedAt: new Date().toISOString() })
+  let ok = false
+  const { user } = renderMail('/mail/1?box=5', {
+    messages: shortList,
+    handlers: [
+      http.get('/api/v1/mail/accounts/1/folders', async () => {
+        if (!ok) return new HttpResponse(null, { status: 500 })
+        await promise
+        return HttpResponse.json([box])
+      }),
+      http.post('/api/v1/mail/accounts/1/folders/5/sync', () => HttpResponse.json({ running: false, fetched: 0, saved: 0 })),
+    ],
+  })
+  const error = await screen.findByTestId('mail-box-folders-error')
+  expect(error).toHaveTextContent('메일함 목록을 불러오지 못했습니다')
+  const retry = within(error).getByRole('button', { name: '다시 시도' })
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(error).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(error).not.toHaveTextContent('메일함 목록을 불러오지 못했습니다')
+  expect(error).not.toHaveAttribute('role')
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(retry).toHaveFocus()
+  expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1)
+
+  ok = true
+  goOnline()
+  await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+  expect(screen.getByTestId('mail-box-folders-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(retry).toHaveFocus()
+  expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+
+  release()
+  await waitFor(() => expect(screen.queryByTestId('mail-box-folders-error')).toBeNull())
   expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
 })

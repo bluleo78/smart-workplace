@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate } from '@/test/loadErrorRetry'
+import { pausedStatuses } from '@/test/offline'
 import type { MailFolderSyncResult, MailServerFolder } from '@/types/mailFolder'
 import type { EmailMessageSummary, MailOlderResult } from '@/types/mailMessage'
 
@@ -742,7 +743,7 @@ test('계정 목록이 실패한 뒤 끊긴 채 다시 시도하면 사이드바
     expect(retry).toHaveAttribute('aria-disabled', 'true')
     // 메일 목록은 받았어도 사이드바의 끊김은 본문의 상시 status 가 한 번 읽는다.
     expect(screen.getByTestId('mail-sidebar-accounts-error')).not.toHaveAttribute('role')
-    expect(screen.getAllByRole('status').filter((el) => el.textContent === LIST_PAUSED_LABEL)).toHaveLength(1)
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
     expect(screen.queryByTestId('mail-no-account')).toBeNull()
     expect(screen.getByTestId('mail-manage-accounts')).toHaveTextContent('계정 관리')
   } finally {
