@@ -3,11 +3,12 @@
 // 하단 바 버튼 구성(AI 사용 여부)과 답장·전체답장·전달·AI 답장이 채우는 작성 화면은 브라우저 없이 판정되므로
 // e2e/pages/mobile/mail-detail-mobile.spec.ts 에서 옮겼다. 스크롤 제목 페이드·스크롤 초기화·하단 바·첨부 칩 기하·다크 원본 배경(@layout)은 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 메일 모듈과 작성 도크만 renderScreen 으로 띄운다(WP-1002).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { chatHandlers } from '@/test/kits/mobile/chatHistory'
+import { longPress } from '@/test/kits/mobile/longPress'
 import { renderMobileMail } from '@/test/kits/mobile/mobileMail'
 import { mockViewport } from '@/test/viewport'
 
@@ -241,6 +242,46 @@ describe('⋯ 메뉴', () => {
     await waitFor(() => expect(api.posts).toContain('/api/v1/mail/messages/10/issue-draft'))
     await screen.findByTestId('mail-to-issue-dialog')
     expect(await screen.findByTestId('issue-draft-title')).toHaveValue('릴리스 체크리스트 검토')
+  })
+})
+
+describe('AI 이슈 초안 실패(WP-3453)', () => {
+  // 데스크톱 상세 ⋯ 는 진행 중이면 AI 항목이 꺼져, 앞 요청이 남은 채 같은 메일에서 다시 시작하는 길은 모바일 작업 시트다.
+  test('같은 메일에서 다시 시작한 뒤 온 옛 요청의 실패는 새 창을 바꾸지 않는다', async () => {
+    const held: ((res: Response) => void)[] = []
+    const { user } = renderMobileMail('/mail/1', {
+      handlers: [
+        http.post('/api/v1/mail/messages/10/issue-draft', () => new Promise<Response>((resolve) => held.push(resolve))),
+        http.get('/api/v1/projects/:key/members', () => HttpResponse.json([])),
+        ...mailApi().handlers,
+      ],
+    })
+    await user.click(await screen.findByTestId('mail-row-10'))
+    const bar = await screen.findByTestId('mail-back')
+    await user.click(within(bar).getByTestId('mobile-header-more'))
+    await user.click(within(bar).getByTestId('mail-ai-issue'))
+    await screen.findByTestId('mail-to-issue-dialog')
+    await waitFor(() => expect(held).toHaveLength(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('mail-to-issue-dialog')).not.toBeInTheDocument())
+    await user.click(within(screen.getByTestId('mail-back')).getByTestId('mobile-back'))
+    await waitFor(() => expect(screen.queryByTestId('mail-back')).not.toBeInTheDocument())
+
+    longPress(screen.getByTestId('mail-row-10'))
+    await user.click(within(await screen.findByTestId('message-action-sheet')).getByText('AI 이슈 초안'))
+    await screen.findByTestId('mail-to-issue-dialog')
+    await waitFor(() => expect(held).toHaveLength(2))
+
+    // 옛 요청만 실패시키고, 「바뀌지 않음」을 보는 부재 확인이라 잠깐 흘려보낸다.
+    await act(async () => {
+      held[0](HttpResponse.json({ message: 'AI 응답이 늦어지고 있습니다' }, { status: 503 }))
+      await new Promise((r) => setTimeout(r, 100))
+    })
+    expect(screen.getByText('이슈 작성 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('mail-to-issue-draft-error')).not.toBeInTheDocument()
+
+    act(() => held[1](HttpResponse.json({ title: '새 초안', body: '본문', priority: 'HIGH', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] })))
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('새 초안'))
   })
 })
 
