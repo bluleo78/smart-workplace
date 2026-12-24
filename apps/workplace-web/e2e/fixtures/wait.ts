@@ -81,6 +81,21 @@ export async function resizeAndSettle(page: Page, size: { width: number; height:
 }
 
 /**
+ * 창 폭을 바꾸고 격리 iframe 이 새 창으로 다시 로드될 때까지 기다린다(WP-3478·WP-3488).
+ * 바꾸기 전 화면에도 고친 글자가 있어, 옛 창에 심은 표지가 사라진 것을 먼저 확인해야 그 뒤 글자 단언이 재로드 뒤 화면을 본다.
+ */
+export async function resizeAndAwaitReload(page: Page, frame: FrameLocator, size: { width: number; height: number }) {
+  await frame.locator('body').evaluate(() => {
+    (window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize = true;
+  });
+  await resizeAndSettle(page, size);
+  await expect
+    // 재로드 도중이라 읽지 못하면 다음 차례에 다시 본다.
+    .poll(() => frame.locator('body').evaluate(() => (window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize).catch(() => true))
+    .toBeUndefined();
+}
+
+/**
  * 부재 확인 — ms 동안 값이 expected 로 유지되는지 50ms 간격으로 지켜본다(중간에 잠깐 어긋나도 잡는다).
  * "요청이 더 나가지 않는다 / 무언가 나타나지 않는다"는 일정 시간 아무 일도 없음을 봐야 하므로 고정 대기가
  * 불가피하다 — 그 대기를 이 한 곳에 모은다. 앱 타이머(디바운스·재시도 백오프·지연 삭제)가 원인이면 먼저

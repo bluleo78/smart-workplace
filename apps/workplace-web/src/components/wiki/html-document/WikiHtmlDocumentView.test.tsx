@@ -10,6 +10,7 @@ import { expect, test, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { expectToggleLook } from '@/test/kits/projects/listBoard'
+import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { wikiOpenHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
@@ -1136,13 +1137,7 @@ function visualFrame() {
 }
 
 /** 지금 iframe 의 고르기 스크립트가 보낸 것처럼 알린다. */
-function sendPicker(data: Record<string, unknown>) {
-  const { frame, srcdoc } = visualFrame()
-  const token = /<script data-wp-html-picker[^>]*>[\s\S]*?var TOKEN="([^"]+)"/.exec(srcdoc)![1]
-  act(() => {
-    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'wp-html-picker', token, ...data } }))
-  })
-}
+const sendPicker = (data: Record<string, unknown>) => sendPickerMessage(visualFrame().frame, data)
 
 /** 고르기가 원본의 제목을 골랐을 때 알리는 항목. */
 const PICKED_HEADING = {
@@ -1154,16 +1149,8 @@ const PICKED_HEADING = {
   rect: { x: 0, y: 0, width: 10, height: 10 },
 }
 
-/** 셸이 바뀔 때처럼 iframe 을 떼었다 붙인다(useNodeBridge) — 브라우저는 새 창(contentWindow)으로 다시 로드한다. */
-function moveFrame() {
-  const { frame } = visualFrame()
-  const before = frame.contentWindow
-  const parent = frame.parentElement!
-  const next = frame.nextSibling
-  frame.remove()
-  parent.insertBefore(frame, next)
-  expect(frame.contentWindow).not.toBe(before) // 이 전제가 깨지면 테스트가 뜻을 잃는다
-}
+/** 셸이 바뀔 때처럼 편집 iframe 을 옮긴다. */
+const moveFrame = () => moveIframe(visualFrame().frame)
 
 /** 「저장」 요청의 html 을 모으는 핸들러(WP-3478 폭 변경 테스트). */
 function captureSaves() {

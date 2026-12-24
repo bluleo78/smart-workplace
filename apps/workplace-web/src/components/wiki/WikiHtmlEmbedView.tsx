@@ -5,13 +5,15 @@
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps, useEditorState } from '@tiptap/react'
 import { Code2, Crosshair, MoreHorizontal, Type, X } from 'lucide-react'
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 
 import { AiIcon } from '@/components/ai/AiIcon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
+import { useHtmlFrameReload } from '@/hooks/useHtmlFrameReload'
 import type { HtmlPicker } from '@/hooks/useHtmlPicker'
 import { pickedLabel } from '@/lib/htmlPicker'
 import type { HtmlTextEdit } from '@/lib/htmlTextEditSource'
@@ -126,6 +128,7 @@ type EmbedDialog = 'reupload' | 'expand'
  *   바꾸기 전 소스가 마지막으로 내가 쓴 것과 다르면(동료가 고쳤다) 덮지 않고 글자 고치기를 끝낸다(알림). 소스 편집·AI 칸을 열면 먼저 끝낸다.
  *   노트 스크립트가 멈춘 채(WP-1290) 켜면 「우리 스크립트만」 iframe 으로 띄운다 — 글자 고치기·고르기 스크립트만 돌고 문서 스크립트는 CSP 로 막는다.
  *   스크립트 실행 여부는 켤 때 굳힌다(설계 docs/design/wiki-html-visual-edit.md 「WP-1290 와의 관계」).
+ *   켠 채 창 폭이 바뀌어 iframe 이 새 창으로 다시 뜨면 지금 소스를 새 기준으로 다시 띄운다 — 동료가 고쳤으면 띄우지 않고 끝낸다(WP-3488).
  */
 export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: ReactNodeViewProps) {
   const source = node.textContent
@@ -138,7 +141,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   // 글자 고치기(WP-1309) — 켠 때의 소스(base)·노트 스크립트 실행 여부(pageScripts)와 마지막으로 내가 쓴 소스(written, 동료 편집 가리기).
   // 실행 여부는 켤 때 굳힌다(WP-1290) — 고친 글자가 들어가면 블록 지문이 바뀌어 노트 스크립트가 멈추는데, 그때마다 편집 iframe 을 다시 띄우면
   // 커서·입력이 끊긴다. 고친 글자는 정리기를 거쳐 스크립트를 더하지 못한다. 쓴 소스는 렌더와 무관해 ref 에 둔다.
-  const [textEdit, setTextEdit] = useState<{ base: string; pageScripts: boolean } | null>(null)
+  // generation 은 iframe key — 창이 바뀌어 다시 띄울 때 올린다(WP-3488).
+  const [textEdit, setTextEdit] = useState<{ base: string; pageScripts: boolean; generation: number } | null>(null)
   const textEditOn = editable && textEdit != null
   const writtenRef = useRef<string | null>(null)
   // 글자 고치기를 끈 직후 보일 소스 — 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 고친 소스를 바로 보인다(고치기 전 모습이 잠깐 돌아오지 않게).
@@ -161,6 +165,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     prepared,
     script: editScript,
     attach: attachFrame,
+    prepareReload,
   } = useHtmlEditFrame(textEditOn ? textEdit.base : null, {
     pageScripts: textEditOn ? textEdit.pageScripts : true,
     onExit: () => {
@@ -169,12 +174,56 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     },
     onChange: (edits) => commitTextEdits(edits),
   })
+  /** 지금 문서의 블록 소스 — 렌더 때 받은 node 는 동료 편집 뒤 낡았을 수 있어 늘 다시 읽는다. 블록이 사라졌으면 null. */
+  const liveSource = (): string | null => {
+    const pos = getPos()
+    if (typeof pos !== 'number' || view.isDestroyed) return null
+    return view.state.doc.nodeAt(pos)?.textContent ?? null
+  }
+  /** 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. */
+  const endTextEdit = () => {
+    setAfterTextEdit(liveSource())
+    setTextEdit(null)
+    textEditor.reset()
+    writtenRef.current = null
+  }
+  /**
+   * 지금 소스가 마지막으로 내가 쓴 그대로면 돌려준다. 동료가 고쳤으면 덮지 않게 글자 고치기를 끝내고 알린 뒤 null, 블록이 사라졌어도 null.
+   */
+  const ownSource = (): string | null => {
+    const current = liveSource()
+    if (current == null || current === writtenRef.current) return current
+    endTextEdit()
+    toast.info(TEXT_EDIT_CONFLICT_MESSAGE)
+    return null
+  }
+  // WP-3488: 창 폭이 바뀌어 새 창이 켤 때의 옛 기준 문서를 다시 로드하면(알아채기는 useHtmlFrameReload) 지금 소스(고친 것까지)를 새 기준으로
+  // iframe 만 다시 띄운다. 동료가 고쳤으면 다시 띄우지 않고 끝낸다 — 켤 때 굳힌 pageScripts 가 동료가 더한 스크립트에 번지면 안 된다.
+  const track = useHtmlFrameReload(textEditor.token, () => {
+    if (!textEditOn) return
+    const current = ownSource()
+    if (current == null) return
+    // 고친 것은 이미 소스에 들어 있다 — 새 기준에서 다시 모은다.
+    prepareReload()
+    // 바로 그린다 — 새 기준이 자리 잡기 전에 새 창(옛 기준 문서)의 고침을 옛 prepared 로 받으면, 비운 목록으로 되돌려 앞 고침이 지워진다.
+    // generation 을 올려 iframe 을 새로 만든다 — 한 자도 고치지 않아 문서가 그대로여도.
+    flushSync(() => setTextEdit((prev) => prev && { ...prev, base: current, generation: prev.generation + 1 }))
+  })
+  const onAttach = useCallback(
+    (win: Window, el: HTMLIFrameElement) => {
+      // 글자 고치기 중 다시 로드된 창은 곧 버릴 옛 기준 문서다 — WebKit 은 load 가 먼저 와 여기서 통로를 붙이면 그 창의 고르기 ready 가
+      // prepareReload 보다 먼저 처리돼 고른 요소를 비운다(WP-3488). 붙이지 않고 ready 를 따로 듣는 useHtmlFrameReload 가 새 iframe 을 만든다.
+      if (track(el, win) && textEditOn) return () => {}
+      return attachFrame(win)
+    },
+    [attachFrame, textEditOn, track],
+  )
   // 문서·높이 보고·고르기 — iframe 이 붙으면 그 창을 높이 보고와 고르기(·글자 고치기)에 등록하고, 떨어지면(문서가 바뀌어 새 iframe·블록 사라짐) 해제한다.
   // 고르기 스크립트는 편집할 수 있는 화면에만 넣는다 — 보기 전용 화면(판 미리보기·공개 공유)은 고를 일이 없다.
   const frameSource = prepared ? prepared.html : (afterTextEdit ?? previewSource)
   const { ownScript, height, frameRef, frameEl } = useEmbedFrame(frameSource, {
     extraScript: editable ? editScript : '',
-    onAttach: attachFrame,
+    onAttach,
   })
   // 우리 스크립트가 멈추면(노트 스위치를 끔·블록이 바뀜 — 글자 고치기 밖) 고르기도 끈다 — 멈춘 iframe 에는 고르기 스크립트가 돌지 않는다(WP-1290).
   const pickerEnabled = picker.enabled
@@ -233,34 +282,16 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const removeBlock = withPos((pos) => deleteHtmlEmbed(view, pos))
   const replaceSource = withPos((pos, next: string) => replaceHtmlEmbedSource(view, pos, next))
 
-  /** 지금 문서의 블록 소스 — 렌더 때 받은 node 는 동료 편집 뒤 낡았을 수 있어 늘 다시 읽는다. 블록이 사라졌으면 null. */
-  const liveSource = (): string | null => {
-    const pos = getPos()
-    if (typeof pos !== 'number' || view.isDestroyed) return null
-    return view.state.doc.nodeAt(pos)?.textContent ?? null
-  }
   /**
    * 글자 고치기에서 받은 것을 소스에 넣는다(입력이 쉴 때마다·끝낼 때) — base 에 되돌린 결과로 소스를 한 거래로 바꾼다.
    * 지금 소스가 마지막으로 내가 쓴 소스와 다르면 동료가 고친 것이다 — 번호가 base 기준이라 덮지 않고 끝낸다(그 전 고침은 이미 들어갔다).
    */
   function commitTextEdits(edits: HtmlTextEdit[]) {
     if (!prepared) return
-    const current = liveSource()
+    const current = ownSource()
     if (current == null) return
-    if (current !== writtenRef.current) {
-      endTextEdit()
-      toast.info(TEXT_EDIT_CONFLICT_MESSAGE)
-      return
-    }
     const next = prepared.apply(edits)
     if (next !== current && replaceSource(next)) writtenRef.current = next
-  }
-  /** 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. */
-  const endTextEdit = () => {
-    setAfterTextEdit(liveSource())
-    setTextEdit(null)
-    textEditor.reset()
-    writtenRef.current = null
   }
   /** 「글자 고치기」 켜기 — 지금 소스로 편집 화면을 띄운다. 고르기는 그대로 쓸 수 있다(켜는 동안 멈춤). */
   const startTextEdit = () => {
@@ -268,7 +299,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     if (current == null) return
     writtenRef.current = current
     textEditor.reset()
-    setTextEdit({ base: current, pageScripts: script.running })
+    setTextEdit({ base: current, pageScripts: script.running, generation: 0 })
   }
   /** 「완료」 — iframe 에 남은 입력까지 받아 넣고 끈다(받으면 onChange → commitTextEdits 가 먼저 돈다). */
   const finishTextEdit = async () => {
@@ -475,6 +506,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
           {!pageScriptsOn && <ScriptPausedBadge />}
           {/* 글자 고치기 중 노트 스크립트가 멈춰 있으면 「우리 스크립트만」 — 편집 도구는 돌고 문서 스크립트는 CSP 로 막는다(WP-1290 × WP-1309). */}
           <SandboxedHtmlFrame
+            key={textEdit?.generation ?? 0}
             ref={frameRef}
             allowScripts={ownScriptsOn}
             pageScripts={pageScriptsOn}

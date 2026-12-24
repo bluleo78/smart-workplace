@@ -145,8 +145,8 @@ export interface WatchEmbedFrameOptions {
   onHeight: (height: number) => void
   /** 높이 하한 — 노트 블록 하한과 다르게 쓸 때(메일 서명). */
   min?: number
-  /** iframe 창이 생기거나 바뀔 때 함께 등록할 것(고르기·글자 고치기 등) — 돌려준 함수로 그 창을 놓을 때 해제한다. */
-  onWindow?: (frameWindow: Window) => () => void
+  /** iframe 창이 생기거나 바뀔 때 함께 등록할 것(고르기·글자 고치기 등) — 돌려준 함수로 그 창을 놓을 때 해제한다. el 은 그 창의 iframe 요소(WP-3488). */
+  onWindow?: (frameWindow: Window, el: HTMLIFrameElement) => () => void
 }
 
 /**
@@ -170,7 +170,7 @@ export function watchEmbedFrame(el: HTMLIFrameElement, { onHeight, min, onWindow
     current = next
     if (!next) return
     const unwatch = watchEmbedHeight(next, onHeight, min)
-    const detach = onWindow?.(next)
+    const detach = onWindow?.(next, el)
     release = () => {
       unwatch()
       detach?.()
