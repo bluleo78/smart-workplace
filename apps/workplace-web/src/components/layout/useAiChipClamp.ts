@@ -21,6 +21,7 @@ const ACTIONS_SELECTOR = '[data-ai-actions]'
 /**
  * group 의 style.maxWidth = 칩 좌측 − 그룹 좌측 − 16px(최소 120px). 칩이 없거나 released(헤더 넣기 단계, WP-1611)면 제한을 푼다.
  * 재측정 시점: 헤더 크기 변화(레일 토글·패널 열림/폭 조절·창 크기 — ResizeObserver),
+ * 칩의 크기 변화(동그라미↔알약 — 위치를 전환 없이 옮겨 transitionend 가 없고 헤더 크기도 그대로일 수 있다, WP-3483),
  * 칩의 left 전환 종료(transitionend), 셸 직속(WP-2925, 헤더가 옮겨지면 새 셸 — WP-2934)·body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
  * 창 resize 는 헤더(콘텐츠 영역) 크기를 바꾸므로 ResizeObserver 가 함께 잡는다.
  * 관찰자 콜백은 한 프레임에 모아(requestAnimationFrame) rect 두 번 읽고 style 한 번 쓴다 — 첫 측정만 페인트 전에 바로 한다.
@@ -57,6 +58,9 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (found !== chip) {
         chip?.removeEventListener('transitionend', onTransitionEnd)
         found?.addEventListener('transitionend', onTransitionEnd)
+        // 칩의 크기도 본다 — 교체되면 관찰을 새 칩으로 옮긴다.
+        if (chip) resizeObserver.unobserve(chip)
+        if (found) resizeObserver.observe(found)
         chip = found
       }
       if (!chip) {
@@ -75,7 +79,6 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       })
     }
 
-    measure()
     let settlingTimer: ReturnType<typeof setTimeout> | undefined
     const resizeObserver = new ResizeObserver(() => {
       schedule()
@@ -83,6 +86,7 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       clearTimeout(settlingTimer)
       settlingTimer = setTimeout(schedule, 250)
     })
+    measure()
     // 그룹의 위치·가용 폭은 헤더(=콘텐츠 영역 폭)를 따라 움직인다.
     resizeObserver.observe(group.parentElement ?? group)
     // 액션 폭이 칩 left 를 결정한다(3 번째 min 항) — 액션이 크면 칩이 왼쪽으로 밀리고, 그러면 그룹 클램프도 바뀐다(WP-1415).

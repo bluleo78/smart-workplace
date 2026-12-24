@@ -12,10 +12,10 @@ function Harness() {
   return <div data-ai-page-root data-testid="shell"><header><div ref={groupRef} data-testid="group" /></header></div>
 }
 
-/** 틀 left 600, 그 외 left 100 — 여유는 600 - 100 - 16 = 484. */
-function mockRects() {
+/** 틀 left(기본 600, 바꾸려면 다시 부른다), 그 외 left 100 — 기본 여유는 600 - 100 - 16 = 484. */
+function mockRects(chipLeft = 600) {
   return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const left = this.hasAttribute('data-ai-chip') ? 600 : 100
+    const left = this.hasAttribute('data-ai-chip') ? chipLeft : 100
     return { left, right: left + 100, width: 100 } as DOMRect
   })
 }
@@ -26,10 +26,12 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
   function setup() {
     // ResizeObserver 콜백을 모아 두었다가 notifyRo 로 깨운다 — 헤더가 옮겨진 뒤의 크기 알림 경로를 재현한다.
     const roCallbacks: (() => void)[] = []
+    // 관찰 중인 요소 — 틀의 크기 알림은 틀을 observe 한 관찰자에게만 간다.
+    const observed = new Set<Element>()
     vi.stubGlobal('ResizeObserver', class {
       constructor(cb: ResizeObserverCallback) { roCallbacks.push(() => cb([], this as unknown as ResizeObserver)) }
-      observe() {}
-      unobserve() {}
+      observe(el: Element) { observed.add(el) }
+      unobserve(el: Element) { observed.delete(el) }
       disconnect() {}
     })
     const notifyRo = () => act(() => { for (const cb of roCallbacks) cb() })
@@ -40,7 +42,7 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     const flush = () => act(() => { for (const cb of frames.splice(0)) cb(0) })
     const rect = mockRects()
     const view = render(<Harness />)
-    return { rect, flush, notifyRo, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
+    return { rect, flush, notifyRo, observed, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
   }
 
   /** 상단 가운데 틀 요소를 만든다. */
@@ -56,6 +58,32 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     await act(async () => { shell.append(frameEl()); await Promise.resolve() })
     flush()
     expect(group.style.maxWidth).toBe('484px')
+  })
+
+  // WP-3483: 동그라미↔알약 전환은 전환(transition)을 끄고 옮겨 transitionend 가 없고 헤더 크기도 그대로일 수 있다.
+  it('틀의 크기가 바뀌면 다시 재어 좌측 그룹 폭을 고친다', async () => {
+    const { shell, group, flush, notifyRo, observed } = setup()
+    const chip = frameEl()
+    await act(async () => { shell.append(chip); await Promise.resolve() })
+    flush()
+    expect(group.style.maxWidth).toBe('484px')
+    expect(observed.has(chip)).toBe(true)
+    mockRects(500)
+    notifyRo()
+    flush()
+    expect(group.style.maxWidth).toBe('384px')
+  })
+
+  it('틀이 교체되면 크기 관찰을 새 틀로 옮긴다', async () => {
+    const { shell, flush, observed } = setup()
+    const first = frameEl()
+    await act(async () => { shell.append(first); await Promise.resolve() })
+    flush()
+    const second = frameEl()
+    await act(async () => { first.replaceWith(second); await Promise.resolve() })
+    flush()
+    expect(observed.has(first)).toBe(false)
+    expect(observed.has(second)).toBe(true)
   })
 
   it('칩과 무관한 셸 직속 변화에는 다시 재지 않는다', async () => {
