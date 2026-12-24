@@ -315,6 +315,7 @@ const TAB_CASES = [
     path: '/settings/agents',
     handlers: () => agentApi().handlers,
     row: 'agent-row-100',
+    help: 'agents.list',
     view: '설정 · 에이전트',
     facts: [
       { label: '소개', value: '에이전트 표 안내. 새 에이전트 로 만든다.' },
@@ -329,6 +330,7 @@ const TAB_CASES = [
       http.get('/api/v1/admin/agent-runtime-summaries', () => HttpResponse.json([])),
     ],
     row: 'agent-location-row-1',
+    help: 'agents.locations',
     view: '설정 · 실행 환경',
     facts: [{ label: '소개', value: '실행 환경 본문. 연결 프로그램을 설치한다.' }],
   },
@@ -337,6 +339,7 @@ const TAB_CASES = [
     path: '/settings/agents/accounts',
     handlers: () => [http.get('/api/v1/admin/agent-accounts', () => HttpResponse.json([createAccount()])), accountGroupsHandler()],
     row: 'agent-account-row-1',
+    help: 'agents.accounts',
     view: '설정 · 계정',
     facts: [{ label: '소개', value: '계정 본문. 사용률을 본다.' }],
   },
@@ -345,13 +348,14 @@ const TAB_CASES = [
     path: '/settings/agents/settings',
     handlers: () => [http.get('/api/v1/admin/workspace-ai-settings', () => HttpResponse.json({ webSearchAllowed: true }))],
     row: 'workspace-ai-settings',
+    help: 'agents.settings',
     view: '설정 · 에이전트 설정',
     facts: [{ label: '소개', value: '설정 본문. 웹 검색 허용을 정한다.' }],
   },
 ]
 
 // 탭의 aria-controls 가 없는 id 를 가리키면 스크린리더가 탭과 본문을 잇지 못한다(WP-3434).
-test.each(TAB_CASES)('$tab 탭 — 모든 탭이 탭 패널을 가리키고 고른 탭의 패널이 본문을 담는다 (WP-3434)', async ({ tab, path, handlers, row }) => {
+test.each(TAB_CASES)('$tab 탭 — 모든 탭이 탭 패널을 가리키고 고른 탭의 패널이 본문을 담는다 (WP-3434)', async ({ tab, path, handlers, row, help }) => {
   renderScreen(<AgentManagementPage />, { path, handlers: handlers(), auth: { isAdmin: true } })
   const body = await screen.findByTestId(row)
   const tabs = screen.getAllByRole('tab')
@@ -367,6 +371,30 @@ test.each(TAB_CASES)('$tab 탭 — 모든 탭이 탭 패널을 가리키고 고�
   const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
   expect(panel).toBeVisible()
   expect(panel).toContainElement(body)
+  // 본문도 Tab 정지점이라, 초점이 오면 도움말 패널이 같은 절을 보여야 한다(WP-3434).
+  expect(panel).toHaveAttribute('data-help', help)
+})
+
+// 만들기 창은 탭마다 다르다 — 창을 연 채 뒤로·앞으로 가기로 탭이 바뀌면 다른 탭의 창이 열리거나, 돌아왔을 때 되살아나면 안 된다.
+test('만들기 창을 연 채 뒤로·앞으로 가기로 탭이 바뀌면 창이 닫히고 되살아나지 않는다 (WP-3434)', async () => {
+  const api = agentApi()
+  const { user, location } = renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents',
+    handlers: [http.get('/api/v1/admin/agent-accounts', () => HttpResponse.json([createAccount()])), accountGroupsHandler(), ...api.handlers],
+  })
+  await screen.findByTestId('agent-row-100')
+  await user.click(screen.getByTestId('agent-tab-accounts'))
+  await screen.findByTestId('agent-account-row-1')
+  await goBack()
+  await user.click(screen.getByTestId('new-agent-trigger'))
+  await screen.findByTestId('new-agent-dialog')
+  act(() => window.history.forward())
+  await waitFor(() => expect(location()).toBe('/settings/agents/accounts'))
+  await screen.findByTestId('agent-account-row-1')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await goBack()
+  await screen.findByTestId('agent-row-100')
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 // 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.
