@@ -9,7 +9,7 @@ import { revealInScrollY } from '@/lib/revealInScrollY'
 import { cn } from '@/lib/utils'
 import type { Recording, Utterance } from '@/types/wikiRecording'
 
-import { findCurrentLine, findFocusLine } from './currentLine'
+import { findCurrentLine, findFocusLine, type FocusPosition } from './currentLine'
 import { RecordingSpeakerEditor } from './RecordingSpeakerEditor'
 import type { RecordingPlayer } from './useRecordingPlayer'
 
@@ -21,7 +21,7 @@ interface Props {
   hasAudio: boolean
   player: RecordingPlayer
   /** 재생 중이 아닐 때 강조할 자리(밀리초) — 소리 없는 녹음에서 가리킨 자리. seq 가 바뀌면 같은 자리라도 다시 그 줄로 간다. */
-  focus: { ms: number; seq: number } | null
+  focus: (FocusPosition & { seq: number }) | null
 }
 
 interface LineProps {
@@ -81,8 +81,8 @@ export function RecordingTranscript({ pageId, recording, canEdit, hasAudio, play
   const cur = following ? player.state.positionMs : null
   const focusSeq = focus?.seq
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = q
-  // 가리킨 자리는 초로 내림한 시각이라 재생 따라가기와 다른 규칙으로 고른다.
-  const focused = !following && focus ? findFocusLine(lines, focus.ms, hasNextPage) : null
+  // 가리킨 자리는 초로 내림한 시각일 수 있어 재생 따라가기와 다른 규칙으로 고른다.
+  const focused = !following && focus ? findFocusLine(lines, focus, hasNextPage) : null
   const currentSeq = focused ? focused.line?.seq : findCurrentLine(lines, cur)?.seq
   // 화자 번호 → 보이는 이름(이름이 없으면 「화자 N」) — 줄마다 speakers 를 뒤지지 않게 한 번만 만든다.
   const speakerLabels = useMemo(() => new Map(recording.speakers.map((sp) => [sp.no, sp.name || `화자 ${sp.no}`])), [recording.speakers])

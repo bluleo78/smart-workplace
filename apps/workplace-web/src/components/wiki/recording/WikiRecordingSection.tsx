@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { useRecordingUploads } from '@/lib/wikiRecordingUpload'
 import type { Recording } from '@/types/wikiRecording'
 
+import type { FocusPosition } from './currentLine'
 import { MinutesButton } from './MinutesButton'
 import { RecordingRow } from './RecordingRow'
 import { recordingHasAudio, recordingRowState, recordingStateLabel } from './recordingStatus'
@@ -44,7 +45,7 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
   const refresh = useCallback(() => void qc.invalidateQueries({ queryKey: wikiKeys.recordings(pageId) }), [qc, pageId])
   const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set())
   // 소리 없는 녹음에서 가리킨 자리. seq 는 부를 때마다 늘어, 같은 자리를 다시 열어도 그 줄로 다시 간다.
-  const [focus, setFocus] = useState<{ id: number; ms: number; seq: number } | null>(null)
+  const [focus, setFocus] = useState<(FocusPosition & { id: number; seq: number }) | null>(null)
   const focusSeqRef = useRef(0)
   /** openAt 끼리의 순서 — 나중에 부른 것이 이긴다(재생기의 차례와 따로 세어, 열지 못하는 요청이 도는 재생을 끊지 않게). */
   const openSeqRef = useRef(0)
@@ -62,9 +63,9 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
   const hadRecordings = recordedPageId === pageId
 
   /** 전문을 펼치고 그 자리를 가리킨다. */
-  const showTranscript = useCallback((recordingId: number, atMs: number) => {
+  const showTranscript = useCallback((recordingId: number, at: FocusPosition) => {
     setOpenIds((s) => new Set(s).add(recordingId))
-    setFocus({ id: recordingId, ms: atMs, seq: ++focusSeqRef.current })
+    setFocus({ id: recordingId, ...at, seq: ++focusSeqRef.current })
   }, [])
 
   /** 열 수 없는 녹음이면 까닭을 알린다. */
@@ -98,7 +99,7 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
 
   // 소리가 이미 지워진 녹음을 재생하려 했다면 목록을 다시 받아 줄이 「소리 보관 기간 만료」 로 바뀌게 한다.
   // 자리를 지정한 재생이었으면 소리 대신 전문의 그 자리를 연다.
-  const player = useRecordingPlayer((recordingId, atMs) => {
+  const player = useRecordingPlayer((recordingId, at) => {
     // 받는 사이 다른 자리를 열거나 사람이 재생·정지를 누르면 전문을 펼치지도 알리지도 않는다.
     refindRecording(recordingId, openSeqRef.current, player.snapshot(), (r) => {
       const state = recordingRowState(r, null, canEdit)
@@ -106,7 +107,7 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
       if (recordingHasAudio(state)) return
       if (state.kind !== 'expired' || r.utteranceCount === 0) notifyUnopenable(r)
       // 이 재생을 낸 뒤 openAt 이 다른 전문을 열었으면 그 강조를 뺏지 않는다 — 목록을 받는 사이에 열었을 수도 있어 여기서 본다.
-      else if (atMs != null && !openedRef.current?.()) showTranscript(recordingId, atMs)
+      else if (at != null && !openedRef.current?.()) showTranscript(recordingId, at)
     })
   })
   const { play, snapshot, cancelPending } = player
@@ -157,7 +158,7 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
           // 앞선 openAt 이 낸 재생 요청은 뒤늦게 돌아와 소리를 내거나 강조를 가져가지 않게 버린다. 그 뒤 사람이 낸 요청은 둔다(WP-3299).
           if (openPlayRef.current?.()) cancelPending()
           openedRef.current = snapshot()
-          showTranscript(recordingId, atMs)
+          showTranscript(recordingId, { ms: atMs, heard: false })
           return true
         }
         const cached = items?.find((x) => x.id === recordingId)

@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { cancelRecordingUpload } from '@/lib/wikiRecordingUpload'
 import type { Recording } from '@/types/wikiRecording'
 
+import type { FocusPosition } from './currentLine'
 import { RecordingMenu } from './RecordingMenu'
 import { recordingHasAudio, recordingRowState, recordingStateLabel } from './recordingStatus'
 import { RecordingTranscript } from './RecordingTranscript'
@@ -29,7 +30,7 @@ interface Props {
   transcriptOpen: boolean
   onToggleTranscript: (open: boolean) => void
   /** 소리 없는 녹음에서 가리킨 자리(밀리초) — seq 는 부를 때마다 는다. */
-  focus: { ms: number; seq: number } | null
+  focus: (FocusPosition & { seq: number }) | null
   /** 올리기 취소 뒤 목록을 다시 받게 알린다. */
   onCancelled: () => void
 }
@@ -69,7 +70,8 @@ export function RecordingRow({
   const hasAudio = recordingHasAudio(state)
   const hasTranscript = state.kind === 'ready' || (state.kind === 'expired' && r.utteranceCount > 0)
   const active = player.state.id === r.id
-  const playing = active && player.state.playing
+  // 소리 주소를 받는 중에도 「일시 정지」여야 그 재생 요청을 멈출 수 있다(WP-3369).
+  const playing = active && (player.state.playing || player.state.loading)
   const duration = r.durationMs ?? 0
   // 다시 변환·삭제가 받아들여지면 이 녹음의 재생을 멈춘다(목록이 새로 오기 전에도 소리가 이어지지 않게).
   const pauseIfActive = () => {
