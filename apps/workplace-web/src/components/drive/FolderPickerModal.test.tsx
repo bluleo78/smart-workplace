@@ -412,10 +412,57 @@ describe('FolderPickerModal 저장 모드', () => {
     expect(onConfirm).toHaveBeenCalledWith(1, 1, ['2026 마케팅 캠페인 기획 자료 모음'])
   })
 
-  it('폴더 조회가 오류면 루트로 돌아간다', () => {
+  it.each([404, 403])('기억한 폴더 조회가 %i 면 루트로 돌아가고 알린다', (status) => {
     itemsError = true
+    itemsErrorValue = new AxiosError('gone', 'ERR_BAD_REQUEST', undefined, undefined, { status } as never)
     renderSave(SPACES, { initialTrail: [{ id: 1, name: '2026 마케팅 캠페인 기획 자료 모음' }] })
     expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('aria-current', 'location')
+    expect(screen.getByTestId('folder-picker-gone-notice')).toHaveTextContent('폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다')
+  })
+
+  /** 저장 창에서 하위 폴더로 들어간 뒤 「여기에 저장」에 초점을 둔 채 조회가 error 로 실패한 상태를 만든다(WP-3373). */
+  const failInSubfolder = (error: AxiosError) => {
+    const onConfirm = vi.fn()
+    const modal = () => (
+      <FolderPickerModal
+        spaceId={1}
+        title="드라이브에 저장"
+        save={{ ...FILE, spaces: saveTargetSpaces(SPACES) }}
+        onConfirm={onConfirm}
+        onClose={() => {}}
+      />
+    )
+    const view = renderWithProviders(modal())
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    screen.getByTestId('folder-picker-confirm').focus()
+    itemsError = true
+    itemsErrorValue = error
+    view.rerender(modal())
+    return onConfirm
+  }
+
+  // 조용히 맨 위로 옮기면 이어 누른 Enter 가 고른 폴더가 아니라 맨 위에 저장한다.
+  it.each([
+    ['5xx', new AxiosError('boom', 'ERR_BAD_RESPONSE', undefined, undefined, { status: 500 } as never)],
+    ['연결 끊김', new AxiosError('Network Error', 'ERR_NETWORK')],
+  ])('하위 폴더 조회가 %s 로 실패하면 고른 폴더를 유지하고 실패 안내와 다시 시도를 보인다', (_, error) => {
+    const onConfirm = failInSubfolder(error)
+    expect(screen.getByTestId('folder-picker-location').textContent?.replace(/\s/g, '')).toBe(
+      '내드라이브›2026마케팅캠페인기획자료모음',
+    )
+    expect(screen.queryByTestId('folder-picker-gone-notice')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('폴더 목록을 불러오지 못했습니다')
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(refetch).toHaveBeenCalledTimes(1)
+    // 초점이 남은 「여기에 저장」을 눌러도 맨 위가 아니라 고른 폴더에 저장한다.
+    fireEvent.click(screen.getByTestId('folder-picker-confirm'))
+    expect(onConfirm).toHaveBeenCalledWith(1, 1, ['2026 마케팅 캠페인 기획 자료 모음'])
+  })
+
+  it('들어간 폴더가 지워져 루트로 돌아오면 초점이 「여기에 저장」이 아니라 「취소」로 간다', () => {
+    failInSubfolder(new AxiosError('nf', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 } as never))
+    expect(screen.getByTestId('folder-picker-gone-notice')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '취소' })).toHaveFocus()
   })
 })
 
