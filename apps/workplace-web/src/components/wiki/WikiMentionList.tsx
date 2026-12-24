@@ -19,6 +19,8 @@ export interface WikiMentionListHandle {
 
 interface WikiMentionListProps {
   items: WikiEntityCandidate[]
+  /** `@` 뒤에 친 검색어. 비면 아직 찾지 않은 것이라 결과를 알리지 않는다(WP-3314). */
+  query: string
   /** 지금 검색어의 결과를 아직 모른다. items 는 앞 검색어의 후보(없으면 빈 배열)이고 고를 수 없다(WP-3314). */
   searching: boolean
   command: (item: WikiEntityCandidate) => void
@@ -37,7 +39,7 @@ const BADGE_LABEL: Record<WikiMentionType, string> = {
 const candidateKey = (item: WikiEntityCandidate) => `${item.mtype}-${item.id}`
 
 export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionListProps>(
-  ({ items, searching, command, onPopupChange }, ref) => {
+  ({ items, query, searching, command, onPopupChange }, ref) => {
     const [selected, setSelected] = useState(0)
 
     // 후보가 바뀌면 첫 후보로 되돌린다. 배열이 아니라 후보 키로 견준다 — 재조회·공동 편집으로 같은 후보가 새 배열로 와도
@@ -106,9 +108,10 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
         // 검색 중에도 화살표·Enter 는 삼킨다 — 놓아주면 줄이 바뀌거나 커서가 떠나 친 글자가 일반 글로 남는다.
-        // 벗어나는 길은 Esc·Shift+Enter(WP-3314).
+        // 보조 키와 함께 누른 키(선택 넓히기·Shift+Enter 등)는 편집기로 넘긴다(WP-3314).
         if (searching) {
-          return event.key === 'ArrowUp' || event.key === 'ArrowDown' || (event.key === 'Enter' && !event.shiftKey)
+          if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+          return event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Enter'
         }
         if (items.length === 0) return false
         if (event.key === 'ArrowUp') {
@@ -129,7 +132,8 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
 
     // 검색 중·결과 없음을 눈에 보이는 말과 알림에 함께 쓴다(WP-3314).
     const message = searching ? '검색 중…' : '결과 없음'
-    const condition = searching ? 'searching' : items.length === 0 ? 'empty' : 'items'
+    // `@` 만 친 때는 아직 찾지 않았으므로 알리지 않는다.
+    const condition = !query ? 'idle' : searching ? 'searching' : items.length === 0 ? 'empty' : 'items'
 
     // 후보가 없어도 팝업을 닫지 않고 「검색 중…」·「결과 없음」을 보인다 — 닫으면 검색 실패인지 결과 없음인지 알 수 없다.
     // 보조기술에는 아래 ResultStatus 가 알리므로 보이는 줄은 숨긴다.
@@ -210,7 +214,7 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
         {menu}
         <ResultStatus
           conditionKey={condition}
-          ready={condition !== 'items'}
+          ready={condition === 'searching' || condition === 'empty'}
           text={message}
           testId="wiki-mention-status"
           announceInitial
