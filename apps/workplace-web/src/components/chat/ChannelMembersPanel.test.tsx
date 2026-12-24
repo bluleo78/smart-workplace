@@ -5,11 +5,12 @@
 // 나가기가 409 로 실패하면 토스트로 안내하고 이 화면에 머물며 미처리 Promise rejection 이 남지 않는 것, 성공하면 그 사이 패널이 사라져도
 // /chat 으로 가는 것(WP-1799)도 본다.
 // 사람 초대·역할 변경·소유권 이전·나가기 같은 기존 패널 동작은 pages/chat/channelPage.test.tsx 「멤버 패널」이 채널 화면에서 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { ChannelMemberGroup, ChannelMemberResponse, ChannelRole, ChannelVisibility } from '@/types/messaging'
 import type { UserGroupDetail, UserGroupNode, UserGroupTree } from '@/types/userGroup'
@@ -461,5 +462,73 @@ describe('채널 멤버 패널 — 비멤버 참여와 목록 실패(WP-2453)', 
     })
     const error = await screen.findByTestId('channel-members-error')
     expect(within(error).getByText('일시적인 문제일 수 있습니다. 잠시 뒤 다시 시도해 주세요.')).toBeInTheDocument()
+  })
+})
+
+describe('채널 멤버 패널 — 확인 창이 닫히는 동안의 문구(WP-3479)', () => {
+  const CASES = [
+    {
+      label: '멤버 제거',
+      open: async (user: ScreenUser) => user.click(await screen.findByRole('button', { name: '박민수 제거' })),
+      texts: ['채널에서 박민수를 제거하시겠습니까? 되돌릴 수 없습니다.', '개발팀으로도 참여 중 — 내보내면 부서 대상에서도 제외됩니다'],
+      confirm: 'member-remove-confirm',
+      write: { method: 'DELETE', path: 'members/5' },
+    },
+    {
+      label: '조직 제거',
+      open: async (user: ScreenUser) => user.click(await screen.findByTestId('member-group-remove-10')),
+      texts: ['채널에서 조직 개발팀을 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 초대받지 않았다면 이 채널에서 빠져요.'],
+      confirm: 'member-group-remove-confirm',
+      write: { method: 'DELETE', path: 'member-groups/10' },
+    },
+    {
+      label: '소유권 넘기기',
+      open: async (user: ScreenUser) => user.selectOptions(await screen.findByTestId('member-role-select-7'), 'OWNER'),
+      texts: ['정우에게 채널 소유권을 넘기면 나는 관리자가 됩니다. 되돌리려면 새 소유자에게 부탁해야 해요.'],
+      confirm: 'member-transfer-confirm',
+      write: { method: 'PATCH', path: 'members/7', body: { role: 'OWNER' } },
+    },
+  ]
+
+  /** 패널을 열고 소유권 넘기기(PATCH) 요청까지 모은다. */
+  function openWithRoleWrites() {
+    const roleWrites: unknown[] = []
+    const view = openPanel({
+      extraHandlers: [
+        http.patch(`${API}/members/:userId`, async ({ request, params }) => {
+          roleWrites.push({ method: 'PATCH', path: `members/${params.userId}`, body: await request.json() })
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    return { ...view, allWrites: () => [...view.writes, ...roleWrites] }
+  }
+
+  test.each(CASES)('$label — 취소하면 글이 그대로이고, 닫히는 창의 확인을 눌러도 요청이 없다', async ({ open, texts, confirm }) => {
+    keepClosingDialogContent()
+    const { user, allWrites } = openWithRoleWrites()
+    await screen.findByTestId('member-via-5')
+    await open(user)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, texts)
+    fireEvent.click(within(dialog).getByTestId(confirm))
+    await settle()
+    expect(allWrites()).toEqual([])
+  })
+
+  test.each(CASES)('$label — 확인해서 닫아도 글이 그대로이고, 다시 눌러도 요청은 1번이다', async ({ open, texts, confirm, write }) => {
+    keepClosingDialogContent()
+    const { user, allWrites } = openWithRoleWrites()
+    await screen.findByTestId('member-via-5')
+    await open(user)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByTestId(confirm))
+    expectClosingWith(dialog, texts)
+    await waitFor(() => expect(allWrites()).toEqual([write]))
+    fireEvent.click(within(dialog).getByTestId(confirm))
+    await settle()
+    expect(allWrites()).toEqual([write])
+    expectClosingWith(dialog, texts)
   })
 })

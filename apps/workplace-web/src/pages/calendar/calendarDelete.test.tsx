@@ -1,9 +1,10 @@
 // 캘린더 삭제(WP-1140) — 편집 창의 「삭제」는 바로 지우지 않고, 소속 일정이 기본 캘린더로 옮겨진다는 확인 창을 거친다.
 // 삭제하면 결과를, 실패하면 오류를 토스트로 알린다. 사이드바 ⋯ → 편집 → 삭제 흐름을 CalendarPage 째로 띄워 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { calendarHandlers, capture, pinNow, renderCalendarPage } from '@/test/kits/calendar/testkit-b8'
 
 import { calendar } from '../../../e2e/factories/calendar.factory'
@@ -61,5 +62,64 @@ describe('캘린더 삭제 확인(WP-1140)', () => {
     await waitFor(() => expect(del.urls).toHaveLength(1))
     expect(await screen.findByText(/캘린더 삭제에 실패했습니다|서버 오류/)).toBeInTheDocument()
     expect(screen.getByTestId('calendar-delete-confirm')).toBeInTheDocument()
+  })
+})
+
+// 확인 창은 닫힘 애니메이션 동안 남아 있다(WP-3479) — 대상 상태가 비어도 글은 열었을 때 그대로이고, 닫히는 창의 확인은 아무것도 보내지 않는다.
+describe('닫히는 동안의 확인 창(WP-3479)', () => {
+  const CASES = [
+    {
+      label: '캘린더 삭제',
+      testId: 'calendar-delete-confirm',
+      open: openDeleteConfirm,
+      text: '「업무85b」 캘린더를 삭제할까요?',
+      method: 'delete' as const,
+      path: '/calendars/5',
+    },
+    {
+      label: '모든 일정 삭제',
+      testId: 'calendar-reset-confirm',
+      open: async (user: ReturnType<typeof renderCalendarPage>['user']) => {
+        await user.click(await screen.findByTestId('calendar-menu-5'))
+        await user.click(await screen.findByTestId('calendar-reset-5'))
+        return screen.findByTestId('calendar-reset-confirm')
+      },
+      text: '업무85b의 모든 일정을 영구 삭제합니다',
+      method: 'post' as const,
+      path: '/calendars/5/reset',
+    },
+  ]
+
+  /** 확인 창을 열고, 그 뒤부터 닫히는 창이 DOM 에 남게 한다. */
+  async function openConfirm({ testId, open, method, path }: (typeof CASES)[number]) {
+    const write = capture(method, path)
+    const { user } = renderCalendarPage('/calendar', [write.handler, ...calendarHandlers({ calendars: CALENDARS })])
+    const dialog = await open(user)
+    keepClosingDialogContent()
+    return { dialog, submit: within(dialog).getByTestId(`${testId}-submit`), urls: write.urls }
+  }
+
+  test.each(CASES)('$label — 취소하면 글이 그대로이고, 닫히는 창의 확인을 눌러도 요청이 없다', async (c) => {
+    const { dialog, submit, urls } = await openConfirm(c)
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, [c.text])
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await settle()
+    expect(urls).toHaveLength(0)
+  })
+
+  test.each(CASES)('$label — 확인해서 닫아도 글이 그대로이고, 다시 눌러도 요청은 1번이다', async (c) => {
+    const { dialog, submit, urls } = await openConfirm(c)
+    fireEvent.click(submit)
+    // 캘린더 삭제는 성공한 뒤에야 닫힌다.
+    await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'))
+    expect(dialog).toHaveTextContent(c.text)
+    await waitFor(() => expect(urls).toHaveLength(1))
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await settle()
+    expect(urls).toHaveLength(1)
+    expect(dialog).toHaveTextContent(c.text)
   })
 })

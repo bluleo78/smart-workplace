@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { http, type HttpHandler, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { doneView, htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -247,6 +248,133 @@ describe('확인 절차', () => {
     expect(shareScriptsBlocking({ ...base, checking: true, exhausted: true })).toBe(false)
     expect(shareScriptsBlocking({ ...base, high: true })).toBe(true)
     expect(shareScriptsBlocking({ ...base, high: true, agreed: true })).toBe(false)
+  })
+
+  // 확인 창은 닫힘 애니메이션 동안 남아 있다(WP-3479) — 대기 중인 변경이 비어도 글은 열었을 때 그대로이고, 닫히는 창의 확인은 아무것도 보내지 않는다.
+  const CLOSING_CASES = [
+    {
+      label: '해제',
+      trigger: 'wiki-share-switch',
+      inheritedFrom: null,
+      texts: ['공유를 해제할까요?', '스페이스 멤버는 그대로 볼 수 있습니다'],
+      action: '해제',
+      write: revoke,
+    },
+    {
+      label: '상속 공유의 해제',
+      trigger: 'wiki-share-switch',
+      inheritedFrom: { pageId: 2, title: '상위', audience: 'WORKSPACE' as const, permission: 'VIEW' as const, token: 'wsh_parent' },
+      texts: ['공유를 해제할까요?', '다시 상위 공유의 설정대로 열립니다'],
+      action: '해제',
+      write: revoke,
+    },
+    {
+      label: '다시 만들기',
+      trigger: 'wiki-share-regenerate',
+      inheritedFrom: null,
+      texts: ['링크를 다시 만들까요?', '지금 링크는 바로 막히고'],
+      action: '다시 만들기',
+      write: regenerate,
+    },
+  ]
+
+  /** 확인 창을 열고, 그 뒤부터 닫히는 창이 DOM 에 남게 한다. */
+  const openClosingCase = async ({ trigger, inheritedFrom }: (typeof CLOSING_CASES)[number]) => {
+    renderDialog(baseState({ inheritedFrom }))
+    await userEvent.click(screen.getByTestId(trigger))
+    const dialog = await screen.findByTestId('wiki-share-confirm')
+    keepClosingDialogContent()
+    return dialog
+  }
+
+  it.each(CLOSING_CASES)('$label — 취소하면 글이 그대로이고, 닫히는 창의 확인을 눌러도 요청이 없다(WP-3479)', async (c) => {
+    const dialog = await openClosingCase(c)
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, c.texts)
+    const action = within(dialog).getByText(c.action)
+    expect(action).toBeEnabled()
+    fireEvent.click(action)
+    await settle()
+    expect(c.write).not.toHaveBeenCalled()
+  })
+
+  it.each(CLOSING_CASES)('$label — 확인해서 닫아도 글이 그대로이고, 다시 눌러도 요청은 1번이다(WP-3479)', async (c) => {
+    const dialog = await openClosingCase(c)
+    const action = within(dialog).getByText(c.action)
+    fireEvent.click(action)
+    expectClosingWith(dialog, c.texts)
+    expect(action).toBeEnabled()
+    fireEvent.click(action)
+    await settle()
+    expect(c.write).toHaveBeenCalledTimes(1)
+    expectClosingWith(dialog, c.texts)
+  })
+
+  it('닫히는 중에 다른 확인을 열면 새 문구가 바로 보인다(WP-3479)', async () => {
+    const dialog = await openClosingCase(CLOSING_CASES[0])
+    fireEvent.click(within(dialog).getByText('취소'))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(screen.getByTestId('wiki-share-regenerate'))
+    const reopened = screen.getByTestId('wiki-share-confirm')
+    expect(reopened).toHaveAttribute('data-state', 'open')
+    expect(reopened).toHaveTextContent('링크를 다시 만들까요?')
+    expect(reopened).not.toHaveTextContent('공유를 해제할까요?')
+  })
+
+  /** 점검이 「높음」인 외부 공개 확인 창을 연다. */
+  const openHighRiskConfirm = async () => {
+    const { confirm } = await openPublicConfirm({ hash: 'a'.repeat(64), blockCount: 2, view: doneView('HIGH', '입력값을 외부로 보낸다') })
+    await within(confirm).findByTestId('wiki-share-html-checks')
+    keepClosingDialogContent()
+    return { confirm, publish: within(confirm).getByText('외부 공개') }
+  }
+
+  const expectPublicClosing = (confirm: HTMLElement) => {
+    expectClosingWith(confirm, ['외부에 공개할까요?', '입력값을 외부로 보낸다'])
+    expect(within(confirm).getByTestId('wiki-share-html-checks')).toBeInTheDocument()
+  }
+
+  it('외부 공개 — 취소하면 글과 점검 칸이 그대로이고, 닫히는 창의 확인을 눌러도 저장하지 않는다(WP-3479)', async () => {
+    const { confirm, publish } = await openHighRiskConfirm()
+    await userEvent.click(within(confirm).getByRole('checkbox', { name: '위험을 알고 공개' }))
+    fireEvent.click(within(confirm).getByText('취소'))
+    expectPublicClosing(confirm)
+    expect(publish).toBeEnabled()
+    fireEvent.click(publish)
+    await settle()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('외부 공개 — 동의 전에 취소하면 닫히는 동안에도 공개 단추는 막힌 채다(WP-3479)', async () => {
+    const { confirm, publish } = await openHighRiskConfirm()
+    fireEvent.click(within(confirm).getByText('취소'))
+    expectPublicClosing(confirm)
+    expect(publish).toBeDisabled()
+  })
+
+  it('외부 공개 — 확인해서 닫아도 글과 점검 칸이 그대로이고, 다시 눌러도 저장은 1번이다(WP-3479)', async () => {
+    const { confirm, publish } = await openHighRiskConfirm()
+    await userEvent.click(within(confirm).getByRole('checkbox', { name: '위험을 알고 공개' }))
+    fireEvent.click(publish)
+    expectPublicClosing(confirm)
+    expect(publish).toBeEnabled()
+    fireEvent.click(publish)
+    await settle()
+    expect(save).toHaveBeenCalledTimes(1)
+    expectPublicClosing(confirm)
+  })
+
+  it('외부 공개 — 닫히는 중에 다시 열면 앞의 동의가 남지 않는다(WP-3479)', async () => {
+    const { confirm } = await openHighRiskConfirm()
+    await userEvent.click(within(confirm).getByRole('checkbox', { name: '위험을 알고 공개' }))
+    fireEvent.click(within(confirm).getByText('취소'))
+    // 닫히는 창이 남아 있어 배경이 클릭을 막으므로 그 검사를 끄고 다시 연다
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    await user.click(screen.getByTestId('wiki-share-audience'))
+    await user.click(await screen.findByRole('option', { name: /링크가 있는 누구나\(외부\)/ }))
+    const reopened = screen.getByTestId('wiki-share-confirm')
+    await waitFor(() => expect(within(reopened).getByRole('checkbox', { name: '위험을 알고 공개' })).not.toBeChecked())
+    expect(within(reopened).getByText('외부 공개')).toBeDisabled()
   })
 
   it('넓히지 않는 변경(하위 페이지 포함)은 묻지 않고 바로 저장한다', async () => {

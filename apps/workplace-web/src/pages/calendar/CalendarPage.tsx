@@ -59,6 +59,7 @@ import { currentRestoreTarget } from '@/hooks/useDialogFocusRestore'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useLastPresent } from '@/hooks/useLastPresent'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { useMinuteNow } from '@/hooks/useMinuteNow'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
@@ -524,6 +525,9 @@ export function CalendarPage() {
   const [resettingCal, setResettingCal] = useState<Calendar | null>(null)
   // 삭제 확인을 기다리는 캘린더 — 편집 창의 「삭제」가 바로 지우지 않고 이 확인을 거친다(WP-1140).
   const [deletingCal, setDeletingCal] = useState<Calendar | null>(null)
+  // 확인 창이 닫히는 동안에도 캘린더 이름이 남게 마지막 대상을 든다(WP-3479) — 글에만 쓰고, 열림·확인 처리기는 위의 살아 있는 상태를 본다.
+  const shownResettingCal = useLastPresent(resettingCal)
+  const shownDeletingCal = useLastPresent(deletingCal)
 
   // 태그 관리 다이얼로그 — 모바일 ☰ 시트 밖(이 페이지)에서 열어야 시트가 닫혀도 남는다(WP-578·714).
   const createTag = useCreateCalendarTag()
@@ -1527,7 +1531,7 @@ export function CalendarPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>캘린더 삭제</AlertDialogTitle>
             <AlertDialogDescription>
-              「{deletingCal?.name}」 캘린더를 삭제할까요? 이 캘린더의 일정은 기본 캘린더
+              「{shownDeletingCal?.name}」 캘린더를 삭제할까요? 이 캘린더의 일정은 기본 캘린더
               {defaultCalendarName ? `(${defaultCalendarName})` : ''}로 옮겨집니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1551,7 +1555,7 @@ export function CalendarPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>모든 일정 삭제</AlertDialogTitle>
             <AlertDialogDescription>
-              {resettingCal?.name}의 모든 일정을 영구 삭제합니다. 되돌릴 수 없습니다.
+              {shownResettingCal?.name}의 모든 일정을 영구 삭제합니다. 되돌릴 수 없습니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

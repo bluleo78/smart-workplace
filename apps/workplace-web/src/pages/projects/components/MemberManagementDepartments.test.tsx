@@ -4,10 +4,11 @@
 // 그리고 담당자 후보에는 부서로 들어온 사람도 들어가는지를 MSW 로 본다. 개인/팀 모드 분기는 MemberManagement.test.tsx 가 본다.
 // 선택 창의 사람 이어 받기(WP-1225 — 목록 끝에 닿으면 다음 20명, 다 받으면 탭 수가 정확한 수)도 여기서 본다. 실제 스크롤로 끝에 닿는 것은
 // E2E(e2e/pages/projects/member-picker-scroll.spec.ts, @layout)가 맡는다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { controlIntersection } from '@/test/kits/layout'
 import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
@@ -509,5 +510,110 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     expect(await screen.findByTestId('project-member-picker-people-more')).toBeInTheDocument()
     expect(screen.queryByTestId('project-member-picker-person-121')).not.toBeInTheDocument()
     expect(requests.map((r) => r.page).filter((p) => p === '1')).toHaveLength(1)
+  })
+})
+
+describe('프로젝트 멤버 — 확인 창이 닫히는 동안의 문구(WP-3479)', () => {
+  /** 섹션을 띄우고 사람 제거·보기 전용의 영향 조회와 쓰기 요청을 센다. */
+  function openWithImpact() {
+    const view = openSection([DEV])
+    let impactReads = 0
+    const personWrites: unknown[] = []
+    server.use(
+      http.get(`${API}/members/:userId/assigned-issue-count`, () => {
+        impactReads += 1
+        return HttpResponse.json({ count: 2 })
+      }),
+      http.get(`${API}/issues`, () => {
+        impactReads += 1
+        return HttpResponse.json({ items: [{ id: 1 }, { id: 2 }, { id: 3 }], nextCursor: null, hasMore: false })
+      }),
+      http.delete(`${API}/members/:userId`, ({ params }) => {
+        personWrites.push({ method: 'DELETE', path: `members/${params.userId}` })
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.patch(`${API}/members/:userId`, async ({ request, params }) => {
+        personWrites.push({ method: 'PATCH', path: `members/${params.userId}`, body: await request.json() })
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    return { ...view, allWrites: () => [...view.writes, ...personWrites], impactReads: () => impactReads }
+  }
+
+  const CASES: {
+    label: string
+    open: (user: ScreenUser) => Promise<void>
+    /** 영향 조회가 있는 창의 안내 문구 — 뜬 뒤에 닫는다. */
+    impact?: string
+    texts: string[]
+    confirm: string
+    write: unknown
+  }[] = [
+    {
+      label: '멤버 제거',
+      open: async (user) => user.click(await screen.findByTestId('member-remove-2')),
+      impact: '담당 중인 이슈 2개에서 담당자가 해제됩니다.',
+      texts: ['김하나를 프로젝트에서 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.'],
+      confirm: '제거',
+      write: { method: 'DELETE', path: 'members/2' },
+    },
+    {
+      label: '보기 전용',
+      open: async (user) => {
+        await user.click(await screen.findByRole('combobox', { name: '김하나 역할' }))
+        await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+      },
+      impact: '지금 담당 중인 열린 이슈 3개는 담당이 그대로 남습니다.',
+      texts: ['김하나님은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.'],
+      confirm: '바꾸기',
+      write: { method: 'PATCH', path: 'members/2', body: { role: 'VIEWER' } },
+    },
+    {
+      label: '조직 제거',
+      open: async (user) => user.click(await screen.findByTestId('member-group-remove-10')),
+      texts: ['이 프로젝트에서 조직 개발팀을 제거할까요?'],
+      confirm: '제거',
+      write: { method: 'DELETE', path: 'member-groups/10' },
+    },
+  ]
+
+  /** 확인창을 열고(영향 안내까지 뜬 뒤) 돌려준다. */
+  async function openDialog(user: ScreenUser, open: (u: ScreenUser) => Promise<void>, impact?: string) {
+    await screen.findByTestId('member-group-row-10')
+    await open(user)
+    const dialog = await screen.findByRole('alertdialog')
+    if (impact) await within(dialog).findByText(impact)
+    // 역할 Select 팝업이 닫힘 애니메이션에 남지 않도록, 창이 뜬 뒤에 닫힘 유지를 건다.
+    keepClosingDialogContent()
+    return dialog
+  }
+
+  test.each(CASES)('$label — 취소하면 글·영향 안내가 그대로이고, 닫히는 창의 확인을 눌러도 요청이 없다', async ({ open, impact, texts, confirm }) => {
+    const { user, allWrites, impactReads } = openWithImpact()
+    const dialog = await openDialog(user, open, impact)
+    const reads = impactReads()
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, impact ? [...texts, impact] : texts)
+    fireEvent.click(within(dialog).getByText(confirm, { selector: 'button' }))
+    await settle()
+    expect(allWrites()).toEqual([])
+    // 닫힌 뒤에는 영향을 다시 조회하지 않는다.
+    expect(impactReads()).toBe(reads)
+    expectClosingWith(dialog, impact ? [...texts, impact] : texts)
+  })
+
+  test.each(CASES)('$label — 확인해서 닫아도 글이 그대로이고, 다시 눌러도 요청은 1번이다', async ({ open, impact, texts, confirm, write }) => {
+    const { user, allWrites, impactReads } = openWithImpact()
+    const dialog = await openDialog(user, open, impact)
+    const reads = impactReads()
+    fireEvent.click(within(dialog).getByText(confirm, { selector: 'button' }))
+    expectClosingWith(dialog, impact ? [...texts, impact] : texts)
+    await waitFor(() => expect(allWrites()).toEqual([write]))
+    fireEvent.click(within(dialog).getByText(confirm, { selector: 'button' }))
+    await settle()
+    expect(allWrites()).toEqual([write])
+    // 저장 뒤 목록 무효화에도 안내가 남고, 닫힌 창의 영향은 다시 조회하지 않는다.
+    expectClosingWith(dialog, impact ? [...texts, impact] : texts)
+    expect(impactReads()).toBe(reads)
   })
 })

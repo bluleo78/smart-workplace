@@ -29,6 +29,13 @@ export function keepClosingDialogContent() {
   onTestFinished(() => style.remove())
 }
 
+/** 닫히는 중인 창이 남아 있고 열었을 때의 글이 그대로인지 본다(WP-3479). `keepClosingDialogContent` 와 함께 쓴다. */
+export function expectClosingWith(dialog: HTMLElement, texts: string[]) {
+  expect(dialog).toBeInTheDocument()
+  expect(dialog).toHaveAttribute('data-state', 'closed')
+  for (const text of texts) expect(dialog).toHaveTextContent(text)
+}
+
 /** 손으로 여는 문 — 응답을 붙들어 저장 중 화면을 보거나, 창을 닫은 뒤 앞 저장을 끝낼 때 쓴다. */
 export function createGate() {
   const { promise, release } = gate()

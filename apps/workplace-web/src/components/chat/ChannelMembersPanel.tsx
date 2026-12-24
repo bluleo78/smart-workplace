@@ -48,6 +48,7 @@ import {
   useUpdateMemberRole,
 } from '@/hooks/queries/useMemberMutations'
 import { useAuth } from '@/hooks/useAuth'
+import { useLastPresent } from '@/hooks/useLastPresent'
 import { extractApiError } from '@/lib/api-error'
 import { assignableChannelRoles, canJoinChannel, canManageChannel, channelRoleLabel } from '@/lib/channelRoles'
 import { cn, directionParticle, objectParticle } from '@/lib/utils'
@@ -148,6 +149,11 @@ export function ChannelMembersPanel({
   // 넘기면 나는 관리자로 내려가 역할 목록을 잃어 스스로 되돌릴 수 없으므로 제거·나가기처럼 확인을 거친다.
   // select 는 서버 값(m.role)에 묶여 있어, 취소하면 원래 역할로 보인다.
   const [confirmTransfer, setConfirmTransfer] = useState<{ userId: number; name: string } | null>(null)
+
+  // 확인 창 문구에만 쓰는 값(WP-3479) — 닫히는 동안에도 이름·안내가 남는다. 열림과 확인 처리기는 위의 살아 있는 상태를 본다.
+  const shownRemove = useLastPresent(confirmRemove)
+  const shownRemoveGroup = useLastPresent(confirmRemoveGroup)
+  const shownTransfer = useLastPresent(confirmTransfer)
 
   // 내가 OWNER 인지(역할 변경 가능), 내가 OWNER 또는 ADMIN 인지(추가/제거 가능).
   const isOwner = myRole === 'OWNER'
@@ -463,12 +469,12 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>멤버 제거</AlertDialogTitle>
             <AlertDialogDescription>
-              채널에서 {confirmRemove?.name}{confirmRemove ? objectParticle(confirmRemove.name) : ''} 제거하시겠습니까? 되돌릴 수 없습니다.
+              채널에서 {shownRemove?.name}{shownRemove ? objectParticle(shownRemove.name) : ''} 제거하시겠습니까? 되돌릴 수 없습니다.
             </AlertDialogDescription>
             {/* 부서로도 들어온 사람(WP-1058) — 내보내면 그 부서 대상에서도 빠져, 부서가 남아 있어도 다시 들어오지 않는다. */}
-            {confirmRemove?.viaNote && (
+            {shownRemove?.viaNote && (
               <p className="text-sm text-muted-foreground" data-testid="member-remove-group-note">
-                {confirmRemove.viaNote}
+                {shownRemove.viaNote}
               </p>
             )}
           </AlertDialogHeader>
@@ -497,7 +503,7 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>조직 제거</AlertDialogTitle>
             <AlertDialogDescription>
-              채널에서 조직 {confirmRemoveGroup?.name}{confirmRemoveGroup ? objectParticle(confirmRemoveGroup.name) : ''} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 초대받지 않았다면 이 채널에서 빠져요.
+              채널에서 조직 {shownRemoveGroup?.name}{shownRemoveGroup ? objectParticle(shownRemoveGroup.name) : ''} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 초대받지 않았다면 이 채널에서 빠져요.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -525,7 +531,7 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>소유권 넘기기</AlertDialogTitle>
             <AlertDialogDescription>
-              {confirmTransfer?.name}에게 채널 소유권을 넘기면 나는 관리자가 됩니다. 되돌리려면 새 소유자에게 부탁해야 해요.
+              {shownTransfer?.name}에게 채널 소유권을 넘기면 나는 관리자가 됩니다. 되돌리려면 새 소유자에게 부탁해야 해요.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
