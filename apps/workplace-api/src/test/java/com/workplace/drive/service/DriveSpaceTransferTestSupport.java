@@ -196,6 +196,25 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
                 .fetchOne(r -> new Place(r.value1(), r.value2())));
   }
 
+  /** 그 공간의 휴지통이 아닌 폴더 수. */
+  protected int liveFolders(long spaceId) {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl.fetchCount(
+                DRIVE_FOLDER,
+                DRIVE_FOLDER.SPACE_ID.eq(spaceId).and(DRIVE_FOLDER.TRASHED_AT.isNull())));
+  }
+
+  /** 그 공간의 휴지통이 아닌 파일 수. */
+  protected int liveFiles(long spaceId) {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl.fetchCount(
+                DRIVE_FILE, DRIVE_FILE.SPACE_ID.eq(spaceId).and(DRIVE_FILE.TRASHED_AT.isNull())));
+  }
+
   /** 파일 연결의 linked_space_id(연결 대상 id 순). */
   protected List<Long> linkedSpaces(long fileId) {
     return callInTenant(

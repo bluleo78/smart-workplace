@@ -145,6 +145,8 @@ public class DriveBulkService {
             id -> {
               throw new DriveFileNotFoundException(id);
             });
+    // 잠금을 기다리는 사이 권한이 빠졌을 수 있어 다시 본다 — 거절되면 앞의 휴지통 표시도 되돌아간다(WP-3366).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     Map<Long, Long> trashOps = files.findTrashOpIds(pickedLocked);
     List<Long> notifiedFileIds = new ArrayList<>();
     for (DriveFileRepository.DriveFileRow row : fileRows.values()) {

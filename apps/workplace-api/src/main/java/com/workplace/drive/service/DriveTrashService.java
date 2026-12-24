@@ -153,6 +153,8 @@ public class DriveTrashService {
             throw new DriveNotInTrashException("folder", folderId);
           }
         });
+    // 부모 행·이름 인덱스도 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
+    requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(folderId), callerId);
   }
 
@@ -194,6 +196,8 @@ public class DriveTrashService {
             throw new DriveNotInTrashException("file", driveFileId);
           }
         });
+    // 부모 행·이름 인덱스도 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
+    requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(driveFileId), callerId);
   }
 
@@ -271,6 +275,8 @@ public class DriveTrashService {
     // 현재 버전뿐 아니라 전 버전 blob 모두 만료 처리 (#79)
     files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
     files.delete(driveFileId);
+    // 공간·파일 행 잠금을 기다리는 사이 권한이 빠졌을 수 있어 다시 본다 — 거절되면 삭제도 롤백된다(WP-3366).
+    requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
     notifier.itemsChanged(OP_DELETED, meta.spaceId(), List.of(driveFileId), callerId);
   }
 
@@ -284,6 +290,8 @@ public class DriveTrashService {
     meta = folderTrashRootIn(meta.spaceId(), folderId);
     files.expireFiles(folders.findFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
     folders.delete(folderId); // CASCADE
+    // 파일 영구삭제와 같은 재확인(WP-3366).
+    requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
     notifier.itemsChanged(OP_DELETED, meta.spaceId(), List.of(folderId), callerId);
   }
 
@@ -303,6 +311,8 @@ public class DriveTrashService {
     files.expireFiles(files.trashedFileIds(spaceId));
     files.deleteTrashedInSpace(spaceId); // 파일 행 먼저
     folders.deleteTrashedRootsInSpace(spaceId); // 폴더(CASCADE)
+    // 파일 영구삭제와 같은 재확인(WP-3366).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     // 대상이 다수·불특정이라 ids 는 비우고 spaceId 로 목록 전체를 무효화하게 한다.
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(), callerId);
   }

@@ -124,6 +124,8 @@ public class DriveFolderService {
     folders.lockSpaceTree(spaceId);
     requireStillInSpace(folderId, spaceId);
     folders.rename(folderId, name);
+    // 업로드가 쥔 폴더 행을 UPDATE 가 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     return folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
   }
@@ -158,6 +160,8 @@ public class DriveFolderService {
       throw new DriveFolderNotFoundException(folderId);
     }
     trashSubtreeFiles(List.of(subtree), List.of());
+    // 파일 행 잠금이 마지막 대기라 여기서 권한을 다시 본다 — 거절되면 휴지통 표시까지 함께 되돌아간다(WP-3366).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(folderId), callerId);
   }
 
@@ -321,6 +325,8 @@ public class DriveFolderService {
     if (folders.updateParent(folderId, targetParentId) == 0) {
       throw new DriveFolderNotFoundException(folderId);
     }
+    // 업로드가 쥔 폴더 행을 UPDATE 가 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
+    requireEditorHidingFolder(spaceId, callerId, folderId);
     if (notify) {
       notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     }
@@ -359,6 +365,29 @@ public class DriveFolderService {
     perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
     requireStillInSpace(folderId, spaceId);
     validateTarget(spaceId, folderId, targetParentId);
+    return copyLocked(
+        callerId,
+        spaceId,
+        spaceId,
+        folderId,
+        targetParentId,
+        () -> requireEditorHidingFolder(spaceId, callerId, folderId));
+  }
+
+  /**
+   * 폴더 복사의 본체 — 원본 하위 잠금 → 동명 검사 → 용량 잠금 → 파일 잠금 → 권한 재확인 → 할당량 → 복제 → 할당량 → 알림. 권한·공간 구조 잠금·대상 폴더
+   * 확인은 호출자가 끝낸 뒤 부른다. 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
+   *
+   * @param recheckEditable 마지막 잠금 뒤 호출자의 편집 권한 확인 — 기다리는 사이 잃었으면 blob 을 만들기 전에 거절한다(WP-3366)
+   */
+  DriveFolderResponse copyLocked(
+      long callerId,
+      long sourceSpaceId,
+      long targetSpaceId,
+      long folderId,
+      Long targetParentId,
+      Runnable recheckEditable)
+      throws IOException {
     // 원본은 읽기만 하므로 공유 잠금 — 복사하는 동안 원본 폴더에 새 폴더를 만들거나 파일을 넣는 일을 막지 않는다(WP-3342).
     List<Long> subtree = folders.lockShareLiveSubtree(folderId);
     if (subtree.isEmpty()) {
@@ -366,20 +395,26 @@ public class DriveFolderService {
     }
     DriveFolderResponse src =
         folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    if (folders.existsInSpace(spaceId, targetParentId, src.name())) {
+    if (folders.existsInSpace(targetSpaceId, targetParentId, src.name())) {
       throw new DriveDuplicateNameException(src.name());
     }
     // 쿼터 강제(WP-697): 용량 잠금 뒤에 파일을 잠그고 크기를 센다 — 센 파일은 복사하는 동안 지워지거나 커지지 않는다. 넘치면 blob 을 하나도 만들지 않는다.
     quota.lockTenant();
     files.lockShareRowsInFolders(subtree);
-    // 잠금을 기다리는 사이 권한이 빠지거나 공간이 보관됐을 수 있어 다시 본다(WP-3342).
-    requireEditorHidingFolder(spaceId, callerId, folderId);
+    recheckEditable.run();
     quota.assertWithinQuota(folders.sumLiveFileBytesInSubtree(folderId));
     long newRootId =
-        copyTree(callerId, spaceId, spaceId, folderId, targetParentId, src.name(), new HashSet<>());
+        copyTree(
+            callerId,
+            sourceSpaceId,
+            targetSpaceId,
+            folderId,
+            targetParentId,
+            src.name(),
+            new HashSet<>());
     // 폴더는 공유 잠금이라 센 뒤에 다른 곳에서 옮겨 온 파일까지 복제했을 수 있다 — 다 만든 뒤 한도를 다시 보고, 넘었으면 모두 되돌린다.
     quota.assertWithinQuota(0);
-    notifier.itemsChanged(OP_CREATED, spaceId, List.of(newRootId), callerId);
+    notifier.itemsChanged(OP_CREATED, targetSpaceId, List.of(newRootId), callerId);
     return folders
         .findById(newRootId)
         .orElseThrow(() -> new DriveFolderNotFoundException(newRootId));
@@ -389,10 +424,10 @@ public class DriveFolderService {
    * 한 폴더를 대상 밑에 만들고, 그 안의 파일(blob 복제)·하위 폴더를 재귀 복제. 새 루트 폴더 id 반환. visited 는 이미 복제한 원본 폴더 — 경합으로
    * 저장된 순환(WP-762)이 원본에 있어도 같은 폴더를 다시 복제하며 끝없이 내려가지 않게 한다.
    *
-   * <p>공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다 — 원본은 sourceSpaceId 에서 읽고 복제본은
-   * targetSpaceId 에 만든다(같은 공간 복사는 둘이 같다). 권한·잠금·할당량은 호출자가 끝낸 뒤 부른다.
+   * <p>원본은 sourceSpaceId 에서 읽고 복제본은 targetSpaceId 에 만든다(같은 공간 복사는 둘이 같다). {@link #copyLocked} 만
+   * 부른다.
    */
-  long copyTree(
+  private long copyTree(
       long callerId,
       long sourceSpaceId,
       long targetSpaceId,

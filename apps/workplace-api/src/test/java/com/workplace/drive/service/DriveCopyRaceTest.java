@@ -1,7 +1,5 @@
 package com.workplace.drive.service;
 
-import static com.workplace.jooq.Tables.DRIVE_FILE;
-import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -17,8 +15,6 @@ import com.workplace.drive.exception.DriveQuotaExceededException;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveQuotaRepository;
-import com.workplace.drive.repository.DriveSpaceRepository;
-import com.workplace.support.RowLockWaits;
 import java.util.concurrent.Callable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,16 +24,12 @@ import org.springframework.beans.factory.annotation.Autowired;
  * 같은 공간 복사가 잠금을 기다리는 사이의 변경(WP-3342) — 권한을 잃었거나 원본이 사라졌으면 복사하지 않는다. 겹침은 테넌트 용량 잠금을 쥔 채 변경하고 복사가 그
  * 잠금을 기다리는 것을 확인해 강제한다. 폴더 복사가 크기를 센 뒤 옮겨 오는 파일은 크기 합 조회를 가로채 끼워 넣는다.
  */
-class DriveCopyRaceTest extends DriveSpaceTransferTestSupport {
+class DriveCopyRaceTest extends DrivePermissionRaceTestSupport {
 
   @Autowired DriveQuotaService quota;
-  @Autowired DriveSpaceRepository spaces;
   @Autowired DriveFolderRepository folderRepository;
   @Autowired DriveFileRepository fileRepository;
   @Autowired DriveQuotaRepository quotaRepository;
-
-  /** 원본 공간의 EDITOR — 복사를 요청하는 사람. */
-  private long editor;
 
   /** 복사할 원본 파일(원본 공간 루트). */
   private long file;
@@ -47,31 +39,27 @@ class DriveCopyRaceTest extends DriveSpaceTransferTestSupport {
 
   @BeforeEach
   void seedCopy() throws Exception {
-    editor = user();
-    spaceService.addMember(owner, source, editor, "EDITOR");
     file = file(source, null, "a.txt");
     box = folder(source, null, "대상");
   }
 
   @Test
   void fileCopyRejectedWhenMemberRemovedWhileWaiting() throws Exception {
-    Object result =
-        whileCopyWaits(() -> spaceService.removeMember(owner, source, editor), this::copy);
+    Object result = whileCopyWaits(removeFrom(source), this::copy);
     assertThat(result).isInstanceOf(DriveFileNotFoundException.class);
     assertThat(liveFiles(source)).isEqualTo(1);
   }
 
   @Test
   void fileCopyRejectedWhenDowngradedToViewerWhileWaiting() throws Exception {
-    Object result =
-        whileCopyWaits(() -> spaceService.changeRole(owner, source, editor, "VIEWER"), this::copy);
+    Object result = whileCopyWaits(downgradeIn(source), this::copy);
     assertThat(result).isInstanceOf(DriveForbiddenException.class);
     assertThat(liveFiles(source)).isEqualTo(1);
   }
 
   @Test
   void fileCopyRejectedWhenSpaceArchivedWhileWaiting() throws Exception {
-    Object result = whileCopyWaits(() -> spaces.setArchived(source, true), this::copy);
+    Object result = whileCopyWaits(archiveSource(), this::copy);
     assertThat(result).isInstanceOf(DriveForbiddenException.class);
     assertThat(liveFiles(source)).isEqualTo(1);
   }
@@ -85,8 +73,7 @@ class DriveCopyRaceTest extends DriveSpaceTransferTestSupport {
 
   @Test
   void fileCopyIsNotFoundWhenMovedToOtherSpaceWhileWaiting() throws Exception {
-    // 옮겨 간 공간에도 권한이 있어야, 404 가 비멤버 때문이 아니라 공간을 벗어났기 때문임이 드러난다.
-    spaceService.addMember(owner, target, editor, "EDITOR");
+    // editor 는 옮겨 간 공간에도 권한이 있어, 404 가 비멤버 때문이 아니라 공간을 벗어났기 때문임이 드러난다.
     Object result =
         whileCopyWaits(
             () -> transfers.moveFile(owner, file, target, null).orElseThrow(), this::copy);
@@ -105,20 +92,17 @@ class DriveCopyRaceTest extends DriveSpaceTransferTestSupport {
 
   @Test
   void folderCopyRejectedWhenMemberRemovedWhileWaiting() throws Exception {
-    assertFolderCopyRejected(
-        () -> spaceService.removeMember(owner, source, editor), DriveFolderNotFoundException.class);
+    assertFolderCopyRejected(removeFrom(source), DriveFolderNotFoundException.class);
   }
 
   @Test
   void folderCopyRejectedWhenDowngradedToViewerWhileWaiting() throws Exception {
-    assertFolderCopyRejected(
-        () -> spaceService.changeRole(owner, source, editor, "VIEWER"),
-        DriveForbiddenException.class);
+    assertFolderCopyRejected(downgradeIn(source), DriveForbiddenException.class);
   }
 
   @Test
   void folderCopyRejectedWhenSpaceArchivedWhileWaiting() throws Exception {
-    assertFolderCopyRejected(() -> spaces.setArchived(source, true), DriveForbiddenException.class);
+    assertFolderCopyRejected(archiveSource(), DriveForbiddenException.class);
   }
 
   @Test
@@ -197,32 +181,6 @@ class DriveCopyRaceTest extends DriveSpaceTransferTestSupport {
 
   /** change 를 하고 테넌트 용량 잠금을 쥔 채 멈춰, copy 가 기다리는 것을 본 뒤 커밋하고 copy 의 결과(값 또는 예외)를 돌려준다. */
   private Object whileCopyWaits(Runnable change, Callable<Object> copy) throws Exception {
-    return RowLockWaits.race(
-        txManager,
-        1L,
-        () -> {
-          change.run();
-          quota.lockTenant();
-        },
-        copy);
-  }
-
-  /** 그 공간의 휴지통이 아닌 폴더 수. */
-  private int liveFolders(long spaceId) {
-    return callInTenant(
-        1L,
-        () ->
-            baseDsl.fetchCount(
-                DRIVE_FOLDER,
-                DRIVE_FOLDER.SPACE_ID.eq(spaceId).and(DRIVE_FOLDER.TRASHED_AT.isNull())));
-  }
-
-  /** 그 공간의 휴지통이 아닌 파일 수. */
-  private int liveFiles(long spaceId) {
-    return callInTenant(
-        1L,
-        () ->
-            baseDsl.fetchCount(
-                DRIVE_FILE, DRIVE_FILE.SPACE_ID.eq(spaceId).and(DRIVE_FILE.TRASHED_AT.isNull())));
+    return whileRequestWaits(quota::lockTenant, change, copy);
   }
 }
