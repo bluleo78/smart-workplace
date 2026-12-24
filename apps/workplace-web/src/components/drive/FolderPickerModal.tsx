@@ -229,13 +229,13 @@ export function FolderPickerModal({
     // 처음 경로가 아직 안 왔거나 실패한 때에도 빠진 공간의 폴더 이름·id 가 남지 않게 비운다.
     resetToRoot('고른 공간을 더는 쓸 수 없어 처음 위치로 돌아왔습니다')
   }
-  // 저장 모드: 기억한 폴더가 지워졌거나 못 읽으면(조회 오류) 루트로 돌아간다 — 렌더 중 state 조정.
-  // 이동·복사·파일 고르기: 404·403(들어간 폴더가 지워졌거나 볼 수 없음, WP-2576)일 때만 루트로, 그 밖의 오류는 예전처럼 경로를 유지한다.
+  // 연 폴더(저장 모드는 기억한 폴더 포함)가 지워졌거나 볼 수 없으면(404·403, WP-2576) 루트로 돌아가고 알린다 — 렌더 중 state 조정.
+  // 그 밖의 오류는 모든 모드가 경로를 유지하고 실패 안내를 보인다 — 조용히 루트로 옮기면 고르지 않은 맨 위에 저장된다(WP-3373).
   const gone = isError && isNotFoundOrForbiddenError(error)
   // 새 폴더를 만드는 중(newBusy)에는 건너뛴다 — 끝났을 때 옛 경로와 어긋나지 않게 요청이 끝난 뒤 다시 판단한다.
   // 공간이 빠진 렌더의 조회 오류는 위에서 처리한다.
-  if (!newBusy && !spaceGone && trail.length > 0 && ((save && isError) || gone)) {
-    resetToRoot(save ? undefined : '폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다')
+  if (!newBusy && !spaceGone && trail.length > 0 && gone) {
+    resetToRoot('폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다')
   }
 
   // 공간 이름: 후보에서 찾으면 그 이름, 아니면 호출부가 넘긴 rootLabel(저장 모드 제외), 둘 다 없으면 「루트」.
