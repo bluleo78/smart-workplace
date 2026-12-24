@@ -23,6 +23,7 @@ const okAccount = (over: Partial<M365AccountLibraries> = {}): M365AccountLibrari
   accountId: 7,
   email: 'a@corp.com',
   status: 'OK',
+  oneDrive: null,
   teams: [{ id: 't1', name: '영업팀', libraries: [lib('b!t1', '문서')] }],
   sites: [{ id: 's1', name: '인사 사이트', webUrl: 'https://sp/s1', libraries: [lib('b!s1', '문서')] }],
   ...over,
@@ -50,6 +51,8 @@ function startRecorder() {
   return { seen, handler }
 }
 
+const ONE_DRIVE = { driveId: 'b!od', name: 'OneDrive', webUrl: 'https://sp-my/od' }
+
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (importOriginal) => {
   const actual = await importOriginal<typeof import('sonner')>()
@@ -71,7 +74,7 @@ describe('사이드바 Microsoft 365 묶음', () => {
       handlers: [...sidebarHandlers({ configured: true, connected: false, accounts: [] }), handler],
     })
     const box = await screen.findByTestId('drive-m365-connect')
-    expect(box).toHaveTextContent('Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다')
+    expect(box).toHaveTextContent('Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다')
     await user.click(within(box).getByRole('button', { name: 'Microsoft 계정 연결' }))
     await waitFor(() => expect(seen).toEqual([null]))
   })
@@ -122,6 +125,66 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(site).toHaveAccessibleDescription('팔로우한 사이트')
     expect(site.querySelector('svg.lucide-globe')).not.toBeNull()
     expect(screen.queryByTestId('drive-m365-account-7')).not.toBeInTheDocument()
+  })
+
+  /** 사이드바를 띄우고 라이브러리 목록의 링크 줄을 돌려준다. */
+  async function libraryLinks(accounts: M365AccountLibraries[]) {
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts }),
+    })
+    return within(await screen.findByTestId('drive-m365-libraries')).queryAllByRole('link')
+  }
+
+  test('OneDrive 가 있으면 맨 위에 「내 OneDrive」 줄(구름 아이콘, ?account=)', async () => {
+    const links = await libraryLinks([okAccount({ oneDrive: ONE_DRIVE })])
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '영업팀', '인사 사이트'])
+    expect(links[0]).toHaveAttribute('href', '/drive/m365/drives/b!od?account=7')
+    expect(links[0]).toHaveAttribute('data-testid', 'drive-m365-library-b!od')
+    expect(links[0].querySelector('svg.lucide-cloud')).not.toBeNull()
+  })
+
+  test('oneDrive 가 null 이면 「내 OneDrive」 줄이 없다', async () => {
+    const links = await libraryLinks([okAccount({ oneDrive: null })])
+    expect(links.map((a) => a.textContent)).toEqual(['영업팀', '인사 사이트'])
+    expect(screen.queryByText('내 OneDrive')).not.toBeInTheDocument()
+  })
+
+  test('팀·사이트 없이 OneDrive 만 있으면 줄 하나, 빈 안내는 없다', async () => {
+    const links = await libraryLinks([okAccount({ oneDrive: ONE_DRIVE, teams: [], sites: [] })])
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive'])
+    expect(screen.queryByText('표시할 라이브러리가 없습니다')).not.toBeInTheDocument()
+  })
+
+  test('사이트 라이브러리에 내 OneDrive 가 있어도 줄은 「내 OneDrive」 하나', async () => {
+    const sites = [{ id: 's1', name: '내 사이트', webUrl: 'https://sp/s1', libraries: [lib('b!od', 'OneDrive')] }]
+    const links = await libraryLinks([okAccount({ oneDrive: ONE_DRIVE, teams: [], sites })])
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive'])
+    expect(screen.getAllByTestId('drive-m365-library-b!od')).toHaveLength(1)
+  })
+
+  test('계정 둘 — 각 이메일 소제목 아래 「내 OneDrive」 하나씩, account 는 각자 것', async () => {
+    const second = okAccount({
+      accountId: 8,
+      email: 'b@corp.com',
+      oneDrive: { ...ONE_DRIVE, driveId: 'b!od8' },
+      teams: [],
+      sites: [],
+    })
+    const links = await libraryLinks([okAccount({ oneDrive: ONE_DRIVE, teams: [], sites: [] }), second])
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '내 OneDrive'])
+    expect(links[0]).toHaveAttribute('href', '/drive/m365/drives/b!od?account=7')
+    expect(links[1]).toHaveAttribute('href', '/drive/m365/drives/b!od8?account=8')
+    // 문서 순서: 첫 계정 소제목 → 첫 줄 → 둘째 계정 소제목 → 둘째 줄.
+    const order = [
+      screen.getByTestId('drive-m365-account-7'),
+      links[0],
+      screen.getByTestId('drive-m365-account-8'),
+      links[1],
+    ]
+    for (let i = 0; i < order.length - 1; i++) {
+      expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
   })
 
   test('라이브러리 없는 팀은 줄을 만들지 않고 사이트만 있으면 사이트 줄만', async () => {
@@ -231,6 +294,21 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(within(screen.getByTestId('drive-m365')).getByText('불러오지 못했습니다')).toBeInTheDocument()
   })
 
+  test('ERROR 계정도 읽은 내 OneDrive 는 보이고 그 아래에 「불러오지 못했습니다」', async () => {
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: sidebarHandlers({
+        configured: true,
+        connected: true,
+        accounts: [okAccount({ status: 'ERROR', oneDrive: ONE_DRIVE, teams: [], sites: [] })],
+      }),
+    })
+    const row = await screen.findByTestId('drive-m365-library-b!od')
+    expect(row).toHaveTextContent('내 OneDrive')
+    const error = screen.getByText('불러오지 못했습니다')
+    expect(row.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   test('OK 인데 비었으면 「표시할 라이브러리가 없습니다」', async () => {
     renderScreen(<DriveSidebar />, {
       path: '/drive/spaces/1',
@@ -313,6 +391,7 @@ function listing(over: Partial<SharePointFolderResponse> = {}): SharePointFolder
     path: [],
     items: [FOLDER, spItem({})],
     truncated: false,
+    oneDrive: false,
     ...over,
   }
 }
@@ -449,6 +528,7 @@ describe('라이브러리 화면', () => {
     ])
     const box = await screen.findByTestId('drive-m365-notice-not-connected')
     expect(box).toHaveTextContent('Microsoft 계정 연결')
+    expect(box).toHaveTextContent('Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다')
     expect(within(box).queryByRole('button')).toBeNull()
   })
 
@@ -456,6 +536,8 @@ describe('라이브러리 화면', () => {
     const { handler } = childrenHandler({ status: 500 })
     renderLibrary('/drive/m365/drives/b!t1', [handler])
     const box = await screen.findByTestId('drive-m365-error')
+    expect(box).toHaveTextContent('목록을 불러오지 못했습니다')
+    expect(box).not.toHaveTextContent('SharePoint 목록')
     expect(within(box).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
   })
 
@@ -468,6 +550,103 @@ describe('라이브러리 화면', () => {
     for (const name of [/새 폴더/, /이름 (변경|바꾸기)/, /이동/, /삭제/]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
+  })
+
+  /** 내 OneDrive 가 있는 계정의 libraries 응답. */
+  const myOneDriveLibraries = () =>
+    http.get('/api/v1/drive/m365/libraries', () =>
+      HttpResponse.json({ configured: true, connected: true, accounts: [okAccount({ oneDrive: ONE_DRIVE })] }),
+    )
+  /** OneDrive 폴더 응답 — 서버가 준 루트 폴더 이름은 화면 이름으로 쓰지 않는다. */
+  const oneDriveListing = (driveId: string, over: Partial<SharePointFolderResponse> = {}) =>
+    listing({
+      driveId,
+      oneDrive: true,
+      folder: spItem({ id: 'root', name: 'OneDrive', folder: true, webUrl: 'https://sp-my/root' }),
+      ...over,
+    })
+
+  test('내 OneDrive 루트 — 이름·배지·단추·안내·표 이름·행 메뉴가 OneDrive 문구', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const { handler } = childrenHandler(oneDriveListing('b!od', { truncated: true }))
+    const { user } = renderLibrary('/drive/m365/drives/b!od?account=7', [myOneDriveLibraries(), handler])
+    await screen.findByTestId('drive-m365-row-I1')
+    expect(await screen.findByRole('heading', { level: 1, name: /내 OneDrive/ })).toBeInTheDocument()
+    expect(screen.getByTestId('drive-m365-badge').textContent).toBe('OneDrive')
+    const link = screen.getByTestId('drive-m365-open-sharepoint')
+    expect(link).toHaveTextContent('OneDrive에서 열기')
+    expect(link).toHaveAttribute('href', 'https://sp-my/root')
+    expect(screen.getByTestId('drive-m365-notice').textContent).toBe(
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 OneDrive 에서 합니다',
+    )
+    expect(screen.getByTestId('drive-m365-truncated').textContent).toBe(
+      '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',
+    )
+    expect(screen.getByRole('table', { name: 'OneDrive 파일' })).toBeInTheDocument()
+    await user.click(screen.getByTestId('drive-m365-menu-I1'))
+    await user.click(await screen.findByRole('menuitem', { name: 'OneDrive에서 열기' }))
+    expect(open).toHaveBeenCalledWith('https://sp/i1', '_blank', 'noopener')
+  })
+
+  test('내 OneDrive 하위 폴더 — 경로 첫 칸은 「내 OneDrive」', async () => {
+    const { handler } = childrenHandler(oneDriveListing('b!od'))
+    renderLibrary('/drive/m365/drives/b!od/items/F1?account=7', [myOneDriveLibraries(), handler])
+    const crumb = await screen.findByTestId('drive-m365-breadcrumb')
+    await waitFor(() => expect(within(crumb).getByTestId('drive-m365-crumb-root')).toHaveTextContent('내 OneDrive'))
+    expect(within(crumb).getByTestId('drive-m365-crumb-F1')).toHaveTextContent('계약')
+  })
+
+  test('남의 OneDrive 하위 폴더 — 경로 첫 칸·배지는 「OneDrive」, 「내 OneDrive」 는 없다', async () => {
+    const { handler } = childrenHandler(oneDriveListing('b!other'))
+    renderLibrary('/drive/m365/drives/b!other/items/F1', [myOneDriveLibraries(), handler])
+    const crumb = await screen.findByTestId('drive-m365-breadcrumb')
+    await waitFor(() => expect(within(crumb).getByTestId('drive-m365-crumb-root').textContent).toBe('OneDrive'))
+    expect(screen.getByTestId('drive-m365-badge').textContent).toBe('OneDrive')
+    expect(screen.queryByText(/내 OneDrive/)).toBeNull()
+  })
+
+  test('남의 OneDrive 가 403 이면 「볼 권한이 없습니다」만 있고 행·이름이 없다', async () => {
+    const { handler } = childrenHandler({ status: 403, code: 'SHAREPOINT_FORBIDDEN' })
+    renderLibrary('/drive/m365/drives/b!other', [myOneDriveLibraries(), handler])
+    expect(await screen.findByRole('heading', { name: '볼 권한이 없습니다' })).toBeInTheDocument()
+    expect(screen.queryAllByTestId(/^drive-m365-row-/)).toHaveLength(0)
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByText(/내 OneDrive|김하나|문서\.docx/)).toBeNull()
+    // 원본을 알 수 없으므로 SharePoint 라고 하지 않는다.
+    expect(screen.queryByTestId('drive-m365-badge')).toBeNull()
+    const crumb = screen.getByTestId('drive-m365-breadcrumb')
+    expect(crumb).not.toHaveTextContent('SharePoint')
+    expect(within(crumb).getByTestId('drive-m365-crumb-root').textContent).toBe('Microsoft 365')
+    expect(document.title.match(/Microsoft 365/g)).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Microsoft 365')
+  })
+
+  test('남의 OneDrive 에서 하위 폴더 응답을 기다리는 동안에도 배지는 「OneDrive」', async () => {
+    // 하위 폴더 응답은 끝나지 않게 붙잡는다.
+    let childRequested = false
+    const handler = http.get('/api/v1/drive/m365/drives/:driveId/children', async ({ request }) => {
+      if (new URL(request.url).searchParams.get('itemId')) {
+        childRequested = true
+        await delay('infinite')
+      }
+      return HttpResponse.json(oneDriveListing('b!other'))
+    })
+    const { user, location } = renderLibrary('/drive/m365/drives/b!other', [myOneDriveLibraries(), handler])
+    await user.click(await screen.findByRole('button', { name: '계약' }))
+    await waitFor(() => expect(childRequested).toBe(true))
+    expect(location()).toBe('/drive/m365/drives/b!other/items/F1')
+    expect(screen.queryByTestId('drive-m365-row-I1')).toBeNull()
+    expect(screen.getByTestId('drive-m365-badge').textContent).toBe('OneDrive')
+    expect(screen.getByTestId('drive-m365-crumb-root').textContent).toBe('OneDrive')
+  })
+
+  test('사이드바 목록에 있는 SharePoint 라이브러리는 응답 전에도 「SharePoint」 배지', async () => {
+    const handler = http.get('/api/v1/drive/m365/drives/:driveId/children', async () => {
+      await delay('infinite')
+      return HttpResponse.json(listing())
+    })
+    renderLibrary('/drive/m365/drives/b!t1', [handler])
+    expect(await screen.findByTestId('drive-m365-badge')).toHaveTextContent('SharePoint')
   })
 })
 

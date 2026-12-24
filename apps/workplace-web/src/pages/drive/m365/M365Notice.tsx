@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 /** 종류별 문구 — 제목·설명(선택). 행동 단추는 not-connected·consent 만 둔다. */
 const COPY: Record<Exclude<M365ErrorKind, 'other'>, { title: string; description?: string }> = {
-  'not-connected': { title: 'Microsoft 계정 연결', description: 'Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다' },
+  'not-connected': { title: 'Microsoft 계정 연결', description: 'Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다' },
   consent: { title: 'SharePoint 권한이 아직 없습니다 — 관리자 동의 뒤 보입니다' },
   forbidden: { title: '볼 권한이 없습니다' },
   'not-found': { title: '찾을 수 없습니다' },

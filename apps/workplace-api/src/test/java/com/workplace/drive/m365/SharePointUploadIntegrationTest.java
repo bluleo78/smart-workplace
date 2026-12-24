@@ -373,7 +373,7 @@ class SharePointUploadIntegrationTest extends ExternalClientMockedTestBase {
         start("a\u0000b.txt", 1, "FAIL"),
         400,
         "SHAREPOINT_INVALID_NAME",
-        "SharePoint 에서 쓸 수 없는 이름입니다");
+        "Microsoft 365 에서 쓸 수 없는 이름입니다");
     assertThat(audits()).containsExactly("FAILURE:SHAREPOINT_INVALID_NAME");
   }
 
@@ -462,7 +462,7 @@ class SharePointUploadIntegrationTest extends ExternalClientMockedTestBase {
     String forbidden = "이 폴더에 올릴 권한이 없습니다";
     String conflict = "같은 이름의 파일이 있습니다";
     String locked = "다른 사람이 편집 중인 파일입니다";
-    String quota = "SharePoint 저장 공간이 부족합니다";
+    String quota = "Microsoft 365 저장 공간이 부족합니다";
     List<Case> cases =
         List.of(
             new Case(403, "accessDenied", 403, "SHAREPOINT_UPLOAD_FORBIDDEN", forbidden),
@@ -479,7 +479,7 @@ class SharePointUploadIntegrationTest extends ExternalClientMockedTestBase {
                 "invalidRequest",
                 400,
                 "SHAREPOINT_INVALID_NAME",
-                "SharePoint 에서 쓸 수 없는 이름입니다"));
+                "Microsoft 365 에서 쓸 수 없는 이름입니다"));
     List<String> expected = new ArrayList<>();
     for (Case c : cases) {
       when(graphApiClient.createUploadSession(eq("sp-" + A), anyString(), anyString()))
@@ -518,7 +518,10 @@ class SharePointUploadIntegrationTest extends ExternalClientMockedTestBase {
     setup();
 
     assertError(
-        start("a:b.txt", 1, "FAIL"), 400, "SHAREPOINT_INVALID_NAME", "SharePoint 에서 쓸 수 없는 이름입니다");
+        start("a:b.txt", 1, "FAIL"),
+        400,
+        "SHAREPOINT_INVALID_NAME",
+        "Microsoft 365 에서 쓸 수 없는 이름입니다");
     MockHttpServletResponse big = start("big.zip", 1073741825L, "FAIL");
     assertThat(big.getStatus()).isEqualTo(413);
     assertThat(json(big).path("message").asString("")).contains("1GB", "big.zip");

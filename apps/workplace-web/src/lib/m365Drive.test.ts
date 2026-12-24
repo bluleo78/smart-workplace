@@ -7,6 +7,7 @@ import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
 import type { M365LibrariesResponse, M365Library, SharePointItem } from '@/types/m365Drive'
 
 import {
+  isMyOneDrive,
   isUploadRetryable,
   m365ErrorKind,
   m365FilePath,
@@ -17,6 +18,7 @@ import {
   m365MetaLine,
   m365ParentFolderId,
   m365SizeLabel,
+  MY_ONEDRIVE_NAME,
   parseAccount,
 } from './m365Drive'
 
@@ -65,6 +67,7 @@ describe('m365Drive 도우미', () => {
           accountId: 1,
           email: 'a@x.com',
           status: 'OK',
+          oneDrive: null,
           teams: [{ id: 't', name: '영업팀', libraries: [{ driveId: 'd1', name: '계약서', webUrl: '' }] }],
           sites: [],
         },
@@ -72,6 +75,7 @@ describe('m365Drive 도우미', () => {
           accountId: 2,
           email: 'b@x.com',
           status: 'OK',
+          oneDrive: null,
           teams: [],
           sites: [{ id: 's', name: '인사', webUrl: '', libraries: [{ driveId: 'd2', name: '규정', webUrl: '' }] }],
         },
@@ -81,6 +85,24 @@ describe('m365Drive 도우미', () => {
     expect(m365LibraryName(data, 'd2')).toBe('규정')
     expect(m365LibraryName(data, 'zz')).toBeNull()
     expect(m365LibraryName(undefined, 'd1')).toBeNull()
+  })
+
+  test('내 OneDrive — 어느 계정 것이든 driveId 로 알아보고 이름은 「내 OneDrive」', () => {
+    const account = (accountId: number, driveId: string) => ({
+      accountId,
+      email: `${accountId}@x.com`,
+      status: 'OK' as const,
+      oneDrive: { driveId, name: 'OneDrive', webUrl: '' },
+      teams: [],
+      // 사이트에 같은 driveId 가 있어도 내 OneDrive 이름이 이긴다.
+      sites: [{ id: 's', name: '사이트', webUrl: '', libraries: [{ driveId: 'od2', name: '문서', webUrl: '' }] }],
+    })
+    const data: M365LibrariesResponse = { configured: true, connected: true, accounts: [account(1, 'od1'), account(2, 'od2')] }
+    expect(MY_ONEDRIVE_NAME).toBe('내 OneDrive')
+    expect(isMyOneDrive(data, 'od2')).toBe(true)
+    expect(m365LibraryName(data, 'od2')).toBe('내 OneDrive')
+    expect(isMyOneDrive(data, 'zz')).toBe(false)
+    expect(isMyOneDrive(undefined, 'od1')).toBe(false)
   })
 
   test('크기 칸 — 파일은 formatFileSize, 폴더는 「N개 항목」, 모르면 「—」', () => {

@@ -29,10 +29,10 @@ public class SharePointUploadException extends RuntimeException implements Coded
         HttpStatus.CONFLICT, "SHAREPOINT_NAME_CONFLICT", "같은 이름의 파일이 있습니다");
   }
 
-  /** SharePoint 이름 규칙에 어긋남. */
+  /** Microsoft 365(SharePoint·OneDrive) 이름 규칙에 어긋남. */
   public static SharePointUploadException invalidName() {
     return new SharePointUploadException(
-        HttpStatus.BAD_REQUEST, "SHAREPOINT_INVALID_NAME", "SharePoint 에서 쓸 수 없는 이름입니다");
+        HttpStatus.BAD_REQUEST, "SHAREPOINT_INVALID_NAME", "Microsoft 365 에서 쓸 수 없는 이름입니다");
   }
 
   /** 덮어쓸 파일을 다른 사람이 편집 중. */
@@ -44,7 +44,7 @@ public class SharePointUploadException extends RuntimeException implements Coded
   /** 저장 공간 부족. */
   public static SharePointUploadException quotaExceeded() {
     return new SharePointUploadException(
-        HttpStatus.INSUFFICIENT_STORAGE, "SHAREPOINT_QUOTA_EXCEEDED", "SharePoint 저장 공간이 부족합니다");
+        HttpStatus.INSUFFICIENT_STORAGE, "SHAREPOINT_QUOTA_EXCEEDED", "Microsoft 365 저장 공간이 부족합니다");
   }
 
   /** 업로드 토큰·세션을 더 쓸 수 없음 — 처음부터 다시 올린다. */

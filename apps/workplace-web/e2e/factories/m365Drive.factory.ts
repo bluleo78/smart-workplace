@@ -12,6 +12,7 @@ export function m365Libraries(overrides: Partial<M365LibrariesResponse> = {}): M
     accountId: 7,
     email: 'kim@contoso.com',
     status: 'OK',
+    oneDrive: null,
     teams: [{ id: 'team-1', name: '마케팅팀', libraries: [{ driveId: 'b!t1', name: 'Documents', webUrl: 'https://contoso.sharepoint.com/sites/mkt/Shared Documents' }] }],
     sites: [],
   }
@@ -43,6 +44,7 @@ export function sharePointFolder(overrides: Partial<SharePointFolderResponse> = 
     path: [],
     items: [],
     truncated: false,
+    oneDrive: false,
     ...overrides,
   }
 }

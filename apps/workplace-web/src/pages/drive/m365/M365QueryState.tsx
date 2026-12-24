@@ -16,7 +16,7 @@ export function M365QueryState({ query }: { query: UseQueryResult<unknown> }) {
   if (failedWithoutData(query)) {
     const kind = m365ErrorKind(query.error)
     return kind === 'other' ? (
-      <LoadErrorState title="SharePoint 목록을 불러오지 못했습니다" queries={[query]} testId="drive-m365-error" />
+      <LoadErrorState title="목록을 불러오지 못했습니다" queries={[query]} testId="drive-m365-error" />
     ) : (
       <M365Notice kind={kind} testId={`drive-m365-notice-${kind}`} />
     )

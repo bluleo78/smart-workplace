@@ -1,5 +1,6 @@
 package com.workplace.drive.m365;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -23,8 +24,12 @@ import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
@@ -136,6 +141,7 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
     mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.accounts[0].status").value("CONSENT_REQUIRED"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive").value(nullValue()))
         .andExpect(jsonPath("$.accounts[0].teams.length()").value(0))
         .andExpect(jsonPath("$.accounts[0].sites.length()").value(0));
   }
@@ -321,5 +327,101 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
 
     // 메일 범위 갱신(저장 토큰을 바꾸는 refresh)은 SharePoint 흐름에서 절대 부르지 않는다
     verify(graphApiClient, never()).refresh(any());
+  }
+
+  private static final String ONE_DRIVE =
+      "{\"id\":\"od1\",\"name\":\"OneDrive\",\"webUrl\":\"https://x-my/od1\",\"driveType\":\"business\"}";
+
+  @Test
+  void lists_my_onedrive() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    stub("a@example.com", "/me/drive", ONE_DRIVE);
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.name").value("OneDrive"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.webUrl").value("https://x-my/od1"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].name").value("기술팀"));
+  }
+
+  /** OneDrive 조회가 실패하는 경우들 — 401 을 뺀 Graph 오류와 네트워크 오류. */
+  private static Stream<RuntimeException> oneDriveFailures() {
+    return Stream.of(
+        new GraphHttpException(403, "accessDenied"),
+        new GraphHttpException(404, "itemNotFound"),
+        new GraphHttpException(503, "serviceNotAvailable"),
+        new MailSyncException("Graph API 네트워크 오류"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("oneDriveFailures")
+  void onedrive_failure_hides_row_only(RuntimeException failure) throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/me/drive"), eq(JsonNode.class)))
+        .thenThrow(failure);
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive").value(nullValue()))
+        .andExpect(jsonPath("$.accounts[0].teams[0].name").value("기술팀"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].name").value("영업"));
+  }
+
+  @Test
+  void onedrive_401_retries_with_new_token() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/me/drive"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(401, "InvalidAuthenticationToken"))
+        .thenReturn(JSON.readTree(ONE_DRIVE));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"));
+    verify(graphApiClient, times(2)).refreshWithScope(eq("refresh-a@example.com"), anyString());
+  }
+
+  @Test
+  void onedrive_without_id_is_null() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    stub("a@example.com", "/me/drive", "{}");
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive").value(nullValue()));
+  }
+
+  /** 팀·사이트 목록이 실패해 계정이 ERROR 여도 이미 읽은 내 OneDrive 는 남는다. */
+  @ParameterizedTest
+  @ValueSource(strings = {"/me/joinedTeams", "/me/followedSites"})
+  void onedrive_survives_owner_list_failure(String failingUrl) throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    stub("a@example.com", "/me/drive", ONE_DRIVE);
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith(failingUrl), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("ERROR"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
+        .andExpect(jsonPath("$.accounts[0].teams.length()").value(0))
+        .andExpect(jsonPath("$.accounts[0].sites.length()").value(0));
   }
 }

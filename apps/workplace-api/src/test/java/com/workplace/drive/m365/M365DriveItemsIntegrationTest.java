@@ -685,4 +685,80 @@ class M365DriveItemsIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.errors.code").value("SHAREPOINT_NOT_FOUND"));
   }
+
+  /** 하위 폴더 S 를 주어진 parentReference 종류(null 이면 필드 없음)로 스텁한다. */
+  private void stubSubfolder(String driveType) {
+    String type = driveType == null ? "" : ",\"driveType\":\"" + driveType + "\"";
+    stub(
+        A,
+        "/drives/d1/items/S?",
+        "{\"id\":\"S\",\"name\":\"하위\",\"folder\":{\"childCount\":0},"
+            + "\"parentReference\":{\"id\":\"R\""
+            + type
+            + "}}");
+    stub(A, "/drives/d1/items/R?", ROOT);
+    stub(A, "/drives/d1/items/S/children", "{\"value\":[]}");
+  }
+
+  /** 하위 폴더 목록의 oneDrive 표시를 확인한다. */
+  private void expectSubfolderOneDrive(long user, boolean expected) throws Exception {
+    mvc.perform(get(BASE + "/children?itemId=S").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.oneDrive").value(expected));
+  }
+
+  @Test
+  void onedrive_subfolder_is_marked() throws Exception {
+    long user = setup();
+
+    stubSubfolder("business");
+    expectSubfolderOneDrive(user, true);
+
+    stubSubfolder("documentLibrary");
+    expectSubfolderOneDrive(user, false);
+
+    stubSubfolder(null);
+    expectSubfolderOneDrive(user, false);
+
+    // 하위 폴더는 드라이브 메타를 추가로 조회하지 않는다
+    verify(graphApiClient, never()).get(anyString(), startsWith("/drives/d1?"), eq(JsonNode.class));
+  }
+
+  @Test
+  void personal_onedrive_is_marked() throws Exception {
+    long user = setup();
+
+    stubSubfolder("personal");
+    expectSubfolderOneDrive(user, true);
+  }
+
+  @Test
+  void onedrive_root_uses_drive_meta() throws Exception {
+    long user = setup();
+    stub(A, "/drives/d1?", "{\"name\":\"OneDrive\",\"driveType\":\"business\"}");
+    stub(A, "/drives/d1/root/children", "{\"value\":[]}");
+
+    mvc.perform(get(BASE + "/children").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.oneDrive").value(true))
+        .andExpect(jsonPath("$.folder.name").value("OneDrive"));
+  }
+
+  @Test
+  void onedrive_root_is_marked_even_when_drive_meta_fails() throws Exception {
+    long user = setup();
+    stub(
+        A,
+        "/drives/d1/root?",
+        "{\"id\":\"R\",\"name\":\"root\",\"root\":{},\"folder\":{\"childCount\":0},"
+            + "\"parentReference\":{\"driveType\":\"business\"}}");
+    when(graphApiClient.get(eq("sp-" + A), startsWith("/drives/d1?"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+    stub(A, "/drives/d1/root/children", "{\"value\":[]}");
+
+    mvc.perform(get(BASE + "/children").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.oneDrive").value(true))
+        .andExpect(jsonPath("$.folder.name").value("root"));
+  }
 }

@@ -19,11 +19,12 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 호출자의 Microsoft 위임 토큰으로 Teams 팀·팔로우 사이트의 SharePoint 문서 라이브러리를 읽기 전용으로 나열한다(WP-2991).
+ * 호출자의 Microsoft 위임 토큰으로 내 OneDrive(WP-3354)와 Teams 팀·팔로우 사이트의 SharePoint 문서 라이브러리를 읽기 전용으로
+ * 나열한다(WP-2991).
  *
  * <p>계정마다 따로 처리해 한 계정의 동의 없음·오류가 다른 계정 결과를 막지 않는다. 팀·사이트 하나의 라이브러리 조회 실패(403/404 뿐 아니라 429·5xx·네트워크
- * 오류도)는 그 항목만 라이브러리 없이 두고 계정은 OK 로 계속한다 — 팀이 많은 사용자에서 한 팀의 일시 장애로 모은 목록 전체가 사라지지 않게(WP-2991 리뷰 후속).
- * 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
+ * 오류도)와 내 OneDrive 조회 실패는 그 항목만 비워 두고 계정은 OK 로 계속한다 — 팀이 많은 사용자에서 한 팀의 일시 장애로 모은 목록 전체가 사라지지
+ * 않게(WP-2991 리뷰 후속). 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
  */
 @Slf4j
 @Service
@@ -38,7 +39,7 @@ public class SharePointLibraryService {
   private final SharePointTokenCall tokenCall;
   private final GraphApiClient graph;
 
-  /** 본인의 M365 계정별 팀·사이트·라이브러리 목록. 계정이 없으면 connected=false, 앱 설정이 없으면 configured=false. */
+  /** 본인의 M365 계정별 OneDrive·팀·사이트·라이브러리 목록. 계정이 없으면 connected=false, 앱 설정이 없으면 configured=false. */
   public M365LibrariesResponse list(long userId) {
     List<GraphAccountRef> accounts = tokens.listAccounts(userId);
     List<AccountLibraries> result = new ArrayList<>();
@@ -54,30 +55,55 @@ public class SharePointLibraryService {
    */
   private AccountLibraries listAccount(long userId, GraphAccountRef a) {
     try {
-      return tokenCall.call(
-          userId,
-          a.accountId(),
-          token ->
-              new AccountLibraries(
-                  a.accountId(), a.emailAddress(), STATUS_OK, teams(token), sites(token)));
+      return tokenCall.call(userId, a.accountId(), token -> load(token, a));
     } catch (SharePointConsentRequiredException e) {
       return new AccountLibraries(
-          a.accountId(), a.emailAddress(), STATUS_CONSENT_REQUIRED, List.of(), List.of());
-    } catch (GraphHttpException e) {
-      log.warn("SharePoint 목록 조회 실패: accountId={}, status={}", a.accountId(), e.status());
-      return error(a);
+          a.accountId(), a.emailAddress(), STATUS_CONSENT_REQUIRED, null, List.of(), List.of());
     } catch (RuntimeException e) {
-      log.warn(
-          "SharePoint 목록 조회 실패: accountId={}, cause={}",
-          a.accountId(),
-          e.getClass().getSimpleName());
-      return error(a);
+      return error(a, null, e);
     }
   }
 
-  private static AccountLibraries error(GraphAccountRef a) {
+  /**
+   * 토큰 하나로 한 계정을 읽는다. 팀·사이트 목록이 실패해도 먼저 읽은 내 OneDrive 는 ERROR 결과에 남겨 열 수 있게 한다(401 은 새 토큰으로 다시
+   * 시도하도록 올린다).
+   */
+  private AccountLibraries load(String token, GraphAccountRef a) {
+    Library oneDrive = oneDrive(token);
+    try {
+      return new AccountLibraries(
+          a.accountId(), a.emailAddress(), STATUS_OK, oneDrive, teams(token), sites(token));
+    } catch (MailSyncException e) {
+      if (SharePointTokenCall.isUnauthorized(e)) {
+        throw e;
+      }
+      return error(a, oneDrive, e);
+    }
+  }
+
+  /** 조회 실패를 로그로 남기고 ERROR 결과를 만든다 — oneDrive 는 실패 전에 읽은 것(없으면 null). */
+  private static AccountLibraries error(GraphAccountRef a, Library oneDrive, RuntimeException e) {
+    log.warn(
+        "SharePoint 목록 조회 실패: accountId={}, {}", a.accountId(), SharePointTokenCall.describe(e));
     return new AccountLibraries(
-        a.accountId(), a.emailAddress(), STATUS_ERROR, List.of(), List.of());
+        a.accountId(), a.emailAddress(), STATUS_ERROR, oneDrive, List.of(), List.of());
+  }
+
+  /**
+   * 내 OneDrive 드라이브 — OneDrive 가 없거나 조회에 실패하면 null 로 두어 그 행만 숨긴다. 401 만은 위로 올려 {@link
+   * SharePointTokenCall} 이 새 토큰으로 다시 시도하게 한다.
+   */
+  private Library oneDrive(String token) {
+    try {
+      JsonNode d = graph.get(token, "/me/drive?$select=id,name,webUrl", JsonNode.class);
+      return d == null || d.path("id").asString("").isEmpty() ? null : toLibrary(d);
+    } catch (MailSyncException e) {
+      if (SharePointTokenCall.isUnauthorized(e)) {
+        throw e;
+      }
+      log.warn("OneDrive 조회 건너뜀: {}", SharePointTokenCall.describe(e));
+      return null;
+    }
   }
 
   /** 가입한 Teams 팀과 각 팀의 라이브러리. 팀 목록 자체가 403/404 면 빈 목록(사이트 조회는 계속한다). */
@@ -135,11 +161,7 @@ public class SharePointLibraryService {
     try {
       List<Library> out = new ArrayList<>();
       for (JsonNode d : pagedValues(token, url)) {
-        out.add(
-            new Library(
-                d.path("id").asString(""),
-                d.path("name").asString(""),
-                d.path("webUrl").asString("")));
+        out.add(toLibrary(d));
       }
       return out;
     } catch (MailSyncException e) {
@@ -150,6 +172,12 @@ public class SharePointLibraryService {
       log.warn("SharePoint 라이브러리 조회 건너뜀: {}", SharePointTokenCall.describe(e));
       return List.of();
     }
+  }
+
+  /** Graph drive → DTO. */
+  private static Library toLibrary(JsonNode d) {
+    return new Library(
+        d.path("id").asString(""), d.path("name").asString(""), d.path("webUrl").asString(""));
   }
 
   /** 건너뛰어도 되는 Graph 오류(권한 없음·없음). */

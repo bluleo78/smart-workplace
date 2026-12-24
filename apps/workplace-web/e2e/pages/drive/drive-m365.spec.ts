@@ -83,6 +83,8 @@ test('Microsoft 365 목록은 「공간」 목록과 아이콘·글자 시작 x,
     accounts: [
       {
         ...account,
+        // 맨 위 「내 OneDrive」 줄(WP-3354)도 같은 모양인지 함께 잰다.
+        oneDrive: { driveId: 'b!od', name: 'OneDrive', webUrl: 'https://contoso-my.sharepoint.com/personal/kim' },
         teams: [
           { id: 'team-1', name: '마케팅팀', libraries: lib('b!t1') },
           { id: 'team-2', name: '영업팀', libraries: lib('b!t2') },
@@ -100,10 +102,10 @@ test('Microsoft 365 목록은 「공간」 목록과 아이콘·글자 시작 x,
   const spaceRows = page.getByTestId('drive-space-list').getByRole('link')
   const libraryRows = page.getByTestId('drive-m365-libraries').getByRole('link')
   await expect(spaceRows).toHaveCount(2)
-  await expect(libraryRows).toHaveCount(3)
+  await expect(libraryRows).toHaveCount(4)
 
   // 아이콘·글자 시작 x
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await expectStartAligned(libraryRows.nth(i).locator('svg'), spaceRows.first().locator('svg'))
     await expectStartAligned(libraryRows.nth(i).locator('span'), spaceRows.first().locator('span'))
   }
@@ -117,7 +119,7 @@ test('Microsoft 365 목록은 「공간」 목록과 아이콘·글자 시작 x,
   const libraryHeadGap = await gap(page.getByTestId('drive-m365-header'), libraryRows.first())
   expect(Math.abs(libraryHeadGap - spaceHeadGap), `머리 간격: ${libraryHeadGap} vs ${spaceHeadGap}`).toBeLessThanOrEqual(1)
   const spaceRowGap = await gap(spaceRows.nth(0), spaceRows.nth(1))
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const rowGap = await gap(libraryRows.nth(i), libraryRows.nth(i + 1))
     expect(Math.abs(rowGap - spaceRowGap), `줄 간격: ${rowGap} vs ${spaceRowGap}`).toBeLessThanOrEqual(1)
   }

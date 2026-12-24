@@ -68,9 +68,14 @@ public class SharePointItemService {
             + (itemId == null ? "/root" : "/items/" + GraphPager.enc(itemId));
     JsonNode folderNode = graph.get(token, base + "?$select=" + SELECT, JsonNode.class);
     SharePointItem folder = toItem(folderNode);
+    // 하위 폴더는 추가 호출 없이 parentReference 의 드라이브 종류로 OneDrive 인지 안다
+    boolean oneDrive =
+        isOneDrive(folderNode.path("parentReference").path("driveType").asString(""));
     if (isRoot(folderNode)) {
-      // 루트 항목의 이름은 Graph 가 "root" 로 주므로 라이브러리(드라이브) 이름으로 바꿔 보여 준다
-      folder = folder.withName(driveName(token, driveId, folder.name()));
+      // 루트 항목의 이름은 Graph 가 "root" 로 주므로 라이브러리(드라이브) 이름으로 바꿔 보여 준다. 루트는 종류가 없을 수 있어 드라이브 메타도 본다
+      DriveMeta drive = driveMeta(token, driveId, folder.name());
+      folder = folder.withName(drive.name());
+      oneDrive = oneDrive || drive.oneDrive();
     }
     GraphPager.PagedValues page =
         GraphPager.collect(
@@ -80,7 +85,13 @@ public class SharePointItemService {
             GraphPager.MAX_ITEMS);
     List<SharePointItem> items = page.values().stream().map(SharePointItemService::toItem).toList();
     return new SharePointFolderResponse(
-        driveId, accountId, folder, path(token, driveId, folderNode), items, page.truncated());
+        driveId,
+        accountId,
+        oneDrive,
+        folder,
+        path(token, driveId, folderNode),
+        items,
+        page.truncated());
   }
 
   /** 항목 한 개의 메타와 경로. */
@@ -195,26 +206,42 @@ public class SharePointItemService {
     return e;
   }
 
+  /** 드라이브 메타에서 쓰는 값 — 루트에 보일 이름과 OneDrive 여부. */
+  private record DriveMeta(String name, boolean oneDrive) {}
+
   /**
-   * 라이브러리(드라이브) 이름 — 못 읽으면(드라이브 메타 403·404·429·5xx·네트워크 오류) fallback 을 쓴다. 이름은 꾸밈이라 이 조회 하나로 루트 목록
-   * 전체를 실패시키지 않는다(WP-2991 리뷰 후속). 401 만은 {@link SharePointTokenCall} 이 다시 시도하게 올린다.
+   * 라이브러리(드라이브) 이름과 종류 — 못 읽으면(드라이브 메타 403·404·429·5xx·네트워크 오류) fallback 이름과 OneDrive 아님을 쓴다. 꾸밈용
+   * 값이라 이 조회 하나로 루트 목록 전체를 실패시키지 않는다(WP-2991 리뷰 후속). 401 만은 {@link SharePointTokenCall} 이 다시 시도하게
+   * 올린다.
    */
-  private String driveName(String token, String driveId, String fallback) {
+  private DriveMeta driveMeta(String token, String driveId, String fallback) {
     JsonNode d;
     try {
-      d = graph.get(token, "/drives/" + GraphPager.enc(driveId) + "?$select=name", JsonNode.class);
-    } catch (GraphHttpException e) {
-      if (e.status() == 401) {
+      d =
+          graph.get(
+              token,
+              "/drives/" + GraphPager.enc(driveId) + "?$select=name,driveType",
+              JsonNode.class);
+    } catch (MailSyncException e) {
+      if (SharePointTokenCall.isUnauthorized(e)) {
         throw e;
       }
-      log.warn("SharePoint 드라이브 이름 조회 실패, 기본 이름 사용: status={}", e.status());
-      return fallback;
-    } catch (MailSyncException e) {
-      log.warn("SharePoint 드라이브 이름 조회 실패, 기본 이름 사용: cause={}", e.getClass().getSimpleName());
-      return fallback;
+      log.warn("SharePoint 드라이브 조회 실패, 기본 이름 사용: {}", SharePointTokenCall.describe(e));
+      return new DriveMeta(fallback, false);
     }
-    String name = d == null ? "" : d.path("name").asString("");
-    return name.isEmpty() ? fallback : name;
+    if (d == null) {
+      return new DriveMeta(fallback, false);
+    }
+    String name = d.path("name").asString("");
+    return new DriveMeta(
+        name.isEmpty() ? fallback : name, isOneDrive(d.path("driveType").asString("")));
+  }
+
+  /**
+   * Graph driveType 이 OneDrive 인지 — 회사·학교(business)와 개인(personal). SharePoint 는 documentLibrary.
+   */
+  private static boolean isOneDrive(String driveType) {
+    return "business".equals(driveType) || "personal".equals(driveType);
   }
 
   // ───── Graph 변환 ─────
