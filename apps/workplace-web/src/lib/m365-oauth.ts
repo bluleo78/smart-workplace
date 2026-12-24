@@ -39,17 +39,16 @@ const DUPLICATE_WINDOW_MS = 1000
  * 팝업의 연결 결과를 받는다 — notifyOpener 의 수신 쪽.
  * - postMessage(동일 출처만)·BroadcastChannel 두 경로를 모두 듣는다.
  * - 한 번의 연결이 두 경로로 와도 콜백은 한 번만 부른다(짧은 간격 안의 같은 결과는 중복으로 본다).
- * - enabled 가 false 이면 듣지 않고, 바뀌거나 언마운트되면 정리한다.
+ * - 화면에 있는 동안 늘 듣고, 언마운트되면 정리한다.
  * onResult 는 최신 값을 ref 로 읽어 구독을 다시 하지 않는다.
  */
-export function useM365OAuthResult(onResult: (result: M365OAuthResult) => void, enabled = true): void {
+export function useM365OAuthResult(onResult: (result: M365OAuthResult) => void): void {
   const handlerRef = useRef(onResult)
   useEffect(() => {
     handlerRef.current = onResult
   })
 
   useEffect(() => {
-    if (!enabled) return
     let lastAt = 0
     let lastOk: boolean | null = null
     const receive = (data: unknown) => {
@@ -78,5 +77,5 @@ export function useM365OAuthResult(onResult: (result: M365OAuthResult) => void, 
       window.removeEventListener('message', onMessage)
       channel?.close()
     }
-  }, [enabled])
+  }, [])
 }

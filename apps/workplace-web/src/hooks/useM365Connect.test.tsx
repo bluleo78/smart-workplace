@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { m365ContentPath, m365ViewerSource } from '@/api/m365Drive'
 import type { ViewerItem } from '@/components/viewer/types'
 import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 
 const downloadBlob = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/download', async (importOriginal) => ({
@@ -47,6 +48,27 @@ function startApi(status = 200) {
     }),
   )
   return seen
+}
+
+/** /start 응답을 호출 차례마다 붙들어 둔다 — release(i, status) 로 i번째 요청을 원하는 순서에 푼다. */
+function gatedStartApi() {
+  const releases: ((status: number) => void)[] = []
+  server.use(
+    http.get(START, async () => {
+      // 호출 번호는 요청이 온 때에 잡는다 — 게이트가 열린 뒤에 읽으면 두 응답의 번호가 같아진다.
+      const call = releases.length + 1
+      const status = await new Promise<number>((resolve) => releases.push(resolve))
+      if (status !== 200) return HttpResponse.json({ message: 'x' }, { status })
+      return HttpResponse.json({ authorizeUrl: `https://login.microsoftonline.com/auth?call=${call}` })
+    }),
+  )
+  const arrived = (count: number) => waitFor(() => expect(releases).toHaveLength(count))
+  // 늦은 응답은 「아무 일도 안 함」을 단언하므로, 응답이 처리될 때까지 실제로 기다린 뒤 돌아온다.
+  const release = async (index: number, status = 200) => {
+    releases[index](status)
+    await settleAbsence()
+  }
+  return { arrived, release }
 }
 
 const postResult = (data: unknown) =>
@@ -158,6 +180,158 @@ describe('useM365Connect', () => {
     popup.closed = true
     await waitFor(() => expect(result.current.phase).toBe('idle'), { timeout: 3000 })
     expect(toastError).not.toHaveBeenCalled()
+  })
+
+  /** 첫 연결 → 로그인 창 닫힘 → 같은 창으로 다시 연결(첫 /start 는 아직 응답 전). */
+  async function reconnectAfterClose() {
+    const api = gatedStartApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    popup.closed = true
+    await waitFor(() => expect(result.current.phase).toBe('idle'), { timeout: 3000 })
+    popup.closed = false
+    act(() => result.current.start())
+    await api.arrived(2)
+    return { api, popup, result }
+  }
+
+  test('앞 요청의 늦은 성공이 새 로그인 창의 주소를 덮지 않는다 (WP-3371)', async () => {
+    const { api, popup } = await reconnectAfterClose()
+    await api.release(1)
+    await waitFor(() => expect(popup.location.href).not.toBe(''))
+    popup.location.href = 'https://login.microsoftonline.com/signing-in'
+    await api.release(0)
+    expect(popup.location.href).toBe('https://login.microsoftonline.com/signing-in')
+    expect(popup.close).not.toHaveBeenCalled()
+  })
+
+  test('앞 요청의 늦은 실패가 새 연결을 끊지 않는다 (WP-3371)', async () => {
+    const { api, popup, result } = await reconnectAfterClose()
+    await api.release(0, 500)
+    expect(result.current.phase).toBe('connecting')
+    expect(toastError).not.toHaveBeenCalled()
+    expect(popup.close).not.toHaveBeenCalled()
+  })
+
+  test('로그인 창을 닫은 뒤 온 실패는 알리지 않는다 (WP-3371)', async () => {
+    const api = gatedStartApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    popup.closed = true
+    await waitFor(() => expect(result.current.phase).toBe('idle'), { timeout: 3000 })
+    await api.release(0, 500)
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  test('로그인 창을 닫자마자 온 실패는 취소로 본다 (WP-3371)', async () => {
+    const api = gatedStartApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    // 감시(600ms)가 창이 닫힌 것을 알아채기 전에 실패가 온다.
+    popup.closed = true
+    await api.release(0, 500)
+    await waitFor(() => expect(result.current.phase).toBe('idle'), { timeout: 3000 })
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  test('화면을 떠난 뒤 온 주소로는 보내지 않고 창을 닫는다 (WP-3371)', async () => {
+    const api = gatedStartApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result, unmount } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    unmount()
+    await api.release(0)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
+  })
+
+  test('결과를 받은 뒤 늦게 온 주소로는 보내지 않고 창을 닫는다 (WP-3371)', async () => {
+    const api = gatedStartApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    await postResult({ source: 'm365-oauth', ok: true })
+    await api.release(0)
+    expect(popup.close).toHaveBeenCalledTimes(1)
+    expect(popup.location.href).toBe('')
+  })
+
+  test('다시 시도가 차단되면 앞 요청의 늦은 실패를 알리지 않는다 (WP-3371)', async () => {
+    const api = gatedStartApi()
+    const open = vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await api.arrived(1)
+    open.mockReturnValue(null)
+    act(() => result.current.start())
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(result.current.phase).toBe('idle')
+    await api.release(0, 500)
+    expect(toastError).toHaveBeenCalledTimes(1)
+  })
+
+  /** 한 화면에 연결 자리가 둘 — A 에서 연결을 누른 뒤 B 에서 다시 누른다(같은 창을 돌려받는다). */
+  function twoPlaces() {
+    startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const onA = vi.fn()
+    const onB = vi.fn()
+    const a = setup({ onConnected: onA })
+    const b = setup({ onConnected: onB })
+    act(() => a.result.current.start())
+    act(() => b.result.current.start())
+    return { a, b, onA, onB }
+  }
+
+  test('다른 자리에서 다시 연결하면 실패 결과는 한 번만 알린다 (WP-3371)', async () => {
+    twoPlaces()
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(toastError).toHaveBeenCalledTimes(1)
+  })
+
+  test('다른 자리에서 다시 연결하면 성공 콜백은 나중 자리만 받는다 (WP-3371)', async () => {
+    const { a, b, onA, onB } = twoPlaces()
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(onB).toHaveBeenCalledTimes(1)
+    expect(onA).not.toHaveBeenCalled()
+    expect(a.result.current.phase).toBe('idle')
+    expect(b.result.current.phase).toBe('idle')
+  })
+
+  test('다른 자리에서 다시 연결하면 앞 자리는 조용히 풀린다 (WP-3371)', async () => {
+    const { a, b } = twoPlaces()
+    await waitFor(() => expect(a.result.current.phase).toBe('idle'), { timeout: 3000 })
+    expect(b.result.current.phase).toBe('connecting')
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  test('창을 이어받은 자리가 사라져도 앞 자리가 성공을 듣고 목록을 다시 받는다 (WP-3371)', async () => {
+    const { a, b, onA } = twoPlaces()
+    await waitFor(() => expect(a.result.current.phase).toBe('idle'), { timeout: 3000 })
+    b.unmount()
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(a.invalidate).toHaveBeenCalledWith({ queryKey: ['m365-drive'] })
+    expect(onA).not.toHaveBeenCalled()
+  })
+
+  test('연결을 기다리지 않는 자리는 실패를 알리지 않는다 (WP-3371)', async () => {
+    const { invalidate } = setup()
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(toastError).not.toHaveBeenCalled()
+    expect(invalidate).not.toHaveBeenCalled()
   })
 })
 
