@@ -5,8 +5,8 @@ import { toast } from 'sonner';
 
 import { exportAuditLogs } from '@/api/auditLogs';
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
+import { SettingsLoadMoreFooter } from '@/components/layout/SettingsLoadMoreFooter';
 import { SettingsPage } from '@/components/layout/SettingsPage';
-import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
 import { ResultStatus } from '@/components/ResultStatus';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { SearchInput } from '@/components/ui/search-input';
 import {
   Table,
@@ -274,7 +273,6 @@ export default function AuditLogListPage() {
   // 참조를 안정화해 상세 다이얼로그 여닫기 같은 무관한 렌더에서 목록을 다시 만들지 않는다(WP-2888).
   const logs = useMemo(() => flattenUniquePages(data?.pages, (log) => log.id), [data?.pages]);
   const totalElements = data?.pages[0]?.totalElements;
-  const scrollRoot = useSettingsScrollRoot();
 
   // 결과 공지(WP-2613, WP-1943 관례) — 검색·필터로 목록이 바뀌어도 스크린리더는 화면 변화를 알 수 없어 건수를 live region 으로 알린다.
   // 조건 키는 쿼리에 실제로 넘기는 값 전부(디바운스된 검색어 포함) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
@@ -514,7 +512,7 @@ export default function AuditLogListPage() {
         </Table>
       </div>
 
-      <LoadMoreFooter query={logsQuery} root={scrollRoot} data-testid="audit-log-load-more" />
+      <SettingsLoadMoreFooter query={logsQuery} data-testid="audit-log-load-more" />
 
       {/* 감사 로그 상세 보기 다이얼로그 */}
       <AuditLogDetailDialog

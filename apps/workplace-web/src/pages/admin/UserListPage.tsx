@@ -2,11 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
+import { SettingsLoadMoreFooter } from '@/components/layout/SettingsLoadMoreFooter';
 import { SettingsPage } from '@/components/layout/SettingsPage';
-import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
 import { ResultStatus } from '@/components/ResultStatus';
 import { Button } from '@/components/ui/button';
-import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { SearchInput } from '@/components/ui/search-input';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
@@ -102,7 +101,6 @@ export default function UserListPage() {
   // 표(memo)와 창 렌더링 훅이 같은 배열을 받게 고정한다(WP-3292).
   const users = useMemo(() => flattenUniquePages(data?.pages, (u) => u.id), [data?.pages]);
   const totalElements = data?.pages[0]?.totalElements;
-  const scrollRoot = useSettingsScrollRoot();
 
   // 결과 공지(WP-2613, WP-1943 관례) — 검색으로 목록이 바뀌어도 스크린리더는 변화를 알 수 없어 인원을 live region 으로 알린다.
   // 조건 키는 쿼리에 넘기는 값(디바운스된 검색어·kind·역할) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
@@ -174,7 +172,7 @@ export default function UserListPage() {
 
       <UserListTable users={users} totalElements={totalElements} resetKey={resultKey} placeholder={placeholder} />
 
-      <LoadMoreFooter query={membersQuery} root={scrollRoot} data-testid="user-list-load-more" />
+      <SettingsLoadMoreFooter query={membersQuery} data-testid="user-list-load-more" />
     </SettingsPage>
   );
 }
