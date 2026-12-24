@@ -2,6 +2,8 @@
 // 통합 검색(WP-1353, 앞서 WP-1324)의 순수 판정 — 일치 강조 조각·「/」 단축키·위아래 이동.
 import { describe, expect, it } from 'vitest'
 
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+
 import {
   allHasListbox,
   emptyResultText,
@@ -117,6 +119,7 @@ describe('searchResultAnnouncement', () => {
     count: 0,
     more: false,
     failed: false,
+    paused: false,
     term: '회차',
   }
 
@@ -139,6 +142,13 @@ describe('searchResultAnnouncement', () => {
   it('실패하고 건수가 0이면 불러오지 못했다고 알린다, 건수가 있으면 건수를 우선한다', () => {
     expect(searchResultAnnouncement({ ...base, count: 0, failed: true })).toBe('검색 결과를 불러오지 못했습니다')
     expect(searchResultAnnouncement({ ...base, count: 4, failed: true })).toBe('작업 결과 4건')
+  })
+
+  it('끊겨 멈춘 묶음이 있으면 「없음」·실패 대신 끊김을 알리고, 받은 건수가 있으면 함께 읽는다(WP-3473)', () => {
+    const all = { ...base, tabLabel: '전체', isAll: true, paused: true }
+    expect(searchResultAnnouncement(all)).toBe(LIST_PAUSED_LABEL)
+    expect(searchResultAnnouncement({ ...all, failed: true })).toBe(LIST_PAUSED_LABEL)
+    expect(searchResultAnnouncement({ ...all, count: 3 })).toBe(`전체 결과 3건. ${LIST_PAUSED_LABEL}`)
   })
 
   it('결과가 없으면 전체 탭과 종류 탭 문구가 다르다', () => {

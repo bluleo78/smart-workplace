@@ -15,13 +15,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { FOCUSABLE } from '@/hooks/useDialogFocusRestore';
 import { type LoadMoreQuery, useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
 import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL, useNextPageRequest } from '@/hooks/useNextPageRequest';
-import { failedWithoutData, pausedWithoutData } from '@/lib/queryFailure';
+import { failedWithoutData, pausedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure';
 
 /** 본문이 읽는 무한 쿼리 상태 — 두 기록 쿼리(개인·공용)가 모두 만족한다. */
 type ChangeLogQuery = LoadMoreQuery &
   Pick<
     UseInfiniteQueryResult<InfiniteData<unknown>, Error>,
-    'data' | 'isPending' | 'isPaused' | 'fetchStatus' | 'isFetching' | 'isFetchingNextPage' | 'errorUpdateCount' | 'isPlaceholderData'
+    'data' | 'isError' | 'isPending' | 'isPaused' | 'fetchStatus' | 'isFetching' | 'isFetchingNextPage' | 'errorUpdateCount' | 'isPlaceholderData'
   > & { refetch: () => unknown };
 
 export function InfiniteChangeLogBody({
@@ -59,6 +59,8 @@ export function InfiniteChangeLogBody({
   const firstFailed = failedWithoutData(query);
   // 첫 묶음 요청이 연결 끊김으로 멈춤 — 실패 뒤 다시 시도든 첫 진입이든 같은 안내로 알린다(WP-3401).
   const firstPaused = pausedWithoutData(query);
+  // 끊겨 멈춘 뒤 다시 받는 중에도 참 — 그동안 끊김 안내·단추·초점을 남긴다(WP-3473). 실패로 끝나면 실패 안내가 이어받는다.
+  const interrupted = useInterruptedWithoutData(query, testIdPrefix);
   const showEmpty = empty != null && query.data != null && entries.length === 0;
   // 다음 묶음 다시 시도를 누른 때 받아 둔 기록 수 — 성공하면 그 자리(새로 이어 붙은 첫 기록)로 초점을 보낸다.
   const loadedAtRetry = useRef(0);
@@ -84,20 +86,21 @@ export function InfiniteChangeLogBody({
         <MemoryChangeLog entries={entries} onUndo={onUndo} isUndoing={isUndoing} testId={`${testIdPrefix}-log`} />
       )}
       <div ref={sentinel} data-testid={`${testIdPrefix}-sentinel`} aria-hidden className="h-px" />
-      {/* 첫 묶음 실패가 먼저 — 실패 뒤 다시 시도 중이면 스켈레톤 대신 안내를 남긴다. 첫 진입 로딩은 실패 전이라 스켈레톤을 본다 */}
-      {!firstFailed && !firstPaused && !query.data && (query.isPending || query.isFetching) && <ChangeLogSkeleton testId={`${testIdPrefix}-loading`} />}
+      {/* 첫 묶음 실패·끊김이 먼저 — 실패나 끊김 뒤 다시 받는 중이면 스켈레톤 대신 안내를 남긴다. 첫 진입 로딩은 실패 전이라 스켈레톤을 본다 */}
+      {!firstFailed && !interrupted && !query.data && (query.isPending || query.isFetching) && <ChangeLogSkeleton testId={`${testIdPrefix}-loading`} />}
       {/* 다음 묶음 실패 뒤 다시 받는 중에는 아래 안내가 잠긴 단추로 진행을 알린다 — 「불러오는 중…」을 겹쳐 보이지 않는다 */}
       {/* 연결이 끊겨 멈췄으면 같은 자리에서 끊김을 알린다(WP-3401) */}
       {(paused || query.isFetchingNextPage) && !query.isFetchNextPageError && (
         <p className="py-2 text-center text-xs text-muted-foreground">{paused ? NEXT_PAGE_PAUSED_LABEL : '불러오는 중…'}</p>
       )}
       {/* 터치 기기(바텀시트)에서는 다음 묶음 안내와 같게 다시 시도를 44px 로 둔다 */}
-      {(firstFailed || firstPaused) && (
+      {(firstFailed || interrupted) && (
         <LoadErrorState
           variant="inline"
-          title={firstPaused ? LIST_PAUSED_LABEL : '기록을 불러오지 못했습니다'}
+          title={interrupted ? LIST_PAUSED_LABEL : '기록을 불러오지 못했습니다'}
           queries={[query]}
           paused={firstPaused}
+          muted={interrupted}
           retryClassName="pointer-coarse:h-11"
           testId={`${testIdPrefix}-error`}
         />

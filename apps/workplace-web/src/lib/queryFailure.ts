@@ -27,6 +27,27 @@ export function pausedWithoutData(q: Omit<QueryFailureState, 'errorUpdateCount'>
   return lacksData(q) && q.fetchStatus === 'paused'
 }
 
+/**
+ * 끊겨 멈춘 적이 있고 아직 (이 키의) 데이터가 없다(WP-3473) — 다시 연결돼 받는 중(pending)에도 참이라,
+ * 끊김 안내와 그 단추·초점을 뼈대로 바꾸지 않고 남긴다. 데이터가 오거나 실패(isError)하거나 key(보고 있는 대상)가
+ * 바뀌면 거짓이고 기억을 지운다. 실제로 멈춰 있는지(status 안내·단추 잠금)는 {@link pausedWithoutData} 로 본다.
+ */
+export function useInterruptedWithoutData(
+  q: Omit<QueryFailureState, 'errorUpdateCount'> & { fetchStatus: FetchStatus; isError: boolean },
+  key: unknown,
+): boolean {
+  const [held, setHeld] = useState<{ key: unknown } | null>(null)
+  const paused = pausedWithoutData(q)
+  const interrupted = paused || (held !== null && held.key === key && lacksData(q) && !q.isError)
+  // 렌더 중 보정 — 이미 맞는 값이면 다시 쓰지 않아 렌더가 되풀이되지 않는다.
+  if (paused) {
+    if (held === null || held.key !== key) setHeld({ key })
+  } else if (!interrupted && held !== null) {
+    setHeld(null)
+  }
+  return interrupted
+}
+
 /** 이 키의 데이터가 아직 없다 — 이전 키 데이터를 보이는 중(placeholderData)도 없는 것으로 본다. */
 function lacksData(q: Pick<QueryFailureState, 'data' | 'isPlaceholderData'>): boolean {
   return q.data === undefined || q.isPlaceholderData === true

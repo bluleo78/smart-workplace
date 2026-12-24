@@ -233,6 +233,8 @@ function PaletteBody({
     count,
     more: !isAll && !!kind.hasNextPage,
     failed: isAll ? groups.some((g) => g.isError) : kind.isError,
+    // 「전체」 탭의 멈춘 묶음은 여기서 읽는다(WP-3473). 종류 탭의 멈춤은 결과 목록이 알린다.
+    paused: isAll && groups.some(kindIsPaused),
     term,
   })
   // 결과 컴포넌트가 role=listbox 를 실제로 그리는 조건과 같은 판정을 쓴다(전체: 로딩·묶음 실패도 그림, 종류: 줄이 있을 때만) —
@@ -332,6 +334,9 @@ function PaletteBody({
       }
     }
   }
+
+  // 다시 시도 단추가 사라지면 초점은 입력칸으로(WP-3473). 휴대폰은 입력칸에 초점을 주면 키보드가 올라와 받은 결과를 가린다.
+  const retryReturnFocus = mobile ? undefined : inputRef
 
   /** 결과 줄 하나 — 보이는 줄 전체에서의 인덱스로 활성·id 를 정한다. */
   const rowFor = (hit: SearchHit, compact?: boolean) => {
@@ -433,7 +438,7 @@ function PaletteBody({
             }}
           />
         ) : tab === 'all' ? (
-          <SearchAllResults listboxId={listboxId} order={order} groups={groups} term={term} rowFor={rowFor} onOpenTab={changeTab} />
+          <SearchAllResults listboxId={listboxId} order={order} groups={groups} term={term} rowFor={rowFor} onOpenTab={changeTab} returnFocus={retryReturnFocus} />
         ) : (
           <SearchKindResults
             // 탭·검색어가 바뀌면 새 목록 — 스크롤 자리와 live region 을 새로 시작한다.
@@ -448,6 +453,7 @@ function PaletteBody({
             hits={visible}
             rowFor={rowFor}
             onGoAll={() => changeTab('all')}
+            returnFocus={retryReturnFocus}
           />
         )}
         {showResults && canAskAi && (

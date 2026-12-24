@@ -1351,3 +1351,185 @@ test('낡은 탭으로 돌아와 다시 받는 중에 끝에 닿아도, 다시 �
   expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
   expect(next).toBe(1)
 })
+
+/** 그 안내의 「다시 시도」 단추. */
+const retryButton = (testId: string) => within(screen.getByTestId(testId)).getByRole('button', { name: '다시 시도' })
+
+/** 첫 요청은 500, 그 뒤 요청은 release() 까지 붙잡았다가 노트 1건을 준다. calls() 는 받은 요청 수. */
+function failThenHeldWiki() {
+  let calls = 0
+  const { promise, release } = gate()
+  const handler = http.get(`${API}/wiki/search`, async () => {
+    calls += 1
+    if (calls === 1) return new HttpResponse(null, { status: 500 })
+    await promise
+    return HttpResponse.json([wikiRow(1)])
+  })
+  return { handler, release, calls: () => calls }
+}
+
+/** 다시 받는 동안 — 같은 단추와 초점이 남고 뼈대로 바뀌지 않으며, 더 눌러도 요청이 늘지 않는다. */
+async function expectRetryKept(testId: string, retry: HTMLElement) {
+  await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+  expect(retryButton(testId)).toBe(retry)
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(retry).toHaveFocus()
+  expect(screen.queryByTestId('global-search-loading')).toBeNull()
+}
+
+test('끊긴 채 「전체」 탭에서 찾으면 묶음마다 끊김을 알리고 「맞는 것이 없습니다」라고 읽지 않는다(WP-3473)', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptyApis()] })
+  const input = await openPalette(user)
+  goOffline()
+  fireEvent.change(input, { target: { value: '배포' } })
+
+  await waitFor(() => expect(screen.getByTestId('global-search-status')).toHaveTextContent(LIST_PAUSED_LABEL))
+  for (const { id } of SEARCH_TABS.filter((tab) => tab.id !== 'all')) {
+    const notice = screen.getByTestId(`global-search-retry-${id}`)
+    expect(notice).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(notice).toHaveClass('text-muted-foreground')
+  }
+  expect(screen.queryByTestId('global-search-loading')).toBeNull()
+  expect(screen.queryByText(/맞는 것이 없습니다/)).toBeNull()
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId(/^global-search-retry-/)).toBeNull())
+})
+
+test('실패한 묶음을 끊긴 채 다시 시도해도 같은 단추와 초점이 남고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
+  const wiki = failThenHeldWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wiki.handler, ...emptyApis()] })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '배포' } })
+  await screen.findByTestId('global-search-retry-wiki')
+  const retry = retryButton('global-search-retry-wiki')
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(screen.getByTestId('global-search-retry-wiki')).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(retryButton('global-search-retry-wiki')).toBe(retry)
+  expect(retry).toHaveFocus()
+
+  goOnline()
+  await expectRetryKept('global-search-retry-wiki', retry)
+  // 받는 동안에도 끊김 문구와 흐린 색 그대로 — 오류색으로 바뀌거나 alert 로 다시 읽히지 않는다.
+  const notice = screen.getByTestId('global-search-retry-wiki')
+  expect(notice).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(notice).toHaveClass('text-muted-foreground')
+  expect(screen.queryByRole('alert')).toBeNull()
+  await user.click(retry)
+  expect(wiki.calls()).toBe(2)
+
+  wiki.release()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  await waitFor(() => expect(input).toHaveFocus())
+})
+
+test('일부 묶음만 멈추면 받은 결과와 끊김을 함께 알린다(WP-3473)', async () => {
+  const wiki = failThenHeldWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [issueHandler(), wiki.handler, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-retry-wiki')
+  await screen.findByTestId('global-search-hit-issues:issue:1')
+
+  goOffline()
+  await user.click(retryButton('global-search-retry-wiki'))
+  await waitFor(() =>
+    expect(screen.getByTestId('global-search-status').textContent).toBe(`전체 결과 1건. ${LIST_PAUSED_LABEL}`),
+  )
+  expect(screen.getByTestId('global-search-hit-issues:issue:1')).toBeInTheDocument()
+})
+
+test('종류 탭의 첫 결과를 실패 뒤 다시 받는 동안 같은 단추와 초점이 남고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
+  const wiki = failThenHeldWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '배포' } })
+  await screen.findByTestId('global-search-error')
+  const retry = retryButton('global-search-error')
+
+  await user.click(retry)
+  await expectRetryKept('global-search-error', retry)
+  expect(screen.getByTestId('global-search-error')).toHaveTextContent('불러오지 못했습니다')
+
+  wiki.release()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  await waitFor(() => expect(input).toHaveFocus())
+})
+
+test('종류 탭의 첫 결과를 끊겼다 다시 받는 동안 같은 단추와 초점이 남고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
+  const { promise, release } = gate()
+  const wiki = http.get(`${API}/wiki/search`, async () => {
+    await promise
+    return HttpResponse.json([wikiRow(1)])
+  })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const input = await openPalette(user)
+  goOffline()
+  fireEvent.change(input, { target: { value: '배포' } })
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+  const retry = retryButton('global-search-error')
+  act(() => retry.focus())
+
+  goOnline()
+  await expectRetryKept('global-search-error', retry)
+  const notice = screen.getByTestId('global-search-error')
+  expect(notice).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(notice).toHaveClass('text-muted-foreground')
+  // 실제로 멈춘 것은 아니므로 읽기 도구 안내(status)는 비운다.
+  expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(false)
+
+  release()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  await waitFor(() => expect(input).toHaveFocus())
+})
+
+test('종류 탭의 다음 쪽을 다시 받는 동안 단추를 잠그고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
+  const io = controlIntersection()
+  const { promise, release } = gate()
+  let next = 0
+  const wiki = http.get(`${API}/wiki/search`, async ({ request }) => {
+    if (new URL(request.url).searchParams.get('offset') !== '20') {
+      return HttpResponse.json(Array.from({ length: 20 }, (_, i) => wikiRow(i + 1)))
+    }
+    next += 1
+    if (next === 1) return new HttpResponse(null, { status: 500 })
+    await promise
+    return HttpResponse.json([wikiRow(21)])
+  })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await reachEnd(io, 'global-search-scroll')
+  await screen.findByTestId('global-search-error')
+  const retry = retryButton('global-search-error')
+
+  await user.click(retry)
+  await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+  await user.click(retry)
+  expect(retry).toHaveFocus()
+  expect(next).toBe(2)
+
+  release()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  await waitFor(() => expect(input).toHaveFocus())
+})
+
+test('받는 동안 다른 곳으로 옮긴 초점은 빼앗지 않는다(WP-3473)', async () => {
+  const wiki = failThenHeldWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-error')
+  const retry = retryButton('global-search-error')
+  await user.click(retry)
+  await expectRetryKept('global-search-error', retry)
+
+  const elsewhere = screen.getByTestId('global-search-tab-wiki')
+  act(() => elsewhere.focus())
+  wiki.release()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  await settleAbsence()
+  expect(elsewhere).toHaveFocus()
+})
