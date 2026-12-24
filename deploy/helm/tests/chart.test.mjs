@@ -683,7 +683,7 @@ test('stt 를 켜고 images.stt 가 없으면 렌더가 실패한다 (WP-3443)',
   assert.match(r.err, /images\.stt\.repository 값이 필요합니다/);
 });
 
-test('api 의 음성 변환 주소 — http·빈 값·stt 켬이면 클러스터 안 stt, 직접 준 값이 이기고, 꺼져 있으면 그대로 빈 값이다 (WP-3443)', () => {
+test('api 의 음성 변환 주소 — http·빈 값·stt 켬이면 클러스터 안 stt, 직접 준 값이 이긴다 (WP-3443)', () => {
   const url = (r) => {
     assert.ok(r.ok, r.err);
     return docs(r.out).get('Deployment/api').match(/- name: WIKI_STT_BASE_URL\n\s+value: "([^"]*)"/)[1];
@@ -691,8 +691,25 @@ test('api 의 음성 변환 주소 — http·빈 값·stt 켬이면 클러스터
   const http = ['--set', 'api.wikiStt.type=http'];
   assert.equal(url(renderStt(...http)), 'http://stt:7100');
   assert.equal(url(renderStt(...http, '--set', 'api.wikiStt.baseUrl=https://stt.example.com')), 'https://stt.example.com');
-  assert.equal(url(renderDefault(...http)), '');
+  // api(SpeechEngineConfig.normalizeType)처럼 앞뒤 공백·대소문자를 무시한다.
+  assert.equal(url(renderStt('--set-string', 'api.wikiStt.type= HTTP ')), 'http://stt:7100');
+  assert.equal(url(renderDefault(...http, '--set', 'api.wikiStt.baseUrl=https://stt.example.com')), 'https://stt.example.com');
+  // http 가 아니면 주소가 없어도 된다.
   assert.equal(url(STT_ON), '');
+  assert.equal(url(renderDefault()), '');
+});
+
+test('api.wikiStt.type 이 http 인데 주소가 비고 stt 도 꺼져 있으면 까닭을 적어 렌더가 실패한다 (WP-3443)', () => {
+  // 그대로 렌더하면 api 가 빈 주소를 거절해 새 파드가 뜨지 않는다 — stt 만 끄는 실수를 배포 전에 잡는다.
+  for (const args of [
+    ['--set', 'api.wikiStt.type=http'],
+    ['--set-string', 'api.wikiStt.type= HTTP '],
+    ['--set', 'api.wikiStt.type=http', '--set-string', 'api.wikiStt.baseUrl=  '],
+  ]) {
+    const r = renderDefault(...args);
+    assert.equal(r.ok, false, args.join(' '));
+    assert.match(r.err, /api\.wikiStt\.baseUrl 이 비었고 stt\.enabled 도 false 입니다/);
+  }
 });
 
 test('stt 의 노드 고르기 값은 pod spec 에 들어가고 기본값에서는 키가 없다 (WP-3443)', () => {

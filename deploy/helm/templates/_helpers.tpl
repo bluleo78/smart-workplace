@@ -171,11 +171,16 @@ CPU 제한은 8·"8"·2.5·"7500m" 모양을 받는다.
 {{/*
 api 가 부를 음성 변환 서버 주소(WP-3443). 직접 준 api.wikiStt.baseUrl 이 이기고,
 비었는데 type=http 이고 차트의 stt 를 켰으면 클러스터 안 서비스를 가리킨다.
+stt 도 꺼져 있으면 렌더를 실패시킨다 — api 가 빈 주소를 거절해(SpeechEngineConfig.requireSafeUrl) 새 파드가 뜨지 않으므로 배포 전에 알린다.
+type 은 api(SpeechEngineConfig.normalizeType)와 같게 앞뒤 공백·대소문자를 무시하고 비교한다.
 */}}
 {{- define "swp.sttBaseUrl" -}}
-{{- if and (not .Values.api.wikiStt.baseUrl) (eq (toString .Values.api.wikiStt.type) "http") .Values.stt.enabled -}}
-http://stt:7100
-{{- else -}}
-{{- .Values.api.wikiStt.baseUrl -}}
+{{- $url := .Values.api.wikiStt.baseUrl | default "" | toString | trim -}}
+{{- if and (not $url) (eq (.Values.api.wikiStt.type | toString | trim | lower) "http") -}}
+{{- if not .Values.stt.enabled -}}
+{{- fail "api.wikiStt.type 이 http 인데 api.wikiStt.baseUrl 이 비었고 stt.enabled 도 false 입니다 — 음성 변환을 끄려면 api.wikiStt.type 도 none 으로, 쓰려면 stt.enabled 를 켜거나 baseUrl 을 적어 주세요" -}}
 {{- end -}}
+{{- $url = "http://stt:7100" -}}
+{{- end -}}
+{{- $url -}}
 {{- end -}}
