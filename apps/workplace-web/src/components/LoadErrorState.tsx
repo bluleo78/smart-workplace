@@ -12,6 +12,7 @@
 // 기다리기만 하면 내용이 이미 있는 화면은 초점이 body 에 남고, 머리말 단추에 두고 끝내면 새 안내가 떠도 거기 남는다 — 두고 나서 지켜보는 것이 둘을 함께 푼다(WP-2587).
 // 다시 부르는 렌더가 있었어도 안내 자리 뒤 요소를 못 고르면 같은 지켜보기로 넘긴다(WP-2870).
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
+// paused 는 inline 에서 다시 부르기가 연결 끊김으로 멈춘 상태(WP-3401) — 제목을 흐리게 하고 단추는 남긴 채 누름만 무시한다(진행 표시 없음).
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
@@ -60,6 +61,7 @@ export function LoadErrorState({
   className,
   retryClassName,
   focusAfterRetry,
+  paused = false,
   testId,
   titleAs: Title = 'p',
 }: {
@@ -90,6 +92,8 @@ export function LoadErrorState({
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
    */
   focusAfterRetry?: () => HTMLElement | null
+  /** inline 용. 다시 부르기가 연결 끊김으로 멈춤(WP-3401) — 제목(title)은 부르는 쪽이 끊김 문구로 준다. 다시 연결되면 스스로 이어 받는다. */
+  paused?: boolean
   testId: string
   /**
    * block 제목 태그 — 기본 p. 화면에 다른 제목이 없는 전체 화면 실패 안내(프로젝트 불러오기 실패 등)는 'h1' 로 대표 제목을 준다(WP-3049).
@@ -285,12 +289,12 @@ export function LoadErrorState({
       variant="outline"
       size="sm"
       onClick={() => {
-        if (retrying) return
+        if (retrying || paused) return
         // 호출처가 곧바로 안내를 떼어도 성공으로 사라진 것을 알아보게 누름을 기억한다(WP-2580)
         retriedRef.current = true
         onRetry()
       }}
-      aria-disabled={retrying || undefined}
+      aria-disabled={retrying || paused || undefined}
       aria-busy={retrying || undefined}
       className={cn(retryClassName, retrying && ['cursor-progress', BUSY_OUTLINE_CLASS])}
       data-testid={`${testId}-retry`}
@@ -333,7 +337,7 @@ export function LoadErrorState({
   if (variant === 'inline') {
     return (
       <div role="alert" className={cn('flex flex-col items-center gap-2 px-3 py-4 text-center', className)} data-testid={testId}>
-        <p className="text-sm text-destructive">{title}</p>
+        <p className={cn('text-sm', paused ? 'text-muted-foreground' : 'text-destructive')}>{title}</p>
         {serverMessage && <p className="text-xs text-muted-foreground">{serverMessage}</p>}
         {action}
         {retry}

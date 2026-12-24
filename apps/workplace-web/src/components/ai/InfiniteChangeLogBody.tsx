@@ -3,22 +3,25 @@
 // 다시 시도하는 동안에도 스켈레톤으로 바꾸지 않고 안내·초점을 그대로 둔다(WP-1820, lib/queryFailure),
 // 다음 묶음이 실패하면 받은 목록은 그대로 두고 그 아래에 같은 공용 안내(그 묶음만 다시 받기)를 보인다 — 다시 받는 동안에도
 // 안내·초점을 두고 단추를 잠근다(WP-1820 리뷰 후속). 토스트는 띄우지 않는다(자리에서 알린다).
+// 연결이 끊겨 다음 묶음 요청이 멈추면 다 본 목록처럼 보이지 않게 알린다(WP-3401, 판정은 useNextPageRequest).
 import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query';
 import { type ReactNode, useRef } from 'react';
 
 import { MemoryChangeLog } from '@/components/ai/MemoryChangeLog';
 import type { MemoryChangeLogEntry } from '@/components/ai/memoryChangeLogEntry';
 import { LoadErrorState } from '@/components/LoadErrorState';
+import { LiveStatus } from '@/components/ui/live-status';
 import { Skeleton } from '@/components/ui/skeleton';
 import { FOCUSABLE } from '@/hooks/useDialogFocusRestore';
 import { type LoadMoreQuery, useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
+import { NEXT_PAGE_PAUSED_LABEL, useNextPageRequest } from '@/hooks/useNextPageRequest';
 import { failedWithoutData } from '@/lib/queryFailure';
 
 /** 본문이 읽는 무한 쿼리 상태 — 두 기록 쿼리(개인·공용)가 모두 만족한다. */
 type ChangeLogQuery = LoadMoreQuery &
   Pick<
     UseInfiniteQueryResult<InfiniteData<unknown>, Error>,
-    'data' | 'isPending' | 'isFetching' | 'isFetchingNextPage' | 'errorUpdateCount' | 'isPlaceholderData'
+    'data' | 'isPending' | 'isPaused' | 'isFetching' | 'isFetchingNextPage' | 'errorUpdateCount' | 'isPlaceholderData'
   > & { refetch: () => unknown };
 
 export function InfiniteChangeLogBody({
@@ -41,7 +44,17 @@ export function InfiniteChangeLogBody({
   /** 다 받았는데 기록이 없을 때 목록 대신 보일 안내(생략하면 빈 목록 그대로). */
   empty?: ReactNode;
 }) {
-  const sentinel = useLoadMoreSentinel(query, scrollRoot);
+  const { paused, requestNextPage } = useNextPageRequest(query);
+  // 펼치지 않고 필요한 값만 넘긴다(LoadMoreFooter 와 같은 까닭).
+  const sentinel = useLoadMoreSentinel(
+    {
+      hasNextPage: query.hasNextPage,
+      isFetching: query.isFetching,
+      isFetchNextPageError: query.isFetchNextPageError,
+      fetchNextPage: requestNextPage,
+    },
+    scrollRoot,
+  );
   // 첫 묶음 실패 판정 — 다시 부르는 중(pending)에도 참이라 안내가 사라지지 않는다.
   const firstFailed = failedWithoutData(query);
   const showEmpty = empty != null && query.data != null && entries.length === 0;
@@ -58,6 +71,11 @@ export function InfiniteChangeLogBody({
   };
   return (
     <>
+      {/* 연결 끊김 안내를 읽기 도구에 알린다(WP-3401). 맨 앞에 둔다 — 기록 목록과 sentinel 은 이웃해야 한다(firstNewEntryControl). */}
+      <LiveStatus>
+        {/* 다음 묶음 실패 안내(alert)가 떠 있으면 그 제목이 읽히므로 비운다 — 두 번 읽히지 않게(WP-3401) */}
+        {paused && !query.isFetchNextPageError ? NEXT_PAGE_PAUSED_LABEL : ''}
+      </LiveStatus>
       {showEmpty ? (
         empty
       ) : (
@@ -67,8 +85,9 @@ export function InfiniteChangeLogBody({
       {/* 첫 묶음 실패가 먼저 — 실패 뒤 다시 시도 중이면 스켈레톤 대신 안내를 남긴다. 첫 진입 로딩은 실패 전이라 스켈레톤을 본다 */}
       {!firstFailed && !query.data && (query.isPending || query.isFetching) && <ChangeLogSkeleton testId={`${testIdPrefix}-loading`} />}
       {/* 다음 묶음 실패 뒤 다시 받는 중에는 아래 안내가 잠긴 단추로 진행을 알린다 — 「불러오는 중…」을 겹쳐 보이지 않는다 */}
-      {query.isFetchingNextPage && !query.isFetchNextPageError && (
-        <p className="py-2 text-center text-xs text-muted-foreground">불러오는 중…</p>
+      {/* 연결이 끊겨 멈췄으면 같은 자리에서 끊김을 알린다(WP-3401) */}
+      {(paused || query.isFetchingNextPage) && !query.isFetchNextPageError && (
+        <p className="py-2 text-center text-xs text-muted-foreground">{paused ? NEXT_PAGE_PAUSED_LABEL : '불러오는 중…'}</p>
       )}
       {/* 터치 기기(바텀시트)에서는 다음 묶음 안내와 같게 다시 시도를 44px 로 둔다 */}
       {firstFailed && (
@@ -80,16 +99,18 @@ export function InfiniteChangeLogBody({
           testId={`${testIdPrefix}-error`}
         />
       )}
-      {/* 다음 묶음 실패 — 받은 목록은 두고 그 묶음만 다시 받는다(onRetry). 다시 받는 동안 단추를 잠근다(retrying) */}
+      {/* 다음 묶음 실패 — 받은 목록은 두고 그 묶음만 다시 받는다(onRetry). 다시 받는 동안 단추를 잠근다(retrying).
+          다시 받기가 끊겨 멈추면 제목이 흐린 글자로 끊김을 말하고, 같은 단추는 남되 누름을 무시한다(paused, WP-3401). */}
       {query.isFetchNextPageError && (
         <LoadErrorState
           variant="inline"
-          title="다음 기록을 불러오지 못했습니다"
+          title={paused ? NEXT_PAGE_PAUSED_LABEL : '다음 기록을 불러오지 못했습니다'}
           onRetry={() => {
             loadedAtRetry.current = entries.length;
-            void query.fetchNextPage();
+            void requestNextPage({ cancelRefetch: false });
           }}
           retrying={query.isFetchingNextPage}
+          paused={paused}
           retryClassName="pointer-coarse:h-11"
           focusAfterRetry={firstNewEntryControl}
           testId={`${testIdPrefix}-error`}

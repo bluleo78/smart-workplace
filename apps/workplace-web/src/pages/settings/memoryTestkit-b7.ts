@@ -296,6 +296,7 @@ export function sharedMemoryApi(opts: {
   let nextId = 1000
   let failure: { status: number; code: string; message: string } | null = null
   let failChangeList: Promise<void> | null | 'off' = 'off'
+  let failList = false
   const calls: Call[] = []
   const takeFailure = () => {
     const f = failure
@@ -332,6 +333,7 @@ export function sharedMemoryApi(opts: {
     }),
     http.get(`${API}/shared-ai-memories`, async ({ request }) => {
       const url = (await record(calls, request)).url
+      if (failList) return HttpResponse.json({ code: 'INTERNAL', message: '오류' }, { status: 500 })
       const all = items[paramOfUrl(url)] ?? []
       const space = opts.spaces.find((s) => paramOf(s) === paramOfUrl(url))
       const q = url.searchParams.get('q')
@@ -389,5 +391,7 @@ export function sharedMemoryApi(opts: {
     failNext: (status: number, code: string, message = '오류') => void (failure = { status, code, message }),
     /** 기록 목록 GET 을 500 으로 돌려준다(hold 를 주면 그동안 붙든다). null 이면 정상으로 돌아온다. */
     failChangeLists: (hold: Promise<void> | null | 'off') => void (failChangeList = hold),
+    /** 켜져 있는 동안 메모리 목록 GET 을 500 으로 돌려준다 — 다음 묶음 실패를 만든다(WP-3401). */
+    failLists: (on: boolean) => void (failList = on),
   }
 }

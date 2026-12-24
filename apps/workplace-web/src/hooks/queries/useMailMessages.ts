@@ -1,8 +1,8 @@
 // 받은편지함/보낸편지함 목록·상세 조회 + 동기화·발송 mutation.
 
-import { hashKey, type InfiniteData, infiniteQueryOptions, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, type InfiniteData, infiniteQueryOptions, onlineManager, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { cancelMailSend, coachDraft, fetchMailAttachmentDataUri, fetchOlderMail, generateIssueDraft, generateMailSummary, generateReplyDraft, getLinkedIssue, getMailSummary, getMessage, getSyncStatus, getUnreadCounts, getUnreadSummary, listMailFolders, listMessages, type MailViewScope, markAllRead, markMessageRead, markMessageUnread, promoteMailToIssue, respondToInvite, sendMail, setMessageFlagged, syncMailbox, syncMailFolder } from '../../api/mailMessages';
@@ -138,20 +138,26 @@ export async function trimLeftMailList(qc: QueryClient, queryKey: readonly unkno
   if (isInvalidated) await qc.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
 }
 
+type OlderMailRequest = { accountId: number; folder: MailFolder };
+type OlderMailHeld = { variables: OlderMailRequest; resolve: (result: Promise<MailOlderResult>) => void };
+
 /**
  * WP-965 받은편지함·보낸편지함 이전 메일 더 가져오기 — 목록을 끝까지 내려 로컬이 바닥났을 때 부른다.
  * 새로 넣은 메일이 있으면 그 계정 목록을 다시 받은 뒤에 끝난다 — 끝난 직후 목록 끝이 아직 보여도 옛 목록으로 한 번 더 부르지 않게.
  * 같은 폴더를 이미 가져오는 중이거나 아직 가져올 수 없으면(running — 첫 동기화 전 등) 바로 결과를 돌려준다 — 다시 묻는 때는 화면이 정한다(WP-1878).
  * 실패는 화면이 목록 끝에 「다시 시도」로 보인다(토스트 없음).
+ * WP-3401 연결이 끊긴 동안의 요청은 보내지 않고 이 훅이 하나만 들고 있다가 연결되면 보낸다(isPaused). TanStack 에 멈춘 mutation 으로
+ * 맡기지 않는다 — QueryClient 는 멈춘 mutation 이 끝난 뒤에야 멈춘 조회를 다시 돌려, 느린 POST 하나가 앱의 다른 화면까지 붙잡는다.
+ * 새로 요청하면 들고 있던 것을 바꾸고(떠난 보기의 것), 화면이 사라지면 버린다. 버린 요청의 promise 는 끝나지 않는다.
  */
-export function useFetchOlderMail(accountId: number | undefined) {
+export function useFetchOlderMail() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (folder: MailFolder) => {
+  const mutation = useMutation({
+    mutationFn: async ({ accountId, folder }: OlderMailRequest) => {
       const refreshList = () => qc.invalidateQueries({ queryKey: ['mail-messages', accountId] });
       let result: MailOlderResult;
       try {
-        result = await fetchOlderMail(accountId as number, folder);
+        result = await fetchOlderMail(accountId, folder);
       } catch (e) {
         // 실패해도 서버가 그 전에 받은 메일이 있을 수 있다(더 있는지 확인만 실패) — 목록을 다시 받아 보이게 한다.
         await refreshList();
@@ -164,6 +170,44 @@ export function useFetchOlderMail(accountId: number | undefined) {
       return result;
     },
   });
+  const { mutateAsync } = mutation;
+  // WP-3401 들고 있는 요청 — ref 는 연결 알림이 바로 읽고 비워 한 번만 보내고, state 는 화면에 알린다.
+  const heldRef = useRef<OlderMailHeld | null>(null);
+  const [held, setHeld] = useState<OlderMailRequest | null>(null);
+  useEffect(() => {
+    const unsubscribe = onlineManager.subscribe((online) => {
+      const waiting = heldRef.current;
+      if (!online || !waiting) return;
+      heldRef.current = null;
+      // 먼저 보내고 비운다 — 사이에 「도는 중 아님」이 보이면 목록 끝이 한 번 더 보낸다.
+      waiting.resolve(mutateAsync(waiting.variables));
+      setHeld(null);
+    });
+    return () => {
+      unsubscribe();
+      heldRef.current = null;
+    };
+  }, [mutateAsync]);
+  const send = useCallback(
+    (variables: OlderMailRequest): Promise<MailOlderResult> => {
+      heldRef.current = null;
+      if (onlineManager.isOnline()) {
+        setHeld(null);
+        return mutateAsync(variables);
+      }
+      setHeld(variables);
+      return new Promise((resolve) => {
+        heldRef.current = { variables, resolve };
+      });
+    },
+    [mutateAsync],
+  );
+  return {
+    send,
+    variables: held ?? mutation.variables,
+    isPending: held != null || mutation.isPending,
+    isPaused: held != null,
+  };
 }
 
 /**

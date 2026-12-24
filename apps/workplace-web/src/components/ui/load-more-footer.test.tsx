@@ -4,17 +4,18 @@
 import { onlineManager, QueryClient, QueryClientProvider, useInfiniteQuery } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { controlIntersection } from '@/test/kits/layout';
+import { controlOnline } from '@/test/offline';
 
 const ERROR_LABEL = '불러오지 못했습니다 — 다시 시도';
 
 // 가짜 query — 상태 조합만 바꿔 rerender 한다. fetchNextPage 는 호출 횟수만 본다.
 function makeQuery(
   fetchNextPage: () => unknown,
-  state: { isFetchNextPageError?: boolean; isFetchingNextPage?: boolean } = {},
+  state: { isFetchNextPageError?: boolean; isFetchingNextPage?: boolean; isNextPagePaused?: boolean } = {},
 ) {
   const isFetchingNextPage = state.isFetchingNextPage ?? false;
   return {
@@ -22,6 +23,7 @@ function makeQuery(
     isFetching: isFetchingNextPage,
     isFetchNextPageError: state.isFetchNextPageError ?? false,
     isFetchingNextPage,
+    isNextPagePaused: state.isNextPagePaused,
     fetchNextPage,
   };
 }
@@ -114,6 +116,26 @@ describe('LoadMoreFooter 접근성', () => {
     await user.click(screen.getByRole('button', { name: '불러오는 중…' }));
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
+
+  it('다시 시도가 끊겨 멈춘 동안 버튼을 눌러도 다음 쪽을 부르지 않는다(WP-3401)', async () => {
+    const user = userEvent.setup();
+    const fetchNextPage = vi.fn();
+    render(
+      <LoadMoreFooter enabled={false} query={makeQuery(fetchNextPage, { isFetchNextPageError: true, isNextPagePaused: true })} />,
+    );
+    await user.click(screen.getByRole('button', { name: '연결이 끊겨 더 불러오지 못했습니다' }));
+    expect(fetchNextPage).not.toHaveBeenCalled();
+  });
+
+  // 마우스 화면의 모양은 그대로 두고 터치 기기에서만 누를 자리를 44px 로 — jsdom 은 미디어 질의를 재지 않아 클래스로 본다.
+  it('다시 시도 버튼은 터치 기기에서 최소 높이 44px 를 갖는다(WP-3401)', () => {
+    const { rerender } = render(<LoadMoreFooter enabled={false} query={makeQuery(vi.fn(), { isFetchNextPageError: true })} />);
+    expect(screen.getByRole('button', { name: ERROR_LABEL })).toHaveClass('pointer-coarse:min-h-11');
+    rerender(
+      <LoadMoreFooter enabled={false} query={makeQuery(vi.fn(), { isFetchNextPageError: true, isFetchingNextPage: true })} />,
+    );
+    expect(screen.getByRole('button', { name: '불러오는 중…' })).toHaveClass('pointer-coarse:min-h-11');
+  });
 });
 
 const PAUSED_LABEL = '연결이 끊겨 더 불러오지 못했습니다';
@@ -167,13 +189,8 @@ function renderPaged({
   return { requests, startRefetch };
 }
 
-const goOffline = () => act(() => onlineManager.setOnline(false));
-const goOnline = () => act(() => onlineManager.setOnline(true));
-
 describe('LoadMoreFooter 연결 끊김', () => {
-  afterEach(() => {
-    onlineManager.setOnline(true);
-  });
+  const { goOffline, goOnline } = controlOnline();
 
   it('연결이 끊긴 채 목록 끝에 닿으면 화면과 status 로 알리고, 다시 연결되면 이어 받는다(WP-3370)', async () => {
     const io = controlIntersection();
@@ -262,5 +279,78 @@ describe('LoadMoreFooter 연결 끊김', () => {
     expect(screen.getByRole('button', { name: '더 보기' })).toBe(button);
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
     expect(requests(2)).toBe(1);
+  });
+
+  it('끊긴 채 다시 시도를 누르면 같은 버튼이 끊김을 말하고, 다시 연결되면 이어 받는다(WP-3401)', async () => {
+    const user = userEvent.setup();
+    const io = controlIntersection();
+    let failed = false;
+    const { requests } = renderPaged({
+      onPage: (page) => {
+        if (page !== 2 || failed) return;
+        failed = true;
+        throw new Error('실패');
+      },
+    });
+    await screen.findByText('1쪽 내용');
+    io.set(() => true);
+    const retry = await screen.findByRole('button', { name: ERROR_LABEL });
+
+    goOffline();
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL));
+    expect(screen.getByRole('button', { name: PAUSED_LABEL })).toBe(retry);
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(retry);
+    // 다시 눌러도 요청을 겹치지 않는다
+    await user.click(retry);
+
+    goOnline();
+    await screen.findByText('2쪽 내용');
+    expect(requests(2)).toBe(2); // 실패 1 + 이어 받기 1
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('끊긴 채 다시 시도한 것이 다시 연결된 뒤 또 실패하면 실패 문구로 돌아온다(WP-3401)', async () => {
+    const user = userEvent.setup();
+    const io = controlIntersection();
+    let failures = 0;
+    const { requests } = renderPaged({
+      onPage: (page) => {
+        if (page !== 2 || failures === 2) return;
+        failures += 1;
+        throw new Error('실패');
+      },
+    });
+    await screen.findByText('1쪽 내용');
+    io.set(() => true);
+    const retry = await screen.findByRole('button', { name: ERROR_LABEL });
+
+    goOffline();
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL));
+
+    goOnline();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ERROR_LABEL));
+    expect(requests(2)).toBe(2);
+    expect(screen.getByRole('button', { name: ERROR_LABEL })).toBe(retry);
+    expect(retry).toHaveAttribute('aria-disabled', 'false');
+    expect(document.activeElement).toBe(retry);
+  });
+
+  it('isNextPagePaused 를 주는 어댑터는 푸터가 요청하지 않았어도 그 값대로 알린다(WP-3401)', () => {
+    const fetchNextPage = vi.fn();
+    const footer = (state: { isNextPagePaused: boolean; hasNextPage?: boolean }) => (
+      <LoadMoreFooter enabled={false} query={{ ...makeQuery(fetchNextPage), ...state }} />
+    );
+    const { rerender } = render(footer({ isNextPagePaused: true }));
+    expect(screen.getByRole('status')).toHaveTextContent(PAUSED_LABEL);
+
+    rerender(footer({ isNextPagePaused: false }));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+    rerender(footer({ isNextPagePaused: true, hasNextPage: false }));
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(fetchNextPage).not.toHaveBeenCalled();
   });
 });

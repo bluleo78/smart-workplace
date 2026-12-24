@@ -4,11 +4,12 @@ import { type ReactNode, useMemo, useState } from 'react';
 
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
 import { Button } from '@/components/ui/button';
+import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { SearchInput } from '@/components/ui/search-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useCreateSharedAiMemory, useSharedAiMemories } from '@/hooks/queries/useSharedAiMemories';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
-import { useLoadMoreSentinel } from '@/hooks/useLoadMoreSentinel';
+import { showsLoadError } from '@/lib/queryFailure';
 import { refOf, spaceHint, spaceLabel } from '@/lib/sharedAiMemory';
 import { andParticle } from '@/lib/utils';
 import { AiMemoryContentEditor } from '@/pages/settings/AiMemoryContentEditor';
@@ -24,7 +25,6 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
   const create = useCreateSharedAiMemory(ref);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
-  const sentinel = useLoadMoreSentinel(list, scrollRoot);
   const items = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
   const count = list.data?.pages[0]?.count ?? space.count;
   const limit = list.data?.pages[0]?.limit ?? space.limit;
@@ -113,10 +113,11 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
         </p>
       )}
 
-      {list.isPending ? (
-        <Skeleton className="h-16 w-full" />
-      ) : list.isError ? (
+      {/* 다음 묶음 실패(isError 도 참)만 빼고 오류 문구 — 받은 목록을 덮지 않고 푸터가 알린다(WP-3401). */}
+      {showsLoadError(list) && !list.isFetchNextPageError ? (
         <p className="text-sm text-destructive">공용 메모리를 불러오지 못했습니다.</p>
+      ) : list.isPending ? (
+        <Skeleton className="h-16 w-full" />
       ) : items.length === 0 ? (
         !q &&
         !adding && (
@@ -131,16 +132,9 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
           ))}
         </ul>
       )}
-      {/* 인피니트 스크롤 sentinel — 목록 끝이 보이면 다음 30개. 더 없거나 실패하면 observer 가 꺼진다. */}
-      <div ref={sentinel} data-testid="shared-memory-sentinel" aria-hidden className="h-px" />
-      {list.isFetchingNextPage && <p className="py-2 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-      {list.isFetchNextPageError && (
-        <div className="py-2 text-center">
-          <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={() => void list.fetchNextPage()}>
-            다시 시도
-          </Button>
-        </div>
-      )}
+      {/* 인피니트 스크롤 — 목록 끝이 보이면 다음 30개. 로딩·다시 시도·연결 끊김 안내는 공용 푸터가 맡는다(WP-3401). */}
+      {/* 검색어마다 새 푸터 — 앞 목록에서 다음 묶음을 요청한 기억으로 이 목록의 멈춘 재조회를 알리지 않게(WP-3401). 공간은 부모의 key 가 가른다. */}
+      <LoadMoreFooter key={q} query={list} root={scrollRoot} data-testid="shared-memory-sentinel" />
     </div>
   );
 }
