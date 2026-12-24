@@ -39,6 +39,10 @@ class EndpointValidatorTest {
         "https:///nohost",
         "not a url",
         "https://[64:ff9b::7f00:1]/x", // NAT64 well-known prefix — 내장 IPv4(127.0.0.1) 로 SSRF 우회 가능
+        "https://[::7f00:1]/x", // IPv4 호환
+        "https://[::ffff:0:7f00:1]/x", // SIIT
+        "https://[2002:7f00:1::]/x", // 6to4 — 안의 127.0.0.1
+        "https://[2001::1]/x", // Teredo
       })
   void rejectsInternalOrMalformed(String ep) {
     assertThat(v.isAllowed(ep)).isFalse();

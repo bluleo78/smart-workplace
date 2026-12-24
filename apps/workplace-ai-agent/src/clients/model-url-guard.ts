@@ -8,7 +8,7 @@ import { isIP } from 'node:net';
 
 import type { LookupAddressEntry } from 'axios';
 
-import { mappedIpv4, parseV6 } from './ipv6.js';
+import { isBlockedV6 } from './ipv6.js';
 
 /** 막힌 주소로 나가려 할 때 던진다 — 라우트는 이 오류를 사용자에게 「내부망 주소」 안내로 바꾼다. */
 export class BlockedModelHostError extends Error {
@@ -45,9 +45,7 @@ function hostOf(url: URL): string {
 
 /**
  * 내부 대역 IP 인가 — 루프백·사설·링크로컬(메타데이터 169.254.x 포함)·미지정·CGNAT(100.64/10)·멀티캐스트,
- * IPv6 루프백·ULA(fc00::/7)·링크로컬(fe80::/10)·IPv4 매핑(::ffff:x)·NAT64(64:ff9b::/96). workplace-api 의 같은 판정과 맞춘다.
- * IPv6 은 글자 모양이 아니라 묶음으로 풀어 본다 — 같은 주소도 표기가 여럿이고, new URL() 이 점 표기 매핑(::ffff:10.0.0.5)을 16진(::ffff:a00:5)으로 바꾼다.
- * 풀지 못하는 IPv6 은 판정할 수 없으므로 막는다.
+ * IPv6 은 {@link isBlockedV6}(루프백·ULA·링크로컬과 IPv4 를 담은 대역 — 매핑·6to4 는 안의 IPv4 로 판정). workplace-api 의 InternalAddresses.isUnsafeTarget 과 맞춘다.
  */
 export function isInternalAddress(ip: string): boolean {
   const kind = isIP(ip);
@@ -64,19 +62,7 @@ export function isInternalAddress(ip: string): boolean {
       a >= 224
     );
   }
-  if (kind === 6) {
-    const g = parseV6(ip);
-    if (!g) return true;
-    const mapped = mappedIpv4(g);
-    if (mapped) return isInternalAddress(mapped);
-    return (
-      (g.slice(0, 7).every((x) => x === 0) && g[7]! <= 1) || // ::·::1
-      (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) || // 64:ff9b::/96
-      (g[0]! & 0xfe00) === 0xfc00 || // fc00::/7
-      (g[0]! & 0xffc0) === 0xfe80 || // fe80::/10
-      (g[0]! & 0xff00) === 0xff00 // ff00::/8
-    );
-  }
+  if (kind === 6) return isBlockedV6(ip, isInternalAddress);
   // IP 가 아니면 판정 불가 — 호출부가 IP 만 넘긴다.
   return false;
 }

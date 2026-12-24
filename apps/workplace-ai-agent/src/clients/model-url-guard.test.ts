@@ -45,6 +45,25 @@ describe('isInternalAddress', () => {
       expect(isInternalAddress(ip), ip).toBe(false);
     }
   });
+
+  it('IPv4 를 담거나 터널로 보내는 IPv6 대역도 막는다(IPv4 호환·SIIT·Teredo·사이트 로컬은 통째로)', () => {
+    for (const ip of ['::7f00:1', '::10.0.0.5', '::8.8.8.8', '::ffff:0:a9fe:a9fe', '::ffff:0:8.8.8.8', '2001::1', '2001:0:4136:e378::1', 'fec0::1', 'feff::1']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+    // Teredo(2001::/32) 옆의 공인 2001: 대역은 막지 않는다.
+    for (const ip of ['2001:4860:4860::8888', '2001:1::1']) {
+      expect(isInternalAddress(ip), ip).toBe(false);
+    }
+  });
+
+  it('6to4 는 안에 담긴 IPv4 로 판정하고, 문서용·벤치마크 IPv4 는 막지 않는다', () => {
+    for (const ip of ['2002:a00:5::1', '2002:7f00:1::', '2002:a9fe:a9fe::1', '2002:6440:1::1']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ['2002:808:808::1', '2002:cb00:7101::1', '203.0.113.1', '198.18.0.1']) {
+      expect(isInternalAddress(ip), ip).toBe(false);
+    }
+  });
 });
 
 describe('assertModelHostAllowed', () => {

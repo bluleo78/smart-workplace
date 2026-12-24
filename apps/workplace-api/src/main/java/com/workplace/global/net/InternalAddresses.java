@@ -3,10 +3,18 @@ package com.workplace.global.net;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
- * 서버가 사용자가 적은 주소로 대신 접속하는 경로(SSRF)에서 쓰는 내부 대역 판정. 웹 푸시 endpoint(EndpointValidator)와 모델 서버
- * 주소(ModelBaseUrlGuard, WP-596)가 같은 기준을 쓰도록 한 곳에 둔다.
+ * 내부 대역 판정. 쓰임이 둘이라 판정도 둘이다(WP-3492).
+ *
+ * <ul>
+ *   <li>{@link #isUnsafeTarget} — 서버가 사용자가 적은 주소로 대신 접속하는 경로(SSRF: 웹 푸시·모델 서버·메일 서버·외부 문서)에서 막을 주소.
+ *   <li>{@link #isInternal} — 내부 주소라서 믿거나 허용하는 경로(믿는 프록시·http 음성 엔진). IPv4 를 담은 IPv6 처럼 바깥에서도 쓸 수
+ *       있는 주소는 새로 넣지 않는다 — 넣으면 바깥 주소를 믿게 된다(NAT64 는 예전부터 들어 있다).
+ * </ul>
  */
 public final class InternalAddresses {
 
@@ -43,5 +51,30 @@ public final class InternalAddresses {
           && b[11] == 0;
     }
     return false;
+  }
+
+  /**
+   * 서버가 대신 접속하면 안 되는 주소 — 내부 주소에 더해, 안에 IPv4 를 담거나 터널로 보내 내부망에 닿을 수 있는 IPv6. 막는 IPv6 대역은 ai-agent 의
+   * ipv6.ts isBlockedV6 와 맞춘다.
+   */
+  public static boolean isUnsafeTarget(InetAddress a) {
+    return isInternal(a) || (a instanceof Inet6Address v6 && carriesUnsafeIpv4(v6));
+  }
+
+  /**
+   * IPv4 호환(::/96)·SIIT(::ffff:0:0/96)·Teredo(2001::/32)는 통째로, 6to4(2002::/16)는 안에 담긴 IPv4 로 판정한다.
+   */
+  private static boolean carriesUnsafeIpv4(Inet6Address a) {
+    ByteBuffer b = ByteBuffer.wrap(a.getAddress());
+    if (b.getShort(0) == 0x2002) {
+      try {
+        return isInternal(InetAddress.getByAddress(Arrays.copyOfRange(b.array(), 2, 6)));
+      } catch (UnknownHostException e) {
+        throw new IllegalStateException(e); // 길이가 4 라 일어나지 않는다
+      }
+    }
+    boolean teredo = b.getInt(0) == 0x20010000;
+    boolean compatibleOrSiit = b.getLong(0) == 0 && (b.getInt(8) == 0 || b.getInt(8) == 0xffff0000);
+    return teredo || compatibleOrSiit;
   }
 }

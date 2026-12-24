@@ -84,7 +84,7 @@ public class ModelBaseUrlGuard {
       throw new UnsafeProbeUrlException("baseURL 호스트를 확인할 수 없습니다.");
     }
     for (InetAddress a : addresses) {
-      if (InternalAddresses.isInternal(a)) throw internal();
+      if (InternalAddresses.isUnsafeTarget(a)) throw internal();
     }
   }
 

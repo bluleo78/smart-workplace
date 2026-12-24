@@ -246,7 +246,7 @@ public class OAuthClientService {
         host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
     InetAddress[] addresses = InetAddress.getAllByName(h);
     // getAllByName 은 풀지 못하면 빈 배열 대신 UnknownHostException 을 던진다 — 빈 배열 검사는 필요 없다.
-    if (Arrays.stream(addresses).anyMatch(InternalAddresses::isInternal)) {
+    if (Arrays.stream(addresses).anyMatch(InternalAddresses::isUnsafeTarget)) {
       throw invalidClient("내부 주소의 클라이언트 메타데이터 문서는 쓸 수 없습니다.");
     }
   }

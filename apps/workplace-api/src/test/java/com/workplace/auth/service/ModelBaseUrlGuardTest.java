@@ -126,4 +126,24 @@ class ModelBaseUrlGuardTest {
       assertThatCode(() -> production.validate(url)).as(url).doesNotThrowAnyException();
     }
   }
+
+  /** IPv4 를 담은 IPv6(IPv4 호환·SIIT·6to4)·Teredo 로도 내부망에 닿을 수 없게 저장 때 막는다(WP-3492). */
+  @Test
+  void IPv4_를_담은_IPv6_대역도_거절() {
+    var production = new ModelBaseUrlGuard(List.of());
+    for (String url :
+        List.of(
+            "https://[::10.0.0.5]/v1",
+            "https://[::ffff:0:a9fe:a9fe]/v1",
+            "https://[2002:a00:5::1]/v1",
+            "https://[2001::1]/v1",
+            "https://[fec0::1]/v1")) {
+      assertThatThrownBy(() -> production.validate(url))
+          .as(url)
+          .isInstanceOf(UnsafeProbeUrlException.class)
+          .hasMessageContaining("내부망");
+    }
+    assertThatCode(() -> production.validate("https://[2002:808:808::1]/v1"))
+        .doesNotThrowAnyException();
+  }
 }

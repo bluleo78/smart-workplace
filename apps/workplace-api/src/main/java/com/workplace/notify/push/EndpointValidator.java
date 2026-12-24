@@ -52,13 +52,8 @@ public class EndpointValidator {
       return Outcome.UNRESOLVED; // 호스트 미해석·조회 실패(네트워크 문제 포함) — 내부 주소로 단정하지 않는다
     }
     for (InetAddress a : addresses) {
-      if (isInternal(a)) return Outcome.BLOCKED;
+      if (InternalAddresses.isUnsafeTarget(a)) return Outcome.BLOCKED;
     }
     return Outcome.ALLOWED;
-  }
-
-  /** 내부 대역 판정 — 모델 서버 주소 검사(WP-596)와 같은 기준을 쓰도록 global 로 옮겼다. */
-  static boolean isInternal(InetAddress a) {
-    return InternalAddresses.isInternal(a);
   }
 }
