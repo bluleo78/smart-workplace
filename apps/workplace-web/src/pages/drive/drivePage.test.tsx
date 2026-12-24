@@ -20,6 +20,7 @@ import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driv
 import { formatFileSize } from '@/lib/formatters'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
@@ -1294,6 +1295,37 @@ describe('휴지통', () => {
     expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
     expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  // WP-3466: 확인으로 닫히는 동안에도 제목·설명·단추가 그대로고, 닫히는 창의 확인은 요청을 또 보내지 않는다.
+  test.each([
+    { what: '영구 삭제', path: '/files/901/purge', open: '영구삭제' },
+    { what: '휴지통 비우기', path: `/spaces/${SPACE_ID}/trash`, open: '휴지통 비우기' },
+  ])('$what 확인 창을 닫는 동안 문구가 그대로고, 다시 눌러도 요청은 한 번이다(WP-3466)', async ({ what, path, open }) => {
+    keepClosingDialogContent()
+    let calls = 0
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        trashHandler,
+        http.delete(`${API}${path}`, () => {
+          calls++
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(await within(trash).findByRole('button', { name: open }))
+    const dialog = await screen.findByTestId('drive-confirm-dialog')
+    expect(dialog).toHaveTextContent(what)
+    const before = dialog.textContent
+    const confirm = within(dialog).getByTestId('drive-confirm-confirm')
+    fireEvent.click(confirm)
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(dialog.textContent).toBe(before)
+    fireEvent.click(confirm)
+    await settle()
+    expect(calls).toBe(1)
   })
 
   // WP-2671: 영구 삭제 확인 문구는 이름 받침에 맞는 조사를 붙인다 — 영문으로 끝나는 memo.txt 는 「을(를)」.
