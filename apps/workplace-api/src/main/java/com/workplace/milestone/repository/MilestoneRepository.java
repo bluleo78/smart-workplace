@@ -3,6 +3,7 @@ package com.workplace.milestone.repository;
 import static com.workplace.jooq.Tables.MILESTONE;
 
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.milestone.dto.MilestoneRow;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -48,7 +49,7 @@ public class MilestoneRepository {
   public List<MilestoneRow> findByProject(Long projectId) {
     return dsl.selectFrom(MILESTONE)
         .where(MILESTONE.PROJECT_ID.eq(projectId))
-        .orderBy(MILESTONE.DUE_DATE.asc(), MILESTONE.NAME.asc())
+        .orderBy(MILESTONE.DUE_DATE.asc(), NameOrder.key(MILESTONE.NAME).asc(), MILESTONE.ID.asc())
         .fetch(this::mapToRow);
   }
 
@@ -59,7 +60,7 @@ public class MilestoneRepository {
             MILESTONE.PROJECT_ID.in(
                 // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
                 ProjectMembership.projectIdsOf(DSL.val(userId))))
-        .orderBy(MILESTONE.DUE_DATE.asc(), MILESTONE.NAME.asc())
+        .orderBy(MILESTONE.DUE_DATE.asc(), NameOrder.key(MILESTONE.NAME).asc(), MILESTONE.ID.asc())
         .fetch(this::mapToRow);
   }
 

@@ -11,6 +11,7 @@ import com.workplace.board.dto.BoardDetail;
 import com.workplace.board.dto.SaveBoardRequest;
 import com.workplace.global.org.Departments;
 import com.workplace.global.share.BoardAccess;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashSet;
@@ -70,10 +71,10 @@ public class BoardRepository {
             DSL.when(BOARD.SCOPE.eq("COMPANY"), DSL.inline(0))
                 .when(BOARD.SCOPE.eq("DEPARTMENT"), DSL.inline(1))
                 .otherwise(DSL.inline(2)),
-            USER_GROUP.NAME.asc().nullsLast(),
+            NameOrder.key(USER_GROUP.NAME).asc().nullsLast(),
             // 이름이 같은 부서의 게시판이 섞이지 않게.
             USER_GROUP.ID.asc(),
-            BOARD.NAME.asc(),
+            NameOrder.key(BOARD.NAME).asc(),
             BOARD.ID.asc())
         .fetch(this::map);
   }
@@ -270,7 +271,7 @@ public class BoardRepository {
         .join(USER_GROUP)
         .on(USER_GROUP.ID.eq(BOARD_MEMBER_GROUP.GROUP_ID))
         .where(BOARD_MEMBER_GROUP.BOARD_ID.eq(boardId))
-        .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(this::toMemberGroup);
   }
 

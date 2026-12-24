@@ -13,8 +13,10 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.role.dto.RoleNameResponse;
 import com.workplace.role.repository.RoleRepository;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.dto.UserListItemResponse;
+import java.util.ArrayList;
 import java.util.List;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -147,6 +149,33 @@ class UserListRolesTest extends IntegrationTestBase {
     // 이름순이면 early, partial, exact 지만 정확 일치가 앞선다
     assertThat(ids(userService.getUserList(tag + "x", 0, 20, "HUMAN", null)))
         .containsExactly(exact, early, partial);
+  }
+
+  /** WP-3449: 이름순은 「기호 → 숫자 → 한글 → 영문」이고, 똑같은 이름이 쪽 경계에 걸려도 빠지거나 겹치지 않는다. */
+  @Test
+  void 이름순은_한글이_영문보다_앞이고_쪽을_나눠도_차례가_같다() {
+    String search = tag + "n";
+    List<String> names = NameOrderSamples.INPUT_WITH_TWINS;
+    for (int i = 0; i < names.size(); i++) {
+      // 검색은 아이디의 태그로 좁히고 이름은 표본 그대로 둔다.
+      Long id = seed("n" + i);
+      dsl.update(USER).set(USER.NAME, names.get(i)).where(USER.ID.eq(id)).execute();
+    }
+
+    List<UserListItemResponse> all =
+        userService.getUserList(search, 0, 50, "HUMAN", null).content();
+    assertThat(all)
+        .extracting(UserListItemResponse::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED_WITH_TWINS);
+
+    for (int size : new int[] {1, 3}) {
+      List<Long> paged = new ArrayList<>();
+      for (int page = 0; page * size < names.size(); page++) {
+        paged.addAll(ids(userService.getUserList(search, page, size, "HUMAN", null)));
+      }
+      assertThat(paged)
+          .containsExactlyElementsOf(all.stream().map(UserListItemResponse::id).toList());
+    }
   }
 
   @Test

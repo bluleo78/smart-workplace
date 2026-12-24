@@ -56,6 +56,19 @@ class IssueComponentAutoAssignTest extends IssueComponentTestSupport {
     assertThat(p.get("removed")).isEmpty();
   }
 
+  /** WP-3449: 자동 지정도 목록에 보이는 차례(한글 먼저)를 따른다 — 「API」보다 「결제」의 담당자가 먼저다. */
+  @Test
+  void autoAssignFollowsKoreanFirstListOrder() throws Exception {
+    long api = component("API", woodyId);
+    long payment = component("결제", soonId);
+
+    createIssue(ownerId, Map.of("componentIds", List.of(api, payment)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.components[0].name").value("결제"))
+        .andExpect(jsonPath("$.assignees.length()").value(1))
+        .andExpect(jsonPath("$.assignees[0].id").value(soonId));
+  }
+
   /** 담당자를 직접 고르면 그 담당자만 — 자동 지정 이력은 없다. */
   @Test
   void explicitAssigneeWins() throws Exception {

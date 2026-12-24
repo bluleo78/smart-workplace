@@ -1458,9 +1458,8 @@ public class IssueRecurrenceService {
       out.add(
           new IssueRecurrenceAgentOption(info.id(), info.username(), info.name(), owner != null));
     }
-    out.sort(
-        Comparator.comparing((IssueRecurrenceAgentOption o) -> !o.personalAssistant())
-            .thenComparing(o -> o.name() == null ? o.username() : o.name()));
+    // runnable 이 이름순으로 주므로 개인 비서만 앞으로 당긴다(안정 정렬).
+    out.sort(Comparator.comparing((IssueRecurrenceAgentOption o) -> !o.personalAssistant()));
     return out;
   }
 

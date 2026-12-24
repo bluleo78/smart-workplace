@@ -2,17 +2,20 @@ package com.workplace.agentruntime;
 
 import static com.workplace.jooq.Tables.AGENT_LOCATION;
 import static com.workplace.jooq.Tables.AGENT_RUNNER_TOKEN;
+import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.workplace.agentruntime.dto.RunnerPrincipal;
 import com.workplace.agentruntime.service.AgentLocationService;
+import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.agentruntime.service.RunnerTokenVerifier;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
@@ -20,6 +23,7 @@ import com.workplace.support.TestFixtures;
 import com.workplace.support.WebSessionAuth;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.jooq.DSLContext;
@@ -49,6 +53,7 @@ class AdminAgentLocationApiTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired RunnerTokenVerifier verifier;
   @Autowired AgentLocationService locationService;
+  @Autowired AgentRuntimeSettingService settingService;
 
   private long admin;
 
@@ -292,5 +297,34 @@ class AdminAgentLocationApiTest extends IntegrationTestBase {
                 .eq(locationId)
                 .and(AGENT_RUNNER_TOKEN.REVOKED_AT.isNull()))
         .fetchOne(AGENT_RUNNER_TOKEN.LAST_USED_AT);
+  }
+
+  /** WP-3449: 기본 위치의 AI 목록은 직접 지정과 미지정(기본 따라가기)이 한글 먼저 한 차례로 섞인다. */
+  @Test
+  void list_defaultLocationAgents_mergedKoreanFirst() throws Exception {
+    long location = json(create("운영", 3)).at("/location/id").asLong();
+    var fixtures = new AgentRuntimeTestFixtures(dsl, om, settingService, admin);
+    rename(fixtures.newAgent(location), "Zed");
+    rename(fixtures.newAgent(null), "하준");
+    rename(fixtures.newAgent(location), "강민서");
+
+    for (JsonNode response :
+        List.of(
+            json(call(get(BASE), admin)).get(0),
+            json(
+                call(
+                    put(BASE + "/" + location)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"운영\",\"capacity\":3}"),
+                    admin)))) {
+      var names = new ArrayList<String>();
+      response.get("agents").forEach(a -> names.add(a.get("name").asString()));
+      assertThat(names).containsExactly("강민서", "하준", "Zed");
+      assertThat(response.get("settingCount").asInt()).isEqualTo(2);
+    }
+  }
+
+  private void rename(long userId, String name) {
+    dsl.update(USER).set(USER.NAME, name).where(USER.ID.eq(userId)).execute();
   }
 }

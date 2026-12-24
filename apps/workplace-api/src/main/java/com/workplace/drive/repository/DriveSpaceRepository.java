@@ -3,6 +3,7 @@ package com.workplace.drive.repository;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 
 import com.workplace.drive.dto.DriveSpaceResponse;
+import com.workplace.global.util.NameOrder;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -112,7 +113,8 @@ public class DriveSpaceRepository {
         // 개인 공간(내 드라이브) 먼저, 그다음 팀 공간 이름순
         .orderBy(
             DSL.when(DRIVE_SPACE.TYPE.eq("PERSONAL"), DSL.inline(0)).otherwise(DSL.inline(1)),
-            DRIVE_SPACE.NAME.asc())
+            NameOrder.key(DRIVE_SPACE.NAME).asc(),
+            DRIVE_SPACE.ID.asc())
         .fetch(DriveSpaceRepository::map);
   }
 

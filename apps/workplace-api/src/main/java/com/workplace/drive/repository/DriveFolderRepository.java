@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static com.workplace.jooq.Tables.FILE;
 
 import com.workplace.drive.dto.DriveFolderResponse;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
@@ -324,7 +325,7 @@ public class DriveFolderRepository {
             .where(DRIVE_FOLDER.SPACE_ID.eq(spaceId))
             .and(childCond(parentId))
             .and(DRIVE_FOLDER.TRASHED_AT.isNull())
-            .orderBy(DRIVE_FOLDER.NAME.asc(), DRIVE_FOLDER.ID.asc());
+            .orderBy(NameOrder.key(DRIVE_FOLDER.NAME).asc(), DRIVE_FOLDER.ID.asc());
     return (limit == null ? query.fetch() : query.limit(limit).offset(offset).fetch())
         .map(
             r ->
@@ -364,7 +365,7 @@ public class DriveFolderRepository {
         .where(DRIVE_FOLDER.SPACE_ID.eq(spaceId))
         .and(DRIVE_FOLDER.NAME.likeIgnoreCase(pattern, '\\'))
         .and(DRIVE_FOLDER.TRASHED_AT.isNull())
-        .orderBy(DRIVE_FOLDER.NAME.asc())
+        .orderBy(NameOrder.key(DRIVE_FOLDER.NAME).asc(), DRIVE_FOLDER.ID.asc())
         .limit(200)
         .fetch(
             r ->

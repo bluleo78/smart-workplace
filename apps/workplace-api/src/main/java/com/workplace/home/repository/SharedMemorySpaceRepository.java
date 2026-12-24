@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.WIKI_SPACE;
 
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.WikiSpaceMembership;
+import com.workplace.global.util.NameOrder;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -87,7 +88,7 @@ public class SharedMemorySpaceRepository {
         .on(viaDeptProject.eq(PROJECT.ID))
         .where(PROJECT.DELETED_AT.isNull())
         .and(readable)
-        .orderBy(PROJECT.NAME.asc(), PROJECT.ID.asc())
+        .orderBy(NameOrder.key(PROJECT.NAME).asc(), PROJECT.ID.asc())
         .fetch(
             r ->
                 new ProjectWithRole(
@@ -107,7 +108,7 @@ public class SharedMemorySpaceRepository {
         .from(WIKI_SPACE)
         .where(WIKI_SPACE.TYPE.eq("TEAM"))
         .and(WikiSpaceMembership.isMember(WIKI_SPACE.ID, DSL.val(userId)))
-        .orderBy(WIKI_SPACE.NAME.asc(), WIKI_SPACE.ID.asc())
+        .orderBy(NameOrder.key(WIKI_SPACE.NAME).asc(), WIKI_SPACE.ID.asc())
         .fetch(r -> new WikiWithRole(new WikiInfo(r.value1(), r.value2(), r.value3()), r.value4()));
   }
 }

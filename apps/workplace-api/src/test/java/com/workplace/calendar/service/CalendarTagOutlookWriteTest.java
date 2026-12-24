@@ -277,7 +277,7 @@ class CalendarTagOutlookWriteTest extends ExternalClientMockedTestBase {
 
     verify(graphCalendarClient)
         .patchCategories("tok", "o1", List.of(" Project X ", "Outlook만", "고객사"));
-    assertThat(tagNames(eventId)).containsExactly("Project X", "고객사");
+    assertThat(tagNames(eventId)).containsExactly("고객사", "Project X");
     assertThat(linkSources(eventId)).containsOnly(CalendarTagRepository.SOURCE_OUTLOOK);
     assertThat(seriesOf(eventId)).containsExactly(null, "singleInstance");
   }

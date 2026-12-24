@@ -9,6 +9,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.NameOrder;
 import com.workplace.messaging.dto.ChannelResponse;
 import com.workplace.messaging.dto.DmParticipant;
 import com.workplace.messaging.dto.DmResponse;
@@ -171,7 +172,7 @@ public class ChannelRepository {
         .join(CHANNEL_MEMBER)
         .on(CHANNEL_MEMBER.CHANNEL_ID.eq(CHANNEL.ID).and(CHANNEL_MEMBER.USER_ID.eq(callerId)))
         .where(CHANNEL.ARCHIVED_AT.isNull().and(CHANNEL.KIND.eq("CHANNEL")))
-        .orderBy(CHANNEL.NAME.asc(), CHANNEL.ID.asc())
+        .orderBy(NameOrder.key(CHANNEL.NAME).asc(), CHANNEL.ID.asc())
         .fetch(ChannelRepository::mapChannel);
   }
 
@@ -212,7 +213,7 @@ public class ChannelRepository {
                 .asField("my_role"))
         .from(CHANNEL)
         .where(filtered)
-        .orderBy(CHANNEL.NAME.asc(), CHANNEL.ID.asc())
+        .orderBy(NameOrder.key(CHANNEL.NAME).asc(), CHANNEL.ID.asc())
         .fetch(ChannelRepository::mapChannel);
   }
 

@@ -9,6 +9,7 @@ import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.file.api.AttachmentBindings;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.util.AppWebLinks;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
@@ -437,7 +438,7 @@ public class DriveFileRepository {
             .where(DRIVE_FILE.SPACE_ID.eq(spaceId))
             .and(folderCond)
             .and(DRIVE_FILE.TRASHED_AT.isNull())
-            .orderBy(DRIVE_FILE.NAME.asc(), DRIVE_FILE.ID.asc());
+            .orderBy(NameOrder.key(DRIVE_FILE.NAME).asc(), DRIVE_FILE.ID.asc());
     return (limit == null ? query.fetch() : query.limit(limit).offset(offset).fetch())
         .map(this::toResponse);
   }
@@ -464,7 +465,7 @@ public class DriveFileRepository {
         .where(DRIVE_FILE.SPACE_ID.eq(spaceId))
         .and(DRIVE_FILE.NAME.likeIgnoreCase(pattern, '\\'))
         .and(DRIVE_FILE.TRASHED_AT.isNull())
-        .orderBy(DRIVE_FILE.NAME.asc())
+        .orderBy(NameOrder.key(DRIVE_FILE.NAME).asc(), DRIVE_FILE.ID.asc())
         .limit(200)
         .fetch(this::toResponse);
   }

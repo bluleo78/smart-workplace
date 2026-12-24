@@ -5,10 +5,13 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 
 import com.workplace.board.dto.PersonRef;
 import com.workplace.global.org.Departments;
+import com.workplace.global.util.NameOrder;
 import com.workplace.user.service.AvatarService;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -28,22 +31,26 @@ public class PersonRefs {
               DSL.select(USER_GROUP.NAME)
                   .from(USER_GROUP)
                   .where(Departments.directDepartmentOf(USER_GROUP, USER.ID))
-                  .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+                  .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
                   .limit(1))
           .as("department");
 
   private final DSLContext dsl;
 
-  /** id → 사람 표시. null id 는 건너뛰고 없는 사용자는 결과에 없다 — 꺼낼 때는 {@link #of} 를 쓴다. */
-  public Map<Long, PersonRef> byIds(Collection<Long> userIds) {
+  /**
+   * id → 사람 표시, 순회 차례는 이름순(같으면 id 순, WP-3449). null id 는 건너뛰고 없는 사용자는 결과에 없다 — 꺼낼 때는 {@link #of} 를
+   * 쓴다.
+   */
+  public SequencedMap<Long, PersonRef> byIds(Collection<Long> userIds) {
     Set<Long> ids = userIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
     if (ids.isEmpty()) {
-      return Map.of();
+      return new LinkedHashMap<>();
     }
     return dsl
         .select(USER.ID, USER.NAME, USER.KIND, DEPARTMENT, USER.AVATAR_HASH)
         .from(USER)
         .where(USER.ID.in(ids))
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(
             r ->
                 new PersonRef(
@@ -53,7 +60,7 @@ public class PersonRefs {
                     r.get(DEPARTMENT),
                     AvatarService.urlOf(r.get(USER.ID), r.get(USER.AVATAR_HASH))))
         .stream()
-        .collect(Collectors.toMap(PersonRef::userId, p -> p));
+        .collect(Collectors.toMap(PersonRef::userId, p -> p, (a, b) -> a, LinkedHashMap::new));
   }
 
   /** {@link #byIds} 결과에서 꺼낸다 — 지워진 사용자(id 없음·결과에 없음)는 「알 수 없음」. */

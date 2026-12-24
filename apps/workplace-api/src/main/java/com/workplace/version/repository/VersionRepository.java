@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.PROJECT_VERSION;
 
 import com.workplace.global.exception.UniqueViolations;
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.version.dto.VersionIssueCount;
 import com.workplace.version.dto.VersionKind;
@@ -37,8 +38,8 @@ import org.springframework.stereotype.Repository;
 
 /**
  * project_version·issue_version 의 jOOQ 저장소(WP-888). 목록 순서는 모든 곳에서 같다 — 미출시 → 출시됨 → 보관, 미출시는 출시 예정일
- * 오름차순(없으면 뒤), 출시됨·보관은 출시 예정일 내림차순(없으면 뒤, 같으면 출시 시각 내림차순), 마지막으로 이름(대소문자 무시)·id. 이름 유일(프로젝트 안, 대소문자
- * 무시)은 DB 유일 인덱스가 지키고 위반은 DuplicateKeyException 으로 바꿔 올린다.
+ * 오름차순(없으면 뒤), 출시됨·보관은 출시 예정일 내림차순(없으면 뒤, 같으면 출시 시각 내림차순), 마지막으로 한글 먼저 이름순({@link NameOrder})·id.
+ * 이름 유일(프로젝트 안, 대소문자 무시)은 DB 유일 인덱스가 지키고 위반은 DuplicateKeyException 으로 바꿔 올린다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -57,7 +58,7 @@ public class VersionRepository {
           DSL.when(RANK.eq(0), PROJECT_VERSION.RELEASE_DATE).asc().nullsLast(),
           DSL.when(RANK.gt(0), PROJECT_VERSION.RELEASE_DATE).desc().nullsLast(),
           PROJECT_VERSION.RELEASED_AT.desc().nullsLast(),
-          DSL.lower(PROJECT_VERSION.NAME).asc(),
+          NameOrder.key(PROJECT_VERSION.NAME).asc(),
           PROJECT_VERSION.ID.asc());
 
   private final DSLContext dsl;

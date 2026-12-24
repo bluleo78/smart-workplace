@@ -3,6 +3,7 @@ package com.workplace.mail.repository;
 import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.mail.service.folder.FolderRole;
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -224,7 +225,10 @@ public class EmailFolderRepository {
       OffsetDateTime syncedSince,
       OffsetDateTime folderSyncedAt) {}
 
-  /** 계정의 서버 폴더(ARCHIVE·USER) 목록. 보관 먼저, 그다음 표시 이름(대소문자 무시) 순 — 사이드바 표시 순서이자 목록 갱신 전후 비교의 기준. */
+  /**
+   * 계정의 서버 폴더(ARCHIVE·USER) 목록. 보관 먼저, 그다음 표시 이름의 한글 먼저 이름순({@link NameOrder}) — 목록 갱신 전후 비교의 기준.
+   * 사이드바는 숫자를 크기순으로 보이려고 화면에서 다시 정렬한다.
+   */
   public List<ServerFolderRow> listServerFolders(long accountId) {
     return dsl.select(
             EMAIL_FOLDER.ID,
@@ -242,7 +246,7 @@ public class EmailFolderRepository {
         .and(EMAIL_FOLDER.ROLE.isNotNull())
         .orderBy(
             DSL.when(EMAIL_FOLDER.ROLE.eq("ARCHIVE"), 0).otherwise(1),
-            DSL.lower(EMAIL_FOLDER.DISPLAY_NAME),
+            NameOrder.key(EMAIL_FOLDER.DISPLAY_NAME).asc(),
             EMAIL_FOLDER.ID)
         .fetch(
             r ->

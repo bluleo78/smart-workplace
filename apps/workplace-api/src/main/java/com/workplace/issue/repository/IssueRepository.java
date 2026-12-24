@@ -29,6 +29,7 @@ import static org.jooq.impl.DSL.selectOne;
 
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.global.util.MentionParser;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.ChecklistCursor;
 import com.workplace.issue.dto.ChecklistOrder;
@@ -1065,7 +1066,7 @@ public class IssueRepository {
     return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
         .from(USER)
         .where(cond)
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .limit(limit)
         .fetch(r -> new IssueReporterOption(r.value1(), r.value2(), r.value3(), r.value4()));
   }
@@ -1662,7 +1663,7 @@ public class IssueRepository {
         .on(PROJECT_STATUS.ID.eq(ISSUE.STATUS_ID))
         .where(where)
         .groupBy(PROJECT_STATUS.NAME)
-        .orderBy(PROJECT_STATUS.NAME.asc())
+        .orderBy(NameOrder.key(PROJECT_STATUS.NAME).asc())
         .forEach(
             r -> {
               String key = IssueStatuses.statusNameKey(r.value1());

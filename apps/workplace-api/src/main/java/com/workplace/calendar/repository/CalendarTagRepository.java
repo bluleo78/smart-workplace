@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.CALENDAR_TAG;
 import com.workplace.calendar.dto.CalendarTagRef;
 import com.workplace.calendar.dto.CalendarTagResponse;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -59,14 +60,6 @@ public class CalendarTagRepository {
   public record FeedTagRow(long id, long tenantId, long userId, String name) {}
 
   /**
-   * 이름순 정렬 키 — 대소문자 무시 + 바이트 순서(C) 콜레이션. DB 기본 콜레이션은 환경마다 달라(로캘에 따라 한글이 영문보다 앞서기도 한다) 목록 순서가 흔들리므로
-   * 고정한다: 영문·숫자가 먼저, 한글은 가나다순.
-   */
-  private static org.jooq.Field<String> nameOrder() {
-    return DSL.lower(CALENDAR_TAG.NAME).collate(DSL.collation(DSL.name("C")));
-  }
-
-  /**
    * 이 태그가 붙은 일정 중 태그 주인이 지금 볼 수 있는 일정 수 집계식 — 목록·구독 주소({@code listTagged})와 같은 접근 규칙(주인이거나 참석자, 끊긴
    * 메일 계정의 달력이 아님)으로 센다. 전에는 연결 행을 그대로 세어, 주최자가 나를 참석자에서 빼거나 메일 계정을 끊어 더 볼 수 없는 일정까지 「1개」로
    * 보였다(WP-1173). 연결 행은 지우지 않는다 — 다시 초대받거나 계정을 다시 이으면 붙였던 태그가 그대로 돌아온다. CALENDAR_TAG 가 바깥 쿼리에 있어야
@@ -106,7 +99,7 @@ public class CalendarTagRepository {
         Boolean.TRUE.equals(r.get(fromOutlook)));
   }
 
-  /** 내 태그 목록 — 이름순(대소문자 무시), 일정 수·구독 주소 여부·Outlook 출처 여부 포함. */
+  /** 내 태그 목록 — 이름순({@link NameOrder}), 일정 수·구독 주소 여부·Outlook 출처 여부 포함. */
   public List<CalendarTagResponse> listByUser(long userId) {
     var count = eventCountField().as("event_count");
     var fromOutlook = DSL.field(outlookLinked(CALENDAR_TAG.ID)).as("from_outlook");
@@ -119,7 +112,7 @@ public class CalendarTagRepository {
             fromOutlook)
         .from(CALENDAR_TAG)
         .where(CALENDAR_TAG.USER_ID.eq(userId))
-        .orderBy(nameOrder(), CALENDAR_TAG.ID)
+        .orderBy(NameOrder.key(CALENDAR_TAG.NAME), CALENDAR_TAG.ID)
         .fetch(r -> toResponse(r, count, fromOutlook));
   }
 
@@ -224,8 +217,8 @@ public class CalendarTagRepository {
   }
 
   /**
-   * 이 사용자의 태그 id → 이름, 이름순(대소문자 무시) — Outlook 범주로 써 넣을 이름(WP-716). 순서를 고정해 같은 집합이면 Graph 에 같은 본문이
-   * 가도록 이름순으로 담은 맵을 돌려준다. 이 사용자 것이 아니거나 없는 id 는 빠진다.
+   * 이 사용자의 태그 id → 이름, 이름순({@link NameOrder}) — Outlook 범주로 써 넣을 이름(WP-716). 순서를 고정해 같은 집합이면 Graph
+   * 에 같은 본문이 가도록 이름순으로 담은 맵을 돌려준다. 이 사용자 것이 아니거나 없는 id 는 빠진다.
    */
   public Map<Long, String> namesOf(long userId, Collection<Long> tagIds) {
     Map<Long, String> out = new LinkedHashMap<>();
@@ -234,13 +227,13 @@ public class CalendarTagRepository {
         .from(CALENDAR_TAG)
         .where(CALENDAR_TAG.USER_ID.eq(userId))
         .and(CALENDAR_TAG.ID.in(tagIds))
-        .orderBy(nameOrder(), CALENDAR_TAG.ID)
+        .orderBy(NameOrder.key(CALENDAR_TAG.NAME), CALENDAR_TAG.ID)
         .forEach(r -> out.put(r.get(CALENDAR_TAG.ID), r.get(CALENDAR_TAG.NAME)));
     return out;
   }
 
   /**
-   * 일정들(키 = 마스터 또는 단일 일정 id)에 붙은 이 사용자의 태그 — 목록 응답 N+1 을 피하는 배치 조회. 일정마다 이름순(대소문자 무시).
+   * 일정들(키 = 마스터 또는 단일 일정 id)에 붙은 이 사용자의 태그 — 목록 응답 N+1 을 피하는 배치 조회. 일정마다 이름순({@link NameOrder}).
    *
    * @return event_id → 태그 목록(태그가 없는 일정은 키 없음)
    */
@@ -253,7 +246,7 @@ public class CalendarTagRepository {
         .on(CALENDAR_TAG.ID.eq(CALENDAR_EVENT_TAG.TAG_ID))
         .where(CALENDAR_TAG.USER_ID.eq(userId))
         .and(CALENDAR_EVENT_TAG.EVENT_ID.in(eventIds))
-        .orderBy(nameOrder(), CALENDAR_TAG.ID)
+        .orderBy(NameOrder.key(CALENDAR_TAG.NAME), CALENDAR_TAG.ID)
         .fetch()
         .forEach(
             r ->

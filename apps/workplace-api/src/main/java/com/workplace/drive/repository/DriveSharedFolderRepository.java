@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.FILE;
 
 import com.workplace.drive.dto.ShareFolderListing.FileItem;
 import com.workplace.drive.dto.ShareFolderListing.FolderItem;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -65,7 +66,7 @@ public class DriveSharedFolderRepository {
         .from(DRIVE_FOLDER)
         .where(DRIVE_FOLDER.PARENT_ID.eq(folderId))
         .and(DRIVE_FOLDER.TRASHED_AT.isNull())
-        .orderBy(DRIVE_FOLDER.NAME.asc(), DRIVE_FOLDER.ID.asc())
+        .orderBy(NameOrder.key(DRIVE_FOLDER.NAME).asc(), DRIVE_FOLDER.ID.asc())
         .limit(limit)
         .fetch(
             r ->
@@ -84,7 +85,7 @@ public class DriveSharedFolderRepository {
         .on(FILE.ID.eq(DRIVE_FILE.FILE_ID))
         .where(DRIVE_FILE.FOLDER_ID.eq(folderId))
         .and(DRIVE_FILE.TRASHED_AT.isNull())
-        .orderBy(DRIVE_FILE.NAME.asc(), DRIVE_FILE.ID.asc())
+        .orderBy(NameOrder.key(DRIVE_FILE.NAME).asc(), DRIVE_FILE.ID.asc())
         .limit(limit)
         .fetch(
             r ->

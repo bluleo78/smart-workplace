@@ -10,7 +10,9 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.member.dto.MemberSummary;
 import com.workplace.member.service.MemberDirectoryService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.user.dto.AgentUsernames;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -271,6 +273,29 @@ class MemberDirectoryServiceTest extends IntegrationTestBase {
         .first()
         .extracting(MemberSummary::userId)
         .isEqualTo(target);
+  }
+
+  /** WP-3449: 이름순은 「기호 → 숫자 → 한글 → 영문」이고, 똑같은 이름이 쪽 경계에 걸려도 빠지거나 겹치지 않는다. */
+  @Test
+  void list_ordersNamesHangulFirst_andPagingKeepsSameOrder() {
+    String tag = "no" + UUID.randomUUID().toString().substring(0, 6);
+    List<String> names = NameOrderSamples.INPUT_WITH_TWINS;
+    for (int i = 0; i < names.size(); i++) {
+      linkMembership(seedNamed(tag + "_" + i, names.get(i), "HUMAN", true), 1L, "ACTIVE");
+    }
+
+    List<MemberSummary> all = service.list(tag, "ALL", false, 0, 200).content();
+    assertThat(all)
+        .extracting(MemberSummary::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED_WITH_TWINS);
+
+    for (int size : new int[] {1, 3}) {
+      List<Long> paged = new ArrayList<>();
+      for (int page = 0; page * size < names.size(); page++) {
+        service.list(tag, "ALL", false, page, size).content().forEach(m -> paged.add(m.userId()));
+      }
+      assertThat(paged).containsExactlyElementsOf(all.stream().map(MemberSummary::userId).toList());
+    }
   }
 
   @Test

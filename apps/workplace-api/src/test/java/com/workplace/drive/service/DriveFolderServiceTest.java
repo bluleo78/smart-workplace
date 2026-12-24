@@ -15,6 +15,7 @@ import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -523,5 +524,24 @@ class DriveFolderServiceTest extends IntegrationTestBase {
             .where(t.ID.eq(folderId))
             .fetchOne();
     return new TrashMeta(r.get(t.TRASHED_AT), r.get(t.TRASH_OP_ID), r.get(t.TRASH_ROOT));
+  }
+
+  /** WP-3449: 폴더와 파일은 각각 한글 먼저인 이름순이고, 폴더가 파일보다 먼저다. */
+  @Test
+  void listItems_ordersFoldersAndFilesKoreanFirst() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    for (String n : NameOrderSamples.INPUT) {
+      folderService.create(u, sp.id(), null, n);
+      fileService.upload(
+          u, sp.id(), null, new MockMultipartFile("file", n, "text/plain", n.getBytes()));
+    }
+    var all = folderService.listItems(u, sp.id(), null);
+    assertThat(all.folders())
+        .extracting(DriveFolderResponse::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED);
+    assertThat(all.files())
+        .extracting(DriveFileResponse::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED);
   }
 }

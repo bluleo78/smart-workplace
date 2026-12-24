@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.PROJECT_VERSION;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.metrics.IssueMetricsCalculator;
 import com.workplace.issue.overview.ProjectOverviewRepository.ScopeRow;
@@ -559,7 +560,7 @@ public class ProjectReportEpicRepository {
         .join(USER)
         .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
         .where(ISSUE_ASSIGNEE.ISSUE_ID.in(ids))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch()
         .forEach(
             r ->

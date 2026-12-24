@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.SAVED_VIEW;
 
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.view.dto.AccessibleSavedViewResponse;
 import com.workplace.view.dto.PinnedSavedViewResponse;
 import com.workplace.view.dto.SavedViewRow;
@@ -44,7 +45,7 @@ public class SavedViewRepository {
   public List<SavedViewRow> findVisible(Long projectId, Long userId) {
     return dsl.selectFrom(SAVED_VIEW)
         .where(visibleTo(SAVED_VIEW.PROJECT_ID.eq(projectId), userId))
-        .orderBy(SAVED_VIEW.NAME.asc())
+        .orderBy(NameOrder.key(SAVED_VIEW.NAME).asc(), SAVED_VIEW.ID.asc())
         .fetch(this::mapToRow);
   }
 
@@ -60,13 +61,14 @@ public class SavedViewRepository {
   public List<SavedViewRow> findAllIssuesVisible(Long userId) {
     return dsl.selectFrom(SAVED_VIEW)
         .where(visibleTo(SAVED_VIEW.PROJECT_ID.isNull(), userId))
-        .orderBy(SAVED_VIEW.NAME.asc())
+        .orderBy(NameOrder.key(SAVED_VIEW.NAME).asc(), SAVED_VIEW.ID.asc())
         .fetch(this::mapToRow);
   }
 
   /**
    * 호출자가 볼 수 있는 프로젝트 뷰(project_id NOT NULL, WP-2319) — 삭제되지 않은 프로젝트 ∧ 호출자가 멤버(직접 + 조직도 부서, WP-1057)
-   * ∧ (내 소유 ∨ SHARED). 프로젝트 정보를 조인해 한 번에 읽는다(행마다 조회하지 않는다). 정렬은 서비스가 「모든 이슈」 뷰와 합친 뒤 한다.
+   * ∧ (내 소유 ∨ SHARED). 프로젝트 정보를 조인해 한 번에 읽는다(행마다 조회하지 않는다). 프로젝트 이름 → 프로젝트 id(이름이 같은 프로젝트의 뷰가 섞이지
+   * 않게) → 뷰 이름 → id 순(WP-3449).
    */
   public List<AccessibleSavedViewResponse> findAccessibleProjectViews(Long userId) {
     return dsl.select(
@@ -85,6 +87,11 @@ public class SavedViewRepository {
             visibleTo(SAVED_VIEW.PROJECT_ID.isNotNull(), userId)
                 .and(PROJECT.DELETED_AT.isNull())
                 .and(ProjectMembership.isMemberOf(SAVED_VIEW.PROJECT_ID, userId)))
+        .orderBy(
+            NameOrder.key(PROJECT.NAME).asc(),
+            PROJECT.ID.asc(),
+            NameOrder.key(SAVED_VIEW.NAME).asc(),
+            SAVED_VIEW.ID.asc())
         .fetch(
             r ->
                 new AccessibleSavedViewResponse(

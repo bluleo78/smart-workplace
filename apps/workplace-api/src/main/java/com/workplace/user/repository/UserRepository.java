@@ -10,6 +10,7 @@ import com.workplace.auth.repository.AgentApiKeyRepository;
 import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.NameOrder;
 import com.workplace.user.dto.AgentResponse;
 import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.dto.AgentUsernames;
@@ -177,7 +178,7 @@ public class UserRepository {
         .join(MEMBERSHIP)
         .on(WorkspaceActive.join(tenantId))
         .where(USER.KIND.eq(kind))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(userMapper(WORKSPACE_ACTIVE));
   }
 
@@ -242,7 +243,7 @@ public class UserRepository {
         .on(USER.ID.eq(MEMBERSHIP.USER_ID))
         .where(workspaceAgents(tenantId, false))
         .and(WorkspaceActive.condition())
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(
             r ->
                 new ActiveAgent(
@@ -512,7 +513,7 @@ public class UserRepository {
         .orderBy(
             DSL.when(isPersonalAssistant, 1).otherwise(0).asc(),
             POSITION_ORDER,
-            DSL.when(isPersonalAssistant, USER.NAME).asc(),
+            NameOrder.key(DSL.when(isPersonalAssistant, USER.NAME)).asc(),
             USER.ID.asc())
         .fetch(
             r -> {
@@ -709,7 +710,7 @@ public class UserRepository {
   }
 
   /**
-   * 담당자 지정 처리용 사용자 정보를 한 번에 조회(활성 여부·AI 실행 방식 포함). 없는 id 는 빠진다.
+   * 담당자 지정 처리용 사용자 정보를 한 번에 조회(활성 여부·AI 실행 방식 포함). 없는 id 는 빠진다. 이름순, 같으면 id 순(WP-3449).
    *
    * <p>WP-417: isActive 는 tenantId 워크스페이스 기준(전역 && 그 테넌트 멤버십 ACTIVE) — 정지된 구성원·에이전트가 담당자 처리·서버 실행
    * 에이전트 선택에서 활성으로 취급되지 않게 한다. 테넌트는 인자로 받는다 — 트랜잭션 없는 비동기 디스패처 등에서도 GUC 없이 맞게 판정해야 하기 때문이다.
@@ -740,6 +741,7 @@ public class UserRepository {
         .leftJoin(MEMBERSHIP)
         .on(membershipJoin)
         .where(where)
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(
             r ->
                 new AssigneeInfo(
@@ -972,7 +974,8 @@ public class UserRepository {
 
   /** 구성원 목록 정렬 키 — 검색어가 있으면 정확일치(대소문자 무시) 행을 앞에 두고, 이름, id 순(MemberDirectoryRepository 와 동일). */
   private static List<org.jooq.SortField<?>> memberSortFields(String search) {
-    if (search == null || search.isBlank()) return List.of(USER.NAME.asc(), USER.ID.asc());
+    if (search == null || search.isBlank())
+      return List.of(NameOrder.key(USER.NAME).asc(), USER.ID.asc());
     String term = search.trim();
     org.jooq.SortField<Integer> exactFirst =
         DSL.when(
@@ -983,7 +986,7 @@ public class UserRepository {
                 DSL.inline(0))
             .otherwise(DSL.inline(1))
             .asc();
-    return List.of(exactFirst, USER.NAME.asc(), USER.ID.asc());
+    return List.of(exactFirst, NameOrder.key(USER.NAME).asc(), USER.ID.asc());
   }
 
   private List<UserResponse> fetchPage(

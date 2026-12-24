@@ -14,6 +14,7 @@ import com.workplace.contacts.dto.MemberDetail;
 import com.workplace.contacts.repository.ContactCursorCodec;
 import com.workplace.contacts.repository.ContactRepository;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -425,9 +426,9 @@ class ContactRepositoryTest extends IntegrationTestBase {
     assertThat(names).containsExactly("강민서", "남궁민수", "이지", "하준");
   }
 
-  /** WP-3404: 이름순도 한글이 글자 수와 상관없이 가나다로 서야 하고, 쪽을 어떤 크기로 이어 받아도 빠지거나 겹치지 않아야 한다. */
+  /** WP-3404·3449: 이름순은 한글이 가나다로 먼저, 영문이 뒤 — 쪽을 어떤 크기로 이어 받아도 빠지거나 겹치지 않아야 한다. */
   @Test
-  void nameSort_ordersHangulAlphabetically_acrossPages() {
+  void nameSort_ordersHangulFirst_acrossPages() {
     long caller = seedUser("ns_" + tag(), "HUMAN");
     // 공유 DB 라 이름은 그대로 두고 이메일의 tag 로 검색해 시드한 행만 고른다.
     String t = tag();
@@ -447,36 +448,116 @@ class ContactRepositoryTest extends IntegrationTestBase {
     }
 
     for (int size : new int[] {1, 3, 100}) {
-      List<String> rows = new ArrayList<>();
-      ContactCursorCodec.Decoded cursor = null;
-      // 커서가 전진하지 않아도 반복이 끝나도록 횟수에 상한을 둔다.
-      for (int page = 0; page < 20; page++) {
-        List<ContactSummary> found =
-            repo.findPage(TENANT_ID, caller, t, "ALL", false, null, null, cursor, size);
-        if (found.isEmpty()) {
-          break;
-        }
-        found.forEach(r -> rows.add(r.type() + ":" + r.name()));
-        ContactSummary last = found.get(found.size() - 1);
-        cursor = new ContactCursorCodec.Decoded(last.name(), last.type(), last.id());
-      }
-      assertThat(rows)
+      assertThat(readAll(caller, t, "ALL", false, size))
           .as("쪽 크기 %d", size)
+          .extracting(r -> r.type() + ":" + r.name())
           .containsExactly(
-              "EXTERNAL:bob",
-              "EXTERNAL:Bob",
-              "EXTERNAL:O'Neil",
               "MEMBER:가나다라",
               "EXTERNAL:강민",
               "EXTERNAL:강민서",
               "EXTERNAL:남궁민수",
               "EXTERNAL:이지",
               "MEMBER:이지",
-              "EXTERNAL:하준");
+              "EXTERNAL:하준",
+              "EXTERNAL:bob",
+              "EXTERNAL:Bob",
+              "EXTERNAL:O'Neil");
     }
   }
 
-  /** WP-3404: 직책 필터 후보도 글자 수와 상관없이 가나다로 서고, 같은 직책은 한 번만, 영문은 대소문자를 가리지 않고 앞에 선다. */
+  /** WP-3449: 표본 차례 — 똑같은 이름·대소문자만 다른 이름이 쪽 경계에 걸려도 이름순·소속별 모두 한 번에 받은 차례 그대로다. */
+  @Test
+  void nameAndOrganizationSort_followSamples_andPagesMatchFullList() {
+    long caller = seedUser("sm_" + tag(), "HUMAN");
+    String t = tag();
+    List<String> names = NameOrderSamples.INPUT_WITH_TWINS;
+    // 소속 없음(null)과 접두어만 다른 소속(「(주)바다」·「바다」)을 섞는다. 똑같은 이름 둘은 같은 소속에 넣어 소속별에서도 id 차례가 쪽 경계에 걸리게 한다.
+    String[] organizations = {"바다", "(주)바다", null, "Acme"};
+    for (int i = 0; i < names.size(); i++) {
+      repo.insert(
+          caller,
+          new ExternalContactRequest(
+              names.get(i),
+              i + "_" + t + "@corp.com",
+              null,
+              organizations[names.indexOf(names.get(i)) % organizations.length],
+              null,
+              null,
+              "PERSONAL"));
+    }
+
+    List<ContactSummary> byName = readAll(caller, t, "ALL", false, 100);
+    assertThat(byName).hasSize(names.size());
+    assertThat(byName.stream().map(ContactSummary::name).distinct().toList())
+        .isEqualTo(NameOrderSamples.SORTED);
+
+    List<ContactSummary> byOrganization = readAll(caller, t, "EXTERNAL", true, 100);
+    assertThat(byOrganization).hasSize(names.size());
+    // 접두어를 뗀 소속이 같으면 원문 차례(기호 먼저)로 묶이고, 한글 소속이 영문보다 먼저, 소속 없음은 맨 끝이다.
+    List<String> groups = new ArrayList<>();
+    for (ContactSummary row : byOrganization) {
+      String organization = String.valueOf(row.organization());
+      if (groups.isEmpty() || !groups.getLast().equals(organization)) {
+        groups.add(organization);
+      }
+    }
+    assertThat(groups).containsExactly("(주)바다", "바다", "Acme", "null");
+
+    for (int size : new int[] {1, 3}) {
+      assertThat(readAll(caller, t, "ALL", false, size)).as("이름순 %d", size).isEqualTo(byName);
+      assertThat(readAll(caller, t, "EXTERNAL", true, size))
+          .as("소속별 %d", size)
+          .isEqualTo(byOrganization);
+    }
+  }
+
+  /** 커서를 이어 가며 끝까지 받는다 — 커서가 전진하지 않아도 반복이 끝나도록 횟수에 상한을 둔다. */
+  private List<ContactSummary> readAll(
+      long caller, String search, String type, boolean sortByOrganization, int size) {
+    List<ContactSummary> rows = new ArrayList<>();
+    ContactCursorCodec.Decoded cursor = null;
+    for (int page = 0; page < 20; page++) {
+      List<ContactSummary> found =
+          repo.findPage(
+              TENANT_ID,
+              caller,
+              search,
+              type,
+              false,
+              List.of(),
+              null,
+              sortByOrganization,
+              false,
+              cursor,
+              size);
+      if (found.isEmpty()) {
+        break;
+      }
+      rows.addAll(found);
+      ContactSummary last = found.getLast();
+      cursor =
+          new ContactCursorCodec.Decoded(last.organization(), last.name(), last.type(), last.id());
+    }
+    return rows;
+  }
+
+  /** WP-3449: 소속 후보도 접두어를 떼고 한글이 먼저, 영문이 뒤다. */
+  @Test
+  void externalFacets_ordersOrganizationsHangulFirst() {
+    long caller = seedUser("fo_" + tag(), "HUMAN");
+    String t = tag();
+    for (String organization : List.of("Acme", "바다", "(주)바다", "가람", "1번지")) {
+      repo.insert(
+          caller,
+          new ExternalContactRequest("소속", null, null, organization + t, null, null, "PERSONAL"));
+    }
+
+    assertThat(repo.distinctExternalFacets(caller).organizations())
+        .filteredOn(organization -> organization.endsWith(t))
+        .containsExactly("1번지" + t, "가람" + t, "(주)바다" + t, "바다" + t, "Acme" + t);
+  }
+
+  /** WP-3404·3449: 직책 필터 후보는 한글이 가나다로 먼저, 영문은 대소문자를 가리지 않고 뒤에 선다. 같은 직책은 한 번만, 빈 직책은 빠진다. */
   @Test
   void externalFacets_ordersTitlesAlphabetically() {
     long caller = seedUser("ft_" + tag(), "HUMAN");
@@ -486,10 +567,21 @@ class ContactRepositoryTest extends IntegrationTestBase {
           caller, new ExternalContactRequest("직책", null, null, null, title + t, null, "PERSONAL"));
     }
 
+    // 직책이 null 인 행과, 저장 전 정리를 거치지 않은 옛 행처럼 공백뿐인 직책의 행을 함께 둔다.
+    seedExternal("직책없음" + t, "PERSONAL", caller);
+    long blank = seedExternal("빈직책" + t, "PERSONAL", caller);
+    dsl.update(CONTACT_ENTRY)
+        .set(CONTACT_ENTRY.TITLE, "  ")
+        .where(CONTACT_ENTRY.ID.eq(blank))
+        .execute();
+
+    List<String> titles = repo.distinctExternalFacets(caller).titles();
+
+    assertThat(titles).doesNotContainNull().noneMatch(String::isBlank);
     // 공유 DB 라 시드한 직책만 골라 차례를 본다.
-    assertThat(repo.distinctExternalFacets(caller).titles())
+    assertThat(titles)
         .filteredOn(title -> title.endsWith(t))
-        .containsExactly("cfo" + t, "CTO" + t, "과장" + t, "대표이사" + t, "수석연구원" + t, "팀장" + t);
+        .containsExactly("과장" + t, "대표이사" + t, "수석연구원" + t, "팀장" + t, "cfo" + t, "CTO" + t);
   }
 
   /** WP-3404: 구성원 상세의 소속 그룹도 글자 수와 상관없이 가나다로 선다. */
@@ -506,7 +598,7 @@ class ContactRepositoryTest extends IntegrationTestBase {
     }
 
     assertThat(repo.findMember(TENANT_ID, target, target).orElseThrow().groups())
-        .containsExactly("infra" + t, "QA" + t, "경영지원본부" + t, "디자인실" + t, "인사" + t, "품질" + t);
+        .containsExactly("경영지원본부" + t, "디자인실" + t, "인사" + t, "품질" + t, "infra" + t, "QA" + t);
   }
 
   // --- existsDuplicate(#790 소프트 중복 경고) ---

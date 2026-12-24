@@ -39,6 +39,7 @@ import com.workplace.project.service.ProjectMemberGroupService;
 import com.workplace.project.service.ProjectMemberGroupService.ProjectDepartmentAudienceShrunk;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.support.SqlStatementCounter;
 import com.workplace.support.TestFixtures;
 import com.workplace.user.outbound.WorkspaceMembershipSuspended;
@@ -221,6 +222,25 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
     assertThat(memberRepository.findAllByProject(p.id()))
         .extracting(m -> m.userId())
         .containsExactly(ownerId, devMemberId, strangerId);
+  }
+
+  /** WP-3449: 프로젝트 부서 목록은 「기호 → 숫자 → 한글 → 영문」 이름순이다. */
+  @Test
+  void member_groups_are_ordered_hangul_first() throws Exception {
+    ProjectResponse p = project(ownerId, "TEAM");
+    for (String name : NameOrderSamples.INPUT) {
+      // 같은 부모 아래에는 대소문자만 다른 부서를 둘 수 없어 「Bob」만 하위에 둔다(목록은 부모와 무관하게 이름순).
+      Long parent = name.equals("Bob") ? devId : null;
+      addGroup(p.key(), group(name, "SHARED", parent, null), null).andExpect(status().isCreated());
+    }
+
+    JsonNode list =
+        json(
+            call(get("/api/v1/projects/{key}/member-groups", p.key()), ownerId)
+                .andExpect(status().isOk()));
+    List<String> names = new ArrayList<>();
+    list.forEach(g -> names.add(g.get("name").asString()));
+    assertThat(names).containsExactlyElementsOf(NameOrderSamples.SORTED);
   }
 
   /** 실효 역할은 높은 것 — 직접 OWNER + 부서 MEMBER → OWNER. 직접 MEMBER + 부서 → MEMBER(한 번만). */

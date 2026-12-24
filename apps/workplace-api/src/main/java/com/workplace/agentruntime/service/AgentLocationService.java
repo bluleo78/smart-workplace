@@ -24,9 +24,7 @@ import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -79,7 +77,6 @@ public class AgentLocationService {
     Map<Long, Integer> running = locations.countRunningByLocation();
     int unassigned = running.getOrDefault(null, 0);
     Map<Long, List<AgentLocationAgent>> agents = locations.findAgentsByLocation();
-    List<AgentLocationAgent> unassignedAgents = agents.getOrDefault(null, List.of());
     return locations.findAll().stream()
         .map(
             r -> {
@@ -87,7 +84,8 @@ public class AgentLocationService {
               return toResponse(
                   r,
                   running.getOrDefault(r.id(), 0) + (r.isDefault() ? unassigned : 0),
-                  r.isDefault() ? merged(direct, unassignedAgents) : direct,
+                  // 기본 위치는 미지정 AI 까지 이름순 한 차례여야 해서 DB 에서 다시 읽는다(WP-3449).
+                  r.isDefault() ? locations.findAgentsAt(r.id(), true) : direct,
                   direct.size());
             })
         .toList();
@@ -293,16 +291,6 @@ public class AgentLocationService {
         locations.countRunning(r.id(), r.isDefault()),
         locations.findAgentsAt(r.id(), r.isDefault()),
         locations.countSettingsUsing(r.id()));
-  }
-
-  /** 직접 지정한 AI 와 기본을 따라온 AI 를 이름순으로 합친다(목록에서 기본 위치용). */
-  private static List<AgentLocationAgent> merged(
-      List<AgentLocationAgent> direct, List<AgentLocationAgent> unassigned) {
-    if (unassigned.isEmpty()) return direct;
-    List<AgentLocationAgent> all = new ArrayList<>(direct);
-    all.addAll(unassigned);
-    all.sort(Comparator.comparing(AgentLocationAgent::name).thenComparing(AgentLocationAgent::id));
-    return all;
   }
 
   /** 저장 행 → 응답. 미리 센 자리 사용 수·쓰는 AI·직접 지정 설정 수와 연결 상태를 더한다. */

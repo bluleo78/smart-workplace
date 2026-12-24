@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.org.Departments;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.global.util.UserSearchConditions;
 import com.workplace.member.dto.MemberSummary;
 import com.workplace.user.dto.AgentUsernames;
@@ -150,7 +151,8 @@ public class MemberDirectoryRepository {
 
   /** 목록 정렬 키. 검색어가 있으면 정확일치(대소문자 무시) 행을 앞에 두는 키를 선두에 붙인다. */
   private static List<SortField<?>> sortFields(String search) {
-    if (search == null || search.isBlank()) return List.of(USER.NAME.asc(), USER.ID.asc());
+    if (search == null || search.isBlank())
+      return List.of(NameOrder.key(USER.NAME).asc(), USER.ID.asc());
     String term = search.trim();
     SortField<Integer> exactFirst =
         DSL.when(
@@ -161,7 +163,7 @@ public class MemberDirectoryRepository {
                 DSL.inline(0))
             .otherwise(DSL.inline(1))
             .asc();
-    return List.of(exactFirst, USER.NAME.asc(), USER.ID.asc());
+    return List.of(exactFirst, NameOrder.key(USER.NAME).asc(), USER.ID.asc());
   }
 
   /** 같은 조건의 총원. 검색·필터를 동일하게 적용해야 totalPages 가 실제 페이지 수와 맞는다. */

@@ -6,8 +6,8 @@ import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 
 import com.workplace.approval.dto.DefaultLineSuggestion.Department;
 import com.workplace.global.org.Departments;
+import com.workplace.global.util.NameOrder;
 import com.workplace.jooq.tables.UserGroup;
-import java.util.Comparator;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
@@ -44,14 +44,13 @@ public class ApprovalOrgRepository {
   }
 
   /**
-   * 부서(deptId)와 모든 상위 부서의 활성 사람 리더를 한 번에 읽는다 — 가까운 부서부터, 한 부서 안에서는 조직도 화면과 같은 순서(대소문자 무시 이름, id).
-   * 리더가 없는 부서는 행이 없다. 기안자 본인도 거르지 않는다(기안자가 리더인 부서를 통째로 건너뛰는 판단에 필요하다).
+   * 부서(deptId)와 모든 상위 부서의 활성 사람 리더를 한 번에 읽는다 — 가까운 부서부터, 한 부서 안에서는 조직도 화면과 같은 순서(이름, id — 한글 먼저
+   * WP-3449). 리더가 없는 부서는 행이 없다. 기안자 본인도 거르지 않는다(기안자가 리더인 부서를 통째로 건너뛰는 판단에 필요하다).
    */
   @Transactional(readOnly = true)
   public List<ChainLeader> findChainLeaders(long deptId) {
     Departments.Ancestors chain = Departments.ancestors("apv_chain", DSL.select(DSL.val(deptId)));
-    return dsl
-        .select(chain.depth(), USER.ID, USER.NAME)
+    return dsl.select(chain.depth(), USER.ID, USER.NAME)
         .from(chain.table())
         .join(USER_GROUP_MEMBER)
         .on(USER_GROUP_MEMBER.GROUP_ID.eq(chain.groupId()))
@@ -60,12 +59,7 @@ public class ApprovalOrgRepository {
         .join(USER)
         .on(USER.ID.eq(USER_GROUP_MEMBER.TARGET_ID))
         .where(Departments.activeHumanMember(USER.ID, USER_GROUP_MEMBER.TENANT_ID))
-        .fetch(r -> new ChainLeader(r.get(chain.depth()), r.get(USER.ID), r.get(USER.NAME)))
-        .stream()
-        .sorted(
-            Comparator.comparingInt(ChainLeader::depth)
-                .thenComparing(ChainLeader::userName, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingLong(ChainLeader::userId))
-        .toList();
+        .orderBy(chain.depth().asc(), NameOrder.key(USER.NAME).asc(), USER.ID.asc())
+        .fetch(r -> new ChainLeader(r.get(chain.depth()), r.get(USER.ID), r.get(USER.NAME)));
   }
 }

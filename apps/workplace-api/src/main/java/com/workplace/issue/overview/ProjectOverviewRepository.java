@@ -12,6 +12,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.dto.UserSummary;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.overview.ProjectOverviewResponse.Person;
@@ -228,7 +229,7 @@ public class ProjectOverviewRepository {
         .and(IssueAttentionConditions.open())
         // 활성 여부의 재료(전역 활성·멤버십 상태)는 사람·테넌트마다 하나라 묶음 키에 함께 둔다(한 프로젝트 = 한 테넌트).
         .groupBy(USER.ID, USER.NAME, USER.KIND, USER.IS_ACTIVE, MEMBERSHIP.STATUS)
-        .orderBy(cnt.desc(), USER.NAME.asc(), USER.ID.asc())
+        .orderBy(cnt.desc(), NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(r -> new WorkloadRow(person(r), r.get(cnt)));
   }
 

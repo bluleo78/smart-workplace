@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.USER;
 import com.workplace.agentruntime.dto.AgentLocationAgent;
 import com.workplace.agentruntime.dto.Desired;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -106,7 +107,10 @@ public class AgentLocationRepository {
   /** 이 워크스페이스의 모든 위치 — 기본 위치가 먼저, 그다음 이름순. */
   public List<Row> findAll() {
     return baseSelect()
-        .orderBy(AGENT_LOCATION.IS_DEFAULT.desc(), AGENT_LOCATION.NAME, AGENT_LOCATION.ID)
+        .orderBy(
+            AGENT_LOCATION.IS_DEFAULT.desc(),
+            NameOrder.key(AGENT_LOCATION.NAME).asc(),
+            AGENT_LOCATION.ID)
         .fetch(this::map);
   }
 
@@ -250,12 +254,13 @@ public class AgentLocationRepository {
   }
 
   /**
-   * 위치별로 그 위치를 쓰도록 설정된 AI(켜짐·꺼짐 모두, 이름순)를 한 번에 읽는다(WP-1281, 목록용). 키는 지정 위치 id 이고, 위치를 지정하지 않은 설정은 키
-   * {@code null} 로 모인다 — 호출자가 기본 위치에 더한다. 지정 위치 키의 목록 크기가 곧 그 위치의 {@link #countSettingsUsing} 이다.
+   * 위치별로 그 위치를 직접 지정한 AI(켜짐·꺼짐 모두, 이름순)를 한 번에 읽는다(WP-1281, 목록용). 키는 지정 위치 id 다. 위치를 지정하지 않은 설정은 빠진다
+   * — 기본 위치는 이름순으로 섞어야 해서 {@link #findAgentsAt} 으로 읽는다(WP-3449). 목록 크기가 곧 그 위치의 {@link
+   * #countSettingsUsing} 이다.
    */
   public Map<Long, List<AgentLocationAgent>> findAgentsByLocation() {
     Map<Long, List<AgentLocationAgent>> out = new HashMap<>();
-    settingAgents(DSL.noCondition())
+    settingAgents(AGENT_RUNTIME_SETTING.LOCATION_ID.isNotNull())
         .forEach(
             r ->
                 out.computeIfAbsent(r.value1(), k -> new ArrayList<>())
@@ -271,6 +276,6 @@ public class AgentLocationRepository {
         .join(USER)
         .on(USER.ID.eq(AGENT_RUNTIME_SETTING.AGENT_USER_ID))
         .where(where)
-        .orderBy(USER.NAME.asc(), USER.ID.asc());
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc());
   }
 }

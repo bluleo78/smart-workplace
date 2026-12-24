@@ -171,4 +171,35 @@ class AccessibleSavedViewServiceTest extends IntegrationTestBase {
     // 프로젝트 id 순(p1 먼저)으로 각 프로젝트의 뷰가 이어져야 한다 — 이름만 보면 a,b,c,d 로 섞인다.
     assertThat(ordered).containsExactly(v1a.id(), v1c.id(), v2b.id(), v2d.id());
   }
+
+  /** WP-3449: 「모든 이슈」 뷰가 먼저이고, 그 안의 뷰 이름·프로젝트 이름·프로젝트 뷰 이름이 모두 한글 먼저. */
+  @Test
+  void ordersKoreanFirst_forAllIssuesProjectAndViewNames() {
+    Long me = createUser("ac6m");
+    var zed = newProject(me, "acz", "Zed");
+    var ha = newProject(me, "ach", "하준");
+    var kang = newProject(me, "ack", "강민서");
+    var zedView = projectViewService.create(me, zed.key(), req("v", "a=1", "PRIVATE"));
+    var haView = projectViewService.create(me, ha.key(), req("v", "a=1", "PRIVATE"));
+    var kangZ = projectViewService.create(me, kang.key(), req("Zed", "a=1", "PRIVATE"));
+    var kangH = projectViewService.create(me, kang.key(), req("하준", "a=1", "PRIVATE"));
+    var kangK = projectViewService.create(me, kang.key(), req("강민서", "a=1", "PRIVATE"));
+    var allZ = allIssuesService.create(me, req("Zed", "group=status", "PRIVATE"));
+    var allH = allIssuesService.create(me, req("하준", "group=status", "PRIVATE"));
+    var allK = allIssuesService.create(me, req("강민서", "group=status", "PRIVATE"));
+
+    var expected =
+        List.of(
+            allK.id(),
+            allH.id(),
+            allZ.id(),
+            kangK.id(),
+            kangH.id(),
+            kangZ.id(),
+            haView.id(),
+            zedView.id());
+
+    assertThat(ids(service.list(me)).stream().filter(expected::contains).toList())
+        .containsExactlyElementsOf(expected);
+  }
 }

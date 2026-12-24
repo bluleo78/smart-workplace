@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.LABEL;
 
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.ProjectVisibility;
+import com.workplace.global.util.NameOrder;
 import com.workplace.label.dto.LabelRow;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -45,7 +46,7 @@ public class LabelRepository {
   public List<LabelRow> findByProject(Long projectId) {
     return dsl.selectFrom(LABEL)
         .where(LABEL.PROJECT_ID.eq(projectId))
-        .orderBy(LABEL.NAME.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
         .fetch(this::mapToRow);
   }
 
@@ -59,7 +60,7 @@ public class LabelRepository {
             LABEL.PROJECT_ID.in(
                 // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
                 ProjectMembership.projectIdsOf(DSL.val(userId))))
-        .orderBy(LABEL.NAME.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
         .fetch(this::mapToRow);
   }
 
@@ -70,7 +71,7 @@ public class LabelRepository {
   public List<LabelRow> findByVisibleProjects(Long userId) {
     return dsl.selectFrom(LABEL)
         .where(LABEL.PROJECT_ID.in(ProjectVisibility.visibleProjectIds(userId, null)))
-        .orderBy(LABEL.NAME.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
         .fetch(this::mapToRow);
   }
 

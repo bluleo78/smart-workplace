@@ -9,13 +9,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.calendar.dto.CompanyHolidayRequest;
+import com.workplace.calendar.repository.CompanyHolidayRepository;
 import com.workplace.calendar.service.CompanyHolidayService;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.support.TestFixtures;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -46,6 +49,7 @@ class CompanyHolidayApiTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired JwtTokenProvider jwt;
   @Autowired CompanyHolidayService service;
+  @Autowired CompanyHolidayRepository repository;
   @Autowired AuditLogService auditLogService;
 
   private long adminId;
@@ -277,6 +281,29 @@ class CompanyHolidayApiTest extends IntegrationTestBase {
     assertThat(res).hasSize(2);
     assertThat(res.get(0).get("date").asString()).isEqualTo("2027-12-25");
     assertThat(res.get(1).get("date").asString()).isEqualTo("2028-01-05");
+  }
+
+  /**
+   * WP-3449: 같은 날의 이름은 「기호 → 숫자 → 한글 → 영문」 순이다(일회·매년 행이 섞여도). API 는 같은 월·일을 두 번 받지 않아, 유일 제약(같은
+   * 날짜)만 지키는 저장소로 직접 넣는다.
+   */
+  @Test
+  void 같은_날의_휴일은_한글이_영문보다_먼저다() throws Exception {
+    List<String> input = NameOrderSamples.INPUT;
+    // 마지막 하나는 일회, 나머지는 등록 연도만 다른 매년 행 — 모두 2027-12-25 에 걸린다.
+    for (int i = 0; i < input.size() - 1; i++) {
+      repository.insert(adminId, LocalDate.of(2010 + i, 12, 25), input.get(i), true);
+    }
+    repository.insert(adminId, LocalDate.of(2027, 12, 25), input.get(input.size() - 1), false);
+
+    JsonNode res =
+        json(
+            call(get(READ_PATH).param("from", "2027-12-25").param("to", "2027-12-25"), userId)
+                .andExpect(status().isOk()));
+
+    List<String> names = new ArrayList<>();
+    res.forEach(r -> names.add(r.get("name").asString()));
+    assertThat(names).containsExactlyElementsOf(NameOrderSamples.SORTED);
   }
 
   @Test

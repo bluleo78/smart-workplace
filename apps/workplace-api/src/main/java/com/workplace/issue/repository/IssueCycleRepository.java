@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 import com.workplace.cycle.dto.CycleCompleteCandidatesResponse.CycleRef;
 import com.workplace.cycle.dto.CycleStatus;
 import com.workplace.cycle.dto.CycleSummary;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.CycleProgress;
 import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.IssueStatuses;
@@ -61,7 +62,8 @@ public class IssueCycleRepository {
         .join(CYCLE)
         .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
         .where(ISSUE_CYCLE.ISSUE_ID.in(issueIds))
-        .orderBy(CYCLE.START_DATE.desc().nullsLast(), CYCLE.NAME.asc())
+        .orderBy(
+            CYCLE.START_DATE.desc().nullsLast(), NameOrder.key(CYCLE.NAME).asc(), CYCLE.ID.asc())
         .forEach(
             r ->
                 byIssue
@@ -329,7 +331,7 @@ public class IssueCycleRepository {
         .where(ISSUE_CYCLE.ISSUE_ID.in(issueIds))
         .and(CYCLE.ID.ne(excludeCycleId))
         .and(CYCLE.STATUS.in(CycleStatus.ACTIVE, CycleStatus.PLANNED))
-        .orderBy(CYCLE.NAME.asc(), CYCLE.ID.asc())
+        .orderBy(NameOrder.key(CYCLE.NAME).asc(), CYCLE.ID.asc())
         .forEach(
             r ->
                 byIssue

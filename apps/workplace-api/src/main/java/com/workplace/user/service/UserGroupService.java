@@ -478,7 +478,7 @@ public class UserGroupService {
     }
   }
 
-  /** 평면 목록에서 특정 visibility 의 트리(루트 리스트) 조립. sort_order→name 정렬. */
+  /** 평면 목록에서 특정 visibility 의 트리(루트 리스트) 조립. sort_order→이름 정렬. */
   private List<UserGroupNode> buildTree(List<FlatGroup> flat, String visibility) {
     List<FlatGroup> scoped = flat.stream().filter(g -> g.visibility().equals(visibility)).toList();
     Map<Long, List<FlatGroup>> childrenByParent = new LinkedHashMap<>();
@@ -488,14 +488,12 @@ public class UserGroupService {
     return buildNodes(childrenByParent, null);
   }
 
-  /** childrenByParent 맵에서 parentId 하위 노드들을 재귀 조립(sort_order→name 정렬). */
+  /** childrenByParent 맵에서 parentId 하위 노드들을 재귀 조립. 저장소가 이름순으로 주므로 sort_order 만 안정 정렬한다(WP-3449). */
   private List<UserGroupNode> buildNodes(
       Map<Long, List<FlatGroup>> childrenByParent, Long parentId) {
     List<FlatGroup> children = childrenByParent.getOrDefault(parentId, List.of());
     return children.stream()
-        .sorted(
-            Comparator.comparingInt(FlatGroup::sortOrder)
-                .thenComparing(FlatGroup::name, String.CASE_INSENSITIVE_ORDER))
+        .sorted(Comparator.comparingInt(FlatGroup::sortOrder))
         .map(
             g ->
                 new UserGroupNode(

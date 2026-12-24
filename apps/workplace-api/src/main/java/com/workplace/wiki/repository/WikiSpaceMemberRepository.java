@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER;
 
 import com.workplace.global.share.SpaceRoles;
 import com.workplace.global.share.WikiSpaceMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.wiki.dto.WikiMemberResponse;
 import java.util.Collection;
 import java.util.HashMap;
@@ -174,7 +175,7 @@ public class WikiSpaceMemberRepository {
             .join(USER)
             .on(USER.ID.eq(WIKI_SPACE_MEMBER.USER_ID))
             .where(WIKI_SPACE_MEMBER.SPACE_ID.eq(spaceId))
-            .orderBy(USER.NAME.asc())
+            .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
             .fetch();
     if (rows.isEmpty()) return List.of();
     Map<Long, String> deptRole = new HashMap<>();

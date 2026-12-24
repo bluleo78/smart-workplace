@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 
 import com.workplace.global.org.Departments;
+import com.workplace.global.util.NameOrder;
 import com.workplace.mail.util.MailAddresses;
 import java.util.Collection;
 import java.util.HashSet;
@@ -86,7 +87,8 @@ public class MailPeopleRepository {
     return dsl.select(USER_GROUP.NAME)
         .from(USER_GROUP)
         .where(Departments.directDepartmentOf(USER_GROUP, DSL.val(userId)))
-        .orderBy(USER_GROUP.SORT_ORDER.asc(), USER_GROUP.NAME.asc())
+        .orderBy(
+            USER_GROUP.SORT_ORDER.asc(), NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(USER_GROUP.NAME);
   }
 
@@ -242,7 +244,8 @@ public class MailPeopleRepository {
         .from(USER_GROUP)
         .where(Departments.directDepartmentOf(USER_GROUP, DSL.val(userA)))
         .and(Departments.directDepartmentOf(USER_GROUP, DSL.val(userB)))
-        .orderBy(USER_GROUP.SORT_ORDER.asc(), USER_GROUP.NAME.asc())
+        .orderBy(
+            USER_GROUP.SORT_ORDER.asc(), NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(USER_GROUP.NAME);
   }
 

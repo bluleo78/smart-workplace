@@ -12,6 +12,7 @@ import static org.jooq.impl.DSL.count;
 
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.jooq.tables.ProjectMember;
 import com.workplace.project.dto.MemberAgentGroup;
 import com.workplace.project.dto.MemberResponse;
@@ -177,7 +178,7 @@ public class ProjectMemberRepository {
         .join(USER)
         .on(USER.ID.eq(dept.userId()))
         .groupBy(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch()
         .forEach(
             r -> {
@@ -596,7 +597,9 @@ public class ProjectMemberRepository {
         dsl.select(
                 pid,
                 name,
-                DSL.rowNumber().over(DSL.partitionBy(pid).orderBy(name.asc(), uid.asc())).as("rn"),
+                DSL.rowNumber()
+                    .over(DSL.partitionBy(pid).orderBy(NameOrder.key(name).asc(), uid.asc()))
+                    .as("rn"),
                 DSL.count().over(DSL.partitionBy(pid)).as("cnt"))
             .from(people)
             .asTable("pmr_nm_r");

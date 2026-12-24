@@ -10,7 +10,6 @@ import static org.jooq.impl.DSL.coalesce;
 import static org.jooq.impl.DSL.greatest;
 import static org.jooq.impl.DSL.inline;
 import static org.jooq.impl.DSL.lateral;
-import static org.jooq.impl.DSL.lower;
 import static org.jooq.impl.DSL.min;
 import static org.jooq.impl.DSL.noCondition;
 import static org.jooq.impl.DSL.select;
@@ -18,6 +17,7 @@ import static org.jooq.impl.DSL.sum;
 import static org.jooq.impl.DSL.trueCondition;
 import static org.jooq.impl.DSL.when;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.CursorTimes;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueRow;
@@ -78,7 +78,7 @@ public class IssueSortedRepository {
    */
   private static final Table<?> ASSIGNEE_NAME =
       lateral(
-              select(min(USER.NAME).as("sk_assignee_name"))
+              select(min(NameOrder.key(USER.NAME)).as("sk_assignee_name"))
                   .from(ISSUE_ASSIGNEE)
                   .join(USER)
                   .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
@@ -156,7 +156,8 @@ public class IssueSortedRepository {
    *       status_id. 횡단 목록에서도 같은 식이라 프로젝트가 달라도 범주 순서가 먼저다. status_id 는 position 이 같은 다른 프로젝트 상태끼리
    *       섞이지 않게 묶는다.
    *   <li>assignee: 담당자 이름(user.name) 중 가장 앞서는 것(min) — 담당자가 여럿이어도 정해진 하나로 정렬하려고 「추가 순서」 대신 이름 최솟값을
-   *       쓴다(추가 시각은 같은 트랜잭션에서 같을 수 있다). 담당자 없음은 방향과 무관하게 맨 뒤.
+   *       쓴다(추가 시각은 같은 트랜잭션에서 같을 수 있다). 앞서는 차례는 {@link NameOrder}(한글 → 영문, WP-3449). 담당자 없음은 방향과
+   *       무관하게 맨 뒤.
    *   <li>reporter: 보고자 이름(user.name). 보고자 없음(시스템이 만든 이슈, reporter_id NULL)은 방향과 무관하게 맨 뒤(WP-2321).
    *   <li>estimate(WP-2307): 예상 분. 예상 없음은 방향과 무관하게 맨 뒤.
    *   <li>remaining(WP-2307): 남은 표시값 분({@link #remainingMinutes}) — 저장 남은 ?? max(예상 − 쓴, 0). 둘 다
@@ -263,22 +264,27 @@ public class IssueSortedRepository {
           parts.add(new Part<>(a + "pos", statusPosition(), d, INT));
           parts.add(new Part<>(a + "sid", ISSUE.STATUS_ID, d, LONG));
         }
-        case ASSIGNEE ->
-            nullsLast(parts, a, ASSIGNEE_NAME.field("sk_assignee_name", String.class), "", d, TEXT);
-        case REPORTER -> nullsLast(parts, a, REPORTER_USER.NAME, "", d, TEXT);
+        // WP-3449 이름 칸은 모두 NameOrder 를 거친다 — ORDER BY 와 커서 비교가 같은 정렬 규칙이어야 쪽 경계에서 빠지거나 겹치지 않는다.
+        case ASSIGNEE -> {
+          Field<String> name = ASSIGNEE_NAME.field("sk_assignee_name", String.class);
+          nullsLast(parts, a, NameOrder.key(name), "", d, TEXT);
+        }
+        case REPORTER -> nullsLast(parts, a, NameOrder.key(REPORTER_USER.NAME), "", d, TEXT);
         // WP-2307 예상(분) — 컬럼 그대로. 없으면 맨 뒤.
         case ESTIMATE -> nullsLast(parts, a, ISSUE.ESTIMATE_MINUTES, 0, d, INT);
         // WP-2307 남은(분) — 화면 표시값과 같은 식. 예상·저장 남은 둘 다 없으면 NULL → 맨 뒤.
         case REMAINING -> nullsLast(parts, a, remainingMinutes(), 0, d, INT);
         // WP-2316 프로젝트 — 키로 묶는다. 키는 테넌트 안에서 유일하고 NOT NULL 이라 따로 가르는 열이 필요 없다(마지막 id 가 행 순서를 확정).
-        // WP-2317 상태 이름 — 범주 순 → 소문자 이름 → 상태 id. 같은 범주·같은 이름이면 프로젝트가 달라도 이웃해 묶음이 쪽을 넘어 이어진다.
+        // WP-2317 상태 이름 — 범주 순 → 이름(한글 → 영문, 대소문자만 다른 이름은 이웃) → 상태 id. 같은 범주·같은 이름이면 프로젝트가 달라도 이웃해
+        // 묶음이 쪽을 넘어 이어진다.
         // 알려진 한계: 범주가 먼저라 같은 이름이 서로 다른 범주(예: 프로젝트마다 「검토」가 진행 중/완료)에 있으면 두 덩어리로 갈라져 쪽을 가를 수 있는데
         // 클라이언트는 이름으로 합쳐 묶는다. 드문 경우이고, 프로젝트 목록의 범주 순 상태 정렬과 같게 두려고 정렬은 바꾸지 않는다.
         case STATUS_NAME -> {
           parts.add(
               new Part<>(a + "cat", ProjectStatusRepository.categoryRank(ISSUE.STATUS), d, INT));
           parts.add(
-              new Part<>(a + "name", lower(coalesce(PROJECT_STATUS.NAME, inline(""))), d, TEXT));
+              new Part<>(
+                  a + "name", NameOrder.key(coalesce(PROJECT_STATUS.NAME, inline(""))), d, TEXT));
           parts.add(new Part<>(a + "sid", ISSUE.STATUS_ID, d, LONG));
         }
         case PROJECT -> parts.add(new Part<>(a + "key", SORT_PROJECT.KEY, d, TEXT));

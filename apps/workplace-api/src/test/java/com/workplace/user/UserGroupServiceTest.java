@@ -1,5 +1,6 @@
 package com.workplace.user;
 
+import static com.workplace.jooq.Tables.CONTACT_ENTRY;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.TENANT;
@@ -11,10 +12,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.user.dto.AddMemberRequest;
 import com.workplace.user.dto.CreateUserGroupRequest;
 import com.workplace.user.dto.UpdateUserGroupRequest;
 import com.workplace.user.dto.UserGroupDetail;
+import com.workplace.user.dto.UserGroupNode;
 import com.workplace.user.dto.UserGroupTreeResponse;
 import com.workplace.user.exception.InvalidUserGroupException;
 import com.workplace.user.exception.UserGroupForbiddenException;
@@ -22,6 +25,7 @@ import com.workplace.user.exception.UserGroupNotFoundException;
 import com.workplace.user.exception.UserGroupSubtreeChangedException;
 import com.workplace.user.outbound.DepartmentMembersReduced;
 import com.workplace.user.service.UserGroupService;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -1048,5 +1052,88 @@ class UserGroupServiceTest extends IntegrationTestBase {
     assertThatThrownBy(() -> service.setLeader(admin, personal.id(), member, true))
         .isInstanceOf(InvalidUserGroupException.class)
         .hasMessageContaining("조직도");
+  }
+
+  /** 그룹 행을 바로 심는다 — 표본의 bob·Bob 은 서비스의 형제 이름 검사(대소문자 무시)를 통과하지 못한다. */
+  private void seedGroup(long ownerId, String name, int sortOrder) {
+    dsl.insertInto(USER_GROUP)
+        .set(USER_GROUP.NAME, name)
+        .set(USER_GROUP.VISIBILITY, "PERSONAL")
+        .set(USER_GROUP.OWNER_ID, ownerId)
+        .set(USER_GROUP.SORT_ORDER, sortOrder)
+        .execute();
+  }
+
+  /** 외부 연락처를 심고 그룹에 바로 넣는다. */
+  private long seedExternal(long ownerId, long groupId, String name) {
+    long id =
+        dsl.insertInto(CONTACT_ENTRY)
+            .set(CONTACT_ENTRY.NAME, name)
+            .set(CONTACT_ENTRY.OWNER_ID, ownerId)
+            .set(CONTACT_ENTRY.VISIBILITY, "PERSONAL")
+            .returning(CONTACT_ENTRY.ID)
+            .fetchOne()
+            .getId();
+    service.addMember(ownerId, groupId, new AddMemberRequest("EXTERNAL", id));
+    return id;
+  }
+
+  /** WP-3449: 형제 그룹은 sort_order 가 먼저이고, 같으면 한글 먼저 이름순. */
+  @Test
+  void getTree_siblings_sortOrderThenKoreanFirstName() {
+    long owner = user();
+    // 형제 이름은 대소문자 무시 유일(V77)이라 Bob 은 뺀다.
+    NameOrderSamples.INPUT_CASE_UNIQUE.forEach(n -> seedGroup(owner, n, 0));
+    seedGroup(owner, "Zz 맨 앞", -1);
+    seedGroup(owner, "가 맨 뒤", 1);
+
+    var expected = new ArrayList<String>();
+    expected.add("Zz 맨 앞");
+    expected.addAll(NameOrderSamples.SORTED_CASE_UNIQUE);
+    expected.add("가 맨 뒤");
+    assertThat(service.getTree(owner).personal())
+        .extracting(UserGroupNode::name)
+        .containsExactlyElementsOf(expected);
+  }
+
+  /** WP-3449: 구성원과 외부 연락처가 한 차례로 섞인다 — 리더가 맨 앞, 이름이 같으면 구성원이 먼저. */
+  @Test
+  void getDetail_members_mergedKoreanFirst_leaderThenName_memberBeforeExternal() {
+    long admin = user();
+    makeAdmin(admin);
+    UserGroupDetail g = service.create(admin, req("표본 부서", null, "SHARED"));
+    long leader = user();
+    rename(leader, "Zzz 리더");
+    service.addMember(admin, g.id(), new AddMemberRequest("MEMBER", leader));
+    service.setLeader(admin, g.id(), leader, true);
+    for (int i = 0; i < NameOrderSamples.INPUT.size(); i++) {
+      String name = NameOrderSamples.INPUT.get(i);
+      if (i % 2 == 0) {
+        seedExternal(admin, g.id(), name);
+      } else {
+        long member = user();
+        rename(member, name);
+        service.addMember(admin, g.id(), new AddMemberRequest("MEMBER", member));
+      }
+    }
+    // 외부 연락처 「강민」과 같은 이름의 구성원을 나중에 넣어, 넣은 순서로는 통과하지 않게 한다.
+    long twin = user();
+    rename(twin, "강민");
+    service.addMember(admin, g.id(), new AddMemberRequest("MEMBER", twin));
+
+    var expected = new ArrayList<String>();
+    expected.add("Zzz 리더:MEMBER");
+    for (String name : NameOrderSamples.SORTED) {
+      if ("강민".equals(name)) {
+        expected.add(name + ":MEMBER");
+      }
+      // INPUT 의 홀수 자리가 구성원, 짝수 자리가 외부 연락처다.
+      boolean member = NameOrderSamples.INPUT.indexOf(name) % 2 == 1;
+      expected.add(name + ":" + (member ? "MEMBER" : "EXTERNAL"));
+    }
+
+    assertThat(service.getDetail(admin, g.id()).members())
+        .extracting(m -> m.name() + ":" + m.targetType())
+        .containsExactlyElementsOf(expected);
   }
 }

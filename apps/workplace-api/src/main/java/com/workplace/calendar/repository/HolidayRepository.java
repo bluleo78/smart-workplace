@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.PUBLIC_HOLIDAY;
 
 import com.workplace.calendar.dto.Holiday;
 import com.workplace.calendar.dto.HolidayKind;
+import com.workplace.global.util.NameOrder;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -31,7 +32,7 @@ public class HolidayRepository {
     return dsl.select(PUBLIC_HOLIDAY.HOLIDAY_DATE, PUBLIC_HOLIDAY.NAME, PUBLIC_HOLIDAY.KIND)
         .from(PUBLIC_HOLIDAY)
         .where(PUBLIC_HOLIDAY.HOLIDAY_DATE.between(from, to))
-        .orderBy(PUBLIC_HOLIDAY.HOLIDAY_DATE, PUBLIC_HOLIDAY.NAME)
+        .orderBy(PUBLIC_HOLIDAY.HOLIDAY_DATE, NameOrder.key(PUBLIC_HOLIDAY.NAME).asc())
         .fetch(
             r ->
                 new Holiday(

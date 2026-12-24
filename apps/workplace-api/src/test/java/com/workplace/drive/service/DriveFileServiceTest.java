@@ -21,6 +21,7 @@ import com.workplace.file.service.UploadSource;
 import com.workplace.fileai.repository.WorkerJobRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
@@ -1522,5 +1523,26 @@ class DriveFileServiceTest extends IntegrationTestBase {
     assertThat(yamlV2.id()).isEqualTo(yaml.id());
     assertThat(yamlV2.versionCount()).isEqualTo(2);
     assertThat(yamlV2.mimeType()).isEqualTo("application/x-yaml");
+  }
+
+  /** WP-3449: 파일을 쪽 크기 1·3 으로 이어 받아도 한 번에 받은 한글 먼저 차례와 같다. */
+  @Test
+  void listInFolder_pagedKeepsKoreanFirstOrder() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    for (String n : NameOrderSamples.INPUT) {
+      fileService.upload(
+          u, sp.id(), null, new MockMultipartFile("file", n, "text/plain", n.getBytes()));
+    }
+    for (int size : new int[] {1, 3}) {
+      List<String> names = new java.util.ArrayList<>();
+      for (int off = 0; off < NameOrderSamples.SORTED.size(); off += size) {
+        folderService
+            .listItems(u, sp.id(), null, size, off)
+            .files()
+            .forEach(f -> names.add(f.name()));
+      }
+      assertThat(names).as("쪽 크기 %d", size).containsExactlyElementsOf(NameOrderSamples.SORTED);
+    }
   }
 }

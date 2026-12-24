@@ -16,6 +16,7 @@ import com.workplace.board.dto.MentionCandidate;
 import com.workplace.global.share.BoardAccess;
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.global.util.MentionParser;
+import com.workplace.global.util.NameOrder;
 import com.workplace.global.util.Texts;
 import com.workplace.jooq.tables.BoardPost;
 import java.time.LocalDate;
@@ -618,7 +619,7 @@ public class BoardPostRepository {
     return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
         .from(USER)
         .where(USER.ID.in(BoardAccess.activeHumanAudience(DSL.val(boardId))))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .limit(MENTION_CANDIDATE_LIMIT)
         .fetch(r -> new MentionCandidate(r.value1(), r.value2(), r.value3(), r.value4()));
   }

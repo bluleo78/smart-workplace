@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.dto.UserSummary;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueStatuses;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -49,7 +50,7 @@ public class IssueAssigneeRepository {
         .leftJoin(MEMBERSHIP)
         .on(WorkspaceActive.join(ISSUE_ASSIGNEE.USER_ID, ISSUE_ASSIGNEE.TENANT_ID))
         .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(issueId))
-        .orderBy(USER.NAME.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(IssueAssigneeRepository::toSummary);
   }
 
@@ -64,7 +65,7 @@ public class IssueAssigneeRepository {
             .leftJoin(MEMBERSHIP)
             .on(WorkspaceActive.join(ISSUE_ASSIGNEE.USER_ID, ISSUE_ASSIGNEE.TENANT_ID))
             .where(ISSUE_ASSIGNEE.ISSUE_ID.in(issueIds))
-            .orderBy(USER.NAME.asc())
+            .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
             .fetch();
     Map<Long, List<UserSummary>> result = new HashMap<>();
     for (Long id : issueIds) result.put(id, new ArrayList<>());

@@ -20,6 +20,7 @@ import com.workplace.calendar.repository.CalendarTagRepository;
 import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.calendar.service.CalendarTagService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -85,9 +86,20 @@ class CalendarTagServiceTest extends IntegrationTestBase {
     tags.create(me, new CalendarTagRequest("Alpha", "teal"));
 
     List<CalendarTagResponse> list = tags.list(me);
-    assertThat(list).extracting(CalendarTagResponse::name).containsExactly("Alpha", "운영");
+    assertThat(list).extracting(CalendarTagResponse::name).containsExactly("운영", "Alpha");
     assertThat(list).extracting(CalendarTagResponse::eventCount).containsExactly(0, 0);
     assertThat(list).extracting(CalendarTagResponse::hasFeed).containsExactly(false, false);
+  }
+
+  /** WP-3449: 태그 목록은 기호·숫자 → 한글 가나다 → 영문. 태그는 대소문자만 다른 이름을 둘 수 없어 「Bob」은 뺀다. */
+  @Test
+  void list_followsSharedNameOrder() {
+    long me = seedUser("me");
+    NameOrderSamples.INPUT_CASE_UNIQUE.forEach(n -> tag(me, n));
+
+    assertThat(tags.list(me))
+        .extracting(CalendarTagResponse::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED_CASE_UNIQUE);
   }
 
   /** 이름 해시 색은 프론트 pickTagColor(calendarTag.ts)와 같아야 한다 — 같은 이름을 양쪽 테스트에 고정한다. */
