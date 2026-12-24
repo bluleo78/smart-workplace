@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 
 import { htmlDocumentTitle } from './wikiHtmlDocument'
 
@@ -42,9 +43,23 @@ export function WikiHtmlPasteDialog({
     }
   }
   const canCreate = html.trim().length > 0 && !pending
+  // 제목 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427). 소스 칸(여러 줄)에는 걸지 않는다.
+  const enterKey = useSingleLineEnter()
+  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 실패했을 때만 풀고, 다시 열릴 때도 푼다.
+  const submittingRef = useRef(false)
+  useEffect(() => {
+    if (open) submittingRef.current = false
+  }, [open])
   const submit = async () => {
-    if (!canCreate) return
-    const ok = await onCreate({ title: title.trim() || htmlDocumentTitle(html) || '', html })
+    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 제목 칸의 Enter 로 만들지 않게(WP-3427).
+    if (!open || !canCreate || submittingRef.current) return
+    submittingRef.current = true
+    let ok = false
+    try {
+      ok = await onCreate({ title: title.trim() || htmlDocumentTitle(html) || '', html })
+    } finally {
+      if (!ok) submittingRef.current = false
+    }
     if (ok) onOpenChange(false)
   }
   return (
@@ -61,6 +76,8 @@ export function WikiHtmlPasteDialog({
           aria-label="제목"
           maxLength={255}
           data-testid="wiki-html-paste-title"
+          onCompositionEnd={enterKey.onCompositionEnd}
+          onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
         />
         <Textarea
           value={html}

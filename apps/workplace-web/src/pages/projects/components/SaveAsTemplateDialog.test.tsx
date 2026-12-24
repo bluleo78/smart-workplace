@@ -1,9 +1,10 @@
 // 이슈를 템플릿으로 저장하는 창(WP-2356) — 채움·payload·409 표시·본문 상한.
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { expect, test, vi } from 'vitest'
 
+import { pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { renderScreen } from '@/test/renderScreen'
 
 import { SaveAsTemplateDialog, type SaveAsTemplateIssue } from './SaveAsTemplateDialog'
@@ -79,4 +80,58 @@ test('본문이 20000자를 넘으면 저장 단추가 꺼지고 안내가 보�
   open({ body: 'a'.repeat(20001) })
   expect(await screen.findByRole('button', { name: '저장' })).toBeDisabled()
   expect(screen.getByText(/한도/)).toBeInTheDocument()
+})
+
+// ---- 이름 칸 Enter(WP-3427) ----
+
+/** 저장 요청 본문을 모은다. firstStatus 를 주면 첫 요청만 그 코드로 실패한다. */
+async function openForEnter({ firstStatus, ...overrides }: Partial<SaveAsTemplateIssue> & { firstStatus?: number } = {}) {
+  const bodies: unknown[] = []
+  const onOpenChange = open(overrides, [http.post('/api/v1/projects/WP/issue-templates', async ({ request }) => {
+    bodies.push(await request.json())
+    if (firstStatus && bodies.length === 1) return HttpResponse.json({ message: '저장 거절' }, { status: firstStatus })
+    return HttpResponse.json({ id: 1 })
+  })])
+  return { bodies, onOpenChange, name: await screen.findByLabelText('이름') }
+}
+
+const PAYLOAD = { typeId: 3, name: issue.title, body: issue.body, defaultPriority: 'HIGH', labelIds: [5, 6], isDefault: false }
+test('이름 칸 Enter → 단추와 같은 payload 로 한 번 저장한다', async () => {
+  const { bodies, onOpenChange, name } = await openForEnter()
+  pressEnter(name)
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  expect(bodies).toEqual([PAYLOAD])
+})
+
+test('같은 틱 Enter 두 번 → 한 번만 보낸다', async () => {
+  const { bodies, name } = await openForEnter()
+  pressEnterTwiceSameTick(name)
+  await settle()
+  expect(bodies).toHaveLength(1)
+})
+
+test('빈 이름·한글 확정 Enter·본문 칸 Enter 는 보내지 않는다', async () => {
+  const { bodies, name } = await openForEnter()
+  fireEvent.compositionStart(name)
+  fireEvent.keyDown(name, { key: 'Enter', isComposing: true, keyCode: 229 })
+  pressEnter(screen.getByLabelText(/본문/))
+  fireEvent.change(name, { target: { value: '  ' } })
+  pressEnter(name)
+  await settle()
+  expect(bodies).toEqual([])
+})
+
+test('본문이 20000자를 넘으면 Enter 로도 보내지 않는다', async () => {
+  const { bodies, name } = await openForEnter({ body: 'a'.repeat(20001) })
+  pressEnter(name)
+  await settle()
+  expect(bodies).toEqual([])
+})
+
+test('4xx 로 실패하면 Enter 로 다시 보낸다', async () => {
+  const { bodies, name } = await openForEnter({ firstStatus: 409 })
+  pressEnter(name)
+  expect(await screen.findByRole('alert')).toHaveTextContent('저장 거절')
+  pressEnter(name)
+  await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
 })

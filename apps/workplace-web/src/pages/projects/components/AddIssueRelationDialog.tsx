@@ -241,13 +241,10 @@ function RelationDialogBody({
   }
 
   // 외부 링크 칸(주소·키·제목)이 나눠 쓰는 Enter 처리 — 한글을 확정하는 Enter 가 암묵 제출로 쓰다 만 값을 저장하지 않게(WP-3367).
-  // 확정 Enter 를 길게 누르면 뒤따르는 자동 반복 Enter 는 조합과 구분되지 않으므로, 반복 Enter 도 저장으로 보지 않는다.
+  // 확정 Enter 를 길게 눌러 뒤따르는 자동 반복 Enter 도 훅이 거른다(WP-3427).
   const fieldEnterProps = {
     onCompositionEnd: enterKey.onCompositionEnd,
-    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) =>
-      enterKey.handleEnter(e, () => {
-        if (!e.repeat) submitIfReady();
-      }),
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => enterKey.handleEnter(e, submitIfReady),
   };
 
   return (

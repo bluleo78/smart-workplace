@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { keepClosingDialogContent, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { PageResponse } from '@/types/common'
@@ -1081,4 +1082,62 @@ test('담은 할 일 탭 — 이슈가 다시 열린 완료로 담기 행(status
   const card = await screen.findByTestId('mail-todo-card-31')
   expect(within(card).getByRole('link', { name: 'P1-7' })).toHaveAttribute('href', '/projects/P1/issues/7')
   expect(screen.queryByTestId('mail-todo-completed-31')).not.toBeInTheDocument()
+})
+
+// ---- 담기 제목 칸 Enter(WP-3427) ----
+
+/** 담기 창을 열고 프로젝트가 정해질 때까지 기다린 뒤 제목 칸을 돌려준다. */
+async function openAcceptTitle(user: ReturnType<typeof setupAccept>['user']) {
+  const dialog = await openAccept(user)
+  await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-submit')).toBeEnabled())
+  return within(dialog).getByTestId('mail-todo-accept-title')
+}
+
+test('담기 — 제목 칸 Enter 는 단추와 같은 payload 로 담는다', async () => {
+  const { user, bodies } = setupAccept()
+  fireEvent.keyDown(await openAcceptTitle(user), { key: 'Enter' })
+  expect(await screen.findByText('OPS-3 에 담았습니다')).toBeInTheDocument()
+  expect(bodies).toEqual([{ projectKey: 'SALES' }])
+})
+
+test('담기 — 같은 틱 Enter 두 번은 한 번만 담는다', async () => {
+  const { user, bodies } = setupAccept()
+  const input = await openAcceptTitle(user)
+  pressEnterTwiceSameTick(input)
+  await screen.findByText('OPS-3 에 담았습니다')
+  await settle()
+  expect(bodies).toHaveLength(1)
+})
+
+test('담기 — 빈 제목·한글 확정 Enter·마감 칸 Enter 는 담지 않는다', async () => {
+  const { user, bodies } = setupAccept()
+  const input = await openAcceptTitle(user)
+  fireEvent.compositionStart(input)
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 })
+  fireEvent.keyDown(screen.getByTestId('mail-todo-accept-due'), { key: 'Enter' })
+  fireEvent.change(input, { target: { value: '  ' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await settle()
+  expect(bodies).toEqual([])
+})
+
+test('담기 — 4xx 로 실패하면 Enter 로 다시 담는다', async () => {
+  const { user, bodies } = setupAccept({ accept: () => HttpResponse.json({ message: '담기 거절' }, { status: 400 }) as Response })
+  const input = await openAcceptTitle(user)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(await screen.findByText('담기 거절')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('mail-todo-accept-submit')).toBeEnabled())
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(bodies).toHaveLength(2))
+})
+
+test('담기 — Esc 로 닫히는 애니메이션 중 남은 제목 칸 Enter 는 담지 않는다', async () => {
+  keepClosingDialogContent()
+  const { user, bodies } = setupAccept()
+  const input = await openAcceptTitle(user)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.getByTestId('mail-todo-accept-dialog')).toHaveAttribute('data-state', 'closed')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await settle()
+  expect(bodies).toEqual([])
 })

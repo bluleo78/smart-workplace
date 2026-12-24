@@ -20,6 +20,7 @@ import { FieldError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { useFieldHint } from '@/hooks/useFieldHint';
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { isoToLocalInput } from '@/lib/calendar';
 import { maxScheduleDate, minScheduleDate, type SchedulePreset, schedulePresets } from '@/lib/mailSchedule';
 import { cn } from '@/lib/utils';
@@ -76,6 +77,10 @@ export function MailScheduleSendMenu({ disabled, onSchedule, variant }: Props) {
   const [blocked, setBlocked] = useState(false);
   // 메뉴 항목이 고른, 메뉴가 닫힌 뒤 열 것 — onCloseAutoFocus 가 꺼내 연다.
   const pendingOpen = useRef<'sheet' | 'dialog' | null>(null);
+  // 시각 칸 Enter 제출 — 자동 반복 Enter 를 거른다(WP-3427).
+  const enterKey = useSingleLineEnter();
+  // 다시 그려지기 전에 온 두 번째 Enter 를 막는다(WP-3427) — 대화상자를 다시 열 때 푼다.
+  const submittingRef = useRef(false);
 
   const presets = schedulePresets(now);
   const min = minScheduleDate(now);
@@ -131,10 +136,12 @@ export function MailScheduleSendMenu({ disabled, onSchedule, variant }: Props) {
     setSheetOpen(false);
     setStale(false);
     setBlocked(false);
+    submittingRef.current = false;
     setDialogOpen(true);
   };
   const confirm = () => {
-    if (!valid || !picked) return;
+    // dialogOpen — Esc 직후 남아 있는 시각 칸의 Enter 로 예약하지 않게(WP-3427).
+    if (!dialogOpen || submittingRef.current || !valid || !picked) return;
     // 열어 둔 사이 보내기가 잠겼을 수 있다(첨부 업로드 시작 등) — 닫지 않고 안내해, 예약된 줄 알았는데 아무 일도 없지 않게.
     if (disabled) {
       setBlocked(true);
@@ -148,6 +155,7 @@ export function MailScheduleSendMenu({ disabled, onSchedule, variant }: Props) {
       return;
     }
     setDialogOpen(false);
+    submittingRef.current = true;
     onSchedule(picked);
   };
 
@@ -171,6 +179,8 @@ export function MailScheduleSendMenu({ disabled, onSchedule, variant }: Props) {
             setStale(false);
             setBlocked(false);
           }}
+          onCompositionEnd={enterKey.onCompositionEnd}
+          onKeyDown={(e) => enterKey.handleEnter(e, confirm)}
         />
         {/* 예약 시각 검증 실패는 입력하는 도중에 뜨는 안내라 polite 로 읽히게 한다(WP-1901 리뷰) — role=alert 는 제출 실패에만. */}
         <FieldError id={hint.id} className="text-xs">

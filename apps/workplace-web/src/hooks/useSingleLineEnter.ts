@@ -3,6 +3,7 @@
 //        macOS Chrome 이 확정 직후 한 번 더 보내는 조합 아닌 Enter(꼬리 Enter)는 동작으로 보지 않는다.
 // 왜: 첫 키(조합 Enter)만 거르면 macOS Chrome 에서 마지막 글자 확정과 동시에 저장·이동이 일어났다.
 //     노트 제목(WikiEditor)에만 있던 compositionend 가드를 공용화해 세 곳에 같이 건다.
+//     누르고 있어 생긴 자동 반복 Enter 도 거른다 — 창을 연 Enter 를 떼기 전에 초점이 옮겨 오면 바로 제출되고, 실패 뒤에도 되풀이해 보낸다(WP-3427).
 import type { CompositionEvent, KeyboardEvent } from 'react';
 import { useRef } from 'react';
 
@@ -21,7 +22,7 @@ export function useSingleLineEnter() {
     onCompositionEnd: (e: CompositionEvent) => {
       if (isTrailingImeEnter(e.timeStamp, composingEnterRef.current)) trailingFromRef.current = e.timeStamp;
     },
-    /** 입력란 onKeyDown 에서 Enter 일 때 부른다 — 줄바꿈을 막고, 조합·꼬리 Enter 가 아닐 때만 action 을 부른다. */
+    /** 입력란 onKeyDown 에서 Enter 일 때 부른다 — 줄바꿈을 막고, 조합·꼬리·자동 반복 Enter 가 아닐 때만 action 을 부른다. */
     handleEnter: (e: KeyboardEvent, action: () => void) => {
       if (e.key !== 'Enter') return;
       // 한 줄 값 — 어떤 Enter 든 줄바꿈은 넣지 않는다(Safari 는 확정 뒤 keyCode 229 Enter 를 보내 기본 동작이 개행을 넣는다).
@@ -36,6 +37,8 @@ export function useSingleLineEnter() {
         trailingFromRef.current = Number.NEGATIVE_INFINITY;
         return;
       }
+      // 누르고 있는 Enter 의 자동 반복 — 한 번 누름은 동작 한 번이다(WP-3427).
+      if (e.repeat) return;
       action();
     },
   };

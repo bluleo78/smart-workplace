@@ -6,6 +6,7 @@ import { createRef } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { pressEnterTwiceSameTick } from '@/test/dialogSubmit'
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
@@ -265,6 +266,63 @@ describe('WikiRecordingSection', () => {
     })
     await user.click(screen.getByRole('button', { name: '저장' }))
     await waitFor(() => expect(bodies).toEqual([{ startedAt: new Date(2026, 11, 22, 9, 5).toISOString() }]))
+  })
+
+  // 시각 고치기 창의 Enter 제출(WP-3427) — 「저장」 단추와 같게 동작하는지, 보내지 말아야 할 때는 안 보내는지.
+  describe('시각 고치기 Enter', () => {
+    /** 창을 열고 값을 채운다 — PATCH 본문을 모으고, firstStatus 를 주면 첫 요청만 그 코드로 실패한다. */
+    async function openTimeDialog(value: string, firstStatus?: number) {
+      const bodies: unknown[] = []
+      const { user } = renderScreen(<WikiRecordingSection pageId={PAGE} minutesBlocked={false} barSlot={null} canEdit />, {
+        handlers: [
+          listHandler(() => [rec(1)]),
+          http.patch(`${API}/recordings/1`, async ({ request }) => {
+            bodies.push(await request.json())
+            if (firstStatus && bodies.length === 1) return HttpResponse.json({ message: '저장 실패' }, { status: firstStatus })
+            return HttpResponse.json(rec(1))
+          }),
+        ],
+      })
+      await screen.findByTestId('recording-row-1')
+      await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+      await user.click(await screen.findByRole('menuitem', { name: '시각 고치기' }))
+      const input = await screen.findByLabelText('녹음 시작 시각')
+      fireEvent.change(input, { target: { value } })
+      return { input, bodies }
+    }
+    const PAYLOAD = { startedAt: new Date(2026, 11, 22, 9, 5).toISOString() }
+
+    test('Enter → 단추와 같은 값으로 한 번 PATCH 하고 닫는다', async () => {
+      const { input, bodies } = await openTimeDialog('2026-12-22T09:05')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(screen.queryByLabelText('녹음 시작 시각')).toBeNull())
+      expect(bodies).toEqual([PAYLOAD])
+    })
+
+    test('같은 틱 Enter 두 번 → 한 번만 보낸다', async () => {
+      const { input, bodies } = await openTimeDialog('2026-12-22T09:05')
+      pressEnterTwiceSameTick(input)
+      await waitFor(() => expect(screen.queryByLabelText('녹음 시작 시각')).toBeNull())
+      await settleAbsence(50)
+      expect(bodies).toHaveLength(1)
+    })
+
+    test('빈 시각에서 Enter → 보내지 않는다', async () => {
+      const { input, bodies } = await openTimeDialog('')
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await settleAbsence(50)
+      expect(bodies).toEqual([])
+    })
+
+    test('500 으로 실패하면 Enter 로 다시 보낸다', async () => {
+      const { input, bodies } = await openTimeDialog('2026-12-22T09:05', 500)
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(screen.getByRole('button', { name: '저장' })).toBeEnabled())
+      await waitFor(() => expect(bodies).toHaveLength(1))
+      await settleAbsence(50)
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(bodies).toEqual([PAYLOAD, PAYLOAD]))
+    })
   })
 
   test('음성 없음 줄에도 다시 변환이 있고, 올리는 중 줄에는 삭제가 없다', async () => {

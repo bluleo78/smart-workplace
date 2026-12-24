@@ -1,7 +1,7 @@
 // 사이클 완료 창(WP-1578, 시안 B안) — 진행 중 사이클을 끝내며 미완료 이슈를 보낼 곳(새 사이클 / 예정 사이클 / 없음)을
 // 드롭다운 하나로 고른다. 새 사이클은 다음 이름·기간을 추천해 요약 한 줄로 보이고 「수정」을 눌러야 칸이 펼쳐진다.
 // 서버가 한 요청·한 트랜잭션으로 완료+이동을 처리하므로(POST /cycles/{id}/complete) 실패하면 창을 남기고 오류를 창 안에 보인다.
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -28,6 +28,7 @@ import { FieldError, FormError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useFieldHint } from '@/hooks/useFieldHint';
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 
 import {
   useCompleteCycle,
@@ -133,6 +134,7 @@ export function CycleCompleteDialog({
           <CompleteBody
             projectKey={projectKey}
             cycle={cycle}
+            open={open}
             saving={complete.isPending}
             onSubmit={(body) => complete.mutateAsync({ cycleId: cycle.id, body })}
             onDone={() => onOpenChange(false)}
@@ -147,12 +149,15 @@ export function CycleCompleteDialog({
 function CompleteBody({
   projectKey,
   cycle,
+  open,
   saving,
   onSubmit,
   onDone,
 }: {
   projectKey: string;
   cycle: CycleResponse;
+  /** 창이 열려 있는지 — 닫히는 애니메이션 중에는 false 라 제출하지 않는다(WP-3427). */
+  open: boolean;
   saving: boolean;
   onSubmit: (body: CycleCompleteRequest) => Promise<CycleCompleteResponse>;
   onDone: () => void;
@@ -220,8 +225,14 @@ function CompleteBody({
   // 서버 오류 — 이름 중복(409)은 이름 칸 아래, 그 밖은 완료 버튼 위.
   const [nameError, setNameError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  // 같은 틱 두 번 클릭 가드(WP-1554 와 같은 이유) — isPending 은 다시 그린 뒤에야 true 라 ref 로 막는다.
+  // 같은 틱 두 번 클릭·Enter 가드(WP-1554 와 같은 이유) — isPending 은 다시 그린 뒤에야 true 라 ref 로 막는다.
+  // 실패했을 때와 창이 다시 열릴 때만 푼다(WP-3427) — 닫히는 애니메이션이 끝나기 전에 다시 열리면 본문이 그대로 남아 있다.
   const submittingRef = useRef(false);
+  useEffect(() => {
+    if (open) submittingRef.current = false;
+  }, [open]);
+  // 새 사이클 이름 칸 Enter 제출 — 한글 조합·자동 반복 Enter 를 거른다(WP-3427).
+  const enterKey = useSingleLineEnter();
   const labelId = useId();
 
   // 미완료가 없으면 보낼 곳을 묻지 않고 「없음」으로 완료한다.
@@ -274,7 +285,8 @@ function CompleteBody({
   }
 
   async function submit() {
-    if (submittingRef.current || blocked) return;
+    // 단추의 비활성 조건에 open 을 더한다 — Esc 직후 남아 있는 이름 칸의 Enter 로 완료하지 않게(WP-3427).
+    if (!open || submittingRef.current || blocked) return;
     submittingRef.current = true;
     setFormError(null);
     setNameError(null);
@@ -285,6 +297,7 @@ function CompleteBody({
       );
       onDone();
     } catch (e) {
+      submittingRef.current = false;
       // 훅은 토스트를 띄우지 않는다 — 창을 남기고 서버 메시지를 창 안에 보인다.
       if (isConflictError(e) && effectiveDest.kind === 'NEW') {
         // 이름 중복 — 요약 줄이었다면 칸을 펼쳐 이름 칸 아래에 보인다.
@@ -295,8 +308,6 @@ function CompleteBody({
       } else {
         setFormError(extractApiError(e, '사이클을 완료하지 못했습니다'));
       }
-    } finally {
-      submittingRef.current = false;
     }
   }
 
@@ -398,6 +409,8 @@ function CompleteBody({
                         setNewName(e.target.value);
                         setNameError(null);
                       }}
+                      onCompositionEnd={enterKey.onCompositionEnd}
+                      onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
                       maxLength={CYCLE_NAME_MAX} // 서버 상한(CycleCompleteRequest.newCycleName @Size 60)
                       aria-label="새 사이클 이름"
                       aria-invalid={nameMessage != null}

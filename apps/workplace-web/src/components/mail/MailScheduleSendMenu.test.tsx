@@ -1,8 +1,10 @@
 // 메일 예약 보내기 메뉴(WP-1787) — ▾ 드롭다운(프리셋·날짜 선택 대화상자)과 모바일 ⋯ 시트.
 // 시계는 2026-11-19 22:30(목, 로컬)로 고정한다.
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 
 import { MailScheduleSendMenu } from './MailScheduleSendMenu'
 
@@ -165,4 +167,83 @@ test('모바일 — 시트를 열어 둔 사이 disabled 가 되면 프리셋을
   expect(onSchedule).not.toHaveBeenCalled()
   expect(within(sheet).getByTestId('mail-schedule-blocked')).toBeInTheDocument()
   expect(screen.getByTestId('mail-schedule-sheet')).toBeInTheDocument()
+})
+
+// 대화상자의 시각 칸 Enter 제출(WP-3427) — 「예약」 단추와 같게 동작하는지, 보내지 말아야 할 때는 안 보내는지.
+const TOMORROW_9 = new Date(2026, 10, 20, 9, 0)
+
+async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByTestId('mail-compose-schedule-trigger'))
+  await user.click(await screen.findByTestId('mail-schedule-custom'))
+  return screen.findByTestId('mail-schedule-datetime')
+}
+test('시각 칸 Enter → 단추와 같은 시각으로 한 번 예약하고 닫는다', async () => {
+  const { user, onSchedule } = setup()
+  pressEnter(await openDialog(user))
+  expect(onSchedule.mock.calls).toEqual([[TOMORROW_9]])
+  expect(screen.queryByTestId('mail-schedule-datetime')).not.toBeInTheDocument()
+})
+
+test('같은 틱 Enter 두 번 → 한 번만 예약한다', async () => {
+  const { user, onSchedule } = setup()
+  const input = await openDialog(user)
+  pressEnterTwiceSameTick(input)
+  expect(onSchedule).toHaveBeenCalledTimes(1)
+})
+
+test('지난 시각·빈 시각에서 Enter → 예약하지 않는다', async () => {
+  const { user, onSchedule } = setup()
+  const input = await openDialog(user)
+  for (const value of ['2026-11-19T22:00', '']) {
+    fireEvent.change(input, { target: { value } })
+    pressEnter(input)
+  }
+  expect(onSchedule).not.toHaveBeenCalled()
+  expect(screen.getByTestId('mail-schedule-datetime')).toBeInTheDocument()
+})
+
+test('disabled 로 막힌 뒤 풀리면 Enter 로 예약된다', async () => {
+  const onSchedule = vi.fn()
+  const user = userEvent.setup()
+  const { rerender } = render(<MailScheduleSendMenu disabled={false} onSchedule={onSchedule} variant="dock" />)
+  const input = await openDialog(user)
+  rerender(<MailScheduleSendMenu disabled onSchedule={onSchedule} variant="dock" />)
+  pressEnter(input)
+  expect(onSchedule).not.toHaveBeenCalled()
+  expect(screen.getByTestId('mail-schedule-blocked')).toBeInTheDocument()
+  rerender(<MailScheduleSendMenu disabled={false} onSchedule={onSchedule} variant="dock" />)
+  pressEnter(input)
+  expect(onSchedule.mock.calls).toEqual([[TOMORROW_9]])
+})
+
+test('열어 둔 사이 최소 시각이 지나 막힌 뒤, 시각을 고쳐 Enter → 예약된다', async () => {
+  const { user, onSchedule } = setup()
+  const input = await openDialog(user)
+  fireEvent.change(input, { target: { value: '2026-11-19T22:32' } })
+  vi.setSystemTime(new Date(2026, 10, 19, 22, 33))
+  pressEnter(input)
+  expect(onSchedule).not.toHaveBeenCalled()
+  expect(screen.getByText('지금부터 2분 뒤 이후로 골라 주세요')).toBeInTheDocument()
+  fireEvent.change(input, { target: { value: '2026-11-20T09:00' } })
+  pressEnter(input)
+  expect(onSchedule.mock.calls).toEqual([[TOMORROW_9]])
+})
+
+test('예약 뒤 다시 열어 Enter → 다시 예약된다', async () => {
+  const { user, onSchedule } = setup()
+  pressEnter(await openDialog(user))
+  pressEnter(await openDialog(user))
+  expect(onSchedule.mock.calls).toEqual([[TOMORROW_9], [TOMORROW_9]])
+})
+
+test('Esc 로 닫히는 애니메이션 중 남은 시각 칸 Enter → 예약하지 않는다', async () => {
+  const { user, onSchedule } = setup()
+  const input = await openDialog(user)
+  // 메뉴가 닫힌 뒤에 건다 — 먼저 걸면 메뉴가 animationend 를 기다려 대화상자가 열리지 않는다.
+  keepClosingDialogContent()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'closed')
+  pressEnter(input)
+  await settle()
+  expect(onSchedule).not.toHaveBeenCalled()
 })
