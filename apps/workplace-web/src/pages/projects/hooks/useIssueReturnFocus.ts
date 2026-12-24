@@ -80,7 +80,7 @@ export function useOpenedGroupKey(): string | null {
  * 그 이슈가 결과에서 빠졌으면 스크롤 영역(결과가 비었으면 빈 상태)에 준다.
  * 행은 요소 종류와 상관없이 표식 속성으로 찾는다. 캐시가 비어 첫 페이지만 돌아온 화면은 pager 로 열 때만큼 이어 받은 뒤 판정한다(WP-3283).
  * 초점을 준 뒤에도 지켜본다(WP-3253) — 상세에서 바꾼 저장이 늦게 끝나면 확정 결과였던 목록이 다시 조회돼 행이 빠지거나 옮겨 가므로,
- * 링크가 DOM 에서 빠지거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠, 준 링크 밖에서 누른 스크롤 키), 스크롤 영역에 준 때, 언마운트다.
+ * 링크가 DOM 에서 빠지거나 다른 이슈의 것으로 바뀌거나 남은 채 초점만 잃으면 다시 준다. 끝나는 때는 사용자가 떠난 때(다른 곳 초점·누르기·휠, 준 링크 밖에서 누른 스크롤 키), 스크롤 영역에 준 때, 언마운트다.
  */
 export function useIssueReturnFocus({
   root,
@@ -161,11 +161,13 @@ export function useIssueReturnFocus({
     const pending = pendingRef.current;
     // 끊긴 옛 요소(빈 상태로 바뀐 직후의 스크롤 영역)는 root 로 치지 않는다 — 새 요소가 붙은 다음 렌더를 기다린다.
     if (!pending || !root?.isConnected || !enabled) return;
-    // 준 링크에 그대로 있다 — 저장이 늦게 끝나 빠질 수 있어 계속 지켜본다.
     const given = givenRef.current;
-    if (given?.isConnected && document.activeElement === given) return;
+    const onGiven = given?.isConnected && document.activeElement === given;
+    // 준 링크에 그대로 있다 — 저장이 늦게 끝나 빠질 수 있어 계속 지켜본다. 같은 요소가 다른 이슈의 링크로 바뀌었으면
+    // (「지금 하는 일」의 대표 교체, WP-3344) 행이 빠진 것과 같으므로 아래에서 다시 찾는다.
+    if (onGiven && given.closest(`[${MENU_ORIGIN_ATTR}]`)?.getAttribute(MENU_ORIGIN_ATTR) === pending.issueKey) return;
     // 초점이 다른 곳에 있으면 사용자가 옮긴 것 — 빼앗지 않는다.
-    if (!focusLostOrDetached()) {
+    if (!onGiven && !focusLostOrDetached()) {
       pendingRef.current = null;
       return;
     }

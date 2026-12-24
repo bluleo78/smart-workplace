@@ -159,9 +159,8 @@ function LeadWork({ row, tid }: { row: RosterRow; tid: string }) {
   const issueKey = formatIssueKey(w.projectKey, w.number)
   return (
     // 초점 복귀 표식(WP-3344) — 상세를 닫고 돌아오면 이 이슈·이 묶음의 제목 링크를 다시 찾는다.
-    // key 는 대표 작업이 바뀌면 링크를 새로 만들게 한다 — 같은 요소를 다시 쓰면 돌아온 초점이 다른 이슈의 링크에 남는다.
+    // 이슈로 key 를 주지 않는다 — 재조회로 대표 작업이 바뀔 때 링크가 새로 만들어지면 거기 있던 초점이 body 로 떨어진다.
     <div
-      key={issueKey}
       className="flex min-w-0 flex-col gap-0.5"
       data-testid={`${tid}-lead`}
       data-menu-origin={issueKey}
