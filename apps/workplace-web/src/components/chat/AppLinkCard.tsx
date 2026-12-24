@@ -18,7 +18,7 @@ import { useAppLinkCard } from '@/hooks/queries/useAppLinks'
 import { APP_LINK_KIND_LABEL, type AppLink } from '@/lib/appLinks'
 import { allDayLocalDate } from '@/lib/calendar'
 import { channelHashName } from '@/lib/channelHashName'
-import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay, formatMonthDayNumeric } from '@/lib/formatters'
+import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay, formatNumericDateOmitThisYear } from '@/lib/formatters'
 import { priorityLabel } from '@/lib/issueGrouping'
 import { mimeFromFilename } from '@/lib/mimeFromFilename'
 import { IssueStatusBadge } from '@/pages/projects/components/IssueStatusBadge'
@@ -162,8 +162,8 @@ function CardBody({ data, testId }: { data: AppLinkCardData; testId: string }) {
     case 'SHARE':
       return <ShareCardBody data={data} testId={testId} />
     case 'BOARD_POST': {
-      // 게시판 글(WP-3168) — 첫 줄은 제목, 둘째 줄은 「게시판 · 게시판 이름 · 작성자 · MM-DD」. 날짜는 글 카드 목록과 같은 표기다.
-      const meta = ['게시판', data.boardName, data.authorName, data.sentAt ? formatMonthDayNumeric(data.sentAt) : '']
+      // 게시판 글(WP-3168) — 첫 줄은 제목, 둘째 줄은 「게시판 · 게시판 이름 · 작성자 · MM-DD」(올해가 아니면 YYYY-MM-DD). 날짜는 글 카드 목록과 같은 표기다.
+      const meta = ['게시판', data.boardName, data.authorName, data.sentAt ? formatNumericDateOmitThisYear(data.sentAt) : '']
         .filter(Boolean)
         .join(' · ')
       return (

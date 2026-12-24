@@ -22,19 +22,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useBoardMentionCandidates, useSaveBoardPost } from '@/hooks/queries/useBoardPost'
 import { useBoard } from '@/hooks/queries/useBoards'
 import { useAttachmentDraft } from '@/hooks/useAttachmentDraft'
+import { useAuth } from '@/hooks/useAuth'
 import { useComposerFileDrop } from '@/hooks/useComposerFileDrop'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { apiErrorStatus, extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
 import { toAttachmentFile, toPending, uploadEach } from '@/lib/attachmentDraft'
+import { createdAtError, fromKstInput, toKstInput } from '@/lib/boardAuthorship'
 import { effectiveNotice, NO_NOTICE, NOTICE_FIELDS, noticeError, type NoticeKey, sameNotice } from '@/lib/boardNotice'
 import { boardDraftsPath, boardPath, boardPostPath } from '@/lib/boardPaths'
 import { isIncompleteDateInput } from '@/lib/dateInput'
 import { kstDateKey } from '@/lib/formatters'
 import { isImeComposing } from '@/lib/imeKey'
 import { isSameBody } from '@/lib/issueDraft'
+import { displayNameOf } from '@/lib/utils'
 import type { BoardPostDetail, BoardPostDraftDetail, BoardPostNotice } from '@/types/board'
 
+import { type BoardAuthor, BoardAuthorshipFields } from './BoardAuthorshipFields'
 import { BoardNoticeFields } from './BoardNoticeFields'
 import { BoardPostBody } from './BoardPostBody'
 import { ConfirmDiscard, SaveFailureBanner } from './SaveConflict'
@@ -46,6 +50,8 @@ const MAX_TITLE_LENGTH = 200
 const MAX_BODY_LENGTH = 1_000_000
 
 const DISCARD_DESCRIPTION = '저장하지 않은 제목·본문·첨부·필독·상단 고정 변경이 사라집니다.'
+/** 작성자·작성일 칸이 보일 때(WP-3446). */
+const DISCARD_DESCRIPTION_AUTHORSHIP = '저장하지 않은 제목·본문·첨부·필독·상단 고정·작성자·작성일 변경이 사라집니다.'
 
 /** 저장이 거절된 사유. conflict 는 남이 먼저 고친 것, draftGone 은 게시하려던 초안이 이미 게시·버려진 것. */
 type SaveFailure = { conflict: boolean; message: string; draftGone?: boolean }
@@ -91,6 +97,15 @@ export function BoardPostForm({
   const [noticeErrors, setNoticeErrors] = useState<Partial<Record<NoticeKey, string>>>({})
   const mustReadRef = useRef<HTMLInputElement>(null)
   const pinnedRef = useRef<HTMLInputElement>(null)
+  // 작성자·작성일(WP-3446) — 테넌트 관리자에게만. 쓰던 칸이 사라지지 않게 폼을 연 때의 역할로 붙잡는다(저장 때 서버가 다시 본다).
+  // AI 초안은 확인한 사람의 이름으로 올리는 자리라 보이지 않는다.
+  const { user, isAdmin } = useAuth()
+  const [showAuthorship] = useState(() => isAdmin && !draft)
+  const me: BoardAuthor = { userId: user?.id ?? null, name: displayNameOf(user) }
+  const [author, setAuthor] = useState<BoardAuthor>(() => post?.author ?? me)
+  const [createdAt, setCreatedAt] = useState(() => (post ? toKstInput(post.createdAt) : ''))
+  const [createdAtMessage, setCreatedAtMessage] = useState<string | null>(null)
+  const createdAtRef = useRef<HTMLInputElement>(null)
   const [titleError, setTitleError] = useState<string | null>(null)
   const [imageUploading, setImageUploading] = useState(false)
   const [tab, setTab] = useState('write')
@@ -147,10 +162,17 @@ export function BoardPostForm({
   const nextNotice = effectiveNotice(notice, baseNotice, noticeEnabled)
   const noticeChanged = !sameNotice(nextNotice, baseNotice)
 
+  const baseAuthorId = base.post ? base.post.author.userId : me.userId
+  const baseCreatedAt = base.post ? toKstInput(base.post.createdAt) : ''
+  const authorChanged = showAuthorship && author.userId !== baseAuthorId
+  const createdAtChanged = showAuthorship && createdAt !== baseCreatedAt
+
   const uploading = attachments.uploading || imageUploading
   const dirty =
     uploading ||
     noticeChanged ||
+    authorChanged ||
+    createdAtChanged ||
     title !== (source?.title ?? '') ||
     !isSameBody(body, source?.body ?? '') ||
     attachments.fileIds.join() !== (base.post?.attachments ?? []).map((a) => a.fileId).join()
@@ -189,6 +211,12 @@ export function BoardPostForm({
     }
     setNoticeErrors(errors)
     if (firstInvalid) return noticeRefs[firstInvalid].current?.focus()
+    if (showAuthorship) {
+      const incomplete = isIncompleteDateInput(createdAtRef.current)
+      const message = createdAtError(createdAt, baseCreatedAt, new Date(), incomplete)
+      setCreatedAtMessage(message)
+      if (message) return createdAtRef.current?.focus()
+    }
     if (nextBody.length > MAX_BODY_LENGTH) {
       return setFailure({ conflict: false, message: '글 본문은 1,000,000자까지 입력할 수 있습니다' })
     }
@@ -204,6 +232,9 @@ export function BoardPostForm({
         draftId: draft?.id,
         // 안 바꿨으면 빼서 서버 값을 그대로 둔다. 바꿨으면 두 날짜를 함께 보낸다.
         notice: noticeChanged ? nextNotice : undefined,
+        // 바꾼 칸만 — 그대로 둔 작성일을 다시 보내면 저장된 초가 지워진다(WP-3446).
+        authorId: authorChanged ? (author.userId ?? undefined) : undefined,
+        createdAt: createdAtChanged && createdAt ? fromKstInput(createdAt) : undefined,
       },
       {
         onSuccess: (saved) => {
@@ -227,6 +258,9 @@ export function BoardPostForm({
       setBody(latest.body)
       setNotice(noticeOf(latest))
       setNoticeErrors({})
+      setAuthor(latest.author)
+      setCreatedAt(toKstInput(latest.createdAt))
+      setCreatedAtMessage(null)
       // 게시판이 켠 글 기능도 그사이 바뀌었을 수 있다.
       void board.refetch()
       attachments.replace(latest.attachments.map(toPending))
@@ -239,6 +273,7 @@ export function BoardPostForm({
     }
   }
 
+  const discardDescription = showAuthorship ? DISCARD_DESCRIPTION_AUTHORSHIP : DISCARD_DESCRIPTION
   const submitLabel = post ? '저장' : '등록'
   const submitButton = (
     <Button type="button" size="sm" onClick={() => submit()} disabled={busy || draftGone}>
@@ -367,6 +402,22 @@ export function BoardPostForm({
             }}
           />
 
+          {showAuthorship && (
+            <BoardAuthorshipFields
+              isNew={!post}
+              meId={me.userId}
+              author={author}
+              onAuthorChange={setAuthor}
+              createdAt={createdAt}
+              onCreatedAtChange={(next) => {
+                setCreatedAt(next)
+                setCreatedAtMessage(null)
+              }}
+              error={createdAtMessage}
+              createdAtRef={createdAtRef}
+            />
+          )}
+
           <section aria-label="첨부" className="relative space-y-2" {...drop.dropProps}>
             {drop.isDragging && <ComposerDropOverlay />}
             <DraftAttachmentList files={files} onRemove={attachments.removeFile} />
@@ -406,7 +457,7 @@ export function BoardPostForm({
       <ConfirmDiscard
         open={guard.asking}
         title="저장하지 않은 내용을 버릴까요?"
-        description={DISCARD_DESCRIPTION}
+        description={discardDescription}
         action="버리고 나가기"
         cancel="계속 쓰기"
         onCancel={guard.stay}
@@ -415,7 +466,7 @@ export function BoardPostForm({
       <ConfirmDiscard
         open={confirmingReload}
         title="쓰던 내용을 버리고 새로 불러올까요?"
-        description={DISCARD_DESCRIPTION}
+        description={discardDescription}
         action="버리고 불러오기"
         cancel="계속 쓰기"
         onCancel={() => setConfirmingReload(false)}

@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { BoardBookmarksPage } from '@/pages/board/BoardBookmarksPage'
 import { BoardHomePage } from '@/pages/board/BoardHomePage'
@@ -302,7 +302,15 @@ function showAllCovers() {
 }
 
 describe('카드 목록', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  // 작성일 표기가 올해인지에 따라 달라 「지금」을 고정한다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T12:00:00+09:00'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   const cardBoard = createBoardDetail({ listLayout: 'CARD' })
   const cards = (...rows: BoardPostRow[]) => listHandlers(() => createPostPage(rows), cardBoard)
@@ -329,6 +337,20 @@ describe('카드 목록', () => {
     await user.click(within(link).getByText('새로 합류한 분들을 소개합니다.'))
     await screen.findByText('글 화면')
     expect(location()).toBe('/board/posts/101')
+  })
+
+  test('올해가 아닌 글은 작성일에 연도까지 보인다(WP-3446)', async () => {
+    renderScreen(ui, {
+      path: '/board/1',
+      handlers: cards(
+        createBoardPostRow({ id: 201, createdAt: '2026-06-15T03:00:00Z' }),
+        createBoardPostRow({ id: 202, createdAt: '2024-03-04T03:00:00Z' }),
+      ),
+    })
+    const [thisYear, past] = within(await screen.findByRole('list', { name: '게시글 목록' })).getAllByRole('link')
+    expect(thisYear).toHaveTextContent('· 06-15 ·')
+    expect(thisYear).not.toHaveTextContent('2026-06-15')
+    expect(past).toHaveTextContent('· 2024-03-04 ·')
   })
 
   test('https 표지는 그대로 지연 로딩하고, 실패하면 무늬를 보인다', async () => {

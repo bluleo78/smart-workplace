@@ -6,6 +6,7 @@ import { Link, Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { BoardSidebar } from '@/components/board-app/BoardSidebar'
+import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { useNotifications } from '@/hooks/queries/useNotifications'
 import { useUnreadCount } from '@/hooks/queries/useUnreadCount'
 import { BoardDraftEditorPage } from '@/pages/board/BoardDraftEditorPage'
@@ -77,10 +78,12 @@ async function openDraft(
   over: Partial<BoardPostDraftDetail> = {},
   respond: () => Response = () => HttpResponse.json(createBoardPostDetail({ id: 200 }), { status: 201 }),
   extra: HttpHandler[] = [],
+  auth?: Partial<AuthContextValue>,
 ) {
   const sent: Record<string, unknown>[] = []
   const view = renderScreen(ui, {
     path: '/board/drafts/1',
+    auth,
     handlers: [
       ...extra,
       ...boardHandlers,
@@ -96,6 +99,12 @@ async function openDraft(
 }
 
 describe('초안으로 글쓰기', () => {
+  test('ADMIN 이어도 초안 화면에는 작성자·작성일 칸이 없다(WP-3446)', async () => {
+    await openDraft({}, undefined, [], { isAdmin: true })
+    expect(screen.queryByRole('combobox', { name: '작성자' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('작성일')).not.toBeInTheDocument()
+  })
+
   test('제목·본문을 채우고 AI 초안 안내를 보인다', async () => {
     await openDraft({ title: '연말 휴무 안내', body: '31일은 쉽니다' })
     expect(titleInput()).toHaveValue('연말 휴무 안내')

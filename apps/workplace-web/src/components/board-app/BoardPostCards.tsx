@@ -8,7 +8,7 @@ import { MustReadBadge, PinnedMark, ReadOrViewCount } from '@/components/board-a
 import { boardImageSource } from '@/components/mentions/bodyImageSource'
 import { useApiBlobUrl } from '@/hooks/queries/useApiBlobUrl'
 import { boardPostPath } from '@/lib/boardPaths'
-import { formatMonthDayNumeric } from '@/lib/formatters'
+import { formatNumericDateOmitThisYear } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { BoardPostRow } from '@/types/board'
 
@@ -99,7 +99,7 @@ export function BoardPostCards({ posts }: { posts: BoardPostRow[] }) {
                   <span className="truncate">{post.author.name}</span>{' '}
                   <BoardAiMark kind={post.author.kind} />{' '}
                   <span className="shrink-0">
-                    · {formatMonthDayNumeric(post.createdAt)} · 댓글 {post.commentCount} · <ReadOrViewCount post={post} />
+                    · {formatNumericDateOmitThisYear(post.createdAt)} · 댓글 {post.commentCount} · <ReadOrViewCount post={post} />
                   </span>
                 </span>
               </span>

@@ -187,3 +187,30 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+// 글쓰기의 「작성자」·「작성일」(WP-3446) — 넓으면 나란히, 모바일이면 위아래.
+for (const [width, layout] of [[1280, '두 칸이 나란히 놓인다'], [390, '작성일이 작성자 아래에 놓이고 가로로 넘치지 않는다']] as const) {
+  test.describe(`${width} 폭 작성자·작성일`, () => {
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test(`${layout}`, { tag: '@layout' }, async ({ adminPage: page }) => {
+      await stubBoard(page)
+      await page.goto('/board/1/write')
+      const author = page.getByRole('combobox', { name: '작성자' })
+      const createdAt = page.getByLabel('작성일')
+      await expect(createdAt).toBeVisible()
+      const a = (await author.boundingBox())!
+      const c = (await createdAt.boundingBox())!
+      if (width === 390) {
+        expect(c.y).toBeGreaterThanOrEqual(a.y + a.height)
+        await expectNoHorizontalOverflow(page)
+        await expectBodyNoHorizontalOverflow(page)
+      } else {
+        expect(Math.round(c.y)).toBe(Math.round(a.y))
+        expect(c.x).toBeGreaterThanOrEqual(a.x + a.width)
+      }
+      await createdAt.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `test-results/tc/board/authorship-${width}.png` })
+    })
+  })
+}

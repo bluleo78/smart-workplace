@@ -373,7 +373,8 @@ class BoardPostDraftApiTest extends IntegrationTestBase {
             });
     long person = seeded[0];
     long boardId = seeded[1];
-    SavePostRequest request = new SavePostRequest("t", "b", null, null, null, seeded[2]);
+    SavePostRequest request =
+        new SavePostRequest("t", "b", null, null, null, seeded[2], null, null);
     try {
       assertThat(
               RowLockWaits.race(

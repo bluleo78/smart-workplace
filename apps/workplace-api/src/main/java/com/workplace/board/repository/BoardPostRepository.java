@@ -17,6 +17,7 @@ import com.workplace.jooq.tables.BoardPost;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -149,9 +150,15 @@ public class BoardPostRepository {
         .fetchOptional(r -> new LinkRow(r.value1(), r.value2(), r.value3(), r.value4()));
   }
 
-  /** 저장된 내용 — 고치기 전 비교용. */
+  /** 저장된 내용 — 고치기 전 비교용. authorId 는 지워진 사용자면 null. */
   public record Content(
-      String title, String body, long version, LocalDate mustReadUntil, LocalDate pinnedUntil) {}
+      String title,
+      String body,
+      long version,
+      LocalDate mustReadUntil,
+      LocalDate pinnedUntil,
+      Long authorId,
+      OffsetDateTime createdAt) {}
 
   /** 글 행을 잠그고 내용을 읽는다 — 같은 글의 고치기·지우기가 한 줄로 선다. 그사이 지워졌으면 empty. */
   public Optional<Content> lockContent(long postId) {
@@ -160,15 +167,28 @@ public class BoardPostRepository {
             BOARD_POST.BODY,
             BOARD_POST.VERSION,
             BOARD_POST.MUST_READ_UNTIL,
-            BOARD_POST.PINNED_UNTIL)
+            BOARD_POST.PINNED_UNTIL,
+            BOARD_POST.AUTHOR_ID,
+            BOARD_POST.CREATED_AT)
         .from(BOARD_POST)
         .where(BOARD_POST.ID.eq(postId))
         .forUpdate()
         .fetchOptional(
-            r -> new Content(r.value1(), r.value2(), r.value3(), r.value4(), r.value5()));
+            r ->
+                new Content(
+                    r.value1(),
+                    r.value2(),
+                    r.value3(),
+                    r.value4(),
+                    r.value5(),
+                    r.value6(),
+                    r.value7()));
   }
 
-  /** 게시판의 글 — 상단 고정 중 먼저, 그다음 번호 내림차순(WP-3167). q 가 있으면 제목·본문·작성자 이름 부분 일치. */
+  /**
+   * 게시판의 글 — 상단 고정 중 먼저(WP-3167), 그다음 작성일 내림차순, 작성일이 같으면 번호 내림차순(WP-3446). q 가 있으면 제목·본문·작성자 이름 부분
+   * 일치.
+   */
   public Slice findByBoard(
       long boardId, String q, long userId, LocalDate today, long offset, int limit) {
     Condition where = BOARD_POST.BOARD_ID.eq(boardId);
@@ -180,6 +200,7 @@ public class BoardPostRepository {
         where,
         List.of(
             DSL.when(pinActive(today), DSL.inline(0)).otherwise(DSL.inline(1)).asc(),
+            BOARD_POST.CREATED_AT.desc(),
             BOARD_POST.POST_NO.desc()),
         userId,
         today,
@@ -287,13 +308,14 @@ public class BoardPostRepository {
         .fetchOptional(BOARD.LAST_POST_NO);
   }
 
-  /** 글을 넣고 id 를 돌려준다. */
+  /** 글을 넣고 id 를 돌려준다. createdAt 이 null 이면 DB 기본값(지금)이다. */
   public long insert(
       long boardId,
       int postNo,
       String title,
       String body,
       long authorId,
+      OffsetDateTime createdAt,
       LocalDate mustReadUntil,
       LocalDate pinnedUntil,
       boolean aiDrafted) {
@@ -303,6 +325,11 @@ public class BoardPostRepository {
         .set(BOARD_POST.TITLE, title)
         .set(BOARD_POST.BODY, body)
         .set(BOARD_POST.AUTHOR_ID, authorId)
+        .set(
+            BOARD_POST.CREATED_AT,
+            createdAt == null
+                ? DSL.defaultValue(BOARD_POST.CREATED_AT)
+                : DSL.val(createdAt, BOARD_POST.CREATED_AT))
         .set(BOARD_POST.MUST_READ_UNTIL, mustReadUntil)
         .set(BOARD_POST.PINNED_UNTIL, pinnedUntil)
         .set(BOARD_POST.AI_DRAFTED, aiDrafted)
@@ -354,7 +381,19 @@ public class BoardPostRepository {
         .execute();
   }
 
-  /** 버전이 그대로일 때만 버전을 올린다 — 끝 날짜만 바뀐 저장(WP-3167). 올렸으면 true. */
+  /**
+   * 작성자·작성일을 바꾼다(WP-3446). 내용 저장이 아니라 수정 시각·「수정됨」은 두고, 버전은 부른 쪽이 올린다. authorId 는 지워진 작성자를 그대로 둘 때
+   * null 이다.
+   */
+  public void updateAuthorship(long postId, Long authorId, OffsetDateTime createdAt) {
+    dsl.update(BOARD_POST)
+        .set(BOARD_POST.AUTHOR_ID, authorId)
+        .set(BOARD_POST.CREATED_AT, createdAt)
+        .where(BOARD_POST.ID.eq(postId))
+        .execute();
+  }
+
+  /** 버전이 그대로일 때만 버전을 올린다 — 끝 날짜(WP-3167)나 작성자·작성일(WP-3446)만 바뀐 저장. 올렸으면 true. */
   public boolean bumpVersion(long postId, long version) {
     return dsl.update(BOARD_POST)
             .set(BOARD_POST.VERSION, BOARD_POST.VERSION.plus(1))
@@ -522,12 +561,15 @@ public class BoardPostRepository {
         bodyHead);
   }
 
-  /** 새 글 알림을 받을 사람 — 알림 후보({@link BoardAccess#activeHumanAudience})에서 글쓴이와 이 게시판 알림을 끈 사람을 뺀다. */
-  public List<Long> newPostRecipients(long boardId, long authorId) {
+  /**
+   * 새 글 알림을 받을 사람 — 알림 후보({@link BoardAccess#activeHumanAudience})에서 excluded(글쓴이·등록한 사람)와 이 게시판
+   * 알림을 끈 사람을 뺀다.
+   */
+  public List<Long> newPostRecipients(long boardId, Collection<Long> excluded) {
     return dsl.select(USER.ID)
         .from(USER)
         .where(USER.ID.in(BoardAccess.activeHumanAudience(DSL.val(boardId))))
-        .and(USER.ID.ne(authorId))
+        .and(USER.ID.notIn(excluded))
         .and(
             USER.ID.notIn(
                 DSL.select(BOARD_MUTE.USER_ID)

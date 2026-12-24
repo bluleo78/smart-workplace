@@ -5,14 +5,18 @@ import { useState } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
+import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { BoardPostEditorPage } from '@/pages/board/BoardPostEditorPage'
+import { setBadInput } from '@/test/dateInput'
 import { goBack, settleHistory } from '@/test/history'
 import { editorOf } from '@/test/kits/richEditor'
 import { server } from '@/test/msw/server'
-import { renderScreen } from '@/test/renderScreen'
+import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { BoardPostDetail } from '@/types/board'
+import type { MemberSummary } from '@/types/member'
 
-import { createBoardDetail, createBoardPostDetail } from '../../test/kits/board/factories'
+import { createMember } from '../../../e2e/factories/auth.factory'
+import { createBoardDetail, createBoardPostDetail, createPersonRef } from '../../test/kits/board/factories'
 
 /** 편집기 밖에서 코드로 옮기는 단추(알림 클릭·검색 결과와 같은 길). */
 function Outside() {
@@ -66,10 +70,12 @@ const writable = [
 async function openWrite(
   respond: () => Response = () => HttpResponse.json(createBoardPostDetail({ id: 200 }), { status: 201 }),
   extra: HttpHandler[] = [],
+  auth?: Partial<AuthContextValue>,
 ) {
   const sent: unknown[] = []
   const view = renderScreen(ui, {
     path: '/board/1/write',
+    auth,
     handlers: [
       ...extra,
       ...writable,
@@ -94,10 +100,16 @@ const editing = createBoardPostDetail({
 })
 
 /** 고치기 화면. */
-async function openEdit(respond: () => Response, post: BoardPostDetail = editing, extra: HttpHandler[] = []) {
+async function openEdit(
+  respond: () => Response,
+  post: BoardPostDetail = editing,
+  extra: HttpHandler[] = [],
+  auth?: Partial<AuthContextValue>,
+) {
   const sent: unknown[] = []
   const view = renderScreen(ui, {
     path: '/board/posts/101/edit',
+    auth,
     handlers: [
       ...extra,
       ...writable,
@@ -635,5 +647,214 @@ describe('게시글 고치기', () => {
       handlers: [http.get('/api/v1/board-posts/101', () => HttpResponse.json(createBoardPostDetail()))],
     })
     expect(await screen.findByText('글을 고칠 권한이 없습니다')).toBeInTheDocument()
+  })
+})
+
+describe('작성자·작성일(WP-3446)', () => {
+  const admin = { isAdmin: true }
+  const NEW_HELP =
+    '관리자만 바꿀 수 있습니다. 작성일을 비워 두면 등록하는 시각이 들어가고, 작성일을 넣으면 새 글 알림을 보내지 않습니다.'
+
+  const member = (over: Partial<MemberSummary>) => createMember({ userId: 7, username: 'lee', name: '이퇴직', ...over })
+
+  /** 구성원 검색 응답. 받은 쿼리는 queries 에 모인다. */
+  function memberSearch(queries: URLSearchParams[] = []) {
+    const content = [member({}), member({ userId: 8, username: 'park', name: '박정지', membershipStatus: 'SUSPENDED' }), member({ userId: 10, username: 'choi', name: '최비활', active: false })]
+    return http.get('/api/v1/members', ({ request }) => {
+      queries.push(new URL(request.url).searchParams)
+      return HttpResponse.json({ content, page: 0, size: 20, totalElements: 2, totalPages: 1 })
+    })
+  }
+
+  const authorBox = () => screen.getByRole('combobox', { name: '작성자' })
+  const createdInput = () => screen.getByLabelText('작성일')
+  const setCreated = (value: string) => fireEvent.change(createdInput(), { target: { value } })
+  /** 덜 넣은 날짜 — jsdom 은 badInput 을 만들지 못해 흉내 낸다. */
+  const makeIncomplete = () => setBadInput(createdInput(), true)
+  const pickAuthor = async (user: ScreenUser, name: RegExp) => {
+    await user.click(authorBox())
+    await user.click(await screen.findByRole('option', { name }))
+  }
+  const clickSubmit = (user: ScreenUser, name: '등록' | '저장' = '등록') => user.click(screen.getByRole('button', { name }))
+
+  const openAdminWrite = (respond?: () => Response, extra: HttpHandler[] = [memberSearch()]) => openWrite(respond, extra, admin)
+  const openAdminEdit = (post: BoardPostDetail = editing, respond = () => HttpResponse.json(editing), extra: HttpHandler[] = [memberSearch()]) =>
+    openEdit(respond, post, extra, admin)
+
+  test('ADMIN 새 글은 두 칸과 안내를 보이고, 건드리지 않으면 두 값을 보내지 않는다', async () => {
+    const { user, sent } = await openAdminWrite()
+    expect(authorBox()).toHaveTextContent('Tester (나)')
+    expect(authorBox()).toHaveAccessibleDescription(NEW_HELP)
+    expect(createdInput()).toHaveValue('')
+    expect(createdInput()).toHaveAccessibleDescription(NEW_HELP)
+    setTitle('제목')
+    await clickSubmit(user)
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '제목', body: '', attachmentFileIds: [] }])
+  })
+
+  test('게시판 관리자라도 ADMIN 이 아니면 두 칸이 없다', async () => {
+    await openWrite(undefined, [
+      http.get('/api/v1/boards/1', () => HttpResponse.json(createBoardDetail({ canManage: true }))),
+    ])
+    expect(screen.queryByRole('combobox', { name: '작성자' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('작성일')).not.toBeInTheDocument()
+    expect(screen.queryByText(/관리자만 바꿀 수 있습니다/)).not.toBeInTheDocument()
+  })
+
+  test('사람을 정지된 구성원까지 서버에서 검색하고, 고르면 authorId 만 보낸다', async () => {
+    const queries: URLSearchParams[] = []
+    const { user, sent } = await openAdminWrite(undefined, [memberSearch(queries)])
+    // 열기 전에는 구성원을 받지 않는다.
+    expect(queries).toHaveLength(0)
+    await user.click(authorBox())
+    expect(await screen.findByRole('option', { name: /박정지/ })).toHaveTextContent('정지됨')
+    expect(screen.getByRole('option', { name: /최비활/ })).toHaveTextContent('정지됨')
+    expect(screen.getByRole('option', { name: /이퇴직/ })).not.toHaveTextContent('정지됨')
+    expect(screen.getByRole('option', { name: /이퇴직/ })).toHaveTextContent('@lee')
+    await user.type(screen.getByPlaceholderText('구성원 검색'), '박')
+    await waitFor(() => expect(queries.at(-1)?.get('search')).toBe('박'))
+    expect(queries.at(-1)?.get('kind')).toBe('HUMAN')
+    expect(queries.at(-1)?.get('includeInactive')).toBe('true')
+    await user.click(screen.getByRole('option', { name: /박정지/ }))
+    expect(authorBox()).toHaveTextContent('박정지')
+    setTitle('제목')
+    await clickSubmit(user)
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '제목', body: '', attachmentFileIds: [], authorId: 8 }])
+  })
+
+  test('검색어를 치자마자 Enter 를 눌러도 앞 검색 결과의 사람을 고르지 않는다', async () => {
+    const { user } = await openAdminWrite()
+    await user.click(authorBox())
+    await screen.findByRole('option', { name: /이퇴직/ })
+    await user.type(screen.getByPlaceholderText('구성원 검색'), '박정지{Enter}')
+    expect(authorBox()).toHaveTextContent('Tester (나)')
+    // 새 결과가 오면 고를 수 있다.
+    await user.click(await screen.findByRole('option', { name: /박정지/ }))
+    expect(authorBox()).toHaveTextContent('박정지')
+  })
+
+  test('작성자를 바꿨다가 나로 되돌리면 보내지 않는다', async () => {
+    const { user, sent } = await openAdminWrite(undefined, [
+      http.get('/api/v1/members', () =>
+        HttpResponse.json({
+          content: [member({}), member({ userId: 1, username: 'tester', name: 'Tester' })],
+          page: 0,
+          size: 20,
+          totalElements: 2,
+          totalPages: 1,
+        }),
+      ),
+    ])
+    await pickAuthor(user, /이퇴직/)
+    await pickAuthor(user, /Tester/)
+    expect(authorBox()).toHaveTextContent('Tester (나)')
+    setTitle('제목')
+    await clickSubmit(user)
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '제목', body: '', attachmentFileIds: [] }])
+  })
+
+  test('작성일을 넣으면 KST 로 createdAt 만 보낸다', async () => {
+    const { user, sent } = await openAdminWrite()
+    setTitle('제목')
+    setCreated('2024-03-04T09:30')
+    await clickSubmit(user)
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '제목', body: '', attachmentFileIds: [], createdAt: '2024-03-04T09:30:00+09:00' }])
+  })
+
+  test('미래·덜 넣은 작성일은 오류를 보이고 저장하지 않으며 칸으로 초점을 옮긴다', async () => {
+    const { user, sent } = await openAdminWrite()
+    setTitle('제목')
+    setCreated('2999-01-01T00:00')
+    await clickSubmit(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('작성일은 지금보다 앞이어야 합니다')
+    expect(createdInput()).toHaveAttribute('aria-invalid', 'true')
+    expect(createdInput()).toHaveFocus()
+    setCreated('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    makeIncomplete()
+    await clickSubmit(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('날짜를 끝까지 입력하거나 칸을 비워 주세요.')
+    expect(createdInput()).toHaveFocus()
+    expect(sent).toEqual([])
+  })
+
+  test('수정은 작성일을 비울 수 없고, 덜 넣어도 저장하지 않는다', async () => {
+    const { user, sent } = await openAdminEdit()
+    setCreated('')
+    await clickSubmit(user, '저장')
+    expect(await screen.findByRole('alert')).toHaveTextContent('작성일을 입력해 주세요')
+    expect(createdInput()).toHaveFocus()
+    makeIncomplete()
+    await clickSubmit(user, '저장')
+    expect(await screen.findByRole('alert')).toHaveTextContent('작성일을 끝까지 입력해 주세요')
+    expect(sent).toEqual([])
+  })
+
+  test('수정은 저장된 값을 채우고, 제목만 바꾸면 두 값을 보내지 않는다(초 유지)', async () => {
+    const { user, sent } = await openAdminEdit({ ...editing, createdAt: '2026-12-22T03:00:45Z' })
+    expect(authorBox()).toHaveTextContent('김경영')
+    expect(authorBox()).not.toHaveTextContent('(나)')
+    expect(createdInput()).toHaveValue('2026-12-22T12:00')
+    expect(createdInput()).toHaveAccessibleDescription('관리자만 바꿀 수 있습니다.')
+    setTitle('새 제목')
+    await clickSubmit(user, '저장')
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '새 제목', body: '원래 본문', attachmentFileIds: [31, 32], version: 3 }])
+  })
+
+  test('삭제된 작성자의 글도 제목만 고쳐 저장한다', async () => {
+    const gone = createPersonRef({ userId: null, name: '알 수 없음', kind: null })
+    const { user, sent } = await openAdminEdit({ ...editing, author: gone })
+    expect(authorBox()).toHaveTextContent('알 수 없음')
+    setTitle('새 제목')
+    await clickSubmit(user, '저장')
+    await screen.findByText('다른 화면')
+    expect(sent).toEqual([{ title: '새 제목', body: '원래 본문', attachmentFileIds: [31, 32], version: 3 }])
+  })
+
+  test('두 칸만 바꾸고 나가면 작성자·작성일 변경을 버릴지 묻는다', async () => {
+    const { user } = await openAdminEdit()
+    setCreated('2024-03-04T09:30')
+    await user.click(screen.getByRole('link', { name: '바깥 링크' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('저장하지 않은 제목·본문·첨부·필독·상단 고정·작성자·작성일 변경이 사라집니다.')
+    await user.click(within(dialog).getByRole('button', { name: '계속 쓰기' }))
+    setCreated('2026-12-22T12:00')
+    await pickAuthor(user, /이퇴직/)
+    await user.click(screen.getByRole('link', { name: '바깥 링크' }))
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+  })
+
+  test('409 뒤 새로 불러오면 두 칸이 최신 값이 된다', async () => {
+    const { user } = await openAdminEdit(editing, () =>
+      HttpResponse.json({ message: '충돌', errors: { code: 'BOARD_POST_CONFLICT' } }, { status: 409 }),
+    )
+    await pickAuthor(user, /이퇴직/)
+    setCreated('2999-01-01T00:00')
+    await clickSubmit(user, '저장')
+    expect(await screen.findByText('작성일은 지금보다 앞이어야 합니다')).toBeInTheDocument()
+    setCreated('2024-03-04T09:30')
+    await clickSubmit(user, '저장')
+    const latest = { ...editing, version: 4, author: createPersonRef({ userId: 9, name: '최작성' }), createdAt: '2025-01-02T00:00:00Z' }
+    server.use(http.get('/api/v1/board-posts/101', () => HttpResponse.json(latest)))
+    await user.click(await screen.findByRole('button', { name: '새로 불러오기' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리고 불러오기' }))
+    await waitFor(() => expect(createdInput()).toHaveValue('2025-01-02T09:00'))
+    expect(authorBox()).toHaveTextContent('최작성')
+  })
+
+  test('403 이면 고른 값이 남는다', async () => {
+    const { user } = await openAdminWrite(() => HttpResponse.json({ message: '작성자와 작성일은 관리자만 바꿀 수 있습니다' }, { status: 403 }))
+    setTitle('제목')
+    await pickAuthor(user, /이퇴직/)
+    setCreated('2024-03-04T09:30')
+    await clickSubmit(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('작성자와 작성일은 관리자만 바꿀 수 있습니다')
+    expect(authorBox()).toHaveTextContent('이퇴직')
+    expect(createdInput()).toHaveValue('2024-03-04T09:30')
   })
 })

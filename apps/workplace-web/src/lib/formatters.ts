@@ -142,11 +142,14 @@ export function formatDateOnly(dateStr: string | null | undefined): string {
 }
 
 /**
- * 연도 없는 숫자 월-일 — `MM-DD` zero-pad(브라우저 로컬 타임존). 게시판 카드처럼 좁은 메타 줄에 쓴다.
- * null/undefined/무효 입력 → ''.
+ * 숫자 날짜 — 올해면 `MM-DD`, 아니면 `YYYY-MM-DD`(올해 판정·표시 모두 브라우저 로컬 타임존). 게시판 카드처럼 좁은 메타 줄에 쓴다.
+ * 옛 글을 옮겨 온 경우 연도가 없으면 올해 글로 읽힌다(WP-3446). null/undefined/무효 입력 → ''.
  */
-export function formatMonthDayNumeric(dateStr: string | null | undefined): string {
-  return formatDateOnly(dateStr).slice(5);
+export function formatNumericDateOmitThisYear(dateStr: string | null | undefined, now: Date = new Date()): string {
+  const d = parseUtcDate(dateStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const full = formatDateOnly(dateStr);
+  return d.getFullYear() === now.getFullYear() ? full.slice(5) : full;
 }
 
 /**

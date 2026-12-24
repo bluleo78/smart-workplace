@@ -55,7 +55,7 @@ class BoardPostApiTest extends IntegrationTestBase {
   @Autowired private ObjectMapper objectMapper;
 
   @Test
-  void list_pages_of_20_newest_number_first_with_total() throws Exception {
+  void list_pages_of_20_newest_first_with_total() throws Exception {
     long user = human(baseDsl);
     long boardId = companyBoard("공지");
     for (int i = 1; i <= 22; i++) {

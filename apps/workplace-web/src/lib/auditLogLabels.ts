@@ -143,6 +143,8 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'AGENT_ACCOUNT_GROUP_DELETED', label: 'AGENT 계정 그룹 삭제' },
   { value: 'AGENT_ACCOUNT_GROUP_CHANGED', label: 'AGENT 계정 그룹 옮김' },
   { value: 'AGENT_REORDERED', label: 'AGENT 목록 순서 변경' },
+  // WP-3446: 테넌트 관리자가 게시글의 작성자·작성일을 정함(BoardAudit).
+  { value: 'BOARD_POST_AUTHORSHIP_CHANGED', label: '게시글 작성자·작성일 변경' },
 ];
 
 /**
@@ -189,6 +191,7 @@ export const AUDIT_RESOURCES = [
   { value: 'agent_account_binding', label: 'AGENT 계정 연결' },
   { value: 'agent_account_group', label: 'AGENT 계정 그룹' },
   { value: 'board', label: '게시판' },
+  { value: 'board_post', label: '게시글' },
 ];
 
 /**
