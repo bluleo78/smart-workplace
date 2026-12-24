@@ -11,7 +11,7 @@ import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 /** 칩과 좌측 그룹 사이 최소 간격(px). */
 const CHIP_GAP = 16
-/** 칩이 아무리 가까워도 남기는 좌측 그룹 최소 폭(px) — 칩이 그룹보다 왼쪽에 있는 극단 배치 대비. */
+/** 칩이 아무리 가까워도 남기는 좌측 그룹 최소 폭의 기본값(px) — 칩이 그룹보다 왼쪽에 있는 극단 배치 대비. */
 const MIN_GROUP_WIDTH = 120
 /** 상단 가운데 틀 표식(AIChip·TopCenterSlot 의 data-ai-chip — 비서가 없으면 검색 트리거 틀, WP-1324·WP-1353). */
 const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
@@ -19,14 +19,14 @@ const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 const ACTIONS_SELECTOR = '[data-ai-actions]'
 
 /**
- * group 의 style.maxWidth = 칩 좌측 − 그룹 좌측 − 16px(최소 120px). 칩이 없거나 released(헤더 넣기 단계, WP-1611)면 제한을 푼다.
+ * group 의 style.maxWidth = 칩 좌측 − 그룹 좌측 − 16px(최소 minWidth, 기본 120px). 칩이 없거나 released(헤더 넣기 단계, WP-1611)면 제한을 푼다.
  * 재측정 시점: 헤더 크기 변화(레일 토글·패널 열림/폭 조절·창 크기 — ResizeObserver),
  * 칩의 크기 변화(동그라미↔알약 — 위치를 전환 없이 옮겨 transitionend 가 없고 헤더 크기도 그대로일 수 있다, WP-3483),
  * 칩의 left 전환 종료(transitionend), 셸 직속(WP-2925, 헤더가 옮겨지면 새 셸 — WP-2934)·body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
  * 창 resize 는 헤더(콘텐츠 영역) 크기를 바꾸므로 ResizeObserver 가 함께 잡는다.
  * 관찰자 콜백은 한 프레임에 모아(requestAnimationFrame) rect 두 번 읽고 style 한 번 쓴다 — 첫 측정만 페인트 전에 바로 한다.
  */
-export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released = false) {
+export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released = false, minWidth = MIN_GROUP_WIDTH) {
   useLayoutEffect(() => {
     const group = groupRef.current
     if (!group) return
@@ -68,7 +68,7 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
         return
       }
       const room = chip.getBoundingClientRect().left - group.getBoundingClientRect().left - CHIP_GAP
-      group.style.maxWidth = `${Math.max(MIN_GROUP_WIDTH, room)}px`
+      group.style.maxWidth = `${Math.max(minWidth, room)}px`
     }
 
     function schedule() {
@@ -127,5 +127,5 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       chip?.removeEventListener('transitionend', onTransitionEnd)
       group.style.maxWidth = ''
     }
-  }, [groupRef, released])
+  }, [groupRef, released, minWidth])
 }
