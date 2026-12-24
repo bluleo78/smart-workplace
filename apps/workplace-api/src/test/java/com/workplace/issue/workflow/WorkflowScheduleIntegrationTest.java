@@ -1110,6 +1110,47 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("replace 는 만들 이슈의 상위가 남은 실행의 이슈면 취소하지 않고 까닭과 함께 건너뛴다")
+  void overlap_replace_skipsWhenParentIsOpenRunIssue() {
+    long id = workflow(overlapYaml("allow"), true, true);
+    poll(DUE);
+    poll(week(1));
+    List<Long> made = scheduledIssueIds();
+    long parent = made.get(1);
+    republish(id, subtaskReplaceYaml(key(parent)));
+
+    poll(week(2));
+
+    assertThat(scheduledIssueIds()).isEqualTo(made);
+    assertThat(occurrences())
+        .last()
+        .isEqualTo("SKIPPED|상위 이슈 " + key(parent) + " 가 취소할 이전 실행의 이슈임");
+    // 상위가 아닌 남은 실행도 취소하지 않는다 — 건너뛰는 회차는 아무것도 바꾸지 않는다.
+    assertThat(made)
+        .allSatisfy(
+            issueId -> {
+              assertThat(issueStatus(issueId)).isEqualTo("TODO");
+              assertThat(runStatuses(issueId)).containsExactly("WAITING");
+            });
+  }
+
+  @Test
+  @DisplayName("replace 는 상위가 남은 실행의 이슈가 아니면 남은 실행을 취소하고 그 상위 아래에 만든다")
+  void overlap_replace_startsUnderUnrelatedParent() {
+    long id = workflow(overlapYaml("allow"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    republish(id, subtaskReplaceYaml(key(s.issueId())));
+
+    poll(week(1));
+
+    assertThat(issueStatus(first)).isEqualTo("CANCELED");
+    assertThat(runStatuses(first)).containsExactly("CANCELED");
+    assertThat(runStatuses(issueOfOccurrence(id))).containsExactly("WAITING");
+    assertThat(issueStatus(s.issueId())).isNotEqualTo("CANCELED");
+  }
+
+  @Test
   @DisplayName("replace 는 옛 게시 버전의 것까지 남은 실행을 모두 취소하고, 같은 분의 다음 틱은 방금 만든 것을 건드리지 않는다")
   void overlap_replace_cancelsAllLeftoversAcrossVersions() {
     long id = workflow(overlapYaml("allow"), true, true);
@@ -1264,7 +1305,17 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
 
   /** 기본 점검 일정에 overlap 줄을 끼운 YAML — null 이면 줄 없음(WP-3364). */
   private String overlapYaml(String overlap) {
-    String base = yaml("00:05", "태스크", "태스크", "점검 #번호", "");
+    return withOverlap(yaml("00:05", "태스크", "태스크", "점검 #번호", ""), overlap);
+  }
+
+  /** 주어진 상위 아래 하위 태스크를 만드는 replace 일정 YAML(WP-3364). */
+  private String subtaskReplaceYaml(String parentKey) {
+    String parent = ", parentIssueKey: " + q(parentKey);
+    return withOverlap(yaml("00:05", "하위 태스크", "하위 태스크", "점검 #번호", parent), "replace");
+  }
+
+  /** 일정에 overlap 줄을 끼운다 — null 이면 그대로. */
+  private static String withOverlap(String base, String overlap) {
     return overlap == null
         ? base
         : base.replaceAll("(?m)^( *)(daysOfWeek: .*)$", "$1$2\n$1overlap: " + overlap);
