@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.drive.dto.DriveMemberResponse;
 import com.workplace.global.share.SpaceRoles;
+import com.workplace.global.util.NameOrder;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -146,7 +147,7 @@ public class DriveSpaceMemberRepository {
             .join(USER)
             .on(USER.ID.eq(DRIVE_SPACE_MEMBER.USER_ID))
             .where(DRIVE_SPACE_MEMBER.SPACE_ID.eq(spaceId))
-            .orderBy(USER.NAME.asc())
+            .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
             .fetch();
     if (rows.isEmpty()) return List.of();
     Map<Long, String> deptRole = new HashMap<>();

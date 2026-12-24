@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 
 import com.workplace.global.share.WikiSpaceMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.wiki.dto.WikiSpaceResponse;
 import java.util.List;
 import java.util.Optional;
@@ -265,7 +266,8 @@ public class WikiSpaceRepository {
         .where(WikiSpaceMembership.isMember(WIKI_SPACE.ID, DSL.val(userId)))
         .orderBy(
             DSL.when(WIKI_SPACE.TYPE.eq("PERSONAL"), DSL.inline(0)).otherwise(DSL.inline(1)),
-            WIKI_SPACE.NAME.asc())
+            NameOrder.key(WIKI_SPACE.NAME).asc(),
+            WIKI_SPACE.ID.asc())
         .fetch(WikiSpaceRepository::map);
   }
 

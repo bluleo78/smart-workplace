@@ -13,10 +13,9 @@ import com.workplace.board.repository.BoardRow;
 import com.workplace.board.repository.PersonRefs;
 import com.workplace.global.tenant.MembershipGuard;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -177,7 +176,7 @@ public class BoardService {
     Set<Long> memberIds = boards.memberIds(row.id());
     Set<Long> all = new HashSet<>(adminIds);
     all.addAll(memberIds);
-    Map<Long, PersonRef> refs = people.byIds(all);
+    SequencedMap<Long, PersonRef> refs = people.byIds(all);
     return new BoardDetail(
         row.id(),
         row.name(),
@@ -201,11 +200,8 @@ public class BoardService {
         boards.countHumansInScope(row.id()));
   }
 
-  /** 이름순(같으면 id 순). */
-  private static List<PersonRef> sorted(Set<Long> ids, Map<Long, PersonRef> refs) {
-    return ids.stream()
-        .map(refs::get)
-        .sorted(Comparator.comparing(PersonRef::name).thenComparing(PersonRef::userId))
-        .toList();
+  /** ids 에 든 사람만, refs 의 차례(이름순) 그대로. */
+  private static List<PersonRef> sorted(Set<Long> ids, SequencedMap<Long, PersonRef> refs) {
+    return refs.values().stream().filter(p -> ids.contains(p.userId())).toList();
   }
 }

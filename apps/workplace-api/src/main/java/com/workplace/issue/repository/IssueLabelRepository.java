@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_LABEL;
 import static com.workplace.jooq.Tables.LABEL;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.label.dto.LabelSummary;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +35,7 @@ public class IssueLabelRepository {
         .join(LABEL)
         .on(LABEL.ID.eq(ISSUE_LABEL.LABEL_ID))
         .where(ISSUE_LABEL.ISSUE_ID.eq(issueId))
-        .orderBy(LABEL.NAME.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
         .fetch(r -> new LabelSummary(r.get(LABEL.ID), r.get(LABEL.NAME), r.get(LABEL.COLOR_TOKEN)));
   }
 
@@ -47,7 +48,7 @@ public class IssueLabelRepository {
             .join(LABEL)
             .on(LABEL.ID.eq(ISSUE_LABEL.LABEL_ID))
             .where(ISSUE_LABEL.ISSUE_ID.in(issueIds))
-            .orderBy(LABEL.NAME.asc())
+            .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
             .fetch();
     return rows.stream()
         .collect(

@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.metrics.IssueMetricsRepository;
 import com.workplace.user.dto.UserKind;
@@ -221,7 +222,7 @@ public class MeOverviewRepository {
         .join(USER)
         .on(USER.ID.eq(t.field(userId)))
         .where(USER.KIND.eq(UserKind.AGENT))
-        .orderBy(USER.NAME)
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .forEach(
             r ->
                 names

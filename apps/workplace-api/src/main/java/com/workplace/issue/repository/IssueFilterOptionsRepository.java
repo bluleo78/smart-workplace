@@ -11,6 +11,7 @@ import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.ProjectVisibility;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueFilterOptionsResponse.MemberOption;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -46,25 +47,28 @@ public class IssueFilterOptionsRepository {
     return dsl.fetchValues(ProjectVisibility.visibleProjectIds(userId, keys));
   }
 
-  /** 라벨 행 (이름, 색, 프로젝트 id) — 이름 소문자·프로젝트 id 순. projectIds 는 {@link #visibleProjectIds} 결과. */
+  /**
+   * 라벨 행 (이름, 색, 프로젝트 id) — 한글 먼저 이름순({@link NameOrder})·프로젝트 id 순. projectIds 는 {@link
+   * #visibleProjectIds} 결과.
+   */
   public List<Record3<String, String, Long>> labels(List<Long> projectIds) {
     return dsl.select(LABEL.NAME, LABEL.COLOR_TOKEN, LABEL.PROJECT_ID)
         .from(LABEL)
         .where(LABEL.PROJECT_ID.in(projectIds))
-        .orderBy(DSL.lower(LABEL.NAME).asc(), LABEL.NAME.asc(), LABEL.PROJECT_ID.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.PROJECT_ID.asc())
         .fetch();
   }
 
-  /** 상태 행 (이름, 범주). 정렬은 서비스가 한다. */
+  /** 상태 행 (이름, 범주) — 이름순·프로젝트 id 순. 서비스가 이 차례를 그대로 선택지 차례로 쓴다. */
   public List<Record2<String, String>> statuses(List<Long> projectIds) {
     return dsl.select(PROJECT_STATUS.NAME, PROJECT_STATUS.CATEGORY)
         .from(PROJECT_STATUS)
         .where(PROJECT_STATUS.PROJECT_ID.in(projectIds))
-        .orderBy(PROJECT_STATUS.NAME.asc(), PROJECT_STATUS.PROJECT_ID.asc())
+        .orderBy(NameOrder.key(PROJECT_STATUS.NAME).asc(), PROJECT_STATUS.PROJECT_ID.asc())
         .fetch();
   }
 
-  /** 유형 행 (이름, 아이콘, 색, 시스템 여부) — 이름 소문자·프로젝트 id 순이라 같은 이름의 첫 행이 대표다. */
+  /** 유형 행 (이름, 아이콘, 색, 시스템 여부) — 이름순·프로젝트 id 순이라 같은 이름의 첫 행이 대표다. */
   public List<Record4<String, String, String, Boolean>> types(List<Long> projectIds) {
     return dsl.select(
             ISSUE_TYPE_DEF.NAME,
@@ -73,10 +77,7 @@ public class IssueFilterOptionsRepository {
             ISSUE_TYPE_DEF.IS_SYSTEM)
         .from(ISSUE_TYPE_DEF)
         .where(ISSUE_TYPE_DEF.PROJECT_ID.in(projectIds))
-        .orderBy(
-            DSL.lower(ISSUE_TYPE_DEF.NAME).asc(),
-            ISSUE_TYPE_DEF.NAME.asc(),
-            ISSUE_TYPE_DEF.PROJECT_ID.asc())
+        .orderBy(NameOrder.key(ISSUE_TYPE_DEF.NAME).asc(), ISSUE_TYPE_DEF.PROJECT_ID.asc())
         .fetch();
   }
 
@@ -98,7 +99,7 @@ public class IssueFilterOptionsRepository {
         .leftJoin(MEMBERSHIP)
         .on(WorkspaceActive.join(USER.ID, tenant))
         .where(USER.ID.in(memberIds))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(
             r ->
                 new MemberOption(

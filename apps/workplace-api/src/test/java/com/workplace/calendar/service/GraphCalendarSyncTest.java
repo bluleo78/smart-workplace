@@ -1044,7 +1044,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
     assertThat(byName).containsOnlyKeys("OPS", "사내 공유", "보존 태그");
     assertThat(byName.get("사내 공유").color()).isEqualTo(CalendarPalette.forName("사내 공유"));
     assertThat(byName.get("OPS").id()).isEqualTo(opsTag);
-    assertThat(tagNamesOf("공유 회의")).containsExactly("OPS", "사내 공유");
+    assertThat(tagNamesOf("공유 회의")).containsExactly("사내 공유", "OPS");
     assertThat(tagNamesOf("범주 없음")).isEmpty();
     assertThat(eventTitled("공유 회의").tagsEditable()).isTrue();
     assertThat(eventTitled("공유 회의").outlookTagScope()).isEqualTo(OutlookTagScope.EVENT);

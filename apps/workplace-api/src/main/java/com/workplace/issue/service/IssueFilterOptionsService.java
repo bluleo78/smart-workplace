@@ -39,7 +39,7 @@ public class IssueFilterOptionsService {
       return new IssueFilterOptionsResponse(List.of(), List.of(), List.of(), List.of());
     }
 
-    // 라벨 — 소문자 이름 같은 것은 첫 행(이름 소문자 → 이름 → 프로젝트 id 순이라 가장 작은 프로젝트 id 쪽)만.
+    // 라벨 — 소문자 이름 같은 것은 첫 행(저장소의 이름순·프로젝트 id 순에서 앞선 것)만.
     Map<String, LabelOption> labels = new LinkedHashMap<>();
     repository
         .labels(projectIds)
@@ -49,7 +49,8 @@ public class IssueFilterOptionsService {
                     r.value1().toLowerCase(Locale.ROOT), new LabelOption(r.value1(), r.value2())));
 
     // 상태 — 이름 키(statusNameKey)로 묶어 대표 표기(이름 오름차순 첫 표기)와 가장 많이 쓰인 범주를 정한다.
-    Map<String, StatusAcc> statuses = new HashMap<>();
+    // 저장소가 이름순으로 주므로 처음 만난 차례를 그대로 선택지 차례로 쓴다(LinkedHashMap).
+    Map<String, StatusAcc> statuses = new LinkedHashMap<>();
     repository
         .statuses(projectIds)
         .forEach(
@@ -57,13 +58,7 @@ public class IssueFilterOptionsService {
                 statuses
                     .computeIfAbsent(IssueStatuses.statusNameKey(r.value1()), k -> new StatusAcc())
                     .add(r.value1(), r.value2()));
-    List<StatusOption> statusOptions =
-        statuses.values().stream()
-            .map(StatusAcc::toOption)
-            .sorted(
-                Comparator.comparing((StatusOption s) -> IssueStatuses.statusNameKey(s.name()))
-                    .thenComparing(StatusOption::name))
-            .toList();
+    List<StatusOption> statusOptions = statuses.values().stream().map(StatusAcc::toOption).toList();
 
     Map<String, TypeOption> types = new LinkedHashMap<>();
     repository

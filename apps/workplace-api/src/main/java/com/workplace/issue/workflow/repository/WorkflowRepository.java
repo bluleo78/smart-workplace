@@ -10,6 +10,7 @@ import static org.jooq.impl.DSL.max;
 import static org.jooq.impl.DSL.notExists;
 import static org.jooq.impl.DSL.selectOne;
 
+import com.workplace.global.util.NameOrder;
 import com.workplace.jooq.tables.records.WorkflowRecord;
 import com.workplace.jooq.tables.records.WorkflowVersionRecord;
 import java.time.Instant;
@@ -96,8 +97,8 @@ public class WorkflowRepository {
   }
 
   /**
-   * 프로젝트의 정의 목록 요약 — 이름(대소문자 무시)·id 순. 초안·활성 원문은 나르지 않고 다른지(draftChanged)만 DB 에서 계산한다: 정의 수에 상한이 없어
-   * 원문을 실으면 읽기 한 번이 공유 API 힙을 넘길 수 있다.
+   * 프로젝트의 정의 목록 요약 — 한글 먼저 이름순({@link NameOrder})·id 순. 초안·활성 원문은 나르지 않고 다른지(draftChanged)만 DB 에서
+   * 계산한다: 정의 수에 상한이 없어 원문을 실으면 읽기 한 번이 공유 API 힙을 넘길 수 있다.
    */
   public List<WorkflowSummaryRow> findByProject(long projectId) {
     Field<Boolean> draftChanged =
@@ -118,7 +119,7 @@ public class WorkflowRepository {
         .on(WORKFLOW_VERSION.ID.eq(WORKFLOW.ACTIVE_VERSION_ID))
         .where(WORKFLOW.PROJECT_ID.eq(projectId))
         .and(WORKFLOW.DELETED_AT.isNull())
-        .orderBy(lower(WORKFLOW.NAME), WORKFLOW.ID)
+        .orderBy(NameOrder.key(WORKFLOW.NAME).asc(), WORKFLOW.ID)
         .fetch(
             r ->
                 new WorkflowSummaryRow(

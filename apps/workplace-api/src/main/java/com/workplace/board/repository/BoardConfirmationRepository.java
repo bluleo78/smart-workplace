@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.BOARD_POST_CONFIRMATION;
 import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.share.BoardAccess;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -77,7 +78,7 @@ public class BoardConfirmationRepository {
     return dsl.select(USER.ID)
         .from(USER)
         .where(USER.ID.in(BoardAccess.activeHumansInScope(DSL.val(boardId))))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(USER.ID);
   }
 
@@ -91,7 +92,7 @@ public class BoardConfirmationRepository {
                 DSL.select(BOARD_POST_CONFIRMATION.USER_ID)
                     .from(BOARD_POST_CONFIRMATION)
                     .where(BOARD_POST_CONFIRMATION.POST_ID.eq(postId))))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch(USER.ID);
   }
 }

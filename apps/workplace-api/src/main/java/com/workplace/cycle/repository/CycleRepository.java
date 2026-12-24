@@ -6,6 +6,7 @@ import com.workplace.cycle.dto.CycleRow;
 import com.workplace.cycle.dto.CycleStatus;
 import com.workplace.global.exception.UniqueViolations;
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -63,7 +64,8 @@ public class CycleRepository {
   public List<CycleRow> findByProject(Long projectId) {
     return dsl.selectFrom(CYCLE)
         .where(CYCLE.PROJECT_ID.eq(projectId))
-        .orderBy(CYCLE.START_DATE.desc().nullsLast(), CYCLE.NAME.asc())
+        .orderBy(
+            CYCLE.START_DATE.desc().nullsLast(), NameOrder.key(CYCLE.NAME).asc(), CYCLE.ID.asc())
         .fetch(this::mapToRow);
   }
 
@@ -74,7 +76,8 @@ public class CycleRepository {
             CYCLE.PROJECT_ID.in(
                 // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
                 ProjectMembership.projectIdsOf(DSL.val(userId))))
-        .orderBy(CYCLE.START_DATE.desc().nullsLast(), CYCLE.NAME.asc())
+        .orderBy(
+            CYCLE.START_DATE.desc().nullsLast(), NameOrder.key(CYCLE.NAME).asc(), CYCLE.ID.asc())
         .fetch(this::mapToRow);
   }
 

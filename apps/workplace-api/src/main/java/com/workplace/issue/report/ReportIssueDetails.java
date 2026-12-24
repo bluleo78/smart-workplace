@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.util.CapabilityTokens;
+import com.workplace.global.util.NameOrder;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -164,7 +165,7 @@ public class ReportIssueDetails {
         .join(USER)
         .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
         .where(ISSUE_ASSIGNEE.ISSUE_ID.in(ids))
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), USER.ID.asc())
         .fetch()
         .stream()
         .collect(

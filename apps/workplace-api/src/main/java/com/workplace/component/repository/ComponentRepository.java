@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.PROJECT_COMPONENT;
 import com.workplace.component.dto.ComponentRow;
 import com.workplace.component.dto.ComponentSummary;
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.util.NameOrder;
 import com.workplace.jooq.tables.records.ProjectComponentRecord;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -30,17 +31,17 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 
 /**
- * project_component·issue_component 의 jOOQ 저장소(WP-933). 목록 순서는 언제나 {@code lower(name)} 오름차순, 같으면 id
- * — 설정·피커·필터·칩과 「먼저 나오는 구성요소」(자동 지정 기준)가 같은 순서를 쓴다. 이름 유일(프로젝트 안, 대소문자 무시)은 DB 유일 인덱스가 지키고 위반은
- * DuplicateKeyException 으로 바꿔 올린다.
+ * project_component·issue_component 의 jOOQ 저장소(WP-933). 목록 순서는 언제나 한글 먼저 이름순({@link NameOrder}),
+ * 같으면 id — 설정·피커·필터·칩과 「먼저 나오는 구성요소」(자동 지정 기준)가 같은 순서를 쓴다. 이름 유일(프로젝트 안, 대소문자 무시)은 DB 유일 인덱스가 지키고
+ * 위반은 DuplicateKeyException 으로 바꿔 올린다.
  */
 @Repository
 @RequiredArgsConstructor
 public class ComponentRepository {
 
-  /** 목록 순서 — 이름(대소문자 무시) 오름차순, 같으면 id. */
+  /** 목록 순서 — 한글 먼저 이름순, 같으면 id. */
   private static final List<OrderField<?>> LIST_ORDER =
-      List.of(DSL.lower(PROJECT_COMPONENT.NAME).asc(), PROJECT_COMPONENT.ID.asc());
+      List.of(NameOrder.key(PROJECT_COMPONENT.NAME).asc(), PROJECT_COMPONENT.ID.asc());
 
   private final DSLContext dsl;
 

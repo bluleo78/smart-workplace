@@ -4,11 +4,13 @@ import static com.workplace.jooq.Tables.COMPANY_HOLIDAY;
 
 import com.workplace.calendar.dto.CompanyHoliday;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.util.NameOrder;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.OrderField;
 import org.jooq.Record;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,16 +39,27 @@ public class CompanyHolidayRepository {
         "SELECT pg_advisory_xact_lock(?, ?)", ADD_LOCK_CLASS, (int) TenantContext.require());
   }
 
-  /** 이 워크스페이스의 회사 휴무일 전부(날짜·id 순). 건수가 작아 기간 전개·중복 판정은 서비스가 메모리에서 한다. */
+  /** 이 워크스페이스의 회사 휴무일 전부(날짜·id 순) — 관리자 목록·중복 판정용. 건수가 작아 서비스가 메모리에서 판정한다. */
   @Transactional(readOnly = true)
   public List<CompanyHoliday> findAll() {
+    return fetchOrderedBy(COMPANY_HOLIDAY.HOLIDAY_DATE, COMPANY_HOLIDAY.ID);
+  }
+
+  /** 같은 행을 이름순(한글 먼저)·id 순으로 — 기간 전개가 날짜별 이름을 이 차례대로 담는다. */
+  @Transactional(readOnly = true)
+  public List<CompanyHoliday> findAllByName() {
+    return fetchOrderedBy(NameOrder.key(COMPANY_HOLIDAY.NAME), COMPANY_HOLIDAY.ID);
+  }
+
+  /** 전체 조회 — 정렬만 다르다. */
+  private List<CompanyHoliday> fetchOrderedBy(OrderField<?>... order) {
     return dsl.select(
             COMPANY_HOLIDAY.ID,
             COMPANY_HOLIDAY.HOLIDAY_DATE,
             COMPANY_HOLIDAY.NAME,
             COMPANY_HOLIDAY.YEARLY)
         .from(COMPANY_HOLIDAY)
-        .orderBy(COMPANY_HOLIDAY.HOLIDAY_DATE, COMPANY_HOLIDAY.ID)
+        .orderBy(order)
         .fetch(CompanyHolidayRepository::toDto);
   }
 
@@ -79,7 +92,7 @@ public class CompanyHolidayRepository {
         .map(CompanyHolidayRepository::toDto);
   }
 
-  /** 조회 행(id·날짜·이름·매년 여부) → DTO. findAll·delete 가 같은 열을 읽는다. */
+  /** 조회 행(id·날짜·이름·매년 여부) → DTO. 전체 조회·delete 가 같은 열을 읽는다. */
   private static CompanyHoliday toDto(Record r) {
     return new CompanyHoliday(
         r.get(COMPANY_HOLIDAY.ID),

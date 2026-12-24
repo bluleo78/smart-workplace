@@ -154,6 +154,26 @@ class ApprovalDefaultLineApiTest extends IntegrationTestBase {
     assertThat(userIds(suggest(null))).containsExactly(lower);
   }
 
+  /** WP-3449: 같은 부서의 리더는 한글 먼저 이름순 — 앞사람을 빼며 다음 차례를 확인한다. */
+  @Test
+  void multipleLeaders_koreanFirst() throws Exception {
+    long zed = member();
+    long ha = member();
+    long kang = member();
+    rename(zed, "Zed");
+    rename(ha, "하준");
+    rename(kang, "강민서");
+    leader(team, zed);
+    leader(team, ha);
+    leader(team, kang);
+
+    assertThat(userIds(suggest(null))).containsExactly(kang);
+    deactivate(kang);
+    assertThat(userIds(suggest(null))).containsExactly(ha);
+    deactivate(ha);
+    assertThat(userIds(suggest(null))).containsExactly(zed);
+  }
+
   @Test
   void inactiveLeader_isSkipped() throws Exception {
     long suspended = member();

@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER_GROUP;
 
 import com.workplace.global.org.Departments;
+import com.workplace.global.util.NameOrder;
 import com.workplace.wiki.dto.WikiMemberGroupResponse;
 import java.util.Collection;
 import java.util.List;
@@ -67,7 +68,7 @@ public class WikiSpaceMemberGroupRepository {
         .leftJoin(counts)
         .on(countRoot.eq(USER_GROUP.ID))
         .where(where)
-        .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(r -> new WikiMemberGroupResponse(r.value1(), r.value2(), r.value3(), r.value4()));
   }
 

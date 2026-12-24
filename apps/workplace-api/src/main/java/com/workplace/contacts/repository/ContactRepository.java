@@ -14,6 +14,7 @@ import com.workplace.contacts.dto.ExternalContactDetail;
 import com.workplace.contacts.dto.ExternalContactRequest;
 import com.workplace.contacts.dto.MemberDetail;
 import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,7 +36,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * 통합 연락처 조회. user(멤버, kind=HUMAN)와 contact_entry(외부)를 UNION ALL 파생테이블로 머지하고 (name, type, id)
- * 키셋(name 은 대소문자를 무시한 코드 순, 소속순은 소속 키를 앞에 붙인다)으로 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
+ * 키셋(name 은 {@link NameOrder} 차례, 소속순은 소속 키를 앞에 붙인다)으로 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
  */
 @Repository
 @RequiredArgsConstructor
@@ -190,34 +191,39 @@ public class ContactRepository {
       order.add(blankRank(dOrg));
       order.add(prefixlessKey(dOrg));
       order.add(rawKey(dOrg));
-      order.add(nameKey(dName));
+      order.add(NameOrder.key(dName));
       order.add(dId);
       if (cursor != null) {
         // 커서의 소속 원문에도 컬럼과 같은 식을 적용해 정렬 키를 만든다(자바에서 따로 계산하면 공백 판정이 어긋난다).
         Field<String> cursorOrg = DSL.val(cursor.organization(), SQLDataType.VARCHAR);
         where =
             where.and(
-                DSL.row(blankRank(dOrg), prefixlessKey(dOrg), rawKey(dOrg), nameKey(dName), dId)
+                DSL.row(
+                        blankRank(dOrg),
+                        prefixlessKey(dOrg),
+                        rawKey(dOrg),
+                        NameOrder.key(dName),
+                        dId)
                     .gt(
                         DSL.row(
                             blankRank(cursorOrg),
                             prefixlessKey(cursorOrg),
                             rawKey(cursorOrg),
-                            nameKey(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
+                            NameOrder.key(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
                             DSL.val(cursor.id()))));
       }
     } else {
-      order.add(nameKey(dName));
+      order.add(NameOrder.key(dName));
       order.add(dType);
       order.add(dId);
       if (cursor != null) {
         // (이름 키, type, id) > (커서) — 사전식 키셋. 정렬과 같은 키로 비교해야 쪽 경계에서 빠지거나 겹치지 않는다.
         where =
             where.and(
-                DSL.row(nameKey(dName), dType, dId)
+                DSL.row(NameOrder.key(dName), dType, dId)
                     .gt(
                         DSL.row(
-                            nameKey(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
+                            NameOrder.key(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
                             DSL.val(cursor.type()),
                             DSL.val(cursor.id()))));
       }
@@ -244,7 +250,7 @@ public class ContactRepository {
   /**
    * 가시 외부 연락처의 organization·title distinct 목록과 소속별 인원 수. 가시성은 목록과 동일(SHARED 전체 + 본인 PERSONAL)으로 적용해
    * 타인 PERSONAL 값·인원 누출을 막는다. 소속은 소속순 목록과 같은 순서이며 소속 없음(null·공백)은 인원 수에만 null 한 항목으로 맨 끝에 둔다. 직책은
-   * null/공백 제외, 이름순과 같은 규칙(대소문자 무시, 한글 가나다). 멤버(user)는 외부 전용 필터라 미포함.
+   * null/공백 제외, 이름순과 같은 규칙({@link NameOrder}). 멤버(user)는 외부 전용 필터라 미포함.
    */
   public ContactFacets distinctExternalFacets(long callerId) {
     Condition visible =
@@ -279,7 +285,7 @@ public class ContactRepository {
             .and(CONTACT_ENTRY.TITLE.isNotNull())
             .and(DSL.trim(CONTACT_ENTRY.TITLE).ne(""))
             .groupBy(CONTACT_ENTRY.TITLE)
-            .orderBy(nameKey(CONTACT_ENTRY.TITLE), codePointOrder(CONTACT_ENTRY.TITLE))
+            .orderBy(NameOrder.key(CONTACT_ENTRY.TITLE))
             .fetch(CONTACT_ENTRY.TITLE);
 
     return new ContactFacets(orgs, titles, counts);
@@ -298,33 +304,22 @@ public class ContactRepository {
     return DSL.when(isBlankOrganization(organization), DSL.inline(1)).otherwise(DSL.inline(0));
   }
 
-  /** 소속순 2번 키 — 접두어를 뗀 소속(대소문자 무시). 소속 없음은 ''(행 비교에 null 이 끼면 행이 빠진다). */
+  /** 소속순 2번 키 — 접두어를 뗀 소속. 소속 없음은 ''(행 비교에 null 이 끼면 행이 빠진다). */
   private static Field<String> prefixlessKey(Field<String> organization) {
-    return codePointOrder(
-        DSL.lower(
-            DSL.when(isBlankOrganization(organization), DSL.inline(""))
-                .otherwise(
-                    DSL.field(
-                        "regexp_replace({0}, {1}, '')",
-                        SQLDataType.VARCHAR, organization, DSL.val(COMPANY_PREFIX_PATTERN)))));
+    return NameOrder.key(
+        DSL.when(isBlankOrganization(organization), DSL.inline(""))
+            .otherwise(
+                DSL.field(
+                    "regexp_replace({0}, {1}, '')",
+                    SQLDataType.VARCHAR, organization, DSL.val(COMPANY_PREFIX_PATTERN))));
   }
 
   /**
    * 소속순 3번 키 — 소속 원문. 정렬 키가 같은 서로 다른 소속(「(주)바다」와 「바다」)이 이름순으로 섞이면 화면의 제목 줄이 반복되므로 소속별로 연속되게 묶는다.
    */
   private static Field<String> rawKey(Field<String> organization) {
-    return codePointOrder(
+    return NameOrder.key(
         DSL.when(isBlankOrganization(organization), DSL.inline("")).otherwise(organization));
-  }
-
-  /** 이름 정렬 키(대소문자 무시) — 이름순과 소속순(같은 소속 안)의 정렬·커서 비교, 직책·그룹 이름의 정렬이 함께 쓴다. */
-  private static Field<String> nameKey(Field<String> name) {
-    return codePointOrder(DSL.lower(name));
-  }
-
-  /** 코드 순 정렬 — 한글이 가나다로 선다. DB 기본 규칙(en_US, libc)은 한글을 글자 수 순으로 세운다. */
-  private static Field<String> codePointOrder(Field<String> field) {
-    return field.collate(DSL.collation(DSL.name("C")));
   }
 
   /** callerId 기준 (targetType,targetId) 즐겨찾기 존재 여부. 상세 조회의 isFavorite 계산용. */
@@ -365,7 +360,7 @@ public class ContactRepository {
             // 공유 그룹과 호출자 본인의 개인 그룹만 — 남의 PERSONAL 그룹 이름(사용자 메모 성격)이 카드로 새지 않게(WP-545).
             // 그룹 트리 조회(UserGroupRepository.findAccessible)와 같은 술어다.
             .and(USER_GROUP.OWNER_ID.isNull().or(USER_GROUP.OWNER_ID.eq(callerId)))
-            .orderBy(nameKey(USER_GROUP.NAME), codePointOrder(USER_GROUP.NAME))
+            .orderBy(NameOrder.key(USER_GROUP.NAME), USER_GROUP.ID)
             .fetch(USER_GROUP.NAME);
 
     return Optional.of(

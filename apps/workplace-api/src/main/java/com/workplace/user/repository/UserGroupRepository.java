@@ -7,11 +7,10 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 
 import com.workplace.global.org.Departments;
+import com.workplace.global.util.NameOrder;
 import com.workplace.user.dto.CreateUserGroupRequest;
 import com.workplace.user.dto.UserGroupMemberSummary;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -54,7 +53,7 @@ public class UserGroupRepository {
       String visibility,
       int sortOrder) {}
 
-  /** 호출자가 볼 수 있는 모든 그룹(공유 전체 + 본인 개인) 평면 조회. */
+  /** 호출자가 볼 수 있는 모든 그룹(공유 전체 + 본인 개인) 평면 조회 — 이름순(WP-3449, 트리 조립은 이 차례 위에서 sort_order 만 본다). */
   public List<FlatGroup> findAccessible(long callerId) {
     return dsl.select(
             USER_GROUP.ID,
@@ -66,6 +65,7 @@ public class UserGroupRepository {
             USER_GROUP.SORT_ORDER)
         .from(USER_GROUP)
         .where(USER_GROUP.OWNER_ID.isNull().or(USER_GROUP.OWNER_ID.eq(callerId)))
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(
             r ->
                 new FlatGroup(
@@ -103,7 +103,7 @@ public class UserGroupRepository {
   }
 
   /**
-   * 그룹 직속 멤버 enrich(MEMBER→user, EXTERNAL→contact_entry). 이름 오름차순.
+   * 그룹 직속 멤버 enrich(MEMBER→user, EXTERNAL→contact_entry). 차례는 {@link #findMembersIn} 과 같다.
    *
    * <p>MEMBER 는 편입 시점 이후 비활성화·멤버십 해지될 수 있으므로 읽기 시점에도 연락처 목록과 동일한 술어(현재 테넌트 ACTIVE 멤버십 + 활성 HUMAN)로
    * 거른다(#832). 걸러진 행은 삭제하지 않고 숨기기만 한다 — 멤버십이 복구되면 그대로 되살아난다.
@@ -126,91 +126,84 @@ public class UserGroupRepository {
    * 여러 그룹의 직속 멤버를 한 번에, 속한 그룹 id 와 함께(WP-1000). 거르는 술어는 {@link #findMembers} 와 같다(MEMBER 는 현재 테넌트
    * ACTIVE 멤버십 + 활성 HUMAN, EXTERNAL 은 호출자가 읽을 수 있는 것만). needle 이 있으면 대소문자 무시 부분 일치하는 사람만 DB 에서
    * 거른다(와일드카드 문자는 글자 그대로) — MEMBER 는 이름·이메일·직책, EXTERNAL 은 거기에 조직까지(구성원에는 조직 열이 없다). 리더 먼저, 그다음 이름
-   * 오름차순.
+   * 오름차순. 두 종류가 한 차례로 섞이도록 한 조회로 묶어 DB 에서 정렬한다(WP-3449) — 이름이 같으면 구성원 먼저, 그다음 id.
    */
   public List<GroupMemberRow> findMembersIn(
       long tenantId, long callerId, boolean admin, Collection<Long> groupIds, String needle) {
     boolean filter = needle != null && !needle.isBlank();
-    List<GroupMemberRow> all = new ArrayList<>();
-    dsl.select(
-            USER_GROUP_MEMBER.GROUP_ID,
-            USER.ID,
-            USER.NAME,
-            USER.EMAIL,
-            USER.TITLE,
-            USER.USERNAME,
-            USER_GROUP_MEMBER.IS_LEADER)
-        .from(USER_GROUP_MEMBER)
-        .join(USER)
-        .on(USER.ID.eq(USER_GROUP_MEMBER.TARGET_ID))
-        .where(USER_GROUP_MEMBER.GROUP_ID.in(groupIds))
-        .and(USER_GROUP_MEMBER.TARGET_TYPE.eq("MEMBER"))
-        // 부서 구성원으로 셀 사람은 공통 규칙 하나다(WP-1055) — 부서 공유의 인원 수·접근과 갈라지지 않게.
-        .and(Departments.activeHumanMember(USER.ID, DSL.val(tenantId)))
-        .and(
-            filter
-                ? USER.NAME
-                    .containsIgnoreCase(needle)
-                    .or(USER.EMAIL.containsIgnoreCase(needle))
-                    .or(USER.TITLE.containsIgnoreCase(needle))
-                : DSL.noCondition())
-        .fetch()
-        .forEach(
+    var members =
+        dsl.select(
+                USER_GROUP_MEMBER.GROUP_ID,
+                USER_GROUP_MEMBER.TARGET_TYPE,
+                USER.ID.as("id"),
+                USER.NAME.as("name"),
+                USER.EMAIL.as("email"),
+                USER.TITLE.as("title"),
+                DSL.castNull(CONTACT_ENTRY.ORGANIZATION.getDataType()).as("organization"),
+                USER.USERNAME.as("username"),
+                USER_GROUP_MEMBER.IS_LEADER.as("leader"))
+            .from(USER_GROUP_MEMBER)
+            .join(USER)
+            .on(USER.ID.eq(USER_GROUP_MEMBER.TARGET_ID))
+            .where(USER_GROUP_MEMBER.GROUP_ID.in(groupIds))
+            .and(USER_GROUP_MEMBER.TARGET_TYPE.eq("MEMBER"))
+            // 부서 구성원으로 셀 사람은 공통 규칙 하나다(WP-1055) — 부서 공유의 인원 수·접근과 갈라지지 않게.
+            .and(Departments.activeHumanMember(USER.ID, DSL.val(tenantId)))
+            .and(
+                filter
+                    ? USER.NAME
+                        .containsIgnoreCase(needle)
+                        .or(USER.EMAIL.containsIgnoreCase(needle))
+                        .or(USER.TITLE.containsIgnoreCase(needle))
+                    : DSL.noCondition());
+    var externals =
+        dsl.select(
+                USER_GROUP_MEMBER.GROUP_ID,
+                USER_GROUP_MEMBER.TARGET_TYPE,
+                CONTACT_ENTRY.ID,
+                CONTACT_ENTRY.NAME,
+                CONTACT_ENTRY.EMAIL,
+                CONTACT_ENTRY.TITLE,
+                CONTACT_ENTRY.ORGANIZATION,
+                DSL.castNull(USER.USERNAME.getDataType()),
+                DSL.inline(false))
+            .from(USER_GROUP_MEMBER)
+            .join(CONTACT_ENTRY)
+            .on(CONTACT_ENTRY.ID.eq(USER_GROUP_MEMBER.TARGET_ID))
+            .where(USER_GROUP_MEMBER.GROUP_ID.in(groupIds))
+            .and(USER_GROUP_MEMBER.TARGET_TYPE.eq("EXTERNAL"))
+            .and(externalReadableBy(callerId, admin))
+            .and(
+                filter
+                    ? CONTACT_ENTRY
+                        .NAME
+                        .containsIgnoreCase(needle)
+                        .or(CONTACT_ENTRY.EMAIL.containsIgnoreCase(needle))
+                        .or(CONTACT_ENTRY.TITLE.containsIgnoreCase(needle))
+                        .or(CONTACT_ENTRY.ORGANIZATION.containsIgnoreCase(needle))
+                    : DSL.noCondition());
+    // UNION 결과에는 정렬식을 바로 붙일 수 없어 파생 테이블 바깥에서 정렬한다.
+    var rows = members.unionAll(externals).asTable("group_member_row");
+    var type = rows.field(USER_GROUP_MEMBER.TARGET_TYPE);
+    var id = rows.field("id", Long.class);
+    var name = rows.field("name", String.class);
+    var leader = rows.field("leader", Boolean.class);
+    return dsl.selectFrom(rows)
+        // 리더가 먼저(WP-1327 — 조직을 열면 리더가 맨 위에 보이게), 그 안에서는 이름 오름차순.
+        .orderBy(leader.desc(), NameOrder.key(name).asc(), type.eq("MEMBER").desc(), id.asc())
+        .fetch(
             r ->
-                all.add(
-                    new GroupMemberRow(
-                        r.get(USER_GROUP_MEMBER.GROUP_ID),
-                        new UserGroupMemberSummary(
-                            "MEMBER",
-                            r.get(USER.ID),
-                            r.get(USER.NAME),
-                            r.get(USER.EMAIL),
-                            r.get(USER.TITLE),
-                            null,
-                            r.get(USER.USERNAME),
-                            r.get(USER_GROUP_MEMBER.IS_LEADER)))));
-    dsl.select(
-            USER_GROUP_MEMBER.GROUP_ID,
-            CONTACT_ENTRY.ID,
-            CONTACT_ENTRY.NAME,
-            CONTACT_ENTRY.EMAIL,
-            CONTACT_ENTRY.TITLE,
-            CONTACT_ENTRY.ORGANIZATION)
-        .from(USER_GROUP_MEMBER)
-        .join(CONTACT_ENTRY)
-        .on(CONTACT_ENTRY.ID.eq(USER_GROUP_MEMBER.TARGET_ID))
-        .where(USER_GROUP_MEMBER.GROUP_ID.in(groupIds))
-        .and(USER_GROUP_MEMBER.TARGET_TYPE.eq("EXTERNAL"))
-        .and(externalReadableBy(callerId, admin))
-        .and(
-            filter
-                ? CONTACT_ENTRY
-                    .NAME
-                    .containsIgnoreCase(needle)
-                    .or(CONTACT_ENTRY.EMAIL.containsIgnoreCase(needle))
-                    .or(CONTACT_ENTRY.TITLE.containsIgnoreCase(needle))
-                    .or(CONTACT_ENTRY.ORGANIZATION.containsIgnoreCase(needle))
-                : DSL.noCondition())
-        .fetch()
-        .forEach(
-            r ->
-                all.add(
-                    new GroupMemberRow(
-                        r.get(USER_GROUP_MEMBER.GROUP_ID),
-                        new UserGroupMemberSummary(
-                            "EXTERNAL",
-                            r.get(CONTACT_ENTRY.ID),
-                            r.get(CONTACT_ENTRY.NAME),
-                            r.get(CONTACT_ENTRY.EMAIL),
-                            r.get(CONTACT_ENTRY.TITLE),
-                            r.get(CONTACT_ENTRY.ORGANIZATION),
-                            null,
-                            false))));
-    // 리더가 먼저(WP-1327 — 조직을 열면 리더가 맨 위에 보이게), 그 안에서는 이름 오름차순.
-    all.sort(
-        Comparator.comparing((GroupMemberRow r) -> !r.member().leader())
-            .thenComparing(r -> r.member().name(), String.CASE_INSENSITIVE_ORDER));
-    return all;
+                new GroupMemberRow(
+                    r.get(rows.field(USER_GROUP_MEMBER.GROUP_ID)),
+                    new UserGroupMemberSummary(
+                        r.get(type),
+                        r.get(id),
+                        r.get(name),
+                        r.get(rows.field("email", String.class)),
+                        r.get(rows.field("title", String.class)),
+                        r.get(rows.field("organization", String.class)),
+                        r.get(rows.field("username", String.class)),
+                        r.get(leader))));
   }
 
   /**

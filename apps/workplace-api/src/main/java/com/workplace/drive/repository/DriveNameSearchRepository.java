@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.FILE_EXTRACTION;
 
+import com.workplace.global.util.NameOrder;
 import java.util.List;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -152,7 +153,7 @@ public class DriveNameSearchRepository {
     return dsl.select(
             KIND, ID, SPACE_ID, SPACE_NAME, FOLDER_ID, NAME, MIME, SNIP, SNIP_HEAD, SNIP_TAIL)
         .from(folders.unionAll(files).unionAll(bodies).asTable("hits"))
-        .orderBy(KIND.asc(), NAME.asc(), ID.asc())
+        .orderBy(KIND.asc(), NameOrder.key(NAME).asc(), ID.asc())
         .limit(limit)
         .offset(offset)
         .fetch(

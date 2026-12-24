@@ -8,6 +8,7 @@ import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.max;
 
 import com.workplace.global.exception.UniqueViolations;
+import com.workplace.global.util.NameOrder;
 import com.workplace.issue.dto.IssueTemplateCreator;
 import com.workplace.issue.dto.IssueTemplateRow;
 import com.workplace.issue.exception.IssueTemplateDefaultConflictException;
@@ -225,7 +226,7 @@ public class IssueTemplateRepository {
         .join(LABEL)
         .on(LABEL.ID.eq(ISSUE_TEMPLATE_LABEL.LABEL_ID))
         .where(ISSUE_TEMPLATE_LABEL.TEMPLATE_ID.in(templateIds))
-        .orderBy(LABEL.NAME.asc(), LABEL.ID.asc())
+        .orderBy(NameOrder.key(LABEL.NAME).asc(), LABEL.ID.asc())
         .fetch()
         .forEach(
             r ->

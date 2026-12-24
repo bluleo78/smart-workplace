@@ -13,6 +13,7 @@ import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import com.workplace.view.dto.SaveViewRequest;
 import com.workplace.view.dto.SavedViewResponse;
 import com.workplace.view.exception.SavedViewAccessDeniedException;
@@ -233,5 +234,18 @@ class SavedViewServiceTest extends IntegrationTestBase {
 
     assertThatThrownBy(() -> service.togglePin(otherMemberId, projectKey, viewId, true))
         .isInstanceOf(SavedViewNotFoundException.class);
+  }
+
+  /** WP-3449: 저장된 보기는 한글 먼저인 이름순이다. 이름은 대소문자만 달라도 겹쳐 Bob 은 뺀다. */
+  @Test
+  void list_orders_korean_first() {
+    Long owner = createUser("vo-order");
+    ProjectResponse p = newProject(owner, "VN");
+    NameOrderSamples.INPUT_CASE_UNIQUE.forEach(
+        n -> service.create(owner, p.key(), req(n, "q=x", "PRIVATE")));
+
+    assertThat(service.list(owner, p.key()))
+        .extracting(SavedViewResponse::name)
+        .containsExactlyElementsOf(NameOrderSamples.SORTED_CASE_UNIQUE);
   }
 }

@@ -17,6 +17,7 @@ import com.workplace.global.org.Departments;
 import com.workplace.global.share.WikiShareTargets;
 import com.workplace.global.share.WikiSpaceMembership;
 import com.workplace.global.tenant.WorkspaceActive;
+import com.workplace.global.util.NameOrder;
 import com.workplace.wiki.dto.WikiMentionRef;
 import com.workplace.wiki.dto.WikiPageKind;
 import com.workplace.wiki.dto.WikiPageShareStateResponse.AccessRequest;
@@ -386,7 +387,7 @@ public class WikiShareRepository {
         .leftJoin(MEMBERSHIP)
         .on(WorkspaceActive.join(WIKI_PAGE_SHARE_MEMBER.TENANT_ID))
         .where(WIKI_PAGE_SHARE_MEMBER.SHARE_ID.eq(shareId))
-        .orderBy(USER.NAME.asc(), WIKI_PAGE_SHARE_MEMBER.USER_ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), WIKI_PAGE_SHARE_MEMBER.USER_ID.asc())
         .fetch(r -> new WikiShareTargetPerson(r.value1(), r.value2(), r.value3()));
   }
 
@@ -399,7 +400,7 @@ public class WikiShareRepository {
         .join(USER)
         .on(USER.ID.eq(WIKI_PAGE_SHARE_MEMBER.USER_ID))
         .where(WIKI_PAGE_SHARE_MEMBER.SHARE_ID.eq(shareId))
-        .orderBy(USER.NAME.asc(), WIKI_PAGE_SHARE_MEMBER.USER_ID.asc())
+        .orderBy(NameOrder.key(USER.NAME).asc(), WIKI_PAGE_SHARE_MEMBER.USER_ID.asc())
         .fetch(WIKI_PAGE_SHARE_MEMBER.USER_ID);
   }
 
@@ -460,7 +461,7 @@ public class WikiShareRepository {
         .leftJoin(counts)
         .on(countRoot.eq(USER_GROUP.ID))
         .where(WIKI_PAGE_SHARE_GROUP.SHARE_ID.eq(shareId))
-        .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(r -> new WikiShareGroup(r.value1(), r.value2(), r.value3()));
   }
 
@@ -471,7 +472,7 @@ public class WikiShareRepository {
         .join(USER_GROUP)
         .on(USER_GROUP.ID.eq(WIKI_PAGE_SHARE_GROUP.GROUP_ID))
         .where(WIKI_PAGE_SHARE_GROUP.SHARE_ID.eq(shareId))
-        .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(WIKI_PAGE_SHARE_GROUP.GROUP_ID);
   }
 
@@ -661,9 +662,9 @@ public class WikiShareRepository {
             JOIN wiki_page_share_exclusion e ON e.page_id = p.id
             WHERE NOT EXISTS (SELECT 1 FROM wiki_page_share s2 WHERE s2.page_id = p.id
                               AND (s2.expires_at IS NULL OR s2.expires_at > now()))
-            ORDER BY p.title, p.id
+            ORDER BY p.title %s, p.id
             """
-                .formatted(stopsInheritance("p.id")),
+                .formatted(stopsInheritance("p.id"), NameOrder.COLLATE_SQL),
             rootPageId)
         .map(r -> new ExcludedPage(r.get(0, Long.class), r.get(1, String.class)));
   }

@@ -352,7 +352,26 @@ class IssueRecurrenceTeamTest extends IntegrationTestBase {
     assertThat(e.actor().id()).isEqualTo(alice);
   }
 
+  /** WP-3449: 후보는 내 개인 비서가 먼저, 나머지는 한글 먼저 이름순. */
+  @Test
+  void 후보_목록은_개인비서_다음에_한글_먼저_이름순이다() throws Exception {
+    long ha = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, alice));
+    long kang = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, alice));
+    projectMemberRepository.insert(projectId, ha, "MEMBER");
+    projectMemberRepository.insert(projectId, kang, "MEMBER");
+    rename(aliceAi, "Zzz 비서");
+    rename(teamAi, "Zed");
+    rename(ha, "하준");
+    rename(kang, "강민서");
+
+    assertThat(agentIds(alice)).containsExactly(aliceAi, kang, ha, teamAi);
+  }
+
   // ───────────────────────────── 도우미 ─────────────────────────────
+
+  private void rename(long userId, String name) {
+    dsl.update(USER).set(USER.NAME, name).where(USER.ID.eq(userId)).execute();
+  }
 
   private String testRunId() {
     return dsl.select(ISSUE_RECURRENCE.TEST_RUN_ID)

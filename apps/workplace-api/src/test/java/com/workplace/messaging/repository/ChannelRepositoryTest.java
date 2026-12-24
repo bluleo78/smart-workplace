@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.messaging.dto.ChannelResponse;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -122,5 +123,23 @@ class ChannelRepositoryTest extends IntegrationTestBase {
 
     channelRepo.hardDelete(ch);
     assertThat(channelRepo.exists(ch)).isFalse();
+  }
+
+  /** WP-3449: 내 채널과 채널 탐색은 한글 먼저인 이름순이다. 공개 채널 이름은 대소문자만 달라도 겹쳐 Bob 은 뺀다. */
+  @Test
+  void channelLists_orderedKoreanFirst() {
+    long u = seedUser();
+    for (String name : NameOrderSamples.INPUT_CASE_UNIQUE) {
+      memberRepo.add(channelRepo.insert(name, "PUBLIC", u), u, "OWNER");
+    }
+    List<String> expected = NameOrderSamples.SORTED_CASE_UNIQUE;
+
+    assertThat(channelRepo.findMyChannels(u))
+        .extracting(ChannelResponse::name)
+        .containsExactlyElementsOf(expected);
+    assertThat(channelRepo.searchDiscoverable(u, ""))
+        .filteredOn(ChannelResponse::member)
+        .extracting(ChannelResponse::name)
+        .containsExactlyElementsOf(expected);
   }
 }

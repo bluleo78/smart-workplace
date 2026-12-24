@@ -14,6 +14,7 @@ import static com.workplace.jooq.Tables.BOARD;
 import static com.workplace.jooq.Tables.BOARD_ADMIN;
 import static com.workplace.jooq.Tables.BOARD_MEMBER;
 import static com.workplace.jooq.Tables.BOARD_MEMBER_GROUP;
+import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -509,6 +510,29 @@ class BoardApiTest extends IntegrationTestBase {
     Map<String, Object> wrong = request("잘못", "COMPANY");
     wrong.put("listLayout", "GRID");
     create(creator, wrong).andExpect(status().isBadRequest());
+  }
+
+  /** WP-3449: 관리자와 지정 구성원은 한글 먼저 이름순. */
+  @Test
+  void detail_admins_and_members_are_korean_first() throws Exception {
+    long creator = manager(baseDsl);
+    List<Long> people = new ArrayList<>();
+    for (String name : List.of("Zed", "하준", "강민서")) {
+      long id = human(baseDsl);
+      baseDsl.update(USER).set(USER.NAME, name).where(USER.ID.eq(id)).execute();
+      people.add(id);
+    }
+    Map<String, Object> request = request("표본", "MEMBERS");
+    request.put("adminUserIds", people);
+    request.put("memberUserIds", people);
+
+    JsonNode created = body(create(creator, request), 201);
+
+    for (String field : List.of("admins", "members")) {
+      List<String> names = new ArrayList<>();
+      created.get(field).forEach(p -> names.add(p.get("name").asString()));
+      assertThat(names).containsExactly("강민서", "하준", "Zed");
+    }
   }
 
   /* ───────── 요청 ───────── */

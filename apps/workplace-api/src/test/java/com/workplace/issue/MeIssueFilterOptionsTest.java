@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.issue.MeIssuesTestFixtures.ProjectRef;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -142,5 +143,19 @@ class MeIssueFilterOptionsTest extends IntegrationTestBase {
     fx.project(me, "B");
     List<String> names = names(options(me, "").get("types"), "name");
     assertThat(names).doesNotHaveDuplicates().isNotEmpty();
+  }
+
+  /** WP-3449: 상태 선택지는 프로젝트를 합친 뒤에도 한글 먼저인 이름순이다. */
+  @Test
+  void statuses_ordered_korean_first() throws Exception {
+    long me = fx.loginUser("fo");
+    ProjectRef a = fx.project(me, "A");
+    // 기본 상태가 섞이지 않게, 넣은 표본 이름만 골라 차례를 본다. 상태 이름은 대소문자만 달라도 겹쳐 Bob 은 뺀다.
+    List<String> samples = NameOrderSamples.SORTED_CASE_UNIQUE;
+    NameOrderSamples.INPUT_CASE_UNIQUE.forEach(n -> status(a, n));
+
+    assertThat(names(options(me, "").get("statuses"), "name"))
+        .filteredOn(samples::contains)
+        .containsExactlyElementsOf(samples);
   }
 }

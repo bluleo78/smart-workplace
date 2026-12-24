@@ -98,12 +98,13 @@ public class CompanyHolidayService {
   }
 
   /**
-   * 양끝을 포함한 기간의 회사 휴무일을 날짜별 이름 목록으로 돌려준다(날짜 순). 일회 행은 기간 안 날짜만, 매년 행은 기간에 걸친 각 해의 같은 월·일로 펼친다 —
-   * 12/20~다음 해 12/19 처럼 해를 넘는 기간이면 두 해 모두 나온다. 2/29 는 윤년에만 나온다.
+   * 양끝을 포함한 기간의 회사 휴무일을 날짜별 이름 목록으로 돌려준다(날짜 순, 같은 날은 이름순). 일회 행은 기간 안 날짜만, 매년 행은 기간에 걸친 각 해의 같은
+   * 월·일로 펼친다 — 12/20~다음 해 12/19 처럼 해를 넘는 기간이면 두 해 모두 나온다. 2/29 는 윤년에만 나온다.
    */
   public Map<LocalDate, List<String>> between(LocalDate from, LocalDate to) {
     Map<LocalDate, List<String>> days = new TreeMap<>();
-    for (CompanyHoliday h : repository.findAll()) {
+    // 이름순으로 읽은 차례대로 담는다 — 매년 행과 일회 행이 섞여도 같은 날 이름이 이름순이 된다.
+    for (CompanyHoliday h : repository.findAllByName()) {
       for (LocalDate d : candidateDates(h, from, to)) {
         if (!d.isBefore(from) && !d.isAfter(to)) {
           days.computeIfAbsent(d, x -> new ArrayList<>()).add(h.name());
@@ -122,13 +123,11 @@ public class CompanyHolidayService {
   public List<CompanyHolidayDayResponse> listForMembers(LocalDate from, LocalDate to) {
     HolidayService.requireValidRange(from, to);
     List<CompanyHolidayDayResponse> result = new ArrayList<>();
-    // between 이 TreeMap 이라 날짜순이다. 같은 날 이름만 따로 정렬한다.
+    // between 이 이미 날짜순·이름순이다 — 자바로 다시 세우면 영문이 한글보다 앞선다.
     between(from, to)
         .forEach(
             (date, names) ->
-                names.stream()
-                    .sorted()
-                    .forEach(n -> result.add(new CompanyHolidayDayResponse(date, n))));
+                names.forEach(n -> result.add(new CompanyHolidayDayResponse(date, n))));
     return result;
   }
 

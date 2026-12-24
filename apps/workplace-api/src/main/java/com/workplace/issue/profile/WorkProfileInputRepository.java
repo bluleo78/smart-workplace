@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_COMPONENT;
 
+import com.workplace.global.util.NameOrder;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
@@ -101,7 +102,7 @@ public class WorkProfileInputRepository {
         .join(PROJECT_COMPONENT)
         .on(PROJECT_COMPONENT.ID.eq(ISSUE_COMPONENT.COMPONENT_ID))
         .where(ISSUE_COMPONENT.ISSUE_ID.in(ids))
-        .orderBy(PROJECT_COMPONENT.NAME.asc())
+        .orderBy(NameOrder.key(PROJECT_COMPONENT.NAME).asc(), PROJECT_COMPONENT.ID.asc())
         .fetch()
         .stream()
         .collect(

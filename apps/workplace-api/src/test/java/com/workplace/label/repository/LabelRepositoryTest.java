@@ -10,6 +10,7 @@ import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.ProjectResponse;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.NameOrderSamples;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -71,5 +72,18 @@ class LabelRepositoryTest extends IntegrationTestBase {
 
     var rows = labelRepository.findByIds(List.of(a.id(), b.id()));
     assertThat(rows).hasSize(2);
+  }
+
+  /** WP-3449: 라벨 목록은 한글 먼저인 이름순이다. 라벨 이름은 대소문자만 달라도 겹쳐 Bob 은 뺀다. */
+  @Test
+  void find_by_project_orders_korean_first() {
+    Long owner = createUser("lc");
+    ProjectResponse p =
+        projectService.create(owner, new CreateProjectRequest(uniqueKey("PD"), "Proj D", "x"));
+    NameOrderSamples.INPUT_CASE_UNIQUE.forEach(n -> labelRepository.insert(p.id(), n, "RED", null));
+
+    assertThat(labelRepository.findByProject(p.id()))
+        .extracting(r -> r.name())
+        .containsExactlyElementsOf(NameOrderSamples.SORTED_CASE_UNIQUE);
   }
 }

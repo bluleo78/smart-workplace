@@ -9,6 +9,7 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import com.workplace.global.org.Departments;
 import com.workplace.global.org.Departments.MemberStatus;
 import com.workplace.global.org.Departments.SubtreeMembers;
+import com.workplace.global.util.NameOrder;
 import com.workplace.messaging.dto.ChannelMemberGroupResponse;
 import java.time.Instant;
 import java.util.Collection;
@@ -65,7 +66,7 @@ public class ChannelMemberGroupRepository {
         .leftJoin(counts)
         .on(countRoot.eq(USER_GROUP.ID))
         .where(CHANNEL_MEMBER_GROUP.CHANNEL_ID.eq(channelId))
-        .orderBy(USER_GROUP.NAME.asc(), USER_GROUP.ID.asc())
+        .orderBy(NameOrder.key(USER_GROUP.NAME).asc(), USER_GROUP.ID.asc())
         .fetch(
             r ->
                 new ChannelMemberGroupResponse(
