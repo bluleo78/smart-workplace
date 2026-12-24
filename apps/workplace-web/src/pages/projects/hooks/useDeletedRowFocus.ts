@@ -1,7 +1,8 @@
 // 이슈를 지우거나 상태를 바꿔 그 행이 목록에서 빠지면 이웃 행으로 초점을 옮긴다(WP-3378, WCAG 2.4.3).
 // 왜: 확인 창이 먼저 닫히며 초점이 그 행의 ⋯ 로 돌아오고(WP-3302), 행은 DELETE 와 재조회 뒤에야 빠져 초점이 다시 body 로 떨어진다.
 // 창이 닫히기 전에 행이 먼저 빠지는 경우도 있어, 어느 순서든 「지운 행이 없고 초점을 잃었을 때」 옮긴다.
-// 상태 변경도 같다 — 완료로 바꾼 이슈는 숨김 설정에 따라 재조회에서 빠진다. 행이 남으면 아무것도 하지 않는다. 아래의 「지운 행」은 이렇게 빠진 행도 뜻한다.
+// 상태 변경도 같다 — 완료로 바꾼 이슈는 숨김 설정에 따라 재조회에서 빠진다. 아래의 「지운 행」은 이렇게 빠진 행도 뜻한다.
+// 행이 남으면 이웃으로 옮기지 않는다. 다만 다른 묶음에 새로 그려져(낙관적 패치 없는 일괄 변경) 초점을 잃었으면 그 행으로 되돌린다(WP-3467).
 import { useCallback, useEffect, useRef } from 'react';
 
 import { focusCandidates, MENU_ORIGIN_ATTR, tryFocus } from '@/components/overlay/useMenuFocusReturn';
@@ -21,6 +22,9 @@ interface RowRef {
 interface Session {
   /** 지운 행(메뉴를 연 행)의 이슈 키 */
   key: string;
+  /** 그 행의 지금 묶음과 요소 — 요소가 DOM 에서 끊기면 행이 새로 그려진 것이다(WP-3467) */
+  groupKey: string | null;
+  element: Element | null;
   /** 초점을 옮길 후보 — 우선순위대로 */
   candidates: RowRef[];
   /** 확정한 순간 목록에서의 자리 — 후보가 모두 없을 때 가장 가까운 행을 고른다 */
@@ -68,8 +72,10 @@ function candidatesAround(
 
 /**
  * @param root 목록 영역 — 결과가 비어 빈 상태를 그린 때는 그 요소.
- * @returns 삭제를 확정하거나 상태를 바꾸기 직전에 부르는 함수 — 메뉴를 연 요소와 함께 지우는(바꾸는) 이슈 키들을 준다.
- *   요청이 실패해도 따로 알리지 않는다. 행이 남으면 옮기지 않고 사용자가 다른 곳으로 가면 끝나며, 이미 지워진 이슈(404)면
+ * @returns 삭제를 확정하거나 그 밖의 변경(상태 등)을 하기 직전에 부르는 함수 — 메뉴를 연 요소와 「후보에서 뺄 키」를 준다.
+ *   연 행의 키는 늘 빠지므로 삭제는 대상 전체, 그 밖의 변경은 `[]` 이면 된다.
+ *   같은 행에 다시 불렀는데 그 행이 이미 목록에 없으면 먼저 적은 후보를 그대로 쓴다.
+ *   요청이 실패해도 따로 알리지 않는다. 행이 남으면 이웃으로 옮기지 않고 사용자가 다른 곳으로 가면 끝나며, 이미 지워진 이슈(404)면
  *   실패해도 재조회에서 행이 빠져 똑같이 초점을 잃기 때문이다.
  */
 export function useDeletedRowFocus(root: HTMLElement | null): (origin: HTMLElement, deletedKeys: readonly string[]) => void {
@@ -89,10 +95,23 @@ export function useDeletedRowFocus(root: HTMLElement | null): (origin: HTMLEleme
     const session = sessionRef.current;
     const list = rootRef.current;
     // 목록 영역이 바뀌는 중(표 → 빈 상태)이면 새 영역이 올 때 다시 본다.
-    // 초점이 살아 있거나(확인 창·그 행) 지운 행이 아직 있으면 더 기다린다. 화면이 바뀔 때마다 도므로 싼 초점 판정을 먼저 한다.
+    // 초점이 살아 있으면(확인 창·그 행) 더 기다린다. 화면이 바뀔 때마다 도므로 싼 초점 판정을 먼저 한다.
     if (!session || !list?.isConnected || !focusLostOrDetached()) return;
+    // 적어 둔 행 요소가 그대로 목록에 있으면 할 일이 없다 — 행을 훑기 전에 끝낸다(화면이 바뀔 때마다 도는 곳).
+    if (list.contains(session.element)) return;
     const rows = rowsOf(list);
-    if (rows.some((r) => keyOf(r) === session.key)) return;
+    const own = findRow(rows, session);
+    if (own) {
+      // 행은 남았는데 적어 둔 요소가 끊겼다 — 새로 그려진 행으로 되돌리고, 뒤이어 빠질 수 있어 계속 지켜본다.
+      session.phase = 'moving';
+      // 화면은 굴리지 않는다 — 다른 묶음으로 옮겨 간 행을 따라가면 보던 자리를 잃는다(메뉴의 초점 복귀도 스크롤 없이 돌려준다).
+      if (moveTo(own, false)) {
+        session.element = own;
+        session.groupKey = groupKeyOf(own);
+      }
+      session.phase = 'waiting';
+      return;
+    }
     session.phase = 'moving';
     const moved = session.candidates.some((candidate) => moveTo(findRow(rows, candidate), !session.scrolled));
     // 창 렌더링으로 후보가 그려지지 않았거나 모두 지운 때 — 목록 전체로 떨어지기 전에 지운 자리에 온 행을 쓴다.
@@ -104,15 +123,22 @@ export function useDeletedRowFocus(root: HTMLElement | null): (origin: HTMLEleme
 
   const begin = useCallback(
     (origin: HTMLElement, deletedKeys: readonly string[]) => {
-      stop();
       const originRow = origin.closest(`[${MENU_ORIGIN_ATTR}]`);
-      if (!originRow) return;
-      const key = keyOf(originRow);
-      const deleted = new Set([key, ...deletedKeys]);
       const list = rootRef.current;
+      if (!originRow) return stop();
+      const ref: RowRef = { key: keyOf(originRow), groupKey: groupKeyOf(originRow) };
+      // 지금 목록에 있는 행을 적는다 — 메뉴를 연 요소가 이미 끊겼을 수 있다(메뉴를 연 사이 행이 새로 그려짐).
+      const live = list ? findRow(rowsOf(list), ref) : undefined;
+      // 빠진 행에 대한 두 번째 확정(메뉴를 연 채 두 번 바꿈, WP-3467) — 지금은 이웃을 다시 적을 수 없으니 먼저 적은 것을 둔다.
+      if (!live && sessionRef.current?.key === ref.key) return;
+      stop();
+      const { key } = ref;
+      const deleted = new Set([key, ...deletedKeys]);
       const session: Session = {
         key,
-        ...(list ? candidatesAround(list, { key, groupKey: groupKeyOf(originRow) }, deleted) : { candidates: [], at: 0 }),
+        groupKey: live ? groupKeyOf(live) : ref.groupKey,
+        element: live ?? null,
+        ...(list ? candidatesAround(list, ref, deleted) : { candidates: [], at: 0 }),
         phase: 'waiting',
         scrolled: false,
       };
@@ -130,6 +156,8 @@ export function useDeletedRowFocus(root: HTMLElement | null): (origin: HTMLEleme
         if (session.phase === 'moved') return stop();
         const target = e.target;
         if (!(target instanceof Element)) return;
+        // 열린 메뉴(modal) 바깥을 눌러 닫으면 body 의 pointer-events 가 꺼져 있어 대상이 html 이다 — 다른 곳으로 간 것이 아니라 메뉴를 닫은 것이다(WP-3467).
+        if (e.type === 'pointerdown' && target === document.documentElement) return;
         if (e instanceof KeyboardEvent) {
           // 열린 메뉴·확인 창 안의 화살표·Space 는 화면을 굴리지 않는다.
           if (SCROLL_KEYS.has(e.key) && !inOverlayFromList(target, rootRef.current)) session.scrolled = true;

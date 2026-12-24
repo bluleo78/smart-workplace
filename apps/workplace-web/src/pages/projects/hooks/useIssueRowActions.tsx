@@ -116,7 +116,7 @@ export function useIssueRowActions({
   // 메뉴 항목은 확인 창이 열리며 사라져 대화상자의 기본 복원이 초점을 body 로 떨어뜨린다. 모바일 시트에서 연 창은 비워 기본 복원을 쓴다.
   const [deleteOrigin, setDeleteOrigin] = useState<HTMLElement | null>(null);
   const deleteFocusReturn = useMenuFocusReturn(pendingDelete != null, deleteOrigin);
-  // 창·메뉴가 닫힌 뒤 행이 빠지며(삭제, 완료로 바꾼 이슈 숨김) 초점이 다시 사라지는 것은 따로 이어 준다(WP-3378).
+  // 창·메뉴가 닫힌 뒤 행이 빠지며(삭제, 완료로 바꾼 이슈 숨김, 바꾼 이슈가 필터에서 벗어남) 초점이 다시 사라지는 것은 따로 이어 준다(WP-3378).
   const watchDeletedRow = useDeletedRowFocus(listRoot);
   const isMobile = useIsMobile();
   const { user } = useAuth();
@@ -190,18 +190,24 @@ export function useIssueRowActions({
   const watchRows = (origin: HTMLElement | null | undefined, opened: IssueResponse, targets: number[]) => {
     if (origin) watchDeletedRow(origin, targets.map((n) => formatIssueKey(opened.projectKey ?? projectKey, n)));
   };
+  // 데스크톱 메뉴의 변경(상태·우선순위·담당자·에픽, WP-3467) — 바꾼 행이 필터에서 벗어나 빠질 수 있어 요청·낙관적 패치 전에 이웃을 적는다
+  // (패치가 행을 다른 묶음으로 옮긴 뒤면 이웃이 달라진다). 빠질지는 가리지 않는다 — 행이 남으면 훅이 이웃으로 옮기지 않고, 묶음을 옮겨 새로 그려진 때만 그 행으로 초점을 되돌린다. 모바일 시트는 연 요소가 없다.
+  // 삭제와 달리 함께 고른 행은 후보에서 빼지 않는다([]) — 변경 뒤에도 남는 행은 그대로 이웃 자리다.
+  const watchMenuRow = () => {
+    if (issue && state?.kind === 'menu') watchRows(state.target.origin, issue, []);
+  };
   // 고른 상태의 id·이름·범주를 함께 넘긴다 — 서버엔 statusId 만 가고, 낙관적 패치는 이름까지 바로 바꾼다(WP-808).
   const changeStatus = (s: ProjectStatus) => {
-    // 바꾼 행이 목록에서 빠질 수 있어 요청 전에 이웃을 적어 둔다 — 낙관적 패치가 행을 다른 묶음으로 옮긴 뒤면 이웃이 달라진다.
-    // 빠질지는 여기서 가리지 않는다(숨김 설정 말고 상태 필터로도 빠진다) — 행이 남으면 훅이 아무것도 하지 않는다. 모바일 시트는 연 요소가 없다.
     if (!issue || (!bulk && s.id === issue.statusId)) return;
-    if (state?.kind === 'menu') watchRows(state.target.origin, issue, numbers);
+    watchMenuRow();
     if (bulk) bulkStatus.mutate({ numbers, status: s.category, statusId: s.id }, afterBulk(numbers));
     else updateStatus.mutate({ number: issue.number, to: s });
   };
   const changePriority = (p: IssuePriority) => {
+    if (!issue || (!bulk && p === issue.priority)) return;
+    watchMenuRow();
     if (bulk) bulkPriority.mutate({ numbers, priority: p }, afterBulk(numbers));
-    else if (issue && p !== issue.priority) updatePriority.mutate({ number: issue.number, priority: p });
+    else updatePriority.mutate({ number: issue.number, priority: p });
   };
   // 메뉴 담당자 집합을 바꾸고 요청한다. 함수형 갱신 — 모바일 시트가 먼저 닫혔으면(null) 다시 열지 않는다.
   // 실패하면 같은 이슈의 메뉴가 아직 열려 있을 때만 ✓ 를 이전 집합으로 되돌린다(캐시는 mutation 이 복원).
@@ -214,6 +220,7 @@ export function useIssueRowActions({
     if (isEmptyDiff(diff)) return;
     const { add, remove } = diff;
     const sameIssue = (s: Open) => s != null && (s.kind === 'menu' ? s.target.issue.number : s.issue.number) === number;
+    watchMenuRow();
     setState((s) => (sameIssue(s) ? { ...s!, assigneeIds: nextIds } : s));
     const addUsers = add.map((id) => known.get(id)).filter((u): u is UserSummary => u != null);
     // 서버엔 메뉴를 연 시점(prevIds) 대비 바꾼 것만 보낸다(WP-2642) — 그사이 다른 세션이 넣은 담당을 지우지 않는다.
@@ -226,7 +233,10 @@ export function useIssueRowActions({
   const toggleAssignee = (m: MemberResponse) => {
     if (state) replaceAssignees(toggleAssigneeIds(state.assigneeIds, m.userId));
   };
-  const assignBulk = (userIds: number[]) => bulkAssign.mutate({ numbers, userIds }, afterBulk(numbers));
+  const assignBulk = (userIds: number[]) => {
+    watchMenuRow();
+    bulkAssign.mutate({ numbers, userIds }, afterBulk(numbers));
+  };
   // AI 위임 = AGENT 담당자 추가(기존 담당자 유지) — 위임 배지·AI 처리 흐름은 담당자 기준으로 동작한다.
   const delegate = (a: MemberResponse) => {
     if (state) replaceAssignees([...state.assigneeIds.filter((id) => id !== a.userId), a.userId], `${a.name}에게 맡겼습니다`);
@@ -236,7 +246,10 @@ export function useIssueRowActions({
     // 유형 색은 에픽 색으로(WP-1017) — 낙관적 반영 동안의 부모 칩도 서버 응답과 같은 색이 되게.
     const to = target && target.type ? { number: target.number, title: target.title, type: epicTypeSummary(target)! } : null;
     // 프로젝트까지 비교 — 다른 프로젝트 에픽(CLA-5) 부모에서 이 프로젝트 에픽 #5 로 옮기는 것도 변경이다(WP-1039).
-    if (!isSameParent(issue.parent, to, issue.projectKey)) moveEpic.mutate({ issue, to });
+    if (!isSameParent(issue.parent, to, issue.projectKey)) {
+      watchMenuRow();
+      moveEpic.mutate({ issue, to });
+    }
   };
   // 링크는 공용 빌더(appUrl, WP-1234) — linkFor 가 절대 주소를 주면 그대로 쓴다.
   const linkOf = (i: IssueResponse) => appUrl(linkFor?.(i) ?? issuePath(projectKey, i.number));
