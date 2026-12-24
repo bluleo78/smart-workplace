@@ -25,41 +25,67 @@ export interface IssueBodyDraftEntry {
   baseBody?: string;
 }
 
+/** 저장된 값 하나를 초안으로 — 글(text)이 없으면 null. 모르는 타입의 기준 값은 버린다. */
+function toEntry(value: unknown): IssueBodyDraftEntry | null {
+  const parsed = value as { text?: unknown; baseVersion?: unknown; baseBody?: unknown } | null;
+  if (typeof parsed?.text !== 'string') return null;
+  const entry: IssueBodyDraftEntry = { text: parsed.text };
+  if (typeof parsed.baseVersion === 'number') entry.baseVersion = parsed.baseVersion;
+  if (typeof parsed.baseBody === 'string') entry.baseBody = parsed.baseBody;
+  return entry;
+}
+
 /**
- * 초안 entry 읽기(WP-2095). 기준 version 이 있는 초안은 JSON({"v":1,"text","baseVersion"}), 없거나 예전 초안은 평문이다.
+ * 초안 목록 읽기 — 저장한 순서대로, 없으면 빈 목록.
+ * 형식: 기준 version 이 있는 초안은 JSON({"v":1,"text","baseVersion"}), 없거나 예전 초안은 평문이다(WP-2095).
  * 왜 기준 version: 되살릴 때 그 사이 본문이 바뀌었는지(=덮어쓰면 남의 글을 잃는지) 판정하는 데 쓴다.
+ * 글이 둘 이상이면 첫 글은 그 자리에 두고 나머지를 more 배열에 둔다(WP-3480) — 옛 화면(다른 탭)도 첫 글을 읽는다.
  */
-export function readIssueBodyDraftEntry(key: string): IssueBodyDraftEntry | null {
+export function readIssueBodyDraftEntries(key: string): IssueBodyDraftEntry[] {
   try {
     const raw = window.localStorage.getItem(key);
-    if (raw == null) return null;
+    if (raw == null) return [];
     if (raw.startsWith('{"v":1,')) {
       try {
-        const parsed = JSON.parse(raw) as { text?: unknown; baseVersion?: unknown; baseBody?: unknown };
-        if (typeof parsed.text === 'string') {
-          const entry: IssueBodyDraftEntry = { text: parsed.text };
-          if (typeof parsed.baseVersion === 'number') entry.baseVersion = parsed.baseVersion;
-          if (typeof parsed.baseBody === 'string') entry.baseBody = parsed.baseBody;
-          return entry;
+        const parsed = JSON.parse(raw) as { more?: unknown };
+        const first = toEntry(parsed);
+        if (first) {
+          // 망가진 more(배열 아님·글 없는 항목)는 그것만 버린다 — 첫 글까지 잃지 않게.
+          const more = Array.isArray(parsed.more) ? parsed.more.map(toEntry).filter((e) => e !== null) : [];
+          return [first, ...more];
         }
       } catch {
         // JSON 이 아니면 평문 초안으로 본다.
       }
     }
-    return { text: raw };
+    return [{ text: raw }];
   } catch {
-    return null;
+    return [];
   }
 }
-/** 초안 글만 읽는다(기준 version 은 버린다). */
+/** 첫 초안 — 없으면 null. */
+export function readIssueBodyDraftEntry(key: string): IssueBodyDraftEntry | null {
+  return readIssueBodyDraftEntries(key)[0] ?? null;
+}
+/** 첫 초안의 글만 읽는다(기준 version 은 버린다). */
 export function readIssueBodyDraft(key: string): string | null {
   return readIssueBodyDraftEntry(key)?.text ?? null;
 }
-/** 초안 쓰기 — 기준 version·본문이 하나라도 있으면 JSON 으로 함께 저장하고, 없으면 예전처럼 평문으로 둔다. */
-export function writeIssueBodyDraft(key: string, value: string, baseVersion?: number, baseBody?: string): void {
+/**
+ * 초안 목록 쓰기 — 빈 목록이면 지운다. 하나면 기준 version·본문이 있을 때만 JSON, 없으면 예전처럼 평문(지금까지와 바이트까지 같다).
+ * 둘 이상이면 첫 글의 JSON 에 more 를 더한다. 저장 공간이 모자라 실패하면 앞서 저장한 것이 남는다.
+ */
+export function writeIssueBodyDraftEntries(key: string, entries: IssueBodyDraftEntry[]): void {
   try {
-    const stored =
-      baseVersion === undefined && baseBody === undefined ? value : JSON.stringify({ v: 1, text: value, baseVersion, baseBody });
+    if (entries.length === 0) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    const [{ text, baseVersion, baseBody }, ...more] = entries;
+    const plain = more.length === 0 && baseVersion === undefined && baseBody === undefined;
+    const stored = plain
+      ? text
+      : JSON.stringify({ v: 1, text, baseVersion, baseBody, more: more.length > 0 ? more : undefined });
     window.localStorage.setItem(key, stored);
   } catch {
     // 무시 — 초안 저장은 보완책일 뿐 필수 기능이 아니다.
