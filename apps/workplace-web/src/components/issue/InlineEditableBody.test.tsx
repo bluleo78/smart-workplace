@@ -4,18 +4,19 @@
 // 저장·취소·초안·업로드 흐름 자체는 이슈 상세 페이지 테스트(issueDetailEdit·issueBodyImages)가 본다.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createRef } from 'react'
 import { toast } from 'sonner'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { appLinksApi } from '@/api/appLinks'
 import { MarkdownMessage } from '@/components/ai/MarkdownMessage'
-import { readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
+import { clearIssueBodyDrafts, readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
 import { ISSUE_BODY_MAX_LENGTH } from '@/lib/validations/issue'
 import { editorOf } from '@/test/kits/richEditor'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { bodySaveBlock } from './bodySaveBlock'
-import { InlineEditableBody } from './InlineEditableBody'
+import { InlineEditableBody, type InlineEditableBodyHandle } from './InlineEditableBody'
 
 // 멤버 조회는 끊는다(멘션 후보 없음). 업로드는 기본으로 끝나지 않게 두어 「업로드 중」 상태를 만든다 — 끝내야 하는 테스트는 upload.next 를 바꾼다.
 vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
@@ -730,5 +731,59 @@ describe('InlineEditableBody 앱 링크 칩', () => {
     expect(screen.getByRole('link', { name: URL_TEXT })).toHaveClass('underline')
     expect(screen.queryByTestId('app-link-chip')).toBeNull()
     expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+// WP-3455 리뷰 후속: 디바운스 600ms 안에 화면이 내려가도(다른 이슈로 이동) 방금 쓴 글이 초안에 남는다.
+describe('InlineEditableBody 내려갈 때 남은 초안 저장', () => {
+  /** 편집에 들어가 글자를 더한다 — 디바운스는 기다리지 않는다. */
+  async function typeMore(props: Partial<Props> = {}) {
+    const view = renderBody(props)
+    await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+    await userEvent.type(screen.getByTestId('issue-body-textarea'), ' 추가')
+    return view
+  }
+
+  it('디바운스 전에 내려가면 쓴 글을 초안에 저장한다', async () => {
+    const { unmount } = await typeMore()
+    expect(storedDraft()).toBeNull()
+    unmount()
+    expect(storedDraft()).toContain('추가')
+  })
+
+  it('취소한 뒤 내려가면 초안이 되살아나지 않는다', async () => {
+    const { unmount } = await typeMore()
+    await userEvent.click(screen.getByTestId('issue-body-cancel'))
+    unmount()
+    expect(storedDraft()).toBeNull()
+  })
+
+  it('「버리고 닫기」(discardDraft) 로 내려가면 초안이 되살아나지 않는다', async () => {
+    const ref = createRef<InlineEditableBodyHandle>()
+    const { unmount } = await typeMore({ ref })
+    act(() => ref.current?.discardDraft())
+    // 바로 내려가지 않아도 걸려 있던 타이머가 되살리지 않는다.
+    await passDraftDebounce()
+    expect(storedDraft()).toBeNull()
+    unmount()
+    expect(storedDraft()).toBeNull()
+  })
+
+  it('로그아웃이 초안을 모두 지운 뒤 내려가면 다시 쓰지 않는다', async () => {
+    const { unmount } = await typeMore()
+    clearIssueBodyDrafts()
+    unmount()
+    expect(storedDraft()).toBeNull()
+  })
+
+  it('업로드 중에 내려가면 이미지가 빠진 원문을 초안에 쓰지 않는다', async () => {
+    const { unmount } = await typeMore()
+    const file = new File(['x'], 'a.png', { type: 'image/png' })
+    fireEvent.paste(screen.getByTestId('issue-body-textarea'), {
+      clipboardData: { files: [file], items: [], types: ['Files'], getData: () => '' },
+    })
+    await waitFor(() => expect(screen.getByTestId('issue-body-save')).toBeDisabled())
+    unmount()
+    expect(storedDraft()).toBeNull()
   })
 })

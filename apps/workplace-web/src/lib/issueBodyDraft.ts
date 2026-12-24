@@ -73,8 +73,17 @@ export function clearIssueBodyDraft(key: string): void {
   }
 }
 
+// 전체 삭제를 한 횟수 — 지우기 전에 예약한 쓰기가 지운 뒤에 초안을 되살리지 않게 가린다(WP-3455).
+let clearGeneration = 0;
+
+/** 쓰기를 예약할 때 읽어 두고, 쓸 때 값이 바뀌었으면 버린다. */
+export function getIssueBodyDraftGeneration(): number {
+  return clearGeneration;
+}
+
 /** 로그아웃 정리 — 이 기기의 본문 초안을 모두 지운다(주인 없는 예전 형식 키 포함). 다른 저장값은 건드리지 않는다. */
 export function clearIssueBodyDrafts(): void {
+  clearGeneration += 1;
   try {
     const keys: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {

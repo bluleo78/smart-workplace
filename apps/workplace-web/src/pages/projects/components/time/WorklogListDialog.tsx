@@ -1,7 +1,6 @@
 // 작업 기록 전체 보기 창(WP-2306) — 이슈의 모든 기록을 최신순으로 보이고, 행마다 서버가 허락한 「고치기」「지우기」만 둔다.
 // 권한은 기록의 canEdit(남긴 사람)·canDelete(남긴 사람·프로젝트 관리자) 서버 판정을 그대로 쓴다(클라이언트에서 다시 따지지 않는다).
 import { useState } from 'react';
-import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
@@ -13,7 +12,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useDeleteWorklog } from '@/hooks/queries/useIssueWorklogs';
-import { handleApiError } from '@/lib/api-error';
 import { formatDateOnlyMonthDay } from '@/lib/formatters';
 import { formatMinutes } from '@/lib/timeTracking';
 import type { IssueWorklog } from '@/types/issueWorklog';
@@ -35,16 +33,8 @@ export function WorklogListDialog({ projectKey, number, open, onOpenChange, work
 
   function confirmDelete() {
     if (!deleting) return;
-    remove.mutate(deleting.id, {
-      onSuccess: () => {
-        toast.success('작업 기록을 지웠습니다');
-        setDeleting(null);
-      },
-      onError: (e) => {
-        handleApiError(e, '작업 기록을 지우지 못했습니다');
-        setDeleting(null);
-      },
-    });
+    // 결과 안내는 훅이 맡는다 — 여기서는 성공·실패와 무관하게 확인창만 닫는다.
+    remove.mutate(deleting.id, { onSettled: () => setDeleting(null) });
   }
 
   return (

@@ -3,10 +3,12 @@
 // 실제 훅 + MSW 로 지킨다(renderScreen). 상세는 실제 페이지처럼 useIssue 로 읽어 절에 넘긴다 — 변경 뒤 무효화가 화면에 닿는지 본다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { toast } from 'sonner'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { useIssue } from '@/hooks/queries/useIssue'
 import { kstDateKey } from '@/lib/formatters'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueDetailResponse, IssueResponse } from '@/types/issue'
 import type { IssueWorklog } from '@/types/issueWorklog'
@@ -527,6 +529,35 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     await waitFor(() => expect(cell('spent')).toHaveTextContent('없음'))
     expect(cell('remaining')).toHaveTextContent('8시간')
     expect(screen.queryByTestId(/^issue-time-recent-/)).not.toBeInTheDocument()
+  })
+})
+
+// WP-3455 리뷰 후속: 지우기 응답 전에 다른 이슈로 옮겨 화면이 내려가도 실패 안내가 나온다.
+describe('작업 기록 지우기 — 화면이 내려간 뒤의 실패', () => {
+  test('응답 전에 내려가도 실패를 알린다', async () => {
+    const onError = vi.spyOn(toast, 'error')
+    onTestFinished(() => onError.mockRestore())
+    const { promise, release: fail } = gate()
+    const api = timeApi({ time: { estimateMinutes: 480, spentMinutes: 120, remainingMinutes: 360 }, logs: [worklog({ id: 5 })] })
+    let requested = false
+    api.handlers.unshift(
+      http.delete(`${BASE}/worklogs/:id`, async () => {
+        requested = true
+        await promise
+        return new HttpResponse(null, { status: 500 })
+      }),
+    )
+    const { user, unmount } = renderTime(api)
+
+    await user.click(await screen.findByRole('button', { name: '전체 보기' }))
+    const list = await screen.findByRole('dialog', { name: '작업 기록 전체' })
+    await user.click(within(list).getByRole('button', { name: /지우기/ }))
+    await user.click(await screen.findByRole('button', { name: '지우기' }))
+    await waitFor(() => expect(requested).toBe(true))
+    unmount()
+    fail()
+
+    await waitFor(() => expect(onError).toHaveBeenCalled())
   })
 })
 

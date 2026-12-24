@@ -25,7 +25,13 @@ import { useAuth } from '@/hooks/useAuth';
 import { useLatest } from '@/hooks/useLatest';
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit';
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning';
-import { clearIssueBodyDraft, issueBodyDraftKey, readIssueBodyDraftEntry, writeIssueBodyDraft } from '@/lib/issueBodyDraft';
+import {
+  clearIssueBodyDraft,
+  getIssueBodyDraftGeneration,
+  issueBodyDraftKey,
+  readIssueBodyDraftEntry,
+  writeIssueBodyDraft,
+} from '@/lib/issueBodyDraft';
 import { isBodyDraftDirty, isSameBody } from '@/lib/issueDraft';
 import { cn } from '@/lib/utils';
 import { ISSUE_BODY_MAX_LENGTH, issueTextOverLimitMessage } from '@/lib/validations/issue';
@@ -200,8 +206,21 @@ export function InlineEditableBody({
     issueNumber,
   );
 
+  // 디바운스를 기다리는 초안 쓰기 — 화면이 내려갈 때 남아 있으면 그 자리에서 쓴다. 쓸 것이 없으면 null.
+  const pendingDraftRef = useRef<(() => void) | null>(null);
+
   // 바깥 동작 — 초안 키를 감싼 화면이 다시 만들지 않게 여기서 지운다.
-  useImperativeHandle(ref, () => ({ discardDraft: () => clearIssueBodyDraft(draftKey) }), [draftKey]);
+  // 남은 쓰기도 함께 버린다 — 「버리고 닫기」로 내려갈 때 방금 지운 초안이 되살아나지 않게.
+  useImperativeHandle(
+    ref,
+    () => ({
+      discardDraft: () => {
+        pendingDraftRef.current = null;
+        clearIssueBodyDraft(draftKey);
+      },
+    }),
+    [draftKey],
+  );
 
   // 편집칸(본문 모드 RichInput) 핸들 — 「이미지」 버튼이 커서 자리에 이미지를 넣는다(insertImages).
   const richRef = useRef<RichInputHandle | null>(null);
@@ -233,18 +252,29 @@ export function InlineEditableBody({
   // 업로드 중엔 쓰지 않는다(WP-1656) — 자리표시는 원문에 실리지 않아(빈 글자) 그대로 쓰면 이미지가 빠진 초안이 남고, 그 초안을 불러오면
   // 이미지가 조용히 사라진다. 마지막 초안을 둔 채 기다렸다가 업로드가 끝나면(uploading=false) 이미지가 든 원문으로 다시 쓴다.
   useEffect(() => {
+    pendingDraftRef.current = null;
     if (!editing || uploading) return;
     if (isSameBody(draft, body)) return;
     // 내 글 초안을 지키는 중 — 최신 값에 글자를 보태도 자동 저장하지 않는다. 쓰면 600ms 뒤 초안이 새 편집 내용으로 바뀌어
     // [불러오기] 가 원래 내 글을 되살리지 못한다.
     if (shouldKeepDraft(takenLatestRef.current, showDraftBanner)) return;
     if (takenLatestRef.current !== null && isSameBody(draft, takenLatestRef.current)) return;
-    const timer = window.setTimeout(() => {
+    const generation = getIssueBodyDraftGeneration();
+    const write = () => {
+      pendingDraftRef.current = null;
+      // 그사이 로그아웃이 초안을 모두 지웠으면 쓰지 않는다 — 내려가며 쓰면 지운 글이 저장소에 남는다(WP-699).
+      if (generation !== getIssueBodyDraftGeneration()) return;
       const base = baseForDraft();
       writeIssueBodyDraft(draftKey, draft, base.v, base.b);
-    }, 600);
+    };
+    pendingDraftRef.current = write;
+    // 타이머도 ref 를 거쳐 부른다 — discardDraft 가 ref 를 비우면 걸려 있던 쓰기도 함께 버려진다.
+    const timer = window.setTimeout(() => pendingDraftRef.current?.(), 600);
     return () => window.clearTimeout(timer);
   }, [editing, uploading, draft, body, draftKey, showDraftBanner, baseForDraft]);
+  // 디바운스 중에 내려가면(다른 이슈로 이동·탭 전환) 타이머만 지워져 방금 쓴 글이 초안에서 빠졌다 — 남은 쓰기를 마저 한다(WP-3455).
+  // 저장·취소는 위 effect 가 editing=false 로 다시 돌며 남은 쓰기를 비운 뒤라 해당하지 않는다.
+  useEffect(() => () => pendingDraftRef.current?.(), []);
 
   // 표시 → 편집 진입. 진입 시 최신 본문으로 draft 초기화하되, 저장된 초안이 서버 본문과
   // 다르면 조용히 덮어쓰지 않고 배너로 안내(다른 사람이 서버 본문을 바꿨을 수 있음).
