@@ -231,6 +231,10 @@ async function renderAgents(handlers: ReturnType<typeof api>['handlers'], agentI
 }
 
 describe('AI 위임 작업 AI별 보기 — 상세를 닫은 뒤 초점 복귀', () => {
+  /** 한 AI 가 여러 일을 맡을 때의 일 하나 — minutes 가 클수록 오래돼 대표가 된다. */
+  const work = (number: number, minutes: number) =>
+    createAiAgentWork({ number, title: `${number}번 일`, state: 'WORKING', stateChangedAt: minutesAgo(minutes) })
+
   test('「지금 하는 일」 링크로 열고 닫으면 같은 링크로 돌아온다', async () => {
     const { handlers } = api([], [agent(7, 1)])
     const view = await renderAgents(handlers, 7)
@@ -295,8 +299,6 @@ describe('AI 위임 작업 AI별 보기 — 상세를 닫은 뒤 초점 복귀',
   })
 
   test('돌아온 뒤 「지금 하는 일」이 다른 이슈로 바뀌면 그 링크에 남지 않고 열었던 이슈의 칩으로 간다', async () => {
-    const work = (number: number, minutes: number) =>
-      createAiAgentWork({ number, title: `${number}번 일`, state: 'WORKING', stateChangedAt: minutesAgo(minutes) })
     const { handlers, db } = api([], [agent(7, 1)])
     const view = await renderAgents(handlers, 7)
     await openByEnter(view, leadLink(7))
@@ -308,6 +310,16 @@ describe('AI 위임 작업 AI별 보기 — 상세를 닫은 뒤 초점 복귀',
     await act(async () => held.release())
     await waitFor(() => expect(leadLink(7)).toHaveTextContent('2번 일'))
     await waitFor(() => expect(document.activeElement).toBe(workChip(7, 1)))
+  })
+
+  test('상세를 열지 않은 평소에는 「지금 하는 일」이 다른 이슈로 바뀌어도 초점이 그 링크에 남는다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    db.agents = [createAiAgentStatus(7, 'AI 7', { works: [work(2, 60), work(1, 30)] })]
+    await act(async () => void (await view.queryClient.invalidateQueries()))
+    await waitFor(() => expect(leadLink(7)).toHaveTextContent('2번 일'))
+    expect(document.activeElement).toBe(leadLink(7))
   })
 
   test('명단이 비면 빈 상태를 품은 목록 영역에 초점이 간다', async () => {
