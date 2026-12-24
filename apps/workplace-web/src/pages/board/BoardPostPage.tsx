@@ -227,7 +227,12 @@ function BoardPost({ post }: { post: BoardPostDetail }) {
                   </p>
                 </header>
                 <BoardPostBody boardId={post.boardId} body={post.body} mentions={post.mentions} />
-                <AttachmentList files={post.attachments} contentPath={(fileId) => `/board-posts/${post.id}/attachments/${fileId}/content`} />
+                <AttachmentList
+                  files={post.attachments}
+                  contentPath={(fileId) => `/board-posts/${post.id}/attachments/${fileId}/content`}
+                  // 미리 보기를 연 채 「이 파일」이라고 물으면 AI 가 read_file 로 읽는다(WP-3450).
+                  aiRefs={(fileId) => ({ source: 'board', postId: post.id, attachmentId: fileId })}
+                />
               </article>
               <BoardConfirmBox post={post} />
             </div>

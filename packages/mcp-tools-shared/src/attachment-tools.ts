@@ -1,4 +1,4 @@
-// src/attachment-tools.ts — 이슈·노트·메시지·메일 첨부와 드라이브 파일 내용 읽기 도구 read_file(WP-346, WP-358, WP-369 에서 read_attachment 를 바꿈). 두 앱 공유.
+// src/attachment-tools.ts — 이슈·노트·메시지·메일·게시글(WP-3450) 첨부와 드라이브 파일 내용 읽기 도구 read_file(WP-346, WP-358, WP-369 에서 read_attachment 를 바꿈). 두 앱 공유.
 // 텍스트는 서버가 업로드 때 추출해 둔 텍스트를 구간으로 읽는다(원본을 받지 않는다). 이미지는 추출 대상이 아니라 서버가
 // SKIPPED(reasonCode IMAGE)로 표시하므로, 그때만 이미지를 MCP image 블록으로 돌려준다(WP-345 McpToolResult).
 // 이미지는 원본이 아니라 서버가 줄인 변환본(/view)을 준다 — HEIC·TIFF·BMP·큰 이미지도 같은 길이다(WP-250). 메일 첨부도 같다(WP-388 — 서버가
@@ -18,22 +18,23 @@ import type { AttachmentToolClient, ExtractedTextSlice } from './tool-client.js'
  * read_file 입력 스키마를 만든다. 입력은 source 로 대상을 고르는 평평한 객체다. 판별 유니온(z.discriminatedUnion)을 쓰지 않는 이유: 두 앱 서버 레이어가
  * inputSchema.shape 를 registerTool 에 넘기므로 최상위가 z.object 여야 한다(workplace-mcp 테스트가 강제). source 별 필수 필드는
  * superRefine 이 확인하고, 핸들러가 parse 로 다시 검사한다(SDK 는 shape 만 검증한다).
- * WP-358: source 가 5개(issue·drive·wiki·message·mail)로 늘었다. 정의 크기(도구 설명·입력 설명)를 아끼려고 첨부 id 는 attachmentId 하나를
- * 이슈·노트·메시지·메일이 같이 쓰고, 새 식별자는 pageId·channelId·messageId 뿐이다(이름은 다른 도구의 입력 이름과 같다).
+ * WP-358: 정의 크기(도구 설명·입력 설명)를 아끼려고 첨부 id 는 attachmentId 하나를 이슈·노트·메시지·메일·게시글(WP-3450)이 같이 쓰고,
+ * 첨부가 달린 곳은 pageId·channelId·messageId·postId 로 가리킨다(이름은 다른 도구의 입력 이름과 같다).
  * WP-250: imageInput 이면 pages(PDF 쪽 이미지)를 더한다 — 이미지를 볼 수 없는 모델에는 못 쓰는 인자를 보이지 않는다(메일도 WP-388 부터 같다).
  */
 export function readFileInputFor(imageInput: boolean) {
   const base = z.object({
-    source: z.enum(['issue', 'issue_chat', 'drive', 'wiki', 'message', 'mail']),
+    source: z.enum(['issue', 'issue_chat', 'drive', 'wiki', 'message', 'mail', 'board']),
     // 쓰지 않는 source 의 식별자를 모델이 null 로 채워 보내는 경우가 있어 nullish — null 은 "없음"으로 본다(범위 인자와 같은 이유).
     issueKey: nullAsOmitted(z.string().min(1)),
     // WP-353: 이슈 첨부의 id. 서버는 core file id 로 가리키지만 도구 표면에서는 드라이브 driveFileId·채팅 첨부 fileId 와 섞이지 않게 attachmentId 로 부른다.
-    // WP-358: 노트·메시지 첨부의 file id 와 메일 첨부 id 도 같은 이름이다(source 가 어느 것인지 정한다).
+    // WP-358: 노트·메시지 첨부의 file id 와 메일 첨부 id(WP-3450: 게시글 첨부의 file id)도 같은 이름이다(source 가 어느 것인지 정한다).
     attachmentId: nullAsOmitted(z.number().int().positive()),
     driveFileId: nullAsOmitted(z.number().int().positive()),
     pageId: nullAsOmitted(z.number().int().positive()),
     channelId: nullAsOmitted(z.number().int().positive()),
     messageId: nullAsOmitted(z.number().int().positive()),
+    postId: nullAsOmitted(z.number().int().positive()), // WP-3450: 게시글 번호(source board)
     ...readRangeShape,
   });
   return withPages(base, imageInput).superRefine(checkSourceFields);
@@ -86,6 +87,15 @@ const RETRY_LATER = '잠시(수 초~1분) 뒤 같은 인자로 다시 호출하�
 const pendingNote = (slice: Pick<ExtractedTextSlice, 'status'>) =>
   slice.status === 'PENDING' ? `텍스트를 추출하는 중입니다. ${RETRY_LATER}` : undefined;
 
+/**
+ * 게시글 첨부의 NONE 안내(WP-3450) — 이 기능 전에 올린 첨부는 백필이 닿을 때까지 추출 행이 없고 사유도 비어 있다. 「읽을 수 없는 파일」로
+ * 답하지 않게 까닭을 싣는다. 쪽 이미지는 추출과 상관없이 그릴 수 있어, 이미지를 볼 수 있는 모델에는 pages 도 알린다.
+ */
+const notPreparedNote = (slice: Pick<ExtractedTextSlice, 'status'>, imageInput: boolean) =>
+  slice.status === 'NONE'
+    ? `텍스트가 아직 준비되지 않았습니다(예전에 올린 첨부는 차례로 추출합니다). 나중에 다시 읽을 수 있습니다.${imageInput ? ' PDF 는 지금도 pages 로 볼 수 있습니다.' : ''}`
+    : undefined;
+
 /** 여러 안내를 한 note 로 — 없는 것은 빼고, 하나도 없으면 note 를 싣지 않는다. */
 function noteField(...notes: (string | undefined)[]): { note?: string } {
   const text = notes.filter(Boolean).join(' ');
@@ -128,13 +138,15 @@ export function buildAttachmentTools(client: AttachmentToolClient, imageInput = 
       case 'mail':
         // 차례로 — 쪽마다 서버가 원본을 메일 서버에서 받으므로 첫 쪽이 첨부 캐시를 채우게 한다(동시 IMAP/Graph 왕복 방지).
         return pageBlocks(`메일 첨부(attachmentId ${p.attachmentId})`, pages, (n) => client.viewMailAttachment(p.attachmentId!, n), { sequential: true });
+      case 'board': // WP-3450
+        return pageBlocks(`게시글(postId ${p.postId}) 첨부(attachmentId ${p.attachmentId})`, pages, (n) => client.viewBoardAttachment(p.postId!, p.attachmentId!, n));
     }
   }
 
   return [
     {
       name: 'read_file',
-      app: ['issue', 'drive', 'wiki', 'mail', 'messaging'],
+      app: ['issue', 'drive', 'wiki', 'mail', 'messaging', 'board'],
       kind: 'read',
       // WP-369 R7: 전송 도구 두 개를 정의 크기 상한 안에 넣으려고 압축했다 — 드라이브 id 출처(드라이브 앱의 목록·검색이 다 준다)·기본 길이·
       // 메일 첫 호출 안내(응답 note 가 알린다)·출력 필드 나열(응답에 그대로 보인다)·"원본은 주지 않음"(원본은 create_drive_download_link) 문장을 뺐다.
@@ -144,7 +156,8 @@ export function buildAttachmentTools(client: AttachmentToolClient, imageInput = 
         'body …/issue-images/{id}}; ' +
         (issueChatSource ? 'issue_chat {issueKey, messageId, attachmentId from get_issue_chat}; ' : '') +
         'wiki (노트) image {pageId, attachmentId in …/attachments/{id}/content}; message (메시지) {channelId, messageId, attachmentId = ' +
-        'attachments[].fileId from list_channel_messages/list_thread_replies}; mail (메일) {attachmentId from get_mail}. Text comes in slices (nextOffset → offset); ' +
+        'attachments[].fileId from list_channel_messages/list_thread_replies}; mail (메일) {attachmentId from get_mail}; ' +
+        'board (게시판) {postId, attachmentId from get_board_post}. Text comes in slices (nextOffset → offset); ' +
         'truncated:true = extraction capped. Only READY has text: ' +
         'PENDING = extracting (retry soon), SKIPPED/FAILED = unreadable (relay reason), NONE = never extracted; never guess. ' +
         // WP-250: 정의 크기 상한(16,000토큰) 때문에 한 문장씩만 — 이미지를 볼 수 없는 모델에는 pages 문장을 싣지 않는다.
@@ -217,6 +230,19 @@ export function buildAttachmentTools(client: AttachmentToolClient, imageInput = 
             }
             const { fileId: _coreFileId, ...rest } = slice;
             return JSON.stringify({ attachmentId, ...rest, ...noteField(pdfNote(slice, imageInput)) });
+          }
+          case 'board': {
+            // WP-3450: 게시글 첨부 — 방금 올린 글의 첨부도 곧바로 읽으므로 PENDING 이면 다시 부르라고, 아직 추출 전(NONE)이면 그 까닭을 알린다.
+            const postId = p.postId!;
+            const attachmentId = p.attachmentId!;
+            const slice = await client.readBoardAttachmentText(postId, attachmentId, range);
+            if (isImageSkip(slice)) {
+              return imageViewBlocks(`게시글(postId ${postId}) 첨부 이미지(attachmentId ${attachmentId})`, () =>
+                client.viewBoardAttachment(postId, attachmentId, undefined),
+              );
+            }
+            const { fileId: _coreFileId, ...rest } = slice;
+            return JSON.stringify({ attachmentId, ...rest, ...noteField(pendingNote(slice), notPreparedNote(slice, imageInput), pdfNote(slice, imageInput)) });
           }
           case 'mail': {
             const attachmentId = p.attachmentId!;

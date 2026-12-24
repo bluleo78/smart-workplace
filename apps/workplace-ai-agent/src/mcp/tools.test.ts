@@ -242,6 +242,7 @@ function sharedMock(): MockedShared {
     readWikiAttachmentText: vi.fn(),
     readMessageAttachmentText: vi.fn(),
     readMailAttachmentText: vi.fn(),
+    readBoardAttachmentText: vi.fn(), // WP-3450
     getIssueChatThreadId: vi.fn(),
     getIssueChatThread: vi.fn(),
     addIssueChatMessage: vi.fn(),
@@ -254,6 +255,7 @@ function sharedMock(): MockedShared {
     viewMessageAttachment: vi.fn(),
     viewIssueChatAttachment: vi.fn(),
     viewMailAttachment: vi.fn(),
+    viewBoardAttachment: vi.fn(),
     // WP-3197: 결재(ApprovalToolClient) — 타입만 채운다(결재 도구는 ai-agent 에 싣지 않는다).
     listApprovalForms: vi.fn(),
     getApprovalForm: vi.fn(),

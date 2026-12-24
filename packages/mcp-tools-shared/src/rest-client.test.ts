@@ -1068,6 +1068,17 @@ describe('createSharedToolClient 첨부·파일 내용 읽기 경로(WP-346)', (
     expect(http.get).toHaveBeenLastCalledWith('/mail/attachments/55/text', { params: { offset: 0, limit: 500 } });
   });
 
+  // WP-3450: 게시글 첨부도 다른 첨부와 같은 /text·/view 모양이다.
+  it('게시글 첨부 — /board-posts/{postId}/attachments/{fileId} 의 text·view', async () => {
+    const { http, client } = mockHttp();
+    await client.readBoardAttachmentText(31, 55, { offset: 6, limit: 100 });
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/31/attachments/55/text', { params: { offset: 6, limit: 100 } });
+    http.get.mockResolvedValueOnce({ data: Buffer.from([1]), headers: { 'content-type': 'image/jpeg', 'x-page-count': '4' } });
+    const view = await client.viewBoardAttachment(31, 55, 2);
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/31/attachments/55/view?page=2', expect.objectContaining({ responseType: 'arraybuffer' }));
+    expect(view).toMatchObject({ mimeType: 'image/jpeg', pageCount: 4 });
+  });
+
   it('드라이브 버전 목록 — 배열이 아니면 빈 배열', async () => {
     const { http, client } = mockHttp();
     expect(await client.listDriveFileVersions(9)).toEqual([]);

@@ -109,7 +109,7 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
       app: 'board',
       kind: 'read',
       description:
-        'One board post (게시글): body, attachment names, mustReadUntil, canConfirm (I still have to confirm it: only a person can, ' +
+        'One board post (게시글): body, attachments (read_file source board), mustReadUntil, canConfirm (I still have to confirm it: only a person can, ' +
         'in the app). Not counted as a view. Long body is cut: pass nextOffset as offset.',
       inputSchema: getBoardPostInput,
       async handler(args) {
@@ -126,7 +126,8 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
             author: { ...(await onePersonView(client, post.author, { strict: true })), ...dropEmpty({ kind: post.author.kind }) },
             createdAt: post.createdAt,
             updatedAt: post.edited ? post.updatedAt : undefined,
-            attachments: post.attachments.map((a) => a.name),
+            // WP-3450: read_file(source board)이 받는 이름으로 — 서버의 core fileId 는 attachmentId 로만 내보낸다.
+            attachments: post.attachments.map((a) => ({ name: a.name, attachmentId: a.fileId })),
             mustRead: post.mustRead,
             // 필독을 끄면 끝 날짜는 서버에 남는다 — 지금 필독일 때만 기한으로 알린다.
             mustReadUntil: post.mustRead ? post.mustReadUntil : undefined,

@@ -35,7 +35,7 @@ function RowText({ file }: { file: AttachmentFile }) {
 }
 
 /** 첨부 → 뷰어 항목. 내용 경로만 있다(변환·점검·드라이브 가져오기 없음). */
-function viewerItem(file: AttachmentFile, path: string): ViewerItem {
+function viewerItem(file: AttachmentFile, path: string, aiRefs?: ViewerItem['aiRefs']): ViewerItem {
   return {
     key: fileViewerKey(file.fileId),
     name: file.name,
@@ -43,13 +43,23 @@ function viewerItem(file: AttachmentFile, path: string): ViewerItem {
     sizeBytes: file.sizeBytes,
     contentPath: path,
     downloadPath: path,
+    aiRefs,
   }
 }
 
 /** 읽는 화면의 첨부 — 열림은 주소(?preview)에 둬 뒤로 가기가 뷰어를 닫는다. */
-export function AttachmentList({ files, contentPath }: { files: AttachmentFile[]; contentPath: (fileId: number) => string }) {
+export function AttachmentList({
+  files,
+  contentPath,
+  aiRefs,
+}: {
+  files: AttachmentFile[]
+  contentPath: (fileId: number) => string
+  /** 미리 보는 동안 AI 화면 맥락에 실을 읽기 식별자(WP-3450) — AI 가 읽을 길이 없는 화면(결재)은 주지 않는다. */
+  aiRefs?: (fileId: number) => ViewerItem['aiRefs']
+}) {
   const preview = useHistoryParam('preview')
-  const items = files.map((file) => viewerItem(file, contentPath(file.fileId)))
+  const items = files.map((file) => viewerItem(file, contentPath(file.fileId), aiRefs?.(file.fileId)))
   const index = items.findIndex((item) => item.key === preview.value)
   if (files.length === 0) return null
   return (

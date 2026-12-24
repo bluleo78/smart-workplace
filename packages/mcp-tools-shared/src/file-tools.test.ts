@@ -120,6 +120,13 @@ describe('buildFileTools (WP-421)', () => {
     expect(c.copyToStagedFile).toHaveBeenLastCalledWith({ source: 'drive', driveFileId: 8, name: '캡처.png' });
   });
 
+  // WP-3450: 게시글 첨부는 서버가 스테이징 복사를 지원하지 않는다.
+  it('upload_file source: board 는 거절', async () => {
+    const c = mockClient();
+    await expect(uploadFile(c).handler({ source: 'board', postId: 31, attachmentId: 5 })).rejects.toThrow(/Invalid option: expected one of/);
+    expect(c.copyToStagedFile).not.toHaveBeenCalled();
+  });
+
   it('upload_file source: 필수 식별자가 빠지면 API 를 부르지 않고 거절', async () => {
     const c = mockClient();
     await expect(uploadFile(c).handler({ source: 'issue_chat', issueKey: 'WP-1', attachmentId: 5 })).rejects.toThrow(/messageId/);

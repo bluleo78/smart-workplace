@@ -562,13 +562,14 @@ describe('메시징', () => {
   });
 });
 
-// WP-358: read_file 의 노트·메시지·메일 갈래 — 서버 구간 응답(ExtractedTextSlice)에는 사용자 ID 가 없고, 내부 file id 는 attachmentId 로만 나간다.
+// WP-358: read_file 의 노트·메시지·메일(WP-3450 게시판) 갈래 — 서버 구간 응답(ExtractedTextSlice)에는 사용자 ID 가 없고, 내부 file id 는 attachmentId 로만 나간다.
 describe('첨부 읽기 (WP-358)', () => {
   const sliceRow = { fileId: 70, status: 'READY', offset: 0, totalChars: 3, truncated: false, nextOffset: null, text: '안녕 <@3>', reasonCode: null, reason: null };
   const client = {
     readWikiAttachmentText: vi.fn().mockResolvedValue(sliceRow),
     readMessageAttachmentText: vi.fn().mockResolvedValue(sliceRow),
     readMailAttachmentText: vi.fn().mockResolvedValue({ ...sliceRow, fileId: 9 }),
+    readBoardAttachmentText: vi.fn().mockResolvedValue(sliceRow),
   };
   const [tool] = buildAttachmentTools(client as never);
   const tools = [tool] as never as Parameters<typeof find>[0];
@@ -577,6 +578,7 @@ describe('첨부 읽기 (WP-358)', () => {
     [{ source: 'wiki', pageId: 7, attachmentId: 70 }],
     [{ source: 'message', channelId: 5, messageId: 40, attachmentId: 70 }],
     [{ source: 'mail', attachmentId: 9 }],
+    [{ source: 'board', postId: 31, attachmentId: 70 }], // WP-3450
   ])('%j: 응답에 서버 fileId 가 없고 attachmentId 로 나간다', async (args) => {
     const res = out(await find(tools, 'read_file').handler(args));
     expect(res).not.toHaveProperty('fileId');
