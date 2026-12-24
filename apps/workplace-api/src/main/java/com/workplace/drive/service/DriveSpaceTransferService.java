@@ -1,6 +1,5 @@
 package com.workplace.drive.service;
 
-import static com.workplace.global.realtime.ResourceChangedEvent.OP_CREATED;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 
 import com.workplace.drive.dto.BulkMoveRequest;
@@ -148,6 +147,8 @@ public class DriveSpaceTransferService {
     refs.stampLinkedSpace(movedFiles, sourceSpaceId);
     transferLinks.moveToSpace(movedFiles, movedFolders, targetSpaceId);
     uploadSessions.moveToSpace(movedFolders, targetSpaceId);
+    // 폴더·파일·공유 링크 행 잠금을 기다리는 사이 두 공간 중 하나의 권한이 빠졌을 수 있어 다시 본다 — 거절되면 이동도 롤백된다(WP-3366).
+    requireBothEditable(callerId, sourceSpaceId, targetSpaceId);
 
     // 두 공간 구성원의 목록이 모두 바뀐다.
     List<Long> changed = new ArrayList<>(pickedFiles);
@@ -180,6 +181,8 @@ public class DriveSpaceTransferService {
             .lockShareRow(fileId)
             .filter(r -> r.spaceId() == sourceSpaceId)
             .orElseThrow(() -> new DriveFileNotFoundException(fileId));
+    // 용량·파일 잠금을 기다리는 사이 두 공간 중 하나의 권한이 빠졌을 수 있어 다시 본다(WP-3366).
+    requireBothEditable(callerId, sourceSpaceId, targetSpaceId);
     DriveFileResponse copied = fileService.copyLocked(callerId, row, targetSpaceId, targetFolderId);
     audit.copied(
         new DriveSpaceTransferAudit.Request(
@@ -198,36 +201,19 @@ public class DriveSpaceTransferService {
     lockForTransfer(callerId, sourceSpaceId, targetSpaceId);
     requireFoldersInSpace(sourceSpaceId, List.of(folderId));
     fileService.validateTargetSameSpace(targetSpaceId, targetParentId, true);
-    // 원본은 읽기만 하므로 공유 잠금 — 복사하는 동안 원본 폴더에 새 폴더를 만들거나 파일을 넣는 일을 막지 않는다.
-    List<Long> subtree = folders.lockShareLiveSubtree(folderId);
-    if (subtree.isEmpty()) {
-      throw new DriveFolderNotFoundException(folderId);
-    }
-    String name = liveFolder(folderId).name();
-    if (folders.existsInSpace(targetSpaceId, targetParentId, name)) {
-      throw new DriveDuplicateNameException(name);
-    }
-    // 용량 잠금 뒤에 파일을 잠그고 크기를 센다 — 센 파일은 복사하는 동안 지워지거나 커지지 않는다. 넘치면 blob 을 하나도 만들지 않는다.
-    quota.lockTenant();
-    files.lockShareRowsInFolders(subtree);
-    quota.assertWithinQuota(folders.sumLiveFileBytesInSubtree(folderId));
-    long newRootId =
-        folderService.copyTree(
+    DriveFolderResponse copied =
+        folderService.copyLocked(
             callerId,
             sourceSpaceId,
             targetSpaceId,
             folderId,
             targetParentId,
-            name,
-            new HashSet<>());
-    // 폴더는 공유 잠금이라 센 뒤에 다른 곳에서 옮겨 온 파일까지 복제했을 수 있다 — 다 만든 뒤 한도를 다시 보고, 넘었으면 모두 되돌린다.
-    quota.assertWithinQuota(0);
-    notifier.itemsChanged(OP_CREATED, targetSpaceId, List.of(newRootId), callerId);
+            () -> requireBothEditable(callerId, sourceSpaceId, targetSpaceId));
     audit.copied(
         new DriveSpaceTransferAudit.Request(
             callerId, sourceSpaceId, targetSpaceId, targetParentId, List.of(), List.of(folderId)),
-        Map.of("createdFolderIds", List.of(newRootId)));
-    return liveFolder(newRootId);
+        Map.of("createdFolderIds", List.of(copied.id())));
+    return copied;
   }
 
   /**

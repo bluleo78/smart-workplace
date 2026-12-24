@@ -540,8 +540,8 @@ public class DriveFileService {
   }
 
   /**
-   * 업로드 공유 핵심(권한 검사 뒤) — 공간 행 참조 잠금(ID 지정일 때, 이름 경로는 호출자가 이미 잠금) → 할당량 검사(advisory lock) → 새 버전을 붙일
-   * 행 잠금 → file core 저장 → 영구화 → drive_file 바인딩 → 감사 → 추출 이벤트 → 변경 알림.
+   * 업로드 공유 핵심(권한 검사 뒤) — 공간 행 참조 잠금(ID 지정일 때, 이름 경로는 호출자가 이미 잠금) → 용량 잠금(advisory lock) → 새 버전을 붙일
+   * 행 잠금 → 편집 권한 재확인(WP-3366) → 할당량 검사 → file core 저장 → 영구화 → drive_file 바인딩 → 감사 → 추출 이벤트 → 변경 알림.
    *
    * @param targetDriveFileId 새 버전을 더할 파일(WP-369, ID 지정 갱신). null 이면 같은 폴더의 동명 활성 파일을 찾아 있으면 새 버전,
    *     없으면 새 파일 + v1(#79). 어느 쪽이든 붙일 행을 잠가 살아 있는지 다시 보고, 저장 이름은 잠금 아래에서 읽은 지금 이름이다
@@ -599,6 +599,12 @@ public class DriveFileService {
       locked =
           lockActiveByName(
               spaceId, folderId, SafeFileNames.sanitize(source.originalName(), "file"));
+    }
+    // 잠금을 기다리는 사이 권한이 빠지거나 공간이 보관됐을 수 있어 blob 저장 전에 다시 본다(WP-3366). 파일 지정 비멤버는 없는 파일과 같다.
+    if (targetDriveFileId != null) {
+      perms.requireFileRole(spaceId, callerId, targetDriveFileId, "EDITOR");
+    } else {
+      perms.requireRole(spaceId, callerId, "EDITOR");
     }
     UploadSource toStore = source;
     if (locked != null) {
@@ -948,6 +954,8 @@ public class DriveFileService {
             // 권한을 본 공간에 그대로 있어야 한다(WP-3316).
             .filter(r -> r.spaceId() == row.spaceId())
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
+    // 잠금을 기다리는 사이 권한이 빠지거나 공간이 보관됐을 수 있어 다시 본다(WP-3366).
+    perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
     quota.assertWithinQuota(target.sizeBytes());
     // 복제 + 내용 추출 요청(WP-695) — 되돌린 버전이 원본의 검색·요약을 잃지 않게.
     long newFileId = blobCopier.copy(target.fileId(), callerId);
