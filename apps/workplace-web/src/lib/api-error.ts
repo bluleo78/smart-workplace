@@ -84,7 +84,8 @@ export function apiErrorResponse(error: unknown): ErrorResponse | null {
 export function extractApiError(error: unknown, fallback: string): string {
   const errData = apiErrorResponse(error);
   if (errData) return pickBestMessage(errData, fallback, apiErrorStatus(error));
-  return isNetworkError(error) ? `${fallback}. ${NETWORK_ERROR_HINT}` : fallback;
+  // 마침표로 끝나는 fallback 도 있어, 「..」이 되지 않게 떼고 잇는다.
+  return isNetworkError(error) ? `${fallback.replace(/\.$/, '')}. ${NETWORK_ERROR_HINT}` : fallback;
 }
 
 /** 서버에 닿지 못한 실패(오프라인·연결 끊김)에 덧붙이는 안내 — 무엇이 실패했는지(fallback) 뒤에 붙인다(WP-927). */
@@ -129,7 +130,8 @@ export async function extractApiErrorAsync(
     const errData = data as ErrorResponse;
     return pickBestMessage(errData, fallback, error.response.status);
   }
-  return fallback;
+  // 응답 본문이 없는 실패(연결 끊김 등)는 읽을 Blob 이 없으므로 동기 규칙을 그대로 쓴다 — 네트워크 안내가 붙는다(WP-3418).
+  return extractApiError(error, fallback);
 }
 
 export function handleApiError(error: unknown, fallback: string): void {

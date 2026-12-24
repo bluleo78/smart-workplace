@@ -51,6 +51,10 @@ describe('extractApiError', () => {
     expect(extractApiError(new AxiosError('Network Error', 'ERR_NETWORK'), '사이클 생성에 실패했습니다')).toBe(
       '사이클 생성에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요',
     );
+    // 마침표로 끝나는 fallback 도 마침표가 겹치지 않는다.
+    expect(extractApiError(new AxiosError('Network Error', 'ERR_NETWORK'), '삭제에 실패했습니다.')).toBe(
+      '삭제에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요',
+    );
     expect(extractApiError(new AxiosError('canceled', 'ERR_CANCELED'), 'fb')).toBe('fb');
     expect(extractApiError(new AxiosError('timeout', 'ECONNABORTED'), 'fb')).toBe('fb');
   });
@@ -85,6 +89,13 @@ describe('extractApiErrorAsync', () => {
   it('Blob 500 내부 문구도 fallback', async () => {
     const blob = new Blob([JSON.stringify({ status: 500, message: 'An unexpected error occurred' })]);
     await expect(extractApiErrorAsync(apiError(500, blob), '다운로드하지 못했어요')).resolves.toBe('다운로드하지 못했어요');
+  });
+  // WP-3418: 연결이 끊긴 내려받기는 읽을 응답이 없다 — 동기 규칙과 같게 연결 확인 안내를 붙인다.
+  it('응답이 없는 네트워크 오류면 연결 확인 안내를 붙인다', async () => {
+    await expect(extractApiErrorAsync(new AxiosError('Network Error', 'ERR_NETWORK'), '파일을 내려받지 못했습니다')).resolves.toBe(
+      '파일을 내려받지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요',
+    );
+    await expect(extractApiErrorAsync(new Error('x'), 'fb')).resolves.toBe('fb');
   });
 });
 
