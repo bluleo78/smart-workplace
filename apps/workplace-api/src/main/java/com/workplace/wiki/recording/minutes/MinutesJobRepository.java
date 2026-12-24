@@ -1,7 +1,6 @@
 package com.workplace.wiki.recording.minutes;
 
 import static com.workplace.jooq.Tables.WIKI_MINUTES_JOB;
-import static com.workplace.jooq.Tables.WIKI_PAGE;
 
 import com.workplace.jooq.tables.records.WikiMinutesJobRecord;
 import com.workplace.wiki.recording.dto.MinutesStatus;
@@ -124,21 +123,6 @@ class MinutesJobRepository {
         .returningResult(WIKI_MINUTES_JOB.ID)
         .fetchOptional()
         .map(r -> r.value1());
-  }
-
-  /**
-   * 노트 행을 잠근다(SELECT … FOR NO KEY UPDATE) — 「새로 추가」 시작과 되돌리기를 노트 단위로 줄 세운다. 둘 다 검사 전에 이것을 부르므로, 뒤에
-   * 온 쪽은 앞 트랜잭션이 커밋할 때까지 기다렸다가 그 결과(새 RUNNING 작업·되돌리기 선점)를 보고 판단한다. 잠금은 트랜잭션 끝에 풀린다.
-   *
-   * <p>FOR UPDATE 가 아니라 NO KEY UPDATE 인 까닭 — 서로 줄 세우는 데는 같지만, 그 노트를 참조하는 자식 행 insert(작업 행 등이 FK 검사로
-   * 거는 KEY SHARE)와는 부딪히지 않는다. 시작·되돌리기 동안 그 노트에 딸린 다른 쓰기를 막을 까닭이 없다.
-   */
-  void lockPage(long pageId) {
-    dsl.select(WIKI_PAGE.ID)
-        .from(WIKI_PAGE)
-        .where(WIKI_PAGE.ID.eq(pageId))
-        .forNoKeyUpdate()
-        .fetch();
   }
 
   /** 행을 잠그고(FOR UPDATE) 읽는다. */

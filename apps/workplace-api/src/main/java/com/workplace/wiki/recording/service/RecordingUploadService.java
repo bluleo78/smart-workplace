@@ -117,7 +117,8 @@ public class RecordingUploadService {
   /** 올리기 시작 — 바이트를 받기 전에 권한·사용 가능 여부·파일 상한·회사 용량·노트당 개수를 본다. */
   @Transactional
   public RecordingStartResponse start(long callerId, long pageId, StartRecordingRequest req) {
-    long spaceId = access.requireEditor(callerId, pageId);
+    // 권한 없는 사람은 여기서 거절한다 — 용량 잠금을 기다리지 않는다. 판정은 아래 lockForEdit 이 다시 한다.
+    access.requireEditor(callerId, pageId);
     access.requireUsable();
     long size = req.size();
     if (size > maxBytes) {
@@ -127,6 +128,8 @@ public class RecordingUploadService {
     quota.lockTenant();
     // 올리는 중인 녹음은 아직 file 행이 없어 사용량에 안 잡힌다 — 선언 크기를 더해 본다.
     quota.assertWithinQuotaLocked(size + recordings.sumUploadingBytes());
+    // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 다시 본다(WP-3458). 잠금 순서는 용량 → 노트 행.
+    long spaceId = access.lockForEdit(callerId, pageId);
     if (recordings.countByPage(pageId) >= maxPerPage) {
       throw RecordingException.limit(maxPerPage);
     }
@@ -249,8 +252,19 @@ public class RecordingUploadService {
   private record Completion(RecordingResponse response, RuntimeException rejected) {}
 
   private Completion completeLocked(long callerId, long recordingId) {
+    // 잠금 순서는 용량 → 노트 행 → 녹음 행이라(WP-3458) 먼저 잠그지 않고 읽는다. 녹음 행을 쥔 채 노트 행을 기다리면 노트 → 녹음 순으로 잠그는 쪽과
+    // 교착한다.
+    RecordingRow found = recordings.find(recordingId).orElseThrow(() -> notFound(recordingId));
+    requireUploader(callerId, found);
+    // 이미 완료한 녹음은 바꿀 것이 없어 잠그지 않는다.
+    if (found.status() != RecordingStatus.UPLOADING) {
+      return new Completion(views.toResponse(found), null);
+    }
+    quota.lockTenant();
+    // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 다시 본다.
+    long spaceId = access.lockForEdit(callerId, found.pageId());
     RecordingRow row = recordings.lock(recordingId).orElseThrow(() -> notFound(recordingId));
-    long spaceId = requireUploader(callerId, row);
+    // 기다리는 사이 다른 요청이 먼저 완료했을 수 있다.
     if (row.status() != RecordingStatus.UPLOADING) {
       return new Completion(views.toResponse(row), null);
     }
@@ -273,7 +287,7 @@ public class RecordingUploadService {
       discard(callerId, spaceId, row, part);
       return new Completion(null, RecordingException.notAudio());
     }
-    // 시작 뒤 다른 올리기가 용량을 채웠을 수 있다 — 저장 직전에 잠그고 다시 본다.
+    // 시작 뒤 다른 올리기가 용량을 채웠을 수 있다 — 저장 직전에 다시 본다(잠금은 위에서 잡았다).
     quota.assertWithinQuotaLocked(row.totalBytes());
     long fileId = files.store(callerId, row.fileName(), mime, part);
     recordings.markConverting(recordingId, fileId);

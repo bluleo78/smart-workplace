@@ -23,6 +23,7 @@ import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageKindMismatchException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
+import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
 import com.workplace.wiki.recording.dto.MinutesState;
 import com.workplace.wiki.recording.dto.MinutesStatus;
@@ -208,11 +209,11 @@ public class MinutesService {
     AiRunContext actor = AiRunContext.actorFromSecurity(callerId);
     return tx.execute(
         st -> {
-          access.requireEditor(callerId, pageId);
-          access.requireUsable();
           // 노트 행을 잠가 되돌리기와 줄 세운다 — 커밋 안 된 되돌리기 선점을 못 보고 새 작업을 만들거나, 되돌리기가 커밋 안 된 새 작업을 못 보고
-          // 옛 회의록을 빼는 일을 막는다.
-          jobs.lockPage(pageId);
+          // 옛 회의록을 빼는 일을 막는다. 겹친 이동·삭제도 기다려 옮겨진 뒤의 권한으로 판정한다(WP-3458).
+          // 잠금(FOR NO KEY UPDATE)은 그 노트를 참조하는 자식 행 insert(FK 검사의 KEY SHARE)는 막지 않는다.
+          access.lockForEdit(callerId, pageId);
+          access.requireUsable();
           // 되돌리기(거꾸로 넣기)가 도는 중에 새 작업이 본문을 읽으면 반쯤 되돌린 본문을 기준본으로 쓴다 — 끝날 때까지 막는다.
           if (jobs.undoInProgress(pageId)) {
             throw RecordingException.minutesUndoBusy();
@@ -254,11 +255,10 @@ public class MinutesService {
     Undoing c =
         tx.execute(
             st -> {
-              // 노트 권한을 먼저 본다 — 권한이 없으면 작업 행을 읽지도 잠그지도 않는다.
-              access.requireEditor(callerId, pageId);
+              // 노트 권한을 먼저 본다 — 권한이 없으면 작업 행을 읽지도 잠그지도 않는다. 이어 노트 행을 잠가 「새로 추가」 시작·이동·삭제와 줄
+              // 세운다 — 커밋 안 된 새 작업이 있으면 그 커밋을 기다렸다가 아래 검사에서 보고, 옮겨졌으면 새 권한으로 판정한다(WP-3458).
+              access.lockForEdit(callerId, pageId);
               access.requireUsable();
-              // 노트 행을 잠가 「새로 추가」 시작과 줄 세운다 — 커밋 안 된 새 작업이 있으면 그 커밋을 기다렸다가 아래 검사에서 본다.
-              jobs.lockPage(pageId);
               Job j =
                   jobs.lock(jobId)
                       .filter(found -> found.pageId() == pageId)
@@ -317,6 +317,7 @@ public class MinutesService {
         || e instanceof WikiPageEditLockedException
         || e instanceof WikiForbiddenException
         || e instanceof WikiPageNotFoundException
+        || e instanceof WikiSpaceNotFoundException
         || e instanceof WikiPageKindMismatchException
         || e instanceof CollabBodyRejectedException
         || e instanceof CollabRequestRejectedException
@@ -870,7 +871,10 @@ public class MinutesService {
                 return false;
               });
       return Boolean.FALSE.equals(landed) ? Sent.RECOMPOSE : Sent.ENDED;
-    } catch (WikiForbiddenException | WikiPageNotFoundException | WikiPageKindMismatchException e) {
+    } catch (WikiForbiddenException
+        | WikiPageNotFoundException
+        | WikiSpaceNotFoundException
+        | WikiPageKindMismatchException e) {
       // 노트가 지워졌으면 작업 행도 함께 지워져 조용히 끝난다.
       fail(c, FORBIDDEN);
       return Sent.ENDED;
@@ -1047,7 +1051,10 @@ public class MinutesService {
     try {
       readTx.executeWithoutResult(st -> access.requireEditor(userId, pageId));
       return true;
-    } catch (WikiForbiddenException | WikiPageNotFoundException | WikiPageKindMismatchException e) {
+    } catch (WikiForbiddenException
+        | WikiPageNotFoundException
+        | WikiSpaceNotFoundException
+        | WikiPageKindMismatchException e) {
       return false;
     }
   }

@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.jooq.CommonTableExpression;
@@ -827,6 +828,23 @@ public class WikiPageRepository {
    */
   public void lockSpaceTree(long spaceId) {
     dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", WIKI_TREE_LOCK_CLASS, (int) spaceId);
+  }
+
+  /** 여러 공간의 트리 락을 늘 id 순으로 잡는다 — 서로 반대 방향으로 옮기는 두 요청이 서로를 기다리는 교착을 막는다. */
+  public void lockSpaceTrees(long... spaceIds) {
+    LongStream.of(spaceIds).distinct().sorted().forEach(this::lockSpaceTree);
+  }
+
+  /**
+   * {@link #lockSpaceTree} 와 같은 잠금을 기다리지 않고 시도만 한다(WP-3458). 이미 다른 스페이스의 트리 락을 쥔 채 잡을 때 쓴다 — 거기서
+   * 기다리면 id 순으로 두 락을 잡는 스페이스 사이 이동과 서로 기다릴 수 있다. 잡았으면 트랜잭션 종료 시 자동 해제.
+   *
+   * @return 잡았으면 true, 다른 트랜잭션이 쥐고 있으면 false
+   */
+  public boolean tryLockSpaceTree(long spaceId) {
+    return dsl.fetchOne(
+            "SELECT pg_try_advisory_xact_lock(?, ?)", WIKI_TREE_LOCK_CLASS, (int) spaceId)
+        .get(0, Boolean.class);
   }
 
   public void move(long pageId, Long parentId, int position) {

@@ -518,11 +518,16 @@ public class RecordingPipeline {
     tx.executeWithoutResult(
         st -> {
           // 없는 녹음은 볼 수 없는 노트와 같은 404 로 답한다.
+          RecordingRow found =
+              recordings
+                  .find(recordingId)
+                  .orElseThrow(() -> new WikiPageNotFoundException(recordingId));
+          // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 본다(WP-3458). 노트 행 → 녹음 행 순이라 녹음 행은 그 뒤에 잠근다.
+          access.lockForEdit(callerId, found.pageId());
           RecordingRow row =
               recordings
                   .lock(recordingId)
                   .orElseThrow(() -> new WikiPageNotFoundException(recordingId));
-          access.requireEditor(callerId, row.pageId());
           access.requireUsable();
           if (row.status() != RecordingStatus.READY && !row.canRetry()) {
             throw RecordingException.notRetryable();

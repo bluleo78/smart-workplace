@@ -75,7 +75,6 @@ public class WikiAttachmentService {
   private final WikiAttachmentStorage storage;
   private final WikiAttachmentRepository attachments;
   private final WikiPageRepository pages;
-  private final WikiPermissions perms;
   // WP-579 공유 링크로 들어온 사람 — 이미지 보기(VIEWER)·붙여넣기(EDITOR)를 멤버·공유 중 높은 역할로 판정한다.
   private final WikiShareAccess shareAccess;
   // #759 (B) 테넌트 쿼터 — 드라이브 모듈의 쿼터 계산·잠금을 그대로 쓴다(chat/messaging/issue 도 drive 서비스를 직접 쓰는 선례).
@@ -130,8 +129,8 @@ public class WikiAttachmentService {
   public WikiAttachmentResponse upload(
       long callerId, long pageId, MultipartFile file, String shareToken) {
     var detail = pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    long spaceId = detail.spaceId();
-    shareAccess.effectiveRole(spaceId, pageId, callerId, shareToken, "EDITOR");
+    // 파일 분류·용량 잠금에 앞서 권한부터 본다 — 저장 직전의 판정은 아래 lockForEdit 이 다시 한다.
+    shareAccess.effectiveRole(detail.spaceId(), pageId, callerId, shareToken, "EDITOR");
 
     if (file.isEmpty()) {
       throw new WikiAttachmentRejectedException("빈 파일입니다.");
@@ -148,6 +147,9 @@ public class WikiAttachmentService {
     requireWithinSize(kind, file.getSize(), originalName);
 
     guardNewAttachments(pageId, detail.body(), 1, file.getSize());
+    // WP-3458: 파일을 쓰기 전에 노트 행을 쥐고 다시 판정한다 — 겹친 이동으로 권한을 잃은 사람이 옮겨진 노트에 올리지 못하게. 디스크에 쓴 파일은
+    // 롤백해도 지워지지 않아 거절은 쓰기 전에 끝나야 한다. 잠금 순서는 용량 → 노트.
+    long spaceId = shareAccess.lockForEdit(pageId, callerId, shareToken);
 
     String detectedMime = kind.mime();
     Long fileId = storage.storeTemporary(file, callerId, detectedMime, originalName);
@@ -430,9 +432,8 @@ public class WikiAttachmentService {
    * 영구히 남는다(리뷰 지적 — Task 4 가 이 서비스를 페이지 저장 트랜잭션에 엮으면서 현실적인 시나리오가 됨).
    */
   public void delete(long callerId, long pageId, long fileId) {
-    long spaceId =
-        pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    perms.requireRole(spaceId, callerId, "EDITOR");
+    // WP-3458: 노트 행을 쥐고 지금 스페이스의 권한으로 판정한다. 스페이스 구성원만 지우므로 공유 토큰은 넘기지 않는다.
+    long spaceId = shareAccess.lockForEdit(pageId, callerId, null);
     requireBound(pageId, fileId);
     attachments.deleteMapping(fileId);
     notifier.attachmentChanged(ResourceChangedEvent.OP_DELETED, spaceId, pageId, callerId);
