@@ -4,9 +4,11 @@ import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { useAssistant } from '@/components/ai/AIAssistantContext'
 import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
 import { AiLabel } from '@/components/ai/AiLabel'
+import { isInAiPanelDom } from '@/components/ai/aiPanelSurface'
 import { AiSummarySkeleton } from '@/components/ai/AiSummarySkeleton'
 import { MessageActionSheet, type MessageSheetAction } from '@/components/chat/MessageActionSheet'
 import { FilterLine } from '@/components/filter/FilterLine'
@@ -2190,28 +2192,36 @@ function MailInbox() {
     notifyPartial(truncated)
   }
   // Esc 로 선택 해제 — 열린 확인 창·메뉴·드롭다운(이 Esc 는 그것을 닫는 데 쓰인다)·한글 조합·글자 입력칸·select 의 Esc 는 건드리지 않는다.
-  // 터치 셸(selectable 아님)에는 처리기를 달지 않는다. 선택도 없고 열린 상세·크게 보기도 없으면 달지 않는다.
+  // 선택도 없고 상세·크게 보기도 없으면 달지 않는다. 터치 셸(selectable=false)에는 선택 해제가 없지만 상세·크게 보기가 열려 있으면
+  // 처리기가 붙는다(WP-3022 리뷰 후속 — 예전 주석 「터치 셸에는 처리기를 달지 않는다」 와 달라 실제 동작과 맞춘다).
   const hasSelection = selectable && liveSel.ids.length > 0
   // WP-2277 크게 보기 — 주소 view=full + 데스크톱 + 메일이 열려 있을 때만(주소가 단일 원천). 켜기·끄기는 replace 이동이고,
   // 지금 history state(열림 마크)를 그대로 넘겨 useHistoryParam 의 마크를 잃지 않는다.
   const fullView = isMailFullView(params, { isMobile, hasMessage: selectedId != null })
   const setFullView = (on: boolean) => setParams(withMailFullView(params, on), { replace: true, state: location.state })
   const setFullViewRef = useLatest(setFullView)
+  // AI 패널 모드 — 전역 Esc 리스너(AIAssistantContext)와 같은 Esc 를 두지 않기 위한 가드(WP-3022 리뷰 후속 1).
+  const { mode: aiMode } = useAssistant()
   // 처리기 하나가 가드를 한 번만 통과시키고, 한 Esc 에 하나만 한다 — 크게 보기면 그것만 끄고(WP-2277), 아니면 열린 상세를 닫고(초점 예약), 아니면 선택을 푼다. WP-3022 리뷰: 선택과 상세가 동시에 있을 때는 가장 최근에 연 레이어(상세)를 닫는 것이 맞다 — 선택을 먼저 풀면 고른 걸 다시 고르는 번거움이 생긴다.
   useEffect(() => {
     if (!hasSelection && !fullView && selectedId == null) return
     const onKey = (e: KeyboardEvent) => {
       if (!isPlainEscape(e) || isEscapeForInnerOverlay(e)) return
-      // 비모달 답장 도크(mail-compose-dock) 안의 Esc — 도크 고유 동작에 맡긴다. 닫으면 글 쓰는 중에도 상세가 닫힌다(WP-3022 리뷰).
-      if ((e.target as HTMLElement | null)?.closest?.('[data-testid="mail-compose-dock"]')) return
+      // AI 패널이 열려 있거나 Esc 가 AI 패널 안에서 왔으면 이 Esc 는 패널 닫기 몫 — 상세를 함께 닫지 않는다(한 번에 하나만 닫힌다).
+      if (aiMode !== 'closed' || isInAiPanelDom(e.target)) return
+      // 작성 도크가 열려 있으면 초점이 목록·body 에 있어도 Esc 는 도크 몫이다 — 가드가 e.target 만 보던 때는
+      // 도크 단추 밖에서 누른 Esc 가 상세를 닫아 글 쓰는 중 읽기가 사라졌다(WP-3022 리뷰 후속 2).
+      if (openComposeDraft != null) return
       if (isTextEntryTarget(e.target) || e.target instanceof HTMLSelectElement) return
+      // 패널 열림 가드가 한 Esc 를 둘로 나누고, 동작한 Esc 는 기본 동작을 막아 뒤에 defaultPrevented 를 보는 리스너까지 함께 닫히지 않는다(WP-3022 리뷰 후속 1).
+      e.preventDefault()
       if (fullView) setFullViewRef.current(false)
       else if (selectedId != null) closeDetailRef.current(selectedId)
       else setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hasSelection, keepKey, fullView, setFullViewRef, selectedId, closeDetailRef])
+  }, [hasSelection, keepKey, fullView, setFullViewRef, selectedId, closeDetailRef, aiMode, openComposeDraft])
   // WP-1341 분류 바꾸기 — 보낸편지함·서버 메일함 보기(AI 배지를 끄는 보기)와 AI 분류가 꺼진 계정에는 없다.
   const changeCategory = useChangeMailCategory(accountIdNum)
   // WP-1742 별표 보기도 없다 — 받은편지함 밖 메일이 섞여 있어 분류(받은편지함 AI 분류)가 뜻이 없는 메일이 있다.

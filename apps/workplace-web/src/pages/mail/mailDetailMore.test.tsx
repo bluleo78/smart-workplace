@@ -5,8 +5,10 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { useAssistant } from '@/components/ai/AIAssistantContext'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
+import { settleHistory } from '@/test/history'
 import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { MailMoveRequest, MailMoveResponse } from '@/types/mailFolder'
 
@@ -716,6 +718,16 @@ describe('늦게 온 AI 초안 리뷰 후속 (WP-3018)', () => {
 
 // WP-3022 상세를 Esc 또는 브라우저 뒤로가기로 닫아도 초점이 body 로 떨어지지 않고 목록 행(없으면 빈 상태)으로 이어지는지.
 describe('상세가 닫힌 뒤 초점 (WP-3022)', () => {
+  /** AI 패널을 여는 테스트 단추 — 메일 트리엔 패널이 없어 모드만 바꾼다(WP-3022 리뷰 후속 1: 패널이 열린 동안 Esc 는 상세 몫이 아니다). */
+  function AiPanelTrigger() {
+    const ai = useAssistant()
+    return (
+      <button type="button" data-testid="ai-panel-open" onClick={() => ai.open('side')}>
+        AI 패널 열기
+      </button>
+    )
+  }
+
   /** 목록이 6·7·8 세 통인 받은편지함 — 초기 주소로 7 의 상세를 연다. */
   function renderThree(openId: number) {
     return renderMail(`/mail/1?messageId=${openId}`, {
@@ -725,8 +737,21 @@ describe('상세가 닫힌 뒤 초점 (WP-3022)', () => {
         http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, subject: '둘', seen: true }))),
         http.get('/api/v1/mail/messages/8', () => HttpResponse.json(detail({ id: 8, subject: '셋', seen: true }))),
       ],
+      extra: <AiPanelTrigger />,
     })
   }
+
+  test('AI 패널이 열려 있으면 초점이 패널 단추에 있어도 Esc 는 상세를 닫지 않는다', async () => {
+    const { user, location } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    await user.click(screen.getByTestId('ai-panel-open'))
+    // 패널 단추(패널 밖)에서 누른 Esc — 한 Esc 로 패널과 상세가 동시에 닫히지 않도록 패널 열림 상태에서 가드한다(WP-3022 리뷰 후속 1).
+    // 여기서는 상세가 남는 쪽만 본다 — testkit 이 hotkeysEnabled={false} 라 패널 닫기 리스너가 없어, 같은 Esc 로 패널이 닫히는 쪽은 이 트리에서 잴 수 없다.
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    expect(location()).toContain('messageId=7')
+    expect(screen.getByTestId('mail-detail')).toBeInTheDocument()
+  })
 
   test('Esc 로 닫으면 그 행으로 간다(행이 없으면 목록 영역으로)', async () => {
     const { user } = renderThree(7)
