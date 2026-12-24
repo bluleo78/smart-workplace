@@ -1,5 +1,6 @@
 package com.workplace.drive.m365;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -24,6 +25,10 @@ import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
@@ -423,5 +428,173 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
         .andExpect(jsonPath("$.accounts[0].teams.length()").value(0))
         .andExpect(jsonPath("$.accounts[0].sites.length()").value(0));
+  }
+
+  /** 팀 ids 를 가진 팀 목록을 스텁하고 팔로우 사이트는 비운다(팀 병렬 조회 검증용, WP-3421). */
+  private void stubTeams(String email, List<String> ids) {
+    String teams =
+        String.join(
+            ",",
+            ids.stream()
+                .map(id -> "{\"id\":\"" + id + "\",\"displayName\":\"팀 " + id + "\"}")
+                .toList());
+    stub(email, "/me/joinedTeams", "{\"value\":[" + teams + "]}");
+    stub(email, "/me/followedSites", "{\"value\":[]}");
+  }
+
+  /** 라이브러리 하나짜리 drives 응답. */
+  private static JsonNode drives(String driveId) {
+    return JSON.readTree(
+        "{\"value\":[{\"id\":\""
+            + driveId
+            + "\",\"name\":\"Documents\",\"webUrl\":\"https://x/"
+            + driveId
+            + "\"}]}");
+  }
+
+  /** 래치를 제한 시간까지 기다린다 — 끝내 열리지 않으면(차례로 부르는 경우) false. */
+  private static boolean await(CountDownLatch latch) {
+    try {
+      return latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /** 첫 항목의 응답은 둘째 항목의 호출이 끝나야 돌아온다 — 차례로 부르면 첫 항목이 시간 초과로 비게 된다(WP-3421). */
+  private void stubFirstWaitsForSecond(String email, String first, String second) {
+    CountDownLatch secondDone = new CountDownLatch(1);
+    when(graphApiClient.get(eq("sp-" + email), startsWith(first), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              if (!await(secondDone)) {
+                throw new MailSyncException("둘째 호출이 나란히 시작되지 않음");
+              }
+              return drives("d1" + first);
+            });
+    when(graphApiClient.get(eq("sp-" + email), startsWith(second), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              secondDone.countDown();
+              return drives("d2" + second);
+            });
+  }
+
+  @Test
+  void libraries_of_teams_and_sites_are_read_in_parallel_keeping_order() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubTeams("a@example.com", List.of("g1", "g2"));
+    stub(
+        "a@example.com",
+        "/me/followedSites",
+        "{\"value\":[{\"id\":\"s1\",\"displayName\":\"영업\"},"
+            + "{\"id\":\"s2\",\"displayName\":\"인사\"}]}");
+    stubFirstWaitsForSecond("a@example.com", "/groups/g1/drives", "/groups/g2/drives");
+    stubFirstWaitsForSecond("a@example.com", "/sites/s1/drives", "/sites/s2/drives");
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].name").value("팀 g1"))
+        .andExpect(
+            jsonPath("$.accounts[0].teams[0].libraries[0].driveId").value("d1/groups/g1/drives"))
+        .andExpect(jsonPath("$.accounts[0].teams[1].name").value("팀 g2"))
+        .andExpect(
+            jsonPath("$.accounts[0].teams[1].libraries[0].driveId").value("d2/groups/g2/drives"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].name").value("영업"))
+        .andExpect(
+            jsonPath("$.accounts[0].sites[0].libraries[0].driveId").value("d1/sites/s1/drives"))
+        .andExpect(jsonPath("$.accounts[0].sites[1].name").value("인사"))
+        .andExpect(
+            jsonPath("$.accounts[0].sites[1].libraries[0].driveId").value("d2/sites/s2/drives"));
+  }
+
+  @Test
+  void parallel_reads_are_capped() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    List<String> ids = IntStream.range(0, 12).mapToObj(n -> "g" + n).toList();
+    stubTeams("a@example.com", ids);
+    AtomicInteger active = new AtomicInteger();
+    AtomicInteger max = new AtomicInteger();
+    // 둘이 동시에 들어올 때까지 기다려 "나란히 부른다"를 확정하고, 잠깐 머물러 상한 초과가 드러나게 한다
+    CountDownLatch twoArrived = new CountDownLatch(2);
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/groups/"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              max.accumulateAndGet(active.incrementAndGet(), Math::max);
+              try {
+                twoArrived.countDown();
+                await(twoArrived);
+                Thread.sleep(50);
+                String url = i.getArgument(1);
+                return drives("d-" + url.split("/")[2]);
+              } finally {
+                active.decrementAndGet();
+              }
+            });
+
+    var result =
+        mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accounts[0].teams.length()").value(12));
+    for (int n = 0; n < 12; n++) {
+      result.andExpect(
+          jsonPath("$.accounts[0].teams[" + n + "].libraries[0].driveId").value("d-g" + n));
+    }
+    assertThat(max.get()).isBetween(2, SharePointLibraryService.MAX_PARALLEL);
+  }
+
+  @Test
+  void one_failure_does_not_affect_others_in_parallel() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubTeams("a@example.com", List.of("g1", "g2", "g3"));
+    stub("a@example.com", "/groups/g1/drives", drives("d1").toString());
+    stub("a@example.com", "/groups/g3/drives", drives("d3").toString());
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/groups/g2/drives"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries[0].driveId").value("d1"))
+        .andExpect(jsonPath("$.accounts[0].teams[1].libraries.length()").value(0))
+        .andExpect(jsonPath("$.accounts[0].teams[2].libraries[0].driveId").value("d3"));
+  }
+
+  @Test
+  void parallel_401_retries_account_once_with_new_token() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    // 상한보다 많은 팀의 맨 앞이 401 이라, 기다리던 팀을 취소하는 길까지 지난다
+    int count = SharePointLibraryService.MAX_PARALLEL + 2;
+    List<String> ids = IntStream.rangeClosed(1, count).mapToObj(n -> "g" + n).toList();
+    stubTeams("a@example.com", ids);
+    for (int n = 2; n <= count; n++) {
+      stub("a@example.com", "/groups/g" + n + "/drives", drives("d" + n).toString());
+    }
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/groups/g1/drives"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(401, "InvalidAuthenticationToken"))
+        .thenReturn(drives("d1"));
+
+    var result =
+        mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+            .andExpect(jsonPath("$.accounts[0].teams.length()").value(count));
+    for (int n = 1; n <= count; n++) {
+      result.andExpect(
+          jsonPath("$.accounts[0].teams[" + (n - 1) + "].libraries[0].driveId").value("d" + n));
+    }
+    verify(graphApiClient, times(2)).refreshWithScope(eq("refresh-a@example.com"), anyString());
   }
 }
