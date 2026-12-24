@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WIKI_HTML_DRAFT;
 import static com.workplace.jooq.Tables.WIKI_HTML_EDIT_LOCK;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
@@ -20,12 +21,14 @@ import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreateHtmlPageRequest;
 import com.workplace.wiki.dto.CreatePageRequest;
+import com.workplace.wiki.dto.HtmlLockHeartbeatRequest;
 import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.RevisionReason;
 import com.workplace.wiki.dto.SaveHtmlPageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiAttachmentResponse;
 import com.workplace.wiki.dto.WikiHtmlLockAcquired;
+import com.workplace.wiki.dto.WikiHtmlLockStatus;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
@@ -34,6 +37,7 @@ import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
+import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.service.WikiAttachmentService;
 import com.workplace.wiki.service.WikiHtmlLockService;
@@ -46,6 +50,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -56,13 +61,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 
 /**
- * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416). 첨부 올리기·지우기와 HTML 편집 시작도 같다(WP-3458).
+ * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416). 첨부 올리기·지우기, HTML 편집 시작·편집 중 신호, 트리
+ * 락을 기다린 이동도 같다(WP-3458).
  *
  * <p>이동을 트랜잭션을 연 채(커밋 전) 멈춰 두고 옛 스페이스에서만 확실히 편집할 수 있는 사람의 쓰기를 보내, 그 쓰기가 이동의 행 잠금을 기다리게 만들어 결정적으로
  * 재현한다.
@@ -72,6 +79,7 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
 
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiPageService pageService;
+  @Autowired WikiPageRepository pages;
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiRevisionService revisionService;
   @Autowired WikiRevisionRepository revisions;
@@ -412,6 +420,95 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         .satisfies(e -> assertThat(e.spaceId()).isEqualTo(targetId));
   }
 
+  @ParameterizedTest(name = "새 스페이스 보기 멤버={0}")
+  @ValueSource(booleans = {false, true})
+  void 새_스페이스를_편집할_수_없으면_겹친_HTML_편집_중_신호는_거절되고_잠금도_저장본도_그대로다(boolean viewer) throws Exception {
+    if (viewer) {
+      spaceService.addMember(owner, targetId, editor, "VIEWER");
+    }
+    htmlPage();
+    UUID token = editSession();
+    OffsetDateTime before = lastActiveAt();
+
+    Object result = race(this::moveToTarget, () -> heartbeatAsEditor(token));
+
+    assertThat(result)
+        .isInstanceOf(viewer ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    assertThat(lastActiveAt()).isEqualTo(before);
+    assertThat(htmlDraftCount()).isZero();
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_HTML_편집_중_신호가_저장본을_남긴다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    htmlPage();
+    UUID token = editSession();
+
+    Object result = race(this::moveToTarget, () -> heartbeatAsEditor(token));
+
+    assertThat(result)
+        .isInstanceOfSatisfying(WikiHtmlLockStatus.class, s -> assertThat(s.mine()).isTrue());
+    assertThat(htmlDraftCount()).isEqualTo(1);
+  }
+
+  /** 트리 락을 기다리는 사이 이동하는 사람이 편집 권한을 잃는 경우들. */
+  enum LostEdit {
+    같은_스페이스_내보냄(false, false, false),
+    같은_스페이스_보기로_강등(false, false, true),
+    다른_스페이스로_원본에서_내보냄(true, false, false),
+    다른_스페이스로_원본에서_보기로_강등(true, false, true),
+    다른_스페이스로_대상에서_내보냄(true, true, false),
+    다른_스페이스로_대상에서_보기로_강등(true, true, true);
+
+    /** 다른 스페이스로 옮기는가(아니면 같은 스페이스의 다른 부모로). */
+    final boolean across;
+
+    /** 권한을 잃는 곳이 대상 스페이스인가(아니면 원본). */
+    final boolean inTarget;
+
+    /** 보기로 강등인가(아니면 내보내기). */
+    final boolean demoted;
+
+    LostEdit(boolean across, boolean inTarget, boolean demoted) {
+      this.across = across;
+      this.inTarget = inTarget;
+      this.demoted = demoted;
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(LostEdit.class)
+  void 트리_락을_기다리는_사이_편집_권한을_잃으면_이동은_거절되고_노트는_그대로다(LostEdit lost) throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    long folderId = pageService.create(owner, sourceId, new CreatePageRequest(null, "폴더")).id();
+    long lostSpace = lost.inTarget ? targetId : sourceId;
+    MovePageRequest request =
+        lost.across ? new MovePageRequest(null, 0, targetId) : new MovePageRequest(folderId, 0);
+
+    Object result =
+        race(
+            () -> {
+              // 앞선 이동처럼 트리 락을 쥔 채 권한을 거둔다 — 커밋되면 기다리던 이동이 락을 얻는다.
+              pages.lockSpaceTrees(sourceId, targetId);
+              if (lost.demoted) {
+                spaceService.changeRole(owner, lostSpace, editor, "VIEWER");
+              } else {
+                spaceService.removeMember(owner, lostSpace, editor);
+              }
+            },
+            () -> {
+              pageService.move(editor, pageId, request);
+              return "옮김";
+            });
+
+    assertThat(result)
+        .isInstanceOf(
+            lost.demoted ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    WikiPageDetail after = read();
+    assertThat(after.spaceId()).isEqualTo(sourceId);
+    assertThat(after.parentId()).isNull();
+  }
+
   @Test
   void 기다리는_사이_지워진_노트의_첨부_올리기는_없는_노트로_거절된다() throws Exception {
     long diskBefore = wikiFilesOnDisk();
@@ -585,6 +682,34 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         htmlPageService
             .create(owner, sourceId, new CreateHtmlPageRequest(null, "원래 제목", "<p>첫 원본</p>"))
             .id();
+  }
+
+  /** 편집자가 경합 전에 시작해 커밋해 둔 HTML 편집 세션의 표지. */
+  private UUID editSession() {
+    return callInTenant(1L, () -> htmlLockService.acquire(editor, pageId).token());
+  }
+
+  /** 겹친 편집 중 신호 — 고치던 소스를 함께 보낸다. */
+  private Object heartbeatAsEditor(UUID token) {
+    return htmlLockService.heartbeat(
+        editor, pageId, new HtmlLockHeartbeatRequest(token, "<p>고치던 원본</p>", 1));
+  }
+
+  /** HTML 편집 잠금의 마지막 입력 시각. */
+  private OffsetDateTime lastActiveAt() {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .select(WIKI_HTML_EDIT_LOCK.LAST_ACTIVE_AT)
+                .from(WIKI_HTML_EDIT_LOCK)
+                .where(WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(pageId))
+                .fetchSingle(WIKI_HTML_EDIT_LOCK.LAST_ACTIVE_AT));
+  }
+
+  private int htmlDraftCount() {
+    return callInTenant(
+        1L, () -> baseDsl.fetchCount(WIKI_HTML_DRAFT, WIKI_HTML_DRAFT.PAGE_ID.eq(pageId)));
   }
 
   private int htmlLockCount() {

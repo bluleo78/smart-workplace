@@ -839,6 +839,8 @@ public class WikiPageService {
     // 락 없이는 "X 를 Y 밑으로" 와 "Y 를 X 밑으로" 가 동시에 통과해 되돌릴 수 없는 사이클이 남는다.
     pages.lockSpaceTree(spaceId);
     requireStillInSpace(pageId, spaceId);
+    // WP-3458: 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
+    perms.requireRole(spaceId, callerId, "EDITOR");
     requireMovable(pageId, spaceId, req.parentId());
     // WP-579: 옮기기 전 부모 — 하위 포함 공유 범위에서 빠지는지·들어가는지를 비교한다.
     Long oldParentId = pages.findParentId(pageId);
@@ -900,7 +902,7 @@ public class WikiPageService {
 
   /**
    * 페이지를 하위 페이지와 함께 다른 스페이스로 옮긴다(WP-988). 페이지 id 를 그대로 두어 판 기록·첨부·멘션·백링크가 모두 따라가고, 링크 공유는 토큰 그대로 함께
-   * 옮기되 만든 사람이 대상 스페이스 편집자가 아니면 해제한다. 원본·대상 스페이스 모두 EDITOR 이상(원본은 호출자가 이미 확인했다).
+   * 옮기되 만든 사람이 대상 스페이스 편집자가 아니면 해제한다. 원본·대상 스페이스 모두 EDITOR 이상 — 트리 락을 잡은 뒤 양쪽을 다시 확인한다(WP-3458).
    */
   private void moveAcrossSpaces(
       long callerId, long pageId, long sourceSpaceId, MovePageRequest req) {
@@ -909,6 +911,9 @@ public class WikiPageService {
     perms.requireRole(targetSpaceId, callerId, "EDITOR");
     pages.lockSpaceTrees(sourceSpaceId, targetSpaceId);
     requireStillInSpace(pageId, sourceSpaceId);
+    // WP-3458: 락을 기다리는 사이 어느 쪽이든 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
+    perms.requireRole(sourceSpaceId, callerId, "EDITOR");
+    perms.requireRole(targetSpaceId, callerId, "EDITOR");
     // 새 부모는 대상 스페이스의 페이지여야 한다. 옮길 서브트리는 원본 스페이스에 있으니 사이클은 생길 수 없다.
     if (req.parentId() != null) {
       requireParentInSpace(targetSpaceId, req.parentId());

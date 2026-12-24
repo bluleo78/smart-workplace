@@ -41,8 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>스페이스 소유자는 남의 잠금을 강제로 풀 수 있다(임시 저장본은 남긴다).
  * </ul>
  *
- * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다. 「편집」은 노트 행을 쥔 뒤 판정해, 겹친
- * 스페이스 이동이 끝난 뒤의 역할을 따른다(WP-3458).
+ * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다. 「편집」과 편집 중 신호는 노트 행을 쥔 뒤
+ * 판정해, 겹친 스페이스 이동이 끝난 뒤의 역할을 따른다(WP-3458).
  */
 @Service
 @RequiredArgsConstructor
@@ -52,7 +52,7 @@ public class WikiHtmlLockService {
 
   private final WikiHtmlLockRepository locks;
   private final WikiPermissions perms;
-  // WP-3458: 편집 시작은 노트 행을 쥐고 지금 스페이스의 권한으로 판정한다.
+  // WP-3458: 편집 시작·편집 중 신호는 노트 행을 쥐고 지금 스페이스의 권한으로 판정한다.
   private final WikiShareAccess shareAccess;
   private final WikiHtmlLockClock clock;
   private final ApplicationEventPublisher publisher;
@@ -117,6 +117,8 @@ public class WikiHtmlLockService {
    */
   @Transactional
   public WikiHtmlLockStatus heartbeat(long callerId, long pageId, HtmlLockHeartbeatRequest req) {
+    // WP-3458: 「편집」과 같게 겹친 이동·삭제의 커밋을 기다린다 — 옮겨진 뒤 권한이 없으면 잠금을 늘리지도 임시 저장본을 남기지도 않는다.
+    shareAccess.lockForEdit(pageId, callerId, null);
     Access access = requireHtml(callerId, pageId, "EDITOR");
     if (req.html() != null) {
       WikiHtmlPageService.requireWithinLimit(req.html());
