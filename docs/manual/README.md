@@ -19,7 +19,7 @@ Gen:iA Works 의 매뉴얼 두 권을 Markdown 원본에서 HTML 을 거쳐 A4 �
 | `pnpm manual:prose [<book>]` | 굵게 쓴 문구를 앱 소스의 한국어 화면 문구와 대조(못 찾은 것은 「미확인 굵게」 목록으로만 출력), 알림 상자 표기, 장 번호 앞 0, 강조 미종결, 남은 `TODO(집필)` |
 | `pnpm manual:pdf [<book>]` | `dist/manual/<book>/manual.html` 과 PDF 를 만든다(Playwright Chromium 인쇄). 장이 없거나, 못 실은 그림이나 없는 표식 키가 있으면 실패(예전 산출물은 먼저 지운다) |
 | `pnpm manual:shots` | 화면을 찍고 표식 좌표를 `shots/<book>/boxes.json` 에 기록한다. 환경변수 `MANUAL_BOOK`(기본 `user`)·`MANUAL_WEB`·`MANUAL_API`·`MANUAL_PASS` — 뒤의 셋은 기본값이 없어 찍을 장면이 있으면 반드시 준다. 일부만 다시 찍기는 `MANUAL_SHOTS_ONLY=id,...`. 실패한 장면의 좌표는 기록하지 않는다 |
-| `pnpm manual:help` | 사용자 매뉴얼을 절 단위 도움말 묶음으로 `dist/manual/help/` 에 쓴다(`--out <dir>` 로 바꿈 — 저장소 안이면 `dist/` 아래만, 시작 전에 비움). 묶음 내용 문제(중복 id·못 푼 절 링크·그림 PNG 없음 등)가 있으면 산출물은 쓰고 exit 1 — 아래 「도움말 묶음」 |
+| `pnpm manual:help` | 사용자 매뉴얼을 절 단위 도움말 묶음으로 `dist/manual/help/` 에 쓴다(`--out <dir>` 로 바꿈 — 저장소 안이면 `dist/` 아래만, 링크를 거쳐도 실제 자리로 판정, 시작 전에 비움). 묶음 내용 문제(중복 id·못 푼 절 링크·그림 PNG 없음 등)가 있으면 산출물은 쓰고 exit 1 — 아래 「도움말 묶음」 |
 | `pnpm manual:help-figures` | 사용자 매뉴얼 그림마다 PDF 와 같은 자르기·번호 표식을 얹은 도움말 그림 PNG 를 `help-figures/user/` 에 만든다(Playwright Chromium). 입력 해시가 `manifest.json` 과 다르거나 없는 그림만 다시 찍고 `--all` 이면 전부, 매뉴얼에서 빠진 그림은 지운다. 원본 샷이 없거나 찍다가 실패한 그림이 있으면 나머지와 manifest 는 쓰고 exit 1. 다시 찍은(`manual:shots`) 뒤 돌리고 PNG 를 함께 커밋한다 |
 | `pnpm test:manual` | 매뉴얼 도구의 단위 시험 |
 | `node docs/manual/scripts/seed-operator.mjs` | 운영자 매뉴얼 촬영용 가상 테넌트를 격리 스택에 넣는다. 환경변수 `MANUAL_API`·`MANUAL_PASS`(둘 다 필수, 값은 출력하지 않음). 빈 DB 의 첫 가입자를 슈퍼어드민(`ops@example.com`)으로 만들고, 나머지는 플랫폼 API 로만 넣는다. 다시 돌려도 된다(있는 테넌트·계정은 건너뜀). **운영자 매뉴얼 격리 스택에만 돈다** — `MANUAL_API` 가 `http://localhost:6166` 이 아니면 멈춘다(공유 개발 DB·다른 세션 스택의 첫 가입 자리를 가져가지 않게) |

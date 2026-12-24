@@ -2,7 +2,7 @@
 // 형식은 docs/superpowers/specs/help-panel-design.md 14절 계약(필드 이름 고정, 추가만 허용)과 계획의 「내가 정한 것」 6~12·16.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, readdir, cp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, readdir, cp, rm, symlink, lstat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -477,4 +477,77 @@ test('help-bundle CLI: 저장소 안이면 dist/ 아래만 — docs/manual 같�
   const r = run(outside);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(existsSync(path.join(outside, 'manual-index.json')));
+});
+
+// 링크는 가짜 저장소(outer) 밖의 별도 임시 폴더에 둔다 — 「저장소 밖으로 보이는 경로」가 링크를 거쳐 안을 가리키게 한다.
+async function linkDir(t) {
+  const links = await mkdtemp(path.join(tmpdir(), 'help-links-'));
+  t.after(() => rm(links, { recursive: true, force: true }));
+  await mkdir(path.join(links, 'target'));
+  await writeFile(path.join(links, 'target', 'keep.txt'), 'keep');
+  return links;
+}
+
+test('help-bundle CLI: 링크를 거쳐 저장소 루트·그 위·dist/ 밖을 가리켜도 exit 2 로 지우지 않는다', async (t) => {
+  const { outer, repo, scripts, run } = await fakeRepo(t);
+  const links = await linkDir(t);
+  await symlink(repo, path.join(links, 'repo'));
+  await symlink(outer, path.join(links, 'outer'));
+  await symlink(path.join(links, 'loop'), path.join(links, 'loop'));
+  await symlink(path.join(repo, 'docs', 'gone'), path.join(links, 'dangling')); // 대상이 없는 링크
+  await mkdir(path.join(repo, 'dist'));
+  await symlink(path.join(repo, 'docs'), path.join(repo, 'dist', 'link'));
+  await symlink(path.join(links, 'target'), path.join(repo, 'docs', 'away'));
+
+  const above = /저장소 루트이거나 그 위/;
+  const notDist = /저장소 안이면 dist\/ 아래여야/;
+  const unknown = /--out 의 실제 위치를 확인할 수 없습니다/;
+  const cases = [
+    [path.join(links, 'repo'), above],
+    [path.join(links, 'outer'), above],
+    [path.join(links, 'outer', 'repo'), above],
+    [path.join(links, 'repo', 'docs', 'manual'), notDist],
+    [path.join(links, 'repo', 'docs', 'new', 'deep'), notDist],
+    ['dist/link/x', notDist],
+    ['docs/away/x', notDist], // 저장소 안에 적은 경로는 링크 대상이 밖이어도 받지 않는다(준 경로 판정)
+    [path.join(links, 'repo', 'docs', 'away'), notDist],
+    [path.join(links, 'loop', 'x'), unknown],
+    [path.join(links, 'dangling', 'x'), unknown],
+    [path.join(links, 'dangling'), unknown],
+  ];
+  for (const [out, message] of cases) {
+    const r = run(out);
+    assert.equal(r.status, 2, `${out}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, message, out);
+    assert.doesNotMatch(r.stderr, /^ {4}at /m, out); // 스택 대신 한 줄 문구
+    assert.ok(existsSync(path.join(repo, 'keep.txt')), out);
+    assert.ok(existsSync(path.join(scripts, 'help-bundle.mjs')), out);
+  }
+  // 저장소 안의 링크는 대상이 밖이어도 저장소 파일이라 남아야 한다.
+  assert.ok((await lstat(path.join(repo, 'docs', 'away'))).isSymbolicLink());
+});
+
+test('help-bundle CLI: 링크를 거쳐도 허용된 자리면 만든다', async (t) => {
+  const { repo, run } = await fakeRepo(t);
+  const links = await linkDir(t);
+  const target = path.join(links, 'target');
+  await symlink(repo, path.join(links, 'repo'));
+  await symlink(target, path.join(links, 'away'));
+  const ok = (out) => {
+    const r = run(out);
+    assert.equal(r.status, 0, `${out}\n${r.stdout}${r.stderr}`);
+  };
+
+  ok(path.join(links, 'repo', 'dist', 'help'));
+  assert.ok(existsSync(path.join(repo, 'dist', 'help', 'manual-index.json')));
+
+  // 출력 자리 자체가 링크면 링크만 지워지고 대상 폴더 내용은 남는다.
+  ok(path.join(links, 'away'));
+  assert.ok(existsSync(path.join(target, 'keep.txt')));
+  assert.ok(existsSync(path.join(links, 'away', 'manual-index.json')));
+
+  // dist 가 저장소 밖을 가리키는 링크여도 dist/ 아래는 허용한다.
+  await rm(path.join(repo, 'dist'), { recursive: true, force: true });
+  await symlink(target, path.join(repo, 'dist'));
+  ok('dist/help');
 });
