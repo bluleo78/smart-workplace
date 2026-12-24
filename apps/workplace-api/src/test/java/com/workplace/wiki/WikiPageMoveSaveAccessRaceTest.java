@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WIKI_HTML_DRAFT;
 import static com.workplace.jooq.Tables.WIKI_HTML_EDIT_LOCK;
+import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,7 +70,7 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 
 /**
  * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416). 첨부 올리기·지우기, HTML 편집 시작·편집 중 신호, 트리
- * 락을 기다린 이동도 같다(WP-3458).
+ * 락을 기다린 이동도 같다(WP-3458). 트리 락을 기다린 노트·HTML 문서 만들기도 락 뒤의 권한으로 판정하고, HTML 편집 잠금 강제 풀기도 같다(WP-3468).
  *
  * <p>이동을 트랜잭션을 연 채(커밋 전) 멈춰 두고 옛 스페이스에서만 확실히 편집할 수 있는 사람의 쓰기를 보내, 그 쓰기가 이동의 행 잠금을 기다리게 만들어 결정적으로
  * 재현한다.
@@ -451,6 +452,34 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
     assertThat(htmlDraftCount()).isEqualTo(1);
   }
 
+  @Test
+  void 원본_스페이스_소유자일_뿐이면_겹친_강제_풀기는_거절되고_잠금이_그대로다() throws Exception {
+    long sourceOwner = user();
+    spaceService.addMember(owner, sourceId, sourceOwner, "OWNER");
+    htmlPage();
+    editSession();
+
+    Object result = race(this::moveToTarget, () -> forceReleaseAs(sourceOwner));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 새_스페이스_소유자의_겹친_강제_풀기는_풀고_새_스페이스에_알린다() throws Exception {
+    htmlPage();
+    editSession();
+
+    Object result = race(this::moveToTarget, () -> forceReleaseAs(owner));
+
+    assertThat(result).isEqualTo("풀림");
+    assertThat(htmlLockCount()).isZero();
+    // 편집 시작이 낸 이벤트(쥔 사람 있음)는 빼고 풀림 알림만 본다.
+    assertThat(events.stream(WikiHtmlLockChangedEvent.class).filter(e -> e.holderId() == null))
+        .singleElement()
+        .satisfies(e -> assertThat(e.spaceId()).isEqualTo(targetId));
+  }
+
   /** 트리 락을 기다리는 사이 이동하는 사람이 편집 권한을 잃는 경우들. */
   enum LostEdit {
     같은_스페이스_내보냄(false, false, false),
@@ -509,6 +538,61 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
     assertThat(after.parentId()).isNull();
   }
 
+  /** 트리 락을 기다리는 사이 만드는 사람이 편집 권한을 잃는 경우들. */
+  enum LostCreate {
+    노트_내보냄(false, false, false),
+    노트_보기로_강등(false, true, false),
+    HTML_문서_내보냄(true, false, false),
+    HTML_문서_보기로_강등(true, true, false),
+    하위_노트_내보냄(false, false, true);
+
+    /** HTML 문서를 만드는가(아니면 노트). */
+    final boolean html;
+
+    /** 보기로 강등인가(아니면 내보내기). */
+    final boolean demoted;
+
+    /** 부모 노트 아래에 만드는가(아니면 최상위) — 부모가 있는 만들기도 같은 판정을 거치는지 본다. */
+    final boolean underParent;
+
+    LostCreate(boolean html, boolean demoted, boolean underParent) {
+      this.html = html;
+      this.demoted = demoted;
+      this.underParent = underParent;
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(LostCreate.class)
+  void 트리_락을_기다리는_사이_편집_권한을_잃으면_노트_만들기는_거절되고_아무것도_생기지_않는다(LostCreate lost) throws Exception {
+    int before = sourcePageCount();
+    // 부모는 원본 스페이스에 미리 만들어 둔 노트다.
+    Long parentId = lost.underParent ? pageId : null;
+
+    Object result =
+        race(
+            () -> {
+              // 트리 락을 쥔 채 권한을 거둔다 — 커밋되면 기다리던 만들기가 락을 얻는다.
+              pages.lockSpaceTree(sourceId);
+              if (lost.demoted) {
+                spaceService.changeRole(owner, sourceId, editor, "VIEWER");
+              } else {
+                spaceService.removeMember(owner, sourceId, editor);
+              }
+            },
+            () ->
+                lost.html
+                    ? htmlPageService.create(
+                        editor, sourceId, new CreateHtmlPageRequest(parentId, "새 문서", "<p>본문</p>"))
+                    : pageService.create(
+                        editor, sourceId, new CreatePageRequest(parentId, "새 노트")));
+
+    assertThat(result)
+        .isInstanceOf(
+            lost.demoted ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    assertThat(sourcePageCount()).isEqualTo(before);
+  }
+
   @Test
   void 기다리는_사이_지워진_노트의_첨부_올리기는_없는_노트로_거절된다() throws Exception {
     long diskBefore = wikiFilesOnDisk();
@@ -536,6 +620,47 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
             txManager, 1L, this::moveToTarget, () -> renameWithToken(outsider, null));
 
     assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+  }
+
+  @Test
+  void 처음부터_멤버가_아니면_노트_만들기는_트리_락을_기다리지_않고_거절된다() throws Exception {
+    // 권한 없는 요청이 락 대기열에 서지 않아야 한다 — 트리 락을 쥔 동안 결과가 나와야 한다.
+    long outsider = user();
+    int before = sourcePageCount();
+
+    Object result =
+        RowLockWaits.whileHolding(
+            txManager,
+            1L,
+            () -> pages.lockSpaceTree(sourceId),
+            () -> pageService.create(outsider, sourceId, new CreatePageRequest(null, "새 노트")));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(sourcePageCount()).isEqualTo(before);
+  }
+
+  @Test
+  void 처음부터_소유자가_아니면_강제_풀기는_행_잠금을_기다리지_않고_거절된다() throws Exception {
+    // editor 는 편집은 할 수 있어도 소유자가 아니다 — 노트 행이 잠긴 동안 403 이 나와야 한다.
+    htmlPage();
+    editSession();
+
+    Object result =
+        RowLockWaits.whileHolding(
+            txManager, 1L, () -> pages.lockSpaceId(pageId), () -> forceReleaseAs(editor));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 기다리는_사이_지워진_노트의_강제_풀기는_없는_노트로_거절된다() throws Exception {
+    htmlPage();
+    editSession();
+
+    Object result = race(() -> pageService.delete(owner, pageId), () -> forceReleaseAs(owner));
+
+    assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
   }
 
   /** 쓰기에 필요한 노트 상태를 만들고(seeded 갱신) editor 가 보낼 요청을 돌려준다. */
@@ -695,6 +820,12 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         editor, pageId, new HtmlLockHeartbeatRequest(token, "<p>고치던 원본</p>", 1));
   }
 
+  /** 겹친 강제 풀기 — 끝났음을 값으로 알린다. */
+  private Object forceReleaseAs(long callerId) {
+    htmlLockService.forceRelease(callerId, pageId);
+    return "풀림";
+  }
+
   /** HTML 편집 잠금의 마지막 입력 시각. */
   private OffsetDateTime lastActiveAt() {
     return callInTenant(
@@ -705,6 +836,11 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
                 .from(WIKI_HTML_EDIT_LOCK)
                 .where(WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(pageId))
                 .fetchSingle(WIKI_HTML_EDIT_LOCK.LAST_ACTIVE_AT));
+  }
+
+  /** 원본 스페이스의 노트 행 수. */
+  private int sourcePageCount() {
+    return callInTenant(1L, () -> baseDsl.fetchCount(WIKI_PAGE, WIKI_PAGE.SPACE_ID.eq(sourceId)));
   }
 
   private int htmlDraftCount() {
