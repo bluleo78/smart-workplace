@@ -1555,6 +1555,106 @@ test('cleanTmpWarnsButContinuesOnUndeletable', (t) => {
   assert.match(r.stdout, /^after$/m);
 });
 
+// ---------------------------------------------------------------- Gradle 데몬 유휴 시간(WP-3440)
+
+const IDLE_LINE = 'org.gradle.daemon.idletimeout=900000';
+/** 두 Gradle 홈의 gradle.properties 경로. */
+const gradleProps = (f) => [f.d('work', '.gradle', 'gradle.properties'), f.d('home', '.gradle', 'gradle.properties')];
+/** 파일에 마지막으로 적힌 idletimeout 줄 — properties 는 뒤의 값이 이긴다. */
+const lastIdle = (path) =>
+  readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((l) => /^\s*org\.gradle\.daemon\.idletimeout/.test(l))
+    .at(-1);
+const boot = (env, after = '') => {
+  const r = callLib(env, `check_required && prepare_dirs${after}`);
+  assert.equal(r.status, 0, r.stderr);
+  return r;
+};
+
+test('gradleIdleTimeoutWrittenToBothHomes', (t) => {
+  const f = fixture(t);
+  boot(f.env);
+  for (const p of gradleProps(f)) assert.equal(lastIdle(p), IDLE_LINE, p);
+});
+
+test('gradleIdleTimeoutKeepsExistingSettings', (t) => {
+  // 끝에 줄바꿈이 없는 파일 — 앞 설정은 그대로 두고 우리 줄이 따로 선다.
+  const f = fixture(t);
+  const before = 'org.gradle.jvmargs=-Xmx1g\norg.gradle.daemon.idletimeout=60000\nfoo=bar';
+  for (const p of gradleProps(f)) {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, before);
+  }
+  boot(f.env);
+  for (const p of gradleProps(f)) {
+    const after = readFileSync(p, 'utf8');
+    assert.ok(after.startsWith(before), after);
+    assert.ok(after.split('\n').includes('foo=bar'), after);
+    assert.equal(lastIdle(p), IDLE_LINE, p);
+  }
+});
+
+test('gradleIdleTimeoutNotSwallowedByLineContinuation', (t) => {
+  // 마지막 줄이 \ 로 이어진 파일(끝 줄바꿈이 있든 없든) — 이어지는 줄은 빈 줄이 받아 우리 줄·주석이 앞 값에 붙지 않는다.
+  for (const before of ['foo=bar\\\n', 'foo=bar\\']) {
+    const f = fixture(t);
+    const [p] = gradleProps(f);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, before);
+    boot(f.env);
+    const lines = readFileSync(p, 'utf8').split('\n');
+    assert.ok(lines.includes(IDLE_LINE), lines.join('\n'));
+    assert.equal(lines[lines.indexOf('foo=bar\\') + 1], '', lines.join('\n'));
+  }
+});
+
+test('gradleIdleTimeoutIsIdempotent', (t) => {
+  // 여러 번 다시 떠도 줄이 늘지 않고, 뒤에 다른 값이 적히면 다음 부팅에 우리 줄이 다시 마지막이 된다.
+  const f = fixture(t);
+  boot(f.env);
+  const first = gradleProps(f).map((p) => readFileSync(p, 'utf8'));
+  boot(f.env);
+  assert.deepEqual(gradleProps(f).map((p) => readFileSync(p, 'utf8')), first);
+  for (const p of gradleProps(f)) writeFileSync(p, 'org.gradle.daemon.idletimeout=1\n', { flag: 'a' });
+  boot(f.env);
+  for (const p of gradleProps(f)) assert.equal(lastIdle(p), IDLE_LINE, p);
+});
+
+test('gradleIdleTimeoutReadsOtherSeparatorsAndNonAscii', (t) => {
+  // 뒤에 「키 : 값」「키 값」 모양으로 적힌 다른 값도 알아보고 다시 덧붙인다. Latin-1 바이트가 섞여도 글 파일로 읽어 부팅마다 늘지 않는다.
+  const f = fixture(t);
+  const [p] = gradleProps(f);
+  mkdirSync(dirname(p), { recursive: true });
+  for (const other of ['org.gradle.daemon.idletimeout : 1', 'org.gradle.daemon.idletimeout 1']) {
+    writeFileSync(p, `${IDLE_LINE}\n${other}\n`);
+    boot(f.env);
+    assert.equal(lastIdle(p), IDLE_LINE, other);
+  }
+  const latin1 = Buffer.from(`# caf\u00e9\n${IDLE_LINE}\n`, 'latin1');
+  writeFileSync(p, latin1);
+  boot(f.env);
+  assert.deepEqual(readFileSync(p), latin1);
+});
+
+test('gradleIdleTimeoutHonorsGradleUserHome', (t) => {
+  const f = fixture(t);
+  boot({ ...f.env, GRADLE_USER_HOME: f.d('work', 'gh') });
+  assert.equal(lastIdle(f.d('work', 'gh', 'gradle.properties')), IDLE_LINE);
+  assert.equal(lastIdle(gradleProps(f)[1]), IDLE_LINE);
+});
+
+test('gradleIdleTimeoutWarnsButContinuesWhenUnwritable', (t) => {
+  // 파일 자리에 폴더가 있어 쓰지 못한다(root 로 돌려도 같다) — 경고 한 줄만 남기고 부팅을 계속하며 다른 홈에는 적는다.
+  const f = fixture(t);
+  const [work, home] = gradleProps(f);
+  mkdirSync(work, { recursive: true });
+  const r = boot(f.env, ' && echo after');
+  assert.match(r.stderr, /경고: .*gradle\.properties/);
+  assert.match(r.stdout, /^after$/m);
+  assert.equal(lastIdle(home), IDLE_LINE);
+});
+
 test('sweepTmpDeletesOnlyOldFilesAndKeepsSocketsAndClaudeDirs', (t) => {
   const f = fixture(t, { env: SWEEP_NOW });
   const tmp = f.d('work', 'tmp');

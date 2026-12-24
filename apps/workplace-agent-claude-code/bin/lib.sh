@@ -100,7 +100,25 @@ prepare_dirs() {
   mkdir -p "$GENIA_WORK/tmp" "$GENIA_WORK/.cache" "$GENIA_WORK/.gradle" "$GENIA_WORK/.pnpm-store" "$AI_DIR/state" ||
     die "$GENIA_WORK 에 폴더를 만들지 못했습니다 — PVC 와 fsGroup 1001 을 확인하세요"
   clean_tmp
+  set_gradle_idle_timeout
   seed_browsers
+}
+
+# 쉬는 Gradle 데몬을 15분 뒤 끝내게 한다(WP-3440) — 기본값 3시간이면 쉬는 데몬이 쌓여 노드 메모리가 바닥난다. 부팅 때 파일에 적어 두면
+# GRADLE_USER_HOME 없이 뜬 데몬($HOME/.gradle)도 덮는다. 사람이 적은 설정은 두고 덧붙이기만 한다(properties 는 뒤의 값이 이긴다) —
+# 마지막 idletimeout 줄이 이미 이 값이면 쓰지 않아 다시 떠도 늘지 않는다. 앞의 빈 줄은 파일이 줄바꿈 없이 끝나거나 마지막 줄이
+# \ 로 이어져도 우리 줄이 앞 값에 붙지 않게 하려는 것이다. 쓰지 못해도 경고 한 줄만 남기고 부팅은 계속한다 — 늘 0.
+set_gradle_idle_timeout() {
+  local line='org.gradle.daemon.idletimeout=900000' f last
+  for f in "${GRADLE_USER_HOME:-$GENIA_WORK/.gradle}/gradle.properties" "$HOME/.gradle/gradle.properties"; do
+    # -a: ASCII 가 아닌 글자(Latin-1 주석 등)가 있어도 글 파일로 읽는다.
+    last=$(grep -aE '^[[:space:]]*org\.gradle\.daemon\.idletimeout([[:space:]=:]|$)' "$f" 2>/dev/null | tail -n 1)
+    [ "$last" = "$line" ] && continue
+    mkdir -p "${f%/*}" 2>/dev/null
+    printf '\n\n# 쉬는 데몬은 15분 뒤 끝낸다 — 작업 공간이 부팅 때 적는다(WP-3440)\n%s\n' "$line" 2>/dev/null >>"$f" ||
+      log "경고: $f 에 Gradle 데몬 유휴 시간을 적지 못했습니다"
+  done
+  return 0
 }
 
 # /work/tmp(TMPDIR) 정리(WP-1683) — tmp 는 PVC 라 Pod 가 바뀌어도 남는데, 그 안에 Playwright transform 캐시·node compile 캐시,
