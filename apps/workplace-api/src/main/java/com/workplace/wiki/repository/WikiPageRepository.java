@@ -704,26 +704,38 @@ public class WikiPageRepository {
 
   /**
    * 여러 페이지의 조상 제목 체인을 쿼리 한 번에 돌려준다(WP-1764 「최근」 — 줄마다 조회하지 않는다). 값은 공간 루트 → 부모 순 제목 목록이고, 루트 직속이면 빈
-   * 목록, 없는 id 는 키가 없다. 재귀항 깊이를 100 으로 막아 사이클 데이터에도 끝난다.
+   * 목록이다. 재귀항 깊이를 100 으로 막아 사이클 데이터에도 끝난다.
+   *
+   * <p>호출자가 권한을 확인한 뒤 따로 도는 조회라, 그 사이 노트가 다른 공간으로 옮겨질 수 있다. 그래서 확인한 공간에 있는 노트와 상위 노트만 따라간다 — 볼 수 없는
+   * 공간의 제목이 실리지 않는다(WP-3385).
+   *
+   * @param spaceIdByPageId 페이지 id → 호출자가 권한을 확인한 공간 id. 지금 그 공간에 없는 페이지는 빈 목록
    */
-  public Map<Long, List<String>> ancestorTitleChains(Collection<Long> pageIds) {
+  public Map<Long, List<String>> ancestorTitleChains(Map<Long, Long> spaceIdByPageId) {
     Map<Long, List<String>> result = new LinkedHashMap<>();
-    if (pageIds == null || pageIds.isEmpty()) return result;
-    pageIds.forEach(id -> result.put(id, new ArrayList<>()));
-    String marks = String.join(",", Collections.nCopies(pageIds.size(), "?"));
+    if (spaceIdByPageId.isEmpty()) return result;
+    List<Object> binds = new ArrayList<>();
+    spaceIdByPageId.forEach(
+        (pageId, spaceId) -> {
+          result.put(pageId, new ArrayList<>());
+          binds.add(pageId);
+          binds.add(spaceId);
+        });
+    String marks = String.join(",", Collections.nCopies(spaceIdByPageId.size(), "(?, ?)"));
     dsl.fetch(
             """
-            WITH RECURSIVE chain(origin, id, parent_id, title, depth) AS (
-              SELECT id, id, parent_id, title, 0 FROM wiki_page WHERE id IN (%s)
+            WITH RECURSIVE chain(origin, space_id, id, parent_id, title, depth) AS (
+              SELECT id, space_id, id, parent_id, title, 0
+                FROM wiki_page WHERE (id, space_id) IN (%s)
               UNION ALL
-              SELECT c.origin, p.id, p.parent_id, p.title, c.depth + 1
-                FROM wiki_page p JOIN chain c ON p.id = c.parent_id
+              SELECT c.origin, c.space_id, p.id, p.parent_id, p.title, c.depth + 1
+                FROM wiki_page p JOIN chain c ON p.id = c.parent_id AND p.space_id = c.space_id
                WHERE c.depth < 100
             )
             SELECT origin, title FROM chain WHERE depth > 0 ORDER BY origin, depth DESC
             """
                 .formatted(marks),
-            pageIds.toArray())
+            binds.toArray())
         .forEach(r -> result.get(r.get(0, Long.class)).add(r.get(1, String.class)));
     return result;
   }

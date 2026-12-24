@@ -36,7 +36,7 @@ export interface SearchHit {
   title: string
   href: string
   meta?: string
-  /** meta 뒤에 ` › `(화면이 붙인다)로 이어지는 마지막 경로 조각 — 좁으면 meta 가 먼저 줄고 이 조각은 남는다(WP-3385, 노트의 바로 위 노트 이름). */
+  /** meta 뒤에 ` › `(화면이 붙인다)로 이어지는 마지막 경로 조각 — 좁으면 meta 가 먼저 줄고, 그래도 모자랄 때만 이 조각이 잘린다(WP-3385, 노트의 바로 위 노트 이름). */
   metaTail?: string
   /** 둘째 줄 보조 글 — 반드시 HTML 이 없는 평문(provider 가 출처에서 태그를 벗긴다). 화면은 그대로 텍스트 노드로 그린다. */
   snippet?: string
