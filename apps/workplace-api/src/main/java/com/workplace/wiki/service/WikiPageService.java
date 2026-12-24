@@ -42,6 +42,7 @@ import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.repository.WikiShareRepository.ShareDetail;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
+import com.workplace.wiki.repository.WikiSpaceRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -67,6 +68,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Slf4j
 public class WikiPageService {
   private final WikiPageRepository pages;
+  private final WikiSpaceRepository spaces;
   private final WikiRevisionRepository revisions;
   private final WikiEditLockLogRepository lockLog;
   // WP-289 AI 병합 기준본 — 읽은 판·쓴 판을 기록한다.
@@ -102,9 +104,12 @@ public class WikiPageService {
       long callerId, long spaceId, CreatePageRequest req, WikiPageKind kind) {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // WP-3468: 트리 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
-    // 같은 트랜잭션이라 insertPage 가 락을 다시 잡아도 된다.
+    // 같은 트랜잭션이라 insertPage 가 락을 다시 잡아도 된다. 멤버 변경은 트리 락을 잡지 않으므로 직접 멤버 행을 잠가 읽어
+    // 커밋 전인 강등·내보내기도 기다린다. 공간 행을 먼저 잠근다 — 스페이스 삭제는 공간 행 → 멤버 행 순이라, 멤버 행을 쥔 채
+    // 페이지 INSERT 의 FK 로 공간 행을 기다리면 교착한다(트리 락 → 공간 행 → 멤버 행, 노트 공유와 같은 순서).
     pages.lockSpaceTree(spaceId);
-    perms.requireRole(spaceId, callerId, "EDITOR");
+    spaces.lockForKeyShare(spaceId);
+    perms.requireRoleLocked(spaceId, callerId, "EDITOR");
     return insertPage(callerId, spaceId, req, kind);
   }
 

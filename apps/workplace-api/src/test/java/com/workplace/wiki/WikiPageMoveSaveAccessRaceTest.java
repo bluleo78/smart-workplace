@@ -40,6 +40,7 @@ import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
 import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
+import com.workplace.wiki.repository.WikiSpaceRepository;
 import com.workplace.wiki.service.WikiAttachmentService;
 import com.workplace.wiki.service.WikiHtmlLockService;
 import com.workplace.wiki.service.WikiHtmlPageService;
@@ -56,6 +57,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,6 +83,8 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiPageService pageService;
   @Autowired WikiPageRepository pages;
+  @Autowired WikiSpaceRepository spaceRepository;
+  @Autowired org.jooq.DSLContext dsl;
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiRevisionService revisionService;
   @Autowired WikiRevisionRepository revisions;
@@ -466,6 +470,21 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   }
 
   @Test
+  void 새_스페이스의_편집자일_뿐인_원본_소유자의_겹친_강제_풀기는_거절되고_잠금이_그대로다() throws Exception {
+    long sourceOwner = user();
+    spaceService.addMember(owner, sourceId, sourceOwner, "OWNER");
+    spaceService.addMember(owner, targetId, sourceOwner, "EDITOR");
+    htmlPage();
+    editSession();
+
+    Object result = race(this::moveToTarget, () -> forceReleaseAs(sourceOwner));
+
+    // 새 스페이스에서 보이지만 소유자가 아니므로 403 이다 — 재확인이 EDITOR 로 약해지면 풀려 버린다.
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+  }
+
+  @Test
   void 새_스페이스_소유자의_겹친_강제_풀기는_풀고_새_스페이스에_알린다() throws Exception {
     htmlPage();
     editSession();
@@ -591,6 +610,83 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         .isInstanceOf(
             lost.demoted ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
     assertThat(sourcePageCount()).isEqualTo(before);
+  }
+
+  @ParameterizedTest(name = "강등={0}")
+  @ValueSource(booleans = {false, true})
+  void 커밋_전인_내보내기_강등과_겹친_노트_만들기는_커밋을_기다려_거절된다(boolean demoted) throws Exception {
+    int before = sourcePageCount();
+
+    // 멤버 변경은 트리 락을 잡지 않는다 — 실제 요청처럼 멤버 행만 바꾼 채 커밋 전에 만들기를 보낸다.
+    Object result =
+        race(
+            () -> {
+              if (demoted) {
+                spaceService.changeRole(owner, sourceId, editor, "VIEWER");
+              } else {
+                spaceService.removeMember(owner, sourceId, editor);
+              }
+            },
+            () -> pageService.create(editor, sourceId, new CreatePageRequest(null, "새 노트")));
+
+    assertThat(result)
+        .isInstanceOf(demoted ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    assertThat(sourcePageCount()).isEqualTo(before);
+  }
+
+  @Test
+  void 노트_만들기는_삭제가_쥔_공간_행을_기다리는_동안_멤버_행을_쥐지_않는다() throws Exception {
+    // 삭제는 공간 행(FOR UPDATE) → 멤버 행(cascade) 순이다 — 만들기가 멤버 행을 쥔 채 공간 행을 기다리면 서로 기다린다.
+    AtomicReference<Boolean> memberFree = new AtomicReference<>();
+
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> spaceRepository.lockForDelete(sourceId),
+            () -> pageService.create(editor, sourceId, new CreatePageRequest(null, "새 노트")),
+            dsl,
+            pid -> {
+              if (!isBlocked(pid)) return false;
+              memberFree.set(canLockMember(sourceId, editor));
+              return true;
+            },
+            "만들기가 공간 행을 기다리지 않고 끝났다");
+
+    assertThat(memberFree.get()).isTrue();
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+  }
+
+  /** 그 DB 세션이 다른 세션의 잠금에 막혀 있는가 — 풀 밖 연결로 본다. */
+  private boolean isBlocked(int pid) {
+    try (var c = RowLockWaits.ownerConnection();
+        var ps = c.prepareStatement("select cardinality(pg_blocking_pids(?)) > 0")) {
+      ps.setInt(1, pid);
+      try (var rs = ps.executeQuery()) {
+        return rs.next() && rs.getBoolean(1);
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 멤버 행을 지금 바로 잠글 수 있는가(NOWAIT) — 못 잠그면 누가 쥐고 있다. */
+  private boolean canLockMember(long spaceId, long userId) {
+    try (var c = RowLockWaits.ownerConnection();
+        var ps =
+            c.prepareStatement(
+                "select 1 from wiki_space_member where space_id = ? and user_id = ? for update nowait")) {
+      c.setAutoCommit(false);
+      ps.setLong(1, spaceId);
+      ps.setLong(2, userId);
+      ps.executeQuery().close();
+      c.rollback();
+      return true;
+    } catch (java.sql.SQLException e) {
+      return false;
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Test
