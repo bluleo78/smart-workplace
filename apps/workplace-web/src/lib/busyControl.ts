@@ -1,4 +1,4 @@
-// 처리 중(aria-busy)·잠긴(aria-disabled) 단추·스위치의 옅은 모양(WP-3328, 같은 방식 WP-3291).
+// 처리 중(aria-busy)·잠긴(aria-disabled) 단추·스위치·칸의 옅은 모양(WP-3328, 같은 방식 WP-3291).
 // 요소에 opacity 를 걸면 초점 링까지 흐려져 초점 자리가 보이지 않으므로 글자·테두리·바탕 색만 옅게 하고 호버 색도 멈춘다.
 // Tailwind 가 소스에서 클래스를 찾으므로 문자열을 조립하지 않고 그대로 적는다. 커서 모양은 쓰는 자리가 정한다.
 import type { KeyboardEvent } from 'react'
@@ -19,9 +19,12 @@ export const BUSY_DESTRUCTIVE_LINK_CLASS = 'text-destructive/50 hover:text-destr
 export const BUSY_SWITCH_CLASS =
   'data-[state=checked]:bg-primary/50 data-[state=unchecked]:bg-input/50 data-[state=unchecked]:border-switch-off-border/50 dark:data-[state=unchecked]:bg-input/40 dark:*:opacity-50'
 
-/** 잠긴 입력칸·선택 칸 — disabled 대신 readOnly·aria-disabled 로 잠근 칸에 쓴다(WP-3291). */
+/**
+ * 잠긴 입력칸·선택 칸 — disabled 대신 readOnly·aria-disabled 로 잠근 칸에 쓴다(WP-3291).
+ * 값을 고르지 않은 선택 칸은 SelectTrigger 가 data-[placeholder] 로 글자색을 정하므로 그것도 옅게 한다(WP-3386).
+ */
 export const LOCKED_FIELD_CLASS =
-  'cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50 dark:hover:bg-input/30'
+  'cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50 data-[placeholder]:text-muted-foreground/50 dark:hover:bg-input/30'
 
 /** 잠긴 체크박스(ui/checkbox) — 채움·테두리만 옅게 한다. */
 export const LOCKED_CHECKBOX_CLASS =
