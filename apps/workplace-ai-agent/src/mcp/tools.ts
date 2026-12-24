@@ -426,7 +426,7 @@ export const RECURRING_RUN_WRITE_TOOLS: readonly string[] = [
   // 메시징
   'add_channel_message', 'update_channel_message', 'react', 'create_channel', 'open_dm', 'hide_dm', 'join_channel', 'leave_channel',
   'add_channel_member', 'mark_channel_read',
-  // 드라이브
+  // 드라이브 — move_drive_item 은 다른 공간 이동(targetSpaceId)만 거절한다(WP-3319, 아래 recurringMoveDriveItemTool).
   'create_drive_folder', 'rename_drive_item', 'move_drive_item', 'copy_drive_item', 'import_attachment_to_drive',
   'restore_drive_item', 'create_drive_file', 'upload_file',
   'star_drive_item', // WP-1700: 별표 넣기·빼기(소유자 본인 별표만 바뀌는 되돌릴 수 있는 쓰기)
@@ -1639,12 +1639,27 @@ export function buildTools(
 
   // WP-989·WP-1311: 반복 회차 — 소유자 권한의 읽기·쓰기. 사람이 지켜보지 않아 카드를 누를 사람이 없으므로 확인 카드 작업도 바로 실행한다.
   if (isRecurringProfile) {
+    // WP-3319: 다른 공간 이동은 공유 링크를 되살릴 수 없게 끊어 지켜보는 사람 없는 회차에서는 거절한다(같은 공간 이동·다른 공간 복사는 그대로).
+    const sharedMove = sharedTool('move_drive_item');
+    const recurringMoveDriveItemTool: McpTool = {
+      ...sharedMove,
+      description: `${sharedMove.description} Recurring runs: no targetSpaceId.`,
+      async handler(args) {
+        if ((args as { targetSpaceId?: unknown } | null)?.targetSpaceId != null) {
+          throw new Error(
+            '반복 실행에서는 다른 공간으로 옮기지 않습니다(공유 링크가 되살릴 수 없게 끊깁니다). 같은 공간 안 이동은 targetSpaceId 없이 부르고, 다른 공간 이동은 사용자에게 맡기세요.',
+          );
+        }
+        return sharedMove.handler(args);
+      },
+    };
+    // create_drive_file 은 AI Chat 과 같이 content 모드만(업로드 링크를 받을 사람이 없다).
+    const overrides: Record<string, McpTool> = { create_drive_file: createDriveFileTool, move_drive_item: recurringMoveDriveItemTool };
     const tools = [
       ...RECURRING_RUN_TOOLS.map((n) => sharedTool(n, { allowIssueChat: true })),
       // WP-1816: AI 자신 신원일 때만 RECURRING_RUN_SELF_WRITE_TOOLS(add_issue_chat)를 더 싣는다.
       ...[...RECURRING_RUN_WRITE_TOOLS, ...(recurringSelfIdentity ? RECURRING_RUN_SELF_WRITE_TOOLS : [])].map((n) =>
-        // create_drive_file 은 AI Chat 과 같이 content 모드만(업로드 링크를 받을 사람이 없다).
-        n === 'create_drive_file' ? createDriveFileTool : sharedTool(n, { allowCardOnly: n in CARD_ONLY_SHARED_TOOLS, allowIssueChat: true }),
+        overrides[n] ?? sharedTool(n, { allowCardOnly: n in CARD_ONLY_SHARED_TOOLS, allowIssueChat: true }),
       ),
       ...buildRecurringDirectActionTools(),
     ];

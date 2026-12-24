@@ -74,8 +74,8 @@ describe('drive-agent 정의', () => {
   it('파일 이름 변경·복사·첨부 가져오기·버전/백링크 옵션을 안내하고 롤백은 미지원으로 둔다', () => {
     const prompt = loaded['drive-agent'].prompt;
     expect(prompt).toContain('rename_drive_item(driveFileId | folderId, name)');
-    expect(prompt).toContain('move_drive_item(driveFileId | folderId, targetFolderId?)');
-    expect(prompt).toContain('copy_drive_item(driveFileId | folderId, targetFolderId?)');
+    expect(prompt).toContain('move_drive_item(driveFileId | folderId, targetFolderId?, targetSpaceId?)');
+    expect(prompt).toContain('copy_drive_item(driveFileId | folderId, targetFolderId?, targetSpaceId?)');
     expect(prompt).toContain('import_attachment_to_drive(spaceId, attachmentId | mailAttachmentId, folderId?)');
     // WP-1400: 메일 첨부는 별도 인자 mailAttachmentId 로만 넘긴다(출처 플래그 source 는 없다).
     expect(prompt).toContain('`mailAttachmentId`');
@@ -84,6 +84,18 @@ describe('drive-agent 정의', () => {
     expect(prompt).toContain('includeBacklinks');
     expect(prompt).toContain('버전 롤백');
     expect(prompt).not.toMatch(/파일 이름 변경은 미지원/);
+  });
+
+  // WP-3319: 다른 공간 이동·복사 — 대상 공간은 list_drive_spaces 에서 고르고, 끊긴 링크 수를 답하며, 모호하면 먼저 묻는다.
+  it('다른 공간 이동·복사의 대상 확인, 끊긴 링크 수 안내, 모호하면 묻기를 안내한다', () => {
+    const prompt = loaded['drive-agent'].prompt;
+    expect(prompt).toContain('`targetSpaceId` 는 `list_drive_spaces` 결과의 `id`');
+    expect(prompt).toContain('보관(`archived`)되지 않아야');
+    expect(prompt).toContain('`revokedExternalLinks`');
+    expect(prompt).toContain('`revokedInternalLinks`');
+    expect(prompt).toContain('둘 다 0이면 끊긴 링크가 없다고');
+    expect(prompt).toMatch(/모호하면 호출하기 전에 `submit_response` 로 먼저 묻습니다/);
+    expect(prompt).not.toContain('같은 스페이스 안에서만');
   });
 
   // WP-369 R6: AI Chat 사용자에게는 셸이 없어 create_drive_file 은 content 모드만 쓰고, 로컬 파일은 웹으로 안내한다.
