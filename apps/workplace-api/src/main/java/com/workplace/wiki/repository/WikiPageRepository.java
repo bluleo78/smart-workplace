@@ -296,6 +296,19 @@ public class WikiPageRepository {
         .fetchOptional(WIKI_PAGE.SPACE_ID);
   }
 
+  /**
+   * 노트 행을 트랜잭션 끝까지 잠그고 그 공간 id 를 돌려준다(WP-3416). 다른 트랜잭션(스페이스 이동·삭제)이 행을 쥐고 있으면 그 커밋을 기다린 뒤 최신 행의 값을
+   * 돌려주며, 그 사이 지워졌으면 비어 있다. FOR UPDATE 가 아닌 NO KEY UPDATE 는 첨부·백링크 FK 의 KEY SHARE 와 부딪히지 않게 하려는
+   * 것이다. 잠금이 남아야 뜻이 있으므로 트랜잭션 안에서 부른다.
+   */
+  public Optional<Long> lockSpaceId(long pageId) {
+    return dsl.select(WIKI_PAGE.SPACE_ID)
+        .from(WIKI_PAGE)
+        .where(WIKI_PAGE.ID.eq(pageId))
+        .forNoKeyUpdate()
+        .fetchOptional(WIKI_PAGE.SPACE_ID);
+  }
+
   /** 검색 평문 백필(WP-1243) 대상 한 행 — 읽은 판(version)이 그대로일 때만 채운다. */
   public record SearchTextSource(long id, int version, String body) {}
 
@@ -541,28 +554,26 @@ public class WikiPageRepository {
    * 수정 잠금 저장(WP-3210) — lockedBy 가 null 이면 풀고, 아니면 지금 시각으로 건다. 잠금은 보기 설정처럼 본문 판이 아니므로
    * version·수정자·수정 시각을 건드리지 않는다({@link #saveFullWidth} 와 같게).
    *
-   * <p>갱신은 조건부다 — 잠글 때는 아직 풀려 있는 행만, 풀 때는 잠긴 행만 바꾼다. 동시에 같은 토글이 겹쳐 확인-쓰기 경합이 나도 먼저 쓴 쪽만 반영되고(잠근
-   * 사람·시각을 덮지 않는다) 나중 쪽은 empty 를 받아 기록·이벤트를 남기지 않는다.
+   * <p>조건 없이 바꾼다 — 「이미 그 상태」 판정은 호출자가 노트 행을 잠근 뒤 읽은 값으로 끝낸다. 그래서 겹친 켜기·끄기는 나중 요청이 남는다(WP-3416).
+   * 트랜잭션 안에서, 행을 쥔 채 부른다.
    *
    * <p>바꾼 행의 version 을 돌려준다 — 잠금 기록에는 행을 쥔 뒤의 버전이 남아야 한다. 먼저 읽어 둔 버전은 겹친 본문 저장이 커밋되면 옛
    * 값이다(WP-3413).
    *
-   * @return 실제로 바꿨으면 그 행의 version, 이미 그 상태이거나 페이지가 없으면 empty
+   * @return 그 행의 version
+   * @throws WikiPageNotFoundException 페이지가 없거나 RLS 로 보이지 않을 때
    */
-  public Optional<Integer> saveEditLock(long pageId, Long lockedBy) {
+  public int saveEditLock(long pageId, Long lockedBy) {
     return dsl.update(WIKI_PAGE)
         .set(WIKI_PAGE.EDIT_LOCKED_BY, lockedBy)
         .set(
             WIKI_PAGE.EDIT_LOCKED_AT,
             lockedBy == null ? null : org.jooq.impl.DSL.currentOffsetDateTime())
         .where(WIKI_PAGE.ID.eq(pageId))
-        .and(
-            lockedBy == null
-                ? WIKI_PAGE.EDIT_LOCKED_BY.isNotNull()
-                : WIKI_PAGE.EDIT_LOCKED_BY.isNull())
         .returning(WIKI_PAGE.VERSION)
         .fetchOptional()
-        .map(r -> r.get(WIKI_PAGE.VERSION));
+        .orElseThrow(() -> new WikiPageNotFoundException(pageId))
+        .get(WIKI_PAGE.VERSION);
   }
 
   /** 수정 잠금 여부(WP-3210) — 본문을 읽지 않는다. 없거나 RLS 로 안 보이면 false(호출자가 존재를 먼저 확인한다). */

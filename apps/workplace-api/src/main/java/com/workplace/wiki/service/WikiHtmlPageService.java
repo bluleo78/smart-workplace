@@ -68,6 +68,8 @@ public class WikiHtmlPageService {
     requireWithinLimit(req.html());
     WikiPageDetail current =
         requireHtml(pageService.loadForWrite(callerId, pageId)); // WP-3210: 수정 잠금이면 원본 저장도 거절
+    // 「바뀐 것 없음」은 행을 잠근 뒤 읽은 최신 값으로 견준다 — 겹친 제목 변경이 있어도 요청한 제목이 버려지지 않는다(WP-3416).
+    // 겹친 저장이 원본을 바꿨으면 아래 version 검사가 409 로 거절한다.
     boolean sameTitle = req.title() == null || req.title().equals(current.title());
     if (req.html().equals(current.html()) && sameTitle) {
       locks.afterWrite(pageId, callerId, req.lockToken());
