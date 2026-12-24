@@ -70,7 +70,7 @@ public class WikiHtmlPageService {
         requireHtml(pageService.loadForWrite(callerId, pageId)); // WP-3210: 수정 잠금이면 원본 저장도 거절
     boolean sameTitle = req.title() == null || req.title().equals(current.title());
     if (req.html().equals(current.html()) && sameTitle) {
-      locks.afterWrite(current.spaceId(), pageId, callerId, req.lockToken());
+      locks.afterWrite(pageId, callerId, req.lockToken());
       return current;
     }
     // 낡은 version 이면 판을 남기기 전에 거절한다(쓸모없는 판을 만들지 않게). 이유는 write 와 같은 순서로 가린다 — 다른 세션이 편집 중이면
@@ -158,8 +158,8 @@ public class WikiHtmlPageService {
       locks.throwIfLockedByOther(pageId, lockToken);
       throw new WikiConflictException(pageId);
     }
-    locks.afterWrite(current.spaceId(), pageId, callerId, lockToken);
-    bodyEffects.afterBodySaved(current.spaceId(), pageId, text, callerId);
+    locks.afterWrite(pageId, callerId, lockToken);
+    bodyEffects.afterBodySaved(pageId, text, callerId);
     return pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
   }
 }

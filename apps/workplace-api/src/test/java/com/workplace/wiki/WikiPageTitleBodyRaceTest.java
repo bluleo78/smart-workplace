@@ -13,15 +13,20 @@ import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreateHtmlPageRequest;
 import com.workplace.wiki.dto.CreatePageRequest;
+import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.RevisionReason;
 import com.workplace.wiki.dto.SaveHtmlPageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.StoreCollabDocRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
+import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
+import com.workplace.wiki.repository.WikiEditLockLogRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.service.WikiCollabDocService;
+import com.workplace.wiki.service.WikiHtmlLockService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiRevisionService;
@@ -33,6 +38,8 @@ import java.util.concurrent.Callable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
@@ -43,6 +50,10 @@ import org.springframework.test.context.event.RecordApplicationEvents;
  * <p>제목만 바꾸는 저장은 version 을 올리지 않으므로(WP-290) 본문 저장의 version 검사가 이를 알아채지 못한다. 본문 저장이 먼저 읽어 둔 제목을 다시
  * 쓰면 그 사이 커밋된 새 제목이 사라진다. 제목 저장을 트랜잭션을 연 채(커밋 전) 멈춰 두고 본문 저장을 보내 결정적으로 만든다. 동기화 서버가 꺼진 경로(테스트 기본)가
  * 기본이고, 동기화 서버의 파생 저장은 서비스를 직접 불러 본다. 수정 잠금·전체 폭 토글은 제목을 쓰지 않지만 변경 이벤트에 제목을 싣기에 같은 경합을 본다(WP-3362).
+ *
+ * <p>스페이스 이동과 겹친 저장·토글은 변경 알림을 옛 스페이스가 아니라 새 스페이스로 보낸다(WP-3413).
+ *
+ * <p>본문 저장과 겹친 수정 잠금 기록은 그때의 버전을 남기고, 겹친 전체 폭 변경은 나중 값이 남으며 같은 값은 한 번만 알린다(WP-3413).
  */
 @RecordApplicationEvents
 class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
@@ -51,8 +62,10 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
   @Autowired WikiPageService pageService;
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiCollabDocService collabDocs;
+  @Autowired WikiHtmlLockService htmlLockService;
   @Autowired WikiRevisionService revisionService;
   @Autowired WikiRevisionRepository revisions;
+  @Autowired WikiEditLockLogRepository editLockLogs;
   @Autowired ApplicationEvents appEvents;
 
   private final List<Long> users = new ArrayList<>();
@@ -257,6 +270,161 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
     assertThat(result).isInstanceOf(WikiPageDetail.class);
     assertThat(read().fullWidth()).isTrue();
     assertThat(updatedEventTitles().stream().skip(before)).containsExactly("새 제목", "새 제목");
+  }
+
+  /** 스페이스 이동과 겹쳐 보는 요청들 — 모두 저장 알림(wiki.page.updated)을 낸다. */
+  enum OverlappingWrite {
+    제목_저장,
+    전체_폭_저장,
+    수정_잠금_켜기,
+    본문_저장,
+    동기화_서버_저장
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(OverlappingWrite.class)
+  void 스페이스_이동과_겹친_저장_토글의_알림은_새_스페이스로만_간다(OverlappingWrite write) throws Exception {
+    long targetId = space("옮길곳");
+    Callable<Object> second =
+        switch (write) {
+          case 제목_저장 ->
+              () -> pageService.save(owner, pageId, new SavePageRequest("새 제목", null, null, false));
+          case 전체_폭_저장 ->
+              () ->
+                  pageService.save(
+                      owner, pageId, new SavePageRequest(null, null, null, false, true));
+          case 수정_잠금_켜기 -> () -> pageService.setEditLock(owner, pageId, true, null);
+          case 본문_저장 -> () -> pageService.save(owner, pageId, body(null, "새 본문", seeded.version()));
+          case 동기화_서버_저장 ->
+              () ->
+                  collabDocs.store(
+                      pageId,
+                      new StoreCollabDocRequest(
+                          "AQ==", "새 본문", List.of(owner), null, false, null, null));
+        };
+    long before = updatedEventSpaces().size();
+
+    Object result = race(() -> moveTo(targetId), second);
+
+    assertThat(result).isNotInstanceOf(Throwable.class);
+    assertThat(updatedEventSpaces().stream().skip(before)).containsExactly(targetId);
+  }
+
+  @Test
+  void 스페이스_이동과_겹친_HTML_저장의_알림은_새_스페이스로만_간다() throws Exception {
+    WikiPageDetail html = seedHtml();
+    UUID token = htmlLockService.acquire(owner, pageId).token();
+    long targetId = space("옮길곳");
+    long before = updatedEventSpaces().size();
+    long lockBefore = lockEventSpaces().size();
+
+    Object result =
+        race(
+            () -> moveTo(targetId),
+            () ->
+                htmlPageService.save(
+                    owner,
+                    pageId,
+                    new SaveHtmlPageRequest(null, "<p>새 원본</p>", html.version(), token),
+                    false));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(updatedEventSpaces().stream().skip(before)).containsExactly(targetId);
+    // 저장이 편집을 끝내며 내는 잠금 풀림 알림도 새 스페이스로 간다.
+    assertThat(lockEventSpaces().stream().skip(lockBefore)).containsExactly(targetId);
+  }
+
+  @Test
+  void 본문_저장과_겹친_수정_잠금_기록에는_잠근_때의_버전이_남는다() throws Exception {
+    Object result =
+        race(
+            () -> pageService.save(owner, pageId, body(null, "새 본문", seeded.version())),
+            () -> pageService.setEditLock(owner, pageId, true, null));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(latestLog().locked()).isTrue();
+    assertThat(latestLog().pageVersion()).isEqualTo(seeded.version() + 1);
+  }
+
+  @Test
+  void 동기화_서버_저장과_겹친_잠금_해제_기록에는_푼_때의_버전이_남는다() throws Exception {
+    pageService.setEditLock(owner, pageId, true, null);
+
+    Object result =
+        race(
+            () ->
+                collabDocs.store(
+                    pageId,
+                    new StoreCollabDocRequest(
+                        "AQ==", "새 본문", List.of(owner), null, false, null, null)),
+            () -> pageService.setEditLock(owner, pageId, false, null));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(latestLog().locked()).isFalse();
+    assertThat(latestLog().pageVersion()).isEqualTo(seeded.version() + 1);
+  }
+
+  @Test
+  void 겹친_전체_폭_변경은_나중_요청의_값이_남는다() throws Exception {
+    long before = updatedEventSpaces().size();
+
+    Object result = race(() -> saveFullWidth(true), () -> saveFullWidth(false));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(((WikiPageDetail) result).fullWidth()).isFalse();
+    assertThat(read().fullWidth()).isFalse();
+    assertThat(updatedEventSpaces().stream().skip(before)).hasSize(2);
+  }
+
+  @Test
+  void 겹친_같은_값의_전체_폭_변경은_한_번만_알린다() throws Exception {
+    long before = updatedEventSpaces().size();
+
+    Object result = race(() -> saveFullWidth(true), () -> saveFullWidth(true));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(read().fullWidth()).isTrue();
+    assertThat(updatedEventSpaces().stream().skip(before)).hasSize(1);
+  }
+
+  @Test
+  void 수정_잠금과_겹친_전체_폭_변경은_거절된다() throws Exception {
+    Object result =
+        race(() -> pageService.setEditLock(owner, pageId, true, null), () -> saveFullWidth(true));
+
+    assertThat(result).isInstanceOf(WikiPageEditLockedException.class);
+    assertThat(read().fullWidth()).isFalse();
+  }
+
+  /** 「전체 폭」만 바꾸는 저장. */
+  private WikiPageDetail saveFullWidth(boolean fullWidth) {
+    return pageService.save(owner, pageId, new SavePageRequest(null, null, null, false, fullWidth));
+  }
+
+  /** 가장 최근 수정 잠금 켬·끔 기록. */
+  private WikiEditLockLogRepository.LogRow latestLog() {
+    return callInTenant(1L, () -> editLockLogs.list(pageId, 1).getFirst());
+  }
+
+  /** 경합의 앞쪽 — 다른 스페이스의 최상위로 옮긴다. */
+  private void moveTo(long targetId) {
+    pageService.move(owner, pageId, new MovePageRequest(null, 0, targetId));
+  }
+
+  /** 이 페이지의 저장 알림이 향한 스페이스 — 발행 순서대로. */
+  private List<Long> updatedEventSpaces() {
+    return appEvents.stream(WikiPageUpdatedEvent.class)
+        .filter(e -> e.pageId() == pageId)
+        .map(WikiPageUpdatedEvent::spaceId)
+        .toList();
+  }
+
+  /** 이 페이지의 HTML 편집 잠금 알림이 향한 스페이스 — 발행 순서대로. */
+  private List<Long> lockEventSpaces() {
+    return appEvents.stream(WikiHtmlLockChangedEvent.class)
+        .filter(e -> e.pageId() == pageId)
+        .map(WikiHtmlLockChangedEvent::spaceId)
+        .toList();
   }
 
   /** 경합 대상을 제목 「원래 제목」의 HTML 문서로 바꾼다 — 이후 rename·read·이벤트 조회가 이 문서를 본다. */
