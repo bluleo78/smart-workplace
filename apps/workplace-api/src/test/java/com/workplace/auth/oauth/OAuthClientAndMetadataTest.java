@@ -274,6 +274,8 @@ class OAuthClientAndMetadataTest extends IntegrationTestBase {
             "https://127.0.0.1/client.json",
             "https://[::1]/client.json",
             "https://169.254.169.254/latest/meta-data",
+            "https://[2002:a00:5::1]/client.json",
+            "https://[64:ff9b:1::a9fe:a9fe]/client.json",
             "https://localhost/client.json")) {
       FixtureHttpFetcherConfig.resetFetchCount(u);
       assertInvalidClient(u);

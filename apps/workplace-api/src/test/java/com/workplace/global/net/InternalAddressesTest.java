@@ -24,8 +24,17 @@ class InternalAddressesTest {
         "2001:0:4136:e378::1",
         "2002:a00:5::1", // 6to4 — 안의 10.0.0.5
         "2002:6440:1::1", // 6to4 — 안의 100.64.0.1(CGNAT)
+        "240.10.0.5", // 예약 대역(240/4)
+        "0.1.2.3", // 「이 네트워크」(0/8)
+        "255.255.255.255",
+        "2002:f00a:5::1", // 6to4 — 안의 240.10.0.5
+        "2002:1:203::1", // 6to4 — 안의 0.1.2.3
+        "64:ff9b::808:808", // NAT64 — 안이 공인이어도 통째로 막는다
+        "64:ff9b::7f00:1",
+        "64:ff9b:1::a9fe:a9fe", // 로컬용 NAT64
+        "64:ff9b:1:ffff:ffff:ffff:ffff:ffff", // 로컬용 NAT64 대역의 끝
       })
-  void IPv4_를_담은_IPv6_은_접속만_막고_내부_주소로_믿지는_않는다(String ip) throws UnknownHostException {
+  void 접속만_막고_내부_주소로_믿지는_않는다(String ip) throws UnknownHostException {
     InetAddress a = InetAddress.getByName(ip);
     assertThat(InternalAddresses.isUnsafeTarget(a)).isTrue();
     // 믿는 프록시 판정(ClientIpExtractor)·http 음성 엔진 허용이 쓰는 쪽 — 바깥에서 만들 수 있는 주소를 믿으면 안 된다.
@@ -34,7 +43,16 @@ class InternalAddressesTest {
 
   @ParameterizedTest
   @ValueSource(
-      strings = {"10.0.0.5", "127.0.0.1", "::1", "::", "fd00::1", "fec0::1", "64:ff9b::7f00:1"})
+      strings = {
+        "10.0.0.5",
+        "127.0.0.1",
+        "::1",
+        "::",
+        "fd00::1",
+        "fec0::1",
+        "0.0.0.0",
+        "224.0.0.1"
+      })
   void 내부_주소는_둘_다_참(String ip) throws UnknownHostException {
     InetAddress a = InetAddress.getByName(ip);
     assertThat(InternalAddresses.isInternal(a)).isTrue();
@@ -50,6 +68,9 @@ class InternalAddressesTest {
         "2001:4860:4860::8888", // Teredo 옆의 공인 대역
         "2001:1::1",
         "2606:4700::ffff:a00:5",
+        "1.0.0.1", // 0/8 바로 밖
+        "64:ff9b:2::1", // 로컬용 NAT64 바로 밖
+        "64:ff9c::1", // NAT64 바로 밖
       })
   void 공인_주소는_둘_다_거짓(String ip) throws UnknownHostException {
     InetAddress a = InetAddress.getByName(ip);

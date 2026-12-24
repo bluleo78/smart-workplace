@@ -220,7 +220,15 @@ class HttpSpeechEngineTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"http://example.com", "http://8.8.8.8", "ftp://10.0.0.1", "stt", ""})
+  @ValueSource(
+      strings = {
+        "http://example.com",
+        "http://8.8.8.8",
+        "http://[64:ff9b::808:808]", // NAT64 — 바깥에 닿을 수 있어 내부로 보지 않는다
+        "ftp://10.0.0.1",
+        "stt",
+        ""
+      })
   void 공인_http_주소는_기동을_막는다(String url) {
     assertThatThrownBy(() -> configure("http", url, "k")).isInstanceOf(IllegalStateException.class);
   }

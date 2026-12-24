@@ -35,7 +35,7 @@ export function mappedIpv4(groups: number[]): string | null {
 
 /**
  * 막는 IPv6 인가. 안의 IPv4 로 판정하는 매핑(::ffff:x)·6to4 는 가드마다 다른 IPv4 판정(isBlockedV4)을 받아 쓴다.
- * 그 밖에는 ::/96(::·::1·IPv4 호환)·SIIT(::ffff:0:x)·NAT64(64:ff9b::/96)·Teredo(2001::/32)·fc00::/7·fe80::/10·fec0::/10·ff00::/8 을 막는다.
+ * 그 밖에는 ::/96(::·::1·IPv4 호환)·SIIT(::ffff:0:x)·NAT64(64:ff9b::/96·로컬용 64:ff9b:1::/48)·Teredo(2001::/32)·fc00::/7·fe80::/10·fec0::/10·ff00::/8 을 막는다.
  * 풀지 못하는 주소는 판정할 수 없으므로 막는다.
  */
 export function isBlockedV6(ip: string, isBlockedV4: (v4: string) => boolean): boolean {
@@ -49,6 +49,8 @@ export function isBlockedV6(ip: string, isBlockedV4: (v4: string) => boolean): b
   if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true;
   // 64:ff9b::/96 NAT64 — 안의 IPv4 가 사설이어도 게이트웨이를 거쳐 닿을 수 있어 통째로 막는다.
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true;
+  // 64:ff9b:1::/48 로컬용 NAT64(RFC 8215) — 망마다 안의 IPv4 를 싣는 자리가 달라 풀지 않고 통째로 막는다.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
   // 2002::/16 6to4 — 둘째·셋째 묶음이 안의 IPv4 다(2002:c0a8:0101:: = 192.168.1.1). 그 IPv4 로 판정한다.
   if (g[0] === 0x2002) return isBlockedV4(v4From(g[1]!, g[2]!));
   // 2001::/32 Teredo — 터널 뒤 주소를 가늠할 수 없어 통째로 막는다.

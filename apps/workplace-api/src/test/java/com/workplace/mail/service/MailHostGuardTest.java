@@ -58,6 +58,16 @@ class MailHostGuardTest {
     assertThat(g.check("mixed.example.com")).isEqualTo(MailHostGuard.INTERNAL_MESSAGE);
   }
 
+  /** IPv6 안에 담긴 IPv4 나 NAT64 를 거쳐 내부망에 닿을 수 있는 주소로 풀리는 이름도 거절한다(WP-3496). */
+  @Test
+  void IPv4_를_담은_IPv6_으로_풀리는_호스트도_막는다() {
+    List<String> ips = List.of("2002:a00:5::1", "::ffff:0:a00:5", "64:ff9b:1::a9fe:a9fe");
+    for (String ip : ips) {
+      MailHostGuard g = guard(List.of(), Map.of("v6.example.com", new String[] {ip}));
+      assertThat(g.check("v6.example.com")).as(ip).isEqualTo(MailHostGuard.INTERNAL_MESSAGE);
+    }
+  }
+
   @Test
   void localhostNames_areBlockedWithoutResolving() {
     MailHostGuard g = guard(List.of(), Map.of());

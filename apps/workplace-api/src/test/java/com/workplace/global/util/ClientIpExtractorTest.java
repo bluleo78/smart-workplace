@@ -84,6 +84,14 @@ class ClientIpExtractorTest {
         .hasMessageContaining("not-a-cidr");
   }
 
+  /** NAT64 주소는 바깥에서도 올 수 있어 기본으로는 믿지 않는다 — 그런 프록시를 쓰는 설치는 설정에 적는다(WP-3496). */
+  @Test
+  void NAT64_주소는_설정에_적어야_믿는다() {
+    assertThat(extract("64:ff9b::808:808", "203.0.113.7")).isEqualTo("64:ff9b::808:808");
+    ClientIpExtractor.trustProxies(List.of("64:ff9b::/96"));
+    assertThat(extract("64:ff9b::808:808", "203.0.113.7")).isEqualTo("203.0.113.7");
+  }
+
   /** request 자체가 null이면 null을 반환한다 (방어적 처리) */
   @Test
   void extract_whenRequestNull_returnsNull() {
