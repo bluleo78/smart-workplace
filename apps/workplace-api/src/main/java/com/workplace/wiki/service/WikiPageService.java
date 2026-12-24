@@ -605,7 +605,7 @@ public class WikiPageService {
       WikiPageDetail current, SavePageRequest req, long callerId, boolean requireUnlocked) {
     if (req.title() != null) {
       pages.saveTitle(current.id(), req.title(), callerId, requireUnlocked);
-      bodyEffects.publishUpdated(current.spaceId(), current.id(), callerId);
+      bodyEffects.publishUpdated(current.id(), callerId);
     }
   }
 
@@ -617,13 +617,14 @@ public class WikiPageService {
    */
   private void saveFullWidthIfPresent(
       WikiPageDetail current, SavePageRequest req, long callerId, boolean requireUnlocked) {
-    if (req.fullWidth() == null || req.fullWidth() == current.fullWidth()) {
+    if (req.fullWidth() == null) {
       return;
     }
     // WP-3210: 제목과 같게 — 사람 경로(requireUnlocked)는 읽은 뒤 잠겼으면 409.
-    pages.saveFullWidth(current.id(), req.fullWidth(), requireUnlocked);
-    if (req.title() == null) {
-      bodyEffects.publishUpdated(current.spaceId(), current.id(), callerId);
+    // WP-3413: 「지금 값」은 읽어 둔 current 가 아니라 저장소가 행을 잠그고 비교한다.
+    boolean changed = pages.saveFullWidth(current.id(), req.fullWidth(), requireUnlocked);
+    if (changed && req.title() == null) {
+      bodyEffects.publishUpdated(current.id(), callerId);
     }
   }
 
@@ -672,12 +673,13 @@ public class WikiPageService {
               });
     }
     // 조건부 갱신 — 확인(위)과 쓰기 사이에 다른 요청이 같은 토글을 먼저 끝냈으면 0 행이다. 그때는 기록·이벤트 없이 지금 상세만 돌려준다.
-    if (!pages.saveEditLock(pageId, locked ? callerId : null)) {
+    Optional<Integer> version = pages.saveEditLock(pageId, locked ? callerId : null);
+    if (version.isEmpty()) {
       return withUpdatedByName(loadUnchecked(pageId));
     }
     // 켬/끔 기록은 버전 기록(wiki_revision, version 키)이 아니라 별도 로그에 남긴다 — 목록 조회가 시각 순으로 섞어 보여 준다.
-    lockLog.insert(pageId, callerId, locked, current.version());
-    bodyEffects.publishUpdated(current.spaceId(), pageId, callerId);
+    lockLog.insert(pageId, callerId, locked, version.get());
+    bodyEffects.publishUpdated(pageId, callerId);
     publisher.publishEvent(new WikiPageEditLockChangedEvent(TenantContext.require(), pageId));
     return withUpdatedByName(loadUnchecked(pageId));
   }
@@ -765,7 +767,7 @@ public class WikiPageService {
       throw new WikiConflictException(pageId);
     }
     // 백링크 교체·첨부 영구화/강등·SSE — 동기화 서버 파생 저장과 같은 후처리(WikiBodyEffects).
-    bodyEffects.afterBodySaved(current.spaceId(), pageId, body, callerId);
+    bodyEffects.afterBodySaved(pageId, body, callerId);
     return detailRecordingBase(pageId);
   }
 

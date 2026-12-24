@@ -88,7 +88,7 @@ public class WikiHtmlLockService {
     UUID token = UUID.randomUUID();
     LockRow held = take(pageId, callerId, token);
     WikiHtmlLockStatus status = statusOf(held, true, access.role());
-    publishChanged(page.spaceId(), pageId, callerId, status);
+    publishChanged(pageId, callerId, status);
     WikiHtmlDraftInfo draft =
         locks
             .findDraft(pageId, callerId)
@@ -135,8 +135,8 @@ public class WikiHtmlLockService {
    */
   @Transactional
   public void release(long callerId, long pageId, UUID token, boolean discardDraft) {
-    PageBasis page = requireHtml(callerId, pageId, "VIEWER").page();
-    endSession(page.spaceId(), pageId, callerId, token, discardDraft);
+    requireHtml(callerId, pageId, "VIEWER");
+    endSession(pageId, callerId, token, discardDraft);
   }
 
   /**
@@ -144,9 +144,9 @@ public class WikiHtmlLockService {
    */
   @Transactional
   public void forceRelease(long callerId, long pageId) {
-    PageBasis page = requireHtml(callerId, pageId, "OWNER").page();
+    requireHtml(callerId, pageId, "OWNER");
     if (locks.releaseAny(pageId)) {
-      publishChanged(page.spaceId(), pageId, callerId, WikiHtmlLockStatus.unlocked());
+      publishChanged(pageId, callerId, WikiHtmlLockStatus.unlocked());
     }
   }
 
@@ -172,22 +172,22 @@ public class WikiHtmlLockService {
    * 원본을 쓴 뒤(트랜잭션 안) — 편집 「저장」(token 있음)이면 그 세션을 끝낸다: 잠금을 풀고 저장한 사람의 임시 저장본을 지운다(저장이 편집을 끝낸다). token
    * 이 없는 쓰기(MCP·AI·되돌리기·다시 올리기)는 잠금·임시 저장본을 건드리지 않는다.
    */
-  void afterWrite(long spaceId, long pageId, long callerId, UUID token) {
-    endSession(spaceId, pageId, callerId, token, true);
+  void afterWrite(long pageId, long callerId, UUID token) {
+    endSession(pageId, callerId, token, true);
   }
 
   /**
    * 편집 세션을 끝낸다(저장·취소·편집 끝내기 공통) — 그 세션(token)의 잠금 줄을 지우고, 지웠을 때만 dropDraft 에 따라 임시 저장본을 지우고 화면에
    * 알린다. 세션이 맞지 않으면(다른 창·남이 가져감) 아무것도 하지 않는다 — 다른 창이 쓰는 같은 사람의 임시 저장본을 지우지 않게.
    */
-  private void endSession(long spaceId, long pageId, long callerId, UUID token, boolean dropDraft) {
+  private void endSession(long pageId, long callerId, UUID token, boolean dropDraft) {
     if (token == null || !locks.release(pageId, token)) {
       return;
     }
     if (dropDraft) {
       locks.deleteDraft(pageId, callerId);
     }
-    publishChanged(spaceId, pageId, callerId, WikiHtmlLockStatus.unlocked());
+    publishChanged(pageId, callerId, WikiHtmlLockStatus.unlocked());
   }
 
   /**
@@ -241,11 +241,18 @@ public class WikiHtmlLockService {
     return new Access(page, role);
   }
 
-  /** 잠금이 바뀌었음을 알린다 — 바뀐 뒤의 상태(쥔 사람·시각)를 실어 화면이 다시 받지 않게. */
-  private void publishChanged(long spaceId, long pageId, long actorId, WikiHtmlLockStatus s) {
+  /**
+   * 잠금이 바뀌었음을 알린다 — 바뀐 뒤의 상태(쥔 사람·시각)를 실어 화면이 다시 받지 않게.
+   *
+   * <p>스페이스는 받지 않고 여기서 다시 읽는다(WP-3413) — 호출자가 쓰기 전에 읽은 스페이스는 행 잠금을 기다리는 사이 커밋된 스페이스 이동으로 옛 것일 수 있다.
+   * 편집 시작·취소·강제 풀기·내용이 그대로인 저장은 페이지 행을 쥐지 않아, 아직 커밋되지 않은 이동까지는 보지 못한다.
+   */
+  private void publishChanged(long pageId, long actorId, WikiHtmlLockStatus s) {
+    PageBasis page =
+        locks.findPageBasis(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     publisher.publishEvent(
         new WikiHtmlLockChangedEvent(
-            spaceId,
+            page.spaceId(),
             pageId,
             actorId,
             s.holderId(),

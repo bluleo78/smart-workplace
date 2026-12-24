@@ -416,8 +416,8 @@ public class WikiPageRepository {
   }
 
   /**
-   * 잠금 조건을 건 쓰기가 0 행일 때 원인이 수정 잠금이면 409 로 던진다(WP-3210). 본문·HTML 원본·제목·전체 폭 저장이 함께 쓴다 — 잠기지 않았으면 그냥
-   * 돌아오고, 호출자가 자기 예외(version 충돌·없는 페이지 등)로 이어 간다.
+   * 잠금 조건을 건 쓰기가 0 행일 때 원인이 수정 잠금이면 409 로 던진다(WP-3210). 본문·HTML 원본·제목 저장이 함께 쓴다 — 잠기지 않았으면 그냥 돌아오고,
+   * 호출자가 자기 예외(version 충돌·없는 페이지 등)로 이어 간다.
    *
    * @throws WikiPageEditLockedException 지금 수정 잠금이 켜져 있을 때
    */
@@ -507,23 +507,34 @@ public class WikiPageRepository {
    * 「전체 폭」 설정만 저장(WP-793) — 보기 설정이라 version·수정자·수정 시각을 건드리지 않는다(바꿔도 「누가 언제 고쳤나」·버전 기록의 정적 간격 기준이
    * 움직이지 않게). 제목처럼 나중 값 우선.
    *
+   * <p>먼저 행을 잠그고 지금 값을 읽어 비교한다. 값이 다를 때만 바꾸는 조건부 UPDATE 하나로 합치지 않는다 — 앞 요청이 커밋 전이면 WHERE 가 옛 행으로
+   * 판정되어 기다리지 않고 0 행으로 끝나, 나중 값이 버려진다(WP-3413). 트랜잭션 안에서 불러야 잠금이 UPDATE 까지 이어진다.
+   *
    * @param requireUnlocked 사람 경로면 true — 그 사이 잠기면 바꾸지 않고 409(WP-3210). 서버 쓰기는 false
    * @throws WikiPageNotFoundException 페이지가 없거나 RLS 로 보이지 않을 때
-   * @throws WikiPageEditLockedException requireUnlocked 인데 그 사이 잠겼을 때
+   * @throws WikiPageEditLockedException requireUnlocked 인데 그 사이 잠겼고 값을 바꾸려 할 때
+   * @return 실제로 바꿨으면 true, 이미 그 값이면 false
    */
-  public void saveFullWidth(long pageId, boolean fullWidth, boolean requireUnlocked) {
-    int n =
-        dsl.update(WIKI_PAGE)
-            .set(WIKI_PAGE.FULL_WIDTH, fullWidth)
+  public boolean saveFullWidth(long pageId, boolean fullWidth, boolean requireUnlocked) {
+    var now =
+        dsl.select(WIKI_PAGE.FULL_WIDTH, WIKI_PAGE.EDIT_LOCKED_BY)
+            .from(WIKI_PAGE)
             .where(WIKI_PAGE.ID.eq(pageId))
-            .and(unlockedIf(requireUnlocked))
-            .execute();
-    if (n == 0) {
-      if (requireUnlocked) {
-        throwIfEditLocked(pageId);
-      }
-      throw new WikiPageNotFoundException(pageId);
+            .forNoKeyUpdate()
+            .fetchOptional()
+            .orElseThrow(() -> new WikiPageNotFoundException(pageId));
+    if (now.get(WIKI_PAGE.FULL_WIDTH) == fullWidth) {
+      return false;
     }
+    if (requireUnlocked && now.get(WIKI_PAGE.EDIT_LOCKED_BY) != null) {
+      throw new WikiPageEditLockedException(pageId);
+    }
+    // 행을 쥐고 있으므로 위에서 본 값이 그대로다 — 조건 없이 바꾼다.
+    dsl.update(WIKI_PAGE)
+        .set(WIKI_PAGE.FULL_WIDTH, fullWidth)
+        .where(WIKI_PAGE.ID.eq(pageId))
+        .execute();
+    return true;
   }
 
   /**
@@ -531,23 +542,27 @@ public class WikiPageRepository {
    * version·수정자·수정 시각을 건드리지 않는다({@link #saveFullWidth} 와 같게).
    *
    * <p>갱신은 조건부다 — 잠글 때는 아직 풀려 있는 행만, 풀 때는 잠긴 행만 바꾼다. 동시에 같은 토글이 겹쳐 확인-쓰기 경합이 나도 먼저 쓴 쪽만 반영되고(잠근
-   * 사람·시각을 덮지 않는다) 나중 쪽은 false 를 받아 기록·이벤트를 남기지 않는다.
+   * 사람·시각을 덮지 않는다) 나중 쪽은 empty 를 받아 기록·이벤트를 남기지 않는다.
    *
-   * @return 실제로 바꿨으면 true, 이미 그 상태이거나 페이지가 없으면 false
+   * <p>바꾼 행의 version 을 돌려준다 — 잠금 기록에는 행을 쥔 뒤의 버전이 남아야 한다. 먼저 읽어 둔 버전은 겹친 본문 저장이 커밋되면 옛
+   * 값이다(WP-3413).
+   *
+   * @return 실제로 바꿨으면 그 행의 version, 이미 그 상태이거나 페이지가 없으면 empty
    */
-  public boolean saveEditLock(long pageId, Long lockedBy) {
+  public Optional<Integer> saveEditLock(long pageId, Long lockedBy) {
     return dsl.update(WIKI_PAGE)
-            .set(WIKI_PAGE.EDIT_LOCKED_BY, lockedBy)
-            .set(
-                WIKI_PAGE.EDIT_LOCKED_AT,
-                lockedBy == null ? null : org.jooq.impl.DSL.currentOffsetDateTime())
-            .where(WIKI_PAGE.ID.eq(pageId))
-            .and(
-                lockedBy == null
-                    ? WIKI_PAGE.EDIT_LOCKED_BY.isNotNull()
-                    : WIKI_PAGE.EDIT_LOCKED_BY.isNull())
-            .execute()
-        > 0;
+        .set(WIKI_PAGE.EDIT_LOCKED_BY, lockedBy)
+        .set(
+            WIKI_PAGE.EDIT_LOCKED_AT,
+            lockedBy == null ? null : org.jooq.impl.DSL.currentOffsetDateTime())
+        .where(WIKI_PAGE.ID.eq(pageId))
+        .and(
+            lockedBy == null
+                ? WIKI_PAGE.EDIT_LOCKED_BY.isNotNull()
+                : WIKI_PAGE.EDIT_LOCKED_BY.isNull())
+        .returning(WIKI_PAGE.VERSION)
+        .fetchOptional()
+        .map(r -> r.get(WIKI_PAGE.VERSION));
   }
 
   /** 수정 잠금 여부(WP-3210) — 본문을 읽지 않는다. 없거나 RLS 로 안 보이면 false(호출자가 존재를 먼저 확인한다). */
