@@ -94,6 +94,9 @@ describe('drive-agent 정의', () => {
     expect(prompt).toContain('`revokedExternalLinks`');
     expect(prompt).toContain('`revokedInternalLinks`');
     expect(prompt).toContain('둘 다 0이면 끊긴 링크가 없다고');
+    expect(prompt).toContain('`alreadyInSpace`');
+    expect(prompt).toContain('끊긴 링크가 없다고 말하지 말고 링크 수는 알 수 없다고');
+    expect(prompt).toContain('원본과 같은 공간을 지정했던 것이면 링크 이야기를 하지 않고');
     expect(prompt).toMatch(/모호하면 호출하기 전에 `submit_response` 로 먼저 묻습니다/);
     expect(prompt).not.toContain('같은 스페이스 안에서만');
   });

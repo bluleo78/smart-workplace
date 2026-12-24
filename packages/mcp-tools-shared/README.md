@@ -46,6 +46,8 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 | `write` | 바꾸지만 되돌릴 수 있다. 워크스페이스 안의 알림·메시지는 앱에서 직접 해도 생기는 정상 부작용이라 여기에 든다 | `update_issue`, `rsvp_event`, `open_dm` | 노출 |
 | `destructive` | 되돌릴 수 없거나(영구 삭제) 워크스페이스 밖으로 나간다(메일 발송·외부 공개 링크) | (없음) | **비노출** |
 
+`move_drive_item` 은 다른 공간 이동이 공유 링크를 되살릴 수 없게 끊는데도 `write` 다(WP-3319): 링크 폐기는 이동에 딸린 결과이고 항목 자체는 되옮길 수 있으며, WP-3307 기획안이 외부 MCP 에도 같은 규칙으로 바로 옮기고 끊긴 수를 답하기로 정했다 — 설명에 영구 폐기를 밝힌다.
+
 "외부 공개 링크"는 누구나 오래 쓰는 **공유 링크**를 말한다. 드라이브 **전송 링크**(`create_drive_download_link`·`create_drive_file` 의 업로드 링크, WP-369)는 10분 안에 한 번만 쓰이고 발급자에 묶여 쓸 때 권한을 다시 확인하므로 `write` 다 — `read` 로 두면 읽기 전용을 자동 승인하는 클라이언트가 묻지 않고 로그인 없는 링크를 만든다.
 
 `kind` 는 **노출 여부**만 정한다. MCP 클라이언트에 알리는 연산 성격(`destructiveHint`·`idempotentHint`·`openWorldHint`)은 `kind` 가 아니라 write·destructive 도구의 `hints`(`ToolHints`)에서 `toolAnnotations()` 가 만든다(WP-342, read 는 `readOnlyHint` 만). 기준은 `mcp-tool.ts` 의 `ToolHints` 주석이고, 도구별 전체 값은 `tool-annotations.test.ts` 가 고정한다. 그래서 `kind: 'write'` 여도 덮어쓰거나 지우는 도구는 `destructiveHint` 가 true 다.
@@ -123,7 +125,7 @@ workplace-mcp 는 이 태그로 `/mcp/x/{apps}`·`X-MCP-Toolsets` 연결을 걸�
 | 기능 | 처리 | 근거 |
 |---|---|---|
 | 파일 이름 변경 | `rename_drive_file`(`PATCH /drive/files/{id}`, WP-335 의 UI 와 같은 API). `hints` 는 `rename_drive_folder` 와 같다(덮어씀·멱등). WP-369 에서 폴더 이름변경과 함께 `rename_drive_item` 으로 합쳤다 | 같은 폴더에 같은 이름의 활성 파일이 있으면 서버가 409 |
-| 파일·폴더 복사 | `copy_drive_item`(`driveFileId` 또는 `folderId` 중 하나, `restore_drive_item` 과 같은 이유). 새 항목을 만들고 같은 이름이 있으면 409 라 비멱등이다 | 이름을 그대로 둔다 — 같은 폴더로 복사하면 항상 충돌이라 다른 폴더를 지정해야 한다. 다른 스페이스로의 복사·이동(`move_drive_item`)은 `targetSpaceId`(WP-3319, 양쪽 EDITOR)를 주며, 이동은 끊긴 공유 링크 수를 돌려준다 |
+| 파일·폴더 복사 | `copy_drive_item`(`driveFileId` 또는 `folderId` 중 하나, `restore_drive_item` 과 같은 이유). 새 항목을 만들고 같은 이름이 있으면 409 라 비멱등이다 | 이름을 그대로 둔다 — 같은 폴더로 복사하면 항상 충돌이라 다른 폴더를 지정해야 한다. 다른 스페이스로의 복사·이동(`move_drive_item`)은 `targetSpaceId`(WP-3319, 양쪽 EDITOR)를 주며, 이동은 끊긴 공유 링크 수를 돌려준다. 이미 그 공간에 있던 항목이면 `alreadyInSpace` 결과로 답한다(이번 호출은 끊은 링크가 없고, 앞선 호출이 끊은 수는 알 수 없다) |
 | 이슈·채팅 첨부를 드라이브로 | `import_attachment_to_drive`(`POST /drive/spaces/{id}[/folders/{folderId}]/import-attachment`). `attachmentId` 는 `get_issue_detail` 의 `attachments[].attachmentId` 또는 `list_channel_messages` 의 `attachments[].fileId`(둘 다 core file id) | 같은 바이트를 공유해 쿼터를 쓰지 않는다. 서버는 대상 폴더가 같은 스페이스인지와 같은 이름이 없는지 확인한다(409) |
 | 버전 목록·백링크 | 별도 도구 없이 `get_drive_file_summary` 의 `includeVersions`·`includeBacklinks` 옵션 | 옵션이 꺼져 있으면 추가 요청이 없다. 버전 뷰는 업로더 숫자 ID(`uploadedBy`)와 blob 의 core `fileId` 를, 백링크 뷰는 내부 `sourceId` 를 뺀다 |
 | 롤백 | 도구로 두지 않는다 | 새 버전을 만드는 변경이라 확인 카드 대상이다(AI Chat 에서도 미지원 안내) |

@@ -1647,7 +1647,7 @@ export function buildTools(
       async handler(args) {
         if ((args as { targetSpaceId?: unknown } | null)?.targetSpaceId != null) {
           throw new Error(
-            '반복 실행에서는 다른 공간으로 옮기지 않습니다(공유 링크가 되살릴 수 없게 끊깁니다). 같은 공간 안 이동은 targetSpaceId 없이 부르고, 다른 공간 이동은 사용자에게 맡기세요.',
+            '반복 실행에서는 다른 공간으로 옮기지 않습니다(공유 링크가 되살릴 수 없게 끊깁니다). 같은 공간 안 이동이어도 targetSpaceId 는 빼고 부르세요. 다른 공간 이동은 사용자에게 맡기세요.',
           );
         }
         return sharedMove.handler(args);

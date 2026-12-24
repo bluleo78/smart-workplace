@@ -156,6 +156,14 @@ export const starDriveItemInput = z
   })
   .refine(exactlyOneItem, exactlyOneItemMessage);
 
+// WP-3319: 비서 지침을 못 보는 외부 클라이언트도 읽을 수 있게 결과의 뜻을 note 에 싣는다(정의 크기와 무관).
+const ALREADY_IN_SPACE_RESULT = JSON.stringify({
+  moved: true,
+  alreadyInSpace: true,
+  revokedLinks: 'unknown',
+  note: 'This call revoked no links; if an earlier call moved it across spaces, that count is unknown.',
+});
+
 // WP-369: 전송 도구 설명. 정의 크기 상한(15,000 근사 토큰) 안에 맞추려고 실패·재시도 절차는 응답(note·howTo)에도 싣는다.
 const DOWNLOAD_LINK_DESCRIPTION =
   'Creates a download link for a drive file, valid 10 minutes, no login: show it only to the user. Works once; a failed or ' +
@@ -374,7 +382,7 @@ export function buildDriveTools(client: DriveToolClient): SharedTool[] {
       hints: { destructive: true, idempotent: true },
       description:
         'Moves driveFileId or folderId (exactly one) into targetFolderId (a folderId) or root; needs EDITOR. targetSpaceId (from ' +
-        'list_drive_spaces) moves across spaces (EDITOR on both), revoking share links: tell the user the counts.',
+        'list_drive_spaces) moves across spaces (EDITOR on both), permanently revoking share links: tell the user the counts.',
       inputSchema: moveDriveItemInput,
       async handler(args) {
         const { driveFileId, folderId, targetFolderId, targetSpaceId } = moveDriveItemInput.parse(args);
@@ -384,7 +392,8 @@ export function buildDriveTools(client: DriveToolClient): SharedTool[] {
             ? await client.moveDriveFile(driveFileId, targetFolderId ?? null, spaceId)
             : await client.moveDriveFolder(folderId!, targetFolderId ?? null, spaceId);
         // 같은 공간 이동은 204 라 결과가 없다. 다른 공간 이동은 끊긴 공유 링크 수를 알려야 해 0 이어도 그대로 돌려준다(WP-3319).
-        if (!moved) return 'ok';
+        // 대상 공간을 줬는데 204 면 이미 그 공간이었다는 뜻이다(응답을 잃고 다시 부른 경우 포함) — 'ok' 만 주면 끊긴 링크가 없다고 읽힌다.
+        if (!moved) return spaceId === undefined ? 'ok' : ALREADY_IN_SPACE_RESULT;
         const { revokedExternalLinks, revokedInternalLinks } = moved;
         return JSON.stringify({ moved: true, revokedExternalLinks, revokedInternalLinks });
       },
