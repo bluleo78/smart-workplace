@@ -99,7 +99,7 @@ spec:
             - name: WIKI_STT_TYPE
               value: {{ .Values.api.wikiStt.type | quote }}
             - name: WIKI_STT_BASE_URL
-              value: {{ .Values.api.wikiStt.baseUrl | quote }}
+              value: {{ include "swp.sttBaseUrl" . | quote }}
             # 도움말 검색(WP-1509) — 웹이 내는 도움말 묶음을 클러스터 안 web 서비스에서 읽는다(미지정 시 공개 웹 주소)
             - name: WORKPLACE_HELP_BUNDLE_URL
               value: http://web

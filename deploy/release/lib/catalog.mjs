@@ -45,6 +45,9 @@ export function validateCatalog(catalog) {
     // workspace: true — API 실행 템플릿이 AI Pod 로 띄우는 작업 공간 이미지. 반영 때 그 digest 를 API 에 넘겨 템플릿 이미지를 고정한다(runner 는 아님).
     if (image.workspace !== undefined && image.workspace !== true) throw new Error(`${id}: workspace 는 true 만 쓴다`);
     if (isWorkspaceImage(image) && image.helm !== false) throw new Error(`${id}: workspace 이미지는 helm: false 여야 한다`);
+    // optional: true — 차트 값으로 켜고 끄는 앱(stt, WP-3443). 꺼져 있으면 운영 파드가 없어도 반영 확인에서 실패로 세지 않는다.
+    if (image.optional !== undefined && image.optional !== true) throw new Error(`${id}: optional 은 true 만 쓴다`);
+    if (isOptionalImage(image) && image.helm === false) throw new Error(`${id}: optional 은 운영 차트로 반영하는 이미지에만 쓴다(helm: false 와 함께 쓸 수 없다)`);
     if (image.buildArgs !== undefined) {
       const args = image.buildArgs;
       if (!isPlainObject(args) || Object.values(args).some((v) => typeof v !== 'string')) {
@@ -61,6 +64,9 @@ export function validateCatalog(catalog) {
 
 /** 운영 차트로 반영하는 이미지인가 — 카탈로그 항목·매니페스트 항목 모두 `helm: false` 가 아니면 반영한다. */
 export const deploysWithHelm = (image) => image?.helm !== false;
+
+/** 차트 값으로 켜고 끄는 앱인가(꺼져 있으면 운영 파드가 없다) — 카탈로그 항목·매니페스트 항목 모두 `optional: true`. */
+export const isOptionalImage = (image) => image?.optional === true;
 
 /** API 실행 템플릿이 AI Pod 로 띄우는 작업 공간 이미지인가 — 카탈로그 항목·매니페스트 항목 모두 `workspace: true`. */
 export const isWorkspaceImage = (image) => image?.workspace === true;

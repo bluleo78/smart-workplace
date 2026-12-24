@@ -1,0 +1,15 @@
+# 이미지 빌드 컨텍스트에서 제외 — 로컬 venv·캐시가 이미지에 섞이지 않게
+.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+dist/
+*.egg-info/
+node_modules/
+package.json
+README.md
+Dockerfile
+.dockerignore
+dev.sh
+# 로컬 실행이 남기는 작업 데이터(회의 소리·전문)는 이미지에 넣지 않는다
+data/

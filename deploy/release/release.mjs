@@ -220,6 +220,7 @@ function assertChartAtTag({ version, ctx }) {
 
 /**
  * 반영 뒤 확인 — 앱별 파드 digest 와 api·web·admin 의 앱 버전이 매니페스트와 같은지 본다. 실패 사유 문자열의 배열(비면 통과).
+ * 차트 값으로 꺼 둔 앱(카탈로그 optional)은 실패로 세지 않고 건너뛴 사실만 남긴다(WP-3443).
  * 옛 이미지의 응답(index.html·`{}`·빈 값)이나 프록시 오류는 예외로 죽지 않고 「버전 정보 없음」 실패로 모은다.
  */
 function verifyDeployment({ manifest, tools, log }) {
@@ -244,7 +245,8 @@ function verifyDeployment({ manifest, tools, log }) {
   };
 
   for (const r of checkDigests({ manifest, podsByApp: tools.podsByApp() })) {
-    if (r.ok) log(`  OK   ${r.id.padEnd(9)} 실행 digest 일치`);
+    if (r.off) log(`  건너뜀 ${r.id.padEnd(9)} 꺼져 있음(파드 없음)`);
+    else if (r.ok) log(`  OK   ${r.id.padEnd(9)} 실행 digest 일치`);
     else fail(r.id, `실행 digest(${r.actual.length > 0 ? r.actual.join(', ') : '준비된 파드 없음'})가 매니페스트(${r.expected})와 다르다`, '실행 digest 불일치');
   }
   for (const ep of VERSION_ENDPOINTS) {

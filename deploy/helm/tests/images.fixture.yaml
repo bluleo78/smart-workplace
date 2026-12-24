@@ -4,6 +4,7 @@ images:
   ai-agent: { repository: docker.io/iacloudops/genia-works-ai-agent, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000002" }
   worker: { repository: docker.io/iacloudops/genia-works-worker, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000003" }
   converter: { repository: docker.io/iacloudops/genia-works-converter, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000004" }
+  stt: { repository: docker.io/iacloudops/genia-works-stt, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000010" }
   mcp: { repository: docker.io/iacloudops/genia-works-mcp, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000005" }
   collab: { repository: docker.io/iacloudops/genia-works-collab, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000006" }
   web: { repository: docker.io/iacloudops/genia-works-web, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000007" }

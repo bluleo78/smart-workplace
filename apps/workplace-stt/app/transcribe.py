@@ -1,7 +1,7 @@
 """변환기 — 소리 파일을 발화 목록으로 바꾼다.
 
-테스트·Linux 는 가짜 변환기, 사내 Mac 은 whispermlx 를 쓴다. whispermlx 는 Mac 에만 깔리므로
-첫 변환 때 가져온다(지연 import) — 다른 환경에서도 이 모듈과 서버가 뜨게 하려는 것이다.
+테스트는 가짜 변환기, 사내 Mac 은 whispermlx, Linux CPU 는 faster-whisper(app/transcribe_cpu.py)를 쓴다.
+엔진 패키지는 쓰는 환경에만 깔리므로 기동 확인·첫 변환 때 가져온다(지연 import) — 다른 환경에서도 이 모듈과 서버가 뜨게 하려는 것이다.
 회의 내용(전문·소리)은 로그에 남기지 않는다.
 """
 import re
@@ -81,7 +81,7 @@ def _speaker_number(label: object) -> int | None:
 
 
 def segments_to_utterances(segments: list[dict], diarized: bool) -> list[dict]:
-    """whispermlx 구간(초 단위)을 API 발화 모양으로 정리한다.
+    """엔진이 낸 구간(초 단위)을 API 발화 모양으로 정리한다.
 
     초 → 밀리초(반올림), 글 앞뒤 공백 제거, 빈 글 버림, 시작 시각순 정렬.
     화자는 diarized 일 때만 채우고 라벨이 없는 줄은 None 으로 둔다.
@@ -204,7 +204,14 @@ class WhisperMlxTranscriber:
 
 
 def make_transcriber(settings: Settings) -> Transcriber:
-    """설정의 엔진 이름에 맞는 변환기를 만든다(whispermlx 는 여기서 import 하지 않는다)."""
+    """설정의 엔진 이름에 맞는 변환기를 만든다(무거운 엔진 패키지는 여기서 import 하지 않는다)."""
     if settings.engine == "fake":
         return FakeTranscriber()
+    if settings.engine == "faster-whisper":
+        # transcribe_cpu 가 이 모듈의 결과 타입을 가져다 쓰므로 순환을 피해 여기서 가져온다.
+        from app.transcribe_cpu import FasterWhisperTranscriber
+
+        return FasterWhisperTranscriber(
+            settings.model, settings.hf_token, settings.cpu_threads, settings.diarize_max_minutes
+        )
     return WhisperMlxTranscriber(settings.model, settings.hf_token)

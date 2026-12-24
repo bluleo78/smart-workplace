@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deploysWithHelm, validateCatalog, matchesPath } from '../lib/catalog.mjs';
+import { deploysWithHelm, isOptionalImage, validateCatalog, matchesPath } from '../lib/catalog.mjs';
 import { REPO, catalog, deps } from './helpers.mjs';
 
 const HELM_IMAGES = fileURLToPath(new URL('../../helm/tests/images.fixture.yaml', import.meta.url));
@@ -52,6 +52,17 @@ test('검증: workspace 는 true 만, 그리고 helm: false 이미지에만 쓴�
   assert.doesNotThrow(() => validateCatalog(withImages([{ ...OK, helm: false, workspace: true }])));
   assert.throws(() => validateCatalog(withImages([{ ...OK, helm: false, workspace: false }])), /workspace/);
   assert.throws(() => validateCatalog(withImages([{ ...OK, workspace: true }])), /workspace/);
+});
+
+test('검증: optional 은 true 만, helm: false 이미지에는 쓰지 않는다 (WP-3443)', () => {
+  assert.doesNotThrow(() => validateCatalog(withImages([{ ...OK, optional: true }])));
+  assert.throws(() => validateCatalog(withImages([{ ...OK, optional: false }])), /optional/);
+  assert.throws(() => validateCatalog(withImages([{ ...OK, optional: 'yes' }])), /optional/);
+  assert.throws(() => validateCatalog(withImages([{ ...OK, helm: false, optional: true }])), /optional/);
+});
+
+test('차트 값으로 켜고 끄는 앱(optional)은 stt 하나다 (WP-3443)', () => {
+  assert.deepEqual(catalog.images.filter(isOptionalImage).map((i) => i.id), ['stt']);
 });
 
 test('카탈로그는 linux/amd64 단일 플랫폼이고 web 은 VITE_MCP_URL 을 빈 값으로 넘긴다', () => {

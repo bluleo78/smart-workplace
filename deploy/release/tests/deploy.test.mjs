@@ -359,3 +359,53 @@ test('renderStatus: 셀의 | 는 이스케이프한다', () => {
   const out = renderStatus({ revision: { revision: 1, status: 'deployed', description: 'a|b' }, release: null, rows: [{ id: 'x|y', builtVersion: '1', digest: D1, match: true }] });
   assert.match(out, /x\\\|y/);
 });
+
+// ---------- checkDigests: 차트 값으로 켜고 끄는 앱(optional, WP-3443) ----------
+
+/** stt 의 파드 목록만 바꿔 판정하고 stt 결과를 돌려준다. items 가 undefined 면 app=stt 파드가 아예 없는 상황. */
+function sttResult(items) {
+  const m = baseManifest();
+  const pods = healthyPods(m);
+  if (items === undefined) pods.delete('stt');
+  else pods.set('stt', { items });
+  return checkDigests({ manifest: m, podsByApp: pods }).find((x) => x.id === 'stt');
+}
+const sttDigest = () => baseManifest().images.stt.digest;
+const TERMINATING = { deletionTimestamp: '2026-12-24T00:00:00Z' };
+
+test('checkDigests: optional 앱에 파드가 없거나 종료 중 파드뿐이면 꺼짐(ok 는 null)', () => {
+  for (const items of [undefined, [], [pod([ctr('stt', `r@${D1}`)], TERMINATING)]]) {
+    const r = sttResult(items);
+    assert.equal(r.off, true);
+    assert.equal(r.ok, null);
+    assert.deepEqual(r.actual, []);
+  }
+});
+
+test('checkDigests: optional 앱도 파드가 있으면 준비 안 됨·다른 digest·섞임은 실패, 일치는 성공', () => {
+  const good = pod([ctr('stt', `r@${sttDigest()}`)]);
+  for (const items of [
+    [pod([ctr('stt', `r@${sttDigest()}`, false)])],
+    [{ metadata: {}, status: { phase: 'Pending' } }],
+    [pod([ctr('stt', `r@${D1}`)])],
+    [good, pod([ctr('stt', `r@${D1}`)])],
+  ]) {
+    const r = sttResult(items);
+    assert.equal(r.ok, false, JSON.stringify(items));
+    assert.equal(r.off, undefined);
+  }
+  assert.equal(sttResult([good]).ok, true);
+});
+
+test('checkDigests: optional 이 아닌 앱은 파드가 없으면 그대로 실패', () => {
+  const m = baseManifest();
+  const pods = healthyPods(m);
+  pods.delete('api');
+  const api = checkDigests({ manifest: m, podsByApp: pods }).find((x) => x.id === 'api');
+  assert.equal(api.ok, false);
+  assert.equal(api.off, undefined);
+});
+
+test('imageValues: optional 앱도 꺼짐과 상관없이 images 에 넘긴다', () => {
+  assert.ok('stt' in imageValues(baseManifest()).images);
+});

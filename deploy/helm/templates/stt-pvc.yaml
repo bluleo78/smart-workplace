@@ -1,0 +1,19 @@
+{{- /*
+  stt 의 작업·모델 볼륨(WP-3443). keep 주석으로 stt 를 껐다 켜거나 릴리스를 지워도 남는다(모델을 다시 받지 않게).
+*/ -}}
+{{- if .Values.stt.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stt-data
+  labels:
+    {{- include "swp.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.stt.storage.storageClass | default .Values.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.stt.storage.size }}
+{{- end }}

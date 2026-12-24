@@ -1,7 +1,7 @@
 // 릴리스 반영·롤백·상태 확인의 순수 함수 (WP-443) — helm·kubectl·네트워크에 접근하지 않는다.
 // 호출자(CLI)가 매니페스트·`helm get values/history` 결과·파드 JSON·HTTP 응답 본문을 모아 넘기고, 여기서는 같은 입력이면 항상 같은 결과를 낸다.
 import { DIGEST_RE, PLUGIN_VERSION_RE } from './build.mjs';
-import { deploysWithHelm, isPlainObject, isWorkspaceImage } from './catalog.mjs';
+import { deploysWithHelm, isOptionalImage, isPlainObject, isWorkspaceImage } from './catalog.mjs';
 
 /**
  * imageID 끝의 digest — `repo@sha256:…`, `docker-pullable://repo@sha256:…`, 접두 없는 `sha256:…`, `docker://sha256:…` 모두 `sha256:<64hex>` 로 끝난다.
@@ -83,16 +83,20 @@ export function rollbackPlan(history) {
   return plan.target === null ? null : { ...plan, deployed, latest, attempt };
 }
 
+/** 종료 중(deletionTimestamp)이 아닌 파드만 — 종료 중 파드는 곧 사라질 옛 파드라 digest 판정과 「꺼짐」 판정 모두에서 뺀다. */
+function livePods(podsJson) {
+  const items = Array.isArray(podsJson?.items) ? podsJson.items : [];
+  return items.filter((pod) => !pod?.metadata?.deletionTimestamp);
+}
+
 /**
  * `kubectl get pods -o json` → 컨테이너 이름별 실행 중 digest 집합. 준비된(ready) 컨테이너만 센다.
- * `containerStatuses` 만 읽는다(init 컨테이너는 이미지가 달라 비교 대상이 아니다). 종료 중(deletionTimestamp) 파드는 곧 사라질 옛 파드라 뺀다.
+ * `containerStatuses` 만 읽는다(init 컨테이너는 이미지가 달라 비교 대상이 아니다). 종료 중 파드는 뺀다(livePods).
  * digest 를 못 뽑는 imageID(빈 값·태그만 있는 값)는 건너뛴다.
  */
 export function podDigests(podsJson) {
   const result = new Map();
-  const items = Array.isArray(podsJson?.items) ? podsJson.items : [];
-  for (const pod of items) {
-    if (pod?.metadata?.deletionTimestamp) continue;
+  for (const pod of livePods(podsJson)) {
     for (const c of pod?.status?.containerStatuses ?? []) {
       if (c?.ready !== true) continue;
       const digest = typeof c.imageID === 'string' ? IMAGE_ID_DIGEST.exec(c.imageID)?.[1] : undefined;
@@ -107,10 +111,13 @@ export function podDigests(podsJson) {
 /**
  * 앱마다 실행 중 digest 가 매니페스트 digest 와 같은지 판정한다. ok 는 「실행 중인 digest 가 하나 이상이고 전부 기대와 같다」 —
  * 준비된 파드가 없으면(빈 집합) 일치로 보지 않고, 옛·새 파드가 섞여 있으면(롤링 중) 불일치다. actual 은 정렬한 digest 목록.
+ * 예외: 차트 값으로 끌 수 있는 앱(optional)에 살아 있는 파드(종료 중이 아닌 것)가 하나도 없으면 「꺼짐」이다 — `{ ok: null, off: true }`.
+ * 파드가 있는데 준비되지 않았거나 digest 가 다르면 optional 이어도 실패다.
  */
 export function checkDigests({ manifest, podsByApp }) {
   return helmImages(manifest).map(([id, img]) => {
     const actual = runningDigests(podsByApp, id);
+    if (isOptionalImage(img) && livePods(podsByApp.get(id)).length === 0) return { id, ok: null, off: true, expected: img.digest, actual };
     return { id, ok: actual.length > 0 && actual.every((d) => d === img.digest), expected: img.digest, actual };
   });
 }
