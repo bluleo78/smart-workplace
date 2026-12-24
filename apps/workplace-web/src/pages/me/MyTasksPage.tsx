@@ -1,6 +1,6 @@
 // 내 작업 — 개요/할당/내가 만든/구독 4탭(개요 WP-1484). 경로 기반(/me/tasks/:tab)으로 공유 가능한 URL.
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { InfiniteIssueList } from '@/components/issue/InfiniteIssueList'
@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMeIssues } from '@/hooks/queries/useMeIssues'
 import { useWatchedIssues } from '@/hooks/queries/useWatchedIssues'
 import { useMyWorkflowTurns } from '@/hooks/queries/useWorkflowRuns'
+import { useTabNavigate } from '@/hooks/useTabNavigate'
 import { buildMyTasksContext } from '@/lib/aiScreenContext/builders/issue'
 import { revealInScrollX } from '@/lib/revealInScrollX'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
@@ -112,7 +113,7 @@ function WatchedTab({ scrollRoot }: { scrollRoot: Element | null }) {
 export default function MyTasksPage() {
   // WP-3011: 모듈 바 「작업」을 h1 에서 내린다 — 훅이라 잘못된 탭 Navigate 조기 반환 앞에서 부른다.
   useRegisterMobilePageHeading(true)
-  const navigate = useNavigate()
+  const goTab = useTabNavigate()
   const { tab } = useParams<{ tab: string }>()
   const isKnownTab = isMyTasksTab(tab)
   const tabKey = useMyTasksTabKey()
@@ -160,7 +161,7 @@ export default function MyTasksPage() {
         <h1 className={cn(pageTitleClass, 'lg:hidden')}>내 작업</h1>
         {/* 탭 내용은 TabsContent(role=tabpanel) 안에 둔다 — 없으면 탭의 aria-controls 가 없는 id 를 가리켜 스크린리더가 탭과
             내용을 잇지 못한다(WP-841). 선택 탭의 패널만 그려진다(Radix 기본). */}
-        <Tabs value={active} onValueChange={(v) => navigate(`/me/tasks/${v}`)} className="gap-4">
+        <Tabs value={active} onValueChange={(v) => goTab(`/me/tasks/${v}`)} className="gap-4">
           {/* 탭 줄 오른쪽 — 개요 탭에서만 「나에게만 보입니다」 + 기간 고르기. 좁은 폭은 탭 아래로 내려간다. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* 탭 줄 넘침(390px 에서 5개 탭 392px > 본문 폭)을 탭 줄 상자 안에 가둔다 — 그대로 두면 넘침이 Page.Body 스크롤러로

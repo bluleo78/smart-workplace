@@ -2,7 +2,7 @@
 // 탭은 URL tab 파라미터(없음 = 제안, accepted = 담은 할 일, done = 자동 완료·직접 완료된 「완료」). 「담기」는 대화상자(MailTodoAcceptDialog)로 연다.
 import { ListTodo } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
@@ -10,6 +10,7 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useTabNavigate } from '@/hooks/useTabNavigate'
 import { groupMailTodos, sameMailCounts } from '@/lib/mailTodo'
 import { failedWithoutData } from '@/lib/queryFailure'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
@@ -45,7 +46,9 @@ function parseTab(raw: string | null): MailTodoTab {
 
 /** 할 일 제안 — 제목·부제·탭 + 가운데 칼럼 목록(제안 목록은 내 전체 계정 기준이라 계정 prop 이 없다). */
 export function MailTodoPage() {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const { pathname } = useLocation()
+  const goTab = useTabNavigate()
   const tab = parseTab(params.get('tab'))
   // 제안 목록은 탭과 무관하게 받는다 — 세 탭 숫자(응답의 건수)와 담기 기본 프로젝트가 여기서 온다.
   // 담은·완료 목록은 그 탭을 볼 때만 받는다(WP-2394).
@@ -70,12 +73,13 @@ export function MailTodoPage() {
   // 담기 대상 — 있으면 담기 대화상자가 열려 있다.
   const [acceptTarget, setAcceptTarget] = useState<MailTodoSuggestion | null>(null)
 
+  // 탭은 주소의 tab 파라미터 — 다른 파라미터(folder 등)는 두고 push 한다. 마우스 한 번에 두 번 불려도 기록은 하나(WP-3433).
   const setTab = (next: string) => {
     const nextParams = new URLSearchParams(params)
     const value = parseTab(next)
     if (value === 'suggested') nextParams.delete('tab')
     else nextParams.set('tab', value)
-    setParams(nextParams)
+    goTab(`${pathname}?${nextParams}`)
   }
 
   const suggestedItems = suggestedQuery.data?.items ?? []

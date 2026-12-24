@@ -9,7 +9,7 @@
 
 import { Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets';
 import { pageSettingsWidthClass } from '@/components/layout/Page';
@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useTabNavigate } from '@/hooks/useTabNavigate';
 import { parseId } from '@/lib/historyParam';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 
@@ -48,7 +49,7 @@ function tabOf(pathname: string): AgentTab {
 
 export default function AgentManagementPage() {
   const { pathname, search } = useLocation();
-  const navigate = useNavigate();
+  const goTab = useTabNavigate();
   const tab = tabOf(pathname);
   // 머리 「+ 새 에이전트」·「+ 실행 환경 추가」가 여는 창 — 창 자체는 각 탭이 그린다. 탭을 바꾸면 닫는다(onValueChange).
   const [createOpen, setCreateOpen] = useState(false);
@@ -128,7 +129,7 @@ export default function AgentManagementPage() {
         value={tab}
         onValueChange={(v) => {
           setCreateOpen(false);
-          navigate(TABS[v as AgentTab].path);
+          goTab(TABS[v as AgentTab].path);
         }}
       >
         {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955). */}

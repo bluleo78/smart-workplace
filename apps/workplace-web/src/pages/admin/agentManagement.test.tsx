@@ -11,8 +11,10 @@ import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, test } from 'vitest'
 
 import { AvatarsProvider } from '@/components/users/AvatarsProvider'
+import { currentHistoryIdx } from '@/lib/historyParam'
 import { MCP_ENDPOINT } from '@/lib/mcpEndpoint'
 import { needsServerUrlSetting } from '@/lib/pluginGuide'
+import { goBack } from '@/test/history'
 import { accountGroupsHandler, createAccount } from '@/test/kits/admin/agentAccounts'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { withAppProviders } from '@/test/kits/appProviders'
@@ -22,6 +24,7 @@ import { HelpPanelHost } from '@/test/kits/help/HelpPanelHost'
 import { gate } from '@/test/loadErrorRetry'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { server } from '@/test/msw/server'
+import { pressTab } from '@/test/pressTab'
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentResponse } from '@/types/agent'
 import type { AvatarEntry } from '@/types/avatar'
@@ -1975,4 +1978,18 @@ test('키 표의 마지막 동작 열 머리는 「작업」으로 읽힌다 (WP
   await renderDetail(106, { extraAgents: [PERSONAL] })
   const keys = await screen.findByTestId('agent-keys-block')
   expect(within(keys).getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})
+
+test('탭을 한 번 누르면 방문 기록이 하나만 쌓여 뒤로 가기 한 번에 앞 탭으로 돌아온다(WP-3433)', async () => {
+  const api = agentApi()
+  const { location } = renderScreen(<Screens />, { path: '/settings/agents', handlers: api.handlers })
+  await screen.findByTestId('agent-row-100')
+  const start = currentHistoryIdx()!
+  pressTab(screen.getByRole('tab', { name: /계정/ }))
+  await waitFor(() => expect(location()).toBe('/settings/agents/accounts'))
+  expect(currentHistoryIdx()).toBe(start + 1)
+
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/settings/agents'))
+  expect(screen.getByRole('tab', { name: /목록/ })).toHaveAttribute('aria-selected', 'true')
 })

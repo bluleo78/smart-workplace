@@ -7,7 +7,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 
 import type { AiStatusAlert, AiStatusOverview, KindRow, Throughput } from '@/api/aiStatus'
 import { formatCompactNumber, formatDateTime } from '@/lib/formatters'
+import { currentHistoryIdx } from '@/lib/historyParam'
+import { goBack } from '@/test/history'
 import { stubChartResize } from '@/test/kits/chartResize'
+import { pressTab } from '@/test/pressTab'
 import { renderScreen } from '@/test/renderScreen'
 import { mockResizableViewport } from '@/test/viewport'
 
@@ -1013,4 +1016,17 @@ describe('차트 준비 자리 (WP-2079 3라운드)', () => {
     // 아직 상한 전 — 기존 조건 그대로 닫혀 있다(waitTimedOut 이 false 여도 닫혀 있어야 한다)
     expect(isChartStageOpen({ chartsReady: true, warmed: false, chartsFailed: false, waitTimedOut: false })).toBe(false)
   })
+})
+
+test('탭을 한 번 누르면 방문 기록이 하나만 쌓여 뒤로 가기 한 번에 앞 탭으로 돌아온다(WP-3433)', async () => {
+  const { location } = renderOverview({ path: '/settings/ai-status?period=7d' })
+  await screen.findByTestId('ai-status-tab-history')
+  const start = currentHistoryIdx()!
+  pressTab(screen.getByTestId('ai-status-tab-history'))
+  await waitFor(() => expect(location()).toBe('/settings/ai-status/history?period=7d'))
+  expect(currentHistoryIdx()).toBe(start + 1)
+
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/settings/ai-status?period=7d'))
+  expect(screen.getByTestId('ai-status-tab-overview')).toHaveAttribute('aria-selected', 'true')
 })

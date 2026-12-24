@@ -11,8 +11,11 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { currentHistoryIdx } from '@/lib/historyParam'
+import { goBack } from '@/test/history'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
 import { server } from '@/test/msw/server'
+import { pressTab } from '@/test/pressTab'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 import type { IssueSearchResponse } from '@/types/issue'
@@ -519,4 +522,17 @@ describe('내 작업 내보내기(WP-2314)', () => {
     expect(await screen.findByTestId('watched-row-5')).toBeInTheDocument()
     expect(screen.queryByTestId('issue-export-trigger')).not.toBeInTheDocument()
   })
+})
+
+test('탭을 한 번 누르면 방문 기록이 하나만 쌓여 뒤로 가기 한 번에 앞 탭으로 돌아온다(WP-3433)', async () => {
+  const { location } = renderMyTasks('/me/tasks/assigned?priority=HIGH')
+  await screen.findByTestId('assigned-row-52')
+  const start = currentHistoryIdx()!
+  pressTab(screen.getByTestId('tab-reported'))
+  await waitFor(() => expect(location()).toBe('/me/tasks/reported'))
+  expect(currentHistoryIdx()).toBe(start + 1)
+
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/me/tasks/assigned?priority=HIGH'))
+  expect(screen.getByTestId('tab-assigned')).toHaveAttribute('aria-selected', 'true')
 })
