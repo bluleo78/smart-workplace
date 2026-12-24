@@ -17,6 +17,7 @@ import { issueChatHandlers, issueDetailSubHandlers } from '@/test/kits/projects/
 import { projectScreen } from '@/test/kits/projects/projectScreens'
 import { gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
+import { mockResizableViewport } from '@/test/viewport'
 import type { AgentWorkState, IssueResponse } from '@/types/issue'
 
 import { createAiTaskCounts, minutesAgo } from '../../../e2e/factories/agentWork.factory'
@@ -24,6 +25,10 @@ import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { createProject } from '../../../e2e/factories/project.factory'
 import { GROUPED_ROWS } from '../../../e2e/fixtures/ai-tasks-groups'
+
+// 데스크톱 폭에서 시작하고, 표 ↔ 카드 전환 테스트만 폭을 바꾼다.
+const DESKTOP_WIDTH = 1280
+const viewport = mockResizableViewport({ width: DESKTOP_WIDTH, height: 800, pointer: 'fine' })
 
 const WP = createProject({ id: 1, key: 'WP', name: '팀 프로젝트', type: 'TEAM' })
 const issue = (number: number, title: string) => createIssue({ id: number, number, projectKey: 'WP', title })
@@ -106,6 +111,7 @@ beforeEach(() => {
   localStorage.clear()
 })
 afterEach(() => {
+  viewport.setWidth(DESKTOP_WIDTH)
   vi.unstubAllGlobals()
 })
 
@@ -431,6 +437,45 @@ describe('AI 위임 작업 AI별 보기 — 평소 갱신에서 초점 유지', 
     await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
     await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-1')).not.toBeInTheDocument())
     expect(document.activeElement).toBe(document.body)
+  })
+
+  // 터치로 굴리면 pointerdown 만 오고 초점은 링크에 남는다 — 누른 것만으로 잊으면 안 된다.
+  test('초점을 둔 채 다른 곳을 눌러 굴린 뒤에 일이 끝나도 그 AI 의 행에 초점이 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    fireEvent.pointerDown(screen.getByTestId('ai-agents-list'))
+    expect(document.activeElement).toBe(leadLink(7))
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agent-7')))
+  })
+
+  test('다른 창에 다녀온 뒤에 일이 끝나도 그 AI 의 행에 초점이 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    // 창이 초점을 잃으면 activeElement 는 그대로인 채 focusout 만 온다.
+    await act(async () => void leadLink(7).dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agent-7')))
+  })
+
+  test.each([
+    ['「지금 하는 일」 링크', () => leadLink(8)],
+    ['둘째 칩', () => workChip(8, 3)],
+  ])('화면 폭이 바뀌어 표와 카드가 바뀌면 갱신을 기다리지 않고 같은 %s로 간다', async (_name, target) => {
+    const two = createAiAgentStatus(8, 'AI 8', { works: [work(2, 20), work(3, 10)] })
+    const { handlers } = api([], [agent(7, 1, 'WORKING', 30), two])
+    await renderAgents(handlers, 8)
+    const inTable = target()
+    act(() => inTable.focus())
+    act(() => viewport.setWidth(390))
+    expect(inTable).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(target())
+    const inCard = target()
+    act(() => viewport.setWidth(DESKTOP_WIDTH))
+    expect(inCard).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(target())
   })
 
   test('초점 둔 링크를 다시 눌러 새 탭으로 연 뒤에 일이 끝나도 그 AI 의 행에 초점이 간다', async () => {

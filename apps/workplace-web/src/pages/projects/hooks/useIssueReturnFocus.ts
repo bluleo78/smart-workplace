@@ -60,9 +60,22 @@ function groupKeyOf(row: Element): string | null {
   return row.closest(`[${ROW_GROUP_ATTR}]`)?.getAttribute(ROW_GROUP_ATTR) ?? null;
 }
 
+/** 요소가 속한 행의 이슈 키 — 표식 밖이면 null. */
+function issueKeyOf(el: Element): string | null {
+  return el.closest(`[${MENU_ORIGIN_ATTR}]`)?.getAttribute(MENU_ORIGIN_ATTR) ?? null;
+}
+
 /** 행의 제목 링크 — 행이 여럿을 품으면 첫 링크. */
 export function titleLinkOf(row: Element): HTMLAnchorElement | null {
   return row.querySelector<HTMLAnchorElement>(`a[${ROW_TITLE_ATTR}]`);
+}
+
+/** 잃은 링크와 같은 묶음·같은 이슈의 제목 링크, 없으면 행의 첫 링크 — 표가 카드로 바뀌는 등 같은 링크가 새로 만들어졌을 때 그 자리를 지킨다(WP-3423). */
+export function sameTitleLinkOf(row: Element, lost: Element): HTMLAnchorElement | null {
+  const same = Array.from(row.querySelectorAll<HTMLAnchorElement>(`a[${ROW_TITLE_ATTR}]`)).find(
+    (link) => issueKeyOf(link) === issueKeyOf(lost) && groupKeyOf(link) === groupKeyOf(lost),
+  );
+  return same ?? titleLinkOf(row);
 }
 
 /** 뒤로 가기로 돌아온 화면이면 열었던 행이 있던 묶음 키(마운트 때 한 번 읽음), 아니면 null(초점을 옮기지 않는 모바일도 null). useIssueReturnFocus 를 부르는 같은 컴포넌트에서 부른다. */
@@ -165,7 +178,7 @@ export function useIssueReturnFocus({
     const onGiven = given?.isConnected && document.activeElement === given;
     // 준 링크에 그대로 있다 — 저장이 늦게 끝나 빠질 수 있어 계속 지켜본다. 같은 요소가 다른 이슈의 링크로 바뀌었으면
     // (「지금 하는 일」의 대표 교체, WP-3344) 행이 빠진 것과 같으므로 아래에서 다시 찾는다.
-    if (onGiven && given.closest(`[${MENU_ORIGIN_ATTR}]`)?.getAttribute(MENU_ORIGIN_ATTR) === pending.issueKey) return;
+    if (onGiven && issueKeyOf(given) === pending.issueKey) return;
     // 초점이 다른 곳에 있으면 사용자가 옮긴 것 — 빼앗지 않는다.
     if (!onGiven && !focusLostOrDetached()) {
       pendingRef.current = null;
