@@ -24,6 +24,8 @@ export interface RecordingPlayerState {
   playing: boolean
   loading: boolean
   positionMs: number
+  /** 화면이 떠난 녹음(아직 올리지 못한 것)의 고른 자리 — 미디어 키로 앞 녹음을 틀어 화면이 돌아가도, 다시 누르면 거기서 시작한다(WP-3377). */
+  kept: { id: number; positionMs: number } | null
 }
 
 export interface RecordingPlayer {
@@ -31,10 +33,12 @@ export interface RecordingPlayer {
   play(recordingId: number, atMs?: number): void
   pause(): void
   seek(ms: number): void
-  /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지가 없었을 때만 true 다(깨진 소리를 스스로 다시 받는 것과 cancelPending 은 세지 않는다). 도는 중인 재생 요청은 건드리지 않는다. */
+  /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지(미디어 키 등 단추 밖 포함)가 없었을 때만 true 다(깨진 소리를 스스로 다시 받는 것과 cancelPending 은 세지 않는다). 도는 중인 재생 요청은 건드리지 않는다. */
   snapshot(): () => boolean
   /** 주소를 기다리는 재생 요청을 버린다 — 이미 소리가 나는 재생은 그대로 둔다. */
   cancelPending(): void
+  /** 주소를 받는 중인 녹음을 재생할 수 없게 된 것을 호출부가 먼저 알았을 때 — 받기를 버리고, 서버가 지워졌다고 답한 것과 같게 onAudioDeleted 로 알린다(WP-3377). */
+  giveUpLoading(): void
   state: RecordingPlayerState
 }
 
@@ -61,6 +65,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
     playing: false,
     loading: false,
     positionMs: 0,
+    kept: null,
   })
   // 이벤트 안에서 「화면이 가리키는 녹음·자리」를 바로 읽도록 같은 값을 ref 로도 든다 — 상태는 update 로만 바꾼다.
   const stateRef = useRef(state)
@@ -84,7 +89,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
   const wantsSoundRef = useRef(false)
   /** 가장 나중에 낸 재생 요청 번호 — 늦게 도착한 앞 요청의 응답을 버린다. */
   const requestRef = useRef(0)
-  /** 재생·정지를 부른 차례 — 스스로 다시 받기도 올리는 requestRef 와 따로 세어, 그것을 사람의 조작으로 보지 않게 한다(WP-3299). */
+  /** 재생·정지의 차례(단추 밖의 재생·정지도 센다) — 스스로 다시 받기도 올리는 requestRef 와 따로 세어, 그것을 사람의 조작으로 보지 않게 한다(WP-3299). */
   const turnRef = useRef(0)
   /** 마지막 재생이 지정한 자리(지정 없으면 null) — 소리가 지워진 것을 알았을 때 전문을 열지 가른다. 여는 자리는 focusAfterListening 이 정한다. */
   const targetRef = useRef<number | null>(null)
@@ -131,6 +136,13 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
     else update({ id: loaded, playing, loading: false, positionMs: (audio?.currentTime ?? 0) * 1000 })
   }, [update])
 
+  /** 화면의 녹음은 소리가 지워졌다고 알린다 — 자리를 지정한 재생이었어도 그 뒤 더 들었을 수 있어 화면의 자리로 가리킨다(WP-3369). */
+  const notifyDeleted = useCallback(() => {
+    const { id, positionMs } = stateRef.current
+    const target = targetRef.current
+    if (id != null) onDeletedRef.current?.(id, target == null ? null : focusAfterListening(target, positionMs))
+  }, [])
+
   /** 주소를 받아 audio 에 물리고 atMs 부터 재생한다. */
   const start = useCallback(
     async (id: number, atMs: number) => {
@@ -142,21 +154,23 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
         wantsSoundRef.current = false
         audio.pause()
       }
-      update({ id, playing: false, loading: true, positionMs: atMs })
+      // 이 녹음을 다시 받기 시작하면 남겨 둔 자리는 다 쓴 것이다.
+      const kept = stateRef.current.kept?.id === id ? null : stateRef.current.kept
+      update({ id, playing: false, loading: true, positionMs: atMs, kept })
       let url: string
       try {
         url = (await issueUrl(id)).url
       } catch (err) {
         if (req !== requestRef.current) return
-        const target = targetRef.current
-        // 자리를 지정한 재생이었어도 그 뒤 더 들었을 수 있어 화면의 자리로 가리킨다(WP-3369).
-        const at = target == null ? null : focusAfterListening(target, stateRef.current.positionMs)
-        // 받는 사이 미디어 키로 앞 녹음을 다시 틀었으면 화면을 그 녹음으로 돌린다 — 소리가 나는데 멈출 단추가 없지 않게.
-        if (loadedIdRef.current !== id && !audio.paused) restoreLoaded()
-        // 아니면 앞 소리는 이미 멈췄으니 이 녹음이 멈춘 것으로 둔다 — 다시 누르면 화면의 자리에서 시작한다.
-        else update({ playing: false, loading: false })
+        // 미디어 키로 튼 깨진 소리면 요소는 재생 중으로 남아 있다 — 멈춰 두어야 다음 미디어 키가 정지가 아니라 재생이 된다(WP-3377).
+        if (loadedIdRef.current === id) {
+          wantsSoundRef.current = false
+          audio.pause()
+        }
+        // 앞 소리는 이미 멈췄으니 이 녹음이 멈춘 것으로 둔다 — 다시 누르면 화면의 자리에서 시작한다.
+        update({ playing: false, loading: false })
         // 소리가 이미 지워진 녹음이면 호출부가 목록을 다시 받아 줄이 만료로 바뀌게 한다.
-        if (extractApiErrorCode(err) === 'RECORDING_AUDIO_DELETED') onDeletedRef.current?.(id, at)
+        if (extractApiErrorCode(err) === 'RECORDING_AUDIO_DELETED') notifyDeleted()
         else handleApiError(err, '소리를 불러오지 못했습니다')
         return
       }
@@ -178,7 +192,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
         noteBlocked(err)
       }
     },
-    [issueUrl, noteBlocked, restoreLoaded, update],
+    [issueUrl, noteBlocked, notifyDeleted, update],
   )
 
   // 요소 이벤트 → 상태. 재생 중에 난 미디어 오류(주소 만료 등)는 같은 자리에서 한 번만 새 주소를 받아 잇는다.
@@ -204,27 +218,55 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
       // 옮긴 자리부터 다시 센다 — 훅의 단추·막대를 거치지 않은 이동(미디어 컨트롤)도 여기로 온다.
       if (reissuedRef.current) reissuedRef.current.lastMs = audio.currentTime * 1000
     }
-    const onPlaying = () => {
-      // 미디어 키처럼 단추 밖에서 다시 튼 것도 낼 참이다. 틀자마자 멈췄으면 늦게 온 playing 은 세지 않는다.
-      if (!audio.paused) {
-        // 멈춰 있던 것을 단추 밖에서 다시 튼 것은 사람의 새 재생이다 — 차례를 올려, 앞서 근거가 튼 소리로 보고 버리지 않게 한다(WP-3299).
-        if (!wantsSoundRef.current) turnRef.current++
-        wantsSoundRef.current = true
+    // 미디어 키처럼 단추 밖에서 튼 것은 사람의 새 재생이다(WP-3377). playing 이 아니라 play 로 잡는다 — 소리가 나기 전에
+    // 거절되면 playing 은 오지 않고, 깨진 요소를 틀면 error 가 다시 오지 않아 여기서 잡지 않으면 소리 없이 멈춘다.
+    const onPlay = () => {
+      const id = loadedIdRef.current
+      // 틀자마자 멈춘 것과 훅이 튼 것(낼 참으로 둔 뒤 튼다)은 세지 않는다.
+      if (id == null || audio.paused || wantsSoundRef.current) return
+      // 차례를 올려, 앞서 근거가 튼 소리로 보고 버리지 않게 한다(WP-3299).
+      turnRef.current++
+      wantsSoundRef.current = true
+      reissuedRef.current = null
+      const shown = isShown()
+      const { id: screenId, positionMs: screenMs } = stateRef.current
+      // 화면을 다른 녹음에서 돌리기 전에 그 녹음의 고른 자리를 적어 둔다(WP-3377).
+      if (screenId != null && !shown) update({ kept: { id: screenId, positionMs: screenMs } })
+      if (brokenRef.current) {
+        // 이미 새 주소를 받는 중이면 그 요청에 맡긴다.
+        if (shown && stateRef.current.loading) return
+        targetRef.current = null
+        void start(id, shown ? stateRef.current.positionMs : audio.currentTime * 1000)
+      } else if (shown) update({ playing: true })
+      else {
+        // 다른 녹음의 주소를 받는 중이거나 받기를 멈춘 채다 — 그 요청을 버리고 화면을 소리가 나는 녹음으로 돌린다(WP-3369).
+        requestRef.current++
+        restoreLoaded()
       }
+    }
+    const onPlaying = () => {
       if (isShown()) update({ playing: true })
-      // 받기를 멈춘 녹음을 보이는 사이 미디어 키로 앞 녹음을 다시 틀었으면 화면을 그 녹음으로 돌린다 — 소리가 나는데 멈출 단추가 없지 않게(WP-3369).
-      else if (!audio.paused && !stateRef.current.loading) restoreLoaded()
     }
     const onPaused = () => {
+      // 훅은 낼 참을 먼저 끄고 멈춘다 — 낼 참인데 멈췄으면 단추 밖에서 사람이 멈춘 것이다. 끝까지 들었거나 소리가 깨져 멈춘 것은 아니다(WP-3377).
+      // 깨질 때는 onError 가 낼 참을 껐으니, 깨진 소리는 사람이 다시 튼 뒤의 정지만 세어진다.
+      const byUser = audio.paused && wantsSoundRef.current && !audio.ended
+      if (byUser) turnRef.current++
+      // 깨진 소리를 틀어 새 주소를 받는 중에 멈췄으면 그 받기도 버린다 — 주소가 와서 소리가 되살아나지 않게.
+      const dropPending = byUser && brokenRef.current
+      if (dropPending) requestRef.current++
       // 미디어 키처럼 단추 밖에서 멈춘 것도 멈춘 것이다. 멈추자마자 다시 재생했으면 늦게 온 pause 는 세지 않는다.
       if (audio.paused) wantsSoundRef.current = false
-      update({ playing: false })
+      update(dropPending ? { playing: false, loading: false } : { playing: false })
     }
     const onError = () => {
       const id = loadedIdRef.current
       if (id == null || brokenRef.current) return
       // 깨진 소리는 이어 재생하지 않고 주소도 버린다 — 다시 누르면 새 주소를 받는다.
       brokenRef.current = true
+      // 낼 참도 여기서 끈다 — 깨질 때 브라우저가 뒤이어 내는 pause 를 사람의 정지로 세지 않고, 그 뒤 사람이 다시 튼 것(onPlay)과 가르게(WP-3377).
+      const wanted = wantsSoundRef.current
+      wantsSoundRef.current = false
       qc.removeQueries({ queryKey: urlKey(id), exact: true })
       // 화면이 이미 다른 녹음이면 여기서 끝낸다 — 다시 받으면 그 녹음을 가로챈다.
       if (id !== stateRef.current.id) return
@@ -232,12 +274,13 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
       const positionMs = audio.currentTime * 1000
       update({ playing: false, loading: false, positionMs })
       // 멈춰 둔 것은 멈춘 채로 둔다 — 다시 누를 때 새 주소를 받는다.
-      if (!wantsSoundRef.current || reissuedRef.current) return
+      if (!wanted || reissuedRef.current) return
       reissuedRef.current = { atMs: positionMs, heardMs: 0, lastMs: positionMs }
       void start(id, positionMs)
     }
     audio.addEventListener('timeupdate', onTime)
     audio.addEventListener('seeking', onSeeking)
+    audio.addEventListener('play', onPlay)
     audio.addEventListener('playing', onPlaying)
     audio.addEventListener('pause', onPaused)
     audio.addEventListener('ended', onPaused)
@@ -245,6 +288,7 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
     return () => {
       audio.removeEventListener('timeupdate', onTime)
       audio.removeEventListener('seeking', onSeeking)
+      audio.removeEventListener('play', onPlay)
       audio.removeEventListener('playing', onPlaying)
       audio.removeEventListener('pause', onPaused)
       audio.removeEventListener('ended', onPaused)
@@ -271,22 +315,27 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
         })
         return
       }
-      // 자리를 주지 않으면 화면이 가리키던 녹음은 화면의 자리에서, 바꾸는 사이 깨진 녹음은 요소에 남은 자리에서, 처음 올리는 녹음은 0 부터.
+      // 자리를 주지 않으면 화면이 가리키던 녹음은 화면의 자리에서, 화면이 떠나며 남겨 둔 녹음은 그 자리에서, 바꾸는 사이 깨진 녹음은 요소에 남은 자리에서, 처음 올리는 녹음은 0 부터.
       const shownMs = stateRef.current.id === id ? stateRef.current.positionMs : undefined
+      const keptMs = stateRef.current.kept?.id === id ? stateRef.current.kept.positionMs : undefined
       const heldMs = loadedIdRef.current === id ? audio.currentTime * 1000 : 0
-      void start(id, atMs ?? shownMs ?? heldMs)
+      void start(id, atMs ?? shownMs ?? keptMs ?? heldMs)
     },
     [noteBlocked, start, update],
   )
 
-  const pause = useCallback(() => {
-    // 주소를 받는 중이면 그 요청이 돌아와 재생을 시작하지 못하게 번호를 올려 무효로 만든다.
+  /** 소리와 도는 요청을 함께 멈춘다 — 주소를 받는 중이면 그 요청이 돌아와 재생을 시작하지 못하게 번호를 올려 무효로 만든다. */
+  const stop = useCallback(() => {
     requestRef.current++
-    turnRef.current++
     wantsSoundRef.current = false
     elRef.current?.pause()
     update({ playing: false, loading: false })
   }, [update])
+
+  const pause = useCallback(() => {
+    turnRef.current++
+    stop()
+  }, [stop])
 
   const seek = useCallback(
     (ms: number) => {
@@ -309,8 +358,14 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
     restoreLoaded()
   }, [restoreLoaded])
 
+  const giveUpLoading = useCallback(() => {
+    // 사람의 정지가 아니라 재생 차례(turnRef)는 올리지 않는다 — 그 뒤 연 근거의 강조를 지키는 판정이 그대로 서게.
+    stop()
+    notifyDeleted()
+  }, [notifyDeleted, stop])
+
   return useMemo(
-    () => ({ play, pause, seek, snapshot, cancelPending, state, audioRef: setAudio }),
-    [play, pause, seek, snapshot, cancelPending, state, setAudio],
+    () => ({ play, pause, seek, snapshot, cancelPending, giveUpLoading, state, audioRef: setAudio }),
+    [play, pause, seek, snapshot, cancelPending, giveUpLoading, state, setAudio],
   )
 }
