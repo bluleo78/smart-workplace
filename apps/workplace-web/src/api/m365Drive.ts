@@ -3,7 +3,7 @@ import axios from 'axios'
 
 import type { ViewerItem, ViewerItemSource } from '@/components/viewer/types'
 import { dispositionFileName, downloadBlob } from '@/lib/download'
-import { M365_VIEWER_KEY_PREFIX } from '@/lib/m365Drive'
+import { M365_VIEWER_KEY_PREFIX, officeEditUrl } from '@/lib/m365Drive'
 import { canonicalMime } from '@/lib/mimeFromFilename'
 import type {
   M365EmptyFileBody,
@@ -186,14 +186,18 @@ export const m365ViewerSource: ViewerItemSource = {
 
 /** SharePoint 파일 → 통합 뷰어 항목 — 요약·참조·가져오기 같은 드라이브 전용 필드는 두지 않는다(읽기 전용). */
 export function m365ViewerItem(driveId: string, accountId: number, item: SharePointItem): ViewerItem {
+  // 수정 시각을 v 로 싣는다(WP-3355) — Office 에서 고치고 돌아오면 경로가 달라져 뷰어가 내용을 다시 받는다. 다운로드는 늘 새로 받아 필요 없다.
+  const version = item.lastModifiedAt ? `&v=${encodeURIComponent(item.lastModifiedAt)}` : ''
+  const editUrl = officeEditUrl(item)
   return {
     key: `${M365_VIEWER_KEY_PREFIX}${item.id}`,
     name: item.name,
     mimeType: canonicalMime(item.mimeType ?? 'application/octet-stream'),
     sizeBytes: item.size,
-    contentPath: m365ContentPath(driveId, item.id, accountId),
+    contentPath: m365ContentPath(driveId, item.id, accountId) + version,
     downloadPath: m365ContentPath(driveId, item.id, accountId, 'download'),
-    previewPath: m365ContentPath(driveId, item.id, accountId, 'pdf'),
+    previewPath: m365ContentPath(driveId, item.id, accountId, 'pdf') + version,
     source: m365ViewerSource,
+    ...(editUrl ? { officeEditUrl: editUrl } : {}),
   }
 }

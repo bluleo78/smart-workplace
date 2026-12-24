@@ -23,10 +23,16 @@ describe('resolveShareState', () => {
 })
 
 describe('actionSlots', () => {
-  const base = { unavailable: false, share: 'ready' as const, importable: 'ready' as const, summary: true }
+  const base = { unavailable: false, share: 'ready' as const, importable: 'ready' as const, summary: true, officeEdit: false }
   it('항상 4칸, 순서 고정', () => {
     expect(actionSlots(base).map((s) => s.id)).toEqual(['save', 'share', 'drive', 'summary'])
     expect(actionSlots({ ...base, importable: 'none', summary: false }).map((s) => s.id)).toEqual(['save', 'share', 'drive', 'summary'])
+  })
+  it('Office 편집 대상이면 셋째 칸이 편집(WP-3355), 원본이 없으면 빈칸', () => {
+    const s = actionSlots({ ...base, importable: 'none', officeEdit: true })
+    expect(s.map((x) => x.id)).toEqual(['save', 'share', 'edit', 'summary'])
+    expect(s[2].state).toBe('enabled')
+    expect(actionSlots({ ...base, officeEdit: true, unavailable: true })[2]).toEqual({ id: 'edit', state: 'empty' })
   })
   it('없는 기능은 빈칸(위치 유지)', () => {
     const s = actionSlots({ ...base, importable: 'none', summary: false })

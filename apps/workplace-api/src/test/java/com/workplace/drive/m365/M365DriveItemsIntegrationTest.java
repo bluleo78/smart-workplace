@@ -143,6 +143,32 @@ class M365DriveItemsIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.items[1].lastModifiedBy").value("이원주"));
   }
 
+  /** WP-3355 — 편집 주소(webUrl)와 수정 시각은 그대로 내려가고, 서버는 목록을 붙잡아 두지 않는다. */
+  @Test
+  void office_web_url_and_modified_time_pass_through() throws Exception {
+    long user = setup();
+    String url =
+        "https://x.sharepoint.com/_layouts/15/Doc.aspx?sourcedoc=%7BA%7D&action=default&mobileredirect=true";
+    String listing =
+        "{\"value\":[{\"id\":\"f1\",\"name\":\"a.docx\",\"size\":1,\"file\":{},"
+            + "\"webUrl\":\""
+            + url
+            + "\",\"lastModifiedDateTime\":\"%s\"}]}";
+    stub(A, "/drives/d1/root/children", listing.replace("%s", "2026-12-01T10:00:00Z"));
+
+    mvc.perform(get(BASE + "/children").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].webUrl").value(url))
+        .andExpect(jsonPath("$.items[0].lastModifiedAt").value("2026-12-01T10:00:00Z"));
+
+    // Office 에서 저장한 뒤 다시 부르면 바뀐 시각이 온다
+    stub(A, "/drives/d1/root/children", listing.replace("%s", "2026-12-02T11:30:00Z"));
+
+    mvc.perform(get(BASE + "/children").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].lastModifiedAt").value("2026-12-02T11:30:00Z"));
+  }
+
   private static String page(int from, int count, String nextLink) {
     StringBuilder sb = new StringBuilder("{\"value\":[");
     for (int i = 0; i < count; i++) {

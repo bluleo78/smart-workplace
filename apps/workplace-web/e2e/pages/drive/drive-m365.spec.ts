@@ -8,7 +8,7 @@ import type { Locator, Route } from '@playwright/test'
 import { createSpace, personalSpace } from '../../factories/drive.factory'
 import { m365Libraries, sharePointFolder, sharePointItem } from '../../factories/m365Drive.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
-import { boxOf, expectEndAligned, expectStartAligned } from '../../fixtures/layout'
+import { boxOf, expectEndAligned, expectInside, expectStartAligned } from '../../fixtures/layout'
 
 const SPACE_ID = personalSpace().id
 
@@ -129,4 +129,25 @@ test('Microsoft 365 목록은 「공간」 목록과 아이콘·글자 시작 x,
     page.getByTestId('drive-m365-toggle').locator('svg'),
     page.getByRole('button', { name: '팀 공간 만들기' }).locator('svg'),
   )
+})
+
+test('「편집」이 들어간 행도 머리 줄과 열이 맞고, 「편집」·⋯ 가 행 안에서 겹치지 않는다(WP-3355)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+  const folder = sharePointFolder({ items: [sharePointItem({ id: 'X1', lastModifiedBy: '김민준' })] })
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', getJson(folder))
+  await page.goto('/drive/m365/drives/b!t1')
+
+  const row = page.getByTestId('drive-m365-row-X1')
+  // 칸 순서 — 이름 · 수정한 사람 · 수정한 날 · 크기 · 메뉴
+  const sizeCell = row.getByRole('cell').nth(3)
+  await expectStartAligned(page.getByRole('columnheader', { name: '크기' }), sizeCell)
+  const edit = page.getByTestId('drive-m365-edit-X1')
+  const menu = page.getByTestId('drive-m365-menu-X1')
+  await expectInside(edit, row)
+  await expectInside(menu, row)
+  const [size, e, m] = await Promise.all([boxOf(sizeCell), boxOf(edit), boxOf(menu)])
+  // 마지막 칸이 좁으면 오른쪽 정렬이라 「편집」이 크기 칸 쪽으로 밀려난다.
+  expect(e.x).toBeGreaterThanOrEqual(size.x + size.width)
+  expect(e.x + e.width).toBeLessThanOrEqual(m.x)
 })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 드라이브 「Microsoft 365」(WP-2992) — 사이드바 묶음의 연결 상태별 표시·이동·연결 요청을 renderScreen 으로 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { act } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
@@ -9,11 +9,14 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { m365ViewerItem } from '@/api/m365Drive'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
+import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
 import { appUrl } from '@/lib/appUrl'
+import { formatDateOnly } from '@/lib/formatters'
 import { closeSendToChat, sendToChatTarget } from '@/lib/sendToChat'
 import { DriveM365FileLink } from '@/pages/drive/DriveM365FileLink'
 import { DriveM365LibraryView } from '@/pages/drive/DriveM365LibraryView'
 import { settleHistory } from '@/test/history'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { M365AccountLibraries, M365LibrariesResponse, SharePointFolderResponse, SharePointItem } from '@/types/m365Drive'
 
@@ -696,16 +699,19 @@ describe('보기 창·행 메뉴', () => {
     await waitFor(() => expect(location()).toContain('preview=P1'))
     expect(await screen.findByRole('dialog')).toHaveTextContent('사진.png')
     // 이미지는 변환 없이 원본을 받는다 — format=pdf 가 붙지 않는다.
-    await waitFor(() => expect(rec.seen).toContain('?accountId=7'))
+    await waitFor(() => expect(rec.seen.map((q) => new URLSearchParams(q).get('accountId'))).toContain('7'))
     expect(rec.seen.some((q) => q.includes('format'))).toBe(false)
   })
 
   test('docx 는 m365ViewerItem.previewPath(+?start=true) 로 content?accountId=7&format=pdf 를 받는다', async () => {
     const rec = contentRecorder()
     renderAll('/drive/m365/drives/b!t1?account=7&preview=X1', [root(), rec.handler])
-    await waitFor(() => expect(rec.seen).toContain('?accountId=7&format=pdf'))
+    await waitFor(() => expect(rec.seen.length).toBeGreaterThan(0))
     const item = m365ViewerItem('b!t1', 7, FILE)
-    expect(item.previewPath).toBe('/drive/m365/drives/b!t1/items/X1/content?accountId=7&format=pdf')
+    // 화면이 보낸 요청의 쿼리가 previewPath 의 쿼리 그대로다.
+    expect(rec.seen[0]).toBe(item.previewPath?.slice(item.previewPath.indexOf('?')))
+    const query = new URLSearchParams(rec.seen[0])
+    expect([query.get('accountId'), query.get('format')]).toEqual(['7', 'pdf'])
     // 실제 previewPath 에 뷰어가 덧붙이는 꼬리를 m365 출처가 떼는지 — 꼬리가 남은 요청은 없어야 한다.
     expect(rec.seen.some((s) => s.includes('start'))).toBe(false)
   })
@@ -864,5 +870,310 @@ describe('파일 링크', () => {
   test('SHAREPOINT_FORBIDDEN 이면 「볼 권한이 없습니다」', async () => {
     renderAll('/drive/m365/drives/b!t1/files/X1', [itemHandler({ status: 403, code: 'SHAREPOINT_FORBIDDEN' })])
     expect(await screen.findByRole('heading', { name: '볼 권한이 없습니다' })).toBeInTheDocument()
+  })
+})
+
+describe('창으로 돌아왔을 때', () => {
+  const OLD = '2026-03-05T10:00:00Z'
+  const NEW = '2026-03-06T11:00:00Z'
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const docx = (lastModifiedAt: string, over: Partial<SharePointItem> = {}) =>
+    spItem({ id: 'X1', name: '보고서.docx', lastModifiedAt, ...over })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** 브라우저 탭·창으로 돌아온 것처럼 — 두 이벤트가 함께 온다. */
+  function comeBack() {
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('focus'))
+    })
+  }
+
+  /** 호출마다 테스트가 바꾼 응답을 주는 children 핸들러. */
+  function liveChildren(initial: SharePointFolderResponse) {
+    const state: { res: SharePointFolderResponse; status: number; calls: number } = { res: initial, status: 200, calls: 0 }
+    const handler = http.get('/api/v1/drive/m365/drives/:driveId/children', () => {
+      state.calls++
+      return state.status === 200 ? HttpResponse.json(state.res) : HttpResponse.json({ message: 'x' }, { status: state.status })
+    })
+    return { state, handler }
+  }
+
+  /** 잘린 목록 뒤 파일의 항목 조회 — item 을 바꿔 가며 준다. */
+  function liveItem(initial: SharePointItem) {
+    const state = { item: initial, status: 200, calls: 0 }
+    const handler = http.get('/api/v1/drive/m365/drives/:driveId/items/:itemId', () => {
+      state.calls++
+      if (state.status !== 200) return HttpResponse.json({ message: 'x' }, { status: state.status })
+      return HttpResponse.json({ driveId: 'b!t1', accountId: 7, item: state.item, path: [{ id: state.item.id, name: state.item.name }] })
+    })
+    return { state, handler }
+  }
+
+  const versions = (seen: string[]) => seen.map((q) => new URLSearchParams(q).get('v'))
+
+  test('돌아오면 30초 안이라도 목록을 한 번만 다시 읽어 수정한 사람·날이 바뀐다', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    const row = await screen.findByTestId('drive-m365-row-X1')
+    expect(row).toHaveTextContent('김하나')
+    expect(live.state.calls).toBe(1)
+
+    live.state.res = listing({ items: [docx(NEW, { lastModifiedBy: '이둘' })] })
+    comeBack()
+    await waitFor(() => expect(row).toHaveTextContent('이둘'))
+    expect(row).toHaveTextContent(formatDateOnly(NEW))
+    await act(() => delay(50))
+    expect(live.state.calls).toBe(2)
+  })
+
+  test('창 focus 만 와도 다시 읽는다(나란히 둔 창·설치한 앱)', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    await screen.findByTestId('drive-m365-row-X1')
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => expect(live.state.calls).toBe(2))
+  })
+
+  test('탭이 다시 보이기만 해도 다시 읽는다(focus 없이)', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    await screen.findByTestId('drive-m365-row-X1')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(live.state.calls).toBe(2))
+  })
+
+  test('탭이 숨을 때는 다시 읽지 않는다', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    await screen.findByTestId('drive-m365-row-X1')
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(() => delay(50))
+    expect(live.state.calls).toBe(1)
+  })
+
+  test('다시 읽기가 실패해도 목록이 남는다', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    await screen.findByTestId('drive-m365-row-X1')
+    live.state.status = 500
+    comeBack()
+    await waitFor(() => expect(live.state.calls).toBe(2))
+    await act(() => delay(50))
+    expect(screen.getByTestId('drive-m365-row-X1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-error')).not.toBeInTheDocument()
+  })
+
+  test('다시 읽기가 실패해도 열어 둔 미리 보기가 그대로다', async () => {
+    const live = liveChildren(listing({ items: [docx(OLD)] }))
+    const rec = contentRecorder()
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=X1', [live.handler, rec.handler])
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD]))
+    live.state.status = 500
+    comeBack()
+    await waitFor(() => expect(live.state.calls).toBe(2))
+    await act(() => delay(50))
+    expect(screen.getByRole('dialog')).toHaveTextContent('보고서.docx')
+    expect(versions(rec.seen)).toEqual([OLD])
+  })
+
+  test('목록을 못 받은 오류 화면에서는 복귀로 다시 읽지 않는다', async () => {
+    const live = liveChildren(listing())
+    live.state.status = 403
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [live.handler])
+    await waitFor(() => expect(live.state.calls).toBe(1))
+    await act(() => delay(50))
+    comeBack()
+    await act(() => delay(50))
+    expect(live.state.calls).toBe(1)
+  })
+
+  /** 미리 보기를 연 채 — 같은 시각으로 한 번, 바뀐 시각으로 한 번 돌아와 내용 요청의 v 를 본다. */
+  async function expectRefetchOnlyWhenChanged(name: string, mimeType: string) {
+    const at = (time: string, by: string) => listing({ items: [docx(time, { name, mimeType, lastModifiedBy: by })] })
+    const live = liveChildren(at(OLD, '김하나'))
+    const rec = contentRecorder()
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=X1', [live.handler, rec.handler])
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD]))
+
+    // 파일은 그대로(다른 필드만 바뀌어 다시 읽은 것이 화면에 반영됐는지 안다).
+    live.state.res = at(OLD, '이둘')
+    comeBack()
+    await waitFor(() => expect(screen.getByTestId('drive-m365-row-X1')).toHaveTextContent('이둘'))
+    await act(() => delay(50))
+    expect(versions(rec.seen)).toEqual([OLD])
+
+    live.state.res = at(NEW, '이둘')
+    comeBack()
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD, NEW]))
+    return rec
+  }
+
+  test('docx 미리 보기는 수정 시각이 바뀌면 PDF 를 다시 받고, 그대로면 받지 않는다', async () => {
+    const rec = await expectRefetchOnlyWhenChanged('보고서.docx', FILE.mimeType ?? '')
+    expect(rec.seen.map((q) => new URLSearchParams(q).get('format'))).toEqual(['pdf', 'pdf'])
+  })
+
+  test('xlsx 미리 보기는 수정 시각이 바뀌면 원본을 다시 받는다', async () => {
+    const rec = await expectRefetchOnlyWhenChanged('표.xlsx', XLSX_MIME)
+    expect(rec.seen.some((q) => q.includes('format'))).toBe(false)
+  })
+
+  test('잘린 목록 뒤 파일도 돌아오면 항목을 다시 읽어 미리 보기를 다시 받는다', async () => {
+    const live = liveChildren(listing({ items: [PNG], truncated: true }))
+    const late = liveItem(docx(OLD, { id: 'LATE', name: '뒤쪽.docx' }))
+    const rec = contentRecorder()
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=LATE', [live.handler, late.handler, rec.handler])
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD]))
+
+    late.state.item = docx(NEW, { id: 'LATE', name: '뒤쪽.docx' })
+    comeBack()
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD, NEW]))
+    expect(late.state.calls).toBe(2)
+  })
+
+  test('잘린 목록 뒤 파일의 항목 다시 읽기가 500 이어도 열어 둔 미리 보기가 그대로다', async () => {
+    const live = liveChildren(listing({ items: [PNG], truncated: true }))
+    const late = liveItem(docx(OLD, { id: 'LATE', name: '뒤쪽.docx' }))
+    const rec = contentRecorder()
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=LATE', [live.handler, late.handler, rec.handler])
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD]))
+    late.state.status = 500
+    comeBack()
+    await waitFor(() => expect(late.state.calls).toBe(2))
+    await act(() => delay(50))
+    expect(screen.getByRole('dialog')).toHaveTextContent('뒤쪽.docx')
+    expect(screen.queryByTestId('drive-m365-error')).not.toBeInTheDocument()
+    expect(versions(rec.seen)).toEqual([OLD])
+  })
+
+  test('잘린 목록 뒤 파일의 조회 캐시가 비고 조회가 실패했어도, 기억한 파일을 보이는 중이면 돌아올 때 다시 읽는다', async () => {
+    const live = liveChildren(listing({ items: [PNG], truncated: true }))
+    const late = liveItem(docx(OLD, { id: 'LATE', name: '뒤쪽.docx' }))
+    const rec = contentRecorder()
+    const { queryClient } = renderLibrary('/drive/m365/drives/b!t1?account=7&preview=LATE', [live.handler, late.handler, rec.handler])
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD]))
+    // 오래 다른 파일을 보다 돌아와 캐시가 치워진 것처럼 — 받은 값이 없고 조회는 실패한 상태로 만든다.
+    late.state.status = 500
+    await act(() => queryClient.resetQueries({ queryKey: m365DriveKeys.item('b!t1', 'LATE', 7) }))
+    await waitFor(() => expect(late.state.calls).toBe(2))
+    expect(screen.getByRole('dialog')).toHaveTextContent('뒤쪽.docx')
+
+    late.state.status = 200
+    late.state.item = docx(NEW, { id: 'LATE', name: '뒤쪽.docx' })
+    comeBack()
+    await waitFor(() => expect(versions(rec.seen)).toEqual([OLD, NEW]))
+  })
+
+  test('잘린 목록 뒤 파일이 다시 읽은 목록에 들어오면 묶음에 한 번만 있다', async () => {
+    const x1 = docx(OLD)
+    const live = liveChildren(listing({ items: [PNG], truncated: true }))
+    const late = liveItem(x1)
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=X1', [live.handler, late.handler, contentRecorder().handler])
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog).toHaveTextContent('보고서.docx, 2개 중 2번째'))
+
+    live.state.res = listing({ items: [PNG, x1], truncated: true })
+    comeBack()
+    await screen.findByTestId('drive-m365-row-X1')
+    await act(() => delay(50))
+    expect(dialog).toHaveTextContent('보고서.docx, 2개 중 2번째')
+  })
+})
+
+describe('Office 웹 편집', () => {
+  // action=default 가 든 주소를 써야 편집 주소(action=edit)와 원본 webUrl 이 갈린다.
+  const WEB = 'https://sp/x?sourcedoc=1&action=default'
+  const EDIT = 'https://sp/x?sourcedoc=1&action=edit'
+  const DOCX = spItem({ id: 'X1', name: '보고서.docx', webUrl: WEB })
+  const PDF = spItem({ id: 'D1', name: '계약서.pdf', mimeType: 'application/pdf', webUrl: WEB })
+
+  const renderItems = (items: SharePointItem[], more: RequestHandler[] = []) =>
+    renderLibrary('/drive/m365/drives/b!t1?account=7', [childrenHandler(listing({ items })).handler, contentRecorder().handler, ...more])
+
+  test('docx 행에만 「편집」 링크가 있고 새 창으로 편집 주소를 연다', async () => {
+    renderItems([
+      { ...FOLDER, name: '묶음.docx', webUrl: WEB },
+      DOCX,
+      PDF,
+      spItem({ id: 'P1', name: '사진.png', mimeType: 'image/png', webUrl: WEB }),
+      spItem({ id: 'O1', name: '옛 문서.doc', webUrl: WEB }),
+    ])
+    const link = await screen.findByRole('link', { name: '보고서.docx 편집' })
+    expect(link).toBe(screen.getByTestId('drive-m365-edit-X1'))
+    expect(link).toHaveTextContent('편집')
+    expect(link).toHaveAttribute('href', EDIT)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    for (const id of ['F1', 'D1', 'P1', 'O1']) expect(screen.queryByTestId(`drive-m365-edit-${id}`)).toBeNull()
+  })
+
+  test('행 메뉴 첫 항목 「Office에서 편집」은 누른 그 틱에 새 창을 연다 — pdf 메뉴에는 없다', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const { user } = renderItems([DOCX, PDF])
+    await user.click(await screen.findByTestId('drive-m365-menu-X1'))
+    const first = (await screen.findAllByRole('menuitem'))[0]
+    expect(first).toHaveTextContent('Office에서 편집')
+    expect(first).toBe(screen.getByTestId('drive-m365-action-edit-office'))
+    // 기다리지 않고 확인한다 — 팝업 차단을 피하려면 클릭과 같은 틱이어야 한다.
+    fireEvent.click(first)
+    expect(open).toHaveBeenCalledWith(EDIT, '_blank', 'noopener')
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    await user.click(screen.getByTestId('drive-m365-menu-D1'))
+    expect(await screen.findByTestId('drive-m365-action-download')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-action-edit-office')).toBeNull()
+  })
+
+  test('파일 이름은 전처럼 미리 보기를 열고, 머리 줄 「Office에서 편집」은 pdf 로 넘기면 사라진다', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const { user, location } = renderItems([DOCX, PDF])
+    await user.click(await screen.findByRole('button', { name: '보고서.docx' }))
+    await waitFor(() => expect(location()).toContain('preview=X1'))
+    const dialog = await screen.findByRole('dialog')
+    expect(open).not.toHaveBeenCalled()
+    const link = within(dialog).getByTestId('viewer-office-edit')
+    expect(link).toHaveAccessibleName('Office에서 편집')
+    expect(link).toHaveAttribute('href', EDIT)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+    await user.click(within(dialog).getByRole('button', { name: '다음 파일' }))
+    await waitFor(() => expect(location()).toContain('preview=D1'))
+    await waitFor(() => expect(screen.queryByTestId('viewer-office-edit')).toBeNull())
+  })
+
+  test('쓰기 동의 안내가 떠 있어도 행 「편집」이 있고, 메뉴로 열 때 서버 요청이 없다', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const denied = http.post('/api/v1/drive/m365/drives/:driveId/upload-checks', () =>
+      HttpResponse.json({ message: '업로드 권한이 없습니다', errors: { code: 'SHAREPOINT_WRITE_CONSENT_REQUIRED' } }, { status: 409 }),
+    )
+    const { user } = renderItems([DOCX], [denied])
+    await screen.findByTestId('drive-m365-row-X1')
+    await user.upload(screen.getByTestId('drive-m365-file-input'), new File(['x'], 'a.txt'))
+    expect(await screen.findByTestId('drive-m365-write-consent')).toBeInTheDocument()
+    expect(screen.getByTestId('drive-m365-edit-X1')).toHaveAttribute('href', EDIT)
+
+    await user.click(screen.getByTestId('drive-m365-menu-X1'))
+    const item = await screen.findByTestId('drive-m365-action-edit-office')
+    const requests: string[] = []
+    const record = ({ request }: { request: Request }) => void requests.push(request.url)
+    server.events.on('request:start', record)
+    try {
+      fireEvent.click(item)
+      expect(open).toHaveBeenCalledWith(EDIT, '_blank', 'noopener')
+      await act(() => delay(50))
+      expect(requests).toEqual([])
+    } finally {
+      server.events.removeListener('request:start', record)
+    }
   })
 })

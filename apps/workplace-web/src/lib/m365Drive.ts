@@ -119,3 +119,18 @@ export function m365ErrorKind(error: unknown): M365ErrorKind {
       return 'other'
   }
 }
+
+/** Office 앱 편집 화면으로 여는 확장자(WP-3355) — 옛 형식(doc·xls·ppt)은 웹 편집이 안 돼 뺀다. */
+const OFFICE_EDIT_NAME = /\.(docx|xlsx|pptx)$/i
+
+/**
+ * Office 편집 주소(WP-3355) — 대상이 아니면 null. webUrl 의 쿼리에 있는 action=default 만 edit 로 바꾼다.
+ * URLSearchParams 로 다시 쓰면 다른 값의 인코딩이 바뀌어 문자열로 치환한다.
+ */
+export function officeEditUrl(item: SharePointItem): string | null {
+  const { webUrl } = item
+  if (item.folder || !webUrl || !OFFICE_EDIT_NAME.test(item.name)) return null
+  const at = webUrl.indexOf('?')
+  if (at < 0) return webUrl
+  return webUrl.slice(0, at) + webUrl.slice(at).replace(/([?&])action=default(?=&|#|$)/i, '$1action=edit')
+}
