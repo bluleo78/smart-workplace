@@ -40,9 +40,10 @@ public class DriveFileRepository {
   private final FileStore fileStore;
 
   /**
-   * 「보이는 첨부」에 묶인 파일을 만료에서 빼는 조건을 내준다({@link
-   * com.workplace.file.api.AttachmentBindingLookup#visibleAttachment()}, WP-1399). 정책은 file 코어가 갖고
-   * 이 리포지토리는 조건만 받아 쿼리에 끼운다 — 영구 삭제 경로 전부가 {@link #expireFiles} 를 거쳐 여기서 한 번에 걸린다.
+   * 「보이는 첨부」에 묶인 파일을 만료에서 빼는 조건({@link
+   * com.workplace.file.api.AttachmentBindingLookup#visibleAttachment()}, WP-1399)과 강등 유예를 반영한 만료
+   * 시각(WP-3460)을 내준다. 정책은 file 코어가 갖고 이 리포지토리는 조건·식만 받아 쿼리에 끼운다 — 영구 삭제 경로 전부가 {@link #expireFiles}
+   * 를 거쳐 여기서 한 번에 걸린다.
    */
   private final AttachmentBindings attachmentBindings;
 
@@ -145,14 +146,17 @@ public class DriveFileRepository {
 
   /**
    * 삭제 시 FILE 만료 표시 → FileCleanupService 가 바이트 정리. 드라이브로 가져간 첨부처럼 「보이는 첨부」에 아직 묶인 file 은 건드리지 않는다 —
-   * {@link com.workplace.file.api.AttachmentBindingLookup#visibleAttachment()}(WP-1399).
+   * {@link com.workplace.file.api.AttachmentBindingLookup#visibleAttachment()}(WP-1399). 본문에서 빼 강등
+   * 유예 중인 file 은 유예가 끝나는 시각으로 만료를 건다({@link AttachmentBindings#expiryFrom}, WP-3460).
    */
   public void expireFiles(Collection<Long> fileIds) {
     if (fileIds.isEmpty()) {
       return;
     }
     dsl.update(FILE)
-        .set(FILE.EXPIRES_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .set(
+            FILE.EXPIRES_AT,
+            attachmentBindings.expiryFrom(FILE.ID, OffsetDateTime.now(ZoneOffset.UTC)))
         .where(FILE.ID.in(fileIds))
         .and(attachmentBindings.notVisiblyBound(FILE.ID))
         .execute();

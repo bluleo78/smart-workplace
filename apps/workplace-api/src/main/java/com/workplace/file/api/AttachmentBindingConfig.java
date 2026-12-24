@@ -17,6 +17,8 @@ import static com.workplace.jooq.Tables.WIKI_RECORDING_SEGMENT;
 import java.util.Collection;
 import java.util.Set;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -31,7 +33,8 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>「보이는 첨부」(WP-1399, {@link AttachmentBindingLookup#visibleAttachment()}) — 드라이브 영구 삭제가 같은 file 에
  * 만료를 걸지 못하게 막는 정션들. 이슈·이슈 채팅·메시지·홈은 행이 있으면 곧 보이는 첨부다. 노트 첨부·이슈 본문 이미지(WP-1392, 드라이브로 가져갈 수 있다)는 강등
- * 안 된 행만 보이는 첨부다 — 강등된 행의 file 은 원래 도메인이 이미 회수(만료)로 넘겼으므로 막지 않는다.
+ * 안 된 행만 보이는 첨부다 — 강등된 행의 file 은 원래 도메인이 이미 회수(만료)로 넘겼으므로 막지 않는다. 다만 그 만료는 강등 유예가 끝나는 시각으로
+ * 건다(WP-3460, {@link JunctionBindingLookup#demotable}) — 유예 시간은 각 도메인의 설정을 그대로 읽는다.
  */
 @Configuration
 public class AttachmentBindingConfig {
@@ -58,9 +61,14 @@ public class AttachmentBindingConfig {
 
   /** 노트 첨부 — 강등(demoted_at) 안 된 행만 보이는 첨부(WP-1392). 클레임 판정은 강등과 무관하게 행 존재로 본다. */
   @Bean
-  AttachmentBindingLookup wikiAttachmentBindingLookup(DSLContext dsl) {
-    return JunctionBindingLookup.visible(
-        dsl, WIKI_PAGE_ATTACHMENT.FILE_ID, WIKI_PAGE_ATTACHMENT.DEMOTED_AT.isNull());
+  AttachmentBindingLookup wikiAttachmentBindingLookup(
+      DSLContext dsl, @Value("${workplace.storage.wiki.demote-grace-hours:168}") int graceHours) {
+    return JunctionBindingLookup.demotable(
+        dsl,
+        WIKI_PAGE_ATTACHMENT.FILE_ID,
+        DSL.noCondition(),
+        WIKI_PAGE_ATTACHMENT.DEMOTED_AT,
+        graceHours);
   }
 
   /** 노트 녹음의 소리 조각(WP-3231) — 녹음이 쓰는 동안 드라이브 영구 삭제가 만료를 걸지 못한다. */
@@ -80,11 +88,15 @@ public class AttachmentBindingConfig {
    * 보이지 않는다. 범주가 IMAGE 라 ATTACHMENT 만 받는 클레임 판정에는 영향이 없다.
    */
   @Bean
-  AttachmentBindingLookup issueBodyImageBindingLookup(DSLContext dsl) {
-    return JunctionBindingLookup.visible(
+  AttachmentBindingLookup issueBodyImageBindingLookup(
+      DSLContext dsl,
+      @Value("${workplace.storage.issue-image.demote-grace-hours:168}") int graceHours) {
+    return JunctionBindingLookup.demotable(
         dsl,
         ISSUE_BODY_IMAGE.FILE_ID,
-        ISSUE_BODY_IMAGE.ISSUE_ID.isNotNull().and(ISSUE_BODY_IMAGE.DEMOTED_AT.isNull()));
+        ISSUE_BODY_IMAGE.ISSUE_ID.isNotNull(),
+        ISSUE_BODY_IMAGE.DEMOTED_AT,
+        graceHours);
   }
 
   /** 결재 문서 첨부(WP-3193). */
