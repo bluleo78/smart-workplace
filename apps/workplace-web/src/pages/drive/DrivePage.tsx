@@ -412,6 +412,31 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setBulkPicker(null)
   }
 
+  // 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135).
+  // WP-3466: 대상과 열림을 나눈다 — 닫을 때 대상을 비우면 닫히는 애니메이션 동안 문구가 사라진다.
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string
+    description: string
+    actionLabel: string
+    action: () => Promise<void>
+  } | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  function askConfirm(next: NonNullable<typeof confirmDialog>) {
+    setConfirmDialog(next)
+    setConfirmOpen(true)
+  }
+  // 모바일 행 동작 시트(WP-216)도 대상과 열림을 나눈다 — 내려가는 동안 제목과 동작이 사라지지 않게(WP-3466).
+  const [rowSheet, setRowSheet] = useState<RowTarget | null>(null)
+  const [rowSheetOpen, setRowSheetOpen] = useState(false)
+  // 확인 창과 행 시트는 연 화면의 항목을 다룬다 — 뒤로 가기로 공간·폴더·휴지통이 바뀌면 닫아, 보이지 않는 앞 화면의 항목이 지워지지 않게 한다(WP-3466).
+  const viewLocation = `${selLocation}:${trashOpen}`
+  const [prevViewLocation, setPrevViewLocation] = useState(viewLocation)
+  if (prevViewLocation !== viewLocation) {
+    setPrevViewLocation(viewLocation)
+    setConfirmOpen(false)
+    setRowSheetOpen(false)
+  }
+
   // 스페이스 전환은 사이드바 링크가 search 를 새로 써 ?view 가 함께 빠진다 — 휴지통이 다른 공간으로 따라가지 않는다(WP-208).
 
   // 화면에 그리는 목록 — 거르기가 있으면 이름이 맞는 항목만(WP-1356). 폴더 전환 중 placeholder(이전 폴더)도 같은 기준으로 거른다.
@@ -558,9 +583,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 태블릿은 데스크톱처럼 체크박스가 상시 보여 선택 진입 경로가 이미 있고, 두 경로가 겹치면 탭 의미가 흔들린다.
   const isCoarse = useIsCoarsePointer()
   const tabletRowMenu = !isMobile && isCoarse
-  const [rowSheet, setRowSheet] = useState<RowTarget | null>(
-    null,
-  )
 
   // 토글 헬퍼 — 집합에 id 가 있으면 제거, 없으면 추가해 새 집합 반환.
   function toggleSel(set: Set<number>, id: number): Set<number> {
@@ -579,20 +601,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // WP-2576: 보던 폴더가 사라져(listGone) 줄이 비면 선택도 비운다 — 안 비우면 숨은 선택이 남았다가 목록이 되살아날 때 일괄 막대가 다시 뜬다.
   // 선택이 있을 때만 상태를 바꾸므로 반복 렌더로 이어지지 않는다(렌더 중 자기 상태 보정).
   if (listGone && (selFiles.size > 0 || selFolders.size > 0)) clearSel()
-
-  // 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135).
-  // WP-3466: 대상과 열림을 나눈다 — 닫을 때 대상을 비우면 닫히는 애니메이션 동안 문구가 사라진다.
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string
-    description: string
-    actionLabel: string
-    action: () => Promise<void>
-  } | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  function askConfirm(next: NonNullable<typeof confirmDialog>) {
-    setConfirmDialog(next)
-    setConfirmOpen(true)
-  }
 
   // breadcrumb 경로(루트→현재 폴더). folderId 가 있을 때 서버에서 폴더명 경로를 로드.
   const [crumbs, setCrumbs] = useState<DriveFolderPathSegment[]>([])
@@ -1570,7 +1578,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       openFolder: (id) => rowLive.current?.openFolder(id),
       openFile: (f) => rowLive.current?.openFile(f),
       rowActions: liveRowActions,
-      openSheet: setRowSheet,
+      openSheet: (target) => {
+        setRowSheet(target)
+        setRowSheetOpen(true)
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 렌더 함수는 rowLive 로 최신을 부르는 다리라 의존성이 아니다(WP-2536). space·readOnlyRole·validSid 는 작업 목록(rowActionsFor)을 바꾼다.
     [isMobile, mobileSelecting, tabletRowMenu, space, readOnlyRole, validSid],
@@ -2029,8 +2040,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         )}
         {/* WP-216: 모바일 행 ⋮ 액션 시트 — 작업을 고르면 시트가 먼저 닫히고 기존 다이얼로그(이름 변경·이동·공유·삭제 확인)가 열린다. */}
         <MobileActionSheet
-          open={rowSheet != null}
-          onClose={() => setRowSheet(null)}
+          open={rowSheetOpen}
+          onClose={() => setRowSheetOpen(false)}
           title={rowSheet?.item.name ?? ''}
           actions={rowSheet ? rowActionsFor(rowSheet) : []}
           testId="drive-row-sheet"

@@ -2094,24 +2094,57 @@ describe('이동 창', () => {
   }
 
   /** 창이 열린 채 뒤로 가 공간이 바뀌면 창이 닫힌다. */
-  async function expectPickerClosedOnBack() {
-    await screen.findByTestId('folder-picker')
+  async function expectClosedOnBack(testId: string) {
+    await screen.findByTestId(testId)
     act(() => window.history.back())
     expect(await screen.findByText('space2.txt')).toBeInTheDocument()
-    expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument()
+    expect(screen.queryByTestId(testId)).not.toBeInTheDocument()
   }
 
   test('이동 창이 열린 채 공간이 바뀌면 닫는다', async () => {
     const user = await openSpace1FromSpace2()
     await pickRowMenu(user, 'space1.txt', '이동')
-    await expectPickerClosedOnBack()
+    await expectClosedOnBack('folder-picker')
   })
 
   test('일괄 이동 창이 열린 채 공간이 바뀌면 닫는다', async () => {
     const user = await openSpace1FromSpace2()
     await selectFiles(user, 'space1.txt')
     await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
-    await expectPickerClosedOnBack()
+    await expectClosedOnBack('folder-picker')
+  })
+
+  // WP-3466: 확인 창은 연 화면의 항목을 지운다 — 뒤로 가기로 화면이 바뀌면 닫혀, 앞 화면의 항목이 지워지지 않는다.
+  test('삭제 확인 창이 열린 채 공간이 바뀌면 닫는다(WP-3466)', async () => {
+    const user = await openSpace1FromSpace2()
+    await pickRowMenu(user, 'space1.txt', '삭제')
+    await expectClosedOnBack('drive-confirm-dialog')
+  })
+
+  test('삭제 확인 창이 열린 채 폴더가 바뀌면 닫는다(WP-3466)', async () => {
+    const root: Items = { folders: [createFolder({ id: 10, name: '문서함' })], files: [] }
+    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] } : root), {
+      handlers: [http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서함' }]))],
+    })
+    await user.click(await screen.findByRole('button', { name: '문서함' }))
+    await pickRowMenu(user, 'memo.txt', '삭제')
+    await screen.findByTestId('drive-confirm-dialog')
+    act(() => window.history.back())
+    expect(await screen.findByText('문서함')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('drive-confirm-dialog')).not.toBeInTheDocument())
+  })
+
+  test('휴지통 비우기 확인 창이 열린 채 뒤로 가 휴지통을 벗어나면 닫는다(WP-3466)', async () => {
+    const { user } = await openDrive({ folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] }, {
+      handlers: [http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json(makeTrashList()))],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(within(trash).getByRole('button', { name: '휴지통 비우기' }))
+    await screen.findByTestId('drive-confirm-dialog')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('trash-view')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('drive-confirm-dialog')).not.toBeInTheDocument()
   })
 
   test('복사가 실패하면 창이 남고, 다시 고른 위치로 성공하면 닫힌다', async () => {
