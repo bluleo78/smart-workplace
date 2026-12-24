@@ -116,8 +116,8 @@ test('보관된 알림 대기 목적지는 앱 진입 시 그 주소로 이동�
   expect(window.sessionStorage.getItem(PENDING_PUSH_TARGET_KEY)).toBeNull()
 })
 
-// 레일 메뉴 순서는 제품 결정(홈→대화→메일→게시판→결재→캘린더→작업관리→드라이브→노트→연락처→설정 — 결재는 WP-3194)이다.
-test('앱 레일 순서: 홈→대화→메일→게시판→결재→캘린더→작업관리→드라이브→노트→연락처→설정', async () => {
+// 레일 메뉴 순서는 제품 결정(홈→대화→메일→캘린더→작업관리→결재→드라이브→노트→게시판→연락처→설정 — WP-3303)이다.
+test('앱 레일 순서: 홈→대화→메일→캘린더→작업관리→결재→드라이브→노트→게시판→연락처→설정', async () => {
   renderPage('/')
   const rail = await screen.findByTestId('app-rail', undefined, { timeout: PAGE_LOAD_TIMEOUT })
   await within(rail).findByTestId('rail-link-/')
@@ -126,12 +126,12 @@ test('앱 레일 순서: 홈→대화→메일→게시판→결재→캘린더�
     'rail-link-/',
     'rail-link-/chat',
     'rail-link-/mail',
-    'rail-link-/board',
-    'rail-link-/approval',
     'rail-link-/calendar',
     'rail-link-/projects',
+    'rail-link-/approval',
     'rail-link-/drive',
     'rail-link-/wiki',
+    'rail-link-/board',
     'rail-link-/contacts',
     'rail-link-/settings/profile',
   ])

@@ -1,5 +1,5 @@
 // 게시판 2차 사이드바(WP-3158) — 글쓰기 · 필독(안 읽은 수, WP-3167) · AI 초안(확인할 수, WP-3169) · 최근 글 · 북마크 · 범위별 게시판 · 게시판 만들기.
-import { Bell, Bookmark, ClipboardList, FileText, Lock, Plus } from 'lucide-react'
+import { Bell, Bookmark, FileText, Lock, Newspaper, Plus } from 'lucide-react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
 
 import { AiIcon } from '@/components/ai/AiIcon'
@@ -37,7 +37,7 @@ export function BoardSidebar() {
   return (
     <aside aria-label="게시판 사이드바" className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
       <div className={sidebarTitleClass}>
-        <ClipboardList className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Newspaper className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
         게시판
       </div>
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
@@ -96,7 +96,7 @@ export function BoardSidebar() {
                 {group.label}
               </p>
               {group.boards.map((board) => {
-                const Icon = board.scope === 'MEMBERS' ? Lock : ClipboardList
+                const Icon = board.scope === 'MEMBERS' ? Lock : Newspaper
                 // 글 화면은 주소가 게시판이 아니라 NavLink 로는 켜지지 않는다 — 모든 게시판을 Link 로 두고 켜짐을 직접 단다
                 // (요소 종류가 바뀌면 다시 만들어져 포커스를 잃는다).
                 const active = board.id === currentId

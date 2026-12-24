@@ -23,6 +23,8 @@
 
 > 매뉴얼 그림 재촬영 필요(WP-3327) — 홈이 가운데 폭·열 배치로 바뀌고 홈 문구(**새로 만들기**·**확인할 필독 글**·**먼저 볼 일** 등)가 바뀌어 home-1, home-2, home-3, home-4, home-5, home-6, introduction-1, login-and-layout-3 을 다시 찍는다. home-4 의 **새로 만들기** 는 제목과 단추가 한 줄이고, home-2 의 아래 「폭 예외」 치수도 다시 잰다. 소개 자료 덱(`docs/intro/deck/index.html`)이 쓰는 그림 `home`(`docs/intro/deck/shots/home.png`)과 `mobile-home`(`docs/intro/deck/shots/mobile-home.png`)도 다시 찍어야 한다.
 
+> 매뉴얼 그림 재촬영 필요(WP-3303) — 레일·**앱** 화면의 순서와 게시판·결재 아이콘이 바뀌어 introduction-1, login-and-layout-3, login-and-layout-4, mobile-1, mobile-2, mobile-3 을 다시 찍는다. 왼쪽에 레일이 함께 찍힌 다른 전체 화면 그림도 옛 순서지만 본문이 레일을 가리키지 않아, 그 장을 다시 찍을 때 함께 바꾼다.
+
 ### 01 소개
 
 | 그림 id | 경로 | 로그인 계정 | 준비 조작 | 자르기 | 표식 키 | 필요한 시드 |

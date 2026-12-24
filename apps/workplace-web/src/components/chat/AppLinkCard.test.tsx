@@ -219,7 +219,7 @@ describe('AppLinkCard — 게시판 글 링크(WP-3168)', () => {
     expect(screen.getByTestId(`${TEST_ID}-title`)).toHaveTextContent('연말 휴무 안내')
     expect(screen.getByTestId(`${TEST_ID}-meta`).textContent).toBe('게시판 · 공지사항 · 김경영 · 12-21')
     expect(card).toHaveTextContent(/^연말 휴무 안내게시판 · 공지사항 · 김경영 · 12-21$/)
-    expect(card.querySelector('svg.lucide-clipboard-list')).not.toBeNull()
+    expect(card.querySelector('svg.lucide-newspaper')).not.toBeNull()
     expect(card).toHaveAttribute('href', '/board/posts/12')
     expect(card).not.toHaveAttribute('target')
   })

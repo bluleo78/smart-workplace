@@ -9,7 +9,7 @@ import { mockApi } from '../../fixtures/api-mock'
 import { mockAgentWorkDetail } from '../../fixtures/issue-detail-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
 
-const ALL_APPS = ['home', 'chat', 'mail', 'board', 'approval', 'calendar', 'tasks', 'drive', 'wiki', 'contacts', 'notifications', 'settings']
+const ALL_APPS = ['home', 'chat', 'mail', 'calendar', 'tasks', 'approval', 'drive', 'wiki', 'board', 'contacts', 'notifications', 'settings']
 
 /** 탭바 버튼 testid 를 화면 순서대로 — 슬롯 교체가 "같은 자리"에 들어갔는지 검증용. */
 async function tabIds(page: Page) {

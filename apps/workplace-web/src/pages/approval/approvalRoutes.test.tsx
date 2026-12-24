@@ -30,6 +30,8 @@ describe('결재 라우트', () => {
     const { location } = renderPage('/approval', { handlers: handlers() })
     const aside = await sidebar()
     await waitFor(() => expect(location()).toBe('/approval/pending'))
+    // WP-3303 — 사이드바 제목은 레일과 같은 아이콘이다.
+    expect(aside.querySelector('svg')).toHaveClass('lucide-badge-check')
     const nav = within(aside).getByRole('navigation', { name: '결재 목록' })
     expect(within(nav).getAllByRole('link').map((a) => a.querySelector('[data-label]')?.textContent)).toEqual(LINKS)
     expect(within(nav).getByRole('group', { name: '결재함' })).toBeInTheDocument()

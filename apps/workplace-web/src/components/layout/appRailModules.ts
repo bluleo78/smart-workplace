@@ -1,16 +1,16 @@
 // 앱 레일(AppRail)의 모듈(앱) 표와 활성 판별 — 레일 컴포넌트와 도움말 브레드크럼(앱 이름 칸, WP-1505)이 함께 쓴다.
 // 컴포넌트 파일은 컴포넌트만 export 하는 규칙(react-refresh)이라 표·판별 함수를 이 파일로 꺼냈다.
 import {
+  BadgeCheck,
   BookOpen,
   CalendarDays,
-  ClipboardList,
-  FileSignature,
   HardDrive,
   Home,
   LayoutList,
   type LucideIcon,
   Mail,
   MessageSquare,
+  Newspaper,
   Settings,
   Users,
 } from 'lucide-react'
@@ -36,17 +36,18 @@ export interface RailItem {
 }
 
 // 활성화된 모듈 런처 항목 — 일일 사용 빈도 우선 순서.
-// 소통 묶음(대화·메일·게시판)을 앞에 인접 배치, 작업관리는 그 다음, 파일/노트, 연락처는 설정 직전.
+// 소통(대화·메일) → 매일 쓰는 캘린더·작업 관리 → 처리할 일인 결재는 작업 관리 옆 → 파일·노트 →
+// 가끔 읽는 게시판은 뒤쪽 → 연락처는 설정 직전(WP-3303). 모바일 앱 목록(lib/mobile/tabs.ts)과 같은 순서다.
 export const RAIL_MODULES: RailItem[] = [
   { label: '홈', href: '/', icon: Home },
   { label: '대화', href: '/chat', icon: MessageSquare, badge: 'chat' },
   { label: '메일', href: '/mail', icon: Mail, badge: 'mail' },
-  { label: '게시판', href: '/board', icon: ClipboardList },
-  { label: '결재', href: '/approval', icon: FileSignature },
   { label: '캘린더', href: '/calendar', icon: CalendarDays },
   { label: '작업 관리', href: '/projects', icon: LayoutList, match: ['/projects', '/me', '/issues'] },
+  { label: '결재', href: '/approval', icon: BadgeCheck },
   { label: '드라이브', href: '/drive', icon: HardDrive },
   { label: '노트', href: '/wiki', icon: BookOpen },
+  { label: '게시판', href: '/board', icon: Newspaper },
   { label: '연락처', href: '/contacts', icon: Users },
   { label: '설정', href: '/settings/profile', icon: Settings, match: ['/settings', '/admin'] },
 ]

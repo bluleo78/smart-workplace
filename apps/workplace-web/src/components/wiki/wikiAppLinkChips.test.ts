@@ -3,7 +3,7 @@ import { wikiSchemaExtensions } from '@smart-workplace/wiki-editor-schema'
 import { Editor } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { TextSelection } from '@tiptap/pm/state'
-import { ClipboardList } from 'lucide-react'
+import { Newspaper } from 'lucide-react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 
@@ -320,6 +320,6 @@ describe('게시판 글 칩(WP-3168)', () => {
     expect(chip.dataset.appLinkTo).toBe('/board/posts/12')
     expect(chip.getAttribute('aria-label')).toBe('글 연말 휴무 안내')
     // 편집기 아이콘에는 lucide 클래스가 없어 모양으로 비교한다.
-    expect(chip.querySelector('svg')?.innerHTML).toBe(lucideSvg(ClipboardList, '').innerHTML)
+    expect(chip.querySelector('svg')?.innerHTML).toBe(lucideSvg(Newspaper, '').innerHTML)
   })
 })

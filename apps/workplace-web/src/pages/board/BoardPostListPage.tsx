@@ -1,5 +1,5 @@
 // 게시판 글 목록(WP-3158) — 제목·범위, 제목·내용·작성자 거르기, 새 글 알림·설정, 표와 쪽 이동. 쪽·검색어는 주소(?page=&q=)에 둔다.
-import { Bell, BellOff, ClipboardList, Settings } from 'lucide-react'
+import { Bell, BellOff, Newspaper, Settings } from 'lucide-react'
 import { type Ref, useRef } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
@@ -167,7 +167,7 @@ function BoardPosts({ board }: { board: BoardDetail }) {
           page={page}
           onPageChange={setPage}
           empty={{
-            icon: ClipboardList,
+            icon: Newspaper,
             title: '아직 글이 없습니다',
             action: board.canWrite && (
               <Button asChild size="sm">

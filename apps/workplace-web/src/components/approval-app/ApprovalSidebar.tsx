@@ -1,5 +1,5 @@
 // 결재 2차 사이드바(WP-3194) — 새 기안(WP-3193) 단추와 결재함(결재 대기·결재 예정·참조·결재 완료)·기안함(진행 중·완료·반려·회수·임시 저장)·부서 문서함(완료 문서) 세 묶음의 링크와 건수 배지.
-import { FileSignature, Plus } from 'lucide-react'
+import { BadgeCheck, Plus } from 'lucide-react'
 import { Link, useMatch, useSearchParams } from 'react-router-dom'
 
 import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
@@ -49,7 +49,7 @@ export function ApprovalSidebar() {
   return (
     <aside aria-label="결재 사이드바" className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
       <div className={sidebarTitleClass}>
-        <FileSignature className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
+        <BadgeCheck className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
         결재
       </div>
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
