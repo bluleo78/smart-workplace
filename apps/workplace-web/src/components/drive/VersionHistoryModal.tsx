@@ -3,9 +3,11 @@
 // - 개별 버전 다운로드
 // - 지난 버전으로 롤백 (현재 버전 제외) — 고른 버전을 복사해 새 버전을 하나 더 쌓는다(기존 버전은 남는다)
 
-import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { driveApi } from '@/api/drive';
+import { LoadErrorState } from '@/components/LoadErrorState';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,7 +26,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { driveKeys } from '@/hooks/queries/driveKeys';
+import { handleApiError, handleApiErrorAsync } from '@/lib/api-error';
 import { formatDateTimeLocale, formatFileSize } from '@/lib/formatters';
+import { showsLoadError } from '@/lib/queryFailure';
 import type { DriveFile, DriveFileVersion } from '@/types/drive';
 
 interface Props {
@@ -43,42 +48,51 @@ function versionInfo(v: DriveFileVersion): string {
 
 /** 파일 버전 이력 모달(#79) — 버전 목록·다운로드·롤백. */
 export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly = false }: Props) {
-  const [versions, setVersions] = useState<DriveFileVersion[]>([]);
-  const [busy, setBusy] = useState(false);
   // 롤백 확인 대기 중인 버전 번호 — null 이면 확인 다이얼로그 닫힘 (#815)
   const [pendingRollback, setPendingRollback] = useState<number | null>(null);
   // 확인창에 보일 버전 번호 — 닫히는 애니메이션 동안 pendingRollback 이 null 이 돼도 「vnull」이 비치지 않게 마지막 값을 남긴다(WP-1109).
   const [shownRollback, setShownRollback] = useState<number | null>(null);
 
-  // 모달 열릴 때(또는 파일 변경 시) 버전 목록 로드.
-  async function load() {
-    const { data } = await driveApi.listVersions(file.id);
-    setVersions(data);
-  }
+  const queryClient = useQueryClient();
+  // 버전 목록 — 받는 중·실패·데이터를 나눠 보인다(WP-3418). gcTime 0 은 창을 다시 열 때 옛 목록을 보이지 않기 위해서다.
+  // signal 도 넘긴다 — 재조회 중에 닫으면 요청을 끊어야 옛 목록이 캐시에 남지 않는다.
+  // networkMode always — 기본값(online)이면 연결이 끊겼을 때 실패가 아니라 멈춤이 되어 「불러오는 중…」에 머문다.
+  const query = useQuery({
+    queryKey: driveKeys.versions(file.id),
+    queryFn: async ({ signal }) => (await driveApi.listVersions(file.id, signal)).data,
+    enabled: open,
+    retry: false,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+  const loadFailed = showsLoadError(query);
 
-  useEffect(() => {
-    if (open) void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, file.id]);
-
-  // 이전 버전으로 롤백 — 성공 시 목록 갱신 + 파일 목록 reload.
-  async function onRollback(versionNo: number) {
-    setBusy(true);
-    try {
-      await driveApi.rollbackVersion(file.id, versionNo);
-      await load();
+  // 이전 버전으로 롤백. 실패해도 목록을 다시 받는다 — 서버는 롤백했는데 응답만 끊겼을 수 있어, 옛 목록을 두면 한 번 더 롤백하게 된다.
+  // 재조회 실패는 여기서 알리지 않는다(목록 위 안내가 맡는다). 재조회가 끝날 때까지 isPending 이라 단추가 잠긴다.
+  const rollback = useMutation({
+    mutationFn: (versionNo: number) => driveApi.rollbackVersion(file.id, versionNo),
+    onError: (e) => handleApiError(e, '이 버전으로 롤백하지 못했습니다'),
+    onSettled: () => {
       onChanged();
-    } finally {
-      setBusy(false);
+      return queryClient.invalidateQueries({ queryKey: driveKeys.versions(file.id) });
+    },
+  });
+
+  // 버전 내려받기 — 오류 응답도 Blob 이라 비동기 처리기로 서버 사유를 읽는다.
+  async function onDownload(versionNo: number) {
+    try {
+      await driveApi.downloadVersion(file.id, versionNo, file.name);
+    } catch (e) {
+      await handleApiErrorAsync(e, '파일을 내려받지 못했습니다');
     }
   }
 
   // 확인 다이얼로그에서 "롤백" 클릭 시 실제 롤백 실행 (#815 — 즉시 실행 방지).
-  async function confirmRollback() {
+  function confirmRollback() {
     if (pendingRollback == null) return;
     const versionNo = pendingRollback;
     setPendingRollback(null);
-    await onRollback(versionNo);
+    rollback.mutate(versionNo);
   }
 
   return (
@@ -88,50 +102,63 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
           <DialogHeader>
             <DialogTitle>버전 이력 — {file.name}</DialogTitle>
           </DialogHeader>
-          <ul className="divide-y">
-            {versions.map((v) => (
-              // 좁은 폭에서는 단추 묶음이 다음 줄 오른쪽으로 내려간다 — 정보 글의 최소 폭(min-w-32)이 있어야 글이 눌리지 않고 줄이 바뀐다(WP-3312).
-              <li
-                key={v.versionNo}
-                className="flex flex-wrap items-center gap-2 py-2 text-sm"
-                data-testid={`version-row-${v.versionNo}`}
-              >
-                <span className="font-medium">v{v.versionNo}</span>
-                {v.current && (
-                  <span className="rounded bg-primary/10 px-1 text-xs text-primary">현재</span>
-                )}
-                {/* 휴대폰에서는 마우스를 올릴 수 없어 잘라내지 않고 줄을 바꿔 다 보인다(WP-3312). */}
-                <span className="min-w-32 flex-1 break-words text-muted-foreground">{versionInfo(v)}</span>
-                <div className="ml-auto flex shrink-0 gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => driveApi.downloadVersion(file.id, v.versionNo, file.name)}
-                    className="text-primary hover:text-primary"
-                  >
-                    다운로드
-                  </Button>
-                  {!v.current && !readOnly && (
+          {/* 목록이 없으면 빈 창 대신 실패 안내만, 목록이 남아 있으면 지우지 않고 그 위에 안내를 얹는다(WP-3418). */}
+          {loadFailed && (
+            <LoadErrorState
+              variant="inline"
+              title={query.data ? '버전 이력을 새로 고치지 못했습니다' : '버전 이력을 불러오지 못했습니다'}
+              queries={[query]}
+              error={query.error}
+              testId="version-history-error"
+            />
+          )}
+          {!query.data && !loadFailed && <p className="py-4 text-center text-sm text-muted-foreground">불러오는 중…</p>}
+          {query.data && (
+            <ul className="divide-y">
+              {query.data.map((v) => (
+                // 좁은 폭에서는 단추 묶음이 다음 줄 오른쪽으로 내려간다 — 정보 글의 최소 폭(min-w-32)이 있어야 글이 눌리지 않고 줄이 바뀐다(WP-3312).
+                <li
+                  key={v.versionNo}
+                  className="flex flex-wrap items-center gap-2 py-2 text-sm"
+                  data-testid={`version-row-${v.versionNo}`}
+                >
+                  <span className="font-medium">v{v.versionNo}</span>
+                  {v.current && (
+                    <span className="rounded bg-primary/10 px-1 text-xs text-primary">현재</span>
+                  )}
+                  {/* 휴대폰에서는 마우스를 올릴 수 없어 잘라내지 않고 줄을 바꿔 다 보인다(WP-3312). */}
+                  <span className="min-w-32 flex-1 break-words text-muted-foreground">{versionInfo(v)}</span>
+                  <div className="ml-auto flex shrink-0 gap-1">
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={busy}
-                      onClick={() => {
-                        setPendingRollback(v.versionNo);
-                        setShownRollback(v.versionNo);
-                      }}
+                      onClick={() => void onDownload(v.versionNo)}
                       className="text-primary hover:text-primary"
-                      data-testid={`rollback-${v.versionNo}`}
                     >
-                      이 버전으로 롤백
+                      다운로드
                     </Button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+                    {!v.current && !readOnly && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={rollback.isPending}
+                        onClick={() => {
+                          setPendingRollback(v.versionNo);
+                          setShownRollback(v.versionNo);
+                        }}
+                        className="text-primary hover:text-primary"
+                        data-testid={`rollback-${v.versionNo}`}
+                      >
+                        이 버전으로 롤백
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
           {/* 코너 X 버튼(sr-only "닫기")과 라벨 중복을 피하기 위해 하단 버튼은 앱 전역 컨벤션(#829)에 맞춰 "취소" 사용 */}
           <DialogFooter>
             <Button variant="outline" onClick={onClose}>
