@@ -398,6 +398,76 @@ describe('WikiRecordingSection', () => {
     await waitFor(() => expect(row(1).queryByRole('button', { name: '일시 정지' })).toBeNull())
   })
 
+  // 목록을 다시 받기 전에 멈춰야 한다 — 늦으면 줄이 먼저 바뀌어, 내가 한 일을 「지워진 녹음입니다」 로 알린다(WP-3377).
+  test.each([
+    { how: '지우면', menu: '삭제', after: () => [] },
+    { how: '다시 변환하면', menu: '다시 변환', after: () => [rec(1, { status: 'CONVERTING' })] },
+  ])('소리 주소를 받는 중인 녹음을 내가 $how 받기를 버리고 안내하지 않는다', async ({ menu, after }) => {
+    const toastInfo = vi.spyOn(toast, 'info')
+    const held = gate()
+    const relist = gate()
+    let done = false
+    const pb = playbackHandler()
+    const accept = () => {
+      done = true
+      return new HttpResponse(null, { status: 204 })
+    }
+    const { user, queryClient } = renderScreen(<WikiRecordingSection pageId={PAGE} minutesBlocked={false} barSlot={null} canEdit />, {
+      handlers: [
+        http.get(`${API}/pages/${PAGE}/recordings`, async () => {
+          if (done) await relist.promise
+        }),
+        listHandler(() => (done ? after() : [rec(1)])),
+        // 아무것도 돌려주지 않으면 msw 가 다음 핸들러(token 발급)로 넘긴다.
+        http.post(`${API}/recordings/1/playback-url`, async () => {
+          await held.promise
+        }),
+        pb.h,
+        http.delete(`${API}/recordings/1`, accept),
+        http.post(`${API}/recordings/1/retry`, accept),
+      ],
+    })
+    await user.click(await (await findRow(1)).findByRole('button', { name: '재생' }))
+    await row(1).findByRole('button', { name: '일시 정지' })
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: menu }))
+    if (menu === '삭제') await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+    // 새 목록이 아직 오지 않았는데도 이미 멈춰 있다.
+    expect(await row(1).findByRole('button', { name: '재생' })).toBeInTheDocument()
+    relist.release()
+    held.release()
+    await waitFor(() => expect(done && queryClient.isFetching() === 0).toBe(true))
+    await settleAbsence()
+    expect(toastInfo).not.toHaveBeenCalled()
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
+  })
+
+  test('녹음을 지우는 사이 다른 녹음을 틀었으면 그 재생은 이어진다', async () => {
+    const removing = gate()
+    let removed = false
+    const { user, queryClient } = renderScreen(<WikiRecordingSection pageId={PAGE} minutesBlocked={false} barSlot={null} canEdit />, {
+      handlers: [
+        listHandler(() => (removed ? [rec(2)] : [rec(1), rec(2)])),
+        playbackHandler().h,
+        http.delete(`${API}/recordings/1`, async () => {
+          await removing.promise
+          removed = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await playRow(user, 1)
+    await user.click(row(1).getByRole('button', { name: '녹음 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '삭제' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+    await playRow(user, 2)
+    removing.release()
+    await waitFor(() => expect(screen.queryByTestId('recording-row-1')).toBeNull())
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(audioEl().paused).toBe(false)
+    expect(row(2).getByRole('button', { name: '일시 정지' })).toBeInTheDocument()
+  })
+
   test('화자 이름을 바꾸면 그 화자의 모든 줄이 바뀐다', async () => {
     let renamed = false
     const bodies: unknown[] = []
@@ -1046,6 +1116,8 @@ describe('WikiRecordingSection', () => {
       expect(queryClient.isFetching()).toBe(0)
       expect(pb.calls).toHaveLength(2)
       expect(row(1).getByRole('button', { name: '재생' })).toBeInTheDocument()
+      // 요소도 멈춰 있어야 다음 미디어 키가 정지가 아니라 재생이 된다.
+      expect(audioEl().paused).toBe(true)
     })
 
     test('깨진 소리를 다시 받는 중에 미디어 키로 틀어도 주소를 또 요청하지 않는다', async () => {

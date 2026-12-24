@@ -63,8 +63,9 @@ export function RecordingRow({
   onCancelled,
 }: Props) {
   const [dialog, setDialog] = useState<'delete' | 'time' | null>(null)
-  const del = useDeleteRecording(pageId)
-  const retry = useRetryRecording(pageId)
+  // 다시 변환·삭제가 받아들여지면 목록을 다시 받기 전에 이 녹음의 재생을 멈춘다 — 소리가 이어지거나, 내가 한 일을 「지워진 녹음입니다」 로 알리지 않게(WP-3377).
+  const del = useDeleteRecording(pageId, player.pause)
+  const retry = useRetryRecording(pageId, player.pause)
   const state = recordingRowState(r, uploadPercent, canEdit)
   // 보기 권한은 「다시 시도」 를 못 하므로(상태 판정이 canRetry 를 끈다) 안내도 「변환 실패」 로만 보인다.
   const label = recordingStateLabel(state)
@@ -76,10 +77,6 @@ export function RecordingRow({
   const duration = r.durationMs ?? 0
   // 화면이 가리키지 않는 줄이라도 남겨 둔 고른 자리가 있으면 막대에 보인다(WP-3377).
   const keptMs = player.state.kept?.id === r.id ? player.state.kept.positionMs : 0
-  // 다시 변환·삭제가 받아들여지면 이 녹음의 재생을 멈춘다(목록이 새로 오기 전에도 소리가 이어지지 않게).
-  const pauseIfActive = () => {
-    if (player.state.id === r.id) player.pause()
-  }
 
   return (
     <li className="rounded-md border bg-card" data-testid={`recording-row-${r.id}`}>
@@ -102,7 +99,7 @@ export function RecordingRow({
           <span className="text-sm">{formatRecordingDate(r.startedAt)}</span>
           {label != null &&
             (state.kind === 'failed' && state.canRetry ? (
-              <button type="button" className="text-xs text-destructive underline" disabled={retry.isPending} onClick={() => retry.mutate(r.id, { onSuccess: pauseIfActive })}>
+              <button type="button" className="text-xs text-destructive underline" disabled={retry.isPending} onClick={() => retry.mutate(r.id)}>
                 {label}
               </button>
             ) : (
@@ -153,7 +150,7 @@ export function RecordingRow({
             diarized={r.diarized}
             onEditTime={() => setDialog('time')}
             onOpenTranscript={() => onToggleTranscript(true)}
-            onReconvert={() => retry.mutate(r.id, { onSuccess: pauseIfActive })}
+            onReconvert={() => retry.mutate(r.id)}
             onDownload={() => void downloadAudio(r.id)}
             onDelete={() => setDialog('delete')}
           />
@@ -167,7 +164,7 @@ export function RecordingRow({
         itemName={formatRecordingDate(r.startedAt)}
         open={dialog === 'delete'}
         onOpenChange={(o) => !o && setDialog(null)}
-        onConfirm={() => del.mutate(r.id, { onSuccess: pauseIfActive })}
+        onConfirm={() => del.mutate(r.id)}
         description="전문·화자·소리가 모두 지워지고 되돌릴 수 없습니다."
       />
       {dialog === 'time' && <StartedAtDialog pageId={pageId} recording={r} onClose={() => setDialog(null)} />}

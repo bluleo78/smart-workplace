@@ -31,7 +31,8 @@ export interface RecordingPlayerState {
 export interface RecordingPlayer {
   /** recordingId 를 atMs(생략하면 그 녹음의 지금 자리, 처음 올리면 0)부터 재생한다. */
   play(recordingId: number, atMs?: number): void
-  pause(): void
+  /** 멈춘다. onlyId 를 주면 그 녹음을 재생하거나 받는 중일 때만 — 요청이 끝난 뒤 부르는 곳이 다른 녹음을 멈추거나, 멈춰 있는데도 사람의 조작으로 세어 기다리던 근거를 버리지 않게. */
+  pause(onlyId?: number): void
   seek(ms: number): void
   /** 지금의 재생 차례를 적어 둔다 — 돌려준 함수는 그 뒤 재생·정지(미디어 키 등 단추 밖 포함)가 없었을 때만 true 다(깨진 소리를 스스로 다시 받는 것과 cancelPending 은 세지 않는다). 도는 중인 재생 요청은 건드리지 않는다. */
   snapshot(): () => boolean
@@ -273,8 +274,13 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
       // 듣던 자리를 화면에 남긴다 — 다시 받기가 실패해도 다음에 누를 때 여기서 잇는다.
       const positionMs = audio.currentTime * 1000
       update({ playing: false, loading: false, positionMs })
-      // 멈춰 둔 것은 멈춘 채로 둔다 — 다시 누를 때 새 주소를 받는다.
-      if (!wanted || reissuedRef.current) return
+      // 멈춰 둔 것은 멈춘 채로 둔다 — 다시 누를 때 새 주소를 받는다. 요소는 만지지 않는다 — 막 미디어 키로 틀어 play 가 뒤따라오는 중일 수 있다.
+      if (!wanted) return
+      if (reissuedRef.current) {
+        // 다시 받은 주소까지 깨졌다 — 요소가 재생 중으로 남는 브라우저에서도 다음 미디어 키가 정지가 아니라 재생이 되게 멈춰 둔다(WP-3377).
+        audio.pause()
+        return
+      }
       reissuedRef.current = { atMs: positionMs, heardMs: 0, lastMs: positionMs }
       void start(id, positionMs)
     }
@@ -332,10 +338,15 @@ export function useRecordingPlayer(onAudioDeleted?: (recordingId: number, at: Fo
     update({ playing: false, loading: false })
   }, [update])
 
-  const pause = useCallback(() => {
-    turnRef.current++
-    stop()
-  }, [stop])
+  const pause = useCallback(
+    (onlyId?: number) => {
+      const { id, playing, loading } = stateRef.current
+      if (onlyId != null && (id !== onlyId || !(playing || loading))) return
+      turnRef.current++
+      stop()
+    },
+    [stop],
+  )
 
   const seek = useCallback(
     (ms: number) => {
