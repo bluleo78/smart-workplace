@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createApprovalSummary } from '@/test/kits/approval/factories'
 import type { FormField, HistoryEntry, LineStep } from '@/types/approval'
 
-import { boxFromSlug, boxPath, documentPath } from './boxes'
+import { boxFromSlug, boxPath, documentPath, MENU_ITEMS, menuItemOf, MY_STATUS_SLUGS } from './boxes'
 import { actionLabel, formatFieldValue, historyLine, progressText, statusLabel, stepCellText, stepHeader } from './display'
 
 const step = (over: Partial<LineStep>): LineStep => ({
@@ -100,8 +100,25 @@ describe('함 슬러그', () => {
     expect(boxFromSlug('pending')?.label).toBe('결재 대기')
     expect(boxFromSlug('x')).toBeNull()
   })
-  it('부서 문서함 — 건수 배지 없는 완료 문서 함', () => {
-    expect(boxFromSlug('department')).toMatchObject({ box: 'DEPARTMENT', group: '부서 문서함', label: '완료 문서', showCount: false })
+  it('제목 — 기안 상태 네 함은 「내 기안」, 나머지는 함 이름', () => {
+    expect(boxFromSlug('my-rejected')).toMatchObject({ label: '반려', title: '내 기안' })
+    expect(boxFromSlug('done')).toMatchObject({ label: '처리한 문서', title: '처리한 문서' })
+    expect(boxFromSlug('department')).toMatchObject({ box: 'DEPARTMENT', label: '부서 문서함', title: '부서 문서함' })
+  })
+  it('메뉴 — 순서·이름·건수, 기안 상태 네 함은 「내 기안」', () => {
+    expect(MENU_ITEMS.map((m) => [m.slug, m.label, m.showCount])).toEqual([
+      ['pending', '결재 대기', true],
+      ['upcoming', '결재 예정', true],
+      ['done', '처리한 문서', false],
+      ['reference', '참조', true],
+      ['my-in-progress', '내 기안', true],
+      ['my-drafts', '임시 저장', true],
+      ['department', '부서 문서함', false],
+    ])
+    for (const slug of MY_STATUS_SLUGS) expect(menuItemOf(slug)?.slug).toBe('my-in-progress')
+    expect(menuItemOf('my-drafts')?.slug).toBe('my-drafts')
+    expect(menuItemOf('x')).toBeNull()
+    expect(menuItemOf(null)).toBeNull()
   })
   it('경로', () => {
     expect(boxPath('pending')).toBe('/approval/pending')

@@ -56,11 +56,11 @@ const bodies = () => {
 }
 
 describe('결재 문서 화면', () => {
-  test('부서 문서함에서 연 문서는 경로가 완료 문서 함으로 돌아간다', async () => {
+  test('부서 문서함에서 연 문서는 경로가 부서 문서함으로 돌아간다', async () => {
     renderScreen(ui, { path: '/approval/documents/3?box=department', handlers: [getDoc(myTurn()), members] })
     await screen.findByRole('heading', { level: 1, name: /./ })
     const nav = screen.getByRole('navigation', { name: '경로' })
-    expect(within(nav).getByRole('link', { name: '완료 문서' })).toHaveAttribute('href', '/approval/department')
+    expect(within(nav).getByRole('link', { name: '부서 문서함' })).toHaveAttribute('href', '/approval/department')
   })
 
   test('제목 없이 임시 저장한 문서는 제목 자리에 「제목 없음」', async () => {
@@ -219,6 +219,7 @@ describe('결재 문서 화면', () => {
     await user.click(screen.getByRole('button', { name: '회수' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText('문서를 회수할까요?')).toBeInTheDocument()
+    expect(within(dialog).getByText('결재가 멈추고 「내 기안」의 「회수」로 옮겨집니다. 다시 기안할 수 있습니다.')).toBeInTheDocument()
     expect(list).toHaveLength(0)
     await user.click(within(dialog).getByRole('button', { name: '회수' }))
     await screen.findByText('회수했습니다')

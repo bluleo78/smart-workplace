@@ -1,7 +1,9 @@
-// 기안 작성 폼(WP-3193) — 새 기안과 임시 저장 고치기가 함께 쓴다. 왼쪽은 양식·제목·긴급·칸·본문·첨부, 오른쪽(좁으면 아래)은 결재선.
+// 기안 작성 폼(WP-3193) — 새 기안과 임시 저장 고치기가 함께 쓴다. 머리는 양식 이름과 「양식 바꾸기」(WP-3399),
+// 왼쪽은 기안 부서·제목·칸·본문·첨부, 오른쪽(좁으면 아래)은 결재선 카드(긴급 포함).
 // 입력 규칙(검증·요청 값·양식을 바꿀 때의 본문)은 lib/approval/compose 의 순수 함수가 정하고, 여기서는 상태·요청·이동을 맡는다.
 import { Loader2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { approvalApi } from '@/api/approval'
@@ -10,11 +12,11 @@ import { useLeaveGuard } from '@/components/board-app/useLeaveGuard'
 import { Page, pageSettingsWidthClass } from '@/components/layout/Page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { FormError, FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useDefaultLine, useSaveApproval } from '@/hooks/queries/useApprovalCompose'
 import { useMemberNames } from '@/hooks/queries/useMemberNames'
@@ -22,9 +24,10 @@ import { useAttachmentDraft } from '@/hooks/useAttachmentDraft'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useNarrowWidth } from '@/hooks/useNarrowWidth'
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { extractApiError, handleApiError, isConflictError } from '@/lib/api-error'
-import { boxPath, documentEditPath, documentPath } from '@/lib/approval/boxes'
+import { COMPOSE_PATH, composeFormId, composePath, documentEditPath, documentPath } from '@/lib/approval/boxes'
 import {
   type ComposeDraft,
   type ComposeErrors,
@@ -46,13 +49,19 @@ import {
 } from '@/lib/approval/compose'
 import { toPending, uploadEach } from '@/lib/attachmentDraft'
 import { INCOMPLETE_DATE_MESSAGE, isIncompleteDateInput } from '@/lib/dateInput'
+import { liveHistoryKey } from '@/lib/historyParam'
 import type { ApprovalDocument, ApprovalForm, DefaultLineSuggestion } from '@/types/approval'
 
 import { ComposeAttachments } from './ApprovalAttachments'
 import { ApprovalFieldInputs } from './ApprovalFieldInputs'
+import { ChangeFormButton, ChangeFormDialog } from './ChangeFormDialog'
+import { ComposeDeptField } from './ComposeDeptField'
 import { ComposeLinePanel } from './ComposeLinePanel'
 
 const MAX_ATTACHMENTS = 20
+/** 작성 화면(본문 영역)이 이보다 좁으면 헤더에 양식 단추를 둘 자리가 없어 양식 이름이 눌린다(WP-3399). */
+const HEADER_CONTROLS_MIN_WIDTH = 960
+const FORM_ERROR_ID = 'approval-form-error'
 const DISCARD_DESCRIPTION = '저장하지 않은 제목·칸·본문·첨부·결재선 변경이 사라집니다.'
 const SENDING_DESCRIPTION = '나가도 취소되지 않습니다. 끝나면 결과를 알려 드립니다.'
 /** 기본 결재선을 아직 모를 때 상신을 막는 문구 — 빈 결재선으로 보내지 않는다. */
@@ -61,21 +70,34 @@ const LINE_FAILED = '기본 결재선을 다시 불러오거나 결재자를 지
 /** 사람 칸에 고른 사람을 서버가 거절했을 때 그 칸에 붙이는 문구 — 이름은 칸에 보인다. */
 const FIELD_USER_REFUSED = '선택할 수 없는 사용자입니다. 다른 사람을 골라 주세요'
 
-interface Props {
+type Props = {
   /** 사용 중인 양식 — 다시 받으면 바뀔 수 있다. 새 기안이면 열 때 하나 이상 있다. */
   forms: ApprovalForm[]
-  /** 고칠 임시 저장 — 없으면 새 기안. 연 때의 값만 쓴다. */
-  doc?: ApprovalDocument
+  /** 새 기안에서 양식을 바꾸기 직전 — 곧 주소의 ?form= 이 이 양식으로 바뀐다. */
+  onFormChange?: (id: number) => void
   /** 새 기안이 처음 저장돼 문서가 생겼을 때 — 곧 그 문서의 고치기 주소로 바뀐다. */
   onCreated?: (id: number) => void
-}
+} & (
+  | {
+      /** 고칠 임시 저장 — 연 때의 값만 쓴다. */
+      doc: ApprovalDocument
+      initialForm?: undefined
+    }
+  | {
+      doc?: undefined
+      /** 새 기안의 첫 양식 — 연 때의 값만 쓴다. */
+      initialForm: ApprovalForm
+    }
+)
 
-export function ComposeForm({ forms, doc, onCreated }: Props) {
+export function ComposeForm({ forms, doc, initialForm, onFormChange, onCreated }: Props) {
   const isMobile = useIsMobile()
+  const navigate = useNavigate()
+  const location = useLocation()
   const { user } = useAuth()
   const drafterId = user?.id ?? 0
 
-  const [draft, setDraft] = useState<ComposeDraft>(() => (doc ? draftOfDocument(doc) : newDraft(forms[0])))
+  const [draft, setDraft] = useState<ComposeDraft>(() => (doc ? draftOfDocument(doc) : newDraft(initialForm)))
   // 서버에 있는 문서 — 새 기안은 만들기가 끝나면 생기고, 그 뒤 상신이 막혀도 남아 다시 눌러도 문서가 둘이 되지 않는다.
   const [saved, setSaved] = useState(doc ? { id: doc.id, version: doc.version } : null)
   // 마지막으로 저장한(또는 연) 내용 — 다르면 나갈 때 묻는다.
@@ -98,12 +120,12 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   const [attachmentsUnknown, setAttachmentsUnknown] = useState(doc != null && doc.attachments == null)
 
   // 양식 — 켜진 양식은 목록의 것을 쓴다. 목록에 없으면 꺼진 양식이라 알던 것(고른 때의 양식·문서에 남은 양식)으로 보인다.
-  const [picked, setPicked] = useState<ComposeFormChoice>(() => (doc ? retiredFormOf(doc) : forms[0]))
+  const [picked, setPicked] = useState<ComposeFormChoice>(() => (doc ? retiredFormOf(doc) : initialForm))
   const [savedForm, setSavedForm] = useState(() => (doc ? retiredFormOf(doc) : null))
   const listed = forms.find((f) => f.id === draft.formId)
   const form: ComposeFormChoice = listed ?? { ...picked, enabled: false }
   const choices: ComposeFormChoice[] = listed ? [...forms] : [...forms, form]
-  // 다른 양식으로 옮겨도 저장된 양식이면 돌아올 수 있게 칩을 남긴다(서버는 저장된 양식이 꺼졌어도 고치기를 받는다).
+  // 다른 양식으로 옮겨도 저장된 양식이면 돌아올 수 있게 목록에 남긴다(서버는 저장된 양식이 꺼졌어도 고치기를 받는다).
   if (savedForm?.id === base.draft.formId && !choices.some((f) => f.id === savedForm.id)) choices.push(savedForm)
   const inputs = toInputs(form.fields, draft.inputs[form.id] ?? {})
   // 이름을 찾을 사람 — 사람 칸에 고른 사람과, 서버가 거절한 사람(칸을 비워도 배너의 이름이 번호로 돌아가지 않게).
@@ -133,7 +155,14 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
     attachments.fileIds.join() !== base.fileIds.join()
   const save = useSaveApproval()
   // 보내는 중에도 묻는다 — 만들기가 끝난 새 기안·바꾼 것 없는 임시 저장은 dirty 가 아니어서, 상신이 거절될 줄 모르고 나갈 수 있다.
-  const guard = useLeaveGuard(dirty || save.isPending, saved ? documentPath(saved.id, 'my-drafts') : boxPath('pending'))
+  const guard = useLeaveGuard(
+    dirty || save.isPending,
+    // 앱 안 이력이 없을 때 버리고 갈 곳 — 새 기안은 양식 고르기, 저장된 문서는 그 문서다.
+    saved ? documentPath(saved.id, 'my-drafts') : COMPOSE_PATH,
+    // 새 기안 주소에서 ?form= 이 없는 곳은 양식 고르기라 폼이 사라진다 — 나가기로 다룬다(WP-3399).
+    // saved 가 아니라 주소로 가른다: 상신을 기다리는 동안은 문서가 생겼어도 아직 새 기안 주소다.
+    (to) => location.pathname !== COMPOSE_PATH || new URLSearchParams(to.search).has('form'),
+  )
   // 저장 중에는 입력을 막는다(inert) — 그사이 친 글자는 저장에 실리지 않는다. 막히며 빠진 초점은 끝나면 돌려놓는다.
   const locked = save.isPending || reloading || guard.leaving
   const busy = locked || attachments.uploading
@@ -142,9 +171,34 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   // 같은 틱의 두 번 누름은 state 가 아직 안 바뀌어 막지 못한다 — ref 로 먼저 잠근다.
   const saving = useRef(false)
   const formRef = useRef<HTMLDivElement>(null)
+  const urgentId = useId()
+  const changeFormRef = useRef<HTMLButtonElement>(null)
+  const [choosing, setChoosing] = useState(false)
+  // 창 폭이 아니라 본문 영역의 실제 폭을 본다(AI 패널이 열려도 같다). 아직 못 쟀으면 데스크톱 자리다.
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
+  const narrow = useNarrowWidth(bodyEl, HEADER_CONTROLS_MIN_WIDTH) === true
+  const controlsInBody = isMobile || narrow
+  // 상신이 양식 오류로 막혔을 때 그려진 오류 글을 보이게 할 차례인지.
+  const revealFormError = useRef(false)
+  useEffect(() => {
+    if (!revealFormError.current || !errors.form) return
+    revealFormError.current = false
+    document.getElementById(FORM_ERROR_ID)?.scrollIntoView({ block: 'nearest' })
+  }, [errors])
 
   const heading = saved ? '기안 수정' : '새 기안'
   useDocumentTitle([heading, '결재'])
+
+  // 새 기안의 주소를 지금 양식에 맞춘다 — 이력을 쌓지 않는다. 뒤로 가기를 막은 뒤 옛 ?form= 항목으로 돌아온 경우도 여기서 맞춘다.
+  // state 를 그대로 넘겨야 뒤로 가기 확인용 표식(useSheetHistory)이 남는다.
+  const isNew = saved == null
+  const { leaving } = guard
+  useEffect(() => {
+    if (!isNew || leaving || composeFormId(location.search) === draft.formId) return
+    // 같은 커밋에서 표식 항목이 막 쌓였으면 그려진 위치가 낡았다 — 지금 바꾸면 표식을 지운다. 위치가 따라오면 다시 돈다.
+    if (liveHistoryKey() !== location.key) return
+    void navigate(composePath(draft.formId), { replace: true, state: location.state })
+  }, [isNew, leaving, draft.formId, location, navigate])
 
   /** 내용을 고치고, 고친 자리의 오류를 걷는다. */
   const patch = (next: Partial<ComposeDraft>, cleared: Partial<ComposeErrors>) => {
@@ -153,6 +207,7 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   }
 
   const changeForm = (next: ComposeFormChoice) => {
+    onFormChange?.(next.id)
     setPicked(next)
     patch(
       { formId: next.id, body: nextBody(draft.body, form.bodyTemplate, next.bodyTemplate) },
@@ -176,17 +231,24 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
     return orNull(found)
   }
 
-  /** 화면 순서로 첫 오류 자리에 초점을 둔다. */
+  /** 화면 순서로 첫 오류 자리에 초점을 둔다. 자리 안에 data-error-focus 가 있으면 그것(또는 그 안의 첫 조작 요소)이 먼저다. */
   const focusFirstError = (found: ComposeErrors) => {
+    if (found.form) {
+      // 초점은 단추에 두되, 본문을 내려 둔 채면 맨 위의 오류 글이 가려져 있으므로 그려진 뒤 보이게 스크롤한다.
+      revealFormError.current = true
+      return changeFormRef.current?.focus()
+    }
     const area = [
-      found.form && 'form',
       found.title && 'title',
       ...form.fields.map((f) => found.fields[f.key] && `field:${f.key}`),
       found.body && 'body',
       found.line && 'line',
     ].find(Boolean)
     const el = area ? areaOf(area) : undefined
-    const target = el?.querySelector<HTMLElement>('[role="radio"][data-state="checked"]') ?? el?.querySelector<HTMLElement>('input, textarea, select, button')
+    const controls = 'input, textarea, select, button'
+    const preferred = el?.querySelector<HTMLElement>('[data-error-focus]')
+    const scope = preferred ?? el
+    const target = preferred?.matches(controls) ? preferred : scope?.querySelector<HTMLElement>(controls)
     target?.focus()
   }
 
@@ -205,7 +267,7 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
     setFailure(null)
     // 입력은 끝날 때까지 막혀 있어, 서버에 닿은 내용은 지금 이 값이다.
     const sent = { draft, fileIds: attachments.fileIds }
-    // 저장된 양식 — 나중에 꺼져 목록에서 빠져도 돌아올 칩을 남긴다. 칩은 목록에 없을 때만 쓰이므로 「사용 중지」다.
+    // 저장된 양식 — 나중에 꺼져 목록에서 빠져도 돌아올 수 있게 쥐어 둔다. 목록에 없을 때만 쓰이므로 「사용 중지」다.
     const sentForm: ComposeFormChoice = { ...form, enabled: false }
     let createdId: number | null = null
     save.mutate(
@@ -288,20 +350,34 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
   const sending = save.isPending ? save.variables.submit : null
   const buttons = (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-11" disabled={busy} onClick={() => send(false)}>
+      <Button type="button" variant="outline" className="pointer-coarse:h-11" disabled={busy} onClick={() => send(false)}>
         {sending === false && <Loader2 aria-hidden="true" className="animate-spin" />}
         임시 저장
       </Button>
-      <Button type="button" size="sm" className="pointer-coarse:h-11" disabled={busy} onClick={() => send(true)}>
+      <Button type="button" className="pointer-coarse:h-11" disabled={busy} onClick={() => send(true)}>
         {sending === true && <Loader2 aria-hidden="true" className="animate-spin" />}
         상신
       </Button>
     </div>
   )
 
+  // 넓은 데스크톱은 제목 옆, 모바일과 좁은 작성 화면은 헤더에 자리가 없어 본문 첫 줄에 둔다. 헤더는 막힌(inert) 영역 밖이라 저장 중에는 따로 끈다.
+  const changeFormControls = (
+    <>
+      {!form.enabled && <Badge variant="secondary">사용 중지</Badge>}
+      <ChangeFormButton
+        open={choosing}
+        onOpen={() => setChoosing(true)}
+        disabled={locked}
+        errorId={errors.form ? FORM_ERROR_ID : undefined}
+        buttonRef={changeFormRef}
+      />
+    </>
+  )
+
   return (
     <Page width="settings">
-      <Page.Header title={`${heading} · ${form.name}`} actions={isMobile ? undefined : buttons} mobileActions={null} />
+      <Page.Header title={form.name} meta={controlsInBody ? undefined : changeFormControls} actions={isMobile ? undefined : buttons} mobileActions={null} />
       {/* 스크롤 본문 밖 — 긴 기안의 끝에서 저장해도 실패 안내가 보이게. */}
       {failure && (
         <SaveFailureBanner
@@ -312,85 +388,99 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
           reloadDisabled={busy}
         />
       )}
-      <Page.Body>
-        <div
-          ref={formRef}
-          inert={locked}
-          className="grid gap-6 @min-[768px]:grid-cols-[minmax(0,1fr)_20rem] @min-[768px]:items-start"
-        >
-          <div className="min-w-0 space-y-4">
-            <div data-error-area="form" className="space-y-2">
-              <FormChips choices={choices} value={form.id} invalid={errors.form != null} onChange={changeForm} />
-              <FormError id="approval-form-error">{errors.form}</FormError>
-            </div>
-            <div data-error-area="title">
-              <FormField label="제목" htmlFor="approval-title" error={errors.title}>
-                <Input
-                  id="approval-title"
-                  autoComplete="off"
-                  value={draft.title}
-                  onChange={(e) => patch({ title: e.target.value }, { title: undefined })}
+      <Page.Body scrollRef={setBodyEl}>
+        <div ref={formRef} inert={locked} className="space-y-4">
+          {/* 단추가 줄 맨 앞이면 안쪽 여백만큼 당겨 아이콘을 아래 라벨의 왼쪽 선에 맞춘다(「사용 중지」가 앞에 있으면 그대로). */}
+          {controlsInBody && <div className="flex flex-wrap items-center gap-2 [&>button:first-child]:-ml-2.5">{changeFormControls}</div>}
+          <FormError id={FORM_ERROR_ID}>{errors.form}</FormError>
+          <div className="grid gap-6 @min-[768px]:grid-cols-[minmax(0,1fr)_20rem] @min-[768px]:items-start">
+            {/* @container — 양식 칸이 이 열의 폭으로 1·2열을 정한다. */}
+            <div className="@container min-w-0 space-y-4">
+              <ComposeDeptField
+                suggestion={suggestion}
+                deptId={sentDeptId ?? null}
+                onDeptChange={(id) => patch({ deptId: id }, { line: undefined })}
+              />
+              <div data-error-area="title">
+                <FormField label="제목" htmlFor="approval-title" error={errors.title} required>
+                  <Input
+                    id="approval-title"
+                    autoComplete="off"
+                    aria-required="true"
+                    value={draft.title}
+                    onChange={(e) => patch({ title: e.target.value }, { title: undefined })}
+                  />
+                </FormField>
+              </div>
+              <Separator />
+              <ApprovalFieldInputs
+                key={`${form.id}-${seed}`}
+                fields={form.fields}
+                inputs={inputs}
+                errors={errors.fields}
+                userName={userName}
+                onChange={(key, value) => {
+                  setDraft((d) => ({ ...d, inputs: { ...d.inputs, [form.id]: { ...d.inputs[form.id], [key]: value } } }))
+                  setErrors((e) => ({ ...e, fields: Object.fromEntries(Object.entries(e.fields).filter(([k]) => k !== key)) }))
+                }}
+              />
+              <div data-error-area="body">
+                <FormField label="본문" htmlFor="approval-body" error={errors.body}>
+                  <Textarea
+                    id="approval-body"
+                    rows={10}
+                    value={draft.body}
+                    onChange={(e) => patch({ body: e.target.value }, { body: undefined })}
+                  />
+                </FormField>
+              </div>
+              {attachmentsUnknown ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  첨부를 불러오지 못했습니다. 지금 저장해도 있던 첨부는 그대로입니다. 첨부를 고치려면 잠시 뒤 새로고침해 주세요
+                </p>
+              ) : (
+                <ComposeAttachments
+                  draft={attachments}
+                  onPickDrive={(driveFileId, name) =>
+                    void attachments.addStaged(
+                      () => approvalApi.copyFromDrive(driveFileId).then((r) => toPending(r.data)),
+                      `「${name}」 파일을 첨부하지 못했습니다`,
+                    )
+                  }
                 />
-              </FormField>
+              )}
             </div>
-            <Label className="w-fit">
-              <Checkbox checked={draft.urgent} onCheckedChange={(checked) => patch({ urgent: checked === true }, {})} />
-              긴급
-            </Label>
-            <ApprovalFieldInputs
-              key={`${form.id}-${seed}`}
-              fields={form.fields}
-              inputs={inputs}
-              errors={errors.fields}
-              userName={userName}
-              onChange={(key, value) => {
-                setDraft((d) => ({ ...d, inputs: { ...d.inputs, [form.id]: { ...d.inputs[form.id], [key]: value } } }))
-                setErrors((e) => ({ ...e, fields: Object.fromEntries(Object.entries(e.fields).filter(([k]) => k !== key)) }))
-              }}
-            />
-            <div data-error-area="body">
-              <FormField label="본문" htmlFor="approval-body" error={errors.body}>
-                <Textarea
-                  id="approval-body"
-                  rows={10}
-                  value={draft.body}
-                  onChange={(e) => patch({ body: e.target.value }, { body: undefined })}
-                />
-              </FormField>
-            </div>
-            {attachmentsUnknown ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                첨부를 불러오지 못했습니다. 지금 저장해도 있던 첨부는 그대로입니다. 첨부를 고치려면 잠시 뒤 새로고침해 주세요
-              </p>
-            ) : (
-              <ComposeAttachments
-                draft={attachments}
-                onPickDrive={(driveFileId, name) =>
-                  void attachments.addStaged(
-                    () => approvalApi.copyFromDrive(driveFileId).then((r) => toPending(r.data)),
-                    `「${name}」 파일을 첨부하지 못했습니다`,
-                  )
+            <div className="min-w-0">
+              <ComposeLinePanel
+                suggestion={suggestion}
+                steps={steps}
+                customized={draft.steps != null}
+                onStepsChange={(next) => patch({ steps: next }, { line: undefined })}
+                onReset={() => patch({ steps: null }, { line: undefined })}
+                drafterId={drafterId}
+                error={lineError}
+                footer={
+                  <div className="flex items-center gap-2">
+                    <Switch id={urgentId} checked={draft.urgent} onCheckedChange={(checked) => patch({ urgent: checked }, {})} />
+                    <Label htmlFor={urgentId}>긴급</Label>
+                  </div>
                 }
               />
-            )}
-          </div>
-          <div data-error-area="line" className="min-w-0 rounded-md border p-4">
-            <ComposeLinePanel
-              suggestion={suggestion}
-              steps={steps}
-              customized={draft.steps != null}
-              deptId={sentDeptId ?? null}
-              onDeptChange={(id) => patch({ deptId: id }, { line: undefined })}
-              onStepsChange={(next) => patch({ steps: next }, { line: undefined })}
-              onReset={() => patch({ steps: null }, { line: undefined })}
-              drafterId={drafterId}
-              error={lineError}
-            />
+            </div>
           </div>
         </div>
         {/* 모바일은 문서 화면처럼 단추 줄을 화면 아래에 붙여 둔다. */}
         {isMobile && <div className="sticky bottom-0 -mx-4 mt-6 -mb-4 border-t bg-background px-4 py-2">{buttons}</div>}
       </Page.Body>
+      {/* 단추 자리와 상관없는 곳 — 폭이 바뀌어 단추가 옮겨져도 열린 목록이 남는다. */}
+      <ChangeFormDialog
+        open={choosing}
+        onOpenChange={setChoosing}
+        choices={choices}
+        currentId={form.id}
+        onChange={changeForm}
+        buttonRef={changeFormRef}
+      />
       {/* 저장 중을 화면 낭독기에 알린다 — 막힌(inert) 영역 밖에 늘 두고 글자만 바꿔야 읽힌다. */}
       <p role="status" className="sr-only">
         {sending == null ? '' : sending ? '상신하는 중' : '임시 저장하는 중'}
@@ -419,42 +509,5 @@ export function ComposeForm({ forms, doc, onCreated }: Props) {
         }}
       />
     </Page>
-  )
-}
-
-/** 양식 칩 — 하나를 고르는 단추 모양 라디오. 꺼진 양식은 「사용 중지」를 함께 보인다. */
-function FormChips({
-  choices,
-  value,
-  invalid,
-  onChange,
-}: {
-  choices: ComposeFormChoice[]
-  value: number
-  invalid: boolean
-  onChange: (form: ComposeFormChoice) => void
-}) {
-  return (
-    <RadioGroup
-      aria-label="양식"
-      aria-describedby={invalid ? 'approval-form-error' : undefined}
-      value={String(value)}
-      onValueChange={(id) => {
-        const next = choices.find((f) => String(f.id) === id)
-        if (next) onChange(next)
-      }}
-      className="flex flex-wrap gap-2"
-    >
-      {choices.map((f) => (
-        <label
-          key={f.id}
-          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/10 has-[[data-state=checked]]:text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring pointer-coarse:min-h-11"
-        >
-          <RadioGroupItem value={String(f.id)} className="sr-only" />
-          <span className="truncate">{f.name}</span>
-          {!f.enabled && <Badge variant="outline">사용 중지</Badge>}
-        </label>
-      ))}
-    </RadioGroup>
   )
 }

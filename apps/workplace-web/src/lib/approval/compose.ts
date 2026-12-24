@@ -193,6 +193,11 @@ function shapeError(f: FormField, input: FieldInput): string | null {
   }
 }
 
+/** 순서가 있는 단계(결재·합의) — 참조는 순서에 들지 않는다. 화면의 번호와 오류 문구의 번호는 이 목록의 자리를 함께 쓴다. */
+export function orderedSteps(steps: ComposeStep[]): ComposeStep[] {
+  return steps.filter((s) => s.kind !== 'REFERENCE')
+}
+
 /** 사람을 고른 단계만 서버 요청 모양으로 바꾼다. */
 export function lineRequest(steps: ComposeStep[]): { kind: StepKind; userId: number }[] {
   return steps.flatMap((s) => (s.userId == null ? [] : [{ kind: s.kind, userId: s.userId }]))
@@ -237,8 +242,12 @@ function shapeErrors(c: ComposeCheck): ComposeErrors {
 
 /** 상신 때만 보는 결재선 규칙 — 처음 걸리는 문구 하나. */
 function submitLineError(steps: ComposeStep[], drafterId: number): string | undefined {
-  const unpicked = steps.findIndex((s) => s.userId == null)
-  if (unpicked >= 0) return `${unpicked + 1}번째 결재선 단계의 사람을 골라 주세요`
+  const unpicked = steps.find((s) => s.userId == null)
+  if (unpicked) {
+    return unpicked.kind === 'REFERENCE'
+      ? '참조할 사람을 골라 주세요'
+      : `${orderedSteps(steps).indexOf(unpicked) + 1}번째 결재선 단계의 사람을 골라 주세요`
+  }
   if (!steps.some((s) => s.kind === 'APPROVAL')) return '결재자를 지정해 주세요'
   const users = steps.map((s) => s.userId)
   if (users.includes(drafterId)) return '기안자 본인은 결재선에 넣을 수 없습니다'
@@ -273,7 +282,10 @@ export function nextBody(body: string, prevTemplate: string, nextTemplate: strin
 }
 
 /** 작성 화면이 고를 수 있는 양식 — 꺼진 양식은 문서에 남은 것만으로 만들어 이 항목만 가진다. */
-export type ComposeFormChoice = Pick<ApprovalForm, 'id' | 'name' | 'fields' | 'bodyTemplate' | 'enabled'>
+export type ComposeFormChoice = Pick<
+  ApprovalForm,
+  'id' | 'name' | 'fields' | 'bodyTemplate' | 'enabled' | 'builtInCode' | 'description'
+>
 
 /** 작성 중인 내용(첨부 제외) — 저장할 것과 양식을 오갈 때 기억할 것. */
 export interface ComposeDraft {
@@ -307,9 +319,20 @@ export function draftOfDocument(doc: ApprovalDocument): ComposeDraft {
   }
 }
 
-/** 양식 목록에 없는(꺼진) 양식을 문서에 남은 것으로 만든다 — 기본 글은 알 수 없어 비워 두고, 그래서 본문도 바꾸지 않게 된다. */
+/**
+ * 양식 목록에 없는(꺼진) 양식을 문서에 남은 것으로 만든다 — 기본 글은 알 수 없어 비워 두고, 그래서 본문도 바꾸지 않게 된다.
+ * 내장 코드·설명도 문서에 남지 않아 비운다.
+ */
 export function retiredFormOf(doc: ApprovalDocument): ComposeFormChoice {
-  return { id: doc.formId, name: doc.formName, fields: doc.fields, bodyTemplate: '', enabled: false }
+  return {
+    id: doc.formId,
+    name: doc.formName,
+    fields: doc.fields,
+    bodyTemplate: '',
+    enabled: false,
+    builtInCode: null,
+    description: '',
+  }
 }
 
 /** 저장할 것이 같은지 — 칸 값은 지금 양식 것만, 화면 표기(쉼표 등)가 아니라 보낼 값으로 비교한다. */

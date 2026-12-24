@@ -1,9 +1,10 @@
-// 결재 함 목록 페이지(WP-3194) — 슬러그의 함을 20건씩 쪽으로 보인다. 쪽은 주소(?page=)에 둔다.
+// 결재 함 목록 페이지(WP-3194) — 슬러그의 함을 20건씩 쪽으로 보인다. 쪽은 주소(?page=)에 둔다. 「내 기안」 함에는 상태 필터를 얹는다(WP-3399).
 import { FileText } from 'lucide-react'
 import { useEffect, useEffectEvent } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { ApprovalDocumentTable } from '@/components/approval-app/ApprovalDocumentTable'
+import { MyStatusFilter } from '@/components/approval-app/MyStatusFilter'
 import { usePageParam } from '@/components/board-app/usePageParam'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
@@ -11,11 +12,11 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { SimplePagination } from '@/components/ui/simple-pagination'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useApprovalBox } from '@/hooks/queries/useApproval'
-import { type BoxDef, boxFromSlug } from '@/lib/approval/boxes'
+import { type BoxDef, boxFromSlug, menuItemOf, MY_STATUS_SLUGS } from '@/lib/approval/boxes'
 
 const PAGE_SIZE = 20
 
-/** 주소의 함마다 새로 그린다 — 앞 함의 쪽·상태가 옮겨 가지 않게. */
+/** 메뉴마다 새로 그린다 — 앞 함의 화면 상태가 옮겨 가지 않게. */
 export function ApprovalBoxPage() {
   const slug = useParams().box
   const def = boxFromSlug(slug)
@@ -29,7 +30,8 @@ export function ApprovalBoxPage() {
       </Page>
     )
   }
-  return <ApprovalBoxView key={def.slug} def={def} />
+  // key 는 메뉴 단위 — 「내 기안」에서 상태를 바꿔도 필터가 남아 초점을 잃지 않는다. 목록·쪽은 쿼리 키와 주소를 따라 바뀐다.
+  return <ApprovalBoxView key={menuItemOf(def.slug)?.slug} def={def} />
 }
 
 function ApprovalBoxView({ def }: { def: BoxDef }) {
@@ -71,10 +73,17 @@ function ApprovalBoxView({ def }: { def: BoxDef }) {
   return (
     <Page>
       <Page.Header
-        title={def.label}
+        title={def.title}
         meta={data && <span className="shrink-0 text-xs text-muted-foreground">{def.subtitle(data.total)}</span>}
       />
-      <Page.Body>{body}</Page.Body>
+      <Page.Body>
+        {MY_STATUS_SLUGS.includes(def.slug) && (
+          <div className="mb-4">
+            <MyStatusFilter slug={def.slug} />
+          </div>
+        )}
+        {body}
+      </Page.Body>
     </Page>
   )
 }

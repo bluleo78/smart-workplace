@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { parse } from 'yaml'
 
 import type { WorkflowDetail, WorkflowSummary, WorkflowVersionDetail, WorkflowVersionSummary } from '../../../src/lib/workflows'
-import { HEADER_NARROW_WIDTH } from '../../../src/pages/projects/workflow/useNarrowWidth'
+import { HEADER_NARROW_WIDTH } from '../../../src/hooks/useNarrowWidth'
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectTheme, withTheme } from '../../fixtures/contrast'

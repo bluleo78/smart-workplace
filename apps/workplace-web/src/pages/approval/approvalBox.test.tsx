@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 결재 함 목록(WP-3194) — 요청 params·열 내용·긴급·임시 저장·행 이동·쪽·빈 함·실패·모르는 함.
+// 결재 함 목록(WP-3194) — 요청 params·열 내용·긴급·임시 저장·행 이동·쪽·빈 함·실패·모르는 함, 「내 기안」 상태 필터(WP-3399).
 import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
@@ -131,7 +131,7 @@ describe('결재 함 목록', () => {
     })
     const table = await screen.findByRole('table', { name: '결재 문서 목록' })
     expect(requests).toEqual(['box=DEPARTMENT&page=0&size=20'])
-    expect(screen.getByRole('heading', { level: 1, name: '완료 문서' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '부서 문서함' })).toBeInTheDocument()
     expect(screen.getByText('완료 2건')).toBeInTheDocument()
     await user.click(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[1])
     await screen.findByText('문서 화면')
@@ -168,6 +168,82 @@ describe('결재 함 목록', () => {
     fail = false
     await user.click(retry)
     expect(await screen.findByRole('table', { name: '결재 문서 목록' })).toBeInTheDocument()
+  })
+
+  test('내 기안 — 제목·부제·상태 필터', async () => {
+    renderScreen(ui, {
+      path: '/approval/my-in-progress',
+      handlers: [http.get('/api/v1/approval/documents', () => HttpResponse.json(createApprovalPage([createApprovalSummary()], { total: 2 })))],
+    })
+    expect(await screen.findByText('진행 중 2건')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '내 기안' })).toBeInTheDocument()
+    const links = within(screen.getByRole('navigation', { name: '기안 상태' })).getAllByRole('link')
+    expect(links.map((a) => a.textContent)).toEqual(['진행 중', '완료', '반려', '회수'])
+    expect(links.map((a) => a.getAttribute('aria-current'))).toEqual(['page', null, null, null])
+  })
+
+  test('상태를 누르면 주소와 요청 box 가 바뀌고 앞 목록이 비치지 않으며 초점이 누른 링크에 남는다', async () => {
+    const requests: string[] = []
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const { user, location } = renderScreen(ui, {
+      path: '/approval/my-in-progress',
+      handlers: [
+        http.get('/api/v1/approval/documents', async ({ request }) => {
+          const box = new URL(request.url).searchParams.get('box')!
+          requests.push(box)
+          if (box === 'MY_APPROVED') await gate
+          return HttpResponse.json(createApprovalPage([createApprovalSummary({ title: `${box} 문서` })]))
+        }),
+      ],
+    })
+    await screen.findByRole('link', { name: 'MY_IN_PROGRESS 문서' })
+    const approved = within(screen.getByRole('navigation', { name: '기안 상태' })).getByRole('link', { name: '완료' })
+    await user.click(approved)
+    expect(location()).toBe('/approval/my-approved')
+    expect(screen.queryByRole('link', { name: 'MY_IN_PROGRESS 문서' })).not.toBeInTheDocument()
+    release()
+    await screen.findByRole('link', { name: 'MY_APPROVED 문서' })
+    expect(requests).toEqual(['MY_IN_PROGRESS', 'MY_APPROVED'])
+    expect(approved).toHaveFocus()
+    expect(approved).toHaveAttribute('aria-current', 'page')
+  })
+
+  test('쪽이 있는 상태에서 다른 상태로 가면 첫 쪽이다', async () => {
+    const requests: string[] = []
+    const { user, location } = renderScreen(ui, {
+      path: '/approval/my-in-progress?page=2',
+      handlers: [
+        http.get('/api/v1/approval/documents', ({ request }) => {
+          const params = new URL(request.url).searchParams
+          requests.push(`${params.get('box')}:${params.get('page')}`)
+          return HttpResponse.json(createApprovalPage([createApprovalSummary()], { total: 25 }))
+        }),
+      ],
+    })
+    await screen.findByRole('table', { name: '결재 문서 목록' })
+    await user.click(screen.getByRole('link', { name: '반려' }))
+    await screen.findByText('반려 25건')
+    expect(location()).toBe('/approval/my-rejected')
+    expect(requests).toEqual(['MY_IN_PROGRESS:1', 'MY_REJECTED:0'])
+  })
+
+  test.each([
+    ['비어도', () => HttpResponse.json(createApprovalPage([])), '회수한 기안이 없습니다'],
+    ['실패해도', () => new HttpResponse(null, { status: 500 }), '결재 문서 목록을 불러오지 못했습니다'],
+  ])('목록이 %s 상태 필터는 남는다', async (_, respond, message) => {
+    renderScreen(ui, { path: '/approval/my-withdrawn', handlers: [http.get('/api/v1/approval/documents', respond)] })
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '기안 상태' })).toBeInTheDocument()
+  })
+
+  test('다른 함에는 상태 필터가 없다', async () => {
+    renderScreen(ui, {
+      path: '/approval/pending',
+      handlers: [http.get('/api/v1/approval/documents', () => HttpResponse.json(createApprovalPage([])))],
+    })
+    expect(await screen.findByText('결재할 문서가 없습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '기안 상태' })).not.toBeInTheDocument()
   })
 
   test('모르는 함은 「없는 결재함입니다」', async () => {

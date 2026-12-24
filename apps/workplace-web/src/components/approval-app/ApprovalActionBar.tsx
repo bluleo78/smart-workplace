@@ -31,7 +31,7 @@ const NO_COMMENT: ApprovalAction[] = ['SUBMIT', 'DELETE', 'EDIT', 'REDRAFT']
 /** 한 번 더 묻는 동작 — 문구는 동작마다 따로 둔다. */
 const CONFIRM: Partial<Record<ApprovalAction, { title: string; verb: string; description: string }>> = {
   // 회수는 다시 기안할 수 있어 「되돌릴 수 없다」고 하지 않는다 — 삭제만 되돌릴 수 없다.
-  WITHDRAW: { title: '문서를 회수할까요?', verb: '회수', description: '결재가 멈추고 기안함 「회수」로 옮겨집니다. 다시 기안할 수 있습니다.' },
+  WITHDRAW: { title: '문서를 회수할까요?', verb: '회수', description: '결재가 멈추고 「내 기안」의 「회수」로 옮겨집니다. 다시 기안할 수 있습니다.' },
   DELETE: { title: '임시 저장 문서를 삭제할까요?', verb: '삭제', description: '삭제한 문서는 되돌릴 수 없습니다.' },
 }
 
