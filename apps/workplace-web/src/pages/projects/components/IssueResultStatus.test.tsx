@@ -57,7 +57,7 @@ describe('IssueResultStatus', () => {
     expect(p.get('excludeEpics')).toBeNull()
   })
 
-  // WP-2515 리뷰: 개인 화면은 취소를 보이지 않으므로 총계에서도 뺀다.
+  // WP-2515 리뷰: 취소를 숨긴 화면(상태 필터에 취소가 없는 개인 보드)은 총계에서도 뺀다.
   it('excludeStatuses 가 있으면 필터가 비어도 제외 범주를 뺀 상태 목록으로 센다', async () => {
     const { calls, handler } = setup({ a: 3 })
     const { user } = renderScreen(<Harness applyDefaultScope={false} excludeStatuses={['CANCELED']} />, { path: '/projects/WP', handlers: [handler] })

@@ -21,7 +21,7 @@ import { useLabels } from '../../../hooks/queries/useLabels';
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { buildIssueListContext } from '../../../lib/aiScreenContext/builders/issue';
-import { parseFilters, parseGroupBy, parseView, toClientGroupBy, withoutSort } from '../../../lib/issueFilters';
+import { filterIncludesCanceled, parseFilters, parseGroupBy, parseView, toClientGroupBy, withoutSort } from '../../../lib/issueFilters';
 import { IssueBoardView } from '../components/IssueBoardView';
 import { IssueCreateDialog } from '../components/IssueCreateDialog';
 import { IssueFilterBar } from '../components/IssueFilterBar';
@@ -33,7 +33,8 @@ import { PersonalBoardAiBox } from './PersonalBoardAiBox';
 import { PersonalChecklistView } from './PersonalChecklistView';
 import { PersonalTaskPanel } from './PersonalTaskPanel';
 
-// 개인 보드 — 시드된 상태에서 취소 범주를 뺀 3컬럼(WP-2971 부터 주인은 컬럼 머리에서 상태를 편집하지만 범주 띠·취소 컬럼은 계속 숨긴다). 모듈 상수라 보드 memo 가 깨지지 않는다.
+// 개인 보드 — 평소에는 시드된 상태에서 취소 범주를 뺀 3컬럼이고, 상태 필터에 취소가 있을 때만 취소 컬럼을 함께 보인다(WP-3383).
+// 주인은 컬럼 머리에서 상태를 편집하지만 범주 띠는 그리지 않는다(WP-2971). 모듈 상수라 보드 memo 가 깨지지 않는다.
 const PERSONAL_EXCLUDED: IssueStatus[] = ['CANCELED'];
 
 // 개인 툴바 옵션 — 사이클·유형·담당자그룹 제외, 뷰토글 'list'='체크리스트'.
@@ -83,6 +84,8 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
   const labels = useLabels(key);
   const types = useIssueTypes(key);
   const statuses = useProjectStatusList(key);
+  // 상태 필터에 취소가 걸렸는지(WP-3383) — 체크리스트가 「취소」 묶음을 펼친다. 상태 id 필터는 상태 목록을 받아야 판정된다.
+  const canceledFiltered = filterIncludesCanceled(filters, statuses);
   const screenContext = useMemo(
     () =>
       buildIssueListContext({
@@ -115,6 +118,12 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
   const settingsTo = `/projects/${key}/settings`;
   // 빠른 추가 — 처음 상태 없이(기본 상태로) 만들기 창을 연다. 데스크톱 버튼·모바일 ＋·체크리스트 빈 상태가 함께 쓴다.
   const openQuickAdd = () => { setCreateStatusId(undefined); setCreateOpen(true); };
+
+  // 낭독 건수에서 뺄 범주(WP-3383) — 취소를 숨기는 화면은 필터에 취소가 없는 보드뿐이다(체크리스트는 「취소」 묶음이 늘 있다).
+  // 상태 id 를 고른 때는 따로 본다 — 상태 목록을 받기 전에는 canceledFiltered 가 false 라서다. 상태 id 를 골랐으면 서버가 그 상태만 세어 제외가 필요 없고,
+  // 목록 도착 때 조건 키가 바뀌지 않아 첫 진입에 건수가 읽히지 않는다.
+  const announceExcluded =
+    view === 'board' && filters.statusIds.length === 0 && !canceledFiltered ? PERSONAL_EXCLUDED : undefined;
 
   // 개인 보드 카드 클릭 → 같은 라우트의 ?task=N 상세 모달 오픈(view=board 보존). 풀페이지 이동 없음.
   // 기존 URLSearchParams 를 복제해 병합(#616) — priority 등 활성 필터 파라미터가 유실되지 않도록 한다.
@@ -160,8 +169,9 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
             ) : (
               <IssueFilterBar projectKey={key} options={PERSONAL_FILTER_OPTIONS} />
             )}
-            {/* WP-2515: 검색·필터 결과 건수를 스크린리더에 알린다(모바일·데스크톱 공통). 개인 목록은 기본 범위 없이 filters 그대로 보여 주되 취소 상태는 숨기므로(PERSONAL_EXCLUDED) 같은 조건으로 센다. */}
-            <IssueResultStatus key={key} projectKey={key} filters={filters} applyDefaultScope={false} excludeStatuses={PERSONAL_EXCLUDED} />
+            {/* WP-2515: 검색·필터 결과 건수를 스크린리더에 알린다(모바일·데스크톱 공통). 개인 화면은 기본 범위 없이 filters 그대로 보여 주고,
+                보이는 범위와 같은 조건으로 센다(announceExcluded). 보기만 바꾼 것은 조건 변경이 아니라서 key 에 view 를 넣어 새로 마운트한다(WP-3383). */}
+            <IssueResultStatus key={`${key}-${view}`} projectKey={key} filters={filters} applyDefaultScope={false} excludeStatuses={announceExcluded} />
           </div>
           <div ref={setScrollRoot} data-testid="personal-scroll" className="min-h-0 flex-1 overflow-y-auto">
             {/* 개인 화면 본문 — 전체폭. 좌우 여백은 헤더와 같은 페이지 여백(pageGutterClass) 축.
@@ -183,7 +193,7 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
                     groupBy={groupBy}
                     excludeAiDelegated
                     canEditStatuses={statusEditable}
-                    excludeCategories={PERSONAL_EXCLUDED}
+                    excludeCategories={canceledFiltered ? undefined : PERSONAL_EXCLUDED}
                     showCategoryBand={false}
                     cardTo={cardTo}
                     showType={false}
@@ -202,6 +212,7 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
                   groupBy={groupBy}
                   scrollRoot={scrollRoot}
                   onCreate={openQuickAdd}
+                  canceledFiltered={canceledFiltered}
                 />
               )}
             </div>

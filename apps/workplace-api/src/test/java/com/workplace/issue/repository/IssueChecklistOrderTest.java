@@ -79,10 +79,27 @@ class IssueChecklistOrderTest extends IntegrationTestBase {
     long canceled = seed("canceled", "LOW", null, "CANCELED");
 
     List<Long> ids = ids(page(due(), 100, null));
-    // 버킷 0(지남: HIGH 마감 순 → LOW) → 1(오늘) → 2(이번 주) → 3(예정) → 4(마감 없음) → 5(닫힘: HIGH → LOW).
+    // 버킷 0(지남: HIGH 마감 순 → LOW) → 1(오늘) → 2(이번 주) → 3(예정) → 4(마감 없음) → 5(완료) → 6(취소).
     assertThat(ids)
         .containsExactly(
             overHighEarly, overHighLate, overLow, today, week, later, noDue, done, canceled);
+  }
+
+  /** WP-3383 — 완료와 취소는 순위가 달라, 페이지를 이어 붙여도 「완료」·「취소」 접힘 묶음이 섞여 자라지 않는다. */
+  @Test
+  void dueModePutsCanceledAfterDone() {
+    // 완료보다 우선순위가 높은 취소를 섞어, 우선순위가 아니라 섹션 순위로 갈리는지 본다.
+    long canceledHigh = seed("canceled-high", "HIGH", null, "CANCELED");
+    long doneLow = seed("done-low", "LOW", null, "DONE");
+    long canceledLow = seed("canceled-low", "LOW", null, "CANCELED");
+    long doneHigh = seed("done-high", "HIGH", null, "DONE");
+    long todo = seed("todo", "LOW", null, null);
+
+    assertThat(ids(page(due(), 100, null)))
+        .containsExactly(todo, doneHigh, doneLow, canceledHigh, canceledLow);
+    // 페이지를 1건씩 끊어도 같은 순서 — 완료·취소 경계에서 커서가 이어진다.
+    assertThat(pageThrough(due(), 1))
+        .containsExactly(todo, doneHigh, doneLow, canceledHigh, canceledLow);
   }
 
   @Test
@@ -145,6 +162,20 @@ class IssueChecklistOrderTest extends IntegrationTestBase {
     assertThat(all.get(all.size() - 1)).isEqualTo(done);
     // 페이지를 1건씩 끊어도 같은 순서 — 같은 범주 두 상태가 섹션 경계에서 섞이지 않는다.
     assertThat(pageThrough(mode("status"), 1)).containsExactlyElementsOf(all);
+  }
+
+  /** WP-3383 — 화면은 취소 상태가 여럿이어도 「취소」 묶음 하나로 보이므로, 서버도 상태를 가르지 않고 우선순위 순으로 내린다. */
+  @Test
+  void statusModeMergesCanceledStatuses() {
+    long canceledLow = seed("canceled-low", "LOW", null, "CANCELED");
+    long droppedHigh = seed("dropped-high", "HIGH", null, null);
+    long done = seed("done", "LOW", null, "DONE");
+    fx.moveToCustomStatus(droppedHigh, p, "폐기", "CANCELED", "GRAY");
+
+    // 「취소」(기본)가 「폐기」보다 앞선 상태여도 우선순위가 높은 폐기 작업이 먼저다.
+    assertThat(ids(page(mode("status"), 100, null)))
+        .containsExactly(done, droppedHigh, canceledLow);
+    assertThat(pageThrough(mode("status"), 1)).containsExactly(done, droppedHigh, canceledLow);
   }
 
   @Test
@@ -308,7 +339,8 @@ class IssueChecklistOrderTest extends IntegrationTestBase {
 
   /** 응답 항목의 마감 버킷 — 서버 k1 과 같은 규칙(테스트 기준 today·weekEnd). */
   private static int bucket(IssueResponse it) {
-    if ("DONE".equals(it.status()) || "CANCELED".equals(it.status())) return 5;
+    if ("DONE".equals(it.status())) return 5;
+    if ("CANCELED".equals(it.status())) return 6;
     LocalDate d = it.dueDate();
     if (d == null) return 4;
     LocalDate today = LocalDate.parse(TODAY);

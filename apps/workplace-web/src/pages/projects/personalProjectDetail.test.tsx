@@ -85,7 +85,7 @@ function recurrenceOf(o: Partial<IssueRecurrence> = {}): IssueRecurrence {
 
 /**
  * 개인 프로젝트 + 목록·단건·변경 API. 이슈는 메모리 db 에 두어 PATCH 가 재조회에도 반영된다(무효화 확인용).
- * 목록은 status 파라미터만 백엔드처럼 거른다. 서버 version 과 다른 version 이 오면 409 를 돌려준다(#611).
+ * 목록은 status·statusId 파라미터만 백엔드처럼 거른다. 서버 version 과 다른 version 이 오면 409 를 돌려준다(#611).
  */
 function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })], opts: ApiOptions = {}) {
   const db = new Map(issues.map((i) => [i.number, structuredClone(i)]))
@@ -150,7 +150,10 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
       const status = params.get('status')
       // 서버 aiDelegation 필터와 같은 기준(isAiDelegated)으로 상자·본 목록을 가른다.
       const all = [...db.values()].filter((i) => (ai === 'only' ? isAiDelegated(i) : ai === 'exclude' ? !isAiDelegated(i) : true))
-      const list = status ? all.filter((i) => status.split(',').includes(i.status)) : all
+      const statusIds = params.get('statusId')?.split(',').map(Number)
+      const list = all
+        .filter((i) => !status || status.split(',').includes(i.status))
+        .filter((i) => !statusIds || statusIds.includes(i.statusId!))
       return HttpResponse.json(createIssueSearchResponse(list, opts.nextCursor ?? null))
     }),
     http.post(`${BASE}/issues`, async ({ request }) => {
@@ -222,6 +225,13 @@ async function open(path: string, api: ReturnType<typeof personalApi>, waitForTe
 
 /** 주소의 쿼리 파라미터. */
 const paramsOf = (location: string) => new URL(location, 'http://x').searchParams
+
+/** 화면을 다시 띄우지 않고 쿼리만 바꾼다 — 필터를 켜고 끈 것과 같은 URL 변화. */
+const goSearch = (search: string) =>
+  act(() => {
+    window.history.pushState({}, '', `/projects/${KEY}${search}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
 
 // WP-2638: 개인 프로젝트에는 워크플로우가 없다 — 머리줄에 진입 링크가 없다(데스크톱·모바일 아이콘 모두).
 test('개인 프로젝트 머리줄에는 워크플로우 링크가 없다', async () => {
@@ -1455,9 +1465,9 @@ describe('빈 상태(#252·WP-918)', () => {
     expect(paramsOf(location()).get('q')).toBeNull()
   })
 
-  // 서버는 취소 이슈를 주지만 체크리스트는 CANCELED 를 섹션에 넣지 않는다 — 그릴 행 0개도 「필터 0건」이다(WP-918).
-  test('상태 「취소」로 거른 결과가 섹션에 안 보이면 필터 0건 빈 상태, 필터 지우기는 status 만 지운다', async () => {
-    const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '취소된 작업', status: 'CANCELED' })])
+  // 상태 필터로 0건 — 필터 지우기는 status 만 지우고 그룹은 남긴다.
+  test('상태 「취소」로 거른 결과가 0건이면 필터 0건 빈 상태, 필터 지우기는 status 만 지운다', async () => {
+    const api = personalApi([])
     const { user, location } = await open(`/projects/${KEY}?status=CANCELED&group=priority`, api, 'personal-empty-filter')
     expect(screen.getByTestId('personal-empty-filter')).toHaveTextContent('일치하는 작업이 없습니다')
     expect(screen.queryByTestId('personal-empty')).not.toBeInTheDocument()
@@ -1491,6 +1501,190 @@ describe('빈 상태(#252·WP-918)', () => {
     expect(screen.queryByTestId('personal-empty-filter')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('personal-empty-create'))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+// WP-3383 — 취소한 작업은 체크리스트 맨 아래 접힌 「취소 n」에 늘 보이고, 앞 버튼으로 할 일로 되돌린다.
+describe('취소 묶음(WP-3383)', () => {
+  const todo = createIssue({ id: 1, projectKey: KEY, number: 1, title: '할일작업', status: 'TODO', statusId: 1 })
+  const done = createIssue({ id: 2, projectKey: KEY, number: 2, title: '완료작업', status: 'DONE', statusId: 3 })
+  const canceled = createIssue({ id: 3, projectKey: KEY, number: 3, title: '취소작업', status: 'CANCELED', statusId: 4 })
+  const section = () => screen.getByTestId('personal-section-canceled')
+  // 이름을 건수까지로 좁힌다 — 펼치면 「취소작업」 제목 버튼도 「취소」로 시작한다.
+  const toggle = () => within(section()).getByRole('button', { name: /^취소( \d+)?$/ })
+
+  test('완료 바로 아래에 접힌 채 건수를 보이고, 누르면 취소 행이 보인다', async () => {
+    const { user } = await open(`/projects/${KEY}`, personalApi([todo, done, canceled]), 'personal-section-canceled')
+    expect(screen.getByTestId('personal-section-done').nextElementSibling).toBe(section())
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('personal-section-count-canceled')).toHaveTextContent(/^1$/)
+    expect(screen.queryByTestId('personal-task-row-3')).not.toBeInTheDocument()
+    await user.click(toggle())
+    expect(within(section()).getByTestId('personal-task-row-3')).toHaveTextContent('취소작업')
+  })
+
+  test('취소가 없으면 묶음이 없다', async () => {
+    await open(`/projects/${KEY}`, personalApi([todo, done]), 'personal-section-done')
+    expect(screen.queryByTestId('personal-section-canceled')).not.toBeInTheDocument()
+  })
+
+  test.each(['statusId=4', 'status=CANCELED'])('?%s 로 거르면 펼쳐진 채 보이고, 누르면 접힌다', async (query) => {
+    const { user } = await open(`/projects/${KEY}?${query}`, personalApi([todo, canceled]), 'personal-section-canceled')
+    await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'true'))
+    expect(screen.getByTestId('personal-task-row-3')).toBeInTheDocument()
+    expect(screen.queryByTestId('personal-empty-filter')).not.toBeInTheDocument()
+    await user.click(toggle())
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('personal-task-row-3')).not.toBeInTheDocument()
+  })
+
+  test('필터로 펼쳐진 것을 접고 필터를 지우면 접힌 채, 다시 켜면 펼쳐진다', async () => {
+    const { user } = await open(`/projects/${KEY}?status=CANCELED`, personalApi([todo, canceled]), 'personal-section-canceled')
+    await user.click(toggle())
+    await goSearch('')
+    await screen.findByTestId('personal-task-row-1')
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    await goSearch('?status=CANCELED')
+    await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'true'))
+  })
+
+  // 손으로 접지 않아도 필터를 지우면 기본(접힘)으로 돌아간다.
+  test('필터로 펼쳐진 채 필터를 지우면 접힌다', async () => {
+    await open(`/projects/${KEY}?status=CANCELED`, personalApi([todo, canceled]), 'personal-section-canceled')
+    await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'true'))
+    await goSearch('')
+    await screen.findByTestId('personal-task-row-1')
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test.each(['status', 'priority'])('group=%s 에서도 취소는 「취소」 묶음에만 있고 다른 묶음 건수에 들지 않는다', async (group) => {
+    const { user } = await open(`/projects/${KEY}?group=${group}`, personalApi([todo, canceled]), 'personal-section-canceled')
+    const key = group === 'status' ? 'status-1' : 'MID'
+    expect(screen.getByTestId(`personal-section-count-${key}`)).toHaveTextContent(/^1$/)
+    await user.click(toggle())
+    expect(within(section()).getByTestId('personal-task-row-3')).toBeInTheDocument()
+    expect(screen.getAllByTestId('personal-task-row-3')).toHaveLength(1)
+  })
+
+  test('취소 행의 되돌리기는 status=TODO 를 한 번 보내고 행이 위 섹션으로 옮겨 간다', async () => {
+    const api = personalApi([canceled])
+    const { user } = await open(`/projects/${KEY}`, api, 'personal-section-canceled')
+    await user.click(toggle())
+    await user.click(screen.getByTestId('personal-task-check-3'))
+    await waitFor(() =>
+      expect(within(screen.getByTestId('personal-section-noDue')).getByTestId('personal-task-row-3')).toBeInTheDocument(),
+    )
+    expect(api.patches).toEqual([{ number: 3, body: { status: 'TODO' } }])
+    expect(screen.queryByTestId('personal-section-canceled')).not.toBeInTheDocument()
+  })
+
+  test('취소만 있는 프로젝트는 빈 상태 대신 「취소」 묶음을 보인다', async () => {
+    await open(`/projects/${KEY}`, personalApi([canceled]), 'personal-section-canceled')
+    expect(screen.queryByTestId('personal-empty')).not.toBeInTheDocument()
+  })
+
+  test('다음 페이지가 남으면 「완료」 건수는 보이고 「취소」 건수는 숨긴다', async () => {
+    await open(`/projects/${KEY}`, personalApi([done, canceled], { nextCursor: 'c1' }), 'personal-section-canceled')
+    expect(screen.getByTestId('personal-section-count-done')).toHaveTextContent(/^1$/)
+    expect(screen.queryByTestId('personal-section-count-canceled')).not.toBeInTheDocument()
+  })
+})
+
+// WP-3383 — 개인 보드의 취소 컬럼은 상태 필터에 취소가 있을 때만 보이고, 낭독 건수도 보이는 범위를 센다.
+describe('보드의 취소 컬럼과 건수 안내(WP-3383)', () => {
+  const todo = createIssue({ id: 1, projectKey: KEY, number: 1, title: '할일카드', status: 'TODO', statusId: 1, priority: 'HIGH' })
+  const canceled = createIssue({ id: 4, projectKey: KEY, number: 4, title: '취소카드', status: 'CANCELED', statusId: 4, priority: 'HIGH' })
+
+  /** 건수 안내의 총계 요청(우선순위 group-counts)을 모으는 개인 화면 API — 총계는 4건으로 답한다. */
+  function countingApi() {
+    const api = personalApi([todo, canceled])
+    const counts: URLSearchParams[] = []
+    // 앞에 끼운다 — 뒤에 두면 단건 조회 `issues/:num` 핸들러가 group-counts 를 먼저 가로챈다.
+    api.handlers.unshift(
+      http.get(`${BASE}/issues/group-counts`, ({ request }) => {
+        const params = new URL(request.url).searchParams
+        if (params.get('groupBy') !== 'priority') return HttpResponse.json({ groupBy: params.get('groupBy'), groups: [] })
+        counts.push(params)
+        return HttpResponse.json({ groupBy: 'priority', groups: [{ key: 'HIGH', count: 4 }] })
+      }),
+    )
+    return { api, counts }
+  }
+  const region = () => screen.getByTestId('issue-result-status')
+  /** 「일어나지 않음」을 볼 때 잠깐 기다린다 — 요청·채우기 타이머가 돌 시간을 준다. */
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 100)))
+
+  test.each(['statusId=4', 'status=CANCELED'])('보드를 ?%s 로 거르면 취소 컬럼에 취소 카드가 보인다', async (query) => {
+    await open(`/projects/${KEY}?view=board&${query}`, personalApi([todo, canceled]), 'issue-card-4')
+    expect(within(screen.getByTestId('board-col-4')).getByTestId('issue-card-4')).toBeInTheDocument()
+  })
+
+  test('「할 일」과 「취소」를 함께 고르면 두 컬럼에 각각 카드가 보인다', async () => {
+    await open(`/projects/${KEY}?view=board&statusId=1,4`, personalApi([todo, canceled]), 'issue-card-4')
+    await waitFor(() => expect(within(screen.getByTestId('board-col-1')).getByTestId('issue-card-1')).toBeInTheDocument())
+    expect(within(screen.getByTestId('board-col-4')).getByTestId('issue-card-4')).toBeInTheDocument()
+  })
+
+  test('우선순위 스윔레인도 취소 필터면 취소 열이 생긴다', async () => {
+    await open(`/projects/${KEY}?view=board&group=priority&status=CANCELED`, personalApi([todo, canceled]), 'issue-card-4')
+    expect(within(screen.getByTestId('board-lane-HIGH-col-4')).getByTestId('issue-card-4')).toBeInTheDocument()
+  })
+
+  test('필터를 지우면 취소 컬럼이 사라진다', async () => {
+    await open(`/projects/${KEY}?view=board&statusId=4`, personalApi([todo, canceled]), 'issue-card-4')
+    await goSearch('?view=board')
+    await screen.findByTestId('issue-card-1')
+    expect(screen.queryByTestId('board-col-4')).not.toBeInTheDocument()
+  })
+
+  test('체크리스트에서 조건을 바꾸면 취소를 빼지 않고 센다', async () => {
+    const { api, counts } = countingApi()
+    await open(`/projects/${KEY}`, api, 'personal-task-row-1')
+    await goSearch('?priority=HIGH')
+    await waitFor(() => expect(region()).toHaveTextContent('이슈 4건'))
+    expect(counts.at(-1)!.get('status')).toBeNull()
+  })
+
+  test('보드에서 조건을 바꾸면 취소를 빼고 센다', async () => {
+    const { api, counts } = countingApi()
+    await open(`/projects/${KEY}?view=board`, api, 'issue-card-1')
+    await goSearch('?view=board&priority=HIGH')
+    await waitFor(() => expect(region()).toHaveTextContent('이슈 4건'))
+    expect(counts.at(-1)!.get('status')).toBe('TODO,IN_PROGRESS,DONE')
+  })
+
+  test.each([
+    ['status=CANCELED', 'status', 'CANCELED'],
+    ['statusId=4', 'statusId', '4'],
+  ])('보드에서 ?%s 를 켜면 0건이 아니라 받은 건수를 알린다', async (query, param, value) => {
+    const { api, counts } = countingApi()
+    await open(`/projects/${KEY}?view=board`, api, 'issue-card-1')
+    await goSearch(`?view=board&${query}`)
+    await waitFor(() => expect(region()).toHaveTextContent('이슈 4건'))
+    expect(counts.at(-1)!.get(param)).toBe(value)
+    if (param === 'statusId') expect(counts.at(-1)!.get('status')).toBeNull()
+  })
+
+  test('취소가 걸린 보드 주소로 바로 들어오면 건수를 읽지도 요청하지도 않는다', async () => {
+    const { api, counts } = countingApi()
+    await open(`/projects/${KEY}?view=board&statusId=4`, api, 'issue-card-4')
+    await settle()
+    expect(region().textContent).toBe('')
+    expect(counts).toHaveLength(0)
+  })
+
+  test('체크리스트와 보드만 오가면 건수를 읽지도 요청하지도 않는다', async () => {
+    const { api, counts } = countingApi()
+    const { user } = await open(`/projects/${KEY}`, api, 'personal-task-row-1')
+    await user.click(screen.getByRole('button', { name: '보드' }))
+    await screen.findByTestId('issue-card-1')
+    await settle()
+    expect(region().textContent).toBe('')
+    await user.click(screen.getByRole('button', { name: '체크리스트' }))
+    await screen.findByTestId('personal-task-row-1')
+    await settle()
+    expect(region().textContent).toBe('')
+    expect(counts).toHaveLength(0)
   })
 })
 

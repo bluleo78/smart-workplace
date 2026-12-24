@@ -12,6 +12,7 @@ import {
   type IssueSortKey,
   type IssueView,
 } from '../types/issue';
+import type { ProjectStatus } from '../types/projectStatus';
 import { BOARD_TAB_PARAM } from './boardTabs';
 import { parseClosedIn } from './closedRange';
 import { parseValidDateKey } from './formatters';
@@ -131,6 +132,20 @@ export function filterOnlyKey(f: IssueFilters): string {
  */
 export function hasFilterConditions(f: IssueFilters): boolean {
   return filterOnlyKey({ ...f, showAllClosed: false }) !== '';
+}
+
+/**
+ * 상태 필터에 취소가 걸렸는지 — 범주 필터의 CANCELED 이거나, 고른 상태 id 중 취소 범주 상태가 있으면 true.
+ * 취소를 골라 찾는 중이면 개인 화면은 「취소」 묶음·컬럼을, 타임라인은 취소 이슈를 보인다(WP-3383).
+ */
+export function filterIncludesCanceled(
+  filters: Pick<IssueFilters, 'statuses' | 'statusIds'>,
+  statuses: readonly ProjectStatus[],
+): boolean {
+  return (
+    filters.statuses.includes('CANCELED') ||
+    statuses.some((s) => s.category === 'CANCELED' && filters.statusIds.includes(s.id))
+  );
 }
 
 /**

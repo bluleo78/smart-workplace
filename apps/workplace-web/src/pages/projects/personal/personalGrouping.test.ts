@@ -1,11 +1,16 @@
 // groupChecklist(WP-412) — 개인 체크리스트 섹션 그룹화 규칙 단위 테스트.
-// 개인 프로젝트 E2E 가 화면으로 확인하던 규칙(마감 버킷·완료 접힘·취소 숨김·상태 섹션)을 여기로 옮겼다.
+// 개인 프로젝트 E2E 가 화면으로 확인하던 규칙(마감 버킷·완료 접힘·취소 분리·상태 섹션)을 여기로 옮겼다.
 import { describe, expect, it } from 'vitest';
 
 import type { IssueResponse } from '@/types/issue';
 import type { ProjectStatus } from '@/types/projectStatus';
 
-import { checklistOrderParams, dueBucketBounds, groupChecklist, sortByPriorityThenDue } from './personalGrouping';
+import {
+  checklistOrderParams,
+  dueBucketBounds,
+  groupChecklist,
+  sortByPriorityThenDue,
+} from './personalGrouping';
 
 function issue(over: Partial<IssueResponse>): IssueResponse {
   return {
@@ -67,11 +72,12 @@ describe('groupChecklist — 마감 기준(그룹 없음)', () => {
     expect(titlesBySection(r).noDue).toEqual(['기한없음']);
   });
 
-  it('완료는 접힘 목록(collapsedDone)으로 분리하고, 취소는 어디에도 없다', () => {
+  it('완료는 collapsedDone, 취소는 collapsedCanceled 로 분리하고 섹션에는 없다', () => {
     const r = groupChecklist(items, null, NOW);
     expect(r.collapsedDone.map((i) => i.title)).toEqual(['완료작업']);
-    const all = [...r.sections.flatMap((s) => s.items), ...r.collapsedDone].map((i) => i.title);
-    expect(all).not.toContain('취소작업');
+    expect(r.collapsedCanceled.map((i) => i.title)).toEqual(['취소작업']);
+    const rest = [...r.sections.flatMap((s) => s.items), ...r.collapsedDone].map((i) => i.title);
+    expect(rest).not.toContain('취소작업');
   });
 
   it('섹션 안은 우선순위(매우 높음→매우 낮음) 후 마감일 오름차순이다', () => {
@@ -105,7 +111,22 @@ describe('groupChecklist — 프로젝트 상태 묶음(WP-2971)', () => {
     issue({ id: 4, title: '취소D', status: 'CANCELED', statusId: 4 }),
   ];
 
-  it('새 상태는 같은 범주여도 자기 묶음이고, 취소 범주 상태는 묶음이 없다', () => {
+  it('취소 범주 상태가 둘이어도 collapsedCanceled 한 목록에 우선순위 순으로 모인다', () => {
+    const two: ProjectStatus[] = [...statuses, { id: 6, name: '폐기', category: 'CANCELED', position: 5 }];
+    const r = groupChecklist(
+      [
+        issue({ id: 11, title: '낮은취소', status: 'CANCELED', statusId: 4, priority: 'LOW' }),
+        issue({ id: 12, title: '높은폐기', status: 'CANCELED', statusId: 6, priority: 'HIGH' }),
+      ],
+      'status',
+      NOW,
+      two,
+    );
+    expect(r.sections).toEqual([]);
+    expect(r.collapsedCanceled.map((i) => i.title)).toEqual(['높은폐기', '낮은취소']);
+  });
+
+  it('새 상태는 같은 범주여도 자기 묶음이고, 취소 범주 상태는 섹션이 없다', () => {
     const r = groupChecklist(items, 'status', NOW, statuses);
     expect(r.sections.map((s) => [s.key, s.label])).toEqual([
       ['status-1', '할 일'],
@@ -113,6 +134,7 @@ describe('groupChecklist — 프로젝트 상태 묶음(WP-2971)', () => {
       ['status-5', '검토 대기'],
     ]);
     expect(titlesBySection(r)['status-5']).toEqual(['검토C']);
+    expect(r.collapsedCanceled.map((i) => i.title)).toEqual(['취소D']);
   });
 
   it('이름이 바뀌면 묶음 이름도 바뀐다', () => {
@@ -121,6 +143,7 @@ describe('groupChecklist — 프로젝트 상태 묶음(WP-2971)', () => {
   });
 
   it('상태 목록이 없으면 범주 묶음으로 대신한다', () => {
+    expect(groupChecklist(items, 'status', NOW, []).collapsedCanceled.map((i) => i.title)).toEqual(['취소D']);
     expect(groupChecklist(items, 'status', NOW, undefined).sections.map((s) => s.key)).toEqual(['TODO', 'IN_PROGRESS']);
     expect(groupChecklist(items, 'status', NOW, []).sections.map((s) => s.key)).toEqual(['TODO', 'IN_PROGRESS']);
   });
@@ -146,16 +169,18 @@ describe('groupChecklist — 상태·우선순위', () => {
     issue({ title: '취소D', status: 'CANCELED', priority: 'HIGH' }),
   ];
 
-  it('상태 그룹은 TODO/IN_PROGRESS/DONE 평탄 섹션 — 완료도 접지 않고, 취소는 섹션이 없다', () => {
+  it('상태 그룹은 TODO/IN_PROGRESS/DONE 평탄 섹션 — 완료도 접지 않고, 취소는 collapsedCanceled 에만 있다', () => {
     const r = groupChecklist(items, 'status', NOW);
     expect(titlesBySection(r)).toEqual({ TODO: ['할일A'], IN_PROGRESS: ['진행B'], DONE: ['완료C'] });
     expect(r.collapsedDone).toEqual([]);
+    expect(r.collapsedCanceled.map((i) => i.title)).toEqual(['취소D']);
   });
 
   it('우선순위 그룹은 높음/보통/낮음 섹션 — 취소는 빠지고 빈 섹션은 생략한다', () => {
     const r = groupChecklist(items, 'priority', NOW);
     expect(r.sections.map((s) => s.label)).toEqual(['높음', '낮음']);
     expect(titlesBySection(r).HIGH).toHaveLength(2);
+    expect(r.collapsedCanceled.map((i) => i.title)).toEqual(['취소D']);
   });
 
   it('우선순위 그룹은 5단계를 매우 높음→매우 낮음 순서로 둔다(WP-886)', () => {

@@ -19,7 +19,7 @@ import { useMilestones } from '../../../hooks/queries/useMilestones';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { useVersions } from '../../../hooks/queries/useVersions';
 import { useCanManageProjectOf } from '../../../hooks/useCanManageProject';
-import { parseFilters } from '../../../lib/issueFilters';
+import { filterIncludesCanceled, parseFilters } from '../../../lib/issueFilters';
 import { canEditIssuesIn } from '../../../lib/projectPermissions';
 import type { IssueFilters } from '../../../types/issue';
 import type { MilestoneResponse } from '../../../types/milestone';
@@ -267,9 +267,7 @@ function TimelineViewScope({
   children: (view: TimelineViewOptions) => ReactNode;
 }) {
   const projectStatuses = useProjectStatusList(projectKey);
-  const includeCanceled =
-    filters.statuses.includes('CANCELED') ||
-    projectStatuses.some((s) => s.category === 'CANCELED' && filters.statusIds.includes(s.id));
+  const includeCanceled = filterIncludesCanceled(filters, projectStatuses);
   const view = useMemo<TimelineViewOptions>(() => ({ includeCanceled, period, cycleScope }), [includeCanceled, period, cycleScope]);
   return children(view);
 }
