@@ -16,6 +16,36 @@ function isOwnEntry(historyKey: string): boolean {
   return readOpenMark(currentHistoryState(), historyKey) === currentHistoryIdx()
 }
 
+// 언마운트된 시트의 걷기 기다림(취소 함수) — 훅이 사라진 뒤에도 살아야 해 모듈에 둔다.
+const pendingWithdrawals = new Map<string, () => void>()
+const withdrawalId = (historyKey: string, openIdx: number | null) => `${historyKey}:${openIdx}`
+
+/** openIdx 항목을 걷으려던 기다림이 있으면 그만둔다. */
+function cancelWithdrawal(historyKey: string, openIdx: number | null): void {
+  pendingWithdrawals.get(withdrawalId(historyKey, openIdx))?.()
+}
+
+/**
+ * 이 시트의 항목(openIdx)으로 돌아올 때마다 goBack 으로 걷는다. 위의 창이 뒤로 가기를 막고 항목을 다시 넣을 수 있어,
+ * 그 아래로 지나치거나 항목이 바뀔 때까지 계속 듣는다.
+ */
+function withdrawWhenBack(historyKey: string, openIdx: number, goBack: () => void): void {
+  cancelWithdrawal(historyKey, openIdx)
+  const id = withdrawalId(historyKey, openIdx)
+  const stop = () => {
+    window.removeEventListener('popstate', onPop)
+    pendingWithdrawals.delete(id)
+  }
+  const onPop = () => {
+    const idx = currentHistoryIdx()
+    if (idx != null && idx > openIdx) return
+    if (idx === openIdx && isOwnEntry(historyKey)) goBack()
+    else stop()
+  }
+  window.addEventListener('popstate', onPop)
+  pendingWithdrawals.set(id, stop)
+}
+
 interface Options {
   /** state 모드 표식 키(시트마다 고유). */
   historyKey: string
@@ -40,8 +70,11 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
   })
 
   // 열리는 순간 표식이 없으면 push. live 확인은 StrictMode 이중 실행 중복 push 방지.
+  // 표식이 이미 있으면 이어받은 것이라, 그 항목을 걷으려던 기다림을 취소한다(남겨 두면 새 시트를 닫는다).
   useEffect(() => {
-    if (open && !hasLiveStateMark(historyKey)) latest.current.pushMark('1')
+    if (!open) return
+    if (!hasLiveStateMark(historyKey)) latest.current.pushMark('1')
+    else cancelWithdrawal(historyKey, readOpenMark(currentHistoryState(), historyKey))
   }, [open, historyKey])
 
   // 시트가 (back 이 아닌 경로로) 닫혔는데 현재 항목에 표식이 남아 있으면 되돌린다. back 으로 닫힌 경우는 이미 표식이 없다.
@@ -62,9 +95,10 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
   }, [open, historyKey, popMark])
 
   // 열린 채로 언마운트되면(SendToChatMobileFrame 처럼 열 때만 마운트하는 호출부는 닫기 = 언마운트), 또는 닫고 걷기를 미룬 채
-  // 언마운트되면 남은 표식을 되돌린다. 그려진 위치가 낡았으면(라우터가 브라우저를 못 따라옴) popMark 가 듣지 않고 다시 시도할
-  // 이펙트도 없으므로, 지금 항목이 이 시트가 쌓은 것일 때 라우터로 한 칸 뒤로 간다(WP-3340). 화면을 옮기며 언마운트될 때도
-  // 낡은 것으로 보이는데, 새 항목은 표식이 없거나 idx 가 달라 걸러진다(표식을 남긴 채 다른 화면으로 replace 하지 않는다는 전제).
+  // 언마운트되면 남은 표식을 되돌린다. 지금 항목이 이 시트가 쌓은 것이면 바로 걷는다 — 그려진 위치가 낡았으면(라우터가 브라우저를
+  // 못 따라옴) popMark 가 듣지 않아 라우터로 한 칸 뒤로 간다(WP-3340). 위에 겹친 창의 항목이면 그 창까지 닫지 않도록, 겹친 것이
+  // 닫혀 이 시트의 항목으로 돌아올 때 걷는다(WP-3388). 화면을 옮기며 언마운트될 때 새 항목은 표식이 없어 걸러진다
+  // (표식을 남긴 채 다른 화면으로 replace 하지 않는다는 전제).
   // StrictMode 이중 실행(언마운트→즉시 재마운트)은 마이크로태스크에서 재마운트 여부를 보고 거른다.
   const mounted = useRef(false)
   useEffect(() => {
@@ -74,12 +108,15 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
       const wasOpenOnUnmount = latest.current.open
       void Promise.resolve().then(() => {
         if (mounted.current || !hasLiveStateMark(historyKey)) return
+        if (!wasOpenOnUnmount && !withdrawing.current) return
         const { popMark, navigate, locationKey } = latest.current
-        if (liveHistoryKey() === locationKey) {
-          if (wasOpenOnUnmount) popMark()
-        } else if ((wasOpenOnUnmount || withdrawing.current) && isOwnEntry(historyKey)) {
-          void navigate(-1)
+        if (isOwnEntry(historyKey)) {
+          if (liveHistoryKey() === locationKey) popMark()
+          else void navigate(-1)
+          return
         }
+        const openIdx = readOpenMark(currentHistoryState(), historyKey)
+        if (openIdx != null) withdrawWhenBack(historyKey, openIdx, () => void navigate(-1))
       })
     }
   }, [historyKey])

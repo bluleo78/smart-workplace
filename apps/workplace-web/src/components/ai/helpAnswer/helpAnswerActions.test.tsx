@@ -2,14 +2,17 @@
 // 휴대폰은 AI 전체 화면 시트를 걷어(히스토리 항목이 사라진 뒤) 동작하고, 데스크톱 옆 패널은 AI 를 그대로 둔다.
 // 실제 스크롤·강조 색은 브라우저가 필요해 라이브 캡처로 본다(이 계획에 E2E 없음).
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { useEffect, useRef } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Suspense, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AIAssistantProvider, useAssistant } from '@/components/ai/AIAssistantContext'
 import { AiDialogTargetsProvider, useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets'
 import { AiScreenContextProvider } from '@/components/ai/screen-context/AiScreenContextProvider'
 import { useHelpIndex } from '@/components/help/helpBundle'
 import { HelpPanelProvider, useHelpPanel } from '@/components/help/HelpPanelContext'
+import { goBack, settleHistory } from '@/test/history'
+import { clearLocationHold, Gate, holdLocation } from '@/test/holdLocation'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -90,7 +93,15 @@ function ui(screenProps?: { dialogOpen?: boolean; register?: boolean }) {
   )
 }
 
+/** 다른 화면으로 옮기는 단추. */
+function Leave() {
+  const navigate = useNavigate()
+  return <button onClick={() => navigate('/other')}>다른 화면</button>
+}
+
 describe('AI 답 표식 동작', () => {
+  afterEach(() => clearLocationHold())
+
   it('출처를 누르면 도움말 패널이 그 절로 열린다(AI 는 닫지 않음, 데스크톱)', async () => {
     renderScreen(ui(), { path: '/', handlers: helpBundleHandlers() })
     fireEvent.click(screen.getByRole('button', { name: 'AI 열기' }))
@@ -226,6 +237,34 @@ describe('AI 답 표식 동작', () => {
     })
     await waitFor(() => expect(scrolled).toContain(screen.getByRole('button', { name: '계정 추가' })))
     expect(screen.getByTestId('ai-mode')).toHaveTextContent('closed')
+  })
+
+  it('휴대폰: 위치가 따라오기 전에 뒤로 가도 창을 한 번 연다', async () => {
+    env.mobile = true
+    const { user, location } = renderScreen(
+      <Suspense fallback={null}>
+        {ui()}
+        <Leave />
+        <Gate />
+      </Suspense>,
+      { path: '/', handlers: helpBundleHandlers() },
+    )
+    await waitFor(() => expect(actions).toBeDefined())
+    const release = holdLocation()
+    // 붙든 동안의 동작은 async act 로 — 동기 act 안에서 멈춘 transition 이 있으면 뒤 렌더가 act 큐에 갇힌다.
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'AI 열기' })))
+    await waitFor(() => expect(screen.getByTestId('ai-mode')).toHaveTextContent('fullscreen'))
+    await act(async () => void actions.openDialog('agents.accounts.add'))
+    await act(settleHistory)
+    expect(openDialogFn).not.toHaveBeenCalled()
+
+    await act(goBack)
+    await waitFor(() => expect(openDialogFn).toHaveBeenCalledTimes(1))
+
+    await release()
+    await user.click(screen.getByRole('button', { name: '다른 화면' }))
+    await waitFor(() => expect(location()).toBe('/other'))
+    expect(openDialogFn).toHaveBeenCalledTimes(1)
   })
 })
 

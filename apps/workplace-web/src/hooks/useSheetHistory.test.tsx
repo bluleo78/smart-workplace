@@ -21,12 +21,12 @@ const sheet = {} as SheetHandle
 // 시트 위에 겹쳐 여는 다른 오버레이(도움말 위의 AI 처럼).
 const overlay = {} as SheetHandle
 
-function Sheet({ historyKey, handle }: { historyKey: string; handle: SheetHandle }) {
+function Sheet({ historyKey, handle, hasContent = false }: { historyKey: string; handle: SheetHandle; hasContent?: boolean }) {
   const [open, set] = useState(false)
   useLayoutEffect(() => {
     Object.assign(handle, { setOpen: set, isOpen: open })
   }, [handle, open])
-  useSheetHistory({ historyKey, open, hasContent: false, onClose: () => set(false), onBlockedBack: () => {} })
+  useSheetHistory({ historyKey, open, hasContent, onClose: () => set(false), onBlockedBack: () => {} })
   return null
 }
 
@@ -296,6 +296,117 @@ test('겹쳐 연 오버레이의 위치가 따라오기 전에 언마운트되�
   expect(go).not.toHaveBeenCalled()
   expect(overlay.isOpen).toBe(true)
   expect(currentHistoryIdx()).toBe(startIdx + 2)
+
+  await act(async () => overlay.setOpen(false))
+  await act(settleHistory)
+  await act(settleHistory)
+  expect(currentHistoryIdx()).toBe(startIdx)
+})
+
+/** 열 때만 마운트하는 시트 위에 다른 오버레이를 겹쳐 열고 위치까지 따라온 상태. */
+async function mountUnderOverlay(hasContent = false) {
+  renderMountable(<OpenSheet />, false, <Sheet historyKey="overlay" handle={overlay} hasContent={hasContent} />)
+  const startIdx = currentHistoryIdx()!
+  await act(async () => host.show(true))
+  await act(settleHistory)
+  await act(async () => overlay.setOpen(true))
+  await act(settleHistory)
+  expect(currentHistoryIdx()).toBe(startIdx + 2)
+  return { startIdx, go: vi.spyOn(window.history, 'go') }
+}
+
+test('겹친 오버레이 아래에서 언마운트되면 오버레이를 두고, 오버레이가 닫히면 남은 항목을 걷는다', async () => {
+  const { startIdx, go } = await mountUnderOverlay()
+  await act(async () => host.show(false))
+  await act(settleHistory)
+  expect(go).not.toHaveBeenCalled()
+  expect(overlay.isOpen).toBe(true)
+  expect(currentHistoryIdx()).toBe(startIdx + 2)
+
+  await act(async () => overlay.setOpen(false))
+  await act(settleHistory)
+  await act(settleHistory)
+  expect(hasLiveStateMark(KEY)).toBe(false)
+  expect(currentHistoryIdx()).toBe(startIdx)
+})
+
+test('겹친 오버레이가 뒤로 가기를 막아도 오버레이는 남고, 닫으면 연 자리로 돌아온다', async () => {
+  const { startIdx } = await mountUnderOverlay(true)
+  await act(async () => host.show(false))
+  await act(settleHistory)
+
+  await goBack()
+  await act(settleHistory)
+  expect(overlay.isOpen).toBe(true)
+  expect(hasLiveStateMark('overlay')).toBe(true)
+
+  await act(async () => overlay.setOpen(false))
+  await act(settleHistory)
+  await act(settleHistory)
+  expect(hasLiveStateMark(KEY)).toBe(false)
+  expect(currentHistoryIdx()).toBe(startIdx)
+})
+
+test('시트와 겹친 오버레이가 함께 사라져도 연 자리보다 더 뒤로 가지 않는다', async () => {
+  const { startIdx } = await mountUnderOverlay()
+  await act(async () => {
+    host.show(false)
+    overlay.setOpen(false)
+  })
+  await act(settleHistory)
+  await act(settleHistory)
+  expect(hasLiveStateMark(KEY)).toBe(false)
+  expect(currentHistoryIdx()).toBe(startIdx)
+})
+
+test('겹친 오버레이 위에서 시트가 다시 열리면 뒤로 가도 새 시트를 닫지 않는다', async () => {
+  const { startIdx, go } = await mountUnderOverlay()
+  await act(async () => host.show(false))
+  await act(settleHistory)
+  await act(async () => host.show(true))
+  await goBack()
+  await act(settleHistory)
+  expect(overlay.isOpen).toBe(false)
+  expect(go).not.toHaveBeenCalled()
+  expect(hasLiveStateMark(KEY)).toBe(true)
+  expect(currentHistoryIdx()).toBe(startIdx + 1)
+})
+
+test('남은 항목을 지나 뒤로 갔다가 앞으로 와도 저절로 뒤로 가지 않는다', async () => {
+  const { startIdx, go } = await mountUnderOverlay()
+  await act(async () => host.show(false))
+  await act(settleHistory)
+  act(() => window.history.go(-2))
+  await act(settleHistory)
+  expect(currentHistoryIdx()).toBe(startIdx)
+  go.mockClear()
+  act(() => window.history.forward())
+  await act(settleHistory)
+  expect(go).not.toHaveBeenCalled()
+  expect(currentHistoryIdx()).toBe(startIdx + 1)
+})
+
+test('겹친 오버레이 때문에 걷기를 미룬 채 언마운트돼도 오버레이가 닫히면 걷는다', async () => {
+  renderSheet(<Sheet historyKey="overlay" handle={overlay} />)
+  const startIdx = currentHistoryIdx()!
+  await act(async () => sheet.setOpen(true))
+  await act(settleHistory)
+
+  const release = holdLocation()
+  await act(async () => overlay.setOpen(true))
+  await act(async () => sheet.setOpen(false))
+  await act(async () => host.show(false))
+  await release()
+
+  expect(overlay.isOpen).toBe(true)
+  expect(currentHistoryIdx()).toBe(startIdx + 2)
+
+  await act(async () => overlay.setOpen(false))
+  await act(settleHistory)
+  await act(settleHistory)
+
+  expect(hasLiveStateMark(KEY)).toBe(false)
+  expect(currentHistoryIdx()).toBe(startIdx)
 })
 
 test('언마운트 전에 사용자가 뒤로 갔으면 더 뒤로 가지 않는다', async () => {
