@@ -50,6 +50,9 @@ public class SmtpMailTransport implements MailTransport {
 
   private final MailAccountCredentials credentials;
 
+  /** 내부망 차단(WP-3495) — 접속 순간의 주소를 검사하게 한다. */
+  private final MailHostGuard hostGuard;
+
   /**
    * 연결·읽기 타임아웃(ms) — 행 방지. 설정 {@code workplace.mail.io-timeout-ms}, 기본 10초(운영). test 프로필은 2분으로 올려
    * 테스트 JVM 이 잠시 멈춰도 메일 테스트가 시간 제한으로 깨지지 않게 한다(WP-1641).
@@ -312,6 +315,8 @@ public class SmtpMailTransport implements MailTransport {
       props.put("mail.smtp.starttls.enable", "true");
       props.put("mail.smtp.starttls.required", "true");
     }
+    // 접속 순간의 주소 검사(WP-3495) — writetimeout 의 래퍼 소켓도 connect 를 이 factory 의 소켓에 넘긴다.
+    hostGuard.protect(props, "smtp", account.smtpHost());
     return Session.getInstance(props);
   }
 }

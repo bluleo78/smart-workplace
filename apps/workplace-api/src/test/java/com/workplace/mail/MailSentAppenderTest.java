@@ -13,7 +13,9 @@ import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.dto.MailSecurity;
 import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.mail.repository.EmailFolderRepository;
+import com.workplace.mail.service.ImapConnector;
 import com.workplace.mail.service.MailAccountCredentials;
+import com.workplace.mail.service.MailHostGuard;
 import com.workplace.mail.service.MailSentAppender;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
@@ -21,6 +23,7 @@ import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +60,9 @@ class MailSentAppenderTest {
     appender =
         new MailSentAppender(
             new MailAccountCredentials(accountRepo, folderRepo, encryption),
-            MailTestPorts.IO_TIMEOUT_MS);
+            // 테스트 서버가 루프백이라 허용 목록에 넣은 guard(WP-3495).
+            new ImapConnector(
+                new MailHostGuard(List.of("127.0.0.1")), MailTestPorts.IO_TIMEOUT_MS));
     // 비밀번호 스텁: findEncryptedPassword(1L, 1L) → "encrypted_pw" → decrypt → "pw"
     when(accountRepo.findEncryptedPassword(anyLong(), anyLong()))
         .thenReturn(Optional.of("encrypted_pw"));

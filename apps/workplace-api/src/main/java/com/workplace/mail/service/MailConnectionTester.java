@@ -17,8 +17,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * IMAP/SMTP 에 실제 접속해 호스트·포트·보안·자격증명을 검증한다. 메일 페치/발송은 하지 않고 connect/close 만 수행한다. 행(hang) 방지를 위해
- * 연결·읽기 타임아웃을 설정값(기본 10초)으로 제한한다. 접속 전에 {@link MailHostGuard} 로 내부망 호스트를 거른다(WP-740). 단위 테스트는 허용
- * 목록을 준 MailHostGuard 와 함께 직접 new 로 생성한다.
+ * 연결·읽기 타임아웃을 설정값(기본 10초)으로 제한한다. 접속 전에 {@link MailHostGuard} 로 내부망 호스트를 거르고(WP-740), 접속 순간에도 검사한다
+ * — 그 사이 이름이 내부 주소로 바뀌어도 접속하지 않는다(WP-3495). 단위 테스트는 허용 목록을 준 MailHostGuard 와 함께 직접 new 로 생성한다.
  */
 @Component
 @RequiredArgsConstructor
@@ -69,6 +69,7 @@ public class MailConnectionTester {
       props.put("mail.imap.starttls.enable", "true");
       props.put("mail.imap.starttls.required", "true");
     }
+    hostGuard.protect(props, protocol, host);
     Session session = Session.getInstance(props);
     Store store = null;
     try {
@@ -106,6 +107,7 @@ public class MailConnectionTester {
       props.put("mail.smtp.starttls.enable", "true");
       props.put("mail.smtp.starttls.required", "true");
     }
+    hostGuard.protect(props, "smtp", host);
     Session session = Session.getInstance(props);
     Transport transport = null;
     try {
@@ -130,6 +132,10 @@ public class MailConnectionTester {
   /** 예외 원인을 사용자 친화 메시지로 분류. */
   private String classify(MessagingException e) {
     Throwable cause = e.getCause();
+    // 접속 순간에 막힌 것(WP-3495) — 접속 전 검사와 같은 문구를 보인다.
+    if (cause instanceof GuardedMailSocketFactory.BlockedMailHostException) {
+      return MailHostGuard.INTERNAL_MESSAGE;
+    }
     if (cause instanceof UnknownHostException) {
       return "호스트를 찾을 수 없습니다 — 주소를 확인하세요";
     }
