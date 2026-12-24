@@ -21,6 +21,7 @@ import com.workplace.support.TestFixtures;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -189,6 +190,42 @@ class IssueChecklistOrderTest extends IntegrationTestBase {
     // 취소가 아닌 행(완료 포함)은 우선순위 순, 취소는 맨 뒤에서 다시 우선순위 순.
     assertThat(ids(page(mode("priority"), 100, null)))
         .containsExactly(high, doneMid, low, canceledHigh, canceledLow);
+  }
+
+  /** WP-3436 — 「매우 높음」이 「낮음」과 같은 순위로 밀리면 다음 페이지에서 와 이미 본 자리 위로 끼어든다. */
+  @Test
+  void priorityModeOrdersAllFiveLevels() {
+    long lowest = seed("lowest", "LOWEST", null, null);
+    long low = seed("low", "LOW", null, null);
+    long mid = seed("mid", "MID", null, null);
+    long high = seed("high", "HIGH", null, null);
+    // 마감이 있어 같은 단계였다면 맨 뒤로 갈 행 — 우선순위가 마감보다 먼저임을 함께 본다.
+    long highest = seed("highest", "HIGHEST", date(11, 1), null);
+
+    assertThat(ids(page(mode("priority"), 100, null)))
+        .containsExactly(highest, high, mid, low, lowest);
+    assertThat(pageThrough(mode("priority"), 1)).containsExactly(highest, high, mid, low, lowest);
+  }
+
+  /** WP-3436 — 마감·상태 모드도 묶음(열린·완료·취소) 안에서 같은 5단계 순서다. */
+  @Test
+  void dueAndStatusModesOrderAllFiveLevelsWithinSection() {
+    // 기대 순서: 할 일 5단계 → 완료 5단계 → 취소 5단계. 시드는 단계의 역순으로 넣어 id 순서에 기대지 않는다.
+    List<Long> expected = new ArrayList<>();
+    for (String status : Arrays.asList(null, "DONE", "CANCELED")) {
+      List<Long> section = new ArrayList<>();
+      for (String priority : List.of("LOWEST", "LOW", "MID", "HIGH", "HIGHEST")) {
+        section.add(0, seed(status + "-" + priority, priority, null, status));
+      }
+      expected.addAll(section);
+    }
+
+    for (Map<String, String> base : List.of(due(), mode("status"))) {
+      assertThat(ids(page(base, 100, null)))
+          .as(base.toString())
+          .containsExactlyElementsOf(expected);
+      assertThat(pageThrough(base, 1)).as(base.toString()).containsExactlyElementsOf(expected);
+    }
   }
 
   @Test

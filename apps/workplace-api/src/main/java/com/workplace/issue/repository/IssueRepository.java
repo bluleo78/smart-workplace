@@ -33,6 +33,7 @@ import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.ChecklistCursor;
 import com.workplace.issue.dto.ChecklistOrder;
 import com.workplace.issue.dto.IssueDueWindow;
+import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueReporterOption;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchQuery;
@@ -1168,7 +1169,7 @@ public class IssueRepository {
    * 체크리스트 정렬 행 — 다음 커서를 만들 수 있게 정렬 키(섹션 k1, 우선순위 순위, 마감)를 함께 싣는다.
    *
    * @param k1 섹션 순위(모드별 — {@link #searchChecklist} 참고)
-   * @param prio 우선순위 순위(HIGH 0, MID 1, 그 밖 2)
+   * @param prio 우선순위 순위({@link IssuePriorities#ORDER} 순서 — HIGHEST 0 … LOWEST 4)
    * @param due 마감(없으면 {@link #CHECKLIST_NO_DUE})
    */
   public record ChecklistRow(IssueRow row, int k1, int prio, LocalDate due) {
@@ -1199,18 +1200,16 @@ public class IssueRepository {
    */
   public List<ChecklistRow> searchChecklist(
       Long projectId, IssueSearchQuery query, ChecklistOrder order, ChecklistCursor cursor) {
-    // 우선순위 enum 문자열은 알파벳순이 화면 순서(HIGH→MID→LOW)와 달라 CASE 로 순위를 매긴다.
-    Field<Integer> prioCase =
-        DSL.when(ISSUE.PRIORITY.eq("HIGH"), DSL.inline(0))
-            .when(ISSUE.PRIORITY.eq("MID"), DSL.inline(1))
-            .otherwise(DSL.inline(2));
+    // 화면(sortByPriorityThenDue)과 같은 5단계 순위여야 한다 — 어긋나면 다음 페이지를 이어 붙일 때 이미 본 자리 위로
+    // 끼어든다(WP-3436).
+    Field<Integer> prioRank = ProjectStatusRepository.rank(ISSUE.PRIORITY, IssuePriorities.ORDER);
     Field<LocalDate> dueKey = DSL.coalesce(ISSUE.DUE_DATE, DSL.inline(CHECKLIST_NO_DUE));
 
     Table<?> t =
         dsl.select(
                 ISSUE.ID.as("ck_id"),
                 checklistSection(order).as("ck_k1"),
-                prioCase.as("ck_prio"),
+                prioRank.as("ck_prio"),
                 dueKey.as("ck_due"))
             .from(ISSUE)
             .where(projectFilterCondition(projectId, query))
