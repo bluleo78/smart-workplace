@@ -48,12 +48,14 @@ export function ApprovalComposePage() {
   const { search } = useLocation()
   const form = id === undefined ? composeFormId(search) : null
   const [session, setSession] = useState<Session>(() => newSession(0, id, form))
+  /** 새 기안 주소의 양식이 이것이면 같은 폼이 남는가 — 나가기 확인도 이 규칙으로 묻는다(ComposeForm). */
+  const keepsForm = (next: number | null) => next != null && session.forms.includes(next)
   // 새 기안이 저장돼 그 문서의 고치기 주소가 된 것과, 새 기안 안에서 이 폼이 쓰던 양식으로 바뀐 것만 같은 폼으로 잇는다.
   // 그 밖의 주소 변화(다른 문서·다시 새 기안·양식 고르기)는 새 폼이다.
   if (session.addressId !== id || session.addressForm !== form) {
     const continues =
       session.addressId === id
-        ? form != null && session.forms.includes(form)
+        ? keepsForm(form)
         : session.addressId === undefined && session.created != null && parseDocumentId(id) === session.created
     setSession(continues ? { ...session, addressId: id, addressForm: form } : newSession(session.seq + 1, id, form))
   }
@@ -64,6 +66,7 @@ export function ApprovalComposePage() {
     <ComposeLoader
       key={session.seq}
       formId={session.addressForm}
+      keepsForm={keepsForm}
       onFormChange={(next) => update((s) => ({ forms: [...s.forms, next] }))}
       onCreated={(created) => update(() => ({ created }))}
     />
@@ -90,6 +93,8 @@ interface LoaderProps {
   doc?: ApprovalDocument
   /** 새 기안 주소의 양식 — 고칠 때는 없다. */
   formId?: number | null
+  /** 새 기안 주소가 이 양식으로 바뀌어도 폼이 남는가. */
+  keepsForm?: (form: number | null) => boolean
   onFormChange?: (id: number) => void
   onCreated?: (id: number) => void
 }

@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
-import { type ComposeStep, MAX_STEPS } from '@/lib/approval/compose'
+import { type ComposeStep, firstUnpicked, MAX_STEPS } from '@/lib/approval/compose'
 import type { DefaultLineSuggestion } from '@/types/approval'
 
 import { ApprovalStepRows } from './ApprovalStepRows'
@@ -102,7 +102,8 @@ export function ComposeLinePanel({ suggestion, steps, customized, onStepsChange,
               </div>
             )}
             {editing ? (
-              <div ref={rowsRef} data-error-focus className="min-w-0">
+              // 사람이 빠진 줄이 있으면 그 줄의 사람 고르기가 초점 자리다(ApprovalStepRows). 없을 때만 편집 줄 전체의 첫 요소로 간다.
+              <div ref={rowsRef} data-error-focus={firstUnpicked(steps) < 0 || undefined} className="min-w-0">
                 <ApprovalStepRows steps={steps} onChange={onStepsChange} max={MAX_STEPS} excludeUserIds={new Set([drafterId])} />
               </div>
             ) : empty ? (

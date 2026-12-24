@@ -191,6 +191,21 @@ test('고정 단계에 사람을 안 고르고 저장하면 오류 문구만 보
   expect(calls.posts).toHaveLength(0)
 })
 
+// 문구의 번호는 참조를 세지 않는데 줄에는 번호가 보이지 않는다 — 그 줄의 단추로 데려가야 찾을 수 있다(WP-3399).
+test('참조 뒤의 단계에 사람이 빠졌으면 초점이 그 단계의 「사람 고르기」로 간다', async () => {
+  const { user, calls } = setup('/settings/apps/approval/forms/new')
+  await user.type(await screen.findByLabelText('이름'), 'x')
+  await user.click(screen.getByRole('button', { name: '단계 추가' }))
+  await user.selectOptions(screen.getByLabelText('1번째 단계 종류'), 'REFERENCE')
+  await user.click(screen.getByRole('button', { name: '사람 고르기' }))
+  await user.click(await screen.findByTestId('member-search-row-12'))
+  await user.click(screen.getByRole('button', { name: '단계 추가' }))
+  await user.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByTestId('approval-form-error-message')).toHaveTextContent('1번째 결재선 단계의 사람을 골라 주세요')
+  expect(within(screen.getByTestId('approval-step-1')).getByRole('button', { name: '사람 고르기' })).toHaveFocus()
+  expect(calls.posts).toHaveLength(0)
+})
+
 test('사람을 골라 저장하면 defaultLine.steps 가 나가고, 조직 결재자 해제는 false', async () => {
   const { user, calls } = setup('/settings/apps/approval/forms/new')
   await user.type(await screen.findByLabelText('이름'), 'x')

@@ -73,6 +73,8 @@ const FIELD_USER_REFUSED = '선택할 수 없는 사용자입니다. 다른 사�
 type Props = {
   /** 사용 중인 양식 — 다시 받으면 바뀔 수 있다. 새 기안이면 열 때 하나 이상 있다. */
   forms: ApprovalForm[]
+  /** 새 기안 주소가 이 양식(없으면 null)으로 바뀌어도 이 폼이 남는가 — 아니면 폼이 새로 열려 내용이 사라진다. */
+  keepsForm?: (form: number | null) => boolean
   /** 새 기안에서 양식을 바꾸기 직전 — 곧 주소의 ?form= 이 이 양식으로 바뀐다. */
   onFormChange?: (id: number) => void
   /** 새 기안이 처음 저장돼 문서가 생겼을 때 — 곧 그 문서의 고치기 주소로 바뀐다. */
@@ -90,7 +92,7 @@ type Props = {
     }
 )
 
-export function ComposeForm({ forms, doc, initialForm, onFormChange, onCreated }: Props) {
+export function ComposeForm({ forms, doc, initialForm, keepsForm = () => false, onFormChange, onCreated }: Props) {
   const isMobile = useIsMobile()
   const navigate = useNavigate()
   const location = useLocation()
@@ -159,9 +161,9 @@ export function ComposeForm({ forms, doc, initialForm, onFormChange, onCreated }
     dirty || save.isPending,
     // 앱 안 이력이 없을 때 버리고 갈 곳 — 새 기안은 양식 고르기, 저장된 문서는 그 문서다.
     saved ? documentPath(saved.id, 'my-drafts') : COMPOSE_PATH,
-    // 새 기안 주소에서 ?form= 이 없는 곳은 양식 고르기라 폼이 사라진다 — 나가기로 다룬다(WP-3399).
+    // 새 기안 주소에서 이 폼의 양식이 아닌 곳(양식 고르기·다른 양식의 새 기안)으로 가면 폼이 사라진다 — 나가기로 다룬다(WP-3399).
     // saved 가 아니라 주소로 가른다: 상신을 기다리는 동안은 문서가 생겼어도 아직 새 기안 주소다.
-    (to) => location.pathname !== COMPOSE_PATH || new URLSearchParams(to.search).has('form'),
+    (to) => location.pathname !== COMPOSE_PATH || keepsForm(composeFormId(to.search ?? '')),
   )
   // 저장 중에는 입력을 막는다(inert) — 그사이 친 글자는 저장에 실리지 않는다. 막히며 빠진 초점은 끝나면 돌려놓는다.
   const locked = save.isPending || reloading || guard.leaving

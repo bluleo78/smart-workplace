@@ -16,6 +16,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { handleApprovalConflict, useAdminApprovalForm, useCreateApprovalForm, useUpdateApprovalForm } from '@/hooks/queries/useApprovalAdmin'
 import { extractApiError,isNotFoundError } from '@/lib/api-error'
+import { unpickedError } from '@/lib/approval/compose'
 import { type ApprovalFormDraft,draftFromForm, draftToRequest, validateFormDraft } from '@/lib/approvalFormDraft'
 import type { ApprovalForm } from '@/types/approval'
 
@@ -80,9 +81,11 @@ function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: (draft
   const create = useCreateApprovalForm()
   const update = useUpdateApprovalForm()
   const [draft, setDraft] = useState<ApprovalFormDraft>(() => draftFromForm(form))
-  const [error, setError] = useState<string | null>(null)
+  // toStep — 사람이 빠진 결재선 단계 때문에 막힌 것인지. 줄에 번호가 보이지 않아, 안내 문구가 아니라 그 줄로 데려간다(WP-3399).
+  const [error, setError] = useState<{ message: string; toStep: boolean } | null>(null)
   // 오류 안내 요소 — 긴 화면에서 저장을 눌러도 오류가 화면 밖이라 안 보이는 일을 막는다.
   const errorRef = useRef<HTMLParagraphElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
   const pending = create.isPending || update.isPending
   const set = (patch: Partial<ApprovalFormDraft>) => setDraft((d) => ({ ...d, ...patch }))
 
@@ -91,25 +94,25 @@ function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: (draft
     // 이 편집기가 시작한(=저장에 실은) version 을 넘겨, 다시 읽은 값이 그와 다를 때만 새로 시작하게 한다.
     if (handleApprovalConflict(err, () => (form ? onReload?.(form.version) : undefined))) return
     const message = extractApiError(err, '양식을 저장하지 못했습니다.')
-    setError(message)
+    setError({ message, toStep: false })
     toast.error(message)
   }
 
-  // 오류가 새로 정해지면 안내 요소로 스크롤하고 포커스를 준다(같은 문구가 되풀이돼도 저장마다 알리도록 시도 횟수를 함께 본다).
-  const [attempt, setAttempt] = useState(0)
+  // 오류가 새로 정해지면 안내 요소(사람이 빠진 단계면 그 줄의 「사람 고르기」)로 스크롤하고 포커스를 준다(저장마다 새 객체라 같은 문구가 되풀이돼도 다시 알린다).
   useEffect(() => {
     if (!error) return
-    errorRef.current?.scrollIntoView({ block: 'center' })
-    errorRef.current?.focus()
-  }, [error, attempt])
+    const step = error.toStep ? formRef.current?.querySelector<HTMLElement>('[data-error-focus]') : null
+    const target = step ?? errorRef.current
+    target?.scrollIntoView({ block: 'center' })
+    target?.focus()
+  }, [error])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     const message = validateFormDraft(draft)
-    setError(message)
+    setError(message ? { message, toStep: message === unpickedError(draft.steps) } : null)
     if (message) {
       toast.error(message)
-      setAttempt((n) => n + 1)
       return
     }
     // mutateAsync 뒤에 이동한다 — 호출별 onSuccess 는 재조회로 컴포넌트가 바뀌면 실행되지 않을 수 있다.
@@ -124,8 +127,8 @@ function FormEditor({ form, onReload }: { form?: ApprovalForm; onReload?: (draft
   }
 
   return (
-    <form onSubmit={submit} noValidate>
-      {error && <p ref={errorRef} tabIndex={-1} role="alert" className="mb-3 text-sm text-destructive" data-testid="approval-form-error-message">{error}</p>}
+    <form ref={formRef} onSubmit={submit} noValidate>
+      {error && <p ref={errorRef} tabIndex={-1} role="alert" className="mb-3 text-sm text-destructive" data-testid="approval-form-error-message">{error.message}</p>}
       <SettingsSection data-help="approval-app.edit" title="기본 정보" description="기안할 때 보이는 양식 이름과 설명, 본문 서식입니다.">
         <div className="space-y-4">
           <FormField label="이름" htmlFor="approval-form-name">

@@ -8,6 +8,8 @@ import type {
   ApprovalStepKind,
 } from '@/types/approval'
 
+import { unpickedError } from './approval/compose'
+
 /** 칸 종류 라벨 — 편집 화면의 종류 선택에 쓴다. */
 export const FIELD_TYPE_LABELS: Record<ApprovalFieldType, string> = {
   TEXT: '한 줄 글',
@@ -105,13 +107,10 @@ export function validateFormDraft(draft: ApprovalFormDraft): string | null {
       if (new Set(options).size !== options.length) return `${label} 칸의 선택지가 중복되었습니다`
     }
   }
-  const seen = new Set<number>()
-  for (let i = 0; i < draft.steps.length; i += 1) {
-    const userId = draft.steps[i].userId
-    if (userId == null) return `${i + 1}번째 결재선 단계의 사람을 골라 주세요`
-    if (seen.has(userId)) return '같은 사람을 결재선에 두 번 넣을 수 없습니다'
-    seen.add(userId)
-  }
+  const unpicked = unpickedError(draft.steps)
+  if (unpicked) return unpicked
+  const users = draft.steps.map((s) => s.userId)
+  if (new Set(users).size !== users.length) return '같은 사람을 결재선에 두 번 넣을 수 없습니다'
   return null
 }
 
