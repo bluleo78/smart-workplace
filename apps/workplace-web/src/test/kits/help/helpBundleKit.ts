@@ -1,7 +1,7 @@
 // 도움말 묶음 테스트 키트(WP-1505) — 패널·모바일 시트 화면 테스트가 같은 작은 묶음(`/help/…`)을 MSW 로 받게 한다.
 // 장 둘: 누구나 보는 「홈」(주소 `/`)과 관리자만 보는 「AI 에이전트 관리」(주소 `/settings/agents/:id`).
-// 「AI 에이전트 관리」에는 설정 화면 AI 참고 요약(WP-1507)이 읽는 대표 절(agents·agents.list·agents.locations·agents.accounts·agent)과
-// 에이전트 상세 외부 연결 절(agent.run.keys·agent.run.keys.connect — 목록 안 코드 블록·조건 블록·자리표시)도 든다. 주소는 17장과 같은 넷이다.
+// 「AI 에이전트 관리」에는 설정 화면 AI 참고 요약(WP-1507)이 읽는 대표 절(agents·agents.list·agents.locations·agents.accounts·agents.settings·agent)과
+// 에이전트 상세 외부 연결 절(agent.run.keys·agent.run.keys.connect — 목록 안 코드 블록·조건 블록·자리표시)도 든다. 주소는 17장과 같은 다섯이다.
 // 홈 첫머리는 관리자 장 절과 같은 장 절을 함께 링크해, 일반 구성원의 「관련」에서 관리자 장만 빠지는지 볼 수 있다.
 // 「내 설정」(주소 `/settings/tokens`)은 도움말 문맥 고르기(WP-1506) — 화면 칸 data-help 와 짝인 도움말 id 절 넷(tokens 층)을 든다.
 // 「AI 에이전트 관리」 장·자리표시 목록은 E2E 도움말 목(e2e/fixtures/help-bundle-mock.ts)도 그대로 쓴다 — 바꾸면 E2E 「연결 방법」 판정도 함께 본다.
@@ -63,7 +63,7 @@ export const helpIndexFixture: HelpIndexChapter[] = [
     chapter: 'agents',
     number: 9,
     title: 'AI 에이전트 관리',
-    routes: ['/settings/agents', '/settings/agents/locations', '/settings/agents/accounts', '/settings/agents/:id'],
+    routes: ['/settings/agents', '/settings/agents/locations', '/settings/agents/accounts', '/settings/agents/settings', '/settings/agents/:id'],
     audience: ['admin'],
     sections: [
       { id: 'agents#_intro', label: 'AI 에이전트 관리', title: 'AI 에이전트 관리', parent: null, level: 1 },
@@ -74,12 +74,14 @@ export const helpIndexFixture: HelpIndexChapter[] = [
       { id: 'agents.list', label: '목록', title: '에이전트 목록을 본다', parent: 'agents', level: 3 },
       { id: 'agents.list.personal', label: '개인 비서 표시', title: '개인 비서를 함께 본다', parent: 'agents.list', level: 4 },
       { id: 'agent', label: '에이전트 상세', title: '에이전트 상세를 연다', parent: null, level: 2 },
-      // WP-1507 에이전트 화면 탭 셋의 대표 절과 에이전트 상세 접속 키·외부 도구 연결 절.
+      // WP-1507 에이전트 화면 목록 밖 탭의 대표 절(설정 탭 절은 맨 끝)과 에이전트 상세 접속 키·외부 도구 연결 절.
       { id: 'agents', label: '에이전트', title: '에이전트 화면을 연다', parent: null, level: 2 },
       { id: 'agents.locations', label: '실행 환경', title: '실행 환경을 관리한다', parent: 'agents', level: 3 },
       { id: 'agents.accounts', label: '계정', title: 'AI 계정을 모아 둔다', parent: 'agents', level: 3 },
       { id: 'agent.run.keys', label: '접속 키', title: '접속 키를 관리한다', parent: 'agent.run', level: 3 },
       { id: 'agent.run.keys.connect', label: '외부 도구 연결', title: '외부 도구에 연결한다', parent: 'agent.run.keys', level: 4 },
+      // WP-3397: 설정 탭의 대표 절 — 본문이 차례(sections[n])로 짝지어져 맨 뒤에 붙인다.
+      { id: 'agents.settings', label: '설정', title: '에이전트 전체 설정을 바꾼다', parent: 'agents', level: 3 },
     ],
   },
   {
@@ -177,6 +179,7 @@ export const helpChapterFixtures: Record<string, HelpChapter> = {
       { ...helpIndexFixture[1].sections[8], markdown: '계정 본문. 사용률을 본다.', figures: [], links: [] },
       { ...helpIndexFixture[1].sections[9], markdown: '접속 키 본문.', figures: [], links: ['agent.run.keys.connect'] },
       { ...helpIndexFixture[1].sections[10], markdown: AGENT_CONNECT_MARKDOWN, figures: [], links: [] },
+      { ...helpIndexFixture[1].sections[11], markdown: '설정 본문. 웹 검색 허용을 정한다.', figures: [], links: [] },
     ],
   },
   'my-settings': {

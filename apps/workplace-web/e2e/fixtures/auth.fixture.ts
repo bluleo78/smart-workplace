@@ -238,7 +238,7 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   // WP-139: 빈 AI 대화가 보이면 추천 설정·추천 질문을 부른다 — 미스텁이면 dev 프록시로 누수된다. 기본은 켜짐 + 빈 결과(고정 문구 유지).
   // 추천을 검증하는 spec 은 ai-suggestions-mock 으로 나중에 등록(LIFO 우선).
   // WP-55: 메모리 사용(기본 켜짐) + 빈 메모리 목록 — 설정 화면이 목록을 부른다. 검증 spec 은 ai-memory-mock 으로 나중에 등록(LIFO 우선).
-  // WP-3175·WP-3368: AI 정책 화면의 절이 읽는 웹 검색 허용 값 — 기본은 허용.
+  // WP-3175·WP-3397: 에이전트 설정 탭의 절이 읽는 웹 검색 허용 값 — 기본은 허용.
   await mockApi(page, 'GET', '/api/v1/admin/workspace-ai-settings', { webSearchAllowed: true })
   await mockApi(page, 'GET', '/api/v1/users/me/ai-preferences', { suggestionsEnabled: true, memoryEnabled: true, webSearchEnabled: false, webSearchAllowed: true })
   // WP-2269: 본문 글자 크기 — 앱 셸 적용기가 부른다. 기본 보통.

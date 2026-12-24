@@ -85,6 +85,7 @@ describe('selectRoutePreloads', () => {
     expect(selectRoutePreloads('/settings/agents')).toEqual(['settingsLayout', 'adminAgents'])
     expect(selectRoutePreloads('/settings/agents/locations')).toEqual(['settingsLayout', 'adminAgents'])
     expect(selectRoutePreloads('/settings/agents/accounts')).toEqual(['settingsLayout', 'adminAgents'])
+    expect(selectRoutePreloads('/settings/agents/settings')).toEqual(['settingsLayout', 'adminAgents'])
   })
   it('관리 화면 상세·이름이 다른 주소는 받지 않는다(WP-2080)', () => {
     expect(selectRoutePreloads('/settings/users/5')).toEqual([])

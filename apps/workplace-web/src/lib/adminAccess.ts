@@ -14,7 +14,6 @@ import {
   LogIn,
   type LucideIcon,
   Shield,
-  SlidersHorizontal,
   Users,
 } from 'lucide-react'
 
@@ -42,7 +41,7 @@ export interface AdminScreen {
 
 /**
  * 관리 화면 표 — 기존 SettingsSidebar 의 ADMIN_ITEMS → APP_ITEMS 순서·라벨·아이콘·주소 그대로.
- * `/settings/wiki-sharing`·`/settings/agent-locations` 는 리다이렉트라 넣지 않는다 — App.tsx 에서 가드 밖에 두고 도착지 화면이 가드한다.
+ * `/settings/wiki-sharing`·`/settings/agent-locations`·`/settings/ai-policy` 는 리다이렉트라 넣지 않는다 — App.tsx 에서 가드 밖에 두고 도착지 화면이 가드한다.
  * 하위 경로(/settings/users/:id, /settings/agents/locations 등)는 접두 경계 일치로 상위 화면이 맡는다.
  */
 export const ADMIN_SCREENS: readonly AdminScreen[] = [
@@ -51,8 +50,6 @@ export const ADMIN_SCREENS: readonly AdminScreen[] = [
   { id: 'agents', label: '에이전트', href: '/settings/agents', group: 'admin', icon: Bot, prefixes: ['/settings/agents'], permission: 'ADMIN', opened: false },
   // WP-1824 AI 실행 현황(개요·이력).
   { id: 'ai-status', label: 'AI 현황', href: '/settings/ai-status', group: 'admin', icon: Activity, prefixes: ['/settings/ai-status'], permission: 'ADMIN', opened: false },
-  // WP-3368 AI 정책 — 워크스페이스 전체에 거는 AI 허용 설정(지금은 AI 비서 웹 검색). 관리자 API 가 ADMIN 전용이다.
-  { id: 'ai-policy', label: 'AI 정책', href: '/settings/ai-policy', group: 'admin', icon: SlidersHorizontal, prefixes: ['/settings/ai-policy'], permission: 'ADMIN', opened: false },
   { id: 'roles', label: '역할', href: '/settings/roles', group: 'admin', icon: Shield, prefixes: ['/settings/roles'], permission: 'role:read', opened: true },
   { id: 'sso', label: 'SSO', href: '/settings/sso', group: 'admin', icon: LogIn, prefixes: ['/settings/sso'], permission: 'sso:manage', opened: true },
   // WP-3037 회사 휴무일 — 실행 일정 건너뛰기에 쓰인다. 서버(CompanyHolidayAdminController)가 holiday:manage 를 요구하지만 화면이 부르는 다른 API 까지 확인되지 않아 아직 권한으로 열지 않는다(WP-3109 범위 밖).

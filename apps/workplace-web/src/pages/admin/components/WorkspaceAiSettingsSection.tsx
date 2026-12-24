@@ -1,4 +1,4 @@
-// 설정 › AI 정책의 「AI 비서 웹 검색」 절(WP-3175, 에이전트 화면에서 옮김 WP-3368) — 관리자가 구성원의 웹 검색 사용을 허용할지 정한다(기본 허용).
+// 설정 › 에이전트 › 설정 탭의 「AI 비서 웹 검색」 절(WP-3175, 「AI 정책」 화면에서 옮김 WP-3397) — 관리자가 구성원의 웹 검색 사용을 허용할지 정한다(기본 허용).
 // 관리자 API 는 관리자만 부를 수 있으므로 관리자가 아니면 그리지도, 부르지도 않는다.
 import { BusySwitch } from '@/components/BusySwitch';
 import { SettingsSection, SettingsToggleRow } from '@/components/layout/SettingsSection';
@@ -43,7 +43,7 @@ export function WorkspaceAiSettingsSection() {
   };
 
   return (
-    <SettingsSection data-help="ai-policy.web-search" data-testid="workspace-ai-settings" title="AI 비서 웹 검색" description="끄면 구성원이 AI 비서의 웹 검색을 켤 수 없습니다.">
+    <SettingsSection data-help="agents.settings.web-search" data-testid="workspace-ai-settings" title="AI 비서 웹 검색" description="끄면 구성원이 AI 비서의 웹 검색을 켤 수 없습니다.">
       {renderBody()}
     </SettingsSection>
   );

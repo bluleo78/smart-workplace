@@ -8,8 +8,8 @@ import java.util.Optional;
  *
  * <p>웹 {@code apps/workplace-web/src/lib/adminAccess.ts} 의 ADMIN_SCREENS 중 opened:true 이고 ADMIN 전용이
  * 아닌 항목만 옮긴 것이다. 웹 PR #3165(WP-3109) 머지 후의 lib/adminAccess.ts ADMIN_SCREENS 의 opened:true 항목과 같다 —
- * #3165 보다 먼저 머지하면 그 사이에는 서버가 웹보다 넓게 보인다(매뉴얼 글뿐, 해 없음). 휴무일·에이전트·AI 현황·AI 정책 화면은 권한으로 열리지 않으므로 넣지
- * 않는다. 웹 표를 바꾸면 이 표도 같이 고쳐야 한다(웹 쪽 주석도 이 파일을 가리킨다).
+ * #3165 보다 먼저 머지하면 그 사이에는 서버가 웹보다 넓게 보인다(매뉴얼 글뿐, 해 없음). 휴무일·에이전트·AI 현황 화면은 권한으로 열리지 않으므로 넣지 않는다. 웹
+ * 표를 바꾸면 이 표도 같이 고쳐야 한다(웹 쪽 주석도 이 파일을 가리킨다).
  */
 public final class AdminHelpScreens {
 

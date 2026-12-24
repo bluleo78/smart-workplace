@@ -113,7 +113,7 @@ export const ROUTE_PRELOADS = [
   [/^\/settings\/users\/?$/, ['settingsLayout', 'adminUsers']],
   [/^\/settings\/audit-logs\/?$/, ['settingsLayout', 'adminAuditLogs']],
   [/^\/settings\/roles\/?$/, ['settingsLayout', 'adminRoles']],
-  [/^\/settings\/agents(?:\/(?:locations|accounts))?\/?$/, ['settingsLayout', 'adminAgents']],
+  [/^\/settings\/agents(?:\/(?:locations|accounts|settings))?\/?$/, ['settingsLayout', 'adminAgents']],
 ] as const
 
 /** 미리 받기 키 — 표에서 뽑아 App.tsx 의 로더 맵이 오타 없이 키를 채우게 한다. */

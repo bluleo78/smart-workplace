@@ -1176,16 +1176,16 @@ export const scenes = [
     },
   },
   // ── 15 AI 에이전트 관리 ────────────────────────────────────────────────────
-  // 새 화면(WP-1507): 탭 셋(목록·실행 환경·계정), 상세 페이지 /settings/agents/:id, 설명은 화면 도움말 패널. 모두 읽기만 한다(guardReadOnly·FIXED_NOW).
+  // 새 화면(WP-1507): 탭 넷(목록·실행 환경·계정·설정), 상세 페이지 /settings/agents/:id, 설명은 화면 도움말 패널. 모두 읽기만 한다(guardReadOnly·FIXED_NOW).
   // 표식 상자는 컨테이너가 아니라 좁은 요소(단추·글자·행 머리)로 기록해 자른 폭이 원본 1400px 을 넘지 않게 한다(agents-1 전체 화면 제외).
   {
-    // 목록 탭 전체 화면 — 탭 셋, 개인 비서 표시, 새 에이전트, 지니 행.
+    // 목록 탭 전체 화면 — 탭 넷(목록·실행 환경·계정·설정), 개인 비서 표시, 새 에이전트, 지니 행.
     id: 'agents-1',
     account: ACCOUNT,
     async run({ page, rec }) {
       await openSettings(page, '/settings/agents', 'genie');
       await capture(page, rec, 'agents-1', {
-        tabs: [byTestId(page, 'agent-tab-list'), byTestId(page, 'agent-tab-accounts')],
+        tabs: [byTestId(page, 'agent-tab-list'), byTestId(page, 'agent-tab-settings')],
         toggle: [byTestId(page, 'include-personal-toggle'), page.getByText('개인 비서 표시', { exact: true })],
         create: byTestId(page, 'new-agent-trigger'),
         row: rowOf(page, 'agent-row-', 'genie', 'tr'),

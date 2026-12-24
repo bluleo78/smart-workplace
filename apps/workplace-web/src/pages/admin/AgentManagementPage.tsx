@@ -1,6 +1,6 @@
-// ADMIN — 「에이전트」 화면(WP-1281). 한 화면에 탭 [목록 | 실행 환경 | 계정(WP-1451)].
+// ADMIN — 「에이전트」 화면(WP-1281). 한 화면에 탭 [목록 | 실행 환경 | 계정(WP-1451) | 설정(WP-3397)].
 // 주소가 곧 탭이다 — /settings/agents = 목록, /settings/agents/locations = 실행 환경(옛 /settings/agent-locations 는 라우트가 이리로 넘긴다),
-// /settings/agents/accounts = AI 계정 목록.
+// /settings/agents/accounts = AI 계정 목록, /settings/agents/settings = 에이전트 전체 설정(AI 비서 웹 검색 — 머리 단추 없음).
 // 머리 주 단추와 AI 화면 참고(매뉴얼 17장의 탭 대표 도움말 절 요약)는 탭을 따라 바뀐다. 에이전트 상세는 시트가 아니라 별도 페이지(/settings/agents/:id, AgentDetailPage).
 // 도움말 문맥(WP-1507): 탭·칸·대화상자에 data-help 를 달아 도움말 패널이 17장의 맞는 절(agents 층)을 저절로 보이게 한다.
 // 값은 글자 그대로 둔다 — 매뉴얼 정적 검사(manual:check, docs/manual/scripts/lib/help-screen.mjs)는 속성에 따옴표 글자로 적은 값만
@@ -12,6 +12,7 @@ import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 
 import { useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets';
+import { pageSettingsWidthClass } from '@/components/layout/Page';
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
@@ -24,8 +25,9 @@ import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 import { AgentAccountsTab } from './components/AgentAccountsTab';
 import { AgentListTab } from './components/AgentListTab';
 import { AgentLocationsTab } from './components/AgentLocationsTab';
+import { WorkspaceAiSettingsSection } from './components/WorkspaceAiSettingsSection';
 
-type AgentTab = 'list' | 'locations' | 'accounts';
+type AgentTab = 'list' | 'locations' | 'accounts' | 'settings';
 
 /**
  * 탭별 주소(탭을 바꾸면 이 주소로 이동 — 뒤로 가기로 앞 탭에 돌아온다)와 AI 화면 참고(help: 탭 대표 도움말 id·화면 이름).
@@ -35,14 +37,13 @@ const TABS: Record<AgentTab, { path: string; help: { id: string; name: string } 
   list: { path: '/settings/agents', help: { id: 'agents.list', name: '에이전트' } },
   locations: { path: '/settings/agents/locations', help: { id: 'agents.locations', name: '실행 환경' } },
   accounts: { path: '/settings/agents/accounts', help: { id: 'agents.accounts', name: '계정' } },
+  settings: { path: '/settings/agents/settings', help: { id: 'agents.settings', name: '에이전트 설정' } },
 };
 
-/** 주소 → 탭. 정적 경로(/locations·/accounts)만 보고, 나머지는 목록이다. */
+/** 주소 → 탭. TABS 의 주소와 같은 탭을 고르고(끝 슬래시는 무시), 없으면 목록이다. */
 function tabOf(pathname: string): AgentTab {
   const path = pathname.replace(/\/$/, '');
-  if (path.endsWith('/locations')) return 'locations';
-  if (path.endsWith('/accounts')) return 'accounts';
-  return 'list';
+  return (Object.keys(TABS) as AgentTab[]).find((tab) => TABS[tab].path === path) ?? 'list';
 }
 
 export default function AgentManagementPage() {
@@ -111,7 +112,7 @@ export default function AgentManagementPage() {
           <Button onClick={() => setCreateOpen(true)} data-testid="agent-location-new" data-help="agents.locations.create">
             + 실행 환경 추가
           </Button>
-        ) : (
+        ) : tab === 'accounts' ? (
           <>
             {/* 「+ 그룹」 — 「+ 계정 추가」 왼쪽의 테두리 단추. 눌러 계정 탭의 새 그룹 이름 입력을 연다(WP-2905). */}
             {addGroupButton}
@@ -119,7 +120,7 @@ export default function AgentManagementPage() {
               + 계정 추가
             </Button>
           </>
-        )
+        ) : undefined /* 설정 탭은 머리 단추가 없다. */
       }
     >
       <Tabs
@@ -132,15 +133,19 @@ export default function AgentManagementPage() {
       >
         {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955). */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <TabsList aria-label="에이전트 화면">
-          <TabsTrigger value="list" data-testid="agent-tab-list" data-help="agents.list">
+        {/* 좁은 화면에서 탭 넷이 넘치면 줄 안에서 가로로 민다. */}
+        <TabsList aria-label="에이전트 화면" className="max-w-full justify-start overflow-x-auto">
+          <TabsTrigger value="list" className="flex-none" data-testid="agent-tab-list" data-help="agents.list">
             목록
           </TabsTrigger>
-          <TabsTrigger value="locations" data-testid="agent-tab-locations" data-help="agents.locations">
+          <TabsTrigger value="locations" className="flex-none" data-testid="agent-tab-locations" data-help="agents.locations">
             실행 환경
           </TabsTrigger>
-          <TabsTrigger value="accounts" data-testid="agent-tab-accounts" data-help="agents.accounts">
+          <TabsTrigger value="accounts" className="flex-none" data-testid="agent-tab-accounts" data-help="agents.accounts">
             계정
+          </TabsTrigger>
+          <TabsTrigger value="settings" className="flex-none" data-testid="agent-tab-settings" data-help="agents.settings">
+            설정
           </TabsTrigger>
         </TabsList>
         {tab === 'list' ? (
@@ -164,8 +169,13 @@ export default function AgentManagementPage() {
         <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} includePersonal={includePersonal} newGroupRequest={listGroupRequest} />
       ) : tab === 'locations' ? (
         <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
-      ) : (
+      ) : tab === 'accounts' ? (
         <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} newGroupRequest={newGroupRequest} />
+      ) : (
+        // 설정 폭 래퍼가 컨테이너 쿼리 기준(@container)이라 절이 넓을 때 2단으로 놓인다.
+        <div className={pageSettingsWidthClass}>
+          <WorkspaceAiSettingsSection />
+        </div>
       )}
     </SettingsPage>
   );
