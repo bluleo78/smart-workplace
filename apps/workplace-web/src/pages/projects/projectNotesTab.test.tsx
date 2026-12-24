@@ -12,6 +12,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { HTML_EDIT_HEARTBEAT_MS, HTML_EDIT_IDLE_MS } from '@/components/wiki/html-document/useHtmlEditSession'
 import { projectKeys } from '@/hooks/queries/useProjects'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
+import { handleWikiEvent } from '@/hooks/useWikiStream'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
 import { editHtmlSource, htmlEditHandlers, myHtmlLock } from '@/test/kits/wiki/htmlEditHandlers'
 import { attachSilentCollab, editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
@@ -21,7 +22,7 @@ import type { WikiPageDetail, WikiPageSummary } from '@/types/wiki'
 
 import { createProject } from '../../../e2e/factories/project.factory'
 import { createProjectOverview } from '../../../e2e/factories/projectOverview.factory'
-import { wikiPageDetail, wikiPageSummary, wikiSpace } from '../../../e2e/factories/wiki.factory'
+import { wikiHtmlLock, wikiPageDetail, wikiPageSummary, wikiSpace } from '../../../e2e/factories/wiki.factory'
 
 const KEY = 'WP'
 const SPACE_ID = 9
@@ -308,7 +309,7 @@ describe('편집 중 프로젝트 권한을 잃음 (WP-3477)', () => {
       const { user, refetchProject } = await openHtmlNote([
         http.put('/api/v1/wiki/pages/21/html-lock', () => {
           beats++
-          return HttpResponse.json({ ...myHtmlLock, locked: false, mine: false, holderId: null, holderName: null })
+          return HttpResponse.json(wikiHtmlLock())
         }),
         http.put('/api/v1/wiki/pages/21/html', async ({ request }) => {
           saved.push((await request.json()) as { html: string })
@@ -335,6 +336,25 @@ describe('편집 중 프로젝트 권한을 잃음 (WP-3477)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // 잠금 상실 띠가 뜬 뒤 접근까지 잃으면 「저장」할 수 있다는 안내가 남지 않아야 한다(WP-3476).
+  test('잠금을 잃은 뒤 프로젝트 권한까지 잃으면 잠금 상실 띠가 권한 상실 띠로 바뀐다', async () => {
+    const { user, queryClient, refetchProject } = await openHtmlNote([
+      http.put('/api/v1/wiki/pages/21/html-lock', () =>
+        HttpResponse.json(wikiHtmlLock()),
+      ),
+    ])
+    const source = await editHtmlSource(user)
+    act(() => handleWikiEvent(queryClient, 'wiki.page.lock', { spaceId: SPACE_ID, pageId: 21, locked: false, holderId: null }))
+    await screen.findByTestId('wiki-html-lock-lost')
+
+    await refetchProject(403)
+
+    expect(await screen.findByTestId('wiki-html-access-lost')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-source')).toBe(source)
+    expect(source.value).toContain('<p>고친 글</p>')
   })
 
   // 모두 임시 저장본으로 보낸 뒤에는 거절될 신호가 없다 — 프로젝트 권한 상실만으로 편집이 저절로 끝나지 않아야 한다.

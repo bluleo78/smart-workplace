@@ -34,7 +34,7 @@ export function htmlLockBannerText(lock: Pick<WikiHtmlLockStatus, 'holderName'> 
   return `${holderLabel(lock)} 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다`
 }
 
-/** 저장·취소 없이 편집이 끝났을 때 안내 끝 — 고치던 내용은 임시 저장본으로 남았다. */
+/** 저장·취소 없이 편집이 끝났을 때 안내 끝 — 고치던 내용은 임시 저장본으로 남았다(남지 않은 입력이 있으면 끝내지 않는다, WP-3476). */
 export const HTML_DRAFT_KEPT_TAIL = '고치던 내용은 다음에 「편집」을 누르면 이어서 고칠 수 있어요'
 
 /** 두 시각 문자열이 같은 순간인지 — 서버 직렬화 모양(소수 자리·오프셋)이 달라도 같은 시각이면 같다. 둘 다 없으면 다르다. */

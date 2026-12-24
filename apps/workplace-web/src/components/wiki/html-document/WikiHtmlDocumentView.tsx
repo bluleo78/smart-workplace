@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
-import { isConflictError, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
@@ -54,6 +54,26 @@ export const HTML_DOCUMENT_PREVIEW_DEBOUNCE_MS = 500
  */
 const COMPACT_LABEL = 'max-2xl:sr-only'
 
+/**
+ * 더는 저장되지 않는 편집의 위 띠(권한 상실 WP-3469 · 잠금 상실 WP-3476) — 까닭을 알리고 「소스 복사」를 둔다.
+ */
+function UnsavedEditBanner({ testId, text, onCopy }: { testId: string; text: string; onCopy: () => void }) {
+  return (
+    <div
+      data-testid={testId}
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-foreground"
+    >
+      <Ban className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+      <span role="alert" className="min-w-0 flex-1">
+        {text}
+      </span>
+      <Button type="button" size="sm" variant="outline" onClick={onCopy} data-testid={`${testId}-copy`}>
+        소스 복사
+      </Button>
+    </div>
+  )
+}
+
 /** 보는 방식 — 보기(격리 iframe)·소스(읽기 전용)·편집(잠금을 쥐고 고친다 — 아래 EditScreen 둘 중 하나). */
 type HtmlViewMode = 'view' | 'source' | 'edit'
 
@@ -86,8 +106,9 @@ export interface WikiHtmlDocumentShare {
  * - 소스: 원본 HTML 을 읽기 전용으로 본다.
  * - 편집(편집자만, WP-1308): 잠금을 얻고 고친다. 처음엔 보이는 화면 편집(WP-1309 — 원본 화면에서 글자를 눌러 고치고, 차트 등은 고르기 + AI로 고치기),
  *   편집 중 「소스」를 누르면 왼쪽 소스 칸 + 오른쪽 늦춘 미리보기, 「편집」으로 돌아오면 고친 소스로 화면을 다시 띄운다. 「저장」은 고치기 시작한 version 으로
- *   PUT(409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
+ *   PUT(version 충돌 409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
  *   신호·저장이 403·404 로 거절되면(권한 상실·문서 없음, WP-3469) 위 띠로 저장되지 않는다고 알리고 고치던 내용을 화면에 남긴다.
+ *   잠금을 잃었는데 마지막 입력이 남지 않았을 때도 같다(WP-3476).
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
  * - 공유: 노트와 같은 공유 창(스페이스 편집자만). 버전 기록: 판 목록 + 원본 미리보기 + 되돌리기(편집자만).
@@ -122,7 +143,17 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
    */
   const showVisual = (base: string, scripts: string = base) =>
     setScreen((s) => ({ kind: 'visual', base, scripts, key: (s.kind === 'visual' ? s.key : 0) + 1 }))
-  const session = useHtmlEditSession(page.id, { lock, saving: saveHtml.isPending, userId: user?.id, onBegin: showVisual })
+  // 저장이 version 충돌(코드 없는 409)로 막혔는지 — 다시 받은 페이지의 version 으로 기준을 옮겨, 다음 「저장」이 같은 409 에 갇히지 않게 한다.
+  // 잠금 409(HTML_LOCKED·PAGE_EDIT_LOCKED)에는 옮기지 않는다 — 그 사람이 저장한 뒤의 다음 「저장」이 알림 없이 덮게 된다(WP-3476).
+  // 먼저 저장된 남의 내용은 서버가 버전 기록에 남기므로, 알림을 본 뒤 다시 저장하면 지금 소스로 바꾸고 되돌릴 수도 있다.
+  // 잠금을 쥔 동안엔 서버가 다른 쓰기를 막으니 이 409 는 「편집」으로 잠금을 얻기 직전에 끼어들었거나 잠금을 잃은 사이의 저장에서 생긴다(useHtmlEditSession.rebase).
+  const [conflicted, setConflicted] = useState(false)
+  // 편집을 새로 시작하면 앞 편집의 충돌 표시를 버린다 — 남으면 나중에 받은 version 으로 기준이 알림 없이 옮겨져 남의 저장을 덮는다(WP-3476).
+  const onBegin = (start: string) => {
+    setConflicted(false)
+    showVisual(start)
+  }
+  const session = useHtmlEditSession(page.id, { lock, saving: saveHtml.isPending, userId: user?.id, onBegin })
   const draft = session.editing
   const lockedByOther = lock?.locked === true && !lock.mine
   // 띠·막힌 단추가 함께 쓰는 이유 문구 — 한 번만 만든다.
@@ -132,15 +163,11 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   // 소스(읽기 전용) 보기 — 편집 중이 아닐 때만 의미가 있다.
   const [showSource, setShowSource] = useState(false)
   const mode: HtmlViewMode = draft ? 'edit' : showSource && !share ? 'source' : 'view'
-  // 저장이 409 로 막혔는지 — 다시 받은 페이지의 version 으로 기준을 옮겨, 다음 「저장」이 같은 409 에 갇히지 않게 한다.
-  // 먼저 저장된 남의 내용은 서버가 버전 기록에 남기므로, 알림을 본 뒤 다시 저장하면 지금 소스로 바꾸고 되돌릴 수도 있다.
-  // 잠금을 쥔 동안엔 서버가 다른 쓰기를 막으니 이 409 는 「편집」으로 잠금을 얻기 직전에 끼어든 저장에서만 생긴다(useHtmlEditSession.rebase).
-  const [conflicted, setConflicted] = useState(false)
   if (conflicted && draft && page.version !== draft.baseVersion) {
     session.rebase(page.version)
     setConflicted(false)
   }
-  // 「잠금 풀기」(스페이스 소유자) 확인 창 — 편집하던 사람의 내용은 그 사람의 임시 저장본으로 남는다.
+  // 「잠금 풀기」(스페이스 소유자) 확인 창 — 편집하던 사람의 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남는다.
   const [forceOpen, setForceOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -163,7 +190,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     if (next != null) onVisualChange(next)
     return next
   }
-  /** 권한 상실 띠의 「소스 복사」(WP-3469) — 저장할 길이 없으니 iframe 에 남은 입력까지 담아 클립보드로 내보낸다. */
+  /** 권한·잠금 상실 띠의 「소스 복사」(WP-3469·WP-3476) — 저장하지 못할 수 있으니 iframe 에 남은 입력까지 담아 클립보드로 내보낸다. */
   const copySource = async () => {
     const source = await latestSource()
     if (source != null) await copyToClipboard(source, { success: '고치던 소스를 복사했습니다' })
@@ -234,7 +261,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       } catch (e) {
         // 신호보다 「저장」이 먼저 권한 상실을 알 수 있다(WP-3469) — 같은 띠를 띄운다.
         if (isNotFoundOrForbiddenError(e)) session.markAccessLost()
-        setConflicted(isConflictError(e))
+        setConflicted(isVersionConflictError(e))
       }
     } finally {
       savingRef.current = false
@@ -415,22 +442,28 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       />
       <Page.Body padded={false} className="flex-col">
         {/* 권한 상실(WP-3469) — 더는 저장되지 않는다. 고치던 내용은 화면에 남겨 복사하게 한다. */}
-        {draft?.accessLost && (
-          <div
-            data-testid="wiki-html-access-lost"
-            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-foreground"
-          >
-            <Ban className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-            <span role="alert" className="min-w-0 flex-1">
-              편집 권한이 없어졌거나 문서를 찾을 수 없어 더 이상 저장되지 않습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.
-            </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => void copySource()} data-testid="wiki-html-access-lost-copy">
-              소스 복사
-            </Button>
-          </div>
+        {draft?.lost === 'access' && (
+          <UnsavedEditBanner
+            testId="wiki-html-access-lost"
+            text="편집 권한이 없어졌거나 문서를 찾을 수 없어 더 이상 저장되지 않습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요."
+            onCopy={() => void copySource()}
+          />
+        )}
+        {/* 잠금 상실(WP-3476) — 마지막 입력이 남지 않았다. 누가(남·내 다른 창) 쥐고 있으면 「저장」은 서버가 막는다. */}
+        {draft?.lost === 'lock' && (
+          <UnsavedEditBanner
+            testId="wiki-html-lock-lost"
+            text={
+              lock?.locked
+                ? '다른 곳에서 편집을 시작해 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.'
+                : '편집 잠금이 풀려 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 저장하거나 떠나기 전에 복사해 두세요.'
+            }
+            onCopy={() => void copySource()}
+          />
         )}
         {/* 남이 편집 중(WP-1308) — 저장될 때까지 보기만 한다. 스페이스 소유자에겐 「잠금 풀기」가 붙는다. */}
-        {lockedByOther && (
+        {/* 잠금 상실 띠가 떠 있으면 띄우지 않는다 — 「보기만 할 수 있습니다」가 열려 있는 편집과 어긋난다. */}
+        {lockedByOther && draft?.lost !== 'lock' && (
           <div
             role="status"
             data-testid="wiki-html-lock-banner"
@@ -583,7 +616,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           <AlertDialogHeader>
             <AlertDialogTitle>잠금을 풀까요?</AlertDialogTitle>
             <AlertDialogDescription>
-              {`${holderLabel(lock)} 님의 편집이 끝나고 다른 사람이 편집할 수 있게 됩니다. 고치던 내용은 그 사람의 임시 저장본으로 남습니다.`}
+              {`${holderLabel(lock)} 님의 편집이 끝나고 다른 사람이 편집할 수 있게 됩니다. 고치던 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남습니다.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

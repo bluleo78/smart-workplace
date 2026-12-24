@@ -90,6 +90,12 @@ function expectPaperCanvas(frame: HTMLElement) {
   expect(frame).not.toHaveClass('bg-background')
 }
 
+/** 남아 있던 내 임시 저장본 — 그사이 다른 저장은 없었다. */
+const MY_DRAFT = { html: '<p>고치던 내용</p>', baseVersion: 3, updatedAt: '2026-11-02T09:00:00Z', pageChangedSince: false }
+
+/** 편집 중 신호의 응답 — 잠금이 풀려 이 세션 것이 아니다(mine=false). */
+const releasedBeat = () => http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => HttpResponse.json(wikiHtmlLock()))
+
 test('kind=HTML 이면 편집기 대신 원본을 격리 iframe 으로 그린다 — 스크립트는 기본 멈춤이고 스위치로 켜도 allow-same-origin 은 없다(WP-1290)', async () => {
   open()
   const frame = await screen.findByTestId('wiki-html-frame')
@@ -435,7 +441,7 @@ test('남은 임시 저장본이 있으면 이어 고칠지 묻고, 그사이 �
 
 test('이어 고칠지 물을 때 「새로 시작」이면 지금 원본으로 고친다(그사이 저장이 없으면 그 알림도 없다)', async () => {
   const { user, lockCalls } = open({
-    draft: { html: '<p>고치던 내용</p>', baseVersion: 3, updatedAt: '2026-11-02T09:00:00Z', pageChangedSince: false },
+    draft: MY_DRAFT,
   })
   await user.click(await screen.findByTestId('wiki-html-mode-edit'))
   const dialog = await screen.findByTestId('wiki-html-resume-dialog')
@@ -512,33 +518,72 @@ test('편집 중 입력이 있으면 신호로 고치던 소스를 임시 저장
   }
 })
 
-test('신호 응답이 mine=false 면(내 다른 창이 편집을 넘겨받음) 편집을 끝내고 알린다 — 잠금은 그 창 것이라 띠는 없다', async () => {
+test('신호 응답이 mine=false 인데 그 신호의 소스가 남지 않았으면 닫지 않는다(내 다른 창)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
     // 같은 사람(id 1)이 다른 창에서 다시 「편집」 — 쥔 사람은 같고 시작 시각·세션이 다르다.
     const otherWindow = wikiHtmlLock({ locked: true, mine: false, holderId: 1, holderName: '나', acquiredAt: '2026-11-02T09:05:00Z' })
+    let beats = 0
     const { user, lockCalls } = open({
-      handlers: [http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => HttpResponse.json(otherWindow))],
+      handlers: [
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => {
+          beats++
+          return HttpResponse.json(otherWindow)
+        }),
+      ],
     })
-    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
-    await user.click(await toSource(user))
-    await user.paste('<p>옛 창</p>')
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(HTML_EDIT_HEARTBEAT_MS)
-    })
-    expect(await screen.findByText(/다른 창에서 편집을 시작해 내 편집이 끝났습니다/)).toBeInTheDocument()
-    expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument()
-    // 풀기 요청은 이 세션 표지로 보낸다(서버가 다른 창의 잠금이라 거절한다).
-    await waitFor(() => expect(lockCalls).toContainEqual({ method: 'DELETE', query: `?force=false&keepDraft=true&token=${TOKEN}` }))
+    await editSource(user, '<p>옛 창</p>')
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT)
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await advance(HTML_EDIT_IDLE_MS)
+    expect(sourceValue()).toContain('<p>옛 창</p>')
+    expect(screen.getByTestId('wiki-html-source')).not.toHaveAttribute('readonly')
+    expect(screen.queryByText(/내 편집이 끝났습니다|편집을 마쳤습니다/)).not.toBeInTheDocument()
+    expect(beats).toBe(1)
+    expect(lockCalls).toEqual([{ method: 'POST' }])
   } finally {
     vi.useRealTimers()
   }
 })
 
+test('version 409 뒤 새 판을 받기 전에 「취소」하면, 다음 편집의 기준 version 은 저절로 옮겨지지 않는다', async () => {
+  const saves: number[] = []
+  // 409 직후의 조회는 아직 옛 판(3)이다.
+  let version = 3
+  const { user, queryClient } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version }),
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async ({ request }) => {
+        saves.push(((await request.json()) as { version: number }).version)
+        return HttpResponse.json({ status: 409, message: 'version 충돌' }, { status: 409 })
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await toSource(user)
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toEqual([3]))
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  await user.click(screen.getByTestId('wiki-html-mode-edit'))
+  await toSource(user)
+  // 새로 시작한 편집 뒤에 남의 저장(4)을 화면이 받는다.
+  version = 4
+  await act(() => queryClient.invalidateQueries({ queryKey: wikiKeys.page(PAGE_ID) }))
+  expect(queryClient.getQueryData<WikiPageDetail>(wikiKeys.page(PAGE_ID))?.version).toBe(4)
+  await waitFor(() => expect(screen.getByTestId('wiki-html-source-save')).toBeEnabled())
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toEqual([3, 3]))
+})
+
 // ── 편집 중 권한 상실(WP-3469) ────────────────────────────────────────────
 
 const ACCESS_LOST_TEXT = '편집 권한이 없어졌거나 문서를 찾을 수 없어 더 이상 저장되지 않습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.'
+
+const LOCK_RELEASED_TEXT =
+  '편집 잠금이 풀려 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 저장하거나 떠나기 전에 복사해 두세요.'
+const LOCK_TAKEN_TEXT =
+  '다른 곳에서 편집을 시작해 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.'
 
 /** 서버가 권한 없음·문서 없음으로 거절하는 응답. */
 const rejected = (status: number) => HttpResponse.json({ status, message: '접근할 수 없습니다' }, { status })
@@ -724,7 +769,7 @@ test('입력 직후 10분 넘게 멈췄다 깨어나도(절전) 마지막 신호
   }
 })
 
-test('보내지 않은 입력이 있을 때 잠금이 풀리면 마지막 신호로 남긴 뒤 편집을 끝낸다', async () => {
+test('보내지 않은 입력이 있을 때 잠금이 풀리면 닫지 않고, 저장되지 않았다고 알린다', async () => {
   const beats: { html?: string }[] = []
   const { user, queryClient, lockCalls } = open({
     handlers: [
@@ -734,13 +779,283 @@ test('보내지 않은 입력이 있을 때 잠금이 풀리면 마지막 신호
       }),
     ],
   })
-  await editSource(user, '<p>남길 내용</p>')
+  const source = await editSource(user, '<p>남길 내용</p>')
+  unlockBySse(queryClient)
+  const banner = await screen.findByTestId('wiki-html-lock-lost')
+  expect(within(banner).getByRole('alert')).toHaveTextContent(LOCK_RELEASED_TEXT)
+  expect(sourceValue()).toContain('<p>남길 내용</p>')
+  expect(source).not.toHaveAttribute('readonly')
+  expect(screen.queryByText(/내 편집이 끝났습니다/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/이어서 고칠 수 있어요/)).not.toBeInTheDocument()
+  expect(beats).toHaveLength(1)
+  expect(beats[0].html).toContain('<p>남길 내용</p>')
+  expect(lockCalls).toEqual([{ method: 'POST' }])
+})
+
+test('신호를 보낸 사이에 더 입력했고 응답이 mine=false 면, 다시 보내지 않고 닫지도 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    let beats = 0
+    const { promise: held, resolve: answer } = deferred()
+    const { user } = open({
+      handlers: [
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async () => {
+          beats++
+          await held
+          return HttpResponse.json(wikiHtmlLock())
+        }),
+      ],
+    })
+    const source = await editSource(user, '<p>첫 입력</p>')
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await waitFor(() => expect(beats).toBe(1))
+    await user.click(source)
+    await user.paste('<p>둘째 입력</p>')
+    answer()
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+    expect(sourceValue()).toContain('<p>둘째 입력</p>')
+    expect(beats).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('「저장」을 받는 중에 온 mine=false 응답으로는 띠를 띄우지 않고, 저장이 실패하면 그때 알린다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const { promise: beatHeld, resolve: answerBeat } = deferred()
+    const { promise: saveHeld, resolve: answerSave } = deferred()
+    let beats = 0
+    let saves = 0
+    const { user } = open({
+      handlers: [
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async () => {
+          beats++
+          await beatHeld
+          return HttpResponse.json(wikiHtmlLock())
+        }),
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async () => {
+          saves++
+          await saveHeld
+          return rejected(503)
+        }),
+      ],
+    })
+    await editSource(user, '<p>남길 내용</p>')
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await waitFor(() => expect(beats).toBe(1))
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(saves).toBe(1))
+    answerBeat()
+    await advance(1000)
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+    expect(sourceValue()).toContain('<p>남길 내용</p>')
+    answerSave()
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+    expect(sourceValue()).toContain('<p>남길 내용</p>')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('남은 입력이 없어도 「저장」을 받는 중에 온 mine=false 응답으로 편집을 끝내지 않는다(내 저장이 푼 잠금)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const { promise: beatHeld, resolve: answerBeat } = deferred()
+    const { promise: saveHeld, resolve: answerSave } = deferred()
+    let beats = 0
+    let saves = 0
+    const { user } = open({
+      draft: MY_DRAFT,
+      handlers: [
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async () => {
+          beats++
+          await beatHeld
+          return HttpResponse.json(wikiHtmlLock())
+        }),
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async () => {
+          saves++
+          await saveHeld
+          return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4, html: '<p>고치던 내용</p>' }))
+        }),
+      ],
+    })
+    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+    await user.click(await screen.findByTestId('wiki-html-resume-continue'))
+    await toSource(user)
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await waitFor(() => expect(beats).toBe(1))
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(saves).toBe(1))
+    answerBeat()
+    await advance(1000)
+    expect(screen.getByTestId('wiki-html-source')).toBeInTheDocument()
+    answerSave()
+    await waitFor(() => expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument())
+    expect(screen.queryByText(/내 편집이 끝났습니다/)).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('마지막 입력까지 남긴 뒤 다른 창이 넘겨받으면 편집을 끝내고 알린다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const otherWindow = wikiHtmlLock({ locked: true, mine: false, holderId: 1, holderName: '나', acquiredAt: '2026-11-02T09:05:00Z' })
+    let beats = 0
+    const { user, queryClient } = open({
+      handlers: [
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => {
+          beats++
+          return HttpResponse.json(beats === 1 ? MY_LOCK : otherWindow)
+        }),
+      ],
+    })
+    await editSource(user, '<p>남긴 내용</p>')
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await waitFor(() => expect(beats).toBe(1))
+    await advance(1000)
+    act(() => handleWikiEvent(queryClient, 'wiki.page.lock', { spaceId: 1, pageId: PAGE_ID, ...otherWindow }))
+    expect(await screen.findByText(/다른 창에서 편집을 시작해 내 편집이 끝났습니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('이어 고치기로 열고 고치지 않은 채 잠금이 풀리면 지금처럼 끝낸다', async () => {
+  const { user, queryClient } = open({
+    draft: MY_DRAFT,
+    handlers: [releasedBeat()],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await user.click(await screen.findByTestId('wiki-html-resume-continue'))
+  await toSource(user)
   unlockBySse(queryClient)
   expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
   expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
-  expect(beats).toHaveLength(1)
-  expect(beats[0].html).toContain('<p>남길 내용</p>')
-  await waitFor(() => expect(lockCalls).toContainEqual({ method: 'DELETE', query: `?force=false&keepDraft=true&token=${TOKEN}` }))
+  expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+})
+
+test('절전 뒤 10분 판정의 마지막 신호가 mine=false 면 닫지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const { user } = open({
+      handlers: [releasedBeat()],
+    })
+    await editSource(user, '<p>남길 내용</p>')
+    vi.setSystemTime(Date.now() + HTML_EDIT_IDLE_MS)
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_RELEASED_TEXT)
+    expect(sourceValue()).toContain('<p>남길 내용</p>')
+    expect(screen.queryByText(/편집을 마쳤습니다|내 편집이 끝났습니다/)).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+/** 잠금이 풀려 저장되지 않은 상태를 만든다 — 신호가 mine=false 를 받는다. htmlSave 는 「저장」(PUT html)의 응답. */
+async function loseLockWithInput(
+  htmlSave: (info: { request: Request }) => Response | Promise<Response>,
+  detail?: () => WikiPageDetail,
+) {
+  const view = open({
+    detail,
+    handlers: [
+      releasedBeat(),
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, htmlSave),
+    ],
+  })
+  const source = await editSource(view.user, '<p>내 수정</p>')
+  unlockBySse(view.queryClient)
+  await screen.findByTestId('wiki-html-lock-lost')
+  return { ...view, source }
+}
+
+test('저장되지 않은 띠에서 「소스 복사」·「저장」을 할 수 있다', async () => {
+  const saved: string[] = []
+  const { user, source } = await loseLockWithInput(async ({ request }) => {
+    saved.push(((await request.json()) as { html: string }).html)
+    return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4 }))
+  })
+  await user.click(screen.getByTestId('wiki-html-lock-lost-copy'))
+  expect(await screen.findByText('고치던 소스를 복사했습니다')).toBeInTheDocument()
+  expect(await navigator.clipboard.readText()).toBe(source.value)
+  expect(source.value).toContain('<p>내 수정</p>')
+  const shown = source.value
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument())
+  expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  // 「저장」은 화면에 남아 있던 소스를 그대로 보낸다.
+  expect(saved).toEqual([shown])
+})
+
+/** 다른 사람(김민지)이 편집을 시작했다는 알림(SSE)을 받는다. */
+function lockByOtherBySse(queryClient: QueryClient) {
+  act(() =>
+    handleWikiEvent(queryClient, 'wiki.page.lock', {
+      spaceId: 1,
+      pageId: PAGE_ID,
+      locked: true,
+      holderId: 2,
+      holderName: '김민지',
+      acquiredAt: '2026-11-02T09:05:00Z',
+      expiresAt: '2026-11-02T09:15:00Z',
+    }),
+  )
+}
+
+test('저장되지 않은 띠가 뜬 뒤 남이 편집을 시작하면 문구가 바뀌고 내용은 남는다', async () => {
+  const { queryClient } = await loseLockWithInput(() => rejected(403))
+  lockByOtherBySse(queryClient)
+  await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT))
+  expect(sourceValue()).toContain('<p>내 수정</p>')
+  // 편집이 열려 있는데 「보기만 할 수 있습니다」를 함께 띄우지 않는다.
+  expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument()
+})
+
+test('저장되지 않은 띠에서 「취소」하면 편집이 닫히고, 남이 쥐고 있으면 남의 편집 중 띠가 다시 보인다', async () => {
+  const { user, queryClient } = await loseLockWithInput(() => rejected(403))
+  lockByOtherBySse(queryClient)
+  await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT))
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-lock-banner')).toHaveTextContent('김민지')
+})
+
+test('남의 잠금(409 HTML_LOCKED)에 막힌 「저장」은 기준 version 을 옮기지 않는다', async () => {
+  const saves: number[] = []
+  let version = 3
+  const { user, queryClient } = await loseLockWithInput(
+    async ({ request }) => {
+      saves.push(((await request.json()) as { version: number }).version)
+      return HttpResponse.json(
+        { status: 409, message: '김민지 님이 편집 중입니다', errors: { code: 'HTML_LOCKED', holderName: '김민지' } },
+        { status: 409 },
+      )
+    },
+    () => wikiHtmlPageDetail({ id: PAGE_ID, version }),
+  )
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toEqual([3]))
+  // 남이 저장한 판(4)을 화면이 다시 받는다.
+  version = 4
+  await act(() => queryClient.invalidateQueries({ queryKey: wikiKeys.page(PAGE_ID) }))
+  expect(queryClient.getQueryData<WikiPageDetail>(wikiKeys.page(PAGE_ID))?.version).toBe(4)
+  await waitFor(() => expect(screen.getByTestId('wiki-html-source-save')).toBeEnabled())
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  // 기준이 3 그대로라 서버가 남의 저장을 덮지 않게 막을 수 있다.
+  await waitFor(() => expect(saves).toEqual([3, 3]))
+})
+
+test('저장되지 않은 띠에서 「저장」이 403 이면 권한 상실 띠로 바뀐다', async () => {
+  const { user } = await loseLockWithInput(() => rejected(403))
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  expect(await screen.findByTestId('wiki-html-access-lost')).toHaveTextContent(ACCESS_LOST_TEXT)
+  expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  expect(sourceValue()).toContain('<p>내 수정</p>')
 })
 
 test('신호의 응답을 기다리는 사이 잠금이 풀려도, 그 신호가 거절되면 편집을 닫지 않고 알린다', async () => {
@@ -819,7 +1134,9 @@ test('편집을 끝내기 전 마지막 신호를 기다리는 동안은 소스 
   await user.click(screen.getByTestId('wiki-html-mode-edit'))
   expect(await screen.findByTestId('wiki-html-visual-guard')).toHaveAttribute('inert')
   answer()
-  expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
+  // 보낸 소스가 남지 않았으니 닫지 않고 알리며, 막았던 입력을 푼다(WP-3476).
+  expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-visual-guard')).not.toHaveAttribute('inert')
 })
 
 test('마지막 입력까지 보낸 뒤 권한을 잃었으면, 10분 무입력으로 끝내기 전에 확인해 닫지 않고 알린다', async () => {
@@ -870,7 +1187,7 @@ test('고친 것이 없으면 끝내기 전에 권한을 확인하지 않고 바
 test.each([
   ['연결 끊김', () => HttpResponse.error()],
   ['5xx', () => rejected(503)],
-])('편집을 끝내는 마지막 신호가 %s 로 실패하면 닫지 않고, 다음 간격에 다시 보내 남긴 뒤 끝낸다', async (_, fail) => {
+])('편집을 끝내는 마지막 신호가 %s 로 실패하면 닫지 않고, 다음 간격에 다시 보내 남지 않으면 알린다', async (_, fail) => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
     const beats: { html?: string }[] = []
@@ -892,7 +1209,8 @@ test.each([
     expect(await screen.findByText(/서버에 남기지 못해 편집을 끝내지 않았습니다/)).toBeInTheDocument()
     expect(screen.queryByText(/내 편집이 끝났습니다/)).not.toBeInTheDocument()
     await advance(HTML_EDIT_HEARTBEAT_MS)
-    expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-source')).not.toHaveAttribute('readonly')
     expect(beats).toHaveLength(2)
     expect(beats[1].html).toContain('<p>남길 내용</p>')
   } finally {
