@@ -5,7 +5,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.jayway.jsonpath.JsonPath;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveFolderService;
 import com.workplace.drive.service.DriveSpaceService;
@@ -15,8 +14,6 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -192,14 +189,7 @@ class DriveLocationControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.folderId").value(folderId));
   }
 
-  /** 404 응답 본문에서 요청마다 다른 칸(시각·경로)을 뺀 나머지 — 상태·코드·메시지가 통째로 같은지 비교한다. */
   private Map<String, Object> notFound(String query, long userId) throws Exception {
-    ResultActions r = call(query, userId).andExpect(status().isNotFound());
-    Map<String, Object> body =
-        JsonPath.read(r.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), "$");
-    for (String volatileKey : List.of("timestamp", "path", "traceId")) {
-      body.remove(volatileKey);
-    }
-    return body;
+    return DriveNotFoundBody.of(call(query, userId));
   }
 }

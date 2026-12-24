@@ -131,7 +131,7 @@ public class DriveFolderService {
     requireStillInSpace(folderId, spaceId);
     folders.rename(folderId, name);
     // 업로드가 쥔 폴더 행을 UPDATE 가 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
-    perms.requireRole(spaceId, callerId, "EDITOR");
+    perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");
     notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     return folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
   }
@@ -140,8 +140,7 @@ public class DriveFolderService {
    * 폴더 삭제 가능 여부만 판정한다(쓰기 없음 — 휴지통 op 시퀀스 미증가). #842 — 확인 카드 사전검증(dry-run)과 실행 경로가 공유하는 술어. {@link
    * #delete} 가 같은 {@link #requireFolderSpace} 경로를 쓰므로 술어 포크가 없다.
    *
-   * @throws DriveFolderNotFoundException 폴더 없음
-   * @throws com.workplace.drive.exception.DriveSpaceNotFoundException 공간 비멤버(존재 은닉)
+   * @throws DriveFolderNotFoundException 폴더 없음 · 공간 비구성원(존재 은닉)
    * @throws com.workplace.drive.exception.DriveForbiddenException EDITOR 미만 · 보관된 공간
    */
   @Transactional(readOnly = true)
@@ -167,7 +166,7 @@ public class DriveFolderService {
     }
     trashSubtreeFiles(List.of(subtree), List.of());
     // 파일 행 잠금이 마지막 대기라 여기서 권한을 다시 본다 — 거절되면 휴지통 표시까지 함께 되돌아간다(WP-3366).
-    perms.requireRole(spaceId, callerId, "EDITOR");
+    perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(folderId), callerId);
   }
 
@@ -264,12 +263,7 @@ public class DriveFolderService {
     if (folderId == null) {
       throw new IllegalArgumentException("fileId 또는 folderId 가 필요합니다");
     }
-    long spaceId =
-        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    perms.hidingNonMember(
-        () -> perms.requireRole(spaceId, callerId, "VIEWER"),
-        () -> new DriveFolderNotFoundException(folderId));
-    return new DriveLocationResponse(spaceId, folderId);
+    return new DriveLocationResponse(requireFolderSpace(callerId, folderId, "VIEWER"), folderId);
   }
 
   /**
@@ -301,9 +295,7 @@ public class DriveFolderService {
    */
   @Transactional(readOnly = true)
   public List<DriveFolderPathSegment> path(long callerId, long folderId) {
-    long spaceId =
-        folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    perms.requireRole(spaceId, callerId, "VIEWER");
+    long spaceId = requireFolderSpace(callerId, folderId, "VIEWER");
     Map<Long, DriveFolderResponse> byId = new HashMap<>();
     for (DriveFolderResponse f : folders.listAllFolders(spaceId)) {
       byId.put(f.id(), f);
@@ -339,7 +331,7 @@ public class DriveFolderService {
   public long move(
       long callerId, long folderId, Long targetParentId, boolean notify, Long expectedSpaceId) {
     long spaceId = requireExpectedSpace(folderId, expectedSpaceId);
-    requireEditorHidingFolder(spaceId, callerId, folderId);
+    perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");
     // 하위 여부 확인과 부모 변경 사이에 같은 공간의 다른 이동이 끼어들면 순환이 생긴다(WP-762) — 확인 전에 공간 구조를 잠근다.
     folders.lockSpaceTree(spaceId);
     requireStillInSpace(folderId, spaceId);
@@ -359,18 +351,11 @@ public class DriveFolderService {
       throw new DriveFolderNotFoundException(folderId);
     }
     // 업로드가 쥔 폴더 행을 UPDATE 가 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
-    requireEditorHidingFolder(spaceId, callerId, folderId);
+    perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");
     if (notify) {
       notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     }
     return spaceId;
-  }
-
-  /** 폴더 id 로 들어온 요청의 편집 권한 확인 — 비구성원은 없는 폴더와 같은 404 라 폴더가 어느 공간에 있는지 알 수 없다(WP-3316). */
-  private void requireEditorHidingFolder(long spaceId, long callerId, long folderId) {
-    perms.hidingNonMember(
-        () -> perms.requireRole(spaceId, callerId, "EDITOR"),
-        () -> new DriveFolderNotFoundException(folderId));
   }
 
   /** 복사 — 폴더가 있어야 하는 공간을 따지지 않는 {@link #copy(long, long, Long, Long)}. */
@@ -392,7 +377,7 @@ public class DriveFolderService {
   public DriveFolderResponse copy(
       long callerId, long folderId, Long targetParentId, Long expectedSpaceId) throws IOException {
     long spaceId = requireExpectedSpace(folderId, expectedSpaceId);
-    requireEditorHidingFolder(spaceId, callerId, folderId);
+    perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");
     // 이동과 같은 이유로 확인 전에 공간 구조를 잠근다(WP-762) — 복사 중 대상이 원본 하위로 옮겨지면 복제가 끝없이 이어진다.
     folders.lockSpaceTree(spaceId);
     perms.lockSpaceForInsert(spaceId); // 폴더·파일 행보다 먼저
@@ -404,7 +389,7 @@ public class DriveFolderService {
         spaceId,
         folderId,
         targetParentId,
-        () -> requireEditorHidingFolder(spaceId, callerId, folderId));
+        () -> perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR"));
   }
 
   /**
@@ -547,10 +532,11 @@ public class DriveFolderService {
     }
   }
 
+  /** 살아 있는 폴더의 공간을 찾아 역할을 확인한다 — 비구성원은 없는 폴더와 같은 404(WP-3341). */
   private long requireFolderSpace(long callerId, long folderId, String minRole) {
     long spaceId =
         folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
-    perms.requireRole(spaceId, callerId, minRole);
+    perms.requireFolderRole(spaceId, callerId, folderId, minRole);
     return spaceId;
   }
 }
