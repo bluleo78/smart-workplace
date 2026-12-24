@@ -73,6 +73,8 @@ export function RecordingRow({
   // 소리 주소를 받는 중에도 「일시 정지」여야 그 재생 요청을 멈출 수 있다(WP-3369).
   const playing = active && (player.state.playing || player.state.loading)
   const duration = r.durationMs ?? 0
+  // 화면이 가리키지 않는 줄이라도 남겨 둔 고른 자리가 있으면 막대에 보인다(WP-3377).
+  const keptMs = player.state.kept?.id === r.id ? player.state.kept.positionMs : 0
   // 다시 변환·삭제가 받아들여지면 이 녹음의 재생을 멈춘다(목록이 새로 오기 전에도 소리가 이어지지 않게).
   const pauseIfActive = () => {
     if (player.state.id === r.id) player.pause()
@@ -115,7 +117,7 @@ export function RecordingRow({
               min={0}
               max={duration}
               step={1000}
-              value={active ? Math.min(player.state.positionMs, duration) : 0}
+              value={Math.min(active ? player.state.positionMs : keptMs, duration)}
               onChange={(e) => (active ? player.seek(Number(e.target.value)) : player.play(r.id, Number(e.target.value)))}
             />
           ) : (

@@ -130,15 +130,19 @@ export const WikiRecordingSection = forwardRef<RecordingSectionHandle, WikiRecor
     refresh()
   }, [uploadKey, refresh])
 
-  // 재생 중인 녹음이 재생할 수 없게 되면(다시 변환 중·남이 지움·보관 기간으로 소리 삭제) 멈춘다 — 멈출 단추가 사라져 계속 들리는 일을 막는다.
+  // 재생 중이거나 소리 주소를 받는 중인 녹음이 재생할 수 없게 되면(다시 변환 중·남이 지움·보관 기간으로 소리 삭제) 멈춘다 — 멈출 단추가 사라져 계속 들리는 일을 막는다.
   const playingId = player.state.id
-  const isPlaying = player.state.playing
-  const pausePlayer = player.pause
+  const isLoading = player.state.loading
+  const isActive = player.state.playing || isLoading
+  const { pause: pausePlayer, giveUpLoading } = player
   useEffect(() => {
-    if (playingId == null || !isPlaying || !items) return
+    if (playingId == null || !isActive || !items) return
     const r = items.find((x) => x.id === playingId)
-    if (!r || !recordingHasAudio(recordingRowState(r, null, canEdit))) pausePlayer()
-  }, [items, playingId, isPlaying, pausePlayer, canEdit])
+    if (r && recordingHasAudio(recordingRowState(r, null, canEdit))) return
+    // 주소를 받는 중이었으면 서버가 지워졌다고 답한 때처럼 가리킨 자리의 전문을 열거나 까닭을 알린다 — 누른 것이 조용히 사라지지 않게(WP-3377).
+    if (isLoading) giveUpLoading()
+    else pausePlayer()
+  }, [items, playingId, isActive, isLoading, pausePlayer, giveUpLoading, canEdit])
 
   useImperativeHandle(
     ref,
