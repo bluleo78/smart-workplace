@@ -23,19 +23,19 @@ export interface CreatedIssue {
   title: string
 }
 
-// 내부 폼 — open=true 일 때만 마운트되므로 useState 초기값이 매번 fresh 하게 적용된다.
-// effect 내 setState 없이 깔끔하게 초기화할 수 있다.
+// 내부 폼 — open=true 일 때만 마운트되므로 제목·본문의 useState 초기값이 매번 fresh 하게 적용된다.
+// 프로젝트 목록은 창을 연 뒤에 올 수 있어, 프로젝트만은 비어 있을 때 렌더 중에 기본값을 채운다(effect 없이, WP-3438).
 function WikiCreateIssueForm({
   initialTitle,
   initialBody,
-  initialProjectKey,
+  defaultProjectKey,
   candidateProjects,
   onCreated,
   onClose,
 }: {
   initialTitle: string
   initialBody: string
-  initialProjectKey: string
+  defaultProjectKey: string
   candidateProjects: { key: string; name: string }[]
   onCreated: (issue: CreatedIssue) => void
   onClose: () => void
@@ -44,9 +44,11 @@ function WikiCreateIssueForm({
     title: initialTitle,
     body: initialBody,
     priority: 'MID',
-    projectKey: initialProjectKey,
+    projectKey: defaultProjectKey,
     assigneeIds: [],
   })
+  // 목록이 늦게 온 경우(WP-3438) — 빈 값일 때만 채워, 고른 프로젝트와 그사이 고친 제목·본문은 건드리지 않는다.
+  if (!draft.projectKey && defaultProjectKey) setDraft((s) => ({ ...s, projectKey: defaultProjectKey }))
   // 저장 회차(WP-3427) — 저장을 한 번만 시작하고, 저장 중 취소하고 다시 연 창을 앞 저장이 닫지 않게 한다.
   const { saving, begin } = useSaveSession()
 
@@ -54,8 +56,11 @@ function WikiCreateIssueForm({
     setDraft((s) => ({ ...s, ...patch }))
   }
 
+  // 보낼 수 있나 — 단추의 disabled 와 Enter 제출이 함께 쓴다(WP-3438).
+  const canSubmit = !!draft.projectKey && !!draft.title.trim()
+
   const onConfirm = async () => {
-    if (!draft.projectKey || !draft.title.trim()) return
+    if (!canSubmit) return
     const attempt = begin()
     if (!attempt) return
     try {
@@ -92,7 +97,7 @@ function WikiCreateIssueForm({
         <Button variant="outline" onClick={onClose}>
           취소
         </Button>
-        <Button data-testid="wiki-create-issue-confirm" onClick={() => void onConfirm()} {...busyPrimaryProps(saving)}>
+        <Button data-testid="wiki-create-issue-confirm" onClick={() => void onConfirm()} disabled={!canSubmit} {...busyPrimaryProps(saving)}>
           이슈 생성
         </Button>
       </DialogFooter>
@@ -137,12 +142,12 @@ export function WikiCreateIssueDialog({
         <DialogHeader>
           <DialogTitle>이슈로 만들기</DialogTitle>
         </DialogHeader>
-        {/* open 시에만 마운트 → useState 초기값이 매번 선택 텍스트·프로젝트로 fresh 하게 적용됨. */}
+        {/* open 시에만 마운트 → 제목·본문 초기값이 매번 선택 텍스트로 fresh 하게 적용됨. 늦게 온 기본 프로젝트는 폼이 채운다. */}
         {open && (
           <WikiCreateIssueForm
             initialTitle={initialTitle}
             initialBody={initialBody}
-            initialProjectKey={defaultProjectKey}
+            defaultProjectKey={defaultProjectKey}
             candidateProjects={candidateProjects}
             onCreated={onCreated}
             onClose={onClose}

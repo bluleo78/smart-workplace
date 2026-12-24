@@ -62,7 +62,8 @@ export function MailToIssueDialog({
   // assignable(WP-2639)을 떨어뜨리면 IssueDraftFields 의 담당 후보가 허용 밖 AI 를 거르지 못하므로 그대로 넘긴다. agentGroup(WP-2918)도 구역 나누기에 쓰여 함께 넘긴다.
   const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind, assignable: m.assignable, agentGroup: m.agentGroup }))
 
-  const canSubmit = !!draft && !!value.title && !!value.projectKey
+  // 서버는 공백뿐인 제목을 400 으로 거절하므로 trim 해서 판정한다(WP-3438). 보내는 값은 그대로다.
+  const canSubmit = !!draft && !!value.title.trim() && !!value.projectKey
   // 저장 회차(WP-3427) — 생성을 한 번만 시작하고, 다른 메일로 바뀐 창의 잠금을 앞 생성이 풀지 않게 한다.
   // 닫히는 애니메이션 중에도 제목 칸이 남아 Esc 직후 Enter 가 닿는데, 그 제출도 begin 이 거른다.
   const { saving, begin } = useSaveSession(open, messageId)
