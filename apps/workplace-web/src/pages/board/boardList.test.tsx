@@ -331,6 +331,13 @@ describe('카드 목록', () => {
     expect(location()).toBe('/board/posts/101')
   })
 
+  test('댓글이 없는 카드는 댓글 수를 보이지 않는다', async () => {
+    renderScreen(ui, { path: '/board/1', handlers: cards(createBoardPostRow({ commentCount: 0 })) })
+    const link = await screen.findByRole('link', { name: /신규 입사자 소개/ })
+    expect(link).not.toHaveTextContent('댓글')
+    expect(link).toHaveTextContent('· 12-22 · 조회 32')
+  })
+
   test('https 표지는 그대로 지연 로딩하고, 실패하면 무늬를 보인다', async () => {
     renderScreen(ui, { path: '/board/1', handlers: cards(createBoardPostRow({ coverImageUrl: 'https://example.com/a.png' })) })
     const link = await screen.findByRole('link', { name: /신규 입사자 소개/ })
