@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useDeleteWorklog } from '@/hooks/queries/useIssueWorklogs';
+import { useLastPresent, useValueWhileOpen } from '@/hooks/useLastPresent';
 import { formatDateOnlyMonthDay } from '@/lib/formatters';
 import { formatMinutes } from '@/lib/timeTracking';
 import type { IssueWorklog } from '@/types/issueWorklog';
@@ -30,6 +31,9 @@ export function WorklogListDialog({ projectKey, number, open, onOpenChange, work
   const remove = useDeleteWorklog(projectKey, number);
   // 지우기 확인 중인 기록 — null 이면 확인창이 닫혀 있다.
   const [deleting, setDeleting] = useState<IssueWorklog | null>(null);
+  // 아래 둘은 확인창 그리기에만 쓴다 — 닫히는 동안 설명이 바뀌거나 「지우는 중」 단추가 다시 켜지지 않게(WP-3487).
+  const shownDeleting = useLastPresent(deleting);
+  const shownPending = useValueWhileOpen(remove.isPending, deleting !== null);
 
   function confirmDelete() {
     if (!deleting) return;
@@ -97,15 +101,15 @@ export function WorklogListDialog({ projectKey, number, open, onOpenChange, work
           if (!o && !remove.isPending) setDeleting(null);
         }}
         entityName="작업 기록"
-        itemName={deleting ? formatMinutes(deleting.minutes) : ''}
+        itemName={shownDeleting ? formatMinutes(shownDeleting.minutes) : ''}
         title="작업 기록을 지울까요?"
         description={
-          deleting
-            ? `${deleting.author.name} 님의 ${formatDateOnlyMonthDay(deleting.workDate)} ${formatMinutes(deleting.minutes)} 기록을 지웁니다. 쓴 시간에서 빠지고 되돌릴 수 없습니다.`
+          shownDeleting
+            ? `${shownDeleting.author.name} 님의 ${formatDateOnlyMonthDay(shownDeleting.workDate)} ${formatMinutes(shownDeleting.minutes)} 기록을 지웁니다. 쓴 시간에서 빠지고 되돌릴 수 없습니다.`
             : undefined
         }
         actionLabel="지우기"
-        pending={remove.isPending}
+        pending={shownPending}
         onConfirm={confirmDelete}
         confirmTestId="worklog-delete-confirm"
       />

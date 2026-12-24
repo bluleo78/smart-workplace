@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useLastPresent, useValueWhileOpen } from '@/hooks/useLastPresent';
 
 import { CycleCapacityBar } from '../../components/cycle/CycleCapacityBar';
 import { CycleCompleteDialog } from '../../components/cycle/CycleCompleteDialog';
@@ -134,23 +135,7 @@ export default function CyclesPage() {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    {/* 삭제 확인 — shadcn AlertDialog로 교체 (#145) */}
-                    <DeleteConfirmDialog
-                      entityName="사이클"
-                      itemName={c.name}
-                      impact={deletionImpactNote('cycle', progressById.get(c.id)?.total)}
-                      onConfirm={() => del.mutate(c.id)}
-                      trigger={
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`${c.name} 삭제`}
-                          data-testid={`cycle-delete-${c.id}`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      }
-                    />
+                    <CycleDeleteButton cycle={c} issueCount={progressById.get(c.id)?.total} onDelete={() => del.mutate(c.id)} />
                   </div>
                 )}
               </div>
@@ -188,6 +173,39 @@ export default function CyclesPage() {
         />
       )}
     </TabScreen>
+  );
+}
+
+// 데스크톱 행의 휴지통 단추 + 삭제 확인. 열림 상태를 들고 있어야 닫히는 동안의 처리를 가릴 수 있다(WP-3487).
+function CycleDeleteButton({
+  cycle: c,
+  issueCount,
+  onDelete,
+}: {
+  cycle: CycleResponse;
+  /** 사이클의 이슈 수(진행률 total) — 삭제 확인창의 영향 안내(WP-488). */
+  issueCount: number | undefined;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // 삭제 뒤 진행률이 갱신돼도 닫히는 창의 안내는 그대로 둔다(WP-3487).
+  const impact = useValueWhileOpen(deletionImpactNote('cycle', issueCount), open);
+  return (
+    // 삭제 확인 — shadcn AlertDialog로 교체 (#145). 트리거를 함께 넘겨 닫힌 뒤 포커스가 단추로 돌아온다.
+    <DeleteConfirmDialog
+      entityName="사이클"
+      itemName={c.name}
+      impact={impact}
+      open={open}
+      onOpenChange={setOpen}
+      // 닫히는 중인 창의 단추도 눌린다 — 취소한 뒤의 누름이나 연타가 삭제를 보내지 않게 열려 있을 때만 부른다(WP-3487).
+      onConfirm={() => { if (open) onDelete(); }}
+      trigger={
+        <Button variant="ghost" size="icon" aria-label={`${c.name} 삭제`} data-testid={`cycle-delete-${c.id}`}>
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      }
+    />
   );
 }
 
@@ -255,6 +273,12 @@ function CycleMobileActions({
   issueCountOf: (cycleId: number) => number | undefined;
 }) {
   const [deleteTarget, setDeleteTarget] = useState<CycleResponse | null>(null);
+  // 닫는 순간 대상이 비므로 닫히는 동안에는 열려 있던 때의 이름·안내로 그린다(WP-3487). 열림·확인은 deleteTarget 을 그대로 본다.
+  const shownTarget = useLastPresent(deleteTarget);
+  const impact = useValueWhileOpen(
+    deletionImpactNote('cycle', deleteTarget ? issueCountOf(deleteTarget.id) : undefined),
+    deleteTarget != null,
+  );
   return (
     <>
       <MobileActionSheet
@@ -279,8 +303,8 @@ function CycleMobileActions({
       />
       <DeleteConfirmDialog
         entityName="사이클"
-        itemName={deleteTarget?.name ?? ''}
-        impact={deletionImpactNote('cycle', deleteTarget ? issueCountOf(deleteTarget.id) : undefined)}
+        itemName={shownTarget?.name ?? ''}
+        impact={impact}
         open={deleteTarget != null}
         onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
         onConfirm={() => { if (deleteTarget) onDelete(deleteTarget); }}

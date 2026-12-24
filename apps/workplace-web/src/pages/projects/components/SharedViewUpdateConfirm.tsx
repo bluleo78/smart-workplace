@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { useLastPresent } from '@/hooks/useLastPresent';
 
 import type { SavedViewState } from '../hooks/useSavedViewState';
 
@@ -18,6 +19,8 @@ export function SharedViewUpdateConfirm({
 }: {
   saved: Pick<SavedViewState, 'updateConfirmTarget' | 'setUpdateConfirmTarget' | 'confirmUpdate'>;
 }) {
+  // 글에만 쓴다 — 닫히는 애니메이션 동안 뷰 이름이 비지 않게(WP-3487).
+  const shownTarget = useLastPresent(saved.updateConfirmTarget);
   return (
     <AlertDialog
       open={saved.updateConfirmTarget !== null}
@@ -29,7 +32,7 @@ export function SharedViewUpdateConfirm({
         <AlertDialogHeader>
           <AlertDialogTitle>공유된 뷰 업데이트</AlertDialogTitle>
           <AlertDialogDescription>
-            &apos;{saved.updateConfirmTarget?.name}&apos;은(는) 공유된 뷰입니다. 지금 업데이트하면 변경된 필터가
+            &apos;{shownTarget?.name}&apos;은(는) 공유된 뷰입니다. 지금 업데이트하면 변경된 필터가
             이 뷰를 보는 다른 사람에게도 즉시 반영됩니다. 계속하시겠습니까?
           </AlertDialogDescription>
         </AlertDialogHeader>

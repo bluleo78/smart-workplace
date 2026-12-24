@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
+import { useLastPresent } from '@/hooks/useLastPresent';
 import { labelWithValue } from '@/lib/labelWithValue';
 import { cn, usernameHandle } from '@/lib/utils';
 
@@ -155,6 +156,8 @@ function ReporterPicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [handOver, setHandOver] = useState<ReporterOption | null>(null);
+  // 확인 창 글에만 쓴다 — 닫히는 애니메이션 동안 받는 사람 이름이 비지 않게(WP-3487).
+  const shownHandOver = useLastPresent(handOver);
 
   // 오픈 프로젝트: 구성원이 아니어도 볼 수 있는 사람 전부가 후보라 워크스페이스 디렉터리를 검색한다(WP-967).
   // 그 밖(비공개·개인): 지금처럼 프로젝트 구성원만 — 두 소스·필터링 방식은 훅 하나가 가린다.
@@ -250,9 +253,9 @@ function ReporterPicker({
       <AlertDialog open={handOver !== null} onOpenChange={(o) => !o && setHandOver(null)}>
         <AlertDialogContent data-testid="reporter-handover-confirm">
           <AlertDialogHeader>
-            <AlertDialogTitle>보고자를 {handOver?.name}님에게 넘길까요?</AlertDialogTitle>
+            <AlertDialogTitle>보고자를 {shownHandOver?.name}님에게 넘길까요?</AlertDialogTitle>
             <AlertDialogDescription>
-              넘기면 보고자로서 가진 권한(이 이슈의 내용 수정·삭제·보고자 바꾸기)도 {handOver?.name}님에게 갑니다. 프로젝트
+              넘기면 보고자로서 가진 권한(이 이슈의 내용 수정·삭제·보고자 바꾸기)도 {shownHandOver?.name}님에게 갑니다. 프로젝트
               소유자·관리자가 아니면 다시 되돌릴 수 없습니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
