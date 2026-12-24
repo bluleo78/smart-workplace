@@ -47,8 +47,8 @@ import { useInitialIssuePrefetch } from '@/hooks/useInitialIssuePrefetch'
 import { useInitialMailPrefetch } from '@/hooks/useInitialMailPrefetch'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIssueOriginTracker } from '@/hooks/useIssueOrigin'
+import { usePushSyncOnLogin } from '@/hooks/usePushSyncOnLogin'
 import { openPushTarget, takePendingPushTarget } from '@/lib/push/openTarget'
-import { syncPushOnLogin } from '@/lib/push/subscription'
 import { GlobalPersonCardAssignHost } from '@/pages/projects/components/PersonCardAssignHost'
 
 export function AppLayout() {
@@ -68,9 +68,8 @@ export function AppLayout() {
   useShareHotkeys()
 
   // 앱 진입(로그인·새로고침·테넌트 전환) 시 이 기기 구독을 서버에 재등록 — 계정 전환 시 소유자 이전·VAPID 키 변경 재구독.
-  useEffect(() => {
-    void syncPushOnLogin()
-  }, [user?.id])
+  // 실패하면 앱을 열어 둔 채 다시 시도한다 (WP-3359).
+  usePushSyncOnLogin(user?.id)
 
   // 이슈 상세의 "이전 화면으로 돌아가기"가 출발 화면을 찾도록 히스토리 위치를 기록(#885).
   useIssueOriginTracker()
