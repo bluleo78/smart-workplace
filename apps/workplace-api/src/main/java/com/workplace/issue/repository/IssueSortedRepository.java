@@ -150,8 +150,7 @@ public class IssueSortedRepository {
    *   <li>dueDate: 마감 없음은 방향과 무관하게 맨 뒤.
    *   <li>priority: 순위 HIGHEST 0 → HIGH 1 → MID 2 → LOW 3 → LOWEST 4({@link
    *       IssuePriorities#ORDER}). asc = 높은 우선순위 먼저(화면 표시 순서·체크리스트 정렬의 ASC 와 같은 뜻), desc 는 그 반대.
-   *       체크리스트의 3단계 CASE 는 HIGHEST·LOWEST 를 「그 밖」으로 뭉치므로 쓰지 않고 5단계 전체로 매긴다. 컬럼이 NOT NULL 이라 플래그가
-   *       없다.
+   *       체크리스트 정렬({@link IssueRepository#searchChecklist})도 같은 순위 식을 쓴다. 컬럼이 NOT NULL 이라 플래그가 없다.
    *   <li>createdAt·updatedAt: 시각 그대로(NOT NULL).
    *   <li>status: 범주 순위(TODO 0 → IN_PROGRESS 1 → DONE 2 → CANCELED 3) → 프로젝트 상태 position →
    *       status_id. 횡단 목록에서도 같은 식이라 프로젝트가 달라도 범주 순서가 먼저다. status_id 는 position 이 같은 다른 프로젝트 상태끼리
