@@ -93,3 +93,32 @@ test('원본 원문을 먼저 자르고 조각마다 cid 이미지를 치환한�
   )
   expect(fetched).toEqual(['1', '2'])
 })
+
+test('이름이 같은 두 그림은 조각으로 잘라도 저마다 보낼 첨부로 보인다 (WP-3474)', async () => {
+  const fetched: string[] = []
+  server.use(
+    http.get('/api/v1/mail/attachments/:id/content', ({ params }) => {
+      fetched.push(String(params.id))
+      return new HttpResponse(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } })
+    }),
+  )
+  // Content-ID 가 저장되지 않은 메일 — 원본 이름 「img/1.png」·「img_1.png」 가 둘 다 「img_1.png」 로 온다
+  const twin = (id: number, contentId: string): QuoteInlineImage => ({
+    contentId,
+    attachment: { id, filename: 'img_1.png', contentType: 'image/png', sizeBytes: 3, contentId: null },
+  })
+  const user = userEvent.setup()
+  renderWithProviders(
+    block(threadQuote('<p>최근</p><img src="cid:img/1.png">', '<p>지난</p><img src="cid:img_1.png">'), [
+      twin(1, 'img/1.png'),
+      twin(2, 'img_1.png'),
+    ]),
+  )
+  await waitFor(() => expect(fetched).toEqual(['1']))
+
+  await user.click(toggle())
+  await waitFor(() =>
+    expect(screen.getByTestId('mail-compose-quote-older-frame').getAttribute('srcdoc')).toContain('data:image/png'),
+  )
+  expect(fetched).toEqual(['1', '2'])
+})

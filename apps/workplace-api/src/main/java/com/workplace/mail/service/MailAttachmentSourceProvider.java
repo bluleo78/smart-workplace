@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -58,12 +59,23 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
 
   /**
    * 검색에 쓰는 정리한 이름(WP-3474) — {@link MailAttachmentNames#display} 의 NFC·금지 문자 「_」 치환을 SQL 로 옮긴 식. DB
-   * 의 파일명은 보낸 사람의 원본이라, 원본으로 거르면 화면에 보이는 이름으로 찾을 수 없다. 이름이 없으면 빈 문자열. 255자를 넘는 이름은 자르기 전 이름으로 검색된다.
+   * 의 파일명은 보낸 사람의 원본이라, 원본으로 거르면 화면에 보이는 이름으로 찾을 수 없다. 이름이 없으면 빈 문자열. 255자로 자르는 것은 옮기지 않았다 — 그보다 긴
+   * 이름은 {@link #OVERLONG_NAME} 으로 따로 다룬다.
    */
   private static final Field<String> CLEANED_NAME =
       DSL.field(
           "regexp_replace(normalize(coalesce({0}, ''), NFC), {1}, '_', 'g')",
           String.class, CONTENT_ATTACHMENT.FILENAME, DSL.val(SafeFileNames.FORBIDDEN_PG_REGEX));
+
+  /**
+   * 화면에는 잘려 보이는 긴 이름인가(WP-3474) — 자르는 규칙(확장자 살리기)은 Java 에만 있어, SQL 은 이런 행을 검색 후보로 남기기만 하고 {@link
+   * #matchesShownName} 이 보이는 이름으로 견준다. 긴 이름은 드물어 원본의 바이트 수로 먼저 걸러, 대부분의 행은 이름을 정리하지 않고 끝낸다(정리한 이름의
+   * 글자 수는 원본의 바이트 수를 넘지 않는다).
+   */
+  private static final Condition OVERLONG_NAME =
+      DSL.octetLength(CONTENT_ATTACHMENT.FILENAME)
+          .gt(SafeFileNames.MAX_LENGTH)
+          .and(DSL.length(CLEANED_NAME).gt(SafeFileNames.MAX_LENGTH));
 
   /** 대체 이름 「attachment-{id}」 의 SQL 식 — 이름으로 쓸 글자가 없는 첨부를 그 이름으로 찾는 데 쓴다. */
   private static final Field<String> FALLBACK_NAME =
@@ -113,14 +125,17 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
   @Transactional(readOnly = true)
   public List<Entry> list(long callerId, String q, Cursor cursor, int limit) {
     int batch = Math.max(limit + 1, MIN_BATCH);
+    // 이름을 NFC·금지 문자 「_」 로 맞춰 견주므로 검색어도 똑같이 맞춘다 — 보낸 사람의 원본 이름(「Q1/Q2.pdf」)을 붙여 넣어도 찾게. 검색어가 없으면
+    // null
+    String term = q == null || q.isBlank() ? null : SafeFileNames.replaceForbidden(q);
     List<Entry> out = new ArrayList<>();
     Cursor at = cursor;
     for (int pass = 0; pass < MAX_PASSES && out.size() < limit + 1; pass++, batch *= 2) {
-      List<Record> rows = candidates(callerId, q, at, batch);
+      List<Record> rows = candidates(callerId, term, at, batch);
       if (rows.isEmpty()) break;
       Set<Long> inlined = inlinedIds(rows);
       for (Record r : rows) {
-        if (inlined.contains(r.get(EMAIL_ATTACHMENT.ID)) || !matchesShownName(r)) continue;
+        if (inlined.contains(r.get(EMAIL_ATTACHMENT.ID)) || !matchesShownName(r, term)) continue;
         out.add(toEntry(r));
         if (out.size() == limit + 1) break;
       }
@@ -131,23 +146,22 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
     return out;
   }
 
-  /** 정렬된 후보 첨부 행(인라인 판정 전) — cursor 다음부터 batch 개. */
-  private List<Record> candidates(long callerId, String q, Cursor cursor, int batch) {
+  /** 정렬된 후보 첨부 행(인라인 판정 전) — cursor 다음부터 batch 개. term 은 정리한 검색어(없으면 null). */
+  private List<Record> candidates(long callerId, String term, Cursor cursor, int batch) {
     // 이름 부분일치(선택) — 화면에 보이는 이름 기준. 이름이 있는지는 Java 규칙만 정확히 알아, SQL 은 두 판정을 함께 뽑아
     // 넓게 거르고 matchesShownName 이 행마다 맞는 쪽을 고른다(WP-3474)
     Condition nameHit = DSL.trueCondition();
     Condition fallbackHit = DSL.trueCondition();
     Condition search = DSL.noCondition();
-    if (q != null && !q.isBlank()) {
-      // 이름을 NFC·금지 문자 「_」 로 맞춰 견주므로 검색어도 똑같이 맞춘다 — 보낸 사람의 원본 이름(「Q1/Q2.pdf」)을 붙여 넣어도 찾게
-      String pattern = LikePatternUtils.containsPattern(SafeFileNames.replaceForbidden(q));
+    if (term != null) {
+      String pattern = LikePatternUtils.containsPattern(term);
       nameHit = CLEANED_NAME.likeIgnoreCase(pattern, '\\');
       // 이름 없는 행에는 영문·숫자·가나·한자·한글 음절이 없다 — 「attachment」 검색이 이름 있는 첨부를 후보로 끌어오지 않게 먼저 거른다
       fallbackHit =
           FALLBACK_NAME
               .likeIgnoreCase(pattern, '\\')
               .and(DSL.condition("{0} !~ '[0-9A-Za-zぁ-ヿ一-鿿가-힣]'", CLEANED_NAME));
-      search = nameHit.or(fallbackHit);
+      search = nameHit.or(fallbackHit).or(cutNameCandidate(term));
     }
 
     var query =
@@ -194,10 +208,33 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
         query.orderBy(Cursor.order(MAIL_AT, EMAIL_ATTACHMENT.ID)).limit(batch).fetch());
   }
 
-  /** 화면에 보이는 이름이 검색어에 맞는지 — 이름이 있으면 정리한 이름, 없으면 대체 이름의 판정을 본다. 검색어가 없으면 항상 참. */
-  private static boolean matchesShownName(Record r) {
-    boolean unnamed = MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)) == null;
-    return r.get(unnamed ? FALLBACK_HIT : NAME_HIT, Boolean.class);
+  /**
+   * 잘려 보이는 이름에만 맞을 수 있는 행(WP-3474) — 보이는 이름은 「앞부분 + 확장자」라, 자르기 전 이름에 없는 검색어는 잘린 자리를 걸친 것뿐이다. 그때는
+   * 검색어의 마지막 「.」 앞뒤가 저마다 원래 이름에 들어 있다. 긴 이름을 모두 후보로 넣으면 후보 수 상한({@link #MAX_PASSES})을 써 버려 맞는 첨부를
+   * 놓치므로 이렇게 좁힌다.
+   */
+  private static Condition cutNameCandidate(String term) {
+    int dot = term.lastIndexOf('.');
+    if (dot <= 0) return DSL.falseCondition();
+    return OVERLONG_NAME
+        .and(
+            CLEANED_NAME.likeIgnoreCase(
+                LikePatternUtils.containsPattern(term.substring(0, dot)), '\\'))
+        .and(
+            CLEANED_NAME.likeIgnoreCase(
+                LikePatternUtils.containsPattern(term.substring(dot)), '\\'));
+  }
+
+  /**
+   * 화면에 보이는 이름이 검색어(term — 정리한 값, 없으면 null)에 맞는지. 이름이 없으면 대체 이름, 있으면 정리한 이름의 SQL 판정을 보고, 그것이 맞지 않아도
+   * 잘려 보이는 긴 이름({@link #OVERLONG_NAME})이 있으니 보이는 이름으로 한 번 더 견준다. 검색어가 없으면 항상 참.
+   */
+  private static boolean matchesShownName(Record r, String term) {
+    if (term == null) return true;
+    String shown = MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME));
+    if (shown == null) return r.get(FALLBACK_HIT, Boolean.class);
+    return r.get(NAME_HIT, Boolean.class)
+        || shown.toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT));
   }
 
   /**

@@ -367,6 +367,49 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
     assertThat(mailIds(caller, "invoice\u202Efdp")).containsExactly(bidi);
   }
 
+  /** 255자를 넘는 이름은 잘려 보인다(WP-3474) — 화면에 보이는 잘린 이름으로도, 보낸 사람이 지은 전체 이름으로도 찾는다. */
+  @Test
+  void mail_overlongName_foundByShownName() {
+    long caller = seedUser("ln");
+    long account = seedAccount(caller, false);
+    long msg = seedMail(account, "메일", null, "a@x.com", now.minusMinutes(5), null);
+    String raw = "Report/" + "가".repeat(290) + "tail.pdf";
+    String shown = "Report_" + "가".repeat(244) + ".pdf";
+    long id = seedMailAttachment(msg, 0, raw, null);
+    // 길어도 검색어와 맞지 않는 이름은 섞이지 않는다
+    seedMailAttachment(msg, 1, "나".repeat(300) + ".pdf", null);
+    seedMailAttachment(msg, 2, "가.txt", null);
+
+    assertThat(service.virtualAttachments(caller, "MAIL", null, null, 50).items())
+        .extracting(VirtualAttachmentResponse::name)
+        .contains(shown);
+    assertThat(mailIds(caller, shown)).containsExactly(id);
+    // 대소문자를 가리지 않고, 잘린 자리(이름 끝 + 확장자)만 넣어도 찾는다
+    assertThat(mailIds(caller, "가가.PDF")).containsExactly(id);
+    assertThat(mailIds(caller, raw)).containsExactly(id);
+    assertThat(mailIds(caller, "가가.txt")).isEmpty();
+  }
+
+  /** 긴 이름의 첨부가 아무리 많아도 후보 수 상한을 써 버리지 않아, 그 뒤의 맞는 첨부를 찾는다(WP-3474). */
+  @Test
+  void mail_manyOverlongNames_doNotHideMatch() {
+    long caller = seedUser("lm");
+    long account = seedAccount(caller, false);
+    long old = seedMail(account, "옛 메일", null, "a@x.com", now.minusMinutes(9), null);
+    long hit = seedMailAttachment(old, 0, "invoice.pdf", null);
+    long recent = seedMail(account, "새 메일", null, "a@x.com", now.minusMinutes(1), null);
+    // limit 1 이면 후보는 네 번에 걸쳐 최대 300행(20+40+80+160)
+    for (int i = 0; i < 310; i++) {
+      seedMailAttachment(recent, i, "가".repeat(300) + i + ".pdf", null);
+    }
+
+    for (String q : List.of("invoice", "invoice.pdf")) {
+      assertThat(service.virtualAttachments(caller, "MAIL", q, null, 1).items())
+          .extracting(VirtualAttachmentResponse::mailAttachmentId)
+          .containsExactly(hit);
+    }
+  }
+
   /** 이름으로 쓸 글자가 없는 첨부는 「attachment-{id}」 로 보이고 그 이름으로 찾아진다. 이름이 있는 첨부는 그 검색에 섞이지 않는다. */
   @Test
   void mail_unnamedAttachment_shownAndFoundByFallbackName() {

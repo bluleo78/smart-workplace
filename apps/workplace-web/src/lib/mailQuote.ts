@@ -210,7 +210,7 @@ export function buildQuote(detail: EmailMessageDetail, mode: 'reply' | 'forward'
   if (detail.bodyHtml) {
     const doc = parseMailHtml(detail.bodyHtml);
     // innerHTML 직렬화 전에 cid 이미지 정리 — 해석 불가 참조는 제거돼 발송·미리보기 모두에서 빠진다
-    inlineImages = collectQuoteInlineImages(doc.body, detail.attachments ?? []);
+    inlineImages = collectQuoteInlineImages(doc.body, detail.bodyHtml, detail.attachments ?? []);
     innerHtml = doc.body.innerHTML;
     // detail.bodyText 가 비어있지 않으면 그것을 우선(빈 문자열이면 HTML 추출로 폴백).
     innerText = detail.bodyText || extractBlockText(doc.body);

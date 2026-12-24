@@ -9,9 +9,12 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -53,8 +56,8 @@ public final class MailInlineImages {
 
   /**
    * 본문이 참조하는 cid 값들(rawRefs — {@link #CID_SRC_PG_REGEX} 로 뽑은 정규화 전 값)이 가리켜 화면이 본문에 그리는(목록에서 빼는) 첨부
-   * id. attachments 는 메일 상세 응답과 같은 값·순서(ordinal 오름차순, 없으면 뒤, 다음 id)여야 한다 — 한 cid 에 여러 첨부가 맞으면 앞의 것
-   * 하나만 쓰인다.
+   * id. attachments 는 메일 상세 응답과 같은 값·순서(ordinal 오름차순, 없으면 뒤, 다음 id)여야 한다 — 한 cid 에 여러 첨부가 맞으면 다른
+   * cid 가 가져가지 않은 앞의 것 하나만 쓰인다.
    */
   public static Set<Long> inlinedIds(
       Collection<String> rawRefs, List<EmailAttachmentMeta> attachments) {
@@ -68,34 +71,84 @@ public final class MailInlineImages {
       // 화면은 빈 값("cid:")을 건너뛴다(빈 문자열은 falsy)
       if (raw != null && !raw.isEmpty()) cids.add(normalize(raw));
     }
-    for (String cid : cids) {
-      EmailAttachmentMeta att = find(cid, inlinable);
-      if (att != null) out.add(att.id());
-    }
+    match(cids, inlinable).values().forEach(att -> out.add(att.id()));
     return out;
   }
 
   /**
-   * cid 에 대응하는 첨부 — 화면의 findCidAttachment 와 같다. 인라인 후보(이미 거른 것) 중 (1) Content-ID 가 같은 것, 없으면 (2)
-   * 파일명이 cid 또는 cid 의 「@」 앞부분과 같은 것(Graph 는 Content-ID 를 저장하지 않지만 발신 클라이언트가 cid 를 파일명으로 쓰는 경우가 많다).
-   * 첨부 파일명은 정리한 이름으로 오므로(WP-3474) 파일명 비교에서만 cid 도 같은 규칙({@link #cidNameKey})으로 정리한다.
+   * cid 들(정규화 값, 본문에 나온 순서)에 대응하는 첨부 — 화면의 matchCidAttachments 와 같다. 인라인 후보(이미 거른 것) 중 (1)
+   * Content-ID 가 같은 것, 없으면 (2) 파일명이 cid 또는 cid 의 「@」 앞부분과 같은 것(Graph 는 Content-ID 를 저장하지 않지만 발신
+   * 클라이언트가 cid 를 파일명으로 쓰는 경우가 많다). 첨부 파일명은 정리한 이름으로 오므로(WP-3474) 파일명 비교에서만 cid 도 같은 규칙({@link
+   * #cidNameKey})으로 정리한다.
+   *
+   * <p>정리하면 이름이 같아지는 첨부({@code img/1.png}·{@code img_1.png})가 여럿이면 다른 cid 가 이미 가져간 것을 건너뛴다. 다만
+   * {@code image001.png@01D…} 와 {@code image001.png} 는 같은 그림의 두 표기로 보아 한 첨부를 함께 가리키고(WP-1522), 남은
+   * 첨부가 없어도 앞의 것을 함께 가리킨다.
    */
-  private static EmailAttachmentMeta find(String cid, List<EmailAttachmentMeta> inlinable) {
-    for (EmailAttachmentMeta a : inlinable) {
-      String c = a.contentId();
-      if (c != null && !c.isEmpty() && normalize(c).equals(cid)) return a;
+  private static Map<String, EmailAttachmentMeta> match(
+      Set<String> cids, List<EmailAttachmentMeta> inlinable) {
+    Map<String, EmailAttachmentMeta> matched = new HashMap<>();
+    // 다른 cid 가 이미 가져간 첨부 id — Content-ID 일치는 확실하므로 본문 순서와 상관없이 먼저 가져간다
+    Set<Long> taken = new HashSet<>();
+    for (String cid : cids) {
+      for (EmailAttachmentMeta a : inlinable) {
+        String c = a.contentId();
+        if (c != null && !c.isEmpty() && normalize(c).equals(cid)) {
+          matched.put(cid, a);
+          taken.add(a.id());
+          break;
+        }
+      }
     }
-    int at = cid.indexOf('@');
-    String local = at < 0 ? cid : cid.substring(0, at);
-    // 「@」로 먼저 가른 뒤 각각 정리한다. 정리하면 쓸 글자가 없는 값(null)은 어떤 이름과도 맞지 않는다
-    String cidKey = cidNameKey(cid);
-    String localKey = cidNameKey(local);
-    for (EmailAttachmentMeta a : inlinable) {
-      if (a.filename() == null) continue;
-      String name = a.filename().toLowerCase(Locale.ROOT);
-      if (name.equals(cidKey) || name.equals(localKey)) return a;
+    for (String cid : cids) {
+      if (matched.containsKey(cid)) continue;
+      EmailAttachmentMeta att =
+          findByName(cid, inlinable, otherNotation(cid, cids, matched), taken);
+      if (att == null) continue;
+      matched.put(cid, att);
+      taken.add(att.id());
+    }
+    return matched;
+  }
+
+  /** 같은 그림의 다른 표기로 이미 맞춘 첨부 — 「@…」 가 붙은 cid 는 붙지 않은 cid 와, 붙지 않은 cid 는 붙은 첫 cid 와 짝이다. 없으면 null. */
+  private static EmailAttachmentMeta otherNotation(
+      String cid, Set<String> cids, Map<String, EmailAttachmentMeta> matched) {
+    String local = localPart(cid);
+    if (!cid.equals(local)) return matched.get(local);
+    for (String other : cids) {
+      if (matched.containsKey(other) && localPart(other).equals(local)) return matched.get(other);
     }
     return null;
+  }
+
+  /** 파일명이 cid 와 맞는 첨부 — 다른 표기와 함께 가리킬 것(shared), 아직 가져가지 않은 앞의 것, 맨 앞의 것 순으로 고른다. 없으면 null. */
+  private static EmailAttachmentMeta findByName(
+      String cid,
+      List<EmailAttachmentMeta> inlinable,
+      EmailAttachmentMeta shared,
+      Set<Long> taken) {
+    // 「@」로 먼저 가른 뒤 각각 정리한다. 정리하면 쓸 글자가 없는 값(null)은 어떤 이름과도 맞지 않는다
+    String cidKey = cidNameKey(cid);
+    String localKey = cidNameKey(localPart(cid));
+    List<EmailAttachmentMeta> matches =
+        inlinable.stream()
+            .filter(a -> a.filename() != null)
+            .filter(
+                a -> {
+                  String name = a.filename().toLowerCase(Locale.ROOT);
+                  return name.equals(cidKey) || name.equals(localKey);
+                })
+            .toList();
+    if (matches.isEmpty()) return null;
+    if (shared != null && matches.contains(shared)) return shared;
+    return matches.stream().filter(a -> !taken.contains(a.id())).findFirst().orElse(matches.get(0));
+  }
+
+  /** cid 의 「@」 앞부분(없으면 전체). */
+  private static String localPart(String cid) {
+    int at = cid.indexOf('@');
+    return at < 0 ? cid : cid.substring(0, at);
   }
 
   /** cid 를 첨부 파일명과 견줄 값으로 — 보이는 이름 규칙({@link MailAttachmentNames#display})을 적용하고 소문자화(WP-3474). */
