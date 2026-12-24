@@ -137,11 +137,14 @@ export function M365FolderPicker({
       }
       confirm={{
         label: action === 'copy' ? '여기로 복사' : '여기로 이동',
+        // 처리 중에는 끄지 않고 busy 로 잠근다 — 방금 누른 초점을 지킨다. 누를 수 없는 사유만 disabled 다(FolderPickerModal 과 같다).
         disabled:
-          submitting ||
           newBusy ||
           (current != null && current === blockedFolderId) ||
           (action === 'move' && current === currentFolderId),
+        busy: submitting,
+        submitting,
+        focusCancelWhenOff: true,
         onClick: () => {
           setErrorHidden(false)
           onConfirm({ driveId: targetDriveId, itemId: current })

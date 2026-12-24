@@ -77,9 +77,10 @@ describe('m365DriveApi 업로드', () => {
 
 describe('m365DriveApi 이동(WP-3357)', () => {
   it('항목의 move 주소로 본문을 보낸다', async () => {
+    const signal = new AbortController().signal
     const post = vi.spyOn(client, 'post').mockResolvedValue({ data: {} })
-    await m365DriveApi.moveItem('b!d', 'I 1', { accountId: 7, targetItemId: 'F1' })
-    expect(post).toHaveBeenCalledWith('/drive/m365/drives/b!d/items/I%201/move', { accountId: 7, targetItemId: 'F1' })
+    await m365DriveApi.moveItem('b!d', 'I 1', { accountId: 7, targetItemId: 'F1' }, signal)
+    expect(post).toHaveBeenCalledWith('/drive/m365/drives/b!d/items/I%201/move', { accountId: 7, targetItemId: 'F1' }, { signal })
   })
 })
 

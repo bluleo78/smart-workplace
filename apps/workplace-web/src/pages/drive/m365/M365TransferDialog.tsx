@@ -28,6 +28,13 @@ interface TransferState {
   item: SharePointItem
 }
 
+/** 응답을 기다리는 동안 신원이 바뀌면 끊는 신호 — 앞 사용자의 결과가 새 사용자에게 알림으로 뜨지 않게. 끝나면 release 를 부른다. */
+function identitySignal() {
+  const identity = new AbortController()
+  const release = onIdentityChange(() => identity.abort())
+  return { signal: identity.signal, release }
+}
+
 export function M365TransferDialog({
   ref,
   libraries,
@@ -79,13 +86,19 @@ export function M365TransferDialog({
       setError(null)
       // 앞선 확정이 남긴 초점 예약을 지운다.
       focusList.current = false
+      const { signal, release } = identitySignal()
       try {
         const outcome = await run(place, () =>
-          m365DriveApi.moveItem(place.driveId, item.id, {
-            accountId: place.accountId,
-            // 루트는 키를 아예 넣지 않는다.
-            ...(targetItemId != null ? { targetItemId } : {}),
-          }),
+          m365DriveApi.moveItem(
+            place.driveId,
+            item.id,
+            {
+              accountId: place.accountId,
+              // 루트는 키를 아예 넣지 않는다.
+              ...(targetItemId != null ? { targetItemId } : {}),
+            },
+            signal,
+          ),
         )
         if (outcome !== 'consent') onDeleted(item.id)
         if (outcome === 'done') toast.success('이동했습니다')
@@ -93,6 +106,7 @@ export function M365TransferDialog({
         if (outcome !== 'consent') focusList.current = true
         close()
       } catch (err) {
+        if (signal.aborted) return
         const unknown = isUnknownOutcome(err)
         const message = unknown ? unknownMessage('옮기지 못했습니다') : extractApiError(err, '옮기지 못했습니다')
         if (left.current || round.current !== own) {
@@ -102,6 +116,8 @@ export function M365TransferDialog({
         // 결과를 모르면 이미 옮겨져 다시 읽은 목록에서 행이 사라질 수 있다.
         if (unknown) focusList.current = true
         setError(message)
+      } finally {
+        release()
       }
     })
 
@@ -111,9 +127,7 @@ export function M365TransferDialog({
       const { round: own, place, item } = current
       setError(null)
       focusList.current = false
-      // 접수를 기다리는 동안 신원이 바뀌면 요청을 끊는다 — 새 사용자에게 추적·알림이 시작되지 않게.
-      const identity = new AbortController()
-      const unsubscribe = onIdentityChange(() => identity.abort())
+      const { signal, release } = identitySignal()
       try {
         const outcome = await run(
           place,
@@ -127,7 +141,7 @@ export function M365TransferDialog({
                 // 루트는 키를 아예 넣지 않는다.
                 ...(target.itemId != null ? { targetItemId: target.itemId } : {}),
               },
-              identity.signal,
+              signal,
             )
             // 창을 닫았거나 화면을 떠났어도 접수된 복사는 끝까지 알린다. 기다리지 않는다 — 창이 처리 중으로 남지 않게.
             void followM365Copy({ token: accepted.token, itemName: item.name, onSettled: () => refresh(target.driveId) })
@@ -143,14 +157,14 @@ export function M365TransferDialog({
         if (outcome === 'gone') focusList.current = true
         close()
       } catch (err) {
-        if (identity.signal.aborted) return
+        if (signal.aborted) return
         const message = isUnknownOutcome(err)
           ? unknownMessage('복사하지 못했습니다')
           : extractApiError(err, '복사하지 못했습니다')
         if (left.current || round.current !== own) toast.error(message)
         else setError(message)
       } finally {
-        unsubscribe()
+        release()
       }
     })
 
@@ -160,15 +174,17 @@ export function M365TransferDialog({
    */
   const createFolder = async (current: TransferState, driveId: string, parentId: string | null, name: string) => {
     const { round: own, place } = current
+    const { signal, release } = identitySignal()
     try {
-      const folder = await m365DriveApi.createFolder(driveId, {
-        accountId: place.accountId,
-        ...(parentId != null ? { itemId: parentId } : {}),
-        name,
-      })
+      const folder = await m365DriveApi.createFolder(
+        driveId,
+        { accountId: place.accountId, ...(parentId != null ? { itemId: parentId } : {}), name },
+        signal,
+      )
       succeeded(place.accountId, driveId)
       return folder
     } catch (err) {
+      if (signal.aborted) throw err
       // 동의가 없으면 확정과 같이 안내하고 창을 닫는다.
       if (consentHandled(err, place.accountId)) {
         if (round.current === own) close()
@@ -177,6 +193,8 @@ export function M365TransferDialog({
         if (left.current || round.current !== own) toast.error(describeCreateFolderError(err))
       }
       throw err
+    } finally {
+      release()
     }
   }
 

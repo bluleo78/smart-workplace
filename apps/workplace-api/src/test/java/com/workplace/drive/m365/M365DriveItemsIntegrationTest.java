@@ -317,6 +317,45 @@ class M365DriveItemsIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.path.length()").value(2));
   }
 
+  /** 항목만 공유받은 폴더는 부모 id 가 없다 — 루트로 보지 않고 경로에 그 폴더를 넣는다(이동·복사 창이 여기서 열린다). */
+  @Test
+  void folder_without_parent_id_is_not_root() throws Exception {
+    long user = setup();
+    stub(
+        A,
+        "/drives/d1/items/S?",
+        "{\"id\":\"S\",\"name\":\"공유 폴더\",\"folder\":{\"childCount\":0},"
+            + "\"parentReference\":{\"driveId\":\"d1\",\"driveType\":\"business\"}}");
+    stub(A, "/drives/d1/items/S/children", "{\"value\":[]}");
+
+    mvc.perform(get(BASE + "/children?itemId=S").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.folder.name").value("공유 폴더"))
+        .andExpect(jsonPath("$.oneDrive").value(true))
+        .andExpect(jsonPath("$.path.length()").value(1))
+        .andExpect(jsonPath("$.path[0].id").value("S"))
+        .andExpect(jsonPath("$.path[0].name").value("공유 폴더"));
+
+    // 부모 참조가 아예 없으면 드라이브 메타로 OneDrive 인지 본다 — 폴더 이름은 그대로 둔다
+    stub(A, "/drives/d1?", "{\"name\":\"OneDrive\",\"driveType\":\"business\"}");
+    stub(
+        A,
+        "/drives/d1/items/S?",
+        "{\"id\":\"S\",\"name\":\"공유 폴더\",\"folder\":{\"childCount\":0}}");
+    mvc.perform(get(BASE + "/children?itemId=S").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.folder.name").value("공유 폴더"))
+        .andExpect(jsonPath("$.oneDrive").value(true))
+        .andExpect(jsonPath("$.path.length()").value(1));
+
+    // 루트는 실제 id 로 열어도 경로가 비어 있다
+    stub(A, "/drives/d1/items/R?", ROOT);
+    stub(A, "/drives/d1/items/R/children", "{\"value\":[]}");
+    mvc.perform(get(BASE + "/children?itemId=R").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.path.length()").value(0));
+  }
+
   @Test
   void ancestor_403_returns_partial_path() throws Exception {
     long user = setup();

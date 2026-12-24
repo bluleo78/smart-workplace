@@ -67,6 +67,7 @@ class SharePointCopyTokens {
     try {
       return json.readValue(plain, Copy.class);
     } catch (RuntimeException e) {
+      // 못 읽는 토큰은 만료로 답하고 원인은 잇지 않는다 — 파싱 예외 문구에 토큰 평문 일부가 섞일 수 있다.
       throw SharePointEditException.copyExpired();
     }
   }
