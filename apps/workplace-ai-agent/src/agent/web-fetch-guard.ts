@@ -3,6 +3,7 @@
 // DNS 는 주입할 수 있게 해 테스트가 네트워크 없이 돈다. 거절 사유(reason)는 로그용 짧은 영어 코드다.
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
+import { mappedIpv4, parseV6, v4From } from '../clients/ipv6.js';
 import { cutEvidence, cutText, TOOL_RESULT_CUT_SUFFIX, TOOL_RESULT_MAX_CHARS } from './cut-text.js';
 import { oneLine } from './memory-block.js';
 
@@ -460,11 +461,6 @@ export function worksOwnHosts(env: NodeJS.ProcessEnv = process.env): string[] {
   return hosts;
 }
 
-/** IPv6 의 16비트 두 묶음(hi·lo)을 점 표기 IPv4 로 바꾼다 — 사상·6to4 주소 안의 IPv4 판정용. */
-function v4From(hi: number, lo: number): string {
-  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
-}
-
 /**
  * IPv4 점 표기가 막는 대역인가. 기획안 대역에 더해 공인이 아닌 특수 대역(192.0.0/24 IETF·192.0.2/24·198.51.100/24·203.0.113/24 문서용·
  * 198.18/15 벤치마크 — 클라우드 내부에서 쓰이기도 한다)도 막는다(WP-3187 코드 리뷰).
@@ -487,24 +483,6 @@ function isBlockedV4(ip: string): boolean {
   );
 }
 
-/** IPv6 문자열을 16비트 묶음 8개로 푼다(:: 축약·끝의 점 표기 IPv4 지원). 형식이 틀리면 null. */
-function parseV6(ip: string): number[] | null {
-  let s = ip.toLowerCase();
-  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-  if (dotted) {
-    const o = dotted[1]!.split('.').map(Number);
-    s = s.slice(0, -dotted[1]!.length) + ((o[0]! << 8) | o[1]!).toString(16) + ':' + ((o[2]! << 8) | o[3]!).toString(16);
-  }
-  const halves = s.split('::');
-  if (halves.length > 2) return null;
-  const head = halves[0] ? halves[0].split(':') : [];
-  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
-  const fill = 8 - head.length - tail.length;
-  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
-  const groups = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...tail].map((g) => parseInt(g, 16));
-  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : null;
-}
-
 /**
  * 막는 IP 인가 — IPv4: 0/8·10/8·100.64/10·127/8·169.254/16·172.16/12·192.168/16·224 이상.
  * IPv6: ::/96(::·::1·IPv4 호환 ::a.b.c.d)·::ffff:0:x(SIIT)·64:ff9b::/96(NAT64 — 게이트웨이가 안의 IPv4 로 보내므로 사설 대역을 탈 수 있다)·
@@ -517,9 +495,8 @@ export function isBlockedIp(ip: string): boolean {
   if (kind !== 6) return true;
   const g = parseV6(ip);
   if (!g) return true;
-  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
-    return isBlockedV4(v4From(g[6]!, g[7]!));
-  }
+  const mapped = mappedIpv4(g);
+  if (mapped) return isBlockedV4(mapped);
   // ::/96 — :: 와 ::1, IPv4 호환(::a.b.c.d)까지 통째로 막는다(공인 IPv4 를 이 꼴로 쓸 일은 없다).
   if (g.slice(0, 6).every((x) => x === 0)) return true;
   // ::ffff:0:a.b.c.d(SIIT 변환 주소)도 안의 IPv4 를 가리키므로 막는다.

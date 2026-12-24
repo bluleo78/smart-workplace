@@ -25,8 +25,23 @@ describe('isInternalAddress', () => {
     }
   });
 
+  it('루프백·미지정·NAT64·ULA 는 줄이지 않은 표기여도 내부', () => {
+    for (const ip of ['0:0:0:0:0:0:0:1', '0:0:0:0:0:0:0:0', '64:ff9b:0:0:0:0:a00:5', 'FD00:0:0:0:0:0:0:1', 'febf::1', 'ff02::1', 'fe80::1%eth0']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+  });
+
   it('공인 주소는 내부가 아니다', () => {
     for (const ip of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111', '::ffff:8.8.8.8']) {
+      expect(isInternalAddress(ip), ip).toBe(false);
+    }
+  });
+
+  it('IPv4 매핑은 16진·줄이지 않은·대문자 표기도 안의 IPv4 로 판정한다', () => {
+    for (const ip of ['::ffff:a9fe:a9fe', '::ffff:a00:5', '::ffff:7f00:1', '::ffff:6440:1', '0:0:0:0:0:ffff:a9fe:a9fe', '::FFFF:A00:5']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ['::ffff:8.8.8.8', '::ffff:808:808', '2606:4700::ffff:a00:5']) {
       expect(isInternalAddress(ip), ip).toBe(false);
     }
   });
@@ -48,6 +63,26 @@ describe('assertModelHostAllowed', () => {
     process.env.MODEL_URL_ALLOWED_HOSTS = ' 10.0.0.5 , LLM.corp.local ';
     expect(() => assertModelHostAllowed(new URL('http://10.0.0.5/v1'))).not.toThrow();
     expect(() => assertModelHostAllowed(new URL('http://10.0.0.6/v1'))).toThrow(BlockedModelHostError);
+  });
+
+  it('IPv4 매핑 IPv6 리터럴은 URL 이 16진으로 바꿔도 막고, 공인 매핑은 통과', () => {
+    for (const u of ['http://[::ffff:169.254.169.254]/', 'http://[::ffff:10.0.0.5]/v1', 'http://[::ffff:127.0.0.1]:11434/v1']) {
+      expect(() => assertModelHostAllowed(new URL(u)), u).toThrow(BlockedModelHostError);
+    }
+    expect(() => assertModelHostAllowed(new URL('https://[::ffff:8.8.8.8]/v1'))).not.toThrow();
+  });
+
+  it('허용 목록의 IPv6 은 URL 과 같은 표기로 맞춰 비교한다(점 표기 매핑·대괄호·줄이지 않은 표기)', () => {
+    for (const entry of ['::ffff:10.0.0.5', '[::ffff:10.0.0.5]', '0:0:0:0:0:FFFF:a00:5']) {
+      process.env.MODEL_URL_ALLOWED_HOSTS = entry;
+      expect(() => assertModelHostAllowed(new URL('http://[::ffff:10.0.0.5]/v1')), entry).not.toThrow();
+      expect(() => assertModelHostAllowed(new URL('http://[::ffff:10.0.0.6]/v1')), entry).toThrow(BlockedModelHostError);
+    }
+  });
+
+  it('허용 목록의 IPv4 는 그 매핑 표기까지 허용하지 않는다', () => {
+    process.env.MODEL_URL_ALLOWED_HOSTS = '10.0.0.5';
+    expect(() => assertModelHostAllowed(new URL('http://[::ffff:10.0.0.5]/v1'))).toThrow(BlockedModelHostError);
   });
 });
 
