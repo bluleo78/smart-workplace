@@ -232,6 +232,7 @@ const RULES: Record<string, Rule> = {
   // 캘린더 변경(동기화로 읽기 전용·연결 해제 등)은 실효 기본 캘린더를 바꿀 수 있어 설정(all 접두 밖, WP-2169)도 다시 읽는다.
   calendar: () => [{ queryKey: calendarKeys.all }, { queryKey: calendarKeys.calendarSettings }],
   // 메시지 캐시(['messaging','messages'|'thread'…])는 기존 messaging.* 핸들러가 패치하므로 건드리지 않는다 — 목록·상세·멤버만.
+  // 메시지 안 드라이브 링크의 잠김은 hooks/messageDriveLinkRefresh 가 링크만 다시 읽어 맞춘다(WP-3411).
   // 채널 멤버십은 연결된 드라이브 채널 스페이스 멤버도 바꾼다(ChannelDriveListener) → 드라이브 스페이스 목록도 무효화.
   // 비공개 채널의 멤버 부서(WP-1058, ['messaging','members',id,'groups'])는 멤버 키 아래라 멤버 무효화가 함께 다시 받는다.
   channel: (p) => [
@@ -386,29 +387,39 @@ export function isProtectedKey(key: QueryKey): boolean {
 }
 
 /**
+ * 트레일링 디바운스 타이머 — 연속 호출을 모아 flush 를 한 번 부르되, 첫 호출 뒤 maxWaitMs 를 넘기지 않는다.
+ * 무엇을 모을지는 부르는 쪽이 갖는다(무효화 대상, 드라이브 링크 범위).
+ */
+export function createTrailingDebounce(flush: () => void, delayMs = 100, maxWaitMs = 500): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let firstAt = 0; // 대기 중인 첫 호출 시각 — maxWait 기준
+  return () => {
+    const now = Date.now();
+    if (!timer) firstAt = now;
+    else clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      flush();
+    }, Math.max(0, Math.min(delayMs, firstAt + maxWaitMs - now)));
+  };
+}
+
+/**
  * 짧은 간격의 연속 이벤트를 모아 한 번만 invalidate 하는 배처. MCP update_issue 처럼 한 번의 AI 작업이 여러 엔드포인트를 호출하면
  * 이벤트가 연달아 오는데, 건마다 invalidate 하면 같은 목록을 여러 번 재조회한다.
  */
 export function createInvalidationBatcher(qc: QueryClient, delayMs = 100, maxWaitMs = 500) {
   const pending = new Map<string, InvalidationTarget>();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let firstAt = 0; // 대기 중인 첫 이벤트 시각 — maxWait 기준
-  const flush = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+  const schedule = createTrailingDebounce(() => {
     const targets = [...pending.values()];
     pending.clear();
     for (const t of targets) void qc.invalidateQueries({ queryKey: t.queryKey, exact: t.exact ?? false });
-  };
+  }, delayMs, maxWaitMs);
   return {
     enqueue(targets: InvalidationTarget[]) {
       if (targets.length === 0) return;
       for (const t of targets) pending.set(`${t.exact ? 'x' : 'p'}:${JSON.stringify(t.queryKey)}`, t);
-      // 트레일링 디바운스 — 요청 지연으로 벌어진 연속 이벤트도 한 번에 모으되, 첫 이벤트 후 maxWaitMs 를 넘기지 않는다.
-      const now = Date.now();
-      if (!timer) firstAt = now;
-      else clearTimeout(timer);
-      timer = setTimeout(flush, Math.max(0, Math.min(delayMs, firstAt + maxWaitMs - now)));
+      schedule();
     },
   };
 }

@@ -14,6 +14,7 @@ import { ViewerNotFound } from '../../../components/viewer/ViewerNotFound';
 import { useIssueAttachments } from '../../../hooks/queries/useIssueAttachments';
 import { useIssueDriveLinks } from '../../../hooks/queries/useIssueDriveLinks';
 import { useHistoryParam } from '../../../hooks/useHistoryParam';
+import { LOCKED_DRIVE_LINK_LABEL } from '../../../lib/driveLink';
 import type { IssueAttachment } from '../../../types/attachment';
 import type { OpenDriveLink } from '../../../types/drive';
 
@@ -40,6 +41,12 @@ export function useIssueAttachmentViewer(projectKey: string, number: number): {
   );
   // 이 화면이 여는 키(file:·drive:)만 다룬다 — 다른 용도의 ?preview 값을 "찾을 수 없음"으로 안내하지 않게.
   const ownKey = parseViewerKey(previewParam.value) != null ? previewParam.value : null;
+  // 열어 둔 드라이브 링크가 잠긴 채로 다시 읽히면 스냅숏을 버린다(WP-3411). 그냥 빠진 것(제거·재조회)은 유지한다.
+  const isRevoked = useCallback(
+    (t: IssueAttachment | OpenDriveLink) =>
+      'driveFileId' in t && (driveQ.data ?? []).some((l) => l.linkId === t.linkId && l.locked),
+    [driveQ.data],
+  );
   const viewer = useViewerBundle({
     list: sources,
     toItem,
@@ -47,6 +54,7 @@ export function useIssueAttachmentViewer(projectKey: string, number: number): {
     // 두 조회가 모두 끝나면(실패 포함) 판정한다 — 하나가 실패해도 딥링크가 뷰어도 안내도 없이 낡은 ?preview 로 남지 않게.
     ready: (q.isSuccess || q.isError) && (driveQ.isSuccess || driveQ.isError),
     openKey: previewParam.open,
+    isRevoked,
   });
 
   // 원본을 찾으면 viewer.open 으로 스냅숏을 먼저 둔다(목록이 잠시 비어도 바로 보이게), 못 찾으면 키만 연다.
@@ -67,7 +75,10 @@ export function useIssueAttachmentViewer(projectKey: string, number: number): {
         />
       )}
       {viewer.missing && (
-        <ViewerNotFound onClose={previewParam.close} description="삭제되었거나 이 이슈에서 빠진 첨부입니다." />
+        <ViewerNotFound
+          onClose={previewParam.close}
+          description={viewer.revoked ? `${LOCKED_DRIVE_LINK_LABEL}입니다.` : '삭제되었거나 이 이슈에서 빠진 첨부입니다.'}
+        />
       )}
     </>
   );

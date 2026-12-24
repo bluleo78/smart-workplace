@@ -5,6 +5,7 @@
 import { type InfiniteData, type Query, type QueryClient } from '@tanstack/react-query';
 
 import { keyedSubscribe } from '../lib/aiWorkingProgress';
+import { isCachedQuery, setDataKeepingFreshness } from '../lib/queryCacheWrite';
 import type { ChatMessagePage, ChatMessageResponse, ChatThreadResponse } from '../types/chat';
 import type { MessageAttachment } from '../types/messaging';
 import { chatKeys } from './queries/chatKeys';
@@ -112,23 +113,16 @@ function applyThreadRecent(
   if (q.state.fetchStatus !== 'idle') {
     const retry = () => {
       // 그사이 캐시에서 빠진 쿼리에는 쓰지 않는다(setQueryData 가 새 쿼리를 만들지 않게).
-      if (qc.getQueryCache().get(q.queryHash) === q) applyThreadRecent(qc, q, threadId, update);
+      if (isCachedQuery(qc, q)) applyThreadRecent(qc, q, threadId, update);
     };
     void q.promise?.then(retry, retry);
     return;
   }
   if (data?.threadId !== threadId || !Array.isArray(data.recentMessages)) return;
-  // setQueryData 는 무효화 표시를 지우므로(멤버 변경 등으로 걸린 다음 refetch 가 사라진다) 쓰기 뒤 다시 건다(요청은 보내지 않음).
-  const wasInvalidated = q.state.isInvalidated;
-  // updatedAt 을 원래 값으로 유지한다 — 시각을 올리면 스레드 쿼리가 신선해져, 재연결 사이 놓친 메시지가
+  // 무효화 표시(멤버 변경 등으로 걸린 다음 refetch)와 updatedAt 을 원래 값으로 유지한다 — 시각을 올리면 스레드 쿼리가 신선해져, 재연결 사이 놓친 메시지가
   // 있는 스레드도 다음 열 때 다시 읽히지 않는다. (메시지 목록 시드 신선도는 이 시각을 쓰지 않는다 —
   // 목록은 placeholder 로 보여 주고 목록 조회는 매번 나간다, WP-3064 리뷰.)
-  qc.setQueryData<ChatThreadResponse>(
-    q.queryKey,
-    { ...data, recentMessages: update(data.recentMessages) },
-    { updatedAt: q.state.dataUpdatedAt },
-  );
-  if (wasInvalidated) q.invalidate();
+  setDataKeepingFreshness<ChatThreadResponse>(qc, q, { ...data, recentMessages: update(data.recentMessages) });
 }
 
 // 새 메시지(또는 재수신)를 반영한다 — 스레드 캐시 recentMessages 와, 있으면 messages 캐시 첫 페이지.
