@@ -98,7 +98,7 @@ export function useIssueRowActions({
   linkFor?: (issue: IssueResponse) => string;
   /** 종료 이슈를 숨기는 화면 — 종료로 바꾼 이슈가 숨겨지면 토스트로 알린다(WP-606). */
   closedHiding?: ClosedHidingNotice;
-  /** 행·카드를 담은 목록 영역(결과가 비면 빈 상태 칸) — 삭제 뒤 초점을 이웃 행으로 옮길 때 찾는 범위(WP-3378). */
+  /** 행·카드를 담은 목록 영역(결과가 비면 빈 상태 칸) — 삭제·상태 변경 뒤 초점을 이웃 행으로 옮길 때 찾는 범위(WP-3378). */
   listRoot?: HTMLElement | null;
 }): {
   /** 모바일 길게 누르기 — 모바일에서만 값이 있다(데스크톱 행은 길게 누르기 대신 우클릭·⋯). */
@@ -116,7 +116,7 @@ export function useIssueRowActions({
   // 메뉴 항목은 확인 창이 열리며 사라져 대화상자의 기본 복원이 초점을 body 로 떨어뜨린다. 모바일 시트에서 연 창은 비워 기본 복원을 쓴다.
   const [deleteOrigin, setDeleteOrigin] = useState<HTMLElement | null>(null);
   const deleteFocusReturn = useMenuFocusReturn(pendingDelete != null, deleteOrigin);
-  // 창이 닫힌 뒤 행이 빠지며 초점이 다시 사라지는 것은 따로 이어 준다(WP-3378).
+  // 창·메뉴가 닫힌 뒤 행이 빠지며(삭제, 완료로 바꾼 이슈 숨김) 초점이 다시 사라지는 것은 따로 이어 준다(WP-3378).
   const watchDeletedRow = useDeletedRowFocus(listRoot);
   const isMobile = useIsMobile();
   const { user } = useAuth();
@@ -186,12 +186,18 @@ export function useIssueRowActions({
   const afterBulk = (sent: number[]) => ({
     onSuccess: (results: PromiseSettledResult<unknown>[]) => onBulkSettled?.(failedOf(sent, results)),
   });
+  // 이 행들이 목록에서 빠지면 이웃 행으로 초점을 옮긴다(WP-3378) — 지금의 행 순서를 적어야 해서 요청보다 먼저 부른다. opened 는 메뉴를 연 이슈.
+  const watchRows = (origin: HTMLElement | null | undefined, opened: IssueResponse, targets: number[]) => {
+    if (origin) watchDeletedRow(origin, targets.map((n) => formatIssueKey(opened.projectKey ?? projectKey, n)));
+  };
   // 고른 상태의 id·이름·범주를 함께 넘긴다 — 서버엔 statusId 만 가고, 낙관적 패치는 이름까지 바로 바꾼다(WP-808).
   const changeStatus = (s: ProjectStatus) => {
+    // 바꾼 행이 목록에서 빠질 수 있어 요청 전에 이웃을 적어 둔다 — 낙관적 패치가 행을 다른 묶음으로 옮긴 뒤면 이웃이 달라진다.
+    // 빠질지는 여기서 가리지 않는다(숨김 설정 말고 상태 필터로도 빠진다) — 행이 남으면 훅이 아무것도 하지 않는다. 모바일 시트는 연 요소가 없다.
+    if (!issue || (!bulk && s.id === issue.statusId)) return;
+    if (state?.kind === 'menu') watchRows(state.target.origin, issue, numbers);
     if (bulk) bulkStatus.mutate({ numbers, status: s.category, statusId: s.id }, afterBulk(numbers));
-    else if (issue && s.id !== issue.statusId) {
-      updateStatus.mutate({ number: issue.number, to: s });
-    }
+    else updateStatus.mutate({ number: issue.number, to: s });
   };
   const changePriority = (p: IssuePriority) => {
     if (bulk) bulkPriority.mutate({ numbers, priority: p }, afterBulk(numbers));
@@ -257,8 +263,8 @@ export function useIssueRowActions({
   const confirmDelete = () => {
     if (!pendingDelete) return;
     const { numbers: targets, issue: opened } = pendingDelete;
-    // 데스크톱 메뉴에서 연 삭제만 — 행이 빠지면 이웃 행으로 초점을 옮긴다(WP-3378). 지우기 전의 행 순서를 적어야 해서 요청보다 먼저다.
-    if (deleteOrigin) watchDeletedRow(deleteOrigin, targets.map((n) => formatIssueKey(opened.projectKey ?? projectKey, n)));
+    // 데스크톱 메뉴에서 연 삭제만 연 요소가 있다.
+    watchRows(deleteOrigin, opened, targets);
     if (targets.length > 1) bulkDelete.mutate(targets, afterBulk(targets));
     else removeIssue.mutate(targets[0]);
     setPendingDelete(null);

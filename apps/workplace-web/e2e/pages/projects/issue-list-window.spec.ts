@@ -9,8 +9,10 @@ import { expect, test } from '../../fixtures/auth.fixture';
 import { mockApi } from '../../fixtures/api-mock';
 import { pushHeldEvents, resourceChangedFrame } from '../../fixtures/gatedEvents';
 import { trackRequests } from '../../fixtures/requests';
+import { deleteViaRowMenu } from '../../fixtures/row-menu';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createMember, createProject } from '../../factories/project.factory';
+import { statusFieldsOf } from '../../factories/projectStatus.factory';
 import { gate, nextFrame } from '../../fixtures/wait';
 import type { IssuePriority } from '../../../src/types/issue';
 import type { UserSummary } from '../../../src/types/user';
@@ -487,14 +489,100 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     // 창 렌더링 중인 목록이다.
     await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
 
-    await page.getByTestId('issue-row-3-menu').focus();
-    await page.keyboard.press('Enter');
-    await page.getByTestId('row-menu-delete').focus();
-    await page.keyboard.press('Enter');
-    await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).click();
+    await deleteViaRowMenu(page, 'issue-row-3-menu');
 
     await expect(page.getByTestId('issue-row-3')).toHaveCount(0);
     await expect(page.getByTestId('issue-row-4-menu')).toBeFocused();
+  });
+
+  // 묶음의 마지막 행을 지우면 바로 위 행으로 가는데, 그 행이 고정 머리글 뒤·화면 밖이면 초점이 보이지 않았다(WP-3378 리뷰 후속).
+  test('화면 맨 위에 걸린 묶음의 마지막 행을 지우면 초점이 간 윗 행이 머리글 아래로 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    // 1~150 은 할 일(위 묶음), 나머지는 진행 중 — 150 번은 위 묶음의 마지막이고 아래로 더 굴릴 곳이 있다.
+    let issues = makeIssues().map((i) => (i.number > 150 ? { ...i, ...statusFieldsOf(2) } : i));
+    await mockIssues(page, () => issues, { viewerIsMember: true });
+    await page.route(
+      (url) => url.pathname === `/api/v1/projects/${KEY}/issues/150`,
+      (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        issues = issues.filter((i) => i.number !== 150);
+        return route.fulfill({ status: 204 });
+      },
+    );
+    await page.goto(`/projects/${KEY}?group=status`);
+    await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
+
+    // 150 번이 고정 머리글 바로 아래에 오게 굴린다 — 창 렌더링이라 행이 그려질 때까지 조금씩 내린다.
+    const scroll = page.getByTestId('issue-list-scroll');
+    const theadBottom = () => scroll.locator('thead').evaluate((el) => el.getBoundingClientRect().bottom);
+    const last = page.getByTestId('issue-row-150');
+    await expect
+      .poll(async () => {
+        if ((await last.count()) === 0) {
+          await scroll.evaluate((el) => {
+            el.scrollTop += 400;
+          });
+          return false;
+        }
+        const gap = (await last.evaluate((el) => el.getBoundingClientRect().top)) - (await theadBottom());
+        await scroll.evaluate((el, d) => {
+          el.scrollTop += d;
+        }, gap);
+        return Math.abs(gap) < 2;
+      }, { intervals: [50] })
+      .toBe(true);
+
+    await deleteViaRowMenu(page, 'issue-row-150-menu');
+
+    await expect(last).toHaveCount(0);
+    await expect(page.getByTestId('issue-row-149-menu')).toBeFocused();
+    const top = await page.getByTestId('issue-row-149').evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeGreaterThanOrEqual((await theadBottom()) - 1);
+  });
+
+  // 상태를 바꾼 행이 먼 묶음으로 옮겨 가도 목록에 남으면 초점은 그 행을 따라간다 — 창 밖이라고 이웃 행으로 가면 안 된다(WP-3378 리뷰 후속).
+  test('상태를 바꾼 행이 창 밖 묶음으로 옮겨 가도 초점은 그 행에 남고, 굴려도 그대로다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    let issues = makeIssues().map((i) => (i.number <= 150 ? { ...i, ...statusFieldsOf(2) } : i));
+    await mockIssues(page, () => issues, { viewerIsMember: true });
+    const moved = trackRequests(page, 'PATCH', (url) => url.pathname.endsWith('/status'));
+    await page.route(
+      (url) => /\/issues\/\d+\/status$/.test(url.pathname),
+      (route) => {
+        const n = Number(route.request().url().match(/issues\/(\d+)\/status/)![1]);
+        issues = issues.map((i) => (i.number === n ? { ...i, ...statusFieldsOf(route.request().postDataJSON().statusId) } : i));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(issues.find((i) => i.number === n)) });
+      },
+    );
+    await page.goto(`/projects/${KEY}?group=status&closed=all`);
+    await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
+
+    // 맨 위 행을 완료로 — 완료 묶음은 맨 아래라 옮긴 행은 창 밖이다.
+    const first = (await page.locator('tr[data-menu-origin]').first().getAttribute('data-menu-origin'))!.split('-')[1];
+    const more = page.getByTestId(`issue-row-${first}-menu`);
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await page.getByTestId('row-menu-status').focus();
+    await page.keyboard.press('ArrowRight');
+    // 메뉴가 열린 동안 켜지는 에픽 조회(type)도 같은 주소라 뺀다 — 목록 재조회가 온 뒤를 봐야 한다.
+    const refetched = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return r.request().method() === 'GET' && url.pathname === `/api/v1/projects/${KEY}/issues` && !url.searchParams.has('type');
+    });
+    await page.getByTestId('row-menu-status-3').focus();
+    await page.keyboard.press('Enter');
+    await refetched;
+    expect(moved.count()).toBe(1);
+    await expect(page.locator('[data-row-group]').filter({ has: more })).toHaveCount(1);
+    await expect(more).toBeFocused();
+
+    // 옮겨 간 행에서 먼 곳으로 굴려도 초점과 화면을 이웃으로 끌어가지 않는다.
+    const scroll = page.getByTestId('issue-list-scroll');
+    await scroll.hover();
+    await page.mouse.wheel(0, 1500);
+    await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
+    await nextFrame(page);
+    await nextFrame(page);
+    await expect(more).toBeFocused();
+    expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
   });
 
   // 「채팅·이슈로 보내기」 창은 메뉴가 닫힌 뒤 열려, 닫으면 초점이 body 로 떨어졌다(WP-3378).

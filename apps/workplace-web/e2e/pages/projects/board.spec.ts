@@ -11,6 +11,7 @@ import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { tokenColor } from '../../fixtures/contrast';
 import { trackRequests } from '../../fixtures/requests';
+import { deleteViaRowMenu } from '../../fixtures/row-menu';
 import { dropDnd, expectStays, gate, startKeyboardDrag } from '../../fixtures/wait';
 import {
   createIssue,
@@ -966,6 +967,58 @@ test.describe('담당자 그룹 스윔레인 (WP-1021)', { tag: '@input' }, () =
     await expect(page.getByTestId('board-lane-u-1-col-2').getByTestId('issue-card-15')).toBeFocused();
   });
 });
+
+// 열의 마지막 카드를 지우면 초점은 상태 보드에서 바로 위 카드(9), 스윔레인에서 같은 레인의 다음 카드(옆 칸 맨 위 11)로 간다.
+// 그 카드가 고정 머리글 뒤나 화면 위로 넘어가 있어도 보여야 한다(WP-3378 리뷰 후속).
+// 고정 머리글 높이가 다른 두 보드를 함께 본다 — 범주 띠 + 컬럼 머리(상태 보드), 상태 머리줄(스윔레인).
+for (const { name, query, next } of [
+  { name: '상태 보드', query: '', next: 9 },
+  { name: '우선순위 스윔레인', query: '&group=priority', next: 11 },
+]) {
+  test(`카드를 지워 초점이 간 카드가 고정 머리글에 가려지지 않는다 — ${name}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await stubProjectMeta(page);
+    // 할 일 1~10, 진행 중 11~40 — 옆 열이 더 길어 10 번을 머리글 아래까지 굴릴 수 있다.
+    let issues: IssueResponse[] = Array.from({ length: 40 }, (_, i) =>
+      createIssue({ id: i + 1, number: i + 1, title: `카드 ${i + 1}`, status: i < 10 ? 'TODO' : 'IN_PROGRESS' }),
+    );
+    await routeIssueSearch(page, (route, url) => {
+      const status = columnStatusOf(url);
+      const items = issues.filter((i) => !status || i.status === status);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(items)) });
+    });
+    await page.route(
+      (url) => url.pathname === `${ISSUES_PATH}/10`,
+      (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        issues = issues.filter((i) => i.number !== 10);
+        return route.fulfill({ status: 204 });
+      },
+    );
+    await page.goto(`/projects/${PROJECT_KEY}?view=board${query}`);
+    const card = page.getByTestId('issue-card-10');
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId('issue-card-40')).toBeAttached();
+
+    // 10 번을 스크롤 영역 위에서 80px 에 둔다 — 9·11 번은 머리글 뒤나 그 위로 넘어간다.
+    const scroll = page.getByTestId('board-scroll');
+    const areaTop = await scroll.evaluate((el) => el.getBoundingClientRect().top);
+    const cardTop = await card.evaluate((el) => el.getBoundingClientRect().top);
+    await scroll.evaluate((el, d) => { el.scrollTop += d; }, cardTop - areaTop - 80);
+    await expect.poll(() => card.evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBe(Math.round(areaTop + 80));
+
+    await deleteViaRowMenu(page, 'issue-card-10-menu');
+
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId(`issue-card-${next}-menu`)).toBeFocused();
+    // 카드 윗변 바로 안쪽 점에 카드 자신이 그려져 있어야 한다 — 머리글이 덮으면 머리글이 잡힌다.
+    await expect
+      .poll(() => page.getByTestId(`issue-card-${next}`).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 2));
+      }))
+      .toBe(true);
+  });
+}
 
 // 카드를 Space(집기) → →(오른쪽 열) → Space(놓기). 집은 뒤 센서가 방향키 리스너를 붙일 때까지 기다리고(startKeyboardDrag —
 // 부하에서 바로 누른 방향키는 버려진다), 이동·놓기는 스크린리더 안내(dnd-kit 라이브 영역)로 기다린다. 상태 보드·스윔레인(WP-1021) 공용.

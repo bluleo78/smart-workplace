@@ -502,7 +502,14 @@ function BoardScroll({
   return (
     <div
       ref={attach}
-      className={cn('h-full overflow-auto', RETURN_FOCUS_RING_CLASS)}
+      // 카드의 scroll-mt — 카드를 화면 안으로 굴릴 때(삭제·상태 변경 뒤 초점, WP-3378) 고정 머리글 뒤에 숨지 않게 머리글 + 초점 링만큼 위 여백을 둔다.
+      // 띠 보드는 띠 36 + 컬럼 머리 41 = 77px, 그 밖(레인 머리줄 36px·띠 없는 컬럼 머리 41px)은 41px 까지다 — 머리글 높이를 바꾸면 함께 바꾼다.
+      // 이 영역에 scroll-pt 를 주지 않는 까닭: 고정 머리글 안 단추에 초점이 갈 때도 브라우저가 화면을 굴려 버린다(WP-2070).
+      className={cn(
+        'h-full overflow-auto',
+        band ? '[&_[data-menu-origin]]:scroll-mt-21' : '[&_[data-menu-origin]]:scroll-mt-12',
+        RETURN_FOCUS_RING_CLASS,
+      )}
       data-testid="board-scroll"
       onClickCapture={onClickCapture}
     >
