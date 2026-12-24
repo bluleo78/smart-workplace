@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isImeComposing } from '@/lib/imeKey'
 
-import { useWorkflowRename, WORKFLOW_NAME_MAX } from './useWorkflowRename'
+import { useWorkflowRename } from './useWorkflowRename'
 
 /**
  * 워크플로우(개요) 서랍 머리(WP-2180) — `[아이콘][이름][✎ 이름 바꾸기] … [⋯ 워크플로우 메뉴]`. 닫기 ✕ 는 DrawerShell 이 단다.
@@ -35,7 +35,7 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
     setEditing(false)
   }
   // 이름 정리·저장 가능 판정·서버 오류는 「⋯」의 이름 바꾸기 창과 함께 쓴다(WP-3326)
-  const { draft, setDraft, saving, error, canSave, save, reset } = useWorkflowRename({ name, onRename, onSaved: finish })
+  const { inputRef, inputProps, saving, error, errorId, canSave, save, reset } = useWorkflowRename({ name, onRename, onSaved: finish })
 
   useEffect(() => {
     if (!editing && restoreFocus.current) {
@@ -59,30 +59,21 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 items-center gap-1">
             <Input
+              ref={inputRef}
+              {...inputProps}
               aria-label="워크플로우 이름"
               autoFocus
-              maxLength={WORKFLOW_NAME_MAX}
-              disabled={saving}
-              aria-invalid={error ? true : undefined}
               className="h-8 min-w-0 flex-1 pointer-coarse:h-10"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
-                // 한글 조합 중 Enter 는 글자 확정이라 저장하지 않는다
-                if (isImeComposing(event.nativeEvent)) return
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void save()
-                } else if (event.key === 'Escape') {
-                  // 기본 동작은 막지 않는다 — 서랍(DrawerShell)이 입력 칸의 Esc 로 보고 닫지 않는다
-                  cancel()
-                }
+                inputProps.onKeyDown(event)
+                // 한글 조합 중 Escape 는 조합 취소라 편집을 닫지 않는다. 기본 동작은 막지 않는다 — 서랍(DrawerShell)이 입력 칸의 Esc 로 보고 닫지 않는다
+                if (event.key === 'Escape' && !isImeComposing(event.nativeEvent)) cancel()
               }}
             />
             <Button type="button" size="sm" className="pointer-coarse:h-10" disabled={!canSave} onClick={() => void save()}>저장</Button>
             <Button type="button" size="sm" variant="ghost" className="pointer-coarse:h-10" disabled={saving} onClick={cancel}>취소</Button>
           </div>
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          {error && <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>}
         </div>
       ) : (
         <>

@@ -7,7 +7,7 @@ import {
 
 /**
  * 진행 중인 실행이 있어 삭제할 수 없을 때의 창(WP-3326) — 몇 건인지 알리고 「실행 보기」로 안내한다.
- * 확인 창을 열고 보니 실행이 있으면 그 자리에서 이 창으로 바뀌므로 같은 AlertDialog 모양을 쓴다.
+ * 건수를 확인하던 확인 창이 그 자리에서 이 창으로 바뀌므로 같은 AlertDialog 모양을 쓴다.
  * 열린 채 실행이 모두 끝나면(0건) 확인 창으로 바꾸지 않고 글만 바꾼다 — 단추는 그대로라 누르려던 클릭이 「삭제」가 되지 않는다.
  */
 export function WorkflowDeleteBlockedDialog({ open, onOpenChange, name, running, onShowRuns, onCloseAutoFocus }: {
@@ -16,7 +16,7 @@ export function WorkflowDeleteBlockedDialog({ open, onOpenChange, name, running,
   name: string
   running: number
   onShowRuns: () => void
-  /** 닫힐 때 초점 — 확인 창과 바뀌어도 처음 연 단추로 돌아가게 호출부가 맡는다 */
+  /** 닫힐 때 초점 — 연 단추가 사라졌을 수 있어 호출부가 맡는다 */
   onCloseAutoFocus: (event: Event) => void
 }) {
   // 닫히는 동안 다시 읽은 건수로 글이 바뀌어 보이지 않게, 열려 있을 때의 마지막 건수를 든다(렌더 중 상태 보정)
