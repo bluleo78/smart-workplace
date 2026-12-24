@@ -4,16 +4,17 @@
 // 간트 막대 기하·끌기·스크롤·오늘선 위치는 E2E(@layout·@input)에 남는다.
 // 타임라인 화면(TimelinePage)만 renderScreen 으로 띄운다 — 앱 셸·인증 부팅은 건너뛴다(WP-1002).
 // 프로젝트 홈 헤더 링크로 타임라인 화면에 들어가는 1건만 라우트 트리가 필요해 renderPage 로 남긴다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import TimelinePage from '@/pages/projects/timeline/TimelinePage'
 import { atRoute } from '@/test/kits/projects/atRoute'
 import { expectToggleLook } from '@/test/kits/projects/listBoard'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
-import { API, cycle, KEY, milestone, stubCanvas, timelineApi } from '@/test/kits/projects/timeline'
+import { API, cycle, holdGanttResize, KEY, milestone, resizeGantt, stubCanvas, timelineApi } from '@/test/kits/projects/timeline'
 import { shellHandlers } from '@/test/msw/baseHandlers'
+import { nextFrames } from '@/test/nextFrames'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -124,6 +125,53 @@ describe('타임라인 — 사이클 칸 (WP-1642)', () => {
     expect(within(lane).getByText('사이클')).toBeInTheDocument()
     expect(within(lane).getByTestId('cycle-lane-divider')).toBeInTheDocument()
     expect(within(lane).getByTestId('timeline-cycle-band')).toHaveTextContent('사이클 7')
+  })
+})
+
+describe('타임라인 — 첫 진입 스크롤 (WP-3452)', () => {
+  // 일정(7월 초)이 짧고 오늘(12월)이 축 밖인 조건 — 폭을 재기 전에 스크롤을 걸면 축 밖에 남아 눈금·화살표가 비었다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T03:00:00Z') })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const root = () => screen.getByTestId('timeline-gantt').querySelector<HTMLElement>('.timeline-gantt-root')!
+
+  test('차트 폭을 늦게 재도 눈금이 그려진다', async () => {
+    const release = holdGanttResize()
+    onTestFinished(release)
+    await openTimeline(`/projects/${KEY}/timeline?period=all`)
+    await nextFrames()
+    expect(root()).not.toHaveAttribute('data-scroll-seq')
+
+    release()
+    await waitFor(() => expect(root()).toHaveAttribute('data-scroll-seq'))
+    expect(root().querySelectorAll('.wx-scale .wx-cell').length).toBeGreaterThan(0)
+  })
+
+  // 간트 칸이 좁으면 SVAR 가 목록만 띄워 차트 폭을 0 으로 잰다 — 이때 걸면 실제 폭이 재져도 축 밖에 남을 수 있다.
+  test('좁아서 차트가 숨어 있으면 기다렸다가 차트가 펴질 때 스크롤한다', async () => {
+    onTestFinished(() => resizeGantt(null))
+    resizeGantt(600)
+    await openTimeline(`/projects/${KEY}/timeline?period=all`)
+    await nextFrames()
+    expect(root()).not.toHaveAttribute('data-scroll-seq')
+
+    act(() => resizeGantt(1200))
+    await waitFor(() => expect(root()).toHaveAttribute('data-scroll-seq'))
+  })
+
+  test('폭이 다시 재져도 걸 날짜가 없으면 다시 스크롤하지 않는다', async () => {
+    onTestFinished(() => resizeGantt(null))
+    await openTimeline(`/projects/${KEY}/timeline?period=all`)
+    await waitFor(() => expect(root()).toHaveAttribute('data-scroll-seq'))
+    const seq = root().getAttribute('data-scroll-seq')
+
+    act(() => resizeGantt(900))
+    await nextFrames()
+    expect(root()).toHaveAttribute('data-scroll-seq', seq)
   })
 })
 

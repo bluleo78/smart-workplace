@@ -5,6 +5,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
+import { mockApis } from '../../fixtures/api-mock';
 import { trackRequests } from '../../fixtures/requests';
 import { afterScroll, gotoTimeline, openTimelineGantt, TIMELINE_FIRST_LOAD_TIMEOUT, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
 import { expectStays } from '../../fixtures/wait';
@@ -291,44 +292,38 @@ test('의존 화살표 렌더 (표시 전용) — 비멤버는 링크 연결점�
   await expectStays(page, patches.count, 0);
 });
 
+/** 의존 링크 시험용 목 — 프로젝트와 빈 부가 목록을 깔고, 이슈와 의존성만 시험이 준다. */
+async function stubLinkedIssues(
+  page: Page,
+  issues: ReturnType<typeof createIssue>[],
+  dependencies: { fromIssueNumber: number; toIssueNumber: number }[],
+) {
+  const base = `/api/v1/projects/${KEY}`;
+  await mockApis(page, [
+    { method: 'GET', path: base, body: createProject({ key: KEY }) },
+    ...['members', 'labels', 'cycles', 'milestones'].map((name) => ({ method: 'GET' as const, path: `${base}/${name}`, body: [] })),
+    { method: 'GET', path: `${base}/issues`, body: createIssueSearchResponse(issues) },
+    { method: 'GET', path: `${base}/issue-dependencies`, body: dependencies },
+  ]);
+}
+
 // #669 — 의존성 순서와 실제 일정이 모순되는 링크(후행 마감일 < 선행 마감일)는 destructive 톤으로
 // 강조된다. 정상 링크(선행이 먼저 끝남)는 강조되지 않아야 대조가 성립한다.
 test('일정 모순 의존성 링크가 destructive 색으로 강조된다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.route(`**/api/v1/projects/${KEY}`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createProject({ key: KEY })) }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/members`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/labels`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/cycles`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/milestones`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/issues?*`, (route) => {
-    const issues = [
+  await stubLinkedIssues(
+    page,
+    [
       // 선행(1) 마감 07-10 > 후행(2) 마감 07-05 — 모순.
       createIssue({ number: 1, title: '선행 A', startDate: '2026-07-01', dueDate: '2026-07-10' }),
       createIssue({ number: 2, title: '후행 A', startDate: '2026-07-02', dueDate: '2026-07-05' }),
       // 선행(3) 마감 07-01 < 후행(4) 마감 07-15 — 정상(대조군).
       createIssue({ number: 3, title: '선행 B', startDate: '2026-06-28', dueDate: '2026-07-01' }),
       createIssue({ number: 4, title: '후행 B', startDate: '2026-07-03', dueDate: '2026-07-15' }),
-    ];
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(issues)) });
-  });
-  await page.route(`**/api/v1/projects/${KEY}/issue-dependencies`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([
-        { fromIssueNumber: 1, toIssueNumber: 2 },
-        { fromIssueNumber: 3, toIssueNumber: 4 },
-      ]),
-    }),
+    ],
+    [
+      { fromIssueNumber: 1, toIssueNumber: 2 },
+      { fromIssueNumber: 3, toIssueNumber: 4 },
+    ],
   );
 
   await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
@@ -348,6 +343,35 @@ test('일정 모순 의존성 링크가 destructive 색으로 강조된다', { t
     .toBe(1);
   const finalStrokes = await strokes();
   expect(finalStrokes.filter((s) => s !== 'var(--destructive)').length).toBe(1);
+});
+
+// WP-3452 — SVAR 가 차트 폭을 재기 전에 첫 스크롤을 걸면, 일정이 짧고 오늘이 축 밖일 때 스크롤이 축 밖에 남아
+// 눈금과 의존 화살표가 계속 비었다. 폭 측정(ResizeObserver)을 늦춰 그 순서를 늘 재현한다.
+test('차트 폭을 늦게 재도 눈금과 의존 화살표가 그려진다 (WP-3452)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.addInitScript(() => {
+    const Native = window.ResizeObserver;
+    window.ResizeObserver = class extends Native {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => window.setTimeout(() => callback(entries, observer), 300));
+      }
+    };
+  });
+  // 오늘이 일정(7월 초) 축 밖이어야 재현된다.
+  await page.clock.setFixedTime(new Date('2026-12-24T03:00:00Z'));
+  await stubLinkedIssues(
+    page,
+    [
+      createIssue({ number: 1, title: '선행 A', startDate: '2026-07-01', dueDate: '2026-07-10' }),
+      createIssue({ number: 2, title: '후행 A', startDate: '2026-07-02', dueDate: '2026-07-05' }),
+    ],
+    [{ fromIssueNumber: 1, toIssueNumber: 2 }],
+  );
+
+  // 눈금·화살표는 첫 스크롤이 걸린 결과를 봐야 하므로 스크롤까지 기다려 연다.
+  await gotoTimeline(page, `/projects/${KEY}/timeline?period=all`);
+  await expandNoEpicGroup(page);
+  await expect(page.locator('.timeline-gantt-root .wx-scale .wx-cell')).not.toHaveCount(0);
+  await expect(page.locator('[data-link-id]')).toHaveCount(1);
 });
 
 // WP-486 — 1024 폭에서는 차트가 좁아 처음 열면 이른 이슈 쪽(차트 시작)만 보이고 오늘선·사이클 구간이 화면 밖이었다.
