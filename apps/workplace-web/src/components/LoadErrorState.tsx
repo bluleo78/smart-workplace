@@ -12,7 +12,10 @@
 // 기다리기만 하면 내용이 이미 있는 화면은 초점이 body 에 남고, 머리말 단추에 두고 끝내면 새 안내가 떠도 거기 남는다 — 두고 나서 지켜보는 것이 둘을 함께 푼다(WP-2587).
 // 다시 부르는 렌더가 있었어도 안내 자리 뒤 요소를 못 고르면 같은 지켜보기로 넘긴다(WP-2870).
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
-// paused 는 inline 에서 다시 부르기가 연결 끊김으로 멈춘 상태(WP-3401) — 제목을 흐리게 하고 단추는 남긴 채 누름만 무시한다(진행 표시 없음).
+// paused 는 다시 부르기가 연결 끊김으로 멈춘 상태(inline WP-3401, block WP-3473) — 단추는 남긴 채 누름만 무시한다(진행 표시 없음).
+// muted(기본은 paused)는 실패가 아니라 끊김을 말하는 안내 — inline 제목·block 아이콘·banner 를 흐리게 하고, block·banner 는 alert 로 읽지 않는다(부르는 쪽의 status 가 읽는다).
+// inline 은 muted 여도 alert 다 — 다른 곳의 status 가 같은 끊김을 읽는 자리는 silent 로 끈다(WP-3473).
+// 다시 연결돼 받는 동안(paused 아님)에도 끊김 문구를 남기는 곳은 muted 를 따로 넘긴다 — 그 순간 오류색으로 바뀌거나 다시 읽히지 않게(WP-3473).
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
@@ -62,6 +65,8 @@ export function LoadErrorState({
   retryClassName,
   focusAfterRetry,
   paused = false,
+  muted = paused,
+  silent = false,
   testId,
   titleAs: Title = 'p',
 }: {
@@ -92,8 +97,12 @@ export function LoadErrorState({
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
    */
   focusAfterRetry?: () => HTMLElement | null
-  /** inline 용. 다시 부르기가 연결 끊김으로 멈춤(WP-3401) — 제목(title)은 부르는 쪽이 끊김 문구로 준다. 다시 연결되면 스스로 이어 받는다. */
+  /** 다시 부르기가 연결 끊김으로 멈춤(WP-3401) — 제목(title)은 부르는 쪽이 끊김 문구로 준다. 다시 연결되면 스스로 이어 받는다. */
   paused?: boolean
+  /** 실패가 아닌 끊김 안내의 모양(흐린 색, block·banner 는 role 없음) — 기본은 paused. 단추 잠금은 바꾸지 않는다(WP-3473). */
+  muted?: boolean
+  /** inline 용. alert 로 읽지 않는다 — 같은 안내를 다른 status 가 이미 읽는 자리(메일 사이드바, WP-3473). */
+  silent?: boolean
   testId: string
   /**
    * block 제목 태그 — 기본 p. 화면에 다른 제목이 없는 전체 화면 실패 안내(프로젝트 불러오기 실패 등)는 'h1' 로 대표 제목을 준다(WP-3049).
@@ -310,16 +319,17 @@ export function LoadErrorState({
     const wrap = action != null
     return (
       <div
-        role="alert"
+        role={muted ? undefined : 'alert'}
         className={cn(
-          'flex shrink-0 items-center gap-3 border-b bg-destructive/5 px-4 py-2 text-sm',
+          'flex shrink-0 items-center gap-3 border-b px-4 py-2 text-sm',
+          muted ? 'bg-muted/50' : 'bg-destructive/5',
           wrap && 'flex-wrap gap-y-2',
           className,
         )}
         data-testid={testId}
       >
-        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-        <span className={cn('flex-1 text-destructive', wrap ? 'min-w-[10rem] [overflow-wrap:anywhere]' : 'min-w-0')}>
+        <AlertTriangle className={cn('h-4 w-4 shrink-0', muted ? 'text-muted-foreground' : 'text-destructive')} aria-hidden="true" />
+        <span className={cn('flex-1', muted ? 'text-muted-foreground' : 'text-destructive', wrap ? 'min-w-[10rem] [overflow-wrap:anywhere]' : 'min-w-0')}>
           {title}
           {serverMessage && <span className="block text-xs text-muted-foreground">{serverMessage}</span>}
         </span>
@@ -336,8 +346,8 @@ export function LoadErrorState({
   }
   if (variant === 'inline') {
     return (
-      <div role="alert" className={cn('flex flex-col items-center gap-2 px-3 py-4 text-center', className)} data-testid={testId}>
-        <p className={cn('text-sm', paused ? 'text-muted-foreground' : 'text-destructive')}>{title}</p>
+      <div role={silent ? undefined : 'alert'} className={cn('flex flex-col items-center gap-2 px-3 py-4 text-center', className)} data-testid={testId}>
+        <p className={cn('text-sm', muted ? 'text-muted-foreground' : 'text-destructive')}>{title}</p>
         {serverMessage && <p className="text-xs text-muted-foreground">{serverMessage}</p>}
         {action}
         {retry}
@@ -346,11 +356,11 @@ export function LoadErrorState({
   }
   return (
     <div
-      role="alert"
+      role={muted ? undefined : 'alert'}
       className={cn('flex flex-col items-center justify-center gap-3 py-16 text-center', className)}
       data-testid={testId}
     >
-      <AlertTriangle className="h-10 w-10 text-destructive" aria-hidden="true" />
+      <AlertTriangle className={cn('h-10 w-10', muted ? 'text-muted-foreground' : 'text-destructive')} aria-hidden="true" />
       <div className="space-y-1">
         <Title className="text-sm font-medium">{title}</Title>
         <p className="text-xs text-muted-foreground">{serverMessage ?? description}</p>

@@ -592,4 +592,25 @@ describe('LoadErrorState', () => {
     fireEvent.click(button)
     expect(onRetry).not.toHaveBeenCalled()
   })
+
+  it('block 이 paused 면 alert 로 읽지 않고 단추를 잠근다(WP-3473)', () => {
+    const onRetry = vi.fn()
+    render(<LoadErrorState title="끊김" onRetry={onRetry} testId="x" paused />)
+    expect(screen.getByTestId('x')).not.toHaveAttribute('role')
+    expect(screen.getByTestId('x').querySelector('svg')).toHaveClass('text-muted-foreground')
+    const button = screen.getByRole('button', { name: '다시 시도' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(button)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
+
+  // 다시 연결돼 받는 동안(paused 아님)에도 끊김 문구가 남는다 — 그 순간 오류색·alert 로 바뀌지 않는다(WP-3473).
+  it.each(['block', 'inline'] as const)('%s — muted 면 받는 중에도 오류색이 아니다(WP-3473)', (variant) => {
+    render(<LoadErrorState variant={variant} title="끊김" onRetry={() => {}} retrying muted testId="x" />)
+    const root = screen.getByTestId('x')
+    expect(root.querySelector('.text-destructive')).toBeNull()
+    if (variant === 'block') expect(root).not.toHaveAttribute('role')
+    else expect(root).toHaveAttribute('role', 'alert')
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-busy', 'true')
+  })
 })

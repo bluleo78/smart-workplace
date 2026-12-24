@@ -17,7 +17,7 @@ import { DROP_TARGET_CLASS } from '@/lib/dndDropClass'
 import { hasOpenMark } from '@/lib/historyParam'
 import { buildMailFolderTree, TRASH_LABEL } from '@/lib/mailFolders'
 import { FLAGGED_LABEL, mailClassificationActive, mailViewHref, resolveMailView } from '@/lib/mailView'
-import { failedWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, pausedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 import type { MailMoveTarget } from '@/types/mailFolder'
@@ -27,6 +27,7 @@ import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
 import { useMailFolders, useUnreadCounts } from '../../hooks/queries/useMailMessages'
 import { useMailTodos } from '../../hooks/queries/useMailTodos'
+import { LIST_PAUSED_LABEL } from '../../hooks/useNextPageRequest'
 import { useMailCompose } from './MailComposeContext'
 import { useMailDragActive, useMailDropTarget } from './MailDnd'
 import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_MANAGE_ACCOUNTS_LABEL, MAIL_NO_ACCOUNT_TITLE } from './mailEmptyCopy'
@@ -37,6 +38,7 @@ import { MailFolderTree } from './MailFolderTree'
  * + 폴더 nav(받은편지함 + 하위 분류 + 별표(WP-1742) + 보낸편지함 + 임시보관함 + 보관 + 휴지통(WP-1681)) + 내 메일함 트리(WP-961) + 회신필요.
  * 폴더/계정 상태는 URL(:accountId, ?folder, ?box) 단일 소스. accountId 미지정 시 첫 계정을 현재로 본다.
  * WP-1761: 계정 목록 조회 실패는 「연결된 계정이 없습니다」와 구분해 오류 줄 + 다시 시도를 보인다.
+ * WP-3473: 받은 적 없이 끊겨 멈춘 것도 같은 자리에서 끊김으로 알린다(읽기는 본문의 status 가 맡는다).
  */
 export function MailSidebar() {
   const { accountId } = useParams()
@@ -47,6 +49,8 @@ export function MailSidebar() {
   // WP-1761: 실패 뒤 재조회 동안 TanStack Query 는 data 없는 쿼리를 pending(isLoading)으로 되돌린다 — 앱 공용 판정(failedWithoutData)으로
   // 오류 줄을 유지하며, 한 번만 계산해 실패 분기를 로딩 분기보다 먼저 둔다. 이미 받은 목록이 있으면(백그라운드 재조회 실패) 거짓이라 화면을 덮지 않는다.
   const accountsFailed = failedWithoutData(accountsQuery)
+  // 끊김은 다시 연결돼 받는 동안에도 참 — 「없음」·뼈대로 바꾸지 않고 안내와 단추를 남긴다(WP-3473).
+  const accountsInterrupted = useInterruptedWithoutData(accountsQuery, 'mail-accounts')
   // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578)
   const accountsErrorProps = useMailLoadErrorProps(accountsQuery, 'mail-accounts')
   const { openCompose } = useMailCompose()
@@ -56,8 +60,8 @@ export function MailSidebar() {
   const dragging = useMailDragActive()
   const dimClass = dragging ? DROP_TARGET_CLASS.dimmed : ''
 
-  // 계정이 0개로 확정된 상태에서만 하단 링크 라벨을 「메일 계정 연결」로 맞추고, 로딩·실패·연결됨 상태에서는 「계정 관리」를 유지한다(WP-3140).
-  const showConnectAccountLabel = !accountsFailed && !isLoading && (!accounts || accounts.length === 0)
+  // 계정이 0개로 확정된 상태에서만 하단 링크 라벨을 「메일 계정 연결」로 맞추고, 로딩·실패·끊김·연결됨 상태에서는 「계정 관리」를 유지한다(WP-3140).
+  const showConnectAccountLabel = !accountsFailed && !accountsInterrupted && !isLoading && (!accounts || accounts.length === 0)
   // 현재 계정: URL 파라미터 우선, 없으면 첫 계정(페이지의 /mail → 첫 계정 리다이렉트와 일치).
   const current = accounts?.find((a) => String(a.id) === accountId) ?? accounts?.[0] ?? null
 
@@ -130,9 +134,19 @@ export function MailSidebar() {
       <SidebarTitle icon={<Mail className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>메일</SidebarTitle>
 
       <div className="flex-1 overflow-y-auto p-3">
-        {accountsFailed ? (
+        {accountsFailed || accountsInterrupted ? (
           // WP-1761: 목록을 못 받았을 때(앱 공용 실패 안내) — 판정 설명은 위 accountsFailed 주석.
-          <LoadErrorState variant="inline" title="계정을 불러오지 못했습니다" queries={[accountsQuery]} {...accountsErrorProps} testId="mail-sidebar-accounts-error" />
+          // 실패 ↔ 끊김(WP-3473)이 같은 요소라 단추·초점이 이어진다. 끊김은 본문의 status 가 읽으므로 silent.
+          <LoadErrorState
+            variant="inline"
+            title={accountsInterrupted ? LIST_PAUSED_LABEL : '계정을 불러오지 못했습니다'}
+            queries={[accountsQuery]}
+            {...(accountsInterrupted ? undefined : accountsErrorProps)}
+            paused={pausedWithoutData(accountsQuery)}
+            muted={accountsInterrupted}
+            silent={accountsInterrupted}
+            testId="mail-sidebar-accounts-error"
+          />
         ) : isLoading ? (
           <div className="px-3 py-2 text-sm text-muted-foreground">불러오는 중…</div>
         ) : !accounts || accounts.length === 0 ? (

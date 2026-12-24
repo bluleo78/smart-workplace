@@ -10,6 +10,7 @@ import { useLayoutEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate } from '@/test/loadErrorRetry'
 import type { MailFolderSyncResult, MailServerFolder } from '@/types/mailFolder'
@@ -713,9 +714,38 @@ test('오프라인으로 멈춘 첫 메일 조회는 빈 메일함 완료로 보
       .find((query) => query.queryKey[7] === 5)
     expect(listQuery?.state.status).toBe('pending')
     expect(listQuery?.state.fetchStatus).toBe('paused')
-    await expectBoxState('메일함을 가져오는 중…', '메일함을 가져오는 중…')
+    // WP-3473 끊겨 멈춘 것은 「가져오는 중」이 아니라 끊김으로 알린다.
+    // 끊김은 목록의 상시 status 가 읽으므로 빈 화면은 status 를 두지 않는다(WP-3473).
+    await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent(LIST_PAUSED_LABEL))
+    const empty = screen.getByTestId('mail-box-empty')
+    expect(empty).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(within(empty).queryByRole('status')).toBeNull()
   } finally {
     view.unmount()
+    act(() => onlineManager.setOnline(true))
+  }
+})
+
+test('계정 목록이 실패한 뒤 끊긴 채 다시 시도하면 사이드바의 같은 단추가 끊김을 알리고, 「계정 없음」이 없다(WP-3473)', async () => {
+  const { user } = renderMail('/mail/1', {
+    handlers: [http.get('/api/v1/mail/accounts', () => new HttpResponse(null, { status: 500 }))],
+  })
+  const notice = await screen.findByTestId('mail-sidebar-accounts-error')
+  const retry = within(notice).getByRole('button', { name: '다시 시도' })
+  expect(notice).toHaveAttribute('role', 'alert')
+  act(() => onlineManager.setOnline(false))
+  try {
+    await user.click(retry)
+    await waitFor(() => expect(screen.getByTestId('mail-sidebar-accounts-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+    expect(within(screen.getByTestId('mail-sidebar-accounts-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    // 메일 목록은 받았어도 사이드바의 끊김은 본문의 상시 status 가 한 번 읽는다.
+    expect(screen.getByTestId('mail-sidebar-accounts-error')).not.toHaveAttribute('role')
+    expect(screen.getAllByRole('status').filter((el) => el.textContent === LIST_PAUSED_LABEL)).toHaveLength(1)
+    expect(screen.queryByTestId('mail-no-account')).toBeNull()
+    expect(screen.getByTestId('mail-manage-accounts')).toHaveTextContent('계정 관리')
+  } finally {
     act(() => onlineManager.setOnline(true))
   }
 })

@@ -2,10 +2,11 @@
 // 지금 앱 탭이면 목록 끝에 「다른 앱에서도 찾기 → 전체」, 0건이면 빈 문구 + 「모든 앱에서 찾기 → 전체」.
 // 연결이 끊겨 다음 쪽 요청이 멈추면 알린다(WP-3401) — 요청·판정은 ↓ 키와 함께 쓰도록 팔레트가 useNextPageRequest 로 만들어 준다.
 import type { FetchNextPageOptions, UseInfiniteQueryResult } from '@tanstack/react-query'
-import { Fragment, type UIEvent, useEffect, useRef } from 'react'
+import { Fragment, type RefObject, type UIEvent, useEffect, useRef } from 'react'
 
 import { LiveStatus } from '@/components/ui/live-status'
 import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { failedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 
 import { SEARCH_TABS, type SearchAppId } from './searchApps'
 import type { SearchHit, SearchPage } from './searchProviders'
@@ -29,9 +30,11 @@ interface Props {
   requestNextPage: (options?: FetchNextPageOptions) => unknown
   rowFor: (hit: SearchHit) => React.ReactNode
   onGoAll: () => void
+  /** 다시 시도 단추가 초점을 가진 채 사라질 때 초점이 갈 곳(WP-3473). */
+  returnFocus?: RefObject<HTMLElement | null>
 }
 
-export function SearchKindResults({ listboxId, app, term, current, query, hits, paused, requestNextPage, rowFor, onGoAll }: Props) {
+export function SearchKindResults({ listboxId, app, term, current, query, hits, paused, requestNextPage, rowFor, onGoAll, returnFocus }: Props) {
   const label = SEARCH_TABS.find((t) => t.id === app)?.label ?? ''
 
   const sentinelRef = useRef<HTMLDivElement>(null)
@@ -73,19 +76,29 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
   const firstPaused = kindIsPaused(query)
   // 받은 결과를 다시 받다 실패한 뒤, 그 다시 받기가 끊겨 멈췄다 — 다음 쪽 요청의 멈춤(paused)과 따로 본다.
   const refetchPaused = query.isError && !query.isFetchNextPageError && query.isPaused
-  // 이어 받기가 아닌 멈춤의 문구 — 다음 쪽 멈춤보다 먼저 본다.
-  const listPausedLabel = firstPaused || refetchPaused ? LIST_PAUSED_LABEL : undefined
+  // 첫 쪽이 끊겨 멈춘 적이 있고 아직 결과가 없다 — 다시 연결돼 받는 동안에도 끊김 안내를 남긴다(WP-3473).
+  const interrupted = useInterruptedWithoutData(query, `${app}:${term}`)
+  // 첫 쪽 실패 — 다시 받는 중(pending)에도 참이라 안내·초점이 남는다(WP-3473).
+  const firstFailed = failedWithoutData(query)
+  // 첫 진입 로딩만 스켈레톤.
+  const showSkeleton = !interrupted && !firstFailed && kindIsLoading(query)
+  // 이어 받기가 아닌 멈춤과 그 문구(읽기 도구 안내는 실제로 멈춘 동안만) — 다음 쪽 멈춤보다 먼저 본다.
+  const listPaused = firstPaused || refetchPaused
+  const listPausedLabel = listPaused ? LIST_PAUSED_LABEL : undefined
   // 로딩·실패·listbox 판정은 입력의 aria-controls 와 같은 searchRules 의 술어를 쓴다(판정이 갈라지지 않게).
-  if (firstPaused || kindIsLoading(query) || kindIsFailed(query, hits.length)) {
+  if (interrupted || firstFailed || kindIsLoading(query) || kindIsFailed(query, hits.length)) {
     return (
       <>
         <LiveStatus>{listPausedLabel}</LiveStatus>
-        {kindIsLoading(query) ? (
+        {showSkeleton ? (
           <RowSkeletons count={6} />
         ) : (
           <RetryNotice
             testId="global-search-error"
-            pausedLabel={listPausedLabel}
+            pausedLabel={interrupted ? LIST_PAUSED_LABEL : listPausedLabel}
+            paused={listPaused}
+            retrying={query.isFetching}
+            returnFocus={returnFocus}
             onRetry={() => void query.refetch()}
           />
         )}
@@ -135,6 +148,8 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
         <RetryNotice
           testId="global-search-error"
           pausedLabel={listPausedLabel ?? (paused && query.isFetchNextPageError ? NEXT_PAGE_PAUSED_LABEL : undefined)}
+          retrying={query.isFetching}
+          returnFocus={returnFocus}
           onRetry={() => void (query.isFetchNextPageError ? requestNextPage() : query.refetch())}
         />
       )}

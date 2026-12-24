@@ -11,7 +11,9 @@ import { describe, expect, test } from 'vitest'
 
 import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { controlIntersection } from '@/test/kits/layout'
+import { showElementsWithin } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { nextFrames } from '@/test/nextFrames'
 import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedMemoryOrigin } from '@/types/sharedAiMemory'
@@ -622,6 +624,67 @@ describe('연결이 끊긴 채 목록 끝', () => {
 
     goOnline()
     await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(1))
+  })
+
+  /** 끊긴 채 기록 보기를 열고, 첫 묶음 안내의 다시 시도에 초점을 둔다. */
+  async function openedHistoryOffline() {
+    const view = await openShared({ spaces: [WP], changes: { 'PROJECT:12': [sharedChange(1)] } }, 'PROJECT:12')
+    goOffline()
+    await view.user.click(screen.getByTestId('shared-memory-history-open'))
+    const dialog = within(await screen.findByTestId('shared-memory-history-dialog'))
+    const retry = within(await dialog.findByTestId('shared-memory-history-error')).getByRole('button', { name: '다시 시도' })
+    act(() => retry.focus())
+    return { ...view, dialog, retry }
+  }
+
+  /** 다시 받는 동안 — 끊김 안내와 같은 단추·초점이 남고, 스켈레톤으로 바뀌지 않는다. */
+  async function expectNoticeKeptWhileFetching(dialog: ReturnType<typeof within>, retry: HTMLElement) {
+    await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+    const error = dialog.getByTestId('shared-memory-history-error')
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(within(error).getByRole('button', { name: '다시 시도' })).toBe(retry)
+    expect(retry).toHaveFocus()
+    expect(dialog.queryByTestId('shared-memory-history-loading')).toBeNull()
+    // 실제로 멈춘 것은 아니므로 읽기 도구 안내(status)는 비운다.
+    expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(false)
+  }
+
+  test('기록 보기를 끊긴 채 열었다가 다시 연결되면 받는 동안 같은 단추와 초점이 남는다(WP-3473)', async () => {
+    showElementsWithin('[data-testid="shared-memory-history-dialog"]')
+    const { dialog, retry } = await openedHistoryOffline()
+    // 공용 조각의 붙잡기는 실패만 돌려주므로, 성공 응답은 여기서 붙잡는다.
+    const held = gate()
+    server.use(
+      http.get('/api/v1/shared-ai-memories/changes', async () => {
+        await held.p
+        return HttpResponse.json({ items: [sharedChange(1)], nextCursor: null })
+      }),
+    )
+
+    goOnline()
+    await expectNoticeKeptWhileFetching(dialog, retry)
+
+    await act(async () => held.release())
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(1))
+    expect(dialog.queryByTestId('shared-memory-history-error')).toBeNull()
+    // 안내가 사라져도 초점은 불러온 기록 쪽으로 옮겨 가고 body 로 빠지지 않는다.
+    await nextFrames()
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  test('다시 연결돼 받다가 실패하면 실패 문구로 바뀌고 단추가 남는다(WP-3473)', async () => {
+    const { api, dialog, retry } = await openedHistoryOffline()
+    const held = gate()
+    api.failChangeLists(held.p)
+
+    goOnline()
+    await expectNoticeKeptWhileFetching(dialog, retry)
+
+    await act(async () => held.release())
+    await waitFor(() => expect(dialog.getByTestId('shared-memory-history-error')).toHaveTextContent('기록을 불러오지 못했습니다'))
+    expect(within(dialog.getByTestId('shared-memory-history-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+    expect(retry).toHaveFocus()
+    expect(retry).not.toHaveAttribute('aria-busy')
   })
 
   test('검색어를 바꾸면 앞 목록에서 다음 묶음을 요청한 기억이 넘어가지 않는다(WP-3401)', async () => {

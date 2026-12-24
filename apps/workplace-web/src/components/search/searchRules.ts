@@ -1,5 +1,6 @@
 // 통합 검색 팔레트(WP-1353, 앞서 WP-1324 상단 이슈 검색)의 순수 판정 — 일치 강조 조각 나누기·단축키 판정·결과 이동 인덱스.
 // 컴포넌트와 분리해(react-refresh) 브라우저 없이 지킨다.
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { isEditableTarget, OPEN_OVERLAY_SELECTOR } from '@/lib/escapeOverlay'
 import { andParticle } from '@/lib/utils'
 
@@ -108,18 +109,25 @@ export interface SearchAnnouncementInput {
   more: boolean
   /** 검색 요청이 실패했나. */
   failed: boolean
+  /** 연결이 끊겨 첫 조회가 멈춘 곳이 있는가(WP-3473). */
+  paused: boolean
   /** 검색어 — 없음 문구에 쓴다. */
   term: string
 }
 
 /**
  * 스크린 리더에 알릴 결과 안내 문구. 화면이 안 보이거나 응답이 아직 확정되지 않았으면 빈 문자열을 준다.
+ * 멈춘 조회가 있으면 「없음」·실패 대신 끊김을 알린다(받은 건수가 있으면 함께, WP-3473).
  * 건수가 있으면 건수를 우선하고, 건수가 0일 때만 실패·없음 문구를 고른다 — 실패 때 이전 건수를 알리지 않으려고.
  */
 export function searchResultAnnouncement(input: SearchAnnouncementInput): string {
-  const { showResults, settled, tabLabel, isAll, count, more, failed, term } = input
+  const { showResults, settled, tabLabel, isAll, count, more, failed, paused, term } = input
   if (!showResults || !settled) return ''
-  if (count > 0) return `${tabLabel} 결과 ${count}건${more ? ' 이상' : ''}`
+  if (count > 0) {
+    const found = `${tabLabel} 결과 ${count}건${more ? ' 이상' : ''}`
+    return paused ? `${found}. ${LIST_PAUSED_LABEL}` : found
+  }
+  if (paused) return LIST_PAUSED_LABEL
   // 건수 0 이고 요청이 실패했으면 「없음」이 아니라 불러오지 못했다고 알린다(없는 것으로 오해하지 않게).
   if (failed) return '검색 결과를 불러오지 못했습니다'
   return emptyResultText(isAll, tabLabel, term)

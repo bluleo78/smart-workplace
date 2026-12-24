@@ -64,7 +64,7 @@ export const DEFAULT_LIST_VIEW: MailListView = 'MESSAGE';
  * 받는 중이면 undefined — 목록 화면은 이때 목록 요청을 미룬다. 「한 통씩」으로 먼저 받았다가 「대화로 묶기」로 다시 받으면
  * 첫 진입마다 요청이 두 번 나가고 목록이 한 번 다시 그려진다(설정은 5분 캐시라 같은 세션의 다음 진입은 기다리지 않는다).
  * 설정 조회가 한 번이라도 실패하거나(재시도 중 포함) 오프라인으로 멈추면 「한 통씩」으로 본다 — 설정 장애·오프라인이 목록을 막지 않게
- * (오프라인이면 목록 조회도 멈춘 채 보류돼 지금과 같은 「가져오는 중」 안내가 보인다).
+ * (오프라인이면 목록 조회도 멈춘 채 보류돼 목록이 끊김을 알린다, WP-3473).
  */
 export function useMailListView(): MailListView | undefined {
   const { data, isError, failureCount, fetchStatus } = useMailSettings();
