@@ -7,10 +7,11 @@
 // drive-space-members.spec.ts(보기 전용 롤백 없음).
 // 호버로만 보이는 ⋯·포커스 복원·IME·끌어 옮기기·선택 범위는 각 E2E(@input)가 지킨다.
 import { onlineManager } from '@tanstack/react-query'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
@@ -139,6 +140,36 @@ describe('행 ⋯ 메뉴', () => {
     await waitFor(() => expect(screen.queryByTestId('drive-confirm-dialog')).not.toBeInTheDocument())
     expect(calls).toBe(0)
     expect(screen.getByText('memo.txt')).toBeInTheDocument()
+  })
+
+  // WP-3466: 닫히는 애니메이션 동안 대상이 남아 문구가 그대로여야 하고, 닫히는 창의 확인은 아무것도 하지 않아야 한다.
+  test.each([
+    ['취소', 0, 'drive-confirm-cancel'],
+    ['확인', 1, 'drive-confirm-confirm'],
+  ])('파일 삭제 확인 창을 %s(으)로 닫는 동안 문구가 그대로고, 다시 눌러도 DELETE 는 %s번이다(WP-3466)', async (_how, count, closeId) => {
+    keepClosingDialogContent()
+    let calls = 0
+    const { user } = await openDrive({ folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] }, {
+      handlers: [
+        http.delete(`${API}/files/20`, () => {
+          calls++
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    const menu = await openRowMenu(user, 'memo.txt')
+    await user.click(within(menu).getByRole('menuitem', { name: '삭제' }))
+    const dialog = await screen.findByTestId('drive-confirm-dialog')
+    expect(dialog).toHaveTextContent('파일 삭제')
+    expect(dialog).toHaveTextContent('파일을 휴지통으로 보낼까요? 30일 후 자동 삭제됩니다.')
+    expect(within(dialog).getByTestId('drive-confirm-confirm')).toHaveTextContent('삭제')
+    const before = dialog.textContent
+    fireEvent.click(screen.getByTestId(closeId))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(dialog.textContent).toBe(before)
+    fireEvent.click(within(dialog).getByTestId('drive-confirm-confirm'))
+    await settle()
+    expect(calls).toBe(count)
   })
 })
 

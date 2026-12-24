@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { useUserSearchInfinite } from '@/hooks/queries/useUserSearch'
 import type { SpaceMember } from '@/lib/spaceRoles'
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
-import { SpaceMemberDialog } from './SpaceMemberDialog'
+import { type SpaceMemberDepartments, SpaceMemberDialog } from './SpaceMemberDialog'
 
 // 멤버 검색 훅은 끊는다 — 다이얼로그 분기만 본다.
 // 이어 받기 훅 stub — satisfies 로 실제 반환 모양과 어긋나면(필드 이름 변경 등) 타입 검사에서 걸리게 한다.
@@ -32,7 +33,7 @@ const onChangeRole = vi.fn()
 const onRemove = vi.fn()
 const onOpenChange = vi.fn()
 
-function renderDialog(members: SpaceMember[], canManage: boolean, ownerId = 1) {
+function renderDialog(members: SpaceMember[], canManage: boolean, ownerId = 1, departments?: SpaceMemberDepartments) {
   return renderWithProviders(
     <SpaceMemberDialog
       open
@@ -47,6 +48,7 @@ function renderDialog(members: SpaceMember[], canManage: boolean, ownerId = 1) {
       onChangeRole={onChangeRole}
       onRemove={onRemove}
       testIdPrefix="drive"
+      departments={departments}
     />,
   )
 }
@@ -146,5 +148,59 @@ describe('SpaceMemberDialog', () => {
     expect(screen.getByTestId('drive-member-department-role-3')).toHaveTextContent('조직으로 편집자')
     expect(screen.queryByTestId('drive-member-department-role-2')).toBeNull()
     expect(screen.queryByTestId('drive-member-department-role-1')).toBeNull()
+  })
+
+  /** 확인 창을 닫는 단추를 누르고 문구가 그대로인지 본 뒤, 닫히는 창의 확인을 다시 누른다. */
+  async function closeAndReconfirm(closeButton: (dialog: HTMLElement) => HTMLElement) {
+    const dialog = screen.getByRole('alertdialog')
+    const before = dialog.textContent
+    fireEvent.click(closeButton(dialog))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(dialog.textContent).toBe(before)
+    fireEvent.click(within(dialog).getByTestId('drive-member-remove-confirm'))
+    await settle()
+  }
+  const confirmButton = (dialog: HTMLElement) => within(dialog).getByTestId('drive-member-remove-confirm')
+
+  it('멤버 제거를 확인해 닫는 동안 문구가 그대로고, 다시 눌러도 한 번만 넘긴다(WP-3466)', async () => {
+    keepClosingDialogContent()
+    renderDialog([ME_OWNER, EDITOR], true)
+    fireEvent.click(screen.getByTestId('drive-member-remove-2'))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('멤버 제거')
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('김민지 제거 안내')
+    await closeAndReconfirm(confirmButton)
+    expect(onRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it('조직 제거를 확인해 닫는 동안 문구가 그대로고, 다시 눌러도 한 번만 넘긴다(WP-3466)', async () => {
+    keepClosingDialogContent()
+    const onRemoveGroup = vi.fn()
+    renderDialog([ME_OWNER], true, 1, {
+      groups: [{ groupId: 5, name: '개발팀', memberCount: 12, role: 'EDITOR' }],
+      onAdd: vi.fn(),
+      onChangeRole: vi.fn(),
+      onRemove: onRemoveGroup,
+      removeHint: (name) => `${name} 조직 제거 안내`,
+    })
+    fireEvent.click(screen.getByTestId('drive-member-group-remove-5'))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('조직 제거')
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('개발팀 조직 제거 안내')
+    await closeAndReconfirm(confirmButton)
+    expect(onRemoveGroup).toHaveBeenCalledTimes(1)
+    expect(onRemove).not.toHaveBeenCalled()
+  })
+
+  it('취소로 닫는 동안에는 확인을 눌러도 넘기지 않고, 다른 멤버로 다시 열면 그 사람을 넘긴다(WP-3466)', async () => {
+    keepClosingDialogContent()
+    renderDialog([ME_OWNER, EDITOR, VIEWER], true)
+    fireEvent.click(screen.getByTestId('drive-member-remove-2'))
+    await closeAndReconfirm((dialog) => within(dialog).getByRole('button', { name: '취소' }))
+    expect(onRemove).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('drive-member-remove-3'))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('이하은 제거 안내')
+    fireEvent.click(screen.getByTestId('drive-member-remove-confirm'))
+    expect(onRemove).toHaveBeenCalledTimes(1)
+    expect(onRemove).toHaveBeenCalledWith(3)
   })
 })

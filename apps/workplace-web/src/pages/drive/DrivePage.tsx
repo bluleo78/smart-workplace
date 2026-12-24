@@ -581,12 +581,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   if (listGone && (selFiles.size > 0 || selFolders.size > 0)) clearSel()
 
   // 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135).
+  // WP-3466: 대상과 열림을 나눈다 — 닫을 때 대상을 비우면 닫히는 애니메이션 동안 문구가 사라진다.
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string
     description: string
     actionLabel: string
     action: () => Promise<void>
   } | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  function askConfirm(next: NonNullable<typeof confirmDialog>) {
+    setConfirmDialog(next)
+    setConfirmOpen(true)
+  }
 
   // breadcrumb 경로(루트→현재 폴더). folderId 가 있을 때 서버에서 폴더명 경로를 로드.
   const [crumbs, setCrumbs] = useState<DriveFolderPathSegment[]>([])
@@ -874,7 +880,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     nameDialogHandle?.open({ mode: 'rename', folderId: id }, current)
   }
   function onDeleteFolder(id: number) {
-    setConfirmDialog({
+    askConfirm({
       title: '폴더 삭제',
       description: '폴더를 휴지통으로 보낼까요? 30일 후 자동 삭제됩니다.',
       actionLabel: '삭제',
@@ -893,7 +899,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     })
   }
   function onDeleteFile(id: number) {
-    setConfirmDialog({
+    askConfirm({
       title: '파일 삭제',
       description: '파일을 휴지통으로 보낼까요? 30일 후 자동 삭제됩니다.',
       actionLabel: '삭제',
@@ -1087,7 +1093,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     // window.confirm 대신 기존 단건 삭제와 동일한 confirmDialog AlertDialog 패턴으로 통일 (#82 폴리시).
     const body = selectionBody()
     const count = selCount
-    setConfirmDialog({
+    askConfirm({
       title: '벌크 삭제',
       description: `선택한 ${count}개 항목을 휴지통으로 보낼까요? 30일 후 자동 삭제됩니다.`,
       actionLabel: '삭제',
@@ -1362,7 +1368,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }
   }
   function onPurge(it: DriveTrashItem) {
-    setConfirmDialog({
+    askConfirm({
       title: '영구 삭제',
       description: `'${it.name}'${objectParticle(it.name)} 영구 삭제할까요? 되돌릴 수 없습니다.`,
       actionLabel: '영구삭제',
@@ -1381,7 +1387,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     })
   }
   function onEmptyTrash() {
-    setConfirmDialog({
+    askConfirm({
       title: '휴지통 비우기',
       description: '모든 항목이 영구 삭제됩니다. 되돌릴 수 없습니다.',
       actionLabel: '비우기',
@@ -2083,12 +2089,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       />
 
       {/* 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135). */}
-      <AlertDialog
-        open={confirmDialog != null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmDialog(null)
-        }}
-      >
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent data-testid="drive-confirm-dialog">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmDialog?.title}</AlertDialogTitle>
@@ -2098,13 +2099,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             <AlertDialogCancel data-testid="drive-confirm-cancel">취소</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                const action = confirmDialog?.action
-                void action?.()
+                // 대상이 남아 있으므로 닫히는 창을 다시 눌러도 실행하지 않는다(WP-3466).
+                if (confirmOpen) void confirmDialog?.action()
               }}
               data-testid="drive-confirm-confirm"
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {confirmDialog?.actionLabel ?? '확인'}
+              {confirmDialog?.actionLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -103,8 +103,14 @@ export function SpaceMemberDialog({
 }) {
   const { user } = useAuth()
   const [searchOpen, setSearchOpen] = useState(false)
-  // 제거 확인 다이얼로그 — 대상이 있으면 그 사람·부서 제거를 확인 요청.
+  // 제거 확인 다이얼로그 — 마지막으로 고른 대상(사람·부서). 떠 있는지는 confirmRemoveOpen 이 정한다.
+  // WP-3466: 대상과 열림을 나눈다 — 닫을 때 대상을 비우면 닫히는 동안 문구가 바뀐다.
   const [confirmRemove, setConfirmRemove] = useState<RemoveTarget | null>(null)
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
+  const askRemove = (target: RemoveTarget) => {
+    setConfirmRemove(target)
+    setConfirmRemoveOpen(true)
+  }
   // 구성원을 펼친 부서 id — 펼칠 때만 구성원을 받는다.
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set())
   // 기존 멤버 id 집합 — 선택 창에 전달해 중복 추가 방지.
@@ -239,7 +245,7 @@ export function SpaceMemberDialog({
                               size="sm"
                               variant="ghost"
                               data-testid={tid(`member-group-remove-${g.groupId}`)}
-                              onClick={() => setConfirmRemove({ kind: 'group', id: g.groupId, name: g.name })}
+                              onClick={() => askRemove({ kind: 'group', id: g.groupId, name: g.name })}
                             >
                               제거
                             </Button>
@@ -310,7 +316,7 @@ export function SpaceMemberDialog({
                           variant="ghost"
                           data-testid={tid(`member-remove-${m.userId}`)}
                           disabled={locked}
-                          onClick={() => setConfirmRemove({ kind: 'user', id: m.userId, name: m.name })}
+                          onClick={() => askRemove({ kind: 'user', id: m.userId, name: m.name })}
                         >
                           제거
                         </Button>
@@ -325,7 +331,7 @@ export function SpaceMemberDialog({
       </Dialog>
 
       {/* 멤버 제거 확인 — 실수 클릭 방지. */}
-      <AlertDialog open={confirmRemove !== null} onOpenChange={(o) => !o && setConfirmRemove(null)}>
+      <AlertDialog open={confirmRemoveOpen} onOpenChange={setConfirmRemoveOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmRemove?.kind === 'group' ? '조직 제거' : '멤버 제거'}</AlertDialogTitle>
@@ -343,10 +349,11 @@ export function SpaceMemberDialog({
               variant="destructive"
               data-testid={tid('member-remove-confirm')}
               onClick={() => {
+                // 대상이 남아 있으므로 닫히는 창을 다시 눌러도 넘기지 않는다(WP-3466).
+                if (!confirmRemoveOpen) return
                 // 내 행은 늘 잠겨 있어 여기로 올 수 없다(WP-656) — 제거는 항상 남의 행.
                 if (confirmRemove?.kind === 'user') onRemove(confirmRemove.id)
                 else if (confirmRemove?.kind === 'group') departments?.onRemove(confirmRemove.id)
-                setConfirmRemove(null)
               }}
             >
               제거
