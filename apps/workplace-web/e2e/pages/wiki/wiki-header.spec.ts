@@ -356,7 +356,7 @@ test('노트 헤더 액션·트리 행·사이드바 단추 규격 및 최소 �
     { label: '트리 펼치기/접기', locator: treeRow.getByRole('button', { name: '제품 문서 접기' }), square: true },
     { label: '하위 페이지 추가', locator: treeRow.getByRole('button', { name: '제품 문서 하위 페이지 추가' }), square: true },
     { label: '트리 페이지 메뉴', locator: treeRow.getByRole('button', { name: '제품 문서 페이지 메뉴' }), square: true },
-    // 보조 패널 접기 단추는 보이는 크기 24px 에 ::after 로 누르는 영역만 32px 로 넓힌다(WP-3102) — 요소 크기로는 잴 수 없어 여기서 뺀다(resizableSidebarCollapse 단위 테스트가 지킨다).
+    { label: '노트 메뉴 접기', locator: page.getByTestId('sidebar-collapse'), square: true },
   ]
   for (const { locator } of minTargetButtons) {
     await expect(locator).toBeVisible()

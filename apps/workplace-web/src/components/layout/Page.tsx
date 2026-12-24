@@ -5,6 +5,7 @@ import { useLocation } from 'react-router-dom'
 
 import { HEADER_DOCK_ATTR } from '@/components/layout/headerDensity'
 import { useHeaderDensity, useHeaderDensityHeader } from '@/components/layout/HeaderDensityContext'
+import { SidebarOpenButton } from '@/components/layout/sidebar/SidebarOpenButton'
 import { appTitleTextClass } from '@/components/layout/sidebar-link'
 import { useAiChipClamp } from '@/components/layout/useAiChipClamp'
 import { mobileRootHeaderClass, mobileRootTitleClass } from '@/components/mobile/headerClass'
@@ -262,6 +263,8 @@ function DesktopPageHeader({
           data-ai-left-group
           className={cn('flex min-w-0 items-center gap-2', leadingGrow && 'flex-1', docked && 'overflow-clip [overflow-clip-margin:4px]')}
         >
+          {/* 숨긴 앱 메뉴를 여는 버튼(WP-3398) — 이 그룹 밖에 두면 상단 가운데 단추를 피하는 계산이 옛 값으로 남는다. */}
+          <SidebarOpenButton />
           {icon != null && <div className="flex shrink-0 items-center">{icon}</div>}
           {leading}
           {/* 말줄임으로 잘린 제목은 호버 시 전체 값을 툴팁으로 보인다(WP-3137) — 문자열 제목만 title 속성에 쓸 수 있고, 노드 제목은 그대로 둔다. */}

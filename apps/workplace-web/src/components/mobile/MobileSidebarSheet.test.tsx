@@ -3,6 +3,7 @@
 // 그리고 컨텍스트 의미(데스크톱 null = ☰ 없음, 모바일 = 시트 열기)가 그대로인지 검증한다.
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MobileSidebarSheet } from './MobileSidebarSheet'
@@ -26,9 +27,11 @@ function Body() {
 
 function Harness() {
   return (
-    <MobileSidebarSheet title="메일" sidebar={<nav>사이드바 목록</nav>} widthKey="test-wp1472">
-      <Body />
-    </MobileSidebarSheet>
+    <MemoryRouter>
+      <MobileSidebarSheet title="메일" sidebar={<nav>사이드바 목록</nav>} widthKey="test-wp1472">
+        <Body />
+      </MobileSidebarSheet>
+    </MemoryRouter>
   )
 }
 

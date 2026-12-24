@@ -4,7 +4,9 @@ import { Link, NavLink, useMatch } from 'react-router-dom'
 
 import { AiIcon } from '@/components/ai/AiIcon'
 import { CountBadge } from '@/components/CountBadge'
-import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { useSidebarAttention } from '@/components/layout/sidebar/sidebarContext'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
+import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,6 +21,8 @@ export function BoardSidebar() {
   const boards = useBoards()
   const { canCreate } = useCanCreateBoard()
   const mustReadCount = useMustReadPosts().data?.totalElements ?? 0
+  // 메뉴를 숨긴 동안 여는 버튼에 점을 띄운다 — 확인 안 한 필독 글(WP-3398).
+  useSidebarAttention(mustReadCount > 0)
   const draftCount = useBoardDrafts().data?.totalElements ?? 0
   // 초안이 없어도 그 화면에 있는 동안은 항목을 남긴다.
   const onDrafts = useMatch(`${boardDraftsPath}/*`) != null
@@ -36,10 +40,7 @@ export function BoardSidebar() {
 
   return (
     <aside aria-label="게시판 사이드바" className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
-      <div className={sidebarTitleClass}>
-        <Newspaper className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
-        게시판
-      </div>
+      <SidebarTitle icon={<Newspaper className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />}>게시판</SidebarTitle>
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {writeTarget && (
           <Button asChild className="w-full">

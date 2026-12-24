@@ -1,7 +1,7 @@
 import { Star, Users } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 
-import { sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -65,10 +65,7 @@ export function ContactSidebar() {
       className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40"
     >
       {/* 앱 타이틀 헤더 — 레일과 동일한 아이콘 + 이름으로 "연락처" 앱임을 명시 */}
-      <div className={sidebarTitleClass}>
-        <Users className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-        연락처
-      </div>
+      <SidebarTitle icon={<Users className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>연락처</SidebarTitle>
 
       <div className="flex-1 overflow-y-auto p-3">
         {/* 타입 퀵필터 — ALL/MEMBER/EXTERNAL/FAVORITE */}

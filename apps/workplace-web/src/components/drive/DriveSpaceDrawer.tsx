@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
+import { SidebarOpenerScope } from '@/components/layout/sidebar/SidebarOpenButton'
 import { MobileDetailCtx } from '@/components/mobile/MobileDetailContext'
 import {
   Sheet,
@@ -71,15 +72,18 @@ export function DriveSpaceDrawer({
         <div className="min-h-0 flex-1 overflow-hidden">
           {/* 컨텍스트는 포털을 넘어 전달되므로, 모바일 채널 상세 안에서 연 드로워의 DrivePage 헤더가
               상세 헤더로 등록돼 ‹·✦ 를 그리거나 채널 헤더를 숨기지 않게 병합 컨텍스트를 끊는다. */}
-          <MobileDetailCtx.Provider value={null}>
-            {spaceId != null ? (
-              <DrivePage spaceId={spaceId} />
-            ) : failed ? (
-              <p data-testid="drive-drawer-error" className="p-4 text-sm text-destructive">파일 공간을 불러오지 못했습니다.</p>
-            ) : (
-              <p data-testid="drive-drawer-loading" className="p-4 text-sm text-muted-foreground">불러오는 중…</p>
-            )}
-          </MobileDetailCtx.Provider>
+          {/* 숨긴 대화 메뉴를 여는 버튼도 채널 헤더에만 둔다(WP-3398). */}
+          <SidebarOpenerScope>
+            <MobileDetailCtx.Provider value={null}>
+              {spaceId != null ? (
+                <DrivePage spaceId={spaceId} />
+              ) : failed ? (
+                <p data-testid="drive-drawer-error" className="p-4 text-sm text-destructive">파일 공간을 불러오지 못했습니다.</p>
+              ) : (
+                <p data-testid="drive-drawer-loading" className="p-4 text-sm text-muted-foreground">불러오는 중…</p>
+              )}
+            </MobileDetailCtx.Provider>
+          </SidebarOpenerScope>
         </div>
         {/* WP-1534: 업로드 패널을 시트 안 맨 아래에 그린다 — 앱 셸의 떠 있는 패널은 시트 덮개 아래에 깔리고 모달이 바깥 클릭을 막아
             보이지도 눌리지도 않는다. 이 호스트가 떠 있는 동안 셸 호스트는 숨는다. */}

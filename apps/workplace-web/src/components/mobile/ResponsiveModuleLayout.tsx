@@ -9,6 +9,8 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { NodeSlot, PageHost } from '@/components/layout/NodeSlot'
 import { PageLoader } from '@/components/layout/PageLoader'
 import { ResizableSidebar } from '@/components/layout/ResizableSidebar'
+import { SidebarOpenerFallback } from '@/components/layout/sidebar/SidebarOpenerFallback'
+import { SidebarProvider } from '@/components/layout/sidebar/SidebarProvider'
 import { useNodeBridge } from '@/components/layout/useNodeBridge'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { isTabRoot, norm } from '@/lib/mobile/routes'
@@ -23,7 +25,6 @@ import { useListScrollRestore } from './useListScrollRestore'
 
 export function ResponsiveModuleLayout({
   sidebar,
-  compactSidebar,
   widthKey,
   rootPath,
   title,
@@ -32,14 +33,10 @@ export function ResponsiveModuleLayout({
   listContext,
 }: {
   sidebar: ReactNode
-  /**
-   * 데스크톱에서 sidebar 대신 그릴 접힌(아이콘 줄) 사이드바(WP-506). 폭이 고정이라 폭 조절 틀로 감싸지 않는다.
-   * 언제 접을지(창 폭)는 부르는 쪽이 정해 그때만 넘긴다 — 접지 않는 모듈이 창 폭 변화를 구독하지 않게.
-   */
-  compactSidebar?: ReactNode
-  /** 데스크톱 목록 폭을 기억하는 앱 이름(localStorage sidebar-width:<widthKey>, WP-878). */
+  /** 데스크톱 목록 폭·숨김을 기억하는 앱 이름(localStorage sidebar-width:<widthKey>, WP-878·3398). */
   widthKey: string
   rootPath: string
+  /** 앱 이름 — 모바일 제목과 데스크톱 메뉴 버튼 이름(「작업 메뉴 접기」)에 쓴다. */
   title: string
   /** 데스크톱 Outlet 래퍼 overflow — 모듈별 기존 값 보존(auto=overflow-y-auto, none=없음). */
   scroll?: 'auto' | 'none'
@@ -53,7 +50,7 @@ export function ResponsiveModuleLayout({
 }) {
   const isMobile = useIsMobile()
   const { pathname } = useLocation()
-  const outletClass = cn('min-w-0 flex-1', scroll === 'auto' && 'overflow-y-auto')
+  const outletClass = cn('min-h-0 min-w-0 flex-1', scroll === 'auto' && 'overflow-y-auto')
   // 상세 분기: 페이지 헤더 등록 수 — 1 이상이면 페이지 헤더가 ‹·✦ 를 품으므로 뒤로가기 바를 그리지 않는다(헤더는 하나, U1-1).
   // 훅 규칙상 분기 전에 선언한다(데스크톱·목록 분기에선 쓰이지 않음).
   const [headerCount, setHeaderCount] = useState(0)
@@ -84,11 +81,13 @@ export function ResponsiveModuleLayout({
   if (!isMobile) {
     branch = (
       <div className="flex h-full min-h-0 flex-1">
-        {/* 데스크톱만 경계선을 끌어 목록 폭 조절 — 모바일 목록 래퍼는 [&>aside] 직계 선택자에 기대므로 감싸지 않는다.
-            접힌 사이드바(compactSidebar)는 폭이 고정이라 틀 없이 그린다. */}
-        {compactSidebar ?? <ResizableSidebar widthKey={widthKey}>{sidebar}</ResizableSidebar>}
-        <div className={outletClass}>
-          <NodeSlot bridge={pageBridge} />
+        {/* 데스크톱만 경계선을 끌어 목록 폭 조절 — 모바일 목록 래퍼는 [&>aside] 직계 선택자에 기대므로 감싸지 않는다. */}
+        <ResizableSidebar widthKey={widthKey}>{sidebar}</ResizableSidebar>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <SidebarOpenerFallback />
+          <div className={outletClass}>
+            <NodeSlot bridge={pageBridge} />
+          </div>
         </div>
       </div>
     )
@@ -114,19 +113,22 @@ export function ResponsiveModuleLayout({
   }
 
   return (
-    <MobilePageHeadingContext.Provider value={isMobile ? pageHeadingCtx : null}>
-      <MobileDetailCtx.Provider value={isMobile && !isList ? detailCtx : null}>
-        {branch}
-        {!isList && (
-          // WP-2021: 본문 청크(lazy)만 이 경계에서 기다린다. 경계가 없으면 청크가 걸린 동안 위의 모듈 사이드바까지 커밋되지 못해
-          // 사이드바의 조회(projects·pinned-views 등)가 본문 청크 뒤로 밀린다. 청크 로드 실패는 바깥 PageErrorBoundary 가 잡는다.
-          <PageHost bridge={pageBridge}>
-            <Suspense fallback={<PageLoader />}>
-              <Outlet />
-            </Suspense>
-          </PageHost>
-        )}
-      </MobileDetailCtx.Provider>
-    </MobilePageHeadingContext.Provider>
+    // 메뉴(branch)와 본문(PageHost)을 함께 감싼다 — 본문의 React 부모는 분기가 아니라 PageHost 라, 안쪽에 두면 여는 버튼에 문맥이 닿지 않는다.
+    <SidebarProvider widthKey={widthKey} appName={title}>
+      <MobilePageHeadingContext.Provider value={isMobile ? pageHeadingCtx : null}>
+        <MobileDetailCtx.Provider value={isMobile && !isList ? detailCtx : null}>
+          {branch}
+          {!isList && (
+            // WP-2021: 본문 청크(lazy)만 이 경계에서 기다린다. 경계가 없으면 청크가 걸린 동안 위의 모듈 사이드바까지 커밋되지 못해
+            // 사이드바의 조회(projects·pinned-views 등)가 본문 청크 뒤로 밀린다. 청크 로드 실패는 바깥 PageErrorBoundary 가 잡는다.
+            <PageHost bridge={pageBridge}>
+              <Suspense fallback={<PageLoader />}>
+                <Outlet />
+              </Suspense>
+            </PageHost>
+          )}
+        </MobileDetailCtx.Provider>
+      </MobilePageHeadingContext.Provider>
+    </SidebarProvider>
   )
 }

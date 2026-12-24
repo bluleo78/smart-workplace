@@ -1,22 +1,18 @@
 // 왼쪽 목록(앱 2차 사이드바, 프로젝트 화면의 에픽 패널 — WP-1343)을 감싸 오른쪽 경계선을 끌어 폭을 바꾸게 하는 틀(WP-878). 데스크톱 전용.
 // 사이드바 컴포넌트는 손대지 않고 래퍼 CSS 로 <aside> 의 고정 폭(w-56)을 틀 폭에 맞춘다(sidebarListClass 와 같은 방식).
-import { ChevronsLeft, ChevronsRight } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 
 import { resizeHandleClass, useResizeHandle } from '@/hooks/useResizeHandle'
 import { clampWidth } from '@/lib/clampWidth'
-import { isMacLike } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 
+import { isMenuDismissTarget, menuEvents, SidebarActionsContext, SidebarContext, SidebarFrameContext } from './sidebar/sidebarContext'
 import {
-  readSidebarCollapsed,
   readSidebarWidth,
-  SIDEBAR_COLLAPSED_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   sidebarMaxFor,
-  writeSidebarCollapsed,
   writeSidebarWidth,
 } from './sidebarWidth'
 
@@ -25,8 +21,8 @@ import {
  * 여기선 폭 상태와 앱별 저장만 다룬다.
  * testIdPrefix·label 은 한 화면에 틀이 둘 이상 겹칠 때(앱 목록 + 프로젝트 에픽 패널, WP-1343) testid·접근성 이름을 구분하려는 선택 값 —
  * 기본값이 기존 출력(sidebar-frame / sidebar-resize-handle / '목록 폭 조절')이라 기존 호출부는 그대로다.
- * 접기(WP-2270): 단추 또는 Ctrl/Cmd+\ 로 12px 띠만 남기고, 접힘은 widthKey 별로 기억한다(저장 폭은 그대로라 펼치면 이전 폭).
- * 접힌 동안에도 자식은 DOM 에 남기고 CSS 로만 숨겨 안쪽 상태(스크롤·입력)를 잃지 않는다. 한 화면에 틀이 둘 이상이면 shortcut={false} 로 단축키 중복을 피한다.
+ * 숨기기(WP-3398): 상태는 바깥 SidebarProvider 가 갖고 여기선 같은 메뉴 DOM 을 CSS 로만 숨기거나 겹친다(안쪽 스크롤·입력을 잃지 않는다).
+ * 숨기면 틀 폭 0·<aside> 는 display:none, 잠깐 열면 틀 폭은 0 그대로 두고 <aside> 를 본문 위에 겹쳐 본문 폭·위치가 바뀌지 않는다.
  * 좁은 영역에선 CSS 상한(틀의 부모 폭의 40% — 앱 목록은 앱 영역, 에픽 패널은 태스크 section)이 저장 폭보다 먼저 걸려 본문 자리를 남긴다 — 저장값은 그대로 두고 표시만 줄이며,
  * 새로 끌거나 키보드로 바꾼 폭은 그 상한 안에서만 저장한다.
  */
@@ -35,7 +31,6 @@ export function ResizableSidebar({
   children,
   testIdPrefix = 'sidebar',
   label = '목록 폭 조절',
-  shortcut = true,
   collapsible = true,
   hidden = false,
   defaultWidth = SIDEBAR_DEFAULT_WIDTH,
@@ -44,9 +39,7 @@ export function ResizableSidebar({
   children: ReactNode
   testIdPrefix?: string
   label?: string
-  /** Ctrl/Cmd+\\ 접기 단축키를 이 틀이 받을지 — 기본 true. 한 화면에 틀이 둘이면 한쪽만 받게 다른 쪽은 false. */
-  shortcut?: boolean
-  /** 접기를 지원할지 — 기본 true. false 면 접기 단추·단축키·접힘 상태가 없다(손잡이·폭은 그대로). 이미 자체 열기/닫기가 있는 패널용. */
+  /** 숨기기를 지원할지 — 기본 true. false 면 바깥 앱 메뉴의 상태를 따르지 않는다(손잡이·폭은 그대로). 이미 자체 열기/닫기가 있는 패널용. */
   collapsible?: boolean
   /** 틀 전체를 CSS 로 숨긴다(언마운트 없음 — 안쪽 상태 유지, 메일 크게 보기 WP-2277). 래퍼를 끼우면 틀의 parentElement 기준 상한 계산이 어긋나 틀 자체에 건다. */
   hidden?: boolean
@@ -54,39 +47,12 @@ export function ResizableSidebar({
   defaultWidth?: number
 }) {
   const [width, setWidth] = useState(() => readSidebarWidth(widthKey, defaultWidth))
-  const [collapsed, setCollapsed] = useState(() => collapsible && readSidebarCollapsed(widthKey))
-  const frameRef = useRef<HTMLDivElement>(null)
-  // 접기·펼치기 단추 — 접힘 여부와 무관하게 같은 DOM 요소를 유지해(아래 단추 하나) 키보드 포커스가 사라지지 않게 한다.
-  const toggleButtonRef = useRef<HTMLButtonElement>(null)
-
-  // 접힘 토글. 접을 때 포커스가 틀 안(사이드바 안 입력 등)에 있으면 곧 숨겨져 포커스를 잃으므로 단추로 옮겨 둔다(M3).
-  // 앱별 저장은 사용자가 바꾼 이 순간에만 쓴다(폭 저장과 같은 방식 — 마운트만으로 저장소를 건드리지 않는다). 펼침이면 키 삭제.
-  const toggleCollapsed = useCallback(() => {
-    if (!collapsed && frameRef.current?.contains(document.activeElement)) toggleButtonRef.current?.focus()
-    setCollapsed(!collapsed)
-    writeSidebarCollapsed(widthKey, !collapsed)
-  }, [collapsed, widthKey])
-
-  // Ctrl/Cmd+\ 단축키 — 입력창 포커스 중에도 동작(수정키가 있어 글자 입력과 겹치지 않는다).
-  // e.repeat(키를 누르고 있는 자동 반복)은 무시해 접힘이 깜빡이지 않게 한다. 키는 e.key 기본, 배열에 따라 key 가 달라지는 경우를 위해 e.code 도 허용.
-  useEffect(() => {
-    // hidden(보이지 않는 틀)일 때는 달지 않는다 — 안 보이는 접기를 바꿔 저장하지 않게.
-    if (!shortcut || !collapsible || hidden) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      // 다른 곳에서 이미 처리한 키, 또는 모달이 열린 동안(뒤 패널이 접혀 저장되는 것)은 건너뛴다.
-      if (e.defaultPrevented || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')) return
-      // AltGr 로 \ 를 치는 배열(독일·프랑스 Windows 등)은 ctrlKey+altKey 로 와 문자 입력이다 — altKey 면 건너뛴다(lib/platform.ts isAiToggleKey 와 같은 방침).
-      // e.code 는 e.key 가 글자가 아닐 때만 대체로 본다(키 배열이 달라 key 가 \ 가 아닌 경우).
-      if (e.altKey) return
-      const isBackslash = e.key === '\\' || (e.code === 'Backslash' && !/^\p{L}$/u.test(e.key))
-      if (isBackslash && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault()
-        if (!e.repeat) toggleCollapsed()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shortcut, collapsible, hidden, toggleCollapsed])
+  const appSidebar = useContext(SidebarContext)
+  // 공급자 밖이거나 collapsible=false(작업 앱 본문 안의 에픽 패널)면 늘 고정이다.
+  const sidebar = collapsible ? appSidebar : null
+  const mode = sidebar?.mode ?? 'pinned'
+  const ownFrameRef = useRef<HTMLDivElement>(null)
+  const frameRef = sidebar?.actions.frameRef ?? ownFrameRef
   // 지금 화면의 상한(틀의 부모 폭 기준 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section). 끌기·키보드는 틀의 보이는 폭에서 시작해 이 상한 안에서 바꾼다.
   const maxNow = () => {
     const container = frameRef.current?.parentElement?.clientWidth
@@ -105,7 +71,7 @@ export function ResizableSidebar({
     })
     observer.observe(container)
     return () => observer.disconnect()
-  }, [])
+  }, [frameRef])
 
   const handleProps = useResizeHandle({
     edge: 'right',
@@ -123,56 +89,59 @@ export function ResizableSidebar({
     label,
   })
 
+  // 이 화면에서 실제로 보이는 폭 — 저장 폭을 화면 상한으로 줄인 값.
+  const visibleWidth = clampWidth(width, SIDEBAR_MIN_WIDTH, limit)
+
   return (
     <div
       ref={frameRef}
       data-testid={`${testIdPrefix}-frame`}
-      style={{
-        width: collapsible && collapsed ? SIDEBAR_COLLAPSED_WIDTH : width,
-      }}
+      data-mode={mode}
+      // 숨은 메뉴 안으로 돌아올 초점(⋯ 에서 연 대화상자가 닫힐 때)은 여는 버튼이 받는다(useDialogFocusRestore).
+      data-focus-fallback={mode === 'hidden' ? '[data-sidebar-open]' : undefined}
+      // 잠깐 열 때 초점을 받는다(SidebarProvider) — 화면 낭독기가 어디로 왔는지 읽도록 그동안 이름을 준다.
+      tabIndex={sidebar ? -1 : undefined}
+      role={mode === 'peek' ? 'group' : undefined}
+      aria-label={mode === 'peek' ? `${sidebar?.appName} 메뉴` : undefined}
+      style={mode === 'pinned' ? { width } : ({ width: 0, '--sidebar-peek-width': `${visibleWidth}px` } as CSSProperties)}
+      // 안쪽의 누르기와 초점 이동을 적는다 — React 트리 기준이라 메뉴가 연 포털(⋯ 메뉴·대화상자)도 든다.
+      onPointerDownCapture={sidebar ? (e) => menuEvents.add(e.nativeEvent) : undefined}
+      onFocusCapture={sidebar ? (e) => menuEvents.add(e.nativeEvent) : undefined}
+      onClick={
+        mode === 'peek'
+          ? (e) => {
+              // 새 탭으로 여는 클릭은 보던 화면이 그대로라 메뉴도 둔다. 버튼의 onClick 이 먼저 돌고 여기로 올라온다.
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return
+              if (isMenuDismissTarget(e.target)) sidebar?.actions.closePeek()
+            }
+          : undefined
+      }
       // [&>aside]: 사이드바 루트 <aside> 의 w-56 을 틀 폭으로 덮는다(자식 선택자라 .w-56 보다 우선).
-      // 단추 위치 top-15(원형 top-16): 앱 상단 헤더(h-14, z-[45], 전체 폭)가 y 0~56 을 덮어 그보다 위의 단추는 클릭이 가로채인다 — 헤더 아래에 둔다.
-      // 틀에는 z-index 를 두지 않는다 — stacking context 를 만들면 본문의 오버레이가 사이드바 아래로 가려진다. 대신 접기 단추에만 z-10(WP-2270).
-      // 접힌 12px 띠는 aside 가 숨겨져 페이지와 구별되지 않으므로 border-r·bg-sidebar/40(다른 사이드바와 같은 토큰)을 준다(WP-2270).
+      // 고정일 때 틀에는 z-index 를 두지 않는다 — stacking context 를 만들면 본문의 오버레이가 사이드바 아래로 가려진다.
+      // 잠깐 열면 z-46 — 페이지 헤더(45)보다 위, 대화상자·팝오버(50)보다 아래. 메뉴 배경(bg-sidebar/40)은 본문이 비치므로 불투명으로 덮는다.
+      // 초점 표시는 틀(폭 0) 대신 보이는 <aside> 에 그린다.
       // max-w-[40%]: 틀의 부모(부모 flex 줄 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section)의 40% — SIDEBAR_MAX_RATIO 와 같은 값.
-      className={cn('relative flex max-w-[40%] shrink-0 [&>aside]:w-full [&>aside]:min-w-0', collapsible && collapsed && 'border-r bg-sidebar/40 [&>aside]:hidden', hidden && 'hidden')}
+      className={cn(
+        'relative flex max-w-[40%] shrink-0 outline-none [&>aside]:w-full [&>aside]:min-w-0',
+        mode === 'hidden' && '[&>aside]:hidden',
+        mode === 'peek' &&
+          'z-[46] [&>aside]:absolute [&>aside]:inset-y-0 [&>aside]:left-0 [&>aside]:w-(--sidebar-peek-width) [&>aside]:bg-sidebar [&>aside]:shadow-lg [&:focus-visible>aside]:outline-2 [&:focus-visible>aside]:-outline-offset-2 [&:focus-visible>aside]:outline-ring',
+        hidden && 'hidden',
+      )}
     >
-      {children}
-      {/* 경계선 손잡이 — 경계선(border-r) 위에 걸쳐 좌우로 잡기 쉽게 둔다(AI 사이드 패널 손잡이와 같은 훅·모양). */}
+      <SidebarFrameContext.Provider value={sidebar}>
+        <SidebarActionsContext.Provider value={sidebar?.actions ?? null}>{children}</SidebarActionsContext.Provider>
+      </SidebarFrameContext.Provider>
+      {/* 경계선 손잡이 — 경계선(border-r) 위에 걸쳐 좌우로 잡기 쉽게 둔다(AI 사이드 패널 손잡이와 같은 훅·모양). 고정일 때만. */}
       {/* aria-valuemax·valuenow 는 훅 기본값(고정 최대·저장 폭) 대신 이 화면의 상한·보이는 폭으로 덮는다(WP-897). */}
-      {/* 손잡이는 펼친 때만 — 접힌 띠는 끌지 않는다. */}
-      {!(collapsible && collapsed) && (
+      {mode === 'pinned' && (
         <div
           data-testid={`${testIdPrefix}-resize-handle`}
           {...handleProps}
           aria-valuemax={Math.max(SIDEBAR_MIN_WIDTH, limit)}
-          aria-valuenow={clampWidth(width, SIDEBAR_MIN_WIDTH, limit)}
+          aria-valuenow={visibleWidth}
           className={`${resizeHandleClass} -right-0.5`}
         />
-      )}
-      {/* 접기/펼치기 단추 하나 — 상태에 따라 아이콘·이름·위치만 바꿔 같은 요소를 유지한다(포커스 보존). */}
-      {/* 펼침: 오른쪽 경계에 걸친 24px 원형(WCAG 2.2 SC 2.5.8, WP-2766). 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다).
-          WP-3144 <button> 자체를 32×32(size-8) 투명 히트 영역으로 두고 내부 <span>으로 24×24(size-6) 원형을 그려 getBoundingClientRect() 기준 32×32를 확보한다.
-          펼침은 top-15 -right-3.5 justify-start 로 두어 안쪽 24×24 원형이 기존(-right-1.5, top-16)과 일치하고 추가 8px 투명 영역은 바깥(본문) 쪽으로만 배치해 사이드바 첫 줄(계정 고르기 ▾·스레드 배지)을 덮지 않는다.
-          접힘은 left-1/2 -translate-x-1/2 justify-center 로 32×32 단추 중앙에 24×24 원형을 배치한다. */}
-      {collapsible && (
-        <button
-          ref={toggleButtonRef}
-          type="button"
-          data-testid={`${testIdPrefix}-${collapsed ? 'expand' : 'collapse'}`}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? '보조 패널 펼치기' : '보조 패널 접기'}
-          title={`${collapsed ? '보조 패널 펼치기' : '보조 패널 접기'} (${isMacLike() ? '⌘' : 'Ctrl'}+\\)`}
-          onClick={toggleCollapsed}
-          className={cn(
-            'group absolute top-15 z-10 flex size-8 items-center rounded-full focus-visible:outline-none',
-            collapsed ? 'left-1/2 -translate-x-1/2 justify-center' : '-right-3.5 justify-start',
-          )}
-        >
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
-            {collapsed ? <ChevronsRight className="size-3" aria-hidden /> : <ChevronsLeft className="size-3" aria-hidden />}
-          </span>
-        </button>
       )}
     </div>
   )

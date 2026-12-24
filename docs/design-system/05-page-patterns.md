@@ -282,11 +282,8 @@ export function XxxModuleLayout() {
 ```tsx
 // components/layout/SettingsSidebar.tsx
 <aside className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
-  {/* 앱 타이틀 헤더 — 레일 마크와 높이(h-14) 정렬 */}
-  <div className={sidebarTitleClass}>
-    <Settings className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-    설정
-  </div>
+  {/* 앱 타이틀 헤더 — 레일 마크와 높이(h-14) 정렬. 메뉴 접기·고정 버튼이 함께 붙는다(B-0) */}
+  <SidebarTitle icon={<Settings className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>설정</SidebarTitle>
   <div className="flex-1 overflow-y-auto p-3">
     <GroupLabel>개인 설정</GroupLabel>
     <nav className="space-y-1">
@@ -304,10 +301,28 @@ export function XxxModuleLayout() {
 구조/간격 노트:
 
 - 사이드바 폭은 `w-56`(설정) — `shrink-0 border-r bg-sidebar/40` 로 고정.
-- 사이드바 최상단 타이틀 헤더는 `sidebarTitleClass`(= `h-14 border-b ...`)로 **레일 앱 마크/홈 헤더와 가로 정렬**한다. 신규 모듈 사이드바도 이 높이를 맞춘다.
+- 사이드바 최상단 타이틀 헤더는 `<aside>` 의 첫 자식 `SidebarTitle`(`sidebarTitleClass` = `h-14 border-b ...`)로 **레일 앱 마크/홈 헤더와 가로 정렬**한다. 신규 모듈 사이드바도 이 높이를 맞춘다.
 - 네비 링크는 반드시 `sidebarLinkClass`(활성=`SELECTED_NAV_CLASS` — [01 §1-8](./01-design-tokens.md#1-8-선택-상태-표시-규칙))와 `NavLink` 사용. 직접 스타일링하지 말 것.
 - `flex h-full min-h-0` 가 핵심: 셸의 고정 높이를 이어받아 사이드바와 콘텐츠가 각자 스크롤한다.
 - `MailModuleLayout` 처럼 모듈 전역 상태(작성 도크 Provider, `MailComposeDock`)가 필요하면 레이아웃에서 Provider 로 감싼다.
+
+### B-0. 왼쪽 메뉴 숨기기와 잠깐 열기 (WP-3398)
+
+데스크톱의 모든 앱 메뉴는 완전히 숨길 수 있고, 숨긴 채로도 본문에서 겹쳐 열 수 있다. 모듈 레이아웃(`ResponsiveModuleLayout`·`MobileSidebarSheet`)이 상태를 갖는다. 모바일·앱 레일·본문 안의 패널(에픽 패널, 프로젝트 「노트」 탭의 목록)은 대상이 아니다.
+
+| 규칙 | 내용 |
+|------|------|
+| 버튼 자리 | 접기(`PanelLeftClose`)·고정(`Pin`)은 메뉴 제목 줄 오른쪽 끝(`SidebarTitle`), 열기(`PanelLeftOpen`)는 본문 헤더의 제목 왼쪽(`Page.Header` 가 그린다). 화면이 직접 그리지 않는다 |
+| 이름 | 「<앱 이름> 메뉴 접기·열기·고정」. 툴팁에 단축키(Ctrl+\\, Mac 은 ⌘+\\)를 함께 적는다 |
+| 크기 | 누르는 영역 32px, 터치 44px |
+| 숨김 | 메뉴 폭 0 — 띠나 아이콘 줄을 남기지 않는다. 앱마다 기억하고, 창 폭에 따라 저절로 접지 않는다 |
+| 잠깐 열기 | 버튼을 눌러야 열린다(호버로 열지 않는다). 본문 위에 겹치고 본문 폭·위치는 그대로다. 저장하지 않는다. 층은 `z-[46]` — 페이지 헤더(45) 위, 대화상자·팝오버(50) 아래 |
+| 닫히는 때 | 메뉴 안의 링크나 `data-sheet-dismiss` 버튼, 다른 화면으로 이동, Esc, 바깥 누르기(메일 본문·노트 HTML 같은 본문의 격리 iframe 안도 바깥이다), 초점이 메뉴 밖으로 감(Tab 으로 메뉴 끝을 지나거나 단축키로 AI 를 엶 — 초점은 간 곳에 둔다). 메뉴가 연 ⋯ 메뉴·대화상자는 안쪽으로 본다. 이미 보고 있는 항목을 다시 골라도 닫힌다 — 링크가 아닌 항목은 주소가 안 바뀌면 이동으로 닫히지 않으므로 고른 순간 `useCloseSidebarPeek()` 를, ⋯·계정 같은 드롭다운 항목은 `useCloseSheetAfterMenu()` 를 쓴다. 펼치기·체크박스·⋯ 메뉴를 여닫는 것·메뉴가 직접 그린 대화상자·새 탭으로 여는 클릭·다른 창으로 간 것은 닫지 않는다. 이동하지만 메뉴에서 이어 고를 것이 있으면 `navigate(to, { state: { keepSidebarPeek: true } })` |
+| 끌기 | 메뉴 안에 끌기가 있으면 끄는 동안 그 영역에 `data-sidebar-dragging` 을 단다 — 그때의 Esc 는 끌기만 취소한다 |
+| 초점 | 열면 메뉴로, 닫으면 여는 버튼으로. 바깥의 입력칸을 눌러 닫았으면 그 입력칸에 둔다. 메뉴의 ⋯ 에서 연 대화상자가 메뉴보다 늦게 닫히면 그때도 여는 버튼으로 온다 |
+| 헤더가 없는 화면 | 불러오는 중·오류·빈 화면에는 레이아웃이 본문 위에 `h-14` 줄과 여는 버튼을 대신 그린다. 화면이 따로 할 일은 없다 |
+| 헤더가 둘인 화면 | 여는 버튼은 한 화면에 하나다. 안쪽 헤더를 `SidebarOpenerScope` 로 감싼다 |
+| 새 항목 점 | 메뉴가 `useSidebarAttention(boolean)` 으로 알린다. **내가 확인하거나 처리할 새 항목**만 대상이다 — 메일 받은편지함 안 읽음, 대화 채널·DM·스레드 안 읽음, 결재 대기, 확인 안 한 필독. 임시 저장·진행 중·즐겨찾기 수는 넣지 않고, 수를 아직 못 읽었으면 점이 없다. 버튼 이름은 「<앱 이름> 메뉴 열기, 새 항목 있음」이 된다 |
 
 ---
 

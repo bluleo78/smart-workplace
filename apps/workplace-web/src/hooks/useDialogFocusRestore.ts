@@ -53,9 +53,16 @@ export function currentRestoreTarget(): HTMLElement | null {
 /**
  * el 로 포커스를 돌리되, 숨어서 받지 못하면(hover·키보드 포커스 때만 보이는 행 작업의 ⋯ 등) 같은 행에서 실제로
  * 포커스를 받는 첫 대상으로 돌린다 — 키보드 사용자가 자리를 잃지 않게. 행이 없으면 브라우저 기본(body)에 맡긴다.
+ * 통째로 숨긴 영역은 data-focus-fallback="<선택자>" 로 대신 받을 곳을 정한다(WP-3398) — el 이 그 안에 있으면 그곳으로 돌린다.
  * keyboard: 대화상자가 열려 있던 동안 마지막 입력 수단이 키보드였는지. true 일 때만 막힌 버튼의 이유 감싸개로 초점을 옮긴다.
  */
 function focusNearest(el: HTMLElement, keyboard: boolean, preventScroll: boolean) {
+  const fallbackSelector = el.closest('[data-focus-fallback]')?.getAttribute('data-focus-fallback');
+  const fallback = fallbackSelector ? document.querySelector<HTMLElement>(fallbackSelector) : null;
+  if (fallback) {
+    fallback.focus({ preventScroll: true });
+    return;
+  }
   // preventScroll: 모바일 시트는 닫힐 때 연 요소를 화면에 끌어오느라 목록이 튀지 않게 스크롤 없이 돌려준다(WP-2057).
   el.focus({ preventScroll });
   if (document.activeElement === el) return;

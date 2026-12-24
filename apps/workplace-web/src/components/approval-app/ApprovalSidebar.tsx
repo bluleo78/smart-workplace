@@ -2,7 +2,9 @@
 import { BadgeCheck, Plus } from 'lucide-react'
 import { Link, useMatch, useSearchParams } from 'react-router-dom'
 
-import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { useSidebarAttention } from '@/components/layout/sidebar/sidebarContext'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
+import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { Button } from '@/components/ui/button'
 import { useApprovalBoxCount } from '@/hooks/queries/useApproval'
 import { BOX_DEFS, type BoxDef, boxPath, COMPOSE_PATH } from '@/lib/approval/boxes'
@@ -44,14 +46,13 @@ export function ApprovalSidebar() {
   const editMatch = useMatch('/approval/documents/:id/edit')
   const [search] = useSearchParams()
   const currentSlug = editMatch ? 'my-drafts' : docMatch ? search.get('box') : boxMatch?.params.box
+  // 메뉴를 숨긴 동안 여는 버튼에 점을 띄운다 — 내가 결재할 문서만(예정·참조·진행 중·임시 저장은 새 일이 아니다, WP-3398).
+  useSidebarAttention((useApprovalBoxCount('PENDING').data ?? 0) > 0)
   const groups = Array.from(new Set(BOX_DEFS.map((b) => b.group)))
 
   return (
     <aside aria-label="결재 사이드바" className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
-      <div className={sidebarTitleClass}>
-        <BadgeCheck className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
-        결재
-      </div>
+      <SidebarTitle icon={<BadgeCheck className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />}>결재</SidebarTitle>
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         <Button asChild className="w-full">
           <Link to={COMPOSE_PATH}>

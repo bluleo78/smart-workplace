@@ -4,7 +4,8 @@ import { Hash, Inbox, Lock, MessageSquare, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 
-import { sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { useSidebarAttention } from '@/components/layout/sidebar/sidebarContext'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { AgentBadge } from '@/components/users/AgentBadge'
@@ -49,6 +50,12 @@ export function ChannelSidebar() {
   const { data: channels, isLoading } = channelsQuery
   const { data: threadUnread = 0 } = useThreadsInboxUnreadCount()
   const { data: dms } = useMyDms()
+  // 메뉴를 숨긴 동안 여는 버튼에 점을 띄운다 — 채널·DM·스레드에 안 읽은 것이 있을 때(WP-3398).
+  useSidebarAttention(
+    threadUnread > 0 ||
+      !!channels?.some((c) => c.unreadCount > 0 || c.hasUnreadThreads) ||
+      !!dms?.some((dm) => dm.unreadCount > 0),
+  )
   const { user } = useAuth()
   const myId = user?.id ?? 0
   const isMobile = useIsMobile()
@@ -71,10 +78,7 @@ export function ChannelSidebar() {
       data-testid="channel-sidebar"
     >
       {/* 앱 타이틀 헤더 — 레일과 동일한 아이콘 + 이름으로 "대화" 앱임을 명시(Slack 모델) */}
-      <div className={sidebarTitleClass}>
-        <MessageSquare className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-        대화
-      </div>
+      <SidebarTitle icon={<MessageSquare className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>대화</SidebarTitle>
 
       {/* 상단 전역 진입: 스레드 인박스(크로스채널 미읽음). Slack Threads 위치. */}
       <div className="px-3 pt-2">
