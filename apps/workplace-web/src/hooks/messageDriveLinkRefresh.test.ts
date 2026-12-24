@@ -47,14 +47,20 @@ function seed(key: QueryKey, ...pages: Page[]) {
 /** 화면에 떠 있는(활성) 쿼리를 만든다 — 캐시를 넣고 관찰자를 붙인다. */
 function seedActive(key: QueryKey, ...pages: Page[]) {
   seed(key, ...pages);
+  openScreen(key);
+}
+/** 화면을 연다(관찰자를 붙인다). 돌려받은 함수를 부르면 닫힌다. */
+function openScreen(key: QueryKey, queryFn: () => Promise<Page> = () => Promise.reject(new Error('화면 조회는 일어나면 안 된다'))) {
   const observer = new InfiniteQueryObserver(qc, {
     queryKey: key,
-    queryFn: () => Promise.reject(new Error('화면 조회는 일어나면 안 된다')),
+    queryFn,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: () => undefined,
     staleTime: Infinity,
   });
-  unsubscribes.push(observer.subscribe(() => {}));
+  const close = observer.subscribe(() => {});
+  unsubscribes.push(close);
+  return close;
 }
 const data = (key: QueryKey) => qc.getQueryData<InfiniteData<Page>>(key)!;
 const items = (key: QueryKey) => data(key).pages.flatMap((p) => p.items);
@@ -327,6 +333,89 @@ describe('refreshMessageDriveLinks', () => {
     await refreshMessageDriveLinks(qc, 'all');
     expect(getMessages).not.toHaveBeenCalled();
     expect(state(channel).isInvalidated).toBe(true);
+  });
+
+  it('닫힌 채널의 낡음 표시를 메시지 이벤트 쓰기가 지워도 다시 열면 링크를 읽는다', async () => {
+    seed(channel, page([msg(2, [open()])]));
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    // useChatStream 등의 패치처럼 setQueryData 를 그대로 부른다 — 표시가 지워지고 신선한 것으로 보인다.
+    qc.setQueryData<InfiniteData<Page>>(channel, (old) => ({ ...old!, pages: [page([msg(3), ...old!.pages[0].items])] }));
+    expect(state(channel).isInvalidated).toBe(false);
+    getMessages.mockResolvedValue(res(page([msg(3), msg(2, [locked])])));
+
+    openScreen(channel);
+    await vi.waitFor(() => expect(items(channel)[1].driveLinks[0].locked).toBe(true));
+    expect(getMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('불러오는 중에 닫은 채널에 옛 링크가 실려 와도 다시 열면 링크를 읽는다', async () => {
+    const first = deferred<Page>();
+    const close = openScreen(channel, () => first.promise);
+    close();
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    // 이벤트보다 먼저 만들어진 응답이 닫힌 뒤 도착한다.
+    first.resolve(page([msg(2, [open()])]));
+    await vi.waitFor(() => expect(state(channel).data).toBeDefined());
+    expect(getMessages).not.toHaveBeenCalled();
+    getMessages.mockResolvedValue(res(page([msg(2, [locked])])));
+
+    openScreen(channel);
+    await vi.waitFor(() => expect(items(channel)[0].driveLinks[0].locked).toBe(true));
+  });
+
+  it('다시 열 때 화면이 통째로 다시 읽으면 링크만 따로 읽지 않는다', async () => {
+    seed(channel, page([msg(2, [open()])]));
+    await refreshMessageDriveLinks(qc, new Set([5]));
+
+    openScreen(channel, () => Promise.resolve(page([msg(2, [locked])])));
+    await vi.waitFor(() => expect(items(channel)[0].driveLinks[0].locked).toBe(true));
+    await vi.waitFor(() => expect(state(channel).fetchStatus).toBe('idle'));
+    expect(getMessages).not.toHaveBeenCalled();
+  });
+
+  it('다시 열 때의 조회가 실패하면 범위를 잃지 않고 링크를 읽는다', async () => {
+    seed(channel, page([msg(2, [open()])]));
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    qc.setDefaultOptions({ queries: { retry: false } });
+    getMessages.mockResolvedValue(res(page([msg(2, [locked])])));
+
+    openScreen(channel, () => Promise.reject(new Error('502')));
+    await vi.waitFor(() => expect(items(channel)[0].driveLinks[0].locked).toBe(true));
+  });
+
+  it.each([
+    ['읽기가 실패한', () => getMessages.mockRejectedValue(new Error('502'))],
+    ['메시지를 끝내 못 찾은', () => getMessages.mockResolvedValue(res(page([msg(9)])))],
+  ])('열린 채널에서 %s 범위는 표시가 지워져도 다시 열 때 읽는다', async (_, fail) => {
+    seed(channel, page([msg(2, [open()])]));
+    const close = openScreen(channel);
+    fail();
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    close();
+    qc.setQueryData<InfiniteData<Page>>(channel, (old) => ({ ...old!, pages: [page([msg(3), ...old!.pages[0].items])] }));
+    getMessages.mockResolvedValue(res(page([msg(3), msg(2, [locked])])));
+
+    openScreen(channel);
+    await vi.waitFor(() => expect(items(channel)[1].driveLinks[0].locked).toBe(true));
+  });
+
+  it('이슈 챗 스레드를 불러오는 중에 온 이벤트는 그 조회가 끝난 뒤 시드를 다시 판정한다', async () => {
+    const key = chatKeys.thread('EX', 1);
+    const first = deferred<unknown>();
+    const fetching = qc.fetchQuery({ queryKey: key, queryFn: () => first.promise });
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    first.resolve({ threadId: 7, recentMessages: [msg(31, [open()])] });
+    await fetching;
+    await vi.waitFor(() => expect(state(key).isInvalidated).toBe(true));
+  });
+
+  it('닫힌 채널에 영향받는 링크가 없었으면 다시 열어도 읽지 않는다', async () => {
+    seed(channel, page([msg(2, [open(8)])]));
+    await refreshMessageDriveLinks(qc, new Set([5]));
+    openScreen(channel);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getMessages).not.toHaveBeenCalled();
   });
 
   it('이슈 챗 시드(recentMessages)에 링크가 있으면 그 스레드만 무효화한다', async () => {
