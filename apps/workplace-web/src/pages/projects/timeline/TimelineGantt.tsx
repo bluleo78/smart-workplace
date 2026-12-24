@@ -189,13 +189,16 @@ function markScrolled(api: IApi, root: HTMLElement | null) {
 
 /**
  * 한 프레임 뒤 scroll-chart 를 건다(이미 예약한 프레임은 취소). 그때 api 가 아직 없으면 날짜를 남겨 둔다 —
- * api 가 붙을 때(Gantt ref) 다시 부른다. 효과·ref 콜백 두 곳에서 부르므로 refs 만 읽는 모듈 함수로 둔다(의존성 없음).
+ * api 가 붙을 때(Gantt ref) 다시 부른다. SVAR 가 차트 폭을 아직 재지 않았거나 차트가 숨어 폭이 0 일 때도 날짜를 남기고
+ * `resize-chart` 액션이 오면 다시 부른다(WP-3452) — 폭 없이 걸면 SVAR 가 값을 축 안으로 자르지 않아 스크롤이 축 밖에 남고,
+ * 축이 차트보다 좁으면 DOM scroll 이벤트도 없어 눈금·의존 화살표가 계속 비었다.
+ * 효과·ref 콜백·액션 구독에서 부르므로 refs 만 읽는 모듈 함수로 둔다(의존성 없음).
  */
 function applyScroll(pending: PendingScroll, apiRef: RefObject<IApi | null>, rootRef: RefObject<HTMLDivElement | null>) {
   cancelAnimationFrame(pending.frame)
   pending.frame = requestAnimationFrame(() => {
     const api = apiRef.current
-    if (!pending.date || !api) return
+    if (!pending.date || !api || !((api.getState()._chartWidth ?? 0) > 0)) return
     api.exec('scroll-chart', { date: parseISO(pending.date) })
     markScrolled(api, rootRef.current)
     pending.date = null
@@ -609,7 +612,8 @@ export function TimelineGantt({
 
   // scroll-chart 는 한 프레임 미뤄 부른다 — 간트가 처음 마운트되는 그 커밋에서 바로 부르면 SVAR 가 차트 폭을 재기 전이라
   // 시간축 눈금·의존 화살표가 그려지지 않았다. 상태 목록 관문(WP-938) 뒤에 마운트되면 날짜가 이미 정해진 채 첫 커밋을 맞는다.
-  // 그 프레임에 아직 api 가 붙지 않았으면 날짜를 남겨 두었다가 api 가 붙을 때(아래 Gantt ref) 다시 건다(applyScroll).
+  // 그 프레임에 아직 api 가 붙지 않았거나 SVAR 가 차트 폭을 재기 전이면(WP-3452 — 폭 없이 걸면 스크롤이 축 밖에 남아 눈금·화살표가
+  // 계속 빈다) 날짜를 남겨 두었다가 api 가 붙을 때·폭이 재질 때(아래 Gantt ref) 다시 건다(applyScroll).
   const scrollRef = useRef<PendingScroll>({ date: null, frame: 0 })
   useEffect(() => {
     if (!scrollRequest) return
@@ -1219,8 +1223,14 @@ export function TimelineGantt({
                 else sortRef.current = [...prev, next]
                 activeGridSort = sortRef.current
               })
+              // 폭을 재기 전이라 남겨 둔 스크롤은 폭이 재지면 건다(WP-3452). 남은 날짜가 없으면 아무것도 하지 않는다 —
+              // 창 크기를 바꿔도 사용자가 옮긴 자리가 그대로다.
+              const applyPendingScroll = () => {
+                if (scrollRef.current.date) applyScroll(scrollRef.current, apiRef, containerRef)
+              }
+              api.on('resize-chart', applyPendingScroll)
               // 첫 진입 스크롤이 api 보다 먼저 와 남아 있으면 이제 건다(applyScroll).
-              if (scrollRef.current.date) applyScroll(scrollRef.current, apiRef, containerRef)
+              applyPendingScroll()
             }}
             tasks={tasks}
             links={links}

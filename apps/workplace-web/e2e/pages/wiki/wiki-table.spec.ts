@@ -2,6 +2,7 @@
 // 문단으로 합쳐져 깨지던 회귀를 막는다. AI 생성물(/ai 초안·이어쓰기)이 표를 자주 만들어 체감 결함이 컸다.
 import type { Page } from '@playwright/test'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { caretAtEnd } from '../../fixtures/collab'
 import { computedBgs } from '../../fixtures/selection'
 import { centerOf } from '../../fixtures/touch'
 import { nextFrame } from '../../fixtures/wait'
@@ -315,14 +316,17 @@ test('그리드 피커 — 메뉴가 위로 열려도 「표」 더블클릭에 
 }) => {
   await setup(page, Array.from({ length: 40 }, (_, i) => `문단 ${i + 1}`).join('\n\n'))
   await open(page)
-  await page.locator('.ProseMirror p').filter({ hasText: '문단 40' }).click()
-  await page.keyboard.press('End')
+  // 클릭·End 직후의 Enter 는 ProseMirror 가 selectionchange 를 읽기 전 옛 선택(문서 맨 앞)에서 줄을 나눌 수 있어,
+  // 커서를 에디터 상태에 바로 둔다(WP-3452).
+  await caretAtEnd(page, '문단 40')
   await page.keyboard.press('Enter')
   await page.keyboard.type('/')
 
   const popover = page.getByTestId('wiki-slash-popover')
   const option = page.getByTestId('wiki-slash-option-table')
   await expect(option).toBeVisible()
+  // 커서 자리가 어긋났으면 상자 좌표를 재기 전에 여기서 먼저 실패한다(WP-3452).
+  await expect(page.locator('.ProseMirror p').last()).toHaveText('/')
   // 위로 열리지 않으면 이 테스트는 아무것도 확인하지 못한다.
   const line = (await page.locator('.ProseMirror p').last().boundingBox())!
   await expect.poll(async () => {

@@ -2,10 +2,14 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
+import { openTimelineGantt, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
 
 const KEY = 'WP';
+
+// 부하 속 첫 로드 대기는 openTimelineGantt 가 맡고, 테스트 한도는 파일 전체에 한 번 늘린다 — 다른 timeline spec 과 같은 모양(WP-3452).
+test.describe.configure({ timeout: TIMELINE_SPEC_TIMEOUT });
 
 // 그룹 기본은 접힘(사용자 요청) — 이슈는 에픽이 없어 "에픽 없음" 그룹에 묶이므로
 // 실제 이슈 막대(task 행)를 검증하려면 먼저 그룹을 펼친다.
@@ -58,8 +62,7 @@ function setupStubs(page: Page) {
 
 test('간트 행 높이가 40px 로 렌더된다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await setupStubs(page);
-  await page.goto(`/projects/${KEY}/timeline?period=all`);
-  await expect(page.getByTestId('timeline-gantt')).toBeVisible();
+  await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
   await expandNoEpicGroup(page);
   // SVAR 차트 영역의 이슈 막대 행 — cellHeight prop 이 적용되면 40px.
   // no-epic 가상 그룹의 summary 막대는 CSS 로 숨겨지므로(#649) 실제 이슈 막대(task)만 선택한다.
@@ -74,8 +77,7 @@ test('간트 행 높이가 40px 로 렌더된다', { tag: '@layout' }, async ({ 
 
 test('시간축 텍스트 위계 — 상단 스케일 14px semibold, 하단 12px', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await setupStubs(page);
-  await page.goto(`/projects/${KEY}/timeline?period=all`);
-  await expect(page.getByTestId('timeline-gantt')).toBeVisible();
+  await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
   const scaleRows = page.locator('.timeline-gantt-root .wx-scale .wx-row');
   const top = await scaleRows.nth(0).locator('.wx-cell').first().evaluate((el) => {
     const s = getComputedStyle(el);
@@ -94,8 +96,7 @@ test('다크 모드에서 간트가 컨테이너 높이를 꽉 채운다', { tag
   // next-themes 저장키('theme')를 로드 전에 dark 로 심어 WillowDark 래퍼로 렌더시킨다.
   await page.addInitScript(() => window.localStorage.setItem('theme', 'dark'));
   await setupStubs(page);
-  await page.goto(`/projects/${KEY}/timeline?period=all`);
-  await expect(page.getByTestId('timeline-gantt')).toBeVisible();
+  await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
   // 실제로 WillowDark 가 렌더됐는지(다크 클래스) 확인 — 테스트 전제 보증.
   // (WillowDark 는 .wx-theme 를 중첩 렌더하므로 .first() 로 strict 매칭 회피)
   await expect(page.locator('.timeline-gantt-root .wx-theme.wx-willow-dark-theme').first()).toBeVisible();
