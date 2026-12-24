@@ -473,24 +473,28 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         <WikiHtmlScriptBar className="mx-4 mt-2 mb-2" />
         {mode === 'edit' && draft && screen.kind === 'visual' ? (
           // 보이는 화면 편집(WP-1309) — 기준 원본이 바뀌면 key 로 새로 띄운다.
-          <WikiHtmlVisualEditor
-            key={screen.key}
-            handleRef={visualRef}
-            base={screen.base}
-            scriptSource={screen.scripts}
-            current={draft.html}
-            pageId={page.id}
-            title={page.title}
-            onChange={onVisualChange}
-            onReplace={replaceFromAi}
-            onRebase={rebaseVisual}
-          />
+          // 편집을 끝내기 전 마지막 신호를 기다리는 동안은 입력을 막는다(WP-3469, session.inputBlocked) — 감싸는 칸은 contents 라 배치에 끼지 않는다.
+          <div className="contents" inert={session.inputBlocked} data-testid="wiki-html-visual-guard">
+            <WikiHtmlVisualEditor
+              key={screen.key}
+              handleRef={visualRef}
+              base={screen.base}
+              scriptSource={screen.scripts}
+              current={draft.html}
+              pageId={page.id}
+              title={page.title}
+              onChange={onVisualChange}
+              onReplace={replaceFromAi}
+              onRebase={rebaseVisual}
+            />
+          </div>
         ) : mode === 'edit' && draft ? (
           // 소스 — 넓으면 [소스 | 미리보기] 나란히, 좁으면 위아래로 쌓는다.
           <div className="grid min-h-0 flex-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1">
             <textarea
               value={draft.html}
               onChange={(e) => session.change(e.target.value)}
+              readOnly={session.inputBlocked}
               spellCheck={false}
               aria-label="HTML 소스"
               data-testid="wiki-html-source"
