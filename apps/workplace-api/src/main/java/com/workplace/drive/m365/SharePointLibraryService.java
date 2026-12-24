@@ -14,6 +14,8 @@ import com.workplace.mail.service.SharePointTokenService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,8 +36,9 @@ import tools.jackson.databind.JsonNode;
  * 않게(WP-2991 리뷰 후속). 팀 목록·사이트 목록 조회 실패는 실패한 쪽만 비우고 계정을 ERROR 로 알리되, 읽은 것(OneDrive·다른 쪽 목록)은
  * 남긴다(WP-3409). 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
  *
- * <p>팀·사이트별 라이브러리 조회는 최대 {@value #MAX_PARALLEL} 개씩 나란히 한다(WP-3421) — 차례로 부르면 팀이 많은 사용자의 목록이 늦게 온다.
- * 계정·OneDrive·팀 목록·사이트 목록은 차례로 읽는다.
+ * <p>한 계정의 조회는 최대 {@value #MAX_PARALLEL} 개씩 나란히 한다(WP-3421) — 차례로 부르면 팀이 많은 사용자의 목록이 늦게 온다.
+ * OneDrive·팀 목록·사이트 목록도 함께 읽는다 — 차례로 읽으면 Graph 가 멈췄을 때 조회마다의 제한 시간이 더해져 읽은 것도 그만큼 늦게 보인다(WP-3409).
+ * 계정끼리는 차례로 읽는다.
  */
 @Slf4j
 @Service
@@ -46,7 +49,7 @@ public class SharePointLibraryService {
   public static final String STATUS_CONSENT_REQUIRED = "CONSENT_REQUIRED";
   public static final String STATUS_ERROR = "ERROR";
 
-  /** 팀·사이트 라이브러리를 한 번에 나란히 읽는 최대 수 — Graph 제한(429)을 부르지 않을 만큼만(WP-3421). */
+  /** 한 계정에서 한 번에 나란히 부르는 Graph 조회의 최대 수 — Graph 제한(429)을 부르지 않을 만큼만(WP-3421). */
   static final int MAX_PARALLEL = 4;
 
   private final SharePointTokenService tokens;
@@ -88,22 +91,38 @@ public class SharePointLibraryService {
 
   /**
    * 토큰 하나로 한 계정을 읽는다. 팀 목록과 사이트 목록은 따로 읽어, 한쪽이 실패해도 내 OneDrive 와 다른 쪽을 남긴 ERROR 결과를 만든다(401 은 새
-   * 토큰으로 계정 전체를 다시 읽도록 올린다).
+   * 토큰으로 계정 전체를 다시 읽도록 올린다). 모든 조회가 {@link ParallelReads} 하나를 거쳐 상한을 함께 쓴다.
    */
   private AccountLibraries load(String token, GraphAccountRef a) {
-    Library oneDrive = oneDrive(token);
-    Optional<List<TeamLibraries>> teams =
-        attempt("SharePoint 팀 목록(accountId=" + a.accountId() + ")", () -> teams(token));
-    Optional<List<SiteLibraries>> sites =
-        attempt("SharePoint 사이트 목록(accountId=" + a.accountId() + ")", () -> sites(token));
-    String status = teams.isPresent() && sites.isPresent() ? STATUS_OK : STATUS_ERROR;
-    return new AccountLibraries(
-        a.accountId(),
-        a.emailAddress(),
-        status,
-        oneDrive,
-        teams.orElse(List.of()),
-        sites.orElse(List.of()));
+    try (ParallelReads reads = new ParallelReads()) {
+      Future<Library> oneDrive = reads.start(() -> oneDrive(token));
+      Future<Optional<List<Future<TeamLibraries>>>> teamList =
+          startOwners(
+              reads,
+              "팀 목록",
+              a,
+              token,
+              "/me/joinedTeams?$select=id,displayName",
+              t -> team(token, t));
+      Future<Optional<List<Future<SiteLibraries>>>> siteList =
+          startOwners(
+              reads,
+              "사이트 목록",
+              a,
+              token,
+              "/me/followedSites?$select=id,displayName,webUrl",
+              s -> site(token, s));
+
+      Optional<List<Future<TeamLibraries>>> teams = ParallelReads.await(teamList);
+      Optional<List<Future<SiteLibraries>>> sites = ParallelReads.await(siteList);
+      return new AccountLibraries(
+          a.accountId(),
+          a.emailAddress(),
+          teams.isPresent() && sites.isPresent() ? STATUS_OK : STATUS_ERROR,
+          ParallelReads.await(oneDrive),
+          ParallelReads.awaitEach(teams.orElse(List.of())),
+          ParallelReads.awaitEach(sites.orElse(List.of())));
+    }
   }
 
   /**
@@ -135,87 +154,62 @@ public class SharePointLibraryService {
         .orElse(null);
   }
 
-  /** 가입한 Teams 팀과 각 팀의 라이브러리. 팀 목록 자체가 403/404 면 빈 목록(사이트 조회는 계속한다). */
-  private List<TeamLibraries> teams(String token) {
-    try {
-      return inParallel(
-          pagedValues(token, "/me/joinedTeams?$select=id,displayName"),
-          t -> {
-            String id = t.path("id").asString("");
-            return new TeamLibraries(
-                id,
-                t.path("displayName").asString(""),
-                libraries(
-                    token, "/groups/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
-          });
-    } catch (GraphHttpException e) {
-      if (!skippable(e)) {
-        throw e;
-      }
-      log.warn("SharePoint 팀 목록 조회 건너뜀: status={}", e.status());
-      return List.of();
-    }
-  }
-
-  /** 팔로우한 사이트와 각 사이트의 라이브러리. 사이트 목록 자체가 403/404 면 빈 목록(팀 조회와 따로 실패한다). */
-  private List<SiteLibraries> sites(String token) {
-    try {
-      return inParallel(
-          pagedValues(token, "/me/followedSites?$select=id,displayName,webUrl"),
-          s -> {
-            String id = s.path("id").asString("");
-            return new SiteLibraries(
-                id,
-                s.path("displayName").asString(""),
-                s.path("webUrl").asString(""),
-                libraries(
-                    token, "/sites/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
-          });
-    } catch (GraphHttpException e) {
-      if (!skippable(e)) {
-        throw e;
-      }
-      log.warn("SharePoint 사이트 목록 조회 건너뜀: status={}", e.status());
-      return List.of();
-    }
+  /**
+   * 팀 또는 사이트 목록 조회를 맡기고, 목록이 오는 대로 항목마다의 라이브러리 조회를 맡긴다 — 한쪽 목록이 멈춰도 다른 쪽은 기다리지 않는다.
+   *
+   * @param read 항목 하나와 그 라이브러리를 읽는 조회
+   */
+  private <T> Future<Optional<List<Future<T>>>> startOwners(
+      ParallelReads reads,
+      String what,
+      GraphAccountRef a,
+      String token,
+      String url,
+      Function<JsonNode, T> read) {
+    return reads.start(
+        () -> owners(what, a, token, url).map(items -> reads.startEach(items, read)));
   }
 
   /**
-   * 항목마다 {@code work} 를 최대 {@link #MAX_PARALLEL} 개씩 나란히 실행해 {@code items} 순서대로 모은다(WP-3421).
+   * 가입한 팀 또는 팔로우한 사이트의 목록. 목록 자체가 403/404 면 볼 수 있는 것이 없는 것으로 보고 빈 목록, 그 밖의 실패면 빈 값을 돌려 계정을 ERROR 로
+   * 알리게 한다.
    *
-   * <p>풀은 호출마다 연다 — 멈춘 조회도 {@link GraphApiClient} 의 읽기 제한 시간까지는 자리를 차지하므로, 공용 풀이면 그동안 다른 사용자의 조회까지
-   * 막는다. {@code close()} 가 돌던 호출을 끝까지 기다리므로 401 재시도가 옛 토큰 호출과 겹치지 않는다. 결과를 순서대로 모으다 실패를 만나면 그때까지
-   * 시작하지 않은 항목을 취소하고 원래 예외를 그대로 던진다(호출부와 {@link SharePointTokenCall} 이 형을 보고 판단한다). {@code work} 는
-   * 다른 스레드에서 돌므로 DB·테넌트 문맥을 쓰지 않는다.
+   * @param what 로그에 남길 목록 이름
    */
-  private static <T, R> List<R> inParallel(List<T> items, Function<T, R> work) {
-    if (items.size() <= 1) {
-      return items.stream().map(work).toList();
-    }
-    try (ExecutorService pool =
-        Executors.newFixedThreadPool(MAX_PARALLEL, Thread.ofVirtual().factory())) {
-      List<Future<R>> futures =
-          items.stream().map(item -> pool.submit(() -> work.apply(item))).toList();
-      try {
-        List<R> out = new ArrayList<>(futures.size());
-        for (Future<R> f : futures) {
-          out.add(f.get());
-        }
-        return out;
-      } catch (ExecutionException e) {
-        if (e.getCause() instanceof Error error) {
-          throw error;
-        }
-        // work 는 Function 이라 검사 예외를 던지지 못한다
-        throw (RuntimeException) e.getCause();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new MailSyncException("SharePoint 라이브러리 조회가 중단됨", e);
-      } finally {
-        // 도중에 나가면 아직 시작하지 않은 항목을 취소한다(모두 끝났으면 아무 일도 없다)
-        futures.forEach(f -> f.cancel(false));
-      }
-    }
+  private Optional<List<JsonNode>> owners(
+      String what, GraphAccountRef a, String token, String url) {
+    return attempt(
+        "SharePoint " + what + "(accountId=" + a.accountId() + ")",
+        () -> {
+          try {
+            return pagedValues(token, url);
+          } catch (GraphHttpException e) {
+            if (!skippable(e)) {
+              throw e;
+            }
+            log.warn("SharePoint {} 조회 건너뜀: status={}", what, e.status());
+            return List.of();
+          }
+        });
+  }
+
+  /** 팀 하나와 그 라이브러리. */
+  private TeamLibraries team(String token, JsonNode t) {
+    String id = t.path("id").asString("");
+    return new TeamLibraries(
+        id,
+        t.path("displayName").asString(""),
+        libraries(token, "/groups/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
+  }
+
+  /** 팔로우한 사이트 하나와 그 라이브러리. */
+  private SiteLibraries site(String token, JsonNode s) {
+    String id = s.path("id").asString("");
+    return new SiteLibraries(
+        id,
+        s.path("displayName").asString(""),
+        s.path("webUrl").asString(""),
+        libraries(token, "/sites/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
   }
 
   /** 라이브러리 목록 — 실패하면 그 항목만 빈 목록으로 둔다(전체 실패 방지). */
@@ -241,5 +235,63 @@ public class SharePointLibraryService {
   /** 목록의 value 를 nextLink 를 따라 모은다(상한·Graph 주소 검증은 {@link GraphPager}). 잘림 여부는 쓰지 않는다. */
   private List<JsonNode> pagedValues(String token, String url) {
     return GraphPager.collect(graph, token, url, GraphPager.MAX_ITEMS).values();
+  }
+
+  /**
+   * 한 계정의 Graph 조회를 최대 {@link #MAX_PARALLEL} 개씩 나란히 돌리는 묶음(WP-3421).
+   *
+   * <p>계정을 읽을 때마다 새로 연다 — 멈춘 조회도 {@link GraphApiClient} 의 읽기 제한 시간까지는 자리를 차지하므로, 공용 풀이면 그동안 다른 사용자의
+   * 조회까지 막는다. 맡긴 조회는 다른 스레드에서 돌므로 DB·테넌트 문맥을 쓰지 않는다. 맡긴 조회 안에서 다른 조회를 또 맡길 수는 있으나, 그 결과를 거기서 기다리지는
+   * 않는다(자리가 모자라 서로 기다릴 수 있다).
+   */
+  private static final class ParallelReads implements AutoCloseable {
+
+    private final ExecutorService pool =
+        Executors.newFixedThreadPool(MAX_PARALLEL, Thread.ofVirtual().factory());
+
+    /** 맡긴 조회 — 도는 조회도 새로 맡기므로 여러 스레드가 함께 쓴다. */
+    private final Queue<Future<?>> started = new ConcurrentLinkedQueue<>();
+
+    /** 조회 하나를 맡긴다 — 자리가 없으면 앞 조회가 끝날 때까지 줄을 선다. */
+    <T> Future<T> start(Supplier<T> read) {
+      Future<T> future = pool.submit(read::get);
+      started.add(future);
+      return future;
+    }
+
+    /** 항목마다 조회 하나씩 맡긴다 — 결과 순서는 {@code items} 순서다. */
+    <T, R> List<Future<R>> startEach(List<T> items, Function<T, R> read) {
+      return items.stream().map(item -> start(() -> read.apply(item))).toList();
+    }
+
+    /** 결과를 기다린다 — 실패면 원래 예외를 그대로 던진다(호출부와 {@link SharePointTokenCall} 이 형을 보고 판단한다). */
+    static <T> T await(Future<T> future) {
+      try {
+        return future.get();
+      } catch (ExecutionException e) {
+        if (e.getCause() instanceof Error error) {
+          throw error;
+        }
+        // 맡긴 조회는 Supplier 라 검사 예외를 던지지 못한다
+        throw (RuntimeException) e.getCause();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new MailSyncException("SharePoint 라이브러리 조회가 중단됨", e);
+      }
+    }
+
+    /** 항목마다의 결과를 순서대로 기다린다. */
+    static <T> List<T> awaitEach(List<Future<T>> futures) {
+      return futures.stream().map(ParallelReads::await).toList();
+    }
+
+    /** 아직 시작하지 않은 조회를 취소하고, 돌던 조회는 끝까지 기다린다 — 401 재시도가 옛 토큰 호출과 겹치지 않게. */
+    @Override
+    public void close() {
+      // 새로 맡기지 못하게 먼저 닫는다 — 돌던 목록 조회가 뒤늦게 라이브러리 조회를 맡기지 않게
+      pool.shutdown();
+      started.forEach(f -> f.cancel(false));
+      pool.close();
+    }
   }
 }

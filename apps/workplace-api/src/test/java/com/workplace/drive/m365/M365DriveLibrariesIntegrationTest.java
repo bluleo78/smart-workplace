@@ -24,10 +24,14 @@ import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jooq.DSLContext;
@@ -583,43 +587,6 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
   }
 
   @Test
-  void parallel_reads_are_capped() throws Exception {
-    long user = TestFixtures.createHuman(dsl);
-    account(user, "a@example.com");
-    grant("a@example.com");
-    List<String> ids = IntStream.range(0, 12).mapToObj(n -> "g" + n).toList();
-    stubTeams("a@example.com", ids);
-    AtomicInteger active = new AtomicInteger();
-    AtomicInteger max = new AtomicInteger();
-    // 둘이 동시에 들어올 때까지 기다려 "나란히 부른다"를 확정하고, 잠깐 머물러 상한 초과가 드러나게 한다
-    CountDownLatch twoArrived = new CountDownLatch(2);
-    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/groups/"), eq(JsonNode.class)))
-        .thenAnswer(
-            i -> {
-              max.accumulateAndGet(active.incrementAndGet(), Math::max);
-              try {
-                twoArrived.countDown();
-                await(twoArrived);
-                Thread.sleep(50);
-                String url = i.getArgument(1);
-                return drives("d-" + url.split("/")[2]);
-              } finally {
-                active.decrementAndGet();
-              }
-            });
-
-    var result =
-        mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.accounts[0].teams.length()").value(12));
-    for (int n = 0; n < 12; n++) {
-      result.andExpect(
-          jsonPath("$.accounts[0].teams[" + n + "].libraries[0].driveId").value("d-g" + n));
-    }
-    assertThat(max.get()).isBetween(2, SharePointLibraryService.MAX_PARALLEL);
-  }
-
-  @Test
   void one_failure_does_not_affect_others_in_parallel() throws Exception {
     long user = TestFixtures.createHuman(dsl);
     account(user, "a@example.com");
@@ -666,5 +633,153 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
           jsonPath("$.accounts[0].teams[" + (n - 1) + "].libraries[0].driveId").value("d" + n));
     }
     verify(graphApiClient, times(2)).refreshWithScope(eq("refresh-a@example.com"), anyString());
+  }
+
+  /** OneDrive·팀 목록·사이트 목록은 함께 떠야 풀린다 — 차례로 읽으면 멈춘 조회의 제한 시간이 차례로 더해진다(WP-3409 리뷰 후속). */
+  @Test
+  void onedrive_and_owner_lists_are_read_together() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    CountDownLatch allArrived = new CountDownLatch(3);
+    Map<String, String> bodies =
+        Map.of(
+            "/me/drive", "{\"id\":\"od1\",\"name\":\"OneDrive\"}",
+            "/me/joinedTeams", "{\"value\":[{\"id\":\"g1\",\"displayName\":\"기술팀\"}]}",
+            "/me/followedSites", "{\"value\":[{\"id\":\"s1\",\"displayName\":\"영업\"}]}");
+    bodies.forEach(
+        (url, body) ->
+            when(graphApiClient.get(eq("sp-a@example.com"), startsWith(url), eq(JsonNode.class)))
+                .thenAnswer(
+                    i -> {
+                      allArrived.countDown();
+                      if (!await(allArrived)) {
+                        throw new MailSyncException("세 조회가 나란히 시작되지 않음");
+                      }
+                      return JSON.readTree(body);
+                    }));
+    stub("a@example.com", "/groups/g1/drives", drives("d1").toString());
+    stub("a@example.com", "/sites/s1/drives", drives("d2").toString());
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries[0].driveId").value("d1"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].libraries[0].driveId").value("d2"));
+  }
+
+  /** 팀 목록이 아직 오지 않아도 사이트 라이브러리는 읽기 시작한다 — 기다리면 멈춘 팀 목록의 제한 시간이 사이트 쪽에도 더해진다. */
+  @Test
+  void site_libraries_do_not_wait_for_team_list() throws Exception {
+    long user = userWithFullTree("a@example.com");
+    CountDownLatch siteLibrariesRead = new CountDownLatch(1);
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/me/joinedTeams"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              if (!await(siteLibrariesRead)) {
+                throw new MailSyncException("사이트 라이브러리 조회가 팀 목록을 기다림");
+              }
+              return JSON.readTree("{\"value\":[]}");
+            });
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/sites/"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              siteLibrariesRead.countDown();
+              return drives("d1");
+            });
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].libraries[0].driveId").value("d1"));
+  }
+
+  /** 상한은 팀·사이트를 따로 세지 않고 한 계정의 모든 Graph 호출에 건다. */
+  @Test
+  void parallel_reads_are_capped_across_teams_and_sites() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    AtomicInteger active = new AtomicInteger();
+    AtomicInteger max = new AtomicInteger();
+    when(graphApiClient.get(eq("sp-a@example.com"), anyString(), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              max.accumulateAndGet(active.incrementAndGet(), Math::max);
+              try {
+                Thread.sleep(50);
+                String url = i.getArgument(1);
+                if (url.startsWith("/me/drive")) {
+                  return JSON.readTree("{\"id\":\"od1\"}");
+                }
+                if (url.startsWith("/me/")) {
+                  String items =
+                      IntStream.range(0, 8)
+                          .mapToObj(n -> "{\"id\":\"o" + n + "\"}")
+                          .collect(Collectors.joining(","));
+                  return JSON.readTree("{\"value\":[" + items + "]}");
+                }
+                return drives("d" + url.split("/")[1] + url.split("/")[2]);
+              } finally {
+                active.decrementAndGet();
+              }
+            });
+
+    var result =
+        mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accounts[0].status").value("OK"));
+    for (int n = 0; n < 8; n++) {
+      result
+          .andExpect(
+              jsonPath("$.accounts[0].teams[" + n + "].libraries[0].driveId").value("dgroupso" + n))
+          .andExpect(
+              jsonPath("$.accounts[0].sites[" + n + "].libraries[0].driveId").value("dsiteso" + n));
+    }
+    assertThat(max.get()).isBetween(2, SharePointLibraryService.MAX_PARALLEL);
+  }
+
+  /** 사이트 목록이 401 이면 돌던 팀 라이브러리 조회가 끝난 뒤에 새 토큰으로 다시 읽는다 — 옛 토큰 호출과 겹치면 상한도 넘는다. */
+  @Test
+  void retry_after_401_waits_for_running_calls() throws Exception {
+    long user = userWithFullTree("a@example.com");
+    AtomicInteger active = new AtomicInteger();
+    List<Integer> activeAtTeamList = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch teamStarted = new CountDownLatch(1);
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/me/joinedTeams"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              activeAtTeamList.add(active.get());
+              return JSON.readTree("{\"value\":[{\"id\":\"g1\",\"displayName\":\"기술팀\"}]}");
+            });
+    when(graphApiClient.get(eq("sp-a@example.com"), startsWith("/groups/"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              active.incrementAndGet();
+              try {
+                teamStarted.countDown();
+                Thread.sleep(200);
+                return drives("d1");
+              } finally {
+                active.decrementAndGet();
+              }
+            });
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/me/followedSites"), eq(JsonNode.class)))
+        .thenAnswer(
+            i -> {
+              await(teamStarted);
+              throw new GraphHttpException(401, "InvalidAuthenticationToken");
+            })
+        .thenReturn(JSON.readTree("{\"value\":[]}"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries[0].driveId").value("d1"));
+    assertThat(activeAtTeamList).containsExactly(0, 0);
   }
 }
