@@ -43,7 +43,7 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
   @Test
   void folderRenameRejectedWhenMemberRemoved() throws Exception {
-    assertRejected(removeFrom(source), rename(), DriveSpaceNotFoundException.class);
+    assertRejected(removeFrom(source), rename(), DriveFolderNotFoundException.class);
   }
 
   @Test
@@ -64,7 +64,7 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
   @Test
   void folderRenameRejectedWhenRemovedWhileWaitingForFolderRow() throws Exception {
     assertRejected(
-        shareLockOrigin(), removeFrom(source), rename(), DriveSpaceNotFoundException.class);
+        shareLockOrigin(), removeFrom(source), rename(), DriveFolderNotFoundException.class);
   }
 
   @Test
@@ -85,7 +85,7 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
   @Test
   void folderDeleteRejectedWhenMemberRemoved() throws Exception {
-    assertRejected(removeFrom(source), delete(), DriveSpaceNotFoundException.class);
+    assertRejected(removeFrom(source), delete(), DriveFolderNotFoundException.class);
   }
 
   @Test
@@ -96,7 +96,7 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
   @Test
   void folderDeleteRolledBackWhenRemovedWhileWaitingForFileRow() throws Exception {
     assertRejected(
-        lockFile(inner), removeFrom(source), delete(), DriveSpaceNotFoundException.class);
+        lockFile(inner), removeFrom(source), delete(), DriveFolderNotFoundException.class);
   }
 
   @Test

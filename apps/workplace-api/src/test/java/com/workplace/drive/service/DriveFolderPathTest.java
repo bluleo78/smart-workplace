@@ -8,7 +8,6 @@ import com.workplace.drive.dto.DriveFolderPathSegment;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveSpaceResponse;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
-import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.support.IntegrationTestBase;
 import java.util.List;
 import java.util.UUID;
@@ -70,7 +69,7 @@ class DriveFolderPathTest extends IntegrationTestBase {
         .isInstanceOf(DriveFolderNotFoundException.class);
   }
 
-  /** 비멤버는 조회 불가(존재 은닉 → SpaceNotFound). */
+  /** 비멤버는 조회 불가 — 없는 폴더와 같은 폴더 없음(WP-3341). */
   @Test
   void path_byNonMember_isRejected() {
     long owner = seedUser();
@@ -79,6 +78,6 @@ class DriveFolderPathTest extends IntegrationTestBase {
     DriveFolderResponse a = folderService.create(owner, sp.id(), null, "문서");
 
     assertThatThrownBy(() -> folderService.path(outsider, a.id()))
-        .isInstanceOf(DriveSpaceNotFoundException.class);
+        .isInstanceOf(DriveFolderNotFoundException.class);
   }
 }

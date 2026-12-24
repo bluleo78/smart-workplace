@@ -1,6 +1,7 @@
 package com.workplace.drive.service;
 
 import com.workplace.drive.exception.DriveFileNotFoundException;
+import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveInvalidRoleException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
@@ -69,6 +70,18 @@ public class DrivePermissions {
     return hidingNonMember(
         () -> requireRole(spaceId, userId, minRole),
         () -> new DriveFileNotFoundException(driveFileId));
+  }
+
+  /**
+   * 폴더 id 로 들어오는 요청의 역할 검증 — {@link #requireFileRole} 의 폴더판. 비멤버의 「공간 없음」을 「폴더 없음」으로 바꿔, 폴더 id 를 넣어
+   * 보는 것만으로 폴더가 있는지·어느 공간에 있는지 알 수 없게 한다(WP-3316, WP-3341). 멤버의 역할 부족·보관 공간 쓰기 403 은 그대로 둔다.
+   *
+   * @return 호출자의 실제 역할
+   */
+  public String requireFolderRole(long spaceId, long userId, long folderId, String minRole) {
+    return hidingNonMember(
+        () -> requireRole(spaceId, userId, minRole),
+        () -> new DriveFolderNotFoundException(folderId));
   }
 
   /**

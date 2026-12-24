@@ -16,6 +16,8 @@ import com.workplace.calendar.exception.CalendarNotFoundException;
 import com.workplace.contacts.exception.ContactNotFoundException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
+import com.workplace.drive.service.DriveFolderService;
+import com.workplace.drive.service.DriveSpaceService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.mail.exception.EmailAccountNotFoundException;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -55,6 +57,8 @@ class ConfirmActionValidateTest extends IntegrationTestBase {
   @Autowired ConfirmActionDispatcher dispatcher;
   @Autowired ObjectMapper objectMapper;
   @Autowired ProjectService projectService;
+  @Autowired DriveSpaceService driveSpaceService;
+  @Autowired DriveFolderService driveFolderService;
   @Autowired DSLContext dsl;
 
   /** 프로젝트 OWNER 이자 대부분 액션의 호출자(USER 역할 — calendar:write/contact:write/project:manage 보유). */
@@ -272,6 +276,19 @@ class ConfirmActionValidateTest extends IntegrationTestBase {
     p.put("id", MISSING_ID);
 
     assertThatThrownBy(() -> dispatcher.validate(owner, "drive.delete_folder", p))
+        .isInstanceOf(DriveFolderNotFoundException.class);
+  }
+
+  @Test
+  @DisplayName("drive.delete_folder — 볼 수 없는 폴더는 사전검증에서 없는 폴더와 같은 404 로 드러난다(WP-3341)")
+  void validate_driveDeleteFolder_nonMember_throwsFolderNotFound() {
+    // 무엇을·왜: 「공간 없음」으로 답하면 확인 카드 사전검증으로 폴더가 있는지 알 수 있다.
+    long spaceId = driveSpaceService.createTeamSpace(owner, "사전검증 팀").id();
+    long folderId = driveFolderService.create(owner, spaceId, null, "남의 폴더").id();
+    ObjectNode p = params();
+    p.put("id", folderId);
+
+    assertThatThrownBy(() -> dispatcher.validate(outsider, "drive.delete_folder", p))
         .isInstanceOf(DriveFolderNotFoundException.class);
   }
 
