@@ -2,7 +2,7 @@
 
 import { isAxiosError } from 'axios'
 
-import { downloadBlob } from '../lib/download'
+import { dispositionFileName, downloadBlob } from '../lib/download'
 import type {
   BulkMoveBody,
   BulkSelection,
@@ -387,13 +387,15 @@ export const driveApi = {
   rollbackVersion: (driveFileId: number, versionNo: number) =>
     client.post<DriveFile>(`/drive/files/${driveFileId}/versions/${versionNo}/rollback`),
 
-  downloadVersion: async (driveFileId: number, versionNo: number, name: string) => {
-    const { data } = await client.get<Blob>(
-      `/drive/files/${driveFileId}/versions/${versionNo}/download`,
+  // name 은 지금 파일 이름 — 현재 버전은 파일 행의 다운로드와 같게 이 이름으로 저장한다.
+  downloadVersion: async (driveFileId: number, version: Pick<DriveFileVersion, 'versionNo' | 'current'>, name: string) => {
+    const { data, headers } = await client.get<Blob>(
+      `/drive/files/${driveFileId}/versions/${version.versionNo}/download`,
       { responseType: 'blob' },
     )
+    // 지난 버전은 올릴 때의 이름으로 저장한다 — 지금 이름을 쓰면 형식이 바뀐 파일에서 내용과 확장자가 어긋난다(WP-3418).
     // 해제 지연은 downloadBlob 이 맡는다(iOS 저장 실패 방지, WP-278).
-    downloadBlob(name, data)
+    downloadBlob(version.current ? name : dispositionFileName(headers['content-disposition'], name), data)
   },
 
   // 현재 테넌트 드라이브 사용량/한도.

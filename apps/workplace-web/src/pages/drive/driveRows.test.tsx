@@ -402,8 +402,11 @@ describe('버전 이력', () => {
     expect(screen.getByTestId('version-row-2')).toBeInTheDocument()
     expect(rollbacks).toBe(1)
     expect(screen.queryByText('이 버전으로 롤백하지 못했습니다')).not.toBeInTheDocument()
+    // 옛 목록인 동안에는 롤백이 다시 눌리지 않고, 새로 받으면 풀린다.
+    await waitFor(() => expect(screen.getByTestId('rollback-1')).toBeDisabled())
     await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
     await waitFor(() => expect(screen.queryByTestId('version-history-error')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('rollback-1')).toBeEnabled())
   })
 
   test('다운로드에 실패하면 알린다', async () => {
@@ -450,9 +453,21 @@ describe('버전 이력', () => {
       http.get(`${API}/files/5/versions`, () => HttpResponse.json(++calls === 1 ? versions : rolledBack)),
     ])
     await rollbackV1(user)
-    expect(await screen.findByText(/이 버전으로 롤백하지 못했습니다/)).toBeInTheDocument()
+    // 롤백됐는지 모르므로 실패라 하거나 다시 시도하라고 하지 않는다.
+    expect(await screen.findByText('롤백 결과를 확인하지 못했습니다. 네트워크 연결을 확인하고, 새로 받은 목록에서 현재 버전을 확인하세요')).toBeInTheDocument()
+    expect(screen.queryByText(/이 버전으로 롤백하지 못했습니다/)).not.toBeInTheDocument()
     expect(await screen.findByTestId('version-row-3')).toHaveTextContent('현재')
     expect(screen.getByTestId('version-row-2')).not.toHaveTextContent('현재')
+  })
+
+  // 중간 서버가 기다리다 끊으면(504) 서버의 롤백은 끝났을 수 있다.
+  test('롤백이 504 로 끝나면 실패라 하지 않고 결과를 모른다고 알린다', async () => {
+    const { user } = await openVersions(() => {}, [
+      http.post(`${API}/files/5/versions/1/rollback`, () => new HttpResponse(null, { status: 504 })),
+    ])
+    await rollbackV1(user)
+    expect(await screen.findByText(/^롤백 결과를 확인하지 못했습니다/)).toBeInTheDocument()
+    expect(screen.queryByText(/이 버전으로 롤백하지 못했습니다/)).not.toBeInTheDocument()
   })
 
   test('롤백 뒤 목록을 받는 중에 닫았다 다시 열어도 옛 목록을 보이지 않는다', async () => {

@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { toast } from 'sonner';
 
 import { driveApi } from '@/api/drive';
 import { LoadErrorState } from '@/components/LoadErrorState';
@@ -27,7 +28,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { driveKeys } from '@/hooks/queries/driveKeys';
-import { handleApiError, handleApiErrorAsync } from '@/lib/api-error';
+import { apiErrorStatus, handleApiError, handleApiErrorAsync } from '@/lib/api-error';
 import { formatDateTimeLocale, formatFileSize } from '@/lib/formatters';
 import { showsLoadError } from '@/lib/queryFailure';
 import type { DriveFile, DriveFileVersion } from '@/types/drive';
@@ -44,6 +45,15 @@ interface Props {
 /** 버전 행의 「이름 · 날짜 · 크기 · 메모」 글. */
 function versionInfo(v: DriveFileVersion): string {
   return [v.uploadedByName, formatDateTimeLocale(v.createdAt), formatFileSize(v.sizeBytes), v.comment].filter(Boolean).join(' · ');
+}
+
+/**
+ * 서버가 롤백을 했는지 알 수 없는 실패인가 — 응답이 없거나(연결 끊김) 중간 서버가 기다리다 끊은 경우(408·502·504).
+ * 실패라 하고 다시 시도하라고 하면 이미 된 롤백을 한 번 더 하게 되므로 따로 알린다(WP-3418).
+ */
+function isOutcomeUnknown(error: unknown): boolean {
+  const status = apiErrorStatus(error);
+  return status == null || [408, 502, 504].includes(status);
 }
 
 /** 파일 버전 이력 모달(#79) — 버전 목록·다운로드·롤백. */
@@ -71,7 +81,10 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
   // 재조회 실패는 여기서 알리지 않는다(목록 위 안내가 맡는다). 재조회가 끝날 때까지 isPending 이라 단추가 잠긴다.
   const rollback = useMutation({
     mutationFn: (versionNo: number) => driveApi.rollbackVersion(file.id, versionNo),
-    onError: (e) => handleApiError(e, '이 버전으로 롤백하지 못했습니다'),
+    onError: (e) => {
+      if (isOutcomeUnknown(e)) toast.error('롤백 결과를 확인하지 못했습니다. 네트워크 연결을 확인하고, 새로 받은 목록에서 현재 버전을 확인하세요');
+      else handleApiError(e, '이 버전으로 롤백하지 못했습니다');
+    },
     onSettled: () => {
       onChanged();
       return queryClient.invalidateQueries({ queryKey: driveKeys.versions(file.id) });
@@ -79,9 +92,9 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
   });
 
   // 버전 내려받기 — 오류 응답도 Blob 이라 비동기 처리기로 서버 사유를 읽는다.
-  async function onDownload(versionNo: number) {
+  async function onDownload(version: DriveFileVersion) {
     try {
-      await driveApi.downloadVersion(file.id, versionNo, file.name);
+      await driveApi.downloadVersion(file.id, version, file.name);
     } catch (e) {
       await handleApiErrorAsync(e, '파일을 내려받지 못했습니다');
     }
@@ -133,7 +146,7 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => void onDownload(v.versionNo)}
+                      onClick={() => void onDownload(v)}
                       className="text-primary hover:text-primary"
                     >
                       다운로드
@@ -143,7 +156,8 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={rollback.isPending}
+                        // 목록을 새로 받지 못한 동안에는 옛 목록이라 막는다 — 이미 된 롤백을 한 번 더 할 수 있다.
+                        disabled={rollback.isPending || query.isError}
                         onClick={() => {
                           setPendingRollback(v.versionNo);
                           setShownRollback(v.versionNo);
