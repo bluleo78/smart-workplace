@@ -1,7 +1,6 @@
 package com.workplace.drive.service;
 
 import static com.workplace.jooq.Tables.DRIVE_FILE;
-import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static com.workplace.jooq.Tables.DRIVE_SHARE_LINK;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -9,11 +8,8 @@ import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveNotInTrashException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
-import com.workplace.drive.repository.DriveFileRepository;
-import com.workplace.drive.repository.DriveFolderRepository;
 import java.util.List;
 import java.util.concurrent.Callable;
-import org.jooq.Record;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,8 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
  */
 class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
-  @Autowired DriveFolderRepository folderRepository;
-  @Autowired DriveFileRepository fileRepository;
   @Autowired DriveBulkService bulkService;
 
   /** 원본 공간 루트의 파일. */
@@ -263,18 +257,6 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
     assertRejected(lockTree(), change, request, expected);
   }
 
-  /** 요청이 lock 을 기다리는 사이 change 가 커밋되면 expected 로 거절되고, 두 공간의 폴더·파일이 그대로다. */
-  private void assertRejected(
-      Runnable lock, Runnable change, Callable<Object> request, Class<?> expected)
-      throws Exception {
-    List<String> before = contents();
-
-    Object result = whileRequestWaits(lock, change, request);
-
-    assertThat(result).isInstanceOf(expected);
-    assertThat(contents()).isEqualTo(before);
-  }
-
   private Runnable lockTree() {
     return () -> folderRepository.lockSpaceTree(source);
   }
@@ -282,10 +264,6 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
   /** 업로드처럼 폴더 행을 공유 잠금으로 쥔다 — 트리 잠금 뒤의 UPDATE 가 여기서 기다린다. */
   private Runnable shareLockOrigin() {
     return () -> folderRepository.lockLiveSpaceId(origin).orElseThrow();
-  }
-
-  private Runnable lockFile(long fileId) {
-    return () -> fileRepository.lockActiveRow(fileId).orElseThrow();
   }
 
   /** 휴지통 파일 행을 쥔다 — 영구 삭제의 DELETE 가 여기서 기다린다. */
@@ -318,46 +296,5 @@ class DriveTreeWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
   private Callable<Object> transferMove() {
     return () -> transfers.moveFile(editor, file, target, null).orElseThrow();
-  }
-
-  /** 반환값 없는 요청 — 끝까지 가면 "done". */
-  private static Callable<Object> done(Runnable request) {
-    return () -> {
-      request.run();
-      return "done";
-    };
-  }
-
-  /** 두 공간의 폴더·파일 행(이름·위치·휴지통 여부). */
-  private List<String> contents() {
-    return callInTenant(
-        1L,
-        () -> {
-          List<String> rows =
-              baseDsl
-                  .select(
-                      DRIVE_FOLDER.ID,
-                      DRIVE_FOLDER.SPACE_ID,
-                      DRIVE_FOLDER.PARENT_ID,
-                      DRIVE_FOLDER.NAME,
-                      DRIVE_FOLDER.TRASHED_AT)
-                  .from(DRIVE_FOLDER)
-                  .where(DRIVE_FOLDER.SPACE_ID.in(source, target))
-                  .orderBy(DRIVE_FOLDER.ID)
-                  .fetch(Record::toString);
-          rows.addAll(
-              baseDsl
-                  .select(
-                      DRIVE_FILE.ID,
-                      DRIVE_FILE.SPACE_ID,
-                      DRIVE_FILE.FOLDER_ID,
-                      DRIVE_FILE.NAME,
-                      DRIVE_FILE.TRASHED_AT)
-                  .from(DRIVE_FILE)
-                  .where(DRIVE_FILE.SPACE_ID.in(source, target))
-                  .orderBy(DRIVE_FILE.ID)
-                  .fetch(Record::toString));
-          return rows;
-        });
   }
 }

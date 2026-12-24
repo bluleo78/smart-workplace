@@ -1,8 +1,16 @@
 package com.workplace.drive.service;
 
+import static com.workplace.jooq.Tables.DRIVE_FILE;
+import static com.workplace.jooq.Tables.DRIVE_FOLDER;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.workplace.drive.repository.DriveFileRepository;
+import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.support.RowLockWaits;
+import java.util.List;
 import java.util.concurrent.Callable;
+import org.jooq.Record;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -10,6 +18,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 abstract class DrivePermissionRaceTestSupport extends DriveSpaceTransferTestSupport {
 
   @Autowired protected DriveSpaceRepository spaces;
+  @Autowired protected DriveFolderRepository folderRepository;
+  @Autowired protected DriveFileRepository fileRepository;
 
   /** 원본·대상 공간의 EDITOR — 쓰기를 요청하는 사람. */
   protected long editor;
@@ -47,5 +57,63 @@ abstract class DrivePermissionRaceTestSupport extends DriveSpaceTransferTestSupp
   /** 원본 공간을 보관한다. */
   protected Runnable archiveSource() {
     return () -> spaces.setArchived(source, true);
+  }
+
+  /** 살아 있는 파일 행을 쥔다. */
+  protected Runnable lockFile(long fileId) {
+    return () -> fileRepository.lockActiveRow(fileId).orElseThrow();
+  }
+
+  /** 반환값 없는 요청 — 끝까지 가면 "done". */
+  protected static Callable<Object> done(Runnable request) {
+    return () -> {
+      request.run();
+      return "done";
+    };
+  }
+
+  /** 요청이 lock 을 기다리는 사이 change 가 커밋되면 expected 로 거절되고, 두 공간의 폴더·파일이 그대로다. */
+  protected void assertRejected(
+      Runnable lock, Runnable change, Callable<Object> request, Class<?> expected)
+      throws Exception {
+    List<String> before = contents();
+
+    Object result = whileRequestWaits(lock, change, request);
+
+    assertThat(result).isInstanceOf(expected);
+    assertThat(contents()).isEqualTo(before);
+  }
+
+  /** 두 공간의 폴더·파일 행(이름·위치·휴지통 여부). */
+  protected List<String> contents() {
+    return callInTenant(
+        1L,
+        () -> {
+          List<String> rows =
+              baseDsl
+                  .select(
+                      DRIVE_FOLDER.ID,
+                      DRIVE_FOLDER.SPACE_ID,
+                      DRIVE_FOLDER.PARENT_ID,
+                      DRIVE_FOLDER.NAME,
+                      DRIVE_FOLDER.TRASHED_AT)
+                  .from(DRIVE_FOLDER)
+                  .where(DRIVE_FOLDER.SPACE_ID.in(source, target))
+                  .orderBy(DRIVE_FOLDER.ID)
+                  .fetch(Record::toString);
+          rows.addAll(
+              baseDsl
+                  .select(
+                      DRIVE_FILE.ID,
+                      DRIVE_FILE.SPACE_ID,
+                      DRIVE_FILE.FOLDER_ID,
+                      DRIVE_FILE.NAME,
+                      DRIVE_FILE.TRASHED_AT)
+                  .from(DRIVE_FILE)
+                  .where(DRIVE_FILE.SPACE_ID.in(source, target))
+                  .orderBy(DRIVE_FILE.ID)
+                  .fetch(Record::toString));
+          return rows;
+        });
   }
 }

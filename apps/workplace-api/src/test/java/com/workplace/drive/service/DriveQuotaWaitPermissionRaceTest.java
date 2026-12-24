@@ -9,7 +9,6 @@ import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
-import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.file.service.UploadSource;
 import java.util.concurrent.Callable;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,7 +23,6 @@ import org.springframework.mock.web.MockMultipartFile;
 class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
   @Autowired DriveQuotaService quota;
-  @Autowired DriveFileRepository fileRepository;
 
   /** 원본 공간 루트의 파일 a.txt(버전 1). */
   private long file;
@@ -41,83 +39,80 @@ class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
   @Test
   void uploadRejectedWhenMemberRemoved() throws Exception {
-    assertRejected(removeFrom(source), upload("new.txt"), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), upload("new.txt"), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void uploadRejectedWhenDowngraded() throws Exception {
-    assertRejected(downgradeIn(source), upload("new.txt"), DriveForbiddenException.class);
+    assertCountsUnchanged(downgradeIn(source), upload("new.txt"), DriveForbiddenException.class);
   }
 
   @Test
   void uploadRejectedWhenArchived() throws Exception {
-    assertRejected(archiveSource(), upload("new.txt"), DriveForbiddenException.class);
+    assertCountsUnchanged(archiveSource(), upload("new.txt"), DriveForbiddenException.class);
   }
 
   @Test
   void sameNameUploadRejectedWhenMemberRemoved() throws Exception {
-    assertRejected(removeFrom(source), upload("a.txt"), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), upload("a.txt"), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void newVersionRejectedWhenMemberRemoved() throws Exception {
-    assertRejected(removeFrom(source), newVersion(), DriveFileNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), newVersion(), DriveFileNotFoundException.class);
   }
 
   @Test
   void newVersionRejectedWhenArchived() throws Exception {
-    assertRejected(archiveSource(), newVersion(), DriveForbiddenException.class);
+    assertCountsUnchanged(archiveSource(), newVersion(), DriveForbiddenException.class);
   }
 
   @Test
   void newVersionRejectedWhenRemovedWhileWaitingForFileRow() throws Exception {
-    assertRejected(
-        () -> fileRepository.lockActiveRow(file).orElseThrow(),
-        removeFrom(source),
-        newVersion(),
-        DriveFileNotFoundException.class);
+    assertCountsUnchanged(
+        lockFile(file), removeFrom(source), newVersion(), DriveFileNotFoundException.class);
   }
 
   @Test
   void rollbackRejectedWhenMemberRemoved() throws Exception {
     file(source, null, "a.txt", "v2");
-    assertRejected(removeFrom(source), rollback(), DriveFileNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), rollback(), DriveFileNotFoundException.class);
   }
 
   @Test
   void rollbackRejectedWhenArchived() throws Exception {
     file(source, null, "a.txt", "v2");
-    assertRejected(archiveSource(), rollback(), DriveForbiddenException.class);
+    assertCountsUnchanged(archiveSource(), rollback(), DriveForbiddenException.class);
   }
 
   @Test
   void fileTransferCopyRejectedWhenRemovedFromSource() throws Exception {
-    assertRejected(removeFrom(source), copyFile(), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), copyFile(), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void fileTransferCopyRejectedWhenRemovedFromTarget() throws Exception {
-    assertRejected(removeFrom(target), copyFile(), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(target), copyFile(), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void fileTransferCopyRejectedWhenDowngradedInTarget() throws Exception {
-    assertRejected(downgradeIn(target), copyFile(), DriveForbiddenException.class);
+    assertCountsUnchanged(downgradeIn(target), copyFile(), DriveForbiddenException.class);
   }
 
   @Test
   void folderTransferCopyRejectedWhenRemovedFromSource() throws Exception {
-    assertRejected(removeFrom(source), copyFolder(), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(source), copyFolder(), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void folderTransferCopyRejectedWhenRemovedFromTarget() throws Exception {
-    assertRejected(removeFrom(target), copyFolder(), DriveSpaceNotFoundException.class);
+    assertCountsUnchanged(removeFrom(target), copyFolder(), DriveSpaceNotFoundException.class);
   }
 
   @Test
   void folderTransferCopyRejectedWhenDowngradedInTarget() throws Exception {
-    assertRejected(downgradeIn(target), copyFolder(), DriveForbiddenException.class);
+    assertCountsUnchanged(downgradeIn(target), copyFolder(), DriveForbiddenException.class);
   }
 
   @Test
@@ -148,14 +143,17 @@ class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
     assertThat(liveFolders(target)).isEqualTo(1);
   }
 
-  /** 용량 잠금을 기다리는 사이 change 가 커밋되는 {@link #assertRejected(Runnable, Runnable, Callable, Class)}. */
-  private void assertRejected(Runnable change, Callable<Object> request, Class<?> expected)
+  /**
+   * 용량 잠금을 기다리는 사이 change 가 커밋되는 {@link #assertCountsUnchanged(Runnable, Runnable, Callable,
+   * Class)}.
+   */
+  private void assertCountsUnchanged(Runnable change, Callable<Object> request, Class<?> expected)
       throws Exception {
-    assertRejected(quota::lockTenant, change, request, expected);
+    assertCountsUnchanged(quota::lockTenant, change, request, expected);
   }
 
   /** 요청이 lock 을 기다리는 사이 change 가 커밋되면 expected 로 거절되고, 두 공간의 파일·폴더·버전 수가 그대로다. */
-  private void assertRejected(
+  private void assertCountsUnchanged(
       Runnable lock, Runnable change, Callable<Object> request, Class<?> expected)
       throws Exception {
     Counts sourceBefore = counts(source);

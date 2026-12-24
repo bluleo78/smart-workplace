@@ -181,9 +181,13 @@ public class DriveSpaceTransferService {
             .lockShareRow(fileId)
             .filter(r -> r.spaceId() == sourceSpaceId)
             .orElseThrow(() -> new DriveFileNotFoundException(fileId));
-    // 용량·파일 잠금을 기다리는 사이 두 공간 중 하나의 권한이 빠졌을 수 있어 다시 본다(WP-3366).
-    requireBothEditable(callerId, sourceSpaceId, targetSpaceId);
-    DriveFileResponse copied = fileService.copyLocked(callerId, row, targetSpaceId, targetFolderId);
+    DriveFileResponse copied =
+        fileService.copyLocked(
+            callerId,
+            row,
+            targetSpaceId,
+            targetFolderId,
+            () -> requireBothEditable(callerId, sourceSpaceId, targetSpaceId));
     audit.copied(
         new DriveSpaceTransferAudit.Request(
             callerId, sourceSpaceId, targetSpaceId, targetFolderId, List.of(fileId), List.of()),

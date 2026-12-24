@@ -236,6 +236,15 @@ public class DriveFileService {
         false);
   }
 
+  /** 저장 핵심의 편집 권한 확인 — 파일 지정 비멤버는 없는 파일, 이름 경로 비멤버는 없는 공간과 같다. */
+  private void requireStoreRole(long callerId, long spaceId, Long targetDriveFileId) {
+    if (targetDriveFileId != null) {
+      perms.requireFileRole(spaceId, callerId, targetDriveFileId, "EDITOR");
+    } else {
+      perms.requireRole(spaceId, callerId, "EDITOR");
+    }
+  }
+
   /**
    * 내용 모드(텍스트로 만들기·갱신, WP-369)가 기존 파일에 새 버전으로 들어갈 때의 표시 — 저장 핵심이 잠근 행으로 고쳐 쓰기 판정과 MIME 결정을 한다. 바이트
    * 업로드(멀티파트·업로드 링크)는 null 이다: 올린 파일이 원문 그대로라 추출과 무관하다.
@@ -541,7 +550,8 @@ public class DriveFileService {
 
   /**
    * 업로드 공유 핵심(권한 검사 뒤) — 공간 행 참조 잠금(ID 지정일 때, 이름 경로는 호출자가 이미 잠금) → 용량 잠금(advisory lock) → 새 버전을 붙일
-   * 행 잠금 → 편집 권한 재확인(WP-3366) → 할당량 검사 → file core 저장 → 영구화 → drive_file 바인딩 → 감사 → 추출 이벤트 → 변경 알림.
+   * 행 잠금 → 편집 권한 재확인(WP-3366) → 할당량 검사 → file core 저장 → 영구화 → drive_file 바인딩 → 편집 권한 재확인(WP-3405) →
+   * 감사 → 추출 이벤트 → 변경 알림.
    *
    * @param targetDriveFileId 새 버전을 더할 파일(WP-369, ID 지정 갱신). null 이면 같은 폴더의 동명 활성 파일을 찾아 있으면 새 버전,
    *     없으면 새 파일 + v1(#79). 어느 쪽이든 붙일 행을 잠가 살아 있는지 다시 보고, 저장 이름은 잠금 아래에서 읽은 지금 이름이다
@@ -601,11 +611,7 @@ public class DriveFileService {
               spaceId, folderId, SafeFileNames.sanitize(source.originalName(), "file"));
     }
     // 잠금을 기다리는 사이 권한이 빠지거나 공간이 보관됐을 수 있어 blob 저장 전에 다시 본다(WP-3366). 파일 지정 비멤버는 없는 파일과 같다.
-    if (targetDriveFileId != null) {
-      perms.requireFileRole(spaceId, callerId, targetDriveFileId, "EDITOR");
-    } else {
-      perms.requireRole(spaceId, callerId, "EDITOR");
-    }
+    requireStoreRole(callerId, spaceId, targetDriveFileId);
     UploadSource toStore = source;
     if (locked != null) {
       // 내용 모드가 기존 파일에 붙으면 잠근 행의 현재 버전으로 고쳐 쓰기 판정·MIME 을 정한다(I3·M2). 바이트 업로드는 올린 형식 그대로.
@@ -653,6 +659,8 @@ public class DriveFileService {
       versionNo = 1;
       actionType = "FILE_UPLOAD";
     }
+    // blob 저장에 걸린 시간과 새 파일 INSERT 의 이름 유일 인덱스 대기 사이에 권한을 잃었을 수 있어 다시 본다(WP-3405).
+    requireStoreRole(callerId, spaceId, targetDriveFileId);
 
     // 감사 로그 — 같은 @Transactional 안에서 기록(#81).
     auditLogService.log(
@@ -875,6 +883,8 @@ public class DriveFileService {
     if (files.markTrashed(driveFileId, opId) == 0) {
       throw new DriveFileNotFoundException(driveFileId);
     }
+    // 행 잠금을 기다리는 사이 권한을 잃었을 수 있어 다시 본다 — 거절이면 휴지통 표시까지 롤백된다(WP-3405).
+    perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
     // 감사 로그 — FILE_DELETE(#81), 같은 @Transactional 안에서 기록.
     auditLogService.log(
         callerId,
@@ -968,6 +978,8 @@ public class DriveFileService {
         callerId,
         "v" + targetVersionNo + "에서 복원");
     files.setCurrentVersion(driveFileId, newFileId, newVersionNo);
+    // blob 을 복제하는 사이 권한을 잃었을 수 있어 다시 본다(WP-3405).
+    perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
     notifier.itemsChanged(OP_UPDATED, locked.spaceId(), List.of(driveFileId), callerId);
 
     auditLogService.log(
@@ -1003,6 +1015,8 @@ public class DriveFileService {
     if (!newName.equals(row.name())) {
       requireNameFree(row.spaceId(), row.folderId(), newName);
       files.rename(driveFileId, newName);
+      // 행 잠금뿐 아니라 이름 유일 인덱스도 UPDATE 가 기다릴 수 있어 쓴 뒤에 권한을 다시 본다(WP-3405).
+      perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
       auditLogService.log(
           callerId,
           usernameOf(callerId),
@@ -1049,6 +1063,8 @@ public class DriveFileService {
     if (files.updateFolder(driveFileId, row.spaceId(), targetFolderId) == 0) {
       throw new DriveFileNotFoundException(driveFileId);
     }
+    // UPDATE 는 파일 행·대상 폴더 행뿐 아니라 대상 폴더의 이름 유일 인덱스도 기다릴 수 있어 쓴 뒤에 권한을 다시 본다(WP-3405).
+    perms.requireFileRole(row.spaceId(), callerId, driveFileId, "EDITOR");
     if (notify) {
       notifier.itemsChanged(OP_UPDATED, row.spaceId(), List.of(driveFileId), callerId);
     }
@@ -1086,18 +1102,29 @@ public class DriveFileService {
             .lockShareRow(driveFileId)
             .filter(r -> r.spaceId() == spaceId)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
-    // 기다리는 사이 멤버에서 빠졌거나 역할이 낮아졌거나 공간이 보관됐을 수 있어 권한을 다시 본다(WP-3342).
-    perms.requireFileRole(spaceId, callerId, driveFileId, "EDITOR");
-    return copyLocked(callerId, locked, spaceId, targetFolderId);
+    return copyLocked(
+        callerId,
+        locked,
+        spaceId,
+        targetFolderId,
+        () -> perms.requireFileRole(spaceId, callerId, driveFileId, "EDITOR"));
   }
 
   /**
-   * 파일 복사의 본체 — 할당량 검사 → 동명 검사 → blob 복제 → 대상 공간에 v1 로 바인딩. 권한·대상 폴더 확인과 테넌트 용량 잠금은 호출자가 끝낸 뒤 부른다.
-   * 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
+   * 파일 복사의 본체 — 권한 재확인 → 할당량 검사 → 동명 검사 → blob 복제 → 대상 공간에 v1 로 바인딩 → 권한 재확인 → 알림. 권한·대상 폴더 확인과 테넌트
+   * 용량 잠금·원본 행 잠금은 호출자가 끝낸 뒤 부른다. 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
+   *
+   * @param recheckEditable 호출자의 편집 권한 확인 — 잠금을 기다린 뒤(blob 을 만들기 전, WP-3342)와 복사본 INSERT 가 같은 이름을 쓰던
+   *     요청을 기다린 뒤(WP-3405)에 부른다
    */
   DriveFileResponse copyLocked(
-      long callerId, DriveFileRepository.DriveFileRow row, long targetSpaceId, Long targetFolderId)
+      long callerId,
+      DriveFileRepository.DriveFileRow row,
+      long targetSpaceId,
+      Long targetFolderId,
+      Runnable recheckEditable)
       throws IOException {
+    recheckEditable.run();
     // 복사 원본의 파일 크기를 FILE 테이블에서 직접 조회한다.
     Long copiedSizeBytes =
         dsl.select(com.workplace.jooq.Tables.FILE.SIZE_BYTES)
@@ -1117,6 +1144,7 @@ public class DriveFileService {
             row.name(),
             copiedSizeBytes == null ? 0L : copiedSizeBytes,
             callerId);
+    recheckEditable.run();
     notifier.itemsChanged(OP_CREATED, targetSpaceId, List.of(newDriveFileId), callerId);
     return files.listInFolder(targetSpaceId, targetFolderId).stream()
         .filter(f -> f.id() == newDriveFileId)

@@ -280,6 +280,8 @@ public class DriveBulkService {
       long fSpace = fileService.move(callerId, fileId, targetFolderId, false, expectedSpaceId);
       idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(fileId);
     }
+    // 단건 move 는 자기 공간만 다시 본다 — 뒤 항목을 기다리는 사이 앞 항목 공간의 권한을 잃었으면 모두 되돌린다(WP-3405).
+    idsBySpace.keySet().forEach(sid -> perms.requireRole(sid, callerId, "EDITOR"));
     // 단건 move 는 notify=false 로 발행을 껐으므로 여기서 공간당 1건으로 묶어 발행한다(같은 공간이면 1건).
     idsBySpace.forEach((sid, ids) -> notifier.itemsChanged(OP_UPDATED, sid, ids, callerId));
   }
