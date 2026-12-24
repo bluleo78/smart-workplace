@@ -1119,7 +1119,8 @@ export function CalendarPage() {
   // 삭제 확인 — AlertDialogAction 의 자동 닫기(onOpenChange(false))를 막아 '취소'와 구분한다.
   const confirmDelete = (e: React.MouseEvent) => {
     e.preventDefault()
-    if (!editing) return
+    // 취소한 뒤 닫히는 창의 「삭제」는 아무것도 하지 않는다(WP-3479) — editing 은 일정 창이 남아 있어 그대로다.
+    if (!confirmDeleteOpen || !editing) return
     setConfirmDeleteOpen(false)
     remove.mutate({ id: editing.id }, deleteCallbacks)
   }
@@ -1194,7 +1195,9 @@ export function CalendarPage() {
   const confirmDeleteCalendar = (e: React.MouseEvent) => {
     e.preventDefault()
     if (!deletingCal) return
-    deleteCal.mutate(deletingCal.id, { onSuccess: () => setDeletingCal(null) })
+    const { id } = deletingCal
+    // 그사이 다른 캘린더의 확인 창을 열었으면 그 창은 닫지 않는다(WP-3479). 아래 모든 일정 삭제·태그 지우기도 같다.
+    deleteCal.mutate(id, { onSuccess: () => setDeletingCal((cur) => (cur?.id === id ? null : cur)) })
   }
 
   // 케밥 "모든 일정 삭제" → 확인 다이얼로그 오픈 — 사이드바 prop 참조 고정(WP-2799).
@@ -1202,7 +1205,8 @@ export function CalendarPage() {
   // 확인 → 리셋 실행 후 다이얼로그 닫기.
   const confirmResetCalendar = () => {
     if (!resettingCal) return
-    resetCal.mutate(resettingCal.id, { onSuccess: () => setResettingCal(null) })
+    const { id } = resettingCal
+    resetCal.mutate(id, { onSuccess: () => setResettingCal((cur) => (cur?.id === id ? null : cur)) })
   }
 
   // 태그 만들기/수정 저장 — 수정은 이름·색을 PATCH, 만들기는 POST(같은 이름이면 서버 409 → 토스트)
@@ -1213,7 +1217,8 @@ export function CalendarPage() {
   }
   const confirmDeleteTag = () => {
     if (!deletingTag) return
-    deleteTag.mutate(deletingTag.id, { onSuccess: () => setDeletingTag(null) })
+    const { id } = deletingTag
+    deleteTag.mutate(id, { onSuccess: () => setDeletingTag((cur) => (cur?.id === id ? null : cur)) })
   }
 
   // 사이드바 태그 행이 여는 창들 — 인라인 화살표 대신 참조를 고정한 함수(WP-2799, setState 만 쓴다).

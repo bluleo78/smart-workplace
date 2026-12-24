@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
 import { setBadInput } from '@/test/dateInput'
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { fixClock, NOW, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
 import { settleAbsence } from '@/test/nextFrames'
 import type { CalendarEvent } from '@/types/calendar'
@@ -123,6 +124,20 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(screen.queryByTestId('calendar-confirm-delete-dialog')).not.toBeInTheDocument())
     expect(requests.deletes).toHaveLength(0)
     expect(screen.getAllByTestId('calendar-event-1').length).toBeGreaterThan(0)
+  })
+
+  // WP-3479 — 닫히는 확인 창의 「삭제」는 취소한 일정을 지우지 않는다.
+  test('삭제 확인에서 취소한 뒤 닫히는 창의 「삭제」를 눌러도 DELETE 하지 않는다', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    await openEvent(user, 'calendar-event-1')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    const dialog = await screen.findByTestId('calendar-confirm-delete-dialog')
+    keepClosingDialogContent()
+    fireEvent.click(screen.getByTestId('calendar-confirm-delete-cancel'))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(within(dialog).getByTestId('calendar-confirm-delete-confirm'))
+    await settle()
+    expect(requests.deletes).toHaveLength(0)
   })
 
   // WP-2604 — 삭제 확인(또는 범위 선택)을 거치는 동안 일정 창이 숨었다 다시 열려 열림 세션이 새로 시작된다.

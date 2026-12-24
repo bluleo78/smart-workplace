@@ -321,6 +321,20 @@ describe('확인 절차', () => {
     expect(reopened).not.toHaveTextContent('공유를 해제할까요?')
   })
 
+  it('해제 확인이 열린 사이 상위 공유가 생기면 문구가 따라가고, 닫을 때의 문구로 굳는다(WP-3479)', async () => {
+    const view = renderDialog(baseState({ inheritedFrom: null }))
+    await userEvent.click(screen.getByTestId('wiki-share-switch'))
+    const dialog = await screen.findByTestId('wiki-share-confirm')
+    keepClosingDialogContent()
+    state.data = baseState({ inheritedFrom: { pageId: 2, title: '상위', audience: 'WORKSPACE', permission: 'VIEW', token: 'wsh_parent' } })
+    view.rerender(<WikiShareDialog open onOpenChange={() => {}} pageId={5} spaceId={1} pageTitle="로드맵" childCount={3} onOpenPage={() => {}} />)
+    expect(dialog).toHaveTextContent('다시 상위 공유의 설정대로 열립니다')
+    fireEvent.click(within(dialog).getByText('취소'))
+    state.data = baseState({ inheritedFrom: null })
+    view.rerender(<WikiShareDialog open onOpenChange={() => {}} pageId={5} spaceId={1} pageTitle="로드맵" childCount={3} onOpenPage={() => {}} />)
+    expectClosingWith(dialog, ['다시 상위 공유의 설정대로 열립니다'])
+  })
+
   /** 점검이 「높음」인 외부 공개 확인 창을 연다. */
   const openHighRiskConfirm = async () => {
     const { confirm } = await openPublicConfirm({ hash: 'a'.repeat(64), blockCount: 2, view: doneView('HIGH', '입력값을 외부로 보낸다') })

@@ -8,7 +8,16 @@ import { useState } from 'react'
  * value 는 참조가 안정적이어야 한다 — 매 렌더 새 객체를 넘기면 렌더가 끝나지 않는다.
  */
 export function useLastPresent<T>(value: T | null): T | null {
-  const [last, setLast] = useState<T | null>(value)
-  if (value !== null && value !== last) setLast(() => value)
-  return value ?? last
+  return useValueWhileOpen(value, value !== null)
+}
+
+/**
+ * 열려 있는 동안은 살아 있는 값을 쓰고, 닫히면 마지막으로 보인 값을 굳힌다(WP-3479).
+ * useLastPresent 와 달리 「비어 있음」도 굳힌다 — 닫히는 창에 늦게 온 안내가 새로 나타나지 않는다.
+ * value 는 렌더 사이에 참조가 같아야 한다(원시값·상태·조회 결과).
+ */
+export function useValueWhileOpen<T>(value: T, open: boolean): T {
+  const [held, setHeld] = useState(() => value)
+  if (open && !Object.is(held, value)) setHeld(() => value)
+  return open ? value : held
 }

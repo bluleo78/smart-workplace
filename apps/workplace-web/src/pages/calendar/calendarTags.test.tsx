@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { EDIT_HINT_ATTENDEES_TO_OUTLOOK, EDIT_HINT_OUTLOOK_EVENT_NO_MOVE, EDIT_HINT_OUTLOOK_NO_RECURRENCE, EDIT_HINT_OUTLOOK_TARGET_NO_RECURRENCE, EDIT_HINT_RECURRING_TO_OUTLOOK, EDIT_HINT_TAGS_TO_SHARED_OUTLOOK } from '@/lib/calendar'
 import { TAG_HINT_SHARED_OUTLOOK } from '@/lib/calendarTag'
+import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { calendarHandlers, capture, pinNow, renderCalendarPage } from '@/test/kits/calendar/testkit-b8'
 import type { CalendarEvent, CalendarTag, TagFeed } from '@/types/calendar'
 
@@ -431,6 +432,67 @@ describe('구독 주소 창(WP-715)', () => {
       'https://example.test/api/v1/public/calendar/feeds/fresh789.ics',
     )
     expect(within(dialog).getByTestId('calendar-tag-feed-count')).toHaveTextContent('지금 이 태그를 붙인 일정 5개')
+  })
+})
+
+describe('태그 확인 창이 닫히는 동안(WP-3479 리뷰 후속)', () => {
+  const FEED_TAG: CalendarTag[] = [{ id: 1, name: '사내 공유', color: 'violet', eventCount: 12, hasFeed: true, fromOutlook: false }]
+
+  test('태그 지우기 — 앞 요청이 성공해도 그사이 연 다른 태그의 확인 창은 남는다', async () => {
+    const tags: CalendarTag[] = [...FEED_TAG, { id: 2, name: '운영', color: 'amber', eventCount: 5, hasFeed: false, fromOutlook: false }]
+    const gate = createGate()
+    let done = false
+    const slow = http.delete('/api/v1/calendar/tags/1', async () => {
+      await gate.opened
+      done = true
+      return new HttpResponse(null, { status: 204 })
+    })
+    const { user } = renderCalendarPage('/calendar', [slow, ...calendarHandlers({ calendars: CALENDARS, tags })])
+    const openDelete = async (id: number) => {
+      await user.click(await screen.findByTestId(`calendar-tag-menu-${id}`))
+      await user.click(await screen.findByTestId(`calendar-tag-delete-${id}`))
+      return screen.findByTestId('calendar-tag-delete-confirm')
+    }
+    const first = await openDelete(1)
+    await user.click(within(first).getByTestId('calendar-tag-delete-submit'))
+    if (screen.queryByTestId('calendar-tag-delete-confirm')) await user.click(screen.getByRole('button', { name: '취소' }))
+    await openDelete(2)
+    await gate.release()
+    await waitFor(() => expect(done).toBe(true))
+    await settle()
+    expect(screen.getByTestId('calendar-tag-delete-confirm')).toHaveTextContent('「운영」 태그를 지울까요?')
+  })
+
+  test('태그 지우기 — 취소해도 이름·구독 주소 안내·일정 수가 남는다', async () => {
+    const { user } = renderCalendarPage('/calendar', [...calendarHandlers({ calendars: CALENDARS, tags: FEED_TAG })])
+    await user.click(await screen.findByTestId('calendar-tag-menu-1'))
+    await user.click(await screen.findByTestId('calendar-tag-delete-1'))
+    const dialog = await screen.findByTestId('calendar-tag-delete-confirm')
+    keepClosingDialogContent()
+    fireEvent.click(within(dialog).getByText('취소'))
+    expectClosingWith(dialog, ['「사내 공유」 태그를 지울까요?', '이 태그의 구독 주소도 함께 막혀요', '12개'])
+  })
+
+  test.each([
+    { label: '새 주소로 바꾸기', trigger: 'calendar-tag-feed-regenerate' },
+    { label: '주소 없애기', trigger: 'calendar-tag-feed-remove' },
+  ])('$label — 취소한 뒤 닫히는 창의 확인은 요청을 보내지 않는다', async ({ trigger }) => {
+    const post = capture('post', '/calendar/tags/1/feed')
+    const del = capture('delete', '/calendar/tags/1/feed')
+    const feed = http.get('/api/v1/calendar/tags/1/feed', () =>
+      HttpResponse.json({ url: 'https://example.test/feed.ics', eventCount: 1, createdAt: '2026-06-01T00:00:00Z' }),
+    )
+    const { user } = renderCalendarPage('/calendar', [post.handler, del.handler, feed, ...calendarHandlers({ calendars: CALENDARS, tags: FEED_TAG })])
+    await user.click(await screen.findByTestId('calendar-tag-menu-1'))
+    await user.click(await screen.findByTestId('calendar-tag-feed-1'))
+    await user.click(await screen.findByTestId(trigger))
+    const dialog = await screen.findByTestId('calendar-tag-feed-confirm')
+    keepClosingDialogContent()
+    fireEvent.click(within(dialog).getByText('취소'))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(within(dialog).getByTestId('calendar-tag-feed-confirm-submit'))
+    await settle()
+    expect([...post.urls, ...del.urls]).toHaveLength(0)
   })
 })
 

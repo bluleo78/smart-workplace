@@ -8,7 +8,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
-import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
+import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { controlIntersection } from '@/test/kits/layout'
 import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
@@ -615,5 +615,136 @@ describe('프로젝트 멤버 — 확인 창이 닫히는 동안의 문구(WP-34
     // 저장 뒤 목록 무효화에도 안내가 남고, 닫힌 창의 영향은 다시 조회하지 않는다.
     expectClosingWith(dialog, impact ? [...texts, impact] : texts)
     expect(impactReads()).toBe(reads)
+  })
+})
+
+describe('프로젝트 멤버 — 확인 창의 늦은 응답·닫힌 뒤 누름(WP-3479 리뷰 후속)', () => {
+  const OPS: ProjectMemberGroup = { groupId: 11, name: '운영팀', role: 'MEMBER', memberCount: 3 }
+
+  test('조직 보기 전용 — 취소한 뒤 닫히는 창의 「바꾸기」는 보내지 않는다', async () => {
+    const { user, writes } = openSection([DEV])
+    await user.click(await screen.findByRole('combobox', { name: '개발팀 역할' }))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await within(dialog).findByText(/사람 3명은/)
+    keepClosingDialogContent()
+    fireEvent.click(within(dialog).getByText('취소'))
+    fireEvent.click(within(dialog).getByRole('button', { name: '바꾸기', hidden: true }))
+    await settle()
+    expect(writes).toEqual([])
+  })
+
+  test('조직 역할 — 다른 조직의 늦은 성공이 열려 있는 보기 전용 확인 창을 닫지 않는다', async () => {
+    const { user } = openSection([{ ...DEV, role: 'VIEWER' }, OPS])
+    const gate = createGate()
+    let done = false
+    server.use(
+      http.patch(`${API}/member-groups/10`, async () => {
+        await gate.opened
+        done = true
+        return HttpResponse.json(DEV)
+      }),
+    )
+    await user.click(await screen.findByRole('combobox', { name: '개발팀 역할' }))
+    await user.click(await screen.findByRole('option', { name: '멤버' }))
+    await user.click(await screen.findByRole('combobox', { name: '운영팀 역할' }))
+    await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+    await screen.findByRole('alertdialog')
+    await gate.release()
+    await waitFor(() => expect(done).toBe(true))
+    await settle()
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('조직 운영팀')
+  })
+
+  const LATE = [
+    {
+      label: '멤버 제거',
+      url: `${API}/members/2`,
+      first: 'member-remove-2',
+      second: 'member-remove-1',
+      next: '나를 프로젝트에서',
+    },
+    {
+      label: '조직 제거',
+      url: `${API}/member-groups/10`,
+      first: 'member-group-remove-10',
+      second: 'member-group-remove-11',
+      next: '조직 운영팀을 제거할까요?',
+    },
+  ]
+
+  test.each(LATE)('$label — 앞 요청이 성공해도 그사이 연 다른 대상의 확인 창은 남는다', async ({ url, first, second, next }) => {
+    const { user } = openSection([DEV, OPS])
+    const gate = createGate()
+    let done = false
+    server.use(
+      http.delete(url, async () => {
+        await gate.opened
+        done = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await user.click(await screen.findByTestId(first))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '제거' }))
+    // 누르면 창이 바로 닫힌다 — 요청이 끝나기 전에 다음 대상의 창을 연다.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId(second))
+    await gate.release()
+    await waitFor(() => expect(done).toBe(true))
+    await settle()
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(next)
+  })
+
+  const SLOW_IMPACT = [
+    {
+      label: '멤버 제거',
+      url: `${API}/members/:userId/assigned-issue-count`,
+      body: { count: 2 },
+      open: async (user: ScreenUser) => user.click(await screen.findByTestId('member-remove-2')),
+      absent: /담당 중인 이슈 2개/,
+    },
+    {
+      label: '보기 전용',
+      url: `${API}/issues`,
+      body: { items: [{ id: 1 }], nextCursor: null, hasMore: false },
+      open: async (user: ScreenUser) => {
+        await user.click(await screen.findByRole('combobox', { name: '김하나 역할' }))
+        await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+      },
+      absent: /담당 중인 열린 이슈/,
+    },
+    {
+      label: '조직 보기 전용',
+      url: `${API}/member-groups/:groupId/viewer-impact`,
+      body: { affected: 3, unchanged: 2, openAssignedIssues: 4, more: false },
+      open: async (user: ScreenUser) => {
+        await user.click(await screen.findByRole('combobox', { name: '개발팀 역할' }))
+        await user.click(await screen.findByRole('option', { name: '보기 전용' }))
+      },
+      absent: /사람 3명은/,
+    },
+  ]
+
+  test.each(SLOW_IMPACT)('$label — 영향 조회 전에 취소하면 닫히는 창에 안내가 새로 생기지 않는다', async ({ url, body, open, absent }) => {
+    const { user } = openSection([DEV])
+    const gate = createGate()
+    let served = false
+    server.use(
+      http.get(url, async () => {
+        await gate.opened
+        served = true
+        return HttpResponse.json(body)
+      }),
+    )
+    await screen.findByTestId('member-group-row-10')
+    await open(user)
+    const dialog = await screen.findByRole('alertdialog')
+    keepClosingDialogContent()
+    fireEvent.click(within(dialog).getByText('취소'))
+    await gate.release()
+    await waitFor(() => expect(served).toBe(true))
+    await settle()
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(dialog).not.toHaveTextContent(absent)
   })
 })

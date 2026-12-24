@@ -137,5 +137,6 @@ export function useResetCalendarEvents() {
   return useMutation({
     mutationFn: (id: number) => calendarsApi.resetEvents(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: calendarKeys.all }),
+    onError: (e) => handleApiError(e, '일정을 삭제하지 못했습니다'),
   })
 }
