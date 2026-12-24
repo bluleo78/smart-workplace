@@ -43,19 +43,22 @@ function escapeRegExp(s: string): string {
  * 서버 검색이 제목·본문 부분 일치(LIKE)라 같은 규칙으로 제목에서 맞은 곳을 보여 준다.
  * 소문자로 바꾼 문자열의 위치로 원문을 자르지 않는다 — 'İ' 처럼 소문자가 되며 길이가 바뀌는 글자 뒤에서 어긋나므로
  * 원문에 대소문자 무시 정규식을 바로 건다.
+ * 서버가 검색어를 NFC 로 맞춰 찾으므로 검색어와 글을 모두 NFC 로 맞춘다(분해형 검색어로 찾은 결과도, 분해형으로 저장된 글도 강조되게).
+ * 조각의 글자는 맞춘 글에서 잘라 준다 — 화면에 보이는 글자는 같다.
  */
 export function highlightParts(text: string, q: string): HighlightPart[] {
-  const needle = q.trim()
+  const needle = q.normalize('NFC').trim()
   if (!needle) return [{ text, match: false }]
+  const source = text.normalize('NFC')
   const parts: HighlightPart[] = []
   let from = 0
-  for (const m of text.matchAll(new RegExp(escapeRegExp(needle), 'gi'))) {
+  for (const m of source.matchAll(new RegExp(escapeRegExp(needle), 'gi'))) {
     const at = m.index
-    if (at > from) parts.push({ text: text.slice(from, at), match: false })
+    if (at > from) parts.push({ text: source.slice(from, at), match: false })
     parts.push({ text: m[0], match: true })
     from = at + m[0].length
   }
-  if (from < text.length) parts.push({ text: text.slice(from), match: false })
+  if (from < source.length) parts.push({ text: source.slice(from), match: false })
   return parts.length ? parts : [{ text, match: false }]
 }
 

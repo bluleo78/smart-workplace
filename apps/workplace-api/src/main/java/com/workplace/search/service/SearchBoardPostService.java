@@ -2,6 +2,7 @@ package com.workplace.search.service;
 
 import com.workplace.board.service.BoardPostService;
 import com.workplace.board.service.BoardPostService.SearchHits;
+import com.workplace.global.util.UnicodeNames;
 import com.workplace.search.dto.BoardPostSearchHit;
 import com.workplace.search.dto.BoardPostSearchPage;
 import java.time.Instant;
@@ -22,7 +23,8 @@ public class SearchBoardPostService {
   /** 한 페이지. */
   public BoardPostSearchPage search(
       long callerId, String q, Instant beforeAt, Long beforeId, int size) {
-    String query = q == null ? "" : q.strip();
+    // 길이는 합성형으로 센다 — 분해형 한글 한 글자가 두 글자로 세어지지 않게.
+    String query = q == null ? "" : UnicodeNames.toNfc(q).strip();
     if (query.replaceAll("\\s+", "").length() < MIN_QUERY) {
       return new BoardPostSearchPage(List.of(), false);
     }
@@ -38,6 +40,7 @@ public class SearchBoardPostService {
                         h.title(),
                         h.authorName(),
                         h.excerpt(),
+                        h.matchedAttachment(),
                         h.createdAt().toInstant()))
             .toList();
     return new BoardPostSearchPage(items, hits.hasMore());

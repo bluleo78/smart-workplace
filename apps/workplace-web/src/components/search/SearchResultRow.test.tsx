@@ -32,3 +32,28 @@ test('보낸 사람이 없는 줄(AI 대화)은 meta·시각 사이 점 없이 �
   expect(el).toHaveTextContent('보고서 정리메타어제')
   expect(el).not.toHaveTextContent('·')
 })
+
+test('둘째 줄 — 라벨이 있으면 「라벨: 글」, 긴 라벨은 라벨만 줄인다(WP-3451)', () => {
+  const el = row({
+    key: 'board:1',
+    app: 'board',
+    title: '내규',
+    href: '/board/posts/1',
+    snippet: '…주간 보고 양식…',
+    snippetLabel: '첨부 아주_긴_이름.pdf',
+  })
+  expect(el).toHaveTextContent('첨부 아주_긴_이름.pdf: …주간 보고 양식…')
+  expect(within(el).getByText('첨부 아주_긴_이름.pdf')).toHaveClass('truncate', 'max-w-[40%]')
+})
+
+test('둘째 줄 — 잘린 글(이름만 맞은 첨부의 긴 파일 이름)은 title 로 볼 수 있다(WP-3451)', () => {
+  const el = row({
+    key: 'board:2',
+    app: 'board',
+    title: '내규',
+    href: '/board/posts/2',
+    snippet: '아주_긴_이름_주간_보고.pdf',
+    snippetLabel: '첨부',
+  })
+  expect(within(el).getByTitle('아주_긴_이름_주간_보고.pdf')).toHaveTextContent('아주_긴_이름_주간_보고.pdf')
+})

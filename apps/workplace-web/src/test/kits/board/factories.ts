@@ -73,6 +73,7 @@ export function createBoardPostRow(over: Partial<BoardPostRow> = {}): BoardPostR
     readCount: null,
     targetCount: null,
     url: 'https://works.example/board/posts/101',
+    matchedAttachment: null,
     ...over,
   }
 }

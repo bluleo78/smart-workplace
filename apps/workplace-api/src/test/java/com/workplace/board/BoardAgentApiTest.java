@@ -134,7 +134,7 @@ class BoardAgentApiTest extends IntegrationTestBase {
     PostRow row =
         new PostRow(
             1L, 1L, "b", 1, "t", null, null, 0, 0, false, false, "", null, false, false, null, null,
-            null);
+            null, null);
     assertThat(om.valueToTree(row).has("url")).isFalse();
   }
 

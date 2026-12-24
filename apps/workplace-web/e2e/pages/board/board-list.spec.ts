@@ -24,7 +24,7 @@ test('쓰던 글이 있으면 브라우저 뒤로 가기가 묻고, 계속 쓰�
   await stubBoard(page)
   await page.goto('/board/1')
   await page.getByRole('complementary', { name: '게시판 사이드바' }).getByRole('link', { name: '글쓰기' }).click()
-  // 편집기 청크를 받기 전에는 목록의 「제목·내용·작성자」 칸이 남아 있다 — 이름을 정확히 짚는다.
+  // 편집기 청크를 받기 전에는 목록의 「제목·내용·작성자·첨부」 칸이 남아 있다 — 이름을 정확히 짚는다.
   const title = page.getByLabel('제목', { exact: true })
   await title.fill('쓰던 제목')
   const confirm = page.getByRole('alertdialog', { name: '저장하지 않은 내용을 버릴까요?' })

@@ -61,6 +61,50 @@ for (const [width, columns] of [[1440, 3], [390, 1]]) {
   })
 }
 
+/** 공백 없는 긴 첨부 이름(200자)과 160자 발췌 — 서버가 주는 발췌는 맞은 곳 앞 8자부터다(WP-3451). */
+const LONG_FILE_NAME = `${'취업규칙'.repeat(49)}.pdf`
+const LONG_EXCERPT = `…제32조 (연차 휴가) ${'회사는 1년간 80퍼센트 이상 출근한 직원에게 유급휴일을 준다. '.repeat(5)}`.slice(0, 160) + '…'
+const ATTACHMENT_POSTS = createPostPage([
+  createBoardPostRow({ matchedAttachment: { fileName: LONG_FILE_NAME, excerpt: LONG_EXCERPT } }),
+  createBoardPostRow({ id: 102, postNo: 127, matchedAttachment: { fileName: `휴가${LONG_FILE_NAME}`, excerpt: null } }),
+])
+
+for (const [width, layout] of [[1440, 'TABLE'], [1440, 'CARD'], [390, 'TABLE']] as const) {
+  test.describe(`${width} 폭 ${layout} 맞은 첨부`, () => {
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test('긴 첨부 이름·발췌가 넘치지 않고 맞은 글자가 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+      await stubBoard(page, { listLayout: layout })
+      await mockApi(page, 'GET', '/api/v1/boards/1/posts', ATTACHMENT_POSTS)
+      await page.goto('/board/1?q=휴가')
+      const list = page.getByRole(layout === 'CARD' || width === 390 ? 'list' : 'table', { name: '게시글 목록' })
+      const lines = list.getByTestId('board-matched-attachment')
+      await expect(lines).toHaveCount(2)
+
+      for (const line of await lines.all()) {
+        const fit = await line.evaluate((el) => {
+          // 줄을 담은 칸 — 표는 셀, 카드·모바일은 링크.
+          const box = el.closest('td, a')!.getBoundingClientRect()
+          const own = el.getBoundingClientRect()
+          const mark = el.querySelector('mark')!
+          const clip = mark.closest('.truncate')!.getBoundingClientRect()
+          return { inside: own.left >= box.left && own.right <= box.right + 0.5, width: el.scrollWidth - el.clientWidth, mark: mark.getBoundingClientRect().right - clip.right }
+        })
+        expect(fit.inside).toBe(true)
+        expect(fit.width).toBeLessThanOrEqual(0)
+        // 내용이 맞은 줄은 맞은 글자가 발췌 칸 안에 있어야 한다. 이름만 맞은 긴 이름은 넘치지만 않으면 된다(이름 앞머리가 맞아 함께 보인다).
+        expect(fit.mark).toBeLessThanOrEqual(0.5)
+      }
+
+      const overflow = await list.evaluate((el) => el.scrollWidth - el.clientWidth)
+      expect(overflow).toBeLessThanOrEqual(0)
+      await expectNoHorizontalOverflow(page)
+      await expectBodyNoHorizontalOverflow(page)
+      await page.screenshot({ path: `test-results/tc/board/matched-attachment-${layout.toLowerCase()}-${width}.png` })
+    })
+  })
+}
+
 /** 저장이 늦게 거절되는 쓰기 화면. 돌려주는 함수를 부르면 500 으로 답한다. */
 async function stubRejectedSave(page: Page) {
   let release = () => {}

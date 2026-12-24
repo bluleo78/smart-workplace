@@ -1,4 +1,4 @@
-// 게시판 글 목록(WP-3158) — 제목·범위, 제목·내용·작성자 거르기, 새 글 알림·설정, 표와 쪽 이동. 쪽·검색어는 주소(?page=&q=)에 둔다.
+// 게시판 글 목록(WP-3158) — 제목·범위, 제목·내용·작성자·첨부 거르기, 새 글 알림·설정, 표와 쪽 이동. 쪽·검색어는 주소(?page=&q=)에 둔다.
 import { Bell, BellOff, Newspaper, Settings } from 'lucide-react'
 import { type Ref, useRef } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
@@ -58,7 +58,7 @@ function BoardSearchInput({
   inputRef: Ref<HTMLInputElement>
 }) {
   const { draft, setDraft } = useSearchDraft(q, onWrite)
-  return <FilterInput placeholder="제목·내용·작성자" value={draft} onChange={setDraft} inputRef={inputRef} className={className} />
+  return <FilterInput placeholder="제목·내용·작성자·첨부" value={draft} onChange={setDraft} inputRef={inputRef} className={className} />
 }
 
 function BoardPosts({ board }: { board: BoardDetail }) {

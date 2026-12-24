@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.support.IntegrationTestBase;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -201,7 +202,11 @@ class SearchBoardPostsIT extends IntegrationTestBase {
   void short_query_is_empty() throws Exception {
     insert(companyBoard("공지"), "휴가 안내", "휴가", me, "2026-03-01T00:00:00Z");
 
-    for (String q : new String[] {"휴", " 휴 ", ""}) {
+    // 분해형(NFD) 한 글자는 코드 단위로는 둘이지만 합성형으로 세어 빈 결과다.
+    String decomposed = Normalizer.normalize("휴", Normalizer.Form.NFD);
+    assertThat(decomposed).hasSizeGreaterThan(1);
+
+    for (String q : new String[] {"휴", " 휴 ", "", decomposed}) {
       JsonNode page = search(q);
       assertThat(page.get("items")).as(q).isEmpty();
       assertThat(page.get("hasMore").asBoolean()).as(q).isFalse();

@@ -101,6 +101,13 @@ describe('board-agent 정의 (WP-3169)', () => {
     expect(agent().prompt).toContain('게시판을 모르면 `boardId` 없이 모든 게시판에서 찾고');
   });
 
+  // WP-3451: 첨부에서 맞은 글은 목록 결과만으로 답하지 않고 첨부를 읽고 파일 이름을 밝힌다.
+  it('글 찾기는 첨부의 이름과 내용도 찾고, matchedAttachment 가 있으면 그 첨부를 읽어 답한다', () => {
+    const rule = agent().prompt.split('\n').find((l) => l.startsWith('- 글을 찾을 때는'));
+    expect(rule).toContain('첨부의 이름과 내용도 찾습니다');
+    expect(rule).toMatch(/`matchedAttachment`[^\n]*`get_board_post`[^\n]*`read_file`[^\n]*파일 이름을 밝힙니다/);
+  });
+
   it('도구 실패를 성공처럼 알리지 않는다', () => {
     expect(agent().prompt).toContain('실패를 성공처럼 알리지 않습니다');
   });

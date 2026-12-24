@@ -114,7 +114,7 @@ describe('게시판 글 목록', () => {
       ),
     })
     await screen.findByRole('table')
-    expect(screen.getByRole('textbox', { name: '제목·내용·작성자' })).toHaveValue('휴무')
+    expect(screen.getByRole('textbox', { name: '제목·내용·작성자·첨부' })).toHaveValue('휴무')
     expect(new URLSearchParams(requests[0]).get('page')).toBe('1')
     expect(new URLSearchParams(requests[0]).get('q')).toBe('휴무')
 
@@ -123,7 +123,7 @@ describe('게시판 글 목록', () => {
     await waitFor(() => expect(new URLSearchParams(requests.at(-1)).get('page')).toBe('2'))
 
     // 검색어를 바꾸면 1쪽으로 돌아간다.
-    const input = screen.getByRole('textbox', { name: '제목·내용·작성자' })
+    const input = screen.getByRole('textbox', { name: '제목·내용·작성자·첨부' })
     await user.clear(input)
     await user.paste('회의실')
     await waitFor(() => expect(location()).toBe('/board/1?q=%ED%9A%8C%EC%9D%98%EC%8B%A4'))
@@ -193,7 +193,7 @@ describe('게시판 글 목록', () => {
     await user.click(screen.getByRole('button', { name: '검색 초기화' }))
     await screen.findByRole('table')
     expect(location()).toBe('/board/1')
-    expect(screen.getByRole('textbox', { name: '제목·내용·작성자' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: '제목·내용·작성자·첨부' })).toHaveFocus()
   })
 
   test('검색을 초기화하고 받는 동안에는 빈 게시판으로 보이지 않는다', async () => {
@@ -486,5 +486,51 @@ describe('게시판 첫 화면', () => {
     await screen.findByText('게시판이 없습니다')
     await waitFor(() => expect(queryClient.isFetching()).toBe(0))
     expect(screen.queryByRole('link', { name: '게시판 만들기' })).not.toBeInTheDocument()
+  })
+})
+
+// 첨부로만 맞은 글(WP-3451) — 제목 밑에 어느 첨부의 어디가 맞았는지 한 줄로 보인다.
+describe('맞은 첨부 줄', () => {
+  const matched = [
+    createBoardPostRow({ id: 301, title: '내규 개정', matchedAttachment: { fileName: '취업규칙_2026.pdf', excerpt: '…제32조(연차 휴가) 회사는…' } }),
+    createBoardPostRow({ id: 302, title: '양식 모음', matchedAttachment: { fileName: '휴가신청서_양식.docx', excerpt: null } }),
+    createBoardPostRow({ id: 303, title: '휴가 안내', matchedAttachment: null }),
+  ]
+  const marks = (el: HTMLElement) => Array.from(el.querySelectorAll('mark'), (m) => m.textContent)
+
+  test('표의 제목 칸에 이름과 발췌를 보이고, 이름만 맞으면 이름만 보인다', async () => {
+    renderScreen(ui, { path: '/board/1?q=%ED%9C%B4%EA%B0%80', handlers: listHandlers(() => createPostPage(matched)) })
+    const [, content, name, none] = within(await screen.findByRole('table')).getAllByRole('row')
+    const cell = (row: HTMLElement) => within(row).getAllByRole('cell')[1]
+
+    expect(cell(content)).toHaveTextContent('취업규칙_2026.pdf: …제32조(연차 휴가) 회사는…')
+    expect(marks(content)).toEqual(['휴가'])
+    expect(within(content).getByText('첨부에서 찾음')).toHaveClass('sr-only')
+    expect(within(content).getByTitle('취업규칙_2026.pdf')).toBeInTheDocument()
+
+    expect(cell(name)).toHaveTextContent('휴가신청서_양식.docx')
+    expect(cell(name).textContent).not.toContain('docx:')
+    expect(marks(name)).toEqual(['휴가'])
+
+    expect(within(none).queryByText('첨부에서 찾음')).not.toBeInTheDocument()
+    expect(marks(none)).toEqual([])
+  })
+
+  test('matchedAttachment 가 없는 옛 서버 응답도 그려진다', async () => {
+    const old = createBoardPostRow()
+    delete old.matchedAttachment
+    renderScreen(ui, { path: '/board/1?q=x', handlers: listHandlers(() => createPostPage([old])) })
+    expect(await screen.findByRole('link', { name: '신규 입사자 소개' })).toBeInTheDocument()
+    expect(screen.queryByText('첨부에서 찾음')).not.toBeInTheDocument()
+  })
+
+  test('카드는 요약 다음, 작성자 앞에 보인다', async () => {
+    renderScreen(ui, {
+      path: '/board/1?q=%ED%9C%B4%EA%B0%80',
+      handlers: listHandlers(() => createPostPage([matched[0]]), createBoardDetail({ listLayout: 'CARD' })),
+    })
+    const card = within(await screen.findByRole('list', { name: '게시글 목록' })).getByRole('link')
+    expect(card).toHaveTextContent(/소개합니다\..*첨부에서 찾음.*취업규칙_2026\.pdf: …제32조.*김경영/)
+    expect(marks(card)).toEqual(['휴가'])
   })
 })
