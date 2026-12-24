@@ -67,16 +67,22 @@ class SharePointLibraryStalledGraphTest {
   }
 
   @Test
-  @DisplayName("팀 목록 조회가 멈추면 ERROR 로 끝나고 OneDrive 는 남는다")
+  @DisplayName("팀 목록 조회가 멈추면 ERROR 로 끝나고 OneDrive 와 사이트는 남는다")
   void stalled_team_list_ends_with_error_status() {
     graph.json("/me/drive", drive("od"));
     graph.stall("/me/joinedTeams");
+    graph.json("/me/followedSites", "{\"value\":[{\"id\":\"s1\"}]}");
+    graph.json("/sites/s1/drives", drives("ds"));
 
     AccountLibraries account = list();
 
     assertThat(account.status()).isEqualTo(SharePointLibraryService.STATUS_ERROR);
     assertThat(account.oneDrive().driveId()).isEqualTo("od");
     assertThat(account.teams()).isEmpty();
+    assertThat(account.sites())
+        .singleElement()
+        .satisfies(
+            s -> assertThat(s.libraries()).extracting(Library::driveId).containsExactly("ds"));
   }
 
   /** 계정 하나(토큰 고정)인 사용자의 목록을 제한 안에 읽어 그 계정 결과를 돌려준다. */

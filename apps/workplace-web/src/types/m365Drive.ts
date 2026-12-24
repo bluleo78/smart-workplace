@@ -28,6 +28,7 @@ export interface M365AccountLibraries {
   status: M365AccountStatus
   /** 내 OneDrive(WP-3354) — 없거나 조회에 실패했으면 null. 팀·사이트만 실패한 ERROR 에는 남는다. */
   oneDrive: M365Library | null
+  /** 팀·사이트 — ERROR 면 읽지 못한 쪽만 빈 배열이고 읽은 쪽은 그대로 온다. */
   teams: M365TeamLibraries[]
   sites: M365SiteLibraries[]
 }

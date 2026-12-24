@@ -13,11 +13,13 @@ import com.workplace.mail.repository.EmailAccountRepository.GraphAccountRef;
 import com.workplace.mail.service.SharePointTokenService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,7 +31,8 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>계정마다 따로 처리해 한 계정의 동의 없음·오류가 다른 계정 결과를 막지 않는다. 팀·사이트 하나의 라이브러리 조회 실패(403/404 뿐 아니라 429·5xx·네트워크
  * 오류도)와 내 OneDrive 조회 실패는 그 항목만 비워 두고 계정은 OK 로 계속한다 — 팀이 많은 사용자에서 한 팀의 일시 장애로 모은 목록 전체가 사라지지
- * 않게(WP-2991 리뷰 후속). 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
+ * 않게(WP-2991 리뷰 후속). 팀 목록·사이트 목록 조회 실패는 실패한 쪽만 비우고 계정을 ERROR 로 알리되, 읽은 것(OneDrive·다른 쪽 목록)은
+ * 남긴다(WP-3409). 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
  *
  * <p>팀·사이트별 라이브러리 조회는 최대 {@value #MAX_PARALLEL} 개씩 나란히 한다(WP-3421) — 차례로 부르면 팀이 많은 사용자의 목록이 늦게 온다.
  * 계정·OneDrive·팀 목록·사이트 목록은 차례로 읽는다.
@@ -61,8 +64,8 @@ public class SharePointLibraryService {
   }
 
   /**
-   * 한 계정의 목록 — 동의 없음은 CONSENT_REQUIRED, 그 밖의 실패는 ERROR 로 계정 단위에서 끊는다. Graph 401 재시도(캐시 비우고 새 토큰으로 한
-   * 번)는 {@link SharePointTokenCall} 이 맡는다.
+   * 한 계정의 목록 — 동의 없음은 CONSENT_REQUIRED, {@link #load} 가 거르지 못한 실패(토큰 발급 실패, 재시도 뒤에도 401 등)는 읽은 것 없는
+   * ERROR 로 계정 단위에서 끊는다. Graph 401 재시도(캐시 비우고 새 토큰으로 한 번)는 {@link SharePointTokenCall} 이 맡는다.
    */
   private AccountLibraries listAccount(long userId, GraphAccountRef a) {
     try {
@@ -71,50 +74,65 @@ public class SharePointLibraryService {
       return new AccountLibraries(
           a.accountId(), a.emailAddress(), STATUS_CONSENT_REQUIRED, null, List.of(), List.of());
     } catch (RuntimeException e) {
-      return error(a, null, e);
+      return error(a, e);
     }
   }
 
-  /**
-   * 토큰 하나로 한 계정을 읽는다. 팀·사이트 목록이 실패해도 먼저 읽은 내 OneDrive 는 ERROR 결과에 남겨 열 수 있게 한다(401 은 새 토큰으로 다시
-   * 시도하도록 올린다).
-   */
-  private AccountLibraries load(String token, GraphAccountRef a) {
-    Library oneDrive = oneDrive(token);
-    try {
-      return new AccountLibraries(
-          a.accountId(), a.emailAddress(), STATUS_OK, oneDrive, teams(token), sites(token));
-    } catch (MailSyncException e) {
-      if (SharePointTokenCall.isUnauthorized(e)) {
-        throw e;
-      }
-      return error(a, oneDrive, e);
-    }
-  }
-
-  /** 조회 실패를 로그로 남기고 ERROR 결과를 만든다 — oneDrive 는 실패 전에 읽은 것(없으면 null). */
-  private static AccountLibraries error(GraphAccountRef a, Library oneDrive, RuntimeException e) {
+  /** 계정 전체 조회 실패를 로그로 남기고, 읽은 것 없는 ERROR 결과를 만든다. */
+  private static AccountLibraries error(GraphAccountRef a, RuntimeException e) {
     log.warn(
         "SharePoint 목록 조회 실패: accountId={}, {}", a.accountId(), SharePointTokenCall.describe(e));
     return new AccountLibraries(
-        a.accountId(), a.emailAddress(), STATUS_ERROR, oneDrive, List.of(), List.of());
+        a.accountId(), a.emailAddress(), STATUS_ERROR, null, List.of(), List.of());
   }
 
   /**
-   * 내 OneDrive 드라이브 — OneDrive 가 없거나 조회에 실패하면 null 로 두어 그 행만 숨긴다. 401 만은 위로 올려 {@link
-   * SharePointTokenCall} 이 새 토큰으로 다시 시도하게 한다.
+   * 토큰 하나로 한 계정을 읽는다. 팀 목록과 사이트 목록은 따로 읽어, 한쪽이 실패해도 내 OneDrive 와 다른 쪽을 남긴 ERROR 결과를 만든다(401 은 새
+   * 토큰으로 계정 전체를 다시 읽도록 올린다).
    */
-  private Library oneDrive(String token) {
+  private AccountLibraries load(String token, GraphAccountRef a) {
+    Library oneDrive = oneDrive(token);
+    Optional<List<TeamLibraries>> teams =
+        attempt("SharePoint 팀 목록(accountId=" + a.accountId() + ")", () -> teams(token));
+    Optional<List<SiteLibraries>> sites =
+        attempt("SharePoint 사이트 목록(accountId=" + a.accountId() + ")", () -> sites(token));
+    String status = teams.isPresent() && sites.isPresent() ? STATUS_OK : STATUS_ERROR;
+    return new AccountLibraries(
+        a.accountId(),
+        a.emailAddress(),
+        status,
+        oneDrive,
+        teams.orElse(List.of()),
+        sites.orElse(List.of()));
+  }
+
+  /**
+   * 조회 하나를 해 보고, 실패하면(Graph 오류 응답·네트워크·응답 해석 실패) 로그를 남기고 빈 값을 돌려 호출부가 그 부분만 비우게 한다. 401 만은 위로 올려
+   * {@link SharePointTokenCall} 이 새 토큰으로 다시 시도하게 한다.
+   *
+   * @param what 로그에 남길 조회 이름
+   */
+  private static <T> Optional<T> attempt(String what, Supplier<T> read) {
     try {
-      JsonNode d = graph.get(token, "/me/drive?$select=id,name,webUrl", JsonNode.class);
-      return d == null || d.path("id").asString("").isEmpty() ? null : toLibrary(d);
+      return Optional.ofNullable(read.get());
     } catch (MailSyncException e) {
       if (SharePointTokenCall.isUnauthorized(e)) {
         throw e;
       }
-      log.warn("OneDrive 조회 건너뜀: {}", SharePointTokenCall.describe(e));
-      return null;
+      log.warn("{} 조회 실패: {}", what, SharePointTokenCall.describe(e));
+      return Optional.empty();
     }
+  }
+
+  /** 내 OneDrive 드라이브 — OneDrive 가 없거나 조회에 실패하면 null 로 두어 그 행만 숨긴다. */
+  private Library oneDrive(String token) {
+    return attempt(
+            "OneDrive",
+            () -> {
+              JsonNode d = graph.get(token, "/me/drive?$select=id,name,webUrl", JsonNode.class);
+              return d == null || d.path("id").asString("").isEmpty() ? null : toLibrary(d);
+            })
+        .orElse(null);
   }
 
   /** 가입한 Teams 팀과 각 팀의 라이브러리. 팀 목록 자체가 403/404 면 빈 목록(사이트 조회는 계속한다). */
@@ -200,25 +218,13 @@ public class SharePointLibraryService {
     }
   }
 
-  /**
-   * 라이브러리 목록 — 실패하면 그 항목만 빈 목록으로 둔다(전체 실패 방지). 401 만은 위로 올려 {@link SharePointTokenCall} 이 새 토큰으로 다시
-   * 시도하게 한다.
-   */
+  /** 라이브러리 목록 — 실패하면 그 항목만 빈 목록으로 둔다(전체 실패 방지). */
   private List<Library> libraries(String token, String url) {
-    try {
-      List<Library> out = new ArrayList<>();
-      for (JsonNode d : pagedValues(token, url)) {
-        out.add(toLibrary(d));
-      }
-      return out;
-    } catch (MailSyncException e) {
-      // Graph 오류 응답(GraphHttpException)·네트워크·응답 해석 실패 모두 그 항목만 비운다 — 401 만 재시도로 올린다
-      if (SharePointTokenCall.isUnauthorized(e)) {
-        throw e;
-      }
-      log.warn("SharePoint 라이브러리 조회 건너뜀: {}", SharePointTokenCall.describe(e));
-      return List.of();
-    }
+    return attempt(
+            "SharePoint 라이브러리",
+            () ->
+                pagedValues(token, url).stream().map(SharePointLibraryService::toLibrary).toList())
+        .orElse(List.of());
   }
 
   /** Graph drive → DTO. */

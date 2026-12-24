@@ -34,7 +34,6 @@ import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
@@ -410,17 +409,67 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.accounts[0].oneDrive").value(nullValue()));
   }
 
-  /** 팀·사이트 목록이 실패해 계정이 ERROR 여도 이미 읽은 내 OneDrive 는 남는다. */
-  @ParameterizedTest
-  @ValueSource(strings = {"/me/joinedTeams", "/me/followedSites"})
-  void onedrive_survives_owner_list_failure(String failingUrl) throws Exception {
+  /** 팀·사이트 목록 조회가 실패하는 경우들 — 5xx 와 HTTP 응답이 없는 네트워크 오류. */
+  private static Stream<RuntimeException> ownerListFailures() {
+    return Stream.of(
+        new GraphHttpException(503, "serviceNotAvailable"),
+        new MailSyncException("Graph API 네트워크 오류"));
+  }
+
+  /** 팀 "기술팀"·사이트 "영업"·내 OneDrive 를 가진 M365 계정의 사용자를 만든다. */
+  private long userWithFullTree(String email) {
     long user = TestFixtures.createHuman(dsl);
-    account(user, "a@example.com");
-    grant("a@example.com");
-    stubDefaultTree("a@example.com");
-    stub("a@example.com", "/me/drive", ONE_DRIVE);
-    when(graphApiClient.get(eq("sp-a@example.com"), startsWith(failingUrl), eq(JsonNode.class)))
-        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+    account(user, email);
+    grant(email);
+    stubDefaultTree(email);
+    stub(email, "/me/drive", ONE_DRIVE);
+    return user;
+  }
+
+  /** 주소의 Graph 조회 중 urlPrefix 만 실패하게 한다. */
+  private void fail(String email, String urlPrefix, RuntimeException failure) {
+    when(graphApiClient.get(eq("sp-" + email), startsWith(urlPrefix), eq(JsonNode.class)))
+        .thenThrow(failure);
+  }
+
+  /** 사이트 목록만 실패하면 계정은 ERROR 지만 내 OneDrive 와 팀은 남는다(WP-3409). */
+  @ParameterizedTest
+  @MethodSource("ownerListFailures")
+  void followed_sites_failure_keeps_teams(RuntimeException failure) throws Exception {
+    long user = userWithFullTree("a@example.com");
+    fail("a@example.com", "/me/followedSites", failure);
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("ERROR"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].name").value("기술팀"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries[0].driveId").value("d1"))
+        .andExpect(jsonPath("$.accounts[0].sites.length()").value(0));
+  }
+
+  /** 팀 목록만 실패하면 계정은 ERROR 지만 내 OneDrive 와 사이트는 남는다(WP-3409). */
+  @ParameterizedTest
+  @MethodSource("ownerListFailures")
+  void joined_teams_failure_keeps_sites(RuntimeException failure) throws Exception {
+    long user = userWithFullTree("a@example.com");
+    fail("a@example.com", "/me/joinedTeams", failure);
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("ERROR"))
+        .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
+        .andExpect(jsonPath("$.accounts[0].teams.length()").value(0))
+        .andExpect(jsonPath("$.accounts[0].sites[0].name").value("영업"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].libraries.length()").value(2));
+  }
+
+  /** 팀·사이트 목록이 모두 실패하면 ERROR 에 이미 읽은 내 OneDrive 만 남는다. */
+  @Test
+  void both_owner_lists_failure_keeps_only_onedrive() throws Exception {
+    long user = userWithFullTree("a@example.com");
+    fail("a@example.com", "/me/joinedTeams", new GraphHttpException(503, "serviceNotAvailable"));
+    fail("a@example.com", "/me/followedSites", new GraphHttpException(503, "serviceNotAvailable"));
 
     mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
         .andExpect(status().isOk())
@@ -428,6 +477,27 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.accounts[0].oneDrive.driveId").value("od1"))
         .andExpect(jsonPath("$.accounts[0].teams.length()").value(0))
         .andExpect(jsonPath("$.accounts[0].sites.length()").value(0));
+  }
+
+  /** 팀 목록이 먼저 실패했어도 사이트 목록의 401 은 ERROR 로 굳지 않고 새 토큰으로 계정 전체를 다시 읽는다. */
+  @Test
+  void followed_sites_401_after_teams_failure_retries_with_new_token() throws Exception {
+    long user = userWithFullTree("a@example.com");
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/me/joinedTeams"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"))
+        .thenReturn(JSON.readTree("{\"value\":[{\"id\":\"g1\",\"displayName\":\"기술팀\"}]}"));
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/me/followedSites"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(401, "InvalidAuthenticationToken"))
+        .thenReturn(JSON.readTree("{\"value\":[{\"id\":\"s1\",\"displayName\":\"영업\"}]}"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].name").value("기술팀"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].name").value("영업"));
+    verify(graphApiClient, times(2)).refreshWithScope(eq("refresh-a@example.com"), anyString());
   }
 
   /** 팀 ids 를 가진 팀 목록을 스텁하고 팔로우 사이트는 비운다(팀 병렬 조회 검증용, WP-3421). */
