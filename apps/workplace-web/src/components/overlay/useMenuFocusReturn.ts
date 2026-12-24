@@ -3,8 +3,9 @@
 // 왜 필요한가: 이슈 행·카드 메뉴와 줄 링크 메뉴는 Radix 트리거가 보이지 않는 0 크기 앵커라
 // Radix 기본 복귀(트리거로 초점)를 쓸 수 없다 — 앵커로 초점을 보내면 행 자리로 화면이 튄다. 그래서
 // onCloseAutoFocus 를 막아 왔고, 그 결과 Esc·바깥 클릭으로 닫으면 초점이 body 로 사라졌다(WCAG 2.4.3).
-// 또 메뉴 항목이 연 입력기·대화상자의 초점을 빼앗아서도 안 되므로, "닫힌 뒤 아무도 초점을 가져가지 않았을 때만" 돌려준다.
-// 우클릭(초점이 안 움직임)·Safari(단추 클릭이 초점을 안 줌)에서는 열 때의 activeElement 가 검색 입력 같은 엉뚱한 요소일 수 있어,
+// 또 메뉴 항목이 연 입력기·대화상자의 초점을 빼앗아서도 안 되므로, "닫힌 뒤 아무도 초점을 가져가지 않았을 때만" 돌려준다
+// (초점이 연 요소 자체에 있으면 다른 메뉴 훅이 돌려준 것으로 보고 이어서 돌려준다 — WP-3475).
+// 우클릭(초점을 받는 행이면 행으로 옮기고, 아니면 안 움직임)·Safari(단추 클릭이 초점을 안 줌)에서는 열 때의 activeElement 가 검색 입력 같은 엉뚱한 요소일 수 있어,
 // 메뉴를 연 행·단추(origin) 안의 요소일 때만 그대로 돌려주고 아니면 origin 의 ⋯ 단추(없으면 origin)로 보낸다.
 // 진짜 트리거가 있는 메뉴(보드 컬럼 ⋯ 등)는 이 훅이 필요 없다 — onCloseAutoFocus 를 막지 않으면 Radix 가 트리거로 돌려준다.
 import { useState } from 'react'
@@ -32,7 +33,7 @@ interface OpenedAt {
 }
 
 /**
- * 메뉴가 열릴 때 초점이 있던 요소를 기억했다가, 닫힌 뒤 초점이 비어 있으면 돌려준다(후보 순서는 focusCandidates).
+ * 메뉴가 열릴 때 초점이 있던 요소를 기억했다가, 닫힌 뒤 초점이 비어 있거나 origin 자체에 있으면 돌려준다(후보 순서는 focusCandidates).
  * DropdownMenuContent 의 onCloseAutoFocus 에 반환값을 그대로 넘긴다.
  *
  * @param open 메뉴가 열려 있는지(열린 동안만 그리는 메뉴는 true)
@@ -63,9 +64,12 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
     // 항목이 연 입력기·대화상자는 다음 프레임 안에 초점을 가져가므로 한 프레임 기다린 뒤 본다.
     const attempt = (n: number) => {
       requestAnimationFrame(() => {
-        // 끊긴 요소가 아직 activeElement 로 남는 프레임도 「잃음」으로 본다(WP-2055 와 같은 판정).
-        if (!focusLostOrDetached()) return
         const { remembered, origin, originKey } = openedAt
+        // 끊긴 요소가 아직 activeElement 로 남는 프레임도 「잃음」으로 본다(WP-2055 와 같은 판정).
+        // 초점이 연 요소(origin) 자체에 있어도 「잃음」처럼 다룬다(WP-3475). 우클릭은 행에 초점을 주므로 메뉴 훅은 행으로,
+        // 그 메뉴가 연 창의 훅은 ⋯ 로 돌려준다. 창이 메뉴의 복귀보다 먼저 닫히면 행에 초점이 있는데,
+        // 이는 사용자가 옮긴 것이 아니라 다른 훅이 대신 돌려준 것이라 이어서 ⋯ 로 보낸다.
+        if (!focusLostOrDetached() && document.activeElement !== origin) return
         // 상태 변경으로 카드가 리마운트되면 열 때의 origin 이 끊긴다 — 같은 키의 새 요소를 먼저 찾는다.
         // 먼저 찾는 까닭: 우클릭으로 열었으면 기억한 요소가 카드 밖(검색 칸 등)일 수 있어, 예전 후보 순서대로면 그리로 간다.
         if (originKey !== null && (origin === null || !origin.isConnected)) {
