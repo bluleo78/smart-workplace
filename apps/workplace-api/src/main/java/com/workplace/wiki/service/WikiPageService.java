@@ -34,7 +34,6 @@ import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageEditLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageMovedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageSpaceChangedEvent;
-import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
 import com.workplace.wiki.recording.service.RecordingReclaimer;
 import com.workplace.wiki.repository.WikiBodyHistoryRepository;
 import com.workplace.wiki.repository.WikiEditLockLogRepository;
@@ -606,7 +605,7 @@ public class WikiPageService {
       WikiPageDetail current, SavePageRequest req, long callerId, boolean requireUnlocked) {
     if (req.title() != null) {
       pages.saveTitle(current.id(), req.title(), callerId, requireUnlocked);
-      publishUpdated(current.spaceId(), current.id(), req.title(), callerId);
+      bodyEffects.publishUpdated(current.spaceId(), current.id(), callerId);
     }
   }
 
@@ -624,7 +623,7 @@ public class WikiPageService {
     // WP-3210: 제목과 같게 — 사람 경로(requireUnlocked)는 읽은 뒤 잠겼으면 409.
     pages.saveFullWidth(current.id(), req.fullWidth(), requireUnlocked);
     if (req.title() == null) {
-      publishUpdated(current.spaceId(), current.id(), current.title(), callerId);
+      bodyEffects.publishUpdated(current.spaceId(), current.id(), callerId);
     }
   }
 
@@ -678,7 +677,7 @@ public class WikiPageService {
     }
     // 켬/끔 기록은 버전 기록(wiki_revision, version 키)이 아니라 별도 로그에 남긴다 — 목록 조회가 시각 순으로 섞어 보여 준다.
     lockLog.insert(pageId, callerId, locked, current.version());
-    publishUpdated(current.spaceId(), pageId, current.title(), callerId);
+    bodyEffects.publishUpdated(current.spaceId(), pageId, callerId);
     publisher.publishEvent(new WikiPageEditLockChangedEvent(TenantContext.require(), pageId));
     return withUpdatedByName(loadUnchecked(pageId));
   }
@@ -803,12 +802,6 @@ public class WikiPageService {
     return pages
         .findDetailRecordingBase(pageId)
         .orElseThrow(() -> new WikiPageNotFoundException(pageId));
-  }
-
-  /** #724: 저장 사실을 스페이스 멤버에게 SSE 로 알린다(AFTER_COMMIT) — 다른 탭/AI 편집이 즉시 반영되도록. 트랜잭션 안에서 호출. */
-  private void publishUpdated(long spaceId, long pageId, String title, long callerId) {
-    publisher.publishEvent(
-        new WikiPageUpdatedEvent(spaceId, pageId, title, callerId, Instant.now()));
   }
 
   /**

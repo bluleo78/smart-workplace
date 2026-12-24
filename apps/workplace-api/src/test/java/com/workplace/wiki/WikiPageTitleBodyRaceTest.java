@@ -42,7 +42,7 @@ import org.springframework.test.context.event.RecordApplicationEvents;
  *
  * <p>제목만 바꾸는 저장은 version 을 올리지 않으므로(WP-290) 본문 저장의 version 검사가 이를 알아채지 못한다. 본문 저장이 먼저 읽어 둔 제목을 다시
  * 쓰면 그 사이 커밋된 새 제목이 사라진다. 제목 저장을 트랜잭션을 연 채(커밋 전) 멈춰 두고 본문 저장을 보내 결정적으로 만든다. 동기화 서버가 꺼진 경로(테스트 기본)가
- * 기본이고, 동기화 서버의 파생 저장은 서비스를 직접 불러 본다.
+ * 기본이고, 동기화 서버의 파생 저장은 서비스를 직접 불러 본다. 수정 잠금·전체 폭 토글은 제목을 쓰지 않지만 변경 이벤트에 제목을 싣기에 같은 경합을 본다(WP-3362).
  */
 @RecordApplicationEvents
 class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
@@ -232,6 +232,30 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
     assertThat(result).isEqualTo(seeded.version() + 1);
     assertThat(read().title()).isEqualTo("새 제목");
     assertThat(read().body()).isEqualTo("새 본문");
+    assertThat(updatedEventTitles().stream().skip(before)).containsExactly("새 제목", "새 제목");
+  }
+
+  @Test
+  void 제목_저장과_겹친_수정_잠금의_이벤트는_새_제목을_싣는다() throws Exception {
+    long before = updatedEventTitles().size();
+    Object result =
+        race(this::renameToNewTitle, () -> pageService.setEditLock(owner, pageId, true, null));
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(read().editLocked()).isTrue();
+    assertThat(updatedEventTitles().stream().skip(before)).containsExactly("새 제목", "새 제목");
+  }
+
+  @Test
+  void 제목_저장과_겹친_전체_폭_저장의_이벤트는_새_제목을_싣는다() throws Exception {
+    long before = updatedEventTitles().size();
+    Object result =
+        race(
+            this::renameToNewTitle,
+            () ->
+                pageService.save(
+                    owner, pageId, new SavePageRequest(null, null, null, false, true)));
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(read().fullWidth()).isTrue();
     assertThat(updatedEventTitles().stream().skip(before)).containsExactly("새 제목", "새 제목");
   }
 

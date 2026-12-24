@@ -358,7 +358,7 @@ public class WikiPageRepository {
         .fetchOptional(WIKI_PAGE.UPDATED_AT);
   }
 
-  /** 제목만(없으면 빈 값) — 공유 이동 기록 문구용. */
+  /** 제목만(없으면 빈 값) — 공유 기록 문구·변경 이벤트 제목처럼 제목만 필요한 곳에서 쓴다. */
   public Optional<String> findTitle(long pageId) {
     return dsl.select(WIKI_PAGE.TITLE)
         .from(WIKI_PAGE)

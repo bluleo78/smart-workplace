@@ -31,13 +31,24 @@ public class WikiBodyEffects {
    * <p>강등 = 즉시 삭제가 아니라 만료 재무장이다 — 잘라내기-붙여넣기·undo 중간 상태가 각각 저장되고, 페이지 간 복사도 원본에서 참조가 빠진 것처럼 보인다. 유예
    * 창 안에 참조가 돌아오면 원상 복구되고, 실제 삭제는 FileCleanupService 스윕이 보존 정책을 한 번 더 확인한 뒤 한다.
    *
-   * <p>알림의 제목은 받지 않고 여기서 다시 읽는다(WP-3339) — 호출자가 저장 전에 읽어 둔 제목은 그 사이 커밋된 제목 저장으로 이미 옛 것일 수 있다.
-   *
    * @param actorId SSE 페이로드의 수정자 — null 허용(편집자 없는 파생 저장에서 직전 수정자도 없을 때)
    */
   public void afterBodySaved(long spaceId, long pageId, String body, Long actorId) {
     references.replaceForSource(pageId, refParser.parse(pageId, body));
     attachments.syncReferences(pageId, body);
+    publishUpdated(spaceId, pageId, actorId);
+  }
+
+  /**
+   * 저장 사실을 스페이스 멤버에게 SSE 로 알린다(#724, AFTER_COMMIT) — 다른 탭/AI 편집이 즉시 반영되도록. 본문 저장뿐 아니라 제목·전체 폭·수정
+   * 잠금처럼 본문이 그대로인 변경도 이것으로 알린다.
+   *
+   * <p>제목은 받지 않고 여기서 다시 읽는다(WP-3339·WP-3362) — 호출자가 쓰기 전에 읽은 제목은 행 잠금을 기다리는 사이 커밋된 제목 저장으로 옛 것일 수
+   * 있다. 그래서 호출자는 트랜잭션 안에서 자기 UPDATE 뒤에 부른다.
+   *
+   * @param actorId SSE 페이로드의 수정자 — null 허용({@link #afterBodySaved} 와 같다)
+   */
+  public void publishUpdated(long spaceId, long pageId, Long actorId) {
     String title = pages.findTitle(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     publisher.publishEvent(
         new WikiPageUpdatedEvent(spaceId, pageId, title, actorId, Instant.now()));
