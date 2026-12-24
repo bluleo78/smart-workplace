@@ -1,7 +1,11 @@
 // 앱 하나를 고른 탭의 결과 목록(WP-1353) — 20건씩 무한 스크롤(스크롤이 끝에 닿으면 다음 쪽, ↓ 가 마지막에 닿아도 다음 쪽은 팔레트가 부른다).
 // 지금 앱 탭이면 목록 끝에 「다른 앱에서도 찾기 → 전체」, 0건이면 빈 문구 + 「모든 앱에서 찾기 → 전체」.
-import type { UseInfiniteQueryResult } from '@tanstack/react-query'
+// 연결이 끊겨 다음 쪽 요청이 멈추면 알린다(WP-3401) — 요청·판정은 ↓ 키와 함께 쓰도록 팔레트가 useNextPageRequest 로 만들어 준다.
+import type { FetchNextPageOptions, UseInfiniteQueryResult } from '@tanstack/react-query'
 import { Fragment, type UIEvent, useEffect, useRef } from 'react'
+
+import { LiveStatus } from '@/components/ui/live-status'
+import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 
 import { SEARCH_TABS, type SearchAppId } from './searchApps'
 import type { SearchHit, SearchPage } from './searchProviders'
@@ -20,31 +24,36 @@ interface Props {
   current: SearchAppId | null
   query: UseInfiniteQueryResult<{ pages: SearchPage[] }, Error>
   hits: SearchHit[]
+  /** 다음 쪽 요청이 끊김으로 멈췄는가(WP-3401). */
+  paused: boolean
+  requestNextPage: (options?: FetchNextPageOptions) => unknown
   rowFor: (hit: SearchHit) => React.ReactNode
   onGoAll: () => void
 }
 
-export function SearchKindResults({ listboxId, app, term, current, query, hits, rowFor, onGoAll }: Props) {
+export function SearchKindResults({ listboxId, app, term, current, query, hits, paused, requestNextPage, rowFor, onGoAll }: Props) {
   const label = SEARCH_TABS.find((t) => t.id === app)?.label ?? ''
 
   const sentinelRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage, isFetchNextPageError } = query
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError } = query
   // 목록 끝 sentinel 이 보이면 다음 쪽 — 첫 쪽이 상자를 못 채워 스크롤이 안 생겨도 이어 받는다.
   // 쪽이 늘 때마다 관찰을 새로 시작해(초기 콜백) 새 쪽도 아직 상자를 못 채웠으면 한 번 더 받는다. IntersectionObserver 가 없으면 onScroll 만.
   useEffect(() => {
     const el = sentinelRef.current
     // 다음 쪽 조회가 실패한 상태면 자동으로 다시 부르지 않는다 — 센티널이 계속 보여 무한 재시도하므로 「다시 시도」 버튼이 대신한다.
-    if (!el || !hasNextPage || isFetchingNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return
+    // 재조회 중에는 걸지 않고 끝난 뒤 새로 건다 — cancelRefetch: false 요청이 그 재조회에 합류만 하면 다음 쪽이 빠진다(useLoadMoreSentinel 과 같게).
+    if (!el || !hasNextPage || isFetching || isFetchingNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void fetchNextPage()
+        // 이미 받는 중이거나 멈춘 요청은 취소하지 않고 합류한다(WP-3401).
+        if (entries.some((e) => e.isIntersecting)) void requestNextPage({ cancelRefetch: false })
       },
       { root: scrollRef.current },
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, hits.length])
+  }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, requestNextPage, hits.length])
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget
@@ -52,9 +61,11 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
       el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX &&
       query.hasNextPage &&
       !query.isFetchingNextPage &&
-      !query.isFetchNextPageError
+      !query.isFetchNextPageError &&
+      // 끊겨 멈춘 요청을 스크롤마다 취소하고 다시 걸지 않는다(WP-3401).
+      !paused
     ) {
-      void query.fetchNextPage()
+      void requestNextPage()
     }
   }
 
@@ -82,6 +93,8 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
   }
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-1" onScroll={onScroll} data-testid="global-search-scroll">
+      {/* 연결 끊김 안내를 읽기 도구에 알린다(WP-3401). */}
+      <LiveStatus>{paused ? NEXT_PAGE_PAUSED_LABEL : ''}</LiveStatus>
       <div id={listboxId} role="listbox" aria-label={`${label} 검색 결과`}>
         {hits.map((h, i) => (
           <Fragment key={h.key}>
@@ -97,10 +110,12 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
       </div>
       <div ref={sentinelRef} aria-hidden className="h-px" />
       {query.isFetchingNextPage && <RowSkeletons count={2} />}
+      {paused && !query.isFetchNextPageError && <p className="px-2 py-2 text-xs text-muted-foreground">{NEXT_PAGE_PAUSED_LABEL}</p>}
       {query.isError && (
         <RetryNotice
           testId="global-search-error"
-          onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+          paused={paused && query.isFetchNextPageError}
+          onRetry={() => void (query.isFetchNextPageError ? requestNextPage() : query.refetch())}
         />
       )}
       {current === app && !query.hasNextPage && (

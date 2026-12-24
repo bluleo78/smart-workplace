@@ -5,9 +5,13 @@
 // 탭 전환·딥링크 배선(@wiring)·인피니트 스크롤·좁은 폭 선택 상자(@layout)는 ai-shared-memory.spec.ts 에 남는다.
 // 탭만 renderScreen 으로 띄운다 — 고른 공간은 주소(?space=)로 준다. jsdom 은 컨테이너 쿼리가 없어 공간 목록·선택 상자가 함께 그려진다.
 import { act, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { controlIntersection } from '@/test/kits/layout'
+import { server } from '@/test/msw/server'
+import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedMemoryOrigin } from '@/types/sharedAiMemory'
 
@@ -416,5 +420,118 @@ describe('공용 메모리 기록', () => {
     expect(api.changeLists().length).toBe(before + 1)
     expect(api.changeLists().at(-1)!.url.searchParams.get('cursor')).toBeNull()
     expect(dialog.queryByTestId('shared-memory-history-error')).not.toBeInTheDocument()
+  })
+})
+
+// WP-3401 연결이 끊긴 채 목록 끝에 닿으면 — 받을 것이 남은 목록이 다 본 목록처럼 보이지 않는다. 끊김은 onlineManager 로 만든다
+// (MSW 는 끊긴 동안에도 답하므로 「요청 수가 그대로」가 곧 TanStack 이 요청을 멈췄다는 확인이다).
+describe('연결이 끊긴 채 목록 끝', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  const memories = () => Array.from({ length: 45 }, (_, i) => sharedItem(45 - i))
+  const changes = () => Array.from({ length: 35 }, (_, i) => sharedChange(35 - i))
+  const opened = () => openShared({ spaces: [sharedSpace({ count: 45 })], items: { 'PROJECT:12': memories() } }, 'PROJECT:12')
+
+  async function openedHistory() {
+    const view = await openShared({ spaces: [WP], changes: { 'PROJECT:12': changes() } }, 'PROJECT:12')
+    await view.user.click(screen.getByTestId('shared-memory-history-open'))
+    const dialog = within(await screen.findByTestId('shared-memory-history-dialog'))
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(30))
+    return { ...view, dialog }
+  }
+
+  test('끊긴 채 공용 메모리 목록 끝에 닿으면 알리고, 다시 연결되면 이어 받는다(WP-3401)', async () => {
+    const io = controlIntersection()
+    const { api } = await opened()
+    await waitFor(() => expect(rows()).toHaveLength(30))
+
+    goOffline()
+    await reachEnd(io, 'shared-memory-sentinel')
+    await waitFor(() => expect(screen.getByTestId('shared-memory-sentinel')).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+    expect(pausedAnnounced()).toBe(true)
+    expect(api.lists()).toHaveLength(1)
+
+    goOnline()
+    await waitFor(() => expect(rows()).toHaveLength(45))
+    expect(api.lists()).toHaveLength(2)
+    expect(screen.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
+  })
+
+  test('기록 보기에서 끊긴 채 끝에 닿으면 알리고, 다시 연결되면 이어 받는다(WP-3401)', async () => {
+    const io = controlIntersection()
+    const { api, dialog } = await openedHistory()
+
+    goOffline()
+    await reachEnd(io, 'shared-memory-history-sentinel')
+    // 보이는 문구와 읽기 도구 안내 — 둘 다.
+    await waitFor(() => expect(dialog.getAllByText(NEXT_PAGE_PAUSED_LABEL)).toHaveLength(2))
+    expect(pausedAnnounced()).toBe(true)
+    expect(api.changeLists()).toHaveLength(1)
+
+    goOnline()
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(35))
+    expect(api.changeLists()).toHaveLength(2)
+    expect(dialog.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
+  })
+
+  test('기록 보기의 다음 묶음 다시 시도를 끊긴 채 누르면 안내가 끊김으로 바뀌고 초점이 남는다(WP-3401)', async () => {
+    const io = controlIntersection()
+    const { user, api, dialog } = await openedHistory()
+    api.failChangeLists(null)
+    await reachEnd(io, 'shared-memory-history-sentinel')
+    const error = await dialog.findByTestId('shared-memory-history-error')
+    expect(error).toHaveTextContent('다음 기록을 불러오지 못했습니다')
+    const retry = within(error).getByRole('button', { name: '다시 시도' })
+    api.failChangeLists('off')
+
+    goOffline()
+    await user.click(retry)
+    await waitFor(() => expect(dialog.getByTestId('shared-memory-history-error')).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+    // 문구는 안내(alert)가 읽는다 — status 영역은 비워 두 번 읽히지 않는다.
+    expect(dialog.getByTestId('shared-memory-history-error')).toHaveAttribute('role', 'alert')
+    expect(pausedAnnounced()).toBe(false)
+    expect(dialog.getByText(NEXT_PAGE_PAUSED_LABEL)).not.toHaveClass('text-destructive')
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    expect(retry).not.toHaveAttribute('aria-busy')
+    await user.click(retry)
+    await user.click(retry)
+    expect(within(dialog.getByTestId('shared-memory-history-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+    expect(document.activeElement).toBe(retry)
+    expect(api.changeLists()).toHaveLength(2)
+
+    goOnline()
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(35))
+    expect(api.changeLists()).toHaveLength(3)
+  })
+
+  test('검색어를 바꾸면 앞 목록에서 다음 묶음을 요청한 기억이 넘어가지 않는다(WP-3401)', async () => {
+    const io = controlIntersection()
+    const { user, queryClient } = await opened()
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    // 검색 결과에도 다음 묶음이 있게 — 기본 목의 검색은 한 묶음뿐이다.
+    server.use(
+      http.get('/api/v1/shared-ai-memories', ({ request }) => {
+        const q = new URL(request.url).searchParams.get('q')
+        return HttpResponse.json({ items: [sharedItem(q ? 901 : 45)], nextCursor: 'next', count: 45, limit: 50 })
+      }),
+    )
+    const search = screen.getByTestId('shared-memory-search')
+    await fill(user, search, '규칙')
+    await screen.findByTestId('shared-memory-matched')
+    await fill(user, search, '')
+    await waitFor(() => expect(screen.queryByTestId('shared-memory-matched')).toBeNull())
+    // 검색 결과를 낡음으로 표시 — 다시 검색하면 다시 받기가 걸리고, 끊겨 있어 멈춘다(다음 묶음 요청은 아니다).
+    await act(() => queryClient.invalidateQueries({ predicate: (query) => query.queryKey.includes('규칙'), refetchType: 'none' }))
+
+    goOffline()
+    await reachEnd(io, 'shared-memory-sentinel')
+    await waitFor(() => expect(pausedAnnounced()).toBe(true))
+
+    await fill(user, search, '규칙')
+    await screen.findByTestId('shared-memory-matched')
+    await waitFor(() =>
+      expect(queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey.includes('규칙') })[0]?.state.fetchStatus).toBe('paused'),
+    )
+    expect(screen.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
   })
 })

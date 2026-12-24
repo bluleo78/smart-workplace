@@ -45,7 +45,7 @@ const ROW_CLASS = 'flex min-h-11 w-full items-stretch gap-2.5 row-divider px-4 p
 export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, holidays = EMPTY_HOLIDAYS }: MobileAgendaViewProps) {
   // 스크롤 컨테이너 — 센티널 rootMargin 이 이 요소 기준으로 동작하도록 state 로 들고 observer 들에 root 로 넘긴다(WP-94).
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
-  const { start, days, isLoading, isLoadingMore, isFetching, isError, hasMore, autoPaused, loadedChunks, loadMore, retry, scrollKey } =
+  const { start, days, isLoading, isLoadingMore, isFetching, isError, isMorePaused, hasMore, autoPaused, loadedChunks, loadMore, retry, scrollKey } =
     agenda
   // 날짜 단위 오늘 — 오늘이 아닌 묶음엔 이것만 넘겨 분 단위 now 가 바뀌어도 다시 그리지 않는다(memo).
   const todayKey = startOfDay(now).getTime()
@@ -65,8 +65,12 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
 
   // 목록 끝 푸터(공용 LoadMoreFooter) 어댑터 — 평소엔 센티널이 loadMore, 실패 중엔 버튼이 retry(실패한 청크만).
   // 상한에 닿았어도 실패한 청크가 있으면 다시 시도 줄은 남긴다. 다시 시도 중(실패 상태는 성공 전까지 남는다)도 "불러오는 중…".
+  // 연결이 끊겨 청크가 멈추면(WP-3401) 마지막 청크여도 줄을 남기고, "불러오는 중…" 대신 끊김을 알린다.
+  const showLoadNext = autoPaused && !isError && !isMorePaused
   const footerQuery = {
-    hasNextPage: hasMore || isError,
+    // 「다음 30일 더 보기」가 보이는 동안은 센티널 없이 빈 status 영역만 남긴다(WP-3401).
+    hasNextPage: !showLoadNext && (hasMore || isError || isMorePaused),
+    isNextPagePaused: isMorePaused,
     isFetching,
     isFetchNextPageError: isError,
     isFetchingNextPage: isLoadingMore || (isError && isFetching),
@@ -172,8 +176,8 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
               onSelectIssue={select.issue}
             />
           ))}
-          {autoPaused && !isError ? (
-            // 빈 청크가 이어져 자동 연쇄를 멈춘 상태 — 누를 때마다 30일씩. 공용 LoadMoreFooter 엔 "수동 버튼" 칸이 없어 따로 그린다.
+          {showLoadNext && (
+            // 빈 청크가 이어져 자동 연쇄를 멈춘 상태 — 누를 때마다 30일씩. 공용 LoadMoreFooter 의 수동 모드와 모양이 달라 따로 그린다.
             <div className="py-1 text-center">
               <button
                 type="button"
@@ -184,17 +188,16 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
                 다음 {AGENDA_CHUNK_DAYS}일 더 보기
               </button>
             </div>
-          ) : (
-            // 센티널 — 높이가 있어야 보임 판정이 안정적이다(min-h-11).
-            <LoadMoreFooter
-              query={footerQuery}
-              root={scrollEl}
-              enabled={!isLoading}
-              errorLabel="일부 일정을 불러오지 못했습니다 — 다시 시도"
-              className="min-h-11"
-              data-testid="calendar-agenda-more"
-            />
           )}
+          {/* 센티널 — 높이가 있어야 보임 판정이 안정적이다(min-h-11). 늘 붙여 둔다 — status 영역이 먼저 있어야 끊김 안내가 읽힌다(WP-3401). */}
+          <LoadMoreFooter
+            query={footerQuery}
+            root={scrollEl}
+            enabled={!isLoading}
+            errorLabel="일부 일정을 불러오지 못했습니다 — 다시 시도"
+            className="min-h-11"
+            data-testid="calendar-agenda-more"
+          />
         </>
       )}
     </div>

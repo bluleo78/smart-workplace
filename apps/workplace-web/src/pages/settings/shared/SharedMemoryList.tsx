@@ -145,7 +145,8 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
         </ul>
       )}
       {/* 터치 기기에서는 푸터의 다시 시도 단추를 44px 이상으로 */}
-      {!unavailable && <SettingsLoadMoreFooter query={list} className="pointer-coarse:[&_button]:min-h-11" data-testid="shared-memory-sentinel" />}
+      {/* 검색어마다 새 푸터 — 앞 목록에서 다음 묶음을 요청한 기억으로 이 목록의 멈춘 재조회를 알리지 않게(WP-3401). 공간은 부모의 key 가 가른다. */}
+      {!unavailable && <SettingsLoadMoreFooter key={q} query={list} className="pointer-coarse:[&_button]:min-h-11" data-testid="shared-memory-sentinel" />}
     </div>
   );
 }

@@ -574,4 +574,22 @@ describe('LoadErrorState', () => {
     expect(screen.queryByTestId('x-actions')).not.toBeInTheDocument()
     expect(screen.getByTestId('x-retry')).toBeInTheDocument()
   })
+
+  // WP-3401 — 다시 부르기가 연결 끊김으로 멈춘 상태. 오류처럼 보이지 않고, 같은 단추가 남되 눌러도 아무 일이 없다.
+  it('inline — paused 면 흐린 제목·aria-disabled 단추이고 누름을 무시하며 스피너가 없다(WP-3401)', () => {
+    const onRetry = vi.fn()
+    const view = render(<LoadErrorState variant="inline" title="끊김" onRetry={onRetry} testId="x" />)
+    const button = screen.getByRole('button', { name: '다시 시도' })
+    expect(screen.getByText('끊김')).toHaveClass('text-destructive')
+
+    view.rerender(<LoadErrorState variant="inline" title="끊김" onRetry={onRetry} testId="x" paused />)
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBe(button)
+    expect(screen.getByText('끊김')).toHaveClass('text-muted-foreground')
+    expect(screen.getByText('끊김')).not.toHaveClass('text-destructive')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toHaveAttribute('aria-busy')
+    expect(button.querySelector('.animate-spin')).toBeNull()
+    fireEvent.click(button)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
 })

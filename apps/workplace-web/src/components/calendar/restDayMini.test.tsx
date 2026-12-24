@@ -157,6 +157,7 @@ describe('MobileAgendaView 날짜 머리', () => {
     isLoadingMore: false,
     isFetching: false,
     isError: false,
+    isMorePaused: false,
     hasMore: false,
     autoPaused: false,
     loadMore: vi.fn(),

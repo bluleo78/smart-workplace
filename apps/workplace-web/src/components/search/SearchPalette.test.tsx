@@ -2,12 +2,16 @@
 // 앱별 API 는 MSW 로 모킹한다(앱을 가리지 않고 같은 기본 핸들러에서 시작해 필요한 것만 덮어쓴다).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import { ChatSessionContext } from '@/hooks/chat-session-context'
+import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { hasLiveStateMark } from '@/lib/historyParam'
 import { settleHistory } from '@/test/history'
+import { controlIntersection } from '@/test/kits/layout'
+import { gate } from '@/test/loadErrorRetry'
 import { settleAbsence } from '@/test/nextFrames'
+import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 
@@ -1068,4 +1072,217 @@ test('전체 탭 — 게시글 4건이면 3건과 「게시판에서 더 보기�
   expect(more).toHaveTextContent('게시판에서 더 보기')
   await user.click(more)
   expect(screen.getByTestId('global-search-tab-board')).toHaveAttribute('aria-selected', 'true')
+})
+
+// ── 연결이 끊긴 채 종류 탭의 목록 끝(WP-3401) ──
+// 끊김은 onlineManager 로 만든다 — MSW 는 끊긴 동안에도 답하므로 「요청 수가 그대로」가 곧 요청이 멈췄다는 확인이다.
+const { goOffline, goOnline } = controlOnline()
+
+/** 노트 검색 두 쪽(20건 + 1건). failFirstNext 면 다음 쪽의 첫 요청만 500. next() 는 다음 쪽 요청 수. */
+function pagedWiki({ failFirstNext = false, hold }: { failFirstNext?: boolean; hold?: Promise<void> } = {}) {
+  let next = 0
+  const handler = http.get(`${API}/wiki/search`, async ({ request }) => {
+    if (new URL(request.url).searchParams.get('offset') !== '20') {
+      return HttpResponse.json(Array.from({ length: 20 }, (_, i) => wikiRow(i + 1)))
+    }
+    next += 1
+    if (next === 1) await hold
+    if (failFirstNext && next === 1) return new HttpResponse(null, { status: 500 })
+    return HttpResponse.json([wikiRow(21)])
+  })
+  return { handler, next: () => next }
+}
+
+test('종류 탭에서 끊긴 채 끝에 닿으면 알리고, 다시 연결되면 다음 쪽을 받는다(WP-3401)', async () => {
+  const io = controlIntersection()
+  const wiki = pagedWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+
+  goOffline()
+  await reachEnd(io, 'global-search-scroll')
+  await waitFor(() => expect(screen.getByTestId('global-search-scroll')).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+  expect(pausedAnnounced()).toBe(true)
+  expect(wiki.next()).toBe(0)
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  expect(wiki.next()).toBe(1)
+  expect(screen.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
+})
+
+test('종류 탭의 다음 쪽 다시 시도를 끊긴 채 누르면 같은 버튼이 남고 끊김을 알린다(WP-3401)', async () => {
+  const io = controlIntersection()
+  const wiki = pagedWiki({ failFirstNext: true })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await reachEnd(io, 'global-search-scroll')
+  const notice = await screen.findByTestId('global-search-error')
+  const retry = within(notice).getByRole('button', { name: '다시 시도' })
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+  expect(pausedAnnounced()).toBe(true)
+  await user.click(retry)
+  await user.click(retry)
+  fireEvent.scroll(screen.getByTestId('global-search-scroll'))
+  expect(within(screen.getByTestId('global-search-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(document.activeElement).toBe(retry)
+  expect(wiki.next()).toBe(1)
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  expect(wiki.next()).toBe(2)
+})
+
+test('끊긴 채 끝에 닿은 뒤 다음 쪽이 있는 다른 탭으로 옮기면 그 탭에는 끊김 안내가 없다(WP-3401)', async () => {
+  const io = controlIntersection()
+  const wiki = pagedWiki()
+  const drive = http.get(`${API}/search/drive`, () =>
+    HttpResponse.json({
+      items: [{ kind: 'FILE', id: 7, spaceId: 2, spaceName: '팀', folderId: null, name: '배포.docx', mimeType: null, folderPath: '' }],
+      hasMore: true,
+    }),
+  )
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, drive, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await user.click(screen.getByTestId('global-search-tab-drive'))
+  await screen.findByTestId('global-search-hit-drive:FILE:7')
+  await user.click(screen.getByTestId('global-search-tab-wiki'))
+  await screen.findByTestId('global-search-hit-wiki:20')
+  // 드라이브 결과를 낡음으로 표시 — 돌아가면 다시 받기가 걸리고, 끊겨 있어 멈춘다(다음 쪽 요청은 아니다).
+  await act(() => queryClient.invalidateQueries({ queryKey: ['global-search', 'drive'], refetchType: 'none' }))
+  goOffline()
+  await reachEnd(io, 'global-search-scroll')
+  await waitFor(() => expect(pausedAnnounced()).toBe(true))
+
+  await user.click(screen.getByTestId('global-search-tab-drive'))
+  await screen.findByTestId('global-search-hit-drive:FILE:7')
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  expect(screen.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
+})
+
+test('다음 쪽 실패 뒤 끊긴 채 ↓ 를 누르면 끊김을 알리고, 다시 연결되면 한 번만 받는다(WP-3401)', async () => {
+  const io = controlIntersection()
+  const { promise, release } = gate()
+  const wiki = pagedWiki({ failFirstNext: true, hold: promise })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await reachEnd(io, 'global-search-scroll')
+  // 「받는 중」이 그려진 뒤에 실패한다 — 실제 화면처럼 앞 요청의 기억이 지워진 상태에서 ↓ 를 누른다.
+  await screen.findByTestId('global-search-loading')
+  release()
+  await screen.findByTestId('global-search-error')
+
+  goOffline()
+  // ↑ 로 마지막 줄에 간 뒤 ↓ — 다음 쪽을 부른다.
+  await user.keyboard('{ArrowUp}{ArrowDown}')
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+  expect(pausedAnnounced()).toBe(true)
+  await user.keyboard('{ArrowDown}{ArrowDown}')
+  expect(wiki.next()).toBe(1)
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  expect(wiki.next()).toBe(2)
+})
+
+test('종류 탭 끝 감시가 잇달아 불려도 받는 중인 다음 쪽 요청을 취소하고 다시 보내지 않는다(WP-3401)', async () => {
+  // 관찰을 새로 걸기 전에 같은 콜백이 또 불리는 때 — 콜백을 붙잡아 직접 두 번 부른다(controlIntersection 은 끊긴 관찰을 잊는다).
+  const callbacks: IntersectionObserverCallback[] = []
+  const original = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    constructor(cb: IntersectionObserverCallback) {
+      callbacks.push(cb)
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver
+  onTestFinished(() => {
+    globalThis.IntersectionObserver = original
+  })
+  const { promise, release } = gate()
+  const wiki = pagedWiki({ hold: promise })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+
+  await waitFor(() => expect(callbacks.length).toBeGreaterThan(0))
+  const reach = callbacks.at(-1)!
+  const entry = [{ isIntersecting: true } as IntersectionObserverEntry]
+  act(() => reach(entry, {} as IntersectionObserver))
+  await waitFor(() => expect(wiki.next()).toBe(1))
+  act(() => reach(entry, {} as IntersectionObserver))
+  await settleAbsence()
+  release()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  expect(wiki.next()).toBe(1)
+})
+
+/**
+ * 실제 IntersectionObserver 처럼 — 끝이 보이는 동안에는 관찰을 새로 걸 때마다 알린다. 돌려주는 함수를 부르면 끝이 보이기 시작한다.
+ * (controlIntersection 은 부를 때 지켜보는 것에만 알려, 다시 거는 것에 기대는 동작을 볼 수 없다.)
+ */
+function stickyIntersection() {
+  const live = new Set<() => void>()
+  let visible = false
+  const original = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    private notify: () => void
+    constructor(cb: IntersectionObserverCallback) {
+      this.notify = () => act(() => cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+    }
+    observe() {
+      live.add(this.notify)
+      if (visible) setTimeout(() => live.has(this.notify) && this.notify(), 0)
+    }
+    unobserve() {}
+    disconnect() {
+      live.delete(this.notify)
+    }
+  } as unknown as typeof IntersectionObserver
+  onTestFinished(() => {
+    globalThis.IntersectionObserver = original
+  })
+  return () => {
+    visible = true
+    for (const notify of [...live]) notify()
+  }
+}
+
+test('낡은 탭으로 돌아와 다시 받는 중에 끝에 닿아도, 다시 받기가 끝나면 다음 쪽을 받는다(WP-3401)', async () => {
+  const reachEnd = stickyIntersection()
+  const { promise, release } = gate()
+  let held = false
+  let next = 0
+  const wiki = http.get(`${API}/wiki/search`, async ({ request }) => {
+    if (new URL(request.url).searchParams.get('offset') !== '20') {
+      if (held) await promise
+      return HttpResponse.json(Array.from({ length: 20 }, (_, i) => wikiRow(i + 1)))
+    }
+    next += 1
+    return HttpResponse.json([wikiRow(21)])
+  })
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await user.click(screen.getByTestId('global-search-tab-drive'))
+  await act(() => queryClient.invalidateQueries({ queryKey: ['global-search', 'wiki'], refetchType: 'none' }))
+  held = true
+  await user.click(screen.getByTestId('global-search-tab-wiki'))
+  await screen.findByTestId('global-search-hit-wiki:20')
+  await waitFor(() => expect(queryClient.isFetching()).toBe(1))
+
+  reachEnd()
+  release()
+  expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
+  expect(next).toBe(1)
 })

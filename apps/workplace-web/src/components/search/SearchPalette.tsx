@@ -18,6 +18,7 @@ import { ChatSessionContext } from '@/hooks/chat-session-context'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useNextPageRequest } from '@/hooks/useNextPageRequest'
 import { chatLinkSessionId, withChatParam } from '@/lib/aiChatLink'
 import { hasLiveStateMark } from '@/lib/historyParam'
 import { isImeComposing } from '@/lib/imeKey'
@@ -208,6 +209,8 @@ function PaletteBody({
   // 입력이 디바운스·응답보다 앞서 있으면 보이는 줄은 이전 검색어의 결과다 — 그동안 Enter 로 엉뚱한 곳을 열지 않게 막는다.
   const settled = term === trimmed && !fetching
   const showResults = searchable && trimmed.length > 0
+  // 종류 탭의 다음 쪽 요청·끊김 판정(WP-3401) — ↓ 키와 결과 목록이 함께 쓴다. 탭·검색어가 바뀌면 요청 기억을 지운다.
+  const { paused, requestNextPage } = useNextPageRequest(kind, `${tab}:${term}`)
 
   // 화면 읽기 프로그램용 결과 안내(WP-1753) — 보이는 결과·빈 문구와 같은 말을 sr-only status 로 알린다.
   // 자리 잡기 전(타이핑·디바운스·로딩 중)에는 빈 문구라 이전 검색어의 건수를 읽지 않는다.
@@ -306,7 +309,8 @@ function PaletteBody({
       const down = e.key === 'ArrowDown'
       // 종류 탭에서 ↓ 가 마지막 줄에 닿으면 처음으로 돌지 않고 다음 쪽을 받는다.
       if (down && tab !== 'all' && active === visible.length - 1 && kind.hasNextPage) {
-        if (!kind.isFetchingNextPage) void kind.fetchNextPage()
+        // 끊겨 멈춘 요청은 누를 때마다 취소하고 다시 걸지 않는다(WP-3401).
+        if (!paused && !kind.isFetchingNextPage) void requestNextPage()
         return
       }
       setActive((cur) => moveActive(cur, down ? 1 : -1, visible.length))
@@ -431,11 +435,15 @@ function PaletteBody({
           <SearchAllResults listboxId={listboxId} order={order} groups={groups} term={term} rowFor={rowFor} onOpenTab={changeTab} />
         ) : (
           <SearchKindResults
+            // 탭·검색어가 바뀌면 새 목록 — 스크롤 자리와 live region 을 새로 시작한다.
+            key={`${tab}:${term}`}
             listboxId={listboxId}
             app={tab}
             term={term}
             current={current}
             query={kind}
+            paused={paused}
+            requestNextPage={requestNextPage}
             hits={visible}
             rowFor={rowFor}
             onGoAll={() => changeTab('all')}

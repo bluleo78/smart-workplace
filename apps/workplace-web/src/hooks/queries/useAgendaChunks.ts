@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from 'react'
 
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { agendaChunkRange, type AgendaDay, agendaProgress, duesWithinLoaded, groupAgendaDays } from '@/lib/calendarAgenda'
+import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
 import { calendarEventsQueryOptions } from './useCalendarEvents'
@@ -40,7 +41,7 @@ export interface AgendaChunks {
   loadedRange: { from: string; to: string }
   /** 앞에서부터 연속 성공한 일정 청크 수 — 빈 상태 문구("앞으로 N일간")용. */
   loadedChunks: number
-  /** 첫 청크 데이터가 아직 없음 — 전체 스켈레톤. */
+  /** 첫 청크 데이터가 아직 없음(실패 뒤 다시 부르는 중은 제외) — 전체 스켈레톤. */
   isLoading: boolean
   /** 뒤 청크 첫 조회 중 — 목록 끝 "불러오는 중…". */
   isLoadingMore: boolean
@@ -48,6 +49,8 @@ export interface AgendaChunks {
   isFetching: boolean
   /** 일정 또는 (켜져 있으면) 마감 청크 실패 — 자동 불러오기를 멈추고 다시 시도 줄(받은 행은 그대로). */
   isError: boolean
+  /** 연결이 끊겨 못 받은 청크가 있다(WP-3401) — 데이터가 없거나 실패한 청크의 조회가 멈춤. 받은 청크의 배경 재조회 멈춤은 아니다. */
+  isMorePaused: boolean
   /** 더 불러올 청크가 있는지(최대 청크 수 미만). */
   hasMore: boolean
   /** 끝에서 빈 청크가 이어져 자동 연쇄를 멈춘 상태 — 센티널 대신 "다음 30일 더 보기" 버튼. */
@@ -74,10 +77,13 @@ export interface AgendaChunks {
 function summarizeChunks<T>(rs: UseQueryResult<T[], Error>[]) {
   return {
     data: rs.flatMap((r) => r.data ?? []),
-    firstPending: rs[0]?.isPending ?? false,
+    // 실패한 첫 청크를 다시 부르는 중(pending)은 첫 로딩이 아니다 — 스켈레톤이 받은 목록과 다시 시도 줄을 덮지 않게(WP-3401).
+    firstPending: rs[0] !== undefined && rs[0].isPending && !failedWithoutData(rs[0]),
     anyPending: rs.some((r) => r.isPending),
     busy: rs.some((r) => r.isFetching || r.isPending),
-    error: rs.some((r) => r.isError),
+    // 데이터 없이 실패한 청크는 다시 부르면 pending 으로 돌아간다 — 그동안에도 실패로 봐야 같은 다시 시도 버튼이 남는다(WP-3401).
+    error: rs.some(showsLoadError),
+    paused: rs.some((r) => r.isPaused && (r.isPending || r.isError)),
     success: rs.map((r) => r.isSuccess),
     erroredRefetch: rs.filter((r) => r.isError).map((r) => r.refetch),
   }
@@ -151,6 +157,7 @@ export function useAgendaChunks(start: Date, { enabled, filter, showIssueDues }:
     // 마감 청크 실패도 멈춤·다시 시도 사유 — 숨기면 마감 행이 말없이 빠지고 되살릴 방법이 없다. 받은 일정 행은 막지 않는다.
     // retry 는 실패한 일정·마감 청크를 모두 다시 받는다.
     isError: events.error || (showIssueDues && dues.error),
+    isMorePaused: enabled && (events.paused || (showIssueDues && dues.paused)),
     hasMore,
     autoPaused: hasMore && trailingEmpty >= AGENDA_EMPTY_CHUNKS_TO_PAUSE,
     loadMore,
