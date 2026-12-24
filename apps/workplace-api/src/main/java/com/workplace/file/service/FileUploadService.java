@@ -670,11 +670,13 @@ public class FileUploadService {
 
     // stored_name = 경로의 마지막 세그먼트(uuid.ext).
     String storedName = destRel.substring(destRel.lastIndexOf('/') + 1);
+    // 새 행의 이름은 업로드처럼 정리해 저장한다 — 저장된 옛 이름은 V437 이 정리했지만, 그 배포 중 옛 서버가 남긴 이름까지 복사본으로 옮기지 않게(WP-3465).
+    String originalName = SafeFileNames.sanitize(record.getOriginalName(), "file");
 
     // expires_at 미설정(null = 영구). drive 복사는 단일 트랜잭션이라 임시-expiry→promote 단계가 불필요.
     Long newId =
         dsl.insertInto(FILE)
-            .set(FILE.ORIGINAL_NAME, record.getOriginalName())
+            .set(FILE.ORIGINAL_NAME, originalName)
             .set(FILE.STORED_NAME, storedName)
             .set(FILE.MIME_TYPE, record.getMimeType())
             .set(FILE.SIZE_BYTES, record.getSizeBytes())
@@ -688,7 +690,7 @@ public class FileUploadService {
             .returning(FILE.ID)
             .fetchOne()
             .getId();
-    log.info("File copied: src={}, new={}, name={}", srcFileId, newId, record.getOriginalName());
+    log.info("File copied: src={}, new={}, name={}", srcFileId, newId, originalName);
     return newId;
   }
 

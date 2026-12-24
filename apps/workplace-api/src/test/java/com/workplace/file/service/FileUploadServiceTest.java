@@ -854,6 +854,31 @@ class FileUploadServiceTest extends IntegrationTestBase {
     }
   }
 
+  /** WP-3465: 정리 규칙 전에 저장된 이름(U+202E)은 복사본에 옮기지 않고 원본 행은 그대로 둔다. */
+  @Test
+  void copyFile_정리되지_않은_이름은_정리해_옮긴다() throws IOException {
+    long src =
+        fileUploadService
+            .upload(UploadSource.ofBytes("a.txt", "text/plain", tinyPng()), testUserId)
+            .id();
+    dsl.update(FILE)
+        .set(FILE.ORIGINAL_NAME, "invoice\u202Efdp.exe")
+        .where(FILE.ID.eq(src))
+        .execute();
+
+    long copy = fileUploadService.copyFile(src, testUserId);
+
+    assertThat(originalNameOf(copy)).isEqualTo("invoice_fdp.exe");
+    assertThat(originalNameOf(src)).isEqualTo("invoice\u202Efdp.exe");
+  }
+
+  private String originalNameOf(long fileId) {
+    return dsl.select(FILE.ORIGINAL_NAME)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOne(FILE.ORIGINAL_NAME);
+  }
+
   /** WP-3277: 복사 트랜잭션이 롤백되면 새로 쓴 복사본과 썸네일이 디스크에 남지 않는다. */
   @Test
   void copyFile_rolledBack_deletesCopiedFiles() throws IOException {
