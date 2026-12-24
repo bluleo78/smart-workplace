@@ -46,7 +46,7 @@ export function DriveFolderNameDialog({
   onLateError?: (message: string) => void
 }) {
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
-  // WP-3437: 창에 보일 종류 — 닫을 때 비우지 않는다. 퇴장 애니메이션 동안에도 열었을 때 문구가 남아야 해 nameDialog(닫으면 null)와 따로 든다.
+  // WP-3437: 창에 보일 종류 — 닫을 때 비우지 않는다(이름 칸·오류도 같다). 퇴장 애니메이션 동안에도 열었을 때 문구가 남아야 해 nameDialog(닫으면 null)와 따로 든다.
   const [shownMode, setShownMode] = useState<NameDialogState['mode']>('create')
   const [nameInput, setNameInput] = useState('')
   // 빈값 확인 클릭 시 에러 메시지 — 무음 실패 대신 인라인 안내 (#360).
@@ -78,17 +78,23 @@ export function DriveFolderNameDialog({
   // 폴더 이름 Enter 저장 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 저장으로 보지 않는다(WP-331, WP-335 에서 함께 적용).
   const folderNameEnter = useSingleLineEnter()
 
-  // 대화상자 열기·닫기 — 입력·오류·잠금 표시를 비운다.
-  function resetNameDialog(next: NameDialogState | null, input = '') {
+  // 대화상자 열기 — 앞 창에서 남은 이름·오류·잠금 표시를 새 값으로 바꾼다.
+  function openNameDialog(next: NameDialogState, input: string) {
     setNameSubmitting(false)
     setNameInput(input)
     setNameError('')
+    setShownMode(next.mode)
     setNameDialog(next)
-    if (next) setShownMode(next.mode)
+  }
+
+  // 대화상자 닫기 — 이름과 오류는 비우지 않는다. 비우면 사라지는 동안 이름이 없어지고 창 높이가 줄어든다(WP-3437). 다음에 열 때 바꾼다.
+  function closeNameDialog() {
+    setNameSubmitting(false)
+    setNameDialog(null)
   }
 
   // 핸들은 한 번만 만든다(deps []) — open 은 setState 만 쓰므로 낡을 값이 없다. 매 렌더 다시 만들면 페이지의 콜백 ref(state 세터)가 매번 불려 무한 갱신이 된다.
-  useImperativeHandle(ref, () => ({ open: (next, input = '') => resetNameDialog(next, input) }), [])
+  useImperativeHandle(ref, () => ({ open: (next, input = '') => openNameDialog(next, input) }), [])
 
   // 폴더 이름 다이얼로그 확인 — 생성/이름변경 API 호출 후 목록 갱신.
   // trim 없이 raw 값을 전송 — 공백만 입력 시 서버 @NotBlank 400 사유를 대화상자 인라인 오류로 보인다(#116).
@@ -107,6 +113,8 @@ export function DriveFolderNameDialog({
     const round = nameRoundRef.current
     nameInFlightRef.current = true
     setNameSubmitting(true)
+    // 앞 시도의 오류를 지운다 — 닫을 때는 비우지 않으므로, 그대로 다시 눌러 성공하면 닫히는 창에 옛 오류가 남는다(WP-3437).
+    setNameError('')
     try {
       await submit(dialog, nameInput)
     } catch (e) {
@@ -123,7 +131,7 @@ export function DriveFolderNameDialog({
       return
     }
     // 만들기·이름 변경은 이미 끝났으니 목록은 늘 다시 불러온다. 대화상자는 같은 회차일 때만 닫는다.
-    if (round === nameRoundRef.current) resetNameDialog(null)
+    if (round === nameRoundRef.current) closeNameDialog()
     onDone()
   }
 
@@ -131,7 +139,7 @@ export function DriveFolderNameDialog({
     <Dialog
       open={nameDialog != null}
       onOpenChange={(open) => {
-        if (!open) resetNameDialog(null)
+        if (!open) closeNameDialog()
       }}
     >
       <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
@@ -164,7 +172,7 @@ export function DriveFolderNameDialog({
           {nameError}
         </FormError>
         <DialogFooter>
-          <Button variant="outline" onClick={() => resetNameDialog(null)} data-testid="folder-name-cancel">
+          <Button variant="outline" onClick={closeNameDialog} data-testid="folder-name-cancel">
             취소
           </Button>
           <Button onClick={() => void submitNameDialog()} disabled={nameSubmitting} data-testid="folder-name-confirm">
