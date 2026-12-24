@@ -2,14 +2,17 @@
 // 관계 추가 창(찾기 쿼리·POST payload·말 방향·차단 거름·409 오류·검색 칸 Enter 는 저장하지 않음), 줄 제거 DELETE, 읽기 전용, 외부 링크(키 자동·POST/PUT/DELETE·검증),
 // 반대쪽 이슈 상세의 말(「결과임」 등)은 상태 있는 모킹 서버 응답 → 화면 반영이라 브라우저 없이 판정되므로
 // e2e/pages/projects/issue-relations.spec.ts 에서 옮겼다(그 spec 은 모두 옮겨 지웠다). 저장소는 E2E 와 같은 IssueRelationServer 다.
-// 차단 저장 경로는 dependencies.spec 이 맡는다.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+// 차단 저장 경로는 dependencies.spec 이 맡고, 여기서는 중복 저장 막기만 본다(WP-3414).
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
 import { fireAtTimeStamp, fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { IssueRelationServer, relationHandlers } from '@/test/kits/projects/relations'
+import { server as mswServer } from '@/test/msw/server'
 import { settleAbsence } from '@/test/nextFrames'
 import type { ScreenUser } from '@/test/renderScreen'
 import type { IssueLookupItem } from '@/types/issue'
@@ -431,5 +434,143 @@ describe('관계 추가 창 — 차단·Enter', () => {
     await waitFor(() => expect(screen.getByTestId('issue-relation-group-2-source')).toHaveTextContent('환불 처리'))
     // 새 줄이 그려진 뒤에도 요청은 한 번뿐이다.
     expect(requests.count('POST', REL)).toBe(1)
+  })
+})
+
+// 닫히는 애니메이션 중이거나 다시 그려지기 전의 Enter·클릭이 같은 요청을 한 번 더 보내지 않는다.
+describe('저장은 한 번만 (WP-3414)', () => {
+  const dialog = () => screen.getByTestId('issue-relation-dialog')
+  const submitButton = () => screen.getByTestId('issue-relation-submit')
+  const titleField = () => screen.getByTestId('issue-relation-title')
+  const waitClosing = () => waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'closed'))
+
+  /** 닫히는 창에서 Enter 와 단추를 눌러 본다 — 창이 DOM 에 남아 있는 동안이다. */
+  async function pressWhileClosing() {
+    await waitClosing()
+    pressEnter(titleField())
+    fireEvent.click(submitButton())
+    await settle()
+  }
+
+  test('외부 링크를 추가한 뒤 닫히는 중에 Enter·단추를 눌러도 한 번만 저장한다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    fireEvent.click(submitButton())
+    await pressWhileClosing()
+    expect(requests.count('POST', EXT)).toBe(1)
+  })
+
+  test('외부 링크를 고친 뒤 닫히는 중에 Enter·단추를 눌러도 한 번만 저장한다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    // 서버에 미리 붙어 있는 외부 링크 — 추가 화면을 거치지 않고 시드한다.
+    server.externals.push({
+      owner: { projectKey: KEY, number: 1 }, id: 900, typeId: 2, typeCode: 'RELATES', label: '관련', side: 'source',
+      url: JIRA, key: 'CL-1867', title: '에픽',
+    })
+    const { user } = await openIssue(server)
+    await user.click(await screen.findByTestId('issue-external-link-edit-900'))
+    await screen.findByTestId('issue-relation-title')
+    fireEvent.click(submitButton())
+    await pressWhileClosing()
+    expect(requests.count('PUT', `${EXT}/900`)).toBe(1)
+    expect(requests.count('POST', EXT)).toBe(0)
+  })
+
+  test('Esc 로 닫히는 중에 누른 Enter 는 저장하지 않는다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    const field = titleField()
+    fireEvent.keyDown(field, { key: 'Escape' })
+    await waitClosing()
+    pressEnter(field)
+    await settle()
+    expect(requests.count('POST', EXT)).toBe(0)
+  })
+
+  test('같은 틱에 Enter 를 두 번 눌러도 한 번만 저장한다', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    pressEnterTwiceSameTick(titleField())
+    await settle()
+    expect(requests.count('POST', EXT)).toBe(1)
+  })
+
+  test.each([
+    ['관계', '2:source', REL],
+    ['차단', '1:source', `/api/v1/projects/${KEY}/issues/1/dependencies`],
+  ])('이슈 탭에서 같은 틱에 추가 단추를 두 번 눌러도 한 번만 저장한다 — %s', async (_name, option, path) => {
+    const { server, requests } = setup()
+    server.lookupItems = [lookupItem(KEY, 2, '환불 처리')]
+    const { user } = await openIssue(server)
+    // 차단은 의존성 API 로 간다 — 관계 서버 모킹에는 없어 여기서 받는다.
+    mswServer.use(http.post('/api/v1/projects/:key/issues/:n/dependencies', () => new HttpResponse(null, { status: 204 })))
+    await openDialog(user, option)
+    await search(requests, '2')
+    await user.click(await screen.findByTestId('issue-relation-result-WP-2'))
+    const button = submitButton()
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await settle()
+    expect(requests.count('POST', path)).toBe(1)
+  })
+
+  test('입력 오류를 고치면 저장된다', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '')
+    pressEnter(titleField())
+    expect(await screen.findByText('제목을 입력해 주세요')).toBeInTheDocument()
+    await settle()
+    expect(requests.count('POST', EXT)).toBe(0)
+    fireEvent.change(titleField(), { target: { value: '에픽' } })
+    pressEnter(titleField())
+    await waitFor(() => expect(requests.count('POST', EXT)).toBe(1))
+  })
+
+  test('저장이 실패하면 다시 누를 수 있다', async () => {
+    const { server, requests } = setup()
+    server.lookupItems = [lookupItem(KEY, 2, '환불 처리')]
+    server.failNextRelationPost = { status: 409, code: 'ISSUE_RELATION_EXISTS', message: '이미 같은 관계가 있습니다' }
+    const { user } = await openIssue(server)
+    await openDialog(user, '2:source')
+    await search(requests, '2')
+    await user.click(await screen.findByTestId('issue-relation-result-WP-2'))
+    await user.click(submitButton())
+    expect(await screen.findByText('이미 같은 관계가 있습니다')).toBeInTheDocument()
+    await waitFor(() => expect(submitButton()).toBeEnabled())
+    await user.click(submitButton())
+    await waitFor(() => expect(requests.count('POST', REL)).toBe(2))
+    await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+  })
+
+  test('닫히는 중에 다시 열면 저장할 수 있다', async () => {
+    keepClosingDialogContent()
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    fireEvent.click(submitButton())
+    await waitClosing()
+    fireEvent.click(screen.getByTestId('issue-relation-add'))
+    await waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'open'))
+    // 남은 입력에 기대지 않게 탭·주소·제목을 새로 채운다 — 새로 연 창이 막힌 채 남지 않는지만 본다.
+    fireEvent.mouseDown(await screen.findByTestId('issue-relation-tab-external'))
+    fireEvent.change(await screen.findByTestId('issue-relation-url'), { target: { value: `${JIRA}-2` } })
+    fireEvent.change(titleField(), { target: { value: '다른 링크' } })
+    await waitFor(() => expect(submitButton()).toBeEnabled())
+    fireEvent.click(submitButton())
+    await waitFor(() =>
+      expect(requests.bodies('POST', EXT)).toEqual([
+        expect.objectContaining({ url: JIRA }),
+        expect.objectContaining({ url: `${JIRA}-2`, title: '다른 링크' }),
+      ]),
+    )
   })
 })
