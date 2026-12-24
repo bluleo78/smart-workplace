@@ -2,6 +2,7 @@ package com.workplace.drive.service;
 
 import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FILE_VERSION;
+import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.drive.dto.DriveFileResponse;
@@ -18,7 +19,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * 업로드·새 버전·되돌리기·공간 간 복사가 용량 잠금을 기다리는 사이 편집 권한을 잃으면 아무것도 바꾸지 않는다(WP-3366). 겹침은 테넌트 용량 잠금을 쥔 채 변경하고
- * 요청이 그 잠금을 기다리는 것을 확인해 강제한다.
+ * 요청이 그 잠금을 기다리는 것을 확인해 강제한다. 저장·복제하는 사이에 잃는 경우(WP-3405)는 올린 사람 행을 쥐어 같은 방식으로 강제한다.
  */
 class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
 
@@ -83,6 +84,19 @@ class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
   void rollbackRejectedWhenArchived() throws Exception {
     file(source, null, "a.txt", "v2");
     assertCountsUnchanged(archiveSource(), rollback(), DriveForbiddenException.class);
+  }
+
+  @Test
+  void newVersionRejectedWhenRemovedWhileStoring() throws Exception {
+    assertCountsUnchanged(
+        lockUploader(), removeFrom(source), newVersion(), DriveFileNotFoundException.class);
+  }
+
+  @Test
+  void rollbackRejectedWhenRemovedWhileCopyingBlob() throws Exception {
+    file(source, null, "a.txt", "v2");
+    assertCountsUnchanged(
+        lockUploader(), removeFrom(source), rollback(), DriveFileNotFoundException.class);
   }
 
   @Test
@@ -164,6 +178,14 @@ class DriveQuotaWaitPermissionRaceTest extends DrivePermissionRaceTestSupport {
     assertThat(result).isInstanceOf(expected);
     assertThat(counts(source)).isEqualTo(sourceBefore);
     assertThat(counts(target)).isEqualTo(targetBefore);
+  }
+
+  /**
+   * editor 의 user 행을 쥔다 — 저장·복제가 넣는 file 행의 올린 사람 FK 확인만 기다린다. 요청은 저장 전 재확인을 이미 지났으므로 저장 뒤 재확인만 거절할
+   * 수 있다(WP-3405).
+   */
+  private Runnable lockUploader() {
+    return () -> baseDsl.select(USER.ID).from(USER).where(USER.ID.eq(editor)).forUpdate().fetch();
   }
 
   private Callable<Object> upload(String name) {
