@@ -4,6 +4,7 @@ import com.workplace.global.dto.MentionResponse;
 import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.util.ChatMarkdownText;
 import com.workplace.global.util.MentionParser;
+import com.workplace.global.util.Texts;
 import com.workplace.messaging.dto.DmParticipant;
 import com.workplace.messaging.repository.MessagingSummaryRepository;
 import com.workplace.messaging.service.MessagingSummaryService;
@@ -103,11 +104,6 @@ public class SearchMessageService {
     String s = plain.replaceAll("\\s+", " ").strip();
     String lower = s.toLowerCase(Locale.ROOT);
     int hitChar = terms.stream().mapToInt(lower::indexOf).filter(i -> i >= 0).min().orElse(-1);
-    int hitCp = hitChar < 0 ? 0 : s.codePointCount(0, hitChar);
-    int start = Math.max(0, hitCp - LEAD_CHARS);
-    String rest = s.substring(s.offsetByCodePoints(0, start));
-    String head = start > 0 ? "…" : "";
-    if (rest.codePointCount(0, rest.length()) <= EXCERPT_CHARS) return head + rest;
-    return head + rest.substring(0, rest.offsetByCodePoints(0, EXCERPT_CHARS)) + "…";
+    return Texts.excerptAt(s, Math.max(0, hitChar), LEAD_CHARS, EXCERPT_CHARS, false, false);
   }
 }

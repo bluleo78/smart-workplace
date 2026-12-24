@@ -88,7 +88,7 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
       app: 'board',
       kind: 'read',
       description:
-        'Board posts (게시글): recent ones of all boards, or one board with boardId; q searches that board (needs boardId). ' +
+        'Board posts (게시글), newest first: all readable boards, or boardId (pinned first); q searches title, body, author. ' +
         'page from 0, size default 20. items.id = postId.',
       inputSchema: listBoardPostsInput,
       async handler(args) {
@@ -96,12 +96,12 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
         const boardId = input.boardId ?? undefined;
         // 공백뿐인 검색어를 보내면 전체 목록이 검색 결과로 읽힌다 — 생략한 것으로 본다.
         const q = input.q?.trim() || undefined;
-        if (boardId === undefined) {
-          // 최근 글 API 에는 검색어가 없다 — 버리고 부르면 검색 결과로 읽힌다.
-          if (q !== undefined) throw new Error('검색(q)은 게시판 하나에서만 됩니다. list_boards 로 boardId 를 골라 함께 보내세요.');
-          return JSON.stringify(pageView(await client.listRecentBoardPosts(resolvePaging(input))));
-        }
-        return JSON.stringify(pageView(await client.listBoardPosts(boardId, { ...(q && { q }), ...resolvePaging(input) })));
+        const params = { ...(q && { q }), ...resolvePaging(input) };
+        // 게시판을 고르지 않으면 내가 읽을 수 있는 모든 게시판에서 최근 글을 읽거나 q 로 찾는다.
+        const res = boardId === undefined
+          ? await client.listRecentBoardPosts(params)
+          : await client.listBoardPosts(boardId, params);
+        return JSON.stringify(pageView(res));
       },
     },
     {

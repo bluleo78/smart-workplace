@@ -591,6 +591,28 @@ class BoardPostApiTest extends IntegrationTestBase {
     assertThat(rows.get(1).hasNonNull("coverImageUrl")).isFalse();
   }
 
+  @Test
+  void recent_with_q_searches_readable_boards_and_counts_only_them() throws Exception {
+    long user = human(baseDsl);
+    long writer = human(baseDsl);
+    long open = companyBoard("공지");
+    long closed = board(baseDsl, "비밀", "MEMBERS", null);
+    admin(baseDsl, closed, human(baseDsl));
+    member(baseDsl, closed, writer);
+    long found = write(writer, open, "zqrecent 제목", "본문");
+    write(writer, open, "다른 글", "본문");
+    write(writer, closed, "zqrecent 비밀", "본문");
+
+    JsonNode searched = body(call(user, get(RECENT).param("q", "zqrecent")), 200);
+    JsonNode blank = body(call(user, get(RECENT).param("q", " ")), 200);
+    JsonNode all = body(call(user, get(RECENT)), 200);
+
+    assertThat(ids(searched)).containsExactly(found);
+    assertThat(searched.get("totalElements").asLong()).isEqualTo(1);
+    assertThat(blank.get("totalElements").asLong()).isEqualTo(all.get("totalElements").asLong());
+    assertThat(ids(blank)).isEqualTo(ids(all));
+  }
+
   /* ───────── 심기 ───────── */
 
   /** 활성 관리자가 따로 있는 전사 게시판 — 접근 판정이 관리자 없음 규칙에 가려지지 않게. */
@@ -643,6 +665,8 @@ class BoardPostApiTest extends IntegrationTestBase {
   }
 
   /* ───────── 요청 ───────── */
+
+  private static final String RECENT = "/api/v1/board-posts/recent";
 
   private static String posts(long boardId) {
     return "/api/v1/boards/" + boardId + "/posts";

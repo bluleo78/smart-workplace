@@ -776,7 +776,7 @@ export interface BoardToolClient extends CurrentUserClient, Pick<MemberToolClien
   /** GET /boards — 내가 읽을 수 있는 게시판. */
   listBoards(): Promise<BoardSummaryRow[]>;
   listBoardPosts(boardId: number, p: { q?: string; page: number; size: number }): Promise<BoardPage>;
-  listRecentBoardPosts(p: { page: number; size: number }): Promise<BoardPage>;
+  listRecentBoardPosts(p: { q?: string; page: number; size: number }): Promise<BoardPage>;
   listMustReadPosts(p: { page: number; size: number }): Promise<BoardPage>;
   getBoardPost(postId: number): Promise<BoardPostDetailRow>;
   createBoardPostDraft(boardId: number, body: { title: string; body: string; reviewer?: string }): Promise<BoardDraftRow>;

@@ -9,17 +9,18 @@ import {
   type LucideIcon,
   Mail,
   MessageSquare,
+  Newspaper,
   Search,
   Users,
 } from 'lucide-react'
 
 /** 검색 대상 앱. */
-export type SearchAppId = 'ai' | 'chat' | 'mail' | 'calendar' | 'issues' | 'drive' | 'wiki' | 'contacts'
+export type SearchAppId = 'ai' | 'chat' | 'mail' | 'calendar' | 'issues' | 'drive' | 'wiki' | 'board' | 'contacts'
 
 /** 팔레트 탭 — 전체 또는 앱 하나. */
 export type SearchTabId = 'all' | SearchAppId
 
-/** 탭 순서는 고정(전체·AI 대화·대화·메일·캘린더·작업·드라이브·노트·연락처). 아이콘은 AppRail 과 같게 — 같은 앱을 같은 그림으로 알아보게. */
+/** 탭 순서는 고정(전체·AI 대화·대화·메일·캘린더·작업·드라이브·노트·게시판·연락처). 아이콘은 AppRail 과 같게 — 같은 앱을 같은 그림으로 알아보게. */
 export const SEARCH_TABS: { id: SearchTabId; label: string; icon: LucideIcon }[] = [
   { id: 'all', label: '전체', icon: Search },
   { id: 'ai', label: 'AI 대화', icon: Bot },
@@ -29,6 +30,7 @@ export const SEARCH_TABS: { id: SearchTabId; label: string; icon: LucideIcon }[]
   { id: 'issues', label: '작업', icon: LayoutList },
   { id: 'drive', label: '드라이브', icon: HardDrive },
   { id: 'wiki', label: '노트', icon: BookOpen },
+  { id: 'board', label: '게시판', icon: Newspaper },
   { id: 'contacts', label: '연락처', icon: Users },
 ]
 
@@ -41,6 +43,7 @@ const APP_BY_SEGMENT: Record<string, SearchAppId> = {
   chat: 'chat',
   contacts: 'contacts',
   calendar: 'calendar',
+  board: 'board',
 }
 
 /** 지금 화면이 속한 앱 — 「전체」 탭에서 그 앱 결과를 맨 위에 두려고 쓴다. 앱 밖이면 null. */

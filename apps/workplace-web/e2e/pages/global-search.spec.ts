@@ -27,6 +27,7 @@ async function mockEmptySearch(page: Page) {
     '/search/mail': emptyPage,
     '/search/drive': emptyPage,
     '/search/ai-conversations': emptyPage,
+    '/search/board-posts': emptyPage,
     '/me/issues': emptyPage,
     '/contacts': emptyPage,
     '/calendar/events/search': emptyPage,

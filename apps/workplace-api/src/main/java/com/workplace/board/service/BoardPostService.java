@@ -27,8 +27,10 @@ import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.global.util.MentionParser;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -75,13 +77,59 @@ public class BoardPostService {
         posts.findByBoard(boardId, q, userId, BoardDates.today(), (long) p * s, s), p, s);
   }
 
-  /** 읽을 수 있는 모든 게시판의 최근 글. */
+  /** 읽을 수 있는 모든 게시판의 최근 글. q 가 있으면 제목·본문·작성자 이름으로 거른다. */
   @Transactional(readOnly = true)
-  public PageResponse<PostRow> recent(long userId, int page, int size) {
+  public PageResponse<PostRow> recent(long userId, String q, int page, int size) {
     int p = page(page);
     int s = size(size);
     boolean hasManage = permissions.hasManagePermission(userId);
-    return response(posts.findRecent(userId, hasManage, BoardDates.today(), (long) p * s, s), p, s);
+    return response(
+        posts.findRecent(userId, hasManage, q, BoardDates.today(), (long) p * s, s), p, s);
+  }
+
+  /** 통합 검색 한 건(WP-3444). excerpt 는 본문에만 맞은 글의 맞은 곳 둘레 평문, 그 밖은 null. */
+  public record SearchHit(
+      long id,
+      long boardId,
+      String boardName,
+      String title,
+      String authorName,
+      OffsetDateTime createdAt,
+      String excerpt) {}
+
+  /** 통합 검색 한 쪽. hasMore 는 다음 쪽이 있는가. */
+  public record SearchHits(List<SearchHit> items, boolean hasMore) {}
+
+  /** 읽을 수 있는 모든 게시판에서 검색(최신순, 최대 size 건). beforeAt·beforeId 는 이전 쪽 마지막 글 — 둘 다 있을 때만 쓴다. */
+  @Transactional(readOnly = true)
+  public SearchHits search(long userId, String q, Instant beforeAt, Long beforeId, int size) {
+    List<BoardPostRepository.SearchRow> rows =
+        posts.searchReadable(
+            userId,
+            permissions.hasManagePermission(userId),
+            q,
+            beforeAt == null ? null : beforeAt.atOffset(ZoneOffset.UTC),
+            beforeId,
+            size + 1);
+    // 한 건 더 읽은 것은 hasMore 판정용이다 — 글쓴이와 발췌(본문 처리)를 만들지 않는다.
+    boolean hasMore = rows.size() > size;
+    List<BoardPostRepository.SearchRow> page = hasMore ? rows.subList(0, size) : rows;
+    Map<Long, PersonRef> authors =
+        people.byIds(page.stream().map(BoardPostRepository.SearchRow::authorId).toList());
+    List<SearchHit> items =
+        page.stream()
+            .map(
+                r ->
+                    new SearchHit(
+                        r.id(),
+                        r.boardId(),
+                        r.boardName(),
+                        r.title(),
+                        PersonRefs.of(authors, r.authorId()).name(),
+                        r.createdAt(),
+                        BoardPostExcerpt.around(r.matchedBody(), q)))
+            .toList();
+    return new SearchHits(items, hasMore);
   }
 
   /** 내가 담은 글. */

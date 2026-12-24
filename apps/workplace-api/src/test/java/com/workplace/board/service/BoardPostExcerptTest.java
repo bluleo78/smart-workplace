@@ -1,7 +1,9 @@
 package com.workplace.board.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -157,6 +159,130 @@ class BoardPostExcerptTest {
       onSmallStack(body, false);
       onSmallStack(body, true);
     }
+  }
+
+  /* ───────── 검색 발췌(WP-3444) ───────── */
+
+  @Test
+  void around_shows_the_line_inside_a_code_block() {
+    assertThat(BoardPostExcerpt.around("설명\n```\nint **needle** = 1;\n```\n끝", "needle"))
+        .isEqualTo("int **needle** = 1;");
+    assertThat(BoardPostExcerpt.around("> ```\n> <@5> needle\n> ```", "needle"))
+        .isEqualTo("needle");
+  }
+
+  /** 할 일 상자는 요약({@code of})처럼 발췌에도 남지 않는다. 목록이 아닌 줄과 코드 안의 {@code [ ]} 는 글자다. */
+  @Test
+  void around_drops_the_task_box_of_a_list_item_only() {
+    for (String head : new String[] {"- [ ] ", "* [x] ", "1. [ ] ", "> - [X] ", "  - [ ] "}) {
+      assertThat(BoardPostExcerpt.around(head + "휴가 신청서 제출", "휴가")).as(head).isEqualTo("휴가 신청서 제출");
+    }
+    assertThat(BoardPostExcerpt.around("[ ] 휴가 신청서", "휴가")).isEqualTo("[ ] 휴가 신청서");
+    assertThat(BoardPostExcerpt.around("> [ ] 휴가 신청서", "휴가")).isEqualTo("[ ] 휴가 신청서");
+    assertThat(BoardPostExcerpt.around("```\n- [ ] 휴가\n```", "휴가")).isEqualTo("- [ ] 휴가");
+    assertThat(BoardPostExcerpt.around("- ```\n  [ ] 휴가\n  ```", "휴가")).isEqualTo("[ ] 휴가");
+  }
+
+  @Test
+  void around_is_not_shifted_by_characters_that_change_length_when_lowercased() {
+    String excerpt = BoardPostExcerpt.around("İ".repeat(30) + " NeeDle 끝", "needle");
+
+    assertThat(excerpt).isEqualTo("…" + "İ".repeat(11) + " NeeDle 끝");
+  }
+
+  @Test
+  void around_cuts_a_long_line_on_both_sides_by_code_points() {
+    String excerpt =
+        BoardPostExcerpt.around("😀".repeat(100) + "needle" + "가".repeat(200), "NEEDLE");
+
+    assertThat(excerpt)
+        .isEqualTo("…" + "😀".repeat(12) + "needle" + "가".repeat(120 - 12 - 6) + "…");
+  }
+
+  @Test
+  void around_marks_cuts_of_a_very_long_line() {
+    String excerpt =
+        BoardPostExcerpt.around("가 ".repeat(5_000) + "needle " + "나 ".repeat(5_000), "needle");
+
+    assertThat(excerpt).startsWith("…").endsWith("…").contains("가 needle 나");
+    assertThat(excerpt.codePointCount(0, excerpt.length())).isEqualTo(122);
+  }
+
+  @Test
+  void around_is_null_when_only_hidden_parts_match() {
+    assertThat(BoardPostExcerpt.around("[자료](https://x.com/needle)", "needle")).isNull();
+    assertThat(BoardPostExcerpt.around("```needle\ncode\n```", "needle")).isNull();
+    assertThat(BoardPostExcerpt.around("본문", "needle")).isNull();
+    // 앞 줄이 주소에만 맞아도 뒤에 보이는 줄이 있으면 그 줄을 낸다.
+    assertThat(BoardPostExcerpt.around("[자료](https://x.com/needle)\n여기 needle", "needle"))
+        .isEqualTo("여기 needle");
+  }
+
+  @Test
+  void around_handles_a_megabyte_body_within_a_second() {
+    for (String body :
+        new String[] {
+          "[a](https://x.com/needle) ".repeat(40_000),
+          "__a ".repeat(250_000) + "needle",
+          "`".repeat(1_000_000) + " needle",
+          "[a](https://x.com/needle)\n".repeat(40_000),
+          "가나다\n".repeat(250_000) + "needle"
+        }) {
+      assertTimeout(Duration.ofSeconds(1), () -> BoardPostExcerpt.around(body, "needle"));
+    }
+  }
+
+  /** 줄 길이 상한 바로 아래의 줄이 모두 원문에만 맞는 1MB 본문 — 줄마다 평문으로 바꾸는 시간이 쌓이지 않아야 한다. */
+  @Test
+  void around_bounds_the_total_work_over_many_lines_with_hidden_matches() {
+    for (String head :
+        new String[] {
+          "`a " + "[".repeat(3_900), "_a ".repeat(1_300), "__a ".repeat(990), "![".repeat(1_900)
+        }) {
+      // 4,000자 바로 아래 줄과, 통째로 평문 변환하는 가장 긴 줄(1,000자 바로 아래).
+      for (String line : new String[] {head, head.substring(0, 960)}) {
+        String link = "[x](https://x.com/needle)\n";
+        String body = (line + link).repeat(1_000_000 / (line.length() + link.length()));
+        assertTimeout(
+            Duration.ofSeconds(1),
+            () -> assertThat(BoardPostExcerpt.around(body, "needle")).isNull(),
+            line.length() + " " + head.substring(0, 6));
+      }
+    }
+  }
+
+  @Test
+  void around_is_null_for_a_long_link_address_in_a_long_line() {
+    String line =
+        "가 ".repeat(600)
+            + "[자료](https://x.com/"
+            + "a".repeat(450)
+            + "needle"
+            + "b".repeat(450)
+            + ") "
+            + "나 ".repeat(600);
+
+    assertThat(BoardPostExcerpt.around(line, "needle")).isNull();
+  }
+
+  /** 긴 줄의 첫 일치가 링크 주소여도 같은 줄 뒤쪽의 보이는 일치를 낸다. */
+  @Test
+  void around_reaches_a_visible_match_later_in_the_same_long_line() {
+    String line =
+        "[자료](https://x.com/needle) " + "가 ".repeat(450) + "needle 일정 " + "나 ".repeat(300);
+
+    assertThat(BoardPostExcerpt.around(line, "needle")).startsWith("…").contains("가 needle 일정 나");
+    // 코드 블록 안에서는 멘션 토큰만 보이지 않는다.
+    assertThat(BoardPostExcerpt.around("```\n<@12> " + "가 ".repeat(600) + "@12 끝\n```", "@12"))
+        .contains("가 @12 끝");
+  }
+
+  @Test
+  void around_reaches_a_visible_match_after_many_link_lines() {
+    String body =
+        "- [자료](https://x.com/needle/guide) 를 먼저 읽어 주세요\n".repeat(100) + "여기 needle 이 보입니다";
+
+    assertThat(BoardPostExcerpt.around(body, "needle")).isEqualTo("여기 needle 이 보입니다");
   }
 
   private static BoardPostExcerpt.Excerpt of(String body) {

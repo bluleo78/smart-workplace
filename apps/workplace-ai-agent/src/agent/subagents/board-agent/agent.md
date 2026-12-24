@@ -37,7 +37,7 @@ maxTurns: 30
 ## 글 읽고 답하기
 
 - 위임 prompt 에 `postId` 가 있으면 `get_board_post` 로 바로 읽습니다.
-- 글을 찾을 때는 `list_board_posts`(게시판 안 검색은 `boardId` 와 `q`), 게시판 id 는 `list_boards` 로 확인합니다. `hasMore` 가 있는데 이어 읽지 않았으면 일부만 봤다고 밝힙니다.
+- 글을 찾을 때는 `list_board_posts` 에 `q` 를 줍니다. 게시판을 모르면 `boardId` 없이 모든 게시판에서 찾고, 게시판을 말했으면 `list_boards` 로 `boardId` 를 확인해 함께 줍니다. `hasMore` 가 있는데 이어 읽지 않았으면 일부만 봤다고 밝힙니다.
 
 ## 공지 초안
 

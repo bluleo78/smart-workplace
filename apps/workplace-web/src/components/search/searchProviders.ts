@@ -9,6 +9,7 @@ import { contactsApi } from '@/api/contacts'
 import { fetchMeIssues } from '@/api/meIssues'
 import { messagingApi } from '@/api/messaging'
 import { searchAiConversations } from '@/api/searchAiConversations'
+import { type BoardPostSearchCursor, searchBoardPosts } from '@/api/searchBoardPosts'
 import { searchDriveByName } from '@/api/searchDrive'
 import { type MailSearchCursor, type MailSearchItem, searchMail } from '@/api/searchMail'
 import { type MessageSearchCursor, type MessageSearchItem, searchMessages } from '@/api/searchMessages'
@@ -18,6 +19,7 @@ import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { allProjectsQuery } from '@/hooks/queries/useProjects'
 import { CHAT_PARAM, LINKED_SESSION_FALLBACK_TITLE } from '@/lib/aiChatLink'
 import { chatConversationPath, chatMessagePath, driveFolderPath, issuePath, mailMessagePath, projectPath, wikiSpacePagePath } from '@/lib/appUrl'
+import { boardPostPath } from '@/lib/boardPaths'
 import { channelHashName } from '@/lib/channelHashName'
 import { stripChannelNamePrefix } from '@/lib/channelNameInput'
 import { encodeContactParam } from '@/lib/contactParam'
@@ -233,8 +235,8 @@ function mailHref(m: MailSearchItem): string {
   return mailMessagePath(m.accountId, m.id)
 }
 
-/** cursor 가 메일 커서인가(첫 쪽은 null). */
-function isMailCursor(cursor: unknown): cursor is MailSearchCursor {
+/** cursor 가 시각·id 커서인가 — 메일·게시글이 같은 모양이다(첫 쪽은 null). */
+function isBeforeCursor<T extends { beforeId: number }>(cursor: unknown): cursor is T {
   return typeof cursor === 'object' && cursor !== null && 'beforeId' in cursor
 }
 
@@ -245,7 +247,7 @@ function isMailCursor(cursor: unknown): cursor is MailSearchCursor {
 const mailProvider: SearchProvider = {
   isSearchable: defaultSearchable,
   async fetchPage(q, cursor, size, signal) {
-    const res = await searchMail(q, isMailCursor(cursor) ? cursor : null, size, signal)
+    const res = await searchMail(q, isBeforeCursor<MailSearchCursor>(cursor) ? cursor : null, size, signal)
     const hits = res.items.map<SearchHit>((m) => ({
       key: `mail:${m.id}`,
       app: 'mail',
@@ -383,6 +385,32 @@ const wikiProvider: SearchProvider = {
   },
 }
 
+// ── 게시판 ───────────────────────────────────────────────────
+
+/**
+ * 내가 읽을 수 있는 모든 게시판의 글을 한 API 로 최신순으로 찾는다(WP-3444).
+ * 다음 쪽 커서는 이번 쪽 마지막 글의 (createdAt, id) — createdAt 은 서버 문자열 그대로 넘긴다.
+ */
+const boardProvider: SearchProvider = {
+  isSearchable: defaultSearchable,
+  async fetchPage(q, cursor, size, signal) {
+    const res = await searchBoardPosts(q, isBeforeCursor<BoardPostSearchCursor>(cursor) ? cursor : null, size, signal)
+    const hits = res.items.map<SearchHit>((p) => ({
+      key: `board:${p.id}`,
+      app: 'board',
+      title: p.title,
+      href: boardPostPath(p.id),
+      meta: `${p.boardName} · ${p.authorName}`,
+      time: formatListTime(p.createdAt),
+      // 본문에서 맞은 곳이 있을 때만 둘째 줄을 「본문: …」로 보인다.
+      ...(p.excerpt ? { snippet: p.excerpt, snippetLabel: '본문' } : {}),
+    }))
+    const last = res.items[res.items.length - 1]
+    const next: BoardPostSearchCursor | null = res.hasMore && last ? { beforeAt: last.createdAt, beforeId: last.id } : null
+    return { hits, next }
+  },
+}
+
 // ── 연락처 ───────────────────────────────────────────────────
 
 const contactsProvider: SearchProvider = {
@@ -430,6 +458,7 @@ export function createSearchProviders(deps: SearchProviderDeps): Record<SearchAp
     issues: createIssuesProvider(deps),
     drive: driveProvider,
     wiki: wikiProvider,
+    board: boardProvider,
     contacts: contactsProvider,
   }
 }

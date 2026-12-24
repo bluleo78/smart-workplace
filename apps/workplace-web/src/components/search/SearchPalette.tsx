@@ -83,7 +83,7 @@ export function SearchPalette({ open, onOpenChange, session, afterClose }: Props
   const body = (
     <>
       <DialogTitle className="sr-only">통합 검색</DialogTitle>
-      <DialogDescription className="sr-only">대화·메일·작업·드라이브·노트·연락처를 앱 종류별로 찾습니다.</DialogDescription>
+      <DialogDescription className="sr-only">대화·메일·작업·드라이브·노트·게시판·연락처를 앱 종류별로 찾습니다.</DialogDescription>
       <PaletteBody
         key={session?.id}
         initialQ={session?.q ?? ''}

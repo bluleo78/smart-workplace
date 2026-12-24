@@ -10,7 +10,7 @@ export function RecentSearchList({ hasInput, onPick }: { hasInput: boolean; onPi
     return <p className="px-3 py-6 text-center text-xs text-muted-foreground">두 글자 이상 입력하면 찾습니다</p>
   }
   if (recent.length === 0) {
-    return <p className="px-3 py-6 text-center text-xs text-muted-foreground">대화·메일·작업·드라이브·노트·연락처를 한 번에 찾습니다</p>
+    return <p className="px-3 py-6 text-center text-xs text-muted-foreground">대화·메일·작업·드라이브·노트·게시판·연락처를 한 번에 찾습니다</p>
   }
   return (
     <div className="p-2" data-testid="global-search-recent">

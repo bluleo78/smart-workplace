@@ -65,13 +65,14 @@ public class BoardPostController {
     return postService.mentionCandidates(boardId, userId);
   }
 
-  /** 최근 글. */
+  /** 최근 글. q 가 있으면 읽을 수 있는 모든 게시판에서 검색한다. */
   @GetMapping("/board-posts/recent")
   public PageResponse<PostRow> recent(
       @AuthenticationPrincipal Long userId,
+      @RequestParam(required = false) String q,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
-    return postService.recent(userId, page, size);
+    return postService.recent(userId, q, page, size);
   }
 
   /** 내 북마크. */

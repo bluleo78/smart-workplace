@@ -78,11 +78,15 @@ describe('게시판 도구 (WP-3169)', () => {
     expect(client.listBoardPosts).toHaveBeenCalledWith(4, { q: '점검', page: 1, size: 5 });
   });
 
-  it('q 만 있고 boardId 가 없으면 서버를 부르지 않고 고칠 방법을 알린다', async () => {
-    const { client, tool } = setup();
-    await expect(tool('list_board_posts').handler({ q: '점검' })).rejects.toThrow(/list_boards.*boardId/);
-    expect(client.listRecentBoardPosts).not.toHaveBeenCalled();
+  it('q 만 있고 boardId 가 없으면 앞뒤 공백을 뗀 검색어로 모든 게시판에서 찾는다', async () => {
+    const { client, run } = setup();
+    await run('list_board_posts', { q: ' 점검 ' });
+    expect(client.listRecentBoardPosts).toHaveBeenCalledWith({ q: '점검', page: 0, size: 20 });
     expect(client.listBoardPosts).not.toHaveBeenCalled();
+  });
+
+  it('list_board_posts 설명은 검색에 boardId 가 필요하다고 하지 않는다', () => {
+    expect(setup().tool('list_board_posts').description).not.toContain('needs boardId');
   });
 
   it('공백뿐인 q 는 생략한 것으로 보고, 앞뒤 공백은 떼고 보낸다', async () => {

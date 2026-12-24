@@ -15,11 +15,31 @@ import org.springframework.web.util.HtmlUtils;
  * 글 목록(카드)의 요약·표지(WP-3168) — 본문 마크다운의 앞부분에서 평문 요약과 첫 그림 주소를 뽑는다. 목록은 본문 전체를 읽지 않으므로 잘린 입력을 전제로 한다:
  * 코드 블록(펜스) 안의 줄은 요약·표지에서 뺀다. 그림은 앞부분({@link BoardPostRepository#BODY_HEAD_LENGTH}) 안에 온전히 있는 것만
  * 표지가 된다.
+ *
+ * <p>통합 검색의 발췌({@link #around}, WP-3444)도 여기서 만든다 — 줄을 읽으며 코드 블록을 가르는 방식({@link #walk})을 요약과 함께 쓴다.
  */
 final class BoardPostExcerpt {
 
   /** 요약 길이 상한(코드 포인트). */
   private static final int SUMMARY_LIMIT = 120;
+
+  /** 검색 발췌에서 맞은 곳 앞에 남길 글자 수(코드 포인트) — 메시지 검색과 같다. */
+  private static final int LEAD_LIMIT = 12;
+
+  /** 이보다 긴 줄은 맞은 곳 둘레만 잘라 평문으로 바꾼다 — 아래 정규식들은 긴 줄에서 시간이 제곱으로 늘 수 있다. */
+  private static final int LONG_LINE = 1_000;
+
+  /** 긴 줄에서 맞은 곳 앞뒤로 남기는 길이(글자). */
+  private static final int WINDOW = 300;
+
+  /**
+   * 검색 발췌가 본문 하나에서 평문으로 바꾸는 글자 수의 누적 상한(WP-3444). 원문에는 맞고 보이는 곳에는 안 맞는 줄이 이어지면 줄마다 평문 변환을 다시 하므로, 줄
+   * 길이만 막아서는 1MB 본문 하나가 요청 스레드를 수십 초 붙든다. 검색 한 쪽은 이런 본문을 50개까지 처리할 수 있다.
+   */
+  private static final int PLAIN_BUDGET = 8_000;
+
+  /** 잘린 끝이 주소 중간이 되지 않게 공백까지 더 넓히는 상한(글자). */
+  private static final int WINDOW_STRETCH = 500;
 
   /*
    * 자바 정규식은 반복 그룹을 (소유 수량자여도) 한 번마다 재귀한다. 그래서 글자는 문자 클래스 반복으로 한꺼번에 먹고, 그룹 반복에는 모두 상한을 둔다 —
@@ -147,15 +167,130 @@ final class BoardPostExcerpt {
   static Excerpt of(long boardId, String head, boolean truncated) {
     String body = truncated ? CUT_LINK.matcher(head).replaceFirst("$1") : head;
     StringBuilder text = new StringBuilder();
-    String cover = null;
+    String[] cover = {null};
+    walk(
+        body,
+        (line, start, code) -> {
+          // 코드 블록은 요약·표지에 넣지 않는다.
+          if (code) {
+            return true;
+          }
+          if (cover[0] == null) {
+            cover[0] = firstImage(line, boardId);
+          }
+          // 요약이 찼으면 표지만 더 찾는다.
+          if (!exceedsLimit(text)) {
+            String plain = plain(line).strip();
+            if (!plain.isEmpty()) {
+              text.append(plain).append(' ');
+            }
+          }
+          // 표지를 찾았고 요약이 상한을 넘었으면 뒤는 결과를 바꾸지 않는다. 공백을 접으면 줄어들 수 있어 접은 길이로 확정한다.
+          return !(cover[0] != null && exceedsLimit(text) && exceedsLimit(collapse(text)));
+        });
+    return new Excerpt(limit(collapse(text)), cover[0]);
+  }
+
+  /**
+   * 검색 발췌 — 검색어가 글자로 보이는 첫 줄을 평문으로 바꿔, 맞은 곳 앞 {@value #LEAD_LIMIT}자부터 {@value #SUMMARY_LIMIT}자(코드
+   * 포인트)를 돌려준다. 앞뒤를 자르면 「…」. 코드 블록 안의 줄은 글자 그대로 낸다. 링크 주소처럼 화면에 보이지 않는 곳에만 맞았으면 null. 평문으로 바꾼 글자가
+   * {@value #PLAIN_BUDGET}자를 넘도록 보이는 일치를 못 찾아도 null 이다 — 뒤에 보이는 일치가 있어도 시간을 지키려고 발췌를 포기한다(글은 검색 결과에
+   * 그대로 나온다).
+   *
+   * <p>대소문자는 원문 위에서 정규식으로 무시한다 — 소문자로 바꾼 문자열의 위치를 원문에 쓰면 길이가 바뀌는 글자('İ') 뒤에서 밀린다.
+   */
+  static String around(String body, String q) {
+    if (body == null || q == null || q.isBlank()) {
+      return null;
+    }
+    Pattern raw = literal(q.strip());
+    Pattern shown = literal(collapse(q));
+    String[] excerpt = {null};
+    int[] spent = {0};
+    walk(
+        body,
+        (line, start, code) -> {
+          // 원문에 검색어가 없는 줄은 평문으로 바꿔 보지 않는다 — 1MB 본문도 빠르게 지나간다.
+          Matcher hit = raw.matcher(line);
+          // 긴 줄은 맞은 곳 둘레씩 본다 — 그 둘레에 보이는 일치가 없으면(링크 주소 등) 같은 줄의 다음 일치로 넘어간다.
+          int next = start;
+          while (hit.find(next)) {
+            int from = start;
+            int to = line.length();
+            if (to - from > LONG_LINE) {
+              from = windowStart(line, from, hit.start() - WINDOW);
+              to = windowEnd(line, hit.end() + WINDOW);
+            }
+            // 코드가 아닌 줄은 요약(of)처럼 목록·인용 표시까지 넘긴다 — plain 이 표시를 보고 할 일 상자를 지운다.
+            String part = line.substring(!code && from == start ? 0 : from, to);
+            // 코드 줄은 평문 변환(정규식)을 거치지 않아 시간이 길이에 비례하므로 예산에서 뺀다. 예산을 넘기면 그만 읽고 발췌 없이(null) 둔다.
+            if (!code) {
+              spent[0] += part.length();
+              if (spent[0] > PLAIN_BUDGET) {
+                return false;
+              }
+            }
+            String text = collapse(code ? MentionParser.replace(part, id -> " ") : plain(part));
+            Matcher seen = shown.matcher(text);
+            if (seen.find()) {
+              excerpt[0] =
+                  Texts.excerptAt(
+                      text,
+                      seen.start(),
+                      LEAD_LIMIT,
+                      SUMMARY_LIMIT,
+                      from > start,
+                      to < line.length());
+              return false;
+            }
+            if (to == line.length()) {
+              return true;
+            }
+            // 이미 본 둘레의 끝에 걸친 일치도 놓치지 않게 검색어 길이만큼 겹친다.
+            next = Math.max(hit.end(), to - (hit.end() - hit.start()));
+          }
+          return true;
+        });
+    return excerpt[0];
+  }
+
+  /** 대소문자를 무시하고 글자 그대로 찾는 정규식. */
+  private static Pattern literal(String q) {
+    return Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  }
+
+  /** 긴 줄에서 자를 시작 위치 — 공백까지 당기고, 서로게이트 쌍은 가르지 않는다. */
+  private static int windowStart(String line, int min, int at) {
+    int p = Math.max(min, at);
+    int stop = Math.max(min, p - WINDOW_STRETCH);
+    while (p > stop && !Character.isWhitespace(line.charAt(p - 1))) {
+      p--;
+    }
+    return p > min && Character.isLowSurrogate(line.charAt(p)) ? p - 1 : p;
+  }
+
+  /** 긴 줄에서 자를 끝 위치 — {@link #windowStart} 와 같은 규칙. */
+  private static int windowEnd(String line, int at) {
+    int p = Math.min(line.length(), at);
+    int stop = Math.min(line.length(), p + WINDOW_STRETCH);
+    while (p < stop && !Character.isWhitespace(line.charAt(p))) {
+      p++;
+    }
+    return p < line.length() && Character.isLowSurrogate(line.charAt(p)) ? p + 1 : p;
+  }
+
+  /** 펜스 줄을 뺀 본문 한 줄. start 는 인용·목록 표시를 지난 위치, code 는 코드 블록 안인가. false 를 돌려주면 그만 읽는다. */
+  @FunctionalInterface
+  private interface LineVisitor {
+    boolean visit(String line, int start, boolean code);
+  }
+
+  /** 본문을 줄로 읽으며 코드 블록(펜스)을 가른다 — 요약과 검색 발췌가 함께 쓴다. */
+  private static void walk(String body, LineVisitor visitor) {
     String fence = null;
     int fenceDepth = 0;
     List<Integer> containers = new ArrayList<>();
     for (String line : body.split("\\R")) {
-      // 표지를 찾았고 요약이 상한을 넘었으면 뒤는 결과를 바꾸지 않는다. 공백을 접으면 줄어들 수 있어 접은 길이로 확정한다.
-      if (cover != null && exceedsLimit(text) && exceedsLimit(collapse(text))) {
-        break;
-      }
       int p = matchContainers(line, containers);
       // 펜스를 담은 인용·목록이 끝나면 펜스도 끝난다 — 이 줄은 보통 줄로 본다.
       if (fence != null && containers.size() < fenceDepth) {
@@ -168,10 +303,12 @@ final class BoardPostExcerpt {
       // 컨테이너 안에서 4칸 이상 들여 쓴 ``` 는 펜스가 아니다.
       boolean mayFence = width(line, p, q) <= 3;
       if (fence != null) {
-        // 코드 블록은 요약에 넣지 않는다. 여는 펜스와 같은 글자로 그 길이 이상이어야 닫히고, 닫히지 않으면 끝까지 코드다.
+        // 여는 펜스와 같은 글자로 그 길이 이상이어야 닫히고, 닫히지 않으면 끝까지 코드다.
         Matcher close = FENCE_CLOSE.matcher(line).region(q, line.length());
         if (mayFence && close.matches() && close.group(1).startsWith(fence)) {
           fence = null;
+        } else if (!visitor.visit(line, p, true)) {
+          return;
         }
         continue;
       }
@@ -183,18 +320,10 @@ final class BoardPostExcerpt {
         fenceDepth = containers.size();
         continue;
       }
-      if (cover == null) {
-        cover = firstImage(line, boardId);
-      }
-      // 요약이 찼으면 표지만 더 찾는다.
-      if (!exceedsLimit(text)) {
-        String plain = plain(line).strip();
-        if (!plain.isEmpty()) {
-          text.append(plain).append(' ');
-        }
+      if (!visitor.visit(line, p, false)) {
+        return;
       }
     }
-    return new Excerpt(limit(collapse(text)), cover);
   }
 
   /** 이 줄에서도 이어지는 컨테이너만 남기고, 그 표시·들여쓰기를 지난 위치를 돌려준다. */
