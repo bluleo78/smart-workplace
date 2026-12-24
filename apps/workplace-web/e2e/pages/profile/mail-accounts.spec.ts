@@ -7,8 +7,9 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mailAccount } from '../../factories/mail.factory';
 import { mockApi } from '../../fixtures/api-mock';
+import { expectFullRing } from '../../fixtures/focus-ring';
 import { trackRequests } from '../../fixtures/requests';
-import { expectStays, gate, resizeAndSettle } from '../../fixtures/wait';
+import { gate, resizeAndSettle } from '../../fixtures/wait';
 
 /** 단추의 겉모양(shadow 는 초점 링 포함) — 진행 중 전환(transition-all)이 끝난 뒤에 읽는다. 도중 값을 읽으면 「안 바뀐다」가 거짓 통과한다. */
 const look = (button: Locator) =>
@@ -238,8 +239,8 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
     }
   });
 
-  // 추가 창은 연결 칸을 고치면 저장 조건이 풀린다 — 그때 disabled 가 되면 실제 브라우저만 초점을 body 로 떨군다.
-  test('추가 창에서 저장 중 연결 칸을 고친 뒤 저장이 실패해도 「저장」이 초점을 지킨다 (WP-3304)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  // WP-3386 — 저장 중에는 연결 칸이 잠겨 저장 조건이 풀리지 않는다. 저장 중 「저장」이 쥔 초점은 실패 뒤에도 남아야 한다(실제 브라우저).
+  test('추가 창에서 저장 중에는 연결 칸이 고쳐지지 않고, 저장이 실패하면 「저장」이 초점을 지킨 채 다시 켜진다 (WP-3386)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
     await mockApi(page, 'GET', '/api/v1/mail/oauth/m365/status', { preferred: false });
     await mockApi(page, 'POST', '/api/v1/mail/accounts/test', { imapOk: true, imapError: null, smtpOk: true, smtpError: null });
     const hold = gate();
@@ -260,16 +261,55 @@ test.describe('저장 중·저장 뒤의 초점과 중복 저장 (WP-3270)', () 
     const save = dialog.getByTestId('mail-save-button');
     await save.press('Enter');
     await expect(save).toHaveText('저장 중…');
-    await dialog.locator('#mail-imap-host').fill('imap2.example.test');
+    // 잠긴 칸은 눌러 글자를 쳐도 값이 그대로다
+    const host = dialog.locator('#mail-imap-host');
+    await host.click();
+    await page.keyboard.type('abc');
+    await expect(host).toHaveValue('imap.x.com');
     await save.focus();
     hold.release();
     await expect(save).toHaveText('저장');
-    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).not.toHaveAttribute('aria-disabled');
     await expect(save).toBeFocused();
-    // 저장 조건이 풀렸으니 다시 눌러도 요청은 나가지 않는다
+    expect(posts.count()).toBe(1);
+  });
+
+  // WP-3386 — readOnly·aria-disabled 칸이 초점을 지키는지, 친 글자가 막히는지는 실제 브라우저 입력으로만 판정한다.
+  test('칸에서 Enter 로 저장하면 저장하는 동안 초점은 그 칸에 남고 친 글자는 들어가지 않는다 (WP-3386)', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    const hold = gate();
+    await page.route(`**/api/v1/mail/accounts/${account.id}`, async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await hold.p;
+      await route.fulfill({ status: 500, json: { message: 'server error' } });
+    });
+
+    const dialog = await openEdit(page);
+    const name = dialog.getByLabel('표시 이름(선택)');
+    await name.fill('새 이름');
+    await name.press('Enter');
+    await expect(name).toHaveAttribute('readonly', '');
+    await page.keyboard.type('abc');
+    await expect(name).toHaveValue('새 이름');
+    await expect(name).toBeFocused();
+    // 잠긴 칸의 초점 링은 흐려지지 않는다(WP-3227)
+    await expectFullRing(name, '3px');
+
+    // 잠긴 선택 칸도 초점을 받고, 키보드로 열리지 않는다
+    const security = dialog.locator('#mail-imap-sec');
+    await security.focus();
     await page.keyboard.press('Enter');
-    await expectStays(page, posts.count, 1);
-    await expect(save).toBeFocused();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await expect(security).toBeFocused();
+    await expectFullRing(security, '3px');
+
+    hold.release();
+    await expect(name).not.toHaveAttribute('readonly');
+    await expect(security).toBeFocused();
+    await name.fill('또 고침');
+    await expect(name).toHaveValue('또 고침');
+    // 잠금이 풀리면 같은 키로 목록이 열린다 — 앞의 「열리지 않는다」가 잠금 때문임을 함께 지킨다
+    await security.press('Enter');
+    await expect(page.getByRole('listbox')).toBeVisible();
   });
 });
 

@@ -24,7 +24,7 @@ import {
   useUpdateUserGroup,
 } from '@/hooks/queries/useUserGroupMutations'
 import { extractApiError } from '@/lib/api-error'
-import { BUSY_PRIMARY_CLASS } from '@/lib/busyControl'
+import { BUSY_PRIMARY_CLASS, LOCKED_FIELD_CLASS } from '@/lib/busyControl'
 import { contactRowKey } from '@/lib/contactRows'
 import { flattenUniqueCursorPages } from '@/lib/cursorPaging'
 import { cn } from '@/lib/utils'
@@ -71,13 +71,6 @@ const preventHeldEnter = (e: KeyboardEvent<HTMLButtonElement>): void => {
   if (e.key === 'Enter' && e.repeat) e.preventDefault()
 }
 
-/**
- * 잠겼거나 바쁜 칸·단추의 모양(WP-3291). disabled 로 끄면 쓰던 칸·누른 단추의 초점이 body 로 빠지므로,
- * readOnly·aria-disabled 로 알리고 값 변경·제출은 처리 함수에서 무시하며 직접 흐리게 한다.
- * 요소에 opacity 를 걸면 초점 링까지 흐려져 초점 자리가 보이지 않으므로, 글자·테두리·바탕 색(또는 자식)만 옅게 하고 호버 색도 멈춘다.
- */
-const LOCKED_FIELD_CLASS =
-  'cursor-progress border-input/50 text-foreground/50 placeholder:text-muted-foreground/50 dark:hover:bg-input/30'
 /** 잠긴 검색 결과 줄 — 안의 글자마다 색이 달라 자식을 흐린다. */
 const LOCKED_ROW_CLASS = 'cursor-progress hover:bg-transparent *:opacity-50'
 /** 잠긴 멤버 빼기(×) 단추. */

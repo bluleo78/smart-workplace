@@ -530,8 +530,8 @@ describe('계정 추가', () => {
 })
 
 describe('저장 중 「저장」 단추', () => {
-  // WP-3304 — 추가 모드는 저장 중 연결 칸을 고치면 저장 조건이 풀린다. 그때 disabled 가 겹치면 두 번 흐려지고 초점이 떨어진다.
-  test('저장 중에 연결 칸을 고쳐도 「저장」은 disabled 가 되지 않고, 다시 눌러도 요청은 한 번이다 (WP-3304)', async () => {
+  // WP-3304 — 저장 중 「저장」에 disabled 가 걸리면 초점이 떨어진다. 저장 중 연결 칸은 고칠 수 없다(WP-3386).
+  test('저장 중에는 연결 칸이 고쳐지지 않고 「저장」은 disabled 가 아니며, 다시 눌러도 요청은 한 번이다 (WP-3304)', async () => {
     const hold = gate()
     const { user, calls } = await openMail({ createGates: [hold.promise] })
     const postCalls = () => calls.filter((c) => c.method === 'POST' && c.path === '/api/v1/mail/accounts')
@@ -542,28 +542,33 @@ describe('저장 중 「저장」 단추', () => {
     const save = screen.getByTestId('mail-save-button')
     await user.click(save)
     await waitFor(() => expect(postCalls()).toHaveLength(1))
-    await fill(user, 'mail-imap-host', 'imap.y.com')
+    await user.click(byId('mail-imap-host'))
+    await user.keyboard('.y')
+    expect(byId('mail-imap-host')).toHaveValue('imap.x.com')
     expect(save).toHaveAttribute('aria-disabled', 'true')
     expect(save).not.toBeDisabled()
     await user.click(save)
     // 두 번째 제출이 요청까지 갔다면 기록될 틈을 준 뒤 센다
     await settleAbsence(50)
     expect(postCalls()).toHaveLength(1)
+    expect(save).toHaveFocus()
     await act(async () => {
       hold.release()
     })
     await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
   })
 
-  // 검증이 잠금보다 먼저 돌면 저장 중에 고친 칸의 오류가 뜨고 초점이 그 칸으로 튄다.
-  test('저장 중에 칸을 잘못 고치고 다시 눌러도 검증 오류가 뜨거나 초점이 옮겨 가지 않는다 (WP-3304)', async () => {
+  // 저장 중에는 칸이 잠겨 잘못된 값을 만들 수 없다(WP-3386) — 다시 눌러도 오류가 뜨거나 초점이 튀지 않는다.
+  test('저장 중에 칸을 지우려 해도 값이 남고, 다시 눌러도 검증 오류가 뜨거나 초점이 옮겨 가지 않는다 (WP-3304)', async () => {
     const hold = gate()
     const { user, calls } = await openMail({ accounts: [account()], updateGates: [hold.promise] })
     await openEdit(user)
     const save = screen.getByTestId('mail-save-button')
     await user.click(save)
     await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
-    await fill(user, 'mail-imap-host', '')
+    await user.click(byId('mail-imap-host'))
+    await user.keyboard('{Control>}a{/Control}{Backspace}')
+    expect(byId('mail-imap-host')).toHaveValue('imap.gmail.com')
     await user.click(save)
     // 검증은 비동기라 오류가 그려질 틈을 준 뒤 본다
     await settleAbsence(50)
@@ -589,6 +594,97 @@ describe('저장 중 「저장」 단추', () => {
     await user.click(screen.getByTestId('mail-save-button'))
     await settleAbsence(50)
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('저장 중 입력 잠금 (WP-3386)', () => {
+  const INPUT_IDS = ['mail-email', 'mail-display', 'mail-imap-host', 'mail-imap-port', 'mail-imap-user', 'mail-smtp-host', 'mail-smtp-port', 'mail-smtp-user', 'mail-pw']
+
+  test('수정 창: 저장하는 동안 친 값은 들어가지 않고, 실패하면 풀려 고친 값으로 다시 저장된다', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateStatus: [500], updateGates: [hold.promise] })
+    await openEdit(user)
+    await fill(user, 'mail-display', '새 이름')
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    for (const id of INPUT_IDS) expect(byId(id)).toHaveAttribute('readonly')
+    await user.click(byId('mail-display'))
+    await user.keyboard('더')
+    expect(byId('mail-display')).toHaveValue('새 이름')
+    expect(byId('mail-display')).toHaveFocus()
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(byId('mail-display')).not.toHaveAttribute('readonly'))
+    for (const id of INPUT_IDS) expect(byId(id)).not.toHaveAttribute('readonly')
+    expect(byId('mail-display')).toHaveValue('새 이름')
+    await fill(user, 'mail-display', '또 고침')
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(2))
+    expect(putCalls(calls)[1].body).toMatchObject({ displayName: '또 고침' })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // 선택 칸은 disabled 없이 잠근다 — 닫힌 칸에서 글자를 치면 Radix 가 목록을 열지 않고도 값을 바꾼다.
+  test('추가 창: 저장하는 동안 선택 칸은 열리지도 글자로 바뀌지도 않는다', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ createGates: [hold.promise] })
+    await openAdd(user)
+    await fillImap(user)
+    await user.click(screen.getByTestId('mail-test-button'))
+    await screen.findByTestId('mail-test-imap')
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.path === '/api/v1/mail/accounts')).toHaveLength(1))
+    // [칸 이름, 잠기지 않았다면 값을 바꿀 글자] — Outlook·Gmail·STARTTLS·SSL/TLS 로 바뀌는 글자다
+    const selects = [['공급자', 'O'], ['빠른 설정(provider)', 'G'], ['IMAP 보안', 'S'], ['SMTP 보안', 'S']]
+    for (const [name, key] of selects) {
+      const combobox = screen.getByRole('combobox', { name })
+      expect(combobox).toHaveAttribute('aria-disabled', 'true')
+      expect(combobox).not.toBeDisabled()
+      const before = combobox.textContent
+      await user.click(combobox)
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+      act(() => combobox.focus())
+      await user.keyboard(key)
+      expect(combobox.textContent).toBe(before)
+    }
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+  })
+
+  // 빠른 설정이 고른 이름을 창이 들고 있으면, 돌아왔을 때 이름만 남아 같은 항목을 다시 골라도 채워지지 않는다.
+  test('공급자를 바꿨다 돌아오면 빠른 설정이 비어 같은 항목을 다시 골라 채울 수 있다', async () => {
+    const { user } = await openMail()
+    await openAdd(user)
+    await choose(user, '빠른 설정(provider)', 'Gmail')
+    await fill(user, 'mail-imap-host', 'imap.x.com')
+    await choose(user, '공급자', 'Outlook (Microsoft 365)')
+    await choose(user, '공급자', 'IMAP (앱 비밀번호)')
+    expect(screen.getByRole('combobox', { name: '빠른 설정(provider)' })).toHaveTextContent('직접 입력')
+    expect(byId('mail-imap-host')).toHaveValue('imap.x.com')
+    await choose(user, '빠른 설정(provider)', 'Gmail')
+    expect(byId('mail-imap-host')).toHaveValue('imap.gmail.com')
+  })
+
+  test('저장 중 닫았다 다시 연 창은 고칠 수 있고, 앞 저장이 실패해도 쓰던 값이 남는다', async () => {
+    const hold = gate()
+    const { user, calls } = await openMail({ accounts: [account()], updateStatus: [500], updateGates: [hold.promise] })
+    await openEdit(user)
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    await openEdit(user)
+    expect(byId('mail-display')).not.toHaveAttribute('readonly')
+    await fill(user, 'mail-display', '새 창 값')
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled'))
+    expect(byId('mail-display')).toHaveValue('새 창 값')
+    expect(byId('mail-display')).not.toHaveAttribute('readonly')
   })
 })
 

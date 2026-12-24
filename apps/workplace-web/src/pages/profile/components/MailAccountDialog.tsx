@@ -34,12 +34,14 @@ import {
   useUpdateMailAccount,
 } from '@/hooks/queries/useMailAccounts';
 import { useM365LoginAttempt } from '@/hooks/useM365LoginAttempt';
+import { LOCKED_FIELD_CLASS } from '@/lib/busyControl';
 import {
   MAIL_PROVIDER_OPTIONS,
   MAIL_PROVIDER_PRESETS,
   MAIL_SECURITY_OPTIONS,
 } from '@/lib/constants/mailAccount';
 import { MAIL_CONNECTION_FIELDS, mailConnectionFingerprint } from '@/lib/mailConnectionFingerprint';
+import { cn } from '@/lib/utils';
 import {
   type MailAccountFormData,
   type MailAccountFormInput,
@@ -85,6 +87,56 @@ function TestResultRow({ testId, label, ok, error, stale }: {
   );
 }
 
+/**
+ * 저장 중 잠글 수 있는 선택 칸(WP-3386). disabled 로 끄면 초점이 body 로 빠지므로 aria-disabled 로 알리고,
+ * 목록 열림과 값 변경을 여기서 무시한다 — Radix 는 닫힌 칸에서 글자를 쳐도 값을 바꾼다.
+ */
+function LockableSelect({ id, locked, value, onValueChange, onOpen, placeholder, options }: {
+  id: string;
+  locked: boolean;
+  /** 주지 않으면 고른 값을 스스로 든다 — 폼 값이 아닌 빠른 설정이 쓴다. 칸이 다시 그려지면 빈 값에서 시작한다 */
+  value?: string;
+  onValueChange: (value: string) => void;
+  /** 목록을 열 때 — 공급자 칸이 지금 값을 고정하는 데 쓴다 */
+  onOpen?: () => void;
+  placeholder?: string;
+  options: ReadonlyArray<{ value: string; label: string }>;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [ownValue, setOwnValue] = useState('');
+  return (
+    <Select
+      value={value ?? ownValue}
+      open={isOpen && !locked}
+      onOpenChange={(next) => {
+        const opening = next && !locked;
+        if (opening) onOpen?.();
+        setIsOpen(opening);
+      }}
+      onValueChange={(next) => {
+        if (locked) return;
+        setOwnValue(next);
+        onValueChange(next);
+      }}
+    >
+      <SelectTrigger
+        id={id}
+        aria-disabled={locked || undefined}
+        className={cn('w-full', locked && LOCKED_FIELD_CLASS)}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 /** 빈 폼 초기값 */
 const EMPTY: MailAccountFormData = {
   emailAddress: '',
@@ -123,6 +175,9 @@ export function MailAccountDialog({
   // 저장 진행 잠금(WP-3270) — 저장 중 단추를 disabled 로 두지 않아 누름·칸의 Enter 제출이 그대로 들어온다.
   // testingRef 와 같은 까닭으로 ref 를 쓴다 — 다시 그려지기 전의 두 번째 제출도 막는다.
   const savingRef = useRef(false);
+  // 저장 중 칸 잠금(WP-3386) — 저장 중에 고친 값은 저장되지 않은 채 창이 닫혀 사라지므로 고칠 수 없게 한다.
+  // 이 창의 저장만 본다(닫았다 다시 연 창은 잠기지 않는다). 성공하면 닫히는 동안에도 켜 둔다.
+  const [locked, setLocked] = useState(false);
   // 열림 세션 번호 — 다이얼로그를 닫았다 다시 열면 올린다. 이전 열림에서 시작한 비동기 작업(연결 테스트·저장)이 늦게 끝나
   // 새 열림의 잠금을 풀거나 옛 결과(검사 안 한 입력의 통과)를 쓰거나 새 화면을 닫지 못하게 시작 때의 번호와 비교한다.
   const openSessionRef = useRef(0);
@@ -209,6 +264,7 @@ export function MailAccountDialog({
     testingRef.current = false;
     setTesting(false);
     savingRef.current = false;
+    setLocked(false);
   }, [open]);
 
   // 폼 초기화 + 공급자 초기화 — 창을 열 때나 계정이 바뀔 때만. 연 채로 목록이 재조회돼(다른 탭의 AI 토글 등)
@@ -286,7 +342,10 @@ export function MailAccountDialog({
     }
   };
 
-  const saving = create.isPending || update.isPending;
+  // locked 도 본다 — 성공해 닫히는 동안에도 「저장 중…」을 유지한다. isPending 은 다시 연 창에서 앞 저장을 막는다.
+  const saving = locked || create.isPending || update.isPending;
+  // 잠긴 입력 칸에 펼치는 속성(WP-3386) — disabled 는 초점을 body 로 떨구므로 readOnly 를 쓴다.
+  const lockedInput = { readOnly: locked, className: locked ? LOCKED_FIELD_CLASS : undefined };
 
   /** 저장 제출 — 성공 시 다이얼로그 닫기 */
   const onSubmit: SubmitHandler<MailAccountFormData> = async (data) => {
@@ -294,6 +353,7 @@ export function MailAccountDialog({
     // 폼 onSubmit 도 막지만 검증이 비동기라, 같은 틱에 두 번 누르면 둘 다 여기까지 온다.
     if (savingRef.current) return;
     savingRef.current = true;
+    setLocked(true);
     const session = openSessionRef.current;
     try {
       if (isEdit && account) {
@@ -307,8 +367,12 @@ export function MailAccountDialog({
       // 저장 중 닫았다 다시 연 화면은 앞 저장이 끝나도 닫지 않는다 — 새로 입력하던 값이 사라진다.
       if (session === openSessionRef.current) onOpenChange(false);
     } catch {
-      // 실패하면 잠금을 풀어 다시 저장할 수 있게 한다 — 토스트는 mutation onError 가 처리
-      savingRef.current = false;
+      // 실패하면 잠금을 풀어 고치고 다시 저장할 수 있게 한다 — 토스트는 mutation onError 가 처리.
+      // 닫았다 다시 연 창의 잠금은 건드리지 않는다(그 창의 저장은 앞 요청이 끝나기 전엔 시작되지 않는다).
+      if (session === openSessionRef.current) {
+        savingRef.current = false;
+        setLocked(false);
+      }
     }
   };
 
@@ -346,7 +410,7 @@ export function MailAccountDialog({
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            // 검증보다 먼저 막는다 — handleSubmit 부터 부르면 저장 중 고친 칸의 오류가 뜨고 초점이 그 칸으로 옮겨 간다(WP-3304)
+            // 검증보다 먼저 막는다 — handleSubmit 부터 부르면 저장할 수 없는 때의 제출에도 오류가 뜨고 초점이 그 칸으로 옮겨 간다(WP-3304)
             if (savingRef.current || saveDisabled) return;
             void form.handleSubmit(onSubmit)(e);
           }}
@@ -360,22 +424,14 @@ export function MailAccountDialog({
           {/* 추가 모드에서만 공급자 선택 드롭다운 표시 — 수정 모드는 기존 공급자 고정 */}
           {!isEdit && (
             <FormField label="공급자" htmlFor="mail-provider">
-              <Select
+              <LockableSelect
+                id="mail-provider"
+                locked={locked}
                 value={provider}
-                onOpenChange={(o) => o && pinProvider()}
+                onOpen={pinProvider}
                 onValueChange={(v) => setChosenProvider(v as MailProvider)}
-              >
-                <SelectTrigger id="mail-provider" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MAIL_PROVIDER_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                options={MAIL_PROVIDER_OPTIONS}
+              />
             </FormField>
           )}
 
@@ -456,18 +512,13 @@ export function MailAccountDialog({
               {/* ── IMAP 방식: 추가 모드 프리셋 + 전체 폼 ── */}
               {!isEdit && (
                 <FormField label="빠른 설정(provider)" htmlFor="mail-preset">
-                  <Select onValueChange={applyPreset}>
-                    <SelectTrigger id="mail-preset" className="w-full">
-                      <SelectValue placeholder="직접 입력" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MAIL_PROVIDER_PRESETS.map((p) => (
-                        <SelectItem key={p.name} value={p.name}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <LockableSelect
+                    id="mail-preset"
+                    locked={locked}
+                    onValueChange={applyPreset}
+                    placeholder="직접 입력"
+                    options={MAIL_PROVIDER_PRESETS.map((p) => ({ value: p.name, label: p.name }))}
+                  />
                 </FormField>
               )}
 
@@ -476,7 +527,7 @@ export function MailAccountDialog({
                 htmlFor="mail-email"
                 error={form.formState.errors.emailAddress?.message}
               >
-                <Input id="mail-email" type="email" {...form.register('emailAddress')} />
+                <Input id="mail-email" type="email" {...form.register('emailAddress')} {...lockedInput} />
               </FormField>
 
               {/* 120자 초과 검증 실패를 그리지 않으면 연결 테스트·저장이 아무 반응 없이 멈춘다(WP-929). */}
@@ -485,7 +536,7 @@ export function MailAccountDialog({
                 htmlFor="mail-display"
                 error={form.formState.errors.displayName?.message}
               >
-                <Input id="mail-display" {...form.register('displayName')} />
+                <Input id="mail-display" {...form.register('displayName')} {...lockedInput} />
               </FormField>
 
               {/* ── 받기(IMAP) ── */}
@@ -496,7 +547,7 @@ export function MailAccountDialog({
                   htmlFor="mail-imap-host"
                   error={form.formState.errors.imapHost?.message}
                 >
-                  <Input id="mail-imap-host" {...form.register('imapHost')} />
+                  <Input id="mail-imap-host" {...form.register('imapHost')} {...lockedInput} />
                 </FormField>
                 <FormField
                   label="포트"
@@ -507,38 +558,28 @@ export function MailAccountDialog({
                     id="mail-imap-port"
                     type="number"
                     {...form.register('imapPort', { valueAsNumber: true })}
+                    {...lockedInput}
                   />
                 </FormField>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <FormField label="IMAP 보안" htmlFor="mail-imap-sec">
-                  <Select
+                  <LockableSelect
+                    id="mail-imap-sec"
+                    locked={locked}
                     value={form.watch('imapSecurity')}
                     onValueChange={(v) =>
-                      form.setValue(
-                        'imapSecurity',
-                        v as MailAccountFormData['imapSecurity'],
-                      )
+                      form.setValue('imapSecurity', v as MailAccountFormData['imapSecurity'])
                     }
-                  >
-                    <SelectTrigger id="mail-imap-sec" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MAIL_SECURITY_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    options={MAIL_SECURITY_OPTIONS}
+                  />
                 </FormField>
                 <FormField
                   label="IMAP 사용자명"
                   htmlFor="mail-imap-user"
                   error={form.formState.errors.imapUsername?.message}
                 >
-                  <Input id="mail-imap-user" {...form.register('imapUsername')} />
+                  <Input id="mail-imap-user" {...form.register('imapUsername')} {...lockedInput} />
                 </FormField>
               </div>
 
@@ -550,7 +591,7 @@ export function MailAccountDialog({
                   htmlFor="mail-smtp-host"
                   error={form.formState.errors.smtpHost?.message}
                 >
-                  <Input id="mail-smtp-host" {...form.register('smtpHost')} />
+                  <Input id="mail-smtp-host" {...form.register('smtpHost')} {...lockedInput} />
                 </FormField>
                 <FormField
                   label="포트"
@@ -561,38 +602,28 @@ export function MailAccountDialog({
                     id="mail-smtp-port"
                     type="number"
                     {...form.register('smtpPort', { valueAsNumber: true })}
+                    {...lockedInput}
                   />
                 </FormField>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <FormField label="SMTP 보안" htmlFor="mail-smtp-sec">
-                  <Select
+                  <LockableSelect
+                    id="mail-smtp-sec"
+                    locked={locked}
                     value={form.watch('smtpSecurity')}
                     onValueChange={(v) =>
-                      form.setValue(
-                        'smtpSecurity',
-                        v as MailAccountFormData['smtpSecurity'],
-                      )
+                      form.setValue('smtpSecurity', v as MailAccountFormData['smtpSecurity'])
                     }
-                  >
-                    <SelectTrigger id="mail-smtp-sec" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MAIL_SECURITY_OPTIONS.map((o) => (
-                        <SelectItem key={o.value} value={o.value}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    options={MAIL_SECURITY_OPTIONS}
+                  />
                 </FormField>
                 <FormField
                   label="SMTP 사용자명"
                   htmlFor="mail-smtp-user"
                   error={form.formState.errors.smtpUsername?.message}
                 >
-                  <Input id="mail-smtp-user" {...form.register('smtpUsername')} />
+                  <Input id="mail-smtp-user" {...form.register('smtpUsername')} {...lockedInput} />
                 </FormField>
               </div>
 
@@ -606,6 +637,7 @@ export function MailAccountDialog({
                   type="password"
                   autoComplete="new-password"
                   {...form.register('password')}
+                  {...lockedInput}
                 />
               </FormField>
               <p className="text-xs text-muted-foreground">
@@ -660,7 +692,7 @@ export function MailAccountDialog({
                     취소
                   </Button>
                   {/* 저장 중이거나 저장 조건이 안 됐을 때 disabled 대신 aria-disabled — disabled 는 단추의 초점을 body 로 떨군다(WP-3270).
-                      저장 중 연결 칸을 고친 뒤 저장이 실패하면 초점을 쥔 채 조건이 풀린다(WP-3304). 누름은 폼 onSubmit 이 무시한다.
+                      누름은 폼 onSubmit 이 무시한다.
                       pointer-events 는 막지 않는다 — 막으면 누름이 뒤의 대화상자로 새어 단추가 초점을 잃는다.
                       흐리기는 배경색으로만 — opacity 는 초점 링까지 흐려 대비 3:1(WP-3227·WP-3259)을 깬다(WP-3304). */}
                   <Button
