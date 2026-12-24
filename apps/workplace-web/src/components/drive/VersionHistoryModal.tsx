@@ -36,6 +36,11 @@ interface Props {
   readOnly?: boolean;
 }
 
+/** 버전 행의 「이름 · 날짜 · 크기 · 메모」 글. */
+function versionInfo(v: DriveFileVersion): string {
+  return [v.uploadedByName, formatDateTimeLocale(v.createdAt), formatFileSize(v.sizeBytes), v.comment].filter(Boolean).join(' · ');
+}
+
 /** 파일 버전 이력 모달(#79) — 버전 목록·다운로드·롤백. */
 export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly = false }: Props) {
   const [versions, setVersions] = useState<DriveFileVersion[]>([]);
@@ -85,41 +90,45 @@ export function VersionHistoryModal({ file, open, onClose, onChanged, readOnly =
           </DialogHeader>
           <ul className="divide-y">
             {versions.map((v) => (
+              // 좁은 폭에서는 단추 묶음이 다음 줄 오른쪽으로 내려간다 — 정보 글의 최소 폭(min-w-32)이 있어야 글이 눌리지 않고 줄이 바뀐다(WP-3312).
               <li
                 key={v.versionNo}
-                className="flex items-center gap-2 py-2 text-sm"
+                className="flex flex-wrap items-center gap-2 py-2 text-sm"
                 data-testid={`version-row-${v.versionNo}`}
               >
                 <span className="font-medium">v{v.versionNo}</span>
                 {v.current && (
                   <span className="rounded bg-primary/10 px-1 text-xs text-primary">현재</span>
                 )}
-                <span className="flex-1 truncate text-muted-foreground">
-                  {v.uploadedByName} · {formatDateTimeLocale(v.createdAt)} ·{' '}
-                  {formatFileSize(v.sizeBytes)}
-                  {v.comment ? ` · ${v.comment}` : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => driveApi.downloadVersion(file.id, v.versionNo, file.name)}
-                  className="text-xs text-primary"
-                >
-                  다운로드
-                </button>
-                {!v.current && !readOnly && (
-                  <button
+                {/* 휴대폰에서는 마우스를 올릴 수 없어 잘라내지 않고 줄을 바꿔 다 보인다(WP-3312). */}
+                <span className="min-w-32 flex-1 break-words text-muted-foreground">{versionInfo(v)}</span>
+                <div className="ml-auto flex shrink-0 gap-1">
+                  <Button
                     type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setPendingRollback(v.versionNo);
-                      setShownRollback(v.versionNo);
-                    }}
-                    className="text-xs text-primary disabled:opacity-50"
-                    data-testid={`rollback-${v.versionNo}`}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => driveApi.downloadVersion(file.id, v.versionNo, file.name)}
+                    className="text-primary hover:text-primary"
                   >
-                    이 버전으로 롤백
-                  </button>
-                )}
+                    다운로드
+                  </Button>
+                  {!v.current && !readOnly && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setPendingRollback(v.versionNo);
+                        setShownRollback(v.versionNo);
+                      }}
+                      className="text-primary hover:text-primary"
+                      data-testid={`rollback-${v.versionNo}`}
+                    >
+                      이 버전으로 롤백
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

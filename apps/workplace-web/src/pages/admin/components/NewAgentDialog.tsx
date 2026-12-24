@@ -97,7 +97,7 @@ export function NewAgentDialog({ open, onOpenChange }: NewAgentDialogProps) {
             <Input id="agent-email" type="email" aria-label="이메일" {...register('email')} />
           </FormField>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               취소
             </Button>
             <Button type="submit" disabled={create.isPending}>

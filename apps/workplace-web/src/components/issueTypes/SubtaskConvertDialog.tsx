@@ -127,7 +127,7 @@ export function SubtaskConvertDialog({
           )}
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel variant="ghost" onClick={onCancel}>
+          <AlertDialogCancel onClick={onCancel}>
             취소
           </AlertDialogCancel>
           <AlertDialogAction

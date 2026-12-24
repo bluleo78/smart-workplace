@@ -74,7 +74,7 @@ export function WorklogListDialog({ projectKey, number, open, onOpenChange, work
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         aria-label={`${formatMinutes(w.minutes)} 기록 고치기`}
                         onClick={() => onEdit(w)}
                       >
@@ -85,7 +85,7 @@ export function WorklogListDialog({ projectKey, number, open, onOpenChange, work
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         className="text-destructive"
                         aria-label={`${formatMinutes(w.minutes)} 기록 지우기`}
                         onClick={() => setDeleting(w)}

@@ -178,7 +178,7 @@ export function TokenIssueFormDialog({
           <FormError id={SERVER_ERROR_ID} data-testid="token-issue-error">{serverError}</FormError>
 
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               취소
             </Button>
             <Button type="submit" disabled={isPending} data-testid="token-issue-submit">

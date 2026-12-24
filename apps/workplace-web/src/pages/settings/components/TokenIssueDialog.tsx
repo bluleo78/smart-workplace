@@ -77,7 +77,7 @@ export function TokenIssueDialog({
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
               닫기
             </Button>
           </DialogFooter>

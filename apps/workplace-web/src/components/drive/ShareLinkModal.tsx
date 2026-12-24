@@ -457,7 +457,7 @@ export function ShareLinkModal({ target, archived = false, onClose }: ShareLinkM
             {/* 접을 수 있으면 [취소] + [링크 생성] 을 오른쪽에, 아니면 [링크 생성] 을 꽉 채운다 */}
             <div className="flex justify-end gap-2">
               {canCollapseForm && (
-                <Button variant="ghost" onClick={onCancelForm} data-testid="share-link-form-cancel">
+                <Button variant="outline" onClick={onCancelForm} data-testid="share-link-form-cancel">
                   취소
                 </Button>
               )}

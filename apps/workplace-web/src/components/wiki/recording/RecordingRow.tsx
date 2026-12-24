@@ -186,7 +186,7 @@ function StartedAtDialog({ pageId, recording, onClose }: { pageId: number; recor
         </DialogHeader>
         <Input type="datetime-local" aria-label="녹음 시작 시각" value={value} onChange={(e) => setValue(e.target.value)} />
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={onClose}>
             취소
           </Button>
           <Button

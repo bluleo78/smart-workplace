@@ -126,7 +126,7 @@ export function CalendarEditDialog({
               삭제
             </Button>
           )}
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
             취소
           </Button>
           <Button

@@ -113,7 +113,7 @@ function TagEditForm({
       </form>
 
       <DialogFooter className="gap-2">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="outline" onClick={onCancel}>
           취소
         </Button>
         <Button data-testid="calendar-tag-edit-submit" onClick={submit} disabled={isPending || !trimmed}>
