@@ -677,6 +677,29 @@ describe('개인 작업 삭제 (WP-2036)', () => {
     expect(draft()).toBeNull()
   })
 
+  // WP-3480: 작업을 지우면 답하지 않은 옛 초안까지 지운다 — 「버리고 닫기」와 달리 남길 대상이 없다.
+  test('작업을 삭제하면 답하지 않은 옛 메모 초안까지 지워진다', async () => {
+    const { user, location } = await openDetail()
+    const memo = () => screen.getByTestId('personal-task-memo')
+    const enterMemo = async () => user.click(await within(await screen.findByTestId('personal-task-memo')).findByRole('button', { name: '메모 편집' }))
+    const write = (text: string) => setRichBody(within(memo()).getByTestId('issue-body-textarea'), text, KEY)
+    const draftKey = () => Object.keys(window.localStorage).find((k) => k.endsWith(`:${KEY}:1`))
+    // 초안 키를 알아낸 뒤, 그 자리에 옛 초안을 두고 다시 편집에 들어간다.
+    await enterMemo()
+    write('키 확인')
+    await waitFor(() => expect(draftKey()).toBeDefined(), { timeout: 3000 })
+    const key = draftKey()!
+    await user.click(within(memo()).getByTestId('issue-body-cancel'))
+    window.localStorage.setItem(key, '옛 메모 초안')
+    await enterMemo()
+    expect(within(memo()).getByTestId('issue-body-draft-banner')).toBeInTheDocument()
+    write('서론은 짧게 고침')
+    await user.click(screen.getByTestId('personal-task-delete'))
+    await user.click(await screen.findByTestId('personal-task-delete-confirm'))
+    await waitFor(() => expect(paramsOf(location()).get('task')).toBeNull())
+    expect(window.localStorage.getItem(key)).toBeNull()
+  })
+
   test('하위 작업이 있으면 함께 삭제 안내, 없으면 안내 없음', async () => {
     const { user, unmount } = await openDetail({ childCount: 2 })
     await user.click(await screen.findByTestId('personal-task-delete'))

@@ -189,6 +189,11 @@ describe('useVersionedPatch', () => {
     act(() => hook.result.current.reopenConflict('body', 'B의 글'));
     expect(hook.result.current.conflict('body')?.latest).toBe('B의 글');
     expect(hook.result.current.conflict('title')).toBeNull();
+    // null 이면 도로 닫고 편집 기준은 그대로 둔다(WP-3480).
+    const base = hook.result.current.baseVersion('body');
+    act(() => hook.result.current.reopenConflict('body', null));
+    expect(hook.result.current.conflict('body')).toBeNull();
+    expect(hook.result.current.baseVersion('body')).toBe(base);
   });
 
   it('endEdit 은 기준·충돌을 비운다', async () => {

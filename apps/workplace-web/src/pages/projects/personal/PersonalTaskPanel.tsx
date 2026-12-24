@@ -122,11 +122,12 @@ function PersonalTaskModal({
   };
   /**
    * 메모 초안을 지우고 묻지 않고 닫는다 — 확인 창 「버리고 닫기」와 작업 삭제 뒤(WP-2036) 둘 다 쓴다.
-   * 삭제 뒤엔 지운 작업의 메모가 의미가 없으므로 고친 메모가 있어도 다시 묻지 않는다.
+   * 「버리고 닫기」는 지금 고친 글만 버리고 답하지 않은 옛 초안은 남긴다. 삭제 뒤엔 지운 작업의 메모가 의미가 없으므로
+   * 모두 지우고(all, WP-3480), 고친 메모가 있어도 다시 묻지 않는다.
    */
-  const discardAndClose = () => {
+  const discardAndClose = (options?: { all?: boolean }) => {
     setConfirmClose(false);
-    memoRef.current?.discardDraft();
+    memoRef.current?.discardDraft(options);
     close();
   };
 
@@ -154,7 +155,7 @@ function PersonalTaskModal({
             projectKey={projectKey}
             number={number}
             onClose={requestClose}
-            onDeleted={discardAndClose}
+            onDeleted={() => discardAndClose({ all: true })}
             onMemoDirtyChange={setMemoDirty}
             memoRef={memoRef}
           />
@@ -168,7 +169,7 @@ function PersonalTaskModal({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel data-testid="personal-task-discard-keep">계속 쓰기</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" data-testid="personal-task-discard-confirm" onClick={discardAndClose}>
+              <AlertDialogAction variant="destructive" data-testid="personal-task-discard-confirm" onClick={() => discardAndClose()}>
                 버리고 닫기
               </AlertDialogAction>
             </AlertDialogFooter>

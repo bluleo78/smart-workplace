@@ -47,8 +47,9 @@ export interface VersionedPatch<F extends string> {
   /** 「최신으로 다시 쓰기」 — 기준을 최신 version·시작 값을 최신 값으로 옮기고 충돌을 지운 뒤 최신 값을 돌려준다.
    *  충돌이 없으면 null — 돌려줄 최신 값이 없으므로 편집기는 입력을 그대로 둔다(빈 값·시작 값으로 입력을 지우지 않게). */
   takeLatest: (field: F) => string | null;
-  /** 「최신으로 다시 쓰기」 뒤 되살린 내 글 — 그 필드의 충돌을 최신 값으로 다시 연다(기준 version 은 takeLatest 가 옮겨 둔 최신 그대로). */
-  reopenConflict: (field: F, latest: string) => void;
+  /** 「최신으로 다시 쓰기」 뒤 되살린 내 글 — 그 필드의 충돌을 최신 값으로 다시 연다(기준 version 은 takeLatest 가 옮겨 둔 최신 그대로).
+   *  latest 가 null 이면 이렇게 연 충돌을 도로 닫는다 — 최신 본문 위에 쓴 다른 글로 바꿔 불러왔을 때(WP-3480). 편집 기준은 그대로 둔다. */
+  reopenConflict: (field: F, latest: string | null) => void;
   /** 편집 중 남이 저장했는가 — 기준·시작 값이 있고 충돌이 없으며, 현재 version 이 기준보다 올랐고 현재 값이 시작 값과 다르다. */
   changedWhileEditing: (field: F, current: string | undefined, currentVersion: number | undefined) => boolean;
   /** 내 저장 응답으로 받은 version → 그 저장이 쓴 필드와 값 — 다른 사람의 저장과 구분하는 재료(WP-2095, useExternalEditNotice). */
@@ -217,6 +218,10 @@ export function useVersionedPatch<F extends 'title' | 'body'>(
     },
     takeLatest,
     reopenConflict: (field, latest) => {
+      if (latest === null) {
+        setConflict(field, undefined);
+        return;
+      }
       // 기준이 없으면(호출 순서가 어긋난 경우) 지금 보는 version 을 쓴다.
       const latestVersion = bases.current[field] ?? currentVersion ?? 0;
       setConflict(field, { latest, latestVersion });

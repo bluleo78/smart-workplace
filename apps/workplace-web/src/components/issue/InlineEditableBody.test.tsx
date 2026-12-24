@@ -10,7 +10,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { appLinksApi } from '@/api/appLinks'
 import { MarkdownMessage } from '@/components/ai/MarkdownMessage'
-import { clearIssueBodyDrafts, readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
+import { clearIssueBodyDrafts, readIssueBodyDraftEntries } from '@/lib/issueBodyDraft'
 import { ISSUE_BODY_MAX_LENGTH } from '@/lib/validations/issue'
 import { editorOf } from '@/test/kits/richEditor'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -48,10 +48,23 @@ function renderBody(props: Partial<Props> = {}) {
   return { ...view, base }
 }
 
-/** 이 이슈(WP-1)의 로컬 초안 — 키의 사용자·워크스페이스 부분은 테스트 인증에 따르므로 끝(프로젝트·번호)으로 찾는다. */
-function storedDraft(): string | null {
+/** 이 이슈(WP-1)의 로컬 초안 전부(저장 순서) — 키의 사용자·워크스페이스 부분은 테스트 인증에 따르므로 끝(프로젝트·번호)으로 찾는다. */
+function storedEntries() {
   const key = Object.keys(localStorage).find((k) => k.endsWith(':WP:1'))
-  return key ? (readIssueBodyDraftEntry(key)?.text ?? null) : null
+  return key ? readIssueBodyDraftEntries(key) : []
+}
+
+/** 맨 앞 초안의 글 — 없으면 null. */
+function storedDraft(): string | null {
+  return storedEntries()[0]?.text ?? null
+}
+
+/** 편집칸 본문 끝에 글자를 넣는다. */
+function typeAtEnd(text: string) {
+  act(() => {
+    const editor = editorOf(screen.getByTestId('issue-body-textarea'))
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, text)
+  })
 }
 
 /** 초안 자동 저장(600ms 디바운스)이 지날 만큼 기다린다. */
@@ -444,18 +457,7 @@ describe('InlineEditableBody 충돌 안내(WP-2095)', () => {
   })
 })
 
-/** 이 이슈의 로컬 초안을 직접 쓴다 — 키는 이미 저장된 초안의 키를 따른다. */
-function writeDraftForTest(value: string) {
-  const key = Object.keys(localStorage).find((k) => k.endsWith(':WP:1'))
-  if (key) localStorage.setItem(key, value)
-}
-
 describe('InlineEditableBody 초안 기준 version(WP-2095)', () => {
-  const type = (t: string) =>
-    act(() => {
-      const editor = editorOf(screen.getByTestId('issue-body-textarea'))
-      editor.commands.insertContentAt(editor.state.doc.content.size - 1, t)
-    })
   const edit = () => userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
   const restore = async () => userEvent.click(await screen.findByTestId('issue-body-draft-restore'))
 
@@ -463,7 +465,7 @@ describe('InlineEditableBody 초안 기준 version(WP-2095)', () => {
   async function leaveDraft(base: number) {
     const view = renderBody({ draftBaseVersion: () => base, currentVersion: base })
     await edit()
-    type(' 내 글')
+    typeAtEnd(' 내 글')
     await passDraftDebounce()
     view.unmount()
   }
@@ -510,7 +512,7 @@ describe('InlineEditableBody 초안 기준 version(WP-2095)', () => {
     }
     const view = renderBody({ ...props, currentVersion: 5 })
     await edit()
-    type(' 내 글')
+    typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
     await screen.findByTestId('issue-body-draft-banner')
     return { view, props }
@@ -531,7 +533,7 @@ describe('InlineEditableBody 초안 기준 version(WP-2095)', () => {
     const onRestoreMine = vi.fn()
     const { view, props } = await takeLatestFrom5(onRestoreMine)
     view.rerender(<InlineEditableBody {...view.base} {...props} conflict={null} currentVersion={9} body="남의 최신 본문" />)
-    type('!')
+    typeAtEnd('!')
     await userEvent.click(screen.getByTestId('issue-body-save'))
     await screen.findByRole('button', { name: '본문 편집' })
     view.rerender(<InlineEditableBody {...view.base} {...props} conflict={null} currentVersion={10} body="남의 최신 본문!" />)
@@ -561,16 +563,11 @@ describe('InlineEditableBody 초안 기준 version(WP-2095)', () => {
 
 describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
   const conflict = { latest: '남의 최신 본문', latestVersion: 9 }
-  const type = (t: string) =>
-    act(() => {
-      const editor = editorOf(screen.getByTestId('issue-body-textarea'))
-      editor.commands.insertContentAt(editor.state.doc.content.size - 1, t)
-    })
   /** 내 글을 쓰고 [최신으로 다시 쓰기] 로 초안을 남긴 상태까지. */
   async function takeLatest(props: Partial<Props>) {
     const view = renderBody({ conflict, onTakeLatest: () => '남의 최신 본문', ...props })
     await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
-    type(' 내 글')
+    typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
     await screen.findByTestId('issue-body-draft-banner')
     return view
@@ -586,14 +583,22 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
 
   it('되살린 내 글이 최신 값과 같으면 onRestoreMine 을 부르지 않는다', async () => {
     const onRestoreMine = vi.fn()
-    renderBody({ conflict, onTakeLatest: () => '원본 본문', onRestoreMine })
+    // 최신 값과 같은 옛 초안을 남긴다(편집 → 고침 → 내려감).
+    const first = renderBody()
     await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
-    type(' 내 글')
+    typeAtEnd(' 최신')
+    first.unmount()
+
+    renderBody({ conflict, onTakeLatest: () => '원본 본문 최신', onRestoreMine })
+    await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+    typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
-    // 최신 값이 서버 본문과 같아도 내 글 초안은 남는다 — 되살리는 글이 최신 값과 같을 때만 따로 확인한다.
-    writeDraftForTest('원본 본문')
+    // 첫 [불러오기]는 방금 내 글 — 최신 값과 다르니 충돌을 다시 연다. 둘째는 최신 값과 같은 옛 초안이라 열지 않는다.
     await userEvent.click(await screen.findByTestId('issue-body-draft-restore'))
-    expect(onRestoreMine).not.toHaveBeenCalled()
+    expect(onRestoreMine).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByTestId('issue-body-draft-restore'))
+    expect(screen.getByTestId('issue-body-textarea')).toHaveTextContent(/^원본 본문 최신$/)
+    expect(onRestoreMine).toHaveBeenCalledTimes(1)
   })
 
   it('conflict 가 있는 동안 저장 단추·Cmd+Enter 는 onSave 를 부르지 않고 토스트를 띄우며 편집을 유지한다, 취소는 된다', async () => {
@@ -602,7 +607,7 @@ describe('InlineEditableBody 되살린 내 글 저장(WP-2095)', () => {
     onTestFinished(() => toastError.mockRestore())
     renderBody({ conflict, onSave })
     await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
-    type(' 내 글')
+    typeAtEnd(' 내 글')
     await userEvent.click(screen.getByTestId('issue-body-save'))
     expect(toastError).toHaveBeenCalledWith('다른 사람이 먼저 저장한 본문이 있습니다. 덮어쓰려면 [내 글로 덮어쓰기…]를 눌러 주세요')
     fireEvent.keyDown(screen.getByTestId('issue-body-textarea'), { key: 'Enter', ctrlKey: true, metaKey: true })
@@ -776,14 +781,352 @@ describe('InlineEditableBody 내려갈 때 남은 초안 저장', () => {
     expect(storedDraft()).toBeNull()
   })
 
-  it('업로드 중에 내려가면 이미지가 빠진 원문을 초안에 쓰지 않는다', async () => {
-    const { unmount } = await typeMore()
+  /** 편집칸에 이미지를 붙여넣고(업로드는 끝나지 않는다) 업로드 중 상태가 화면에 반영될 때까지 기다린다. */
+  async function pasteImage() {
     const file = new File(['x'], 'a.png', { type: 'image/png' })
     fireEvent.paste(screen.getByTestId('issue-body-textarea'), {
       clipboardData: { files: [file], items: [], types: ['Files'], getData: () => '' },
     })
     await waitFor(() => expect(screen.getByTestId('issue-body-save')).toBeDisabled())
+  }
+
+  // WP-3480: 업로드 시작이 디바운스를 기다리던 쓰기를 버려, 방금 쓴 글이 어디에도 남지 않았다.
+  it('디바운스 전에 이미지를 붙여 업로드 중에 내려가면 업로드 전 글이 초안에 남는다', async () => {
+    const { unmount } = await typeMore()
+    expect(storedDraft()).toBeNull()
+    await pasteImage()
+    // 내려가기를 기다리지 않고 업로드가 시작되는 자리에서 쓴다(탭이 죽어도 남게).
+    expect(storedDraft()).toBe('원본 본문 추가')
+    unmount()
+    expect(storedDraft()).toBe('원본 본문 추가')
+  })
+
+  it('고른 글자를 이미지로 바꿔 붙이는 중에 내려가면 바꾸기 전 글이 초안에 남는다', async () => {
+    const { unmount } = await typeMore()
+    const editor = editorOf(screen.getByTestId('issue-body-textarea'))
+    // 「본문 추가」를 고른다(문단 시작이 1).
+    act(() => {
+      editor.commands.setTextSelection({ from: 4, to: editor.state.doc.content.size - 1 })
+    })
+    await pasteImage()
+    expect(screen.getByTestId('issue-body-textarea')).not.toHaveTextContent('본문')
+    unmount()
+    expect(storedDraft()).toBe('원본 본문 추가')
+  })
+
+  it('업로드 중에 더 친 글은 초안을 바꾸지 않는다 — 불러온 초안의 앞 이미지가 남는다', async () => {
+    const image = '![a.png](/api/v1/projects/WP/issue-images/9)'
+    let finish: (v: { url: string; name: string }) => void = () => {}
+    upload.next = () => new Promise((resolve) => (finish = resolve))
+    onTestFinished(() => {
+      upload.next = () => new Promise(() => {})
+    })
+    // 이미지가 든 초안을 실제 흐름(붙여넣기 → 업로드 완료 → 내려감)으로 남긴다.
+    const first = await typeMore()
+    await pasteImage()
+    await act(async () => finish({ url: '/api/v1/projects/WP/issue-images/9', name: 'a.png' }))
+    first.unmount()
+    expect(storedDraft()).toContain(image)
+    upload.next = () => new Promise(() => {})
+
+    const { unmount } = renderBody()
+    await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+    await userEvent.click(screen.getByTestId('issue-body-draft-restore'))
+    const restored = storedDraft()
+    expect(restored).toContain(image)
+    await pasteImage()
+    await userEvent.type(screen.getByTestId('issue-body-textarea'), ' 더')
+    await passDraftDebounce()
+    expect(storedDraft()).toBe(restored)
+    unmount()
+    expect(storedDraft()).toBe(restored)
+  })
+
+  it('로그아웃이 초안을 지운 뒤 업로드가 시작돼도 되살아나지 않는다', async () => {
+    const { unmount } = await typeMore()
+    clearIssueBodyDrafts()
+    await pasteImage()
+    expect(storedDraft()).toBeNull()
     unmount()
     expect(storedDraft()).toBeNull()
+  })
+})
+
+// WP-3480: 배너에 답하지 않고 글자를 쳐도 옛 초안과 새 글이 모두 남는다.
+describe('InlineEditableBody 답하지 않은 초안과 새로 친 글(WP-3480)', () => {
+  const textbox = () => screen.getByTestId('issue-body-textarea')
+  const edit = () => userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+  const restore = () => userEvent.click(screen.getByTestId('issue-body-draft-restore'))
+  const discard = () => userEvent.click(screen.getByTestId('issue-body-draft-discard'))
+  const banner = () => screen.queryByTestId('issue-body-draft-banner')
+  /** 저장소에 있는 글 전부(저장 순서). */
+  const storedTexts = () => storedEntries().map((e) => e.text)
+
+  /** 옛 초안 「원본 본문 옛」을 실제 흐름(편집 → 고침 → 내려감)으로 남긴다. */
+  async function leaveOldDraft(props: Partial<Props> = {}) {
+    const view = renderBody(props)
+    await edit()
+    typeAtEnd(' 옛')
+    view.unmount()
+  }
+
+  /** 옛 초안을 남긴 뒤 다시 편집에 들어가, 배너에 답하지 않고 「 새」를 친다. */
+  async function typeOverBanner(props: Partial<Props> = {}) {
+    await leaveOldDraft()
+    const view = renderBody(props)
+    await edit()
+    typeAtEnd(' 새')
+    return view
+  }
+
+  it('디바운스가 지나도 [불러오기]는 옛 글을 열고, 다시 누르면 새 글이 돌아온다', async () => {
+    await typeOverBanner()
+    await passDraftDebounce()
+    expect(storedTexts()).toEqual(['원본 본문 옛', '원본 본문 새'])
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    // 남은 배너가 가리키는 것은 불러온 옛 초안이 아니라 방금 쓰던 글이다.
+    expect(banner()).toHaveTextContent('쓰던 글을 따로 남겨 두었습니다')
+    // 누르자마자 저장소도 맞는다(디바운스를 기다리지 않는다).
+    expect(storedTexts()).toEqual(['원본 본문 새', '원본 본문 옛'])
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 새$/)
+    expect(banner()).toHaveTextContent('쓰던 글을 따로 남겨 두었습니다')
+    expect(storedTexts()).toEqual(['원본 본문 옛', '원본 본문 새'])
+  })
+
+  it('디바운스 전에 내려갔다 다시 들어오면 2개라고 알리고 옛 글, 새 글 순으로 불러온다', async () => {
+    const view = await typeOverBanner()
+    view.unmount()
+    renderBody()
+    await edit()
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 2개 있습니다')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 있습니다')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 새$/)
+  })
+
+  it('아무것도 치지 않고 [불러오기]하면 배너가 사라진다', async () => {
+    await leaveOldDraft()
+    renderBody()
+    await edit()
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(banner()).toBeNull()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+  })
+
+  it.each([
+    ['저장 성공', 'issue-body-save'],
+    ['취소', 'issue-body-cancel'],
+  ])('새 글을 %s 하면 옛 초안만 남아 다음 편집 때 다시 권한다', async (_name, button) => {
+    await typeOverBanner()
+    await passDraftDebounce()
+    await userEvent.click(screen.getByTestId(button))
+    await screen.findByRole('button', { name: '본문 편집' })
+    await waitFor(() => expect(storedTexts()).toEqual(['원본 본문 옛']))
+    await edit()
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 있습니다')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+  })
+
+  it('바꾼 것 없이 저장하면 옛 초안은 그대로다', async () => {
+    await leaveOldDraft()
+    const { base } = renderBody()
+    await edit()
+    await userEvent.click(screen.getByTestId('issue-body-save'))
+    expect(base.onSave).not.toHaveBeenCalled()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+  })
+
+  it('저장이 실패하면 새 글로 편집칸이 다시 열리고 배너도 남는다', async () => {
+    await typeOverBanner({ onSave: vi.fn(async () => false) })
+    await userEvent.click(screen.getByTestId('issue-body-save'))
+    expect(await screen.findByTestId('issue-body-textarea')).toHaveTextContent(/^원본 본문 새$/)
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 있습니다')
+    expect(storedTexts()).toEqual(['원본 본문 옛', '원본 본문 새'])
+  })
+
+  it('[버리기]는 맨 앞 초안만 버리고 새로 친 글은 저장소에 남는다', async () => {
+    const view = await typeOverBanner()
+    await discard()
+    expect(banner()).toBeNull()
+    expect(textbox()).toHaveTextContent(/^원본 본문 새$/)
+    expect(storedTexts()).toEqual(['원본 본문 새'])
+    view.unmount()
+    expect(storedTexts()).toEqual(['원본 본문 새'])
+  })
+
+  it('둘이 기다리던 중 [버리기]하면 하나 문구로 바뀐다', async () => {
+    const view = await typeOverBanner()
+    view.unmount()
+    renderBody()
+    await edit()
+    await discard()
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 있습니다')
+    expect(storedTexts()).toEqual(['원본 본문 새'])
+  })
+
+  it('업로드 중에 [버리기]해도 저장해 둔 새 글은 그대로다', async () => {
+    await typeOverBanner()
+    await passDraftDebounce()
+    await userEvent.upload(screen.getByTestId('issue-body-image-input'), new File(['x'], 'a.png', { type: 'image/png' }))
+    expect(await screen.findByText('업로드 중…')).toBeInTheDocument()
+    await discard()
+    expect(storedTexts()).toEqual(['원본 본문 새'])
+  })
+
+  it('편집칸의 글이 기다리는 초안과 같으면 더하지 않는다', async () => {
+    const view = await typeOverBanner()
+    view.unmount()
+    renderBody()
+    await edit()
+    typeAtEnd(' 새')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(storedTexts()).toEqual(['원본 본문 새', '원본 본문 옛'])
+  })
+
+  it('기준 본문이 바뀐 옛 초안은 충돌을 다시 열고, 새 글로 되돌아오면 충돌을 닫고 새 글의 기준으로 저장한다', async () => {
+    await leaveOldDraft()
+    const onRestoreMine = vi.fn()
+    renderBody({ body: '남이 바꾼 본문', currentVersion: 7, draftBaseVersion: () => 7, onRestoreMine })
+    await edit()
+    typeAtEnd(' 새')
+    await restore()
+    expect(onRestoreMine).toHaveBeenCalledExactlyOnceWith('남이 바꾼 본문')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^남이 바꾼 본문 새$/)
+    // 새 글은 바뀐 본문 위에 쓴 것이라, 옛 초안이 연 충돌을 닫아야 저장할 수 있다.
+    expect(onRestoreMine.mock.calls).toEqual([['남이 바꾼 본문'], [null]])
+    typeAtEnd('!')
+    await passDraftDebounce()
+    expect(onRestoreMine).toHaveBeenCalledTimes(2)
+    expect(storedEntries()).toEqual([
+      { text: '원본 본문 옛', baseBody: '원본 본문' },
+      { text: '남이 바꾼 본문 새!', baseVersion: 7, baseBody: '남이 바꾼 본문' },
+    ])
+  })
+
+  it('저장이 만난 충돌은 충돌 없는 글을 불러와도 닫지 않는다', async () => {
+    await leaveOldDraft()
+    const onRestoreMine = vi.fn()
+    renderBody({ conflict: { latest: '남의 최신 본문', latestVersion: 9 }, onRestoreMine })
+    await edit()
+    typeAtEnd(' 새')
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    expect(onRestoreMine).not.toHaveBeenCalled()
+  })
+
+  it('[최신 본문으로 다시 쓰기] 뒤 최신 본문 위에 쓴 글은 다시 불러와도 충돌을 열지 않는다', async () => {
+    const onRestoreMine = vi.fn()
+    const conflict = { latest: '남의 최신 본문', latestVersion: 9 }
+    const view = renderBody({ conflict, onTakeLatest: () => '남의 최신 본문', onRestoreMine })
+    await edit()
+    typeAtEnd(' 내 글')
+    await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    view.rerender(<InlineEditableBody {...view.base} conflict={null} />)
+    typeAtEnd(' 이어 씀')
+    await restore()
+    expect(onRestoreMine.mock.calls).toEqual([['남의 최신 본문']])
+    view.rerender(<InlineEditableBody {...view.base} conflict={conflict} />)
+    await restore()
+    expect(textbox()).toHaveTextContent(/^남의 최신 본문 이어 씀$/)
+    expect(onRestoreMine.mock.calls).toEqual([['남의 최신 본문'], [null]])
+  })
+
+  it('치지 않은 채 남이 저장해 본문이 바뀌어도, 편집을 시작한 옛 본문을 내 글로 남기지 않는다', async () => {
+    await leaveOldDraft()
+    const view = renderBody()
+    await edit()
+    view.rerender(<InlineEditableBody {...view.base} body="남이 바꾼 본문" />)
+    await passDraftDebounce()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+    await restore()
+    expect(banner()).toBeNull()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+  })
+
+  it('바뀐 본문과 같아진 옛 초안을 불러와 고치면, 다시 들어와도 충돌을 열지 않는다', async () => {
+    await leaveOldDraft()
+    const conflict = { latest: '원본 본문 옛', latestVersion: 9 }
+    const first = renderBody({ conflict, onTakeLatest: () => '원본 본문 옛' })
+    await edit()
+    typeAtEnd(' 새')
+    await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    // 맨 앞은 방금 내 글, 그다음이 최신 값과 같은 옛 초안이다.
+    await restore()
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 옛$/)
+    typeAtEnd('!')
+    await passDraftDebounce()
+    expect(storedEntries()).toContainEqual({ text: '원본 본문 옛!', baseBody: '원본 본문 옛' })
+    first.unmount()
+  })
+
+  it('[최신 본문으로 다시 쓰기]는 내 글을 기다리는 초안의 맨 앞에 넣는다', async () => {
+    await typeOverBanner({ conflict: { latest: '남의 최신 본문', latestVersion: 9 }, onTakeLatest: () => '남의 최신 본문' })
+    await userEvent.click(screen.getByTestId('issue-edit-conflict-body-take-latest'))
+    expect(banner()).toHaveTextContent('작성 중이던 내용이 2개 있습니다')
+    expect(storedTexts()).toEqual(['원본 본문 새', '원본 본문 옛'])
+    await restore()
+    expect(textbox()).toHaveTextContent(/^원본 본문 새$/)
+  })
+
+  it('discardDraft() 는 옛 초안을 남기고 새 글만 버린다', async () => {
+    const ref = createRef<InlineEditableBodyHandle>()
+    const view = await typeOverBanner({ ref })
+    act(() => ref.current?.discardDraft())
+    await passDraftDebounce()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+    view.unmount()
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+  })
+
+  it('discardDraft({ all: true }) 는 모두 지운다', async () => {
+    const ref = createRef<InlineEditableBodyHandle>()
+    const view = await typeOverBanner({ ref })
+    act(() => ref.current?.discardDraft({ all: true }))
+    expect(banner()).toBeNull()
+    await passDraftDebounce()
+    view.unmount()
+    expect(storedTexts()).toEqual([])
+  })
+
+  it('저장 응답을 기다리는 중 모두 지우면 응답이 온 뒤에도 되살아나지 않는다', async () => {
+    let finish: (ok: boolean) => void = () => {}
+    const ref = createRef<InlineEditableBodyHandle>()
+    await typeOverBanner({ ref, onSave: () => new Promise((resolve) => (finish = resolve)) })
+    await userEvent.click(screen.getByTestId('issue-body-save'))
+    act(() => ref.current?.discardDraft({ all: true }))
+    await act(async () => finish(true))
+    expect(storedTexts()).toEqual([])
+  })
+
+  it('편집 중이 아닐 때 discardDraft() 는 기다리는 초안을 두고, all 이면 지운다', async () => {
+    await leaveOldDraft()
+    const ref = createRef<InlineEditableBodyHandle>()
+    renderBody({ ref })
+    act(() => ref.current?.discardDraft())
+    expect(storedTexts()).toEqual(['원본 본문 옛'])
+    act(() => ref.current?.discardDraft({ all: true }))
+    expect(storedTexts()).toEqual([])
+  })
+
+  it.each([
+    ['[불러오기]', 'issue-body-draft-restore'],
+    ['[버리기]', 'issue-body-draft-discard'],
+    ['취소', 'issue-body-cancel'],
+  ])('로그아웃이 초안을 모두 지운 뒤 %s 해도 되살리지 않는다', async (_name, button) => {
+    const view = await typeOverBanner()
+    clearIssueBodyDrafts()
+    await userEvent.click(screen.getByTestId(button))
+    await passDraftDebounce()
+    view.unmount()
+    expect(storedTexts()).toEqual([])
   })
 })
