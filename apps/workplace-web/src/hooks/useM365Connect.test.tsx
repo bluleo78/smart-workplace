@@ -36,6 +36,18 @@ function setup(options?: { onConnected?: () => void }) {
   return { ...hook, invalidate }
 }
 
+/** 인가 주소의 state 가 mine 인 /start 로 연결을 누르고, 주소가 창에 실릴 때까지 기다린다(WP-3420). */
+async function connectWithState() {
+  server.use(http.get(START, () => HttpResponse.json({ authorizeUrl: 'https://login.microsoftonline.com/auth?state=mine' })))
+  const popup = fakePopup()
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const onConnected = vi.fn()
+  const hook = setup({ onConnected })
+  act(() => hook.result.current.start())
+  await waitFor(() => expect(popup.location.href).toContain('state=mine'))
+  return { ...hook, onConnected }
+}
+
 /** /start 응답을 받고 sharepoint 쿼리를 기록한다(없으면 null). */
 function startApi(status = 200) {
   const seen: { sharepoint: string | null; search: string }[] = []
@@ -51,7 +63,7 @@ function startApi(status = 200) {
 }
 
 /** /start 응답을 호출 차례마다 붙들어 둔다 — release(i, status) 로 i번째 요청을 원하는 순서에 푼다. */
-function gatedStartApi() {
+function gatedStartApi(query = '') {
   const releases: ((status: number) => void)[] = []
   server.use(
     http.get(START, async () => {
@@ -59,7 +71,7 @@ function gatedStartApi() {
       const call = releases.length + 1
       const status = await new Promise<number>((resolve) => releases.push(resolve))
       if (status !== 200) return HttpResponse.json({ message: 'x' }, { status })
-      return HttpResponse.json({ authorizeUrl: `https://login.microsoftonline.com/auth?call=${call}` })
+      return HttpResponse.json({ authorizeUrl: `https://login.microsoftonline.com/auth?call=${call}${query}` })
     }),
   )
   const arrived = (count: number) => waitFor(() => expect(releases).toHaveLength(count))
@@ -332,6 +344,85 @@ describe('useM365Connect', () => {
     await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
     expect(toastError).not.toHaveBeenCalled()
     expect(invalidate).not.toHaveBeenCalled()
+  })
+
+  test('다른 연결의 성공은 목록만 다시 받고 내 연결을 끝내지 않는다(WP-3420)', async () => {
+    const { result, invalidate, onConnected } = await connectWithState()
+    await postResult({ source: 'm365-oauth', ok: true, state: 'other' })
+    expect(result.current.phase).toBe('connecting')
+    expect(onConnected).not.toHaveBeenCalled()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['m365-drive'] })
+    await postResult({ source: 'm365-oauth', ok: true, state: 'mine' })
+    expect(onConnected).toHaveBeenCalledTimes(1)
+    expect(result.current.phase).toBe('idle')
+  })
+
+  test('다른 연결의 실패는 알리지 않고 내 연결의 결과를 계속 기다린다(WP-3420)', async () => {
+    const { result } = await connectWithState()
+    await postResult({ source: 'm365-oauth', ok: false, state: 'other' })
+    expect(toastError).not.toHaveBeenCalled()
+    expect(result.current.phase).toBe('connecting')
+    await postResult({ source: 'm365-oauth', ok: false, state: 'mine' })
+    expect(toastError).toHaveBeenCalledTimes(1)
+  })
+
+  test('주소를 받기 전에 온 다른 연결의 결과는 내 것이 아니다(WP-3420)', async () => {
+    const api = gatedStartApi('&state=mine')
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const onConnected = vi.fn()
+    const { result } = setup({ onConnected })
+    act(() => result.current.start())
+    await api.arrived(1)
+    await postResult({ source: 'm365-oauth', ok: true, state: 'other' })
+    expect(result.current.phase).toBe('connecting')
+    expect(onConnected).not.toHaveBeenCalled()
+    // 뒤늦게 내 주소를 받으면 그 state 의 결과로 끝난다 — 앞 결과 때문에 시도를 잃지 않았다.
+    await api.release(0)
+    await postResult({ source: 'm365-oauth', ok: true, state: 'mine' })
+    expect(onConnected).toHaveBeenCalledTimes(1)
+  })
+
+  test('로그인 창을 열 때 앞 콜백 화면의 자동 닫기를 멈추게 표시한다(WP-3420)', () => {
+    startApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    expect(popup).toHaveProperty('__m365PopupTaken', true)
+  })
+
+  // 중복 판정은 마지막 결과만 기억한다 — 사이에 다른 결과가 끼면 같은 결과가 다시 오고, 다시 그려지기 전일 수 있다.
+  test('내 결과가 다시 그리기 전에 거듭 와도 한 번만 알린다(WP-3420)', async () => {
+    const { onConnected } = await connectWithState()
+    act(() => {
+      for (const state of ['mine', 'other', 'mine']) {
+        window.dispatchEvent(
+          new MessageEvent('message', { data: { source: 'm365-oauth', ok: true, state }, origin: window.location.origin }),
+        )
+      }
+    })
+    expect(onConnected).toHaveBeenCalledTimes(1)
+  })
+
+  test('창을 다른 자리가 이어받았어도 내 state 의 결과는 알린다(WP-3420)', async () => {
+    let calls = 0
+    server.use(
+      http.get(START, () => HttpResponse.json({ authorizeUrl: `https://login.microsoftonline.com/auth?state=s${++calls}` })),
+    )
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const onA = vi.fn()
+    const onB = vi.fn()
+    const a = setup({ onConnected: onA })
+    const b = setup({ onConnected: onB })
+    act(() => a.result.current.start())
+    // A 가 주소를 받은 뒤에 B 를 눌러야 A 가 자기 state 를 안다.
+    await waitFor(() => expect(popup.location.href).toContain('state=s1'))
+    act(() => b.result.current.start())
+    await postResult({ source: 'm365-oauth', ok: true, state: 's1' })
+    expect(onA).toHaveBeenCalledTimes(1)
+    expect(onB).not.toHaveBeenCalled()
+    expect(b.result.current.phase).toBe('connecting')
   })
 })
 

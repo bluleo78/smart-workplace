@@ -1,5 +1,5 @@
 // Microsoft 로그인 시도 하나의 수명 관리(WP-3371) — 메일 계정 창과 드라이브 연결이 함께 쓴다.
-// 창을 열고(lib/m365LoginPopup) 결과·취소·밀려남을 가려 알리는 일을 여기서 하고, 무엇을 보여 줄지는 부르는 쪽이 정한다.
+// 창을 열고(lib/m365LoginPopup) 내 결과(state)·취소·밀려남을 가려 알리는 일을 여기서 하고, 무엇을 보여 줄지는 부르는 쪽이 정한다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
@@ -13,20 +13,24 @@ import { type M365LoginAttempt, type M365LoginOptions, startM365Login } from '@/
 /** 로그인 창이 닫혔는지·다른 자리가 가져갔는지 확인하는 간격(ms) */
 const WATCH_MS = 600
 
-/** 내 시도가 끝난 까닭마다 한 번 — 밀려나거나 버린 시도의 늦은 응답에는 부르지 않는다. */
+/**
+ * 내 시도가 끝난 까닭마다 한 번 — 버린 시도의 늦은 응답과 다른 연결의 결과에는 부르지 않는다.
+ * 밀려난 시도라도 감시(WATCH_MS)가 놓기 전에 내 state 가 실린 결과가 오면 성공·실패를 알린다.
+ */
 interface M365LoginHandlers {
   onSuccess: () => void
   /** 연결 실패 또는 인가 주소 조회 실패 */
   onFailure: () => void
   /** 사용자가 결과 없이 로그인 창을 닫음 */
   onCancel?: () => void
-  /** 다른 자리가 같은 창으로 새 로그인을 시작함 — 결과는 그 자리가 알린다 */
+  /** 다른 자리가 같은 창으로 새 로그인을 시작함 — 놓은 뒤에 온 이 시도의 결과는 목록만 다시 받는다 */
   onSuperseded?: () => void
 }
 
 /**
  * pending 은 내 시도가 결과를 기다리는 중인가, start 는 창을 여는 함수(팝업이 막히면 false).
- * 연결 성공은 기다리지 않을 때도 듣고 계정이 보이는 목록을 다시 받는다 — 연결을 누른 자리가 먼저 사라져도 남은 화면이 새 계정을 보인다.
+ * 다른 연결(state 가 다름)의 결과는 내 시도를 끝내지 않는다(WP-3420).
+ * 연결 성공은 기다리지 않을 때도, 다른 연결의 것이어도 듣고 계정이 보이는 목록을 다시 받는다 — 연결을 누른 자리가 먼저 사라져도 남은 화면이 새 계정을 보인다.
  */
 export function useM365LoginAttempt(handlers: M365LoginHandlers) {
   const queryClient = useQueryClient()
@@ -41,10 +45,12 @@ export function useM365LoginAttempt(handlers: M365LoginHandlers) {
       void queryClient.invalidateQueries({ queryKey: mailAccountKeys.all })
       void queryClient.invalidateQueries({ queryKey: calendarKeys.calendars })
     }
-    if (!attempt) return
+    // 다른 연결의 결과면 내 시도는 그대로 두고 계속 기다린다.
+    if (!attempt || !attempt.isOwnResult(result.state)) return
     attempt.abandon()
     setAttempt(null)
-    if (attempt.isSuperseded()) handlers.onSuperseded?.()
+    // state 가 없는 결과는 누구 것인지 알 수 없어, 창을 넘겨준 시도는 밀려남으로만 본다.
+    if (result.state === undefined && attempt.isSuperseded()) handlers.onSuperseded?.()
     else if (result.ok) handlers.onSuccess()
     else handlers.onFailure()
   })

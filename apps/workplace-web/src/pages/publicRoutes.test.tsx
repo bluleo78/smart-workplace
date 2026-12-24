@@ -17,6 +17,7 @@ import { AuthContext } from '@/hooks/auth-context-value'
 import { AuthProvider } from '@/hooks/AuthContext'
 import { useAuth } from '@/hooks/useAuth'
 import { AUTH_FLAG_KEY } from '@/lib/auth/sessionFlag'
+import { markPopupTaken } from '@/lib/m365-oauth'
 import { PENDING_PUSH_TARGET_KEY } from '@/lib/push/openTarget'
 import LoginPage from '@/pages/LoginPage'
 import M365CallbackPage from '@/pages/oauth/M365CallbackPage'
@@ -191,8 +192,16 @@ describe('M365 OAuth 콜백(팝업)', () => {
       handlers: [http.post(`${API}/mail/oauth/m365/complete`, () => (completes++, HttpResponse.json({ connected: true })))],
     })
     expect(await screen.findByText('연결에 실패했습니다.')).toBeInTheDocument()
-    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'access_denied' }, window.location.origin)
+    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'access_denied', state: 'STATE123' }, window.location.origin)
     expect(completes).toBe(0)
+  })
+
+  // state 가 없는 주소면 키 자체를 싣지 않는다 — toHaveBeenCalledWith 는 undefined 키를 구분하지 않아 직접 확인한다.
+  test('주소에 state 가 없으면 통지에 state 를 싣지 않는다(WP-3420)', async () => {
+    const posted = withOpener()
+    renderScreen(<M365CallbackPage />, { path: '/oauth/m365/callback?error=access_denied' })
+    expect(await screen.findByText('연결에 실패했습니다.')).toBeInTheDocument()
+    expect(posted.mock.calls[0][0]).not.toHaveProperty('state')
   })
 
   test('백엔드가 400 이면 실패 UI 와 connect_failed 통지', async () => {
@@ -209,7 +218,7 @@ describe('M365 OAuth 콜백(팝업)', () => {
     })
     expect(await screen.findByText('연결에 실패했습니다.')).toBeInTheDocument()
     expect(bodies).toEqual([{ code: 'AUTHCODE', state: 'BAD' }])
-    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'connect_failed' }, window.location.origin)
+    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'connect_failed', state: 'BAD' }, window.location.origin)
   })
 
   test('토큰 없는 팝업은 첫 401 뒤 refresh 쿠키로 토큰을 받아 로그인한 본인으로 완료한다(WP-1289)', async () => {
@@ -232,8 +241,31 @@ describe('M365 OAuth 콜백(팝업)', () => {
     })
     expect(await screen.findByText('연결되었습니다.')).toBeInTheDocument()
     expect(auths).toEqual([null, 'Bearer popup-token'])
-    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: true }, window.location.origin)
+    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: true, state: 'MINE' }, window.location.origin)
   })
+  test.each([
+    [false, 1],
+    [true, 0],
+  ])('성공 뒤 자동 닫기 — 새 로그인이 창을 가져갔으면(%s) %i번 닫는다(WP-3420)', async (taken, closes) => {
+    withOpener()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    const timers = vi.spyOn(window, 'setTimeout')
+    renderScreen(<M365CallbackPage />, {
+      path: '/oauth/m365/callback?code=AUTHCODE&state=MINE',
+      handlers: [http.post(`${API}/mail/oauth/m365/complete`, () => HttpResponse.json({ connected: true }))],
+    })
+    expect(await screen.findByText('연결되었습니다.')).toBeInTheDocument()
+    if (taken) markPopupTaken(window)
+    // 이 화면이 건 800ms 닫기를 바로 부른다 — 앞 테스트가 남긴 타이머와 섞이지 않게 그 호출만 센다.
+    const closeLater = timers.mock.calls.find(([, delay]) => delay === 800)?.[0] as () => void
+    close.mockClear()
+    closeLater()
+    expect(close).toHaveBeenCalledTimes(closes)
+    delete (window as unknown as Record<string, unknown>).__m365PopupTaken
+    close.mockRestore()
+    timers.mockRestore()
+  })
+
   test('남의 연결이거나 워크스페이스가 바뀌어 403 이면 직접 다시 연결하라고 안내하고 state_mismatch 통지(WP-1289)', async () => {
     const posted = withOpener()
     renderScreen(<M365CallbackPage />, {
@@ -245,7 +277,7 @@ describe('M365 OAuth 콜백(팝업)', () => {
       ],
     })
     expect(await screen.findByText(/연결을 시작한 본인이, 시작한 워크스페이스에서만/)).toBeInTheDocument()
-    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'state_mismatch' }, window.location.origin)
+    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'state_mismatch', state: 'OTHERS' }, window.location.origin)
   })
 
   test('남의 링크를 팝업이 아닌 창으로 열면 직접 연결하라는 토스트와 함께 메일 계정 화면으로 간다(WP-1289)', async () => {
@@ -285,7 +317,7 @@ describe('M365 OAuth 콜백(팝업)', () => {
     })
     expect(await screen.findByText(/로그인한 상태에서/)).toBeInTheDocument()
     expect(completes).toBe(0)
-    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'unauthenticated' }, window.location.origin)
+    expect(posted).toHaveBeenCalledWith({ source: 'm365-oauth', ok: false, error: 'unauthenticated', state: 'MINE' }, window.location.origin)
   })
 })
 

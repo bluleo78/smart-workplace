@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import { completeM365OAuth } from '@/api/mailAccounts'
 import { BrandMark } from '@/components/layout/BrandMark'
 import { useAuth } from '@/hooks/useAuth'
-import { M365_OAUTH_SOURCE, notifyOpener } from '@/lib/m365-oauth'
+import { isPopupTaken, M365_OAUTH_SOURCE, type M365OAuthResult, notifyOpener } from '@/lib/m365-oauth'
 
 type Phase = 'working' | 'success' | 'error'
 
@@ -44,11 +44,14 @@ export default function M365CallbackPage() {
     const code = searchParams.get('code')
     const state = searchParams.get('state')
     const hasOpener = !!window.opener
+    // 결과에 state 를 실어 듣는 탭이 어느 연결의 결과인지 가리게 한다(WP-3420). 주소에 없으면 키를 두지 않는다.
+    const notify = (result: Omit<M365OAuthResult, 'source' | 'state'>) =>
+      notifyOpener({ source: M365_OAUTH_SOURCE, ...result, ...(state ? { state } : {}) })
 
     // AAD 동의 거부 — 백엔드 호출 없이 실패 처리
     if (error || !code || !state) {
       setPhase('error')
-      notifyOpener({ source: M365_OAUTH_SOURCE, ok: false, error: error ?? 'invalid_request' })
+      notify({ ok: false, error: error ?? 'invalid_request' })
       if (!hasOpener) {
         toast.error('Outlook 계정 연결에 실패했습니다. 다시 시도해 주세요.')
         void navigate('/settings/mail', { replace: true })
@@ -60,17 +63,20 @@ export default function M365CallbackPage() {
     if (!isAuthenticated) {
       setPhase('error')
       setHint('login')
-      notifyOpener({ source: M365_OAUTH_SOURCE, ok: false, error: 'unauthenticated' })
+      notify({ ok: false, error: 'unauthenticated' })
       return
     }
 
     void completeM365OAuth({ code, state })
       .then(() => {
         setPhase('success')
-        notifyOpener({ source: M365_OAUTH_SOURCE, ok: true })
+        notify({ ok: true })
         if (hasOpener) {
           // 팝업이면 잠시 성공 표시 후 닫는다(브라우저가 막으면 수동 안내 노출).
-          window.setTimeout(() => window.close(), 800)
+          window.setTimeout(() => {
+            // 그 사이 새 로그인이 이 창을 가져갔으면 닫지 않는다(WP-3420).
+            if (!isPopupTaken()) window.close()
+          }, 800)
         } else {
           toast.success('Outlook 메일 계정이 연결되었습니다.')
           void navigate('/settings/mail', { replace: true })
@@ -80,7 +86,7 @@ export default function M365CallbackPage() {
         const mismatch = axios.isAxiosError(err) && err.response?.status === 403
         setPhase('error')
         setHint(mismatch ? 'mismatch' : 'retry')
-        notifyOpener({ source: M365_OAUTH_SOURCE, ok: false, error: mismatch ? 'state_mismatch' : 'connect_failed' })
+        notify({ ok: false, error: mismatch ? 'state_mismatch' : 'connect_failed' })
         if (!hasOpener) {
           // 팝업이 아닌 착지는 남에게 받은 링크를 연 경우가 많다 — 다시 시도가 아니라 직접 연결하라고 알린다.
           toast.error(mismatch ? `Outlook 계정을 연결하지 않았습니다. ${FAILURE_HINTS.mismatch}` : 'Outlook 계정 연결에 실패했습니다. 다시 시도해 주세요.')
