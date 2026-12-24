@@ -71,12 +71,14 @@ type Opts = {
   updateStatus?: number[]
   /** 계정 수정(PUT) 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3270). */
   updateGates?: Array<Promise<void>>
+  /** 계정 목록(GET) 응답을 붙들 프라미스 — 부를 때마다 앞에서 하나씩 꺼낸다(WP-3386). */
+  listGates?: Array<Promise<void> | undefined>
   /** 임시보관 개수 응답의 보내기 대기 수(WP-1786, 계정 삭제 확인창 안내). */
   queued?: number
 }
 
 /** 메일 계정 화면을 띄운다 — 서버 목록은 상태로 들고 생성·삭제·AI 토글을 반영한다. 쓰기 요청은 calls 에 쌓인다. */
-async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [], createGates = [] }: Opts = {}) {
+async function openMail({ accounts = [], tests = [ok], testStatus = [], testGates = [], preferred = false, startStatus = 200, queued = 0, updateStatus = [], updateGates = [], startGates = [], startStatuses = [], createGates = [], listGates = [] }: Opts = {}) {
   let list = [...accounts]
   const calls: Call[] = []
   const record = async (request: Request) => {
@@ -101,7 +103,10 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
       http.get('/api/v1/mail/signature', () => HttpResponse.json(createMailSignature())),
       // 「작성 방식」 카드(WP-1744)가 부른다 — 기본(우측 하단). 카드 판정은 mailComposeMode.test.tsx.
       http.get('/api/v1/mail/settings', () => HttpResponse.json(createMailSettings())),
-      http.get('/api/v1/mail/accounts', () => HttpResponse.json(list)),
+      http.get('/api/v1/mail/accounts', async () => {
+        await listGates.shift()
+        return HttpResponse.json(list)
+      }),
       // 계정 삭제 확인창이 보내기 대기 수를 읽는다(WP-1786) — 읽기라 calls 에 쌓지 않는다.
       http.get('/api/v1/mail/drafts/count', () => HttpResponse.json({ count: 0, queued })),
       http.post('/api/v1/mail/accounts/test', async ({ request }) => {
@@ -120,11 +125,19 @@ async function openMail({ accounts = [], tests = [ok], testStatus = [], testGate
         return HttpResponse.json(created)
       }),
       // 계정 수정 — 요청은 받자마자 적고, 응답은 updateGates·updateStatus 대로 낸다(WP-3270)
-      http.put('/api/v1/mail/accounts/:id', async ({ request }) => {
-        await record(request)
+      http.put('/api/v1/mail/accounts/:id', async ({ request, params }) => {
+        const { body } = await record(request)
         await updateGates.shift()
         const status = updateStatus.shift() ?? 200
-        return status === 200 ? HttpResponse.json(account()) : HttpResponse.json({ message: 'server error' }, { status })
+        if (status !== 200) return HttpResponse.json({ message: 'server error' }, { status })
+        // 서버처럼 받은 값을 저장해 돌려준다 — 비밀번호는 응답에 없다
+        const saved = { ...(body as Record<string, unknown>) }
+        delete saved.password
+        list = list.map((a) => (a.id === Number(params.id) ? { ...a, ...saved } : a))
+        // 분류 켜짐은 목록 응답에만 있다(WP-1674)
+        const response: Partial<(typeof list)[number]> = { ...list.find((a) => a.id === Number(params.id)) }
+        delete response.classificationActive
+        return HttpResponse.json(response)
       }),
       http.patch('/api/v1/mail/accounts/ai-enabled', async ({ request }) => {
         const { body } = await record(request)
@@ -685,6 +698,89 @@ describe('저장 중 입력 잠금 (WP-3386)', () => {
     await waitFor(() => expect(screen.getByTestId('mail-save-button')).not.toHaveAttribute('aria-disabled'))
     expect(byId('mail-display')).toHaveValue('새 창 값')
     expect(byId('mail-display')).not.toHaveAttribute('readonly')
+  })
+
+  // 저장 전 값을 든 채 다른 칸만 고쳐 저장하면 방금 저장한 값이 되돌아간다. 목록을 다시 받기 전에도 막혀야 해서 그 응답을 붙들어 둔다.
+  test('저장 중 닫았다 다시 연 창은 앞 저장이 끝나면 고치지 않은 칸을 저장된 값으로 채우고, 그 값으로 저장한다', async () => {
+    const hold = gate()
+    const refetch = gate()
+    const { user, calls, queryClient } = await openMail({
+      accounts: [account({ classificationActive: false })],
+      updateGates: [hold.promise],
+      listGates: [undefined, refetch.promise],
+    })
+    await openEdit(user)
+    await fill(user, 'mail-display', '새 이름')
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('mail-account-dialog')).not.toBeInTheDocument())
+    await openEdit(user)
+    expect(byId('mail-display')).toHaveValue('내 계정')
+    await fill(user, 'mail-imap-host', 'imap.new.com')
+    await act(async () => {
+      hold.release()
+    })
+    await waitFor(() => expect(byId('mail-display')).toHaveValue('새 이름'))
+    expect(byId('mail-imap-host')).toHaveValue('imap.new.com')
+    // 저장 응답에 없는 목록 전용 값은 남는다
+    expect(queryClient.getQueryData(['mail-accounts'])).toMatchObject([{ displayName: '새 이름', classificationActive: false }])
+    await user.click(screen.getByTestId('mail-save-button'))
+    await waitFor(() => expect(putCalls(calls)).toHaveLength(2))
+    expect(putCalls(calls)[1].body).toMatchObject({ displayName: '새 이름', imapHost: 'imap.new.com' })
+    refetch.release()
+  })
+
+  test('연 채로 같은 계정이 다시 오면 고친 칸(선택 칸·비밀번호 포함)은 남고 나머지만 새 값이 된다', async () => {
+    const { user, queryClient } = await openMail({ accounts: [account()] })
+    await openEdit(user)
+    await choose(user, 'IMAP 보안', 'STARTTLS')
+    await fill(user, 'mail-pw', 'new-pw')
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [
+        account({ imapSecurity: 'NONE', smtpSecurity: 'SSL_TLS', smtpPort: 465, displayName: null }),
+      ])
+      await delay(50)
+    })
+    expect(screen.getByRole('combobox', { name: 'IMAP 보안' })).toHaveTextContent('STARTTLS')
+    expect(byId('mail-pw')).toHaveValue('new-pw')
+    expect(screen.getByRole('combobox', { name: 'SMTP 보안' })).toHaveTextContent('SSL/TLS')
+    expect(byId('mail-smtp-port')).toHaveValue(465)
+    expect(byId('mail-display')).toHaveValue('')
+  })
+
+  test('수정 창을 연 사이 계정이 목록에서 빠져도 「추가」 창으로 바뀌지 않고 쓰던 값이 남는다', async () => {
+    const { user, queryClient } = await openMail({ accounts: [account()] })
+    await openEdit(user)
+    await fill(user, 'mail-display', '쓰던 값')
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [account({ smtpPort: 465 })])
+      await delay(50)
+    })
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [])
+      await delay(50)
+    })
+    expect(screen.getByRole('dialog', { name: '메일 계정 수정' })).toBeInTheDocument()
+    expect(byId('mail-display')).toHaveValue('쓰던 값')
+    // 창을 열 때 값이 아니라 마지막으로 본 값이 남는다
+    expect(byId('mail-smtp-port')).toHaveValue(465)
+  })
+
+  test('연결 테스트에 실패한 뒤 연결 칸이 새 값으로 채워지면 옛 결과를 지운다', async () => {
+    const { user, queryClient } = await openMail({
+      accounts: [account()],
+      tests: [{ ...ok, smtpOk: false, smtpError: 'refused' }],
+    })
+    await openEdit(user)
+    await user.click(screen.getByTestId('mail-test-button'))
+    await screen.findByTestId('mail-test-smtp')
+    await act(async () => {
+      queryClient.setQueryData(['mail-accounts'], [account({ smtpPort: 465 })])
+      await delay(50)
+    })
+    expect(byId('mail-smtp-port')).toHaveValue(465)
+    expect(screen.queryByTestId('mail-test-smtp')).not.toBeInTheDocument()
   })
 })
 

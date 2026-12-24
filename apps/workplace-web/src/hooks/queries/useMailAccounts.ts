@@ -70,7 +70,12 @@ export function useUpdateMailAccount() {
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: MailAccountRequest }) =>
       updateMailAccount(id, body),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // 저장된 값을 목록에 바로 넣는다 — 다시 받는 동안 연 수정 창이 저장 전 값으로 또 저장하지 않게(WP-3386).
+      // 합쳐 넣는다 — 분류 켜짐(classificationActive)은 목록 응답에만 있어, 통째로 바꾸면 분류가 켜진 것으로 보인다.
+      qc.setQueryData<MailAccountResponse[]>(mailAccountKeys.all, (old) =>
+        old?.map((a) => (a.id === saved.id ? { ...a, ...saved } : a)),
+      );
       qc.invalidateQueries({ queryKey: mailAccountKeys.all });
       toast.success('메일 계정을 수정했습니다');
     },
