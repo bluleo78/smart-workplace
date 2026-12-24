@@ -6,6 +6,12 @@
 export const OPEN_OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
 
+/** 요소가 목록에서 연 메뉴·대화상자 안인지. 목록을 담은 대화상자(드로어 안 목록)는 아니다(행 고정·삭제 뒤 초점이 함께 쓴다, WP-3378). */
+export function inOverlayFromList(el: Element, listEl: HTMLElement | null): boolean {
+  const overlay = el.closest(OPEN_OVERLAY_SELECTOR);
+  return overlay != null && !overlay.contains(listEl);
+}
+
 /**
  * 이 Esc 가 바깥 패널·팝오버를 닫는 데 쓰이면 안 되는지 — 한글 조합 중이거나, 다른 핸들러가 이미 처리했거나,
  * 자기 자신(self — 그 패널·팝오버) 말고 열린 오버레이가 있으면 그 Esc 는 그 오버레이 몫이다.

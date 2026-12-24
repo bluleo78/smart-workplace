@@ -85,7 +85,7 @@ export function RowLinkMenu({
               <DropdownMenuItem data-testid="menu-copy-link" onSelect={() => void copyShareLink(target)}>
                 <Link2 aria-hidden="true" /> 링크 복사
               </DropdownMenuItem>
-              <LinkMenuItems target={target} />
+              <LinkMenuItems target={target} origin={anchor.origin} />
             </>
           )}
         </DropdownMenuContent>

@@ -2,11 +2,16 @@
 // jsdom 에는 레이아웃이 없어 스크롤 영역의 clientHeight·scrollTop 을 직접 준다(행 높이 측정값은 0 이라 기본 37·33·32 를 쓴다).
 // 기본 행 높이 37px·overscan 400px·영역 600px 이면 맨 위에서 대략 27행이 그려진다 — 행 수 상한은 느슨하게(250 미만)만 본다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { SendToChatHost } from '@/components/share/SendToChatHost'
+import { closeSendToChat } from '@/lib/sendToChat'
 import { issueListHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { server } from '@/test/msw/server'
+import { renderWithProviders } from '@/test/renderWithProviders'
 import type { IssueResponse } from '@/types/issue'
 
 import { createIssue, createIssueSearchResponse } from '../../../../e2e/factories/issue.factory'
@@ -320,6 +325,90 @@ describe('창 렌더링', () => {
       await waitFor(() => expect(isRow(250)).toBe(true))
       expect(isRow(1)).toBe(true)
       expect(isRow(2)).toBe(false)
+    })
+  })
+
+  // 메뉴·창은 80건(창 꺼짐)에서 열고, 그 사이 새 이슈 150건이 앞에 와 창이 켜진다 — 연 행은 뒤(150번째 부근)로 밀려 범위 밖이 된다(WP-3378).
+  describe('메뉴·창을 연 사이 창 렌더링이 켜져도', () => {
+    afterEach(() => act(() => closeSendToChat()))
+
+    /** 80건을 띄우고, 창이 켜질 때까지 기다리는 grow(앞에 새 이슈 150건)를 함께 준다. */
+    async function openSmall() {
+      const view = await openMutableList(makeIssues(80))
+      const grow = async () => {
+        await view.reload([...makeIssues(230).slice(80), ...makeIssues(80)])
+        // 열린 메뉴·창이 표를 aria-hidden 으로 가려 hidden 까지 찾는다.
+        await waitFor(() => expect(screen.getByRole('table', { hidden: true })).toHaveAttribute('aria-rowcount', '231'))
+        // 고정하지 않은 옛 행이 빠졌다 — 범위 계산까지 끝나 전부 그리는 중이 아니다.
+        await waitFor(() => expect(isRow(80)).toBe(false))
+      }
+      return { ...view, grow }
+    }
+
+    const more = () => screen.getByTestId('issue-row-1-menu')
+
+    test('행 메뉴를 연 사이 목록이 100건을 넘어도 Esc 뒤 그 행의 ⋯ 로 초점이 돌아온다(WP-3378)', async () => {
+      const { user, grow } = await openSmall()
+      await user.click(more())
+      await screen.findByTestId('issue-row-menu')
+      await grow()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(more()).toHaveFocus())
+    })
+
+    test('삭제 확인 창을 연 사이 100건을 넘어도 취소 뒤 그 행의 ⋯ 로 돌아온다(WP-3378)', async () => {
+      const { user, grow } = await openSmall()
+      await user.click(more())
+      await user.click(await screen.findByTestId('row-menu-delete'))
+      const dialog = await screen.findByRole('alertdialog')
+      await grow()
+      expect(isRow(1)).toBe(true)
+      await user.click(within(dialog).getByRole('button', { name: '취소' }))
+      await waitFor(() => expect(more()).toHaveFocus())
+    })
+
+    test('보내기 창을 연 사이 100건을 넘어도 Esc 뒤 그 행의 ⋯ 로 돌아온다(WP-3378)', async () => {
+      const { user, grow } = await openSmall()
+      // 앱 셸(AppLayout)이 까는 대화상자 호스트 — 화면 테스트에는 셸이 없어 옆에 띄운다.
+      server.use(http.get('/api/v1/messaging/channels', () => HttpResponse.json([])))
+      renderWithProviders(<SendToChatHost />)
+      await user.click(more())
+      await user.click(await screen.findByTestId('row-menu-send-to-chat'))
+      await screen.findByTestId('send-to-chat-dialog')
+      await grow()
+      expect(isRow(1)).toBe(true)
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('send-to-chat-dialog')).not.toBeInTheDocument())
+      await waitFor(() => expect(more()).toHaveFocus())
+    })
+
+    /** 행 1 의 메뉴를 열었다 닫아 초점이 ⋯ 로 돌아온 상태까지. */
+    async function openAndCloseMenu() {
+      const view = await openSmall()
+      await view.user.click(more())
+      await screen.findByTestId('issue-row-menu')
+      await view.user.keyboard('{Escape}')
+      await waitFor(() => expect(more()).toHaveFocus())
+      return view
+    }
+
+    test('메뉴를 닫고 목록 밖에 초점을 둔 뒤 100건을 넘으면 옛 행을 고정하지 않는다', async () => {
+      const { grow } = await openAndCloseMenu()
+      const outside = document.createElement('button')
+      document.body.appendChild(outside)
+      act(() => outside.focus())
+      await grow()
+      expect(isRow(1)).toBe(false)
+      outside.remove()
+    })
+
+    // 작은 목록에는 blur 핸들러가 없어, 빈 곳으로 흐려진 초점은 창이 켜질 때 비워야만 풀린다.
+    test('메뉴를 닫고 초점이 빠진(body) 뒤 100건을 넘으면 옛 행을 고정하지 않는다', async () => {
+      const { grow } = await openAndCloseMenu()
+      act(() => more().blur())
+      expect(document.body).toHaveFocus()
+      await grow()
+      expect(isRow(1)).toBe(false)
     })
   })
 

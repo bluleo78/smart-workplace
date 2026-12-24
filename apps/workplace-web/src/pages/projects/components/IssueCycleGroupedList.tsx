@@ -112,9 +112,11 @@ export function IssueCycleGroupedList({
   const closedHiding = useClosedHidingNotice(!!withDefaultIssueScope(filters).hideInactiveClosed, SECTION_VISIBLE_CYCLES);
   // 행 메뉴 상태 선택지 — 프로젝트 상태 목록(WP-808).
   const statuses = useProjectStatusList(projectKey);
+  // 목록 요소 — 구간이 하나도 없으면 빈 상태를 감싼 칸.
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const rowActions = useIssueRowActions({
     projectKey, canEdit, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
-    selected, onBulkSettled: settleBulk, closedHiding,
+    selected, onBulkSettled: settleBulk, closedHiding, listRoot: rootEl,
   });
 
   const sections = useMemo(
@@ -163,8 +165,6 @@ export function IssueCycleGroupedList({
       return next;
     });
   }, []);
-  // 목록 요소 — 구간이 하나도 없으면 빈 상태를 감싼 칸.
-  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   // 펼친 구간이 모두 확정돼야 「빠졌다」고 판정한다 — 아직 상태를 알리지 않은 구간은 미확정이다.
   const returnSettled =
     cycles.data != null &&

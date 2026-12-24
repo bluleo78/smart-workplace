@@ -470,4 +470,55 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
     // 캐시가 정말 비워졌다(대조) — 남아 있었다면 첫 쪽을 다시 요청하지 않고도 통과할 수 있다.
     expect(firstPageRequests.count()).toBeGreaterThan(requestsBeforeReturn);
   });
+
+  // 삭제를 확정하면 확인 창이 ⋯ 로 돌려준 초점이 행과 함께 사라졌다(WP-3378) — 실제 브라우저의 초점 이동으로 본다.
+  test('행 ⋯ 에서 삭제를 확정하면 다음 행의 ⋯ 에 초점이 있다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    let issues = makeIssues();
+    await mockIssues(page, () => issues, { viewerIsMember: true });
+    await page.route(
+      (url) => url.pathname === `/api/v1/projects/${KEY}/issues/3`,
+      (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        issues = issues.filter((i) => i.number !== 3);
+        return route.fulfill({ status: 204 });
+      },
+    );
+    await page.goto(`/projects/${KEY}`);
+    // 창 렌더링 중인 목록이다.
+    await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
+
+    await page.getByTestId('issue-row-3-menu').focus();
+    await page.keyboard.press('Enter');
+    await page.getByTestId('row-menu-delete').focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).click();
+
+    await expect(page.getByTestId('issue-row-3')).toHaveCount(0);
+    await expect(page.getByTestId('issue-row-4-menu')).toBeFocused();
+  });
+
+  // 「채팅·이슈로 보내기」 창은 메뉴가 닫힌 뒤 열려, 닫으면 초점이 body 로 떨어졌다(WP-3378).
+  test('행 ⋯ 에서 연 보내기 창을 Esc 로 닫으면 그 행의 ⋯ 에 초점이 있다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await mockIssues(page, undefined, { viewerIsMember: true });
+    await page.goto(`/projects/${KEY}`);
+    await expect.poll(() => renderedRowCount(page)).toBeLessThan(100);
+    const more = page.getByTestId('issue-row-3-menu');
+    const dialog = page.getByTestId('send-to-chat-dialog');
+    const sendAndClose = async () => {
+      await page.getByTestId('row-menu-send-to-chat').click();
+      // 창 안으로 초점이 들어간 뒤에 Esc 를 누른다.
+      await expect(dialog.locator(':focus')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(more).toBeFocused();
+    };
+
+    // 우클릭은 초점이 body 인 채 메뉴를 연다 — 창의 기본 복원이 돌아갈 곳이 없어, 메뉴를 연 행을 넘겨야만 ⋯ 로 돌아온다.
+    await page.getByTestId('issue-row-3').click({ button: 'right' });
+    await sendAndClose();
+
+    // 키보드로 ⋯ 에서 연 경우.
+    await page.keyboard.press('Enter');
+    await sendAndClose();
+  });
 });

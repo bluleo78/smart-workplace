@@ -2,6 +2,7 @@
 // 앱 셸 대신 호스트(SendToChatHost)만 띄우고 openSendToChat 으로 연다 — 들어가는 길(토스트·⋯·⬆︎)은 각 화면 테스트가 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { closeSendToChat, openSendToChat, readRecentDestinations } from '@/lib/sendToChat'
@@ -269,5 +270,84 @@ describe('SendToChatDialog', () => {
     await user.click(await screen.findByTestId('send-to-chat-cancel'))
     await waitFor(() => expect(screen.queryByTestId('send-to-chat-dialog')).not.toBeInTheDocument())
     expect(posted).toEqual([])
+  })
+})
+
+// 메뉴에서 연 창은 돌아갈 트리거가 남지 않는다 — 메뉴를 연 행(origin)을 받아 닫을 때 그 행의 ⋯ 로 돌려준다(WP-3378).
+describe('닫은 뒤 초점(WP-3378)', () => {
+  /** 상태 변경으로 행이 새로 그려지는 것을 흉내 낸다 — key 가 바뀌면 DOM 노드가 교체된다. */
+  let redraw: () => void
+  function Page() {
+    const [version, setVersion] = useState(0)
+    redraw = () => setVersion((v) => v + 1)
+    return (
+      <>
+        <ul>
+          <li key={version} data-menu-origin="WP-7">
+            <button type="button" aria-haspopup="menu" aria-label="WP-7 작업 메뉴">
+              ⋯
+            </button>
+          </li>
+        </ul>
+        <button type="button" onClick={() => openSendToChat(issueTarget)}>
+          보내기 열기
+        </button>
+        <SendToChatHost />
+      </>
+    )
+  }
+  const row = () => document.querySelector<HTMLElement>('[data-menu-origin="WP-7"]')!
+  const more = () => screen.getByRole('button', { name: 'WP-7 작업 메뉴', hidden: true })
+
+  async function openFromRow() {
+    const posted: Posted[] = []
+    const view = renderScreen(<Page />, { handlers: handlers(posted) })
+    act(() => openSendToChat(issueTarget, row()))
+    await screen.findByTestId('send-to-chat-dialog')
+    return { ...view, posted }
+  }
+  const closed = () => waitFor(() => expect(screen.queryByTestId('send-to-chat-dialog')).not.toBeInTheDocument())
+
+  test('origin 을 주면 Esc 로 닫을 때 그 행의 ⋯ 로 초점이 간다', async () => {
+    const { user } = await openFromRow()
+    await user.keyboard('{Escape}')
+    await closed()
+    await waitFor(() => expect(more()).toHaveFocus())
+  })
+
+  test('origin 을 주면 취소로 닫을 때도 그 행의 ⋯ 로 초점이 간다', async () => {
+    const { user } = await openFromRow()
+    await user.click(screen.getByTestId('send-to-chat-cancel'))
+    await closed()
+    await waitFor(() => expect(more()).toHaveFocus())
+  })
+
+  test('origin 을 주면 보내기에 성공해 닫혀도 그 행의 ⋯ 로 초점이 간다', async () => {
+    const { user, posted } = await openFromRow()
+    await user.click(within(await screen.findByTestId('send-to-chat-channels')).getByText('일반'))
+    await user.click(screen.getByTestId('send-to-chat-submit'))
+    await closed()
+    expect(posted).toHaveLength(1)
+    await waitFor(() => expect(more()).toHaveFocus())
+  })
+
+  test('창이 떠 있는 동안 그 행이 다시 그려져도 같은 키의 새 행으로 간다', async () => {
+    const { user } = await openFromRow()
+    const before = row()
+    act(() => redraw())
+    expect(before.isConnected).toBe(false)
+    await user.keyboard('{Escape}')
+    await closed()
+    await waitFor(() => expect(more()).toHaveFocus())
+  })
+
+  test('origin 이 없으면 창을 연 단추로 돌아간다(예전 동작)', async () => {
+    const { user } = renderScreen(<Page />, { handlers: handlers([]) })
+    const opener = screen.getByRole('button', { name: '보내기 열기' })
+    await user.click(opener)
+    await screen.findByTestId('send-to-chat-dialog')
+    await user.keyboard('{Escape}')
+    await closed()
+    await waitFor(() => expect(opener).toHaveFocus())
   })
 })

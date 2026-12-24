@@ -131,9 +131,11 @@ function IssueBoardViewInner({
   const updateStatus = useUpdateIssueStatus(projectKey, closedHiding);
   // 키보드로 다른 열에 놓은 카드는 새 열에 다시 그려져 포커스가 빠진다 — 옮긴 카드(숨겨지면 놓은 열)로 잇는다(WP-837).
   const focusKeyboardDrop = useKeyboardDropFocus();
+  // 보드 스크롤 영역 — 삭제 뒤 초점(WP-3378)과 상세 복귀 초점(WP-3283)이 카드를 찾는 범위.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   // 카드 길게 누르기 액션 시트(상태·에픽) — 선택 모드 없음. 시트는 컬럼과 형제로 렌더한다.
   // 카드 메뉴 상태 선택지 — 보드 컬럼과 같은 상태들(개인 보드는 취소 컬럼이 숨으면 취소도 빠진다, WP-808).
-  const cardActions = useIssueRowActions({ projectKey, canEdit, statuses: columns, linkFor: cardTo, closedHiding });
+  const cardActions = useIssueRowActions({ projectKey, canEdit, statuses: columns, linkFor: cardTo, closedHiding, listRoot: scrollEl });
   // 모바일 보드 선택 탭(boardTab) — 상태를 추가하면 새 탭을 고른다.
   const [, setParams] = useSearchParams();
   // 헤더 인라인 이름 변경 중인 컬럼(statusId).
@@ -159,8 +161,7 @@ function IssueBoardViewInner({
     refreshing: columns.some(refreshingOf),
   };
 
-  // 상세를 닫고 돌아오면 열었던 카드에 초점을 돌린다(WP-3283). 카드가 빠졌으면 보드 스크롤 영역에 준다.
-  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // 상세를 닫고 돌아오면 열었던 카드에 초점을 돌린다(WP-3283). 카드가 빠졌으면 보드 스크롤 영역(scrollEl)에 준다.
   // 결과가 모두 확정돼야 「빠졌다」·「다른 열·레인으로 옮겨 갔다」고 판정한다. 받아 둔 결과의 재조회가 실패한 것도 확정이다(data 가 남는다).
   // 첫 조회 실패는 보드 전체가 실패 안내로 바뀌어(아래 failedQueries) 판정할 보드가 없다. 그룹 보드는 마지막 페이지까지(또는 이어 받기 실패까지) 본다.
   const settledQuery = (q: BoardColumnQuery | typeof groupQuery) =>

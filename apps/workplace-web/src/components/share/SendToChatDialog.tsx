@@ -12,6 +12,7 @@ import { issueCommentsApi } from '@/api/issueComments'
 import { messagingApi } from '@/api/messaging'
 import { AppLinkCardPreview } from '@/components/chat/AppLinkCard'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
+import { useMenuFocusReturn } from '@/components/overlay/useMenuFocusReturn'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { SearchInput } from '@/components/ui/search-input'
@@ -243,8 +244,13 @@ function Compose({ target, destination, note, onNote, onChange, onSubmit }: {
 /**
  * 대화상자 본체 — 열 때마다 새로 마운트한다(호스트가 대상별 key 로 띄움). 받는 곳을 고르기 전에는 「보내기」가 막혀 있다.
  * 보내기에 실패하면 창과 쓴 말을 그대로 두고 오류만 알린다(다시 누르면 된다).
+ *
+ * origin 은 이 창을 연 메뉴의 행·줄·단추다(WP-3378). 메뉴 항목은 창이 뜰 때 이미 사라져 대화상자의 기본 복원이 초점을 body 로
+ * 떨어뜨리므로, 데스크톱에서 닫으면 그 요소로 돌려준다. 주지 않으면(실제 단추·토스트) 기본 복원 그대로다.
  */
-export function SendToChatDialog({ target, onClose }: { target: ShareTarget; onClose: () => void }) {
+export function SendToChatDialog({ target, origin, onClose }: { target: ShareTarget; origin?: HTMLElement | null; onClose: () => void }) {
+  // 열린 동안만 마운트되므로 항상 열림.
+  const focusReturn = useMenuFocusReturn(true, origin)
   const isMobile = useIsMobile()
   const { user, activeTenant } = useAuth()
   const owner = user ? { userId: user.id, tenantId: activeTenant?.tenantId ?? null } : null
@@ -342,6 +348,7 @@ export function SendToChatDialog({ target, onClose }: { target: ShareTarget; onC
       <DialogContent
         data-testid="send-to-chat-dialog"
         data-lifted-dialog
+        onCloseAutoFocus={origin ? focusReturn.onCloseAutoFocus : undefined}
         className="z-[80] flex max-h-[min(640px,85vh)] flex-col gap-4 sm:max-w-md"
       >
         <DialogHeader>

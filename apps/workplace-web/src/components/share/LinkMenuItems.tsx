@@ -8,7 +8,8 @@ import { shareShortcutLabels, type ShareTarget } from '@/lib/shareTarget'
 
 import { copyShareKey, linkMenuFlags, openInBrowser } from './shareActions'
 
-export function LinkMenuItems({ target, itemClassName }: { target: ShareTarget; itemClassName?: string }) {
+/** origin: 메뉴 트리거가 보이지 않는 앵커일 때 그 메뉴를 연 행·줄·단추 — 보내기 창을 닫으면 그리로 초점을 돌린다(WP-3378). 실제 트리거가 있는 메뉴는 주지 않는다. */
+export function LinkMenuItems({ target, itemClassName, origin }: { target: ShareTarget; itemClassName?: string; origin?: HTMLElement | null }) {
   // 대상마다 달라지는 보임 규칙은 linkMenuFlags 한 곳에서 정한다.
   const { showKey, showBrowser } = linkMenuFlags(target)
   return (
@@ -20,7 +21,7 @@ export function LinkMenuItems({ target, itemClassName }: { target: ShareTarget; 
         </DropdownMenuItem>
       )}
       {/* 대화상자는 메뉴가 닫힌 다음 틱에 열린다(openSendToChat 이 미룬다) — 같은 틱에 열면 메뉴가 트리거로 돌려주는 초점과 부딪친다. */}
-      <DropdownMenuItem className={itemClassName} data-testid="menu-send-to-chat" onSelect={() => openSendToChat(target)}>
+      <DropdownMenuItem className={itemClassName} data-testid="menu-send-to-chat" onSelect={() => openSendToChat(target, origin)}>
         <MessageSquareShare aria-hidden="true" /> 채팅·이슈로 보내기…
       </DropdownMenuItem>
       {showBrowser && (

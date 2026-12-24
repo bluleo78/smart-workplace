@@ -56,7 +56,7 @@ export function resetIssueReturnFocusForTest(): void {
 }
 
 /** 행이 속한 그룹의 키 — 평면 목록이면 null. */
-function groupKeyOf(row: Element): string | null {
+export function groupKeyOf(row: Element): string | null {
   return row.closest(`[${ROW_GROUP_ATTR}]`)?.getAttribute(ROW_GROUP_ATTR) ?? null;
 }
 

@@ -3,11 +3,17 @@
 // e2e/pages/projects/issue-row-menu.spec.ts 에서 옮겼다. 호버 때만 보이는 ⋯(@input)과 클립보드 복사(@platform)는 E2E 에 남는다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test } from 'vitest'
 
+import { SendToChatHost } from '@/components/share/SendToChatHost'
+import { closeSendToChat } from '@/lib/sendToChat'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
+import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
 import type { ScreenUser } from '@/test/renderScreen'
+import { renderWithProviders } from '@/test/renderWithProviders'
 
+import { createCycle } from '../../../e2e/factories/cycle.factory'
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { makeEpicType, makeTaskType, systemTypes } from '../../../e2e/factories/issueType.factory'
 import { createAgentMember, createMember, createProject } from '../../../e2e/factories/project.factory'
@@ -28,10 +34,19 @@ const C = createIssue({ id: 3, number: 9, projectKey: KEY, title: '첨부 미리
 type Call = { method: string; path: string; body: unknown }
 
 /** 목록·메타·변경 API — 변경은 메모리 db 에 반영해 재조회에도 유지된다. 쓰기 요청은 calls 에 쌓는다. */
-function issueApi(members = [ME, KIM, BOT]) {
-  const db = new Map([A, B, C].map((i) => [i.number, structuredClone(i)]))
+function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
+  const db = new Map(issues.map((i) => [i.number, structuredClone(i)]))
   const calls: Call[] = []
+  // 삭제 손잡이(WP-3378) — hold 가 있으면 DELETE 응답을 붙잡고, fail 이면 500(지우지 않음)이다.
+  // missing 의 번호는 이미 지워진 이슈처럼 404 를 주고 재조회에서 빠진다(부모와 함께 지워진 하위·다른 사람이 먼저 지운 이슈).
+  const del = { hold: null as Promise<void> | null, fail: false, missing: [] as number[] }
+  // 사이클 보기(WP-3378) — 구간별(cycle 파라미터) 이슈 번호. 비어 있으면 사이클이 없다.
+  const cycleRows: Record<string, number[]> = {}
   const handlers = [
+    http.get(`/api/v1/projects/${KEY}/cycles`, () =>
+      HttpResponse.json(Object.keys(cycleRows).length > 0 ? [createCycle({ id: 1, name: '스프린트 1', status: 'ACTIVE' })] : []),
+    ),
+    http.get(`/api/v1/projects/${KEY}/cycles/progress`, () => HttpResponse.json([])),
     http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY, type: 'TEAM', viewerIsMember: true }))),
     http.get(`/api/v1/projects/${KEY}/types`, () => HttpResponse.json(systemTypes())),
     http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json(members)),
@@ -39,7 +54,11 @@ function issueApi(members = [ME, KIM, BOT]) {
     http.get(ISSUES, ({ request }) => {
       const url = new URL(request.url)
       const status = url.searchParams.get('status')
+      const statusId = url.searchParams.get('statusId')
+      const cycle = url.searchParams.get('cycle')
       const all = [...db.values()]
+        .filter((i) => !statusId || String(i.statusId) === statusId)
+        .filter((i) => !cycle || !cycleRows[cycle] || cycleRows[cycle].includes(i.number))
       const list =
         url.searchParams.get('type') === String(makeEpicType().id)
           ? [EPIC]
@@ -57,8 +76,10 @@ function issueApi(members = [ME, KIM, BOT]) {
       calls.push({ method: request.method, path: new URL(request.url).pathname, body })
       const it = db.get(num)
       if (request.method === 'DELETE') {
+        await del.hold
+        if (del.fail) return new HttpResponse(null, { status: 500 })
         db.delete(num)
-        return new HttpResponse(null, { status: 204 })
+        return new HttpResponse(null, { status: del.missing.includes(num) ? 404 : 204 })
       }
       if (it && sub === 'status') Object.assign(it, body?.statusId != null ? statusFieldsOf(body.statusId as number) : { status: body?.status })
       if (it && sub === undefined && body?.priority) it.priority = body.priority as typeof it.priority
@@ -76,7 +97,7 @@ function issueApi(members = [ME, KIM, BOT]) {
       return HttpResponse.json(it ?? {})
     }),
   ]
-  return { handlers, calls }
+  return { handlers, calls, del, cycleRows }
 }
 
 /**
@@ -89,8 +110,8 @@ async function openSubmenu(user: ScreenUser, testId: string) {
 }
 
 /** 목록(또는 보드)을 열고 첫 행이 뜰 때까지 기다린다. */
-async function open(view = 'list&group=none', members?: Parameters<typeof issueApi>[0]) {
-  const api = issueApi(members)
+async function open(view = 'list&group=none', members?: Parameters<typeof issueApi>[0], issues?: Parameters<typeof issueApi>[1]) {
+  const api = issueApi(members, issues)
   const page = renderProjectScreen(`/projects/${KEY}?view=${view}`, { handlers: api.handlers })
   await screen.findByTestId(view.startsWith('board') ? 'issue-card-7' : 'issue-row-7')
   return { ...page, api }
@@ -354,5 +375,125 @@ describe('이슈 카드 메뉴 — 보드', () => {
     // 드래그 시작 판정 — 안내 live region 은 곧바로 onDragOver 문구로 덮이므로, 원본 카드가 placeholder(opacity 0.4)가 되는 것으로 본다.
     await waitFor(() => expect(screen.getByTestId('issue-card-8')).toHaveStyle({ opacity: '0.4' }))
     await user.keyboard('{Escape}')
+  })
+})
+
+describe('삭제 뒤 초점(WP-3378)', () => {
+  // 8 번도 지울 수 있게 보고자를 나로 바꾼 것.
+  const MINE_B = { ...B, reporterId: 1 }
+  const moreOf = (scope: HTMLElement, n: number) => within(scope).getByRole('button', { name: `${KEY}-${n} 작업 메뉴` })
+  const row = (n: number) => document.querySelector<HTMLElement>(`[data-menu-origin="${KEY}-${n}"]`)!
+  const more = (n: number) => moreOf(row(n), n)
+
+  /** n 번의 ⋯ → 삭제 → 확인. */
+  async function remove(user: ScreenUser, n: number, scope: HTMLElement = row(n)) {
+    await user.click(moreOf(scope, n))
+    await user.click(await screen.findByTestId('row-menu-delete'))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+  }
+  const gone = (n: number) => waitFor(() => expect(row(n)).toBeNull())
+
+  test('목록 — ⋯ → 삭제 확정 → 다음 행의 ⋯ 에 초점', async () => {
+    const { user } = await open()
+    await remove(user, 7)
+    await gone(7)
+    await waitFor(() => expect(more(8)).toHaveFocus())
+  })
+
+  test('목록 — DELETE 응답이 늦어도 행이 사라진 뒤 이웃 행에 초점', async () => {
+    const { user, api } = await open()
+    const held = gate()
+    api.del.hold = held.promise
+    await remove(user, 7)
+    // 응답 전 — 창이 닫히며 초점은 지울 행의 ⋯ 로 돌아와 있다.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(more(7)).toHaveFocus())
+    held.release()
+    await gone(7)
+    await waitFor(() => expect(more(8)).toHaveFocus())
+  })
+
+  test('목록 — DELETE 가 실패하면 그 행의 ⋯ 에 초점이 남는다', async () => {
+    const { user, api } = await open()
+    api.del.fail = true
+    await remove(user, 7)
+    expect(await screen.findByText('이슈 삭제에 실패했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(more(7)).toHaveFocus())
+  })
+
+  // 못 지웠다고 답해도 행이 빠지면 초점을 잃는 것은 같다 — 결과가 아니라 행이 있는지로 가린다.
+  test('목록 — 이미 지워진 이슈라 404 여도 재조회에서 행이 빠지면 이웃 행에 초점', async () => {
+    const { user, api } = await open()
+    api.del.missing = [7]
+    await remove(user, 7)
+    await gone(7)
+    await waitFor(() => expect(more(8)).toHaveFocus())
+  })
+
+  test('목록 — 여러 개를 지울 때 연 행만 404 여도 행이 빠지면 남은 행에 초점', async () => {
+    const { user, api } = await open('list&group=none', undefined, [A, MINE_B, C])
+    api.del.missing = [7]
+    await user.click(screen.getByTestId('select-issue-7'))
+    await user.click(screen.getByTestId('select-issue-8'))
+    await remove(user, 7)
+    await gone(7)
+    await gone(8)
+    await waitFor(() => expect(more(9)).toHaveFocus())
+  })
+
+  test('목록 — 여러 개를 지우면 남은 행에 초점', async () => {
+    const { user } = await open('list&group=none', undefined, [A, MINE_B, C])
+    await user.click(screen.getByTestId('select-issue-7'))
+    await user.click(screen.getByTestId('select-issue-8'))
+    await remove(user, 7)
+    await gone(7)
+    await gone(8)
+    await waitFor(() => expect(more(9)).toHaveFocus())
+  })
+
+  test('목록 — 유일한 행을 지우면 빈 상태 칸에 초점', async () => {
+    const { user } = await open('list&group=none', undefined, [A])
+    await remove(user, 7)
+    const empty = await screen.findByTestId('empty-no-issues')
+    await waitFor(() => expect(empty).toHaveFocus())
+  })
+
+  // 8 번은 첫 열의 마지막 — 문서 순서로 다음인 9 번(다른 열)이 아니라 같은 열의 7 번으로 간다.
+  test('보드 — 카드를 지우면 같은 열의 카드에 초점', async () => {
+    const { user } = await open('board', undefined, [A, MINE_B, C])
+    await screen.findByTestId('issue-card-9')
+    await remove(user, 8)
+    await gone(8)
+    await waitFor(() => expect(more(7)).toHaveFocus())
+  })
+
+  test('사이클 보기 — 구간의 마지막 행을 지우면 같은 구간의 행에 초점', async () => {
+    const api = issueApi(undefined, [A, MINE_B, C])
+    Object.assign(api.cycleRows, { '1': [7, 8], null: [9] })
+    const { user } = renderProjectScreen(`/projects/${KEY}?view=list&group=cycle`, { handlers: api.handlers })
+    await screen.findByTestId('issue-row-8')
+    await screen.findByTestId('issue-row-9')
+    await remove(user, 8)
+    await gone(8)
+    await waitFor(() => expect(more(7)).toHaveFocus())
+  })
+})
+
+describe('보내기 창을 닫은 뒤 초점(WP-3378)', () => {
+  afterEach(() => act(() => closeSendToChat()))
+
+  test('행 ⋯ → 채팅·이슈로 보내기 → Esc → 그 행의 ⋯ 에 초점', async () => {
+    const { user } = await open()
+    // 앱 셸(AppLayout)이 까는 대화상자 호스트 — 화면 테스트에는 셸이 없어 옆에 띄운다.
+    server.use(http.get('/api/v1/messaging/channels', () => HttpResponse.json([])))
+    renderWithProviders(<SendToChatHost />)
+    const more = () => within(screen.getByTestId('issue-row-8').closest('tr')!).getByRole('button', { name: `${KEY}-8 작업 메뉴`, hidden: true })
+    await user.click(more())
+    await user.click(await screen.findByTestId('row-menu-send-to-chat'))
+    await screen.findByTestId('send-to-chat-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('send-to-chat-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(more()).toHaveFocus())
   })
 })
