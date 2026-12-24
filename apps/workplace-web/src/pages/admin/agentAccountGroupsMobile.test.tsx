@@ -40,6 +40,7 @@ test('mobile_headerMenuHasGroupAction_andPrimaryIsAddAccount', async () => {
   expect(screen.getAllByTestId('agent-account-group-add')).toHaveLength(1)
   expect(group).toHaveTextContent('+ 그룹')
   expect(group).not.toBe(primary)
+  expect(within(header).getByTestId('mobile-header-inline-action')).toContainElement(group)
   // 누르면 새 그룹 이름 입력이 열리고 Enter 로 만든다.
   await user.click(group)
   await user.type(await screen.findByTestId('agent-account-group-name-input'), '보안{Enter}')
@@ -64,4 +65,20 @@ test('mobile_otherTabs_keepHeaderActionsFolded', async () => {
   await screen.findByTestId('agent-location-new')
   expect(screen.queryByTestId('agent-account-group-add')).toBeNull()
   expect(screen.queryByTestId('agent-account-new')).toBeNull()
+})
+
+test('mobile_settingsTab_hasNoHeaderActions', async () => {
+  renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents/settings',
+    handlers: [http.get('/api/v1/admin/workspace-ai-settings', () => HttpResponse.json({ webSearchAllowed: true }))],
+    auth: { isAdmin: true },
+  })
+  await screen.findByRole('switch', { name: '웹 검색 허용' })
+  for (const id of ['agent-account-new', 'new-agent-trigger', 'agent-account-group-add', 'agent-group-add']) {
+    expect(screen.queryByTestId(id)).toBeNull()
+  }
+  // 머리에 ⋯(더보기)도, 항목이 하나일 때 인라인으로 그려지는 자리도 없다 — 머리 액션이 아예 없다.
+  const header = within(screen.getByTestId('page-header'))
+  expect(header.queryByRole('button', { name: '더보기' })).toBeNull()
+  expect(header.queryByTestId('mobile-header-inline-action')).toBeNull()
 })

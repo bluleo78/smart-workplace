@@ -3,7 +3,7 @@
 // ⋯ 메뉴(기본 지정·이름/최대 AI 수 바꾸기·토큰 재발급·삭제)의 요청과 비활성 판정을 본다.
 // 에이전트 화면 셸(AgentManagementPage, 주소 /settings/agents/locations)을 renderScreen 으로 띄운다.
 // 설치 순서 문구·실행 환경 설명은 매뉴얼 17장 도움말 절(agents.locations 층)로 옮겨 화면 본문에는 없다 — 칸·대화상자가 그 절로 이어지는지(data-help)를
-// 여기서 본다(WP-1507). AI 화면 참고가 그 절 요약으로 실리는지는 탭 셋을 함께 agentManagement.test.tsx 가 본다.
+// 여기서 본다(WP-1507). AI 화면 참고가 그 절 요약으로 실리는지는 탭 넷을 함께 agentManagement.test.tsx 가 본다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'

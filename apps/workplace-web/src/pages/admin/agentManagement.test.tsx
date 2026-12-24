@@ -285,7 +285,27 @@ test('개인 비서 표시 토글 — 계정 탭에서는 없다 (WP-2955)', asy
   await waitFor(() => expect(screen.queryByTestId('include-personal-toggle')).toBeNull())
 })
 
-// 에이전트 화면 탭 셋(목록·실행 환경·계정) — 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.
+test('설정 탭 — 네 번째 탭이고 웹 검색 허용만 있고 머리 단추·개인 비서 표시가 없다 (WP-3397)', async () => {
+  const api = agentApi()
+  const { user, location } = renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents',
+    handlers: [http.get('/api/v1/admin/workspace-ai-settings', () => HttpResponse.json({ webSearchAllowed: false })), ...api.handlers],
+    auth: { isAdmin: true },
+  })
+  await screen.findByTestId('agent-row-100')
+  expectHelpTarget(screen.getByTestId('agent-tab-settings'), 'agents.settings')
+  await user.click(screen.getByTestId('agent-tab-settings'))
+  expect(location()).toBe('/settings/agents/settings')
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['목록', '실행 환경', '계정', '설정'])
+  expect(await screen.findByRole('switch', { name: '웹 검색 허용' })).toHaveAttribute('aria-checked', 'false')
+  // 다른 탭의 머리 단추·개인 비서 표시·표는 없다.
+  for (const id of ['new-agent-trigger', 'agent-group-add', 'agent-location-new', 'agent-account-new', 'agent-account-group-add', 'include-personal-toggle']) {
+    expect(screen.queryByTestId(id)).toBeNull()
+  }
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+// 에이전트 화면 탭 넷(목록·실행 환경·계정·설정) — 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.
 test.each([
   {
     tab: '목록',
@@ -317,8 +337,16 @@ test.each([
     view: '설정 · 계정',
     facts: [{ label: '소개', value: '계정 본문. 사용률을 본다.' }],
   },
+  {
+    tab: '설정',
+    path: '/settings/agents/settings',
+    handlers: () => [http.get('/api/v1/admin/workspace-ai-settings', () => HttpResponse.json({ webSearchAllowed: true }))],
+    row: 'workspace-ai-settings',
+    view: '설정 · 에이전트 설정',
+    facts: [{ label: '소개', value: '설정 본문. 웹 검색 허용을 정한다.' }],
+  },
 ])('$tab 탭 — 설정 가이드 단추·칸이 없고, 화면 참고에 화면 이름과 매뉴얼 설명이 실린다 (WP-1507)', async ({ path, handlers, row, view, facts }) => {
-  renderScreen(withScreenContextProbe(<AgentManagementPage />), { path, handlers: handlers() })
+  renderScreen(withScreenContextProbe(<AgentManagementPage />), { path, handlers: handlers(), auth: { isAdmin: true } })
   await screen.findByTestId(row)
   await waitFor(() => expect(currentScreenContext()?.scope?.facts).toBeDefined())
   expect(currentScreenContext()!.view).toBe(view)

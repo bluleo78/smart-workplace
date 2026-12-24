@@ -37,7 +37,6 @@ const [AuditLogListPage, loadAuditLogListPage] = preloadableLazy(() => import('.
 const HelpMetricsPage = lazy(() => import('./pages/admin/HelpMetricsPage'))
 const AiStatusOverviewPage = lazy(() => import('./pages/admin/aiStatus/AiStatusOverviewPage'))
 const AiStatusHistoryPage = lazy(() => import('./pages/admin/aiStatus/AiStatusHistoryPage'))
-const AiPolicyPage = lazy(() => import('./pages/admin/AiPolicyPage'))
 const [AgentManagementPage, loadAgentManagementPage] = preloadableLazy(() => import('./pages/admin/AgentManagementPage'))
 const AgentDetailPage = lazy(() => import('./pages/admin/AgentDetailPage'))
 const [ProjectListPage, loadProjectListPage] = preloadableLazy(() => import('./pages/projects/ProjectListPage'))
@@ -539,11 +538,11 @@ export default function App() {
                     <Route path="settings/help-metrics" element={<HelpMetricsPage />} />
                     <Route path="settings/ai-status" element={<AiStatusOverviewPage />} />
                     <Route path="settings/ai-status/history" element={<AiStatusHistoryPage />} />
-                    <Route path="settings/ai-policy" element={<AiPolicyPage />} />
-                    {/* 에이전트(WP-1281·1451) — 한 화면 세 탭 [목록 | 실행 환경 | 계정] + 상세 페이지. locations·accounts 는 정적 경로라 :id 보다 먼저 맞는다. */}
+                    {/* 에이전트(WP-1281·1451) — 한 화면 네 탭 [목록 | 실행 환경 | 계정 | 설정] + 상세 페이지. locations·accounts·settings 는 정적 경로라 :id 보다 먼저 맞는다. */}
                     <Route path="settings/agents" element={<AgentManagementPage />} />
                     <Route path="settings/agents/locations" element={<AgentManagementPage />} />
                     <Route path="settings/agents/accounts" element={<AgentManagementPage />} />
+                    <Route path="settings/agents/settings" element={<AgentManagementPage />} />
                     <Route path="settings/agents/:id" element={<AgentDetailPage />} />
                   </Route>
                 </Route>
@@ -553,6 +552,8 @@ export default function App() {
                 {/* 관리 화면의 옛 주소 — 리다이렉트 자체는 가드가 필요 없고 도착지 화면이 AdminRoute 로 가드한다(WP-3108). */}
                 <Route path="settings/wiki-sharing" element={<Navigate to="/settings/apps/wiki" replace />} />
                 <Route path="settings/agent-locations" element={<Navigate to="/settings/agents/locations" replace />} />
+                {/* WP-3397 「AI 정책」 화면은 에이전트 화면의 설정 탭으로 옮겼다 */}
+                <Route path="settings/ai-policy" element={<Navigate to="/settings/agents/settings" replace />} />
                 <Route path="admin/*" element={<AdminRedirect />} />
 
                 {/* 없는 주소 — 앱 셸(사이드바·헤더·main) 안에서 그려 다른 메뉴로 바로 갈 수 있게 한다(WP-924).

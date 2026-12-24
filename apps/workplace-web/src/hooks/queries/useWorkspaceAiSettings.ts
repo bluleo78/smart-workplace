@@ -1,4 +1,4 @@
-// WP-3175 관리자 워크스페이스 AI 설정 쿼리 — AI 정책 화면의 「AI 비서 웹 검색」 절이 쓴다(WP-3368 에서 에이전트 화면에서 옮김).
+// WP-3175 관리자 워크스페이스 AI 설정 쿼리 — 에이전트 화면 설정 탭의 「AI 비서 웹 검색」 절이 쓴다(WP-3397).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { getWorkspaceAiSettings, updateWorkspaceAiSettings } from '../../api/workspaceAiSettings';
