@@ -3,6 +3,8 @@ import { memo, useEffect, useRef, useState } from 'react'
 
 import { blobToText, toVerifiedPdfBlob } from '../../api/blobContent'
 import { useObservedBox } from '../../hooks/useObservedBox'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { useWindowReturn } from '../../hooks/useWindowReturn'
 import { formatFileSize } from '../../lib/formatters'
 import { SCROLL_REGION_RING_INSET, scrollRegionProps } from '../../lib/scrollRegion'
 import { cn } from '../../lib/utils'
@@ -20,7 +22,8 @@ import { PdfPages } from './PdfPages'
 import type { ViewerItem } from './types'
 import { useConvertedSource } from './useConvertedSource'
 import { useDrivePlaybackUrl } from './useDrivePlaybackUrl'
-import { type PreviewProgress, type PreviewSource, usePreviewBlob } from './usePreviewBlob'
+import { useHeldSource } from './useHeldSource'
+import { type PreviewProgress, usePreviewBlob } from './usePreviewBlob'
 import { itemPreviewKind } from './viewerItems'
 
 /** 텍스트 미리보기 최대 길이(과대 파일 보호). */
@@ -110,7 +113,7 @@ function PaperCard({ children }: { children: React.ReactNode }) {
 
 /**
  * 뷰어 본문 — 종류별 렌더와 상태 화면(로딩·오류·10MB 확인·미지원·사용 불가).
- * 항목이 바뀌면 이전 결과를 비우고 다시 변환한다(넘김 대응 — 호출부가 key={item.key} 도 준다).
+ * 항목이나 형식이 바뀌면 호출부의 key 로 새로 붙어 앞 결과가 남지 않는다. 같은 파일의 내용만 바뀌면 새 내용이 올 때까지 앞 결과를 보인다.
  * 기존 드라이브 미리보기 모달의 본문 변환 로직을 이식한 것이며, PDF 는 검증된 blob 을 pdf.js(PdfPages)로 전 페이지 그린다.
  * memo — 뷰어는 끌기 끝·바 토글·시트·blob 보고마다 다시 그려지는데 본문 props(항목·배율·고정 콜백)는 그대로인 경우가 많다.
  * 콜백 props(onPage·onSource)는 호출부가 항목 key 동안 고정된 참조로 넘긴다.
@@ -144,7 +147,7 @@ export const ViewerBody = memo(function ViewerBody({
   /**
    * 원본 blob 상태 보고(WP-278) — 모바일 ⤴ 공유는 제스처 직후 동기 호출이 필요해 뷰어가 blob 을 미리 들고 있어야 한다.
    * fetches = 이 항목이 지금 blob 을 받는(받을) 상태인가 — 미지원·사용 불가·10MB 동의 대기·오류면 거짓.
-   * 항목 구분은 호출부 몫 — 이 컴포넌트는 key={item.key} 로 항목마다 새로 붙으므로 보고는 늘 지금 항목의 것이다.
+   * 항목 구분은 호출부 몫 — 이 컴포넌트는 key 로 항목마다 새로 붙으므로 보고는 늘 지금 항목의 것이다.
    */
   onSource?: (s: { blob: Blob | null; fetches: boolean; unplayable?: boolean }) => void
   /** 영상·오디오 재생 세션(WP-281) — 자동재생 대상·위치 기억·재생 상태 보고. 뷰어가 열린 동안 고정된 객체. */
@@ -179,7 +182,8 @@ export const ViewerBody = memo(function ViewerBody({
   const originalSource = usePreviewBlob(item, renderable && !converted && !streams, { trackProgress: isMedia })
   const convertedSource = useConvertedSource(item, converted)
   const playback = useDrivePlaybackUrl(streams ? (item.playback ?? null) : null)
-  const source: PreviewSource = converted ? convertedSource : originalSource
+  // 같은 파일의 원본이 바뀌어 다시 받을 때는 새 내용이 올 때까지, 실패하면 그대로 보던 내용을 둔다(WP-3355 리뷰 후속).
+  const source = useHeldSource(converted ? convertedSource : originalSource)
   const { blob, confirmSize } = source
   const retry = streams ? playback.retry : source.retry
   const download = () => void source.download()
@@ -187,7 +191,9 @@ export const ViewerBody = memo(function ViewerBody({
   const [content, setContent] = useState<BodyContent | null>(null)
   const [convertError, setConvertError] = useState(false)
   // 재생 불가(코덱 미지원 등 플레이어 error 이벤트)·브라우저가 못 그리는 이미지(img error) — 실패 화면이 아니라 미지원 화면 + 다운로드로 바꾼다(스펙 §5.3).
-  const [unplayable, setUnplayable] = useState(false)
+  // 그 내용(object URL)에 묶는다 — 새 내용으로 바뀌면 되돌아가고, 새 내용을 그릴 수 없어 옛 것이 남으면 그대로다.
+  const contentUrl = content?.k === 'url' ? content.url : null
+  const [unplayable, setUnplayable] = useResetOnChange(contentUrl, false)
   // 재생 주소로 연 항목의 미디어 오류 때 주소를 한 번 다시 받았는가 — 만료·새 버전으로 주소가 404 가 된 경우를 살리고,
   // 다시 받은 주소로도 안 되면(코덱 미지원 등) 미지원 화면. 한 번뿐이라 되풀이하지 않는다.
   const [reissued, setReissued] = useState(false)
@@ -199,12 +205,28 @@ export const ViewerBody = memo(function ViewerBody({
       setUnplayable(true)
     }
   }
+  // 받은 PDF 를 pdf.js 가 열지 못함 — 앞 문서가 남아 있으면(kept) 그대로 보이고, 아니면 비워서 실패 화면으로.
+  const onPdfError = (kept: boolean) => {
+    if (!kept) setContent(null)
+    setConvertError(true)
+  }
   // 이미지 확대 계산용 — 본문 내용 영역 크기(패딩 제외)와 이미지 원본 크기.
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
+  const [natural, setNatural] = useResetOnChange<{ w: number; h: number } | null>(contentUrl, null)
   const box = useObservedBox(bodyEl, kind === 'IMAGE')
   const fitWidth = natural && box ? fitImageWidth(natural.w, natural.h, box.w, box.h) : null
-  const error = source.error || convertError || playback.error
+  // 새로 받은 것을 그릴 수 없어도 보던 내용이 있으면 실패 화면으로 덮지 않는다.
+  const error = source.error || (convertError && content == null) || playback.error
+  // 새 내용을 받지 못했으면 창으로 돌아올 때마다 다시 받는다 — 수정 시각이 그대로라 경로만으로는 다시 받지 않는다.
+  const stale = source.stale || (convertError && content != null && !source.held)
+  useWindowReturn(() => {
+    if (!stale) return
+    // 다시 받는 중에는 stale 이 아니게 한다 — 복귀 이벤트가 겹치거나 창을 자주 오가도 받던 것을 끊고 처음부터 받지 않게.
+    setConvertError(false)
+    // 보일 옛 내용이 없으면(처음부터 그릴 수 없던 파일) 비우고 받는다 — 또 실패했을 때 오류 화면과 [다시 시도]가 나오게.
+    if (content == null) source.retry()
+    else source.refresh()
+  })
   // 부모(뷰어)에 blob 상태를 알린다 — 콜백은 최신값 ref 로 읽어 이펙트가 콜백 정체성에 흔들리지 않게.
   const onSourceRef = useRef(onSource)
   useEffect(() => {
@@ -212,8 +234,9 @@ export const ViewerBody = memo(function ViewerBody({
   })
   // 원본이 아닌 blob(변환 PDF)은 보고하지 않는다 — 모바일 ⤴ 공유·저장이 변환 PDF 를 원본(.hwp) 이름으로 내보내지 않게.
   // 재생 주소로 여는 항목은 blob 을 받지 않으므로 거짓 — 모바일 ⤴ 공유가 오지 않을 blob 을 기다리지 않게(저장은 /download 로 받는다).
-  const fetches = source.isOriginal && renderable && !item.unavailable && confirmSize == null && !error && !streams
-  const reportedBlob = source.isOriginal ? blob : null
+  const fetches = source.isOriginal && renderable && !item.unavailable && confirmSize == null && !error && !stale && !streams
+  // 대신 보이는 옛 내용(held)도 넘기지 않는다 — 고치기 전 파일이 공유·저장되지 않게.
+  const reportedBlob = source.isOriginal && !source.held ? blob : null
   // unplayable — 재생 불가로 미지원 화면이 된 영상·오디오. 뷰어가 이 항목을 미디어로 다루지 않게(키·터치 규칙) 함께 알린다.
   useEffect(() => {
     onSourceRef.current?.({ blob: reportedBlob, fetches, unplayable })
@@ -235,21 +258,13 @@ export const ViewerBody = memo(function ViewerBody({
   const fillsFrame =
     !error && (((kind === 'PDF' || converted) && content?.k === 'pdf') || (kind === 'HTML' && content?.k === 'text'))
 
-  // 받은 blob → 종류별 표시 형태. blob 이 바뀌면(파일 전환) 이전 결과를 비우고 다시 변환한다.
+  // 받은 blob → 종류별 표시 형태. 같은 파일의 새 blob 이면 변환이 끝날 때까지 앞 결과를 그대로 보인다(파일 전환은 key 로 새로 붙는다).
   useEffect(() => {
     let alive = true
-    let created: string | null = null
-    setContent(null)
     setConvertError(false)
-    if (!blob) return
-    const showUrl = (b: Blob) => {
-      const u = URL.createObjectURL(b)
-      if (alive) {
-        created = u
-        setContent({ k: 'url', url: u })
-      } else {
-        URL.revokeObjectURL(u)
-      }
+    if (!blob) {
+      setContent(null)
+      return
     }
     const convert = async () => {
       // 0 바이트: 텍스트류는 빈 문서(오류 아님), 그 외 형식은 그릴 수 없으므로 실패 화면.
@@ -260,8 +275,8 @@ export const ViewerBody = memo(function ViewerBody({
         }
         throw new Error('empty blob')
       }
-      // 이미지·영상·오디오는 object URL 로 그린다(해제는 아래 정리 — 언마운트 = 닫기·넘김 때).
-      if (kind === 'IMAGE' || isMedia) showUrl(blob)
+      // 이미지·영상·오디오는 object URL 로 그린다(해제는 아래 contentUrl 이펙트).
+      if (kind === 'IMAGE' || isMedia) setContent({ k: 'url', url: URL.createObjectURL(blob) })
       // PDF(변환 PDF 포함)는 시그니처 검증 + application/pdf 재래핑을 통과해야만 뷰어로 넘긴다.
       else if (kind === 'PDF' || kind === 'CONVERTED_PDF') {
         const verified = await toVerifiedPdfBlob(blob)
@@ -282,9 +297,12 @@ export const ViewerBody = memo(function ViewerBody({
     void convert().catch(() => alive && setConvertError(true))
     return () => {
       alive = false
-      if (created) URL.revokeObjectURL(created)
     }
   }, [blob, kind, textLike, isMedia])
+  // object URL 은 그 내용이 화면에서 물러날 때(새 내용으로 바뀜·언마운트) 푼다 — 새 blob 의 변환이 실패해 옛 내용이 남아도 주소가 살아 있게.
+  useEffect(() => {
+    if (contentUrl) return () => URL.revokeObjectURL(contentUrl)
+  }, [contentUrl])
 
   // 이미지는 확대하면 본문 자체가 가로로 넘친다 — 표와 같은 규칙으로 포커스 가능한 스크롤 영역이 되어,
   // 클릭·Tab 으로 들어온 채 실제로 넘치면 ←/→ 가 파일 넘김 대신 스크롤에 쓰인다.
@@ -395,7 +413,7 @@ export const ViewerBody = memo(function ViewerBody({
         />
       )}
       {!error && (kind === 'PDF' || converted) && content?.k === 'pdf' && (
-        <PdfPages blob={content.blob} zoom={zoom} onPage={onPage} onError={() => setConvertError(true)} />
+        <PdfPages blob={content.blob} zoom={zoom} onPage={onPage} onError={onPdfError} />
       )}
       {!error && kind === 'MARKDOWN' && text != null && (
         <PaperCard>

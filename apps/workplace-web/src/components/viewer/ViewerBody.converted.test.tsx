@@ -1,6 +1,6 @@
 // ViewerBody 변환 미리보기(WP-431·WP-1457) — DOCX·DOC·HWP·PPT 를 서버 변환 PDF 로 그릴 때의 상태 화면과 배선.
 // 폴링 훅(useConvertedPreview)·PDF 검증·pdf.js 렌더러는 끊고, 상태별로 어떤 화면·버튼이 나오는지만 본다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '../../test/renderWithProviders'
@@ -36,7 +36,16 @@ vi.mock('../../api/blobContent', () => ({
   blobToText: async () => '',
 }))
 vi.mock('./PdfPages', () => ({
-  PdfPages: ({ blob }: { blob: Blob }) => <div data-testid="pdf-pages" data-size={blob.size} />,
+  PdfPages: ({ blob, onError }: { blob: Blob; onError: (kept: boolean) => void }) => (
+    <div data-testid="pdf-pages" data-size={blob.size}>
+      <button type="button" onClick={() => onError(true)}>
+        새 문서만 못 엶
+      </button>
+      <button type="button" onClick={() => onError(false)}>
+        문서를 못 엶
+      </button>
+    </div>
+  ),
 }))
 
 const download = vi.hoisted(() => vi.fn())
@@ -212,5 +221,85 @@ describe('ViewerBody DOCX — 서버 변환 PDF(WP-1457)', () => {
     renderBody(docx())
     expect(screen.getByTestId('preview-unsupported')).toBeInTheDocument()
     expect(api.fetchBlobByPath).not.toHaveBeenCalled()
+  })
+})
+
+describe('같은 파일의 원본이 바뀌어 다시 변환할 때(WP-3355 리뷰 후속)', () => {
+  const body = (item: ViewerItem) => <ViewerBody item={item} zoom={1} onPage={() => {}} />
+  const newer = new Blob(['%PDF-1.7 newer content'], { type: 'application/pdf' })
+  const shown = () => screen.getByTestId('pdf-pages').getAttribute('data-size')
+
+  it('변환하는 동안 보던 PDF 를 두고, 새 PDF 가 오면 바꾼다', async () => {
+    hook.state = { s: 'ready', blob: pdf }
+    const { rerender } = renderWithProviders(body(docx({ previewPath: '/p?v=1' })))
+    await screen.findByTestId('pdf-pages')
+    hook.state = { s: 'converting' }
+    rerender(body(docx({ previewPath: '/p?v=2' })))
+    expect(shown()).toBe(String(pdf.size))
+    expect(screen.queryByTestId('preview-converting')).toBeNull()
+    hook.state = { s: 'ready', blob: newer }
+    rerender(body(docx({ previewPath: '/p?v=2', sizeBytes: 1 })))
+    await waitFor(() => expect(shown()).toBe(String(newer.size)))
+  })
+
+  it.each<[string, ConvertedState]>([
+    ['받기 실패', { s: 'error' }],
+    ['변환 실패', { s: 'failed', code: 'UNAVAILABLE', transient: true }],
+  ])('%s면 보던 PDF 를 그대로 두고 창으로 돌아올 때 다시 받는다', async (_name, failed) => {
+    hook.state = { s: 'ready', blob: pdf }
+    const { rerender } = renderWithProviders(body(docx({ previewPath: '/p?v=1' })))
+    await screen.findByTestId('pdf-pages')
+    // 받은 것이 최신이면 돌아와도 다시 받지 않는다.
+    fireEvent.focus(window)
+    expect(hook.retry).not.toHaveBeenCalled()
+
+    hook.state = failed
+    rerender(body(docx({ previewPath: '/p?v=2' })))
+    expect(shown()).toBe(String(pdf.size))
+    expect(screen.queryByTestId('preview-error')).toBeNull()
+    expect(screen.queryByTestId('preview-unsupported')).toBeNull()
+    fireEvent.focus(window)
+    expect(hook.retry).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[string, ConvertedState]>([
+    ['변환 대상 아님', { s: 'unsupported' }],
+    ['영구 변환 실패', { s: 'failed', code: 'CORRUPT', transient: false }],
+  ])('%s이면 보던 PDF 를 두되 돌아와도 되풀이해 묻지 않는다', async (_name, failed) => {
+    hook.state = { s: 'ready', blob: pdf }
+    const { rerender } = renderWithProviders(body(docx({ previewPath: '/p?v=1' })))
+    await screen.findByTestId('pdf-pages')
+    hook.state = failed
+    rerender(body(docx({ previewPath: '/p?v=2' })))
+    expect(shown()).toBe(String(pdf.size))
+    fireEvent.focus(window)
+    expect(hook.retry).not.toHaveBeenCalled()
+  })
+
+  it('pdf.js 가 새 문서만 못 열면 앞 문서를 두고 다음에 다시 받고, 보일 문서가 없으면 오류 화면이다', async () => {
+    hook.state = { s: 'ready', blob: pdf }
+    renderWithProviders(body(docx()))
+    fireEvent.click(await screen.findByRole('button', { name: '새 문서만 못 엶' }))
+    expect(screen.queryByTestId('preview-error')).toBeNull()
+    // 복귀 이벤트 둘이 겹쳐도 한 번만 다시 받는다.
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(hook.retry).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '문서를 못 엶' }))
+    expect(screen.getByTestId('preview-error')).toBeInTheDocument()
+  })
+
+  it('새로 받은 PDF 가 깨졌어도 보던 PDF 를 두고, 돌아올 때 다시 받는다', async () => {
+    hook.state = { s: 'ready', blob: pdf }
+    const { rerender } = renderWithProviders(body(docx({ previewPath: '/p?v=1' })))
+    await screen.findByTestId('pdf-pages')
+    verify.fail = true
+    hook.state = { s: 'ready', blob: newer }
+    rerender(body(docx({ previewPath: '/p?v=2' })))
+    await act(async () => {})
+    expect(shown()).toBe(String(pdf.size))
+    expect(screen.queryByTestId('preview-error')).toBeNull()
+    fireEvent.focus(window)
+    expect(hook.retry).toHaveBeenCalledTimes(1)
   })
 })

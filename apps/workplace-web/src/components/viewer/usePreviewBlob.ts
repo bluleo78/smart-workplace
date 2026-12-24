@@ -111,7 +111,12 @@ export function usePreviewBlob(
     confirm: () => setConsentedKey(item.key),
     // 이미 받은 blob 이 있으면 다시 받지 않는다(감사 경로가 따로 없는 항목) — 판단은 downloadViewerItem.
     download: () => downloadViewerItem(item, blob),
-    retry: () => setAttempt((n) => n + 1),
+    // 이펙트를 기다리지 않고 바로 비운다 — 누른 렌더에 앞 결과가 남아 있으면 다시 받는 중인지 알 수 없다.
+    retry: () => {
+      setBlob(null)
+      setError(false)
+      setAttempt((n) => n + 1)
+    },
     isOriginal: true,
     failed: null,
     unsupported: false,

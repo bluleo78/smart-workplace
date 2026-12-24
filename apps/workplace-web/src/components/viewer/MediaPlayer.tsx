@@ -64,6 +64,9 @@ export function MediaPlayer({
     latest.current = { session, onError, itemKey }
   })
 
+  // 직전에 붙였던 주소와 떼는 순간 재생 중이었는가 — 처음이거나 같은 주소를 다시 붙이면(StrictMode) 자동재생 판정을 따른다.
+  const previous = useRef<{ url: string; playing: boolean } | null>(null)
+
   const box = useObservedBox(wrap, kind === 'VIDEO')
 
   useEffect(() => {
@@ -89,7 +92,9 @@ export function MediaPlayer({
     el.addEventListener('ended', onStop)
     el.addEventListener('error', onFail)
     el.src = url
-    if (latest.current.session?.autoplay(key)) {
+    // 같은 항목을 다시 받았으면(원본이 바뀜·주소 재발급) 재생 중이었을 때만 잇는다 — 멈춰 둔 것이 저절로 재생되지 않게(WP-3355 리뷰 후속).
+    const before = previous.current
+    if (before && before.url !== url ? before.playing : latest.current.session?.autoplay(key)) {
       // 속성(autoplay) 대신 play() — 거부를 잡아 폴백 버튼을 띄우려고. AbortError 는 곧바로 정리(넘김·StrictMode)되며 끊긴 것이라 무시.
       el.play().catch((err: unknown) => {
         if (alive && !(err instanceof DOMException && err.name === 'AbortError')) setBlocked(true)
@@ -97,6 +102,7 @@ export function MediaPlayer({
     }
     return () => {
       alive = false
+      previous.current = { url, playing: !el.paused }
       // 위치를 먼저 남기고(돌아오면 이어 보기) 리스너를 뗀 뒤 정지·src 제거·load() 로 디코더와 버퍼를 놓는다(스펙 §5.3 #5).
       // 메타데이터 전(복원 전)에 떠나면 0 으로 덮지 않는다 — 돌아왔다 곧바로 다시 넘겨도 기억한 위치가 남게.
       if (el.readyState >= HTMLMediaElement.HAVE_METADATA) latest.current.session?.savePosition(key, el.currentTime)

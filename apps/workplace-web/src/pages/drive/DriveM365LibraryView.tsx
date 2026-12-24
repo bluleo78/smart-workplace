@@ -58,10 +58,12 @@ import { useM365Upload } from './m365/useM365Upload'
 
 /**
  * 표 열 — 이름(남는 폭) · 수정한 사람 · 수정한 날 · 크기 · 메뉴. 좁은 폭은 이름 칸(메타 한 줄 포함)과 메뉴 칸만 둔다.
+ * 어느 쪽인지는 창 폭이 아니라 목록 폭(목록의 @container)으로 정한다 — 넓은 창이라도 AI 옆 패널을 열면 고정 폭 열이 이름을 밀어내기 때문.
+ * 52rem 은 고정 폭(열 30rem + 사이 3rem)과 좌우 여백 2rem 을 빼고 이름에 17rem 이 남는 폭이다.
  * lg 부터 마지막 칸은 「편집」 단추까지 담는 6rem(WP-3355) — 행마다 따로 그리드라 auto 면 머리 줄과 어긋난다.
  */
 const ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3 lg:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_6rem]'
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 @min-[52rem]:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] @min-[52rem]:gap-3 lg:@min-[52rem]:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_6rem]'
 
 /** 원본 서비스별 화면 문구(WP-3354) — 화면이 어느 쪽인지 한 번 정하고 배지·단추·안내·표 이름·행 메뉴가 함께 쓴다. */
 const SOURCE_COPY = {
@@ -279,8 +281,8 @@ export function DriveM365LibraryView() {
             <ChatEmptyState icon={<Folder className="h-10 w-10" />} title="이 폴더는 비어 있습니다" description="" />
           </div>
         ) : (
-          <div role="table" aria-label={copy.table} data-testid="drive-m365-list">
-            <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+          <div role="table" aria-label={copy.table} className="@container" data-testid="drive-m365-list">
+            <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground @min-[52rem]:grid', pageGutterClass)}>
               <span role="columnheader">이름</span>
               <span role="columnheader">수정한 사람</span>
               <span role="columnheader">수정한 날</span>
@@ -415,18 +417,18 @@ function M365Row({ item, actions, onOpen }: { item: SharePointItem; actions: () 
           <button type="button" onClick={onOpen} className="block max-w-full truncate text-left font-medium hover:underline">
             {item.name}
           </button>
-          <p className="truncate text-xs text-muted-foreground sm:hidden" data-testid={`drive-m365-meta-${item.id}`}>
+          <p className="truncate text-xs text-muted-foreground @min-[52rem]:hidden" data-testid={`drive-m365-meta-${item.id}`}>
             {m365MetaLine(item)}
           </p>
         </div>
       </div>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className="hidden truncate text-muted-foreground @min-[52rem]:block">
         {item.lastModifiedBy ?? ''}
       </span>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className="hidden truncate text-muted-foreground @min-[52rem]:block">
         {item.lastModifiedAt ? formatDateOnly(item.lastModifiedAt) : ''}
       </span>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className="hidden truncate text-muted-foreground @min-[52rem]:block">
         {m365SizeLabel(item)}
       </span>
       <div role="cell" className="flex items-center justify-end gap-1 pointer-coarse:gap-2.5">
