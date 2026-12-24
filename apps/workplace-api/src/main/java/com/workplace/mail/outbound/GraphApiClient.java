@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -76,17 +77,30 @@ public class GraphApiClient {
   private final M365GraphProperties props;
   private final Duration readTimeout;
 
+  /** 본문 멈춤 제한의 상한 — 운영값은 가장 긴 요청 제한과 같아 걸리지 않고, 테스트가 짧은 값을 넣어 기다리지 않게 한다. */
+  private final Duration maxBodyIdle;
+
   public GraphApiClient(HttpClient http, ObjectMapper mapper, M365GraphProperties props) {
-    this(http, mapper, props, READ_TIMEOUT);
+    this(http, mapper, props, READ_TIMEOUT, COMPLETE_TIMEOUT);
   }
 
-  /** 조회 제한 시간을 따로 주는 생성자 — 테스트가 짧은 값을 넣는다. */
+  /** 조회와 본문 멈춤의 제한 시간을 따로 주는 생성자 — 테스트가 짧은 값을 넣는다. */
   GraphApiClient(
       HttpClient http, ObjectMapper mapper, M365GraphProperties props, Duration readTimeout) {
+    this(http, mapper, props, readTimeout, readTimeout);
+  }
+
+  private GraphApiClient(
+      HttpClient http,
+      ObjectMapper mapper,
+      M365GraphProperties props,
+      Duration readTimeout,
+      Duration maxBodyIdle) {
     this.http = http;
     this.mapper = mapper;
     this.props = props;
     this.readTimeout = readTimeout;
+    this.maxBodyIdle = maxBodyIdle;
   }
 
   /**
@@ -255,12 +269,13 @@ public class GraphApiClient {
           continue;
         }
         if (status < 200 || status >= 300) {
-          String errorCode;
-          // 본문을 끝까지 읽든 못 읽든 연결을 돌려주려고 항상 닫는다
-          try (InputStream err = new IdleTimeoutInputStream(resp.body(), readTimeout)) {
-            errorCode =
-                extractErrorCode(
-                    new String(err.readNBytes(ERROR_BODY_LIMIT), StandardCharsets.UTF_8));
+          String errorCode = null;
+          try {
+            byte[] err = readBody(resp.body(), readTimeout, ERROR_BODY_LIMIT);
+            errorCode = extractErrorCode(new String(err, StandardCharsets.UTF_8));
+          } catch (IOException e) {
+            // 본문을 못 읽어도 받은 상태는 알린다 — 401 이면 호출부가 새 토큰으로 다시 시도한다(WP-3441)
+            log.warn("Graph 원문 스트림 오류 본문을 읽지 못함: status={}", status);
           }
           log.error("Graph 원문 스트림 오류: status={} errorCode={}", status, errorCode);
           throw new GraphHttpException(status, errorCode);
@@ -324,9 +339,9 @@ public class GraphApiClient {
     extraHeaders.forEach(builder::header);
     try {
       Fetched resp = fetch(builder.GET());
-      if (resp.status() < 200 || resp.status() >= 300) {
+      if (!resp.isSuccess()) {
         // 응답 바디 전체 대신 error 코드만 추출 — 토큰·secret 등 민감 정보 로그 노출 방지
-        String errorCode = extractErrorCode(resp.text());
+        String errorCode = extractErrorCode(resp.errorText());
         // WP-2625 5회차: 호출부가 만료된 delta 커서(syncStateNotFound)를 가릴 수 있게 오류 코드도 싣는다
         GraphHttpException failure = new GraphHttpException(resp.status(), errorCode);
         if (notFoundExpected && failure.isNotFound()) {
@@ -354,7 +369,8 @@ public class GraphApiClient {
    * WP-986: Graph 리소스의 원문 바이트를 GET 한다 — 메시지 MIME 원문({@code /me/messages/{id}/$value}) 처럼 JSON 이 아닌
    * 응답용.
    *
-   * @throws MailSyncException HTTP 오류 또는 네트워크 실패
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패
    */
   public byte[] getBytes(String accessToken, String url) {
     String absoluteUrl = url.startsWith("http") ? url : GRAPH_BASE_URL + url;
@@ -365,12 +381,14 @@ public class GraphApiClient {
             .GET();
     try {
       Fetched resp = fetch(builder);
-      if (resp.status() < 200 || resp.status() >= 300) {
+      if (!resp.isSuccess()) {
         // 응답 바디는 남기지 않는다 — 토큰·본문 노출 방지
-        log.error("Graph API 원문 조회 오류: status={}", resp.status());
-        throw new MailSyncException("Graph API 호출 실패: " + resp.status());
+        String errorCode = extractErrorCode(resp.errorText());
+        log.error("Graph API 원문 조회 오류: status={} errorCode={}", resp.status(), errorCode);
+        // 호출부가 일시 오류(429·503)를 가릴 수 있게 상태를 싣는다(WP-3441)
+        throw new GraphHttpException(resp.status(), errorCode);
       }
-      return resp.body();
+      return resp.bytes();
     } catch (IOException e) {
       throw new MailSyncException("Graph API 네트워크 오류", e);
     } catch (InterruptedException e) {
@@ -379,24 +397,72 @@ public class GraphApiClient {
     }
   }
 
-  /** 조회 응답 — 상태 코드와 끝까지 읽은 본문. */
-  private record Fetched(int status, byte[] body) {
+  /**
+   * 받은 응답. 본문을 읽지 못해도 상태와 머리글은 남긴다 — 401 재시도·410 커서 만료·복사 접수처럼 그것만으로 정해지는 처리가 있다(WP-3441).
+   *
+   * @param body 본문(못 읽었으면 빈 배열)
+   * @param bodyFailure 본문을 읽지 못한 까닭(읽었으면 null) — 본문이 답인 호출은 {@link #text}·{@link #bytes} 가 던져 준다
+   */
+  private record Fetched(int status, HttpHeaders headers, byte[] body, IOException bodyFailure) {
 
-    /** 본문 문자열(UTF-8) — 깨진 바이트가 섞여도 U+FFFD 로 바뀔 뿐 실패하지 않는다. */
-    String text() {
+    boolean isSuccess() {
+      return status >= 200 && status < 300;
+    }
+
+    /** 끝까지 읽은 본문 — 읽지 못했으면 그 네트워크 오류를 던져, 끊긴 응답이 빈 응답으로 읽히지 않게 한다. */
+    byte[] bytes() throws IOException {
+      if (bodyFailure != null) {
+        throw bodyFailure;
+      }
+      return body;
+    }
+
+    /** {@link #bytes} 의 문자열(UTF-8) — 깨진 바이트가 섞여도 U+FFFD 로 바뀔 뿐 실패하지 않는다. */
+    String text() throws IOException {
+      return new String(bytes(), StandardCharsets.UTF_8);
+    }
+
+    /** 오류 코드를 꺼낼 본문 — 상태가 답이라 본문을 읽지 못했으면 빈 문자열로 둔다. */
+    String errorText() {
       return new String(body, StandardCharsets.UTF_8);
     }
   }
 
-  /**
-   * 조회 요청을 보내고 본문을 끝까지 읽는다(WP-3441). 헤더 대기는 요청 타임아웃이, 본문은 읽기 한 번의 멈춤이 {@code readTimeout} 을 넘으면
-   * IOException 으로 끊는다(오류 응답의 본문도 같다). 본문을 읽다가 스레드가 중단되면 InterruptedException 을 던진다.
-   */
+  /** 조회 요청을 조회 제한 시간({@code readTimeout})을 붙여 보내고 본문을 끝까지 읽는다(WP-3441). */
   private Fetched fetch(HttpRequest.Builder request) throws IOException, InterruptedException {
-    HttpResponse<InputStream> resp =
-        http.send(request.timeout(readTimeout).build(), HttpResponse.BodyHandlers.ofInputStream());
-    try (InputStream body = new IdleTimeoutInputStream(resp.body(), readTimeout)) {
-      return new Fetched(resp.statusCode(), body.readAllBytes());
+    return exchange(request.timeout(readTimeout).build());
+  }
+
+  /**
+   * 요청을 보내고 본문을 끝까지 읽는다(WP-3441). {@code HttpRequest.timeout} 은 헤더까지만 재므로, 제한 시간이 있는 요청은 본문 읽기 한 번의
+   * 멈춤도 같은 시간으로 끊는다. 제한 시간이 없는 요청(중간에 끊으면 중복될 수 있는 쓰기)은 본문도 끊지 않는다.
+   *
+   * @return 본문을 읽지 못했으면 {@code bodyFailure} 를 실은 응답
+   * @throws IOException 헤더를 받지 못함
+   * @throws InterruptedException 헤더나 본문을 기다리다 스레드가 중단됨
+   */
+  private Fetched exchange(HttpRequest request) throws IOException, InterruptedException {
+    Duration idle =
+        request.timeout().map(t -> t.compareTo(maxBodyIdle) < 0 ? t : maxBodyIdle).orElse(null);
+    HttpResponse<InputStream> resp = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+    try {
+      byte[] body = readBody(resp.body(), idle, Integer.MAX_VALUE);
+      return new Fetched(resp.statusCode(), resp.headers(), body, null);
+    } catch (IOException e) {
+      log.warn("Graph 응답 본문을 읽지 못함: status={}", resp.statusCode());
+      return new Fetched(resp.statusCode(), resp.headers(), new byte[0], e);
+    }
+  }
+
+  /**
+   * 본문을 {@code limit} 바이트까지 읽고 닫는다 — 끝까지 읽든 못 읽든 연결을 돌려준다.
+   *
+   * @param idle 읽기 한 번이 멈출 수 있는 시간(null 이면 제한 없음)
+   */
+  private static byte[] readBody(InputStream raw, Duration idle, int limit)
+      throws IOException, InterruptedException {
+    try (InputStream body = idle == null ? raw : new IdleTimeoutInputStream(raw, idle)) {
+      return body.readNBytes(limit);
     } catch (IOException e) {
       // JDK 스트림은 읽는 중의 중단을 InterruptedException 이 원인인 IOException 으로 알린다 — 네트워크 오류와 섞이지 않게 꺼낸다
       if (e.getCause() instanceof InterruptedException interrupted) {
@@ -662,7 +728,7 @@ public class GraphApiClient {
       requests.add(Map.of("id", String.valueOf(i), "method", "GET", "url", paths.get(i)));
     }
     byte[] json = toJsonBytes(Map.of("requests", requests));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "batchGet",
             () ->
@@ -700,7 +766,7 @@ public class GraphApiClient {
                 Map.of("@microsoft.graph.conflictBehavior", conflictBehavior),
                 "deferCommit",
                 true));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "createUploadSession",
             () ->
@@ -727,7 +793,7 @@ public class GraphApiClient {
    */
   public UploadProgress putUploadChunk(
       String uploadUrl, byte[] chunk, long offset, long totalSize) {
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "putUploadChunk",
             () ->
@@ -741,7 +807,7 @@ public class GraphApiClient {
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(chunk)));
     // 마지막 조각의 202 는 더 받을 범위가 없으면 본문·nextExpectedRanges 를 빼고 올 수 있다 — 「다 받음」으로 본다
     boolean lastChunk = offset + chunk.length == totalSize;
-    if (lastChunk && resp.statusCode() == 202 && lacksRanges("putUploadChunk", resp)) {
+    if (lastChunk && resp.status() == 202 && lacksRanges("putUploadChunk", resp)) {
       return new UploadProgress(null, null);
     }
     return uploadProgress("putUploadChunk", resp);
@@ -755,7 +821,7 @@ public class GraphApiClient {
    * @throws MailSyncException 네트워크 실패
    */
   public UploadProgress uploadStatus(String uploadUrl) {
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "uploadStatus",
             () ->
@@ -775,7 +841,7 @@ public class GraphApiClient {
    * @throws MailSyncException 네트워크 실패
    */
   public JsonNode completeUpload(String uploadUrl) {
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "completeUpload",
             () ->
@@ -815,7 +881,7 @@ public class GraphApiClient {
    * @throws MailSyncException 네트워크 실패
    */
   public JsonNode putContent(String accessToken, String path, byte[] content) {
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "putContent",
             () ->
@@ -839,7 +905,7 @@ public class GraphApiClient {
     byte[] json =
         toJsonBytes(
             Map.of("name", name, "folder", Map.of(), "@microsoft.graph.conflictBehavior", "fail"));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "createFolder",
             () ->
@@ -859,7 +925,7 @@ public class GraphApiClient {
    */
   public JsonNode renameItem(String accessToken, String itemPath, String name) {
     byte[] json = toJsonBytes(Map.of("name", name));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "renameItem",
             () ->
@@ -900,7 +966,7 @@ public class GraphApiClient {
                 Map.of("id", targetFolderId),
                 "@microsoft.graph.conflictBehavior",
                 "fail"));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "moveItem",
             () ->
@@ -950,7 +1016,7 @@ public class GraphApiClient {
     byte[] json =
         toJsonBytes(
             Map.of("parentReference", Map.of("driveId", targetDriveId, "id", targetFolderId)));
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "copyItem",
             () ->
@@ -977,7 +1043,7 @@ public class GraphApiClient {
    * @throws MailSyncException 네트워크 실패
    */
   public CopyStatus copyStatus(String monitorUrl) {
-    HttpResponse<String> resp =
+    Fetched resp =
         send(
             "copyStatus",
             () ->
@@ -985,8 +1051,9 @@ public class GraphApiClient {
                     .uri(URI.create(monitorUrl))
                     .timeout(REQUEST_TIMEOUT)
                     .GET());
-    JsonNode body = copyStatusBody(resp.body());
-    int status = resp.statusCode();
+    // 복사가 끝났는지는 본문이 말한다 — 못 읽었으면 상태로 짐작하지 않고 다시 묻게 한다
+    JsonNode body = copyStatusBody(bodyText("copyStatus", resp));
+    int status = resp.status();
     // 문자열일 때만 복사 상태다 — 오류 본문의 숫자 status 를 진행 중으로 읽으면 끝없이 다시 묻는다
     if (body != null && body.path("status").isString()) {
       return switch (body.path("status").asString("")) {
@@ -999,10 +1066,10 @@ public class GraphApiClient {
     if (status >= 300 && status < 400) {
       return new CopyStatus(CopyStatus.State.DONE, null);
     }
-    if (status >= 200 && status < 300) {
+    if (resp.isSuccess()) {
       return new CopyStatus(CopyStatus.State.RUNNING, null);
     }
-    String errorCode = extractErrorCode(resp.body());
+    String errorCode = extractErrorCode(resp.errorText());
     log.warn("Graph 호출 오류: op=copyStatus status={} errorCode={}", status, errorCode);
     throw new GraphHttpException(status, errorCode);
   }
@@ -1030,14 +1097,13 @@ public class GraphApiClient {
   }
 
   /**
-   * driveItem 하나를 제한 시간을 두고 읽는다(WP-3356, 정리 전 사전 조회). 공용 {@link #get} 은 제한 시간이 없어, 응답이 오지 않으면 쓰기
-   * 요청이 끝나지 않는다.
+   * driveItem 하나를 읽는다(WP-3356, 정리 전 사전 조회). 쓰기 요청이 이 답을 기다리므로 공용 {@link #get} 보다 짧은 제한 시간을 쓴다.
    *
    * @throws GraphHttpException 2xx 외 응답
    * @throws MailSyncException 네트워크 실패·해석 실패
    */
   public JsonNode getItem(String accessToken, String itemPath) {
-    HttpResponse<String> resp =
+    Fetched resp =
         sendForStatus(
             "getItem",
             () ->
@@ -1059,22 +1125,27 @@ public class GraphApiClient {
    * 상태를 가리지 않고 한 번 보낸다(WP-3310 업로드, WP-3357 복사 확인). 요청 만들기까지 여기서 감싸는 까닭: JDK 의 URI 오류·네트워크 오류 문구에는
    * 요청 주소가 그대로 들어갈 수 있어, 원인 예외를 잇지 않고 종류 이름만 남긴다. 로그에도 작업 이름·상태·오류 코드만 적는다.
    */
-  private HttpResponse<String> send(String op, Supplier<HttpRequest.Builder> request) {
+  private Fetched send(String op, Supplier<HttpRequest.Builder> request) {
     try {
-      return http.send(request.get().build(), HttpResponse.BodyHandlers.ofString());
+      return exchange(request.get().build());
     } catch (IllegalArgumentException e) {
       throw new MailSyncException("Graph " + op + " 요청 주소가 올바르지 않음");
     } catch (IOException e) {
-      log.warn("Graph 호출 네트워크 오류: op={} error={}", op, e.getClass().getSimpleName());
-      throw new MailSyncException("Graph " + op + " 네트워크 오류: " + e.getClass().getSimpleName());
+      throw networkError(op, e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new MailSyncException("Graph " + op + " 요청이 중단됨");
     }
   }
 
+  /** 네트워크 오류 예외 — 원인을 잇지 않고 종류 이름만 남긴다({@link #send}). */
+  private static MailSyncException networkError(String op, IOException e) {
+    log.warn("Graph 호출 네트워크 오류: op={} error={}", op, e.getClass().getSimpleName());
+    return new MailSyncException("Graph " + op + " 네트워크 오류: " + e.getClass().getSimpleName());
+  }
+
   /** {@link #send} 뒤 2xx 외 응답을 {@link GraphHttpException} 으로 올린다. */
-  private HttpResponse<String> sendForStatus(String op, Supplier<HttpRequest.Builder> request) {
+  private Fetched sendForStatus(String op, Supplier<HttpRequest.Builder> request) {
     return sendForStatus(op, request, 0);
   }
 
@@ -1082,12 +1153,11 @@ public class GraphApiClient {
    * {@link #sendForStatus(String, Supplier)} 와 같되, 호출부가 정상으로 보는 상태({@code expected})는 경고 로그를 남기지
    * 않는다.
    */
-  private HttpResponse<String> sendForStatus(
-      String op, Supplier<HttpRequest.Builder> request, int expected) {
-    HttpResponse<String> resp = send(op, request);
-    int status = resp.statusCode();
-    if (status < 200 || status >= 300) {
-      String errorCode = extractErrorCode(resp.body());
+  private Fetched sendForStatus(String op, Supplier<HttpRequest.Builder> request, int expected) {
+    Fetched resp = send(op, request);
+    int status = resp.status();
+    if (!resp.isSuccess()) {
+      String errorCode = extractErrorCode(resp.errorText());
       if (status != expected) {
         log.warn("Graph 호출 오류: op={} status={} errorCode={}", op, status, errorCode);
       }
@@ -1096,10 +1166,20 @@ public class GraphApiClient {
     return resp;
   }
 
-  /** 2xx 응답 본문을 JSON 객체로 읽는다 — 해석 오류 문구에도 본문(업로드 주소)이 섞일 수 있어 원인을 잇지 않는다. */
-  private JsonNode readJson(String op, HttpResponse<String> resp) {
+  /** 본문이 답인 호출의 본문 — 읽지 못했으면 네트워크 오류로 던진다. */
+  private static String bodyText(String op, Fetched resp) {
     try {
-      JsonNode node = mapper.readTree(resp.body());
+      return resp.text();
+    } catch (IOException e) {
+      throw networkError(op, e);
+    }
+  }
+
+  /** 2xx 응답 본문을 JSON 객체로 읽는다 — 해석 오류 문구에도 본문(업로드 주소)이 섞일 수 있어 원인을 잇지 않는다. */
+  private JsonNode readJson(String op, Fetched resp) {
+    String body = bodyText(op, resp);
+    try {
+      JsonNode node = mapper.readTree(body);
       if (node.isObject()) {
         return node;
       }
@@ -1121,15 +1201,15 @@ public class GraphApiClient {
   }
 
   /** 남은 범위(nextExpectedRanges)를 말하지 않은 응답인가 — 본문이 비었거나 그 칸이 없다. JSON 이 아닌 본문은 오류로 던진다(WP-3310). */
-  private boolean lacksRanges(String op, HttpResponse<String> resp) {
-    return resp.body().isBlank() || !readJson(op, resp).has("nextExpectedRanges");
+  private boolean lacksRanges(String op, Fetched resp) {
+    return bodyText(op, resp).isBlank() || !readJson(op, resp).has("nextExpectedRanges");
   }
 
   /**
    * 조각 PUT·상태 조회 응답을 진행 상태로 바꾼다(WP-3310). 상태 조회는 200 으로도 `nextExpectedRanges` 를 주므로 상태 코드보다 이 필드를
    * 먼저 본다.
    */
-  private UploadProgress uploadProgress(String op, HttpResponse<String> resp) {
+  private UploadProgress uploadProgress(String op, Fetched resp) {
     JsonNode body = readJson(op, resp);
     JsonNode ranges = body.get("nextExpectedRanges");
     if (ranges != null) {
@@ -1145,7 +1225,7 @@ public class GraphApiClient {
       }
     }
     // 완료로 보려면 driveItem 의 id 가 있어야 한다 — 빈 200 을 완료로 믿지 않는다
-    if ((resp.statusCode() == 200 || resp.statusCode() == 201) && body.has("id")) {
+    if ((resp.status() == 200 || resp.status() == 201) && body.has("id")) {
       return new UploadProgress(null, body);
     }
     throw new MailSyncException("Graph " + op + " 응답에 nextExpectedRanges·id 없음");
@@ -1236,17 +1316,17 @@ public class GraphApiClient {
     }
     HttpRequest req = b.build();
     try {
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+      Fetched resp = exchange(req);
+      if (!resp.isSuccess()) {
         // 경로를 함께 남겨 어느 요청(초안 생성·첨부·업로드 세션 등)이 실패했는지 로그로 알게 한다(WP-1728). 예외 문구는 응답으로 나갈 수 있어 그대로 둔다
         log.error(
             "Graph post 오류: path={} status={} errorCode={}",
             path,
-            resp.statusCode(),
-            extractErrorCode(resp.body()));
-        throw new MailSendException("Graph post 실패: " + resp.statusCode());
+            resp.status(),
+            extractErrorCode(resp.errorText()));
+        throw new MailSendException("Graph post 실패: " + resp.status());
       }
-      return mapper.readValue(resp.body(), type);
+      return mapper.readValue(resp.text(), type);
     } catch (MailSendException e) {
       throw e;
     } catch (IOException | JacksonException e) {
@@ -1370,14 +1450,15 @@ public class GraphApiClient {
   /** 쓰기 요청 공통 전송 — 2xx 외에는 민감정보 없이 코드만 로그하고 MailSendException. */
   private void sendWrite(HttpRequest req, String op) {
     try {
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+      // 응답 본문은 쓰지 않는다 — 2xx 를 받았으면 본문을 잃어도 처리된 것이라, 실패로 보고 다시 보내 중복시키지 않는다(WP-3441)
+      Fetched resp = exchange(req);
+      if (!resp.isSuccess()) {
         log.error(
             "Graph 쓰기 오류: op={} status={} errorCode={}",
             op,
-            resp.statusCode(),
-            extractErrorCode(resp.body()));
-        throw new MailSendException("Graph " + op + " 실패: " + resp.statusCode());
+            resp.status(),
+            extractErrorCode(resp.errorText()));
+        throw new MailSendException("Graph " + op + " 실패: " + resp.status());
       }
     } catch (MailSendException e) {
       throw e;
@@ -1401,14 +1482,15 @@ public class GraphApiClient {
             .timeout(TOKEN_TIMEOUT)
             .build();
     try {
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+      // 오류 본문을 잃으면 동의 필요와 토큰 만료를 가릴 수 없다 — 계정 재연결로 잘못 안내하지 않게 네트워크 오류로 끝낸다(WP-3441)
+      Fetched resp = exchange(req);
+      String body = resp.text();
+      if (!resp.isSuccess()) {
         // 응답 바디 전체 대신 error 코드만 추출 — client_secret 에코·토큰 힌트 등 민감 정보 로그 노출 방지
-        log.error(
-            "AAD 토큰 오류: status={} errorCode={}", resp.statusCode(), extractErrorCode(resp.body()));
-        throw aadError(resp.statusCode(), resp.body());
+        log.error("AAD 토큰 오류: status={} errorCode={}", resp.status(), extractErrorCode(body));
+        throw aadError(resp.status(), body);
       }
-      AadTokenJson json = mapper.readValue(resp.body(), AadTokenJson.class);
+      AadTokenJson json = mapper.readValue(body, AadTokenJson.class);
       return new TokenResponse(
           json.accessToken(),
           json.refreshToken(),

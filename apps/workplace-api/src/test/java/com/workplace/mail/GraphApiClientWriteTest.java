@@ -3,19 +3,16 @@ package com.workplace.mail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import com.workplace.mail.config.M365GraphProperties;
 import com.workplace.mail.exception.MailSendException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphBatchRequest;
 import com.workplace.mail.outbound.GraphBatchResponse;
+import com.workplace.mail.outbound.StubHttp;
 import java.io.ByteArrayOutputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -37,11 +34,7 @@ class GraphApiClientWriteTest {
 
   @Test
   void sendMail_postsBase64MimeAsTextPlain() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(202);
-    doReturn(resp).when(http).send(any(), any());
+    HttpClient http = StubHttp.returning(202, "");
     GraphApiClient client =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 
@@ -58,12 +51,7 @@ class GraphApiClientWriteTest {
 
   @Test
   void sendMail_throwsOnNon2xx() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(403);
-    when(resp.body()).thenReturn("{\"error\":{\"code\":\"ErrorAccessDenied\"}}");
-    doReturn(resp).when(http).send(any(), any());
+    HttpClient http = StubHttp.returning(403, "{\"error\":{\"code\":\"ErrorAccessDenied\"}}");
     GraphApiClient client =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 
@@ -72,11 +60,7 @@ class GraphApiClientWriteTest {
 
   @Test
   void patch_sendsJsonBody() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(200);
-    doReturn(resp).when(http).send(any(), any());
+    HttpClient http = StubHttp.returning(200, "");
     GraphApiClient client =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 
@@ -93,15 +77,11 @@ class GraphApiClientWriteTest {
   /** WP-187: $batch 요청은 requests[].id/method/url/headers/body 로 직렬화되고, 응답은 순서가 섞여도 id 로 짝지어진다. */
   @Test
   void batch_serializesRequests_andMapsResponsesById() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(200);
-    when(resp.body())
-        .thenReturn(
+    HttpClient http =
+        StubHttp.returning(
+            200,
             "{\"responses\":[{\"id\":\"22\",\"status\":429,\"headers\":{\"Retry-After\":\"5\"}},"
                 + "{\"id\":\"11\",\"status\":200,\"body\":{}}]}");
-    doReturn(resp).when(http).send(any(), any());
     ObjectMapper mapper = JsonMapper.builderWithJackson2Defaults().build();
     GraphApiClient client = new GraphApiClient(http, mapper, props);
 
@@ -149,18 +129,14 @@ class GraphApiClientWriteTest {
    */
   @Test
   void batch_readsItemRetryAfter() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(200);
-    when(resp.body())
-        .thenReturn(
+    HttpClient http =
+        StubHttp.returning(
+            200,
             "{\"responses\":["
                 + "{\"id\":\"1\",\"status\":429,\"headers\":{\"Retry-After\":\"7\"}},"
                 + "{\"id\":\"2\",\"status\":429,\"headers\":{\"retry-after\":\"x\"}},"
                 + "{\"id\":\"3\",\"status\":204},"
                 + "{\"id\":\"4\",\"status\":503,\"headers\":{\"RETRY-AFTER\":\"12\"}}]}");
-    doReturn(resp).when(http).send(any(), any());
     GraphApiClient client =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 
@@ -188,12 +164,7 @@ class GraphApiClientWriteTest {
    */
   @Test
   void batch_omitsBodyAndContentType_whenBodyIsNull() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(200);
-    when(resp.body()).thenReturn("{\"responses\":[]}");
-    doReturn(resp).when(http).send(any(), any());
+    HttpClient http = StubHttp.returning(200, "{\"responses\":[]}");
     ObjectMapper mapper = JsonMapper.builderWithJackson2Defaults().build();
     GraphApiClient client = new GraphApiClient(http, mapper, props);
 
@@ -217,12 +188,7 @@ class GraphApiClientWriteTest {
   /** WP-187: $batch 최상위 응답이 2xx 가 아니면 예외 — 호출 측이 대기 표시를 유지한다. */
   @Test
   void batch_throwsOnNon2xx() throws Exception {
-    HttpClient http = mock(HttpClient.class);
-    @SuppressWarnings("unchecked")
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    when(resp.statusCode()).thenReturn(503);
-    when(resp.body()).thenReturn("{}");
-    doReturn(resp).when(http).send(any(), any());
+    HttpClient http = StubHttp.returning(503, "{}");
     GraphApiClient client =
         new GraphApiClient(http, JsonMapper.builderWithJackson2Defaults().build(), props);
 

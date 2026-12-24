@@ -62,6 +62,7 @@ public class GraphHttpException extends MailSyncException {
    * 다시 하면 풀릴 수 있는 응답인지(WP-2988 리뷰 후속) — 5xx(서버 장애)와 408 요청 시간 초과·409 충돌·423 잠김·425 너무 이름·429 호출
    * 제한이면 true. 그 밖의 4xx(400·403·404 등)는 같은 요청을 다시 해도 같은 답이라 false 다.
    */
+  @Override
   public boolean isTransient() {
     return status >= 500
         || status == 408

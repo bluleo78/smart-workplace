@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -24,7 +23,6 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -68,14 +66,8 @@ class GraphApiClientUploadTest {
   }
 
   /** 지정 상태코드·바디를 돌려주는 HttpClient 스텁. */
-  @SuppressWarnings("unchecked")
   private static HttpClient clientReturning(int status, String body) throws Exception {
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    doReturn(status).when(resp).statusCode();
-    doReturn(body).when(resp).body();
-    HttpClient http = mock(HttpClient.class);
-    doReturn(resp).when(http).send(any(), any());
-    return http;
+    return StubHttp.returning(status, body);
   }
 
   private GraphApiClient api(HttpClient http) {

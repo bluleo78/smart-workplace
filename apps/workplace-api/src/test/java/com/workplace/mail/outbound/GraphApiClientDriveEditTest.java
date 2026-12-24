@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -17,9 +16,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.http.HttpClient;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
@@ -51,14 +48,8 @@ class GraphApiClientDriveEditTest {
   private final M365GraphProperties props = new M365GraphProperties(null, null, null, null);
 
   /** 지정 상태코드·바디를 돌려주는 HttpClient 스텁. */
-  @SuppressWarnings("unchecked")
   private static HttpClient clientReturning(int status, String body) throws Exception {
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    doReturn(status).when(resp).statusCode();
-    doReturn(body).when(resp).body();
-    HttpClient http = mock(HttpClient.class);
-    doReturn(resp).when(http).send(any(), any());
-    return http;
+    return StubHttp.returning(status, body);
   }
 
   private GraphApiClient api(HttpClient http) {
@@ -251,17 +242,9 @@ class GraphApiClientDriveEditTest {
   }
 
   /** {@link #clientReturning} 에 응답 머리글 Location 을 더한 스텁 — null 이면 머리글 없음. */
-  @SuppressWarnings("unchecked")
   private static HttpClient clientAccepting(String location) throws Exception {
-    HttpResponse<String> resp = mock(HttpResponse.class);
-    doReturn(202).when(resp).statusCode();
-    doReturn("").when(resp).body();
-    Map<String, List<String>> headers =
-        location == null ? Map.of() : Map.of("Location", List.of(location));
-    doReturn(HttpHeaders.of(headers, (k, v) -> true)).when(resp).headers();
-    HttpClient http = mock(HttpClient.class);
-    doReturn(resp).when(http).send(any(), any());
-    return http;
+    return StubHttp.returning(
+        202, "", location == null ? Map.of() : Map.of("Location", List.of(location)));
   }
 
   private static String traceOf(Throwable thrown) {
