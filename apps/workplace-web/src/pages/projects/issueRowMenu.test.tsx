@@ -43,6 +43,10 @@ function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
   const del = { hold: null as Promise<void> | null, fail: false, missing: [] as number[] }
   // 사이클 보기(WP-3378) — 구간별(cycle 파라미터) 이슈 번호. 비어 있으면 사이클이 없다.
   const cycleRows: Record<string, number[]> = {}
+  // 변경 손잡이(WP-3467) — 이 번호의 PATCH 는 500 이고 db 에 반영하지 않는다(일괄 작업에서 고른 행 일부가 남는 상황).
+  const patch = { fail: [] as number[] }
+  // 목록 조회 손잡이(WP-3467) — hold 가 있으면 재조회 응답을 붙잡는다(변경 뒤 재조회가 메뉴가 닫힌 뒤에 오는 실제 순서).
+  const search = { hold: null as Promise<void> | null }
   const handlers = [
     http.get(`/api/v1/projects/${KEY}/cycles`, () =>
       HttpResponse.json(Object.keys(cycleRows).length > 0 ? [createCycle({ id: 1, name: '스프린트 1', status: 'ACTIVE' })] : []),
@@ -52,14 +56,22 @@ function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
     http.get(`/api/v1/projects/${KEY}/types`, () => HttpResponse.json(systemTypes())),
     http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json(members)),
     http.get(`/api/v1/projects/${KEY}/views`, () => HttpResponse.json([])),
-    http.get(ISSUES, ({ request }) => {
+    http.get(ISSUES, async ({ request }) => {
+      await search.hold
       const url = new URL(request.url)
       const status = url.searchParams.get('status')
       const statusId = url.searchParams.get('statusId')
       const cycle = url.searchParams.get('cycle')
+      // 우선순위·담당자('null' = 미지정)·에픽 필터(WP-3467) — 파라미터가 있을 때만 거른다. 변경 뒤 재조회에서 행이 빠지게 하기 위한 것.
+      const priority = url.searchParams.get('priority')
+      const assignee = url.searchParams.get('assignee')
+      const parent = url.searchParams.get('parent')
       const all = [...db.values()]
         .filter((i) => !statusId || String(i.statusId) === statusId)
         .filter((i) => !cycle || !cycleRows[cycle] || cycleRows[cycle].includes(i.number))
+        .filter((i) => !priority || priority.split(',').includes(i.priority))
+        .filter((i) => !assignee || (i.assignees.length === 0 ? assignee.split(',').includes('null') : i.assignees.some((a) => assignee.split(',').includes(String(a.id)))))
+        .filter((i) => !parent || String(i.parent?.number) === parent)
         // 종료 이슈 숨김(목록·보드 기본) — 진행 중 사이클의 이슈만 남는 서버 규칙 중 사이클 없는 이슈만 흉내 낸다.
         .filter((i) => url.searchParams.get('hideInactiveClosed') !== 'true' || !['DONE', 'CANCELED'].includes(i.status))
       const list =
@@ -84,8 +96,18 @@ function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
         db.delete(num)
         return new HttpResponse(null, { status: del.missing.includes(num) ? 404 : 204 })
       }
+      if (patch.fail.includes(num)) return new HttpResponse(null, { status: 500 })
+      if (it && sub === 'parent' && body?.parentNumber == null) it.parent = null
       if (it && sub === 'status') Object.assign(it, body?.statusId != null ? statusFieldsOf(body.statusId as number) : { status: body?.status })
       if (it && sub === undefined && body?.priority) it.priority = body.priority as typeof it.priority
+      // 일괄 담당자 지정(WP-3467)은 PUT { userIds } 로 집합을 통째로 바꾼다.
+      if (it && sub === 'assignees' && request.method === 'PUT') {
+        it.assignees = (body?.userIds as number[]).map((id) => {
+          const m = members.find((x) => x.userId === id)!
+          return { id, username: m.username, name: m.name, kind: m.kind }
+        })
+        return HttpResponse.json(it.assignees)
+      }
       if (it && sub === 'assignees') {
         // 증분 PATCH(WP-2642) — 지금 담당에 add 를 더하고 remove 를 뺀다.
         const add = (body?.add as number[]) ?? []
@@ -100,7 +122,7 @@ function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
       return HttpResponse.json(it ?? {})
     }),
   ]
-  return { handlers, calls, del, cycleRows }
+  return { handlers, calls, del, cycleRows, patch, search }
 }
 
 /**
@@ -530,6 +552,127 @@ describe('상태 변경 뒤 초점(WP-3378)', () => {
     await waitFor(() => expect(api.calls).toHaveLength(1))
     expect(await within(row(7)).findByLabelText(`상태: ${statusId === 3 ? '완료' : '진행 중'}`)).toBeInTheDocument()
     await waitFor(() => expect(more(7)).toHaveFocus())
+    // 뒤이은 재조회까지 지나도 그대로다.
+    await nextFrames()
+    expect(more(7)).toHaveFocus()
+  })
+})
+
+describe('행 메뉴 변경 뒤 초점(WP-3467)', () => {
+  const KIM_ASSIGNEE = [{ id: 2, username: 'kim', name: '김개발', kind: 'HUMAN' as const }]
+  const IN_EPIC = { projectKey: KEY, number: 10, title: '결제 안정화', type: makeEpicType() }
+  /** 같은 필터에 함께 걸리는 세 행(7·8·9) — 한 행이 빠져도 이웃이 남는다. */
+  const rows = (over: Parameters<typeof createIssue>[0]) => [A, B, C].map((i) => ({ ...i, status: 'TODO' as const, statusId: 1, priority: 'MID' as const, assignees: [], ...over }))
+
+  /** n 번의 ⋯ → 하위 메뉴 → 항목. */
+  async function pick(user: ScreenUser, n: number, menu: string, item: string) {
+    await user.click(more(n))
+    await openSubmenu(user, `row-menu-${menu}`)
+    await user.click(await screen.findByTestId(item))
+  }
+  const closed = () => waitFor(() => expect(screen.queryByTestId('issue-row-menu')).not.toBeInTheDocument())
+  const focused = (n: number) => waitFor(() => expect(more(n)).toHaveFocus())
+
+  // 첫 행이 아니라 가운데 행(8)을 뺀다 — 첫 행을 빼면 「지운 자리·첫 행」으로 가도 통과해 이웃을 적었는지 알 수 없다.
+  test('우선순위로 거른 목록 — 우선순위를 바꿔 행이 빠지면 다음 행', async () => {
+    const { user } = await open('list&group=none&priority=MID', undefined, rows({}))
+    await pick(user, 8, 'priority', 'row-menu-priority-HIGH')
+    await gone(8)
+    await focused(9)
+  })
+
+  test('담당자로 거른 목록 — 담당 해제로 행이 빠지고 메뉴를 Esc 로 닫으면 다음 행', async () => {
+    const { user } = await open('list&group=none&assignee=2', undefined, rows({ assignees: KIM_ASSIGNEE }))
+    await pick(user, 8, 'assignee', 'row-menu-assignee-2')
+    await gone(8)
+    await user.keyboard('{Escape}')
+    await closed()
+    await focused(9)
+  })
+
+  test('담당자를 두 번 토글(첫 번째에 행이 빠짐) 뒤 Esc — 다음 행', async () => {
+    const { user, api } = await open('list&group=none&assignee=2', undefined, rows({ assignees: KIM_ASSIGNEE }))
+    await pick(user, 8, 'assignee', 'row-menu-assignee-2')
+    await gone(8)
+    await user.click(screen.getByTestId('row-menu-assignee-1'))
+    await waitFor(() => expect(api.calls).toHaveLength(2))
+    await user.keyboard('{Escape}')
+    await closed()
+    await focused(9)
+  })
+
+  test('AI에게 맡겨 행이 빠지면 다음 행', async () => {
+    const { user } = await open('list&group=none&assignee=null', undefined, rows({}))
+    await user.click(more(8))
+    await user.click(await screen.findByTestId('row-menu-ai'))
+    await gone(8)
+    await focused(9)
+  })
+
+  test('에픽으로 거른 목록 — 에픽을 바꿔 행이 빠지면 다음 행', async () => {
+    const { user } = await open('list&group=none&parent=10', undefined, rows({ parent: IN_EPIC }))
+    await pick(user, 8, 'epic', 'row-menu-epic-none')
+    await gone(8)
+    await focused(9)
+  })
+
+  // 9 번의 변경만 실패해 남는다 — 고른 행이어도 남아 있으면 바로 다음 행이 초점 자리다(7 번이 아니라).
+  test.each([
+    ['우선순위', 'list&group=none&priority=MID', 'priority', 'row-menu-priority-HIGH'],
+    ['상태', 'list&group=none&statusId=1', 'status', 'row-menu-status-2'],
+  ])('일괄 %s — 고른 행 중 바로 다음 행이 남으면 그 행', async (_name, view, menu, item) => {
+    const { user, api } = await open(view, undefined, rows({}))
+    api.patch.fail = [9]
+    await user.click(screen.getByTestId('select-issue-8'))
+    await user.click(screen.getByTestId('select-issue-9'))
+    await pick(user, 8, menu, item)
+    await gone(8)
+    await focused(9)
+  })
+
+  // 묶음 목록의 일괄 변경은 낙관적 패치가 없다 — 메뉴가 닫혀 그 행의 ⋯ 로 돌아온 뒤, 재조회가 행을 다른 묶음에 새로 그려 초점이 빠진다.
+  test.each([
+    ['우선순위', 'list&group=priority', 'priority', 'row-menu-priority-HIGH'],
+    ['상태', 'list&group=status', 'status', 'row-menu-status-2'],
+    ['담당자', 'list&group=assignee', 'assignee', 'row-menu-assignee-1'],
+  ])('묶음 목록 일괄 %s — 행이 다른 묶음으로 옮겨 가도 그 행의 ⋯ 에 남는다', async (_name, view, menu, item) => {
+    const { user, api } = await open(view)
+    await user.click(screen.getByTestId('select-issue-7'))
+    await user.click(screen.getByTestId('select-issue-8'))
+    const before = row(7)
+    const held = gate()
+    api.search.hold = held.promise
+    await pick(user, 7, menu, item)
+    // 재조회 전 — 초점은 옮겨 가기 전 행의 ⋯ 로 돌아와 있다.
+    await closed()
+    await focused(7)
+    expect(row(7)).toBe(before)
+    held.release()
+    await waitFor(() => expect(before.isConnected).toBe(false))
+    await focused(7)
+    await nextFrames()
+    expect(more(7)).toHaveFocus()
+  })
+
+  test('마지막 행이 빠지면 빈 상태 칸', async () => {
+    const { user } = await open('list&group=none&priority=MID', undefined, [A])
+    await pick(user, 7, 'priority', 'row-menu-priority-HIGH')
+    await gone(7)
+    // 거른 목록의 빈 상태 — 초점 대상은 빈 상태 컴포넌트를 감싼 칸이다.
+    await waitFor(() => expect(screen.getByTestId('empty-filter').parentElement).toHaveFocus())
+  })
+
+  test.each([
+    ['우선순위', 'priority', 'row-menu-priority-HIGH'],
+    ['담당자', 'assignee', 'row-menu-assignee-1'],
+  ])('행이 남으면 그 행의 ⋯ 에 남는다: %s', async (_name, menu, item) => {
+    const { user, api } = await open()
+    await pick(user, 7, menu, item)
+    await waitFor(() => expect(api.calls).toHaveLength(1))
+    // 담당자 메뉴는 열린 채라 Esc 로 닫는다(우선순위는 이미 닫혔다).
+    if (menu === 'assignee') await user.keyboard('{Escape}')
+    await closed()
+    await focused(7)
     // 뒤이은 재조회까지 지나도 그대로다.
     await nextFrames()
     expect(more(7)).toHaveFocus()

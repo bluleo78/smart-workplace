@@ -201,6 +201,43 @@ describe('useDeletedRowFocus', () => {
     await waitFor(() => expect(menu(2)).toHaveFocus())
   })
 
+  // WP-3467 — 메뉴를 연 채 두 번 바꾸면 두 번째 확정 때 행은 이미 빠지고 origin 은 끊겨 있다.
+  test('확정한 행이 이미 빠진 뒤 다시 불러도(메뉴를 연 채 두 번 바꿈) 처음 적은 이웃으로', async () => {
+    // 묶음의 마지막 행을 빼야 갈린다 — 처음 적은 후보는 2, 후보를 새로 적었다면 첫 행 1, 지운 자리에 온 행은 4 다.
+    const view = render(<List groups={{ a: [1, 2, 3], b: [4] }} dialog />)
+    const origin = menu(3)
+    confirm(3)
+    act(() => screen.getByRole('button', { name: '확인' }).focus())
+    view.rerender(<List groups={{ a: [1, 2], b: [4] }} dialog />)
+    await nextFrames()
+    act(() => api.current!(origin, []))
+    view.rerender(<List groups={{ a: [1, 2], b: [4] }} />)
+    await waitFor(() => expect(menu(2)).toHaveFocus())
+  })
+
+  // WP-3467 — 낙관적 패치 없는 일괄 변경: 재조회가 그 행을 다른 묶음에 새로 그리면 초점이 빠진다.
+  test('행이 다른 묶음에 새로 그려져 초점을 잃으면 그 행으로, 그 뒤 빠지면 이웃으로', async () => {
+    const calls = spyScroll()
+    const view = render(<List groups={BOTH} />)
+    confirm(1, [])
+    view.rerender(<List groups={{ a: [2], b: [1, 3] }} />)
+    await waitFor(() => expect(menu(1)).toHaveFocus())
+    // 옮겨 간 행을 따라 화면을 굴리지 않는다.
+    expect(calls).toEqual([])
+    view.rerender(<List groups={{ a: [2], b: [3] }} />)
+    await waitFor(() => expect(menu(2)).toHaveFocus())
+  })
+
+  // WP-3467 — modal 메뉴가 열린 채 바깥을 누르면 대상이 html 이다.
+  test('메뉴 바깥을 눌러 닫은 것(대상 html)은 떠난 것으로 보지 않고 이웃으로', async () => {
+    const view = render(<List groups={BOTH} />)
+    confirm(1)
+    fireEvent.pointerDown(document.documentElement)
+    blur()
+    view.rerender(<List groups={{ a: [2], b: [3] }} />)
+    await waitFor(() => expect(menu(2)).toHaveFocus())
+  })
+
   test('행이 아직 있으면 옮기지 않는다', async () => {
     const view = render(<List groups={BOTH} />)
     confirm(1)
