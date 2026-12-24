@@ -22,7 +22,7 @@ import { DrivePage } from '@/pages/drive/DrivePage'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
-import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
@@ -1588,6 +1588,39 @@ describe('이동 창', () => {
     expect(screen.getByText('되돌리기')).toBeInTheDocument()
   }
 
+  // WP-3373: 창의 목록 조회 실패는 「폴더 없음」이 아니라 실패로 알리고, 다시 시도로 이어 간다(실제 훅으로 본다).
+  test('폴더 목록 조회가 실패하면 알리고, 다시 시도해 성공하면 하위 폴더가 보이며 초점이 목록에 있다', async () => {
+    let calls = 0
+    const second = gate()
+    const root: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(root, {
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/items`, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('parentId') !== '10') return HttpResponse.json(root)
+          calls += 1
+          if (calls === 2) await second.promise
+          if (calls < 3) return HttpResponse.json({ message: 'x' }, { status: 500 })
+          return HttpResponse.json({ folders: [createFolder({ id: 11, name: '하위', parentId: 10 })], files: [] })
+        }),
+      ],
+    })
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    expect(await within(picker).findByRole('alert')).toHaveTextContent('폴더 목록을 불러오지 못했습니다')
+    expect(within(picker).queryByText('폴더 없음')).toBeNull()
+    showElementsWithin('[data-testid="folder-picker"]')
+    // 다시 부르는 동안에도, 또 실패해도 안내와 초점이 남아 다시 누를 수 있다.
+    const retry = await clickRetryAndExpectErrorKept(user, 'folder-picker-load-error', () => calls)
+    second.release()
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-busy'))
+    expect(document.activeElement).toBe(retry)
+    await user.click(retry)
+    const child = await within(picker).findByRole('button', { name: '하위' })
+    await waitFor(() => expect(document.activeElement).toBe(child))
+    expect(within(picker).queryByRole('alert')).toBeNull()
+  })
+
   // 파일 ⋯ → 이동 → 창에서 폴더로 들어가 「여기로 이동」 → PATCH /spaces/:sid/items/move { targetFolderId, expectedSource } 뒤 루트 목록에서 빠진다.
   test('파일을 폴더로 옮기면 targetFolderId 로 요청하고 목록에서 빠진다', async () => {
     const state = oneFileState()
@@ -2072,6 +2105,74 @@ describe('이동 창', () => {
     await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
   })
 
+  /**
+   * memo.txt 의 이동·복사가 처음엔 실패하고, 그 뒤 연 폴더(루트) 재조회는 listing 을 풀 때까지 붙잡힌다.
+   * 두 번째부터의 요청 응답은 retry 가 정한다. 「문서」를 고른 창과 확정 단추를 돌려준다.
+   */
+  async function openFailingPicker(item: '이동' | '복사', retry: () => Response | Promise<Response>) {
+    const listing = gate()
+    const state = oneFileState()
+    let requested = 0
+    let held = false
+    const respond = () => {
+      requested += 1
+      return requested === 1 ? HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }) : retry()
+    }
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/spaces/${SPACE_ID}/items/move`, respond),
+        http.post(`${API}/files/20/copy`, respond),
+        http.get(`${API}/spaces/${SPACE_ID}/items`, async ({ request }) => {
+          if (requested > 0 && !new URL(request.url).searchParams.has('parentId')) {
+            held = true
+            await listing.promise
+          }
+          return undefined
+        }),
+      ],
+    })
+    await pickRowMenu(user, 'memo.txt', item)
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    const confirm = within(picker).getByTestId('folder-picker-confirm')
+    await user.click(confirm)
+    expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
+    await waitFor(() => expect(held).toBe(true))
+    return { user, confirm, listing, state, requested: () => requested }
+  }
+
+  // WP-3373: 실패 뒤 정리(목록 재조회)를 기다리느라 확정 단추를 잠가 두지 않는다.
+  test.each(['이동', '복사'] as const)('한 개 %s 이 실패하면 목록을 다시 받는 중에도 바로 다시 확정할 수 있다', async (item) => {
+    const view = await openFailingPicker(item, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))
+    await waitFor(() => expect(view.confirm).not.toHaveAttribute('aria-disabled'))
+    expect(view.confirm).toHaveFocus()
+    await view.user.click(view.confirm)
+    await waitFor(() => expect(view.requested()).toBe(2))
+    view.listing.release()
+  })
+
+  // WP-3373: 두 번째 요청이 도는 중에 앞 정리가 「사라졌다」고 판단하면 창을 닫고 거짓 안내를 낸다.
+  test('앞 실패의 정리가 끝나기 전에 다시 확정하면 앞 정리가 창을 닫거나 알리지 않는다', async () => {
+    const request = gate()
+    const view = await openFailingPicker('이동', async () => {
+      await request.promise
+      return new HttpResponse(null, { status: 204 })
+    })
+    await waitFor(() => expect(view.confirm).not.toHaveAttribute('aria-disabled'))
+    await view.user.click(view.confirm)
+    await waitFor(() => expect(view.requested()).toBe(2))
+    // 두 번째 이동이 서버에서는 이미 반영돼, 앞 정리의 조회에는 항목이 없다.
+    view.state.files = []
+    view.listing.release()
+    await waitFor(() => expect(screen.queryByText('memo.txt', { selector: 'li *' })).not.toBeInTheDocument())
+    await flush(100)
+    expect(screen.queryByText('옮길 항목이 이미 삭제되었거나 다른 곳으로 옮겨졌습니다.')).not.toBeInTheDocument()
+    expect(screen.getByTestId('folder-picker')).toBeInTheDocument()
+    request.release()
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
+    expect(await screen.findByText('1개 항목을 「문서」로 옮겼습니다')).toBeInTheDocument()
+  })
+
   test('일괄 이동이 실패하면 창과 선택이 남는다', async () => {
     const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
     const { user } = await openDrive(() => state, {
@@ -2292,7 +2393,7 @@ describe('이동 창', () => {
     expect(within(view.picker).queryByTestId('folder-picker-path-failed')).not.toBeInTheDocument()
   })
 
-  /** 같은 틱에 두 번 누른다 — fireEvent 는 매번 다시 그려 두 번째 클릭이 disabled 에 막혀 중복 방지를 가르지 못한다. */
+  /** 같은 틱에 두 번 누른다 — fireEvent 는 매번 다시 그려 두 번째 클릭이 처리 중 잠금에 막혀 중복 방지를 가르지 못한다. */
   function doubleClickSameTick(el: HTMLElement) {
     act(() => {
       el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -2301,7 +2402,7 @@ describe('이동 창', () => {
   }
 
   // WP-3315: 두 번째 일괄 이동은 DRIVE_MOVE_SOURCE_CHANGED 로 실패해 거짓 안내를 낸다 — 요청 중 재확정은 무시한다.
-  test.each(['single', 'bulk'] as const)('이동 확정을 연달아 눌러도(%s) 한 번만 요청하고 요청 중에는 꺼진다', async (open) => {
+  test.each(['single', 'bulk'] as const)('이동 확정을 연달아 눌러도(%s) 한 번만 요청하고 요청 중에는 잠긴다', async (open) => {
     const request = gate()
     const state = oneFileState()
     let requested = 0
@@ -2317,14 +2418,14 @@ describe('이동 창', () => {
     await user.click(within(picker).getByRole('button', { name: '문서' }))
     const confirm = within(picker).getByTestId('folder-picker-confirm')
     doubleClickSameTick(confirm)
-    expect(confirm).toBeDisabled()
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
     await flush(50)
     expect(requested).toBe(1)
     request.release()
     await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
   })
 
-  test('일괄 이동이 실패하면 창의 항목을 정리할 때까지 확정이 꺼져 있다', async () => {
+  test('일괄 이동이 실패하면 창의 항목을 정리할 때까지 확정이 잠겨 있다', async () => {
     const listing = gate()
     let held = false
     const view = await openBulkThenGoBack(sourceChanged, () => {
@@ -2335,10 +2436,10 @@ describe('이동 창', () => {
     const confirm = within(view.picker).getByTestId('folder-picker-confirm')
     await view.user.click(confirm)
     await waitFor(() => expect(held).toBe(true))
-    expect(confirm).toBeDisabled()
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
     listing.release()
     await waitFor(() => expect(within(view.picker).getByTestId('folder-picker-file')).toHaveTextContent('1개 항목'))
-    await waitFor(() => expect(confirm).toBeEnabled())
+    await waitFor(() => expect(confirm).not.toHaveAttribute('aria-disabled'))
   })
 
   // WP-3315: 정리가 끝나기 전에 창을 닫았거나 새 창을 열었으면 그 창의 안내·초점 이동을 하지 않는다.
@@ -3078,8 +3179,11 @@ describe('다른 공간으로 이동·복사', () => {
     await user.click(await screen.findByRole('option', { name: '마케팅' }))
     if (folder) await user.click(await within(picker).findByRole('button', { name: folder }))
     const confirm = within(picker).getByTestId('folder-picker-confirm')
-    // 이동은 링크 수를 읽는 동안 꺼져 있다.
-    await waitFor(() => expect(confirm).toBeEnabled())
+    // 이동은 링크 수를 읽는 동안 잠겨 있다(aria-disabled). 그 전에는 지금 위치라 꺼져 있을 수 있어 둘 다 기다린다.
+    await waitFor(() => {
+      expect(confirm).toBeEnabled()
+      expect(confirm).not.toHaveAttribute('aria-disabled')
+    })
     await user.click(confirm)
   }
 

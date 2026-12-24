@@ -1,4 +1,5 @@
 // 이동 창의 폭·넘침·단추 배치 E2E (WP-3315, 백엔드 없이 page.route 모킹) — jsdom 이 못 재는 기하라 브라우저(@layout)로 본다.
+// 꺼진 단추에서 초점이 빠지는 것도 jsdom 이 흉내 내지 못해 여기서 본다(@input, WP-3373).
 import type { Locator, Page } from '@playwright/test'
 
 import { createFolder, createSpace, personalSpace } from '../../factories/drive.factory'
@@ -24,6 +25,41 @@ test.describe('이동 창 배치 (1280px)', () => {
   test('창 폭은 448px 이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const dialog = await openMoveDialog(page)
     expect(Math.round((await boxOf(dialog)).width)).toBe(448)
+  })
+
+  test('고른 폴더가 지워져 이동에 실패하면 초점이 「취소」로 가고 이어 누른 Enter 는 옮기지 않는다', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    const dialog = await openMoveDialog(page)
+    let gone = false
+    let moves = 0
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/spaces/1/items' && u.searchParams.get('parentId') === '100',
+      (r) => (gone ? r.fulfill({ status: 404, json: { message: '폴더를 찾을 수 없습니다' } }) : r.fulfill({ json: { folders: [], files: [] } })),
+    )
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/spaces/1/folders',
+      (r) => r.fulfill({ json: createFolder({ id: 100, name: '곧 지울 폴더' }) }),
+    )
+    await page.route(
+      (u) => u.pathname === '/api/v1/drive/spaces/1/items/move',
+      (r) => {
+        moves += 1
+        gone = true
+        return r.fulfill({ status: 404, json: { message: '폴더를 찾을 수 없습니다' } })
+      },
+    )
+    await dialog.getByTestId('folder-picker-new').click()
+    await dialog.getByTestId('folder-picker-new-input').fill('곧 지울 폴더')
+    await dialog.getByTestId('folder-picker-new-input').press('Enter')
+    const confirm = dialog.getByTestId('folder-picker-confirm')
+    await expect(dialog.getByText('폴더 없음')).toBeVisible()
+    await confirm.press('Enter')
+    await expect(dialog.getByTestId('folder-picker-gone-notice')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeHidden()
+    expect(moves).toBe(1)
   })
 })
 
