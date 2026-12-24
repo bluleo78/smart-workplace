@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { useHoldScreenWhileUnsaved } from '@/hooks/unsavedHold'
 import { useLatest } from '@/hooks/useLatest'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
@@ -73,7 +74,7 @@ function isSessionLock(lock: WikiHtmlLockStatus | undefined, s: LockSession): bo
  * - change: 입력 — 다음 신호 때 임시 저장본으로 보낸다.
  * - cancel: 잠금을 풀고 임시 저장본도 지운다. lockToken: 편집 「저장」에 실을 표지. finishSaved: 저장 성공 뒤(서버가 이미 풀었다) 화면만 정리한다.
  * - 입력이 10분 없거나, 잠금이 이 세션 것이 아니게 됐거나(강제 풀기·남·내 다른 창), 화면을 떠나면 편집을 끝내고 내용은 임시 저장본으로 남긴다.
- * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
+ * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 감싼 화면이 접근을 잃은 때(WP-3477)도 같다. 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
  *   서버에 더 남길 수 없어 화면의 내용을 복사해 둘 수 있게. 화면은 editing.accessLost 로 알린다.
  * - forceRelease: 「잠금 풀기」(스페이스 소유자) — 편집하던 사람의 내용은 그 사람의 임시 저장본으로 남는다.
  *
@@ -335,6 +336,15 @@ export function useHtmlEditSession(
   const isEditing = editing != null
   // 고친 내용이 있으면 탭 닫기·새로고침을 경고하고, 다른 창의 새 버전 자동 새로고침이 편집을 날리지 않게 「저장 안 한 입력」으로 등록한다.
   useUnsavedChangesWarning(editing?.edited === true)
+  // 감싼 화면(프로젝트)이 접근을 잃었으면 신호가 거절된 것과 같이 다룬다(WP-3477) — 보낼 입력이 없으면 거절될 신호도 없어,
+  // 10분 뒤 편집이 끝나며 붙잡기가 풀려 고치던 글이 사라진다.
+  const screenAccessLost = useHoldScreenWhileUnsaved(editing?.edited === true)
+  const losesDraft = screenAccessLost && editing?.edited === true && !editing.accessLost
+  // 접근을 되찾아도 표시는 거두지 않는다 — 그사이 잠금이 만료되거나 넘어갔으면 다음 신호가 mine=false 를 받아 편집이 끝나고 글이 사라진다.
+  // 「저장」은 그대로 할 수 있다.
+  useEffect(() => {
+    if (losesDraft) markAccessLost()
+  }, [losesDraft, markAccessLost])
 
   // 편집 중 신호·10분 무입력 판정 — 편집하는 동안만 돈다. 신호 응답이 mine=false 면(잠금을 잃음 — 내 다른 창이 가져간 경우는 이것으로만 안다) 편집을 끝낸다.
   useEffect(() => {

@@ -5,12 +5,15 @@
 // 미리 불러 두면 lazy 는 한 틱 뒤 바로 풀려, 첫 화면 대기(45초) 뒤 이동은 기본 대기로 충분하다 — 두 45초를 잇지 않는다.
 import '@/pages/projects/tabs/ProjectNotesTab'
 
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
+import { HTML_EDIT_HEARTBEAT_MS, HTML_EDIT_IDLE_MS } from '@/components/wiki/html-document/useHtmlEditSession'
+import { projectKeys } from '@/hooks/queries/useProjects'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
+import { editHtmlSource, htmlEditHandlers, myHtmlLock } from '@/test/kits/wiki/htmlEditHandlers'
 import { attachSilentCollab, editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
 import { rememberProjectTab } from '@/test/projectTabMemory'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
@@ -200,5 +203,201 @@ describe('프로젝트 노트 탭', () => {
     open(`/projects/${KEY}/notes`, ok, [http.get('/api/v1/wiki/spaces/:id/pages', () => serverError())])
     expect(await screen.findByTestId('project-notes-tree-error', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /새 페이지 만들기/ })).not.toBeInTheDocument()
+  })
+})
+
+// 편집 중 프로젝트에서 빠지면 저장 안 한 입력이 있는 동안에는 화면을 지키고 알린다(WP-3477).
+describe('편집 중 프로젝트 권한을 잃음 (WP-3477)', () => {
+  const NOTICE = '이 프로젝트를 더 볼 수 없습니다. 고치던 내용은 저장되지 않으니 떠나기 전에 복사해 두세요.'
+  const UNAVAILABLE = '프로젝트를 불러올 수 없습니다'
+
+  /** HTML 노트(21)를 열고, 프로젝트 조회 결과를 바꿔 다시 받게 하는 함수를 함께 돌려준다. */
+  async function openHtmlNote(extra: RequestHandler[] = []) {
+    let status = 200
+    const view = open(`/projects/${KEY}/notes/21`, ok, [
+      ...extra,
+      ...htmlEditHandlers(21, SPACE_ID, '첫번째'),
+      http.get(`/api/v1/projects/${KEY}`, () =>
+        status === 200
+          ? HttpResponse.json(createProject({ key: KEY, name: '워크플레이스' }))
+          : HttpResponse.json({ message: '볼 수 없음' }, { status }),
+      ),
+    ])
+    const refetchProject = async (next: number) => {
+      status = next
+      await view.queryClient.invalidateQueries({ queryKey: projectKeys.detail(KEY) })
+    }
+    await screen.findByTestId('wiki-html-mode-edit', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    return { ...view, refetchProject }
+  }
+
+  const unavailableTitle = () => screen.queryByRole('heading', { name: UNAVAILABLE })
+
+  test.each([403, 404])('고친 내용이 있으면 %i 이 와도 소스가 남고 안내한다', async (status) => {
+    const { user, refetchProject } = await openHtmlNote()
+    const source = await editHtmlSource(user)
+
+    await refetchProject(status)
+
+    const notice = await screen.findByTestId('project-access-lost-notice')
+    expect(notice).toHaveTextContent(NOTICE)
+    expect(notice).toHaveAttribute('role', 'alert')
+    // 같은 DOM 노드여야 한다 — 다시 마운트되면 편집 상태가 사라진다.
+    expect(screen.getByTestId('wiki-html-source')).toBe(source)
+    expect(source.value).toContain('<p>고친 글</p>')
+    expect(unavailableTitle()).not.toBeInTheDocument()
+  })
+
+  test('권한을 잃은 뒤 취소하면 볼 수 없음 화면으로 바뀐다', async () => {
+    const { user, refetchProject } = await openHtmlNote()
+    await editHtmlSource(user)
+    await refetchProject(403)
+    await screen.findByTestId('project-access-lost-notice')
+
+    await user.click(screen.getByRole('button', { name: '취소' }))
+
+    expect(await screen.findByRole('heading', { name: UNAVAILABLE })).toBeInTheDocument()
+    expect(screen.queryByTestId('project-access-lost-notice')).not.toBeInTheDocument()
+  })
+
+  test('권한을 잃은 뒤 다른 탭으로 가면 볼 수 없음 화면이다', async () => {
+    const { user, refetchProject } = await openHtmlNote()
+    await editHtmlSource(user)
+    await refetchProject(403)
+    await screen.findByTestId('project-access-lost-notice')
+
+    await user.click(within(tabNav()).getByRole('link', { name: '개요' }))
+
+    expect(await screen.findByRole('heading', { name: UNAVAILABLE })).toBeInTheDocument()
+    expect(screen.queryByTestId('project-access-lost-notice')).not.toBeInTheDocument()
+  })
+
+  test('권한을 잃은 뒤 다른 노트로 가면 볼 수 없음 화면이다', async () => {
+    const { user, refetchProject } = await openHtmlNote()
+    await editHtmlSource(user)
+    await refetchProject(403)
+    await screen.findByTestId('project-access-lost-notice')
+
+    await user.click(within(screen.getByTestId('wiki-tree-row-22')).getByText('두번째'))
+
+    expect(await screen.findByRole('heading', { name: UNAVAILABLE })).toBeInTheDocument()
+  })
+
+  test('다시 볼 수 있게 되면 띠가 사라지고 고치던 내용은 그대로다', async () => {
+    const { user, refetchProject } = await openHtmlNote()
+    const source = await editHtmlSource(user)
+    await refetchProject(403)
+    await screen.findByTestId('project-access-lost-notice')
+
+    await refetchProject(200)
+
+    await waitFor(() => expect(screen.queryByTestId('project-access-lost-notice')).not.toBeInTheDocument())
+    expect(screen.getByTestId('wiki-html-source')).toBe(source)
+    expect(source.value).toContain('<p>고친 글</p>')
+  })
+
+  // 잃은 동안 잠금이 만료되거나 넘어갔을 수 있다 — 신호를 다시 보내면 mine=false 를 받아 편집이 끝나며 글이 사라진다.
+  test.each([
+    ['다시 볼 수 있게 돼도', 200],
+    ['재조회가 일시 실패해도', 503],
+  ])('권한을 잃은 뒤 %s 편집을 저절로 끝내지 않고, 「저장」은 고치던 소스를 보낸다', async (_, next) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let beats = 0
+      const saved: { html: string }[] = []
+      const { user, refetchProject } = await openHtmlNote([
+        http.put('/api/v1/wiki/pages/21/html-lock', () => {
+          beats++
+          return HttpResponse.json({ ...myHtmlLock, locked: false, mine: false, holderId: null, holderName: null })
+        }),
+        http.put('/api/v1/wiki/pages/21/html', async ({ request }) => {
+          saved.push((await request.json()) as { html: string })
+          return HttpResponse.json({ code: 'CONFLICT', message: '충돌' }, { status: 409 })
+        }),
+      ])
+      const source = await editHtmlSource(user)
+      await refetchProject(403)
+      await screen.findByTestId('wiki-html-access-lost')
+      await user.click(source)
+      await user.paste('<p>잃은 동안 친 글</p>')
+
+      await refetchProject(next)
+      await waitFor(() => expect(screen.queryByTestId('project-access-lost-notice')).not.toBeInTheDocument())
+      await act(() => vi.advanceTimersByTimeAsync(HTML_EDIT_IDLE_MS + HTML_EDIT_HEARTBEAT_MS))
+
+      expect(beats).toBe(0)
+      expect(screen.getByTestId('wiki-html-source')).toBe(source)
+      expect(source.value).toContain('<p>잃은 동안 친 글</p>')
+      expect(screen.getByTestId('wiki-html-access-lost-copy')).toBeInTheDocument()
+
+      await user.click(screen.getByTestId('wiki-html-source-save'))
+      await waitFor(() => expect(saved.map((s) => s.html)).toEqual([source.value]))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 모두 임시 저장본으로 보낸 뒤에는 거절될 신호가 없다 — 프로젝트 권한 상실만으로 편집이 저절로 끝나지 않아야 한다.
+  test('임시 저장본을 다 보낸 뒤 권한을 잃으면 10분이 지나도 소스가 남고 「소스 복사」가 보인다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let beats = 0
+      const { user, refetchProject } = await openHtmlNote([
+        http.put('/api/v1/wiki/pages/21/html-lock', () => {
+          beats++
+          return HttpResponse.json(myHtmlLock)
+        }),
+      ])
+      const source = await editHtmlSource(user)
+      const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+      await advance(HTML_EDIT_HEARTBEAT_MS)
+      await waitFor(() => expect(beats).toBe(1))
+
+      await refetchProject(403)
+      await screen.findByTestId('project-access-lost-notice')
+      await advance(HTML_EDIT_IDLE_MS)
+
+      expect(screen.getByTestId('wiki-html-source')).toBe(source)
+      expect(source.value).toContain('<p>고친 글</p>')
+      expect(screen.getByTestId('wiki-html-access-lost-copy')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // 실제로 빠지면 노트 조회도 함께 거절된다 — 그때도 편집 화면이 남아야 한다.
+  test('노트 상세·잠금·공간 조회까지 모두 403 이 돼도 소스가 남고 안내한다', async () => {
+    let lost = false
+    const denied = () => (lost ? HttpResponse.json({ message: '볼 수 없음' }, { status: 403 }) : undefined)
+    const { user, queryClient, refetchProject } = await openHtmlNote(
+      [
+        '/api/v1/wiki/pages/21',
+        '/api/v1/wiki/pages/21/html-lock',
+        `/api/v1/wiki/project-spaces/${KEY}`,
+        '/api/v1/wiki/spaces',
+        '/api/v1/wiki/spaces/:id/pages',
+      ].map((path) => http.get(path, denied)),
+    )
+    const source = await editHtmlSource(user)
+
+    lost = true
+    await refetchProject(403)
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(queryClient.getQueryState(wikiKeys.page(21))?.status).toBe('error'))
+
+    expect(await screen.findByTestId('project-access-lost-notice')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-source')).toBe(source)
+    expect(source.value).toContain('<p>고친 글</p>')
+  })
+
+  test('고친 것이 없으면(편집을 시작만 해도) 지금처럼 볼 수 없음 화면이다', async () => {
+    const { user, refetchProject } = await openHtmlNote()
+    await user.click(screen.getByTestId('wiki-html-mode-edit'))
+    await screen.findByTestId('wiki-html-visual-frame')
+
+    await refetchProject(403)
+
+    expect(await screen.findByRole('heading', { name: UNAVAILABLE })).toBeInTheDocument()
+    expect(screen.queryByTestId('project-access-lost-notice')).not.toBeInTheDocument()
   })
 })

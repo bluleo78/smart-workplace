@@ -44,6 +44,8 @@ export function useCollabSession(
   readOnly: boolean
   body: BodyState
   stale: boolean
+  /** 서버가 아직 못 받은 내 입력이 있는지 — 종단·읽기 전용으로 거르지 않은 값(권한을 잃어도 화면의 글을 지키는 판정에 쓴다, WP-3477). */
+  unsynced: boolean
   /** 돌아와 동기화를 마친 마지막 결과(자리 비운 시간·그사이 고친 사람 수) — 토스트·하이라이트용(WP-293). */
   resume: CollabResume | null
 } {
@@ -103,5 +105,5 @@ export function useCollabSession(
   // 칩 상태가 아니라 연결 사실로 본다: VIEWER 는 칩이 'readonly' 라 재연결 중이 칩에 드러나지 않는다.
   // 흐리게 보일 대상(끊기기 직전 접속자)은 presenceAwarenessOf 덮개가 붙잡아 둔다(판정 11).
   const stale = state.everSynced && !state.connected && state.terminal === null
-  return { session, status, readOnly, body, stale, resume: state.resume }
+  return { session, status, readOnly, body, stale, unsynced: state.unsynced, resume: state.resume }
 }

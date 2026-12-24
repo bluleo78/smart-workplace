@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { pageGutterClass } from '@/components/layout/Page'
+import { DESTRUCTIVE_NOTICE_CLASS } from '@/lib/noticeStyles'
 import { cn } from '@/lib/utils'
 
 import { isAccessLost, reloadPage, type SyncStatus } from '../../lib/collab/collabStatus'
@@ -111,17 +112,13 @@ export function WikiSyncNotice({
   )
 }
 
-/** 안내 박스 모양 — 옅은 빨강 바탕·본문색 글자·아이콘만 상태색. 띠(NoticeBox)와 본문 자리 안내가 같이 쓴다. */
-const NOTICE_CLASS =
-  'flex items-start gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-foreground'
-
 /** 띠 한 줄 — 불투명 배경(bg-background) 위에 옅은 빨강 박스를 얹어, 겹쳐 뜬 본문이 비치지 않게 한다. 본문 칼럼과 가로 정렬. */
 function NoticeBox({ column, children }: { column: string | undefined; children: React.ReactNode }) {
   return (
     <div className="border-b bg-background">
       {/* 본문 칼럼(가운데 읽기 폭 또는 전체 폭 — wikiBodyColumnClass, 같은 페이지 여백)과 같은 축. */}
       <div className={cn(pageGutterClass, column, 'py-2')}>
-        <div className={NOTICE_CLASS}>{children}</div>
+        <div className={DESTRUCTIVE_NOTICE_CLASS}>{children}</div>
       </div>
     </div>
   )
@@ -133,7 +130,7 @@ function NoticeBox({ column, children }: { column: string | undefined; children:
  */
 export function WikiSyncUnreachable() {
   return (
-    <div className={NOTICE_CLASS}>
+    <div className={DESTRUCTIVE_NOTICE_CLASS}>
       <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
       <span role="status" data-testid="wiki-sync-unreachable">
         동기화 서버에 연결하지 못했습니다. 연결되면 자동으로 불러옵니다
