@@ -9,12 +9,15 @@ import { resolveBundle } from './viewerItems'
  *   왜: 열린 뷰어가 목록 재조회로 다른 파일로 바뀌거나 사라지고 낡은 ?preview 만 URL 에 남는 일을 막는다.
  * - 목록 조회가 끝났는데(ready — 실패 포함) 목록에도 스냅숏에도 없으면 missing — 호출부가 ViewerNotFound 로 안내한다.
  * - 넘김(onIndexChange)은 현재 묶음 범위 안에서만 URL 을 바꾼다.
+ * - 볼 수 없게 된 원본(isRevoked — 잠긴 드라이브 링크)의 스냅숏은 버린다(WP-3411). 이름·내용을 더 보이지 않고 missing + revoked 가 된다.
+ *   한 번 회수하면 잠긴 항목까지 목록에서 사라져도 되살리지 않고, 목록에 다시 나타나야 풀린다.
  * 지금 열린 원본(T)은 current 로 내보내 호출부가 화면 컨텍스트(AI) 등에 재사용한다.
  *
  * @param toItem 원본 → ViewerItem. 렌더마다 새 함수면 목록 변환 memo 가 깨지므로 모듈 함수나 useCallback 으로 넘긴다.
  * @param openKey 묶음 키 → URL 반영(드라이브는 `drive:{id}` 를 숫자 id 로 바꿔 쓴다).
  * @param scope 스냅숏이 속한 범위(메일 = 열린 메일 id). 바뀌면 이전 범위의 스냅숏을 버린다 — 다른 메일 URL 에서
  *   앞 메일 첨부를 계속 보여 주지 않게. 넘기지 않으면(드라이브·이슈) 늘 같은 범위라 기존 동작 그대로다.
+ * @param isRevoked 목록에서 빠진 원본이 「볼 수 없게 됨」인지. 넘기지 않으면(드라이브·메일) 늘 스냅숏을 유지한다.
  */
 export function useViewerBundle<T>({
   list,
@@ -23,6 +26,7 @@ export function useViewerBundle<T>({
   ready,
   openKey,
   scope,
+  isRevoked,
 }: {
   list: T[]
   toItem: (t: T) => ViewerItem
@@ -30,9 +34,10 @@ export function useViewerBundle<T>({
   ready: boolean
   openKey: (key: string) => void
   scope?: unknown
+  isRevoked?: (t: T) => boolean
 }) {
   // 스냅숏은 찍은 범위와 함께 든다 — 범위가 바뀌면 렌더 중 바로 무효(이펙트 없이, 다음 set 에서 새 범위로 덮인다).
-  const [snap, setSnap] = useState<{ t: T; scope: unknown } | null>(null)
+  const [snap, setSnap] = useState<{ t: T; scope: unknown; revoked?: boolean } | null>(null)
   const snapshot = snap != null && Object.is(snap.scope, scope) ? snap.t : null
   const setSnapshot = (t: T) => setSnap({ t, scope })
   const items = useMemo(() => list.map(toItem), [list, toItem])
@@ -40,9 +45,15 @@ export function useViewerBundle<T>({
   // 목록에서 찾은 현재 원본을 스냅숏으로 기억한다(렌더 중 갱신 — 같은 원본이면 다시 set 하지 않아 수렴한다).
   // 클릭 외 경로(다른 인스턴스·딥링크·넘김)로 연 파일도 이후 목록에서 빠지면 그대로 유지된다.
   const hit = listIndex >= 0 ? list[listIndex] : null
-  if (hit != null && hit !== snapshot) setSnapshot(hit)
+  // 회수 표시가 있으면 같은 원본이어도 다시 찍어 표시를 푼다.
+  if (hit != null && (hit !== snapshot || snap?.revoked)) setSnapshot(hit)
   const snapItem = useMemo(() => (snapshot != null ? toItem(snapshot) : null), [snapshot, toItem])
-  const bundle = resolveBundle(items, currentKey, snapItem)
+  // 회수 판정은 현재 키의 스냅숏에만 적용한다 — 스냅숏은 한 칸이라 다른 키의 것일 수 있다.
+  const revoked =
+    hit == null && snapshot != null && snapItem?.key === currentKey && (snap?.revoked === true || isRevoked?.(snapshot) === true)
+  // 회수를 스냅숏에 새겨 둔다(렌더 중 갱신 — 한 번 새기면 다시 set 하지 않는다). 다음 조회에서 잠긴 항목이 빠져도 유지된다.
+  if (revoked && snap != null && !snap.revoked) setSnap({ ...snap, revoked: true })
+  const bundle = resolveBundle(items, currentKey, revoked ? null : snapItem)
   // 묶음 항목과 같은 순서의 원본 — 목록 묶음이면 목록, 스냅숏 묶음이면 [스냅숏].
   const sources: T[] = listIndex >= 0 ? list : bundle && snapshot != null ? [snapshot] : []
 
@@ -61,6 +72,8 @@ export function useViewerBundle<T>({
     /** 지금 열린 원본(목록 → 스냅숏 순으로 해석) — 호출부가 같은 조회를 반복하지 않고 화면 컨텍스트(AI) 등에 쓴다. */
     current: bundle ? (sources[bundle.index] ?? null) : null,
     missing: currentKey != null && bundle == null && ready,
+    /** 현재 키의 원본이 볼 수 없게 되어 거둔 상태 — 호출부가 안내 문구를 가른다. */
+    revoked,
     open,
     onIndexChange,
   }

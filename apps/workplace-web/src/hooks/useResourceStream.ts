@@ -11,6 +11,7 @@ import {
   invalidationTargets,
   type ResourceChangedPayload,
 } from '../lib/resourceInvalidation';
+import { enqueueDriveLinkRefresh } from './messageDriveLinkRefresh';
 
 // QueryClient 는 앱에 하나 — 배처도 qc 당 하나를 재사용해 이벤트 간 중복을 합친다.
 const batchers = new WeakMap<QueryClient, ReturnType<typeof createInvalidationBatcher>>();
@@ -18,6 +19,8 @@ const batchers = new WeakMap<QueryClient, ReturnType<typeof createInvalidationBa
 export function handleResourceEvent(qc: QueryClient, data: unknown) {
   const p = data as ResourceChangedPayload | undefined;
   if (!p?.resource) return;
+  // 메시지 캐시는 무효화 규칙 밖이다 — 열린 메시지의 드라이브 링크는 따로 다시 읽는다(WP-3411).
+  enqueueDriveLinkRefresh(qc, p);
   // 내가 건 알림 읽음·보관 변경의 반향은 그 훅이 직접 다시 받으므로 중복 무효화를 건너뛴다(WP-2619).
   if (isOwnNotificationEcho(p)) return;
   if (p.resource === 'contact') {
