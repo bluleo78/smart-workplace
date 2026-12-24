@@ -129,6 +129,12 @@ public class DriveFolderService {
     // WP-3316: 공간을 넘는 이동과 차례를 정한다 — 기다리는 동안 옮겨졌으면 권한을 본 공간이 아니므로 404.
     folders.lockSpaceTree(spaceId);
     requireStillInSpace(folderId, spaceId);
+    DriveFolderResponse self =
+        folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    // 만들기·이동과 같은 이름 충돌 안내 — 확인하지 않으면 DB 유일 제약 오류가 막연한 409 로 나간다(WP-3341). 자기 이름 그대로는 허용.
+    if (folders.existsInSpaceExcluding(spaceId, self.parentId(), name, folderId)) {
+      throw new DriveDuplicateNameException(name);
+    }
     folders.rename(folderId, name);
     // 업로드가 쥔 폴더 행을 UPDATE 가 기다릴 수 있어 쓰기 뒤에 권한을 다시 본다 — 거절되면 롤백(WP-3366).
     perms.requireFolderRole(spaceId, callerId, folderId, "EDITOR");

@@ -189,6 +189,7 @@ class DriveLocationControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.folderId").value(folderId));
   }
 
+  /** 그 사용자가 받는 404 본문 — 볼 수 없는 대상과 없는 대상을 통째로 견줄 때 쓴다. */
   private Map<String, Object> notFound(String query, long userId) throws Exception {
     return DriveNotFoundBody.of(call(query, userId));
   }
