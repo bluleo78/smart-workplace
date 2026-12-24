@@ -82,7 +82,7 @@ export function useIssueRowActions({
   projectKey: string;
   /** 프로젝트 멤버 여부 — 아니면 변경 항목을 노출하지 않는다(서버 assertMember). */
   canEdit: boolean;
-  /** 고를 수 있는 프로젝트 상태(표시 순서, WP-808) — 목록은 전체, 보드는 컬럼에 있는 상태만(개인 보드는 취소 범주 제외). */
+  /** 고를 수 있는 프로젝트 상태(표시 순서, WP-808) — 목록은 전체, 보드는 컬럼에 있는 상태만(개인 보드는 취소 컬럼이 숨으면 취소도 빠진다). */
   statuses: ProjectStatus[];
   /** 목록 다중 선택 진입(모바일) — 있으면 「선택」 행을 시트에 둔다. */
   onSelect?: (issue: IssueResponse) => void;

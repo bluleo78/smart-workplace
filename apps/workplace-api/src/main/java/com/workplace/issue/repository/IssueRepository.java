@@ -1188,9 +1188,10 @@ public class IssueRepository {
    * ORDER BY 와 seek 는 같은 키 목록에서 만든다.
    *
    * <ul>
-   *   <li>DUE: 닫힘 5, 마감 없음 4, 지남 0, 오늘 1, weekEnd 까지 2, 그 뒤 3 — 클라이언트 groupByDue 와 같은 경계(날짜는 클라이언트
-   *       로컬).
+   *   <li>DUE: 취소 6, 완료 5, 마감 없음 4, 지남 0, 오늘 1, weekEnd 까지 2, 그 뒤 3 — 클라이언트 groupByDue 와 같은 경계(날짜는
+   *       클라이언트 로컬).
    *   <li>STATUS: 이슈 상태의 프로젝트 표시 순번({@link #statusDisplayRank} — 범주 순서 → position → id, WP-2971).
+   *       취소 범주는 상태를 가르지 않고 한 순위로 맨 뒤(WP-3383).
    *   <li>PRIORITY: 취소 1, 그 밖 0 — 섹션 안 우선순위 순은 prio 가 맡는다.
    * </ul>
    *
@@ -1274,13 +1275,20 @@ public class IssueRepository {
   private static Field<Integer> checklistSection(ChecklistOrder order) {
     return switch (order.mode()) {
       case DUE ->
-          DSL.when(ISSUE.STATUS.in(IssueStatuses.CLOSED), DSL.inline(5))
+          // WP-3383 — 취소를 완료와 같은 순위에 두면 「완료」·「취소」 접힘 묶음이 페이지를 이어 붙일 때 섞여 자란다. 취소를 먼저 가려 완료를 다 받은
+          // 뒤에 이어지게 한다.
+          DSL.when(ISSUE.STATUS.eq(IssueStatuses.CANCELED), DSL.inline(6))
+              .when(ISSUE.STATUS.in(IssueStatuses.CLOSED), DSL.inline(5))
               .when(ISSUE.DUE_DATE.isNull(), DSL.inline(4))
               .when(ISSUE.DUE_DATE.lt(order.today()), DSL.inline(0))
               .when(ISSUE.DUE_DATE.eq(order.today()), DSL.inline(1))
               .when(ISSUE.DUE_DATE.le(order.weekEnd()), DSL.inline(2))
               .otherwise(DSL.inline(3));
-      case STATUS -> statusDisplayRank();
+      case STATUS ->
+          // WP-3383 — 화면은 취소 상태가 여럿이어도 「취소」 묶음 하나로 합친다. 상태별 순번을 쓰면 다음 페이지가 묶음 중간에 끼어들어, 취소는 한 순위로 맨
+          // 뒤에 둔다.
+          DSL.when(ISSUE.STATUS.eq(IssueStatuses.CANCELED), DSL.inline(Integer.MAX_VALUE))
+              .otherwise(statusDisplayRank());
       case PRIORITY ->
           DSL.when(ISSUE.STATUS.eq(IssueStatuses.CANCELED), DSL.inline(1)).otherwise(DSL.inline(0));
     };

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ProjectStatus } from '../types/projectStatus';
 import {
   carrySort,
   carryViewOptions,
+  filterIncludesCanceled,
   filterOnlyKey,
   filtersToParams,
   hasFilterConditions,
@@ -634,5 +636,25 @@ describe('hasFilterConditions', () => {
   });
   it('closedIn 이 있으면 조건 있음', () => {
     expect(hasFilterConditions({ ...EMPTY, closedIn: 'week' } as typeof EMPTY)).toBe(true);
+  });
+});
+
+// 상태 필터에 취소가 걸렸는지 — 걸리면 「취소」 묶음을 펼쳐 보인다(WP-3383).
+describe('filterIncludesCanceled', () => {
+  const statuses: ProjectStatus[] = [
+    { id: 1, name: '할 일', category: 'TODO', position: 0 },
+    { id: 4, name: '취소', category: 'CANCELED', position: 1 },
+  ];
+
+  it('범주 필터의 CANCELED 나 취소 범주 상태 id 가 있으면 true', () => {
+    expect(filterIncludesCanceled({ statuses: ['CANCELED'], statusIds: [] }, statuses)).toBe(true);
+    expect(filterIncludesCanceled({ statuses: [], statusIds: [4] }, statuses)).toBe(true);
+    expect(filterIncludesCanceled({ statuses: [], statusIds: [1, 4] }, statuses)).toBe(true);
+  });
+
+  it('취소가 없거나 상태 목록을 아직 모르면 false', () => {
+    expect(filterIncludesCanceled({ statuses: ['DONE'], statusIds: [1] }, statuses)).toBe(false);
+    expect(filterIncludesCanceled({ statuses: [], statusIds: [] }, statuses)).toBe(false);
+    expect(filterIncludesCanceled({ statuses: [], statusIds: [4] }, [])).toBe(false);
   });
 });

@@ -79,7 +79,7 @@ function IssueBoardViewInner({
   groupBy: IssueClientGroupBy | null;
   // 범주 띠 ＋·헤더 ⋯ 로 상태를 추가·이름 변경할 수 있는가(OWNER — canEditStatuses(), 개인 프로젝트는 주인).
   canEditStatuses: boolean;
-  // 컬럼에서 뺄 범주(개인 보드 ['CANCELED']) — 그 범주 상태의 이슈는 렌더하지 않는다. 렌더마다 새 배열을 넘기지 말 것(모듈 상수).
+  // 컬럼에서 뺄 범주(개인 보드는 상태 필터에 취소가 없을 때 ['CANCELED'], WP-3383) — 그 범주 상태의 이슈는 렌더하지 않는다. 렌더마다 새 배열을 넘기지 말 것(모듈 상수).
   excludeCategories?: IssueStatus[];
   // 컬럼 위 범주 띠(기본 표시). 개인 보드는 범주 띠를 두지 않는다(WP-2971 비목표 — 상태 편집은 컬럼 머리 ⋯ 로 한다).
   showCategoryBand?: boolean;
@@ -112,7 +112,7 @@ function IssueBoardViewInner({
   const canDragStatus = canDragStatusProp && !isMobile;
   // 노출 범위(에픽 제외 등)는 호출처가 정한다 — 팀 보드는 withDefaultIssueScope, 개인 보드는 최상위만.
   const grouped = groupBy != null && groupBy !== 'status';
-  // 보드 컬럼 = 프로젝트 상태(제외 범주 빼고). 개인 보드는 취소 범주가 빠져 3컬럼이 된다.
+  // 보드 컬럼 = 프로젝트 상태(제외 범주 빼고). 개인 보드는 상태 필터에 취소가 없으면 취소 범주가 빠져 3컬럼이 된다.
   const columns = useMemo(
     () => (excludeCategories?.length ? statuses.filter((s) => !excludeCategories.includes(s.category)) : statuses),
     [statuses, excludeCategories],
@@ -132,7 +132,7 @@ function IssueBoardViewInner({
   // 키보드로 다른 열에 놓은 카드는 새 열에 다시 그려져 포커스가 빠진다 — 옮긴 카드(숨겨지면 놓은 열)로 잇는다(WP-837).
   const focusKeyboardDrop = useKeyboardDropFocus();
   // 카드 길게 누르기 액션 시트(상태·에픽) — 선택 모드 없음. 시트는 컬럼과 형제로 렌더한다.
-  // 카드 메뉴 상태 선택지 — 보드 컬럼과 같은 상태들(개인 보드는 취소 범주 제외, WP-808).
+  // 카드 메뉴 상태 선택지 — 보드 컬럼과 같은 상태들(개인 보드는 취소 컬럼이 숨으면 취소도 빠진다, WP-808).
   const cardActions = useIssueRowActions({ projectKey, canEdit, statuses: columns, linkFor: cardTo, closedHiding });
   // 모바일 보드 선택 탭(boardTab) — 상태를 추가하면 새 탭을 고른다.
   const [, setParams] = useSearchParams();
@@ -198,7 +198,7 @@ function IssueBoardViewInner({
     }
   }
 
-  // byStatusId 는 컬럼(상태) 기준으로 동적 생성 — 컬럼에 없는 상태(개인 보드의 취소 범주)는 자연 제외.
+  // byStatusId 는 컬럼(상태) 기준으로 동적 생성 — 컬럼에 없는 상태(개인 보드가 숨긴 취소 범주)는 자연 제외.
   const byStatusId: Record<number, IssueResponse[]> = {};
   for (const col of columns) byStatusId[col.id] = [];
   for (const it of allIssues) {

@@ -1,5 +1,5 @@
 // 개인 체크리스트 그룹화 — 마감(due) 버킷 + 상태/우선순위 평탄 섹션.
-// 활성(미완료·미취소)만 섹션화하고 완료는 따로 반환(due 모드). 정렬은 우선순위→마감 공유.
+// 취소는 모든 모드에서 따로 반환하고(화면 맨 아래 「취소」 묶음, WP-3383), 완료는 due 모드에서만 따로 반환한다. 정렬은 우선순위→마감 공유.
 import { ISSUE_PRIORITY_OPTIONS, priorityRank } from '@/lib/issueGrouping';
 import type { IssueClientGroupBy, IssueResponse } from '@/types/issue';
 import type { ProjectStatus } from '@/types/projectStatus';
@@ -20,7 +20,7 @@ const LABELS: Record<PersonalBucketKey, string> = {
 };
 const ORDER: PersonalBucketKey[] = ['overdue', 'today', 'thisWeek', 'upcoming', 'noDue'];
 
-// 상태 그룹 정의 — 평탄 섹션(CANCELED 제외). 우선순위 섹션은 공용 ISSUE_PRIORITY_OPTIONS 를 쓴다.
+// 상태 그룹 정의 — 평탄 섹션(CANCELED 는 별도 묶음). 우선순위 섹션은 공용 ISSUE_PRIORITY_OPTIONS 를 쓴다.
 const STATUS_GROUPS: { status: string; label: string }[] = [
   { status: 'TODO', label: '할 일' },
   { status: 'IN_PROGRESS', label: '진행 중' },
@@ -68,7 +68,7 @@ export function checklistOrderParams(groupBy: IssueClientGroupBy | null, now: Da
   return { order: 'checklist', mode: 'due', ...dueBucketBounds(now) };
 }
 
-// now 는 테스트 주입용(기본 현재 시각). CANCELED 는 체크리스트에서 제외(보드와 동일), DONE 은 done 으로 분리.
+// now 는 테스트 주입용(기본 현재 시각). DONE 은 done 으로 분리한다. 취소는 groupChecklist 가 먼저 갈라 여기 오지 않는다.
 export function groupByDue(
   items: IssueResponse[],
   now: Date = new Date(),
@@ -81,7 +81,6 @@ export function groupByDue(
   };
 
   for (const it of items) {
-    if (it.status === 'CANCELED') continue;
     if (it.status === 'DONE') { done.push(it); continue; }
     if (!it.dueDate) { buckets.noDue.push(it); continue; }
     const d = new Date(it.dueDate + 'T00:00:00');
@@ -98,12 +97,14 @@ export function groupByDue(
 }
 
 // 체크리스트 그룹핑 결과. due 모드는 collapsedDone(완료 접힘) 사용, status/priority 모드는 평탄 섹션.
+// collapsedCanceled(취소 접힘)는 세 모드 모두 쓴다 — sections 에는 취소가 들지 않는다.
 export interface ChecklistGrouping {
   sections: PersonalGroup[];
   collapsedDone: IssueResponse[];
+  collapsedCanceled: IssueResponse[];
 }
 
-// groupBy=null → 마감 버킷(+완료 접힘). status/priority → 평탄 섹션(CANCELED 제외).
+// groupBy=null → 마감 버킷(+완료 접힘). status/priority → 평탄 섹션(+취소 접힘).
 // statuses — 프로젝트 상태 목록(서버 표시 순서). status 모드에서 상태마다 묶음을 만든다(WP-2971: 새 상태·바뀐 이름이 묶음에 보이게).
 // 목록이 비었거나 상태 id 가 없는 이슈는 범주 묶음으로 대신한다.
 export function groupChecklist(
@@ -112,12 +113,18 @@ export function groupChecklist(
   now: Date = new Date(),
   statuses?: readonly ProjectStatus[],
 ): ChecklistGrouping {
+  // 세 모드 모두 섹션을 만들기 전에 취소를 먼저 갈라 「취소」 묶음으로 보낸다(WP-3383).
+  const canceled = items.filter((it) => it.status === 'CANCELED').sort(sortByPriorityThenDue);
+  const open = items.filter((it) => it.status !== 'CANCELED');
+  if (groupBy !== 'status' && groupBy !== 'priority') {
+    const { active, done } = groupByDue(open, now);
+    return { sections: active, collapsedDone: done, collapsedCanceled: canceled };
+  }
   if (groupBy === 'status') {
     // 이슈를 한 번 훑어 묶음 key 별로 담는다 — 아는 상태면 `status-<id>`, 모르면(목록 없음·statusId 없음·낡은 목록) 범주 key.
     const known = new Set((statuses ?? []).map((s) => s.id));
     const buckets = new Map<string, IssueResponse[]>();
-    for (const it of items) {
-      if (it.status === 'CANCELED') continue;
+    for (const it of open) {
       const key = it.statusId != null && known.has(it.statusId) ? `status-${it.statusId}` : it.status;
       // 기존 배열에 붙인다 — 항목마다 배열을 복사하면 O(n²) 이다(WP-2971 리뷰 후속).
       const bucket = buckets.get(key);
@@ -132,19 +139,13 @@ export function groupChecklist(
     ])
       .map((sec) => ({ ...sec, items: (buckets.get(sec.key) ?? []).sort(sortByPriorityThenDue) }))
       .filter((g) => g.items.length > 0);
-    return { sections: active, collapsedDone: [] };
+    return { sections: active, collapsedDone: [], collapsedCanceled: canceled };
   }
-  if (groupBy === 'priority') {
-    // 섹션은 공용 선택지 순서(매우 높음→매우 낮음, WP-886) 그대로 — 팀 보드 그룹과 같은 순서·문구.
-    const active = ISSUE_PRIORITY_OPTIONS.map((g) => ({
-      key: g.value,
-      label: g.label,
-      items: items
-        .filter((it) => it.status !== 'CANCELED' && it.priority === g.value)
-        .sort(sortByPriorityThenDue),
-    })).filter((g) => g.items.length > 0);
-    return { sections: active, collapsedDone: [] };
-  }
-  const { active, done } = groupByDue(items, now);
-  return { sections: active, collapsedDone: done };
+  // 섹션은 공용 선택지 순서(매우 높음→매우 낮음, WP-886) 그대로 — 팀 보드 그룹과 같은 순서·문구.
+  const active = ISSUE_PRIORITY_OPTIONS.map((g) => ({
+    key: g.value,
+    label: g.label,
+    items: open.filter((it) => it.priority === g.value).sort(sortByPriorityThenDue),
+  })).filter((g) => g.items.length > 0);
+  return { sections: active, collapsedDone: [], collapsedCanceled: canceled };
 }

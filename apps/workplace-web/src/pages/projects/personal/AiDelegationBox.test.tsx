@@ -92,7 +92,7 @@ describe('AiDelegationBox', () => {
 describe('PersonalChecklistView 상자 쿼리', () => {
   const BASE = `/api/v1/projects/${KEY}/issues`
   const view = () => (
-    <PersonalChecklistView projectKey={KEY} filters={parseFilters(new URLSearchParams())} groupBy={null} scrollRoot={null} onCreate={() => {}} />
+    <PersonalChecklistView projectKey={KEY} filters={parseFilters(new URLSearchParams())} groupBy={null} scrollRoot={null} onCreate={() => {}} canceledFiltered={false} />
   )
 
   it('상자(only)와 본 목록(exclude)을 따로 부르고 각각 제 자리에 그린다', async () => {
@@ -217,7 +217,7 @@ describe('AiDelegationBox 행 ⋯ 메뉴(WP-2834)', () => {
     let calls = 0
     const posted: string[] = []
     const { user } = renderScreen(
-      <PersonalChecklistView projectKey={KEY} filters={parseFilters(new URLSearchParams())} groupBy={null} scrollRoot={null} onCreate={() => {}} />,
+      <PersonalChecklistView projectKey={KEY} filters={parseFilters(new URLSearchParams())} groupBy={null} scrollRoot={null} onCreate={() => {}} canceledFiltered={false} />,
       {
         handlers: [
           http.get(BASE, ({ request }) => {

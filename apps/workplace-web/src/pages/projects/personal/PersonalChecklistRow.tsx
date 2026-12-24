@@ -12,6 +12,7 @@ import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon';
 import { useUpdateIssue } from '@/hooks/queries/useIssue';
 import { useHistoryParam } from '@/hooks/useHistoryParam';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { isClosedStatus } from '@/lib/issueGrouping';
 import { SELECTED_BG_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
 import type { IssueResponse } from '@/types/issue';
@@ -23,13 +24,16 @@ export function PersonalChecklistRow({ projectKey, issue }: { projectKey: string
   const update = useUpdateIssue(projectKey, issue.number);
   const isMobile = useIsMobile();
   const done = issue.status === 'DONE';
+  // 취소한 작업(WP-3383) — 완료처럼 닫힌 작업이라 취소선·마감색은 같고, 앞 버튼은 「할 일로 되돌리기」다.
+  const canceled = issue.status === 'CANCELED';
+  const closed = isClosedStatus(issue.status);
   const isOpen = taskParam.value === String(issue.number);
   const titleRef = useRef<HTMLButtonElement>(null);
 
-  // 상태아이콘 클릭 = 완료 토글(행 클릭 전파 차단).
+  // 상태아이콘 클릭 = 완료 토글, 닫힌 작업(완료·취소)은 할 일로(행 클릭 전파 차단).
   const toggleDone = (e: React.MouseEvent) => {
     e.stopPropagation();
-    update.mutate({ status: done ? 'TODO' : 'DONE' });
+    update.mutate({ status: closed ? 'TODO' : 'DONE' });
   };
   // 행 클릭 = drawer 토글. 열기는 push(시스템 뒤로가기가 패널만 닫음), 다른 행이면 replace 전환,
   // 같은 행 재클릭은 연 항목을 되돌려 닫는다 — 예전 replace 열기의 "죽은 back"(뒤로가기가 개인작업을 떠남) 제거(WP-208).
@@ -55,8 +59,9 @@ export function PersonalChecklistRow({ projectKey, issue }: { projectKey: string
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
-          aria-label="완료 토글"
-          aria-pressed={done}
+          aria-label={canceled ? '할 일로 되돌리기' : '완료 토글'}
+          // 취소 행의 버튼은 켜고 끄는 토글이 아니라 눌림 상태를 주지 않는다.
+          aria-pressed={canceled ? undefined : done}
           disabled={update.isPending}
           data-testid={`personal-task-check-${issue.number}`}
           onClick={toggleDone}
@@ -80,7 +85,7 @@ export function PersonalChecklistRow({ projectKey, issue }: { projectKey: string
           className={cn(
             'truncate rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             isMobile ? 'min-w-[7rem]' : 'min-w-[8rem]',
-            done && 'text-muted-foreground line-through',
+            closed && 'text-muted-foreground line-through',
           )}
         >
           {issue.title}
@@ -96,7 +101,7 @@ export function PersonalChecklistRow({ projectKey, issue }: { projectKey: string
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <AiDelegationBadge issue={issue} />
           {issue.dueDate && (
-            <span className={cn('text-xs', dueClass(issue.dueDate, done))}>{formatDueShort(issue.dueDate)}</span>
+            <span className={cn('text-xs', dueClass(issue.dueDate, closed))}>{formatDueShort(issue.dueDate)}</span>
           )}
         </div>
       </div>

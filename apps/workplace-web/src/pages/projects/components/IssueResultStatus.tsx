@@ -28,7 +28,7 @@ export function IssueResultStatus({
   filters: IssueFilters;
   /** 기본 범위(끝난 이슈 숨김·에픽 제외)를 씌울지. 개인 프로젝트 목록은 그 범위를 쓰지 않아 false 로 넘긴다(WP-2515). */
   applyDefaultScope?: boolean;
-  /** 화면이 아예 보여 주지 않는 상태 범주(개인 화면의 취소, WP-2515). 총계에서 빼고, 고른 필터가 전부 제외 범주면 요청 없이 0건으로 안내한다. */
+  /** 화면이 보여 주지 않는 상태 범주(상태 필터에 취소가 없는 개인 보드의 취소, WP-2515·WP-3383). 총계에서 빼고, 고른 필터가 전부 제외 범주면 요청 없이 0건으로 안내한다. */
   excludeStatuses?: IssueStatus[];
 }) {
   // 화면이 실제로 보여 주는 범위와 같은 조건으로 센다 — 개인 화면은 filters 를 그대로 쓰므로 기본 범위를 덧씌우지 않는다.
@@ -36,7 +36,7 @@ export function IssueResultStatus({
   // 보이지 않는 범주는 세지 않는다 — 안 그러면 낭독 건수가 보이는 행 수와 어긋난다. 필터가 비면 전체 범주에서 제외분을 뺀 나머지를 명시한다.
   const base = defaultScoped.statuses.length ? defaultScoped.statuses : ALL_STATUS_CATEGORIES;
   const kept = excludeStatuses?.length ? base.filter((s) => !excludeStatuses.includes(s as IssueStatus)) : base;
-  // 고른 범주가 전부 제외 범주면(예: 개인 화면에서 「취소」만 고름) 화면은 빈 상태라 서버에 묻지 않고 0건으로 안내한다.
+  // 고른 범주가 전부 제외 범주면 화면은 빈 상태라 서버에 묻지 않고 0건으로 안내한다. 지금 호출처(개인 보드)는 취소를 고르면 제외를 넘기지 않아 생기지 않는 방어 분기다(WP-3383).
   const emptyByExclusion = !!excludeStatuses?.length && kept.length === 0;
   const scoped = excludeStatuses?.length && !emptyByExclusion ? { ...defaultScoped, statuses: kept } : defaultScoped;
   const key = JSON.stringify(withoutViewOrder(scoped));
