@@ -4,6 +4,7 @@ package com.workplace.file.service;
 
 import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.FILE;
+import static com.workplace.jooq.Tables.ISSUE_ATTACHMENT;
 import static com.workplace.jooq.Tables.ISSUE_BODY_IMAGE;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
@@ -21,6 +22,7 @@ import com.workplace.file.api.ExpiredFileRetentionPolicy;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.IssueBodyImageResponse;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.service.IssueAttachmentService;
 import com.workplace.issue.service.IssueBodyImageRetentionPolicy;
 import com.workplace.issue.support.IssueSeeds;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -32,6 +34,8 @@ import com.workplace.wiki.dto.WikiAttachmentResponse;
 import com.workplace.wiki.service.WikiAttachmentRetentionPolicy;
 import com.workplace.wiki.service.WikiAttachmentService;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -68,6 +72,7 @@ class DrivePurgeImportedSourceSweepTest extends IntegrationTestBase {
   @Autowired DriveLinkService linkService;
   @Autowired ProjectService projectService;
   @Autowired IssueRepository issueRepo;
+  @Autowired IssueAttachmentService issueAttachmentService;
   @Autowired WikiAttachmentService wikiAttachmentService;
   @Autowired WikiAttachmentRetentionPolicy wikiRetention;
   @Autowired IssueBodyImageRetentionPolicy bodyImageRetention;
@@ -182,6 +187,43 @@ class DrivePurgeImportedSourceSweepTest extends IntegrationTestBase {
     assertThat(dsl.fetchExists(WIKI_PAGE_ATTACHMENT, WIKI_PAGE_ATTACHMENT.FILE_ID.eq(fileId)))
         .isFalse();
     assertThat(blob).doesNotExist();
+  }
+
+  /**
+   * WP-3459: 같은 첨부를 두 공간에 가져오면 저장 파일 하나를 두 드라이브 파일이 함께 쓴다. 원본 첨부를 지우고 한쪽을 영구 삭제해 만료가 걸려도, 다른 쪽의 버전
+   * 1 이 참조하므로 스윕이 만료를 해제하고 원래 내용이 남는다.
+   */
+  @Test
+  void 같은_첨부를_두_공간에_가져와_한쪽을_영구삭제하고_스윕해도_다른_쪽_v1_이_남는다() throws IOException {
+    ProjectResponse proj = newProject();
+    long issueId = seedIssue(proj, null);
+    Path blob = blob();
+    long fileId = seedPermanentFile(blob);
+    dsl.insertInto(ISSUE_ATTACHMENT)
+        .set(ISSUE_ATTACHMENT.FILE_ID, fileId)
+        .set(ISSUE_ATTACHMENT.ISSUE_ID, issueId)
+        .set(ISSUE_ATTACHMENT.ATTACHED_BY, me)
+        .execute();
+    DriveFileResponse a = linkService.importAttachment(me, newSpace(), null, fileId);
+    DriveFileResponse b = linkService.importAttachment(me, newSpace(), null, fileId);
+    driveFileService.addVersion(
+        me,
+        a.id(),
+        UploadSource.ofBytes(a.name(), "image/png", "second".getBytes(StandardCharsets.UTF_8)));
+    issueAttachmentService.delete(me, proj.key(), 1, fileId);
+
+    driveFileService.delete(me, b.id());
+    trashService.purgeFile(me, b.id());
+    assertThat(expiresAtOf(fileId)).as("영구 삭제가 만료를 건다 — 스윕이 실제로 판정하는 대상").isNotNull();
+    cleanup.cleanupExpiredForCurrentTenant();
+
+    assertThat(dsl.fetchExists(DRIVE_FILE, DRIVE_FILE.ID.eq(b.id()))).isFalse();
+    assertThat(dsl.fetchExists(FILE, FILE.ID.eq(fileId))).isTrue();
+    assertThat(expiresAtOf(fileId)).isNull();
+    try (InputStream in =
+        driveFileService.downloadVersion(me, a.id(), 1).resource().getInputStream()) {
+      assertThat(in.readAllBytes()).isEqualTo("image".getBytes(StandardCharsets.UTF_8));
+    }
   }
 
   // ─── 보존 정책 순서 무관 ────────────────────────────────────────────────

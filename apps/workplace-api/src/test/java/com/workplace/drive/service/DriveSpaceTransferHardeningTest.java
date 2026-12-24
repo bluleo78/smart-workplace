@@ -20,6 +20,7 @@ import com.workplace.drive.exception.DriveNotInTrashException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRefRepository;
 import com.workplace.drive.repository.DriveFileRepository;
+import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
 import com.workplace.file.service.FileUploadService;
@@ -52,6 +53,7 @@ class DriveSpaceTransferHardeningTest extends DriveTrashRaceTestSupport {
   @Autowired DriveSpaceRepository spaceRepository;
 
   @Autowired DriveFileRepository fileRepository;
+  @Autowired DriveFileVersionRepository versionRepository;
   @Autowired DriveFileRefRepository refRepository;
   @Autowired DrivePermissions perms;
   @Autowired FileUploadService fileUpload;
@@ -293,6 +295,7 @@ class DriveSpaceTransferHardeningTest extends DriveTrashRaceTestSupport {
         new DriveLinkService(
             refRepository,
             fileRepository,
+            versionRepository,
             folderRepository,
             spaceRepository,
             perms,

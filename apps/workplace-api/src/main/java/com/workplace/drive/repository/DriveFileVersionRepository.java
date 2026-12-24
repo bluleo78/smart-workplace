@@ -2,6 +2,7 @@ package com.workplace.drive.repository;
 
 import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FILE_VERSION;
+import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 
 import java.time.OffsetDateTime;
@@ -10,9 +11,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
-/** 드라이브 파일 버전(#79) 영속·조회. 각 버전은 자체 file(blob) 1개를 가리킨다. */
+/** 드라이브 파일 버전(#79) 영속·조회. 각 버전은 file(blob) 1개를 가리킨다 — 가져온 파일의 v1 만 원본 첨부와 공유한다(WP-3459). */
 @Repository
 public class DriveFileVersionRepository {
   private final DSLContext dsl;
@@ -41,10 +43,42 @@ public class DriveFileVersionRepository {
         .getId();
   }
 
+  /**
+   * 버전 행이 하나도 없는 drive_file 에 지금 저장 파일을 v1 로 남긴다(WP-3459) — 첨부에서 가져온 파일(과 옛 서버가 버전 행 없이 만든 행)의 원래
+   * 내용이 새 버전에 밀려 이력에서 사라지지 않게. 업로더는 파일을 올린 사람, 시각은 드라이브 파일이 생긴 때다. 버전 행이 있으면 아무것도 하지 않는다.
+   */
+  public void ensureInitialVersion(long driveFileId) {
+    dsl.insertInto(
+            DRIVE_FILE_VERSION,
+            DRIVE_FILE_VERSION.DRIVE_FILE_ID,
+            DRIVE_FILE_VERSION.VERSION_NO,
+            DRIVE_FILE_VERSION.FILE_ID,
+            DRIVE_FILE_VERSION.SIZE_BYTES,
+            DRIVE_FILE_VERSION.UPLOADED_BY,
+            DRIVE_FILE_VERSION.CREATED_AT)
+        .select(
+            dsl.select(
+                    DRIVE_FILE.ID,
+                    DSL.inline(1),
+                    DRIVE_FILE.FILE_ID,
+                    FILE.SIZE_BYTES,
+                    FILE.UPLOADED_BY,
+                    DRIVE_FILE.CREATED_AT)
+                .from(DRIVE_FILE)
+                .join(FILE)
+                .on(FILE.ID.eq(DRIVE_FILE.FILE_ID))
+                .where(DRIVE_FILE.ID.eq(driveFileId))
+                .andNotExists(
+                    dsl.selectOne()
+                        .from(DRIVE_FILE_VERSION)
+                        .where(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(driveFileId))))
+        .execute();
+  }
+
   /** 다음 버전 번호(max+1, 없으면 1). 업로드는 테넌트 advisory lock 으로 직렬화됨. */
   public int nextVersionNo(long driveFileId) {
     Integer max =
-        dsl.select(org.jooq.impl.DSL.max(DRIVE_FILE_VERSION.VERSION_NO))
+        dsl.select(DSL.max(DRIVE_FILE_VERSION.VERSION_NO))
             .from(DRIVE_FILE_VERSION)
             .where(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(driveFileId))
             .fetchOne(0, Integer.class);
@@ -120,7 +154,7 @@ public class DriveFileVersionRepository {
 
   /**
    * 주어진 drive_file 들의 저장 파일 id — 지금 {@code drive_file.file_id} 와 전 버전 file_id 의 합집합(WP-3402). 버전 행만
-   * 보면 첨부에서 가져온 파일(버전 행 없음)이 빠진다. 빈 목록이면 빈 집합.
+   * 보면 버전 행 없이 남은 파일(WP-3459 이전 서버가 가져온 것)이 빠진다. 빈 목록이면 빈 집합.
    */
   public Set<Long> blobIdsForDriveFiles(Collection<Long> driveFileIds) {
     if (driveFileIds.isEmpty()) return Set.of();

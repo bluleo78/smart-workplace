@@ -97,6 +97,10 @@ public class DriveFileRepository {
             r.get(DRIVE_FILE.SPACE_ID), r.get(DRIVE_FILE.FOLDER_ID), r.get(DRIVE_FILE.ID)));
   }
 
+  /**
+   * drive_file 행만 만든다 — 버전 행은 호출자가 남긴다. 첨부 가져오기가 쓰며, 이때 v1({@link
+   * DriveFileVersionRepository#ensureInitialVersion})은 원본 첨부와 blob 을 공유한다(WP-3459).
+   */
   public long insert(long spaceId, Long folderId, long fileId, String name) {
     return dsl.insertInto(DRIVE_FILE)
         .set(DRIVE_FILE.SPACE_ID, spaceId)
@@ -111,8 +115,9 @@ public class DriveFileRepository {
   /**
    * 새 drive_file + 초기 버전(v1) 행을 함께 생성한다(#79 불변식: 모든 live drive_file 은 ≥1 버전 행을 갖는다).
    *
-   * <p>upload 신규/copy/폴더 copy 등 새 파일을 만드는 모든 경로가 이 메서드를 거쳐 invariant 를 강제한다. 각 버전이 자체 blob 1개를
-   * 소유하므로 fileId 는 이 drive_file 전용 blob 이어야 한다(공유 blob 금지).
+   * <p>upload 신규/copy/폴더 copy 등 새 바이트로 파일을 만드는 경로가 이 메서드를 거쳐 invariant 를 강제한다. 이 경로의 fileId 는 이
+   * drive_file 전용 blob 이어야 한다. 예외는 첨부 가져오기뿐이다 — {@link #insert} 뒤 원본 첨부와 blob 을 공유하는 v1 을
+   * 남긴다(WP-3459).
    */
   public long insertWithInitialVersion(
       long spaceId, Long folderId, long fileId, String name, long sizeBytes, long uploadedBy) {

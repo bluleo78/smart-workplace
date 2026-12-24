@@ -296,8 +296,8 @@ public class DriveTrashService {
   }
 
   /**
-   * 드라이브 파일들의 저장 파일(지금 file + 전 버전, #79)을 만료한다. 첨부에서 가져온 파일은 버전 행이 없어 버전만 보면 빠진다(WP-3402). 버전 행은
-   * drive_file 삭제와 함께 사라지므로 행을 지우기 전에 부른다.
+   * 드라이브 파일들의 저장 파일(지금 file + 전 버전, #79)을 만료한다. 버전 행 없이 남은 파일(WP-3459 이전 서버가 첨부에서 가져온 것)은 버전만 보면
+   * 빠진다(WP-3402). 버전 행은 drive_file 삭제와 함께 사라지므로 행을 지우기 전에 부른다.
    */
   private void expireDriveFiles(Collection<Long> driveFileIds) {
     files.expireFiles(versions.blobIdsForDriveFiles(driveFileIds));

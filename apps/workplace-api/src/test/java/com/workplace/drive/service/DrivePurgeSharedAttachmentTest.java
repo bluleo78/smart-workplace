@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.CHAT_MESSAGE;
 import static com.workplace.jooq.Tables.CHAT_MESSAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.CHAT_THREAD;
 import static com.workplace.jooq.Tables.DRIVE_FILE;
+import static com.workplace.jooq.Tables.DRIVE_FILE_VERSION;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.HOME_MESSAGE;
 import static com.workplace.jooq.Tables.HOME_MESSAGE_ATTACHMENT;
@@ -184,8 +185,8 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
   }
 
   /**
-   * WP-3402: 가져온 파일(버전 행 없음)의 원본 첨부를 먼저 지웠으면 파일·폴더 영구삭제와 만료 정리(파일·폴더) 모두 저장 파일에 만료를 건다. 전에는 버전 행만
-   * 봐서 만료 없이 남아 용량을 계속 차지했다.
+   * WP-3402: 버전 행 없이 남은 가져온 파일(WP-3459 이전 서버가 가져온 것)의 원본 첨부를 먼저 지웠으면 파일·폴더 영구삭제와 만료 정리(파일·폴더) 모두 저장
+   * 파일에 만료를 건다. 전에는 버전 행만 봐서 만료 없이 남아 용량을 계속 차지했다.
    */
   @ParameterizedTest
   @EnumSource(PurgePath.class)
@@ -194,6 +195,10 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
     long fileId = seedPermanentFile(blob());
     bind(ISSUE_ATTACHMENT.FILE_ID, ISSUE_ATTACHMENT.ISSUE_ID, issue.id(), fileId);
     Trashed trashed = importAndTrash(path, fileId);
+    // 옛 상태를 만든다 — 지금 가져오기는 v1 행을 남기므로 지운다.
+    dsl.deleteFrom(DRIVE_FILE_VERSION)
+        .where(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(trashed.driveFileId()))
+        .execute();
     issueAttachmentService.delete(me, issue.projectKey(), 1, fileId);
     assertThat(expiresAtOf(fileId)).as("드라이브가 쓰는 동안은 만료 없음").isNull();
 
@@ -312,9 +317,7 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
     trashService.emptyTrash(me, spaceId);
   }
 
-  /**
-   * importAttachment 와 같은 상태(같은 file 로 버전 행 없는 drive_file + 영구화) — 가져오기 제공자가 없는 홈 첨부도 같은 상태로 만든다.
-   */
+  /** 옛 가져오기와 같은 상태(같은 file 로 버전 행 없는 drive_file + 영구화) — 가져오기 제공자가 없는 홈 첨부도 같은 file 공유 상태로 만든다. */
   private long saveToDrive(long spaceId, long fileId) {
     long driveFileId = driveFileRepo.insert(spaceId, null, fileId, "shared-" + suffix() + ".txt");
     driveFileRepo.promoteFile(fileId);

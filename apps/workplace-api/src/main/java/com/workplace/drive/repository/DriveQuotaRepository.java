@@ -183,9 +183,9 @@ public class DriveQuotaRepository {
    * 묶으면 집합 연산 한 번으로 끝난다. 우선순위는 {@link Kind} 선언 순서이고, 최솟값을 고르므로 살아 있는 드라이브 파일과 휴지통 파일이 같은 file 을
    * 참조하면 DRIVE 가 된다.
    *
-   * <p>드라이브는 두 길을 본다: ① 버전 행(drive_file_version.file_id — 일반 업로드·옛 버전) ② drive_file.file_id 직접 참조.
-   * ②가 필요한 까닭은 첨부를 드라이브로 가져오기({@code DriveLinkService.importAttachment})가 버전 행 없이 drive_file 만 만들기
-   * 때문이다 — ①만 보면 가져온 파일이 이슈 첨부 등으로 잡히고, 휴지통으로 옮겨도 TRASH 로 바뀌지 않는다.
+   * <p>드라이브는 두 길을 본다: ① 버전 행(drive_file_version.file_id — 업로드·가져오기·옛 버전) ② drive_file.file_id 직접
+   * 참조. ②가 필요한 까닭은 WP-3459 이전 서버가 첨부를 가져오며 버전 행 없이 drive_file 만 만든 행이 남을 수 있어서다(롤링 배포 중 포함) — ①만 보면
+   * 그 파일이 이슈 첨부 등으로 잡히고, 휴지통으로 옮겨도 TRASH 로 바뀌지 않는다.
    */
   private Table<Record2<Long, Integer>> classifiedFiles() {
     // 드라이브 파일이 휴지통에 있으면 TRASH, 아니면 DRIVE.
