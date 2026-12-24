@@ -1225,7 +1225,7 @@ export function EventDialog({
                 <div className="ml-auto flex gap-2">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     onClick={() => onOpenChange(false)}
                   >
                     취소

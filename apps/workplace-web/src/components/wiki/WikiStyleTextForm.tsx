@@ -85,7 +85,7 @@ export function WikiStyleTextForm({
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel} data-testid={`${testId}-cancel`}>
+        <Button type="button" variant="outline" size="sm" onClick={onCancel} data-testid={`${testId}-cancel`}>
           취소
         </Button>
         <Button type="button" size="sm" onClick={apply} data-testid={`${testId}-apply`}>

@@ -566,6 +566,20 @@ Button 의 `variant` 는 사용 맥락에 따라 엄격히 구분한다.
 
 [^header-size-drift]: 실측 재집계(#744, `pages/**` 의 `PageHeader actions=` 슬롯 전수): 주 액션(variant 미지정)은 `size` 미지정 `default` 8건(`ProjectListPage`·`ProjectDetailPage`·`PersonalProjectDetail`·`TokenSettingsPage`·`UserListPage`·`RoleListPage` 등) vs `size="sm"` 3건(`CyclesPage`·`AgentManagementPage`·`ContactsPage`). **다수 관행이 `default` 이므로 규정을 `default` 로 확정**한다. 이 3개 페이지는 #747 에서 `default` 로 정리 완료. (#744 당시 4번째로 적었던 `CalendarPage` 는 오기 — 그 `actions` 는 일/주/월 뷰 전환 세그먼티드 컨트롤이라 주 액션이 아니다. 제외해도 `default` 확정 근거는 8 vs 3 으로 강화될 뿐이다.) 비-주 액션은 `outline`+`sm` 이 다수(8건)로 아래 `sm` 행에 확정.
 
+### 모달(다이얼로그) 규칙
+
+`Dialog`·`AlertDialog` 창을 만들거나 고칠 때 따른다. `AlertDialog` 는 `AlertDialogTitle`·`AlertDialogFooter` 가 같은 규칙을 받는다.
+
+| 항목 | 규칙 |
+|------|------|
+| 제목 | `DialogTitle` 의 기본 18px 를 그대로 쓴다 |
+| 폭 | 기본 512px. `Dialog` 는 `sm:max-w-*` 로 바꾼다. 접두사 없는 `max-w-*` 는 데스크톱에서 적용되지 않고 휴대폰 좌우 여백만 덮는다. `AlertDialog` 는 `sm:max-w-*` 로 바뀌지 않으므로 `size` 나 `data-[size=default]:sm:max-w-*` 를 쓴다 |
+| 아래 버튼 | `DialogFooter` + 공용 `Button` 기본 크기. 왼쪽 취소, 오른쪽 실행(`sm` 아래에서는 세로로 쌓인다 — [12. Responsive](./12-responsive.md). `AlertDialogContent size="sm"` 은 두 칸으로 나란히 놓인다) |
+| 취소 | `variant="outline"`. 아래 버튼 줄의 「닫기」도 같다(`AlertDialogCancel` 은 기본값이 outline) |
+| 창 안 버튼 높이 | 최소 32px(`size="sm"` 이상) |
+
+> 취소·닫기 모양은 `apps/workplace-web/src/lib/dialogCancelVariant.test.ts` 가 소스를 훑어 지킨다.
+
 ---
 
 ## F. 홈 대시보드 위젯 시스템 (`components/home/widgets/`)

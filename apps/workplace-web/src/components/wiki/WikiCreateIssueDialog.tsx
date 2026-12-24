@@ -84,7 +84,7 @@ function WikiCreateIssueForm({
         showAssignee={false}
       />
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="outline" onClick={onClose}>
           취소
         </Button>
         <Button data-testid="wiki-create-issue-confirm" onClick={onConfirm} disabled={busy}>

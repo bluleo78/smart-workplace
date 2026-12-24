@@ -70,11 +70,12 @@ export function AgentKeyIssueDialog({
             </div>
           )}
           <DialogFooter>
-            <Button onClick={onCopy} disabled={!plaintextKey}>
-              키 복사
-            </Button>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
               닫기
+            </Button>
+            {/* 창이 열리면 「키 복사」에 초점 — 「닫기」가 왼쪽이라 기본 첫 초점이면 Enter 로 키를 못 챙긴 채 닫힌다(WP-3312). */}
+            <Button autoFocus onClick={onCopy} disabled={!plaintextKey}>
+              키 복사
             </Button>
           </DialogFooter>
         </div>

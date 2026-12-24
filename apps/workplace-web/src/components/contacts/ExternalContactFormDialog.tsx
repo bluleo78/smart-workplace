@@ -180,7 +180,7 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
             </FormField>
 
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 취소
               </Button>
               <Button

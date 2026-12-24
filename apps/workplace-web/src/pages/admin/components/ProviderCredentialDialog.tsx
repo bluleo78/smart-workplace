@@ -356,7 +356,7 @@ export function ProviderCredentialDialog({
 
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => requestClose(false)}>
+          <Button variant="outline" onClick={() => requestClose(false)}>
             취소
           </Button>
           <Button onClick={() => void submit()} disabled={submitDisabled}>

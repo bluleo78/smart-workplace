@@ -326,7 +326,7 @@ function RepoDialog({ agentUserId, row, onClose }: { agentUserId: number; row: R
           </div>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             취소
           </Button>
           <Button onClick={() => void submit()} disabled={submitBlocked} data-testid="agent-repo-save">

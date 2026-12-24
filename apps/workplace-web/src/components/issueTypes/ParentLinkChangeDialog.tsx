@@ -195,7 +195,7 @@ export function ParentLinkChangeDialog({
         )}
         <AlertDialogFooter>
           {/* Esc 는 AlertDialog 기본 동작으로 닫히고, 닫힘은 호출부의 onOpenChange 가 받아 처리한다. */}
-          <AlertDialogCancel variant="ghost" onClick={onCancel}>
+          <AlertDialogCancel onClick={onCancel}>
             취소
           </AlertDialogCancel>
           <AlertDialogAction

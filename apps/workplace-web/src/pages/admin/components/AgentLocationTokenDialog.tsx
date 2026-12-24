@@ -114,7 +114,7 @@ export function AgentLocationTokenDialog({ issued, showInstall, onClose }: Props
           )}
         </div>
         <DialogFooter>
-          <Button onClick={onClose}>닫기</Button>
+          <Button variant="outline" onClick={onClose}>닫기</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

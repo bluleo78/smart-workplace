@@ -71,7 +71,7 @@ function SpeakerForm({ initialName, pending, onClose, onSave }: Omit<Props, 'ope
         }
       />
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onClose}>
+        <Button type="button" variant="outline" onClick={onClose}>
           취소
         </Button>
         <Button type="submit" disabled={!trimmed || pending}>

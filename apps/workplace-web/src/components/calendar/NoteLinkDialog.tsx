@@ -158,7 +158,7 @@ function NoteLinkBody({
 
       {/* 390px 에서 단추가 세로로 쌓이고 「연결」이 위 — 공용 DialogFooter 의 flex-col-reverse */}
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onClose} data-testid="note-link-cancel">
+        <Button type="button" variant="outline" onClick={onClose} data-testid="note-link-cancel">
           취소
         </Button>
         <Button type="button" disabled={!selected || linking} onClick={() => void link(selected)} data-testid="note-link-submit">

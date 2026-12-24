@@ -91,7 +91,7 @@ export function AgentLocationFormDialog({ location, onClose, onCreated }: Props)
             </p>
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               취소
             </Button>
             <Button type="submit" disabled={!valid || pending} data-testid="agent-location-submit">

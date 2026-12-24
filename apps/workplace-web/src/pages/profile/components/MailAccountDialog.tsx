@@ -510,7 +510,7 @@ export function MailAccountDialog({
                 </Button>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   className="w-full"
                   onClick={() => onOpenChange(false)}
                 >
@@ -722,7 +722,7 @@ export function MailAccountDialog({
                 <div className="flex gap-2">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     onClick={() => onOpenChange(false)}
                   >
                     취소
