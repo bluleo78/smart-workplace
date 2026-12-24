@@ -91,6 +91,8 @@ export function MobileActionSheet({
                 data-testid={`mobile-action-${a.key}`}
                 disabled={a.disabled}
                 onClick={(e) => {
+                  // 내려가는 시트에 동작이 남아 있어도 다시 누른 것은 넘기지 않는다 — 같은 작업이 두 번 실행되지 않게(WP-3466).
+                  if (!open) return;
                   // 이어 여는 시트가 이 시트의 연 요소로 초점을 돌려줄 수 있게 넘겨 둔다(WP-2057).
                   handOffDialogOpener(e.currentTarget);
                   onClose();

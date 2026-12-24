@@ -12,6 +12,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { fireAtTimeStamp } from '@/test/imeEvents'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveMember, DriveQuota, DriveSpace } from '@/types/drive'
@@ -440,6 +441,45 @@ describe('팀 공간 ⋯ 메뉴', () => {
     expect(await screen.findByTestId('drive-space-delete-dialog')).toHaveTextContent('기획팀')
     await user.click(screen.getByTestId('drive-space-delete-confirm'))
     await waitFor(() => expect(deletes).toBe(1))
+  })
+
+  // WP-3466: 닫히는 동안에도 공간 이름이 남고, 닫히는 창의 삭제를 다시 눌러도 요청은 늘지 않는다.
+  test.each([
+    ['취소', 0],
+    ['삭제', 1],
+  ])('삭제 확인 창을 %s(으)로 닫는 동안 문구가 그대로고, 다시 눌러도 DELETE 는 %s번이다(WP-3466)', async (name, count) => {
+    keepClosingDialogContent()
+    let deletes = 0
+    const { user } = await openSpaceMenu(team, [
+      http.delete('/api/v1/drive/spaces/2', () => {
+        deletes++
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ])
+    await user.click(await screen.findByTestId('drive-space-delete-2'))
+    const dialog = await screen.findByTestId('drive-space-delete-dialog')
+    expect(dialog).toHaveTextContent('기획팀')
+    const before = dialog.textContent
+    fireEvent.click(within(dialog).getByRole('button', { name }))
+    expect(dialog).toHaveAttribute('data-state', 'closed')
+    expect(dialog.textContent).toBe(before)
+    fireEvent.click(within(dialog).getByTestId('drive-space-delete-confirm'))
+    await settle()
+    expect(deletes).toBe(count)
+  })
+
+  // WP-3466: 삭제가 실패하면 토스트로 알리고, 보던 화면과 목록을 그대로 둔다.
+  test('삭제가 실패하면 토스트로 알리고 자리를 옮기지 않는다(WP-3466)', async () => {
+    const { user, location } = await openSpaceMenu(team, [
+      http.delete('/api/v1/drive/spaces/2', () => new HttpResponse(null, { status: 500 })),
+    ])
+    const at = location()
+    await user.click(await screen.findByTestId('drive-space-delete-2'))
+    await user.click(await screen.findByTestId('drive-space-delete-confirm'))
+    const message = await screen.findByText(/공간을 삭제하지 못했습니다/)
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    expect(within(screen.getByTestId('drive-space-list')).getByText('기획팀')).toBeInTheDocument()
+    expect(location()).toBe(at)
   })
 
   // WP-582: 소유자 — ⋯ → 멤버 창: 명단·마지막 소유자 잠금, 추가(POST 편집자)·역할 변경(PATCH)·제거(확인 뒤 DELETE)가 다시 조회돼 반영된다.

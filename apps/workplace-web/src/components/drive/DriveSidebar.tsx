@@ -35,7 +35,7 @@ import { FormError, FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { RenameDialog } from '@/components/ui/rename-dialog'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
-import { extractApiError } from '@/lib/api-error'
+import { extractApiError, handleApiError } from '@/lib/api-error'
 import { canManageDriveSpace, hasDriveSpaceMembers, partitionSpaces,spaceDisplayName } from '@/lib/driveSpaces'
 import { formatStorageSize } from '@/lib/formatters'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
@@ -241,7 +241,9 @@ export function DriveSidebar() {
   const { data: sharedWithMe } = useSharedWithMe()
   // TEAM 공간 이름 변경/삭제 대상 — kebab 메뉴에서 설정(제어형 다이얼로그).
   const [renameTarget, setRenameTarget] = useState<DriveSpace | null>(null)
+  // 삭제는 대상과 열림을 나눈다 — 닫을 때 대상을 비우면 확인 창이 닫히는 동안 공간 이름이 사라진다(WP-3466).
   const [deleteTarget, setDeleteTarget] = useState<DriveSpace | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   // 멤버 다이얼로그 대상(WP-582) — 공간 행 ⋯ 의 「멤버」에서 설정. id 만 들고 공간은 목록에서 찾는다 —
   // 내 역할이 바뀌거나(소유자 → 편집자) 내가 빠지면 재조회된 목록을 따라 관리 버튼이 사라지거나 창이 닫히게.
   const [membersTargetId, setMembersTargetId] = useState<number | null>(null)
@@ -291,10 +293,15 @@ export function DriveSidebar() {
 
   /** 삭제 확정 — 내용물 통째 영구삭제. 보고 있던 공간이면 드라이브 홈으로 이동. */
   async function submitDelete() {
-    if (!deleteTarget) return
-    const id = deleteTarget.id
-    setDeleteTarget(null)
-    await driveApi.deleteSpace(id)
+    // 대상이 남아 있으므로 닫히는 창을 다시 눌러도 넘기지 않는다(WP-3466).
+    if (!deleteOpen || !deleteTarget) return
+    setDeleteOpen(false)
+    try {
+      await driveApi.deleteSpace(deleteTarget.id)
+    } catch (e) {
+      handleApiError(e, '공간을 삭제하지 못했습니다.')
+      return
+    }
     await reload()
     navigate('/drive')
   }
@@ -421,7 +428,10 @@ export function DriveSidebar() {
                             <DropdownMenuItem
                               variant="destructive"
                               data-testid={`drive-space-delete-${s.id}`}
-                              onSelect={() => setDeleteTarget(s)}
+                              onSelect={() => {
+                                setDeleteTarget(s)
+                                setDeleteOpen(true)
+                              }}
                             >
                               삭제
                             </DropdownMenuItem>
@@ -531,12 +541,7 @@ export function DriveSidebar() {
       />
 
       {/* TEAM 공간 삭제 — 내용물 통째 영구삭제 경고 */}
-      <AlertDialog
-        open={deleteTarget != null}
-        onOpenChange={(o) => {
-          if (!o) setDeleteTarget(null)
-        }}
-      >
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent data-testid="drive-space-delete-dialog">
           <AlertDialogHeader>
             <AlertDialogTitle>공간 삭제</AlertDialogTitle>

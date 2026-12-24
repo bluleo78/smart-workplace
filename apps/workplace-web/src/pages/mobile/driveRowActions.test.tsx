@@ -4,10 +4,11 @@
 // 취소 후 다시 열기, 선택 모드·일괄 삭제).
 // 정지 시계 아래 선택 유지·타이머 경합(@input), 실제 길게 누르기, 업로드 진행(@platform), ⋮ 위치·하단 바 위치(@layout)는 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 드라이브 모듈 레이아웃과 공간 화면만 renderScreen 으로 띄운다(WP-1002).
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { spyDownloads } from '@/test/downloadSpy'
 import { downloadHandler, FILE, FOLDER, LONG_FILE, renderDrive, SPACE_ID } from '@/test/kits/mobile/driveRowKit'
 import { longPress } from '@/test/kits/mobile/longPress'
@@ -137,6 +138,39 @@ describe('모바일 드라이브 ⋮ 시트', () => {
     await user.click(await screen.findByTestId('mobile-action-delete'))
     await user.click(await screen.findByTestId('drive-confirm-confirm'))
     await waitFor(() => expect(api.calls).toEqual([{ method: 'DELETE', path: '/api/v1/drive/files/70', body: null }]))
+  })
+
+  // WP-3466: 시트가 내려가는 동안에도 제목과 동작이 그대로고, 내려가는 시트의 동작을 다시 눌러도 한 번만 실행된다.
+  test('시트가 닫히는 동안 제목·동작이 그대로고, 동작을 다시 눌러도 한 번만 실행된다(WP-3466)', async () => {
+    keepClosingDialogContent()
+    const { user, api } = await open()
+    await user.click(screen.getByTestId('drive-row-more-file-70'))
+    const sheet = await screen.findByTestId('drive-row-sheet')
+    expect(sheet).toHaveTextContent(LONG_FILE)
+    const before = sheet.textContent
+    const download = within(sheet).getByTestId('mobile-action-download')
+    fireEvent.click(download)
+    expect(sheet).toHaveAttribute('data-state', 'closed')
+    expect(sheet.textContent).toBe(before)
+    fireEvent.click(download)
+    await settle()
+    expect(api.downloads).toHaveLength(1)
+  })
+
+  // WP-3466: 시트를 연 채 뒤로 가면 닫힌다 — 남아 있으면 보이지 않는 앞 폴더의 항목을 지울 수 있다.
+  test('시트가 열린 채 뒤로 가 폴더가 바뀌면 닫는다(WP-3466)', async () => {
+    const { handlers } = driveApi()
+    const { user, location } = renderDrive([
+      http.get('/api/v1/drive/folders/10/path', () => HttpResponse.json([{ id: 10, name: FOLDER.name }])),
+      ...handlers,
+    ])
+    await user.click(await screen.findByRole('button', { name: FOLDER.name }))
+    await waitFor(() => expect(location()).not.toBe(`/drive/spaces/${SPACE_ID}`))
+    await user.click(await screen.findByTestId('drive-row-more-file-70'))
+    await screen.findByTestId('drive-row-sheet')
+    act(() => window.history.back())
+    await waitFor(() => expect(location()).toBe(`/drive/spaces/${SPACE_ID}`))
+    await waitFor(() => expect(screen.queryByTestId('drive-row-sheet')).not.toBeInTheDocument())
   })
 
   // 폴더 시트엔 다운로드가 없고, 이름 변경은 기존 이름으로 열려 새 이름 payload 로 PATCH 한다.
