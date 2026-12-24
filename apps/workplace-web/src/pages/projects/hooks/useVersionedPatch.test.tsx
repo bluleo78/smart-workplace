@@ -234,29 +234,4 @@ describe('useVersionedPatch', () => {
     expect(fetchLatest).not.toHaveBeenCalled();
     expect(hook.result.current.baseVersion('body')).toBe(3);
   });
-
-  it('이슈를 바꾼 첫 렌더에 앞 이슈의 충돌을 보이지 않는다', async () => {
-    const mutateAsync = vi.fn().mockRejectedValue(conflictError());
-    const fetchLatest = vi.fn().mockResolvedValue({ version: 5, values: { title: 'theirs', body: 'B' } });
-    // 렌더마다 결과를 기록한다 — rerender 직후 첫 렌더의 값을 봐야 effect 초기화와 구분된다.
-    const renders: { scope: string; conflict: unknown; changed: boolean }[] = [];
-    const hook = renderHook(
-      ({ scope }) => {
-        const h = useVersionedPatch<'title' | 'body'>({ mutateAsync }, 3, fetchLatest, scope);
-        renders.push({ scope, conflict: h.conflict('title'), changed: h.changedWhileEditing('title', 'x', 9) });
-        return h;
-      },
-      { initialProps: { scope: 'WP-1' } },
-    );
-    act(() => hook.result.current.beginEdit('title', 'T'));
-    await act(async () => {
-      await hook.result.current.patch({ title: 'mine', version: 3 });
-    });
-    expect(hook.result.current.conflict('title')).not.toBeNull();
-    renders.length = 0;
-    hook.rerender({ scope: 'WP-2' });
-    const first = renders.find((r) => r.scope === 'WP-2');
-    expect(first?.conflict).toBeNull();
-    expect(first?.changed).toBe(false);
-  });
 });

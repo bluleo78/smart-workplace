@@ -25,7 +25,7 @@ export function useWorkflowGroupShown(
   // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
   const hold = useRecoverDialogHold()
   // 시작 창도 같은 이유로 그룹에서 쥔다 — 열린 동안 편집 권한·수동 시작 정의가 바뀌어 작업 단계 절이 숨을 조건이 돼도 창과 오류를 남긴다.
-  // 연 이슈 id 로 쥔다 — 레일·시트는 key 로 다시 마운트하지 않아, 이슈가 바뀌어도 옛 이슈에서 연 창이 새 이슈로 넘어가지 않게 파생한다.
+  // 연 이슈 id 로 쥔다 — 이 훅을 쓰는 곳이 다시 마운트되지 않고 이슈가 바뀌어도 옛 이슈에서 연 창이 새 이슈로 넘어가지 않게 파생한다.
   const [openFor, setOpenFor] = useState<number | null>(null)
   const startOpen = openFor != null && openFor === issueId
   const setStartOpen = (open: boolean) => setOpenFor(open ? (issueId ?? null) : null)

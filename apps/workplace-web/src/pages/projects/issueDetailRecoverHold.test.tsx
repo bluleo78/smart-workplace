@@ -1,6 +1,6 @@
 // 이슈 상세에서 다른 이슈로 옮길 때 조치 창 유지 상태가 따라가지 않는지(WP-2442).
-// 이슈 상세 라우트(projects/:key/issues/:number)에는 key 가 없어 페이지가 그대로 남고, 이미 캐시된 이슈로 옮기면 로딩 틀 없이 바로 그려진다.
-// 배너·레일 카드가 다시 마운트되지 않으면 A 에서 보낸 조치 창(useRecoverDialogHold)이 B 에 그대로 떠 있다.
+// 상세 화면은 이슈마다 새로 마운트되고(WP-3455), 이미 캐시된 이슈로 옮기면 로딩 틀 없이 바로 그려진다.
+// 새로 마운트되지 않으면 A 에서 보낸 조치 창(useRecoverDialogHold)이 B 에 그대로 떠 있다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
@@ -58,7 +58,7 @@ async function expectSentDialogOnADoesNotFollowToCachedB(openFrom: 'banner' | 'c
   await user.click(screen.getByRole('button', { name: '확인' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
   expect(recovers).toEqual(['100'])
-  // 캐시된 B 로 — act 가 이동을 그려 낸 같은 커밋에 B 제목이 이미 있어야 한다(로딩 틀을 거쳐 다시 마운트됐다면 아직 B 가 없다). 이 시나리오의 전제다.
+  // 캐시된 B 로 — act 가 이동을 그려 낸 같은 커밋에 B 제목이 이미 있어야 한다(로딩 틀을 거쳤다면 아직 B 가 없다). 이 시나리오의 전제다.
   goTo(`/projects/${KEY}/issues/2`)
   expect(screen.getByTestId('issue-title-heading')).toHaveTextContent('이슈 B')
   // A 의 보낸 창(실패 오류 포함)이 B 로 따라오지 않는다.

@@ -61,45 +61,34 @@ const FIELD_KEYS = ['title', 'body'] as const;
 /**
  * update — useUpdateIssue 결과(409 토스트를 끄는 quietConflict 로 만든 것). currentVersion — 지금 화면이 보고 있는 이슈 version(로드 전이면 undefined).
  * fetchLatest — 409 때 최신 상세를 실제로 다시 받아 오는 함수.
- * scope — 어느 이슈인지 가리는 값(예: 'WP-12'). 라우트가 컴포넌트를 재사용해 이슈만 바뀌어도 이전 이슈의 기준·충돌·내 저장 version 이
- * 새 이슈에 섞이지 않도록 값이 바뀌면 모두 비운다. 넘기지 않으면(개인 작업 패널) 비우지 않는다.
+ * 팀 이슈 상세는 이슈마다 새로 마운트해 앞 이슈의 기준·충돌이 섞이지 않는다(WP-3455).
  */
 export function useVersionedPatch<F extends 'title' | 'body'>(
   update: UpdateMutation,
   currentVersion: number | undefined,
   fetchLatest: () => Promise<LatestValues<F>>,
-  scope?: string,
 ): VersionedPatch<F> {
   // 필드별 편집 기준 version·시작 값 — 렌더에 쓰지 않으므로 ref(바뀌어도 다시 그리지 않는다).
   const bases = useRef<Partial<Record<F, number>>>({});
   const starts = useRef<Partial<Record<F, string>>>({});
   // 충돌은 안내를 그려야 하므로 상태, 같은 틱의 동기 조회용으로 ref 에도 미러한다.
   const conflictsRef = useRef<Partial<Record<F, FieldConflict>>>({});
-  // 충돌 상태에 어느 이슈(scope)의 것인지 함께 둔다 — 이슈가 바뀐 첫 렌더에는 effect 초기화가 아직 돌기 전이라,
-  // scope 가 다른 상태는 렌더에서 「충돌 없음」으로 보아 앞 이슈의 안내가 한 번 보이는 것을 막는다(WP-2095 반려 5).
-  const [conflictState, setConflictState] = useState<{ scope: string | undefined; map: Partial<Record<F, FieldConflict>> }>({
-    scope,
-    map: {},
-  });
-  const conflicts: Partial<Record<F, FieldConflict>> = conflictState.scope === scope ? conflictState.map : {};
+  const [conflicts, setConflicts] = useState<Partial<Record<F, FieldConflict>>>({});
   // 내 저장이 만든 version 모음 — 상세가 그 version 으로 바뀌어도 「다른 사람이 바꿨다」고 알리지 않기 위함.
   const saved = useRef<Map<number, SavedFields>>(new Map());
 
-  // 이슈가 바뀌면 이전 이슈의 상태를 비운다 — 첫 렌더는 건너뛴다(처음 값은 바뀐 게 아니다).
-  const seenScope = useRef(scope);
+  // 저장 응답이 화면을 떠난 뒤에 올 수 있다(이슈 상세는 이슈마다 새로 마운트, WP-3455) — 그때는 충돌 안내를 그릴 곳이 없다.
+  const mounted = useRef(true);
   useEffect(() => {
-    if (seenScope.current === scope) return;
-    seenScope.current = scope;
-    bases.current = {};
-    starts.current = {};
-    saved.current = new Map();
-    conflictsRef.current = {};
-    setConflictState({ scope, map: {} });
-  }, [scope]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const writeConflicts = (next: Partial<Record<F, FieldConflict>>) => {
     conflictsRef.current = next;
-    setConflictState({ scope, map: next });
+    setConflicts(next);
   };
   const setConflict = (field: F, value: FieldConflict | undefined) => {
     const next = { ...conflictsRef.current };
@@ -173,6 +162,11 @@ export function useVersionedPatch<F extends 'title' | 'body'>(
       // 남이 실제로 바꾼 필드 — 자동 재저장이 또 409 여도 값을 비교해 실제로 바뀐 필드만 충돌로 둔다(값이 같은 필드를 충돌로 띄우면 헛안내).
       const changed = tracked.filter((f) => latest.values[f] !== starts.current[f]);
       if (changed.length > 0) {
+        // 화면을 이미 떠났으면 안내 대신 토스트로 알린다 — 그러지 않으면 저장 실패가 조용히 사라진다.
+        if (!mounted.current) {
+          notifyFailure(e);
+          return false;
+        }
         const next = { ...conflictsRef.current };
         for (const f of changed) next[f] = { latest: latest.values[f], latestVersion: latest.version };
         writeConflicts(next);
@@ -230,8 +224,6 @@ export function useVersionedPatch<F extends 'title' | 'body'>(
     savedVersions: () => saved.current,
     changedWhileEditing: (field, current, version) => {
       const base = bases.current[field];
-      // 이슈가 바뀐 첫 렌더(effect 초기화 전)에는 앞 이슈의 기준·시작 값이 남아 있으니 판정하지 않는다.
-      if (conflictState.scope !== scope) return false;
       return (
         base !== undefined &&
         starts.current[field] !== undefined &&

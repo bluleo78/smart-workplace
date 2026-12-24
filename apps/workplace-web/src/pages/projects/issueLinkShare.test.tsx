@@ -54,7 +54,7 @@ test('저장 창이 열린 채 다른 이슈로 옮기면 창이 닫힌다(WP-23
   await user.click(screen.getByTestId('issue-link-menu'))
   await user.click(await screen.findByTestId('menu-save-as-template'))
   await screen.findByTestId('save-as-template-dialog')
-  // 시트 안 링크로 이슈를 옮기는 것과 같게 주소만 바꾼다(같은 라우트라 페이지가 재사용된다).
+  // 시트 안 링크로 이슈를 옮기는 것과 같게 주소만 바꾼다(캐시에 없는 이슈면 로딩을 거쳐 그려진다).
   act(() => {
     window.history.pushState({}, '', '/projects/WP/issues/43')
     window.dispatchEvent(new PopStateEvent('popstate'))
