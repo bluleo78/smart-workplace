@@ -295,8 +295,7 @@ public class WikiAttachmentService {
   public List<WikiAttachmentResponse> claimStaged(
       long callerId, long pageId, List<Long> fileIds, String shareToken) {
     var detail = pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    long spaceId = detail.spaceId();
-    shareAccess.effectiveRole(spaceId, pageId, callerId, shareToken, "EDITOR");
+    shareAccess.effectiveRole(detail.spaceId(), pageId, callerId, shareToken, "EDITOR");
 
     Set<Long> onPage = new HashSet<>(attachments.fileIdsOfPage(pageId));
     List<Long> retried = new ArrayList<>();
@@ -345,6 +344,9 @@ public class WikiAttachmentService {
       // 이 페이지에 묶인 파일은 위에서 읽은 그대로다(새 파일은 아래에서야 묶는다) — 다시 조회하지 않는다.
       // 스테이징 파일은 이미 file 행이라 사용량에 들어 있으므로 새 바이트는 0 이다(WP-1391 — 더하면 이중 계산).
       guardNewAttachments(pageId, detail.body(), onPage, staged.size(), 0L);
+      // WP-3416: 묶기 직전에 노트 행을 쥐고 다시 판정한다 — 겹친 이동으로 권한을 잃은 사람이 옮겨진 노트에 파일을 묶지 못하게. 파일 읽기와 용량
+      // 잠금 대기를 끝낸 뒤라 그동안 이 노트의 저장을 막지 않고, 잠금 순서도 업로드와 같다(용량 → 노트).
+      long spaceId = shareAccess.lockForEdit(pageId, callerId, shareToken);
 
       OffsetDateTime expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(tempExpiryHours);
       for (StagedFile f : staged) {

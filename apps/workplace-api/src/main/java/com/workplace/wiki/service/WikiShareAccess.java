@@ -119,6 +119,33 @@ public class WikiShareAccess {
   }
 
   /**
+   * 노트를 바꾸기 전에 편집 권한(EDITOR 이상, 멤버·공유 중 높은 역할)을 확인하고 노트 행을 트랜잭션 끝까지 잠근다(WP-3416). 트랜잭션 안에서 부른다.
+   *
+   * <p>순서: ① 권한 확인 — 권한이 없는 사람은 남의 잠금을 기다리거나 행을 잠그지 않고 바로 거절된다. ② 행 잠금 — 겹친 이동·삭제의 커밋을 기다린다. ③ 잠근
+   * 뒤의 위치로 언제나 다시 확인한다 — 스페이스가 그대로여도 공유 폴더 밖으로 옮겨졌으면 옛 공유 링크의 권한은 사라졌다.
+   *
+   * <p>교착하지 않는 까닭: 이동은 트리 락 → 공유 행 → 노트 행 순으로 잠근다. 권한 판정은 잠금 없는 읽기라 노트 행을 쥔 채 공유 행·트리 락을 기다리지 않는다.
+   * 호출자도 이 뒤에 트리 락·공유 행·멤버 행을 잠그지 않아야 한다.
+   *
+   * <p>한계: 기다리는 것은 이 노트의 행을 바꾸는 이동뿐이다. 같은 스페이스 안에서 상위 노트가 공유 폴더 밖으로 옮겨지는 중이면 이 노트의 행은 잠기지 않아, 그 이동의
+   * 커밋 전에 판정한 저장은 통과한다.
+   *
+   * @param token 공유 토큰({@link #HEADER}), 없으면 null
+   * @return 잠근 뒤 노트가 있는 스페이스 id
+   * @throws WikiPageNotFoundException 없는 노트이거나, 기다리는 사이 지워졌을 때. 그 밖의 거절은 {@link #effectiveRole} 과
+   *     같다
+   */
+  public long lockForEdit(long pageId, long userId, String token) {
+    long spaceId =
+        pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
+    effectiveRole(spaceId, pageId, userId, token, "EDITOR");
+    long lockedSpaceId =
+        pages.lockSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
+    effectiveRole(lockedSpaceId, pageId, userId, token, "EDITOR");
+    return lockedSpaceId;
+  }
+
+  /**
    * {@link #effectiveRole} 과 같은 판정 + 그 역할이 공유에서 왔을 때 공유 만료 시각. 동기화 서버 연결 판정(collab-access)이 쓴다 —
    * 공유로 정해진 역할은 공유가 만료되는 순간 끝나므로, 서버가 그 시각에 연결을 다시 판정한다. 멤버 역할이 이기거나(같으면 멤버) 공유가 무기한이면 null. 멘션
    * 가림(페이지 mentions)도 같은 판정 결과의 {@link EffectiveAccess#maskingGrant} 를 쓴다 — 판정을 두 번 돌지 않게.

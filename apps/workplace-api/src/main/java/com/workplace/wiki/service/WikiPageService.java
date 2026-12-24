@@ -707,22 +707,11 @@ public class WikiPageService {
    * {@link #loadForEdit(long, long)} + 공유 토큰(nullable) — 멤버·공유 중 높은 역할이 EDITOR 이상인지(WP-579). 돌아온 뒤
    * 노트 행은 트랜잭션 끝까지 잠겨 있고, 돌려주는 상세는 잠근 뒤 읽은 값이다(WP-3416).
    *
-   * <p>순서: ① 권한 확인 — 권한이 없는 사람은 남의 잠금을 기다리거나 행을 잠그지 않고 바로 거절된다. ② 행 잠금 — 겹친 스페이스 이동·삭제의 커밋을 기다린다. ③
-   * 기다리는 사이 스페이스가 바뀌었으면 새 스페이스로 다시 확인한다(옛 스페이스 권한으로 저장이 통과하지 않게). ④ 상세 읽기 — 「이미 그 상태」 판정(수정 잠금·HTML
-   * 저장)도 최신 값으로 한다.
-   *
-   * <p>교착하지 않는 까닭: 이동은 트리 락 → 공유 행 → 노트 행 순으로 잠근다. 여기서는 노트 행을 쥔 뒤 트리 락·공유 행·멤버 행을 잠그는 조회를 하지
-   * 않으므로(권한 판정은 잠금 없는 읽기) 거꾸로 기다리는 고리가 생기지 않는다. 판 기록도 노트 행을 쥔 뒤에 넣는다.
+   * <p>권한 확인과 행 잠금의 순서·교착하지 않는 까닭은 {@link WikiShareAccess#lockForEdit} 에 있다. 상세는 잠근 뒤에 읽어 「이미 그 상태」
+   * 판정(수정 잠금·HTML 저장)도 최신 값으로 한다. 판 기록도 노트 행을 쥔 뒤에 넣는다.
    */
   private WikiPageDetail loadForEdit(long callerId, long pageId, String shareToken) {
-    long spaceId =
-        pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    shareAccess.effectiveRole(spaceId, pageId, callerId, shareToken, "EDITOR");
-    long lockedSpaceId =
-        pages.lockSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    if (lockedSpaceId != spaceId) {
-      shareAccess.effectiveRole(lockedSpaceId, pageId, callerId, shareToken, "EDITOR");
-    }
+    shareAccess.lockForEdit(pageId, callerId, shareToken);
     return pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
   }
 
@@ -1016,16 +1005,20 @@ public class WikiPageService {
     }
   }
 
-  /** 페이지 삭제(자식 CASCADE). EDITOR 이상. */
+  /**
+   * 페이지 삭제(자식 CASCADE). EDITOR 이상 — 겹친 이동을 기다린 뒤 옮겨진 스페이스의 권한으로 다시 확인하고, 삭제도 그 스페이스에 알린다(WP-3416).
+   */
   @Transactional
   public void delete(long callerId, long pageId) {
-    long spaceId = checkDeletable(callerId, pageId);
+    checkDeletable(callerId, pageId);
     // WP-285: 자식은 CASCADE 로 함께 사라지므로 삭제 "전에" 서브트리를 모아 둔다 — 열린 편집 연결 재검증 대상.
     // WP-579: 함께 사라질 공유마다 감사(reason PAGE_DELETED) — 공유 행도 CASCADE 로 사라지므로 지우기 전에, 페이지 행을 잠그기
     // 전에(교착 회피 — beforeSpaceDeleted 주석 참조).
     shareLifecycle.beforePagesDeleted(pages.subtreeIdsInclusive(pageId));
     // 진행 중인 첨부·녹음·하위 페이지 추가의 커밋을 기다렸다가 아래 회수 대상에 넣는다.
     List<Long> removedPageIds = pages.lockSubtreeIdsInclusive(pageId);
+    // WP-3416: 잠금을 기다리는 사이 다른 스페이스로 옮겨졌을 수 있다 — 거절되면 위에서 남긴 감사도 함께 되돌려진다.
+    long spaceId = checkDeletable(callerId, pageId);
     // #757: wiki_page_attachment 는 page_id ON DELETE CASCADE 라 pages.delete() 이후에는 매핑을 조회할
     // 수 없다 — 첨부 회수는 반드시 페이지 삭제 "직전"에 서브트리를 조회해야 한다(순서가 load-bearing).
     attachments.reclaimPageTree(pageId);

@@ -1,11 +1,15 @@
 package com.workplace.wiki;
 
 import static com.workplace.jooq.Tables.AUDIT_LOG;
+import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.file.service.StagedUploadService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
@@ -21,7 +25,9 @@ import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
 import com.workplace.wiki.repository.WikiRevisionRepository;
+import com.workplace.wiki.service.WikiAttachmentService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiRevisionService;
@@ -37,13 +43,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 
 /**
- * 노트가 다른 스페이스로 옮겨지는 순간과 겹친 저장은 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416).
+ * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416).
  *
  * <p>이동을 트랜잭션을 연 채(커밋 전) 멈춰 두고 옛 스페이스에서만 확실히 편집할 수 있는 사람의 쓰기를 보내, 그 쓰기가 이동의 행 잠금을 기다리게 만들어 결정적으로
  * 재현한다.
  */
+@RecordApplicationEvents
 class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
 
   @Autowired WikiSpaceService spaceService;
@@ -52,6 +61,9 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   @Autowired WikiRevisionService revisionService;
   @Autowired WikiRevisionRepository revisions;
   @Autowired WikiShareService shareService;
+  @Autowired WikiAttachmentService attachmentService;
+  @Autowired StagedUploadService stagedUploadService;
+  @Autowired ApplicationEvents events;
 
   private final List<Long> users = new ArrayList<>();
   private final List<Long> spaces = new ArrayList<>();
@@ -89,6 +101,7 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         1L,
         () -> {
           baseDsl.deleteFrom(WIKI_SPACE).where(WIKI_SPACE.ID.in(spaces)).execute();
+          baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(users)).execute();
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(users)).execute();
         });
     baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.in(users)).execute();
@@ -175,6 +188,105 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   }
 
   @Test
+  void 같은_스페이스에서_공유_폴더_밖으로_옮기면_겹친_공유_편집자의_저장은_거절된다() throws Exception {
+    String token = shareFolderAndPutPageInside();
+    long outsider = user();
+
+    Object result = race(this::moveToRootInSameSpace, () -> renameWithToken(outsider, token));
+
+    assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
+    assertThat(read().title()).isEqualTo("원래 제목");
+  }
+
+  @Test
+  void 같은_스페이스에서_공유_폴더_안에_남으면_겹친_공유_편집자의_저장은_저장된다() throws Exception {
+    String token = shareFolderAndPutPageInside();
+    Long folderId = callInTenant(1L, () -> pageService.get(owner, pageId).parentId());
+    long outsider = user();
+
+    Object result =
+        race(
+            () -> pageService.move(owner, pageId, new MovePageRequest(folderId, 0)),
+            () -> renameWithToken(outsider, token));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(read().title()).isEqualTo("새 제목");
+  }
+
+  @Test
+  void 새_스페이스_권한이_없으면_겹친_삭제는_거절되고_하위까지_남는다() throws Exception {
+    long childId = child();
+
+    Object result = race(this::moveToTarget, this::deleteAsEditor);
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertMovedButUnchanged();
+    assertThat(pageService.get(owner, childId).spaceId()).isEqualTo(targetId);
+    assertThat(events.stream(WikiPageDeletedEvent.class)).isEmpty();
+  }
+
+  @Test
+  void 새_스페이스에서_보기만_할_수_있으면_겹친_삭제는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "VIEWER");
+
+    Object result = race(this::moveToTarget, this::deleteAsEditor);
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertMovedButUnchanged();
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_삭제가_되고_새_스페이스에_알린다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    long childId = child();
+
+    Object result = race(this::moveToTarget, this::deleteAsEditor);
+
+    assertThat(result).isEqualTo("삭제됨");
+    TenantContext.set(1L);
+    assertThatThrownBy(() -> pageService.get(owner, pageId))
+        .isInstanceOf(WikiPageNotFoundException.class);
+    assertThatThrownBy(() -> pageService.get(owner, childId))
+        .isInstanceOf(WikiPageNotFoundException.class);
+    assertThat(events.stream(WikiPageDeletedEvent.class))
+        .singleElement()
+        .satisfies(e -> assertThat(e.spaceId()).isEqualTo(targetId));
+  }
+
+  @Test
+  void 공유가_있는_노트의_이동과_겹친_삭제도_교착_없이_새_스페이스_권한으로_거절된다() throws Exception {
+    // 공유 행이 있으면 삭제는 노트 행이 아니라 공유 행에서 먼저 기다린다 — 이동(공유 행 → 노트 행)과 같은 순서라 교착하지 않는다.
+    String token = editShare(owner);
+
+    Object result = race(this::moveToTarget, this::deleteAsEditor);
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertMovedButUnchanged();
+    assertThat(renameWithToken(user(), token).title()).isEqualTo("새 제목");
+  }
+
+  @Test
+  void 새_스페이스_권한이_없으면_겹친_첨부_가져오기는_거절되고_묶이지_않는다() throws Exception {
+    long fileId = stagedFile(editor);
+
+    Object result = race(this::moveToTarget, () -> claimAsEditor(fileId));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(boundCount(fileId)).isZero();
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_첨부_가져오기가_묶인다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    long fileId = stagedFile(editor);
+
+    Object result = race(this::moveToTarget, () -> claimAsEditor(fileId));
+
+    assertThat(result).isInstanceOf(List.class);
+    assertThat(boundCount(fileId)).isEqualTo(1);
+  }
+
+  @Test
   void 기다리는_사이_지워진_노트의_저장은_없는_노트로_거절된다() throws Exception {
     Object result =
         race(() -> pageService.delete(owner, pageId), () -> prepare(Write.제목_저장).call());
@@ -238,14 +350,58 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
     pageService.move(owner, pageId, new MovePageRequest(null, 0, targetId));
   }
 
+  /** 경합의 앞쪽 — 같은 스페이스의 최상위로 옮긴다(공유 폴더 밖으로 나간다). */
+  private void moveToRootInSameSpace() {
+    pageService.move(owner, pageId, new MovePageRequest(null, 0));
+  }
+
+  /** 겹친 삭제 — 끝났음을 값으로 알린다(race 는 값 또는 예외를 돌려준다). */
+  private Object deleteAsEditor() {
+    pageService.delete(editor, pageId);
+    return "삭제됨";
+  }
+
+  /** 노트의 하위 노트 하나 — 이동·삭제가 하위까지 함께 다루는지 본다. */
+  private long child() {
+    return pageService.create(owner, sourceId, new CreatePageRequest(pageId, "하위")).id();
+  }
+
+  /** 하위 포함 편집 공유를 켠 폴더 노트를 만들어 그 아래로 노트를 옮기고, 그 공유의 토큰을 돌려준다. */
+  private String shareFolderAndPutPageInside() {
+    long folderId = pageService.create(owner, sourceId, new CreatePageRequest(null, "공유 폴더")).id();
+    pageService.move(owner, pageId, new MovePageRequest(folderId, 0));
+    return editShare(owner, folderId, true);
+  }
+
   /** creator 가 만든 워크스페이스 전체·편집 공유의 토큰. */
   private String editShare(long creator) {
+    return editShare(creator, pageId, false);
+  }
+
+  private String editShare(long creator, long sharedPageId, boolean includeChildren) {
     return shareService
         .save(
             creator,
-            pageId,
-            new WikiPageShareRequest("WORKSPACE", "EDIT", false, null, null, null, null))
+            sharedPageId,
+            new WikiPageShareRequest("WORKSPACE", "EDIT", includeChildren, null, null, null, null))
         .token();
+  }
+
+  /** 먼저 올려 둔 스테이징 파일 — 첨부 가져오기의 재료. */
+  private long stagedFile(long uploader) {
+    return callInTenant(
+        1L, () -> stagedUploadService.createText(uploader, "메모.txt", "메모").fileId());
+  }
+
+  /** 겹친 첨부 가져오기 — 편집자가 올려 둔 파일을 노트에 묶는다. */
+  private Object claimAsEditor(long fileId) {
+    return attachmentService.claimStaged(editor, pageId, List.of(fileId), null);
+  }
+
+  private int boundCount(long fileId) {
+    return callInTenant(
+        1L,
+        () -> baseDsl.fetchCount(WIKI_PAGE_ATTACHMENT, WIKI_PAGE_ATTACHMENT.FILE_ID.eq(fileId)));
   }
 
   /** 공유 토큰(nullable)을 실은 제목만 저장. */
