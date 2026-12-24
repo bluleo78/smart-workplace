@@ -146,3 +146,17 @@ test('만드는 동안 칸·보고자를 잠그고 단추는 초점을 지킨다
   expect(submit).toHaveFocus()
   expect(titleInput()).not.toHaveAttribute('readonly')
 })
+
+test('AI 초안 제목이 서버 상한 200자를 넘으면 잘라 채우고 그대로 만든다', async () => {
+  const { bodies } = setup({ draft: { ...DRAFT, title: '가'.repeat(250) } })
+  await waitFor(() => expect(titleInput()).toHaveValue('가'.repeat(200)))
+  expect(titleInput()).toHaveAttribute('maxlength', '200')
+  pressEnter(titleInput())
+  await waitFor(() => expect(bodies).toEqual([{ ...PAYLOAD, title: '가'.repeat(200) }]))
+})
+
+test('만들 프로젝트가 없으면 단추가 꺼진 까닭을 알린다', () => {
+  setup({ draft: { ...DRAFT, suggestedProjectKey: null, candidateProjects: [] } })
+  expect(screen.getByText('이슈를 만들 프로젝트가 없습니다')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-to-issue-submit')).toBeDisabled()
+})

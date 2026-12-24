@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { IssueDraftFields, type IssueDraftValue } from '@/components/issue/IssueDraftFields'
+import { NoProjectNotice } from '@/components/issue/NoProjectNotice'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -16,8 +17,10 @@ import { useMailPromotePending, usePromoteToIssue } from '@/hooks/queries/useMai
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useSaveSession } from '@/hooks/useSaveSession'
 import { busyPrimaryProps, LOCKED_LABEL_CLASS } from '@/lib/busyControl'
+import { clampUtf16 } from '@/lib/clampUtf16'
 import { type MailIssueReporter,mailReporterChoice } from '@/lib/mailIssueReporter'
 import { cn } from '@/lib/utils'
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue'
 import type { MailIssueDraft } from '@/types/mailMessage'
 
 export function MailToIssueDialog({
@@ -42,7 +45,8 @@ export function MailToIssueDialog({
     if (!draft) return
     const projectKey = draft.suggestedProjectKey ?? draft.candidateProjects[0]?.key ?? ''
     setValue({
-      title: draft.title,
+      // AI 초안 제목이 서버 상한을 넘으면 만들 때 400 이 된다(WP-3438).
+      title: clampUtf16(draft.title, ISSUE_TITLE_MAX_LENGTH),
       body: draft.body,
       priority: draft.priority,
       projectKey,
@@ -122,6 +126,7 @@ export function MailToIssueDialog({
         ) : (
           <div className="py-8 text-center text-sm text-muted-foreground">이슈 작성 중…</div>
         )}
+        {draft?.candidateProjects.length === 0 && <NoProjectNotice />}
         {draft && reporterChoice.visible && (
           <div className="space-y-1.5" data-testid="mail-to-issue-reporter">
             <Label className="text-xs font-medium text-muted-foreground">보고자</Label>

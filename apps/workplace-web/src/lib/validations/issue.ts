@@ -13,6 +13,9 @@ import { isSupportedDateKey, SUPPORTED_DATE_RANGE_MESSAGE } from '../supportedDa
  */
 export const ISSUE_BODY_MAX_LENGTH = 50000;
 
+/** 이슈 제목 최대 길이 — 서버 IssueTextLimits.TITLE_MAX 와 같은 값. 제목 입력칸·자동으로 채우는 제목이 함께 쓴다(WP-3438). */
+export const ISSUE_TITLE_MAX_LENGTH = 200;
+
 /**
  * 본문·코멘트가 상한(ISSUE_BODY_MAX_LENGTH)을 넘었을 때 입력창 아래에 보일 안내 문구 — 본문 편집기와 코멘트 작성·수정이 같은 문구를 쓴다.
  * 입력을 자르지 않고(붙여넣기 유실 방지) 이 안내와 함께 저장만 막는다.
@@ -42,7 +45,7 @@ const MAX_ISSUE_NUMBER = 2147483647;
 export const createIssueSchema = z
   .object({
     // 공백만 있는 제목을 서버 왕복 없이 클라이언트에서 즉시 막기 위해 trim 후 검증 (#612).
-    title: z.string().trim().min(1, '제목은 필수입니다').max(200, '제목은 200자 이하여야 합니다'),
+    title: z.string().trim().min(1, '제목은 필수입니다').max(ISSUE_TITLE_MAX_LENGTH, `제목은 ${ISSUE_TITLE_MAX_LENGTH}자 이하여야 합니다`),
     body: z.string().max(ISSUE_BODY_MAX_LENGTH, `본문은 ${ISSUE_BODY_MAX_LENGTH}자 이하여야 합니다`).optional(),
     priority: priorityEnum.optional(),
     // YYYY-MM-DD 형식 (HTML date input) 또는 빈 문자열 허용
@@ -75,7 +78,7 @@ export const createIssueSchema = z
 export type CreateIssueFormData = z.infer<typeof createIssueSchema>;
 
 export const updateIssueSchema = z.object({
-  title: z.string().min(1).max(200).optional(),
+  title: z.string().min(1).max(ISSUE_TITLE_MAX_LENGTH).optional(),
   body: z.string().max(ISSUE_BODY_MAX_LENGTH).optional(),
   status: statusEnum.optional(),
   priority: priorityEnum.optional(),

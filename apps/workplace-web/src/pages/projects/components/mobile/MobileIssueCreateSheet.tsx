@@ -19,6 +19,7 @@ import { useSheetHistory } from '@/hooks/useSheetHistory';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { isRichBodyTarget } from '@/lib/richBodyTarget';
 import { normalizeSingleLineInput } from '@/lib/singleLine';
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue';
 
 import { ComponentAutoAssignHint } from '../../../../components/components/CreateComponentsField';
 import { formatDateMonthDay } from '../../../../lib/formatters';
@@ -108,7 +109,7 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                 aria-invalid={!!errors.title || undefined}
                 aria-describedby={errors.title ? 'issue-create-title-error' : undefined}
                 placeholder="제목"
-                maxLength={200}
+                maxLength={ISSUE_TITLE_MAX_LENGTH}
                 data-testid="issue-create-title"
                 onChange={(e) => {
                   normalizeSingleLineInput(e.target);

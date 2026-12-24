@@ -5,7 +5,9 @@ import { useState } from 'react'
 import { expect, test } from 'vitest'
 
 import { useAllProjects } from '@/hooks/queries/useProjects'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { createGate, expectBusyButton, expectReadyButton, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { controlOnline } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { ProjectResponse } from '@/types/project'
 
@@ -13,6 +15,8 @@ import { createProject } from '../../../e2e/factories/project.factory'
 import { WikiCreateIssueDialog } from './WikiCreateIssueDialog'
 
 const API = '/api/v1'
+
+const { goOffline, goOnline } = controlOnline()
 
 const PAYLOAD = { actionType: 'issue.create', params: { projectKey: 'WP', title: '선택 제목', body: '선택 본문', priority: 'MID' } }
 
@@ -68,12 +72,12 @@ const submitButton = () => screen.getByTestId('wiki-create-issue-confirm')
 const projectSelect = () => screen.getByTestId('issue-draft-project')
 
 /** 처음부터 열린 창 — 프로젝트 목록이 화면에 반영됐는지는 「목록 N개」 글자로 안다(WP-3438). */
-function OpenHarness() {
+function OpenHarness({ title = '선택 제목' }: { title?: string }) {
   const { data } = useAllProjects()
   return (
     <>
       {data && <span>{`목록 ${data.content.length}개`}</span>}
-      <WikiCreateIssueDialog open initialTitle="선택 제목" initialBody="선택 본문" onCreated={() => {}} onClose={() => {}} />
+      <WikiCreateIssueDialog open initialTitle={title} initialBody="선택 본문" onCreated={() => {}} onClose={() => {}} />
     </>
   )
 }
@@ -149,6 +153,8 @@ test('목록을 다시 받아 기본 프로젝트가 달라져도 고른 프로�
 test('프로젝트가 하나도 없으면 단추가 꺼져 있고 Enter 도 보내지 않는다', async () => {
   const { bodies } = setupLate(() => [])
   expect(await screen.findByText('목록 0개')).toBeInTheDocument()
+  // 단추가 꺼진 까닭을 알린다(WP-3438).
+  expect(screen.getByText('이슈를 만들 프로젝트가 없습니다')).toBeInTheDocument()
   expect(submitButton()).toBeDisabled()
   pressEnter(titleInput())
   await settle()
@@ -194,4 +200,48 @@ test('만드는 중 취소하고 다시 연 창은 앞 요청이 끝나도 열�
   gate.release()
   await settle()
   expect(screen.getByTestId('wiki-create-issue-dialog')).toBeInTheDocument()
+})
+
+test('프로젝트 목록을 못 받으면 까닭과 「다시 시도」를 보이고, 다시 받으면 쓴 내용으로 만든다', async () => {
+  const { bodies, handlers } = dialogApi({})
+  let fail = true
+  const { user } = renderScreen(<OpenHarness />, {
+    handlers: [http.get(`${API}/projects`, () => (fail ? new HttpResponse(null, { status: 500 }) : undefined)), ...handlers],
+  })
+  expect(await screen.findByText('프로젝트를 불러오지 못했습니다')).toBeInTheDocument()
+  expect(screen.queryByText('이슈를 만들 프로젝트가 없습니다')).not.toBeInTheDocument()
+  expect(submitButton()).toBeDisabled()
+  fireEvent.change(titleInput(), { target: { value: '고친 제목' } })
+
+  fail = false
+  await user.click(screen.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(projectSelect()).toHaveTextContent('WP 팀'))
+  expect(screen.queryByText('프로젝트를 불러오지 못했습니다')).not.toBeInTheDocument()
+  // 이어 누른 Enter 가 「취소」를 눌러 쓴 글을 잃지 않게 초점은 제목 칸으로 간다.
+  await waitFor(() => expect(titleInput()).toHaveFocus())
+  pressEnter(titleInput())
+  await waitFor(() => expect(bodies).toEqual([{ ...PAYLOAD, params: { ...PAYLOAD.params, title: '고친 제목' } }]))
+})
+
+test('고른 글이 길어도 제목은 서버 상한 200자로 채우고, 칸에도 그 이상 못 넣는다', async () => {
+  const { bodies, handlers } = dialogApi({})
+  renderScreen(<OpenHarness title={`${'가'.repeat(199)}😀`} />, { handlers })
+  await waitFor(() => expect(submitButton()).toBeEnabled())
+  expect(titleInput()).toHaveValue('가'.repeat(199))
+  expect(titleInput()).toHaveAttribute('maxlength', '200')
+  pressEnter(titleInput())
+  await waitFor(() => expect(bodies).toEqual([{ ...PAYLOAD, params: { ...PAYLOAD.params, title: '가'.repeat(199) } }]))
+})
+
+test('연결이 끊긴 채 열면 끊김을 알리고, 다시 연결되면 이어 받아 만들 수 있다', async () => {
+  goOffline()
+  const { bodies } = setupLate(() => [WP])
+  expect(await screen.findByText(LIST_PAUSED_LABEL)).toBeInTheDocument()
+  expect(submitButton()).toBeDisabled()
+
+  goOnline()
+  await waitFor(() => expect(projectSelect()).toHaveTextContent('WP 팀'))
+  expect(screen.queryByText(LIST_PAUSED_LABEL)).not.toBeInTheDocument()
+  pressEnter(titleInput())
+  await waitFor(() => expect(bodies).toEqual([PAYLOAD]))
 })
