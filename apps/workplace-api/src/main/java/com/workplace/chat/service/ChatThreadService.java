@@ -11,13 +11,12 @@ import com.workplace.chat.repository.IssueStakeholderLookup;
 import com.workplace.chat.repository.IssueStakeholderLookup.IssueRow;
 import com.workplace.global.dto.UserSummary;
 import com.workplace.global.service.UserMentionHydrator;
-import com.workplace.project.exception.ProjectAccessDeniedException;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** chat thread 의 lazy 생성 + initial 멤버 채움. caller 가 프로젝트 멤버여야 접근 가능. */
+/** chat thread 의 lazy 생성 + initial 멤버 채움. caller 가 프로젝트를 볼 수 있어야 접근 가능. */
 @Service
 @RequiredArgsConstructor
 public class ChatThreadService {
@@ -38,6 +37,9 @@ public class ChatThreadService {
   /** 이슈에 연결된 thread 를 반환. 없으면 생성 + initial 멤버(reporter/assignees/watchers) 채움. */
   @Transactional
   public ChatThreadResponse getOrCreate(long callerId, String projectKey, int issueNumber) {
+    // 이슈를 찾기 전에 프로젝트를 볼 수 있는지부터 본다(WP-3396). OPEN 은 테넌트 전원이 볼 수 있지만 쓰기는 따로다 — 아래 canPost 로
+    // 알린다(WP-213).
+    threadAccess.ensureProjectReadable(projectKey, callerId);
     IssueRow issue =
         lookup
             .findIssue(projectKey, issueNumber)
@@ -45,11 +47,6 @@ public class ChatThreadService {
                 () ->
                     new IllegalArgumentException(
                         "이슈를 찾을 수 없습니다 (key: " + projectKey + "-" + issueNumber + ")"));
-    // OPEN 프로젝트는 테넌트 전원 스레드 조회 허용. 메시지 작성은 댓글과 같은 권한(멤버/ADMIN·OPEN reporter 본인)으로
-    // 별도 판정하므로(ChatThreadAccess, WP-213) 조회 개방이 작성 개방을 뜻하지 않는다 — 응답의 canPost 로 화면에 알린다.
-    if (!threadAccess.canRead(issue.projectId(), callerId)) {
-      throw new ProjectAccessDeniedException("프로젝트 멤버만 이슈 대화를 볼 수 있습니다");
-    }
     long threadId =
         threadRepo.findIdByIssueId(issue.id()).orElseGet(() -> createWithInitialMembers(issue));
 
@@ -61,7 +58,7 @@ public class ChatThreadService {
             messageRepo.findPage(threadId, null, RECENT_LIMIT, resolver), callerId);
     var threadRow = threadRepo.findByIssueId(issue.id()).orElseThrow();
     // 댓글과 같은 쓰기 권한(보내면 자동 참여). 스레드 멤버십만으로는 쓸 수 없다 — 프로젝트에서 빠진 사람도 남아 있을 수 있다(WP-475).
-    // 이 경로는 canRead 를 통과한 호출자만 오므로 멘션 AGENT 예외는 따로 보지 않는다(AGENT 는 화면을 쓰지 않는다).
+    // 이 경로는 프로젝트를 볼 수 있는 호출자만 오므로 멘션 AGENT 예외는 따로 보지 않는다(AGENT 는 화면을 쓰지 않는다).
     boolean canPost = threadAccess.canPost(issue.projectId(), issue.reporterId(), callerId);
     UserSummary externalAgent = lookup.findFirstExternalAgent(issue.id()).orElse(null);
     return new ChatThreadResponse(

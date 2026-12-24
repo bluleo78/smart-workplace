@@ -18,8 +18,7 @@ import org.springframework.stereotype.Component;
  * project 서비스를 import 하지 않는 원칙의 의도된 예외다. 스레드 멤버가 아니어도 쓰기 권한이 있으면 메시지를 보내는 순간 대화에 자동 참여한다(댓글을 달면 자동
  * 구독되는 것과 같은 흐름).
  *
- * <p>읽기 권한은 {@link ChatThreadService#getOrCreate} 와 같다 — 프로젝트 조회 규칙({@link
- * ProjectAccessGuard#canRead}).
+ * <p>읽기 권한은 프로젝트 조회 규칙(OPEN·멤버·ADMIN)이다.
  *
  * <p>스레드 멤버십만으로는 통과시키지 않는다(WP-475) — 멤버십은 추가만 되던 기록이라 프로젝트에서 빠진 사람도 남아 있을 수 있다. 예외는 멘션으로 대화에 들어온
  * AGENT(프로젝트 비멤버)뿐이다 — 이슈 첨부 열람({@link ChatIssueAttachmentService})과 같은 규칙.
@@ -59,7 +58,15 @@ public class ChatThreadAccess {
         || canWriteContent(ctx.projectId(), ctx.reporterId(), userId);
   }
 
-  /** 읽기 권한 규칙 — 프로젝트 조회 규칙(OPEN·멤버·ADMIN). 스레드 조회(getOrCreate)와 메시지 목록이 이 한 규칙을 공유한다. */
+  /**
+   * 프로젝트를 볼 수 있는지 확인 — 없거나 볼 수 없으면 같은 404. 이슈를 찾기 전에 불러야 한다(WP-3396): 이슈를 찾은 뒤에 보면 볼 수 없는 프로젝트의 있는
+   * 번호와 없는 번호의 응답이 갈려 이슈 존재가 드러난다.
+   */
+  public void ensureProjectReadable(String projectKey, long userId) {
+    accessGuard.assertReadable(projectKey, userId);
+  }
+
+  /** 읽기 권한 판정 — {@link #ensureProjectReadable} 과 같은 규칙을 projectId 로 본다. */
   public boolean canRead(long projectId, long userId) {
     return accessGuard.canRead(projectId, userId);
   }

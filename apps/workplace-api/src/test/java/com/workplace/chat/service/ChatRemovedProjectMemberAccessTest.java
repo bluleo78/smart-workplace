@@ -9,7 +9,7 @@ import com.workplace.chat.dto.UpdateChatMessageRequest;
 import com.workplace.chat.exception.ChatMessageNotFoundException;
 import com.workplace.chat.exception.ChatThreadNotMemberException;
 import com.workplace.chat.repository.ChatThreadMemberRepository;
-import com.workplace.project.exception.ProjectAccessDeniedException;
+import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
@@ -65,8 +65,9 @@ class ChatRemovedProjectMemberAccessTest extends IntegrationTestBase {
         .isInstanceOf(ChatMessageNotFoundException.class);
     assertThatThrownBy(() -> messageService.delete(removed, own.id()))
         .isInstanceOf(ChatMessageNotFoundException.class);
+    // 이슈 번호로 여는 조회는 없는 프로젝트와 같은 404(WP-3396).
     assertThatThrownBy(() -> threadService.getOrCreate(removed, s.projectKey(), s.issueNumber()))
-        .isInstanceOf(ProjectAccessDeniedException.class);
+        .isInstanceOf(ProjectNotFoundException.class);
   }
 
   @Test
