@@ -287,6 +287,7 @@ function sharedMock(): MockedShared {
     getWorkflowVersionYaml: vi.fn(),
     createWorkflow: vi.fn(),
     saveWorkflowDraft: vi.fn(),
+    renameWorkflow: vi.fn(),
     validateWorkflow: vi.fn(),
     publishWorkflow: vi.fn(),
     readStagedTextFile: vi.fn(),

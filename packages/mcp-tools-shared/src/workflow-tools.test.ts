@@ -88,6 +88,7 @@ function mockClient() {
     getWorkflowVersionYaml: vi.fn(),
     createWorkflow: vi.fn(),
     saveWorkflowDraft: vi.fn(),
+    renameWorkflow: vi.fn(),
     validateWorkflow: vi.fn(),
     publishWorkflow: vi.fn(),
     readStagedTextFile: vi.fn(),
@@ -1197,6 +1198,104 @@ describe('get_workflow 부분 읽기(WP-2232)', () => {
     c.getWorkflow.mockResolvedValueOnce(detail({ draftYaml: sample }));
     const body = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', outline: false, path: 'schema' }));
     expect(body).toMatchObject({ path: 'schema', startLine: 2, text: 'schema: 1' });
+  });
+});
+
+// WP-3326: newName 은 이름만 바꾸는 갈래 — 저장·게시·만들기와 섞이지 않는다.
+describe('update_workflow newName(WP-3326)', () => {
+  /** 이름을 바꾸는 갈래에서 불리면 안 되는 쓰기 호출들이 모두 0 인지 확인한다. */
+  const expectNoOtherWrites = (c: Client) => {
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+    expect(c.createWorkflow).not.toHaveBeenCalled();
+    expect(c.publishWorkflow).not.toHaveBeenCalled();
+    expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+    expect(c.updateWorkflowAssignments).not.toHaveBeenCalled();
+  };
+  const listed = () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.renameWorkflow.mockResolvedValue({ ...detail(), name: '개발 흐름' });
+    return c;
+  };
+  const rename = (c: Client, extra: Record<string, unknown> = {}) =>
+    tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', newName: ' 개발 흐름 ', ...extra });
+  /** 함께 줄 수 없는 칸과 그럴듯한 값. */
+  const others: [string, unknown][] = [
+    ['yaml', 'y'],
+    ['fileId', 9],
+    ['edits', [{ op: 'remove', path: 'nodes.a' }]],
+    ['publish', true],
+    ['assignments', [{ kind: 'ROLE', key: 'developer', usernames: [] }]],
+    ['renames', [{ kind: 'ROLE', from: 'a', to: 'b' }]],
+    ['migrateRuns', { dryRun: true }],
+    ['confirmShrink', true],
+    ['expectedDraftUpdatedAt', '2026-11-22T00:00:00Z'],
+  ];
+
+  it('이름만 바꾸고 저장·게시·만들기를 부르지 않는다', async () => {
+    const c = listed();
+    expect(out(await rename(c))).toEqual({ renamed: true, name: '개발 흐름', previousName: '개발' });
+    expect(c.renameWorkflow).toHaveBeenCalledWith(5, '개발 흐름');
+    expectNoOtherWrites(c);
+  });
+
+  it.each(others)('다른 칸(%s)과 함께 주면 그 칸 이름을 담아 거절하고 아무것도 부르지 않는다', async (field, value) => {
+    const c = listed();
+    const err = await rename(c, { [field]: value }).then(
+      () => { throw new Error('거절해야 한다'); },
+      (e: { issues: { message: string }[] }) => e,
+    );
+    // newName 한 문장만 나온다 — 「yaml 필요」·「edits 에는 시각 필요」 같은 저장 갈래 문구가 섞이지 않는다.
+    expect(err.issues.map((i) => i.message)).toEqual([`newName 은 이름만 바꿉니다 — ${field} 와(과) 함께 줄 수 없습니다. 따로 보내세요.`]);
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+    expect(c.renameWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('쓰지 않는 칸이 null 이면 받는다', async () => {
+    const c = listed();
+    const nulls = Object.fromEntries(others.map(([field]) => [field, null]));
+    expect(out(await rename(c, nulls)).renamed).toBe(true);
+    expect(c.renameWorkflow).toHaveBeenCalledWith(5, '개발 흐름');
+  });
+
+  it('publish·confirmShrink 가 기본값 false 면 받는다', async () => {
+    const c = listed();
+    expect(out(await rename(c, { publish: false, confirmShrink: false })).renamed).toBe(true);
+    expect(c.renameWorkflow).toHaveBeenCalledWith(5, '개발 흐름');
+    expectNoOtherWrites(c);
+  });
+
+  it('없는 이름이면 만들지 않고 있는 이름을 알린다', async () => {
+    const c = listed();
+    await expect(rename(c, { name: '없음' })).rejects.toThrow('이름 없음 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: 개발)');
+    expect(c.renameWorkflow).not.toHaveBeenCalled();
+    expectNoOtherWrites(c);
+  });
+
+  it('대소문자만 다른 여럿이면 거절한다', async () => {
+    const c = listed();
+    c.listWorkflows.mockResolvedValue([wf(5, 'dev', true, 2), wf(6, 'DEV', true, 2)]);
+    await expect(rename(c, { name: 'Dev' })).rejects.toThrow(/dev, DEV/);
+    expect(c.renameWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('서버 WORKFLOW_NAME_TAKEN 은 그대로 던진다', async () => {
+    const c = listed();
+    const err = apiError(400, { code: 'WORKFLOW_NAME_TAKEN' });
+    c.renameWorkflow.mockRejectedValue(err);
+    await expect(rename(c)).rejects.toBe(err);
+  });
+
+  it('101자는 스키마가 거절하고 100자는 받는다', async () => {
+    const c = listed();
+    await expect(rename(c, { newName: 'a'.repeat(101) })).rejects.toThrow();
+    expect(c.renameWorkflow).not.toHaveBeenCalled();
+    await rename(c, { newName: 'a'.repeat(100) });
+    expect(c.renameWorkflow).toHaveBeenCalledWith(5, 'a'.repeat(100));
+  });
+
+  it('도구 설명이 newName 을 안내한다', () => {
+    expect(tool(mockClient(), 'update_workflow').description).toContain('newName');
   });
 });
 

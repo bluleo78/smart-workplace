@@ -1377,6 +1377,11 @@ async function openWorkflowDrawer() {
   return screen.findByRole('complementary', { name: '워크플로우 개요' })
 }
 
+/** 진행 중 실행이 없다고 답하는 게시 버전 목록 — 거절 창 대신 확인 창이 뜨게 한다(WP-3326) */
+function noActiveRuns() {
+  return http.get('/api/v1/workflows/42/versions', () => HttpResponse.json([{ versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 }]))
+}
+
 /** 서랍 ⋯ → 「워크플로우 삭제」 → 확인 창 */
 async function openDeleteConfirm(drawer: HTMLElement) {
   await userEvent.click(within(drawer).getByRole('button', { name: '워크플로우 메뉴' }))
@@ -1438,7 +1443,7 @@ it('drawerRename_serverRejects_showsMessageAndKeepsEditing', async () => {
 
 // WP-2180 — 삭제: 확인 창에 이름 → 「삭제」 → DELETE, 목록의 다른 워크플로우로 넘어가고 서랍이 닫힌다
 it('drawerDelete_confirm_deletesAndSelectsOther', async () => {
-  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   let deleted = 0
   server.use(http.delete('/api/v1/workflows/42', () => {
     deleted += 1
@@ -1458,7 +1463,7 @@ it('drawerDelete_confirm_deletesAndSelectsOther', async () => {
 
 // WP-2593 리뷰 — 지운 뒤 남은 워크플로우의 상세가 실패해도 초점은 오류 머리의 선택 상자로 간다(body 로 떨어지지 않음)
 it('drawerDelete_nextDetailFails_focusesPickerInErrorHeader', async () => {
-  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   server.use(
     http.delete('/api/v1/workflows/42', () => {
       setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
@@ -1475,7 +1480,7 @@ it('drawerDelete_nextDetailFails_focusesPickerInErrorHeader', async () => {
 
 // WP-2180 — 하나뿐인 워크플로우를 지우면 기존 빈 화면
 it('drawerDelete_lastWorkflow_showsEmptyState', async () => {
-  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   server.use(http.delete('/api/v1/workflows/42', () => {
     setSummaries([])
     return new HttpResponse(null, { status: 204 })
@@ -1490,7 +1495,7 @@ it('drawerDelete_lastWorkflow_showsEmptyState', async () => {
 
 // WP-2593 — 마지막 워크플로우가 이미 지워진(404) 갈래도 같은 경로라 빈 상태 단추로 초점이 간다
 it('drawerDelete_lastWorkflowNotFound404_focusesCreate', async () => {
-  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   server.use(http.delete('/api/v1/workflows/42', () => {
     setSummaries([])
     return HttpResponse.json(
@@ -1557,7 +1562,7 @@ it('drawerDelete_activeRuns409_toastsWithRunsAction', async () => {
   // 실행 보기가 차트를 그려 크기 관측을 가짜로 둔다
   stubChartResize(900, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
-  const { search } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  const { search } = renderWorkflow({ search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   server.use(
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
     http.delete('/api/v1/workflows/42', () => HttpResponse.json(
@@ -1581,7 +1586,7 @@ it('drawerDelete_activeRuns409_toastsWithRunsAction', async () => {
 
 // WP-2180 리뷰 후속 — 이미 지워진 워크플로우(404)는 오류 토스트로 알리고(성공 토스트 없음), 없는 워크플로우에 머물지 않게 목록·선택을 정리한다
 it('drawerDelete_notFound404_toastsErrorAndLeavesDeleted', async () => {
-  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph', handlers: [noActiveRuns()] })
   server.use(http.delete('/api/v1/workflows/42', () => {
     // 다른 곳에서 이미 지워져 목록에서도 빠진 상태
     setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
@@ -1775,9 +1780,9 @@ it('header_pickerTruncatesLongName', async () => {
   const select = await screen.findByRole('combobox', { name: '워크플로우 선택' })
   await waitFor(() => expect(select).toHaveAttribute('title', longName))
   // 폭은 공용 WorkflowSelect 의 감싸개가 정하고 select 는 그 폭을 채우며 말줄임한다(WP-2978·WP-2987)
-  expect(select.parentElement!.className).toContain('max-w-[320px]')
-  expect(select.parentElement!.className).toContain('min-w-[200px]')
-  expect(select.className).toContain('truncate')
+  // 줄바꿈 판정은 160px, 남으면 내용 폭까지 — 내용 폭의 상한(320px)은 select 가 정한다(실측은 E2E)
+  expect(select.parentElement).toHaveClass('basis-40', 'grow', 'min-w-[160px]', 'max-w-max')
+  expect(select).toHaveClass('max-w-[320px]', 'truncate')
 })
 
 // WP-2178 v3 — 선택기에는 게시 버전(vN)을 보이지 않고 접근 이름만 둔다
@@ -2362,7 +2367,7 @@ it('publish_noChanges_staleErrorBadgeWhileChecking_hidesReason', async () => {
   expect(await screen.findByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
 })
 
-// WP-2178 리뷰 — 처음 열 때 폭을 처음 재며 좁은 배치가 되는 것은 960 을 넘나든 것이 아니다. 사용자가 아무것도 안 했는데 보기 탭으로 포커스를 가져가지 않는다.
+// WP-2178 리뷰 — 처음 열 때 폭을 처음 재며 좁은 배치가 되는 것은 머리 기준 폭을 넘나든 것이 아니다. 사용자가 아무것도 안 했는데 보기 탭으로 포커스를 가져가지 않는다.
 it('narrow_firstMeasure_doesNotMoveFocus', async () => {
   stubChartResize(390, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
@@ -2375,7 +2380,7 @@ it('narrow_firstMeasure_doesNotMoveFocus', async () => {
 
 /**
  * 폭을 테스트 중에 바꿀 수 있는 가짜 ResizeObserver(WP-2178 리뷰) — observe 때 지금 폭을 알리고, 돌려준 resizeTo 로 바꾼 폭을
- * 지켜보는 모든 대상에 다시 알린다(960 을 넘나드는 창 줄이기를 흉내 낸다).
+ * 지켜보는 모든 대상에 다시 알린다(머리 기준 폭을 넘나드는 창 줄이기를 흉내 낸다).
  */
 function stubResizableWidth(initialWidth: number, height = 800) {
   let width = initialWidth
@@ -2431,16 +2436,30 @@ it('narrowCrossing_focusInHeader_movesFocusToActiveTab', async () => {
   await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
 })
 
-// WP-2178 — 좁은 폭(탭 루트 폭 < 960): 머리 두 줄·바닥 저장 줄. 가짜 ResizeObserver 로 폭을 390 으로 알린다.
-it('narrow_headerTwoRows', async () => {
+// WP-3326 — 「⋯」에 있던 초점도 머리가 다시 그려지며 떨어지므로 선택된 보기 탭으로 옮긴다.
+it('narrowCrossing_focusOnMenu_movesFocusToActiveTab', async () => {
+  const resizeTo = stubResizableWidth(1200)
+  renderWorkflow()
+  await workflowYamlBox()
+  act(() => { screen.getByRole('button', { name: '워크플로우 메뉴' }).focus() })
+  resizeTo(900)
+  await screen.findByTestId('workflow-header-main')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
+})
+
+// WP-2178·WP-3326 — 좁은 폭(탭 루트 폭 < 1000): 머리 세 줄·바닥 저장 줄. 가짜 ResizeObserver 로 폭을 390 으로 알린다.
+it('narrow_headerThreeRows', async () => {
   stubChartResize(390, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
   renderWorkflow()
   const main = await screen.findByTestId('workflow-header-main')
+  const status = screen.getByTestId('workflow-header-status')
   const views = screen.getByTestId('workflow-header-views')
   expect(within(main).getByRole('combobox', { name: '워크플로우 선택' })).toBeInTheDocument()
   expect(within(main).getByRole('button', { name: '워크플로우 만들기' })).toBeInTheDocument()
-  expect(within(main).getByRole('switch', { name: '워크플로우 사용' })).toBeInTheDocument()
+  expect(within(main).getByRole('button', { name: '워크플로우 메뉴' })).toBeInTheDocument()
+  expect(within(main).queryByRole('switch')).not.toBeInTheDocument()
+  expect(within(status).getByRole('switch', { name: '워크플로우 사용' })).toBeInTheDocument()
   expect(within(views).getByRole('tablist', { name: '워크플로우 보기' })).toBeInTheDocument()
   expect(within(main).queryByRole('tablist')).not.toBeInTheDocument()
   // 트리거 높이는 40px(h-10)을 직접 준다 — 목록 h-10 만으로는 트리거가 h-full 로 34px 이라(WP-3124) 40px 목표에 못 미친다
@@ -2452,9 +2471,9 @@ it('narrow_headerTwoRows', async () => {
   })
 })
 
-// 머리 줄 기준은 960 — 편집이 있는 한 줄 머리가 약 950px 를 필요로 해 768 에서 바꾸면 중간 폭에서 줄바꿈된다.
-it('narrow_headerSwitchesToTwoRowsBelow960', async () => {
-  stubChartResize(900, 800)
+// 머리 줄 기준은 1000 — 게시본이 있는 가장 긴 한 줄 머리가 약 986px 를 필요로 한다(WP-3326).
+it('narrow_headerSwitchesToThreeRowsBelow1000', async () => {
+  stubChartResize(999, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
   renderWorkflow()
   expect(await screen.findByTestId('workflow-header-main')).toBeInTheDocument()
@@ -2850,4 +2869,383 @@ it('publishToast_resolvesAfterUnmount_hasNoMigrateAction', async () => {
   // 언마운트 뒤 도착한 게시 결과는 안내만 하고 누를 수 없는 「옮기기」 단추를 달지 않는다
   await waitFor(() => expect(toastSuccess).toHaveBeenCalled())
   expect(toastSuccess.mock.calls[0]).toEqual(['버전 3 게시 완료 · 실행 2건이 이전 버전에서 진행 중'])
+})
+
+// WP-3326 — 선택 상자·「+」 옆 「⋯」 메뉴, 이름 바꾸기 창, 진행 중 실행 삭제 거절 창
+
+/** 머리(선택 상자·「+」 옆)의 「⋯」 단추 — 서랍 머리의 같은 이름 단추와 구별하려고 「+」의 다음 형제로 집는다 */
+async function headerMenuButton() {
+  // 상세를 읽기 전 임시 머리의 「+」는 버려지므로 매번 다시 집는다
+  return waitFor(() => {
+    const next = screen.getByRole('button', { name: '워크플로우 만들기' }).nextElementSibling
+    expect(next).toHaveAccessibleName('워크플로우 메뉴')
+    return next as HTMLElement
+  })
+}
+
+/** 머리 「⋯」를 열어 항목을 고른다 — 연 「⋯」 단추를 돌려준다 */
+async function chooseHeaderMenu(item: '이름 바꾸기' | '워크플로우 삭제') {
+  const button = await headerMenuButton()
+  await userEvent.click(button)
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }))
+  return button
+}
+
+/** 이름 바꾸기 창을 열고 창·입력·저장 단추를 돌려준다 */
+async function openRenameDialog() {
+  const menu = await chooseHeaderMenu('이름 바꾸기')
+  const dialog = await screen.findByRole('dialog', { name: '워크플로우 이름 바꾸기' })
+  return {
+    menu, dialog,
+    input: within(dialog).getByRole('textbox', { name: '이름' }) as HTMLInputElement,
+    save: within(dialog).getByRole('button', { name: '저장' }),
+  }
+}
+
+/** 게시 이력 보기에 버전 행이 그려질 때까지 — 진행 중 실행 수(버전 목록)를 읽은 뒤에 삭제를 누르게 한다 */
+async function versionsLoaded() {
+  await screen.findAllByRole('button', { name: /초안으로 복원/ })
+}
+
+/** 버전별 진행 중 실행 수를 돌려주는 목록 응답 */
+function versionRuns(...activeRuns: number[]) {
+  return HttpResponse.json(activeRuns.map((runs, index) => ({
+    versionNo: activeRuns.length - index, createdAt: draftTime, createdBy: null, activeRuns: runs,
+  })))
+}
+
+it.each(['graph', 'yaml', 'runs', 'versions'])('workflowMenu_%s_sitsNextToCreate_withRenameThenDelete', async (view) => {
+  stubChartResize(900, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow({ search: '?view=' + view, handlers: [http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null }))] })
+  await userEvent.click(await headerMenuButton())
+  const items = await screen.findAllByRole('menuitem')
+  expect(items.map((item) => item.textContent)).toEqual(['이름 바꾸기', '워크플로우 삭제'])
+})
+
+it('workflowMenu_unparsableDraftInGraphView_stillOpens', async () => {
+  renderWorkflow({
+    search: '?view=graph',
+    handlers: [http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, draftYaml: 'nodes: [' }))],
+  })
+  await userEvent.click(await headerMenuButton())
+  expect(await screen.findAllByRole('menuitem')).toHaveLength(2)
+})
+
+it('workflowMenu_nonManager_hidden', async () => {
+  renderWorkflow({ manager: false })
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(screen.queryByRole('button', { name: '워크플로우 메뉴' })).not.toBeInTheDocument()
+})
+
+it('workflowMenu_detailLoadingAndFailed_hidden', async () => {
+  const hold = gate()
+  renderWorkflow({
+    handlers: [http.get('/api/v1/workflows/42', async () => {
+      await hold.promise
+      return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+    })],
+  })
+  expect(await screen.findByRole('combobox', { name: '워크플로우 선택' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '워크플로우 메뉴' })).not.toBeInTheDocument()
+  hold.release()
+  expect(await screen.findByText(/워크플로우를 불러오지 못했습니다/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '워크플로우 메뉴' })).not.toBeInTheDocument()
+})
+
+it('workflowMenu_disabledWhileSavingDraft_andOnConflict', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  renderWorkflow({
+    handlers: [http.put('/api/v1/workflows/42/draft', async () => {
+      await hold.promise
+      return HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })
+    })],
+  })
+  const menu = await headerMenuButton()
+  await typeWorkflowYaml('name: 바꿈')
+  expect(menu).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: '초안 저장' }))
+  await waitFor(() => expect(menu).toBeDisabled())
+  hold.release()
+  expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeInTheDocument()
+  expect(menu).toBeDisabled()
+})
+
+it('rename_savesTrimmedName_updatesPickerBeforeListRefetch_returnsFocus', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  renderWorkflow()
+  const bodies: unknown[] = []
+  let renamed = false
+  server.use(
+    http.patch('/api/v1/workflows/42', async ({ request }) => {
+      bodies.push(await request.json())
+      renamed = true
+      return HttpResponse.json({ ...workflowDetail, name: '새 이름' })
+    }),
+    http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, name: renamed ? '새 이름' : '작업 정리' })),
+    // 이름을 바꾼 뒤의 목록 재조회는 붙잡는다 — 선택 상자의 새 이름은 캐시를 고친 것이어야 한다
+    http.get('/api/v1/projects/7/workflows', async () => {
+      if (renamed) await hold.promise
+      return HttpResponse.json([{ id: 42, name: renamed ? '새 이름' : '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: false }])
+    }),
+  )
+  const { menu, input, save } = await openRenameDialog()
+  expect(input).toHaveValue('작업 정리')
+  expect(input).toHaveAttribute('maxlength', '100')
+  await waitFor(() => expect(input).toHaveFocus())
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, '작업 정리'.length])
+  // 그대로·빈칸·보이지 않는 글자만이면 저장할 것이 없다
+  expect(save).toBeDisabled()
+  for (const value of ['   ', '\u200B', ' 작업 정리 ']) {
+    fireEvent.change(input, { target: { value } })
+    expect(save).toBeDisabled()
+  }
+  fireEvent.change(input, { target: { value: ' 새 이름 ' } })
+  await userEvent.click(save)
+  expect(await screen.findByRole('option', { name: '새 이름' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(menu).toHaveFocus())
+  expect(bodies).toEqual([{ name: '새 이름' }])
+})
+
+// 전체 선택은 창이 열릴 때 한 번만 — 다른 곳에 갔다 돌아와도 커서 자리를 잃지 않는다
+it('rename_selectsNameOnOpenOnly', async () => {
+  renderWorkflow()
+  const { dialog, input } = await openRenameDialog()
+  await waitFor(() => expect(input).toHaveFocus())
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+  input.setSelectionRange(2, 2)
+  act(() => {
+    within(dialog).getByRole('button', { name: '취소' }).focus()
+    input.focus()
+  })
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2])
+})
+
+it('rename_keepsUnsavedYaml', async () => {
+  renderWorkflow({ handlers: [http.patch('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, name: '새 이름' }))] })
+  await typeWorkflowYaml('name: 저장 안 한 글')
+  const { input, save } = await openRenameDialog()
+  fireEvent.change(input, { target: { value: '새 이름' } })
+  await userEvent.click(save)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(readWorkflowYaml()).toBe('name: 저장 안 한 글')
+})
+
+it('rename_nameTaken_keepsDialogWithReason_clearedOnEdit', async () => {
+  const message = '이 프로젝트에 같은 이름의 워크플로우가 이미 있습니다.'
+  renderWorkflow({
+    handlers: [http.patch('/api/v1/workflows/42', () => HttpResponse.json(
+      { message, errors: { code: 'WORKFLOW_NAME_TAKEN' } }, { status: 400 },
+    ))],
+  })
+  const { dialog, input, save } = await openRenameDialog()
+  fireEvent.change(input, { target: { value: '겹침' } })
+  await userEvent.click(save)
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert).toHaveTextContent(message)
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(input).toHaveAttribute('aria-describedby', alert.id)
+  await waitFor(() => expect(input).toHaveFocus())
+  fireEvent.change(input, { target: { value: '겹침2' } })
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  expect(input).not.toHaveAttribute('aria-invalid')
+})
+
+it('rename_whileSaving_staysOpen_sendsOneRequest', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  let requests = 0
+  renderWorkflow({
+    handlers: [http.patch('/api/v1/workflows/42', async () => {
+      requests += 1
+      await hold.promise
+      return HttpResponse.json({ ...workflowDetail, name: '새 이름' })
+    })],
+  })
+  const { dialog, input, save } = await openRenameDialog()
+  fireEvent.change(input, { target: { value: '새 이름' } })
+  // 다시 그리기 전에 두 번 제출해도 요청은 하나다
+  act(() => {
+    input.form!.requestSubmit()
+    input.form!.requestSubmit()
+  })
+  await waitFor(() => expect(input).toBeDisabled())
+  expect(save).toBeDisabled()
+  expect(within(dialog).getByRole('button', { name: '취소' })).toBeDisabled()
+  await userEvent.keyboard('{Escape}{Enter}{Enter}')
+  fireEvent.click(within(dialog).getByRole('button', { name: '닫기' }))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(requests).toBe(1)
+  hold.release()
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+it('rename_composingEnter_doesNotSubmit', async () => {
+  let requests = 0
+  renderWorkflow({
+    handlers: [http.patch('/api/v1/workflows/42', () => { requests += 1; return HttpResponse.json({ ...workflowDetail, name: '새 이름' }) })],
+  })
+  const { input } = await openRenameDialog()
+  fireEvent.change(input, { target: { value: '새 이름' } })
+  // 조합 중 Enter 는 기본 동작(form 암묵 제출)까지 막는다 — fireEvent 는 막혔으면 false 를 돌려준다
+  expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(false)
+  expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(false)
+  expect(requests).toBe(0)
+  await userEvent.type(input, '{Enter}')
+  await waitFor(() => expect(requests).toBe(1))
+})
+
+it('delete_activeRuns_showsBlockedDialog_andOpensRuns', async () => {
+  stubChartResize(900, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  let deletes = 0
+  const { search } = renderWorkflow({
+    search: '?view=versions',
+    handlers: [
+      http.get('/api/v1/workflows/42/versions', () => versionRuns(1, 1)),
+      http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
+      http.delete('/api/v1/workflows/42', () => { deletes += 1; return new HttpResponse(null, { status: 204 }) }),
+    ],
+  })
+  await versionsLoaded()
+  const menu = await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
+  expect(dialog).toHaveTextContent('"작업 정리" 워크플로우에 진행 중인 실행이 2건 있어 삭제할 수 없습니다. 실행이 끝나거나 취소된 뒤 삭제해 주세요.')
+  await userEvent.click(within(dialog).getByRole('button', { name: '실행 보기' }))
+  await waitFor(() => expect(search()).toContain('view=runs'))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(menu).toHaveFocus())
+  expect(deletes).toBe(0)
+})
+
+it('delete_fromDrawer_activeRuns_showsSameBlockedDialog', async () => {
+  renderWorkflow({ search: '?view=graph', handlers: [http.get('/api/v1/workflows/42/versions', () => versionRuns(1, 1))] })
+  const drawer = await openWorkflowDrawer()
+  const trigger = within(drawer).getByRole('button', { name: '워크플로우 메뉴' })
+  await userEvent.click(trigger)
+  await userEvent.click(await screen.findByRole('menuitem', { name: '워크플로우 삭제' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
+  expect(dialog).toHaveTextContent('진행 중인 실행이 2건 있어 삭제할 수 없습니다')
+  await userEvent.click(within(dialog).getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it.each([
+  ['noActiveRuns', 2],
+  ['neverPublished', null],
+])('delete_%s_confirmsThenDeletesAndSelectsNext', async (_label, activeVersionNo) => {
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=yaml' })
+  let deletes = 0
+  server.use(
+    http.get('/api/v1/workflows/42', () => HttpResponse.json(activeVersionNo === null ? { ...workflowDetail, activeVersion: null } : workflowDetail)),
+    http.get('/api/v1/workflows/42/versions', () => versionRuns(0, 0)),
+    http.delete('/api/v1/workflows/42', () => {
+      deletes += 1
+      setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('43'))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
+  expect(deletes).toBe(1)
+})
+
+it('delete_runCountUnknown_confirmsThenServerRejectsWithToast', async () => {
+  const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  onTestFinished(() => { toastError.mockRestore() })
+  renderWorkflow({
+    handlers: [
+      http.get('/api/v1/workflows/42/versions', () => HttpResponse.json({ message: '서버 오류' }, { status: 500 })),
+      http.delete('/api/v1/workflows/42', () => HttpResponse.json({ errors: { code: 'WORKFLOW_HAS_ACTIVE_RUNS' } }, { status: 409 })),
+    ],
+  })
+  const menu = await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith(
+    '진행 중인 실행이 있어 삭제할 수 없습니다', expect.objectContaining({ action: expect.objectContaining({ label: '실행 보기' }) }),
+  ))
+  await waitFor(() => expect(menu).toHaveFocus())
+})
+
+// 거절 창이 열린 뒤 건수가 0 이 되어도 확인 창으로 바뀌지 않는다 — 「실행 보기」를 누르려던 클릭이 「삭제」가 되지 않게(WP-3326)
+it('delete_blocked_recountZero_keepsDialogAndChangesText_reopenShowsConfirm', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  let calls = 0
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', async () => {
+      calls += 1
+      if (calls === 1) return versionRuns(1)
+      await hold.promise
+      return versionRuns(0)
+    })],
+  })
+  await versionsLoaded()
+  const menu = await chooseHeaderMenu('워크플로우 삭제')
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
+  const close = within(dialog).getByRole('button', { name: '닫기' })
+  const showRuns = within(dialog).getByRole('button', { name: '실행 보기' })
+  hold.release()
+  expect(await screen.findByRole('alertdialog', { name: '진행 중인 실행이 끝났습니다' })).toBe(dialog)
+  expect(dialog).toHaveTextContent('"작업 정리" 워크플로우를 이제 삭제할 수 있습니다. 창을 닫고 「워크플로우 삭제」를 다시 눌러 주세요.')
+  expect(dialog).not.toHaveTextContent('0건')
+  // 단추는 같은 것이 같은 자리에 남고 「삭제」는 생기지 않는다
+  expect(within(dialog).getAllByRole('button')).toEqual([close, showRuns])
+  await userEvent.click(close)
+  await waitFor(() => expect(menu).toHaveFocus())
+  await chooseHeaderMenu('워크플로우 삭제')
+  const confirm = await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })
+  await userEvent.click(within(confirm).getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(menu).toHaveFocus())
+})
+
+// 확인 창을 열고 보니 실행이 있으면 거절 창으로 바뀌고, 닫으면 처음 연 「⋯」로 초점이 돌아간다
+it('delete_confirmToBlocked_afterRecount_returnsFocusToMenu', async () => {
+  const hold = gate()
+  onTestFinished(() => hold.release())
+  let calls = 0
+  renderWorkflow({
+    search: '?view=versions',
+    handlers: [http.get('/api/v1/workflows/42/versions', async () => {
+      calls += 1
+      if (calls === 1) return versionRuns(0)
+      await hold.promise
+      return versionRuns(1)
+    })],
+  })
+  await versionsLoaded()
+  const menu = await chooseHeaderMenu('워크플로우 삭제')
+  expect(await screen.findByRole('alertdialog', { name: '워크플로우 삭제' })).toBeInTheDocument()
+  hold.release()
+  const next = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
+  await waitFor(() => expect(next).toContainElement(document.activeElement as HTMLElement))
+  await userEvent.click(within(next).getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(menu).toHaveFocus())
+})
+
+// 서랍에서 연 거절 창은 「실행 보기」로 옮기면 연 단추가 사라진다 — 선택된 보기 탭이 초점을 받는다
+it('delete_fromDrawer_showRuns_focusesSelectedViewTab', async () => {
+  stubChartResize(900, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow({
+    search: '?view=graph',
+    handlers: [
+      http.get('/api/v1/workflows/42/versions', () => versionRuns(1, 1)),
+      http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
+    ],
+  })
+  const drawer = await openWorkflowDrawer()
+  await userEvent.click(within(drawer).getByRole('button', { name: '워크플로우 메뉴' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: '워크플로우 삭제' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '워크플로우를 삭제할 수 없습니다' })
+  await userEvent.click(within(dialog).getByRole('button', { name: '실행 보기' }))
+  await waitFor(() => expect(screen.getByRole('tab', { name: /^실행/ })).toHaveFocus())
 })

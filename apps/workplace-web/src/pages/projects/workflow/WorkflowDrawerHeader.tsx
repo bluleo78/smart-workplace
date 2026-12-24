@@ -8,8 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isImeComposing } from '@/lib/imeKey'
 
-/** 워크플로우 이름 최대 글자 수 — 서버 검증(100자)과 같다 */
-const NAME_MAX = 100
+import { useWorkflowRename, WORKFLOW_NAME_MAX } from './useWorkflowRename'
 
 /**
  * 워크플로우(개요) 서랍 머리(WP-2180) — `[아이콘][이름][✎ 이름 바꾸기] … [⋯ 워크플로우 메뉴]`. 닫기 ✕ 는 DrawerShell 이 단다.
@@ -22,18 +21,21 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
   readOnly: boolean
   /** 좁은 폭(아래 시트)이면 ✎·⋯ 를 40px 터치 대상으로 키운다 */
   narrow?: boolean
-  /** 고친 이름(앞뒤 공백 뺀)을 저장한다 — reject 하면 메시지를 입력 아래에 보인다 */
+  /** 고친 이름(정리한 값)을 저장한다 — reject 하면 메시지를 입력 아래에 보인다 */
   onRename: (name: string) => Promise<void>
   onDelete: () => void
 }) {
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(name)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const pencilRef = useRef<HTMLButtonElement | null>(null)
   // 편집을 마친 뒤(성공·취소) ✎ 가 다시 그려진 다음 초점을 돌려주기 위한 표시
   const restoreFocus = useRef(false)
   const iconSize = narrow ? 'icon-lg' : 'icon-sm'
+  const finish = () => {
+    restoreFocus.current = true
+    setEditing(false)
+  }
+  // 이름 정리·저장 가능 판정·서버 오류는 「⋯」의 이름 바꾸기 창과 함께 쓴다(WP-3326)
+  const { draft, setDraft, saving, error, canSave, save, reset } = useWorkflowRename({ name, onRename, onSaved: finish })
 
   useEffect(() => {
     if (!editing && restoreFocus.current) {
@@ -42,33 +44,12 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
     }
   }, [editing])
 
-  const next = draft.trim()
-  // 비었거나 바뀌지 않았으면 저장할 것이 없다
-  const canSave = !saving && next !== '' && next !== name
-
   const start = () => {
-    setDraft(name)
-    setError(null)
+    reset()
     setEditing(true)
   }
   const cancel = () => {
-    if (saving) return
-    restoreFocus.current = true
-    setEditing(false)
-  }
-  const save = async () => {
-    if (!canSave) return
-    setSaving(true)
-    setError(null)
-    try {
-      await onRename(next)
-      restoreFocus.current = true
-      setEditing(false)
-    } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : '이름을 바꾸지 못했습니다.')
-    } finally {
-      setSaving(false)
-    }
+    if (!saving) finish()
   }
 
   return (
@@ -80,7 +61,7 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
             <Input
               aria-label="워크플로우 이름"
               autoFocus
-              maxLength={NAME_MAX}
+              maxLength={WORKFLOW_NAME_MAX}
               disabled={saving}
               aria-invalid={error ? true : undefined}
               className="h-8 min-w-0 flex-1 pointer-coarse:h-10"

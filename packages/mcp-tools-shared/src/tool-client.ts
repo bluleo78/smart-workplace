@@ -1659,6 +1659,8 @@ export interface WorkflowToolClient {
   getWorkflowVersionYaml(workflowId: number, versionNo: number): Promise<string>;
   /** POST /projects/{pid}/workflows. */
   createWorkflow(projectKey: string, name: string, yaml: string): Promise<WorkflowDetailRow>;
+  /** PATCH /workflows/{id} { name } — 이름만 바꾼다(초안·게시 이력 유지, WP-3326). 겹치면 400 WORKFLOW_NAME_TAKEN. */
+  renameWorkflow(workflowId: number, name: string): Promise<WorkflowDetailRow>;
   /**
    * PUT /workflows/{id}/draft { yaml, expectedDraftUpdatedAt? } — 문제가 있어도 초안으로 저장된다.
    * expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT.

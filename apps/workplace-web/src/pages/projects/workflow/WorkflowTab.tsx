@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useWorkflowRunCounts } from '@/hooks/queries/useWorkflowRuns'
 import { useAuth } from '@/hooks/useAuth'
-import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
+import { currentRestoreTarget, DISABLED_REASON_WRAPPER_ATTR, noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
@@ -46,11 +46,15 @@ import { addAskPath, parseEditorGraph, type parseWorkflowGraph } from './graphYa
 import { MigrateRunsDialog } from './MigrateRunsDialog'
 import { publishBlockReasonText } from './publishBlockReason'
 import { PublishDialog } from './PublishDialog'
+import { RenameWorkflowDialog } from './RenameWorkflowDialog'
 import { StagedGraphMount } from './StagedGraphMount'
 import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
+import { WORKFLOW_NAME_MAX } from './useWorkflowRename'
 import { WorkflowCanvas } from './WorkflowCanvas'
+import { WorkflowDeleteBlockedDialog } from './WorkflowDeleteBlockedDialog'
 import { WorkflowEnableSwitch } from './WorkflowEnableSwitch'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
+import { WorkflowMenu } from './WorkflowMenu'
 import { WorkflowProblemsBadge } from './WorkflowProblemsBadge'
 import { WorkflowProblemsPanel } from './WorkflowProblemsPanel'
 import { WorkflowRuns } from './WorkflowRuns'
@@ -334,7 +338,7 @@ function CreateWorkflowForm({ onCancel, onCreate, onEdit, busy, error }: {
         이름
         <Input
           name="name"
-          maxLength={100}
+          maxLength={WORKFLOW_NAME_MAX}
           aria-required="true"
           disabled={busy}
           // 글자를 고치기 시작하면 검증 안내와 서버 오류를 함께 걷는다
@@ -414,22 +418,25 @@ interface WorkflowPickerProps {
 }
 
 /**
- * 워크플로우 선택기 + 「+」(WP-2178). narrow(좁은 폭 두 줄 머리의 첫 줄)이면 선택기가 남는 폭을 모두 쓰고(flex-1 min-w-0, 최대 폭 없음)
+ * 워크플로우 선택기 + 「+」(WP-2178). narrow(좁은 폭 세 줄 머리의 첫 줄)이면 선택기가 남는 폭을 모두 쓰고(flex-1 min-w-0, 최대 폭 없음)
  * 「+」는 터치 크기(size-10)가 된다. 머리에는 게시 버전·변경 수 같은 상태 글자를 보이지 않는다(v3) — 긴 이름은 말줄임하고 title 로 전체를 보인다.
  */
 function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canManage, isLoggingOut, onSelect, onCreate, narrow = false }: WorkflowPickerProps & { narrow?: boolean }) {
   return (
     <>
       {/* WP-2978·WP-2987: 공용 WorkflowSelect(기본 모양을 끄고 앱 화살표로 그림) — Safari 에서도 높이·모양이 같다.
-          폭은 감싸개가 정한다(좁으면 남는 폭, 넓으면 200~320px 안에서 줄어든다). 좁은 첫 줄이 꽉 차도 select 의 최소 폭
-          (패딩 8+32px + 테두리 2px = 42px)보다 줄면 「+」와 겹치므로 그만큼은 남긴다.
+          폭은 감싸개가 정한다. 좁으면 남는 폭 전부. 넓으면 줄바꿈 판정에는 160px(basis)만 차지하고, 남는 폭이 있을 때만 내용 폭까지
+          커진다(grow + max-w-max, 내용 폭의 상한 320px 은 select 의 max-w 가 정한다) — 이름이 길어도 머리가 그 때문에 접히지 않는다.
+          넓은 폭의 최소는 「⋯」(32px+간격 8px)가 늘며 200 에서 160 으로 줄였다(WP-3326) — 게시 전 초안을 고치는 중(가장 긴 머리)에
+          1160px 에서 머리가 두 줄로 접혀, 끌던 그래프가 40px 밀렸다. 좁은 첫 줄은 「+」·「⋯」를 뺀 남는 폭을 모두 쓰고,
+          select 의 최소 폭(패딩 8+32px + 테두리 2px = 42px)보다 줄면 「+」와 겹치므로 그만큼은 남긴다.
           높이는 옆 「+」·보기 탭과 같게 — 좁으면 40px, 넓으면 터치 기기여도 32px(공용 기본의 터치 40px 를 덮는다). */}
       <WorkflowSelect
         ref={selectRef}
         aria-label="워크플로우 선택"
         title={selectedName}
-        wrapperClassName={narrow ? 'min-w-[42px] flex-1' : 'min-w-[200px] max-w-[320px]'}
-        className={narrow ? 'h-10' : 'pointer-coarse:h-8'}
+        wrapperClassName={narrow ? 'min-w-[42px] flex-1' : 'min-w-[160px] max-w-max grow basis-40'}
+        className={narrow ? 'h-10' : 'max-w-[320px] pointer-coarse:h-8'}
         value={selectedId}
         onChange={(event) => onSelect(Number(event.target.value))}
       >
@@ -711,13 +718,17 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     },
   })
 
-  // 이름 바꾸기(WP-2180) — 서랍 머리가 부른다. YAML·초안 세션·게시 안 한 변경 수는 건드리지 않고 이름만 PATCH 한다.
-  // 서버 거절(겹치는 이름 등)은 서버 문구를 담은 Error 로 reject — 머리가 입력 아래에 보이고 편집 상태를 유지한다.
-  // 쓰기 키(mutationKey)를 쓰지 않는다 — 쓰는 동안 편집기 전체가 잠겨 머리의 입력 칸까지 꺼지지 않게.
+  // 이름 바꾸기(WP-2180) — 서랍 머리와 「⋯」의 이름 바꾸기 창(WP-3326)이 부른다. YAML·초안 세션·게시 안 한 변경 수는 건드리지 않고 이름만 PATCH 한다.
+  // 서버 거절(겹치는 이름 등)은 서버 문구를 담은 Error 로 reject — 부른 쪽이 입력 아래에 보이고 편집 상태를 유지한다.
+  // 쓰기 키(mutationKey)를 쓰지 않는다 — 쓰는 동안 편집기 전체가 잠겨 입력 칸까지 꺼지지 않게.
   const renameWorkflow = async (name: string) => {
     if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
     try {
       const updated = await workflowApi.update(id, { name })
+      // 선택 상자는 목록 캐시의 이름을 보인다 — 재조회를 기다리지 않고 바로 고친다. 진행 중이던 조회가 옛 이름으로 덮지 않게 먼저 거둔다(WP-3326)
+      await queryClient.cancelQueries({ queryKey: workflowKeys.list(projectId) })
+      queryClient.setQueryData<{ id: number; name: string }[]>(workflowKeys.list(projectId), (previous) =>
+        previous?.map((item) => (item.id === id ? { ...item, name: updated.name } : item)))
       queryClient.setQueryData<WorkflowDetail>(workflowKeys.detail(id), (current) => current && { ...current, name: updated.name })
       void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(id) })
       void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
@@ -726,20 +737,31 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     }
   }
 
-  // 삭제(WP-2180) — 메뉴의 「워크플로우 삭제」가 확인 창을 연다. 진행 중 실행이 있으면 서버가 409 라 토스트로 알리고 「실행 보기」로 안내한다.
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  // 삭제(WP-2180) — 「⋯」·서랍 메뉴의 「워크플로우 삭제」가 연다. 읽어 둔 진행 중 실행이 있으면 거절 창, 없거나 모르면 확인 창(WP-3326).
+  // 마지막 판정은 서버라, 확인 창에서 지운 요청이 409 면 토스트로 알리고 「실행 보기」로 안내한다.
+  const [renameOpen, setRenameOpen] = useState(false)
+  // 열린 삭제 창 — confirm(확인)·blocked(거절)·null(닫힘)
+  const [deleteDialog, setDeleteDialog] = useState<'confirm' | 'blocked' | null>(null)
+  // 삭제를 연 「⋯」 — 거절 창과 확인 창이 서로 바뀌면 새 창이 기억하는 연 요소는 사라진 창의 단추라 여기서 든다(WP-3326)
+  const deleteOpenerRef = useRef<HTMLElement | null>(null)
+  const openDelete = () => {
+    deleteOpenerRef.current = currentRestoreTarget()
+    setDeleteDialog('confirm')
+    // 이미 끝난 실행의 낡은 건수로 막지 않게 한 번 다시 읽는다 — 확인 창을 열고 보니 실행이 있으면 거절 창으로 바뀐다
+    if (activeVersionNo !== null) void versions.refetch()
+  }
   const deleteWorkflow = useMutation({
     mutationFn: async () => {
       if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
       await workflowApi.delete(id)
     },
     onSuccess: async () => {
-      setDeleteOpen(false)
+      setDeleteDialog(null)
       setDrawer(null)
       await onDeleted(id)
     },
     onError: async (error) => {
-      setDeleteOpen(false)
+      setDeleteDialog(null)
       if (extractApiErrorCode(error) === 'WORKFLOW_HAS_ACTIVE_RUNS') {
         toast.error('진행 중인 실행이 있어 삭제할 수 없습니다', { action: { label: '실행 보기', onClick: () => setView('runs') } })
       } else if (apiErrorStatus(error) === 404 && extractApiErrorCode(error) === 'WORKFLOW_NOT_FOUND') {
@@ -753,6 +775,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       }
     },
   })
+
+  // 삭제를 누른 뒤 보일 창 — 버전 목록을 못 읽었으면 지난 건수가 있어도 「모름」으로 보고 확인 창을 연다. 삭제 요청 중에는 바꾸지 않는다.
+  const deleteBlocked = !deleteWorkflow.isPending && !versions.isError && (running ?? 0) > 0
+  // 거절 창 → 확인 창으로는 저절로 바뀌지 않는다(WP-3326) — 「실행 보기」를 누르려던 클릭이 되돌릴 수 없는 「삭제」가 되지 않게.
+  // 닫고 다시 삭제를 누르면 openDelete 가 확인 창부터 시작해 그때의 건수로 판정한다(렌더 중 상태 보정)
+  if (deleteDialog === 'confirm' && deleteBlocked) setDeleteDialog('blocked')
 
   // 전환 중에도 같은 정의로 돌아오면 쓰기 응답이 올 때까지 입력을 막는다.
   const busy = useIsMutating({ mutationKey: workflowKeys.detail(id), exact: true }) > 0
@@ -874,11 +902,11 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     />
   )
 
-  // 좁은 폭 — 탭 루트 폭이 HEADER_NARROW_WIDTH(960) 미만이면 머리를 두 줄로, 저장 줄을 바닥으로 옮긴다(WP-2178). 폭을 알기 전에는 넓은 배치.
+  // 좁은 폭 — 탭 루트 폭이 HEADER_NARROW_WIDTH(1000) 미만이면 머리를 세 줄로, 저장 줄을 바닥으로 옮긴다(WP-2178). 폭을 알기 전에는 넓은 배치.
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const measuredNarrow = useNarrowWidth(root, HEADER_NARROW_WIDTH)
   const narrow = measuredNarrow === true
-  // 960px 를 넘나들면 머리 줄·바닥 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
+  // 그 폭을 넘나들면 머리 줄·바닥 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
   // 「그 안에 있었는지」는 직전 포커스 위치로 판단한다: 바뀌는 줄([data-workflow-chrome])에 포커스가 들어가면 참, 다른 곳에 들어가거나
   // 포인터로 누르면 거짓(누른 곳이 그 줄의 단추면 뒤이은 focusin 이 다시 참으로 세운다). 아무것도 안 눌렀거나 캔버스 빈 곳을 눌러
   // 원래 body 에 있던 포커스는 창 폭만 바꿔도 탭이 가져가지 않는다. 줄이 사라질 때는 focusin 이 오지 않아 직전 값(참)이 남는다.
@@ -908,9 +936,23 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true })
   }, [measuredNarrow])
   const picker = renderPicker(narrow)
+  // 선택 상자·「+」 옆 「⋯」(WP-3326) — 넓음·좁음 모두 같은 자리
+  const workflowMenu = canManage && (
+    <WorkflowMenu narrow={narrow} disabled={editLocked} onRename={() => setRenameOpen(true)} onDelete={openDelete} />
+  )
+
+  // 삭제의 두 창이 닫힐 때 초점 — 처음 연 「⋯」로 돌린다. 두 창이 서로 바뀌는 중(다른 창이 열려 있음)에는 옮기지 않는다(WP-3326)
+  const restoreDeleteFocus = (event: Event) => {
+    event.preventDefault()
+    const opener = deleteOpenerRef.current
+    // 연 단추가 사라졌으면(서랍에서 열고 「실행 보기」로 옮김 등) 선택된 보기 탭이 받는다.
+    // 삭제에 성공해 다른 워크플로우로 옮긴 때는 이 화면이 내려가 둘 다 없고, 새 선택 상자가 초점을 받는다(WP-2593)
+    const target = opener?.isConnected ? opener : tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+    if (target && noOtherDialogCovers(target)) target.focus()
+  }
 
   // 보기 전환 — 세그먼트(default variant) 탭. 실행 수는 진행 중일 때만 붙인다(없으면 「실행」, WP-2178).
-  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이는 목록 안쪽(패딩 2px·테두리 1px 제외)의
+  // 좁으면 셋째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이는 목록 안쪽(패딩 2px·테두리 1px 제외)의
   // 백분율(h-full, WP-3124)이라 목록을 h-10 으로 두면 트리거가 34px 가 된다 — 트리거에 h-10 을 직접 주고 목록은 46px(= 트리거 40 + 패딩 2px*2 + 테두리 1px*2)로 둔다.
   // WP-2978: 테두리 1px 를 더해도 칩 높이(넓음 약 25px·좁음 터치 영역 40px)가 줄지 않게 목록 패딩을 3px 에서 2px 로 줄인다.
   // ui/tabs 의 목록 기본 높이(group-data-[orientation=horizontal]/tabs:h-9)가 h-8·h-[46px] 보다 우선하므로 같은 변형 접두 클래스로 덮는다(E2E 로 높이 확인).
@@ -933,7 +975,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     </>
   )
 
-  // 검사 배지 — 관리자에게만. 좁으면 첫 줄 사용 스위치 앞에 둔다.
+  // 검사 배지 — 관리자에게만. 좁으면 둘째 줄 왼쪽에 둔다.
   const problemsBadge = canManage && (
     <WorkflowProblemsBadge
       problems={badgeProblems}
@@ -969,14 +1011,18 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 복원 뒤 다이얼로그가 이전 위치에 포커스를 돌려줘도 선택한 보기를 유지한다.
   return (
     <Tabs ref={setRoot} value={view} onValueChange={setView} activationMode="manual" className="min-h-0 flex-1 gap-0">
-      {/* 머리 — 넓으면 한 줄: 선택·「+」·보기 전환(왼쪽), 검사·저장·게시·사용(오른쪽). 좁으면 두 줄:
-          첫 줄 [선택기][+][검사][사용 스위치], 둘째 줄 전체 폭 보기 탭. 저장·게시는 바닥 줄로 간다(WP-2178). */}
+      {/* 머리 — 넓으면 한 줄: 선택·「+」·「⋯」·보기 전환(왼쪽), 검사·저장·게시·사용(오른쪽). 좁으면 세 줄(WP-3326):
+          첫 줄 [선택기][+][⋯], 둘째 줄 [검사]…[사용 스위치], 셋째 줄 전체 폭 보기 탭. 한 줄에 다 넣으면 선택기의 이름이 안 보인다.
+          저장·게시는 바닥 줄로 간다(WP-2178). */}
       {narrow ? (
         <div data-workflow-chrome="" className="space-y-2 border-b px-3 py-2">
           <div data-testid="workflow-header-main" className="flex items-center gap-2">
             {picker}
+            {workflowMenu}
+          </div>
+          <div data-testid="workflow-header-status" className="flex items-center gap-2">
             {problemsBadge}
-            {enableSwitch}
+            <div className="ml-auto flex min-w-0 items-center">{enableSwitch}</div>
             {changeLive}
           </div>
           <div data-testid="workflow-header-views">{viewTabs}</div>
@@ -984,6 +1030,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       ) : (
         <WorkflowHeader>
           {picker}
+          {workflowMenu}
           {viewTabs}
           {canManage && (
             <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -1040,7 +1087,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             workflowName={detail.name}
             projectKey={project.key}
             onRenameWorkflow={renameWorkflow}
-            onDeleteWorkflow={() => setDeleteOpen(true)}
+            onDeleteWorkflow={openDelete}
           />
           </StagedGraphMount>
         ) : (
@@ -1155,12 +1202,27 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           onEnableOnPublishChange={setEnableOnPublish}
         />
       )}
+      {/* 이름 바꾸기·삭제 창은 머리 밖에 둔다 — 폭이 바뀌어 머리가 다시 그려져도 입력이 남는다(WP-3326) */}
+      {canManage && (
+        <RenameWorkflowDialog open={renameOpen} onOpenChange={setRenameOpen} name={detail.name} onRename={renameWorkflow} />
+      )}
+      {canManage && (
+        <WorkflowDeleteBlockedDialog
+          open={deleteDialog === 'blocked'}
+          onOpenChange={(open) => { if (!open) setDeleteDialog(null) }}
+          name={detail.name}
+          running={running ?? 0}
+          onShowRuns={() => setView('runs')}
+          onCloseAutoFocus={restoreDeleteFocus}
+        />
+      )}
       {canManage && (
         <DeleteConfirmDialog
           entityName="워크플로우"
           itemName={detail.name}
-          open={deleteOpen}
-          onOpenChange={(open) => { if (!deleteWorkflow.isPending) setDeleteOpen(open) }}
+          open={deleteDialog === 'confirm'}
+          onCloseAutoFocus={restoreDeleteFocus}
+          onOpenChange={(open) => { if (!open && !deleteWorkflow.isPending) setDeleteDialog(null) }}
           pending={deleteWorkflow.isPending}
           onConfirm={() => deleteWorkflow.mutate()}
         />

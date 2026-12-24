@@ -47,7 +47,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   // WP-1988: 워크플로우 정의 — 조회·검증·저장(게시)
   get_workflow: { label: '워크플로우 정의 조회', icon: '🔀' },
   validate_workflow: { label: '워크플로우 검증', icon: '✅' },
-  update_workflow: { label: '워크플로우 저장', icon: '💾' },
+  update_workflow: { label: '워크플로우 수정', icon: '💾' },
   // 노트
   search_wiki: { label: '노트 검색', icon: '🔍' },
   list_wiki_spaces: { label: '노트 공간 조회', icon: '📚' },
