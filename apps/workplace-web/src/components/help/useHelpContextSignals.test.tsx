@@ -193,6 +193,26 @@ describe('대화상자', () => {
 })
 
 describe('스크롤', () => {
+  // 고르지 않은 탭 본문은 hidden 으로 남는다 — 크기가 0 인 칸이 「기준선 위의 칸」으로 잡히면 다른 탭의 절이 뜬다(WP-3434).
+  it('hidden 으로 숨긴 칸과 그 안의 칸은 재지 않는다', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const root = mount(`
+      <div data-ai-page-root><main><div data-testid="page-body">
+        <div data-help="tokens.list"></div>
+        <div hidden data-help="tokens.connect"></div>
+        <div hidden><div data-help="tokens.create"></div></div>
+      </div></main></div>`)
+    const body = root.querySelector('[data-testid="page-body"]')!
+    Object.defineProperty(body, 'clientHeight', { value: 600, configurable: true })
+    setRect(body, 100, 700)
+    // 보이는 칸은 내용이 짧아 기준선보다 위에서 끝난다. 숨긴 칸의 상자는 전부 0 이다.
+    setRect(root.querySelector('[data-help="tokens.list"]')!, 100, 150)
+
+    const { result } = setup()
+    act(() => vi.advanceTimersByTime(20))
+    expect(result.current.signals.scroll).toBe('tokens.list')
+  })
+
   it('스크롤이 멈춘 뒤 200ms 에 칸을 다시 잰다', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     const root = mount(`

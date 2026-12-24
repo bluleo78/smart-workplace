@@ -64,8 +64,14 @@ export default function AgentManagementPage() {
   const { pathname, search } = useLocation();
   const goTab = useTabNavigate();
   const tab = tabOf(pathname);
-  // 머리 「+ 새 에이전트」·「+ 실행 환경 추가」가 여는 창 — 창 자체는 각 탭이 그린다. 탭을 바꾸면 닫는다(onValueChange).
+  // 머리 「+ 새 에이전트」·「+ 실행 환경 추가」가 여는 창 — 창 자체는 각 탭이 그린다.
   const [createOpen, setCreateOpen] = useState(false);
+  // 탭이 바뀌면 창을 닫는다. 탭 누름뿐 아니라 뒤로·앞으로 가기처럼 주소로 바뀐 때도 닫아야 다른 탭의 창이 열리지 않는다(WP-3434, 렌더 중 상태 조정).
+  const [prevTab, setPrevTab] = useState(tab);
+  if (prevTab !== tab) {
+    setPrevTab(tab);
+    setCreateOpen(false);
+  }
   // 계정 탭 머리 「+ 그룹」을 누른 횟수(WP-2905) — 탭이 값이 바뀔 때마다 새 그룹 이름 입력을 연다(입력은 탭 안, 단추는 머리라 횟수로 알린다).
   const [newGroupRequest, setNewGroupRequest] = useState(0);
   // 목록 탭 머리 「+ 그룹」을 누른 횟수(WP-2955) — 계정 탭과 따로 센다(탭을 오가도 서로의 입력을 열지 않게).
@@ -149,13 +155,10 @@ export default function AgentManagementPage() {
       <Tabs
         className="gap-6"
         value={tab}
-        onValueChange={(v) => {
-          setCreateOpen(false);
-          goTab(TABS[v as AgentTab].path);
-        }}
+        onValueChange={(v) => goTab(TABS[v as AgentTab].path)}
       >
         {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955).
-            도움말 층 agents 는 이 줄에만 단다 — Tabs 에 달면 본문까지 덮는다. */}
+            도움말 층 agents 는 이 줄에만 단다 — Tabs 에 달면 본문까지 덮는다. 본문은 탭별 절을 각 TabsContent 에 단다. */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" data-help="agents">
         {/* 좁은 화면에서 탭 넷이 넘치면 이 칸 안에서 가로로 민다. overflow 는 세로도 자르므로 p-1 -m-1 로 배치를 바꾸지 않고
             3px 초점 테두리가 잘리지 않을 여유를 둔다. 음수 여백만큼 최대 폭도 넓혀야(+0.5rem) 탭이 쓰는 폭이 줄지 않는다. */}
@@ -197,16 +200,16 @@ export default function AgentManagementPage() {
         ) : null}
         </div>
         {/* 고른 탭의 본문만 그려진다(Radix 기본). */}
-        <TabsContent value="list" className={PANEL_CLASS}>
+        <TabsContent value="list" className={PANEL_CLASS} data-help="agents.list">
           <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} includePersonal={includePersonal} newGroupRequest={listGroupRequest} />
         </TabsContent>
-        <TabsContent value="locations" className={PANEL_CLASS}>
+        <TabsContent value="locations" className={PANEL_CLASS} data-help="agents.locations">
           <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
         </TabsContent>
-        <TabsContent value="accounts" className={PANEL_CLASS}>
+        <TabsContent value="accounts" className={PANEL_CLASS} data-help="agents.accounts">
           <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} newGroupRequest={newGroupRequest} />
         </TabsContent>
-        <TabsContent value="settings" className={PANEL_CLASS}>
+        <TabsContent value="settings" className={PANEL_CLASS} data-help="agents.settings">
           {/* 설정 폭 래퍼가 컨테이너 쿼리 기준(@container)이라 절이 넓을 때 2단으로 놓인다. */}
           <div className={pageSettingsWidthClass}>
             <WorkspaceAiSettingsSection />

@@ -75,7 +75,8 @@ function measureScrollHelp(scroller: Element): string | null {
   const base = scroller.getBoundingClientRect()
   const boxes: HelpBox[] = []
   for (const el of scroller.querySelectorAll('[data-help]')) {
-    if (el.closest(DIALOG_SELECTOR) || isNonPageSurface(el)) continue
+    // hidden 으로 숨긴 칸(고르지 않은 탭 본문 등)은 상자가 전부 0 이라 「기준선 위의 칸」으로 잘못 잡힌다(WP-3434).
+    if (el.closest(DIALOG_SELECTOR) || el.closest('[hidden]') || isNonPageSurface(el)) continue
     const id = el.getAttribute('data-help')
     if (!id) continue
     const r = el.getBoundingClientRect()
