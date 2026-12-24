@@ -1,12 +1,13 @@
 // #520 메일→이슈 승격 모달. AI 초안으로 사전채움 → 사용자 수정 → 생성.
 // 담당 드롭다운은 선택 프로젝트 멤버(사람+AGENT). 프로젝트 변경 시 멤버 재조회.
 // 보고자(WP-954) — 「나」/「보낸 사람」. 기본은 보낸 사람이 그 프로젝트 멤버이거나 OPEN 이면 보낸 사람, 아니면 나. 프로젝트를 바꾸면 그 프로젝트의 기본으로 다시 맞춘다.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { IssueDraftFields, type IssueDraftValue } from '@/components/issue/IssueDraftFields'
 import { NoProjectNotice } from '@/components/issue/NoProjectNotice'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -24,17 +25,20 @@ import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue'
 import type { MailIssueDraft } from '@/types/mailMessage'
 
 export function MailToIssueDialog({
-  open, messageId, draft, mailSubject, onOpenChange, onCreated,
+  open, messageId, draft, draftFailure, mailSubject, onOpenChange, onCreated,
 }: {
   open: boolean
   messageId: number
   draft: MailIssueDraft | null
+  /** 초안 요청이 실패했다(WP-3453) — 초안이 없을 때 「작성 중」 대신 안내와 다시 시도를 그린다. */
+  draftFailure?: { error: unknown; retrying: boolean; onRetry: () => void } | null
   mailSubject: string
   onOpenChange: (v: boolean) => void
   /** 이슈를 만들었다 — 만들기를 시작한 메일 id 를 넘긴다. 창을 닫는 일은 지금 어떤 메일의 창이 열려 있는지 아는 부모가 한다(WP-3427). */
   onCreated: (messageId: number) => void
 }) {
   const promote = usePromoteToIssue()
+  const contentRef = useRef<HTMLDivElement>(null)
   // 초기 프로젝트: AI 추천 → 없으면 첫 후보.
   const [value, setValue] = useState<IssueDraftValue>({
     title: '', body: '', priority: 'MID', projectKey: '', assigneeIds: [],
@@ -104,7 +108,7 @@ export function MailToIssueDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="mail-to-issue-dialog">
+      <DialogContent ref={contentRef} data-testid="mail-to-issue-dialog">
         <DialogHeader>
           {/* 괄호 글자 표식 대신 AiLabel(✨ + 글자) — AI 가 채운 초안임을 §7.2 어휘로 표시. */}
           <DialogTitle className="flex items-center gap-2 pl-0">
@@ -122,6 +126,17 @@ export function MailToIssueDialog({
             editable
             onTitleEnter={() => void onSubmit()}
             locked={busy}
+          />
+        ) : draftFailure ? (
+          <LoadErrorState
+            title="AI 이슈 초안을 받지 못했습니다"
+            error={draftFailure.error}
+            onRetry={draftFailure.onRetry}
+            retrying={draftFailure.retrying}
+            testId="mail-to-issue-draft-error"
+            className="py-8"
+            // 다시 받은 뒤의 초점은 창 자체 — 이어 누른 Enter 가 기본 순서의 「취소」면 창을 닫고, 제목 칸이면 읽지 않은 초안으로 이슈를 만든다(WP-3453).
+            focusAfterRetry={() => contentRef.current}
           />
         ) : (
           <div className="py-8 text-center text-sm text-muted-foreground">이슈 작성 중…</div>

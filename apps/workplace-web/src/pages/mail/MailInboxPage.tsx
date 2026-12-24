@@ -1926,7 +1926,12 @@ function MailInbox() {
   // WP-3018: 진행 표시는 AI 작업을 시작한 메일의 상세에만 — 지금 상세 id 가 진행 중 목록에 있을 때만 켠다.
   const replyDraftPending = useMailDraftPending('replyDraft', selectedId)
   const issueDraftPending = useMailDraftPending('issueDraft', selectedId)
-  const [issueDialog, setIssueDialog] = useState<{ messageId: number; subject: string } | null>(null)
+  // draftFailure 는 초안 요청이 실패한 창에만 둔다(WP-3453) — mail 은 다시 시도에 쓴다. 창과 함께 사라져 다음에 연 창에 남지 않는다.
+  const [issueDialog, setIssueDialog] = useState<{
+    messageId: number
+    subject: string
+    draftFailure?: { error: unknown; retrying: boolean; mail: EmailMessageDetail }
+  } | null>(null)
   // WP-3018: 초안 응답을 메일 id 별로 둔다 — 다른 메일 대화상자를 연 사이 앞선 메일의 응답이 늦게 와도 그 대화상자를 채우거나
   // 이미 받은 다른 메일의 초안을 지우지 않게(한 칸이면 늦게 온 응답이 덮어써 대화상자가 로딩으로 되돌아갔다).
   const [draftsById, setDraftsById] = useState<ReadonlyMap<number, MailIssueDraft>>(() => new Map())
@@ -2401,9 +2406,6 @@ function MailInbox() {
             key: 'ai-issue',
             label: 'AI 이슈 초안',
             icon: <AiIcon />,
-            // WP-3018: onAiIssue 가 ref 를 읽는 것은 응답이 온 뒤(클릭 이후)라 렌더 중 읽기가 아니다.
-            // 행 항목 배열을 렌더 중에 만들기 때문에 걸린다.
-            // eslint-disable-next-line react-hooks/refs
             onSelect: () => void withDetail(m, onAiIssue),
           },
         ]
@@ -2527,12 +2529,22 @@ function MailInbox() {
     setDraftsById((m) => withoutDraft(m, messageId))
     setIssueDialog(null)
   }
-  async function onAiIssue(d: EmailMessageDetail) {
-    const seq = bumpIssueRequest(d.id)
-    const isLatest = () => issueReqSeqRef.current.latest.get(d.id) === seq
+  function onAiIssue(d: EmailMessageDetail) {
     // 이 메일의 지난 초안은 지우고 새로 받는다(다른 메일의 초안은 그대로).
     setDraftsById((m) => withoutDraft(m, d.id))
     setIssueDialog({ messageId: d.id, subject: d.subject ?? '' })
+    void requestIssueDraft(d)
+  }
+  /** 실패 안내의 「다시 시도」(WP-3453) — 창은 그대로 두고 안내를 「부르는 중」으로 바꿔 다시 받는다. */
+  function retryIssueDraft() {
+    if (!issueDialog?.draftFailure) return
+    setIssueDialog({ ...issueDialog, draftFailure: { ...issueDialog.draftFailure, retrying: true } })
+    void requestIssueDraft(issueDialog.draftFailure.mail)
+  }
+  /** 이슈 초안을 받아 열린 창을 채운다 — 처음 요청과 다시 시도가 함께 쓴다. */
+  async function requestIssueDraft(d: EmailMessageDetail) {
+    const seq = bumpIssueRequest(d.id)
+    const isLatest = () => issueReqSeqRef.current.latest.get(d.id) === seq
     try {
       const draft = await issueDraft.mutateAsync(d.id)
       if (!isLatest()) return
@@ -2561,8 +2573,10 @@ function MailInbox() {
         notifyDraftReady(d, '이슈', open, issueDraftToastId(d.id))
         issueToastMailIdsRef.current.add(d.id)
       }
-    } catch {
-      /* 토스트는 훅 onError 가 처리 */
+    } catch (error) {
+      // 토스트는 훅 onError 가 처리. 창에는 실패를 남겨 「작성 중」에 멈추지 않게 한다(WP-3453) — 옛 요청·다른 메일의 창은 건드리지 않는다.
+      if (!isLatest()) return
+      setIssueDialog((cur) => (cur?.messageId === d.id ? { ...cur, draftFailure: { error, retrying: false, mail: d } } : cur))
     }
   }
   // accountId 미지정 → 첫 계정으로 이동. 계정이 없으면 안내.
@@ -3100,6 +3114,7 @@ function MailInbox() {
           messageId={issueDialog.messageId}
           mailSubject={issueDialog.subject}
           draft={draftsById.get(issueDialog.messageId) ?? null}
+          draftFailure={issueDialog.draftFailure && { ...issueDialog.draftFailure, onRetry: retryIssueDraft }}
           onOpenChange={(v) => {
             if (!v) closeIssueDialog(issueDialog.messageId)
           }}

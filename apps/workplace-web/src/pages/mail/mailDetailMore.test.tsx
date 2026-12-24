@@ -9,6 +9,8 @@ import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
 import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
+import { showElementsWithin } from '@/test/loadErrorRetry'
+import { nextFrames } from '@/test/nextFrames'
 import type { MailMoveRequest, MailMoveResponse } from '@/types/mailFolder'
 
 import { detail, mailAccount, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
@@ -481,15 +483,20 @@ describe('상세가 닫힌 뒤 초점 (WP-3019)', () => {
 /** 7·8 두 통이 있는 받은편지함 — 7 의 상세에서 AI 작업을 시작한 뒤 8 로 옮겨 가는 흐름을 본다(WP-3018). 초안 응답은 테스트가 푸는 약속으로 붙잡는다. */
 function renderTwoMails() {
   // 응답을 붙잡아 둔 약속 — 키는 `종류:메일 id`. release 가 풀어 준다.
-  const pending: Record<string, (() => void)[]> = {}
+  const pending: Record<string, ((failed?: boolean) => void)[]> = {}
   // 같은 메일의 이슈 초안 요청 횟수 — 두 번째부터 제목에 (n) 을 붙여 어느 요청의 응답인지 가린다(리뷰 후속: 옛 요청 응답 버리기).
   const issueCalls: Record<number, number> = {}
   // 이슈 만들기 요청이 온 메일 id — 다시 연 창이 또 만들지 않는지 센다(WP-3427).
   const promoted: number[] = []
+  // 붙잡은 응답은 성공(release)으로도, 실패(fail, WP-3453)로도 풀 수 있다.
   const hold = (kind: string, id: number, body: object) =>
     new Promise<Response>((resolve) => {
-      ;(pending[`${kind}:${id}`] ??= []).push(() => resolve(HttpResponse.json(body)))
+      ;(pending[`${kind}:${id}`] ??= []).push((failed) =>
+        resolve(failed ? HttpResponse.json({ message: 'AI 응답이 늦어지고 있습니다' }, { status: 503 }) : HttpResponse.json(body)),
+      )
     })
+  /** 붙잡혀 있는 요청 수 — 요청이 서버에 닿은 뒤에 풀기 위해 센다(WP-3453). */
+  const held = (kind: string, id: number) => pending[`${kind}:${id}`]?.length ?? 0
   const view = renderMail('/mail/1?messageId=7', {
     accounts: [mailAccount({ aiEnabled: true })],
     handlers: [
@@ -513,13 +520,28 @@ function renderTwoMails() {
       http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json(FOLDERS)),
     ],
   })
-  return { ...view, promoted, release: (kind: string, id: number) => act(() => (pending[`${kind}:${id}`] ?? []).splice(0).forEach((f) => f())) }
+  return {
+    ...view,
+    promoted,
+    held,
+    release: (kind: string, id: number) => act(() => (pending[`${kind}:${id}`] ?? []).splice(0).forEach((f) => f())),
+    // 가장 먼저 붙잡힌 요청 하나만 실패로 푼다(WP-3453).
+    fail: async (kind: string, id: number) => {
+      await waitFor(() => expect(held(kind, id)).toBeGreaterThan(0))
+      act(() => pending[`${kind}:${id}`].shift()?.(true))
+    },
+  }
 }
 
-/** 상세 ⋯ → 「AI 이슈 생성」을 누르고 열린 대화상자를 Esc 로 닫는다(초안 요청은 계속 진행 중). */
-async function startIssueDraftAndClose(user: ReturnType<typeof userEvent.setup>) {
+/** 상세 ⋯ → 「AI 이슈 생성」으로 창을 연다(초안은 아직 오지 않음). */
+async function openIssueDialog(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(await openMailMore(user)).getByTestId('mail-ai-issue'))
-  await screen.findByRole('dialog')
+  await screen.findByTestId('mail-to-issue-dialog')
+}
+
+/** 창을 열고 Esc 로 닫는다(초안 요청은 계속 진행 중). */
+async function startIssueDraftAndClose(user: ReturnType<typeof userEvent.setup>) {
+  await openIssueDialog(user)
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 }
@@ -778,12 +800,6 @@ describe('상세가 닫힌 뒤 초점 (WP-3022)', () => {
 
 // 대화상자는 닫으면 언마운트된다 — 대화상자만 띄운 테스트로는 이 경합을 볼 수 없어 메일 화면에서 본다.
 describe('이슈를 만드는 중에 닫고 다시 연 창 (WP-3427)', () => {
-  /** 상세 ⋯ → 「AI 이슈 생성」으로 창을 연다(초안은 아직 오지 않음). */
-  async function openIssueDialog(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-issue'))
-    await screen.findByTestId('mail-to-issue-dialog')
-  }
-
   /** 7 의 초안을 받아 「이슈 생성」을 누르고, 응답이 오기 전에 창을 취소로 닫는다. */
   async function promote7ThenCancel({ user, release, promoted }: ReturnType<typeof renderTwoMails>) {
     await screen.findByTestId('mail-more')
@@ -843,5 +859,107 @@ describe('이슈를 만드는 중에 닫고 다시 연 창 (WP-3427)', () => {
     expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 8')
     await user.click(screen.getByTestId('mail-to-issue-submit'))
     await waitFor(() => expect(promoted).toEqual([7, 8]))
+  })
+})
+
+describe('AI 이슈 초안을 받지 못한 창 (WP-3453)', () => {
+  type View = ReturnType<typeof renderTwoMails>
+
+  /** 7 의 창을 열고 초안 요청을 실패시켜 안내가 뜬 상태까지 간다. */
+  async function failOn7({ user, fail }: View) {
+    await screen.findByTestId('mail-more')
+    await openIssueDialog(user)
+    await fail('issue-draft', 7)
+    return screen.findByTestId('mail-to-issue-draft-error')
+  }
+
+  /** 「다시 시도」를 누르고 새 요청이 서버에 닿을 때까지 기다린다. */
+  async function retry({ user, held }: View) {
+    await user.click(screen.getByTestId('mail-to-issue-draft-error-retry'))
+    await waitFor(() => expect(held('issue-draft', 7)).toBe(1))
+  }
+
+  test('실패하면 「이슈 작성 중…」 대신 안내와 다시 시도가 보이고, 다시 받으면 초안으로 이슈를 만든다', async () => {
+    showElementsWithin('[data-testid="mail-to-issue-dialog"]')
+    const view = renderTwoMails()
+    const { user, release, promoted } = view
+    const notice = await failOn7(view)
+    expect(notice).toHaveTextContent('AI 이슈 초안을 받지 못했습니다')
+    expect(notice).toHaveTextContent('AI 응답이 늦어지고 있습니다')
+    expect(screen.queryByText('이슈 작성 중…')).not.toBeInTheDocument()
+    expect(screen.getByTestId('mail-to-issue-submit')).toBeDisabled()
+    await retry(view)
+    expect(screen.getByTestId('mail-to-issue-draft-error-retry')).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByTestId('mail-to-issue-draft-error')).toBeInTheDocument()
+    release('issue-draft', 7)
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 7 (2)'))
+    expect(screen.queryByTestId('mail-to-issue-draft-error')).not.toBeInTheDocument()
+    // 다시 시도에 이어 누른 Enter 가 창을 닫거나 읽지 않은 초안으로 이슈를 만들지 않게 초점은 창 자체에 간다.
+    // 안내가 떼어지는 순간 창이 잠깐 초점을 받으므로, 다시 시도 뒤의 초점 이동까지 끝난 다음에 본다.
+    await nextFrames()
+    expect(screen.getByTestId('mail-to-issue-dialog')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('issue-draft-title')).toBeInTheDocument()
+    expect(promoted).toEqual([])
+    await user.click(screen.getByTestId('mail-to-issue-submit'))
+    await waitFor(() => expect(promoted).toEqual([7]))
+  })
+
+  test('다시 시도도 실패하면 안내가 남고 또 누를 수 있다', async () => {
+    const view = renderTwoMails()
+    await failOn7(view)
+    await retry(view)
+    await view.fail('issue-draft', 7)
+    await waitFor(() => expect(screen.getByTestId('mail-to-issue-draft-error-retry')).not.toHaveAttribute('aria-busy'))
+    expect(screen.getByTestId('mail-to-issue-draft-error')).toBeInTheDocument()
+    await retry(view)
+    view.release('issue-draft', 7)
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 7 (3)'))
+  })
+
+  test('창을 닫은 뒤 온 실패는 창을 열지 않고, 다시 시작하면 작성 중부터 보인다', async () => {
+    const { user, fail } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startIssueDraftAndClose(user)
+    await fail('issue-draft', 7)
+    await flushLateResponse()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await openIssueDialog(user)
+    expect(screen.getByText('이슈 작성 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('mail-to-issue-draft-error')).not.toBeInTheDocument()
+  })
+
+  test('다른 메일의 창을 연 뒤 온 실패는 그 창을 바꾸지 않는다', async () => {
+    const { user, fail, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startOn7ThenOpen8(user)
+    await openIssueDialog(user)
+    await fail('issue-draft', 7)
+    await flushLateResponse()
+    expect(screen.getByText('이슈 작성 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('mail-to-issue-draft-error')).not.toBeInTheDocument()
+    release('issue-draft', 8)
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 8'))
+  })
+
+  test('다시 시도 중 창을 닫으면 창은 닫힌 채 「열기」 토스트로 알린다', async () => {
+    const view = renderTwoMails()
+    await failOn7(view)
+    await retry(view)
+    await view.user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    view.release('issue-draft', 7)
+    expect(await screen.findByText('「정산 자료」 메일의 AI 이슈 초안이 준비됐습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  test('실패한 창을 닫고 다시 시작하면 지난 실패가 아니라 작성 중이 보인다', async () => {
+    const view = renderTwoMails()
+    await failOn7(view)
+    await view.user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await openIssueDialog(view.user)
+    expect(screen.getByText('이슈 작성 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('mail-to-issue-draft-error')).not.toBeInTheDocument()
   })
 })
