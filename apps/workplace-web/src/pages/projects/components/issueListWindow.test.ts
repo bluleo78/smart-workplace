@@ -1,6 +1,7 @@
 // issueListWindow — 이슈 목록 창 렌더링용 항목 배열·높이(WP-2241).
 import { describe, expect, test } from 'vitest'
 
+import { resolveAnchor } from '@/lib/rowWindow'
 import type { IssueResponse } from '@/types/issue'
 
 import { createIssue } from '../../../../e2e/factories/issue.factory'
@@ -72,14 +73,31 @@ describe('clipSegments', () => {
 })
 
 describe('entryKey', () => {
-  test('행은 번호와 그룹(없으면 flat), 머리는 그룹 키로 항목을 유일하게 가리킨다', () => {
-    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'HIGH' })).toBe('row:7@HIGH')
-    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: null })).toBe('row:7@flat')
+  test('행은 이슈 키와 그룹(없으면 flat), 머리는 그룹 키로 항목을 유일하게 가리킨다', () => {
+    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'HIGH' })).toBe(`row:${keyOf(7)}@HIGH`)
+    expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: null })).toBe(`row:${keyOf(7)}@flat`)
     expect(entryKey({ kind: 'head', groupKey: 'HIGH' })).toBe('head:HIGH')
   })
 
   test('같은 번호가 여러 그룹에 있어도 키가 다르다', () => {
     expect(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'a' })).not.toBe(entryKey({ kind: 'row', number: 7, issueKey: keyOf(7), groupKey: 'b' }))
+  })
+
+  test('번호가 같아도 프로젝트가 다르면 키가 다르다 — 평면·같은 그룹 모두', () => {
+    for (const groupKey of [null, 'HIGH']) {
+      expect(entryKey({ kind: 'row', number: 10, issueKey: 'WP-10', groupKey })).not.toBe(
+        entryKey({ kind: 'row', number: 10, issueKey: 'OTHER-10', groupKey }),
+      )
+    }
+  })
+
+  // 이웃 행의 번호까지 함께 겹쳐야 resolveAnchor 의 「혼자 옮겨 감」 보정에 가려지지 않는다.
+  test('두 프로젝트의 번호가 나란히 겹쳐도 다음 쪽이 붙을 때 보던 행을 그대로 찾는다', () => {
+    const rows = (projectKey: string, idBase: number) =>
+      Array.from({ length: 60 }, (_, i) => createIssue({ id: idBase + i, number: i + 1, projectKey }))
+    const all = [...rows('WP', 1), ...rows('OTHER', 101)]
+    const keys = (items: IssueResponse[]) => buildListEntries(items, null, new Set()).map(entryKey)
+    expect(resolveAnchor(keys(all.slice(0, 100)), keys(all), 30)).toEqual({ from: 30, to: 30 })
   })
 })
 

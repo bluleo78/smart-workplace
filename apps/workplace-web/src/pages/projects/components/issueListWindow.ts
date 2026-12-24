@@ -63,14 +63,15 @@ export function clipSegments(segments: readonly RowWindowSegment[] | null, start
 }
 
 /**
- * 항목을 유일하게 가리키는 키 — 행은 `row:<번호>@<그룹 키|flat>`(같은 이슈가 여러 그룹에 보여도 구분), 그룹 머리는 `head:<그룹 키>`.
+ * 항목을 유일하게 가리키는 키 — 행은 `row:<이슈 키>@<그룹 키|flat>`(같은 이슈가 여러 그룹에 보여도 구분), 그룹 머리는 `head:<그룹 키>`.
+ * 번호만 쓰면 「모든 이슈」에서 번호가 같은 다른 프로젝트 행과 겹쳐 스크롤이 튀므로 이슈 키를 쓴다(WP-3390).
  * 다음 쪽이 붙어 항목 인덱스가 밀려도 보던 항목(스크롤 앵커)을 다시 찾는 데 쓴다.
  */
 export function entryKey(entry: ListEntry): string {
-  return entry.kind === 'head' ? `head:${entry.groupKey}` : `row:${entry.number}@${entry.groupKey ?? 'flat'}`
+  return entry.kind === 'head' ? `head:${entry.groupKey}` : `row:${entry.issueKey}@${entry.groupKey ?? 'flat'}`
 }
 
-/** 초점 고정(useRowFocusPin)의 행 키 — 묶음과 무관하게 번호만 쓴다. 상태를 바꿔 묶음이 달라지거나 여러 묶음에 보여도 같은 키다(WP-3302). */
+/** 초점 고정(useRowFocusPin)의 행 키 — 묶음과 무관하게 번호만 쓴다. 상태를 바꿔 묶음이 달라지거나 여러 묶음에 보여도 같은 키다(WP-3302). 「모든 이슈」에서 번호가 겹치면 다른 프로젝트 행도 함께 그려질 뿐 스크롤 앵커에는 쓰지 않는다. */
 export function rowPinKey(number: number): string {
   return `row:${number}`
 }
