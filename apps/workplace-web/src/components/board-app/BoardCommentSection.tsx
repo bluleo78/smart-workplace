@@ -1,4 +1,4 @@
-// 게시글 댓글(WP-3158) — 일반 텍스트 1~2000자. 댓글을 끈 게시판은 목록과 지우기만 남는다. 실패하면 쓰던 글자를 둔다.
+// 게시글 댓글(WP-3158) — 일반 텍스트 1~2000자. 댓글을 끈 게시판은 목록과 지우기만 남고, 댓글이 없으면 영역째 숨긴다(WP-3448). 실패하면 쓰던 글자를 둔다.
 import { Loader2 } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
@@ -219,15 +219,47 @@ function CommentRow({
 export function BoardCommentSection({ postId, boardId, enabled }: { postId: number; boardId: number; enabled: boolean }) {
   const comments = useBoardComments(postId)
   const add = useAddBoardComment(boardId, postId)
-  // 지운 댓글의 단추는 사라진다 — 초점이 body 로 빠지지 않게 댓글 제목으로 옮긴다.
-  const heading = useRef<HTMLHeadingElement>(null)
+  // 지운 댓글의 단추는 사라진다 — 초점이 body 로 빠지지 않게 댓글 제목(영역이 사라졌으면 그 자리의 안내 문장)으로 옮긴다.
+  const anchor = useRef<HTMLHeadingElement>(null)
   const list = comments.data
+  // 한 번 보인 영역은 다시 받는 동안 감추지 않는다(다시 시도를 누른 자리가 깜빡이지 않게).
+  const [wasVisible, setWasVisible] = useState(false)
+  const visible = enabled || !!list?.length || (!list && (comments.isError || wasVisible))
+  if (visible && !wasVisible) setWasVisible(true)
+  // 지우기 밖의 사라짐(다시 시도 뒤 0개, 쓰는 사이 댓글 꺼짐)도 초점을 안내 문장이 받는다.
+  // 마지막 초점이 이 영역에 있었을 때만 — 댓글을 건드리지 않고 읽던 사람의 자리를 글 끝으로 끌어내리지 않는다.
+  const heldFocus = useRef(false)
+  useEffect(() => {
+    if (visible) return
+    if (heldFocus.current && focusLostOrDetached()) anchor.current?.focus({ preventScroll: true })
+    heldFocus.current = false
+  }, [visible])
+
+  if (!visible) {
+    // 보인 적 없으면 아무것도 두지 않는다. 보이다가 사라졌으면 초점이 머물 화면에 안 보이는 문장만 남긴다.
+    // relative — sr-only 는 absolute 라, 없으면 앱 셸을 기준으로 놓여 긴 글에서 화면 밖 아래로 나간다.
+    return wasVisible ? (
+      <div className="relative">
+        <p ref={anchor} tabIndex={-1} className="sr-only">
+          댓글이 없습니다
+        </p>
+      </div>
+    ) : null
+  }
 
   return (
-    <section aria-labelledby="board-comments-heading" className="space-y-4">
+    <section
+      aria-labelledby="board-comments-heading"
+      className="space-y-4"
+      onFocus={() => (heldFocus.current = true)}
+      // 요소가 사라져 잃은 초점은 갈 곳(relatedTarget)이 없다 — 다른 곳으로 옮겼을 때만 놓는다.
+      onBlur={(e) => {
+        if (e.relatedTarget) heldFocus.current = false
+      }}
+    >
       <h2
         id="board-comments-heading"
-        ref={heading}
+        ref={anchor}
         tabIndex={-1}
         className="text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -259,7 +291,7 @@ export function BoardCommentSection({ postId, boardId, enabled }: { postId: numb
               enabled={enabled}
               // 확인창이 닫히며 돌려놓는 초점(한 틱 뒤)보다 나중에 옮긴다 — 응답이 더 빠르면 그 처리가 body 로 되돌렸다.
               // 지우는 사이 다른 칸으로 옮겼으면 그 자리를 빼앗지 않는다.
-              onDeleted={() => setTimeout(() => focusLostOrDetached() && heading.current?.focus(), 0)}
+              onDeleted={() => setTimeout(() => focusLostOrDetached() && anchor.current?.focus(), 0)}
             />
           ))}
         </ul>

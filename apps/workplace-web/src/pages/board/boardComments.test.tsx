@@ -1,12 +1,15 @@
 // 게시글 댓글 — 쓰기·고치기·지우기, 댓글을 끈 게시판, 실패 시 글자 보존, 한글 조합 Enter(WP-3158).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { BoardCommentSection } from '@/components/board-app/BoardCommentSection'
 import { boardKeys } from '@/hooks/queries/boardKeys'
 import { hasUnsavedInput } from '@/lib/unsavedInput'
+import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { BoardComment } from '@/types/board'
 
@@ -14,13 +17,23 @@ import { createBoardComment, createPersonRef } from '../../test/kits/board/facto
 
 const mine = createBoardComment({ id: 502, author: createPersonRef({ userId: 1, name: '나' }), body: '내 댓글', canEdit: true, canDelete: true })
 
-/** 댓글 칸을 띄운다. 서버의 댓글 목록을 흉내 내고 쓰기 요청을 sent 에 모은다. */
-function open({ enabled = true, initial = [createBoardComment(), mine] as BoardComment[], fail = 0 } = {}) {
+const settle = () => settleAbsence(30)
+
+/** 댓글 칸을 띄운다. 서버의 댓글 목록을 흉내 내고 쓰기 요청을 sent 에 모은다. handlers 는 기본 흉내보다 먼저 걸린다. */
+function open({ enabled = true, initial = [createBoardComment(), mine] as BoardComment[], fail = 0, handlers = [] as RequestHandler[] } = {}) {
   let comments = initial
   const sent: string[] = []
   const failure = () => HttpResponse.json({ message: '댓글을 쓸 수 없는 게시판입니다' }, { status: fail })
-  const view = renderScreen(<BoardCommentSection postId={101} boardId={1} enabled={enabled} />, {
+  // 열어 둔 채 게시판의 댓글이 꺼지는 상황 — 감싸개의 상태만 바꿔 같은 화면을 다시 그린다.
+  let disable = () => {}
+  function Host() {
+    const [on, setOn] = useState(enabled)
+    disable = () => setOn(false)
+    return <BoardCommentSection postId={101} boardId={1} enabled={on} />
+  }
+  const view = renderScreen(<Host />, {
     handlers: [
+      ...handlers,
       http.get('/api/v1/board-posts/101/comments', () => HttpResponse.json(comments)),
       http.post('/api/v1/board-posts/101/comments', async ({ request }) => {
         const { body } = (await request.json()) as { body: string }
@@ -43,7 +56,7 @@ function open({ enabled = true, initial = [createBoardComment(), mine] as BoardC
       }),
     ],
   })
-  return { ...view, sent }
+  return { ...view, sent, disable: () => act(() => disable()) }
 }
 
 const composer = () => screen.getByRole('textbox', { name: '댓글 입력' })
@@ -217,5 +230,109 @@ describe('게시글 댓글', () => {
     })
     expect(await screen.findByText('댓글을 불러오지 못했습니다')).toBeInTheDocument()
     expect(screen.queryByText('아직 댓글이 없습니다')).not.toBeInTheDocument()
+  })
+
+  test('댓글을 끈 게시판은 댓글이 없으면 불러오는 동안에도 영역을 보이지 않는다', async () => {
+    const hold = gate()
+    const { queryClient } = open({
+      enabled: false,
+      handlers: [
+        http.get('/api/v1/board-posts/101/comments', async () => {
+          await hold.promise
+          return HttpResponse.json([])
+        }),
+      ],
+    })
+    const expectHidden = () => {
+      expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+      expect(screen.queryByRole('status', { name: '댓글을 불러오는 중' })).not.toBeInTheDocument()
+      expect(screen.queryByText('아직 댓글이 없습니다')).not.toBeInTheDocument()
+      expect(screen.queryByText('댓글이 없습니다')).not.toBeInTheDocument()
+    }
+    await settle()
+    expectHidden()
+    await act(async () => hold.release())
+    await waitFor(() => expect(queryClient.getQueryData(boardKeys.comments(101))).toEqual([]))
+    await settle()
+    expectHidden()
+  })
+
+  test('댓글을 끈 게시판에서 마지막 댓글을 지우면 영역이 사라지고 초점은 그 자리에 남는다', async () => {
+    const { user } = open({ enabled: false, initial: [mine] })
+    await screen.findByRole('heading', { name: '댓글 1' })
+    await user.click(screen.getByRole('button', { name: '댓글 삭제' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(screen.getByText('댓글이 없습니다')).toHaveFocus())
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+    await settle()
+    expect(screen.getByText('댓글이 없습니다')).toHaveFocus()
+  })
+
+  test('댓글을 끈 게시판에서 마지막 댓글을 지우는 사이 옮긴 초점은 빼앗지 않는다', async () => {
+    const hold = gate()
+    const outside = document.body.appendChild(document.createElement('button'))
+    outside.textContent = '다른 곳'
+    try {
+      const { user } = open({ enabled: false, initial: [mine] })
+      await screen.findByText('내 댓글')
+      server.use(
+        http.delete('/api/v1/board-comments/502', async () => {
+          await hold.promise
+          return new HttpResponse(null, { status: 204 })
+        }),
+        http.get('/api/v1/board-posts/101/comments', () => HttpResponse.json([])),
+      )
+      await user.click(screen.getByRole('button', { name: '댓글 삭제' }))
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+      await settle()
+      await user.click(outside)
+      await act(async () => hold.release())
+      await screen.findByText('댓글이 없습니다')
+      await settle()
+      expect(outside).toHaveFocus()
+    } finally {
+      outside.remove()
+    }
+  })
+
+  test('댓글을 끈 게시판도 불러오지 못하면 오류와 다시 시도를 보이고, 다시 받아 0개면 영역이 사라진다', async () => {
+    const hold = gate()
+    let calls = 0
+    const { user } = open({
+      enabled: false,
+      handlers: [
+        http.get('/api/v1/board-posts/101/comments', async () => {
+          if (++calls === 1) return new HttpResponse(null, { status: 500 })
+          await hold.promise
+          return HttpResponse.json([])
+        }),
+      ],
+    })
+    expect(await screen.findByText('댓글을 불러오지 못했습니다')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await settle()
+    expect(screen.getByRole('heading', { name: '댓글' })).toBeInTheDocument()
+    await act(async () => hold.release())
+    await waitFor(() => expect(screen.getByText('댓글이 없습니다')).toHaveFocus())
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+  })
+
+  test('쓰는 사이 댓글이 꺼지고 댓글이 없으면 영역이 사라져도 초점을 잃지 않는다', async () => {
+    const { user, disable } = open({ initial: [] })
+    await screen.findByText('아직 댓글이 없습니다')
+    await user.click(composer())
+    expect(composer()).toHaveFocus()
+    await disable()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByText('댓글이 없습니다')).toHaveFocus()
+  })
+
+  test('댓글을 건드리지 않고 읽던 중 영역이 사라지면 초점을 끌어오지 않는다', async () => {
+    const { disable } = open({ initial: [] })
+    await screen.findByText('아직 댓글이 없습니다')
+    await disable()
+    expect(screen.getByText('댓글이 없습니다')).toBeInTheDocument()
+    await settle()
+    expect(document.body).toHaveFocus()
   })
 })

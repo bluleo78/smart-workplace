@@ -99,7 +99,9 @@ export function BoardPostCards({ posts }: { posts: BoardPostRow[] }) {
                   <span className="truncate">{post.author.name}</span>{' '}
                   <BoardAiMark kind={post.author.kind} />{' '}
                   <span className="shrink-0">
-                    · {formatMonthDayNumeric(post.createdAt)} · 댓글 {post.commentCount} · <ReadOrViewCount post={post} />
+                    · {formatMonthDayNumeric(post.createdAt)}
+                    {/* 댓글이 0개면 댓글 수를 적지 않는다 — 표 목록(BoardPostTable)과 같은 조건. */}
+                    {post.commentCount > 0 && <> · 댓글 {post.commentCount}</>} · <ReadOrViewCount post={post} />
                   </span>
                 </span>
               </span>
