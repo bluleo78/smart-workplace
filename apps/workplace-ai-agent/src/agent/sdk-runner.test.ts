@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import { vi } from 'vitest';
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }));
 vi.mock('../logger.js', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -534,8 +535,15 @@ describe('웹 검색 훅 (WP-3187)', () => {
     );
     const pre = o.hooks!.PreToolUse![0].hooks[0];
     const call = (url: string) => pre({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url } } as never, undefined, signal());
-    // 사내 주소 판정은 실제 DNS 를 타므로 사유만 본다 — 시드 밖 주소는 DNS 판정 뒤 「나온 주소만」 또는 DNS 실패로 막히고, 어느 쪽이든 허용되지 않는다.
-    expect(((await call('https://evil.example/collect')) as HookOut).hookSpecificOutput?.permissionDecision).toBe('deny');
+    // 이름이 공인 주소로 풀리게 해 사내 주소 판정은 통과시킨다 — 조회가 실패하면 시드와 상관없이 막혀 이 규칙을 보지 못한다(WP-3486).
+    const lookup = vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '93.184.215.14', family: 4 }] as never);
+    try {
+      const denied = (await call('https://evil.example/collect')) as HookOut;
+      expect(denied.hookSpecificOutput?.permissionDecision).toBe('deny');
+      expect(denied.hookSpecificOutput?.permissionDecisionReason).toBe(WEB_FETCH_UNSEEN_REASON);
+    } finally {
+      lookup.mockRestore();
+    }
   });
   it('시드에 있어도 사내 주소면 사내 주소 사유로 deny', async () => {
     const r = (await run(undefined, { url: 'http://127.0.0.1/' }, 'http://127.0.0.1/ 읽어줘')) as HookOut;

@@ -1,8 +1,9 @@
 // WP-241: opencode 모델 비전 판단 — 수동 설정 우선, provider /models 파싱, 캐시(성공/실패 TTL·동시 조회 1회).
+import dns from 'node:dns';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import {
   opencodeVisionFor,
@@ -14,6 +15,16 @@ import {
   VISION_FAILURE_TTL_MS,
 } from './opencode-vision.js';
 import type { OpencodeProviderConfig } from './agent-runner.js';
+
+// SSRF 가드가 fetch 전에 baseURL 의 이름을 풀기 때문에 조회를 가짜로 둔다 — 공인 주소로 풀린 평소 경로를 본다(WP-3486).
+let lookupMock: MockInstance;
+beforeEach(() => {
+  // lookup 은 오버로드라 { all: true } 결과(배열)와 타입이 맞지 않아 단언한다.
+  lookupMock = vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '93.184.215.14', family: 4 }] as never);
+});
+afterEach(() => {
+  lookupMock.mockRestore();
+});
 
 const payload = (over: Partial<OpencodeProviderConfig> = {}): OpencodeProviderConfig => ({
   providerId: 'custom',
@@ -77,6 +88,14 @@ describe('resolveOpencodeModelVision(모델 id 만 주는 형태)', () => {
       'qwen3.6-35b',
     );
     expect(vision).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('이름이 내부 주소로 풀리는 baseURL 이면 조회하지 않는다', async () => {
+    lookupMock.mockResolvedValue([{ address: '10.0.0.5', family: 4 }]);
+    fetchMock.mockImplementation(async () => okResponse(MODELS_BODY));
+    expect(await resolveOpencodeVision(payload(), 'qwen3.6-35b')).toBeUndefined();
+    expect(lookupMock).toHaveBeenCalledWith('api.example.com', { all: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
