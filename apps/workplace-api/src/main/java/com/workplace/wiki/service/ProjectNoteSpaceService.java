@@ -223,6 +223,10 @@ public class ProjectNoteSpaceService {
     }
     // 대상 공간 멤버가 아니면 404(존재 은닉), OWNER 가 아니면 403.
     perms.requireRole(targetSpaceId, callerId, OWNER);
+    Optional<Long> autoSpaceId = spaces.findIdByLinkedProject(project.id());
+    // 아래 옮기기가 잡을 두 공간의 트리 락을 공간 행보다 먼저, 함께 잡는다(WP-3458) — 노트 공유는 트리 락 → 공간 행 순이라, 공간
+    // 행을 쥔 채 트리 락을 기다리면 서로 기다린다.
+    pages.lockSpaceTrees(targetSpaceId, autoSpaceId.orElse(targetSpaceId));
     // 대상 공간 행을 잠근 뒤 검사한다 — 사람의 멤버 편집(가드가 FOR SHARE)과 다른 프로젝트의 동시 연결이 이 연결 뒤로 선다.
     spaces.lockForLink(targetSpaceId);
     String type =
@@ -235,9 +239,7 @@ public class ProjectNoteSpaceService {
     if (spaces.findLinkedProjectId(targetSpaceId).isPresent()) {
       throw new WikiProjectSpaceConflictException(ALREADY_LINKED);
     }
-    spaces
-        .findIdByLinkedProject(project.id())
-        .ifPresent(autoId -> retireAutoSpace(callerId, autoId, targetSpaceId));
+    autoSpaceId.ifPresent(autoId -> retireAutoSpace(callerId, autoId, targetSpaceId));
     // 조건부 갱신 — 잠금으로 이미 막았지만, 연결되지 않은 공간만 잇는다는 규칙을 쓰기 자체에도 둔다.
     if (spaces.linkIfUnlinked(targetSpaceId, project.id()) == 0) {
       throw new WikiProjectSpaceConflictException(ALREADY_LINKED);

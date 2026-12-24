@@ -907,9 +907,7 @@ public class WikiPageService {
     long targetSpaceId = req.targetSpaceId();
     // 대상에서 멤버가 아니면 NotFound(존재 은닉), 보기 전용이면 Forbidden.
     perms.requireRole(targetSpaceId, callerId, "EDITOR");
-    // 두 스페이스의 트리 락을 id 순으로 잡는다 — 서로 반대 방향으로 옮기는 두 요청이 서로를 기다리는 교착을 막는다.
-    pages.lockSpaceTree(Math.min(sourceSpaceId, targetSpaceId));
-    pages.lockSpaceTree(Math.max(sourceSpaceId, targetSpaceId));
+    pages.lockSpaceTrees(sourceSpaceId, targetSpaceId);
     requireStillInSpace(pageId, sourceSpaceId);
     // 새 부모는 대상 스페이스의 페이지여야 한다. 옮길 서브트리는 원본 스페이스에 있으니 사이클은 생길 수 없다.
     if (req.parentId() != null) {

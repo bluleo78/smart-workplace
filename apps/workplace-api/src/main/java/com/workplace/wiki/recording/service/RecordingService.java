@@ -168,7 +168,8 @@ public class RecordingService {
   @Transactional
   public void delete(long callerId, long recordingId) {
     RecordingRow row = findRow(recordingId);
-    long spaceId = access.requireEditor(callerId, row.pageId());
+    // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 본다(WP-3458). 노트 행 → 녹음 행 순이다.
+    long spaceId = access.lockForEdit(callerId, row.pageId());
     // 그 사이 다른 요청이 먼저 지웠으면 감사·변경 이벤트를 남기지 않는다(중복 기록 방지).
     if (!reclaimer.reclaimRecording(recordingId)) {
       return;
@@ -180,10 +181,10 @@ public class RecordingService {
   /** 편집 권한을 확인하고 잠근 녹음 — 노트의 공간 id 와 잠근 행. */
   private record Editable(long spaceId, RecordingRow row) {}
 
-  /** 고치기 공통 머리 — 행을 찾고(없으면 404) 편집자 권한을 확인한 뒤 행을 잠근다. 쓰기 트랜잭션 안에서 부른다. */
+  /** 고치기 공통 머리 — 행을 찾고(없으면 404) 노트 행을 잠가 편집자 권한을 확인한 뒤(WP-3458) 녹음 행을 잠근다. 쓰기 트랜잭션 안에서 부른다. */
   private Editable editableLocked(long callerId, long recordingId) {
     RecordingRow found = findRow(recordingId);
-    long spaceId = access.requireEditor(callerId, found.pageId());
+    long spaceId = access.lockForEdit(callerId, found.pageId());
     RecordingRow row = recordings.lock(recordingId).orElseThrow(() -> notFound(recordingId));
     return new Editable(spaceId, row);
   }

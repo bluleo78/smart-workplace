@@ -67,6 +67,20 @@ public final class RowLockWaits {
     return DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword());
   }
 
+  /**
+   * 노트 공간의 트리 락({@code WikiPageRepository.lockSpaceTree}, classId 758)을 쥔 풀 밖의 연결을 연다(WP-3458).
+   * 커밋·롤백하거나 닫으면 놓는다. 호출자가 닫는다.
+   */
+  public static Connection holdingWikiSpaceTree(long spaceId) throws Exception {
+    Connection c = ownerConnection();
+    c.setAutoCommit(false);
+    try (PreparedStatement ps = c.prepareStatement("select pg_advisory_xact_lock(758, ?)")) {
+      ps.setInt(1, (int) spaceId);
+      ps.execute();
+    }
+    return c;
+  }
+
   /** backendPid 가 null 이면 DB 전체, 아니면 그 세션에서 「잠금 못 얻음」 세션이 count 개가 될 때까지 기다린다(최대 10초). */
   private static void awaitNotGranted(Integer backendPid, int count, Future<?> waiter)
       throws Exception {

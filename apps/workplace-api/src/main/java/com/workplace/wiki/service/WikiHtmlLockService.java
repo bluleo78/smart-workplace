@@ -41,7 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>스페이스 소유자는 남의 잠금을 강제로 풀 수 있다(임시 저장본은 남긴다).
  * </ul>
  *
- * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다.
+ * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다. 「편집」은 노트 행을 쥔 뒤 판정해, 겹친
+ * 스페이스 이동이 끝난 뒤의 역할을 따른다(WP-3458).
  */
 @Service
 @RequiredArgsConstructor
@@ -51,6 +52,8 @@ public class WikiHtmlLockService {
 
   private final WikiHtmlLockRepository locks;
   private final WikiPermissions perms;
+  // WP-3458: 편집 시작은 노트 행을 쥐고 지금 스페이스의 권한으로 판정한다.
+  private final WikiShareAccess shareAccess;
   private final WikiHtmlLockClock clock;
   private final ApplicationEventPublisher publisher;
 
@@ -79,6 +82,8 @@ public class WikiHtmlLockService {
    */
   @Transactional
   public WikiHtmlLockAcquired acquire(long callerId, long pageId) {
+    // WP-3458: 겹친 이동·삭제의 커밋을 기다려 새 스페이스의 권한으로 판정한다. 아래 판정은 잠근 뒤의 최신 상태를 읽는다(공유 화면은 보기만 — 토큰 없음).
+    shareAccess.lockForEdit(pageId, callerId, null);
     Access access = requireHtml(callerId, pageId, "EDITOR");
     PageBasis page = access.page();
     // WP-3210: 수정 잠금이 켜진 HTML 문서는 편집 세션을 시작할 수 없다(저장이 어차피 거절된다).
@@ -245,7 +250,7 @@ public class WikiHtmlLockService {
    * 잠금이 바뀌었음을 알린다 — 바뀐 뒤의 상태(쥔 사람·시각)를 실어 화면이 다시 받지 않게.
    *
    * <p>스페이스는 받지 않고 여기서 다시 읽는다(WP-3413) — 호출자가 쓰기 전에 읽은 스페이스는 행 잠금을 기다리는 사이 커밋된 스페이스 이동으로 옛 것일 수 있다.
-   * 편집 시작·취소·강제 풀기는 페이지 행을 쥐지 않아, 아직 커밋되지 않은 이동까지는 보지 못한다.
+   * 편집 시작은 페이지 행을 쥐지만(WP-3458), 취소·강제 풀기는 쥐지 않아 아직 커밋되지 않은 이동까지는 보지 못한다.
    */
   private void publishChanged(long pageId, long actorId, WikiHtmlLockStatus s) {
     PageBasis page =

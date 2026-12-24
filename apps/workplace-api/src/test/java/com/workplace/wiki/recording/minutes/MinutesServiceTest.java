@@ -25,15 +25,18 @@ import com.workplace.calendar.repository.CalendarEventNoteRepository;
 import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.recording.dto.MinutesState;
 import com.workplace.wiki.recording.dto.MinutesStatus;
 import com.workplace.wiki.recording.exception.RecordingException;
+import com.workplace.wiki.repository.WikiPageRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,6 +64,7 @@ class MinutesServiceTest extends MinutesServiceTestBase {
   @Autowired CalendarEventService eventService;
   @Autowired CalendarEventNoteRepository noteLinks;
   @Autowired MinutesJobRepository jobs;
+  @Autowired WikiPageRepository pages;
 
   @Test
   void 작성하면_본문에_들어가고_직전_판이_남는다() {
@@ -227,6 +231,24 @@ class MinutesServiceTest extends MinutesServiceTestBase {
   }
 
   @Test
+  void 작성_중_볼_수_없는_공간으로_옮겨지면_본문을_바꾸지_않는다() {
+    recording(pageId, utterances(2, 10));
+    long hidden = spaceService.createTeamSpace(owner, "숨은-" + UUID.randomUUID()).id();
+    when(agent.extract(anyString(), anyString(), anyList(), any()))
+        .thenAnswer(
+            inv -> {
+              TenantContext.set(1L);
+              pageService.move(owner, pageId, new MovePageRequest(null, 0, hidden));
+              return defaultItems(inv.getArgument(2));
+            });
+    long jobId = write(colleague, pageId, null);
+    assertThat(job(jobId).getStatus()).isEqualTo("FAILED");
+    assertThat(job(jobId).getErrorCode()).isEqualTo("FORBIDDEN");
+    assertThat(body(pageId)).isEqualTo("메모");
+    assertThat(aiRevisions(pageId)).isZero();
+  }
+
+  @Test
   void 되돌리기도_판을_남긴다() {
     recording(pageId, utterances(2, 10));
     long jobId = write(owner, pageId, null);
@@ -346,7 +368,7 @@ class MinutesServiceTest extends MinutesServiceTestBase {
                   callInTenant(
                       1L,
                       () -> {
-                        jobs.lockPage(pageId);
+                        pages.lockSpaceId(pageId);
                         assertThat(jobs.claimUndo(jobId, Duration.ofMinutes(5))).isPresent();
                         locked.countDown();
                         await(release);
@@ -396,7 +418,7 @@ class MinutesServiceTest extends MinutesServiceTestBase {
                   callInTenant(
                       1L,
                       () -> {
-                        jobs.lockPage(pageId);
+                        pages.lockSpaceId(pageId);
                         assertThat(
                                 jobs.insertRunning(
                                     pageId, owner, MinutesBody.Mode.ADD, List.of(rec)))

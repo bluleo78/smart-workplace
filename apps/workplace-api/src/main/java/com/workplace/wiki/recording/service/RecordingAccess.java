@@ -43,15 +43,40 @@ public class RecordingAccess {
     return require(callerId, pageId, "VIEWER");
   }
 
-  /** 공간 EDITOR 이상이고 노트 페이지. HTML 문서에는 녹음을 둘 수 없다. 페이지의 공간 id 를 돌려준다. */
+  /**
+   * 공간 EDITOR 이상이고 노트 페이지. HTML 문서에는 녹음을 둘 수 없다. 페이지의 공간 id 를 돌려준다.
+   *
+   * <p>잠그지 않는 확인이라 겹친 이동을 기다리지 않는다 — 녹음·회의록을 바꾸는 곳은 {@link #lockForEdit} 을 쓴다. 조각 올리기·상태 조회·회의록
+   * 실행기의 권한 확인은 이것으로 충분하다(WP-3458): 올린 조각은 임시 파일에만 쌓이고 녹음이 되려면 완료가 다시 확인하며(임시 파일을 잃었을 때 지우는 것도 올린
+   * 사람 자신의 못 쓰게 된 올리기뿐이다), 실행기의 결과는 본문 병합이 다시 확인한다.
+   */
   public long requireEditor(long callerId, long pageId) {
     long spaceId = require(callerId, pageId, "EDITOR");
+    requireNote(pageId);
+    return spaceId;
+  }
+
+  /**
+   * {@link #requireEditor} 와 같은 판정을 하되 노트 행을 트랜잭션 끝까지 잠근다(WP-3458) — 겹친 이동·삭제의 커밋을 기다렸다가 옮겨진 뒤의
+   * 권한으로 다시 확인한다({@link WikiShareAccess#lockForEdit}). 트랜잭션 안에서 부른다.
+   *
+   * <p>잠금 순서는 용량 → 노트 행 → 녹음·회의록 작업 행이다. 노트 삭제가 노트 → 녹음 순으로 잠그므로 녹음·작업 행을 잠그기 전에 부른다.
+   *
+   * @return 잠근 뒤 노트가 있는 스페이스 id
+   */
+  public long lockForEdit(long callerId, long pageId) {
+    long spaceId = shareAccess.lockForEdit(pageId, callerId, null);
+    requireNote(pageId);
+    return spaceId;
+  }
+
+  /** 노트 페이지여야 한다 — HTML 문서에는 녹음을 둘 수 없다. */
+  private void requireNote(long pageId) {
     WikiPageKind kind =
         pages.findKind(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     if (kind == WikiPageKind.HTML) {
       throw new WikiPageKindMismatchException("HTML 문서에는 녹음을 둘 수 없습니다");
     }
-    return spaceId;
   }
 
   /** 워크스페이스에서 켜져 있고 엔진이 있어야 한다. 아니면 409 RECORDING_DISABLED. */

@@ -4,12 +4,16 @@ import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WIKI_HTML_EDIT_LOCK;
 import static com.workplace.jooq.Tables.WIKI_PAGE_ATTACHMENT;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.file.service.StagedUploadService;
+import com.workplace.file.storage.FileStore;
+import com.workplace.file.storage.StorageDomain;
+import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
@@ -20,34 +24,45 @@ import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.RevisionReason;
 import com.workplace.wiki.dto.SaveHtmlPageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
+import com.workplace.wiki.dto.WikiAttachmentResponse;
+import com.workplace.wiki.dto.WikiHtmlLockAcquired;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.outbound.WikiChangeNotifier;
+import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageDeletedEvent;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.service.WikiAttachmentService;
+import com.workplace.wiki.service.WikiHtmlLockService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiRevisionService;
 import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceService;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 
 /**
- * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416).
+ * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416). 첨부 올리기·지우기와 HTML 편집 시작도 같다(WP-3458).
  *
  * <p>이동을 트랜잭션을 연 채(커밋 전) 멈춰 두고 옛 스페이스에서만 확실히 편집할 수 있는 사람의 쓰기를 보내, 그 쓰기가 이동의 행 잠금을 기다리게 만들어 결정적으로
  * 재현한다.
@@ -63,6 +78,8 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   @Autowired WikiShareService shareService;
   @Autowired WikiAttachmentService attachmentService;
   @Autowired StagedUploadService stagedUploadService;
+  @Autowired WikiHtmlLockService htmlLockService;
+  @Autowired FileStore fileStore;
   @Autowired ApplicationEvents events;
 
   private final List<Long> users = new ArrayList<>();
@@ -101,6 +118,13 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         1L,
         () -> {
           baseDsl.deleteFrom(WIKI_SPACE).where(WIKI_SPACE.ID.in(spaces)).execute();
+          // 올린 첨부의 바이너리도 지운다 — 커밋되는 테스트라 디스크에 남는다.
+          baseDsl
+              .select(FILE.STORAGE_PATH)
+              .from(FILE)
+              .where(FILE.UPLOADED_BY.in(users))
+              .fetch(FILE.STORAGE_PATH)
+              .forEach(path -> fileStore.deleteWithDerived(path, null));
           baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(users)).execute();
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(users)).execute();
         });
@@ -287,6 +311,118 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   }
 
   @Test
+  void 새_스페이스_권한이_없으면_겹친_첨부_올리기는_거절되고_아무것도_남지_않는다() throws Exception {
+    long diskBefore = wikiFilesOnDisk();
+
+    Object result = race(this::moveToTarget, () -> uploadAs(editor, null));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(uploadedCount(editor)).isZero();
+    assertThat(wikiFilesOnDisk()).isEqualTo(diskBefore);
+  }
+
+  @Test
+  void 새_스페이스에서_보기만_할_수_있으면_겹친_첨부_올리기는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "VIEWER");
+    long diskBefore = wikiFilesOnDisk();
+
+    Object result = race(this::moveToTarget, () -> uploadAs(editor, null));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(uploadedCount(editor)).isZero();
+    assertThat(wikiFilesOnDisk()).isEqualTo(diskBefore);
+  }
+
+  @Test
+  void 새_스페이스에서_보기만_할_수_있으면_겹친_첨부_지우기는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "VIEWER");
+    long fileId = attached();
+
+    Object result = race(this::moveToTarget, () -> deleteAttachmentAsEditor(fileId));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(boundCount(fileId)).isEqualTo(1);
+  }
+
+  @Test
+  void 새_스페이스_권한이_없으면_겹친_첨부_지우기는_거절되고_파일이_남는다() throws Exception {
+    long fileId = attached();
+
+    Object result = race(this::moveToTarget, () -> deleteAttachmentAsEditor(fileId));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(boundCount(fileId)).isEqualTo(1);
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_첨부_올리기가_되고_새_스페이스에_알린다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+
+    Object result = race(this::moveToTarget, () -> uploadAs(editor, null));
+
+    assertThat(result).isInstanceOf(WikiAttachmentResponse.class);
+    assertThat(boundCount(((WikiAttachmentResponse) result).fileId())).isEqualTo(1);
+    assertAttachmentNotified(ResourceChangedEvent.OP_CREATED);
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_첨부_지우기가_되고_새_스페이스에_알린다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    long fileId = attached();
+
+    Object result = race(this::moveToTarget, () -> deleteAttachmentAsEditor(fileId));
+
+    assertThat(result).isEqualTo("삭제됨");
+    assertThat(boundCount(fileId)).isZero();
+    assertAttachmentNotified(ResourceChangedEvent.OP_DELETED);
+  }
+
+  @Test
+  void 이동이_공유를_해제하면_겹친_공유_편집자의_첨부_올리기는_거절된다() throws Exception {
+    String token = editShare(editor);
+    long outsider = user();
+
+    Object result = race(this::moveToTarget, () -> uploadAs(outsider, token));
+
+    assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
+    assertThat(uploadedCount(outsider)).isZero();
+  }
+
+  @Test
+  void 새_스페이스_권한이_없으면_겹친_HTML_편집_시작은_거절되고_잠금이_생기지_않는다() throws Exception {
+    htmlPage();
+
+    Object result = race(this::moveToTarget, () -> htmlLockService.acquire(editor, pageId));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(htmlLockCount()).isZero();
+  }
+
+  @Test
+  void 새_스페이스도_편집할_수_있으면_겹친_HTML_편집_시작이_잠금을_얻고_새_스페이스에_알린다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+    htmlPage();
+
+    Object result = race(this::moveToTarget, () -> htmlLockService.acquire(editor, pageId));
+
+    assertThat(result).isInstanceOf(WikiHtmlLockAcquired.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+    assertThat(events.stream(WikiHtmlLockChangedEvent.class))
+        .singleElement()
+        .satisfies(e -> assertThat(e.spaceId()).isEqualTo(targetId));
+  }
+
+  @Test
+  void 기다리는_사이_지워진_노트의_첨부_올리기는_없는_노트로_거절된다() throws Exception {
+    long diskBefore = wikiFilesOnDisk();
+
+    Object result = race(() -> pageService.delete(owner, pageId), () -> uploadAs(owner, null));
+
+    assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
+    assertThat(wikiFilesOnDisk()).isEqualTo(diskBefore);
+  }
+
+  @Test
   void 기다리는_사이_지워진_노트의_저장은_없는_노트로_거절된다() throws Exception {
     Object result =
         race(() -> pageService.delete(owner, pageId), () -> prepare(Write.제목_저장).call());
@@ -396,6 +532,64 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   /** 겹친 첨부 가져오기 — 편집자가 올려 둔 파일을 노트에 묶는다. */
   private Object claimAsEditor(long fileId) {
     return attachmentService.claimStaged(editor, pageId, List.of(fileId), null);
+  }
+
+  /** 노트에 작은 텍스트 첨부를 올린다(공유 토큰은 nullable). */
+  private WikiAttachmentResponse uploadAs(long callerId, String token) {
+    var file =
+        new MockMultipartFile(
+            "file", "메모.txt", "text/plain", "메모".getBytes(StandardCharsets.UTF_8));
+    return attachmentService.upload(callerId, pageId, file, token);
+  }
+
+  /** 경합 전에 소유자가 올려 커밋해 둔 첨부 — 지우기의 재료. */
+  private long attached() {
+    return callInTenant(1L, () -> uploadAs(owner, null).fileId());
+  }
+
+  /** 겹친 첨부 지우기 — 끝났음을 값으로 알린다. */
+  private Object deleteAttachmentAsEditor(long fileId) {
+    attachmentService.delete(editor, pageId, fileId);
+    return "삭제됨";
+  }
+
+  /** 그 사람이 올려 남은 file 행 수. */
+  private int uploadedCount(long uploader) {
+    return callInTenant(1L, () -> baseDsl.fetchCount(FILE, FILE.UPLOADED_BY.eq(uploader)));
+  }
+
+  /** 노트 첨부 저장소(테넌트#1)의 파일 수 — 거절된 올리기가 바이너리를 남기지 않았는지 본다. */
+  private long wikiFilesOnDisk() throws IOException {
+    Path dir = fileStore.resolve("tenant-1/" + StorageDomain.WIKI.segment());
+    if (!Files.exists(dir)) {
+      return 0;
+    }
+    try (Stream<Path> walk = Files.walk(dir)) {
+      return walk.filter(Files::isRegularFile).count();
+    }
+  }
+
+  /** 첨부 변경 알림이 옮겨진 뒤의 스페이스로 한 번 나갔다. */
+  private void assertAttachmentNotified(String op) {
+    assertThat(
+            events.stream(ResourceChangedEvent.class)
+                .filter(e -> e.resource().equals(WikiChangeNotifier.RESOURCE_WIKI_ATTACHMENT))
+                .filter(e -> e.actorId() == editor && e.op().equals(op)))
+        .singleElement()
+        .satisfies(e -> assertThat(e.scopeId()).isEqualTo(targetId));
+  }
+
+  /** 원본 스페이스의 HTML 문서를 만들어 경합 대상 노트로 바꾼다. */
+  private void htmlPage() {
+    pageId =
+        htmlPageService
+            .create(owner, sourceId, new CreateHtmlPageRequest(null, "원래 제목", "<p>첫 원본</p>"))
+            .id();
+  }
+
+  private int htmlLockCount() {
+    return callInTenant(
+        1L, () -> baseDsl.fetchCount(WIKI_HTML_EDIT_LOCK, WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(pageId)));
   }
 
   private int boundCount(long fileId) {
