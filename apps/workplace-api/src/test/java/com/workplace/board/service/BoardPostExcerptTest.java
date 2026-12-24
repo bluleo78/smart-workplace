@@ -251,18 +251,73 @@ class BoardPostExcerptTest {
     }
   }
 
+  /** 이름에 공백이 있는 링크도, 자르는 폭보다 긴 주소·제목도 긴 줄에서 조각으로 새지 않는다(WP-3444 리뷰 후속). */
   @Test
-  void around_is_null_for_a_long_link_address_in_a_long_line() {
-    String line =
-        "가 ".repeat(600)
-            + "[자료](https://x.com/"
-            + "a".repeat(450)
-            + "needle"
-            + "b".repeat(450)
-            + ") "
-            + "나 ".repeat(600);
+  void around_is_null_for_a_long_address_of_a_link_whose_name_has_spaces() {
+    for (int size : new int[] {100, 450, 2_000}) {
+      String address = "https://x.com/" + "a".repeat(size) + "needle" + "b".repeat(size);
+      for (String link :
+          new String[] {
+            "[자료](" + address + ")",
+            "[회의 자료](" + address + ")",
+            "![회의 그림](" + address + ")",
+            "[![회의 그림](https://x.com/a.png)](" + address + ")",
+            "[회의 ![그림](" + address + ") 자료](https://x.com/b)",
+            "[회의 자료](https://x.com/a \"" + "긴 제목 ".repeat(size / 4) + "needle\")"
+          }) {
+        String line = "가 ".repeat(600) + link + " " + "나 ".repeat(600);
+        assertThat(BoardPostExcerpt.around(line, "needle"))
+            .as(size + " " + link.substring(0, 12))
+            .isNull();
+      }
+    }
+  }
 
-    assertThat(BoardPostExcerpt.around(line, "needle")).isNull();
+  /** 보이는 일치 바로 앞뒤에 긴 주소의 링크가 있어도 발췌에는 링크 이름만 남는다. */
+  @Test
+  void around_shows_only_the_name_of_a_long_link_next_to_the_match() {
+    for (int size : new int[] {300, 2_000}) {
+      String url = "(https://x.com/" + "a".repeat(size) + ")";
+      String before = "가 ".repeat(600) + "[회의 자료]" + url + " needle 일정 " + "나 ".repeat(600);
+      String name = "가 ".repeat(600) + "[회의 needle 자료]" + url + " 일정 " + "나 ".repeat(600);
+
+      assertThat(BoardPostExcerpt.around(before, "needle"))
+          .contains("회의 자료 needle 일정 나")
+          .doesNotContain("aaa");
+      assertThat(BoardPostExcerpt.around(name, "needle"))
+          .contains("회의 needle 자료 일정 나")
+          .doesNotContain("aaa");
+    }
+  }
+
+  /** 긴 줄에서도 인라인 코드 안의 링크 문법과 이름이 빈 링크의 주소는 보이는 글자다. */
+  @Test
+  void around_keeps_visible_addresses_in_a_long_line() {
+    String pad = "가 ".repeat(600);
+
+    assertThat(BoardPostExcerpt.around(pad + "`[a](needle)` 끝", "needle"))
+        .endsWith("[a](needle) 끝");
+    assertThat(BoardPostExcerpt.around(pad + "`` a ` [x](needle) `` 끝", "needle"))
+        .endsWith("a ` [x](needle) 끝");
+    assertThat(BoardPostExcerpt.around(pad + "[`arr[` needle 설명](https://x.com/a) 끝", "needle"))
+        .endsWith(" arr[ needle 설명 끝");
+    assertThat(BoardPostExcerpt.around(pad + "[](https://x.com/needle) 끝", "needle"))
+        .endsWith("x.com/needle 끝");
+  }
+
+  /** 긴 줄에서 주소를 걷어 내는 일도 줄 길이에 비례해야 한다. */
+  @Test
+  void around_strips_addresses_of_a_megabyte_line_within_a_second() {
+    for (String unit :
+        new String[] {
+          "[", "![", "[a]", "[a](", "[a](b \"", "[a](b(", "`a", "``a`", "[`", "[![a](b)"
+        }) {
+      String line = unit.repeat(1_000_000 / unit.length()) + " needle";
+      assertTimeout(Duration.ofSeconds(1), () -> BoardPostExcerpt.around(line, "needle"), unit);
+    }
+    // 앞에 쌓인 여는 대괄호를 뒤의 링크가 하나씩 닫아 이름이 계속 길어지는 줄.
+    String nested = "[".repeat(166_000) + "a](b)".repeat(166_000) + " needle";
+    assertTimeout(Duration.ofSeconds(1), () -> BoardPostExcerpt.around(nested, "needle"));
   }
 
   /** 긴 줄의 첫 일치가 링크 주소여도 같은 줄 뒤쪽의 보이는 일치를 낸다. */
