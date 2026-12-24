@@ -11,5 +11,5 @@ export function SendToChatHost() {
   // 열 때마다(세션마다) 새로 마운트해 고른 곳·쓴 말을 비운다. 닫기는 자기 세션만 닫는다 —
   // 보내는 사이 다른 대상으로 다시 열었으면, 늦게 끝난 앞 세션의 보내기가 새 창을 닫지 않는다.
   if (!session) return null
-  return <SendToChatDialog key={session.id} target={session.target} onClose={() => closeSendToChat(session.id)} />
+  return <SendToChatDialog key={session.id} target={session.target} origin={session.origin} onClose={() => closeSendToChat(session.id)} />
 }

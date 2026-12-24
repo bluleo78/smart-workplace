@@ -334,7 +334,7 @@ export function IssueListView({
   const showSubtasks = useShowSubtasks();
   const rowActions = useIssueRowActions({
     projectKey: listProjectKey, canEdit: canEdit && !isAll, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
-    selected, onBulkSettled: settleBulk, closedHiding,
+    selected, onBulkSettled: settleBulk, closedHiding, listRoot: scrollEl ?? emptyEl,
   });
   // 행 메뉴를 열 때 그 행을 고정한다 — 우클릭은 행에 초점이 없을 수 있다(WP-3302). 참조가 바뀌면 memo 된 행이 모두 다시 그려져 안정화한다.
   const { openMenu } = rowActions;

@@ -20,6 +20,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { appUrl, issuePath } from '@/lib/appUrl';
 import { copyText } from '@/lib/copyText';
 import { epicTypeSummary } from '@/lib/epicColor';
+import { formatIssueKey } from '@/lib/issueKey';
 import { isSameParent, parentTitleLabel } from '@/lib/parentRef';
 import { openSendToChat } from '@/lib/sendToChat';
 
@@ -50,6 +51,7 @@ import { IssueRowMenu, type RowMenuTarget } from '../components/IssueRowMenu';
 import { epicFromSheetValue, epicSheetValue, NO_EPIC_SHEET_OPTION } from '../components/mobile/epicSheetValue';
 import { sectionedMemberOptions } from '../components/mobile/issuePropOptions';
 import { statusPickerOptions } from './statusFacets';
+import { useDeletedRowFocus } from './useDeletedRowFocus';
 
 
 type MobileSheet = 'actions' | 'status' | 'epic' | 'priority' | 'assignee' | 'ai';
@@ -77,7 +79,7 @@ export function openRowMenuAtPointer(e: MouseEvent<HTMLElement>, issue: IssueRes
 }
 
 export function useIssueRowActions({
-  projectKey, canEdit, statuses, onSelect, isSelected, selected, onBulkSettled, linkFor, closedHiding,
+  projectKey, canEdit, statuses, onSelect, isSelected, selected, onBulkSettled, linkFor, closedHiding, listRoot = null,
 }: {
   projectKey: string;
   /** 프로젝트 멤버 여부 — 아니면 변경 항목을 노출하지 않는다(서버 assertMember). */
@@ -96,6 +98,8 @@ export function useIssueRowActions({
   linkFor?: (issue: IssueResponse) => string;
   /** 종료 이슈를 숨기는 화면 — 종료로 바꾼 이슈가 숨겨지면 토스트로 알린다(WP-606). */
   closedHiding?: ClosedHidingNotice;
+  /** 행·카드를 담은 목록 영역(결과가 비면 빈 상태 칸) — 삭제 뒤 초점을 이웃 행으로 옮길 때 찾는 범위(WP-3378). */
+  listRoot?: HTMLElement | null;
 }): {
   /** 모바일 길게 누르기 — 모바일에서만 값이 있다(데스크톱 행은 길게 누르기 대신 우클릭·⋯). */
   open: ((issue: IssueResponse) => void) | undefined;
@@ -112,6 +116,8 @@ export function useIssueRowActions({
   // 메뉴 항목은 확인 창이 열리며 사라져 대화상자의 기본 복원이 초점을 body 로 떨어뜨린다. 모바일 시트에서 연 창은 비워 기본 복원을 쓴다.
   const [deleteOrigin, setDeleteOrigin] = useState<HTMLElement | null>(null);
   const deleteFocusReturn = useMenuFocusReturn(pendingDelete != null, deleteOrigin);
+  // 창이 닫힌 뒤 행이 빠지며 초점이 다시 사라지는 것은 따로 이어 준다(WP-3378).
+  const watchDeletedRow = useDeletedRowFocus(listRoot);
   const isMobile = useIsMobile();
   const { user } = useAuth();
   const members = useProjectMembers(projectKey).data ?? [];
@@ -235,8 +241,13 @@ export function useIssueRowActions({
   const copyLink = () => issue && void copy(linkOf(issue), '링크');
   const copyKey = () => issue && void copy(`${projectKey}-${issue.number}`, '키');
   // 채팅·이슈로 보내기(WP-1236) — 상세 ⋯ 와 같은 대화상자. 메뉴·시트가 닫힌 다음 틱에 열린다(openSendToChat 이 미룬다).
+  // 데스크톱 메뉴에서 연 때만 메뉴를 연 행을 함께 넘겨, 창을 닫으면 그리로 초점을 돌린다(WP-3378). 모바일 시트는 기본 복원을 쓴다.
   const sendToChat = () =>
-    issue && openSendToChat({ kind: 'issue', url: linkOf(issue), title: issue.title, key: `${projectKey}-${issue.number}` });
+    issue &&
+    openSendToChat(
+      { kind: 'issue', url: linkOf(issue), title: issue.title, key: `${projectKey}-${issue.number}` },
+      state?.kind === 'menu' ? state.target.origin : undefined,
+    );
   const openTab = () => issue && window.open(linkOf(issue), '_blank', 'noopener');
   const askDelete = () => {
     if (!issue) return;
@@ -245,8 +256,11 @@ export function useIssueRowActions({
   };
   const confirmDelete = () => {
     if (!pendingDelete) return;
-    if (pendingDelete.numbers.length > 1) bulkDelete.mutate(pendingDelete.numbers, afterBulk(pendingDelete.numbers));
-    else removeIssue.mutate(pendingDelete.numbers[0]);
+    const { numbers: targets, issue: opened } = pendingDelete;
+    // 데스크톱 메뉴에서 연 삭제만 — 행이 빠지면 이웃 행으로 초점을 옮긴다(WP-3378). 지우기 전의 행 순서를 적어야 해서 요청보다 먼저다.
+    if (deleteOrigin) watchDeletedRow(deleteOrigin, targets.map((n) => formatIssueKey(opened.projectKey ?? projectKey, n)));
+    if (targets.length > 1) bulkDelete.mutate(targets, afterBulk(targets));
+    else removeIssue.mutate(targets[0]);
     setPendingDelete(null);
   };
 

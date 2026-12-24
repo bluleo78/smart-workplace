@@ -158,6 +158,23 @@ describe('열림 스토어', () => {
     }
   })
 
+  it('origin 을 세션에 싣고, 주지 않으면 null 이다(WP-3378)', () => {
+    vi.useFakeTimers()
+    try {
+      // node 환경이라 DOM 이 없다 — 같은 객체가 그대로 실리는지만 본다.
+      const origin = {} as HTMLElement
+      openSendToChat(target, origin)
+      vi.runAllTimers()
+      expect(sendToChatSession()?.origin).toBe(origin)
+      openSendToChat(target)
+      vi.runAllTimers()
+      expect(sendToChatSession()?.origin).toBeNull()
+      closeSendToChat()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('세션 id 로 닫으면 그 세션이 열려 있을 때만 닫는다 — 그 사이 새로 연 창은 그대로', () => {
     vi.useFakeTimers()
     try {

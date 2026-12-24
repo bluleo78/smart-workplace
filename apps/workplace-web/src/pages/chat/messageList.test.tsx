@@ -10,12 +10,15 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
+import { SendToChatHost } from '@/components/share/SendToChatHost'
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
+import { closeSendToChat } from '@/lib/sendToChat'
 import { API, chatEvents, ME_ID, renderChat } from '@/test/kits/chat/testkit-b5'
 import { setRichText } from '@/test/kits/projects/issueDetailRef'
 import { editorOf } from '@/test/kits/richEditor'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { renderWithProviders } from '@/test/renderWithProviders'
 import type { DriveLink, LinkAvailability } from '@/types/drive'
 import type { ChannelResponse, MessageAttachment, MessageResponse } from '@/types/messaging'
 
@@ -936,6 +939,21 @@ describe('메시지 링크 메뉴 (WP-1236)', () => {
     await screen.findByTestId('message-link-menu-61')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('message-link-menu-61')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('message-more-61')).toHaveFocus())
+  })
+
+  test('메시지 줄 메뉴로 연 보내기 창을 닫으면 그 메시지로 초점이 돌아온다(WP-3378)', async () => {
+    const { user } = openChannel(channel, [msg])
+    onTestFinished(() => act(() => closeSendToChat()))
+    const more = await screen.findByTestId('message-more-61')
+    // 앱 셸(AppLayout)이 까는 대화상자 호스트 — 화면 테스트에는 셸이 없어 옆에 띄운다.
+    renderWithProviders(<SendToChatHost />)
+    more.focus()
+    await user.keyboard('{Enter}')
+    await user.click(within(await screen.findByTestId('message-link-menu-61')).getByTestId('menu-send-to-chat'))
+    await screen.findByTestId('send-to-chat-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('send-to-chat-dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId('message-more-61')).toHaveFocus())
   })
 

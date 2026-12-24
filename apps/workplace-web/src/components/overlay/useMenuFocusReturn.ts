@@ -90,7 +90,7 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
  * origin 이 없으면 기억한 요소만. 있으면: 기억한 요소(origin 안일 때) → origin 의 ⋯ 단추 → origin → origin 안 첫 초점 가능 요소
  * → origin 밖의 기억한 요소(예전 동작 — origin 에 초점 받을 곳이 전혀 없을 때만).
  */
-function* focusCandidates(remembered: HTMLElement | null, origin: HTMLElement | null): Generator<HTMLElement> {
+export function* focusCandidates(remembered: HTMLElement | null, origin: HTMLElement | null): Generator<HTMLElement> {
   if (!origin) {
     if (remembered) yield remembered
     return

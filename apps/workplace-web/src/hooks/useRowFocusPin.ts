@@ -1,10 +1,9 @@
 // useRowFocusPin — 창 렌더링 목록에서 초점이 있는 항목을 기억하는 훅(WP-2881 프로젝트 목록에서 꺼냄, WP-3278 드라이브와 함께 쓴다).
 // 초점이 있는 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로, 호출 측이 그 키의 항목을 늘 그린다.
 // 항목에서 연 메뉴·대화상자에 초점이 가 있는 동안에도 고정을 지킨다 — 닫힐 때 초점이 돌아올 항목이 DOM 에 있어야 한다.
-import { type FocusEvent, useCallback, useEffect, useLayoutEffect } from 'react'
+import { type FocusEvent, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 
-import { useResetOnChange } from '@/hooks/useResetOnChange'
-import { OPEN_OVERLAY_SELECTOR } from '@/lib/escapeOverlay'
+import { inOverlayFromList } from '@/lib/escapeOverlay'
 
 /** 요소가 속한 항목(data-index)의 키. 항목 밖이면 null. */
 function keyAt(el: EventTarget | null, keys: readonly string[]): string | null {
@@ -15,17 +14,27 @@ function keyAt(el: EventTarget | null, keys: readonly string[]): string | null {
 /**
  * @param keys 평탄 인덱스 순서의 항목 키 — 항목 요소(또는 감싸개)는 data-index 에 그 인덱스를 단다.
  * @param enabled 창 렌더링이 켜졌는지. 켜지거나 꺼지면 초점 키를 비운다 — 꺼진 동안은 초점 핸들러가 떨어져(작은 목록) 뒤이은 blur 를
- *   못 보므로, 다시 켜졌을 때 옛 초점 항목이 창 밖에 고정돼 그려지지 않게 한다.
+ *   못 보므로, 다시 켜졌을 때 옛 초점 항목이 창 밖에 고정돼 그려지지 않게 한다. 예외: 켜지는 순간 초점이 항목에서 연 메뉴·대화상자에
+ *   있으면 고정을 지킨다 — 작은 목록에서 연 사이 창이 켜져도 닫을 때 초점이 돌아올 항목이 남아야 한다(WP-3378).
+ *   꺼진 동안의 초점은 모르므로, 메뉴를 열 때 pinKey 로 적어 둔 목록(이슈)만 지켜진다.
  * @param listEl 목록 요소 — 켜질 때 이 안의 항목에 이미 초점이 있으면 그 키로 채운다.
  */
 export function useRowFocusPin(keys: readonly string[], enabled: boolean, listEl: HTMLElement | null) {
-  const [focusedKey, setFocusedKey] = useResetOnChange<string | null>(enabled, null)
+  const [focusedKey, setFocusedKey] = useState<string | null>(null)
+  // 창이 켜지거나 꺼진 렌더에서 곧바로 비운다(위 예외 빼고) — 이펙트로 미루면 지켜야 할 항목이 그 전에 창 밖으로 빠진다(WP-3378).
+  const [prevEnabled, setPrevEnabled] = useState(enabled)
+  if (prevEnabled !== enabled) {
+    setPrevEnabled(enabled)
+    const active = document.activeElement
+    if (!enabled || !listEl || !active || !inOverlayFromList(active, listEl)) setFocusedKey(null)
+  }
   // 창이 켜지기 전에 들어온 초점은 핸들러가 없어 모른다 — 켜진 커밋(항목에 data-index 가 붙은 뒤)에 지금 초점 항목을 채운다(WP-3278).
   // 목록 안 항목에서 찾지 못하면 건드리지 않는다.
   useLayoutEffect(() => {
     if (!enabled || !listEl) return
     const active = document.activeElement
     const key = listEl.contains(active) ? keyAt(active, keys) : null
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 초점 행은 커밋된 DOM(data-index)에서만 알 수 있다.
     if (key != null) setFocusedKey(key)
   }, [enabled, listEl, keys, setFocusedKey])
   // 초점이 목록 밖 요소로 가면 고정을 푼다. 메뉴·대화상자는 예외 — 그 사이 항목이 창 밖으로 옮겨 가도(이름 변경) 닫힐 때 초점이 돌아온다(WP-3278 리뷰 후속).
@@ -35,8 +44,7 @@ export function useRowFocusPin(keys: readonly string[], enabled: boolean, listEl
     if (!pinned || !listEl) return
     const onFocusIn = (e: globalThis.FocusEvent) => {
       if (!(e.target instanceof Element) || listEl.contains(e.target)) return
-      const overlay = e.target.closest(OPEN_OVERLAY_SELECTOR)
-      if (!overlay || overlay.contains(listEl)) setFocusedKey(null)
+      if (!inOverlayFromList(e.target, listEl)) setFocusedKey(null)
     }
     document.addEventListener('focusin', onFocusIn)
     return () => document.removeEventListener('focusin', onFocusIn)

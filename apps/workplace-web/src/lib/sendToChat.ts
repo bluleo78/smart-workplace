@@ -116,10 +116,12 @@ export function validRecentDestinations(
 // ── 열림 상태 스토어 ─────────────────────────────────────────
 // 열 때마다 새 세션 id 를 준다 — 보내기가 끝나 닫을 때, 그 사이 다른 대상으로 다시 연 대화상자(새 세션)를 닫지 않게 한다.
 
-/** 열린 대화상자 하나 — 대상과 세션 id. 열 때마다 새 객체라 useSyncExternalStore 스냅샷이 안정적이다. */
+/** 열린 대화상자 하나 — 대상·세션 id·메뉴를 연 요소. 열 때마다 새 객체라 useSyncExternalStore 스냅샷이 안정적이다. */
 export interface SendToChatSession {
   target: ShareTarget
   id: number
+  /** 메뉴에서 열었을 때 그 메뉴를 연 행·줄·단추 — 창을 닫을 때 초점을 돌려줄 곳(WP-3378). 실제 단추·토스트로 열었으면 null. */
+  origin: HTMLElement | null
 }
 
 let current: SendToChatSession | null = null
@@ -131,12 +133,13 @@ const listeners = new Set<() => void>()
  * 대화상자를 연다 — 이 대상의 링크를 보낸다. 🔗 토스트 단추·⋯·⬆︎ 시트가 부른다.
  * 다음 틱에 연다 — 메뉴·시트에서 부르면 같은 틱에 닫히는 메뉴가 트리거로 돌려주는 초점·오버레이 정리와 대화상자 초점이 부딪친다.
  * 호출부마다 미루지 않게 여기 한 곳에서 한다. 미룬 사이 다시 부르면 마지막 것만 연다.
+ * 메뉴에서 열면 닫은 뒤 돌아갈 트리거가 남지 않으므로 origin(메뉴를 연 요소)을 함께 준다(WP-3378).
  */
-export function openSendToChat(target: ShareTarget): void {
+export function openSendToChat(target: ShareTarget, origin: HTMLElement | null = null): void {
   if (pendingOpen !== null) clearTimeout(pendingOpen)
   pendingOpen = setTimeout(() => {
     pendingOpen = null
-    current = { target, id: nextSessionId++ }
+    current = { target, id: nextSessionId++, origin }
     listeners.forEach((l) => l())
   }, 0)
 }
