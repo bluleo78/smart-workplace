@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCreateTagFeed, useDeleteTagFeed, useTagFeed } from '@/hooks/queries/useCalendarTags'
+import { useLastPresent } from '@/hooks/useLastPresent'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { formatDateMonthDay } from '@/lib/formatters'
 import type { CalendarTag } from '@/types/calendar'
@@ -35,8 +36,11 @@ type FeedConfirm = 'regenerate' | 'remove' | null
 
 /** 태그 구독 주소 다이얼로그 — 주소가 있으면 주소·복사·재발급·폐기, 없으면 「구독 주소 만들기」. */
 export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
-  const hasFeed = tag?.hasFeed ?? false
-  const feed = useTagFeed(tag?.id, hasFeed)
+  // 창이 닫히는 동안에도 태그 이름·주소 내용이 남게 마지막 대상을 그린다(WP-3493). 열림·만들기·없애기는 살아 있는 tag 를 본다.
+  const shown = useLastPresent(tag)
+  const hasFeed = shown?.hasFeed ?? false
+  // 닫힌 동안은 조회를 끄고 캐시된 내용만 그린다.
+  const feed = useTagFeed(shown?.id, tag?.hasFeed ?? false)
   const createFeed = useCreateTagFeed()
   const deleteFeed = useDeleteTagFeed()
   const [confirm, setConfirm] = useState<FeedConfirm>(null)
@@ -57,7 +61,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
           ref={contentRef}
         >
           <DialogHeader>
-            <DialogTitle>「{tag?.name}」 구독 주소</DialogTitle>
+            <DialogTitle>「{shown?.name}」 구독 주소</DialogTitle>
             <DialogDescription>
               {hasFeed
                 ? '이 태그를 붙인 일정이 iCal(.ics) 형식으로 나갑니다. 주소를 아는 사람은 누구나 볼 수 있으니 필요한 곳에만 알려 주세요.'
@@ -189,7 +193,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
         open={confirm === 'remove'}
         onOpenChange={(o) => !o && setConfirm(null)}
         entityName="구독 주소"
-        itemName={tag?.name ?? ''}
+        itemName={shown?.name ?? ''}
         description="지금 주소는 바로 막히고, 이 주소로 가져가던 곳은 더 받지 못합니다. 나중에 다시 만들 수 있지만 주소는 새로 달라집니다."
         onConfirm={() => confirm === 'remove' && tag && deleteFeed.mutate(tag.id)}
         contentTestId="calendar-tag-feed-confirm"
