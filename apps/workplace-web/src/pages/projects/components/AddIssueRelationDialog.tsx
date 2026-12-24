@@ -3,6 +3,7 @@
 // 저장 경로: 이슈 탭 + 차단 → 기존 의존성 API(블로커 계산이 그대로라서), 그 밖의 이슈 탭 → 관계 API, 외부 링크 탭 → 외부 링크 API.
 // 실패하면 토스트(훅)만 띄우고 창과 입력은 그대로 둔다 — 고쳐서 다시 누를 수 있게.
 
+import type { KeyboardEvent } from 'react';
 import { useState } from 'react';
 
 import {
@@ -26,6 +27,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import {
   BLOCKS_CODE,
   extractKeyFromUrl,
@@ -156,6 +158,8 @@ function RelationDialogBody({
   const updateExternal = useUpdateIssueExternalLink(projectKey, issueNumber);
   const pending = addDependency.isPending || addRelation.isPending || addExternal.isPending || updateExternal.isPending;
 
+  const enterKey = useSingleLineEnter();
+
   // 탭을 바꿀 때 — 이슈 탭에 없는 선택지(외부 전용)였으면 기본 선택지로 되돌린다.
   const changeTab = (next: RelationTab) => {
     setTab(next);
@@ -231,13 +235,28 @@ function RelationDialogBody({
     }
   }
 
+  // form 제출과 입력 칸 Enter 가 같이 부른다 — 저장 중에는 다시 보내지 않는다.
+  function submitIfReady(): void {
+    if (canSubmit) void submit();
+  }
+
+  // 외부 링크 칸(주소·키·제목)이 나눠 쓰는 Enter 처리 — 한글을 확정하는 Enter 가 암묵 제출로 쓰다 만 값을 저장하지 않게(WP-3367).
+  // 확정 Enter 를 길게 누르면 뒤따르는 자동 반복 Enter 는 조합과 구분되지 않으므로, 반복 Enter 도 저장으로 보지 않는다.
+  const fieldEnterProps = {
+    onCompositionEnd: enterKey.onCompositionEnd,
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) =>
+      enterKey.handleEnter(e, () => {
+        if (!e.repeat) submitIfReady();
+      }),
+  };
+
   return (
     <form
       noValidate
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSubmit) void submit();
+        submitIfReady();
       }}
     >
       <div className="space-y-2">
@@ -296,6 +315,7 @@ function RelationDialogBody({
                 setUrl(e.target.value);
                 if (!keyTouched) setExtKey(extractKeyFromUrl(e.target.value) ?? '');
               }}
+              {...fieldEnterProps}
               data-testid="issue-relation-url"
             />
           </FormField>
@@ -308,6 +328,7 @@ function RelationDialogBody({
                 setExtKey(e.target.value);
                 setKeyTouched(true);
               }}
+              {...fieldEnterProps}
               data-testid="issue-relation-key"
             />
           </FormField>
@@ -316,6 +337,7 @@ function RelationDialogBody({
               id="issue-relation-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              {...fieldEnterProps}
               data-testid="issue-relation-title"
             />
           </FormField>

@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
+import { fireAtTimeStamp, fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { IssueRelationServer, relationHandlers } from '@/test/kits/projects/relations'
@@ -190,6 +191,28 @@ describe('이슈 관계', () => {
   })
 })
 
+/** 관계 추가 창의 「외부 링크」 탭을 열고 주소·제목을 채운다. */
+async function openExternalTab(user: User, url: string, title: string) {
+  await user.click(screen.getByTestId('issue-relation-add'))
+  await user.click(await screen.findByTestId('issue-relation-tab-external'))
+  fireEvent.change(screen.getByTestId('issue-relation-url'), { target: { value: url } })
+  fireEvent.change(screen.getByTestId('issue-relation-title'), { target: { value: title } })
+}
+
+/**
+ * 앞서 넣은 Enter 로는 저장되지 않아 창과 제목이 남고, 무시 창을 지난 다음 Enter 로 한 번만 저장되는지 본다(WP-3367).
+ * jsdom 은 직접 보낸 keydown 으로 암묵 제출을 하지 않아 「요청 0」만으로는 헛통과한다 — 요청 1 까지 봐 이벤트가 실제로 닿았음을 가린다.
+ */
+async function expectSavedOnlyByNextEnter(requests: ReturnType<typeof recordRequests>, field: Element) {
+  await settleAbsence()
+  expect(requests.count('POST', EXT)).toBe(0)
+  expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
+  expect(screen.getByTestId('issue-relation-title')).toHaveValue('에픽')
+  fireEnterAfterImeWindow(field)
+  await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+  expect(requests.count('POST', EXT)).toBe(1)
+}
+
 describe('외부 링크', () => {
   test('Jira 주소를 붙이면 키가 채워지고 「에픽에 속함」으로 추가 → 새 탭 링크, 수정(주소 잠김) PUT, 제거 DELETE', async () => {
     const { server, requests } = setup()
@@ -234,9 +257,76 @@ describe('외부 링크', () => {
     await user.click(screen.getByTestId('issue-relation-add'))
     await user.click(await screen.findByTestId('issue-relation-tab-external'))
     fireEvent.change(screen.getByTestId('issue-relation-url'), { target: { value: JIRA } })
-    await user.type(screen.getByTestId('issue-relation-title'), '에픽{Enter}')
+    // 두 번 눌러도(저장 중의 두 번째 Enter) 요청은 한 번이다.
+    await user.type(screen.getByTestId('issue-relation-title'), '에픽{Enter}{Enter}')
     await waitFor(() => expect(requests.count('POST', EXT)).toBe(1))
     await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+    expect(requests.count('POST', EXT)).toBe(1)
+  })
+
+  test.each(['issue-relation-url', 'issue-relation-key', 'issue-relation-title'])(
+    '추가: %s 칸에서 한글을 확정하는 Enter·꼬리 Enter 는 저장하지 않고, 그 뒤 Enter 는 한 번 저장한다 (WP-3367)',
+    async (testId) => {
+      const { server, requests } = setup()
+      const { user } = await openIssue(server)
+      await openExternalTab(user, JIRA, '에픽')
+      const field = screen.getByTestId(testId)
+      fireImeTrailingEnter(field, '픽')
+      await expectSavedOnlyByNextEnter(requests, field)
+    },
+  )
+
+  test('수정: 제목·키 칸도 같다 (WP-3367)', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    await user.click(screen.getByTestId('issue-relation-submit'))
+    await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+    const id = server.externals[0].id
+    await user.click(await screen.findByTestId(`issue-external-link-edit-${id}`))
+    const title = await screen.findByTestId('issue-relation-title')
+    for (const field of [screen.getByTestId('issue-relation-key'), title]) {
+      fireImeTrailingEnter(field, '픽')
+      await settleAbsence()
+      expect(requests.count('PUT', `${EXT}/${id}`)).toBe(0)
+      expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
+    }
+    fireEnterAfterImeWindow(title)
+    await waitFor(() => expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument())
+    expect(requests.count('PUT', `${EXT}/${id}`)).toBe(1)
+  })
+
+  test('Safari 순서의 확정 Enter 는 저장하지 않는다 (WP-3367)', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    const field = screen.getByTestId('issue-relation-title')
+    // Safari 는 compositionend 가 먼저 오고, 뒤따르는 Enter 의 keyCode 가 229 다.
+    fireAtTimeStamp(field, new CompositionEvent('compositionend', { data: '픽', bubbles: true }), 1000)
+    fireAtTimeStamp(field, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }), 1010)
+    await expectSavedOnlyByNextEnter(requests, field)
+  })
+
+  test('확정 Enter 를 길게 눌러 이어지는 자동 반복 Enter 는 저장하지 않는다 (WP-3367)', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '에픽')
+    const field = screen.getByTestId('issue-relation-title')
+    fireImeTrailingEnter(field, '픽')
+    // 자동 반복은 꼬리 Enter 무시 창(100ms)을 한참 지나 온다.
+    fireAtTimeStamp(field, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, repeat: true, bubbles: true, cancelable: true }), 1500)
+    await expectSavedOnlyByNextEnter(requests, field)
+  })
+
+  test('제목이 빈 채 Enter 를 누르면 오류를 보이고 보내지 않는다 (WP-3367)', async () => {
+    const { server, requests } = setup()
+    const { user } = await openIssue(server)
+    await openExternalTab(user, JIRA, '')
+    await user.type(screen.getByTestId('issue-relation-url'), '{Enter}')
+    expect(await screen.findByText('제목을 입력해 주세요')).toBeInTheDocument()
+    await settleAbsence()
+    expect(requests.count('POST', EXT)).toBe(0)
+    expect(screen.getByTestId('issue-relation-dialog')).toBeInTheDocument()
   })
 
   test('주소·제목이 비거나 주소가 http(s) 가 아니면 보내지 않고 오류 문구를 보인다', async () => {
