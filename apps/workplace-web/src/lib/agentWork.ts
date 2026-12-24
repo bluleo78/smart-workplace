@@ -144,6 +144,19 @@ export function nextRunLabel(nextRunAt: string | null | undefined, now: Date = n
   return { kind: 'at', text: `${year}${t.m}/${t.d}(${WEEKDAY_KO[at.getDay()]}) ${clock} 이후`, absolute }
 }
 
+/** 다음 회차 대기인데 예정 시각이 2시간 넘게 지났는가(WP-3422) — 서버의 overdue 는 이 상태에서만 뜻이 있다. */
+export function isNextRunOverdue(w: Pick<AgentWorkView, 'state' | 'overdue'>): boolean {
+  return w.state === 'SCHEDULED' && !!w.overdue
+}
+
+/** 「다음 회차 대기」 배지 툴팁(WP-3422) — 예정 라벨 뒤에 정확한 시각을 괄호로. 시각이 없으면 라벨(「다른 작업 뒤 이어서」)만.
+ *  예정이 2시간 넘게 지난 행은 경고 아이콘과 어긋나지 않게 「곧 시작」 없이 시각만 보인다. */
+export function nextRunTooltip(w: Pick<AgentWorkView, 'state' | 'nextRunAt' | 'overdue'>, now: Date = new Date()): string {
+  const { text, absolute } = nextRunLabel(w.nextRunAt, now)
+  if (!absolute) return text
+  return isNextRunOverdue(w) ? `예정 ${absolute}` : `${text} (예정 ${absolute})`
+}
+
 const TOOL_LABEL: Record<string, string> = { 'claude-code': 'Claude Code', cursor: 'Cursor' }
 
 /** 도구 식별자의 표시 이름 — 모르는 도구(프로토타입 키 포함, WP-416)는 원문 그대로. */

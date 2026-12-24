@@ -10,13 +10,18 @@ import { cn } from '@/lib/utils'
 import { RUN_STATUS_TONE } from '@/lib/workflow'
 import type { AgentWorkView } from '@/types/issue'
 
-/** 무소식 표시(WP-2689) — 대표 작업이 2시간 넘게 보고가 없을 때 배지 옆에 붙는 경고 아이콘. 상태 글자는 그대로 두고 아이콘에 접근 가능한 이름·툴팁을 단다. */
-function StaleMark({ 'data-testid': testId }: { 'data-testid'?: string }) {
+/** 경고 아이콘 하나짜리 표시 — label 이 접근 가능한 이름이자 툴팁이다(무소식·예정 지남 공용). */
+function WarningMark({ label, 'data-testid': testId }: { label: string; 'data-testid'?: string }) {
   return (
-    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-text" role="img" aria-label={STALE_TOOLTIP} data-testid={testId}>
-      <title>{STALE_TOOLTIP}</title>
+    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-text" role="img" aria-label={label} data-testid={testId}>
+      <title>{label}</title>
     </AlertTriangle>
   )
+}
+
+/** 예정 지남 표시(WP-3422) — 데스크톱 표의 최근 보고 앞에 아이콘만 둔다. 보일지는 호출부가 isNextRunOverdue 로 정한다. */
+export function AgentOverdueMark({ 'data-testid': testId }: { 'data-testid'?: string }) {
+  return <WarningMark label={OVERDUE_TOOLTIP} data-testid={testId} />
 }
 
 /** AI 진행 배지 — 톤은 agentStateTone: 사람이 할 일은 AI 판단신호 action(채움), 작업 중 info, 차단됨 경고, 완료 성공·실패 위험(WP-396), 그 외(일시 중지·작업 예정·시작 전·취소·반려)는 흐린 윤곽. */
@@ -37,7 +42,7 @@ export function AgentStateBadge({
   to?: string
   /** 주면 칩이 버튼이 된다 — 같은 화면 안에서 여는 동작(이슈 상세 AI 진행 칸의 「답변 필요」 → 채팅 드로워, WP-1079). AI 신호 톤(action·info)만. */
   onClick?: () => void
-  /** 누르면 무엇을 하는지 — 마우스 올리면 보이는 안내(title). to·onClick 과 함께 준다. */
+  /** 마우스 올리면 보이는 설명(title) — 누르는 배지는 누르면 하는 일, 그 밖은 상태 설명(WP-3422). */
   hint?: string
   /** 상태 라벨 뒤에 붙일 짧은 글자 — 좁은 표에서 진행률 칸을 숨길 때 「작업 중 64%」처럼 진행률을 배지에 합친다(WP-917). */
   suffix?: string
@@ -50,7 +55,8 @@ export function AgentStateBadge({
   return (
     <span className="inline-flex items-center gap-1">
       {badge}
-      <StaleMark data-testid={testId ? `${testId}-stale` : 'agent-stale-mark'} />
+      {/* 무소식 표시(WP-2689) — 대표 작업이 2시간 넘게 보고가 없을 때. 상태 글자는 그대로 둔다. */}
+      <WarningMark label={STALE_TOOLTIP} data-testid={testId ? `${testId}-stale` : 'agent-stale-mark'} />
     </span>
   )
 
@@ -70,15 +76,15 @@ export function AgentStateBadge({
     const label = suffix ? `${AGENT_STATE_LABEL[state]} ${suffix}` : AGENT_STATE_LABEL[state]
     const tone = agentStateTone(state)
     if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} hideIcon={hideIcon} data-testid={testId}>{label}</AiSignalBadge>
-    if (tone === 'muted') return <Badge variant="outline" className="text-muted-foreground" data-testid={testId}>{label}</Badge>
+    if (tone === 'muted') return <Badge variant="outline" className="text-muted-foreground" title={hint} data-testid={testId}>{label}</Badge>
     // 실패 — Badge 에 옅은 위험 variant 가 없어 success·warning 과 같은 결(/10 바탕·/20 테두리)의 tint 를 디자인 토큰으로 입힌다(진한 destructive 채움은 과하다).
     if (tone === 'destructive')
       return (
-        <Badge variant="outline" className="border-destructive/20 bg-destructive/10 text-destructive" data-testid={testId}>
+        <Badge variant="outline" className="border-destructive/20 bg-destructive/10 text-destructive" title={hint} data-testid={testId}>
           {label}
         </Badge>
       )
-    return <Badge variant={tone} data-testid={testId}>{label}</Badge>
+    return <Badge variant={tone} title={hint} data-testid={testId}>{label}</Badge>
   }
 }
 

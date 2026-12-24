@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { nextRunLabel } from './agentWork'
+import { nextRunLabel, nextRunTooltip } from './agentWork'
 
 // 기준 시각 — 2026-10-18(일) 14:30 KST(= 05:30Z).
 describe('nextRunLabel', () => {
@@ -48,6 +48,21 @@ describe('nextRunLabel', () => {
     expect(nextRunLabel('2026-12-31T15:05:00Z', now).absolute).toBe('2027-01-01 00:05')
     expect(nextRunLabel('2026-10-18T04:00:00Z', now).absolute).toBe('2026-10-18 13:00')
     expect(nextRunLabel('x', now).absolute).toBeNull()
+  })
+})
+
+// WP-3422 — 「다음 회차 대기」 배지 툴팁 문구. 라벨 뒤에 정확한 시각을 괄호로 붙인다.
+describe('nextRunTooltip', () => {
+  const now = new Date('2026-10-18T05:30:00Z')
+  it('시각이 있으면 라벨 (예정 절대시각)', () => {
+    expect(nextRunTooltip({ state: 'SCHEDULED', nextRunAt: '2026-10-19T00:00:00Z', overdue: false }, now)).toBe('내일 09:00 이후 (예정 2026-10-19 09:00)')
+    expect(nextRunTooltip({ state: 'SCHEDULED', nextRunAt: '2026-10-18T04:00:00Z', overdue: false }, now)).toBe('곧 시작 (예정 2026-10-18 13:00)')
+  })
+  it('예정이 2시간 넘게 지났으면 「곧 시작」 없이 시각만', () => {
+    expect(nextRunTooltip({ state: 'SCHEDULED', nextRunAt: '2026-10-18T01:00:00Z', overdue: true }, now)).toBe('예정 2026-10-18 10:00')
+  })
+  it('시각이 없으면 라벨만', () => {
+    expect(nextRunTooltip({ state: 'SCHEDULED', nextRunAt: null, overdue: false }, now)).toBe('다른 작업 뒤 이어서')
   })
 })
 
