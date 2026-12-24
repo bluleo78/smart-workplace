@@ -235,6 +235,21 @@ public class DriveSpaceRepository {
         .isPresent();
   }
 
+  /**
+   * 이름 변경용 공간 행 잠금(FOR NO KEY UPDATE, 트랜잭션 끝까지, WP-3403) — 소유자 행보다 먼저 쥔다. 공간이 있으면 true.
+   *
+   * <p>FOR UPDATE 는 진행 중인 업로드의 참조 잠금까지 기다리게 해 쓰지 않는다. 참조 잠금({@link #lockForReference})을 쥐고 갱신 때 올리는
+   * 방식도 쓰지 않는다 — 그 사이에 영구 삭제가 줄을 서면 교착한다.
+   */
+  public boolean lockForRename(long spaceId) {
+    return dsl.select(DRIVE_SPACE.ID)
+        .from(DRIVE_SPACE)
+        .where(DRIVE_SPACE.ID.eq(spaceId))
+        .forNoKeyUpdate()
+        .fetchOptional()
+        .isPresent();
+  }
+
   /** 공간 행 배타 잠금(WP-3316) — 영구 삭제가 구조 잠금 뒤에 불러, 진행 중인 이동을 기다린 뒤 파일을 모은다. 공간이 있으면 true. */
   public boolean lockForUpdate(long spaceId) {
     return dsl.select(DRIVE_SPACE.ID)

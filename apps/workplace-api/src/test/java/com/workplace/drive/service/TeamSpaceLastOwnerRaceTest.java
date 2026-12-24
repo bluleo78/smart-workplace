@@ -10,7 +10,9 @@ import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.drive.exception.DriveLastOwnerException;
+import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
@@ -36,8 +38,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 팀 드라이브·노트 공간의 두 소유자가 서로를 동시에 강등·제거해도 소유자가 0명이 되지 않는다(WP-788).
  *
  * <p>「마지막 소유자인가」 확인과 강등·제거 사이가 비어 있어, 두 요청이 서로 커밋 전의 소유자 2명을 보고 둘 다 성공해 소유자 0명이 됐다 — 그러면 아무도
- * 멤버·이름·삭제를 관리할 수 없고 관리자도 복구할 수 없다. 이제 확인 전에 그 공간의 소유자 행들을 잠가, 나중 요청은 앞 요청이 커밋한 뒤의 소유자로 판정한다. 먼저
- * 요청을 트랜잭션을 연 채(커밋 전) 멈춰 두고 나중 요청을 보내 결정적으로 만든다.
+ * 멤버·이름·삭제를 관리할 수 없고 관리자도 복구할 수 없다. 이제 확인 전에 그 공간의 소유자 행들을 잠가, 나중 요청은 앞 요청이 커밋한 뒤의 소유자로 판정한다. 드라이브는
+ * 그 뒤 권한도 다시 확인해, 상대에게 강등·제거된 나중 요청은 403·404 이고 409(마지막 소유자)는 각자 스스로 빠질 때다(WP-3403). 먼저 요청을 트랜잭션을 연
+ * 채(커밋 전) 멈춰 두고 나중 요청을 보내 결정적으로 만든다.
  */
 class TeamSpaceLastOwnerRaceTest extends IntegrationTestBase {
 
@@ -76,7 +79,7 @@ class TeamSpaceLastOwnerRaceTest extends IntegrationTestBase {
   }
 
   @Test
-  void 드라이브_두_소유자가_서로를_동시에_강등하면_나중_요청은_409() throws Exception {
+  void 드라이브_두_소유자가_서로를_동시에_강등하면_나중_요청은_403() throws Exception {
     driveSpaceWithTwoOwners();
     Object r =
         race(
@@ -85,12 +88,12 @@ class TeamSpaceLastOwnerRaceTest extends IntegrationTestBase {
               driveSpaces.changeRole(bob, driveSpaceId, alice, "EDITOR");
               return "demoted";
             });
-    assertThat(r).isInstanceOf(DriveLastOwnerException.class);
+    assertThat(r).isInstanceOf(DriveForbiddenException.class);
     assertThat(driveOwners()).containsExactly(alice);
   }
 
   @Test
-  void 드라이브_두_소유자가_서로를_동시에_제거하면_나중_요청은_409() throws Exception {
+  void 드라이브_두_소유자가_서로를_동시에_제거하면_나중_요청은_404() throws Exception {
     driveSpaceWithTwoOwners();
     Object r =
         race(
@@ -99,8 +102,22 @@ class TeamSpaceLastOwnerRaceTest extends IntegrationTestBase {
               driveSpaces.removeMember(bob, driveSpaceId, alice);
               return "removed";
             });
-    assertThat(r).isInstanceOf(DriveLastOwnerException.class);
+    assertThat(r).isInstanceOf(DriveSpaceNotFoundException.class);
     assertThat(driveOwners()).containsExactly(alice);
+  }
+
+  @Test
+  void 드라이브_두_소유자가_동시에_스스로_빠지면_나중_요청은_409() throws Exception {
+    driveSpaceWithTwoOwners();
+    Object r =
+        race(
+            () -> driveSpaces.removeMember(alice, driveSpaceId, alice),
+            () -> {
+              driveSpaces.removeMember(bob, driveSpaceId, bob);
+              return "left";
+            });
+    assertThat(r).isInstanceOf(DriveLastOwnerException.class);
+    assertThat(driveOwners()).containsExactly(bob);
   }
 
   @Test

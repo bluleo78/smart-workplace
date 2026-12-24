@@ -1,6 +1,7 @@
 package com.workplace.messaging.outbound;
 
 import static com.workplace.jooq.Tables.CHANNEL;
+import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
@@ -12,6 +13,8 @@ import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 
+import com.workplace.drive.api.DriveChannelSpacePort;
+import com.workplace.drive.api.DriveChannelSpacePort.ChannelMemberSnapshot;
 import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.messaging.dto.ChannelResponse;
@@ -21,6 +24,8 @@ import com.workplace.messaging.service.DmService;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.ResourceChangedCapture;
 import com.workplace.support.ResourceChangedCapture.Captured;
+import com.workplace.support.RowLockWaits;
+import com.workplace.support.TestFixtures;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +50,7 @@ class ChannelResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   @Autowired ChannelService channelService;
   @Autowired ChannelMemberService channelMemberService;
   @Autowired DmService dmService;
+  @Autowired DriveChannelSpacePort channelSpaces;
 
   private final List<Long> createdUserIds = new ArrayList<>();
   private Long owner;
@@ -130,16 +136,42 @@ class ChannelResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   void privateHardDelete_reachesMembersCollectedBefore() {
     var ch = newChannel("PRIVATE");
     channelMemberService.add(owner, ch.id(), member);
-    Long admin = createHuman("admin");
-    Long adminRole = dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("ADMIN")).fetchOne(ROLE.ID);
-    dsl.insertInto(USER_ROLE)
-        .set(USER_ROLE.USER_ID, admin)
-        .set(USER_ROLE.ROLE_ID, adminRole)
-        .execute();
+    Long admin = createAdmin();
     clearInvocations(registry);
     channelService.hardDelete(admin, ch.id());
     var rec = capture("channel", "deleted").recipients();
     assertThat(rec).contains(owner, member).doesNotContain(outsider);
+  }
+
+  @Test
+  @DisplayName("연동 드라이브 공간이 먼저 지워져도 채널 하드 삭제는 성공한다(WP-3403)")
+  void hardDelete_succeedsWhenLinkedSpaceAlreadyGone() throws Exception {
+    var ch = newChannel("PRIVATE");
+    Long admin = createAdmin();
+    long spaceId =
+        channelSpaces
+            .ensureChannelSpace(
+                owner,
+                ch.id(),
+                "rc-" + UUID.randomUUID(),
+                List.of(new ChannelMemberSnapshot(owner, "OWNER")))
+            .id();
+    assertThat(dsl.fetchCount(DRIVE_SPACE, DRIVE_SPACE.ID.eq(spaceId))).isOne();
+
+    // 먼저 지우는 쪽이 커밋하기 전에 하드 삭제를 보낸다 — 공간을 찾은 뒤 잠금을 기다리다가 없어진 것을 본다.
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> channelSpaces.deleteChannelSpace(ch.id(), admin),
+            () -> {
+              channelService.hardDelete(admin, ch.id());
+              return "done";
+            });
+
+    assertThat(result).isEqualTo("done");
+    assertThat(dsl.fetchCount(CHANNEL, CHANNEL.ID.eq(ch.id()))).isZero();
+    assertThat(dsl.fetchCount(DRIVE_SPACE, DRIVE_SPACE.ID.eq(spaceId))).isZero();
   }
 
   @Test
@@ -222,6 +254,13 @@ class ChannelResourceChangedIntegrationTest extends ExternalClientMockedTestBase
     newChannel("PRIVATE");
     assertThat(capture("channel", "created").payload().keySet())
         .doesNotContain("name", "channelName");
+  }
+
+  /** 채널 하드 삭제를 할 수 있는 시스템 ADMIN. */
+  private Long createAdmin() {
+    Long admin = createHuman("admin");
+    TestFixtures.grantRole(dsl, admin, "ADMIN");
+    return admin;
   }
 
   private Long createHuman(String prefix) {

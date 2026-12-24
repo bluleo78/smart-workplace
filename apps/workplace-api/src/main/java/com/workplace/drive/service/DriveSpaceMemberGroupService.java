@@ -46,20 +46,23 @@ public class DriveSpaceMemberGroupService {
   }
 
   /**
-   * 조직도 부서를 멤버로 더한다(OWNER). 이미 멤버인 부서면 역할을 덮어쓴다 — 사람 멤버 추가와 같은 업서트 관례.
+   * 조직도 부서를 멤버로 더한다(OWNER). 이미 멤버인 부서면 역할을 덮어쓴다 — 사람 멤버 추가와 같은 업서트 관례. 잠금을 기다리는 사이 소유자에서 빠졌으면 거절하고,
+   * 공간이 먼저 지워졌으면 404(WP-3403).
    *
    * @throws IllegalArgumentException 조직도 부서가 아닌 그룹(개인 그룹·없는 그룹·다른 워크스페이스), OWNER 역할(400)
    * @throws com.workplace.drive.exception.DriveSpaceTypeNotEditableException 팀 공간이 아님(409)
    */
   @Transactional
   public DriveMemberGroupResponse add(long callerId, long spaceId, long groupId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
     validateGroupRole(role);
     // 노트 스페이스 멤버 부서와 같은 검증·문구 — 개인 그룹은 조건으로, 다른 워크스페이스 그룹은 RLS 로 빠진다.
     if (groups.findDepartmentName(groupId).isEmpty()) {
       throw new IllegalArgumentException("조직도 부서만 지정할 수 있습니다");
     }
+    // 공간 행을 소유자 행보다 먼저 쥔 뒤 권한을 다시 확인한다(WP-3403) — 부서 행의 외래 키 잠금이 소유자 행 뒤에 오면 영구 삭제와 교착한다.
+    perms.lockSpaceForInsert(spaceId);
+    perms.lockOwnersAndRecheck(spaceId, callerId);
     // 업서트라 역할을 내릴 수도 있다 — 바뀌기 전 명단을 함께 넘긴다(사람 멤버 변경 알림과 같은 수신 범위).
     List<Long> before = members.audienceUserIds(spaceId);
     groups.upsert(spaceId, groupId, role, callerId);
@@ -68,16 +71,16 @@ public class DriveSpaceMemberGroupService {
   }
 
   /**
-   * 멤버 부서의 역할을 바꾼다(OWNER).
+   * 멤버 부서의 역할을 바꾼다(OWNER). 잠금을 기다리는 사이 소유자에서 빠졌으면 거절한다(WP-3403).
    *
    * @throws DriveSpaceMemberNotFoundException 이 공간의 멤버 부서가 아님(404 — 사람 멤버 역할 변경과 같은 응답)
    */
   @Transactional
   public DriveMemberGroupResponse changeRole(
       long callerId, long spaceId, long groupId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
     validateGroupRole(role);
+    perms.lockOwnersAndRecheck(spaceId, callerId);
     // 바뀌기 전 명단을 먼저 모은다 — 행이 없어 404 로 끝나면 트랜잭션째 되돌아간다.
     List<Long> before = members.audienceUserIds(spaceId);
     if (groups.changeRole(spaceId, groupId, role) == 0) {
@@ -89,14 +92,14 @@ public class DriveSpaceMemberGroupService {
 
   /**
    * 멤버 부서를 뺀다(OWNER). 빠지기 전 실효 멤버 전원을 변경 알림의 추가 수신자로 넘긴다 — 부서로만 들어와 있던 사람은 커밋 뒤 명단에서 빠지므로 자기 화면에서도
-   * 공간이 사라지게.
+   * 공간이 사라지게. 잠금을 기다리는 사이 소유자에서 빠졌으면 거절한다(WP-3403).
    *
    * @throws DriveSpaceMemberNotFoundException 이 공간의 멤버 부서가 아님(404)
    */
   @Transactional
   public void remove(long callerId, long spaceId, long groupId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
+    perms.lockOwnersAndRecheck(spaceId, callerId);
     List<Long> before = members.audienceUserIds(spaceId);
     if (groups.remove(spaceId, groupId) == 0) {
       throw new DriveSpaceMemberNotFoundException();

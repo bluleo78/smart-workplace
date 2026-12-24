@@ -8,6 +8,7 @@ import com.workplace.drive.exception.DriveSpaceTypeNotEditableException;
 import com.workplace.drive.repository.DriveSpaceMemberRepository;
 import com.workplace.drive.repository.DriveSpaceRepository;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -148,11 +149,35 @@ public class DrivePermissions {
   }
 
   /**
+   * 소유자 전용 팀 공간 작업의 권한 확인 — OWNER 이고 TEAM 공간이어야 한다(WP-3403). 잠금은 잡지 않는다.
+   *
+   * @throws DriveSpaceNotFoundException 멤버가 아니거나 공간이 없음
+   * @throws DriveForbiddenException 소유자가 아님
+   */
+  public void requireTeamOwner(long spaceId, long callerId) {
+    requireRole(spaceId, callerId, "OWNER");
+    requireTeamSpace(spaceId);
+  }
+
+  /**
+   * 소유자 행을 잠근 뒤 소유자인지 다시 확인한다(WP-3403) — 앞서 잠금을 기다리는 사이 소유자에서 빠졌으면 거절한다. 공간 유형은 만든 뒤 바뀌지 않아 먼저 부른
+   * {@link #requireTeamOwner} 로 충분하다. 이 잠금은 커밋까지 가므로 쥔 동안에는 아무도 호출자를 소유자에서 뺄 수 없다. 공간 행이 필요한 작업은 공간
+   * 행 → 소유자 행 순으로 쥔다(거꾸로면 삭제와 교착한다).
+   *
+   * @return 잠근 소유자 id
+   */
+  public List<Long> lockOwnersAndRecheck(long spaceId, long callerId) {
+    List<Long> owners = members.lockOwnerIds(spaceId);
+    requireRole(spaceId, callerId, "OWNER");
+    return owners;
+  }
+
+  /**
    * TEAM 공간이 아니면 거부(409) — PERSONAL("내 드라이브")/CHANNEL(채널 소유) 보호. rename·delete·사람 멤버 변경·부서 멤버
    * 변경(WP-1056)이 공유하는 단일 타입 가드. 개인 공간 멤버를 바꾸면 남에게 넘기거나 소유자가 빠져 영구히 열리지 않고, 채널 공간 멤버는 채널 멤버십을
    * 따른다(WP-495).
    */
-  public void requireTeamSpace(long spaceId) {
+  private void requireTeamSpace(long spaceId) {
     String type =
         spaces.findType(spaceId).orElseThrow(() -> new DriveSpaceNotFoundException(spaceId));
     if (!"TEAM".equals(type)) {

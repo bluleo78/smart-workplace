@@ -45,7 +45,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -73,6 +76,7 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
 
   @Autowired DriveUploadSessionService sessions;
   @Autowired DriveBulkService bulkService;
+  @Autowired DriveSpaceMemberGroupService groupService;
 
   /** 사전 확인이 폴더의 공간을 읽은 직후에 영구 삭제를 끼워 넣는 데 쓴다. */
   @MockitoSpyBean DriveFolderRepository folderRepository;
@@ -473,6 +477,37 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
               return "moved";
             }),
         DriveFileNotFoundException.class);
+  }
+
+  /**
+   * 영구 삭제와 겹친 멤버 추가의 응답(WP-3403). 잠금 순서(공간 행 → 소유자 행)는 여기서 드러나지 않는다 — 밖에서 멤버 행을 잠가 두어 순서가 틀려도 같은
+   * 404 다. 순서는 {@link DriveOwnerWaitPermissionRaceTest} 가 본다.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"EDITOR", "OWNER"})
+  @DisplayName("영구 삭제와 겹친 멤버 추가는 404")
+  void memberAddWhilePurgingIsNotFound(String role) throws Exception {
+    long newcomer = user();
+
+    assertNotFoundWhilePurging(
+        () -> {
+          spaceService.addMember(owner, source, newcomer, role);
+          return "added";
+        });
+  }
+
+  @Test
+  @DisplayName("영구 삭제와 겹친 부서 추가는 404")
+  void departmentAddWhilePurgingIsNotFound() throws Exception {
+    long group = department();
+
+    assertNotFoundWhilePurging(() -> groupService.add(owner, source, group, "VIEWER"));
+  }
+
+  @Test
+  @DisplayName("영구 삭제와 겹친 이름 변경은 404")
+  void renameWhilePurgingIsNotFound() throws Exception {
+    assertNotFoundWhilePurging(() -> spaceService.renameTeamSpace(owner, source, "새 이름"));
   }
 
   /** 공간 행 잠금이 참조 잠금이라, 새 행을 넣는 쓰기가 끝나기 전에도 공간 이름을 바꿀 수 있다. */
