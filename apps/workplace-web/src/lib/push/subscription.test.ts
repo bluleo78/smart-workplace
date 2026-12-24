@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { pushApi } from '../../api/push'
 import { oldPushKey, PUSH_ENDPOINT_NEW, PUSH_ENDPOINT_OLD, PUSH_SERVER_KEY, stubPushBrowser } from '../../test/kits/push/pushBrowser'
+import { gate } from '../../test/loadErrorRetry'
 import { urlBase64ToBytes } from './keys'
-import { clearPushOnLogout, currentSubscription, enablePush, syncPushOnLogin } from './subscription'
+import { clearPushOnLogout, currentSubscription, disablePush, enablePush, syncPushOnLogin } from './subscription'
 
 vi.mock('../../api/push', () => ({ pushApi: { config: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() } }))
 
@@ -18,6 +19,30 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks()
 })
+
+/** 설정 조회를 붙들고, 풀어 주는 손잡이를 돌려준다(시도 도중의 상태를 만든다) (WP-3359). */
+function holdConfig() {
+  let release = () => {}
+  vi.mocked(pushApi.config).mockReturnValue(
+    new Promise((resolve) => {
+      release = () => resolve({ enabled: true, vapidPublicKey: PUSH_SERVER_KEY })
+    }),
+  )
+  return () => release()
+}
+
+/** 새 구독 만들기를 붙들고, 풀어 주는 손잡이를 돌려준다. restore 뒤의 구독은 바로 된다 (WP-3359). */
+async function holdSubscribe() {
+  const { pushManager } = await navigator.serviceWorker.ready
+  const original = pushManager.subscribe.bind(pushManager)
+  const { promise, release } = gate()
+  const held = vi.fn(async (options?: PushSubscriptionOptionsInit) => {
+    await promise
+    return original(options)
+  })
+  pushManager.subscribe = held
+  return { held, release, restore: () => (pushManager.subscribe = original) }
+}
 
 describe('syncPushOnLogin', () => {
   test('서버 키가 바뀐 기기는 이전 구독을 해지하고 새로 구독해 서버에 다시 등록한다', async () => {
@@ -38,11 +63,146 @@ describe('syncPushOnLogin', () => {
   test('재등록이 실패해도 구독을 남겨 다음 진입 때 다시 시도한다 (WP-3309)', async () => {
     const browser = stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
     vi.mocked(pushApi.subscribe).mockRejectedValue(new Error('500'))
-    await expect(syncPushOnLogin()).resolves.toBeUndefined()
+    await expect(syncPushOnLogin()).resolves.toBe('retry')
     expect(pushApi.subscribe).toHaveBeenCalledTimes(1)
     // 해지는 키가 바뀐 옛 구독 하나뿐 — 새 구독은 남는다.
     expect(browser.unsubscribed).toBe(1)
     expect((await currentSubscription())?.endpoint).toBe(PUSH_ENDPOINT_NEW)
+  })
+
+  test('끝난 상태(권한 없음·구독 없음·서버 푸시 꺼짐)는 done 이다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null, permission: 'default' })
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    stubPushBrowser({ permission: 'granted' })
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    stubPushBrowser({ key: null, permission: 'granted' })
+    vi.mocked(pushApi.config).mockResolvedValue({ enabled: false, vapidPublicKey: null })
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+
+  test('설정 조회가 실패하면 retry 다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null, permission: 'granted' })
+    vi.mocked(pushApi.config).mockRejectedValue(new Error('500'))
+    await expect(syncPushOnLogin()).resolves.toBe('retry')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+
+  test('설정 조회 중에 취소되면 서버에 등록하지 않고 done 이다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null, permission: 'granted' })
+    const release = holdConfig()
+    let cancelled = false
+    const result = syncPushOnLogin(() => cancelled)
+    await vi.waitFor(() => expect(pushApi.config).toHaveBeenCalled())
+    cancelled = true
+    release()
+    await expect(result).resolves.toBe('done')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+
+  test('재구독 중에 껐다가 다시 켜면 버려진 시도가 그 구독을 해지하지 않는다 (WP-3359)', async () => {
+    const browser = stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
+    const { held, release, restore } = await holdSubscribe()
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(held).toHaveBeenCalled())
+    await disablePush()
+    restore()
+    await enablePush(PUSH_SERVER_KEY, Promise.resolve('granted'))
+    release()
+    await expect(result).resolves.toBe('retry')
+    // 해지는 키가 바뀐 옛 구독 하나뿐이다.
+    expect(browser.unsubscribed).toBe(1)
+    expect(await currentSubscription()).not.toBeNull()
+  })
+
+  test('시도 중에 알림을 끄면 다시 등록하지 않는다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    const release = holdConfig()
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(pushApi.config).toHaveBeenCalled())
+    await disablePush()
+    release()
+    await expect(result).resolves.toBe('retry')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+    expect(await currentSubscription()).toBeNull()
+  })
+
+  // 키 교체 중(옛 구독 해지 뒤 새 구독 전)에는 구독이 없어 끄기가 지울 것이 없다 — 시도가 스스로 되돌려야 한다 (WP-3359).
+  test('새로 구독하는 중에 알림을 끄면 방금 만든 구독을 해지한다 (WP-3359)', async () => {
+    stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
+    const { held, release } = await holdSubscribe()
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(held).toHaveBeenCalled())
+    await disablePush()
+    release()
+    await expect(result).resolves.toBe('retry')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+    expect(await currentSubscription()).toBeNull()
+  })
+})
+
+describe('disablePush', () => {
+  test('브라우저 해지가 실패하면 서버 등록을 지우지 않고 그 오류로 끝난다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null })
+    const sub = await currentSubscription()
+    vi.spyOn(sub!, 'unsubscribe').mockRejectedValue(new Error('unsubscribe failed'))
+    await expect(disablePush()).rejects.toThrow('unsubscribe failed')
+    expect(pushApi.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  test('성공하면 브라우저 구독을 해지한 뒤 그 endpoint 의 서버 매핑을 지운다 (WP-3359)', async () => {
+    const browser = stubPushBrowser({ key: null })
+    // 서버 삭제를 부르는 시점에 브라우저 해지가 이미 끝났는지 본다(순서) (WP-3359).
+    let unsubscribedAtDelete = -1
+    vi.mocked(pushApi.unsubscribe).mockImplementation(async () => {
+      unsubscribedAtDelete = browser.unsubscribed
+    })
+    await disablePush()
+    expect(unsubscribedAtDelete).toBe(1)
+    expect(pushApi.unsubscribe).toHaveBeenCalledWith(PUSH_ENDPOINT_OLD)
+  })
+
+  test('서버 삭제가 실패해도 끄기는 성공한다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null })
+    vi.mocked(pushApi.unsubscribe).mockRejectedValue(new Error('500'))
+    await expect(disablePush()).resolves.toBeUndefined()
+  })
+
+  // 끄기가 끝나기 전에 시작한 시도는 아직 남은 구독을 본다 — 다시 구독·등록하면 끈 알림이 되살아난다 (WP-3359).
+  test('끄는 도중에 시작한 재등록은 다시 구독해 등록하지 않는다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    const sub = (await currentSubscription())!
+    const unsubscribe = sub.unsubscribe.bind(sub)
+    let releaseBrowser = () => {}
+    const browserGate = new Promise<void>((resolve) => {
+      releaseBrowser = resolve
+    })
+    const held = vi.fn(async () => {
+      await browserGate
+      return unsubscribe()
+    })
+    sub.unsubscribe = held
+    let releaseDelete = () => {}
+    vi.mocked(pushApi.unsubscribe).mockReturnValue(
+      new Promise((resolve) => {
+        releaseDelete = () => resolve(undefined)
+      }),
+    )
+    const releaseConfig = holdConfig()
+
+    const disabling = disablePush()
+    await vi.waitFor(() => expect(held).toHaveBeenCalled())
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(pushApi.config).toHaveBeenCalled())
+    releaseBrowser()
+    await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalled())
+    releaseConfig()
+
+    await expect(result).resolves.toBe('retry')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+    expect(await currentSubscription()).toBeNull()
+    releaseDelete()
+    await disabling
   })
 })
 
@@ -105,6 +265,21 @@ describe('enablePush', () => {
 })
 
 describe('clearPushOnLogout', () => {
+  test('나가 있는 재등록이 끝난 뒤 서버 매핑을 한 번 더 지운다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    let release = () => {}
+    vi.mocked(pushApi.subscribe).mockReturnValue(new Promise<undefined>((resolve) => (release = () => resolve(undefined))))
+    const sync = syncPushOnLogin()
+    await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
+    const logout = clearPushOnLogout()
+    // 요청이 멈춰도 삭제가 남게 먼저 한 번 지운다.
+    await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
+    release()
+    await logout
+    await sync
+    expect(pushApi.unsubscribe).toHaveBeenCalledTimes(2)
+  })
+
   test('이 기기 구독의 endpoint 로 서버 매핑을 삭제한다', async () => {
     stubPushBrowser({ key: null })
     await clearPushOnLogout()

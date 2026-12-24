@@ -2,7 +2,20 @@
 // 이 기기의 푸시 구독 수명주기. 브라우저 구독(PushManager)과 서버 매핑(/push/subscriptions)을 함께 관리한다.
 // 로그아웃은 서버 매핑만 지운다(브라우저 구독 유지 → 다음 로그인 사용자가 재등록하면 소유자 이전).
 import { pushApi } from '../../api/push'
+import { writeStored } from '../storageWithFallback'
 import { sameApplicationServerKey, urlBase64ToBytes } from './keys'
+
+/** 재등록 1회 시도의 결과 — 'retry' 면 다시 시도할 가치가 있다 (WP-3359). */
+export type PushSyncResult = 'done' | 'retry'
+
+// 알림을 끈 횟수. 진행 중인 재등록이 그 사이에 껐는지 알아보는 데 쓴다 (WP-3359).
+let disableCount = 0
+/** 켜기 횟수 — 끈 뒤 다시 켰으면 버려진 재등록이 구독을 해지하지 않는다 (WP-3359). */
+let enableCount = 0
+/** 서버로 나가 있는 재등록 요청 — 로그아웃의 삭제보다 늦게 처리되면 매핑이 되살아난다 (WP-3359). */
+let registering: Promise<void> | undefined
+/** 로그아웃을 다른 탭에 알리는 저장 키 — 그 탭의 남은 재시도가 로그아웃한 계정으로 다시 등록하지 않게 한다 (WP-3359). */
+export const PUSH_LOGOUT_KEY = 'pushLoggedOutAt'
 
 /** 현재 기기 구독(서비스워커 미등록·미지원이면 null). */
 export async function currentSubscription(): Promise<PushSubscription | null> {
@@ -39,6 +52,7 @@ export function requestPushPermission(): Promise<NotificationPermission> {
  * 이미 있던 구독(다른 탭에서 켠 것 등)은 서버에 등록돼 있을 수 있어 그대로 둔다 (WP-3309).
  */
 export async function enablePush(vapidPublicKey: string, permission: Promise<NotificationPermission>): Promise<void> {
+  enableCount += 1
   const result = await permission
   // 'denied' 만 진짜 차단이다. 권한 창을 닫기만 하면 'default' 로 남아 다시 켤 수 있으므로
   // 차단 안내가 틀린 말이 된다 — 별도 오류(PERMISSION_DISMISSED)로 구분한다 (WP-2614).
@@ -54,34 +68,83 @@ export async function enablePush(vapidPublicKey: string, permission: Promise<Not
   }
 }
 
-/** 푸시 끄기 — 서버 매핑 삭제 후 브라우저 구독 해지. */
+/**
+ * 푸시 끄기 — 브라우저 구독을 먼저 해지하고 서버 매핑을 지운다.
+ * 해지가 실패하면 서버 매핑을 남긴 채 오류로 끝난다 — 먼저 지우면 스위치는 켜짐인데 알림은 오지 않는다 (WP-3359).
+ * 서버 삭제 실패는 무시한다 — 해지된 구독의 매핑은 발송이 닿지 않는다.
+ */
 export async function disablePush(): Promise<void> {
-  const sub = await currentSubscription()
-  if (!sub) return
-  await pushApi.unsubscribe(sub.endpoint).catch(() => undefined)
-  await sub.unsubscribe()
+  // 구독 조회보다 먼저 센다 — 키 교체 중이라 지울 구독이 없어도 진행 중인 재등록은 버려져야 한다 (WP-3359).
+  disableCount += 1
+  let endpoint: string
+  try {
+    const sub = await currentSubscription()
+    if (!sub) return
+    endpoint = sub.endpoint
+    await sub.unsubscribe()
+  } finally {
+    // 끄는 도중에 시작한 재등록도 버린다 — 아직 남은 구독을 보고 다시 등록할 수 있다 (WP-3359).
+    // 서버 삭제보다 먼저 센다 — 삭제가 늦으면 그 사이에 재등록이 끝난다.
+    disableCount += 1
+  }
+  await pushApi.unsubscribe(endpoint).catch(() => undefined)
 }
 
-/** 앱 진입(로그인·새로고침·테넌트 전환) 시 서버 매핑 재등록 — 권한과 구독이 이미 있을 때만. 실패는 조용히 무시. */
-export async function syncPushOnLogin(): Promise<void> {
+/**
+ * 앱 진입(로그인·새로고침·테넌트 전환) 시 서버 매핑 재등록 1회 시도 — 권한과 구독이 이미 있을 때만. reject 하지 않는다.
+ * 'retry' 는 서버·브라우저 호출이 실패했거나 시도 중 알림을 꺼서 버린 경우뿐이고, 더 할 일이 없으면(취소 포함) 'done' 이다 (WP-3359).
+ */
+export async function syncPushOnLogin(isCancelled: () => boolean = () => false): Promise<PushSyncResult> {
+  const startedAt = disableCount
+  const enabledAt = enableCount
+  // 이 시도를 여기서 그만둬야 하면 그 결과, 계속해도 되면 null — await 를 넘을 때마다 다시 본다 (WP-3359).
+  const abandoned = (): PushSyncResult | null => {
+    if (isCancelled()) return 'done'
+    return disableCount !== startedAt ? 'retry' : null
+  }
   try {
-    if (!('Notification' in window) || Notification.permission !== 'granted') return
+    if (!('Notification' in window) || Notification.permission !== 'granted') return 'done'
     const existing = await currentSubscription()
-    if (!existing) return
+    const afterLookup = abandoned()
+    if (afterLookup) return afterLookup
+    if (!existing) return 'done'
     const cfg = await pushApi.config()
-    if (!cfg.enabled || !cfg.vapidPublicKey) return
-    const { sub } = await ensureSubscription(cfg.vapidPublicKey)
-    await pushApi.subscribe(sub.toJSON())
+    const afterConfig = abandoned()
+    if (afterConfig) return afterConfig
+    if (!cfg.enabled || !cfg.vapidPublicKey) return 'done'
+    const { sub, created } = await ensureSubscription(cfg.vapidPublicKey)
+    // 구독을 만드는 사이에 껐으면 끄기는 이 구독을 못 봤을 수 있다 — 방금 만든 것은 되돌린다.
+    // 취소만 된 경우는 남긴다(다음 진입의 재등록 대상) (WP-3359).
+    if (created && disableCount !== startedAt && enableCount === enabledAt) await sub.unsubscribe().catch(() => undefined)
+    const beforeRegister = abandoned()
+    if (beforeRegister) return beforeRegister
+    registering = pushApi.subscribe(sub.toJSON())
+    try {
+      await registering
+    } finally {
+      registering = undefined
+    }
+    return abandoned() ?? 'done'
   } catch {
-    // best-effort — 다음 진입 때 다시 시도
+    // best-effort — 호출자가 결과를 보고 다시 시도한다 (WP-3359).
+    return isCancelled() ? 'done' : 'retry'
   }
 }
 
-/** 로그아웃 직전 — 이 기기의 서버 매핑만 삭제. */
+/**
+ * 로그아웃 직전 — 이 기기의 서버 매핑만 삭제.
+ * 나가 있는 재등록이 있으면 끝난 뒤 한 번 더 지운다. 먼저 한 번 지워 두므로 그 요청이 멈춰도 삭제는 남는다 (WP-3359).
+ */
 export async function clearPushOnLogout(): Promise<void> {
+  writeStored(PUSH_LOGOUT_KEY, String(Date.now()))
+  const pending = registering
   try {
     const sub = await currentSubscription()
-    if (sub) await pushApi.unsubscribe(sub.endpoint)
+    if (!sub) return
+    await pushApi.unsubscribe(sub.endpoint)
+    if (!pending) return
+    await pending.catch(() => undefined)
+    await pushApi.unsubscribe(sub.endpoint)
   } catch {
     // 로그아웃을 막지 않는다
   }
