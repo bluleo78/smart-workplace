@@ -10,7 +10,8 @@ import { createAiRunItem, createAiRunPage } from '../../factories/aiStatus.facto
 import { createMember, createUserListItem } from '../../factories/auth.factory';
 import { createPageResponse, mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { gate, nextFrame } from '../../fixtures/wait';
+import { expectPrefetchBeforeEnd } from '../../fixtures/infinite-scroll';
+import { gate } from '../../fixtures/wait';
 
 const PAGE_SIZE = 50;
 
@@ -41,36 +42,6 @@ async function stubPaged<T>(page: Page, path: string, pages: T[][], hold?: Promi
     },
   );
   return { nextRequests: () => nextRequests };
-}
-
-/**
- * 목록 끝 200px 앞에서 다음 묶음을 미리 요청하는지 본다(WP-3322).
- * gap = 푸터(sentinel) 위쪽 − 푸터를 담은 스크롤 칸(page-body) 아래쪽. 양수면 푸터가 아직 화면 밖이다.
- * gap 250px 에서는 요청이 없고, 100px 에서는 끝이 보이기 전에 요청이 나가야 한다.
- */
-async function expectPrefetchBeforeEnd(page: Page, footerTestId: string, nextRequests: () => number) {
-  const footer = page.getByTestId(footerTestId);
-  const gap = () =>
-    footer.evaluate((el) => el.getBoundingClientRect().top - el.closest('[data-testid="page-body"]')!.getBoundingClientRect().bottom);
-  // 스크롤 뒤 높이가 바뀔 수 있어, 옮기고 다시 재기를 gap 이 목표 ±2px 가 될 때까지 되풀이한다.
-  const placeFooter = (target: number) =>
-    expect
-      .poll(async () => {
-        const delta = (await gap()) - target;
-        await footer.evaluate((el, by) => el.closest('[data-testid="page-body"]')!.scrollBy(0, by), delta);
-        return Math.abs((await gap()) - target);
-      })
-      .toBeLessThanOrEqual(2);
-
-  await placeFooter(250);
-  await nextFrame(page); // 스크롤 뒤 IntersectionObserver 교차 판정이 돌 틈
-  // 요청이 시작됐다면 붙잡힌 응답 때문에 푸터에 「불러오는 중…」이 남는다 — 요청 수가 아직 안 세어진 순간의 거짓 통과를 막는다.
-  await expect(footer).toHaveText('');
-  expect(nextRequests()).toBe(0);
-
-  await placeFooter(100);
-  await expect.poll(nextRequests).toBe(1);
-  expect(await gap()).toBeGreaterThan(0); // 끝이 아직 보이지 않는데 요청이 나갔다
 }
 
 function members(from: number, count: number) {
