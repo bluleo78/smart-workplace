@@ -9,7 +9,7 @@ import { gate } from '../../test/loadErrorRetry'
 import { settleAbsence } from '../../test/nextFrames'
 import { abortable } from '../abortableWait'
 import { urlBase64ToBytes } from './keys'
-import { beginPushLogout, currentSubscription, disablePush, enablePush, PUSH_ABORTED, syncPushOnLogin } from './subscription'
+import { beginPushLogout, currentSubscription, disablePush, enablePush, isPushLogoutOf, PUSH_ABORTED, syncPushOnLogin } from './subscription'
 
 vi.mock('../../api/push', () => ({ pushApi: { config: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() } }))
 
@@ -20,6 +20,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
 })
 
 /** 설정 조회를 붙들고, 풀어 주는 손잡이를 돌려준다(시도 도중의 상태를 만든다) (WP-3359). */
@@ -45,6 +46,15 @@ async function holdSubscribe() {
   pushManager.subscribe = held
   return { held, release, restore: () => (pushManager.subscribe = original) }
 }
+
+/** 시작한 로그아웃들 — 끝내지 않으면 새 등록이 막힌 채 다음 테스트로 넘어간다 (WP-3461). */
+const logouts: Array<ReturnType<typeof beginPushLogout>> = []
+function startLogout() {
+  const logout = beginPushLogout()
+  logouts.push(logout)
+  return logout
+}
+afterEach(() => logouts.splice(0).forEach((l) => l.finish()))
 
 describe('syncPushOnLogin', () => {
   test('서버 키가 바뀐 기기는 이전 구독을 해지하고 새로 구독해 서버에 다시 등록한다', async () => {
@@ -272,7 +282,7 @@ describe('beginPushLogout', () => {
     const releases = holdRegister()
     const sync = syncPushOnLogin()
     await vi.waitFor(() => expect(releases).toHaveLength(1))
-    const logout = beginPushLogout().cleared
+    const logout = startLogout().cleared
     // 요청이 멈춰도 삭제가 남게 먼저 한 번 지운다.
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
     releases[0]()
@@ -297,7 +307,7 @@ describe('beginPushLogout', () => {
     const releases = holdRegister()
     const sync = syncPushOnLogin()
     await vi.waitFor(() => expect(releases).toHaveLength(1))
-    const logout = beginPushLogout()
+    const logout = startLogout()
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
     logout.end()
     releases[0]()
@@ -308,7 +318,7 @@ describe('beginPushLogout', () => {
 
   test('구독 조회가 늦어 그 사이 로그아웃이 끝났으면 삭제를 보내지 않는다 (WP-3359)', async () => {
     stubPushBrowser({ key: null })
-    const logout = beginPushLogout()
+    const logout = startLogout()
     // 조회가 끝나기 전에 그만 기다리면 본문에 실을 endpoint 도 없다 (WP-3461).
     expect(logout.end()).toBeUndefined()
     await logout.cleared
@@ -321,7 +331,7 @@ describe('beginPushLogout', () => {
     vi.mocked(pushApi.unsubscribe).mockRejectedValueOnce(new Error('500'))
     const sync = syncPushOnLogin()
     await vi.waitFor(() => expect(releases).toHaveLength(1))
-    const logout = beginPushLogout().cleared
+    const logout = startLogout().cleared
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
     releases[0]()
     await logout
@@ -337,7 +347,7 @@ describe('beginPushLogout', () => {
     await vi.waitFor(() => expect(releases).toHaveLength(2))
     releases[0]()
     await first
-    const logout = beginPushLogout().cleared
+    const logout = startLogout().cleared
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
     await settleAbsence()
     expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1)
@@ -349,14 +359,14 @@ describe('beginPushLogout', () => {
 
   test('이 기기 구독의 endpoint 로 서버 매핑을 삭제한다', async () => {
     stubPushBrowser({ key: null })
-    await beginPushLogout().cleared
+    await startLogout().cleared
     expect(pushApi.unsubscribe).toHaveBeenCalledWith(PUSH_ENDPOINT_OLD, expect.any(AbortSignal))
   })
 
   test('서버 삭제가 실패해도 로그아웃을 막지 않는다(reject 하지 않는다)', async () => {
     stubPushBrowser({ key: null })
     vi.mocked(pushApi.unsubscribe).mockRejectedValue(new Error('500'))
-    await expect(beginPushLogout().cleared).resolves.toBeUndefined()
+    await expect(startLogout().cleared).resolves.toBeUndefined()
   })
 })
 
@@ -370,8 +380,9 @@ describe('로그아웃이 푸시 요청을 끊는다 (WP-3461)', () => {
 
   /** 로그아웃 정리를 시작해 곧바로 끊는다. */
   async function endLogout() {
-    const logout = beginPushLogout()
+    const logout = startLogout()
     logout.end()
+    logout.finish()
     await logout.cleared
   }
 
@@ -381,7 +392,7 @@ describe('로그아웃이 푸시 요청을 끊는다 (WP-3461)', () => {
     vi.mocked(pushApi.subscribe).mockReturnValue(promise.then(() => undefined))
     const enabling = enable()
     await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
-    const logout = beginPushLogout()
+    const logout = startLogout()
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
     await settleAbsence()
     expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1)
@@ -397,7 +408,7 @@ describe('로그아웃이 푸시 요청을 끊는다 (WP-3461)', () => {
     vi.mocked(pushApi.unsubscribe).mockImplementation((_endpoint, signal) => untilAborted(signal))
     const enabling = expect(enable()).rejects.toThrow(PUSH_ABORTED)
     await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
-    const logout = beginPushLogout()
+    const logout = startLogout()
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalled())
     const registerSignal = vi.mocked(pushApi.subscribe).mock.calls[0][1]
     const deleteSignal = vi.mocked(pushApi.unsubscribe).mock.calls[0][1]
@@ -414,11 +425,11 @@ describe('로그아웃이 푸시 요청을 끊는다 (WP-3461)', () => {
 
   test('end() 는 이 기기 endpoint 를 돌려주고, 구독이 없으면 undefined 다', async () => {
     stubPushBrowser({ key: null })
-    const subscribed = beginPushLogout()
+    const subscribed = startLogout()
     await subscribed.cleared
     expect(subscribed.end()).toBe(PUSH_ENDPOINT_OLD)
     stubPushBrowser()
-    const none = beginPushLogout()
+    const none = startLogout()
     await none.cleared
     expect(none.end()).toBeUndefined()
   })
@@ -558,5 +569,112 @@ describe('로그아웃이 푸시 요청을 끊는다 (WP-3461)', () => {
     await expect(syncPushOnLogin()).resolves.toBe('done')
     expect(pushApi.subscribe).toHaveBeenCalledTimes(1)
     expect(vi.mocked(pushApi.subscribe).mock.calls[0][1]?.aborted).toBe(false)
+  })
+
+  test('재구독하는 중에 로그아웃하면 방금 만든 브라우저 구독을 해지한다', async () => {
+    const browser = stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
+    const { held, release } = await holdSubscribe()
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(held).toHaveBeenCalled())
+    const before = browser.unsubscribed
+    await endLogout()
+    release()
+    await expect(result).resolves.toBe('done')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+    expect(browser.unsubscribed).toBe(before + 1)
+    expect(await currentSubscription()).toBeNull()
+  })
+
+  test('재구독의 등록이 끊기면 방금 만든 브라우저 구독을 해지한다', async () => {
+    stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
+    vi.mocked(pushApi.subscribe).mockImplementation((_json, signal) => untilAborted(signal))
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
+    await endLogout()
+    await expect(result).resolves.toBe('done')
+    expect(await currentSubscription()).toBeNull()
+  })
+
+  // 옛 구독은 키 교체로, 새 구독은 로그아웃으로 해지돼 하나도 없다 — 표시가 없으면 알림이 조용히 꺼진 채 남는다.
+  test('재구독이 로그아웃으로 끊긴 기기는 다음 로그인에 다시 구독하고, 그 뒤 끄면 되살리지 않는다', async () => {
+    stubPushBrowser({ key: oldPushKey(), permission: 'granted' })
+    vi.mocked(pushApi.subscribe).mockImplementationOnce((_json, signal) => untilAborted(signal))
+    const result = syncPushOnLogin()
+    await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
+    await endLogout()
+    await result
+    expect(await currentSubscription()).toBeNull()
+
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    expect(pushApi.subscribe).toHaveBeenCalledTimes(2)
+    expect((await currentSubscription())?.endpoint).toBe(PUSH_ENDPOINT_NEW)
+
+    await disablePush()
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    expect(pushApi.subscribe).toHaveBeenCalledTimes(2)
+    expect(await currentSubscription()).toBeNull()
+  })
+
+  test('로그아웃 중에 누른 켜기는 먼저 끊긴 켜기의 구독 해지를 막지 않는다', async () => {
+    const browser = stubPushBrowser()
+    const { held, release } = await holdSubscribe()
+    const first = expect(enable()).rejects.toThrow(PUSH_ABORTED)
+    await vi.waitFor(() => expect(held).toHaveBeenCalled())
+    const logout = startLogout()
+    await expect(enable()).rejects.toThrow(PUSH_ABORTED)
+    release()
+    await first
+    logout.finish()
+    expect(browser.unsubscribed).toBe(1)
+    expect(await currentSubscription()).toBeNull()
+  })
+
+  test('겹친 로그아웃은 모두 끝나야 새 켜기를 받는다', async () => {
+    stubPushBrowser({ key: sameKey(), permission: 'granted' })
+    const first = startLogout()
+    const second = startLogout()
+    first.finish()
+    first.finish()
+    await expect(enable()).rejects.toThrow(PUSH_ABORTED)
+    second.finish()
+    await enable()
+    expect(pushApi.subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test('로그아웃이 끝날 때까지 새 켜기·재등록을 막고, 끝나면 다시 받는다', async () => {
+    stubPushBrowser({ key: sameKey(), permission: 'granted' })
+    const logout = startLogout()
+    // 서버 매핑을 지우는 동안과 서버 로그아웃을 기다리는 동안(end 뒤) 모두 막힌다.
+    await expect(enable()).rejects.toThrow(PUSH_ABORTED)
+    await logout.cleared
+    logout.end()
+    await expect(enable()).rejects.toThrow(PUSH_ABORTED)
+    await expect(syncPushOnLogin()).resolves.toBe('done')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+    logout.finish()
+    await enable()
+    expect(pushApi.subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test('서버 로그아웃을 기다리는 동안 권한 창을 연 켜기는 로그아웃이 끝난 뒤 허용해도 등록하지 않는다', async () => {
+    stubPushBrowser()
+    const logout = startLogout()
+    await logout.cleared
+    logout.end()
+    const { promise, release } = gate()
+    const enabling = enablePush(PUSH_SERVER_KEY, promise.then(() => 'granted' as const))
+    logout.finish()
+    release()
+    await expect(enabling).rejects.toThrow(PUSH_ABORTED)
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+})
+
+describe('isPushLogoutOf (WP-3461)', () => {
+  test('적힌 사용자만 가리키고, 적히지 않은 값은 모두를 가리킨다', () => {
+    expect(isPushLogoutOf('1000:7', 7)).toBe(true)
+    expect(isPushLogoutOf('1000:7', 8)).toBe(false)
+    expect(isPushLogoutOf('1000', 8)).toBe(true)
+    expect(isPushLogoutOf(null, 8)).toBe(true)
   })
 })

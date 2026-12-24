@@ -16,6 +16,7 @@ import com.workplace.global.exception.CryptoException;
 import com.workplace.global.security.AuthDetails;
 import com.workplace.global.security.JwtProperties;
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.global.share.LoginSessionPort;
 import com.workplace.global.tenant.DefaultTenant;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.PersonNames;
@@ -33,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +58,7 @@ public class AuthService {
   private final JwtTokenProvider jwtTokenProvider;
   private final JwtProperties jwtProperties;
   private final RefreshTokenRepository refreshTokenRepository;
+  private final LoginSessionPort loginSessions;
   private final LoginAttemptService loginAttemptService;
   private final PasswordLoginVerifier passwordLoginVerifier;
   private final LoginFailureAuditor loginFailureAuditor;
@@ -219,10 +222,10 @@ public class AuthService {
    * <p>WP-48: authMethod=sso 세션은 SSO 가 켜진 워크스페이스만 선택할 수 있다. 새로 발급하는 토큰에도 amr 을 유지해 이후 전환·갱신에도 같은
    * 제약이 걸린다.
    *
-   * <p>호출한 토큰의 세션이 살아 있으면 새 토큰을 그 family 로 잇는다(WP-3461) — 전환 전 토큰도 로그아웃으로 함께 끝나게. 옛 refresh 토큰은
-   * 폐기하지 않는다(그 토큰을 든 다른 탭의 갱신이 탈취로 오판된다).
+   * <p>새 토큰은 호출한 토큰의 세션(family)을 잇는다(WP-3461) — 전환 전 토큰도 로그아웃으로 함께 끝나게. 옛 refresh 토큰은 폐기하지 않는다(그
+   * 토큰을 든 다른 탭의 갱신이 탈취로 오판된다). 세션이 끝났으면 401 — 로그아웃한 토큰으로 새 로그인을 열지 못하게 한다.
    *
-   * @param sessionId 호출한 access 토큰의 세션 id(없으면 null — 새 세션을 연다)
+   * @param sessionId 호출한 access 토큰의 세션 id(없는 토큰이면 null — 새 세션을 연다)
    */
   @Transactional
   public TokenResponse selectTenant(Long userId, Long tenantId, String authMethod, UUID sessionId) {
@@ -239,7 +242,7 @@ public class AuthService {
             .orElseThrow(() -> new InvalidTokenException("사용자를 찾을 수 없습니다."));
     // 토큰 amr 은 SSO 세션만 싣는다 — 비밀번호 세션(PASSWORD)은 기존처럼 amr 없는 토큰을 받는다.
     String amr = AuthDetails.SSO.equals(authMethod) ? AuthDetails.SSO : null;
-    UUID familyId = continuedOrNewFamily(sessionId);
+    UUID familyId = continuedFamily(sessionId);
     String accessToken =
         jwtTokenProvider.generateAccessToken(userId, user.username(), tenantId, amr, familyId);
     String refreshToken = jwtTokenProvider.generateRefreshToken(userId, tenantId, amr);
@@ -254,18 +257,13 @@ public class AuthService {
         accessToken, refreshToken, "Bearer", jwtProperties.accessExpiration() / 1000);
   }
 
-  /**
-   * 이어 쓸 family — 세션이 살아 있으면 그 family, 없거나 끝났으면 새 family. 잠금 뒤 따로 된 문장으로 확인해, 겹친 로그아웃이 끝낸 세션을 되살리지
-   * 않는다(WP-3461).
-   */
-  private UUID continuedOrNewFamily(UUID sessionId) {
-    if (sessionId != null) {
-      refreshTokenRepository.lockFamily(sessionId);
-      if (refreshTokenRepository.existsLiveTokenInFamily(sessionId)) {
-        return sessionId;
-      }
+  /** 이어 쓸 family — 살아 있는 세션이면 그 family, 끝난 세션이면 401. 세션 표식이 없는 토큰만 새 family 를 연다(WP-3461). */
+  private UUID continuedFamily(UUID sessionId) {
+    if (sessionId == null) {
+      return UUID.randomUUID();
     }
-    return UUID.randomUUID();
+    loginSessions.lockAndRequireAlive(sessionId);
+    return sessionId;
   }
 
   /** 사용자의 선택 가능한 ACTIVE 멤버십 목록. WP-48: SSO 세션이면 SSO 켜진 워크스페이스만. */
@@ -427,7 +425,8 @@ public class AuthService {
    * 거절된다(WP-3461).
    *
    * <p>이 기기의 푸시 endpoint 를 받으면 같은 트랜잭션에서 그 등록도 지운다(WP-3461). 세션 잠금 뒤에 지우므로, 로그아웃과 겹친 등록은 먼저 커밋돼 여기서
-   * 지워지거나 뒤에 돌아 끝난 세션으로 거절된다.
+   * 지워지거나 뒤에 돌아 끝난 세션으로 거절된다. 이미 끝난 세션의 늦은 로그아웃이면 그 세션이 끝나기 전의 등록만 지운다 — 같은 사용자가 다시 로그인해 만든 등록을 지우지
+   * 않게.
    *
    * @param sessionId access 토큰의 세션 id(없으면 null)
    * @param rawRefreshToken 이 기기의 refresh 쿠키 값(없으면 null)
@@ -446,11 +445,9 @@ public class AuthService {
           .ifPresent(sessions::add);
     }
     sessions.forEach(refreshTokenRepository::lockFamily);
+    // 반드시 세션 잠금 뒤, 폐기 앞에 — 폐기하고 나면 살아 있던 세션인지 알 수 없다.
+    clearPushRegistration(userId, sessionId, sessions, pushEndpoint);
     sessions.forEach(refreshTokenRepository::revokeByFamilyId);
-    // 반드시 세션 잠금 뒤에 낸다. NUL 은 DB 가 거절해 로그아웃까지 롤백되므로 건너뛴다(저장될 수 없는 값이라 지울 행도 없다).
-    if (pushEndpoint != null && !pushEndpoint.isBlank() && pushEndpoint.indexOf('\0') < 0) {
-      eventPublisher.publishEvent(new PushDeviceLoggedOutEvent(userId, pushEndpoint));
-    }
     // 로그아웃 감사 로그 (#60/#92)
     userRepository
         .findById(userId)
@@ -459,6 +456,30 @@ public class AuthService {
               // 토큰에 워크스페이스가 있으면 그 워크스페이스에 남긴다(WP-598) — 로그인 기록과 같은 곳.
               logAuth(user, TenantContext.get(), "LOGOUT", "로그아웃", "SUCCESS", null);
             });
+  }
+
+  /**
+   * 로그아웃하는 기기의 푸시 등록을 지우게 알린다(WP-3461). 이미 끝난 세션이면 끝나기 전의 등록만 — 끝난 때를 모르면(만료로 끝남) 어느 등록이 그 세션의 것인지
+   * 가릴 수 없어 지우지 않는다.
+   */
+  private void clearPushRegistration(
+      Long userId, UUID sessionId, Collection<UUID> sessions, String endpoint) {
+    // NUL 은 DB 가 거절해 로그아웃까지 롤백되므로 건너뛴다(저장될 수 없는 값이라 지울 행도 없다).
+    if (endpoint == null || endpoint.isBlank() || endpoint.indexOf('\0') >= 0) {
+      return;
+    }
+    // 세션 표식이 없는 토큰은 끝났는지 알 수 없어 산 것으로 본다.
+    if (sessionId == null
+        || sessions.stream().anyMatch(refreshTokenRepository::existsLiveTokenInFamily)) {
+      eventPublisher.publishEvent(new PushDeviceLoggedOutEvent(userId, endpoint, null));
+      return;
+    }
+    refreshTokenRepository
+        .findLastRevokedAt(sessions)
+        .ifPresent(
+            endedAt ->
+                eventPublisher.publishEvent(
+                    new PushDeviceLoggedOutEvent(userId, endpoint, endedAt)));
   }
 
   /** 로그인 성공 감사 — {@link #logAuth} 의 LOGIN/SUCCESS. */

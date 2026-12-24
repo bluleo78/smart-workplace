@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { authApi } from '../api/auth';
-import { setAccessToken } from '../api/client';
+import { getAccessToken, setAccessToken } from '../api/client';
 import { usersApi } from '../api/users';
 import {
   NO_WORKSPACE_MESSAGE,
@@ -343,22 +343,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await login({ username: data.username, password: data.password });
   }, [login]);
 
+  const userId = user?.id;
   const logout = useCallback(async () => {
     // WP-1534: 로그아웃을 누른 그 순간 사용자에 묶인 작업(업로드 큐 등)을 동기로 끊는다 — 아래 푸시 정리·서버 로그아웃을
     // 기다리는 몇 초 동안, 그리고 토큰을 비운 뒤 user 가 다시 그려지기 전까지 다음 파일이 나가지 않게.
     setIsLoggingOut(true);
     clearWorkflowDraftSessions();
+    // 아래 기다리기는 끝나지 않을 수 있다(공유 쿠키가 다른 사용자의 것이면 새로고침된다) — 이 기기에 남기지 않을 것은 먼저 지운다(WP-3461).
+    clearStarterStorage();
+    clearIssueBodyDrafts();
     emitIdentityChange();
+    // 워크스페이스를 고르기 전이면 user 가 아직 없어 토큰에서 읽는다(WP-3461).
+    const push = beginPushLogout(userId ?? userIdClaimOf(getAccessToken()));
     try {
       // 서버 logout(토큰 폐기) 전에 이 기기의 푸시 매핑을 지운다 — 토큰이 아직 살아 있어야 인증 호출이 통과한다.
       // 실패는 beginPushLogout 내부에서 흡수하지만, 요청 자체가 멈춰버리면(네트워크 hang) 로그아웃 전체가
       // 막혀 사용자가 로그아웃도 못 하게 된다 — 로그아웃은 즉시 끝나야 하는 동작이므로 최대 3초만 기다리고
       // 넘어간다(순서는 유지: 푸시 정리 시도가 먼저).
-      const push = beginPushLogout();
       await withTimeout(push.cleared, 3000);
       // 서버 로그아웃 전에 나가 있는 푸시 요청을 끊고, 남았을 수 있는 등록은 서버가 지우게 endpoint 를 함께 보낸다(WP-3461).
       await authApi.logout(push.end());
     } finally {
+      // 기다리는 동안 시작된 푸시 요청까지 끊는다 — 토큰을 비운 뒤 다음 사용자의 토큰으로 나가지 않게 먼저 한다(WP-3461).
+      push.finish();
       // 로그아웃 요청이 지연되는 동안 입력된 초안도 지우고 그 사이 시작된 쓰기 응답을 무효화한다.
       clearWorkflowDraftSessions();
       setAccessToken(null);
@@ -378,7 +385,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // WP-700: 앞 사용자의 화면 데이터 캐시를 비운다 — 같은 탭에서 다음에 로그인한 사람에게 보이지 않게.
       queryClient.clear();
     }
-  }, [queryClient]);
+  }, [queryClient, userId]);
 
   const hasRole = useCallback((roleName: string) => {
     return roles.some(r => r.name === roleName);

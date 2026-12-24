@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// api/client 의 테넌트 변경 리로드 대기(tenantReloadPending) 단위 테스트 — WP-341 후속 리뷰 R1.
+// api/client 의 테넌트 변경 리로드 대기(reloadPending) 단위 테스트 — WP-341 후속 리뷰 R1.
 // 테넌트 변경을 감지해 리로드를 시작한 뒤에는, 무토큰 401·refresh 경로가 다시 /auth/refresh 를 부르거나 토큰을 설치하면 안 된다
 // (다른 탭이 공유 localStorage 를 이미 새 테넌트로 바꿔 두면 "변화 없음" 으로 오판해 새 테넌트 토큰으로 이전 화면 요청을 재시도한다).
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   assign.mockReset();
-  Object.defineProperty(window, 'location', { configurable: true, value: { assign, href: '/' } });
+  Object.defineProperty(window, 'location', { configurable: true, value: { assign, href: '/', pathname: '/', search: '' } });
 });
 
 afterEach(() => {
@@ -347,5 +347,77 @@ describe('api/client — 끊긴 요청의 401 (WP-3461)', () => {
     expect(await queuedState).toBe('rejected');
     expect(window.location.href).toBe('/');
     expect(localStorage.getItem(AUTH_FLAG_KEY)).toBe('true');
+  });
+});
+
+describe('api/client — 갱신 결과가 다른 사용자 (WP-3461)', () => {
+  it('인터셉터: 토큰을 설치하지도 원래 요청을 다시 보내지도 않고 안내 표시 없이 리로드한다', async () => {
+    const { client, setAccessToken, getAccessToken } = await import('./client');
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: jwt({ sub: '2', tenant: 20 }) } });
+    const adapter = vi.fn(unauthorizedAdapter);
+    client.defaults.adapter = adapter;
+    localStorage.setItem('activeTenant', JSON.stringify(ACME));
+    setAccessToken(jwt({ sub: '1', tenant: 10 }));
+
+    expect(await settleState(client.post('/auth/logout'))).toBe('pending');
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith('/');
+    expect(getAccessToken()).toBeNull();
+    // 테넌트까지 달라도 「워크스페이스를 잃었다」는 안내가 아니다.
+    expect(sessionStorage.getItem('tenantChanged')).toBeNull();
+  });
+
+  it.each([
+    { pathname: '/s/abc', search: '?folder=3' },
+    { pathname: '/wiki/share/wsh_abc', search: '' },
+    { pathname: '/wiki/share/wsh_abc/pages/12', search: '?q=1' },
+  ])('공유 링크 화면($pathname)이면 보던 주소를 다시 연다', async ({ pathname, search }) => {
+    const { refreshAccessTokenOutcome, setAccessToken } = await import('./client');
+    Object.assign(window.location, { pathname, search });
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: jwt({ sub: '2', tenant: 10 }) } });
+    setAccessToken(jwt({ sub: '1', tenant: 10 }));
+    expect(await refreshAccessTokenOutcome()).toBe('error');
+    expect(assign).toHaveBeenCalledWith(pathname + search);
+  });
+
+  it('떠나기를 취소해 화면이 남아 있으면 까닭을 안내한다', async () => {
+    const { toast } = await import('sonner');
+    const error = vi.spyOn(toast, 'error').mockReturnValue(1);
+    const { refreshAccessTokenOutcome, setAccessToken } = await import('./client');
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: jwt({ sub: '2', tenant: 10 }) } });
+    setAccessToken(jwt({ sub: '1', tenant: 10 }));
+    vi.useFakeTimers();
+    try {
+      await refreshAccessTokenOutcome();
+      expect(error).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(3000);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('다른 계정으로 로그인'), { duration: Infinity });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('갱신이 일시 실패해 토큰이 비었어도 다음 갱신이 다른 사용자면 리로드한다', async () => {
+    const { refreshAccessTokenOutcome, setAccessToken, getAccessToken } = await import('./client');
+    const post = vi.spyOn(axios, 'post').mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'));
+    localStorage.setItem('activeTenant', JSON.stringify(ACME));
+    setAccessToken(jwt({ sub: '1', tenant: 10 }));
+    expect(await refreshAccessTokenOutcome()).toBe('error');
+    expect(assign).not.toHaveBeenCalled();
+
+    post.mockResolvedValueOnce({ data: { accessToken: jwt({ sub: '2', tenant: 10 }) } });
+    expect(await refreshAccessTokenOutcome()).toBe('error');
+    expect(assign).toHaveBeenCalledWith('/');
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it('같은 사용자면 새 토큰을 설치한다', async () => {
+    const { refreshAccessTokenOutcome, setAccessToken, getAccessToken } = await import('./client');
+    const next = jwt({ sub: '1', tenant: 10, iat: 2 });
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: next } });
+    setAccessToken(jwt({ sub: '1', tenant: 10 }));
+    expect(await refreshAccessTokenOutcome()).toBe('ok');
+    expect(assign).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe(next);
   });
 });

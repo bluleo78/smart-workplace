@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 /** push_subscription 접근. 글로벌 테이블이라 테넌트 GUC 없이 동작한다. */
@@ -27,6 +28,8 @@ public class PushSubscriptionRepository {
         .set(PUSH_SUBSCRIPTION.P256DH, p256dh)
         .set(PUSH_SUBSCRIPTION.AUTH, auth)
         .set(PUSH_SUBSCRIPTION.USER_AGENT, userAgent)
+        // DB 기본값(DB 시계)에 맡기지 않는다 — 세션이 끝난 때(JVM 시계)와 견준다(WP-3461).
+        .set(PUSH_SUBSCRIPTION.UPDATED_AT, now)
         .onConflict(PUSH_SUBSCRIPTION.ENDPOINT)
         .doUpdate()
         .set(PUSH_SUBSCRIPTION.USER_ID, userId)
@@ -54,9 +57,19 @@ public class PushSubscriptionRepository {
 
   /** 본인 소유 구독만 삭제(타인 endpoint 삭제 방지). 삭제 건수 반환. */
   public int deleteByUserAndEndpoint(long userId, String endpoint) {
+    return deleteByUserAndEndpoint(userId, endpoint, null);
+  }
+
+  /** 위와 같되 마지막 등록이 registeredBefore 까지인 것만 지운다(null 이면 가리지 않는다, WP-3461). 삭제 건수 반환. */
+  public int deleteByUserAndEndpoint(
+      long userId, String endpoint, OffsetDateTime registeredBefore) {
     return dsl.deleteFrom(PUSH_SUBSCRIPTION)
         .where(PUSH_SUBSCRIPTION.USER_ID.eq(userId))
         .and(PUSH_SUBSCRIPTION.ENDPOINT.eq(endpoint))
+        .and(
+            registeredBefore == null
+                ? DSL.noCondition()
+                : PUSH_SUBSCRIPTION.UPDATED_AT.le(registeredBefore))
         .execute();
   }
 

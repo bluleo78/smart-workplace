@@ -2,13 +2,20 @@ package com.workplace.auth.repository;
 
 import static com.workplace.jooq.Tables.*;
 import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.max;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.Record1;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -97,6 +104,16 @@ public class RefreshTokenRepository {
         "SELECT pg_advisory_xact_lock(?, hashtext(?))", SESSION_LOCK_CLASS, familyId.toString());
   }
 
+  /** 이 사용자의 살아 있는 세션(family)들(WP-3461). */
+  private List<UUID> findLiveFamilyIds(Long userId) {
+    return dsl.selectDistinct(FAMILY_ID)
+        .from(REFRESH_TOKEN)
+        .where(REFRESH_TOKEN.USER_ID.eq(userId))
+        .and(REFRESH_TOKEN.REVOKED.eq(false))
+        .and(REFRESH_TOKEN.EXPIRES_AT.gt(LocalDateTime.now()))
+        .fetch(FAMILY_ID);
+  }
+
   /** family 안에 아직 살아있는(폐기되지 않고 만료되지 않은) 토큰이 있는지 — grace period 적용의 필수 조건(#grace-period). */
   public boolean existsLiveTokenInFamily(UUID familyId) {
     return dsl.fetchExists(
@@ -105,6 +122,16 @@ public class RefreshTokenRepository {
             .where(FAMILY_ID.eq(familyId))
             .and(REFRESH_TOKEN.REVOKED.eq(false))
             .and(REFRESH_TOKEN.EXPIRES_AT.gt(LocalDateTime.now())));
+  }
+
+  /** 이 세션들의 마지막 폐기 시각 — 모두 끝난 세션이면 끝난 때다. 폐기된 적이 없으면(만료만 됨) empty(WP-3461). */
+  public Optional<OffsetDateTime> findLastRevokedAt(Collection<UUID> familyIds) {
+    // 열이 시간대 없는 timestamp 라, 적을 때와 같은 JVM 시간대로 되돌린다.
+    return dsl.select(max(REFRESH_TOKEN.REVOKED_AT))
+        .from(REFRESH_TOKEN)
+        .where(FAMILY_ID.in(familyIds))
+        .fetchOptional(Record1::value1)
+        .map(at -> at.atZone(ZoneId.systemDefault()).toOffsetDateTime());
   }
 
   public void revokeByTokenHash(String tokenHash) {
@@ -124,7 +151,12 @@ public class RefreshTokenRepository {
         .execute();
   }
 
+  /**
+   * 이 사용자의 세션을 모두 끊는다. 로그아웃과 같은 순서(UUID 오름차순)로 세션을 잠근 뒤 끊는다(WP-3461) — 겹친 푸시 등록이 끊긴 때보다 늦은 시각으로 남으면
+   * 그 기기의 로그아웃이 지우지 못한다.
+   */
   public void revokeAllByUserId(Long userId) {
+    new TreeSet<>(findLiveFamilyIds(userId)).forEach(this::lockFamily);
     dsl.update(REFRESH_TOKEN)
         .set(REFRESH_TOKEN.REVOKED, true)
         .set(REFRESH_TOKEN.REVOKED_AT, LocalDateTime.now())

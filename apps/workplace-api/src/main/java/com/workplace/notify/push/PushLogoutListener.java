@@ -18,6 +18,6 @@ public class PushLogoutListener {
    */
   @EventListener
   public void onPushDeviceLoggedOut(PushDeviceLoggedOutEvent event) {
-    repo.deleteByUserAndEndpoint(event.userId(), event.endpoint());
+    repo.deleteByUserAndEndpoint(event.userId(), event.endpoint(), event.registeredBefore());
   }
 }

@@ -121,6 +121,23 @@ describe('usePushSyncOnLogin (WP-3359)', () => {
     expect(abortPushRequests).toHaveBeenCalledTimes(1)
   })
 
+  test('다른 사용자가 다른 탭에서 로그아웃하면 끊지도 멈추지도 않는다 (WP-3461)', async () => {
+    syncPushOnLogin.mockResolvedValue('retry')
+    renderSync()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    const logoutOf = (newValue: string) =>
+      act(() => void window.dispatchEvent(new StorageEvent('storage', { key: PUSH_LOGOUT_KEY, newValue })))
+    logoutOf('1000:2')
+    expect(abortPushRequests).not.toHaveBeenCalled()
+    await advance(5_000)
+    expect(syncPushOnLogin).toHaveBeenCalledTimes(2)
+    // 같은 사용자의 로그아웃이면 끊고 멈춘다.
+    logoutOf('1001:1')
+    expect(abortPushRequests).toHaveBeenCalledTimes(1)
+    await advance(3_600_000)
+    expect(syncPushOnLogin).toHaveBeenCalledTimes(2)
+  })
+
   test('다른 탭에서 로그아웃하면 남은 재시도를 버린다 (WP-3359)', async () => {
     syncPushOnLogin.mockResolvedValue('retry')
     renderSync()
