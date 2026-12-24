@@ -64,6 +64,8 @@ public class DriveFolderService {
         folders
             .insertIfAbsent(spaceId, parentId, folderName)
             .orElseThrow(() -> new DriveDuplicateNameException(folderName));
+    // 공간·부모 행, 이름 유일 인덱스를 기다렸을 수 있어 넣은 뒤 권한을 다시 본다 — 거절되면 롤백(WP-3405).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     notifier.itemsChanged(OP_CREATED, spaceId, List.of(id), callerId);
     return folders.findById(id).orElseThrow(() -> new DriveFolderNotFoundException(id));
   }
@@ -95,6 +97,8 @@ public class DriveFolderService {
       Optional<Long> inserted = folders.insertIfAbsent(spaceId, parentId, nfcName);
       if (inserted.isPresent()) {
         long id = inserted.get();
+        // 넣기까지 기다리는 사이 권한을 잃었으면 거절하고 롤백한다(WP-3405).
+        perms.requireRole(spaceId, callerId, "EDITOR");
         // 이 호출이 실제로 넣었을 때만 생성 알림을 낸다.
         notifier.itemsChanged(OP_CREATED, spaceId, List.of(id), callerId);
         return folders.findById(id).orElseThrow(() -> new DriveFolderNotFoundException(id));
@@ -404,10 +408,11 @@ public class DriveFolderService {
   }
 
   /**
-   * 폴더 복사의 본체 — 원본 하위 잠금 → 동명 검사 → 용량 잠금 → 파일 잠금 → 권한 재확인 → 할당량 → 복제 → 할당량 → 알림. 권한·공간 구조 잠금·대상 폴더
-   * 확인은 호출자가 끝낸 뒤 부른다. 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
+   * 폴더 복사의 본체 — 원본 하위 잠금 → 동명 검사 → 용량 잠금 → 파일 잠금 → 권한 재확인 → 할당량 → 복제 → 권한 재확인 → 할당량 → 알림. 권한·공간 구조
+   * 잠금·대상 폴더 확인은 호출자가 끝낸 뒤 부른다. 공간을 넘는 복사({@link DriveSpaceTransferService}, WP-3316)도 함께 쓴다.
    *
-   * @param recheckEditable 마지막 잠금 뒤 호출자의 편집 권한 확인 — 기다리는 사이 잃었으면 blob 을 만들기 전에 거절한다(WP-3366)
+   * @param recheckEditable 호출자의 편집 권한 확인 — 마지막 잠금 뒤(blob 을 만들기 전, WP-3366)와 복제 INSERT 뒤(WP-3405)에
+   *     부른다
    */
   DriveFolderResponse copyLocked(
       long callerId,
@@ -441,6 +446,8 @@ public class DriveFolderService {
             targetParentId,
             src.name(),
             new HashSet<>());
+    // 복제하며 넣는 INSERT 가 같은 이름을 쓰던 요청을 기다릴 수 있어 다시 본다(WP-3405).
+    recheckEditable.run();
     // 폴더는 공유 잠금이라 센 뒤에 다른 곳에서 옮겨 온 파일까지 복제했을 수 있다 — 다 만든 뒤 한도를 다시 보고, 넘었으면 모두 되돌린다.
     quota.assertWithinQuota(0);
     notifier.itemsChanged(OP_CREATED, targetSpaceId, List.of(newRootId), callerId);

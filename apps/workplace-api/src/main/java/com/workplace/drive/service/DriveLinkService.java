@@ -458,6 +458,8 @@ public class DriveLinkService {
     }
     long driveFileId = fileRepo.insert(spaceId, folderId, fileId, name);
     fileRepo.promoteFile(fileId); // expires_at = NULL(영구화)
+    // 공간·폴더·file 행을 기다렸을 수 있어 마지막 쓰기 뒤에 권한을 다시 본다 — 거절되면 만료 해제까지 롤백(WP-3405).
+    perms.requireRole(spaceId, callerId, "EDITOR");
     notifier.itemsChanged(OP_CREATED, spaceId, List.of(driveFileId), callerId);
     return fileRepo
         .findResponse(driveFileId)
