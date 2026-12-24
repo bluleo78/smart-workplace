@@ -1,5 +1,5 @@
 // 위키 @ 멘션 통합 검색 — 유저·위키페이지·이슈를 한 쿼리로 병합한다.
-// 세 백엔드 엔드포인트를 병렬 호출(Promise.all) 후 타입별 상위 N개씩 합쳐 후보 리스트를 만든다.
+// 세 백엔드 엔드포인트를 병렬 호출(Promise.allSettled) 후 타입별 상위 N개씩 합쳐 후보 리스트를 만든다(셋 다 실패할 때만 실패).
 // 응답 봉투가 셋 다 달라(유저=PageResponse.content, 페이지=배열, 이슈=items) 여기서 정규화한다.
 
 import { useQuery } from '@tanstack/react-query'
@@ -42,32 +42,35 @@ export const wikiEntitySearchKeys = {
 
 /**
  * @ 멘션 통합 검색 훅. query 가 비면 비활성(빈 결과). spaceId 는 위키 검색의 우선 스페이스.
- * 세 소스를 병렬 호출하되, 한 소스가 실패해도 나머지는 보이도록 개별 catch 로 빈 배열 폴백한다.
+ * 세 소스를 병렬 호출하되, 일부가 실패해도 나머지 후보는 보인다. 셋 다 실패하면 「결과 없음」과 구분되게 실패로 끝난다(WP-3412).
  */
 export function useWikiEntitySearch(query: string, spaceId: number) {
   const trimmed = query.trim()
   return useQuery<WikiEntityCandidate[]>({
     queryKey: wikiEntitySearchKeys.search(trimmed, spaceId),
     queryFn: async () => {
-      // 유저: 구성원 디렉터리(/members) 검색. 검색 실패는 빈 배열로 흡수(다른 타입은 계속 노출).
+      // 유저: 구성원 디렉터리(/members) 검색.
       // #833: 이전에는 계정 관리 API(/users, ADMIN 전용)를 써서 일반 구성원은 @유저 멘션이 통째로
       // 비어 보였다 — 사람을 고르는 일은 디렉터리 조회다.
-      const usersP = membersApi
-        .getMembers({ search: trimmed, size: PER_TYPE })
-        .then((r) => r.data.content)
-        .catch(() => [])
+      const usersP = membersApi.getMembers({ search: trimmed, size: PER_TYPE }).then((r) => r.data.content)
       // 위키 페이지: WikiSearchResult[]. 스페이스 제한 없이(멤버 스페이스 전체) 검색하고,
       // 아래에서 현재 spaceId 를 앞으로 정렬해 "현재 스페이스 우선"을 만든다(크로스-스페이스 멘션 허용).
-      const pagesP = wikiApi
-        .search(trimmed)
-        .then((r) => r.data)
-        .catch(() => [])
+      const pagesP = wikiApi.search(trimmed).then((r) => r.data)
       // 이슈: /me/issues?q= 횡단 검색 → IssueSearchResponse.items.
-      const issuesP = fetchMeIssues({ q: trimmed }, null, PER_TYPE)
-        .then((r) => r.items)
-        .catch(() => [])
+      const issuesP = fetchMeIssues({ q: trimmed }, null, PER_TYPE).then((r) => r.items)
 
-      const [users, pages, issues] = await Promise.all([usersP, pagesP, issuesP])
+      // 실패한 소스는 빈 배열로 흡수하고, 셋 다 거부됐을 때만 첫 이유를 던진다(WP-3412).
+      const [userResult, pageResult, issueResult] = await Promise.allSettled([usersP, pagesP, issuesP])
+      if (
+        userResult.status === 'rejected' &&
+        pageResult.status === 'rejected' &&
+        issueResult.status === 'rejected'
+      ) {
+        throw userResult.reason
+      }
+      const users = userResult.status === 'fulfilled' ? userResult.value : []
+      const pages = pageResult.status === 'fulfilled' ? pageResult.value : []
+      const issues = issueResult.status === 'fulfilled' ? issueResult.value : []
 
       const candidates: WikiEntityCandidate[] = []
       for (const u of users.slice(0, PER_TYPE)) {
@@ -95,5 +98,7 @@ export function useWikiEntitySearch(query: string, spaceId: number) {
     enabled: trimmed.length >= 1,
     // 연속 타이핑 중 동일 query 재요청 억제(useUserSearch 패턴).
     staleTime: 30_000,
+    // 다시 시도하지 않고 실패를 바로 알린다 — 글자를 고치면 다시 찾는다(WP-3412).
+    retry: false,
   })
 }

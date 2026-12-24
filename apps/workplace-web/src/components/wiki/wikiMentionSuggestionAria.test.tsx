@@ -9,9 +9,12 @@ import { editorOf } from '@/test/kits/richEditor'
 import { settleAbsence } from '@/test/nextFrames'
 
 import type { WikiEntityCandidate } from '../../hooks/queries/useWikiEntitySearch'
-import { createWikiMentionExtension, type WikiMentionContext } from './wikiMentionSuggestion'
+import { createWikiMentionExtension, toMentionResult, type WikiMentionContext } from './wikiMentionSuggestion'
 
 const ATTRS = ['aria-haspopup', 'aria-controls', 'aria-activedescendant']
+
+const searching = () => screen.queryByTestId('wiki-mention-searching')
+const status = () => screen.getByTestId('wiki-mention-status')
 
 /** 부를 때마다 내용이 같은 새 배열(재조회·공동 편집 갱신을 흉내낸다). */
 const candidates = (): WikiEntityCandidate[] => [
@@ -63,8 +66,8 @@ async function setup(initial: WikiEntityCandidate[] = candidates(), { auto = tru
     return passed
   }
   /** 지금 검색어의 후보가 늦게 도착한 것처럼 채우고 열린 팝업을 갱신한다. */
-  const refresh = async (items?: WikiEntityCandidate[]) => {
-    if (items) ctx.resultRef.current = { query, items }
+  const refresh = async (items?: WikiEntityCandidate[], failed = false) => {
+    if (items) ctx.resultRef.current = { query, items, failed }
     act(() => ctx.refresh.current())
     await flush()
   }
@@ -280,8 +283,6 @@ describe('노트 @ 멘션 후보 (WP-3294)', () => {
 })
 
 describe('노트 @ 멘션 검색 중 (WP-3314)', () => {
-  const searching = () => screen.queryByTestId('wiki-mention-searching')
-  const status = () => screen.getByTestId('wiki-mention-status')
   const selectedOptions = () => options().filter((o) => o.getAttribute('aria-selected') === 'true')
 
   it('결과가 오기 전에는 「검색 중…」을 보이고 알리며, 오면 첫 후보를 알린다', async () => {
@@ -355,12 +356,12 @@ describe('노트 @ 멘션 검색 중 (WP-3314)', () => {
     expect(t.mentions()).toEqual(['PAGE-11'])
   })
 
-  it('`@` 만 치면 아무것도 알리지 않고, 검색어를 치면 결과를 알린다', async () => {
+  it('`@` 만 치면 입력 안내를 알리고, 검색어를 치면 결과를 알린다', async () => {
     const t = await setup([])
     await t.type('@')
-    await vi.waitFor(() => expect(screen.getByTestId('wiki-mention-empty')).toBeInTheDocument())
-    await t.flush()
-    expect(status()).toBeEmptyDOMElement()
+    expect(screen.getByTestId('wiki-mention-idle')).toHaveTextContent('이름이나 제목을 입력하세요')
+    expect(screen.queryByTestId('wiki-mention-empty')).toBeNull()
+    await vi.waitFor(() => expect(status()).toHaveTextContent('이름이나 제목을 입력하세요'))
 
     await t.type('문')
     await vi.waitFor(() => expect(status()).toHaveTextContent('결과 없음'))
@@ -438,5 +439,95 @@ describe('노트 @ 멘션 검색 중 (WP-3314)', () => {
     await t.type('@문')
     await vi.waitFor(() => expect(options()).toHaveLength(3))
     expect(searching()).toBeNull()
+  })
+})
+
+describe('노트 @ 멘션 안내와 보조 키 (WP-3412)', () => {
+  const idle = () => screen.queryByTestId('wiki-mention-idle')
+  const failed = () => screen.queryByTestId('wiki-mention-failed')
+  const empty = () => screen.queryByTestId('wiki-mention-empty')
+
+  it('검색이 모두 실패하면 「결과 없음」이 아니라 실패를 보이고 알리며, 다시 찾아 후보가 오면 목록이 된다', async () => {
+    const t = await setup(candidates(), { auto: false })
+    await t.type('@문')
+    await t.refresh([], true)
+    expect(failed()).toHaveTextContent('후보를 불러오지 못했습니다')
+    await vi.waitFor(() => expect(status()).toHaveTextContent('후보를 불러오지 못했습니다'))
+    expect(empty()).toBeNull()
+    expectClosed(t.el)
+
+    // 글자를 고치면 다시 찾는 중이다 — 앞 실패 안내가 남지 않는다.
+    await t.type('서')
+    expect(searching()).toBeInTheDocument()
+    expect(failed()).toBeNull()
+
+    await t.refresh(candidates())
+    expect(options()).toHaveLength(3)
+    expect(failed()).toBeNull()
+  })
+
+  it('실패한 검색어를 다시 찾는 동안에는 앞 실패 안내 대신 「검색 중…」을 보이고 Enter 를 삼킨다', async () => {
+    const t = await setup(candidates(), { auto: false })
+    await t.type('@문')
+    await t.refresh([], true)
+    expect(failed()).toBeInTheDocument()
+
+    // WikiEditor 처럼 「같은 검색어를 불러오는 중」을 묶음으로 바꿔 싣는다.
+    t.ctx.resultRef.current = toMentionResult(
+      '문',
+      { isLoading: true, isError: false, isPaused: false },
+      t.ctx.resultRef.current,
+    )
+    await t.refresh()
+    expect(searching()).toHaveTextContent('검색 중…')
+    expect(failed()).toBeNull()
+    await vi.waitFor(() => expect(status()).toHaveTextContent('검색 중…'))
+    expect(await t.key('Enter')).toBe(false)
+    expect(t.editor.state.doc.childCount).toBe(1)
+  })
+
+  it('글자를 지워 @ 만 남으면 앞 후보가 아니라 입력 안내를 보인다', async () => {
+    const t = await setup(candidates(), { auto: false })
+    await t.type('@문')
+    await t.refresh(candidates())
+    expect(options()).toHaveLength(3)
+    act(() => {
+      const end = t.editor.state.selection.from
+      t.editor.commands.deleteRange({ from: end - 1, to: end })
+    })
+    await t.flush()
+    expect(t.editor.state.doc.textContent).toBe('@')
+    expect(idle()).toBeInTheDocument()
+    expect(options()).toHaveLength(0)
+    expect(searching()).toBeNull()
+    expectClosed(t.el)
+  })
+
+  it.each<KeyboardEventInit>([{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }])(
+    '후보가 떠 있어도 %o 와 함께 누른 화살표·Enter 는 편집기로 넘긴다',
+    async (init) => {
+      const t = await setup()
+      await openMenu(t)
+      const first = options()[0].id
+      // true 는 편집기가 키를 받았다는 뜻이다(목록이 삼키지 않는다).
+      expect(await t.key('ArrowDown', init)).toBe(true)
+      expect(t.el).toHaveAttribute('aria-activedescendant', first)
+      expect(await t.key('ArrowUp', init)).toBe(true)
+      expect(t.el).toHaveAttribute('aria-activedescendant', first)
+      await t.key('Enter', init)
+      expect(t.mentions()).toEqual([])
+    },
+  )
+
+  it('Shift+Enter 는 후보 대신 줄을 바꾼다', async () => {
+    const t = await setup()
+    await openMenu(t)
+    await t.key('Enter', { shiftKey: true })
+    expect(t.mentions()).toEqual([])
+    let breaks = 0
+    t.editor.state.doc.descendants((node) => {
+      if (node.type.name === 'hardBreak') breaks += 1
+    })
+    expect(breaks).toBe(1)
   })
 })

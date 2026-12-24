@@ -3,7 +3,7 @@
 // 결과/게이트/쿼리브리지를 전부 ref 로 주입한다(스테일 클로저 회피, slash 확장과 동일 패턴).
 //
 // 비동기 브리지: suggestion 의 char/query 변화는 ctx.onQueryChange(query) 로 컴포넌트에 알리고,
-// 컴포넌트가 검색이 끝날 때마다 { query, items } 한 묶음을 ctx.resultRef 에 채운 뒤 ctx.refresh() 로 열린
+// 컴포넌트가 검색 상태가 바뀔 때마다 WikiMentionResult 한 묶음을 ctx.resultRef 에 채운 뒤 ctx.refresh() 로 열린
 // 팝업을 강제 갱신한다. 팝업은 그릴 때마다 그 순간의 resultRef 를 읽고, 묶음의 검색어가 지금 검색어와 다르면
 // 「검색 중」으로 그린다 — 갱신 알림과 onStart/onUpdate 의 순서가 어떻든 앞 후보가 지금 결과로 보이지 않는다(WP-3314).
 //
@@ -27,17 +27,36 @@ import { rememberMentionLabel } from './wikiMentionLabels'
 import { WikiMentionList, type WikiMentionListHandle } from './WikiMentionList'
 import { createSuggestionPopup } from './wikiSuggestionPopup'
 
-/** 검색이 끝난 결과. query 는 이 후보를 찾은 검색어(onQueryChange 로 받은 그대로). */
+/** 목록에 넘기는 검색 결과. query 는 이 후보를 찾은 검색어(onQueryChange 로 받은 그대로). */
 export interface WikiMentionResult {
-  query: string
+  /** null 이면 아직 어느 검색어의 결과도 아니다 — 목록은 「검색 중」으로 그린다(WP-3412). */
+  query: string | null
   items: WikiEntityCandidate[]
+  /** 이 검색어를 찾지 못했다 — 후보가 없는 것과 다르다(WP-3412). */
+  failed?: boolean
+}
+
+/**
+ * 검색 훅의 상태를 목록에 넘길 결과 묶음으로 바꾼다. 불러오는 중이면 앞 후보만 남겨 「검색 중」으로 그린다(WP-3314).
+ * 앞 검색어·실패는 버린다 — 같은 검색어를 다시 가져오는 동안(지웠다 되돌림·연결 복구) 앞 실패 안내가 남지 않게(WP-3412).
+ * 받은 후보가 있으면 재조회가 실패해도 그 후보를 쓰고, 후보 없이 실패·멈춤(오프라인)이면 failed 다(WP-3412).
+ */
+export function toMentionResult(
+  query: string,
+  search: { data?: WikiEntityCandidate[]; isLoading: boolean; isError: boolean; isPaused: boolean },
+  previous: WikiMentionResult,
+): WikiMentionResult {
+  if (search.isLoading) return { query: null, items: previous.items }
+  if (search.data) return { query, items: search.data }
+  if (search.isError || search.isPaused) return { query, items: [], failed: true }
+  return { query, items: [] }
 }
 
 // 확장이 외부 React 상태를 스테일 없이 참조하기 위한 컨텍스트(전부 ref/콜백).
 export interface WikiMentionContext {
   // OWNER|EDITOR 일 때만 true. allow 게이트가 매 트리거마다 읽는다.
   canEditRef: { current: boolean }
-  // 끝난 마지막 결과. query 가 지금 검색어와 다르면 아직 검색 중이다(WP-3314). 처음 값은 { query: '', items: [] }.
+  // 마지막 검색 결과(실패 포함). query 가 지금 검색어와 다르거나 null 이면 아직 검색 중이다(WP-3314·WP-3412). 처음 값은 { query: '', items: [] }.
   resultRef: { current: WikiMentionResult }
   // 현재 suggestion query 변경을 컴포넌트로 통지(컴포넌트가 검색 쿼리 state 에 반영).
   onQueryChange: (query: string) => void
@@ -83,10 +102,12 @@ export function createWikiMentionExtension(ctx: WikiMentionContext): Extension {
             const popup = createSuggestionPopup()
             const { onPopupChange } = popup
             // 목록에 넘길 props — 그리는 순간의 결과를 붙이고, 지금 검색어의 결과가 아니면 검색 중이다(WP-3314).
+            // failed 는 「결과 없음」 대신 실패를 알리게 한다(WP-3412).
             const view = (props: SuggestionProps<WikiEntityCandidate>) => ({
               ...props,
               items: ctx.resultRef.current.items,
               searching: ctx.resultRef.current.query !== props.query,
+              failed: ctx.resultRef.current.failed ?? false,
               onPopupChange,
             })
             return {
