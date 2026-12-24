@@ -1,9 +1,10 @@
 // 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — OneDrive(WP-3354)·SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
-// 새 폴더·이름 변경·삭제도 여기서 한다(WP-3356). 이동·복사는 원본 서비스(OneDrive·SharePoint)에서 한다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 새 폴더·이름 변경·삭제(WP-3356)와 라이브러리 안에서의 이동·다른 라이브러리로도 되는 복사(WP-3357)도 여기서 한다.
+// 폴더를 여는 것은 push 라 뒤로 가기가 위 폴더다.
 // Office 파일은 Office 웹을 새 창으로 열어 편집한다(WP-3355) — 저장은 Microsoft 쪽이라 Works 서버를 거치지 않는다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
-import { Download, ExternalLink, Folder, MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react'
+import { Copy, Download, ExternalLink, Folder, FolderInput, MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react'
 import { type ChangeEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -45,6 +46,7 @@ import {
   m365MetaLine,
   m365ParentFolderId,
   m365SizeLabel,
+  m365TruncatedNotice,
   officeEditUrl,
   parseAccount,
 } from '@/lib/m365Drive'
@@ -53,6 +55,7 @@ import type { SharePointItem } from '@/types/m365Drive'
 
 import { M365EditDialogs, type M365EditDialogsHandle } from './m365/M365EditDialogs'
 import { M365QueryState } from './m365/M365QueryState'
+import { M365TransferDialog, type M365TransferDialogHandle } from './m365/M365TransferDialog'
 import { M365UploadConflictDialog } from './m365/M365UploadConflictDialog'
 import { M365WriteConsentNotice } from './m365/M365WriteConsentNotice'
 import { useM365Upload } from './m365/useM365Upload'
@@ -70,14 +73,12 @@ const ROW_GRID =
 const SOURCE_COPY = {
   OneDrive: {
     open: 'OneDrive에서 열기',
-    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 OneDrive 에서 합니다',
-    truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',
+    truncated: m365TruncatedNotice('OneDrive'),
     table: 'OneDrive 파일',
   },
   SharePoint: {
     open: 'SharePoint에서 열기',
-    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
-    truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
+    truncated: m365TruncatedNotice('SharePoint'),
     table: 'SharePoint 파일',
   },
 } as const
@@ -235,6 +236,9 @@ export function DriveM365LibraryView() {
   // ── 정리(WP-3356) ── 창이 여는 순간의 자리·항목을 붙잡는다.
   // ref 대신 state — 행 메뉴 빌더가 렌더 중 불린다(DrivePage 의 폴더 이름 창과 같은 이유).
   const [editDialogs, setEditDialogs] = useState<M365EditDialogsHandle | null>(null)
+  const [transferDialog, setTransferDialog] = useState<M365TransferDialogHandle | null>(null)
+  /** 지운·옮긴 파일은 기억에서도 뺀다 — 잘린 목록 뒤 파일이 묶음에 남지 않게. */
+  const forgetItem = (id: string) => setKept((k) => (k?.item.id === id ? null : k))
   /** 지금 보는 곳 — 목록을 받은 뒤에만 있다(계정이 그때 정해진다). */
   const place = data ? { driveId, itemId: itemId ?? null, accountId: data.accountId } : null
 
@@ -267,6 +271,11 @@ export function DriveM365LibraryView() {
     }
     actions.push(...links)
     if (place) actions.push({ key: 'rename', label: '이름 변경', icon: <Pencil />, onSelect: () => editDialogs?.rename(place, item) })
+    if (place) {
+      const from = { ...place, path, libraryName }
+      actions.push({ key: 'move', label: '이동', icon: <FolderInput />, onSelect: () => transferDialog?.open('move', from, item) })
+      actions.push({ key: 'copy', label: '복사', icon: <Copy />, onSelect: () => transferDialog?.open('copy', from, item) })
+    }
     const webUrl = item.webUrl
     if (webUrl) {
       actions.push({
@@ -290,7 +299,7 @@ export function DriveM365LibraryView() {
     body = (
       <>
         <p className={cn('py-2 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-notice">
-          {copy.notice}
+          내 Microsoft 권한으로 볼 수 있는 파일만 보입니다
         </p>
         {data.items.length === 0 ? (
           <div data-testid="drive-m365-empty">
@@ -412,10 +421,17 @@ export function DriveM365LibraryView() {
         ref={setEditDialogs}
         onConsentRequired={requireConsent}
         onConsentOk={clearConsentOf}
-        // 지운 파일은 기억에서도 뺀다 — 잘린 목록 뒤 파일이 묶음에 남지 않게.
-        onDeleted={(id) => setKept((k) => (k?.item.id === id ? null : k))}
+        onDeleted={forgetItem}
         returnFocus={() => dropzone.current?.focus()}
         returnFolderFocus={() => focusButtonOrList(newFolderButton.current)}
+      />
+      <M365TransferDialog
+        ref={setTransferDialog}
+        libraries={libs.data}
+        onConsentRequired={requireConsent}
+        onConsentOk={clearConsentOf}
+        onDeleted={forgetItem}
+        returnFocus={() => dropzone.current?.focus()}
       />
       {viewer.bundle && (
         <AttachmentViewer

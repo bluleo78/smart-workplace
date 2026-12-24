@@ -3,6 +3,7 @@ package com.workplace.drive.m365.exception;
 import com.workplace.global.exception.CodedException;
 import com.workplace.mail.exception.GraphHttpException;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 
 /** SharePoint 업로드 거절(WP-3310) — 상태·문구·사유 코드(errors.code)를 정적 팩터리가 정한다. 웹은 코드로 다시 시도 여부를 고른다. */
@@ -54,22 +55,34 @@ public class SharePointUploadException extends RuntimeException implements Coded
   }
 
   /**
+   * HTTP 상태 없이 Graph 오류 코드({@code error.code})만으로 가를 수 있는 거절 — 이름 겹침·잠김·공간 부족. 그 밖(null 포함)은 빈 값이다.
+   * 접수 뒤에 드러나는 복사 실패도 이 판정을 함께 쓴다.
+   */
+  static Optional<SharePointUploadException> fromErrorCode(String errorCode) {
+    String graphCode = errorCode == null ? "" : errorCode;
+    if (graphCode.equalsIgnoreCase("nameAlreadyExists")) {
+      return Optional.of(nameConflict());
+    }
+    if (graphCode.equalsIgnoreCase("resourceLocked")) {
+      return Optional.of(fileLocked());
+    }
+    if (graphCode.equalsIgnoreCase("quotaLimitReached")
+        || graphCode.equalsIgnoreCase("insufficientStorage")) {
+      return Optional.of(quotaExceeded());
+    }
+    return Optional.empty();
+  }
+
+  /**
    * Graph 오류를 업로드 API 오류로 바꾼다. 오류 코드 판정이 상태보다 먼저다. 표에 없는 것은 그대로 돌려줘 5xx 로 나가고 화면이 다시 보낸다.
    *
    * @param session true 면 열린 업로드 세션 호출(조각·상태·완료·취소), false 면 시작·빈 파일. 세션 호출은 사전 인증 주소만 쓰므로 401 은
    *     권한이 아니라 주소가 낡은 것(만료)이다
    */
   public static RuntimeException fromGraph(GraphHttpException e, boolean session) {
-    String graphCode = e.errorCode() == null ? "" : e.errorCode();
-    if (graphCode.equalsIgnoreCase("nameAlreadyExists")) {
-      return nameConflict();
-    }
-    if (graphCode.equalsIgnoreCase("resourceLocked")) {
-      return fileLocked();
-    }
-    if (graphCode.equalsIgnoreCase("quotaLimitReached")
-        || graphCode.equalsIgnoreCase("insufficientStorage")) {
-      return quotaExceeded();
+    Optional<SharePointUploadException> byCode = fromErrorCode(e.errorCode());
+    if (byCode.isPresent()) {
+      return byCode.get();
     }
     return switch (e.status()) {
       case 401 -> session ? expired() : forbidden();

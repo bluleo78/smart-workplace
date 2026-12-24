@@ -50,6 +50,8 @@ describe('formatAuditAction / formatAuditResource (#109, #778, WP-335, WP-369)',
     expect(formatAuditAction('SHAREPOINT_FOLDER_CREATE')).toBe('SharePoint 새 폴더');
     expect(formatAuditAction('SHAREPOINT_ITEM_RENAME')).toBe('SharePoint 이름 변경');
     expect(formatAuditAction('SHAREPOINT_ITEM_DELETE')).toBe('SharePoint 삭제');
+    expect(formatAuditAction('SHAREPOINT_ITEM_MOVE')).toBe('SharePoint 이동');
+    expect(formatAuditAction('SHAREPOINT_ITEM_COPY')).toBe('SharePoint 복사');
     expect(warn).not.toHaveBeenCalled();
   });
 

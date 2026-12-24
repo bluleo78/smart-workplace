@@ -87,6 +87,32 @@ export interface M365RenameBody {
   name: string
 }
 
+/** 이동 본문(WP-3357) — targetItemId 가 없으면 라이브러리 루트. */
+export interface M365MoveBody {
+  accountId: number
+  targetItemId?: string
+}
+
+/** 복사 본문(WP-3357) — targetItemId 가 없으면 대상 라이브러리의 루트. */
+export interface M365CopyBody {
+  accountId: number
+  targetDriveId: string
+  targetItemId?: string
+}
+
+/** 접수한 복사의 상태(WP-3357) — code·message 는 FAILED 만. */
+export interface M365CopyStatus {
+  status: 'IN_PROGRESS' | 'COMPLETED' | 'FAILED'
+  code?: string
+  message?: string
+}
+
+/** 이동·복사를 시작한 자리(WP-3357) — 올릴 자리에 지금 폴더의 경로(루트면 빈 배열)와 라이브러리 이름을 더한다. */
+export interface M365TransferPlace extends M365UploadPlace {
+  path: SharePointPathSegment[]
+  libraryName: string
+}
+
 /** 같은 이름이 있을 때의 처리 방법(WP-3310) — 실패 / 새 이름으로 / 덮어쓰기. */
 export type UploadConflict = 'FAIL' | 'RENAME' | 'REPLACE'
 

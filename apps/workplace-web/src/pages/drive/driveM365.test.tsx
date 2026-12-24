@@ -537,7 +537,7 @@ describe('라이브러리 화면', () => {
     expect(screen.getByTestId('drive-m365-meta-I1')).toHaveTextContent('김하나')
     expect(screen.getByTestId('drive-m365-badge').textContent).toBe('SharePoint')
     expect(screen.getByTestId('drive-m365-notice')).toHaveTextContent(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보입니다',
     )
     expect(screen.getByRole('heading', { level: 1, name: /영업팀 · 문서|문서/ })).toBeInTheDocument()
   })
@@ -588,7 +588,7 @@ describe('라이브러리 화면', () => {
     const full = childrenHandler(listing({ truncated: true }))
     const first = renderLibrary('/drive/m365/drives/b!t1', [full.handler])
     expect(await screen.findByTestId('drive-m365-notice')).toHaveTextContent(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보입니다',
     )
     expect(screen.getByTestId('drive-m365-truncated')).toHaveTextContent(
       '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
@@ -633,7 +633,7 @@ describe('라이브러리 화면', () => {
     expect(within(box).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
   })
 
-  test('이동·복사 단추는 없고 새 폴더·업로드는 목록을 받은 뒤에 보인다', async () => {
+  test('머리 줄에 이동·복사 단추는 없고 새 폴더·업로드는 목록을 받은 뒤에 보인다', async () => {
     const { handler } = childrenHandler(listing())
     renderLibrary('/drive/m365/drives/b!t1', [handler])
     expect(screen.queryByRole('button', { name: '업로드' })).toBeNull()
@@ -671,7 +671,7 @@ describe('라이브러리 화면', () => {
     expect(link).toHaveTextContent('OneDrive에서 열기')
     expect(link).toHaveAttribute('href', 'https://sp-my/root')
     expect(screen.getByTestId('drive-m365-notice').textContent).toBe(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 OneDrive 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보입니다',
     )
     expect(screen.getByTestId('drive-m365-truncated').textContent).toBe(
       '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',

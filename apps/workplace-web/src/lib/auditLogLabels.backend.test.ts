@@ -29,7 +29,8 @@ const EXPECTED_UNRESOLVED: string[] = [
   // 상수(WIKI_RECORDING_UPLOAD/DOWNLOAD/DELETE)로 넘긴다. 전부 라벨이 있다.
   'com/workplace/wiki/recording/service/RecordingAudit.java: action action',
   // SharePoint·OneDrive 쓰기 감사(SharePointAudit.record, WP-3356) — 액션은 SharePointUploadService(SHAREPOINT_FILE_UPLOAD)·
-  // SharePointEditService(SHAREPOINT_FOLDER_CREATE/ITEM_RENAME/ITEM_DELETE)가 상수로 넘긴다. 전부 라벨이 있다.
+  // SharePointEditService(SHAREPOINT_FOLDER_CREATE/ITEM_RENAME/ITEM_DELETE/ITEM_MOVE/ITEM_COPY)·SharePointCopyService
+  // (ITEM_COPY)가 상수로 넘긴다. 전부 라벨이 있다.
   'com/workplace/drive/m365/SharePointAudit.java: action action',
 ];
 

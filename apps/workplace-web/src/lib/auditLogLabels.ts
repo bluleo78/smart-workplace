@@ -70,10 +70,12 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'FILE_UPLOAD', label: '파일 업로드' },
   // WP-3310: SharePoint 라이브러리에 파일 올리기(SharePointUploadService) — 성공·실패 모두 남는다.
   { value: 'SHAREPOINT_FILE_UPLOAD', label: 'SharePoint 파일 업로드' },
-  // WP-3356: SharePoint 라이브러리 정리(SharePointEditService) — 성공·실패 모두 남는다.
+  // WP-3356·WP-3357: SharePoint 라이브러리 정리(SharePointEditService) — 성공·실패 모두 남는다.
   { value: 'SHAREPOINT_FOLDER_CREATE', label: 'SharePoint 새 폴더' },
   { value: 'SHAREPOINT_ITEM_RENAME', label: 'SharePoint 이름 변경' },
   { value: 'SHAREPOINT_ITEM_DELETE', label: 'SharePoint 삭제' },
+  { value: 'SHAREPOINT_ITEM_MOVE', label: 'SharePoint 이동' },
+  { value: 'SHAREPOINT_ITEM_COPY', label: 'SharePoint 복사' },
   { value: 'FILE_VERSION_CREATED', label: '파일 새 버전 생성' },
   { value: 'FILE_RENAME', label: '파일 이름 변경' },
   { value: 'FILE_DELETE', label: '파일 삭제' },

@@ -844,6 +844,152 @@ public class GraphApiClient {
   }
 
   /**
+   * 항목을 같은 드라이브의 다른 폴더로 옮긴다(WP-3357). 옮길 곳에 같은 이름이 있을 때의 동작은 Graph 문서에 없어, 덮거나 번호를 붙이지 않고 실패시키도록 함께
+   * 적는다.
+   *
+   * @param targetFolderId 옮길 곳 폴더의 실제 id(루트도 {@code root} 별칭이 아니라 id)
+   * @return 옮긴 driveItem
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·id 없는 응답
+   */
+  public JsonNode moveItem(String accessToken, String itemPath, String targetFolderId) {
+    byte[] json =
+        toJsonBytes(
+            Map.of(
+                "parentReference",
+                Map.of("id", targetFolderId),
+                "@microsoft.graph.conflictBehavior",
+                "fail"));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "moveItem",
+            () ->
+                authorized(GRAPH_BASE_URL + itemPath, accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(json)));
+    return requireDriveItem("moveItem", readJson("moveItem", resp));
+  }
+
+  /**
+   * 복사 확인 주소(Location). 인증 없이 열리는 비밀 주소라 객체를 통째로 로그에 남겨도 새지 않게 가린다.
+   *
+   * @param url 확인 주소
+   */
+  public record CopyMonitor(String url) {
+    @Override
+    public String toString() {
+      return "CopyMonitor[url=***]";
+    }
+  }
+
+  /**
+   * 복사 진행 상태.
+   *
+   * @param errorCode FAILED 일 때의 Graph 오류 코드(응답에 없으면 null)
+   */
+  public record CopyStatus(State state, String errorCode) {
+    /** 진행 중·끝남·실패. */
+    public enum State {
+      RUNNING,
+      DONE,
+      FAILED
+    }
+  }
+
+  /**
+   * 항목 복사를 접수한다(WP-3357) — 다른 드라이브로도 된다. 같은 이름이 있으면 번호를 붙이게 한다. Microsoft 는 접수만 하고 끝났는지는 확인 주소에 물어야
+   * 한다({@link #copyStatus}).
+   *
+   * @param targetFolderId 복사할 곳 폴더의 실제 id
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·확인 주소가 없거나 https 가 아닌 응답(접수됐는지 모른다)
+   */
+  public CopyMonitor copyItem(
+      String accessToken, String itemPath, String targetDriveId, String targetFolderId) {
+    byte[] json =
+        toJsonBytes(
+            Map.of("parentReference", Map.of("driveId", targetDriveId, "id", targetFolderId)));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "copyItem",
+            () ->
+                authorized(
+                        GRAPH_BASE_URL
+                            + itemPath
+                            + "/copy?@microsoft.graph.conflictBehavior=rename",
+                        accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json)));
+    String location = resp.headers().firstValue("Location").orElse("");
+    if (!location.startsWith("https://")) {
+      throw new MailSyncException("Graph copyItem 응답에 확인 주소가 없음");
+    }
+    return new CopyMonitor(location);
+  }
+
+  /**
+   * 복사 확인 주소에 상태를 묻는다(WP-3357). 주소 자체가 권한이라 Authorization 을 보내지 않는다. 본문에 {@code status} 문자열이 있으면
+   * HTTP 상태와 상관없이 그것으로 판정하고, 없으면 3xx 는 끝남(결과 항목 주소로 보내는 응답 — 따라가지 않는다), 2xx 는 진행 중이다.
+   *
+   * @throws GraphHttpException 상태를 말하지 않은 그 밖의 응답
+   * @throws MailSyncException 네트워크 실패
+   */
+  public CopyStatus copyStatus(String monitorUrl) {
+    HttpResponse<String> resp =
+        send(
+            "copyStatus",
+            () ->
+                HttpRequest.newBuilder()
+                    .uri(URI.create(monitorUrl))
+                    .timeout(REQUEST_TIMEOUT)
+                    .GET());
+    JsonNode body = copyStatusBody(resp.body());
+    int status = resp.statusCode();
+    // 문자열일 때만 복사 상태다 — 오류 본문의 숫자 status 를 진행 중으로 읽으면 끝없이 다시 묻는다
+    if (body != null && body.path("status").isString()) {
+      return switch (body.path("status").asString("")) {
+        case "completed" -> new CopyStatus(CopyStatus.State.DONE, null);
+        case "failed", "deleteFailed" ->
+            new CopyStatus(CopyStatus.State.FAILED, copyErrorCode(body.path("error")));
+        default -> new CopyStatus(CopyStatus.State.RUNNING, null);
+      };
+    }
+    if (status >= 300 && status < 400) {
+      return new CopyStatus(CopyStatus.State.DONE, null);
+    }
+    if (status >= 200 && status < 300) {
+      return new CopyStatus(CopyStatus.State.RUNNING, null);
+    }
+    String errorCode = extractErrorCode(resp.body());
+    log.warn("Graph 호출 오류: op=copyStatus status={} errorCode={}", status, errorCode);
+    throw new GraphHttpException(status, errorCode);
+  }
+
+  /** 확인 응답 본문 — 비었거나 JSON 이 아니면 null(HTTP 상태로 판정한다). */
+  private JsonNode copyStatusBody(String body) {
+    try {
+      return mapper.readTree(body);
+    } catch (JacksonException e) {
+      return null;
+    }
+  }
+
+  /** 복사 실패 코드 — {@code error.code}, 없으면 {@code error.details[]} 의 첫 {@code code}, 없으면 null. */
+  private static String copyErrorCode(JsonNode error) {
+    if (error.path("code").isString()) {
+      return error.path("code").asString("");
+    }
+    for (JsonNode detail : error.path("details")) {
+      if (detail.path("code").isString()) {
+        return detail.path("code").asString("");
+      }
+    }
+    return null;
+  }
+
+  /**
    * driveItem 하나를 제한 시간을 두고 읽는다(WP-3356, 정리 전 사전 조회). 공용 {@link #get} 은 제한 시간이 없어, 응답이 오지 않으면 쓰기
    * 요청이 끝나지 않는다.
    *
@@ -870,9 +1016,24 @@ public class GraphApiClient {
   }
 
   /**
-   * 업로드 호출 공통 전송(WP-3310). 요청 만들기까지 여기서 감싸는 까닭: JDK 의 URI 오류·네트워크 오류 문구에는 요청 주소가 그대로 들어갈 수 있어, 원인
-   * 예외를 잇지 않고 종류 이름만 남긴다. 로그에도 작업 이름·상태·오류 코드만 적는다.
+   * 상태를 가리지 않고 한 번 보낸다(WP-3310 업로드, WP-3357 복사 확인). 요청 만들기까지 여기서 감싸는 까닭: JDK 의 URI 오류·네트워크 오류 문구에는
+   * 요청 주소가 그대로 들어갈 수 있어, 원인 예외를 잇지 않고 종류 이름만 남긴다. 로그에도 작업 이름·상태·오류 코드만 적는다.
    */
+  private HttpResponse<String> send(String op, Supplier<HttpRequest.Builder> request) {
+    try {
+      return http.send(request.get().build(), HttpResponse.BodyHandlers.ofString());
+    } catch (IllegalArgumentException e) {
+      throw new MailSyncException("Graph " + op + " 요청 주소가 올바르지 않음");
+    } catch (IOException e) {
+      log.warn("Graph 호출 네트워크 오류: op={} error={}", op, e.getClass().getSimpleName());
+      throw new MailSyncException("Graph " + op + " 네트워크 오류: " + e.getClass().getSimpleName());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MailSyncException("Graph " + op + " 요청이 중단됨");
+    }
+  }
+
+  /** {@link #send} 뒤 2xx 외 응답을 {@link GraphHttpException} 으로 올린다. */
   private HttpResponse<String> sendForStatus(String op, Supplier<HttpRequest.Builder> request) {
     return sendForStatus(op, request, 0);
   }
@@ -883,18 +1044,7 @@ public class GraphApiClient {
    */
   private HttpResponse<String> sendForStatus(
       String op, Supplier<HttpRequest.Builder> request, int expected) {
-    HttpResponse<String> resp;
-    try {
-      resp = http.send(request.get().build(), HttpResponse.BodyHandlers.ofString());
-    } catch (IllegalArgumentException e) {
-      throw new MailSyncException("Graph " + op + " 요청 주소가 올바르지 않음");
-    } catch (IOException e) {
-      log.warn("Graph 호출 네트워크 오류: op={} error={}", op, e.getClass().getSimpleName());
-      throw new MailSyncException("Graph " + op + " 네트워크 오류: " + e.getClass().getSimpleName());
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new MailSyncException("Graph " + op + " 요청이 중단됨");
-    }
+    HttpResponse<String> resp = send(op, request);
     int status = resp.statusCode();
     if (status < 200 || status >= 300) {
       String errorCode = extractErrorCode(resp.body());

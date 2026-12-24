@@ -2,6 +2,7 @@
 import { extractApiErrorCode } from '@/lib/api-error'
 import { formatDateOnly, formatFileSize } from '@/lib/formatters'
 import type {
+  M365AccountLibraries,
   M365LibrariesResponse,
   M365Library,
   SharePointItem,
@@ -39,6 +40,54 @@ export function m365FilePath(driveId: string, itemId: string): string {
 /** 사이드바 라이브러리 줄 이름 — 하나면 팀·사이트 이름, 둘 이상이면 「팀 · 라이브러리」. */
 export function m365LibraryLabel(ownerName: string, library: M365Library, libraryCount: number): string {
   return libraryCount <= 1 ? ownerName : `${ownerName} · ${library.name}`
+}
+
+/** 폴더 목록이 1000개에서 잘렸을 때의 안내 — 화면 목록과 폴더 고르기 창이 함께 쓴다. */
+export function m365TruncatedNotice(service: 'OneDrive' | 'SharePoint'): string {
+  return `항목이 많아 1000개까지만 보입니다 — 나머지는 ${service} 에서 보세요`
+}
+
+/** 라이브러리 묶음 하나(WP-3357) — 사이드바 줄과 복사 창의 선택지가 같이 쓴다. */
+export interface M365LibraryGroup {
+  label: string
+  libraries: { driveId: string; name: string; kind: 'onedrive' | 'team' | 'site' }[]
+}
+
+/**
+ * 한 계정의 라이브러리 묶음 — 내 OneDrive·팀·사이트 순. 겹치면 앞 것만 둔다: 속한 팀의 사이트를 팔로우하면 같은 라이브러리가 양쪽에
+ * 오고, 내 OneDrive 가 사이트 라이브러리로도 올 수 있다. 빠진 라이브러리도 이름 규칙의 개수에는 센다. 빈 묶음은 뺀다.
+ */
+export function m365LibraryGroups(account: M365AccountLibraries | undefined): M365LibraryGroup[] {
+  const seen = new Set<string>()
+  const groups: M365LibraryGroup[] = []
+  const add = (label: string, libraries: M365LibraryGroup['libraries']) => {
+    const fresh = libraries.filter((l) => !seen.has(l.driveId) && seen.add(l.driveId))
+    if (fresh.length > 0) groups.push({ label, libraries: fresh })
+  }
+  const owned = (owners: { name: string; libraries: M365Library[] }[], kind: 'team' | 'site') =>
+    owners.flatMap((owner) =>
+      owner.libraries.map((l) => ({ driveId: l.driveId, name: m365LibraryLabel(owner.name, l, owner.libraries.length), kind })),
+    )
+  if (account?.oneDrive) add('내 OneDrive', [{ driveId: account.oneDrive.driveId, name: MY_ONEDRIVE_NAME, kind: 'onedrive' }])
+  add('팀', owned(account?.teams ?? [], 'team'))
+  add('사이트', owned(account?.sites ?? [], 'site'))
+  return groups
+}
+
+/**
+ * 복사할 곳 후보(WP-3357) — 그 계정의 묶음. 지금 라이브러리가 후보에 없으면(팔로우하지 않은 곳을 링크로 연 경우) 맨 앞에 넣는다 —
+ * 종류는 알 수 없어 site 로 둔다.
+ */
+export function m365CopyTargets(
+  data: M365LibrariesResponse | undefined,
+  accountId: number,
+  current: { driveId: string; name: string },
+): M365LibraryGroup[] {
+  const groups = m365LibraryGroups(data?.accounts.find((a) => a.accountId === accountId))
+  if (!groups.some((g) => g.libraries.some((l) => l.driveId === current.driveId))) {
+    groups.unshift({ label: '지금 라이브러리', libraries: [{ ...current, kind: 'site' }] })
+  }
+  return groups
 }
 
 /** driveId 가 연결한 계정 중 하나의 내 OneDrive 인지(WP-3354). */
