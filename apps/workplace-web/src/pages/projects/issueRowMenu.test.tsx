@@ -10,6 +10,7 @@ import { closeSendToChat } from '@/lib/sendToChat'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { nextFrames } from '@/test/nextFrames'
 import type { ScreenUser } from '@/test/renderScreen'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -59,6 +60,8 @@ function issueApi(members = [ME, KIM, BOT], issues = [A, B, C]) {
       const all = [...db.values()]
         .filter((i) => !statusId || String(i.statusId) === statusId)
         .filter((i) => !cycle || !cycleRows[cycle] || cycleRows[cycle].includes(i.number))
+        // 종료 이슈 숨김(목록·보드 기본) — 진행 중 사이클의 이슈만 남는 서버 규칙 중 사이클 없는 이슈만 흉내 낸다.
+        .filter((i) => url.searchParams.get('hideInactiveClosed') !== 'true' || !['DONE', 'CANCELED'].includes(i.status))
       const list =
         url.searchParams.get('type') === String(makeEpicType().id)
           ? [EPIC]
@@ -378,12 +381,15 @@ describe('이슈 카드 메뉴 — 보드', () => {
   })
 })
 
+// 초점 테스트 공용 — 이슈 번호로 행·카드와 그 ⋯ 를 찾는다. 같은 이슈가 여러 묶음에 보이면 moreOf 로 묶음을 좁힌다.
+const moreOf = (scope: HTMLElement, n: number) => within(scope).getByRole('button', { name: `${KEY}-${n} 작업 메뉴` })
+const row = (n: number) => document.querySelector<HTMLElement>(`[data-menu-origin="${KEY}-${n}"]`)!
+const more = (n: number) => moreOf(row(n), n)
+const gone = (n: number) => waitFor(() => expect(row(n)).toBeNull())
+
 describe('삭제 뒤 초점(WP-3378)', () => {
   // 8 번도 지울 수 있게 보고자를 나로 바꾼 것.
   const MINE_B = { ...B, reporterId: 1 }
-  const moreOf = (scope: HTMLElement, n: number) => within(scope).getByRole('button', { name: `${KEY}-${n} 작업 메뉴` })
-  const row = (n: number) => document.querySelector<HTMLElement>(`[data-menu-origin="${KEY}-${n}"]`)!
-  const more = (n: number) => moreOf(row(n), n)
 
   /** n 번의 ⋯ → 삭제 → 확인. */
   async function remove(user: ScreenUser, n: number, scope: HTMLElement = row(n)) {
@@ -392,7 +398,6 @@ describe('삭제 뒤 초점(WP-3378)', () => {
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '삭제' }))
   }
-  const gone = (n: number) => waitFor(() => expect(row(n)).toBeNull())
 
   test('목록 — ⋯ → 삭제 확정 → 다음 행의 ⋯ 에 초점', async () => {
     const { user } = await open()
@@ -477,6 +482,57 @@ describe('삭제 뒤 초점(WP-3378)', () => {
     await remove(user, 8)
     await gone(8)
     await waitFor(() => expect(more(7)).toHaveFocus())
+  })
+})
+
+describe('상태 변경 뒤 초점(WP-3378)', () => {
+  /** n 번의 ⋯ → 상태 → 고른 상태(키보드). 시드 상태 id: 2 진행 중, 3 완료. */
+  async function setStatus(user: ScreenUser, n: number, statusId: number) {
+    await user.click(more(n))
+    await openSubmenu(user, 'row-menu-status')
+    ;(await screen.findByTestId(`row-menu-status-${statusId}`)).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('issue-row-menu')).not.toBeInTheDocument())
+  }
+
+  test('목록 — 완료로 바꾼 행이 숨겨지면 다음 행의 ⋯ 에 초점', async () => {
+    const { user } = await open()
+    await setStatus(user, 7, 3)
+    await gone(7)
+    await waitFor(() => expect(more(8)).toHaveFocus())
+  })
+
+  test('보드 — 완료로 바꾼 카드가 숨겨지면 같은 열의 카드에 초점', async () => {
+    const { user } = await open('board')
+    await screen.findByTestId('issue-card-9')
+    await setStatus(user, 8, 3)
+    await gone(8)
+    await waitFor(() => expect(more(7)).toHaveFocus())
+  })
+
+  test('목록 — 여러 개를 완료로 바꾸면 함께 숨겨진 행을 건너뛰고 남은 행에 초점', async () => {
+    const { user } = await open()
+    await user.click(screen.getByTestId('select-issue-7'))
+    await user.click(screen.getByTestId('select-issue-8'))
+    await setStatus(user, 7, 3)
+    await gone(7)
+    await gone(8)
+    await waitFor(() => expect(more(9)).toHaveFocus())
+  })
+
+  test.each([
+    ['평면', 'list&group=none', 2],
+    ['상태 묶음(다른 묶음으로 옮겨 간다)', 'list&group=status', 2],
+    ['완료 모두 보기', 'list&group=none&closed=all', 3],
+  ] as const)('목록 — 행이 남으면 초점도 그 행의 ⋯ 에 남는다: %s', async (_name, view, statusId) => {
+    const { user, api } = await open(view)
+    await setStatus(user, 7, statusId)
+    await waitFor(() => expect(api.calls).toHaveLength(1))
+    expect(await within(row(7)).findByLabelText(`상태: ${statusId === 3 ? '완료' : '진행 중'}`)).toBeInTheDocument()
+    await waitFor(() => expect(more(7)).toHaveFocus())
+    // 뒤이은 재조회까지 지나도 그대로다.
+    await nextFrames()
+    expect(more(7)).toHaveFocus()
   })
 })
 

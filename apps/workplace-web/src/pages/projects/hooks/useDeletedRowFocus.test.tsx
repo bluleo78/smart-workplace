@@ -1,7 +1,7 @@
 // 이슈 삭제 확정 뒤 이웃 행으로 초점을 옮기는 훅(WP-3378) — 작은 목록으로 후보 순서·대기·중단 조건을 본다.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect, useState } from 'react'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { nextFrames } from '@/test/nextFrames'
 
@@ -60,6 +60,17 @@ function confirm(n: number, deleted: number[] = [n]) {
 }
 
 const blur = () => act(() => (document.activeElement as HTMLElement).blur())
+
+/** scrollIntoView 를 가로채 스크롤 대상과 옵션을 모은다(jsdom 은 스크롤하지 않는다). */
+function spyScroll() {
+  const calls: { key: string | null; options: unknown }[] = []
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element, options) {
+    calls.push({ key: this.getAttribute('data-menu-origin'), options })
+  })
+  return calls
+}
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('useDeletedRowFocus', () => {
   test('지운 행이 사라지면 같은 묶음 다음 행의 ⋯ 로', async () => {
@@ -125,6 +136,46 @@ describe('useDeletedRowFocus', () => {
     await waitFor(() => expect(menu(2)).toHaveFocus())
   })
 
+  test('이웃 행으로 옮기면 그 행이 화면 안에 보이게 한다', async () => {
+    const scrolled = spyScroll()
+    const view = render(<List groups={BOTH} />)
+    confirm(2)
+    view.rerender(<List groups={{ a: [1], b: [3] }} />)
+    await waitFor(() => expect(menu(1)).toHaveFocus())
+    expect(scrolled).toEqual([{ key: 'WP-1', options: { block: 'nearest' } }])
+  })
+
+  test('후보가 없어 지운 자리에 온 행으로 갈 때도 그 행이 보이게 한다', async () => {
+    const scrolled = spyScroll()
+    const view = render(<List groups={{ a: [1, 2, 3] }} />)
+    confirm(2, [1, 2, 3])
+    view.rerender(<List groups={{ a: [11, 12, 13] }} />)
+    await waitFor(() => expect(menu(12)).toHaveFocus())
+    expect(scrolled).toEqual([{ key: 'WP-12', options: { block: 'nearest' } }])
+  })
+
+  test.each([
+    ['휠', () => fireEvent.wheel(document.body)],
+    ['스크롤 키', () => fireEvent.keyDown(menu(2), { key: 'PageDown' })],
+  ])('기다리는 사이 사용자가 화면을 굴렸으면(%s) 초점만 옮기고 보던 자리는 그대로 둔다', async (_name, scroll) => {
+    const scrolled = spyScroll()
+    const view = render(<List groups={BOTH} />)
+    confirm(2)
+    scroll()
+    view.rerender(<List groups={{ a: [1], b: [3] }} />)
+    await waitFor(() => expect(menu(1)).toHaveFocus())
+    expect(scrolled).toEqual([])
+  })
+
+  test('목록 요소로 갈 때는 스크롤하지 않는다', async () => {
+    const scrolled = spyScroll()
+    const view = render(<List groups={{ a: [1] }} keepRoot />)
+    confirm(1)
+    view.rerender(<List groups={{ a: [] }} keepRoot />)
+    await waitFor(() => expect(screen.getByTestId('list')).toHaveFocus())
+    expect(scrolled).toEqual([])
+  })
+
   test('남은 행이 없으면 목록 요소로, 목록이 바뀌면 새 목록 요소로', async () => {
     const view = render(<List groups={{ a: [1] }} />)
     confirm(1)
@@ -164,6 +215,17 @@ describe('useDeletedRowFocus', () => {
     confirm(1)
     act(() => screen.getByRole('button', { name: '바깥' }).focus())
     // 그 뒤 초점이 비어도 다시 끼어들지 않는다.
+    blur()
+    view.rerender(<List groups={{ a: [2], b: [3] }} />)
+    await nextFrames()
+    expect(document.body).toHaveFocus()
+  })
+
+  // 행이 남는 상태 변경 뒤 — 빈 칸을 눌러 초점이 빈 행이 창 렌더링으로 창 밖에 나가도 빠진 것으로 보지 않는다.
+  test('기다리는 사이 사용자가 그 행을 누르면 그대로 둔다', async () => {
+    const view = render(<List groups={BOTH} />)
+    confirm(1)
+    fireEvent.pointerDown(menu(1).closest('li')!)
     blur()
     view.rerender(<List groups={{ a: [2], b: [3] }} />)
     await nextFrames()

@@ -26,7 +26,7 @@ export interface ReturnPager {
 }
 
 /** 화면을 굴리는 키 — 초점을 주기 전에는 휠과 같이 사용자가 떠난 것으로 본다. */
-const SCROLL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']);
+export const SCROLL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']);
 
 /** 무한 쿼리의 다음 페이지 받기를 ReturnPager 로 — 이미 받는 중인 자동 로드를 끊지 않게 cancelRefetch 를 끈다. */
 export function toReturnPager(
