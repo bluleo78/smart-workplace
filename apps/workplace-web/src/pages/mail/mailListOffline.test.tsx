@@ -349,3 +349,62 @@ test('끊긴 동안 조용한 재시도가 돌아도 「준비하는 중」은 �
   await act(() => vi.advanceTimersByTimeAsync(5_000))
   expect(olders.calls).toHaveLength(2)
 })
+
+test('이전 메일 요청이 도는 중 다른 폴더에서도 요청하고 돌아와도 같은 요청을 겹쳐 보내지 않는다(WP-3401)', async () => {
+  const { promise, release } = gate()
+  const olders = record('post', OLDER, async () => {
+    await promise
+    return HttpResponse.json(olderDone)
+  })
+  const { user } = renderMail('/mail/1?category=all', { messages: shortList, handlers: [olders.handler] })
+  await screen.findByTestId('mail-row-11')
+  await reachEnd(io, 'mail-list-end')
+  await waitFor(() => expect(olders.calls).toHaveLength(1))
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await reachEnd(io, 'mail-list-end')
+  await waitFor(() => expect(olders.calls).toHaveLength(2))
+
+  await user.click(screen.getByTestId('mail-folder-inbox'))
+  // 받은편지함 요청은 아직 도는 중 — 목록 끝에 다시 닿아도 기다리기만 한다.
+  await waitFor(() => expect(screen.getByTestId('mail-list-end')).toHaveTextContent('불러오는 중…'))
+  await reachEnd(io, 'mail-list-end')
+  await settleAbsence()
+  expect(folders(olders.calls)).toEqual(['INBOX', 'SENT'])
+
+  release()
+  expect(await screen.findByTestId('mail-list-no-older')).toBeInTheDocument()
+  expect(olders.calls).toHaveLength(2)
+})
+
+test('다음 쪽 다시 시도가 끊겨 멈춘 채 다른 폴더에 다녀와도 끊김 안내가 남는다(WP-3401)', async () => {
+  const firstPage = Array.from({ length: MAIL_PAGE_SIZE }, (_, i) => summary({ id: 1000 - i, subject: `메일 ${i}` }))
+  let nextCalls = 0
+  const list = record('get', LIST, ({ url }) => {
+    if (url.searchParams.get('folder') === 'SENT') return HttpResponse.json(shortList)
+    if (!url.searchParams.has('beforeId')) return HttpResponse.json(firstPage)
+    nextCalls++
+    return nextCalls === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([summary({ id: 1, subject: '다음 쪽 첫 메일' })])
+  })
+  const { user } = renderMail('/mail/1?category=all', { handlers: [list.handler] })
+  await screen.findByTestId('mail-row-1000')
+  // 보낸편지함을 먼저 받아 둔다 — 끊긴 뒤에도 옮겨 갈 수 있게.
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await screen.findByTestId('mail-row-11')
+  await user.click(screen.getByTestId('mail-folder-inbox'))
+  await screen.findByTestId('mail-row-1000')
+  await reachEnd(io, 'mail-list-end')
+  const retry = await within(screen.getByTestId('mail-list-end')).findByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })
+  goOffline()
+  await user.click(retry)
+  await expectPausedNotice()
+
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await screen.findByTestId('mail-row-11')
+  await user.click(screen.getByTestId('mail-folder-inbox'))
+  await screen.findByTestId('mail-row-1000')
+  await expectPausedNotice()
+
+  goOnline()
+  expect(await screen.findByTestId('mail-row-1')).toBeInTheDocument()
+  expect(nextCalls).toBe(2)
+})

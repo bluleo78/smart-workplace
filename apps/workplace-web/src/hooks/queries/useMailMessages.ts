@@ -148,12 +148,13 @@ type OlderMailHeld = { variables: OlderMailRequest; resolve: (result: Promise<Ma
  * 실패는 화면이 목록 끝에 「다시 시도」로 보인다(토스트 없음).
  * WP-3401 연결이 끊긴 동안의 요청은 보내지 않고 이 훅이 하나만 들고 있다가 연결되면 보낸다(isPaused). TanStack 에 멈춘 mutation 으로
  * 맡기지 않는다 — QueryClient 는 멈춘 mutation 이 끝난 뒤에야 멈춘 조회를 다시 돌려, 느린 POST 하나가 앱의 다른 화면까지 붙잡는다.
+ * 보낸 요청은 끝날 때까지 모두 기억해 계정·폴더마다 도는 중인지 답한다(isPending) — 마지막 요청만 보면 메일함을 오갈 때 같은 요청이 겹친다.
  * 새로 요청하면 들고 있던 것을 바꾸고(떠난 보기의 것), 화면이 사라지면 버린다. 버린 요청의 promise 는 끝나지 않는다.
  */
 export function useFetchOlderMail() {
   const qc = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: async ({ accountId, folder }: OlderMailRequest) => {
+  const request = useCallback(
+    async ({ accountId, folder }: OlderMailRequest): Promise<MailOlderResult> => {
       const refreshList = () => qc.invalidateQueries({ queryKey: ['mail-messages', accountId] });
       let result: MailOlderResult;
       try {
@@ -169,8 +170,21 @@ export function useFetchOlderMail() {
       }
       return result;
     },
-  });
-  const { mutateAsync } = mutation;
+    [qc],
+  );
+  // useMutation 을 쓰지 않는다 — 마지막 요청의 상태만 주고, 그 변화마다 큰 메일함 화면을 한 번 더 그린다.
+  // WP-3401 보내서 아직 끝나지 않은 요청들 — 보기를 옮겨 다른 폴더를 요청해도 앞 요청을 잊지 않는다.
+  const [sent, setSent] = useState<readonly OlderMailRequest[]>([]);
+  const post = useCallback(
+    (variables: OlderMailRequest): Promise<MailOlderResult> => {
+      setSent((list) => [...list, variables]);
+      const result = request(variables);
+      const forget = () => setSent((list) => list.filter((r) => r !== variables));
+      result.then(forget, forget);
+      return result;
+    },
+    [request],
+  );
   // WP-3401 들고 있는 요청 — ref 는 연결 알림이 바로 읽고 비워 한 번만 보내고, state 는 화면에 알린다.
   const heldRef = useRef<OlderMailHeld | null>(null);
   const [held, setHeld] = useState<OlderMailRequest | null>(null);
@@ -180,34 +194,36 @@ export function useFetchOlderMail() {
       if (!online || !waiting) return;
       heldRef.current = null;
       // 먼저 보내고 비운다 — 사이에 「도는 중 아님」이 보이면 목록 끝이 한 번 더 보낸다.
-      waiting.resolve(mutateAsync(waiting.variables));
+      waiting.resolve(post(waiting.variables));
       setHeld(null);
     });
     return () => {
       unsubscribe();
       heldRef.current = null;
     };
-  }, [mutateAsync]);
+  }, [post]);
   const send = useCallback(
     (variables: OlderMailRequest): Promise<MailOlderResult> => {
       heldRef.current = null;
       if (onlineManager.isOnline()) {
         setHeld(null);
-        return mutateAsync(variables);
+        return post(variables);
       }
       setHeld(variables);
       return new Promise((resolve) => {
         heldRef.current = { variables, resolve };
       });
     },
-    [mutateAsync],
+    [post],
   );
-  return {
-    send,
-    variables: held ?? mutation.variables,
-    isPending: held != null || mutation.isPending,
-    isPaused: held != null,
-  };
+  const matches = (r: OlderMailRequest | null, accountId: number | undefined, folder: MailFolder | null) =>
+    r != null && r.accountId === accountId && r.folder === folder;
+  /** 이 계정·폴더의 요청이 연결을 기다리며 멈춰 있는지. */
+  const isPaused = (accountId: number | undefined, folder: MailFolder | null) => matches(held, accountId, folder);
+  /** 이 계정·폴더의 요청이 도는 중이거나 멈춰 있는지. */
+  const isPending = (accountId: number | undefined, folder: MailFolder | null) =>
+    isPaused(accountId, folder) || sent.some((r) => matches(r, accountId, folder));
+  return { send, isPending, isPaused };
 }
 
 /**

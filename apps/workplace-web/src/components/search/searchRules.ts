@@ -157,9 +157,14 @@ export function allHasListbox(groups: (ListboxQueryState & { data?: { hits: unkn
   return !(allDone && total === 0 && groups.every((g) => !g.isError))
 }
 
+/** 종류 탭의 첫 쪽이 연결 끊김으로 멈췄는가(WP-3401) — 받는 중도 결과 없음도 아니라 끊김 안내를 그린다. 다시 연결되면 스스로 이어 받는다. */
+export function kindIsPaused(query: ListboxQueryState): boolean {
+  return query.isPending && query.fetchStatus === 'paused'
+}
+
 /** 종류 탭이 첫 응답을 기다리는 중인가 — 로딩 skeleton 을 그린다. 조회하지 않는 앱(idle)은 로딩이 아니라 빈 결과로 보인다. */
 export function kindIsLoading(query: ListboxQueryState): boolean {
-  return query.isPending && !query.isError && query.fetchStatus !== 'idle'
+  return query.isPending && !query.isError && query.fetchStatus !== 'idle' && !kindIsPaused(query)
 }
 
 /** 종류 탭이 받은 줄 없이 실패했는가 — 다시 시도 안내를 그린다(이미 받은 줄이 있으면 목록을 유지). */
@@ -168,9 +173,9 @@ export function kindIsFailed(query: ListboxQueryState, hitCount: number): boolea
 }
 
 /**
- * 종류 탭이 role=listbox 를 그리는가 — 로딩 skeleton·실패 안내·빈 문구가 아니라 줄이 있을 때만 그린다.
- * 결과 컴포넌트의 분기도 같은 kindIsLoading·kindIsFailed 를 써서 판정이 갈라지지 않는다.
+ * 종류 탭이 role=listbox 를 그리는가 — 로딩 skeleton·끊김·실패 안내·빈 문구가 아니라 줄이 있을 때만 그린다.
+ * 결과 컴포넌트의 분기도 같은 kindIsLoading·kindIsPaused·kindIsFailed 를 써서 판정이 갈라지지 않는다.
  */
 export function kindHasListbox(query: ListboxQueryState, hitCount: number): boolean {
-  return !kindIsLoading(query) && !kindIsFailed(query, hitCount) && hitCount > 0
+  return !kindIsLoading(query) && !kindIsPaused(query) && !kindIsFailed(query, hitCount) && hitCount > 0
 }

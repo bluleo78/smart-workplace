@@ -34,7 +34,7 @@ import { SearchKindResults } from './SearchKindResults'
 import { SEARCH_PALETTE_HISTORY_KEY, type SearchPaletteSession } from './searchPaletteStore'
 import type { SearchHit } from './searchProviders'
 import { SearchResultRow } from './SearchResultRow'
-import { allHasListbox, kindHasListbox, moveActive, newTabHint, SEARCH_DEBOUNCE_MS, searchResultAnnouncement } from './searchRules'
+import { allHasListbox, kindHasListbox, kindIsPaused, moveActive, newTabHint, SEARCH_DEBOUNCE_MS, searchResultAnnouncement } from './searchRules'
 import { useSearchQueries } from './useSearchQueries'
 
 interface Props {
@@ -226,7 +226,8 @@ function PaletteBody({
   }, [])
   const announcement = searchResultAnnouncement({
     showResults: showResults && mounted,
-    settled,
+    // 첫 쪽이 끊겨 멈췄으면 아직 모르는 것이다 — 「맞는 것이 없습니다」로 읽지 않는다(끊김은 결과 목록이 알린다, WP-3401).
+    settled: settled && (isAll || !kindIsPaused(kind)),
     tabLabel,
     isAll,
     count,

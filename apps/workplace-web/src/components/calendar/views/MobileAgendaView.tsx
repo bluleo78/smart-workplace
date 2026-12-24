@@ -8,10 +8,14 @@ import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo,
 import { DeclinedTitle } from '@/components/calendar/declinedEvent'
 import { NowLine } from '@/components/calendar/NowLine'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
+import { LiveStatus } from '@/components/ui/live-status'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { AgendaChunks } from '@/hooks/queries/useAgendaChunks'
 import { useCalendars } from '@/hooks/queries/useCalendars'
+import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { useResetOnChange } from '@/hooks/useResetOnChange'
+import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { eventCalendarLabel, eventDisplayColor } from '@/lib/calendar'
 import {
   AGENDA_CHUNK_DAYS,
@@ -63,13 +67,34 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
     [],
   )
 
+  // 「다음 30일 더 보기」로 부른 청크를 기다리는 동안(받는 중·멈춤) — 같은 단추를 남겨 키보드 초점을 지킨다(WP-3401).
+  const [loadNextPressed, setLoadNextPressed] = useResetOnChange(scrollKey, false)
+  const waitingForChunk = isFetching || isMorePaused
+  // 끝나면 잊는다(렌더 중 보정) — 뒤의 자동 불러오기·재조회를 이 단추의 기다림으로 보지 않게.
+  if (loadNextPressed && !waitingForChunk) setLoadNextPressed(false)
+  const loadNextWaiting = loadNextPressed && waitingForChunk
+  // 기다림이 끝나 단추가 사라졌으면 초점을 누른 뒤 새로 그려진 첫 단추(새 일정·다시 시도)로, 없으면 목록으로 옮긴다.
+  // 사라질 때가 아니라 누른 때의 단추들과 견준다 — 일정이 마감보다 먼저 오면 단추가 남은 채 새 행이 그려진다.
+  const knownButtonsRef = useRef(new WeakSet<Element>())
+  const { markPending: restoreFocusAfterLoad } = useRestoreFocusAfterAction({
+    active: loadNextWaiting,
+    getTarget: () => Array.from(scrollEl?.querySelectorAll('button') ?? []).find((el) => !knownButtonsRef.current.has(el)) ?? scrollEl,
+  })
+  const loadNext = () => {
+    knownButtonsRef.current = new WeakSet(Array.from(scrollEl?.querySelectorAll('button') ?? []))
+    restoreFocusAfterLoad()
+    setLoadNextPressed(true)
+    loadMore()
+  }
+  const showLoadNext = !isError && (loadNextWaiting || (autoPaused && !isMorePaused))
+  // 첫 30일을 받는 중 — 연결이 끊겨 멈췄으면 뼈대 대신 목록 자리(받은 것 + 끊김 안내)를 보인다(WP-3401).
+  const showSkeleton = isLoading && !isMorePaused
   // 목록 끝 푸터(공용 LoadMoreFooter) 어댑터 — 평소엔 센티널이 loadMore, 실패 중엔 버튼이 retry(실패한 청크만).
   // 상한에 닿았어도 실패한 청크가 있으면 다시 시도 줄은 남긴다. 다시 시도 중(실패 상태는 성공 전까지 남는다)도 "불러오는 중…".
   // 연결이 끊겨 청크가 멈추면(WP-3401) 마지막 청크여도 줄을 남기고, "불러오는 중…" 대신 끊김을 알린다.
-  const showLoadNext = autoPaused && !isError && !isMorePaused
   const footerQuery = {
     // 「다음 30일 더 보기」가 보이는 동안은 센티널 없이 빈 status 영역만 남긴다(WP-3401).
-    hasNextPage: !showLoadNext && (hasMore || isError || isMorePaused),
+    hasNextPage: !showSkeleton && !showLoadNext && (hasMore || isError || isMorePaused),
     isNextPagePaused: isMorePaused,
     isFetching,
     isFetchNextPageError: isError,
@@ -149,9 +174,11 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
       ref={setScrollEl}
       data-testid="calendar-view-agenda"
       data-opener-area="list"
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      // 「다음 30일 더 보기」가 사라지고 옮겨 갈 단추도 없을 때 초점을 받는다(WP-3401).
+      tabIndex={-1}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none"
     >
-      {isLoading ? (
+      {showSkeleton ? (
         <AgendaSkeleton />
       ) : (
         <>
@@ -178,28 +205,42 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, ho
           ))}
           {showLoadNext && (
             // 빈 청크가 이어져 자동 연쇄를 멈춘 상태 — 누를 때마다 30일씩. 공용 LoadMoreFooter 의 수동 모드와 모양이 달라 따로 그린다.
-            <div className="py-1 text-center">
-              <button
-                type="button"
-                data-testid="calendar-agenda-load-next"
-                onClick={loadMore}
-                className="min-h-11 px-4 text-sm font-medium text-primary active:bg-accent"
-              >
-                다음 {AGENDA_CHUNK_DAYS}일 더 보기
-              </button>
-            </div>
+            <LoadNextButton waiting={loadNextWaiting} paused={isMorePaused} onClick={loadNext} />
           )}
-          {/* 센티널 — 높이가 있어야 보임 판정이 안정적이다(min-h-11). 늘 붙여 둔다 — status 영역이 먼저 있어야 끊김 안내가 읽힌다(WP-3401). */}
-          <LoadMoreFooter
-            query={footerQuery}
-            root={scrollEl}
-            enabled={!isLoading}
-            errorLabel="일부 일정을 불러오지 못했습니다 — 다시 시도"
-            className="min-h-11"
-            data-testid="calendar-agenda-more"
-          />
         </>
       )}
+      {/* 센티널 — 높이가 있어야 보임 판정이 안정적이다(min-h-11). 뼈대 때부터 늘 붙여 둔다 — status 영역이 먼저 있어야 끊김 안내가 읽힌다(WP-3401). */}
+      <LoadMoreFooter
+        query={footerQuery}
+        root={scrollEl}
+        enabled={!isLoading}
+        errorLabel="일부 일정을 불러오지 못했습니다 — 다시 시도"
+        pausedLabel={isLoading || loadedChunks === 0 ? LIST_PAUSED_LABEL : undefined}
+        className="min-h-11"
+        data-testid="calendar-agenda-more"
+      />
+    </div>
+  )
+}
+
+/** 「다음 30일 더 보기」 — 누른 뒤 기다리는 동안에도 같은 단추를 두고 문구와 aria-disabled 만 바꾼다(WP-3401). */
+function LoadNextButton({ waiting, paused, onClick }: { waiting: boolean; paused: boolean; onClick: () => void }) {
+  const waitingLabel = paused ? NEXT_PAGE_PAUSED_LABEL : '불러오는 중…'
+  return (
+    <div className="py-1 text-center">
+      {/* 단추 문구만 바뀌면 읽기 도구가 놓칠 수 있어 끊김은 따로 알린다. */}
+      <LiveStatus>{waiting && paused ? NEXT_PAGE_PAUSED_LABEL : ''}</LiveStatus>
+      <button
+        type="button"
+        data-testid="calendar-agenda-load-next"
+        aria-disabled={waiting || undefined}
+        onClick={() => {
+          if (!waiting) onClick()
+        }}
+        className={cn('min-h-11 px-4 text-sm font-medium', waiting ? 'text-muted-foreground' : 'text-primary active:bg-accent')}
+      >
+        {waiting ? waitingLabel : `다음 ${AGENDA_CHUNK_DAYS}일 더 보기`}
+      </button>
     </div>
   )
 }
