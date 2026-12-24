@@ -1284,3 +1284,14 @@ test('공용 lib.sh 의 sweep_pw_daemons 를 그대로 쓴다', (t) => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'function');
 });
+
+// 쉬는 Gradle 데몬 15분 종료(WP-3440)는 공용 lib.sh 의 prepare_dirs 에 있다 — 이 이미지에서도 두 Gradle 홈에 적히고 진입점이 그 함수를 부르는지 본다.
+test('bootSetsGradleIdleTimeout', (t) => {
+  const f = fixture(t);
+  const r = callLib(f.env, 'check_required && prepare_dirs');
+  assert.equal(r.status, 0, r.stderr);
+  for (const dir of ['work', 'home']) {
+    assert.match(readFileSync(f.d(dir, '.gradle', 'gradle.properties'), 'utf8'), /^org\.gradle\.daemon\.idletimeout=900000$/m, dir);
+  }
+  assert.match(readFileSync(entrypoint, 'utf8'), /^prepare_dirs$/m);
+});
