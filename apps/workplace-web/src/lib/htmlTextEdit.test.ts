@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 // WP-1309 — HTML 글자 고치기 공용 모듈(iframe 쪽). iframe 에 들어가는 지문 계산(HTML_TEXT_EDIT_CORE)이 부모 계산과 같은 값을 내는지,
 // 부모의 메시지 검증(보낸 창·토큰·꼴)과 스크립트 글자(토큰이 </script> 로 끊지 못함)를 본다. AI 에 보낼 HTML 의 편집 표지 걷기는 htmlPicker.test.
 // 실제 클릭 편집·서식 도구·붙여넣기는 E2E(wiki-html-document.spec.ts·wiki-html-embed.spec.ts, @input).
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   HTML_TEXT_EDIT_CORE,
@@ -146,6 +147,9 @@ describe('메시지 검증(htmlTextEditEventFromMessage)', () => {
 })
 
 describe('스크립트 글자(htmlTextEditScript)', () => {
+  /** script 태그를 벗긴 본문. */
+  const scriptBody = () => htmlTextEditScript('tok').replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
+
   it('토큰이 </script> 를 담아도 스크립트를 끊지 못한다', () => {
     const script = htmlTextEditScript('</script><script>alert(1)</script>')
     expect(script.match(/<\/script>/g)).toHaveLength(1)
@@ -153,7 +157,48 @@ describe('스크립트 글자(htmlTextEditScript)', () => {
   })
 
   it('스크립트 본문이 문법상 올바르다(iframe 에서 바로 실행된다)', () => {
-    const body = htmlTextEditScript('tok').replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
-    expect(() => new Function(body)).not.toThrow()
+    expect(() => new Function(scriptBody())).not.toThrow()
+  })
+
+  // WP-3477 — 쉬지 않고 치는 동안에도 부모가 「고침」을 알아야 권한을 잃을 때 화면을 지킨다.
+  it('첫 입력은 바로 보내고, 그 뒤로는 300ms 쉴 때나 1초 이어질 때 보낸다', () => {
+    vi.useFakeTimers()
+    // 이 창이 iframe 이자 부모다 — 보낸 메시지를 여기서 모은다.
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+    // 표시(점선·서식 도구)는 jsdom 이 자리를 재지 못해 그리지 않는다.
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
+    try {
+      document.body.innerHTML = `<p data-wp-src="1" data-wp-t="${htmlTextSignature('회의')}">회의</p>`
+      new Function(scriptBody())()
+      const p = document.querySelector('p')!
+      const sent = () =>
+        post.mock.calls.map(([m]) => m as { event: string; items?: { html: string }[] }).filter((m) => m.event === 'edits').map((m) => m.items?.[0]?.html)
+      const input = (text: string) => {
+        p.textContent = text
+        p.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      p.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      expect(sent()).toEqual([])
+      input('회의 1')
+      expect(sent()).toEqual(['회의 1'])
+      for (const text of ['회의 12', '회의 123', '회의 1234']) {
+        vi.advanceTimersByTime(200)
+        input(text)
+      }
+      expect(sent()).toEqual(['회의 1'])
+      vi.advanceTimersByTime(300)
+      expect(sent()).toEqual(['회의 1', '회의 1234'])
+      // 쉬지 않고 이어 쳐도 1초를 넘기지 않는다.
+      for (const n of [1, 2, 3, 4, 5, 6]) {
+        input(`이어 ${n}`)
+        vi.advanceTimersByTime(200)
+      }
+      expect(sent()).toEqual(['회의 1', '회의 1234', '이어 5'])
+    } finally {
+      vi.useRealTimers()
+      post.mockRestore()
+      raf.mockRestore()
+      document.body.innerHTML = ''
+    }
   })
 })

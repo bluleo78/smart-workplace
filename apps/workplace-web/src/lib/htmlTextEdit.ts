@@ -27,7 +27,7 @@ export const HTML_EDIT_MARK_ATTRS = [HTML_EDIT_SRC_ATTR, HTML_EDIT_SIG_ATTR, HTM
 /** 받은 고친 것 하나의 HTML 상한(UTF-16) — 문서 상한(5MB)보다 작게, 흉내 낸 큰 메시지로 부모가 오래 붙잡히지 않게. */
 const MAX_EDIT_HTML = 2_000_000
 
-/** iframe → 부모: 준비됨, 고친 것(지난번 보낸 뒤 바뀐 요소만 — 끌 때·멈출 때·flush 에 바로, 입력 중엔 잠깐 쉬면), 붙여넣기(정리해 돌려 달라). */
+/** iframe → 부모: 준비됨, 고친 것(지난번 보낸 뒤 바뀐 요소만 — 끌 때·멈출 때·flush 에·첫 입력에 바로, 그 뒤 입력 중엔 잠깐 쉬거나 1초마다), 붙여넣기(정리해 돌려 달라). */
 export type HtmlTextEditEvent =
   | { event: 'ready' }
   | { event: 'edits'; items: HtmlTextEdit[] }
@@ -84,7 +84,7 @@ const TEXT_COLORS: ReadonlyArray<[string, string]> = [
  *   Esc 는 편집을 끝낸다(열린 주소·색 칸이 있으면 칸만 닫는다). 고치는 동안 키는 문서 스크립트에 넘기지 않는다(슬라이드 넘김 등).
  * - 붙여넣기: 기본 동작을 막고 클립보드 HTML·글자를 부모에 보내, 정리기를 거친 HTML 을 받아 커서 자리에 넣는다 — 웹에서 복사한 굵게·기울임·링크·색이 남는다.
  *   끌어다 놓기는 막는다(정리기를 거치지 않은 HTML 이 들어오지 않게).
- * - 보내기: 입력이 300ms 쉬면, 그리고 편집을 끝낼 때·부모의 flush 에 지난번 보낸 뒤 바뀐 요소의 innerHTML 만 보낸다(부모가 ref 별로 합친다).
+ * - 보내기: 첫 입력은 바로(부모가 「고침」을 곧바로 알게), 그 뒤로는 입력이 300ms 쉬거나 1초 이어지면, 그리고 편집을 끝낼 때·부모의 flush 에 지난번 보낸 뒤 바뀐 요소의 innerHTML 만 보낸다(부모가 ref 별로 합친다).
  *   flush 에는 바뀐 것이 없어도 빈 목록으로 답한다 — 부모가 답을 기다린다.
  * - 고칠 수 있나 판정(문서를 훑는다)은 요소별로 기억하고, 문서가 바뀌면(MutationObserver — 표시·서식 도구 변화는 빼고) 잊는다.
  * - 표시는 pointer-events 없는 덮개와 서식 도구 하나 — 둘 다 <html> 의 자식이라 고치는 요소의 innerHTML 에 섞이지 않는다.
@@ -99,7 +99,7 @@ export function htmlTextEditScript(token: string): string {
     `var SRC='${HTML_EDIT_SRC_ATTR}',SIG='${HTML_EDIT_SIG_ATTR}',NEW='${HTML_EDIT_NEW_ATTR}',AFTER='${HTML_EDIT_AFTER_ATTR}',UI='data-wp-html-edit-ui';` +
     `var PARA=/^(${HTML_EDIT_PARAGRAPH_TAGS.join('|')})$/,COLORS=[${colors}];` +
     // 새 문단 id 는 이 문서마다 다른 앞머리를 붙인다 — iframe 이 다시 떠도 앞서 받은 새 문단 ref 와 겹치지 않게.
-    "var paused=false,active=null,hover=null,dirty=[],pending=[],verdict=new WeakMap(),seq=0,run=Math.random().toString(36).slice(2,8),layer=null,bar=null,paraBtn=null,linkRow=null,linkInput=null,colorRow=null,panel='',saved=null,timer=0,queued=false,barAt=null;" +
+    "var paused=false,active=null,hover=null,dirty=[],pending=[],verdict=new WeakMap(),seq=0,run=Math.random().toString(36).slice(2,8),layer=null,bar=null,paraBtn=null,linkRow=null,linkInput=null,colorRow=null,panel='',saved=null,timer=0,since=0,told=false,queued=false,barAt=null;" +
     "function tagOf(el){return el.tagName.toLowerCase()}" +
     'function inUi(n){while(n){if(n.nodeType===1&&n.hasAttribute(UI))return true;n=n.parentNode}return false}' +
     'function isDirty(el){return dirty.indexOf(el)>=0}' +
@@ -121,11 +121,13 @@ export function htmlTextEditScript(token: string): string {
     "var el=t.closest('['+NEW+'],['+SIG+']');return el&&ok(el)?el:null}" +
     "function ref(el){return el.hasAttribute(NEW)?'n:'+el.getAttribute(NEW):'s:'+el.getAttribute(SRC)}" +
     // 보내기 — 지난번 보낸 뒤 바뀐 요소만(문서에서 떨어진 것은 뺀다). 새 문단은 만든 순서(pending 순서)라 앞 문단이 먼저 온다 — 부모가 처음 받은 순서로 넣는다.
-    'function send(){clearTimeout(timer);timer=0;var items=[];pending.forEach(function(el){if(!el.isConnected)return;' +
+    'function send(){clearTimeout(timer);timer=0;since=0;var items=[];pending.forEach(function(el){if(!el.isConnected)return;' +
     "if(el.hasAttribute(NEW))items.push({ref:ref(el),after:el.getAttribute(AFTER),cls:el.getAttribute('class')||undefined,html:el.innerHTML});" +
     "else items.push({ref:ref(el),html:el.innerHTML})});pending=[];post({event:'edits',items:items})}" +
-    'function schedule(){clearTimeout(timer);timer=setTimeout(send,300)}' +
-    'function touched(){if(!active)return;mark(active);schedule();draw()}' +
+    // 쉬지 않고 쳐도 1초에 한 번은 보낸다 — 부모가 모르는 글이 오래 쌓이면 권한을 잃을 때 화면을 지키지 못한다(WP-3477).
+    'function schedule(){clearTimeout(timer);var now=Date.now();since=since||now;timer=setTimeout(send,Math.max(0,Math.min(300,since+1000-now)))}' +
+    // 이 문서의 첫 글자 입력은 기다리지 않고 바로 보낸다 — 부모가 「고침」을 곧바로 안다. 빈 새 문단(addPara)은 원본을 바꾸지 않아 첫 입력으로 치지 않는다.
+    'function touched(){if(!active)return;mark(active);if(told)schedule();else{told=true;send()}draw()}' +
     // 표시 — 점선(올린 것)·실선(고치는 것). 프레임당 한 번만 다시 그린다.
     // 표시 층은 창에 고정(fixed)·넘침 자름, 상자는 창 좌표 — 스크롤마다 다시 그린다. body 가 스크롤하는 문서(WP-1749)에서 큰 상자가 창을 넘치게 하지 않게(htmlPicker 와 같다).
     "function mk(t){return document.createElement(t)}" +
