@@ -8,7 +8,7 @@
 // agents.accounts.add 는 다른 곳에 글자 꼴이 없어(대화상자는 조건식) 짝 검사에서 빠진다 — 그래서 머리 단추는 탭별 JSX 로 나눠 둔다.
 
 import { Plus } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 
 import { useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets';
@@ -18,10 +18,11 @@ import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTabNavigate } from '@/hooks/useTabNavigate';
 import { parseId } from '@/lib/historyParam';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
+import { revealInScrollX } from '@/lib/revealInScrollX';
 
 import { AgentAccountsTab } from './components/AgentAccountsTab';
 import { AgentListTab } from './components/AgentListTab';
@@ -47,6 +48,18 @@ function tabOf(pathname: string): AgentTab {
   return (Object.keys(TABS) as AgentTab[]).find((tab) => TABS[tab].path === path) ?? 'list';
 }
 
+/**
+ * 탭과 그 3px 초점 테두리까지 보이게 탭 줄 칸의 scrollLeft 만 움직인다(scrollIntoView 는 페이지까지 굴릴 수 있다).
+ * 탭 상자를 4px 넓혀 재는 것은, 브라우저의 초점 스크롤이 탭 상자만 맞춰 테두리가 잘린 채 남을 수 있어서다(WP-3434).
+ */
+function revealTab(strip: HTMLElement, tab: Element) {
+  const { left, right } = tab.getBoundingClientRect();
+  revealInScrollX(strip, { getBoundingClientRect: () => ({ left: left - 4, right: right + 4 }) }, 0);
+}
+
+/** 탭 본문 — 간격과, 본문에 키보드 초점이 왔을 때 보이는 테두리(Radix 가 본문도 Tab 정지점으로 만든다). */
+const PANEL_CLASS = 'space-y-6 rounded-md focus-visible:ring-[3px] focus-visible:ring-ring';
+
 export default function AgentManagementPage() {
   const { pathname, search } = useLocation();
   const goTab = useTabNavigate();
@@ -62,6 +75,13 @@ export default function AgentManagementPage() {
   // WP-1511: AI 답의 「계정 추가 창 열기」 — 계정 탭일 때만 머리 「+ 계정 추가」 창을 열 수 있다고 등록한다.
   const accountAddRef = useRef<HTMLButtonElement>(null);
   useAiDialogTarget('agents.accounts.add', tab === 'accounts' ? { open: () => setCreateOpen(true), isOpen: () => createOpen, anchor: accountAddRef } : null);
+  // 탭 줄의 가로 스크롤 칸(WP-3434) — state ref 라 칸이 달린 뒤 아래 effect 가 다시 돈다(?agent= 넘김을 거치는 경우 포함, MyTasksPage 와 같은 방식).
+  const [tabStrip, setTabStrip] = useState<HTMLDivElement | null>(null);
+  // 좁은 폭에서 주소로 뒤쪽 탭에 바로 들어오면 칸이 scrollLeft 0 이라 고른 탭이 잘린다. 첫 paint 전에 맞추려 layout effect 다.
+  useLayoutEffect(() => {
+    const trigger = tabStrip?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (tabStrip && trigger) revealTab(tabStrip, trigger);
+  }, [tabStrip, tab]);
   // 옛 상세 딥링크(?agent=<id>, 시트 시절 WP-209)는 상세 페이지로 넘긴다 — 알림·문서에 남은 링크가 계속 열리게.
   const legacyAgentId = parseId(new URLSearchParams(search).get('agent'));
   if (legacyAgentId != null) return <Navigate to={`/settings/agents/${legacyAgentId}`} replace />;
@@ -124,31 +144,42 @@ export default function AgentManagementPage() {
         ) : undefined /* 설정 탭은 머리 단추가 없다. */
       }
     >
+      {/* 탭과 본문을 한 Tabs 로 묶는다 — 본문이 TabsContent(role=tabpanel) 안에 있어야 탭의 aria-controls 가 가리킬 대상이 생긴다(WP-3434).
+          gap-6·space-y-6 은 본문 스크롤 칸의 간격(space-y-6)과 같다. */}
       <Tabs
-        data-help="agents"
+        className="gap-6"
         value={tab}
         onValueChange={(v) => {
           setCreateOpen(false);
           goTab(TABS[v as AgentTab].path);
         }}
       >
-        {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955). */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {/* 좁은 화면에서 탭 넷이 넘치면 줄 안에서 가로로 민다. */}
-        <TabsList aria-label="에이전트 화면" className="max-w-full justify-start overflow-x-auto">
-          <TabsTrigger value="list" className="flex-none" data-testid="agent-tab-list" data-help="agents.list">
-            목록
-          </TabsTrigger>
-          <TabsTrigger value="locations" className="flex-none" data-testid="agent-tab-locations" data-help="agents.locations">
-            실행 환경
-          </TabsTrigger>
-          <TabsTrigger value="accounts" className="flex-none" data-testid="agent-tab-accounts" data-help="agents.accounts">
-            계정
-          </TabsTrigger>
-          <TabsTrigger value="settings" className="flex-none" data-testid="agent-tab-settings" data-help="agents.settings">
-            설정
-          </TabsTrigger>
-        </TabsList>
+        {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955).
+            도움말 층 agents 는 이 줄에만 단다 — Tabs 에 달면 본문까지 덮는다. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" data-help="agents">
+        {/* 좁은 화면에서 탭 넷이 넘치면 이 칸 안에서 가로로 민다. overflow 는 세로도 자르므로 p-1 -m-1 로 배치를 바꾸지 않고
+            3px 초점 테두리가 잘리지 않을 여유를 둔다. 음수 여백만큼 최대 폭도 넓혀야(+0.5rem) 탭이 쓰는 폭이 줄지 않는다. */}
+        <div
+          ref={setTabStrip}
+          onFocus={(e) => revealTab(e.currentTarget, e.target)}
+          className="-m-1 max-w-[calc(100%+0.5rem)] min-w-0 overflow-x-auto p-1"
+          data-testid="agent-tab-strip"
+        >
+          <TabsList aria-label="에이전트 화면">
+            <TabsTrigger value="list" className="flex-none" data-testid="agent-tab-list" data-help="agents.list">
+              목록
+            </TabsTrigger>
+            <TabsTrigger value="locations" className="flex-none" data-testid="agent-tab-locations" data-help="agents.locations">
+              실행 환경
+            </TabsTrigger>
+            <TabsTrigger value="accounts" className="flex-none" data-testid="agent-tab-accounts" data-help="agents.accounts">
+              계정
+            </TabsTrigger>
+            <TabsTrigger value="settings" className="flex-none" data-testid="agent-tab-settings" data-help="agents.settings">
+              설정
+            </TabsTrigger>
+          </TabsList>
+        </div>
         {tab === 'list' ? (
           <div className="flex h-8 items-center gap-2" data-help="agents.list.personal">
             <Switch
@@ -165,19 +196,23 @@ export default function AgentManagementPage() {
           </div>
         ) : null}
         </div>
+        {/* 고른 탭의 본문만 그려진다(Radix 기본). */}
+        <TabsContent value="list" className={PANEL_CLASS}>
+          <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} includePersonal={includePersonal} newGroupRequest={listGroupRequest} />
+        </TabsContent>
+        <TabsContent value="locations" className={PANEL_CLASS}>
+          <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
+        </TabsContent>
+        <TabsContent value="accounts" className={PANEL_CLASS}>
+          <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} newGroupRequest={newGroupRequest} />
+        </TabsContent>
+        <TabsContent value="settings" className={PANEL_CLASS}>
+          {/* 설정 폭 래퍼가 컨테이너 쿼리 기준(@container)이라 절이 넓을 때 2단으로 놓인다. */}
+          <div className={pageSettingsWidthClass}>
+            <WorkspaceAiSettingsSection />
+          </div>
+        </TabsContent>
       </Tabs>
-      {tab === 'list' ? (
-        <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} includePersonal={includePersonal} newGroupRequest={listGroupRequest} />
-      ) : tab === 'locations' ? (
-        <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
-      ) : tab === 'accounts' ? (
-        <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} newGroupRequest={newGroupRequest} />
-      ) : (
-        // 설정 폭 래퍼가 컨테이너 쿼리 기준(@container)이라 절이 넓을 때 2단으로 놓인다.
-        <div className={pageSettingsWidthClass}>
-          <WorkspaceAiSettingsSection />
-        </div>
-      )}
     </SettingsPage>
   );
 }

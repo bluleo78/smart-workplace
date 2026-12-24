@@ -268,8 +268,8 @@ test('목록 — 외부 AI 가 옛 플러그인을 보고했으면 상태 칸·�
 test('목록 탭 — 칸과 대화상자가 맞는 도움말 절로 이어진다 (WP-1507)', async () => {
   const { user } = await renderAgents()
   expectHelpTarget(screen.getByRole('table', { name: '에이전트 목록' }), 'agents.list')
-  // 개인 비서 표시 토글은 탭 줄(tablist 와 같은 부모) 안, 목록 탭에서만 보인다(WP-2955).
-  expect(screen.getByRole('tablist', { name: '에이전트 화면' }).parentElement).toContainElement(screen.getByTestId('include-personal-toggle'))
+  // 개인 비서 표시 토글은 탭 줄(탭 스크롤 칸과 같은 부모) 안, 목록 탭에서만 보인다(WP-2955).
+  expect(screen.getByTestId('agent-tab-strip').parentElement).toContainElement(screen.getByTestId('include-personal-toggle'))
   expectHelpTarget(screen.getByTestId('include-personal-toggle'), 'agents.list.personal')
   expectHelpTarget(screen.getByText('개인 비서 표시'), 'agents.list.personal')
   expectHelpTarget(screen.getByTestId('new-agent-trigger'), 'agents.list.create')
@@ -308,8 +308,8 @@ test('설정 탭 — 네 번째 탭이고 웹 검색 허용만 있고 머리 단
   expect(screen.queryByRole('table')).toBeNull()
 })
 
-// 에이전트 화면 탭 넷(목록·실행 환경·계정·설정) — 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.
-test.each([
+// 에이전트 화면 탭 넷(목록·실행 환경·계정·설정). row 는 그 탭 본문이 그려졌다는 표지다.
+const TAB_CASES = [
   {
     tab: '목록',
     path: '/settings/agents',
@@ -348,7 +348,29 @@ test.each([
     view: '설정 · 에이전트 설정',
     facts: [{ label: '소개', value: '설정 본문. 웹 검색 허용을 정한다.' }],
   },
-])('$tab 탭 — 설정 가이드 단추·칸이 없고, 화면 참고에 화면 이름과 매뉴얼 설명이 실린다 (WP-1507)', async ({ path, handlers, row, view, facts }) => {
+]
+
+// 탭의 aria-controls 가 없는 id 를 가리키면 스크린리더가 탭과 본문을 잇지 못한다(WP-3434).
+test.each(TAB_CASES)('$tab 탭 — 모든 탭이 탭 패널을 가리키고 고른 탭의 패널이 본문을 담는다 (WP-3434)', async ({ tab, path, handlers, row }) => {
+  renderScreen(<AgentManagementPage />, { path, handlers: handlers(), auth: { isAdmin: true } })
+  const body = await screen.findByTestId(row)
+  const tabs = screen.getAllByRole('tab')
+  expect(tabs).toHaveLength(4)
+  for (const t of tabs) {
+    // Radix id 에는 CSS 선택자 특수문자가 있어 getElementById 로 찾는다.
+    const panel = document.getElementById(t.getAttribute('aria-controls')!)
+    expect(panel).toHaveAttribute('role', 'tabpanel')
+    expect(panel).toHaveAttribute('aria-labelledby', t.id)
+  }
+  const selected = screen.getByRole('tab', { selected: true })
+  expect(selected).toHaveTextContent(tab)
+  const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
+  expect(panel).toBeVisible()
+  expect(panel).toContainElement(body)
+})
+
+// 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.
+test.each(TAB_CASES)('$tab 탭 — 설정 가이드 단추·칸이 없고, 화면 참고에 화면 이름과 매뉴얼 설명이 실린다 (WP-1507)', async ({ path, handlers, row, view, facts }) => {
   renderScreen(withScreenContextProbe(<AgentManagementPage />), { path, handlers: handlers(), auth: { isAdmin: true } })
   await screen.findByTestId(row)
   await waitFor(() => expect(currentScreenContext()?.scope?.facts).toBeDefined())
