@@ -72,6 +72,7 @@ node deploy/release/release.mjs deploy 0.9.0
 - 태그 지점의 차트(`git archive v0.9.0 deploy/helm`)로 `helm upgrade --install --server-side=true --force-conflicts --wait --timeout 15m`(`--force-conflicts` 는 server-side apply 에서만 쓸 수 있어 `--server-side=true` 를 함께 준다). `--atomic` 은 쓰지 않는다(자동 롤백이 마이그레이션 뒤 스키마와 어긋날 수 있어 사람이 판단).
 - 운영 리소스를 kubectl 로 직접 고치지 말고 차트를 고친다. 고쳐도 다음 반영 때 차트 값으로 덮인다(`--force-conflicts` — 차트가 정한 필드는 kubectl 이 가져간 소유도 helm 이 되찾는다. `rollback` 도 같다(단 `--force` 로 전환 이전 리비전으로 갈 때는 붙이지 않는다). 차트에 없는 필드를 kubectl 로 더했으면 그대로 남으니 차트에 옮기거나 kubectl 로 지운다, WP-2953).
 - 반영 뒤: 앱 파드 이미지 digest = 매니페스트, api `/actuator/info`·web/admin `/version.json` 버전 = 원 빌드 버전. 어긋나면 종료 코드 1 + 다음 행동 안내.
+  - 차트 값으로 켜고 끄는 앱(카탈로그 `optional: true` — 지금은 `stt`)은 살아 있는 파드가 하나도 없으면 꺼진 것으로 보고 건너뛴다(`status` 의 일치 열은 `-`). 파드가 있는데 준비되지 않았거나 digest 가 다르면 다른 앱처럼 실패다. 켰는데 파드가 아예 만들어지지 않은 경우도 「꺼짐」으로 보이므로, 켠 릴리스는 `status` 가 「일치」인지 확인한다.
 
 체크리스트에서 볼 것:
 - **새 앱** — 차트에 Deployment·Service·NetworkPolicy 가 있는지(converter 처럼 빠진 채 나가지 않게).

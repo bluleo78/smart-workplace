@@ -1,0 +1,17 @@
+{{- /* CPU 음성 변환 서버(WP-3443)의 클러스터 내부 주소 http://stt:7100 */ -}}
+{{- if .Values.stt.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: stt
+  labels:
+    {{- include "swp.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: stt
+  ports:
+    - port: 7100
+      targetPort: 7100
+      name: http
+{{- end }}

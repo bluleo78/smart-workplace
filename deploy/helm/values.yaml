@@ -139,6 +139,7 @@ api:
   dbPoolMaxSize: 10
   # 노트 녹음의 음성 변환 엔진(WP-3231). none 이면 녹음 올리기를 받지 않는다. http 로 켜려면 먼저 existingSecret 에
   # WIKI_STT_API_KEY 를 넣는다(없으면 api 가 뜨지 않는다). baseUrl 은 https 이거나 내부망 http 주소여야 한다.
+  # 아래 stt 를 켜고 baseUrl 을 비워 두면 차트가 http://stt:7100 을 넣는다. 직접 적은 주소가 있으면 그쪽을 쓴다.
   wikiStt:
     type: none
     baseUrl: ""
@@ -207,6 +208,36 @@ converter:
       memory: 768Mi
     limits:
       memory: 1536Mi
+
+# CPU 음성 변환 서버(WP-3443, apps/workplace-stt, 7100) — 회의 녹음을 클러스터에서 글로 바꾼다. 기본은 꺼짐.
+# 켜기 전에 existingSecret 에 WIKI_STT_API_KEY(필수)·STT_HF_TOKEN(화자 구분할 때만)을 넣는다. 순서: apps/workplace-stt/README.md 「CPU Pod 로 켜기」.
+# 복제본은 최대 1개(appReplicas=0 이면 0). HPA 없음.
+stt:
+  enabled: false
+  # 변환 스레드 수. 비우면 CPU 제한의 정수 부분(최소 1). 제한보다 크게 주면 렌더가 실패한다.
+  cpuThreads: ""
+  model: large-v3-turbo
+  jobTtlHours: 24   # 끝난 작업(소리·결과)을 지우기까지의 시간
+  # 화자 구분을 하는 녹음 길이 한도(분, 1 이상 정수). 더 긴 녹음은 화자 없이 글만 돌려준다.
+  # pyannote 군집화 메모리가 길이의 제곱으로 늘어(4시간이면 군집화에만 수 GB — 추정) 넘치면 파드가 죽고 전문까지 잃는다.
+  # 늘리려면 아래 resources 의 memory(requests·limits)도 함께 늘린다.
+  diarizeMaxMinutes: 120
+  terminationGracePeriodSeconds: 30   # preStop 10s + 처리기 정지 대기 10s + 여유. 끊긴 작업은 다시 뜬 뒤 처음부터 한다
+  # 작업(/data/jobs)과 모델(/data/models) 볼륨. stt 를 꺼도 남는다(helm.sh/resource-policy: keep).
+  storage:
+    size: 30Gi
+    storageClass: ""   # 비우면 위 storageClass
+  # 노드 고르기(쿠버네티스 pod spec 모양 그대로)
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  resources:
+    requests:
+      cpu: 4
+      memory: 8Gi
+    limits:
+      cpu: 8   # 필수 — 스레드 수의 기준
+      memory: 8Gi
 
 # 노트 실시간 동시 편집 동기화 서버(workplace-collab, WP-288, 7095). 문서 상태를 메모리에 들고 있어 파드는 최대 1개.
 # 웹과 같은 호스트의 /collab 경로로만 노출(collab-ingress.yaml). 인계 메모: 저장소 docs/ops/collab-k8s-handoff.md

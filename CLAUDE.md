@@ -37,7 +37,7 @@ Gen:iA Works — 사람과 AI가 함께 일하는 AI Native 워크플레이스. 
 - `apps/workplace-web` · `workplace-admin`: Vite + React 19 + TS + Tailwind 4 + shadcn/ui
 - `apps/workplace-ai-agent`: Claude Agent SDK 기반 AI 서비스 · `workplace-mcp`: 원격 MCP 게이트웨이
 - `apps/workplace-worker`(텍스트 추출) · `workplace-converter`(문서→PDF/텍스트): Python/FastAPI
-- `apps/workplace-stt`: 사내 Mac 음성 변환 서버(Python/FastAPI)
+- `apps/workplace-stt`: 회의 녹음 음성 변환 서버(Python/FastAPI) — 사내 Mac(whispermlx) 또는 클러스터 CPU Pod(faster-whisper, `stt.enabled`, 기본 꺼짐)
 - `apps/workplace-collab`: 노트 실시간 공동 편집 동기화(Hocuspocus)
 - `apps/workplace-agent-runner`: AI Pod 를 원하는 상태대로 맞춤 · `workplace-agent-claude-code`/`codex`/`genia-code`/`opencode`: AI 작업 공간 이미지
 - `packages/mcp-tools-shared`(MCP 도구 정의 공용) · `wiki-editor-schema`(노트 에디터 스키마)

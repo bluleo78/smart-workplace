@@ -329,6 +329,19 @@ test('helm: false 카탈로그 앱은 빌드·승계 모두 매니페스트에 h
   assert.equal('workspace' in manifest.images['agent-runner'], false);
 });
 
+test('optional 카탈로그 앱은 빌드·승계 모두 지금 카탈로그를 따라 매니페스트에 optional: true 를 남긴다 (WP-3443)', () => {
+  // 기준 매니페스트에는 표시가 없어도(표시를 두기 전 릴리스) 승계 앱이 지금 카탈로그를 따른다.
+  const old = baseManifest();
+  delete old.images.stt.optional;
+  old.images.api.optional = true;
+  for (const [diff, action] of [[['apps/workplace-stt/app/main.py'], 'build'], [['apps/workplace-web/src/x.ts'], 'carry']]) {
+    const manifest = runRelease(opts(makeExec({ diff }), { baseManifest: old }));
+    assert.equal(manifest.images.stt.action, action);
+    assert.equal(manifest.images.stt.optional, true);
+    assert.equal('optional' in manifest.images.api, false);
+  }
+});
+
 test('checkAlreadyPublished: 게시 없음 → 통과, 게시됨 → --force 없으면 throw, --force 면 경고만, dry-run 도 경고만', () => {
   const warns = [];
   const warn = (m) => warns.push(m);

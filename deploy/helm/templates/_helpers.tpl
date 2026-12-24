@@ -14,7 +14,7 @@ app.kubernetes.io/part-of: smart-workplace
 {{/*
 무중단 롤링 전략 — 새 파드가 Ready 가 된 뒤에 기존 파드를 내린다(maxUnavailable 0).
 replicas 1 에서 기본값(25%/25%)도 결과는 같지만, 비율 반올림에 기대지 않도록 명시한다(WP-164).
-Recreate 는 문서 상태를 메모리에 들고 있는 collab 하나뿐이다 — ai-agent 도 WP-167 에서 롤링으로 전환됐다.
+Recreate 는 문서 상태를 메모리에 들고 있는 collab 과 작업 DB·볼륨을 혼자 써야 하는 stt(기본 꺼짐, WP-3443)뿐이다 — ai-agent 도 WP-167 에서 롤링으로 전환됐다.
 */}}
 {{- define "swp.rollingStrategy" -}}
 strategy:
@@ -136,5 +136,46 @@ Flyway 는 기동 중인 새 파드가 기동 때만 2 개씩 붙으므로 그 �
 {{- $total := add (mul (add $replicas (mul 2 $surge)) $pool) $flyway $reserved -}}
 {{- if gt $total $max -}}
 {{- fail (printf "DB 커넥션 합계 %d > db.maxConnections %d: (api 복제 수 %d + rollout.maxSurge %d × 2) × api.dbPoolMaxSize %d + Flyway %d + db.reservedConnections %d. 대수·풀을 줄이거나 db.maxConnections 를 올리세요(docs/ops/multi-instance.md)" $total $max $replicas $surge $pool $flyway $reserved) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+stt 의 변환 스레드 수(WP-3443) — STT_CPU_THREADS 값. stt.cpuThreads 가 비면 CPU 제한의 정수 부분(최소 1)이다.
+컨테이너는 노드의 모든 코어를 보므로 제한보다 많은 스레드를 띄우면 조여(throttle) 느려진다 — 그래서 제한이 없거나 준 값이 더 크면 렌더를 실패시킨다.
+CPU 제한은 8·"8"·2.5·"7500m" 모양을 받는다.
+*/}}
+{{- define "swp.sttCpuThreads" -}}
+{{- $limit := ((.Values.stt.resources | default dict).limits | default dict).cpu -}}
+{{- $raw := toString $limit -}}
+{{- if not (regexMatch "^([0-9]+m|[0-9]+([.][0-9]+)?)$" $raw) -}}
+{{- fail (printf "stt.resources.limits.cpu 가 필요합니다(8·7500m 모양, 현재 값: %v) — 변환 스레드 수를 여기에 맞춥니다" $limit) -}}
+{{- end -}}
+{{- $cores := 0 -}}
+{{- if hasSuffix "m" $raw -}}
+{{- $cores = div (int (trimSuffix "m" $raw)) 1000 -}}
+{{- else -}}
+{{- $cores = int (floor (float64 $raw)) -}}
+{{- end -}}
+{{- $max := int (max 1 $cores) -}}
+{{- $given := .Values.stt.cpuThreads | toString -}}
+{{- if or (kindIs "invalid" .Values.stt.cpuThreads) (eq $given "") -}}
+{{- $max -}}
+{{- else -}}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $given)) (gt (int $given) $max) -}}
+{{- fail (printf "stt.cpuThreads 는 1 이상 %d 이하(CPU 제한 %s)의 정수여야 합니다(현재 값: %s)" $max $raw $given) -}}
+{{- end -}}
+{{- $given -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+api 가 부를 음성 변환 서버 주소(WP-3443). 직접 준 api.wikiStt.baseUrl 이 이기고,
+비었는데 type=http 이고 차트의 stt 를 켰으면 클러스터 안 서비스를 가리킨다.
+*/}}
+{{- define "swp.sttBaseUrl" -}}
+{{- if and (not .Values.api.wikiStt.baseUrl) (eq (toString .Values.api.wikiStt.type) "http") .Values.stt.enabled -}}
+http://stt:7100
+{{- else -}}
+{{- .Values.api.wikiStt.baseUrl -}}
 {{- end -}}
 {{- end -}}

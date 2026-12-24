@@ -391,6 +391,14 @@ test('deploy: 반영 뒤 digest 가 어긋나면 종료 1(throw) + rollback 안�
   assert.deepEqual(readdirSync(t.tmp), []);
 });
 
+test('deploy: 꺼져 있는 optional 앱(stt 파드 없음)은 건너뛰고 반영에 성공한다 (WP-3443)', async () => {
+  const { exec, ...t } = deployCli(['--yes'], { release: { pods: { stt: { items: [] } } } });
+  await t.run();
+  assert.equal(exec.of('helm', 'upgrade').length, 1);
+  assert.match(t.logs.join('\n'), /건너뜀 stt +꺼져 있음/);
+  assert.match(t.logs.join('\n'), /릴리스 0\.9\.0 반영 완료/);
+});
+
 test('deploy: 준비된 파드가 없거나(롤링 미완) 옛·새 파드가 섞이면 실패', async () => {
   const m = manifest09();
   const mixed = { items: [...podsJson('api', m.images.api.digest).items, ...podsJson('api', fakeDigest('old:api')).items] };
@@ -782,6 +790,14 @@ test('status: 리비전·릴리스와 앱별 표(원 빌드 버전·manifest dig
   assert.match(text, /릴리스: 0\.9\.0 \(abcdef012345\)/);
   assert.match(text, new RegExp(`\\| api \\| 0\\.9\\.0 \\| ${m.images.api.digest.slice(0, 19)} \\| 일치 \\|`));
   assert.match(text, new RegExp(`\\| db \\| 0\\.9\\.0 \\| ${m.images.db.digest.slice(0, 19)} \\| 불일치 \\|`));
+});
+
+test('status: 꺼져 있는 optional 앱(stt)은 일치도 불일치도 아닌 - 로 보인다 (WP-3443)', async () => {
+  const m = manifest09();
+  const exec = makeRelease({ history: [{ revision: 12, status: 'deployed' }], values: { 12: { release: { version: '0.9.0', commit: SHA } } }, pods: { stt: { items: [] } } });
+  const t = cli(['status'], { exec, download: async () => m });
+  await t.run();
+  assert.match(t.out.join(''), new RegExp(`\\| stt \\| 0\\.9\\.0 \\| ${m.images.stt.digest.slice(0, 19)} \\| - \\|`));
 });
 
 test('status: 실패한 반영이 위에 얹혀도 운영 중인 deployed 리비전·릴리스를 보이고 실패한 리비전은 ⚠ 로 알린다', async () => {

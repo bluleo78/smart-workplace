@@ -2,7 +2,7 @@
   "name": "@smart-workplace/workplace-stt",
   "version": "0.0.1",
   "private": true,
-  "description": "사내 Mac 음성 변환 서버 (Python/FastAPI) — 회의 녹음을 받아 한 번에 하나씩 글로 바꾼다. pnpm 은 래퍼만, 실제 런타임은 uv/uvicorn.",
+  "description": "음성 변환 서버 — 사내 Mac(whispermlx) 또는 CPU Pod(faster-whisper) (Python/FastAPI) — 회의 녹음을 받아 한 번에 하나씩 글로 바꾼다. pnpm 은 래퍼만, 실제 런타임은 uv/uvicorn.",
   "scripts": {
     "dev": "export STT_API_KEY=\"${STT_API_KEY:-dev-local}\" STT_ENGINE=\"${STT_ENGINE:-fake}\" STT_DATA_DIR=\"${STT_DATA_DIR:-./data}\"; uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 6100",
     "test": "uv run pytest -q"

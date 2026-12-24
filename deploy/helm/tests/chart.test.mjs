@@ -42,8 +42,8 @@ const RELEASE = { version: '9.8.7-guard', commit: 'feedfacecafe' };
 const BASE = render('-f', IMAGES, '--set', `existingSecret=${SECRET}`,
   '--set', `release.version=${RELEASE.version}`, '--set', `release.commit=${RELEASE.commit}`);
 const BASE_DOCS = docs(BASE.out);
-// 고정값 파일의 앱 id = 워크로드 수(앱 8개 + db)
-const APP_IDS = [...readFileSync(IMAGES, 'utf8').matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]);
+// 고정값 파일의 앱 id = 워크로드 수(앱 8개 + db). stt 는 차트 기본값이 꺼짐(stt.enabled=false)이라 정상 렌더에 없어 뺀다(WP-3443).
+const APP_IDS = [...readFileSync(IMAGES, 'utf8').matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]).filter((id) => id !== 'stt');
 
 test('정상 값으로 렌더된다', () => {
   assert.ok(BASE.ok, BASE.err);
@@ -522,7 +522,7 @@ test('여섯 앱 모두 RollingUpdate 로 maxSurge·maxUnavailable 값을 쓰고
   assert.ok(r.ok, r.err);
   const changed = /strategy:\n\s+type: RollingUpdate\n\s+rollingUpdate:\n\s+maxSurge: 2\n\s+maxUnavailable: 1\n/;
   for (const name of SIX_APPS) assert.match(docs(r.out).get(`Deployment/${name}`), changed, name);
-  // collab 은 문서 상태를 메모리에 들고 있어 유일하게 Recreate — 두 파드가 같은 문서를 덮어쓰지 않게(_helpers.tpl 주석과 일치).
+  // collab 은 문서 상태를 메모리에 들고 있어 Recreate(기본으로 켜진 앱 중 유일) — 두 파드가 같은 문서를 덮어쓰지 않게(_helpers.tpl 주석과 일치).
   assert.match(BASE_DOCS.get('Deployment/collab'), /type: Recreate/);
 });
 
@@ -559,4 +559,163 @@ test('노트 녹음 엔진은 기본으로 꺼져 있고, 값을 주면 api 환�
   assert.match(api, /- name: WIKI_STT_TYPE\n\s+value: "http"\n\s+- name: WIKI_STT_BASE_URL\n\s+value: "https:\/\/stt\.example\.com"\n/);
   // 키는 Secret(envFrom)으로만 들어온다 — 템플릿에 값이 드러나지 않는다.
   assert.doesNotMatch(api, /WIKI_STT_API_KEY\n/);
+});
+
+// WP-3443: CPU 음성 변환 서버(stt) — 기본은 꺼짐(stt.enabled=false). 켠 렌더는 차트 기본값 위에서 본다(renderStt).
+const renderStt = (...extra) => renderDefault('--set', 'stt.enabled=true', ...extra);
+const STT_ON = renderStt();
+const STT_DOCS = docs(STT_ON.out);
+const sttKeys = (map) => [...map.keys()].filter((k) => /\/stt(-|$)/.test(k));
+
+test('기본·운영 values 렌더에는 stt 자원이 없고 images.stt 가 있든 없든 결과가 같다 (WP-3443)', () => {
+  for (const values of [[], ['-f', PROD_VALUES]]) {
+    const withImage = helmTemplate([...values, '-f', IMAGES]);
+    const without = helmTemplate([...values, '-f', IMAGES, '--set', 'images.stt=null']);
+    assert.ok(withImage.ok, withImage.err);
+    assert.ok(without.ok, without.err);
+    assert.deepEqual(sttKeys(docs(withImage.out)), []);
+    assert.doesNotMatch(withImage.out, /^\s*(name|app|claimName): stt(-data)?$/m);
+    assert.equal(withImage.out, without.out);
+  }
+});
+
+test('stt 를 켜면 Deployment·Service·PVC·NetworkPolicy 가 생기고 Ingress 에는 없다 (WP-3443)', () => {
+  assert.ok(STT_ON.ok, STT_ON.err);
+  assert.deepEqual(sttKeys(STT_DOCS).sort(),
+    ['Deployment/stt', 'NetworkPolicy/stt', 'PersistentVolumeClaim/stt-data', 'Service/stt']);
+  assert.match(STT_DOCS.get('Service/stt'), /type: ClusterIP[\s\S]*port: 7100\n\s+targetPort: 7100/);
+  assert.doesNotMatch(STT_DOCS.get('Ingress/smart-workplace'), /name: stt\b/);
+  const np = STT_DOCS.get('NetworkPolicy/stt');
+  assert.match(np, /podSelector:\n\s+matchLabels:\n\s+app: stt\n\s+policyTypes:\n\s+- Ingress\n\s+ingress:/);
+  assert.match(np, /- podSelector:\n\s+matchLabels:\n\s+app: api\n\s+ports:\n\s+- port: 7100\n\s+protocol: TCP/);
+  assert.doesNotMatch(np, /egress|Egress/); // 모델을 내려받아야 한다
+});
+
+test('stt 는 1대·Recreate·pull secret 이고 appReplicas=0 이면 0대다. appReplicas 를 늘려도 1대다 (WP-3443)', () => {
+  const dep = STT_DOCS.get('Deployment/stt');
+  assert.match(dep, /^  replicas: 1$/m);
+  assert.match(dep, /strategy:\n\s+type: Recreate\n/);
+  assert.match(dep, /\n      imagePullSecrets:\n        - name: dockerhub-pull\n/);
+  assert.match(dep, /image: "docker\.io\/iacloudops\/genia-works-stt@sha256:[0-9a-f]{64}"/);
+  for (const [n, expected] of [[0, 0], [3, 1]]) {
+    const r = renderStt('--set', `appReplicas=${n}`);
+    assert.ok(r.ok, r.err);
+    assert.match(docs(r.out).get('Deployment/stt'), new RegExp(`^  replicas: ${expected}$`, 'm'));
+  }
+});
+
+test('stt-data 볼륨은 ReadWriteOnce·30Gi·keep 이고 storageClass 는 비면 전역 값이다 (WP-3443)', () => {
+  const pvc = STT_DOCS.get('PersistentVolumeClaim/stt-data');
+  assert.match(pvc, /helm\.sh\/resource-policy: keep/);
+  assert.match(pvc, /accessModes: \["ReadWriteOnce"\]/);
+  assert.match(pvc, /storageClassName: "smart-fs1"/);
+  assert.match(pvc, /storage: 30Gi/);
+  const own = docs(renderStt('--set', 'stt.storage.storageClass=fast', '--set', 'stt.storage.size=50Gi').out)
+    .get('PersistentVolumeClaim/stt-data');
+  assert.match(own, /storageClassName: "fast"/);
+  assert.match(own, /storage: 50Gi/);
+});
+
+test('stt 는 nonroot 로 돌고 root init 이 /data 세 폴더의 소유권만 맞춘다. /tmp 는 디스크다 (WP-3443)', () => {
+  const dep = STT_DOCS.get('Deployment/stt');
+  assert.match(dep, /securityContext:\n\s+runAsNonRoot: true\n\s+runAsUser: 65532\n/);
+  // 파드의 runAsNonRoot 를 물려받으면 kubelet 이 root init 을 거부한다
+  assert.match(dep, /securityContext:\n\s+runAsUser: 0\n\s+runAsNonRoot: false\n/);
+  assert.match(dep, /image: "busybox:1\.36@sha256:[0-9a-f]{64}"/);
+  assert.match(dep, /mkdir -p \/data\/jobs \/data\/models\n\s+chown 65532:65532 \/data \/data\/jobs \/data\/models\n/);
+  assert.doesNotMatch(dep, /chown -R/);
+  assert.match(dep, /readOnlyRootFilesystem: true\n\s+allowPrivilegeEscalation: false/);
+  assert.match(dep, /- name: tmp\n\s+emptyDir: \{\}\n/);
+  assert.match(dep, /- name: data\n\s+persistentVolumeClaim:\n\s+claimName: stt-data\n/);
+  assert.match(dep, /- name: STT_DATA_DIR\n\s+value: \/data\/jobs\n/);
+  assert.match(dep, /- name: HF_HOME\n\s+value: \/data\/models\n/);
+  assert.match(dep, /- name: STT_MODEL\n\s+value: "large-v3-turbo"\n/);
+  assert.match(dep, /- name: STT_JOB_TTL_HOURS\n\s+value: "24"\n/);
+});
+
+test('stt 키는 existingSecret 에서만 온다 — API 키는 필수, HF 토큰은 optional (WP-3443)', () => {
+  const dep = docs(renderStt('--set', `existingSecret=${SECRET}`).out).get('Deployment/stt');
+  assert.match(dep,
+    new RegExp(`- name: STT_API_KEY\\n\\s+valueFrom:\\n\\s+secretKeyRef:\\n\\s+name: ${SECRET}\\n\\s+key: WIKI_STT_API_KEY\\n(?!\\s+optional)`));
+  assert.match(dep,
+    new RegExp(`- name: STT_HF_TOKEN\\n\\s+valueFrom:\\n\\s+secretKeyRef:\\n\\s+name: ${SECRET}\\n\\s+key: STT_HF_TOKEN\\n\\s+optional: true\\n`));
+});
+
+test('stt 스레드는 CPU 제한의 정수 부분(최소 1)이고, 준 값이 제한보다 크거나 제한이 없으면 렌더가 실패한다 (WP-3443)', () => {
+  const threads = (out) => docs(out).get('Deployment/stt').match(/- name: STT_CPU_THREADS\n\s+value: "(\d+)"/)[1];
+  assert.equal(threads(STT_ON.out), '8');
+  for (const [args, expected] of [
+    [['--set', 'stt.resources.limits.cpu=8'], '8'],
+    [['--set-string', 'stt.resources.limits.cpu=8'], '8'],
+    [['--set-string', 'stt.resources.limits.cpu=7500m'], '7'],
+    [['--set-string', 'stt.resources.limits.cpu=500m'], '1'],
+    [['--set', 'stt.resources.limits.cpu=2.5'], '2'],
+    [['--set', 'stt.cpuThreads=3'], '3'],
+  ]) {
+    const r = renderStt(...args);
+    assert.ok(r.ok, r.err);
+    assert.equal(threads(r.out), expected, args.join(' '));
+  }
+  for (const [args, message] of [
+    [['--set', 'stt.cpuThreads=9'], /stt\.cpuThreads/],
+    [['--set', 'stt.cpuThreads=0'], /stt\.cpuThreads/],
+    [['--set-string', 'stt.cpuThreads=4x'], /stt\.cpuThreads/],
+    [['--set', 'stt.resources.limits.cpu=null'], /stt\.resources\.limits\.cpu/],
+    [['--set-string', 'stt.resources.limits.cpu=8cores'], /stt\.resources\.limits\.cpu/],
+  ]) {
+    const r = renderStt(...args);
+    assert.equal(r.ok, false, args.join(' '));
+    assert.match(r.err, message);
+  }
+});
+
+test('stt 화자 구분 길이 한도는 기본 120분이고 값으로 바꾼다 (WP-3443)', () => {
+  const limit = (out) => docs(out).get('Deployment/stt').match(/- name: STT_DIARIZE_MAX_MINUTES\n\s+value: "([^"]*)"/)?.[1];
+  assert.equal(limit(STT_ON.out), '120');
+  const r = renderStt('--set', 'stt.diarizeMaxMinutes=240');
+  assert.ok(r.ok, r.err);
+  assert.equal(limit(r.out), '240');
+});
+
+test('stt 를 켜고 images.stt 가 없으면 렌더가 실패한다 (WP-3443)', () => {
+  const r = renderStt('--set', 'images.stt=null');
+  assert.equal(r.ok, false);
+  assert.match(r.err, /images\.stt\.repository 값이 필요합니다/);
+});
+
+test('api 의 음성 변환 주소 — http·빈 값·stt 켬이면 클러스터 안 stt, 직접 준 값이 이기고, 꺼져 있으면 그대로 빈 값이다 (WP-3443)', () => {
+  const url = (r) => {
+    assert.ok(r.ok, r.err);
+    return docs(r.out).get('Deployment/api').match(/- name: WIKI_STT_BASE_URL\n\s+value: "([^"]*)"/)[1];
+  };
+  const http = ['--set', 'api.wikiStt.type=http'];
+  assert.equal(url(renderStt(...http)), 'http://stt:7100');
+  assert.equal(url(renderStt(...http, '--set', 'api.wikiStt.baseUrl=https://stt.example.com')), 'https://stt.example.com');
+  assert.equal(url(renderDefault(...http)), '');
+  assert.equal(url(STT_ON), '');
+});
+
+test('stt 의 노드 고르기 값은 pod spec 에 들어가고 기본값에서는 키가 없다 (WP-3443)', () => {
+  assert.doesNotMatch(STT_DOCS.get('Deployment/stt'), /nodeSelector:|tolerations:|affinity:/);
+  const r = renderStt(
+    '--set-json', 'stt.nodeSelector={"disk":"big"}',
+    '--set-json', 'stt.tolerations=[{"key":"stt","operator":"Exists"}]',
+    '--set-json', 'stt.affinity={"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[]}}}',
+  );
+  assert.ok(r.ok, r.err);
+  const dep = docs(r.out).get('Deployment/stt');
+  assert.match(dep, /\n      nodeSelector:\n        disk: big\n/);
+  assert.match(dep, /\n      tolerations:\n        - key: stt\n          operator: Exists\n/);
+  assert.match(dep, /\n      affinity:\n        nodeAffinity:\n/);
+});
+
+test('stt probe 는 /healthz — 시작은 30초×60번, 준비 10초, 생존 30초·제한 10초·10번, 자원은 4/8 CPU·8Gi (WP-3443)', () => {
+  const dep = STT_DOCS.get('Deployment/stt');
+  const get = 'httpGet:\\n\\s+path: /healthz\\n\\s+port: 7100\\n\\s+';
+  assert.match(dep, new RegExp(`startupProbe:\\n\\s+${get}periodSeconds: 30\\n\\s+failureThreshold: 60\\n`));
+  assert.match(dep, new RegExp(`readinessProbe:\\n\\s+${get}periodSeconds: 10\\n\\s+timeoutSeconds: 5\\n`));
+  assert.match(dep, new RegExp(`livenessProbe:\\n\\s+${get}periodSeconds: 30\\n\\s+timeoutSeconds: 10\\n\\s+failureThreshold: 10\\n`));
+  // 롤아웃 기한(기본 10분)이 startupProbe 30분보다 짧으면 모델을 받는 중에 실패로 보고된다.
+  assert.match(dep, /^  progressDeadlineSeconds: 2100$/m);
+  assert.match(dep, /limits:\n\s+cpu: "?8"?\n\s+memory: 8Gi\n\s+requests:\n\s+cpu: "?4"?\n\s+memory: 8Gi\n/);
 });

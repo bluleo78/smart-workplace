@@ -12,6 +12,33 @@ dependencies = [
 mac = [
   "whispermlx>=0.1; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
+# Linux CPU 변환기(faster-whisper + pyannote 화자 구분). CUDA 패키지 없이 CPU 전용 torch 를 받는다.
+# av 17 이상은 faster-whisper 1.2.1 이 넘기는 metadata_errors 인자에서 실패한다.
+cpu = [
+  "faster-whisper>=1.2.1; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "av<17; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "pyannote-audio>=4.0; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  # torch·torchaudio·torchcodec 은 서로 판이 맞아야 읽힌다. torchaudio·torchcodec 은 torch 를 의존성으로 적지 않아
+  # 풀 때 어긋나므로 함께 돌려 본 2.8 계열로 묶는다.
+  "torch>=2.8,<2.9; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torchaudio>=2.8,<2.9; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "torchcodec>=0.7,<0.8; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.uv]
+# 두 엔진은 torch 판이 달라도 되게 따로 푼다(한 환경에 같이 깔지 않는다).
+conflicts = [[{ extra = "mac" }, { extra = "cpu" }]]
+
+[tool.uv.sources]
+# cpu extra 의 torch 계열은 CPU 전용 색인에서 받는다(PyPI 의 Linux 판은 CUDA 패키지를 끌고 온다).
+torch = [{ index = "pytorch-cpu", extra = "cpu" }]
+torchaudio = [{ index = "pytorch-cpu", extra = "cpu" }]
+torchcodec = [{ index = "pytorch-cpu", extra = "cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 # TestClient 가 httpx 를 쓰면 starlette 가 내는 폐기 경고만 거른다(다른 경고는 그대로 보인다).

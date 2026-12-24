@@ -1,0 +1,141 @@
+{{- /*
+  CPU 음성 변환 서버 stt(WP-3443) — Mac 없이 클러스터에서 회의 녹음을 글로 바꾼다. stt.enabled 일 때만 만든다.
+  api 만 부른다(Ingress 없음). 주소는 swp.sttBaseUrl 이 api 에 넣는다.
+  - 복제본은 최대 1(appReplicas=0 이면 0), Recreate — 작업 DB(SQLite)와 RWO 볼륨을 두 파드가 함께 쓰지 않게.
+  - PVC /data 에 작업(/data/jobs, 업로드 임시 파일 포함)과 모델(/data/models). /tmp 는 디스크 emptyDir(HOME·TMPDIR).
+  - 기동 때 모델을 올린 뒤에야 요청을 받는다. 첫 기동은 모델 내려받기가 있어 startupProbe 를 30분까지 둔다.
+  - 변환 중에는 /healthz 응답이 늦을 수 있어 livenessProbe 를 느슨하게 둔다.
+  운영 노트 원본: 저장소 apps/workplace-stt/README.md
+*/ -}}
+{{- if .Values.stt.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stt
+  labels:
+    {{- include "swp.labels" . | nindent 4 }}
+spec:
+  replicas: {{ min .Values.appReplicas 1 }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  # startupProbe(30분)보다 길게 — 기본값 10분이면 모델을 받는 중에 롤아웃이 실패로 보고된다
+  progressDeadlineSeconds: 2100
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: stt
+  template:
+    metadata:
+      labels:
+        app: stt
+        app.kubernetes.io/part-of: smart-workplace
+    spec:
+      {{- include "swp.imagePullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ .Values.stt.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+      {{- with .Values.stt.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.stt.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.stt.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # 앱은 nonroot(65532)인데 새 볼륨은 root 소유라 root 로 폴더를 만들고 소유권을 맞춘다.
+        # 모델·작업 파일은 앱이 만들어 이미 65532 소유라 재귀로 훑지 않는다.
+        - name: fix-data-perms
+          image: {{ .Values.api.initImage | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              mkdir -p /data/jobs /data/models
+              chown 65532:65532 /data /data/jobs /data/models
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: stt
+          image: {{ include "swp.image" (dict "root" $ "id" "stt") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          {{- include "swp.preStop" . | nindent 10 }}
+          ports:
+            - containerPort: 7100
+              name: http
+          env:
+            # api 와 같은 키(Secret 의 WIKI_STT_API_KEY) — 없으면 파드가 뜨지 않는다
+            - name: STT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: WIKI_STT_API_KEY
+            # 화자 구분용 Hugging Face 토큰 — 없으면 화자 없이 글만 돌려준다
+            - name: STT_HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: STT_HF_TOKEN
+                  optional: true
+            - name: STT_DATA_DIR
+              value: /data/jobs
+            - name: HF_HOME
+              value: /data/models
+            - name: STT_MODEL
+              value: {{ .Values.stt.model | quote }}
+            # 컨테이너는 노드의 모든 코어를 보므로 CPU 제한에 맞춘 스레드 수를 넘긴다
+            - name: STT_CPU_THREADS
+              value: {{ include "swp.sttCpuThreads" . | quote }}
+            # 이보다 긴 녹음은 화자 구분을 건너뛴다(군집화 메모리가 길이의 제곱으로 늘어 파드가 죽는 것을 막는다)
+            - name: STT_DIARIZE_MAX_MINUTES
+              value: {{ .Values.stt.diarizeMaxMinutes | quote }}
+            - name: STT_JOB_TTL_HOURS
+              value: {{ .Values.stt.jobTtlHours | quote }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 7100
+            periodSeconds: 30
+            failureThreshold: 60
+          # 변환 중에는 CPU 를 다 써서 응답이 1초(기본값)를 넘길 수 있어 준비 probe 의 제한 시간을 늘린다
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 7100
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 7100
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          resources:
+            {{- toYaml .Values.stt.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: stt-data
+        - name: tmp
+          emptyDir: {}
+{{- end }}

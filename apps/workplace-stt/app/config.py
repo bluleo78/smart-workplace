@@ -7,15 +7,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
-# 쓸 수 있는 변환 엔진 이름. fake 는 테스트·Linux 용이다.
-ENGINES = ("whispermlx", "fake")
+# 쓸 수 있는 변환 엔진 이름. whispermlx 는 Mac, faster-whisper 는 Linux CPU, fake 는 테스트용이다.
+ENGINES = ("whispermlx", "faster-whisper", "fake")
 
 # 기본 변환 모델 이름.
 DEFAULT_MODEL = "large-v3-turbo"
 
+# 화자 구분을 하는 녹음 길이 한도(분)의 기본값. pyannote 군집화 메모리가 길이의 제곱으로 늘어 Pod 가 죽는 것을 막는다.
+DEFAULT_DIARIZE_MAX_MINUTES = 120
+
 
 class ConfigError(RuntimeError):
     """설정이 잘못되어 서버를 시작할 수 없을 때 던진다."""
+
+
+def default_cpu_threads() -> int:
+    """CPU 엔진의 기본 스레드 수 — 이 프로세스가 쓸 수 있는 코어 수, 많아도 8."""
+    # sched_getaffinity 는 컨테이너·taskset 의 cpuset 제한을 반영하지만 macOS 에는 없다.
+    affinity = getattr(os, "sched_getaffinity", None)
+    cores = len(affinity(0)) if affinity else os.cpu_count() or 1
+    return min(8, cores)
 
 
 @dataclass(frozen=True)
@@ -24,11 +35,13 @@ class Settings:
 
     api_key: str = field(repr=False)  # 로그·예외에 키가 찍히지 않게 repr 에서 뺀다
     data_dir: Path
-    engine: str  # "whispermlx" | "fake"
+    engine: str  # ENGINES 중 하나
     model: str
     hf_token: str | None = field(repr=False)
     job_ttl_hours: int
     max_bytes: int
+    cpu_threads: int = field(default_factory=default_cpu_threads)  # faster-whisper 엔진만 쓴다
+    diarize_max_minutes: int = DEFAULT_DIARIZE_MAX_MINUTES  # faster-whisper 엔진만 쓴다
 
     def __post_init__(self) -> None:
         """키가 비면 만들지 못하게 한다 — 인증 없는 서버가 뜨는 사고를 어디서 만들든 막는다."""
@@ -69,4 +82,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         hf_token=_str(env, "STT_HF_TOKEN"),
         job_ttl_hours=_int(env, "STT_JOB_TTL_HOURS", 24),
         max_bytes=_int(env, "STT_MAX_BYTES", 1073741824),
+        cpu_threads=_int(env, "STT_CPU_THREADS", default_cpu_threads()),
+        diarize_max_minutes=_int(env, "STT_DIARIZE_MAX_MINUTES", DEFAULT_DIARIZE_MAX_MINUTES),
     )

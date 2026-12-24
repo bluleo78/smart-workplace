@@ -11,6 +11,7 @@
 | api · ai-agent · web · admin · worker · mcp | 1 | 앱별 `<앱>.replicas`(값 키 `api`·`aiAgent`·`web`·`admin`·`worker`·`mcp`), 없으면 `appReplicas`(1) | 앱별 값은 기본으로 두지 않았습니다(WP-1971). 2대 이상인 앱에만 PDB·분산 배치가 붙습니다 |
 | collab | 최대 1(`min appReplicas 1`), `Recreate` | — | 늘릴 수 없게 막아 두었습니다 |
 | converter | 2 | `converter.replicas` | `appReplicas` 가 0 이면 0 |
+| stt | 0(기본 꺼짐), 켜면 최대 1(`min appReplicas 1`), `Recreate` | — | `stt.enabled` 로 켭니다. 늘릴 수 없게 막아 두었습니다(WP-3443) |
 | db | 1(StatefulSet) | — | |
 
 - **앱별 복제 수(WP-1971)**: `deploy/helm/values.yaml` 의 `api.replicas` 처럼 앱 값에 정수를 넣으면 그 앱만 그 대수가 됩니다. 값이 없으면 `appReplicas` 를 씁니다. 정수가 아니면 렌더가 실패합니다. `appReplicas: 0` 은 신규 클러스터 이관용 동결 값이라 앱별 값이 있어도 **모든 앱이 0** 이 됩니다.
@@ -30,6 +31,7 @@ WP-1970(여러 대 운영) 하위 이슈 WP-1971~1979 결과와 아래 「2대 �
 | api | 막힘 없음 — 2대 검증 통과 | 남은 「막힘」이 없습니다(메일 OAuth state·Gen:iA 로그인은 WP-1976 으로 DB). 늘릴 때 DB 커넥션 합계·공개 경로 속도 제한 총한도를 봅니다. preStop 10초를 줄이지 않습니다(「롤링 배포 중 겹침」) |
 | ai-agent | 막힘 없음 — 2대 검증 통과 | 대화별 실행 잠금이 api DB 임대가 되었습니다(WP-1979). opencode 웜 풀 메모리가 파드마다 듭니다. 파드 재시작 중 진행 실행은 로컬에서 확인하지 못했습니다 |
 | collab | 1대 고정 | 노트 문서 상태가 메모리에 있습니다(차트가 최대 1로 막음) |
+| stt | 1대 고정 | 작업 DB(SQLite)와 볼륨을 한 파드만 써야 합니다. 작업도 한 번에 하나씩 처리합니다 |
 | agent-runner | 1대 고정 | 이 helm 차트에는 agent-runner 배포가 없습니다. 1대 고정은 WP-1970(여러 대 운영 에픽) 설계의 판정입니다 |
 | db | 1대 고정 | StatefulSet 1대 |
 

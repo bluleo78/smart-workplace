@@ -45,6 +45,16 @@
       ]
     },
     {
+      "id": "stt",
+      "optional": true,
+      "repository": "docker.io/iacloudops/genia-works-stt",
+      "context": "apps/workplace-stt",
+      "dockerfile": "apps/workplace-stt/Dockerfile",
+      "paths": [
+        "apps/workplace-stt/"
+      ]
+    },
+    {
       "id": "mcp",
       "repository": "docker.io/iacloudops/genia-works-mcp",
       "context": ".",
