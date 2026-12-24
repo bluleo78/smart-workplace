@@ -91,15 +91,21 @@ const SEARCH_QUERY_MAX = 200;
 // SDK 는 검색 실패를 results 안의 이 머리로 시작하는 문자열로 준다 — 모델 해설이 아니다.
 const WEB_SEARCH_ERROR_HEAD = 'Web search error:';
 
+/** 출처로 받을 수 있으면 정규화한 주소(http(s)·길이 상한 안), 아니면 null — 출처를 넣을 때와 본문 속 새 항목을 판정할 때(WP-3406)가 같은 기준을 쓴다. */
+function sourceUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const url = normalizeUrl(raw);
+  return url !== null && /^https?:\/\//i.test(url) && url.length <= WEB_SOURCE_URL_MAX ? url : null;
+}
+
 /**
  * 출처 목록에 한 건을 더한다(WP-3188) — http/https 만, 길이 한도 안, URL 중복은 첫 것만, 최대 10개. 더한 출처를 돌려준다(버리면 undefined).
  * javascript:·data: 같은 스킴이 링크로 렌더되지 않게 여기서 한 번 더 거른다(API·웹도 다시 검증한다).
  */
 function pushSource(out: WebSource[], rawUrl: unknown, rawTitle: unknown): WebSource | undefined {
-  if (out.length >= WEB_SOURCE_MAX || typeof rawUrl !== 'string') return;
-  const url = normalizeUrl(rawUrl);
-  if (url === null || !/^https?:\/\//i.test(url) || url.length > WEB_SOURCE_URL_MAX) return;
-  if (out.some((s) => s.url === url)) return;
+  if (out.length >= WEB_SOURCE_MAX) return;
+  const url = sourceUrl(rawUrl);
+  if (url === null || out.some((s) => s.url === url)) return;
   // 한 줄로 줄인다 — 남이 쓴 제목의 줄바꿈이 정리 답 근거에 출처처럼 보이는 가짜 줄을 만들지 못하게(WP-3250).
   const title = typeof rawTitle === 'string' ? cutText(oneLine(rawTitle), WEB_SOURCE_TITLE_MAX, '') : '';
   const source: WebSource = title ? { title, url } : { url };
@@ -231,18 +237,47 @@ function afterBlankLine(text: string, idx: number): boolean {
   return i < 0 || text[i] === '\n';
 }
 
+/** 「URL:」 줄의 값이 주소 하나뿐이면 그 주소, 비었거나 공백이 섞였으면 빈 글. */
+function loneUrl(value: string): string {
+  const url = value.trimEnd();
+  return /\s/.test(url) ? '' : url;
+}
+
+/** 결과 글의 항목 사이 구분선 — 검색 서버(Exa)가 항목을 이을 때 쓴다. */
+const SEARCH_ITEM_SEPARATOR = '\n\n---\n\n';
+
 /**
- * opencode websearch 의 결과 글을 항목(출처 + 본문)으로 읽는다(WP-3188·WP-3349) — 항목마다 「Title: …」「URL: …」「Text: …」 줄이 이어지는 형식이다.
- * 항목 단위로 읽는다(리뷰 후속): Title 줄이 새 항목을 열고, 그 항목에서는 Text: 가 시작되기 전의 첫 URL 줄만 받는다.
- * Text 본문은 제3자 글이라 줄머리 「URL:」을 흉내 내도 출처로 받지 않는다 — 같은 항목의 두 번째 URL 줄도 버린다.
- * 본문 안의 Title 줄은 빈 줄 바로 뒤일 때만 새 항목으로 본다(항목 사이는 빈 줄) — 글 형식만으로는 본문과 항목 경계를 완전히 가를 수 없어 남는 위험이다.
+ * 앞 항목의 주소·본문 뒤에 온 Title 줄(start~end)이 새 항목의 시작인지(WP-3406). 제3자가 쓴 글도 「Title:」 줄을 가질 수 있어 둘 중 하나일 때만 받는다.
+ * ① 구분선 바로 뒤이고 다음 구분선 전에 「URL:」 줄이 있다 — 서버가 제목의 줄바꿈을 지우지 않아 URL 줄이 바로 다음 줄이 아닐 수 있다. 그 주소를 출처로
+ *    받지 못해도 항목은 나눠, 그 글이 앞 출처의 본문으로 읽히지 않게 한다.
+ * ② 구분선은 없지만 빈 줄 바로 뒤이고, 바로 다음 줄이 출처로 받을 수 있는 주소 하나만 적은 「URL:」 줄.
+ */
+function startsNewItem(text: string, start: number, end: number): boolean {
+  if (text.endsWith(SEARCH_ITEM_SEPARATOR, start)) {
+    const next = text.indexOf(SEARCH_ITEM_SEPARATOR, end);
+    return /^URL:/m.test(text.slice(end, next === -1 ? undefined : next));
+  }
+  if (!afterBlankLine(text, start)) return false;
+  const urlLine = /\nURL:[ \t]*(.*)$/my;
+  urlLine.lastIndex = end;
+  return sourceUrl(loneUrl(urlLine.exec(text)?.[1] ?? '')) !== null;
+}
+
+/**
+ * opencode websearch 의 결과 글을 항목(출처 + 본문)으로 읽는다(WP-3188·WP-3349) — 항목마다 「Title: …」「URL: …」 줄 뒤에 「Text:」나 「Highlights:」 본문이 이어지는 형식이다.
+ * 항목 단위로 읽는다(리뷰 후속): Title 줄이 새 항목을 열고, 그 항목에서는 본문 표지(Text:·Highlights:)가 나오기 전의 첫 URL 줄만 받는다.
+ * 본문은 제3자 글이라 줄머리 「URL:」을 흉내 내도 출처로 받지 않는다 — 같은 항목의 두 번째 URL 줄도 버린다.
+ * 주소나 본문이 나온 뒤의 Title 줄은 startsNewItem 이 정한 모양일 때만 새 항목이고, 아니면 앞 항목의 글로 남는다(WP-3406).
+ * 남는 위험: 제3자 글이 항목의 모양(빈 줄이나 구분선 뒤의 제목과 주소)을 통째로 흉내 내면 출처가 된다. 글만으로는 진짜 항목과 가를 수 없어 받아들인다 —
+ * 더 엄한 규칙도 똑같이 흉내 낼 수 있고, 모양이 조금 다른 정상 출처만 잃는다. 결과의 제목에 줄바꿈과 「URL:」 줄이 들어 있어 그 결과 자신의 주소가 바뀌는 것도 같다.
  * 첫 URL 줄이 빈·공백 섞인 주소면 그 항목은 출처 없이 끝난다(다음 URL 줄에 제목이 붙지 않게). 한도(10개)에 닿으면 더 받지 않는다.
  * 본문(WP-3349)은 받은 URL 줄부터 다음 항목의 Title 줄 앞까지에서 첫 「Text:」·「Highlights:」 표지 뒤의 글이다(한 줄로 줄인다, 없으면 빈 글).
  */
-function searchItemsFromText(text: unknown): SearchSnippet[] {
+function searchItemsFromText(raw: unknown): SearchSnippet[] {
   const out: WebSource[] = [];
   const items: SearchSnippet[] = [];
-  if (typeof text !== 'string') return items;
+  if (typeof raw !== 'string') return items;
+  const text = raw.replaceAll('\r\n', '\n'); // 줄 끝이 달라도 빈 줄·구분선을 같게 읽는다.
   // 본문이 아직 끝나지 않은 항목과 그 URL 줄의 끝 위치.
   let open: { item: SearchSnippet; from: number } | undefined;
   const closeItem = (end: number) => {
@@ -256,28 +291,22 @@ function searchItemsFromText(text: unknown): SearchSnippet[] {
   // 지금 항목의 상태 — 첫 Title 앞(제목 없는 첫 항목)도 URL 한 줄은 받는다.
   let title: string | undefined;
   let urlTaken = false;
-  let inText = false;
-  for (const m of text.matchAll(/^(Title|URL|Text):[ \t]*(.*)$/gm)) {
+  for (const m of text.matchAll(/^(Title|URL|Text|Highlights):[ \t]*(.*)$/gm)) {
     if (m[1] === 'Title') {
-      // 본문 안에서는 빈 줄 바로 뒤 Title 줄만 새 항목으로 본다 — 본문 한가운데 「Title:」 줄로 항목을 새로 열어 주소를 심지 못하게.
-      if (inText && !afterBlankLine(text, m.index!)) continue;
+      if (urlTaken && !startsNewItem(text, m.index!, m.index! + m[0].length)) continue;
       closeItem(m.index!);
       if (out.length >= WEB_SOURCE_MAX) break; // 마지막 출처의 본문까지 닫았으면 더 읽을 것이 없다.
       title = m[2];
       urlTaken = false;
-      inText = false;
       continue;
     }
-    if (m[1] === 'Text') {
-      inText = true;
+    if (m[1] === 'Text' || m[1] === 'Highlights') {
       urlTaken = true; // 본문이 시작되면 이 항목은 URL 을 더 받지 않는다.
       continue;
     }
     if (urlTaken) continue; // 본문 속 줄·같은 항목의 두 번째 URL 줄은 출처가 아니다.
     urlTaken = true;
-    const url = m[2]!.trimEnd();
-    if (url === '' || /\s/.test(url)) continue; // 주소 하나만 있는 줄만 받는다.
-    const source = pushSource(out, url, title);
+    const source = pushSource(out, loneUrl(m[2]!), title);
     if (!source) continue;
     const item = { source, text: '' };
     items.push(item);
