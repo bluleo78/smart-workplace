@@ -32,6 +32,7 @@ import com.workplace.mail.outbound.MailAiMessages;
 import com.workplace.mail.service.folder.ImapFolderClassifier;
 import com.workplace.mail.service.folder.MailFolderLabels;
 import com.workplace.mail.util.MailAddresses;
+import com.workplace.mail.util.MailAttachmentNames;
 import com.workplace.mail.util.MailAttachmentSizes;
 import com.workplace.mail.util.MailBodyText;
 import com.workplace.mail.util.MessageIds;
@@ -1947,7 +1948,8 @@ public class EmailMessageRepository {
                     .add(
                         new EmailAttachmentMeta(
                             r.get(EMAIL_ATTACHMENT.ID),
-                            r.get(CONTENT_ATTACHMENT.FILENAME),
+                            // WP-3474: 저장값은 원본 그대로라 내보낼 때 정리한다
+                            MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)),
                             r.get(CONTENT_ATTACHMENT.CONTENT_TYPE),
                             // WP-1329: IMAP 수신 첨부는 저장 크기(base64 인코딩)를 실제 크기 추정으로 — 작성창 전달 칩·합계·보내기
                             // 잠금이

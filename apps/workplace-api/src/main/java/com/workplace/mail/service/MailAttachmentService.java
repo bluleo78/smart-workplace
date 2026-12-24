@@ -134,7 +134,8 @@ public class MailAttachmentService {
    */
   public AttachmentDownload downloadForPreview(
       long userId, AttachmentDownloadContext ctx, LongConsumer beforeCachedLoad) {
-    String filename = ctx.filename() != null ? ctx.filename() : "attachment";
+    // 이름 없는 첨부는 저장·목록과 같은 attachment-{id} 로 내려받게 한다(WP-3474)
+    String filename = MailAttachmentResolver.displayNameOf(ctx);
     String contentType = ctx.contentType() != null ? ctx.contentType() : "application/octet-stream";
     TransactionTemplate tx = new TransactionTemplate(txManager);
 

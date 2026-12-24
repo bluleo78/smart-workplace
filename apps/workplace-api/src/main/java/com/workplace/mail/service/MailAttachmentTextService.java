@@ -260,8 +260,9 @@ public class MailAttachmentTextService {
     return fileId;
   }
 
+  /** 사본·점검에 쓰는 첨부 이름 — 화면·저장과 같은 규칙(WP-3474). */
   private static String filenameOf(Resolved r) {
-    return r.ctx().filename() != null ? r.ctx().filename() : "attachment";
+    return MailAttachmentResolver.displayNameOf(r.ctx());
   }
 
   /** 공용 구간 읽기 후 응답 fileId 를 메일 attachmentId 로 바꾼다(내부 사본 id 비노출). */

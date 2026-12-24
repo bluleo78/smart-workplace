@@ -10,9 +10,11 @@ import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 
 import com.workplace.drive.api.AttachmentSourceProvider;
 import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.SafeFileNames;
 import com.workplace.mail.dto.EmailAttachmentMeta;
 import com.workplace.mail.repository.EmailAttachmentRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
+import com.workplace.mail.util.MailAttachmentNames;
 import com.workplace.mail.util.MailAttachmentSizes;
 import com.workplace.mail.util.MailDeepLinks;
 import com.workplace.mail.util.MailInlineImages;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -54,14 +57,24 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
       DSL.coalesce(EMAIL_MESSAGE.RECEIVED_AT, EMAIL_MESSAGE.SENT_AT, EMAIL_MESSAGE.CREATED_AT);
 
   /**
-   * 화면에 보이는 첨부 이름 — 파일명, 없거나 빈 값이면 「attachment-{id}」(메일 화면 mailAttachmentName 과 같은 규칙). manifest 가
-   * 없는 레거시 행(content_attachment_id NULL)도 이 이름으로 보이고 검색된다.
+   * 검색에 쓰는 정리한 이름(WP-3474) — {@link MailAttachmentNames#display} 의 NFC·금지 문자 「_」 치환을 SQL 로 옮긴 식. DB
+   * 의 파일명은 보낸 사람의 원본이라, 원본으로 거르면 화면에 보이는 이름으로 찾을 수 없다. 이름이 없으면 빈 문자열. 255자를 넘는 이름은 자르기 전 이름으로 검색된다.
    */
-  private static final Field<String> DISPLAY_NAME =
-      DSL.coalesce(
-          DSL.nullif(CONTENT_ATTACHMENT.FILENAME, ""),
-          DSL.inline(MailAttachmentResolver.UNNAMED_PREFIX)
-              .concat(EMAIL_ATTACHMENT.ID.cast(SQLDataType.VARCHAR)));
+  private static final Field<String> CLEANED_NAME =
+      DSL.field(
+          "regexp_replace(normalize(coalesce({0}, ''), NFC), {1}, '_', 'g')",
+          String.class, CONTENT_ATTACHMENT.FILENAME, DSL.val(SafeFileNames.FORBIDDEN_PG_REGEX));
+
+  /** 대체 이름 「attachment-{id}」 의 SQL 식 — 이름으로 쓸 글자가 없는 첨부를 그 이름으로 찾는 데 쓴다. */
+  private static final Field<String> FALLBACK_NAME =
+      DSL.inline(MailAttachmentResolver.UNNAMED_PREFIX)
+          .concat(EMAIL_ATTACHMENT.ID.cast(SQLDataType.VARCHAR));
+
+  /** 정리한 이름이 검색어에 맞는지(select 별칭) — 이름이 있는 행의 판정. */
+  private static final String NAME_HIT = "name_hit";
+
+  /** 대체 이름이 검색어에 맞는지(select 별칭) — 이름이 없는 행의 판정. */
+  private static final String FALLBACK_HIT = "fallback_hit";
 
   /** 첫 회에 읽는 후보 행 수의 하한 — 인라인 이미지를 걸러 내고도 한 페이지를 채우려고 조금 넉넉히 읽는다. */
   private static final int MIN_BATCH = 20;
@@ -107,7 +120,7 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
       if (rows.isEmpty()) break;
       Set<Long> inlined = inlinedIds(rows);
       for (Record r : rows) {
-        if (inlined.contains(r.get(EMAIL_ATTACHMENT.ID))) continue;
+        if (inlined.contains(r.get(EMAIL_ATTACHMENT.ID)) || !matchesShownName(r)) continue;
         out.add(toEntry(r));
         if (out.size() == limit + 1) break;
       }
@@ -120,10 +133,26 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
 
   /** 정렬된 후보 첨부 행(인라인 판정 전) — cursor 다음부터 batch 개. */
   private List<Record> candidates(long callerId, String q, Cursor cursor, int batch) {
+    // 이름 부분일치(선택) — 화면에 보이는 이름 기준. 이름이 있는지는 Java 규칙만 정확히 알아, SQL 은 두 판정을 함께 뽑아
+    // 넓게 거르고 matchesShownName 이 행마다 맞는 쪽을 고른다(WP-3474)
+    Condition nameHit = DSL.trueCondition();
+    Condition fallbackHit = DSL.trueCondition();
+    Condition search = DSL.noCondition();
+    if (q != null && !q.isBlank()) {
+      // 이름을 NFC·금지 문자 「_」 로 맞춰 견주므로 검색어도 똑같이 맞춘다 — 보낸 사람의 원본 이름(「Q1/Q2.pdf」)을 붙여 넣어도 찾게
+      String pattern = LikePatternUtils.containsPattern(SafeFileNames.replaceForbidden(q));
+      nameHit = CLEANED_NAME.likeIgnoreCase(pattern, '\\');
+      // 이름 없는 행에는 영문·숫자·가나·한자·한글 음절이 없다 — 「attachment」 검색이 이름 있는 첨부를 후보로 끌어오지 않게 먼저 거른다
+      fallbackHit =
+          FALLBACK_NAME
+              .likeIgnoreCase(pattern, '\\')
+              .and(DSL.condition("{0} !~ '[0-9A-Za-zぁ-ヿ一-鿿가-힣]'", CLEANED_NAME));
+      search = nameHit.or(fallbackHit);
+    }
+
     var query =
         dsl.select(
                 EMAIL_ATTACHMENT.ID,
-                DISPLAY_NAME,
                 CONTENT_ATTACHMENT.FILENAME,
                 CONTENT_ATTACHMENT.CONTENT_TYPE,
                 CONTENT_ATTACHMENT.SIZE_BYTES,
@@ -133,7 +162,9 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
                 EMAIL_MESSAGE.FROM_NAME,
                 EMAIL_MESSAGE.FROM_ADDRESS,
                 EMAIL_CONTENT.SUBJECT,
-                MAIL_AT)
+                MAIL_AT,
+                DSL.field(nameHit).as(NAME_HIT),
+                DSL.field(fallbackHit).as(FALLBACK_HIT))
             .from(EMAIL_ACCOUNT)
             .join(EMAIL_MESSAGE)
             .on(EMAIL_MESSAGE.ACCOUNT_ID.eq(EMAIL_ACCOUNT.ID))
@@ -154,16 +185,29 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
             // 휴지통·스팸 등은 빼고 다른 메일 목록(통합 검색)과 같은 메일함 범위
             .and(EmailMessageRepository.allMailboxesScope());
 
-    // 이름 부분일치 필터 (선택) — 화면에 보이는 이름 기준
-    if (q != null && !q.isBlank()) {
-      query = query.and(DISPLAY_NAME.likeIgnoreCase(LikePatternUtils.containsPattern(q), '\\'));
-    }
+    query = query.and(search);
 
     // 커서 기반 페이지네이션 — (메일 시각, 첨부 id) 가 커서 다음인 행(한 메일의 첨부는 시각이 같아 id 로 순서를 고정)
     query = query.and(Cursor.after(cursor, sourceType(), MAIL_AT, EMAIL_ATTACHMENT.ID));
 
     return new ArrayList<Record>(
         query.orderBy(Cursor.order(MAIL_AT, EMAIL_ATTACHMENT.ID)).limit(batch).fetch());
+  }
+
+  /** 화면에 보이는 이름이 검색어에 맞는지 — 이름이 있으면 정리한 이름, 없으면 대체 이름의 판정을 본다. 검색어가 없으면 항상 참. */
+  private static boolean matchesShownName(Record r) {
+    boolean unnamed = MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)) == null;
+    return r.get(unnamed ? FALLBACK_HIT : NAME_HIT, Boolean.class);
+  }
+
+  /**
+   * 화면에 보이는 첨부 이름(메일 화면·내려받기와 같은 {@link MailAttachmentNames#display}), 이름으로 쓸 글자가 없으면
+   * 「attachment-{id}」. manifest 가 없는 레거시 행(content_attachment_id NULL)도 이 대체 이름이다.
+   */
+  private static String shownName(Record r) {
+    return MailAttachmentResolver.displayNameOf(
+        MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)),
+        r.get(EMAIL_ATTACHMENT.ID));
   }
 
   /** 후보 한 행 → Entry. */
@@ -174,7 +218,7 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
     String contentType = r.get(CONTENT_ATTACHMENT.CONTENT_TYPE);
     return new Entry(
         null, // file 행이 없다 — 다른 출처의 file id 와 섞이지 않게 비운다(그래서 드라이브로 가져올 수도 없다)
-        r.get(DISPLAY_NAME),
+        shownName(r),
         // 형식을 모르면(레거시 행 등) 내려받기 응답과 같은 octet-stream
         contentType != null ? contentType : "application/octet-stream",
         sizeOf(r),

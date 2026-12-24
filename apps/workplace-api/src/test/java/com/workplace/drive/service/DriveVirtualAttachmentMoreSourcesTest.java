@@ -24,11 +24,15 @@ import com.workplace.project.repository.ProjectRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.wiki.service.WikiAttachmentService;
+import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -341,6 +345,79 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
         .filteredOn(i -> i.fileId() == null)
         .extracting(VirtualAttachmentResponse::mailAttachmentId)
         .containsExactly(mailHit);
+  }
+
+  /** 보낸 사람이 지은 이름은 정리한 이름(WP-3474)으로 보이고, 검색도 그 이름으로 한다. */
+  @Test
+  void mail_showsCleanedName_andSearchesByIt() {
+    long caller = seedUser("cn");
+    long account = seedAccount(caller, false);
+    long msg = seedMail(account, "메일", null, "a@x.com", now.minusMinutes(5), null);
+    long bidi = seedMailAttachment(msg, 0, "invoice\u202Efdp.exe", null);
+
+    assertThat(service.virtualAttachments(caller, "MAIL", null, null, 50).items())
+        .extracting(VirtualAttachmentResponse::name)
+        .containsExactly("invoice_fdp.exe");
+    assertThat(mailIds(caller, "INVOICE_fdp")).containsExactly(bidi);
+    // 「_」 는 와일드카드가 아니라 글자 그대로다
+    assertThat(mailIds(caller, "invoiceXfdp")).isEmpty();
+    // 보낸 사람이 지은 원본 이름을 붙여 넣어도 찾는다
+    long slash = seedMailAttachment(msg, 1, "Q1/Q2.pdf", null);
+    assertThat(mailIds(caller, "Q1/Q2.pdf")).containsExactly(slash);
+    assertThat(mailIds(caller, "invoice\u202Efdp")).containsExactly(bidi);
+  }
+
+  /** 이름으로 쓸 글자가 없는 첨부는 「attachment-{id}」 로 보이고 그 이름으로 찾아진다. 이름이 있는 첨부는 그 검색에 섞이지 않는다. */
+  @Test
+  void mail_unnamedAttachment_shownAndFoundByFallbackName() {
+    long caller = seedUser("un");
+    long account = seedAccount(caller, false);
+    long msg = seedMail(account, "메일", null, "a@x.com", now.minusMinutes(5), null);
+    // null·빈 값·제로폭 공백·「.」·「..」·결합 문자·한글 채움·점자 빈칸·공백
+    String[] unusable = {null, "", "\u200B", ".", " .. ", "\u034F", "\u3164", "\u2800", "\u3000"};
+    List<Long> unnamed = new ArrayList<>();
+    for (int i = 0; i < unusable.length; i++) {
+      unnamed.add(seedMailAttachment(msg, i, unusable[i], null, "application/octet-stream"));
+    }
+    long normal = seedMailAttachment(msg, 20, "report.pdf", null);
+    long nonLatin = seedMailAttachment(msg, 21, "報告", null);
+    // 제어 문자뿐인 이름은 「_」 로 바뀌어 이름이 된다(대체 이름이 아니다)
+    long onlyBidi = seedMailAttachment(msg, 22, "\u202E", null);
+
+    Map<Long, String> names =
+        service.virtualAttachments(caller, "MAIL", null, null, 50).items().stream()
+            .collect(
+                Collectors.toMap(
+                    VirtualAttachmentResponse::mailAttachmentId, VirtualAttachmentResponse::name));
+    for (long id : unnamed) {
+      assertThat(names.get(id)).isEqualTo("attachment-" + id);
+      assertThat(mailIds(caller, "attachment-" + id)).contains(id);
+    }
+    assertThat(names.get(onlyBidi)).isEqualTo("_");
+    assertThat(mailIds(caller, "attachment-"))
+        .containsExactlyInAnyOrderElementsOf(unnamed)
+        .doesNotContain(normal, nonLatin, onlyBidi);
+    assertThat(mailIds(caller, "報告")).containsExactly(nonLatin);
+  }
+
+  /** 분해형(NFD)으로 온 이름도 합성형·분해형 어느 검색어로든 찾는다. */
+  @Test
+  void mail_nameSearch_matchesAcrossUnicodeForms() {
+    long caller = seedUser("nf");
+    long account = seedAccount(caller, false);
+    long msg = seedMail(account, "메일", null, "a@x.com", now.minusMinutes(5), null);
+    String nfd = Normalizer.normalize("이력서.pdf", Normalizer.Form.NFD);
+    long id = seedMailAttachment(msg, 0, nfd, null);
+
+    assertThat(mailIds(caller, "이력서")).containsExactly(id);
+    assertThat(mailIds(caller, Normalizer.normalize("이력서", Normalizer.Form.NFD)))
+        .containsExactly(id);
+  }
+
+  private List<Long> mailIds(long caller, String q) {
+    return service.virtualAttachments(caller, "MAIL", q, null, 50).items().stream()
+        .map(VirtualAttachmentResponse::mailAttachmentId)
+        .toList();
   }
 
   /**

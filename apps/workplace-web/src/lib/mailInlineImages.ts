@@ -40,11 +40,24 @@ export function extractCidRefs(html: string): Set<string> {
   return refs
 }
 
+// 첨부 이름에서 "_" 로 바뀌는 글자(경로 구분자·제어 문자·줄 구분자·양방향 제어 문자) — 서버 SafeFileNames.FORBIDDEN_CLASS 와 같다
+const FORBIDDEN_NAME_CHARS = /[/\\\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu
+
+/**
+ * cid·파일명 비교용 값(WP-3474) — API 의 첨부 이름은 서버가 정리해 주는데 본문의 cid 는 원본이라, 같은 규칙
+ * (NFC → 금지 문자 "_" → 앞뒤 공백 제거, 서버 SafeFileNames.FORBIDDEN_CLASS)을 적용하고 소문자화해 견준다.
+ * 서버와 다른 점 둘: 255자로 자르지 않고, JS trim 은 Java strip 과 달리 NBSP·U+FEFF 도 지운다.
+ */
+function cidNameKey(value: string): string {
+  return value.normalize('NFC').replace(FORBIDDEN_NAME_CHARS, '_').trim().toLowerCase()
+}
+
 /**
  * cid 에 대응하는 첨부 찾기.
  * 1) MIME Content-ID 일치(IMAP 경로는 저장됨)
  * 2) 파일명 일치 — Graph 경로는 contentId 를 저장하지 않지만 발신 클라이언트가 cid 를 파일명으로 쓰는 경우가 많다
  *    (예: 하나비로 `7dc8….png`, Outlook `image001.png@01D….` → `@` 앞부분이 파일명)
+ *    파일명 비교에서만 cid 를 정리한다(cidNameKey, WP-3474)
  * 이미지(image/*)이면서 MAX_INLINE_BYTES 이하인 첨부만 대상으로 한다.
  */
 export function findCidAttachment(
@@ -54,10 +67,12 @@ export function findCidAttachment(
   const inlinable = attachments.filter(
     (a) => a.contentType?.toLowerCase().startsWith('image/') && a.sizeBytes <= MAX_INLINE_BYTES,
   )
-  const local = cid.split('@')[0]
+  const cidKey = cidNameKey(cid)
+  const localKey = cidNameKey(cid.split('@')[0])
   const byName = (a: EmailAttachmentMeta) => {
-    const name = a.filename?.toLowerCase()
-    return name === cid || name === local
+    const name = a.filename ? cidNameKey(a.filename) : ''
+    // 정리하면 빈 값은 어떤 cid 와도 맞지 않는다
+    return name !== '' && (name === cidKey || name === localKey)
   }
   return (
     inlinable.find((a) => a.contentId && normalizeCid(a.contentId) === cid) ?? inlinable.find(byName)

@@ -78,6 +78,7 @@ public final class MailInlineImages {
   /**
    * cid 에 대응하는 첨부 — 화면의 findCidAttachment 와 같다. 인라인 후보(이미 거른 것) 중 (1) Content-ID 가 같은 것, 없으면 (2)
    * 파일명이 cid 또는 cid 의 「@」 앞부분과 같은 것(Graph 는 Content-ID 를 저장하지 않지만 발신 클라이언트가 cid 를 파일명으로 쓰는 경우가 많다).
+   * 첨부 파일명은 정리한 이름으로 오므로(WP-3474) 파일명 비교에서만 cid 도 같은 규칙({@link #cidNameKey})으로 정리한다.
    */
   private static EmailAttachmentMeta find(String cid, List<EmailAttachmentMeta> inlinable) {
     for (EmailAttachmentMeta a : inlinable) {
@@ -86,12 +87,21 @@ public final class MailInlineImages {
     }
     int at = cid.indexOf('@');
     String local = at < 0 ? cid : cid.substring(0, at);
+    // 「@」로 먼저 가른 뒤 각각 정리한다. 정리하면 쓸 글자가 없는 값(null)은 어떤 이름과도 맞지 않는다
+    String cidKey = cidNameKey(cid);
+    String localKey = cidNameKey(local);
     for (EmailAttachmentMeta a : inlinable) {
       if (a.filename() == null) continue;
       String name = a.filename().toLowerCase(Locale.ROOT);
-      if (name.equals(cid) || name.equals(local)) return a;
+      if (name.equals(cidKey) || name.equals(localKey)) return a;
     }
     return null;
+  }
+
+  /** cid 를 첨부 파일명과 견줄 값으로 — 보이는 이름 규칙({@link MailAttachmentNames#display})을 적용하고 소문자화(WP-3474). */
+  private static String cidNameKey(String value) {
+    String name = MailAttachmentNames.display(value);
+    return name == null ? null : name.toLowerCase(Locale.ROOT);
   }
 
   /** cid 비교용 정규화 — 앞뒤 공백·꺾쇠 제거, URL 디코딩, 소문자화(화면의 normalizeCid). */
