@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import type { ComposeStep } from '@/lib/approval/compose'
+import { type ComposeStep, firstUnpicked, stepLabel } from '@/lib/approval/compose'
 import { unknownUserLabel } from '@/lib/approval/display'
 import { moveItem, replaceAt, STEP_KIND_LABELS } from '@/lib/approvalFormDraft'
 import { MemberSearchPopover } from '@/pages/projects/components/MemberSearchPopover'
@@ -24,18 +24,19 @@ interface Props {
 
 export function ApprovalStepRows({ steps, onChange, max, excludeUserIds }: Props) {
   const [openIndex, setOpenIndex] = useState<number | null>(null)
+  const missing = firstUnpicked(steps)
   const patch = (index: number, next: ComposeStep) => onChange(replaceAt(steps, index, next))
 
   return (
     <div className="min-w-0 space-y-3">
       {steps.map((s, i) => {
-        const n = i + 1
+        const label = stepLabel(steps, i)
         // 같은 사람을 두 번 넣을 수 없으므로 다른 단계의 사람은 고를 수 없게 한다.
         const others = new Set(steps.flatMap((o, j) => (j !== i && o.userId != null ? [o.userId] : [])))
         return (
           <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border p-2" data-testid={`approval-step-${i}`}>
             <select
-              aria-label={`${n}번째 단계 종류`}
+              aria-label={`${label} 종류`}
               className={nativeSelectClass}
               value={s.kind}
               onChange={(e) => patch(i, { ...s, kind: e.target.value as StepKind })}
@@ -55,14 +56,22 @@ export function ApprovalStepRows({ steps, onChange, max, excludeUserIds }: Props
                 setOpenIndex(null)
               }}
               trigger={
-                <Button type="button" variant="outline" size="sm" className="max-w-full min-w-0" data-step-person>
+                // data-error-focus — 사람이 빠져 상신이 막히면 작성 화면이 오류 문구가 가리키는 이 단추로 초점을 옮긴다.
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="max-w-full min-w-0"
+                  data-step-person
+                  data-error-focus={i === missing || undefined}
+                >
                   <span className="truncate">{s.userId == null ? '사람 고르기' : (s.userName ?? unknownUserLabel(s.userId))}</span>
                 </Button>
               }
             />
             <div className="ml-auto flex items-center">
               <RowActions
-                label={`${n}번째 단계`}
+                label={label}
                 isFirst={i === 0}
                 isLast={i === steps.length - 1}
                 onMove={(d) => onChange(moveItem(steps, i, d))}

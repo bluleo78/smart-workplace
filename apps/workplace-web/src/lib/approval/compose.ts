@@ -194,8 +194,30 @@ function shapeError(f: FormField, input: FieldInput): string | null {
 }
 
 /** 순서가 있는 단계(결재·합의) — 참조는 순서에 들지 않는다. 화면의 번호와 오류 문구의 번호는 이 목록의 자리를 함께 쓴다. */
-export function orderedSteps(steps: ComposeStep[]): ComposeStep[] {
+export function orderedSteps<T extends Pick<ComposeStep, 'kind'>>(steps: T[]): T[] {
   return steps.filter((s) => s.kind !== 'REFERENCE')
+}
+
+/**
+ * 편집 줄의 이름 — 결재·합의는 orderedSteps 의 번호, 참조는 참조끼리 센 번호를 쓴다(WP-3399).
+ * 줄 자리로 세면 참조가 앞에 있을 때 보기 화면·오류 문구의 번호와 다른 줄을 가리킨다.
+ */
+export function stepLabel(steps: Pick<ComposeStep, 'kind'>[], index: number): string {
+  const isReference = steps[index].kind === 'REFERENCE'
+  const n = steps.slice(0, index + 1).filter((s) => (s.kind === 'REFERENCE') === isReference).length
+  return `${n}번째 ${isReference ? '참조' : '단계'}`
+}
+
+/** 사람을 고르지 않은 첫 단계의 자리 — 없으면 -1. 오류 문구와 초점이 같은 줄을 가리키게 함께 쓴다. */
+export const firstUnpicked = (steps: Pick<ComposeStep, 'userId'>[]): number => steps.findIndex((s) => s.userId == null)
+
+/** 사람을 고르지 않은 첫 단계를 알리는 문구 — 다 골랐으면 undefined. 기안과 양식 설정이 함께 쓴다. */
+export function unpickedError(steps: Pick<ComposeStep, 'kind' | 'userId'>[]): string | undefined {
+  const step = steps[firstUnpicked(steps)]
+  if (!step) return undefined
+  return step.kind === 'REFERENCE'
+    ? '참조할 사람을 골라 주세요'
+    : `${orderedSteps(steps).indexOf(step) + 1}번째 결재선 단계의 사람을 골라 주세요`
 }
 
 /** 사람을 고른 단계만 서버 요청 모양으로 바꾼다. */
@@ -242,12 +264,8 @@ function shapeErrors(c: ComposeCheck): ComposeErrors {
 
 /** 상신 때만 보는 결재선 규칙 — 처음 걸리는 문구 하나. */
 function submitLineError(steps: ComposeStep[], drafterId: number): string | undefined {
-  const unpicked = steps.find((s) => s.userId == null)
-  if (unpicked) {
-    return unpicked.kind === 'REFERENCE'
-      ? '참조할 사람을 골라 주세요'
-      : `${orderedSteps(steps).indexOf(unpicked) + 1}번째 결재선 단계의 사람을 골라 주세요`
-  }
+  const unpicked = unpickedError(steps)
+  if (unpicked) return unpicked
   if (!steps.some((s) => s.kind === 'APPROVAL')) return '결재자를 지정해 주세요'
   const users = steps.map((s) => s.userId)
   if (users.includes(drafterId)) return '기안자 본인은 결재선에 넣을 수 없습니다'

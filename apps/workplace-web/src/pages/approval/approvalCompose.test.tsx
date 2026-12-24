@@ -8,12 +8,16 @@ import '@/pages/approval/ApprovalDocumentPage'
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
+import { Link, Route, Routes } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
 import { approvalKeys } from '@/hooks/queries/approvalKeys'
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
+import { ApprovalComposePage } from '@/pages/approval/ApprovalComposePage'
 import { expectNoRequest, setBadInput } from '@/test/dateInput'
+import { withAppProviders } from '@/test/kits/appProviders'
 import { PAGE_LOAD_TIMEOUT, renderPage, settleHistory } from '@/test/renderPage'
+import { renderScreen } from '@/test/renderScreen'
 import type { ApprovalDocument, ApprovalForm, DefaultLineSuggestion, FormField } from '@/types/approval'
 
 import {
@@ -282,6 +286,20 @@ describe('새 기안', () => {
     await user.click(button('1번째 단계 삭제'))
     await user.click(button('상신'))
     expect(button('단계 추가')).toHaveFocus()
+  })
+
+  // 문구가 가리키는 줄로 가야 한다 — 첫 줄(참조)의 종류 칸이 아니다.
+  test('편집 중 뒤 단계에 사람이 빠졌으면 초점이 그 단계의 「사람 고르기」로 간다', async () => {
+    const { user, calls } = await openNew()
+    fill()
+    await user.click(button('편집'))
+    await user.selectOptions(screen.getByLabelText('1번째 단계 종류'), 'REFERENCE')
+    await user.click(button('단계 추가'))
+    await user.click(button('상신'))
+    expect(await screen.findByText('1번째 결재선 단계의 사람을 골라 주세요')).toBeInTheDocument()
+    expect(screen.getByLabelText('1번째 단계 종류')).toHaveValue('APPROVAL')
+    expect(button('사람 고르기')).toHaveFocus()
+    await expectNoRequest(calls)
   })
 
   test('손댄 결재선에 오류가 있으면 초점이 「기본 결재선으로」가 아니라 「편집」으로 간다', async () => {
@@ -1166,4 +1184,56 @@ test('저장한 뒤에는 나갈 때 묻지 않는다', async () => {
   await user.click(screen.getByRole('link', { name: /^처리한 문서/ }))
   await waitFor(() => expect(location()).toBe('/approval/done'))
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+})
+
+// 다른 양식의 새 기안 주소로 가면 폼이 새로 열려 내용이 사라진다 — 알림·검색·AI 답변의 링크처럼 폼 밖의 <Link> 로 본다(WP-3399). 앱 셸에는 그런 링크가 없어 화면만 띄운다.
+describe('쓰던 중 다른 양식의 새 기안 주소로 이동', () => {
+  async function openWithLinks() {
+    const view = renderScreen(
+      withAppProviders(
+        <>
+          <Link to="/approval/new?form=1">업무 링크</Link>
+          <Link to="/approval/new?form=2">휴가 링크</Link>
+          <Routes>
+            <Route path="/approval/new" element={<ApprovalComposePage />} />
+          </Routes>
+        </>,
+      ),
+      {
+        path: '/approval/new?form=1',
+        handlers: [
+          http.get('/api/v1/approval/forms', () => HttpResponse.json([work, leave])),
+          http.get('/api/v1/approval/forms/:id/default-line', () => HttpResponse.json(createDefaultLine())),
+          http.get('/api/v1/drive/spaces', () => HttpResponse.json([])),
+          http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 })),
+        ],
+      },
+    )
+    change(await ready(), '쓰던 제목')
+    return view
+  }
+
+  test('묻고, 「계속 쓰기」면 남고 「버리고 나가기」면 그 양식의 빈 폼이다', async () => {
+    const { user, location } = await openWithLinks()
+    await user.click(screen.getByRole('link', { name: '휴가 링크' }))
+    await answer(user, '계속 쓰기')
+    expect(titleInput()).toHaveValue('쓰던 제목')
+    expect(location()).toBe('/approval/new?form=1')
+
+    await user.click(screen.getByRole('link', { name: '휴가 링크' }))
+    await answer(user, '버리고 나가기')
+    expect(await heading('휴가 신청')).toBeInTheDocument()
+    expect(titleInput()).toHaveValue('')
+    expect(location()).toBe('/approval/new?form=2')
+  })
+
+  test('이 폼이 쓴 적 있는 양식의 주소면 묻지 않고 내용과 지금 양식이 남는다', async () => {
+    const { user, location } = await openWithLinks()
+    await changeForm(user, '휴가 신청')
+    await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+    await user.click(screen.getByRole('link', { name: '업무 링크' }))
+    await waitFor(() => expect(location()).toBe('/approval/new?form=2'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(titleInput()).toHaveValue('쓰던 제목')
+  })
 })

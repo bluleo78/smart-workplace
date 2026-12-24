@@ -103,6 +103,17 @@ describe('validateFormDraft', () => {
       '2번째 결재선 단계의 사람을 골라 주세요',
     )
   })
+  // 편집 줄의 이름과 같은 번호여야 한다 — 참조는 세지 않는다(WP-3399).
+  it('참조 뒤의 단계에 사람이 없다', () => {
+    expect(validateFormDraft(draft({ steps: [{ kind: 'REFERENCE', userId: 1 }, { kind: 'APPROVAL', userId: null }] }))).toBe(
+      '1번째 결재선 단계의 사람을 골라 주세요',
+    )
+  })
+  it('참조에 사람이 없다', () => {
+    expect(validateFormDraft(draft({ steps: [{ kind: 'APPROVAL', userId: 1 }, { kind: 'REFERENCE', userId: null }] }))).toBe(
+      '참조할 사람을 골라 주세요',
+    )
+  })
   it('같은 사람이 두 번', () => {
     expect(validateFormDraft(draft({ steps: [{ kind: 'APPROVAL', userId: 1 }, { kind: 'REFERENCE', userId: 1 }] }))).toBe(
       '같은 사람을 결재선에 두 번 넣을 수 없습니다',

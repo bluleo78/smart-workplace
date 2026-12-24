@@ -192,6 +192,17 @@ describe('결재선 단계 편집', () => {
     expect(onChange).toHaveBeenLastCalledWith([step(12, '박결재')])
   })
 
+  // 오류 문구·보기 화면의 번호와 같은 줄을 가리켜야 한다(WP-3399).
+  test('줄 이름의 번호는 결재·합의만 세고 참조는 따로 센다', () => {
+    const initial = [step(12, '박결재', 'REFERENCE'), step(13, '최합의'), step(15, '정참조', 'REFERENCE'), step(16, '한결재', 'AGREEMENT')]
+    renderScreen(<Rows initial={initial} onChange={() => {}} />, { handlers: [members] })
+    expect(screen.getAllByRole('combobox').map((el) => el.getAttribute('aria-label'))).toEqual([
+      '1번째 참조 종류', '1번째 단계 종류', '2번째 참조 종류', '2번째 단계 종류',
+    ])
+    expect(screen.getByRole('button', { name: '1번째 참조 삭제' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '2번째 단계 위로' })).toBeInTheDocument()
+  })
+
   test('최대 단계면 더하기가 비활성', () => {
     renderScreen(<Rows initial={[step(12, '박결재')]} max={1} onChange={() => {}} />, { handlers: [members] })
     expect(screen.getByRole('button', { name: '단계 추가' })).toBeDisabled()
