@@ -19,6 +19,7 @@ import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.EmailMessageDetail;
 import com.workplace.mail.dto.ParsedAttachment;
 import com.workplace.mail.dto.ParsedMessage;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.ContentAttachmentRepository;
 import com.workplace.mail.repository.EmailAccountRepository;
@@ -38,6 +39,7 @@ import com.workplace.mail.service.MailMessageService;
 import com.workplace.mail.service.graph.GraphMessage;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -863,6 +865,76 @@ class GraphBodyLoaderTest extends IntegrationTestBase {
             com.workplace.mail.service.graph.GraphMessageMapper.isConfidential(
                 none.singleValueExtendedProperties()))
         .isFalse();
+  }
+
+  // ---- WP-3441: 네트워크 오류는 「첨부 없음」으로 확정하지 않는다 ----
+
+  /** 본문(hasAttachments=true)과 첨부 목록 응답을 스텁한다 — 첨부 목록은 먼저 failure 를 던지고 다음부터 성공한다. */
+  private void stubAttachmentListFailingOnce(String pmid, RuntimeException failure) {
+    when(graphApiClient.get(
+            eq("TEST_AT"), contains(pmid + "?$select=body"), eq(GraphMessageBody.class)))
+        .thenReturn(new GraphMessageBody(new ItemBody("html", "<p>hi</p>"), "hi", true));
+    when(graphApiClient.get(
+            eq("TEST_AT"), contains(pmid + "/attachments?"), eq(GraphAttachmentList.class)))
+        .thenThrow(failure)
+        .thenReturn(
+            new GraphAttachmentList(
+                List.of(
+                    new GraphAttachmentItem("ATT-1", "a.pdf", "application/pdf", 100L, false))));
+  }
+
+  /** 첨부 목록 조회가 네트워크 오류면 적재를 실패로 두고(fetched_at 비움), 다시 부르면 첨부까지 저장한다. */
+  @Test
+  void loadBody_attachmentListNetworkError_retriesLater() {
+    long userId = TestFixtures.createHuman(dsl);
+    long accountId = seedGraphAccount(userId, "TEST_AT");
+    long messageId = seedGraphMessage(accountId, "G60");
+    stubAttachmentListFailingOnce(
+        "G60", new MailSyncException("Graph API 네트워크 오류", new IOException("timeout")));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, messageId).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isFalse();
+    assertThat(fetchedAtOf(accountId, messageId)).isNull();
+
+    assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isTrue();
+    assertThat(fetchedAtOf(accountId, messageId)).isNotNull();
+    assertThat(messageRepo.findDetailByIdAndUser(userId, messageId).orElseThrow().attachments())
+        .extracting("filename")
+        .containsExactly("a.pdf");
+  }
+
+  /** 첨부 목록을 받다가 스레드가 중단돼도(서버 종료 등) 첨부 없음으로 확정하지 않는다. */
+  @Test
+  void loadBody_attachmentListInterrupted_retriesLater() {
+    long userId = TestFixtures.createHuman(dsl);
+    long accountId = seedGraphAccount(userId, "TEST_AT");
+    long messageId = seedGraphMessage(accountId, "G62");
+    stubAttachmentListFailingOnce(
+        "G62", new MailSyncException("Graph API 요청이 중단됨", new InterruptedException()));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, messageId).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isFalse();
+    assertThat(fetchedAtOf(accountId, messageId)).isNull();
+  }
+
+  /** 첨부 목록 조회가 Graph 오류 응답이면 첨부 없음으로 흡수하고 적재를 마친다. */
+  @Test
+  void loadBody_attachmentListErrorResponse_completesWithoutAttachments() {
+    long userId = TestFixtures.createHuman(dsl);
+    long accountId = seedGraphAccount(userId, "TEST_AT");
+    long messageId = seedGraphMessage(accountId, "G61");
+    stubAttachmentListFailingOnce("G61", new com.workplace.mail.exception.GraphHttpException(500));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, messageId).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(userId, target, accountOf(accountId))).isTrue();
+    assertThat(fetchedAtOf(accountId, messageId)).isNotNull();
+    assertThat(messageRepo.findDetailByIdAndUser(userId, messageId).orElseThrow().attachments())
+        .isEmpty();
+  }
+
+  /** 본문·첨부 적재를 마쳤다는 표시(적재 전이면 null). */
+  private Instant fetchedAtOf(long accountId, long messageId) {
+    return messageRepo.findBodyTarget(accountId, messageId).orElseThrow().bodyFetchedAt();
   }
 
   /** 메시지 행의 공유 content 기밀 표시. */
