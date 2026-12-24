@@ -175,7 +175,7 @@ function tomorrow0900Kst(): string {
 }
 
 /** 다음 회차 대기 이슈 — AI 담당자 + SCHEDULED 작업 + 반복(rrule·time). */
-function scheduledIssue(id: number, title: string, rrule: string, time: string, note: string | null): IssueResponse {
+function scheduledIssue(id: number, title: string, rrule: string, time: string, note: string | null, work: Parameters<typeof createAgentWork>[0] = {}): IssueResponse {
   return createIssue({
     id,
     number: id,
@@ -183,16 +183,19 @@ function scheduledIssue(id: number, title: string, rrule: string, time: string, 
     status: 'IN_PROGRESS',
     assignees: [agent],
     recurrence: { rrule, time, enabled: true },
-    agentWork: [createAgentWork({ state: 'SCHEDULED', nextRunAt: tomorrow0900Kst(), note, updatedAt: fixedMinutesAgo(90) })],
+    agentWork: [createAgentWork({ state: 'SCHEDULED', nextRunAt: tomorrow0900Kst(), note, updatedAt: fixedMinutesAgo(90), ...work })],
   });
 }
 
 // 「매일 09~18시 · 2시간마다」 — HOURLY 규칙의 요일이 7개 전부면 「매일」, 시간대 09:00~18:00 이면 「09~18시」.
 const HOURLY_DAILY = 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR,SA,SU;UNTILTIME=18:00';
 
+// 예정이 2시간 넘게 지났는데 시작하지 않은 작업.
+const OVERDUE = { nextRunAt: fixedMinutesAgo(180), overdue: true, updatedAt: fixedMinutesAgo(200) };
+
 function aiTaskRows(): IssueResponse[] {
   return [
-    // 701 — 이슈가 말한 행: 예정 라벨 + 반복 표식 + 보고 없음(「—」).
+    // 701 — 이슈가 말한 행: 다음 회차 대기 + 반복 표식 + 보고 없음.
     scheduledIssue(701, '정기 상태 점검', HOURLY_DAILY, '09:00', null),
     // 702 — 같은 행인데 긴 보고 글.
     scheduledIssue(702, '정기 상태 점검 긴 보고', HOURLY_DAILY, '09:00', '오전 점검에서 발견한 항목을 모두 정리해 두었고 추가 확인이 필요한 내용을 아래에 적어 둡니다'),
@@ -236,6 +239,19 @@ function aiTaskRows(): IssueResponse[] {
       recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '08:30', enabled: true },
       agentWork: [createAgentWork({ state: 'WORKING', progress: 30, note: null, updatedAt: fixedMinutesAgo(10) })],
     }),
+    // 707 — 예정이 2시간 넘게 지남(경고 아이콘) + 반복 표식 + 긴 보고.
+    scheduledIssue(707, '지난 회차 점검', HOURLY_DAILY, '09:00', '지난 회차가 시작되지 않아 확인이 필요합니다 — 실행 환경 상태를 함께 살펴봐 주세요', OVERDUE),
+    // 709 — 707 과 같되 보고 글 없음 — 가장 좁은 단계에서 경고만으로 반복 표식을 숨기는지 본다.
+    scheduledIssue(709, '지난 회차 보고 없음', HOURLY_DAILY, '09:00', null, OVERDUE),
+    // 708 — 다음 회차 대기 + 보고 글, 반복 없음 — 보고 글이 칸 왼쪽 끝에서 시작해야 한다(WP-3422).
+    createIssue({
+      id: 708,
+      number: 708,
+      title: '양보한 작업',
+      status: 'IN_PROGRESS',
+      assignees: [agent],
+      agentWork: [createAgentWork({ state: 'SCHEDULED', nextRunAt: tomorrow0900Kst(), note: '다른 작업에 양보했어요', updatedAt: fixedMinutesAgo(20) })],
+    }),
   ];
 }
 
@@ -245,7 +261,7 @@ async function openAiTasks(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await page.clock.setFixedTime(FIXED_NOW);
   await mockApi(page, 'GET', AI_LIST, createIssueSearchResponse(aiTaskRows()));
-  await mockApi(page, 'GET', AI_COUNTS, createAiTaskCounts({ all: 6, scheduled: 3, inputRequired: 1, working: 2 }));
+  await mockApi(page, 'GET', AI_COUNTS, createAiTaskCounts({ all: 9, scheduled: 6, inputRequired: 1, working: 2 }));
   await page.goto('/me/ai-tasks');
   await expect(page.getByTestId('ai-row-701')).toBeVisible();
   return page.getByTestId('ai-tasks-table');
@@ -263,11 +279,14 @@ for (const width of WIDTHS) {
       await openAiTasks(page, width);
       // 반복 표식 문구가 이슈가 말한 「매일 09~18시 · 2시간마다」 로 그려지는지 먼저 확인한다.
       await expect(page.getByTestId('ai-row-701-recurrence')).toHaveText('매일 09~18시 · 2시간마다');
-      await expect(page.getByTestId('ai-row-701-next-run')).toContainText('내일 09:00 이후');
+      // 예정 시각은 배지 툴팁(WP-3422) — 좁은 폭에서 숨은 배지여도 속성은 읽힌다.
+      await expect(page.getByTestId('ai-row-701-state')).toHaveAttribute('title', /^내일 09:00 이후/);
       for (const [label, id] of [
-        ['예정+반복 보고없음(701)', 'ai-row-701'],
-        ['예정+반복 긴 보고(702)', 'ai-row-702'],
-        ['예정+짧은 반복(703)', 'ai-row-703'],
+        ['대기+반복 보고없음(701)', 'ai-row-701'],
+        ['대기+반복 긴 보고(702)', 'ai-row-702'],
+        ['대기+짧은 반복(703)', 'ai-row-703'],
+        ['예정 지남+반복 긴 보고(707)', 'ai-row-707'],
+        ['예정 지남+반복 보고없음(709)', 'ai-row-709'],
       ] as const) {
         await auditRow(label, page.getByTestId(id), AI_TASK_PAIR_NAMES);
       }
@@ -291,17 +310,27 @@ test.describe('/me/ai-tasks 무소식 마지막 보고 좁아짐', { tag: '@layo
   // 실제 폭(6.5rem)에서는 「⚠ 23시간 전」이 다 들어가 잘리지 않으므로, 시각 감싸개 폭을 40px 로 묶어 잘리게 만든다.
   // 무소식 갈래는 inline-flex 라, 감싸개가 블록 truncate 면 말줄임 없이 뚝 잘린다(리뷰 후속 1) — 글이 제 상자 안에서 「…」로 줄어야 한다.
   // 표 폭 49.75rem 미만인 가장 좁은 단계(최근 보고 4.5rem)의 반복 표식 규칙(리뷰 후속 5).
-  // 리뷰 후속 2 — 보고 글이 없으면(「—」뿐) 예정 라벨에 60% 상한·보고 글 최소 폭을 걸지 않아, 보고 글이 있는 행보다 라벨을 넓게 쓴다.
-  test('보고 글 없는 다음 회차 대기 행은 예정 라벨을 보고 글 있는 행보다 넓게 쓴다 @1280', async ({ authenticatedPage: page }) => {
+  // 리뷰 후속 2 — 보고 글이 없으면 반복 표식에 60% 상한을 걸지 않아, 보고 글이 있는 행보다 표식을 넓게 쓴다.
+  test('보고 글 없는 반복 행은 반복 표식을 보고 글 있는 행보다 넓게 쓴다 @1280', async ({ authenticatedPage: page }) => {
     await openAiTasks(page, 1280);
     const width = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().width);
-    await expect(page.getByTestId('ai-row-701-next-run')).toBeVisible();
-    const noNote = await width('ai-row-701-next-run');
-    const withNote = await width('ai-row-702-next-run');
+    await expect(page.getByTestId('ai-row-701-recurrence')).toBeVisible();
+    const noNote = await width('ai-row-701-recurrence');
+    const withNote = await width('ai-row-702-recurrence');
     expect(noNote, `보고 글 없는 행 ${noNote}px · 있는 행 ${withNote}px`).toBeGreaterThan(withNote + 8);
   });
 
-  test('가장 좁은 단계에서 예정 라벨 없는 반복 표식은 보이고, 다음 회차 대기 행의 반복 표식은 숨는다 @3단계', async ({ authenticatedPage: page }) => {
+  // WP-3422 — 예정 라벨이 빠져 다음 회차 대기 행의 보고 글도 다른 행과 같은 x 에서 시작한다.
+  test('다음 회차 대기 행의 보고 글은 다른 행의 보고 글과 같은 x 에서 시작한다 @1280', async ({ authenticatedPage: page }) => {
+    await openAiTasks(page, 1280);
+    const x = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().left);
+    await expect(page.getByTestId('ai-row-708-note')).toBeVisible();
+    const scheduled = await x('ai-row-708-note');
+    const other = await x('ai-row-705-note');
+    expect(Math.abs(scheduled - other), `대기 행 ${scheduled}px · 답변 필요 행 ${other}px`).toBeLessThanOrEqual(1);
+  });
+
+  test('가장 좁은 단계에서 보고 글·경고 없는 반복 표식은 보이고, 있는 행의 반복 표식은 숨는다 @3단계', async ({ authenticatedPage: page }) => {
     const table = await openAiTasks(page, 1024);
     // 테스트 배치(레일 접힘)에서는 1024 에서도 표가 넓어 3단계에 들지 않으므로, 표 래퍼(@container/ai) 폭을 46rem 으로 묶어 3단계로 만든다.
     await table.evaluate((t) => {
@@ -311,10 +340,18 @@ test.describe('/me/ai-tasks 무소식 마지막 보고 좁아짐', { tag: '@layo
       el.style.width = '46rem';
       el.style.flex = 'none';
     });
-    // 3단계 진입 확인 — 반복 표식은 다음 회차 대기 행에서 숨는다.
-    await expect(page.getByTestId('ai-row-701-recurrence')).toBeHidden();
-    // 706 — 예정 라벨·보고 글 없는 반복 행은 반복 표식이 유일한 내용이라 숨기지 않는다.
+    // 3단계 진입 확인 — 반복 표식은 보고 글이 있는 행에서 숨는다.
+    await expect(page.getByTestId('ai-row-702-recurrence')).toBeHidden();
+    // 707·709 — 예정이 지난 행도 숨고 경고 아이콘은 남는다. 709 는 보고 글이 없어 경고만으로 숨는다.
+    for (const id of [707, 709]) {
+      await expect(page.getByTestId(`ai-row-${id}-recurrence`)).toBeHidden();
+      await expect(page.getByTestId(`ai-row-${id}-overdue`)).toBeVisible();
+    }
+    await auditRow('예정 지남(707)', page.getByTestId('ai-row-707'), AI_TASK_PAIR_NAMES);
+    // 701·706 — 보고 글 없는 반복 행은 반복 표식이 유일한 내용이라 숨기지 않는다.
+    await expect(page.getByTestId('ai-row-701-recurrence')).toBeVisible();
     await expect(page.getByTestId('ai-row-706-recurrence')).toBeVisible();
+    await auditRow('대기 반복 보고없음(701)', page.getByTestId('ai-row-701'), AI_TASK_PAIR_NAMES);
     await auditRow('작업 중 반복(706)', page.getByTestId('ai-row-706'), AI_TASK_PAIR_NAMES);
   });
 

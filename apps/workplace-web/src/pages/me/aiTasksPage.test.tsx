@@ -1,7 +1,7 @@
 // AI 위임 작업(WP-377) 데스크톱 — 화면 테스트(WP-971, WP-995).
 // 서버 순서 그대로의 행·AI 진행 배지·최근 보고·진행률·에이전트 유형·마지막 보고, 범위·빠른 필터 칩 → URL·요청 파라미터,
 // 칩 건수(counts), 완료 칩 배지 톤, 빈 상태·조건 빈 상태·필터 지우기, 첫 페이지 실패·다시 시도, 에픽·프로젝트 묶음,
-// 다음 회차 대기 라벨은 API 응답이 화면 문구·순서·주소로 바뀌는 것이라 브라우저 없이 판정되므로
+// 다음 회차 대기 툴팁·경고는 API 응답이 화면 문구·순서·주소로 바뀌는 것이라 브라우저 없이 판정되므로
 // e2e/pages/me/ai-tasks.spec.ts 에서 옮겼다. 폭에 따른 접기·헤더 정렬·표 넘침(@layout)·다시 시도 초점(@input)·
 // 대표 행 구조(@wiring)는 E2E 에 남는다.
 // 페이지 컴포넌트(AiDelegatedTasksPage)를 renderScreen 으로 띄운다 — 앱 셸·라우트가 필요 없다(빈 상태 「AI 배정하기」 이동은 location() 으로 본다).
@@ -269,8 +269,8 @@ describe('AI 위임 작업 표', () => {
     expect(screen.getByTestId('ai-row-505-last')).toHaveAttribute('title', '마지막 보고 5분 전')
   })
 
-  // WP-450: 다음 회차 대기 칩 → agentState=SCHEDULED, 행은 배지 + 예정 시각 라벨(최근 보고 앞, DOM 순서) + 예정 title. 기준 시각 고정.
-  test('다음 회차 대기 칩은 SCHEDULED 로 요청하고, 행은 배지와 예정 시각을 최근 보고 앞에 보인다', async () => {
+  // WP-450: 다음 회차 대기 칩 → agentState=SCHEDULED, 예정 시각은 배지 툴팁(WP-3422) — 넓은·좁은 배지 둘 다. 기준 시각 고정.
+  test('다음 회차 대기 칩은 SCHEDULED 로 요청하고, 예정 시각은 최근 보고 칸이 아니라 배지 툴팁에 있다', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(KST_1430))
     const rows = [
@@ -287,19 +287,63 @@ describe('AI 위임 작업 표', () => {
     await waitFor(() => expect(seen.list.at(-1)?.get('agentState')).toBe('SCHEDULED'))
 
     expect(screen.getByTestId('ai-row-601-state')).toHaveTextContent(/^다음 회차 대기$/)
-    const next = screen.getByTestId('ai-row-601-next-run')
-    expect(next).toHaveTextContent(/^내일 09:00 이후$/)
-    expect(next).toHaveAttribute('title', '예정 2026-10-19 09:00')
+    for (const [id, tip] of [
+      [601, '내일 09:00 이후 (예정 2026-10-19 09:00)'],
+      [602, '다른 작업 뒤 이어서'],
+    ] as const) {
+      expect(screen.getByTestId(`ai-row-${id}-state`)).toHaveAttribute('title', tip)
+      expect(screen.getByTestId(`ai-row-${id}-state-compact`)).toHaveAttribute('title', tip)
+      expect(screen.queryByTestId(`ai-row-${id}-next-run`)).not.toBeInTheDocument()
+      expect(screen.queryByTestId(`ai-row-${id}-overdue`)).not.toBeInTheDocument()
+    }
     const note = screen.getByTestId('ai-row-601-note')
     expect(note).toHaveTextContent(/^다른 작업에 양보했어요$/)
-    // 예정 라벨이 최근 보고보다 앞에 온다(문서 순서 — 실제 x 좌표 비교는 같은 줄 flex 라 순서가 곧 위치).
-    expect(next.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByTestId('ai-row-602-next-run')).toHaveTextContent(/^다른 작업 뒤 이어서$/)
-    expect(screen.getByTestId('ai-row-602-next-run')).not.toHaveAttribute('title')
+    // 예정 라벨이 빠져 보고 글이 그 줄의 첫 요소다.
+    expect(note.parentElement!.firstElementChild).toBe(note)
   })
 
-  // WP-989: 반복 작업 행은 예정 라벨 옆에 「↻ 매주 월·수 08:30」, 꺼진 반복은 「· 꺼짐」, 반복 없는 행엔 표식이 없다.
-  test('반복 작업 행은 반복 표식(요약)을 예정 라벨 옆에 보인다', async () => {
+  // WP-3422: 예정이 2시간 넘게 지난 행은 최근 보고 앞에 경고 아이콘만 — 까닭은 아이콘 이름·툴팁, 「곧 시작」 글은 없다.
+  test('예정이 2시간 넘게 지난 행은 최근 보고 앞에 경고 아이콘만', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(KST_1430))
+    const past = { nextRunAt: '2026-10-18T01:00:00Z', overdue: true }
+    const rows = [
+      createScheduledIssue(611, '지난 회차', { ...past, note: '아직 못 시작했어요' }),
+      createScheduledIssue(612, '지난 회차 보고 없음', { ...past, note: null }),
+      createScheduledIssue(613, '보고 없음', { note: null }),
+    ]
+    renderAiTasks('/me/ai-tasks', rows, createAiTaskCounts({ all: 3, scheduled: 3 }))
+    const row = await screen.findByTestId('ai-row-611')
+    const mark = within(row).getByRole('img', { name: '예정 시각이 2시간 넘게 지났습니다' })
+    expect(mark).toBe(screen.getByTestId('ai-row-611-overdue'))
+    expect(mark.compareDocumentPosition(screen.getByTestId('ai-row-611-note')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(row).queryByText('곧 시작')).not.toBeInTheDocument()
+    // 배지 툴팁도 경고와 어긋나는 「곧 시작」 없이 예정 시각만.
+    expect(screen.getByTestId('ai-row-611-state')).toHaveAttribute('title', '예정 2026-10-18 10:00')
+    expect(screen.getByTestId('ai-row-612-overdue')).toBeInTheDocument()
+    expect(screen.getByTestId('ai-row-612-note')).toHaveTextContent(/^—$/)
+    expect(screen.getByTestId('ai-row-613-note')).toHaveTextContent(/^—$/)
+    expect(screen.queryByTestId('ai-row-613-overdue')).not.toBeInTheDocument()
+  })
+
+  // WP-3422: 조치 필요 배지에는 대표 작업의 예정 툴팁을 붙이지 않는다. overdue 경고는 작업 기록의 것이라 남는다.
+  test('조치 필요 행은 대표 작업이 다음 회차 대기여도 배지에 예정 툴팁이 없다', async () => {
+    const rows = [
+      {
+        ...createScheduledIssue(621, '멈춘 실행', { overdue: true }),
+        workflowSuspended: { nodeKey: 'n1', nodeName: '검토', suspendReason: null, suspendedAt: minutesAgo(30) },
+      },
+    ]
+    renderAiTasks('/me/ai-tasks', rows, createAiTaskCounts({ all: 1, scheduled: 1 }))
+    const badge = await screen.findByTestId('ai-row-621-state')
+    expect(badge).toHaveTextContent(/^조치 필요$/)
+    expect(badge).not.toHaveAttribute('title')
+    expect(screen.getByTestId('ai-row-621-state-compact')).not.toHaveAttribute('title')
+    expect(screen.getByTestId('ai-row-621-overdue')).toBeInTheDocument()
+  })
+
+  // WP-989: 반복 작업 행은 최근 보고 칸에 「↻ 매주 월·수 08:30」, 꺼진 반복은 「· 꺼짐」, 반복 없는 행엔 표식이 없다.
+  test('반복 작업 행은 최근 보고 칸에 반복 표식(요약)을 보인다', async () => {
     const rows = [
       { ...createScheduledIssue(701, '아침 브리핑'), recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '08:30', enabled: true } },
       { ...createScheduledIssue(702, '월간 정산'), recurrence: { rrule: 'FREQ=MONTHLY;BYMONTHDAY=15', time: '07:00', enabled: false } },
@@ -309,7 +353,9 @@ describe('AI 위임 작업 표', () => {
     const marker = await screen.findByTestId('ai-row-701-recurrence')
     expect(marker).toHaveTextContent(/^매주 월·수 08:30$/)
     expect(marker).toHaveAttribute('title', '반복 매주 월·수 08:30')
-    expect(screen.getByTestId('ai-row-701-next-run').compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // 예정 라벨은 없고(WP-3422), 반복 표식이 있고 보고 글이 없으면 「—」도 그리지 않는다.
+    expect(screen.queryByTestId('ai-row-701-next-run')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-row-701-note')).not.toBeInTheDocument()
     expect(screen.getByTestId('ai-row-702-recurrence')).toHaveTextContent(/^매월 15일 07:00 · 꺼짐$/)
     expect(screen.queryByTestId('ai-row-703-recurrence')).not.toBeInTheDocument()
   })

@@ -14,6 +14,19 @@ describe('AgentStateBadge stale(WP-2689)', () => {
   })
 })
 
+describe('AgentStateBadge hint(WP-3422)', () => {
+  it.each(['BLOCKED', 'COMPLETED', 'FAILED'] as const)('%s 배지도 hint 를 title 로 단다', (state) => {
+    render(<MemoryRouter><AgentStateBadge state={state} hint="설명" data-testid="b" /></MemoryRouter>)
+    expect(screen.getByTestId('b')).toHaveAttribute('title', '설명')
+  })
+  it('누르는 배지가 아닌 흐린 배지도 hint 를 title 로 단다, 없으면 title 이 없다', () => {
+    const { rerender } = render(<MemoryRouter><AgentStateBadge state="SCHEDULED" hint="내일" data-testid="b" /></MemoryRouter>)
+    expect(screen.getByTestId('b')).toHaveAttribute('title', '내일')
+    rerender(<MemoryRouter><AgentStateBadge state="SCHEDULED" data-testid="b" /></MemoryRouter>)
+    expect(screen.getByTestId('b')).not.toHaveAttribute('title')
+  })
+})
+
 describe('AgentStateBadge hideIcon', () => {
   it('기본은 AI 신호 아이콘을 그린다', () => {
     const { container } = render(<MemoryRouter><AgentStateBadge state="REVIEW" /></MemoryRouter>)

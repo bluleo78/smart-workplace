@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom'
 
 import {
   AgentLastReport,
-  AgentNextRun,
+  AgentOverdueMark,
   AgentProgress,
   AgentStateBadge,
   AgentToolChip,
@@ -24,7 +24,7 @@ import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
-import { agentToolLabel, displayState, humanTurnOnly, lastReportKind, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
+import { agentToolLabel, displayState, humanTurnOnly, isNextRunOverdue, lastReportKind, nextRunTooltip, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { formatIssueKey } from '@/lib/issueKey'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
@@ -43,15 +43,15 @@ const ROWS_STEP_DELAY_MS = 16
 
 const DASH = <span className="text-muted-foreground">—</span>
 
-/** 최근 보고 칸의 예정 라벨·반복 표식 공용 줄어듦 규칙(WP-2997) — 최소 2.25rem 은 지키며 보고 글(shrink 1)보다 먼저(shrink 2) 줄어든다.
- *  두 표식이 같은 값을 써야 나란히 있을 때 한쪽만 밀리지 않는다.
- *  60% 상한은 보고 글이 있을 때만 건다(MARKER_WITH_NOTE_CLASS) — 보고 글이 없으면 표식이 칸 폭을 다 써서 「내…」로 줄지 않게.
+/** 최근 보고 칸의 반복 표식 줄어듦 규칙(WP-2997) — 최소 2.25rem 은 지키며 보고 글(shrink 1)보다 먼저(shrink 2) 줄어든다.
+ *  60% 상한은 보고 글이 있을 때만 건다(MARKER_WITH_NOTE_CLASS) — 보고 글이 없으면 반복 표식이 칸 폭을 다 쓰게.
  *  행마다 cn 을 부르지 않게 경우별 문자열을 미리 둔다. */
 const MARKER_CLASS = 'min-w-9 shrink-[2]'
 const MARKER_WITH_NOTE_CLASS = `${MARKER_CLASS} max-w-[60%]`
 
 /** 반복 표식을 가장 좁은 3단계(표 폭 49.75rem 미만, 안쪽 약 52px)에서 숨기는 클래스 — 그 폭에는 표식 하나만 들어간다.
- *  예정 라벨(다음 회차 대기)이나 보고 글이 함께 있으면 그쪽을 남기고 숨긴다. 둘 다 없으면 반복 표식이 유일한 내용이라 숨기지 않는다. */
+ *  예정 지남 경고나 보고 글이 함께 있으면 그쪽을 남기고 숨긴다. 둘 다 없으면 반복 표식이 유일한 내용이라 숨기지 않는다.
+ *  숨은 반복 일정은 이슈 상세에서 본다. */
 const RECURRENCE_HIDE_NARROW_CLASS = 'hidden @min-[49.75rem]/ai:inline-flex'
 
 
@@ -117,8 +117,10 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   // 마지막 보고 칸의 갈래 — 한 번만 판정해 아래 삼항이 같은 값을 다시 계산하지 않게 한다.
   const lastKind = lastWork ? lastReportKind(lastWork) : 'none'
   const markerCls = note ? MARKER_WITH_NOTE_CLASS : MARKER_CLASS
-  // 최근 보고 칸에 표식(다음 회차 대기의 예정 라벨·반복 표식)이 있는가 — 있으면 보고 글 없는 「—」를 그리지 않는다.
-  const hasMarker = w?.state === 'SCHEDULED' || !!it.recurrence
+  // 다음 회차 대기 예정 시각은 배지 툴팁(WP-3422) — 배지가 조치 필요·답변 필요면 붙이지 않는다.
+  const hint = state === 'SCHEDULED' && w ? nextRunTooltip(w) : undefined
+  // 예정 지남 경고는 배지가 아니라 대표 작업 기록을 따른다(조치 필요 행에도 남는다).
+  const overdue = !!w && isNextRunOverdue(w)
   return (
     <>
       <td>
@@ -128,12 +130,13 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
         {state ? (
           <>
             <span className="hidden @min-[53.25rem]/ai:inline-flex">
-              <AgentStateBadge state={state} to={to} data-testid={`${tid}-state`} />
+              <AgentStateBadge state={state} to={to} hint={hint} data-testid={`${tid}-state`} />
             </span>
             <span className="inline-flex @min-[53.25rem]/ai:hidden">
               <AgentStateBadge
                 state={state}
                 to={to}
+                hint={hint}
                 suffix={w && state !== 'ACTION_REQUIRED' ? progressView(w)?.text : undefined}
                 data-testid={`${tid}-state-compact`}
               />
@@ -142,24 +145,23 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
         ) : DASH}
       </td>
       {/* 자르기는 칸(td)이 아니라 안쪽 줄에서 한다(overflow-hidden) — 칸 패딩(pr-4)이 잘린 글과 옆 칸 사이 간격으로 남는다.
-          예정 라벨·반복 표식은 줄어들 수 있어(글이 말줄임, 전체는 각 title 툴팁) 칸이 넉넉하면 말줄임으로 끝난다.
-          가장 좁은 3단계(4.5rem, 안쪽 약 56px)는 셋을 다 실을 수 없어 예정 라벨만 남긴다 — 반복 표식은 숨기고(반복 일정은 이슈 상세에서 본다),
-          보고 글은 최소 폭을 풀어 남는 폭에서만 보인다(전체는 title). 그래야 표식이 말줄임 없이 잘리지 않는다. */}
+          반복 표식은 줄어들 수 있어(글이 말줄임, 전체는 title 툴팁) 칸이 넉넉하면 말줄임으로 끝난다. 예정 지남 경고 아이콘은 줄지 않는다.
+          가장 좁은 3단계(4.5rem)에서 반복 표식을 숨기는 규칙은 RECURRENCE_HIDE_NARROW_CLASS, 보고 글은 최소 폭을 풀어 남는 폭에서만 보인다(전체는 title). */}
       {/* pl-1 — 왼쪽 「AI 진행」 칸의 긴 배지(「다음 회차 대기」)가 칸 폭(92px)을 거의 다 채워, 이 칸 글과 간격이 2px 로 붙지 않게 4px 을 띄운다(머리 th 도 같은 값). */}
       <td className="pl-1 pr-4">
-        {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고, 폭이 모자라면 표식(shrink 2)이 보고(shrink 1)보다 먼저 줄며 보고 글은 2단계 이상에서 최소 3rem 을 지킨다(한 줄). */}
+        {/* 예정 지남 경고 → 반복 표식 → 보고 글 순의 한 줄. 폭이 모자라면 반복 표식(shrink 2)이 보고(shrink 1)보다 먼저 줄며 보고 글은 2단계 이상에서 최소 3rem 을 지킨다. */}
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-          {w && <AgentNextRun w={w} className={markerCls} data-testid={`${tid}-next-run`} />}
-          {/* 반복 작업(WP-989) — 예정 라벨 옆에 「↻ 매주 월·수 08:30」. 예정 라벨이나 보고 글이 있는 행만 가장 좁은 단계에서 숨긴다. */}
+          {overdue && <AgentOverdueMark data-testid={`${tid}-overdue`} />}
+          {/* 반복 작업(WP-989) — 「↻ 매주 월·수 08:30」. */}
           {it.recurrence && (
             <RecurrenceMarker
               recurrence={it.recurrence}
-              className={w?.state === 'SCHEDULED' || note ? `${markerCls} ${RECURRENCE_HIDE_NARROW_CLASS}` : markerCls}
+              className={overdue || note ? `${markerCls} ${RECURRENCE_HIDE_NARROW_CLASS}` : markerCls}
               data-testid={`${tid}-recurrence`}
             />
           )}
-          {/* 보고 글이 없을 때 「—」는 표식(예정 라벨·반복)도 없어 칸이 빌 때만 — 표식 옆의 「—」는 자리만 먹어 예정 라벨을 「내…」로 줄였다(WP-2997 리뷰 후속). */}
-          {(note || !hasMarker) && (
+          {/* 보고 글이 없을 때 「—」는 반복 표식이 없을 때만 — 표식 옆의 「—」는 자리만 먹어 표식을 줄였다(WP-2997 리뷰 후속). 경고 아이콘 옆에는 그린다(WP-3422). */}
+          {(note || !it.recurrence) && (
             <p className="truncate @min-[49.75rem]/ai:min-w-12 font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
               {note ?? '—'}
             </p>
@@ -314,7 +316,7 @@ export function AiTasksTable({
             {/* 진행률을 배지에 합치는 좁은 폭에서는 「검토 필요 100%」가 다음 칸을 덮지 않게 92px → 7.25rem 으로 넓힌다. */}
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
             {/* 묶음 들여쓰기·부모 칩이 들어오는 제목 칸에 폭을 더 준다 — 최근 보고는 고정 폭(말줄임 + title 툴팁).
-                표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 예정 라벨 몫만큼 15rem. */}
+                표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 15rem. */}
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] pl-1 @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-20', PROGRESS_COL_CLASS)}>진행률</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-12')}>담당자</th>
