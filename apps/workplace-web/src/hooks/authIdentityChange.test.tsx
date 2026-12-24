@@ -20,6 +20,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { onIdentityChange } from '@/lib/auth/identityChange'
 import { clearPushOnLogout } from '@/lib/push/subscription'
 import { files } from '@/pages/drive/uploadTestUtils'
+import { gate } from '@/test/loadErrorRetry'
 
 import { AuthProvider } from './AuthContext'
 
@@ -161,7 +162,8 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
     await flush()
     setAccessToken('old-token')
     vi.mocked(clearPushOnLogout).mockReturnValue(new Promise<void>(() => {}))
-    vi.mocked(authApi.logout).mockResolvedValue(undefined as never)
+    const { promise: logoutHeld, release: releaseLogout } = gate()
+    vi.mocked(authApi.logout).mockReturnValue(logoutHeld as never)
     vi.useFakeTimers()
     try {
       let done!: Promise<void>
@@ -175,10 +177,18 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
       expect(authApi.logout).not.toHaveBeenCalled()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)
-        await done
       })
       expect(authApi.logout).toHaveBeenCalledTimes(1)
+      // 서버 로그아웃 중에는 토큰이 남아 있어 뒤늦은 푸시 삭제를 아직 보낼 수 있다 (WP-3359).
+      const isLogoutOver = vi.mocked(clearPushOnLogout).mock.lastCall?.[0]
+      expect(isLogoutOver?.()).toBe(false)
+      releaseLogout()
+      await act(async () => {
+        await done
+      })
       expect(getAccessToken()).toBeNull()
+      // 멈췄던 정리가 뒤늦게 이어져도 새 요청을 내지 않게, 기다리기를 그만뒀다고 알렸다 (WP-3359).
+      expect(isLogoutOver?.()).toBe(true)
     } finally {
       vi.useRealTimers()
     }

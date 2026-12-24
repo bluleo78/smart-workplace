@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { pushApi } from '../../api/push'
 import { oldPushKey, PUSH_ENDPOINT_NEW, PUSH_ENDPOINT_OLD, PUSH_SERVER_KEY, stubPushBrowser } from '../../test/kits/push/pushBrowser'
 import { gate } from '../../test/loadErrorRetry'
+import { settleAbsence } from '../../test/nextFrames'
 import { urlBase64ToBytes } from './keys'
 import { clearPushOnLogout, currentSubscription, disablePush, enablePush, syncPushOnLogin } from './subscription'
 
@@ -267,16 +268,79 @@ describe('enablePush', () => {
 describe('clearPushOnLogout', () => {
   test('나가 있는 재등록이 끝난 뒤 서버 매핑을 한 번 더 지운다 (WP-3359)', async () => {
     stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
-    let release = () => {}
-    vi.mocked(pushApi.subscribe).mockReturnValue(new Promise<undefined>((resolve) => (release = () => resolve(undefined))))
+    const releases = holdRegister()
     const sync = syncPushOnLogin()
-    await vi.waitFor(() => expect(pushApi.subscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
     const logout = clearPushOnLogout()
     // 요청이 멈춰도 삭제가 남게 먼저 한 번 지운다.
     await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
-    release()
+    releases[0]()
     await logout
     await sync
+    expect(pushApi.unsubscribe).toHaveBeenCalledTimes(2)
+  })
+
+  /** subscribe 요청을 차례로 붙든다 — releases[i]() 로 i번째를 푼다 (WP-3359). */
+  function holdRegister() {
+    const releases: (() => void)[] = []
+    vi.mocked(pushApi.subscribe).mockImplementation(() => {
+      const { promise, release } = gate()
+      releases.push(release)
+      return promise.then(() => undefined)
+    })
+    return releases
+  }
+
+  test('로그아웃이 이미 끝났으면 뒤늦은 두 번째 삭제를 보내지 않는다 — 다음 사용자의 등록을 지운다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    const releases = holdRegister()
+    const sync = syncPushOnLogin()
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+    let over = false
+    const logout = clearPushOnLogout(() => over)
+    await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
+    over = true
+    releases[0]()
+    await logout
+    await sync
+    expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  test('구독 조회가 늦어 그 사이 로그아웃이 끝났으면 삭제를 보내지 않는다 (WP-3359)', async () => {
+    stubPushBrowser({ key: null })
+    await clearPushOnLogout(() => true)
+    expect(pushApi.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  test('첫 삭제가 실패해도 나가 있던 재등록이 끝난 뒤 다시 지운다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    const releases = holdRegister()
+    vi.mocked(pushApi.unsubscribe).mockRejectedValueOnce(new Error('500'))
+    const sync = syncPushOnLogin()
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+    const logout = clearPushOnLogout()
+    await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
+    releases[0]()
+    await logout
+    await sync
+    expect(pushApi.unsubscribe).toHaveBeenCalledTimes(2)
+  })
+
+  test('재등록이 둘 겹치면 먼저 끝난 쪽이 나중 요청을 잊게 하지 않는다 (WP-3359)', async () => {
+    stubPushBrowser({ key: urlBase64ToBytes(PUSH_SERVER_KEY).buffer, permission: 'granted' })
+    const releases = holdRegister()
+    const first = syncPushOnLogin()
+    const second = syncPushOnLogin()
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    releases[0]()
+    await first
+    const logout = clearPushOnLogout()
+    await vi.waitFor(() => expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1))
+    await settleAbsence()
+    expect(pushApi.unsubscribe).toHaveBeenCalledTimes(1)
+    releases[1]()
+    await logout
+    await second
     expect(pushApi.unsubscribe).toHaveBeenCalledTimes(2)
   })
 
