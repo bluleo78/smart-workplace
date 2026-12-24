@@ -73,6 +73,9 @@ if (e2eWindow.__E2E_REUSE_APP__) {
   // 다시 띄우기의 replaceState 뒤에 popstate 가 도착해 새 테스트를 앞 테스트의 주소로 되돌린다. 주소를 통째로 바꾸므로
   // 걷을 항목도 없다 — 내리기부터 주소 바꾸기까지는 이동을 막는다.
   const { go, back } = window.history
+  // 닫기는 Navigation API 의 traverseTo 로도 항목을 걷는다(WP-3430) — 같은 이유로 함께 막는다. API 가 없는 브라우저에서는 없다.
+  const navigation = (window as { navigation?: { traverseTo: (key: string) => unknown } }).navigation
+  const traverseTo = navigation?.traverseTo
   let mounted = true
   // 앞 테스트가 끝날 때 fixture 가 먼저 부른다 — 언마운트 정리가 보내는 요청(채팅 읽음 처리 등)이 앞 테스트의 목에 닿게,
   // 다음 테스트가 라우트·요청 추적을 깔기 전에 내린다. 다시 띄우기에서 다시 불러도 한 번만 내린다.
@@ -81,6 +84,7 @@ if (e2eWindow.__E2E_REUSE_APP__) {
     mounted = false
     window.history.go = () => {}
     window.history.back = () => {}
+    if (navigation) navigation.traverseTo = () => ({ committed: Promise.resolve(), finished: Promise.resolve() })
     root.unmount()
   }
   e2eWindow.__e2eRemount = async (path, storage) => {
@@ -133,6 +137,7 @@ if (e2eWindow.__E2E_REUSE_APP__) {
     window.history.replaceState(null, '', path)
     window.history.go = go
     window.history.back = back
+    if (navigation && traverseTo) navigation.traverseTo = traverseTo
     window.scrollTo(0, 0)
     root = createRoot(rootElement)
     root.render(appTree)

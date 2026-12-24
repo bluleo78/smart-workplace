@@ -1,8 +1,12 @@
 // 메일 본문 확대(WP-2276) E2E — 확대가 본문 iframe 안에서만 일어나고 페이지·목록·동작 줄·iframe 크기는 그대로인지(@layout).
 // 비율 단계·단추 상태·메일 전환 시 100% 초기화·모바일 막대는 vitest(lib/mailZoom.test.ts·pages/mail/mailBodyZoom.test.tsx·mailBodyZoomMobile.test.tsx)가 지킨다.
+// 본문 안 `#` 링크를 누른 뒤 상세가 한 번에 닫히는지(WP-3430, @platform)도 여기서 본다 — 같은 본문 iframe 의 실제 브라우저 기록 문제다.
+import type { Page } from '@playwright/test'
+
 import { detail, mailAccount, summary } from '../../factories/mail.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { historyKey } from '../../fixtures/history'
 import { retryOnNavigation } from '../../fixtures/wait'
 
 // 600px 고정 폭 표 + 10px 글씨 — 확대하면 iframe 폭(본문 칸)을 넘어 iframe 안에서 가로 스크롤이 생겨야 한다.
@@ -59,4 +63,53 @@ test.describe('메일 본문 확대', () => {
         .toBe(true)
     },
   )
+})
+
+// WP-3430: 본문 iframe 안 `#` 이동은 브라우저 뒤로 가기 기록에 칸을 쌓는다 — 상세 닫기가 그 칸만 되돌리면 상세가 남는다.
+test.describe('메일 본문 안 링크 뒤 상세 닫기', () => {
+  const TOC_HTML =
+    '<p><a id="a1" href="#s1">1장</a> <a id="a2" href="#s2">2장</a></p><h2 id="s1">1장 제목</h2><div style="height:1500px"></div><h2 id="s2">2장 제목</h2><div style="height:1500px"></div>'
+
+  // 앱의 다른 화면(`/`)에서 앱 안 링크로 메일에 들어가 상세를 열고 본문 링크를 두 번 누른다. 돌아와야 할 목록 항목을 돌려준다.
+  async function openDetailAndFollowLinks(page: Page, mailLink: () => Promise<void>) {
+    await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+    await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [summary()])
+    await mockApi(page, 'GET', '/api/v1/mail/messages/10', detail({ bodyText: null, bodyHtml: TOC_HTML }))
+    await page.goto('/')
+    await mailLink()
+    const row = page.getByTestId('mail-row-10')
+    await expect(row).toBeVisible()
+    const list = { url: page.url(), key: await historyKey(page) }
+    // 키를 못 읽으면 뒤의 「같은 항목」 단언이 undefined 끼리 통과한다.
+    expect(list.key).toBeTruthy()
+    await row.click()
+    const frame = page.frameLocator('[data-testid="mail-body-html"]')
+    for (const n of [1, 2]) {
+      await frame.locator(`#a${n}`).click()
+      await expect.poll(() => retryOnNavigation(() => frame.locator('body').evaluate(() => location.hash))).toBe(`#s${n}`)
+    }
+    return list
+  }
+
+  async function expectDetailClosed(page: Page, list: { url: string; key: string | undefined }) {
+    await expect(page.getByTestId('mail-body-html')).toHaveCount(0)
+    await expect(page).toHaveURL(list.url)
+    await expect.poll(() => historyKey(page)).toBe(list.key)
+  }
+
+  test('데스크톱 — 본문 링크 두 번 뒤 Esc 한 번에 상세가 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const list = await openDetailAndFollowLinks(page, () => page.locator('a[href="/mail"]').filter({ visible: true }).first().click())
+    // 데스크톱 상세에는 닫기 단추가 없어 Esc 가 닫기다. 초점이 iframe 안이면 키가 앱에 닿지 않아 ⋯ 더보기로 옮긴 뒤 누른다.
+    await page.getByTestId('mail-more').focus()
+    await page.keyboard.press('Escape')
+    await expectDetailClosed(page, list)
+  })
+
+  test('360px — 본문 링크 두 번 뒤 뒤로 단추 한 번에 상세가 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 360, height: 740 })
+    const list = await openDetailAndFollowLinks(page, () => page.getByTestId('mobile-tab-mail').click())
+    await page.getByTestId('mail-back').getByRole('button', { name: /뒤로/ }).click()
+    await expectDetailClosed(page, list)
+  })
 })

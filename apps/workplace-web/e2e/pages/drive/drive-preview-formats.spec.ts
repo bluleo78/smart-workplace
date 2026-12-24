@@ -1,6 +1,7 @@
 // 드라이브 프리뷰 포맷 E2E — 실제 브라우저에서만 판정되는 렌더(@platform: SheetJS 시트·HTML iframe)와 이미지 가운데 정렬(@layout).
 // DOCX 는 서버 변환 PDF 로 열려(WP-1457) 변환 미리보기 E2E(drive-converted-preview.spec.ts)가 같은 경로를 지킨다.
 // drive.spec.ts 의 파일목록 + 프리뷰 모달 진입 패턴을 그대로 복제한다.
+// HTML 미리보기 안 문서 이동 뒤 닫기(WP-3430) — iframe 이 브라우저 기록에 칸을 쌓아도 X·Esc 한 번에 닫히는지는 실제 브라우저에서만 판정된다.
 // Markdown·SVG·CSV 본문, 10MB 넘는 시트 확인, 로딩 스켈레톤은 src/pages/drive/drivePreview.test.tsx 가 지킨다(WP-984).
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
+import { historyKey } from '../../fixtures/history'
+import { expectStays } from '../../fixtures/wait'
 
 const SPACE_ID = 1
 // ESM 컨텍스트: __dirname 대신 이 스펙 파일 기준 디렉토리.
@@ -106,6 +109,61 @@ async function stubSecurityCheckLow(page: Page) {
         body: JSON.stringify({ status: 'DONE', risk: 'LOW', headline: '문제 없어 보여요', evidence: [], checkedAt: '2026-11-01T01:00:00Z', reason: null }),
       }),
   )
+}
+
+// ── WP-3430: 문서 안 이동 뒤 닫기 ──────────────────────────────────────────
+// 목차가 화면에 고정돼 있어 몇 번을 눌러도 스크롤 없이 바로 누를 수 있는 문서.
+const TOC_DOC =
+  '<!doctype html><html><body><nav style="position:fixed;top:0;left:0;background:#fff"><a id="a1" href="#s1">1장</a> <a id="a2" href="#s2">2장</a></nav>' +
+  '<div style="height:1500px"></div><h2 id="s1">1장 제목</h2><div style="height:1500px"></div><h2 id="s2">2장 제목</h2><div style="height:1500px"></div></body></html>'
+// 문서 스크립트가 주소 없이 기록 칸을 두 번 쌓는다(탭 화면을 흉내 낸다).
+const PUSH_DOC =
+  '<!doctype html><html><body><button id="push">탭 두 번</button><p id="done"></p><script>' +
+  'document.getElementById("push").onclick=function(){history.pushState({n:1},"");history.pushState({n:2},"");document.getElementById("done").textContent="쌓음"}' +
+  '</script></body></html>'
+
+const viewerFrame = (page: Page) => page.frameLocator('[data-testid="html-document"]')
+const closeButton = (page: Page) => page.getByRole('dialog').getByRole('button', { name: '닫기', exact: true })
+
+// 앱의 다른 화면(`/`)을 먼저 연 뒤 앱 안 링크로 드라이브에 들어가 미리보기를 연다 — 두 번째 goto 를 쓰면 `/` 기록이 남지 않아
+// 닫기가 지나치게 되돌아가도 드러나지 않는다. 닫은 뒤 돌아와야 할 목록 주소를 돌려준다.
+async function openPreviewFromHome(page: Page, body: string) {
+  await stubSpaces(page)
+  await stubHtmlFile(page, 'toc.html', body)
+  await stubSecurityCheckLow(page)
+  await page.goto('/')
+  await page.locator('a[href="/drive"]').filter({ visible: true }).first().click()
+  // `/drive` 는 내 드라이브로 주소를 바꿔 끼운다(replace) — 바뀐 뒤에 눌러야 기록이 `/` 바로 위의 목록 한 칸이 된다.
+  await expect(page).toHaveURL(new RegExp(`/drive/spaces/${SPACE_ID}$`))
+  const file = page.getByRole('button', { name: 'toc.html', exact: true })
+  await expect(file).toBeVisible()
+  const list = { url: page.url(), key: await historyKey(page) }
+  // 키를 못 읽으면 뒤의 「같은 항목」 단언이 undefined 끼리 통과한다.
+  expect(list.key).toBeTruthy()
+  await file.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(viewerFrame(page).locator('body')).toBeVisible()
+  return list
+}
+
+// 문서 안 링크를 count 번 누른다 — 같은 조각을 다시 누르면 기록 칸이 늘지 않아 번갈아 누른다.
+async function followLinks(page: Page, count: number) {
+  const frame = viewerFrame(page)
+  for (let i = 0; i < count; i++) {
+    const n = (i % 2) + 1
+    await frame.locator(`#a${n}`).click()
+    await expect.poll(() => frame.locator('body').evaluate(() => location.hash)).toBe(`#s${n}`)
+  }
+}
+
+type ListEntry = { url: string; key: string | undefined }
+
+// 창이 사라지고 주소가 목록이다. 닫기 조작은 호출부가 정확히 한 번만 한다.
+// sameEntry = 목록의 바로 그 기록 항목으로 되돌아갔는지까지 본다 — 주소의 키만 지우는 대안 경로는 새 항목이라 false.
+async function expectClosedToList(page: Page, list: ListEntry, { sameEntry = true } = {}) {
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page).toHaveURL(list.url)
+  if (sameEntry) await expect.poll(() => historyKey(page)).toBe(list.key)
 }
 
 test.describe('드라이브 프리뷰 포맷', () => {
@@ -283,6 +341,82 @@ test.describe('드라이브 프리뷰 포맷', () => {
 
     // 어느 쪽에서도 새 탭(앱 다시 열기)이 생기지 않는다.
     expect(popups).toEqual([])
+  })
+
+  // WP-3430: iframe 안 이동은 브라우저 뒤로 가기 기록에 칸을 쌓는다 — history.go(-1) 은 그 칸만 되돌려 X 를 눌러도 창이 남았다.
+  for (const links of [0, 1, 2]) {
+    test(`문서 안 링크를 ${links}번 누른 뒤에도 X 한 번에 닫힌다`, { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+      const list = await openPreviewFromHome(page, TOC_DOC)
+      await followLinks(page, links)
+      await closeButton(page).click()
+      await expectClosedToList(page, list)
+    })
+  }
+
+  test('「스크립트 실행」을 켠 문서에서 링크를 누른 뒤에도 X 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, TOC_DOC.replace('</body>', '<script>window.loaded=true</script></body>'))
+    await page.getByRole('switch', { name: '스크립트 실행' }).click()
+    await expect.poll(() => viewerFrame(page).locator('body').evaluate(() => (window as unknown as { loaded?: boolean }).loaded === true)).toBe(true)
+    await followLinks(page, 1)
+    await closeButton(page).click()
+    await expectClosedToList(page, list)
+  })
+
+  test('링크 두 번 뒤 새로고침해도 X 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, TOC_DOC)
+    await followLinks(page, 2)
+    await page.reload()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(viewerFrame(page).locator('#a1')).toBeVisible()
+    await closeButton(page).click()
+    await expectClosedToList(page, list)
+  })
+
+  test('링크를 누른 뒤에도 Esc 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, TOC_DOC)
+    await followLinks(page, 2)
+    // 초점이 iframe 안에 있으면 키가 앱에 닿지 않는다 — 뷰어 머리줄의 닫기 단추로 옮긴 뒤 누른다.
+    await closeButton(page).focus()
+    await page.keyboard.press('Escape')
+    await expectClosedToList(page, list)
+  })
+
+  // 브라우저 기록 상한(50)을 넘겨 목록 항목이 밀려난 경우 — 돌아갈 곳이 없어 주소의 키만 지운다.
+  test('링크를 60번 눌러 목록 기록이 밀려나도 X 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, TOC_DOC)
+    await followLinks(page, 60)
+    await closeButton(page).click()
+    await expectClosedToList(page, list, { sameEntry: false })
+  })
+
+  test('문서 스크립트가 history.pushState 를 두 번 해도 X 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, PUSH_DOC)
+    await page.getByRole('switch', { name: '스크립트 실행' }).click()
+    await expect(page.getByTestId('html-script-notice')).toContainText('스크립트 실행 중')
+    await viewerFrame(page).locator('#push').click()
+    await expect(viewerFrame(page).locator('#done')).toHaveText('쌓음')
+    await closeButton(page).click()
+    await expectClosedToList(page, list)
+  })
+
+  // Navigation API 가 없는 브라우저 — go 가 먹지 않으면 잠시 뒤 주소의 키만 지운다.
+  test('Navigation API 가 없어도 링크 두 번 뒤 X 한 번에 닫힌다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined, configurable: true }))
+    const list = await openPreviewFromHome(page, TOC_DOC)
+    expect(await page.evaluate(() => typeof (window as unknown as { navigation?: unknown }).navigation)).toBe('undefined')
+    await followLinks(page, 2)
+    await closeButton(page).click()
+    await expectClosedToList(page, list, { sameEntry: false })
+  })
+
+  test('X 를 연달아 눌러도 목록에 남는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    const list = await openPreviewFromHome(page, TOC_DOC)
+    await followLinks(page, 2)
+    await closeButton(page).dblclick()
+    await expectClosedToList(page, list)
+    // 늦게 도착하는 두 번째 되돌아가기가 없는지 지켜본 뒤 다시 본다.
+    await expectStays(page, () => page.url(), list.url, { ms: 500 })
+    await expectClosedToList(page, list)
   })
 
   // WP-1282: 스크립트 컨트롤은 문서 영역에 줄을 차지하지 않는다 — 데스크톱은 머리줄 안에 서고 문서(iframe)는 본문 영역 맨 위부터 시작한다.

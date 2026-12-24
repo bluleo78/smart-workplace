@@ -1,6 +1,6 @@
 // useHistoryParam 판정 테스트 — 가짜 히스토리 스택(react-router createBrowserHistory 의 idx 규칙만 흉내)으로
 // 열기 push·전환 replace·닫기 3규칙·하위 push·forward·state 모드·닫기 가드를 고정한다(WP-205).
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   createCloseGuard,
@@ -17,6 +17,7 @@ import {
   readOpenMark,
   type RouterState,
   stripHistoryKey,
+  traverseAppHistory,
 } from './historyParam'
 
 /**
@@ -312,5 +313,42 @@ describe('hasAnyOpenMark — 키를 모른 채 열림 마크 유무(WP-2083)', (
     expect(hasAnyOpenMark(null)).toBe(false)
     expect(hasAnyOpenMark({ aiOpen: '1', ignoredCleared: true })).toBe(false)
     expect(hasAnyOpenMark({ [markKey('aiOpen')]: '2' })).toBe(false)
+  })
+})
+
+// WP-3430 — iframe 조각 이동이 쌓은 칸을 건너뛰려면 history.go 가 아니라 상위 창의 목표 항목으로 곧장 가야 한다.
+describe('traverseAppHistory — 상위 창의 목표 항목으로 곧장 이동', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** 항목 셋(a·b·c) 중 마지막에 있는 가짜 Navigation API. */
+  function stubNavigation(result = { committed: Promise.resolve(), finished: Promise.resolve() }) {
+    const traverseTo = vi.fn(() => result)
+    vi.stubGlobal('window', {
+      navigation: { entries: () => [{ key: 'a' }, { key: 'b' }, { key: 'c' }], currentEntry: { index: 2 }, traverseTo },
+    })
+    return traverseTo
+  }
+
+  it('Navigation API 가 없으면 unsupported', () => {
+    vi.stubGlobal('window', {})
+    expect(traverseAppHistory(-1)).toBeNull()
+  })
+
+  it('목표 항목의 key 로 이동하고 Promise 를 돌려준다', async () => {
+    const traverseTo = stubNavigation()
+    await expect(traverseAppHistory(-2)).resolves.toBeDefined()
+    expect(traverseTo).toHaveBeenCalledExactlyOnceWith('a')
+  })
+
+  it('목표 항목이 없으면 missing 이고 이동하지 않는다', () => {
+    const traverseTo = stubNavigation()
+    expect(traverseAppHistory(-3)).toBeNull()
+    expect(traverseTo).not.toHaveBeenCalled()
+  })
+
+  it('committed·finished 가 함께 거절돼도 하나의 거절로 모인다', async () => {
+    const aborted = () => Promise.reject(new Error('aborted'))
+    stubNavigation({ committed: aborted(), finished: aborted() })
+    await expect(traverseAppHistory(-1)).rejects.toThrow('aborted')
   })
 })

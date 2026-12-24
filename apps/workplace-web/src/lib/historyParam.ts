@@ -1,6 +1,7 @@
 // "깊은 화면" 히스토리 판정 — useHistoryParam 의 열기·닫기 규칙을 순수 함수로 둔다(WP-205).
 // 왜: 웹앱 back(엣지 스와이프·Android back)은 history.back() 이라, 깊은 화면은 반드시 자기 히스토리 항목을 가져야
 // 그 화면만 닫힌다. 판정을 react-router 밖으로 빼 vitest(node·DOM 라이브러리 없음)로 고정하고, 훅은 실행만 한다.
+// 되돌아가는 닫기(go)는 history.go 대신 상위 창의 목표 항목으로 곧장 간다(traverseAppHistory, WP-3430).
 
 export type HistoryParamMode = 'query' | 'state'
 export type RouterState = Record<string, unknown> | null
@@ -143,8 +144,11 @@ export function planClose(snap: HistorySnapshot, key: string, opts: HistoryParam
   return planColdClose(snap, key, opts)
 }
 
-/** 콜드 닫기(planClose 3번) — 키(+clear 하위 키)와 key 의 마크만 지우고 replace. 다른 쿼리·router state 는 보존한다. */
-function planColdClose(snap: Pick<HistorySnapshot, 'search' | 'state'>, key: string, opts: HistoryParamOptions): NavPlan<'replace'> {
+/**
+ * 콜드 닫기(planClose 3번) — 키(+clear 하위 키)와 key 의 마크만 지우고 replace. 다른 쿼리·router state 는 보존한다.
+ * go 계획으로 돌아가지 못할 때 훅의 대안이기도 하다(WP-3430).
+ */
+export function planColdClose(snap: Pick<HistorySnapshot, 'search' | 'state'>, key: string, opts: HistoryParamOptions): NavPlan<'replace'> {
   const mode = opts.mode ?? 'query'
   let search = snap.search
   if (mode === 'query') {
@@ -250,6 +254,30 @@ export function currentHistoryState(): RouterState {
 /** 지금 브라우저 항목에 state 모드 표식이 있는지 — 라우터 위치 갱신(transition)보다 빠른 history.state 로 판정(WP-209). */
 export function hasLiveStateMark(key: string): boolean {
   return readHistoryParam({ search: '', state: currentHistoryState() }, key, 'state') != null
+}
+
+/** lib.dom 버전에 기대지 않게, 쓰는 만큼만 적은 Navigation API 타입. */
+type AppNavigation = {
+  entries(): { key: string }[]
+  currentEntry: { index: number } | null
+  traverseTo(key: string): { committed: Promise<unknown>; finished: Promise<unknown> }
+}
+
+/**
+ * 상위 창 기록에서 지금보다 delta 칸 떨어진 항목으로 곧장 이동한다(WP-3430).
+ * 왜: iframe(HTML 미리보기) 안의 `#` 이동은 브라우저 뒤로 가기 기록에 칸을 쌓지만 상위 창의 idx 는 그대로라,
+ * history.go(delta) 는 iframe 만 되돌리고 화면이 안 닫힌다. Navigation API 의 항목 목록은 상위 창 것만이라 그 칸을 건너뛴다.
+ * null = 이동하지 않았다 — API 가 없거나 항목 목록에 목표가 없다(기록 상한으로 밀려남, WebKit 복원 탭 등).
+ * 그래도 history.go 로는 갈 수 있을 수 있어, 호출부는 go 를 먼저 해 본다.
+ * Promise 는 committed·finished 를 함께 기다린다(하나만 잡으면 끊겼을 때 나머지가 unhandled rejection 이 된다).
+ */
+export function traverseAppHistory(delta: number): Promise<unknown> | null {
+  const navigation = (window as unknown as { navigation?: AppNavigation }).navigation
+  if (!navigation?.currentEntry) return null
+  const target = navigation.entries()[navigation.currentEntry.index + delta]
+  if (!target) return null
+  const { committed, finished } = navigation.traverseTo(target.key)
+  return Promise.all([committed, finished])
 }
 
 /**
