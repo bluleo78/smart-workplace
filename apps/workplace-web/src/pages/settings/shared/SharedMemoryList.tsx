@@ -23,6 +23,11 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
   const list = useSharedAiMemories(ref, q);
   // isError 는 다음 묶음·재조회 실패에도 참이라 받은 목록을 덮는다 — 데이터 없이 실패했거나 볼 수 없게 됐을 때(403·404)만 목록 대신 오류 글(WP-3408).
   const unavailable = showsUnavailable(list);
+  // 다음 묶음의 마지막 실패 — 그 뒤 다시 읽는 동안에도 같은 오류가 남아 isRefetchError 가 참이 되므로, 기억해 두고 위쪽 안내에서 뺀다(WP-3408).
+  // 도는 중을 빼면(!isFetching) 안내의 다시 시도 단추가 누르는 동안 사라진다. 다시 읽기가 연결 끊김으로 멈추면 목록 끝 안내도 없으니 위에서 알린다.
+  const [nextPageError, setNextPageError] = useState<Error | null>(null);
+  if (list.isFetchNextPageError && !list.isFetching && nextPageError !== list.error) setNextPageError(list.error);
+  const stale = !unavailable && list.isRefetchError && (list.error !== nextPageError || list.isPaused);
   const create = useCreateSharedAiMemory(ref);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -115,7 +120,7 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
       )}
 
       {/* 다시 읽기만 실패하면 목록은 두고 알린다 — 방금 추가한 것이 안 보여 또 추가하지 않게. 다음 묶음 실패는 목록 끝 푸터가 알린다. */}
-      {list.isRefetchError && !unavailable && (
+      {stale && (
         <LoadErrorState
           variant="banner"
           title="최신 목록을 불러오지 못했습니다"
@@ -144,9 +149,17 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
           ))}
         </ul>
       )}
-      {/* 터치 기기에서는 푸터의 다시 시도 단추를 44px 이상으로 */}
+      {/* 터치 기기에서는 푸터의 다시 시도 단추를 44px 이상으로. 다시 읽기가 실패해 있으면 자동 로드를 멈춘다 — 다음 묶음이 성공하면 첫 묶음은 낡은 채 안내만 사라진다. */}
       {/* 검색어마다 새 푸터 — 앞 목록에서 다음 묶음을 요청한 기억으로 이 목록의 멈춘 재조회를 알리지 않게(WP-3401). 공간은 부모의 key 가 가른다. */}
-      {!unavailable && <SettingsLoadMoreFooter key={q} query={list} className="pointer-coarse:[&_button]:min-h-11" data-testid="shared-memory-sentinel" />}
+      {!unavailable && (
+        <SettingsLoadMoreFooter
+          key={q}
+          query={list}
+          enabled={!list.isRefetchError}
+          className="pointer-coarse:[&_button]:min-h-11"
+          data-testid="shared-memory-sentinel"
+        />
+      )}
     </div>
   );
 }

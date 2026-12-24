@@ -4,6 +4,7 @@
 // e2e/pages/settings/ai-shared-memory.spec.ts·ai-shared-memory-history.spec.ts 에서 옮겼다.
 // 탭 전환·딥링크 배선(@wiring)·인피니트 스크롤·좁은 폭 선택 상자(@layout)는 ai-shared-memory.spec.ts 에 남는다.
 // 탭만 renderScreen 으로 띄운다 — 고른 공간은 주소(?space=)로 준다. jsdom 은 컨테이너 쿼리가 없어 공간 목록·선택 상자가 함께 그려진다.
+import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
@@ -284,6 +285,92 @@ describe('공용 메모리 목록 — 불러오기 실패 (WP-3408)', () => {
     await waitFor(() => expect(rows()).toHaveLength(45))
     expect(cursorLists().at(-1)!.url.searchParams.get('cursor')).toBe('30')
     expect(screen.queryByRole('button', { name: FAILED })).not.toBeInTheDocument()
+  })
+
+  test('다시 읽기가 실패해 있는 동안은 목록 끝에 닿아도 다음 묶음을 받지 않고, 다시 읽은 뒤 이어 받는다', async () => {
+    const io = controlIntersection()
+    const { user, api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    api.failListWhen(() => true)
+    await act(() => queryClient.refetchQueries({ queryKey: ['sharedAiMemories', 'space'], type: 'active' }))
+    const stale = await screen.findByTestId('shared-memory-stale')
+
+    // 다음 묶음은 성공할 수 있다 — 받으면 첫 묶음은 낡은 채 안내만 사라진다.
+    api.failListWhen(null)
+    const before = api.lists().length
+    io.set(() => true)
+    await flush()
+    expect(api.lists()).toHaveLength(before)
+    expect(stale).toBeInTheDocument()
+
+    await user.click(within(stale).getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument())
+    await io.setUntil(() => expect(rows()).toHaveLength(45))
+  })
+
+  test('다음 묶음이 실패한 뒤 다시 읽는 동안에는 위쪽 안내가 뜨지 않고, 그 다시 읽기까지 실패하면 뜬다', async () => {
+    const io = controlIntersection()
+    const { user, api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    api.failListWhen((url) => url.searchParams.has('cursor'))
+    await io.setUntil(() => expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument())
+
+    // 추가·고치기·지우기 뒤와 같은 다시 읽기 — 응답을 붙들어 도는 중을 본다.
+    const held = gate()
+    api.failListWhen(() => true, held.p)
+    const before = api.lists().length
+    act(() => void queryClient.invalidateQueries({ queryKey: ['sharedAiMemories', 'space'] }))
+    await waitFor(() => expect(api.lists()).toHaveLength(before + 1))
+    await flush()
+    expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument()
+
+    await act(async () => held.release())
+    const stale = await screen.findByTestId('shared-memory-stale')
+
+    // 이번에는 마지막 실패가 다시 읽기라, 다시 시도하는 동안에도 안내와 단추가 남아 초점을 지킨다.
+    const again = gate()
+    api.failListWhen(() => true, again.p)
+    const retry = within(stale).getByRole('button', { name: '다시 시도' })
+    await user.click(retry)
+    await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+    expect(retry).toHaveFocus()
+    await act(async () => again.release())
+  })
+
+  test('다시 읽기가 실패한 공간을 떠났다 돌아오면 또 읽는 동안에도 안내가 남는다', async () => {
+    const { user, api, queryClient } = await openShared({ spaces: [WP, NOTE], items: opts.items }, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    api.failListWhen((url) => url.searchParams.get('spaceType') === 'PROJECT')
+    await act(() => queryClient.invalidateQueries({ queryKey: ['sharedAiMemories', 'space'] }))
+    await screen.findByTestId('shared-memory-stale')
+    await user.click(spaceItem('개발팀 노트'))
+    await waitFor(() => expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument())
+
+    const held = gate()
+    api.failListWhen((url) => url.searchParams.get('spaceType') === 'PROJECT', held.p)
+    const before = api.lists().length
+    await user.click(spaceItem('Smart Workplace(WP)'))
+    await waitFor(() => expect(api.lists()).toHaveLength(before + 1))
+    expect(rows()).toHaveLength(30)
+    expect(screen.getByTestId('shared-memory-stale')).toBeInTheDocument()
+    await act(async () => held.release())
+  })
+
+  test('다음 묶음이 실패한 뒤 다시 읽기가 연결 끊김으로 멈추면 위에서 알린다', async () => {
+    const io = controlIntersection()
+    const { api, queryClient } = await openShared(opts, 'PROJECT:12')
+    await waitFor(() => expect(rows()).toHaveLength(30))
+    api.failListWhen((url) => url.searchParams.has('cursor'))
+    await io.setUntil(() => expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument())
+    api.failListWhen(null)
+    onlineManager.setOnline(false)
+    try {
+      act(() => void queryClient.invalidateQueries({ queryKey: ['sharedAiMemories', 'space'] }))
+      expect(await screen.findByTestId('shared-memory-stale')).toBeInTheDocument()
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+    await waitFor(() => expect(screen.queryByTestId('shared-memory-stale')).not.toBeInTheDocument())
   })
 
   test('공간 목록을 다시 읽다 실패해도 받은 목록과 검색어가 남는다', async () => {
