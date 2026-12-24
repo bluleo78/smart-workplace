@@ -528,6 +528,29 @@ describe('OpencodeRunner.stream', () => {
     expect(results[1]).not.toHaveProperty('webSources');
   });
 
+  // WP-3349: 정리 답 근거로 쓰는 result 는 websearch 만 근거 글로 바꾼다.
+  it('websearch 완료 결과의 result 는 검색어와 출처를 앞에 둔 근거 글이고, 오류는 그대로다', async () => {
+    const es = makeEventStream();
+    eventSubscribe.mockResolvedValue({ stream: es.stream });
+    const output = 'Title: 문서 A\nURL: https://a.example/x\nText: 본문\n';
+    es.push({ type: 'session.created', properties: { info: { id: 'child-1', parentID: 'sess-1' } } });
+    for (const [id, tool, status, extra, sessionID] of [
+      ['w1', 'websearch', 'completed', { output }, 'sess-1'],
+      ['w2', 'websearch', 'error', { error: 'boom' }, 'sess-1'],
+      ['f1', 'webfetch', 'completed', { output }, 'sess-1'],
+      ['w3', 'websearch', 'completed', { output }, 'child-1'],
+    ] as const) {
+      es.push({ type: 'message.part.updated', properties: { part: { id, sessionID, messageID: 'm1', type: 'tool', callID: id, tool, state: { status, input: { query: 'q' }, ...extra, time: { start: 0, end: 1 } } } } });
+    }
+    es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+    const onTool = vi.fn();
+    await new OpencodeRunner().stream(baseInput({ mcp: { client: {} as unknown as WorkplaceApiClient, profile: 'assistant', onBehalfOfId: 1, onTool } }), () => {}).done;
+    const results = onTool.mock.calls.map((c) => c[0]).filter((l) => l.event === 'tool_result');
+    const evidence = '검색어: q\n- 문서 A — https://a.example/x\n\n문서 A\n본문';
+    // 마지막은 서브에이전트(자식 세션)의 검색 — 같은 근거 글이다.
+    expect(results.map((l) => l.result)).toEqual([evidence, 'boom', output, evidence]);
+  });
+
   // WP-3188 리뷰 후속: webfetch 시작 줄 args 도 userinfo·쿼리를 뗀 주소만(sdk-runner 와 같은 규칙).
   it('webfetch 시작 줄 args 의 주소는 userinfo·쿼리를 뗀다', async () => {
     const es = makeEventStream();

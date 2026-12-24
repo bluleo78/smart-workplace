@@ -170,6 +170,22 @@ function fitWhole<T>(items: T[], line: (item: T) => string, separator: string, m
   return { kept, text };
 }
 
+/** 꼬리까지 max 안에 들게 근거 글을 자른다. */
+function fitEvidence(text: string, max: number): string {
+  return text.length <= max ? text : cutEvidence(text, max - TOOL_RESULT_CUT_SUFFIX.length, TOOL_RESULT_CUT_SUFFIX);
+}
+
+/** 근거 글 첫 줄의 검색어 — 검색을 여러 번 했을 때 어느 결과가 무엇을 찾은 것인지 가려야 한다. 검색어가 없으면 빈 글. */
+function queryHead(query: unknown): string {
+  const asked = typeof query === 'string' ? cutText(oneLine(query), SEARCH_QUERY_MAX, '…') : '';
+  return asked ? `검색어: ${asked}\n` : '';
+}
+
+/** 근거 글의 출처 줄. */
+function sourceLine(source: WebSource): string {
+  return source.title ? `- ${evidenceTitle(source)} — ${source.url}` : `- ${source.url}`;
+}
+
 /**
  * 검색 결과를 한도 정리 답의 근거 글로 바꾼다(WP-3250) — 확인할 수 있는 출처(제목 — 주소)를 먼저, 이어 스니펫, 모델 해설 순으로 적는다.
  * 전체가 수집기의 한 건 상한(TOOL_RESULT_MAX_CHARS)을 넘지 않게 여기서 몫을 나눈다 — 수집기가 뒤를 자르면 주소 한가운데가 끊기거나
@@ -178,14 +194,12 @@ function fitWhole<T>(items: T[], line: (item: T) => string, separator: string, m
  * 실을 것이 없으면 undefined.
  */
 export function searchResultText(found: { sources: WebSource[]; snippets: SearchSnippet[]; notes: string[] }, query?: unknown): string | undefined {
-  const asked = typeof query === 'string' ? cutText(oneLine(query), SEARCH_QUERY_MAX, '…') : '';
-  const head = asked ? `검색어: ${asked}\n` : '';
+  const head = queryHead(query);
   const allNotes = found.notes.join('\n\n');
   // 뒤의 두 칸 몫(다 쓰지 않으면 쓸 만큼만)과 칸 사이 빈 줄을 먼저 떼어 두고, 남은 자리를 출처부터 채운다.
   const gap = '\n\n';
   const notesShare = Math.min(allNotes.length, SEARCH_NOTES_SHARE);
   const snippetLine = (s: SearchSnippet) => `${evidenceTitle(s.source)}\n${s.text}`;
-  const sourceLine = (s: WebSource) => (s.title ? `- ${evidenceTitle(s)} — ${s.url}` : `- ${s.url}`);
   const snippetsShare = Math.min(found.snippets.map(snippetLine).join(gap).length, SEARCH_SNIPPETS_SHARE);
   const room = TOOL_RESULT_MAX_CHARS - head.length - gap.length * 2;
   const list = fitWhole(found.sources, sourceLine, '\n', room - snippetsShare - notesShare);
@@ -193,7 +207,7 @@ export function searchResultText(found: { sources: WebSource[]; snippets: Search
   const paired = found.snippets.filter((s) => list.kept.includes(s.source));
   const snippets = fitWhole(paired, snippetLine, gap, room - list.text.length - notesShare).text;
   const notesRoom = room - list.text.length - snippets.length;
-  const notes = allNotes.length <= notesRoom ? allNotes : cutEvidence(allNotes, notesRoom - TOOL_RESULT_CUT_SUFFIX.length, TOOL_RESULT_CUT_SUFFIX);
+  const notes = fitEvidence(allNotes, notesRoom);
   const body = [list.text, snippets, notes].filter(Boolean).join(gap);
   return body ? `${head}${body}` : undefined;
 }
@@ -218,15 +232,27 @@ function afterBlankLine(text: string, idx: number): boolean {
 }
 
 /**
- * opencode websearch 의 결과 글에서 출처를 만든다(WP-3188) — 항목마다 「Title: …」「URL: …」「Text: …」 줄이 이어지는 형식이다.
+ * opencode websearch 의 결과 글을 항목(출처 + 본문)으로 읽는다(WP-3188·WP-3349) — 항목마다 「Title: …」「URL: …」「Text: …」 줄이 이어지는 형식이다.
  * 항목 단위로 읽는다(리뷰 후속): Title 줄이 새 항목을 열고, 그 항목에서는 Text: 가 시작되기 전의 첫 URL 줄만 받는다.
  * Text 본문은 제3자 글이라 줄머리 「URL:」을 흉내 내도 출처로 받지 않는다 — 같은 항목의 두 번째 URL 줄도 버린다.
  * 본문 안의 Title 줄은 빈 줄 바로 뒤일 때만 새 항목으로 본다(항목 사이는 빈 줄) — 글 형식만으로는 본문과 항목 경계를 완전히 가를 수 없어 남는 위험이다.
- * 첫 URL 줄이 빈·공백 섞인 주소면 그 항목은 출처 없이 끝난다(다음 URL 줄에 제목이 붙지 않게). 한도(10개)에 닿으면 멈춘다.
+ * 첫 URL 줄이 빈·공백 섞인 주소면 그 항목은 출처 없이 끝난다(다음 URL 줄에 제목이 붙지 않게). 한도(10개)에 닿으면 더 받지 않는다.
+ * 본문(WP-3349)은 받은 URL 줄부터 다음 항목의 Title 줄 앞까지에서 첫 「Text:」·「Highlights:」 표지 뒤의 글이다(한 줄로 줄인다, 없으면 빈 글).
  */
-export function webSourcesFromText(text: unknown): WebSource[] {
+function searchItemsFromText(text: unknown): SearchSnippet[] {
   const out: WebSource[] = [];
-  if (typeof text !== 'string') return out;
+  const items: SearchSnippet[] = [];
+  if (typeof text !== 'string') return items;
+  // 본문이 아직 끝나지 않은 항목과 그 URL 줄의 끝 위치.
+  let open: { item: SearchSnippet; from: number } | undefined;
+  const closeItem = (end: number) => {
+    if (!open) return;
+    const rest = text.slice(open.from, end);
+    const marker = /^(?:Text|Highlights):/m.exec(rest);
+    // 항목 사이 구분선(---)은 본문이 아니다.
+    if (marker) open.item.text = oneLine(rest.slice(marker.index + marker[0].length).trimEnd().replace(/(^|\n)---$/, ''));
+    open = undefined;
+  };
   // 지금 항목의 상태 — 첫 Title 앞(제목 없는 첫 항목)도 URL 한 줄은 받는다.
   let title: string | undefined;
   let urlTaken = false;
@@ -235,6 +261,8 @@ export function webSourcesFromText(text: unknown): WebSource[] {
     if (m[1] === 'Title') {
       // 본문 안에서는 빈 줄 바로 뒤 Title 줄만 새 항목으로 본다 — 본문 한가운데 「Title:」 줄로 항목을 새로 열어 주소를 심지 못하게.
       if (inText && !afterBlankLine(text, m.index!)) continue;
+      closeItem(m.index!);
+      if (out.length >= WEB_SOURCE_MAX) break; // 마지막 출처의 본문까지 닫았으면 더 읽을 것이 없다.
       title = m[2];
       urlTaken = false;
       inText = false;
@@ -249,10 +277,49 @@ export function webSourcesFromText(text: unknown): WebSource[] {
     urlTaken = true;
     const url = m[2]!.trimEnd();
     if (url === '' || /\s/.test(url)) continue; // 주소 하나만 있는 줄만 받는다.
-    pushSource(out, url, title);
-    if (out.length >= WEB_SOURCE_MAX) break;
+    const source = pushSource(out, url, title);
+    if (!source) continue;
+    const item = { source, text: '' };
+    items.push(item);
+    open = { item, from: m.index! + m[0].length };
   }
-  return out;
+  closeItem(text.length);
+  return items;
+}
+
+/** opencode websearch 결과 글의 「웹 출처」 목록(WP-3188). */
+export function webSourcesFromText(text: unknown): WebSource[] {
+  return searchItemsFromText(text).map((item) => item.source);
+}
+
+/**
+ * opencode websearch 의 결과 글을 한도 정리 답의 근거 글로 바꾼다(WP-3349) — 검색어, 출처 줄, 출처별 「제목 + 본문 조각」 순서.
+ * 원문을 그대로 실으면 첫 본문이 길 때 수집기의 상한(TOOL_RESULT_MAX_CHARS)에서 뒤 출처가 통째로 잘리므로, 출처 줄을 상한 안에서 먼저 싣고
+ * 남은 자리를 남은 출처 수로 나눠 본문을 자른다(덜 쓴 자리는 뒤 출처가 쓴다). searchResultText 처럼 조각을 미리 200자로 자르지 않아 결과가 적으면 더 길게 남는다.
+ * 출처를 읽지 못한 글(결과 없음 안내·모르는 형식)은 원문을 검색어와 함께 싣는다. 글이 없으면 undefined.
+ */
+export function searchTextEvidence(output: unknown, query?: unknown): string | undefined {
+  if (typeof output !== 'string' || !output.trim()) return undefined;
+  const head = queryHead(query);
+  const gap = '\n\n';
+  const items = searchItemsFromText(output);
+  if (items.length === 0) return `${head}${fitEvidence(output.trim(), TOOL_RESULT_MAX_CHARS - head.length)}`;
+
+  // 출처 줄이 필요한 자리를 먼저 다 쓴다 — 모든 출처가 남는 것이 본문 조각보다 먼저다. 본문은 남은 자리를 나눈다.
+  const list = fitWhole(items, (i) => sourceLine(i.source), '\n', TOOL_RESULT_MAX_CHARS - head.length);
+  // 출처 줄을 싣지 못한 본문은 뺀다(searchResultText 와 같다).
+  const paired = list.kept.filter((i) => i.text);
+  let body = list.text;
+  paired.forEach(({ source, text }, index) => {
+    const title = evidenceTitle(source);
+    const left = TOOL_RESULT_MAX_CHARS - head.length - body.length;
+    const titleLength = gap.length + title.length + 1;
+    // 고르게 나눈 몫이 스니펫 하나보다 작으면 앞 순위부터 그만큼 준다 — 앞을 건너뛰고 맨 뒤 결과만 본문을 얻지 않게.
+    const room = Math.min(left, Math.max(Math.floor(left / (paired.length - index)), titleLength + WEB_SNIPPET_MAX)) - titleLength;
+    if (room <= TOOL_RESULT_CUT_SUFFIX.length) return; // 제목과 꼬리도 담지 못하는 자리면 본문을 뺀다.
+    body += `${gap}${title}\n${fitEvidence(text, room)}`;
+  });
+  return `${head}${body}`;
 }
 
 /**

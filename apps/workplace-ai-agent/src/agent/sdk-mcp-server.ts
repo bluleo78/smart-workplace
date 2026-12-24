@@ -19,7 +19,7 @@ export interface ToolUseLine {
   args?: Record<string, unknown>; // start 에만
   isError?: boolean; // result 에만
   // result 에만(이미지는 base64 대신 `[image/png 6KB]` 요약 — WP-240).
-  // WP-3250: 웹 도구(WebSearch·WebFetch) 줄의 result 는 한도 정리 답의 근거 글이며 SSE 로는 나가지 않는다.
+  // WP-3250: 웹 도구(WebSearch·WebFetch, opencode websearch) 줄의 result 는 한도 정리 답의 근거 글이며 SSE 로는 나가지 않는다.
   result?: string;
   // WP-3188: WebSearch 결과 줄(오류 아님)에만 — 답 아래 「웹 출처」 링크 목록의 근거. http/https·최대 10개.
   webSources?: { title?: string; url: string }[];

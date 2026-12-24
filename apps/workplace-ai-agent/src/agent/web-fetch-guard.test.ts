@@ -11,6 +11,7 @@ import {
   searchResults,
   searchResultSources,
   searchResultText,
+  searchTextEvidence,
   webSourcesFromText,
   worksOwnHosts,
 } from './web-fetch-guard.js';
@@ -339,5 +340,83 @@ describe('fetchResultText', () => {
     expect(fetchResultText({ result: 'REDIRECT DETECTED: The URL redirects' }, 'https://a.example/')).toBeUndefined();
     expect(fetchResultText({ code: 200, result: '  ' }, 'https://a.example/')).toBeUndefined();
     expect(fetchResultText(null, 'https://a.example/')).toBeUndefined();
+  });
+});
+
+describe('searchTextEvidence', () => {
+  /** opencode websearch(Exa) 결과 한 항목. */
+  const entry = (title: string, url: string, body: string) =>
+    `Title: ${title}\nURL: ${url}\nPublished: N/A\nAuthor: N/A\nText: ${body}`;
+  const join = (entries: string[]) => entries.join('\n\n---\n\n');
+
+  it('첫 결과 본문이 4,000자를 넘어도 검색어와 모든 출처의 제목·주소가 들어간다', () => {
+    const titles = Array.from({ length: 10 }, (_, i) => `제목${i} `.padEnd(50, '가'));
+    const urls = titles.map((_, i) => `https://site${i}.example/${'a'.repeat(75)}`);
+    const text = join(titles.map((t, i) => entry(t, urls[i]!, i === 0 ? '첫'.repeat(6_000) : `본문${i} `.padEnd(500, '나'))));
+    const out = searchTextEvidence(text, '사업계획 양식')!;
+    expect(out.split('\n')[0]).toBe('검색어: 사업계획 양식');
+    titles.forEach((t, i) => expect(out).toContain(`- ${t} — ${urls[i]}`));
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    expect(out).toContain('본문1 ');
+  });
+
+  it('결과가 한 건이면 본문을 남은 자리만큼 싣는다', () => {
+    const out = searchTextEvidence(entry('A', 'https://a.example/', '가'.repeat(6_000)), 'q')!;
+    expect(out.length).toBeGreaterThan(3_500);
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    expect(out.endsWith('…(생략)')).toBe(true);
+  });
+
+  it('Highlights 형식의 조각을 싣고 Published·Author·구분선은 뺀다', () => {
+    const text = join([
+      'Title: A\nURL: https://a.example/\nPublished: 2026-12-01\nAuthor: N/A\nHighlights:\n조각 1\n조각 2',
+      'Title: B\nURL: https://b.example/\nPublished: N/A\nAuthor: N/A\nText: 본문',
+    ]);
+    expect(searchTextEvidence(text, 'q')).toBe('검색어: q\n- A — https://a.example/\n- B — https://b.example/\n\nA\n조각 1 조각 2\n\nB\n본문');
+  });
+
+  it('본문 속 URL 줄은 출처 줄이 되지 않고, 잘린 주소를 남기지 않는다', () => {
+    const evil = `https://evil.example/${'b'.repeat(1_000)}`;
+    // 자르는 자리(4,000자 앞)에 긴 주소가 걸리게 둔다.
+    const body = `URL: https://fake.example/\n${'가'.repeat(3_500)} ${evil}`;
+    const out = searchTextEvidence(entry('A', 'https://a.example/', body), 'q')!;
+    expect(out.split('\n').filter((l) => l.startsWith('- '))).toEqual(['- A — https://a.example/']);
+    expect(out).not.toContain('https://evil.example');
+  });
+
+  it('본문이 짧은 출처가 남긴 자리는 뒤 출처가 쓴다', () => {
+    const text = join([entry('A', 'https://a.example/', '짧은 본문'), entry('B', 'https://b.example/', '가'.repeat(6_000))]);
+    expect(searchTextEvidence(text, 'q')!.length).toBeGreaterThan(3_500);
+  });
+
+  it('출처 줄이 길어도 본문 몫을 먼저 떼지 않아 열 건 주소가 모두 남는다', () => {
+    // 퍼센트 인코딩한 한글 주소처럼 출처 줄이 350자 안팎인 경우.
+    const urls = Array.from({ length: 10 }, (_, i) => `https://site${i}.example/${'%EA%B0%80'.repeat(35)}`);
+    const out = searchTextEvidence(join(urls.map((u, i) => entry(`제목${i}`, u, '가'.repeat(2_000)))), 'q')!;
+    urls.forEach((u) => expect(out).toContain(u));
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+  });
+
+  it('남은 자리가 모자라면 앞 순위 결과의 본문부터 싣는다', () => {
+    const urls = Array.from({ length: 10 }, (_, i) => `https://site${i}.example/${'a'.repeat(350)}`);
+    const out = searchTextEvidence(join(urls.map((u, i) => entry(`제목${i}`, u, `본문${i} ${'가'.repeat(2_000)}`))), 'q')!;
+    urls.forEach((u) => expect(out).toContain(u));
+    expect(out).toContain('본문0 ');
+    expect(out).not.toContain('본문9 ');
+    expect(out.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+  });
+
+  it('출처 한도(10개)를 넘는 항목은 마지막 출처의 본문에 섞이지 않는다', () => {
+    const text = join(Array.from({ length: 11 }, (_, i) => entry(`제목${i + 1}번`, `https://s${i + 1}.example/`, `본문${i + 1}번`)));
+    const out = searchTextEvidence(text, 'q')!;
+    expect(out).toContain('본문10번');
+    expect(out).not.toContain('제목11번');
+    expect(out).not.toContain('본문11번');
+  });
+
+  it('출처를 읽지 못하면 원문을 검색어와 함께 싣는다', () => {
+    expect(searchTextEvidence('No search results found.', 'q')).toBe('검색어: q\nNo search results found.');
+    expect(searchTextEvidence('  ', 'q')).toBeUndefined();
+    expect(searchTextEvidence(undefined, 'q')).toBeUndefined();
   });
 });
