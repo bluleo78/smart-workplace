@@ -425,6 +425,57 @@ class ContactRepositoryTest extends IntegrationTestBase {
     assertThat(names).containsExactly("강민서", "남궁민수", "이지", "하준");
   }
 
+  /** WP-3404: 이름순도 한글이 글자 수와 상관없이 가나다로 서야 하고, 쪽을 어떤 크기로 이어 받아도 빠지거나 겹치지 않아야 한다. */
+  @Test
+  void nameSort_ordersHangulAlphabetically_acrossPages() {
+    long caller = seedUser("ns_" + tag(), "HUMAN");
+    // 공유 DB 라 이름은 그대로 두고 이메일의 tag 로 검색해 시드한 행만 고른다.
+    String t = tag();
+    int n = 0;
+    for (String name : List.of("하준", "남궁민수", "이지", "강민서", "강민", "bob", "Bob", "O'Neil")) {
+      repo.insert(
+          caller,
+          new ExternalContactRequest(
+              name, n++ + "_" + t + "@corp.com", null, null, null, null, "PERSONAL"));
+    }
+    for (String name : List.of("가나다라", "이지")) {
+      long member = seedUser(name, "HUMAN");
+      dsl.update(USER)
+          .set(USER.EMAIL, n++ + "_" + t + "@example.com")
+          .where(USER.ID.eq(member))
+          .execute();
+    }
+
+    for (int size : new int[] {1, 3, 100}) {
+      List<String> rows = new ArrayList<>();
+      ContactCursorCodec.Decoded cursor = null;
+      // 커서가 전진하지 않아도 반복이 끝나도록 횟수에 상한을 둔다.
+      for (int page = 0; page < 20; page++) {
+        List<ContactSummary> found =
+            repo.findPage(TENANT_ID, caller, t, "ALL", false, null, null, cursor, size);
+        if (found.isEmpty()) {
+          break;
+        }
+        found.forEach(r -> rows.add(r.type() + ":" + r.name()));
+        ContactSummary last = found.get(found.size() - 1);
+        cursor = new ContactCursorCodec.Decoded(last.name(), last.type(), last.id());
+      }
+      assertThat(rows)
+          .as("쪽 크기 %d", size)
+          .containsExactly(
+              "EXTERNAL:bob",
+              "EXTERNAL:Bob",
+              "EXTERNAL:O'Neil",
+              "MEMBER:가나다라",
+              "EXTERNAL:강민",
+              "EXTERNAL:강민서",
+              "EXTERNAL:남궁민수",
+              "EXTERNAL:이지",
+              "MEMBER:이지",
+              "EXTERNAL:하준");
+    }
+  }
+
   // --- existsDuplicate(#790 소프트 중복 경고) ---
 
   @Test

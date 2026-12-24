@@ -35,7 +35,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * 통합 연락처 조회. user(멤버, kind=HUMAN)와 contact_entry(외부)를 UNION ALL 파생테이블로 머지하고 (name, type, id)
- * 키셋(소속순은 소속 키를 앞에 붙인다)으로 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
+ * 키셋(name 은 대소문자를 무시한 코드 순, 소속순은 소속 키를 앞에 붙인다)으로 정렬·페이지네이션한다. 외부 PERSONAL 은 owner 만.
  */
 @Repository
 @RequiredArgsConstructor
@@ -207,14 +207,19 @@ public class ContactRepository {
                             DSL.val(cursor.id()))));
       }
     } else {
-      order.add(dName);
+      order.add(nameKey(dName));
       order.add(dType);
       order.add(dId);
       if (cursor != null) {
-        // (name, type, id) > (커서) — 사전식 키셋
+        // (이름 키, type, id) > (커서) — 사전식 키셋. 정렬과 같은 키로 비교해야 쪽 경계에서 빠지거나 겹치지 않는다.
         where =
             where.and(
-                DSL.row(dName, dType, dId).gt(DSL.row(cursor.name(), cursor.type(), cursor.id())));
+                DSL.row(nameKey(dName), dType, dId)
+                    .gt(
+                        DSL.row(
+                            nameKey(DSL.val(cursor.name(), SQLDataType.VARCHAR)),
+                            DSL.val(cursor.type()),
+                            DSL.val(cursor.id()))));
       }
     }
 
@@ -310,7 +315,7 @@ public class ContactRepository {
         DSL.when(isBlankOrganization(organization), DSL.inline("")).otherwise(organization));
   }
 
-  /** 소속 안의 이름순 키(대소문자 무시). */
+  /** 이름 정렬 키(대소문자 무시) — 이름순과 소속순(같은 소속 안)의 정렬·커서 비교가 함께 쓴다. */
   private static Field<String> nameKey(Field<String> name) {
     return codePointOrder(DSL.lower(name));
   }
