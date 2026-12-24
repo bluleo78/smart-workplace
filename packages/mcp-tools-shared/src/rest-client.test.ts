@@ -1233,6 +1233,12 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.put).toHaveBeenCalledWith('/workflows/9/draft', { yaml: 'y', renames: [{ kind: 'ROLE', from: 'a', to: 'b' }] });
   });
 
+  it('renameWorkflow 는 PATCH /workflows/{id} 본문 {name} (WP-3326)', async () => {
+    const { http, client } = mockHttp();
+    await client.renameWorkflow(9, '개발 흐름');
+    expect(http.patch).toHaveBeenCalledWith('/workflows/9', { name: '개발 흐름' });
+  });
+
   it('updateWorkflowAssignments 는 PUT /workflows/{id}/assignments (WP-2230)', async () => {
     const { http, client } = mockHttp();
     await client.updateWorkflowAssignments(9, { kind: 'NODE', key: 'deploy', userIds: [1] });

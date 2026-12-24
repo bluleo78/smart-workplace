@@ -169,9 +169,22 @@ const yamlFileIdOrEdits = (
     confirmShrink?: boolean | null;
     assignments?: unknown;
     renames?: unknown;
+    newName?: string | null;
   },
   ctx: z.RefinementCtx,
 ): void => {
+  // WP-3326: newName 은 이름만 바꾼다 — 저장·게시와 섞이면 중간 실패로 반만 바뀌므로 함께 온 칸을 한 번에 알리고 거절한다.
+  // 아래 저장 갈래 검사(「yaml 필요」 등)는 해당이 없어 먼저 보고 끝낸다. publish·confirmShrink 의 false 는 아무것도 시키지 않는 기본값이라 섞인 것으로 보지 않는다.
+  if (v.newName != null) {
+    // 막을 칸을 나열하지 않고 허용 칸만 빼 스키마에 칸이 늘어도 조용히 버려지지 않는다.
+    const mixed = Object.entries(v)
+      .filter(([k, value]) => !['projectKey', 'name', 'newName'].includes(k) && value != null && value !== false)
+      .map(([k]) => k);
+    if (mixed.length > 0) {
+      ctx.addIssue({ code: 'custom', message: `newName 은 이름만 바꿉니다 — ${mixed.join('·')} 와(과) 함께 줄 수 없습니다. 따로 보내세요.` });
+    }
+    return;
+  }
   const given = [v.yaml != null, v.fileId != null, v.edits != null].filter(Boolean).length;
   if (given > 1) {
     ctx.addIssue({ code: 'custom', message: 'yaml·fileId·edits 는 함께 줄 수 없습니다 — 하나만 주세요.' });
@@ -199,6 +212,8 @@ const yamlFileIdOrEdits = (
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   name: z.string().trim().min(1),
+  // WP-3326: 새 이름 — 주면 name(지금 이름)의 워크플로우 이름만 바꾼다. 100자는 화면의 이름 한도와 같다.
+  newName: nullAsOmitted(z.string().trim().min(1).max(100)),
   // 전체 교체 — 일부만 보내면 나머지가 지워진다.
   yaml: nullAsOmitted(z.string()),
   // 전체 교체를 올린 파일로(WP-2228) — yaml 과 같다.
@@ -460,6 +475,10 @@ const namesOf = (rows: WorkflowSummaryRow[]) => (rows.length ? rows.map((w) => w
 /** 이름이 대소문자만 다른 워크플로우가 여럿일 때의 거절 문장 — 시작·조회(pickWorkflow)와 저장(update_workflow)이 같이 쓴다. */
 const ambiguousNameError = (rows: WorkflowSummaryRow[], name: string) =>
   new Error(`이름이 대소문자만 다른 워크플로우가 여럿입니다: ${name} (있는 것: ${namesOf(rows)}) — 정확한 이름을 주세요.`);
+
+/** update_workflow 가 이름을 못 찾았는데 새로 만들면 안 될 때의 거절 문장(이름 바꾸기·본 초안 고치기·실행 옮기기). */
+const notFoundNameError = (rows: WorkflowSummaryRow[], name: string) =>
+  new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
 
 /**
  * 이름으로 워크플로우 찾기 — 정확히 같은 것 → 없으면 대소문자 무시로 딱 하나. 대소문자만 다른 것이 여럿이면 'ambiguous',
@@ -882,26 +901,32 @@ export function buildWorkflowTools(
         '- remove path\n' +
         '- replace oldString newString: 1 match unless replaceAll; path narrows\n' +
         'edits need expectedDraftUpdatedAt (from get_workflow). Halving nodes needs confirmShrink. ' +
-        'New name creates it (yaml/fileId only). publish: true publishes unless errors. ' +
+        'Unknown name creates it (yaml/fileId only). newName renames only (alone; name = current). publish: true publishes unless errors. ' +
         'Assignee: no role = any member; role = its users (none active = blocked); assign: direct = per-node users. Outside YAML: assignments [{kind ROLE|NODE, key, usernames}] replace ([] clears); renames [{kind, from, to}] move them on key rename. ' +
         'migrateRuns {dryRun, fromVersionNo?}: moves old runs to published (alone: no save; with edits/yaml/fileId needs publish: true). ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const input = updateWorkflowInput.parse(args);
-        const { projectKey, name, edits, confirmShrink, publish, expectedDraftUpdatedAt, assignments, renames, migrateRuns } = input;
+        const { projectKey, name, newName, edits, confirmShrink, publish, expectedDraftUpdatedAt, assignments, renames, migrateRuns } = input;
         // WP-2490: 옮기기 본문은 한 번만 만든다(migrateRuns 를 쓰는 갈래에서만 쓴다).
         const migrateBody = migrateRuns ? toMigrateBody(migrateRuns) : undefined;
         const rows = await client.listWorkflows(projectKey);
         const found = findWorkflowByName(rows, name);
         if (found === 'ambiguous') throw ambiguousNameError(rows, name);
+        // WP-3326: 이름만 바꾸는 갈래 — 없는 이름이면 만들지 않는다. 겹치는 이름 등 서버 거절은 그대로 던진다.
+        if (newName != null) {
+          if (found === null) throw notFoundNameError(rows, name);
+          const renamed = await client.renameWorkflow(found.id, newName);
+          return JSON.stringify({ renamed: true, name: renamed.name, previousName: found.name });
+        }
         // 본 초안 시각을 줬다는 것은 있는 초안을 고친다는 뜻이다 — 이름을 못 찾았는데 새로 만들면 오타 난 이름으로 워크플로우가 하나 더 생긴다.
         // edits 는 스키마가 expectedDraftUpdatedAt 을 요구하므로 여기서 「이미 있는 이름」도 함께 보장된다.
         if (found === null && expectedDraftUpdatedAt != null) {
-          throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
+          throw notFoundNameError(rows, name);
         }
         // WP-2490: yaml·fileId·edits 없이 migrateRuns 만 — 저장 없이 있는 워크플로우의 옛 버전 실행만 옮긴다(이름이 없으면 새로 만들지 않고 거절).
         if (edits == null && input.yaml == null && input.fileId == null) {
-          if (found === null) throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
+          if (found === null) throw notFoundNameError(rows, name);
           return JSON.stringify({ migrateRuns: await client.migrateWorkflowRuns(found.id, migrateBody!) });
         }
         // 담당 username 은 저장 전에 모두 id 로 푼다 — 못 찾으면 초안도 저장하기 전에 던져 일부만 반영된 상태를 막는다(me 별칭·멤버 확인은 move 와 같은 resolveAssigneeIds).

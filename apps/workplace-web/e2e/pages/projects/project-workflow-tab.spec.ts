@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test'
 import { parse } from 'yaml'
 
 import type { WorkflowDetail, WorkflowSummary, WorkflowVersionDetail, WorkflowVersionSummary } from '../../../src/lib/workflows'
+import { HEADER_NARROW_WIDTH } from '../../../src/pages/projects/workflow/useNarrowWidth'
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectTheme, withTheme } from '../../fixtures/contrast'
@@ -177,7 +178,7 @@ async function graphCanvasBottom(page: Page) {
 /**
  * YAML 편집기 높이 — 같은 긴 YAML 화면에서 뷰포트만 바꿔 단계로 본다.
  * 1) WP-2202: 1440×900 에서 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고 페이지·본문은 세로로 넘치지 않는다. 긴 YAML 은 편집기(.cm-scroller) 안에서 스크롤하고 줄 번호가 따라온다.
- *    1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다.
+ *    1024 폭은 머리가 세 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다.
  * 2) 넓지만 아주 낮은 창(1440×400): 편집기는 12rem 밑으로 줄지 않고, 탭 패널이 스크롤해도 아래 여백(p-4)이 남는다(리뷰 후속 ②).
  * 3) 좁은 폭(문제 패널이 아래로 내려감, 390×844·768×1024)은 최소 높이 max(24rem, 60svh) 를 지키고 탭 패널 아래 여백이 스크롤 범위에 남는다.
  *    768×1600 은 탭 패널이 내용보다 높아도 내용 묶음(grid)이 늘지 않아 문제 패널 아래에 빈 띠가 없다(리뷰 후속 ①).
@@ -212,7 +213,7 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
     return line ? Math.round(line.getBoundingClientRect().top - top) : null
   })).toBe(8)
 
-  // 1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다
+  // 1024 폭은 머리가 세 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다
   await page.setViewportSize({ width: 1024, height: 768 })
   await expectBottomNear(frame, await graphCanvasBottom(page))
   await expectEditorFillsFrame(page)
@@ -1280,14 +1281,14 @@ test('workflowGraph_closeOverview_returnsFocusToOpener', { tag: '@input' }, asyn
 })
 
 /** 게시본이 있고 초안 원문 = 게시본 원문이라 변경 0 이 되도록 응답을 덧씌운다(나중에 등록한 라우트가 우선). */
-async function mockUnchangedPublished(page: Page, yaml: string) {
+async function mockUnchangedPublished(page: Page, yaml: string, name = '작업 정리') {
   await mockWorkflow(page, yaml)
   await page.route('**/api/v1/projects/7/workflows', (route) => route.fulfill({
-    json: [{ id: 42, name: '작업 정리', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true, assignedStart: true }] satisfies WorkflowSummary[],
+    json: [{ id: 42, name, enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true, assignedStart: true }] satisfies WorkflowSummary[],
   }))
   await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
     json: {
-      id: 42, projectId: 7, name: '작업 정리', enabled: true,
+      id: 42, projectId: 7, name, enabled: true,
       activeVersion: { no: 2, createdAt: '2026-11-22T10:00:00Z', createdBy: null },
       draftYaml: yaml, draftUpdatedAt: '2026-11-22T10:00:00Z', draftProblems: [],
     } satisfies WorkflowDetail,
@@ -1361,9 +1362,9 @@ test('workflowTab_noChanges_headerFitsOneLineAt1440_noWrapAt768', { tag: '@layou
 
 /**
  * 중간 폭(1024 편집 있음·768 깨끗)에서 머리가 줄바꿈되지 않는다(WP-2178 실화면 후속) — 한 줄(모든 항목 중심 y ±4px)이거나
- * 두 줄 배치(workflow-header-main·workflow-header-views)여야 하고, 어느 쪽이든 가로로 뷰포트를 넘치지 않는다.
+ * 좁은 배치(workflow-header-main·workflow-header-views)여야 하고, 어느 쪽이든 가로로 뷰포트를 넘치지 않는다.
  *
- * 판정 전체를 toPass 로 감싼다(WP-3219) — 폭을 바꾼 뒤 useNarrowWidth 의 ResizeObserver 가 두 줄 머리로 다시 그리기 전에
+ * 판정 전체를 toPass 로 감싼다(WP-3219) — 폭을 바꾼 뒤 useNarrowWidth 의 ResizeObserver 가 좁은 머리로 다시 그리기 전에
  * 재면 옛 배치(상자 없음·옛 좌표)를 잰다. 다시 그리기 전 null 상자는 TypeError 가 아니라 단언 실패로 바꿔 재시도하게 하고,
  * 실제 줄바꿈이면 5초 뒤 그대로 실패한다.
  */
@@ -1373,7 +1374,7 @@ async function expectHeaderNotWrapped(page: Page, itemNames: string[]) {
     if (twoRow > 0) {
       // 즉시 한 번만 센다 — 재시도는 바깥 toPass 가 맡는다(expect 의 timeout 0 은 '무제한'이라 쓰지 않는다)
       // eslint-disable-next-line playwright/prefer-to-have-count -- toHaveCount 는 자체 재시도(또는 timeout 0=무제한)라 즉시 판정에 맞지 않는다
-      expect(await page.getByTestId('workflow-header-views').count(), '두 줄 머리의 보기 묶음 수').toBe(1)
+      expect(await page.getByTestId('workflow-header-views').count(), '좁은 머리의 보기 묶음 수').toBe(1)
     } else {
       const boxes: Box[] = [await measureBox(page.getByRole('combobox', { name: '워크플로우 선택' }), '워크플로우 선택'), await measureBox(page.getByRole('tablist', { name: '워크플로우 보기' }), '워크플로우 보기')]
       for (const name of itemNames) boxes.push(await measureBox(page.getByRole('button', { name, exact: true }), name))
@@ -1868,8 +1869,8 @@ test('workflowGraph_legendCardWithRecovery_clearOfZoom_canvas580', { tag: '@layo
   await expectZoomOutShrinks(zoom)
 })
 
-/** 좁은 폭(390×844) — 두 줄 머리·터치 크기·바닥 저장 줄(WP-2178). */
-test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+/** 좁은 폭(390×844) — 세 줄 머리·터치 크기·바닥 저장 줄(WP-2178). */
+test('workflowTab_narrow_headerThreeRows_touchTargets', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
   await page.route('**/api/v1/workflows/42/draft', (route) => route.fulfill({ json: { draftUpdatedAt: '2026-11-24T10:00:00Z', problems: [] } }))
   await page.setViewportSize({ width: 390, height: 844 })
@@ -1890,16 +1891,22 @@ test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async 
   const headerWidth = (await page.getByTestId('workflow-header-main').boundingBox())!.width
   expect(Math.abs(tablistBox.width - headerWidth)).toBeLessThanOrEqual(2)
 
-  // 머리 첫 줄(선택기·「+」·사용 스위치)은 한 줄, 둘째 줄(탭)은 그 아래
+  // 머리 첫 줄(선택기·「+」·「⋯」)은 한 줄, 둘째 줄(검사·사용 상태)은 그 아래, 셋째 줄(탭)은 다시 그 아래(WP-3326)
+  const menu = (await page.getByTestId('workflow-header-main').getByRole('button', { name: '워크플로우 메뉴' }).boundingBox())!
+  expect(menu.height).toBeGreaterThanOrEqual(40)
+  expect(menu.width).toBeGreaterThanOrEqual(40)
   const plus = (await page.getByRole('button', { name: '워크플로우 만들기' }).boundingBox())!
   expect(plus.height).toBeGreaterThanOrEqual(40)
   expect(plus.width).toBeGreaterThanOrEqual(40)
   const pickerFace = (await page.getByRole('combobox', { name: '워크플로우 선택' }).boundingBox())!
-  const switchBox = (await page.getByRole('switch', { name: '워크플로우 사용' }).boundingBox())!
   const mainBox = (await page.getByTestId('workflow-header-main').boundingBox())!
-  const ys = [pickerFace, plus, switchBox].map(centerY)
+  const ys = [pickerFace, plus, menu].map(centerY)
   expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
-  expect((await page.getByTestId('workflow-header-views').boundingBox())!.y).toBeGreaterThanOrEqual(mainBox.y + mainBox.height - 1)
+  const statusRow = page.getByTestId('workflow-header-status')
+  await expect(statusRow.getByRole('switch', { name: '워크플로우 사용' })).toBeVisible()
+  const statusBox = (await statusRow.boundingBox())!
+  expect(statusBox.y).toBeGreaterThanOrEqual(mainBox.y + mainBox.height - 1)
+  expect((await page.getByTestId('workflow-header-views').boundingBox())!.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height - 1)
 
   // 캔버스 도구·배율 단추 높이 ≥ 40
   for (const testId of ['workflow-graph-tools', 'workflow-graph-zoom']) {
@@ -1933,6 +1940,134 @@ test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async 
   // 게시 단추가 화면 오른쪽 밖으로 밀리지 않는다(WP-2178) — toBeInViewport 는 일부만 보여도 통과하므로 오른쪽 끝을 직접 잰다
   const publishBox = (await bottomBar.getByRole('button', { name: '게시', exact: true }).boundingBox())!
   expect(publishBox.x + publishBox.width).toBeLessThanOrEqual(390)
+})
+
+/** 좁은 폭 둘째 줄 — 검사 배지와 안내 글이 겹치지 않고 화면을 가로로 넘치지 않는다(WP-3326). */
+async function expectStatusRowFits(page: Page, viewportWidth: number) {
+  const status = page.getByTestId('workflow-header-status')
+  const badge = status.getByRole('button', { name: /경고/ })
+  const hint = status.getByText('게시하면 켤 수 있습니다')
+  await expect(badge).toBeVisible()
+  await expect(hint).toBeVisible()
+  await expect(async () => {
+    const badgeBox = await measureBox(badge, '검사 배지')
+    const switchBox = await measureBox(status.locator('label'), '사용 스위치')
+    expect(boxesOverlap(badgeBox, switchBox), '검사 배지와 사용 스위치가 겹친다').toBe(false)
+    expect(switchBox.x + switchBox.width).toBeLessThanOrEqual(viewportWidth)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewportWidth)
+  }).toPass({ timeout: 5_000 })
+}
+
+test('workflowTab_390_nameVisibleWithWarningAndUnpublished', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  // 게시본 없음 + 경고 있는 초안 — 둘째 줄이 가장 길다
+  await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
+    json: {
+      id: 42, projectId: 7, name: '작업 정리', enabled: false, activeVersion: null,
+      draftYaml: 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task', draftUpdatedAt: '2026-11-22T10:00:00Z',
+      draftProblems: [{ severity: 'WARNING', code: 'REVIEW', message: '검토 단계를 확인하세요.', line: 3, column: 3, nodeKey: 'review' }],
+    } satisfies WorkflowDetail,
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow')
+
+  await expectStatusRowFits(page, 390)
+  const picker = page.getByTestId('workflow-header-main').getByRole('combobox', { name: '워크플로우 선택' })
+  expect((await measureBox(picker, '워크플로우 선택')).width).toBeGreaterThanOrEqual(200)
+
+  await page.setViewportSize({ width: 360, height: 800 })
+  await expectStatusRowFits(page, 360)
+})
+
+/** 게시 전·게시본 있음 공통 준비 — 저장 안 한 편집 + 경고 배지가 붙은 가장 긴 머리를 1440 에서 띄운다(WP-3326). */
+async function openLongestHeader(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await page.getByRole('button', { name: '+ 노드' }).click()
+  await page.getByRole('menuitem', { name: 'AI 작업' }).click()
+  await expect(page.getByRole('button', { name: '초안 저장' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /경고/ })).toBeVisible()
+}
+
+/** 선택 상자의 폭과, 같은 상자를 폭 제한 없이 내용에 맞췄을 때의 폭(긴 이름이 잘리지 않는 폭) */
+async function pickerWidths(picker: Locator) {
+  return picker.evaluate((element) => {
+    const copy = element.cloneNode(true) as HTMLSelectElement
+    copy.style.cssText = 'position:absolute;width:auto;max-width:none;visibility:hidden'
+    element.parentElement!.append(copy)
+    const content = copy.getBoundingClientRect().width
+    copy.remove()
+    return { width: element.getBoundingClientRect().width, content }
+  })
+}
+
+/**
+ * 좁은 배치 기준 바로 위에서 가장 긴 한 줄 머리(게시본 있음)가 접히지 않는다(WP-3326). 선택 상자는 줄바꿈 판정에서 160px 만 차지하고
+ * 남는 폭이 있을 때만 내용 폭(최대 320px)까지 커지므로, 이름이 길어도 접히지 않고 짧은 이름은 내용보다 늘지 않는다.
+ */
+for (const [label, name] of [['short', '작업 정리'], ['long', '고객 문의 처리 워크플로우']]) {
+  test('workflowTab_headerThreshold_noWrapJustAboveNarrow_' + label + 'Name', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task', name)
+    await openLongestHeader(page)
+    const picker = page.getByRole('combobox', { name: '워크플로우 선택' })
+    const expectPickerFitsContent = () => expect(async () => {
+      const { width, content } = await pickerWidths(picker)
+      // 자리가 넉넉하면 내용 폭(160~320px) 그대로다
+      expect(Math.abs(width - Math.min(320, Math.max(160, content)))).toBeLessThanOrEqual(2)
+    }).toPass({ timeout: 5_000 })
+    await expectPickerFitsContent()
+
+    // 사이드바를 연 1280 화면(탭 폭 1000)은 넓은 배치다
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await expectHeaderNotWrapped(page, ['되돌리기', '초안 저장'])
+    await expect(page.getByTestId('workflow-header-main')).toHaveCount(0)
+
+    // 탭 루트 폭이 기준~기준+10 이 되도록 뷰포트를 맞춘다(사이드바 폭만큼 더한다)
+    const body = page.getByTestId('workflow-page-body')
+    const sidebarWidth = 1280 - (await measureBox(body, '탭 루트')).width
+    await page.setViewportSize({ width: Math.round(sidebarWidth) + HEADER_NARROW_WIDTH + 5, height: 900 })
+    await expect(async () => {
+      const { width } = await measureBox(body, '탭 루트')
+      expect(width).toBeGreaterThanOrEqual(HEADER_NARROW_WIDTH)
+      expect(width).toBeLessThanOrEqual(HEADER_NARROW_WIDTH + 10)
+    }).toPass({ timeout: 5_000 })
+    await expect(page.getByTestId('workflow-header-main')).toHaveCount(0)
+    await expectHeaderNotWrapped(page, ['되돌리기', '초안 저장'])
+    const { width, content } = await pickerWidths(picker)
+    expect(width).toBeGreaterThanOrEqual(160)
+    expect(width).toBeLessThanOrEqual(Math.min(320, Math.max(160, content)) + 2)
+  })
+}
+
+/**
+ * 게시 전 초안은 「게시하면 켤 수 있습니다」만큼 더 길어 약 1125px 가 필요하다 — 기준(1000)~1124 에서는 접히는 것을 받아들이고,
+ * 사이드바를 연 1440 화면(탭 폭 1160)에서 한 줄인 것만 지킨다(WP-3326).
+ */
+test('workflowTab_headerUnpublished_noWrapAt1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
+  await openLongestHeader(page)
+  await expect(page.getByTestId('workflow-header-main')).toHaveCount(0)
+  await expectHeaderNotWrapped(page, ['되돌리기', '초안 저장'])
+})
+
+/** 읽기 전용 좁은 폭 — 첫 줄에는 선택기만, 둘째 줄에는 사용 상태 글자(WP-3326). */
+test('workflowTab_390_readOnly_pickerAloneAndStatusRow', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
+  await page.route('**/api/v1/projects/WP', (route) => route.fulfill({ json: createProject({ id: 7, key: 'WP', viewerRole: 'MEMBER' }) }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow')
+
+  const main = page.getByTestId('workflow-header-main')
+  const picker = main.getByRole('combobox', { name: '워크플로우 선택' })
+  await expect(picker).toBeVisible()
+  await expect(main.getByRole('button')).toHaveCount(0)
+  await expect(page.getByTestId('workflow-header-status').getByText('사용 중')).toBeVisible()
+  // 선택기가 첫 줄 전체 폭을 쓴다
+  await expect(async () => {
+    const mainBox = await measureBox(main, '머리 첫 줄')
+    expect(Math.abs(mainBox.width - (await measureBox(picker, '워크플로우 선택')).width)).toBeLessThanOrEqual(2)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  }).toPass({ timeout: 5_000 })
 })
 
 /** 1154줄 정의 — 화면 밖 줄(1000번째)에만 irreversible 이 든다 */

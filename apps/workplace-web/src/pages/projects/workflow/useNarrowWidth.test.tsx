@@ -57,13 +57,13 @@ it('767 은 좁고 768 은 넓다', () => {
   expect(result.current).toBe(false)
 })
 
-it('threshold 를 주면 그 폭 미만이 좁다(머리 줄 기준 960)', () => {
+it('threshold 를 주면 그 폭 미만이 좁다(머리 줄 기준 1000)', () => {
   stubObserver()
-  expect(HEADER_NARROW_WIDTH).toBe(960)
+  expect(HEADER_NARROW_WIDTH).toBe(1000)
   const el = document.createElement('div')
   const { result } = renderHook(() => useNarrowWidth(el, HEADER_NARROW_WIDTH))
-  act(() => fire(959))
+  act(() => fire(999))
   expect(result.current).toBe(true)
-  act(() => fire(960))
+  act(() => fire(1000))
   expect(result.current).toBe(false)
 })
