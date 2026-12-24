@@ -4,7 +4,7 @@
 import '@/pages/me/AiDelegatedTasksPage'
 import '@/pages/projects/IssueDetailPage'
 
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -212,11 +212,13 @@ describe('AI 위임 작업 이슈별 보기 — 상세를 닫은 뒤 초점 복�
   })
 })
 
+/** 한 AI 가 여러 일을 맡을 때의 일 하나 — minutes 가 클수록 오래돼 대표가 된다. */
+const work = (number: number, minutes: number, state: AgentWorkState = 'WORKING') =>
+  createAiAgentWork({ number, title: `${number}번 일`, state, stateChangedAt: minutesAgo(minutes) })
+
 /** 일 하나를 맡은 AI — 시작이 이를수록(minutes 가 클수록) 명단 위에 선다. */
 const agent = (id: number, number: number, state: AgentWorkState = 'WORKING', minutes = 5) =>
-  createAiAgentStatus(id, `AI ${id}`, {
-    works: [createAiAgentWork({ number, title: `${number}번 일`, state, stateChangedAt: minutesAgo(minutes) })],
-  })
+  createAiAgentStatus(id, `AI ${id}`, { works: [work(number, minutes, state)] })
 
 /** 「지금 하는 일」의 링크. */
 const leadLink = (agentId: number) => within(screen.getByTestId(`ai-agent-${agentId}-lead`)).getByRole('link')
@@ -224,17 +226,13 @@ const leadLink = (agentId: number) => within(screen.getByTestId(`ai-agent-${agen
 const workChip = (agentId: number, number: number) => screen.getByTestId(`ai-agent-${agentId}-work-WP-${number}`)
 
 /** AI별 보기를 띄우고 그 AI 의 줄이 그려질 때까지 기다린다. */
-async function renderAgents(handlers: ReturnType<typeof api>['handlers'], agentId: number) {
-  const view = renderPage('/me/ai-tasks?view=agents', { handlers })
+async function renderAgents(handlers: ReturnType<typeof api>['handlers'], agentId: number, query = '') {
+  const view = renderPage(`/me/ai-tasks?view=agents${query}`, { handlers })
   await findRow(`ai-agent-${agentId}`)
   return view
 }
 
 describe('AI 위임 작업 AI별 보기 — 상세를 닫은 뒤 초점 복귀', () => {
-  /** 한 AI 가 여러 일을 맡을 때의 일 하나 — minutes 가 클수록 오래돼 대표가 된다. */
-  const work = (number: number, minutes: number) =>
-    createAiAgentWork({ number, title: `${number}번 일`, state: 'WORKING', stateChangedAt: minutesAgo(minutes) })
-
   test('「지금 하는 일」 링크로 열고 닫으면 같은 링크로 돌아온다', async () => {
     const { handlers } = api([], [agent(7, 1)])
     const view = await renderAgents(handlers, 7)
@@ -334,5 +332,114 @@ describe('AI 위임 작업 AI별 보기 — 상세를 닫은 뒤 초점 복귀',
     const empty = await screen.findByTestId('ai-agents-empty')
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agents-list')))
     expect(document.activeElement).toContainElement(empty)
+  })
+})
+
+describe('AI 위임 작업 AI별 보기 — 평소 갱신에서 초점 유지', () => {
+  /** 30초 갱신처럼 명단을 다시 받는다. */
+  async function refresh(view: View, db: ReturnType<typeof api>['db'], agents: AiAgentStatus[]) {
+    db.agents = agents
+    await act(async () => void (await view.queryClient.invalidateQueries()))
+  }
+
+  // 30초 갱신으로 상태가 바뀌면 칩의 모양만 바뀌어야 한다 — 링크가 새로 만들어지면 초점이 body 로 떨어진다(WP-3423).
+  test.each<[string, AgentWorkState, AgentWorkState]>([
+    ['작업 중 → 기다림', 'WORKING', 'WAITING'],
+    ['기다림 → 작업 중', 'WAITING', 'WORKING'],
+    ['작업 중 → 차단됨', 'WORKING', 'BLOCKED'],
+    ['작업 중 → 답변 필요', 'WORKING', 'INPUT_REQUIRED'],
+  ])('칩의 상태가 %s 으로 바뀌어도 같은 칩에 초점이 남는다', async (_name, before, after) => {
+    const { handlers, db } = api([], [agent(7, 1, before)])
+    const view = await renderAgents(handlers, 7)
+    const chip = workChip(7, 1)
+    const oldClass = chip.className
+    act(() => chip.focus())
+    await refresh(view, db, [agent(7, 1, after)])
+    await waitFor(() => expect(workChip(7, 1).className).not.toBe(oldClass))
+    expect(workChip(7, 1)).toBe(chip)
+    expect(document.activeElement).toBe(chip)
+  })
+
+  test('마지막 일이 끝나면 그 AI 의 행에 초점이 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agent-7')))
+  })
+
+  test('초점 둔 칩만 빠지면 같은 AI 의 「지금 하는 일」로 간다', async () => {
+    const two = createAiAgentStatus(7, 'AI 7', { works: [work(1, 60), work(2, 30)] })
+    const { handlers, db } = api([], [two])
+    const view = await renderAgents(handlers, 7)
+    act(() => workChip(7, 2).focus())
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7', { works: [work(1, 60)] })])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-2')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(leadLink(7)))
+  })
+
+  test('상태 필터에서 AI 가 빠지면 같은 자리의 AI 로 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1, 'WORKING', 30), agent(8, 2)])
+    const view = await renderAgents(handlers, 7, '&roster=working')
+    act(() => leadLink(7).focus())
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7'), agent(8, 2)])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(leadLink(8)))
+  })
+
+  test('필터 결과가 비면 목록 영역으로 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7, '&roster=working')
+    act(() => leadLink(7).focus())
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    const empty = await screen.findByTestId('ai-agents-empty')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agents-list')))
+    expect(document.activeElement).toContainElement(empty)
+  })
+
+  test('돌아온 뒤 휠을 굴리고 나서 일이 끝나도 그 AI 의 행에 초점이 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    await openByEnter(view, leadLink(7))
+    await escapeFromDetail(view)
+    await waitFor(() => expect(document.activeElement).toBe(leadLink(7)))
+    // 휠을 굴리면 상세에서 돌아온 초점 관리가 끝난다 — 그 뒤는 평소 갱신의 구조가 맡는다.
+    fireEvent.wheel(document.body)
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agent-7')))
+  })
+
+  test('초점이 목록 밖에 있으면 옮기지 않는다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    const scope = screen.getByTestId('ai-scope-mine')
+    act(() => scope.focus())
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-1')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(scope)
+  })
+
+  test('빈 곳을 눌러 떠났으면 그 뒤 갱신이 초점을 끌어오지 않는다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    await view.user.click(document.body)
+    expect(document.activeElement).toBe(document.body)
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(screen.queryByTestId('ai-agent-7-work-WP-1')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  test('초점 둔 링크를 다시 눌러 새 탭으로 연 뒤에 일이 끝나도 그 AI 의 행에 초점이 간다', async () => {
+    const { handlers, db } = api([], [agent(7, 1)])
+    const view = await renderAgents(handlers, 7)
+    act(() => leadLink(7).focus())
+    // 이미 초점인 링크를 누르면 focusin 이 다시 오지 않는다 — 잊으면 이 뒤로 구하지 못한다.
+    fireEvent.pointerDown(leadLink(7))
+    await refresh(view, db, [createAiAgentStatus(7, 'AI 7')])
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ai-agent-7')))
   })
 })

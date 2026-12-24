@@ -5,14 +5,16 @@ import { Link } from 'react-router-dom'
 
 import type { AiAgentWork } from '@/api/aiAgents'
 import { AgentLastReport } from '@/components/ai/agentWork/AgentWorkBits'
-import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
-import { Badge } from '@/components/ui/badge'
+import { aiSignalBadgeClass } from '@/components/ai/aiMarker'
+import { AiSignalBadge, AiSignalMark } from '@/components/ai/AiSignalBadge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
 import { agentStateTone, issueChatPath } from '@/lib/agentWork'
 import { ROSTER_LABEL, ROSTER_STATES, type RosterRow, type RosterState, sinceLine } from '@/lib/aiRoster'
 import { formatIssueKey } from '@/lib/issueKey'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { cn } from '@/lib/utils'
+import { RETURN_FOCUS_RING_CLASS } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 import { ToggleChips } from '../aiTasks/ToggleChips'
 
@@ -38,28 +40,31 @@ export function RosterStateBadge({ state, 'data-testid': testId }: { state: Rost
 }
 
 /** 맡은 일 칩 — 이슈 키를 작업 상태 톤(작업 행 배지와 같다)으로. 누르면 그 이슈(답변 필요는 이슈 챗). 제목·보고는 툴팁.
- *  두 갈래 링크 모두 data-row-title 을 단다 — 상세를 닫고 돌아오면 이 링크에 초점을 돌린다(WP-3344). */
+ *  data-row-title 을 단다 — 상세를 닫고 돌아오면 이 링크에 초점을 돌린다(WP-3344).
+ *  상태가 무엇이든 같은 Link 하나를 그리고 모양(클래스·AI 표식)만 바꾼다 — AiSignalBadge·Badge 로 나눠 그리면
+ *  30초 갱신으로 상태가 바뀔 때 링크가 새로 만들어져 거기 있던 초점이 body 로 떨어진다(WP-3423). */
 function WorkChip({ w, testId }: { w: AiAgentWork; testId: string }) {
   const tone = agentStateTone(w.state)
-  const to = w.state === 'INPUT_REQUIRED' ? issueChatPath(w.projectKey, w.number) : issuePath(w)
-  const label = formatIssueKey(w.projectKey, w.number)
-  const title = `${w.title}${w.note ? ` — ${w.note}` : ''}`
-  if (tone === 'action' || tone === 'info')
-    return (
-      <AiSignalBadge variant={tone} to={to} reason={title} className="font-mono" data-testid={testId} data-row-title>
-        {label}
-      </AiSignalBadge>
-    )
+  const signal = tone === 'action' || tone === 'info'
   return (
-    <Badge
-      asChild
-      variant={tone === 'warning' ? 'warning' : 'outline'}
-      className={cn('font-mono', tone !== 'warning' && 'text-muted-foreground')}
+    <Link
+      to={w.state === 'INPUT_REQUIRED' ? issueChatPath(w.projectKey, w.number) : issuePath(w)}
+      title={`${w.title}${w.note ? ` — ${w.note}` : ''}`}
+      data-testid={testId}
+      data-row-title
+      className={
+        signal
+          ? cn(aiSignalBadgeClass(tone), 'font-mono hover:opacity-90')
+          : cn(
+              badgeVariants({ variant: tone === 'warning' ? 'warning' : 'outline' }),
+              'font-mono',
+              tone !== 'warning' && 'text-muted-foreground',
+            )
+      }
     >
-      <Link to={to} title={title} data-testid={testId} data-row-title>
-        {label}
-      </Link>
-    </Badge>
+      {signal && <AiSignalMark />}
+      {formatIssueKey(w.projectKey, w.number)}
+    </Link>
   )
 }
 
@@ -222,7 +227,13 @@ export function AiRosterTable({ rows, now }: { rows: RosterRow[]; now: number })
           {rows.map((row) => {
             const tid = rowTid(row)
             return (
-              <tr key={row.agent.agent.id} className="row-divider align-top hover:bg-accent" data-testid={tid}>
+              // data-roster-row — 링크가 사라질 때 초점을 이어 받는 행 표식(WP-3423). 행이 초점을 받으면 링을 보인다.
+              <tr
+                key={row.agent.agent.id}
+                className={cn('row-divider align-top hover:bg-accent', RETURN_FOCUS_RING_CLASS)}
+                data-testid={tid}
+                data-roster-row
+              >
                 <td className="py-3 pr-3"><AgentName row={row} tid={tid} /></td>
                 <td className="py-3 pr-3"><StateCell row={row} tid={tid} now={now} /></td>
                 <td className="py-3 pr-4"><LeadWork row={row} tid={tid} /></td>
@@ -245,7 +256,8 @@ export function AiRosterMobileList({ rows, now }: { rows: RosterRow[]; now: numb
       {rows.map((row) => {
         const tid = rowTid(row)
         return (
-          <li key={row.agent.agent.id} className="space-y-2 p-3" data-testid={tid}>
+          // data-roster-row — 데스크톱 표의 행과 같은 초점 표식(WP-3423).
+          <li key={row.agent.agent.id} className={cn('space-y-2 p-3', RETURN_FOCUS_RING_CLASS)} data-testid={tid} data-roster-row>
             <div className="flex items-start justify-between gap-2">
               <AgentName row={row} tid={tid} />
               <StateCell row={row} tid={tid} now={now} align="end" />

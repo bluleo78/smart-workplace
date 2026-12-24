@@ -60,8 +60,8 @@ function groupKeyOf(row: Element): string | null {
   return row.closest(`[${ROW_GROUP_ATTR}]`)?.getAttribute(ROW_GROUP_ATTR) ?? null;
 }
 
-/** 행의 제목 링크. */
-function titleLinkOf(row: Element): HTMLAnchorElement | null {
+/** 행의 제목 링크 — 행이 여럿을 품으면 첫 링크. */
+export function titleLinkOf(row: Element): HTMLAnchorElement | null {
   return row.querySelector<HTMLAnchorElement>(`a[${ROW_TITLE_ATTR}]`);
 }
 
