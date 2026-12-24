@@ -62,8 +62,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>회차마다 (정의, KST 날짜, KST 시각) 유일 선점 행으로 이슈를 최대 하나만 만든다 — 여러 서버·재시작에도 안전하다. 같은 날 시각을 옮기면 다른 회차다.
  *   <li>시작 경로가 「시작하지 않음」이면 이슈도 실행도 만들지 않고 회차를 SKIPPED 로 남긴다.
  *   <li>이전 실행(같은 정의의 일정이 시작해 아직 활성)이 남아 있으면 일정의 overlap 대로 한다(WP-3364) — allow 는 그대로 만들고, skip 은
- *       회차를 SKIPPED 로 남기고, replace 는 이전 이슈·실행·AI 작업을 취소한 뒤 만든다. 다른 까닭으로 건너뛰는 회차는 취소하지 않고, 새 시작이 되지
- *       않으면 취소도 되돌아간다.
+ *       회차를 SKIPPED 로 남기고, replace 는 이전 이슈·실행·AI 작업을 취소한 뒤 만든다. 다른 까닭으로 건너뛰는 회차(만들 이슈의 상위가 취소할 이슈인
+ *       때 포함)는 취소하지 않고, 새 시작이 되지 않으면 취소도 되돌아간다.
  *   <li>보고자는 사람이 아니라 시스템(NULL)이다 — 사람으로 가장하지 않는다.
  * </ul>
  *
@@ -377,10 +377,15 @@ public class WorkflowScheduleService {
       return false;
     }
     if (overlap == ScheduleOverlap.REPLACE) {
+      List<OpenScheduledRun> open = scheduleRepository.findOpenScheduledRuns(def.id());
+      // 상위가 취소할 이슈면 취소된 상위 아래에 새 이슈가 생긴다 — 아무것도 취소하지 않고 건너뛴다.
+      if (parentId != null && open.stream().anyMatch(r -> r.issueId() == parentId)) {
+        return skip(occurrenceId, def, "상위 이슈 " + template.parentIssueKey() + " 가 취소할 이전 실행의 이슈임");
+      }
       // 새로 담당이 될 사람 — 양식의 담당과, 첫 노드 역할에서 정해지는 담당(양식에 담당이 없어도 실행 시작이 구성원 행을 잠근다).
       Set<Long> incoming = new LinkedHashSet<>(assignees);
       incoming.addAll(resolution.assignees());
-      cancelOpenRuns(project, def.id(), incoming);
+      cancelOpenRuns(project, open, def.id(), incoming);
     }
 
     IssueRow issue = issueService.createBySystem(project, title, type.id(), parentId, assigneeId);
@@ -429,11 +434,13 @@ public class WorkflowScheduleService {
    * 이전 이슈를 모두 잠근 뒤, 새 이슈 담당의 구성원 행을 취소(AI 작업·실행 쓰기)보다 먼저 잠가 구성원 제거(구성원 → AI 작업)와 엇갈리지 않게 한다. 잠근 뒤 그
    * 실행이 아직 활성인지 다시 보고, 그사이 끝났거나 바뀌었으면(이슈 휴지통 이동 포함) 건드리지 않는다.
    *
+   * @param found 잠그기 전에 읽은 남은 실행(이슈 id 순)
    * @param incoming 새 이슈·실행의 담당이 될 사용자(없으면 빈 집합)
    */
-  private void cancelOpenRuns(ProjectRow project, long workflowId, Set<Long> incoming) {
+  private void cancelOpenRuns(
+      ProjectRow project, List<OpenScheduledRun> found, long workflowId, Set<Long> incoming) {
     Set<Long> locked =
-        scheduleRepository.findOpenScheduledRuns(workflowId).stream()
+        found.stream()
             .map(OpenScheduledRun::issueId)
             .filter(id -> issueRepository.findActiveByIdForNoKeyUpdate(id).isPresent())
             .collect(Collectors.toSet());
@@ -453,8 +460,8 @@ public class WorkflowScheduleService {
   }
 
   /**
-   * 설정 문제(참조 없음·이슈 생성 규칙 위반)로 이슈를 만들지 못하는 회차를 까닭과 함께 SKIPPED 로 남기고 경고를 남긴다. 선점 행이 커밋되므로 같은 회차를 다시
-   * 시도하지 않는다 — 다시 해도 같은 까닭으로 실패한다.
+   * 설정 문제(참조 없음·이슈 생성 규칙 위반·상위가 취소할 이전 실행의 이슈)로 이슈를 만들지 못하는 회차를 까닭과 함께 SKIPPED 로 남기고 경고를 남긴다. 선점 행이
+   * 커밋되므로 같은 회차를 다시 시도하지 않는다 — 다시 해도 같은 까닭으로 실패한다.
    */
   private boolean skip(long occurrenceId, EnabledPublishedInTenant def, String reason) {
     log.warn("[workflow-schedule] 정의 {}({}) 회차 건너뜀: {}", def.id(), def.name(), reason);
