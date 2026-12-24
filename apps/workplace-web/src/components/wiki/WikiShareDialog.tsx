@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils'
 import { useWikiPageShare, useWikiShareEvents, useWikiShareMutations } from '../../hooks/queries/useWikiShare'
 import { wikiKeys } from '../../hooks/queries/wikiKeys'
 import { useAuth } from '../../hooks/useAuth'
+import { useLastPresent } from '../../hooks/useLastPresent'
 import type {
   WikiPageShare,
   WikiPageShareRequest,
@@ -63,7 +64,9 @@ import { WikiShareHtmlBlockChecks } from './WikiShareHtmlBlockChecks'
 /** 확인을 받는 동작 — 넓히는 변경(외부·범위·편집)과, 이미 연 사람을 끊는 재발급·해제. */
 type Pending =
   | { kind: ShareWidening; next: WikiPageShareRequest }
-  | { kind: 'regenerate' | 'revoke' }
+  | { kind: 'regenerate' }
+  /** inherited — 누른 순간 상위 공유를 받고 있었는가(문구를 고른다). */
+  | { kind: 'revoke'; inherited: boolean }
   | { kind: 'includePublic'; targetPageId: number }
 
 /** 확인 창 문구 — 무엇이 바뀌고 누가 영향을 받는지 한 문장으로. */
@@ -101,10 +104,6 @@ const CONFIRM_COPY: Record<Pending['kind'], { title: string; body: string; actio
     action: '포함',
   },
 }
-
-/** 상위 공유를 받는 페이지가 자기 공유를 해제할 때의 문구(WP-987) — 막히는 것은 이 페이지의 링크뿐이고, 상위 링크로는 다시 열린다. */
-const REVOKE_INHERITED_BODY =
-  '이 페이지의 링크가 바로 막히고, 그 링크로 보고 있던 사람도 화면이 닫힙니다. 이 페이지와 하위는 다시 상위 공유의 설정대로 열립니다.'
 
 /** 상속받은 공유의 범위 한 줄(WP-987) — 「열 수 있는 사람」 선택지와 같은 말. */
 const AUDIENCE_SUMMARY: Record<WikiShareAudience, string> = {
@@ -271,6 +270,7 @@ export function WikiShareDialog({
       const prev = toRequest(latest)
       const next = { ...prev, ...(typeof patch === 'function' ? patch(latest) : patch) }
       const widening = shareWidening(prev, next)
+      if (widening === 'public') setPublicOpening((n) => n + 1)
       if (widening) setPending({ kind: widening, next })
       else await saveNow(next)
     })
@@ -334,6 +334,8 @@ export function WikiShareDialog({
 
   // 외부 공개 확인 창의 HTML 블록 점검(WP-1290) — 공개 단추를 막을지(높음 동의 전·점검 중). 점검 칸이 사라지면 칸이 false 로 돌려놓는다.
   const [checksBlocking, setChecksBlocking] = useState(false)
+  // 외부 공개 확인을 연 횟수 — 점검 칸의 key 다. 닫히는 동안 칸을 남겨 두므로(WP-3479), 그사이 다시 열면 앞의 동의가 이어지지 않게 칸을 새로 만든다.
+  const [publicOpening, setPublicOpening] = useState(0)
 
   const confirm = () => {
     const p = pending
@@ -362,9 +364,18 @@ export function WikiShareDialog({
 
   const isPublic = share?.audience === 'PUBLIC'
   const inherited = state?.inheritedFrom ?? null
-  const revokeCopy =
-    inherited && !state?.excludedFromParent ? { ...CONFIRM_COPY.revoke, body: REVOKE_INHERITED_BODY } : CONFIRM_COPY.revoke
-  const copy = pending ? (pending.kind === 'revoke' ? revokeCopy : CONFIRM_COPY[pending.kind]) : null
+  // 확인 창이 닫히는 동안에도 글·점검 칸이 남게 마지막 값을 든다(WP-3479) — 그리기에만 쓰고, 열림과 confirm 은 살아 있는 pending 을 본다.
+  // 해제 문구의 상속 여부는 pending 에 담아, 해제한 뒤 상속 상태가 바뀌어도 닫히는 창의 문구가 갈리지 않게 한다.
+  const shownPending = useLastPresent(pending)
+  const baseCopy = shownPending ? CONFIRM_COPY[shownPending.kind] : null
+  // 상위 공유를 받는 페이지가 자기 공유를 해제하면(WP-987) 막히는 것은 이 페이지의 링크뿐이고, 상위 링크로는 다시 열린다.
+  const copy =
+    shownPending?.kind === 'revoke' && shownPending.inherited
+      ? {
+          ...CONFIRM_COPY.revoke,
+          body: '이 페이지의 링크가 바로 막히고, 그 링크로 보고 있던 사람도 화면이 닫힙니다. 이 페이지와 하위는 다시 상위 공유의 설정대로 열립니다.',
+        }
+      : baseCopy
   const excluded = state?.excludedPages ?? []
 
   return (
@@ -492,7 +503,7 @@ export function WikiShareDialog({
               checked={share != null}
               disabled={stateQuery.isPending}
               busy={busy}
-              onCheckedChange={(on) => (on ? apply(DEFAULT_SHARE) : setPending({ kind: 'revoke' }))}
+              onCheckedChange={(on) => (on ? apply(DEFAULT_SHARE) : setPending({ kind: 'revoke', inherited: inherited != null && !state?.excludedFromParent }))}
             />
           </div>
 
@@ -837,8 +848,9 @@ export function WikiShareDialog({
             <AlertDialogDescription>{copy?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           {/* 외부 공개 — 노트 안 스크립트 블록의 점검 결과를 보이고, 「높음」은 동의해야 공개된다(WP-1290). */}
-          {pending?.kind === 'public' && (
+          {shownPending?.kind === 'public' && (
             <WikiShareHtmlBlockChecks
+              key={publicOpening}
               pageId={pageId}
               onBlockingChange={setChecksBlocking}
             />
@@ -848,7 +860,7 @@ export function WikiShareDialog({
             <AlertDialogAction
               variant={copy?.destructive ? 'destructive' : 'default'}
               onClick={confirm}
-              disabled={pending?.kind === 'public' && checksBlocking}
+              disabled={shownPending?.kind === 'public' && checksBlocking}
             >
               {copy?.action}
             </AlertDialogAction>

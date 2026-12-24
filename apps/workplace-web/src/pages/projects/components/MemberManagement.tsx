@@ -41,6 +41,7 @@ import {
   useUpdateProjectMemberGroupRole,
 } from '../../../hooks/queries/useProjectMembers';
 import type { MemberPickerCandidate } from '../../../hooks/queries/useUserSearch';
+import { useLastPresent } from '../../../hooks/useLastPresent';
 import { handleApiError } from '../../../lib/api-error';
 import { deletionImpactNote } from '../../../lib/deletionImpact';
 import { projectRoleLabel, roleOptionsFor } from '../../../lib/projectRoles';
@@ -81,6 +82,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   // 부서 제거 확인 — 대상 부서가 있으면 확인창을 띄운다(사람 제거 확인과 따로 — 영향 안내·초점 이동이 사람 행 전용이다).
   const [confirmRemoveGroup, setConfirmRemoveGroup] = useState<{ groupId: number; name: string } | null>(null);
+  // 확인창 문구에만 쓰는 값(WP-3479) — 닫히는 동안에도 이름이 남는다. 열림과 확인 처리기는 살아 있는 상태를 본다.
+  const shownRemoveGroup = useLastPresent(confirmRemoveGroup);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newRole, setNewRole] = useState<ProjectMemberRole>('MEMBER');
@@ -120,7 +123,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   // 기존 직접 멤버 id 집합 — picker 에서 disabled 처리에 사용. 부서로 들어온 사람은 직접 멤버(예: 소유자)로 더할 수 있어 넣지 않는다.
   const existingIds = useMemo(() => new Set(directMembers.map((m) => m.userId)), [directMembers]);
   // 조직 제거 확인창 문구용 이름 — 조사(을/를)는 이름 받침에 맞춘다(WP-2670).
-  const removeGroupName = confirmRemoveGroup?.name ?? '';
+  const removeGroupName = shownRemoveGroup?.name ?? '';
   const existingGroupIds = useMemo(
     () => new Set((groups.data ?? []).map((g) => g.groupId)),
     [groups.data],
@@ -204,10 +207,12 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
 
   // 보기 전용 전환 확인(WP-3066) — 사람 행을 VIEWER 로 바꾸기 전에 영향(이슈 만들기·고치기 불가, 담당자 후보 제외)을 알린다.
   const [confirmViewer, setConfirmViewer] = useState<{ userId: number; name: string } | null>(null);
+  const shownViewer = useLastPresent(confirmViewer);
   // 확인창이 열렸을 때만 그 멤버가 담당 중인 열린 이슈 수를 받는다 — 실패·로딩이면 영향 줄 없이 확인창은 그대로 쓸 수 있다.
   const viewerImpact = useQuery({
-    queryKey: ['projects', projectKey, 'members', confirmViewer?.userId, 'open-assigned-issues'],
-    queryFn: () => projectsApi.memberOpenAssignedIssues(projectKey, confirmViewer!.userId),
+    // 키는 들고 있는 대상으로(닫히는 동안 안내 유지), 조회 여부는 살아 있는 상태로(닫힌 뒤 다시 조회하지 않는다).
+    queryKey: ['projects', projectKey, 'members', shownViewer?.userId, 'open-assigned-issues'],
+    queryFn: () => projectsApi.memberOpenAssignedIssues(projectKey, shownViewer!.userId),
     enabled: confirmViewer != null,
     retry: false,
   });
@@ -288,9 +293,11 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   };
 
   // 제거 확인창의 영향 안내(WP-488) — 확인창을 연 멤버가 담당 중인 이슈 수. 열렸을 때만 받는다.
+  const shownRemove = useLastPresent(confirmRemove);
   const removeImpact = useQuery({
-    queryKey: ['projects', projectKey, 'members', confirmRemove?.userId, 'assigned-issue-count'],
-    queryFn: () => projectsApi.memberAssignedIssueCount(projectKey, confirmRemove!.userId),
+    // 보기 전용 안내와 같이 키는 들고 있는 대상, 조회 여부는 살아 있는 상태(WP-3479).
+    queryKey: ['projects', projectKey, 'members', shownRemove?.userId, 'assigned-issue-count'],
+    queryFn: () => projectsApi.memberAssignedIssueCount(projectKey, shownRemove!.userId),
     enabled: confirmRemove != null,
   });
   const removeImpactNote = deletionImpactNote('member', removeImpact.data);
@@ -565,7 +572,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
         <AlertDialogHeader>
           <AlertDialogTitle>멤버 제거</AlertDialogTitle>
           <AlertDialogDescription>
-            {confirmRemove?.name}{objectParticle(confirmRemove?.name ?? '')} 프로젝트에서 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.
+            {shownRemove?.name}{objectParticle(shownRemove?.name ?? '')} 프로젝트에서 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.
           </AlertDialogDescription>
           <DeleteImpactNote note={removeImpactNote} />
         </AlertDialogHeader>
@@ -581,7 +588,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
         <AlertDialogHeader>
           <AlertDialogTitle>보기 전용으로 바꾸기</AlertDialogTitle>
           <AlertDialogDescription>
-            {confirmViewer?.name}님은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.
+            {shownViewer?.name}님은 이슈를 만들거나 고칠 수 없고 담당자로 고를 수 없게 됩니다.
           </AlertDialogDescription>
           {viewerImpactNote && (
             <p className="text-sm font-medium text-foreground" data-testid="member-viewer-impact">{viewerImpactNote}</p>
