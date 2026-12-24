@@ -495,12 +495,13 @@ describe('규칙 키 값 고정', () => {
     ]);
   });
 
-  it('drive-space → 공간 목록·별표 목록(WP-1698)·최근·공유받은 항목(WP-3485)·단건·멤버·멤버 부서(WP-1056)·items prefix', () => {
+  it('drive-space → 공간 목록·별표 목록(WP-1698)·최근·공유받은 항목·quota(WP-3485)·단건·멤버·멤버 부서(WP-1056)·items prefix', () => {
     expect(keys({ resource: 'drive-space', op: 'updated', spaceId: 2 })).toEqual([
       { queryKey: ['drive', 'spaces'] },
       { queryKey: ['drive', 'starred'] },
       { queryKey: ['drive', 'recent'] },
       { queryKey: ['drive', 'shared-with-me'] },
+      { queryKey: ['drive', 'quota'] },
       { queryKey: ['drive', 'space', 2] },
       { queryKey: ['drive', 'members', 2] },
       { queryKey: ['drive', 'member-groups', 2] },

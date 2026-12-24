@@ -271,6 +271,8 @@ const RULES: Record<string, Rule> = {
     { queryKey: driveKeys.starred() },
     { queryKey: driveKeys.recent() },
     { queryKey: driveKeys.sharedWithMe() },
+    // 저장 공간도 — 공간을 지우면 그 파일이 내역의 「드라이브」에서 빠진다. 합계는 서버가 만료 파일을 치운 뒤에야 준다(WP-3485).
+    { queryKey: driveKeys.quota },
     ...(p.spaceId != null
       ? [
           { queryKey: driveKeys.space(p.spaceId) },
