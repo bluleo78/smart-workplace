@@ -160,7 +160,7 @@ export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, po
     if (moved && Date.now() - (moved.doneAt ?? moved.at) > MOVED_TTL_MS) movedRef.current = null
     return movedRef.current
   }
-  // 다른 이슈로 바뀌면(같은 화면에서 이슈 이동) 앞 이슈의 표지를 버린다 — 새 이슈의 상태 변화를 내 떠남으로 보지 않게.
+  // 다른 이슈로 바뀌면(같은 인스턴스에서 issueId 만 바뀜) 앞 이슈의 표지를 버린다 — 새 이슈의 상태 변화를 내 떠남으로 보지 않게.
   useEffect(() => {
     movedRef.current = null
   }, [issueId])

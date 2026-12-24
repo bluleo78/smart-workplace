@@ -32,6 +32,10 @@ export function useExternalEditNotice(
   const prev = useRef<NoticeSource | undefined>(undefined);
   const [viewing, setViewing] = useState<{ field: NoticeField; value: string } | null>(null);
 
+  // 이 화면이 띄운 토스트 — 화면을 떠나면(이슈를 옮기면 새로 마운트, WP-3455) 「바뀌기 전 보기」가 열 곳이 없으므로 함께 닫는다.
+  const toastIds = useRef<(string | number)[]>([]);
+  useEffect(() => () => toastIds.current.forEach((id) => toast.dismiss(id)), []);
+
   const version = data?.version;
   const title = data?.title;
   const body = data?.body;
@@ -60,9 +64,10 @@ export function useExternalEditNotice(
     if ((before.body ?? '') !== (body ?? '')) changes.push(['body', before.body ?? '']);
     for (const [field, old] of changes) {
       if ((mine && field in mine) || isEditing?.(field)) continue;
-      toast(`다른 사람이 ${issueEditFieldObject(field)} 바꿨습니다`, {
+      const id = toast(`다른 사람이 ${issueEditFieldObject(field)} 바꿨습니다`, {
         action: { label: '바뀌기 전 보기', onClick: () => setViewing({ field, value: old }) },
       });
+      toastIds.current.push(id);
     }
     // ownVersions·isEditing 은 deps 에서 뺀다 — 매 렌더 새로 만들어지는 함수라 넣으면 효과가 매 렌더 돌고, 판정 시점에 최신 값을 읽으면 충분하다(ref·함수 호출).
     // eslint-disable-next-line react-hooks/exhaustive-deps

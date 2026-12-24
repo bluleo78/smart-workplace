@@ -5,13 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useExternalEditNotice } from './useExternalEditNotice'
 import type { SavedFields } from './useVersionedPatch'
 
-const toastMock = vi.hoisted(() => vi.fn())
+const toastMock = vi.hoisted(() => Object.assign(vi.fn<(...args: unknown[]) => string>(() => 'toast-1'), { dismiss: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastMock }))
 
 type Source = Parameters<typeof useExternalEditNotice>[0]
 
 describe('useExternalEditNotice', () => {
-  beforeEach(() => toastMock.mockClear())
+  beforeEach(() => {
+    toastMock.mockClear()
+    toastMock.dismiss.mockClear()
+  })
 
   it('같은 이슈에서 남이 제목을 바꾸면 토스트를 띄운다', () => {
     const own = () => new Map<number, SavedFields>()
@@ -61,5 +64,16 @@ describe('useExternalEditNotice', () => {
     rerender({ data: { projectKey: 'WP', number: 12, version: 4, title: 'A', body: '' } })
     rerender({ data: { projectKey: 'WP', number: 12, version: 5, title: 'B', body: '' } })
     expect(toastMock).not.toHaveBeenCalled()
+  })
+
+  // 이슈를 옮기면 화면이 새로 마운트돼(WP-3455) 떠 있는 토스트의 「바뀌기 전 보기」는 열 곳이 없다 — 토스트를 함께 닫는다.
+  it('화면을 떠나면 띄운 토스트를 닫는다', () => {
+    const own = () => new Map<number, SavedFields>()
+    const { rerender, unmount } = renderHook(({ data }: { data: Source }) => useExternalEditNotice(data, own), {
+      initialProps: { data: { projectKey: 'WP', number: 12, version: 1, title: 'A', body: '' } as Source },
+    })
+    rerender({ data: { projectKey: 'WP', number: 12, version: 2, title: 'B', body: '' } })
+    unmount()
+    expect(toastMock.dismiss).toHaveBeenCalledWith('toast-1')
   })
 })

@@ -191,7 +191,7 @@ export function IssueChildrenSection({
 
   // 열린 하위 — 섹션을 열면 바로 받는다. closedCount·hiddenCount 는 페이지와 상관없이 전체 기준이라 첫 페이지 값을 쓴다.
   const children = useChildrenPages(projectKey, parentNumber, 'open', true);
-  // 「완료 n건」 펼침 — 이 부모에서 펼쳤을 때만 참. 다른 이슈로 옮겨 가면(같은 섹션 인스턴스가 남아도) 다시 접힌다 — 접힘 상태는 기억하지 않는다.
+  // 「완료 n건」 펼침 — 이 부모에서 펼쳤을 때만 참. 같은 섹션 인스턴스에서 부모가 바뀌면 다시 접힌다 — 접힘 상태는 기억하지 않는다.
   const parentId = `${projectKey}-${parentNumber}`;
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const closedExpanded = expandedFor === parentId;

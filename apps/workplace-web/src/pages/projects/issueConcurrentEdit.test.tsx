@@ -12,6 +12,8 @@ import { DETAIL_API, DETAIL_PATH, detailRefOf, ISSUE_NUMBER, KEY, setRichBody } 
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { appEventStream, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { gate } from '@/test/loadErrorRetry'
+import { server as mswServer } from '@/test/msw/server'
 
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
 import { createMember } from '../../../e2e/factories/project.factory'
@@ -166,6 +168,33 @@ describe('이슈 동시 편집 충돌 감지 (#611) — 제목', () => {
     expect(server.patches[0].version).toBe(1)
     expect(await screen.findByTestId('issue-edit-conflict-title')).toBeInTheDocument()
     expect(server.title).toBe('다른 탭 제목')
+  })
+})
+
+describe('이슈 동시 편집 — 저장 중에 다른 이슈로 옮김 (WP-3455)', () => {
+  test('옮긴 뒤 저장이 409 로 돌아오면 안내를 그릴 화면이 없으므로 토스트로 실패를 알린다', async () => {
+    const { user, server } = await open()
+    server.title = '다른 탭 제목'
+    server.version = 2
+    // PATCH 응답을 붙잡아 두고 그사이 다른 이슈로 옮긴다 — 붙잡았다 풀면 원래 스텁이 409 를 낸다.
+    const held = gate()
+    const other = ISSUE_NUMBER + 1
+    // 옮겨 간 이슈의 상세·하위 조회 스텁 — 기본 스텁은 처음 이슈 번호의 경로만 갖는다.
+    mswServer.use(
+      http.patch(DETAIL_API, async () => { await held.promise }, { once: true }),
+      ...issueDetailHandlers({
+        detail: createIssueDetail({ summary: createIssue({ id: other, number: other, title: '옮겨 간 이슈' }) }),
+        members: [createMember()],
+      }),
+    )
+    await editTitle(user, '내 제목')
+    act(() => {
+      window.history.pushState({}, '', DETAIL_PATH.replace(new RegExp(`${ISSUE_NUMBER}$`), String(other)))
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(screen.getByTestId('issue-title-heading')).toHaveTextContent('옮겨 간 이슈'))
+    held.release()
+    expect(await screen.findByText(CONFLICT, { exact: false })).toBeInTheDocument()
   })
 })
 

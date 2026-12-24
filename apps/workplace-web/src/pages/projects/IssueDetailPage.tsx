@@ -110,8 +110,15 @@ function IssueTitleHeading({ ref, title, editing, children }: { ref: Ref<HTMLHea
   );
 }
 
-// 이슈 상세 페이지 — URL 파라미터에서 프로젝트 키와 이슈 번호를 받아 단건 조회.
+// 이슈 상세 페이지 — 이슈(프로젝트 키/번호)를 key 로 줘 이슈마다 새로 마운트한다(WP-3455).
+// 라우트가 같아 그대로 두면 다른 이슈로 옮겨도 인스턴스가 재사용돼, 열어 둔 창과 쓰던 입력이 따라가 새 이슈에 저장된다.
 export default function IssueDetailPage() {
+  const { key = '', number = '' } = useParams();
+  return <IssueDetailView key={`${key}/${parseIssueNumberParam(key, number)}`} />;
+}
+
+// 이슈 상세 화면 본체 — URL 파라미터에서 프로젝트 키와 이슈 번호를 받아 단건 조회.
+function IssueDetailView() {
   const { key = '', number = '' } = useParams();
   // 번호 자리는 「12」뿐 아니라 「WP-12」(GitLab 외부 이슈 트래커 링크)도 받는다 — 읽을 수 없으면 NaN 이라 아래에서 not-found.
   const issueNumber = parseIssueNumberParam(key, number);
@@ -129,7 +136,7 @@ export default function IssueDetailPage() {
   const fetchLatest = () => fetchLatestIssueValues(queryClient, key, issueNumber);
   // #611 제목·본문은 편집을 시작한 순간의 version 을 저장 기준으로 고정한다 — 편집하는 사이 코멘트 SSE·창 포커스 리페치로 캐시 version 이
   // 올라가도, 그 사이 다른 사람이 바꾼 내용을 모른 채 덮어쓰지 않고 409 로 알 수 있게(개인 작업 메모와 같은 공용 훅).
-  const versioned = useVersionedPatch<'title' | 'body'>(update, data?.summary.version, fetchLatest, `${key}-${issueNumber}`);
+  const versioned = useVersionedPatch<'title' | 'body'>(update, data?.summary.version, fetchLatest);
   // 다른 사람이 먼저 저장해 제목·본문이 바뀌면 토스트로 알린다(내 저장·내가 편집 중인 필드는 제외, WP-2095).
   const externalEditDialog = useExternalEditNotice(
     data && { projectKey: key, number: data.summary.number, version: data.summary.version, title: data.summary.title, body: data.body },
@@ -194,18 +201,8 @@ export default function IssueDetailPage() {
     lastEditor === 'title' ? (titleControls ?? bodyControls) : (bodyControls ?? titleControls);
   // 모바일 「＋ 속성」 시트 open 상태 — 칩 줄의 「＋ 속성」 버튼이 열고, 아래 MobileSheetShell(issue-more-props-sheet)이 이 값으로 열림/닫힘을 제어한다.
   const [moreOpen, setMoreOpen] = useState(false);
-  // 「템플릿으로 저장」 창 열림(WP-2356) — 아래 이슈 키 변경 블록이 닫으므로 그보다 먼저 선언한다.
+  // 「템플릿으로 저장」 창 열림(WP-2356).
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
-  // 시트 안 링크(의존성·상위 배지)로 다른 이슈로 이동하면 같은 라우트라 페이지 인스턴스가 재사용된다 — 이슈가 바뀌면 시트를 닫는다(렌더 중 상태 조정).
-  const [prevIssueKey, setPrevIssueKey] = useState(`${key}/${issueNumber}`);
-  if (prevIssueKey !== `${key}/${issueNumber}`) {
-    setPrevIssueKey(`${key}/${issueNumber}`);
-    setMoreOpen(false);
-    // 「템플릿으로 저장」 창도 함께 닫는다 — 안 닫으면 다른 이슈의 제목·본문으로 열려 있던 창이 새 이슈 값으로 바뀐다(WP-2356).
-    setSaveTemplateOpen(false);
-    // 다른 이슈의 「방금 쓴 글」이 새 이슈 배너의 답 후보로 넘어가지 않게 비운다(WP-1989).
-    setLastPosted(null);
-  }
   const watcherCount = watchers.data?.length ?? 0;
   const mobileWatchLabel = isWatching ? `구독 중 · ${watcherCount}명` : '구독하기';
   // 삭제 확인 다이얼로그 open 상태 — shadcn AlertDialog 제어형.
@@ -723,9 +720,7 @@ export default function IssueDetailPage() {
               {/* 사용 한도 대기 배너(WP-2402) — 담당 AI 한도로 기다리는 동안만. 멈춤이 아니라 조치 배너와 상태가 배타다. */}
               <IssueWorkflowLimitWaitBanner issueId={summary.id} />
               {/* 워크플로우 조치 필요 배너(WP-2362) — 실행이 멈췄을 때만. 사람 차례 배너와 상태가 배타라 겹치지 않는다. 권한·닫힘 규칙은 AI 작업 단계 카드와 같다. */}
-              {/* key=이슈 id(WP-2442) — 라우트에 key 가 없어 캐시된 다른 이슈로 옮겨도 이 배너가 다시 마운트되지 않는다. 그러면 조치 창 유지 상태(보낸 창)가 새 이슈로 넘어가므로 이슈마다 새로 시작한다. */}
               <IssueWorkflowSuspendedBanner
-                key={summary.id}
                 issueId={summary.id}
                 projectKey={key}
                 canEdit={canEditWorkflow}

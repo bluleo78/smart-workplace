@@ -8,7 +8,9 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { keepClosingDialogContent, pressEnter, pressEnterTwiceSameTick, settle } from '@/test/dialogSubmit'
+import { goBack } from '@/test/history'
 import { fireAtTimeStamp, fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
+import { setRichText } from '@/test/kits/projects/issueDetailRef'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { IssueRelationServer, relationHandlers } from '@/test/kits/projects/relations'
@@ -23,6 +25,7 @@ import { makeTaskType } from '../../../e2e/factories/issueType.factory'
 const KEY = 'WP'
 const REL = `/api/v1/projects/${KEY}/issues/1/relations`
 const EXT = `/api/v1/projects/${KEY}/issues/1/external-links`
+const EXT2 = `/api/v1/projects/${KEY}/issues/2/external-links`
 const JIRA = 'https://iacloud.atlassian.net/browse/CL-1867'
 
 const lookupItem = (projectKey: string, number: number, title: string): IssueLookupItem => ({ projectKey, number, title, status: 'TODO', type: makeTaskType() })
@@ -41,11 +44,24 @@ type User = ScreenUser
 /** 이슈 상세를 열고 「관계」 그룹을 펼친다(기본 접힘, 펼침 상태는 저장소에 남을 수 있다). */
 async function openIssue(server: IssueRelationServer, number = 1, key = KEY) {
   const view = renderIssueDetailScreen(`/projects/${key}/issues/${number}`, { handlers: relationHandlers(server) })
+  await expandRelations(view.user)
+  return view
+}
+
+/** 「관계」 그룹이 접혀 있으면 펼친다. */
+async function expandRelations(user: User) {
   const group = await screen.findByTestId('property-group-relations')
   const trigger = within(group).getByRole('button', { name: /^관계(\s*\d+)?$/ })
-  if (trigger.getAttribute('aria-expanded') !== 'true') await view.user.click(trigger)
+  if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger)
   await screen.findByTestId('issue-relations-section')
-  return view
+}
+
+/** 서버에 미리 붙어 있는 외부 링크를 하나 둔다(기본 WP-1 소유) — 추가 화면을 거치지 않는다. */
+function seedLink(server: IssueRelationServer, id: number, key: string, title: string, number = 1) {
+  server.externals.push({
+    owner: { projectKey: KEY, number }, id, typeId: 2, typeCode: 'RELATES', label: '관련', side: 'source',
+    url: `https://iacloud.atlassian.net/browse/${key}`, key, title,
+  })
 }
 
 /** 반대쪽 이슈 상세로 다시 연다(앞 화면은 내린다). */
@@ -445,14 +461,6 @@ describe('저장은 한 번만 (WP-3414)', () => {
   const titleField = () => screen.getByTestId('issue-relation-title')
   const waitClosing = () => waitFor(() => expect(dialog()).toHaveAttribute('data-state', 'closed'))
 
-  /** 서버에 미리 붙어 있는 외부 링크를 하나 둔다 — 추가 화면을 거치지 않는다. */
-  function seedLink(server: IssueRelationServer, id: number, key: string, title: string) {
-    server.externals.push({
-      owner: { projectKey: KEY, number: 1 }, id, typeId: 2, typeCode: 'RELATES', label: '관련', side: 'source',
-      url: `https://iacloud.atlassian.net/browse/${key}`, key, title,
-    })
-  }
-
   /** 닫히는 창에서 Enter 와 단추를 눌러 본다 — 창이 DOM 에 남아 있는 동안이다. */
   async function pressWhileClosing() {
     await waitClosing()
@@ -661,5 +669,95 @@ describe('저장은 한 번만 (WP-3414)', () => {
     await settle()
     expect(dialog()).toHaveAttribute('data-state', 'open')
     expect(titleField()).toHaveValue('새로 쓰는 제목')
+  })
+})
+
+// 다른 이슈로 옮기면 화면이 새로 시작해, 열어 둔 창과 입력이 따라가 거기 저장되지 않는다.
+describe('이슈를 옮기면 열린 창이 따라가지 않는다 (WP-3455)', () => {
+  const heading = () => screen.getByTestId('issue-title-heading')
+
+  /** WP-2 를 먼저 본 뒤(캐시에 남아 뒤로 가면 바로 그려진다) 같은 화면에서 WP-1 로 옮긴다. */
+  async function openFirstFromSecond(server: IssueRelationServer) {
+    const view = await openIssue(server, 2)
+    act(() => {
+      window.history.pushState({}, '', `/projects/${KEY}/issues/1`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(heading()).toHaveTextContent('결제 모듈'))
+    await expandRelations(view.user)
+    return view
+  }
+
+  test('관계 추가 창을 연 채 뒤로 가면 창이 닫히고 아무것도 저장되지 않는다', async () => {
+    const { server, requests } = setup()
+    const { user } = await openFirstFromSecond(server)
+    await openExternalTab(user, JIRA, '에픽')
+    await goBack()
+    await waitFor(() => expect(heading()).toHaveTextContent('환불 처리'))
+    expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument()
+    expect(requests.count('POST', EXT)).toBe(0)
+    expect(requests.count('POST', EXT2)).toBe(0)
+  })
+
+  test('외부 링크 수정 창을 연 채 뒤로 가면 창이 닫힌다', async () => {
+    const { server, requests } = setup()
+    seedLink(server, 900, 'CL-1867', '에픽')
+    // WP-2 에도 링크가 있어야 「관계」 본문이 수정 창을 계속 그린다 — 「없음」이면 창이 저절로 내려가 헛통과한다.
+    seedLink(server, 901, 'CL-2', '환불 링크', 2)
+    const { user } = await openFirstFromSecond(server)
+    await user.click(await screen.findByTestId('issue-external-link-edit-900'))
+    await screen.findByTestId('issue-relation-dialog')
+    await goBack()
+    await waitFor(() => expect(heading()).toHaveTextContent('환불 처리'))
+    expect(screen.queryByTestId('issue-relation-dialog')).not.toBeInTheDocument()
+    expect(requests.count('PUT', `${EXT}/900`)).toBe(0)
+    expect(requests.count('PUT', `${EXT2}/900`)).toBe(0)
+  })
+
+  test('외부 링크 저장을 기다리는 동안 옮겨도 옮겨 간 이슈의 창과 목록은 그대로다', async () => {
+    const { server, requests } = setup()
+    seedLink(server, 900, 'CL-1867', '에픽')
+    // WP-2 에도 링크를 둬야 옮긴 뒤에도 「관계」 본문과 수정 창이 내려가지 않아, 늦은 응답이 WP-2 에 닿는 결함이 드러난다.
+    seedLink(server, 901, 'CL-2', '환불 링크', 2)
+    const { user } = await openFirstFromSecond(server)
+    await user.click(await screen.findByTestId('issue-external-link-edit-900'))
+    fireEvent.change(await screen.findByTestId('issue-relation-title'), { target: { value: '고친 링크' } })
+    const saved = gate()
+    mswServer.use(http.put('/api/v1/projects/:key/issues/:n/external-links/:id', async () => { await saved.promise }, { once: true }))
+    fireEvent.click(screen.getByTestId('issue-relation-submit'))
+    await waitFor(() => expect(requests.count('PUT', `${EXT}/900`)).toBe(1))
+    // WP-2 재조회도 붙잡는다 — 다시 받은 값이 잘못 넣은 캐시를 덮어 가리지 않게.
+    const refetch = gate()
+    mswServer.use(http.get('/api/v1/projects/:key/issues/2', async () => { await refetch.promise }))
+    await goBack()
+    await waitFor(() => expect(heading()).toHaveTextContent('환불 처리'))
+    fireEvent.click(screen.getByTestId('issue-relation-add'))
+    // 고치기 전에는 WP-1 수정 창이 남아 창이 둘이 된다 — 여기서 멈추지 않고 늦은 응답의 영향까지 본다.
+    await screen.findAllByTestId('issue-relation-dialog')
+
+    saved.release()
+    expect(await screen.findByText('외부 링크를 고쳤습니다')).toBeInTheDocument()
+    await settle()
+    const section = screen.getByTestId('issue-relations-section')
+    expect(section).toHaveTextContent('환불 링크')
+    expect(section).not.toHaveTextContent('고친 링크')
+    // 새로 연 창 하나만 열린 채다.
+    expect(screen.getByTestId('issue-relation-dialog')).toHaveAttribute('data-state', 'open')
+    refetch.release()
+  })
+
+  test('댓글 입력과 제목 초안은 다른 이슈로 넘어가지 않는다', async () => {
+    const { server } = setup()
+    // 제목 편집 중에는 heading 글자로 도착을 알 수 없어, WP-2 에만 있는 링크로 판정한다.
+    seedLink(server, 901, 'CL-2', '환불 링크', 2)
+    const { user } = await openFirstFromSecond(server)
+    setRichText(await screen.findByTestId('issue-comment-input'), '결제 모듈에 쓰던 댓글')
+    expect(screen.getByTestId('issue-comment-input')).toHaveTextContent('결제 모듈에 쓰던 댓글')
+    await user.click(screen.getByRole('button', { name: '제목 편집' }))
+    fireEvent.change(screen.getByTestId('issue-title-input'), { target: { value: '결제 모듈 새 제목' } })
+    await goBack()
+    await waitFor(() => expect(screen.getByTestId('issue-relations-section')).toHaveTextContent('환불 링크'))
+    expect.soft(screen.getByTestId('issue-comment-input')).toHaveTextContent(/^$/)
+    expect.soft(screen.queryByTestId('issue-title-input')).not.toBeInTheDocument()
   })
 })
