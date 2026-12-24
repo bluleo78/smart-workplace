@@ -448,7 +448,7 @@ describe('라이브러리 화면', () => {
     expect(screen.getByTestId('drive-m365-meta-I1')).toHaveTextContent('김하나')
     expect(screen.getByTestId('drive-m365-badge').textContent).toBe('SharePoint')
     expect(screen.getByTestId('drive-m365-notice')).toHaveTextContent(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
     )
     expect(screen.getByRole('heading', { level: 1, name: /영업팀 · 문서|문서/ })).toBeInTheDocument()
   })
@@ -499,7 +499,7 @@ describe('라이브러리 화면', () => {
     const full = childrenHandler(listing({ truncated: true }))
     const first = renderLibrary('/drive/m365/drives/b!t1', [full.handler])
     expect(await screen.findByTestId('drive-m365-notice')).toHaveTextContent(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
     )
     expect(screen.getByTestId('drive-m365-truncated')).toHaveTextContent(
       '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
@@ -544,13 +544,15 @@ describe('라이브러리 화면', () => {
     expect(within(box).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
   })
 
-  test('쓰기는 「업로드」뿐 — 새 폴더·이름 변경·이동·삭제 단추는 없고, 업로드는 목록을 받은 뒤에 보인다', async () => {
+  test('이동·복사 단추는 없고 새 폴더·업로드는 목록을 받은 뒤에 보인다', async () => {
     const { handler } = childrenHandler(listing())
     renderLibrary('/drive/m365/drives/b!t1', [handler])
     expect(screen.queryByRole('button', { name: '업로드' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '새 폴더' })).toBeNull()
     await screen.findByTestId('drive-m365-row-F1')
     expect(screen.getByRole('button', { name: '업로드' })).toBeEnabled()
-    for (const name of [/새 폴더/, /이름 (변경|바꾸기)/, /이동/, /삭제/]) {
+    expect(screen.getByRole('button', { name: '새 폴더' })).toBeEnabled()
+    for (const name of [/이동/, /복사/]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
   })
@@ -580,7 +582,7 @@ describe('라이브러리 화면', () => {
     expect(link).toHaveTextContent('OneDrive에서 열기')
     expect(link).toHaveAttribute('href', 'https://sp-my/root')
     expect(screen.getByTestId('drive-m365-notice').textContent).toBe(
-      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 OneDrive 에서 합니다',
+      '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 OneDrive 에서 합니다',
     )
     expect(screen.getByTestId('drive-m365-truncated').textContent).toBe(
       '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',
@@ -1197,7 +1199,7 @@ describe('Office 웹 편집', () => {
   test('쓰기 동의 안내가 떠 있어도 행 「편집」이 있고, 메뉴로 열 때 서버 요청이 없다', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const denied = http.post('/api/v1/drive/m365/drives/:driveId/upload-checks', () =>
-      HttpResponse.json({ message: '업로드 권한이 없습니다', errors: { code: 'SHAREPOINT_WRITE_CONSENT_REQUIRED' } }, { status: 409 }),
+      HttpResponse.json({ message: '쓰기 권한이 아직 없습니다 — 관리자 동의 뒤 올리거나 정리할 수 있습니다', errors: { code: 'SHAREPOINT_WRITE_CONSENT_REQUIRED' } }, { status: 409 }),
     )
     const { user } = renderItems([DOCX], [denied])
     await screen.findByTestId('drive-m365-row-X1')

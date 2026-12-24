@@ -543,7 +543,7 @@ class SharePointUploadIntegrationTest extends ExternalClientMockedTestBase {
         start("a.txt", 1, "FAIL"),
         409,
         "SHAREPOINT_WRITE_CONSENT_REQUIRED",
-        "업로드 권한이 아직 없습니다 — 관리자 동의 뒤 올릴 수 있습니다");
+        "쓰기 권한이 아직 없습니다 — 관리자 동의 뒤 올리거나 정리할 수 있습니다");
     assertThat(check(List.of("a")).getStatus()).isEqualTo(409);
     assertThat(call(get(BASE + "/drives/d1/children?accountId=" + accountId)).getStatus())
         .isEqualTo(200);

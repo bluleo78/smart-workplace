@@ -1,4 +1,4 @@
-// 쓰기 동의 전 안내(WP-3310) — 올리려 할 때 목록 위에 띄운다. 목록·미리 보기·내려받기는 그대로라 화면을 대신하지 않는다.
+// 쓰기 동의 전 안내(WP-3310) — 올리거나 정리하려 할 때(WP-3356) 목록 위에 띄운다. 목록·미리 보기·내려받기는 그대로라 화면을 대신하지 않는다.
 import { pageGutterClass } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
 import type { M365ConnectPhase } from '@/hooks/useM365Connect'
@@ -17,7 +17,7 @@ export function M365WriteConsentNotice({ phase, onRequest }: { phase: M365Connec
       data-testid="drive-m365-write-consent"
       className={cn('flex flex-wrap items-center justify-between gap-2 border-b bg-muted py-2 text-sm', pageGutterClass)}
     >
-      <p className="min-w-0">업로드 권한이 아직 없습니다 — 관리자 동의 뒤 올릴 수 있습니다</p>
+      <p className="min-w-0">쓰기 권한이 아직 없습니다 — 관리자 동의 뒤 올리거나 정리할 수 있습니다</p>
       <Button
         type="button"
         variant="outline"

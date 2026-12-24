@@ -1,6 +1,7 @@
 // 드라이브 폴더 이름 입력 다이얼로그 — 새 폴더(create) / 이름 변경(rename). window.prompt 대체 (#135).
 // WP-2537: 열림·입력 상태를 DrivePage 가 들고 있으면 열기·키 입력마다 페이지 전체(행 수십~백여 개)가 다시 그려져 열림이 느렸다.
 // 상태·요청·JSX 를 이 컴포넌트로 옮기고 페이지는 ref 핸들(open)만 부른다 — 다이얼로그 상태가 바뀌어도 페이지·목록은 다시 그려지지 않는다.
+// WP-3356: 요청 함수(submit)는 밖에서 받는다 — 드라이브 공간과 Microsoft 365 라이브러리가 같은 창을 쓴다.
 import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -17,8 +18,6 @@ import { Input } from '@/components/ui/input'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
 
-import { driveApi } from '../../api/drive'
-
 type NameDialogState = { mode: 'create' | 'rename'; folderId?: number }
 
 /** 페이지가 다이얼로그를 여는 핸들 — input 은 입력칸 초기값(이름 변경 시 현재 폴더 이름). */
@@ -28,15 +27,23 @@ export interface DriveFolderNameDialogHandle {
 
 export function DriveFolderNameDialog({
   ref,
-  sid,
-  folderId,
+  submit,
   onDone,
+  onCloseAutoFocus,
+  describeError = extractApiError,
+  onLateError,
 }: {
   ref: Ref<DriveFolderNameDialogHandle>
-  sid: number
-  folderId: number | null | undefined
+  /** 만들기·이름 변경 요청 — 실패(reject)하면 창을 연 채 이유를 보인다. */
+  submit: (dialog: NameDialogState, name: string) => Promise<unknown>
   /** 만들기·이름 변경 요청이 성공하면(닫혔든 아니든) 부른다 — 페이지는 목록 재조회를 넘긴다. */
   onDone: () => void
+  /** 닫힐 때 초점을 호출부가 정한다(WP-3356) — preventDefault 하면 기본 복원을 건너뛴다. */
+  onCloseAutoFocus?: (e: Event) => void
+  /** 실패 문구를 고르는 법(WP-3356) — 기본은 서버 문구, 없으면 fallback. */
+  describeError?: (error: unknown, fallback: string) => string
+  /** 창을 닫은 뒤에 온 실패의 문구를 받는다(WP-3356) — 없으면 알리지 않는다. */
+  onLateError?: (message: string) => void
 }) {
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
   const [nameInput, setNameInput] = useState('')
@@ -91,16 +98,16 @@ export function DriveFolderNameDialog({
     nameInFlightRef.current = true
     setNameSubmitting(true)
     try {
-      if (dialog.mode === 'create') {
-        await driveApi.createFolder(sid, folderId ?? null, nameInput)
-      } else if (dialog.folderId != null) {
-        await driveApi.renameFolder(dialog.folderId, nameInput)
-      }
+      await submit(dialog, nameInput)
     } catch (e) {
-      if (round !== nameRoundRef.current) return
+      const message = describeError(e, dialog.mode === 'create' ? '폴더를 만들지 못했습니다.' : '폴더 이름을 변경하지 못했습니다.')
+      if (round !== nameRoundRef.current) {
+        onLateError?.(message)
+        return
+      }
       nameInFlightRef.current = false
       setNameSubmitting(false)
-      setNameError(extractApiError(e, dialog.mode === 'create' ? '폴더를 만들지 못했습니다.' : '폴더 이름을 변경하지 못했습니다.'))
+      setNameError(message)
       // 잠금을 푼 뒤(입력은 처음부터 disabled 가 아니다) 같은 회차일 때만 — 닫힌 대화상자의 입력에는 초점을 주지 않는다.
       nameInputRef.current?.focus()
       return
@@ -117,7 +124,7 @@ export function DriveFolderNameDialog({
         if (!open) resetNameDialog(null)
       }}
     >
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{nameDialog?.mode === 'create' ? '새 폴더' : '폴더 이름 변경'}</DialogTitle>
           {/* 스크린 리더용 다이얼로그 설명 — Radix UI 접근성 경고 해소 (#361) */}

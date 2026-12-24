@@ -1,9 +1,9 @@
 // 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — OneDrive(WP-3354)·SharePoint·Teams 문서 라이브러리를 오가고 지금 폴더에 파일을 올린다(WP-3310).
-// 이름 변경·이동·삭제는 원본 서비스(OneDrive·SharePoint)에서 하므로 이 화면의 쓰기는 업로드뿐이다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 새 폴더·이름 변경·삭제도 여기서 한다(WP-3356). 이동·복사는 원본 서비스(OneDrive·SharePoint)에서 한다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
 // Office 파일은 Office 웹을 새 창으로 열어 편집한다(WP-3355) — 저장은 Microsoft 쪽이라 Works 서버를 거치지 않는다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
-import { Download, ExternalLink, Folder, MoreHorizontal, SquarePen } from 'lucide-react'
+import { Download, ExternalLink, Folder, MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react'
 import { type ChangeEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -51,6 +51,7 @@ import {
 import { cn } from '@/lib/utils'
 import type { SharePointItem } from '@/types/m365Drive'
 
+import { M365EditDialogs, type M365EditDialogsHandle } from './m365/M365EditDialogs'
 import { M365QueryState } from './m365/M365QueryState'
 import { M365UploadConflictDialog } from './m365/M365UploadConflictDialog'
 import { M365WriteConsentNotice } from './m365/M365WriteConsentNotice'
@@ -69,13 +70,13 @@ const ROW_GRID =
 const SOURCE_COPY = {
   OneDrive: {
     open: 'OneDrive에서 열기',
-    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 OneDrive 에서 합니다',
+    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 OneDrive 에서 합니다',
     truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 OneDrive 에서 보세요',
     table: 'OneDrive 파일',
   },
   SharePoint: {
     open: 'SharePoint에서 열기',
-    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이름 변경·이동·삭제는 SharePoint 에서 합니다',
+    notice: '내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 이동·복사는 SharePoint 에서 합니다',
     truncated: '항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요',
     table: 'SharePoint 파일',
   },
@@ -188,11 +189,16 @@ export function DriveM365LibraryView() {
   })
 
   // ── 올리기(WP-3310) ── 목록을 받은 뒤에만 — 어느 계정으로 올릴지(data.accountId)가 그때 정해진다.
-  const upload = useM365Upload()
+  // 쓰기 동의가 없다고 확인된 계정들 — 올리기·정리가 함께 쓴다. 계정마다 따로 두어, 늦게 온 다른 계정의 결과가 지금 안내를 걷거나 덮지 않게.
+  const [consentAccountIds, setConsentAccountIds] = useState<readonly number[]>([])
+  const requireConsent = (accountId: number) => setConsentAccountIds((ids) => (ids.includes(accountId) ? ids : [...ids, accountId]))
+  const clearConsentOf = (accountId: number) => setConsentAccountIds((ids) => (ids.includes(accountId) ? ids.filter((id) => id !== accountId) : ids))
+  const upload = useM365Upload({ onConsentRequired: requireConsent, onConsentOk: clearConsentOf })
   // 권한 요청 팝업의 결과는 화면이 받는다 — 안내는 폴더를 옮겨 목록을 읽는 동안 내려가므로, 훅이 그 안에 있으면 연결 결과를 놓친다.
-  const writeConsent = useM365Connect({ onConnected: upload.clearConsent })
+  const writeConsent = useM365Connect({ onConnected: () => setConsentAccountIds([]) })
   const fileInput = useRef<HTMLInputElement>(null)
   const uploadButton = useRef<HTMLButtonElement>(null)
+  const newFolderButton = useRef<HTMLButtonElement>(null)
   const dropzone = useRef<HTMLDivElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const panelHeight = useDriveUploadFloatingPanelHeight()
@@ -220,11 +226,17 @@ export function DriveM365LibraryView() {
     if (skippedFolder) toast.message('폴더는 올릴 수 없습니다')
     startUpload(dropped)
   }
-  /** 확인 창이 닫힌 뒤 초점 — 업로드 단추, 올리기 시작해 꺼졌으면(또는 모바일 메뉴 안이면) 목록 영역. */
-  const returnFocus = () => {
-    uploadButton.current?.focus()
-    if (document.activeElement !== uploadButton.current) dropzone.current?.focus()
+  /** 창이 닫힌 뒤 초점 — 연 머리 줄 단추, 받지 못하면(꺼졌거나 모바일 메뉴 안) 목록 영역. */
+  const focusButtonOrList = (button: HTMLButtonElement | null) => {
+    button?.focus()
+    if (document.activeElement !== button) dropzone.current?.focus()
   }
+
+  // ── 정리(WP-3356) ── 창이 여는 순간의 자리·항목을 붙잡는다.
+  // ref 대신 state — 행 메뉴 빌더가 렌더 중 불린다(DrivePage 의 폴더 이름 창과 같은 이유).
+  const [editDialogs, setEditDialogs] = useState<M365EditDialogsHandle | null>(null)
+  /** 지금 보는 곳 — 목록을 받은 뒤에만 있다(계정이 그때 정해진다). */
+  const place = data ? { driveId, itemId: itemId ?? null, accountId: data.accountId } : null
 
   /** 행 ⋯ 메뉴 — 링크는 공유용이라 계정 쿼리 없는 주소를 쓴다. */
   function rowActions(item: SharePointItem): MobileSheetAction[] {
@@ -254,6 +266,7 @@ export function DriveM365LibraryView() {
       })
     }
     actions.push(...links)
+    if (place) actions.push({ key: 'rename', label: '이름 변경', icon: <Pencil />, onSelect: () => editDialogs?.rename(place, item) })
     const webUrl = item.webUrl
     if (webUrl) {
       actions.push({
@@ -262,6 +275,9 @@ export function DriveM365LibraryView() {
         icon: <ExternalLink />,
         onSelect: () => void window.open(webUrl, '_blank', 'noopener'),
       })
+    }
+    if (place) {
+      actions.push({ key: 'delete', label: '삭제', icon: <Trash2 />, destructive: true, onSelect: () => editDialogs?.remove(place, item, source ?? 'SharePoint') })
     }
     return actions
   }
@@ -321,6 +337,16 @@ export function DriveM365LibraryView() {
           data ? (
             <>
               <Button
+                ref={newFolderButton}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => place && editDialogs?.createFolder(place)}
+                data-testid="drive-m365-new-folder"
+              >
+                새 폴더
+              </Button>
+              <Button
                 ref={uploadButton}
                 type="button"
                 size="sm"
@@ -366,7 +392,7 @@ export function DriveM365LibraryView() {
               {source && <SourceBadge name={source} />}
             </div>
           )}
-          {data && upload.consentAccountId === data.accountId && (
+          {data && consentAccountIds.includes(data.accountId) && (
             <M365WriteConsentNotice phase={writeConsent.phase} onRequest={() => writeConsent.start({ sharepointWrite: true })} />
           )}
           {body}
@@ -379,9 +405,18 @@ export function DriveM365LibraryView() {
           totalCount={upload.pending.files.length}
           onConfirm={upload.confirm}
           onCancel={upload.cancel}
-          returnFocus={returnFocus}
+          returnFocus={() => focusButtonOrList(uploadButton.current)}
         />
       )}
+      <M365EditDialogs
+        ref={setEditDialogs}
+        onConsentRequired={requireConsent}
+        onConsentOk={clearConsentOf}
+        // 지운 파일은 기억에서도 뺀다 — 잘린 목록 뒤 파일이 묶음에 남지 않게.
+        onDeleted={(id) => setKept((k) => (k?.item.id === id ? null : k))}
+        returnFocus={() => dropzone.current?.focus()}
+        returnFolderFocus={() => focusButtonOrList(newFolderButton.current)}
+      />
       {viewer.bundle && (
         <AttachmentViewer
           items={viewer.bundle.items}

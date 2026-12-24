@@ -1,6 +1,5 @@
 package com.workplace.drive.m365;
 
-import com.workplace.audit.service.AuditLogService;
 import com.workplace.drive.exception.DriveUploadOffsetMismatchException;
 import com.workplace.drive.exception.DriveUploadSessionException;
 import com.workplace.drive.m365.dto.SharePointEmptyFileRequest;
@@ -20,7 +19,6 @@ import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.exception.SharePointWriteConsentRequiredException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.service.SharePointTokenService;
-import com.workplace.user.repository.UserRepository;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -32,12 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * SharePoint 라이브러리 업로드(WP-3310). 호출자의 위임 쓰기 토큰으로 Graph 업로드 세션을 열고, 이후 조각·완료·취소는 암호화 토큰에 담긴 업로드 주소로
@@ -45,8 +39,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 class SharePointUploadService {
-
-  private static final Logger log = LoggerFactory.getLogger(SharePointUploadService.class);
 
   /** 화면이 나눠 보낼 조각 크기(10MiB). 서버가 받는 상한이기도 하다. */
   static final int CHUNK_SIZE = 10_485_760;
@@ -68,9 +60,7 @@ class SharePointUploadService {
   private final SharePointUploadTokens uploadTokens;
   private final GraphApiClient graph;
   private final DriveUploadLimits limits;
-  private final AuditLogService auditLog;
-  private final UserRepository users;
-  private final TransactionTemplate tx;
+  private final SharePointAudit auditStore;
 
   SharePointUploadService(
       SharePointTokenService tokens,
@@ -78,17 +68,13 @@ class SharePointUploadService {
       SharePointUploadTokens uploadTokens,
       GraphApiClient graph,
       DriveUploadLimits limits,
-      AuditLogService auditLog,
-      UserRepository users,
-      PlatformTransactionManager txManager) {
+      SharePointAudit auditStore) {
     this.tokens = tokens;
     this.tokenCall = tokenCall;
     this.uploadTokens = uploadTokens;
     this.graph = graph;
     this.limits = limits;
-    this.auditLog = auditLog;
-    this.users = users;
-    this.tx = new TransactionTemplate(txManager);
+    this.auditStore = auditStore;
   }
 
   /** 감사 기록에 남길 업로드 대상. */
@@ -371,11 +357,7 @@ class SharePointUploadService {
 
   /** 경로 방식의 자식 주소 — 부모가 없으면 라이브러리 루트. 이름은 경로 문법으로 읽히지 않게 인코딩한다. */
   private static String childPath(String driveId, String parentId, String name) {
-    return "/drives/"
-        + GraphPager.enc(driveId)
-        + (parentId == null ? "/root" : "/items/" + GraphPager.enc(parentId))
-        + ":/"
-        + GraphPager.enc(name);
+    return SharePointItemService.itemPath(driveId, parentId) + ":/" + GraphPager.enc(name);
   }
 
   // ───── 감사 ─────
@@ -404,8 +386,7 @@ class SharePointUploadService {
   }
 
   /**
-   * 업로드 감사 한 건. 요청 흐름에 트랜잭션이 없어 짧게 열어야 테넌트 컨텍스트(RLS)가 걸린다. 저장에 실패해도 던지지 않고 로그만 남긴다 — 이미 올라간 파일이 실패로
-   * 보이면 다시 시도가 중복을 만들고, 거절 이유도 500 에 묻힌다.
+   * 업로드 감사 한 건.
    *
    * @param errorCode null 이면 성공
    * @param created 성공했을 때 만들어진 항목
@@ -415,39 +396,19 @@ class SharePointUploadService {
     meta.put("accountId", t.accountId());
     meta.put("driveId", t.driveId());
     meta.put("folderId", t.folderId());
-    // DB 는 NUL 문자를 저장하지 못한다 — 그런 이름의 거절(400)이 감사 저장 실패(500)로 바뀌지 않게 뺀다
-    String fileName = t.fileName().replace("\u0000", "");
-    meta.put("fileName", fileName);
+    meta.put("fileName", t.fileName());
     meta.put("sizeBytes", t.sizeBytes());
     meta.put("conflict", t.conflict().name());
     if (created != null) {
       meta.put("itemId", created.id());
       meta.put("itemName", created.name());
     }
-    try {
-      tx.executeWithoutResult(
-          status ->
-              auditLog.log(
-                  t.userId(),
-                  users
-                      .findById(t.userId())
-                      .map(com.workplace.user.dto.UserResponse::username)
-                      .orElse(String.valueOf(t.userId())),
-                  AUDIT_ACTION,
-                  "drive",
-                  t.driveId(),
-                  "SharePoint 파일 업로드" + (errorCode == null ? ": " : " 실패: ") + fileName,
-                  null,
-                  null,
-                  errorCode == null ? "SUCCESS" : "FAILURE",
-                  errorCode,
-                  meta));
-    } catch (RuntimeException e) {
-      log.warn(
-          "SharePoint 업로드 감사 저장 실패 userId={} result={}",
-          t.userId(),
-          errorCode == null ? "SUCCESS" : errorCode,
-          e);
-    }
+    auditStore.record(
+        t.userId(),
+        AUDIT_ACTION,
+        t.driveId(),
+        "SharePoint 파일 업로드" + (errorCode == null ? ": " : " 실패: ") + t.fileName(),
+        errorCode,
+        meta);
   }
 }

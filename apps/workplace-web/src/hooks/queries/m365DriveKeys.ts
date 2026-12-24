@@ -7,6 +7,8 @@ export const m365DriveKeys = {
     ['m365-drive', 'children', driveId, itemId, accountId] as const,
   /** 라이브러리의 모든 폴더 목록(접두) — 올린 뒤 무효화용. 폴더·계정이 달라도 함께 맞춘다(WP-3310). */
   childrenOf: (driveId: string) => ['m365-drive', 'children', driveId] as const,
+  /** 라이브러리의 모든 항목 조회(접두) — 이름 변경·삭제 뒤 무효화용(WP-3356). */
+  itemsOf: (driveId: string) => ['m365-drive', 'item', driveId] as const,
   item: (driveId: string, itemId: string, accountId: number | null) =>
     ['m365-drive', 'item', driveId, itemId, accountId] as const,
 }
