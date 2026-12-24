@@ -2,6 +2,7 @@
 // 판정은 lib/historyParam(순수), 여기서는 현재 위치를 스냅숏으로 넘기고 계획을 navigate 로 옮긴다.
 // 이슈 채팅 드로워(H2)에서 검증된 패턴의 일반화 — 메일·연락처·스레드·드로워·미리보기·일정·개인작업·관리자 시트·AI 전체화면이 쓴다.
 // 마크 없는 진입 펴기(unmarkedEntry='expand', WP-1414)는 opt-in — 지금은 팀 이슈 상세의 채팅 서랍만 켠다.
+// 되돌아가는 닫기는 상위 창의 목표 항목으로 곧장 가고, 못 가면 키만 지운다 — 문서 안 이동(iframe `#`) 뒤에도 한 번에 닫힌다(WP-3430).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Location, useLocation, useNavigate } from 'react-router-dom'
 
@@ -16,11 +17,16 @@ import {
   type HistorySnapshot,
   liveHistoryKey,
   planClose,
+  planColdClose,
   planOpen,
   planUnmarkedEntry,
   readHistoryParam,
   stripHistoryKey,
+  traverseAppHistory,
 } from '@/lib/historyParam'
+
+/** traverseTo 를 못 쓸 때(API 없음 · 목표 항목이 목록에 없음), go 가 먹지 않았다고 보고 키를 지우기까지 기다리는 시간(WP-3430). */
+const GO_FALLBACK_MS = 300
 
 /** 공용 훅 옵션 — 순수 계획 옵션(HistoryParamOptions)에 훅만 다루는 「마크 없는 진입 펴기」를 더한다. */
 export interface UseHistoryParamOptions extends HistoryParamOptions {
@@ -50,6 +56,7 @@ export interface HistoryParam {
    * 반환값(WP-3019): 닫기 전이를 실제로 일으켰으면 true. 낡은 위치이거나, 같은 위치에서 이미 닫았거나, 주소에 키가 이미 없어
    * 계획이 none 이면 false(none 은 가드도 잡지 않는다) — 닫힘 뒤 할 일
    * (초점 예약 등)을 닫힌 때만 하게 호출부가 가른다.
+   * 기록을 되돌릴 수 없으면(Navigation API 없음·목표 없음·이동 거절) 잠시 뒤 또는 거절 때 지금 항목에서 키만 지워 닫는다(WP-3430).
    */
   close: () => boolean
 }
@@ -88,19 +95,55 @@ export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}):
     guardRef.current.reset()
   }, [location.key])
 
-  const run = useCallback(
-    (plan: HistoryPlan) => {
-      if (plan.kind === 'none') return
-      if (plan.kind === 'go') {
-        navigate(plan.delta)
-        return
-      }
+  // push·replace 계획을 지금 경로에 옮긴다.
+  const move = useCallback(
+    (plan: Extract<HistoryPlan, { kind: 'push' | 'replace' }>) => {
       navigate(
         { pathname: location.pathname, search: plan.search, hash: location.hash },
         { replace: plan.kind === 'replace', state: plan.state },
       )
     },
     [navigate, location.pathname, location.hash],
+  )
+
+  // cold = go 로 돌아가지 못할 때 대신 쓸 「키만 지우는」 계획 — go 를 만드는 닫기만 넘긴다(WP-3430).
+  const run = useCallback(
+    (plan: HistoryPlan, cold?: ReturnType<typeof planColdClose>) => {
+      if (plan.kind === 'none') return
+      if (plan.kind !== 'go') {
+        move(plan)
+        return
+      }
+      // 아직 닫기를 부른 그 위치에 머물러 있을 때만 키를 지운다 — 이미 옮겨 갔으면 남의 화면을 바꾸게 된다.
+      const stillHere = () => liveHistoryKey() === location.key
+      const closeInPlace = () => {
+        if (!cold || !stillHere()) return
+        move(cold)
+      }
+      const traversal = traverseAppHistory(plan.delta)
+      // 목표 항목이 없을 때도 바로 지우지 않고 go 를 먼저 해 본다 — WebKit 의 복원·폐기 탭은 entries() 에 현재 항목만 있어도
+      // history.state(idx·마크)가 남아 go 로는 원래 목록에 돌아갈 수 있다.
+      if (!traversal) {
+        // go 는 결과를 알려주지 않는다 — 잠시 뒤에도 popstate 가 없고 같은 위치면 먹지 않은 것으로 본다. go 를 되풀이하지는 않는다.
+        // 상위 창에 popstate 가 오면 go 가 먹은 것이라 거둔다(iframe 만 되돌아가면 오지 않는다). 거두지 않으면 곧바로
+        // 앞으로 가기로 돌아온 화면(같은 key)을 다시 닫는다.
+        const cancel = () => window.clearTimeout(timer)
+        const timer = window.setTimeout(() => {
+          window.removeEventListener('popstate', cancel)
+          closeInPlace()
+        }, GO_FALLBACK_MS)
+        window.addEventListener('popstate', cancel, { once: true })
+        navigate(plan.delta)
+        return
+      }
+      // 다른 이동에 끊기는 등으로 거절되면 잠긴 가드를 풀고, 그대로 머물렀으면 키를 지운다.
+      traversal.catch(() => {
+        if (!stillHere()) return
+        guardRef.current.reset()
+        closeInPlace()
+      })
+    },
+    [navigate, move, location.key],
   )
 
   // 렌더 시점 위치 스냅숏(idx 는 호출 시점 값). 캡처한 key 가 지금 브라우저 key 와 다르면(비동기 onSuccess 사이
@@ -130,7 +173,7 @@ export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}):
     const plan = planClose(snap, key, { clear, mode, unmarkedClose })
     // 'none' 은 가드를 잡지 않는다 — 낡은 호출이 이 위치의 진짜 닫기를 막지 않게(반환값 규칙은 HistoryParam.close JSDoc).
     if (plan.kind === 'none' || !guardRef.current.claim(location.key)) return false
-    run(plan)
+    run(plan, planColdClose(snap, key, { clear, mode }))
     return true
   }, [snapshot, run, location.key, key, clear, mode, unmarkedClose])
 

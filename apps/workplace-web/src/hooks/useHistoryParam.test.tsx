@@ -4,10 +4,11 @@
 // MemoryRouter 는 window.history 를 쓰지 않아 두 번째 항목의 key 가 브라우저 key("default")와 늘 어긋난다 — 이것으로 낡은 위치를 흉내 낸다.
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { BrowserRouter, MemoryRouter, useLocation } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { withStaleHistoryKey } from '@/test/history'
+import { settleAbsence } from '@/test/nextFrames'
 
 import { useHistoryParam } from './useHistoryParam'
 
@@ -196,5 +197,150 @@ describe('useHistoryParam — close 가 닫기 전이를 일으켰는지 돌려�
     })
     expect(closed).toBe(true)
     await waitFor(() => expect(result.current.param.value).toBeNull())
+  })
+})
+
+// WP-3430 — 미리보기 iframe 안의 `#` 이동은 브라우저 기록에만 칸을 쌓아 history.go 가 iframe 만 되돌렸고,
+// 위치가 안 바뀌어 닫기 가드가 잠긴 채 남았다. 닫기는 상위 창의 목표 항목으로 곧장 가고, 안 되면 키만 지운다.
+describe('useHistoryParam — 문서 안 이동 뒤에도 닫기가 한 번에 된다 (WP-3430)', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'navigation')
+    vi.restoreAllMocks()
+  })
+
+  /** jsdom 에 없는 Navigation API 를 심는다 — 항목 key 는 e0~e4, 지금은 e4. */
+  function installNavigation(entries: number, traverse: () => Promise<unknown> = () => Promise.resolve()) {
+    const traverseTo = vi.fn((key: string) => {
+      void key
+      return { committed: traverse(), finished: traverse() }
+    })
+    Object.defineProperty(window, 'navigation', {
+      configurable: true,
+      value: {
+        entries: () => Array.from({ length: entries }, (_, i) => ({ key: `e${i}` })),
+        currentEntry: { index: entries - 1 },
+        traverseTo,
+      },
+    })
+    return traverseTo
+  }
+
+  /** 목록(?folder=1) → 미리보기 열기 → 하위 push 한 번. 닫기는 delta -2 다. */
+  async function openTwoDeep() {
+    window.history.replaceState(null, '', '/drive?folder=1')
+    const view = renderHook(
+      () => ({ param: useHistoryParam('file'), location: useLocation(), navigate: useNavigate() }),
+      { wrapper: ({ children }: { children: ReactNode }) => <BrowserRouter>{children}</BrowserRouter> },
+    )
+    act(() => {
+      view.result.current.param.open('7')
+    })
+    await waitFor(() => expect(view.result.current.param.value).toBe('7'))
+    act(() => {
+      void view.result.current.navigate('?folder=1&file=7&page=2', { state: view.result.current.location.state })
+    })
+    await waitFor(() => expect(view.result.current.location.search).toBe('?folder=1&file=7&page=2'))
+    return view
+  }
+
+  function close(view: Awaited<ReturnType<typeof openTwoDeep>>) {
+    act(() => {
+      view.result.current.param.close()
+    })
+  }
+
+  test('목표 항목의 key 로 traverseTo 하고 history.go 는 부르지 않는다, 두 번 닫아도 한 번만', async () => {
+    const view = await openTwoDeep()
+    const traverseTo = installNavigation(5)
+    const go = vi.spyOn(window.history, 'go')
+    const closeSame = view.result.current.param.close
+    act(() => {
+      closeSame()
+      closeSame()
+    })
+    expect(traverseTo).toHaveBeenCalledExactlyOnceWith('e2')
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  test('목표 항목이 없고 go 도 먹지 않으면 go 한 번 뒤 주소에서 키만 지운다', async () => {
+    const view = await openTwoDeep()
+    const traverseTo = installNavigation(2)
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {})
+    close(view)
+    expect(view.result.current.param.value).toBe('7')
+    await waitFor(() => expect(view.result.current.param.value).toBeNull())
+    expect(view.result.current.location.search).toBe('?folder=1&page=2')
+    expect(go).toHaveBeenCalledExactlyOnceWith(-2)
+    expect(traverseTo).not.toHaveBeenCalled()
+  })
+
+  // WebKit 은 복원·폐기된 탭에서 entries() 에 현재 항목만 두고도 history.state(idx·마크)는 남긴다 — go 로는 돌아갈 수 있다.
+  test('entries() 에 현재 항목만 있어도 go 가 먹으면 원래 목록으로 돌아간다', async () => {
+    const view = await openTwoDeep()
+    const traverseTo = installNavigation(1)
+    close(view)
+    await waitFor(() => expect(view.result.current.location.search).toBe('?folder=1'))
+    const replace = vi.spyOn(window.history, 'replaceState')
+    await settleAbsence(400)
+    expect(replace).not.toHaveBeenCalled()
+    expect(traverseTo).not.toHaveBeenCalled()
+  })
+
+  test('traverseTo 가 거절되면 키만 지운다(unhandled rejection 없음)', async () => {
+    const view = await openTwoDeep()
+    installNavigation(5, () => Promise.reject(new Error('aborted')))
+    close(view)
+    await waitFor(() => expect(view.result.current.param.value).toBeNull())
+    expect(view.result.current.location.search).toBe('?folder=1&page=2')
+  })
+
+  test('거절됐을 때 이미 다른 위치면 주소를 건드리지 않고, 그 위치에서 다시 닫을 수 있다', async () => {
+    const view = await openTwoDeep()
+    let reject: (reason: Error) => void = () => {}
+    const pending = new Promise((_, r) => {
+      reject = r
+    })
+    const traverseTo = installNavigation(5, () => pending)
+    close(view)
+    act(() => {
+      void view.result.current.navigate('?folder=1&file=7&page=3', { state: view.result.current.location.state })
+    })
+    await act(async () => {
+      reject(new Error('aborted'))
+    })
+    expect(view.result.current.location.search).toBe('?folder=1&file=7&page=3')
+    close(view)
+    expect(traverseTo).toHaveBeenCalledTimes(2)
+  })
+
+  test('Navigation API 가 없고 go 가 먹지 않으면 잠시 뒤 키만 지운다', async () => {
+    const view = await openTwoDeep()
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {})
+    close(view)
+    expect(view.result.current.param.value).toBe('7')
+    await waitFor(() => expect(view.result.current.param.value).toBeNull())
+    expect(view.result.current.location.search).toBe('?folder=1&page=2')
+    expect(go).toHaveBeenCalledExactlyOnceWith(-2)
+  })
+
+  test('닫은 직후 앞으로 가기로 돌아온 화면은 다시 닫지 않는다(go 가 먹었으면 대안을 거둔다)', async () => {
+    const view = await openTwoDeep()
+    close(view)
+    await waitFor(() => expect(view.result.current.location.search).toBe('?folder=1'))
+    // 300ms 안에 같은 위치(같은 key)로 돌아온다 — key 비교만으로는 「go 가 먹지 않았다」와 가를 수 없다.
+    act(() => window.history.go(2))
+    await waitFor(() => expect(view.result.current.location.search).toBe('?folder=1&file=7&page=2'))
+    await settleAbsence(400)
+    expect(view.result.current.location.search).toBe('?folder=1&file=7&page=2')
+  })
+
+  test('Navigation API 가 없어도 go 가 정상이면 추가 이동이 없다', async () => {
+    const view = await openTwoDeep()
+    close(view)
+    await waitFor(() => expect(view.result.current.location.search).toBe('?folder=1'))
+    const replace = vi.spyOn(window.history, 'replaceState')
+    await settleAbsence(400)
+    expect(replace).not.toHaveBeenCalled()
+    expect(view.result.current.location.search).toBe('?folder=1')
   })
 })
