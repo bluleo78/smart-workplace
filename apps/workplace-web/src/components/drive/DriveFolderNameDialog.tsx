@@ -46,6 +46,8 @@ export function DriveFolderNameDialog({
   onLateError?: (message: string) => void
 }) {
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
+  // WP-3437: 창에 보일 종류 — 닫을 때 비우지 않는다. 퇴장 애니메이션 동안에도 열었을 때 문구가 남아야 해 nameDialog(닫으면 null)와 따로 든다.
+  const [shownMode, setShownMode] = useState<NameDialogState['mode']>('create')
   const [nameInput, setNameInput] = useState('')
   // 빈값 확인 클릭 시 에러 메시지 — 무음 실패 대신 인라인 안내 (#360).
   const [nameError, setNameError] = useState('')
@@ -82,6 +84,7 @@ export function DriveFolderNameDialog({
     setNameInput(input)
     setNameError('')
     setNameDialog(next)
+    if (next) setShownMode(next.mode)
   }
 
   // 핸들은 한 번만 만든다(deps []) — open 은 setState 만 쓰므로 낡을 값이 없다. 매 렌더 다시 만들면 페이지의 콜백 ref(state 세터)가 매번 불려 무한 갱신이 된다.
@@ -133,10 +136,10 @@ export function DriveFolderNameDialog({
     >
       <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
-          <DialogTitle>{nameDialog?.mode === 'create' ? '새 폴더' : '폴더 이름 변경'}</DialogTitle>
+          <DialogTitle>{shownMode === 'create' ? '새 폴더' : '폴더 이름 변경'}</DialogTitle>
           {/* 스크린 리더용 다이얼로그 설명 — Radix UI 접근성 경고 해소 (#361) */}
           <DialogDescription className="sr-only">
-            {nameDialog?.mode === 'create' ? '새 폴더 이름을 입력하세요' : '폴더의 새 이름을 입력하세요'}
+            {shownMode === 'create' ? '새 폴더 이름을 입력하세요' : '폴더의 새 이름을 입력하세요'}
           </DialogDescription>
         </DialogHeader>
         {/* 라벨 → 입력 → 오류 순서(WP-2738). 오류 문단은 칸 밖에 그리고 externalErrorId 로 칸의 aria-invalid·aria-describedby 에 잇는다. */}
@@ -166,7 +169,7 @@ export function DriveFolderNameDialog({
           </Button>
           <Button onClick={() => void submitNameDialog()} disabled={nameSubmitting} data-testid="folder-name-confirm">
             {/* 동사+명사 버튼 라벨 컨벤션 — 모드별로 실제 동작을 명시 (#635) */}
-            {nameDialog?.mode === 'create' ? '만들기' : '이름 변경'}
+            {shownMode === 'create' ? '만들기' : '이름 변경'}
           </Button>
         </DialogFooter>
       </DialogContent>
