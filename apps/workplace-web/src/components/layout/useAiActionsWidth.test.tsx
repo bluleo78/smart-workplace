@@ -1,0 +1,115 @@
+// WP-3483: 액션 자리는 페이지 헤더와 첨부 미리 보기 머리 줄(data-ai-cover-actions) 중 큰 쪽이다.
+import { act, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { useAiActionsWidth } from './useAiActionsWidth'
+
+/** 페이지 헤더 — 테스트가 렌더 전에 갈아 끼운다(null 이면 헤더 없는 화면). */
+let pageHeader: HTMLElement | null = null
+/** 칩 동그라미 단계 — 바꾸고 다시 그리면 동기 경로가 돈다. */
+let circle = false
+vi.mock('./HeaderDensityContext', () => ({
+  useActiveDensityHeader: () => pageHeader,
+  useHeaderDensity: () => ({ folded: false, circle, docked: false }),
+}))
+
+/** 틀과 훅을 거는 작은 테스트 컴포넌트. */
+function Harness() {
+  useAiActionsWidth()
+  return <div data-ai-chip data-testid="chip" />
+}
+
+/** 헤더(오른쪽 끝 1000)와 그 안의 페이지 액션 묶음을 body 에 붙인다 — 자리는 1000 - 16 - left. */
+function mountPageHeader(left: number) {
+  const header = document.createElement('header')
+  const actions = document.createElement('div')
+  actions.setAttribute('data-ai-actions', '')
+  actions.dataset.left = String(left)
+  header.append(actions)
+  document.body.append(header)
+  return header
+}
+
+describe('useAiActionsWidth 미리 보기 머리 줄(WP-3483)', () => {
+  const mounted: HTMLElement[] = []
+  afterEach(() => {
+    mounted.splice(0).forEach((el) => el.remove())
+    pageHeader = null
+    circle = false
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function setup() {
+    // 관찰 대상이 있는 관찰자만 알린다 — 실제 RO 처럼 아무것도 observe 하지 않으면 값이 쓰이지 않는다.
+    const observers: { targets: Set<Element>; fire: () => void }[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      targets = new Set<Element>()
+      constructor(cb: ResizeObserverCallback) {
+        observers.push({ targets: this.targets, fire: () => cb([], this as unknown as ResizeObserver) })
+      }
+      observe(el: Element) { this.targets.add(el) }
+      unobserve(el: Element) { this.targets.delete(el) }
+      disconnect() { this.targets.clear() }
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = Number(this.dataset.left ?? 0)
+      return { left, right: 1000, width: this.dataset.left ? 40 : 0 } as DOMRect
+    })
+    const view = render(<Harness />)
+    const chip = view.getByTestId('chip')
+    /** body 관찰(마이크로태스크) 뒤 크기 알림을 보내고 변수 값을 읽는다. */
+    const width = async () => {
+      await act(async () => { await Promise.resolve() })
+      act(() => { for (const o of observers) if (o.targets.size) o.fire() })
+      return chip.style.getPropertyValue('--ai-actions-width')
+    }
+    const cover = () => {
+      const el = document.createElement('div')
+      el.setAttribute('data-ai-cover-actions', '')
+      // jsdom 은 레이아웃이 없어 폭을 직접 준다.
+      Object.defineProperty(el, 'offsetWidth', { value: 284 })
+      document.body.append(el)
+      mounted.push(el)
+      return el
+    }
+    /** 밀도 단계를 바꿔 다시 그린다. */
+    const toCircle = () => {
+      circle = true
+      view.rerender(<Harness />)
+    }
+    return { chip, width, cover, toCircle }
+  }
+
+  it('페이지 헤더가 없어도 미리 보기 자리를 쓴다', async () => {
+    const { width, cover } = setup()
+    cover()
+    expect(await width()).toBe('284px')
+  })
+
+  it('페이지 자리가 더 크면 페이지 값을 쓴다', async () => {
+    pageHeader = mountPageHeader(500)
+    mounted.push(pageHeader)
+    const { width, cover } = setup()
+    cover()
+    expect(await width()).toBe('484px')
+  })
+
+  it('미리 보기를 떼면 페이지 값으로 돌아온다', async () => {
+    pageHeader = mountPageHeader(900)
+    mounted.push(pageHeader)
+    const { width, cover } = setup()
+    const viewer = cover()
+    expect(await width()).toBe('284px')
+    viewer.remove()
+    expect(await width()).toBe('84px')
+  })
+
+  it('밀도가 바뀐 커밋의 동기 경로도 크기 알림 없이 미리 보기 자리를 쓴다', () => {
+    const { chip, cover, toCircle } = setup()
+    cover()
+    expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('')
+    toCircle()
+    expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('284px')
+  })
+})

@@ -3,6 +3,7 @@
 // 액션이 칩을 침범할 만큼 넓으면 TopCenterSlot 의 3 번째 min() 항이 칩을 왼쪽으로 밀어 겹침을 막는다.
 // 3 항의 오프셋은 칩 반폭에 맞게 바뀐다 — 동그라미(32px)면 128px, 일반 칩(140px)이면 182px.
 // (오프셋 = 128 + (칩폭-32)/2: 128px 는 동그라미 반폭 16 + 간격 8 + 검색 32 + 간격 8 + 「?」 32 + 간격 16 + 여백 16 — WP-1505 에서 「?」 자리 40px 를 더했다.)
+// WP-3483: AI 옆 패널을 연 채 첨부 미리 보기를 열면 그 머리 줄이 페이지 헤더 위를 덮으므로, 액션 자리는 페이지 헤더와 미리 보기 머리 줄 중 큰 쪽이다.
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
@@ -12,6 +13,8 @@ import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 /** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
+/** 페이지를 덮은 화면(첨부 미리 보기)의 머리 줄 액션 표식(WP-3483) — data-ai-actions 는 다른 훅이 문서 첫 요소로 찾아 다시 쓰지 않는다. */
+const COVER_ACTIONS_SELECTOR = '[data-ai-cover-actions]'
 /** 상단 가운데 틀 표식(TopCenterSlot 의 data-ai-chip — 폭이 칩 폭과 같다, 검색은 absolute). */
 const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 
@@ -29,9 +32,12 @@ function readActionsRoom(header: HTMLElement | null, actions: HTMLElement | null
 }
 
 /** 액션 자리와 칩 폭(읽기만 — 쓰기와 섞으면 쓰기 뒤 읽기가 강제 레이아웃을 또 부른다, WP-2078). */
-function readGeometry(chip: HTMLElement, header: HTMLElement | null, actions: HTMLElement | null) {
+function readGeometry(chip: HTMLElement, header: HTMLElement | null, actions: HTMLElement | null, cover: HTMLElement | null) {
+  // 덮은 화면의 자리로 바꿔치기하지 않고 max — 덮은 쪽 단추가 더 적어도
+  // 묶음이 오른쪽으로 움직이거나 접힌 단계가 풀리지 않는다(WP-3483).
   return {
-    actionsRoom: readActionsRoom(header, actions),
+    // 덮은 화면의 액션은 머리 줄 오른쪽 끝(여백 16)에 붙어 있어 폭이 곧 자리다. 95% 에서 커지며 열리는 동안에도 맞게 확대의 영향을 받지 않는 offsetWidth 로 읽는다.
+    actionsRoom: Math.max(readActionsRoom(header, actions), cover?.offsetWidth ?? 0),
     chipWidth: chip.getBoundingClientRect().width,
   }
 }
@@ -43,7 +49,7 @@ function writeGeometry(chip: HTMLElement, { actionsRoom, chipWidth }: { actionsR
 }
 
 /**
- * [data-ai-actions] 가 차지하는 오른쪽 자리(readActionsRoom)를 --ai-actions-width 로, [data-ai-chip] 의 폭을 --ai-chip-offset 로 복사한다.
+ * [data-ai-actions]·[data-ai-cover-actions] 가 차지하는 오른쪽 자리(둘 중 큰 값)를 --ai-actions-width 로, [data-ai-chip] 의 폭을 --ai-chip-offset 로 복사한다.
  * 액션이 없으면(모바일·헤더 없는 화면) 0px — 3 번째 항이 100%-오프셋 가 돼 기본 중앙보다 항상 크므로 영향 없음.
  * 액션은 칩보다 늦게 마운트될 수 있어(페이지 헤더가 포털 이후 렌더) MutationObserver 로 등장까지 기다린다.
  * 재측정: 헤더 크기(가운데로 모은 제목 줄은 패널을 열면 액션 자리가 바뀐다)·액션 크기·칩 크기(동그라미↔일반 전환)·창 resize·액션 등장/사라짐.
@@ -82,7 +88,7 @@ export function useAiActionsWidth() {
     // 밀도 단계의 폭 변경은 위치 보정과 한 페인트에 반영한다. ResizeObserver까지 기다리면
     // 동그라미→알약의 첫 프레임이 옛 오프셋을 써 검색이 액션에 54px 겹친다.
     // 읽기를 먼저 모은 뒤 전환을 끄고 쓴다 — 끄기를 먼저 쓰면 읽기에서 스타일·레이아웃이 한 번 더 강제된다.
-    const geometry = readGeometry(chip, header, actions)
+    const geometry = readGeometry(chip, header, actions, document.querySelector<HTMLElement>(COVER_ACTIONS_SELECTOR))
     const transition = chip.style.transitionProperty
     chip.style.transitionProperty = 'none'
     writeGeometry(chip, geometry)
@@ -95,6 +101,7 @@ export function useAiActionsWidth() {
   // 관찰자 등록도 레이아웃 효과로 — 첫 페인트 전에 observe 해야 첫 알림이 첫 프레임 안에 온다.
   useLayoutEffect(() => {
     let actions: HTMLElement | null = null
+    let cover: HTMLElement | null = null
     let chip: HTMLElement | null = null
     // 첫 적용이 끈 전환을 되돌리는 함수(대기 중일 때만 있음)와 그 rAF id.
     let restore: (() => void) | null = null
@@ -111,7 +118,7 @@ export function useAiActionsWidth() {
       // RO 시점에는 레이아웃이 깨끗해 두 요소를 한 번에 읽어도 강제 레이아웃이 아니다 — entry.borderBoxSize 는 알림 온 요소만
       // 줘서 다른 쪽 폭을 따로 캐시해야 하므로 getBoundingClientRect 로 함께 읽는다.
       // 읽기를 먼저 — 아래 전환 끄기(쓰기) 뒤에 읽으면 스타일·레이아웃이 한 번 더 강제된다.
-      const geometry = readGeometry(target, header, actions)
+      const geometry = readGeometry(target, header, actions, cover)
       if (!applied.has(target)) {
         // 그 칩의 첫 적용: 새 값으로 위치가 전환을 타고 따라가지 않게 끄고, 다음 프레임에 되돌린다.
         applied.add(target)
@@ -137,15 +144,20 @@ export function useAiActionsWidth() {
       shellObserver.track(header)
       const nextActions = header?.querySelector<HTMLElement>(ACTIONS_SELECTOR) ?? null
       const nextChip = document.querySelector<HTMLElement>(CHIP_SELECTOR)
-      if (actions !== nextActions || chip !== nextChip) {
+      // 미리 보기는 body 포털이라 아래 body 관찰이 붙고 떨어지는 것을 알린다.
+      const nextCover = document.querySelector<HTMLElement>(COVER_ACTIONS_SELECTOR)
+      if (actions !== nextActions || chip !== nextChip || cover !== nextCover) {
         ro.disconnect()
         actions = nextActions
+        cover = nextCover
         chip = nextChip
         // 헤더는 액션이 있을 때만 — 액션 자리를 재는 기준(본문 오른쪽 끝)이다.
         if (header && actions) {
           ro.observe(header)
           ro.observe(actions)
         }
+        // 덮은 화면의 액션은 페이지 헤더와 무관하게 본다 — 늦게 들어오는 HTML 스크립트 스위치도 이 크기 알림으로 다시 잰다.
+        if (cover) ro.observe(cover)
         if (chip) ro.observe(chip)
         // 새로 observe 한 요소는 ResizeObserver 가 첫 알림을 준다 — 즉시 읽지 않는다(커밋 안 강제 레이아웃 방지).
       }
