@@ -22,15 +22,19 @@ import com.workplace.board.repository.PersonRefs;
 import com.workplace.board.service.BoardPermissions.ReadablePost;
 import com.workplace.global.dto.MentionResponse;
 import com.workplace.global.dto.PageResponse;
+import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.global.util.MentionParser;
+import com.workplace.user.dto.UserKind;
+import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -43,7 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 게시글 목록·상세·쓰기·고치기·지우기·조회수·북마크. 없는 글은 404, 있는데 읽을 수 없는 게시판의 글은 403 이며 게시판 권한은 {@link
- * BoardPermissions} 를 거친다.
+ * BoardPermissions} 를 거친다. 작성자·작성일 지정은 ADMIN 역할의 사람만 한다(WP-3446).
  */
 @Service
 @RequiredArgsConstructor
@@ -51,6 +55,10 @@ public class BoardPostService {
 
   /** 한 쪽의 최대 크기 — 넘게 요청하면 줄인다. */
   private static final int MAX_SIZE = 50;
+
+  /** 작성일로 정할 수 있는 가장 이른 시각(WP-3446). */
+  private static final OffsetDateTime MIN_CREATED_AT =
+      OffsetDateTime.parse("1970-01-01T00:00:00+09:00");
 
   private final BoardPostRepository posts;
   private final BoardRepository boards;
@@ -66,6 +74,9 @@ public class BoardPostService {
   private final BoardReadStatusService readStatus;
   private final BoardPostDraftRepository drafts;
   private final AppWebLinks webLinks;
+  private final PermissionChecker permissionChecker;
+  private final BoardAudit audit;
+  private final UserRepository users;
 
   /** 게시판의 글 목록(읽기 권한). */
   @Transactional(readOnly = true)
@@ -174,17 +185,28 @@ public class BoardPostService {
 
   /**
    * 글쓰기(쓰기 권한) — 번호 뽑기와 INSERT 가 한 트랜잭션이라 번호가 겹치지 않는다. draftId 가 있으면 초안을 게시한다(WP-3169): 초안 삭제와 글
-   * 만들기가 한 트랜잭션이고, 글쓴이는 게시한 사람이다. 잠금 순서는 게시판 → 초안.
+   * 만들기가 한 트랜잭션이고, 글쓴이는 게시한 사람이다. 잠금 순서는 게시판 → 초안. 테넌트 관리자는 작성자·작성일을 정할 수 있고(WP-3446), 작성일을 정한 글은 새
+   * 글 알림을 내지 않는다.
    */
   @Transactional
   public PostDetail create(long boardId, long callerId, SavePostRequest request) {
     BoardRow board = permissions.requireWrite(boardId, callerId);
+    requireAuthorshipPermission(callerId, request);
+    Long draftId = request.draftId();
+    if (draftId != null && setsAuthorship(request)) {
+      throw new IllegalArgumentException("초안을 게시할 때는 작성자와 작성일을 바꿀 수 없습니다");
+    }
+    long authorId = request.authorId() == null ? callerId : request.authorId();
+    if (authorId != callerId) {
+      requireMemberAuthor(authorId);
+    }
+    OffsetDateTime createdAt = request.createdAt();
+    requireValidCreatedAt(createdAt);
     PostNotice notice = request.notice() == null ? new PostNotice(null, null) : request.notice();
     // 기능이 켜져 있는지는 게시판을 잠근 뒤의 값으로 본다 — 그사이 저장된 설정을 놓치지 않게.
     BoardRepository.NoticeFeatures features =
         boards.lockForPostWrite(boardId).orElseThrow(BoardNotFoundException::new);
     requireValidNotice(features, new PostNotice(null, null), notice);
-    Long draftId = request.draftId();
     // 내 것이고 이 게시판의 초안이어야 한다 — 먼저 게시·버린 쪽이 있으면 여기서 거절해 글이 두 번 생기지 않는다.
     if (draftId != null && !drafts.deleteForPublish(draftId, boardId, callerId)) {
       throw new BoardDraftGoneException();
@@ -196,25 +218,38 @@ public class BoardPostService {
             postNo,
             request.title(),
             request.body(),
-            callerId,
+            authorId,
+            createdAt,
             notice.mustReadUntil(),
             notice.pinnedUntil(),
             draftId != null);
     // 글쓴이는 필독을 켤 때 자동으로 확인된다(WP-3167).
     if (notice.mustReadUntil() != null) {
-      confirmations.confirm(postId, callerId);
+      confirmations.confirm(postId, authorId);
     }
     if (request.attachmentFileIds() != null) {
       attachments.sync(postId, callerId, request.attachmentFileIds());
     }
     images.sync(boardId, postId, callerId, request.body());
-    announce(boardId, postId, callerId);
+    if (authorId != callerId || createdAt != null) {
+      audit.authorshipChanged(
+          postId,
+          callerId,
+          boardId,
+          true,
+          authorId == callerId ? null : authorChange(callerId, authorId),
+          createdAt == null ? null : new BoardAudit.DateChange(null, createdAt));
+    }
+    // 지난 날짜로 옮겨 온 글은 새 소식이 아니다.
+    if (createdAt == null) {
+      announce(boardId, postId, authorId, callerId);
+    }
     return detail(postId, board, callerId);
   }
 
-  /** 새 글 알림 이벤트 — 받을 사람이 없으면 내지 않는다. 글을 고칠 때는 알리지 않는다. */
-  private void announce(long boardId, long postId, long authorId) {
-    List<Long> recipients = posts.newPostRecipients(boardId, authorId);
+  /** 새 글 알림 이벤트 — 받을 사람이 없으면 내지 않는다. 글을 고칠 때는 알리지 않는다. 작성자 이름으로 알리고, 작성자와 등록한 사람은 받지 않는다. */
+  private void announce(long boardId, long postId, long authorId, long callerId) {
+    List<Long> recipients = posts.newPostRecipients(boardId, List.of(authorId, callerId));
     if (recipients.isEmpty()) return;
     events.publishEvent(
         new BoardPostCreatedEvent(TenantContext.require(), boardId, postId, authorId, recipients));
@@ -222,11 +257,12 @@ public class BoardPostService {
 
   /**
    * 글 고치기 — 화면이 읽은 버전이 지금과 같을 때만. 글 행을 잠근 뒤 버전부터 보므로, 거절되는 저장은 파일을 건드리지 않는다. 제목·본문·첨부가 하나도 안 바뀌면
-   * 버전·수정 시각·「수정됨」을 그대로 둔다. 필독·고정 날짜만 바뀌면 버전만 올리고 수정 시각·「수정됨」은 둔다(WP-3167).
+   * 버전·수정 시각·「수정됨」을 그대로 둔다. 필독·고정 날짜(WP-3167)나 작성자·작성일(WP-3446)만 바뀌면 버전만 올리고 수정 시각·「수정됨」은 둔다.
    */
   @Transactional
   public PostDetail update(long postId, long userId, SavePostRequest request) {
     ReadablePost access = editable(postId, userId);
+    requireAuthorshipPermission(userId, request);
     if (request.version() == null) {
       throw new IllegalArgumentException("글 버전이 필요합니다");
     }
@@ -254,7 +290,19 @@ public class BoardPostService {
             || !before.body().equals(request.body())
             || !current.equals(wanted);
     boolean noticeChanged = !notice.equals(stored);
-    if (!contentChanged && !noticeChanged) {
+    // 저장된 작성자를 그대로 보내면 구성원인지 다시 보지 않는다 — 떠난 사람의 글도 고칠 수 있게.
+    boolean authorChanged =
+        request.authorId() != null && !request.authorId().equals(before.authorId());
+    if (authorChanged) {
+      requireMemberAuthor(request.authorId());
+    }
+    requireValidCreatedAt(request.createdAt());
+    boolean dateChanged =
+        request.createdAt() != null
+            && !request.createdAt().toInstant().equals(before.createdAt().toInstant());
+    boolean authorshipChanged = authorChanged || dateChanged;
+    Long authorId = authorChanged ? request.authorId() : before.authorId();
+    if (!contentChanged && !noticeChanged && !authorshipChanged) {
       return detail(postId, access.board(), userId);
     }
     boolean saved =
@@ -264,17 +312,29 @@ public class BoardPostService {
     if (!saved) {
       throw new BoardPostConflictException();
     }
+    if (authorshipChanged) {
+      posts.updateAuthorship(
+          postId, authorId, dateChanged ? request.createdAt() : before.createdAt());
+      audit.authorshipChanged(
+          postId,
+          userId,
+          access.board().id(),
+          false,
+          authorChanged ? authorChange(before.authorId(), authorId) : null,
+          dateChanged ? new BoardAudit.DateChange(before.createdAt(), request.createdAt()) : null);
+    }
     if (noticeChanged) {
       posts.updateNotice(postId, notice.mustReadUntil(), notice.pinnedUntil());
-      if (startsNewRound(stored.mustReadUntil(), notice.mustReadUntil())) {
-        // 새 회차는 모두 다시 확인한다. 고친 사람이 아니라 글쓴이가 확인된 것으로 시작한다. 다시 알린 날은 남긴다 — 지우면 껐다 켜기를
-        // 되풀이해 하루에 몇 번이고 보낼 수 있다.
-        confirmations.clear(postId);
-        Long authorId = access.post().authorId();
-        if (authorId != null) {
-          confirmations.confirm(postId, authorId);
-        }
-      }
+    }
+    boolean newRound = startsNewRound(stored.mustReadUntil(), notice.mustReadUntil());
+    if (newRound) {
+      // 새 회차는 모두 다시 확인한다. 고친 사람이 아니라 글쓴이가 확인된 것으로 시작한다. 다시 알린 날은 남긴다 — 지우면 껐다 켜기를
+      // 되풀이해 하루에 몇 번이고 보낼 수 있다.
+      confirmations.clear(postId);
+    }
+    // 새 회차나 바뀐 작성자는 확인된 것으로 시작한다. 작성자만 바뀌면 다른 사람의 확인은 둔다.
+    if ((newRound || (authorChanged && notice.mustReadUntil() != null)) && authorId != null) {
+      confirmations.confirm(postId, authorId);
     }
     if (contentChanged) {
       // 제목·본문만 바뀐 저장은 첨부를 다시 쓰지 않는다.
@@ -327,10 +387,60 @@ public class BoardPostService {
   public void delete(long postId, long userId) {
     ReadablePost access = editable(postId, userId);
     boards.lockForPostWrite(access.board().id());
-    posts.lockContent(postId).orElseThrow(BoardPostNotFoundException::new);
+    BoardPostRepository.Content locked =
+        posts.lockContent(postId).orElseThrow(BoardPostNotFoundException::new);
+    // 권한을 본 뒤 작성자가 바뀌었을 수 있다 — 잠근 뒤의 작성자로 다시 본다(WP-3446).
+    if (!canEdit(locked.authorId(), access.board(), userId)) {
+      throw new BoardForbiddenException();
+    }
     images.handOverBeforeDelete(access.board().id(), postId);
     files.expireFilesOfPost(postId);
     posts.delete(postId);
+  }
+
+  /** 작성자·작성일을 정하는 요청인가. */
+  private static boolean setsAuthorship(SavePostRequest request) {
+    return request.authorId() != null || request.createdAt() != null;
+  }
+
+  /** 두 값 중 하나라도 보내면(저장된 값과 같아도) ADMIN 역할의 사람이어야 한다 — AI 계정은 역할이 있어도 안 된다(WP-3446). */
+  private void requireAuthorshipPermission(long userId, SavePostRequest request) {
+    if (!setsAuthorship(request)) {
+      return;
+    }
+    if (!permissionChecker.userHasRole(userId, "ADMIN") || !isHuman(userId)) {
+      throw new BoardForbiddenException("작성자와 작성일은 관리자만 바꿀 수 있습니다");
+    }
+  }
+
+  /** 작성자는 이 워크스페이스의 사람 구성원(정지 포함)만 된다. */
+  private void requireMemberAuthor(long authorId) {
+    if (!membershipGuard.nonMemberUserIds(List.of(authorId)).isEmpty() || !isHuman(authorId)) {
+      throw new IllegalArgumentException("작성자는 이 워크스페이스의 구성원이어야 합니다");
+    }
+  }
+
+  private boolean isHuman(long userId) {
+    return users.findById(userId).filter(u -> !UserKind.isAgent(u.kind())).isPresent();
+  }
+
+  /** 작성일은 1970-01-01 0시(KST)부터 지금까지 — 아래 한계는 연도를 잘못 넣은 값(24 → 0024 년)을 막는다. */
+  private static void requireValidCreatedAt(OffsetDateTime createdAt) {
+    if (createdAt == null) {
+      return;
+    }
+    if (createdAt.isBefore(MIN_CREATED_AT)) {
+      throw new IllegalArgumentException("작성일은 1970년 1월 1일 이후여야 합니다");
+    }
+    if (createdAt.isAfter(OffsetDateTime.now())) {
+      throw new IllegalArgumentException("작성일은 지금보다 앞이어야 합니다");
+    }
+  }
+
+  /** 감사 로그에 남길 작성자 바꿈 — 이름까지 남겨 계정이 지워져도 알아볼 수 있게 한다. */
+  private BoardAudit.AuthorChange authorChange(Long from, Long to) {
+    Map<Long, PersonRef> refs = people.byIds(Arrays.asList(from, to));
+    return new BoardAudit.AuthorChange(PersonRefs.of(refs, from), PersonRefs.of(refs, to));
   }
 
   /** 상세를 열 때 화면이 한 번 부르는 조회수 올리기. */

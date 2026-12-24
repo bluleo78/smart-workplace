@@ -34,6 +34,7 @@ import com.workplace.notify.repository.NotificationSettingRepository;
 import com.workplace.notify.service.NotificationService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.SqlStatementCounter;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -265,10 +266,59 @@ class BoardNotificationTest extends IntegrationTestBase {
     member(baseDsl, boardId, reader);
     long postId = publish(boardId, author, "점검 안내");
 
-    posts.update(postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L, null, null));
+    posts.update(
+        postId, author, new SavePostRequest("고친 제목", "고친 본문", null, 0L, null, null, null, null));
 
     assertThat(created()).hasSize(1);
     assertThat(recipients(postId)).containsExactly(reader);
+  }
+
+  /* ───────── 작성자·작성일 지정(WP-3446) ───────── */
+
+  @Test
+  void chosen_author_is_actor_and_neither_author_nor_registrar_is_notified() {
+    long boardId = board(baseDsl, "공지", "MEMBERS", null);
+    long registrar = manager(baseDsl);
+    long author = human(baseDsl);
+    long reader = human(baseDsl);
+    List.of(registrar, author, reader).forEach(u -> member(baseDsl, boardId, u));
+
+    long postId =
+        posts
+            .create(
+                boardId,
+                registrar,
+                new SavePostRequest("대신 등록", "본문", null, null, null, null, author, null))
+            .id();
+    dispatcher.onBoardPostCreated(created().getLast());
+
+    assertThat(created().getLast().actorId()).isEqualTo(author);
+    assertThat(recipients(postId)).containsExactly(reader);
+  }
+
+  @Test
+  void dated_post_and_authorship_edit_send_nothing() {
+    long boardId = board(baseDsl, "공지", "MEMBERS", null);
+    long registrar = manager(baseDsl);
+    long author = human(baseDsl);
+    long reader = human(baseDsl);
+    List.of(registrar, author, reader).forEach(u -> member(baseDsl, boardId, u));
+    OffsetDateTime past = OffsetDateTime.parse("2024-03-04T09:30:00+09:00");
+
+    long postId =
+        posts
+            .create(
+                boardId,
+                registrar,
+                new SavePostRequest("옛 글", "본문", null, null, null, null, null, past))
+            .id();
+    assertThat(created()).isEmpty();
+
+    posts.update(
+        postId,
+        registrar,
+        new SavePostRequest("옛 글", "본문", null, 0L, null, null, author, past.minusDays(1)));
+    assertThat(created()).isEmpty();
   }
 
   /** 커밋 뒤 리스너 배선 — 커밋한 글만 알리고, 되돌린 글은 알리지 않는다(실제 트랜잭션이 필요해 테스트 트랜잭션을 끈다). */
@@ -422,7 +472,10 @@ class BoardNotificationTest extends IntegrationTestBase {
     long discarded = draft(boardId, agent, reviewer, "버릴 초안");
     assertThat(notifications.countUnread(reviewer)).isEqualTo(2);
 
-    posts.create(boardId, reviewer, new SavePostRequest("게시", "본문", null, null, null, published));
+    posts.create(
+        boardId,
+        reviewer,
+        new SavePostRequest("게시", "본문", null, null, null, published, null, null));
     drafts.discard(discarded, reviewer);
 
     assertThat(notifications.listRecent(reviewer, 20, 0)).isEmpty();
@@ -463,7 +516,7 @@ class BoardNotificationTest extends IntegrationTestBase {
   }
 
   private static SavePostRequest request(String title) {
-    return new SavePostRequest(title, "본문", null, null, null, null);
+    return new SavePostRequest(title, "본문", null, null, null, null, null, null);
   }
 
   private List<BoardPostCreatedEvent> created() {

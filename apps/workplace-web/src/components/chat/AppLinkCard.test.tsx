@@ -2,7 +2,7 @@
 // 비구성원에게는 비밀번호·만료 링크의 이름이 화면에 나오지 않는다(서버가 이름 대신 고정 제목을 주거나 410 으로 답한다).
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppLinkCard as AppLinkCardData } from '@/api/appLinks'
 import type { AppLink } from '@/lib/appLinks'
@@ -211,6 +211,22 @@ describe('AppLinkCard — 게시판 글 링크(WP-3168)', () => {
     await waitFor(() => expect(screen.getByTestId(TEST_ID)).not.toHaveAttribute('data-state', 'loading'))
     return screen.getByTestId(TEST_ID)
   }
+
+  // 날짜 표기가 올해인지에 따라 달라 「지금」을 고정한다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-24T12:00:00+09:00'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('올해가 아닌 글은 연도까지 보인다(WP-3446)', async () => {
+    await renderPost({
+      kind: 'BOARD_POST', title: '옛 규정', boardName: '공지사항', authorName: '김경영', sentAt: '2024-03-04T03:00:00Z',
+    })
+    expect(screen.getByTestId(`${TEST_ID}-meta`).textContent).toBe('게시판 · 공지사항 · 김경영 · 2024-03-04')
+  })
 
   it('첫 줄은 제목, 둘째 줄은 「게시판 · 게시판 이름 · 작성자 · MM-DD」, 누르면 앱 안에서 글로 간다', async () => {
     const card = await renderPost({

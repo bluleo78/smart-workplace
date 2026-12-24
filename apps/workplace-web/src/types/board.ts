@@ -118,6 +118,10 @@ export interface SaveBoardPostRequest {
   version?: number
   /** 빼면 만들 때는 없음, 고칠 때는 그대로. 있으면 두 날짜를 통째로 바꾼다(WP-3167). */
   notice?: BoardPostNotice
+  /** 테넌트 관리자만(WP-3446) — 빼면 그대로(새 글은 나). */
+  authorId?: number
+  /** 테넌트 관리자만(WP-3446). +09:00 을 붙인 시각 — 빼면 그대로(새 글은 등록 시각). */
+  createdAt?: string
   /** 게시할 AI 초안(WP-3169) — 새 글에만. 그사이 게시·버려졌으면 409 BOARD_DRAFT_GONE. */
   draftId?: number
 }

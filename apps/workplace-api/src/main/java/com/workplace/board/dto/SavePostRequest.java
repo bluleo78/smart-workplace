@@ -4,6 +4,7 @@ import com.workplace.global.util.SingleLineTitles;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -22,7 +23,10 @@ public record SavePostRequest(
     // 필독·상단 고정(WP-3167) — null 이면 만들 때는 없음, 고칠 때는 그대로.
     PostNotice notice,
     // 게시할 초안(WP-3169) — 글을 만들 때만 쓴다. 고칠 때 오면 400.
-    Long draftId) {
+    Long draftId,
+    // 작성자·작성일 지정(WP-3446) — 테넌트 관리자만. null 이면 바꾸지 않는다(만들 때는 나·지금).
+    Long authorId,
+    OffsetDateTime createdAt) {
 
   /** 본문 최대 글자 수 — 노트 본문과 같다. 그림은 첨부로 따로 올라가 본문엔 주소만 들어간다. */
   public static final int BODY_MAX = 1_000_000;
