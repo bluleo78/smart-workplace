@@ -52,7 +52,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * WP-1392: 노트 첨부·이슈 본문 이미지도 「드라이브로 저장」하면 drive_file 이 같은 file 행을 가리킨다. 드라이브 쪽을 영구 삭제(휴지통 비우기·공간
  * 삭제처럼 file 에 만료를 거는 경로, 그리고 회귀로 개별 영구 삭제·보존기간 정리)해도 원래 자리에 아직 보이는(강등 안 된) 첨부의 file 에는 만료가 걸리지 않고,
- * 정리 스윕을 돌려도 첨부·file 행·디스크 원본이 남는다. 강등된(본문에서 뺀) 것은 보호하지 않는다 — 원래 도메인이 이미 회수로 넘긴 file 이다.
+ * 정리 스윕을 돌려도 첨부·file 행·디스크 원본이 남는다. 강등된(본문에서 뺀) 것은 강등 유예가 끝나는 시각에 만료된다(WP-3460) — 유예가 지났으면 원래 도메인이
+ * 이미 회수로 넘긴 file 이라 바로 회수한다.
  *
  * <p>스윕은 package-private {@code cleanupExpiredForCurrentTenant} 를 같은 트랜잭션에서 직접
  * 부른다(FileCleanupServiceTest 와 같은 방식) — 그래서 이 테스트는 file.service 패키지에 둔다. 테넌트#1 트랜잭션 안에서 돌고 롤백된다.
@@ -159,11 +160,11 @@ class DrivePurgeImportedSourceSweepTest extends IntegrationTestBase {
   }
 
   /**
-   * 대조 — 본문에서 뺀(강등 표시된) 노트 첨부는 보호하지 않는다: 드라이브 영구 삭제가 만료를 걸고 스윕이 file·원본·매핑을 회수한다. 드라이브가 쓰는 동안 강등은
-   * 표시만 하고 만료를 걸지 않았으므로, 회수는 드라이브 영구 삭제가 맡는다.
+   * 대조 — 본문에서 뺀 지 유예가 지난 노트 첨부는 남기지 않는다: 드라이브 영구 삭제가 바로 만료를 걸고 스윕이 file·원본·매핑을 회수한다. 드라이브가 쓰는 동안
+   * 강등은 표시만 하고 만료를 걸지 않았으므로, 회수는 드라이브 영구 삭제가 맡는다.
    */
   @Test
-  void 본문에서_뺀_노트_첨부는_드라이브_영구삭제_뒤_스윕이_회수한다() throws IOException {
+  void 유예가_지난_노트_첨부는_드라이브_영구삭제_뒤_스윕이_바로_회수한다() throws IOException {
     long page = seedWikiPage();
     Path blob = blob();
     long fileId = seedPermanentFile(blob);
@@ -172,6 +173,11 @@ class DrivePurgeImportedSourceSweepTest extends IntegrationTestBase {
     DriveFileResponse imported = linkService.importAttachment(me, spaceId, null, fileId);
     wikiAttachmentService.syncReferences(page, "");
     assertThat(expiresAtOf(fileId)).as("드라이브가 쓰는 동안은 만료 없음").isNull();
+    // 강등한 지 169시간 — 기본 유예(168시간)가 지난 상태
+    dsl.update(WIKI_PAGE_ATTACHMENT)
+        .set(WIKI_PAGE_ATTACHMENT.DEMOTED_AT, OffsetDateTime.now(ZoneOffset.UTC).minusHours(169))
+        .where(WIKI_PAGE_ATTACHMENT.FILE_ID.eq(fileId))
+        .execute();
 
     driveFileService.delete(me, imported.id());
     trashService.emptyTrash(me, spaceId);

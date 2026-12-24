@@ -1,6 +1,8 @@
 package com.workplace.file.api;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.Set;
 import org.jooq.Condition;
 import org.jooq.Field;
@@ -54,6 +56,17 @@ public interface AttachmentBindingLookup {
    */
   default Condition notVisiblyBound(Field<Long> fileId) {
     return DSL.noCondition();
+  }
+
+  /**
+   * {@code fileId} 열의 파일이 이 정션에서 강등됐을 때 그 유예가 끝나는 시각의 SQL 식(WP-3460) — 상관 서브쿼리라 다른 쿼리에 끼운다. 강등된 행이
+   * 없으면 SQL NULL. 드라이브 영구 삭제는 이 시각으로 만료를 걸어, 본문에서 뺀 이미지를 유예 동안 남긴다({@link
+   * AttachmentBindings#expiryFrom}).
+   *
+   * <p>기본은 빈 값 — 강등 유예가 없는 정션이다.
+   */
+  default Optional<Field<OffsetDateTime>> graceEnd(Field<Long> fileId) {
+    return Optional.empty();
   }
 
   /**
