@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { useLatest } from '@/hooks/useLatest'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { withTimeout } from '@/lib/withTimeout'
 
 import { wikiApi } from '../../../api/wiki'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
@@ -20,6 +21,13 @@ import { deriveHtmlLock, holderLabel, HTML_DRAFT_KEPT_TAIL, sameInstant, UNLOCKE
 export const HTML_EDIT_HEARTBEAT_MS = 30_000
 /** 입력이 이만큼 없으면 편집을 끝낸다(서버 잠금 만료와 같은 10분). 고치던 내용은 임시 저장본으로 남는다. */
 export const HTML_EDIT_IDLE_MS = 10 * 60_000
+/**
+ * 편집을 끝내기 전 마지막 신호의 응답을 기다리는 최대 시간(ms, WP-3469) — 그동안 입력을 막으므로(inputBlocked) 응답이 늦어도 편집이 오래 묶이지 않게 한다.
+ * 넘으면 연결 끊김과 같게 본다 — 닫지 않고 다음 간격에 다시 보낸다.
+ */
+export const HTML_EDIT_END_WAIT_MS = 10_000
+/** 끝내기 전 마지막 신호가 실패했을 때의 안내(WP-3469) — 닫지 않은 까닭과, 다시 보내는 동안 내용을 챙길 길을 알린다. */
+const END_FAILED_MESSAGE = '고치던 내용을 서버에 남기지 못해 편집을 끝내지 않았습니다. 잠시 뒤 다시 시도합니다 — 필요하면 「소스」에서 내용을 복사해 두세요'
 /** 남이 잠근 동안 잠금 상태를 다시 받는 간격(ms) — 입력이 없어 저절로 풀린 잠금은 알림(SSE)이 없어서 가볍게 다시 본다. */
 export const HTML_LOCK_POLL_MS = 60_000
 
@@ -75,6 +83,8 @@ function isSessionLock(lock: WikiHtmlLockStatus | undefined, s: LockSession): bo
  * - 입력이 10분 없거나, 잠금이 이 세션 것이 아니게 됐거나(강제 풀기·남·내 다른 창), 화면을 떠나면 편집을 끝내고 내용은 임시 저장본으로 남긴다.
  * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
  *   서버에 더 남길 수 없어 화면의 내용을 복사해 둘 수 있게. 화면은 editing.accessLost 로 알린다.
+ * - inputBlocked: 끝내기 전 마지막 신호의 결과를 기다리는 중 — 화면은 그동안 입력을 막는다(잠금을 이미 잃었으면 그사이 입력은 남길 곳이 없다).
+ *   신호가 연결 끊김·5xx 로 실패하면 끝내지 않고 이어 고치게 두며 다음 간격에 다시 보낸다(잠금을 이미 잃었으면 그때까지 입력은 계속 막는다).
  * - forceRelease: 「잠금 풀기」(스페이스 소유자) — 편집하던 사람의 내용은 그 사람의 임시 저장본으로 남는다.
  *
  * lock 은 useWikiHtmlLock 의 결과, userId 는 나다. onBegin 은 편집을 시작할 때(새로·이어 고치기) 시작 소스로 불린다 — 화면이 편집 화면을 그 소스로 띄운다(WP-1309). saving 인 동안은 잠금을 잃은 것으로 보지 않는다 — 내 저장이 푼 잠금의 알림이 저장 응답보다 먼저 와도 「잠금이 풀려
@@ -106,6 +116,13 @@ export function useHtmlEditSession(
   const lastSentHtml = useRef<string | null>(null)
   // 마지막 신호의 결과를 기다리며 끝내는 중인 세션 — 그사이 또 끝내라는 판정이 와도 한 번만 끝낸다.
   const endingRef = useRef<LockSession | null>(null)
+  const [ending, setEndingState] = useState(false)
+  // 마지막 신호가 실패해 끝내지 못한 세션 — 잠금까지 잃었으면 다시 보내 끝낼 때까지 입력을 계속 막는다(서버가 그사이 입력을 받아 주지 않는다).
+  const [endFailed, setEndFailed] = useState<LockSession | null>(null)
+  const setEnding = useCallback((s: LockSession | null) => {
+    endingRef.current = s
+    setEndingState(s != null)
+  }, [])
   // 응답을 기다리는 신호 — 편집을 끝내거나 떠날 때 이 결과를 받은 뒤 잠금을 푼다(풀기가 먼저 닿으면 서버가 소스를 남기지 않는다).
   const inFlight = useRef<Promise<WikiHtmlLockStatus> | null>(null)
   // 저장 중인지 — 마지막 신호를 기다리는 사이 「저장」을 눌렀으면 저장 결과가 편집을 끝낼지 정한다.
@@ -133,9 +150,10 @@ export function useHtmlEditSession(
 
   // 편집 중 신호 — 마지막으로 남긴 소스와 같으면 소스 없이(시각만 미룬다) 보낸다. 남기면 lastSentHtml 을 바꾼다.
   // 403·404 는 다시 보내도 같다 — 아직 이 세션을 편집 중이면 여기서 권한 상실로 표시한다(WP-3469). 부르는 쪽은 그 밖의 실패만 정한다.
+  // probe 면 늘 소스 없이 보낸다 — 권한이 남아 있는지만 본다.
   const sendHeartbeat = useCallback(
-    (s: LockSession, cur: HtmlEditing) => {
-      const html = cur.html === lastSentHtml.current ? undefined : cur.html
+    (s: LockSession, cur: HtmlEditing, probe = false) => {
+      const html = probe || cur.html === lastSentHtml.current ? undefined : cur.html
       const sent = wikiApi
         .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.baseVersion } : {}) })
         .then((r) => {
@@ -183,41 +201,48 @@ export function useHtmlEditSession(
   )
 
   // 편집을 끝내고 내용은 임시 저장본으로 남긴다(잠금만 푼다). 입력이 없을 때·잠금을 잃었을 때·묻는 창을 답 없이 닫을 때.
-  // 보내지 않은 입력이나 응답을 기다리는 신호가 있으면 그 결과를 받은 뒤 닫는다 — 403·404 면 남길 곳이 없으니 닫지 않고 권한 상실로 알린다(WP-3469).
+  // 고친 것이 있으면 마지막 신호의 결과를 받은 뒤 닫는다 — 403·404 면 남길 곳이 없으니 닫지 않고 권한 상실로 알린다(WP-3469). 보낼 입력이 없으면
+  // 소스 없는 신호로 권한만 확인한다. answered: 방금 신호의 응답을 받고 끝내는 것이라 확인이 필요 없다.
   const endKeepingDraft = useCallback(
-    (message?: string) => {
+    (message?: string, answered = false) => {
       const s = sessionRef.current
       // 권한을 잃은 뒤에는 화면이 고치던 내용의 마지막 자리라 저절로 닫지 않는다.
       if (editingRef.current?.accessLost || (s && endingRef.current === s)) return
-      const finish = () => {
+      const finish = (text = message) => {
         const cur = editingRef.current
         setEditing(null)
         setResume(null)
         flushAndRelease(cur)
-        if (message) toast.info(message)
+        if (text) toast.info(text)
       }
       const cur = editingRef.current
-      const last = s && cur ? flushPending(s, cur) : null
+      let last = s && cur ? flushPending(s, cur) : null
+      if (s && cur?.edited && !answered) last ??= sendHeartbeat(s, cur, true)
       if (!s || !last) {
         finish()
         return
       }
-      endingRef.current = s
+      setEnding(s)
       // 기다리는 사이 저장·취소·화면 떠나기로 끝났거나 「저장」이 먼저 권한 상실을 알렸으면 아무것도 하지 않는다.
       // 저장 중이면 닫지 않는다 — 저장이 실패하면 잠금 잃음 effect·10분 판정이 다시 끝낸다.
       // 그사이 다시 입력했고 잠금도 이 세션 것이면(mine) 이어서 고친다.
-      void last
-        .then(
-          (status) => status.mine,
-          () => false,
-        )
-        .then((mine) => {
-          endingRef.current = null
-          if (sessionRef.current !== s || editingRef.current?.accessLost || savingRef.current || (mine && unsent.current)) return
-          finish()
-        })
+      // 신호가 연결 끊김·5xx 로 실패하거나 응답이 너무 늦으면(status 없음) 닫지 않는다 — 남았는지 모르는 입력을 다음 간격에 다시 보내고, 그 응답이나 10분 판정이 다시 끝낸다.
+      void withTimeout(last.catch(() => null), HTML_EDIT_END_WAIT_MS).then((status) => {
+        if (endingRef.current === s) setEnding(null)
+        if (sessionRef.current !== s || editingRef.current?.accessLost) return
+        if (status == null) {
+          unsent.current = true
+          setEndFailed(s)
+          // 간격마다 되풀이될 수 있어 같은 id 로 하나만 띄운다.
+          toast.warning(END_FAILED_MESSAGE, { id: `html-edit-end-failed-${pageId}` })
+          return
+        }
+        if (savingRef.current || (status.mine && unsent.current)) return
+        // 무입력으로 끝내려던 사이 잠금을 잃었으면 그 까닭을 알린다.
+        finish(status.mine ? message : lostLockMessage(deriveHtmlLock(status, userId, undefined)))
+      })
     },
-    [flushAndRelease, flushPending, savingRef, setEditing],
+    [flushAndRelease, flushPending, pageId, savingRef, sendHeartbeat, setEditing, setEnding, userId],
   )
 
   const begin = useCallback(
@@ -226,11 +251,14 @@ export function useHtmlEditSession(
       // 이어 고치면 지금 소스를 다음 신호에 그대로 남긴다(새 base 로). 새로 시작하면 입력 전까지 보낼 것이 없다.
       unsent.current = fromDraft
       lastSentHtml.current = null
+      // 앞 편집을 끝내기를 기다리던 중에 취소하고 다시 시작했어도 새 편집은 막히지 않는다.
+      setEnding(null)
+      setEndFailed(null)
       setResume(null)
       setEditing({ html, baseVersion, edited: fromDraft })
       onBeginRef.current?.(html)
     },
-    [setEditing],
+    [setEditing, setEnding],
   )
 
   const start = useMutation({
@@ -295,8 +323,8 @@ export function useHtmlEditSession(
       .releaseHtmlLock(pageId, { token: s.token })
       .then(() => clearOwnLock(s))
       .catch((e) => {
-        // 권한을 잃은 뒤의 풀기 거절은 이미 알린 일이다 — 다시 알리지도, 잠금 상태를 다시 받지도 않는다.
-        if (accessLost) return
+        // 권한을 잃은 뒤의 풀기 거절(403·404)은 이미 알린 일이다 — 다시 알리지도, 잠금 상태를 다시 받지도 않는다. 연결 끊김·5xx 는 알린다.
+        if (accessLost && isNotFoundOrForbiddenError(e)) return
         handleApiError(e, '편집을 취소하지 못했습니다')
         void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(pageId) })
       })
@@ -356,7 +384,7 @@ export function useHtmlEditSession(
           if (sessionRef.current !== s || editingRef.current?.accessLost) return
           qc.setQueryData(wikiKeys.htmlLock(pageId), status)
           // 신호 응답의 mine 은 세션으로 가린다 — 안내 문구(내 다른 창인지)는 쥔 사람으로 다시 가린다.
-          if (!status.mine) endKeepingDraft(lostLockMessage(deriveHtmlLock(status, userId, undefined)))
+          if (!status.mine) endKeepingDraft(lostLockMessage(deriveHtmlLock(status, userId, undefined)), true)
         })
         .catch(() => {
           // 신호가 실패하면(연결 끊김·5xx) 다음 간격에 다시 보낸다. 권한을 잃었으면(sendHeartbeat 가 표시) 위에서 돌아가 보내지 않는다.
@@ -378,5 +406,8 @@ export function useHtmlEditSession(
   // 화면을 떠나면(다른 페이지로 이동) 고치던 내용을 남기고 잠금을 푼다 — 다른 사람이 10분을 기다리지 않게. 이어 고칠지 묻는 중이었어도 쥔 잠금을 푼다.
   useEffect(() => () => flushAndRelease(editingRef.current), [flushAndRelease])
 
-  return { editing, resume, start, answerResume, dismissResume, change, cancel, rebase, lockToken, finishSaved, markAccessLost, forceRelease }
+  // 권한을 잃은 뒤에는 화면이 마지막 자리라 막지 않는다(기다리는 사이 「저장」이 먼저 거절된 경우).
+  const inputBlocked = !editing?.accessLost && (ending || (endFailed != null && !isSessionLock(lock, endFailed)))
+
+  return { editing, inputBlocked, resume, start, answerResume, dismissResume, change, cancel, rebase, lockToken, finishSaved, markAccessLost, forceRelease }
 }
