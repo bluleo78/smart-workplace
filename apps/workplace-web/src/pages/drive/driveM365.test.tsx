@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 드라이브 「Microsoft 365」(WP-2992) — 사이드바 묶음의 연결 상태별 표시·이동·연결 요청을 renderScreen 으로 본다.
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { act } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
@@ -16,6 +17,7 @@ import { closeSendToChat, sendToChatTarget } from '@/lib/sendToChat'
 import { DriveM365FileLink } from '@/pages/drive/DriveM365FileLink'
 import { DriveM365LibraryView } from '@/pages/drive/DriveM365LibraryView'
 import { settleHistory } from '@/test/history'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { M365AccountLibraries, M365LibrariesResponse, SharePointFolderResponse, SharePointItem } from '@/types/m365Drive'
@@ -91,6 +93,7 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(screen.queryByTestId('drive-m365-header')).not.toBeInTheDocument()
     expect(screen.queryByTestId('drive-m365-divider')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Microsoft 계정 연결' })).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('drive.m365.unconfigured')).toBe('1')
   })
 
   test('권한 없음 계정 — 안내 문구와 「권한 요청」, 누르면 ?sharepoint=true', async () => {
@@ -206,7 +209,8 @@ describe('사이드바 Microsoft 365 묶음', () => {
       path: '/drive/spaces/1',
       handlers: sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] }),
     })
-    const toggle = await screen.findByRole('button', { name: 'Microsoft 365' })
+    await screen.findByTestId('drive-m365-libraries')
+    const toggle = screen.getByRole('button', { name: 'Microsoft 365' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -223,10 +227,13 @@ describe('사이드바 Microsoft 365 묶음', () => {
   test('접은 뒤 다시 띄워도 접힌 채다', async () => {
     const handlers = sidebarHandlers({ configured: true, connected: true, accounts: [okAccount()] })
     const first = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
-    await first.user.click(await screen.findByRole('button', { name: 'Microsoft 365' }))
+    await screen.findByTestId('drive-m365-libraries')
+    await first.user.click(screen.getByRole('button', { name: 'Microsoft 365' }))
     first.unmount()
-    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
-    expect(await screen.findByRole('button', { name: 'Microsoft 365' })).toHaveAttribute('aria-expanded', 'false')
+    const second = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    // 제목은 로딩 중에도 보이므로 조회가 끝난 뒤에 본다.
+    await waitFor(() => expect(second.queryClient.getQueryState(m365DriveKeys.libraries())?.status).toBe('success'))
+    expect(screen.getByRole('button', { name: 'Microsoft 365' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByTestId('drive-m365-libraries')).not.toBeInTheDocument()
   })
 
@@ -320,44 +327,126 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(await screen.findByText('표시할 라이브러리가 없습니다')).toBeInTheDocument()
   })
 
-  test('조회 실패(설정 여부를 모름) — 묶음 전체를 숨기고 공간 목록은 그대로', async () => {
-    let libraryCalls = 0
-    renderScreen(<DriveSidebar />, {
-      path: '/drive/spaces/1',
-      handlers: [
-        http.get('/api/v1/drive/m365/libraries', () => {
-          libraryCalls++
-          return HttpResponse.json({ message: 'x' }, { status: 500 })
-        }),
-        ...sidebarHandlers(500),
-      ],
-    })
-    expect(await screen.findByTestId('drive-spaces-header')).toBeInTheDocument()
-    // libraries 요청이 실제로 실패로 끝난 뒤에 부재를 본다.
-    await waitFor(() => expect(libraryCalls).toBeGreaterThan(0))
-    await new Promise((r) => setTimeout(r, 100))
-    expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('drive-m365-error')).not.toBeInTheDocument()
+  /**
+   * libraries 응답을 손으로 푸는 핸들러 — reply(n) 이 n 번째 요청의 응답(promise 를 돌려주면 풀 때까지 막힌다).
+   * 사이드바 나머지 핸들러보다 앞에 둔다.
+   */
+  function librariesHandlers(reply: (call: number) => Response | Promise<Response>) {
+    const calls = { count: 0 }
+    const handlers = [
+      http.get('/api/v1/drive/m365/libraries', () => reply(++calls.count)),
+      ...sidebarHandlers(500),
+    ]
+    return { calls, handlers }
+  }
+
+  const fail = () => HttpResponse.json({ message: 'x' }, { status: 500 })
+  const succeed = () => HttpResponse.json({ configured: true, connected: true, accounts: [okAccount()] })
+  /** 끝나지 않는 응답 — 로딩 상태를 붙잡아 둔다. */
+  const never = () => new Promise<Response>(() => {})
+
+  /** 문이 풀릴 때까지 막혀 있는 성공 응답. */
+  const succeedAfter = async (held: Promise<void>) => {
+    await held
+    return succeed()
+  }
+
+  /** libraries 조회가 실패로 끝날 때까지 기다린다 — 「없음」 단언이 로딩 중에 거짓 통과하지 않게. */
+  const waitForQueryError = (queryClient: QueryClient) =>
+    waitFor(() => expect(queryClient.getQueryState(m365DriveKeys.libraries())?.status).toBe('error'))
+
+  test('로딩 중에도 제목과 로딩 표시가 바로 보이고, 응답이 오면 그 자리가 목록으로 바뀐다', async () => {
+    const response = gate()
+    const { handlers } = librariesHandlers(() => succeedAfter(response.promise))
+    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    expect(await screen.findByTestId('drive-m365-header')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Microsoft 365 목록을 불러오는 중' })).toBe(
+      screen.getByTestId('drive-m365-loading'),
+    )
+    act(() => response.release())
+    expect(await screen.findByTestId('drive-m365-libraries')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-loading')).not.toBeInTheDocument()
   })
 
-  test('로딩 중에는 머리도 그리지 않는다', async () => {
-    let requested = false
-    renderScreen(<DriveSidebar />, {
-      path: '/drive/spaces/1',
-      handlers: [
-        // 끝나지 않는 libraries 핸들러를 맨 앞에 둬 나머지 목록 순서와 무관하게 이긴다.
-        http.get('/api/v1/drive/m365/libraries', async () => {
-          requested = true
-          await delay('infinite')
-          return HttpResponse.json({})
-        }),
-        ...sidebarHandlers({ configured: true, connected: false, accounts: [] }),
-      ],
-    })
-    expect(await screen.findByTestId('drive-spaces-header')).toBeInTheDocument()
-    await waitFor(() => expect(requested).toBe(true))
+  test('접어 둔 상태면 로딩 중에도 접힌 채다', async () => {
+    window.localStorage.setItem('drive.m365.open', '0')
+    const { calls, handlers } = librariesHandlers(never)
+    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await waitFor(() => expect(calls.count).toBe(1))
+    expect(screen.getByRole('button', { name: 'Microsoft 365' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('drive-m365-loading')).not.toBeInTheDocument()
+  })
+
+  test('조회 실패 — 제목은 남고 안내와 다시 시도가 보이며, 누르면 목록이 나온다', async () => {
+    // jsdom 은 레이아웃이 없어 getClientRects 가 비어 모두 「보이지 않음」이다 — LoadErrorState 의 초점 이동을 보려면 흉내 낸다.
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+    const response = gate()
+    const { calls, handlers } = librariesHandlers((n) => (n === 1 ? fail() : succeedAfter(response.promise)))
+    const { user } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    expect(await screen.findByTestId('drive-m365-group-error')).toHaveTextContent('Microsoft 365 목록을 불러오지 못했습니다')
+    expect(screen.getByTestId('drive-m365-header')).toBeInTheDocument()
+    // 다시 부르는 동안에도 안내·초점이 남는다 — 로딩 표시로 바뀌며 단추가 사라지지 않는다.
+    await clickRetryAndExpectErrorKept(user, 'drive-m365-group-error', () => calls.count)
+    expect(screen.queryByTestId('drive-m365-loading')).not.toBeInTheDocument()
+    act(() => response.release())
+    const list = await screen.findByTestId('drive-m365-libraries')
+    await waitFor(() => expect(within(list).getAllByRole('link')[0]).toHaveFocus())
+  })
+
+  test('접어 둔 상태에서 실패하면 안내도 접힌 채다', async () => {
+    window.localStorage.setItem('drive.m365.open', '0')
+    const { handlers } = librariesHandlers(fail)
+    const { queryClient } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await waitForQueryError(queryClient)
+    expect(screen.getByTestId('drive-m365-header')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-group-error')).not.toBeInTheDocument()
+  })
+
+  test('목록이 있는데 재조회가 실패하면 목록을 그대로 둔다', async () => {
+    const { handlers } = librariesHandlers((n) => (n === 1 ? succeed() : fail()))
+    const { queryClient } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await screen.findByTestId('drive-m365-libraries')
+    await act(() => queryClient.invalidateQueries({ queryKey: m365DriveKeys.libraries() }))
+    await waitForQueryError(queryClient)
+    expect(screen.getByTestId('drive-m365-libraries')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-group-error')).not.toBeInTheDocument()
+  })
+
+  test('연결이 끊겨 첫 조회가 멈추면 안내를 보인다', async () => {
+    onlineManager.setOnline(false)
+    try {
+      const { handlers } = librariesHandlers(succeed)
+      renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+      expect(await screen.findByTestId('drive-m365-group-error')).toBeInTheDocument()
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  test('미설정을 기억한 브라우저는 응답 전에도 제목을 그리지 않는다', async () => {
+    window.localStorage.setItem('drive.m365.unconfigured', '1')
+    const { calls, handlers } = librariesHandlers(never)
+    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    // 기억이 있어도 조회는 나간다.
+    await waitFor(() => expect(calls.count).toBe(1))
     expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('drive-m365-header')).not.toBeInTheDocument()
+  })
+
+  test('미설정을 기억한 브라우저는 조회가 실패해도 숨긴 채다', async () => {
+    window.localStorage.setItem('drive.m365.unconfigured', '1')
+    const { handlers } = librariesHandlers(fail)
+    const { queryClient } = renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    await waitForQueryError(queryClient)
+    expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('drive.m365.unconfigured')).toBe('1')
+  })
+
+  test('미설정을 기억했어도 서버에 설정되면 다시 보이고 기억을 지운다', async () => {
+    window.localStorage.setItem('drive.m365.unconfigured', '1')
+    const { handlers } = librariesHandlers(succeed)
+    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers })
+    expect(await screen.findByTestId('drive-m365-libraries')).toBeInTheDocument()
+    await waitFor(() => expect(window.localStorage.getItem('drive.m365.unconfigured')).toBeNull())
   })
 
   test('줄을 누르면 라이브러리 주소로 간다', async () => {

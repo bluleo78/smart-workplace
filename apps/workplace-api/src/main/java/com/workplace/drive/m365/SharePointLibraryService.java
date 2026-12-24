@@ -13,6 +13,11 @@ import com.workplace.mail.repository.EmailAccountRepository.GraphAccountRef;
 import com.workplace.mail.service.SharePointTokenService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,6 +30,9 @@ import tools.jackson.databind.JsonNode;
  * <p>계정마다 따로 처리해 한 계정의 동의 없음·오류가 다른 계정 결과를 막지 않는다. 팀·사이트 하나의 라이브러리 조회 실패(403/404 뿐 아니라 429·5xx·네트워크
  * 오류도)와 내 OneDrive 조회 실패는 그 항목만 비워 두고 계정은 OK 로 계속한다 — 팀이 많은 사용자에서 한 팀의 일시 장애로 모은 목록 전체가 사라지지
  * 않게(WP-2991 리뷰 후속). 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
+ *
+ * <p>팀·사이트별 라이브러리 조회는 최대 {@value #MAX_PARALLEL} 개씩 나란히 한다(WP-3421) — 차례로 부르면 팀이 많은 사용자의 목록이 늦게 온다.
+ * 계정·OneDrive·팀 목록·사이트 목록은 차례로 읽는다.
  */
 @Slf4j
 @Service
@@ -34,6 +42,9 @@ public class SharePointLibraryService {
   public static final String STATUS_OK = "OK";
   public static final String STATUS_CONSENT_REQUIRED = "CONSENT_REQUIRED";
   public static final String STATUS_ERROR = "ERROR";
+
+  /** 팀·사이트 라이브러리를 한 번에 나란히 읽는 최대 수 — Graph 제한(429)을 부르지 않을 만큼만(WP-3421). */
+  static final int MAX_PARALLEL = 4;
 
   private final SharePointTokenService tokens;
   private final SharePointTokenCall tokenCall;
@@ -108,17 +119,17 @@ public class SharePointLibraryService {
 
   /** 가입한 Teams 팀과 각 팀의 라이브러리. 팀 목록 자체가 403/404 면 빈 목록(사이트 조회는 계속한다). */
   private List<TeamLibraries> teams(String token) {
-    List<TeamLibraries> out = new ArrayList<>();
     try {
-      for (JsonNode t : pagedValues(token, "/me/joinedTeams?$select=id,displayName")) {
-        String id = t.path("id").asString("");
-        out.add(
-            new TeamLibraries(
+      return inParallel(
+          pagedValues(token, "/me/joinedTeams?$select=id,displayName"),
+          t -> {
+            String id = t.path("id").asString("");
+            return new TeamLibraries(
                 id,
                 t.path("displayName").asString(""),
                 libraries(
-                    token, "/groups/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl")));
-      }
+                    token, "/groups/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
+          });
     } catch (GraphHttpException e) {
       if (!skippable(e)) {
         throw e;
@@ -126,23 +137,22 @@ public class SharePointLibraryService {
       log.warn("SharePoint 팀 목록 조회 건너뜀: status={}", e.status());
       return List.of();
     }
-    return out;
   }
 
   /** 팔로우한 사이트와 각 사이트의 라이브러리. 사이트 목록 자체가 403/404 면 빈 목록(팀 조회와 따로 실패한다). */
   private List<SiteLibraries> sites(String token) {
-    List<SiteLibraries> out = new ArrayList<>();
     try {
-      for (JsonNode s : pagedValues(token, "/me/followedSites?$select=id,displayName,webUrl")) {
-        String id = s.path("id").asString("");
-        out.add(
-            new SiteLibraries(
+      return inParallel(
+          pagedValues(token, "/me/followedSites?$select=id,displayName,webUrl"),
+          s -> {
+            String id = s.path("id").asString("");
+            return new SiteLibraries(
                 id,
                 s.path("displayName").asString(""),
                 s.path("webUrl").asString(""),
                 libraries(
-                    token, "/sites/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl")));
-      }
+                    token, "/sites/" + GraphPager.enc(id) + "/drives?$select=id,name,webUrl"));
+          });
     } catch (GraphHttpException e) {
       if (!skippable(e)) {
         throw e;
@@ -150,7 +160,44 @@ public class SharePointLibraryService {
       log.warn("SharePoint 사이트 목록 조회 건너뜀: status={}", e.status());
       return List.of();
     }
-    return out;
+  }
+
+  /**
+   * 항목마다 {@code work} 를 최대 {@link #MAX_PARALLEL} 개씩 나란히 실행해 {@code items} 순서대로 모은다(WP-3421).
+   *
+   * <p>풀은 호출마다 연다 — Graph GET 에는 요청 제한 시간이 없어, 공용 풀이면 멈춘 호출 하나가 다른 사용자의 조회까지 막는다. {@code close()} 가
+   * 돌던 호출을 끝까지 기다리므로 401 재시도가 옛 토큰 호출과 겹치지 않는다. 결과를 순서대로 모으다 실패를 만나면 그때까지 시작하지 않은 항목을 취소하고 원래 예외를
+   * 그대로 던진다(호출부와 {@link SharePointTokenCall} 이 형을 보고 판단한다). {@code work} 는 다른 스레드에서 돌므로 DB·테넌트 문맥을
+   * 쓰지 않는다.
+   */
+  private static <T, R> List<R> inParallel(List<T> items, Function<T, R> work) {
+    if (items.size() <= 1) {
+      return items.stream().map(work).toList();
+    }
+    try (ExecutorService pool =
+        Executors.newFixedThreadPool(MAX_PARALLEL, Thread.ofVirtual().factory())) {
+      List<Future<R>> futures =
+          items.stream().map(item -> pool.submit(() -> work.apply(item))).toList();
+      try {
+        List<R> out = new ArrayList<>(futures.size());
+        for (Future<R> f : futures) {
+          out.add(f.get());
+        }
+        return out;
+      } catch (ExecutionException e) {
+        if (e.getCause() instanceof Error error) {
+          throw error;
+        }
+        // work 는 Function 이라 검사 예외를 던지지 못한다
+        throw (RuntimeException) e.getCause();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new MailSyncException("SharePoint 라이브러리 조회가 중단됨", e);
+      } finally {
+        // 도중에 나가면 아직 시작하지 않은 항목을 취소한다(모두 끝났으면 아무 일도 없다)
+        futures.forEach(f -> f.cancel(false));
+      }
+    }
   }
 
   /**
