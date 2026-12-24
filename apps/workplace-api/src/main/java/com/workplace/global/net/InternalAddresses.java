@@ -12,18 +12,15 @@ import java.util.Arrays;
  *
  * <ul>
  *   <li>{@link #isUnsafeTarget} — 서버가 사용자가 적은 주소로 대신 접속하는 경로(SSRF: 웹 푸시·모델 서버·메일 서버·외부 문서)에서 막을 주소.
- *   <li>{@link #isInternal} — 내부 주소라서 믿거나 허용하는 경로(믿는 프록시·http 음성 엔진). IPv4 를 담은 IPv6 처럼 바깥에서도 쓸 수
- *       있는 주소는 새로 넣지 않는다 — 넣으면 바깥 주소를 믿게 된다(NAT64 는 예전부터 들어 있다).
+ *   <li>{@link #isInternal} — 내부 주소라서 믿거나 허용하는 경로(믿는 프록시·http 음성 엔진). IPv4 를 담은 IPv6·NAT64 처럼 바깥에서도
+ *       쓸 수 있는 주소는 넣지 않는다 — 넣으면 바깥 주소를 믿게 된다.
  * </ul>
  */
 public final class InternalAddresses {
 
   private InternalAddresses() {}
 
-  /**
-   * 루프백·사설·링크로컬(클라우드 메타데이터 169.254.x 포함)·미지정·멀티캐스트·CGNAT(100.64/10)·IPv6 ULA(fc00::/7)·NAT64
-   * well-known prefix(64:ff9b::/96).
-   */
+  /** 루프백·사설·링크로컬(클라우드 메타데이터 169.254.x 포함)·미지정·멀티캐스트·CGNAT(100.64/10)·IPv6 ULA(fc00::/7). */
   public static boolean isInternal(InetAddress a) {
     if (a.isLoopbackAddress()
         || a.isSiteLocalAddress()
@@ -34,31 +31,38 @@ public final class InternalAddresses {
     if (a instanceof Inet4Address) {
       return (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;
     }
-    if (a instanceof Inet6Address) {
-      if ((b[0] & 0xfe) == 0xfc) return true;
-      // NAT64 well-known prefix — 뒤 32비트에 임의 IPv4(예: 루프백)를 실어 내부망을 우회할 수 있어 전체 /96 차단
-      return b[0] == 0x00
-          && b[1] == 0x64
-          && b[2] == (byte) 0xff
-          && b[3] == (byte) 0x9b
-          && b[4] == 0
-          && b[5] == 0
-          && b[6] == 0
-          && b[7] == 0
-          && b[8] == 0
-          && b[9] == 0
-          && b[10] == 0
-          && b[11] == 0;
-    }
-    return false;
+    return a instanceof Inet6Address && (b[0] & 0xfe) == 0xfc;
   }
 
   /**
-   * 서버가 대신 접속하면 안 되는 주소 — 내부 주소에 더해, 안에 IPv4 를 담거나 터널로 보내 내부망에 닿을 수 있는 IPv6. 막는 IPv6 대역은 ai-agent 의
-   * ipv6.ts isBlockedV6 와 맞춘다.
+   * 서버가 대신 접속하면 안 되는 주소 — 내부 주소에 더해, 예약 IPv4(0/8·240/4)와 안에 IPv4 를 담거나 터널·변환기를 거쳐 내부망에 닿을 수 있는
+   * IPv6. 막는 IPv6 대역은 ai-agent 의 ipv6.ts isBlockedV6 와 맞춘다.
    */
   public static boolean isUnsafeTarget(InetAddress a) {
-    return isInternal(a) || (a instanceof Inet6Address v6 && carriesUnsafeIpv4(v6));
+    if (a instanceof Inet6Address v6) {
+      return isInternal(v6) || isNat64(v6) || carriesUnsafeIpv4(v6);
+    }
+    return isUnsafeIpv4(a);
+  }
+
+  /**
+   * 접속을 막을 IPv4 — 내부 주소에 더해 「이 네트워크」(0/8)와 예약 대역(240/4, 255.255.255.255 포함). 6to4 안의 IPv4 에도 쓴다.
+   */
+  private static boolean isUnsafeIpv4(InetAddress a) {
+    int first = a.getAddress()[0] & 0xff;
+    return isInternal(a) || first == 0 || first >= 240;
+  }
+
+  /**
+   * NAT64 well-known(64:ff9b::/96)·로컬용(64:ff9b:1::/48) 대역. 안의 IPv4 가 사설이어도 게이트웨이를 거쳐 닿을 수 있어 안의 값과
+   * 상관없이 통째로 막는다.
+   */
+  private static boolean isNat64(Inet6Address a) {
+    ByteBuffer b = ByteBuffer.wrap(a.getAddress());
+    if (b.getInt(0) != 0x0064ff9b) return false;
+    boolean wellKnown = b.getInt(4) == 0 && b.getInt(8) == 0;
+    boolean localUse = b.getShort(4) == 1;
+    return wellKnown || localUse;
   }
 
   /**
@@ -68,7 +72,7 @@ public final class InternalAddresses {
     ByteBuffer b = ByteBuffer.wrap(a.getAddress());
     if (b.getShort(0) == 0x2002) {
       try {
-        return isInternal(InetAddress.getByAddress(Arrays.copyOfRange(b.array(), 2, 6)));
+        return isUnsafeIpv4(InetAddress.getByAddress(Arrays.copyOfRange(b.array(), 2, 6)));
       } catch (UnknownHostException e) {
         throw new IllegalStateException(e); // 길이가 4 라 일어나지 않는다
       }

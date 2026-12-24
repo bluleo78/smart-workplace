@@ -56,6 +56,22 @@ describe('isInternalAddress', () => {
     }
   });
 
+  it('로컬용 NAT64(64:ff9b:1::/48)도 막고 옆 대역은 막지 않는다', () => {
+    for (const ip of ['64:ff9b:1::a9fe:a9fe', '64:ff9b:1::8.8.8.8', '64:ff9b:1:ffff:ffff:ffff:ffff:ffff']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ['64:ff9b:2::1', '64:ff9c::1']) {
+      expect(isInternalAddress(ip), ip).toBe(false);
+    }
+  });
+
+  // api 의 접속 검사와 같은 규칙임을 고정한다.
+  it('예약 IPv4 와 이를 담은 6to4 도 막는다', () => {
+    for (const ip of ['240.10.0.5', '0.1.2.3', '2002:f00a:5::1', '2002:1:203::1']) {
+      expect(isInternalAddress(ip), ip).toBe(true);
+    }
+  });
+
   it('6to4 는 안에 담긴 IPv4 로 판정하고, 문서용·벤치마크 IPv4 는 막지 않는다', () => {
     for (const ip of ['2002:a00:5::1', '2002:7f00:1::', '2002:a9fe:a9fe::1', '2002:6440:1::1']) {
       expect(isInternalAddress(ip), ip).toBe(true);
