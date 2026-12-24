@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.project.dto.CreateProjectRequest;
+import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.ProjectDepartmentFixtures;
@@ -45,11 +46,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * 조직도 부서로 받은 편집 권한을 잃는 순간과 겹친 만들기·옮기기·삭제·공유 저장은 그 커밋을 기다린 뒤 바뀐 권한으로 판정한다(WP-3489).
+ * 조직도 부서로 받은 편집 권한을 잃는 순간과 겹친 만들기·옮기기·삭제·공유 저장·해제는 그 커밋을 기다린 뒤 바뀐 권한으로 판정한다(WP-3489).
  *
  * <p>부서 행 변경을 트랜잭션을 연 채(커밋 전) 멈춰 두고 그 부서로만 편집자인 사람의 요청을 보내, 요청이 부서 행 잠금을 기다리게 만들어 결정적으로 재현한다. 잠금
  * 순서(부서 행 group_id 순 → 사람 행)도 프로젝트 멤버 맞추기와 함께 확인한다.
@@ -68,6 +70,7 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiShareService shareService;
   @Autowired ProjectService projectService;
+  @Autowired ProjectMemberRepository projectMembers;
   @Autowired ProjectNoteSpaceService noteSpaces;
 
   private final List<Long> users = new ArrayList<>();
@@ -180,20 +183,10 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
 
   @Test
   void 부서로만_편집자인_사람의_공유_저장도_부서가_빠지는_커밋을_기다린다() throws Exception {
-    Object result =
-        race(
-            this::removeDepartment,
-            () ->
-                shareService.save(
-                    deptEditor,
-                    pageId,
-                    new WikiPageShareRequest("WORKSPACE", "VIEW", false, null, null, null, null)));
+    Object result = race(this::removeDepartment, () -> shareAs(deptEditor));
 
     assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
-    assertThat(
-            callInTenant(
-                1L, () -> baseDsl.fetchCount(WIKI_PAGE_SHARE, WIKI_PAGE_SHARE.PAGE_ID.eq(pageId))))
-        .isZero();
+    assertThat(shareCount()).isZero();
   }
 
   @Test
@@ -310,6 +303,116 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
     assertThat(parentOfPage()).isNull();
   }
 
+  /** 프로젝트 노트 공간에서 겹쳐 보내는 요청. */
+  enum Request {
+    만들기,
+    옮기기,
+    삭제
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(Request.class)
+  void 부서로만_편집자인_사람을_프로젝트에_직접_보기로_더하는_커밋과_겹친_요청은_거절된다(Request request) throws Exception {
+    long projectId = project();
+    long noteSpaceId = noteSpaceOf(projectId);
+    attachAndSync(projectId, groupId);
+    long noteId =
+        pageService.create(owner, noteSpaceId, new CreatePageRequest(null, "프로젝트 노트")).id();
+    long parentId =
+        pageService.create(owner, noteSpaceId, new CreatePageRequest(null, "새 부모")).id();
+    int before = pageCount(noteSpaceId);
+    addProjectViewer(projectId, deptEditor);
+
+    // 새로 넣는 직접 행은 커밋 전에 보이지 않는다 — 맞추기가 부서 행을 잠가야 겹친 요청이 기다린다.
+    Object result =
+        race(
+            () -> reconcile(projectId),
+            () ->
+                switch (request) {
+                  case 만들기 ->
+                      pageService.create(
+                          deptEditor, noteSpaceId, new CreatePageRequest(null, "새 노트"));
+                  case 옮기기 -> {
+                    pageService.move(deptEditor, noteId, new MovePageRequest(parentId, 0));
+                    yield "옮김";
+                  }
+                  case 삭제 -> {
+                    pageService.delete(deptEditor, noteId);
+                    yield "삭제됨";
+                  }
+                });
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(pageCount(noteSpaceId)).isEqualTo(before);
+    assertThat(parentOf(noteId)).isNull();
+  }
+
+  @Test
+  void 부서가_빠지는_커밋과_겹친_남의_공유_해제는_거절되고_공유가_남는다() throws Exception {
+    shareAs(owner);
+
+    Object result = race(this::removeDepartment, () -> revokeShare(deptEditor));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(shareCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 직접_편집자의_강등_커밋과_겹친_남의_공유_해제는_거절되고_공유가_남는다() throws Exception {
+    long editor = user();
+    spaceService.addMember(owner, spaceId, editor, "EDITOR");
+    shareAs(owner);
+
+    Object result =
+        race(
+            () -> spaceService.changeRole(owner, spaceId, editor, "VIEWER"),
+            () -> revokeShare(editor));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(shareCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 강등이_롤백되면_겹친_공유_해제가_된다() throws Exception {
+    shareAs(owner);
+
+    Object result =
+        RowLockWaits.raceRollingBack(
+            txManager, 1L, this::removeDepartment, () -> revokeShare(deptEditor));
+
+    assertThat(result).isEqualTo("해제됨");
+    assertThat(shareCount()).isZero();
+  }
+
+  /** 대상 노트를 워크스페이스에 공유한다 — 소유자가 만든 공유는 다른 사람의 강등이 정리하지 않는다. */
+  private Object shareAs(long callerId) {
+    return shareService.save(
+        callerId,
+        pageId,
+        new WikiPageShareRequest("WORKSPACE", "VIEW", false, null, null, null, null));
+  }
+
+  private Object revokeShare(long callerId) {
+    shareService.revoke(callerId, pageId);
+    return "해제됨";
+  }
+
+  /** 대상 노트의 공유 수. */
+  private int shareCount() {
+    return callInTenant(
+        1L, () -> baseDsl.fetchCount(WIKI_PAGE_SHARE, WIKI_PAGE_SHARE.PAGE_ID.eq(pageId)));
+  }
+
+  /** 프로젝트에 직접 보기 전용 멤버를 더한다 — 노트 공간에는 아직 반영하지 않는다. */
+  private void addProjectViewer(long projectId, long userId) {
+    callInTenant(
+        1L,
+        () -> {
+          projectMembers.insert(projectId, userId, "VIEWER");
+          return null;
+        });
+  }
+
   /** 최상위의 다른 노트 — 옮기기의 새 부모. */
   private long otherPage() {
     return pageService.create(owner, spaceId, new CreatePageRequest(null, "다른 노트")).id();
@@ -327,13 +430,17 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
 
   /** 대상 노트의 지금 부모 — 최상위면 null. */
   private Long parentOfPage() {
+    return parentOf(pageId);
+  }
+
+  private Long parentOf(long id) {
     return callInTenant(
         1L,
         () ->
             baseDsl
                 .select(WIKI_PAGE.PARENT_ID)
                 .from(WIKI_PAGE)
-                .where(WIKI_PAGE.ID.eq(pageId))
+                .where(WIKI_PAGE.ID.eq(id))
                 .fetchSingle(WIKI_PAGE.PARENT_ID));
   }
 
@@ -404,7 +511,11 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
   }
 
   private int pageCount() {
-    return callInTenant(1L, () -> baseDsl.fetchCount(WIKI_PAGE, WIKI_PAGE.SPACE_ID.eq(spaceId)));
+    return pageCount(spaceId);
+  }
+
+  private int pageCount(long space) {
+    return callInTenant(1L, () -> baseDsl.fetchCount(WIKI_PAGE, WIKI_PAGE.SPACE_ID.eq(space)));
   }
 
   private long department(String name) {

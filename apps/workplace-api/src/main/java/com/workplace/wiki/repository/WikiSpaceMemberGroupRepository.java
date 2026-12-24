@@ -91,7 +91,7 @@ public class WikiSpaceMemberGroupRepository {
 
   /**
    * {@link #lockForShare} 와 같은 행을 같은 순서(group_id)로 바꾸려고 잠근다(FOR UPDATE, WP-3489) — 여러 부서 행을 고치는
-   * 프로젝트 멤버 맞추기가 쓴다.
+   * 프로젝트 멤버 맞추기가 쓴다. 부서 행을 고치지 않아도 직접 「보기」 멤버를 새로 넣을 때는 겹친 권한 판정을 기다리게 하려고 잠근다.
    */
   public void lockForUpdate(long spaceId) {
     rowsInLockOrder(spaceId).forUpdate().execute();
