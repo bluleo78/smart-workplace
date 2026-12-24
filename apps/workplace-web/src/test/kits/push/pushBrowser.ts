@@ -52,7 +52,13 @@ export function stubPushBrowser(opts: PushBrowserOptions = {}) {
   }
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
-    value: { getRegistration: async () => registration, ready: Promise.resolve(registration) },
+    value: {
+      getRegistration: async () => registration,
+      ready: Promise.resolve(registration),
+      // 앱 셸이 알림 클릭 메시지를 구독한다 — 페이지 테스트에서도 쓸 수 있게 빈 구현을 둔다 (WP-3461).
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
   })
   vi.stubGlobal('PushManager', class {})
   vi.stubGlobal('Notification', { permission, requestPermission: async () => opts.requested ?? permission })

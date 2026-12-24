@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test } from 'vitest'
 
 import { PENDING_PUSH_TARGET_KEY } from '@/lib/push/openTarget'
+import { PUSH_ENDPOINT_OLD, stubPushBrowser } from '@/test/kits/push/pushBrowser'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
 import { createLoginResponse, createUser } from '../../e2e/factories/auth.factory'
@@ -74,6 +75,34 @@ test('로그아웃 대기 중 다시 기록된 워크플로우 초안도 로그�
 
   await waitFor(() => expect(view.location()).toBe('/login'))
   expect(Object.keys(window.sessionStorage).filter((key) => key.startsWith('workflow-drafts:'))).toEqual([])
+})
+
+/** 로그아웃해 서버 로그아웃 요청의 본문을 돌려준다(본문이 없으면 빈 문자열) (WP-3461). */
+async function logoutBody() {
+  const bodies: string[] = []
+  const view = renderPage('/', {
+    handlers: [
+      http.post(`${API}/auth/logout`, async ({ request }) => {
+        bodies.push(await request.text())
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.delete(`${API}/push/subscriptions`, () => new HttpResponse(null, { status: 204 })),
+      ...loginPageHandlers,
+    ],
+  })
+  await logoutViaRail(view)
+  expect(bodies).toHaveLength(1)
+  return bodies[0]
+}
+
+test('구독한 기기에서 로그아웃하면 서버 로그아웃에 endpoint 를 함께 보낸다 (WP-3461)', async () => {
+  stubPushBrowser({ key: null })
+  expect(JSON.parse(await logoutBody())).toEqual({ pushEndpoint: PUSH_ENDPOINT_OLD })
+})
+
+test('구독이 없는 기기의 로그아웃 요청에는 본문이 없다 (WP-3461)', async () => {
+  stubPushBrowser()
+  expect(await logoutBody()).toBe('')
 })
 
 // WP-700 — 로그아웃 뒤 같은 탭(새로고침 없음)에서 다른 사람이 로그인하면, 캐시 유지 시간 동안 앞 사용자의 프로젝트 목록이 그대로 그려졌다.

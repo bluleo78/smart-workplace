@@ -22,7 +22,7 @@ import { emitIdentityChange } from '../lib/auth/identityChange';
 import { AUTH_FLAG_KEY } from '../lib/auth/sessionFlag';
 import { markInitialRefreshSettled } from '../lib/authBoot';
 import { clearIssueBodyDrafts } from '../lib/issueBodyDraft';
-import { clearPushOnLogout } from '../lib/push/subscription';
+import { beginPushLogout } from '../lib/push/subscription';
 import type { LoginFormData, SignupFormData } from '../lib/validations/auth';
 import { withTimeout } from '../lib/withTimeout';
 import { clearWorkflowDraftSessions, invalidateWorkflowDraftSessions } from '../lib/workflowDraftSessions';
@@ -349,19 +349,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoggingOut(true);
     clearWorkflowDraftSessions();
     emitIdentityChange();
-    // 토큰을 비운 뒤에는 뒤늦은 푸시 정리가 새 요청을 내지 않게 알린다 (WP-3359).
-    let pushCleanupOver = false;
     try {
       // 서버 logout(토큰 폐기) 전에 이 기기의 푸시 매핑을 지운다 — 토큰이 아직 살아 있어야 인증 호출이 통과한다.
-      // 실패는 clearPushOnLogout 내부에서 흡수하지만, 요청 자체가 멈춰버리면(네트워크 hang) 로그아웃 전체가
+      // 실패는 beginPushLogout 내부에서 흡수하지만, 요청 자체가 멈춰버리면(네트워크 hang) 로그아웃 전체가
       // 막혀 사용자가 로그아웃도 못 하게 된다 — 로그아웃은 즉시 끝나야 하는 동작이므로 최대 3초만 기다리고
       // 넘어간다(순서는 유지: 푸시 정리 시도가 먼저).
-      await withTimeout(clearPushOnLogout(() => pushCleanupOver), 3000);
-      await authApi.logout();
+      const push = beginPushLogout();
+      await withTimeout(push.cleared, 3000);
+      // 서버 로그아웃 전에 나가 있는 푸시 요청을 끊고, 남았을 수 있는 등록은 서버가 지우게 endpoint 를 함께 보낸다(WP-3461).
+      await authApi.logout(push.end());
     } finally {
       // 로그아웃 요청이 지연되는 동안 입력된 초안도 지우고 그 사이 시작된 쓰기 응답을 무효화한다.
       clearWorkflowDraftSessions();
-      pushCleanupOver = true;
       setAccessToken(null);
       setConnectionError(false);
       localStorage.removeItem(AUTH_FLAG_KEY);

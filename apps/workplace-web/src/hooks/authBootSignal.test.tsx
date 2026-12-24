@@ -32,7 +32,7 @@ vi.mock('./queries/useIssue', () => ({
     retry: false,
   }),
 }))
-vi.mock('@/lib/push/subscription', () => ({ clearPushOnLogout: vi.fn() }))
+vi.mock('@/lib/push/subscription', () => ({ beginPushLogout: vi.fn() }))
 
 async function flush() {
   await act(async () => {

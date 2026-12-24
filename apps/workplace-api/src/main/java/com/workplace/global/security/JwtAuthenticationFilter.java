@@ -99,7 +99,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
       // select-tenant/memberships 는 details 가 없는 PAT·API 키·Internal 인증을 거부하고, SSO 세션은 SSO 켜진
       // 워크스페이스로 제한한다.
       String amr = jwtTokenProvider.getAuthMethodFromToken(token);
-      AuthDetails details = new AuthDetails(amr != null ? amr : AuthDetails.PASSWORD);
+      // WP-3461: 로그인 세션 표식도 함께 싣는다 — 끝난 세션의 푸시 등록을 거절하고 삭제를 무시하며, 로그아웃이 이 세션을 끝내는 데 쓴다.
+      AuthDetails details =
+          new AuthDetails(
+              amr != null ? amr : AuthDetails.PASSWORD,
+              jwtTokenProvider.getSessionIdFromToken(token));
       if (tenantId == null) {
         // tenant 없는 토큰(소속 없음 안내·워크스페이스 선택 전)은 판정할 멤버십이 없으므로 기존 그대로.
         setSecurityContext(userId, details);

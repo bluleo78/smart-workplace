@@ -10,6 +10,7 @@ import com.workplace.auth.exception.RefreshTokenReuseException;
 import com.workplace.auth.exception.TenantAccessDeniedException;
 import com.workplace.auth.exception.UsernameAlreadyExistsException;
 import com.workplace.auth.oauth.service.OAuthConnectionService;
+import com.workplace.auth.outbound.PushDeviceLoggedOutEvent;
 import com.workplace.auth.repository.RefreshTokenRepository;
 import com.workplace.global.exception.CryptoException;
 import com.workplace.global.security.AuthDetails;
@@ -35,8 +36,11 @@ import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +68,9 @@ public class AuthService {
 
   // 비밀번호 변경 때 OAuth 앱 연결도 끊는다(WP-1685). OAuthConnectionService 는 AuthService 에 기대지 않아 순환이 없다.
   private final OAuthConnectionService oauthConnectionService;
+
+  // 로그아웃한 기기의 푸시 등록 삭제를 notify 에 알린다(WP-3461).
+  private final ApplicationEventPublisher eventPublisher;
 
   /** 로그인의 발급 단계만 트랜잭션으로 묶는다(WP-752 — 자격 검증은 트랜잭션 밖). */
   private final TransactionTemplate tx;
@@ -176,11 +183,13 @@ public class AuthService {
     var memberships = membershipRepository.findActiveByUser(user.id());
     Long autoTenantId = memberships.size() == 1 ? memberships.get(0).tenantId() : null;
 
+    // access 토큰에 세션 표식으로 실으려고 family 를 먼저 만든다(WP-3461).
+    UUID familyId = UUID.randomUUID();
     String accessToken =
-        jwtTokenProvider.generateAccessToken(user.id(), user.username(), autoTenantId);
+        jwtTokenProvider.generateAccessToken(
+            user.id(), user.username(), autoTenantId, null, familyId);
     String refreshToken = jwtTokenProvider.generateRefreshToken(user.id(), autoTenantId);
 
-    UUID familyId = UUID.randomUUID();
     storeRefreshToken(user.id(), refreshToken, familyId);
 
     // 로그인 감사 로그 (#60/#92) — 바로 들어간 워크스페이스가 있으면 그 워크스페이스에 남긴다(WP-598).
@@ -209,9 +218,14 @@ public class AuthService {
    *
    * <p>WP-48: authMethod=sso 세션은 SSO 가 켜진 워크스페이스만 선택할 수 있다. 새로 발급하는 토큰에도 amr 을 유지해 이후 전환·갱신에도 같은
    * 제약이 걸린다.
+   *
+   * <p>호출한 토큰의 세션이 살아 있으면 새 토큰을 그 family 로 잇는다(WP-3461) — 전환 전 토큰도 로그아웃으로 함께 끝나게. 옛 refresh 토큰은
+   * 폐기하지 않는다(그 토큰을 든 다른 탭의 갱신이 탈취로 오판된다).
+   *
+   * @param sessionId 호출한 access 토큰의 세션 id(없으면 null — 새 세션을 연다)
    */
   @Transactional
-  public TokenResponse selectTenant(Long userId, Long tenantId, String authMethod) {
+  public TokenResponse selectTenant(Long userId, Long tenantId, String authMethod, UUID sessionId) {
     if (!membershipRepository.hasActiveMembership(userId, tenantId)
         || !tenantRepository.isActive(tenantId)) {
       throw new TenantAccessDeniedException("해당 테넌트에 접근 권한이 없습니다.");
@@ -225,10 +239,11 @@ public class AuthService {
             .orElseThrow(() -> new InvalidTokenException("사용자를 찾을 수 없습니다."));
     // 토큰 amr 은 SSO 세션만 싣는다 — 비밀번호 세션(PASSWORD)은 기존처럼 amr 없는 토큰을 받는다.
     String amr = AuthDetails.SSO.equals(authMethod) ? AuthDetails.SSO : null;
+    UUID familyId = continuedOrNewFamily(sessionId);
     String accessToken =
-        jwtTokenProvider.generateAccessToken(userId, user.username(), tenantId, amr);
+        jwtTokenProvider.generateAccessToken(userId, user.username(), tenantId, amr, familyId);
     String refreshToken = jwtTokenProvider.generateRefreshToken(userId, tenantId, amr);
-    storeRefreshToken(userId, refreshToken, UUID.randomUUID());
+    storeRefreshToken(userId, refreshToken, familyId);
     // 여러 워크스페이스 소속은 고르거나 바꾸는 순간 그 워크스페이스에 「로그인」을 남긴다(WP-598) — 로그인 시점엔 어디로 들어갈지 몰랐다.
     logLogin(
         user,
@@ -237,6 +252,20 @@ public class AuthService {
         AuthDetails.SSO.equals(authMethod) ? Map.of("method", "sso") : null);
     return new TokenResponse(
         accessToken, refreshToken, "Bearer", jwtProperties.accessExpiration() / 1000);
+  }
+
+  /**
+   * 이어 쓸 family — 세션이 살아 있으면 그 family, 없거나 끝났으면 새 family. 잠금 뒤 따로 된 문장으로 확인해, 겹친 로그아웃이 끝낸 세션을 되살리지
+   * 않는다(WP-3461).
+   */
+  private UUID continuedOrNewFamily(UUID sessionId) {
+    if (sessionId != null) {
+      refreshTokenRepository.lockFamily(sessionId);
+      if (refreshTokenRepository.existsLiveTokenInFamily(sessionId)) {
+        return sessionId;
+      }
+    }
+    return UUID.randomUUID();
   }
 
   /** 사용자의 선택 가능한 ACTIVE 멤버십 목록. WP-48: SSO 세션이면 SSO 켜진 워크스페이스만. */
@@ -257,11 +286,11 @@ public class AuthService {
 
     String tokenHash = hashToken(rawRefreshToken);
 
-    var revocationInfo =
-        refreshTokenRepository
-            .findRevocationInfo(tokenHash)
-            .orElseThrow(() -> new InvalidTokenException("만료되었거나 폐기된 토큰입니다. 다시 로그인해 주세요."));
-    UUID familyId = revocationInfo.familyId();
+    // 어떤 행을 고치기 전에 세션을 잠근다(로그아웃과 같은 순서, WP-3461) — 잠그지 않으면 여기서 넣은 새 행을 겹친 로그아웃의 폐기가 보지 못해
+    // 세션이 살아남는다. 첫 조회는 family 를 알아내기 위한 것이고, 판정은 잠금 뒤 새 스냅샷으로 다시 읽은 값으로 한다.
+    UUID familyId = requireRevocationInfo(tokenHash).familyId();
+    refreshTokenRepository.lockFamily(familyId);
+    var revocationInfo = requireRevocationInfo(tokenHash);
 
     if (revocationInfo.revoked()) {
       // 이미 폐기된 토큰 재사용: 크로스탭 경쟁으로 인한 정상 재시도인지, 진짜 탈취인지 grace 조건으로 구분한다.
@@ -308,13 +337,20 @@ public class AuthService {
     }
 
     String accessToken =
-        jwtTokenProvider.generateAccessToken(user.id(), user.username(), tenantId, amr);
+        jwtTokenProvider.generateAccessToken(user.id(), user.username(), tenantId, amr, familyId);
     String newRefreshToken = jwtTokenProvider.generateRefreshToken(user.id(), tenantId, amr);
 
     storeRefreshToken(user.id(), newRefreshToken, familyId);
 
     return new TokenResponse(
         accessToken, newRefreshToken, "Bearer", jwtProperties.accessExpiration() / 1000);
+  }
+
+  /** refresh 토큰 행의 폐기 상태. 저장된 적 없는(또는 정리된) 토큰이면 401. */
+  private RefreshTokenRepository.RevocationInfo requireRevocationInfo(String tokenHash) {
+    return refreshTokenRepository
+        .findRevocationInfo(tokenHash)
+        .orElseThrow(() -> new InvalidTokenException("만료되었거나 폐기된 토큰입니다. 다시 로그인해 주세요."));
   }
 
   /**
@@ -385,18 +421,35 @@ public class AuthService {
   }
 
   /**
-   * 로그아웃 — 이 기기 세션만 끊는다(WP-627). 요청에 실려 온 refresh 토큰의 family(같은 로그인에서 회전된 토큰들)를 폐기하고, 다른 기기·브라우저
-   * 로그인은 그대로 둔다. 모든 기기 끊기는 비밀번호 변경이 맡는다(WP-566). 토큰이 없거나 이 사용자 것이 아니면 아무 세션도 끊지 않는다(남의 세션을 끊는 통로가
-   * 되지 않게).
+   * 로그아웃 — 이 기기 세션만 끊는다(WP-627). access 토큰의 세션과 refresh 쿠키의 세션(family — 같은 로그인에서 회전된 토큰들)을 폐기하고, 다른
+   * 기기·브라우저 로그인은 그대로 둔다. 모든 기기 끊기는 비밀번호 변경이 맡는다(WP-566). 쿠키가 이 사용자 것이 아니면 그 세션은 끊지 않는다(남의 세션을 끊는
+   * 통로가 되지 않게). 둘이 다를 수 있고(탭의 토큰과 쿠키의 로그인이 어긋남) 쿠키가 없을 수도 있어 둘 다 끝낸다 — 그래야 이 토큰으로 늦게 온 등록이
+   * 거절된다(WP-3461).
    *
+   * <p>이 기기의 푸시 endpoint 를 받으면 같은 트랜잭션에서 그 등록도 지운다(WP-3461). 세션 잠금 뒤에 지우므로, 로그아웃과 겹친 등록은 먼저 커밋돼 여기서
+   * 지워지거나 뒤에 돌아 끝난 세션으로 거절된다.
+   *
+   * @param sessionId access 토큰의 세션 id(없으면 null)
    * @param rawRefreshToken 이 기기의 refresh 쿠키 값(없으면 null)
+   * @param pushEndpoint 이 기기의 푸시 구독 endpoint(없으면 null)
    */
   @Transactional
-  public void logout(Long userId, String rawRefreshToken) {
+  public void logout(Long userId, UUID sessionId, String rawRefreshToken, String pushEndpoint) {
+    // UUID 오름차순(compareTo)으로 모두 잠근 뒤 폐기한다 — 순서가 정해져야 겹친 두 로그아웃이 서로 기다리지 않는다(WP-3461).
+    SortedSet<UUID> sessions = new TreeSet<>();
+    if (sessionId != null) {
+      sessions.add(sessionId);
+    }
     if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
       refreshTokenRepository
           .findFamilyIdByTokenHashAndUser(hashToken(rawRefreshToken), userId)
-          .ifPresent(refreshTokenRepository::revokeByFamilyId);
+          .ifPresent(sessions::add);
+    }
+    sessions.forEach(refreshTokenRepository::lockFamily);
+    sessions.forEach(refreshTokenRepository::revokeByFamilyId);
+    // 반드시 세션 잠금 뒤에 낸다. NUL 은 DB 가 거절해 로그아웃까지 롤백되므로 건너뛴다(저장될 수 없는 값이라 지울 행도 없다).
+    if (pushEndpoint != null && !pushEndpoint.isBlank() && pushEndpoint.indexOf('\0') < 0) {
+      eventPublisher.publishEvent(new PushDeviceLoggedOutEvent(userId, pushEndpoint));
     }
     // 로그아웃 감사 로그 (#60/#92)
     userRepository

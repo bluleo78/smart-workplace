@@ -1,5 +1,6 @@
 package com.workplace.notify.controller;
 
+import com.workplace.global.security.AuthDetails;
 import com.workplace.notify.dto.PushConfigResponse;
 import com.workplace.notify.dto.PushSubscriptionDeleteRequest;
 import com.workplace.notify.dto.PushSubscriptionRequest;
@@ -9,6 +10,7 @@ import com.workplace.notify.push.VapidKeyProvider;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,19 +44,26 @@ public class PushController {
   @PostMapping("/subscriptions")
   public ResponseEntity<Void> subscribe(
       @AuthenticationPrincipal Long callerId,
+      Authentication authentication,
       @RequestHeader(value = "User-Agent", required = false) String userAgent,
       @Valid @RequestBody PushSubscriptionRequest req) {
     subscriptions.register(
-        callerId, req.endpoint(), req.keys().p256dh(), req.keys().auth(), userAgent);
+        callerId,
+        AuthDetails.sessionIdOf(authentication),
+        req.endpoint(),
+        req.keys().p256dh(),
+        req.keys().auth(),
+        userAgent);
     return ResponseEntity.noContent().build();
   }
 
-  /** 이 기기 구독 해제(로그아웃·토글 off). */
+  /** 이 기기 구독 해제(로그아웃·토글 off). 끝난 세션이면 아무것도 지우지 않고 204(WP-3461). */
   @DeleteMapping("/subscriptions")
   public ResponseEntity<Void> unsubscribe(
       @AuthenticationPrincipal Long callerId,
+      Authentication authentication,
       @Valid @RequestBody PushSubscriptionDeleteRequest req) {
-    subscriptions.unregister(callerId, req.endpoint());
+    subscriptions.unregister(callerId, AuthDetails.sessionIdOf(authentication), req.endpoint());
     return ResponseEntity.noContent().build();
   }
 }

@@ -153,9 +153,9 @@ class GlobalInactiveToSuspendMigrationTest extends IntegrationTestBase {
     var login = authService.login(new LoginRequest(username, PASSWORD));
     assertThat(login.memberships().stream().map(MembershipResponse::tenantId).toList())
         .containsExactly(tenantA);
-    assertThat(authService.selectTenant(human, tenantA, AuthDetails.PASSWORD).accessToken())
+    assertThat(authService.selectTenant(human, tenantA, AuthDetails.PASSWORD, null).accessToken())
         .isNotBlank();
-    assertThatThrownBy(() -> authService.selectTenant(human, tenantB, AuthDetails.PASSWORD))
+    assertThatThrownBy(() -> authService.selectTenant(human, tenantB, AuthDetails.PASSWORD, null))
         .isInstanceOf(TenantAccessDeniedException.class);
   }
 }

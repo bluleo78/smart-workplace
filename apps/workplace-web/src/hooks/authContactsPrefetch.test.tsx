@@ -21,7 +21,7 @@ vi.mock('@/api/auth', () => ({
 vi.mock('@/api/users', () => ({ usersApi: { getMe: vi.fn() } }))
 vi.mock('./initialContactsPrefetch', () => ({ startInitialContactsPrefetch: vi.fn() }))
 vi.mock('./useInitialIssuePrefetch', () => ({ startInitialIssuePrefetch: vi.fn() }))
-vi.mock('@/lib/push/subscription', () => ({ clearPushOnLogout: vi.fn() }))
+vi.mock('@/lib/push/subscription', () => ({ beginPushLogout: vi.fn() }))
 
 async function flush() {
   await act(async () => {

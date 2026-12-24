@@ -11,14 +11,17 @@ import { pushKeys } from './queries/usePush'
 import { usePushSyncOnLogin } from './usePushSyncOnLogin'
 
 const syncPushOnLogin = vi.hoisted(() => vi.fn<(isCancelled: () => boolean) => Promise<PushSyncResult>>())
+const abortPushRequests = vi.hoisted(() => vi.fn<() => void>())
 vi.mock('../lib/push/subscription', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/push/subscription')>()),
   syncPushOnLogin,
+  abortPushRequests,
 }))
 
 beforeEach(() => {
   vi.useFakeTimers()
   syncPushOnLogin.mockReset()
+  abortPushRequests.mockReset()
 })
 afterEach(() => {
   cleanup()
@@ -105,6 +108,17 @@ describe('usePushSyncOnLogin (WP-3359)', () => {
       await vi.advanceTimersByTimeAsync(3_600_000)
     })
     expect(syncPushOnLogin).toHaveBeenCalledTimes(1)
+    // 같은 탭의 로그아웃은 푸시 정리를 기다린 뒤 AuthContext 가 끊는다 — 여기서 먼저 끊지 않는다 (WP-3461).
+    expect(abortPushRequests).not.toHaveBeenCalled()
+  })
+
+  test('다른 탭에서 로그아웃하면 나가 있는 푸시 요청도 끊는다 (WP-3461)', () => {
+    syncPushOnLogin.mockResolvedValue('done')
+    renderSync()
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'other' })))
+    expect(abortPushRequests).not.toHaveBeenCalled()
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: PUSH_LOGOUT_KEY })))
+    expect(abortPushRequests).toHaveBeenCalledTimes(1)
   })
 
   test('다른 탭에서 로그아웃하면 남은 재시도를 버린다 (WP-3359)', async () => {

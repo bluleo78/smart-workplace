@@ -329,7 +329,7 @@ class AuthServiceTest extends IntegrationTestBase {
     var loginResult = authService.login(new LoginRequest("test@example.com", "Password123"));
 
     // 로그아웃 — 이 세션(family) 폐기(WP-627)
-    authService.logout(user.id(), loginResult.refreshToken());
+    authService.logout(user.id(), null, loginResult.refreshToken(), null);
 
     // Try to use the revoked refresh token — reuse detection kicks in
     // grace period 불변조건 회귀 가드도 겸함: logout으로 family 전체가 죽은 상태(familyAlive=false)이므로
@@ -413,7 +413,7 @@ class AuthServiceTest extends IntegrationTestBase {
     // 회전된 뒤의 토큰으로 로그아웃해도 같은 family 전체가 끊긴다.
     String laptopRotated = authService.refresh(laptop.refreshToken()).refreshToken();
 
-    authService.logout(user.id(), laptopRotated);
+    authService.logout(user.id(), null, laptopRotated, null);
 
     assertThatThrownBy(() -> authService.refresh(laptopRotated))
         .isInstanceOf(InvalidTokenException.class);
@@ -431,8 +431,8 @@ class AuthServiceTest extends IntegrationTestBase {
     var mine = authService.login(new LoginRequest("test@example.com", "Password123"));
     var others = authService.login(new LoginRequest("other@example.com", "Password123"));
 
-    authService.logout(user.id(), null);
-    authService.logout(user.id(), others.refreshToken());
+    authService.logout(user.id(), null, null, null);
+    authService.logout(user.id(), null, others.refreshToken(), null);
 
     assertThat(authService.refresh(mine.refreshToken()).refreshToken()).isNotBlank();
     assertThat(authService.refresh(others.refreshToken()).refreshToken()).isNotBlank();
@@ -627,7 +627,7 @@ class AuthServiceTest extends IntegrationTestBase {
     long userId = ids[0];
     long dead = ids[1];
     long alive = ids[2];
-    TokenResponse scoped = authService.selectTenant(userId, dead, null);
+    TokenResponse scoped = authService.selectTenant(userId, dead, null, null);
     setTenantStatus(dead, "DELETED");
 
     TokenResponse rotated = authService.refresh(scoped.refreshToken());
@@ -648,7 +648,7 @@ class AuthServiceTest extends IntegrationTestBase {
   @Test
   void refresh_whenActiveTenantDeleted_withManyRemaining_issuesTenantlessTokens() {
     long[] ids = userWithTenants("refresh-fallback-many", "ACTIVE", "ACTIVE", "ACTIVE");
-    TokenResponse scoped = authService.selectTenant(ids[0], ids[1], null);
+    TokenResponse scoped = authService.selectTenant(ids[0], ids[1], null, null);
     setTenantStatus(ids[1], "DELETED");
 
     TokenResponse rotated = authService.refresh(scoped.refreshToken());
@@ -661,7 +661,7 @@ class AuthServiceTest extends IntegrationTestBase {
   @Test
   void refresh_whenOnlyTenantDeleted_issuesTenantlessTokens() {
     long[] ids = userWithTenants("refresh-fallback-none", "ACTIVE");
-    TokenResponse scoped = authService.selectTenant(ids[0], ids[1], null);
+    TokenResponse scoped = authService.selectTenant(ids[0], ids[1], null, null);
     setTenantStatus(ids[1], "DELETED");
 
     TokenResponse rotated = authService.refresh(scoped.refreshToken());
@@ -678,9 +678,9 @@ class AuthServiceTest extends IntegrationTestBase {
     long[] ids = userWithTenants("refresh-fallback-states", "ACTIVE", "ACTIVE", "ACTIVE", "ACTIVE");
     long userId = ids[0];
     long alive = ids[4];
-    TokenResponse suspended = authService.selectTenant(userId, ids[1], null);
-    TokenResponse purging = authService.selectTenant(userId, ids[2], null);
-    TokenResponse left = authService.selectTenant(userId, ids[3], null);
+    TokenResponse suspended = authService.selectTenant(userId, ids[1], null, null);
+    TokenResponse purging = authService.selectTenant(userId, ids[2], null, null);
+    TokenResponse left = authService.selectTenant(userId, ids[3], null, null);
     setTenantStatus(ids[1], "SUSPENDED");
     setTenantStatus(ids[2], "PURGING");
     baseDsl

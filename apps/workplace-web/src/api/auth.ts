@@ -24,7 +24,8 @@ export const authApi = {
   // WP-48 SSO 사용 가능 여부(공개) — 로그인 화면의 Microsoft 버튼 노출용.
   ssoStatus: () => client.get<{ m365: boolean }>('/auth/sso/status').then((r) => r.data),
   refresh: () => client.post<TokenResponse>('/auth/refresh'),
-  logout: () => client.post<void>('/auth/logout'),
+  // pushEndpoint 를 주면 서버가 로그아웃과 같은 트랜잭션에서 이 기기의 푸시 등록을 지운다 (WP-3461).
+  logout: (pushEndpoint?: string) => client.post<void>('/auth/logout', pushEndpoint ? { pushEndpoint } : undefined),
   me: () => client.get<UserResponse>('/auth/me'),
   // WP-3108 내 권한 코드 목록 — 설정 관리 화면(감사 로그 등)을 ADMIN 역할이 아니라 화면 권한으로 여는 판정에 쓴다.
   myPermissions: () => client.get<string[]>('/auth/me/permissions').then((r) => r.data),

@@ -6,6 +6,7 @@ import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AUTH_FLAG_KEY } from '@/lib/auth/sessionFlag';
+import { gate } from '@/test/loadErrorRetry';
 
 /** 서명 없는 테스트용 JWT — 웹은 tenant 클레임만 판독한다. */
 function jwt(payload: Record<string, unknown>): string {
@@ -45,25 +46,25 @@ function unauthorizedAdapter(config: InternalAxiosRequestConfig): Promise<AxiosR
   return Promise.reject(new AxiosError('401', 'ERR_BAD_REQUEST', config, null, response));
 }
 
+const assign = vi.fn();
+const originalLocation = window.location;
+
+beforeEach(() => {
+  // 모듈 수준 플래그를 테스트마다 새로 — 모듈을 다시 읽는다.
+  vi.resetModules();
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  assign.mockReset();
+  Object.defineProperty(window, 'location', { configurable: true, value: { assign, href: '/' } });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+});
+
 describe('api/client — 테넌트 변경 리로드 대기', () => {
-  const assign = vi.fn();
-  const originalLocation = window.location;
-
-  beforeEach(() => {
-    // 모듈 수준 플래그를 테스트마다 새로 — 모듈을 다시 읽는다.
-    vi.resetModules();
-    vi.stubGlobal('localStorage', memoryStorage());
-    vi.stubGlobal('sessionStorage', memoryStorage());
-    assign.mockReset();
-    Object.defineProperty(window, 'location', { configurable: true, value: { assign, href: '/' } });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
-  });
-
   it('refreshAccessTokenOutcome: 변경 감지 후엔 다른 탭이 보관값을 새 테넌트로 바꿔도 refresh·토큰 설치 없이 끝난다', async () => {
     const { refreshAccessTokenOutcome, setAccessToken, getAccessToken } = await import('./client');
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: jwt({ tenant: 20 }) } });
@@ -190,5 +191,161 @@ describe('api/client — 테넌트 변경 리로드 대기', () => {
     expect(err).toBe(refreshError);
     expect(localStorage.getItem(AUTH_FLAG_KEY)).toBe('true');
     expect(window.location.href).toBe('/');
+  });
+});
+
+describe('api/client — 끊긴 요청의 401 (WP-3461)', () => {
+  const fresh = jwt({ tenant: 10, n: 2 });
+  const refreshRejection = new AxiosError('401', 'ERR_BAD_REQUEST', undefined, null, { status: 401 } as AxiosResponse);
+
+  /** 테스트가 시점을 골라 끝내는 refresh. */
+  function deferredRefresh() {
+    const { promise, release } = gate();
+    let rejected = false;
+    const post = vi
+      .spyOn(axios, 'post')
+      .mockReturnValue(promise.then(() => (rejected ? Promise.reject(refreshRejection) : { data: { accessToken: fresh } })));
+    return { post, resolve: release, reject: () => ((rejected = true), release()) };
+  }
+
+  /** 새 토큰이면 200, 아니면 401 — 신호는 보지 않는다. */
+  function tokenAdapter(config: InternalAxiosRequestConfig): Promise<AxiosResponse> {
+    if (config.headers.Authorization === `Bearer ${fresh}`) {
+      return Promise.resolve({ status: 200, statusText: 'OK', data: { ok: true }, headers: {}, config } as AxiosResponse);
+    }
+    return unauthorizedAdapter(config);
+  }
+
+  /** client 를 새로 읽고 로그인한 상태로 만든다. */
+  async function loggedIn() {
+    const { client, setAccessToken } = await import('./client');
+    const adapter = vi.fn(tokenAdapter);
+    client.defaults.adapter = adapter;
+    localStorage.setItem(AUTH_FLAG_KEY, 'true');
+    setAccessToken(jwt({ tenant: 10 }));
+    return { client, adapter };
+  }
+
+  /** refresh 를 늦게 끝내므로 시간 제한 없이 결과만 받는다(settleState 는 30ms 제한이라 여기선 못 쓴다). */
+  const outcome = (p: Promise<unknown>) =>
+    p.then(
+      () => 'resolved' as const,
+      () => 'rejected' as const,
+    );
+
+  /** 어댑터에 도달한 요청의 401 이 인터셉터를 지나 대기열에 설 때까지 흘려보낸다. */
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('이미 끊긴 요청의 401 은 갱신도 로그인 이동도 하지 않는다', async () => {
+    const { client } = await loggedIn();
+    const post = vi.spyOn(axios, 'post').mockRejectedValue(refreshRejection);
+    const controller = new AbortController();
+
+    // 어댑터 결과가 나올 때 이미 끊겨 있으면 axios 가 CanceledError 로 바꾼다. 그 검사 직후·인터셉터 직전에 끊어야
+    // 「401 이 끊기와 겹친」 때가 되는데, transformResponse 가 바로 그 자리에서 돈다.
+    const request = client.get('/push', {
+      signal: controller.signal,
+      transformResponse: [
+        (data: unknown) => {
+          controller.abort();
+          return data;
+        },
+      ],
+    });
+
+    expect(await settleState(request)).toBe('rejected');
+    expect(post).toHaveBeenCalledTimes(0);
+    expect(window.location.href).toBe('/');
+    expect(localStorage.getItem(AUTH_FLAG_KEY)).toBe('true');
+  });
+
+  it('갱신을 기다리는 중에 끊기고 갱신이 거절되면 로그인으로 보내지 않는다', async () => {
+    const { client } = await loggedIn();
+    const refresh = deferredRefresh();
+    const controller = new AbortController();
+
+    const request = client.get('/push', { signal: controller.signal });
+    const state = outcome(request);
+    await vi.waitFor(() => expect(refresh.post).toHaveBeenCalledTimes(1));
+    controller.abort();
+    refresh.reject();
+
+    expect(await state).toBe('rejected');
+    expect(window.location.href).toBe('/');
+    expect(localStorage.getItem(AUTH_FLAG_KEY)).toBe('true');
+  });
+
+  it('갱신을 기다리는 중에 끊기고 갱신이 성공해도 재시도하지 않는다', async () => {
+    const { client, adapter } = await loggedIn();
+    const refresh = deferredRefresh();
+    const controller = new AbortController();
+
+    const request = client.get('/push', { signal: controller.signal });
+    const state = outcome(request);
+    await vi.waitFor(() => expect(refresh.post).toHaveBeenCalledTimes(1));
+    controller.abort();
+    refresh.resolve();
+
+    expect(await state).toBe('rejected');
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it('대기열에서 끊긴 요청은 재시도하지 않고 다른 요청은 성공한다', async () => {
+    const { client, adapter } = await loggedIn();
+    const refresh = deferredRefresh();
+    const controller = new AbortController();
+
+    const live = client.get('/me/issues');
+    await vi.waitFor(() => expect(refresh.post).toHaveBeenCalledTimes(1));
+    const queued = client.get('/push', { signal: controller.signal });
+    const queuedState = outcome(queued);
+    await flush();
+    controller.abort();
+    refresh.resolve();
+
+    expect((await live).data).toEqual({ ok: true });
+    expect(await queuedState).toBe('rejected');
+    expect(refresh.post).toHaveBeenCalledTimes(1);
+    expect(adapter.mock.calls.filter(([c]) => c.url === '/push')).toHaveLength(1);
+  });
+
+  it('시작한 요청이 끊겨도 대기열에 살아 있는 요청이 있으면 거절 시 로그인으로 보낸다', async () => {
+    const { client, adapter } = await loggedIn();
+    const refresh = deferredRefresh();
+    const controller = new AbortController();
+
+    const starter = client.get('/push', { signal: controller.signal });
+    const starterState = outcome(starter);
+    await vi.waitFor(() => expect(refresh.post).toHaveBeenCalledTimes(1));
+    const queuedState = outcome(client.get('/me/issues'));
+    await flush();
+    expect(adapter).toHaveBeenCalledTimes(2);
+    controller.abort();
+    refresh.reject();
+
+    expect(await starterState).toBe('rejected');
+    expect(await queuedState).toBe('rejected');
+    expect(refresh.post).toHaveBeenCalledTimes(1);
+    expect(window.location.href).toBe('/login');
+    expect(localStorage.getItem(AUTH_FLAG_KEY)).toBeNull();
+  });
+
+  it('시작한 요청과 대기 요청이 모두 끊기면 갱신이 거절돼도 로그인으로 보내지 않는다', async () => {
+    const { client, adapter } = await loggedIn();
+    const refresh = deferredRefresh();
+    const controller = new AbortController();
+
+    const starterState = outcome(client.get('/push', { signal: controller.signal }));
+    await vi.waitFor(() => expect(refresh.post).toHaveBeenCalledTimes(1));
+    const queuedState = outcome(client.get('/push/other', { signal: controller.signal }));
+    await flush();
+    expect(adapter).toHaveBeenCalledTimes(2);
+    controller.abort();
+    refresh.reject();
+
+    expect(await starterState).toBe('rejected');
+    expect(await queuedState).toBe('rejected');
+    expect(window.location.href).toBe('/');
+    expect(localStorage.getItem(AUTH_FLAG_KEY)).toBe('true');
   });
 });

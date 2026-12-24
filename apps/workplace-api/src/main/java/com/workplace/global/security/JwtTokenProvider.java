@@ -38,6 +38,14 @@ public class JwtTokenProvider {
 
   /** tenant 가 null 이면 pre-auth(테넌트 미선택) 토큰. amr 이 있으면 인증 수단(예: "sso")을 싣는다(WP-48). */
   public String generateAccessToken(Long userId, String username, Long tenantId, String amr) {
+    return generateAccessToken(userId, username, tenantId, amr, null);
+  }
+
+  /**
+   * sessionId(refresh family id)가 있으면 {@code sid} 로 싣는다 — 로그아웃으로 끝난 세션의 늦은 요청을 가려내는 표식이다(WP-3461).
+   */
+  public String generateAccessToken(
+      Long userId, String username, Long tenantId, String amr, UUID sessionId) {
     Date now = new Date();
     var builder =
         Jwts.builder()
@@ -52,6 +60,9 @@ public class JwtTokenProvider {
     }
     if (amr != null) {
       builder.claim("amr", amr);
+    }
+    if (sessionId != null) {
+      builder.claim("sid", sessionId.toString());
     }
     return builder.signWith(key).compact();
   }
@@ -140,6 +151,12 @@ public class JwtTokenProvider {
   public String getAuthMethodFromToken(String token) {
     Object amr = parseClaims(token).get("amr");
     return amr == null ? null : amr.toString();
+  }
+
+  /** 로그인 세션 표식(sid). 클레임이 없는 토큰(배포 전 발급 등)이면 null(WP-3461). */
+  public UUID getSessionIdFromToken(String token) {
+    Object sid = parseClaims(token).get("sid");
+    return sid == null ? null : UUID.fromString(sid.toString());
   }
 
   /**

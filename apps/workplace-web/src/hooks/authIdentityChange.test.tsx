@@ -18,7 +18,7 @@ import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvid
 import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { useAuth } from '@/hooks/useAuth'
 import { onIdentityChange } from '@/lib/auth/identityChange'
-import { clearPushOnLogout } from '@/lib/push/subscription'
+import { beginPushLogout } from '@/lib/push/subscription'
 import { files } from '@/pages/drive/uploadTestUtils'
 import { gate } from '@/test/loadErrorRetry'
 
@@ -28,7 +28,7 @@ vi.mock('@/api/auth', () => ({
   authApi: { login: vi.fn(), logout: vi.fn(), refresh: vi.fn(), memberships: vi.fn(), selectTenant: vi.fn(), signup: vi.fn() },
 }))
 vi.mock('@/api/users', () => ({ usersApi: { getMe: vi.fn() } }))
-vi.mock('@/lib/push/subscription', () => ({ clearPushOnLogout: vi.fn() }))
+vi.mock('@/lib/push/subscription', () => ({ beginPushLogout: vi.fn() }))
 
 const ROOT = { kind: 'space' as const, sid: 1, folderId: 1 }
 
@@ -64,6 +64,13 @@ function setup() {
   return { signals, queue, auth }
 }
 
+/** 푸시 정리를 가짜로 둔다 — cleared 가 끝나는 때와 end() 가 돌려줄 endpoint 를 테스트가 정한다 (WP-3461). */
+function fakePushLogout(cleared: Promise<void> = Promise.resolve(), endpoint?: string) {
+  const end = vi.fn(() => endpoint)
+  vi.mocked(beginPushLogout).mockReturnValue({ cleared, end })
+  return end
+}
+
 beforeEach(() => {
   localStorage.clear()
 })
@@ -79,7 +86,7 @@ describe('신원 바뀜에 업로드 큐 끊기 (WP-1534)', () => {
     setAccessToken('old-token')
     // 푸시 정리를 붙잡아 둔다 — 그동안 토큰은 아직 남아 있다.
     let releasePush!: () => void
-    vi.mocked(clearPushOnLogout).mockReturnValue(new Promise<void>((r) => (releasePush = r)))
+    fakePushLogout(new Promise<void>((r) => (releasePush = r)))
     vi.mocked(authApi.logout).mockResolvedValue(undefined as never)
     act(() => {
       t.queue.current!.start(files(2), ROOT)
@@ -144,9 +151,13 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
     const t = setup()
     await flush()
     const order: string[] = []
-    vi.mocked(clearPushOnLogout).mockImplementation(async () => {
-      order.push('unsubscribe')
-    })
+    vi.mocked(beginPushLogout).mockImplementation(() => ({
+      cleared: Promise.resolve().then(() => void order.push('unsubscribe')),
+      end: () => {
+        order.push('end')
+        return undefined
+      },
+    }))
     vi.mocked(authApi.logout).mockImplementation(async () => {
       order.push('logout')
       return undefined as never
@@ -154,16 +165,21 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
     await act(async () => {
       await t.auth.current!.logout()
     })
-    expect(order).toEqual(['unsubscribe', 'logout'])
+    expect(order).toEqual(['unsubscribe', 'end', 'logout'])
   })
 
   test('푸시 정리 요청이 멈춰도 3초 뒤 서버 로그아웃이 진행된다', async () => {
     const t = setup()
     await flush()
     setAccessToken('old-token')
-    vi.mocked(clearPushOnLogout).mockReturnValue(new Promise<void>(() => {}))
+    const end = fakePushLogout(new Promise<void>(() => {}), 'https://push.example.test/sub/1')
     const { promise: logoutHeld, release: releaseLogout } = gate()
-    vi.mocked(authApi.logout).mockReturnValue(logoutHeld as never)
+    // 서버 로그아웃이 불린 그 순간까지 end() 가 몇 번 불렸는지 적어 둔다 (WP-3461).
+    let endedAtLogout = -1
+    vi.mocked(authApi.logout).mockImplementation(() => {
+      endedAtLogout = end.mock.calls.length
+      return logoutHeld as never
+    })
     vi.useFakeTimers()
     try {
       let done!: Promise<void>
@@ -179,16 +195,15 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
         await vi.advanceTimersByTimeAsync(1)
       })
       expect(authApi.logout).toHaveBeenCalledTimes(1)
-      // 서버 로그아웃 중에는 토큰이 남아 있어 뒤늦은 푸시 삭제를 아직 보낼 수 있다 (WP-3359).
-      const isLogoutOver = vi.mocked(clearPushOnLogout).mock.lastCall?.[0]
-      expect(isLogoutOver?.()).toBe(false)
+      // 기다리기를 그만두면 서버 로그아웃 전에 나가 있는 요청을 끊고, 찾아 둔 endpoint 를 함께 보낸다 (WP-3461).
+      expect(endedAtLogout).toBe(1)
+      expect(authApi.logout).toHaveBeenCalledWith('https://push.example.test/sub/1')
       releaseLogout()
       await act(async () => {
         await done
       })
       expect(getAccessToken()).toBeNull()
-      // 멈췄던 정리가 뒤늦게 이어져도 새 요청을 내지 않게, 기다리기를 그만뒀다고 알렸다 (WP-3359).
-      expect(isLogoutOver?.()).toBe(true)
+      expect(end).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
     }
