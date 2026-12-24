@@ -355,10 +355,33 @@ describe('노트 @ 멘션 검색 중 (WP-3314)', () => {
     expect(t.mentions()).toEqual(['PAGE-11'])
   })
 
-  it('검색 중 Shift+Enter 는 편집기로 넘긴다', async () => {
+  it('`@` 만 치면 아무것도 알리지 않고, 검색어를 치면 결과를 알린다', async () => {
+    const t = await setup([])
+    await t.type('@')
+    await vi.waitFor(() => expect(screen.getByTestId('wiki-mention-empty')).toBeInTheDocument())
+    await t.flush()
+    expect(status()).toBeEmptyDOMElement()
+
+    await t.type('문')
+    await vi.waitFor(() => expect(status()).toHaveTextContent('결과 없음'))
+  })
+
+  it.each<[string, KeyboardEventInit]>([
+    ['ArrowUp', { shiftKey: true }],
+    ['ArrowDown', { shiftKey: true }],
+    ['ArrowDown', { altKey: true }],
+    ['ArrowUp', { metaKey: true }],
+    ['ArrowDown', { ctrlKey: true }],
+  ])('검색 중 보조 키와 함께 누른 %s %o 는 편집기로 넘긴다', async (k, init) => {
     const t = await setup(candidates(), { auto: false })
     await t.type('@문')
-    await t.key('Enter', { shiftKey: true })
+    expect(await t.key(k, init)).toBe(true)
+  })
+
+  it.each<KeyboardEventInit>([{ shiftKey: true }, { ctrlKey: true }])('검색 중 %o 와 함께 누른 Enter 는 편집기로 넘긴다', async (init) => {
+    const t = await setup(candidates(), { auto: false })
+    await t.type('@문')
+    await t.key('Enter', init)
     const names: string[] = []
     t.editor.state.doc.descendants((node) => {
       names.push(node.type.name)
