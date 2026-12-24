@@ -850,6 +850,28 @@ describe('검색 결과 스크린리더 안내 (WP-1943)', () => {
     await waitFor(() => expect(region().textContent).toBe('즐겨찾기한 연락처가 없습니다'))
   })
 
+  test('즐겨찾기로 거른 채 별을 끄면 안내 건수를 조용히 맞춘다(WP-3395)', async () => {
+    const items = [member({ isFavorite: true }), external({ isFavorite: true })]
+    const unfavorite = http.delete('/api/v1/contacts/favorites', async ({ request }) => {
+      const body = (await request.json()) as { targetId: number }
+      const target = items.find((c) => c.id === body.targetId)
+      if (target) target.isFavorite = false
+      return new HttpResponse(null, { status: 204 })
+    })
+    const { user } = renderContacts('/contacts', {
+      handlers: [emptyTree(), facetsHandler(), listHandler([], () => items), unfavorite],
+    })
+    await screen.findByTestId('contact-row-MEMBER-1')
+    await user.click(screen.getByTestId('contact-filter-FAVORITE'))
+    await waitFor(() => expect(region().textContent).toBe('연락처 2명'))
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+
+    await user.click(screen.getByTestId('contact-fav-EXTERNAL-100'))
+
+    await waitFor(() => expect(region().textContent).toBe('연락처 1명'))
+    expect(region()).toHaveAttribute('aria-live', 'off')
+  })
+
   test('목록 조회가 실패하면 안내하지 않는다', async () => {
     const failing = http.get('/api/v1/contacts', ({ request }) =>
       new URL(request.url).searchParams.get('search')

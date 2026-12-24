@@ -1928,7 +1928,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </div>
       </Page.Body>
       </DriveDndProvider>
-      {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 키는 고른 수라 거르기로 보이는 수만 바뀌면 다시 읽지 않는다. */}
+      {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 키는 고른 수라 거르기로 보이는 수만 바뀌면 다시 읽지 않고 문구만 소리 없이 맞춘다(WP-3395). */}
       <ResultStatus conditionKey={String(pickedCount)} ready text={bulkSelectionAnnouncement(selCount)} testId="drive-bulk-status" />
       {renderMobileBulkBar()}
 

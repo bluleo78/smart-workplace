@@ -105,7 +105,7 @@ export default function UserListPage() {
   // 결과 공지(WP-2613, WP-1943 관례) — 검색으로 목록이 바뀌어도 스크린리더는 변화를 알 수 없어 인원을 live region 으로 알린다.
   // 조건 키는 쿼리에 넘기는 값(디바운스된 검색어·kind·역할) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
   // 로딩·조회 실패·총 인원 미확정이면 ready=false 라 비워 둔다. 다시 불러오는 중(isFetching)에도 기다린다 —
-  // 캐시된 검색어로 돌아오면 옛 건수를 먼저 읽고 새 건수는 키마다 한 번만 채우는 규칙 때문에 읽지 못하므로(ContactsPage 와 같은 방식).
+  // 캐시된 검색어로 돌아오면 옛 건수를 먼저 소리 내어 읽고 새 건수는 소리 없이 바뀌므로(ContactsPage 와 같은 방식).
   const resultKey = JSON.stringify({ search: debouncedSearch, kind: 'HUMAN', roleId });
   const resultReady = !isLoading && !isLoadingError && !isFetching && totalElements != null;
   const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}명`;

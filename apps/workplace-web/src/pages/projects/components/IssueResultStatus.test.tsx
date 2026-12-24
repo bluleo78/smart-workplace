@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { parseFilters } from '@/lib/issueFilters'
+import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { renderScreen } from '@/test/renderScreen'
 
 import { IssueResultStatus } from './IssueResultStatus'
@@ -147,16 +148,13 @@ describe('IssueResultStatus', () => {
   // WP-3381: 상태를 바꿔 건수가 달라지면 문구는 맞추되, 편집 중 불쑥 읽히지 않게 그 갱신만 off 로 한다.
   it('같은 조건에서 건수가 달라지면 문구만 조용히 맞춘다', async () => {
     const { counts, refetch } = await announceA()
-    // 문구가 바뀌는 순간의 aria-live 를 기록한다 — 나중에 off 가 되면 낭독기는 이미 읽은 뒤다.
-    const liveOnChange: (string | null)[] = []
-    const observer = new MutationObserver(() => liveOnChange.push(region().getAttribute('aria-live')))
-    observer.observe(region(), { childList: true, characterData: true, subtree: true })
+    const { records, stop } = recordAnnouncements(region())
     counts.a = 0
     await refetch()
     await waitFor(() => expect(region().textContent).toBe('조건에 맞는 이슈가 없습니다'))
     expect(region().getAttribute('aria-live')).toBe('off')
-    expect(liveOnChange).toEqual(['off'])
-    observer.disconnect()
+    expect(records).toEqual([['조건에 맞는 이슈가 없습니다', 'off']])
+    stop()
   })
 
   it('조용히 맞춘 뒤 조건을 바꾸면 다시 읽는다', async () => {

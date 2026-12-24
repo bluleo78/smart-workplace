@@ -665,7 +665,7 @@ export function PeopleAndDepartmentPicker({
           <p role="status" className="sr-only" data-testid={tid('announcement')}>
             {announcement}
           </p>
-          {/* 검색어·탭·상태 종류·실패 문구가 바뀔 때만 다시 알린다 — 건수는 키에 넣지 않아 이어 받기로 수가 늘어도 다시 읽지 않는다(WP-3261). */}
+          {/* 검색어·탭·상태 종류·실패 문구가 바뀔 때만 다시 알린다 — 건수는 키에 넣지 않아 이어 받기로 수가 늘어도 다시 읽지 않고 문구만 소리 없이 맞춘다(WP-3261, WP-3395). */}
           <ResultStatus
             conditionKey={JSON.stringify([q, kind, resultState, failureText])}
             ready={peopleFresh}

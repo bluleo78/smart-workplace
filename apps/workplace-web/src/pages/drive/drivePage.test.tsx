@@ -2960,7 +2960,7 @@ describe('일괄 바 스크린리더 안내 (WP-3161)', () => {
     await waitFor(() => expect(status).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
   })
 
-  test('이름 거르기로 고른 항목이 가려져도 선택 개수를 다시 읽지 않는다', async () => {
+  test('이름 거르기로 고른 항목이 가려져도 선택 개수를 다시 읽지 않고 문구만 소리 없이 맞춘다', async () => {
     const { user } = await openDrive({
       folders: [],
       files: [createFile({ id: 41, name: 'a.txt', folderId: null }), createFile({ id: 42, name: 'b.txt', folderId: null })],
@@ -2970,9 +2970,13 @@ describe('일괄 바 스크린리더 안내 (WP-3161)', () => {
     await user.click(screen.getByTestId('select-file-41'))
     await user.click(screen.getByTestId('select-file-42'))
     await waitFor(() => expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능'))
-    // 거르기로 b.txt 가 가려지면 바는 보이는 수(1개)로 바뀌지만, 사용자가 고른 수는 그대로라 status 는 다시 채우지 않는다.
+    // 거르기로 b.txt 가 가려지면 바는 보이는 수(1개)로 바뀌지만, 사용자가 고른 수는 그대로라 status 는 소리 내어 읽지 않고 문구만 맞춘다(WP-3395).
     await user.type(screen.getByTestId('drive-filter-input'), 'a.')
     await waitFor(() => expect(within(screen.getByTestId('bulk-toolbar')).getByText('선택 1개')).toBeInTheDocument())
-    expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능')
+    await waitFor(() => expect(status).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
+    expect(status).toHaveAttribute('aria-live', 'off')
+    // 고른 항목이 모두 가려지면 일괄 바와 함께 문구도 빈다 — 없는 선택 개수를 남기지 않는다.
+    await user.paste('zzz')
+    await waitFor(() => expect(status).toHaveTextContent(/^$/))
   })
 })

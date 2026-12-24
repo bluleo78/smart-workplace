@@ -39,7 +39,7 @@ describe('AI 위임 작업 결과 안내 — 캐시 신선도 (WP-2877)', () => 
       queryClient.setQueryData(aiTasksKeys.counts(blocked.counts), counts, { updatedAt: old })
     })
     await user.click(screen.getByText('차단됨으로'))
-    // 영역이 채우는 한 틱을 넘겨도 비어 있다 — 낡은 3건을 먼저 읽으면 같은 조건에선 고쳐 읽지 못한다.
+    // 영역이 채우는 한 틱을 넘겨도 비어 있다 — 낡은 3건을 먼저 읽으면 같은 조건에선 소리 내어 고쳐 읽지 못한다.
     await act(() => new Promise((r) => setTimeout(r, 20)))
     expect(screen.getByTestId('ai-tasks-result-status')).toHaveTextContent(/^$/)
 

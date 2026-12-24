@@ -264,7 +264,7 @@ describe('PeopleAndDepartmentPicker', () => {
       await waitFor(() => expect(status()).toHaveTextContent(/^후보 1건$/))
     })
 
-    it('이어 받아 수가 늘어도 다시 알리지 않는다(WP-3261)', async () => {
+    it('이어 받아 수가 늘면 다시 알리지 않고 문구만 소리 없이 맞춘다(WP-3261, WP-3395)', async () => {
       // 목록 끝 감시를 직접 교차시킨다 — 목록 끝까지 스크롤한 것과 같다.
       const io = controlIntersection()
       const { search } = renderPicker((q, pageNo) =>
@@ -279,7 +279,8 @@ describe('PeopleAndDepartmentPicker', () => {
       await waitFor(() => expect(status()).toHaveTextContent(/^후보 20건 이상$/))
       await io.setUntil(() => screen.getByRole('option', { name: /사람21/ }))
       await afterFill()
-      expect(status()).toHaveTextContent(/^후보 20건 이상$/)
+      expect(status()).toHaveTextContent(/^후보 21건$/)
+      expect(status()).toHaveAttribute('aria-live', 'off')
     })
 
     it('「사람」 탭에서는 조직도를 기다리지 않고 건수를 알린다(WP-3261)', async () => {
