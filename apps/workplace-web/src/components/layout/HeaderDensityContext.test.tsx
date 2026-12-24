@@ -1,6 +1,6 @@
 // 늦게 나타난 포털과 헤더도 연결하고 접기 전환이 끝난 뒤에만 다음 단계를 판정한다.
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HEADER_DOCK_ATTR } from './headerDensity'
 import { HeaderDensityProvider, useHeaderDensity, useHeaderDensityHeader } from './HeaderDensityContext'
@@ -427,6 +427,107 @@ describe('HeaderDensityProvider', () => {
     actionsRight = 773
     act(() => window.dispatchEvent(new Event('resize')))
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('false/false'))
+  })
+
+  // WP-3483: 미리 보기 때문에 좁아진 단계가 닫은 뒤의 이력 구간(동그라미 268px·헤더 200px)에 걸려 남지 않게 열기 전 단계로 되돌린다.
+  describe('미리 보기가 덮었다 걷힐 때(WP-3483)', () => {
+    let chipLeft = 0
+    let cover: HTMLElement | null = null
+    // 단계마다 250ms 를 기다린다 — 부하에 흔들리지 않게 가짜 시계로 넘긴다.
+    beforeEach(() => { vi.useFakeTimers(); mockChipLeft() })
+    afterEach(() => { cover?.remove(); cover = null; vi.useRealTimers() })
+
+    /** 요소 폭은 모두 32px, 틀의 왼쪽은 chipLeft — 제목 자리 = chipLeft - 16. */
+    function mockChipLeft() {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const left = this.hasAttribute('data-ai-chip') ? chipLeft : 0
+        return { left, right: left + 32, width: 32 } as DOMRect
+      })
+    }
+    /** 뷰어처럼 제목 칸과 단추 묶음을 품은 상자를 body 에 붙인다. */
+    function openCover(nextChipLeft: number) {
+      cover = document.createElement('div')
+      cover.innerHTML = '<div data-ai-cover-title></div><div data-ai-cover-actions></div>'
+      document.body.append(cover)
+      chipLeft = nextChipLeft
+    }
+    function closeCover(nextChipLeft: number) {
+      cover!.remove()
+      chipLeft = nextChipLeft
+    }
+    const stage = () => `${screen.getByRole('status').textContent}/${screen.getByRole('status').dataset.docked}`
+    const settled = () => act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+
+    it('닫으면 열기 전의 펼친 단계로 돌아온다', async () => {
+      chipLeft = 236 // 제목 자리 220 — 처음부터 재면 펼치지만, 좁은 단계에서 돌아오기에는 모자란 폭
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+      openCover(120)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      closeCover(236)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
+
+    it('열기 전에 이미 줄어 있었으면 그 단계로만 돌아온다', async () => {
+      chipLeft = 120
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+      expect(stage()).toBe('true/true/false')
+      chipLeft = 196 // 제목 자리 180 — 동그라미가 유지되는 구간
+      await settled()
+      expect(stage()).toBe('true/true/false')
+      openCover(120)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      closeCover(196)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+    })
+
+    it('덮은 동안 화면이 좁아졌으면 닫은 뒤 다시 재서 줄인다', async () => {
+      chipLeft = 236
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(120)
+      await settled()
+      closeCover(130)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+    })
+
+    it('닫은 뒤 틀이 늦게 움직이면 옮겨 가는 동안에는 재지 않는다', async () => {
+      chipLeft = 196
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(120)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      // 닫혔지만 틀은 아직 옛 자리에서 전환 중이다.
+      closeCover(120)
+      const chip = document.querySelector<HTMLElement>('[data-ai-chip]')!
+      let moving = true
+      chip.getAnimations = () => (moving ? [{ transitionProperty: 'left' } as unknown as Animation] : [])
+      await act(async () => { await vi.advanceTimersByTimeAsync(600) })
+      expect(stage()).toBe('false/false/false')
+      moving = false
+      chipLeft = 196
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
+
+    it('페이지 헤더가 없으면 미리 보기 제목 자리로 동그라미까지 줄이고, 닫으면 펼친다', async () => {
+      chipLeft = 500
+      render(<HeaderDensityProvider><Fixture mounted={false} chipMounted /></HeaderDensityProvider>)
+      openCover(120)
+      await settled()
+      expect(stage()).toBe('false/true/false')
+      closeCover(500)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
   })
 
   // WP-2078: 첫 마운트 커밋 안에서는 레이아웃을 읽지 않고 ResizeObserver 첫 알림이 값을 넣는다.

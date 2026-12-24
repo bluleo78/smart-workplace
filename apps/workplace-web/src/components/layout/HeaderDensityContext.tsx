@@ -4,13 +4,16 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from '
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
+import { COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
 /** 두 밀도 상태가 같은지 — 단계가 바뀔 때만 다시 그리고 안정 대기를 건다. */
 const sameState = (a: HeaderDensityState, b: HeaderDensityState) =>
   a.folded === b.folded && a.circle === b.circle && a.docked === b.docked
+/** 틀이 left 전환으로 옮겨 가는 중인지 — 이때의 자리는 중간값이다. */
+const isMovingLeft = (chip: HTMLElement) =>
+  chip.getAnimations?.().some((a) => (a as CSSTransition).transitionProperty === 'left') ?? false
 const DensityContext = createContext(expanded)
 const HeaderContext = createContext<HTMLElement | null>(null)
 const RegisterContext = createContext<(header: HTMLElement | null) => void>(() => {})
@@ -29,18 +32,48 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     let unfoldedActionsWidth: number | null = null
     let settling = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    // 미리 보기가 페이지를 덮기 직전의 단계(WP-3483) — 덮은 동안만 있다. 되돌아갈 때는 여유를 더 요구해(동그라미 268px·헤더 200px)
+    // 다시 재기만 하면 닫은 뒤에도 좁은 단계에 남으므로, 닫히면 이 단계로 되돌리고 거기서부터 잰다.
+    let beforeCover: { state: HeaderDensityState; unfoldedActionsWidth: number | null } | null = null
+    let coverFrame = 0
     const publish = (next: HeaderDensityState) => {
       if (sameState(next, current)) return
       current = next
       setState(next)
     }
-    const measure = () => {
+    // 틀의 left 전환(200ms) 중간값은 판정에 쓰지 않는다 — 안정 시간 뒤에 다시 잰다.
+    const settle = () => {
+      settling = true
+      clearTimeout(timer)
+      timer = setTimeout(() => { settling = false; measure() }, 250)
+    }
+    /** 미리 보기가 덮고 걷히는 순간을 잡는다. 요소가 아니라 있고 없음을 본다 — 뷰어는 덮은 채 다시 마운트될 수 있다. */
+    const trackCover = (covered: boolean) => {
+      if (covered && !beforeCover) {
+        // body 관찰자 알림은 액션 자리가 넓어지기(ResizeObserver) 전에 와 current 가 아직 열기 전 단계다.
+        beforeCover = { state: current, unfoldedActionsWidth }
+      } else if (!covered && beforeCover) {
+        unfoldedActionsWidth = beforeCover.unfoldedActionsWidth
+        publish(beforeCover.state)
+        beforeCover = null
+      } else return
+      // 틀은 위치만 옮겨 가 크기 알림이 없고, 움직임을 줄인 환경에서는 transitionend 도 없다 — 자리를 잡은 뒤 직접 다시 잰다.
+      // 덮은 동안 창·패널 폭이 바뀌었어도 이 재측정이 되돌린 단계에서부터 맞춘다.
+      settle()
+      // 틀은 다음 프레임에 액션 자리가 고쳐진 뒤에야 움직인다 — 그 프레임이 늦어도 옛 자리를 재지 않게 거기서부터 다시 센다.
+      cancelAnimationFrame(coverFrame)
+      coverFrame = requestAnimationFrame(settle)
+    }
+    function measure() {
       if (!chip || !left) { publish(expanded); return }
+      if (settling) return
+      // 화면이 바빠 전환이 늦게 시작했으면 아직 움직이는 중이다 — 끝날 때까지 미룬다(WP-3483).
+      if (isMovingLeft(chip)) { settle(); return }
       const chipBox = chip.getBoundingClientRect()
       const leftBox = left.getBoundingClientRect()
       // 제목은 clamp로 폭이 0이 되어도 시작 좌표가 유효하므로 계속 밀도를 판정한다.
       // 헤더에 넣은(docked) 동안에도 틀은 visibility 로만 숨겨 폭·위치가 남는다 — 그 자리가 돌아갔을 때의 자리다(WP-1611).
-      if (!chipBox.width || settling) return
+      if (!chipBox.width) return
       const titleSpace = chipBox.left - leftBox.left - 16
       if (unfoldedActionsWidth !== null && actions) {
         // 같은 시점의 액션 오른쪽 경계에서 펼친 액션의 정지선을 복원한다.
@@ -61,9 +94,8 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       if (!sameState(next, current)) {
         if (next.folded && !current.folded) unfoldedActionsWidth = actions?.getBoundingClientRect().width ?? null
         if (!next.folded) unfoldedActionsWidth = null
-        // left 전환(200ms) 중간값은 복귀 판정에 쓰지 않는다. 칩 폭 전환에도 같은 안정 시간을 둔다.
-        settling = true
-        timer = setTimeout(() => { settling = false; measure() }, 250)
+        // 칩 폭 전환에도 같은 안정 시간을 둔다.
+        settle()
       }
       publish(next)
     }
@@ -99,7 +131,10 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       // WP-2934: 헤더가 지금 속한 셸을 따라 관찰 대상을 옮긴다 — 셸 직속에 늦게 붙는 틀(WP-2925)을 새 셸에서도 본다.
       shellObserver.track(header)
       const nextChip = document.querySelector<HTMLElement>(TOP_CENTER_FRAME_SELECTOR)
-      const nextLeft = header?.querySelector<HTMLElement>('[data-ai-left-group]') ?? null
+      const coverTitle = document.querySelector<HTMLElement>(COVER_TITLE_SELECTOR)
+      trackCover(coverTitle !== null)
+      // 페이지 헤더가 없는 화면(404 등)은 덮은 미리 보기의 제목으로 잰다 — 묶음이 제목 자리를 먹으면 동그라미로 줄인다(WP-3483).
+      const nextLeft = header ? header.querySelector<HTMLElement>('[data-ai-left-group]') : coverTitle
       const nextActions = header?.querySelector<HTMLElement>('[data-ai-actions]') ?? null
       if (nextChip !== chip || nextLeft !== left || nextActions !== actions) {
         ro.disconnect()
@@ -144,6 +179,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId)
       clearTimeout(fallbackId)
+      cancelAnimationFrame(coverFrame)
       clearTimeout(timer)
       clearTimeout(trailing)
       ro.disconnect()

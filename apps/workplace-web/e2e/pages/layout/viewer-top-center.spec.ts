@@ -6,6 +6,7 @@ import { createBoardPostDetail } from '../../../src/test/kits/board/factories'
 import { restoreAnimations } from '../../fixtures/animations'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { stubHomeChatAttachments } from '../../fixtures/chat-viewer-mock'
 import { stubDriveFiles } from '../../fixtures/drive-mock'
 import { mockHelpBundle } from '../../fixtures/help-bundle-mock'
 import { expectOnTop } from '../../fixtures/mobile.fixture'
@@ -76,6 +77,13 @@ async function settle(page: Page) {
 const actionsWidth = (page: Page) =>
   page.evaluate(() => document.querySelector<HTMLElement>('[data-ai-chip]')!.style.getPropertyValue('--ai-actions-width'))
 
+/** 묶음의 단계 — 틀 폭(알약 약 140px·동그라미 32px)과 페이지 헤더 안으로 들어갔는지. */
+const stage = (page: Page) =>
+  page.evaluate(() => {
+    const chip = document.querySelector<HTMLElement>('[data-ai-chip]')!
+    return { width: Math.round(chip.getBoundingClientRect().width), docked: chip.hasAttribute('data-ai-docked') }
+  })
+
 /** 떠 있는 묶음의 보이는 단추와 미리 보기 머리 줄의 단추·링크가 겹치는 쌍의 이름. 헤더 안으로 들어간(docked) 단추는 묶음 밖이라 세지 않는다. */
 const overlaps = (page: Page) =>
   page.evaluate(() => {
@@ -102,6 +110,12 @@ async function expectDownloadClear(page: Page) {
 async function expectClear(page: Page) {
   await expectDownloadClear(page)
   await expect(page.locator('[data-ai-chip]').getByTestId('help-toggle')).toBeVisible()
+}
+
+/** 묶음이 페이지 헤더 자리로 들어가 있다. */
+async function expectDocked(page: Page) {
+  await expect(page.locator('[data-ai-chip]').getByTestId('help-toggle')).toHaveCount(0)
+  await expect(page.locator('[data-ai-header-dock]').getByTestId('help-toggle')).toHaveCount(1)
 }
 
 test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag: '@layout' }, () => {
@@ -134,10 +148,8 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     await expect(page.getByRole('switch', { name: '스크립트 실행' })).toBeVisible()
     await settle(page)
     await expectDownloadClear(page)
-    // 묶음은 떠 있어도, 자리가 모자라 페이지 헤더 안(docked)에 들어가도 된다. 떠 있으면 「?」가 그 안에 보여야 한다.
-    if ((await page.locator('[data-ai-chip][data-ai-docked]').count()) === 0) {
-      await expect(page.locator('[data-ai-chip]').getByTestId('help-toggle')).toBeVisible()
-    }
+    // 스위치까지 붙으면 제목 자리가 100px 안팎이라 묶음은 페이지 헤더 안으로 들어간다.
+    await expectDocked(page)
   })
 
   test('1024px 에서도 겹치지 않는다', async ({ authenticatedPage: page }) => {
@@ -146,8 +158,7 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     await openBoardPreview(page)
     await expect.poll(() => overlaps(page)).toEqual([])
     // 겹침 목록이 빈 까닭은 묶음이 페이지 헤더 자리로 들어갔기 때문이다.
-    await expect(page.locator('[data-ai-chip]').getByTestId('help-toggle')).toHaveCount(0)
-    await expect(page.locator('[data-ai-header-dock]').getByTestId('help-toggle')).toHaveCount(1)
+    await expectDocked(page)
   })
 
   test('미리 보기를 연 채 패널을 열면 비켜서고, 닫으면 처음 자리로 돌아온다', async ({ authenticatedPage: page }) => {
@@ -164,11 +175,17 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     expect(Math.abs((await x('preview-download')) - before.download)).toBeLessThanOrEqual(1)
   })
 
-  test('미리 보기를 닫으면 액션 자리가 페이지 값으로 돌아온다', async ({ authenticatedPage: page }) => {
-    await gotoBoardPost(page)
+  test('미리 보기를 닫으면 액션 자리와 묶음 단계가 열기 전으로 돌아온다', async ({ authenticatedPage: page }) => {
+    // 1050px — 열기 전에는 동그라미로 떠 있고(제목 자리 약 178px), 헤더 안으로 들어간 뒤 다시 재기만 하면 되돌아올 여유(200px)가 모자라 갇히던 폭이다.
+    await gotoBoardPost(page, { width: 1050 })
     await openAiPanel(page)
+    // 전환을 되살린다 — 닫힌 뒤 재측정이 left 전환보다 늦게 도는 실제 경로로 보게.
+    await restoreAnimations(page)
     const before = await actionsWidth(page)
+    const stageBefore = await stage(page)
     await openBoardPreview(page)
+    expect(stageBefore).toEqual({ width: 32, docked: false })
+    await expectDocked(page)
     // 미리 보기가 값을 실제로 바꿔야 「돌아왔다」가 뜻이 있다.
     expect(await actionsWidth(page)).not.toBe(before)
     await page.getByTestId('attachment-viewer').getByRole('button', { name: '닫기', exact: true }).click()
@@ -176,6 +193,7 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     // 밀도 단계가 다 가라앉은 뒤의 값을 한 번만 본다 — poll 은 잠깐 지나가는 값에도 통과한다.
     await settle(page)
     expect(await actionsWidth(page)).toBe(before)
+    expect(await stage(page)).toEqual(stageBefore)
   })
 
   test('아주 긴 파일 이름은 묶음 앞에서 잘린다', async ({ authenticatedPage: page }) => {
@@ -189,6 +207,30 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
         return title.x + title.width - chip.x
       })
       .toBeLessThanOrEqual(0)
+  })
+
+  // 404 처럼 페이지 헤더가 없는 화면에서도 AI 패널 대화의 첨부로 미리 보기를 열 수 있다 — 묶음이 들어갈 헤더 자리가 없다.
+  test('페이지 헤더가 없는 화면에서도 묶음이 제목을 덮지 않는다', async ({ authenticatedPage: page }) => {
+    // 가장 좁은 데스크톱 폭에 가장 넓은 패널 — 묶음이 왼쪽으로 가장 많이 밀린다.
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await page.addInitScript(() => localStorage.setItem('ai-side-width', '600'))
+    await stubHomeChatAttachments(page)
+    await mockHelpBundle(page)
+    await page.goto('/no-such-page')
+    await expect(page.getByText('페이지를 찾을 수 없습니다')).toBeVisible()
+    await openAiPanel(page)
+    await page.getByTestId('chat-session-switcher').click()
+    await page.getByTestId('chat-session-select').first().click()
+    await page.getByTestId('attachment-image-open-77').click()
+    await expect(page.getByTestId('preview-download')).toBeVisible()
+    await settle(page)
+    await expectClear(page)
+    const chip = await stableBox(page.locator('[data-ai-chip]'))
+    for (const testId of ['viewer-title', 'preview-meta']) {
+      const text = await stableBox(page.getByTestId(testId))
+      expect(text.width).toBeGreaterThan(0)
+      expect(text.x + text.width).toBeLessThanOrEqual(chip.x)
+    }
   })
 
   test('여는 애니메이션(확대) 중에 잰 작은 값이 남지 않는다', async ({ authenticatedPage: page }) => {

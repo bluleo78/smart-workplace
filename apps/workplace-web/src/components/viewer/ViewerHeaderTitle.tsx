@@ -14,9 +14,10 @@ import { ViewerTitle } from './ViewerMobileBars'
 export function ViewerHeaderTitle({ item, meta, clamp }: { item: ViewerItem; meta: string; clamp: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const { docked } = useHeaderDensity()
-  useAiChipClamp(ref, !clamp || docked)
+  // 최소 폭을 두지 않는다 — 자리가 그보다 좁으면 묶음이 제목을 덮는다. 페이지 헤더가 없는 화면은 헤더 안으로 넣을 자리도 없다.
+  useAiChipClamp(ref, !clamp || docked, 0)
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1" data-ai-cover-title={clamp ? '' : undefined}>
       <div ref={ref} className="min-w-0">
         <ViewerTitle item={item} meta={meta} />
       </div>
