@@ -1,4 +1,4 @@
-import { Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
+import { Ban, Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -18,7 +18,8 @@ import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
-import { isConflictError } from '@/lib/api-error'
+import { isConflictError, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { copyToClipboard } from '@/lib/copyToClipboard'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -86,6 +87,7 @@ export interface WikiHtmlDocumentShare {
  * - 편집(편집자만, WP-1308): 잠금을 얻고 고친다. 처음엔 보이는 화면 편집(WP-1309 — 원본 화면에서 글자를 눌러 고치고, 차트 등은 고르기 + AI로 고치기),
  *   편집 중 「소스」를 누르면 왼쪽 소스 칸 + 오른쪽 늦춘 미리보기, 「편집」으로 돌아오면 고친 소스로 화면을 다시 띄운다. 「저장」은 고치기 시작한 version 으로
  *   PUT(409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
+ *   신호·저장이 403·404 로 거절되면(권한 상실·문서 없음, WP-3469) 위 띠로 저장되지 않는다고 알리고 고치던 내용을 화면에 남긴다.
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
  * - 공유: 노트와 같은 공유 창(스페이스 편집자만). 버전 기록: 판 목록 + 원본 미리보기 + 되돌리기(편집자만).
@@ -161,6 +163,11 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     if (next != null) onVisualChange(next)
     return next
   }
+  /** 권한 상실 띠의 「소스 복사」(WP-3469) — 저장할 길이 없으니 iframe 에 남은 입력까지 담아 클립보드로 내보낸다. */
+  const copySource = async () => {
+    const source = await latestSource()
+    if (source != null) await copyToClipboard(source, { success: '고치던 소스를 복사했습니다' })
+  }
   /** 편집 중 「소스」 — 보이는 화면에서 고친 것을 소스에 넣고 소스 + 미리보기로. */
   const toSourceView = async () => {
     await latestSource()
@@ -225,6 +232,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         await saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken: session.lockToken() })
         session.finishSaved()
       } catch (e) {
+        // 신호보다 「저장」이 먼저 권한 상실을 알 수 있다(WP-3469) — 같은 띠를 띄운다.
+        if (isNotFoundOrForbiddenError(e)) session.markAccessLost()
         setConflicted(isConflictError(e))
       }
     } finally {
@@ -405,6 +414,21 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         actions={actions}
       />
       <Page.Body padded={false} className="flex-col">
+        {/* 권한 상실(WP-3469) — 더는 저장되지 않는다. 고치던 내용은 화면에 남겨 복사하게 한다. */}
+        {draft?.accessLost && (
+          <div
+            data-testid="wiki-html-access-lost"
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-foreground"
+          >
+            <Ban className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+            <span role="alert" className="min-w-0 flex-1">
+              편집 권한이 없어졌거나 문서를 찾을 수 없어 더 이상 저장되지 않습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.
+            </span>
+            <Button type="button" size="sm" variant="outline" onClick={() => void copySource()} data-testid="wiki-html-access-lost-copy">
+              소스 복사
+            </Button>
+          </div>
+        )}
         {/* 남이 편집 중(WP-1308) — 저장될 때까지 보기만 한다. 스페이스 소유자에겐 「잠금 풀기」가 붙는다. */}
         {lockedByOther && (
           <div
