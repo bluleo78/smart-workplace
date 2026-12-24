@@ -4,7 +4,7 @@
 // 실패하면 토스트(훅)만 띄우고 창과 입력은 그대로 둔다 — 고쳐서 다시 누를 수 있게.
 
 import type { KeyboardEvent } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import {
   Select,
@@ -83,6 +83,13 @@ export function AddIssueRelationDialog({
 }) {
   // 창이 열려 있을 때만 유형을 받는다(레일에 관계가 없으면 아직 안 받았을 수 있다).
   const types = useIssueRelationTypes(open);
+  // 몇 번째로 연 창인지 — 열 때마다 하나 올려 본문의 key 로 쓴다. 닫힐 때는 그대로 둬 닫히는 동안 내용이 바뀌지 않는다(WP-3414).
+  const [session, setSession] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setSession((n) => n + 1);
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -93,9 +100,11 @@ export function AddIssueRelationDialog({
             이 이슈와 다른 이슈, 또는 다른 시스템의 이슈 사이 관계를 정합니다.
           </DialogDescription>
         </DialogHeader>
-        {/* 본문은 창이 열릴 때마다 새로 마운트돼 입력이 비워진다(Radix 가 닫힌 창 내용을 내린다). */}
+        {/* 본문은 열 때마다 key 가 바뀌어 새로 마운트된다. Radix 는 닫힘 애니메이션이 끝나야 내용을 내려서,
+            그 전에 다시 열면 key 없이는 앞 입력이 남는다 — 다른 링크의 수정 창이면 앞 링크 값으로 덮어쓴다(WP-3414). */}
         {types.data ? (
           <RelationDialogBody
+            key={session}
             projectKey={projectKey}
             issueNumber={issueNumber}
             types={types.data}
@@ -163,11 +172,16 @@ function RelationDialogBody({
   const pending = addDependency.isPending || addRelation.isPending || addExternal.isPending || updateExternal.isPending;
 
   // 같은 틱 두 번 누름 가드(WP-3414) — isPending 은 다시 그린 뒤에야 true 라 ref 로 막는다.
-  // 실패했을 때와 창이 다시 열릴 때만 푼다 — 성공 뒤에 풀면 닫히는 중에 한 번 더 저장된다.
+  // 실패했을 때만 푼다 — 성공 뒤에 풀면 닫히는 중에 한 번 더 저장된다. 다시 연 창은 새 본문이라 막히지 않은 채 시작한다.
   const submittingRef = useRef(false);
-  useEffect(() => {
-    if (open) submittingRef.current = false;
-  }, [open]);
+  // 저장이 끝난 뒤 할 일 — mutateAsync 를 기다리지 않고 mutate 에 넘긴다. mutate 의 콜백은 이 본문이 내려가면 불리지 않아,
+  // 기다리는 사이 창을 닫고 다시 열었을 때 늦게 온 성공이 새 창을 닫지 않는다(WP-3414). 토스트·다시 받기는 훅이 맡아 그대로 돈다.
+  const afterSave = {
+    onSuccess: onDone,
+    onError: () => {
+      submittingRef.current = false; // 창과 입력은 그대로 두고 다시 누를 수 있게 한다.
+    },
+  };
 
   const enterKey = useSingleLineEnter();
 
@@ -203,7 +217,7 @@ function RelationDialogBody({
   const valid = option != null && (tab === 'external' || selected != null);
   const canSubmit = valid && !pending;
 
-  async function submit() {
+  function submit() {
     if (!valid || !option) return;
     // 막기는 입력 검사를 지난 뒤에 켠다 — 오류가 있으면 고쳐서 다시 누를 수 있어야 한다(WP-3414).
     if (tab === 'external' && (urlError || keyError || titleError)) {
@@ -211,41 +225,41 @@ function RelationDialogBody({
       return;
     }
     submittingRef.current = true;
-    try {
-      if (tab === 'issue') {
-        if (!selected) return; // valid 가 보장한다 — 타입 좁히기용.
-        if (option.typeCode === BLOCKS_CODE) {
-          // 차단 — A 쪽(차단 중)이면 이 이슈가 상대를 막는다(blocks), B 쪽이면 상대가 이 이슈를 막는다(blockedBy).
-          await addDependency.mutateAsync({
+    if (tab === 'issue') {
+      if (!selected) return; // valid 가 보장한다 — 타입 좁히기용.
+      if (option.typeCode === BLOCKS_CODE) {
+        // 차단 — A 쪽(차단 중)이면 이 이슈가 상대를 막는다(blocks), B 쪽이면 상대가 이 이슈를 막는다(blockedBy).
+        addDependency.mutate(
+          {
             otherNumber: selected.number,
             direction: option.side === 'source' ? 'blocks' : 'blockedBy',
             // 다른 프로젝트 이슈일 때만 키를 보낸다 — 같은 프로젝트는 서버 기본(생략)을 쓴다.
             otherProjectKey: otherProjectKeyOf(selected.projectKey, projectKey),
-          });
-        } else {
-          await addRelation.mutateAsync({
+          },
+          afterSave,
+        );
+      } else {
+        addRelation.mutate(
+          {
             typeId: option.typeId,
             side: option.side,
             target: { projectKey: selected.projectKey, number: selected.number },
-          });
-        }
-      } else {
-        // 보이지 않는 글자뿐인 키는 없는 키로 보낸다 — 빈 키 칩이 생기지 않게(WP-1171).
-        const key = trimmedKey || null;
-        if (editing) {
-          // 처음 선택지가 서버가 준 쪽이라 지금 고른 쪽을 그대로 보내도 저장된 방향이 뒤집히지 않는다.
-          await updateExternal.mutateAsync({
-            linkId: editing.id,
-            body: { typeId: option.typeId, side: option.side, key, title: trimmedTitle },
-          });
-        } else {
-          await addExternal.mutateAsync({ typeId: option.typeId, side: option.side, url: trimmedUrl, key, title: trimmedTitle });
-        }
+          },
+          afterSave,
+        );
       }
-      onDone();
-    } catch {
-      submittingRef.current = false;
-      // 토스트는 훅이 띄운다 — 창과 입력은 그대로 둔다.
+      return;
+    }
+    // 보이지 않는 글자뿐인 키는 없는 키로 보낸다 — 빈 키 칩이 생기지 않게(WP-1171).
+    const key = trimmedKey || null;
+    if (editing) {
+      // 처음 선택지가 서버가 준 쪽이라 지금 고른 쪽을 그대로 보내도 저장된 방향이 뒤집히지 않는다.
+      updateExternal.mutate(
+        { linkId: editing.id, body: { typeId: option.typeId, side: option.side, key, title: trimmedTitle } },
+        afterSave,
+      );
+    } else {
+      addExternal.mutate({ typeId: option.typeId, side: option.side, url: trimmedUrl, key, title: trimmedTitle }, afterSave);
     }
   }
 
@@ -253,7 +267,7 @@ function RelationDialogBody({
   // 닫히는 중(open=false)에도 본문이 남아 있어 함께 막는다(WP-3414).
   function submitIfReady(): void {
     if (!open || !canSubmit || submittingRef.current) return;
-    void submit();
+    submit();
   }
 
   // 외부 링크 칸(주소·키·제목)이 나눠 쓰는 Enter 처리 — 한글을 확정하는 Enter 가 암묵 제출로 쓰다 만 값을 저장하지 않게(WP-3367).

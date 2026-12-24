@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import { type IssueLookupFilter, issueRelationsApi } from '../../api/issueRelations';
 import { handleApiError } from '../../lib/api-error';
-import type { AddIssueRelationRequest, SaveIssueExternalLinkRequest } from '../../types/issue';
+import type { AddIssueRelationRequest, IssueDetailResponse, SaveIssueExternalLinkRequest } from '../../types/issue';
 import { issueKeys } from './useIssues';
 
 /** 찾기 입력 디바운스 — 관계 추가 창·상위 에픽 고르기가 같은 간격으로 묻는다(글자마다 묻지 않게). */
@@ -82,11 +82,15 @@ export function useAddIssueExternalLink(projectKey: string, number: number) {
 
 /** 외부 링크 고치기(유형·방향·키·제목). */
 export function useUpdateIssueExternalLink(projectKey: string, number: number) {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIssues(projectKey, number);
   return useMutation({
     mutationFn: (v: { linkId: number; body: SaveIssueExternalLinkRequest }) =>
       issueRelationsApi.updateExternalLink(projectKey, number, v.linkId, v.body),
-    onSuccess: () => {
+    onSuccess: (externalLinks) => {
+      // 응답의 새 목록을 곧바로 상세 캐시에 넣는다 — 다시 받기 전에 같은 링크의 수정 창을 또 열어도 고친 값에서 시작해,
+      // 옛 값으로 되돌려 저장하지 않게(WP-3414).
+      qc.setQueryData<IssueDetailResponse>(issueKeys.detail(projectKey, number), (old) => (old ? { ...old, externalLinks } : old));
       invalidate();
       toast.success('외부 링크를 고쳤습니다');
     },
