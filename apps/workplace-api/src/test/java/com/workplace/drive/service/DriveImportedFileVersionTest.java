@@ -159,6 +159,22 @@ class DriveImportedFileVersionTest extends IntegrationTestBase {
     assertOriginalIsV1(driveFileId);
   }
 
+  /** 이름 정리 규칙 전에 올린 첨부는 확장자를 뒤집어 보이게 하는 문자가 저장된 이름에 남아 있다 — v1 은 그 이름 대신 정리한 이름으로 나간다. */
+  @Test
+  void 정리되지_않은_원본_이름의_v1_은_정리한_이름과_제_확장자로_내려받는다() throws IOException {
+    dsl.update(FILE)
+        .set(FILE.ORIGINAL_NAME, "invoice\u202Efdp.exe")
+        .where(FILE.ID.eq(originalFileId))
+        .execute();
+    long spaceId = newSpace();
+    DriveFileResponse imported = importInto(spaceId);
+    addSecond(NewVersionPath.BY_ID, spaceId, imported);
+    driveFileService.rename(me, imported.id(), "renamed.txt");
+
+    assertThat(driveFileService.downloadVersion(me, imported.id(), 1).originalName())
+        .isEqualTo("invoice_fdp.exe");
+  }
+
   /** 휴지통 항목을 영구히 지우는 경로. */
   private enum PurgePath {
     PURGE_FILE,

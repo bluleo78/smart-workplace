@@ -940,7 +940,9 @@ public class DriveFileService {
             .findVersion(driveFileId, versionNo)
             .orElseThrow(() -> new DriveFileNotFoundException(driveFileId));
     // 지난 버전은 올릴 때 이름 그대로 — 확장자를 바꿔 이름을 고친 뒤에도 옛 형식 버전이 새 확장자로 내려가지 않게.
-    return fileUpload.getFileContentTrusted(v.fileId());
+    // 가져온 파일의 버전 1 은 이름 정리 규칙 전에 올린 첨부일 수 있어, 확장자를 뒤집어 보이게 하는 문자 등을 여기서 정리한다(WP-3459).
+    FileContentResult content = fileUpload.getFileContentTrusted(v.fileId());
+    return content.withName(SafeFileNames.sanitize(content.originalName(), "file"));
   }
 
   /** 롤백(#79) — 대상 버전 blob 을 물리 클론해 새 버전으로 append(비파괴). EDITOR. */
