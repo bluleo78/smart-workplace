@@ -19,9 +19,9 @@ export function controlOnline() {
   }
 }
 
-/** 읽기 도구 안내(status) 가운데 끊김을 말하는 것이 있는지. */
-export function pausedAnnounced(): boolean {
-  return screen.queryAllByRole('status').some((el) => el.textContent === NEXT_PAGE_PAUSED_LABEL)
+/** 읽기 도구 안내(status) 가운데 끊김을 말하는 것이 있는지 — 첫 묶음·다시 받기의 멈춤은 LIST_PAUSED_LABEL 을 준다. */
+export function pausedAnnounced(label = NEXT_PAGE_PAUSED_LABEL): boolean {
+  return screen.queryAllByRole('status').some((el) => el.textContent === label)
 }
 
 /** 목록 끝 감시 줄(data-testid 가 testId 인 요소나 그 안)이 화면에 들어온 것처럼 알린다 — 지켜보기를 시작한 뒤에 보낸다. */

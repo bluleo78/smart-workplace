@@ -8,6 +8,8 @@ import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 // 다음 쪽 요청이 연결 끊김으로 멈췄을 때의 문구.
 export const NEXT_PAGE_PAUSED_LABEL = '연결이 끊겨 더 불러오지 못했습니다';
+// 첫 묶음이나 목록 다시 받기가 멈췄을 때의 문구 — 이어 받는 것이 아니라 「더」를 뺀다.
+export const LIST_PAUSED_LABEL = '연결이 끊겨 불러오지 못했습니다';
 
 export type NextPageQuery = LoadMoreQuery & {
   // 직접 만든 어댑터는 주지 않아도 된다 — 그러면 멈춤을 알리지 않는다(WP-3370).

@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import { ChatSessionContext } from '@/hooks/chat-session-context'
-import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { hasLiveStateMark } from '@/lib/historyParam'
 import { settleHistory } from '@/test/history'
 import { controlIntersection } from '@/test/kits/layout'
@@ -1137,6 +1137,71 @@ test('종류 탭의 다음 쪽 다시 시도를 끊긴 채 누르면 같은 버�
   goOnline()
   expect(await screen.findByTestId('global-search-hit-wiki:21')).toBeInTheDocument()
   expect(wiki.next()).toBe(2)
+})
+
+test('종류 탭의 첫 쪽 다시 시도를 끊긴 채 누르면 같은 버튼이 남고 끊김을 알린다(WP-3401)', async () => {
+  let calls = 0
+  const wiki = http.get(`${API}/wiki/search`, () => {
+    calls++
+    return calls === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([wikiRow(1)])
+  })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  const retry = within(await screen.findByTestId('global-search-error')).getByRole('button', { name: '다시 시도' })
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(true)
+  expect(screen.queryByTestId('global-search-loading')).toBeNull()
+  await user.click(retry)
+  expect(retry).toBeInTheDocument()
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(document.activeElement).toBe(retry)
+  expect(calls).toBe(1)
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  expect(calls).toBe(2)
+})
+
+test('끊긴 채 종류 탭에서 검색하면 없다고 말하지 않고 끊김을 알린다(WP-3401)', async () => {
+  const wiki = pagedWiki()
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const input = await openPalette(user)
+  goOffline()
+  fireEvent.change(input, { target: { value: '배포' } })
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+  await waitFor(() => expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(true))
+  expect(screen.queryByText(/맞는 것이 없습니다/)).toBeNull()
+
+  goOnline()
+  expect(await screen.findByTestId('global-search-hit-wiki:20')).toBeInTheDocument()
+})
+
+test('받은 결과를 다시 받다 실패한 뒤 끊긴 채 다시 시도해도 끊김을 알리고 결과는 남는다(WP-3401)', async () => {
+  let calls = 0
+  const wiki = http.get(`${API}/wiki/search`, () => {
+    calls++
+    return calls === 2 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([wikiRow(1)])
+  })
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  fireEvent.change(await openPalette(user), { target: { value: '배포' } })
+  await screen.findByTestId('global-search-hit-wiki:1')
+  await act(() => queryClient.invalidateQueries({ queryKey: ['global-search', 'wiki'] }))
+  const retry = within(await screen.findByTestId('global-search-error')).getByRole('button', { name: '다시 시도' })
+
+  goOffline()
+  await user.click(retry)
+  await waitFor(() => expect(screen.getByTestId('global-search-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(true)
+  expect(screen.getByTestId('global-search-hit-wiki:1')).toBeInTheDocument()
+  expect(document.activeElement).toBe(retry)
+  expect(calls).toBe(2)
+
+  goOnline()
+  await waitFor(() => expect(screen.queryByTestId('global-search-error')).toBeNull())
+  expect(calls).toBe(3)
 })
 
 test('끊긴 채 끝에 닿은 뒤 다음 쪽이 있는 다른 탭으로 옮기면 그 탭에는 끊김 안내가 없다(WP-3401)', async () => {

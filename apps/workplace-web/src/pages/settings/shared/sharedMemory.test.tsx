@@ -8,7 +8,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
-import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { controlIntersection } from '@/test/kits/layout'
 import { server } from '@/test/msw/server'
 import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
@@ -502,6 +502,39 @@ describe('연결이 끊긴 채 목록 끝', () => {
     goOnline()
     await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(35))
     expect(api.changeLists()).toHaveLength(3)
+  })
+
+  test('기록 보기의 첫 묶음 다시 시도를 끊긴 채 누르면 같은 단추가 남고 끊김을 알린다(WP-3401)', async () => {
+    const { user, api } = await openShared({ spaces: [WP], changes: { 'PROJECT:12': [sharedChange(1)] } }, 'PROJECT:12')
+    api.failChangeLists(null)
+    await user.click(screen.getByTestId('shared-memory-history-open'))
+    const dialog = within(await screen.findByTestId('shared-memory-history-dialog'))
+    const retry = within(await dialog.findByTestId('shared-memory-history-error')).getByRole('button', { name: '다시 시도' })
+    api.failChangeLists('off')
+
+    goOffline()
+    await user.click(retry)
+    await waitFor(() => expect(dialog.getByTestId('shared-memory-history-error')).toHaveTextContent(LIST_PAUSED_LABEL))
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    expect(document.activeElement).toBe(retry)
+    expect(api.changeLists()).toHaveLength(1)
+
+    goOnline()
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(1))
+    expect(dialog.queryByTestId('shared-memory-history-error')).toBeNull()
+  })
+
+  test('기록 보기를 끊긴 채 열면 스켈레톤 대신 끊김을 알리고, 다시 연결되면 받는다(WP-3401)', async () => {
+    const { user } = await openShared({ spaces: [WP], changes: { 'PROJECT:12': [sharedChange(1)] } }, 'PROJECT:12')
+    goOffline()
+    await user.click(screen.getByTestId('shared-memory-history-open'))
+    const dialog = within(await screen.findByTestId('shared-memory-history-dialog'))
+    expect(await dialog.findByTestId('shared-memory-history-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(dialog.queryByTestId('shared-memory-history-loading')).toBeNull()
+
+    goOnline()
+    await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(1))
   })
 
   test('검색어를 바꾸면 앞 목록에서 다음 묶음을 요청한 기억이 넘어가지 않는다(WP-3401)', async () => {

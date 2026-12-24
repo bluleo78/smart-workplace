@@ -32,6 +32,7 @@ export function LoadMoreFooter({
   root = null,
   enabled = true,
   errorLabel = '불러오지 못했습니다 — 다시 시도',
+  pausedLabel = NEXT_PAGE_PAUSED_LABEL,
   manualLabel,
   manualHint,
   className,
@@ -44,6 +45,8 @@ export function LoadMoreFooter({
   enabled?: boolean;
   // 다음 페이지 실패 시 다시 시도 버튼 문구 — 일부만 실패해 받은 목록은 남는 경우(캘린더 일정 목록, WP-136) 사실에 맞게 바꾼다.
   errorLabel?: string;
+  // 연결이 끊겨 멈췄을 때의 문구 — 아직 받은 것이 없는 목록(캘린더 일정 목록의 첫 30일)이 「더」 없는 문구로 바꾼다(WP-3401).
+  pausedLabel?: string;
   // 주면 수동 모드 — sentinel 을 끄고 대기 중엔 이 문구의 버튼을 보인다.
   manualLabel?: string;
   // 수동 버튼 문구 뒤에 흐리게 붙는 보조 정보(예: 「전체 120건 중 50건 표시」, WP-1231).
@@ -67,7 +70,7 @@ export function LoadMoreFooter({
   );
   const retrying = query.isFetchingNextPage;
   // 다음 쪽을 기다리는 동안 보일 문구 — 기다리지 않으면 null. 수동 버튼과 자동 목록 끝이 함께 쓴다.
-  const waitingLabel = paused ? NEXT_PAGE_PAUSED_LABEL : query.isFetchingNextPage ? LOADING_LABEL : null;
+  const waitingLabel = paused ? pausedLabel : query.isFetchingNextPage ? LOADING_LABEL : null;
 
   // 다음 페이지 실패 → 다시 시도. 오류를 먼저 본다 — 수동 모드도 실패하면 같은 다시 시도로 바뀐다.
   // WP-1862: 다시 시도 중에도 같은 버튼을 남겨(TanStack v5 는 재시도 중에도 isError 가 유지돼 두 플래그가 함께 true)
@@ -124,7 +127,7 @@ export function LoadMoreFooter({
     <>
       {/* WP-1862: 실패 안내를 알리는 live region — 다음 페이지가 없을 때도 빈 채로 둔다(실패와 함께 hasNextPage 가 켜지는
           어댑터 — 캘린더 일정 목록). 재시도 중엔 비워 다시 실패하면 다시 읽힌다. */}
-      <LiveStatus>{paused ? NEXT_PAGE_PAUSED_LABEL : query.isFetchNextPageError && !retrying ? errorLabel : ''}</LiveStatus>
+      <LiveStatus>{paused ? pausedLabel : query.isFetchNextPageError && !retrying ? errorLabel : ''}</LiveStatus>
       {query.hasNextPage && (
         <div ref={ref} data-testid={testId} className={cn('py-3 text-center text-xs text-muted-foreground', className)}>
           {body}

@@ -5,11 +5,11 @@ import type { FetchNextPageOptions, UseInfiniteQueryResult } from '@tanstack/rea
 import { Fragment, type UIEvent, useEffect, useRef } from 'react'
 
 import { LiveStatus } from '@/components/ui/live-status'
-import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 
 import { SEARCH_TABS, type SearchAppId } from './searchApps'
 import type { SearchHit, SearchPage } from './searchProviders'
-import { emptyResultText, kindHasListbox, kindIsFailed, kindIsLoading } from './searchRules'
+import { emptyResultText, kindHasListbox, kindIsFailed, kindIsLoading, kindIsPaused } from './searchRules'
 import { RetryNotice, RowSkeletons } from './SearchStates'
 
 /** 스크롤 바닥까지 남은 거리(px)가 이보다 작으면 다음 쪽을 받는다. */
@@ -69,9 +69,29 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
     }
   }
 
+  // 첫 쪽이 끊겨 멈췄으면(WP-3401) 실패 안내와 같은 자리에 그려 눌렀던 「다시 시도」와 초점이 남는다. live region 은 멈추기 전부터 있어야 읽혀 스켈레톤·실패 때도 붙여 둔다.
+  const firstPaused = kindIsPaused(query)
+  // 받은 결과를 다시 받다 실패한 뒤, 그 다시 받기가 끊겨 멈췄다 — 다음 쪽 요청의 멈춤(paused)과 따로 본다.
+  const refetchPaused = query.isError && !query.isFetchNextPageError && query.isPaused
+  // 이어 받기가 아닌 멈춤의 문구 — 다음 쪽 멈춤보다 먼저 본다.
+  const listPausedLabel = firstPaused || refetchPaused ? LIST_PAUSED_LABEL : undefined
   // 로딩·실패·listbox 판정은 입력의 aria-controls 와 같은 searchRules 의 술어를 쓴다(판정이 갈라지지 않게).
-  if (kindIsLoading(query)) return <RowSkeletons count={6} />
-  if (kindIsFailed(query, hits.length)) return <RetryNotice testId="global-search-error" onRetry={() => void query.refetch()} />
+  if (firstPaused || kindIsLoading(query) || kindIsFailed(query, hits.length)) {
+    return (
+      <>
+        <LiveStatus>{listPausedLabel}</LiveStatus>
+        {kindIsLoading(query) ? (
+          <RowSkeletons count={6} />
+        ) : (
+          <RetryNotice
+            testId="global-search-error"
+            pausedLabel={listPausedLabel}
+            onRetry={() => void query.refetch()}
+          />
+        )}
+      </>
+    )
+  }
   if (!kindHasListbox(query, hits.length)) {
     return (
       <div
@@ -94,7 +114,7 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-1" onScroll={onScroll} data-testid="global-search-scroll">
       {/* 연결 끊김 안내를 읽기 도구에 알린다(WP-3401). */}
-      <LiveStatus>{paused ? NEXT_PAGE_PAUSED_LABEL : ''}</LiveStatus>
+      <LiveStatus>{listPausedLabel ?? (paused ? NEXT_PAGE_PAUSED_LABEL : '')}</LiveStatus>
       <div id={listboxId} role="listbox" aria-label={`${label} 검색 결과`}>
         {hits.map((h, i) => (
           <Fragment key={h.key}>
@@ -110,11 +130,11 @@ export function SearchKindResults({ listboxId, app, term, current, query, hits, 
       </div>
       <div ref={sentinelRef} aria-hidden className="h-px" />
       {query.isFetchingNextPage && <RowSkeletons count={2} />}
-      {paused && !query.isFetchNextPageError && <p className="px-2 py-2 text-xs text-muted-foreground">{NEXT_PAGE_PAUSED_LABEL}</p>}
+      {paused && !query.isError && <p className="px-2 py-2 text-xs text-muted-foreground">{NEXT_PAGE_PAUSED_LABEL}</p>}
       {query.isError && (
         <RetryNotice
           testId="global-search-error"
-          paused={paused && query.isFetchNextPageError}
+          pausedLabel={listPausedLabel ?? (paused && query.isFetchNextPageError ? NEXT_PAGE_PAUSED_LABEL : undefined)}
           onRetry={() => void (query.isFetchNextPageError ? requestNextPage() : query.refetch())}
         />
       )}

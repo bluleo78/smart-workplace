@@ -13,7 +13,7 @@ import { afterAll, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 
 import { CalendarModuleLayout } from '@/components/calendar/CalendarModuleLayout'
 import { calendarKeys } from '@/hooks/queries/calendarKeys'
-import { NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { controlIntersection } from '@/test/kits/layout'
 import { renderMobileScreen } from '@/test/kits/mobile/mobileScreen'
 import { gate } from '@/test/loadErrorRetry'
@@ -507,26 +507,124 @@ test('끊긴 채 목록 끝에 닿으면 알리고, 다시 연결되면 다음 3
   expect(cal.requests.map((r) => r.from)).toEqual([chunkFrom(0), chunkFrom(1)])
 })
 
-test('끊긴 채 「다음 30일 더 보기」를 누르면 알리고, 다시 연결되면 이어 받는다(WP-3401)', async () => {
+test('끊긴 채 「다음 30일 더 보기」를 누르면 같은 단추가 끊김을 알리고, 다시 연결되면 이어 받는다(WP-3401)', async () => {
   intersectSentinelsAtOnce()
   const cal = stubCalendar({ events: [], issues: [] })
   const { user } = openCalendar(cal.handlers)
   const more = await screen.findByRole('button', { name: '다음 30일 더 보기' })
-  // 단추가 보이는 동안에도 빈 status 영역이 먼저 붙어 있다 — 뒤에 채워져야 읽힌다. 센티널은 없다.
-  const status = screen.getAllByRole('status').find((el) => el.textContent === '')
-  expect(status).toBeDefined()
+  // 단추 곁에 빈 status 영역이 먼저 붙어 있다 — 뒤에 채워져야 읽힌다. 센티널은 없다.
+  const status = within(more.parentElement!).getByRole('status')
+  expect(status).toBeEmptyDOMElement()
   expect(screen.queryByTestId('calendar-agenda-more')).toBeNull()
 
   goOffline()
   await user.click(more)
-  await expectPausedNotice()
+  await waitFor(() => expect(more).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL))
+  expect(more).toHaveAttribute('aria-disabled', 'true')
+  expect(document.activeElement).toBe(more)
   expect(status).toHaveTextContent(NEXT_PAGE_PAUSED_LABEL)
+  // 같은 안내를 푸터가 겹쳐 보이지 않는다.
+  expect(screen.queryByTestId('calendar-agenda-more')).toBeNull()
+  await user.click(more)
   expect(cal.requests).toHaveLength(3)
 
   goOnline()
   await waitFor(() => expect(screen.getByTestId('calendar-agenda-empty')).toHaveTextContent('앞으로 120일간 일정이 없습니다'))
   expect(screen.queryByText(NEXT_PAGE_PAUSED_LABEL)).toBeNull()
   expect(cal.requests.map((r) => r.from)).toEqual([0, 1, 2, 3].map(chunkFrom))
+  expect(screen.getByRole('button', { name: '다음 30일 더 보기' })).toBe(more)
+  expect(document.activeElement).toBe(more)
+})
+
+/** 넷째 청크(누른 뒤 받는 30일)의 응답만 붙잡아 respond 로 답한다 — 앞 세 청크는 비어 있다. */
+function holdFourthChunk(respond: () => Response) {
+  const { promise, release } = gate()
+  const cal = stubCalendar({ events: [], issues: [] })
+  const events = http.get('/api/v1/calendar/events', async ({ request }) => {
+    if (new URL(request.url).searchParams.get('from') !== chunkFrom(3)) return HttpResponse.json([])
+    await promise
+    return respond()
+  })
+  return { handlers: [events, ...cal.handlers], release }
+}
+
+test('「다음 30일 더 보기」는 받는 동안 같은 단추로 남고, 일정이 오면 초점이 그 일정으로 간다(WP-3401)', async () => {
+  intersectSentinelsAtOnce()
+  const event = calendarEvent({ id: 900, title: '1월 정기 점검', startsAt: kst('2027-01-20', '10:00'), endsAt: kst('2027-01-20', '11:00') })
+  const { handlers, release } = holdFourthChunk(() => HttpResponse.json([event]))
+  const { user } = openCalendar(handlers)
+  const more = await screen.findByRole('button', { name: '다음 30일 더 보기' })
+
+  await user.click(more)
+  await waitFor(() => expect(more).toHaveTextContent('불러오는 중…'))
+  expect(more).toBeInTheDocument()
+  expect(more).toHaveAttribute('aria-disabled', 'true')
+  expect(document.activeElement).toBe(more)
+
+  release()
+  const row = await screen.findByTestId('calendar-event-900')
+  await waitFor(() => expect(document.activeElement).toBe(row))
+  expect(screen.queryByTestId('calendar-agenda-load-next')).toBeNull()
+})
+
+test('일정이 마감보다 먼저 와도 초점이 새 일정으로 간다(WP-3401)', async () => {
+  intersectSentinelsAtOnce()
+  const { promise, release } = gate()
+  const event = calendarEvent({ id: 900, title: '1월 정기 점검', startsAt: kst('2027-01-20', '10:00'), endsAt: kst('2027-01-20', '11:00') })
+  const cal = stubCalendar({ events: [event], issues: [] })
+  // 넷째 청크의 마감만 늦게 온다.
+  const dues = http.get('/api/v1/me/issues', async ({ request }) => {
+    if ((new URL(request.url).searchParams.get('dueFrom') ?? '') >= '2027-01-10') await promise
+    return HttpResponse.json(createIssueSearchResponse([]))
+  })
+  const { user } = openCalendar([dues, ...cal.handlers])
+  const more = await screen.findByRole('button', { name: '다음 30일 더 보기' })
+  await user.click(more)
+  const row = await screen.findByTestId('calendar-event-900')
+  // 마감을 기다리는 동안 단추와 초점은 그대로다.
+  expect(document.activeElement).toBe(more)
+  release()
+  await waitFor(() => expect(document.activeElement).toBe(row))
+})
+
+test('마지막 30일까지 비어 단추가 사라지면 초점이 목록에 남는다(WP-3401)', async () => {
+  intersectSentinelsAtOnce()
+  const cal = stubCalendar({ events: [], issues: [] })
+  const { user } = openCalendar(cal.handlers)
+  await screen.findByRole('button', { name: '다음 30일 더 보기' })
+  for (let n = 4; n <= 12; n++) {
+    await user.click(screen.getByRole('button', { name: '다음 30일 더 보기' }))
+    await waitFor(() => expect(screen.getByTestId('calendar-agenda-empty')).toHaveTextContent(`${n * 30}일간`))
+  }
+  await waitFor(() => expect(screen.queryByTestId('calendar-agenda-load-next')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(list()))
+})
+
+test('「다음 30일 더 보기」가 실패하면 초점이 다시 시도로 간다(WP-3401)', async () => {
+  intersectSentinelsAtOnce()
+  const { handlers, release } = holdFourthChunk(() => new HttpResponse(null, { status: 500 }))
+  const { user } = openCalendar(handlers)
+  await user.click(await screen.findByRole('button', { name: '다음 30일 더 보기' }))
+  release()
+  const retry = await screen.findByRole('button', { name: '일부 일정을 불러오지 못했습니다 — 다시 시도' })
+  await waitFor(() => expect(document.activeElement).toBe(retry))
+})
+
+test('첫 30일을 받기 전에 끊겨 멈추면 뼈대 대신 끊김을 알리고, 다시 연결되면 받는다(WP-3401)', async () => {
+  controlIntersection()
+  const cal = stubCalendar()
+  goOffline()
+  openCalendar(cal.handlers)
+  expect(await screen.findByTestId('calendar-agenda-more')).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(pausedAnnounced(LIST_PAUSED_LABEL)).toBe(true)
+  expect(screen.queryByTestId('calendar-agenda-loading')).toBeNull()
+  // 아직 모르는 것을 「일정이 없습니다」로 말하지 않는다.
+  expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
+  expect(cal.requests).toHaveLength(0)
+
+  goOnline()
+  expect(await screen.findByTestId('calendar-event-2')).toBeInTheDocument()
+  expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
 })
 
 test('끊긴 채 일부 일정 다시 시도를 누르면 같은 버튼이 끊김을 알리고, 다시 연결되면 되살린다(WP-3401)', async () => {

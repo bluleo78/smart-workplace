@@ -11,6 +11,7 @@ import {
   kindHasListbox,
   kindIsFailed,
   kindIsLoading,
+  kindIsPaused,
   moveActive,
   searchResultAnnouncement,
 } from './searchRules'
@@ -208,6 +209,14 @@ describe('kindIsLoading·kindIsFailed', () => {
   it('첫 응답을 기다리는 중만 로딩이다(조회하지 않는 idle 은 아님)', () => {
     expect(kindIsLoading({ isPending: true, isError: false, fetchStatus: 'fetching' })).toBe(true)
     expect(kindIsLoading({ isPending: true, isError: false, fetchStatus: 'idle' })).toBe(false)
+  })
+  it('첫 응답이 끊겨 멈췄으면 로딩이 아니라 멈춤이다(WP-3401)', () => {
+    const paused = { isPending: true, isError: false, fetchStatus: 'paused' }
+    expect(kindIsPaused(paused)).toBe(true)
+    expect(kindIsLoading(paused)).toBe(false)
+    expect(kindHasListbox(paused, 0)).toBe(false)
+    // 받은 결과의 재조회가 멈춘 것은 아니다.
+    expect(kindIsPaused({ ...paused, isPending: false })).toBe(false)
   })
   it('받은 줄 없이 실패했을 때만 실패 화면이다', () => {
     const err = { isPending: false, isError: true, fetchStatus: 'idle' }

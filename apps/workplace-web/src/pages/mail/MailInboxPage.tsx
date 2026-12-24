@@ -1797,8 +1797,7 @@ function MailInbox() {
   const listUpdatedAtRef = useLatest(listUpdatedAt)
   const olderMail = useFetchOlderMail()
   // WP-3401 도는 중·멈춤은 지금 계정·폴더의 요청만 본다 — 다른 보기에서 보낸 요청이 이 목록의 안내·요청을 막지 않게.
-  const olderPending =
-    olderMail.isPending && olderMail.variables?.accountId === accountIdNum && olderMail.variables?.folder === olderFolder
+  const olderPending = olderMail.isPending(accountIdNum, olderFolder)
   // 응답은 다른 보기를 보는 중에 올 수 있다 — 그때는 지금 목록 시각이 아니라 보낼 때 시각을 적는다.
   const olderKeyRef = useLatest(olderKey)
   // silent = 기다림 중 타이머가 부른 조용한 재시도 — 실패해도 'failed'(다시 시도 줄)로 바꾸지 않고 기다림을 이어 간다.
@@ -1878,7 +1877,10 @@ function MailInbox() {
     isPaused: listPaused,
     // WP-3401 연결이 끊겨 멈춤 — 이전 메일은 요청 자체가 멈췄거나, 요청 뒤 목록 다시 받기가 멈춰 끝나지 않는 때다.
     // 정확히 아는 값이라 보기를 옮겼다 돌아와(푸터가 요청한 것을 잊은 뒤)도 알린다.
-    isNextPagePaused: hasNextPage ? undefined : olderPending && (olderMail.isPaused || listPaused),
+    // 로컬 다음 쪽은 실패 뒤 다시 시도가 멈춘 때만 정확히 안다(다음 쪽 요청 상태가 조회에 남는다) — 그 밖은 푸터의 기억에 맡긴다.
+    isNextPagePaused: !hasNextPage
+      ? olderMail.isPaused(accountIdNum, olderFolder) || (olderPending && listPaused)
+      : isFetchNextPageError ? listPaused : undefined,
     fetchNextPage: () => {
       if (hasNextPage) return fetchNextPage({ cancelRefetch: false })
       // 실패 뒤 다시 시도 — 실패 기록은 지우지 않고 다시 부른다(지우면 다시 시도 버튼이 사라져 포커스가 빠진다, WP-1862).
