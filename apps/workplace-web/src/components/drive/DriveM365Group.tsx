@@ -17,7 +17,6 @@ import {
   m365LibraryGroups,
   m365LibraryPath,
   m365SelectedAccountId,
-  MY_ONEDRIVE_NAME,
   parseAccount,
 } from '@/lib/m365Drive'
 import { failedWithoutData, pausedWithoutData } from '@/lib/queryFailure'
@@ -94,44 +93,32 @@ function AccountBody({
       </div>
     )
   }
-  const { oneDrive } = account
-  const oneDriveRow = oneDrive && (
-    <LibraryRow
-      driveId={oneDrive.driveId}
-      accountId={account.accountId}
-      label={MY_ONEDRIVE_NAME}
-      icon={Cloud}
-      selected={oneDrive.driveId === selectedDriveId}
-    />
-  )
-  if (account.status === 'ERROR') {
-    // 팀·사이트만 실패했으면 읽어 둔 내 OneDrive 는 열 수 있게 남긴다.
-    return (
-      <>
-        {oneDriveRow && <div className="mt-2">{oneDriveRow}</div>}
-        <p className="px-3 pt-2 text-xs text-muted-foreground">불러오지 못했습니다</p>
-      </>
-    )
-  }
   // 순서·중복 제거·이름은 복사 창의 선택지와 같은 규칙(m365LibraryGroups).
   const libraries = m365LibraryGroups(account).flatMap((group) => group.libraries)
-  if (libraries.length === 0) {
+  // ERROR 는 팀·사이트 목록 중 한쪽만 실패했을 수도 있다 — 읽은 줄은 열 수 있게 남기고 안내를 아래에 붙인다.
+  const failed = account.status === 'ERROR'
+  if (libraries.length === 0 && !failed) {
     return <p className="px-3 pt-2 text-xs text-muted-foreground">표시할 라이브러리가 없습니다</p>
   }
   return (
-    // 「공간」 목록과 같은 간격(mt-2 space-y-1).
-    <div className="mt-2 space-y-1">
-      {libraries.map((l) => (
-        <LibraryRow
-          key={l.driveId}
-          driveId={l.driveId}
-          accountId={account.accountId}
-          label={l.name}
-          selected={l.driveId === selectedDriveId}
-          {...ROW_KINDS[l.kind]}
-        />
-      ))}
-    </div>
+    <>
+      {libraries.length > 0 && (
+        // 「공간」 목록과 같은 간격(mt-2 space-y-1).
+        <div className="mt-2 space-y-1">
+          {libraries.map((l) => (
+            <LibraryRow
+              key={l.driveId}
+              driveId={l.driveId}
+              accountId={account.accountId}
+              label={l.name}
+              selected={l.driveId === selectedDriveId}
+              {...ROW_KINDS[l.kind]}
+            />
+          ))}
+        </div>
+      )}
+      {failed && <p className="px-3 pt-2 text-xs text-muted-foreground">불러오지 못했습니다</p>}
+    </>
   )
 }
 

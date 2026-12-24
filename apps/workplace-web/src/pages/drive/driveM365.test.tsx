@@ -373,6 +373,31 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(row.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  /** ERROR 계정 하나로 사이드바를 띄우고, 안내가 보인 뒤의 링크 줄과 안내를 돌려준다. */
+  async function errorAccountRows(over: Partial<M365AccountLibraries>) {
+    const links = await libraryLinks([okAccount({ status: 'ERROR', oneDrive: ONE_DRIVE, ...over })])
+    return { links, error: screen.getByText('불러오지 못했습니다') }
+  }
+
+  test('사이트 목록만 실패하면 팀 줄이 남고 그 아래에 「불러오지 못했습니다」', async () => {
+    const { links, error } = await errorAccountRows({ sites: [] })
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '영업팀'])
+    expect(links[1]).toHaveAttribute('href', '/drive/m365/drives/b!t1?account=7')
+    expect(links[1].compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('팀 목록만 실패하면 사이트 줄이 남고 그 아래에 「불러오지 못했습니다」', async () => {
+    const { links, error } = await errorAccountRows({ teams: [] })
+    expect(links.map((a) => a.textContent)).toEqual(['내 OneDrive', '인사 사이트'])
+    expect(links[1].compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('ERROR 인데 읽은 것이 없으면 「불러오지 못했습니다」만 보인다', async () => {
+    const { links } = await errorAccountRows({ oneDrive: null, teams: [], sites: [] })
+    expect(screen.queryByText('표시할 라이브러리가 없습니다')).not.toBeInTheDocument()
+    expect(links).toHaveLength(0)
+  })
+
   test('OK 인데 비었으면 「표시할 라이브러리가 없습니다」', async () => {
     renderScreen(<DriveSidebar />, {
       path: '/drive/spaces/1',
