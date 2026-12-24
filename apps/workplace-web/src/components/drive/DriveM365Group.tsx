@@ -1,6 +1,6 @@
 // 드라이브 사이드바 「Microsoft 365」 묶음 — 연결 상태·권한에 따라 내 OneDrive(WP-3354)와 SharePoint·Teams 라이브러리 입구를 보인다(WP-2992).
 import { ChevronDown, ChevronRight, Cloud, Globe, HardDrive } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 
 import { sidebarLinkClass } from '@/components/layout/sidebar-link'
@@ -135,13 +135,20 @@ function AccountBody({
  * 아직 데이터가 없는 본문(WP-3421) — 실패했거나 연결이 끊겨 멈췄으면 안내·다시 시도, 아니면 로딩 표시.
  * 감싸는 요소를 두지 않는다 — LoadErrorState 는 부모(묶음 본문 div)에 남은 목록으로 초점을 옮긴다.
  */
-function PendingBody({ query }: { query: ReturnType<typeof useM365Libraries> }) {
+function PendingBody({
+  query,
+  focusAfterRetry,
+}: {
+  query: ReturnType<typeof useM365Libraries>
+  focusAfterRetry: () => HTMLElement | null
+}) {
   if (failedWithoutData(query) || pausedWithoutData(query)) {
     return (
       <LoadErrorState
         variant="inline"
         title="Microsoft 365 목록을 불러오지 못했습니다"
         queries={[query]}
+        focusAfterRetry={focusAfterRetry}
         testId="drive-m365-group-error"
       />
     )
@@ -167,7 +174,14 @@ function PendingBody({ query }: { query: ReturnType<typeof useM365Libraries> }) 
  * 그린 뒤에는 미연결이면 연결 단추를, 계정이 둘 이상이면 이메일 소제목으로 나눈다.
  * 머리 줄을 누르면 본문을 접고 펼치며, 상태는 이 브라우저에 기억한다(WP-3313).
  */
-export function DriveM365Group() {
+export function DriveM365Group({
+  focusWhenHidden,
+}: {
+  /** 「다시 시도」가 앱 미설정으로 끝나 묶음이 통째로 사라질 때 초점을 받을, 묶음 밖에 늘 남는 요소를 돌려준다(WP-3421). */
+  focusWhenHidden: () => HTMLElement | null
+}) {
+  // 묶음이 아직 그려져 있는지 가르는 데 쓴다 — 사라지면 null 이 된다.
+  const groupRef = useRef<HTMLDivElement>(null)
   const query = useM365Libraries()
   const { phase, start } = useM365Connect()
   const connecting = phase === 'connecting'
@@ -186,7 +200,7 @@ export function DriveM365Group() {
   const Chevron = open ? ChevronDown : ChevronRight
 
   return (
-    <div data-testid="drive-m365">
+    <div ref={groupRef} data-testid="drive-m365">
       {/* 구분선은 묶음이 보일 때만 — 숨겨질 때 홀로 남지 않게 여기서 그린다. */}
       <div className="my-3 border-t" data-testid="drive-m365-divider" />
       <div className="flex items-center justify-between px-3" data-testid="drive-m365-header">
@@ -209,7 +223,11 @@ export function DriveM365Group() {
       {open && (
         <div id={bodyId}>
           {data === undefined ? (
-            <PendingBody query={query} />
+            <PendingBody
+              query={query}
+              // 묶음이 남아 있으면 null — LoadErrorState 의 기본 순서대로 불러온 첫 줄로 간다.
+              focusAfterRetry={() => (groupRef.current ? null : focusWhenHidden())}
+            />
           ) : !data.connected ? (
             <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
               <p>Microsoft 계정을 연결하면 OneDrive·SharePoint·Teams 문서를 볼 수 있습니다</p>
