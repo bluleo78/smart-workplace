@@ -729,7 +729,7 @@ describe('isSearchable', () => {
     expect(p.issues.isSearchable('7')).toBe(true)
     expect(p.issues.isSearchable('#7')).toBe(true)
     expect(p.issues.isSearchable('가')).toBe(false)
-    for (const app of ['ai', 'chat', 'mail', 'calendar', 'drive', 'wiki', 'contacts'] as const) {
+    for (const app of ['ai', 'chat', 'mail', 'calendar', 'drive', 'wiki', 'contacts', 'board'] as const) {
       expect(p[app].isSearchable('7')).toBe(false)
       expect(p[app].isSearchable('#7')).toBe(true) // 두 글자
       expect(p[app].isSearchable(' 7 ')).toBe(false)
@@ -756,5 +756,60 @@ describe('wiki snippet', () => {
     )
     const page = await providers().wiki.fetchPage('배포', null, 20)
     expect(page.hits[0].snippet).toBe('…배포 & 롤백…')
+  })
+})
+
+describe('board', () => {
+  /** 게시글 검색 결과 한 건 — GET /search/board-posts 가 주는 모양. */
+  const post = (id: number, createdAt: string, excerpt: string | null) => ({
+    id,
+    boardId: 4,
+    boardName: '공지',
+    title: `주차장 안내 ${id}`,
+    authorName: '김하늘',
+    excerpt,
+    createdAt,
+  })
+
+  it('줄 모양 — 게시판 · 작성자, 발췌가 있으면 「본문」, 없으면 둘째 줄 없음, 다음 커서는 마지막 행의 시각·id', async () => {
+    const seen: URLSearchParams[] = []
+    const createdAt = '2026-03-01T00:00:00.123456Z'
+    server.use(
+      http.get(`${API}/search/board-posts`, ({ request }) => {
+        seen.push(new URL(request.url).searchParams)
+        return HttpResponse.json({ items: [post(3, '2026-03-02T00:00:00Z', '…지하 주차장…'), post(2, createdAt, null)], hasMore: true })
+      }),
+    )
+    const page = await providers().board.fetchPage('주차장', null, 20)
+    expect(seen[0].get('q')).toBe('주차장')
+    expect(seen[0].get('size')).toBe('20')
+    expect(seen[0].has('beforeAt')).toBe(false)
+    expect(seen[0].has('beforeId')).toBe(false)
+    expect(page.hits[0]).toEqual({
+      key: 'board:3',
+      app: 'board',
+      title: '주차장 안내 3',
+      href: '/board/posts/3',
+      meta: '공지 · 김하늘',
+      time: formatListTime('2026-03-02T00:00:00Z'),
+      snippet: '…지하 주차장…',
+      snippetLabel: '본문',
+    })
+    expect(page.hits[1].snippet).toBeUndefined()
+    expect(page.hits[1].snippetLabel).toBeUndefined()
+    // 시각은 서버 문자열 그대로 — Date 를 거치면 마이크로초가 잘린다.
+    expect(page.next).toEqual({ beforeAt: createdAt, beforeId: 2 })
+
+    await providers().board.fetchPage('주차장', page.next, 20)
+    expect(seen[1].get('beforeAt')).toBe(createdAt)
+    expect(seen[1].get('beforeId')).toBe('2')
+  })
+
+  it('hasMore 가 false 면 다음이 없다', async () => {
+    server.use(
+      http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items: [post(1, '2026-03-01T00:00:00Z', null)], hasMore: false })),
+    )
+    const page = await providers().board.fetchPage('주차장', null, 20)
+    expect(page.next).toBeNull()
   })
 })

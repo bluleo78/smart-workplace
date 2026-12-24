@@ -15,12 +15,12 @@ import org.jooq.impl.DSL;
  * 게시판 통합 테스트의 행 심기(WP-3158) — 구성원·부서·게시판·관리자. 모두 현재 테넌트(RLS GUC)에 넣는다. 접근 판정을 가리지 않으려면 게시판에는 활성
  * 관리자를 함께 심는다(관리자 없는 게시판은 {@code board:manage} 만으로 읽힌다).
  */
-final class BoardFixtures {
+public final class BoardFixtures {
 
   private BoardFixtures() {}
 
   /** 이 워크스페이스의 활성 구성원 사람 — USER 역할(board:manage 없음). */
-  static long human(DSLContext dsl) {
+  public static long human(DSLContext dsl) {
     long id = TestFixtures.activeMemberOfCurrentTenant(dsl, TestFixtures.createHuman(dsl));
     TestFixtures.grantRole(dsl, id, "USER");
     return id;
@@ -68,7 +68,7 @@ final class BoardFixtures {
   }
 
   /** 게시판 한 개(글쓰기 ALL, 댓글 켬). departmentId 는 DEPARTMENT 범위일 때만. */
-  static long board(DSLContext dsl, String name, String scope, Long departmentId) {
+  public static long board(DSLContext dsl, String name, String scope, Long departmentId) {
     return dsl.insertInto(BOARD)
         .set(BOARD.NAME, name)
         .set(BOARD.SCOPE, scope)
@@ -80,7 +80,7 @@ final class BoardFixtures {
   }
 
   /** 게시판 관리자 지정. */
-  static void admin(DSLContext dsl, long boardId, long userId) {
+  public static void admin(DSLContext dsl, long boardId, long userId) {
     dsl.insertInto(BOARD_ADMIN)
         .set(BOARD_ADMIN.BOARD_ID, boardId)
         .set(BOARD_ADMIN.USER_ID, userId)
@@ -88,7 +88,7 @@ final class BoardFixtures {
   }
 
   /** 지정 범위의 직접 지정 사람. */
-  static void member(DSLContext dsl, long boardId, long userId) {
+  public static void member(DSLContext dsl, long boardId, long userId) {
     dsl.insertInto(BOARD_MEMBER)
         .set(BOARD_MEMBER.BOARD_ID, boardId)
         .set(BOARD_MEMBER.USER_ID, userId)

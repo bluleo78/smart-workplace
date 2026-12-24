@@ -79,4 +79,12 @@ class TextsTest {
     assertThat(Texts.equalsStrippedIgnoreCase("a", null)).isFalse();
     assertThat(Texts.equalsStrippedIgnoreCase(null, null)).isFalse();
   }
+
+  /** 통합 검색 발췌 — 맞은 곳 앞 lead 자부터 max 자, 자른 쪽에만 말줄임표. 이모지를 가르지 않는다. */
+  @Test
+  void excerptAt_keeps_lead_and_marks_cut_sides() {
+    assertThat(Texts.excerptAt("가나다라마", 2, 5, 10, false, false)).isEqualTo("가나다라마");
+    assertThat(Texts.excerptAt("😀😀😀 hit 뒤", 7, 2, 4, false, false)).isEqualTo("…😀 hi…");
+    assertThat(Texts.excerptAt("가나", 0, 2, 5, true, true)).isEqualTo("…가나…");
+  }
 }

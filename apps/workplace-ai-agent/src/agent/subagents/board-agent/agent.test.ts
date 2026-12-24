@@ -72,6 +72,10 @@ describe('board-agent 정의 (WP-3169)', () => {
     expect(p).toContain('보고든, 되묻는 질문이든');
   });
 
+  it('게시판을 모르면 boardId 없이 q 만 줘서 모든 게시판에서 찾는다', () => {
+    expect(agent().prompt).toContain('게시판을 모르면 `boardId` 없이 모든 게시판에서 찾고');
+  });
+
   it('도구 실패를 성공처럼 알리지 않는다', () => {
     expect(agent().prompt).toContain('실패를 성공처럼 알리지 않습니다');
   });

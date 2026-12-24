@@ -171,13 +171,9 @@ public class BoardPostRepository {
   /** 게시판의 글 — 상단 고정 중 먼저, 그다음 번호 내림차순(WP-3167). q 가 있으면 제목·본문·작성자 이름 부분 일치. */
   public Slice findByBoard(
       long boardId, String q, long userId, LocalDate today, long offset, int limit) {
-    Condition where = BOARD_POST.BOARD_ID.eq(boardId);
-    if (q != null && !q.isBlank()) {
-      where = where.and(matches(boardId, q.strip()));
-    }
     return slice(
         BOARD_POST,
-        where,
+        BOARD_POST.BOARD_ID.eq(boardId).and(matchesIfGiven(q)),
         List.of(
             DSL.when(pinActive(today), DSL.inline(0)).otherwise(DSL.inline(1)).asc(),
             BOARD_POST.POST_NO.desc()),
@@ -187,16 +183,74 @@ public class BoardPostRepository {
         limit);
   }
 
-  /** 읽을 수 있는 모든 게시판의 글 — 쓴 때 내림차순. */
-  public Slice findRecent(long userId, boolean hasManage, LocalDate today, long offset, int limit) {
+  /** 읽을 수 있는 모든 게시판의 글 — 쓴 때 내림차순. q 가 있으면 {@link #findByBoard} 와 같은 조건으로 거른다. */
+  public Slice findRecent(
+      long userId, boolean hasManage, String q, LocalDate today, long offset, int limit) {
     return slice(
         BOARD_POST,
-        readable(userId, hasManage),
+        readable(userId, hasManage).and(matchesIfGiven(q)),
         List.of(BOARD_POST.CREATED_AT.desc(), BOARD_POST.ID.desc()),
         userId,
         today,
         offset,
         limit);
+  }
+
+  /** 목록의 검색어 조건 — 비었으면 거르지 않는다. */
+  private static Condition matchesIfGiven(String q) {
+    return q == null || q.isBlank() ? DSL.noCondition() : matches(q.strip());
+  }
+
+  /** 통합 검색 한 행(WP-3444). matchedBody 는 본문에만 맞은 글의 본문 전체(발췌용), 그 밖은 null. */
+  public record SearchRow(
+      long id,
+      long boardId,
+      String boardName,
+      String title,
+      Long authorId,
+      OffsetDateTime createdAt,
+      String matchedBody) {}
+
+  /**
+   * 읽을 수 있는 모든 게시판에서 검색(WP-3444) — 쓴 때 내림차순(상단 고정은 올리지 않는다). beforeAt·beforeId 가 둘 다 있으면 그 행보다 뒤만
+   * 읽는다(키셋). 건수는 세지 않는다.
+   */
+  public List<SearchRow> searchReadable(
+      long userId, boolean hasManage, String q, OffsetDateTime beforeAt, Long beforeId, int limit) {
+    Condition where = readable(userId, hasManage).and(matches(q));
+    if (beforeAt != null && beforeId != null) {
+      // 정렬 키와 같은 튜플 비교라 작성 시각이 같은 글이 쪽 경계에 걸려도 빠지거나 겹치지 않는다.
+      where = where.and(DSL.row(BOARD_POST.CREATED_AT, BOARD_POST.ID).lt(beforeAt, beforeId));
+    }
+    // 제목·작성자에 맞은 글은 발췌가 없으므로 본문(최대 1MB)을 읽지 않는다.
+    Field<String> matchedBody =
+        DSL.when(matchesTitleOrAuthor(q), DSL.inline((String) null))
+            .otherwise(BOARD_POST.BODY)
+            .as("matched_body");
+    return dsl.select(
+            BOARD_POST.ID,
+            BOARD_POST.BOARD_ID,
+            BOARD.NAME,
+            BOARD_POST.TITLE,
+            BOARD_POST.AUTHOR_ID,
+            BOARD_POST.CREATED_AT,
+            matchedBody)
+        .from(BOARD_POST)
+        .join(BOARD)
+        .on(BOARD.ID.eq(BOARD_POST.BOARD_ID))
+        .where(where)
+        .orderBy(BOARD_POST.CREATED_AT.desc(), BOARD_POST.ID.desc())
+        .limit(limit)
+        .fetch(
+            r ->
+                new SearchRow(
+                    r.get(BOARD_POST.ID),
+                    r.get(BOARD_POST.BOARD_ID),
+                    r.get(BOARD.NAME),
+                    r.get(BOARD_POST.TITLE),
+                    r.get(BOARD_POST.AUTHOR_ID),
+                    r.get(BOARD_POST.CREATED_AT),
+                    r.get(matchedBody)));
   }
 
   /** 내가 담은 글 — 담은 때 내림차순. 읽을 수 없게 된 게시판의 글은 뺀다(담은 행은 남는다). */
@@ -416,16 +470,23 @@ public class BoardPostRepository {
    * 제목·본문·작성자 이름 부분 일치 — % · _ 는 글자 그대로 찾는다. 본문은 화면에 글자로 보이지 않는 그림 마크다운과 멘션 토큰을 빼고 찾는다. 뺀 자리에는 줄바꿈을
    * 두어 앞뒤 글자가 이어 붙어 걸리지 않게 한다. 정규식 치환은 원문이 맞은 글에만 한다.
    */
-  private static Condition matches(long boardId, String q) {
+  private static Condition matches(String q) {
     String pattern = LikePatternUtils.containsPattern(q);
     return DSL.or(
-        BOARD_POST.TITLE.likeIgnoreCase(pattern, '\\'),
+        matchesTitleOrAuthor(q),
         BOARD_POST
             .BODY
             .likeIgnoreCase(pattern, '\\')
             .and(
-                DSL.regexpReplaceAll(BOARD_POST.BODY, hiddenInBody(boardId), "\n")
-                    .likeIgnoreCase(pattern, '\\')),
+                DSL.regexpReplaceAll(BOARD_POST.BODY, hiddenInBody(), DSL.inline("\n"))
+                    .likeIgnoreCase(pattern, '\\')));
+  }
+
+  /** 제목 또는 작성자 이름 부분 일치 — 검색 조건과 「발췌가 필요 없는 글」 판정이 함께 쓴다. */
+  private static Condition matchesTitleOrAuthor(String q) {
+    String pattern = LikePatternUtils.containsPattern(q);
+    return DSL.or(
+        BOARD_POST.TITLE.likeIgnoreCase(pattern, '\\'),
         DSL.exists(
             DSL.selectOne()
                 .from(USER)
@@ -434,15 +495,15 @@ public class BoardPostRepository {
   }
 
   /**
-   * 이 게시판 글의 본문에서 글자로 보이지 않는 부분(SQL 정규식) — 그림으로 그려지는 마크다운(이 게시판의 그림과 https 그림, 화면의 {@code
+   * 그 글의 본문에서 글자로 보이지 않는 부분(SQL 정규식) — 그림으로 그려지는 마크다운(그 글이 있는 게시판의 그림과 https 그림, 화면의 {@code
    * BoardPostImage} 와 같은 기준)과 멘션 토큰({@code MentionParser} 와 같은 모양). 다른 게시판의 그림은 화면에 이름이 글자로 보이므로 빼지
-   * 않는다.
+   * 않는다. 게시판 번호는 글마다 다르므로 열에서 읽는다.
    */
-  private static String hiddenInBody(long boardId) {
-    return "!\\[[^]\\n]*\\]\\((/api/v1/boards/"
-        + boardId
-        + "/images/[0-9]{1,18}|https://[^)\\n]*)\\)|"
-        + MentionParser.tokenRegex();
+  private static Field<String> hiddenInBody() {
+    return DSL.concat(
+        DSL.inline("!\\[[^]\\n]*\\]\\((/api/v1/boards/"),
+        BOARD_POST.BOARD_ID.cast(String.class),
+        DSL.inline("/images/[0-9]{1,18}|https://[^)\\n]*)\\)|" + MentionParser.tokenRegex()));
   }
 
   /**

@@ -46,6 +46,7 @@ function emptyApis() {
     http.get(`${API}/projects`, () => HttpResponse.json({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 1 })),
     http.get(`${API}/contacts`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
     http.get(`${API}/search/mail`, () => HttpResponse.json({ items: [], hasMore: false })),
+    http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items: [], hasMore: false })),
     http.get(`${API}/messaging/channels/discover`, () => HttpResponse.json([])),
     http.get(`${API}/messaging/channels`, () => HttpResponse.json([])),
     http.get(`${API}/messaging/dms`, () => HttpResponse.json([])),

@@ -51,6 +51,8 @@ describe('createSharedToolClient 게시판 경로(WP-3169)', () => {
     expect(http.get).toHaveBeenLastCalledWith('/boards/4/posts', { params: { q: '점검', page: 1, size: 5 } });
     await client.listRecentBoardPosts({ page: 0, size: 20 });
     expect(http.get).toHaveBeenLastCalledWith('/board-posts/recent', { params: { page: 0, size: 20 } });
+    await client.listRecentBoardPosts({ q: '점검', page: 0, size: 20 });
+    expect(http.get).toHaveBeenLastCalledWith('/board-posts/recent', { params: { q: '점검', page: 0, size: 20 } });
     await client.listMustReadPosts({ page: 0, size: 20 });
     expect(http.get).toHaveBeenLastCalledWith('/board-posts/must-read', { params: { page: 0, size: 20 } });
     await client.getBoardPost(31);

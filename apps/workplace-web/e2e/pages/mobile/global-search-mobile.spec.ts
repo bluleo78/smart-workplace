@@ -26,7 +26,7 @@ test('390px 에서 🔍 로 연 검색은 뷰포트 전체를 덮고 종류 탭 
     expect(Math.round(p.height)).toBe(viewport.height)
   }).toPass()
 
-  // 종류 탭 9개는 390px 에 다 들어가지 않는다 — 탭 줄 안에서만 가로로 넘쳐 밀 수 있고, 문서는 넘치지 않는다.
+  // 종류 탭 10개는 390px 에 다 들어가지 않는다 — 탭 줄 안에서만 가로로 넘쳐 밀 수 있고, 문서는 넘치지 않는다.
   const tabs = page.getByRole('tablist', { name: '검색할 앱' })
   const { scrollWidth, clientWidth } = await tabs.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
   expect(scrollWidth, `탭 줄 scrollWidth ${scrollWidth} vs clientWidth ${clientWidth}`).toBeGreaterThan(clientWidth)
@@ -56,7 +56,9 @@ test('390px 노트에서 연 검색은 고른 「노트」 탭이 탭 줄 안에
   }
 
   await expectFullyVisible('wiki')
-  // Tab → 연락처(맨 끝), 한 번 더 → 전체(맨 앞, 왼쪽으로 돌아와야 보인다), Shift+Tab → 다시 연락처.
+  // Tab → 게시판, 한 번 더 → 연락처(맨 끝), 한 번 더 → 전체(맨 앞, 왼쪽으로 돌아와야 보인다), Shift+Tab → 다시 연락처.
+  await page.keyboard.press('Tab')
+  await expectFullyVisible('board')
   await page.keyboard.press('Tab')
   await expectFullyVisible('contacts')
   await page.keyboard.press('Tab')

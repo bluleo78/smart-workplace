@@ -46,6 +46,7 @@ function emptyApis() {
     ),
     http.get(`${API}/contacts`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
     http.get(`${API}/search/mail`, () => HttpResponse.json({ items: [], hasMore: false })),
+    http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items: [], hasMore: false })),
     http.get(`${API}/messaging/channels/discover`, () => HttpResponse.json([])),
     http.get(`${API}/messaging/channels`, () => HttpResponse.json([])),
     http.get(`${API}/messaging/dms`, () => HttpResponse.json([])),
@@ -1010,4 +1011,61 @@ test('AI 를 쓸 수 있는 사용자는 「전체」 검색에서 AI 대화도 
   fireEvent.change(input, { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:7')
   await waitFor(() => expect(aiCalls.mock.calls.length).toBeGreaterThanOrEqual(1))
+})
+
+// WP-3444: 「게시판」 탭 — 게시판 화면에서 열면 골라지고, 글 결과를 고르면 그 글로 간다.
+const boardHandler = (count: number) =>
+  http.get(`${API}/search/board-posts`, () =>
+    HttpResponse.json({
+      items: Array.from({ length: count }, (_, i) => ({
+        id: i + 1,
+        boardId: 4,
+        boardName: '공지',
+        title: `주차장 안내 ${i + 1}`,
+        authorName: '김하늘',
+        excerpt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+      })),
+      hasMore: false,
+    }),
+  )
+
+test('게시판 화면에서 열면 「게시판」 탭이 골라지고 결과를 누르면 그 글로 간다', async () => {
+  const { user, location } = renderScreen(<SearchTrigger />, { path: '/board', handlers: [boardHandler(1), ...emptyApis()] })
+  const input = await openPalette(user)
+  expect(screen.getByTestId('global-search-tab-board')).toHaveAttribute('aria-selected', 'true')
+  fireEvent.change(input, { target: { value: '주차장' } })
+  await user.click(await screen.findByTestId('global-search-hit-board:1'))
+  await waitFor(() => expect(location()).toBe('/board/posts/1'))
+})
+
+test('게시판 탭에 맞는 글이 없으면 게시판을 가리켜 알린다', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/board', handlers: emptyApis() })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '주차장' } })
+  expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('게시판에 「주차장」과 맞는 것이 없습니다')
+})
+
+test('게시판 검색이 500 이면 게시판 묶음만 다시 시도이고 다른 묶음은 나온다', async () => {
+  const { user } = renderScreen(<SearchTrigger />, {
+    path: '/',
+    handlers: [http.get(`${API}/search/board-posts`, () => new HttpResponse(null, { status: 500 })), issueHandler(), ...emptyApis()],
+  })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '배포' } })
+  expect(await screen.findByTestId('global-search-retry-board')).toHaveTextContent('불러오지 못했습니다')
+  expect(await screen.findByTestId('global-search-hit-issues:issue:1')).toBeInTheDocument()
+  expect(screen.queryByTestId('global-search-retry-issues')).toBeNull()
+})
+
+test('전체 탭 — 게시글 4건이면 3건과 「게시판에서 더 보기」', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [boardHandler(4), ...emptyApis()] })
+  const input = await openPalette(user)
+  fireEvent.change(input, { target: { value: '주차장' } })
+  await screen.findByTestId('global-search-hit-board:1')
+  expect(within(screen.getByTestId('global-search-group-board')).getAllByRole('option')).toHaveLength(3)
+  const more = screen.getByTestId('global-search-more-board')
+  expect(more).toHaveTextContent('게시판에서 더 보기')
+  await user.click(more)
+  expect(screen.getByTestId('global-search-tab-board')).toHaveAttribute('aria-selected', 'true')
 })

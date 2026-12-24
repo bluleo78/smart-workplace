@@ -25,6 +25,19 @@ public final class Texts {
   }
 
   /**
+   * 통합 검색 한 줄 발췌 — hit(글자 위치) 앞 lead 자부터 max 자를 남기고 앞뒤를 자르면 「…」를 붙인다(코드포인트 기준). 메시지·게시글 검색이 같은 모양으로
+   * 보이도록 한 곳에 둔다. cutFront·cutBack 은 s 가 이미 앞뒤로 잘린 글의 일부인가.
+   */
+  public static String excerptAt(
+      String s, int hit, int lead, int max, boolean cutFront, boolean cutBack) {
+    int start = Math.max(0, s.codePointCount(0, hit) - lead);
+    String rest = s.substring(s.offsetByCodePoints(0, start));
+    String shown = headCodePoints(rest, max);
+    String front = start > 0 || cutFront ? "…" : "";
+    return front + shown + (shown.length() < rest.length() || cutBack ? "…" : "");
+  }
+
+  /**
    * 앞 max 글자(UTF-16 단위)만 남긴다 — 말줄임표 없음, null 은 그대로. 경계가 서로게이트 쌍(이모지 등) 한가운데면 한 글자 덜 잘라, 짝 잃은 high
    * surrogate 가 JSON 직렬화·전송에서 깨진 문자가 되지 않게 한다. AI 요청 본문 크기를 묶는 곳(위키 요약 입력·후속 질문 질문/답)이 같은 규칙을 쓰도록 한
    * 곳에 둔다. max 가 0 이하면 빈 문자열.
