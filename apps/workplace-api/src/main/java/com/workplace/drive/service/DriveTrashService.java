@@ -14,6 +14,7 @@ import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.drive.repository.ExpiredTrashRoot;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -272,8 +273,7 @@ public class DriveTrashService {
     // WP-2551: 복원과 같은 공간 구조 잠금을 먼저 잡고 상태를 다시 읽는다 — 그 사이 복원됐으면 404, 살아난 파일은 지우지 않는다.
     folders.lockSpaceTree(meta.spaceId());
     meta = fileTrashRootIn(meta.spaceId(), driveFileId);
-    // 현재 버전뿐 아니라 전 버전 blob 모두 만료 처리 (#79)
-    files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
+    expireDriveFiles(List.of(driveFileId));
     files.delete(driveFileId);
     // 공간·파일 행 잠금을 기다리는 사이 권한이 빠졌을 수 있어 다시 본다 — 거절되면 삭제도 롤백된다(WP-3366).
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
@@ -288,11 +288,19 @@ public class DriveTrashService {
     // WP-2551: 공간 잠금 후 재확인 — 복원이 먼저 끝났으면 404, 살아난 폴더·하위 파일 blob 은 유지한다.
     folders.lockSpaceTree(meta.spaceId());
     meta = folderTrashRootIn(meta.spaceId(), folderId);
-    files.expireFiles(folders.findFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
+    expireDriveFiles(folders.driveFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
     folders.delete(folderId); // CASCADE
     // 파일 영구삭제와 같은 재확인(WP-3366).
     requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
     notifier.itemsChanged(OP_DELETED, meta.spaceId(), List.of(folderId), callerId);
+  }
+
+  /**
+   * 드라이브 파일들의 저장 파일(지금 file + 전 버전, #79)을 만료한다. 첨부에서 가져온 파일은 버전 행이 없어 버전만 보면 빠진다(WP-3402). 버전 행은
+   * drive_file 삭제와 함께 사라지므로 행을 지우기 전에 부른다.
+   */
+  private void expireDriveFiles(Collection<Long> driveFileIds) {
+    files.expireFiles(versions.blobIdsForDriveFiles(driveFileIds));
   }
 
   /** 비멤버에게 없는 휴지통 항목과 같은 응답을 돌려 id 로 존재 여부가 새지 않게 한다. 멤버의 403 은 유지한다. */
@@ -311,8 +319,7 @@ public class DriveTrashService {
     // WP-3402: 지울 행을 먼저 고정한다 — 파일 하나 삭제는 공간 구조 잠금을 잡지 않아 그 사이 휴지통에 파일이 들어올 수 있고,
     // 「휴지통 전체」 조건으로 다시 지우면 그 파일은 만료 없이 사라진다. 고른 id 만 만료하고 지운다.
     List<Long> trashedIds = files.trashedIds(spaceId);
-    // 버전 행은 drive_file 삭제와 함께 사라지므로 저장 파일 조회·만료가 먼저다.
-    files.expireFiles(versions.blobIdsForDriveFiles(trashedIds));
+    expireDriveFiles(trashedIds);
     files.deleteAll(trashedIds); // 파일 행 먼저
     folders.deleteTrashedRootsInSpace(spaceId); // 폴더(CASCADE)
     // 파일 영구삭제와 같은 재확인(WP-3366).
@@ -337,7 +344,7 @@ public class DriveTrashService {
           root,
           () -> {
             if (!folders.isExpiredTrashRoot(root.id(), cutoff)) return; // 그 사이 복원·삭제됨
-            files.expireFiles(folders.findFileIdsUnderFolder(root.id()));
+            expireDriveFiles(folders.driveFileIdsUnderFolder(root.id()));
             folders.delete(root.id());
           });
     }
@@ -348,7 +355,7 @@ public class DriveTrashService {
           root,
           () -> {
             if (!files.isExpiredTrashRoot(root.id(), cutoff)) return;
-            files.expireFiles(versions.fileIdsForDriveFile(root.id()));
+            expireDriveFiles(List.of(root.id()));
             files.delete(root.id());
           });
     }

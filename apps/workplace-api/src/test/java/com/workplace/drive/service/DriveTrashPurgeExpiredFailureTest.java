@@ -36,7 +36,7 @@ class DriveTrashPurgeExpiredFailureTest extends DriveTrashRaceTestSupport {
   void purgeExpired_skipsOnlyTheFailingFile_onNonDbRuntimeException() throws Exception {
     long a = uploadTrashed();
     long b = uploadTrashed();
-    failExpiryContaining(callInTenant(1L, () -> versionRepo.fileIdsForDriveFile(a)));
+    failExpiryContaining(callInTenant(1L, () -> versionRepo.blobIdsForDriveFiles(List.of(a))));
 
     // 호출자 트랜잭션 없이 부른다(잡 경로와 같음) — 실패를 삼키고 다음 항목으로 가야 한다.
     trashService.purgeExpired(java.time.OffsetDateTime.now().plusDays(1));
@@ -54,7 +54,7 @@ class DriveTrashPurgeExpiredFailureTest extends DriveTrashRaceTestSupport {
     long y = folder(null, "Y");
     folderService.delete(ownerId, y);
     long b = uploadTrashed();
-    failExpiryContaining(callInTenant(1L, () -> versionRepo.fileIdsForDriveFile(inX)));
+    failExpiryContaining(callInTenant(1L, () -> versionRepo.blobIdsForDriveFiles(List.of(inX))));
 
     trashService.purgeExpired(java.time.OffsetDateTime.now().plusDays(1));
 
@@ -64,7 +64,7 @@ class DriveTrashPurgeExpiredFailureTest extends DriveTrashRaceTestSupport {
   }
 
   /** 주어진 blob id 를 모두 담은 만료 처리 호출만 실패시킨다. */
-  private void failExpiryContaining(List<Long> blobIds) {
+  private void failExpiryContaining(Collection<Long> blobIds) {
     assertThat(blobIds).isNotEmpty();
     doThrow(new IllegalStateException("만료 처리 실패(테스트)"))
         .when(driveFiles)

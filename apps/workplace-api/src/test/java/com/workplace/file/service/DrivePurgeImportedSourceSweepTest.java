@@ -110,8 +110,8 @@ class DrivePurgeImportedSourceSweepTest extends IntegrationTestBase {
   }
 
   /**
-   * 회귀 — 개별 영구 삭제·보존기간 지난 휴지통 정리(purgeExpired)는 원래부터 가져온 file 에 만료를 걸지 않는다(버전 행 기준 — 가져오기는 버전 행이
-   * 없다). 노트 첨부·본문 이미지 모두 스윕 뒤에도 남는다.
+   * 회귀 — 개별 영구 삭제·보존기간 지난 휴지통 정리(purgeExpired)도 원래 자리에 아직 보이는 가져온 file 에는 만료를 걸지 않는다. 노트 첨부·본문 이미지
+   * 모두 스윕 뒤에도 남는다.
    */
   @Test
   void 회귀_개별_영구삭제와_보존기간_정리도_가져온_노트_첨부와_본문_이미지를_남긴다() throws IOException {

@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -99,6 +100,6 @@ class DriveFileVersionRepositoryTest extends IntegrationTestBase {
     assertThat(list.get(0).uploadedByName()).isNotBlank();
 
     assertThat(versions.findVersion(df, 1)).isPresent();
-    assertThat(versions.fileIdsForDriveFile(df)).containsExactlyInAnyOrder(f1, f2);
+    assertThat(versions.blobIdsForDriveFiles(List.of(df))).containsExactlyInAnyOrder(f1, f2);
   }
 }

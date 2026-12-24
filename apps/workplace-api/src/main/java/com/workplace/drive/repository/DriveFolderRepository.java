@@ -532,18 +532,12 @@ public class DriveFolderRepository {
   /** 복원 메타. */
   public record TrashRootMeta(long spaceId, Long parentId, long opId, String name) {}
 
-  /**
-   * 폴더 서브트리(자기 자신 포함)의 모든 drive_file.file_id — 삭제 전 FILE 만료 처리용. BFS 로 하위 폴더를 수집해 CTE 없이 안전하게 처리.
-   */
-  public List<Long> findFileIdsUnderFolder(long folderId) {
-    List<Long> subtree = collectSubtree(folderId, false);
-    // 서브트리 내 모든 drive_file 의 "전 버전" blob file_id (#79 — 과거 버전 누락 방지)
-    return dsl.select(com.workplace.jooq.Tables.DRIVE_FILE_VERSION.FILE_ID)
-        .from(com.workplace.jooq.Tables.DRIVE_FILE_VERSION)
-        .join(DRIVE_FILE)
-        .on(DRIVE_FILE.ID.eq(com.workplace.jooq.Tables.DRIVE_FILE_VERSION.DRIVE_FILE_ID))
-        .where(DRIVE_FILE.FOLDER_ID.in(subtree))
-        .fetch(com.workplace.jooq.Tables.DRIVE_FILE_VERSION.FILE_ID);
+  /** 폴더 서브트리(자기 자신 포함)에 든 모든 drive_file id(휴지통 상태와 무관) — 삭제 전 저장 파일 만료 대상을 고를 때 쓴다. */
+  public List<Long> driveFileIdsUnderFolder(long folderId) {
+    return dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.FOLDER_ID.in(collectSubtree(folderId, false)))
+        .fetch(DRIVE_FILE.ID);
   }
 
   /**

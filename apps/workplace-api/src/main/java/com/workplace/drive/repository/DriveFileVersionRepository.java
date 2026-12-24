@@ -108,14 +108,6 @@ public class DriveFileVersionRepository {
                 r.get(DRIVE_FILE_VERSION.COMMENT)));
   }
 
-  /** drive_file 의 모든 버전 blob file_id — purge 시 일괄 만료용. */
-  public List<Long> fileIdsForDriveFile(long driveFileId) {
-    return dsl.select(DRIVE_FILE_VERSION.FILE_ID)
-        .from(DRIVE_FILE_VERSION)
-        .where(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(driveFileId))
-        .fetch(DRIVE_FILE_VERSION.FILE_ID);
-  }
-
   /** 공간 내 모든 drive_file 의 전 버전 blob file_id — 공간 삭제 시 일괄 만료용. */
   public List<Long> fileIdsForSpace(long spaceId) {
     return dsl.select(DRIVE_FILE_VERSION.FILE_ID)
