@@ -547,21 +547,21 @@ public class DriveFileRepository {
         .fetch(DRIVE_FILE.FILE_ID);
   }
 
-  /** 공간의 trashed 파일 전체 file_id(비우기 시 blob 만료용). */
-  public List<Long> trashedFileIds(long spaceId) {
-    return dsl.select(DRIVE_FILE.FILE_ID)
+  /** 공간의 휴지통 파일 drive_file id(휴지통 폴더 안 파일 포함) — 비우기가 지울 행을 먼저 고정한다(WP-3402). */
+  public List<Long> trashedIds(long spaceId) {
+    return dsl.select(DRIVE_FILE.ID)
         .from(DRIVE_FILE)
         .where(DRIVE_FILE.SPACE_ID.eq(spaceId))
         .and(DRIVE_FILE.TRASHED_AT.isNotNull())
-        .fetch(DRIVE_FILE.FILE_ID);
+        .fetch(DRIVE_FILE.ID);
   }
 
-  /** 공간의 trashed 파일 행 전체 삭제. */
-  public void deleteTrashedInSpace(long spaceId) {
-    dsl.deleteFrom(DRIVE_FILE)
-        .where(DRIVE_FILE.SPACE_ID.eq(spaceId))
-        .and(DRIVE_FILE.TRASHED_AT.isNotNull())
-        .execute();
+  /** 지정한 파일 행만 삭제(WP-3402). 빈 목록이면 아무것도 하지 않는다. */
+  public void deleteAll(Collection<Long> driveFileIds) {
+    if (driveFileIds.isEmpty()) {
+      return;
+    }
+    dsl.deleteFrom(DRIVE_FILE).where(DRIVE_FILE.ID.in(driveFileIds)).execute();
   }
 
   /** cutoff 이전에 버려진 trash_root 파일(공간·id 오름차순). */

@@ -1,9 +1,21 @@
 package com.workplace.drive.service;
 
+import static com.workplace.jooq.Tables.DRIVE_FILE;
+import static com.workplace.jooq.Tables.FILE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.drive.exception.DriveNotInTrashException;
+import com.workplace.global.tenant.TenantContext;
+import com.workplace.support.RowLockWaits;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * 휴지통 영구삭제(단건·비우기·만료 정리)와 복원이 겹칠 때(WP-2551) — 영구삭제도 공간 구조 잠금을 먼저 잡고 휴지통 상태를 다시 읽어, 한쪽만 이기고 진 쪽은 404
@@ -128,5 +140,81 @@ class DriveTrashPurgeRaceTest extends DriveTrashRaceTestSupport {
             () -> trashService.restoreFolder(ownerId, c));
     assertThat(r).isInstanceOf(DriveNotInTrashException.class);
     assertThat(folderExists(c)).isFalse();
+  }
+
+  /**
+   * 비우는 사이 휴지통에 들어온 파일은 만료 없이 지워지지 않고 휴지통에 남는다(WP-3402). 풀 밖 커넥션이 a 의 file 행을 쥐어 비우기를 만료 단계에 세워 둔 채
+   * b 를 버린다 — 파일 하나 삭제는 공간 구조 잠금을 잡지 않아 끼어들 수 있다.
+   */
+  @Test
+  void emptyTrash_keepsFileTrashedMeanwhile() throws Exception {
+    long a = uploadTrashed();
+    long b =
+        fileService
+            .upload(
+                ownerId,
+                spaceId,
+                null,
+                new MockMultipartFile("file", "b.txt", "text/plain", "b".getBytes()))
+            .id();
+    long aFileId = blobId(a);
+    long bFileId = blobId(b);
+
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    // 커넥션이 executor 정리보다 먼저 닫혀야 실패해도 비우기가 잠금에 걸린 채 남지 않는다.
+    try (Connection blocker = RowLockWaits.ownerConnection()) {
+      blocker.setAutoCommit(false);
+      try (PreparedStatement ps =
+          blocker.prepareStatement("select id from file where id = ? for update")) {
+        ps.setLong(1, aFileId);
+        try (ResultSet rs = ps.executeQuery()) {
+          assertThat(rs.next()).isTrue();
+        }
+      }
+      Future<?> emptying =
+          pool.submit(
+              () -> {
+                TenantContext.set(1L);
+                try {
+                  trashService.emptyTrash(ownerId, spaceId);
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      RowLockWaits.awaitLockWaiter(emptying);
+      fileService.delete(ownerId, b);
+      blocker.rollback();
+      emptying.get(20, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+      pool.awaitTermination(30, TimeUnit.SECONDS);
+    }
+
+    assertThat(fileExists(a)).isFalse();
+    assertThat(blobExpired(aFileId)).isTrue();
+    assertThat(fileTrashed(b)).isTrue();
+    assertThat(blobExpired(bFileId)).isFalse();
+  }
+
+  /** 드라이브 파일이 지금 가리키는 저장 파일 id. */
+  private long blobId(long driveFileId) {
+    return readInTenant(
+        () ->
+            baseDsl
+                .select(DRIVE_FILE.FILE_ID)
+                .from(DRIVE_FILE)
+                .where(DRIVE_FILE.ID.eq(driveFileId))
+                .fetchSingle(DRIVE_FILE.FILE_ID));
+  }
+
+  /** 저장 파일에 만료가 찍혔는지 본다. */
+  private boolean blobExpired(long fileId) {
+    return readInTenant(
+        () ->
+            baseDsl.fetchExists(
+                baseDsl
+                    .selectFrom(FILE)
+                    .where(FILE.ID.eq(fileId))
+                    .and(FILE.EXPIRES_AT.isNotNull())));
   }
 }

@@ -431,9 +431,8 @@ public class DriveLinkService {
     //     새로운 물리 바이트를 소비하지 않는다. 사용량은 file 행 기준이라 공유 file 은 한 번만 세고(WP-1391),
     //     내역에서는 DriveQuotaRepository 가 drive_file.file_id 로 드라이브(휴지통이면 휴지통)로 분류한다.
     //   - 영구화(promoteFile): 원본 첨부의 file.expires_at 을 NULL 로 만들어 만료를 방지한다.
-    //     이로 인해 trash-purge 가 이 드라이브 파일을 삭제해도 원본 첨부의 blob 은
-    //     drive_file_version 기반 fileIdsForDriveFile 에 포함되지 않아 만료 처리되지 않는다
-    //     — 원본 이슈/메시지의 첨부가 보호된다.
+    //     휴지통 비우기는 이 blob 도 만료 대상으로 넘기지만(WP-3402), DriveFileRepository.expireFiles 가
+    //     아직 보이는 첨부에 묶인 file 을 걸러(notVisiblyBound) 원본 이슈/메시지의 첨부가 보호된다.
     // 첨부 저장소는 원본 파일명을 그대로 저장하므로, 드라이브 이름이 될 때 경로·제어·양방향 문자를 "_" 로 바꾼다(WP-339).
     String name = SafeFileNames.sanitize(fileRepo.findFileOriginalName(fileId), "file");
     // 공간 행을 폴더 행보다 먼저 잠근다(WP-3316) — 폴더를 쥔 채 공간을 기다리면, 공간을 쥐고 폴더를 지우는 영구 삭제와 교착한다.
