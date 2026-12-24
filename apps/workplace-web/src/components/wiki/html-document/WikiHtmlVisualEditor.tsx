@@ -2,10 +2,13 @@
 // 스크립트가 그린 부분(차트 등)은 ◎ 고르기로 짚어 ✦ AI로 고치기(HTML 블록과 같은 공용 모듈)로 고친다.
 import { Crosshair } from 'lucide-react'
 import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { Button } from '@/components/ui/button'
 import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
+import { useLatest } from '@/hooks/useLatest'
+import { htmlTextEditEventFromMessage } from '@/lib/htmlTextEdit'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -24,8 +27,11 @@ export interface WikiHtmlVisualEditorHandle {
 
 /**
  * 보이는 화면 편집.
- * - base: 편집 화면을 띄운 원본 — 이 화면이 떠 있는 동안 바뀌지 않는다. 고친 것은 이 원본에 되돌려(prepared.apply) onChange 로 알린다 — 편집 세션의 소스·임시 저장본이 된다.
- *   기준이 바뀌면(소스에서 돌아옴·AI 적용) 부르는 화면이 key 를 바꿔 새로 띄운다(고친 목록·토큰이 함께 비워진다).
+ * - base: 편집 화면을 처음 띄운 원본 — 고친 것은 기준 원본(frame.base)에 되돌려(prepared.apply) onChange 로 알린다 — 편집 세션의 소스·임시 저장본이 된다.
+ *   부르는 화면 쪽에서 기준이 바뀌면(소스에서 돌아옴·AI 적용) key 를 바꿔 새로 띄운다(고친 목록·토큰이 함께 비워진다).
+ * - 기준 원본은 iframe 창이 그대로인 동안 바뀌지 않는다. 셸이 바뀌어(폭이 lg 경계를 넘음) iframe 이 떼었다 붙으면 새 창이 옛 기준 문서를
+ *   다시 로드하므로(WP-3478), 새 창의 ready 를 받으면 지금 소스(current)를 새 기준으로 iframe 만 새 key 로 다시 띄운다 —
+ *   고친 글자가 화면에 남고, AI 입력 칸 같은 이 컴포넌트의 상태와 고른 요소는 유지된다.
  * - 문서·배선은 HTML 블록과 같은 useHtmlEditFrame — 번호·지문을 단 원본 + 고르기·글자 고치기 스크립트, 스크립트는 허용하되 allow-same-origin 은 없다.
  * - ◎ 고르기를 켜는 동안 글자 고치기를 멈춘다(클릭이 고르기로 간다). ✦ AI로 고치기는 HTML 블록과 같은 입력 칸(WikiHtmlEmbedAiPanel)으로,
  *   지금 소스(current — 고친 글자까지)와 고른 요소를 보내고, 「적용」하면 onReplace 로 원본을 통째로 바꾼다(저장은 「저장」에서).
@@ -60,13 +66,22 @@ export function WikiHtmlVisualEditor({
   useHtmlSourceScripts(scriptSource)
   const allowed = useNoteAllowsSource(scriptSource)
   const [pageScripts] = useState(allowed)
-  const { picker, textEdit, prepared: maybePrepared, script, attach } = useHtmlEditFrame(base, {
+  // 지금 iframe 을 띄운 기준 원본과 세대(iframe key) — 창이 바뀌면 지금 소스로 옮긴다(WP-3478).
+  const [frame, setFrame] = useState(() => ({ base, generation: 0 }))
+  // 지금 소스 — 다시 띄울 때 새 기준이 된다.
+  const currentRef = useLatest(current)
+  const { picker, textEdit, prepared: maybePrepared, script, attach, prepareReload } = useHtmlEditFrame(frame.base, {
     pageScripts,
-    onChange: (edits) => onChange(prepared.apply(edits)),
+    onChange: (edits) => {
+      const html = prepared.apply(edits)
+      // 다시 그리기를 기다리지 않고 바로 적어 둔다 — 바로 뒤에 새 창의 ready 가 와도 방금 받은 고침까지 새 기준에 들어가게.
+      currentRef.current = html
+      onChange(html)
+    },
   })
-  // base 가 늘 있으니 준비 결과도 늘 있다. 수 MB 문서의 번호 달기는 이 화면을 띄울 때 한 번 — 고치는 동안 iframe 문서는 그대로다.
+  // base 가 늘 있으니 준비 결과도 늘 있다. 수 MB 문서의 번호 달기는 기준 원본마다 한 번 — 고치는 동안 iframe 문서는 그대로다.
   const prepared = maybePrepared!
-  const { flush } = textEdit
+  const { flush, token } = textEdit
   useImperativeHandle(handleRef, () => ({ flush: async () => prepared.apply(await flush()) }), [flush, prepared])
 
   // 스위치가 바뀌면 한 번만 다시 띄운다 — 남은 입력을 받은 뒤 지금 소스로.
@@ -76,7 +91,32 @@ export function WikiHtmlVisualEditor({
     rebasing.current = true
     void flush().then((edits) => onRebase(prepared.apply(edits)))
   }, [allowed, pageScripts, flush, onRebase, prepared])
-  const frameRef = useCallback((el: HTMLIFrameElement | null) => (el?.contentWindow ? attach(el.contentWindow) : undefined), [attach])
+  // 붙인 iframe 과 그때의 창 — 창이 달라졌는지(다시 로드됐는지) 견준다(WP-3478).
+  const attachedRef = useRef<{ el: HTMLIFrameElement; win: Window } | null>(null)
+  const frameRef = useCallback(
+    (el: HTMLIFrameElement | null) => {
+      if (!el?.contentWindow) return undefined
+      attachedRef.current = { el, win: el.contentWindow }
+      return attach(el.contentWindow)
+    },
+    [attach],
+  )
+  // WP-3478: 통로는 붙일 때의 창만 듣는다 — 새 창의 ready 는 여기서 받아 지금 소스로 다시 띄운다. 처음 뜰 때(같은 창)의 ready 는 건드리지 않는다.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const attached = attachedRef.current
+      const win = attached?.el.contentWindow
+      if (!attached || !win || win === attached.win) return
+      if (htmlTextEditEventFromMessage(event, win, token)?.event !== 'ready') return
+      // 고친 것은 이미 지금 소스에 들어 있다 — 새 기준에서 다시 모은다.
+      prepareReload()
+      const next = currentRef.current
+      // 바로 그린다 — 목록을 비운 뒤 새 기준이 자리 잡기 전에 「저장」이 끼면 옛 원본이 저장된다.
+      flushSync(() => setFrame((prev) => ({ base: next, generation: prev.generation + 1 })))
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [currentRef, prepareReload, token])
 
   const [aiOpen, setAiOpen] = useState(false)
   const [aiPrompt, setAiPrompt] = useState('')
@@ -147,6 +187,7 @@ export function WikiHtmlVisualEditor({
         )}
       </div>
       <SandboxedHtmlFrame
+        key={frame.generation}
         ref={frameRef}
         allowScripts
         pageScripts={pageScripts}
