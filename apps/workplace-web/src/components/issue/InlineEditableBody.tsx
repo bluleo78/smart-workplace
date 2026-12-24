@@ -2,7 +2,7 @@
 // 왜 공용인가: 개인 작업 메모도 팀 이슈 본문과 같은 렌더(마크다운·멘션 칩·본문 이미지)와 같은 편집(원문 편집칸·저장/취소·초안 자동 저장)을
 // 써야 두 화면이 어긋나지 않는다. 동작은 옮기기 전과 같다.
 // WP-1656: 편집칸은 Textarea 대신 본문 모드 RichInput — 원문(마크다운)을 한 바이트도 바꾸지 않으면서 붙여넣은 이미지를 칸 안에 그림으로 보인다.
-import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { uploadIssueImage } from '@/api/issueImages';
@@ -88,6 +88,16 @@ function selectionChangedSince(before: SelectionSnapshot): boolean {
     before.focusOffset !== now.focusOffset
   );
 }
+
+/**
+ * 더블클릭의 둘째 클릭인가 — 배너 단추는 누를 때마다 다음 초안을 가리켜, 둘째 클릭이 보지 못한 초안까지 처리하므로 무시한다(WP-3480).
+ * 키보드로 누르면 detail 이 0 이라 걸리지 않는다.
+ */
+const isRepeatClick = (e: MouseEvent) => e.detail > 1;
+/** 같은 까닭으로 Enter 를 누르고 있을 때의 되풀이 누름도 막는다. */
+const ignoreKeyRepeat = (e: KeyboardEvent) => {
+  if (e.repeat) e.preventDefault();
+};
 
 /** 초안 기준 version 을 지금 편집 기준(draftBaseVersion)으로 따른다는 표시 — baseRef 참고. */
 const LIVE = 'live' as const;
@@ -180,7 +190,9 @@ export function InlineEditableBody({
   const [draft, setDraft] = useState(body ?? '');
   // 기다리는 초안(WP-3480) — 편집에 들어올 때 남아 있던, 배너가 [불러오기] 를 권하는 글들. 비면 배너가 없다.
   // 저장소에는 [기다리는 초안들…, 편집칸의 글] 순서로 둔다 — 새로 친 글이 답하지 않은 옛 초안을 덮어쓰지 않는다.
-  const [pending, setPending] = useState<IssueBodyDraftEntry[]>([]);
+  const [waitingDrafts, setPending] = useState<IssueBodyDraftEntry[]>([]);
+  // 서버 본문과 같아진 글은 권하지도 다시 쓰지도 않는다 — 저장 응답을 기다리는 사이 떠났다 돌아오면, 그 저장이 쓴 글이 여기 남아 있다.
+  const pending = useMemo(() => waitingDrafts.filter((e) => !isSameBody(e.text, body)), [waitingDrafts, body]);
   // [불러오기] 때 기다리는 초안 쪽으로 옮긴 편집칸의 글 — 배너가 「방금 쓰던 글」임을 알려, 이미 불러온 옛 초안으로 알고 버리지 않게 한다.
   const [setAside, setSetAside] = useState<IssueBodyDraftEntry | null>(null);
   // 자동 저장은 쓰는 때의 목록을 ref 로 읽는다 — 목록만 바뀐 렌더가 쓰기를 다시 예약하면, 방금 모두 지운 초안(작업 삭제)이
@@ -216,15 +228,21 @@ export function InlineEditableBody({
   // 디바운스를 기다리는 초안 쓰기 — 화면이 내려갈 때 남아 있으면 그 자리에서 쓴다. 쓸 것이 없으면 null.
   const scheduledWriteRef = useRef<(() => void) | null>(null);
 
-  // 초안 저장 — 모든 쓰기가 여기를 거친다. 기다리는 초안들 뒤에 편집칸의 글(남길 것이 없으면 null)을 둔다.
+  // 저장소 쓰기 — 모든 쓰기가 여기를 거친다. 편집에 들어온 뒤 로그아웃이 초안을 지웠거나 작업을 지웠으면 쓰지 않는다.
+  const writeStored = useCallback(
+    (entries: IssueBodyDraftEntry[]) => {
+      if (generationRef.current === getIssueBodyDraftGeneration()) writeIssueBodyDraftEntries(draftKey, entries);
+    },
+    [draftKey],
+  );
+  // 초안 저장 — 기다리는 초안들 뒤에 편집칸의 글(남길 것이 없으면 null)을 둔다.
   // 걸려 있던 디바운스 쓰기는 옛 목록을 들고 있으므로 함께 버린다.
   const persist = useCallback(
     (waiting: IssueBodyDraftEntry[], mine: IssueBodyDraftEntry | null) => {
       scheduledWriteRef.current = null;
-      if (generationRef.current !== getIssueBodyDraftGeneration()) return;
-      writeIssueBodyDraftEntries(draftKey, mine ? [...waiting, mine] : waiting);
+      writeStored(mine ? [...waiting, mine] : waiting);
     },
-    [draftKey],
+    [writeStored],
   );
   // 편집칸의 글을 초안 한 건으로 — 지금 저장 기준을 함께 적는다.
   const entryOf = useCallback(
@@ -235,6 +253,13 @@ export function InlineEditableBody({
     },
     [draftBaseVersionRef],
   );
+  // 저장소에서 이 글 한 건만 뺀다 — 들고 있는 목록이 아니라 지금 저장소를 고쳐, 그사이 다른 곳에서 바뀐 초안을 덮지 않는다.
+  // 디바운스를 기다리는 쓰기는 버리지 않는다(persist 와 다르다).
+  const dropStored = (text: string) => {
+    const stored = readIssueBodyDraftEntries(draftKey);
+    const index = stored.findIndex((e) => e.text === text);
+    if (index >= 0) writeStored(stored.filter((_, i) => i !== index));
+  };
   // 사용자가 쓴, 남겨야 하는 글인가 — 서버 본문 그대로이거나 이 편집을 시작한 글 그대로면 아니다.
   const isMine = useCallback(
     (text: string) => !isSameBody(text, body) && !isSameBody(text, startRef.current.text),
@@ -331,22 +356,26 @@ export function InlineEditableBody({
   // 배너 [불러오기] — 맨 앞 초안을 편집칸에 열고 저장소도 바로 맞춘다. 편집칸에 쓴 글이 있으면 버리지 않고 기다리는 초안의
   // 맨 뒤로 보낸다 — 배너가 남아 다시 누르면 돌아온다.
   // 업로드 중에는 막는다(저장·취소와 같다, PR #1413 리뷰) — 편집칸을 새로 만들면 올리던 이미지가 안내 없이 사라지고 올라간 파일은 어디서도 쓰이지 않는다.
-  const restoreDraft = () => {
+  const restoreDraft = (e: MouseEvent) => {
     const [entry, ...rest] = pending;
-    if (uploading || !entry) return;
+    if (isRepeatClick(e) || uploading || !entry) return;
     // 편집칸 글의 기준은 아래에서 기준을 바꾸기 전에 읽는다 — 그 글은 자기 기준을 지닌다.
-    const keepMine = isMine(draft) && !pending.some((e) => isSameBody(e.text, draft));
+    const keepMine = isMine(draft) && !pending.some((p) => isSameBody(p.text, draft));
     const mine = keepMine ? entryOf(draft) : null;
     const waiting = mine ? [...rest, mine] : rest;
-    // 지금 최신 본문 — 최신으로 다시 쓰는 중이면 그때 받은 값이다(body 는 아직 옛 값일 수 있다).
-    const start = startRef.current;
-    const current = start.latest ? start.text : (body ?? '');
+    // 저장이 409 로 만난 충돌 — 안내가 이미 가장 새 본문과 version 을 쥐고 있어 다시 열지 않는다(다시 열면 더 옛 값으로 바뀐다).
+    const saveConflict = restoredConflictRef.current ? null : conflict;
+    // 지금 최신 본문 — 저장이 만난 충돌의 값, 없으면 최신으로 다시 쓰는 중에 받은 값이다(body 는 아직 옛 값일 수 있다).
+    const received = saveConflict?.latest ?? (startRef.current.latest ? startRef.current.text : null);
+    const current = received ?? body ?? '';
     // 그대로 저장하면 남의 글을 덮어쓰는가 — 최신 본문과 다르고, 최신 본문 위에 쓴 글도 아닐 때다.
-    // 최신으로 다시 쓰는 중에는 기준 본문을 모르는 글의 version 을 믿을 수 없어(currentVersion 도 옛 값일 수 있다) 바뀐 것으로 본다.
-    const changed = (start.latest && entry.baseBody === undefined) || entryChanged(entry, current, currentVersion);
+    // 최신 값을 따로 받았으면 기준 본문을 모르는 글의 version 을 믿을 수 없어(currentVersion 도 옛 값일 수 있다) 바뀐 것으로 본다.
+    const changed = (received !== null && entry.baseBody === undefined) || entryChanged(entry, current, currentVersion);
     if (changed && !isSameBody(entry.text, current)) {
-      if (!conflict) restoredConflictRef.current = true;
-      onRestoreMine?.(current);
+      if (!saveConflict) {
+        restoredConflictRef.current = true;
+        onRestoreMine?.(current);
+      }
       baseRef.current = { v: entry.baseVersion, b: entry.baseBody };
     } else {
       // 앞서 되살린 다른 글의 충돌·옛 기준이 남지 않게 지금 편집 기준으로 돌린다.
@@ -367,18 +396,16 @@ export function InlineEditableBody({
         ? '쓰던 글을 따로 남겨 두었습니다'
         : '작성 중이던 내용이 있습니다';
   // 배너 [버리기] — 맨 앞 초안만 버린다. 편집칸의 글은 저장소에도 그대로 둔다.
-  const discardDraft = () => {
+  const discardDraft = (e: MouseEvent) => {
     const [first, ...rest] = pending;
-    if (!first) return;
+    if (isRepeatClick(e) || !first) return;
     setPending(rest);
     if (!uploading) {
       persist(rest, isMine(draft) ? entryOf(draft) : null);
       return;
     }
     // 업로드 중에는 편집칸의 글을 새로 쓰지 않는다(이미지가 빠진다, WP-1656) — 저장돼 있는 것에서 버린 초안만 뺀다.
-    const stored = readIssueBodyDraftEntries(draftKey);
-    const index = stored.findIndex((e) => e.text === first.text);
-    persist(stored.filter((_, i) => i !== index), null);
+    dropStored(first.text);
   };
   // 저장 — 빈 값 허용, 변화 없으면 무의미 요청 차단. 저장 후 편집칸의 글은 초안에서 지우고, 답하지 않은 초안은 남긴다.
   // next: 저장할 원문 — 단축키(Cmd/Ctrl+Enter)는 편집칸이 지금 원문을 넘기고, 버튼·모바일 바는 draft(편집칸이 알린 원문)를 쓴다. 둘은 같다.
@@ -411,9 +438,12 @@ export function InlineEditableBody({
     // 다시 여는 편집칸은 이 원문으로 새로 만들어진다(remountEditor).
     setDraft(next);
     persist(pending, entryOf(next));
+    // 이 편집칸의 글로 저장소에 실제로 있는 것 — 저장 공간이 모자라 위 쓰기가 실패했으면 앞서 자동 저장한 글이다.
+    const written = readIssueBodyDraftEntries(draftKey).filter((e) => !waitingDrafts.some((w) => w.text === e.text)).at(-1)?.text ?? next;
     if (await onSave(next)) {
       resetBase(baseRef.current.b);
-      persist(pending, null);
+      // 응답을 기다리는 사이 다른 이슈에 갔다 돌아와 초안을 버리거나 새로 썼을 수 있다 — 이 저장이 쓴 글만 뺀다.
+      dropStored(written);
       onEditEnd?.();
     } else {
       remountEditor(next);
@@ -435,14 +465,15 @@ export function InlineEditableBody({
   const takeLatest = () => {
     if (uploading || !onTakeLatest) return;
     // 내 글의 기준 version 은 기준을 최신으로 옮기는 onTakeLatest 보다 먼저 읽는다 — 옮긴 뒤 값을 쓰면 되살릴 때 변경 판정이 빠진다.
-    const mine = entryOf(draft);
+    // 고치지 않은 글(편집을 시작한 본문 그대로)은 남기지 않는다 — 넣으면 [불러오기] 가 진짜 초안 대신 옛 본문을 연다.
+    const mine = isMine(draft) ? entryOf(draft) : null;
     const latest = onTakeLatest();
     resetBase(latest ?? baseRef.current.b);
     // 충돌이 없으면(이미 풀렸거나 안내가 사라진 뒤) 바꿀 최신 값이 없다 — 편집칸을 그대로 둔다.
     if (latest === null) return;
     startRef.current = { text: latest, latest: true };
     restoredConflictRef.current = false;
-    const waiting = isSameBody(mine.text, latest)
+    const waiting = !mine || isSameBody(mine.text, latest)
       ? pending
       : [mine, ...pending.filter((e) => !isSameBody(e.text, mine.text))];
     setPending(waiting);
@@ -454,6 +485,8 @@ export function InlineEditableBody({
   const overwrite = () => {
     if (bodySaveBlock(draft, { uploading, body }) === null) {
       // 덮어쓰기를 확인했다 — 훅이 기준을 옮기므로 그 새 기준으로 초안을 쓴다.
+      // 이 저장이 409 말고 다른 까닭으로 실패해도, 되살리는 글을 방금 확인한 최신 본문과 견준다.
+      if (conflict) startRef.current = { text: conflict.latest, latest: true };
       resetBase(conflict?.latest ?? baseRef.current.b);
       restoredConflictRef.current = false;
       onOverwrite?.();
@@ -572,6 +605,7 @@ export function InlineEditableBody({
               size="sm"
               variant="outline"
               onClick={restoreDraft}
+              onKeyDown={ignoreKeyRepeat}
               disabled={uploading}
               data-testid="issue-body-draft-restore"
             >
@@ -581,6 +615,7 @@ export function InlineEditableBody({
               size="sm"
               variant="ghost"
               onClick={discardDraft}
+              onKeyDown={ignoreKeyRepeat}
               data-testid="issue-body-draft-discard"
             >
               버리기
