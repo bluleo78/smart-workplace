@@ -1,7 +1,8 @@
 // 위키 @ 통합 멘션 후보 리스트. MentionList/WikiSlashMenu 미러 — 키보드 네비(↑↓ Enter)는
 // forwardRef 의 onKeyDown 으로 노출(suggestion render 가 위임 호출). 각 행에 타입 배지(유저/페이지/이슈)
 // + label + sublabel. 검색 중에는 앞 검색어의 후보를 흐리게 두고 고를 수 없게 한 채 「검색 중…」을
-// 겹친다(WP-3314). 디자인 시스템 시맨틱 토큰만 사용(hex 금지).
+// 겹친다(WP-3314). 후보를 고를 수 없는 때는 상태(입력 안내·검색 중·실패·결과 없음)에 맞는 말을 보이고 알린다(WP-3412).
+// 디자인 시스템 시맨틱 토큰만 사용(hex 금지).
 
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
@@ -19,12 +20,14 @@ export interface WikiMentionListHandle {
 
 interface WikiMentionListProps {
   items: WikiEntityCandidate[]
-  /** `@` 뒤에 친 검색어. 비면 아직 찾지 않은 것이라 결과를 알리지 않는다(WP-3314). */
+  /** `@` 뒤에 친 검색어. 비면 아직 찾지 않은 것이라 후보 대신 입력 안내를 보인다(WP-3412). */
   query: string
   /** 지금 검색어의 결과를 아직 모른다. items 는 앞 검색어의 후보(없으면 빈 배열)이고 고를 수 없다(WP-3314). */
   searching: boolean
+  /** 지금 검색어를 찾지 못했다 — 후보가 없는 것과 다르다(WP-3412). */
+  failed: boolean
   command: (item: WikiEntityCandidate) => void
-  /** 처음 그릴 때와 활성 후보가 바뀔 때 부른다(WP-3294). null 은 고를 목록 없음(결과 없음·검색 중). */
+  /** 처음 그릴 때와 활성 후보가 바뀔 때 부른다(WP-3294). null 은 고를 목록 없음(입력 안내·검색 중·실패·결과 없음). */
   onPopupChange?: (state: SuggestionPopupState | null) => void
 }
 
@@ -35,11 +38,19 @@ const BADGE_LABEL: Record<WikiMentionType, string> = {
   ISSUE: '이슈',
 }
 
+// 후보를 고를 수 없는 상태의 말 — 눈에 보이는 줄과 알림에 함께 쓴다(WP-3314·WP-3412).
+const MESSAGE = {
+  idle: '이름이나 제목을 입력하세요',
+  searching: '검색 중…',
+  failed: '후보를 불러오지 못했습니다',
+  empty: '결과 없음',
+}
+
 /** 후보의 유일 키 — 타입 사이에는 id 가 겹칠 수 있어 mtype 을 함께 쓴다. */
 const candidateKey = (item: WikiEntityCandidate) => `${item.mtype}-${item.id}`
 
 export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionListProps>(
-  ({ items, query, searching, command, onPopupChange }, ref) => {
+  ({ items, query, searching, failed, command, onPopupChange }, ref) => {
     const [selected, setSelected] = useState(0)
 
     // 후보가 바뀌면 첫 후보로 되돌린다. 배열이 아니라 후보 키로 견준다 — 재조회·공동 편집으로 같은 후보가 새 배열로 와도
@@ -53,14 +64,25 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
       setSelected(0)
     }
 
+    // 목록의 상태 — 보이는 말·알림·고르기·키 처리가 모두 이 값 하나를 본다(WP-3412).
+    const state = !query.trim()
+      ? 'idle'
+      : searching
+        ? 'searching'
+        : items.length > 0
+          ? 'items'
+          : failed
+            ? 'failed'
+            : 'empty'
+    const selectable = state === 'items'
+
     // 편집 영역에는 포커스가 남으므로, 고른 후보를 보조기술이 읽으려면 id 로 알려야 한다(WP-3294).
     const baseId = useId()
     const listId = `${baseId}-list`
     const optionId = (item: WikiEntityCandidate) => `${baseId}-opt-${candidateKey(item)}`
-    // 검색 중에는 고른 후보가 없다(WP-3314).
-    const activeItem = searching ? undefined : items[selected]
+    // 고를 수 없는 상태(검색 중 등)에는 고른 후보가 없다(WP-3314).
+    const activeItem = selectable ? items[selected] : undefined
     const activeId = activeItem ? optionId(activeItem) : null
-    const selectable = !searching && items.length > 0
     useEffect(() => {
       onPopupChange?.(selectable ? { kind: 'listbox', popupId: listId, activeId } : null)
     }, [selectable, listId, activeId, onPopupChange])
@@ -95,25 +117,25 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
      * 화살표가 일으킨 스크롤은 고른 후보를 보이게 한 뒤라 여기서 바꿀 것이 없다.
      */
     function keepSelectedVisible(list: HTMLElement) {
-      if (searching) return
+      if (!selectable) return
       pickWithoutReveal(nearestVisibleIndex(list, Array.from(list.children), selected))
     }
 
     function select(index: number) {
       const item = items[index]
       // 검색 중의 후보는 앞 검색어의 것이라 넣지 않는다(WP-3314).
-      if (item && !searching) command(item)
+      if (item && selectable) command(item)
     }
 
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
-        // 검색 중에도 화살표·Enter 는 삼킨다 — 놓아주면 줄이 바뀌거나 커서가 떠나 친 글자가 일반 글로 남는다.
-        // 보조 키와 함께 누른 키(선택 넓히기·Shift+Enter 등)는 편집기로 넘긴다(WP-3314).
-        if (searching) {
-          if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+        // 보조 키와 함께 누른 키(선택 넓히기·Shift+Enter 등)는 어느 상태에서나 편집기로 넘긴다(WP-3412).
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+        // 검색 중에도 화살표·Enter 는 삼킨다 — 놓아주면 줄이 바뀌거나 커서가 떠나 친 글자가 일반 글로 남는다(WP-3314).
+        if (state === 'searching') {
           return event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Enter'
         }
-        if (items.length === 0) return false
+        if (!selectable) return false
         if (event.key === 'ArrowUp') {
           move(-1)
           return true
@@ -130,21 +152,19 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
       },
     }))
 
-    // 검색 중·결과 없음을 눈에 보이는 말과 알림에 함께 쓴다(WP-3314).
-    const message = searching ? '검색 중…' : '결과 없음'
-    // `@` 만 친 때는 아직 찾지 않았으므로 알리지 않는다.
-    const condition = !query ? 'idle' : searching ? 'searching' : items.length === 0 ? 'empty' : 'items'
+    const message = state === 'items' ? '' : MESSAGE[state]
 
-    // 후보가 없어도 팝업을 닫지 않고 「검색 중…」·「결과 없음」을 보인다 — 닫으면 검색 실패인지 결과 없음인지 알 수 없다.
+    // 후보가 없어도 팝업을 닫지 않고 상태에 맞는 말을 보인다 — 닫으면 찾는 중인지, 실패인지, 결과 없음인지 알 수 없다.
     // 보조기술에는 아래 ResultStatus 가 알리므로 보이는 줄은 숨긴다.
     const menu =
-      items.length === 0 ? (
+      // 검색어가 비면 앞 검색어의 후보가 남아 있어도 그리지 않는다(WP-3412).
+      state === 'idle' || items.length === 0 ? (
         <div
           aria-hidden="true"
           // 누르는 순간 에디터가 포커스를 잃지 않게 한다 — 곧 후보가 도착해 이어 고를 수 있다(WP-3314).
           onMouseDown={(e) => e.preventDefault()}
           className="w-80 rounded-md border bg-popover px-3 py-2 text-sm text-muted-foreground shadow-md"
-          data-testid={searching ? 'wiki-mention-searching' : 'wiki-mention-empty'}
+          data-testid={`wiki-mention-${state}`}
         >
           {message}
         </div>
@@ -213,8 +233,8 @@ export const WikiMentionList = forwardRef<WikiMentionListHandle, WikiMentionList
       <>
         {menu}
         <ResultStatus
-          conditionKey={condition}
-          ready={condition === 'searching' || condition === 'empty'}
+          conditionKey={state}
+          ready={state !== 'items'}
           text={message}
           testId="wiki-mention-status"
           announceInitial

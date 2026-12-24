@@ -364,6 +364,35 @@ test('위키 @ 멘션 — 검색 결과 없을 때 결과 없음 메시지 표�
   await expect(page.getByTestId('wiki-mention-popover')).toHaveCount(0)
 })
 
+test('위키 @ 멘션 — 검색이 모두 실패하면 실패를 알리고, 고쳐 치면 찾으며, Shift+Enter 는 줄을 바꾼다(WP-3412)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, { role: 'EDITOR', body: '' })
+  await setupSearchMocks(page)
+  // 세 검색을 500 으로 덮는다(나중에 건 route 가 먼저) — down 을 끄면 위의 성공 모킹으로 넘어간다.
+  let down = true
+  await page.route(
+    (url) =>
+      url.pathname === '/api/v1/members' ||
+      url.pathname === '/api/v1/wiki/search' ||
+      (url.pathname === '/api/v1/me/issues' && url.searchParams.has('q')),
+    (route) => (down ? route.fulfill({ status: 500, json: { message: '검색 실패' } }) : route.fallback()),
+  )
+
+  await open(page)
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.type('@앨')
+  await expect(page.getByTestId('wiki-mention-failed')).toHaveText('후보를 불러오지 못했습니다')
+
+  down = false
+  await page.keyboard.type('리')
+  await expect(page.getByTestId(`wiki-mention-option-USER-${USER.userId}`)).toBeVisible()
+
+  await page.keyboard.press('Shift+Enter')
+  await expect(page.locator('.ProseMirror br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
+  await expect(page.locator('.ProseMirror span[data-mtype]')).toHaveCount(0)
+})
+
 test('위키 @ 멘션 — VIEWER 는 @ 멘션 피커가 노출되지 않는다(역할 게이트)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {

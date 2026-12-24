@@ -101,7 +101,7 @@ import { WikiLinkInput } from './WikiLinkInput'
 import { wikiListPath } from './wikiListPath'
 import { WikiMarkdownSourceDialog } from './WikiMarkdownSourceDialog'
 import { rememberMentionLabel, WikiMentionLabelsProvider } from './wikiMentionLabels'
-import { createWikiMentionExtension, type WikiMentionResult } from './wikiMentionSuggestion'
+import { createWikiMentionExtension, toMentionResult, type WikiMentionResult } from './wikiMentionSuggestion'
 import { type WikiAiState, WikiPageHeader } from './WikiPageHeader'
 import { WikiPageSkeleton } from './WikiPageSkeleton'
 import { WikiPageStyleDialog } from './WikiPageStyleDialog'
@@ -349,20 +349,29 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // @ 통합 멘션 — suggestion 쿼리(현재 '@' 뒤 텍스트) state. 빈 문자열이면 검색 비활성.
   const [mentionQuery, setMentionQuery] = useState('')
   // useWikiEntitySearch 결과를 검색어와 묶어 확장이 읽을 resultRef 에 동기화 + 열린 팝업 refresh.
-  const { data: mentionCandidates, isLoading: mentionLoading } = useWikiEntitySearch(mentionQuery, spaceId)
+  const {
+    data: mentionCandidates,
+    isLoading: mentionLoading,
+    isError: mentionError,
+    isPaused: mentionPaused,
+  } = useWikiEntitySearch(mentionQuery, spaceId)
   const mentionResultRef = useRef<WikiMentionResult>({ query: '', items: [] })
   const mentionRefreshRef = useRef<() => void>(() => {})
   const canEditRef = useRef(canEdit)
   useEffect(() => {
     canEditRef.current = canEdit
   })
-  // 검색이 끝나면 resultRef 갱신 후 열린 팝업을 강제 리렌더(비동기 브리지). 불러오는 동안은 앞 결과를 남겨
-  // 팝업이 「검색 중」으로 그리게 한다. 실패·오프라인(요청 멈춤)은 불러오는 중이 아니라 빈 결과가 된다(WP-3314).
+  // 검색 상태가 바뀌면 resultRef 갱신 후 열린 팝업을 강제 리렌더(비동기 브리지). 불러오는 동안은 앞 결과를 남겨
+  // 팝업이 「검색 중」으로 그리게 한다(WP-3314). 실패·오프라인(요청 멈춤)은 결과 없음과 구분해 싣고, 다시 찾는 동안에는
+  // 앞 실패를 지운다(WP-3412).
   useEffect(() => {
-    if (mentionLoading) return
-    mentionResultRef.current = { query: mentionQuery, items: mentionCandidates ?? [] }
+    mentionResultRef.current = toMentionResult(
+      mentionQuery,
+      { data: mentionCandidates, isLoading: mentionLoading, isError: mentionError, isPaused: mentionPaused },
+      mentionResultRef.current,
+    )
     mentionRefreshRef.current()
-  }, [mentionQuery, mentionCandidates, mentionLoading])
+  }, [mentionQuery, mentionCandidates, mentionLoading, mentionError, mentionPaused])
 
   // 멘션 확장 — 마운트 시 1회 생성. ctx ref 는 suggestion 콜백에서만 역참조되며 사용자가 '@' 를
   // 입력할 때 ProseMirror 가 호출하므로 렌더 시점에 동기 실행되지 않아 안전하다(슬래시 확장과 동일 —
