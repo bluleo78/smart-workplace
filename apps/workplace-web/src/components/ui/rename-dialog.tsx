@@ -59,6 +59,11 @@ interface RenameDialogProps {
    * 대화상자 설명(sr-only) — 기본 "새 이름을 입력하세요". 제목을 그대로 반복하지 않고 할 일을 안내한다(WP-2673).
    */
   description?: string;
+  /**
+   * 닫힐 때 초점 처리를 호출부가 맡는다(WP-3356, DeleteConfirmDialog 와 같은 모양) — preventDefault 하면 기본 복원을 건너뛴다.
+   * 이름을 바꾸려던 행이 없어진 경우처럼 연 요소가 곧 사라질 때 쓴다.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** initialSelection 미지정 시 — 선택 없이 커서를 끝에 둔다. */
@@ -77,6 +82,7 @@ export function RenameDialog({
   initialSelection = caretAtEnd,
   inputLabel = '이름',
   description = '새 이름을 입력하세요',
+  onCloseAutoFocus,
 }: RenameDialogProps) {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +138,7 @@ export function RenameDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent onClick={(e) => e.stopPropagation()}>
+      <DialogContent onClick={(e) => e.stopPropagation()} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">{description}</DialogDescription>

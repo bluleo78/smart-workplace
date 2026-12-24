@@ -29,12 +29,19 @@ interface PendingUpload {
   rows: M365ConflictRow[]
 }
 
-export function useM365Upload() {
+/** 동의 상태는 화면이 갖는다(WP-3356) — 정리(새 폴더·이름 변경·삭제)와 같은 안내 하나를 쓴다. */
+export function useM365Upload({
+  onConsentRequired,
+  onConsentOk,
+}: {
+  /** 이 계정에 쓰기 동의가 없다. */
+  onConsentRequired: (accountId: number) => void
+  /** 이 계정의 쓰기 요청(이름 확인)이 통과했다. */
+  onConsentOk: (accountId: number) => void
+}) {
   const queue = useDriveUpload()
   const [checking, setChecking] = useState(false)
   const [pending, setPending] = useState<PendingUpload | null>(null)
-  // 쓰기 동의가 없다고 확인된 계정 — 다른 계정의 라이브러리로 옮기면 안내가 따라가지 않는다.
-  const [consentAccountId, setConsentAccountId] = useState<number | null>(null)
   // 이름 확인 중인가 — 렌더를 기다리지 않고 두 번째 고르기를 막는다(확인 창이 뜬 뒤는 pending 이 맡는다).
   const lockedRef = useRef(false)
   const controllerRef = useRef<AbortController | null>(null)
@@ -81,7 +88,7 @@ export function useM365Upload() {
         controller.signal,
       )
       if (controller.signal.aborted) return
-      setConsentAccountId(null)
+      onConsentOk(place.accountId)
       const existing = new Map(conflicts.map((c) => [c.name, c.item]))
       const rows = files.flatMap((file, index) => {
         const item = file.size <= DRIVE_MAX_UPLOAD_BYTES ? existing.get(file.name) : undefined
@@ -92,7 +99,7 @@ export function useM365Upload() {
     } catch (err) {
       if (controller.signal.aborted) return
       const code = extractApiErrorCode(err)
-      if (code === 'SHAREPOINT_WRITE_CONSENT_REQUIRED') setConsentAccountId(place.accountId)
+      if (code === 'SHAREPOINT_WRITE_CONSENT_REQUIRED') onConsentRequired(place.accountId)
       // 권한 없음은 파일마다 실패 행으로 알려야 한다 — 확인을 건너뛰고 FAIL 로 넣으면 서버가 파일마다 거절한다.
       else if (code === 'SHAREPOINT_UPLOAD_FORBIDDEN') enqueue(root, files)
       else handleApiError(err, '업로드 실패')
@@ -115,7 +122,5 @@ export function useM365Upload() {
     confirm,
     /** 확인 창의 취소·닫기 — 아무 파일도 올리지 않는다. */
     cancel: () => setPending(null),
-    consentAccountId,
-    clearConsent: () => setConsentAccountId(null),
   }
 }

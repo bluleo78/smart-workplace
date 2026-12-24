@@ -787,6 +787,81 @@ public class GraphApiClient {
     return requireDriveItem("putContent", readJson("putContent", resp));
   }
 
+  /**
+   * 폴더를 만든다(WP-3356). 같은 이름이 있으면 덮거나 번호를 붙이지 않고 409 로 실패시킨다.
+   *
+   * @param childrenPath 부모의 children Graph 상대경로
+   * @return 만든 driveItem
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·id 없는 응답
+   */
+  public JsonNode createFolder(String accessToken, String childrenPath, String name) {
+    byte[] json =
+        toJsonBytes(
+            Map.of("name", name, "folder", Map.of(), "@microsoft.graph.conflictBehavior", "fail"));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "createFolder",
+            () ->
+                authorized(GRAPH_BASE_URL + childrenPath, accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json)));
+    return requireDriveItem("createFolder", readJson("createFolder", resp));
+  }
+
+  /**
+   * 항목 이름을 바꾼다(WP-3356).
+   *
+   * @return 바뀐 driveItem
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·id 없는 응답
+   */
+  public JsonNode renameItem(String accessToken, String itemPath, String name) {
+    byte[] json = toJsonBytes(Map.of("name", name));
+    HttpResponse<String> resp =
+        sendForStatus(
+            "renameItem",
+            () ->
+                authorized(GRAPH_BASE_URL + itemPath, accessToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(REQUEST_TIMEOUT)
+                    .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(json)));
+    return requireDriveItem("renameItem", readJson("renameItem", resp));
+  }
+
+  /**
+   * 항목을 지운다(WP-3356) — Microsoft 휴지통으로 간다. 잠금을 넘는 헤더는 싣지 않는다. {@link #delete} 와 달리 404 도 오류로 올려
+   * 호출부가 「이미 없음」을 알린다.
+   *
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패
+   */
+  public void deleteItem(String accessToken, String itemPath) {
+    sendForStatus(
+        "deleteItem",
+        () -> authorized(GRAPH_BASE_URL + itemPath, accessToken).timeout(REQUEST_TIMEOUT).DELETE());
+  }
+
+  /**
+   * driveItem 하나를 제한 시간을 두고 읽는다(WP-3356, 정리 전 사전 조회). 공용 {@link #get} 은 제한 시간이 없어, 응답이 오지 않으면 쓰기
+   * 요청이 끝나지 않는다.
+   *
+   * @throws GraphHttpException 2xx 외 응답
+   * @throws MailSyncException 네트워크 실패·해석 실패
+   */
+  public JsonNode getItem(String accessToken, String itemPath) {
+    HttpResponse<String> resp =
+        sendForStatus(
+            "getItem",
+            () ->
+                authorized(GRAPH_BASE_URL + itemPath, accessToken)
+                    .timeout(REQUEST_TIMEOUT)
+                    .header("Accept", "application/json")
+                    .GET());
+    return readJson("getItem", resp);
+  }
+
   /** Bearer 인증을 붙인 요청 빌더. */
   private static HttpRequest.Builder authorized(String url, String accessToken) {
     return HttpRequest.newBuilder()

@@ -1,7 +1,10 @@
 // 휴대폰 폭(390px)의 드라이브 「Microsoft 365」 라이브러리(WP-2992) — 긴 파일 이름·수정한 사람이 행을 가로로 넘치게 하지 않고,
 // 메타 줄이 한 줄로 말줄임 되며 ⋯ 단추가 화면 안에 남는지는 jsdom 이 폭을 잴 수 없어 브라우저에서 본다(@layout).
 // 사이드바 「Microsoft 365」 묶음의 긴 이름 줄바꿈·머리 줄 높이(WP-3313)도 여기서 본다.
+// 정리(WP-3356)의 머리 줄 ⋯ 메뉴·행 메뉴·창 셋(새 폴더·이름 변경·삭제)이 390px 안에 드는지도 여기서 본다.
 // 목록 동작은 src/pages/drive/driveM365.test.tsx, 사이드바 → 화면 배선은 e2e/pages/drive/drive-m365.spec.ts.
+import type { Locator, Page } from '@playwright/test'
+
 import { personalSpace } from '../../factories/drive.factory'
 import { m365Libraries, sharePointFolder, sharePointItem } from '../../factories/m365Drive.factory'
 import { json } from '../../fixtures/mobile-chat'
@@ -14,6 +17,44 @@ const LONG_NAME = '2026년 하반기 전사 사업계획 및 예산 편성안 �
 // 사이드바 줄이 두 줄 이상이 되도록 긴 사이트 이름.
 const LONG_SITE = '2026년 하반기 전사 사업계획 및 예산 편성 위원회 공동 작업용 문서 보관 사이트'
 const LONG_PERSON = '김민준(경영지원팀 사업계획 총괄 책임자 겸 예산 편성 위원회 간사)'
+
+// 띄어 쓸 곳이 없는 이름 — 한글·공백이 섞인 이름은 저절로 접혀 넘침을 드러내지 못한다(WP-3356).
+const UNBROKEN_NAME = `FY2026_H2_company_wide_business_plan_and_budget_${'revision_'.repeat(6)}final.docx`
+
+/** 글자가 몇 줄로 그려지는지 — 아이콘은 빼고 텍스트 노드만 잰다(메뉴 항목은 최소 높이가 44px 라 높이로는 가를 수 없다). */
+const textLines = (target: Locator) =>
+  target.evaluate((el) => {
+    const tops = new Set<number>()
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const r of range.getClientRects()) tops.add(Math.round(r.top))
+    }
+    return tops.size
+  })
+
+/** 메뉴가 화면 가로(0~390) 안에 있고 항목 이름이 차례대로이며 각각 한 줄인지. */
+async function expectMenuFits(menu: Locator, names: string[]) {
+  const items = menu.getByRole('menuitem')
+  await expect(items).toHaveText(names)
+  for (const item of await items.all()) expect(await textLines(item), await item.innerText()).toBe(1)
+  const box = await boxOf(menu)
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
+}
+
+/** 창과 문서가 가로로 넘치지 않고 창의 단추가 화면 안에 온전히 있는지. */
+async function expectDialogFits(page: Page, dialog: Locator, buttons: string[]) {
+  await expect(dialog).toBeVisible()
+  const [scrollWidth, clientWidth] = await dialog.evaluate((n) => [n.scrollWidth, n.clientWidth])
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  for (const name of buttons) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+  await expectNoHorizontalOverflow(page)
+}
 
 test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
   test('긴 이름·긴 수정한 사람도 행이 넘치지 않고 메타는 한 줄이며 ⋯ 는 화면 안에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -114,6 +155,48 @@ test.describe('드라이브 Microsoft 365 — 휴대폰 폭 @layout', () => {
     // 닫으면 초점은 목록 영역으로 — 「업로드」 단추는 닫힌 ⋯ 메뉴 안이라 초점을 받지 못한다.
     await dialog.getByRole('button', { name: '취소' }).click()
     await expect(page.getByTestId('drive-m365-dropzone')).toBeFocused()
+  })
+
+  test('정리의 머리 줄 ⋯ 메뉴·행 메뉴와 새 폴더·이름 변경·삭제 창이 화면 안에 든다(WP-3356)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', (r) => r.fulfill(json(m365Libraries())))
+    const folder = sharePointFolder({ items: [sharePointItem({ id: 'X1', name: UNBROKEN_NAME, lastModifiedBy: LONG_PERSON })] })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', (r) => r.fulfill(json(folder)))
+    await page.goto('/drive/m365/drives/b!t1')
+    await expect(page.getByTestId('drive-m365-row-X1')).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+
+    // 머리 줄 ⋯ 메뉴 → 새 폴더 창.
+    await page.getByTestId('mobile-header-more').click()
+    await expectMenuFits(page.getByTestId('mobile-header-more-menu'), ['새 폴더', '업로드', 'SharePoint에서 열기'])
+    await page.getByTestId('drive-m365-new-folder').click()
+    const create = page.getByRole('dialog', { name: '새 폴더' })
+    await create.getByTestId('folder-name-input').fill(UNBROKEN_NAME)
+    await expectDialogFits(page, create, ['취소', '만들기'])
+    await create.getByRole('button', { name: '취소' }).click()
+    await expect(create).toHaveCount(0)
+
+    // 행 ⋯ 메뉴 → 이름 변경 창.
+    const rowMenu = page.getByTestId('drive-m365-menu-X1')
+    await rowMenu.click()
+    await expectMenuFits(page.getByRole('menu'), [
+      'Office에서 편집',
+      '다운로드',
+      '링크 복사',
+      '채팅·이슈로 보내기',
+      '이름 변경',
+      'SharePoint에서 열기',
+      '삭제',
+    ])
+    await page.getByRole('menuitem', { name: '이름 변경' }).click()
+    const rename = page.getByRole('dialog', { name: '파일 이름 변경' })
+    await expectDialogFits(page, rename, ['취소', '이름 변경'])
+    await rename.getByRole('button', { name: '취소' }).click()
+    await expect(rename).toHaveCount(0)
+
+    // 행 ⋯ 메뉴 → 삭제 창.
+    await rowMenu.click()
+    await page.getByRole('menuitem', { name: '삭제' }).click()
+    await expectDialogFits(page, page.getByTestId('drive-m365-delete-dialog'), ['취소', '삭제'])
   })
 
   test('사이드바의 긴 사이트 이름은 줄바꿈되고, 머리 줄 높이는 「공간」과 같으며 제목을 누르면 접힌다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

@@ -28,6 +28,9 @@ const EXPECTED_UNRESOLVED: string[] = [
   // 회의 녹음 감사(RecordingAudit.log, WP-3232) — 액션은 RecordingService·RecordingUploadService·RecordingPlaybackService 가
   // 상수(WIKI_RECORDING_UPLOAD/DOWNLOAD/DELETE)로 넘긴다. 전부 라벨이 있다.
   'com/workplace/wiki/recording/service/RecordingAudit.java: action action',
+  // SharePoint·OneDrive 쓰기 감사(SharePointAudit.record, WP-3356) — 액션은 SharePointUploadService(SHAREPOINT_FILE_UPLOAD)·
+  // SharePointEditService(SHAREPOINT_FOLDER_CREATE/ITEM_RENAME/ITEM_DELETE)가 상수로 넘긴다. 전부 라벨이 있다.
+  'com/workplace/drive/m365/SharePointAudit.java: action action',
 ];
 
 /** 디렉터리를 재귀로 돌며 .java 파일 경로를 모은다. */

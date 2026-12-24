@@ -45,6 +45,14 @@ describe('formatAuditAction / formatAuditResource (#109, #778, WP-335, WP-369)',
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('WP-3356: SharePoint 정리 기록이 한글 라벨로', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(formatAuditAction('SHAREPOINT_FOLDER_CREATE')).toBe('SharePoint 새 폴더');
+    expect(formatAuditAction('SHAREPOINT_ITEM_RENAME')).toBe('SharePoint 이름 변경');
+    expect(formatAuditAction('SHAREPOINT_ITEM_DELETE')).toBe('SharePoint 삭제');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('WP-3310: SharePoint 업로드 기록이 한글 라벨로', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(formatAuditAction('SHAREPOINT_FILE_UPLOAD')).toBe('SharePoint 파일 업로드');

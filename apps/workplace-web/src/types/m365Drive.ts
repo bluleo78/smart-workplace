@@ -74,6 +74,19 @@ export interface M365UploadPlace {
   accountId: number
 }
 
+/** 새 폴더 본문(WP-3356) — itemId 가 없으면 라이브러리 루트. */
+export interface M365FolderCreateBody {
+  accountId: number
+  itemId?: string
+  name: string
+}
+
+/** 이름 변경 본문(WP-3356). */
+export interface M365RenameBody {
+  accountId: number
+  name: string
+}
+
 /** 같은 이름이 있을 때의 처리 방법(WP-3310) — 실패 / 새 이름으로 / 덮어쓰기. */
 export type UploadConflict = 'FAIL' | 'RENAME' | 'REPLACE'
 

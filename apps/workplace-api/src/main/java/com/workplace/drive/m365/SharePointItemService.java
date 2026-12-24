@@ -62,10 +62,7 @@ public class SharePointItemService {
   /** 폴더 메타·하위 항목(상한까지)·경로를 한 계정의 토큰으로 읽는다. */
   private SharePointFolderResponse loadChildren(
       String token, long accountId, String driveId, String itemId) {
-    String base =
-        "/drives/"
-            + GraphPager.enc(driveId)
-            + (itemId == null ? "/root" : "/items/" + GraphPager.enc(itemId));
+    String base = itemPath(driveId, itemId);
     JsonNode folderNode = graph.get(token, base + "?$select=" + SELECT, JsonNode.class);
     SharePointItem folder = toItem(folderNode);
     // 하위 폴더는 추가 호출 없이 parentReference 의 드라이브 종류로 OneDrive 인지 안다
@@ -120,13 +117,7 @@ public class SharePointItemService {
           if (meta.folder()) {
             throw new SharePointNotFoundException();
           }
-          String url =
-              "/drives/"
-                  + GraphPager.enc(driveId)
-                  + "/items/"
-                  + GraphPager.enc(itemId)
-                  + "/content"
-                  + (pdf ? "?format=pdf" : "");
+          String url = itemPath(driveId, itemId) + "/content" + (pdf ? "?format=pdf" : "");
           return new ContentStream(meta.name(), graph.openStream(token, url));
         });
   }
@@ -246,13 +237,15 @@ public class SharePointItemService {
 
   // ───── Graph 변환 ─────
 
-  private static String itemUrl(String driveId, String itemId) {
+  /** 항목의 Graph 주소 — itemId 가 없으면 라이브러리 루트. 조회·올리기·정리가 같은 인코딩 규칙을 쓴다. */
+  static String itemPath(String driveId, String itemId) {
     return "/drives/"
         + GraphPager.enc(driveId)
-        + "/items/"
-        + GraphPager.enc(itemId)
-        + "?$select="
-        + SELECT;
+        + (itemId == null ? "/root" : "/items/" + GraphPager.enc(itemId));
+  }
+
+  static String itemUrl(String driveId, String itemId) {
+    return itemPath(driveId, itemId) + "?$select=" + SELECT;
   }
 
   /**

@@ -1,4 +1,4 @@
-// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처, 라이브러리에 올리기(WP-3310).
+// Microsoft 365 드라이브 API(WP-2992) — 조회·다운로드·통합 뷰어 출처, 라이브러리에 올리기(WP-3310)·정리(WP-3356).
 import axios from 'axios'
 
 import type { ViewerItem, ViewerItemSource } from '@/components/viewer/types'
@@ -7,7 +7,9 @@ import { M365_VIEWER_KEY_PREFIX, officeEditUrl } from '@/lib/m365Drive'
 import { canonicalMime } from '@/lib/mimeFromFilename'
 import type {
   M365EmptyFileBody,
+  M365FolderCreateBody,
   M365LibrariesResponse,
+  M365RenameBody,
   M365UploadChunkResult,
   M365UploadNameConflict,
   M365UploadSession,
@@ -65,6 +67,30 @@ export const m365DriveApi = {
       { params: params(accountId) },
     )
     return data
+  },
+
+  // ── 정리(WP-3356) ── 셋 다 목록을 읽은 그 계정(accountId)으로만 한다.
+
+  /** 새 폴더 — itemId 가 없으면 라이브러리 루트에 만든다. */
+  createFolder: async (driveId: string, body: M365FolderCreateBody): Promise<SharePointItem> => {
+    const { data } = await client.post<SharePointItem>(`${BASE}/drives/${encodeURIComponent(driveId)}/folders`, body)
+    return data
+  },
+
+  /** 파일·폴더 이름 변경. */
+  renameItem: async (driveId: string, itemId: string, body: M365RenameBody): Promise<SharePointItem> => {
+    const { data } = await client.patch<SharePointItem>(
+      `${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`,
+      body,
+    )
+    return data
+  },
+
+  /** 파일·폴더 삭제 — Microsoft 휴지통으로 간다. */
+  deleteItem: async (driveId: string, itemId: string, accountId: number): Promise<void> => {
+    await client.delete<void>(`${BASE}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`, {
+      params: params(accountId),
+    })
   },
 
   // ── 라이브러리에 올리기(WP-3310) ── 흐름은 lib/drive/m365Upload.ts 가 맡는다.

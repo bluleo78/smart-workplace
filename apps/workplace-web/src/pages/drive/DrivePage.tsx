@@ -1933,7 +1933,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       {renderMobileBulkBar()}
 
       {/* 폴더 이름 입력 다이얼로그 — 상태는 컴포넌트 안에 둔다(WP-2537: 열고 입력할 때 목록을 다시 그리지 않게). */}
-      <DriveFolderNameDialog ref={setNameDialogHandle} sid={sid} folderId={folderId} onDone={() => void reloadAndClear()} />
+      <DriveFolderNameDialog
+        ref={setNameDialogHandle}
+        submit={async (dialog, name) => {
+          if (dialog.mode === 'create') await driveApi.createFolder(sid, folderId ?? null, name)
+          else if (dialog.folderId != null) await driveApi.renameFolder(dialog.folderId, name)
+        }}
+        onDone={() => void reloadAndClear()}
+      />
 
       {/* 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135). */}
       <AlertDialog

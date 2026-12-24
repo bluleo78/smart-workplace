@@ -184,7 +184,7 @@ class SharePointTokenServiceTest {
             e -> {
               assertThat(e.status().value()).isEqualTo(409);
               assertThat(e.errors()).containsEntry("code", "SHAREPOINT_WRITE_CONSENT_REQUIRED");
-              assertThat(e.getMessage()).isEqualTo("업로드 권한이 아직 없습니다 — 관리자 동의 뒤 올릴 수 있습니다");
+              assertThat(e.getMessage()).isEqualTo("쓰기 권한이 아직 없습니다 — 관리자 동의 뒤 올리거나 정리할 수 있습니다");
             });
 
     assertThat(service.getAccessToken(1L, 10L)).isEqualTo("at-read");

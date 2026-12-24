@@ -306,7 +306,7 @@ describe('확인 창', () => {
 })
 
 describe('이름 확인 실패', () => {
-  const consent = { status: 409, code: 'SHAREPOINT_WRITE_CONSENT_REQUIRED', message: '업로드 권한이 아직 없습니다 — 관리자 동의 뒤 올릴 수 있습니다' }
+  const consent = { status: 409, code: 'SHAREPOINT_WRITE_CONSENT_REQUIRED', message: '쓰기 권한이 아직 없습니다 — 관리자 동의 뒤 올리거나 정리할 수 있습니다' }
 
   test('쓰기 동의가 없으면 올리지 않고 목록 위에 안내 — 「권한 요청」은 쓰기 범위를 요청하고 연결되면 안내가 사라진다', async () => {
     const api = server({ checkError: consent })
