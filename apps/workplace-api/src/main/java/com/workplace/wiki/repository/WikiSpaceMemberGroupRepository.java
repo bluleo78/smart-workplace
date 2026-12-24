@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.Record1;
+import org.jooq.SelectForUpdateStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -77,6 +79,30 @@ public class WikiSpaceMemberGroupRepository {
         .from(WIKI_SPACE_MEMBER_GROUP)
         .where(WIKI_SPACE_MEMBER_GROUP.SPACE_ID.eq(spaceId))
         .fetchMap(WIKI_SPACE_MEMBER_GROUP.GROUP_ID, WIKI_SPACE_MEMBER_GROUP.ROLE);
+  }
+
+  /**
+   * 스페이스의 부서 행 전부를 잠근다(FOR SHARE, WP-3489) — 진행 중인 부서 제거·역할 변경이 있으면 그 커밋을 기다리고, 잠근 뒤엔 이 트랜잭션이 끝날
+   * 때까지 막는다. 내 부서만 고르지 않는 까닭은 어느 행이 내 역할을 주는지가 조직도에 달려 있어서다. 여러 행을 잠그는 쪽끼리 엇갈리지 않게 group_id 순.
+   */
+  public void lockForShare(long spaceId) {
+    rowsInLockOrder(spaceId).forShare().execute();
+  }
+
+  /**
+   * {@link #lockForShare} 와 같은 행을 같은 순서(group_id)로 바꾸려고 잠근다(FOR UPDATE, WP-3489) — 여러 부서 행을 고치는
+   * 프로젝트 멤버 맞추기가 쓴다.
+   */
+  public void lockForUpdate(long spaceId) {
+    rowsInLockOrder(spaceId).forUpdate().execute();
+  }
+
+  /** 잠글 부서 행 — 잠그는 쪽이 모두 같은 순서(group_id)를 쓰게 한 곳에 둔다. */
+  private SelectForUpdateStep<Record1<Long>> rowsInLockOrder(long spaceId) {
+    return dsl.select(WIKI_SPACE_MEMBER_GROUP.GROUP_ID)
+        .from(WIKI_SPACE_MEMBER_GROUP)
+        .where(WIKI_SPACE_MEMBER_GROUP.SPACE_ID.eq(spaceId))
+        .orderBy(WIKI_SPACE_MEMBER_GROUP.GROUP_ID);
   }
 
   /** 부서 행의 역할(없으면 empty). */

@@ -103,7 +103,8 @@ public class WikiSpaceService {
     if (TenantContext.get() == null) {
       throw new WikiForbiddenException("워크스페이스를 고른 뒤에 노트 공간 이름을 바꿀 수 있습니다");
     }
-    // WP-2271 리뷰 후속: 잠금 순서를 삭제·프로젝트 연결과 같게 한다 — 공간 행(FOR UPDATE) 먼저, 멤버 행(FOR SHARE) 나중.
+    // WP-2271 리뷰 후속: 잠금 순서를 삭제·프로젝트 연결과 같게 한다 — 공간 행(FOR UPDATE) 먼저, 부서 행 → 멤버 행(FOR SHARE,
+    // WP-3489) 나중.
     // 멤버 행을 먼저 잠그면 공동 소유자가 동시에 이름 바꾸기·삭제할 때 서로 반대 순서로 잡아 교착(한쪽 500)이 난다.
     perms.requireRole(spaceId, callerId, "OWNER");
     spaces.lockForDelete(spaceId);

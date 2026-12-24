@@ -42,7 +42,6 @@ import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.repository.WikiShareRepository.ShareDetail;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
-import com.workplace.wiki.repository.WikiSpaceRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -68,12 +67,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Slf4j
 public class WikiPageService {
   private final WikiPageRepository pages;
-  private final WikiSpaceRepository spaces;
   private final WikiRevisionRepository revisions;
   private final WikiEditLockLogRepository lockLog;
   // WP-289 AI 병합 기준본 — 읽은 판·쓴 판을 기록한다.
   private final WikiBodyHistoryRepository bodies;
   private final WikiPermissions perms;
+  // 만들기·옮기기·삭제의 권한 판정 — 트리 락·멤버 행을 잠근 뒤 읽은 역할(WP-3489).
+  private final WikiEditorLocks editorLocks;
   private final WikiSpaceMemberRepository spaceMembers;
   // WP-579 공유 링크(X-Wiki-Share-Token) 판정 — 페이지 조회·제목 저장이 멤버 역할과 공유 역할 중 높은 쪽으로 판정한다.
   private final WikiShareAccess shareAccess;
@@ -103,13 +103,10 @@ public class WikiPageService {
   public WikiPageDetail create(
       long callerId, long spaceId, CreatePageRequest req, WikiPageKind kind) {
     perms.requireRole(spaceId, callerId, "EDITOR");
-    // WP-3468: 트리 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
-    // 같은 트랜잭션이라 insertPage 가 락을 다시 잡아도 된다. 멤버 변경은 트리 락을 잡지 않으므로 직접 멤버 행을 잠가 읽어
-    // 커밋 전인 강등·내보내기도 기다린다. 공간 행을 먼저 잠근다 — 스페이스 삭제는 공간 행 → 멤버 행 순이라, 멤버 행을 쥔 채
-    // 페이지 INSERT 의 FK 로 공간 행을 기다리면 교착한다(트리 락 → 공간 행 → 멤버 행, 노트 공유와 같은 순서).
-    pages.lockSpaceTree(spaceId);
-    spaces.lockForKeyShare(spaceId);
-    perms.requireRoleLocked(spaceId, callerId, "EDITOR");
+    // WP-3468: 트리 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다. 멤버 변경은 트리 락을
+    // 잡지 않으므로 부서 행·직접 멤버 행까지 잠가 커밋 전인 강등·내보내기를 기다린다(WP-3489).
+    // 같은 트랜잭션이라 insertPage 가 트리 락을 다시 잡아도 된다.
+    editorLocks.lockSpaces(callerId, spaceId);
     return insertPage(callerId, spaceId, req, kind);
   }
 
@@ -846,10 +843,9 @@ public class WikiPageService {
     }
     // #758: 사이클 검사와 UPDATE 사이의 check-then-act 간극을 공간 단위 어드바이저리 락으로 닫는다 —
     // 락 없이는 "X 를 Y 밑으로" 와 "Y 를 X 밑으로" 가 동시에 통과해 되돌릴 수 없는 사이클이 남는다.
-    pages.lockSpaceTree(spaceId);
+    // WP-3458·WP-3489: 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 트리 락을 잡고 멤버 행을 잠근 뒤의 역할로 다시 판정한다.
+    editorLocks.lockSpaces(callerId, spaceId);
     requireStillInSpace(pageId, spaceId);
-    // WP-3458: 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
-    perms.requireRole(spaceId, callerId, "EDITOR");
     requireMovable(pageId, spaceId, req.parentId());
     // WP-579: 옮기기 전 부모 — 하위 포함 공유 범위에서 빠지는지·들어가는지를 비교한다.
     Long oldParentId = pages.findParentId(pageId);
@@ -911,18 +907,17 @@ public class WikiPageService {
 
   /**
    * 페이지를 하위 페이지와 함께 다른 스페이스로 옮긴다(WP-988). 페이지 id 를 그대로 두어 판 기록·첨부·멘션·백링크가 모두 따라가고, 링크 공유는 토큰 그대로 함께
-   * 옮기되 만든 사람이 대상 스페이스 편집자가 아니면 해제한다. 원본·대상 스페이스 모두 EDITOR 이상 — 트리 락을 잡은 뒤 양쪽을 다시 확인한다(WP-3458).
+   * 옮기되 만든 사람이 대상 스페이스 편집자가 아니면 해제한다. 원본·대상 스페이스 모두 EDITOR 이상 — 트리 락·멤버 행을 잠근 뒤 양쪽을 다시
+   * 확인한다(WP-3458·WP-3489).
    */
   private void moveAcrossSpaces(
       long callerId, long pageId, long sourceSpaceId, MovePageRequest req) {
     long targetSpaceId = req.targetSpaceId();
     // 대상에서 멤버가 아니면 NotFound(존재 은닉), 보기 전용이면 Forbidden.
     perms.requireRole(targetSpaceId, callerId, "EDITOR");
-    pages.lockSpaceTrees(sourceSpaceId, targetSpaceId);
+    // WP-3458·WP-3489: 락을 기다리는 사이 어느 쪽이든 편집 권한을 잃었을 수 있다 — 두 스페이스를 잠근 뒤의 역할로 다시 판정한다.
+    editorLocks.lockSpaces(callerId, sourceSpaceId, targetSpaceId);
     requireStillInSpace(pageId, sourceSpaceId);
-    // WP-3458: 락을 기다리는 사이 어느 쪽이든 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다.
-    perms.requireRole(sourceSpaceId, callerId, "EDITOR");
-    perms.requireRole(targetSpaceId, callerId, "EDITOR");
     // 새 부모는 대상 스페이스의 페이지여야 한다. 옮길 서브트리는 원본 스페이스에 있으니 사이클은 생길 수 없다.
     if (req.parentId() != null) {
       requireParentInSpace(targetSpaceId, req.parentId());
@@ -1018,19 +1013,20 @@ public class WikiPageService {
   }
 
   /**
-   * 페이지 삭제(자식 CASCADE). EDITOR 이상 — 겹친 이동을 기다린 뒤 옮겨진 스페이스의 권한으로 다시 확인하고, 삭제도 그 스페이스에 알린다(WP-3416).
+   * 페이지 삭제(자식 CASCADE). EDITOR 이상 — 겹친 이동·강등·내보내기를 기다린 뒤 옮겨진 스페이스의 바뀐 권한으로 판정하고, 삭제도 그 스페이스에
+   * 알린다(WP-3416·WP-3489).
    */
   @Transactional
   public void delete(long callerId, long pageId) {
-    checkDeletable(callerId, pageId);
+    // 트리 락을 맨 앞에 잡는다 — 공간 행을 쥔 채 노트 행을 기다리면, 그 노트를 옮기고 빈 공간을 지우는 프로젝트 공간 연결과 교착한다.
+    // 트리 락을 쥔 동안에는 노트가 더 옮겨지지 않으므로 여기서 받은 스페이스를 그대로 쓴다.
+    long spaceId = editorLocks.lockPage(callerId, pageId);
     // WP-285: 자식은 CASCADE 로 함께 사라지므로 삭제 "전에" 서브트리를 모아 둔다 — 열린 편집 연결 재검증 대상.
     // WP-579: 함께 사라질 공유마다 감사(reason PAGE_DELETED) — 공유 행도 CASCADE 로 사라지므로 지우기 전에, 페이지 행을 잠그기
     // 전에(교착 회피 — beforeSpaceDeleted 주석 참조).
     shareLifecycle.beforePagesDeleted(pages.subtreeIdsInclusive(pageId));
     // 진행 중인 첨부·녹음·하위 페이지 추가의 커밋을 기다렸다가 아래 회수 대상에 넣는다.
     List<Long> removedPageIds = pages.lockSubtreeIdsInclusive(pageId);
-    // WP-3416: 잠금을 기다리는 사이 다른 스페이스로 옮겨졌을 수 있다 — 거절되면 위에서 남긴 감사도 함께 되돌려진다.
-    long spaceId = checkDeletable(callerId, pageId);
     // #757: wiki_page_attachment 는 page_id ON DELETE CASCADE 라 pages.delete() 이후에는 매핑을 조회할
     // 수 없다 — 첨부 회수는 반드시 페이지 삭제 "직전"에 서브트리를 조회해야 한다(순서가 load-bearing).
     attachments.reclaimPageTree(pageId);
@@ -1044,18 +1040,12 @@ public class WikiPageService {
             TenantContext.require(), spaceId, removedPageIds, Instant.now()));
   }
 
-  /** 페이지 삭제 사전검증(#856) — 확인 카드 dry-run 이 {@link #delete} 와 같은 {@link #checkDeletable} 을 쓴다. */
+  /** 페이지 삭제 사전검증(#856) — 확인 카드 dry-run 용. {@link #delete} 와 같은 규칙을 잠금 없이 본다. */
   @Transactional(readOnly = true)
   public void validateDeletable(long callerId, long pageId) {
-    checkDeletable(callerId, pageId);
-  }
-
-  /** 페이지 삭제 술어 — 페이지 존재 + 공간 EDITOR 이상. 공간 id 를 돌려준다. */
-  private long checkDeletable(long callerId, long pageId) {
     long spaceId =
         pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     perms.requireRole(spaceId, callerId, "EDITOR");
-    return spaceId;
   }
 
   /**

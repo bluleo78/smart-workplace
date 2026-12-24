@@ -34,6 +34,8 @@ public class WikiShareAccessRequestService {
   private final WikiShareRepository shares;
   private final WikiSpaceMemberRepository members;
   private final WikiShareService shareService;
+  // 승인·거절의 권한 판정 — 트리 락·멤버 행을 잠근 뒤 읽은 역할(WP-3489).
+  private final WikiEditorLocks editorLocks;
   private final WikiShareAudit audit;
   private final ApplicationEventPublisher publisher;
   private final WikiShareClock clock;
@@ -127,8 +129,8 @@ public class WikiShareAccessRequestService {
 
   /**
    * 거절 — 요청을 DENIED 로, 기록 ACCESS_DENIED, 감사 WIKI_SHARE_ACCESS_DENIED(requesterId). 알림은 없다. 스페이스
-   * EDITOR 이상. 권한 판정은 승인과 같은 {@code lockEditor}(멤버 행을 잠근 뒤 읽은 역할) — 커밋 전 강등이 있으면 그 커밋을 기다려 바뀐 역할로
-   * 판정한다(잠그지 않으면 강등된 사람이 옛 역할로 요청을 결정한다). 잠금 순서도 승인과 같아 서로 교착하지 않는다.
+   * EDITOR 이상. 권한 판정은 승인과 같은 {@code WikiEditorLocks#lockPage}(멤버 행을 잠근 뒤 읽은 역할) — 커밋 전 강등이 있으면 그
+   * 커밋을 기다려 바뀐 역할로 판정한다(잠그지 않으면 강등된 사람이 옛 역할로 요청을 결정한다). 잠금 순서도 승인과 같아 서로 교착하지 않는다.
    */
   @Transactional
   public void deny(long callerId, long pageId, long requestId) {
@@ -154,7 +156,7 @@ public class WikiShareAccessRequestService {
    * @throws WikiShareNotFoundException 이 페이지의 공유가 없거나, 대기 중 요청이 없음(이미 결정됐거나 다른 페이지의 요청)
    */
   private Pending lockForDecision(long callerId, long pageId, long requestId) {
-    shareService.lockEditor(callerId, pageId);
+    editorLocks.lockPage(callerId, pageId);
     ShareDetail share =
         shares.findByPageForUpdate(pageId).orElseThrow(WikiShareNotFoundException::new);
     long requesterId =

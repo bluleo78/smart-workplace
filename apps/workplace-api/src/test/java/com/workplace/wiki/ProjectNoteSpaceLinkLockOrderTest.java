@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WIKI_PAGE;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,6 +17,7 @@ import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.WikiProjectSpaceResponse;
 import com.workplace.wiki.service.ProjectNoteSpaceService;
+import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiSpaceService;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -31,13 +33,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 프로젝트 노트 공간 연결은 노트 공유와 같은 순서(트리 락 → 공간 행)로 잠근다(WP-3458). 거꾸로 공간 행을 쥔 채 트리 락을 기다리면, 트리 락을 쥐고 공간 행을
- * 기다리는 공유와 교착한다.
+ * 기다리는 공유와 교착한다. 노트 삭제도 트리 락을 먼저 잡아 연결과 줄 선다(WP-3489).
  */
 class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
 
   @Autowired ProjectService projectService;
   @Autowired ProjectNoteSpaceService noteSpaces;
   @Autowired WikiSpaceService spaceService;
+  @Autowired WikiPageService pageService;
 
   private long owner;
   private String key;
@@ -71,6 +74,38 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
     baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.eq(owner)).execute();
     baseDsl.deleteFrom(USER).where(USER.ID.eq(owner)).execute();
     TenantContext.clear();
+  }
+
+  @Test
+  void 연결과_겹친_자동_공간_노트_삭제는_교착하지_않는다() throws Exception {
+    long reportId =
+        callInTenant(
+            1L,
+            () ->
+                baseDsl
+                    .select(WIKI_PAGE.ID)
+                    .from(WIKI_PAGE)
+                    .join(WIKI_SPACE)
+                    .on(WIKI_SPACE.ID.eq(WIKI_PAGE.SPACE_ID))
+                    .where(WIKI_SPACE.LINKED_PROJECT_ID.eq(projectId))
+                    .and(WIKI_PAGE.TITLE.eq("리포트"))
+                    .fetchSingle(WIKI_PAGE.ID));
+
+    // 연결이 「리포트」를 대상 공간으로 옮기고 빈 자동 공간을 지운 채 커밋 전일 때 그 노트를 지운다.
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> noteSpaces.link(owner, key, targetId),
+            () -> {
+              pageService.delete(owner, reportId);
+              return "삭제됨";
+            });
+
+    // 교착(org.springframework.dao 계열 예외) 없이 옮겨진 스페이스에서 지워진다.
+    assertThat(result).isEqualTo("삭제됨");
+    assertThat(callInTenant(1L, () -> baseDsl.fetchCount(WIKI_PAGE, WIKI_PAGE.ID.eq(reportId))))
+        .isZero();
   }
 
   @Test
