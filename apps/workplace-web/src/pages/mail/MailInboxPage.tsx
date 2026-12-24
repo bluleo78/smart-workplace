@@ -20,6 +20,7 @@ import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE, MAIL_PAUSED_DESCRIPTION } from '@/components/mail/mailEmptyCopy'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
+import { useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -419,11 +420,11 @@ function MessageDetailPanel({
 }) {
   // WP-1908: 쿼리 결과를 통째로 받는다 — LoadErrorState 가 다시 시도·잠금을 꺼내고, 실패 판정은 다시 부르는 중에도 유지돼야 한다.
   const messageQuery = useMailMessage(messageId)
-  // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578) — 조기 return 앞에서 부른다.
-  const messageErrorProps = useMailLoadErrorProps(messageQuery, messageId)
   const { data: detail, isLoading } = messageQuery
   // 실패 안내 판정 — 첨부 뷰어 판정과 오류 분기가 같은 값을 쓴다(WP-1908).
   const loadFailed = showsLoadError(messageQuery)
+  // 받은 적 없는 실패·끊김 안내(errorProps)와 재조회 실패 배너(bannerProps) — 목록과 같은 판정(WP-3491). 다시 시도 중에도 서버 사유를 잇는다(WP-2578).
+  const { errorProps, bannerProps } = useMailListUnavailable(messageQuery, messageId, '메일을 불러오지 못했습니다', '메일을 다시 불러오지 못했습니다')
   // 비서가 있을 때만 요약 조회 — aiAvailable false면 fetch 자체를 생략해 불필요한 API 호출을 막는다.
   const aiAvailable = useAiAvailable()
   // 휴대폰 폭 판정 — 모바일은 상단바·하단 액션 바 배치(WP-400)로 그린다. 조기 return 앞(훅 순서 고정).
@@ -547,7 +548,8 @@ function MessageDetailPanel({
   // 로딩·오류 분기용 줄 — 크게 보기일 때만 오른쪽 끝에 단추를 둔다(평소 크기에선 목록이 보여 빠져나갈 필요가 없다).
   const fullViewExitBar = fullView && fullViewButton ? <div className="flex justify-end px-4 pt-2">{fullViewButton}</div> : null
   // 첫 조회가 실패한 뒤 다시 부르는 중(pending)에도 로딩이 아니라 오류 안내를 유지한다(WP-1908) — 초점이 단추에 남는다.
-  if (isLoading && !failedWithoutData(messageQuery)) {
+  // 끊김 안내를 보였던 메일(WP-3491)도 다시 받는 동안 로딩으로 바꾸지 않는다.
+  if (isLoading && !errorProps) {
     // 감싸는 div 대신 Fragment — 로딩·오류·성공 어느 분기에서든 안내의 부모가 슬롯 contents div 로 같아,
     // 로딩→성공 전환 때도 부모가 갈라지지 않는다(WP-1911). 스타일은 문구를 감싸는 p 에 그대로 둔다.
     return withViewer(
@@ -561,7 +563,7 @@ function MessageDetailPanel({
     )
   }
   // WP-1911: 데이터 없이 실패한 경우에만 본문 자리 block 안내 — 데이터가 있는 재조회 실패는 아래 배너로만 알린다(본문 유지).
-  if (failedWithoutData(messageQuery) || !detail) {
+  if (errorProps || !detail) {
     // 숨은 h2 는 안내와 같은 부모 안에 둔다 — LoadErrorState 가 성공 뒤 초점을 부모 영역 안에서 옮기기 때문.
     // 감싸는 div 를 없애 그 부모가 슬롯 contents div(MailComposePaneSlot, 성공 화면까지 남는다)가 되게 한다(WP-1911).
     return withViewer(
@@ -569,10 +571,9 @@ function MessageDetailPanel({
         <>
           {fullViewExitBar}
           <MailDetailSrHeading />
+          {/* WP-3491 끊김과 실패는 같은 요소의 속성만 바꾼다 — 다시 시도 단추·초점이 이어진다. 끊김은 MailPausedStatus 가 읽는다. */}
           <LoadErrorState
-            title="메일을 불러오지 못했습니다"
-            queries={[messageQuery]}
-            {...messageErrorProps}
+            {...(errorProps ?? { title: '메일을 불러오지 못했습니다', queries: [messageQuery] })}
             testId="mail-detail-error"
             className="px-6"
             // 성공 뒤 초점이 상단바 뒤로 단추로 떨어지지 않게 상세 첫 조작 요소로 넘긴다(리뷰 반려 — E2E 로 고정).
@@ -585,17 +586,9 @@ function MessageDetailPanel({
   }
   // WP-1911 데이터 있는 재조회 실패 — 상세는 그대로 두고(본문을 오류로 덮지 않게) 상단 한 줄 배너로만 알린다.
   // 데스크톱은 #mail-detail 첫 자식, 모바일은 MailMobileDetail 상단바 아래 같은 값을 그린다.
-  // 실패 판정은 위에서 골라 둔 loadFailed 를 그대로 쓴다(같은 쿼리를 두 번 계산하지 않게 — 리뷰 반려).
   // border-b 는 banner 변형이 이미 준다(목록 배너와 같은 모양 — 리뷰 반려).
-  const detailRetryBanner = loadFailed ? (
-    <LoadErrorState
-      title="메일을 다시 불러오지 못했습니다"
-      queries={[messageQuery]}
-      {...messageErrorProps}
-      testId="mail-detail-error"
-      variant="banner"
-      className="px-4 py-3"
-    />
+  const detailRetryBanner = bannerProps ? (
+    <LoadErrorState {...bannerProps} testId="mail-detail-error" variant="banner" className="px-4 py-3" />
   ) : null
 
   // #520 이슈 승격 배지 — issueKey 있을 때만 표시. AI 표면이므로 ai-accent 시맨틱 토큰 사용. 데스크톱·모바일 공용.
@@ -2703,10 +2696,10 @@ function MailInbox() {
     <Page>
       {/* WP-2541 선택 개수 낭독 — 막대 밖에 늘 마운트한다(막대와 함께 생기는 영역은 낭독되지 않는다, WP-2065 와 같은 방식). */}
       <ResultStatus conditionKey={String(liveSel.ids.length)} ready text={bulkSelectionAnnouncement(liveSel.ids.length)} testId="mail-bulk-status" />
-      {/* WP-3473 첫 목록·메일함 목록·계정 목록(사이드바)의 끊김을 읽기 도구에 한 번 알린다 — 실제로 멈춘 동안만. 처음부터 붙어 있는 이 노드가 읽고,
+      {/* WP-3473 첫 목록·메일함 목록·계정 목록(사이드바)·연 메일(WP-3491)의 끊김을 읽기 도구에 한 번 알린다 — 실제로 멈춘 동안만. 처음부터 붙어 있는 이 노드가 읽고,
           그동안 서버 메일함의 빈 상태(mail-box-empty)·메일함 목록 안내와 사이드바는 따로 읽지 않는다(새로 붙는 status 는 안 읽힐 수 있고, 두 번 읽지 않게).
           목록 칸 밖에 둔다 — 좁은 창에서 메일을 열면 목록 칸이 숨어(display:none) 안의 status 는 읽히지 않는다. */}
-      <MailPausedStatus paused={listFirstPaused || foldersPaused} />
+      <MailPausedStatus paused={listFirstPaused || foldersPaused || pausedWithoutData(openedDetail)} />
       {/* 전폭 헤더 — 폴더명(경로). 검색·동기화 상태는 목록 위 FilterLine 이 맡는다(WP-1355). */}
       {showListChrome && (
         // 크게 보기에서도 헤더는 숨기지 않는다 — 이 h-14 줄이 화면 위 가운데 떠 있는 AI·검색 단추 자리를 받치고(숨기면 단추가 메일 제목을 덮는다)
