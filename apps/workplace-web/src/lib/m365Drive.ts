@@ -2,6 +2,7 @@
 import { extractApiErrorCode } from '@/lib/api-error'
 import { formatDateOnly, formatFileSize } from '@/lib/formatters'
 import type {
+  M365AccountLibraries,
   M365LibrariesResponse,
   M365Library,
   SharePointItem,
@@ -46,6 +47,11 @@ export function isMyOneDrive(data: M365LibrariesResponse | undefined, driveId: s
   return data?.accounts.some((account) => account.oneDrive?.driveId === driveId) ?? false
 }
 
+/** 계정 하나의 팀·사이트에서 driveId 라이브러리를 찾는다 — 이름과 선택 표시가 같은 범위를 보게 함께 쓴다. */
+function findOwnedLibrary(account: M365AccountLibraries, driveId: string): M365Library | undefined {
+  return [...account.teams, ...account.sites].flatMap((owner) => owner.libraries).find((l) => l.driveId === driveId)
+}
+
 /**
  * driveId 로 라이브러리 이름을 모든 계정의 팀·사이트에서 찾는다 — 없으면 null.
  * 내 OneDrive 는 팔로우한 사이트에도 올 수 있어 먼저 가려 늘 같은 이름을 준다.
@@ -53,12 +59,27 @@ export function isMyOneDrive(data: M365LibrariesResponse | undefined, driveId: s
 export function m365LibraryName(data: M365LibrariesResponse | undefined, driveId: string): string | null {
   if (isMyOneDrive(data, driveId)) return MY_ONEDRIVE_NAME
   for (const account of data?.accounts ?? []) {
-    for (const owner of [...account.teams, ...account.sites]) {
-      const found = owner.libraries.find((l) => l.driveId === driveId)
-      if (found) return found.name
-    }
+    const found = findOwnedLibrary(account, driveId)
+    if (found) return found.name
   }
   return null
+}
+
+/**
+ * 사이드바에서 선택 표시할 계정(WP-3343) — 같은 라이브러리가 여러 계정의 목록에 올 수 있어 줄 하나만 고른다.
+ * 주소에 account 가 있으면 그 계정(목록에 없으면 어느 줄도 맞지 않는다), 없으면 목록에서 그 라이브러리가 있는 첫 계정.
+ * 서버는 목록을 보지 않고 계정을 차례로 시도해 처음 읽힌 계정을 쓴다 — 보통 같지만 다를 수 있다.
+ */
+export function m365SelectedAccountId(
+  data: M365LibrariesResponse | undefined,
+  driveId: string,
+  account: number | null,
+): number | null {
+  if (account != null) return account
+  const found = data?.accounts.find(
+    (a) => a.oneDrive?.driveId === driveId || findOwnedLibrary(a, driveId) != null,
+  )
+  return found?.accountId ?? null
 }
 
 /** 크기 칸 — 파일은 크기, 폴더는 「N개 항목」, 모르면 「—」. */

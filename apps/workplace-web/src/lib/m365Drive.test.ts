@@ -17,6 +17,7 @@ import {
   m365LibraryPath,
   m365MetaLine,
   m365ParentFolderId,
+  m365SelectedAccountId,
   m365SizeLabel,
   MY_ONEDRIVE_NAME,
   officeEditUrl,
@@ -147,6 +148,39 @@ describe('parseAccount', () => {
     expect(parseAccount('')).toBeNull()
     expect(parseAccount('7a')).toBeNull()
     expect(parseAccount('-1')).toBeNull()
+  })
+})
+
+describe('m365SelectedAccountId', () => {
+  // 계정 7: 팀 b!t1 / 계정 8: OneDrive b!od8, 팀 b!t1, 사이트 b!s8
+  const team = { id: 't', name: '영업팀', libraries: [{ driveId: 'b!t1', name: '문서', webUrl: '' }] }
+  const data: M365LibrariesResponse = {
+    configured: true,
+    connected: true,
+    accounts: [
+      { accountId: 7, email: 'a@x.com', status: 'OK', oneDrive: null, teams: [team], sites: [] },
+      {
+        accountId: 8,
+        email: 'b@x.com',
+        status: 'OK',
+        oneDrive: { driveId: 'b!od8', name: 'OneDrive', webUrl: '' },
+        teams: [team],
+        sites: [{ id: 's', name: '인사', webUrl: '', libraries: [{ driveId: 'b!s8', name: '규정', webUrl: '' }] }],
+      },
+    ],
+  }
+
+  test('account 가 있으면 목록과 상관없이 그 계정', () => {
+    expect(m365SelectedAccountId(data, 'b!t1', 8)).toBe(8)
+    expect(m365SelectedAccountId(data, 'b!t1', 99)).toBe(99)
+  })
+
+  test('account 가 없으면 그 라이브러리가 있는 첫 계정', () => {
+    expect(m365SelectedAccountId(data, 'b!t1', null)).toBe(7)
+    expect(m365SelectedAccountId(data, 'b!od8', null)).toBe(8)
+    expect(m365SelectedAccountId(data, 'b!s8', null)).toBe(8)
+    expect(m365SelectedAccountId(data, 'b!none', null)).toBeNull()
+    expect(m365SelectedAccountId(undefined, 'b!t1', null)).toBeNull()
   })
 })
 

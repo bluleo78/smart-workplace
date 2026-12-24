@@ -1,7 +1,7 @@
 // 드라이브 사이드바 「Microsoft 365」 묶음 — 연결 상태·권한에 따라 내 OneDrive(WP-3354)와 SharePoint·Teams 라이브러리 입구를 보인다(WP-2992).
 import { ChevronDown, ChevronRight, Cloud, Globe, HardDrive } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
-import { NavLink } from 'react-router-dom'
+import { Link, useMatch, useSearchParams } from 'react-router-dom'
 
 import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -12,38 +12,45 @@ import { useM365Connect } from '@/hooks/useM365Connect'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { readM365Unconfigured, writeM365Unconfigured } from '@/lib/m365ConfiguredMemory'
-import { m365LibraryLabel, m365LibraryPath, MY_ONEDRIVE_NAME } from '@/lib/m365Drive'
+import { m365LibraryLabel, m365LibraryPath, m365SelectedAccountId, MY_ONEDRIVE_NAME, parseAccount } from '@/lib/m365Drive'
 import { failedWithoutData, pausedWithoutData } from '@/lib/queryFailure'
 import type { M365AccountLibraries, M365SiteLibraries, M365TeamLibraries } from '@/types/m365Drive'
 
 /** 계정 이메일 소제목 모양. */
 const SUBHEAD_CLASS = 'px-3 pt-2 text-xs text-muted-foreground'
 
-/** 라이브러리 줄 하나 — 내 OneDrive·팀·사이트가 같은 모양을 쓴다. 주소에만 ?account 를 붙여 어느 계정으로 읽을지 넘긴다. */
+/**
+ * 라이브러리 줄 하나 — 내 OneDrive·팀·사이트가 같은 모양을 쓴다. 주소에만 ?account 를 붙여 어느 계정으로 읽을지 넘긴다.
+ * NavLink 는 쿼리를 보지 않아 같은 라이브러리를 가진 계정의 줄이 모두 선택되므로, Link 에 선택 여부를 받아 그린다(WP-3343).
+ */
 function LibraryRow({
   driveId,
   accountId,
   label,
   title,
   icon: Icon,
+  selected,
 }: {
   driveId: string
   accountId: number
   label: string
+  /** 지금 주소가 가리키는 줄인지. */
+  selected: boolean
   /** 줄 설명 — 팀·사이트를 가를 때만 쓴다. */
   title?: string
   icon: typeof HardDrive
 }) {
   return (
-    <NavLink
+    <Link
       to={m365LibraryPath(driveId, accountId)}
       title={title}
       data-testid={`drive-m365-library-${driveId}`}
-      className={sidebarLinkClass}
+      className={sidebarLinkClass({ isActive: selected })}
+      aria-current={selected ? 'page' : undefined}
     >
       <Icon className="h-4 w-4 shrink-0" aria-hidden />
       <span className="min-w-0 break-words">{label}</span>
-    </NavLink>
+    </Link>
   )
 }
 
@@ -58,6 +65,7 @@ function OwnerRows({
   title,
   icon,
   hiddenDriveIds,
+  selectedDriveId,
 }: {
   owners: (M365TeamLibraries | M365SiteLibraries)[]
   accountId: number
@@ -65,6 +73,8 @@ function OwnerRows({
   icon: typeof HardDrive
   /** 다른 줄이 이미 보여 주는 라이브러리 — 줄만 빼고 이름 규칙의 개수에는 그대로 센다. */
   hiddenDriveIds?: Set<string>
+  /** 이 계정에서 선택 표시할 라이브러리 — 없으면 null. */
+  selectedDriveId: string | null
 }) {
   return owners.flatMap((owner) =>
     owner.libraries.filter((lib) => !hiddenDriveIds?.has(lib.driveId)).map((lib) => (
@@ -75,6 +85,7 @@ function OwnerRows({
         label={m365LibraryLabel(owner.name, lib, owner.libraries.length)}
         title={title}
         icon={icon}
+        selected={lib.driveId === selectedDriveId}
       />
     )),
   )
@@ -85,8 +96,11 @@ function AccountBody({
   account,
   connecting,
   onRequestConsent,
+  selectedDriveId,
 }: {
   account: M365AccountLibraries
+  /** 이 계정에서 선택 표시할 라이브러리 — 다른 계정이 선택됐으면 null. */
+  selectedDriveId: string | null
   connecting: boolean
   onRequestConsent: () => void
 }) {
@@ -102,7 +116,13 @@ function AccountBody({
   }
   const { oneDrive } = account
   const oneDriveRow = oneDrive && (
-    <LibraryRow driveId={oneDrive.driveId} accountId={account.accountId} label={MY_ONEDRIVE_NAME} icon={Cloud} />
+    <LibraryRow
+      driveId={oneDrive.driveId}
+      accountId={account.accountId}
+      label={MY_ONEDRIVE_NAME}
+      icon={Cloud}
+      selected={oneDrive.driveId === selectedDriveId}
+    />
   )
   if (account.status === 'ERROR') {
     // 팀·사이트만 실패했으면 읽어 둔 내 OneDrive 는 열 수 있게 남긴다.
@@ -125,8 +145,21 @@ function AccountBody({
     // 「공간」 목록과 같은 간격(mt-2 space-y-1) — 내 OneDrive, 팀, 사이트 순.
     <div className="mt-2 space-y-1">
       {oneDriveRow}
-      <OwnerRows owners={account.teams} accountId={account.accountId} title="내가 속한 팀" icon={HardDrive} />
-      <OwnerRows owners={account.sites} accountId={account.accountId} title="팔로우한 사이트" icon={Globe} hiddenDriveIds={siteHiddenDriveIds} />
+      <OwnerRows
+        owners={account.teams}
+        accountId={account.accountId}
+        title="내가 속한 팀"
+        icon={HardDrive}
+        selectedDriveId={selectedDriveId}
+      />
+      <OwnerRows
+        owners={account.sites}
+        accountId={account.accountId}
+        title="팔로우한 사이트"
+        icon={Globe}
+        hiddenDriveIds={siteHiddenDriveIds}
+        selectedDriveId={selectedDriveId}
+      />
     </div>
   )
 }
@@ -175,6 +208,11 @@ export function DriveM365Group() {
   const [open, toggle] = usePersistentToggle('drive.m365.open', true)
   // 펼친 본문 id — 사이드바가 두 번 그려지는 화면이 있어도 겹치지 않게 useId 로 만든다.
   const bodyId = useId()
+  // 선택 표시할 줄(WP-3343) — 라이브러리 화면 주소의 driveId 와 계정으로 정한다.
+  const selectedDriveId = useMatch('/drive/m365/drives/:driveId/*')?.params.driveId ?? null
+  const [searchParams] = useSearchParams()
+  const selectedAccountId =
+    selectedDriveId == null ? null : m365SelectedAccountId(data, selectedDriveId, parseAccount(searchParams.get('account')))
   // 지난번 미설정 기억 — 마운트 때 한 번 읽는다. 조회는 기억과 상관없이 늘 나가, 그 뒤 설정되면 다시 보인다(WP-3421).
   const [rememberedUnconfigured] = useState(readM365Unconfigured)
   useEffect(() => {
@@ -228,6 +266,7 @@ export function DriveM365Group() {
                   )}
                   <AccountBody
                     account={account}
+                    selectedDriveId={account.accountId === selectedAccountId ? selectedDriveId : null}
                     connecting={connecting}
                     onRequestConsent={() => start({ sharepoint: true })}
                   />
