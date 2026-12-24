@@ -242,6 +242,8 @@ const RULES: Record<string, Rule> = {
       : []),
     { queryKey: ['messaging-summary'] },
     { queryKey: driveKeys.spaces() },
+    // 채널 구성원 변화는 채널 드라이브 공간 구성원도 바꿔 이슈 드라이브 링크의 잠김이 달라진다(WP-3317).
+    { queryKey: ['issue-drive-links'] },
   ],
   // 콘텐츠(의미) 검색·파일 요약·썸네일은 재계산 비용이 커서 제외 — 목록·휴지통·용량·첨부 뷰만. spaceId 로만 무효화(ids 비의존).
   // 「별표」 목록(WP-1698)은 공간을 가리지 않아 spaceId 와 상관없이 함께 — 이름·이동·휴지통·삭제·되살리기가 별표한 행을 바꾼다.
@@ -256,6 +258,9 @@ const RULES: Record<string, Rule> = {
     { queryKey: driveKeys.quota },
     { queryKey: ['drive-attachments'] },
     { queryKey: ['drive-file-backlinks'] },
+    // 이슈의 드라이브 링크(WP-3317) — 파일이 다른 공간으로 옮겨지면 링크가 잠긴다. 이벤트는 원래·대상 공간의 구성원에게만
+    // 오고(두 공간 모두에 없는 이슈 열람자는 다시 열 때 반영), 어느 이슈에 걸렸는지 모르므로 접두사로 통째로.
+    { queryKey: ['issue-drive-links'] },
   ],
   // 멤버 목록도 함께(WP-582) — 다른 소유자가 멤버를 바꾸면 열어 둔 멤버 창에 바로 보이게(노트 wiki-space 와 같은 규칙).
   // 「별표」 목록(WP-1698)도 — 구성원에서 빠지거나 공간이 지워지면 그 공간의 별표한 항목이 목록에서 빠진다.
@@ -271,6 +276,8 @@ const RULES: Record<string, Rule> = {
           { queryKey: driveKeys.itemsAll(p.spaceId) },
         ]
       : []),
+    // 구성원에서 빠지거나 들어오면 이슈 드라이브 링크의 잠김 여부가 바뀐다(WP-3317).
+    { queryKey: ['issue-drive-links'] },
   ],
   dm: () => [{ queryKey: messagingKeys.dms() }, { queryKey: ['messaging-summary'] }],
   // 아바타(WP-1226) — 누가 아바타를 바꾸거나 되돌리면 그 사람과 워크스페이스를 함께 쓰는 구성원 모두가 받는다. 표가 하나라 통째로 다시 받는다.

@@ -463,6 +463,7 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['messaging', 'members', 3] },
       { queryKey: ['messaging-summary'] },
       { queryKey: ['drive', 'spaces'] },
+      { queryKey: ['issue-drive-links'] },
     ]);
   });
 
@@ -489,6 +490,8 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['drive', 'quota'] },
       { queryKey: ['drive-attachments'] },
       { queryKey: ['drive-file-backlinks'] },
+      // 링크한 파일이 옮겨지면 잠긴다(WP-3317) — 열어 둔 이슈에 옛 이름이 남지 않게.
+      { queryKey: ['issue-drive-links'] },
     ]);
   });
 
@@ -500,6 +503,7 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['drive', 'members', 2] },
       { queryKey: ['drive', 'member-groups', 2] },
       { queryKey: ['drive', 'items', 2] },
+      { queryKey: ['issue-drive-links'] },
     ]);
   });
 
