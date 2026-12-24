@@ -2,14 +2,16 @@
 // 편집 잠금(WP-1308) — 두 창(두 사람)에서 A 가 편집하면 B 화면에 「편집 중」 띠가 SSE 로 바로 뜨고, A 가 저장하면 띠가 사라져 B 가 편집할 수 있다(@flow).
 // 보이는 화면 편집(WP-1309) — 글자를 눌러 고치고 서식·붙여넣기·Enter 새 문단을 넣어 저장하면 고친 글자만 원본에 들어간다(@input).
 // 떠 있는 서식 도구가 고치는 글자와 바로 위 이름표를 가리지 않는다(@layout — 자리 고르기 자체는 htmlTextEdit.test 의 wpBarPos).
+// 편집 중 창 폭이 lg 경계를 넘어 iframe 이 다시 로드돼도 고친 글자가 화면과 저장 결과에 남는다(@platform, WP-3478).
 // 보기/편집/소스 권한·저장 payload·409·잠금 띠·이어 고치기·잠금 풀기·내려받기 형식·버전 미리보기는
 // src/components/wiki/html-document/WikiHtmlDocumentView.test.tsx 가 지킨다.
-import type { Page } from '@playwright/test'
+import type { FrameLocator, Page } from '@playwright/test'
 
 import type { WikiHtmlLockStatus } from '../../../src/types/wiki'
 import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '../../factories/wiki.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { pushHeldEvents } from '../../fixtures/gatedEvents'
+import { resizeAndSettle } from '../../fixtures/wait'
 import { mockHtmlScriptsCheck, turnOnNoteScripts } from '../../fixtures/wiki-mock'
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -143,17 +145,11 @@ test('A 가 편집하면 B 화면에 「편집 중」 띠가 바로 뜨고 편�
   await expect(aPage.getByTestId('wiki-html-lock-banner')).toHaveText(/김민지 님이 편집 중입니다/)
 })
 
-// 보이는 화면 편집(WP-1309) — iframe 안 글자 고치기 스크립트가 실제 마우스·키·붙여넣기를 받는지(@input).
-// 되돌리기(직렬화)·정리기는 src/lib/htmlTextEditSource.test.ts, 메시지·저장 배선은 WikiHtmlDocumentView.test.tsx 가 지킨다.
-test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·붙여넣기·Enter 새 문단을 넣어 저장하면 원본에는 고친 글자만 들어간다', { tag: ['@input', '@layout'] }, async ({
-  authenticatedPage: page,
-}) => {
-  const html = [
-    '<!doctype html><html><head><title>회고</title><style>.card{border:1px solid #ccc;padding:8px}</style></head><body>',
-    '<h1 id="t">3분기 회고</h1><p id="p">출시 요약</p><div class="card"><div class="label" id="l">출시</div><div class="v" id="v">4건</div></div><div id="chart"></div>',
-    `<script>document.getElementById('chart').innerHTML='<span id="rt">스크립트가 그림</span>'</script>`,
-    '</body></html>',
-  ].join('')
+/**
+ * 「편집」 E2E 공용 목 — 노트 공간·트리·HTML 페이지 조회·편집 잠금·저장(PUT html)을 흉내 낸다.
+ * 돌려준 배열에는 저장 요청의 html 이 순서대로 쌓인다.
+ */
+async function mockHtmlEditPage(page: Page, html: string): Promise<string[]> {
   const saves: string[] = []
   const lock = wikiHtmlLock({ locked: true, mine: true, holderId: 1, holderName: '테스트 사용자' })
   await page.route('**/api/v1/wiki/spaces', (r) => r.fulfill(json([wikiSpace({ id: 1, name: '팀 노트', role: 'EDITOR' })])))
@@ -171,6 +167,21 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
     return r.fulfill(json(wikiHtmlPageDetail({ id: 9, title: '회고', html: body.html, version: 4 })))
   })
   await mockHtmlScriptsCheck(page)
+  return saves
+}
+
+// 보이는 화면 편집(WP-1309) — iframe 안 글자 고치기 스크립트가 실제 마우스·키·붙여넣기를 받는지(@input).
+// 되돌리기(직렬화)·정리기는 src/lib/htmlTextEditSource.test.ts, 메시지·저장 배선은 WikiHtmlDocumentView.test.tsx 가 지킨다.
+test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·붙여넣기·Enter 새 문단을 넣어 저장하면 원본에는 고친 글자만 들어간다', { tag: ['@input', '@layout'] }, async ({
+  authenticatedPage: page,
+}) => {
+  const html = [
+    '<!doctype html><html><head><title>회고</title><style>.card{border:1px solid #ccc;padding:8px}</style></head><body>',
+    '<h1 id="t">3분기 회고</h1><p id="p">출시 요약</p><div class="card"><div class="label" id="l">출시</div><div class="v" id="v">4건</div></div><div id="chart"></div>',
+    `<script>document.getElementById('chart').innerHTML='<span id="rt">스크립트가 그림</span>'</script>`,
+    '</body></html>',
+  ].join('')
+  const saves = await mockHtmlEditPage(page, html)
 
   await page.goto('/wiki/spaces/1/pages/9')
   // 스크립트를 켠 채 편집한다(WP-1290) — 스크립트가 그린 런타임 DOM 이 원본에 섞이지 않는지 본다(멈춘 채 편집은 우리 스크립트만 — 블록 E2E 가 본다).
@@ -274,4 +285,74 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
   await expect(page.frameLocator('[data-testid="wiki-html-frame"]').locator('#t')).toHaveText('3분기 회고 (최종)')
   await turnOnNoteScripts(page)
   await expect(page.frameLocator('[data-testid="wiki-html-frame"]').locator('#rt')).toHaveText('스크립트가 그림')
+})
+
+/**
+ * 창 폭을 바꾸고 iframe 이 새 창으로 다시 로드될 때까지 기다린다(WP-3478).
+ * 바꾸기 전 화면에도 고친 글자가 있어, 옛 창에 심은 표지가 사라진 것을 먼저 확인해야 그 뒤 글자 단언이 재로드 뒤 화면을 본다.
+ */
+async function resizeAndAwaitReload(page: Page, frame: FrameLocator, size: { width: number; height: number }) {
+  await frame.locator('body').evaluate(() => {
+    ;(window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize = true
+  })
+  await resizeAndSettle(page, size)
+  await expect
+    // 재로드 도중이라 읽지 못하면 다음 차례에 다시 본다.
+    .poll(() => frame.locator('body').evaluate(() => (window as Window & { __wpBeforeResize?: boolean }).__wpBeforeResize).catch(() => true))
+    .toBeUndefined()
+}
+
+// WP-3478: 폭이 lg(1024px) 경계를 넘으면 셸이 바뀌어 iframe 이 새 창으로 다시 로드된다 — 옮긴 iframe 이 다시 로드되는 것은 브라우저만 안다(@platform).
+test('편집 중 창을 휴대폰 폭으로 줄였다 늘려도 고친 글자가 화면에 남고, 그 뒤 고친 것까지 저장된다(WP-3478)', { tag: ['@platform'] }, async ({
+  authenticatedPage: page,
+}) => {
+  const html = '<!doctype html><html><head><title>회고</title></head><body><h1 id="t">3분기 회고</h1><p id="p">출시 요약</p></body></html>'
+  const saves = await mockHtmlEditPage(page, html)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/wiki/spaces/1/pages/9')
+  await page.getByTestId('wiki-html-mode-edit').click()
+  const frame = page.frameLocator('[data-testid="wiki-html-visual-frame"]')
+
+  // 넓은 폭에서 제목을 고치고 새 문단을 만든다. 다른 곳을 눌러 편집을 끝내면 iframe 이 바로 부모에게 보낸다.
+  await frame.locator('#t').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' (넓게)')
+  await frame.locator('#p').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('새 문단')
+  await frame.locator('#t').click()
+  await expect(frame.locator('#t')).toHaveAttribute('contenteditable', 'true')
+
+  // 휴대폰 폭 — 다시 뜬 화면에 고친 제목과 새 문단(한 번만)이 남는다.
+  await resizeAndAwaitReload(page, frame, { width: 390, height: 844 })
+  await expect(frame.locator('#t')).toHaveText('3분기 회고 (넓게)')
+  await expect(frame.locator('#p + p')).toHaveText('새 문단')
+  await expect(frame.locator('p', { hasText: '새 문단' })).toHaveCount(1)
+
+  // 좁은 폭에서 이어 고친 뒤 넓은 폭으로 되돌려도 둘 다 남는다.
+  await frame.locator('#t').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' (좁게)')
+  await frame.locator('#p').click()
+  await expect(frame.locator('#p')).toHaveAttribute('contenteditable', 'true')
+  await resizeAndAwaitReload(page, frame, { width: 1280, height: 800 })
+  await expect(frame.locator('#t')).toHaveText('3분기 회고 (넓게) (좁게)')
+  await expect(frame.locator('p', { hasText: '새 문단' })).toHaveCount(1)
+
+  // 고른 요소도 남는다 — 칩과 새 화면의 번호 배지가 함께 있다.
+  await page.getByTestId('wiki-html-visual-pick').click()
+  await frame.locator('#t').click()
+  await expect(page.getByTestId('wiki-html-embed-chip')).toHaveCount(1)
+  await resizeAndAwaitReload(page, frame, { width: 390, height: 844 })
+  await expect(frame.locator('[data-wp-html-picker-layer]')).toHaveText('1')
+  await expect(page.getByTestId('wiki-html-embed-chip')).toContainText('제목')
+  await resizeAndAwaitReload(page, frame, { width: 1280, height: 800 })
+  await expect(frame.locator('[data-wp-html-picker-layer]')).toHaveText('1')
+
+  await page.getByTestId('wiki-html-source-save').click()
+  await expect.poll(() => saves.length).toBe(1)
+  expect(saves[0]).toContain('<h1 id="t">3분기 회고 (넓게) (좁게)</h1>')
+  expect(saves[0]).toContain('<p id="p">출시 요약</p><p>새 문단</p>')
+  expect(saves[0]).not.toContain('data-wp-')
 })

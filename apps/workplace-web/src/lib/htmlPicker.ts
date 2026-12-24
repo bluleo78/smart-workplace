@@ -40,13 +40,14 @@ export type HtmlPickerEvent =
   | { event: 'state'; enabled: boolean; items: PickedElement[] }
   | { event: 'escape' }
 
-/** 부모 → iframe: 켜기·끄기(끄면 고른 것도 푼다), 고른 것 모두 풀기, 하나 빼기, 하나 강조. */
+/** 부모 → iframe: 켜기·끄기(끄면 고른 것도 푼다), 고른 것 모두 풀기, 하나 빼기, 하나 강조, 새로 뜬 같은 문서에서 다시 고르기(WP-3478). */
 export type HtmlPickerCommand =
   | { cmd: 'enable' }
   | { cmd: 'disable' }
   | { cmd: 'clear' }
   | { cmd: 'remove'; index: number }
   | { cmd: 'highlight'; index: number }
+  | { cmd: 'restore'; items: Pick<PickedElement, 'path' | 'html'>[] }
 
 /**
  * iframe 안에서 도는 순수 판정(이름표·선택자 경로·요소 정보) — 스크립트 글자 그대로 넣고, vitest 는 같은 글자를 jsdom 에서 돌려 확인한다.
@@ -125,8 +126,16 @@ export function htmlPickerScript(token: string): string {
     // TOKEN·TYPE·post·fromParent — 글자 고치기 스크립트와 같은 머리(lib/frameMessages).
     frameScriptPrelude(HTML_PICKER_MESSAGE, token) +
     // picks = [{el, info}] — 요소 정보는 고를 때 한 번만 만든다(상태를 보낼 때마다 outerHTML·계산 스타일을 다시 읽지 않게).
-    "var enabled=false,picks=[],hover=null,hoverLabel='',layer=null,flash=-1,queued=false;" +
-    "function state(){post({event:'state',enabled:enabled,items:picks.map(function(p){return p.info})})}" +
+    "var enabled=false,restoring=null,picks=[],hover=null,hoverLabel='',layer=null,flash=-1,queued=false;" +
+    // 상태를 알리면(사람이 고르거나 풀면) 기다리던 다시 고르기는 그만둔다.
+    "function state(){restoring=null;post({event:'state',enabled:enabled,items:picks.map(function(p){return p.info})})}" +
+    // 다시 고르기(WP-3478) — 고를 때의 경로로 찾는다. 경로가 여럿에 맞으면(같은 id 가 겹친 문서) HTML 이 같은 것만 고른다.
+    // 스크립트가 늦게 그리는 요소가 있어 0.1초마다 left 번까지 다시 찾고, 그래도 없는 것은 뺀 채 부모에 알린다(그동안 부모의 목록은 그대로다).
+    'function find(it){var a=[];try{a=Array.prototype.slice.call(document.querySelectorAll(it.path))}catch(x){}' +
+    'if(a.length<2)return a[0]||null;for(var i=0;i<a.length;i++)if(htmlPickerHtml(a[i])===it.html)return a[i];return null}' +
+    'function restore(items,left){if(restoring!==items)return;var els=items.map(find);' +
+    'if(left>0&&els.indexOf(null)>=0){setTimeout(function(){restore(items,left-1)},100);return}' +
+    'picks=[];els.forEach(function(el){if(el&&indexOf(el)<0)picks.push({el:el,info:htmlPickerInfo(el)})});draw();state()}' +
     'function indexOf(el){for(var i=0;i<picks.length;i++)if(picks[i].el===el)return i;return -1}' +
     "function box(r,solid){var d=document.createElement('div');" +
     "d.style.cssText='position:absolute;box-sizing:border-box;pointer-events:none;border-radius:4px;'+" +
@@ -173,7 +182,8 @@ export function htmlPickerScript(token: string): string {
     "else if(d.cmd==='disable'){enabled=false;setHover(null);picks=[];draw();state()}" +
     "else if(d.cmd==='clear'){picks=[];draw();state()}" +
     "else if(d.cmd==='remove'){if(d.index>=0&&d.index<picks.length){picks.splice(d.index,1);flash=-1;draw();state()}}" +
-    "else if(d.cmd==='highlight'){var p=picks[d.index];if(p){flash=d.index;if(p.el.scrollIntoView)p.el.scrollIntoView({block:'nearest'});draw()}}});" +
+    "else if(d.cmd==='highlight'){var p=picks[d.index];if(p){flash=d.index;if(p.el.scrollIntoView)p.el.scrollIntoView({block:'nearest'});draw()}}" +
+    "else if(d.cmd==='restore'){enabled=true;restoring=d.items;restore(restoring,20)}});" +
     "post({event:'ready'})" +
     '})()</script>'
   )

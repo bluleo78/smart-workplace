@@ -20,7 +20,7 @@ export interface HtmlTextEditor {
   setPaused: (paused: boolean) => void
   /** iframe 에 남은 입력(쉬기 전 300ms)을 받아 지금까지 고친 것 전부(ref 별 최신, 처음 받은 순서)를 돌려준다 — 「저장」·「소스」 전환 전에 부른다. */
   flush: () => Promise<HtmlTextEdit[]>
-  /** 모은 것을 비운다 — 기준 원본이 바뀌어 편집 화면을 다시 띄울 때. */
+  /** 모은 것을 비운다 — 기준 원본이 바뀌어 편집 화면을 다시 띄울 때. 기다리던 flush 는 비우기 전 목록으로 먼저 답한다(WP-3478). */
   reset: () => void
 }
 
@@ -35,6 +35,12 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
   const editsRef = useRef(new Map<string, HtmlTextEdit>())
   const pausedRef = useRef(false)
   const waitersRef = useRef<Array<() => void>>([])
+  // 기다리던 flush 를 지금까지 모은 것으로 풀어 준다.
+  const releaseWaiters = useCallback(() => {
+    const waiters = waitersRef.current
+    waitersRef.current = []
+    waiters.forEach((resolve) => resolve())
+  }, [])
   // 모은 것 전부 — ref 별 최신, 처음 받은 순서(새 문단이 앞 문단 뒤에 오게).
   const edits = useCallback(() => Array.from(editsRef.current.values()), [])
 
@@ -49,9 +55,7 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
         if (html) reply({ cmd: 'insert', html })
       } else {
         for (const item of msg.items) editsRef.current.set(item.ref, item)
-        const waiters = waitersRef.current
-        waitersRef.current = []
-        waiters.forEach((resolve) => resolve())
+        releaseWaiters()
         onChange?.(edits())
       }
     },
@@ -81,8 +85,11 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
   }, [connected, edits, send])
 
   const reset = useCallback(() => {
+    // WP-3478: 「저장」이 답을 기다리는 사이 iframe 이 새 창이 되면 옛 창의 답은 오지 않는다 —
+    // 비운 뒤 시간 초과로 풀리면 옛 원본이 저장되므로, 비우기 전에 지금까지 모은 것으로 풀어 준다.
+    releaseWaiters()
     editsRef.current = new Map()
-  }, [])
+  }, [releaseWaiters])
 
   return { token, attach, setPaused, flush, reset }
 }

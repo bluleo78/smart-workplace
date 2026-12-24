@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // WP-1301 — HTML 요소 고르기 공용 모듈. iframe 에 들어가는 판정 글자(HTML_PICKER_CORE)를 그대로 jsdom 에서 돌려 선택자 경로·이름표를 보고,
 // 부모 쪽 메시지 검증(보낸 창·토큰·모양)과 칩 글자를 본다. 마우스로 고르기·링크 막기는 실제 브라우저 E2E(wiki-html-embed.spec.ts, @input).
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   HTML_PICKER_CORE,
@@ -154,6 +154,58 @@ describe('고르기 스크립트·칩 글자', () => {
     expect(script.match(/<\/script>/g)).toHaveLength(1)
     expect(script).toContain(HTML_PICKER_CORE)
     expect(script.startsWith('<script data-wp-html-picker>')).toBe(true)
+  })
+
+  describe('다시 고르기(restore, WP-3478)', () => {
+    const item = (path: string, html = '') => ({ path, html })
+    // jsdom 창은 parent 가 자기 자신이라 iframe 안 스크립트를 그대로 돌리고 보낸 메시지를 엿본다.
+    function run(token: string) {
+      const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+      new Function(htmlPickerScript(token).replace(/^<script[^>]*>|<\/script>$/g, ''))()
+      const send = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window, data: { type: HTML_PICKER_MESSAGE, token, ...data } }))
+      const states = () => post.mock.calls.map((c) => c[0] as { event: string; items: PickedElement[] }).filter((m) => m.event === 'state')
+      return { send, states }
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it('고를 때의 경로로 찾아 순서대로 고르고, 경로가 여럿에 맞으면 HTML 이 같은 것을 고른다', () => {
+      document.body.innerHTML = '<h1 id="t">회고</h1><p>하나</p><p>둘</p><b id="v">4건</b><b id="v">7건</b>'
+      const { send, states } = run('r1')
+      send({ cmd: 'restore', items: [item('body:nth-of-type(1) > p:nth-of-type(2)'), item('h1#t'), item('b#v', '<b id="v">7건</b>')] })
+      expect(states()).toHaveLength(1)
+      expect(states()[0]).toMatchObject({ enabled: true })
+      expect(states()[0].items.map((i) => i.text)).toEqual(['둘', '회고', '7건'])
+    })
+
+    it('스크립트가 늦게 그린 요소는 기다렸다 고르고, 끝내 없는 것·틀린 선택자는 뺀다', () => {
+      document.body.innerHTML = '<h1 id="t">회고</h1><div id="chart"></div>'
+      const { send, states } = run('r2')
+      send({ cmd: 'restore', items: [item('h1#t'), item('div#chart > em:nth-of-type(1)')] })
+      expect(states()).toHaveLength(0)
+      document.getElementById('chart')!.innerHTML = '<em>막대</em>'
+      vi.advanceTimersByTime(100)
+      expect(states().at(-1)!.items.map((i) => i.text)).toEqual(['회고', '막대'])
+      send({ cmd: 'restore', items: [item('h1#t'), item('>>'), item('p:nth-of-type(9)')] })
+      vi.advanceTimersByTime(2000)
+      expect(states().at(-1)!.items.map((i) => i.text)).toEqual(['회고'])
+    })
+
+    it('기다리는 사이 고른 것을 풀면 다시 고르지 않는다', () => {
+      document.body.innerHTML = '<div id="chart"></div>'
+      const { send, states } = run('r3')
+      send({ cmd: 'restore', items: [item('div#chart > em:nth-of-type(1)')] })
+      send({ cmd: 'clear' })
+      document.getElementById('chart')!.innerHTML = '<em>막대</em>'
+      vi.advanceTimersByTime(2000)
+      expect(states()).toHaveLength(1)
+      expect(states()[0].items).toEqual([])
+    })
   })
 
   it('칩 글자는 이름표 · 글자 앞부분, 글자가 없으면 이름표만', () => {

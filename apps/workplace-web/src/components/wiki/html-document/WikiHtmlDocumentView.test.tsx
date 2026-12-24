@@ -1135,6 +1135,121 @@ function visualFrame() {
   return { frame, srcdoc, token, index, send }
 }
 
+/** 지금 iframe 의 고르기 스크립트가 보낸 것처럼 알린다. */
+function sendPicker(data: Record<string, unknown>) {
+  const { frame, srcdoc } = visualFrame()
+  const token = /<script data-wp-html-picker[^>]*>[\s\S]*?var TOKEN="([^"]+)"/.exec(srcdoc)![1]
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'wp-html-picker', token, ...data } }))
+  })
+}
+
+/** 고르기가 원본의 제목을 골랐을 때 알리는 항목. */
+const PICKED_HEADING = {
+  path: 'body:nth-of-type(1) > h1:nth-of-type(1)',
+  tag: 'h1',
+  kind: '제목',
+  text: '매출 차트',
+  html: '<h1>매출 차트</h1>',
+  rect: { x: 0, y: 0, width: 10, height: 10 },
+}
+
+/** 셸이 바뀔 때처럼 iframe 을 떼었다 붙인다(useNodeBridge) — 브라우저는 새 창(contentWindow)으로 다시 로드한다. */
+function moveFrame() {
+  const { frame } = visualFrame()
+  const before = frame.contentWindow
+  const parent = frame.parentElement!
+  const next = frame.nextSibling
+  frame.remove()
+  parent.insertBefore(frame, next)
+  expect(frame.contentWindow).not.toBe(before) // 이 전제가 깨지면 테스트가 뜻을 잃는다
+}
+
+/** 「저장」 요청의 html 을 모으는 핸들러(WP-3478 폭 변경 테스트). */
+function captureSaves() {
+  const saves: string[] = []
+  const handler = http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async ({ request }) => {
+    const body = (await request.json()) as { html: string }
+    saves.push(body.html)
+    return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4, html: body.html }))
+  })
+  return { saves, handler }
+}
+
+/** 지금 iframe 의 제목을 고친 것으로 알린다. */
+function editHeading(html: string) {
+  const v = visualFrame()
+  v.send({ event: 'edits', items: [{ ref: `s:${v.index('h1')}`, html }] })
+}
+
+test('폭이 바뀌어 iframe 이 새 창으로 다시 떠도 고친 글자가 화면에 남고, 그 뒤 고친 것까지 저장된다(WP-3478)', async () => {
+  const { saves, handler } = captureSaves()
+  const { user } = open({ handlers: [handler] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  editHeading('매출 차트 (1)')
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  expect(visualFrame().srcdoc).toContain('매출 차트 (1)</h1>')
+  editHeading('매출 차트 (1) (2)')
+  // 되풀이해도 매번 그때까지 고친 것이 남는다.
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  expect(visualFrame().srcdoc).toContain('매출 차트 (1) (2)</h1>')
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(saves[0]).toContain('<h1>매출 차트 (1) (2)</h1>')
+  expect(saves[0]).not.toContain('data-wp-')
+})
+
+test('고치기 전에 폭이 바뀌어도 그 뒤 처음 고친 글자가 저장되고 AI 칸의 지시가 남는다(WP-3478)', async () => {
+  const { saves, handler } = captureSaves()
+  const { user } = open({ handlers: [handler] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  await user.click(screen.getByTestId('wiki-html-visual-ai'))
+  await user.click(screen.getByTestId('wiki-html-embed-ai-input'))
+  await user.paste('쓰던 지시')
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  expect(screen.getByTestId('wiki-html-embed-ai-input')).toHaveValue('쓰던 지시')
+  editHeading('처음 고침')
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(saves[0]).toContain('<h1>처음 고침</h1>')
+})
+
+test('AI로 고칠 곳으로 고른 요소는 폭이 바뀌어 iframe 이 다시 떠도 남고, 새 iframe 에서 다시 고른다(WP-3478)', async () => {
+  const { user } = open()
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  sendPicker({ event: 'state', enabled: true, items: [PICKED_HEADING] })
+  expect(await screen.findByTestId('wiki-html-embed-chip')).toHaveTextContent('제목 · 매출 차트')
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  const post = vi.spyOn(visualFrame().frame.contentWindow!, 'postMessage')
+  sendPicker({ event: 'ready' })
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore', items: [{ path: PICKED_HEADING.path, html: PICKED_HEADING.html }] }), '*')
+  expect(screen.getByTestId('wiki-html-embed-chip')).toHaveTextContent('제목 · 매출 차트')
+  // 지키는 것은 한 번뿐 — 그 뒤 문서가 새로 뜨면 지금까지처럼 고른 것이 풀린다.
+  sendPicker({ event: 'ready' })
+  expect(screen.queryByTestId('wiki-html-embed-chip')).not.toBeInTheDocument()
+})
+
+test('「저장」이 iframe 의 답을 기다리는 사이 폭이 바뀌어도 고친 내용이 저장된다(WP-3478)', async () => {
+  const { saves, handler } = captureSaves()
+  const { user } = open({ handlers: [handler] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  editHeading('기다리는 사이')
+  // flush 답은 보내지 않는다.
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(saves[0]).toContain('<h1>기다리는 사이</h1>')
+})
+
 test('「편집」은 원본 화면 위에서 글자를 고치는 화면이다 — 노트 스크립트가 멈춰 있으면 우리 스크립트만(CSP nonce) 돌린다(WP-1290)', async () => {
   const { user } = open()
   await user.click(await screen.findByTestId('wiki-html-mode-edit'))
@@ -1261,23 +1376,8 @@ test('요소를 골라 「AI로 고치기」로 보낸 결과를 「적용」하
   })
   await user.click(await screen.findByTestId('wiki-html-mode-edit'))
   await screen.findByTestId('wiki-html-visual-frame')
-  const v = visualFrame()
   // 고르기 iframe 이 제목을 골랐다고 알린다 — 편집 표지(번호·지문)는 iframe 안에서 걷어 보낸다(htmlPicker.test).
-  const pickerToken = /<script data-wp-html-picker[^>]*>[\s\S]*?var TOKEN="([^"]+)"/.exec(v.srcdoc)![1]
-  act(() => {
-    window.dispatchEvent(
-      new MessageEvent('message', {
-        source: v.frame.contentWindow,
-        data: {
-          type: 'wp-html-picker',
-          token: pickerToken,
-          event: 'state',
-          enabled: true,
-          items: [{ path: 'body:nth-of-type(1) > h1:nth-of-type(1)', tag: 'h1', kind: '제목', text: '매출 차트', html: '<h1>매출 차트</h1>', rect: { x: 0, y: 0, width: 10, height: 10 } }],
-        },
-      }),
-    )
-  })
+  sendPicker({ event: 'state', enabled: true, items: [PICKED_HEADING] })
   expect(await screen.findByTestId('wiki-html-embed-chip')).toHaveTextContent('제목 · 매출 차트')
   await user.click(screen.getByTestId('wiki-html-visual-ai'))
   await user.click(screen.getByTestId('wiki-html-embed-ai-input'))

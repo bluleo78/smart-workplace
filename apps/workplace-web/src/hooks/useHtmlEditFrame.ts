@@ -19,6 +19,11 @@ export interface HtmlEditFrame {
   script: string
   /** iframe 창이 붙으면 부른다 — 고르기와 (켜져 있으면) 글자 고치기에 함께 붙이고, 돌려준 함수로 둘 다 뗀다. */
   attach: (frameWindow: Window) => () => void
+  /**
+   * 지금까지 고친 것을 담은 새 기준으로 iframe 만 다시 띄우기 직전에 부른다(WP-3478) — 모은 고친 것은 비우고(기다리던 flush 는 그 목록으로 답한다),
+   * AI로 고칠 곳으로 고른 요소는 새 문서에서 다시 고르게 한다.
+   */
+  prepareReload: () => void
 }
 
 /**
@@ -62,5 +67,11 @@ export function useHtmlEditFrame(
     },
     [attachPicker, attachText, textOn],
   )
-  return { picker, textEdit, prepared, script, attach }
+  const { reset } = textEdit
+  const { keepOnReload } = picker
+  const prepareReload = useCallback(() => {
+    reset()
+    keepOnReload()
+  }, [keepOnReload, reset])
+  return { picker, textEdit, prepared, script, attach, prepareReload }
 }
