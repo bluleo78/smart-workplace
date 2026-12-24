@@ -107,38 +107,41 @@ public class DriveSpaceService {
    */
   @Transactional
   public void addMember(long callerId, long spaceId, long userId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
     perms.validateRole(role);
     if (membershipGuard.isForeignUser(userId)) {
       throw new DriveForbiddenException(spaceId, userId);
     }
+    // 공간 행을 소유자 행보다 먼저 쥔다(WP-3403) — 멤버 행의 외래 키가 잡는 공간 행 잠금이 소유자 행 뒤에 오면 영구 삭제(공간 행 → 멤버 행)와 교착한다.
+    perms.lockSpaceForInsert(spaceId);
+    List<Long> owners = perms.lockOwnersAndRecheck(spaceId, callerId);
     // 추가는 이미 멤버면 역할을 덮어쓰는 업서트라, 마지막 OWNER 강등도 역할 변경과 같은 가드를 거친다(WP-557).
-    if (!"OWNER".equals(role)) requireAnotherOwner(spaceId, userId);
+    if (!"OWNER".equals(role)) requireAnotherOwner(spaceId, owners, userId);
     members.add(spaceId, userId, role);
     notifier.spaceChanged(OP_UPDATED, spaceId, callerId, Set.of());
   }
 
   @Transactional
   public void changeRole(long callerId, long spaceId, long userId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
     perms.validateRole(role);
+    // 소유자 행을 잠근 뒤 권한을 다시 확인한다(WP-3403).
+    List<Long> owners = perms.lockOwnersAndRecheck(spaceId, callerId);
     // 멤버가 아니면 바꿀 행이 없다 — 0행 UPDATE 를 성공(204)으로 돌려주지 않고 거절한다(WP-667). 직접 멤버 행만 본다 — 조직도 부서로만
     // 들어온 사람(WP-1056)도 바꿀 직접 행이 없다.
     if (members.findDirectRole(spaceId, userId).isEmpty()) {
       throw new com.workplace.drive.exception.DriveSpaceMemberNotFoundException();
     }
-    if (!"OWNER".equals(role)) requireAnotherOwner(spaceId, userId);
+    if (!"OWNER".equals(role)) requireAnotherOwner(spaceId, owners, userId);
     members.changeRole(spaceId, userId, role);
     notifier.spaceChanged(OP_UPDATED, spaceId, callerId, Set.of());
   }
 
   @Transactional
   public void removeMember(long callerId, long spaceId, long userId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
-    requireAnotherOwner(spaceId, userId);
+    perms.requireTeamOwner(spaceId, callerId);
+    List<Long> owners = perms.lockOwnersAndRecheck(spaceId, callerId);
+    requireAnotherOwner(spaceId, owners, userId);
     members.remove(spaceId, userId);
     // 제거된 멤버는 커밋 후 명단에 없으므로 extra 로 넘겨 목록에서 사라지게 한다.
     notifier.spaceChanged(OP_UPDATED, spaceId, callerId, List.of(userId));
@@ -147,22 +150,28 @@ public class DriveSpaceService {
   /**
    * 대상이 OWNER 이고 마지막 OWNER 면 제거·강등을 거부한다(WP-496) — 빠지면 멤버 관리·편집을 할 사람이 없는 공간이 남고, 공간 이름도 묶인다. 대상이
    * OWNER 가 아니면(또는 다른 OWNER 가 있으면) 그대로 진행한다.
+   *
+   * @param lockedOwners 호출 쪽이 잠근 소유자 id — 잠근 집합으로 판정해야 두 소유자가 동시에 스스로 빠져도 소유자 0명이 되지 않는다(WP-788)
    */
-  private void requireAnotherOwner(long spaceId, long userId) {
-    // 소유자 행을 잠근 뒤 그 집합으로 판정한다(WP-788) — 두 소유자가 서로를 동시에 강등·제거해도 나중 요청은 앞 요청의 커밋을 기다렸다 판정해 소유자
-    // 0명이 되지 않는다.
-    List<Long> owners = members.lockOwnerIds(spaceId);
-    if (owners.contains(userId) && owners.size() <= 1) {
+  private void requireAnotherOwner(long spaceId, List<Long> lockedOwners, long userId) {
+    if (lockedOwners.contains(userId) && lockedOwners.size() <= 1) {
       throw new com.workplace.drive.exception.DriveLastOwnerException(spaceId);
     }
   }
 
-  /** TEAM 공간 이름 변경. OWNER 전용. 바꾸는 사람이 볼 수 있는 다른 TEAM 공간과 이름이 겹치면 차단(#696·WP-693). */
+  /**
+   * TEAM 공간 이름 변경. OWNER 전용. 바꾸는 사람이 볼 수 있는 다른 TEAM 공간과 이름이 겹치면 차단(#696·WP-693). 잠금을 기다리는 사이 소유자에서
+   * 빠졌으면 거절하고, 먼저 지워졌으면 404(WP-3403).
+   */
   @Transactional
   public DriveSpaceResponse renameTeamSpace(long callerId, long spaceId, String name) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
+    perms.requireTeamOwner(spaceId, callerId);
     spaces.lockTeamSpaceName(name); // WP-772 — 만들기와 같은 이름 잠금
+    // 이름 잠금 → 공간 행 → 소유자 행 순으로 쥔 뒤 권한을 다시 확인한다(WP-3403).
+    if (!spaces.lockForRename(spaceId)) {
+      throw new DriveSpaceNotFoundException(spaceId);
+    }
+    perms.lockOwnersAndRecheck(spaceId, callerId);
     if (spaces.existsVisibleTeamSpaceName(name, callerId, spaceId)) {
       throw new DriveSpaceNameDuplicatedException(name);
     }
@@ -174,32 +183,48 @@ public class DriveSpaceService {
   }
 
   /**
-   * TEAM 공간 즉시 하드삭제. OWNER 전용. 내용물(폴더/파일)이 있어도 통째 삭제한다.
+   * TEAM 공간 즉시 하드삭제. OWNER 전용. 내용물(폴더/파일)이 있어도 통째 삭제한다. 잠금을 기다리는 사이 소유자에서 빠졌으면 거절하고, 먼저 지워졌으면
+   * 404(WP-3403).
    *
    * <p>행 삭제 전 blob(현재 파일 + 전 버전)을 만료해 FileCleanupService 가 바이트를 회수하고, drive_space 행 삭제로
    * 멤버/폴더/파일/버전이 FK CASCADE 로 정리된다. 수집 SELECT 가 같은 tx 안에 있어야 RLS GUC 가 주입돼 fail-closed 누수가 없다.
    */
   @Transactional
   public void deleteTeamSpace(long callerId, long spaceId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    perms.requireTeamSpace(spaceId);
-    purgeSpace(spaceId, callerId);
+    perms.requireTeamOwner(spaceId, callerId); // 권한 없는 사람이 잠금을 기다리거나 쥐지 않게 먼저 거른다.
+    if (!lockForPurge(spaceId)) {
+      throw new DriveSpaceNotFoundException(spaceId);
+    }
+    perms.lockOwnersAndRecheck(spaceId, callerId);
+    purgeLocked(spaceId, callerId);
   }
 
   /**
-   * 공간 영구 삭제 본체(권한 확인 없음) — 파일·버전 blob 을 만료 표시(FileCleanupService 가 회수)하고 공간 행을 지운다. 파일·폴더·멤버·공유 링크
-   * 행은 cascade. 팀 공간 삭제와 채널 삭제에 따른 연동 공간 삭제(WP-525)가 같이 쓴다. 권한·유형 확인은 호출측 책임.
+   * 공간 영구 삭제(권한 확인 없음) — 채널 삭제에 따른 연동 공간 삭제(WP-525)용. 공간이 이미 없으면 아무것도 하지 않는다(채널 삭제는 성공해야 한다,
+   * WP-3403). 권한·유형 확인은 호출측 책임.
    */
   @Transactional
   public void purgeSpace(long spaceId, long actorId) {
-    // 하드삭제 cascade 로 멤버 행(직접·부서)이 사라지므로 삭제 전에 실효 멤버 명단(부서 구성원 포함, WP-1056)을 확보한다.
-    List<Long> before = members.audienceUserIds(spaceId);
+    if (lockForPurge(spaceId)) {
+      purgeLocked(spaceId, actorId);
+    }
+  }
+
+  /** 영구 삭제 전 잠금 — 구조 잠금 → 공간 행. 잠긴 공간이 있으면 true. */
+  private boolean lockForPurge(long spaceId) {
     // 폴더 구조를 바꾸는 쓰기와는 구조 잠금으로 차례를 정한다(WP-3382) — 그 쓰기들은 폴더·파일 행을 여럿 잠그므로, 연쇄 삭제와 겹치면 교착한다.
     // 순서는 구조 잠금 → 공간 행이다(공간 이동·폴더 복사와 같은 순서).
     folders.lockSpaceTree(spaceId);
     // 진행 중인 공간 간 이동이 끝난 뒤 파일을 모은다(WP-3316) — 먼저 모으면 빠져나간 파일의 blob 까지 만료한다. 공간 행을 참조 잠금한 새 행·새
     // 버전 쓰기도 기다린다(WP-3337·WP-3382) — 먼저 모으면 그 blob 이 만료되지 않고 남는다.
-    spaces.lockForUpdate(spaceId);
+    return spaces.lockForUpdate(spaceId);
+  }
+
+  /** 영구 삭제 본체 — {@link #lockForPurge} 뒤에만 부른다. 파일·버전 blob 을 만료 표시하고 공간 행을 지운다(나머지 행은 cascade). */
+  private void purgeLocked(long spaceId, long actorId) {
+    // 하드삭제 cascade 로 멤버 행(직접·부서)이 사라지므로 삭제 전에 실효 멤버 명단(부서 구성원 포함, WP-1056)을 확보한다. 공간 행을 쥔 뒤라 새
+    // 멤버 행은 외래 키 잠금에서 막혀 이 명단이 마지막이다(WP-3403).
+    List<Long> before = members.audienceUserIds(spaceId);
     // 현재 file 과 전 버전 blob 을 한 집합으로 모아 한 번에 만료(같은 id 가 양쪽에 있으므로 중복 제거).
     var fileIds = new HashSet<Long>(files.allFileIdsInSpace(spaceId));
     fileIds.addAll(versions.fileIdsForSpace(spaceId));

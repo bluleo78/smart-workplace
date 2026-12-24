@@ -8,12 +8,14 @@ import static com.workplace.jooq.Tables.DRIVE_SHARE_LINK;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.USER_GROUP;
 
 import com.workplace.drive.dto.CreateShareLinkRequest;
 import com.workplace.drive.repository.DriveFileRefRepository;
 import com.workplace.drive.repository.DriveTransferLinkRepository.TransferLinkRow;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
+import com.workplace.support.ProjectDepartmentFixtures;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -48,6 +50,7 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
 
   private final List<Long> userIds = new ArrayList<>();
   private final List<Long> spaceIds = new ArrayList<>();
+  private final List<Long> departmentIds = new ArrayList<>();
 
   @BeforeEach
   void seedSpaces() {
@@ -64,6 +67,7 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
         () -> {
           // 멤버·폴더·파일·링크 행은 공간의 FK CASCADE 로 함께 지워진다.
           baseDsl.deleteFrom(DRIVE_SPACE).where(DRIVE_SPACE.ID.in(spaceIds)).execute();
+          baseDsl.deleteFrom(USER_GROUP).where(USER_GROUP.ID.in(departmentIds)).execute();
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(userIds)).execute();
           baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(userIds)).execute();
           baseDsl.deleteFrom(USER).where(USER.ID.in(userIds)).execute();
@@ -89,6 +93,13 @@ public abstract class DriveSpaceTransferTestSupport extends ExternalClientMocked
                         .fetchOne()
                         .getId()));
     userIds.add(id);
+    return id;
+  }
+
+  /** 테넌트 1 의 조직도 부서를 만든다. */
+  protected long department() {
+    long id = callInTenant(1L, () -> ProjectDepartmentFixtures.department(baseDsl, "부서", null));
+    departmentIds.add(id);
     return id;
   }
 
