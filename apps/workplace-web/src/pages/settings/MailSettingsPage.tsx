@@ -22,6 +22,11 @@ export default function MailSettingsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<MailAccountResponse | null>(null)
 
+  // 수정 창에는 목록의 최신 계정을 넘긴다(WP-3386) — 저장 중에 닫고 바로 다시 열면 그때 잡아 둔 값은 저장 전 것이다.
+  // 목록에서 빠지면(다른 탭에서 삭제) 마지막으로 본 값을 그대로 둔다 — null 이 되면 창이 「추가」로 바뀐다.
+  const latest = editing && accounts?.find((a) => a.id === editing.id)
+  if (latest && latest !== editing) setEditing(latest)
+
   const globalAiEnabled = accounts?.some((a) => a.aiEnabled) ?? false
 
   const openAdd = () => {
