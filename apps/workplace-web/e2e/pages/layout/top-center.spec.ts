@@ -106,6 +106,9 @@ test('레이아웃 샘플은 클릭 가능 대기 뒤의 전환 프레임도 잡
 
 type Stage = 'expanded' | 'folded' | 'circle'
 
+/** 앱 메뉴를 숨긴 채 연다(WP-3398) — 1280px 미만에서 펼친 메뉴(224px)는 제목 자리를 먼저 다 써서 보려는 이력 구간에 닿지 않는다. */
+const hideAppMenu = (page: Page) => page.addInitScript(() => localStorage.setItem('sidebar-collapsed:tasks', '1'))
+
 /**
  * 프로젝트 머리줄 액션 — 설정(테두리 단추) + 새 이슈(주 단추). 사이클·버전·타임라인은 탭 줄로 옮겼다(WP-1477).
  * 접는 보조 단추가 없으니 펼침·동그라미 어느 단계에서도 이 둘이 그대로 보여야 한다.
@@ -215,6 +218,7 @@ test('1440px 패널 닫힘 — 칩·검색·도움말 세로 가운데', { tag: 
 
 // 1024px(lg 경계) 패널 닫힘 — 겹침 없음(≥16px).
 test('1024px 패널 닫힘 — 겹침 없음', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await hideAppMenu(page)
   await page.setViewportSize({ width: 1024, height: 900 })
   await gotoProject(page)
   await expect(page.getByTestId('chat-launcher')).toBeVisible()
@@ -256,14 +260,15 @@ test('1024px + AI 옆 패널 460px — 동그라미가 레일을 가리지 않�
 // 세 폭 모두 제목 자리가 약 175~215px — 동그라미로 줄이는 기준(160 미만)과 되돌리는 기준(268 초과) 사이 이력 구간이라
 // 왕복이 생긴다면 여기서 생긴다. 접는 보조 단추가 없어(WP-1477) 이 구간의 단계는 접힘이 아니라 펼친 알약이다.
 // 상단 가운데에 「?」 자리 40px 가 더해져(WP-1505) 예전 1180px 은 제목 자리 약 155px 로 동그라미가 되므로 1220px 로 바꿨다.
-// 1280px 이상은 2차 사이드바가 펼쳐져(WP-506) 제목 자리가 오히려 좁아지니 폭을 그보다 키우지 않는다.
+// 앱 메뉴를 숨긴 뒤(WP-3398) 옛 아이콘 줄 56px 만큼 창을 줄여(1200→1144, 1240→1184) 같은 제목 자리를 지킨다. 아래 WP-2433 의 폭은 줄이기 전 값이다.
 // 1220px 은 1200·1240 사이 중간값이라 같은 이력 구간을 한 번 더 볼 뿐이라 뺐다(WP-2433).
 // 창 길이: 원 보고(리뷰)는 3초 창 안의 왕복이었다 — 「1초면 잡힌다」는 왕복이 250ms 재측정 주기로만 생긴다는 추정이라
-// 그보다 느린 원인(폰트·이미지 늦은 로드, 패널 너비 복원)의 왕복은 놓칠 수 있다. 그래서 1200px 은 원 보고 재현 조건 그대로 3초 창을 지키고
-// (부재 확인이라 고정 대기가 불가피하다), 1240px 은 같은 이력 구간의 다른 폭이라 1초 창으로 줄인다(WP-2433 리뷰 후속).
-for (const [width, stableMs] of [[1200, 3000], [1240, 1000]] as const) {
+// 그보다 느린 원인(폰트·이미지 늦은 로드, 패널 너비 복원)의 왕복은 놓칠 수 있다. 그래서 1144px(옛 1200px)은 원 보고 재현 조건 그대로 3초 창을 지키고
+// (부재 확인이라 고정 대기가 불가피하다), 1184px(옛 1240px)은 같은 이력 구간의 다른 폭이라 1초 창으로 줄인다(WP-2433 리뷰 후속).
+for (const [width, stableMs] of [[1144, 3000], [1184, 1000]] as const) {
   test(`${width}px + AI 옆 패널 460px — 펼친 알약 단계가 ${stableMs / 1000}초간 안정적이다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => window.localStorage.setItem('ai-side-width', '460'))
+    await hideAppMenu(page)
     await page.setViewportSize({ width, height: 900 })
     await gotoProject(page)
     await page.getByTestId('chat-launcher').click()
@@ -292,11 +297,12 @@ test('1420px에서 패널을 끄는 동안 16px 간격을 지키고 펼침 → �
   await expectStage(page, 'expanded')
 })
 
-// 1200px + 460px 는 펼친 알약(제목 자리 약 175px — 「?」 자리 40px 를 뺀 값, WP-1505). 레일을 펼치면(+96px) 160 밑으로 떨어져 동그라미,
+// 1144px(앱 메뉴 숨김) + 460px 는 펼친 알약(제목 자리 약 175px — 「?」 자리 40px 를 뺀 값, WP-1505). 레일을 펼치면(+96px) 160 밑으로 떨어져 동그라미,
 // 접으면 동그라미로 잰 제목 자리(약 283px)가 268 을 넘어 다시 펼침(WP-1477 — 옛 머리줄은 접힘 단계였다).
 test('레일을 펼치고 접을 때 16px 간격과 동그라미 단계 전환이 안정적이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.addInitScript(() => window.localStorage.setItem('ai-side-width', '460'))
-  await page.setViewportSize({ width: 1200, height: 900 })
+  await hideAppMenu(page)
+  await page.setViewportSize({ width: 1144, height: 900 })
   await gotoProject(page)
   await page.getByTestId('chat-launcher').click()
   await expect(page.getByTestId('ai-side-panel')).toBeVisible()

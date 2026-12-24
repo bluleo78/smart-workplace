@@ -1,16 +1,27 @@
-// ResizableSidebar 접기(WP-2270)·폭 조절(WP-878) — 접기·펼치기 단추, 앱별 기억, Ctrl+\ 단축키, 손잡이 끌기·키보드·두 번 누르기를 jsdom 에서 판정한다.
+// ResizableSidebar 숨기기(WP-2270·3398)·폭 조절(WP-878) — 앱별 기억, Ctrl+\ 단축키가 건너뛰는 경우, 손잡이 끌기·키보드·두 번 누르기를 jsdom 에서 판정한다.
+// 잠깐 열기·초점·여는 버튼은 sidebar/sidebarHide.test.tsx 가 실제 레이아웃으로 본다.
 // 실제 좁은 창의 배치는 e2e/pages/layout/sidebar-resize.spec.ts 에서, 관찰값에 따른 접근성 상한은 여기서 검증한다.
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ResizableSidebar } from './ResizableSidebar'
+import { SidebarProvider } from './sidebar/SidebarProvider'
+import { SidebarTitle } from './sidebar/SidebarTitle'
 
-/** 테스트 대상 틀 — 자식은 실제 사이드바처럼 <aside> 로 둔다. */
-function renderSidebar(widthKey = 'mail', shortcut?: boolean) {
+/** 테스트 대상 틀 — 상태를 가진 공급자 안에 실제 메뉴처럼 제목 줄을 가진 <aside> 를 둔다. */
+function renderSidebar(widthKey = 'mail', hidden = false) {
   return render(
-    <ResizableSidebar widthKey={widthKey} shortcut={shortcut}>
-      <aside data-testid="child">목록</aside>
-    </ResizableSidebar>,
+    <MemoryRouter>
+      <SidebarProvider widthKey={widthKey} appName="메일" hidden={hidden}>
+        <ResizableSidebar widthKey={widthKey} hidden={hidden}>
+          <aside data-testid="child">
+            <SidebarTitle icon={null}>메일</SidebarTitle>
+            <input data-testid="inside" />
+          </aside>
+        </ResizableSidebar>
+      </SidebarProvider>
+    </MemoryRouter>,
   )
 }
 const frame = () => screen.getByTestId('sidebar-frame')
@@ -24,80 +35,44 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('ResizableSidebar 접기', () => {
-  it('접기 단추를 누르면 12px 띠만 남고 저장된다', () => {
-    renderSidebar()
-    fireEvent.click(screen.getByTestId('sidebar-collapse'))
-    expect(frame().style.width).toBe('12px')
-    expect(screen.getByTestId('sidebar-expand')).toBeTruthy()
-    expect(screen.getByTestId('child')).toBeTruthy()
-    expect(frame().className).toContain('[&>aside]:hidden')
-    expect(screen.queryByTestId('sidebar-resize-handle')).toBeNull()
-    expect(localStorage.getItem('sidebar-collapsed:mail')).toBe('1')
-  })
-
-  it('펼치기 단추를 누르면 저장된 폭으로 돌아오고 키가 지워진다', () => {
+describe('ResizableSidebar 숨기기', () => {
+  it('접으면 폭이 0 이 되고 손잡이가 없으며, 펼치면 저장된 폭으로 돌아온다', () => {
     localStorage.setItem('sidebar-width:mail', '300')
     renderSidebar()
-    fireEvent.click(screen.getByTestId('sidebar-collapse'))
-    fireEvent.click(screen.getByTestId('sidebar-expand'))
     expect(frame().style.width).toBe('300px')
-    expect(screen.getByTestId('sidebar-resize-handle')).toBeTruthy()
-    expect(localStorage.getItem('sidebar-collapsed:mail')).toBeNull()
-  })
-
-  it('저장된 접힘으로 마운트하면 처음부터 접혀 있다', () => {
-    localStorage.setItem('sidebar-collapsed:mail', '1')
-    renderSidebar()
-    expect(frame().style.width).toBe('12px')
+    fireEvent.click(screen.getByTestId('sidebar-collapse'))
+    // 띠를 남기지 않는다 — 테두리·배경도 없다.
+    expect(frame().style.width).toBe('0px')
+    expect(frame()).not.toHaveClass('border-r')
+    expect(frame()).toHaveClass('[&>aside]:hidden')
+    expect(screen.getByTestId('child')).toBeInTheDocument()
+    expect(screen.queryByTestId('sidebar-resize-handle')).toBeNull()
+    pressBackslash({ ctrlKey: true })
+    expect(frame().style.width).toBe('300px')
+    expect(screen.getByTestId('sidebar-resize-handle')).toBeInTheDocument()
   })
 
   it('Ctrl+\\ 와 Meta+\\ 로 토글하고 그냥 \\ 는 무시한다', () => {
     renderSidebar()
     pressBackslash({ ctrlKey: true })
-    expect(frame().style.width).toBe('12px')
+    expect(frame().dataset.mode).toBe('hidden')
     pressBackslash({ metaKey: true })
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
     pressBackslash({})
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
   })
 
   it('입력창에 포커스가 있어도 토글한다', () => {
-    render(
-      <>
-        <input data-testid="inp" />
-        <ResizableSidebar widthKey="mail">
-          <aside>목록</aside>
-        </ResizableSidebar>
-      </>,
-    )
-    const input = screen.getByTestId('inp')
+    renderSidebar()
+    const input = screen.getByTestId('inside')
     input.focus()
     pressBackslash({ ctrlKey: true, bubbles: true }, input)
-    expect(frame().style.width).toBe('12px')
-  })
-
-  it('shortcut={false} 면 단축키를 무시한다', () => {
-    renderSidebar('mail', false)
-    pressBackslash({ ctrlKey: true })
-    expect(frame().style.width).toBe('224px')
-  })
-
-  it('단추 이름이 보조 패널 접기·펼치기다', () => {
-    renderSidebar()
-    expect(screen.getByRole('button', { name: '보조 패널 접기' }).getAttribute('title')).toBe('보조 패널 접기 (Ctrl+\\)')
-    fireEvent.click(screen.getByTestId('sidebar-collapse'))
-    expect(screen.getByRole('button', { name: '보조 패널 펼치기' })).toBeTruthy()
+    expect(frame().dataset.mode).toBe('hidden')
   })
 
   it('Ctrl+\\ 는 기본 동작을 막는다(preventDefault)', () => {
     renderSidebar()
-    const notCanceled = fireEvent.keyDown(window, {
-      key: '\\',
-      ctrlKey: true,
-      cancelable: true,
-    })
-    expect(notCanceled).toBe(false)
+    expect(fireEvent.keyDown(window, { key: '\\', ctrlKey: true, cancelable: true })).toBe(false)
   })
 
   it('이미 처리된(defaultPrevented) 키 이벤트는 접지 않는다', () => {
@@ -105,161 +80,80 @@ describe('ResizableSidebar 접기', () => {
     const stop = (e: Event) => e.preventDefault()
     // window 보다 먼저 받는 문서 리스너가 막은 경우를 흉내 낸다.
     document.addEventListener('keydown', stop)
-    fireEvent.keyDown(document.body, {
-      key: '\\',
-      ctrlKey: true,
-      cancelable: true,
-      bubbles: true,
-    })
+    fireEvent.keyDown(document.body, { key: '\\', ctrlKey: true, cancelable: true, bubbles: true })
     document.removeEventListener('keydown', stop)
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
     expect(localStorage.getItem('sidebar-collapsed:mail')).toBeNull()
   })
 
-  it('모달 대화상자가 열려 있으면 접지 않는다', () => {
+  it.each(['dialog', 'alertdialog'])('모달(%s)이 열려 있으면 접지 않는다', (role) => {
     renderSidebar()
     const dlg = document.createElement('div')
-    dlg.setAttribute('role', 'dialog')
+    dlg.setAttribute('role', role)
     dlg.setAttribute('aria-modal', 'true')
     document.body.appendChild(dlg)
     pressBackslash({ ctrlKey: true })
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
     expect(localStorage.getItem('sidebar-collapsed:mail')).toBeNull()
   })
 
-  it('확인창(alertdialog)이 열려 있어도 접지 않는다', () => {
-    renderSidebar()
-    const dlg = document.createElement('div')
-    dlg.setAttribute('role', 'alertdialog')
-    dlg.setAttribute('aria-modal', 'true')
-    document.body.appendChild(dlg)
-    pressBackslash({ ctrlKey: true })
-    expect(frame().style.width).toBe('224px')
-    expect(localStorage.getItem('sidebar-collapsed:mail')).toBeNull()
-  })
-
-  it('collapsible={false} 면 접기 단추·단축키·접힘 상태가 없다', () => {
+  it('collapsible={false} 면 앱 메뉴를 숨겨도 그대로고 접기 버튼이 없다', () => {
     localStorage.setItem('sidebar-collapsed:mail', '1')
     render(
-      <ResizableSidebar widthKey="mail" collapsible={false}>
-        <aside>목록</aside>
-      </ResizableSidebar>,
+      <MemoryRouter>
+        <SidebarProvider widthKey="mail" appName="메일">
+          <ResizableSidebar widthKey="epic" collapsible={false}>
+            <aside>
+              <SidebarTitle icon={null}>목록</SidebarTitle>
+            </aside>
+          </ResizableSidebar>
+        </SidebarProvider>
+      </MemoryRouter>,
     )
-    expect(screen.queryByTestId('sidebar-collapse')).toBeNull()
-    expect(screen.queryByTestId('sidebar-expand')).toBeNull()
+    expect(document.querySelector('[data-sidebar-toggle]')).toBeNull()
     expect(frame().style.width).toBe('224px')
     pressBackslash({ ctrlKey: true })
     expect(frame().style.width).toBe('224px')
-    expect(screen.getByTestId('sidebar-resize-handle')).toBeTruthy()
+    expect(screen.getByTestId('sidebar-resize-handle')).toBeInTheDocument()
   })
 
-  it('macOS 에서는 title 이 ⌘+\\ 로 표기된다', () => {
-    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  it('고정일 때 틀에는 z-index 를 두지 않는다(본문 오버레이가 가려지지 않게)', () => {
     renderSidebar()
-    expect(screen.getByTestId('sidebar-collapse').getAttribute('title')).toBe('보조 패널 접기 (⌘+\\)')
-  })
-
-  it('틀 자체에는 z-index 를 두지 않는다(본문 오버레이가 가려지지 않게)', () => {
-    renderSidebar()
-    expect(frame().className).not.toContain('z-10')
-  })
-
-  it('한 인스턴스를 토글해도 다른 widthKey 인스턴스는 그대로다', () => {
-    render(
-      <>
-        <ResizableSidebar widthKey="a" testIdPrefix="a" shortcut={false}>
-          <aside>A</aside>
-        </ResizableSidebar>
-        <ResizableSidebar widthKey="b" testIdPrefix="b" shortcut={false}>
-          <aside>B</aside>
-        </ResizableSidebar>
-      </>,
-    )
-    fireEvent.click(screen.getByTestId('a-collapse'))
-    expect(screen.getByTestId('a-frame').style.width).toBe('12px')
-    expect(screen.getByTestId('b-frame').style.width).toBe('224px')
-    expect(localStorage.getItem('sidebar-collapsed:b')).toBeNull()
-  })
-
-  it('접은 뒤에도 같은 단추가 포커스를 유지한다(aria-expanded 전환)', () => {
-    renderSidebar()
-    const btn = screen.getByTestId('sidebar-collapse')
-    btn.focus()
-    expect(btn.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(btn)
-    const expand = screen.getByTestId('sidebar-expand')
-    expect(expand).toBe(btn)
-    expect(expand.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(expand)
-  })
-
-  it('접을 때 틀 안 입력에 있던 포커스는 펼치기 단추로 옮겨진다', () => {
-    render(
-      <ResizableSidebar widthKey="mail">
-        <aside>
-          <input data-testid="inside" />
-        </aside>
-      </ResizableSidebar>,
-    )
-    const input = screen.getByTestId('inside')
-    input.focus()
-    pressBackslash({ ctrlKey: true, bubbles: true }, input)
-    expect(document.activeElement).toBe(screen.getByTestId('sidebar-expand'))
+    expect(frame().className).not.toMatch(/(^| )z-/)
   })
 
   it('AltGr(Ctrl+Alt) 로 \\ 를 치는 배열은 접지 않고 기본 동작도 막지 않는다', () => {
     renderSidebar()
     const ev = new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, altKey: true, cancelable: true })
     window.dispatchEvent(ev)
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
     expect(ev.defaultPrevented).toBe(false)
   })
 
   it('key 가 글자인 배열은 code 가 Backslash 여도 접지 않고, 글자가 아니면 code 로 접는다', () => {
     renderSidebar()
     fireEvent.keyDown(window, { key: 'ö', code: 'Backslash', ctrlKey: true })
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
     fireEvent.keyDown(window, { key: 'Dead', code: 'Backslash', ctrlKey: true })
-    expect(frame().style.width).toBe('12px')
-  })
-
-  it('접힌 12px 띠는 테두리·배경이 있어 페이지와 구별된다', () => {
-    renderSidebar()
-    expect(frame().className).not.toContain('border-r')
-    pressBackslash({ ctrlKey: true })
-    expect(frame().className).toContain('border-r')
-    expect(frame().className).toContain('bg-sidebar')
+    expect(frame().dataset.mode).toBe('hidden')
   })
 
   it('키를 누르고 있는 자동 반복(repeat)은 무시한다', () => {
     renderSidebar()
     pressBackslash({ ctrlKey: true, repeat: true })
-    expect(frame().style.width).toBe('224px')
+    expect(frame().dataset.mode).toBe('pinned')
   })
 
-  it('마운트만으로는 저장소를 건드리지 않는다', () => {
+  it('마운트만으로는 저장소를 건드리지 않고, 다른 앱의 접힘은 영향 없다', () => {
     localStorage.setItem('sidebar-collapsed:mail', '1')
     renderSidebar('wiki')
+    expect(frame().dataset.mode).toBe('pinned')
     expect(localStorage.getItem('sidebar-collapsed:mail')).toBe('1')
   })
 
-  it('다른 widthKey 의 접힘은 영향 없다', () => {
-    localStorage.setItem('sidebar-collapsed:wiki', '1')
-    renderSidebar('mail')
-    expect(frame().style.width).toBe('224px')
-  })
-
-  // WP-3144 — <button> 자체를 32×32(size-8)로 두고 안쪽 <span>으로 24×24(size-6) 원형을 그려 getBoundingClientRect() 기준 32×32를 확보한다.
-  it('접기·펼치기 단추는 32×32(size-8)이고 내부 원형은 24×24(size-6)를 유지한다 (WP-3144)', () => {
+  it('접기 버튼은 누르는 영역 32px(size-8)이다', () => {
     renderSidebar()
-    const collapse = screen.getByTestId('sidebar-collapse')
-    // 펼침: 본문(오른쪽) 쪽으로만 8px 투명 여백을 배치해 사이드바 첫 줄 조작을 덮지 않는다.
-    expect(collapse).toHaveClass('size-8', 'top-15', '-right-3.5', 'justify-start')
-    expect(collapse.querySelector('span')).toHaveClass('size-6', 'rounded-full')
-    fireEvent.click(collapse)
-    const expand = screen.getByTestId('sidebar-expand')
-    expect(expand).toHaveClass('size-8', 'top-15', 'left-1/2', '-translate-x-1/2', 'justify-center')
-    expect(expand.querySelector('span')).toHaveClass('size-6', 'rounded-full')
+    expect(screen.getByTestId('sidebar-collapse')).toHaveClass('size-8')
   })
 })
 
@@ -390,24 +284,15 @@ describe('ResizableSidebar 폭 조절', () => {
 // cn(twMerge) 가 뒤의 flex 로 hidden 을 지우면 트리가 그대로 보이므로, 클래스 순서 회귀를 막는다.
 describe('ResizableSidebar hidden', () => {
   it('hidden 이면 프레임에 hidden 클래스가 남고 자식은 마운트를 유지한다', () => {
-    render(
-      <ResizableSidebar widthKey="hidden-test" hidden>
-        <aside data-testid="child">목록</aside>
-      </ResizableSidebar>,
-    )
+    renderSidebar('hidden-test', true)
     expect(frame()).toHaveClass('hidden')
     expect(screen.getByTestId('child')).toBeInTheDocument()
   })
 
   it('hidden 인 동안 Ctrl+\\ 는 보이지 않는 접기를 바꾸거나 저장하지 않는다', () => {
-    render(
-      <ResizableSidebar widthKey="hidden-shortcut" hidden>
-        <aside>목록</aside>
-      </ResizableSidebar>,
-    )
+    renderSidebar('hidden-shortcut', true)
     pressBackslash({ ctrlKey: true })
     expect(localStorage.getItem('sidebar-collapsed:hidden-shortcut')).toBeNull()
-    expect(screen.queryByTestId('sidebar-expand')).toBeNull()
   })
 
   it('hidden 이 아니면 hidden 클래스가 없다', () => {

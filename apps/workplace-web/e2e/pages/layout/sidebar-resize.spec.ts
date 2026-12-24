@@ -55,19 +55,29 @@ test.describe('데스크톱', () => {
     expect(await widths(page)).toEqual({ frameW: 224, asideW: 224 })
   })
 
-  // WP-2270: « 로 접으면 12px 띠가 되고, 새로고침 뒤에도 유지되며, » 로 원래 폭으로 돌아온다. 단추가 실제로 보이고 눌리는지도 본다.
-  test('보조 패널 « 로 접으면 12px 띠가 되고 새로고침 뒤에도 유지되며 » 로 펼친다', { tag: ['@layout', '@platform'] }, async ({ authenticatedPage: page }) => {
+  // WP-3398: 접으면 폭이 0 이 되고, 새로고침 뒤에도 유지되며, 여는 버튼으로 겹쳐 연 뒤 고정하면 원래 폭으로 돌아온다. 버튼이 실제로 보이고 눌리는지도 본다.
+  test('메뉴를 접으면 폭이 0 이 되고 새로고침 뒤에도 유지되며, 열어서 고정하면 원래 폭으로 돌아온다', { tag: ['@layout', '@platform'] }, async ({ authenticatedPage: page }) => {
     await openApp(page, '/contacts')
-    await page.getByTestId('sidebar-collapse').click()
-    // 접히면 <aside> 는 숨겨지므로 틀 폭만 잰다.
+    await page.getByRole('button', { name: '연락처 메뉴 접기' }).click()
     const frame = page.getByTestId('sidebar-frame')
-    await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(12)
+    const frameWidth = () => frame.evaluate((el) => el.getBoundingClientRect().width)
+    const aside = frame.locator('> aside')
+    await expect(aside).toBeHidden()
+    expect(await frameWidth()).toBe(0)
 
     await page.reload()
-    await expect(page.getByTestId('sidebar-expand')).toBeVisible()
-    expect(Math.round((await frame.boundingBox())!.width)).toBe(12)
+    const open = page.getByRole('button', { name: '연락처 메뉴 열기' })
+    await expect(open).toBeVisible()
+    await expect(aside).toBeHidden()
+    expect(await frameWidth()).toBe(0)
 
-    await page.getByTestId('sidebar-expand').click()
+    await open.click()
+    // 잠깐 연 메뉴는 본문 위에 겹친다 — 틀 폭은 0 그대로다.
+    await expect(aside).toBeVisible()
+    expect(await frameWidth()).toBe(0)
+    expect(Math.round((await aside.boundingBox())!.width)).toBe(224)
+
+    await page.getByRole('button', { name: '연락처 메뉴 고정' }).click()
     await expect.poll(async () => (await widths(page)).frameW).toBe(224)
   })
 

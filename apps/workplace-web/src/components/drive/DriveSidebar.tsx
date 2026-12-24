@@ -3,7 +3,8 @@ import { ChevronDown, ChevronRight, Clock, HardDrive, MoreHorizontal, Paperclip,
 import { useId, useRef, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 
-import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
+import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import {
   DropdownMenu,
@@ -310,10 +311,7 @@ export function DriveSidebar() {
       className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40"
     >
       {/* 앱 타이틀 헤더 — 레일과 동일한 아이콘 + 이름으로 "드라이브" 앱임을 명시 */}
-      <div className={sidebarTitleClass}>
-        <HardDrive className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-        드라이브
-      </div>
+      <SidebarTitle icon={<HardDrive className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>드라이브</SidebarTitle>
 
       <div className="flex-1 overflow-y-auto p-3">
         {/* 최근(WP-1699) — 내가 열거나 올린 파일을 공간 가로질러 다시 찾는 입구. 드라이브 사이드바 맨 위(「별표」 위). */}

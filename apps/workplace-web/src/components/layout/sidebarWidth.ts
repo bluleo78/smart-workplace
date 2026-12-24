@@ -54,9 +54,6 @@ export function writeSidebarWidth(widthKey: string, width: number, defaultWidth:
   }
 }
 
-/** 접힌 보조 패널의 폭(px) — 가장자리에 얇은 띠만 남겨 다시 펼칠 손잡이로 쓴다. */
-export const SIDEBAR_COLLAPSED_WIDTH = 12
-
 /** 앱마다 따로 기억한다 — 키 예: sidebar-collapsed:wiki */
 const sidebarCollapsedKey = (widthKey: string) => `sidebar-collapsed:${widthKey}`
 

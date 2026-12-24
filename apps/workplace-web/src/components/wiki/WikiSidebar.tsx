@@ -21,7 +21,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
-import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { useCloseSidebarPeek } from '@/components/layout/sidebar/sidebarContext'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
+import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import {
   DropdownMenu,
@@ -633,7 +635,10 @@ export function WikiSidebar({
   else if (treeQuery.isSuccess && treeErrorShownFor !== null) setTreeErrorShownFor(null)
 
   // 공간이 정해지지 않았으면(null) 열 곳이 없다 — 예전엔 /wiki/spaces/null/... 로 가던 죽은 경로.
+  // 보고 있는 페이지를 다시 골라도(주소가 그대로) 잠깐 연 메뉴가 닫히게 고른 순간 닫는다(WP-3398). 행의 Enter 도 여기로 온다.
+  const closeSidebarPeek = useCloseSidebarPeek()
   const openPage = (id: number) => {
+    closeSidebarPeek()
     if (spaceId != null) navigate(routes.pagePath(spaceId, id))
   }
 
@@ -771,10 +776,7 @@ export function WikiSidebar({
   // 앱 타이틀 헤더 — 레일과 동일한 아이콘 + 이름으로 "노트" 앱임을 명시(다른 앱과 한 선 정렬). 세 갈래(실패·공간 0개·평소)가 같이 쓴다.
   // 탭 모드(embedded)는 탭 자체가 제목이라 그리지 않는다.
   const appTitle = embedded ? null : (
-    <div className={sidebarTitleClass}>
-      <BookOpen className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-      노트
-    </div>
+    <SidebarTitle icon={<BookOpen className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>노트</SidebarTitle>
   )
   // 「최근」(WP-1764)·「즐겨찾기」(WP-1765) — 공간을 가로질러 노트를 다시 찾는 입구. 공간 선택 상자 위. 탭 모드(embedded)는 그리지 않는다.
   const recentLink = embedded ? null : (
@@ -850,7 +852,8 @@ export function WikiSidebar({
                   openCreateSpace()
                   return
                 }
-                navigate(`/wiki/spaces/${v}`)
+                // 공간을 고른 뒤 이어서 페이지를 고르므로, 잠깐 연 메뉴를 닫지 않는다(WP-3398).
+                navigate(`/wiki/spaces/${v}`, { state: { keepSidebarPeek: true } })
               }}
             >
               {/* 보이는 라벨이 없어 스크린리더가 「콤보박스」로만 읽던 것에 이름을 준다(WP-1436) — 선택 값은 그대로 값으로 읽힌다. */}
@@ -1077,6 +1080,8 @@ export function WikiSidebar({
           data-testid="wiki-tree-nav"
           tabIndex={-1}
           data-tree-scroller
+          // 끄는 동안의 Esc 를 잠깐 연 메뉴가 가로채지 않게 알린다(SidebarProvider).
+          data-sidebar-dragging={activeId != null ? '' : undefined}
           className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 outline-none"
         >
           <DndContext

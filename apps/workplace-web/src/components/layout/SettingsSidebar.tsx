@@ -5,7 +5,8 @@
 import { ALargeSmall, Bell, Bot, KeyRound, Link2, Mail, Settings, User } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
-import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
+import { sidebarLinkClass } from '@/components/layout/sidebar-link'
 import { useMyPermissions } from '@/hooks/queries/useMyPermissions'
 import { useAuth } from '@/hooks/useAuth'
 import { ADMIN_SCREENS, type AdminScreen, canOpenAdminScreen } from '@/lib/adminAccess'
@@ -64,10 +65,7 @@ export function SettingsSidebar() {
       aria-label="설정 사이드바"
     >
       {/* 앱 타이틀 헤더 — 레일과 동일 아이콘+이름으로 "설정" 앱임을 명시(Slack 모델) */}
-      <div className={sidebarTitleClass}>
-        <Settings className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-        설정
-      </div>
+      <SidebarTitle icon={<Settings className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>설정</SidebarTitle>
 
       <div className="flex-1 overflow-y-auto p-3">
         <GroupLabel>개인 설정</GroupLabel>

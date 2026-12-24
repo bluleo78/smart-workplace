@@ -2,7 +2,8 @@ import { Archive, Check, ChevronDown, Clock, FilePen, Inbox, ListTodo, Mail, Pen
 import { type ComponentProps, useMemo } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-import { sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { useSidebarAttention } from '@/components/layout/sidebar/sidebarContext'
+import { SidebarTitle } from '@/components/layout/sidebar/SidebarTitle'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { useCloseSheetAfterMenu } from '@/components/mobile/MobileSidebarSheetContext'
@@ -62,6 +63,8 @@ export function MailSidebar() {
 
   // WP-186: 안 읽은 수(회신필요 포함) + AI 분류 활성 여부. 로딩 중에는 활성으로 가정해 깜빡임을 줄인다.
   const { data: counts } = useUnreadCounts(current?.id)
+  // 메뉴를 숨긴 동안 여는 버튼에 점을 띄운다 — 고른 계정의 받은편지함 안 읽은 메일(WP-3398).
+  useSidebarAttention((counts?.inbox ?? 0) > 0)
   // WP-577 임시보관함 개수 — 앱 서버 임시저장(IMAP 폴더 아님).
   const { data: draftCount } = useMailDraftCount(current?.id)
   // WP-2392 할 일 제안 개수 — 아직 담지도 버리지도 않은 제안.
@@ -124,10 +127,7 @@ export function MailSidebar() {
       className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40"
     >
       {/* 앱 타이틀 헤더 — 레일과 동일한 아이콘 + 이름으로 "메일" 앱임을 명시(공유 셸, 불변) */}
-      <div className={sidebarTitleClass}>
-        <Mail className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-        메일
-      </div>
+      <SidebarTitle icon={<Mail className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />}>메일</SidebarTitle>
 
       <div className="flex-1 overflow-y-auto p-3">
         {accountsFailed ? (

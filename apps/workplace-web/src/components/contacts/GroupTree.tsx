@@ -181,7 +181,7 @@ interface Props {
  * 사이드바 머리(조직도·내 그룹)의 「+」 추가 단추 (WP-1870).
  * 32px(터치 44px) 단추 높이만큼 머리 줄이 커진다 — 음수 여백·::after 로 영역만 넓히면 아래 첫 그룹 줄과
  * 앞 구역 마지막 줄을 덮어 그 탭을 가로챈다. 툴팁은 마우스·키보드에만 단다(터치는 탭이 곧 동작).
- * 앱 루트에 TooltipProvider 가 없어 여기서 직접 감싼다(IssueSidebar 와 같은 방식).
+ * 앱 루트에 TooltipProvider 가 없어 여기서 직접 감싼다(메뉴 접기 버튼 SidebarButton 과 같은 방식).
  */
 function GroupAddButton({ label, testId, onClick }: { label: string; testId: string; onClick: () => void }) {
   const coarse = useIsCoarsePointer()

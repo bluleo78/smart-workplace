@@ -202,8 +202,7 @@ test.describe('팀 리스트 뷰', () => {
       expect(e.x + e.width).toBeLessThanOrEqual(c.x + c.width);
     };
 
-    // 1280px 미만에선 작업 관리 사이드바가 접혀(WP-506) 창 폭만으로는 제목 칸이 20rem 밑으로 내려가지 않는다 — 에픽 패널을 연 채
-    // 한 페이지에서 창 폭을 바꿔 칸을 좁힌다(칩 모양이 @container 질의로 따라 바뀌는지도 함께 지킨다).
+    // 에픽 패널을 연 채 한 페이지에서 창 폭을 바꿔 칸을 좁힌다(칩 모양이 @container 질의로 따라 바뀌는지도 함께 지킨다).
 
     // 1280 · 패널 닫힘(제목 칸 ≥20rem) — 칩에 부모 제목이 보인다.
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -224,8 +223,9 @@ test.describe('팀 리스트 뷰', () => {
     await expectInsideTitleCell(progress);
     await page.screenshot({ path: 'test-results/tc/issue-list/parent-chip-icon-only.png' });
 
-    // 1024 · 패널 열림 — 제목 칸 <14rem: 아이콘·하위 배지까지는 넘치므로 칩을 숨겨 제목에 폭을 준다.
-    await page.setViewportSize({ width: 1024, height: 800 });
+    // 1192 · 패널 열림 — 제목 칸 <14rem: 아이콘·하위 배지까지는 넘치므로 칩을 숨겨 제목에 폭을 준다.
+    // 1280px 미만에서도 앱 메뉴가 펼친 채라(WP-3398) 예전 1024px(아이콘 줄 56px)과 제목 칸 폭이 같아지는 창 폭으로 잰다.
+    await page.setViewportSize({ width: 1192, height: 800 });
     await expect.poll(titleWidth).toBeLessThan(224);
     await expect(chip).toBeHidden();
     await expect(row.getByRole('link', { name: child.title })).toBeVisible();

@@ -240,6 +240,8 @@ function aiTaskRows(): IssueResponse[] {
 }
 
 async function openAiTasks(page: Page, width: number) {
+  // 1280px 미만에서는 앱 메뉴를 숨긴 배치로 본다 — 예전엔 이 폭에서 메뉴가 아이콘 줄로 저절로 접혔고(WP-3398 에서 없앰), 표 폭 기준은 그 배치에 맞춰 두었다.
+  if (width < 1280) await page.addInitScript(() => localStorage.setItem('sidebar-collapsed:tasks', '1'));
   await page.setViewportSize({ width, height: 900 });
   await page.clock.setFixedTime(FIXED_NOW);
   await mockApi(page, 'GET', AI_LIST, createIssueSearchResponse(aiTaskRows()));

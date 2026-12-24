@@ -6,10 +6,10 @@
 // 폭 경계를 넘을 때 mql.matches 는 change 보다 먼저 바뀌므로, 렌더 중에 get() 으로 읽으면 컴포넌트마다 값이 갈린다.
 // 한 번의 리사이즈가 여러 쿼리를 뒤집으면 MQL 마다 change 가 따로 오고 그 사이에 React 가 커밋할 수 있다.
 // 그래서 어느 MQL 의 change 든 생성된 모든 스토어의 스냅샷을 먼저 갱신한 뒤, 값이 바뀐 스토어만 한 번에 알린다 —
-// 한 커밋이 "새 mobile + 옛 compact" 같은 섞인 조합을 보지 않게 한다.
+// 한 커밋이 "새 mobile + 옛 탭바 폭" 같은 섞인 조합을 보지 않게 한다.
 // 같은 이유로 첫 값도 함께 읽는다 — 어느 스토어든 처음 쓰이면 그때까지 정의된 스토어 전부의 MQL 을 만든다.
 // 따로 만들면 matches 만 바뀐 틈에 처음 읽힌 스토어 혼자 새 값으로 시작한다.
-import { MOBILE_MEDIA_QUERY, SIDEBAR_COMPACT_MEDIA_QUERY, TAB_BAR_WIDE_MEDIA_QUERY } from './breakpoint'
+import { MOBILE_MEDIA_QUERY, TAB_BAR_WIDE_MEDIA_QUERY } from './breakpoint'
 
 export interface MediaQueryStore {
   /** 지금 쿼리가 맞는지 동기적으로 읽는다. matchMedia 가 없는 환경(node 단위 테스트·SSR)에선 false. */
@@ -91,5 +91,3 @@ export const finePointerStore = createMediaQueryStore('(pointer: fine)')
 export const landscapeStore = createMediaQueryStore('(orientation: landscape)')
 /** 하단 탭바를 7칸으로 넓힐 만한 폭인가(WP-877) — 탭바 구성 중 보이는 칸 수를 정한다. */
 export const tabBarWideStore = createMediaQueryStore(TAB_BAR_WIDE_MEDIA_QUERY)
-/** 2차 사이드바를 아이콘 줄로 접을 만큼 좁은 창인가(WP-506) — 작업 관리 사이드바가 쓴다. */
-export const sidebarCompactStore = createMediaQueryStore(SIDEBAR_COMPACT_MEDIA_QUERY)

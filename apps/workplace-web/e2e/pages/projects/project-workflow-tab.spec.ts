@@ -186,6 +186,8 @@ async function graphCanvasBottom(page: Page) {
  */
 test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longProblemsScrollInPanel', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page, LONG_YAML)
+  // 앱 메뉴를 숨겨 1024 폭에서도 본문이 넓은 배치를 지키게 한다(WP-3398 — 좁은 창 자동 접기가 없어졌다).
+  await page.addInitScript(() => localStorage.setItem('sidebar-collapsed:tasks', '1'))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow?view=graph')
   await expectBottomNear(page.getByTestId('workflow-graph-canvas'), 900 - 16)
@@ -1390,6 +1392,8 @@ async function expectHeaderNotWrapped(page: Page, itemNames: string[]) {
 test('workflowTab_header_noWrapAt1024WithEdit', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page)
   await page.route('**/api/v1/workflows/42/draft', (route) => route.fulfill({ json: { draftUpdatedAt: '2026-11-24T10:00:00Z', problems: [] } }))
+  // 앱 메뉴를 숨긴 폭에서 본다(WP-3398) — 펼친 1024px 은 본문이 좁은 배치라 초안 저장이 이 머리에 없다.
+  await page.addInitScript(() => localStorage.setItem('sidebar-collapsed:tasks', '1'))
   await page.setViewportSize({ width: 1024, height: 900 })
   await page.goto('/projects/WP/workflow')
   // 노드를 더해 저장하지 않은 편집을 만든다 — 되돌리기·초안 저장이 머리에 붙어 가장 긴 머리가 된다

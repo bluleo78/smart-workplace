@@ -4,6 +4,7 @@
 import { useMemo } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 
+import { SidebarOpenerScope } from '@/components/layout/sidebar/SidebarOpenButton'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { mobileSidebarListBaseClass, mobileWikiListClass } from '@/components/mobile/sidebarListClass'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,8 +23,17 @@ import { topLevelPages } from '@/lib/wikiTree'
 import { projectTabPath } from './projectTabs'
 import { useProjectTabs } from './ProjectTabsContext'
 
-/** 프로젝트 노트 탭 — 공간 조회 결과에 따라 이동·오류 안내·화면을 가른다. */
+/** 프로젝트 노트 탭 — 작업 메뉴를 여는 버튼은 위의 프로젝트 헤더에만 두고, 안쪽 노트 헤더에는 그리지 않는다(WP-3398). */
 export default function ProjectNotesTab() {
+  return (
+    <SidebarOpenerScope>
+      <NotesSpace />
+    </SidebarOpenerScope>
+  )
+}
+
+/** 공간 조회 결과에 따라 이동·오류 안내·화면을 가른다. */
+function NotesSpace() {
   const { project } = useProjectTabs()
   const space = useWikiProjectSpace(project.key)
   const issuesPath = projectTabPath(project.key, 'issues')
