@@ -5,7 +5,7 @@ import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import type { ComponentType } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 
 import { ApprovalModuleLayout } from '@/components/approval-app/ApprovalModuleLayout'
 import { BoardModuleLayout } from '@/components/board-app/BoardModuleLayout'
@@ -13,6 +13,7 @@ import { ChatModuleLayout } from '@/components/chat/ChatModuleLayout'
 import { Page } from '@/components/layout/Page'
 import { MailModuleLayout } from '@/components/mail/MailModuleLayout'
 import { WikiModuleLayout } from '@/components/wiki/WikiModuleLayout'
+import { listenRenderProbe } from '@/lib/renderProbe'
 import { createApprovalPage } from '@/test/kits/approval/factories'
 import { createPostPage } from '@/test/kits/board/factories'
 import { calendarHandlers, renderCalendarPage } from '@/test/kits/calendar/testkit-b8'
@@ -214,6 +215,25 @@ describe('잠깐 연 노트 메뉴', () => {
     await user.click(screen.getByTestId('sidebar-pin'))
     await user.click(screen.getByTestId('wiki-tree-open-10'))
     expect(mode()).toBe('pinned')
+  })
+
+  // 선택된 행 드러내기(WP-3398 리뷰 후속)는 메뉴 상태를 구독하지 않고 한다 — 구독하면 여닫을 때마다 트리 전체를 다시 그린다.
+  it('메뉴를 여닫아도 트리 행 본문을 다시 그리지 않는다', async () => {
+    const { user, queryClient } = await peekWiki('/wiki/spaces/1/pages/10')
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    await act(async () => {})
+    const renders: string[] = []
+    onTestFinished(listenRenderProbe((id) => renders.push(id)))
+    await user.keyboard('{Escape}')
+    expect(mode()).toBe('hidden')
+    await user.click(opener())
+    expect(mode()).toBe('peek')
+    await user.click(screen.getByTestId('sidebar-pin'))
+    expect(mode()).toBe('pinned')
+    expect(renders).toEqual([])
+    // 듣는 자리가 살아 있는지 — 선택이 바뀐 행은 다시 그려져 기록된다.
+    await user.click(screen.getByTestId('wiki-tree-open-11'))
+    await waitFor(() => expect(renders).toContain('wiki-tree-row-body-11'))
   })
 
   // dnd-kit 은 document 에서 Esc 를 듣는다 — 메뉴의 Esc 처리(body)가 먼저 돌아 메뉴만 닫히고 끌기는 남았다.

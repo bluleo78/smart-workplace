@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import type { WikiPageDetail, WikiPageSummary, WikiSpace } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { trackRequests } from '../../fixtures/requests'
-import { measureBox } from '../../fixtures/wait'
+import { measureBox, nextFrame } from '../../fixtures/wait'
 
 /** 페이지 생성 POST 본문. */
 type CreateBody = { parentId: number | null; title: string }
@@ -218,6 +218,76 @@ test.describe('긴 목록에서 선택 행 드러내기(WP-1462)', { tag: '@layo
     expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     expect(await page.evaluate(() => document.scrollingElement?.scrollTop ?? 0)).toBe(0)
     await expect(page.getByRole('button', { name: '새 페이지', exact: true })).toBeInViewport()
+  })
+
+  // WP-3398 리뷰 후속: 메뉴가 숨은(display:none) 동안에는 크기가 0 이라 드러낼 수 없었고, 열 때도 다시 드러내지 않았다.
+  test.describe('노트 메뉴를 숨긴 동안', () => {
+    const aside = (page: Page) => page.getByTestId('sidebar-frame').locator('> aside')
+    const scrollTop = (page: Page) => page.getByTestId('wiki-tree-nav').evaluate((el) => el.scrollTop)
+    const collapse = async (page: Page) => {
+      await page.getByRole('button', { name: '노트 메뉴 접기' }).click()
+      await expect(aside(page)).toBeHidden()
+    }
+    const peek = async (page: Page) => {
+      await page.getByTestId('sidebar-open').click()
+      await expect(aside(page)).toBeVisible()
+    }
+    /** 맨 위로 굴린 채 메뉴를 숨기고, 숨긴 동안 뒤로 가기로 아래쪽 28번 페이지를 연다. */
+    const moveTo28WhileHidden = async (page: Page) => {
+      await page.goto(`/wiki/spaces/${SPACE_ID}/pages/28`)
+      await expectSelectedInNav(page, 28)
+      await page.getByTestId('wiki-tree-open-1').click()
+      await expectSelectedInNav(page, 1)
+      expect(await scrollTop(page)).toBe(0)
+
+      await collapse(page)
+      await page.goBack()
+      await expect(page).toHaveURL(/\/pages\/28$/)
+      await expect(page.getByTestId('wiki-tree-open-28')).toHaveAttribute('aria-current', 'page')
+    }
+
+    test.beforeEach(async ({ authenticatedPage: page }) => {
+      await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) => r.fulfill({ json: rootPages(30) }))
+      await page.route('**/api/v1/wiki/pages/*', (r) => {
+        const id = Number(new URL(r.request().url()).pathname.split('/').pop())
+        return r.fulfill({ json: detail(id, `문서 ${id}`, null) })
+      })
+    })
+
+    test('다른 페이지로 옮기면 — 메뉴를 열 때 그 행을 한 번 드러내고, 그 뒤 굴린 위치는 지킨다', async ({ authenticatedPage: page }) => {
+      await moveTo28WhileHidden(page)
+      await peek(page)
+      const nav = await expectSelectedInNav(page, 28)
+
+      // 드러내기는 한 번뿐 — 직접 굴린 뒤 다시 여닫아도 끌려가지 않는다.
+      await nav.evaluate((el) => {
+        el.scrollTop = 0
+      })
+      await page.keyboard.press('Escape')
+      await expect(aside(page)).toBeHidden()
+      await peek(page)
+      await nextFrame(page)
+      expect(await scrollTop(page)).toBe(0)
+    })
+
+    test('다른 페이지로 옮기고 메뉴를 고정하면 — 그 행을 드러낸다', async ({ authenticatedPage: page }) => {
+      await moveTo28WhileHidden(page)
+      await page.keyboard.press('ControlOrMeta+\\')
+      await expect(page.getByRole('button', { name: '노트 메뉴 접기' })).toBeVisible()
+      await expectSelectedInNav(page, 28)
+    })
+
+    test('페이지를 옮기지 않으면 — 메뉴를 열어도 이전 스크롤 위치 그대로다', async ({ authenticatedPage: page }) => {
+      await page.goto(`/wiki/spaces/${SPACE_ID}/pages/1`)
+      await expectSelectedInNav(page, 1)
+      await page.getByTestId('wiki-tree-nav').evaluate((el) => {
+        el.scrollTop = 200
+      })
+      await collapse(page)
+      await peek(page)
+      await nextFrame(page)
+      expect(await scrollTop(page)).toBe(200)
+    })
   })
 })
 
