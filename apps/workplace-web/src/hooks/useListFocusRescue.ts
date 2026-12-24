@@ -76,8 +76,9 @@ export function focusRow(row: HTMLElement) {
  * - 남은 행이 없으면 fallback(예: 작성 입력칸)으로 옮긴다.
  * rowTarget 은 효과 의존성이라 안정된 참조(모듈 수준 함수 또는 useCallback)로 넘긴다 — 렌더마다 새로 만들면 효과가 매번 다시 돈다.
  * rowTarget 을 주면 행 대신 그 안의 요소(예: 이름 링크)로 옮긴다 — 행 자체는 탭 순서에 없고 키보드 진입점이 행 안 링크인 목록용(WP-2577).
- * forgetOnPointer 를 켜면 기억한 컨트롤 밖을 누르는 순간 잊는다 — 빈 곳을 누르면 초점이 body 로 가 지워진 것과 구분되지 않아서다(WP-3423).
- * 사용자가 지우지 않아도 주기 갱신으로 행이 빠지는 목록용이고, 메뉴·확인창을 눌러 지우는 목록은 켜지 않는다(누르는 순간 잊어 복구하지 못한다).
+ * 두 번째 인자는 잃은 컨트롤이다 — 화면이 통째로 다시 만들어져 같은 컨트롤이 새로 생겼으면 그것을 고를 수 있다(WP-3423).
+ * forgetOnLeave 를 켜면 컨트롤이 남아 있는데 초점만 body 로 떠났을 때(빈 곳을 누름) 잊는다 — 나중에 그 컨트롤이 지워지면 지워져서 잃은 것과 구분되지 않아서다(WP-3423).
+ * 사용자가 지우지 않아도 주기 갱신으로 행이 빠지는 목록용이고, 메뉴·확인창을 거쳐 지우는 목록은 켜지 않는다(여닫는 사이 초점이 잠깐 body 로 가면 잊어 복구하지 못한다).
  * 목록 요소는 상태로 들고 있다 — 빈 목록이면 다른 화면을 그리다 첫 메시지가 오면 목록을 그리는 곳(이슈 채팅)에서도 그때 리스너를 단다
  * (ref 객체를 효과 의존성으로 두면 마운트 때 목록이 없을 경우 영영 달지 못한다).
  */
@@ -85,8 +86,8 @@ export function useListFocusRescue(
   items: unknown,
   fallback?: () => HTMLElement | null,
   rowSelector: string = DEFAULT_ROW_SELECTOR,
-  rowTarget?: (row: HTMLElement) => HTMLElement | null,
-  forgetOnPointer = false,
+  rowTarget?: (row: HTMLElement, lost: HTMLElement) => HTMLElement | null,
+  forgetOnLeave = false,
 ) {
   const [list, setList] = useState<HTMLElement | null>(null);
   const last = useRef<LastFocus | null>(null);
@@ -121,15 +122,21 @@ export function useListFocusRescue(
     };
   }, [list, rowSelector]);
 
-  // 새로 누른 컨트롤은 뒤따르는 focusin 이 다시 기억한다. 이미 초점인 컨트롤을 누르면 focusin 이 없으므로 잊지 않는다.
+  // 누르는 순간이 아니라 초점이 정말 떠났을 때만 잊는다 — 터치로 굴리면 눌러도 초점은 그대로다.
+  // focusout 만으로는 가를 수 없어 마이크로태스크 뒤에 본다 — 요소가 지워지거나 옮겨질 때, 창이 초점을 잃을 때도 relatedTarget 없이 온다.
+  // 지워졌으면(연결 끊김) 구할 대상이고, 초점이 그대로면(옮긴 뒤 되돌아옴·창 전환) 떠난 것이 아니다.
   useEffect(() => {
-    if (!list || !forgetOnPointer) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !last.current?.el.contains(e.target)) last.current = null;
+    if (!list || !forgetOnLeave) return;
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget) return;
+      const el = e.target;
+      queueMicrotask(() => {
+        if (last.current?.el === el && last.current.el.isConnected && document.activeElement !== el) last.current = null;
+      });
     };
-    document.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
-    return () => document.removeEventListener('pointerdown', onPointerDown, { capture: true });
-  }, [list, forgetOnPointer]);
+    list.addEventListener('focusout', onFocusOut);
+    return () => list.removeEventListener('focusout', onFocusOut);
+  }, [list, forgetOnLeave]);
 
   // 행 안의 더 좁은 복구가 먼저 돌게 일반 효과로 둔다 — 반응 컨트롤(useReactionFocusRestore, 레이아웃 효과)과 수정 종료 뒤
   // 「수정」 버튼 복귀(useRestoreFocusOnExit, 자식의 일반 효과)가 먼저 포커스를 잡으면 body 가 아니어서 여기선 손대지 않는다.
@@ -145,7 +152,7 @@ export function useListFocusRescue(
     // 행에 초점을 줄 때 — rowTarget 이 가리키는 요소가 있으면 그쪽(이미 탭 순서에 있어 tabindex 를 달지 않는다), 없으면 행 자체
     // 비활성·숨김 등으로 rowTarget 에 포커스가 안 갔으면 행 자체로 되돌린다(WP-2577)
     const focusIn = (row: HTMLElement) => {
-      const target = rowTarget?.(row);
+      const target = rowTarget?.(row, prev.el);
       target?.focus({ preventScroll: true });
       if (!target || document.activeElement !== target) focusRow(row);
     };

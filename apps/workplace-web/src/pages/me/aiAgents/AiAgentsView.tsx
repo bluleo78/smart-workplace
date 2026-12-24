@@ -14,7 +14,7 @@ import { focusRow, useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { parseRosterState, ROSTER_LABEL, rosterCounts, rosterRows, type RosterState } from '@/lib/aiRoster'
 import { buildAiAgentsContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
-import { RETURN_FOCUS_RING_CLASS, titleLinkOf, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
+import { RETURN_FOCUS_RING_CLASS, sameTitleLinkOf, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
 
 import { AiRosterChips, AiRosterMobileList, AiRosterTable } from './AiRoster'
 
@@ -63,12 +63,14 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
 
   // 30초 갱신으로 초점 둔 링크·AI 행이 사라지면 같은 AI 행의 첫 링크, 링크가 없으면 그 행(행이 빠졌으면 같은 자리의 AI), AI 가 하나도 없으면 목록 영역으로 옮긴다(WP-3423).
   // useIssueReturnFocus 뒤에 불러야 한다 — 선언 순서가 효과 순서라 상세에서 돌아온 초점이 먼저 판단하고, 여기선 남은 것만 구한다.
-  // 빈 곳을 눌러 떠난 뒤의 갱신이 초점을 끌어오지 않게 누르면 잊는다(마지막 인자).
+  // 빈 곳을 눌러 떠난 뒤의 갱신이 초점을 끌어오지 않게, 초점이 떠나면 잊는다(마지막 인자).
+  // 화면 폭이 바뀌어 표와 카드가 바뀔 때도 링크가 새로 만들어지므로 isMobile 을 함께 본다 — 이때는 새 화면의 같은 링크로 간다.
+  const rescueItems = useMemo(() => ({ shown, isMobile }), [shown, isMobile])
   const focusList = useCallback(() => {
     if (rootEl) focusRow(rootEl)
     return null
   }, [rootEl])
-  const rescueRef = useListFocusRescue(shown, focusList, '[data-roster-row]', titleLinkOf, true)
+  const rescueRef = useListFocusRescue(rescueItems, focusList, '[data-roster-row]', sameTitleLinkOf, true)
   const listRef = useCallback(
     (el: HTMLDivElement | null) => {
       setRootEl(el)
