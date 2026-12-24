@@ -10,7 +10,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -68,7 +68,7 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
             new MockMultipartFile("file", "x.txt", "text/plain", "v1".getBytes()));
     fileService.upload(
         u, sp.id(), null, new MockMultipartFile("file", "x.txt", "text/plain", "v2".getBytes()));
-    var blobIds = versions.fileIdsForDriveFile(f.id());
+    var blobIds = versions.blobIdsForDriveFiles(List.of(f.id()));
     assertThat(blobIds).hasSize(2);
 
     // 휴지통 이동 → cutoff 미래 시각으로 즉시 영구삭제
@@ -88,8 +88,7 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
     long a = folderService.create(u, spaceId, null, "A").id();
     long b = folderService.create(u, spaceId, a, "B").id();
     long nested = uploadTwoVersions(u, spaceId, b, "nested.txt");
-    var blobIds = new ArrayList<>(versions.fileIdsForDriveFile(root));
-    blobIds.addAll(versions.fileIdsForDriveFile(nested));
+    var blobIds = versions.blobIdsForDriveFiles(List.of(root, nested));
     assertThat(blobIds).hasSize(4);
     assertNotExpired(blobIds);
 
@@ -109,7 +108,7 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
     long spaceId = spaceService.createTeamSpace(u, "팀").id();
     long a = folderService.create(u, spaceId, null, "A").id();
     long f = uploadTwoVersions(u, spaceId, a, "x.txt");
-    var blobIds = versions.fileIdsForDriveFile(f);
+    var blobIds = versions.blobIdsForDriveFiles(List.of(f));
     assertThat(blobIds).hasSize(2);
     assertNotExpired(blobIds);
 
@@ -130,9 +129,8 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
     long other = uploadTwoVersions(u, otherSpaceId, null, "other.txt");
     // 대상 공간의 휴지통이 비어 있으면 아무것도 하지 않고 통과하므로, 실제로 지워질 파일을 함께 둔다.
     long trashed = uploadTwoVersions(u, spaceId, null, "trashed.txt");
-    var kept = new ArrayList<>(versions.fileIdsForDriveFile(live));
-    kept.addAll(versions.fileIdsForDriveFile(other));
-    var trashedBlobIds = versions.fileIdsForDriveFile(trashed);
+    var kept = versions.blobIdsForDriveFiles(List.of(live, other));
+    var trashedBlobIds = versions.blobIdsForDriveFiles(List.of(trashed));
     assertThat(kept).hasSize(4);
 
     fileService.delete(u, other);
@@ -194,13 +192,13 @@ class DriveVersionPurgeTest extends IntegrationTestBase {
     return id;
   }
 
-  private void assertExpired(List<Long> blobIds) {
+  private void assertExpired(Collection<Long> blobIds) {
     for (Long fid : blobIds) {
       assertThat(expiresAt(fid)).as("blob %s 의 expires_at 미설정", fid).isNotNull();
     }
   }
 
-  private void assertNotExpired(List<Long> blobIds) {
+  private void assertNotExpired(Collection<Long> blobIds) {
     for (Long fid : blobIds) {
       assertThat(expiresAt(fid)).as("blob %s 가 만료됨", fid).isNull();
     }

@@ -38,6 +38,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +54,7 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired DriveSpaceService spaceService;
   @Autowired DriveFileService driveFileService;
+  @Autowired DriveFolderService folderService;
   @Autowired DriveFileRepository driveFileRepo;
   @Autowired DriveTrashService trashService;
   @Autowired DriveLinkService linkService;
@@ -180,17 +183,38 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
     assertKept(fileId, blob, HOME_MESSAGE_ATTACHMENT.FILE_ID);
   }
 
-  /** 회귀 확인 — 개별 영구삭제도 공유 첨부를 만료시키지 않는다. */
-  @Test
-  void 회귀_개별_영구삭제도_공유_첨부를_만료시키지_않는다() throws IOException {
+  /**
+   * WP-3402: 가져온 파일(버전 행 없음)의 원본 첨부를 먼저 지웠으면 파일·폴더 영구삭제와 만료 정리(파일·폴더) 모두 저장 파일에 만료를 건다. 전에는 버전 행만
+   * 봐서 만료 없이 남아 용량을 계속 차지했다.
+   */
+  @ParameterizedTest
+  @EnumSource(PurgePath.class)
+  void 원본_첨부를_지운_뒤_영구삭제하면_가져온_파일이_만료된다(PurgePath path) throws IOException {
+    SeededIssue issue = seedIssue();
+    long fileId = seedPermanentFile(blob());
+    bind(ISSUE_ATTACHMENT.FILE_ID, ISSUE_ATTACHMENT.ISSUE_ID, issue.id(), fileId);
+    Trashed trashed = importAndTrash(path, fileId);
+    issueAttachmentService.delete(me, issue.projectKey(), 1, fileId);
+    assertThat(expiresAtOf(fileId)).as("드라이브가 쓰는 동안은 만료 없음").isNull();
+
+    purge(path, trashed);
+
+    assertThat(dsl.fetchExists(DRIVE_FILE, DRIVE_FILE.ID.eq(trashed.driveFileId()))).isFalse();
+    assertThat(expiresAtOf(fileId)).as("영구삭제가 만료를 건다").isNotNull();
+  }
+
+  /** 대조 — 원본 첨부가 아직 보이면 어느 영구삭제 경로로 지워도 저장 파일은 만료되지 않는다. */
+  @ParameterizedTest
+  @EnumSource(PurgePath.class)
+  void 원본_첨부가_보이면_영구삭제해도_가져온_파일이_만료되지_않는다(PurgePath path) throws IOException {
     Path blob = blob();
     long fileId = seedPermanentFile(blob);
     bind(ISSUE_ATTACHMENT.FILE_ID, ISSUE_ATTACHMENT.ISSUE_ID, seedIssue().id(), fileId);
-    long driveFileId = saveToDrive(newSpace(), fileId);
+    Trashed trashed = importAndTrash(path, fileId);
 
-    driveFileService.delete(me, driveFileId);
-    trashService.purgeFile(me, driveFileId);
+    purge(path, trashed);
 
+    assertThat(dsl.fetchExists(DRIVE_FILE, DRIVE_FILE.ID.eq(trashed.driveFileId()))).isFalse();
     assertKept(fileId, blob, ISSUE_ATTACHMENT.FILE_ID);
   }
 
@@ -214,6 +238,47 @@ class DrivePurgeSharedAttachmentTest extends IntegrationTestBase {
   }
 
   // ─── 도우미 ────────────────────────────────────────────────────────────
+
+  /** 휴지통 항목을 영구히 지우는 경로 — 폴더 경로는 하위 폴더 안에 든 파일로 본다. */
+  private enum PurgePath {
+    FILE,
+    FOLDER,
+    EXPIRED_FILE,
+    EXPIRED_FOLDER;
+
+    /** 폴더째 버리고 지우는 경로인지. */
+    boolean viaFolder() {
+      return this == FOLDER || this == EXPIRED_FOLDER;
+    }
+  }
+
+  /** 휴지통에 든 가져온 파일과, 폴더째 버렸으면 그 최상위 폴더(아니면 null). */
+  private record Trashed(long driveFileId, Long rootFolderId) {}
+
+  /** 첨부를 실제 import 로 드라이브에 가져와 경로에 맞게(파일만 또는 상위 폴더째) 휴지통에 넣는다. */
+  private Trashed importAndTrash(PurgePath path, long fileId) {
+    long spaceId = newSpace();
+    if (!path.viaFolder()) {
+      long imported = linkService.importAttachment(me, spaceId, null, fileId).id();
+      driveFileService.delete(me, imported);
+      return new Trashed(imported, null);
+    }
+    long root = folderService.create(me, spaceId, null, "A").id();
+    long child = folderService.create(me, spaceId, root, "B").id();
+    long imported = linkService.importAttachment(me, spaceId, child, fileId).id();
+    folderService.delete(me, root);
+    return new Trashed(imported, root);
+  }
+
+  /** 정한 경로로 영구삭제한다 — 만료 정리는 기준 시각을 미래로 줘 바로 대상이 되게 한다. */
+  private void purge(PurgePath path, Trashed trashed) {
+    switch (path) {
+      case FILE -> trashService.purgeFile(me, trashed.driveFileId());
+      case FOLDER -> trashService.purgeFolder(me, trashed.rootFolderId());
+      case EXPIRED_FILE, EXPIRED_FOLDER ->
+          trashService.purgeExpired(OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
+    }
+  }
 
   /** 프로젝트 키와 이슈 id(번호는 1). */
   private record SeededIssue(String projectKey, long id) {}
