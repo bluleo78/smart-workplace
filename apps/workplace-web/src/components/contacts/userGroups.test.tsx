@@ -1038,6 +1038,271 @@ test('수정 창에서 멤버를 빼도 초점이 검색 칸으로 간다 (WP-33
   expect(screen.getByTestId('g-member-search')).toHaveFocus()
 })
 
+// ── 이어 불러오기 (WP-3352) ─────────────────────────────
+
+/** 만들어진 관찰자 — jsdom 은 교차를 계산하지 않으므로 끝에 닿은 것을 테스트가 직접 알린다. */
+interface Watcher {
+  callback: IntersectionObserverCallback
+  root: IntersectionObserverInit['root']
+  targets: Element[]
+  disconnected: boolean
+}
+let watchers: Watcher[] = []
+
+afterEach(() => vi.unstubAllGlobals())
+
+/** 관찰자의 콜백·root·관찰 요소를 기록하는 IntersectionObserver 를 건다. */
+function stubObserver() {
+  watchers = []
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      private readonly watcher: Watcher
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.watcher = { callback, root: options?.root, targets: [], disconnected: false }
+        watchers.push(this.watcher)
+      }
+      observe(target: Element) {
+        this.watcher.targets.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        this.watcher.disconnected = true
+      }
+      takeRecords() {
+        return []
+      }
+    },
+  )
+}
+
+/** 검색 결과 끝을 지켜보고 있는(끊지 않은) 관찰자. */
+const endWatcher = () =>
+  watchers.find((w) => !w.disconnected && w.targets.some((t) => t.getAttribute('data-testid') === 'g-member-search-more'))
+
+/** 관찰자에게 「화면에 들어왔다」를 알린다. */
+const intersect = (w: Watcher) =>
+  w.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+
+/** 결과 끝 푸터가 관찰되기를 기다린다. */
+const waitForEnd = () =>
+  waitFor(() => {
+    const w = endWatcher()
+    expect(w).toBeDefined()
+    return w!
+  })
+
+/** 목록을 끝까지 내린다. */
+async function reachEnd() {
+  const watcher = await waitForEnd()
+  await act(async () => intersect(watcher))
+}
+
+type Asked = { search: string; cursor: string | null }
+
+/** 검색 요청의 검색어·커서를 기록하고 reply 로 답하는 연락처 목록. 검색어 없는 요청(화면 목록)은 빈 목록. */
+function pagedReplies(reply: (req: Asked, n: number) => Response | Promise<Response>) {
+  const asked: Asked[] = []
+  const handler = http.get('/api/v1/contacts', ({ request }) => {
+    const params = new URL(request.url).searchParams
+    const search = params.get('search')
+    if (!search) return HttpResponse.json(makePage([]))
+    const req = { search, cursor: params.get('cursor') }
+    asked.push(req)
+    return reply(req, asked.length)
+  })
+  return { handler, asked, more: () => asked.filter((a) => a.cursor !== null) }
+}
+
+/** 다음 쪽이 더 있는 응답. */
+const foundWithNext = (cursor: string, ...items: ReturnType<typeof member>[]) =>
+  HttpResponse.json({ ...makePage(items), nextCursor: cursor, hasMore: true })
+
+const kim1 = () => member({ id: 1, name: '김멤버' })
+const kim2 = () => member({ id: 31, name: '김서른' })
+
+test('결과 끝에 닿으면 다음 쪽을 이어 불러오고, 그 사람도 골라 저장한다 (WP-3352)', async () => {
+  stubObserver()
+  const adds: Recorded[] = []
+  const { handler, asked } = pagedReplies(({ cursor }) => (cursor ? found(kim2()) : foundWithNext('c2', kim1())))
+  const { user } = await open('/contacts', [
+    handler,
+    http.post('/api/v1/user-groups', () => HttpResponse.json(personalDetail({ id: 99, members: [] }), { status: 201 })),
+    http.post('/api/v1/user-groups/99/members', async ({ request }) => {
+      await record(adds, request)
+      return HttpResponse.json(personalDetail({ id: 99 }))
+    }),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-name'), { target: { value: '신규 그룹' } })
+  typeSearch('김')
+  const first = await screen.findByTestId('g-member-result-MEMBER-1')
+  // 목록 자체가 스크롤하므로 그 상자를 root 로 지켜본다.
+  expect((await waitForEnd()).root).toBe(first.parentElement)
+
+  await reachEnd()
+  const second = await screen.findByTestId('g-member-result-MEMBER-31')
+  expect(asked.at(-1)).toEqual({ search: '김', cursor: 'c2' })
+  expect(screen.getByTestId('g-member-result-MEMBER-1')).toBeInTheDocument()
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByTestId('g-member-search-more')).toBeNull()
+
+  await user.click(second)
+  await user.click(screen.getByTestId('g-save'))
+  await waitFor(() => expect(screen.queryByTestId('group-form-dialog')).not.toBeInTheDocument())
+  expect(adds.map((a) => a.body)).toEqual([{ targetType: 'MEMBER', targetId: 31 }])
+})
+
+test('첫 쪽에 다 들어오면 이어 불러오기 표시가 없다 (WP-3352)', async () => {
+  const { handler } = pagedReplies(() => found(kim1()))
+  await searchInNewGroup(handler)
+
+  await screen.findByTestId('g-member-result-MEMBER-1')
+  expect(screen.queryByTestId('g-member-search-more')).toBeNull()
+})
+
+test('다음 쪽을 받는 중 검색어를 바꾸면 늦은 응답이 섞이지 않고 새 검색도 이어 불러온다 (WP-3352)', async () => {
+  stubObserver()
+  const { promise, release } = gate()
+  const { handler, asked } = pagedReplies(async ({ search, cursor }) => {
+    if (search === '김') {
+      if (!cursor) return foundWithNext('c2', kim1())
+      await promise
+      return found(kim2())
+    }
+    return cursor ? found(member({ id: 32, name: '이서른' })) : foundWithNext('d2', member({ id: 2, name: '이개발' }))
+  })
+  const spy = vi.spyOn(contactsApi, 'list')
+  await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+  await reachEnd()
+  await waitFor(() => expect(asked).toHaveLength(2))
+  const held = spy.mock.calls.findIndex(([params]) => params.search === '김' && params.cursor === 'c2')
+
+  typeSearch('이')
+  await screen.findByTestId('g-member-result-MEMBER-2')
+  await releaseAndSettle(release, spy.mock.results[held].value as Promise<unknown>)
+  expect(screen.queryByTestId('g-member-result-MEMBER-31')).toBeNull()
+
+  await reachEnd()
+  expect(await screen.findByTestId('g-member-result-MEMBER-32')).toBeInTheDocument()
+  expect(asked.at(-1)).toEqual({ search: '이', cursor: 'd2' })
+})
+
+test('검색어를 바꾼 직후에는 앞 검색의 다음 쪽을 부르지 않는다 (WP-3352)', async () => {
+  stubObserver()
+  const { handler, more } = pagedReplies(() => foundWithNext('c2', kim1()))
+  await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+  const stale = await waitForEnd()
+
+  typeSearch('이')
+  expect(screen.queryByTestId('g-member-search-more')).toBeNull()
+  // 끊기 전에 받아 둔 신호가 늦게 도는 경우.
+  await act(async () => intersect(stale))
+  await settleAbsence()
+  expect(more()).toHaveLength(0)
+})
+
+test('끝에 닿은 신호가 겹쳐도 다음 쪽은 한 번만 부른다 (WP-3352)', async () => {
+  stubObserver()
+  const { handler, more } = pagedReplies(({ cursor }) => (cursor ? found(kim2()) : foundWithNext('c2', kim1())))
+  await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+  const watcher = await waitForEnd()
+
+  await act(async () => {
+    intersect(watcher)
+    intersect(watcher)
+  })
+  await settleAbsence()
+  expect(more()).toHaveLength(1)
+  expect(await screen.findByTestId('g-member-result-MEMBER-31')).toBeInTheDocument()
+})
+
+test('다음 쪽이 실패하면 받은 목록을 두고 다시 시도한다 (WP-3352)', async () => {
+  stubObserver()
+  const { promise, release } = gate()
+  let tries = 0
+  const { handler, more } = pagedReplies(async ({ cursor }) => {
+    if (!cursor) return foundWithNext('c2', kim1())
+    if (++tries === 1) return failed()
+    await promise
+    return found(kim2())
+  })
+  const { user } = await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+
+  await reachEnd()
+  const retry = await screen.findByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })
+  expect(screen.getByTestId('g-member-result-MEMBER-1')).toBeInTheDocument()
+  expect(screen.queryByTestId('g-member-search-error')).toBeNull()
+
+  await user.click(retry)
+  await waitFor(() => expect(more()).toHaveLength(2))
+  expect(more().map((a) => a.cursor)).toEqual(['c2', 'c2'])
+  expect(retry).toHaveTextContent('불러오는 중…')
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  await act(async () => { release() })
+  expect(await screen.findByTestId('g-member-result-MEMBER-31')).toBeInTheDocument()
+  // 누른 단추가 사라져도 초점이 목록 안에 남아, 다음 Tab 이 새로 온 사람으로 간다.
+  expect(screen.getByTestId('g-member-result-MEMBER-1')).toHaveFocus()
+})
+
+test('두 쪽에 모두 온 사람은 한 번만 보인다 (WP-3352)', async () => {
+  stubObserver()
+  const { handler } = pagedReplies(({ cursor }) => (cursor ? found(kim1(), kim2()) : foundWithNext('c2', kim1())))
+  await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+
+  await reachEnd()
+  await screen.findByTestId('g-member-result-MEMBER-31')
+  expect(screen.getAllByTestId('g-member-result-MEMBER-1')).toHaveLength(1)
+})
+
+test('새 검색의 목록은 맨 위에서 시작한다 (WP-3352)', async () => {
+  const { handler } = pagedReplies(({ search }) => (search === '김' ? found(kim1()) : found(kim2())))
+  await searchInNewGroup(handler)
+  const list = (await screen.findByTestId('g-member-result-MEMBER-1')).parentElement!
+  list.scrollTop = 120
+
+  typeSearch('이')
+  const row = await screen.findByTestId('g-member-result-MEMBER-31')
+  expect(row.parentElement!.scrollTop).toBe(0)
+})
+
+test('검색어를 바꿨다 되돌린 새 첫 쪽을 받는 동안에는 앞 목록의 다음 쪽을 부르지 않는다 (WP-3352)', async () => {
+  stubObserver()
+  const { promise, release } = gate()
+  let firstPages = 0
+  const { handler, asked } = pagedReplies(async ({ cursor }) => {
+    if (cursor === 'c2') return foundWithNext('c3', kim2())
+    if (cursor) return found(member({ id: 61, name: '김예순' }))
+    if (++firstPages === 2) await promise
+    return foundWithNext('c2', kim1())
+  })
+  await searchInNewGroup(handler)
+  await screen.findByTestId('g-member-result-MEMBER-1')
+  await reachEnd()
+  await screen.findByTestId('g-member-result-MEMBER-31')
+
+  // 디바운스 전에 되돌리면 앞 「김」 목록이 그대로 남은 채 새 첫 쪽을 부른다.
+  typeSearch('이')
+  typeSearch('김')
+  await waitFor(() => expect(firstPages).toBe(2))
+  await reachEnd()
+  await settleAbsence()
+  expect(asked.filter((a) => a.cursor === 'c3')).toHaveLength(0)
+
+  await act(async () => { release() })
+  await waitFor(() => expect(screen.queryByTestId('g-member-result-MEMBER-31')).toBeNull())
+  await reachEnd()
+  expect(await screen.findByTestId('g-member-result-MEMBER-31')).toBeInTheDocument()
+  expect(asked.at(-1)).toEqual({ search: '김', cursor: 'c2' })
+})
+
 // ── 관리자 조직도 편집 ─────────────────────────────────────────────
 
 // 일반 사용자는 조직도 헤더 ＋ 도, 조직도 노드의 하위 추가·수정·삭제 액션도 없다(읽기 전용).

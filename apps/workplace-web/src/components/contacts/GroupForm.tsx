@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import {
   useAddGroupMember,
   useCreateUserGroup,
@@ -24,6 +25,8 @@ import {
 } from '@/hooks/queries/useUserGroupMutations'
 import { extractApiError } from '@/lib/api-error'
 import { BUSY_PRIMARY_CLASS } from '@/lib/busyControl'
+import { contactRowKey } from '@/lib/contactRows'
+import { flattenUniqueCursorPages } from '@/lib/cursorPaging'
 import { cn } from '@/lib/utils'
 import { type UserGroupFormData, userGroupSchema } from '@/lib/validations/userGroup'
 import type { ContactSummary } from '@/types/contact'
@@ -78,6 +81,23 @@ const LOCKED_REMOVE_CLASS = 'cursor-progress text-muted-foreground/50 hover:text
 /** 멤버 검색에 맞는 사람이 없을 때의 문구 — 보이는 글과 낭독이 함께 쓴다(WP-3336). */
 const NO_MATCH_TEXT = '검색 결과가 없습니다'
 
+/** 받은 검색 결과와 그 다음 쪽 — 어느 검색의 것인지 함께 들고 있는다(WP-3352). */
+interface SearchResults {
+  /** 이 결과를 받은 검색 순번 — 지금 순번과 다르면 앞 검색의 것이라 다음 쪽을 부르지 않는다. */
+  seq: number
+  term: string
+  items: ContactSummary[]
+  /** 다음 쪽 커서. 끝이면 null. */
+  nextCursor: string | null
+  /** 다음 쪽을 받는 중. */
+  loading: boolean
+  /** 다음 쪽을 받지 못함 — 다시 시도하는 동안에도 켜 둔다. */
+  failed: boolean
+}
+
+/** 받은 결과가 없는 상태 — 새 검색에 앞 검색의 다음 쪽 표시가 남지 않게 통째로 갈아 끼운다(WP-3352). */
+const NO_RESULTS: SearchResults = { seq: 0, term: '', items: [], nextCursor: null, loading: false, failed: false }
+
 /** 개인/공유 그룹 생성·편집 + 멤버 통합 검색 피커. visibility prop 으로 그룹 종류를 구분. */
 export function GroupForm({
   open, onOpenChange, group, parentOptions, visibility = 'PERSONAL', defaultParentId = null,
@@ -94,15 +114,23 @@ export function GroupForm({
 
   const [picked, setPicked] = useState<PickedMember[]>([])
   const [memberSearch, setMemberSearch] = useState('')
-  const [results, setResults] = useState<ContactSummary[]>([])
+  const [results, setResults] = useState<SearchResults>(NO_RESULTS)
   // 지금 검색어의 검색 상태(WP-3336) — 응답 전이면 null. 실패를 「맞는 사람 없음」과 가른다.
   // retrying 은 실패 뒤 다시 시도하는 중 — 안내를 띄운 채 단추만 잠근다.
   const [outcome, setOutcome] = useState<'ok' | 'failed' | 'retrying' | null>(null)
-  const noMatch = outcome === 'ok' && results.length === 0
+  const noMatch = outcome === 'ok' && results.items.length === 0
   // 검색 요청 순번 — 순번이 지난 요청의 응답·실패는 버린다(WP-3275).
   const searchSeq = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const resultListRef = useRef<HTMLDivElement>(null)
+  const resultListRef = useRef<HTMLDivElement | null>(null)
+  // 결과 상자 — 「다시 시도」 초점용 ref 와 이어 불러오기의 스크롤 root(state)를 함께 채운다(WP-3352).
+  const [resultList, setResultList] = useState<HTMLDivElement | null>(null)
+  const setResultListNode = useCallback((node: HTMLDivElement | null) => {
+    resultListRef.current = node
+    setResultList(node)
+  }, [])
+  // 다음 쪽을 받는 중인 검색 순번 — 다시 그리기 전에 또 불려도 요청이 겹치지 않게 ref 로 둔다(WP-3352).
+  const loadingMoreSeq = useRef<number | null>(null)
   // 실제로 보내는 검색어 — 끝에 공백만 더한 것은 같은 검색이다(WP-3336).
   const term = memberSearch.trim()
   // 저장 회차(WP-3275) — 창을 여닫을 때마다 새 객체로 바꾼다. 앞 저장은 자기 회차만 고치고 새 창은 건드리지 않는다.
@@ -133,29 +161,31 @@ export function GroupForm({
     }
     setCreatedId(null)
     setMemberSearch('')
-    setResults([])
+    setResults(NO_RESULTS)
     setOutcome(null)
   }, [open, group, form, defaultParentId])
 
   // 멤버 검색 — contacts 통합 목록 재사용. 디바운스와 「다시 시도」가 함께 쓴다(WP-3336).
   const runSearch = useCallback((search: string) => {
     const seq = ++searchSeq.current
-    const finish = (items: ContactSummary[], next: 'ok' | 'failed') => {
+    const finish = (found: SearchResults, next: 'ok' | 'failed') => {
       // 그새 검색어가 바뀌었으면 늦게 온 응답·실패가 지금 목록을 덮지 않게 버린다(WP-3275).
       if (seq !== searchSeq.current) return
-      setResults(items)
+      // 새 검색의 목록은 맨 위에서 시작한다 — 앞 목록의 스크롤 자리가 남으면 곧바로 다음 쪽을 부른다(WP-3352).
+      if (resultListRef.current) resultListRef.current.scrollTop = 0
+      setResults(found)
       setOutcome(next)
     }
     contactsApi
       .list({ search })
-      .then((r) => finish(r.data.items, 'ok'))
-      .catch(() => finish([], 'failed'))
+      .then((r) => finish({ ...NO_RESULTS, seq, term: search, items: r.data.items, nextCursor: r.data.nextCursor }, 'ok'))
+      .catch(() => finish(NO_RESULTS, 'failed'))
   }, [])
 
   // 디바운스 300ms. 새 응답이 올 때까지 앞 목록은 그대로 둔다(글자마다 목록이 사라졌다 나타나지 않게).
   useEffect(() => {
     if (!term) {
-      setResults([])
+      setResults(NO_RESULTS)
       return
     }
     const handle = setTimeout(() => runSearch(term), 300)
@@ -165,6 +195,47 @@ export function GroupForm({
       clearTimeout(handle)
     }
   }, [term, runSearch])
+
+  // 다음 쪽 이어 불러오기(WP-3352). 순번은 늘리지 않고 견주기만 해, 그새 검색이 바뀌었으면 부르지 않고 늦은 응답·실패도 버린다(WP-3275).
+  // 검색어를 바꿨다 되돌린 때도 순번이 달라 막힌다 — 앞 목록의 다음 쪽이 새 첫 쪽 뒤에 붙으면 사이의 사람이 빠진다.
+  const loadMore = useCallback(() => {
+    const { seq, term: loadedTerm, nextCursor, failed: retrying } = results
+    if (seq !== searchSeq.current || !nextCursor || loadingMoreSeq.current === seq) return
+    loadingMoreSeq.current = seq
+    setResults((prev) => ({ ...prev, loading: true }))
+    const finish = (apply: (prev: SearchResults) => SearchResults) => {
+      if (seq !== searchSeq.current) return
+      loadingMoreSeq.current = null
+      setResults(apply)
+    }
+    contactsApi
+      .list({ search: loadedTerm, cursor: nextCursor })
+      .then((r) => {
+        // 누른 「다시 시도」(목록의 마지막 단추)는 성공하면 사라진다 — 초점을 바로 앞 사람에게 옮겨 이어서 새로 온 사람으로 갈 수 있게 한다.
+        const buttons = resultListRef.current?.querySelectorAll('button')
+        if (retrying && seq === searchSeq.current && buttons && document.activeElement === buttons[buttons.length - 1]) {
+          buttons[buttons.length - 2]?.focus()
+        }
+        finish((prev) => ({
+          ...prev,
+          // 쪽을 받는 사이 이름이 바뀐 사람은 두 쪽에 모두 올 수 있다 — 한 번만 보인다.
+          items: flattenUniqueCursorPages([prev, r.data], contactRowKey),
+          nextCursor: r.data.nextCursor,
+          loading: false,
+          failed: false,
+        }))
+      })
+      .catch(() => finish((prev) => ({ ...prev, loading: false, failed: true })))
+  }, [results])
+
+  // 목록 끝 공용 푸터에 넘기는 모양(load-more-footer 어댑터 계약) — 검색어가 바뀐 앞 결과는 다음 쪽이 없는 것으로 본다(WP-3352).
+  const moreQuery = {
+    hasNextPage: results.term === term && results.nextCursor !== null,
+    isFetching: results.loading,
+    isFetchingNextPage: results.loading,
+    isFetchNextPageError: results.failed,
+    fetchNextPage: loadMore,
+  }
 
   const isPicked = (c: ContactSummary) => picked.some((p) => sameMember(p, toPicked(c)))
 
@@ -370,11 +441,11 @@ export function GroupForm({
               text={NO_MATCH_TEXT}
               testId="g-member-search-status"
             />
-            {results.length > 0 && (
-              <div ref={resultListRef} className="max-h-40 overflow-y-auto rounded-md border">
-                {results.map((c) => (
+            {results.items.length > 0 && (
+              <div ref={setResultListNode} className="max-h-40 overflow-y-auto rounded-md border">
+                {results.items.map((c) => (
                   <button
-                    key={`${c.type}-${c.id}`}
+                    key={contactRowKey(c)}
                     type="button"
                     data-testid={`g-member-result-${c.type}-${c.id}`}
                     onClick={() => togglePick(c)}
@@ -395,6 +466,14 @@ export function GroupForm({
                     {isPicked(c) && <span className="shrink-0 text-xs text-primary">선택됨</span>}
                   </button>
                 ))}
+                {/* 맞는 사람이 첫 쪽보다 많으면 끝까지 내릴 때 이어 불러온다(WP-3352). */}
+                <LoadMoreFooter
+                  query={moreQuery}
+                  root={resultList}
+                  enabled={resultList !== null}
+                  className="py-2"
+                  data-testid="g-member-search-more"
+                />
               </div>
             )}
             <div className="flex flex-wrap gap-1" data-testid="g-picked">
