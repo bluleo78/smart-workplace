@@ -381,8 +381,8 @@ export const driveApi = {
   },
 
   // 버전 이력(#79)
-  listVersions: (driveFileId: number) =>
-    client.get<DriveFileVersion[]>(`/drive/files/${driveFileId}/versions`),
+  listVersions: (driveFileId: number, signal?: AbortSignal) =>
+    client.get<DriveFileVersion[]>(`/drive/files/${driveFileId}/versions`, { signal }),
 
   rollbackVersion: (driveFileId: number, versionNo: number) =>
     client.post<DriveFile>(`/drive/files/${driveFileId}/versions/${versionNo}/rollback`),

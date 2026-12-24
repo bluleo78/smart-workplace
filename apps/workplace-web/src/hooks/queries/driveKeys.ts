@@ -22,6 +22,8 @@ export const driveKeys = {
     ['drive', 'link-count', spaceId, fileIds, folderIds, targetSpaceId] as const,
   /** 링크 수 전체 prefix — 이동이 실패해 창이 남으면 다시 세게 한다(그사이 링크가 바뀌었을 수 있다). */
   linkCountAll: () => ['drive', 'link-count'] as const,
+  /** 파일 버전 이력(WP-3418) — 버전 이력 창이 쓴다. */
+  versions: (driveFileId: number) => ['drive', 'versions', driveFileId] as const,
   trash: (spaceId: number | undefined) => ['drive', 'trash', spaceId] as const,
   quota: ['drive', 'quota'] as const,
   /** 공유받은 항목(WP-1539) — 사이드바 개수와 목록 화면이 같은 키를 쓴다. */

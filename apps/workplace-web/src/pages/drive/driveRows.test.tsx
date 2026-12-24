@@ -6,11 +6,13 @@
 // drive.spec.ts · drive-file-rename.spec.ts · drive-missing-blob.spec.ts · drive-versioning.spec.ts · drive-bulk.spec.ts · drive-dnd-move.spec.ts ·
 // drive-space-members.spec.ts(보기 전용 롤백 없음).
 // 호버로만 보이는 ⋯·포커스 복원·IME·끌어 옮기기·선택 범위는 각 E2E(@input)가 지킨다.
+import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { renderScreen } from '@/test/renderScreen'
 import type { DriveFile, DriveFolder, DriveSpace } from '@/types/drive'
@@ -299,10 +301,12 @@ describe('버전 이력', () => {
     createVersion({ versionNo: 1, fileId: 10, sizeBytes: 100, current: false }),
   ]
 
-  async function openVersions(onRollback: () => void) {
+  /** extra 핸들러는 기본 응답보다 앞에 둔다 — 실패·지연 응답을 끼울 때 쓴다(WP-3418). */
+  async function openVersions(onRollback: () => void, extra: RequestHandler[] = [], beforeOpen: () => void = () => {}) {
     const file = createFile({ id: 5, name: 'doc.txt', versionCount: 2 })
     const view = await openDrive({ folders: [], files: [file] }, {
       handlers: [
+        ...extra,
         http.get(`${API}/files/5/versions`, () => HttpResponse.json(versions)),
         http.post(`${API}/files/5/versions/1/rollback`, () => {
           onRollback()
@@ -311,9 +315,15 @@ describe('버전 이력', () => {
       ],
     })
     expect(await screen.findByTestId('version-badge')).toHaveTextContent('v2')
-    const menu = await openRowMenu(view.user, 'doc.txt')
-    await view.user.click(within(menu).getByRole('menuitem', { name: '버전 이력' }))
-    return { ...view, modal: await screen.findByTestId('version-history-modal') }
+    beforeOpen()
+    return { ...view, modal: await openModal(view.user) }
+  }
+
+  /** 행 ⋯ 메뉴 「버전 이력」으로 창을 연다. */
+  async function openModal(user: User) {
+    const menu = await openRowMenu(user, 'doc.txt')
+    await user.click(within(menu).getByRole('menuitem', { name: '버전 이력' }))
+    return screen.findByTestId('version-history-modal')
   }
 
   // #79·#792·#829·#815: 버전 행(현재 표시·크기 포맷), 닫기 버튼 하나·하단 「취소」, 롤백은 확인을 거쳐서만 요청한다.
@@ -354,6 +364,187 @@ describe('버전 이력', () => {
     expect(screen.getByTestId('version-history-modal')).toBeInTheDocument()
     expect(rollbacks).toBe(0)
     expect(screen.getByTestId('version-row-2')).toHaveTextContent('현재')
+  })
+
+  /** v1 롤백 — 행 단추를 누르고 확인창까지 누른다. */
+  async function rollbackV1(user: User) {
+    await user.click(await screen.findByTestId('rollback-1'))
+    await screen.findByTestId('rollback-confirm-dialog')
+    await user.click(screen.getByTestId('rollback-confirm-action'))
+  }
+
+  /** 목록 GET — failOn 번째 호출만 500, 나머지는 정상 목록. */
+  function versionsFailingOn(failOn: number) {
+    let calls = 0
+    return http.get(`${API}/files/5/versions`, () =>
+      ++calls === failOn ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(versions),
+    )
+  }
+
+  // WP-3418: 실패를 삼키면 아무 반응이 없거나 빈 창이 떠 사용자가 알 수 없다.
+  test('롤백에 실패하면 알리고 목록은 그대로이며 다시 롤백할 수 있다', async () => {
+    const { user } = await openVersions(() => {}, [
+      http.post(`${API}/files/5/versions/1/rollback`, () => new HttpResponse(null, { status: 500 })),
+    ])
+    await rollbackV1(user)
+    expect(await screen.findByText('이 버전으로 롤백하지 못했습니다')).toBeInTheDocument()
+    expect(screen.getByTestId('version-row-2')).toHaveTextContent('현재')
+    expect(screen.getByTestId('version-row-1')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('rollback-1')).toBeEnabled())
+  })
+
+  test('롤백 뒤 목록만 새로 받지 못하면 롤백 실패라 하지 않고 목록 위에 다시 시도를 보인다', async () => {
+    let rollbacks = 0
+    const { user } = await openVersions(() => rollbacks++, [versionsFailingOn(2)])
+    await rollbackV1(user)
+    const error = await screen.findByTestId('version-history-error')
+    expect(error).toHaveTextContent('버전 이력을 새로 고치지 못했습니다')
+    expect(screen.getByTestId('version-row-2')).toBeInTheDocument()
+    expect(rollbacks).toBe(1)
+    expect(screen.queryByText('이 버전으로 롤백하지 못했습니다')).not.toBeInTheDocument()
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    await waitFor(() => expect(screen.queryByTestId('version-history-error')).not.toBeInTheDocument())
+  })
+
+  test('다운로드에 실패하면 알린다', async () => {
+    const { user } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions/1/download`, () => new HttpResponse(null, { status: 500 })),
+    ])
+    const row = await screen.findByTestId('version-row-1')
+    await user.click(within(row).getByRole('button', { name: '다운로드' }))
+    expect(await screen.findByText('파일을 내려받지 못했습니다')).toBeInTheDocument()
+  })
+
+  test('목록을 불러오지 못하면 창 안에 실패를 보이고, 다시 시도하면 목록이 나온다', async () => {
+    const { user } = await openVersions(() => {}, [versionsFailingOn(1)])
+    const error = await screen.findByTestId('version-history-error')
+    expect(error).toHaveTextContent('버전 이력을 불러오지 못했습니다')
+    expect(screen.queryByTestId('version-row-2')).not.toBeInTheDocument()
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    expect(await screen.findByTestId('version-row-2')).toBeInTheDocument()
+    expect(screen.queryByTestId('version-history-error')).not.toBeInTheDocument()
+  })
+
+  test('목록을 받는 동안 「불러오는 중…」을 보인다', async () => {
+    const hold = gate()
+    const { modal } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions`, async () => {
+        await hold.promise
+        return HttpResponse.json(versions)
+      }),
+    ])
+    expect(within(modal).getByText('불러오는 중…')).toBeInTheDocument()
+    hold.release()
+    expect(await screen.findByTestId('version-row-2')).toBeInTheDocument()
+    expect(within(modal).queryByText('불러오는 중…')).not.toBeInTheDocument()
+  })
+
+  /** 롤백이 반영된 목록 — v1 을 복사한 v3 이 현재다. */
+  const rolledBack = [createVersion({ versionNo: 3, fileId: 12, sizeBytes: 100, current: true }), ...versions.map((v) => ({ ...v, current: false }))]
+
+  // 서버는 롤백했는데 응답만 끊기면, 옛 목록을 그대로 둘 때 사용자가 또 눌러 버전이 하나 더 쌓인다.
+  test('롤백 응답이 끊겨도 목록을 다시 받아 실제로 된 결과를 보인다', async () => {
+    let calls = 0
+    const { user } = await openVersions(() => {}, [
+      http.post(`${API}/files/5/versions/1/rollback`, () => HttpResponse.error()),
+      http.get(`${API}/files/5/versions`, () => HttpResponse.json(++calls === 1 ? versions : rolledBack)),
+    ])
+    await rollbackV1(user)
+    expect(await screen.findByText(/이 버전으로 롤백하지 못했습니다/)).toBeInTheDocument()
+    expect(await screen.findByTestId('version-row-3')).toHaveTextContent('현재')
+    expect(screen.getByTestId('version-row-2')).not.toHaveTextContent('현재')
+  })
+
+  test('롤백 뒤 목록을 받는 중에 닫았다 다시 열어도 옛 목록을 보이지 않는다', async () => {
+    let calls = 0
+    const hold = gate()
+    const { user, modal } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions`, async () => {
+        if (++calls === 1) return HttpResponse.json(versions)
+        await hold.promise
+        return HttpResponse.json(rolledBack)
+      }),
+    ])
+    await rollbackV1(user)
+    await waitFor(() => expect(calls).toBe(2))
+    await user.click(within(modal).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('version-history-modal')).not.toBeInTheDocument())
+
+    const reopened = await openModal(user)
+    expect(within(reopened).getByText('불러오는 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('version-row-2')).not.toBeInTheDocument()
+    hold.release()
+    expect(await screen.findByTestId('version-row-3')).toHaveTextContent('현재')
+  })
+
+  test('목록 실패 안내에 서버가 준 사유를 함께 보인다', async () => {
+    await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions`, () => HttpResponse.json({ status: 404, message: '파일을 찾을 수 없습니다.' }, { status: 404 })),
+    ])
+    expect(await screen.findByTestId('version-history-error')).toHaveTextContent('파일을 찾을 수 없습니다.')
+  })
+
+  // 연결이 끊긴 채 열면 조회가 멈춰(paused) 「불러오는 중…」에 머물면 안 된다.
+  test('오프라인으로 창을 열면 실패 안내와 다시 시도를 보인다', async () => {
+    onTestFinished(() => act(() => onlineManager.setOnline(true)))
+    await openVersions(
+      () => {},
+      [http.get(`${API}/files/5/versions`, () => HttpResponse.error())],
+      // 드라이브 목록은 받은 뒤에 끊는다.
+      () => act(() => onlineManager.setOnline(false)),
+    )
+    const error = await screen.findByTestId('version-history-error')
+    expect(error).toHaveTextContent('버전 이력을 불러오지 못했습니다')
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
+  })
+
+  test('다시 시도하는 동안 실패 안내가 남는다', async () => {
+    let calls = 0
+    const hold = gate()
+    const { user } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions`, async () => {
+        if (++calls === 1) return new HttpResponse(null, { status: 500 })
+        await hold.promise
+        return HttpResponse.json(versions)
+      }),
+    ])
+    await clickRetryAndExpectErrorKept(user, 'version-history-error', () => calls)
+    hold.release()
+    expect(await screen.findByTestId('version-row-2')).toBeInTheDocument()
+  })
+
+  // 다시 열 때 옛 목록을 잠깐이라도 보이면 지난 버전을 현재로 알고 누를 수 있다.
+  test('창을 닫았다 다시 열면 옛 목록 대신 「불러오는 중…」 뒤 새 목록을 보인다', async () => {
+    let calls = 0
+    const hold = gate()
+    const { user, modal } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions`, async () => {
+        if (++calls === 1) return HttpResponse.json(versions)
+        await hold.promise
+        return HttpResponse.json([createVersion({ versionNo: 3, fileId: 12, current: true }), { ...versions[0], current: false }])
+      }),
+    ])
+    expect(await screen.findByTestId('version-row-1')).toBeInTheDocument()
+    await user.click(within(modal).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('version-history-modal')).not.toBeInTheDocument())
+
+    const reopened = await openModal(user)
+    await waitFor(() => expect(calls).toBe(2))
+    expect(within(reopened).getByText('불러오는 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('version-row-1')).not.toBeInTheDocument()
+    hold.release()
+    expect(await screen.findByTestId('version-row-3')).toBeInTheDocument()
+  })
+
+  // 다운로드 오류 본문은 Blob 이라 비동기로 읽어야 서버 사유가 보인다.
+  test('다운로드 실패에 서버의 한국어 사유가 있으면 그 문구를 알린다', async () => {
+    const message = '원본 파일이 없어 내려받을 수 없습니다.'
+    const { user } = await openVersions(() => {}, [
+      http.get(`${API}/files/5/versions/1/download`, () => HttpResponse.json({ status: 404, error: 'Not Found', message }, { status: 404 })),
+    ])
+    const row = await screen.findByTestId('version-row-1')
+    await user.click(within(row).getByRole('button', { name: '다운로드' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
   })
 })
 
