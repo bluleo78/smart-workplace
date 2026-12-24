@@ -77,9 +77,15 @@ class MailAttachmentResolver {
 
   /** 화면·저장에 쓰는 첨부 이름 — 파일명, 없거나 빈칸이면 attachment-{id}(첨부 모아보기 목록과 같은 규칙). */
   static String displayNameOf(AttachmentDownloadContext ctx) {
-    return StringUtils.hasText(ctx.filename())
-        ? ctx.filename()
-        : UNNAMED_PREFIX + ctx.attachmentId();
+    return displayNameOf(ctx.filename(), ctx.attachmentId());
+  }
+
+  /**
+   * 정리한 이름(MailAttachmentNames.display)과 email_attachment.id 로 보이는 이름을 정한다 — 첨부 모아보기 목록도
+   * 쓴다(WP-3474).
+   */
+  static String displayNameOf(String cleanedName, long attachmentId) {
+    return StringUtils.hasText(cleanedName) ? cleanedName : UNNAMED_PREFIX + attachmentId;
   }
 
   /**

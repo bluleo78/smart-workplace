@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 
 import com.workplace.mail.dto.ParsedAttachment;
+import com.workplace.mail.util.MailAttachmentNames;
 import com.workplace.mail.util.MailAttachmentSizes;
 import java.util.Collection;
 import java.util.List;
@@ -34,13 +35,15 @@ public class EmailAttachmentRepository {
    * content_attachment 조인에서 읽고, content_attachment_id·content_hash 도 반환한다. provider 로 IMAP/Graph
    * 다운로드 경로를 분기한다.
    *
+   * <p>filename 은 저장된 원본이 아니라 정리한 이름이다({@link MailAttachmentNames}, WP-3474) — 이름으로 쓸 글자가 없으면 null.
+   *
    * <p>providerAttachmentId: Graph 첨부의 안정 id — V91 이전 동기화 행은 null. IMAP 행도 null.
    */
   public record AttachmentDownloadContext(
       long attachmentId,
       long contentAttachmentId, // 신규 — content_attachment manifest 링크
       String contentHash, // 신규 — content_attachment.content_hash (nullable, 미계산=null)
-      String filename, // content_attachment 출처
+      String filename, // content_attachment 출처(정리한 이름, WP-3474)
       String contentType, // content_attachment 출처
       int ordinal, // email_attachment.ordinal (안정 좌표)
       long accountId,
@@ -86,7 +89,7 @@ public class EmailAttachmentRepository {
                   r.get(EMAIL_ATTACHMENT.ID),
                   caId == null ? 0L : caId,
                   r.get(CONTENT_ATTACHMENT.CONTENT_HASH),
-                  r.get(CONTENT_ATTACHMENT.FILENAME),
+                  MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)),
                   r.get(CONTENT_ATTACHMENT.CONTENT_TYPE),
                   r.get(EMAIL_ATTACHMENT.ORDINAL) == null ? 0 : r.get(EMAIL_ATTACHMENT.ORDINAL),
                   r.get(EMAIL_MESSAGE.ACCOUNT_ID),
@@ -236,6 +239,8 @@ public class EmailAttachmentRepository {
    * 내 메일 첨부 메타를 한 번에 조회한다(WP-577 임시저장의 전달 원본 첨부) — {@link #findInlineSourceMeta} 와 같은 소유 규칙. 남의
    * 것·없는 것·비활성 계정의 것은 결과에서 빠진다(원본 메일이 지워지면 상세 조회에서 사라지게).
    *
+   * <p>filename 은 정리한 이름이다(WP-3474, {@link MailAttachmentNames}) — 전달·임시저장 칩과 다시 보내는 파트가 이 이름을 쓴다.
+   *
    * @return email_attachment.id → 메타(순서 없음). 빈 입력이면 쿼리 없이 빈 맵
    */
   public Map<Long, InlineSourceMeta> findOwnedMetas(long userId, Collection<Long> attachmentIds) {
@@ -255,7 +260,7 @@ public class EmailAttachmentRepository {
             r -> r.get(EMAIL_ATTACHMENT.ID),
             r ->
                 new InlineSourceMeta(
-                    r.get(CONTENT_ATTACHMENT.FILENAME),
+                    MailAttachmentNames.display(r.get(CONTENT_ATTACHMENT.FILENAME)),
                     r.get(CONTENT_ATTACHMENT.CONTENT_TYPE),
                     // WP-1329: IMAP 서버에서 받은 첨부의 저장 크기는 base64 인코딩 크기 — 실제 크기 추정으로 바꿔 돌려준다
                     MailAttachmentSizes.estimatedRawBytes(

@@ -16,6 +16,13 @@ public final class SafeFileNames {
   public static final String FORBIDDEN_CLASS =
       "/\\\\\\p{Cc}\\u2028\\u2029\\u202A-\\u202E\\u2066-\\u2069";
 
+  /**
+   * {@link #FORBIDDEN_CLASS} 와 같은 글자의 PostgreSQL 정규식(WP-3474) — 정리한 이름으로 DB 에서 검색할 때 쓴다. PG 에는 제어
+   * 문자 속성 클래스가 없어 범위로 적는다. 두 규칙이 갈리지 않는지는 SafeFileNamesPgRegexTest 가 확인한다.
+   */
+  public static final String FORBIDDEN_PG_REGEX =
+      "[/\\\\\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]";
+
   private static final Pattern FORBIDDEN_CHARS = Pattern.compile("[" + FORBIDDEN_CLASS + "]");
 
   /** 이름 저장 칸 길이(문자 수) — file.original_name·drive_file.name·폴더 이름이 모두 varchar(255)(WP-561). */
@@ -95,7 +102,12 @@ public final class SafeFileNames {
 
   /** 고칠 수 없는 이름의 공통 정리 — NFC, 금지 문자 "_" 치환, 앞뒤 공백 제거(길이 맞춤 전). */
   private static String cleaned(String raw) {
-    return FORBIDDEN_CHARS.matcher(UnicodeNames.toNfc(raw)).replaceAll("_").strip();
+    return replaceForbidden(raw).strip();
+  }
+
+  /** NFC 로 맞추고 금지 문자를 "_" 로만 바꾼다(WP-3474) — 정리한 이름과 견줄 검색어처럼 앞뒤 공백·길이는 그대로 둬야 하는 값에 쓴다. */
+  public static String replaceForbidden(String raw) {
+    return FORBIDDEN_CHARS.matcher(UnicodeNames.toNfc(raw)).replaceAll("_");
   }
 
   /**

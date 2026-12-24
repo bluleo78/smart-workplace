@@ -79,6 +79,35 @@ describe('findCidAttachment', () => {
   })
 })
 
+describe('정리한 첨부 이름과 cid 매칭 (WP-3474)', () => {
+  const list = [att({ id: 1, filename: 'img_1.png' })]
+
+  it('금지 문자를 정리한 이름으로도 찾는다', () => {
+    expect(findCidAttachment('img/1.png', list)?.id).toBe(1)
+    expect(findCidAttachment('img/1.png@01d', list)?.id).toBe(1)
+    expect(findCidAttachment('other.png', list)).toBeUndefined()
+  })
+  it('본문의 따옴표 참조에서도 찾는다', () => {
+    expect(resolveCidTargets('<img src="cid:img/1.png@01D">', list).map((t) => t.att.id)).toEqual([1])
+  })
+  it('양방향 제어 문자가 든 cid 는 정리한 이름을 찾는다', () => {
+    expect(findCidAttachment('a\u202Eb.png', [att({ id: 3, filename: 'a_b.png' })])?.id).toBe(3)
+  })
+  it('NFD cid 는 NFC 이름을 찾는다', () => {
+    const nfc = '사진.png'.normalize('NFC')
+    expect(findCidAttachment(nfc.normalize('NFD'), [att({ id: 2, filename: nfc })])?.id).toBe(2)
+  })
+  it('Content-ID 일치가 정리한 이름 일치보다 앞선다', () => {
+    const both = [...list, att({ id: 2, filename: 'y.png', contentId: '<img/1.png>' })]
+    expect(findCidAttachment('img/1.png', both)?.id).toBe(2)
+  })
+  it('정리하면 빈 cid 는 이름 없는 첨부와 맞지 않는다', () => {
+    const unnamed = [att({ id: 1 }), att({ id: 2, filename: '' })]
+    expect(findCidAttachment(' ', unnamed)).toBeUndefined()
+    expect(findCidAttachment('@01d', unnamed)).toBeUndefined()
+  })
+})
+
 describe('replaceCidRefs', () => {
   it('맵에 있는 참조만 치환하고 나머지는 보존', () => {
     const html = '<img src="cid:A.png" width="10"><img src=\'cid:b.png\'>'

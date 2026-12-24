@@ -71,12 +71,14 @@ public class MailExtractCopyStore {
    * @return 생성된 file.id
    */
   public long store(byte[] content, String filename, String mime, long uploaderId) {
-    String relativePath = pathBuilder.build(StorageDomain.MAIL_EXTRACT, filename);
+    // WP-3474: 이름은 여기서도 정리한다 — file 행은 이 사본을 읽는 곳(추출·점검)에 그대로 보인다
+    String name = SafeFileNames.sanitize(filename, "attachment");
+    String relativePath = pathBuilder.build(StorageDomain.MAIL_EXTRACT, name);
     fileStore.storeBytes(relativePath, content);
     registerRollbackCleanup(relativePath);
     OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     return dsl.insertInto(FILE)
-        .set(FILE.ORIGINAL_NAME, SafeFileNames.fitLength(filename))
+        .set(FILE.ORIGINAL_NAME, name)
         .set(FILE.STORED_NAME, relativePath.substring(relativePath.lastIndexOf('/') + 1))
         .set(FILE.MIME_TYPE, mime)
         .set(FILE.SIZE_BYTES, (long) content.length)

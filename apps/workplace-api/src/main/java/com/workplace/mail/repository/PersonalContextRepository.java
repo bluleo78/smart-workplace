@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.EMAIL_CONTENT;
 import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 
+import com.workplace.mail.util.MailAttachmentNames;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -107,6 +108,9 @@ public class PersonalContextRepository {
         .where(EMAIL_ATTACHMENT.MESSAGE_ID.eq(messageId))
         .orderBy(EMAIL_ATTACHMENT.ORDINAL.asc().nullsLast(), EMAIL_ATTACHMENT.ID.asc())
         .limit(ATTACHMENT_ROWS_MAX)
-        .fetch(r -> new AttachmentRow(r.value1(), r.value2(), r.value3()));
+        // WP-3474: 저장된 원본 이름은 정리해서 AI 맥락에 넣는다
+        .fetch(
+            r ->
+                new AttachmentRow(MailAttachmentNames.display(r.value1()), r.value2(), r.value3()));
   }
 }
