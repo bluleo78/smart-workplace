@@ -165,10 +165,10 @@ public class SharePointLibraryService {
   /**
    * 항목마다 {@code work} 를 최대 {@link #MAX_PARALLEL} 개씩 나란히 실행해 {@code items} 순서대로 모은다(WP-3421).
    *
-   * <p>풀은 호출마다 연다 — Graph GET 에는 요청 제한 시간이 없어, 공용 풀이면 멈춘 호출 하나가 다른 사용자의 조회까지 막는다. {@code close()} 가
-   * 돌던 호출을 끝까지 기다리므로 401 재시도가 옛 토큰 호출과 겹치지 않는다. 결과를 순서대로 모으다 실패를 만나면 그때까지 시작하지 않은 항목을 취소하고 원래 예외를
-   * 그대로 던진다(호출부와 {@link SharePointTokenCall} 이 형을 보고 판단한다). {@code work} 는 다른 스레드에서 돌므로 DB·테넌트 문맥을
-   * 쓰지 않는다.
+   * <p>풀은 호출마다 연다 — 멈춘 조회도 {@link GraphApiClient} 의 읽기 제한 시간까지는 자리를 차지하므로, 공용 풀이면 그동안 다른 사용자의 조회까지
+   * 막는다. {@code close()} 가 돌던 호출을 끝까지 기다리므로 401 재시도가 옛 토큰 호출과 겹치지 않는다. 결과를 순서대로 모으다 실패를 만나면 그때까지
+   * 시작하지 않은 항목을 취소하고 원래 예외를 그대로 던진다(호출부와 {@link SharePointTokenCall} 이 형을 보고 판단한다). {@code work} 는
+   * 다른 스레드에서 돌므로 DB·테넌트 문맥을 쓰지 않는다.
    */
   private static <T, R> List<R> inParallel(List<T> items, Function<T, R> work) {
     if (items.size() <= 1) {

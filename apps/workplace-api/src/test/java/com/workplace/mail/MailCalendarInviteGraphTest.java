@@ -11,12 +11,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.workplace.calendar.service.CalendarService;
+import com.workplace.mail.dto.BodyTarget;
 import com.workplace.mail.dto.CalendarInvite;
 import com.workplace.mail.dto.ParsedMessage;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphCalendarClient;
 import com.workplace.mail.repository.EmailFolderRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
+import com.workplace.mail.service.GraphBodyLoader;
+import com.workplace.mail.service.GraphBodyLoader.GraphAttachmentItem;
+import com.workplace.mail.service.GraphBodyLoader.GraphAttachmentList;
 import com.workplace.mail.service.GraphBodyLoader.GraphMessageBody;
 import com.workplace.mail.service.GraphBodyLoader.ItemBody;
 import com.workplace.mail.service.GraphTokenService;
@@ -30,6 +35,7 @@ import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -48,6 +54,7 @@ import org.springframework.transaction.annotation.Transactional;
 class MailCalendarInviteGraphTest extends ExternalClientMockedTestBase {
 
   @Autowired DSLContext dsl;
+  @Autowired GraphBodyLoader graphBodyLoader;
   @Autowired MailMessageService messageService;
   @Autowired MailInviteService inviteService;
   @Autowired EmailMessageRepository messageRepo;
@@ -183,6 +190,63 @@ class MailCalendarInviteGraphTest extends ExternalClientMockedTestBase {
     assertThat(inv.canRespond()).isTrue();
     // 원문 MIME 의 From(lead@corp.com)이 ORGANIZER 와 같다 — Graph 경로도 IMAP 과 같이 주최자 발송을 판정한다
     assertThat(inv.fromOrganizer()).isTrue();
+  }
+
+  /** WP-3441: 첨부가 있는 일정 메일 — 원문 조회는 먼저 failure 를 던지고 다음부터 성공한다. */
+  private void stubMeetingMessageFailingOnce(String pid, RuntimeException failure)
+      throws Exception {
+    stubMeetingMessage(pid);
+    when(graphApiClient.get(eq("T"), contains(pid + "?$select=body"), eq(GraphMessageBody.class)))
+        .thenReturn(
+            new GraphMessageBody(
+                new ItemBody("html", "<p>초대</p>"),
+                "초대",
+                true,
+                null,
+                "#microsoft.graph.eventMessageRequest"));
+    when(graphApiClient.get(
+            eq("T"), contains(pid + "/attachments?"), eq(GraphAttachmentList.class)))
+        .thenReturn(
+            new GraphAttachmentList(
+                List.of(
+                    new GraphAttachmentItem("ATT-1", "a.pdf", "application/pdf", 100L, false))));
+    when(graphApiClient.getBytes(eq("T"), eq("/me/messages/" + pid + "/$value")))
+        .thenThrow(failure)
+        .thenReturn(meetingMime());
+  }
+
+  /** 초대 원문 조회가 네트워크 오류면 아무것도 확정하지 않고, 다시 부르면 첨부가 한 번만 저장되고 초대가 기록된다. */
+  @Test
+  void inviteMimeNetworkError_storesNothing_thenRetries() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = MailTestSupport.seedGraphAccount(dsl, user);
+    long id = seedGraphMessage(accountId, "G-NET");
+    stubMeetingMessageFailingOnce(
+        "G-NET", new MailSyncException("Graph API 네트워크 오류", new IOException("timeout")));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, id).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(user, target, null)).isFalse();
+    assertThat(messageRepo.findBodyTarget(accountId, id).orElseThrow().bodyFetchedAt()).isNull();
+    var before = messageRepo.findDetailByIdAndUser(user, id).orElseThrow();
+    assertThat(before.attachments()).isEmpty();
+    assertThat(before.bodyHtml()).isNull();
+
+    assertThat(graphBodyLoader.loadBody(user, target, null)).isTrue();
+    assertThat(messageRepo.findDetailByIdAndUser(user, id).orElseThrow().attachments()).hasSize(1);
+    assertThat(messageService.get(user, id, false).calendarInvite()).isNotNull();
+  }
+
+  /** 초대 원문 조회가 Graph 오류 응답이면 초대 없이 적재를 마친다. */
+  @Test
+  void inviteMimeErrorResponse_completesWithoutInvite() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = MailTestSupport.seedGraphAccount(dsl, user);
+    long id = seedGraphMessage(accountId, "G-ERR");
+    stubMeetingMessageFailingOnce("G-ERR", new MailSyncException("Graph API 호출 실패: 500"));
+    BodyTarget target = messageRepo.findBodyTarget(accountId, id).orElseThrow();
+
+    assertThat(graphBodyLoader.loadBody(user, target, null)).isTrue();
+    assertThat(messageService.get(user, id, false).calendarInvite()).isNull();
   }
 
   /** 일반 Graph 메일은 원문을 받지 않고 카드도 없다. */

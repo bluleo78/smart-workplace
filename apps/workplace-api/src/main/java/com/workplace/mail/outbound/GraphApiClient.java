@@ -37,6 +37,13 @@ import tools.jackson.databind.ObjectMapper;
 @Slf4j
 public class GraphApiClient {
 
+  /**
+   * 조회 한 번의 제한 시간(WP-3441) — 헤더 대기와 본문 읽기 한 번의 멈춤에 각각 적용한다. {@code HttpRequest.timeout} 은 헤더까지만 재므로
+   * 본문은 멈춘 시간으로 따로 잰다. 전체 상한이 아니라서 큰 메일·첨부는 데이터가 오는 동안 끊지 않는다. 메일 델타처럼 첫 응답이 늦은 조회가 있어 화면용 {@code
+   * REQUEST_TIMEOUT}(30초)보다 길다.
+   */
+  static final Duration READ_TIMEOUT = Duration.ofSeconds(60);
+
   /** Graph API 베이스 URL. */
   private static final String GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0";
 
@@ -44,7 +51,8 @@ public class GraphApiClient {
   static final Duration BATCH_TIMEOUT = Duration.ofSeconds(20);
 
   /**
-   * AAD 토큰 요청 타임아웃(WP-188) — 공용 HttpClient 엔 타임아웃이 없어, 토큰 갱신이 걸리면 트랜잭션 커넥션과 읽음 역동기화 리스를 무기한 붙잡는다.
+   * AAD 토큰 요청 타임아웃(WP-188) — 공용 HttpClient 엔 요청 타임아웃이 없어, 토큰 갱신이 걸리면 트랜잭션 커넥션과 읽음 역동기화 리스를 무기한
+   * 붙잡는다.
    */
   static final Duration TOKEN_TIMEOUT = Duration.ofSeconds(20);
 
@@ -66,11 +74,19 @@ public class GraphApiClient {
   private final HttpClient http;
   private final ObjectMapper mapper;
   private final M365GraphProperties props;
+  private final Duration readTimeout;
 
   public GraphApiClient(HttpClient http, ObjectMapper mapper, M365GraphProperties props) {
+    this(http, mapper, props, READ_TIMEOUT);
+  }
+
+  /** 조회 제한 시간을 따로 주는 생성자 — 테스트가 짧은 값을 넣는다. */
+  GraphApiClient(
+      HttpClient http, ObjectMapper mapper, M365GraphProperties props, Duration readTimeout) {
     this.http = http;
     this.mapper = mapper;
     this.props = props;
+    this.readTimeout = readTimeout;
   }
 
   /**
@@ -192,9 +208,6 @@ public class GraphApiClient {
     }
   }
 
-  /** 원문 스트림 읽기 한 번이 이만큼 멈추면 끊는다(WP-2991). */
-  private static final Duration STREAM_READ_IDLE_TIMEOUT = Duration.ofSeconds(60);
-
   /** 파일 내용 다운로드의 최대 리다이렉트 추적 횟수. */
   private static final int MAX_REDIRECTS = 3;
 
@@ -213,7 +226,8 @@ public class GraphApiClient {
     boolean withAuth = true;
     try {
       for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        HttpRequest.Builder b = HttpRequest.newBuilder().uri(URI.create(current));
+        HttpRequest.Builder b =
+            HttpRequest.newBuilder().uri(URI.create(current)).timeout(readTimeout);
         if (withAuth) {
           b.header("Authorization", "Bearer " + accessToken);
         }
@@ -243,7 +257,7 @@ public class GraphApiClient {
         if (status < 200 || status >= 300) {
           String errorCode;
           // 본문을 끝까지 읽든 못 읽든 연결을 돌려주려고 항상 닫는다
-          try (InputStream err = resp.body()) {
+          try (InputStream err = new IdleTimeoutInputStream(resp.body(), readTimeout)) {
             errorCode =
                 extractErrorCode(
                     new String(err.readNBytes(ERROR_BODY_LIMIT), StandardCharsets.UTF_8));
@@ -254,7 +268,7 @@ public class GraphApiClient {
         Long length = contentLength(resp);
         // 본문 읽기에는 HttpClient 제한이 없으니 멈춘 원본이 읽는 스레드를 붙잡지 않게 감싼다
         return new GraphStream(
-            new IdleTimeoutInputStream(resp.body(), STREAM_READ_IDLE_TIMEOUT),
+            new IdleTimeoutInputStream(resp.body(), readTimeout),
             resp.headers().firstValue("Content-Type").orElse(null),
             length);
       }
@@ -308,23 +322,23 @@ public class GraphApiClient {
             .header("Authorization", "Bearer " + accessToken)
             .header("Accept", "application/json");
     extraHeaders.forEach(builder::header);
-    HttpRequest req = builder.GET().build();
     try {
-      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+      Fetched resp = fetch(builder.GET());
+      if (resp.status() < 200 || resp.status() >= 300) {
         // 응답 바디 전체 대신 error 코드만 추출 — 토큰·secret 등 민감 정보 로그 노출 방지
-        String errorCode = extractErrorCode(resp.body());
+        String errorCode = extractErrorCode(resp.text());
         // WP-2625 5회차: 호출부가 만료된 delta 커서(syncStateNotFound)를 가릴 수 있게 오류 코드도 싣는다
-        GraphHttpException failure = new GraphHttpException(resp.statusCode(), errorCode);
+        GraphHttpException failure = new GraphHttpException(resp.status(), errorCode);
         if (notFoundExpected && failure.isNotFound()) {
           // 호출부가 "없음"을 정상 답으로 읽는 경로(WP-2988 지우기 전 단건 확인) — 오류로 남기지 않는다. 판정은 예외의 isNotFound 와 같다.
-          log.debug("Graph API 없음(예상): status={} errorCode={}", resp.statusCode(), errorCode);
+          log.debug("Graph API 없음(예상): status={} errorCode={}", resp.status(), errorCode);
         } else {
-          log.error("Graph API 오류: status={} errorCode={}", resp.statusCode(), errorCode);
+          log.error("Graph API 오류: status={} errorCode={}", resp.status(), errorCode);
         }
         throw failure;
       }
-      return mapper.readValue(resp.body(), type);
+      // 바이트를 바로 해석하면 깨진 UTF-8 하나에 응답 전체가 실패하므로 문자열로 바꿔 해석한다(WP-3441)
+      return mapper.readValue(resp.text(), type);
     } catch (MailSyncException e) {
       throw e;
     } catch (IOException | JacksonException e) {
@@ -344,18 +358,17 @@ public class GraphApiClient {
    */
   public byte[] getBytes(String accessToken, String url) {
     String absoluteUrl = url.startsWith("http") ? url : GRAPH_BASE_URL + url;
-    HttpRequest req =
+    HttpRequest.Builder builder =
         HttpRequest.newBuilder()
             .uri(URI.create(absoluteUrl))
             .header("Authorization", "Bearer " + accessToken)
-            .GET()
-            .build();
+            .GET();
     try {
-      HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
-      if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+      Fetched resp = fetch(builder);
+      if (resp.status() < 200 || resp.status() >= 300) {
         // 응답 바디는 남기지 않는다 — 토큰·본문 노출 방지
-        log.error("Graph API 원문 조회 오류: status={}", resp.statusCode());
-        throw new MailSyncException("Graph API 호출 실패: " + resp.statusCode());
+        log.error("Graph API 원문 조회 오류: status={}", resp.status());
+        throw new MailSyncException("Graph API 호출 실패: " + resp.status());
       }
       return resp.body();
     } catch (IOException e) {
@@ -363,6 +376,33 @@ public class GraphApiClient {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new MailSyncException("Graph API 요청이 중단됨", e);
+    }
+  }
+
+  /** 조회 응답 — 상태 코드와 끝까지 읽은 본문. */
+  private record Fetched(int status, byte[] body) {
+
+    /** 본문 문자열(UTF-8) — 깨진 바이트가 섞여도 U+FFFD 로 바뀔 뿐 실패하지 않는다. */
+    String text() {
+      return new String(body, StandardCharsets.UTF_8);
+    }
+  }
+
+  /**
+   * 조회 요청을 보내고 본문을 끝까지 읽는다(WP-3441). 헤더 대기는 요청 타임아웃이, 본문은 읽기 한 번의 멈춤이 {@code readTimeout} 을 넘으면
+   * IOException 으로 끊는다(오류 응답의 본문도 같다). 본문을 읽다가 스레드가 중단되면 InterruptedException 을 던진다.
+   */
+  private Fetched fetch(HttpRequest.Builder request) throws IOException, InterruptedException {
+    HttpResponse<InputStream> resp =
+        http.send(request.timeout(readTimeout).build(), HttpResponse.BodyHandlers.ofInputStream());
+    try (InputStream body = new IdleTimeoutInputStream(resp.body(), readTimeout)) {
+      return new Fetched(resp.statusCode(), body.readAllBytes());
+    } catch (IOException e) {
+      // JDK 스트림은 읽는 중의 중단을 InterruptedException 이 원인인 IOException 으로 알린다 — 네트워크 오류와 섞이지 않게 꺼낸다
+      if (e.getCause() instanceof InterruptedException interrupted) {
+        throw interrupted;
+      }
+      throw e;
     }
   }
 
@@ -1101,7 +1141,8 @@ public class GraphApiClient {
     } catch (JacksonException e) {
       throw new MailSendException("Graph batch 직렬화 실패", e);
     }
-    // 요청 타임아웃 — 공용 HttpClient 엔 타임아웃이 없어, 걸린 요청이 읽음 역동기화 계정 리스(WP-188)보다 오래 끌지 않게 끊는다
+    // 공용 HttpClient 에는 연결 제한(10초)만 있고 요청 타임아웃은 호출마다 정한다 — 걸린 요청이 읽음 역동기화 계정 리스(WP-188)보다 오래 끌지 않게
+    // 끊는다
     JsonNode resp = post(accessToken, "/$batch", json, JsonNode.class, BATCH_TIMEOUT);
     List<GraphBatchResponse> out = new ArrayList<>();
     for (JsonNode n : resp.path("responses")) {

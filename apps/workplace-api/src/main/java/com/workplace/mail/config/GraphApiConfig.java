@@ -3,6 +3,7 @@ package com.workplace.mail.config;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphCalendarClient;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
@@ -19,12 +20,17 @@ public class GraphApiConfig {
   /**
    * Microsoft Graph API / AAD 토큰 엔드포인트 HTTP 클라이언트 빈.
    *
-   * <p>HttpClient 기본 설정(커넥션풀, HTTP/2 지원)으로 생성한다. 테스트에서는 {@code @MockBean GraphApiClient} 로 대체된다.
+   * <p>연결 제한 10초를 둔 HttpClient(커넥션풀, HTTP/2 지원)로 생성한다. 요청 타임아웃은 클라이언트 전체가 아니라 {@link
+   * GraphApiClient} 가 호출마다 정한다. 테스트에서는 {@code @MockBean GraphApiClient} 로 대체된다.
    */
   @Bean
   public GraphApiClient graphApiClient(ObjectMapper objectMapper, M365GraphProperties props) {
-    HttpClient httpClient = HttpClient.newHttpClient();
-    return new GraphApiClient(httpClient, objectMapper, props);
+    return new GraphApiClient(httpClient(), objectMapper, props);
+  }
+
+  /** Graph·AAD 호출용 HttpClient(WP-3441) — 연결이 맺어지지 않는 서버를 끝없이 기다리지 않게 연결 제한을 둔다. */
+  static HttpClient httpClient() {
+    return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   }
 
   /**
