@@ -7,13 +7,12 @@ import { useLocation, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
-import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
+import { useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTabNavigate } from '@/hooks/useTabNavigate'
 import { groupMailTodos, sameMailCounts } from '@/lib/mailTodo'
-import { failedWithoutData } from '@/lib/queryFailure'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
 
 import {
@@ -175,14 +174,14 @@ export function MailTodoPage() {
   }
   const cfg = tabs[tab]
   const query = cfg.query
-  // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578) — 탭마다 다른 쿼리라 탭을 키로 쓴다.
-  const todoErrorProps = useMailLoadErrorProps(query, tab)
+  // 받은 적 없이 실패했거나 끊긴 안내 — 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578·WP-3491). 탭마다 다른 쿼리라 탭을 키로 쓴다. 재조회 실패 배너는 두지 않는다.
+  const { paused, errorProps } = useMailListUnavailable(query, tab, '할 일 제안을 불러오지 못했습니다')
   const items = query.data?.items ?? []
 
   let body
-  // 실패 안내를 로딩보다 먼저 본다 — 데이터 없이 실패한 쿼리는 다시 부르는 동안 pending 으로 돌아가 안내·서버 사유가 스켈레톤으로 바뀌지 않게(WP-2578, 받은편지함과 같은 판정).
-  if (failedWithoutData(query)) {
-    body = <LoadErrorState title="할 일 제안을 불러오지 못했습니다" queries={[query]} {...todoErrorProps} testId="mail-todo-error" />
+  // 실패·끊김 안내를 로딩보다 먼저 본다 — 둘 다 쿼리가 pending 이라 안내·서버 사유가 스켈레톤으로 바뀌지 않게(WP-2578·WP-3491, 받은편지함과 같은 판정).
+  if (errorProps) {
+    body = <LoadErrorState {...errorProps} testId="mail-todo-error" />
   } else if (query.isPending) {
     body = (
       <div className="space-y-3" data-testid="mail-todo-loading">
@@ -204,8 +203,8 @@ export function MailTodoPage() {
     <Page>
       <Page.Header title="할 일 제안" meta={<span className="text-xs text-muted-foreground">최근 14일 받은·보낸 메일</span>} />
       <Page.Body inset>
-        {/* 계정 목록(사이드바)이 끊긴 것을 읽는 자리(WP-3473) — 사이드바 안내는 읽지 않는다. */}
-        <MailPausedStatus />
+        {/* 계정 목록(사이드바)과 이 탭 목록이 끊긴 것을 읽는 자리(WP-3473·WP-3491) — 화면의 끊김 안내는 읽지 않는다. */}
+        <MailPausedStatus paused={paused} />
         <div className="mx-auto w-full max-w-2xl space-y-4">
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList>

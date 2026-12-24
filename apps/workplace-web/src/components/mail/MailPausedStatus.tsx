@@ -8,7 +8,7 @@ import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 
 /**
  * 메일 본문마다 하나씩, 내용이 바뀌어도 남는 자리에 둔다 — 사이드바의 끊김 안내는 읽지 않으므로(silent) 이 노드가 없으면 계정 목록의 끊김을 아무도 읽지 않는다.
- * paused 는 이 본문이 받는 목록이 받은 적 없이 멈춰 있는지다. 실제로 멈춘 동안만 읽는다.
+ * paused 는 이 본문이 받는 목록(받은편지함은 연 메일 상세도)이 받은 적 없이 멈춰 있는지다. 실제로 멈춘 동안만 읽는다.
  */
 export function MailPausedStatus({ paused = false }: { paused?: boolean }) {
   const accountsPaused = pausedWithoutData(useMailAccounts())

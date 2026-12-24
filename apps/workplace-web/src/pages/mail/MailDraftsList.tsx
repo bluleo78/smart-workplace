@@ -100,7 +100,13 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
   const draftsQuery = useMailDrafts(accountId)
   const { data, isLoading } = draftsQuery
   // 받은 적 없이 끊긴 목록을 「없습니다」로 보이지 않게(WP-3473).
-  const { paused, errorProps } = useMailListUnavailable(draftsQuery, accountId, '임시보관함을 불러오지 못했습니다')
+  // 받아 둔 목록의 재조회 실패는 목록을 두고 배너로만 알린다(WP-3491).
+  const { paused, errorProps, bannerProps } = useMailListUnavailable(
+    draftsQuery,
+    accountId,
+    '임시보관함을 불러오지 못했습니다',
+    '임시보관함을 다시 불러오지 못했습니다',
+  )
   const openDraft = useOpenMailDraft()
   const del = useDeleteMailDraft(accountId)
   // 휴대폰에는 hover 가 없어 행 휴지통 단추를 그리지 않는다 — ⋯ 「삭제」로 지운다(WP-2624).
@@ -151,6 +157,8 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
   return (
     <>
       <MailPausedStatus paused={paused} />
+      {/* 본문 앞의 고정 자리 — 배너가 뜨고 사라져도 행 노드가 그대로다. */}
+      {bannerProps && <LoadErrorState {...bannerProps} variant="banner" className="px-4 py-3" testId="mail-drafts-error" />}
       {body}
     </>
   )

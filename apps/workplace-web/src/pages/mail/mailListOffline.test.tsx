@@ -6,7 +6,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
-import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE } from '@/components/mail/mailEmptyCopy'
+import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE, MAIL_PAUSED_DESCRIPTION } from '@/components/mail/mailEmptyCopy'
 import { LIST_PAUSED_LABEL, NEXT_PAGE_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { MAIL_PAGE_SIZE } from '@/lib/mailListPages'
 import { controlIntersection } from '@/test/kits/layout'
@@ -14,6 +14,7 @@ import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate, showElementsWithin } from '@/test/loadErrorRetry'
 import { settleAbsence } from '@/test/nextFrames'
 import { controlOnline, pausedAnnounced, pausedStatuses, reachEnd } from '@/test/offline'
+import type { MailTodoList } from '@/types/mailTodo'
 
 import { detail, mailAccount, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
 
@@ -838,6 +839,68 @@ test('할 일 제안에서도 사이드바 계정 목록의 끊김을 한 번 �
   await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
 })
 
+const TODO_LIST = '/api/v1/mail/todo-suggestions'
+
+/** 제안 한 건짜리 할 일 목록 응답. */
+const todoList: MailTodoList = {
+  items: [
+    {
+      id: 1, kind: 'MY_TASK', status: 'SUGGESTED', title: '견적서 보내기', dueDate: null, evidence: null,
+      messageId: 11, accountId: 1, subject: '견적 요청', fromName: '김지은', fromAddress: 'jieun@test.local',
+      receivedAt: '2026-12-01T00:00:00Z', mailUrl: '/mail/1?messageId=11', issueKey: null, createdAt: '2026-12-01T00:00:00Z',
+      delayed: false, autoCompletedAt: null, replyExcerpt: null, replyMailUrl: null, undoable: false,
+      likelyDoneKind: null, likelyDoneAt: null, likelyDoneExcerpt: null, likelyDoneMailUrl: null, decidedAt: null,
+    },
+  ],
+  suggestedCount: 1,
+  acceptedCount: 1,
+  doneCount: 0,
+  defaultProjectKey: 'WP',
+}
+
+test('할 일 제안을 끊긴 채 처음 열면 스켈레톤 대신 끊김을 알리고, 다시 연결돼 받는 동안에도 단추·초점이 남는다(WP-3491)', async () => {
+  showElementsWithin('[data-testid="mail-todo-card-1"]')
+  const { promise, release } = gate()
+  const todos = record('get', TODO_LIST, async () => {
+    await promise
+    return HttpResponse.json(todoList)
+  })
+  goOffline()
+  renderMail('/mail/1?folder=todos', { handlers: [todos.handler] })
+  const error = await screen.findByTestId('mail-todo-error')
+  expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(screen.queryByTestId('mail-todo-loading')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  const retry = within(error).getByRole('button', { name: '다시 시도' })
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  act(() => retry.focus())
+
+  goOnline()
+  await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+  expect(screen.queryByTestId('mail-todo-loading')).toBeNull()
+  expect(within(screen.getByTestId('mail-todo-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+  expect(retry).toHaveFocus()
+
+  release()
+  const card = await screen.findByTestId('mail-todo-card-1')
+  await waitFor(() => expect(card).toContainElement(document.activeElement as HTMLElement))
+  expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
+})
+
+test('할 일 목록만 끊긴 채 처음 받게 되면 그 끊김을 한 번 읽는다(WP-3491)', async () => {
+  const todos = record('get', TODO_LIST, () => HttpResponse.json(todoList))
+  const { user } = renderMail('/mail/1?folder=todos', { handlers: [todos.handler] })
+  await screen.findByTestId('mail-todo-card-1')
+  await screen.findByTestId('mail-account-switcher')
+
+  // 계정 목록은 이미 받았으므로, 아직 받은 적 없는 「담은 할 일」 탭의 목록만 멈춘다.
+  goOffline()
+  await user.click(screen.getByRole('tab', { name: /담은 할 일/ }))
+  expect(await screen.findByTestId('mail-todo-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+})
+
 test.each(['/mail', '/mail/1', '/mail/1?folder=drafts'])('끊긴 채 %s 를 처음 열면 status 가 빈 채 붙은 뒤 같은 노드가 끊김을 말한다(WP-3473)', async (path) => {
   goOffline()
   renderMail(path)
@@ -914,4 +977,44 @@ test('메일함 목록이 실패한 뒤 끊긴 채 다시 시도하면 끊김을
   release()
   await waitFor(() => expect(screen.queryByTestId('mail-box-folders-error')).toBeNull())
   expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
+})
+
+test('끊긴 채 받은 적 없는 메일을 열면 실패 대신 끊김을 알리고, 다시 연결돼 받는 동안 단추·초점이 남는다(WP-3491)', async () => {
+  showElementsWithin('[data-testid="mail-detail-pane"]')
+  const { promise, release } = gate()
+  const message = http.get('/api/v1/mail/messages/11', async () => {
+    await promise
+    return HttpResponse.json(detail({ id: 11, subject: '점심 메뉴', seen: true, bodyText: '김치찌개입니다' }))
+  })
+  const { user } = renderMail('/mail/1', { messages: shortList, handlers: [message] })
+  const row = await screen.findByTestId('mail-row-11')
+
+  goOffline()
+  await user.click(row)
+  const panel = await screen.findByTestId('mail-detail-error')
+  expect(panel).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(panel).toHaveTextContent(MAIL_PAUSED_DESCRIPTION)
+  expect(panel).not.toHaveTextContent('메일을 불러오지 못했습니다')
+  expect(panel).not.toHaveAttribute('role')
+  // 목록은 받았으므로 이 status 는 연 메일의 끊김이다.
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  const retry = within(panel).getByRole('button', { name: '다시 시도' })
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  act(() => retry.focus())
+
+  goOnline()
+  await waitFor(() => expect(retry).toHaveAttribute('aria-busy', 'true'))
+  const pane = screen.getByTestId('mail-detail-pane')
+  expect(within(pane).queryByText('불러오는 중…')).toBeNull()
+  expect(screen.getByTestId('mail-detail-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+  expect(within(screen.getByTestId('mail-detail-error')).getByRole('button', { name: '다시 시도' })).toBe(retry)
+  expect(retry).toHaveFocus()
+  expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+
+  release()
+  await screen.findByText('김치찌개입니다')
+  await waitFor(() => {
+    expect(document.activeElement).not.toBe(document.body)
+    expect(pane).toContainElement(document.activeElement as HTMLElement)
+  })
 })
