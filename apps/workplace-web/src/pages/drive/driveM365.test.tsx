@@ -193,6 +193,60 @@ describe('사이드바 Microsoft 365 묶음', () => {
     }
   })
 
+  /** 같은 팀 라이브러리 b!t1 을 가진 계정 둘(7·8). */
+  const twinAccounts = () => [okAccount({ sites: [] }), okAccount({ accountId: 8, email: 'b@corp.com', sites: [] })]
+  const twinHref = (accountId: number) => `/drive/m365/drives/b!t1?account=${accountId}`
+
+  /** 사이드바를 path 에서 띄우고, 선택 표시를 읽는 도구를 돌려준다. */
+  async function renderTwins(path: string, accounts = twinAccounts()) {
+    const screenUtils = renderScreen(<DriveSidebar />, {
+      path,
+      handlers: sidebarHandlers({ configured: true, connected: true, accounts }),
+    })
+    const list = await screen.findByTestId('drive-m365-libraries')
+    const links = () => within(list).getAllByRole('link')
+    const hrefs = (els: HTMLElement[]) => els.map((a) => a.getAttribute('href'))
+    return {
+      ...screenUtils,
+      links,
+      current: () => hrefs(links().filter((a) => a.getAttribute('aria-current') === 'page')),
+      barred: () => hrefs(links().filter((a) => a.classList.contains('selection-bar'))),
+    }
+  }
+
+  test.each([
+    ['?account=8 이면 계정 8 의 줄만', '/drive/m365/drives/b!t1?account=8', [8]],
+    ['하위 폴더에서도 유지', '/drive/m365/drives/b!t1/items/F1?account=8', [8]],
+    ['account 가 없으면 첫 계정의 줄', '/drive/m365/drives/b!t1', [7]],
+    ['숫자가 아닌 account 는 없는 것과 같다', '/drive/m365/drives/b!t1?account=abc', [7]],
+    ['목록에 없는 계정이면 선택 없음', '/drive/m365/drives/b!t1?account=99', []],
+    ['라이브러리 화면이 아니면 선택 없음', '/drive/spaces/1', []],
+  ])('같은 라이브러리를 보는 계정 둘 — %s', async (_name, path, selected) => {
+    const { current, barred } = await renderTwins(path)
+    expect(current()).toEqual(selected.map(twinHref))
+    expect(barred()).toEqual(selected.map(twinHref))
+  })
+
+  test('다른 계정의 같은 라이브러리 줄을 누르면 선택이 그 줄로 옮겨 간다', async () => {
+    const { user, links, current } = await renderTwins(twinHref(7))
+    expect(current()).toEqual([twinHref(7)])
+    await user.click(links()[1])
+    await waitFor(() => expect(current()).toEqual([twinHref(8)]))
+  })
+
+  test('둘째 계정에만 있는 내 OneDrive 를 account 없이 열면 그 줄이 선택된다', async () => {
+    const [first, second] = twinAccounts()
+    const accounts = [{ ...first, oneDrive: null }, { ...second, oneDrive: lib('b!od8', 'OneDrive') }]
+    const { current } = await renderTwins('/drive/m365/drives/b!od8', accounts)
+    expect(current()).toEqual(['/drive/m365/drives/b!od8?account=8'])
+  })
+
+  test('한 계정의 팀과 사이트에 같은 라이브러리가 있으면 선택된 줄은 하나', async () => {
+    const sites = [{ id: 's1', name: '영업팀', webUrl: 'https://sp/s1', libraries: [lib('b!t1', '문서')] }]
+    const { current } = await renderTwins(twinHref(7), [okAccount({ sites })])
+    expect(current()).toEqual([twinHref(7)])
+  })
+
   test('라이브러리 없는 팀은 줄을 만들지 않고 사이트만 있으면 사이트 줄만', async () => {
     const account = okAccount({ teams: [{ id: 't0', name: '빈 팀', libraries: [] }] })
     renderScreen(<DriveSidebar />, {
