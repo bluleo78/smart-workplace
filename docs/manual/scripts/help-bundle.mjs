@@ -4,10 +4,41 @@
 // 사용: node docs/manual/scripts/help-bundle.mjs [--out <dir>]  (기본 dist/manual/help, 저장소 루트 기준)
 // 시작 전에 출력 폴더를 비운다. 내용 문제(problems)는 `[종류] 파일:줄 메시지` 로 찍고 하나라도 있으면 exit 1
 // (그래도 산출물은 쓴다 — 생성은 관대·판정은 엄격). 사용법 오류(모르는 인자, 저장소 루트·그 위나 저장소 안 dist/ 밖을 가리키는 --out)는 exit 2.
+// --out 판정은 글자 경로뿐 아니라 심볼릭 링크를 푼 실제 자리로도 한다(아직 없는 폴더는 있는 부모까지 풀어 본다).
+import { lstatSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { BOOKS, ROOT } from './lib/books.mjs';
 import { buildBookHelpBundle, writeHelpBundle } from './lib/help-bundle.mjs';
+
+// 심볼릭 링크를 모두 푼 실제 경로. 아직 없는 부분은 있는 부모까지만 풀고 이름을 그대로 잇는다.
+// 대상이 없는(끊긴) 링크는 「아직 없는 폴더」가 아니라 어디를 가리키는지 확인할 수 없는 경로라 오류를 그대로 던진다.
+// native 를 쓰는 까닭: 대소문자를 가리지 않는 파일 시스템(Mac)에서 다르게 적은 글자까지 실제 이름으로 맞춘다.
+function realPathOf(p) {
+  try {
+    return realpathSync.native(p);
+  } catch (err) {
+    if (err.code !== 'ENOENT' || lstatSync(p, { throwIfNoEntry: false })) throw err;
+    return path.join(realPathOf(path.dirname(p)), path.basename(p));
+  }
+}
+
+// 지워도 되는 자리인지 판정한다. 금지 자리면 오류 문구의 앞부분, 아니면 null.
+function refusal(target, root) {
+  // 출력 폴더는 시작 전에 통째로 지운다 — 저장소 루트나 그 위 폴더를 적으면 저장소가 날아가므로 사용법 오류로 막는다.
+  const rel = path.relative(target, root);
+  if (rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel))) {
+    return '--out 은 저장소 루트이거나 그 위 폴더일 수 없습니다(시작 전에 지우므로)';
+  }
+  // 저장소 안이면 dist/ 아래(dist 자체 포함)만 받는다 — `--out docs/manual` 처럼 원본 폴더를 적으면 시작 전 지우기에 원고가 날아가므로.
+  // 저장소 밖 경로(임시 폴더·서버 이미지 빌드 자리)는 사용자가 고른 자리라 그대로 받는다.
+  const inRepo = path.relative(root, target);
+  const outsideRepo = inRepo.split(path.sep)[0] === '..' || path.isAbsolute(inRepo);
+  if (!outsideRepo && inRepo.split(path.sep)[0] !== 'dist') {
+    return '--out 은 저장소 안이면 dist/ 아래여야 합니다(시작 전에 지우므로)';
+  }
+  return null;
+}
 
 // 명령줄에서 --out 값을 읽는다. 모르는 인자는 사용법 오류로 멈춘다(오타로 엉뚱한 곳에 쓰지 않게).
 function parseArgs(argv) {
@@ -20,18 +51,25 @@ function parseArgs(argv) {
     }
   }
   const resolved = path.resolve(ROOT, out);
-  // 출력 폴더는 시작 전에 통째로 지운다 — 저장소 루트나 그 위 폴더를 적으면 저장소가 날아가므로 사용법 오류로 막는다.
-  const rel = path.relative(resolved, ROOT);
-  if (rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel))) {
-    console.error(`--out 은 저장소 루트이거나 그 위 폴더일 수 없습니다(시작 전에 지우므로): ${resolved}`);
+  // 세 경로를 모두 본다: 준 경로(글자 판정), 지우기가 닿는 자리(부모의 링크만 푼다 — rm 은 마지막 링크를 따라가지 않고
+  // 링크 자체를 지우므로), 링크가 가리키는 곳. 판정만 실제 경로로 하고 지우고 쓰는 것은 준 경로 그대로다.
+  let checks;
+  try {
+    const realRoot = realPathOf(ROOT);
+    checks = [
+      [resolved, ROOT],
+      [path.join(realPathOf(path.dirname(resolved)), path.basename(resolved)), realRoot],
+      [realPathOf(resolved), realRoot],
+    ];
+  } catch (err) {
+    // 순환 링크처럼 어디를 지우게 될지 알 수 없으면 지우지 않는다.
+    console.error(`--out 의 실제 위치를 확인할 수 없습니다(시작 전에 지우므로 멈춥니다): ${resolved} — ${err.message}`);
     process.exit(2);
   }
-  // 저장소 안이면 dist/ 아래(dist 자체 포함)만 받는다 — `--out docs/manual` 처럼 원본 폴더를 적으면 시작 전 지우기에 원고가 날아가므로.
-  // 저장소 밖 경로(임시 폴더·서버 이미지 빌드 자리)는 사용자가 고른 자리라 그대로 받는다.
-  const inRepo = path.relative(ROOT, resolved);
-  const outsideRepo = inRepo.split(path.sep)[0] === '..' || path.isAbsolute(inRepo);
-  if (!outsideRepo && inRepo.split(path.sep)[0] !== 'dist') {
-    console.error(`--out 은 저장소 안이면 dist/ 아래여야 합니다(시작 전에 지우므로): ${resolved}`);
+  for (const [target, root] of checks) {
+    const message = refusal(target, root);
+    if (!message) continue;
+    console.error(`${message}: ${resolved}${target === resolved ? '' : ` → ${target}`}`);
     process.exit(2);
   }
   return { out: resolved };
