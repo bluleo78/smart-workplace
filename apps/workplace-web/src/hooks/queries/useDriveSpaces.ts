@@ -27,7 +27,7 @@ export const driveSpacesQueryOptions = () =>
   })
 
 // #460: 드라이브 스페이스 목록 — show_drive(spaceId 미지정) 위젯용.
-// errorToast: 조회 실패를 토스트로 알릴지(opt-in). 가져오기·링크처럼 개인 공간이 있어야 하는 기능만 켠다 —
+// errorToast: 조회 실패를 토스트로 알릴지(opt-in). 가져오기·링크처럼 개인 공간이 있어야 하는 기능과 이동·복사 창이 열린 동안만 켠다 —
 // 사이드바·위젯 등 다른 사용처는 예전처럼 조용히 둔다.
 // refetchOnMount: 'always' 면 캐시가 신선해도 마운트마다 다시 받는다 — /drive 진입 리다이렉트처럼 지금 목록으로 골라야 하는 곳(WP-865).
 export function useDriveSpaces(options?: { enabled?: boolean; errorToast?: boolean; refetchOnMount?: 'always' }) {

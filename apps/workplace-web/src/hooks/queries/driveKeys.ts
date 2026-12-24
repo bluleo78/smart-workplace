@@ -17,6 +17,11 @@ export const driveKeys = {
   folderPath: (folderId: number | null) => ['drive', 'folder-path', folderId] as const,
   /** 옛 주소의 지금 위치 조회(WP-3317) — 지금 주소(from)를 넣어 다른 주소에서 받은 답을 다시 쓰지 않는다. */
   location: (kind: 'file' | 'folder', id: number | null, from: string) => ['drive', 'location', kind, id, from] as const,
+  /** 다른 공간 이동 전에 세는 공유 링크 수(WP-3318) — 원본 공간·고른 항목·대상 공간별(대상을 바꾸면 다시 센다). */
+  linkCount: (spaceId: number, fileIds: number[], folderIds: number[], targetSpaceId: number) =>
+    ['drive', 'link-count', spaceId, fileIds, folderIds, targetSpaceId] as const,
+  /** 링크 수 전체 prefix — 이동이 실패해 창이 남으면 다시 세게 한다(그사이 링크가 바뀌었을 수 있다). */
+  linkCountAll: () => ['drive', 'link-count'] as const,
   trash: (spaceId: number | undefined) => ['drive', 'trash', spaceId] as const,
   quota: ['drive', 'quota'] as const,
   /** 공유받은 항목(WP-1539) — 사이드바 개수와 목록 화면이 같은 키를 쓴다. */

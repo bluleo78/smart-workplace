@@ -186,7 +186,7 @@ test.describe('드라이브 목록 창 렌더링 — 끌어 옮기기', { tag: '
     await page.keyboard.press('Space')
 
     await moves.waitFor(1)
-    expect(moves.lastBody()).toEqual({ fileIds: [idOf(testId)], folderIds: [], targetFolderId: 1 })
+    expect(moves.lastBody()).toEqual({ fileIds: [idOf(testId)], folderIds: [], targetFolderId: 1, expectedSource: { folderId: null } })
   })
 
   test('깊은 파일 행을 마우스로 끌어 목록 위로 자동 스크롤해 폴더에 놓을 수 있다', async ({ authenticatedPage: page }) => {
@@ -219,7 +219,7 @@ test.describe('드라이브 목록 창 렌더링 — 끌어 옮기기', { tag: '
     await dropDnd(page)
 
     await moves.waitFor(1)
-    expect(moves.lastBody()).toEqual({ fileIds: [idOf(testId)], folderIds: [], targetFolderId: 2 })
+    expect(moves.lastBody()).toEqual({ fileIds: [idOf(testId)], folderIds: [], targetFolderId: 2, expectedSource: { folderId: null } })
   })
 })
 

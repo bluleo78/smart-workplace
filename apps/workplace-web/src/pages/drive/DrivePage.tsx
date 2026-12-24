@@ -52,7 +52,7 @@ import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
-import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
 import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import {
@@ -74,7 +74,7 @@ import {
   isDriveViewer,
   visibleDriveRowActions,
 } from '@/lib/driveRowActions'
-import { isDriveSpaceReadOnly,spaceDisplayName } from '@/lib/driveSpaces'
+import { isDriveSpaceReadOnly, spaceDisplayName, transferTargetSpaces } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
 import { formatDateShort } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
@@ -103,9 +103,10 @@ import type { ViewerStar } from '../../components/viewer/ViewerStarButton'
 import { driveKeys } from '../../hooks/queries/driveKeys'
 import { driveItemsQueryOptions, useDriveItems } from '../../hooks/queries/useDriveItems'
 import { useDriveSpace } from '../../hooks/queries/useDriveSpace'
+import { useDriveSpaces } from '../../hooks/queries/useDriveSpaces'
 import { useSetDriveStar } from '../../hooks/queries/useDriveStars'
 import { useDriveTrash } from '../../hooks/queries/useDriveTrash'
-import type { DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
+import type { BulkMoveBody, BulkSelection, DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
 import type { DriveRowEnv, RowTarget } from './DriveListRows'
 import { DriveRowList } from './DriveRowList'
 import { readDroppedTree } from './folderUpload'
@@ -128,8 +129,12 @@ const MOBILE_BULK_BAR_H = 'calc(3.5rem + 1px)'
 const BULK_TOOLBAR_BTN =
   'inline-flex min-h-6 min-w-6 items-center justify-center -my-0.5 -mx-1 rounded px-1 enabled:hover:underline disabled:cursor-not-allowed'
 
-// WP-2522: 되돌리기 때 서버가 「그사이 항목이 다른 곳으로 옮겨짐」으로 거절하는 오류 코드.
+// WP-2522: 이동·되돌리기 때 서버가 「그사이 항목이 다른 곳으로 옮겨짐」으로 거절하는 오류 코드.
 const DRIVE_MOVE_SOURCE_CHANGED = 'DRIVE_MOVE_SOURCE_CHANGED'
+// 이동(행 메뉴·일괄·끌기)이 위 코드로 거절됐을 때의 안내 — 되돌리기는 다른 문구를 쓴다.
+const MOVE_SOURCE_CHANGED_MESSAGE = '그사이 다른 곳으로 옮겨진 항목이 있어 옮기지 않았습니다'
+// 다른 공간 이동에서 공유 링크가 끊겼을 때 토스트에 덧붙이는 설명(WP-3318) — 되돌려도 링크는 살아나지 않는다.
+const REVOKED_LINKS_NOTICE = '끊긴 공유 링크는 되돌아오지 않습니다.'
 
 // 옛 주소의 지금 위치를 묻는 동안의 안내(WP-3317) — 「찾을 수 없음」을 먼저 보였다가 옮겨 가지 않게.
 const LOCATING_NOTICE = (
@@ -147,13 +152,18 @@ const EMPTY_ITEMS: DriveItemList = { folders: [], files: [] }
 
 const MOVE_ITEMS_GONE_MESSAGE = '옮길 항목이 이미 삭제되었거나 다른 곳으로 옮겨졌습니다.'
 
+// 항목 하나를 이동 본문의 선택 모양으로.
+function itemSelection(kind: 'file' | 'folder', id: number): BulkSelection {
+  return { fileIds: kind === 'file' ? [id] : [], folderIds: kind === 'folder' ? [id] : [] }
+}
+
 // 일괄 이동 본문의 항목 수.
-function countMoveItems(body: { fileIds: number[]; folderIds: number[] }) {
+function countMoveItems(body: BulkSelection) {
   return body.fileIds.length + body.folderIds.length
 }
 
 // 일괄 이동 본문에서 목록에 있는 항목만 남긴다.
-function keepListed(body: { fileIds: number[]; folderIds: number[] }, listing: DriveItemList) {
+function keepListed(body: BulkSelection, listing: DriveItemList) {
   const liveFiles = new Set(listing.files.map((f) => f.id))
   const liveFolders = new Set(listing.folders.map((f) => f.id))
   return {
@@ -354,6 +364,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     // 요청 본문은 창을 연 시점의 선택 — 창이 열린 채 뒤로 가면 선택이 비워지므로 함께 담는다(WP-3315).
     (PickerOrigin & { body: ReturnType<typeof selectionBody> }) | null
   >(null)
+  // 이동·복사 창에서 고를 수 있는 공간(WP-3318) — 창을 열었을 때만 읽는다.
+  // 조회 실패 토스트도 창이 열렸을 때만 — 꺼 둔 쿼리도 공유 캐시의 실패를 isError 로 본다.
+  const pickerOpen = picker != null || bulkPicker != null
+  const spacesQuery = useDriveSpaces({ enabled: pickerOpen, errorToast: pickerOpen })
+  const transferSpaces = useMemo(() => transferTargetSpaces(spacesQuery.data ?? [], sid), [spacesQuery.data, sid])
   // 창의 처음 경로 — 연 시점에 몰랐으면 늦게 도착한다. 창 상태 객체에는 섞지 않는다(완료 때 같은 객체인지로 닫는다).
   const pickerPath = usePickerPath(picker)
   const bulkPickerPath = usePickerPath(bulkPicker)
@@ -367,6 +382,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       openBulkPickerRef.current = null
     }
   }, [bulkPicker])
+  // 지금 열린 행 메뉴 이동·복사 창 — 쓰임은 위와 같다.
+  const openPickerRef = useRef<typeof picker>(null)
+  useLayoutEffect(() => {
+    openPickerRef.current = picker
+    return () => {
+      openPickerRef.current = null
+    }
+  }, [picker])
 
   // 폴더/공간 변경 시 선택 초기화 — stale 선택이 벌크 작업에 섞이지 않도록(기존 reload effect 의 동작 유지).
   // effect 대신 렌더 중 state 조정 패턴으로 이전 위치와 비교해 바뀌었을 때만 비운다.
@@ -566,7 +589,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 선택 해제는 여기서 하지 않는다(원격 무효화 재조회에서는 선택을 유지) — 액션 핸들러가 clearSel() 을 호출.
   // 「별표」 목록(WP-1698)은 여기서 무효화하지 않는다 — 내 변경도 resource.changed(drive) 가 나에게 돌아와 그 규칙이 함께 무효화한다.
   async function reload() {
-    await queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(sid) })
+    await invalidateSpaceItems(sid)
   }
 
   // 사용자 액션 성공 후 공통 마무리 — 목록 재조회 완료를 기다린 뒤 선택을 비운다.
@@ -972,37 +995,60 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     [],
   )
 
-  // 창에서 고른 대상 폴더 이름 — 경로 끝 폴더, 루트면 공간 이름.
-  function pickedTargetName(path: string[]) {
+  // 창에서 고른 위치 이름 — 다른 공간이면 그 공간 이름(WP-3318), 같은 공간이면 경로 끝 폴더, 루트면 공간 이름.
+  function pickedTargetName(spaceId: number, path: string[]) {
+    const other = spaceId === sid ? undefined : transferSpaces.find((s) => s.id === spaceId)
+    if (other) return spaceDisplayName(other)
     return path[path.length - 1] ?? pickerRootLabel ?? '드라이브'
   }
 
-  async function onPickTarget(targetId: number | null, _spaceId: number, path: string[]) {
+  async function onPickTarget(targetId: number | null, spaceId: number, path: string[]) {
     if (!picker) return
     const { mode, kind, id } = picker
-    try {
-      if (kind === 'file') {
-        if (mode === 'move') await driveApi.moveFile(id, targetId)
-        else await driveApi.copyFile(id, targetId)
-      } else {
-        if (mode === 'move') await driveApi.moveFolder(id, targetId)
-        else await driveApi.copyFolder(id, targetId)
+    // 같은 공간이면 대상 공간을 싣지 않는다.
+    const targetSpaceId = spaceId === sid ? undefined : spaceId
+    const items = itemSelection(kind, id)
+    const name = pickedTargetName(spaceId, path)
+    if (mode === 'move') {
+      // 단건도 일괄 이동 API 로 — 창을 연 시점의 폴더에 아직 있을 때만 옮긴다(WP-3318).
+      const moved = await moveItems(sid, { ...items, targetFolderId: targetId, targetSpaceId, expectedSource: { folderId: picker.folderId } })
+      if (!moved.ok) {
+        // 원래 위치가 바뀌었으면 같은 창으로는 다시 해도 실패하므로 닫고, 그 밖에는 다른 위치를 고를 수 있게 둔다.
+        if (moved.sourceChanged) {
+          setPicker((p) => (p === picker ? null : p))
+          await reload()
+          restoreFocusToList()
+          return
+        }
+        refreshAfterFailedMove(targetSpaceId)
+        // reload 를 먼저 불러야 정리의 조회가 진행 중인 재조회에 합류한다.
+        await Promise.all([reload(), closeGonePicker(picker, items)])
+        return
       }
       // WP-2519: 창으로 옮긴 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
-      // 복사는 원본이 그대로라 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
-      if (mode === 'move' && dragMoveOverlaps({ fileIds: kind === 'file' ? [id] : [], folderIds: kind === 'folder' ? [id] : [] })) {
-        toast.dismiss(DRAG_MOVE_TOAST_ID)
-      }
+      // 복사는 원본이 그대로라 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 여기까지 오지 않는다.
+      if (dragMoveOverlaps(items)) toast.dismiss(DRAG_MOVE_TOAST_ID)
       // 재조회를 기다리지 않고 바로 알린다 — 느리거나 실패한 재조회가 성공 안내를 늦추거나 삼키지 않게(끌어 옮기기와 같다).
-      // 성공했을 때만 완료를 상태 영역(토스트)에 알린다 — 실패는 아래에서 오류 토스트로 알린다.
-      const name = pickedTargetName(path)
-      toast.success(mode === 'move' ? moveToastMessage(1, name) : copyToastMessage(1, name))
-    } catch (e) {
-      // 표준 토스트로 통일(기존 window.alert 대체) — 다른 mutation 과 피드백 일관성 확보.
-      handleApiError(e, '이동/복사할 수 없는 위치입니다.')
-      // 실패하면 창을 둬 다른 위치를 고를 수 있게 하고, 목록만 다시 불러온다(선택 유지).
-      await reload()
-      return
+      notifyMoved({ items, name, originId: picker.folderId, targetId, targetSpaceId, revoked: moved.revoked })
+    } else {
+      try {
+        // 복사는 같은 공간이어도 고른 공간을 싣는다(WP-3318) — 창을 연 사이 원본이 다른 공간으로 옮겨졌으면
+        // 생략한 복사는 그 공간에 만들어져 완료 안내의 위치와 어긋난다.
+        if (kind === 'file') await driveApi.copyFile(id, targetId, spaceId)
+        else await driveApi.copyFolder(id, targetId, spaceId)
+        // 성공했을 때만 완료를 상태 영역(토스트)에 알린다 — 실패는 아래에서 오류 토스트로 알린다.
+        toast.success(copyToastMessage(1, name))
+      } catch (e) {
+        // 표준 토스트로 통일(기존 window.alert 대체) — 다른 mutation 과 피드백 일관성 확보.
+        handleApiError(e, '이동/복사할 수 없는 위치입니다.')
+        refreshSpacesIfDenied(e, targetSpaceId)
+        // 실패하면 창을 둬 다른 위치를 고를 수 있게 하고, 목록만 다시 불러온다(선택 유지).
+        await reload()
+        return
+      } finally {
+        // 다른 공간의 목록은 성공·실패 모두 다시 읽는다.
+        void invalidateSpaceItems(targetSpaceId)
+      }
     }
     // 요청 중에 닫고 새로 연 창은 닫지 않는다.
     setPicker((p) => (p === picker ? null : p))
@@ -1051,40 +1097,121 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     })
   }
 
-  // 일괄 이동 공통 — 벌크 picker·끌어 옮기기·되돌리기가 함께 쓴다. 실패는 표준 토스트로 알리고 false.
-  // 목록 재조회는 호출측이 정한다(picker 는 선택 해제까지, 끌기는 토스트 먼저).
-  // expectedSource(WP-2522)를 주면 서버가 항목이 아직 그 폴더에 있을 때만 옮기고, 아니면 sourceChangedMessage 로 따로 알린다.
+  // 이동 공통(WP-3318) — 행 메뉴·벌크 picker·끌어 옮기기·되돌리기가 함께 쓴다. 실패는 표준 토스트로 알린다.
+  // expectedSource(WP-2522)는 꼭 보낸다 — 서버가 항목이 아직 그 폴더에 있을 때만 옮기고, 아니면 sourceChangedMessage 로 따로 알린다.
+  // 목록 재조회는 호출측이 정한다(picker 는 선택 해제까지, 끌기는 토스트 먼저). revoked 는 끊긴 공유 링크 수(같은 공간은 0).
   async function moveItems(
-    body: { fileIds: number[]; folderIds: number[] },
-    targetFolderId: number | null,
-    errorMessage = '이동할 수 없는 위치입니다.',
-    expectedSource?: { folderId: number | null },
-    sourceChangedMessage?: string,
-  ): Promise<boolean> {
+    fromSpaceId: number,
+    body: BulkMoveBody & { expectedSource: { folderId: number | null } },
+    {
+      errorMessage = '이동할 수 없는 위치입니다.',
+      sourceChangedMessage = MOVE_SOURCE_CHANGED_MESSAGE,
+      notFoundMessage,
+    }: { errorMessage?: string; sourceChangedMessage?: string; notFoundMessage?: string } = {},
+  ): Promise<{ ok: true; revoked: number } | { ok: false; sourceChanged: boolean }> {
     try {
-      await driveApi.bulkMove(sid, { ...body, targetFolderId, expectedSource })
-      return true
+      const result = await driveApi.bulkMove(fromSpaceId, body)
+      return { ok: true, revoked: (result?.revokedExternalLinks ?? 0) + (result?.revokedInternalLinks ?? 0) }
     } catch (e) {
-      if (sourceChangedMessage && extractApiErrorCode(e) === DRIVE_MOVE_SOURCE_CHANGED) toast.error(sourceChangedMessage)
+      const sourceChanged = extractApiErrorCode(e) === DRIVE_MOVE_SOURCE_CHANGED
+      if (sourceChanged) toast.error(sourceChangedMessage)
+      else if (notFoundMessage && isNotFoundError(e)) toast.error(notFoundMessage)
       else handleApiError(e, errorMessage)
-      return false
+      refreshSpacesIfDenied(e, body.targetSpaceId)
+      return { ok: false, sourceChanged }
     }
   }
 
-  // 일괄 이동 실패 뒤 — 연 폴더를 새로 읽어 지워지거나 옮겨진 항목을 창에서 뺀다. 남겨 두면 다시 확정할 때마다 같은 실패가 난다.
-  // 뒤로 가 다른 폴더를 보고 있을 수 있어 지금 목록이 아니라 연 폴더를 읽는다. 남는 항목이 없으면 창을 닫는다.
-  async function pruneBulkPicker(opened: NonNullable<typeof bulkPicker>) {
-    const origin = opened.folderId
+  // 다른 공간으로의 요청이 403·404 면 그 공간의 권한을 잃었을 수 있다(WP-3318) — 공간 목록을 다시 읽어 창의 후보에서 빠지게 한다.
+  function refreshSpacesIfDenied(e: unknown, targetSpaceId: number | undefined) {
+    if (targetSpaceId != null && isNotFoundOrForbiddenError(e)) void queryClient.invalidateQueries({ queryKey: driveKeys.spaces() })
+  }
+
+  // 창으로 옮기기가 실패해 창이 남을 때(행 메뉴·일괄 공통) 창이 보는 것을 다시 읽는다(WP-3318).
+  // 다른 공간의 목록은 대상 폴더가 지워진 것을 알아채게, 공유 링크 수는 그사이 바뀌었을 수 있어서다.
+  function refreshAfterFailedMove(targetSpaceId: number | undefined) {
+    void invalidateSpaceItems(targetSpaceId)
+    void queryClient.invalidateQueries({ queryKey: driveKeys.linkCountAll() })
+  }
+
+  // 공간의 목록 캐시 무효화(WP-3318) — reload() 는 지금 공간만이라 다른 공간은 따로 부른다. 대상이 없으면(같은 공간) 할 일 없음.
+  async function invalidateSpaceItems(spaceId: number | undefined) {
+    if (spaceId == null) return
+    await queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(spaceId) })
+  }
+
+  // 되돌리기(끌기·다른 공간 이동 공통) — 옮긴 뒤 또 옮겨진 항목을 옛 폴더로 덮어쓰지 않게 expectedSource 를 보낸다(WP-2522).
+  async function undoMove(fromSpaceId: number, body: Parameters<typeof moveItems>[1]) {
+    const undone = await moveItems(fromSpaceId, body, {
+      errorMessage: '되돌리지 못했습니다.',
+      sourceChangedMessage: '그사이 다른 곳으로 옮겨져 되돌리지 않았습니다',
+      // 다른 공간으로 가 버린 항목과 지워진 원래 폴더가 모두 404 라 둘을 함께 말한다.
+      notFoundMessage: '그사이 옮겨졌거나 삭제되어 되돌리지 못했습니다',
+    })
+    // 되돌리기도 다른 공간 이동이면 그사이 새로 만든 공유 링크가 끊긴다 — 옮길 때와 같이 알린다.
+    if (undone.ok) toast.success('되돌렸습니다', { description: undone.revoked > 0 ? REVOKED_LINKS_NOTICE : undefined })
+    await Promise.all([reload(), invalidateSpaceItems(fromSpaceId === sid ? undefined : fromSpaceId)])
+  }
+
+  // 창(행 메뉴·일괄)으로 옮긴 뒤의 안내 — 다른 공간이면 「되돌리기」와, 공유 링크가 끊겼을 때 설명 줄을 붙인다(WP-3318).
+  function notifyMoved(moved: {
+    items: BulkSelection
+    name: string
+    originId: number | null
+    targetId: number | null
+    targetSpaceId: number | undefined
+    revoked: number
+  }) {
+    const { items, name, originId, targetId, targetSpaceId, revoked } = moved
+    const message = moveToastMessage(countMoveItems(items), name)
+    if (targetSpaceId == null) {
+      toast.success(message)
+      return
+    }
+    void invalidateSpaceItems(targetSpaceId)
+    toast.success(message, {
+      description: revoked > 0 ? REVOKED_LINKS_NOTICE : undefined,
+      action: {
+        label: '되돌리기',
+        onClick: () =>
+          void undoMove(targetSpaceId, {
+            ...items,
+            targetFolderId: originId,
+            targetSpaceId: sid,
+            expectedSource: { folderId: targetId },
+          }),
+      },
+    })
+  }
+
+  // 이동 실패 뒤 연 폴더를 새로 읽어 아직 있는 항목만 남긴다. 뒤로 가 다른 폴더를 보고 있을 수 있어 지금 목록이 아니라
+  // 연 폴더를 읽는다. 판정할 수 없으면 null.
+  async function stillListed(origin: number | null, body: BulkSelection) {
     let listing = EMPTY_ITEMS
     try {
       listing = await queryClient.fetchQuery({ ...driveItemsQueryOptions(sid, origin), staleTime: 0 })
     } catch (e) {
-      // 연 폴더 자체가 없어졌으면 남은 항목이 없다. 그 밖의 조회 실패는 판정할 수 없어 창을 그대로 둔다.
-      if (origin == null || !isNotFoundOrForbiddenError(e)) return
+      // 연 폴더 자체가 없어졌으면 남은 항목이 없다. 그 밖의 조회 실패는 판정할 수 없다.
+      if (origin == null || !isNotFoundOrForbiddenError(e)) return null
     }
-    const body = keepListed(opened.body, listing)
+    return keepListed(body, listing)
+  }
+
+  // 행 메뉴 이동 실패 뒤 — 항목이 연 폴더에서 사라졌으면 같은 창으로는 다시 해도 실패하므로 알리고 닫는다.
+  async function closeGonePicker(opened: NonNullable<typeof picker>, items: BulkSelection) {
+    const body = await stillListed(opened.folderId, items)
     // 조회하는 사이 창을 닫았거나 새로 열었으면 이 창의 안내·초점 이동은 하지 않는다.
-    if (openBulkPickerRef.current !== opened) return
+    if (!body || openPickerRef.current !== opened || countMoveItems(body) > 0) return
+    toast.message(MOVE_ITEMS_GONE_MESSAGE)
+    setPicker(null)
+    restoreFocusToList()
+  }
+
+  // 일괄 이동 실패 뒤 — 지워지거나 옮겨진 항목을 창에서 뺀다. 남겨 두면 다시 확정할 때마다 같은 실패가 난다. 남는 항목이 없으면 창을 닫는다.
+  async function pruneBulkPicker(opened: NonNullable<typeof bulkPicker>) {
+    const body = await stillListed(opened.folderId, opened.body)
+    // 조회하는 사이 창을 닫았거나 새로 열었으면 이 창의 안내·초점 이동은 하지 않는다.
+    if (!body || openBulkPickerRef.current !== opened) return
     const count = countMoveItems(body)
     if (count === countMoveItems(opened.body)) return
     if (count === 0) {
@@ -1096,7 +1223,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setBulkPicker({ ...opened, body })
   }
 
-  async function onBulkMoveTarget(targetId: number | null, _spaceId: number, path: string[]) {
+  async function onBulkMoveTarget(targetId: number | null, spaceId: number, path: string[]) {
     if (!bulkPicker) return
     // 본문은 창을 연 시점의 선택 — 그사이 뒤로 가기로 화면 선택이 비어도 그대로 옮긴다.
     let { body } = bulkPicker
@@ -1110,23 +1237,31 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       toast.message(MOVE_ITEMS_GONE_MESSAGE)
     } else {
       // 창이 열린 사이 다른 곳으로 옮겨진 항목을 끌어오지 않게, 아직 연 폴더에 있을 때만 옮기라고 보낸다.
-      const moved = await moveItems(
-        body,
-        targetId,
-        undefined,
-        { folderId: bulkPicker.folderId },
-        '그사이 다른 곳으로 옮겨진 항목이 있어 옮기지 않았습니다',
-      )
+      const targetSpaceId = spaceId === sid ? undefined : spaceId
+      const moved = await moveItems(sid, {
+        ...body,
+        targetFolderId: targetId,
+        targetSpaceId,
+        expectedSource: { folderId: bulkPicker.folderId },
+      })
       // 실패하면 창과 선택을 두고 목록을 다시 불러오며, 연 폴더에서 사라진 항목을 창에서 뺀다.
       // reload 를 먼저 불러야 정리의 조회가 진행 중인 재조회에 합류한다.
-      if (!moved) {
+      if (!moved.ok) {
+        refreshAfterFailedMove(targetSpaceId)
         await Promise.all([reload(), pruneBulkPicker(bulkPicker)])
         return
       }
       // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
       // WP-2519: 일괄 이동한 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
       if (dragMoveOverlaps(body)) toast.dismiss(DRAG_MOVE_TOAST_ID)
-      toast.success(moveToastMessage(count, pickedTargetName(path)))
+      notifyMoved({
+        items: body,
+        name: pickedTargetName(spaceId, path),
+        originId: bulkPicker.folderId,
+        targetId,
+        targetSpaceId,
+        revoked: moved.revoked,
+      })
     }
     setBulkPicker((p) => (p === bulkPicker ? null : p))
     await reloadAndClear()
@@ -1154,7 +1289,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     // 되돌리기 목적지 — 끈 항목은 모두 지금 보고 있는 폴더에 있다(placeholder 목록은 끌 수 없게 막았다).
     const from = folderId ?? null
     setDragMoving(true)
-    if (await moveItems(body, target.folderId)) {
+    if ((await moveItems(sid, { ...body, targetFolderId: target.folderId, expectedSource: { folderId: from } })).ok) {
       // WP-2519: 이 토스트가 가리키는 묶음을 기억해 창·일괄 이동이 겹치는 항목을 옮길 때만 닫게 한다.
       rememberDragMove(body)
       // 재조회를 기다리지 않고 바로 알린다 — 느린 재조회 동안 결과·되돌리기가 늦게 뜨지 않게.
@@ -1164,20 +1299,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         id: DRAG_MOVE_TOAST_ID,
         action: {
           label: '되돌리기',
-          onClick: () => {
-            // WP-2522: 옮긴 뒤 다른 곳으로 또 옮겨진 항목을 옛 폴더로 덮어쓰지 않도록 「아직 target 에 있어야」 한다는 기대를 보낸다.
-            const undone = moveItems(
-              body,
-              from,
-              '되돌리지 못했습니다.',
-              { folderId: target.folderId },
-              '그사이 다른 곳으로 옮겨져 되돌리지 않았습니다',
-            )
-            void undone.then((ok) => {
-              if (ok) toast.success('되돌렸습니다')
-              return reload()
-            })
-          },
+          // WP-2522: 「아직 target 에 있어야」 한다는 기대를 보낸다.
+          onClick: () => void undoMove(sid, { ...body, targetFolderId: from, expectedSource: { folderId: target.folderId } }),
         },
       })
     }
@@ -1828,6 +1951,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             rootLabel={pickerRootLabel}
             title={picker.mode === 'move' ? '이동' : '복사'}
             subject={{ label: picker.name, kind: picker.kind, mimeType: picker.mimeType }}
+            transfer={{
+              spaces: transferSpaces,
+              items: itemSelection(picker.kind, picker.id),
+            }}
             action={picker.mode}
             {...pickerPath}
             currentFolderId={picker.folderId}
@@ -1845,6 +1972,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             rootLabel={pickerRootLabel}
             title="이동"
             subject={{ label: `${countMoveItems(bulkPicker.body)}개 항목`, kind: 'many' }}
+            transfer={{ spaces: transferSpaces, items: bulkPicker.body }}
             action="move"
             {...bulkPickerPath}
             currentFolderId={bulkPicker.folderId}

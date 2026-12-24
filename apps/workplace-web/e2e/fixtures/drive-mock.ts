@@ -2,6 +2,7 @@
 // 공간·목록·파일별 콘텐츠/썸네일(404)/요약/참조된 곳을 page.route 로 막는다. 두 spec 의 기본값 차이(요약 기본·다운로드 경로)는 옵션으로 고른다.
 import { expect, type Locator, type Page, type Route } from '@playwright/test'
 
+import type { DriveSpace } from '../../src/types/drive'
 import { createSpace, personalSpace } from '../factories/drive.factory'
 import { type PreviewStub, routePreviewSequence } from './preview-stub'
 import { SAMPLE_MP3, SAMPLE_WEBM } from './samples'
@@ -84,6 +85,8 @@ export interface StubDriveOptions {
   defaultSummary?: DriveSummaryStub
   /** /download 경로도 콘텐츠로 막을지 — ⬇ 저장(감사 로그 경로)을 쓰는 spec 만 켠다(기본 꺼짐). */
   download?: boolean
+  /** 공간 목록 응답 — 기본은 개인 + 팀 공간 하나. */
+  spaces?: DriveSpace[]
 }
 
 /** 공간·목록·파일별 콘텐츠·(선택) 다운로드·썸네일(404)·요약·참조된 곳을 route 로 막는다. */
@@ -92,7 +95,7 @@ export async function stubDriveFiles(page: Page, files: DriveStubFile[], opts: S
   const defaultSummary = opts.defaultSummary ?? { summary: null, status: 'PENDING' }
   await page.route(
     (u) => u.pathname === '/api/v1/drive/spaces',
-    (r) => (r.request().method() === 'GET' ? r.fulfill({ json: [personalSpace(), createSpace()] }) : r.fallback()),
+    (r) => (r.request().method() === 'GET' ? r.fulfill({ json: opts.spaces ?? [personalSpace(), createSpace()] }) : r.fallback()),
   )
   // 목록에 없는 항목의 지금 위치 조회(WP-3317) — 「지금 위치도 없음」.
   await page.route(
@@ -181,8 +184,13 @@ export const audioFile = (id: number, name: string): DriveStubFile => ({ id, nam
  * 파일 한 개를 막고 드라이브 화면에서 행 메뉴의 동작으로 창(기본: 이동)을 연다 — 휴대폰 폭은 ⋮ 시트, 데스크톱은 hover ⋯ 메뉴다.
  * 창이 보이면 돌려준다(확대 애니메이션은 기다리지 않는다).
  */
-export async function openDriveFileDialog(page: Page, fileName: string, action: '이동' | '복사' | '버전 이력' = '이동'): Promise<Locator> {
-  await stubDriveFiles(page, [{ id: 20, name: fileName, mimeType: 'text/plain', body: '' }])
+export async function openDriveFileDialog(
+  page: Page,
+  fileName: string,
+  action: '이동' | '복사' | '버전 이력' = '이동',
+  opts: StubDriveOptions = {},
+): Promise<Locator> {
+  await stubDriveFiles(page, [{ id: 20, name: fileName, mimeType: 'text/plain', body: '' }], opts)
   await page.goto('/drive/spaces/1')
   if (page.viewportSize()!.width < 768) {
     await page.getByTestId('drive-row-more-file-20').click()

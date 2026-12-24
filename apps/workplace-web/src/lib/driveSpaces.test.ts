@@ -4,12 +4,14 @@ import type { DriveSpace } from '../types/drive'
 import {
   canManageDriveSpace,
   driveSpaceTypeLabel,
+  driveTransferNotice,
   hasDriveSpaceMembers,
   isDriveSpaceReadOnly,
   isDriveSpaceViewer,
   partitionSpaces,
   saveTargetSpaces,
   spaceDisplayName,
+  transferTargetSpaces,
 } from './driveSpaces'
 
 function space(id: number, type: DriveSpace['type'], name: string): DriveSpace {
@@ -118,5 +120,59 @@ describe('saveTargetSpaces', () => {
   it('TEAM 이 아닌 공유 공간 유형도 PERSONAL·CHANNEL 이 아니면 팀 그룹에 넣는다', () => {
     const odd = { ...space(8, 'TEAM', '기타'), type: 'PROJECT' as unknown as DriveSpace['type'] }
     expect(saveTargetSpaces([odd]).team.map((s) => s.id)).toEqual([8])
+  })
+})
+
+describe('transferTargetSpaces — 이동·복사 창의 공간 후보(WP-3318)', () => {
+  const spaces: DriveSpace[] = [
+    space(1, 'CHANNEL', '개발'),
+    space(2, 'TEAM', '마케팅'),
+    { ...space(3, 'PERSONAL', '홍길동'), role: 'OWNER' },
+    { ...space(4, 'TEAM', '보관'), archived: true },
+    { ...space(5, 'TEAM', '보기'), role: 'VIEWER' },
+    { ...space(6, 'CHANNEL', '보관 채널'), archived: true },
+    space(7, 'TEAM', '디자인'),
+  ]
+
+  it('보관·보기 전용을 빼고 채널까지 입력 순서대로 돌려준다', () => {
+    expect(transferTargetSpaces(spaces, 2).map((s) => s.id)).toEqual([1, 2, 3, 7])
+  })
+
+  it('원본 공간은 보관·보기 전용이어도 늘 들어 있다', () => {
+    expect(transferTargetSpaces(spaces, 5).map((s) => s.id)).toEqual([1, 2, 3, 5, 7])
+    expect(transferTargetSpaces(spaces, 6).map((s) => s.id)).toEqual([1, 2, 3, 6, 7])
+  })
+})
+
+describe('driveTransferNotice — 다른 공간 안내 문구(WP-3318)', () => {
+  const team = { type: 'TEAM' as const, name: '교육사업팀' }
+  const head = '「교육사업팀」 멤버가 볼 수 있게 됩니다.'
+  const move = (links: Parameters<typeof driveTransferNotice>[0]['links']) =>
+    driveTransferNotice({ action: 'move', target: team, links })
+
+  it('첫 줄 — 개인은 나만, 팀·채널은 공간 멤버', () => {
+    expect(
+      driveTransferNotice({ action: 'copy', target: { type: 'PERSONAL', name: '홍길동' }, links: undefined }),
+    ).toEqual(['나만 볼 수 있게 됩니다.'])
+    expect(
+      driveTransferNotice({ action: 'copy', target: { type: 'CHANNEL', name: '#general' }, links: undefined }),
+    ).toEqual(['「#general」 멤버가 볼 수 있게 됩니다.'])
+  })
+
+  it('이동 — 끊기는 링크 종류에 따른 둘째 줄', () => {
+    expect(move({ external: 2, internal: 0 })).toEqual([head, '외부 공유 링크 2개가 끊깁니다.'])
+    expect(move({ external: 2, internal: 1 })).toEqual([head, '외부 공유 링크 2개, 사내 공유 링크 1개가 끊깁니다.'])
+    expect(move({ external: 0, internal: 1 })).toEqual([head, '사내 공유 링크 1개가 끊깁니다.'])
+    expect(move('failed')).toEqual([head, '공유 링크가 있으면 끊깁니다.'])
+  })
+
+  it('이동 — 링크가 없거나 아직 모르면 첫 줄만', () => {
+    expect(move({ external: 0, internal: 0 })).toEqual([head])
+    expect(move(undefined)).toEqual([head])
+  })
+
+  it('복사는 링크 수·조회 실패와 상관없이 첫 줄만', () => {
+    expect(driveTransferNotice({ action: 'copy', target: team, links: { external: 2, internal: 1 } })).toEqual([head])
+    expect(driveTransferNotice({ action: 'copy', target: team, links: 'failed' })).toEqual([head])
   })
 })

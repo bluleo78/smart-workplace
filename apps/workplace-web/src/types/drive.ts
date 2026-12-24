@@ -327,6 +327,20 @@ export interface BulkMoveBody extends BulkSelection {
   targetFolderId: number | null
   // WP-2522: 되돌리기처럼 「항목이 아직 이 폴더에 있어야」 옮길 때 보낸다(null=루트). 하나라도 다르면 서버가 409 로 거절한다.
   expectedSource?: { folderId: number | null }
+  // WP-3318: 다른 공간으로 옮길 때의 대상 공간 — 생략하면 같은 공간 안 이동이고, targetFolderId 는 이 공간 기준이다.
+  targetSpaceId?: number
+}
+
+/** 옮기면 끊길 공유 링크 수(WP-3318, POST /spaces/{id}/items/link-count) — 폴더는 하위 항목까지 센다. */
+export interface DriveLinkCount {
+  external: number
+  internal: number
+}
+
+/** 다른 공간 이동 결과(WP-3318) — 실제로 끊긴 공유 링크 수. 같은 공간 이동은 본문 없이 204. */
+export interface DriveMoveResult {
+  revokedExternalLinks: number
+  revokedInternalLinks: number
 }
 
 /**
