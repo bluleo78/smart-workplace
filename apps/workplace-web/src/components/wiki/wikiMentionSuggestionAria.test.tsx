@@ -475,7 +475,7 @@ describe('노트 @ 멘션 안내와 보조 키 (WP-3412)', () => {
     // WikiEditor 처럼 「같은 검색어를 불러오는 중」을 묶음으로 바꿔 싣는다.
     t.ctx.resultRef.current = toMentionResult(
       '문',
-      { isLoading: true, isError: false, isPaused: false },
+      { isFetching: true, isError: false, isPaused: false },
       t.ctx.resultRef.current,
     )
     await t.refresh()

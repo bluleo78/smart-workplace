@@ -351,7 +351,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // useWikiEntitySearch 결과를 검색어와 묶어 확장이 읽을 resultRef 에 동기화 + 열린 팝업 refresh.
   const {
     data: mentionCandidates,
-    isLoading: mentionLoading,
+    isFetching: mentionFetching,
     isError: mentionError,
     isPaused: mentionPaused,
   } = useWikiEntitySearch(mentionQuery, spaceId)
@@ -367,11 +367,11 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   useEffect(() => {
     mentionResultRef.current = toMentionResult(
       mentionQuery,
-      { data: mentionCandidates, isLoading: mentionLoading, isError: mentionError, isPaused: mentionPaused },
+      { data: mentionCandidates, isFetching: mentionFetching, isError: mentionError, isPaused: mentionPaused },
       mentionResultRef.current,
     )
     mentionRefreshRef.current()
-  }, [mentionQuery, mentionCandidates, mentionLoading, mentionError, mentionPaused])
+  }, [mentionQuery, mentionCandidates, mentionFetching, mentionError, mentionPaused])
 
   // 멘션 확장 — 마운트 시 1회 생성. ctx ref 는 suggestion 콜백에서만 역참조되며 사용자가 '@' 를
   // 입력할 때 ProseMirror 가 호출하므로 렌더 시점에 동기 실행되지 않아 안전하다(슬래시 확장과 동일 —

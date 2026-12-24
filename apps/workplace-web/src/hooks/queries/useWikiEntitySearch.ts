@@ -1,5 +1,5 @@
 // 위키 @ 멘션 통합 검색 — 유저·위키페이지·이슈를 한 쿼리로 병합한다.
-// 세 백엔드 엔드포인트를 병렬 호출(Promise.allSettled) 후 타입별 상위 N개씩 합쳐 후보 리스트를 만든다(셋 다 실패할 때만 실패).
+// 세 백엔드 엔드포인트를 병렬 호출(Promise.allSettled) 후 타입별 상위 N개씩 합쳐 후보 리스트를 만든다(실패가 섞이고 후보가 0건이면 실패).
 // 응답 봉투가 셋 다 달라(유저=PageResponse.content, 페이지=배열, 이슈=items) 여기서 정규화한다.
 
 import { useQuery } from '@tanstack/react-query'
@@ -42,7 +42,8 @@ export const wikiEntitySearchKeys = {
 
 /**
  * @ 멘션 통합 검색 훅. query 가 비면 비활성(빈 결과). spaceId 는 위키 검색의 우선 스페이스.
- * 세 소스를 병렬 호출하되, 일부가 실패해도 나머지 후보는 보인다. 셋 다 실패하면 「결과 없음」과 구분되게 실패로 끝난다(WP-3412).
+ * 세 소스를 병렬 호출하되, 일부가 실패해도 나머지 후보는 보인다.
+ * 하나라도 실패했는데 후보가 0건이면 없는 것인지 못 찾은 것인지 알 수 없으므로 「결과 없음」과 구분되게 실패로 끝난다(WP-3412).
  */
 export function useWikiEntitySearch(query: string, spaceId: number) {
   const trimmed = query.trim()
@@ -59,15 +60,8 @@ export function useWikiEntitySearch(query: string, spaceId: number) {
       // 이슈: /me/issues?q= 횡단 검색 → IssueSearchResponse.items.
       const issuesP = fetchMeIssues({ q: trimmed }, null, PER_TYPE).then((r) => r.items)
 
-      // 실패한 소스는 빈 배열로 흡수하고, 셋 다 거부됐을 때만 첫 이유를 던진다(WP-3412).
+      // 실패한 소스는 빈 배열로 둔다.
       const [userResult, pageResult, issueResult] = await Promise.allSettled([usersP, pagesP, issuesP])
-      if (
-        userResult.status === 'rejected' &&
-        pageResult.status === 'rejected' &&
-        issueResult.status === 'rejected'
-      ) {
-        throw userResult.reason
-      }
       const users = userResult.status === 'fulfilled' ? userResult.value : []
       const pages = pageResult.status === 'fulfilled' ? pageResult.value : []
       const issues = issueResult.status === 'fulfilled' ? issueResult.value : []
@@ -91,6 +85,11 @@ export function useWikiEntitySearch(query: string, spaceId: number) {
           label: i.title,
           sublabel: `${i.projectKey}-${i.number}`,
         })
+      }
+      // 실패가 섞인 0건은 결과로 저장하지 않는다 — 저장하면 30초 동안 「결과 없음」이 남는다(WP-3412).
+      if (candidates.length === 0) {
+        const failure = [userResult, pageResult, issueResult].find((r) => r.status === 'rejected')
+        if (failure) throw failure.reason
       }
       return candidates
     },
