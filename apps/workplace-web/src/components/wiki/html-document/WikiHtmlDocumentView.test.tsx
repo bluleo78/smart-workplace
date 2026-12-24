@@ -1229,7 +1229,7 @@ test('AI로 고칠 곳으로 고른 요소는 폭이 바뀌어 iframe 이 다시
   visualFrame().send({ event: 'ready' })
   const post = vi.spyOn(visualFrame().frame.contentWindow!, 'postMessage')
   sendPicker({ event: 'ready' })
-  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore', items: [{ path: PICKED_HEADING.path, html: PICKED_HEADING.html }] }), '*')
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore', items: [PICKED_HEADING] }), '*')
   expect(screen.getByTestId('wiki-html-embed-chip')).toHaveTextContent('제목 · 매출 차트')
   // 지키는 것은 한 번뿐 — 그 뒤 문서가 새로 뜨면 지금까지처럼 고른 것이 풀린다.
   sendPicker({ event: 'ready' })

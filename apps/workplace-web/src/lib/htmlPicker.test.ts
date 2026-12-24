@@ -42,6 +42,18 @@ describe('선택자 경로(htmlPickerPath)', () => {
   })
 })
 
+describe('SVG 안 요소의 경로', () => {
+  it('foreignObject·linearGradient 처럼 대문자가 든 태그는 원래 글자로 적어 다시 찾힌다', () => {
+    document.body.innerHTML =
+      '<svg><defs><linearGradient><stop offset="0"></stop></linearGradient></defs><foreignObject><div>값</div></foreignObject></svg>'
+    const stop = document.querySelector('stop')!
+    expect(core.htmlPickerPath(stop)).toContain(' > linearGradient:nth-of-type(1) > stop:nth-of-type(1)')
+    const label = document.querySelector('svg div')!
+    expect(core.htmlPickerPath(label)).toContain(' > foreignObject:nth-of-type(1) > div:nth-of-type(1)')
+    expect(document.querySelector(core.htmlPickerPath(label))).toBe(label)
+  })
+})
+
 describe('이름표(htmlPickerKind)', () => {
   it('태그로 제목·차트·표·버튼·링크·이미지·목록·입력 칸·글을 가른다', () => {
     document.body.innerHTML = [
@@ -157,11 +169,25 @@ describe('고르기 스크립트·칩 글자', () => {
   })
 
   describe('다시 고르기(restore, WP-3478)', () => {
-    const item = (path: string, html = '') => ({ path, html })
+    /** 고를 때 iframe 이 보낸 정보 — 요소가 아직(이제) 없을 수 있어 경로와 HTML 만 바꿔 쓴다. */
+    const item = (path: string, html: string, text = ''): PickedElement => ({
+      path,
+      html,
+      text,
+      tag: 'p',
+      kind: '글',
+      rect: { x: 0, y: 0, width: 0, height: 0 },
+    })
+    const texts = (s?: { items: PickedElement[] }) => s?.items.map((i) => i.text)
+    // 스크립트가 창에 건 처리기 — 테스트끼리 창을 함께 써서, 떼지 않으면 앞 테스트의 스크립트가 다음 테스트의 클릭을 먼저 받아 끊는다.
+    const listeners: Parameters<typeof window.addEventListener>[] = []
     // jsdom 창은 parent 가 자기 자신이라 iframe 안 스크립트를 그대로 돌리고 보낸 메시지를 엿본다.
     function run(token: string) {
       const post = vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+      const add = vi.spyOn(window, 'addEventListener')
       new Function(htmlPickerScript(token).replace(/^<script[^>]*>|<\/script>$/g, ''))()
+      listeners.push(...add.mock.calls)
+      add.mockRestore()
       const send = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window, data: { type: HTML_PICKER_MESSAGE, token, ...data } }))
       const states = () => post.mock.calls.map((c) => c[0] as { event: string; items: PickedElement[] }).filter((m) => m.event === 'state')
       return { send, states }
@@ -170,6 +196,7 @@ describe('고르기 스크립트·칩 글자', () => {
       vi.useFakeTimers()
     })
     afterEach(() => {
+      for (const args of listeners.splice(0)) window.removeEventListener(...args)
       vi.useRealTimers()
       vi.restoreAllMocks()
     })
@@ -177,29 +204,113 @@ describe('고르기 스크립트·칩 글자', () => {
     it('고를 때의 경로로 찾아 순서대로 고르고, 경로가 여럿에 맞으면 HTML 이 같은 것을 고른다', () => {
       document.body.innerHTML = '<h1 id="t">회고</h1><p>하나</p><p>둘</p><b id="v">4건</b><b id="v">7건</b>'
       const { send, states } = run('r1')
-      send({ cmd: 'restore', items: [item('body:nth-of-type(1) > p:nth-of-type(2)'), item('h1#t'), item('b#v', '<b id="v">7건</b>')] })
+      send({
+        cmd: 'restore',
+        items: [item('body:nth-of-type(1) > p:nth-of-type(2)', '<p>둘</p>'), item('h1#t', '<h1 id="t">회고</h1>'), item('b#v', '<b id="v">7건</b>')],
+      })
       expect(states()).toHaveLength(1)
       expect(states()[0]).toMatchObject({ enabled: true })
-      expect(states()[0].items.map((i) => i.text)).toEqual(['둘', '회고', '7건'])
+      expect(texts(states()[0])).toEqual(['둘', '회고', '7건'])
     })
 
-    it('스크립트가 늦게 그린 요소는 기다렸다 고르고, 끝내 없는 것·틀린 선택자는 뺀다', () => {
+    it('순번이 밀려 경로가 옆 문단을 가리키면 HTML 이 같은 문단을 고르고, 그런 문단이 없으면 뺀다', () => {
+      // 고를 때는 빈 문단이 하나 있어 「둘」이 세 번째였다 — 새 문서에서 세 번째는 「셋」이다.
+      document.body.innerHTML = '<p>하나</p><p>둘</p><p>셋</p>'
+      const { send, states } = run('r4')
+      send({
+        cmd: 'restore',
+        items: [
+          item('body:nth-of-type(1) > p:nth-of-type(3)', '<p>둘</p>', '둘'),
+          item('body:nth-of-type(1) > p:nth-of-type(1)', '<p>없어진 글</p>', '없어진 글'),
+        ],
+      })
+      vi.advanceTimersByTime(2000)
+      expect(texts(states().at(-1))).toEqual(['둘'])
+      expect(states().at(-1)!.items[0].path).toBe('body:nth-of-type(1) > p:nth-of-type(2)')
+    })
+
+    it('폭에 맞춰 다시 그려 속성만 달라진 요소와 id 가 같은 요소는 HTML 이 달라도 고른다', () => {
+      document.body.innerHTML = '<svg><rect width="50"></rect></svg><div id="total">9건</div>'
+      const { send, states } = run('r5')
+      send({
+        cmd: 'restore',
+        items: [
+          item('body:nth-of-type(1) > svg:nth-of-type(1) > rect:nth-of-type(1)', '<rect width="100"></rect>'),
+          item('div#total', '<div id="total">4건</div>', '4건'),
+        ],
+      })
+      vi.advanceTimersByTime(2000)
+      expect(states().at(-1)!.items.map((i) => i.html)).toEqual(['<rect width="50"></rect>', '<div id="total">9건</div>'])
+    })
+
+    it('스크립트가 늦게 그린 요소는 목록에 둔 채 기다렸다 고르고, 끝내 없는 것·틀린 선택자는 뺀다', () => {
       document.body.innerHTML = '<h1 id="t">회고</h1><div id="chart"></div>'
       const { send, states } = run('r2')
-      send({ cmd: 'restore', items: [item('h1#t'), item('div#chart > em:nth-of-type(1)')] })
-      expect(states()).toHaveLength(0)
+      const h1 = item('h1#t', '<h1 id="t">회고</h1>')
+      send({ cmd: 'restore', items: [item('div#chart > em:nth-of-type(1)', '<em>막대</em>', '막대'), h1] })
+      expect(texts(states().at(-1))).toEqual(['막대', '회고'])
       document.getElementById('chart')!.innerHTML = '<em>막대</em>'
-      vi.advanceTimersByTime(100)
-      expect(states().at(-1)!.items.map((i) => i.text)).toEqual(['회고', '막대'])
-      send({ cmd: 'restore', items: [item('h1#t'), item('>>'), item('p:nth-of-type(9)')] })
       vi.advanceTimersByTime(2000)
-      expect(states().at(-1)!.items.map((i) => i.text)).toEqual(['회고'])
+      expect(texts(states().at(-1))).toEqual(['막대', '회고'])
+      expect(states()).toHaveLength(2)
+      send({ cmd: 'restore', items: [h1, item('>>', '<p>x</p>', 'x'), item('p:nth-of-type(9)', '<p>y</p>', 'y')] })
+      vi.advanceTimersByTime(2000)
+      expect(texts(states().at(-1))).toEqual(['회고'])
+    })
+
+    it('기다리는 사이 하나를 빼거나 Shift+클릭으로 더해도 나머지는 남아 다시 고른다', () => {
+      document.body.innerHTML = '<h1 id="t">회고</h1><p id="p">요약</p><div id="chart"></div>'
+      const { send, states } = run('r6')
+      const late = (n: number, text: string) => item(`div#chart > em:nth-of-type(${n})`, `<em>${text}</em>`, text)
+      send({ cmd: 'restore', items: [item('h1#t', '<h1 id="t">회고</h1>'), late(1, '막대'), late(2, '선')] })
+      send({ cmd: 'remove', index: 1 })
+      expect(texts(states().at(-1))).toEqual(['회고', '선'])
+      document.getElementById('p')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+      expect(texts(states().at(-1))).toEqual(['회고', '선', '요약'])
+      document.getElementById('chart')!.innerHTML = '<em>막대</em><em>선</em>'
+      vi.advanceTimersByTime(2000)
+      expect(texts(states().at(-1))).toEqual(['회고', '선', '요약'])
+    })
+
+    it('기다리는 사이 찾는 중인 요소를 Shift+클릭하면 겹쳐 담지 않고 뺀다', () => {
+      document.body.innerHTML = '<svg><text x="5">매출</text></svg><h1 id="t">회고</h1>'
+      const { send, states } = run('r7')
+      const text = item('body:nth-of-type(1) > svg:nth-of-type(1) > text:nth-of-type(1)', '<text x="9">매출</text>', '매출')
+      send({ cmd: 'restore', items: [text, item('h1#t', '<h1 id="t">회고</h1>')] })
+      document.querySelector('text')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+      expect(texts(states().at(-1))).toEqual(['회고'])
+      vi.advanceTimersByTime(2000)
+      expect(texts(states().at(-1))).toEqual(['회고'])
+    })
+
+    it('견줄 글자가 없는 옆 그림과 앞 300자만 같은 옆 항목은 고르지 않는다', () => {
+      const long = `<i title="${'가'.repeat(300)}"></i>`
+      document.body.innerHTML = `<ul><li><canvas width="5"></canvas></li><li><canvas width="6"></canvas></li></ul><p>${long}나</p><p>${long}다</p>`
+      const { send, states } = run('r8')
+      const cut = `<p>${long}`.slice(0, 300)
+      send({
+        cmd: 'restore',
+        items: [
+          item('body:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > canvas:nth-of-type(1)', '<canvas width="9"></canvas>'),
+          item('body:nth-of-type(1) > p:nth-of-type(2)', cut, '나'),
+        ],
+      })
+      vi.advanceTimersByTime(2000)
+      expect(texts(states().at(-1))).toEqual(['나'])
+    })
+
+    it('경로와 HTML 이 모두 같은 두 요소를 골랐으면 둘 다 다시 고른다', () => {
+      document.body.innerHTML = '<b id="v">4건</b><b id="v">4건</b>'
+      const { send, states } = run('r9')
+      const v = item('b#v', '<b id="v">4건</b>', '4건')
+      send({ cmd: 'restore', items: [v, v] })
+      expect(texts(states().at(-1))).toEqual(['4건', '4건'])
     })
 
     it('기다리는 사이 고른 것을 풀면 다시 고르지 않는다', () => {
       document.body.innerHTML = '<div id="chart"></div>'
       const { send, states } = run('r3')
-      send({ cmd: 'restore', items: [item('div#chart > em:nth-of-type(1)')] })
+      send({ cmd: 'restore', items: [item('div#chart > em:nth-of-type(1)', '<em>막대</em>')] })
       send({ cmd: 'clear' })
       document.getElementById('chart')!.innerHTML = '<em>막대</em>'
       vi.advanceTimersByTime(2000)

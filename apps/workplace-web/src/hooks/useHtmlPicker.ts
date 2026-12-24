@@ -40,7 +40,7 @@ export function useHtmlPicker({ onExit }: { onExit?: () => void } = {}): HtmlPic
       const keep = keepRef.current
       keepRef.current = false
       if (keep && items.length > 0) {
-        reply({ cmd: 'restore', items: items.map(({ path, html }) => ({ path, html })) })
+        reply({ cmd: 'restore', items })
         return
       }
       setItems([])
