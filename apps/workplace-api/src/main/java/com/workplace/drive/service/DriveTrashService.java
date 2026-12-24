@@ -308,8 +308,12 @@ public class DriveTrashService {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // WP-2551: 복원과 차례를 정한다 — 잠금 뒤에 휴지통 상태를 읽으므로 먼저 복원된 항목은 지우지 않는다.
     folders.lockSpaceTree(spaceId);
-    files.expireFiles(files.trashedFileIds(spaceId));
-    files.deleteTrashedInSpace(spaceId); // 파일 행 먼저
+    // WP-3402: 지울 행을 먼저 고정한다 — 파일 하나 삭제는 공간 구조 잠금을 잡지 않아 그 사이 휴지통에 파일이 들어올 수 있고,
+    // 「휴지통 전체」 조건으로 다시 지우면 그 파일은 만료 없이 사라진다. 고른 id 만 만료하고 지운다.
+    List<Long> trashedIds = files.trashedIds(spaceId);
+    // 버전 행은 drive_file 삭제와 함께 사라지므로 저장 파일 조회·만료가 먼저다.
+    files.expireFiles(versions.blobIdsForDriveFiles(trashedIds));
+    files.deleteAll(trashedIds); // 파일 행 먼저
     folders.deleteTrashedRootsInSpace(spaceId); // 폴더(CASCADE)
     // 파일 영구삭제와 같은 재확인(WP-3366).
     perms.requireRole(spaceId, callerId, "EDITOR");

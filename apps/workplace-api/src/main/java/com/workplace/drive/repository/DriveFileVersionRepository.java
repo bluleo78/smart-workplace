@@ -1,11 +1,14 @@
 package com.workplace.drive.repository;
 
+import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FILE_VERSION;
 import static com.workplace.jooq.Tables.USER;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.jooq.DSLContext;
 import org.springframework.stereotype.Repository;
 
@@ -117,10 +120,26 @@ public class DriveFileVersionRepository {
   public List<Long> fileIdsForSpace(long spaceId) {
     return dsl.select(DRIVE_FILE_VERSION.FILE_ID)
         .from(DRIVE_FILE_VERSION)
-        .join(com.workplace.jooq.Tables.DRIVE_FILE)
-        .on(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(com.workplace.jooq.Tables.DRIVE_FILE.ID))
-        .where(com.workplace.jooq.Tables.DRIVE_FILE.SPACE_ID.eq(spaceId))
+        .join(DRIVE_FILE)
+        .on(DRIVE_FILE_VERSION.DRIVE_FILE_ID.eq(DRIVE_FILE.ID))
+        .where(DRIVE_FILE.SPACE_ID.eq(spaceId))
         .fetch(DRIVE_FILE_VERSION.FILE_ID);
+  }
+
+  /**
+   * 주어진 drive_file 들의 저장 파일 id — 지금 {@code drive_file.file_id} 와 전 버전 file_id 의 합집합(WP-3402). 버전 행만
+   * 보면 첨부에서 가져온 파일(버전 행 없음)이 빠진다. 빈 목록이면 빈 집합.
+   */
+  public Set<Long> blobIdsForDriveFiles(Collection<Long> driveFileIds) {
+    if (driveFileIds.isEmpty()) return Set.of();
+    return dsl.select(DRIVE_FILE.FILE_ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.ID.in(driveFileIds))
+        .union(
+            dsl.select(DRIVE_FILE_VERSION.FILE_ID)
+                .from(DRIVE_FILE_VERSION)
+                .where(DRIVE_FILE_VERSION.DRIVE_FILE_ID.in(driveFileIds)))
+        .fetchSet(0, Long.class);
   }
 
   /** 조회 행 — current 는 서비스 레이어에서 채운다. */
