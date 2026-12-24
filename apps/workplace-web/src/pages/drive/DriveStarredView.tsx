@@ -60,6 +60,9 @@ export function DriveStarredView() {
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
   const setDriveStar = useSetDriveStar()
   const navigate = useNavigate()
+  // 본문 스크롤 칸 — 무한 스크롤 센티널의 root(WP-3407). root 가 없으면 선행 여유 200px 가 이 칸에 잘려 끝이 보여야 다음 묶음을 부른다.
+  // 콜백 ref 상태라 마운트 뒤 다시 붙는다.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
   // 이 화면에서 별표를 뺀 파일 행(id → 행) — 목록에서는 빠졌지만 열린 보기 창이 다시 별표하거나 링크를 만들 때 쓴다.
   const [unstarredFiles, setUnstarredFiles] = useState<ReadonlyMap<number, DriveStarredItem>>(() => new Map())
 
@@ -195,7 +198,7 @@ export function DriveStarredView() {
             onUnstar={() => void setStar(item, false)}
           />
         ))}
-        <LoadMoreFooter query={query} className={pageGutterClass} data-testid="drive-starred-more" />
+        <LoadMoreFooter query={query} root={scrollEl} className={pageGutterClass} data-testid="drive-starred-more" />
       </div>
     )
   }
@@ -203,7 +206,9 @@ export function DriveStarredView() {
   return (
     <Page data-testid="drive-starred-view">
       <Page.Header title="별표" meta={<span className="hidden text-xs text-muted-foreground sm:inline">별표한 파일과 폴더</span>} />
-      <Page.Body inset={false}>{body}</Page.Body>
+      <Page.Body inset={false} scrollRef={setScrollEl}>
+        {body}
+      </Page.Body>
       {viewer.bundle && (
         <AttachmentViewer
           items={viewer.bundle.items}
