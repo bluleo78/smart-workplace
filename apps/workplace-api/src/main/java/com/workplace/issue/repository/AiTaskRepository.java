@@ -30,6 +30,7 @@ import com.workplace.issue.dto.AiTaskCounts;
 import com.workplace.issue.dto.AiTaskCursor;
 import com.workplace.issue.dto.AiTaskPageCursor;
 import com.workplace.issue.dto.IssueRow;
+import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
@@ -63,11 +64,11 @@ import org.springframework.stereotype.Repository;
 
 /**
  * AI 위임 작업 목록·건수 조회(WP-377 §5.2). 범위는 /me/issues 와 같은 접근 범위({@link
- * IssueRepository#memberScopeCondition}) 안에서 "AI 에게 맡긴 이슈(DELEGATED) 또는 사람이 AI 도구로 작업 중인
- * 이슈(ASSISTED)" 로 좁히고, 사람이 할 일이 먼저 보이도록 급한 순(진행 중 작업 상태) → 마지막 보고 최근순 → id 로 정렬한다. WP-375 부터 이 정렬을
- * 에픽 묶음 단위로 감싸 한 에픽의 행이 연속으로 나오고, WP-426 부터 다시 프로젝트 단위로 감싸 한 프로젝트의 행이 페이지를 넘어서도 연속으로 나온다(가장 급한 행을
- * 가진 프로젝트가 먼저 — 그래서 뒤 프로젝트의 답변 필요 행은 앞 프로젝트의 작업 중 행 뒤에 온다). WP-1800 부터 묶음 안을 다시 「가족」(같은 묶음 결과에 든 가장
- * 윗 조상, 두 단계까지 — 에픽 머리 제외) 단위로 감싸 부모 바로 뒤에 진행 중인 하위가 온다 — 정렬 키 14개(프로젝트 순위, 프로젝트 최근 시각, 프로젝트 id, 묶음
+ * IssueRepository#memberScopeCondition}) 안에서 "AI 에게 맡긴 이슈(DELEGATED) 또는 살아 있는 작업 기록이 있는 이슈(담당과 무관,
+ * WP-3456)" 로 좁히고, 사람이 할 일이 먼저 보이도록 급한 순(진행 중 작업 상태) → 마지막 보고 최근순 → id 로 정렬한다. WP-375 부터 이 정렬을 에픽
+ * 묶음 단위로 감싸 한 에픽의 행이 연속으로 나오고, WP-426 부터 다시 프로젝트 단위로 감싸 한 프로젝트의 행이 페이지를 넘어서도 연속으로 나온다(가장 급한 행을 가진
+ * 프로젝트가 먼저 — 그래서 뒤 프로젝트의 답변 필요 행은 앞 프로젝트의 작업 중 행 뒤에 온다). WP-1800 부터 묶음 안을 다시 「가족」(같은 묶음 결과에 든 가장 윗
+ * 조상, 두 단계까지 — 에픽 머리 제외) 단위로 감싸 부모 바로 뒤에 진행 중인 하위가 온다 — 정렬 키 14개(프로젝트 순위, 프로젝트 최근 시각, 프로젝트 id, 묶음
  * 순위, 묶음 최근 시각, 묶음 키, 머리 순서, 가족 순위, 가족 최근 시각, 가족 키, 가족 머리, rank, sortAt, id)를 같은 14개로 된 복합
  * 커서({@link AiTaskCursor})로 담는다. 순위는 요청마다 살아 있는 작업 상태로 다시 계산되므로 다음 페이지는 커서에 덧붙인 준 id 목록을 빼서 잇고, id
  * 목록이 없을 때만 이 14개 키로 seek 한다({@link AiTaskPageCursor}, WP-3363).
@@ -89,8 +90,8 @@ public class AiTaskRepository {
   private final IssueRepository issueRepository;
 
   /**
-   * 목록·건수 조회 조건. all=false 면 "나와 관련"(내가 만든 AI 담당 이슈 + 내가 AI 도구로 작업 중인 이슈), true 면 접근 가능한 전체.
-   * agentStates·statuses·priorities 는 비어 있으면 미적용. cursor 가 null 이면 첫 페이지.
+   * 목록·건수 조회 조건. all=false 면 "나와 관련"(내가 보고자·담당자인 이슈의 AI 위임·진행 중 작업 + 내가 AI 도구로 작업 중인 이슈), true 면 접근
+   * 가능한 전체. agentStates·statuses·priorities 는 비어 있으면 미적용. cursor 가 null 이면 첫 페이지.
    */
   public record AiTaskQuery(
       boolean all,
@@ -193,10 +194,11 @@ public class AiTaskRepository {
    * <p>"진행 중"은 {@link AgentWorkRepository#liveWork} 와 같은 정의 — ended_at IS NULL 이면 상태와 무관하게 진행 중이고,
    * 이슈가 종료(DONE·CANCELED)되면 아니다. 급한 순위(ACTIVE 목록)는 정렬·칩에만 쓴다.
    *
-   * <p>행이 걸리는 근거는 셋이고(WP-395), 후보 작업이 좁아지는 순서로 포개진다: AI 담당(delegated → 모든 작업) ⊇ 내 이슈(issueMine:
-   * 보고자·담당자 → 사람 작업) ⊇ 내 작업(작업자가 나인 사람 작업). 근거별 대표 종료 작업(가장 최근 종료, 취소는 동률에서 뒤)과 그 종료 시각을 여기서 한 번
-   * 구하고, 완료 판정({@link #done})·정렬 시각({@link #sortAt})·배지용 id({@link #endedWorkId})가 모두 이 하나({@link
-   * #tier})를 쓴다 — 걸린 이유와 배지가 어긋나지 않게. 전체 범위면 issueMine 이 항상 참이라 내 작업 근거(my*)는 만들지 않는다.
+   * <p>완료 판정의 근거는 셋이고(WP-395), 후보 작업이 좁아지는 순서로 포개진다: AI 담당(delegated → 모든 작업) ⊇ 내 이슈(issueMine:
+   * 보고자·담당자, AI 담당 없음 → 사람 작업 + AI 작업, WP-3456) ⊇ 내 작업(작업자가 나인 사람 작업). 내 이슈의 AI 취소를 세는 조건은 아래
+   * undelegated 에 적었다. 근거별 대표 종료 작업(가장 최근 종료, 취소는 동률에서 뒤)과 그 종료 시각을 여기서 한 번 구하고, 완료 판정({@link
+   * #done})·정렬 시각({@link #sortAt})·배지용 id({@link #endedWorkId})가 모두 이 하나({@link #tier})를 쓴다 — 걸린
+   * 이유와 배지가 어긋나지 않게. 전체 범위면 issueMine 이 항상 참이라 내 작업 근거(my*)는 만들지 않는다.
    */
   private static final class WorkSummary {
     final Table<?> table;
@@ -217,17 +219,16 @@ public class AiTaskRepository {
     /** 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352) — 가족 무소식 판정 전용. */
     final Field<OffsetDateTime> liveNewsAt;
 
-    final Field<Boolean> humanLive;
     final Field<Boolean> myLive;
 
     /** 살아 있는 작업 중 무소식이 있는지(WP-1800) — 목록에서만 집계, 건수 쿼리에서는 null. */
     final Field<Boolean> liveStale;
 
     final Field<OffsetDateTime> allDoneAt;
-    final Field<OffsetDateTime> humanDoneAt;
+    final Field<OffsetDateTime> undelegatedDoneAt;
     final Field<OffsetDateTime> myDoneAt;
     final Field<Long> allDoneId;
-    final Field<Long> humanDoneId;
+    final Field<Long> undelegatedDoneId;
     final Field<Long> myDoneId;
 
     /**
@@ -309,7 +310,6 @@ public class AiTaskRepository {
                   DSL.coalesce(AGENT_WORK.HEARTBEAT_AT, AGENT_WORK.UPDATED_AT)))
               .filterWhere(live)
               .as("w_live_news_at"));
-      cols.add(DSL.boolOr(live.and(human)).as("w_human_live"));
       if (!all) cols.add(DSL.boolOr(live.and(mine)).as("w_my_live"));
       // 살아 있는 작업 중 무소식(작업 중인데 마지막 보고가 2시간 넘게 지남)이 있는지 — 가족 머리의 무소식 판정에 쓴다(WP-1800).
       // 순위·시각과 같은 집합 규칙(WP-2689) — 보고가 끊기지 않은 기록이 하나라도 있으면 그 기록이 대표라 무소식이 아니다.
@@ -330,7 +330,14 @@ public class AiTaskRepository {
       // 조치 필요(WP-2362) — 멈춘 실행도 같은 범위로 한 번만 계산한다.
       cols.add(suspendedAt(turnScope).asField("w_susp_at"));
       addDone(cols, "all", ended, withDoneIds);
-      addDone(cols, "human", ended.and(human), withDoneIds);
+      // AI 담당이 없는 이슈의 후보 — 사람 작업과 AI 작업(WP-3456). AI 취소는 이슈 자체가 취소됐을 때만 센다: 담당에서 AI 를 빼도 진행 작업이
+      // CANCELED 로 끝나므로, 늘 세면 맡기기를 거둔 열린 이슈가 완료 보기에 뜬다.
+      Condition undelegated =
+          ended.and(
+              human
+                  .or(AGENT_WORK.STATE.ne(AgentWorkState.CANCELED))
+                  .or(ISSUE.STATUS.eq(IssueStatuses.CANCELED)));
+      addDone(cols, "undelegated", undelegated, withDoneIds);
       if (!all) addDone(cols, "my", ended.and(mine), withDoneIds);
       liveStateSets.forEach(
           (key, states) -> cols.add(liveChip(fresh, live, anyFresh, states).as("w_live_" + key)));
@@ -361,7 +368,6 @@ public class AiTaskRepository {
       liveRank = table.field("w_live_rank", Integer.class);
       liveAt = table.field("w_live_at", OffsetDateTime.class);
       liveNewsAt = table.field("w_live_news_at", OffsetDateTime.class);
-      humanLive = table.field("w_human_live", Boolean.class);
       myLive = all ? null : table.field("w_my_live", Boolean.class);
       turnAt = table.field("w_turn_at", OffsetDateTime.class);
       liveTurn = turnAt.isNotNull();
@@ -370,10 +376,10 @@ public class AiTaskRepository {
       liveSusp = suspAt.isNotNull();
       liveStale = withLiveStale ? table.field("w_live_stale", Boolean.class) : null;
       allDoneAt = table.field("w_all_done_at", OffsetDateTime.class);
-      humanDoneAt = table.field("w_human_done_at", OffsetDateTime.class);
+      undelegatedDoneAt = table.field("w_undelegated_done_at", OffsetDateTime.class);
       myDoneAt = all ? null : table.field("w_my_done_at", OffsetDateTime.class);
       allDoneId = withDoneIds ? table.field("w_all_done_id", Long.class) : null;
-      humanDoneId = withDoneIds ? table.field("w_human_done_id", Long.class) : null;
+      undelegatedDoneId = withDoneIds ? table.field("w_undelegated_done_id", Long.class) : null;
       myDoneId = withDoneIds && !all ? table.field("w_my_done_id", Long.class) : null;
       liveStateSets
           .keySet()
@@ -402,10 +408,10 @@ public class AiTaskRepository {
               .as("w_" + tier + "_done_id"));
     }
 
-    /** 근거별 값 고르기 — AI 담당이면 모든 작업, 내 이슈면 사람 작업, 그 밖은 내 사람 작업(전체 범위엔 없음). */
-    private <T> Field<T> tier(Field<T> allV, Field<T> humanV, Field<T> myV) {
+    /** 근거별 값 고르기 — AI 담당이면 모든 작업, 내 이슈면 사람 작업과 거둔 것이 아닌 AI 작업(WP-3456), 그 밖은 내 사람 작업(전체 범위엔 없음). */
+    private <T> Field<T> tier(Field<T> allV, Field<T> undelegatedV, Field<T> myV) {
       var c = when(delegated, allV);
-      return all ? c.otherwise(humanV) : c.when(issueMine, humanV).otherwise(myV);
+      return all ? c.otherwise(undelegatedV) : c.when(issueMine, undelegatedV).otherwise(myV);
     }
 
     /** 살아 있는 작업이 있는지 — 진행 중 행(ended_at IS NULL, 상태 무관)이 있고 이슈가 종료(DONE·CANCELED)되지 않음. */
@@ -416,20 +422,19 @@ public class AiTaskRepository {
     /**
      * 미완료 보기 — 범위에 맞는 진행 중 작업·사람 차례·멈춘 실행과, 작업 기록은 없지만 워크플로우 실행이 있는 열린 AI 담당 이슈.
      *
+     * <p>WP-3456: 살아 있는 작업은 담당과 무관하게 남긴다 — 담당에 AI 가 없어도 작업 기록이 끝나지 않았으면 일은 남아 있다(담당에서 AI 를 직접 빼면 그
+     * AI 의 작업은 CANCELED 로 끝나 여기에 들지 않는다). 전체 범위는 살아 있는 작업 모두, 「나와 관련」은 내 이슈(보고자·담당자)이거나 내 작업이 있는 것.
+     *
      * <p>WP-2833: 담당만 AI 로 지정되고 아무것도 시작되지 않은 이슈(작업 기록도 진행 중 실행도 없음)는 위임 작업이 아니므로 뺀다. 작업 기록 0건 분기는
      * 진행 중인 실행만 인정한다 — 끝나거나 취소된 실행만 남은 이슈는 돌고 있는 일이 없어 「시작 전」으로 영영 남기 때문이다. 끝난 실행 뒤 검토·출시를 기다리는 이슈는
      * 작업 기록(종료 작업)이 있어 이 분기와 무관하게 완료 판정을 따른다.
      */
     Condition open() {
-      Condition liveScope = delegated.or(issueMine.and(DSL.condition(humanLive)));
       // 종료 작업이 있는 이슈는 기존 완료 판정을 따르므로 착수 전 분기는 작업 기록이 0건인 경우에만 적용한다.
       Condition unstarted =
           delegated.and(workCount.eq(0)).and(hasRun).and(AgentWorkRepository.issueOpen());
-      return hasLive()
-          .and(all ? liveScope : liveScope.or(DSL.condition(myLive)))
-          .or(unstarted)
-          .or(liveTurn)
-          .or(liveSusp);
+      Condition live = all ? hasLive() : hasLive().and(issueMine.or(DSL.condition(myLive)));
+      return live.or(unstarted).or(liveTurn).or(liveSusp);
     }
 
     /** 완료 보기 — 살아 있는 작업이 없고(미완료와 배타), 근거별 후보 안에 요청한 종료 상태의 종료 작업이 있음. */
@@ -439,13 +444,13 @@ public class AiTaskRepository {
           .and(DSL.not(liveTurn))
           // 멈춘 실행도 아직 끝난 게 아니다(WP-2362).
           .and(DSL.not(liveSusp))
-          .and(tier(allDoneAt, humanDoneAt, myDoneAt).isNotNull());
+          .and(tier(allDoneAt, undelegatedDoneAt, myDoneAt).isNotNull());
     }
 
     /** 대표 종료 작업 id — 살아 있는 작업이 없을 때만(완료 보기 행), 그 밖은 NULL. */
     Field<Long> endedWorkId() {
       return when(hasLive().or(liveTurn).or(liveSusp), inline((Long) null, Long.class))
-          .otherwise(tier(allDoneId, humanDoneId, myDoneId));
+          .otherwise(tier(allDoneId, undelegatedDoneId, myDoneId));
     }
 
     /** 가족 최근 보고 재료 — 살아 있는 작업의 마지막 보고 시각, 없고 사람 차례만 있으면 그 방문 진입 시각(sortAt 과 같은 기준). */
@@ -482,7 +487,7 @@ public class AiTaskRepository {
           .otherwise(
               coalesce(
                   when(hasLive(), liveAt),
-                  tier(allDoneAt, humanDoneAt, myDoneAt),
+                  tier(allDoneAt, undelegatedDoneAt, myDoneAt),
                   ISSUE.UPDATED_AT));
     }
   }

@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.NODE_RUN;
+import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
@@ -20,6 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.service.IssueAssigneeService;
 import com.workplace.issue.support.IssueSeeds;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
@@ -67,6 +69,7 @@ class AiTasksControllerTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired ProjectMemberRepository projectMemberRepository;
   @Autowired IssueRepository issueRepository;
+  @Autowired IssueAssigneeService issueAssigneeService;
 
   /** 호출자(사람). */
   private long me;
@@ -843,6 +846,68 @@ class AiTasksControllerTest extends IntegrationTestBase {
         .containsExactlyInAnyOrder("a", "b", "c", "e");
   }
 
+  /**
+   * 담당 해제 API 를 거친 실제 흐름(WP-3456) — 담당이던 팀장 AI 를 빼도 담당 밖 개발자 AI 의 검토 필요 기록은 남아 목록에 보인다. 일하던 AI 를 직접
+   * 빼면 그 작업은 취소로 끝나 미완료·완료 어디에도 나오지 않는다.
+   */
+  @Test
+  void 담당에서_AI_를_빼도_다른_AI_의_작업은_남고_거둔_작업은_사라진다_WP3456() throws Exception {
+    long lead = createAgentUser("ai-lead");
+    long merged = issue("merged", me);
+    assign(merged, me);
+    assign(merged, lead);
+    work(merged, agent, "REVIEW");
+    long withdrawn = issue("withdrawn", me);
+    assign(withdrawn, me);
+    assign(withdrawn, agent);
+    work(withdrawn, agent, "WORKING");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactlyInAnyOrder("merged", "withdrawn");
+
+    replaceAssignees(merged, me);
+    replaceAssignees(withdrawn, me);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("merged");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("review", 1)
+        .containsEntry("done", 0);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=" + DONE_STATES))).isEmpty();
+  }
+
+  /** 담당에 AI 가 없어도(담당이 사람뿐이거나 없음) 살아 있는 AI 작업 기록이 있는 열린 이슈는 미완료에 남는다(WP-3456). */
+  @Test
+  void 담당에_AI_가_없어도_살아있는_AI_작업은_미완료에_남는다_WP3456() throws Exception {
+    long review = issue("review", me);
+    assign(review, me);
+    work(review, agent, "REVIEW");
+    long others = issue("others", other); // 남의 이슈 — 전체에만
+    work(others, agent, "REVIEW");
+    // 호출자가 멤버가 아닌 프로젝트의 AI 작업은 「전체」로도 새지 않는다.
+    long hiddenProject =
+        projectService
+            .create(other, new CreateProjectRequest(uniqueKey("AH"), "P-hidden", "x"))
+            .id();
+    work(issueIn(hiddenProject, "hidden", other), agent, "REVIEW");
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("review");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=REVIEW"))).containsExactly("review");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=REVIEW")))
+        .containsExactlyInAnyOrder("review", "others");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("review", 1);
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL"))
+        .containsEntry("all", 2)
+        .containsEntry("review", 2);
+
+    setStatus(review, "DONE"); // 완료하면 미완료에서 빠진다
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).isEmpty();
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 0)
+        .containsEntry("review", 0);
+  }
+
   // ---------------------------------------------------------------- 정렬·필터
 
   /** 급한 순 — 답변 필요·검토 필요·막힘·작업 중·대기 중(WP-1024)·다음 회차 대기·일시 중지. */
@@ -983,6 +1048,33 @@ class AiTasksControllerTest extends IntegrationTestBase {
   }
 
   // ---------------------------------------------------------------- 완료 보기(WP-396)
+
+  /** 담당에 AI 가 없는 이슈도 AI 가 끝낸 작업은 완료 보기·건수에 든다. 취소만 남은(맡기기를 거둔) 열린 이슈는 들지 않는다. */
+  @Test
+  void 담당에_AI_가_없어도_AI_가_끝낸_작업은_완료_보기에_나온다_WP3456() throws Exception {
+    long done = issue("done", me);
+    setStatus(done, "DONE");
+    endedWork(done, agent, "COMPLETED", Instant.parse("2026-10-05T00:00:00Z"));
+    // 완료 뒤 더 늦은 AI 취소가 있어도 대표는 완료
+    endedWork(done, agent, "CANCELED", Instant.parse("2026-10-06T00:00:00Z"));
+    // 맡기기를 거둔 이슈 — AI 취소만 남으면 나오지 않는다
+    endedWork(issue("withdrawn", me), agent, "CANCELED", Instant.parse("2026-10-07T00:00:00Z"));
+    // 남의 이슈 — 전체에만
+    endedWork(issue("others", other), agent, "COMPLETED", Instant.parse("2026-10-04T00:00:00Z"));
+
+    // 이슈 자체를 취소해 닫힌 AI 작업은 취소로 나온다 — 미완료에 있던 이슈가 어디에도 없이 사라지지 않게
+    long canceled = issue("canceled", me);
+    setStatus(canceled, "CANCELED");
+    endedWork(canceled, agent, "CANCELED", Instant.parse("2026-10-03T00:00:00Z"));
+
+    JsonNode mine = getJson("/api/v1/me/ai-tasks?agentState=" + DONE_STATES);
+    assertThat(titles(mine)).containsExactly("done", "canceled");
+    assertThat(mine.at("/items/0/agentWork/0/state").asString()).isEqualTo("COMPLETED");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + DONE_STATES)))
+        .containsExactly("done", "others", "canceled");
+    assertThat(counts("/api/v1/me/ai-tasks/counts")).containsEntry("done", 2);
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).containsEntry("done", 3);
+  }
 
   /**
    * 완료 보기 = 진행 중 작업이 없고 종료 작업이 있는 이슈. 대표 작업(agentWork[0])은 가장 최근 종료 1건이고, 최근 종료순으로 정렬한다(완료 보기의 종료
@@ -2320,6 +2412,18 @@ class AiTasksControllerTest extends IntegrationTestBase {
         .set(ISSUE_ASSIGNEE.USER_ID, userId)
         .set(ISSUE_ASSIGNEE.ASSIGNED_BY, me)
         .execute();
+  }
+
+  /** 담당자를 한 사람으로 바꾼다 — 행을 직접 고치지 않고 실제 서비스를 거쳐, 빠진 AI 의 작업이 취소로 끝나는 것까지 재현한다. */
+  private void replaceAssignees(long issueId, long userId) {
+    var row =
+        dsl.select(PROJECT.KEY, ISSUE.NUMBER)
+            .from(ISSUE)
+            .join(PROJECT)
+            .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+            .where(ISSUE.ID.eq(issueId))
+            .fetchSingle();
+    issueAssigneeService.replace(me, row.value1(), row.value2(), List.of(userId));
   }
 
   private void work(long issueId, long workerId, String state) {

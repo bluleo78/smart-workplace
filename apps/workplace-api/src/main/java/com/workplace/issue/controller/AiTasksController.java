@@ -12,8 +12,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 내 작업 › AI 위임 작업(WP-377 §5.2). 호출자가 접근 가능한 프로젝트 안에서 AI 에게 맡긴 이슈·사람이 AI 도구로 작업 중인 이슈를 급한 순으로 보여 주고,
- * 빠른 필터 칩 건수를 낸다. 인증만 필요(범위는 프로젝트 멤버십으로 제한).
+ * 내 작업 › AI 위임 작업(WP-377 §5.2). 호출자가 접근 가능한 프로젝트 안에서 AI 에게 맡긴 이슈·AI 작업 기록이 있는 이슈(담당에 AI 가 없어도,
+ * WP-3456)를 급한 순으로 보여 주고, 빠른 필터 칩 건수를 낸다. 인증만 필요(범위는 프로젝트 멤버십으로 제한).
  */
 @RestController
 @RequiredArgsConstructor

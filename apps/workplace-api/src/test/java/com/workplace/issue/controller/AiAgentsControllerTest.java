@@ -210,6 +210,18 @@ class AiAgentsControllerTest extends IntegrationTestBase {
     assertThat(byDefault).isEqualTo(mine);
   }
 
+  /** 담당에 AI 가 없어도 진행 중 작업이 있으면 「AI별」 보기에 남는다 — 위임 작업 목록과 어긋나지 않게 고정(WP-3456). */
+  @Test
+  void list_keepsWorkWhenAgentIsNotAssignee() throws Exception {
+    long agent = createAgentUserWithMembership("ag-unassigned");
+    work(issue(projectId, "담당 없는 검토", me), agent, "REVIEW", T0);
+
+    for (String scope : List.of("MINE", "ALL")) {
+      JsonNode a = agent(getJson("/api/v1/me/ai-agents?scope=" + scope), agent);
+      assertThat(field(a.get("works"), "title")).containsExactly("담당 없는 검토");
+    }
+  }
+
   /** 볼 수 없는 프로젝트의 작업은 싣지 않고 건수만 주지만, 자리 수에는 센다. */
   @Test
   void list_whenWorkInInvisibleProject_countsHiddenAndSlot() throws Exception {
