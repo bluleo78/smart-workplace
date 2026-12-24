@@ -5,7 +5,7 @@ import type { EmailAttachmentMeta } from '../types/mailMessage'
 import {
   decodeCid,
   extractCidRefs,
-  findCidAttachment,
+  matchCidAttachments,
   normalizeCid,
   replaceCidRefs,
   resolveCidTargets,
@@ -19,6 +19,9 @@ const att = (o: Partial<EmailAttachmentMeta>): EmailAttachmentMeta => ({
   contentId: null,
   ...o,
 })
+
+/** cid 하나만 있는 메일에서 맞는 첨부. */
+const findCidAttachment = (cid: string, list: EmailAttachmentMeta[]) => matchCidAttachments([cid], list).get(cid)
 
 describe('normalizeCid', () => {
   it('꺾쇠 제거·URL 디코딩·소문자화', () => {
@@ -53,7 +56,7 @@ describe('extractCidRefs', () => {
   })
 })
 
-describe('findCidAttachment', () => {
+describe('matchCidAttachments', () => {
   it('contentId 일치를 파일명보다 우선', () => {
     const list = [att({ id: 1, filename: 'x.png' }), att({ id: 2, filename: 'y.png', contentId: '<x.png>' })]
     expect(findCidAttachment('x.png', list)?.id).toBe(2)
@@ -105,6 +108,73 @@ describe('정리한 첨부 이름과 cid 매칭 (WP-3474)', () => {
     const unnamed = [att({ id: 1 }), att({ id: 2, filename: '' })]
     expect(findCidAttachment(' ', unnamed)).toBeUndefined()
     expect(findCidAttachment('@01d', unnamed)).toBeUndefined()
+  })
+})
+
+describe('정리한 이름이 같은 첨부 나누기 (WP-3474)', () => {
+  /** 본문 참조 순서대로 [cid, 첨부 id] — 서버 MailInlineImagesTest 와 같은 사례. */
+  const pairs = (cids: string[], list: EmailAttachmentMeta[]) =>
+    resolveCidTargets(cids.map((c) => `<img src="cid:${c}">`).join(''), list).map((t) => [t.cid, t.att.id])
+  const twins = [att({ id: 1, filename: 'img_1.png' }), att({ id: 2, filename: 'img_1.png' })]
+
+  it('다른 cid 가 가져간 첨부는 건너뛴다', () => {
+    expect(pairs(['img/1.png', 'img_1.png'], twins)).toEqual([
+      ['img/1.png', 1],
+      ['img_1.png', 2],
+    ])
+  })
+  it('Content-ID 로 맞은 첨부는 본문에서 뒤에 나와도 먼저 가져간 것으로 본다', () => {
+    const list = [att({ id: 1, filename: 'img_1.png', contentId: '<x@y>' }), att({ id: 2, filename: 'img_1.png' })]
+    expect(pairs(['img/1.png', 'x@y'], list)).toEqual([
+      ['img/1.png', 2],
+      ['x@y', 1],
+    ])
+  })
+  it('남은 첨부가 없으면 앞의 첨부를 함께 가리킨다', () => {
+    expect(pairs(['img/1.png', 'img_1.png', 'img\\1.png'], twins).map(([, id]) => id)).toEqual([1, 2, 1])
+  })
+  it('image001.png@01D… 와 image001.png 는 한 첨부를 함께 가리킨다 (WP-1522)', () => {
+    const one = [att({ id: 3, filename: 'image001.png' })]
+    expect(pairs(['image001.png@01d9', 'image001.png'], one).map(([, id]) => id)).toEqual([3, 3])
+    // 같은 이름의 다른 첨부가 따로 있어도 그것을 본문으로 끌어오지 않는다 — 참조 순서와 상관없다
+    const extra = [...one, att({ id: 4, filename: 'image001.png' })]
+    expect(pairs(['image001.png@01d9', 'image001.png'], extra).map(([, id]) => id)).toEqual([3, 3])
+    expect(pairs(['image001.png', 'image001.png@01d9'], extra).map(([, id]) => id)).toEqual([3, 3])
+  })
+  it('「@」 뒤가 서로 다른 두 cid 는 다른 그림으로 본다', () => {
+    const two = [att({ id: 3, filename: 'image001.png' }), att({ id: 4, filename: 'image001.png' })]
+    expect(pairs(['image001.png@a', 'image001.png@b'], two).map(([, id]) => id)).toEqual([3, 4])
+  })
+})
+
+describe('255자를 넘는 이름 (WP-3474)', () => {
+  // 서버 SafeFileNames.fitLength 가 자른 이름 — 확장자를 살리고 코드포인트로 센다
+  it('확장자를 살려 자른 첨부 이름과 맞는다', () => {
+    const list = [att({ id: 1, filename: 'a'.repeat(251) + '.png' })]
+    const cid = 'a'.repeat(300) + '.png'
+    expect(findCidAttachment(cid, list)?.id).toBe(1)
+    expect(findCidAttachment(`${cid}@01d`, list)?.id).toBe(1)
+  })
+  it('이모지는 한 글자로 세고 반으로 가르지 않는다', () => {
+    expect(findCidAttachment('😀'.repeat(300) + '.png', [att({ filename: '😀'.repeat(251) + '.png' })])).toBeDefined()
+    // 코드포인트 255자(UTF-16 으로는 506)는 자르지 않는다
+    const full = '😀'.repeat(251) + '.png'
+    expect(findCidAttachment(full, [att({ filename: full })])).toBeDefined()
+  })
+  it('점 포함 16자를 넘는 꼬리는 확장자로 보지 않는다', () => {
+    const list = [att({ filename: 'b'.repeat(255) })]
+    expect(findCidAttachment('b'.repeat(300) + '.' + 'x'.repeat(16), list)).toBeDefined()
+    const kept = [att({ filename: 'b'.repeat(239) + '.' + 'x'.repeat(15) })]
+    expect(findCidAttachment('b'.repeat(300) + '.' + 'x'.repeat(15), kept)).toBeDefined()
+  })
+  it('앞에 NBSP 가 있어도 서버와 같은 자리에서 잘린다', () => {
+    const list = [att({ filename: '\u00A0' + 'a'.repeat(250) + '.png' })]
+    expect(findCidAttachment('\u00A0' + 'a'.repeat(300) + '.png', list)).toBeDefined()
+  })
+  it('자른 자리에 공백이 남아도 맞는다', () => {
+    // 확장자가 없어 255자에서 잘리고 끝이 공백인 이름
+    const list = [att({ filename: 'c'.repeat(254) + ' ' })]
+    expect(findCidAttachment('c'.repeat(254) + ' ' + 'd'.repeat(20), list)).toBeDefined()
   })
 })
 

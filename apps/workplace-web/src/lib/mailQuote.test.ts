@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { EmailAttachmentMeta } from '../types/mailMessage';
 import { MAIL_HEADER_CELL_STYLE, MAIL_TABLE_STYLE } from './mailFormat';
-import { decodeCid } from './mailInlineImages';
+import { decodeCid, resolveCidTargets } from './mailInlineImages';
 import { buildQuote, plainTextToMailHtml, unwrapMailHtml } from './mailQuote';
 
 // EmailMessageDetail(src/types/mailMessage.ts) 실제 필드는 대부분 nullable 이다.
@@ -364,17 +364,34 @@ describe('buildQuote — 인라인 이미지(cid)', () => {
     expect(q.inlineImages).toEqual([]);
   });
 
-  it('발송할 수 없는 Content-ID(비ASCII)는 매칭돼도 제거한다', () => {
+  it('그대로 보낼 수 없는 Content-ID(비ASCII·250자 넘음)는 보낼 수 있는 값으로 바꿔 그림을 유지한다 (WP-3474)', () => {
+    // 이름이 255자를 넘는 그림 — API 이름만 잘려 온다
+    const long = `${'r'.repeat(260)}.png`;
     const q = buildQuote(
       {
         ...detail,
-        bodyHtml: '<img src="cid:%ED%95%9C.png">',
-        attachments: [img({ id: 1, filename: '한.png' })],
+        bodyHtml:
+          `<img src="cid:${long}"><img src="cid:%ED%95%9C.png"><img src="cid:logo.png"><img src="cid:${long}">`,
+        attachments: [
+          img({ id: 1, filename: `${'r'.repeat(251)}.png` }),
+          img({ id: 2, filename: '한.png' }),
+          img({ id: 3, filename: 'logo.png' }),
+        ],
       },
       'reply',
     );
-    expect(q.html).not.toContain('<img');
-    expect(q.inlineImages).toEqual([]);
+    expect(q.inlineImages.map(({ attachment, contentId }) => ({ id: attachment.id, contentId }))).toEqual([
+      { id: 1, contentId: 'quote-1@genia-works' },
+      { id: 2, contentId: 'quote-2@genia-works' },
+      { id: 3, contentId: 'logo.png' },
+    ]);
+    const doc = new DOMParser().parseFromString(q.html, 'text/html');
+    expect([...doc.querySelectorAll('img')].map((el) => el.getAttribute('src'))).toEqual([
+      'cid:quote-1@genia-works',
+      'cid:quote-2@genia-works',
+      'cid:logo.png',
+      'cid:quote-1@genia-works',
+    ]);
   });
 
   it('같은 cid 를 여러 번 참조해도 재첨부는 1회', () => {
@@ -405,6 +422,33 @@ describe('buildQuote — 인라인 이미지(cid)', () => {
     ]);
     expect(q.html.match(/cid:image001\.png@01D9/g)).toHaveLength(2);
     expect(q.html).not.toContain('cid:image001.png"');
+  });
+
+  it('정리한 이름이 같은 두 그림은 각각 다른 첨부로 싣는다 (WP-3474)', () => {
+    // 원본 `img/1.png`·`img_1.png` 가 API 에서는 둘 다 `img_1.png` 로 온다
+    const q = buildQuote(
+      {
+        ...detail,
+        bodyHtml: '<img src="cid:img/1.png"><img src="cid:img_1.png">',
+        attachments: [img({ id: 1, filename: 'img_1.png' }), img({ id: 2, filename: 'img_1.png' })],
+      },
+      'reply',
+    );
+    expect(q.inlineImages.map(({ attachment, contentId }) => ({ id: attachment.id, contentId }))).toEqual([
+      { id: 1, contentId: 'img/1.png' },
+      { id: 2, contentId: 'img_1.png' },
+    ]);
+    expect(q.html).toContain('src="cid:img/1.png"');
+    expect(q.html).toContain('src="cid:img_1.png"');
+  });
+
+  it('주석 안의 참조가 있어도 화면에 보인 것과 같은 첨부를 싣는다 (WP-3474)', () => {
+    const bodyHtml = '<!--[if mso]><v:imagedata src="cid:img/1.png"><![endif]--><img src="cid:img_1.png">';
+    const attachments = [img({ id: 1, filename: 'img_1.png' }), img({ id: 2, filename: 'img_1.png' })];
+    const shown = resolveCidTargets(bodyHtml, attachments).find((t) => t.cid === 'img_1.png');
+    const q = buildQuote({ ...detail, bodyHtml, attachments }, 'reply');
+    expect(shown?.att.id).toBe(2);
+    expect(q.inlineImages.map((i) => i.attachment.id)).toEqual([2]);
   });
 
   it('첫 cid 에 %25(퍼센트) 인코딩이 있어도 뒤 참조를 바꾼 값이 같은 Content-ID 로 풀린다 (WP-1522)', () => {

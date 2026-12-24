@@ -54,7 +54,12 @@ export function MailQuoteBlock({
   inlineImages,
 }: MailQuoteBlockProps) {
   // 미리보기 전용 치환 — 발송 본문은 cid: 를 유지하고 서버가 원본 첨부를 인라인 파트로 다시 붙인다.
-  const attachments = useMemo(() => inlineImages.map((i) => i.attachment), [inlineImages]);
+  // 보낼 때 쓰는 Content-ID 를 첨부에 붙여 준다 — 조각마다 이름으로 다시 맞추면 이름이 같은 다른 첨부가 보일 수 있다(WP-3474).
+  // 매칭이 cid 를 디코딩해 견주므로 인코딩해 넣는다.
+  const attachments = useMemo(
+    () => inlineImages.map((i) => ({ ...i.attachment, contentId: encodeURIComponent(i.contentId) })),
+    [inlineImages],
+  );
   // 원본(raw) 원문을 바로 앞 원문·지난 원문으로 먼저 자른다. null 이면 지난 원문이 없어 전체를 그대로 보인다.
   // 치환본(data URI 가 박힌 큰 HTML)을 자르면 이미지가 올 때마다 큰 문자열을 다시 파싱하므로, 자르기는 원문이 바뀔 때만 한다.
   const split = useMemo(() => splitOlderQuotes(quoteHtml), [quoteHtml]);
