@@ -1,6 +1,7 @@
 // 태그 지우기 확인 (WP-714) — 공통 삭제 확인창(DeleteConfirmDialog)에 태그 문구만 얹는다.
 // 무엇이 사라지는지(붙은 일정 수·구독 주소)와, Outlook 범주에서 온 태그는 다시 생길 수 있음을 함께 알린다(설계 노트 「지우기」).
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
+import { useLastPresent } from '@/hooks/useLastPresent'
 import type { CalendarTag } from '@/types/calendar'
 
 interface CalendarTagDeleteDialogProps {
@@ -13,17 +14,19 @@ interface CalendarTagDeleteDialogProps {
 }
 
 export function CalendarTagDeleteDialog({ tag, onCancel, onConfirm, hasLinkedAccount }: CalendarTagDeleteDialogProps) {
-  const eventCount = tag?.eventCount ?? 0
+  // 닫히는 동안에도 이름·안내·일정 수가 남게 마지막 대상을 든다(WP-3479) — 글에만 쓰고 열림은 tag 를 본다.
+  const shown = useLastPresent(tag)
+  const eventCount = shown?.eventCount ?? 0
   return (
     <DeleteConfirmDialog
       open={tag != null}
       onOpenChange={(o) => !o && onCancel()}
       entityName="태그"
-      itemName={tag?.name ?? ''}
+      itemName={shown?.name ?? ''}
       description={
         <>
-          「{tag?.name}」 태그를 지울까요? 일정은 그대로 남아요.
-          {tag?.hasFeed && ' 이 태그의 구독 주소도 함께 막혀요.'}
+          「{shown?.name}」 태그를 지울까요? 일정은 그대로 남아요.
+          {shown?.hasFeed && ' 이 태그의 구독 주소도 함께 막혀요.'}
           {hasLinkedAccount && ' Outlook 범주에서 온 태그는 다음 동기화 때 범주가 남아 있으면 다시 생겨요.'}
         </>
       }

@@ -36,7 +36,7 @@ import { cn } from '@/lib/utils'
 import { useWikiPageShare, useWikiShareEvents, useWikiShareMutations } from '../../hooks/queries/useWikiShare'
 import { wikiKeys } from '../../hooks/queries/wikiKeys'
 import { useAuth } from '../../hooks/useAuth'
-import { useLastPresent } from '../../hooks/useLastPresent'
+import { useLastPresent, useValueWhileOpen } from '../../hooks/useLastPresent'
 import type {
   WikiPageShare,
   WikiPageShareRequest,
@@ -65,8 +65,7 @@ import { WikiShareHtmlBlockChecks } from './WikiShareHtmlBlockChecks'
 type Pending =
   | { kind: ShareWidening; next: WikiPageShareRequest }
   | { kind: 'regenerate' }
-  /** inherited — 누른 순간 상위 공유를 받고 있었는가(문구를 고른다). */
-  | { kind: 'revoke'; inherited: boolean }
+  | { kind: 'revoke' }
   | { kind: 'includePublic'; targetPageId: number }
 
 /** 확인 창 문구 — 무엇이 바뀌고 누가 영향을 받는지 한 문장으로. */
@@ -365,12 +364,13 @@ export function WikiShareDialog({
   const isPublic = share?.audience === 'PUBLIC'
   const inherited = state?.inheritedFrom ?? null
   // 확인 창이 닫히는 동안에도 글·점검 칸이 남게 마지막 값을 든다(WP-3479) — 그리기에만 쓰고, 열림과 confirm 은 살아 있는 pending 을 본다.
-  // 해제 문구의 상속 여부는 pending 에 담아, 해제한 뒤 상속 상태가 바뀌어도 닫히는 창의 문구가 갈리지 않게 한다.
+  // 해제 문구의 상속 여부는 열려 있는 동안 살아 있는 값을 쓰고(그사이 상위 공유가 바뀔 수 있다), 닫힐 때만 굳힌다.
   const shownPending = useLastPresent(pending)
+  const revokeInherited = useValueWhileOpen(inherited != null && !state?.excludedFromParent, pending != null)
   const baseCopy = shownPending ? CONFIRM_COPY[shownPending.kind] : null
   // 상위 공유를 받는 페이지가 자기 공유를 해제하면(WP-987) 막히는 것은 이 페이지의 링크뿐이고, 상위 링크로는 다시 열린다.
   const copy =
-    shownPending?.kind === 'revoke' && shownPending.inherited
+    shownPending?.kind === 'revoke' && revokeInherited
       ? {
           ...CONFIRM_COPY.revoke,
           body: '이 페이지의 링크가 바로 막히고, 그 링크로 보고 있던 사람도 화면이 닫힙니다. 이 페이지와 하위는 다시 상위 공유의 설정대로 열립니다.',
@@ -503,7 +503,7 @@ export function WikiShareDialog({
               checked={share != null}
               disabled={stateQuery.isPending}
               busy={busy}
-              onCheckedChange={(on) => (on ? apply(DEFAULT_SHARE) : setPending({ kind: 'revoke', inherited: inherited != null && !state?.excludedFromParent }))}
+              onCheckedChange={(on) => (on ? apply(DEFAULT_SHARE) : setPending({ kind: 'revoke' }))}
             />
           </div>
 

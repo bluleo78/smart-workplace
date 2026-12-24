@@ -1,10 +1,10 @@
 // 캘린더 삭제(WP-1140) — 편집 창의 「삭제」는 바로 지우지 않고, 소속 일정이 기본 캘린더로 옮겨진다는 확인 창을 거친다.
 // 삭제하면 결과를, 실패하면 오류를 토스트로 알린다. 사이드바 ⋯ → 편집 → 삭제 흐름을 CalendarPage 째로 띄워 본다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
+import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { calendarHandlers, capture, pinNow, renderCalendarPage } from '@/test/kits/calendar/testkit-b8'
 
 import { calendar } from '../../../e2e/factories/calendar.factory'
@@ -121,5 +121,50 @@ describe('닫히는 동안의 확인 창(WP-3479)', () => {
     await settle()
     expect(urls).toHaveLength(1)
     expect(dialog).toHaveTextContent(c.text)
+  })
+})
+
+describe('캘린더 삭제·모든 일정 삭제의 늦은 응답과 실패(WP-3479 리뷰 후속)', () => {
+  const TWO = [...CALENDARS, calendar({ id: 6, name: '개인', color: 'blue', isDefault: false })]
+  const openReset = async (user: ReturnType<typeof renderCalendarPage>['user'], id: number) => {
+    await user.click(await screen.findByTestId(`calendar-menu-${id}`))
+    await user.click(await screen.findByTestId(`calendar-reset-${id}`))
+    return screen.findByTestId('calendar-reset-confirm')
+  }
+  const openDelete = async (user: ReturnType<typeof renderCalendarPage>['user'], id: number) => {
+    await user.click(await screen.findByTestId(`calendar-menu-${id}`))
+    await user.click(await screen.findByTestId(`calendar-edit-${id}`))
+    await user.click(await screen.findByRole('button', { name: '삭제' }))
+    return screen.findByTestId('calendar-delete-confirm')
+  }
+
+  test.each([
+    { label: '캘린더 삭제', testId: 'calendar-delete-confirm', method: 'delete' as const, path: '/calendars/5', open: openDelete, next: '「개인」 캘린더를' },
+    { label: '모든 일정 삭제', testId: 'calendar-reset-confirm', method: 'post' as const, path: '/calendars/5/reset', open: openReset, next: '개인의 모든 일정' },
+  ])('$label — 앞 요청이 성공해도 그사이 연 다른 캘린더의 확인 창은 남는다', async ({ testId, method, path, open, next }) => {
+    const gate = createGate()
+    let done = false
+    const slow = http[method](`/api/v1${path}`, async () => {
+      await gate.opened
+      done = true
+      return new HttpResponse(null, { status: 204 })
+    })
+    const { user } = renderCalendarPage('/calendar', [slow, ...calendarHandlers({ calendars: TWO })])
+    const first = await open(user, 5)
+    await user.click(within(first).getByTestId(`${testId}-submit`))
+    if (screen.queryByTestId(testId)) await user.click(screen.getByRole('button', { name: '취소' }))
+    await open(user, 6)
+    await gate.release()
+    await waitFor(() => expect(done).toBe(true))
+    await settle()
+    expect(screen.getByTestId(testId)).toHaveTextContent(next)
+  })
+
+  test('모든 일정 삭제가 실패하면 오류를 토스트로 알린다', async () => {
+    const reset = capture('post', '/calendars/5/reset', () => HttpResponse.json({}, { status: 500 }))
+    const { user } = renderCalendarPage('/calendar', [reset.handler, ...calendarHandlers({ calendars: CALENDARS })])
+    const dialog = await openReset(user, 5)
+    await user.click(within(dialog).getByTestId('calendar-reset-confirm-submit'))
+    expect(await screen.findByText(/일정을 삭제하지 못했습니다/)).toBeInTheDocument()
   })
 })

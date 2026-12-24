@@ -41,7 +41,8 @@ import {
   useUpdateProjectMemberGroupRole,
 } from '../../../hooks/queries/useProjectMembers';
 import type { MemberPickerCandidate } from '../../../hooks/queries/useUserSearch';
-import { useLastPresent } from '../../../hooks/useLastPresent';
+import { useLastPresent, useValueWhileOpen } from '../../../hooks/useLastPresent';
+import { useLatest } from '../../../hooks/useLatest';
 import { handleApiError } from '../../../lib/api-error';
 import { deletionImpactNote } from '../../../lib/deletionImpact';
 import { projectRoleLabel, roleOptionsFor } from '../../../lib/projectRoles';
@@ -196,10 +197,12 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
 
   const onRemoveGroupConfirm = async () => {
     if (!confirmRemoveGroup) return;
+    const { groupId } = confirmRemoveGroup;
     try {
-      await removeGroup.mutateAsync(confirmRemoveGroup.groupId);
+      await removeGroup.mutateAsync(groupId);
       toast.success('조직을 제거했습니다');
-      setConfirmRemoveGroup(null);
+      // 그사이 다른 조직의 확인 창을 열었으면 그 창은 닫지 않는다(WP-3479).
+      setConfirmRemoveGroup((cur) => (cur?.groupId === groupId ? null : cur));
     } catch (e) {
       handleApiError(e, '조직 제거에 실패했습니다');
     }
@@ -216,19 +219,23 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     enabled: confirmViewer != null,
     retry: false,
   });
-  const viewerImpactNote = viewerImpact.data && viewerImpact.data.count > 0
-    ? `지금 담당 중인 열린 이슈 ${viewerImpact.data.more ? '50개 넘게' : `${viewerImpact.data.count}개`}는 담당이 그대로 남습니다.`
-    : null;
+  // 닫히는 동안 늦게 온 조회 결과로 안내 줄이 새로 생기지 않게 닫힐 때 보이던 것을 굳힌다(WP-3479). 아래 두 확인창도 같다.
+  const viewerImpactNote = useValueWhileOpen(
+    viewerImpact.data && viewerImpact.data.count > 0
+      ? `지금 담당 중인 열린 이슈 ${viewerImpact.data.more ? '50개 넘게' : `${viewerImpact.data.count}개`}는 담당이 그대로 남습니다.`
+      : null,
+    confirmViewer != null,
+  );
 
   // 조직 보기 전용 전환 확인(WP-3225) — 조직 행을 VIEWER 로 바꾸기 전에 영향(새로 보기 전용이 되는 사람 수 등)을 알린다.
-  // 대상은 닫힌 뒤에도 남겨 두고 열림만 따로 둔다 — 대상을 비우면 닫히는 애니메이션 동안 문구의 조직 이름이 빈 채로 깜박인다.
   const [confirmGroupViewer, setConfirmGroupViewer] = useState<{ groupId: number; name: string } | null>(null);
-  const [groupViewerOpen, setGroupViewerOpen] = useState(false);
+  // 닫히는 동안에도 문구의 조직 이름이 남게 마지막 대상을 든다 — 열림과 확인 처리기는 살아 있는 상태를 본다.
+  const shownGroupViewer = useLastPresent(confirmGroupViewer);
   // 확인창이 열렸을 때만 영향을 받는다 — 실패하면 수 없는 문구로 확인창은 그대로 쓸 수 있다.
   const groupViewerImpact = useQuery({
-    queryKey: ['projects', projectKey, 'member-groups', confirmGroupViewer?.groupId, 'viewer-impact'],
-    queryFn: () => projectsApi.memberGroupViewerImpact(projectKey, confirmGroupViewer!.groupId).then((r) => r.data),
-    enabled: groupViewerOpen && confirmGroupViewer != null,
+    queryKey: ['projects', projectKey, 'member-groups', shownGroupViewer?.groupId, 'viewer-impact'],
+    queryFn: () => projectsApi.memberGroupViewerImpact(projectKey, shownGroupViewer!.groupId).then((r) => r.data),
+    enabled: confirmGroupViewer != null,
     retry: false,
     // 영향 수는 열 때마다 새로 받는다(받는 동안 옛 수를 숨기는 것은 아래 impact 가 한다).
     staleTime: 0,
@@ -239,7 +246,6 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     if (role === g.role) return;
     if (role === 'VIEWER') {
       setConfirmGroupViewer({ groupId: g.groupId, name: g.name });
-      setGroupViewerOpen(true);
       return;
     }
     void onChangeGroupRole(g.groupId, role);
@@ -249,7 +255,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     try {
       await updateGroupRole.mutateAsync({ groupId, role });
       toast.success('역할을 변경했습니다');
-      setGroupViewerOpen(false);
+      // 확인창을 거치지 않는 멤버 전환은 열린 창이 없고, 보기 전용 전환은 자기 창만 닫는다.
+      if (role === 'VIEWER') setConfirmGroupViewer((cur) => (cur?.groupId === groupId ? null : cur));
     } catch (e) {
       handleApiError(e, '역할 변경에 실패했습니다');
     }
@@ -265,9 +272,9 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   };
 
   // 조직 보기 전용 확인창 문구 — 영향 조회가 끝났으면 수를 넣고, 실패·로딩이면 수 없는 문구.
-  const groupViewerName = confirmGroupViewer?.name ?? '';
+  const groupViewerName = shownGroupViewer?.name ?? '';
   // 다시 받는 중에는 지난번 수를 쓰지 않는다 — 같은 조직을 다시 열면 옵서버가 남아 있어 옛 데이터가 먼저 보이기 때문이다.
-  const impact = groupViewerImpact.isFetching ? undefined : groupViewerImpact.data;
+  const impact = useValueWhileOpen(groupViewerImpact.isFetching ? undefined : groupViewerImpact.data, confirmGroupViewer != null);
   const groupViewerLines: string[] = [];
   if (impact && impact.affected === 0) {
     groupViewerLines.push(`조직 ${groupViewerName}${topicParticle(groupViewerName)} 보기 전용이 되지만 지금 구성원은 모두 직접 멤버이거나 다른 조직으로 멤버라 그대로입니다.`);
@@ -300,7 +307,9 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     queryFn: () => projectsApi.memberAssignedIssueCount(projectKey, shownRemove!.userId),
     enabled: confirmRemove != null,
   });
-  const removeImpactNote = deletionImpactNote('member', removeImpact.data);
+  const removeImpactNote = useValueWhileOpen(deletionImpactNote('member', removeImpact.data), confirmRemove != null);
+  // 지금 열려 있는 제거 확인의 대상 — 요청이 끝난 시점에 다른 멤버의 창이 열렸는지 본다(WP-3479).
+  const openRemoveId = useLatest(confirmRemove?.userId ?? null);
 
   // 제거 버튼 클릭 시 확인 다이얼로그 표시 — 실제 제거는 onRemoveConfirm에서 수행.
   const onRemove = (userId: number, name: string) => {
@@ -316,12 +325,14 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
     const neighbor = removable[at + 1] ?? removable[at - 1];
     try {
       await removeMember.mutateAsync(confirmRemove.userId);
+      toast.success('멤버를 제거했습니다');
+      // 그사이 다른 멤버의 확인 창을 열었으면 그 창과 초점은 건드리지 않는다(WP-3479).
+      if (openRemoveId.current != null && openRemoveId.current !== confirmRemove.userId) return;
       removedInDialog.current = true;
       focusAfterRemove.current = {
         removedId: confirmRemove.userId,
         targets: [...(neighbor ? [`member-remove-${neighbor.userId}`] : []), 'member-add-trigger'],
       };
-      toast.success('멤버를 제거했습니다');
       setConfirmRemove(null);
     } catch (e) {
       handleApiError(e, '멤버 제거에 실패했습니다');
@@ -607,7 +618,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
       </AlertDialogContent>
     </AlertDialog>
     {/* 조직 보기 전용 전환 확인(WP-3225) — 「바꾸기」를 눌러야 PATCH 가 나간다. */}
-    <AlertDialog open={groupViewerOpen} onOpenChange={setGroupViewerOpen}>
+    <AlertDialog open={!!confirmGroupViewer} onOpenChange={(open) => !open && setConfirmGroupViewer(null)}>
       <AlertDialogContent data-help={dataHelp}>
         <AlertDialogHeader>
           <AlertDialogTitle>조직을 보기 전용으로 바꾸기</AlertDialogTitle>
@@ -625,6 +636,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
             onClick={(e) => {
               // 저장이 끝나기 전에 닫히지 않게 — 성공하면 onChangeGroupRole 이 닫는다.
               e.preventDefault();
+              // 취소한 뒤 닫히는 창의 「바꾸기」는 보내지 않는다(WP-3479).
               if (confirmGroupViewer) void onChangeGroupRole(confirmGroupViewer.groupId, 'VIEWER');
             }}
           >

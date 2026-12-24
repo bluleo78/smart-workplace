@@ -175,7 +175,8 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
             <AlertDialogCancel>취소</AlertDialogCancel>
             <AlertDialogAction
               data-testid="calendar-tag-feed-confirm-submit"
-              onClick={() => tag && createFeed.mutate(tag.id)}
+              // 취소한 뒤 닫히는 창의 확인은 보내지 않는다(WP-3479) — 쓰던 구독 주소가 끊긴다
+              onClick={() => confirm === 'regenerate' && tag && createFeed.mutate(tag.id)}
             >
               바꾸기
             </AlertDialogAction>
@@ -190,7 +191,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
         entityName="구독 주소"
         itemName={tag?.name ?? ''}
         description="지금 주소는 바로 막히고, 이 주소로 가져가던 곳은 더 받지 못합니다. 나중에 다시 만들 수 있지만 주소는 새로 달라집니다."
-        onConfirm={() => tag && deleteFeed.mutate(tag.id)}
+        onConfirm={() => confirm === 'remove' && tag && deleteFeed.mutate(tag.id)}
         contentTestId="calendar-tag-feed-confirm"
         confirmTestId="calendar-tag-feed-confirm-submit"
       />
