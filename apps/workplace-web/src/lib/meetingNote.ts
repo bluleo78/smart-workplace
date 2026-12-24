@@ -4,6 +4,7 @@ import { format, isSameDay } from 'date-fns'
 
 import type { WikiSpace } from '@/types/wiki'
 
+import { clampUtf16 } from './clampUtf16'
 import { isEditRole } from './collab/collabStatus'
 import { formatLocalDateWithWeekday } from './formatters'
 import { readStored, writeStored } from './storageWithFallback'
@@ -56,16 +57,7 @@ export function meetingNoteTitle(title: string, start: Date): string {
   const t = title.trim()
   if (!t) return `${md} 회의록`
   const room = WIKI_TITLE_MAX - `${md}  회의록`.length
-  return `${md} ${cutUtf16(t, room).trimEnd()} 회의록`
-}
-
-/**
- * 문자열을 UTF-16 단위 max 이하로 자른다 — 잘린 끝이 서로게이트 쌍의 앞쪽(high surrogate)이면 그 반쪽을 뺀다(WP-1748).
- * 자모·ZWJ 로 이은 이모지 묶음은 코드 포인트 사이에서 잘릴 수 있지만 깨진 글자(외톨이 서로게이트)는 남지 않는다.
- */
-function cutUtf16(s: string, max: number): string {
-  const out = s.slice(0, max)
-  return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out
+  return `${md} ${clampUtf16(t, room).trimEnd()} 회의록`
 }
 
 /**

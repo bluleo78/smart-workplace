@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { lockedFieldProps } from '@/lib/busyControl'
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue'
 
 import { assigneeCandidates } from '../../lib/assigneeCandidates'
 import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../lib/assigneeSections'
@@ -92,6 +93,8 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
           data-testid="issue-draft-title"
           value={value.title}
           {...lockedFieldProps(locked)}
+          // 처음 채우는 제목은 자르지 않는다 — 소비처가 clampUtf16 으로 맞춰 넘긴다(WP-3438).
+          maxLength={ISSUE_TITLE_MAX_LENGTH}
           onChange={(e) => onChange({ title: e.target.value })}
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={onTitleEnter ? (e) => enterKey.handleEnter(e, onTitleEnter) : undefined}

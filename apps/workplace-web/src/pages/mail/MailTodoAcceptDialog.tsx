@@ -22,6 +22,7 @@ import { busyPrimaryProps, LOCKED_LABEL_CLASS, lockedCheckboxProps, lockedFieldP
 import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
 import { canHoldMailTodo } from '@/lib/projectPermissions'
 import { cn } from '@/lib/utils'
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
 
 import { isStaleMailTodoAcceptError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
@@ -145,7 +146,7 @@ function AcceptForm({
             data-testid="mail-todo-accept-title"
             value={title}
             {...lockedFieldProps(locked)}
-            maxLength={200}
+            maxLength={ISSUE_TITLE_MAX_LENGTH}
             onChange={(e) => setTitle(e.target.value)}
             onCompositionEnd={enterKey.onCompositionEnd}
             onKeyDown={(e) => enterKey.handleEnter(e, () => void onSubmit())}

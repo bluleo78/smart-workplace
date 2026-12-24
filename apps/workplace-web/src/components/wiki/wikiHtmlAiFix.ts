@@ -2,6 +2,7 @@
 // 화면(WikiHtmlEmbedAiPanel)은 이 함수들을 부르기만 한다 — 브라우저 없이 vitest 로 지킨다.
 import DiffMatchPatch from 'diff-match-patch'
 
+import { clampUtf16 } from '@/lib/clampUtf16'
 import type { PickedElement } from '@/lib/htmlPicker'
 
 import { htmlByteLength } from './html-document/wikiHtmlDocument'
@@ -46,16 +47,6 @@ export function describePicked(item: PickedElement): string {
   // 글자 고치기 화면(WP-1309)의 편집 표지(번호·지문)는 고르기가 iframe 안에서 걷어 보낸다(htmlPickerHtml).
   if (item.html) lines.push(`HTML: ${item.html}`)
   return clampUtf16(lines.join('\n'), FIX_HTML_MAX_TARGET_CHARS)
-}
-
-/**
- * UTF-16 길이 max 로 자른다 — API(@Size)·ai-agent(zod .max)는 UTF-16 단위로 센다(코드 포인트로 자르면 이모지 등이 섞여 상한을 넘어 400).
- * 자른 끝이 서로게이트 쌍의 앞쪽이면 그 반쪽도 뺀다(깨진 글자를 보내지 않게).
- */
-function clampUtf16(text: string, max: number): string {
-  if (text.length <= max) return text
-  const cut = text.slice(0, max)
-  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
 }
 
 /** fix_html 요청 본문 — /wiki/pages/{id}/ai 에 그대로 보낸다. */

@@ -31,6 +31,7 @@ import { convertTargetTypes } from '@/lib/issueTypeSubtaskConvert';
 import { keepFocusProps } from '@/lib/keepFocus';
 import { failedWithoutData } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue';
 
 import { issuesApi } from '../../../api/issues';
 import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
@@ -428,7 +429,7 @@ export function IssueChildrenSection({
                 : '+ 하위 태스크 추가 — 제목 입력 후 Enter'
           }
           enterKeyHint={isMobile ? 'done' : undefined}
-          maxLength={200}
+          maxLength={ISSUE_TITLE_MAX_LENGTH}
           data-testid="child-add-input"
           autoFocus={isMobile}
           // 모바일: 키보드가 올라온 뒤 입력칸이 가려지지 않게 화면 가운데로(셸이 --vvh 로 줄어드는 시간을 기다림).

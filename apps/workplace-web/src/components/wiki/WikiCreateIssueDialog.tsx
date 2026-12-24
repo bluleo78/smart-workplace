@@ -1,9 +1,11 @@
 // 위키 노트→이슈 생성 다이얼로그. 공용 IssueDraftFields(editable) + POST /api/v1/actions/confirm.
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { confirmAction } from '@/api/actions'
 import { IssueDraftFields, type IssueDraftValue } from '@/components/issue/IssueDraftFields'
+import { NoProjectNotice } from '@/components/issue/NoProjectNotice'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -13,8 +15,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAllProjects } from '@/hooks/queries/useProjects'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { useSaveSession } from '@/hooks/useSaveSession'
 import { busyPrimaryProps } from '@/lib/busyControl'
+import { clampUtf16 } from '@/lib/clampUtf16'
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue'
 
 export interface CreatedIssue {
   id: number
@@ -30,6 +35,7 @@ function WikiCreateIssueForm({
   initialBody,
   defaultProjectKey,
   candidateProjects,
+  projectNotice,
   onCreated,
   onClose,
 }: {
@@ -37,11 +43,14 @@ function WikiCreateIssueForm({
   initialBody: string
   defaultProjectKey: string
   candidateProjects: { key: string; name: string }[]
+  /** 프로젝트를 고를 수 없는 이유 — 단추가 꺼진 까닭을 칸 아래에 보인다(WP-3438). */
+  projectNotice: ReactNode
   onCreated: (issue: CreatedIssue) => void
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<IssueDraftValue>({
-    title: initialTitle,
+    // 고른 글의 첫 줄이 서버 상한보다 길 수 있다(WP-3438).
+    title: clampUtf16(initialTitle, ISSUE_TITLE_MAX_LENGTH),
     body: initialBody,
     priority: 'MID',
     projectKey: defaultProjectKey,
@@ -93,6 +102,7 @@ function WikiCreateIssueForm({
         onTitleEnter={() => void onConfirm()}
         locked={saving}
       />
+      {projectNotice}
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>
           취소
@@ -120,7 +130,8 @@ export function WikiCreateIssueDialog({
   onCreated: (issue: CreatedIssue) => void
   onClose: () => void
 }) {
-  const { data: projectsPage } = useAllProjects()
+  const projectsQuery = useAllProjects()
+  const projectsPage = projectsQuery.data
   // projectsPage?.content ?? [] 를 useMemo 로 안정화해 아래 useMemo 의 deps 에 안전하게 쓴다.
   const projects = useMemo(() => projectsPage?.content ?? [], [projectsPage])
 
@@ -136,6 +147,23 @@ export function WikiCreateIssueDialog({
     return personal?.key ?? projects[0]?.key ?? ''
   }, [projects])
 
+  // 단추가 꺼진 까닭(WP-3438) — 목록을 받지 못했거나(연결이 끊겨 멈춘 것 포함) 프로젝트가 없다. 받아 둔 프로젝트가 있으면 다시 받기가 실패해도 만들 수 있어 알리지 않는다.
+  const projectsPaused = projectsQuery.isPending && projectsQuery.isPaused
+  const projectNotice = projectsQuery.isLoadingError || projectsPaused ? (
+    <LoadErrorState
+      variant="inline"
+      title={projectsPaused ? LIST_PAUSED_LABEL : '프로젝트를 불러오지 못했습니다'}
+      error={projectsQuery.error}
+      queries={[projectsQuery]}
+      paused={projectsPaused}
+      // 기본 순서는 안내 뒤 첫 단추인 「취소」라, 이어 누른 Enter 가 창을 닫는다 — 쓰던 제목 칸으로 돌린다.
+      focusAfterRetry={() => document.getElementById('issue-draft-title')}
+      testId="wiki-create-issue-projects-error"
+    />
+  ) : projectsPage && projects.length === 0 ? (
+    <NoProjectNotice />
+  ) : null
+
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="wiki-create-issue-dialog">
@@ -149,6 +177,7 @@ export function WikiCreateIssueDialog({
             initialBody={initialBody}
             defaultProjectKey={defaultProjectKey}
             candidateProjects={candidateProjects}
+            projectNotice={projectNotice}
             onCreated={onCreated}
             onClose={onClose}
           />

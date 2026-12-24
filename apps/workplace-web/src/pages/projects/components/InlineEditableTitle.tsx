@@ -18,12 +18,10 @@ import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { isImeComposing } from '@/lib/imeKey';
 import { toSingleLine } from '@/lib/singleLine';
 import { cn } from '@/lib/utils';
+import { ISSUE_TITLE_MAX_LENGTH } from '@/lib/validations/issue';
 import type { FieldConflict } from '@/pages/projects/hooks/useVersionedPatch';
 
 import { HIT_EXPAND } from './mobile/chipStyles';
-
-// 서버 제목 길이 상한(updateIssueSchema max 200)과 같다 — 입력 단계에서 막아 400 토스트로 알게 되지 않게(WP-459).
-const TITLE_MAX_LENGTH = 200;
 
 /** 계산된 스타일의 px 값을 숫자로 — 읽지 못하면(계산 전·jsdom) 0. */
 const px = (value: string) => Number.parseFloat(value) || 0;
@@ -295,7 +293,7 @@ export function InlineEditableTitle({
       autoFocus
       rows={1}
       enterKeyHint="done"
-      maxLength={TITLE_MAX_LENGTH}
+      maxLength={ISSUE_TITLE_MAX_LENGTH}
       aria-label="이슈 제목"
       data-testid="issue-title-input"
       className="block w-full resize-none overflow-hidden rounded-md border border-input bg-transparent px-3 py-1 text-2xl! leading-8 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
@@ -316,7 +314,7 @@ export function InlineEditableTitle({
     <Input
       ref={inputRef}
       autoFocus
-      maxLength={TITLE_MAX_LENGTH}
+      maxLength={ISSUE_TITLE_MAX_LENGTH}
       aria-label="이슈 제목"
       data-testid="issue-title-input"
       className="h-8 max-w-md"

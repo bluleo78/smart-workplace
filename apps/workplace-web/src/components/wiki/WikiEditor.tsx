@@ -640,7 +640,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     if (from === to) return
     const selected = ed.state.doc.textBetween(from, to, '\n')
     const firstLine = selected.split('\n').find((l) => l.trim()) ?? selected
-    setIssueDialog({ open: true, title: firstLine.trim().slice(0, 200), body: selected, insertAt: anchorPosition(ed, to) })
+    setIssueDialog({ open: true, title: firstLine.trim(), body: selected, insertAt: anchorPosition(ed, to) })
   }, [])
 
   // 이슈 생성 성공 → 삽입 위치에 ISSUE 멘션 칩 + 공백 삽입.
