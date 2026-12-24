@@ -102,4 +102,28 @@ class ModelBaseUrlGuardTest {
     // 목록에 없는 다른 사설 주소는 여전히 거절
     assertThatThrownBy(() -> g.validate("https://10.0.0.6/v1")).hasMessageContaining("내부망");
   }
+
+  /**
+   * 운영과 같은 생성자(실제 InetAddress::getAllByName)로 IP 리터럴만 검사한다 — 16진 표기 IPv4 매핑 IPv6 도 안의 IPv4 로
+   * 판정(WP-3492).
+   */
+  @Test
+  void IPv4_매핑_IPv6_는_안의_IPv4_로_판정한다() {
+    var production = new ModelBaseUrlGuard(List.of());
+    for (String url :
+        List.of(
+            "https://[::ffff:169.254.169.254]/v1",
+            "https://[::ffff:a9fe:a9fe]/v1",
+            "https://[::ffff:a00:5]/v1",
+            "https://[::ffff:7f00:1]/v1",
+            "https://[::ffff:6440:1]/v1")) {
+      assertThatThrownBy(() -> production.validate(url))
+          .as(url)
+          .isInstanceOf(UnsafeProbeUrlException.class)
+          .hasMessageContaining("내부망");
+    }
+    for (String url : List.of("https://[::ffff:8.8.8.8]/v1", "https://[::ffff:808:808]/v1")) {
+      assertThatCode(() -> production.validate(url)).as(url).doesNotThrowAnyException();
+    }
+  }
 }

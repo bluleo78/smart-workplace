@@ -8,6 +8,8 @@ import { isIP } from 'node:net';
 
 import type { LookupAddressEntry } from 'axios';
 
+import { mappedIpv4, parseV6 } from './ipv6.js';
+
 /** 막힌 주소로 나가려 할 때 던진다 — 라우트는 이 오류를 사용자에게 「내부망 주소」 안내로 바꾼다. */
 export class BlockedModelHostError extends Error {
   constructor(host: string) {
@@ -16,12 +18,22 @@ export class BlockedModelHostError extends Error {
   }
 }
 
-/** 운영자 허용 목록 — 매 호출 읽는다(테스트·설정 변경이 재시작 없이 반영되게). 소문자 비교. */
+/**
+ * 허용 목록 항목을 URL 호스트와 같은 표기로 맞춘다 — new URL() 이 IPv6 를 줄여 쓰고 점 표기 매핑을 16진으로 바꾸므로,
+ * 적은 그대로 비교하면 운영자가 허용한 IPv6 이 막힌다.
+ */
+function normalizeAllowedHost(entry: string): string {
+  const host = entry.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  // zone(%eth0)이 붙은 주소는 URL 이 받지 않으므로 그대로 둔다.
+  return isIP(host) === 6 && !host.includes('%') ? hostOf(new URL(`http://[${host}]/`)) : host;
+}
+
+/** 운영자 허용 목록 — 매 호출 읽는다(테스트·설정 변경이 재시작 없이 반영되게). 소문자·URL 표기로 비교. */
 export function allowedModelHosts(): Set<string> {
   return new Set(
     (process.env.MODEL_URL_ALLOWED_HOSTS ?? '')
       .split(',')
-      .map((h) => h.trim().toLowerCase())
+      .map(normalizeAllowedHost)
       .filter(Boolean),
   );
 }
@@ -33,7 +45,9 @@ function hostOf(url: URL): string {
 
 /**
  * 내부 대역 IP 인가 — 루프백·사설·링크로컬(메타데이터 169.254.x 포함)·미지정·CGNAT(100.64/10)·멀티캐스트,
- * IPv6 루프백·ULA(fc00::/7)·링크로컬(fe80::/10)·IPv4 매핑(::ffff:a.b.c.d)·NAT64(64:ff9b::/96). workplace-api 의 같은 판정과 맞춘다.
+ * IPv6 루프백·ULA(fc00::/7)·링크로컬(fe80::/10)·IPv4 매핑(::ffff:x)·NAT64(64:ff9b::/96). workplace-api 의 같은 판정과 맞춘다.
+ * IPv6 은 글자 모양이 아니라 묶음으로 풀어 본다 — 같은 주소도 표기가 여럿이고, new URL() 이 점 표기 매핑(::ffff:10.0.0.5)을 16진(::ffff:a00:5)으로 바꾼다.
+ * 풀지 못하는 IPv6 은 판정할 수 없으므로 막는다.
  */
 export function isInternalAddress(ip: string): boolean {
   const kind = isIP(ip);
@@ -51,12 +65,17 @@ export function isInternalAddress(ip: string): boolean {
     );
   }
   if (kind === 6) {
-    const v = ip.toLowerCase();
-    if (v === '::' || v === '::1') return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-    if (mapped) return isInternalAddress(mapped[1]!);
-    if (v.startsWith('64:ff9b::')) return true;
-    return /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || v.startsWith('ff');
+    const g = parseV6(ip);
+    if (!g) return true;
+    const mapped = mappedIpv4(g);
+    if (mapped) return isInternalAddress(mapped);
+    return (
+      (g.slice(0, 7).every((x) => x === 0) && g[7]! <= 1) || // ::·::1
+      (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) || // 64:ff9b::/96
+      (g[0]! & 0xfe00) === 0xfc00 || // fc00::/7
+      (g[0]! & 0xffc0) === 0xfe80 || // fe80::/10
+      (g[0]! & 0xff00) === 0xff00 // ff00::/8
+    );
   }
   // IP 가 아니면 판정 불가 — 호출부가 IP 만 넘긴다.
   return false;
