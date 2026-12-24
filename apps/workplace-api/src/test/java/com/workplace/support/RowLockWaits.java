@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -65,6 +66,46 @@ public final class RowLockWaits {
   public static Connection ownerConnection() throws Exception {
     var db = PostgresTestContainer.INSTANCE;
     return DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword());
+  }
+
+  /**
+   * 그 행을 지금 바로 잠글 수 있는가 — 못 잠그면 누가 쥐고 있다. 풀 밖 연결로 잠가 보고 바로 놓는다.
+   *
+   * @param nowaitSql {@code ... for update nowait} 처럼 NOWAIT 로 잠그는 select
+   * @param ids nowaitSql 의 bind 값(순서대로)
+   */
+  public static boolean canLock(String nowaitSql, long... ids) {
+    try (Connection c = ownerConnection();
+        PreparedStatement ps = c.prepareStatement(nowaitSql)) {
+      c.setAutoCommit(false);
+      for (int i = 0; i < ids.length; i++) {
+        ps.setLong(i + 1, ids[i]);
+      }
+      ps.executeQuery().close();
+      c.rollback();
+      return true;
+    } catch (SQLException e) {
+      // 55P03(lock_not_available)만 「누가 쥐고 있다」 — 다른 오류는 테스트 잘못이라 드러낸다.
+      if ("55P03".equals(e.getSQLState())) {
+        return false;
+      }
+      throw new IllegalStateException(e);
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 그 세션이 지금 다른 세션의 잠금을 기다리는가 — {@link #race} 의 secondWaiting 조건으로 쓴다(pid 0 은 아직 시작 전이라 false). */
+  public static boolean isBlocked(int pid) {
+    try (Connection c = ownerConnection();
+        PreparedStatement ps = c.prepareStatement("select cardinality(pg_blocking_pids(?)) > 0")) {
+      ps.setInt(1, pid);
+      try (ResultSet rs = ps.executeQuery()) {
+        return rs.next() && rs.getBoolean(1);
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**

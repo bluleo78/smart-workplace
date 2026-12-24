@@ -3,6 +3,7 @@ package com.workplace.wiki.service;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiInvalidRoleException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.repository.WikiSpaceMemberGroupRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class WikiPermissions {
   private final WikiSpaceMemberRepository members;
+  private final WikiSpaceMemberGroupRepository groups;
 
   private static final Map<String, Integer> RANK = Map.of("VIEWER", 1, "EDITOR", 2, "OWNER", 3);
 
@@ -39,12 +41,19 @@ public class WikiPermissions {
   }
 
   /**
-   * {@link #requireRole} 과 같되 호출자 직접 멤버 행을 잠가 읽는다(FOR SHARE, WP-579) — 판정 뒤 트랜잭션이 끝날 때까지 직접 행의
-   * 강등·제거가 끼어들지 못한다. 역할은 실효 역할(직접 + 조직도 부서, WP-1052)이다 — 부서로만 편집자인 사람도 공유를 바꿀 수 있다. 부서 쪽 변화는 행 잠금으로
-   * 막을 수 없어, 부서 행·구성원이 바뀔 때 편집을 잃은 사람의 공유를 정리한다(WikiSpaceService).
+   * {@link #requireRole} 과 같되 스페이스의 부서 행과 호출자 직접 멤버 행을 잠가 읽는다(FOR SHARE, WP-579·WP-3489) — 커밋 전인
+   * 강등·제거가 있으면 기다렸다가 바뀐 값으로 판정하고, 판정 뒤 트랜잭션이 끝날 때까지 끼어들지 못한다. 역할은 실효 역할(직접 + 조직도 부서, WP-1052)이다 —
+   * 부서로만 편집자인 사람도 공유를 바꿀 수 있다.
+   *
+   * <p>잠그는 순서는 부서 행 → 사람 행이다. 프로젝트 멤버 맞추기({@code ProjectNoteSpaceService#syncMembers})가 이 순서로 바꾸므로
+   * 거꾸로 잠그면 서로 기다린다.
+   *
+   * <p>기다리는 것은 스페이스의 부서 행 변경까지다. 조직도에서 사람이 부서를 떠나는 변경(부서 구성원)은 기다리지 않는다 — 그 변경이 커밋 직전에 편집을 잃은 사람의
+   * 공유를 정리하지만(WikiSpaceMemberGroupService), 그때 아직 커밋되지 않은 공유는 남을 수 있다.
    */
   public String requireRoleLocked(long spaceId, long userId, String minRole) {
-    // 직접 행을 먼저 잠근다 — 진행 중인 강등·제거가 있으면 그 커밋을 기다린 뒤 아래 실효 역할을 읽는다.
+    // 잠금을 먼저 잡는다 — 진행 중인 강등·제거가 있으면 그 커밋을 기다린 뒤 아래 실효 역할을 읽는다.
+    groups.lockForShare(spaceId);
     members.findRoleForShare(spaceId, userId);
     String role =
         members

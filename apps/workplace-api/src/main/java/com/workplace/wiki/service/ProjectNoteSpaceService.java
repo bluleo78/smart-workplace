@@ -361,6 +361,15 @@ public class ProjectNoteSpaceService {
       return;
     }
 
+    // 바꾸기 전에 부서 행을 group_id 순으로 한꺼번에 잠근다(WP-3489) — 권한 판정(requireRoleLocked)도 같은 순서로 부서 행 → 사람 행을
+    // 잠근다. 하나씩 정해지지 않은 순서로 잠그면 여러 행을 잠그는 쪽과 서로 기다릴 수 있다. 공간 행(KEY SHARE)이 먼저인 까닭: 부서 행을 쥔 채
+    // 새 행 INSERT 의 FK 로 공간 행을 기다리면, 공간 행을 쥐고 부서 행을 기다리는 쪽(이름 바꾸기)과 교착한다.
+    spaces.lockForKeyShare(spaceId);
+    if (!groupsToRemove.isEmpty() || !groupsToUpsert.isEmpty()) {
+      // 사람만 바뀌면 잠그지 않는다 — 겹친 노트 쓰기를 까닭 없이 세우지 않게.
+      groups.lockForUpdate(spaceId);
+    }
+
     // 부서를 빼면 그 부서로만 들어오던 사람이 커밋 뒤 명단에서 빠진다 — 지금 명단을 추가 수신자로 모아 둔다.
     Set<Long> extraRecipients = new LinkedHashSet<>(peopleToRemove);
     if (!groupsToRemove.isEmpty()) {

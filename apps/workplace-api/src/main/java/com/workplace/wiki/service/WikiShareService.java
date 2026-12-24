@@ -12,7 +12,6 @@ import com.workplace.wiki.dto.WikiPageShareStateResponse;
 import com.workplace.wiki.dto.WikiShareEventResponse;
 import com.workplace.wiki.dto.WikiShareListItemResponse;
 import com.workplace.wiki.dto.WikiSharePerson;
-import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.exception.WikiExternalShareDisabledException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiShareNotFoundException;
@@ -22,7 +21,6 @@ import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiShareRepository;
 import com.workplace.wiki.repository.WikiShareRepository.PolicyLock;
 import com.workplace.wiki.repository.WikiShareRepository.ShareDetail;
-import com.workplace.wiki.repository.WikiSpaceRepository;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -81,7 +79,8 @@ public class WikiShareService {
   // 기록 문구의 사람 이름(사용자 id → 표시 이름).
   private final UserRepository users;
   private final WikiPermissions perms;
-  private final WikiSpaceRepository spaces;
+  // 공유를 만들거나 넓히는 변경의 권한 판정 — 트리 락·멤버 행을 잠근 뒤 읽은 역할(WP-3489).
+  private final WikiEditorLocks editorLocks;
   private final MembershipGuard membershipGuard;
   private final WikiShareAudit audit;
   private final ApplicationEventPublisher publisher;
@@ -111,7 +110,7 @@ public class WikiShareService {
    */
   @Transactional
   public void setExcluded(long callerId, long pageId, boolean excluded) {
-    lockEditor(callerId, pageId);
+    editorLocks.lockPage(callerId, pageId);
     boolean changed =
         excluded ? shares.insertExclusion(pageId, callerId) : shares.deleteExclusion(pageId);
     if (!changed) {
@@ -151,7 +150,7 @@ public class WikiShareService {
    */
   @Transactional
   public WikiPageShareResponse save(long callerId, long pageId, WikiPageShareRequest req) {
-    long spaceId = lockEditor(callerId, pageId);
+    long spaceId = editorLocks.lockPage(callerId, pageId);
     Settings next = validate(req);
     // 외부 공개로 만들거나 바꿀 때는 정책을 잠가 읽는다 — 관리자가 끄는 중이면 그 커밋을 기다려 꺼진 값을 보고 거절된다.
     if ("PUBLIC".equals(next.audience())
@@ -205,7 +204,7 @@ public class WikiShareService {
   /** 링크 다시 만들기 — 새 토큰. 이전 링크와 그 링크로 열린 화면은 커밋 즉시 막힌다. EDITOR 이상. */
   @Transactional
   public WikiPageShareResponse regenerate(long callerId, long pageId) {
-    lockEditor(callerId, pageId);
+    editorLocks.lockPage(callerId, pageId);
     ShareDetail share =
         shares.findByPageForUpdate(pageId).orElseThrow(WikiShareNotFoundException::new);
     List<Long> covered = coveredPages(share);
@@ -545,50 +544,11 @@ public class WikiShareService {
 
   // ── 공용 ────────────────────────────────────────────────────────────────
 
-  /** 공유 변경 권한 — 페이지 스페이스의 EDITOR 이상(비멤버는 404). 스페이스 id 를 돌려준다. */
-  long requireEditor(long callerId, long pageId) {
-    long spaceId = spaceOf(pageId);
+  /** 공유 변경 권한 — 페이지 스페이스의 EDITOR 이상(비멤버·지워진 노트는 404). */
+  private void requireEditor(long callerId, long pageId) {
+    long spaceId =
+        pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     perms.requireRole(spaceId, callerId, "EDITOR");
-    return spaceId;
-  }
-
-  /**
-   * 공유를 만들거나 넓히는 변경(저장·재발급·접근 승인)의 권한 판정 — {@link #requireEditor} 와 같은 규칙을 잠금과 함께 본다. 잠금 순서는 스페이스
-   * 트리 락 → 공간 행(KEY SHARE) → 호출자 멤버 행(FOR SHARE) → (외부 정책) → 공유 행(FOR UPDATE) → 노트 행이고, 역할 판정은 멤버
-   * 행을 잠근 <b>뒤</b> 읽은 값으로 한다:
-   *
-   * <ul>
-   *   <li>스페이스 사이 이동과의 경합(WP-3458) — 이동이 맨 먼저 잡는 트리 락을 여기서도 맨 먼저 잡아 완전히 줄 선다. 이동이 먼저면 옮겨진 뒤의 스페이스
-   *       권한으로 판정하고, 공유가 먼저면 이동이 그 커밋을 기다려 함께 옮기거나 해제한다. 권한 없는 사람은 락을 기다리기 전에 거절한다.
-   *   <li>강등·제거와의 경합 — 커밋 전 강등이 있으면 그 커밋을 기다려 바뀐 역할로 판정한다(잠그기 전에 읽으면 옛 역할로 통과해 강등이 정리하지 못한 공유가
-   *       남는다). 역할 변경(멤버 행 → 공유 행, {@code WikiSpaceService#changeRole})과 같은 순서라 교착이 없다.
-   *   <li>스페이스 삭제와의 경합 — 삭제(공간 FOR UPDATE → 공유 → 페이지)와 첫 저장(공유 INSERT 의 FK 가 뒤늦게 공간 KEY SHARE)이 서로
-   *       기다리던 교착을 공간 잠금을 행 잠금 중 맨 앞에 둬 없앤다.
-   * </ul>
-   *
-   * @return 페이지의 스페이스 id
-   * @throws WikiConflictException 기다리는 사이 옮겨졌는데 새 스페이스의 트리 락을 바로 잡지 못했다(409 — 다시 시도)
-   */
-  long lockEditor(long callerId, long pageId) {
-    // 권한 없는 사람은 락을 기다리지 않는다.
-    long spaceId = requireEditor(callerId, pageId);
-    pages.lockSpaceTree(spaceId);
-    long current = spaceOf(pageId);
-    if (current != spaceId) {
-      perms.requireRole(current, callerId, "EDITOR");
-      // 옛 스페이스 락을 쥔 채라 기다리면 이동(id 순)과 교착할 수 있다 — 시도만 한다.
-      if (!pages.tryLockSpaceTree(current) || spaceOf(pageId) != current) {
-        throw new WikiConflictException(pageId);
-      }
-    }
-    spaces.lockForKeyShare(current);
-    perms.requireRoleLocked(current, callerId, "EDITOR");
-    return current;
-  }
-
-  /** 페이지가 지금 있는 스페이스 — 지워졌으면 없는 노트(404). */
-  private long spaceOf(long pageId) {
-    return pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
   }
 
   /**

@@ -538,8 +538,9 @@ class WikiShareServiceTest extends ExternalClientMockedTestBase {
   }
 
   /**
-   * 강등과 접근 요청 거절의 경합 — 승인과 같은 잠금 경로(lockEditor)라, 편집자를 보기로 내리는 트랜잭션이 커밋 전이면 그 편집자의 거절은 멤버 행 잠금에서 강등
-   * 커밋을 기다렸다가 바뀐 역할(보기)로 403 이 된다. 잠그지 않으면 옛 역할로 통과해 강등된 사람이 요청을 결정한다. 순서는 잠금 대기 관측으로 맞춘다.
+   * 강등과 접근 요청 거절의 경합 — 승인과 같은 잠금 경로(WikiEditorLocks.lockPage)라, 편집자를 보기로 내리는 트랜잭션이 커밋 전이면 그 편집자의
+   * 거절은 멤버 행 잠금에서 강등 커밋을 기다렸다가 바뀐 역할(보기)로 403 이 된다. 잠그지 않으면 옛 역할로 통과해 강등된 사람이 요청을 결정한다. 순서는 잠금 대기
+   * 관측으로 맞춘다.
    */
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)

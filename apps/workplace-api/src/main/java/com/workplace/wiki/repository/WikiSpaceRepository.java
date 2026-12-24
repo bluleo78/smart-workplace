@@ -43,9 +43,9 @@ public class WikiSpaceRepository {
   }
 
   /**
-   * 공유 변경 전에 공간 행을 KEY SHARE 로 잠근다(WP-579). 스페이스 삭제(lockForDelete 의 FOR UPDATE)와만 충돌하고 공간 행의 다른
-   * 갱신과는 충돌하지 않는다 — 삭제가 먼저면 그 커밋을 기다렸다 없는 공간으로 끝나고, 저장이 먼저면 삭제가 이 커밋을 기다린다. 첫 공유 저장이 FK 로 공간 행에 KEY
-   * SHARE 를 거는 시점이 공유 행 잠금보다 늦어 삭제(공간 → 공유 순)와 교착하던 순서를 맨 앞으로 당긴다.
+   * 노트 만들기·옮기기·삭제·공유 변경과 멤버 맞추기 전에 공간 행을 KEY SHARE 로 잠근다(WP-579·WP-3489). 스페이스 삭제(lockForDelete 의
+   * FOR UPDATE)와만 충돌하고 공간 행의 다른 갱신과는 충돌하지 않는다 — 삭제가 먼저면 그 커밋을 기다렸다 없는 공간으로 끝나고, 저장이 먼저면 삭제가 이 커밋을
+   * 기다린다. 첫 공유 저장이 FK 로 공간 행에 KEY SHARE 를 거는 시점이 공유 행 잠금보다 늦어 삭제(공간 → 공유 순)와 교착하던 순서를 맨 앞으로 당긴다.
    */
   public void lockForKeyShare(long spaceId) {
     dsl.select(WIKI_SPACE.ID)

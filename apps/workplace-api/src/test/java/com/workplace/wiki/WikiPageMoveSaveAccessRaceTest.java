@@ -73,6 +73,7 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 /**
  * 노트가 옮겨지는 순간과 겹친 저장·삭제·첨부 가져오기는 옮겨진 뒤의 권한과 상태로 판정한다(WP-3416). 첨부 올리기·지우기, HTML 편집 시작·편집 중 신호, 트리
  * 락을 기다린 이동도 같다(WP-3458). 트리 락을 기다린 노트·HTML 문서 만들기도 락 뒤의 권한으로 판정하고, HTML 편집 잠금 강제 풀기도 같다(WP-3468).
+ * 커밋 전인 내보내기·강등과 겹친 옮기기·삭제도 그 커밋을 기다려 판정한다(WP-3489).
  *
  * <p>이동을 트랜잭션을 연 채(커밋 전) 멈춰 두고 옛 스페이스에서만 확실히 편집할 수 있는 사람의 쓰기를 보내, 그 쓰기가 이동의 행 잠금을 기다리게 만들어 결정적으로
  * 재현한다.
@@ -647,8 +648,13 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
             () -> pageService.create(editor, sourceId, new CreatePageRequest(null, "새 노트")),
             dsl,
             pid -> {
-              if (!isBlocked(pid)) return false;
-              memberFree.set(canLockMember(sourceId, editor));
+              if (!RowLockWaits.isBlocked(pid)) return false;
+              memberFree.set(
+                  RowLockWaits.canLock(
+                      "select 1 from wiki_space_member where space_id = ? and user_id = ?"
+                          + " for update nowait",
+                      sourceId,
+                      editor));
               return true;
             },
             "만들기가 공간 행을 기다리지 않고 끝났다");
@@ -657,36 +663,157 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
     assertThat(result).isInstanceOf(WikiPageDetail.class);
   }
 
-  /** 그 DB 세션이 다른 세션의 잠금에 막혀 있는가 — 풀 밖 연결로 본다. */
-  private boolean isBlocked(int pid) {
-    try (var c = RowLockWaits.ownerConnection();
-        var ps = c.prepareStatement("select cardinality(pg_blocking_pids(?)) > 0")) {
-      ps.setInt(1, pid);
-      try (var rs = ps.executeQuery()) {
-        return rs.next() && rs.getBoolean(1);
-      }
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
+  // ── WP-3489: 커밋 전인 내보내기·강등과 겹친 옮기기·삭제 ──
+  // 멤버 변경은 트리 락을 잡지 않는다 — 옮기기·삭제가 멤버 행을 잠가 읽지 않으면 옛 역할로 통과한다.
+
+  @Test
+  void 내보내기와_겹친_같은_스페이스_옮기기는_거절되고_자리가_그대로다() throws Exception {
+    long parentId = otherPage();
+
+    Object result = race(() -> removeEditor(sourceId), () -> moveUnderAsEditor(parentId));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(read().parentId()).isNull();
   }
 
-  /** 멤버 행을 지금 바로 잠글 수 있는가(NOWAIT) — 못 잠그면 누가 쥐고 있다. */
-  private boolean canLockMember(long spaceId, long userId) {
-    try (var c = RowLockWaits.ownerConnection();
-        var ps =
-            c.prepareStatement(
-                "select 1 from wiki_space_member where space_id = ? and user_id = ? for update nowait")) {
-      c.setAutoCommit(false);
-      ps.setLong(1, spaceId);
-      ps.setLong(2, userId);
-      ps.executeQuery().close();
-      c.rollback();
-      return true;
-    } catch (java.sql.SQLException e) {
-      return false;
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
+  @Test
+  void 강등과_겹친_같은_스페이스_옮기기는_거절된다() throws Exception {
+    long parentId = otherPage();
+
+    Object result = race(() -> demoteEditor(sourceId), () -> moveUnderAsEditor(parentId));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(read().parentId()).isNull();
+  }
+
+  @Test
+  void 원본에서_내보내기와_겹친_다른_스페이스로_옮기기는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+
+    Object result = race(() -> removeEditor(sourceId), this::moveToTargetAsEditor);
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(read().spaceId()).isEqualTo(sourceId);
+  }
+
+  @Test
+  void 대상에서_내보내기와_겹친_다른_스페이스로_옮기기는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+
+    Object result = race(() -> removeEditor(targetId), this::moveToTargetAsEditor);
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(read().spaceId()).isEqualTo(sourceId);
+  }
+
+  @Test
+  void 대상에서_강등과_겹친_다른_스페이스로_옮기기는_거절된다() throws Exception {
+    spaceService.addMember(owner, targetId, editor, "EDITOR");
+
+    Object result =
+        race(
+            () -> spaceService.changeRole(owner, targetId, editor, "VIEWER"),
+            this::moveToTargetAsEditor);
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(read().spaceId()).isEqualTo(sourceId);
+  }
+
+  @Test
+  void 내보내기와_겹친_삭제는_거절되고_하위까지_남는다() throws Exception {
+    child();
+
+    Object result = race(() -> removeEditor(sourceId), this::deleteAsEditor);
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(sourcePageCount()).isEqualTo(2);
+    assertThat(events.stream(WikiPageDeletedEvent.class).filter(e -> e.pageId() == pageId))
+        .isEmpty();
+  }
+
+  @Test
+  void 강등과_겹친_삭제는_거절된다() throws Exception {
+    Object result = race(() -> demoteEditor(sourceId), this::deleteAsEditor);
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(sourcePageCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 내보내기가_롤백되면_겹친_옮기기가_된다() throws Exception {
+    long parentId = otherPage();
+
+    Object result =
+        RowLockWaits.raceRollingBack(
+            txManager, 1L, () -> removeEditor(sourceId), () -> moveUnderAsEditor(parentId));
+
+    assertThat(result).isEqualTo("옮김");
+    assertThat(read().parentId()).isEqualTo(parentId);
+  }
+
+  @Test
+  void 내보내기가_롤백되면_겹친_삭제가_된다() throws Exception {
+    Object result =
+        RowLockWaits.raceRollingBack(
+            txManager, 1L, () -> removeEditor(sourceId), this::deleteAsEditor);
+
+    assertThat(result).isEqualTo("삭제됨");
+    assertThat(sourcePageCount()).isZero();
+  }
+
+  @Test
+  void 스페이스_삭제와_겹친_노트_삭제는_교착하지_않고_없는_것으로_끝난다() throws Exception {
+    Object result = race(this::deleteSourceSpace, this::deleteAsEditor);
+
+    assertThat(result)
+        .isInstanceOfAny(WikiSpaceNotFoundException.class, WikiPageNotFoundException.class);
+  }
+
+  @Test
+  void 스페이스_삭제와_겹친_노트_옮기기는_교착하지_않고_없는_것으로_끝난다() throws Exception {
+    long parentId = otherPage();
+
+    Object result = race(this::deleteSourceSpace, () -> moveUnderAsEditor(parentId));
+
+    assertThat(result)
+        .isInstanceOfAny(WikiSpaceNotFoundException.class, WikiPageNotFoundException.class);
+  }
+
+  @Test
+  void 노트_삭제와_겹친_스페이스_삭제도_교착하지_않는다() throws Exception {
+    Object result =
+        race(
+            this::deleteAsEditor,
+            () -> {
+              deleteSourceSpace();
+              return "스페이스 삭제됨";
+            });
+
+    assertThat(result).isEqualTo("스페이스 삭제됨");
+    assertThat(callInTenant(1L, () -> baseDsl.fetchCount(WIKI_SPACE, WIKI_SPACE.ID.eq(sourceId))))
+        .isZero();
+  }
+
+  @ParameterizedTest(name = "삭제={0}")
+  @ValueSource(booleans = {false, true})
+  void 처음부터_멤버가_아니면_옮기기와_삭제는_트리_락을_기다리지_않고_거절된다(boolean delete) throws Exception {
+    long outsider = user();
+
+    Object result =
+        RowLockWaits.whileHolding(
+            txManager,
+            1L,
+            () -> pages.lockSpaceTree(sourceId),
+            () -> {
+              if (delete) {
+                pageService.delete(outsider, pageId);
+              } else {
+                pageService.move(outsider, pageId, new MovePageRequest(null, 0));
+              }
+              return "통과";
+            });
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
   }
 
   @Test
@@ -813,6 +940,38 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   private Object deleteAsEditor() {
     pageService.delete(editor, pageId);
     return "삭제됨";
+  }
+
+  /** 경합의 앞쪽 — 소유자가 editor 를 그 스페이스에서 내보낸다. */
+  private void removeEditor(long spaceId) {
+    spaceService.removeMember(owner, spaceId, editor);
+  }
+
+  /** 경합의 앞쪽 — 소유자가 editor 를 보기로 내린다. */
+  private void demoteEditor(long spaceId) {
+    spaceService.changeRole(owner, spaceId, editor, "VIEWER");
+  }
+
+  /** 경합의 앞쪽 — 소유자가 원본 스페이스를 지운다. */
+  private void deleteSourceSpace() {
+    spaceService.deleteTeamSpace(owner, sourceId);
+  }
+
+  /** 원본 스페이스 최상위의 다른 노트 — 옮기기의 새 부모. */
+  private long otherPage() {
+    return pageService.create(owner, sourceId, new CreatePageRequest(null, "다른 노트")).id();
+  }
+
+  /** 겹친 같은 스페이스 옮기기 — 끝났음을 값으로 알린다. */
+  private Object moveUnderAsEditor(long parentId) {
+    pageService.move(editor, pageId, new MovePageRequest(parentId, 0));
+    return "옮김";
+  }
+
+  /** 겹친 다른 스페이스로 옮기기. */
+  private Object moveToTargetAsEditor() {
+    pageService.move(editor, pageId, new MovePageRequest(null, 0, targetId));
+    return "옮김";
   }
 
   /** 노트의 하위 노트 하나 — 이동·삭제가 하위까지 함께 다루는지 본다. */
