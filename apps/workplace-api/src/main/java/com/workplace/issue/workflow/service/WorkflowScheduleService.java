@@ -8,6 +8,7 @@ import com.workplace.issue.dto.IssueTextLimits;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.IssueTypeRepository;
+import com.workplace.issue.service.IssueIntegrationStatusAdapter;
 import com.workplace.issue.service.IssueService;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.AssigneeResolution;
@@ -16,6 +17,7 @@ import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Schedule;
 import com.workplace.issue.workflow.domain.WorkflowModel.ScheduleFrequency;
+import com.workplace.issue.workflow.domain.WorkflowModel.ScheduleOverlap;
 import com.workplace.issue.workflow.domain.WorkflowModel.ScheduledIssueTemplate;
 import com.workplace.issue.workflow.domain.WorkflowModel.Trigger;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
@@ -25,7 +27,9 @@ import com.workplace.issue.workflow.domain.WorkflowRouting.StartMatch;
 import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.repository.WorkflowRepository.EnabledPublishedInTenant;
 import com.workplace.issue.workflow.repository.WorkflowScheduleRepository;
+import com.workplace.issue.workflow.repository.WorkflowScheduleRepository.OpenScheduledRun;
 import com.workplace.project.dto.ProjectRow;
+import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -56,6 +61,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>켜져 있고 게시된 정의의 활성 버전만 본다.
  *   <li>회차마다 (정의, KST 날짜, KST 시각) 유일 선점 행으로 이슈를 최대 하나만 만든다 — 여러 서버·재시작에도 안전하다. 같은 날 시각을 옮기면 다른 회차다.
  *   <li>시작 경로가 「시작하지 않음」이면 이슈도 실행도 만들지 않고 회차를 SKIPPED 로 남긴다.
+ *   <li>이전 실행(같은 정의의 일정이 시작해 아직 활성)이 남아 있으면 일정의 overlap 대로 한다(WP-3364) — allow 는 그대로 만들고, skip 은
+ *       회차를 SKIPPED 로 남기고, replace 는 이전 이슈·실행·AI 작업을 취소한 뒤 만든다. 다른 까닭으로 건너뛰는 회차는 취소하지 않고, 새 시작이 되지
+ *       않으면 취소도 되돌아간다.
  *   <li>보고자는 사람이 아니라 시스템(NULL)이다 — 사람으로 가장하지 않는다.
  * </ul>
  *
@@ -76,6 +84,12 @@ public class WorkflowScheduleService {
   /** 시작 노드의 담당을 정할 수 없는 회차의 건너뛴 까닭 앞머리 — 뒤에 배정 규칙 위반 문장(시작 API 오류와 같은 문장)을 붙인다. */
   static final String START_ASSIGNEE_REASON = "시작 담당을 정할 수 없음: ";
 
+  /** 이전 실행이 남아 건너뛴 회차의 까닭 앞머리(WP-3364) — 뒤에 괄호로 남은 이슈 키를 붙인다. */
+  static final String OVERLAP_REASON = "이전 실행이 남아 있음";
+
+  /** 이전 실행을 취소한 이력의 행위자 라벨(WP-3364) — 라벨이 있으면 이 상태 변경이 새 실행을 시작시키지 않는다(WP-2367). */
+  static final String OVERLAP_ACTOR_LABEL = "시스템 · 다음 회차 시작";
+
   private final WorkflowRepository workflowRepository;
   private final WorkflowScheduleRepository scheduleRepository;
   private final WorkflowModelLoader modelLoader;
@@ -86,6 +100,8 @@ public class WorkflowScheduleService {
   private final IssueRepository issueRepository;
   private final IssueTypeRepository typeRepository;
   private final ProjectRepository projectRepository;
+  private final ProjectMemberRepository memberRepository;
+  private final IssueIntegrationStatusAdapter statusAdapter;
 
   /** 후보 조회용 읽기 트랜잭션. */
   private final TransactionTemplate readTx;
@@ -107,6 +123,8 @@ public class WorkflowScheduleService {
       IssueRepository issueRepository,
       IssueTypeRepository typeRepository,
       ProjectRepository projectRepository,
+      ProjectMemberRepository memberRepository,
+      IssueIntegrationStatusAdapter statusAdapter,
       PlatformTransactionManager txManager) {
     this.workflowRepository = workflowRepository;
     this.scheduleRepository = scheduleRepository;
@@ -118,6 +136,8 @@ public class WorkflowScheduleService {
     this.issueRepository = issueRepository;
     this.typeRepository = typeRepository;
     this.projectRepository = projectRepository;
+    this.memberRepository = memberRepository;
+    this.statusAdapter = statusAdapter;
     this.readTx = new TransactionTemplate(txManager);
     this.readTx.setReadOnly(true);
     this.occurrenceTx = new TransactionTemplate(txManager);
@@ -351,6 +371,18 @@ public class WorkflowScheduleService {
       return skip(occurrenceId, def, "펼친 제목이 " + IssueTextLimits.TITLE_MAX + "자를 넘음: " + title);
     }
 
+    // 이전 실행 겹침(WP-3364) — 건너뛸 까닭을 모두 지난 뒤, 새 이슈를 만들기 직전에 같은 트랜잭션에서 본다.
+    ScheduleOverlap overlap = due.schedule().overlap();
+    if (overlap == ScheduleOverlap.SKIP && skipForOpenRun(occurrenceId, project, due)) {
+      return false;
+    }
+    if (overlap == ScheduleOverlap.REPLACE) {
+      // 새로 담당이 될 사람 — 양식의 담당과, 첫 노드 역할에서 정해지는 담당(양식에 담당이 없어도 실행 시작이 구성원 행을 잠근다).
+      Set<Long> incoming = new LinkedHashSet<>(assignees);
+      incoming.addAll(resolution.assignees());
+      cancelOpenRuns(project, def.id(), incoming);
+    }
+
     IssueRow issue = issueService.createBySystem(project, title, type.id(), parentId, assigneeId);
     boolean started =
         runService
@@ -364,6 +396,60 @@ public class WorkflowScheduleService {
     }
     scheduleRepository.markCreated(occurrenceId, issue.id(), parentId, seq);
     return true;
+  }
+
+  /**
+   * overlap=skip — 이전 실행이 남아 있으면 남은 이슈 키를 적어 회차를 SKIPPED 로 남긴다(WP-3364). 정상 판정이라 info 로만 남긴다.
+   *
+   * @return 건너뛰었으면 참
+   */
+  private boolean skipForOpenRun(long occurrenceId, ProjectRow project, Due due) {
+    List<OpenScheduledRun> open = scheduleRepository.findOpenScheduledRuns(due.def().id());
+    if (open.isEmpty()) {
+      return false;
+    }
+    String keys =
+        open.stream()
+            .map(r -> IssueKeys.format(project.key(), r.issueNumber()))
+            .collect(Collectors.joining(", "));
+    String reason = OVERLAP_REASON + "(" + keys + ")";
+    log.info(
+        "[workflow-schedule] 정의 {}({}) 회차 {} {}: {}",
+        due.def().id(),
+        due.def().name(),
+        due.date(),
+        due.minute(),
+        reason);
+    scheduleRepository.markSkipped(occurrenceId, reason);
+    return true;
+  }
+
+  /**
+   * overlap=replace — 남은 이전 실행의 이슈를 id 순으로 잠그고 취소한다(WP-3364). 잠금 순서는 다른 경로와 같은 「이슈 → 구성원 → 실행」이다 —
+   * 이전 이슈를 모두 잠근 뒤, 새 이슈 담당의 구성원 행을 취소(AI 작업·실행 쓰기)보다 먼저 잠가 구성원 제거(구성원 → AI 작업)와 엇갈리지 않게 한다. 잠근 뒤 그
+   * 실행이 아직 활성인지 다시 보고, 그사이 끝났거나 바뀌었으면(이슈 휴지통 이동 포함) 건드리지 않는다.
+   *
+   * @param incoming 새 이슈·실행의 담당이 될 사용자(없으면 빈 집합)
+   */
+  private void cancelOpenRuns(ProjectRow project, long workflowId, Set<Long> incoming) {
+    Set<Long> locked =
+        scheduleRepository.findOpenScheduledRuns(workflowId).stream()
+            .map(OpenScheduledRun::issueId)
+            .filter(id -> issueRepository.findActiveByIdForNoKeyUpdate(id).isPresent())
+            .collect(Collectors.toSet());
+    if (locked.isEmpty()) {
+      return;
+    }
+    if (!incoming.isEmpty()) {
+      memberRepository.lockMemberUserIds(project.id(), incoming);
+    }
+    // 잠금을 얻은 뒤의 문장은 앞선 커밋을 본다(READ COMMITTED) — 같은 조건으로 다시 읽어 그사이 끝난 실행을 뺀다.
+    for (OpenScheduledRun open : scheduleRepository.findOpenScheduledRuns(workflowId)) {
+      if (locked.contains(open.issueId())) {
+        statusAdapter.cancelBySystem(
+            project.id(), open.issueId(), OVERLAP_ACTOR_LABEL, Instant.now());
+      }
+    }
   }
 
   /**

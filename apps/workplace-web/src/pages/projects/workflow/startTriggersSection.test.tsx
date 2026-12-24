@@ -320,3 +320,48 @@ it('schedule_parentPlaceholder_usesCurrentProjectKey', async () => {
   await userEvent.click(head('일정 · 매일 09:00'))
   expect(within(section()).getByLabelText('부모')).toHaveAttribute('placeholder', 'PLAN-10')
 })
+
+// ───── 겹침 설정 schedule.overlap (WP-3364) ─────
+
+const OVERLAP_LABEL = '이전 실행이 남아 있으면'
+
+it('schedule_overlap_defaultsToAllow_listsThreeOptions_beforeIssueHeading', async () => {
+  renderWithProviders(<Harness initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  const select = within(section()).getByLabelText(OVERLAP_LABEL)
+  expect(select).toHaveValue('allow')
+  expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['함께 시작', '이번 회차 건너뜀', '이전 실행 취소하고 시작'])
+  // 「만들 이슈」 소제목보다 앞에 있다
+  const heading = within(section()).getByRole('heading', { name: '만들 이슈' })
+  expect(select.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it('schedule_overlap_writesKey_redrawsFromYaml_andAllowRemovesKey', async () => {
+  const onYaml = vi.fn()
+  const view = renderWithProviders(<Harness onYaml={onYaml} initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  await userEvent.selectOptions(within(section()).getByLabelText(OVERLAP_LABEL), '이전 실행 취소하고 시작')
+  const written = onYaml.mock.lastCall![0]
+  expect(doc(written).triggers[1].schedule.overlap).toBe('replace')
+  await userEvent.selectOptions(within(section()).getByLabelText(OVERLAP_LABEL), '함께 시작')
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule).not.toHaveProperty('overlap')
+  // 써진 YAML 로 처음부터 다시 그려도 고른 값이 보인다
+  view.unmount()
+  renderWithProviders(<Harness initial={written} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  expect(within(section()).getByLabelText(OVERLAP_LABEL)).toHaveValue('replace')
+})
+
+it('schedule_overlap_unknownValue_shownAsCurrentValue', async () => {
+  renderWithProviders(<Harness initial={DAILY.replace("      time: '09:00'\n", "      time: '09:00'\n      overlap: queue\n")} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  const select = within(section()).getByLabelText(OVERLAP_LABEL)
+  expect(select).toHaveValue('queue')
+  expect(within(select).getByRole('option', { name: 'queue' })).toBeInTheDocument()
+})
+
+it('schedule_overlap_readOnly_disabled', async () => {
+  renderWithProviders(<Harness readOnly initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  expect(within(section()).getByLabelText(OVERLAP_LABEL)).toBeDisabled()
+})

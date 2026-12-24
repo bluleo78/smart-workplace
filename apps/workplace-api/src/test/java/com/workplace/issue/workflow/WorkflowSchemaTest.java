@@ -169,6 +169,36 @@ class WorkflowSchemaTest {
             });
   }
 
+  /** 겹침 설정은 정한 세 값만 받는다(WP-3364). */
+  @Test
+  @DisplayName("예약 겹침 설정은 allow·skip·replace 만 받고 다른 값은 위치를 알린다")
+  void schedule_overlapValues() {
+    String schedule =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: daily
+              time: "08:05"
+              overlap: skip
+              issueTemplate: { title: 점검, type: 태스크 }
+        """;
+    for (String value : new String[] {"allow", "skip", "replace"}) {
+      var result = WorkflowYamlParser.parse(TRIGGER_DOC.formatted(schedule.replace("skip", value)));
+      assertThat(result.problems()).isEmpty();
+    }
+    var invalid =
+        WorkflowYamlParser.parse(TRIGGER_DOC.formatted(schedule.replace("skip", "queue")));
+    assertThat(invalid.model()).isNull();
+    assertThat(invalid.problems())
+        .singleElement()
+        .satisfies(
+            problem -> {
+              assertThat(problem.code()).isEqualTo("SCHEMA_VALUE");
+              assertThat(problem.message()).contains("triggers.0.schedule.overlap");
+            });
+  }
+
   @Test
   @DisplayName("만들 이슈 제목과 이슈 유형은 스키마의 필수 필드다")
   void schedule_requiresIssueTemplateFields() {

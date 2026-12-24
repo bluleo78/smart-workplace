@@ -1231,6 +1231,33 @@ class WorkflowYamlParserTest {
     assertThat(WorkflowModelJson.read(stored)).isEqualTo(model);
   }
 
+  /** 겹침 설정을 모델로 옮기고, 키가 없으면 함께 시작이다(WP-3364). */
+  @Test
+  @DisplayName("예약 겹침 설정 overlap 은 적은 값으로, 없으면 ALLOW 로 읽는다")
+  void schedule_overlap() {
+    String yaml =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: daily
+              time: '08:05'
+        %s      issueTemplate: { title: 일일 점검, type: 태스크 }
+        """;
+    var expected =
+        java.util.Map.of(
+            "", WorkflowModel.ScheduleOverlap.ALLOW,
+            "      overlap: allow\n", WorkflowModel.ScheduleOverlap.ALLOW,
+            "      overlap: skip\n", WorkflowModel.ScheduleOverlap.SKIP,
+            "      overlap: replace\n", WorkflowModel.ScheduleOverlap.REPLACE);
+    expected.forEach(
+        (line, overlap) -> {
+          ParseResult result = parse(withTriggers(yaml.formatted(line)));
+          assertThat(result.problems()).isEmpty();
+          assertThat(result.model().triggers().get(0).schedule().overlap()).isEqualTo(overlap);
+        });
+  }
+
   @Test
   @DisplayName("triggers 키가 없으면 null 이고 실효 트리거는 수동 시작 + 담당 지정이다")
   void triggers_absent_isNull_effectiveDefaults() {

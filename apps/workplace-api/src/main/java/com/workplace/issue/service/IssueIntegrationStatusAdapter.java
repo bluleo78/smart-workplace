@@ -11,12 +11,14 @@ import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueHistoryRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.ProjectStatusRepository;
+import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +47,8 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
   private final UserRepository userRepository;
   private final IssueChangeNotifier changeNotifier;
   private final ApplicationEventPublisher publisher;
+  private final AgentWorkService agentWorkService;
+  private final WorkflowAgentWorkBridge workflowBridge;
 
   /**
    * 이슈가 할 일이면 진행 중으로 옮긴다. UPDATE 가 {@code status='TODO'} 조건부라 읽은 뒤 사람이 먼저 바꾼 이슈를 덮어쓰지 않고 그때는
@@ -121,6 +125,29 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
     return statusRepository.findDefault(projectId, category).isEmpty()
         ? CloseResult.NO_TARGET_STATUS
         : CloseResult.CHANGED;
+  }
+
+  /**
+   * 다음 일정 회차가 이전 실행을 취소하고 시작할 때의 닫기(WP-3364). 행위자 사람 없이 라벨만 남기고 프로젝트 기본 취소 상태로 옮긴 뒤, 사람이 취소하는
+   * 경로({@code IssueService.applyUpdate})와 같은 순서로 AI 작업과 워크플로우 실행을 거둔다. 이미 닫힌 이슈면 상태·이력은 두고 뒤 둘만 한다.
+   * 포트에는 없다 — 연동이 아니라 이슈 모듈 안(일정 서비스)만 쓴다.
+   *
+   * <p>부르는 쪽이 이슈 행을 잠근 트랜잭션 안에서 부른다.
+   *
+   * @throws IllegalStateException 열린 이슈를 닫지 못함(취소 상태 없음 등) — 호출 트랜잭션(회차)을 되돌린다
+   */
+  public void cancelBySystem(long projectId, long issueId, String actorLabel, Instant at) {
+    boolean closed =
+        close(projectId, issueId, IssueStatuses.CANCELED, null, actorLabel, at).isPresent();
+    if (!closed
+        && issueRepository
+            .findById(issueId)
+            .filter(i -> !IssueStatuses.isClosed(i.status()))
+            .isPresent()) {
+      throw new IllegalStateException("이전 이슈를 취소하지 못했습니다: issueId=" + issueId);
+    }
+    agentWorkService.cancelAllForIssues(List.of(issueId));
+    workflowBridge.onIssuesClosed(List.of(issueId));
   }
 
   /**

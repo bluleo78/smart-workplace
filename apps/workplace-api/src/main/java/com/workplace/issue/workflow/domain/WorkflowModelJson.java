@@ -198,6 +198,10 @@ public final class WorkflowModelJson {
       ArrayNode days = out.putArray("daysOfWeek");
       schedule.daysOfWeek().forEach(day -> days.add(day.name()));
     }
+    // 기본값(함께 시작)은 키를 쓰지 않아 옛 게시본과 같은 꼴을 지킨다(WP-3364).
+    if (schedule.overlap() != WorkflowModel.ScheduleOverlap.ALLOW) {
+      out.put("overlap", schedule.overlap().key());
+    }
     if (schedule.issueTemplate() != null) {
       WorkflowModel.ScheduledIssueTemplate template = schedule.issueTemplate();
       ObjectNode issue = out.putObject("issueTemplate");
@@ -227,6 +231,7 @@ public final class WorkflowModelJson {
         WorkflowModel.ScheduleFrequency.fromKey(text(node, "frequency")),
         time == null ? null : LocalTime.parse(time),
         strings(node.path("daysOfWeek")).stream().map(DayOfWeek::valueOf).toList(),
+        WorkflowModel.ScheduleOverlap.fromKey(text(node, "overlap")),
         template);
   }
 

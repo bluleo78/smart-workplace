@@ -1,9 +1,12 @@
 package com.workplace.issue.workflow;
 
+import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.PROJECT;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW;
@@ -30,9 +33,11 @@ import com.workplace.issue.workflow.dto.WorkflowProblem;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
 import com.workplace.issue.workflow.service.WorkflowModelCache;
 import com.workplace.issue.workflow.service.WorkflowModelLoader;
+import com.workplace.issue.workflow.service.WorkflowRunService;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.TestFixtures;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -51,6 +56,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.dao.TransientDataAccessResourceException;
@@ -85,6 +93,8 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
   @Autowired ProjectRepository projectRepository;
   // 공통 spy(IntegrationTestBase) — 한 정의의 모델 읽기 실패를 주입한다.
   @Autowired WorkflowModelLoader modelLoader;
+
+  @Autowired WorkflowRunService runService;
 
   private OpenScenario.Result s;
   private String worker;
@@ -803,6 +813,321 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
     assertNothingScheduled();
   }
 
+  // ───────────────────────── 이전 실행이 남아 있을 때(WP-3364) ─────────────────────────
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "allow")
+  @DisplayName("overlap 이 없거나 allow 면 이전 실행이 남아 있어도 새 이슈를 만든다")
+  void overlap_absentOrAllow_createsAnother(String overlap) {
+    workflow(overlapYaml(overlap), true, true);
+
+    poll(DUE);
+    poll(week(1));
+
+    assertThat(scheduledIssueIds()).hasSize(2);
+    assertThat(scheduledIssueIds())
+        .allSatisfy(id -> assertThat(runStatuses(id)).containsExactly("WAITING"));
+  }
+
+  @Test
+  @DisplayName("skip 은 이슈를 만들지 않고 남은 실행의 이슈 키를 건너뛴 까닭으로 남긴다")
+  void overlap_skip_leavesReason() {
+    workflow(overlapYaml("skip"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+
+    poll(week(1));
+
+    assertThat(scheduledIssueIds()).containsExactly(first);
+    assertThat(occurrences())
+        .containsExactly("CREATED|null", "SKIPPED|이전 실행이 남아 있음(" + key(first) + ")");
+    assertThat(issueStatus(first)).isEqualTo("TODO");
+    assertThat(runStatuses(first)).containsExactly("WAITING");
+  }
+
+  @Test
+  @DisplayName("skip 은 남은 실행이 여럿이면 이슈 키를 모두 적는다")
+  void overlap_skip_listsAllLeftovers() {
+    long id = workflow(overlapYaml("allow"), true, true);
+    poll(DUE);
+    poll(week(1));
+    republish(id, overlapYaml("skip"));
+
+    poll(week(2));
+
+    List<Long> made = scheduledIssueIds();
+    assertThat(made).hasSize(2);
+    assertThat(occurrences())
+        .last()
+        .isEqualTo("SKIPPED|이전 실행이 남아 있음(" + key(made.get(0)) + ", " + key(made.get(1)) + ")");
+  }
+
+  @Test
+  @DisplayName("replace 는 이전 이슈·실행·AI 작업을 시스템 행위자로 취소하고 새 실행 하나를 시작한다")
+  void overlap_replace_cancelsAndStartsOne() {
+    workflow(overlapYaml("replace"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    long agent = callInTenant(1, () -> withMembership(TestFixtures.createAgentNoToken(baseDsl)));
+    try {
+      callInTenant(
+          1,
+          () ->
+              baseDsl
+                  .insertInto(AGENT_WORK)
+                  .set(AGENT_WORK.ISSUE_ID, first)
+                  .set(AGENT_WORK.WORKER_ID, agent)
+                  .set(AGENT_WORK.TOOL, "claude-code")
+                  .set(AGENT_WORK.STATE, "WORKING")
+                  .execute());
+
+      poll(week(1));
+
+      List<Long> made = scheduledIssueIds();
+      assertThat(made).hasSize(2);
+      assertThat(issueStatus(first)).isEqualTo("CANCELED");
+      assertThat(runStatuses(first)).containsExactly("CANCELED");
+      assertThat(runStatuses(made.get(1))).containsExactly("WAITING");
+      assertThat(occurrences()).containsExactly("CREATED|null", "CREATED|null");
+      callInTenant(
+          1,
+          () -> {
+            assertThat(
+                    baseDsl
+                        .select(ISSUE.CLOSED_AT)
+                        .from(ISSUE)
+                        .where(ISSUE.ID.eq(first))
+                        .fetchSingle()
+                        .value1())
+                .isNotNull();
+            assertThat(
+                    baseDsl
+                        .select(AGENT_WORK.STATE)
+                        .from(AGENT_WORK)
+                        .where(AGENT_WORK.ISSUE_ID.eq(first))
+                        .fetch(AGENT_WORK.STATE))
+                .containsExactly("CANCELED");
+            var history =
+                baseDsl
+                    .selectFrom(ISSUE_HISTORY)
+                    .where(ISSUE_HISTORY.ISSUE_ID.eq(first))
+                    .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED"))
+                    .fetchSingle();
+            assertThat(history.getActorId()).isNull();
+            assertThat(history.getActorLabel()).isEqualTo("시스템 · 다음 회차 시작");
+            return null;
+          });
+    } finally {
+      cleanupInTenant(
+          1,
+          () -> {
+            baseDsl.deleteFrom(AGENT_WORK).where(AGENT_WORK.WORKER_ID.eq(agent)).execute();
+            baseDsl.deleteFrom(USER).where(USER.ID.eq(agent)).execute();
+          });
+    }
+  }
+
+  @Test
+  @DisplayName("replace 는 이미 닫힌 이슈의 남은 실행을 이슈 상태는 둔 채 취소한다")
+  void overlap_replace_closedIssueKeepsStatus() {
+    workflow(overlapYaml("replace"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    // 닫힘 경로를 거치지 않고 상태만 바꿔 「이슈는 닫혔는데 실행은 활성」을 만든다.
+    callInTenant(1, () -> setStatusCategory(first, "DONE"));
+
+    poll(week(1));
+
+    assertThat(issueStatus(first)).isEqualTo("DONE");
+    assertThat(runStatuses(first)).containsExactly("CANCELED");
+    assertThat(scheduledIssueIds()).hasSize(2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"skip", "replace"})
+  @DisplayName("남은 실행이 없으면 skip·replace 도 그대로 시작하고 앞 이슈를 건드리지 않는다")
+  void overlap_noOpenRun_startsNormally(String overlap) {
+    workflow(overlapYaml(overlap), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    setRunStatus(first, "COMPLETED");
+
+    poll(week(1));
+
+    assertThat(occurrences()).containsExactly("CREATED|null", "CREATED|null");
+    assertThat(issueStatus(first)).isEqualTo("TODO");
+    assertThat(runStatuses(first)).containsExactly("COMPLETED");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"skip", "replace"})
+  @DisplayName("휴지통에 있는 이전 이슈의 실행은 남은 실행으로 보지 않는다")
+  void overlap_ignoresTrashedIssue(String overlap) {
+    workflow(overlapYaml(overlap), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    callInTenant(
+        1,
+        () ->
+            baseDsl
+                .update(ISSUE)
+                .set(ISSUE.DELETED_AT, java.time.OffsetDateTime.now())
+                .where(ISSUE.ID.eq(first))
+                .execute());
+
+    poll(week(1));
+
+    assertThat(occurrences()).containsExactly("CREATED|null", "CREATED|null");
+    assertThat(issueStatus(first)).isEqualTo("TODO");
+    assertThat(runStatuses(first)).containsExactly("WAITING");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"RUNNING", "WAITING", "SUSPENDED"})
+  @DisplayName("RUNNING·WAITING·SUSPENDED 모두 남은 실행으로 본다")
+  void overlap_countsAllThreeActiveStatuses(String runStatus) {
+    workflow(overlapYaml("skip"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    setRunStatus(first, runStatus);
+
+    poll(week(1));
+
+    assertThat(scheduledIssueIds()).containsExactly(first);
+    assertThat(occurrences()).last().isEqualTo("SKIPPED|이전 실행이 남아 있음(" + key(first) + ")");
+  }
+
+  @Test
+  @DisplayName("사람이 시작한 실행과 다른 워크플로우의 실행은 건너뛰거나 취소하는 대상이 아니다")
+  void overlap_ignoresManualAndOtherWorkflowRuns() {
+    long id = workflow(manual(overlapYaml("skip")), true, true);
+    long other = workflow(yaml("00:05", "태스크", "태스크", "다른 점검 #번호", ""), true, true);
+    // (1) 일정이 만든 이슈의 실행을 끝내고 사람이 다시 시작한다. (2) 일정과 상관없는 이슈에서 사람이 시작한다.
+    poll(DUE);
+    long restarted = issueOfOccurrence(id);
+    long otherIssue = issueOfOccurrence(other);
+    setRunStatus(restarted, "CANCELED");
+    retypeSeed("TASK");
+    callInTenant(1, () -> runService.start(restarted, id, false, s.ownerId()));
+    callInTenant(1, () -> runService.start(s.issueId(), id, false, s.ownerId()));
+
+    poll(week(1));
+
+    long second = issueOfOccurrence(id);
+    assertThat(second).as("skip 이어도 건너뛰지 않는다").isNotEqualTo(restarted);
+    // replace 로 다시 게시 — 일정이 만든 2주차 실행만 취소되고 사람·다른 워크플로우의 실행은 남는다.
+    republish(id, manual(overlapYaml("replace")));
+
+    poll(week(2));
+
+    assertThat(issueStatus(second)).isEqualTo("CANCELED");
+    for (long kept : List.of(restarted, s.issueId(), otherIssue)) {
+      assertThat(runStatuses(kept)).contains("WAITING");
+      assertThat(issueStatus(kept)).isEqualTo("TODO");
+    }
+  }
+
+  @Test
+  @DisplayName("사람이 다시 시작한 실행은 그 계정이 영구 삭제돼 시작한 사람이 비어도 취소하지 않는다")
+  void overlap_replace_keepsRestartedRunOfDeletedUser() {
+    long id = workflow(manual(overlapYaml("replace")), true, true);
+    poll(DUE);
+    long restarted = issueOfOccurrence(id);
+    setRunStatus(restarted, "CANCELED");
+    callInTenant(1, () -> runService.start(restarted, id, false, s.ownerId()));
+    // 계정 영구 삭제의 결과(ON DELETE SET NULL)만 흉내 낸다.
+    callInTenant(
+        1,
+        () ->
+            baseDsl
+                .update(WORKFLOW_RUN)
+                .setNull(WORKFLOW_RUN.STARTED_BY)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(restarted))
+                .execute());
+
+    poll(week(1));
+
+    assertThat(issueOfOccurrence(id)).isNotEqualTo(restarted);
+    assertThat(issueStatus(restarted)).isEqualTo("TODO");
+    assertThat(runStatuses(restarted)).containsExactly("CANCELED", "WAITING");
+  }
+
+  @Test
+  @DisplayName("replace 회차의 새 시작이 거절되면 이전 실행 취소도 되돌아간다")
+  void overlap_replace_rollsBackWhenStartFails() {
+    long id = workflow(overlapYaml("replace"), true, true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    List<?> dues = dueAt(week(1));
+    assertThat(dues).hasSize(1);
+    callInTenant(
+        1, () -> definitions.update(id, new UpdateWorkflowRequest(false, null), s.ownerId()));
+
+    assertThat(processDue(dues.get(0))).isFalse();
+
+    assertThat(scheduledIssueIds()).containsExactly(first);
+    assertThat(issueStatus(first)).isEqualTo("TODO");
+    assertThat(runStatuses(first)).containsExactly("WAITING");
+    assertThat(occurrences()).containsExactly("CREATED|null");
+    assertThat(
+            callInTenant(
+                1,
+                () ->
+                    baseDsl.fetchCount(
+                        ISSUE_HISTORY,
+                        ISSUE_HISTORY
+                            .ISSUE_ID
+                            .eq(first)
+                            .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED")))))
+        .isZero();
+  }
+
+  @Test
+  @DisplayName("다른 까닭으로 건너뛰는 회차는 이전 실행을 취소하지 않는다")
+  void overlap_replace_keepsPreviousWhenSkippedForOtherReason() {
+    workflow(
+        overlapYaml("replace")
+            .replace("type: '태스크' }", "type: '태스크', assigneeUsername: " + q(worker) + " }"),
+        true,
+        true);
+    poll(DUE);
+    long first = scheduledIssueIds().get(0);
+    callInTenant(
+        1,
+        () ->
+            baseDsl
+                .deleteFrom(PROJECT_MEMBER)
+                .where(PROJECT_MEMBER.PROJECT_ID.eq(s.project().id()))
+                .and(PROJECT_MEMBER.USER_ID.eq(s.memberId()))
+                .execute());
+
+    poll(week(1));
+
+    assertThat(occurrences()).last().asString().startsWith("SKIPPED|담당자 ");
+    assertThat(issueStatus(first)).isEqualTo("TODO");
+    assertThat(runStatuses(first)).containsExactly("WAITING");
+  }
+
+  @Test
+  @DisplayName("replace 는 옛 게시 버전의 것까지 남은 실행을 모두 취소하고, 같은 분의 다음 틱은 방금 만든 것을 건드리지 않는다")
+  void overlap_replace_cancelsAllLeftoversAcrossVersions() {
+    long id = workflow(overlapYaml("allow"), true, true);
+    poll(DUE);
+    poll(week(1));
+    republish(id, overlapYaml("replace"));
+
+    poll(week(2));
+    poll(week(2).plusSeconds(15));
+
+    List<Long> made = scheduledIssueIds();
+    assertThat(made).hasSize(3);
+    assertThat(runStatuses(made.get(0))).containsExactly("CANCELED");
+    assertThat(runStatuses(made.get(1))).containsExactly("CANCELED");
+    assertThat(runStatuses(made.get(2))).containsExactly("WAITING");
+    assertThat(issueStatus(made.get(2))).isEqualTo("TODO");
+  }
+
   // ───────────────────────── 도우미 ─────────────────────────
 
   /** 운영 스케줄러 경로 그대로 poll() 을 부른다(테넌트 순회·시각 한 번 읽기 포함). */
@@ -935,6 +1260,99 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
         TenantContext.set(prev);
       }
     }
+  }
+
+  /** 기본 점검 일정에 overlap 줄을 끼운 YAML — null 이면 줄 없음(WP-3364). */
+  private String overlapYaml(String overlap) {
+    String base = yaml("00:05", "태스크", "태스크", "점검 #번호", "");
+    return overlap == null
+        ? base
+        : base.replaceAll("(?m)^( *)(daysOfWeek: .*)$", "$1$2\n$1overlap: " + overlap);
+  }
+
+  /** 사람이 직접 시작할 수 있게 수동 시작 트리거를 더한다. */
+  private static String manual(String yaml) {
+    return yaml.replace("triggers:\n", "triggers:\n  - on: manual\n");
+  }
+
+  /** 첫 회차로부터 n 주 뒤의 같은 시각. */
+  private static Instant week(int n) {
+    return DUE.plus(7L * n, ChronoUnit.DAYS);
+  }
+
+  /** 새 YAML 을 저장하고 다시 게시한다. */
+  private void republish(long id, String yaml) {
+    callInTenant(
+        1,
+        () -> {
+          definitions.saveDraft(id, new SaveWorkflowDraftRequest(yaml, null), s.ownerId());
+          return definitions.publish(id, null, false, s.ownerId());
+        });
+  }
+
+  /** 이 정의의 가장 최근 회차가 만든 이슈. */
+  private long issueOfOccurrence(long workflowId) {
+    return callInTenant(
+        1,
+        () ->
+            baseDsl
+                .select(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID)
+                .from(WORKFLOW_SCHEDULE_OCCURRENCE)
+                .where(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID.eq(workflowId))
+                .and(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID.isNotNull())
+                .orderBy(WORKFLOW_SCHEDULE_OCCURRENCE.ID.desc())
+                .limit(1)
+                .fetchSingle()
+                .value1());
+  }
+
+  private String issueStatus(long issueId) {
+    return callInTenant(
+        1,
+        () ->
+            baseDsl
+                .select(ISSUE.STATUS)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(issueId))
+                .fetchSingle()
+                .value1());
+  }
+
+  private String key(long issueId) {
+    return s.projectKey()
+        + "-"
+        + callInTenant(
+            1,
+            () ->
+                baseDsl
+                    .select(ISSUE.NUMBER)
+                    .from(ISSUE)
+                    .where(ISSUE.ID.eq(issueId))
+                    .fetchSingle()
+                    .value1());
+  }
+
+  private List<String> runStatuses(long issueId) {
+    return callInTenant(
+        1,
+        () ->
+            baseDsl
+                .select(WORKFLOW_RUN.STATUS)
+                .from(WORKFLOW_RUN)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issueId))
+                .orderBy(WORKFLOW_RUN.ID)
+                .fetch(WORKFLOW_RUN.STATUS));
+  }
+
+  private void setRunStatus(long issueId, String status) {
+    callInTenant(
+        1,
+        () ->
+            baseDsl
+                .update(WORKFLOW_RUN)
+                .set(WORKFLOW_RUN.STATUS, status)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issueId))
+                .execute());
   }
 
   /** 매주 화요일 일정 하나와 시작 단계 유형 조건 하나를 가진 정의 YAML. */

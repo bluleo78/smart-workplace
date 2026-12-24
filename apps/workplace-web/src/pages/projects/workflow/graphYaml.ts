@@ -1290,6 +1290,9 @@ export const WEEKDAY_LABEL: Record<Weekday, string> = {
   MONDAY: '월', TUESDAY: '화', WEDNESDAY: '수', THURSDAY: '목', FRIDAY: '금', SATURDAY: '토', SUNDAY: '일',
 }
 
+/** 이전 실행이 남아 있을 때의 동작 — 서버 schedule.overlap 값(WP-3364). allow 는 키를 적지 않은 것과 같다. */
+export type ScheduleOverlap = 'allow' | 'skip' | 'replace'
+
 /**
  * 일정 트리거의 설정(WP-2185) — YAML `schedule` 맵을 그대로 옮긴 값. 키 이름은 서버 계약(Task 1)과 같다.
  * 적힌 값을 그대로 담아(모르는 주기·요일 글자도) 화면이 지금 값을 보이고, 검사는 서버가 한다.
@@ -1300,6 +1303,8 @@ export interface TriggerSchedule {
   time?: string
   /** 매주 일정의 요일(매일이면 빈 목록) */
   daysOfWeek: string[]
+  /** 겹침 설정(WP-3364) — 적힌 글 그대로(모르는 값 포함). 키가 없으면 속성도 없다(함께 시작) */
+  overlap?: string
   /** 만들 이슈의 양식 — 제목 틀(#번호·(날짜) 치환)·유형 이름은 필수, 상위 이슈 키·담당자 username 은 선택 */
   issueTemplate: { title?: string; type?: string; parentIssueKey?: string; assigneeUsername?: string }
 }
@@ -1385,6 +1390,8 @@ function scheduleFrom(node: unknown): TriggerSchedule {
   if (time !== undefined) s.time = time
   const days = node.get('daysOfWeek', true)
   if (isSeq(days)) s.daysOfWeek = days.items.map(scalarText).filter((d): d is string => d !== undefined)
+  const overlap = scalarText(node.get('overlap', true))
+  if (overlap !== undefined) s.overlap = overlap
   const tpl = node.get('issueTemplate', true)
   if (isMap(tpl)) {
     for (const k of ['title', 'type', 'parentIssueKey', 'assigneeUsername'] as const) {
@@ -1536,6 +1543,8 @@ export interface SchedulePatch {
   frequency?: ScheduleFrequency
   time?: string
   daysOfWeek?: readonly string[]
+  /** 겹침 설정(WP-3364) — allow 면 키를 지운다 */
+  overlap?: ScheduleOverlap
   title?: string
   type?: string
   parentIssueKey?: string | null
@@ -1592,6 +1601,13 @@ export function updateTriggerSchedule(yaml: string, index: number, patch: Schedu
       }
     }
     if (patch.daysOfWeek !== undefined) setDays(patch.daysOfWeek)
+    // 겹침 설정(WP-3364) — 함께 시작은 기본이라 키를 지우고, 새로 적을 때는 만들 이슈 양식 바로 앞(없으면 끝)에 둔다
+    if (patch.overlap === 'allow') s.delete('overlap')
+    else if (patch.overlap !== undefined) {
+      const at = s.items.findIndex((p) => isScalar(p.key) && p.key.value === 'issueTemplate')
+      if (s.has('overlap') || at < 0) s.set('overlap', patch.overlap)
+      else s.items.splice(at, 0, doc.createPair('overlap', patch.overlap))
+    }
     if (patch.time !== undefined) s.set('time', timeScalar(patch.time))
     const tplKeys = ['title', 'type', 'parentIssueKey', 'assigneeUsername'] as const
     if (tplKeys.some((k) => patch[k] !== undefined)) {

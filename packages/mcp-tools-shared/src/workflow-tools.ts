@@ -790,7 +790,7 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task or agent_task (AI nodes, even when not issue assignee); default agent_task for an AI caller, human_task for a person; projectKey narrows.',
+        'Workflow nodes assigned to me now, oldest first. nodeType agent_task = AI nodes (even when not issue assignee), default for an AI caller; else human_task. projectKey narrows.',
       inputSchema: listMyWorkflowTurnsInput,
       async handler(args) {
         const { nodeType, projectKey } = listMyWorkflowTurnsInput.parse(args);
@@ -819,8 +819,8 @@ export function buildWorkflowTools(
       app: 'project',
       kind: 'read',
       description:
-        'Project workflows (rows flag start triggers); name: draft YAML, problems, published YAML if different, assignments+warnings. ' +
-        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts. ' +
+        'Project workflows (rows flag start triggers); name: draft YAML, problems, published YAML if changed, assignments+warnings. ' +
+        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly new issue, then start (`overlap` if one is open: allow|skip|replace). ' +
         "outline: true = line ranges per section/node; path 'nodes.x[.field]' = that block only (with name). " + START_LABEL_HELP,
       inputSchema: getWorkflowInput,
       async handler(args) {

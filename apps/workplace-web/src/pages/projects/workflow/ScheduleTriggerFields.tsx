@@ -16,12 +16,19 @@ const FREQUENCY_OPTIONS = [
   { value: 'weekly', label: '매주' },
 ]
 
+/** 이전 실행이 남아 있을 때 고르기 항목(WP-3364) — 첫 항목 「함께 시작」이 기본(키 없음) */
+const OVERLAP_OPTIONS = [
+  { value: 'allow', label: '함께 시작' },
+  { value: 'skip', label: '이번 회차 건너뜀' },
+  { value: 'replace', label: '이전 실행 취소하고 시작' },
+]
+
 /** HH:mm(00:00~23:59) — 서버 스키마와 같은 꼴만 YAML 에 쓴다(입력 도중 빈 값 등은 쓰지 않는다) */
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 
 /**
  * 일정 트리거 줄의 칸들(WP-2185) — 트리거 줄을 펼친 안에서 「트리거」 고르기 옆·아래에 놓인다.
- * 반복(매일·매주)·시각(KST)·요일(매주일 때)과 소제목 「만들 이슈」 아래 제목 틀·유형·부모·담당을 고친다(용어는 시안 그대로).
+ * 반복(매일·매주)·시각(KST)·요일(매주일 때)·이전 실행이 남아 있을 때의 동작(WP-3364)과 소제목 「만들 이슈」 아래 제목 틀·유형·부모·담당을 고친다(용어는 시안 그대로).
  * 시각이 한국 시간이라는 것은 화면에 부연 글자를 더하지 않고 시각 입력의 접근 이름(「시각 (한국 시간)」)과 매뉴얼로 알린다 —
  * 보이는 라벨은 시안대로 「시각」이고, 접힌 요약 「일정 · 매일 01:00」도 같은 한국 시간이다.
  * 모든 칸은 바로 YAML(schedule.*)에 쓴다 — 출력 「이름」 칸처럼 입력이 곧 초안이다. 값 검사(요일 하나 이상·없는 유형·담당자 등)는
@@ -99,6 +106,18 @@ export function ScheduleTriggerFields({ schedule, projectKey, types, members, re
           </div>
         </div>
       )}
+      {/* 겹침 설정(WP-3364) — 모르는 값은 그 글자를 지금 값으로 보인다(검사는 서버가 한다) */}
+      <div className="col-span-2">
+        <LabeledSelect
+          id={id + '-overlap'}
+          label="이전 실행이 남아 있으면"
+          value={schedule.overlap ?? 'allow'}
+          options={OVERLAP_OPTIONS}
+          fallbackLabel={schedule.overlap || '선택'}
+          disabled={readOnly}
+          onChange={(v) => onChange({ overlap: v as SchedulePatch['overlap'] })}
+        />
+      </div>
       {/* 소제목 「만들 이슈」 — 아래 제목·유형·부모·담당이 회차마다 만들 이슈의 칸임을 묶는다(출력 「선택 항목」 소제목과 같은 글자). 위 칸들과는 칸 사이 간격(gap)에 mt-2 를 더해 구역이 갈리게 둔다 */}
       <h5 id={id + '-issue'} className="col-span-2 mt-2 text-xs font-medium">만들 이슈</h5>
       <div className="col-span-2 space-y-1">

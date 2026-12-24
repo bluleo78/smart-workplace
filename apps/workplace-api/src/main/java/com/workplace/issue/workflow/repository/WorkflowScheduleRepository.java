@@ -1,11 +1,13 @@
 package com.workplace.issue.workflow.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_SCHEDULE_OCCURRENCE;
 
 import com.workplace.issue.workflow.domain.WorkflowModel.ScheduledIssueTemplate;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -158,6 +160,42 @@ public class WorkflowScheduleRepository {
         .where(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID.eq(issueId))
         .fetchOptional(r -> new ScheduleSource(r.value1(), r.value2()));
   }
+
+  /**
+   * 이 정의의 일정이 시작한 실행 중 아직 활성인 것(WP-3364) — 이슈 id 오름차순(부르는 쪽이 이 순서로 잠근다). 휴지통 이슈는 뺀다.
+   *
+   * <p>일정이 시작한 실행 = 회차가 만든 이슈의 첫 실행이다(이슈와 같은 트랜잭션에서 시작한다). 뒤에 사람이 다시 시작한 실행은 대상이 아니다. started_by 로
+   * 가르지 않는 까닭: 사람이 시작한 실행도 그 계정이 영구 삭제되면 NULL 이 된다(ON DELETE SET NULL).
+   */
+  public List<OpenScheduledRun> findOpenScheduledRuns(long workflowId) {
+    var earlier = WORKFLOW_RUN.as("earlier");
+    return dsl.select(WORKFLOW_RUN.ID, ISSUE.ID, ISSUE.NUMBER)
+        .from(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID))
+        .join(WORKFLOW_RUN)
+        .on(WORKFLOW_RUN.ISSUE_ID.eq(ISSUE.ID))
+        .where(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID.eq(workflowId))
+        .and(ISSUE.DELETED_AT.isNull())
+        .and(WORKFLOW_RUN.STATUS.in(WorkflowRunRepository.ACTIVE_STATUSES))
+        .and(
+            DSL.notExists(
+                DSL.selectOne()
+                    .from(earlier)
+                    .where(earlier.ISSUE_ID.eq(ISSUE.ID))
+                    .and(earlier.ID.lt(WORKFLOW_RUN.ID))))
+        .orderBy(ISSUE.ID)
+        .fetch(r -> new OpenScheduledRun(r.value1(), r.value2(), r.value3()));
+  }
+
+  /**
+   * 남아 있는 일정 실행 한 건(WP-3364).
+   *
+   * @param runId 활성 실행 id
+   * @param issueId 그 실행의 이슈 id
+   * @param issueNumber 프로젝트 안 이슈 번호(건너뛴 까닭의 이슈 키)
+   */
+  public record OpenScheduledRun(long runId, long issueId, int issueNumber) {}
 
   /**
    * 일정 출처 한 건.

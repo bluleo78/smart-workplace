@@ -1531,6 +1531,13 @@ describe('update_workflow yaml 노드 급감 검사(WP-2232)', () => {
 });
 
 describe('공유 워크플로우 스키마', () => {
+  it('일정 겹침 설정 overlap 은 세 값의 선택 칸이고 get_workflow 설명에 적는다 (WP-3364)', () => {
+    const schema = JSON.parse(readFileSync(new URL('./workflow-schema.json', import.meta.url), 'utf8'));
+    expect(schema.$defs.Schedule.properties.overlap.enum).toEqual(['allow', 'skip', 'replace']);
+    expect(schema.$defs.Schedule.required).not.toContain('overlap');
+    expect(tool(mockClient(), 'get_workflow').description).toContain('overlap');
+  });
+
   it('예약 시각을 줄바꿈 없이 정확히 다섯 글자로 제한한다', () => {
     const schema = JSON.parse(readFileSync(new URL('./workflow-schema.json', import.meta.url), 'utf8'));
     expect(schema.$defs.Schedule.properties.time).toMatchObject({ minLength: 5, maxLength: 5 });
