@@ -25,27 +25,27 @@ export function PdfPages({
   zoom: number
   /** 현재 페이지(화면에 가장 많이 걸친 쪽)와 전체 쪽수 — 호출부는 useCallback 으로 고정해 넘긴다. */
   onPage: (current: number, total: number) => void
-  /** 문서를 열지 못했을 때(손상 PDF 등) — 호출부가 오류 화면으로 바꾼다. */
-  onError: () => void
+  /** 문서를 열지 못했을 때(손상 PDF 등) — kept 는 앞서 연 문서를 계속 보이는 중인지. 아니면 호출부가 오류 화면으로 바꾼다. */
+  onError: (kept: boolean) => void
 }) {
   // 스크롤 요소 — 크기 관찰·현재 쪽 관찰·페이지별 지연 렌더 관찰의 root 로 쓴다.
   // 렌더 중 ref 를 읽지 않고 페이지에 prop 으로 넘기도록 콜백 ref 로 state 에 담는다.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  // 보이는 문서와 그 정리용 task — 새 blob 의 문서가 열릴 때까지 앞 문서를 그대로 둔다(같은 파일을 다시 받을 때, WP-3355 리뷰 후속).
+  const [opened, setOpened] = useState<{ doc: PDFDocumentProxy; task: PDFDocumentLoadingTask } | null>(null)
+  const doc = opened?.doc ?? null
   const [width, setWidth] = useState(0)
-  // onError 는 이펙트 의존성에서 빼기 위해 ref 로 최신값만 든다.
-  const onErrorRef = useRef(onError)
+  // 여는 이펙트의 의존성에서 빼기 위해 ref 로 최신값만 든다.
+  const failRef = useRef(() => {})
   useEffect(() => {
-    onErrorRef.current = onError
+    failRef.current = () => onError(opened != null)
   })
 
-  // 문서 열기 — blob 이 바뀌면 이전 문서를 닫는다.
+  // 문서 열기 — 다 열린 뒤에 앞 문서와 바꾼다. 열기 전에 blob 이 또 바뀌거나 사라지면 열던 것을 버린다.
   useEffect(() => {
     let alive = true
     // 문서 정리는 loadingTask.destroy() 로 한다(v6 의 PDFDocumentProxy 에는 destroy 가 없다).
     let task: PDFDocumentLoadingTask | null = null
-    // 이전 문서는 곧 destroy 되므로 페이지들이 닫힌 문서에 getPage 하지 않게 먼저 비운다.
-    setDoc(null)
     void (async () => {
       // legacy 빌드 — 기본 빌드는 최신 API(Map.getOrInsertComputed·Math.sumPrecise 등)를 폴리필 없이 써서
       // iOS Safari 등 구형 브라우저에서 문서를 열지 못한다. 워커도 같은 legacy 빌드와 짝을 맞춘다.
@@ -59,13 +59,20 @@ export function PdfPages({
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default
       task = pdfjs.getDocument({ data: new Uint8Array(buf) })
       const d = await task.promise
-      if (alive) setDoc(d)
-    })().catch(() => alive && onErrorRef.current())
+      if (!alive || !task) return
+      setOpened({ doc: d, task })
+      // 이제 아래 이펙트가 정리를 맡는다.
+      task = null
+    })().catch(() => alive && failRef.current())
     return () => {
       alive = false
       void task?.destroy()
     }
   }, [blob])
+  // 물러난 문서 닫기 — 새 문서로 바뀌어 페이지들이 앞 문서를 놓은 뒤(자식 정리가 먼저 돈다)와 언마운트 때.
+  useEffect(() => {
+    if (opened) return () => void opened.task.destroy()
+  }, [opened])
 
   // 폭 맞춤 기준 폭 — 컨테이너 크기 변화(AI 패널 열림·창 크기)에 반응.
   useEffect(() => {

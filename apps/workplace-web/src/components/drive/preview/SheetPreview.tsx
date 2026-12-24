@@ -8,6 +8,7 @@ const MAX_ROWS = 500
 
 /**
  * XLSX(SheetJS)를 lazy import 로 로드해 시트별 표로 렌더한다.
+ * 같은 파일의 새 buffer 가 오면 다 읽을 때까지 앞 표를 두고, 읽지 못해도 앞 표를 남긴다(보던 시트가 없어졌으면 마지막 시트로).
  * 셀은 React 텍스트 노드로만 출력(원시 HTML 주입 경로 없음). 시트가 여럿이면 탭으로 전환.
  */
 export function SheetPreview({ buffer }: { buffer: ArrayBuffer }) {
@@ -35,7 +36,9 @@ export function SheetPreview({ buffer }: { buffer: ArrayBuffer }) {
             .map((r) => r.map((c) => (c == null ? '' : String(c))))
           return { name, rows }
         })
-        if (alive) setSheets(parsed)
+        if (!alive) return
+        setSheets(parsed)
+        setFailed(false)
       } catch {
         if (alive) setFailed(true)
       }
@@ -45,9 +48,10 @@ export function SheetPreview({ buffer }: { buffer: ArrayBuffer }) {
     }
   }, [buffer])
 
-  if (failed) return <p className="text-sm text-destructive">스프레드시트를 읽지 못했습니다.</p>
+  if (failed && !sheets) return <p className="text-sm text-destructive">스프레드시트를 읽지 못했습니다.</p>
   if (!sheets) return <p className="text-sm text-muted-foreground">불러오는 중…</p>
-  const sheet = sheets[active]
+  const shown = Math.min(active, sheets.length - 1)
+  const sheet = sheets[shown]
   return (
     <div data-testid="xlsx-table">
       {sheets.length > 1 && (
@@ -58,7 +62,7 @@ export function SheetPreview({ buffer }: { buffer: ArrayBuffer }) {
               type="button"
               onClick={() => setActive(i)}
               className={
-                i === active
+                i === shown
                   ? 'rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground'
                   : 'rounded bg-muted px-2 py-0.5 text-xs'
               }

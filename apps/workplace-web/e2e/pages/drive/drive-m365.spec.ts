@@ -3,7 +3,7 @@
 // 실제 파일 끌어다 놓기(@input, WP-3310)는 여기서 본다.
 // 사이드바 묶음이 「공간」 목록과 같은 모양인지(정렬·간격, @layout)도 여기서 본다. 접기·줄 설명은 vitest.
 // 휴대폰 폭의 행 접힘은 e2e/pages/mobile/drive-m365-layout.spec.ts(@layout).
-import type { Locator, Route } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 
 import { createSpace, personalSpace } from '../../factories/drive.factory'
 import { m365Libraries, sharePointFolder, sharePointItem } from '../../factories/m365Drive.factory'
@@ -17,6 +17,12 @@ const getJson = (body: unknown) => (route: Route) =>
   route.request().method() === 'GET'
     ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
     : route.fallback()
+
+/** 상단 AI 칩으로 옆 패널을 연다. */
+async function openAiPanel(page: Page) {
+  await page.getByTestId('chat-launcher').click()
+  await expect(page.getByTestId('ai-side-panel')).toBeVisible()
+}
 
 test('사이드바 Microsoft 365 줄을 누르면 라이브러리 화면이 열리고 children API 결과가 행으로 보인다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
   await page.route((u) => u.pathname === '/api/v1/drive/spaces', getJson([personalSpace()]))
@@ -151,3 +157,37 @@ test('「편집」이 들어간 행도 머리 줄과 열이 맞고, 「편집」
   expect(e.x).toBeGreaterThanOrEqual(size.x + size.width)
   expect(e.x + e.width).toBeLessThanOrEqual(m.x)
 })
+
+for (const width of [1280, 1024]) {
+  test(`AI 옆 패널을 연 ${width}px 에서도 파일 이름이 넉넉히 보이고 「편집」·⋯ 가 행 안에 있다(WP-3355)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+    const name = '2026년 하반기 전사 사업계획 및 예산 편성안 최종 검토본.docx'
+    const folder = sharePointFolder({ items: [sharePointItem({ id: 'X1', name, lastModifiedBy: '김민준' })] })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', getJson(folder))
+    await page.goto('/drive/m365/drives/b!t1')
+
+    const row = page.getByTestId('drive-m365-row-X1')
+    const list = page.getByTestId('drive-m365-list')
+    await expect(row).toBeVisible()
+    const before = (await boxOf(list)).width
+    await openAiPanel(page)
+    // 패널이 목록을 실제로 좁힌 뒤에 잰다.
+    await expect.poll(async () => (await boxOf(list)).width).toBeLessThan(before - 200)
+
+    // 고정 폭 열이 이름을 밀어내지 않는다 — 좁은 목록에서는 정보가 이름 아래 한 줄로 내려간다.
+    await expect(page.getByTestId('drive-m365-meta-X1')).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: '크기' })).toBeHidden()
+    const nameButton = row.getByRole('button', { name, exact: true })
+    expect((await boxOf(nameButton)).width).toBeGreaterThanOrEqual(150)
+    const edit = page.getByTestId('drive-m365-edit-X1')
+    const menu = page.getByTestId('drive-m365-menu-X1')
+    await expectInside(edit, row)
+    await expectInside(menu, row)
+    const [n, e, m] = await Promise.all([boxOf(nameButton), boxOf(edit), boxOf(menu)])
+    expect(n.x + n.width).toBeLessThanOrEqual(e.x)
+    expect(e.x + e.width).toBeLessThanOrEqual(m.x)
+    const [scrollWidth, clientWidth] = await list.evaluate((el) => [el.scrollWidth, el.clientWidth])
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  })
+}

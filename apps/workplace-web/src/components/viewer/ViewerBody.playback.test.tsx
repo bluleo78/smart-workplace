@@ -388,3 +388,109 @@ describe('뷰어 전체화면 Esc 가드·재생 불가 영상의 Space', () => 
     expect(spacePrevented()).toBe(false)
   })
 })
+
+describe('같은 파일의 원본이 바뀌어 다시 받을 때(WP-3355 리뷰 후속)', () => {
+  const at = (v: number, over: Partial<ViewerItem> = {}) => issueVideo({ contentPath: `/c?v=${v}`, ...over })
+  const body = (item: ViewerItem) => <ViewerBody item={item} zoom={1} onPage={() => {}} media={autoplaySession} />
+
+  beforeEach(() => {
+    let made = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:${++made}`)
+    api.fetchBlobByPath.mockImplementation(async (path: string) => new Blob([path]))
+  })
+
+  it.each([
+    { name: '멈춰 둔 영상은 새 내용으로 바뀌어도 저절로 재생되지 않는다', paused: true, plays: 1 },
+    { name: '재생 중이던 영상은 새 내용으로 이어 재생한다', paused: false, plays: 2 },
+  ])('$name', async ({ paused, plays }) => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockReturnValue(paused)
+    const { rerender } = renderWithProviders(body(at(1)))
+    const video = await screen.findByTestId('media-video')
+    expect(video).toHaveAttribute('src', 'blob:1')
+    expect(play).toHaveBeenCalledTimes(1)
+
+    rerender(body(at(2)))
+    // 받는 동안에도 보던 영상이 그대로다.
+    expect(screen.getByTestId('media-video')).toHaveAttribute('src', 'blob:1')
+    await waitFor(() => expect(screen.getByTestId('media-video')).toHaveAttribute('src', 'blob:2'))
+    expect(play).toHaveBeenCalledTimes(plays)
+  })
+
+  it('그리지 못한 이미지도 새 내용이 오면 다시 그린다', async () => {
+    const png = (v: number) => at(v, { name: '사진.png', mimeType: 'image/png' })
+    const { rerender } = renderWithProviders(body(png(1)))
+    fireEvent.error(await screen.findByRole('img', { name: '사진.png' }))
+    expect(screen.getByTestId('preview-unsupported')).toBeInTheDocument()
+
+    rerender(body(png(2)))
+    expect(await screen.findByRole('img', { name: '사진.png' })).toHaveAttribute('src', 'blob:2')
+    expect(screen.queryByTestId('preview-unsupported')).toBeNull()
+  })
+
+  it('바뀐 내용으로 물러난 주소는 풀고, 보이는 주소는 풀지 않는다', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const png = (v: number) => at(v, { name: '사진.png', mimeType: 'image/png' })
+    const { rerender, unmount } = renderWithProviders(body(png(1)))
+    await screen.findByRole('img', { name: '사진.png' })
+    rerender(body(png(2)))
+    expect(revoke).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('img', { name: '사진.png' })).toHaveAttribute('src', 'blob:2'))
+    expect(revoke.mock.calls).toEqual([['blob:1']])
+    unmount()
+    expect(revoke.mock.calls).toEqual([['blob:1'], ['blob:2']])
+  })
+
+  it('새 내용을 받는 동안과 실패했을 때 옛 원본을 공유·저장용으로 넘기지 않는다', async () => {
+    const onSource = vi.fn()
+    const png = (v: number) => at(v, { name: '사진.png', mimeType: 'image/png' })
+    const view = (item: ViewerItem) => <ViewerBody item={item} zoom={1} onPage={() => {}} onSource={onSource} />
+    const { rerender } = renderWithProviders(view(png(1)))
+    await screen.findByRole('img', { name: '사진.png' })
+    expect(onSource).toHaveBeenLastCalledWith({ blob: expect.any(Blob), fetches: true, unplayable: false })
+    let fail: (reason: Error) => void = () => {}
+    api.fetchBlobByPath.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)))
+    rerender(view(png(2)))
+    expect(onSource).toHaveBeenLastCalledWith({ blob: null, fetches: true, unplayable: false })
+    await act(async () => fail(new Error('500')))
+    expect(onSource).toHaveBeenLastCalledWith({ blob: null, fetches: false, unplayable: false })
+    expect(screen.getByRole('img', { name: '사진.png' })).toHaveAttribute('src', 'blob:1')
+  })
+
+  it('처음부터 그릴 수 없던 파일은 돌아와 다시 받기에 실패해도 오류 화면과 다시 시도가 남는다', async () => {
+    const png = (v: number) => at(v, { name: '사진.png', mimeType: 'image/png' })
+    api.fetchBlobByPath.mockReset()
+    api.fetchBlobByPath.mockResolvedValueOnce(new Blob([])).mockRejectedValue(new Error('500'))
+    const { rerender } = renderWithProviders(body(png(1)))
+    await screen.findByTestId('preview-error')
+    rerender(body(png(2)))
+    await waitFor(() => expect(api.fetchBlobByPath).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    fireEvent.focus(window)
+    await waitFor(() => expect(api.fetchBlobByPath).toHaveBeenCalledTimes(3))
+    expect(await screen.findByTestId('preview-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-loading')).toBeNull()
+  })
+
+  it('다시 시도는 누르자마자 받는 중 화면으로 바뀐다', async () => {
+    // 0 바이트는 그릴 수 없어 오류 화면이 된다.
+    api.fetchBlobByPath.mockResolvedValueOnce(new Blob([])).mockReturnValue(new Promise(() => {}))
+    renderWithProviders(body(at(1, { name: '사진.png', mimeType: 'image/png' })))
+    fireEvent.click(within(await screen.findByTestId('preview-error')).getByRole('button', { name: '다시 시도' }))
+    expect(screen.queryByTestId('preview-error')).toBeNull()
+    expect(screen.getByTestId('preview-loading')).toBeInTheDocument()
+  })
+
+  it('10MB 를 새로 넘기면 옛 내용 대신 먼저 묻고, 받기로 하면 옛 내용 없이 새 내용을 보인다', async () => {
+    const png = (v: number, sizeBytes: number) => at(v, { name: '사진.png', mimeType: 'image/png', sizeBytes })
+    const { rerender } = renderWithProviders(body(png(1, 1024)))
+    await screen.findByRole('img', { name: '사진.png' })
+    rerender(body(png(2, 20 * 1024 * 1024)))
+    const ask = await screen.findByTestId('preview-size-confirm')
+    expect(screen.queryByRole('img', { name: '사진.png' })).toBeNull()
+    fireEvent.click(within(ask).getByRole('button', { name: '미리보기' }))
+    expect(screen.queryByRole('img', { name: '사진.png' })).toBeNull()
+    expect(screen.getByTestId('preview-loading')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('img', { name: '사진.png' })).toHaveAttribute('src', 'blob:2'))
+  })
+})

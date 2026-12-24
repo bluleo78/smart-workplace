@@ -1029,6 +1029,49 @@ describe('창으로 돌아왔을 때', () => {
     expect(rec.seen.some((q) => q.includes('format'))).toBe(false)
   })
 
+  /** 이미지 내용 — v 마다 응답을 미룰 수 있게 문을 둔다. 여는 쪽이 상태를 정한다. */
+  function gatedImage() {
+    const gates: ((status: number) => void)[] = []
+    const handler = http.get('/api/v1/drive/m365/drives/:driveId/items/:itemId/content', async () => {
+      const status = await new Promise<number>((resolve) => gates.push(resolve))
+      return status === 200
+        ? new HttpResponse('img', { headers: { 'Content-Type': 'image/png' } })
+        : HttpResponse.json({ message: 'x' }, { status })
+    })
+    return { gates, handler }
+  }
+
+  test('새 내용을 받는 동안 보던 미리 보기가 남고, 받기에 실패하면 그대로 두었다가 다음에 돌아올 때 다시 받는다', async () => {
+    const at = (time: string) => listing({ items: [docx(time, { name: '사진.png', mimeType: 'image/png' })] })
+    const live = liveChildren(at(OLD))
+    // 셋업의 가짜 주소는 늘 같으므로 blob 마다 다른 주소를 준다.
+    let made = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:${++made}`)
+    const { gates, handler } = gatedImage()
+    renderLibrary('/drive/m365/drives/b!t1?account=7&preview=X1', [live.handler, handler])
+    await waitFor(() => expect(gates).toHaveLength(1))
+    act(() => gates[0](200))
+    const shown = (await screen.findByRole('img', { name: '사진.png' })).getAttribute('src')
+
+    live.state.res = at(NEW)
+    comeBack()
+    await waitFor(() => expect(gates).toHaveLength(2))
+    expect(screen.getByRole('img', { name: '사진.png' })).toHaveAttribute('src', shown)
+    expect(screen.queryByTestId('preview-loading')).not.toBeInTheDocument()
+
+    act(() => gates[1](500))
+    await act(() => delay(50))
+    expect(screen.getByRole('img', { name: '사진.png' })).toHaveAttribute('src', shown)
+    expect(screen.queryByTestId('preview-error')).not.toBeInTheDocument()
+
+    // 수정 시각은 그대로지만 아직 못 받았으므로 다시 받는다.
+    comeBack()
+    await waitFor(() => expect(gates.length).toBeGreaterThan(2))
+    await act(() => delay(50))
+    act(() => gates.slice(2).forEach((open) => open(200)))
+    await waitFor(() => expect(screen.getByRole('img', { name: '사진.png' })).not.toHaveAttribute('src', shown))
+  })
+
   test('잘린 목록 뒤 파일도 돌아오면 항목을 다시 읽어 미리 보기를 다시 받는다', async () => {
     const live = liveChildren(listing({ items: [PNG], truncated: true }))
     const late = liveItem(docx(OLD, { id: 'LATE', name: '뒤쪽.docx' }))

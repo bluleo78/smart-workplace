@@ -700,7 +700,8 @@ export function AttachmentViewer({
               className="flex min-h-0 min-w-0 flex-1 flex-col"
             >
               <ViewerBody
-                key={item.key}
+                // 형식도 넣는다 — 이름을 바꿔 같은 항목의 형식이 달라지면 앞 형식의 내용이 남지 않게 새로 붙인다.
+                key={`${item.key}|${kind}`}
                 item={item}
                 zoom={zoom}
                 onPage={onPage}
