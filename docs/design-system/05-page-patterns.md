@@ -661,7 +661,7 @@ export default function ProfileSettingsPage() {
               type="submit"
               aria-disabled={isSubmitting || undefined}
               aria-busy={isSubmitting || undefined}
-              className={cn(isSubmitting && 'cursor-progress bg-primary/50 hover:bg-primary/50')}
+              className={cn(isSubmitting && ['cursor-progress', BUSY_PRIMARY_CLASS])}
             >
               {isSubmitting ? '저장 중...' : '저장'}
             </Button>
@@ -688,7 +688,7 @@ export default function ProfileSettingsPage() {
 - **관심사가 다른 폼은 각각 별도 `useForm`** 으로 분리(프로필 폼 / 비밀번호 폼). 한 폼에 섞지 않는다.
 - 모든 입력은 `FormField`(`label`/`htmlFor`/`error` props)로 감싼다 — `Input` 옆에 수동으로 에러 `<p>` 를 붙이지 말 것.
 - 검증 즉시성이 필요한 폼(비밀번호 확인 등)은 `useForm({ mode: 'onChange' })`.
-- 제출 버튼은 저장 중에도 `disabled` 로 끄지 않는다. `aria-disabled`·`aria-busy` + 진행 중 라벨("저장 중...")로 알리고, 저장 중의 제출은 처리 함수에서 무시한다([09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)).
+- 제출 버튼은 저장 중에도 `disabled` 로 끄지 않는다. `aria-disabled`·`aria-busy` + 진행 중 라벨("저장 중...")로 알리고, 저장 중의 제출은 처리 함수에서 무시한다. 옅은 색(`BUSY_PRIMARY_CLASS`)을 포함한 상세는 [09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)를 따른다.
 - 성공은 Sonner 토스트(`toast.success`), 서버 에러는 `setError('root', ...)` 로 폼 상단 인라인 표시(자세히는 [06-feedback-states.md](./06-feedback-states.md)).
 
 > **생성(Create)은 폼 페이지가 아니라 Dialog 가 기본**

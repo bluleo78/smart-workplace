@@ -57,14 +57,14 @@ function PageSkeleton() {
   type="submit"
   aria-disabled={isSubmitting || undefined}
   aria-busy={isSubmitting || undefined}
-  className={cn(isSubmitting && 'cursor-progress bg-primary/50 hover:bg-primary/50')}
+  className={cn(isSubmitting && ['cursor-progress', BUSY_PRIMARY_CLASS])}
 >
   {isSubmitting && <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />}
   저장
 </Button>
 ```
 
-저장 중에도 `disabled` 로 끄지 않는다. 까닭과 중복 제출 막기는 [09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)를 따른다.
+저장 중에도 `disabled` 로 끄지 않는다. 까닭과 중복 제출 막기, 단추 종류별 색(`BUSY_PRIMARY_CLASS` 등)은 [09 저장 중 제출 단추](./09-form-patterns.md#저장-중-제출-단추)를 따른다.
 
 ### 4. Widget Spinner (위젯 중앙 스피너)
 
