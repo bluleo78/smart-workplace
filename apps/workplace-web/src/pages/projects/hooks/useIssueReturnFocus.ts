@@ -1,5 +1,5 @@
 // 이슈 상세를 닫고 돌아오면 열었던 행·카드·항목으로 초점을 돌린다(WP-3253·WP-3283, WCAG 2.4.3).
-// 평면 이슈 목록·사이클 구간 목록·보드·내 작업이 함께 쓴다. 화면은 표식 속성(data-menu-origin·data-row-title·data-row-group)과 「확정 여부」만 준다.
+// 평면 이슈 목록·사이클 구간 목록·보드·내 작업·AI 위임 작업(WP-3344)이 함께 쓴다. 화면은 표식 속성(data-menu-origin·data-row-title·data-row-group)과 「확정 여부」만 준다.
 // 왜: 상세로 가면 목록이 언마운트되고 닫기는 history 뒤로 가기라 목록이 새로 마운트돼 초점이 body 로 떨어진다(대화상자가 기억한
 // 행은 끊긴 옛 요소다). 그래서 히스토리 항목별로 「연 행」을 모듈 수명에 적어 두고, 뒤로 가기(POP)로 돌아온 화면이 그 행을 다시 찾는다.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';

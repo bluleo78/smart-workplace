@@ -25,6 +25,7 @@ import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { agentToolLabel, displayState, humanTurnOnly, lastReportKind, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
+import { formatIssueKey } from '@/lib/issueKey'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
 import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
@@ -197,7 +198,8 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
 const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, depth = 1 }: { it: IssueResponse; inGroup: boolean; showParent?: boolean; depth?: 1 | 2 }) {
   const tid = `ai-row-${it.id}`
   return (
-    <tr className="row-divider hover:bg-accent" data-testid={tid}>
+    // 상세를 닫고 돌아왔을 때 열었던 행을 다시 찾는 표식(WP-3344) — 이슈 키와 제목 링크.
+    <tr className="row-divider hover:bg-accent" data-testid={tid} data-menu-origin={formatIssueKey(it.projectKey, it.number)}>
       <td className="py-2.5"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
       <td className="font-mono text-muted-foreground">{it.projectKey}-{it.number}</td>
@@ -212,6 +214,7 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, 
             {/* 부모 칩이 붙는 행은 제목을 줄이지 않고 칩 몫으로 9rem 을 남긴다(키 뒤에 부모 제목 앞 글자가 보이게).
                 들여쓴 「에픽 없음」 묶음 행(WP-1211)은 제목 최소 폭을 들여쓰기(1.25rem)만큼 줄여, 좁은 표에서도 칩 몫이 들여쓰기 전과 같게 남는다. */}
             <Link
+              data-row-title
               to={`/projects/${it.projectKey}/issues/${it.number}`}
               className={cn(
                 'truncate font-medium hover:underline',
@@ -238,9 +241,9 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, 
 
 /** 묶음 머리 줄 — 앞 4칸(상태·우선순위·ID·제목)을 합쳐 제목 조각(에픽 「Layers · 키 · 제목 · └ n/m」, 「에픽 없음」 「대시 · 에픽 없음 · n건」 — WP-1211),
  *  뒤 6칸은 에픽 자신의 AI 작업(없거나 「에픽 없음」이면 비움). */
-function GroupHeadRow({ tid, head, children }: { tid: string; head: IssueResponse | null; children: ReactNode }) {
+function GroupHeadRow({ tid, head, originKey, children }: { tid: string; head: IssueResponse | null; originKey?: string; children: ReactNode }) {
   return (
-    <tr className="row-divider bg-muted/40" data-testid={tid}>
+    <tr className="row-divider bg-muted/40" data-testid={tid} data-menu-origin={originKey}>
       <td colSpan={4} className="py-2">
         <div className="flex min-w-0 items-center gap-1.5 pr-4">{children}</div>
       </td>
@@ -256,12 +259,24 @@ function groupHead(e: Exclude<AiTaskEntry, { kind: 'row' }>) {
     return <GroupHeadRow tid={tid} head={null}><NoEpicHeadTitle size={e.size} tid={tid} /></GroupHeadRow>
   }
   const tid = `ai-epic-${e.epic.number}`
-  return <GroupHeadRow tid={tid} head={e.head}><EpicHeadTitle epic={e.epic} tid={tid} /></GroupHeadRow>
+  // 초점 복귀 키는 머리 행이 아니라 에픽 요약에서(WP-3344) — 에픽 행이 목록에 없는 묶음도 머리 링크로 돌아와야 한다.
+  return <GroupHeadRow tid={tid} head={e.head} originKey={formatIssueKey(e.epic.projectKey, e.epic.number)}><EpicHeadTitle epic={e.epic} tid={tid} /></GroupHeadRow>
 }
 
 /** done — 완료 보기(WP-396): 마지막 칸이 마지막 보고 대신 종료 시각이라 칸 제목을 「종료」로 바꾼다.
  *  resetKey — 목록을 낳은 조회 조건(칩·범위·facet)의 키. 바뀌면 행을 앞에서부터 다시 나눠 붙인다(WP-2804). */
-export function AiTasksTable({ items, done = false, resetKey = '' }: { items: IssueResponse[]; done?: boolean; resetKey?: string }) {
+export function AiTasksTable({
+  items,
+  done = false,
+  resetKey = '',
+  onRowsCommitted,
+}: {
+  items: IssueResponse[]
+  done?: boolean
+  resetKey?: string
+  /** 받은 행을 끝까지 붙인 뒤 그 배열을 알린다(WP-3344) — 지연 값·나눠 붙이기의 커밋은 부모를 다시 그리지 않아, 부모의 초점 복귀 판정이 이것으로 깨어난다. */
+  onRowsCommitted?: (items: IssueResponse[]) => void
+}) {
   // 큰 목록(141행)의 재렌더를 React 가 양보하며 그리게 지연 값으로 받는다 — 입력·클릭 응답이 먼저(INP). 항목 순서는 서버 순서 그대로.
   const shown = useDeferredValue(items)
   // 한 번에 141행을 붙이면 commit 이 길어 INP 가 나빠지므로 서버 순서의 앞부분만 먼저 붙이고 나머지는 걸음마다 잇는다(무한 스크롤과 같은 모양 — 묶음 머리·구간이 어긋나지 않는다).
@@ -274,6 +289,10 @@ export function AiTasksTable({ items, done = false, resetKey = '' }: { items: Is
     const timer = setTimeout(() => setLimit(limit + ROWS_STEP), ROWS_STEP_DELAY_MS)
     return () => clearTimeout(timer)
   }, [limit, setLimit, shown.length])
+  // 건수가 같은 재조회도 알려야 해 위 효과와 나눠 배열 참조에 건다(WP-3344) — boolean 이면 옛 목록의 「다 그림」과 구분되지 않는다.
+  useEffect(() => {
+    if (limit >= shown.length) onRowsCommitted?.(shown)
+  }, [limit, shown, onRowsCommitted])
   const runs = useMemo(
     () => splitByProject(shown.slice(0, limit)).map((run) => ({ run, entries: groupAiTasks(run.items) })),
     [shown, limit],

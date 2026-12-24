@@ -13,7 +13,8 @@ export function EpicHeadTitle({ epic, tid }: { epic: EpicHead; tid: string }) {
     <>
       <Layers className={cn('size-4 shrink-0', labelFg(epic.type?.colorToken))} aria-hidden="true" />
       <span className="shrink-0 font-mono text-xs text-muted-foreground">{epic.projectKey}-{epic.number}</span>
-      <Link to={`/projects/${epic.projectKey}/issues/${epic.number}`} className="min-w-0 truncate font-semibold hover:underline" title={epic.title}>
+      {/* data-row-title — 상세를 닫고 돌아왔을 때 초점을 줄 제목 링크(WP-3344). */}
+      <Link data-row-title to={`/projects/${epic.projectKey}/issues/${epic.number}`} className="min-w-0 truncate font-semibold hover:underline" title={epic.title}>
         {epic.title}
       </Link>
       <ChildProgress done={epic.childDoneCount} total={epic.childCount} testId={`${tid}-child-progress`} />
