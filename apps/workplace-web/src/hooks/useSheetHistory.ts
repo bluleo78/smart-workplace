@@ -2,11 +2,19 @@
 // 시트 open 은 부모 useState 소유라 URL 이 없다 — 그래서 시스템 back 이 시트가 아닌 이전 페이지로 가 작성 내용이 사라졌다.
 // 열리면 URL 변경 없이 항목을 push(공용 useHistoryParam state 모드)하고, back 으로 그 항목이 빠지면 시트를 닫거나(내용 없음)
 // 항목을 다시 push 한 뒤 호출부의 확인창을 띄운다(내용 있음). 다른 경로로 닫히면 남은 항목을 되돌려 다음 back 이 헛돌지 않게 한다.
+// 되돌리기는 상위 창 기록 기준이다(goInAppHistory, WP-3454) — iframe 안 `#` 이동이 쌓은 칸만 되돌고 항목이 남지 않게.
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useHistoryParam, useStripStaleStateMark } from '@/hooks/useHistoryParam'
-import { currentHistoryIdx, currentHistoryState, hasLiveStateMark, liveHistoryKey, readOpenMark } from '@/lib/historyParam'
+import {
+  currentHistoryIdx,
+  currentHistoryState,
+  goInAppHistory,
+  hasLiveStateMark,
+  liveHistoryKey,
+  readOpenMark,
+} from '@/lib/historyParam'
 
 /**
  * 지금 브라우저 항목이 이 시트가 쌓은 것인지 — 표식은 위에 겹친 오버레이의 항목도 이어받으므로 마크 값(열 때 idx)으로 가른다.
@@ -110,13 +118,14 @@ export function useSheetHistory({ historyKey, open, hasContent, onClose, onBlock
         if (mounted.current || !hasLiveStateMark(historyKey)) return
         if (!wasOpenOnUnmount && !withdrawing.current) return
         const { popMark, navigate, locationKey } = latest.current
+        // 되돌아가지 못했을 때의 대안은 두지 않는다 — 시트는 이미 사라졌고, 여기서 주소를 바꾸면 보고 있는 화면이 옮겨진다.
         if (isOwnEntry(historyKey)) {
           if (liveHistoryKey() === locationKey) popMark()
-          else void navigate(-1)
+          else goInAppHistory(-1, navigate)
           return
         }
         const openIdx = readOpenMark(currentHistoryState(), historyKey)
-        if (openIdx != null) withdrawWhenBack(historyKey, openIdx, () => void navigate(-1))
+        if (openIdx != null) withdrawWhenBack(historyKey, openIdx, () => goInAppHistory(-1, navigate))
       })
     }
   }, [historyKey])

@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { withStaleHistoryKey } from '@/test/history'
+import { installNavigation, removeNavigation, withStaleHistoryKey } from '@/test/history'
 import { settleAbsence } from '@/test/nextFrames'
 
 import { useHistoryParam } from './useHistoryParam'
@@ -204,26 +204,9 @@ describe('useHistoryParam — close 가 닫기 전이를 일으켰는지 돌려�
 // 위치가 안 바뀌어 닫기 가드가 잠긴 채 남았다. 닫기는 상위 창의 목표 항목으로 곧장 가고, 안 되면 키만 지운다.
 describe('useHistoryParam — 문서 안 이동 뒤에도 닫기가 한 번에 된다 (WP-3430)', () => {
   afterEach(() => {
-    Reflect.deleteProperty(window, 'navigation')
+    removeNavigation()
     vi.restoreAllMocks()
   })
-
-  /** jsdom 에 없는 Navigation API 를 심는다 — 항목 key 는 e0~e4, 지금은 e4. */
-  function installNavigation(entries: number, traverse: () => Promise<unknown> = () => Promise.resolve()) {
-    const traverseTo = vi.fn((key: string) => {
-      void key
-      return { committed: traverse(), finished: traverse() }
-    })
-    Object.defineProperty(window, 'navigation', {
-      configurable: true,
-      value: {
-        entries: () => Array.from({ length: entries }, (_, i) => ({ key: `e${i}` })),
-        currentEntry: { index: entries - 1 },
-        traverseTo,
-      },
-    })
-    return traverseTo
-  }
 
   /** 목록(?folder=1) → 미리보기 열기 → 하위 push 한 번. 닫기는 delta -2 다. */
   async function openTwoDeep() {
@@ -288,7 +271,7 @@ describe('useHistoryParam — 문서 안 이동 뒤에도 닫기가 한 번에 �
 
   test('traverseTo 가 거절되면 키만 지운다(unhandled rejection 없음)', async () => {
     const view = await openTwoDeep()
-    installNavigation(5, () => Promise.reject(new Error('aborted')))
+    installNavigation(5, { traverse: () => Promise.reject(new Error('aborted')) })
     close(view)
     await waitFor(() => expect(view.result.current.param.value).toBeNull())
     expect(view.result.current.location.search).toBe('?folder=1&page=2')
@@ -300,7 +283,7 @@ describe('useHistoryParam — 문서 안 이동 뒤에도 닫기가 한 번에 �
     const pending = new Promise((_, r) => {
       reject = r
     })
-    const traverseTo = installNavigation(5, () => pending)
+    const traverseTo = installNavigation(5, { traverse: () => pending })
     close(view)
     act(() => {
       void view.result.current.navigate('?folder=1&file=7&page=3', { state: view.result.current.location.state })

@@ -4,12 +4,15 @@
 // 떠 있는 서식 도구가 고치는 글자와 바로 위 이름표를 가리지 않는다(@layout — 자리 고르기 자체는 htmlTextEdit.test 의 wpBarPos).
 // 보기/편집/소스 권한·저장 payload·409·잠금 띠·이어 고치기·잠금 풀기·내려받기 형식·버전 미리보기는
 // src/components/wiki/html-document/WikiHtmlDocumentView.test.tsx 가 지킨다.
+// 문서 안 목차 링크를 누른 뒤에도 모바일 ‹ 한 번에 목록으로 돌아간다(WP-3454, @platform — iframe 이동이 쌓는 실제 브라우저 기록).
 import type { Page } from '@playwright/test'
 
 import type { WikiHtmlLockStatus } from '../../../src/types/wiki'
 import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '../../factories/wiki.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { pushHeldEvents } from '../../fixtures/gatedEvents'
+import { historyKey } from '../../fixtures/history'
+import { retryOnNavigation } from '../../fixtures/wait'
 import { mockHtmlScriptsCheck, turnOnNoteScripts } from '../../fixtures/wiki-mock'
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -274,4 +277,44 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
   await expect(page.frameLocator('[data-testid="wiki-html-frame"]').locator('#t')).toHaveText('3분기 회고 (최종)')
   await turnOnNoteScripts(page)
   await expect(page.frameLocator('[data-testid="wiki-html-frame"]').locator('#rt')).toHaveText('스크립트가 그림')
+})
+
+// WP-3454: 본문 iframe 안 `#` 이동은 브라우저 뒤로 가기 기록에 칸을 쌓는다 — ‹ 가 그 칸만 되돌리면 노트에 남는다.
+// 두 번 연달아 눌러도 첫 이동이 끝나기 전이라 같은 목록 항목으로 간다(그 앞의 앱 모음으로 가지 않는다).
+test('360px — 목차 링크를 두 번 누른 뒤 ‹ 를 연달아 눌러도 한 번에 노트 목록으로 돌아간다', { tag: '@platform' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const html =
+    '<!doctype html><html><body><p><a id="a1" href="#s1">1장</a> <a id="a2" href="#s2">2장</a></p><h2 id="s1">1장 제목</h2><div style="height:1500px"></div><h2 id="s2">2장 제목</h2><div style="height:1500px"></div></body></html>'
+  await page.route('**/api/v1/wiki/spaces', (r) => r.fulfill(json([wikiSpace({ id: 1, name: '팀 노트', role: 'OWNER' })])))
+  await page.route('**/api/v1/wiki/spaces/1/pages', (r) => r.fulfill(json([wikiPageSummary({ id: 9, title: '목차 문서', kind: 'HTML' })])))
+  await page.route((u) => u.pathname === '/api/v1/wiki/pages/9', (r) => r.fulfill(json(wikiHtmlPageDetail({ id: 9, title: '목차 문서', html }))))
+  await page.route('**/api/v1/wiki/pages/9/html-lock', (r) => r.fulfill(json(wikiHtmlLock())))
+
+  // 앱의 다른 화면(앱 모음)에서 노트 목록에 들어간다 — 목록 앞에도 앱 기록이 있어야 한 칸 더 가는지 드러난다.
+  await page.goto('/')
+  await page.getByTestId('mobile-tab-apps').click()
+  await page.getByRole('button', { name: '노트', exact: true }).click()
+  const row = page.getByTestId('wiki-tree-open-9')
+  await expect(row).toBeVisible()
+  const list = { url: page.url(), key: await historyKey(page) }
+  // 키를 못 읽으면 뒤의 「같은 항목」 단언이 undefined 끼리 통과한다.
+  expect(list.key).toBeTruthy()
+
+  await row.click()
+  const frame = page.frameLocator('[data-testid="wiki-html-frame"]')
+  for (const n of [1, 2]) {
+    await frame.locator(`#a${n}`).click()
+    await expect.poll(() => retryOnNavigation(() => frame.locator('body').evaluate(() => location.hash))).toBe(`#s${n}`)
+  }
+
+  // 한 번의 evaluate 안에서 두 번 눌러, 첫 이동이 끝나기 전의 두 번째 누름을 만든다.
+  await page.getByTestId('mobile-back').evaluate((el: HTMLElement) => {
+    el.click()
+    el.click()
+  })
+  await expect(page.getByTestId('wiki-html-frame')).toHaveCount(0)
+  await expect(page).toHaveURL(list.url)
+  await expect.poll(() => historyKey(page)).toBe(list.key)
 })

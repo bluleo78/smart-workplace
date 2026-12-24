@@ -105,12 +105,19 @@ const APPROVAL_DOCUMENT = /^\/approval\/documents\/[^/]+$/
 
 
 /**
- * 뒤로가기 대상. react-router 의 history.state.idx 가 0 보다 크면 앱 안에서 쌓인 기록이 있으니 -1,
- * 아니면(푸시 딥링크 첫 진입 등) 앱 밖으로 나가지 않도록 모듈 루트 경로를 돌려준다.
+ * 기록 없이 갈 상위 화면 — 모듈 루트.
  * search: 주소의 쿼리 — 결재 문서만 모듈 루트 대신 ?box= 로 온 함(문서 화면의 돌아가기와 같은 곳)으로 돌려보낸다(임시 저장함에서 연 문서가 결재 대기로 가지 않게).
+ */
+export function parentPath(pathname: string, search = ''): string {
+  if (APPROVAL_DOCUMENT.test(norm(pathname))) return boxBackPath(new URLSearchParams(search).get('box'))
+  return moduleRootFor(pathname)
+}
+
+/**
+ * 뒤로가기 대상. react-router 의 history.state.idx 가 0 보다 크면 앱 안에서 쌓인 기록이 있으니 -1,
+ * 아니면(푸시 딥링크 첫 진입 등) 앱 밖으로 나가지 않도록 상위 화면 경로(parentPath)를 돌려준다.
  */
 export function resolveBackTarget(pathname: string, historyIdx: number | null | undefined, search = ''): number | string {
   if (historyIdx && historyIdx > 0) return -1
-  if (APPROVAL_DOCUMENT.test(norm(pathname))) return boxBackPath(new URLSearchParams(search).get('box'))
-  return moduleRootFor(pathname)
+  return parentPath(pathname, search)
 }

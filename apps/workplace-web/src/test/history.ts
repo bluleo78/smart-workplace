@@ -1,4 +1,5 @@
 import { act } from '@testing-library/react'
+import { vi } from 'vitest'
 
 // 페이지 테스트의 세션 히스토리 도우미(WP-995) — setup.ts 도 쓰므로 App 을 불러오지 않는 작은 파일에 둔다.
 
@@ -29,4 +30,31 @@ export async function withStaleHistoryKey<T>(fn: () => T | Promise<T>): Promise<
   } finally {
     window.history.replaceState(prev, '', window.location.href)
   }
+}
+
+/**
+ * jsdom 에 없는 Navigation API 를 심는다(WP-3430) — 상위 창 항목 key 는 e0 부터 entries 개, 지금은 index(기본 마지막).
+ * traverse 는 traverseTo 의 결과(기본 성공). 쓴 테스트는 afterEach 에서 removeNavigation 으로 치운다.
+ */
+export function installNavigation(
+  entries: number,
+  { index = entries - 1, traverse = () => Promise.resolve() }: { index?: number; traverse?: () => Promise<unknown> } = {},
+) {
+  const traverseTo = vi.fn((key: string) => {
+    void key
+    return { committed: traverse(), finished: traverse() }
+  })
+  Object.defineProperty(window, 'navigation', {
+    configurable: true,
+    value: {
+      entries: () => Array.from({ length: entries }, (_, i) => ({ key: `e${i}` })),
+      currentEntry: { index },
+      traverseTo,
+    },
+  })
+  return traverseTo
+}
+
+export function removeNavigation() {
+  Reflect.deleteProperty(window, 'navigation')
 }
