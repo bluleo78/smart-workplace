@@ -597,7 +597,7 @@ export function IssueCommentList({
   // 코멘트가 200개여도 한 번에 전부 그리면 LCP·INP 늘어난다.
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_COMMENTS);
   // 이슈가 바뀌면 렌더 윈도우를 처음으로 되돌린다 — 앞 이슈에서 펼쳐 둔 창이 다음 이슈로 새면 목록 전체를 다시 그린다(WP-2073).
-  // 상세 쿼리가 캐시에 있으면 로딩 화면이 없어 리스트 인스턴스가 그대로 유지되므로(재마운트 없음) 렌더 중에 맞춘다.
+  // 같은 인스턴스에서 issueId 만 바뀌어도 앞 이슈의 창이 한 번 그려지지 않게 렌더 중에 맞춘다.
   const [prevIssueId, setPrevIssueId] = useState(issueId);
   // 창의 **오래된 쪽 경계**(숨은 코멘트)를 고정한다(WP-2073 리뷰 후속 ①~③) — 목록 길이가 아니라 경계가
   // 가리키는 **코멘트 id** 로 창을 다시 맞춘다. 경계가 움직이면
