@@ -54,6 +54,8 @@ import org.springframework.test.context.event.RecordApplicationEvents;
  * <p>스페이스 이동과 겹친 저장·토글은 변경 알림을 옛 스페이스가 아니라 새 스페이스로 보낸다(WP-3413).
  *
  * <p>본문 저장과 겹친 수정 잠금 기록은 그때의 버전을 남기고, 겹친 전체 폭 변경은 나중 값이 남으며 같은 값은 한 번만 알린다(WP-3413).
+ *
+ * <p>겹친 수정 잠금 켜기·끄기와 HTML 저장도 나중 요청이 남는다 — 앞 요청이 커밋된 값으로 「이미 그 상태」를 판정한다(WP-3416).
  */
 @RecordApplicationEvents
 class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
@@ -394,6 +396,64 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
 
     assertThat(result).isInstanceOf(WikiPageEditLockedException.class);
     assertThat(read().fullWidth()).isFalse();
+  }
+
+  @Test
+  void 겹친_수정_잠금_켜기와_끄기는_나중_요청의_끄기가_남는다() throws Exception {
+    Object result = race(() -> setEditLock(true), () -> setEditLock(false));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(((WikiPageDetail) result).editLocked()).isFalse();
+    assertThat(read().editLocked()).isFalse();
+    assertThat(latestLog().locked()).isFalse();
+  }
+
+  @Test
+  void 겹친_수정_잠금_끄기와_켜기는_나중_요청의_켜기가_남는다() throws Exception {
+    setEditLock(true);
+
+    Object result = race(() -> setEditLock(false), () -> setEditLock(true));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(((WikiPageDetail) result).editLocked()).isTrue();
+    assertThat(read().editLocked()).isTrue();
+    assertThat(latestLog().locked()).isTrue();
+  }
+
+  @Test
+  void 겹친_같은_수정_잠금은_한_번만_기록하고_알린다() throws Exception {
+    long before = updatedEventSpaces().size();
+
+    Object result = race(() -> setEditLock(true), () -> setEditLock(true));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(read().editLocked()).isTrue();
+    assertThat(callInTenant(1L, () -> editLockLogs.list(pageId, 10))).hasSize(1);
+    assertThat(updatedEventSpaces().stream().skip(before)).hasSize(1);
+  }
+
+  @Test
+  void 제목_저장과_겹친_내용이_같은_HTML_저장은_보낸_제목으로_바꾼다() throws Exception {
+    WikiPageDetail html = seedHtml();
+
+    Object result =
+        race(
+            this::renameToNewTitle,
+            () ->
+                htmlPageService.save(
+                    owner,
+                    pageId,
+                    new SaveHtmlPageRequest("원래 제목", html.html(), html.version()),
+                    false));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    assertThat(((WikiPageDetail) result).title()).isEqualTo("원래 제목");
+    assertThat(read().title()).isEqualTo("원래 제목");
+  }
+
+  /** 수정 잠금 켜기·끄기. */
+  private WikiPageDetail setEditLock(boolean locked) {
+    return pageService.setEditLock(owner, pageId, locked, null);
   }
 
   /** 「전체 폭」만 바꾸는 저장. */

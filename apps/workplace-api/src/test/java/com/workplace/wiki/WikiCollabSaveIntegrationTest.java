@@ -34,9 +34,11 @@ import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
+import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.user.service.UserService;
 import com.workplace.wiki.dto.CreatePageRequest;
+import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.StoreCollabDocRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
@@ -44,6 +46,7 @@ import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.CollabMergeFailedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
 import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.CollabClient.CollabApplyResult;
 import com.workplace.wiki.outbound.CollabClient.MergeBase;
@@ -1107,6 +1110,35 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     }
     // 양성 대조 — tenant#1 에선 그대로 보인다.
     assertThat(baseRow(pageId, 1).body()).isEqualTo("본문");
+  }
+
+  /** WP-3416 — 이동과 겹친 본문 저장은 옮겨 간 스페이스 권한으로 판정해, 권한이 없으면 동기화 서버에 위임하지 않는다. */
+  @Test
+  void 스페이스_이동과_겹친_본문_저장은_권한이_없으면_위임하지_않는다() throws Exception {
+    long sourceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long targetId = spaceService.createTeamSpace(userId, "옮길곳-" + UUID.randomUUID()).id();
+    long pageId = seedPageIn(sourceId, "본문");
+
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> pageService.move(userId, pageId, new MovePageRequest(null, 0, targetId)),
+            () ->
+                pageService.save(otherUserId, pageId, new SavePageRequest(null, "새 본문", 1, false)));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    // 이동 자체는 커밋 뒤 연결 재검증(revalidate)을 부르므로, 본문 위임만 없었는지 본다.
+    verify(collab, never())
+        .applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean());
   }
 
   // ── 시드 헬퍼 ──

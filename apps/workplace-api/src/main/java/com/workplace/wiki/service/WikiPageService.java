@@ -456,7 +456,12 @@ public class WikiPageService {
     if (!delegate) {
       RevisionReason forced = snapshot ? (ai ? RevisionReason.AI : RevisionReason.RESTORE) : null;
       // WP-3210: 서버 쓰기는 수정 잠금을 보지 않는다(잠겨도 리포트 페이지는 계속 쓴다는 판정) — 읽은 뒤 사람이 잠가도 409 로 실패하지 않게 false.
-      return tx.execute(s -> saveInTx(loadUnchecked(pageId), authorId, req, forced, false));
+      // WP-3416: 사람 저장(loadForEdit)과 같이 노트 행을 먼저 쥔다 — 판 기록을 먼저 넣으면 겹친 사람 저장과 서로 기다려 교착할 수 있다.
+      return tx.execute(
+          s -> {
+            pages.lockSpaceId(pageId);
+            return saveInTx(loadUnchecked(pageId), authorId, req, forced, false);
+          });
     }
     // 역할 검사 없는 로드로 사람 경로와 같은 ①~③ — 스냅숏은 부른 쪽이 정한다(템플릿 되돌리기는 사람 쓰기지만 직전 판을 남긴다).
     // WP-3210: 잠금 조건 없이(false) — 위와 같은 이유.
@@ -653,9 +658,10 @@ public class WikiPageService {
 
   /**
    * 수정 잠금을 켜거나 끈다(WP-3210). 권한은 그 페이지 편집 권한(loadForEdit 와 같다 — 스페이스 EDITOR 이상 또는 편집 공유). 이미 그 상태면
-   * 아무것도 바꾸지 않고(기록·SSE·재검증 없음) 지금 상세를 돌려준다. 잠그려는데 남이 살아 있는 HTML 편집 세션을 쥐고 있으면 409(HTML_LOCKED) — 내
-   * 세션이면 잠그고, 그 세션의 원본 저장은 이후 PAGE_EDIT_LOCKED 로 거절된다. 바뀌면 현재 본문을 그대로 버전 기록 행(켬/끔)으로 남기고, 다른 접속자의
-   * 웹이 다시 읽도록 SSE 를, 열린 동시 편집 연결의 역할을 다시 판정하도록 재검증 이벤트를 커밋 뒤에 보낸다.
+   * 아무것도 바꾸지 않고(기록·SSE·재검증 없음) 지금 상세를 돌려준다. 그 판정은 노트 행을 쥔 뒤 읽은 값으로 하므로 겹친 켜기·끄기는 나중 요청이
+   * 남는다(WP-3416). 잠그려는데 남이 살아 있는 HTML 편집 세션을 쥐고 있으면 409(HTML_LOCKED) — 내 세션이면 잠그고, 그 세션의 원본 저장은 이후
+   * PAGE_EDIT_LOCKED 로 거절된다. 바뀌면 현재 본문을 그대로 버전 기록 행(켬/끔)으로 남기고, 다른 접속자의 웹이 다시 읽도록 SSE 를, 열린 동시 편집
+   * 연결의 역할을 다시 판정하도록 재검증 이벤트를 커밋 뒤에 보낸다.
    */
   @Transactional
   public WikiPageDetail setEditLock(long callerId, long pageId, boolean locked, String shareToken) {
@@ -672,13 +678,9 @@ public class WikiPageService {
                     h.userId(), h.userName(), h.userName() + " 님이 편집 중 — 저장하거나 취소한 뒤 잠글 수 있습니다");
               });
     }
-    // 조건부 갱신 — 확인(위)과 쓰기 사이에 다른 요청이 같은 토글을 먼저 끝냈으면 0 행이다. 그때는 기록·이벤트 없이 지금 상세만 돌려준다.
-    Optional<Integer> version = pages.saveEditLock(pageId, locked ? callerId : null);
-    if (version.isEmpty()) {
-      return withUpdatedByName(loadUnchecked(pageId));
-    }
+    int version = pages.saveEditLock(pageId, locked ? callerId : null);
     // 켬/끔 기록은 버전 기록(wiki_revision, version 키)이 아니라 별도 로그에 남긴다 — 목록 조회가 시각 순으로 섞어 보여 준다.
-    lockLog.insert(pageId, callerId, locked, version.get());
+    lockLog.insert(pageId, callerId, locked, version);
     bodyEffects.publishUpdated(pageId, callerId);
     publisher.publishEvent(new WikiPageEditLockChangedEvent(TenantContext.require(), pageId));
     return withUpdatedByName(loadUnchecked(pageId));
@@ -701,12 +703,27 @@ public class WikiPageService {
     return loadForEdit(callerId, pageId, null);
   }
 
-  /** {@link #loadForEdit(long, long)} + 공유 토큰(nullable) — 멤버·공유 중 높은 역할이 EDITOR 이상인지(WP-579). */
+  /**
+   * {@link #loadForEdit(long, long)} + 공유 토큰(nullable) — 멤버·공유 중 높은 역할이 EDITOR 이상인지(WP-579). 돌아온 뒤
+   * 노트 행은 트랜잭션 끝까지 잠겨 있고, 돌려주는 상세는 잠근 뒤 읽은 값이다(WP-3416).
+   *
+   * <p>순서: ① 권한 확인 — 권한이 없는 사람은 남의 잠금을 기다리거나 행을 잠그지 않고 바로 거절된다. ② 행 잠금 — 겹친 스페이스 이동·삭제의 커밋을 기다린다. ③
+   * 기다리는 사이 스페이스가 바뀌었으면 새 스페이스로 다시 확인한다(옛 스페이스 권한으로 저장이 통과하지 않게). ④ 상세 읽기 — 「이미 그 상태」 판정(수정 잠금·HTML
+   * 저장)도 최신 값으로 한다.
+   *
+   * <p>교착하지 않는 까닭: 이동은 트리 락 → 공유 행 → 노트 행 순으로 잠근다. 여기서는 노트 행을 쥔 뒤 트리 락·공유 행·멤버 행을 잠그는 조회를 하지
+   * 않으므로(권한 판정은 잠금 없는 읽기) 거꾸로 기다리는 고리가 생기지 않는다. 판 기록도 노트 행을 쥔 뒤에 넣는다.
+   */
   private WikiPageDetail loadForEdit(long callerId, long pageId, String shareToken) {
-    WikiPageDetail current =
-        pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    shareAccess.effectiveRole(current.spaceId(), pageId, callerId, shareToken, "EDITOR");
-    return current;
+    long spaceId =
+        pages.findSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
+    shareAccess.effectiveRole(spaceId, pageId, callerId, shareToken, "EDITOR");
+    long lockedSpaceId =
+        pages.lockSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
+    if (lockedSpaceId != spaceId) {
+      shareAccess.effectiveRole(lockedSpaceId, pageId, callerId, shareToken, "EDITOR");
+    }
+    return pages.findDetail(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
   }
 
   /**

@@ -79,6 +79,10 @@ public class WikiCollabDocService {
    */
   @Transactional
   public int store(long pageId, StoreCollabDocRequest req) {
+    // WP-3416: 사람 저장(WikiPageService.loadForEdit)과 같이 노트 행을 먼저 쥔 뒤 판 기록을 넣는다 — 순서가 다르면 겹친 두 저장이
+    // 교착한다.
+    // 없는 노트는 바로 아래 조회가 404 로 알린다.
+    pages.lockSpaceId(pageId);
     // WP-1307: HTML 문서는 동기화 서버가 저장하지 않는다(load 와 같은 거절).
     WikiPageDetail current =
         WikiPageService.requireNote(

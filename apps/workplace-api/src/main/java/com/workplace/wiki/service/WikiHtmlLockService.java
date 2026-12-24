@@ -245,7 +245,7 @@ public class WikiHtmlLockService {
    * 잠금이 바뀌었음을 알린다 — 바뀐 뒤의 상태(쥔 사람·시각)를 실어 화면이 다시 받지 않게.
    *
    * <p>스페이스는 받지 않고 여기서 다시 읽는다(WP-3413) — 호출자가 쓰기 전에 읽은 스페이스는 행 잠금을 기다리는 사이 커밋된 스페이스 이동으로 옛 것일 수 있다.
-   * 편집 시작·취소·강제 풀기·내용이 그대로인 저장은 페이지 행을 쥐지 않아, 아직 커밋되지 않은 이동까지는 보지 못한다.
+   * 편집 시작·취소·강제 풀기는 페이지 행을 쥐지 않아, 아직 커밋되지 않은 이동까지는 보지 못한다.
    */
   private void publishChanged(long pageId, long actorId, WikiHtmlLockStatus s) {
     PageBasis page =
