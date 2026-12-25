@@ -438,7 +438,7 @@ export function AIChatPanel({
             <ul className="space-y-2">
               {turns.map((t, i) => (
                 <Fragment key={i}>
-                  {/* #843: 확인카드 처리 결과 — 말풍선이 아닌 한 줄 시스템 기록. */}
+                  {/* #843: 확인카드 처리 결과 — 말풍선이 아닌 시스템 기록. */}
                   {t.role === 'action' ? (
                     <li data-testid="chat-turn" className="flex">
                       <ActionResultLine outcome={t.outcome} content={t.content} />
@@ -618,7 +618,8 @@ export function AIChatPanel({
                           data-phase={card.phase}
                           aria-busy={card.phase === 'submitting'}
                         >
-                          <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{card.summary}</span>
+                          {/* WP-3618: 요약은 \n 으로 요약·참석자·충돌을 나눠 온다 — pre-line 으로 줄만 살리고 이어진 공백은 합친다. */}
+                          <span className="min-w-0 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{card.summary}</span>
                           {card.phase === 'failed' && (
                             // 인라인 에러(디자인시스템 06 §C-1 은 text-sm — 카드 밀도상 text-xs 로 한 단계 낮춤).
                             <p
