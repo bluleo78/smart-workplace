@@ -145,7 +145,7 @@ function FullPageLoading() {
 
 목록이 카드/그리드 형태일 때는 아이콘 + 메시지 + 액션 패턴을 사용한다. 빈 상태에는 **항상 다음 행동(예: "새로 만들기")을 제공**한다.
 
-공통 컴포넌트 `EmptyState`(`@/components/layout/EmptyState`)를 사용한다. 새 빈 상태는 직접 `div` 를 짜지 않고 이 부품을 쓴다. `TableEmptyRow`(표 셀 안 검색 빈 상태)만 자체 레이아웃이 예외다. 메일·연락처 상세 칸처럼 sr-only 헤딩이 아이콘 앞에 있는 자리는 `leading` 으로 그 헤딩을 넘긴다. 아직 이 부품으로 옮기지 않고 상수만 쓰는 손 마크업은 **아직 옮기지 않은 자리**로 남아 있다 — 드라이브·노트 빈 화면, `ChatEmptyState`, 데스크톱 `DashboardEmptyState`, 프로젝트 목록. 고칠 때 이 부품으로 옮긴다(메일 상세·임시보관함 상세·연락처 상세·메일함/목록 빈 상태·보드 빈 열·스윔레인은 옮김, WP-1947).
+공통 컴포넌트 `EmptyState`(`@/components/layout/EmptyState`)를 사용한다. 새 빈 상태는 직접 `div` 를 짜지 않고 이 부품을 쓴다. `TableEmptyRow`(표 셀 안 검색 빈 상태)만 자체 레이아웃이 예외다. 메일·연락처 상세 칸처럼 sr-only 헤딩이 아이콘 앞에 있는 자리는 `leading` 으로 그 헤딩을 넘긴다. 아직 이 부품으로 옮기지 않고 상수만 쓰는 손 마크업은 **아직 옮기지 않은 자리**로 남아 있다 — 드라이브 빈 화면, `ChatEmptyState`, 데스크톱 `DashboardEmptyState`, 프로젝트 목록. 고칠 때 이 부품으로 옮긴다(메일 상세·임시보관함 상세·연락처 상세·메일함/목록 빈 상태·보드 빈 열·스윔레인은 옮김, WP-1947. 노트 공간 첫 화면은 옮김, WP-3535).
 
 ```tsx
 import { EmptyState } from "@/components/layout/EmptyState";
@@ -177,7 +177,7 @@ import { EmptyState } from "@/components/layout/EmptyState";
 
 **원칙**: 빈 상태는 항상 생산적인 액션을 포함한다.
 
-**코드 원본(WP-1924)**: 이 규격의 클래스는 `@/components/layout/empty-state` 의 `emptyStateIconClass`(아이콘 40px muted)·`emptyStateTitleClass`(제목 14px/500)·`emptyStateDescriptionClass`(본문 12px muted) 한 곳에 둔다. 설명 상수(데스크톱·모바일)는 `break-keep break-words` 를 품는다 — 한국어를 단어 단위로 줄바꿈하고(기본 줄바꿈은 「있 / 습니다.」처럼 단어 중간에서 꺾여 마지막 줄에 한 글자만 남길 수 있다), 띄어쓰기 없는 긴 낱말은 칸을 넘칠 때만 끊는다(WP-2051). `ListEmptyState`·`ChatEmptyState` 와 손으로 만든 빈 상태(드라이브 폴더·최근·필터 0건·공유 안내, 노트 빈 화면·최근·즐겨찾기)가 이 상수를 쓴다 — 빈 상태 제목에 섹션 제목(`bodySectionTitleClass`, 600)을 쓰지 않는다.
+**코드 원본(WP-1924)**: 이 규격의 클래스는 `@/components/layout/empty-state` 의 `emptyStateIconClass`(아이콘 40px muted)·`emptyStateTitleClass`(제목 14px/500)·`emptyStateDescriptionClass`(본문 12px muted) 한 곳에 둔다. 설명 상수(데스크톱·모바일)는 `break-keep break-words` 를 품는다 — 한국어를 단어 단위로 줄바꿈하고(기본 줄바꿈은 「있 / 습니다.」처럼 단어 중간에서 꺾여 마지막 줄에 한 글자만 남길 수 있다), 띄어쓰기 없는 긴 낱말은 칸을 넘칠 때만 끊는다(WP-2051). `ListEmptyState`·`ChatEmptyState` 와 손으로 만든 빈 상태(드라이브 폴더·최근·필터 0건·공유 안내)가 이 상수를 쓴다 — 빈 상태 제목에 섹션 제목(`bodySectionTitleClass`, 600)을 쓰지 않는다.
 
 **모바일 전체 화면 변형(WP-1939)**: 하단 탭바 화면의 전체 화면 빈 상태는 `MobileEmptyState` 가 쓰며, 아이콘 48px · 제목 17px semibold · 설명 14px 이다. 색은 데스크톱과 같은 muted 이고 흐린 색(`/40`·`/50`)은 쓰지 않는다. 클래스는 `empty-state` 의 `mobileEmptyStateIconClass`·`mobileEmptyStateTitleClass`·`mobileEmptyStateDescriptionClass` 세 상수가 원본이다.
 

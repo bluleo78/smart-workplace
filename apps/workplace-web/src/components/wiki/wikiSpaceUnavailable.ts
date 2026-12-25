@@ -21,3 +21,11 @@ export function canEditWikiSpace(spaces: WikiSpace[] | undefined, spaceId: numbe
   const role = spaces?.find((s) => s.id === spaceId)?.role
   return role != null && isEditRole(role)
 }
+
+/**
+ * 이 노트 공간이 내게 읽기 전용(VIEWER)으로 확인됐는지(WP-3535) — 「읽기만 할 수 있습니다」 안내를 붙일 때 쓴다.
+ * canEditWikiSpace 의 부정이 아니다: 목록을 아직 못 받았거나 목록에 없는 공간은 역할을 모르므로 둘 다 거짓이다.
+ */
+export function isWikiSpaceReadOnly(spaces: WikiSpace[] | undefined, spaceId: number | null): boolean {
+  return spaces?.find((s) => s.id === spaceId)?.role === 'VIEWER'
+}

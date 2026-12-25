@@ -6,7 +6,7 @@ import { Navigate, useNavigate } from 'react-router-dom'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
-import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
+import { EmptyState } from '@/components/layout/EmptyState'
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { appTitleTextClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -37,7 +37,7 @@ import { WikiEditor } from './WikiEditor'
 import { WikiPageSkeleton } from './WikiPageSkeleton'
 import { type ConfirmedLoadState, holdEditorMount, type NetworkArrivalState, trackConfirmedLoad, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
 import { useWikiRoutes } from './WikiRoutesContext'
-import { canEditWikiSpace, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
+import { canEditWikiSpace, isWikiSpaceReadOnly, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
 import { WikiSpaceUnavailableState } from './WikiSpaceUnavailableState'
 
 /** 선택된 페이지를 로드해 에디터를 마운트. 미선택 시 DS §2.5 빈 상태(4요소) 표시. */
@@ -96,7 +96,7 @@ export function WikiPageView({
   )
   useRegisterAiScreenContext(screenContext)
   // WP-3535: 공간 첫 화면의 빈 상태 문구를 페이지 유무로 가른다 — 사이드바와 같은 캐시를 쓴다.
-  // 노트를 연 동안에는 구독하지 않는다(목록이 바뀔 때마다 에디터 화면이 다시 그려지지 않게). early return 앞에 둔다(훅 순서).
+  // 이 문구는 첫 화면에만 있으므로 노트를 연 동안에는 여기서 구독하지 않는다. early return 앞에 둔다(훅 순서).
   const tree = useWikiTree(pageId == null ? spaceId : null)
   // WP-2860: 노트를 열지 않은 스페이스 첫 화면의 ⇧⌘, 대상 — 스페이스 링크. 노트를 열면 null(WikiEditor 가 노트를 등록),
   // 이름(spaceName)은 목록에 보이는 스페이스에만 있다 — 이름이 없으면(로딩 중·볼 수 없는 스페이스) null. early return 앞에 둔다(훅 순서).
@@ -143,36 +143,45 @@ export function WikiPageView({
   if (mode === 'empty') {
     // 읽기 전용 공간(VIEWER)이면 만들기 버튼 대신 안내만 둔다(WP-602) — 눌러도 403 이다.
     const canCreate = canEditWikiSpace(spaces.data, spaceId)
+    // 읽기 전용이라는 말은 역할이 보기로 확인됐을 때만 — 공간 목록을 받는 중·실패면 역할을 몰라 그 말을 뺀다(소유자·편집자일 수 있다).
+    const readOnly = isWikiSpaceReadOnly(spaces.data, spaceId)
     // WP-3535: 「없다」는 0개로 확인됐을 때만 — 받는 중·실패(data 없음)는 모름이라 고르라는 안내를 둔다.
     const noPages = tree.data?.length === 0
-    const [title, description] = noPages
-      ? ['표시할 페이지가 없습니다', canCreate ? '새 페이지를 만드세요' : '이 공간은 읽기만 할 수 있습니다']
-      : ['페이지를 선택하세요', canCreate ? '목록에서 고르거나 새 페이지를 만드세요' : '목록에서 고르세요 — 이 공간은 읽기만 할 수 있습니다']
+    const title = noPages ? '표시할 페이지가 없습니다' : '페이지를 선택하세요'
+    let description: string | undefined
+    if (canCreate) description = noPages ? '새 페이지를 만드세요' : '목록에서 고르거나 새 페이지를 만드세요'
+    else if (readOnly) description = noPages ? '이 공간은 읽기만 할 수 있습니다' : '목록에서 고르세요 — 이 공간은 읽기만 할 수 있습니다'
+    else description = noPages ? undefined : '목록에서 고르세요'
     /** 빈 상태 — DS §2.5: 아이콘 + 제목 + 설명 + CTA 버튼 4요소(데스크톱 본문. 모바일 목록은 WikiNoPages, WP-179) */
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-center" data-testid="wiki-empty-state">
-        {/* 공간 첫 화면에는 헤더가 없어 화면 이름을 숨은 h1 로 둔다 — 스크린리더 제목 이동용(WP-816). 숨김 h1 도 다른 화면과 같은 15px/700 타이포 규격을 맞춘다(WP-3101). */}
-        <h1 className={cn(appTitleTextClass, 'sr-only')}>{spaceName ? `노트 — ${spaceName}` : '노트'}</h1>
-        <BookOpen className={emptyStateIconClass} aria-hidden="true" />
-        <div>
-          <p className={emptyStateTitleClass}>{title}</p>
-          <p className={cn('mt-1', emptyStateDescriptionClass)}>{description}</p>
-        </div>
-        {canCreate && <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => createPage(null)} disabled={createPending}>
-            새 페이지 만들기
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => createPage(null, true)}
-            disabled={createPending}
-            data-testid="wiki-empty-state-ai-draft"
-          >
-            <AiLabel>AI 초안으로 시작</AiLabel>
-          </Button>
-        </div>}
-      </div>
+      <EmptyState
+        className="h-full justify-center gap-3"
+        testId="wiki-empty-state"
+        // 공간 첫 화면에는 헤더가 없어 화면 이름을 숨은 h1 로 둔다 — 스크린리더 제목 이동용(WP-816). 숨김 h1 도 다른 화면과 같은 15px/700 타이포 규격을 맞춘다(WP-3101).
+        leading={<h1 className={cn(appTitleTextClass, 'sr-only')}>{spaceName ? `노트 — ${spaceName}` : '노트'}</h1>}
+        icon={BookOpen}
+        grouped
+        title={title}
+        description={description}
+        action={
+          canCreate && (
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => createPage(null)} disabled={createPending}>
+                새 페이지 만들기
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => createPage(null, true)}
+                disabled={createPending}
+                data-testid="wiki-empty-state-ai-draft"
+              >
+                <AiLabel>AI 초안으로 시작</AiLabel>
+              </Button>
+            </div>
+          )
+        }
+      />
     )
   }
   // 404·403 이 아닌 실패(5xx·네트워크) — 「없음·권한 없음」 대신 다시 시도가 있는 실패 안내(WP-3050).

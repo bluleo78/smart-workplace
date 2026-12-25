@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { WikiSpace } from '../../types/wiki'
-import { canEditWikiSpace, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
+import { canEditWikiSpace, isWikiSpaceReadOnly, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
 
 const space = (id: number) => ({ id, name: `공간 ${id}`, type: 'TEAM' }) as WikiSpace
 const ready = (data: WikiSpace[]) => ({ data, isSuccess: true, isFetching: false })
@@ -38,5 +38,21 @@ describe('canEditWikiSpace', () => {
     expect(canEditWikiSpace(undefined, 1)).toBe(false)
     expect(canEditWikiSpace(spaces, 99)).toBe(false)
     expect(canEditWikiSpace(spaces, null)).toBe(false)
+  })
+})
+
+// WP-3535 — 「읽기만 할 수 있습니다」는 역할이 보기로 확인됐을 때만 말한다.
+describe('isWikiSpaceReadOnly', () => {
+  const withRole = (id: number, role: WikiSpace['role']) => ({ ...space(id), role }) as WikiSpace
+  const spaces = [withRole(1, 'OWNER'), withRole(2, 'EDITOR'), withRole(3, 'VIEWER')]
+  it('VIEWER 만 참', () => {
+    expect(isWikiSpaceReadOnly(spaces, 3)).toBe(true)
+    expect(isWikiSpaceReadOnly(spaces, 1)).toBe(false)
+    expect(isWikiSpaceReadOnly(spaces, 2)).toBe(false)
+  })
+  it('역할을 모르면(목록이 없거나 목록에 없는 공간) 거짓', () => {
+    expect(isWikiSpaceReadOnly(undefined, 3)).toBe(false)
+    expect(isWikiSpaceReadOnly(spaces, 99)).toBe(false)
+    expect(isWikiSpaceReadOnly(spaces, null)).toBe(false)
   })
 })
