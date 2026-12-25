@@ -278,13 +278,19 @@ test('주 보기에서 보이지 않는 시각으로 옮겨 저장하면 초점�
   await expect(moved).toBeInViewport()
 })
 
-// 주 보기의 여러 날 종일 막대를 하루로 줄이면 막대 대신 날짜 칸에 칩이 새로 생긴다. 막대의 연 칸은 첫날(6/9, WP-3611)이라, 다른 날로 줄여 연 칸 밖의 새 칩을 찾는지 본다.
-test('주 보기의 여러 날 종일 막대를 하루로 줄여 저장하면 초점이 새 칩에 있다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const opened = calendarEvent({ allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
-  await openAndMove(page, { view: 'week', opened, start: '2026-06-10', end: '2026-06-10' })
-  await expect(page.getByTestId('calendar-allday-bars')).toHaveCount(0)
-  await expect(page.getByTestId('calendar-event-1')).toBeFocused()
-})
+// 주 보기의 여러 날 종일 막대를 하루로 줄이면 막대 대신 날짜 칸에 칩이 새로 생긴다. 막대의 연 칸은 첫날(6/9, WP-3611)이라,
+// 첫날로 줄이면 연 칸 안의 새 칩을, 다른 날로 줄이면 연 칸 밖의 새 칩을 찾는지 본다.
+for (const { day, where } of [
+  { day: '2026-06-09', where: '막대 첫날' },
+  { day: '2026-06-10', where: '다른 날' },
+]) {
+  test(`주 보기의 여러 날 종일 막대를 ${where} 하루로 줄여 저장하면 초점이 새 칩에 있다 (WP-3559)`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const opened = calendarEvent({ allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
+    await openAndMove(page, { view: 'week', opened, start: day, end: day })
+    await expect(page.getByTestId('calendar-allday-bars')).toHaveCount(0)
+    await expect(page.locator(`[data-move-kind="day"][data-move-day="${day}"]`).getByTestId('calendar-event-1')).toBeFocused()
+  })
+}
 
 // WP-3611 — 여러 날 종일 막대는 날짜 칸 밖 겹층이라 삭제하거나 보이는 주 밖으로 옮기면 초점이 body 로 떨어졌다.
 // 막대가 덮던 첫 보이는 날(6/9~6/11 일정이면 6/9)의 종일 칸이 초점을 받아야 한다.

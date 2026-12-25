@@ -128,19 +128,35 @@ function openerOutsidePopover(el: HTMLElement | null): HTMLElement | null {
 }
 
 /**
+ * 칩이 그 칸의 것인지 — 여러 날 종일 막대는 날짜 칸 밖 겹층에 있어, 막대가 적어 둔 날(data-opener-day)이 칸의 날과 같으면 그 칸의 칩으로 본다(WP-3611).
+ * 앞 주에서 이어진 막대도 보이는 첫날을 적어 두므로, 연 칩(opener)도 이어진 막대였을 때만 받는다 — 아니면 그 주 첫날에 걸친 앞 회차로 초점이 간다.
+ */
+function chipBelongsToArea(chip: HTMLElement, area: HTMLElement, opener: HTMLElement | null): boolean {
+  if (area.contains(chip)) return true
+  const { openerDay, continuesBefore } = chip.dataset
+  return openerDay != null && openerDay === area.dataset.moveDay && continuesBefore === opener?.dataset.continuesBefore
+}
+
+/**
  * 저장으로 칩이 다시 그려져 바뀐 경우(「이후 모든 일정」은 일정 id 가 새로 생긴다) 연 칸 안에서 같은 일정의 칩을 찾는다.
  * 칸 밖(날짜를 옮긴 경우)의 같은 일정 칩은 다른 회차일 수 있어 고르지 않고 칸으로 폴백한다. 칩 test id 는 일정 id 로 시작하고 반복 회차는 뒤에 날짜가 붙는다.
  * 목록 루트(data-opener-area="list" — 날짜 구분 없이 모든 회차가 든다)는 찾는 범위에서 뺀다 — 넣으면 화면 밖 다른 회차(예: 첫 회차)로 초점이 간다.
  * 목록 루트는 칩이 사라졌을 때의 초점 폴백(OPENER_AREA_SELECTOR)으로만 쓴다.
+ * opener: 연 칩(DOM 에서 빠졌어도 된다) — 막대를 가릴 때 쓴다.
  * followMoved: 단일 일정이면 같은 id 의 칩이 곧 그 일정이라, 연 칸에 없으면 날짜를 옮겨 간 칸의 칩을 고른다(WP-3559).
  */
-function findSameEventChip(eventId: number | null, areas: HTMLElement[], followMoved: boolean): HTMLElement | null {
+function findSameEventChip(
+  eventId: number | null,
+  areas: HTMLElement[],
+  opener: HTMLElement | null,
+  followMoved: boolean,
+): HTMLElement | null {
   if (eventId == null) return null
   const scopes = areas.filter((a) => a.isConnected && a.dataset.openerArea !== 'list')
   const chips = Array.from(
     document.querySelectorAll<HTMLElement>(`[data-testid="calendar-event-${eventId}"], [data-testid^="calendar-event-${eventId}-"]`),
   )
-  return chips.find((c) => scopes.some((a) => a.contains(c))) ?? (followMoved ? chips[0] : null) ?? null
+  return chips.find((c) => scopes.some((a) => chipBelongsToArea(c, a, opener))) ?? (followMoved ? chips[0] : null) ?? null
 }
 
 /** 일정 칩이 든 칸 — 월 보기 날짜 칸(gridcell)·주간 보기 날짜 열(data-move-day)·목록(데스크톱 목록 루트·모바일 날짜 묶음의 data-opener-area). 칩이 사라져도 초점을 받을 자리(WP-2606). */
@@ -961,12 +977,12 @@ export function CalendarPage() {
       return false
     }
     // 칩 → 같은 일정의 새 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
-    const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas, pending.followMoved)
+    const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas, pending.el, pending.followMoved)
     const area = pending.areas.find((a) => a.isConnected)
     if (chip) {
       chip.focus({ preventScroll: true })
       // 옮겨 간 칩은 보던 자리 밖(다른 시각·먼 날짜)일 수 있다 — 초점이 화면 밖에 숨지 않게 안 보일 때만 스크롤한다(WP-3559).
-      if (chip !== pending.el && !pending.areas.some((a) => a.contains(chip))) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (chip !== pending.el && !pending.areas.some((a) => chipBelongsToArea(chip, a, pending.el))) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       pending.given = chip
     } else if (area) {
       // 칸·목록처럼 탭 순서에 없는 컨테이너는 그 순간만 tabindex 를 달아 받는다.

@@ -491,6 +491,137 @@ describe('일정 만들기·수정·삭제', () => {
     })
   })
 
+  // WP-3611 리뷰 후속 — 여러 날 종일 막대는 날짜 칸 밖 겹층이라, 저장으로 막대가 새로 그려지면 연 칸 안에서 못 찾아 초점이 새 막대가 아니라 첫날 칸으로 갔다.
+  describe('주 보기의 여러 날 종일 막대가 저장으로 새로 그려짐 (WP-3611 리뷰 후속)', () => {
+    // 같은 주(6/7~6/13)의 두 막대 — 6/8~6/9, 6/11~6/12. 둘째를 열어, 새 막대 중 첫째(다른 회차)로 가지 않는지도 본다.
+    const BAR_OCC = ['2026-06-07T15:00:00Z', '2026-06-10T15:00:00Z']
+    const barOccurrence = (occ: string, id = MASTER_ID) =>
+      calendarEvent({
+        id,
+        masterEventId: id,
+        occurrenceDate: occ,
+        recurrenceRule: 'FREQ=DAILY;INTERVAL=3',
+        allDay: true,
+        startsAt: occ,
+        endsAt: new Date(Date.parse(occ) + 2 * 86_400_000).toISOString(),
+      })
+
+    test('「이후 모든 일정」 저장으로 일정 id 가 바뀌면 초점이 날짜 칸이 아니라 같은 날의 새 막대로 간다', async () => {
+      const NEW_ID = 77
+      let seen: { events: CalendarEvent[] } | null = null
+      const { user, state } = await renderCalendar(
+        { events: BAR_OCC.map((occ) => barOccurrence(occ)) },
+        {
+          handlers: [
+            http.patch('/api/v1/calendar/events/:id', () => {
+              seen!.events = BAR_OCC.map((occ) => barOccurrence(occ, NEW_ID))
+              return HttpResponse.json(seen!.events[1])
+            }),
+          ],
+        },
+      )
+      seen = state
+      await user.click(screen.getByTestId('calendar-view-week-btn'))
+      const bar = await within(await screen.findByTestId('calendar-allday-bars')).findByTestId(occTestId(BAR_OCC[1]))
+      bar.focus()
+      await user.keyboard('{Enter}')
+      await screen.findByTestId('calendar-event-dialog')
+      const title = screen.getByTestId('calendar-form-title')
+      await user.clear(title)
+      await user.paste('쪼갠 막대')
+      await user.click(screen.getByTestId('calendar-form-submit'))
+      await user.click(await screen.findByTestId('calendar-recurrence-scope-following'))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+      await waitFor(() => expect(screen.getByTestId(`calendar-event-${NEW_ID}-${BAR_OCC[1]}`)).toHaveFocus())
+    })
+
+    // 앞 주에서 이어진 막대도 보이는 첫날(6/7)을 적어 둔다 — 연 막대가 이어진 막대였는지로 가린다.
+    for (const { name, opened, saved, focused } of [
+      {
+        name: '「모든 일정」으로 시작일을 옮겨 앞 회차가 주 첫날에 걸치면 초점이 그 앞 회차가 아니라 날짜 칸으로 간다',
+        opened: '2026-06-06T15:00:00Z',
+        saved: ['2026-06-05T15:00:00Z', '2026-06-08T15:00:00Z'],
+        focused: null,
+      },
+      {
+        name: '앞 주에서 이어진 막대를 저장해 새로 그려지면 초점이 이어진 새 막대로 간다',
+        opened: '2026-06-05T15:00:00Z',
+        saved: ['2026-06-05T15:00:00Z', '2026-06-08T15:00:00Z'],
+        focused: '2026-06-05T15:00:00Z',
+      },
+    ]) {
+      test(name, async () => {
+        const NEW_ID = 77
+        let seen: { events: CalendarEvent[] } | null = null
+        const { user, state } = await renderCalendar(
+          { events: [barOccurrence(opened)] },
+          {
+            handlers: [
+              http.patch('/api/v1/calendar/events/:id', () => {
+                seen!.events = saved.map((occ) => barOccurrence(occ, NEW_ID))
+                return HttpResponse.json(seen!.events[0])
+              }),
+            ],
+          },
+        )
+        seen = state
+        await user.click(screen.getByTestId('calendar-view-week-btn'))
+        const bar = await within(await screen.findByTestId('calendar-allday-bars')).findByTestId(occTestId(opened))
+        bar.focus()
+        await user.keyboard('{Enter}')
+        await screen.findByTestId('calendar-event-dialog')
+        const title = screen.getByTestId('calendar-form-title')
+        await user.clear(title)
+        await user.paste('옮긴 막대')
+        await user.click(screen.getByTestId('calendar-form-submit'))
+        await user.click(await screen.findByTestId('calendar-recurrence-scope-all'))
+        await screen.findByTestId(`calendar-event-${NEW_ID}-${saved[0]}`)
+        await settle()
+
+        const target = focused
+          ? screen.getByTestId(`calendar-event-${NEW_ID}-${focused}`)
+          : document.querySelector('[data-move-kind="day"][data-move-day="2026-06-07"]')
+        await waitFor(() => expect(target).toHaveFocus())
+      })
+    }
+
+    test('단일 일정을 반복으로 바꿔 저장하면 초점이 새로 그려진 첫 회차 막대로 가고, 재조회로 막대가 또 바뀌어도 남는다', async () => {
+      const single = calendarEvent({ id: 1, allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
+      const REFETCHED = '2026-06-08T15:00:00Z'
+      let patched = false
+      let release!: (events: CalendarEvent[]) => void
+      const refetch = new Promise<CalendarEvent[]>((r) => (release = r))
+      const { user } = await renderCalendar(
+        { events: [single] },
+        {
+          handlers: [
+            http.patch('/api/v1/calendar/events/:id', async ({ request }) => {
+              patched = true
+              const body = (await request.json()) as Partial<CalendarEvent>
+              return HttpResponse.json(calendarEvent({ ...single, ...body, id: 1, updatedAt: '2026-06-10T03:00:00Z' }))
+            }),
+            http.get('/api/v1/calendar/events', async () => HttpResponse.json(patched ? await refetch : [single])),
+          ],
+        },
+      )
+      await user.click(screen.getByTestId('calendar-view-week-btn'))
+      const bars = await screen.findByTestId('calendar-allday-bars')
+      within(bars).getByTestId('calendar-event-1').focus()
+      await user.keyboard('{Enter}')
+      await screen.findByTestId('calendar-form-recurrence-freq')
+      await pick(user, 'calendar-form-recurrence-freq', '매주')
+      await user.click(screen.getByTestId('calendar-form-submit'))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+      // 저장 응답이 캐시에서 회차 모양이 되어 막대의 키가 바뀐다.
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.getByTestId(/^calendar-event-1-/)).toHaveFocus())
+
+      release([{ ...single, masterEventId: 1, occurrenceDate: REFETCHED, recurrenceRule: 'FREQ=WEEKLY', updatedAt: '2026-06-10T03:00:00Z' }])
+      await waitFor(() => expect(screen.getByTestId(`calendar-event-1-${REFETCHED}`)).toHaveFocus())
+    })
+  })
+
   // WP-2606 수정 요청(#2501) 2 — 「+N」 단추가 없어(그 사이 일정이 줄어 사라짐) 연 요소가 날짜 칸 자신으로 폴백하면, 칸 찾기가 칸의 부모에서 시작해 그 칸이 빠졌다.
   test('「+N」 단추가 없어 날짜 칸으로 폴백한 일정을 삭제해도 초점이 body 가 아니라 그 날짜 칸으로 간다 (WP-2606 수정 요청)', async () => {
     const DAY = '2026-06-12'
