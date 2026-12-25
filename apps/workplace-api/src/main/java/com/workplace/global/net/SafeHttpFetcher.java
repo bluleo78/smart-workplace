@@ -293,10 +293,21 @@ public class SafeHttpFetcher {
     return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
   }
 
-  /** Location 을 현재 주소 기준으로 절대화. 날 공백·비-ASCII 등 URI 에 못 쓰는 글자는 브라우저처럼 퍼센트 인코딩한 뒤 푼다. */
+  /**
+   * Location 을 현재 주소 기준으로 절대화. 날 공백·비-ASCII 등 URI 에 못 쓰는 글자는 브라우저처럼 퍼센트 인코딩한 뒤 푼다.
+   *
+   * <p>경로 없이 쿼리만 온 것({@code ?q=2})과 빈 값은 직접 푼다 — {@link URI#resolve} 는 옛 규칙(RFC 2396)이라 지금 경로의 마지막
+   * 부분을 지운다. RFC 3986 §5.2.2 대로 지금 경로를 두고, 쿼리도 없으면 지금 쿼리까지 둔다.
+   */
   static URI resolveRedirect(URI base, String location) throws FetchException {
     try {
-      return base.resolve(new URI(encodeIllegal(location.trim())));
+      URI ref = new URI(encodeIllegal(location.trim()));
+      if (ref.getScheme() != null || ref.getRawAuthority() != null || !ref.getRawPath().isEmpty()) {
+        return base.resolve(ref);
+      }
+      // 경로 없는 ref 의 문자열은 쿼리·프래그먼트뿐이다 — 새 쿼리가 있으면 지금 쿼리부터, 없으면 프래그먼트만 떼고 붙인다.
+      String head = base.toString().split(ref.getRawQuery() != null ? "[?#]" : "#", 2)[0];
+      return new URI(head + ref);
     } catch (URISyntaxException | IllegalArgumentException e) {
       throw new FetchException("올바르지 않은 리다이렉트 위치");
     }
