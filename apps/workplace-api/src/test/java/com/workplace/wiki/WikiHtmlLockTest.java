@@ -526,6 +526,53 @@ class WikiHtmlLockTest extends IntegrationTestBase {
   }
 
   /**
+   * 소스 없는 신호로 앞 저장본을 넘겨받으면 내용·시각은 그대로 남고, 그 뒤 잠금을 잃고 저장·취소해도 다시 묻지 않는다. 앞 저장본은 다른 세션이 남긴
+   * 것이다(WP-3501).
+   */
+  @Test
+  void claimed_draft_is_dropped_by_save_or_cancel_after_losing_lock() throws Exception {
+    for (boolean save : new boolean[] {true, false}) {
+      JsonNode before = json(heartbeat(aId, acquireToken(aId), HTML_A, version()));
+      String fresh = acquireToken(aId);
+      JsonNode claimed = json(heartbeat(aId, fresh, null, version()).andExpect(status().isOk()));
+      assertThat(claimed.get("mine").asBoolean()).isTrue();
+      assertThat(claimed.get("draftSavedAt")).isEqualTo(before.get("draftSavedAt"));
+      assertThat(draftHtml(aId)).isEqualTo(HTML_A);
+
+      forceRelease(ownerId).andExpect(status().isNoContent());
+      if (save) {
+        saveHtml(aId, fresh, HTML_B, version()).andExpect(status().isOk());
+      } else {
+        release(aId, fresh).andExpect(status().isNoContent());
+      }
+      JsonNode next = json(acquire(aId));
+      assertThat(next.get("draft").isNull()).isTrue();
+      release(aId, next.get("token").asString()).andExpect(status().isNoContent());
+    }
+  }
+
+  /** 잠금을 잃은 편집은 앞 저장본을 넘겨받지 못한다 — 다른 창이 남긴 저장본이 그 창의 것으로 남는다(WP-3501). */
+  @Test
+  void claim_without_lock_changes_nothing() throws Exception {
+    String first = acquireToken(aId);
+    String second = acquireToken(aId);
+    heartbeat(aId, second, HTML_B, version()).andExpect(status().isOk());
+    assertThat(json(heartbeat(aId, first, null, version())).get("mine").asBoolean()).isFalse();
+    release(aId, first).andExpect(status().isNoContent());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+  }
+
+  /** 늦게 닿은 넘겨받기는 이 편집이 이미 남긴 저장본의 순번을 지우지 않는다 — 더 늦은 옛 소스가 새 저장본을 덮지 않게(WP-3482·WP-3501). */
+  @Test
+  void late_claim_keeps_own_draft_seq() throws Exception {
+    String a = acquireToken(aId);
+    heartbeat(aId, a, HTML_B, version(), 2L).andExpect(status().isOk());
+    heartbeat(aId, a, null, version()).andExpect(status().isOk());
+    heartbeat(aId, a, HTML_A, version(), 1L).andExpect(status().isOk());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+  }
+
+  /**
    * 편집 중 신호의 응답은 요청자의 임시 저장본을 마지막으로 남긴 시각(draftSavedAt)을 싣는다 — mine 이 아니어도 싣고, 저장본이 없으면 null 이다. 상태
    * 조회·얻기의 lock 은 늘 null(WP-3501).
    */

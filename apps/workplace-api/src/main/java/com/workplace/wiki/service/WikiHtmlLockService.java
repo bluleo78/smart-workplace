@@ -123,6 +123,9 @@ public class WikiHtmlLockService {
    *
    * <p>같은 세션의 늦게 닿은 옛 소스(seq 가 더 크지 않음)는 임시 저장본에 쓰지 않는다(WP-3482). 그래도 세션은 살아 있으니 잠금은 잇고 mine=true
    * 다.
+   *
+   * <p>소스가 없어도 앞 편집이 남긴 임시 저장본은 이 세션의 것이 된다(WP-3501) — 이어 고칠지 답한 편집이 첫 임시 저장 전에 잠금을 잃고 저장·취소해도 다시
+   * 묻지 않게. 내용·시각은 그대로다.
    */
   @Transactional
   public WikiHtmlLockStatus heartbeat(long callerId, long pageId, HtmlLockHeartbeatRequest req) {
@@ -138,6 +141,8 @@ public class WikiHtmlLockService {
     if (mine && req.html() != null) {
       int base = req.baseVersion() != null ? req.baseVersion() : access.page().version();
       locks.upsertDraft(pageId, callerId, req.html(), base, req.token(), req.seq(), now);
+    } else if (mine) {
+      locks.claimDraft(pageId, callerId, req.token());
     }
     WikiHtmlLockStatus status =
         live(locks.find(pageId), now)

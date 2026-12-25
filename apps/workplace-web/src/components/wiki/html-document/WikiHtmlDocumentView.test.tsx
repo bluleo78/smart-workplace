@@ -2667,7 +2667,7 @@ test('HtmlDocumentView 편집 중에는 「수정 잠금」 스위치가 막히�
 // ── 겹친 임시 저장의 순서(WP-3482) ─────────────────────────────────────────
 
 /** 신호 본문 — 소스를 실은 것에만 html·seq 가 있다. */
-type Beat = { html?: string; seq?: number }
+type Beat = { html?: string; baseVersion?: number; seq?: number }
 
 /** 신호 본문을 모으고, n번째(0부터) 신호의 응답은 reply(n) 이 정한다. */
 function recordBeats(reply: (n: number) => Response | Promise<Response> = () => HttpResponse.json(MY_LOCK)) {
@@ -3607,7 +3607,7 @@ test('이어 고치기만 한 뒤 잠금이 풀렸고 저장본이 지워졌으�
   await expectKeptOpen(MY_DRAFT.html)
 })
 
-test('「이어 고치기」를 누르면 간격을 기다리지 않고 저장본을 지금 version 기준으로 보낸다(WP-3501)', async () => {
+test('「이어 고치기」를 누르면 간격을 기다리지 않고 소스 없는 신호로 저장본을 넘겨받는다 — 기준 version 이 그대로라 다음 「편집」에도 남의 저장을 알린다(WP-3501)', async () => {
   const { beats, handler } = recordBeats()
   const { user } = open({
     detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 5 }),
@@ -3615,22 +3615,102 @@ test('「이어 고치기」를 누르면 간격을 기다리지 않고 저장�
     handlers: [handler],
   })
   await continueDraft(user)
-  await waitFor(() => expect(beats).toEqual([{ token: TOKEN, html: MY_DRAFT.html, baseVersion: 5, seq: 1 }]))
+  await waitFor(() => expect(beats).toEqual([{ token: TOKEN }]))
 })
 
-test('「새로 시작」이면 바로 보내는 신호가 없다(WP-3501)', () =>
+/** 임시 저장본을 두고 「새로 시작」으로 연다. */
+async function startFresh(user: ScreenUser) {
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await user.click(await screen.findByTestId('wiki-html-resume-fresh'))
+}
+
+test('「새로 시작」이면 소스 없이 앞 저장본을 이 편집의 것으로 넘겨받는 신호를 바로 한 번 보낸다(WP-3501)', () =>
   withFakeTimers(async () => {
     const { beats, handler } = recordBeats()
     const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+    await startFresh(user)
+    await toSource(user)
+    await waitFor(() => expect(beats).toEqual([{ token: TOKEN }]))
+    // 고치지 않았으면 더 보낼 것이 없다.
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await advance(1000)
+    expect(beats).toHaveLength(1)
+  }))
+
+test('넘겨받는 신호가 연결 오류면 고치지 않았어도 다음 간격에 소스 없이 다시 보낸다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? HttpResponse.error() : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+    await startFresh(user)
+    await waitFor(() => expect(beats).toHaveLength(1))
+    await advance(1000)
+    await nextBeat(beats, 2)
+    expect(beats[1]).toEqual({ token: TOKEN })
+  }))
+
+test('넘겨받는 신호가 계속 실패해도 고치지 않은 편집은 무입력이면 닫는다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { handler } = recordBeats(() => HttpResponse.error())
+    const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+    await startFresh(user)
+    await toSource(user)
+    await advance(HTML_EDIT_IDLE_MS)
+    await advance(1000)
+    expect(await screen.findByText(/입력이 10분 동안 없어 편집을 마쳤습니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
+    expect(screen.queryByText(/서버에 남기지 못해/)).not.toBeInTheDocument()
+  }))
+
+test('남은 저장본이 원본과 같아 묻지 않고 시작해도 넘겨받는 신호를 보낸다(WP-3501)', async () => {
+  const { beats, handler } = recordBeats()
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, html: MY_DRAFT.html }),
+    draft: MY_DRAFT,
+    handlers: [handler],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await waitFor(() => expect(beats).toEqual([{ token: TOKEN }]))
+  expect(screen.queryByTestId('wiki-html-resume-dialog')).not.toBeInTheDocument()
+})
+
+test('임시 저장본 없이 시작한 편집은 넘겨받는 신호를 보내지 않는다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats()
+    const { user } = open({ handlers: [handler] })
     await user.click(await screen.findByTestId('wiki-html-mode-edit'))
-    await user.click(await screen.findByTestId('wiki-html-resume-fresh'))
     await toSource(user)
     await advance(HTML_EDIT_HEARTBEAT_MS)
     await advance(1000)
     expect(beats).toEqual([])
   }))
 
-test('이어 고치기 직후 신호가 연결 오류면 다음 간격에 같은 소스를 다시 보낸다(WP-3501)', () =>
+test('이어 고친 뒤 더 고쳐도 신호는 처음 기준 version, 「저장」은 지금 version 을 싣는다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats()
+    const saves: unknown[] = []
+    const { user } = open({
+      detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 5 }),
+      draft: { ...MY_DRAFT, pageChangedSince: true },
+      handlers: [
+        handler,
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async ({ request }) => {
+          saves.push(await request.json())
+          return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 6 }))
+        }),
+      ],
+    })
+    await continueDraft(user)
+    await waitFor(() => expect(beats).toHaveLength(1))
+    await toSource(user)
+    setSource('<p>더 고침</p>')
+    await nextBeat(beats, 2)
+    expect(beats[1]).toMatchObject({ html: '<p>더 고침</p>', baseVersion: 3 })
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ html: '<p>더 고침</p>', version: 5 })
+  }))
+
+test('이어 고치기 직후 신호가 연결 오류면 다음 간격에 다시 보낸다(WP-3501)', () =>
   withFakeTimers(async () => {
     const { beats, handler } = recordBeats((n) => (n === 0 ? HttpResponse.error() : HttpResponse.json(MY_LOCK)))
     const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
@@ -3638,5 +3718,5 @@ test('이어 고치기 직후 신호가 연결 오류면 다음 간격에 같은
     await waitFor(() => expect(beats).toHaveLength(1))
     await advance(1000)
     await nextBeat(beats, 2)
-    expect(beats[1]).toEqual({ token: TOKEN, html: MY_DRAFT.html, baseVersion: 3, seq: 2 })
+    expect(beats[1]).toEqual({ token: TOKEN })
   }))
