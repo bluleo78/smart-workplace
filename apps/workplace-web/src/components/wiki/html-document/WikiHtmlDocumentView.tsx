@@ -1,5 +1,6 @@
 import { Ban, Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -22,6 +23,7 @@ import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLastPresent } from '@/hooks/useLastPresent'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiErrorCode, isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
+import { busyPrimaryProps, LOCKED_FIELD_CLASS } from '@/lib/busyControl'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
@@ -122,6 +124,7 @@ export interface WikiHtmlDocumentShare {
  *   PUT(version 충돌 409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
  *   신호·저장이 403·404 로 거절되면(권한 상실·문서 없음, WP-3469) 위 띠로 저장되지 않는다고 알리고 고치던 내용을 화면에 남긴다.
  *   잠금을 잃었는데 마지막 입력이 남지 않았을 때도 같다(WP-3476).
+ *   「저장」이 끝날 때까지는 보이는 화면(AI 칸 포함)·소스 칸의 입력을 막는다 — 성공하면 편집이 닫혀 그사이 고친 것이 사라진다(WP-3593).
  *   보이는 화면의 문서가 답하지 않아 iframe 에 남은 입력을 못 받았으면 「저장」은 보내지 않고, 「소스」·「소스 복사」·스크립트 스위치는 빠졌을 수 있다고 알린다(WP-3505).
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
@@ -168,9 +171,14 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   // 먼저 저장된 남의 내용은 서버가 버전 기록에 남기므로, 알림을 본 뒤 다시 저장하면 지금 소스로 바꾸고 되돌릴 수도 있다.
   // 잠금을 쥔 동안엔 서버가 다른 쓰기를 막으니 이 409 는 「편집」으로 잠금을 얻기 직전에 끼어들었거나 잠금을 잃은 사이의 저장에서 생긴다(useHtmlEditSession.rebase).
   const [conflicted, setConflicted] = useState(false)
+  // 저장하는 동안 입력을 막는다(WP-3593) — 저장에 성공하면 편집이 닫히므로 보낸 뒤 고친 것은 말없이 사라진다.
+  // saveHtml.isPending 은 다시 올리기와 함께 쓰고 flush 동안엔 false 라 따로 둔다.
+  const [savingInput, setSavingInput] = useState(false)
   // 편집을 새로 시작하면 앞 편집의 충돌 표시를 버린다 — 남으면 나중에 받은 version 으로 기준이 알림 없이 옮겨져 남의 저장을 덮는다(WP-3476).
   const onBegin = (start: string) => {
     setConflicted(false)
+    // 저장 중 「취소」하고 다시 「편집」하면 앞 저장의 막힘을 물려받지 않는다(WP-3593).
+    setSavingInput(false)
     showVisual(start)
   }
   const visualRef = useRef<WikiHtmlVisualEditorHandle>(null)
@@ -299,12 +307,22 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     ),
   ]
 
-  // 「저장」을 받는 중(flush 를 기다리는 사이 ~ 저장 요청이 끝날 때까지) — flush 동안은 saveHtml.isPending 이 아직 false 라 단추가 막히지 않는다.
-  // 두 번 누르면 같은 잠금 표지로 PUT 이 두 번 가 뒤 것이 (앞 저장이 잠금을 풀어) 실패·충돌로 잘못 알려지지 않게 한 번만 보낸다.
+  // 「저장」을 받는 중(flush 를 기다리는 사이 ~ 저장 요청이 끝날 때까지) 다시 누른 것은 무시한다(단추는 꺼지지 않는다) — 같은 잠금 표지로 PUT 이 두 번 가면
+  // 뒤 것이 (앞 저장이 잠금을 풀어) 실패·충돌로 잘못 알려진다.
   const savingRef = useRef(false)
+  const inputBlocked = session.inputBlocked || savingInput
+  const visualGuardRef = useRef<HTMLDivElement>(null)
+  // inert 는 새 클릭·Tab 만 막고 이미 초점을 쥔 iframe 의 타자는 받는다 — 막히는 순간 편집 화면에 초점이 남았으면 빼낸다(단추를 눌러도 초점이 안 옮는 Safari,
+  // 편집을 저절로 끝내기 전 마지막 신호를 기다릴 때). layout effect 라 「저장」의 flushSync 안에서 flush 를 묻기 전에 돈다.
+  useLayoutEffect(() => {
+    const focused = document.activeElement
+    if (inputBlocked && focused instanceof HTMLElement && visualGuardRef.current?.contains(focused)) focused.blur()
+  }, [inputBlocked])
   const saveSource = async () => {
     if (savingRef.current) return
     savingRef.current = true
+    // flush 를 묻기 전에 화면에 먼저 반영한다 — 답을 기다리는 사이 친 글자도 저장에 담기지 않는다.
+    flushSync(() => setSavingInput(true))
     // 이 저장을 보낸 편집 — 응답을 기다리는 사이 「취소」하고 다시 「편집」했으면 늦은 응답이 새 편집을 닫거나 충돌·권한 상실로 표시하지 않게 견준다(WP-3476).
     const lockToken = session.lockToken()
     try {
@@ -332,6 +350,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       }
     } finally {
       savingRef.current = false
+      // 실패·응답 없음이면 막힘을 풀고 편집을 이어 간다.
+      setSavingInput(false)
     }
   }
   const onUpload = async (file: File) => {
@@ -451,9 +471,10 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           <Button type="button" size="sm" variant="outline" onClick={session.cancel} data-testid="wiki-html-source-cancel">
             취소
           </Button>
-          <Button type="button" size="sm" onClick={() => void saveSource()} disabled={saveHtml.isPending} data-testid="wiki-html-source-save">
+          {/* 저장하는 동안에도 끄지 않는다(aria-disabled) — 누른 단추의 초점이 body 로 빠지지 않게. 다시 누른 것은 saveSource 가 무시한다. */}
+          <Button type="button" size="sm" onClick={() => void saveSource()} {...busyPrimaryProps(saveHtml.isPending || savingInput)} data-testid="wiki-html-source-save">
             <Save aria-hidden="true" />
-            저장
+            {savingInput ? '저장 중…' : '저장'}
           </Button>
         </>
       )}
@@ -575,8 +596,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         <WikiHtmlScriptBar className="mx-4 mt-2 mb-2" />
         {mode === 'edit' && draft && screen.kind === 'visual' ? (
           // 보이는 화면 편집(WP-1309) — 기준 원본이 바뀌면 key 로 새로 띄운다.
-          // 편집을 끝내기 전 마지막 신호를 기다리는 동안은 입력을 막는다(WP-3469, session.inputBlocked) — 감싸는 칸은 contents 라 배치에 끼지 않는다.
-          <div className="contents" inert={session.inputBlocked} data-testid="wiki-html-visual-guard">
+          // 편집을 끝내기 전 마지막 신호를 기다리는 동안(WP-3469)과 저장하는 동안(WP-3593)은 입력을 막는다 — 감싸는 칸은 contents 라 배치에 끼지 않는다.
+          <div ref={visualGuardRef} className="contents" inert={inputBlocked} data-testid="wiki-html-visual-guard">
             <WikiHtmlVisualEditor
               key={screen.key}
               handleRef={visualRef}
@@ -596,11 +617,14 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             <textarea
               value={draft.html}
               onChange={(e) => session.change(e.target.value)}
-              readOnly={session.inputBlocked}
+              readOnly={inputBlocked}
               spellCheck={false}
               aria-label="HTML 소스"
               data-testid="wiki-html-source"
-              className="min-h-0 resize-none border-b bg-muted/30 p-3 font-mono text-xs leading-5 outline-none md:border-b-0 md:border-r"
+              className={cn(
+                'min-h-0 resize-none border-b bg-muted/30 p-3 font-mono text-xs leading-5 outline-none md:border-b-0 md:border-r',
+                savingInput && LOCKED_FIELD_CLASS,
+              )}
             />
             <NoteScriptFrame
               html={previewSource}
