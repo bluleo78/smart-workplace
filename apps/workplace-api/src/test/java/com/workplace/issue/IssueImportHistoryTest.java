@@ -438,10 +438,19 @@ class IssueImportHistoryTest extends IssueImportTestSupport {
     importAs(admin, m).andExpect(status().isCreated());
 
     List<ActivityEntryResponse> feed = homeActivityRepository.findRecent(userC, null, null, 20);
-    assertThat(feed).hasSize(1);
-    assertThat(feed.get(0).eventType()).isEqualTo("TITLE_CHANGED");
-    assertThat(feed.get(0).createdAt()).isEqualTo(t("2026-06-14T10:00:00+09:00").toInstant());
-    assertThat(feed.get(0).actorId()).isEqualTo(userB);
+    // 가져온 이력 1건 + 이슈 생성 1건(WP-3531).
+    assertThat(feed)
+        .extracting(ActivityEntryResponse::eventType)
+        .containsExactlyInAnyOrder("TITLE_CHANGED", "CREATED");
+    // 생성 행(WP-3531)은 가져오기가 되살린 원본 createdAt·원본 보고자로 보인다 — 가져온 시각·가져온 관리자가 아니다.
+    ActivityEntryResponse creation =
+        feed.stream().filter(a -> a.eventType().equals("CREATED")).findFirst().orElseThrow();
+    assertThat(creation.createdAt()).isEqualTo(t((String) m.get("createdAt")).toInstant());
+    assertThat(creation.actorId()).isEqualTo(reporter);
+    ActivityEntryResponse change =
+        feed.stream().filter(a -> a.eventType().equals("TITLE_CHANGED")).findFirst().orElseThrow();
+    assertThat(change.createdAt()).isEqualTo(t("2026-06-14T10:00:00+09:00").toInstant());
+    assertThat(change.actorId()).isEqualTo(userB);
     assertNoNotificationEvents();
   }
 }

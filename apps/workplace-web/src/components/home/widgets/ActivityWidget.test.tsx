@@ -54,6 +54,9 @@ test('행위자 없는 시스템 활동(워크플로우 일정, WP-2185)은 「�
   const [row] = rowTexts()
   expect(row).toContain('시스템')
   expect(row).toContain('이슈 1')
+  // WP-3531: 이슈 생성은 「수정」이 아니라 「생성」이다.
+  expect(row).toContain('생성')
+  expect(row).not.toContain('수정')
   expect(within(screen.getByTestId('activity-items')).queryByText('AI')).not.toBeInTheDocument()
 })
 

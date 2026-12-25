@@ -1313,7 +1313,7 @@ export interface NotificationToolClient {
  * 원형을 그대로 돌려주고 뷰 가공(숫자 ID 제거·이름 바꾸기)은 핸들러가 한다.
  */
 export interface HomeToolClient {
-  /** GET /me/activity — { items, nextCursor }. 내가 담당·워치하는 이슈의 최근 이력. size 는 서버가 1..50 으로 자른다. */
+  /** GET /me/activity — { items, nextCursor }. 내가 담당·워치하는 이슈의 생성(CREATED, id 음수 — WP-3531)과 최근 이력. size 는 서버가 1..50 으로 자른다. */
   getHomeActivity(params: { cursor?: string; size: number }): Promise<unknown>;
   /** GET /me/priority-items — 저장된 AI 우선순위 배치 결과(점수 내림차순) 의 items 배열. */
   getPriorityItems(): Promise<unknown>;

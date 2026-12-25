@@ -65,6 +65,8 @@ const ACTIVITY_PHRASE_OVERRIDE: Partial<Record<IssueHistoryEventType, string>> =
  * 위젯이 따로 표를 두다 시작일·마일스톤 변경이 영문 원본으로 보였다. 한 줄용 바꿔 쓰기 → 활동 기록 표 → 모르는 종류는 「수정」.
  */
 export function historyEventPhrase(type: string): string {
+  // 홈 활동 피드에만 오는 이슈 생성(WP-3531) — 이력 enum 에 없는 종류라 표에 넣지 않고 먼저 가른다.
+  if (type === 'CREATED') return '생성';
   const t = type as IssueHistoryEventType;
   return ACTIVITY_PHRASE_OVERRIDE[t] ?? HISTORY_EVENT_LABEL[t] ?? '수정';
 }
