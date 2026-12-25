@@ -53,7 +53,8 @@ public final class Departments {
 
   /**
    * 조직도로 받은 권한을 판정해 쓰는 쪽(노트 쓰기)의 공유 잠금 — 트랜잭션 끝까지 잡는다. 공유끼리는 기다리지 않고, 조직도를 바꾸는 {@link #lockTree} 와만
-   * 서로 기다려, 부서를 떠나는 변경과 겹친 쓰기가 그 커밋 뒤의 권한으로 판정된다(WP-3497). 다른 어떤 잠금보다 먼저 잡는다.
+   * 서로 기다려, 부서를 떠나는 변경과 겹친 쓰기가 그 커밋 뒤의 권한으로 판정된다(WP-3497). 드라이브 용량 잠금 말고는 다른 어떤 잠금보다 먼저 잡는다 — 올리기는
+   * 용량 → 조직도 순이다(WP-3525).
    */
   public static void lockTreeShared(DSLContext dsl, long tenantId) {
     dsl.execute("SELECT pg_advisory_xact_lock_shared(?, ?)", TREE_LOCK_CLASS, (int) tenantId);

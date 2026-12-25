@@ -16,8 +16,8 @@ import org.springframework.stereotype.Component;
  * 노트를 바꾸는 경로가 함께 쓰는 「권한 행을 잠그는」 순서(WP-3489·WP-3498). 잠금 순서는 조직도 트리 공유 락(WP-3497) → 호출자
  * 소속(membership) 행 FOR SHARE(WP-3512) → 스페이스 트리 락(id 순) → 공간 행 KEY SHARE(id 순) → 스페이스 id 순으로 [부서 행
  * FOR SHARE → 호출자 직접 멤버 행 FOR SHARE]({@link WikiPermissions#lockMembership}) 이고, 공유 행·노트 행은 부르는 쪽이
- * 그 뒤에 잠근다. 저장({@link WikiShareAccess#lockForEdit})은 저장끼리 줄 서지 않게 조직도·소속 행·스페이스 트리 락 없이 공간·부서·멤버 행
- * 잠금만 쓴다. 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션 안에서 부른다.
+ * 그 뒤에 잠근다. 저장({@link WikiShareAccess#lockForEdit})은 저장끼리 줄 서지 않게 소속 행·스페이스 트리 락 없이 조직도 트리 공유 락 →
+ * 공간·부서·멤버 행 → 토큰의 공유 행 FOR SHARE → 노트 행만 쓴다(WP-3525). 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션 안에서 부른다.
  *
  * <p>조직도 트리 락을 잡는 경로에서 그것이 맨 앞이어야 하는 까닭: 조직도 변경은 그 배타 락을 쥔 채 커밋 직전에 공유 행, 프로젝트·공간·부서 행을 잠근다. 노트 쪽이
  * 그중 하나라도 쥐고 조직도 락을 기다리면 교착한다.
@@ -110,10 +110,15 @@ class WikiEditorLocks {
    * @throws WikiForbiddenException 정지됐거나 이 워크스페이스 소속이 없는 호출자
    */
   void lockCaller(long callerId) {
-    groups.lockDepartmentTreeShared(TenantContext.require());
+    lockDepartments();
     if (!memberships.lockActive(callerId)) {
       throw new WikiForbiddenException("이 워크스페이스의 활성 구성원만 노트를 바꿀 수 있습니다");
     }
+  }
+
+  /** 조직도 트리 공유 락(WP-3497) — 커밋 전인 부서 이탈을 기다린다. 다른 행·트리 잠금보다 먼저 잡는다. */
+  void lockDepartments() {
+    groups.lockDepartmentTreeShared(TenantContext.require());
   }
 
   /** 한 스페이스의 공간 행과 호출자 멤버 행을 잠근다(WP-3498). 판정하지 않는다 — 부르는 쪽이 잠근 뒤에 한다. */

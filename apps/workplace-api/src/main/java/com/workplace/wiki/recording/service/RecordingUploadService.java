@@ -128,7 +128,7 @@ public class RecordingUploadService {
     quota.lockTenant();
     // 올리는 중인 녹음은 아직 file 행이 없어 사용량에 안 잡힌다 — 선언 크기를 더해 본다.
     quota.assertWithinQuotaLocked(size + recordings.sumUploadingBytes());
-    // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 다시 본다(WP-3458). 잠금 순서는 용량 → 공간·멤버 → 노트.
+    // 겹친 이동·삭제를 기다려 옮겨진 뒤의 권한으로 다시 본다(WP-3458). 용량 잠금 뒤에 부른다.
     long spaceId = access.lockForEdit(callerId, pageId);
     if (recordings.countByPage(pageId) >= maxPerPage) {
       throw RecordingException.limit(maxPerPage);
@@ -252,8 +252,8 @@ public class RecordingUploadService {
   private record Completion(RecordingResponse response, RuntimeException rejected) {}
 
   private Completion completeLocked(long callerId, long recordingId) {
-    // 잠금 순서는 용량 → 공간·멤버 → 노트 → 녹음이라(WP-3458) 먼저 잠그지 않고 읽는다. 녹음 행을 쥔 채 노트 행을 기다리면 노트 → 녹음 순으로 잠그는 쪽과
-    // 교착한다.
+    // 녹음 행은 노트 행 뒤에 잠그므로(잠금 순서는 RecordingAccess#lockForEdit, WP-3458) 먼저 잠그지 않고 읽는다.
+    // 녹음 행을 쥔 채 노트 행을 기다리면 노트 → 녹음 순으로 잠그는 쪽과 교착한다.
     RecordingRow found = recordings.find(recordingId).orElseThrow(() -> notFound(recordingId));
     requireUploader(callerId, found);
     // 이미 완료한 녹음은 바꿀 것이 없어 잠그지 않는다.

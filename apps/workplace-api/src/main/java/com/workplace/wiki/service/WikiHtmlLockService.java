@@ -13,7 +13,6 @@ import com.workplace.wiki.outbound.WikiDomainEvents.WikiHtmlLockChangedEvent;
 import com.workplace.wiki.repository.WikiHtmlLockRepository;
 import com.workplace.wiki.repository.WikiHtmlLockRepository.LockRow;
 import com.workplace.wiki.repository.WikiHtmlLockRepository.PageBasis;
-import com.workplace.wiki.repository.WikiPageRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -44,7 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
  * </ul>
  *
  * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다. 「편집」과 편집 중 신호는 노트 행을 쥔 뒤
- * 판정해, 겹친 스페이스 이동이 끝난 뒤의 역할을 따른다(WP-3458). 강제 풀기도 노트 행을 쥔 뒤 소유자를 확인한다(WP-3468).
+ * 판정해, 겹친 스페이스 이동이 끝난 뒤의 역할을 따른다(WP-3458). 강제 풀기도 소유자를 주는 멤버 행과 노트 행을 쥔 뒤 소유자를 확인해, 겹친 이동(WP-3468)과
+ * 소유자 강등·내보내기(WP-3525)가 끝난 뒤의 역할을 따른다.
  */
 @Service
 @RequiredArgsConstructor
@@ -54,10 +54,8 @@ public class WikiHtmlLockService {
 
   private final WikiHtmlLockRepository locks;
   private final WikiPermissions perms;
-  // WP-3458: 편집 시작·편집 중 신호는 노트 행을 쥐고 지금 스페이스의 권한으로 판정한다.
+  // WP-3458·WP-3525: 편집 시작·편집 중 신호·강제 풀기는 권한과 노트 행을 잠그고 지금 스페이스의 권한으로 판정한다.
   private final WikiShareAccess shareAccess;
-  // WP-3468: 강제 풀기는 노트 행을 쥐고 지금 스페이스의 소유자를 확인한다.
-  private final WikiPageRepository pages;
   private final WikiHtmlLockClock clock;
   private final ApplicationEventPublisher publisher;
 
@@ -155,7 +153,8 @@ public class WikiHtmlLockService {
 
   /**
    * 「잠금 풀기」 — 스페이스 소유자가 남의 잠금을 강제로 푼다(편집하던 사람의 임시 저장본은 남긴다 — 다음 「편집」 때 이어 고칠 수 있게). 소유자가 아니면 403.
-   * 겹친 이동의 커밋을 기다려 옮겨진 스페이스의 소유자만 풀 수 있다(WP-3468).
+   * 겹친 이동의 커밋을 기다려 옮겨진 스페이스의 소유자만 풀 수 있고(WP-3468), 겹친 소유자 강등·내보내기의 커밋도 기다려 바뀐 권한으로 판정한다(WP-3525).
+   * 옮겨 간 스페이스의 권한이 마침 바뀌는 중이면 409(다시 시도).
    *
    * <p>holderId(확인 창에 보인 사람)가 있으면 그 사람의 잠금만 푼다(WP-3506) — 확인한 것은 「그 사람의 편집」이라, 그사이 다시 시작한 편집도 푼다.
    * 다른 사람이 살아 있는 잠금을 쥐고 있으면 409({@link WikiHtmlLockedException}), 아무도 없으면(저장·취소·만료) 그대로 끝낸다. null
@@ -163,10 +162,9 @@ public class WikiHtmlLockService {
    */
   @Transactional
   public void forceRelease(long callerId, long pageId, Long holderId) {
-    // 소유자가 아닌 사람은 행 잠금을 기다리지 않고 바로 거절한다.
-    requireHtml(callerId, pageId, "OWNER");
-    pages.lockSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
-    // 기다리는 사이 다른 스페이스로 옮겨졌을 수 있어, 행을 쥔 지금 스페이스의 소유자인지 다시 확인한다(WP-3468).
+    // 겹친 소유자 강등·내보내기·이동·삭제의 커밋을 기다려 그 뒤의 권한으로 판정한다(WP-3468·WP-3525). 소유자가 아닌 사람은 기다리지 않고 바로
+    // 거절된다. 공유 화면에서는 풀 수 없다 — 토큰 없음.
+    shareAccess.lockForRole(pageId, callerId, null, "OWNER");
     requireHtml(callerId, pageId, "OWNER");
     boolean released =
         holderId == null ? locks.releaseAny(pageId) : locks.releaseHeldBy(pageId, holderId);

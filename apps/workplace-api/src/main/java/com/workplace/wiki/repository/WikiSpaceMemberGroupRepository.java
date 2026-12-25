@@ -84,7 +84,7 @@ public class WikiSpaceMemberGroupRepository {
 
   /**
    * 조직도 트리의 공유 잠금({@link Departments#lockTreeShared}, WP-3497) — 부서를 떠나는 변경과 겹친 노트 쓰기가 그 커밋 뒤의 권한으로
-   * 판정되게 한다. 트랜잭션 끝까지 남고, 다른 어떤 잠금보다 먼저 잡는다.
+   * 판정되게 한다. 트랜잭션 끝까지 남고, 용량 잠금 말고는 다른 어떤 잠금보다 먼저 잡는다(까닭은 {@code WikiShareAccess#lockForRole}).
    */
   public void lockDepartmentTreeShared(long tenantId) {
     Departments.lockTreeShared(dsl, tenantId);
