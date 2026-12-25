@@ -99,6 +99,18 @@ public class WikiSpaceMemberGroupRepository {
   }
 
   /**
+   * {@link #lockForShare} 를 기다리지 않고 시도한다(SKIP LOCKED, WP-3498) — 노트 행을 쥔 채 부르는 쪽이 쓴다.
+   *
+   * @return 부서 행을 모두 잠갔으면 true(부서 행이 없어도 true)
+   */
+  public boolean tryLockForShare(long spaceId) {
+    int locked = rowsInLockOrder(spaceId).forShare().skipLocked().fetch().size();
+    // 건너뛴 행은 결과에서 빠지므로, 잠금 없이 다시 센 수와 견준다.
+    return locked
+        == dsl.fetchCount(WIKI_SPACE_MEMBER_GROUP, WIKI_SPACE_MEMBER_GROUP.SPACE_ID.eq(spaceId));
+  }
+
+  /**
    * {@link #lockForShare} 와 같은 행을 같은 순서(group_id)로 바꾸려고 잠근다(FOR UPDATE, WP-3489) — 여러 부서 행을 고치는
    * 프로젝트 멤버 맞추기가 쓴다. 부서 행을 고치지 않아도 직접 「보기」 멤버를 새로 넣을 때는 겹친 권한 판정을 기다리게 하려고 잠근다.
    */

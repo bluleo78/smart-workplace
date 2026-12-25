@@ -44,9 +44,10 @@ public class WikiSpaceRepository {
   }
 
   /**
-   * 노트 만들기·옮기기·삭제·공유 변경과 멤버 맞추기 전에 공간 행을 KEY SHARE 로 잠근다(WP-579·WP-3489). 스페이스 삭제(lockForDelete 의
-   * FOR UPDATE)와만 충돌하고 공간 행의 다른 갱신과는 충돌하지 않는다 — 삭제가 먼저면 그 커밋을 기다렸다 없는 공간으로 끝나고, 저장이 먼저면 삭제가 이 커밋을
-   * 기다린다. 첫 공유 저장이 FK 로 공간 행에 KEY SHARE 를 거는 시점이 공유 행 잠금보다 늦어 삭제(공간 → 공유 순)와 교착하던 순서를 맨 앞으로 당긴다.
+   * 노트 만들기·저장·옮기기·삭제·공유 변경과 멤버 맞추기 전에 공간 행을 KEY SHARE 로 잠근다(WP-579·WP-3489·WP-3498). 스페이스
+   * 삭제(lockForDelete 의 FOR UPDATE)와만 충돌하고 공간 행의 다른 갱신과는 충돌하지 않는다 — 삭제가 먼저면 그 커밋을 기다렸다 없는 공간으로 끝나고,
+   * 저장이 먼저면 삭제가 이 커밋을 기다린다. 첫 공유 저장이 FK 로 공간 행에 KEY SHARE 를 거는 시점이 공유 행 잠금보다 늦어 삭제(공간 → 공유 순)와 교착하던
+   * 순서를 맨 앞으로 당긴다.
    */
   public void lockForKeyShare(long spaceId) {
     dsl.select(WIKI_SPACE.ID)
@@ -54,6 +55,21 @@ public class WikiSpaceRepository {
         .where(WIKI_SPACE.ID.eq(spaceId))
         .forKeyShare()
         .execute();
+  }
+
+  /**
+   * {@link #lockForKeyShare} 와 같은 잠금을 기다리지 않고 시도한다(SKIP LOCKED, WP-3498) — 노트 행을 쥔 채 부르는 쪽이 쓴다.
+   *
+   * @return 잠갔으면 true. 삭제가 쥐고 있거나 없는 공간이면 false
+   */
+  public boolean tryLockForKeyShare(long spaceId) {
+    return dsl.select(WIKI_SPACE.ID)
+        .from(WIKI_SPACE)
+        .where(WIKI_SPACE.ID.eq(spaceId))
+        .forKeyShare()
+        .skipLocked()
+        .fetchOptional()
+        .isPresent();
   }
 
   /** 공간 행 삭제 — 멤버·페이지와 그 하위 행(판·참조·첨부 매핑·동기화 문서·본문 기록)은 FK CASCADE 로 함께 지워진다(WP-580). */
@@ -149,7 +165,10 @@ public class WikiSpaceRepository {
         .fetchOptional(r -> new TypeAndLink(r.value1(), r.value2()));
   }
 
-  /** 연결할 공간 행을 FOR UPDATE 로 잠근다(WP-1480) — 사람의 멤버 편집 가드(FOR SHARE)와 다른 프로젝트의 동시 연결을 이 연결 뒤로 세운다. */
+  /**
+   * 연결할 공간 행(과 물러나는 자동 공간 행)을 FOR UPDATE 로 잠근다(WP-1480) — 사람의 멤버 편집 가드(FOR SHARE)·노트 저장(KEY
+   * SHARE)·다른 프로젝트의 동시 연결과 차례를 세운다.
+   */
   public void lockForLink(long spaceId) {
     dsl.select(WIKI_SPACE.ID)
         .from(WIKI_SPACE)
