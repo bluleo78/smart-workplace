@@ -3,13 +3,16 @@
 // URL 상태·입력값이라 브라우저 없이 판정된다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { Link } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { MAIL_PAGE_SIZE } from '@/lib/mailListPages'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
 import { stubFirstVisitSentinel } from '@/test/firstVisitSentinel'
+import { goBack, goForward } from '@/test/history'
 import { renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate } from '@/test/loadErrorRetry'
+import { controlOnline } from '@/test/offline'
 import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
@@ -162,12 +165,9 @@ const unreadCountsOff = () => HttpResponse.json(unreadCounts({ classificationAct
 /** 부재 단언 전에 안내 영역의 「한 틱 뒤 채우기」가 지나가게 한다. */
 const passAnnounceTick = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 
-/** 알림을 누른 것과 같은 주소 이동 — idx 가 있으면 앱 안에서 쌓인 항목(닫으면 뒤로), 없으면 처음부터 열린 항목(닫으면 주소만 바꿈). */
-const openByNotification = (idx?: number) =>
-  act(() => {
-    window.history.pushState(idx == null ? null : { usr: null, key: 'notification', idx }, '', '/mail/1?messageId=10')
-    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
-  })
+/** 알림 누름 — 앱은 알림을 라우터 navigate(PUSH)로 연다(AppLayout 의 push-navigate). renderMail 의 extra 로 넣는다. */
+const notification = <Link to="/mail/1?messageId=10">새 메일 알림</Link>
+const openByNotification = () => fireEvent.click(screen.getByRole('link', { name: '새 메일 알림' }))
 
 test('메일함을 옮기면 새 메일함의 건수를 읽는다 (WP-3417)', async () => {
   const { user } = renderMail('/mail/1', {
@@ -327,6 +327,7 @@ test('메일 화면에서 임시보관함을 거쳐 보낸편지함으로 옮기
 
 test('임시보관함에 있다가 알림으로 메일을 바로 열면 건수를 읽지 않는다 (WP-3417)', async () => {
   const { location } = renderMail('/mail/1?folder=drafts', {
+    extra: notification,
     accounts: [mailAccount({ classificationActive: false })],
     handlers: [
       viewListHandler(),
@@ -336,7 +337,7 @@ test('임시보관함에 있다가 알림으로 메일을 바로 열면 건수�
     ],
   })
   await screen.findByTestId('mail-folder-sent')
-  // 알림 누름과 같은 주소 이동 — 목록 화면이 messageId 를 든 채 새로 뜬다.
+  // 목록 화면이 messageId 를 든 채 새로 뜬다.
   openByNotification()
   await screen.findByTestId('mail-detail')
   await screen.findByText('전체 4')
@@ -349,14 +350,11 @@ test('임시보관함에 있다가 알림으로 메일을 바로 열면 건수�
 /** 분류를 쓰는 계정의 업무 보기에서 시작하는 화면. */
 const classifiedHandlers = () => [viewListHandler(), holdOlder, http.get('/api/v1/mail/messages/10', () => HttpResponse.json(detail({ id: 10 })))]
 
-test.each([
-  ['뒤로 가는 닫기', 1],
-  ['주소만 바꾸는 닫기', undefined],
-])('분류를 쓰는 계정에서 알림으로 메일을 열고 닫아도 건수를 읽지 않는다 — %s (WP-3417)', async (_, idx) => {
-  const { user, location } = renderMail('/mail/1', { handlers: classifiedHandlers() })
+test('분류를 쓰는 계정에서 알림으로 메일을 열고 닫아도 건수를 읽지 않는다 (WP-3417)', async () => {
+  const { user, location } = renderMail('/mail/1', { extra: notification, handlers: classifiedHandlers() })
   await screen.findByText('업무 1')
   const { records, stop } = recordAnnouncements(screen.getByTestId('mail-list-result-status'))
-  openByNotification(idx)
+  openByNotification()
   await screen.findByTestId('mail-detail')
   await screen.findByText('전체 4')
   await passAnnounceTick()
@@ -368,14 +366,30 @@ test.each([
   stop()
 })
 
-test('알림으로 연 메일을 둔 채 다른 메일함을 누르면 건수를 읽는다 (WP-3417)', async () => {
-  const { user } = renderMail('/mail/1', { handlers: classifiedHandlers() })
+test('주소로 처음부터 연 메일을 닫아도 건수를 읽지 않는다 (WP-3417)', async () => {
+  const { user, location } = renderMail('/mail/1?messageId=10', { handlers: classifiedHandlers() })
+  await screen.findByTestId('mail-detail')
+  await screen.findByText('전체 4')
+  const { records, stop } = recordAnnouncements(screen.getByTestId('mail-list-result-status'))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(location()).toBe('/mail/1'))
   await screen.findByText('업무 1')
-  openByNotification(1)
+  await passAnnounceTick()
+  expect(records).toEqual([])
+  stop()
+})
+
+test('알림으로 연 메일을 둔 채 다른 메일함을 누르거나 뒤로 가기로 돌아오면 건수를 읽는다 (WP-3417)', async () => {
+  const { user, location } = renderMail('/mail/1', { extra: notification, handlers: classifiedHandlers() })
+  await screen.findByText('업무 1')
+  openByNotification()
   await screen.findByText('전체 4')
   const { records, stop } = recordAnnouncements(screen.getByTestId('mail-list-result-status'))
   await user.click(screen.getByTestId('mail-folder-sent'))
   await waitFor(() => expect(records).toContainEqual(['메일 2건 이상', 'polite']))
+  await goBack()
+  expect(location()).toBe('/mail/1?messageId=10')
+  await waitFor(() => expect(records).toContainEqual(['메일 4건 이상', 'polite']))
   stop()
 })
 
@@ -383,6 +397,7 @@ test('알림으로 연 메일을 둔 채 다른 메일함을 누르면 건수를
 async function openFolder(
   list: (sp: URLSearchParams) => ReturnType<typeof summary>[],
   sync: () => Response | Promise<Response> = () => HttpResponse.json({ running: false, fetched: 0, saved: 0 }),
+  beforeOpen?: (view: ReturnType<typeof renderMail>) => void | Promise<void>,
 ) {
   const view = renderMail('/mail/1', {
     handlers: [
@@ -397,6 +412,7 @@ async function openFolder(
     ],
   })
   const folderButton = await screen.findByTestId('mail-box-5')
+  await beforeOpen?.(view)
   const recorded = recordAnnouncements(screen.getByTestId('mail-list-result-status'))
   await view.user.click(folderButton)
   return { ...view, ...recorded }
@@ -484,4 +500,155 @@ test('업무 목록에서 메일을 연 채 「안 읽은 메일만」이나 검
   await waitFor(() => expect(requested.some((sp) => sp.get('query') === '회의')).toBe(true))
   // 어느 요청도 받은편지함 전체(category 없음)로 바뀌지 않았다.
   expect(requested.filter((sp) => sp.get('category') !== '업무').map(String)).toEqual([])
+})
+
+/** 메일 두 통(10·11)이 있고 10 을 열 수 있는 화면. */
+const twoMailHandlers = () => [
+  http.get('/api/v1/mail/accounts/1/messages', () => HttpResponse.json([summary({ id: 10 }), summary({ id: 11, subject: '둘째' })])),
+  holdOlder,
+  http.get('/api/v1/mail/messages/10', () => HttpResponse.json(detail({ id: 10 }))),
+]
+
+test.each(['목록에서', '알림으로'])('%s 연 메일을 닫아도 그사이 바꾼 거르기·검색이 남는다 (WP-3417)', async (how) => {
+  const { user, location } = renderMail('/mail/1', {
+    extra: notification,
+    handlers: twoMailHandlers(),
+  })
+  const open = async () => {
+    await screen.findByTestId('mail-row-10')
+    if (how === '알림으로') openByNotification()
+    else await user.click(screen.getByTestId('mail-row-10'))
+    await screen.findByTestId('mail-detail')
+  }
+  const closeTo = async (path: string) => {
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(location()).toBe(path))
+    await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  }
+  await open()
+  await user.click(screen.getByTestId('mail-unread-toggle'))
+  await waitFor(() => expect(location()).toContain('unread=true'))
+  await closeTo('/mail/1?unread=true')
+  // 표식은 닫으며 지워져, 거르기를 바꾸지 않고 다시 연 메일은 뒤로 가기로 닫힌다.
+  expect(window.history.state.usr).toBeNull()
+  // 닫은 뒤 브라우저 뒤로 가기는 닫은 메일을 다시 열지 않고 열기 전 목록으로 간다.
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/mail/1'))
+  expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument()
+  await open()
+  fireEvent.change(screen.getByTestId('mail-search'), { target: { value: 'abc' } })
+  await waitFor(() => expect(location()).toContain('q=abc'))
+  await closeTo('/mail/1?q=abc')
+})
+
+// WP-3522 — 지우며 닫을 때도 Esc 와 같은 규칙을 따른다.
+test('메일을 연 채 「안 읽은 메일만」을 켜고 삭제하면 한 번에 닫히고 거르기는 켜진 채 남는다 (WP-3417)', async () => {
+  const { user, location } = renderMail('/mail/1', {
+    handlers: twoMailHandlers(),
+  })
+  await user.click(await screen.findByTestId('mail-row-10'))
+  await screen.findByTestId('mail-detail')
+  await user.click(screen.getByTestId('mail-unread-toggle'))
+  await waitFor(() => expect(location()).toBe('/mail/1?messageId=10&unread=true'))
+  await user.click(screen.getByTestId('mail-trash'))
+  await waitFor(() => expect(location()).toBe('/mail/1?unread=true'))
+  await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  expect(screen.getByTestId('mail-unread-toggle')).toHaveAttribute('aria-pressed', 'true')
+  // 뒤로 가도 지운 메일이 다시 열리지 않는다.
+  await goBack()
+  await waitFor(() => expect(location()).toBe('/mail/1'))
+  expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument()
+})
+
+test('알림으로 연 메일을 닫은 뒤 앞으로 가기로 다시 열면 읽지 않고, 연 채 옮겨 간 메일함에 앞으로 가면 읽는다 (WP-3417)', async () => {
+  const { user, location } = renderMail('/mail/1', { extra: notification, handlers: classifiedHandlers() })
+  await screen.findByText('업무 1')
+  const { records, stop } = recordAnnouncements(screen.getByTestId('mail-list-result-status'))
+  openByNotification()
+  await screen.findByText('전체 4')
+  await goBack()
+  await screen.findByText('업무 1')
+  await goForward()
+  await screen.findByText('전체 4')
+  await passAnnounceTick()
+  expect(records).toEqual([])
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await waitFor(() => expect(records).toContainEqual(['메일 2건 이상', 'polite']))
+  await goBack()
+  await waitFor(() => expect(records).toContainEqual(['메일 4건 이상', 'polite']))
+  records.length = 0
+  await goForward()
+  await waitFor(() => expect(location()).toContain('folder=sent'))
+  await waitFor(() => expect(records).toContainEqual(['메일 2건 이상', 'polite']))
+  stop()
+})
+
+test('빈 서버 메일함을 가져오는 중에 거른 뒤 실패하면 실패 안내 하나만 읽고, 거르기를 끄면 지금 상태를 읽는다 (WP-3417)', async () => {
+  const sync = gate()
+  let rows = 0
+  let failing = true
+  const { user, records, stop } = await openFolder(() => folderRows(rows), async () => {
+    await sync.promise
+    if (failing) return HttpResponse.json({ message: 'x' }, { status: 500 })
+    rows = 5
+    return HttpResponse.json({ running: false, fetched: 5, saved: 5 })
+  })
+  const emptyStatus = within(await screen.findByTestId('mail-box-empty')).getByRole('status')
+  await user.click(screen.getByTestId('mail-unread-toggle'))
+  await waitFor(() => expect(screen.getByTestId('mail-unread-toggle')).toHaveAttribute('aria-pressed', 'true'))
+  sync.release()
+  await waitFor(() => expect(emptyStatus).toHaveTextContent('메일함을 가져오지 못했습니다'))
+  await passAnnounceTick()
+  expect(records).toEqual([])
+  await user.click(screen.getByTestId('mail-unread-toggle'))
+  await waitFor(() => expect(records).toEqual([['메일함을 가져오지 못했습니다', 'polite']]))
+  // 실패를 읽었어도 다시 가져오면 그 건수를 읽는다.
+  failing = false
+  await user.click(screen.getByTestId('mail-box-refresh'))
+  await waitFor(() => expect(records).toContainEqual(['메일 5건', 'polite']))
+  stop()
+})
+
+const { goOffline, goOnline } = controlOnline()
+
+test('메일이 일부 있는 서버 메일함을 연결이 끊긴 채 다시 열면 지금 건수를 한 번 읽는다 (WP-3417)', async () => {
+  let rows = 2
+  const { user, records, stop } = await openFolder(() => folderRows(rows), undefined, ({ queryClient }) => {
+    // 테스트 기본값(always)은 끊겨도 보내므로 앱과 같은 기본값으로 되돌린다.
+    queryClient.setDefaultOptions({ ...queryClient.getDefaultOptions(), mutations: { retry: false } })
+  })
+  await waitFor(() => expect(records).toEqual([['메일 2건', 'polite']]))
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await screen.findByText('프로젝트 회의 안내')
+  records.length = 0
+  goOffline()
+  await user.click(screen.getByTestId('mail-box-5'))
+  await screen.findByText('프로젝트함 2')
+  const counts = () => records.filter(([text]) => text !== '')
+  await waitFor(() => expect(counts()).toEqual([['메일 2건', 'polite']]))
+  // 다시 연결돼 가져오면 문구만 소리 없이 맞춘다 — 두 번 읽지 않는다.
+  rows = 5
+  goOnline()
+  await waitFor(() => expect(counts().at(-1)).toEqual(['메일 5건', 'off']))
+  expect(counts().filter(([, live]) => live === 'polite')).toHaveLength(1)
+  stop()
+})
+
+test.each([
+  ['메일이 있는', 2],
+  ['빈', 0],
+])('가져오기에 실패한 %s 서버 메일함에서 검색·안 읽은 메일만의 0건을 읽는다 (WP-3417)', async (_, rows) => {
+  const { user, records, stop } = await openFolder(
+    (sp) => (sp.get('query') || sp.get('unreadOnly') === 'true' || sp.get('unread') === 'true' ? [] : folderRows(rows)),
+    () => HttpResponse.json({ message: 'x' }, { status: 500 }),
+  )
+  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 가져오지 못했습니다'))
+  const input = screen.getByTestId('mail-search')
+  fireEvent.change(input, { target: { value: '없는말' } })
+  await waitFor(() => expect(records).toContainEqual(['검색 결과가 없습니다.', 'polite']))
+  fireEvent.change(input, { target: { value: '' } })
+  await waitFor(() => expect(screen.getByTestId('mail-search')).toHaveValue(''))
+  await user.click(screen.getByTestId('mail-unread-toggle'))
+  await waitFor(() => expect(records).toContainEqual(['읽지 않은 메일이 없습니다.', 'polite']))
+  stop()
 })

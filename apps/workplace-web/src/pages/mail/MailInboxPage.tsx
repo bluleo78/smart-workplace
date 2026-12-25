@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, MoreHorizontal, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, ZoomIn } from 'lucide-react'
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { AiContent } from '@/components/ai/AiContent'
@@ -55,7 +55,7 @@ import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { isEscapeForInnerOverlay, isPlainEscape, isTextEntryTarget } from '@/lib/escapeOverlay'
 import { formatDateTime, formatRelativeTime } from '@/lib/formatters'
-import { currentHistoryState, hasOpenMark, parseId } from '@/lib/historyParam'
+import { currentHistoryIdx, currentHistoryState, hasOpenMark, liveSearchParams, parseId, withCloseInPlace } from '@/lib/historyParam'
 import { closeFocusViewKey, pickCloseFocusRowId } from '@/lib/mailCloseFocus'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
 import { confidentialDisplaySubject, mailDisplaySubject } from '@/lib/mailConfidentialSubject'
@@ -1194,21 +1194,35 @@ function mailListResultText(count: number | undefined, searching: boolean, unrea
 }
 
 /**
+ * WP-3417 목록의 거르기(안 읽은 메일만)·검색어를 바꾸는 이동의 옵션. 메일이 열려 있으면
+ * - 열림 마크를 이어 주고(잃으면 링크로 연 메일로 보여 보기가 받은편지함 전체로 바뀐다) 제자리 닫기 표식을 단다(닫을 때 방금 바꾼
+ *   거르기까지 되돌아가지 않게).
+ * - 새 칸을 쌓지 않고 바꿔 쓴다 — 쌓으면 닫은 뒤 브라우저 뒤로 가기가 닫은(지운) 메일을 다시 연다.
+ */
+function listFilterNavigation(params: URLSearchParams, state: unknown) {
+  return params.has('messageId') ? { replace: true, state: withCloseInPlace(state, 'messageId') } : { state }
+}
+
+/**
  * WP-3417 사용자가 메일 보기를 옮긴 횟수 — 목록 결과 안내의 조건 키에 넣어, 옮긴 때만 새 건수를 읽게 한다.
  * urlViewKey 는 분류가 켜졌다고 보고 주소만으로 해석한 key, viewKey 는 실제 화면의 key 다. **둘 다** 달라졌을 때만 센다.
  * - viewKey 만 바뀜: 주소는 그대로인데 분류 사용 여부가 뒤늦게 정해졌다(업무→받은편지함). 사용자가 옮긴 것이 아니라 읽지 않는다.
  * - urlViewKey 만 바뀜: 분류가 꺼진 계정은 주소가 바뀌어도(알림으로 연 메일 닫기) 같은 목록이다. 읽지 않는다.
- * 링크·알림으로 메일을 열고 닫으며 바뀐 보기(업무 ↔ 받은편지함 전체)도 세지 않는다 — linkOpened 가 켜지는 이동은 열기,
- * 꺼지는 이동은 뒤로(POP)·주소 바꾸기(REPLACE)면 닫기다. 연 채로 다른 메일함을 누른 이동(PUSH)은 센다.
+ * 링크·알림으로 메일을 열고 닫으며 바뀐 보기(업무 ↔ 받은편지함 전체)도 세지 않는다. 열린 칸 바로 앞이 연 곳, 바로 뒤가 연 채로
+ * 옮겨 간 곳이므로 방문 기록에서 움직인 방향으로 가른다 — 앞으로(또는 제자리) 가며 열리면 열기, 뒤로(또는 제자리) 가며 닫히면 닫기다.
+ * 연 채로 다른 메일함에 간 이동과 거기서 뒤로 가기로 돌아온 이동은 반대 방향이라 센다.
  * 렌더 중 상태 맞추기(이 파일의 kept·nextPage 와 같은 패턴).
  */
-function useMailViewMoves(urlViewKey: string, viewKey: string, linkOpened: boolean): number {
-  const navigationType = useNavigationType()
-  const [last, setLast] = useState({ urlViewKey, viewKey, linkOpened, moves: 0 })
-  if (last.urlViewKey !== urlViewKey || last.viewKey !== viewKey || last.linkOpened !== linkOpened) {
-    const openedOrClosed = linkOpened ? !last.linkOpened : last.linkOpened && navigationType !== 'PUSH'
+function useMailViewMoves(urlViewKey: string, viewKey: string, linkOpened: boolean, locationKey: string): number {
+  const [last, setLast] = useState(() => ({ urlViewKey, viewKey, linkOpened, locationKey, idx: currentHistoryIdx() ?? 0, moves: 0 }))
+  if (
+    last.urlViewKey !== urlViewKey || last.viewKey !== viewKey || last.linkOpened !== linkOpened || last.locationKey !== locationKey
+  ) {
+    // 위치 번호는 그려진 위치가 바뀐 렌더에서만 읽는다 — 다음 이동이 화면에 닿기 전에 미리 읽으면 방향을 잃는다.
+    const idx = last.locationKey === locationKey ? last.idx : (currentHistoryIdx() ?? 0)
+    const openedOrClosed = linkOpened ? !last.linkOpened && idx >= last.idx : last.linkOpened && idx <= last.idx
     const moved = last.urlViewKey !== urlViewKey && last.viewKey !== viewKey && !openedOrClosed
-    setLast({ urlViewKey, viewKey, linkOpened, moves: moved ? last.moves + 1 : last.moves })
+    setLast({ urlViewKey, viewKey, linkOpened, locationKey, idx, moves: moved ? last.moves + 1 : last.moves })
   }
   return last.moves
 }
@@ -1281,6 +1295,20 @@ function withoutDraft(m: ReadonlyMap<number, MailIssueDraft>, id: number): Reado
 }
 
 /**
+ * WP-3417 서버 메일함 빈 상태(EmptyState role="status")가 지금 조건에서 이미 읽혔는지. 그 노드는 글이 바뀔 때만 읽히므로,
+ * 조건 키가 같은 동안 보이는 글(shown, 빈 상태가 없으면 null)이 바뀌었는지를 기억한다. 거르기를 바꿔 키만 달라지면 읽히지 않은 것이다.
+ * 빈 상태가 새로 나타난 것(null → 글)도 글이 바뀐 것이 아니라 세지 않는다 — 결과 안내가 읽는다. 렌더 중 상태 맞추기(kept·nextPage 와 같은 패턴).
+ */
+function useFolderEmptyRead(conditionKey: string, shown: string | null): boolean {
+  const [last, setLast] = useState({ conditionKey, shown, read: false })
+  if (last.conditionKey === conditionKey && last.shown === shown) return last.read
+  const changed = last.shown != null && last.shown !== shown
+  const read = shown != null && (changed || (last.conditionKey === conditionKey && last.read))
+  setLast({ conditionKey, shown, read })
+  return read
+}
+
+/**
  * 받은편지함/보낸편지함 — 좌측 메시지 목록(검색·동기화) + 우측 본문(마스터-디테일).
  * 계정은 /mail/:accountId 로 선택하며, accountId 가 없으면 첫 계정으로 리다이렉트한다.
  * 폴더 토글: ?folder=sent → SENT, 기본 INBOX.
@@ -1293,19 +1321,13 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // 검색 입력 draft — 타이핑은 즉시 반영하되 URL(및 그 값을 쓰는 useMailMessages 쿼리)은
   // 300ms debounce 후에만 갱신해 키 입력마다 목록 API 가 재요청되지 않게 한다(#814).
   // 내가 쓴 q 가 되돌아올 때 더 친 글자를 덮지 않는 것까지 연락처·이슈 필터와 같은 공용 훅이 맡는다(WP-1003).
-  const { draft: searchDraft, setDraft: setSearchDraft } = useSearchDraft(search, (value) =>
-    setParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev)
-        if (value) sp.set('q', value)
-        else sp.delete('q')
-        return sp
-      },
-      // 열린 메일의 열림 마크를 이어 준다 — 잃으면 링크로 연 메일로 보여 보기가 받은편지함 전체로 바뀐다(WP-3417).
-      // debounce 뒤에 쓰므로 렌더 때의 값이 아니라 지금 항목의 state 를 읽는다.
-      { replace: true, state: currentHistoryState() },
-    ),
-  )
+  const { draft: searchDraft, setDraft: setSearchDraft } = useSearchDraft(search, (value) => {
+    // debounce 뒤에 쓰므로 렌더 때의 값이 아니라 지금 항목의 주소·state 를 함께 읽는다 — 한쪽만 읽으면 메일이 막 닫혔을 때 어긋난다.
+    const sp = liveSearchParams()
+    if (value) sp.set('q', value)
+    else sp.delete('q')
+    setParams(sp, { ...listFilterNavigation(sp, currentHistoryState()), replace: true })
+  })
   // 열린 메일 = URL ?messageId(상태의 단일 원천, WP-206). 행 클릭은 push 라 시스템 뒤로가기가 상세만 닫는다.
   // 홈 위젯 딥링크(#447)·푸시 알림도 같은 키 — 마운트 1회 읽기가 아니라 URL 실시간 파생이라 forward 재열림도 자연스럽다.
   // MAIL_DETAIL_PARAM: 다른 메일로 바꿀 때 앞 메일의 첨부 뷰어 키(?preview, WP-280)도 함께 지운다.
@@ -1350,6 +1372,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     resolveMailView(params, true, viewOptions).key,
     view.key,
     isLinkOpenedMail(params, inAppSelection),
+    location.key,
   )
   const crumbItems = mailBreadcrumbItems(view, Number(accountId), params, search !== '')
   const folderView = view.kind === 'folder'
@@ -1863,18 +1886,24 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // WP-3417 아직 확정되지 않은 결과 — 그 조건의 첫 안내만 미뤄, 옛 건수를 먼저 읽고 뒤의 건수는 조용히 바뀌는 일을 막는다.
   // 이미 알린 뒤에는 미루지 않는다(메일을 모두 옮기면 문구가 0건으로 맞춰진다).
   // - 서버 메일함을 가져오는 중: 메일이 일부 있어도 끝난 뒤의 건수를 읽는다. 「더 가져오기」나, 그사이 검색·안 읽은 메일만으로
-  //   거른 결과는 지금 목록이 결과라 기다리지 않는다.
-  // - 서버 메일함 빈 상태의 진행·실패 안내(folderEmpty, ready 아님): 그 EmptyState 의 role="status" 가 읽는다.
+  //   거른 결과는 지금 목록이 결과라 기다리지 않는다. 연결이 끊겨 멈춘 가져오기도 언제 끝날지 몰라 기다리지 않는다.
+  // - 서버 메일함 빈 상태(folderEmpty): 진행 중이면 기다린다. 글이 바뀐 때는 그 EmptyState 의 role="status" 가 읽으므로(folderEmptyRead)
+  //   확정된 빈 메일함(ready)은 소리 없이 문구만 맞추고, 실패는 다시 시도해 가져온 건수를 읽게 계속 미룬다. 조건만 바뀌고 글이
+  //   그대로면(실패한 채로 거르기를 켜거나 끔) 아무도 읽지 않으므로 결과 안내가 읽는다.
   // - 이전 메일을 가져올 보기의 로컬 0건: 응답 전(olderRaw 없음)까지만. 끝('done')·실패('failed')와, 저절로 다시 묻지 않고
   //   빈 상태를 보이는 기다림(객체 — running)은 지금 화면이 결과이므로 읽는다.
-  const firstResultUnsettled = folderState === 'loading' || (folderState === 'syncing' && !olderSyncing && !search && !view.unreadOnly) ||
-    (folderEmpty != null && folderState !== 'ready') || (!messages?.length && olderFolder != null && olderRaw === undefined)
-  // 확정된 빈 메일함(ready)은 결과 안내가 읽는다. 다만 진행 안내에서 그대로 이어졌으면 같은 status 노드의 글이 바뀌며
-  // 이미 읽혔으므로 결과 안내는 소리 없이 문구만 맞춘다. 렌더 중 상태 맞추기(kept·nextPage 와 같은 패턴).
-  const [emptyRead, setEmptyRead] = useState(false)
-  const nextEmptyRead = folderEmpty != null && (folderState !== 'ready' || emptyRead)
-  if (nextEmptyRead !== emptyRead) setEmptyRead(nextEmptyRead)
-  const firstResultFill = firstResultUnsettled ? 'hold' : nextEmptyRead ? 'quiet' : 'announce'
+  const filtered = search !== '' || view.unreadOnly
+  const folderSyncPaused = syncForFolder && syncFolder.isPaused
+  const folderInProgress = folderState === 'loading' || (folderEmpty != null && folderState === 'paused') ||
+    (folderState === 'syncing' && !folderSyncPaused && (folderEmpty != null || (!olderSyncing && !filtered)))
+  const firstResultUnsettled = folderInProgress || (!messages?.length && olderFolder != null && olderRaw === undefined)
+  const folderEmptyRead = useFolderEmptyRead(JSON.stringify({ accountId, search, viewMoves }), folderEmpty?.title ?? null)
+  const firstResultFill = firstResultUnsettled ? 'hold' : !folderEmptyRead ? 'announce' : folderState === 'ready' ? 'quiet' : 'hold'
+  // 거르지 않은 빈 메일함이 가져오지 못한 상태면 「메일이 없습니다」가 아니라 화면의 그 상태를 말한다.
+  const folderFailure = folderEmpty && !folderInProgress && folderState !== 'ready' && !filtered ? folderEmpty.title : null
+  const resultText = folderFailure ?? mailListResultText(messages?.length, search !== '', view.unreadOnly, listHasMore)
+  // 그 상태도 조건에 넣는다 — 다시 가져오기에 성공하면 새 조건의 첫 결과라 건수를 읽는다.
+  const resultKey = JSON.stringify({ accountId, search, viewMoves, folderFailure })
   // 응답 시점의 목록 dataUpdatedAt — 요청 중에 목록이 다시 받아졌으면 그 값으로 적어야 곧바로 한 번 더 묻지 않는다.
   const listUpdatedAtRef = useLatest(listUpdatedAt)
   const olderMail = useFetchOlderMail()
@@ -2832,8 +2861,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                       const next = new URLSearchParams(params)
                       if (view.unreadOnly) next.delete('unread')
                       else next.set('unread', 'true')
-                      // 열린 메일의 열림 마크를 이어 준다 — 잃으면 보기가 받은편지함 전체로 바뀐다(WP-3417).
-                      setParams(next, { state: location.state })
+                      setParams(next, listFilterNavigation(params, location.state))
                     }}
                     showMarkAll={showMarkAll}
                     markAllDisabled={markAllKnownZero || markAll.isPending}
@@ -2849,11 +2877,11 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
               대신 사용자가 보기를 옮긴 횟수(viewMoves, WP-3417 — 메일함·분류·안 읽은 메일만 토글)를 넣는다. */}
           {/* 지금 건수가 전부가 아닌 경우 — 다음 페이지 또는 더 오래된 서버 메일함이 남음(「N건 이상」) */}
           <ResultStatus
-            conditionKey={JSON.stringify({ accountId, search, viewMoves })}
+            conditionKey={resultKey}
             announceInitial={announceFirst}
             ready={!listLoading && !listPending && !listFailed && !listFetching}
             firstFill={firstResultFill}
-            text={mailListResultText(messages?.length, search !== '', view.unreadOnly, listHasMore)}
+            text={resultText}
             testId="mail-list-result-status"
           />
           {/* WP-1682 휴지통 보기 — 메일함 상태 줄 위에 「휴지통 비우기」 줄(서버 휴지통 수·진행 + 단추). */}
@@ -2960,7 +2988,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                         onClick={() => {
                           const next = new URLSearchParams(params)
                           next.delete('unread')
-                          setParams(next, { state: location.state })
+                          setParams(next, listFilterNavigation(params, location.state))
                         }}
                       >
                         모든 메일 보기

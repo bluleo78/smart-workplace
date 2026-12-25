@@ -19,6 +19,7 @@ import {
   type RouterState,
   stripHistoryKey,
   traverseAppHistory,
+  withCloseInPlace,
 } from './historyParam'
 
 /**
@@ -123,6 +124,14 @@ describe('planClose', () => {
       search: '?q=a',
       state: { keep: 1 },
     })
+  })
+
+  it('연 채 아래 화면의 주소를 바꿨으면(제자리 닫기 표식) 되돌아가지 않고 키만 지우며, 표식도 지운다(WP-3417)', () => {
+    const h = fakeHistory([{ search: '' }])
+    h.apply(planOpen(h.snap(), 'messageId', '10'))
+    h.apply({ kind: 'replace', search: '?messageId=10&unread=true', state: withCloseInPlace(h.snap().state, 'messageId') })
+    expect(hasOpenMark(h.snap().state, 'messageId')).toBe(true)
+    expect(planClose(h.snap(), 'messageId')).toEqual({ kind: 'replace', search: '?unread=true', state: null })
   })
 
   it('값이 없으면 무동작', () => {
