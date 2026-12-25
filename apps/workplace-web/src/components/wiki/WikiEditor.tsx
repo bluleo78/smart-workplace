@@ -229,7 +229,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   const sharePages = share?.pages
   // 이 화면에서 켜는 기능 — 한 번 정해 아래에서 같은 값을 쓴다(공유 여부는 화면이 떠 있는 동안 바뀌지 않는다).
   const features = share ? SHARE_FEATURES : MEMBER_FEATURES
-  const saveTitle = useSaveTitle(spaceId, shareToken)
+  const saveTitle = useSaveTitle(spaceId, page.id, shareToken)
   const saveFullWidth = useSavePageFullWidth(shareToken)
   // 수정 잠금(WP-3210) — 토글은 편집 권한자만(아래 roleCanEdit), 잠긴 동안 본문·제목·전체 폭·복원은 막는다.
   const setEditLock = useSetPageEditLock(page.id, shareToken)
@@ -1168,7 +1168,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     const saver = createTitleSaver({
       debounceMs: TITLE_SAVE_DEBOUNCE_MS,
       // mutate 의 호출별 콜백은 마지막 호출에만 불려 겹친 저장의 완료를 놓친다 — 요청마다 끝을 알리도록 promise 로 받는다.
-      send: (title) => saveTitleRef.current({ pageId, title }),
+      send: (title) => saveTitleRef.current({ title }),
       onSent: (title) => dispatchTitle({ type: 'sent', title, now: Date.now() }),
       // stale 는 새 입력에 밀린 오래된 요청의 완료 — 최신 실패의 표시를 지우지 않도록 리듀서에 그대로 넘긴다(WP-2951).
       onSettled: (stale) => dispatchTitle({ type: 'settled', stale }),

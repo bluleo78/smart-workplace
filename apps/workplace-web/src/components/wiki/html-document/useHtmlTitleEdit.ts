@@ -25,7 +25,7 @@ export interface HtmlTitleEdit {
   submit(): void
 }
 
-/** HTML 문서 제목 입력 훅(WP-3575) — save 는 저장이 거절되면 reject 하는 promise 를 돌려줘야 한다. */
+/** HTML 문서 제목 입력 훅(WP-3575) — save 는 저장이 거절되면 reject 하는 promise 를 돌려주고, 마지막에 보낸 것이 가장 늦게 끝나야 한다(useSaveTitle 이 차례로 보낸다). */
 export function useHtmlTitleEdit({
   serverTitle,
   readOnly,
@@ -43,8 +43,6 @@ export function useHtmlTitleEdit({
   // raw 는 이 요청에 마지막으로 맡긴 입력 — 가는 중에 공백만 고치고 칸을 벗어난 것도 저장되면 비운다(WP-3575).
   // saved 는 방금 저장된 뒤 입력을 손대지 않았는지 — 공백만 다른 그 입력을 다시 보내면 그사이 남이 바꾼 제목을 덮는다(WP-3575).
   const lastRef = useRef<{ value: string; raw: string; pending: boolean; saved: boolean } | null>(null)
-  // 응답을 기다리는 요청 수 — 뒤 요청이 먼저 끝나도 앞 요청이 아직 서버 제목을 바꿀 수 있다(WP-3575).
-  const pendingRef = useRef(0)
 
   // 실패로 알았던 제목이 서버 제목이 됐으면(응답 유실·남이 같은 제목 저장) 저장된 것이다 — 입력을 놓아 그 뒤의 서버 제목을 따른다.
   if (failure != null && failure.value === serverTitle) {
@@ -68,7 +66,7 @@ export function useHtmlTitleEdit({
       return
     }
     // 이미 저장했거나 서버 제목 그대로면 보낼 것이 없다 — 가는 요청이 있으면 되돌린 제목도 보내야 한다.
-    if ((last?.saved && value === last.value) || (value === serverTitle && pendingRef.current === 0)) {
+    if ((last?.saved && value === last.value) || (value === serverTitle && !last?.pending)) {
       setDraft(null)
       setFailure(null)
       return
@@ -78,13 +76,11 @@ export function useHtmlTitleEdit({
 
     const request = { value, raw, pending: true, saved: false }
     lastRef.current = request
-    pendingRef.current += 1
     // 다시 보내는 동안 앞 실패 안내를 거둔다 — 남겨 두면 다시 저장이 먹지 않은 것처럼 보인다.
     setFailure(null)
     // 화면을 떠난 뒤에도 실패를 알리도록 mutate 콜백이 아니라 promise 로 받는다.
     void save(value).then(
       () => {
-        pendingRef.current -= 1
         // 뒤에 보낸 요청이 있으면 그 요청이 결과를 정한다.
         if (lastRef.current !== request) return
         request.pending = false
@@ -94,7 +90,6 @@ export function useHtmlTitleEdit({
         setDraft((cur) => (cur === committed ? null : cur))
       },
       (e: unknown) => {
-        pendingRef.current -= 1
         if (lastRef.current !== request) return
         request.pending = false
         handleApiError(e, SAVE_FAILED)

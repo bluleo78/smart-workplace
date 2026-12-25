@@ -285,11 +285,11 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   }
 
   // 제목 — 저장이 성공할 때까지 내 입력을 쥐고, 실패하면 까닭을 제목 아래에 알린다(WP-3575).
-  const saveTitle = useSaveTitle(spaceId, share?.token)
+  const saveTitle = useSaveTitle(spaceId, page.id, share?.token)
   const titleEdit = useHtmlTitleEdit({
     serverTitle: page.title,
     readOnly: editLocked,
-    save: (next) => saveTitle.mutateAsync({ pageId: page.id, title: next }),
+    save: (next) => saveTitle.mutateAsync({ title: next }),
   })
   const titleEnter = useSingleLineEnter()
   // 수정 잠금 띠의 「잠금 해제」를 키보드로 누른 뒤 초점이 돌아올 자리(WP-3554).

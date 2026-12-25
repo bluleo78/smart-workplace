@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { wikiApi } from '../../api/wiki'
 import { subtreeIds } from '../../components/wiki/wikiMoveTargets'
 import { extractApiErrorCode, handleApiError, isVersionConflictError } from '../../lib/api-error'
+import { saveLatestOnly } from '../../lib/saveLatestOnly'
 import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../lib/wiki/editLock'
 import type { WikiMovePreview, WikiPageDetail, WikiPageSummary, WikiShareResolved, WikiSpace } from '../../types/wiki'
 import { useAuth } from '../useAuth'
@@ -92,11 +93,15 @@ export function useSaveHtml(spaceId: number) {
  * shareToken: 공유 화면(편집 링크, WP-579)이면 공유 토큰 헤더를 실어 보내고, 공유된 페이지 트리(링크 열기 캐시)의 제목도 바꾼다 —
  * 공유 화면의 트리는 스페이스 트리가 아니라 그 캐시에서 그린다.
  */
-export function useSaveTitle(spaceId: number, shareToken?: string) {
+export function useSaveTitle(spaceId: number, pageId: number, shareToken?: string) {
   const qc = useQueryClient()
-  return useMutation<WikiPageDetail, unknown, { pageId: number; title: string }>({
-    mutationFn: ({ pageId, title }) => wikiApi.savePageTitle(pageId, title, shareToken).then((r) => r.data),
+  return useMutation<WikiPageDetail | null, unknown, { title: string }>({
+    // 제목을 빠르게 두 번 바꾸면 요청이 겹쳐 서버에 뒤바뀌어 닿고 앞 제목이 남을 수 있다 — 한 번에 하나씩 보낸다(WP-3575).
+    // 더 새 제목에 밀려 보내지 않은 저장은 null 로 끝난다.
+    mutationFn: ({ title }) =>
+      saveLatestOnly(`wiki-title-${pageId}`, () => wikiApi.savePageTitle(pageId, title, shareToken).then((r) => r.data)),
     onSuccess: (data) => {
+      if (!data) return
       qc.setQueryData<WikiPageDetail>(wikiPageKey(data.id, shareToken), (cur) => (cur ? { ...cur, title: data.title } : cur))
       qc.invalidateQueries({ queryKey: wikiKeys.tree(spaceId) })
       // 「최근」·「즐겨찾기」의 자기 제목·하위 페이지의 상위 경로도 바뀐다(WP-2687) — 내 캐시는 이미 새 제목이라

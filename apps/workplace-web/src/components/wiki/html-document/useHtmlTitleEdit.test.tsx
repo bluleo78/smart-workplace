@@ -131,8 +131,8 @@ describe('useHtmlTitleEdit', () => {
     t.commit()
     t.change('둘째 제목')
     t.commit()
-    await t.succeed(1)
     await t.fail(0)
+    await t.succeed(1)
     expect(toast.error).not.toHaveBeenCalled()
     expect(t.result.current.error).toBeNull()
   })
@@ -248,18 +248,6 @@ describe('useHtmlTitleEdit', () => {
     expect(t.result.current.title).toBe('남이 바꾼 제목')
     t.commit()
     expect(t.save).toHaveBeenCalledTimes(1)
-  })
-
-  it('앞 요청이 아직 가는 중이면 뒤 요청이 실패한 뒤 서버 제목으로 되돌린 것도 보낸다', async () => {
-    const t = setup()
-    t.change('첫 제목')
-    t.commit()
-    t.change('둘째 제목')
-    t.commit()
-    await t.fail(1)
-    t.change('옛 제목')
-    t.commit()
-    expect(t.save.mock.calls).toEqual([['첫 제목'], ['둘째 제목'], ['옛 제목']])
   })
 
   it('응답 전에 화면을 떠나도 실패를 알린다', async () => {
