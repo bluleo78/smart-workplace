@@ -44,22 +44,35 @@ function encodedWordBytes(encoding: string, text: string): number[] {
 }
 
 /**
+ * 같은 문자셋 조각들을 푼다 — 바이트를 합쳐 풀고(글자나 문자 모드가 두 조각에 걸친 메일이 있다), 안 되면 조각마다 풀어 잇는다.
+ * ISO-2022-JP 는 조각마다 문자 모드를 켜고 끄면 합친 바이트가 오류가 된다. 조각부터 풀지 않는 까닭: 모드가 걸친 조각은 오류 없이 영문자로 잘못 풀린다.
+ */
+function decodeParts(charset: string, parts: number[][]): string {
+  const decode = (bytes: number[]) => new TextDecoder(charset, { fatal: true }).decode(new Uint8Array(bytes))
+  try {
+    return decode(parts.flat())
+  } catch {
+    return parts.map(decode).join('')
+  }
+}
+
+/**
  * 표시 이름의 RFC 2047 인코딩(`=?UTF-8?B?…?=`)을 푼다 — IMAP 메일은 헤더 원문을 저장해, 풀지 않으면 한글 이름이 깨진 글자로 보인다(WP-3537).
- * 잇닿은 같은 문자셋 조각은 바이트를 합친 뒤 푼다(한 글자가 두 조각에 걸쳐 잘린 메일이 있다). 풀지 못하면(모르는 문자셋·잘린 바이트) 원문을 둔다.
+ * 잇닿은 같은 문자셋 조각은 함께 푼다(decodeParts). 풀지 못하면(모르는 문자셋·잘린 바이트) 원문을 둔다.
  */
 function decodeEncodedName(name: string): string {
   return name.replace(ENCODED_RUN, (run) => {
     try {
-      const groups: { charset: string; bytes: number[] }[] = []
+      const groups: { charset: string; parts: number[][] }[] = []
       for (const [, rawCharset, encoding, text] of run.matchAll(ENCODED_WORD)) {
         const lower = rawCharset.toLowerCase()
         const charset = CHARSET_ALIAS[lower] ?? lower
         const bytes = encodedWordBytes(encoding, text)
         const prev = groups.at(-1)
-        if (prev && prev.charset === charset) prev.bytes.push(...bytes)
-        else groups.push({ charset, bytes })
+        if (prev && prev.charset === charset) prev.parts.push(bytes)
+        else groups.push({ charset, parts: [bytes] })
       }
-      return groups.map((g) => new TextDecoder(g.charset, { fatal: true }).decode(new Uint8Array(g.bytes))).join('')
+      return groups.map((g) => decodeParts(g.charset, g.parts)).join('')
     } catch {
       return run
     }
@@ -77,13 +90,19 @@ function parseOne(token: string): MailRecipient | null {
   return { name: name || null, address: m[2].trim() }
 }
 
-/** `이름 <a@b>, "성, 이름" <c@d>, e@f` 형태의 주소 목록을 사람 단위로 나눈다(구분 규칙은 addressSeparatorIndexes). */
+/** 주소 없는 그룹 표기 — `undisclosed-recipients:;` 처럼 세미콜론으로 닫히고 콜론 뒤가 빈 것(RFC 5322). 이름은 따옴표로 감쌀 수 있다. */
+const EMPTY_GROUP = /^(?:"[^"]*"|[^<>@"]*)\s*:\s*;$/
+
+/**
+ * `이름 <a@b>, "성, 이름" <c@d>, e@f` 형태의 주소 목록을 사람 단위로 나눈다(구분 규칙은 addressSeparatorIndexes).
+ * 주소 없는 그룹 표기는 받는 사람이 아니라 뺀다.
+ */
 export function parseAddressList(raw: string | null | undefined): MailRecipient[] {
   if (!raw) return []
   const out: MailRecipient[] = []
   let start = 0
   for (const cut of [...addressSeparatorIndexes(raw), raw.length]) {
-    const r = parseOne(raw.slice(start, cut))
+    const r = EMPTY_GROUP.test(raw.slice(start, cut + 1).trim()) ? null : parseOne(raw.slice(start, cut))
     if (r) out.push(r)
     start = cut + 1
   }
@@ -114,12 +133,13 @@ export function recipientDisplayFull(r: MailRecipient): string {
 }
 
 /**
- * 작성창·발송에 쓰는 주소 표기 — 표시 이름에 구분자(쉼표·세미콜론)·따옴표·꺾쇠가 있으면 따옴표로 감싼다(`"김, 철수" <kim@x>`).
- * 그래야 작성창 입력으로 다시 나눠도(parseAddressList) 한 사람으로 남는다. 이름 안의 따옴표는 뺀다(나누기가 이스케이프를 모른다).
+ * 작성창·발송에 쓰는 주소 표기 — 표시 이름에 주소 문법 글자(쉼표·세미콜론·따옴표·꺾쇠·괄호·콜론 등)가 있으면 따옴표로 감싼다(`"김, 철수" <kim@x>`).
+ * 그래야 작성창 입력으로 다시 나눠도(parseAddressList) 한 사람으로 남고, 서버의 주소 검사도 통과한다.
+ * 이름 안의 따옴표·역슬래시는 뺀다(나누기가 이스케이프를 모른다).
  */
 export function recipientAddressLabel(r: MailRecipient): string {
   if (!r.name) return r.address
-  const name = /[,;<>"]/.test(r.name) ? `"${r.name.replace(/"/g, '')}"` : r.name
+  const name = /[,;<>"():\\@[\]]/.test(r.name) ? `"${r.name.replace(/["\\]/g, '')}"` : r.name
   return `${name} <${r.address}>`
 }
 

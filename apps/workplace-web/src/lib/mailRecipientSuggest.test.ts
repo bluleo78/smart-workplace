@@ -43,6 +43,9 @@ describe('splitTypedRecipients — 쉼표·세미콜론 앞은 칩, 뒤는 쓰�
     expect(split('Kim <kim@x.com, lee@y.com')).toEqual({ committed: ['Kim <kim@x.com'], rest: 'lee@y.com' })
     expect(split('"Kim kim@x.com; lee@y.com')).toEqual({ committed: ['"Kim kim@x.com'], rest: 'lee@y.com' })
   })
+  it('붙여 넣은 주소 없는 그룹 표기는 칩이 되지 않는다', () => {
+    expect(split('undisclosed-recipients:;')).toEqual({ committed: [], rest: '' })
+  })
   it('따옴표 안의 쉼표는 나누지 않는다', () => {
     expect(split('"김, 철수" <kim@x.com>')).toEqual({ committed: [], rest: '"김, 철수" <kim@x.com>' })
   })
@@ -55,6 +58,13 @@ describe('toChips — 인코딩된 이름(WP-3537)', () => {
     expect(chip.text).toBe('홍길동')
     expect(chip.full).toBe('홍길동 <hong@example.com>')
     expect(chip.label).toBe(raw)
+  })
+
+  it('풀어 보인 표기는 다시 붙여 넣어도 한 사람이다', () => {
+    const [chip] = toChips('=?utf-8?Q?Kim=2C_Lee?= <kim@example.com>')
+    expect(chip.text).toBe('Kim, Lee')
+    expect(chip.full).toBe('"Kim, Lee" <kim@example.com>')
+    expect(toChips(chip.full)).toHaveLength(1)
   })
 })
 

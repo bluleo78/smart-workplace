@@ -273,7 +273,7 @@ function RecipientChipButton({
           <DropdownMenuItem
             onSelect={() => {
               onMenuOpenChange(false);
-              void onCopy(chip.label);
+              void onCopy(chip.full);
             }}
           >
             주소 복사

@@ -1,5 +1,5 @@
 // 메일 받는사람 자동완성(WP-945) — 칩 입력의 글자 나누기와, 최근 수신인·구성원·주소록 후보 합치기.
-import { addressSeparatorIndexes, type MailRecipient, parseAddressList, recipientAddressLabel, recipientDisplayFull, recipientDisplayName } from './mailRecipients'
+import { addressSeparatorIndexes, type MailRecipient, parseAddressList, recipientAddressLabel, recipientDisplayName } from './mailRecipients'
 
 /** 후보 출처 — 최근 수신인(보낸 메일) · 구성원(조직) · 주소록(외부 연락처). */
 export type RecipientSource = 'recent' | 'member' | 'external'
@@ -25,7 +25,7 @@ export const RECIPIENT_SOURCE_LABEL: Record<RecipientSource, string> = {
 export function splitTypedRecipients(raw: string): { committed: RecipientChip[]; rest: string } {
   const cut = addressSeparatorIndexes(raw).at(-1)
   if (cut === undefined) return { committed: [], rest: raw }
-  return { committed: toChips(raw.slice(0, cut)), rest: raw.slice(cut + 1).trimStart() }
+  return { committed: toChips(raw.slice(0, cut + 1)), rest: raw.slice(cut + 1).trimStart() }
 }
 
 /** 작성창 상태로 넘기는 한 줄 — 칩 뒤에 쓰는 중인 조각을 붙인다(저장·발송은 이 한 줄을 parseRecipientInput 으로 다시 나눈다). */
@@ -41,7 +41,7 @@ export interface RecipientChip {
   label: string
   /** 칩에 보이는 짧은 이름 — 표시 이름, 없으면 주소 */
   text: string
-  /** 칩 메뉴·말풍선에 보이는 전체 표기 — 이름을 풀어 보인다(발송에는 label) */
+  /** 칩 메뉴·말풍선에 보이고 「주소 복사」가 복사하는 전체 표기 — 이름을 풀되 label 과 같은 규칙으로 감싼다(발송에는 label) */
   full: string
   /** 소문자 주소 — 이미 넣은 사람을 후보에서 빼는 데 쓴다 */
   key: string
@@ -51,10 +51,11 @@ export interface RecipientChip {
 
 /** 수신자 하나 → 칩. */
 export function toChip(r: MailRecipient): RecipientChip {
+  const name = recipientDisplayName(r)
   return {
     label: recipientAddressLabel(r),
-    text: recipientDisplayName(r) ?? r.address,
-    full: recipientDisplayFull(r),
+    text: name ?? r.address,
+    full: recipientAddressLabel({ ...r, name }),
     key: r.address.trim().toLowerCase(),
     ok: EMAIL_RE.test(r.address),
   }
