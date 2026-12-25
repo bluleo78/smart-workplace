@@ -2,7 +2,7 @@
 // 행 = 껍데기(DrivePressRow·체크박스·선택 클래스·도착 강조; 선택·강조 props 를 받는다) + 메모된 본문(아이콘/썸네일·이름 단추·메타·별·배지·크기·수정일·작업 묶음).
 // 선택·전체 선택·해제 때는 껍데기만 다시 그리고, 무거운 본문(썸네일·hover 묶음의 Radix 메뉴 루트)은 다시 그리지 않는다 — 파일 600건에서 체크 한 번이 1.5초 가까이 막히던 것을 푼다.
 import { Folder, MoreVertical, Star } from 'lucide-react'
-import { memo, type ReactNode } from 'react'
+import { memo, type ReactNode, useRef, useState } from 'react'
 
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { TOUCH_ROW_TRIGGER, TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
@@ -146,34 +146,55 @@ function RowMore({ name, testKey, onOpen }: { name: string; testKey: string; onO
 // 데스크톱 행 hover 묶음 — rowActions 목록을 인라인 버튼(ROW_INLINE_ACTIONS)과 ⋯ 메뉴로 나눠 그린다.
 // 같은 목록에서 나누므로 비활성 조건이 한곳에만 있고, 삭제는 ⋯ 맨 아래 구분선 밑에 놓인다(WP-363).
 // 호버 또는 키보드 포커스(focus-visible)일 때만 노출 — focus-within 이면 터치 탭으로도 열려 좁은 폭에서 이름 버튼이 접힌다(WP-207/208).
+// WP-3508: 목록이 좁으면(@max-xl, 36rem) 인라인 단추를 숨긴다 — 펼쳐진 단추가 이름 칸을 눌러, 이름 가운데를 겨눈
+// 마우스가 옆 칸에 놓이고 더 좁으면 이름이 0px 이 된다. 숨은 동안에는 그 작업을 ⋯ 메뉴가 대신 담는다.
+// 크기·수정일 칸(ColumnValue)은 더 좁을 때(@max-md) 숨긴다 — 채널 파일 서랍(약 480px)은 칸을 그대로 보인다.
 function HoverActions({ target, actions }: { target: RowTarget; actions: MobileSheetAction[] }) {
   const name = target.item.name
-  // VIEWER 의 폴더처럼 할 수 있는 작업이 없으면 묶음 자체를 그리지 않는다(WP-602).
+  const inlineRef = useRef<HTMLSpanElement>(null)
+  // ⋯ 메뉴를 여는 순간 인라인 묶음이 숨어 있었는가(WP-3508) — 폭 판정은 CSS 한곳(@max-xl)에 두고 결과만 읽는다.
+  // 닫을 때는 되돌리지 않는다(닫힘 애니메이션 중 항목이 바뀌지 않게).
+  const [folded, setFolded] = useState(false)
+  const onMenuOpenChange = (open: boolean) => {
+    if (open) setFolded(inlineRef.current != null && getComputedStyle(inlineRef.current).display === 'none')
+  }
+  // 할 수 있는 작업이 하나도 없으면 묶음 자체를 그리지 않는다(WP-602).
+  // VIEWER 의 폴더는 여기 해당하지 않는다 — 별표·링크 복사·보내기가 남아 ⋯ 메뉴를 그린다(WP-1236·WP-1698).
   if (actions.length === 0) return null
   const inline = ROW_INLINE_ACTIONS[target.kind]
   const overflow = actions.filter((a) => !inline.some((i) => i.key === a.key))
+  // 숨었으면 원래 순서의 전체 작업, 아니면 인라인으로 꺼내지 않은 것만(WP-3508).
+  const menuItems = folded ? actions : overflow
+  // VIEWER 폴더처럼 인라인 작업이 하나도 없으면 빈 묶음을 두지 않는다(빈 span 도 gap 을 차지한다).
+  const hasInline = overflow.length < actions.length
   return (
     <div
       className={ROW_HOVER_ACTIONS}
       {...(target.kind === 'file' ? { 'data-file-actions': '' } : { 'data-folder-actions': '' })}
     >
-      {inline.map(({ key, label, testId }) => {
-        const a = actions.find((x) => x.key === key)
-        return a && (
-          <Button
-            key={key}
-            variant="ghost"
-            size="xs"
-            onClick={a.onSelect}
-            disabled={a.disabled}
-            aria-label={`${name} ${a.label}`}
-            data-testid={testId}
-          >
-            {label}
-          </Button>
-        )
-      })}
-      {overflow.length > 0 && <RowOverflowMenu triggerAriaLabel={`${name} 더보기`} items={overflow} />}
+      {hasInline && (
+        <span ref={inlineRef} data-inline-actions className="flex items-center gap-0.5 @max-xl:hidden">
+          {inline.map(({ key, label, testId }) => {
+            const a = actions.find((x) => x.key === key)
+            return a && (
+              <Button
+                key={key}
+                variant="ghost"
+                size="xs"
+                onClick={a.onSelect}
+                disabled={a.disabled}
+                aria-label={`${name} ${a.label}`}
+                data-testid={testId}
+              >
+                {label}
+              </Button>
+            )
+          })}
+        </span>
+      )}
+      {overflow.length > 0 && (
+        <RowOverflowMenu triggerAriaLabel={`${name} 더보기`} items={menuItems} onOpenChange={onMenuOpenChange} />
+      )}
     </div>
   )
 }
@@ -204,9 +225,10 @@ function RowActions({ env, target }: { env: DriveRowEnv; target: RowTarget }) {
 
 // WP-3160: 크기·수정일 칸 — 보이는 값 앞에 열 이름을 sr-only 로 붙여 화면낭독기가 「크기 82 B」로 읽게 한다(SC 1.3.1).
 // label 은 DrivePage 의 열 머리글과 같은 문구. relative 는 sr-only(absolute)를 칸 안에 가둔다.
+// WP-3508: 뷰포트가 넓어도 옆 패널이 열려 목록이 좁으면(@max-md, 28rem) 칸을 숨겨 이름 자리를 남긴다.
 function ColumnValue({ label, className, children }: { label: string; className: string; children: ReactNode }) {
   return (
-    <span className={cn('relative shrink-0 text-right text-xs text-muted-foreground max-lg:hidden', className)}>
+    <span className={cn('relative shrink-0 text-right text-xs text-muted-foreground max-lg:hidden @max-md:hidden', className)}>
       <span className="sr-only">{label} </span>
       {children}
     </span>

@@ -90,7 +90,50 @@ async function openRowMenu(user: User, name: string) {
   return screen.findByRole('menu')
 }
 
+/** 좁은 목록 흉내(WP-3508) — jsdom 은 컨테이너 쿼리를 계산하지 못해 인라인 단추 묶음의 display 를 직접 바꾼다. 실제 폭 판정은 E2E(@layout)가 본다. */
+function setInlineHidden(row: HTMLElement, hidden: boolean) {
+  row.querySelector<HTMLElement>('[data-inline-actions]')!.style.display = hidden ? 'none' : ''
+}
+
+/** ⋯ 메뉴를 열어 항목 글자를 차례대로 읽고 닫는다. */
+async function menuLabels(user: User, name: string) {
+  const menu = await openRowMenu(user, name)
+  const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+  return labels
+}
+
 describe('행 ⋯ 메뉴', () => {
+  // WP-3508: 목록이 좁으면 인라인 단추가 숨어, 그 작업을 ⋯ 메뉴가 대신 담는다. 넓으면 지금처럼 메뉴에서 빠진다.
+  test('목록이 좁아 인라인 단추가 숨으면 ⋯ 메뉴에 그 작업이 들어가고, 넓어지면 다시 빠진다', async () => {
+    const { user } = await openDrive({ folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: '보고서.pdf' })] })
+    const fileRow = await rowOf('보고서.pdf')
+    const folderRow = await rowOf('문서')
+    const wideFile = ['링크 복사', '채팅·이슈로 보내기', '별표', '이름 변경', '이동', '복사', '버전 이력', '삭제']
+    const wideFolder = ['링크 복사', '채팅·이슈로 보내기', '별표', '공유 링크', '이름 변경', '복사', '삭제']
+    expect(await menuLabels(user, '보고서.pdf')).toEqual(wideFile)
+    expect(await menuLabels(user, '문서')).toEqual(wideFolder)
+
+    setInlineHidden(fileRow, true)
+    setInlineHidden(folderRow, true)
+    expect(await menuLabels(user, '보고서.pdf')).toEqual(['다운로드', '링크 복사', '채팅·이슈로 보내기', '별표', '공유 링크', '이름 변경', '이동', '복사', '버전 이력', '삭제'])
+    expect(await menuLabels(user, '문서')).toEqual(['링크 복사', '채팅·이슈로 보내기', '별표', '공유 링크', '이름 변경', '이동', '복사', '삭제'])
+
+    setInlineHidden(fileRow, false)
+    setInlineHidden(folderRow, false)
+    expect(await menuLabels(user, '보고서.pdf')).toEqual(wideFile)
+    expect(await menuLabels(user, '문서')).toEqual(wideFolder)
+  })
+
+  // WP-3508: 메뉴로 옮긴 작업도 같은 목록에서 나오므로 비활성 조건이 그대로다.
+  test('유실 파일은 좁은 ⋯ 메뉴에서도 다운로드·공유 링크가 비활성이다', async () => {
+    const { user } = await openDrive({ folders: [], files: [createFile({ id: 22, name: 'lost.txt', available: false })] })
+    setInlineHidden(await rowOf('lost.txt'), true)
+    const menu = await openRowMenu(user, 'lost.txt')
+    for (const name of ['다운로드', '공유 링크']) expect(within(menu).getByRole('menuitem', { name })).toHaveAttribute('data-disabled')
+  })
+
   // WP-363: 파일·폴더 ⋯ 메뉴 순서는 모바일 시트와 같고, 삭제는 구분선 아래 맨 끝(destructive). 폴더 삭제는 확인 뒤 DELETE.
   test('파일·폴더 ⋯ 메뉴 순서와 맨 끝 삭제, 폴더 삭제는 확인 뒤 DELETE 하고 목록에서 빠진다', async () => {
     const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
