@@ -22,7 +22,9 @@ const ACTIONS_SELECTOR = '[data-ai-actions]'
  * group 의 style.maxWidth = 칩 좌측 − 그룹 좌측 − 16px(최소 minWidth, 기본 120px). 칩이 없거나 released(헤더 넣기 단계, WP-1611)면 제한을 푼다.
  * 재측정 시점: 헤더 크기 변화(레일 토글·패널 열림/폭 조절·창 크기 — ResizeObserver),
  * 칩의 크기 변화(동그라미↔알약 — 위치를 전환 없이 옮겨 transitionend 가 없고 헤더 크기도 그대로일 수 있다, WP-3483),
- * 칩의 left 전환 종료(transitionend), 셸 직속(WP-2925, 헤더가 옮겨지면 새 셸 — WP-2934)·body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
+ * 칩의 left 전환 종료(transitionend),
+ * 칩의 style 변화(useAiActionsWidth 가 전환을 끄고 옮기면 transitionend 가 없다 — 미리 보기를 닫을 때, WP-3518),
+ * 셸 직속(WP-2925, 헤더가 옮겨지면 새 셸 — WP-2934)·body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
  * 창 resize 는 헤더(콘텐츠 영역) 크기를 바꾸므로 ResizeObserver 가 함께 잡는다.
  * 관찰자 콜백은 한 프레임에 모아(requestAnimationFrame) rect 두 번 읽고 style 한 번 쓴다 — 첫 측정만 페인트 전에 바로 한다.
  */
@@ -44,6 +46,9 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (e.target === chip && e.propertyName === 'left') schedule()
     }
 
+    // 위치 변수·전환 끄기는 칩의 인라인 style 로 온다 — 다음 프레임에 새 자리를 잰다. 전환을 타는 이동이면 끝난 뒤 transitionend 가 한 번 더 잰다.
+    const styleObserver = new MutationObserver(schedule)
+
     // 칩은 셸 직속이라 헤더(그룹)가 속한 셸의 직속 자식 변화를 본다. 셸이 바뀌면 measure 가 관찰 대상을 옮긴다(WP-2934) —
     // 헤더가 옮겨진 뒤 그 크기 변화(ResizeObserver → schedule → measure → track)가 옮기는 경로다.
     const shellObserver = createShellRootObserver((records) => {
@@ -58,9 +63,13 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (found !== chip) {
         chip?.removeEventListener('transitionend', onTransitionEnd)
         found?.addEventListener('transitionend', onTransitionEnd)
-        // 칩의 크기도 본다 — 교체되면 관찰을 새 칩으로 옮긴다.
+        // 칩의 크기·style 도 본다 — 교체되면 관찰을 새 칩으로 옮긴다.
         if (chip) resizeObserver.unobserve(chip)
-        if (found) resizeObserver.observe(found)
+        styleObserver.disconnect()
+        if (found) {
+          resizeObserver.observe(found)
+          styleObserver.observe(found, { attributeFilter: ['style'] })
+        }
         chip = found
       }
       if (!chip) {
@@ -121,6 +130,7 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       clearTimeout(settlingTimer)
       resizeObserver.disconnect()
       mutationObserver.disconnect()
+      styleObserver.disconnect()
       shellObserver.disconnect()
       window.removeEventListener('resize', onResize)
       actionsMutationObserver?.disconnect()

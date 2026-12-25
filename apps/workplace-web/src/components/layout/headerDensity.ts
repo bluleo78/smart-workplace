@@ -15,6 +15,8 @@ export const COVER_TITLE_ATTR = 'data-ai-cover-title'
 export const COVER_TITLE_SELECTOR = `[${COVER_TITLE_ATTR}]`
 /** COVER_TITLE_ATTR 속성의 값(WP-3490) — 옆 패널이 닫힌 채 화면 전체를 덮은 미리 보기. 빈 값("")은 패널을 연 배치다. */
 export const COVER_TITLE_MODAL = 'modal'
+/** 제목 표식이 화면 전체를 덮은 미리 보기의 것인지 — 밀도 판정과 액션 자리 계산이 같은 배치를 보게 한곳에서 정한다(WP-3490). */
+export const isModalCover = (coverTitle: Element | null) => coverTitle?.getAttribute(COVER_TITLE_ATTR) === COVER_TITLE_MODAL
 
 export interface HeaderDensityState {
   folded: boolean

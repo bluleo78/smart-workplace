@@ -1,7 +1,8 @@
-// WP-3483: 액션 자리는 페이지 헤더와 첨부 미리 보기 머리 줄(data-ai-cover-actions) 중 큰 쪽이다.
+// WP-3483: 액션 자리는 페이지 헤더와 첨부 미리 보기 머리 줄(data-ai-cover-actions) 중 큰 쪽이다. 화면 전체를 덮은 미리 보기(modal)는 그 머리 줄만 센다(WP-3490).
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { COVER_TITLE_ATTR, COVER_TITLE_MODAL } from './headerDensity'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
 /** 페이지 헤더 — 테스트가 렌더 전에 갈아 끼운다(null 이면 헤더 없는 화면). */
@@ -64,11 +65,16 @@ describe('useAiActionsWidth 미리 보기 머리 줄(WP-3483)', () => {
       act(() => { for (const o of observers) if (o.targets.size) o.fire() })
       return chip.style.getPropertyValue('--ai-actions-width')
     }
-    const cover = () => {
+    /** 미리 보기 머리 줄(제목 표식 + 액션)을 붙인다 — title 은 제목 표식의 값(빈 값이면 옆 패널을 연 배치). */
+    const cover = (title = '') => {
       const el = document.createElement('div')
-      el.setAttribute('data-ai-cover-actions', '')
+      const heading = document.createElement('div')
+      heading.setAttribute(COVER_TITLE_ATTR, title)
+      const actions = document.createElement('div')
+      actions.setAttribute('data-ai-cover-actions', '')
       // jsdom 은 레이아웃이 없어 폭을 직접 준다.
-      Object.defineProperty(el, 'offsetWidth', { value: 284 })
+      Object.defineProperty(actions, 'offsetWidth', { value: 284 })
+      el.append(heading, actions)
       document.body.append(el)
       mounted.push(el)
       return el
@@ -93,6 +99,37 @@ describe('useAiActionsWidth 미리 보기 머리 줄(WP-3483)', () => {
     const { width, cover } = setup()
     cover()
     expect(await width()).toBe('484px')
+  })
+
+  it('화면 전체를 덮은 미리 보기면 가려진 페이지 자리가 더 커도 미리 보기 자리를 쓴다(WP-3490)', async () => {
+    pageHeader = mountPageHeader(500)
+    mounted.push(pageHeader)
+    const { width, cover, chip, toCircle } = setup()
+    const viewer = cover(COVER_TITLE_MODAL)
+    expect(await width()).toBe('284px')
+    // 밀도가 바뀐 커밋의 동기 경로도 같은 자리를 쓴다.
+    toCircle()
+    expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('284px')
+    // 닫히면 전환 없이 페이지 자리로 돌아온다 — 묶음이 페이지 단추 위를 미끄러져 지나가지 않게.
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)) })
+    expect(chip.style.transitionProperty).toBe('')
+    viewer.remove()
+    expect(await width()).toBe('484px')
+    expect(chip.style.transitionProperty).toBe('none')
+  })
+
+  it('옆 패널을 열고 닫아 미리 보기가 다시 붙으면 새 표식 값으로 다시 잰다(WP-3490)', async () => {
+    pageHeader = mountPageHeader(500)
+    mounted.push(pageHeader)
+    const { width, cover } = setup()
+    const full = cover(COVER_TITLE_MODAL)
+    expect(await width()).toBe('284px')
+    full.remove()
+    const beside = cover()
+    expect(await width()).toBe('484px')
+    beside.remove()
+    cover(COVER_TITLE_MODAL)
+    expect(await width()).toBe('284px')
   })
 
   it('미리 보기를 떼면 페이지 값으로 돌아온다', async () => {
