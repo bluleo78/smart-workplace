@@ -2,6 +2,9 @@
 // 폴더 진입은 push 라 back 한 번에 상위 폴더로, ✕ 는 하위 폴더가 몇 단이든 한 번에 채널로.
 import type { Locator, Page } from '@playwright/test'
 
+import type { DriveItemList } from '../../../src/types/drive'
+import { createFolder, createSpace } from '../../factories/drive.factory'
+import { createChannel, createChannelDriveSpace } from '../../factories/messaging.factory'
 import { json, stubChannelMessages } from '../../fixtures/mobile-chat'
 import { expect, test } from '../../fixtures/mobile.fixture'
 
@@ -17,13 +20,14 @@ const FOLDERS = [
 async function stubFiles(page: Page, folders = FOLDERS) {
   await stubChannelMessages(page)
   await page.route((u) => u.pathname === '/api/v1/messaging/channels/1/drive-space', (r) =>
-    r.fulfill(json({ spaceId: SPACE_ID, archived: false })))
+    r.fulfill(json(createChannelDriveSpace({ spaceId: SPACE_ID }))))
   await page.route((u) => u.pathname === `/api/v1/drive/spaces/${SPACE_ID}`, (r) =>
-    r.fulfill(json({ id: SPACE_ID, type: 'CHANNEL', name: '모바일-개편', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' })))
+    r.fulfill(json(createSpace({ id: SPACE_ID, type: 'CHANNEL', name: '모바일-개편', role: 'EDITOR' }))))
   await page.route((u) => u.pathname === `/api/v1/drive/spaces/${SPACE_ID}/items`, (r) => {
     const parentId = new URL(r.request().url()).searchParams.get('parentId')
-    const children = folders.filter((f) => String(f.parentId) === String(parentId)).map((f) => ({ ...f, createdAt: '2026-06-01T00:00:00Z' }))
-    return r.fulfill(json({ folders: children, files: [] }))
+    const children = folders.filter((f) => String(f.parentId) === String(parentId)).map((f) => createFolder(f))
+    const items: DriveItemList = { folders: children, files: [] }
+    return r.fulfill(json(items))
   })
   for (const f of folders) {
     const path = folders.slice(0, folders.indexOf(f) + 1).map(({ id, name }) => ({ id, name }))
@@ -99,6 +103,35 @@ test('전체에서 열기(폴더 2단) → goBack 은 드로워의 상위 폴더
   // 이 상태에서 ✕ 는 마크를 이어받았으므로 한 번에 채널로 닫힌다.
   await drawer.getByRole('button', { name: '닫기' }).tap()
   await expect(page).toHaveURL(/\/chat\/channels\/1$/)
+})
+
+// WP-3563: 채널 관리자는 헤더 메뉴 항목이 여럿이라 「파일」이 ⋯ 메뉴 안에 있다 — 누른 항목은 메뉴와 함께 숨으므로 닫으면 ⋯ 단추가 초점을 받아야 한다.
+test('⋯ 메뉴로 연 파일 서랍·이름 변경 창을 닫으면 초점이 ⋯ 단추로 돌아온다 (WP-3563)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stubFiles(page)
+  await page.route((u) => u.pathname === '/api/v1/messaging/channels/1', (r) =>
+    r.request().method() === 'GET' ? r.fulfill(json(createChannel({ id: 1, name: '모바일-개편', role: 'OWNER' }))) : r.fallback())
+  await page.goto('/chat/channels/1')
+  // 서랍 안 드라이브 머리 줄에도 ⋯ 가 있어 채널 헤더로 좁힌다.
+  const more = page.getByTestId('channel-header').getByTestId('mobile-header-more')
+  const drawer = page.getByTestId('drive-space-drawer')
+  const rename = page.getByRole('dialog', { name: '채널 이름 변경' })
+  for (const [item, opened, close] of [
+    ['channel-files-button', drawer, () => page.keyboard.press('Escape')],
+    ['channel-files-button', drawer, () => page.goBack()],
+    ['channel-rename-action', rename, () => page.keyboard.press('Escape')],
+  ] as const) {
+    await more.focus()
+    await page.keyboard.press('Enter')
+    // 메뉴 이름은 ⋯ 단추에서 온다.
+    await expect(page.getByRole('menu', { name: '더보기' })).toBeVisible()
+    await page.getByTestId(item).focus()
+    await page.keyboard.press('Enter')
+    await expect(opened).toBeVisible()
+    await expect(more).not.toBeFocused()
+    await close()
+    await expect(opened).toHaveCount(0)
+    await expect(more).toBeFocused()
+  }
 })
 
 /** 이름만 바꾼 3단 폴더 — id·부모 관계는 FOLDERS 와 같다. */

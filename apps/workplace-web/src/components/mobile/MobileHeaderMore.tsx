@@ -13,6 +13,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -74,6 +75,9 @@ export function MobileHeaderMore({
   const [inline, setInline] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  // 메뉴 이름을 ⋯ 단추에서 가져오며 둘을 잇는다(WP-3563) — 공용 초점 복원(useDialogFocusRestore 의 restoreTargetOf)이 이 연결로
+  // 메뉴 항목 대신 ⋯ 단추를 찾는다.
+  const triggerId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const items = () => Array.from(panelRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? [])
 
@@ -184,6 +188,7 @@ export function MobileHeaderMore({
       {!inline && (
         <button
           ref={triggerRef}
+          id={triggerId}
           type="button"
           data-testid="mobile-header-more"
           aria-label={label}
@@ -203,11 +208,15 @@ export function MobileHeaderMore({
         ref={panelRef}
         data-testid={inline ? 'mobile-header-inline-action' : 'mobile-header-more-menu'}
         role={inline ? undefined : 'menu'}
-        aria-label={inline ? undefined : label}
+        aria-labelledby={inline ? undefined : triggerId}
         onKeyDown={onPanelKey}
         // 항목(버튼·링크)을 누르면 닫는다 — 입력·선택 상자는 조작 중이므로 닫지 않는다.
         onClick={(e) => {
-          if (!inline && (e.target as HTMLElement).closest('button, a')) setOpen(false)
+          if (inline || !(e.target as HTMLElement).closest('button, a')) return
+          // 누른 항목은 패널과 함께 숨어 초점을 잃는다. 숨기 전에 ⋯ 로 옮긴다(WP-3563) — 주소로 여는 서랍(채널 「파일」)은 한 박자 늦게 떠서
+          // 그때 초점이 이미 body 면 돌아올 곳을 모른다. 항목이 초점을 다른 곳에 두었거나 포털 안을 눌렀으면 건드리지 않는다.
+          if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+          setOpen(false)
         }}
         className={inline ? inlineClass : cn(panelClass, open ? 'flex' : 'hidden')}
       >
