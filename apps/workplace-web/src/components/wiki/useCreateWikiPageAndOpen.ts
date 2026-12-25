@@ -28,7 +28,7 @@ export function useCreateWikiPageAndOpen(spaceId: number | null) {
   const navigate = useNavigate()
   const routes = useWikiRoutes()
   // 같은 틱 중복 호출 가드(WP-2893) — isPending 은 렌더 값이라 두 번째 클릭이 들어오는 시점엔 아직 false 다.
-  // 레퍼런스로 잡아 두 번째 dispatch 가 mutateAsync 까지 못 가게 막는다(＋ 단추의 disabled 는 re-render 후에야 반영된다).
+  // 레퍼런스로 잡아 두 번째 dispatch 가 mutateAsync 까지 못 가게 막는다(＋ 단추의 createPending 판정은 re-render 후에야 반영된다).
   const creatingRef = useRef(false)
   const create = async (parentId: number | null, withAiDraft = false) => {
     if (spaceId == null) return

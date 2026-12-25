@@ -97,11 +97,11 @@ function NotesBody({ projectKey, spaceId }: { projectKey: string; spaceId: numbe
   // 데스크톱의 페이지 없는 /notes(탭 클릭) — 첫 최상위 페이지로 replace 이동한다. 마지막으로 본 기록은 쓰지 않는다(노트 앱의 복원 위치를 건드리지 않는다).
   const desktopIndex = !isMobile && pageIdParam == null
   const first = desktopIndex && tree.data ? topLevelPages(tree.data)[0] : null
-  if (first) return <Navigate replace to={`${base}/${first.id}`} />
-
+  // 여기서 일찍 return 하지 않는다 — 빈 공간에서 ＋ 로 첫 페이지를 만들면 생성이 끝나기 전에 트리를 다시 받아 first 가 생기는데,
+  // 본문 전체를 <Navigate> 로 바꾸면 사이드바가 내려가 키보드 초점이 본문으로 떨어진다(WP-3556). 이동은 아래 화면 안에서 함께 그린다.
   // 오른쪽 칸(모바일은 페이지 전체 화면) — 페이지 없는 데스크톱 /notes 에서만 트리 상태를 먼저 본다:
   // 트리를 못 받았으면 빈 상태(「새 페이지 만들기」)로 보여 페이지가 없는 것으로 오해하니 다시 시도 가능한 오류를,
-  // 아직 받는 중이면 빈 상태가 잠깐 비치지 않게 스켈레톤을 둔다.
+  // 아직 받는 중이거나 첫 페이지로 옮겨 가는 중이면 빈 상태가 잠깐 비치지 않게 스켈레톤을 둔다.
   const pane =
     desktopIndex && failedWithoutData(tree) ? (
       <LoadErrorState
@@ -110,7 +110,7 @@ function NotesBody({ projectKey, spaceId }: { projectKey: string; spaceId: numbe
         className="flex-1"
         testId="project-notes-tree-error"
       />
-    ) : desktopIndex && tree.isPending ? (
+    ) : desktopIndex && (tree.isPending || first) ? (
       <div className="p-6" data-testid="project-notes-loading">
         <Skeleton className="h-8 w-1/3" />
       </div>
@@ -124,6 +124,7 @@ function NotesBody({ projectKey, spaceId }: { projectKey: string; spaceId: numbe
       <div className="flex min-h-0 flex-1" data-testid="project-notes-tab">
         {!isMobile && <WikiSidebar spaceId={spaceId} activePageId={pageId} embedded />}
         <div className="flex min-w-0 flex-1 flex-col">{pane}</div>
+        {first && <Navigate replace to={`${base}/${first.id}`} />}
       </div>
     </WikiRoutesProvider>
   )

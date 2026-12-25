@@ -205,6 +205,32 @@ describe('프로젝트 노트 탭', () => {
     expect(await screen.findByTestId('project-notes-tree-error', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /새 페이지 만들기/ })).not.toBeInTheDocument()
   })
+
+  test('빈 공간에서 「새 페이지」로 첫 페이지를 만들어도 사이드바가 내려가지 않아 초점이 단추에 남는다(WP-3556)', async () => {
+    // 만들기 뒤 트리 재조회에는 새 페이지가 담긴다 — 생성이 끝나기 전에 「첫 페이지」가 생기는 순서를 그대로 흉내 낸다.
+    let created = false
+    const newPage = wikiPageSummary({ id: 31, parentId: null, position: 0, title: '새로 만든 페이지' })
+    const { user, location } = open(`/projects/${KEY}/notes`, ok, [
+      http.get('/api/v1/wiki/spaces/:id/pages', () => HttpResponse.json(created ? [newPage] : [])),
+      http.post('/api/v1/wiki/spaces/:id/pages', () => {
+        created = true
+        return HttpResponse.json(wikiPageDetail({ id: 31, spaceId: SPACE_ID, title: '' }), { status: 201 })
+      }),
+      http.get('/api/v1/wiki/pages/31', () =>
+        HttpResponse.json(wikiPageDetail({ id: 31, spaceId: SPACE_ID, title: newPage.title, body: '' })),
+      ),
+    ])
+    // 트리가 비었음을 확인한 뒤(빈 상태) 누른다.
+    await screen.findByRole('button', { name: /새 페이지 만들기/ }, { timeout: PAGE_LOAD_TIMEOUT })
+    const button = screen.getByRole('button', { name: '새 페이지' })
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes/31`))
+    expect(await screen.findByTestId('wiki-tree-row-31')).toBeInTheDocument()
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
+    expect(button).toBeInTheDocument()
+    expect(button).toHaveFocus()
+  })
 })
 
 // 편집 중 프로젝트에서 빠지면 저장 안 한 입력이 있는 동안에는 화면을 지키고 알린다(WP-3477).

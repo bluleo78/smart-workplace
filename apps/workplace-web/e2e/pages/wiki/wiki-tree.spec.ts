@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import type { WikiPageDetail, WikiPageSummary, WikiSpace } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { trackRequests } from '../../fixtures/requests'
-import { measureBox, nextFrame } from '../../fixtures/wait'
+import { gate, measureBox, nextFrame } from '../../fixtures/wait'
 
 /** 페이지 생성 POST 본문. */
 type CreateBody = { parentId: number | null; title: string }
@@ -459,4 +459,64 @@ test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => 
       await expectTitlesVisible(page)
     })
   })
+})
+
+// WP-3556: 만드는 동안 ＋ 를 disabled 로 끄면 키보드 초점이 body 로 떨어졌다 — jsdom 은 꺼진 요소의 초점을 옮기지 않아 E2E(@input).
+test.describe('「새 페이지」 단추 초점(WP-3556)', { tag: '@input' }, () => {
+  const ERROR_MESSAGE = '상위 페이지를 찾을 수 없습니다'
+
+  for (const { name, path, status } of [
+    { name: '페이지를 연 상태에서 성공', path: `/wiki/spaces/${SPACE_ID}/pages/1`, status: 201 },
+    { name: '공간 첫 화면에서 성공', path: `/wiki/spaces/${SPACE_ID}`, status: 201 },
+    { name: '페이지를 연 상태에서 실패', path: `/wiki/spaces/${SPACE_ID}/pages/1`, status: 400 },
+  ] as const) {
+    test(`키보드로 만들면 — ${name}해도 만드는 중과 뒤에 초점이 단추에 남는다`, async ({ authenticatedPage: page }) => {
+      await routeCommon(page)
+      const creates = trackRequests(page, 'POST', `/api/v1/wiki/spaces/${SPACE_ID}/pages`)
+      // 만들기 응답은 테스트가 풀 때까지 붙잡는다 — 만드는 중의 초점을 안정적으로 본다.
+      const held = gate()
+      await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, async (r) => {
+        if (r.request().method() !== 'POST') {
+          return r.fulfill({ json: [{ id: 1, parentId: null, title: '제품 문서', position: 0 }] })
+        }
+        await held.p
+        return r.fulfill({ status, json: status === 201 ? detail(2, '', null) : { message: ERROR_MESSAGE } })
+      })
+      await page.route('**/api/v1/wiki/pages/*', (r) => {
+        const id = Number(new URL(r.request().url()).pathname.split('/').pop())
+        return r.fulfill({ json: detail(id, id === 1 ? '제품 문서' : '', null) })
+      })
+
+      await page.goto(path)
+      // 화면이 다 뜬 뒤에 초점을 잡는다 — 늦게 그려지는 본문이 초점 순서에 끼어들지 않게.
+      await expect(page.getByTestId('wiki-tree-row-1')).toBeVisible()
+      const titleInput = page.getByPlaceholder('제목 없음')
+      if (path.endsWith('/pages/1')) await expect(titleInput).toHaveValue('제품 문서')
+
+      // 바로 앞 초점 자리(스페이스 ⋯)에서 Tab 한 번으로 ＋ 에 닿는다.
+      const button = page.getByRole('button', { name: '새 페이지', exact: true })
+      await page.getByTestId('wiki-space-menu').focus()
+      await page.keyboard.press('Tab')
+      await expect(button).toBeFocused()
+      await page.keyboard.press('Enter')
+      await creates.waitFor()
+      await expect(button).toHaveAttribute('aria-disabled', 'true')
+      await expect(button).toBeFocused()
+
+      // 만드는 중에 다시 눌러도 요청은 늘지 않는다(응답 뒤에 건수를 확인한다).
+      await page.keyboard.press('Enter')
+
+      held.release()
+      if (status === 201) {
+        await expect(page).toHaveURL(new RegExp(`/wiki/spaces/${SPACE_ID}/pages/2$`))
+        await expect(titleInput).toBeVisible()
+        await expect(titleInput).toHaveValue('')
+      } else {
+        await expect(page.getByText(ERROR_MESSAGE)).toBeVisible()
+      }
+      await expect(button).not.toHaveAttribute('aria-disabled')
+      await expect(button).toBeFocused()
+      expect(creates.count()).toBe(1)
+    })
+  }
 })
