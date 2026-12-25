@@ -167,7 +167,7 @@ function RecipientChipButton({
       data-testid={`${testId}-chip`}
       data-value={chip.label}
       data-invalid={ok ? undefined : 'true'}
-      title={ok ? chip.label : `${chip.label} — 메일 주소 형식이 아닙니다`}
+      title={ok ? chip.full : `${chip.full} — 메일 주소 형식이 아닙니다`}
       className={cn(
         'inline-flex max-w-full items-center gap-0.5 rounded-full py-0.5 pr-0.5 pl-2',
         mobile ? 'text-sm' : 'text-xs',
@@ -253,7 +253,7 @@ function RecipientChipButton({
         <DropdownMenuContent align="start" data-recipient-menu={field}>
           {/* 전체 주소 — 고를 수 없는 맨 위 줄. 메뉴 항목으로 읽히지 않게 role=presentation 으로 둔다. */}
           <DropdownMenuItem disabled role="presentation">
-            {chip.label}
+            {chip.full}
           </DropdownMenuItem>
           {/* 자기 칸을 뺀 두 칸만 「{칸}으로 옮기기」 — 문구는 recipientFieldMoveLabel 이라 드롭 강조와 같은 글자다. */}
           {(Object.keys(RECIPIENT_FIELD_LABEL) as RecipientField[])

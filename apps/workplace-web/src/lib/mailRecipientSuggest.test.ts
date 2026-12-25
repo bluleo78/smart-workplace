@@ -48,6 +48,16 @@ describe('splitTypedRecipients — 쉼표·세미콜론 앞은 칩, 뒤는 쓰�
   })
 })
 
+describe('toChips — 인코딩된 이름(WP-3537)', () => {
+  it('보이는 이름만 풀고, 저장·발송 표기는 원문을 둔다', () => {
+    const raw = '=?UTF-8?B?7ZmN6ri464+Z?= <hong@example.com>'
+    const [chip] = toChips(raw)
+    expect(chip.text).toBe('홍길동')
+    expect(chip.full).toBe('홍길동 <hong@example.com>')
+    expect(chip.label).toBe(raw)
+  })
+})
+
 describe('joinRecipients', () => {
   it('칩 뒤에 쓰는 중인 조각을 잇고 빈 조각은 뺀다', () => {
     expect(joinRecipients(toChips('a@x.com, b@x.com'), ' c ')).toBe('a@x.com, b@x.com, c')

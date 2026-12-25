@@ -1,10 +1,10 @@
 // 모바일 메일 상세(WP-400) — 첫 화면에서 본문이 보이도록 메타 정보를 접고, 자주 쓰는 액션은 하단 고정 바로 뺀다.
 // 데스크톱 상세(MailInboxPage 의 MessageDetailPanel 본래 마크업)는 그대로 두고, 휴대폰 폭에서만 이 배치를 쓴다.
 //  - 상단바: ‹ · 제목(본문 위 큰 제목이 스크롤로 사라지면 페이드인) · ⋯(안 읽음·AI 이슈·원본 배경) · ✦
-//  - 스크롤 영역: AI 요약(접힘) → 큰 제목 → 보낸사람 → 수신자 한 줄 요약(탭하면 펼침) → 첨부 → 일정 초대 카드(WP-986) → 본문
+//  - 스크롤 영역: AI 요약(접힘) → 큰 제목 → 보낸사람 → 수신자 한 줄 요약(탭하면 펼침, 데스크톱과 같은 MailRecipientSummary) → 첨부 → 일정 초대 카드(WP-986) → 본문
 //  - 하단 고정 바: 답장 · 전체답장 · 전달 · AI 답장
-import { ChevronDown, Forward, Loader2, Mail, Reply, ReplyAll } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Forward, Loader2, Mail, Reply, ReplyAll } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { AiIcon } from '@/components/ai/AiIcon'
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -15,15 +15,10 @@ import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
 import { MobileHeaderMore } from '@/components/mobile/MobileHeaderMore'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
-import {
-  type MailRecipient,
-  parseAddressList,
-  recipientFullLabel,
-  summarizeRecipients,
-} from '@/lib/mailRecipients'
 import { cn } from '@/lib/utils'
 
 import type { EmailMessageDetail } from '../../types/mailMessage'
+import { MailRecipientSummary } from './MailRecipientSummary'
 
 /**
  * 모바일 상세 상단바 — ‹ · 제목 · ⋯ · ✦. 로딩·오류 화면도 같은 바를 써서 뒤로 가기가 늘 있다.
@@ -68,71 +63,6 @@ export function MailMobileDetailBar({
         </>
       }
     />
-  )
-}
-
-/** 수신자 줄 — 받는사람/참조/숨은참조 묶음 하나(펼친 목록의 한 행). */
-function RecipientGroup({ label, people }: { label: string; people: MailRecipient[] }) {
-  if (people.length === 0) return null
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">
-        <ul className="flex flex-col gap-0.5">
-          {people.map((p, i) => (
-            // 같은 주소가 두 번 들어올 수 있어 순번을 키에 섞는다.
-            <li key={`${p.address}-${i}`} className="break-all">
-              {recipientFullLabel(p)}
-            </li>
-          ))}
-        </ul>
-      </dd>
-    </>
-  )
-}
-
-/**
- * 수신자 한 줄 요약 「받는사람 홍길동 외 2명 · 참조 7명」 — 탭하면 전체 목록을 펼치고 다시 탭하면 접는다.
- * 받는사람·참조가 수십 명인 메일도 첫 화면을 차지하지 않게 한다.
- */
-function MailMobileRecipients({ detail }: { detail: EmailMessageDetail }) {
-  const [open, setOpen] = useState(false)
-  const groups = useMemo(
-    () => ({
-      to: parseAddressList(detail.toAddresses),
-      cc: parseAddressList(detail.ccAddresses),
-      bcc: parseAddressList(detail.bccAddresses),
-    }),
-    [detail.toAddresses, detail.ccAddresses, detail.bccAddresses],
-  )
-  const line = summarizeRecipients(groups.to, groups.cc, groups.bcc)
-  if (!line) return null
-  return (
-    <div className="mt-0.5">
-      {/* 글자 줄은 작지만 탭 영역은 44px — 음수 세로 마진으로 줄 간격은 그대로 둔다(AiContent 요약 줄과 같은 방식). */}
-      <button
-        type="button"
-        data-testid="mail-recipients-toggle"
-        aria-expanded={open}
-        aria-controls="mail-recipients-full"
-        onClick={() => setOpen((o) => !o)}
-        className="-my-3 flex min-h-11 w-full min-w-0 items-center gap-1 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="min-w-0 truncate">{line}</span>
-        <ChevronDown aria-hidden className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-180')} />
-      </button>
-      {open && (
-        <dl
-          id="mail-recipients-full"
-          data-testid="mail-recipients-full"
-          className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-md bg-muted/50 px-3 py-2 text-xs"
-        >
-          <RecipientGroup label="받는사람" people={groups.to} />
-          <RecipientGroup label="참조" people={groups.cc} />
-          <RecipientGroup label="숨은참조" people={groups.bcc} />
-        </dl>
-      )}
-    </div>
   )
 }
 
@@ -303,7 +233,7 @@ export function MailMobileDetail({
               </span>
               <GeniaWorksSenderMark sentByGeniaWorks={detail.sentByGeniaWorks} />
             </div>
-            <MailMobileRecipients detail={detail} />
+            <MailRecipientSummary detail={detail} />
             {attachments}
           </div>
           {invite && <div className="px-4 pt-3">{invite}</div>}

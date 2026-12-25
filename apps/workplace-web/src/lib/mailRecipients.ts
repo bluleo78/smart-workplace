@@ -1,6 +1,6 @@
-// 메일 상세 수신자 표시(WP-400) — 저장된 받는사람·참조 문자열을 사람 단위로 나누고, 모바일 상세의 한 줄 요약을 만든다.
+// 메일 상세 수신자 표시(WP-400) — 저장된 받는사람·참조 문자열을 사람 단위로 나누고, 상세의 한 줄 요약을 만든다.
 
-/** 수신자 한 명 — 표시 이름이 없으면 name 은 null. */
+/** 수신자 한 명 — 표시 이름이 없으면 name 은 null. name 은 저장된 원문이라 인코딩돼 있을 수 있다(보일 때는 recipientDisplayName). */
 export interface MailRecipient {
   name: string | null
   address: string
@@ -27,9 +27,49 @@ export function addressSeparatorIndexes(raw: string, honorQuote = true, honorAng
   return out
 }
 
+/** RFC 2047 조각 하나 `=?문자셋?B|Q?내용?=` (문자셋 뒤 `*언어` 는 버린다)와, 잇닿은 조각들(사이 공백은 버린다). */
+const ENCODED_WORD = /=\?([^?*\s]+)(?:\*[^?\s]*)?\?([bq])\?([^?\s]*)\?=/gi
+const ENCODED_RUN = new RegExp(`${ENCODED_WORD.source}(?:\\s*${ENCODED_WORD.source})*`, 'gi')
+
+/** 브라우저(TextDecoder)가 모르는 문자셋 이름 → 아는 이름. 웹 표준의 euc-kr 은 CP949 확장까지 푼다. */
+const CHARSET_ALIAS: Record<string, string> = { cp949: 'euc-kr', ms949: 'euc-kr', 'x-windows-949': 'euc-kr' }
+
+/** 인코딩된 조각의 내용 → 바이트. B 는 base64, Q 는 `_`=공백·`=XX`=16진. */
+function encodedWordBytes(encoding: string, text: string): number[] {
+  const raw =
+    encoding.toUpperCase() === 'B'
+      ? atob(text)
+      : text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  return Array.from(raw, (ch) => ch.charCodeAt(0))
+}
+
+/**
+ * 표시 이름의 RFC 2047 인코딩(`=?UTF-8?B?…?=`)을 푼다 — IMAP 메일은 헤더 원문을 저장해, 풀지 않으면 한글 이름이 깨진 글자로 보인다(WP-3537).
+ * 잇닿은 같은 문자셋 조각은 바이트를 합친 뒤 푼다(한 글자가 두 조각에 걸쳐 잘린 메일이 있다). 풀지 못하면(모르는 문자셋·잘린 바이트) 원문을 둔다.
+ */
+function decodeEncodedName(name: string): string {
+  return name.replace(ENCODED_RUN, (run) => {
+    try {
+      const groups: { charset: string; bytes: number[] }[] = []
+      for (const [, rawCharset, encoding, text] of run.matchAll(ENCODED_WORD)) {
+        const lower = rawCharset.toLowerCase()
+        const charset = CHARSET_ALIAS[lower] ?? lower
+        const bytes = encodedWordBytes(encoding, text)
+        const prev = groups.at(-1)
+        if (prev && prev.charset === charset) prev.bytes.push(...bytes)
+        else groups.push({ charset, bytes })
+      }
+      return groups.map((g) => new TextDecoder(g.charset, { fatal: true }).decode(new Uint8Array(g.bytes))).join('')
+    } catch {
+      return run
+    }
+  })
+}
+
 /** 사람 한 명 표기(`이름 <주소>`·`"성, 이름" <주소>`·주소) → 수신자. 빈 글자면 null. */
 function parseOne(token: string): MailRecipient | null {
-  const t = token.trim()
+  // 긴 헤더는 이름 중간에서도 줄이 접혀 저장된다 — 공백 하나로 펴야 `이름 <주소>` 로 읽힌다.
+  const t = token.replace(/[\r\n]+[ \t]*/g, ' ').trim()
   if (!t) return null
   const m = t.match(/^(.*?)\s*<([^>]+)>\s*$/)
   if (!m) return { name: null, address: t }
@@ -50,14 +90,27 @@ export function parseAddressList(raw: string | null | undefined): MailRecipient[
   return out
 }
 
-/** 요약에 쓰는 짧은 이름 — 표시 이름, 없으면 주소의 @ 앞(로컬파트). */
-export function recipientShortName(r: MailRecipient): string {
-  return r.name ?? r.address.split('@')[0]
+/**
+ * 화면에 보이는 이름 — 인코딩된 이름을 푼다(풀어서 비면 null). 저장·발송 표기(recipientAddressLabel)에는 쓰지 않는다: 서버가 이름을 다시 인코딩하지 않아
+ * 한글이 그대로 나가고, 푼 이름에 콜론·괄호가 있으면 주소 검사에서 발송이 거절된다(WP-3537).
+ */
+export function recipientDisplayName(r: MailRecipient): string | null {
+  return (r.name && decodeEncodedName(r.name).trim()) || null
 }
 
-/** 목록에 쓰는 전체 표기 — `이름 <주소>` 또는 주소만. */
+/** 요약에 쓰는 짧은 이름 — 표시 이름, 없으면 주소의 @ 앞(로컬파트). */
+export function recipientShortName(r: MailRecipient): string {
+  return recipientDisplayName(r) ?? r.address.split('@')[0]
+}
+
+/** `이름 <주소>` 또는 주소만. 답장 인용 머리(발송)도 쓰므로 이름을 풀지 않는다 — 화면에는 recipientDisplayFull. */
 export function recipientFullLabel(r: MailRecipient): string {
   return r.name ? `${r.name} <${r.address}>` : r.address
+}
+
+/** 화면에 보이는 전체 표기 — 푼 이름과 주소. */
+export function recipientDisplayFull(r: MailRecipient): string {
+  return recipientFullLabel({ ...r, name: recipientDisplayName(r) })
 }
 
 /**
@@ -79,7 +132,7 @@ export function parseRecipientInput(raw: string): string[] {
 }
 
 /**
- * 모바일 상세의 수신자 한 줄 요약 — 「받는사람 홍길동 외 2명 · 참조 7명 · 숨은참조 1명」.
+ * 메일 상세(데스크톱·모바일)의 수신자 한 줄 요약 — 「받는사람 홍길동 외 2명 · 참조 7명 · 숨은참조 1명」.
  * 받는사람은 첫 사람 이름을 보여 주고, 참조·숨은참조는 인원수만 센다. 아무도 없으면 빈 문자열.
  */
 export function summarizeRecipients(to: MailRecipient[], cc: MailRecipient[], bcc: MailRecipient[]): string {

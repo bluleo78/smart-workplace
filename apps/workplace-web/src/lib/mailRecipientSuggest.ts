@@ -1,5 +1,5 @@
 // 메일 받는사람 자동완성(WP-945) — 칩 입력의 글자 나누기와, 최근 수신인·구성원·주소록 후보 합치기.
-import { addressSeparatorIndexes, type MailRecipient, parseAddressList, recipientAddressLabel } from './mailRecipients'
+import { addressSeparatorIndexes, type MailRecipient, parseAddressList, recipientAddressLabel, recipientDisplayFull, recipientDisplayName } from './mailRecipients'
 
 /** 후보 출처 — 최근 수신인(보낸 메일) · 구성원(조직) · 주소록(외부 연락처). */
 export type RecipientSource = 'recent' | 'member' | 'external'
@@ -41,6 +41,8 @@ export interface RecipientChip {
   label: string
   /** 칩에 보이는 짧은 이름 — 표시 이름, 없으면 주소 */
   text: string
+  /** 칩 메뉴·말풍선에 보이는 전체 표기 — 이름을 풀어 보인다(발송에는 label) */
+  full: string
   /** 소문자 주소 — 이미 넣은 사람을 후보에서 빼는 데 쓴다 */
   key: string
   /** 메일 주소 모양인지 — 아니면 오류 칩으로 보인다 */
@@ -51,7 +53,8 @@ export interface RecipientChip {
 export function toChip(r: MailRecipient): RecipientChip {
   return {
     label: recipientAddressLabel(r),
-    text: r.name ?? r.address,
+    text: recipientDisplayName(r) ?? r.address,
+    full: recipientDisplayFull(r),
     key: r.address.trim().toLowerCase(),
     ok: EMAIL_RE.test(r.address),
   }

@@ -150,6 +150,7 @@ import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
 import { MessageRow } from './MailMessageRow'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
+import { MailRecipientSummary } from './MailRecipientSummary'
 import { MailRowList } from './MailRowList'
 import { nextMenuRowId } from './mailRowPosition'
 import { MailScheduledPage } from './MailScheduledPage'
@@ -864,15 +865,9 @@ function MessageDetailPanel({
           </span>
           <GeniaWorksSenderMark sentByGeniaWorks={detail.sentByGeniaWorks} />
         </div>
-        {detail.toAddresses && (
-          <div className="mt-0.5 text-xs text-muted-foreground">받는사람: {detail.toAddresses}</div>
-        )}
-        {detail.ccAddresses && (
-          <div className="mt-0.5 text-xs text-muted-foreground">참조: {detail.ccAddresses}</div>
-        )}
-        {detail.bccAddresses && (
-          <div className="mt-0.5 text-xs text-muted-foreground">숨은참조: {detail.bccAddresses}</div>
-        )}
+        {/* WP-3537 받는 사람은 한 줄 요약으로 접는다. 이 패널은 메일을 바꿔도 다시 만들어지지 않으므로,
+            key 를 줘 앞 메일에서 펼친 목록이 새 메일에 남지 않게 한다(형제인 첨부 줄의 key 와 겹치지 않게 접두어를 붙인다). */}
+        <MailRecipientSummary key={`recipients-${detail.id}`} detail={detail} />
         {/* WP-2278 동작 줄 — 밖에는 답장·전체답장·전달·별표·삭제(휴지통 보기는 되살리기)만 두고 나머지는 ⋯ 더보기 메뉴로 접는다.
             무엇을 어디에 둘지는 splitMailDetailActions 가 정한다. 좁은 칸에서 잘리지 않게 flex-wrap 은 남긴다. */}
         <div className="mt-2 flex flex-wrap items-center gap-2">
