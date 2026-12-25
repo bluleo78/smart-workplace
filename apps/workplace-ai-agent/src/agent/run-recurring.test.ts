@@ -473,7 +473,7 @@ describe('runRecurring — 테스트 실행', () => {
     expect(getEvent.mock.calls).toEqual([[7], [8]]);
     expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
       '삭제할 일정의 범위\n' +
-        '- 「주간 회의」(일정 #7) (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
+        '- 「주간 회의」(일정 #7) (반복 일정이면 시리즈 전체가 삭제됩니다)\n' +
         '- 「주간 회의」(일정 #8) · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
         '지울까요?',
     );
