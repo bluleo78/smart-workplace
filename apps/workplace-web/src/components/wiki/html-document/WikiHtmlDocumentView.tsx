@@ -186,6 +186,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const session = useHtmlEditSession(page.id, {
     lock,
     saving: saveHtml.isPending,
+    savingHtml: saveHtml.isPending ? saveHtml.variables?.html : undefined,
     userId: user?.id,
     onBegin,
     // 보이는 화면일 때만 남은 입력이 있다 — 소스 화면은 입력이 바로 세션에 들어간다.

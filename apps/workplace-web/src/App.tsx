@@ -14,11 +14,10 @@ import { WikiSharePublicViewContext } from './components/wiki/wikiSharePublicVie
 import { useAuth } from './hooks/useAuth'
 import { useRouteDocumentTitle } from './hooks/useDocumentTitle'
 import { useIsMobile } from './hooks/useIsMobile'
-import { AUTH_FLAG_KEY } from './lib/auth/sessionFlag'
+import { hasSessionFlag } from './lib/auth/sessionFlag'
 import { afterInitialRefresh } from './lib/authBoot'
 import { preloadableLazy } from './lib/preloadableLazy'
 import { type Preload, type RoutePreloadKey, startInitialRoutePreloadsIfSignedIn } from './lib/routePreloads'
-import { safeLocalStorage } from './lib/safeLocalStorage'
 
 // 페이지는 라우트 진입 시점에만 로드해 초기 번들을 가볍게 유지한다.
 const LoginPage = lazy(() => import('./pages/LoginPage'))
@@ -274,24 +273,15 @@ function RouteDocumentTitle() {
   return null
 }
 
-// 로그인 흔적(AUTH_FLAG_KEY)이 있는지 — 없으면 곧 로그인 화면이라 청크를 미리 받지 않는다.
-// 흔적은 refresh 가 거절돼야 지워지므로 세션이 이미 만료된 사람도 한 번은 미리 받는다 — 로그인으로 가며 버리는 청크 몇 개라 감수한다.
-function hasSessionHint(): boolean {
-  try {
-    return !!safeLocalStorage()?.getItem(AUTH_FLAG_KEY)
-  } catch {
-    // 읽기 자체의 예외(저장소 접근 오류)는 흔적 없음으로 본다
-    return false
-  }
-}
-
 /**
  * WP-2021: 첫 주소의 페이지 청크를 인증을 기다리지 않고 미리 받는다 — App 이 그려진 뒤 부르지만, 실제로 받기는 문서당 한 번뿐이다(startInitialRoutePreloads).
  * 로더는 위 preloadableLazy 선언이 돌려준 것이라 모듈이 한 번만 내려받아지고, 받은 화면은 Suspense 멈춤 없이 그려진다(WP-2104). 로그인 흔적이 없으면 아무것도 하지 않는다.
  * 관리자가 아닌 사용자가 관리 주소로 들어오면 청크만 받고 버린다 — 화면은 AdminRoute 가 막는다(WP-2080).
  */
 function preloadInitialRoute(): (() => void) | undefined {
-  if (!hasSessionHint()) return undefined
+  // 흔적이 없으면 곧 로그인 화면이라 청크를 미리 받지 않는다. 흔적은 refresh 가 거절돼야 지워지므로 세션이 이미 만료된 사람도
+  // 한 번은 미리 받는다 — 로그인으로 가며 버리는 청크 몇 개라 감수한다.
+  if (!hasSessionFlag()) return undefined
   const loaders: Record<RoutePreloadKey, Preload> = {
     projectTabs: loadProjectTabsLayout,
     projectWorkflow: loadWorkflowTab,
@@ -328,7 +318,7 @@ function preloadInitialRoute(): (() => void) | undefined {
   }
   // WP-2087: 첫 refresh 가 끝난 뒤에 시작한다(안전망 3초) — 취소 함수를 돌려준다.
   // 콜백이 돌 때 로그인 흔적·현재 주소를 다시 확인한다 — refresh 가 거절돼 로그인 화면으로 간 사람에게는 받지 않는다.
-  return afterInitialRefresh(() => startInitialRoutePreloadsIfSignedIn(loaders, hasSessionHint))
+  return afterInitialRefresh(() => startInitialRoutePreloadsIfSignedIn(loaders, hasSessionFlag))
 }
 
 export default function App() {
