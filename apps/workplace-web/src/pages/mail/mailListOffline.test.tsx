@@ -1018,3 +1018,24 @@ test('끊긴 채 받은 적 없는 메일을 열면 실패 대신 끊김을 알�
     expect(pane).toContainElement(document.activeElement as HTMLElement)
   })
 })
+
+test('서버 메일함의 재조회 실패 뒤 다시 시도가 끊겨 멈추면 상태 줄과 빈 메일함 안내도 끊김을 말한다(WP-3517)', async () => {
+  let failing = false
+  const list = record('get', LIST, ({ url }) => {
+    if (!url.searchParams.has('folderId')) return HttpResponse.json(shortList)
+    return failing ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([])
+  })
+  const { user, queryClient } = renderMail('/mail/1?box=5', { handlers: [list.handler, ...serverBoxHandlers()] })
+  await waitFor(() => expect(screen.getByTestId('mail-box-empty')).toBeInTheDocument())
+  await waitFor(() => expect(list.calls.length).toBeGreaterThan(0))
+
+  failing = true
+  await act(() => queryClient.refetchQueries({ queryKey: ['mail-messages', 1] }))
+  const banner = await screen.findByTestId('mail-list-error')
+
+  goOffline()
+  await user.click(within(banner).getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent(LIST_PAUSED_LABEL))
+  expect(screen.getByTestId('mail-box-empty')).toHaveTextContent(LIST_PAUSED_LABEL)
+  await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+})

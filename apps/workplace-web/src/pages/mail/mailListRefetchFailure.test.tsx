@@ -108,6 +108,23 @@ const REMOVALS = [
     actionId: 'mail-draft-delete-31',
     request: () => record('delete', '/api/v1/mail/drafts/31', () => new HttpResponse(null, { status: 204 })),
   },
+  {
+    // 이미 지워진 임시저장(404) — 지운 것과 같이 행을 뺀다(WP-3517 리뷰 후속).
+    name: '이미 지워진 임시저장 삭제(404)',
+    folder: 'drafts',
+    path: '/api/v1/mail/drafts',
+    row: DRAFT,
+    rowId: 'mail-draft-row-31',
+    errorId: 'mail-drafts-error',
+    emptyId: 'mail-drafts-empty',
+    badgeId: 'mail-count-drafts',
+    menuId: 'mail-draft-menu-31',
+    actionId: 'mail-draft-delete-31',
+    request: () =>
+      record('delete', '/api/v1/mail/drafts/31', () =>
+        HttpResponse.json({ message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 }),
+      ),
+  },
 ]
 
 test.each(REMOVALS)('$name 뒤 다시 받기가 실패해도 그 행은 빠지고 개수 배지도 준다(WP-3491)', async (c) => {

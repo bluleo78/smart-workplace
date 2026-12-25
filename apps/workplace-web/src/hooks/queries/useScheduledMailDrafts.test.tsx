@@ -113,6 +113,22 @@ describe('useSendScheduledNow', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ['mail-messages', 1, 'SENT'] })
     expect(spy).toHaveBeenCalledWith({ queryKey: mailDraftKeys.account(1) })
   })
+
+  // WP-3517 리뷰 후속 — 그사이 받은 목록에서 이미 빠졌어도 취소한 개수 요청은 다시 받는다.
+  it('목록에서 행이 이미 빠졌으면 개수는 고치지 않고 개수만 다시 받게 한다', async () => {
+    server.use(http.post('/api/v1/mail/drafts/5/send-now', () => HttpResponse.json({ draftId: 5, sendAt: '2026-11-19T00:00:00Z' })))
+    const { wrapper, qc } = setup()
+    const counts: MailDraftCount = { count: 0, queued: 2, scheduled: 2, nextSendAt: null }
+    qc.setQueryData(mailDraftKeys.scheduled(1), [row(6, 7_200_000)])
+    qc.setQueryData(mailDraftKeys.count(1), counts)
+    const { result } = renderHook(() => useSendScheduledNow(1), { wrapper })
+    result.current.mutate(5)
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(qc.getQueryData(mailDraftKeys.count(1))).toEqual(counts)
+    expect(qc.getQueryState(mailDraftKeys.count(1))?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(mailDraftKeys.scheduled(1))?.isInvalidated).toBe(false)
+  })
 })
 
 // WP-3517 토스트의 「예약 취소」·「되돌리기」(undoMailSend) — 다시 받기 전에 캐시를 고친다.

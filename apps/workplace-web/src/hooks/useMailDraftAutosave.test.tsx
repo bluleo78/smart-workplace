@@ -741,3 +741,28 @@ describe('useMailDraftAutosave', () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+// WP-3517 리뷰 후속 — 다시 받기가 실패해도 버린 임시저장이 임시보관함에 남지 않게 캐시에서 먼저 뺀다.
+describe('버린 임시저장의 행 제거', () => {
+  const seed = (qc: QueryClient) => {
+    qc.setQueryData(mailDraftKeys.list(1), [{ id: 9 }, { id: 10 }]);
+    qc.setQueryData(mailDraftKeys.count(1), { count: 2, queued: 0, scheduled: 0 });
+  };
+  const notFound = () => apiError(404, 'DRAFT_NOT_FOUND');
+
+  it.each([
+    ['discard', '지우기 성공', () => remove.mockResolvedValue(undefined as never), 1],
+    ['discard', '이미 없음(404)', () => remove.mockRejectedValue(notFound()), 1],
+    ['detach', '지우기 성공', () => remove.mockResolvedValue(undefined as never), 1],
+    ['detach', '이미 없음(404)', () => remove.mockRejectedValue(notFound()), 1],
+    ['detach', '그 밖의 실패', () => remove.mockRejectedValue(apiError(500)), 2],
+  ])('%s — %s', async (action, _name, arrange, left) => {
+    arrange();
+    const snap = { current: { payload: payload(), empty: false } };
+    const { hook, qc } = setup({ instanceId: 1, initialDraftId: 9, initialVersion: 5 }, snap);
+    seed(qc);
+    await act(() => (action === 'discard' ? hook.result.current.discard() : hook.result.current.detach(9)));
+    expect(qc.getQueryData<unknown[]>(mailDraftKeys.list(1))).toHaveLength(left);
+    expect(qc.getQueryData<{ count: number }>(mailDraftKeys.count(1))?.count).toBe(left);
+  });
+});

@@ -30,14 +30,13 @@ import { createMailDraft, deleteMailDraft, getMailDraft, getMailDraftCount, list
 import { cancelMailSend } from '../../api/mailMessages';
 import {
   DRAFT_NOT_FOUND,
-  type MailDraftCount,
   type MailDraftCreated,
   type MailDraftDetail,
   type MailDraftSaveRequest,
   type MailDraftSummary,
   type MailDraftUpdated,
 } from '../../types/mailDraft';
-import { dropScheduledRow, invalidateMailDrafts, mailDraftKeys } from './mailDraftKeys';
+import { dropDraftRow, dropScheduledRow, invalidateMailDrafts, mailDraftKeys } from './mailDraftKeys';
 import { mailMessageQuery, type OpenSentDraft, scheduleSentRefresh, SEND_UNDO_MS, toastSendUndo } from './useMailMessages';
 
 // 키·무효화는 순수 파일(mailDraftKeys)에 두고 여기서 다시 내보낸다 — 발송 훅이 이 파일의 무거운 의존 없이 쓰게.
@@ -169,20 +168,6 @@ export function useScheduledMailDrafts(accountId: number | undefined, enabled = 
     enabled: enabled && !!accountId,
     refetchInterval: (q) => scheduledRefetchInterval(q.state.data?.[0]?.sendAt, Date.now()),
   });
-}
-
-/**
- * 버린 임시저장 행을 임시보관함 캐시에서 빼고 개수를 하나 줄인다(WP-3491) — 이어지는 다시 받기가 실패해도 없는 행이 남지 않게.
- */
-async function dropDraftRow(qc: QueryClient, accountId: number, draftId: number) {
-  await Promise.all([
-    qc.cancelQueries({ queryKey: mailDraftKeys.list(accountId) }),
-    qc.cancelQueries({ queryKey: mailDraftKeys.count(accountId) }),
-  ]);
-  const key = mailDraftKeys.list(accountId);
-  if (!qc.getQueryData<MailDraftSummary[]>(key)?.some((r) => r.id === draftId)) return;
-  qc.setQueryData<MailDraftSummary[]>(key, (old) => old?.filter((r) => r.id !== draftId));
-  qc.setQueryData<MailDraftCount>(mailDraftKeys.count(accountId), (old) => (old ? { ...old, count: Math.max(0, old.count - 1) } : old));
 }
 
 /** 예약 행을 건드리려다 늦었다 — 이미 보내는 중(409)이거나 나가서 사라졌다(404). 둘 다 「이미 보냄」으로 알린다. */
@@ -405,11 +390,16 @@ export function useDeleteMailDraft(accountId: number | undefined) {
       if (accountId != null) {
         // 행을 먼저 뺀다 — 다시 받기가 실패해도 지운 임시저장이 남지 않게(WP-3491).
         await dropDraftRow(qc, accountId, detail.id);
-        void invalidateMailDrafts(qc, accountId);
       }
       qc.removeQueries({ queryKey: mailDraftKeys.detail(detail.id) });
       toastDraftDiscarded(() => void restoreMailDraft(qc, savePayloadFromDetail(detail, preview)));
     },
-    onError: (e) => handleApiError(e, '임시저장을 지우지 못했습니다'),
+    onError: async (e, row) => {
+      // 이미 지워진 임시저장(404)이면 행을 빼고 목록을 다시 받는다 — 눌러도 열리지 않는 행이 남지 않게(WP-3517).
+      if (isMailDraftNotFound(e) && accountId != null) {
+        await dropDraftRow(qc, accountId, row.id);
+      }
+      handleApiError(e, '임시저장을 지우지 못했습니다');
+    },
   });
 }

@@ -1,7 +1,7 @@
 // 메일 임시저장(WP-577) TanStack Query 키 — api·컴포넌트를 import 하지 않는 순수 파일이라 발송 훅(useMailMessages)도 가볍게 쓴다.
 import type { QueryClient } from '@tanstack/react-query';
 
-import type { MailDraftCount, MailScheduledSummary } from '../../types/mailDraft';
+import type { MailDraftCount, MailDraftSummary, MailScheduledSummary } from '../../types/mailDraft';
 
 /** 임시저장 쿼리 키 — 계정 단위 prefix 하나로 목록·개수를 함께 무효화한다. */
 export const mailDraftKeys = {
@@ -31,7 +31,11 @@ export async function dropScheduledRow(qc: QueryClient, accountId: number, draft
   ]);
   // 그사이 다시 받은 목록에서 이미 빠졌으면 개수도 반영된 것이라 또 줄이지 않는다(WP-3491).
   const cached = qc.getQueryData<MailScheduledSummary[]>(mailDraftKeys.scheduled(accountId));
-  if (cached && !cached.some((r) => r.id === draftId)) return;
+  // 위에서 멈춘 개수 요청은 되살린다 — 안 그러면 배지가 다음 갱신까지 낡은 채 남는다(WP-3517).
+  if (cached && !cached.some((r) => r.id === draftId)) {
+    void qc.invalidateQueries({ queryKey: mailDraftKeys.count(accountId) });
+    return;
+  }
   const rows = qc.setQueryData<MailScheduledSummary[]>(mailDraftKeys.scheduled(accountId), (old) => old?.filter((r) => r.id !== draftId));
   qc.setQueryData<MailDraftCount>(mailDraftKeys.count(accountId), (old) =>
     old
@@ -42,4 +46,21 @@ export async function dropScheduledRow(qc: QueryClient, accountId: number, draft
         }
       : old,
   );
+}
+
+/**
+ * 지웠거나 이미 없는 임시저장 행을 임시보관함 캐시에서 곧바로 빼고 개수를 하나 줄인다(WP-3517) — 다시 받기가 실패해도 남지 않게.
+ * 캐시 목록에 없는 행(작성창에서만 만든 것 등)은 개수에 든 적이 있는지 알 수 없어 건드리지 않는다. 마지막에 목록·개수를 다시 받는다.
+ */
+export async function dropDraftRow(qc: QueryClient, accountId: number, draftId: number) {
+  await Promise.all([
+    qc.cancelQueries({ queryKey: mailDraftKeys.list(accountId) }),
+    qc.cancelQueries({ queryKey: mailDraftKeys.count(accountId) }),
+  ]);
+  const key = mailDraftKeys.list(accountId);
+  if (qc.getQueryData<MailDraftSummary[]>(key)?.some((r) => r.id === draftId)) {
+    qc.setQueryData<MailDraftSummary[]>(key, (old) => old?.filter((r) => r.id !== draftId));
+    qc.setQueryData<MailDraftCount>(mailDraftKeys.count(accountId), (old) => (old ? { ...old, count: Math.max(0, old.count - 1) } : old));
+  }
+  void invalidateMailDrafts(qc, accountId);
 }

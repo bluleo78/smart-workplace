@@ -6,7 +6,7 @@ import axios from 'axios';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { createMailDraft, deleteMailDraft, updateMailDraft } from '@/api/mailDrafts';
-import { invalidateMailDrafts } from '@/hooks/queries/mailDraftKeys';
+import { dropDraftRow, invalidateMailDrafts } from '@/hooks/queries/mailDraftKeys';
 import { isMailDraftNotFound, mailDraftQuery, patchMailDraftRow } from '@/hooks/queries/useMailDrafts';
 import { extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error';
 import { isSendInFlight } from '@/lib/mailDraftCompose';
@@ -667,7 +667,8 @@ export function useMailDraftAutosave({
           throw e;
         }
       }
-      if (acc != null) void invalidateMailDrafts(qc, acc);
+      // 지웠거나 이미 없다 — 다시 받기가 실패해도 임시보관함에 남지 않게 캐시에서 먼저 뺀다(WP-3517).
+      if (acc != null) await dropDraftRow(qc, acc, s.id);
     }
   }, [qc]);
 
@@ -688,12 +689,16 @@ export function useMailDraftAutosave({
         // 이 id 로 저장된 상태 표시(저장됨)도 걷어낸다 — 아직 아무것도 저장되지 않은 새 작성으로 돌아간다.
         show(s, 'idle');
       }
+      let gone = true;
       try {
         await deleteMailDraft(draftId);
-      } catch {
-        /* 빈 임시저장이 남을 뿐 — 알릴 결과가 없다 */
+      } catch (e) {
+        // 빈 임시저장이 남을 뿐 — 알릴 결과가 없다. 404 는 이미 없는 것이라 행을 뺀다(WP-3517).
+        gone = isMailDraftNotFound(e);
       }
-      if (acc != null) void invalidateMailDrafts(qc, acc);
+      if (acc == null) return;
+      if (gone) await dropDraftRow(qc, acc, draftId);
+      else void invalidateMailDrafts(qc, acc);
     },
     [qc, show],
   );

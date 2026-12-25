@@ -1842,7 +1842,8 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   if (folderView) {
     // WP-3473 못 받은 채 끊긴 목록이 가장 먼저다 — 「가져오는 중」·빈 메일함으로 보이지 않게. 다시 연결돼 받는 동안에도 남아(listInterrupted)
     // 안내가 실패나 다른 모양으로 바뀌지 않는다. 같은 메일함의 다른 필터를 받은 적 있어도 이 보기의 목록이 끊겼으면 끊김이다.
-    if ((listInterrupted && !messages?.length) || foldersInterrupted) folderState = 'paused'
+    // 재조회 실패 뒤 다시 시도가 끊긴 것(listBannerInterrupted)도 배너처럼 끊김으로 말한다(WP-3517).
+    if ((listInterrupted && !messages?.length) || (listFailed && listBannerInterrupted) || foldersInterrupted) folderState = 'paused'
     else if (autoSyncWaiting || (currentFolder && syncForFolder && syncFolder.isPending)) folderState = 'syncing'
     else if (failedWithoutData(foldersQuery)) folderState = 'folders-failed'
     else if (!folders || foldersQuery.isLoading) folderState = 'loading'
