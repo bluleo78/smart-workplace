@@ -83,7 +83,7 @@ public class RefreshTokenRepository {
    * 토큰 해시의 폐기 상태·시각·family를 한 번에 조회한다(#grace-period). 존재하지 않는 해시면 empty — 호출부는 "폐기되었거나 만료된 토큰" 으로
    * 처리한다.
    */
-  public Optional<RevocationInfo> findRevocationInfo(String tokenHash) {
+  private Optional<RevocationInfo> findRevocationInfo(String tokenHash) {
     return dsl.select(REFRESH_TOKEN.REVOKED, REFRESH_TOKEN.REVOKED_AT, FAMILY_ID)
         .from(REFRESH_TOKEN)
         .where(REFRESH_TOKEN.TOKEN_HASH.eq(tokenHash))
@@ -96,21 +96,37 @@ public class RefreshTokenRepository {
   }
 
   /**
-   * 이 세션(family)을 트랜잭션 끝까지 잠근다(WP-3461). 푸시 등록·삭제·로그아웃·갱신·워크스페이스 선택이 잡아 차례로 돈다 — 등록이 끝난 세션을 산 것으로
-   * 보거나, 갱신이 넣은 새 행이 로그아웃의 폐기를 빠져나가지 않게. 행을 고치기 전에 잡는다. 행 잠금은 동시에 생긴 새 행을 막지 못해 쓰지 않는다.
+   * 이 토큰의 세션을 잠근 뒤 폐기 상태를 읽는다 — 일반·운영자 갱신이 함께 쓴다(WP-3461·3484). 첫 조회는 family 를 알아내기 위한 것이고, 돌려주는 값은
+   * 잠금을 얻은 뒤 새 문장(새 스냅샷)으로 다시 읽은 것이라 기다리는 동안 커밋된 폐기가 보인다. 없는 해시면 empty.
+   */
+  public Optional<RevocationInfo> lockSessionAndFindRevocationInfo(String tokenHash) {
+    return findRevocationInfo(tokenHash)
+        .flatMap(
+            found -> {
+              lockFamily(found.familyId());
+              return findRevocationInfo(tokenHash);
+            });
+  }
+
+  /**
+   * 이 세션(family)을 트랜잭션 끝까지 잠근다(WP-3461). 푸시 등록·삭제·로그아웃·갱신·워크스페이스 선택, 운영자 갱신(WP-3484)·비밀번호 변경의 「모두
+   * 폐기」가 잡아 차례로 돈다 — 등록이 끝난 세션을 산 것으로 보거나, 갱신이 넣은 새 행이 폐기를 빠져나가지 않게. 행을 고치기 전에 잡는다. 행 잠금은 동시에 생긴 새
+   * 행을 막지 못해 쓰지 않는다.
    */
   public void lockFamily(UUID familyId) {
     dsl.execute(
         "SELECT pg_advisory_xact_lock(?, hashtext(?))", SESSION_LOCK_CLASS, familyId.toString());
   }
 
-  /** 이 사용자의 살아 있는 세션(family)들(WP-3461). */
-  private List<UUID> findLiveFamilyIds(Long userId) {
+  /**
+   * 이 사용자의 폐기되지 않은 세션(family)들(WP-3461). 만료된 행뿐인 세션도 넣는다(WP-3484) — 뒤의 폐기 문장과 대상이 같아야 한다. 갱신이 유효성을
+   * 확인한 직후 토큰이 만료되면, 만료로 걸러서는 그 세션을 잠그지 않아 갱신이 넣는 새 행을 놓친다.
+   */
+  private List<UUID> findUnrevokedFamilyIds(Long userId) {
     return dsl.selectDistinct(FAMILY_ID)
         .from(REFRESH_TOKEN)
         .where(REFRESH_TOKEN.USER_ID.eq(userId))
         .and(REFRESH_TOKEN.REVOKED.eq(false))
-        .and(REFRESH_TOKEN.EXPIRES_AT.gt(LocalDateTime.now()))
         .fetch(FAMILY_ID);
   }
 
@@ -153,10 +169,13 @@ public class RefreshTokenRepository {
 
   /**
    * 이 사용자의 세션을 모두 끊는다. 로그아웃과 같은 순서(UUID 오름차순)로 세션을 잠근 뒤 끊는다(WP-3461) — 겹친 푸시 등록이 끊긴 때보다 늦은 시각으로 남으면
-   * 그 기기의 로그아웃이 지우지 못한다.
+   * 그 기기의 로그아웃이 지우지 못한다. 겹친 갱신이 넣은 새 행도 놓치지 않는다(WP-3484).
+   *
+   * <p>잠금과 폐기는 반드시 따로 된 문장이어야 한다 — READ COMMITTED 에서 문장은 시작할 때의 스냅샷만 보므로, 잠금을 기다린 뒤에 시작하는 새 문장이라야
+   * 상대가 커밋한 새 행이 보인다.
    */
   public void revokeAllByUserId(Long userId) {
-    new TreeSet<>(findLiveFamilyIds(userId)).forEach(this::lockFamily);
+    new TreeSet<>(findUnrevokedFamilyIds(userId)).forEach(this::lockFamily);
     dsl.update(REFRESH_TOKEN)
         .set(REFRESH_TOKEN.REVOKED, true)
         .set(REFRESH_TOKEN.REVOKED_AT, LocalDateTime.now())

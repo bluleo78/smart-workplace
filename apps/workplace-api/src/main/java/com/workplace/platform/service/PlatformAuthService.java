@@ -138,9 +138,11 @@ public class PlatformAuthService {
 
     String tokenHash = hashToken(rawRefreshToken);
 
+    // 어떤 행을 고치기 전에 세션을 잠근다 — 잠그지 않으면 여기서 넣은 새 행을 겹친 로그아웃·비밀번호 변경의 폐기가 보지 못해 세션이 살아남는다
+    // (WP-3461·3484). 저장된 적 없는(또는 정리된) 토큰이면 401.
     var revocationInfo =
         refreshTokenRepository
-            .findRevocationInfo(tokenHash)
+            .lockSessionAndFindRevocationInfo(tokenHash)
             .orElseThrow(() -> new InvalidTokenException("만료되었거나 폐기된 토큰입니다. 다시 로그인해 주세요."));
     UUID familyId = revocationInfo.familyId();
 

@@ -284,11 +284,13 @@ public class AuthService {
 
     String tokenHash = hashToken(rawRefreshToken);
 
-    // 어떤 행을 고치기 전에 세션을 잠근다(로그아웃과 같은 순서, WP-3461) — 잠그지 않으면 여기서 넣은 새 행을 겹친 로그아웃의 폐기가 보지 못해
-    // 세션이 살아남는다. 첫 조회는 family 를 알아내기 위한 것이고, 판정은 잠금 뒤 새 스냅샷으로 다시 읽은 값으로 한다.
-    UUID familyId = requireRevocationInfo(tokenHash).familyId();
-    refreshTokenRepository.lockFamily(familyId);
-    var revocationInfo = requireRevocationInfo(tokenHash);
+    // 어떤 행을 고치기 전에 세션을 잠근다 — 잠그지 않으면 여기서 넣은 새 행을 겹친 로그아웃·비밀번호 변경의 폐기가 보지 못해 세션이 살아남는다
+    // (WP-3461·3484). 저장된 적 없는(또는 정리된) 토큰이면 401.
+    var revocationInfo =
+        refreshTokenRepository
+            .lockSessionAndFindRevocationInfo(tokenHash)
+            .orElseThrow(() -> new InvalidTokenException("만료되었거나 폐기된 토큰입니다. 다시 로그인해 주세요."));
+    UUID familyId = revocationInfo.familyId();
 
     if (revocationInfo.revoked()) {
       // 이미 폐기된 토큰 재사용: 크로스탭 경쟁으로 인한 정상 재시도인지, 진짜 탈취인지 grace 조건으로 구분한다.
@@ -342,13 +344,6 @@ public class AuthService {
 
     return new TokenResponse(
         accessToken, newRefreshToken, "Bearer", jwtProperties.accessExpiration() / 1000);
-  }
-
-  /** refresh 토큰 행의 폐기 상태. 저장된 적 없는(또는 정리된) 토큰이면 401. */
-  private RefreshTokenRepository.RevocationInfo requireRevocationInfo(String tokenHash) {
-    return refreshTokenRepository
-        .findRevocationInfo(tokenHash)
-        .orElseThrow(() -> new InvalidTokenException("만료되었거나 폐기된 토큰입니다. 다시 로그인해 주세요."));
   }
 
   /**
