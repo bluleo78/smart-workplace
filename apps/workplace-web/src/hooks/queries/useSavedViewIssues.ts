@@ -10,7 +10,7 @@ import { useIssueSearch } from '@/hooks/queries/useIssueSearch'
 import { allProjectsQuery } from '@/hooks/queries/useProjects'
 import { needsFilterOptions, parseNameFilters, parseProjectKeys, splitVisibleProjectKeys } from '@/lib/allIssuesParams'
 import { parseFilters } from '@/lib/issueFilters'
-import { showsLoadError } from '@/lib/queryFailure'
+import { pausedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { savedViewQueryToParams } from '@/lib/savedViewQuery'
 import type { IssueResponse } from '@/types/issue'
 import type { AccessibleSavedView } from '@/types/savedView'
@@ -27,6 +27,8 @@ export interface SavedViewIssuesResult {
   isLoading: boolean
   /** 실패 안내를 그릴지 — 프로젝트 목록·필터 선택지·검색 중 하나라도 실패. */
   failed: boolean
+  /** 필요한 조회가 받기 전에 연결이 끊겨 멈췄는지(WP-3565). */
+  paused: boolean
   isFetching: boolean
   /** 실패한 조회를 다시 부른다. */
   refetch: () => void
@@ -38,6 +40,7 @@ const EMPTY: SavedViewIssuesResult = {
   hasMore: false,
   isLoading: false,
   failed: false,
+  paused: false,
   isFetching: false,
   refetch: () => {},
 }
@@ -84,6 +87,7 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
       hasMore: projectSearch.data?.pages[0]?.hasMore === true,
       isLoading: projectSearch.isLoading,
       failed: showsLoadError(projectSearch),
+      paused: pausedWithoutData(projectSearch),
       isFetching: projectSearch.isFetching,
       refetch: () => void projectSearch.refetch(),
     }
@@ -94,7 +98,8 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
   // 모든 볼 수 없음 — 요청 없이 빈 결과(프로젝트 목록을 받은 뒤에만 판정되므로 로딩 중에는 해당 없음).
   if (allHidden) return { ...EMPTY, items: [] }
 
-  const failedQueries = [projects, ...(needsOptions ? [filterOptions] : []), allSearch].filter((q) => showsLoadError(q))
+  const needed = [projects, ...(needsOptions ? [filterOptions] : []), allSearch]
+  const failedQueries = needed.filter((q) => showsLoadError(q))
   // 프로젝트 목록·선택지를 기다리는 동안에도 로딩으로 본다 — 검색이 enabled 가 아니면 isLoading 이 거짓이라 빈 상태가 번쩍인다.
   const waiting = projects.data == null || (needsOptions && optionsData == null)
   return {
@@ -103,6 +108,7 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
     // 뷰를 바꾸면 keepPreviousData 가 이전 뷰의 행을 남긴다 — 위젯은 그것을 새 뷰의 결과로 보이지 않게 로딩으로 본다.
     isLoading: failedQueries.length === 0 && (waiting || allSearch.isLoading || allSearch.isPlaceholderData),
     failed: failedQueries.length > 0,
+    paused: needed.some((q) => pausedWithoutData(q)),
     isFetching: projects.isFetching || filterOptions.isFetching || allSearch.isFetching,
     refetch: () => failedQueries.forEach((q) => void q.refetch()),
   }

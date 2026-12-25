@@ -26,6 +26,8 @@ import {
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { shareViewerItem } from '@/components/drive/shareViewer'
 import { BrandMark } from '@/components/layout/BrandMark'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { PasswordInput } from '@/components/ui/password-input'
@@ -35,6 +37,7 @@ import type { ViewerItem } from '@/components/viewer/types'
 import { driveKeys } from '@/hooks/queries/driveKeys'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { useListUnavailableKind } from '@/hooks/useListUnavailable'
 import { SHARE_LINK_TITLE } from '@/lib/documentTitle'
 import { formatFileSize } from '@/lib/formatters'
 import { savePendingPushTarget } from '@/lib/push/openTarget'
@@ -95,6 +98,12 @@ export default function ShareLinkPage() {
     refetchOnWindowFocus: false,
   })
   const refetchInfo = info.refetch
+  // 끊겨 멈추면 「불러오는 중…」이 아니라 끊김을 알리고, 다시 부르는 동안에도 안내와 단추의 초점을 남긴다(WP-3565).
+  const scope = `${token}|${viewToken ?? ''}|${isAuthenticated}`
+  const { paused, errorProps, kind: status } = useListUnavailableKind(info, scope, '링크를 열지 못했습니다', statusOf)
+  // 열 수 없는 링크(403·404·410)는 받아 둔 정보가 있어도 안내로 바꾸고,
+  // 일시 실패는 보던 카드(입력 중인 비밀번호)를 지우지 않는다.
+  const blockedStatus = status === 403 || status === 404 || status === 410 ? status : null
 
   // 열람 토큰 만료(401) — 메모리의 열람 토큰을 먼저 버리고 뷰어를 닫는다. 토큰이 있었으면 정보 키가 바뀌어 잠금 카드로 다시 묻고,
   // 없었으면(사내 링크 세션 만료 등) 같은 키로 다시 물어 서버가 고른 잠금 화면을 보인다. 실패한 요청을 다시 보내지는 않는다.
@@ -151,10 +160,21 @@ export default function ShareLinkPage() {
   }
 
   let body: ReactNode
+  // 카드 아래 줄 — 카드와 따로 두어 안내 카드가 파일 카드로 바뀌어도 같은 카드가 남는다(LoadErrorState 가 초점을 그 안으로 옮긴다).
+  let footer: ReactNode = null
   if (!token) {
     // 토큰 없는 주소 — 정보 조회가 꺼져 로딩에 머물지 않게 없는 링크로 안내한다.
     body = <ShareErrorCard status={404} />
-  } else if (authLoading || info.isPending) {
+  } else if (blockedStatus !== null) {
+    body = <ShareErrorCard status={blockedStatus} />
+  } else if (errorProps) {
+    body = (
+      <ShareCard>
+        <h1 className="sr-only">{SHARE_LINK_TITLE}</h1>
+        <LoadErrorState {...errorProps} className="py-0" testId="share-load-error" />
+      </ShareCard>
+    )
+  } else if (authLoading || !info.data) {
     body = (
       <ShareCard>
         {/* WP-1429: 로딩 상태도 h1 하나 — 눈에 보이는 문구는 그대로 두고 화면 이름을 sr-only 제목으로. */}
@@ -164,8 +184,6 @@ export default function ShareLinkPage() {
         </p>
       </ShareCard>
     )
-  } else if (info.isError) {
-    body = <ShareErrorCard status={statusOf(info.error)} onRetry={() => void refetchInfo()} />
   } else if (info.data.loginRequired) {
     body = (
       <ShareCard>
@@ -192,41 +210,39 @@ export default function ShareLinkPage() {
     )
   } else if (file) {
     body = (
-      <>
-        <ShareCard>
-          <div className="flex items-start gap-3" data-testid="share-file-card">
-            <FileTypeIcon mimeType={file.mimeType} className="size-10 text-muted-foreground" />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <h1 className="break-all text-base font-semibold" data-testid="share-file-name">
-                {file.name}
-              </h1>
-              <p className="text-sm text-muted-foreground" data-testid="share-file-meta">
-                {fileTypeLabel(file.name, file.mimeType)} · {formatFileSize(file.sizeBytes)}
-              </p>
-              {file.sharedBy && (
-                <p className="text-sm text-muted-foreground" data-testid="share-file-shared-by">
-                  공유한 사람 {file.sharedBy}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="outline" onClick={() => setViewerOpen(true)} data-testid="share-preview-btn">
-              미리보기
-            </Button>
-            <Button onClick={() => void handleDownload()} disabled={downloading} data-testid="share-download-btn">
-              {downloading ? '다운로드 중...' : '다운로드'}
-            </Button>
-          </div>
-          {downloadError && (
-            <p className="text-sm text-destructive" role="alert" data-testid="share-download-error">
-              {downloadError}
+      <ShareCard>
+        <div className="flex items-start gap-3" data-testid="share-file-card">
+          <FileTypeIcon mimeType={file.mimeType} className="size-10 text-muted-foreground" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h1 className="break-all text-base font-semibold" data-testid="share-file-name">
+              {file.name}
+            </h1>
+            <p className="text-sm text-muted-foreground" data-testid="share-file-meta">
+              {fileTypeLabel(file.name, file.mimeType)} · {formatFileSize(file.sizeBytes)}
             </p>
-          )}
-        </ShareCard>
-        <DriveOpenLine token={token} file={file} isAuthenticated={isAuthenticated} fromLogin={fromLogin} />
-      </>
+            {file.sharedBy && (
+              <p className="text-sm text-muted-foreground" data-testid="share-file-shared-by">
+                공유한 사람 {file.sharedBy}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="outline" onClick={() => setViewerOpen(true)} data-testid="share-preview-btn">
+            미리보기
+          </Button>
+          <Button onClick={() => void handleDownload()} disabled={downloading} data-testid="share-download-btn">
+            {downloading ? '다운로드 중...' : '다운로드'}
+          </Button>
+        </div>
+        {downloadError && (
+          <p className="text-sm text-destructive" role="alert" data-testid="share-download-error">
+            {downloadError}
+          </p>
+        )}
+      </ShareCard>
     )
+    footer = <DriveOpenLine token={token} file={file} isAuthenticated={isAuthenticated} fromLogin={fromLogin} />
   } else {
     // 예상 밖 응답 모양(이름도 잠금 표시도 없음) — main 이 비지 않게 일시 실패 카드(h1 포함)로 다시 시도를 안내한다(WP-1429).
     body = <ShareErrorCard status={0} onRetry={() => void refetchInfo()} />
@@ -245,6 +261,9 @@ export default function ShareLinkPage() {
         Gen:iA Works
       </Link>
       {body}
+      {footer}
+      {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3565). */}
+      <ListPausedStatus paused={paused} />
       {viewerOpen && items.length > 0 && (
         <AttachmentViewer items={items} index={0} onIndexChange={() => {}} onClose={() => setViewerOpen(false)} shareable={false} />
       )}
@@ -252,7 +271,7 @@ export default function ShareLinkPage() {
   )
 }
 
-/** 정보 조회 실패 카드 — 원인 + 다음 행동(만료·없음은 새 링크 요청, 일시 실패는 [다시 시도]). 다른 워크스페이스(403)는 안내만. */
+/** 정보 조회 실패 카드 — 열 수 없는 링크의 원인 + 다음 행동(만료·없음은 새 링크 요청, 다른 워크스페이스(403)는 안내만). onRetry 는 예상 밖 응답에만 준다. */
 function ShareErrorCard({ status, onRetry }: { status: number; onRetry?: () => void }) {
   const gone = status === 410 || status === 404
   return (
@@ -268,7 +287,7 @@ function ShareErrorCard({ status, onRetry }: { status: number; onRetry?: () => v
             링크를 공유한 사람에게 새 링크를 요청하세요.
           </p>
         )}
-        {status !== 403 && !gone && onRetry && (
+        {onRetry && (
           <Button variant="outline" size="sm" onClick={onRetry}>
             다시 시도
           </Button>

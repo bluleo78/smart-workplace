@@ -3,13 +3,14 @@
 
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronRight, Download, Eye, Folder } from 'lucide-react'
+import { useRef } from 'react'
 
 import type { ShareFolderListing } from '@/api/drivePublicShare'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
-import { type ListQuery, useListUnavailable } from '@/hooks/useListUnavailable'
+import { type ListQuery, useListUnavailableKind } from '@/hooks/useListUnavailable'
 import { formatDateOnly, formatFileSize } from '@/lib/formatters'
 
 import { infoErrorMessage, statusOf } from './shareSupport'
@@ -28,7 +29,7 @@ export function ShareFolderListArea({
   onDownload,
 }: {
   listing: ListQuery & Pick<UseQueryResult<ShareFolderListing>, 'data' | 'error' | 'isPending'>
-  /** 보고 있는 폴더(null 은 공유 폴더) — 바뀌면 앞 폴더의 끊김을 잇지 않는다(WP-3565). */
+  /** 보고 있는 폴더(null 은 공유 폴더) — 바뀌면 앞 폴더의 끊김·실패를 잇지 않는다(WP-3565). */
   folder: number | null
   downloadingId: number | null
   onOpenFolder: (id: number | null) => void
@@ -36,50 +37,50 @@ export function ShareFolderListArea({
   onPreview: (index: number) => void
   onDownload: (file: ShareFolderListing['files'][number]) => void
 }) {
-  const { paused, errorProps } = useListUnavailable(listing, folder, '목록을 불러오지 못했습니다')
+  const { paused, errorProps, kind: status } = useListUnavailableKind(listing, folder, '목록을 불러오지 못했습니다', statusOf)
+  const tableRef = useRef<HTMLTableElement>(null)
 
-  // 받기 전에 끊기면 「불러오는 중…」이 아니라 끊김 안내 — 다시 연결돼 받는 동안에도 남는다(WP-3565).
-  if (errorProps?.muted) {
+  // 열 수 없는 폴더(403·404·410)는 받아 둔 목록이 있어도 안내로 바꾼다.
+  if (status === 404) {
+    // 밖·휴지통·사라진 폴더 — 화면 전체 오류가 아니라 목록 자리에서 공유 폴더로 돌아가게 한다(P10).
+    return (
+      <div className="space-y-3 py-6 text-center" data-testid="share-folder-not-found">
+        <p className="text-sm text-muted-foreground">이 폴더를 찾을 수 없습니다</p>
+        <Button variant="outline" size="sm" onClick={notFoundAction?.onSelect ?? (() => onOpenFolder(null))}>
+          {notFoundAction?.label ?? '공유 폴더로'}
+        </Button>
+      </div>
+    )
+  }
+  // 만료·폐기(410)·다른 워크스페이스(403)는 정보와 같은 안내, 나머지는 끊김·일시 실패로 다시 시도.
+  if (status === 410 || status === 403) {
+    return (
+      <p className="py-6 text-center text-sm text-destructive" role="alert">
+        {infoErrorMessage(status)}
+      </p>
+    )
+  }
+  // 실패·끊김을 로딩보다 먼저 — 다시 부르면 status 가 pending 으로 돌아가 안내와 단추의 초점을 잃는다(WP-3565, lib/queryFailure).
+  if (errorProps) {
     return (
       <>
+        {/* 목록을 받으면 공유 화면은 위쪽 머리도 경로로 바뀌어 안내 자리를 가릴 기준이 없다 — 초점이 경로로 가지 않게 목록의 첫 단추를 직접 고른다. */}
+        <LoadErrorState
+          {...errorProps}
+          focusAfterRetry={() => tableRef.current?.querySelector('button') ?? null}
+          testId="share-folder-list-error"
+        />
+        {/* 초점을 옮길 기준(안내의 앞 형제)이 되지 않게 안내 뒤에 둔다. */}
         <ListPausedStatus paused={paused} />
-        <LoadErrorState {...errorProps} testId="share-folder-list-error" />
       </>
     )
   }
-  if (listing.isPending) {
+  // 데이터 없음도 함께 걸러 타입을 좁힌다(실패는 위에서 처리했다).
+  if (listing.isPending || !listing.data) {
     return (
       <p className="py-6 text-center text-sm text-muted-foreground" role="status">
         불러오는 중…
       </p>
-    )
-  }
-  if (!listing.data) {
-    const status = statusOf(listing.error)
-    if (status === 404) {
-      // 밖·휴지통·사라진 폴더 — 화면 전체 오류가 아니라 목록 자리에서 공유 폴더로 돌아가게 한다(P10).
-      return (
-        <div className="space-y-3 py-6 text-center" data-testid="share-folder-not-found">
-          <p className="text-sm text-muted-foreground">이 폴더를 찾을 수 없습니다</p>
-          <Button variant="outline" size="sm" onClick={notFoundAction?.onSelect ?? (() => onOpenFolder(null))}>
-            {notFoundAction?.label ?? '공유 폴더로'}
-          </Button>
-        </div>
-      )
-    }
-    // 만료·폐기(410)·다른 워크스페이스(403)는 정보와 같은 안내, 나머지는 일시 실패로 다시 시도.
-    const known = status === 410 || status === 403
-    return (
-      <div className="space-y-3 py-6 text-center">
-        <p className="text-sm text-destructive" role="alert">
-          {known ? infoErrorMessage(status) : '목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.'}
-        </p>
-        {!known && (
-          <Button variant="outline" size="sm" onClick={() => void listing.refetch()}>
-            다시 시도
-          </Button>
-        )}
-      </div>
     )
   }
 
@@ -89,7 +90,7 @@ export function ShareFolderListArea({
   }
   return (
     <div className="space-y-2">
-      <table className="w-full table-fixed text-sm" data-testid="share-folder-table">
+      <table ref={tableRef} className="w-full table-fixed text-sm" data-testid="share-folder-table">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             {/* 이름 칸 오른쪽 패딩(pr-3) — table-fixed 라 이름 칸은 남는 폭을 갖고, 패딩 없는 「수정」 칸 글과 말줄임 끝이 붙지 않게 간격을 남긴다(WP-2997). */}

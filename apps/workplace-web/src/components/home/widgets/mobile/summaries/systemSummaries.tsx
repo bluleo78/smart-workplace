@@ -32,9 +32,9 @@ import {
 
 /** 요약 — `마감 3 · 멘션 2 · 회신 5 · 일정 4 · 확인 1`(숫자만 ai-accent 강조, 시안 ③). */
 export function SynthesisSummary({ render }: MobileSummaryProps) {
-  const { loading, cells } = useSynthesisCounts()
+  const { loading, paused, cells } = useSynthesisCounts()
   // 칸별 실패는 '–' 로 보이므로 요약 전체 오류 상태는 없다(로딩만 본다).
-  return summarize(render, [{ isLoading: loading, isError: false }], () => ({
+  return summarize(render, [{ isLoading: loading, isError: false, paused }], () => ({
     status: 'ready',
     text: (
       <span className="text-xs text-muted-foreground">

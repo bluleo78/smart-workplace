@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { setAccessToken } from '@/api/client'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
-import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
 import { controlOnline, pausedStatuses } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedWithMeItem } from '@/types/drive'
@@ -424,6 +424,64 @@ describe('드라이브 공유 폴더 화면 — 실패 뒤 다시 시도하는 �
     // 성공한 뒤 초점은 버려지지 않고(body 가 아니라) 새 폴더 화면 안의 조작 요소로 옮겨진다.
     const view = screen.getByTestId('drive-shared-folder-view')
     await waitFor(() => expect(view.contains(document.activeElement)).toBe(true))
+  })
+
+  test('하위 폴더 목록이 실패하면 다시 시도하는 동안 안내·초점이 남고, 받으면 초점이 목록으로 간다(WP-3565)', async () => {
+    showElementsWithin('body')
+    let calls = 0
+    const { promise, release } = gate()
+    const { user } = renderFolderView({
+      path: '/drive/shared/21?folder=6',
+      extra: [
+        http.get(`${PUBLIC}/children`, async () => {
+          calls += 1
+          if (calls === 1) return new HttpResponse(null, { status: 500 })
+          await promise
+          return HttpResponse.json(janListing)
+        }),
+      ],
+    })
+    await clickRetryAndExpectErrorKept(user, 'share-folder-list-error', () => calls)
+    await act(async () => { release() })
+    const table = await screen.findByTestId('share-folder-table')
+    await waitFor(() => expect(table.contains(document.activeElement)).toBe(true))
+  })
+
+  test('보고 있던 목록을 다시 읽어 410 이면 목록 대신 만료 안내를 보인다(WP-3565)', async () => {
+    let revoked = false
+    const { queryClient } = renderFolderView({
+      children: () => (revoked ? new HttpResponse(null, { status: 410 }) : HttpResponse.json(rootListing)),
+    })
+    await screen.findByTestId('share-file-row-31')
+    revoked = true
+    await act(() => queryClient.refetchQueries({ type: 'active' }))
+    expect(await screen.findByText('만료되었거나 폐기된 링크입니다.')).toBeInTheDocument()
+    expect(screen.queryByTestId('share-folder-table')).toBeNull()
+  })
+
+  // 막힘 안내(410·404·403)는 다시 부르는 동안 일반 실패로 번쩍 바뀌지 않는다(WP-3565).
+  test.each([
+    { name: '공유 정보', url: PUBLIC, text: '공유받은 항목으로', error: 'drive-shared-folder-error-retry' },
+    { name: '하위 목록', url: `${PUBLIC}/children`, text: '만료되었거나 폐기된 링크입니다.', error: 'share-folder-list-error' },
+  ])('$name 이 410 이면 다시 조회하는 동안에도 막힘 안내가 남는다', async ({ url, text, error }) => {
+    let calls = 0
+    const { promise, release } = gate()
+    const { queryClient } = renderFolderView({
+      extra: [
+        http.get(url, async () => {
+          calls += 1
+          if (calls > 1) await promise
+          return new HttpResponse(null, { status: 410 })
+        }),
+      ],
+    })
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    act(() => void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }))
+    await waitFor(() => expect(calls).toBe(2))
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByTestId(error)).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    await act(async () => { release() })
   })
 })
 

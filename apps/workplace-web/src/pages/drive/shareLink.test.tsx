@@ -6,14 +6,17 @@
 // WP-1227: 공유 링크 화면(정보 → 파일 카드·비밀번호/사내 잠금·열람 토큰·드라이브에서 열기·미리보기 뷰어).
 // 인증 없이 /s/:token 에 들어가도 받기 화면이 뜨는 라우트 배선(@wiring)은 그 E2E 가 지킨다. 보관 공간 분기는 ShareLinkModal.test.tsx.
 // 공유 창은 파일 행 버튼이 여는 대화상자만, 받기 화면은 /s/:token 라우트 하나만 renderScreen 으로 띄운다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { ShareLinkModal } from '@/components/drive/ShareLinkModal'
 import { driveKeys } from '@/hooks/queries/driveKeys'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import ShareLinkPage from '@/pages/drive/ShareLinkPage'
+import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { ShareLink } from '@/types/drive'
 
@@ -278,7 +281,7 @@ describe('공유 링크 화면', () => {
   }: {
     token?: string
     search?: string
-    info: (req: Request) => Response
+    info: (req: Request) => Response | Promise<Response>
     unlock?: () => Response
     content?: () => Response
     download?: () => Response
@@ -579,6 +582,70 @@ describe('공유 링크 화면', () => {
     expect(of('info')).toHaveLength(0)
   })
 
+  // 받아 둔 정보가 있어도 다시 물은 결과를 따른다 — 만료된 링크의 파일 카드를 남기지 않는다.
+  test('다운로드가 401 이고 다시 물은 정보가 410 이면 만료 안내로 바뀐다', async () => {
+    let calls = 0
+    const { user } = renderLanding({
+      info: () => (++calls === 1 ? HttpResponse.json(fileInfo()) : new HttpResponse(null, { status: 410 })),
+      download: () => new HttpResponse(null, { status: 401 }),
+    })
+    await user.click(await screen.findByTestId('share-download-btn'))
+    expect(await screen.findByTestId('share-error-msg')).toHaveTextContent('만료되었거나 폐기된 링크입니다')
+    expect(screen.queryByTestId('share-file-card')).not.toBeInTheDocument()
+  })
+
+  // 일시 실패는 보던 카드를 지우지 않는다 — 비밀번호가 틀렸다는 안내가 남는다(WP-3565).
+  test('잠금 풀기 401 뒤 다시 물은 정보가 500 이어도 비밀번호 카드와 틀림 안내가 남는다', async () => {
+    let calls = 0
+    const { user } = renderLanding({
+      info: () => (++calls === 1 ? HttpResponse.json({ passwordRequired: true, loginRequired: false }) : new HttpResponse(null, { status: 500 })),
+      unlock: () => new HttpResponse(null, { status: 401 }),
+    })
+    await screen.findByText('비밀번호로 보호된 파일')
+    await user.click(screen.getByLabelText('공유 링크 비밀번호'))
+    await user.paste('wrong')
+    await user.click(screen.getByTestId('share-unlock-btn'))
+    expect(await screen.findByTestId('share-unlock-error')).toHaveTextContent('비밀번호가 맞지 않습니다')
+    expect(calls).toBe(2)
+    expect(screen.getByLabelText('공유 링크 비밀번호')).toHaveValue('wrong')
+  })
+
+  describe('끊김·일시 실패(WP-3565)', () => {
+    const { goOffline, goOnline } = controlOnline()
+
+    test('끊긴 채 열면 「불러오는 중…」 대신 끊김을 알리고, 다시 연결되면 파일 카드를 보인다', async () => {
+      goOffline()
+      renderLanding({ info: () => HttpResponse.json(fileInfo()) })
+      expect(await screen.findByTestId('share-load-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+      expect(screen.queryByTestId('share-loading')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1, name: '공유 링크' })).toBeInTheDocument()
+      await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+      goOnline()
+      expect(await screen.findByTestId('share-file-card')).toBeInTheDocument()
+      expect(screen.queryByTestId('share-load-error')).not.toBeInTheDocument()
+      expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+    })
+
+    test('일시 실패면 다시 시도하는 동안 안내·초점이 남고, 열리면 초점이 파일 카드 단추로 간다', async () => {
+      showElementsWithin('body')
+      const hold = gate()
+      let calls = 0
+      const { user } = renderLanding({
+        info: async () => {
+          if (++calls === 1) return new HttpResponse(null, { status: 500 })
+          await hold.promise
+          return HttpResponse.json(fileInfo())
+        },
+      })
+      expect(await screen.findByTestId('share-load-error')).toHaveTextContent('링크를 열지 못했습니다')
+      await clickRetryAndExpectErrorKept(user, 'share-load-error', () => calls)
+      await act(async () => { hold.release() })
+      await screen.findByTestId('share-file-card')
+      await waitFor(() => expect(screen.getByTestId('share-preview-btn')).toHaveFocus())
+    })
+  })
+
   // #677: 앱 셸 밖 독립 화면이라 브랜드 링크(/)로 앱에 돌아갈 수 있다.
   test('브랜드 링크로 앱 홈에 돌아갈 수 있다', () => {
     renderLanding({ info: () => new HttpResponse(null, { status: 404 }) })
@@ -651,7 +718,7 @@ describe('폴더 공유 링크 화면', () => {
     token?: string
     search?: string
     info?: (req: Request) => Response
-    children?: (folder: string | null, req: Request) => Response
+    children?: (folder: string | null, req: Request) => Response | Promise<Response>
     auth?: Record<string, unknown>
   } = {}) {
     const requests: { kind: string; req: Request; fileId?: string }[] = []
@@ -886,5 +953,24 @@ describe('폴더 공유 링크 화면', () => {
     expect(await screen.findByTestId('share-file-card')).toBeInTheDocument()
     expect(screen.queryByTestId('share-folder-table')).not.toBeInTheDocument()
     expect(of('children')).toHaveLength(0)
+  })
+
+  // 목록을 받으면 머리가 경로(「root › A」)로 바뀐다 — 그래도 초점은 경로가 아니라 불러온 목록으로 간다(WP-3565).
+  test('하위 폴더 목록이 실패하면 다시 시도하는 동안 안내·초점이 남고, 받으면 초점이 목록으로 간다', async () => {
+    showElementsWithin('body')
+    const hold = gate()
+    let calls = 0
+    const { user } = renderFolder({
+      search: '?folder=21',
+      children: async () => {
+        if (++calls === 1) return new HttpResponse(null, { status: 500 })
+        await hold.promise
+        return HttpResponse.json(LISTINGS['21'])
+      },
+    })
+    await clickRetryAndExpectErrorKept(user, 'share-folder-list-error', () => calls)
+    await act(async () => { hold.release() })
+    await screen.findByTestId('share-folder-breadcrumb')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A1 폴더 열기' })).toHaveFocus())
   })
 })

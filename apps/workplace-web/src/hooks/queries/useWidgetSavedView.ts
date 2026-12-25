@@ -2,7 +2,7 @@
 // 순서: params.savedViewId 읽기 → 볼 수 있는 뷰 목록 → id 로 뷰 찾기 → 그 뷰의 이슈. 두 화면이 같은 판정을 하도록 한 곳에 둔다.
 import { useSavedViewIssues } from '@/hooks/queries/useSavedViewIssues'
 import { useAccessibleSavedViews } from '@/hooks/queries/useSavedViews'
-import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
+import { failedWithoutData, pausedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { savedViewIdOf } from '@/lib/savedViewPath'
 import type { IssueResponse } from '@/types/issue'
 
@@ -14,6 +14,8 @@ export interface WidgetSavedView {
    * 판정 순서는 error → loading → missing → ready(실패 안내는 다시 부르는 동안에도 유지).
    */
   status: 'loading' | 'error' | 'missing' | 'ready'
+  /** 뷰 목록·결과 조회가 받기 전에 연결이 끊겨 멈췄는지(WP-3565) — status 는 이때 loading 이나 ready(빈 결과)로 남는다. */
+  paused: boolean
   /** 받은 이슈(첫 쪽) — 아직 없으면 undefined. */
   items: IssueResponse[] | undefined
   /** 첫 쪽 뒤에 더 있는지 — 건수에 「N+」를 붙이는 기준. */
@@ -45,6 +47,7 @@ export function useWidgetSavedView(params: Record<string, unknown> | null | unde
   return {
     viewMode,
     status,
+    paused: pausedWithoutData(views) || viewIssues.paused,
     items: viewIssues.items,
     hasMore: viewIssues.hasMore,
     retrying: views.isFetching || viewIssues.isFetching,

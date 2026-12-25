@@ -3,7 +3,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
 import { LIST_PAUSED_DESCRIPTION, LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
-import { failedWithoutData, pausedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, pausedWithoutData, useFailureKindWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 
 /** 판정과 다시 시도에 쓰는 필드만 — useQuery·useInfiniteQuery 결과를 그대로 넘긴다. */
 export type ListQuery = Pick<
@@ -28,4 +28,20 @@ export function useListUnavailable(
   if (!interrupted && !failedWithoutData(query)) return { paused, errorProps: null }
   const copy = interrupted ? { title: LIST_PAUSED_LABEL, description: LIST_PAUSED_DESCRIPTION } : { title: failedTitle, ...failedProps }
   return { paused, errorProps: { queries: [query], paused, muted: interrupted, ...copy } }
+}
+
+/**
+ * {@link useListUnavailable} 에 실패 종류(kind = classify(error))를 더한다(WP-3565) — 권한 없음·만료처럼 종류마다 다른 안내를 그리는 화면용.
+ * 다시 부르는 동안 error 가 비어도 앞 종류를 잇고, 끊김은 앞선 실패와 무관하게 끊김으로 알리므로 null 이다.
+ * 받아 둔 데이터가 있는 재조회 실패에는 errorProps 없이 kind 만 준다.
+ */
+export function useListUnavailableKind<T>(
+  query: ListQuery & Pick<UseQueryResult, 'error'>,
+  key: unknown,
+  failedTitle: string,
+  classify: (error: unknown) => T,
+) {
+  const { paused, errorProps } = useListUnavailable(query, key, failedTitle)
+  const failureKind = useFailureKindWithoutData(query, key, classify)
+  return { paused, errorProps, kind: errorProps?.muted ? null : failureKind }
 }
