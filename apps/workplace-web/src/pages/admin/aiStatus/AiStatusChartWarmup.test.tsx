@@ -1,6 +1,11 @@
 // 차트 준비 자리(WP-2079 3라운드) — 자리 컨테이너만 있는 것이 아니라 두 차트(선·막대)의 출력이 실제로 그려져야
 // Recharts 첫 실행 비용을 미리 치르고, 그려진 뒤에만 준비 완료(onWarmed) 신호가 간다. 페이지는 이 신호로 차트 단계를 연다.
 // 4라운드 하딩 — 차트가 오류로 내려앉아도 신호는 나가야 한다: 오류로 자리가 멈추면 차트 단계 2~4 가 영영 안 열린다.
+// 두 차트 구현 묶음을 테스트 전에 불러온다(WP-3605) — 안 그러면 바쁜 기계에서 lazy 불러오는 시간이 waitFor 제한(1초)에 들어간다.
+// 여기 정적 import 는 그 제한이 그리는 일만 재게 한다. beforeAll 로 옮기지 않는다 — 훅에도 제한(10초)이 있다.
+import '@/components/metrics/StackedBarChart.impl'
+import '@/components/metrics/TrendChart.impl'
+
 import { render, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
