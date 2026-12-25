@@ -142,6 +142,36 @@ interface EventDialogProps {
    * 그 세션의 복원 대상은 다시 열린 순간의 초점(body)이 되어 닫을 때 초점이 칩으로 돌아가지 못한다. 이 대상이 그것을 바로잡는다.
    */
   restoreFocusTo?: React.RefObject<HTMLElement | null>
+  /**
+   * 삭제 확인·범위 선택 때문에 잠시 숨긴 상태인가(WP-3493 리뷰 후속) — 숨긴 동안 open 은 false 다.
+   * 취소·실패로 다시 보이면 새로 연 것이 아니므로 쓰던 내용을 그대로 둔다. 숨긴 동안 같은 일정을 새로 열었는지는 openingRef 로 가른다.
+   */
+  suspended?: boolean
+  /** 몇 번째로 연 창인가 — 호출부가 일정을 새로 열 때마다 올린다. */
+  openingRef?: React.RefObject<number>
+  /** 연 뒤 늦게 성공한 앞 저장이 반영된 이 일정(WP-3493 리뷰 후속) — 사용자가 손대지 않은 칸만 이 값으로 바꾼다. */
+  savedEvent?: CalendarEvent
+}
+
+/** 함께 움직이는 시간 칸 — 하나만 다른 값으로 바꾸면 아무도 정하지 않은 시간이 된다. */
+const TIME_FIELDS = ['allDay', 'start', 'end'] as const
+
+/** 기존 일정 → 폼 값(반복 칸 제외). */
+function eventFields(event: CalendarEvent) {
+  return {
+    title: event.title,
+    allDay: event.allDay,
+    // 종일은 저장 규약(동기화 UTC 자정·로컬 자정)과 무관하게 의도한 날짜로 — 시각으로 풀면 UTC 자정 종일이 09:00 으로 보였다(WP-1072).
+    ...(event.allDay ? allDayFormRange(event) : { start: toLocalInput(event.startsAt), end: toLocalInput(event.endsAt) }),
+    location: event.location ?? '',
+    description: event.description ?? '',
+    reminderMinutes: (event.reminderMinutes?.toString() ?? 'none') as FormValues['reminderMinutes'],
+    // 표시 형식(WP-2928) — 옛 응답이면 busy
+    showAs: eventShowAsFormValue(event),
+    // 캘린더·색 복원 — color=null 이면 상속 칩 활성 상태로 복원
+    calendarId: event.calendarId,
+    color: event.color ?? null,
+  }
 }
 
 // ────────────────────────────────────────────────────────────
@@ -158,8 +188,13 @@ export function EventDialog({
   onDelete,
   isPending = false,
   restoreFocusTo,
+  suspended = false,
+  openingRef,
+  savedEvent,
 }: EventDialogProps) {
   const isEdit = !!event
+  /** 서버에 저장된 일정 — 연 뒤 앞 저장이 반영됐으면 그것(WP-3493 리뷰 후속). 폼 초기화·회차 식별은 event 로 한다. */
+  const stored = savedEvent ?? event
   // 생성 창(WP-2544)과 수정 창(WP-2799)은 제목과 저장 단추를 먼저 그리고 나머지 칸을 첫 페인트 뒤에 붙인다.
   // 클릭 처리 중 폼 전체를 마운트하면 창이 늦게 보인다. 칸이 붙기 전에 제출하면 열 때 reset 한 폼 값으로 검증·저장한다.
   const showFields = useMountAfterPaint(open)
@@ -375,11 +410,23 @@ export function EventDialog({
   // 새 일정에서 반복을 켠 상태 — Outlook 은 반복을 저장할 수 없어(서버 422) 항목을 막고 안내를 띄운다(WP-2170)
   const recurringCreate = !isEdit && recurrenceFreq !== 'NONE'
 
+  // 숨기기 전에 열려 있던 일정 — 숨김이 끝나 같은 일정이 다시 보이면 아래 초기화를 건너뛴다. 숨긴 채 닫히면(뒤로 가기 등) 비운다.
+  const suspendedRef = useRef<{ event: CalendarEvent; opening: number | undefined } | null>(null)
+  // 폼을 채운 일정 — 사용자가 손댄 칸을 가르는 기준(아래 앞 저장 반영).
+  const formBaseRef = useRef<CalendarEvent | null>(null)
   // 다이얼로그가 열릴 때마다 폼 초기화 + 참석자 선택 초기화
   useEffect(() => {
-    if (!open) return
-    // 다이얼로그를 새로 열 때마다 in-flight 가드 초기화 — 재오픈 시 이전 제출 잔재 방지.
+    if (!open) {
+      if (!suspended || !event) suspendedRef.current = null
+      else suspendedRef.current ??= { event, opening: openingRef?.current }
+      return
+    }
+    const hidden = suspendedRef.current
+    suspendedRef.current = null
+    const resumed = hidden != null && hidden.event === event && hidden.opening === openingRef?.current
+    // 다이얼로그가 다시 보일 때마다 in-flight 가드 초기화 — 재오픈 시 이전 제출 잔재 방지.
     submittingRef.current = false
+    if (resumed) return
     timedRangeRef.current = null
     // 생성 모드 진입 시 참석자 선택 초기화
     if (!event) setSelectedAttendees([])
@@ -402,22 +449,8 @@ export function EventDialog({
 
     if (event) {
       // 편집 모드: 기존 이벤트 데이터로 프리필
-      form.reset({
-        title: event.title,
-        allDay: event.allDay,
-        // 종일은 저장 규약(동기화 UTC 자정·로컬 자정)과 무관하게 의도한 날짜로 — 시각으로 풀면 UTC 자정 종일이 09:00 으로 보였다(WP-1072).
-        ...(event.allDay ? allDayFormRange(event) : { start: toLocalInput(event.startsAt), end: toLocalInput(event.endsAt) }),
-        location: event.location ?? '',
-        description: event.description ?? '',
-        reminderMinutes: (event.reminderMinutes?.toString() ??
-          'none') as FormValues['reminderMinutes'],
-        // 표시 형식(WP-2928) — 옛 응답이면 busy
-        showAs: eventShowAsFormValue(event),
-        // 캘린더·색 복원 — color=null 이면 상속 칩 활성 상태로 복원
-        calendarId: event.calendarId,
-        color: event.color ?? null,
-        ...recFields,
-      })
+      form.reset({ ...eventFields(event), ...recFields })
+      formBaseRef.current = event
     } else {
       // 생성 모드: defaultStart(또는 현재 시각) 기준으로 초기화. 종료 = defaultEnd(끈 구간), 없으면 시작 + 1시간
       const startDate = defaultStart ?? new Date()
@@ -437,7 +470,23 @@ export function EventDialog({
         ...recFields,
       })
     }
-  }, [open, event, defaultStart, defaultEnd, form])
+  }, [open, suspended, event, defaultStart, defaultEnd, form, openingRef])
+
+  // 다시 연 창에 늦게 성공한 앞 저장을 반영한다 — 손대지 않은 칸을 저장 전 값으로 두면 다음 저장이 앞 저장을 되돌린다(WP-3493 리뷰 후속).
+  // 반복 규칙이 바뀐 저장은 호출부가 넘기지 않으므로 반복 칸은 보지 않는다.
+  useEffect(() => {
+    if (!open || !savedEvent || !formBaseRef.current) return
+    const before = eventFields(formBaseRef.current)
+    const after = eventFields(savedEvent)
+    formBaseRef.current = savedEvent
+    const names = Object.keys(after) as (keyof typeof after)[]
+    const touched = new Set(names.filter((name) => form.getValues(name) !== before[name]))
+    // 시간은 한 묶음이다 — 하나라도 손댔으면 셋 다 사용자의 값을 둔다.
+    if (TIME_FIELDS.some((name) => touched.has(name))) TIME_FIELDS.forEach((name) => touched.add(name))
+    for (const name of names) {
+      if (!touched.has(name)) form.setValue(name, after[name])
+    }
+  }, [open, savedEvent, form])
 
   // 기본 참석자(WP-1767) — 생성 모드에서 열려 있는 동안 도착한 것을 칩에 합친다. 폼 초기화 효과와 따로 둔 까닭:
   // 구성원 조회가 창이 뜬 뒤 끝나므로, 같은 효과에 묶으면 도착 때 입력 중인 제목 등 폼이 통째로 비워진다. 이미 담긴 사람은 중복해 넣지 않는다.
@@ -507,13 +556,13 @@ export function EventDialog({
   // 수정 창의 Outlook 제약(WP-2176) — 외부 Outlook 일정의 반복, 반복 일정·태그 일정의 Outlook 이동을 서버 422·409 전에 화면에서 막는다.
   // 새 일정(isEdit=false)은 기존 recurringCreate·tagsWritable 규칙이 맡으므로 쓰지 않는다.
   const guard =
-    isEdit && event
+    isEdit && stored
       ? editOutlookGuard({
-          event: { calendarId: event.calendarId, external: eventWithDetail?.external, recurrenceRule: event.recurrenceRule },
+          event: { calendarId: stored.calendarId, external: eventWithDetail?.external, recurrenceRule: stored.recurrenceRule },
           calendars,
           selectedCalendarId: watchedCalendarId,
           // 서버는 회차 수정·예외가 있는 시리즈도 반복으로 본다 — 폼에서 「반복 안 함」으로 바꿔도 원래 반복이던 일정은 Outlook 으로 못 옮기게 보수적으로 막는다.
-          recurring: recurrenceFreq !== 'NONE' || event.recurrenceRule != null,
+          recurring: recurrenceFreq !== 'NONE' || stored.recurrenceRule != null,
           hasTags: formTags.length > 0,
           // 주최자 외 참석자가 있으면 Outlook 으로 옮길 수 없다(서버 422) — 상세 전엔 모르므로 아래 Select 를 잠가 둔다
           hasAttendees: detailEvent?.attendees?.some((a) => a.role !== 'ORGANIZER') ?? false,
@@ -570,10 +619,10 @@ export function EventDialog({
    * 폼 수정이 노트에 들어가면 안 된다. 새 일정은 지금 폼 값(저장 때 다시 만든다).
    */
   function meetingSourceValues(): Pick<FormValues, 'title' | 'start' | 'end' | 'allDay' | 'location'> {
-    if (!event) return form.getValues()
+    if (!stored) return form.getValues()
     // 종일은 저장 규약(동기화 UTC 자정·로컬 자정)을 흡수한 폼 값으로 — 그대로 풀면 UTC 자정 종일이 하루 어긋난다(WP-1072)
-    const range = event.allDay ? allDayFormRange(event) : { start: event.startsAt, end: event.endsAt }
-    return { title: event.title, ...range, allDay: event.allDay, location: event.location ?? '' }
+    const range = stored.allDay ? allDayFormRange(stored) : { start: stored.startsAt, end: stored.endsAt }
+    return { title: stored.title, ...range, allDay: stored.allDay, location: stored.location ?? '' }
   }
 
   /** 「회의록 만들기」 창을 연다 — 노트 연결 창(결과 없음에서 넘어온 경우)은 닫는다. */
@@ -631,8 +680,9 @@ export function EventDialog({
           formTags.map((t) => t.id),
         )
       : null
-    // 표시 형식도 바꾼 때만 싣는다(WP-2928) — 안 바꾼 저장이 Outlook 표시 형식을 옛 값으로 되쓰지 않게
-    const showAsBody = keepShowAsOnlyIfChanged(body, isEdit && event ? eventShowAsFormValue(event) : null)
+    // 표시 형식도 바꾼 때만 싣는다(WP-2928) — 안 바꾼 저장이 Outlook 표시 형식을 옛 값으로 되쓰지 않게.
+    // 앞 저장이 반영됐으면 그 값과 견준다 — 처음 값과 견주면 앞 저장이 바꾼 것을 되돌린 선택이 빠진다(WP-3493 리뷰 후속).
+    const showAsBody = keepShowAsOnlyIfChanged(body, stored ? eventShowAsFormValue(stored) : null)
     const finalBody = tagIds ? { ...showAsBody, tagIds } : showAsBody
     // 새 일정에서 고른 노트는 호출 쪽이 만든 일정 id 로 잇는다 — 고르지 않았으면 인자를 늘리지 않는다(pendingNote 는 새 일정에서만 생긴다)
     // 만들기로 정해 둔 회의록은 저장 순간의 폼 값(시간·장소·참석자)으로 틀을 다시 만든다 — 창을 연 뒤 시간을 고칠 수 있다(WP-1702).

@@ -223,6 +223,42 @@ function isDeletedBy(open: CalendarEvent, target: CalendarEvent, scope?: EditSco
   return eventKey(open) === eventKey(target)
 }
 
+/**
+ * 늦게 성공한 저장을 지금 열린 일정(open)에 반영한 새 일정(WP-3493 리뷰 후속) — 이어 줄 수 없으면 null 이고, 그 창의 저장은 충돌(409)로 막힌다.
+ * 서버가 다음 저장에서 견줄 행의 응답일 때만 이어 준다: 「이 일정만」은 응답 id 가 달라도 그 회차의 행이고, 「전체」로 시작 시각이나
+ * 반복 규칙을 바꿨으면 열린 회차 자체가 낡은 것이다. 태그를 바꾼 저장도 잇지 않는다 — 태그는 목록째 보내므로, 앞 저장이 더한 태그를
+ * 모르는 창이 새 버전으로 저장하면 그 태그가 말없이 빠진다. 응답의 시각은 시리즈 첫 회차의 것이라 보낸 내용(body)에서 가져온다.
+ */
+function withSavedEdit(
+  open: CalendarEvent,
+  { target, body, scope }: { target: CalendarEvent; body: CalendarEventRequest; scope?: EditScope },
+  updated: CalendarEvent,
+): CalendarEvent | null {
+  if (body.tagIds !== undefined) return null
+  const sameEvent = eventKey(open) === eventKey(target)
+  if (scope === 'THIS' ? !sameEvent : updated.id !== open.id) return null
+  const time = (iso: string) => new Date(iso).getTime()
+  if (scope !== 'THIS') {
+    if ((updated.recurrenceRule ?? null) !== (target.recurrenceRule ?? null)) return null
+    if (open.occurrenceDate != null && time(body.startsAt) !== time(target.startsAt)) return null
+  }
+  return {
+    ...open,
+    title: body.title,
+    description: body.description,
+    // 다른 회차가 열려 있으면 그 회차의 시작을 두고 바뀐 길이만 옮긴다.
+    startsAt: sameEvent ? body.startsAt : open.startsAt,
+    endsAt: sameEvent ? body.endsAt : new Date(time(open.startsAt) + time(body.endsAt) - time(body.startsAt)).toISOString(),
+    allDay: body.allDay,
+    location: body.location,
+    color: body.color,
+    reminderMinutes: body.reminderMinutes,
+    calendarId: body.calendarId ?? open.calendarId,
+    showAs: body.showAs ?? open.showAs,
+    updatedAt: updated.updatedAt,
+  }
+}
+
 /** 캘린더 페이지 — 뷰 전환·날짜 네비·일정 CRUD + 캘린더 컨테이너 CRUD + 필터를 통합 관리. */
 export function CalendarPage() {
   const navigate = useNavigate()
@@ -300,11 +336,24 @@ export function CalendarPage() {
   // setEditing 은 동기로 커밋되고 ?eventId 는 라우터 전이로 나중에 커밋돼, 그 사이 한 렌더에서 editing.id !== eventIdParam 이 된다.
   // 그 렌더가 재조회(needFetch)를 켜면 캐시된 앞 일정이 editing 을 되돌려 누른 일정이 덮인다 — 이 기록이 그 첫 갈래만 막는다.
   const [pendingOpen, setPendingOpen] = useState<{ id: number; from: number | null } | null>(null)
+  // 다시 연 일정(of)에 늦게 성공한 앞 저장을 반영한 것(WP-3493 리뷰 후속) — 다음 저장의 버전과, 폼에서 손대지 않은 칸의 새 값이다.
+  // editing 을 바꾸지 않고 따로 둔다 — editing 이 새 객체가 되면 EventDialog 가 폼을 초기화해 쓰던 내용이 사라진다.
+  const [savedEdit, setSavedEdit] = useState<{ of: CalendarEvent; saved: CalendarEvent } | null>(null)
   // 지금 열린 대상(WP-3493) — 늦게 온 응답의 처리기는 보낼 때의 렌더 값을 쥐고 있어 ref 로 최신 값을 본다.
   // close 는 삭제 성공만 쓴다 — 지워진 일정의 창은 다시 연 히스토리 항목이어도 닫아야 한다.
-  const openTargetRef = useLatestLayout({ eventId: eventIdParam, editing, close: eventParam.close })
+  const openTargetRef = useLatestLayout({ eventId: eventIdParam, editing, savedEdit, close: eventParam.close })
   // 일정 창을 몇 번째로 열었는가(WP-3493) — 같은 일정·회차를 다시 열면 주소가 그대로일 수 있어 이 값으로만 가른다.
   const openingSeqRef = useRef(0)
+  // 도는 중인 일정 삭제(대상·범위별) — 같은 삭제를 두 번 보내지 않는다(WP-3493 리뷰 후속).
+  const pendingDeletesRef = useRef(new Map<string, Promise<unknown>>())
+  // 화면을 떠난 뒤 온 삭제 응답이 다른 화면의 히스토리를 되돌리지 않게 한다.
+  const mountedRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   // WP-2686: 대화상자가 닫힌 뒤 남는 반복 회차 스냅숏 — ?eventId 만 있는 링크(시리즈)가 그 회차를 다시 쓰지 않게 하는 표식.
   // 「닫힘 = eventId 있음 → 없음 전이」에서 남은 스냅숏이 회차면 켜고, openEdit 으로 다시 열면 끈다. needFetch 가 이 값을 본다.
   const [staleOccurrence, setStaleOccurrence] = useState(false)
@@ -660,6 +709,8 @@ export function CalendarPage() {
   )
 
   const update = useUpdateEvent()
+  // 끌어 옮기기는 따로 둔다(WP-3493 리뷰 후속) — 같은 mutation 으로 이어 보내면 앞 저장의 처리기가 불리지 않아 숨긴 창이 돌아오지 않는다.
+  const move = useUpdateEvent()
   const remove = useDeleteEvent()
 
   // issueDues / invited 토글(keyof Pick 으로 타입 안전) — 사이드바 prop 이므로 렌더마다 새 함수가 되지 않게 참조를 고정한다(WP-2799).
@@ -911,6 +962,24 @@ export function CalendarPage() {
     return eventId === target.id && open?.id === target.id && isDeletedBy(open, target, scope)
   }
 
+  /** 앞 저장이 반영된 일정 — 저장할 때 보낼 버전은 여기서 읽는다. 없으면 연 때 그대로다. */
+  const latestOf = (event: CalendarEvent, edit = savedEdit) => (edit?.of === event ? edit.saved : event)
+  /**
+   * 늦게 성공한 저장을 다시 연 창에 이어 준다 — 버전만 올리면 저장 전 값이 남은 칸이 앞 저장을 되돌리므로 내용도 함께 넘긴다.
+   * 그 창이 저장 전과 같은 버전을 쥐고 있을 때만이다. 다르면 그사이 새로 받은 일정이라 건드리지 않는다(남이 고친 충돌은 그대로 막힌다).
+   */
+  const adoptSavedEdit = (
+    updated: CalendarEvent | undefined,
+    sent: { target: CalendarEvent; version: string; body: CalendarEventRequest; scope?: EditScope },
+  ) => {
+    const { eventId, editing: open, savedEdit: edit } = openTargetRef.current
+    if (!updated?.updatedAt || open == null || eventId !== open.id) return
+    const latest = latestOf(open, edit)
+    if (latest.updatedAt !== sent.version) return
+    const saved = withSavedEdit(latest, sent, updated)
+    if (saved) setSavedEdit({ of: open, saved })
+  }
+
   // 새 일정 딥링크(?new=true) 처리 — 진입 시 1회 창을 열고 쿼리파라미터 정리(replace).
   // 핸들은 창 컴포넌트가 마운트된 뒤에야 오므로(첫 렌더엔 null) 핸들이 생길 때까지 미룬다 — 쿼리를 지우면 deepLinkNew 가 꺼져 한 번만 돈다(WP-2544).
   useEffect(() => {
@@ -1078,12 +1147,14 @@ export function CalendarPage() {
       return
     }
     const stillOpen = watchOpen(editing)
+    const version = latestOf(editing).updatedAt
     update.mutate(
-      { id: editing.id, body, expectedUpdatedAt: editing.updatedAt },
+      { id: editing.id, body, expectedUpdatedAt: version },
       // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
       {
-        onSuccess: () => {
+        onSuccess: (updated) => {
           if (stillOpen()) closeDialog()
+          else adoptSavedEdit(updated, { target: editing, version, body })
         },
         onError: (e) => {
           if (isEventConflict(e) && stillOpen()) closeDialog()
@@ -1146,10 +1217,33 @@ export function CalendarPage() {
     },
   })
 
+  // 삭제를 보낸다 — mutate 의 처리기는 뒤에 보낸 삭제가 있으면 불리지 않아, 요청마다 끝을 직접 받는다(WP-3493 리뷰 후속).
+  // 같은 삭제가 도는 중이면 새로 보내지 않고 그 요청의 끝을 함께 기다린다 — 둘째가 404 로 실패해 지워진 일정의 창을 되살리지 않게.
+  // 성공 처리는 먼저 보낸 쪽이 한 번만 한다(몇 번째로 연 창이든 닫는다). 오류 안내는 훅이 한다.
+  const sendDelete = (
+    vars: Parameters<typeof remove.mutateAsync>[0],
+    { onSuccess, onError }: ReturnType<typeof deleteCallbacks>,
+  ) => {
+    const pending = pendingDeletesRef.current
+    const key = [vars.id, vars.scope, vars.occurrenceDate].join('|')
+    const running = pending.get(key)
+    const request = running ?? remove.mutateAsync(vars).finally(() => pending.delete(key))
+    if (!running) pending.set(key, request)
+    request.then(
+      () => {
+        if (!running && mountedRef.current) onSuccess()
+      },
+      () => {
+        if (mountedRef.current) onError()
+      },
+    )
+  }
+
   // 범위 선택 뒤 수정 — 충돌(다른 사람이 먼저 고침)이면 옛 내용으로 돌아가지 않고 닫는다. 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
-  const updateScopeCallbacks = (stillOpen: () => boolean) => ({
+  const updateScopeCallbacks = (stillOpen: () => boolean, sent: Parameters<typeof adoptSavedEdit>[1]) => ({
     onSuccess: (updated: CalendarEvent | undefined) => {
       if (stillOpen()) afterSecondStepSuccess(false, updated?.id ?? null)
+      else adoptSavedEdit(updated, sent)
     },
     onError: (e: unknown) => {
       if (!stillOpen()) return
@@ -1164,7 +1258,7 @@ export function CalendarPage() {
     // 취소한 뒤 닫히는 창의 「삭제」는 아무것도 하지 않는다(WP-3479) — editing 은 일정 창이 남아 있어 그대로다.
     if (!confirmDeleteOpen || !editing) return
     setConfirmDeleteOpen(false)
-    remove.mutate({ id: editing.id }, deleteCallbacks(editing, watchOpen(editing)))
+    sendDelete({ id: editing.id }, deleteCallbacks(editing, watchOpen(editing)))
   }
 
   // 삭제 확인창이 완전히 닫힌 뒤 초점(WP-2874) — 재조회가 확인창 퇴장 애니메이션보다 먼저 와 목록 effect 가 이미 돈 뒤라,
@@ -1184,12 +1278,13 @@ export function CalendarPage() {
     const id = editing.masterEventId ?? editing.id
     const occurrenceDate = editing.occurrenceDate
     if (scopeMode === 'edit' && pendingBody) {
+      const version = latestOf(editing).updatedAt
       update.mutate(
-        { id, body: pendingBody, scope, occurrenceDate, expectedUpdatedAt: editing.updatedAt },
-        updateScopeCallbacks(watchOpen(editing)),
+        { id, body: pendingBody, scope, occurrenceDate, expectedUpdatedAt: version },
+        updateScopeCallbacks(watchOpen(editing), { target: editing, version, body: pendingBody, scope }),
       )
     } else if (scopeMode === 'delete') {
-      remove.mutate({ id, scope, occurrenceDate }, deleteCallbacks(editing, watchOpen(editing), scope))
+      sendDelete({ id, scope, occurrenceDate }, deleteCallbacks(editing, watchOpen(editing), scope))
     }
     setScopeMode(null)
     setPendingBody(null)
@@ -1274,9 +1369,9 @@ export function CalendarPage() {
   // 일정을 끌어 다른 날짜·시간에 놓았다(WP-1328) — 목록 일정의 필드로 수정 바디를 만들어 시각만 바꿔 저장한다.
   // 화면을 먼저 옮기지 않는다(낙관적 갱신 없음): 실패하면 훅이 오류 토스트를 띄우고 일정은 원래 자리에 남으며, 성공하면 목록을 다시 받는다.
   // 반복 회차는 일정 창 수정처럼 범위(이 일정만·이후·전체)를 고른 뒤 회차 날짜와 함께 보낸다. 범위 창을 취소하면 옮기지 않는다.
-  // mutation 결과(update)는 렌더마다 새 객체라 deps 에 그 자체를 두면 moveEvent 가 매 렌더 새로 만들어진다 —
+  // mutation 결과(move)는 렌더마다 새 객체라 deps 에 그 자체를 두면 moveEvent 가 매 렌더 새로 만들어진다 —
   // 참조가 고정인 mutate 만 끊어 쓴다(OutlookDefaultPrompt 와 같은 방식, exhaustive-deps 가 메서드 호출 dep 는 뿌리 식별자를 요구, WP-2799).
-  const updateMutate = update.mutate
+  const moveMutate = move.mutate
   const moveEvent = useCallback(
     (e: CalendarEvent, range: MovedRange) => {
       const body = moveRequestBody(e, range)
@@ -1284,15 +1379,15 @@ export function CalendarPage() {
         setPendingMove({ event: e, body })
         return
       }
-      updateMutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt })
+      moveMutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt })
     },
     // mutate 는 참조가 고정이라 viewProps 메모이제이션이 매 렌더 무너지지 않는다(WP-2799).
-    [setPendingMove, updateMutate],
+    [setPendingMove, moveMutate],
   )
   const pickMoveScope = (scope: EditScope) => {
     if (!pendingMove) return
     const { event: e, body } = pendingMove
-    update.mutate({
+    move.mutate({
       id: e.masterEventId ?? e.id,
       body,
       scope,
@@ -1525,8 +1620,12 @@ export function CalendarPage() {
         event={editing ?? undefined}
         onSubmit={submit}
         onDelete={onDelete}
-        isPending={update.isPending}
+        // 끌어 옮기는 중에도 저장을 막는다 — 두 요청이 같은 버전으로 겨루면 하나가 자기 변경과 충돌한다.
+        isPending={update.isPending || move.isPending}
         restoreFocusTo={openerRef}
+        suspended={suspendedId != null && suspendedId === eventIdParam}
+        openingRef={openingSeqRef}
+        savedEvent={savedEdit?.of === editing ? savedEdit?.saved : undefined}
       />
       {/* 새 일정 창 — 상태·저장을 따로 갖는다. 열림은 AI 컨텍스트 쪽 스토어로만 알린다(WP-2544) */}
       <CalendarCreateEventDialog ref={setCreateHandle} onOpenChange={creatingStore.set} />

@@ -8,8 +8,9 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
-import { settleHistory } from '@/test/history'
+import { goBack, settleHistory } from '@/test/history'
 import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import { drag } from '@/test/kits/calendar/dragEvent'
 import type { CalendarTag } from '@/types/calendar'
 
 import { calendar, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
@@ -148,8 +149,7 @@ describe('일정 — 앞 요청의 늦은 응답(WP-3493)', () => {
     await openEvent(user, 'calendar-event-1')
     await confirmDelete(user)
     await del.sent()
-    window.history.back()
-    await settleHistory()
+    await goBack()
     await openEvent(user, 'calendar-event-1')
     await del.release()
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
@@ -255,6 +255,347 @@ describe('일정 — 앞 요청의 늦은 응답(WP-3493)', () => {
     await typeTitle(user, '쓰던 B')
     await patch.release()
     expect(openTitle()).toBe('쓰던 B')
+  })
+})
+
+const SEEN = '2026-06-10T01:00:00Z'
+const SAVED = '2026-06-10T03:00:01Z'
+const STAMPED = EVENTS.map((e) => ({ ...e, updatedAt: SEEN }))
+
+/** 첫 저장은 붙들어 두고 둘째부터는 바로 답한다 — 보낸 본문과 expectedUpdatedAt 을 차례로 모은다. */
+function heldFirstPatch(id: number, first: (body: Record<string, unknown>) => Response) {
+  const gate = createGate()
+  const versions: (string | null)[] = []
+  const bodies: Record<string, unknown>[] = []
+  const handler = http.patch(`/api/v1/calendar/events/${id}`, async ({ request }) => {
+    const body = (await request.json()) as Record<string, unknown>
+    bodies.push(body)
+    versions.push(new URL(request.url).searchParams.get('expectedUpdatedAt'))
+    if (versions.length > 1) return HttpResponse.json({ ...A, id, updatedAt: '2026-06-10T03:00:02Z' })
+    await gate.opened
+    return first(body)
+  })
+  return {
+    handler,
+    versions,
+    bodies,
+    release: async () => {
+      await gate.release()
+      await settle()
+    },
+  }
+}
+
+describe('저장 중에 다시 연 같은 일정의 두 번째 저장(WP-3493 리뷰 후속)', () => {
+  /** 단일 일정 A 를 저장하고, 응답 전에 닫았다 다시 연다. */
+  async function saveAndReopen(user: UserEvent, bodies: unknown[]) {
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await settleHistory()
+    await openEvent(user, 'calendar-event-1')
+    await screen.findByTestId('calendar-form-start')
+  }
+
+  test.each([
+    { label: '성공하면 앞 저장이 올린 버전으로', first: () => HttpResponse.json({ ...A, updatedAt: SAVED }), expected: SAVED },
+    { label: '충돌로 막히면(남이 고침) 연 때의 버전 그대로', first: conflict, expected: SEEN },
+  ])('앞 저장이 $label 보내고, 다시 쓴 내용이 남아 있다', async ({ first, expected }) => {
+    const patch = heldFirstPatch(1, first)
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '고친 A')
+    await saveAndReopen(user, patch.versions)
+    await typeTitle(user, '다시 쓴 A')
+    await patch.release()
+    expect(openTitle()).toBe('다시 쓴 A')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN, expected]))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+  })
+
+  // 버전만 올리면 저장 전 값이 남은 칸이 앞 저장을 되돌린다.
+  test.each([
+    { label: '단일 일정', id: 1, testId: 'calendar-event-1', scoped: false, response: {} },
+    { label: '반복 회차(이 일정만)', id: MASTER_ID, testId: occTestId(OCC_DATES[0]), scoped: true, response: { id: 77, recurrenceRule: null } },
+  ])('$label — 손대지 않은 칸은 앞 저장의 값으로 바뀌어 다음 저장이 되돌리지 않는다', async ({ id, testId, scoped, response }) => {
+    const patch = heldFirstPatch(id, (body) => HttpResponse.json({ ...STAMPED.find((e) => e.id === id), ...body, updatedAt: SAVED, ...response }))
+    const { bodies } = patch
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler] })
+    const save = async () => {
+      await user.click(screen.getByTestId('calendar-form-submit'))
+      if (scoped) await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    }
+    await openEvent(user, testId)
+    await typeTitle(user, '앞 저장의 제목')
+    await save()
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    if (!scoped) {
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+      await settleHistory()
+    }
+    await openEvent(user, testId)
+    fireEvent.change(await screen.findByTestId('calendar-form-location'), { target: { value: '3층' } })
+    await patch.release()
+    await waitFor(() => expect(openTitle()).toBe('앞 저장의 제목'))
+    await save()
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]).toMatchObject({ title: '앞 저장의 제목', location: '3층' })
+    expect(bodies[1].startsAt).toBe(bodies[0].startsAt)
+  })
+
+  // 「이 일정만」의 응답은 따로 떨어져 나온 일정(다른 id)이지만, 서버는 그 회차의 다음 저장을 이 버전과 견준다.
+  // 「전체」로 시각을 옮겼으면 열어 둔 회차 자체가 낡아, 버전을 올리지 않고 충돌로 막히게 둔다.
+  test.each([
+    { label: '이 일정만', scope: 'this', response: { id: 77, masterEventId: MASTER_ID }, expected: SAVED },
+    { label: '전체 일정', scope: 'all', response: {}, expected: SAVED },
+    { label: '전체 일정(반복 규칙이 바뀜)', scope: 'all', response: { recurrenceRule: 'FREQ=DAILY' }, expected: SEEN },
+    { label: '이후 모든 일정', scope: 'following', response: { id: 78 }, expected: SEEN },
+  ])('반복 회차 — $label 저장 뒤 다시 연 같은 회차의 저장', async ({ scope, response, expected }) => {
+    const patch = heldFirstPatch(MASTER_ID, () => HttpResponse.json({ ...STAMPED[2], updatedAt: SAVED, ...response }))
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler] })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    await typeTitle(user, '고친 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId(`calendar-recurrence-scope-${scope}`))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN]))
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    await typeTitle(user, '다시 쓴 회차')
+    await patch.release()
+    expect(openTitle()).toBe('다시 쓴 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN, expected]))
+  })
+
+  const echo = (body: Record<string, unknown>) => HttpResponse.json({ ...STAMPED[0], ...body, updatedAt: SAVED })
+  /** 태그 하나를 고른다. */
+  async function pickTag(user: UserEvent, id: number) {
+    await user.click(await screen.findByTestId('calendar-form-tag-add'))
+    await user.click(within(await screen.findByTestId('calendar-tag-picker')).getByTestId(`calendar-tag-option-${id}`))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-picker')).not.toBeInTheDocument())
+  }
+  /** 표시 형식을 고른다. */
+  async function pickShowAs(user: UserEvent, name: string) {
+    screen.getByTestId('calendar-form-show-as').focus()
+    await user.keyboard('{Enter}')
+    fireEvent.click(await screen.findByRole('option', { name }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  }
+
+  // 태그는 전체 목록으로 보내므로, 앞 저장이 더한 태그를 모르는 창이 새 버전으로 저장하면 그 태그가 말없이 빠진다.
+  test('앞 저장이 태그를 바꿨으면 버전을 잇지 않아 다음 저장이 충돌로 막힌다', async () => {
+    const patch = heldFirstPatch(1, echo)
+    const events = STAMPED.map((e) => ({ ...e, tags: [], tagsEditable: true }))
+    const { user } = await renderCalendar({ events }, { handlers: [patch.handler, tagList] })
+    await openEvent(user, 'calendar-event-1')
+    await pickTag(user, 1)
+    await saveAndReopen(user, patch.bodies)
+    await pickTag(user, 2)
+    await patch.release()
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN, SEEN]))
+    expect(patch.bodies[0]).toMatchObject({ tagIds: [1] })
+  })
+
+  // 시작·종료·종일은 한 묶음이다 — 손댄 칸만 남기고 나머지를 앞 저장의 값으로 바꾸면 아무도 정하지 않은 시간이 된다.
+  test.each([
+    { label: '하나라도 손댔으면 셋 다 사용자의 값을 둔다', touched: true },
+    { label: '손대지 않았으면 셋 다 앞 저장의 값으로 바뀐다', touched: false },
+  ])('앞 저장이 시간을 옮겼을 때 — $label', async ({ touched }) => {
+    const patch = heldFirstPatch(1, echo)
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler] })
+    const value = (name: 'start' | 'end') => (screen.getByTestId(`calendar-form-${name}`) as HTMLInputElement).value
+    const set = (name: 'start' | 'end', next: string) =>
+      fireEvent.change(screen.getByTestId(`calendar-form-${name}`), { target: { value: next } })
+    await openEvent(user, 'calendar-event-1')
+    await screen.findByTestId('calendar-form-start')
+    const before = { start: value('start'), end: value('end') }
+    const day = before.start.slice(0, 10)
+    set('end', `${day}T15:00`)
+    set('start', `${day}T14:00`)
+    await saveAndReopen(user, patch.bodies)
+    expect(value('start')).toBe(before.start)
+    const halfPast = `${before.start.slice(0, 13)}:30`
+    if (touched) set('start', halfPast)
+    else await typeTitle(user, '제목만 고침')
+    await patch.release()
+    const expected = touched ? { start: halfPast, end: before.end } : { start: `${day}T14:00`, end: `${day}T15:00` }
+    await waitFor(() => expect({ start: value('start'), end: value('end') }).toEqual(expected))
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN, SAVED]))
+    expect(patch.bodies[1]).toMatchObject({
+      startsAt: new Date(expected.start).toISOString(),
+      endsAt: new Date(expected.end).toISOString(),
+    })
+  })
+
+  test('앞 저장이 바꾼 표시 형식을 처음 값으로 되돌리면 그 값이 저장에 실린다', async () => {
+    const patch = heldFirstPatch(1, echo)
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await screen.findByTestId('calendar-form-show-as')
+    await pickShowAs(user, '약속 없음')
+    await saveAndReopen(user, patch.bodies)
+    await patch.release()
+    await waitFor(() => expect(screen.getByTestId('calendar-form-show-as')).toHaveTextContent('약속 없음'))
+    await pickShowAs(user, '다른 용무 중')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(patch.versions).toEqual([SEEN, SAVED]))
+    expect(patch.bodies[0]).toMatchObject({ showAs: 'free' })
+    expect(patch.bodies[1]).toMatchObject({ showAs: 'busy' })
+  })
+
+  test('회의록 만들기의 제목은 폼에 보이는 앞 저장의 제목으로 채워진다', async () => {
+    const patch = heldFirstPatch(1, echo)
+    const spaces = http.get('/api/v1/wiki/spaces', () => HttpResponse.json([]))
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [patch.handler, spaces] })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '고친 A')
+    await saveAndReopen(user, patch.bodies)
+    await patch.release()
+    await waitFor(() => expect(openTitle()).toBe('고친 A'))
+    await user.click(await screen.findByTestId('event-note-create'))
+    expect(await screen.findByTestId('meeting-note-title')).toHaveValue('6/10 고친 A 회의록')
+  })
+})
+
+describe('겹친 요청(WP-3493 리뷰 후속)', () => {
+  test.each([
+    { label: '성공하면 지워진 일정의 창이 되살아나지 않는다', respond: noContent, reopened: 0 },
+    { label: '실패하면 다시 연 창으로 돌아온다', respond: serverError, reopened: 1 },
+  ])('삭제 중에 다시 열어 또 삭제해도 요청은 하나이고, $label', async ({ respond, reopened }) => {
+    const del = heldWrite('delete', '/calendar/events/1', respond)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await del.sent()
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await settle()
+    expect(del.count()).toBe(1)
+    await del.release()
+    await waitFor(() => expect(screen.queryAllByTestId('calendar-event-dialog')).toHaveLength(reopened))
+    expect(new URLSearchParams(window.location.search).has('eventId')).toBe(reopened === 1)
+    expect(window.location.pathname).toBe('/calendar')
+  })
+
+  test('실패한 삭제는 다시 보낼 수 있다', async () => {
+    let sent = 0
+    const handler = http.delete('/api/v1/calendar/events/1', () => (++sent === 1 ? serverError() : noContent()))
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [handler] })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await screen.findByTestId('calendar-event-dialog')
+    await confirmDelete(user)
+    await waitFor(() => expect(sent).toBe(2))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+  })
+
+  // 다른 일정의 삭제를 이어 보내도 앞 삭제의 끝 처리가 남아야 한다 — 빠지면 A 로 돌아온 창이 지워진 채 남는다.
+  test('A 삭제 중에 B 를 삭제하고 A 를 다시 열어도, A 삭제가 성공하면 A 창이 닫힌다', async () => {
+    const del = heldWrite('delete', '/calendar/events/1', noContent)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await del.sent()
+    await openEvent(user, 'calendar-event-2')
+    await confirmDelete(user)
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-2')).not.toBeInTheDocument())
+    await settleHistory()
+    await openEvent(user, 'calendar-event-1')
+    await del.release()
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+  })
+
+  test('삭제 중에 캘린더를 떠나면 늦은 성공이 화면 이동을 일으키지 않는다', async () => {
+    const del = heldWrite('delete', '/calendar/events/1', noContent)
+    const { user, unmount } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await del.sent()
+    unmount()
+    const before = window.location.href
+    await del.release()
+    await settleHistory()
+    expect(window.location.href).toBe(before)
+  })
+
+  test('범위 선택을 취소하면 쓰던 내용이 남는다', async () => {
+    const { user } = await renderCalendar({ events: EVENTS })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    await typeTitle(user, '고친 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(within(await screen.findByTestId('calendar-recurrence-scope-dialog')).getByText('취소'))
+    await screen.findByTestId('calendar-event-dialog')
+    expect(openTitle()).toBe('고친 회차')
+  })
+
+  test('삭제 중에 같은 일정을 다시 누르면 저장하지 않은 앞 내용이 아니라 처음 값으로 열린다', async () => {
+    const del = heldWrite('delete', '/calendar/events/1', serverError)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '저장하지 않은 제목')
+    await confirmDelete(user)
+    await del.sent()
+    await openEvent(user, 'calendar-event-1')
+    expect(openTitle()).toBe('팀 회의')
+    await del.release()
+    expect(openTitle()).toBe('팀 회의')
+  })
+
+  // 숨긴 동안 뒤로 가 닫았으면 다시 연 창은 새로 연 창이다 — 앞 창에 쓰던 내용이 섞이지 않는다.
+  test('범위 수정 중에 뒤로 가서 다시 연 회차 창은 처음 값으로 열린다', async () => {
+    const patch = heldWrite('patch', `/calendar/events/${MASTER_ID}`, serverError)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [patch.handler] })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    const original = openTitle()
+    await typeTitle(user, '고친 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    await patch.sent()
+    await goBack()
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    expect(openTitle()).toBe(original)
+    await patch.release()
+    expect(openTitle()).toBe(original)
+  })
+
+  test.each([
+    { label: '성공하면 일정 창이 닫힌다', respond: () => HttpResponse.json(EVENTS[2]), reopened: false },
+    { label: '실패하면 쓰던 내용이 돌아온다', respond: serverError, reopened: true },
+  ])('범위 수정 중에 다른 일정을 끌어 옮겨도 앞 수정이 $label', async ({ respond, reopened }) => {
+    const patch = heldWrite('patch', `/calendar/events/${MASTER_ID}`, respond)
+    const { user, requests } = await renderCalendar({ events: EVENTS }, { handlers: [patch.handler] })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    await typeTitle(user, '고친 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    await patch.sent()
+    drag(await screen.findByTestId('calendar-event-2'), screen.getByTestId('calendar-cell-2026-06-18'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    await patch.release()
+    if (reopened) {
+      await screen.findByTestId('calendar-event-dialog')
+      expect(openTitle()).toBe('고친 회차')
+    } else {
+      await waitFor(() => expect(window.location.search).not.toContain('eventId'))
+      expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+    }
+  })
+
+  test('끌어 옮기기가 도는 동안에는 일정 창의 저장이 막힌다', async () => {
+    const patch = heldWrite('patch', '/calendar/events/2', () => HttpResponse.json(B))
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [patch.handler] })
+    drag(await screen.findByTestId('calendar-event-2'), screen.getByTestId('calendar-cell-2026-06-18'))
+    await patch.sent()
+    await openEvent(user, 'calendar-event-2')
+    expect(screen.getByTestId('calendar-form-submit')).toBeDisabled()
+    await patch.release()
+    await waitFor(() => expect(screen.getByTestId('calendar-form-submit')).toBeEnabled())
   })
 })
 

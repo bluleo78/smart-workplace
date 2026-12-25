@@ -9,6 +9,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test } from 'vitest'
 
 import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import { drag } from '@/test/kits/calendar/dragEvent'
 
 import { calendar, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
 
@@ -18,21 +19,6 @@ fixClock()
 afterEach(() => {
   delete (document as { elementFromPoint?: unknown }).elementFromPoint
 })
-
-/**
- * source 를 마우스로 눌러 target 위까지 끌고 놓는다 — dx·dy 는 누른 점에서 움직인 거리(px).
- * jsdom 의 getBoundingClientRect 는 0 이라 시간 그리드에서 옮긴 세로 거리 = dy 다. 놓은 뒤 브라우저처럼 click 도 쏜다.
- */
-function drag(source: HTMLElement, target: HTMLElement, { dx = 20, dy = 0, up = true } = {}) {
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target })
-  const at = (x: number, y: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y })
-  fireEvent.pointerDown(source, at(100, 100))
-  fireEvent.pointerMove(source, at(100 + dx / 2, 100 + dy / 2))
-  fireEvent.pointerMove(source, at(100 + dx, 100 + dy))
-  if (!up) return
-  fireEvent.pointerUp(source, at(100 + dx, 100 + dy))
-  fireEvent.click(source, { detail: 1 })
-}
 
 // 6/10(수) 10:00~11:00 KST 회의 — 설명·장소·색·알림까지 채워 바디에 그대로 실리는지 본다.
 const meeting = calendarEvent({
