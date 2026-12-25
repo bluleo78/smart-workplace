@@ -10,6 +10,7 @@ import { DropdownMenuItem } from '@/components/overlay/dropdown-menu';
 import { RowLinkMenu } from '@/components/share/RowLinkMenu';
 import { type RowLinkMenuAnchor, rowLinkMenuAnchorFromButton } from '@/components/share/rowLinkMenuAnchor';
 import { Button } from '@/components/ui/button';
+import { formatIssueKey } from '@/lib/issueKey';
 import { issueShareTarget } from '@/lib/shareTarget';
 import { stopPropagationProps } from '@/lib/stopPropagation';
 import type { AgentWorkView, IssueResponse } from '@/types/issue';
@@ -47,7 +48,8 @@ export const AgentWorkRowMenu = memo(function AgentWorkRowMenu({ issue, testId }
         size="icon-sm"
         variant="ghost"
         className="-my-1"
-        aria-label="더 보기"
+        // 목록에 ⋯ 가 여럿이라 스크린 리더가 어느 이슈의 것인지 알 수 있게 이름에 키를 넣는다(WP-3572). 툴팁은 짧게 둔다.
+        aria-label={`${formatIssueKey(issue.projectKey, issue.number)} 더 보기`}
         title="더 보기"
         aria-haspopup="menu"
         data-testid={`${testId}-more`}
