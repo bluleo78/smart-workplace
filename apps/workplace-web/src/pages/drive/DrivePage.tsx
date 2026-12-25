@@ -1559,8 +1559,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         <span className="w-4 shrink-0" aria-hidden="true" />
         <span className="w-8 shrink-0" aria-hidden="true" />
         <span className="flex-1">이름</span>
-        <span className="w-20 shrink-0 text-right">크기</span>
-        <span className="w-24 shrink-0 text-right">수정일</span>
+        {/* WP-3508: 목록이 좁으면 행의 크기·수정일 칸과 함께 숨긴다. */}
+        <span className="w-20 shrink-0 text-right @max-md:hidden">크기</span>
+        <span className="w-24 shrink-0 text-right @max-md:hidden">수정일</span>
       </div>
     )
   }
@@ -1885,92 +1886,95 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
               viewItems.folders.map((f) => f.id),
               viewItems.files.map((f) => f.id),
             )}
-            {/* #799: 3열(이름/크기/수정일) 헤더 — 비인터랙티브 레이블(정렬 없음). 찾을 수 없는 폴더(listGone)면 다시 볼 행이 없으니
-                그리지 않는다(WP-2569). 다시 시도할 수 있는 실패(WP-2567)는 그대로 둔다 — 다시 시도 뒤 초점 이동이
-                오류 안내 앞 형제(이 헤더)를 기준으로 첫 행을 고른다. */}
-            {!listGone && renderColumnHeader()}
-            {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
-                다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
-            {listGone && locating ? (
-              LOCATING_NOTICE
-            ) : listGone && moved.status === 'error' ? (
-              <LoadErrorState title={LOCATE_FAILED_TITLE} queries={[moved.query]} testId="drive-location-error" />
-            ) : listGone ? (
-              /* WP-2569: 404·403 은 다시 시도해도 같다 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로 길을 낸다.
-                 상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). 길은 goneAction. */
-              <div data-testid="drive-folder-not-found">
-                <ResourceErrorState
-                  icon={FolderX}
-                  title="폴더를 찾을 수 없습니다"
-                  description="폴더가 지워졌거나 볼 수 있는 권한이 없습니다."
-                  {...goneAction}
-                />
-              </div>
-            ) : (
-              listFailed && (
-                <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
-              )
-            )}
-          <DriveRowList
-            items={rowItems}
-            selectedFolders={visibleSelFolders}
-            selectedFiles={visibleSelFiles}
-            highlightedFileId={highlightedFileId}
-            env={rowEnv}
-            scrollEl={listScrollEl}
-            location={selLocation}
-            refreshing={!rowsReady}
-          >
-            {/* WP-1356: 거르기에 맞는 항목이 없음 — 폴더는 비어 있지 않다. 거르기를 풀거나, 하위 폴더·다른 공간까지 상단 검색(드라이브 탭)으로 찾는다.
-                「드라이브 전체에서 찾기」는 상단 검색이 찾을 수 있는 길이(MIN_SEARCH_ALL_LEN)일 때만 — 짧으면 팔레트가 아무것도 찾지 않는다. */}
-            {filterTerm !== '' && !itemsQuery.isPlaceholderData && items.folders.length + items.files.length > 0 && shownItems.folders.length + shownItems.files.length === 0 && (
-              <li className="flex flex-col items-center gap-2 px-4 py-12 text-center" data-testid="drive-filter-empty">
-                <SearchX className={emptyStateIconClass} aria-hidden="true" />
-                <p className={emptyStateTitleClass}>조건에 맞는 항목이 없습니다</p>
-                <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
-                  <Button variant="outline" size="sm" onClick={() => setNameFilter('')} data-testid="drive-filter-clear">
-                    필터 지우기
-                  </Button>
-                  {filterTerm.length >= MIN_SEARCH_ALL_LEN && (
-                    <Button
-                      variant="link"
-                      size="sm"
-                      onClick={() => openSearchPalette({ q: filterTerm, app: 'drive' })}
-                      data-testid="drive-search-all"
-                    >
-                      드라이브 전체에서 찾기
-                    </Button>
-                  )}
+            {/* WP-3508: 목록 폭 기준(@container) — 옆 패널이 열려 좁아지면 뷰포트와 무관하게 칸·인라인 단추를 접는다. */}
+            <div className="@container" data-testid="drive-list-frame">
+              {/* #799: 3열(이름/크기/수정일) 헤더 — 비인터랙티브 레이블(정렬 없음). 찾을 수 없는 폴더(listGone)면 다시 볼 행이 없으니
+                  그리지 않는다(WP-2569). 다시 시도할 수 있는 실패(WP-2567)는 그대로 둔다 — 다시 시도 뒤 초점 이동이
+                  오류 안내 앞 형제(이 헤더)를 기준으로 첫 행을 고른다. */}
+              {!listGone && renderColumnHeader()}
+              {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
+                  다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
+              {listGone && locating ? (
+                LOCATING_NOTICE
+              ) : listGone && moved.status === 'error' ? (
+                <LoadErrorState title={LOCATE_FAILED_TITLE} queries={[moved.query]} testId="drive-location-error" />
+              ) : listGone ? (
+                /* WP-2569: 404·403 은 다시 시도해도 같다 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로 길을 낸다.
+                   상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). 길은 goneAction. */
+                <div data-testid="drive-folder-not-found">
+                  <ResourceErrorState
+                    icon={FolderX}
+                    title="폴더를 찾을 수 없습니다"
+                    description="폴더가 지워졌거나 볼 수 있는 권한이 없습니다."
+                    {...goneAction}
+                  />
                 </div>
-              </li>
-            )}
-            {/* WP-63: 첫 조회 중(isLoading)엔 빈 폴더 문구를 숨긴다 — 폴더 이동 직후 거짓 "빈 폴더" 깜빡임 방지.
-                WP-2567: 조회가 실패했으면(listFailed) 빈 폴더가 아니라 목록 앞 오류 안내를 보인다. */}
-            {!uploadingHere && !listFailed && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
-              // 빈 폴더 empty state — DS §2.5: 아이콘+제목+설명+CTA 4요소. 이 폴더에 올리는 동안엔 곧 파일이 생길 폴더라 그리지 않는다(WP-1531).
-              <li
-                className="flex flex-col items-center gap-2 px-4 py-12 text-center"
-                data-testid="drive-empty-folder"
+              ) : (
+                listFailed && (
+                  <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
+                )
+              )}
+              <DriveRowList
+                items={rowItems}
+                selectedFolders={visibleSelFolders}
+                selectedFiles={visibleSelFiles}
+                highlightedFileId={highlightedFileId}
+                env={rowEnv}
+                scrollEl={listScrollEl}
+                location={selLocation}
+                refreshing={!rowsReady}
               >
-                <FolderOpen className={emptyStateIconClass} />
-                <p className={emptyStateTitleClass}>이 폴더는 비어 있습니다</p>
-                {readOnlyRole && <p className={emptyStateDescriptionClass}>이 공간은 보기 권한만 있습니다</p>}
-                {/* WP-582: 읽기 전용 공간(보관·보기 전용)엔 올릴 수 없으니 업로드 권유(설명·CTA)를 뺀다. */}
-                {canDropHere && (
-                  <>
-                    <p className={emptyStateDescriptionClass}>파일을 업로드하거나 새 폴더를 만들어보세요</p>
-                    {/* WP-2600: 올리기 전에 파일당 상한을 알린다. */}
-                    <p className={emptyStateDescriptionClass} data-testid="drive-empty-upload-limit">{DRIVE_UPLOAD_LIMIT_TEXT}</p>
-                    <Button type="button" variant="outline" size="sm" className="mt-1" onClick={openUploadPicker} data-testid="drive-empty-upload">
-                      {/* 다른 빈 상태 CTA 와 같은 Button outline sm 로 맞춘다 — 아이콘은 Button 기본(size-4)이라 예전 평범한 버튼의 14px 보다 16px 로 커졌다. */}
-                      <Upload />
-                      업로드
-                    </Button>
-                  </>
+                {/* WP-1356: 거르기에 맞는 항목이 없음 — 폴더는 비어 있지 않다. 거르기를 풀거나, 하위 폴더·다른 공간까지 상단 검색(드라이브 탭)으로 찾는다.
+                    「드라이브 전체에서 찾기」는 상단 검색이 찾을 수 있는 길이(MIN_SEARCH_ALL_LEN)일 때만 — 짧으면 팔레트가 아무것도 찾지 않는다. */}
+                {filterTerm !== '' && !itemsQuery.isPlaceholderData && items.folders.length + items.files.length > 0 && shownItems.folders.length + shownItems.files.length === 0 && (
+                  <li className="flex flex-col items-center gap-2 px-4 py-12 text-center" data-testid="drive-filter-empty">
+                    <SearchX className={emptyStateIconClass} aria-hidden="true" />
+                    <p className={emptyStateTitleClass}>조건에 맞는 항목이 없습니다</p>
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
+                      <Button variant="outline" size="sm" onClick={() => setNameFilter('')} data-testid="drive-filter-clear">
+                        필터 지우기
+                      </Button>
+                      {filterTerm.length >= MIN_SEARCH_ALL_LEN && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          onClick={() => openSearchPalette({ q: filterTerm, app: 'drive' })}
+                          data-testid="drive-search-all"
+                        >
+                          드라이브 전체에서 찾기
+                        </Button>
+                      )}
+                    </div>
+                  </li>
                 )}
-              </li>
-            )}
-          </DriveRowList>
+                {/* WP-63: 첫 조회 중(isLoading)엔 빈 폴더 문구를 숨긴다 — 폴더 이동 직후 거짓 "빈 폴더" 깜빡임 방지.
+                    WP-2567: 조회가 실패했으면(listFailed) 빈 폴더가 아니라 목록 앞 오류 안내를 보인다. */}
+                {!uploadingHere && !listFailed && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
+                  // 빈 폴더 empty state — DS §2.5: 아이콘+제목+설명+CTA 4요소. 이 폴더에 올리는 동안엔 곧 파일이 생길 폴더라 그리지 않는다(WP-1531).
+                  <li
+                    className="flex flex-col items-center gap-2 px-4 py-12 text-center"
+                    data-testid="drive-empty-folder"
+                  >
+                    <FolderOpen className={emptyStateIconClass} />
+                    <p className={emptyStateTitleClass}>이 폴더는 비어 있습니다</p>
+                    {readOnlyRole && <p className={emptyStateDescriptionClass}>이 공간은 보기 권한만 있습니다</p>}
+                    {/* WP-582: 읽기 전용 공간(보관·보기 전용)엔 올릴 수 없으니 업로드 권유(설명·CTA)를 뺀다. */}
+                    {canDropHere && (
+                      <>
+                        <p className={emptyStateDescriptionClass}>파일을 업로드하거나 새 폴더를 만들어보세요</p>
+                        {/* WP-2600: 올리기 전에 파일당 상한을 알린다. */}
+                        <p className={emptyStateDescriptionClass} data-testid="drive-empty-upload-limit">{DRIVE_UPLOAD_LIMIT_TEXT}</p>
+                        <Button type="button" variant="outline" size="sm" className="mt-1" onClick={openUploadPicker} data-testid="drive-empty-upload">
+                          {/* 다른 빈 상태 CTA 와 같은 Button outline sm 로 맞춘다 — 아이콘은 Button 기본(size-4)이라 예전 평범한 버튼의 14px 보다 16px 로 커졌다. */}
+                          <Upload />
+                          업로드
+                        </Button>
+                      </>
+                    )}
+                  </li>
+                )}
+              </DriveRowList>
+            </div>
           </>
         )}
 

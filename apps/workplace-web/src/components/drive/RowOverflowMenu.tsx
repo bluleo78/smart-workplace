@@ -10,12 +10,15 @@ import { Button } from '@/components/ui/button'
 export function RowOverflowMenu({
   items,
   triggerAriaLabel,
+  onOpenChange,
 }: {
   items: MobileSheetAction[]
   triggerAriaLabel: string
+  /** 메뉴 여닫힘 알림 — 호출처가 여는 순간의 화면 상태로 항목을 고를 때 쓴다(WP-3508). */
+  onOpenChange?: (open: boolean) => void
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-xs" aria-label={triggerAriaLabel}>
           <MoreHorizontal />
