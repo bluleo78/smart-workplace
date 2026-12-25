@@ -1,5 +1,9 @@
 "use client"
 
+// 주의: shadcn 생성 파일이지만 손으로 더한 것이 있다 — 닫히는 창의 확인 단추 막기(AlertDialogAction, WP-3499),
+// 초점 되돌리기(useDialogFocusRestore, WP-817), aria-modal(WP-1771), 긴 이름 줄바꿈(AlertDialogHeader, WP-1921).
+// `npx shadcn` 으로 다시 생성하면 사라지니, 다시 생성한 뒤 되살린다.
+
 import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
@@ -166,15 +170,29 @@ function AlertDialogAction({
   className,
   variant = "default",
   size = "default",
+  onClick,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  // 닫히는 창은 사라지는 애니메이션 동안 화면에 남아 눌린다 — 취소·확인 뒤의 누름이 삭제 같은 작업을 실행하지 않게
+  // 여기 한 곳에서 거른다(WP-3499). 단추로 여는 창은 열림 상태를 밖에서 알 수 없어 Radix 가 단 data-state 를 본다.
+  function handleClick(event: React.MouseEvent<HTMLButtonElement>) {
+    const content = event.currentTarget.closest('[data-slot="alert-dialog-content"]')
+    if (content?.getAttribute("data-state") === "closed") {
+      // Radix 의 닫기(onOpenChange(false))도 다시 부르지 않게 한다
+      event.preventDefault()
+      return
+    }
+    onClick?.(event)
+  }
+
   return (
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
         className={cn(className)}
         {...props}
+        onClick={handleClick}
       />
     </Button>
   )

@@ -1,8 +1,9 @@
 // 이슈 드라이브 링크 제거 확인창(WP-1871 리뷰 후속)·업로드 첨부 삭제 확인창(WP-1919) — 여러 개여도 확인창에서 어느 파일을 빼거나 지우는지 다시 확인할 수 있다.
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { expectClosingWith, keepClosingDialogContent } from '@/test/dialogSubmit'
 import { renderWithProviders } from '@/test/renderWithProviders'
 import type { IssueAttachment } from '@/types/attachment'
 import type { DriveLink } from '@/types/drive'
@@ -69,6 +70,23 @@ describe('IssueAttachmentList — 드라이브 링크 제거 확인창', () => {
     await user.click(within(dialog).getByTestId('drive-link-remove-confirm'))
     expect(removeMutate).toHaveBeenCalledWith(expect.objectContaining({ driveFileId: 12 }))
   })
+
+  // 이 창은 AlertDialogAction 을 직접 쓴다 — 닫히는 동안의 누름이 제거 요청(mutate 1회 = DELETE 1건)이 되지 않는지 본다(WP-3499).
+  it('드라이브 링크 제거 — 취소한 뒤 닫히는 창의 제거를 눌러도 요청이 없다', async () => {
+    keepClosingDialogContent()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <IssueAttachmentList projectKey="LNK" number={1} currentUserId={1} isOwner={false} onPreview={vi.fn()} driveLinksOnly />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '예산.xlsx 드라이브 링크 제거' }))
+    const dialog = screen.getByTestId('drive-link-remove-dialog')
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    expectClosingWith(dialog, ['「예산.xlsx」'])
+
+    fireEvent.click(within(dialog).getByTestId('drive-link-remove-confirm'))
+    expect(removeMutate).toHaveBeenCalledTimes(0)
+  })
 })
 
 /** 테스트용 업로드 첨부 — 작성자는 현재 사용자(1)로 둔다. */
@@ -115,6 +133,40 @@ describe('IssueAttachmentList — 첨부 삭제 확인창', () => {
     await user.click(screen.getByRole('button', { name: '예산.xlsx 삭제' }))
     await user.click(within(screen.getByTestId('attachment-delete-dialog')).getByRole('button', { name: '취소' }))
     expect(deleteMutate).not.toHaveBeenCalled()
+  })
+
+  // 닫히는 창은 화면에 남아 눌린다 — 취소·확인 뒤의 누름이 삭제 요청(mutate 1회 = DELETE 1건)이 되지 않는지 본다(WP-3499).
+  it('첨부 삭제 — 취소한 뒤 닫히는 창의 삭제를 눌러도 요청이 없다', async () => {
+    keepClosingDialogContent()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <IssueAttachmentList projectKey="LNK" number={1} currentUserId={1} isOwner={false} onPreview={vi.fn()} />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '예산.xlsx 삭제' }))
+    const dialog = screen.getByTestId('attachment-delete-dialog')
+    await user.click(within(dialog).getByRole('button', { name: '취소' }))
+    expectClosingWith(dialog, ['「예산.xlsx」'])
+
+    fireEvent.click(within(dialog).getByTestId('attachment-delete-confirm'))
+    expect(deleteMutate).toHaveBeenCalledTimes(0)
+  })
+
+  it('첨부 삭제 — 삭제를 두 번 눌러도 요청은 한 번이다', async () => {
+    keepClosingDialogContent()
+    const user = userEvent.setup()
+    renderWithProviders(
+      <IssueAttachmentList projectKey="LNK" number={1} currentUserId={1} isOwner={false} onPreview={vi.fn()} />,
+    )
+
+    await user.click(screen.getByRole('button', { name: '예산.xlsx 삭제' }))
+    const dialog = screen.getByTestId('attachment-delete-dialog')
+    const confirm = within(dialog).getByTestId('attachment-delete-confirm')
+    fireEvent.click(confirm)
+    // 첫 누름으로 창이 닫히는 중이 된다 — 두 번째 누름은 그 남은 창에 간다.
+    expectClosingWith(dialog, ['「예산.xlsx」'])
+    fireEvent.click(confirm)
+    expect(deleteMutate).toHaveBeenCalledTimes(1)
   })
 })
 
