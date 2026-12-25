@@ -1,5 +1,5 @@
-// WP-3602: 「지금 실행」 이어 처리의 허락(사람이 확인한 되돌릴 수 없는 쓰기)과 실제 호출을 대조한다. 도구 래퍼(tools.ts)와
-// 다시 물을 때 남은 허락 계산(run-recurring)이 같은 규칙을 쓰도록 한 곳에 둔다.
+// WP-3602: 「지금 실행」 이어 처리의 허락(사람이 확인한 되돌릴 수 없는 쓰기)과 실제 호출을 대조한다(도구 래퍼 tools.ts).
+// WP-3613: 허락은 그 답의 이어 처리에만 유효하다 — 쓰지 않은 허락은 다음 질문으로 넘기지 않는다(run-recurring).
 // 지우기 도구(CHECKED_ARGS)만 대상을 본다 — 허락한 것과 다른 일정·연락처·그룹을 지우면 되돌릴 수 없다. 일정 지우기는 범위까지 본다
 // (「일정 하나만」을 허락받고 시리즈 전체를 지우지 않게). 그 밖의 도구는 이름만 본다(답으로 메일 내용 등을 바꿀 수 있어야 한다).
 //
@@ -26,8 +26,8 @@ const CHECKED_ARGS: Readonly<Record<string, readonly [string, ...string[]]>> = {
 };
 
 /**
- * 아무 쓰기도 허락하지 않는 표지 — 남은 허락을 모두 버릴 때 목록이 비지 않게 넣는다. 목록이 비면, 직접 실행으로 바뀐 일정의 이어 처리가 막힘 없이
- * 돈다(isGatedRecurringRun). 도구 이름만 남기면 이름만 보는 도구(메일 등)는 그대로 허락이 되어 버린다.
+ * 아무 쓰기도 허락하지 않는 표지 — 막힌 실행이 멈춘 쓰기 없이 물을 때 목록이 비지 않게 넣는다(run-recurring). 목록이 비면, 직접 실행으로 바뀐
+ * 일정의 이어 처리가 막힘 없이 돈다(isGatedRecurringRun).
  */
 export const NO_PERMIT: Readonly<RecurringPermit> = { tool: 'no_permit' };
 
@@ -94,68 +94,19 @@ export function permitCovers(permit: RecurringPermit, tool: string, args: unknow
   return allowed.scope === 'THIS' && call.scope === 'THIS' && at === from;
 }
 
-// 메일의 받는 사람(to) — 순서와 대소문자는 보지 않는다. 읽을 수 없으면 undefined.
-function mailRecipients(args: unknown): string[] | undefined {
-  const to = (args as { to?: unknown } | null | undefined)?.to;
-  return Array.isArray(to) ? to.map((a) => String(a).trim().toLowerCase()).sort() : undefined;
-}
-
-// 고르지 않은 허락(other)이 호출의 제목·본문과 같고 고른 것(picked)은 다른가 — A 를 B 의 받는 사람에게 돌려 보낸 메일이면 받는 사람만으로 가릴 수 없다.
-function contentPointsTo(other: RecurringPermit, picked: RecurringPermit, args: unknown): boolean {
-  const call = args as Record<string, unknown>;
-  return ['subject', 'bodyText', 'bodyHtml'].some((k) => !!call[k] && other.args?.[k] === call[k] && picked.args?.[k] !== call[k]);
-}
-
 /**
- * 호출이 들어가는 허락 하나를 고른다(빼지는 않는다). 여럿이면 인자가 똑같은 것 먼저 — 메일 A·B 를 허락받고 B 만 보냈을 때 A 를
- * 쓴 것으로 세면 다음 허락에 B 가 남아 두 번 나간다. 그다음은 받는 사람이 같은 메일(제목을 바꿔 보낸 것), 그다음은 가장 좁은 것 — 넓은 허락을
- * 좁은 삭제에 써 버리지 않게. 범위가 같으면 회차 없는 것, 그다음 회차가 늦은(이후 회차가 더 적은) 것부터. 다 같으면 앞에서부터.
- * unclear 는 어느 허락을 쓴 것인지 가릴 수 없다는 뜻이다 — 이름만 보는 도구에서 고를 것이 여럿인데 서로 다르거나, 인자를 잃은
- * 허락이 섞였거나, 받는 사람과 내용이 서로 다른 허락을 가리킬 때.
+ * 호출이 들어가는 허락 하나를 permits 에서 빼서 돌려준다. 없으면 undefined. 여럿이면 인자가 똑같은 것 먼저, 그다음은 가장 좁은 것 — 넓은 허락을
+ * 좁은 삭제에 써 버리지 않게. 범위가 같으면 회차 없는 것, 그다음 회차가 늦은(이후 회차가 더 적은) 것부터. 다 같으면 앞에서부터. 이름만 보는
+ * 도구는 어느 것을 빼도 남는 개수가 같다.
  */
-function pickPermit(permits: readonly RecurringPermit[], tool: string, args: unknown): { permit?: RecurringPermit; unclear: boolean } {
+export function takePermit(permits: RecurringPermit[], tool: string, args: unknown): RecurringPermit | undefined {
   const width = (p: RecurringPermit) => SCOPE_WIDTH[String(p.args?.scope)] ?? 0;
   // 읽을 수 없는 회차는 0 으로 — NaN 은 정렬을 흩뜨린다.
   const from = (p: RecurringPermit) =>
     hasOccurrence(p.args?.occurrenceDate) ? occurrenceTime(p.args?.occurrenceDate) || 0 : Number.MAX_SAFE_INTEGER;
   const covering = permits.filter((p) => permitCovers(p, tool, args));
-  const exact = covering.find((p) => isDeepStrictEqual(p.args, args));
-  if (exact) return { permit: exact, unclear: false };
-  // 받는 사람이 호출과 같은 메일 허락 — 제목·본문을 바꿔 보낸 메일이 어느 허락의 것인지 가린다.
-  const to = tool === 'send_mail' ? mailRecipients(args) : undefined;
-  const same = to ? covering.filter((p) => isDeepStrictEqual(mailRecipients(p.args), to)) : [];
-  const candidates = same.length ? same : covering;
-  const [permit] = candidates.sort((a, b) => width(a) - width(b) || from(b) - from(a));
-  const unclear =
-    !checksTarget(tool) &&
-    covering.length > 1 &&
-    (covering.some((p) => !p.args || contentPointsTo(p, permit, args)) ||
-      candidates.some((p) => !isDeepStrictEqual(p.args, permit.args)));
-  return { permit, unclear };
-}
-
-// 고른 허락(pickPermit)을 permits 에서 뺀다.
-function takeOne(permits: RecurringPermit[], tool: string, args: unknown): { permit?: RecurringPermit; unclear: boolean } {
-  const picked = pickPermit(permits, tool, args);
-  if (picked.permit) permits.splice(permits.indexOf(picked.permit), 1);
-  return picked;
-}
-
-/** 들어가는 허락 하나를 permits 에서 빼서 돌려준다(고르는 순서는 pickPermit). 없으면 undefined. */
-export function takePermit(permits: RecurringPermit[], tool: string, args: unknown): RecurringPermit | undefined {
-  return takeOne(permits, tool, args).permit;
-}
-
-/**
- * 이번 실행의 호출(calls)이 쓰고 남은 허락. 호출마다 들어가는 허락을 하나 쓴 것으로 센다. 어느 허락을 쓴 것인지 가릴 수 없는 호출이 있으면 그 도구의
- * 남은 허락을 모두 뺀다 — 잘못 세면 이미 보낸 메일이 다음 「진행」에 한 번 더 나간다. 여전히 필요한 쓰기면 다시 묻게 된다. 그래서 비면 NO_PERMIT 을 넣는다.
- */
-export function leftoverPermits(permitted: readonly RecurringPermit[], calls: readonly { tool: string; args?: unknown }[]): RecurringPermit[] {
-  const rest = [...permitted];
-  const unclearTools = new Set<string>();
-  for (const { tool, args } of calls) {
-    if (takeOne(rest, tool, args).unclear) unclearTools.add(tool);
-  }
-  const left = rest.filter((p) => !unclearTools.has(p.tool));
-  return left.length || !unclearTools.size ? left : [NO_PERMIT];
+  const permit =
+    covering.find((p) => isDeepStrictEqual(p.args, args)) ?? covering.sort((a, b) => width(a) - width(b) || from(b) - from(a))[0];
+  if (permit) permits.splice(permits.indexOf(permit), 1);
+  return permit;
 }

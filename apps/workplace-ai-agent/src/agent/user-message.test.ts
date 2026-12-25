@@ -305,7 +305,7 @@ describe('buildUserMessage', () => {
   // WP-1376: 「정해 주세요」 질문(결과 맨 끝 절)의 이어 처리 — 고른 항목만, 애매하면 같은 절로 다시 묻고, 「하지 마」면 닫고, 지속 규칙은 결정 사항 추가를
   // 묻고, 허락받은 결정 사항 추가는 지금 본문을 다시 읽어 그 한 줄만 덧붙인다.
   const decisionQuestion = '## 오늘 정리\n- 견적 메일 2건\n\n## 정해 주세요\n1. A사 견적 메일에 회신할까요? (회신 / 보류)';
-  const followUpOf = (followUp: { question: string; answer: string; permittedActions?: { tool: string; args?: Record<string, unknown> }[] }) =>
+  const followUpOf = (followUp: { question: string; answer: string; permittedActions?: { tool: string; args?: Record<string, unknown> }[] }, opts: { test?: boolean } = {}) =>
     buildRecurringRunMessage({
       ...common,
       ownerUserId: 7,
@@ -314,7 +314,7 @@ describe('buildUserMessage', () => {
       recurrence: { rrule: 'FREQ=DAILY', time: '09:00' },
       issueBody: '견적 메일을 정리해 줘',
       followUp,
-    });
+    }, opts);
 
   // WP-3602: 지우기 허락은 적힌 대상·범위까지라고 알려 준다(다른 허락만 있으면 말하지 않는다).
   it.each([
@@ -378,7 +378,7 @@ describe('buildUserMessage', () => {
     expect(m.split('하지 말라고 하면').length - 1).toBe(1);
   });
 
-  it('이어 처리 — 테스트 실행이 멈춘 쓰기가 실린 질문은 「정해 주세요」 절이 있어도 `[확인 필요]` 로 다시 묻는다(멈춘 쓰기 목록 유지)', () => {
+  it('이어 처리 — 테스트 실행이 멈춘 쓰기가 실린 질문은 「정해 주세요」 절이 있어도 `[확인 필요]` 로 다시 묻는다', () => {
     const m = buildRecurringRunMessage(
       {
         ...common,
@@ -393,6 +393,70 @@ describe('buildUserMessage', () => {
     );
     expect(m).toContain('답만으로 정할 수 없거나');
     expect(m).not.toContain('답이 고른 항목만');
+  });
+
+  // WP-3613: 허락 없음 표지만 실린 「정해 주세요」 질문은 허락이 없는 것 — 「고른 항목만」 규칙을 그대로 쓴다.
+  it('WP-3613: 허락 없음 표지만 있는 「정해 주세요」 질문은 정해 주세요 규칙을 쓴다', () => {
+    const m = followUpOf({ question: decisionQuestion, answer: '회신해', permittedActions: [{ tool: 'no_permit' }] });
+    expect(m).toContain('답이 고른 항목만 처리하고, 쓰기도 그 항목 안에서만');
+    expect(m).not.toContain('답만으로 정할 수 없거나');
+  });
+
+  // WP-3613: 글로만 물으면 멈춘 쓰기가 남지 않아 답을 받아도 못 한다 — 그 도구를 그대로 불러 멈추게 한다.
+  it('WP-3613: 「지금 실행」 이어 처리는 그 밖의 쓰기도 도구를 그대로 부르라고 한다', () => {
+    const m = buildRecurringRunMessage(
+      {
+        ...common,
+        ownerUserId: 7,
+        runId: '42-f994',
+        runAt: '2026-09-22T10:00:00+09:00',
+        recurrence: { rrule: 'FREQ=DAILY', time: '09:00' },
+        issueBody: '정리해 줘',
+        followUp: { question: '진행할까요?', answer: '네', permittedActions: [{ tool: 'no_permit' }] },
+      },
+      { test: true },
+    );
+    expect(m).toContain('그 도구를 그대로 부르세요');
+    expect(m).toContain('글로만 묻는 것으로는 그 쓰기의 허락이 생기지 않습니다.');
+    expect(m).not.toContain('필요하면 하지 말고');
+  });
+
+  // WP-3613: 이름만 보는 도구는 목록에 있으면 대상이 달라도 실행된다 — 「부르면 멈춘다」는 안내는 목록에 없는 도구에만 한다.
+  it.each([
+    ['send_mail', true],
+    ['delete_event', false],
+  ])('WP-3613: 「지금 실행」 이어 처리의 그 밖의 쓰기 안내(%s 허락)', (tool, warned) => {
+    const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: [{ tool, args: {} }] }, { test: true });
+    expect(m).toContain('위 목록에 없는 도구의 되돌릴 수 없는 쓰기(');
+    expect(m).toContain('이렇게 부르는 것은 실행이 아니므로');
+    expect(m.includes('위 목록의 도구로 확인받지 않은 다른 쓰기')).toBe(warned);
+    expect(m.includes('도구를 부르지 말고')).toBe(warned);
+    expect(m).toContain('글로만 묻는 것으로는 그 쓰기의 허락이 생기지 않습니다.');
+    expect(m).not.toContain('그 쓰기를 할 수 없습니다');
+  });
+
+  // WP-3613: 일정 있는 반복의 막힌 이어 처리에서 허락 없음 표지만 있는 「정해 주세요」 질문 — 두 규칙이 함께 실린다.
+  it('WP-3613: 허락 없음 표지 + 「정해 주세요」 의 「지금 실행」 이어 처리는 정해 주세요 규칙과 지금 실행 규칙을 함께 싣는다', () => {
+    const m = followUpOf({ question: decisionQuestion, answer: '회신해', permittedActions: [{ tool: 'no_permit' }] }, { test: true });
+    expect(m).toContain('답이 고른 항목만 처리하고, 쓰기도 그 항목 안에서만');
+    expect(m).toContain('「지금 실행」의 이어 처리입니다');
+  });
+
+  // WP-3613: 남은 허락은 다음 질문으로 넘어가지 않는다 — 허락된 쓰기를 먼저 하고, 못 한 것은 질문에 적게 한다. 목록이 없으면 그 말은 하지 않는다.
+  it.each([
+    ['허락 있음', 'send_mail', true],
+    ['허락 없음 표지', 'no_permit', false],
+  ])('WP-3613: 「지금 실행」 이어 처리의 허락한 쓰기 먼저·목록 언급(%s)', (_name, tool, listed) => {
+    const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: [{ tool }] }, { test: true });
+    expect(m.includes('답이 허락한 쓰기를 먼저 모두 하세요')).toBe(listed);
+    expect(m.includes('허락받고도 하지 못한 쓰기가 있으면 그 질문에 함께 적으세요')).toBe(listed);
+    expect(m.includes('위 목록에 없는')).toBe(listed);
+  });
+
+  // WP-3613: 멈추는 도구를 부르는 것은 실행이 아니다 — 본문이 먼저 확인받으라고 한 쓰기의 「하지 말고 다시 물으세요」와 어긋나지 않게 적는다.
+  it('WP-3613: 「지금 실행」 이어 처리는 본문이 확인받으라고 한 쓰기도 멈춤 도구를 부르라고 한다', () => {
+    const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: [{ tool: 'no_permit' }] }, { test: true });
+    expect(m).toContain('이렇게 부르는 것은 실행이 아니므로, 이슈 본문이 쓰기 전에 확인을 받으라고 한 쓰기라도 부릅니다.');
   });
 
   it('이어 처리 — 「정해 주세요」가 결과 중간에만 있으면(맨 끝 절이 아니면) `[확인 필요]` 질문으로 본다', () => {
@@ -839,7 +903,7 @@ describe('반복 지시문 — 바로 해도 되는 쓰기·표지·한국어 (W
     expect(m).not.toContain('멈추는 목록에 없는 쓰기는 묻지 말고 바로 합니다');
   });
 
-  it('테스트 이어 처리 — 같은 규칙이되 「정해 주세요」로는 다시 묻지 않는다(멈춘 쓰기 목록 유지)', () => {
+  it('테스트 이어 처리 — 같은 규칙이되 「정해 주세요」로는 다시 묻지 않는다', () => {
     const m = buildRecurringRunMessage({ ...base, followUp }, { test: true });
     for (const r of WRITE_RULES) expect(m).toContain(r);
     expect(m).not.toContain(DECIDE);
@@ -856,7 +920,7 @@ describe('반복 지시문 — 바로 해도 되는 쓰기·표지·한국어 (W
     const SECTION_OK = '결과 맨 끝 `## 정해 주세요` 절로 묻는 결과는 그 절로 충분합니다';
     expect(buildRecurringRunMessage(base)).toContain(SECTION_OK);
     expect(buildRecurringRunMessage(base, { test: true })).toContain(SECTION_OK);
-    // `[확인 필요]` 질문의 이어 처리는 같은 표지로만 다시 묻는다(멈춘 쓰기 목록 유지) — 절 예외를 붙이지 않는다.
+    // `[확인 필요]` 질문의 이어 처리는 같은 표지로만 다시 묻는다 — 절 예외를 붙이지 않는다.
     expect(buildRecurringRunMessage({ ...base, followUp })).not.toContain(SECTION_OK);
     expect(
       buildRecurringRunMessage({ ...base, followUp: { question: '## 정해 주세요\n1. 넣을까요?', answer: '응' } }),
