@@ -11,7 +11,7 @@ import type { CycleResponse } from '@/types/cycle';
 import { MOBILE_CHIP, MOBILE_CHIP_ACTIVE } from '../components/mobile/chipStyles';
 import { periodOptions, periodOptionToParam, periodOptionValue } from './periodOptions';
 import { PeriodRangeForm } from './PeriodRangeForm';
-import { periodDisplayLabel } from './timelineData';
+import { periodDisplayLabel, periodLabelParts } from './timelineData';
 import type { PeriodParam, TimelinePeriod } from './timelineTypes';
 
 export function TimelinePeriodChip({
@@ -24,9 +24,9 @@ export function TimelinePeriodChip({
     () => periodOptions(cycles, parseISO(todayKey)).map((o) => ({ value: o.value, label: o.label, hint: o.hint ?? undefined })),
     [cycles, todayKey],
   );
-  // 칩은 좁아 이름만 — 「GW-2 · 10/1–10/14」 에서 「 · 」 앞. 전체면 「전체」, 「사이클 없음」이면 그 이름(WP-1330).
+  // 칩은 좁아 기간을 빼고 이름만 — 전체면 「전체」, 「사이클 없음」이면 그 이름(WP-1330). 「(예정)」은 이름이 말줄임돼도 남게 따로 둔다(WP-3533).
   const label = periodDisplayLabel(param, period);
-  const short = label.split(' · ')[0];
+  const { name, mark } = periodLabelParts(param, period);
   return (
     <>
       <button
@@ -37,7 +37,11 @@ export function TimelinePeriodChip({
         className={cn(MOBILE_CHIP, MOBILE_CHIP_ACTIVE, 'shrink-0')}
       >
         <CalendarRange className="size-3.5" aria-hidden />
-        <span className="max-w-[8rem] truncate">{short}</span>
+        {/* 두 칸을 한 묶음으로 — 칩의 아이콘 간격이 이름과 「(예정)」 사이에 끼지 않게. 앞 공백이 사라지지 않게 whitespace-pre. */}
+        <span className="flex">
+          <span data-testid="agenda-chip-period-name" className="max-w-[8rem] truncate">{name}</span>
+          {mark && <span className="whitespace-pre">{mark}</span>}
+        </span>
         <ChevronDown className="size-3.5" aria-hidden />
       </button>
       <MobilePickerSheet

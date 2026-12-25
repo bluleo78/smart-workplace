@@ -39,17 +39,16 @@ export function TimelinePeriodPicker({
           size="sm"
           data-testid="timeline-period-trigger"
           title={period?.fallbackNote ? `${label}\n${period.fallbackNote}` : label}
-          // 필터 줄이 좁으면 단추가 줄어 뒤의 담당자·「필터」를 화면 안에 남긴다 — Button 기본 shrink-0 을 덮는다(WP-3533).
-          // min-w-20 은 두 아이콘과 짧은 이름이 들어가는 폭 — 더 줄면 아이콘이 옆 아바타에 겹친다.
+          // 필터 줄(TimelineFilterBar)이 준 자리에 맞춰 줄어든다 — Button 기본 shrink-0 을 덮는다. min-w-20 보다 더 줄면 아이콘이 옆에 겹친다(WP-3533).
           className={cn(TOGGLE_ON_CLASS, 'min-w-20 shrink font-medium')}
         >
           <CalendarRange className="size-3.5" aria-hidden />
-          {/* 두 칸을 한 묶음으로 — 단추의 아이콘 간격이 이름과 기간 사이에 끼지 않게. 긴 이름은 이름이 먼저 줄고 기간은 그다음이다(WP-3533). */}
+          {/* 두 칸을 한 묶음으로 — 단추의 아이콘 간격이 이름과 기간 사이에 끼지 않게.
+              이름이 먼저 줄고, 줄 전체가 20rem 도 안 되면(패널을 가장 넓힌 때) 기간이 먼저 줄어 짧은 이름을 남긴다(WP-3533). */}
           <span className="flex min-w-0 overflow-hidden">
-            {/* 세 글자를 넘는 이름은 먼저 줄되 min-w-6 으로 흔적을 남긴다. 「S1」처럼 세 글자 이하는 줄이면 도움말 패널을 연 1024px 창에서 0px 로 사라져, 이름은 두고 기간이 대신 줄게 한다(WP-3533). */}
-            <span data-testid="timeline-period-name" className={cn('max-w-[16rem] truncate', name.length > 3 ? 'min-w-6 shrink-[999]' : 'shrink-0')}>{name}</span>
+            <span data-testid="timeline-period-name" className="max-w-[16rem] shrink-[999] truncate @max-xs:shrink">{name}</span>
             {/* 기간 앞의 ` · ` 공백이 사라지지 않게 whitespace-pre. */}
-            {span && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{span}</span>}
+            {span && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre @max-xs:shrink-[999]">{span}</span>}
           </span>
           <ChevronDown className="size-3.5" aria-hidden />
         </Button>

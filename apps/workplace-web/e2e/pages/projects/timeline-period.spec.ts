@@ -130,15 +130,39 @@ test.describe('타임라인 기간 단추 폭 (WP-3533)', { tag: '@layout' }, ()
     }
   });
 
-  test('짧은 이름은 필터 칩이 여러 개여도 잘리지 않고 빈틈도 없다', async ({ authenticatedPage: page }) => {
-    await setupStubs(page);
-    // 칩에 이름이 보이도록 라벨·마일스톤을 하나씩 준다 — 빈 목록이면 「(알 수 없음)」이라 칩 폭이 달라진다.
+  /** 구성원을 count 명으로 — 다섯을 넘으면 담당자 묶음이 「+n」까지 붙어 가장 넓다. */
+  const stubMembers = (page: Page, count: number) =>
+    stubGet(page, `**/api/v1/projects/${KEY}/members`, () =>
+      Array.from({ length: count }, (_, i) => createMember({ userId: i + 2, name: `구성원${i}`, username: `m${i}@example.com` })));
+  /** 필터 칩 셋을 단 주소와 그 이름들 — 칩에 이름이 보이도록 라벨·마일스톤을 준다(빈 목록이면 「(알 수 없음)」이라 칩 폭이 달라진다). */
+  const CHIPS_QUERY = '?status=IN_PROGRESS&label=3&milestone=4';
+  async function stubChips(page: Page) {
     const at = '2026-09-01T00:00:00Z';
     await stubGet(page, `**/api/v1/projects/${KEY}/labels`, () => [createLabel({ id: 3, name: '결제 정산' })]);
     await stubGet(page, `**/api/v1/projects/${KEY}/milestones`, () => [{ id: 4, projectId: 1, name: '4분기 정식 출시', dueDate: '2026-12-31', description: null, createdAt: at, updatedAt: at }]);
+  }
+
+  // 이름이 길면 칩이 한 줄에 하나씩 쌓이던 것 — 칩 묶음이 통째로 다음 줄로 내려가 두 줄에 그친다.
+  test('이름이 길고 필터 칩이 셋이어도 칩은 한 줄에 놓인다', async ({ authenticatedPage: page }) => {
+    await setupStubs(page);
+    await stubMembers(page, 7);
+    await stubChips(page);
+    await openWithCycle(page, '2026년 4분기 결제 정산 개편과 알림 채널 통합을 마무리하는 스프린트', { query: CHIPS_QUERY });
+    const chips = ['filter-chip-status', 'filter-chip-label', 'filter-chip-milestone', 'add-filter-trigger'].map((id) => page.getByTestId(id));
+    await expect(chips[2]).toContainText('4분기 정식 출시');
+    const boxes = await Promise.all(chips.map((c) => boxOf(c)));
+    const middles = boxes.map((b) => b.y + b.height / 2);
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2);
+    expect(await rightOf(chips[3])).toBeLessThanOrEqual(1024);
+    expect(await isCut(spanCell(page))).toBe(false);
+  });
+
+  test('짧은 이름은 필터 칩이 여러 개여도 잘리지 않고 빈틈도 없다', async ({ authenticatedPage: page }) => {
+    await setupStubs(page);
+    await stubChips(page);
 
     for (const name of ['GW-2', 'S1']) {
-      await openWithCycle(page, name, { query: '?status=IN_PROGRESS&label=3&milestone=4' });
+      await openWithCycle(page, name, { query: CHIPS_QUERY });
       await expect(page.getByTestId('filter-chip-status')).toBeVisible();
       await expect(page.getByTestId('filter-chip-label')).toContainText('결제 정산');
       await expect(page.getByTestId('filter-chip-milestone')).toContainText('4분기 정식 출시');
@@ -149,27 +173,45 @@ test.describe('타임라인 기간 단추 폭 (WP-3533)', { tag: '@layout' }, ()
     }
   });
 
-  // 세 글자를 넘는 이름과 두 글자 이름 — 짧은 이름은 좁은 줄에서도 사라지지 않고 기간이 대신 준다.
-  for (const name of ['GW-13', 'S1']) {
-    test(`도움말 패널을 연 좁은 줄에서도 필터 단추가 패널에 가리지 않는다 (${name})`, async ({ authenticatedPage: page }) => {
+  // 1280px 창에서 도움말 패널을 열면 필터 줄이 600px 안팎이다 — 기간이 따로 붙지 않는 라벨은 라벨 전체가 이름 칸이라 줄이면 끝 날짜가 사라진다.
+  test('직접 지정한 기간은 줄이 조금 좁아도 끝 날짜까지 보인다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 768 });
+    await setupStubs(page);
+    await stubMembers(page, 7);
+    await mockHelpBundle(page);
+    await page.goto(`/projects/${KEY}/timeline?period=range:2026-10-01~2027-01-04`);
+    await expect(nameCell(page)).toHaveText('2026/10/1–2027/1/4');
+    await page.getByTestId('help-toggle').click();
+    const panel = page.getByTestId('help-panel');
+    await expect(panel).toBeVisible();
+    await expect(async () => {
+      expect(await rightOf(page.getByTestId('add-filter-trigger'))).toBeLessThanOrEqual((await boxOf(panel)).x);
+    }).toPass();
+    expect(await isCut(nameCell(page))).toBe(false);
+  });
+
+  // 구성원이 많아 담당자 묶음이 가장 넓은 때 — 도움말 패널의 기본 폭과 가장 넓힌 폭(600px)에서도 「필터」가 필터 줄 안에 있고 짧은 이름은 다 보인다.
+  for (const { width, name } of [{ width: 360, name: 'GW-13' }, { width: 600, name: 'S1' }]) {
+    test(`도움말 패널(${width}px)을 연 좁은 줄에서도 필터 단추가 줄 밖으로 나가지 않는다 (${name})`, async ({ authenticatedPage: page }) => {
       await setupStubs(page);
+      await stubMembers(page, 7);
       await mockHelpBundle(page);
+      await page.addInitScript(([k, v]) => localStorage.setItem(k, v), ['help-panel-width', String(width)]);
       // 해를 넘는 기간 — 꼬리가 가장 긴 라벨.
       await openWithCycle(page, name, { startDate: '2026-09-22', endDate: '2027-01-04' });
       const filter = page.getByTestId('add-filter-trigger');
       await expect(filter).toBeVisible();
-      expect(await isCut(nameCell(page))).toBe(false);
 
       await page.getByTestId('help-toggle').click();
       const panel = page.getByTestId('help-panel');
       await expect(panel).toBeVisible();
       await expect(async () => {
-        expect(await rightOf(filter)).toBeLessThanOrEqual((await boxOf(panel)).x);
+        const row = await boxOf(page.getByTestId('timeline-filter-bar'));
+        expect(row.x + row.width).toBeLessThanOrEqual((await boxOf(panel)).x);
+        expect(await rightOf(filter)).toBeLessThanOrEqual(row.x + row.width);
       }).toPass();
-      if (name === 'S1') {
-        expect(await isCut(nameCell(page))).toBe(false);
-        expect(await nameCell(page).evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
-      }
+      expect(await isCut(nameCell(page))).toBe(false);
+      expect(await nameCell(page).evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
       await filter.click();
       await expect(page.getByTestId('add-filter-facet-label')).toBeVisible();
     });

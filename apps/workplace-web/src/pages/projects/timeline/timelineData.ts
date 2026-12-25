@@ -1038,11 +1038,15 @@ export function periodDisplayLabel(param: PeriodParam, period: TimelinePeriod | 
   return period ? period.label : '전체';
 }
 
-/** 기간 표시 이름을 이름과 기간 꼬리로 나눈다 — 좁을 때 단추가 둘을 따로 줄여 긴 이름이 기간을 밀어내지 않게(WP-3533). name + span 은 늘 periodDisplayLabel 과 같다. */
-export function periodLabelParts(param: PeriodParam, period: TimelinePeriod | null): { name: string; span: string } {
+/**
+ * 기간 표시 이름을 이름과 기간 꼬리로 나눈다 — 좁을 때 단추가 둘을 따로 줄여 긴 이름이 기간을 밀어내지 않게(WP-3533).
+ * name + span 은 늘 periodDisplayLabel 과 같다. mark 는 span 맨 앞의 표시(「 (예정)」, 없으면 빈 문자열) — 기간을 빼고 이름만 보이는 모바일 칩이 쓴다.
+ */
+export function periodLabelParts(param: PeriodParam, period: TimelinePeriod | null): { name: string; mark: string; span: string } {
   const label = periodDisplayLabel(param, period);
   const span = (param.kind !== 'no-cycle' && period?.labelTail) || '';
-  return { name: label.slice(0, label.length - span.length), span };
+  // 꼬리는 우리가 만든 「표시 · 기간」 꼴이라 첫 「 · 」 앞이 표시다 — 사용자가 지은 이름은 들어 있지 않다.
+  return { name: label.slice(0, label.length - span.length), mark: span.split(' · ')[0], span };
 }
 
 /** 「사이클 없음」 선택지·칩 이름(WP-1330). */

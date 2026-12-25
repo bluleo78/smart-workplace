@@ -343,6 +343,17 @@ describe('모바일 타임라인 — 기간(WP-247)', () => {
     expect(screen.getByTestId('agenda-chip-filter')).toHaveTextContent(/^필터$/)
   })
 
+  // 칩은 기간을 빼고 이름만 보인다 — 이름 안의 「 · 」에서 끊기지 않고, 「(예정)」은 말줄임되는 이름 칸 밖에 있다(WP-3533).
+  test.each([
+    ['ACTIVE', '고객 · 지원', '고객 · 지원'],
+    ['PLANNED', '2027년 상반기 전사 고객 지원 체계 개편 스프린트', '2027년 상반기 전사 고객 지원 체계 개편 스프린트 (예정)'],
+  ] as const)('기간 칩 이름 — %s 사이클', async (status, name, shown) => {
+    await open({ cycles: [createCycle({ id: 1, name, startDate: '2026-10-08', endDate: '2026-10-21', status })], period: null, waitAgenda: false })
+    const chip = await screen.findByTestId('agenda-chip-period')
+    await waitFor(() => expect(chip.textContent).toBe(shown))
+    expect(within(chip).getByTestId('agenda-chip-period-name').textContent).toBe(name)
+  })
+
   // 사이클 선택지 빈 상태(WP-1330) — 소속 이슈가 하나도 없으면 사이클 문구, 날짜 없는 소속 이슈만 있으면 빈 상태 없이 미정 섹션.
   test('사이클 선택지 — 소속 이슈가 없으면 사이클 문구, 날짜 없는 소속 이슈만 있으면 빈 상태 없음', async () => {
     const cycles = [

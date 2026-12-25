@@ -1575,7 +1575,8 @@ describe('periodLabelParts (WP-3533)', () => {
     ['사이클 없음', { kind: 'no-cycle' }, [], '사이클 없음', ''],
   ])('%s', (_, param, cycles, name, span) => {
     const period = resolvePeriod(param, cycles, NOW);
-    expect(periodLabelParts(param, period)).toEqual({ name, span });
+    // 표시는 꼬리 맨 앞의 「 (예정)」뿐 — 모바일 칩이 이름 뒤에 붙인다.
+    expect(periodLabelParts(param, period)).toEqual({ name, mark: span.startsWith(' (예정)') ? ' (예정)' : '', span });
     expect(name + span).toBe(periodDisplayLabel(param, period));
   });
 });
