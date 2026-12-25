@@ -2,6 +2,7 @@
 // 입력이 꺼지고, 날짜 지우기 버튼도 그리지 않는다. 화면 배선은 E2E(open-issue-permissions)가 맡는다(WP-413).
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -49,5 +50,34 @@ describe('CustomFieldEditor — 날짜 팝오버 이름', () => {
     renderWithProviders(<CustomFieldEditor def={def(3, 'DATE')} value={null} onChange={vi.fn()} />)
     await user.click(screen.getByTestId('field-input-3'))
     expect(await screen.findByRole('dialog', { name: '필드3 선택' })).toBeInTheDocument()
+  })
+})
+
+// WP-3551: 누른 지우기 단추는 값이 비면 사라진다 — 초점이 body 로 빠지지 않고 날짜 단추로 가야 한다.
+describe('CustomFieldEditor — 날짜 지우기 뒤 초점', () => {
+  it('키보드로 지우면 값이 null 이 되고 초점이 날짜 단추에 있다', async () => {
+    const onChange = vi.fn()
+    /** 고친 값을 바로 다시 그리는 부모 — 지우기 단추가 실제로 사라지게. */
+    function Field() {
+      const [value, setValue] = useState<unknown>('2026-10-20')
+      return (
+        <CustomFieldEditor
+          def={def(3, 'DATE')}
+          value={value}
+          onChange={(v) => {
+            onChange(v)
+            setValue(v)
+          }}
+        />
+      )
+    }
+    const user = userEvent.setup()
+    renderWithProviders(<Field />)
+    screen.getByTestId('field-input-3-clear').focus()
+    await user.keyboard('{Enter}')
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(null)
+    expect(screen.queryByTestId('field-input-3-clear')).not.toBeInTheDocument()
+    expect(screen.getByTestId('field-input-3')).toHaveFocus()
   })
 })

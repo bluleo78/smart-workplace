@@ -2,10 +2,11 @@
 // 마일스톤은 이슈당 1개(단일 선택)이므로 클릭 즉시 onChange 호출 + 팝오버 닫힘.
 
 import { Flag } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
 import { Button } from '@/components/ui/button';
+import { useRestoreFocusAfterPick } from '@/hooks/useRestoreFocusOnExit';
 import { labelWithValue } from '@/lib/labelWithValue';
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
@@ -29,10 +30,14 @@ export function MilestonePickerPopover({
 }: MilestonePickerPopoverProps) {
   const milestones = useMilestones(projectKey);
   const [open, setOpen] = useState(false);
+  // 고른 뒤 저장 중 잠금(disabled)으로 초점이 body 로 빠지면 마일스톤 단추로 되돌린다(WP-3551).
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const markPicked = useRestoreFocusAfterPick(disabled ?? false, triggerRef);
 
   const current = (milestones.data ?? []).find((m) => m.id === value) ?? null;
 
   function handleSelect(id: number | null) {
+    markPicked();
     onChange(id);
     setOpen(false);
   }
@@ -48,6 +53,7 @@ export function MilestonePickerPopover({
             // 이름에 보이는 값(마일스톤 이름/없음)을 붙인다 — aria-label 이 안쪽 글자를 덮어써 값을 못 읽었다(WP-853).
             aria-label={labelWithValue('마일스톤 선택', current ? current.name : '없음')}
             data-testid="milestone-picker-trigger"
+            ref={triggerRef}
             className="w-full justify-start gap-2 font-normal"
           >
             <Flag className="h-4 w-4 shrink-0 text-muted-foreground" />

@@ -1,6 +1,6 @@
 // 이슈 상태 선택(WP-808) — 옵션이 프로젝트 상태 이름이고, 고른 상태(ProjectStatus)를 그대로 넘기는지, DONE 범주 전환 시
 // 미완료 선행 확인 다이얼로그(#827)가 범주로 판정되는지 지킨다. PATCH 배선은 E2E(issue-list 상세 상태 선택)가 맡는다.
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -77,6 +77,36 @@ describe('IssueStatusSelect — 프로젝트 상태', () => {
   it('상태 목록 로딩 중(빈 목록)이면 트리거에 응답의 상태 이름을 보인다', () => {
     renderWithProviders(<IssueStatusSelect value={12} statuses={[]} currentName="검토 중" onChange={vi.fn()} />)
     expect(screen.getByTestId('issue-status-select')).toHaveTextContent('검토 중')
+  })
+})
+
+// WP-3551 — 「골랐음」 표시는 실제로 저장을 넘길 때만 남긴다. 취소한 뒤에도 남으면 다른 칸의 저장이 끝날 때 초점이 상태 칸으로 간다.
+describe('IssueStatusSelect — 확인 창과 저장 뒤 초점', () => {
+  const select = (disabled: boolean) => (
+    <IssueStatusSelect value={2} statuses={statuses} onChange={vi.fn()} blockedBy={[blocker]} disabled={disabled} />
+  )
+  /** 「배포됨」을 골라 확인 창을 띄우고 answer 단추를 누른 뒤, 저장이 시작됐다 끝난 것처럼 잠갔다 푼다. */
+  async function answerThenSave(answer: string) {
+    const { rerender } = renderWithProviders(select(false))
+    await userEvent.click(screen.getByTestId('issue-status-select'))
+    await userEvent.click(screen.getByRole('option', { name: '배포됨' }))
+    await userEvent.click(await screen.findByTestId(answer))
+    await waitFor(() => expect(screen.queryByTestId('status-done-blocked-dialog')).not.toBeInTheDocument())
+    // 테스트 DOM 은 막힌 단추에서 초점을 빼지 못한다 — 브라우저처럼 body 로 빠진 상태를 잠그기 전에 만든다.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    rerender(select(true))
+    expect(document.body).toHaveFocus()
+    rerender(select(false))
+  }
+
+  it('확인을 취소하면 다른 칸의 저장이 끝나도 초점을 가져가지 않는다', async () => {
+    await answerThenSave('status-done-blocked-cancel')
+    expect(screen.getByTestId('issue-status-select')).not.toHaveFocus()
+  })
+
+  it('확인하면 저장이 끝난 뒤 초점이 상태 칸으로 돌아온다', async () => {
+    await answerThenSave('status-done-blocked-confirm')
+    expect(screen.getByTestId('issue-status-select')).toHaveFocus()
   })
 })
 

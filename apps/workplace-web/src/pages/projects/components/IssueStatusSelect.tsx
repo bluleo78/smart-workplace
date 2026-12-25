@@ -117,16 +117,21 @@ export function IssueStatusSelect({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const markPicked = useRestoreFocusAfterPick(disabled ?? false, triggerRef);
 
+  /** 고른 상태를 저장으로 넘긴다 — 확인 창을 취소하면 「골랐음」 표시가 남지 않게, 실제로 넘길 때만 표시한다(WP-3551). */
+  const commit = (next: ProjectStatus) => {
+    markPicked();
+    onChange(next);
+  };
+
   const handleChange = (id: string) => {
     const next = findStatus(statuses, id);
     if (!next || next.id === value) return;
-    markPicked();
     // 완료 범주로 처음 들어가고 미완료 선행이 있으면 → 즉시 PATCH 하지 않고 확인 다이얼로그(needsDoneConfirm).
     if (needsDoneConfirm(next, current?.category, blockers.length)) {
       setPending(next);
       return;
     }
-    onChange(next);
+    commit(next);
   };
 
   return (
@@ -157,7 +162,7 @@ export function IssueStatusSelect({
         projectKey={projectKey}
         onCancel={() => setPending(null)}
         onConfirm={() => {
-          if (pending) onChange(pending);
+          if (pending) commit(pending);
           setPending(null);
         }}
       />
