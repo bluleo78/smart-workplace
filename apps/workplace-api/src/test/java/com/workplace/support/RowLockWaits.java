@@ -297,6 +297,32 @@ public final class RowLockWaits {
     return hold(txManager, tenantId, first, inTransaction, false, waiting);
   }
 
+  /**
+   * {@link #race} 와 같되, second 가 다른 세션의 잠금에 막힌 순간 whileBlocked 를 한 번 부른다 — 기다리는 동안 무엇을 쥐고 있는지 볼 때
+   * 쓴다.
+   */
+  public static Object raceWhileBlocked(
+      PlatformTransactionManager txManager,
+      long tenantId,
+      Runnable first,
+      Callable<Object> second,
+      DSLContext dsl,
+      Runnable whileBlocked)
+      throws Exception {
+    return race(
+        txManager,
+        tenantId,
+        first,
+        second,
+        dsl,
+        pid -> {
+          if (!isBlocked(pid)) return false;
+          whileBlocked.run();
+          return true;
+        },
+        "잠금을 기다리지 않고 끝났다");
+  }
+
   /** request 를 tenantId 컨텍스트로 실행해 값 또는 예외를 돌려준다 — 겹침 테스트의 두 번째 스레드가 쓴다. */
   public static Object resultAs(long tenantId, Callable<Object> request) {
     TenantContext.set(tenantId);

@@ -58,7 +58,8 @@ public class WikiPermissions {
    * 거꾸로 잠그면 서로 기다린다.
    *
    * <p>여기서 기다리는 것은 스페이스의 부서 행 변경까지다. 조직도에서 사람이 부서를 떠나는 변경(구성원 빼기·부서 옮기기·삭제)은 이 메서드가 기다리지 않으므로, 노트를
-   * 바꾸는 쪽은 조직도 트리 락을 먼저 잡는 {@code WikiEditorLocks} 를 거쳐 불러야 한다(WP-3497) — 그러지 않으면 겹친 공유가 남을 수 있다.
+   * 바꾸는 쪽은 조직도 트리 락을 먼저 잡고 불러야 한다({@code WikiEditorLocks}, WP-3497·WP-3525) — 그러지 않으면 겹친 공유나 저장이 옛
+   * 권한으로 남을 수 있다.
    */
   public void lockMembership(long spaceId, long userId) {
     groups.lockForShare(spaceId);

@@ -364,18 +364,8 @@ class WikiDepartmentLeaveRaceTest extends IntegrationTestBase {
   /** 조직도 배타 락을 쥔 채 요청을 보내고, 요청이 그 락에 막힌 순간 {@code whileBlocked} 를 한 번 부른 뒤 놓는다. */
   private Object raceAgainstTreeLock(Callable<Object> request, Runnable whileBlocked)
       throws Exception {
-    return RowLockWaits.race(
-        txManager,
-        1L,
-        () -> Departments.lockTree(baseDsl, 1L),
-        request,
-        baseDsl,
-        pid -> {
-          if (!RowLockWaits.isBlocked(pid)) return false;
-          whileBlocked.run();
-          return true;
-        },
-        "조직도 락을 기다리지 않고 끝났다");
+    return RowLockWaits.raceWhileBlocked(
+        txManager, 1L, () -> Departments.lockTree(baseDsl, 1L), request, baseDsl, whileBlocked);
   }
 
   private Object race(Runnable first, Callable<Object> second) throws Exception {

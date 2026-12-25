@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WIKI_HTML_EDIT_LOCK;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,7 +28,9 @@ import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.repository.WikiRevisionRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberGroupRepository;
+import com.workplace.wiki.repository.WikiSpaceMemberRepository;
 import com.workplace.wiki.repository.WikiSpaceRepository;
+import com.workplace.wiki.service.WikiHtmlLockService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiRevisionService;
@@ -48,11 +51,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
-/** 내보내기·강등의 커밋과 겹친 노트 저장·판 되돌리기·수정 잠금은 그 커밋을 기다린 뒤 바뀐 권한으로 판정한다(WP-3498). */
+/**
+ * 내보내기·강등의 커밋과 겹친 노트 저장·판 되돌리기·수정 잠금은 그 커밋을 기다린 뒤 바뀐 권한으로 판정한다(WP-3498). HTML 편집 「잠금 풀기」도 겹친 소유자
+ * 강등·내보내기를 기다린다(WP-3525).
+ */
 class WikiPageSaveRoleRaceTest extends IntegrationTestBase {
 
   private static final String MEMBER_ROW =
@@ -67,6 +74,8 @@ class WikiPageSaveRoleRaceTest extends IntegrationTestBase {
   @Autowired WikiRevisionService revisionService;
   @Autowired WikiRevisionRepository revisions;
   @Autowired WikiShareService shareService;
+  @Autowired WikiHtmlLockService htmlLockService;
+  @Autowired WikiSpaceMemberRepository members;
   @Autowired DSLContext dsl;
 
   private final List<Long> users = new ArrayList<>();
@@ -316,6 +325,99 @@ class WikiPageSaveRoleRaceTest extends IntegrationTestBase {
     return callInTenant(1L, () -> groupRepository.tryLockForShare(spaceId));
   }
 
+  /** 소유자 권한을 잃는 방법. */
+  enum OwnerLost {
+    편집자로_강등,
+    내보내기
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(OwnerLost.class)
+  void 소유자를_잃는_커밋과_겹친_잠금_풀기는_거절되고_잠금이_그대로다(OwnerLost lost) throws Exception {
+    long second = secondOwnerWithEditingSession();
+
+    Object result = race(loseOwner(second, lost), () -> forceReleaseAs(second));
+
+    assertThat(result)
+        .isInstanceOf(
+            lost == OwnerLost.내보내기
+                ? WikiSpaceNotFoundException.class
+                : WikiForbiddenException.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 소유자_강등이_롤백되면_겹친_잠금_풀기가_된다() throws Exception {
+    long second = secondOwnerWithEditingSession();
+
+    Object result =
+        RowLockWaits.raceRollingBack(
+            txManager, 1L, loseOwner(second, OwnerLost.편집자로_강등), () -> forceReleaseAs(second));
+
+    assertThat(result).isEqualTo("풀림");
+    assertThat(htmlLockCount()).isZero();
+  }
+
+  @Test
+  void 잠금_풀기가_먼저면_소유자_강등이_기다렸다가_끝난다() throws Exception {
+    long second = secondOwnerWithEditingSession();
+
+    Object result =
+        race(
+            () -> forceReleaseAs(second),
+            () -> {
+              loseOwner(second, OwnerLost.편집자로_강등).run();
+              return "강등됨";
+            });
+
+    assertThat(result).isEqualTo("강등됨");
+    assertThat(htmlLockCount()).isZero();
+    assertThat(callInTenant(1L, () -> members.findRole(spaceId, second))).contains("EDITOR");
+  }
+
+  @Test
+  void 스페이스_삭제와_겹친_잠금_풀기는_없는_노트로_끝난다() throws Exception {
+    long second = secondOwnerWithEditingSession();
+
+    Object result =
+        race(() -> spaceService.deleteTeamSpace(owner, spaceId), () -> forceReleaseAs(second));
+
+    assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
+  }
+
+  /**
+   * 둘째 소유자를 넣고, 편집자가 편집 중인 HTML 문서를 경합 대상으로 만든 뒤 둘째 소유자를 돌려준다(마지막 소유자는 강등·내보내기가 막혀 소유자가 둘이어야 한다).
+   */
+  private long secondOwnerWithEditingSession() {
+    long second = user();
+    spaceService.addMember(owner, spaceId, second, "OWNER");
+    spaceService.addMember(owner, spaceId, editor, "EDITOR");
+    pageId =
+        htmlPageService
+            .create(owner, spaceId, new CreateHtmlPageRequest(null, "HTML 문서", "<p>첫 원본</p>"))
+            .id();
+    callInTenant(1L, () -> htmlLockService.acquire(editor, pageId));
+    return second;
+  }
+
+  /** 첫 소유자가 그 사람을 소유자에서 내리는 변경. */
+  private Runnable loseOwner(long userId, OwnerLost lost) {
+    return lost == OwnerLost.내보내기
+        ? () -> spaceService.removeMember(owner, spaceId, userId)
+        : () -> spaceService.changeRole(owner, spaceId, userId, "EDITOR");
+  }
+
+  /** 겹친 강제 풀기 — 끝났음을 값으로 알린다. */
+  private Object forceReleaseAs(long callerId) {
+    htmlLockService.forceRelease(callerId, pageId, null);
+    return "풀림";
+  }
+
+  private int htmlLockCount() {
+    return callInTenant(
+        1L, () -> baseDsl.fetchCount(WIKI_HTML_EDIT_LOCK, WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(pageId)));
+  }
+
   /** editor 를 편집자로 넣고, 그 권한을 잃게 하는 변경을 돌려준다. */
   private Runnable join(Lost lost) {
     if (lost == Lost.직접_내보냄 || lost == Lost.직접_강등) {
@@ -388,18 +490,7 @@ class WikiPageSaveRoleRaceTest extends IntegrationTestBase {
   /** {@link #race} 와 같되 second 가 기다리는 동안 whileWaiting 을 한 번 실행한다. */
   private Object raceWaiting(Runnable first, Callable<Object> second, Runnable whileWaiting)
       throws Exception {
-    return RowLockWaits.race(
-        txManager,
-        1L,
-        first,
-        second,
-        dsl,
-        pid -> {
-          if (!RowLockWaits.isBlocked(pid)) return false;
-          whileWaiting.run();
-          return true;
-        },
-        "저장이 기다리지 않고 끝났다");
+    return RowLockWaits.raceWhileBlocked(txManager, 1L, first, second, dsl, whileWaiting);
   }
 
   /** 커밋된 지금 상태를 소유자로 새로 읽는다. */

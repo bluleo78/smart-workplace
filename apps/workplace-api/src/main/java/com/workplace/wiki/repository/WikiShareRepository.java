@@ -89,6 +89,14 @@ public class WikiShareRepository {
         .fetchOptional(WikiShareRepository::toShareRow);
   }
 
+  /**
+   * {@link #findActiveByToken} 이 고르는 공유 행을 공유 잠금(FOR SHARE)한다(WP-3525) — 노트 저장이 커밋 전인 해제·재발급·강등·지정
+   * 변경을 기다리게 한다. 저장끼리는 부딪히지 않는다. 테넌트 행은 잠그지 않는다. 잠그기만 하므로 판정은 부르는 쪽이 뒤에 다시 읽어 한다.
+   */
+  public void lockActiveByTokenForShare(String token) {
+    selectActiveByToken(token).forShare().of(WIKI_PAGE_SHARE).execute();
+  }
+
   private org.jooq.SelectConditionStep<?> selectActiveByToken(String token) {
     return dsl.select(
             WIKI_PAGE_SHARE.ID,
@@ -1124,7 +1132,11 @@ public class WikiShareRepository {
      * 값을 보고 거절된다 — 정책을 끈 직후 PUBLIC 공유가 새로 남아 다시 켰을 때 되살아나는 틈을 막는다.
      */
     SHARE,
-    /** 배타 잠금 — 관리자 스위치 저장(같은 스위치를 동시에 바꾸는 두 요청이 엇갈리지 않게, 읽기 잠금 후 승격으로 인한 교착도 피한다). */
+    /**
+     * 배타 잠금 — 관리자 스위치 저장(같은 스위치를 동시에 바꾸는 두 요청이 엇갈리지 않게, 읽기 잠금 후 승격으로 인한 교착도 피한다). FOR UPDATE 가 아니라
+     * NO KEY UPDATE 다(WP-3525) — 노트 저장은 공유 행을 쥔 채 첨부·기록을 넣고 그 FK 검사가 테넌트 행의 KEY SHARE 를 잡는다. 그것까지
+     * 막으면 여기서 공유 행을 기다리는 정책 끄기와 서로 기다린다.
+     */
     UPDATE
   }
 
@@ -1136,7 +1148,7 @@ public class WikiShareRepository {
         switch (lock) {
           case NONE -> select;
           case SHARE -> select.forShare();
-          case UPDATE -> select.forUpdate();
+          case UPDATE -> select.forNoKeyUpdate();
         };
     return Boolean.TRUE.equals(locked.fetchOne(TENANT.WIKI_EXTERNAL_SHARE_ENABLED));
   }
