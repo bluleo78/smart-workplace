@@ -59,7 +59,8 @@ export function MailSignatureCard() {
 type SignatureMode = 'editor' | 'pasted';
 
 /**
- * 서명 편집 폼 — 처음 불러온 서명으로 한 번 마운트된다(그 뒤 서버 값은 저장 응답으로만 갈아 끼운다).
+ * 서명 편집 폼 — 처음 불러온 서명으로 한 번 마운트된다. 그 뒤 서버 값은 저장 응답으로 갈아 끼우고, 연 뒤 새로 받은 값(다른 기기에서
+ * 바꾼 서명)은 손대지 않은 칸(서명 내용·스위치 각각)에만 채운다 — 낡은 캐시로 연 폼이 저장하면서 새 서명을 덮지 않게.
  * 「바뀜」은 모드, 모드별 지금 값과 기준값, 스위치 저장값으로 판정한다.
  * - 편집기: 편집기 출력 기준(baseline) — 서버 HTML 과 편집기 출력은 글자 단위로 다를 수 있다. 서버 값이 아닌 HTML 로 편집기를 열면
  *   (미리 보기에서 넘어옴) 기준이 없어(null) 저장할 것이 있는 상태다.
@@ -135,6 +136,56 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
     latest.current = { ...latest.current, html: next, pasted: false };
   };
 
+  /**
+   * 서버 서명을 폼에 넣는다(저장 응답·재조회 공용) — wasPasted 는 지금 미리 보기인가, focus 는 바뀌어 새로 열린 쪽이 초점을 받는가.
+   * 편집기는 처음 내용을 마운트 때만 읽어, 편집기끼리는 reset 으로 갈아 끼우고 새 baseline 은 편집기가 initial 로 알린다.
+   */
+  const applyServerContent = (next: MailSignature, wasPasted: boolean, focus = false) => {
+    if (next.pasted) {
+      setPastedHtml(next.html);
+      if (!wasPasted) {
+        setMode('pasted');
+        setFocusOnOpen(focus);
+      }
+    } else if (wasPasted) {
+      showEditor(next.html, { fromServer: true, focus });
+    } else {
+      seedIsServer.current = true;
+      editorRef.current?.reset(next.html);
+    }
+  };
+
+  // 저장 중의 두 번째 누름을 막는다 — isPending 은 다시 그려야 바뀌어 같은 틱의 누름을 놓친다.
+  const savingRef = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // 연 뒤 서버 값이 바뀌었다(staleTime 이 지난 캐시로 열어 재조회가 뒤늦게 온 경우 등). 저장 중에는 저장 응답 처리가 맡는다.
+  // 새 값은 받은 그때 한 번만 반영한다(saved* 를 늘 새 값으로 옮긴다) — 고친 서명은 덮지 않고, 나중에 비우거나 되돌려도 끼워 넣지 않는다.
+  // 마지막으로 처리한 서버 값 — 폼의 saved* 가 저장 응답으로 먼저 옮겨지고 캐시가 뒤늦게 바뀌어도, 옛 캐시 값을 새 값으로 읽지 않는다.
+  const seenRef = useRef(saved);
+  useEffect(() => {
+    if (update.isPending || savingRef.current || saved === seenRef.current) return;
+    seenRef.current = saved;
+    // 스위치 — 서버 값이 바뀐 것만 보고, 손대지 않은 스위치만 따라간다.
+    if (saved.autoNew !== savedFlags.autoNew || saved.autoReply !== savedFlags.autoReply) {
+      if (autoNew === savedFlags.autoNew) setAutoNew(saved.autoNew);
+      if (autoReply === savedFlags.autoReply) setAutoReply(saved.autoReply);
+      setSavedFlags({ autoNew: saved.autoNew, autoReply: saved.autoReply });
+    }
+    if (saved.html === savedHtml && saved.pasted === savedPasted) return;
+    setSavedPasted(saved.pasted);
+    setSavedHtml(saved.html);
+    if (contentDirty) {
+      // 옛 내용으로 되돌려도 「바뀌지 않음」이 되지 않게 기준을 없앤다 — 서버에는 이미 다른 서명이 있다.
+      setBaseline(null);
+      return;
+    }
+    // 편집기↔미리 보기가 바뀌면 그 안에 있던 초점이 사라지므로, 초점이 있었을 때만 새로 열린 쪽이 받는다.
+    applyServerContent(saved, isPasted, contentRef.current?.contains(document.activeElement) ?? false);
+    // 다시 볼 때는 서버 값이 바뀌었거나 저장이 끝났을 때뿐이다(seenRef) — 나머지 값은 그때의 것을 읽으면 된다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, update.isPending]);
+
   /** 「다시 붙여넣기」 칸에 붙였다 — 서식 있는 서명이면 미리 보기를 바꾸고, 아니면 편집기로 넘어가 그 글을 넣는다. */
   const onRepaste = ({ html: pastedRaw, text }: SignatureClipboard) => {
     const pasted = toPastedSignatureHtml(pastedRaw);
@@ -150,9 +201,6 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
     else editorRef.current?.clear();
   };
 
-  // 저장 중의 두 번째 누름을 막는다 — isPending 은 다시 그려야 바뀌어 같은 틱의 누름을 놓친다.
-  const savingRef = useRef(false);
-
   const save = () => {
     // 단추를 끄지 않으므로 저장할 수 없는 때의 누름은 여기서 무시한다.
     // isPending 도 본다 — 저장이 끝난 직후 다시 그리기 전에는 savingRef 만 풀려 있어, 같은 값을 한 번 더 저장하게 된다.
@@ -167,16 +215,8 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
         const now = latest.current;
         if (now.html === sent.html && now.pasted === sent.pasted) {
           // 저장하는 동안 서명을 건드리지 않았다 — 서버가 정리한 HTML 로 갈아 끼운다.
-          if (res.pasted) {
-            setPastedHtml(res.html);
-          } else if (sent.pasted) {
-            // 원본 모드로 보냈지만 서버가 편집기 서명으로 저장했다(빈 서명) — 편집기로 연다.
-            showEditor(res.html, { fromServer: true });
-          } else {
-            // 새 baseline 은 편집기가 initial 로 알린다.
-            seedIsServer.current = true;
-            editorRef.current?.reset(res.html);
-          }
+          // 원본 모드로 보냈지만 서버가 편집기 서명으로 저장했으면(빈 서명) 편집기로 연다.
+          applyServerContent(res, sent.pasted);
         } else if (!sent.pasted) {
           // 저장하는 동안 더 고쳤다 — 고친 내용을 덮지 않는다. 기준은 보낸 값(=서버에 저장된 내용)이라 지금 값은 바뀜으로 남는다.
           // (미리 보기는 아래 savedHtml 이 기준이라 따로 맞출 것이 없다.)
@@ -206,22 +246,24 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
         Outlook 서명을 쓰려면 Outlook 의 <strong className="font-semibold text-foreground">설정 › 계정 › 서명</strong>에서 서명을
         모두 선택해 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 글꼴·색·로고 이미지·링크가 그대로 들어옵니다.
       </p>
-      {isPasted ? (
-        <PastedSignaturePreview
-          html={pastedHtml}
-          autoFocus={focusOnOpen}
-          onRepaste={onRepaste}
-          onSwitchToEditor={() => showEditor(pastedHtml, { focus: true })}
-        />
-      ) : (
-        <MailSignatureEditor
-          ref={editorRef}
-          initialHtml={editorSeed}
-          autoFocus={focusOnOpen}
-          onChange={onEditorChange}
-          onRichPaste={showPasted}
-        />
-      )}
+      <div ref={contentRef}>
+        {isPasted ? (
+          <PastedSignaturePreview
+            html={pastedHtml}
+            autoFocus={focusOnOpen}
+            onRepaste={onRepaste}
+            onSwitchToEditor={() => showEditor(pastedHtml, { focus: true })}
+          />
+        ) : (
+          <MailSignatureEditor
+            ref={editorRef}
+            initialHtml={editorSeed}
+            autoFocus={focusOnOpen}
+            onChange={onEditorChange}
+            onRichPaste={showPasted}
+          />
+        )}
+      </div>
 
       <div className="space-y-3">
         <h3 className="text-sm font-medium">서명을 자동으로 넣을 메일</h3>
