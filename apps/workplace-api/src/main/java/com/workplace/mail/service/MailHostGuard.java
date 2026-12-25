@@ -6,6 +6,7 @@ import java.net.UnknownHostException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +58,7 @@ public class MailHostGuard {
   /** 접속해도 되는 호스트면 null, 아니면 사용자에게 보일 거절 문구. 접속 전에 IMAP·SMTP 호스트마다 따로 부른다. */
   public String check(String rawHost) {
     if (rawHost == null || rawHost.isBlank()) return UNKNOWN_HOST_MESSAGE;
-    String host = rawHost.trim().replaceAll("^\\[|\\]$", "").toLowerCase(Locale.ROOT);
+    String host = normalize(rawHost);
     // 운영자가 허용한 사내 메일 서버 — 내부 주소여도 통과.
     if (allowedHosts.contains(host)) return null;
     if (host.equals("localhost") || host.endsWith(".localhost")) return INTERNAL_MESSAGE;
@@ -71,5 +72,22 @@ public class MailHostGuard {
       if (InternalAddresses.isUnsafeTarget(a)) return INTERNAL_MESSAGE;
     }
     return null;
+  }
+
+  /**
+   * 이 속성으로 여는 소켓이 접속 순간의 주소를 검사하게 한다(WP-3495). {@link #check} 뒤에 이름이 다시 풀려 내부 주소가 나와도 접속하지 않는다.
+   * {@code protocol} 은 imap·imaps·smtp. {@code host} 가 null 이면 허용하지 않은 것으로 본다. fallback 을 끄지 않으면 막힌
+   * 뒤 메일 라이브러리가 일반 소켓으로 다시 접속한다.
+   */
+  public void protect(Properties props, String protocol, String host) {
+    String prefix = "mail." + protocol + ".socketFactory";
+    boolean internalAllowed = host != null && allowedHosts.contains(normalize(host));
+    props.put(prefix, new GuardedMailSocketFactory(internalAllowed));
+    props.setProperty(prefix + ".fallback", "false");
+  }
+
+  /** 허용 목록과 비교할 형태 — 앞뒤 공백·IPv6 대괄호를 벗기고 소문자로. */
+  private static String normalize(String rawHost) {
+    return rawHost.trim().replaceAll("^\\[|\\]$", "").toLowerCase(Locale.ROOT);
   }
 }

@@ -18,12 +18,12 @@ public class ImapConnector {
   /** 운영 기본 연결·읽기 타임아웃(ms) — 설정이 없을 때의 값이며, 직접 new 하는 단위 테스트도 이 값을 넘긴다. */
   public static final int DEFAULT_TIMEOUT_MS = 10_000;
 
-  /**
-   * 메일 I/O 타임아웃 설정 자리표시자 — 메일 클라이언트 네 곳(이 클래스·연결 시험·보낸편지함 저장·SMTP 발송)이 같은 키·기본값을 읽게 한 곳에
-   * 둔다(WP-1641).
-   */
+  /** 메일 I/O 타임아웃 설정 자리표시자 — 메일 클라이언트 세 곳(이 클래스·연결 시험·SMTP 발송)이 같은 키·기본값을 읽게 한 곳에 둔다(WP-1641). */
   public static final String IO_TIMEOUT_PROPERTY =
       "${workplace.mail.io-timeout-ms:" + DEFAULT_TIMEOUT_MS + "}";
+
+  /** 내부망 차단(WP-3495) — 접속 순간의 주소를 검사하게 한다. */
+  private final MailHostGuard hostGuard;
 
   /**
    * 연결·읽기 타임아웃(ms) — 행 방지. 설정 {@code workplace.mail.io-timeout-ms}, 기본 10초(운영). test 프로필은 2분으로 올려
@@ -51,6 +51,7 @@ public class ImapConnector {
       props.put("mail.imap.starttls.enable", "true");
       props.put("mail.imap.starttls.required", "true");
     }
+    hostGuard.protect(props, protocol, account.imapHost()); // 접속 순간의 주소 검사(WP-3495)
     Session session = Session.getInstance(props);
     Store store = session.getStore(protocol);
     store.connect(account.imapHost(), account.imapPort(), account.imapUsername(), password);

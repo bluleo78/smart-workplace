@@ -17,22 +17,21 @@ class MailIoTimeoutConfigTest extends IntegrationTestBase {
 
   @Autowired ImapConnector imapConnector;
   @Autowired MailConnectionTester connectionTester;
-  @Autowired MailSentAppender sentAppender;
   @Autowired SmtpMailTransport smtpMailTransport;
 
-  /** test 프로필(application-test.yml)의 2분이 네 클래스 모두에 주입된다. */
+  /** test 프로필(application-test.yml)의 2분이 세 클래스 모두에 주입된다. */
   @Test
   void testProfileUsesLongIoTimeout() {
     assertThat(imapConnector.ioTimeoutMs()).isEqualTo(MailTestPorts.IO_TIMEOUT_MS);
     assertThat(connectionTester.ioTimeoutMs()).isEqualTo(MailTestPorts.IO_TIMEOUT_MS);
-    assertThat(sentAppender.ioTimeoutMs()).isEqualTo(MailTestPorts.IO_TIMEOUT_MS);
     assertThat(smtpMailTransport.ioTimeoutMs(false)).isEqualTo(MailTestPorts.IO_TIMEOUT_MS);
   }
 
   /** 설정값이 운영 기본(10초)이어도 첨부 발송 I/O 제한은 2분 아래로 내려가지 않고, 첨부가 없으면 설정값 그대로다. */
   @Test
   void attachmentTimeoutNeverBelow120s() {
-    SmtpMailTransport transport = new SmtpMailTransport(null, ImapConnector.DEFAULT_TIMEOUT_MS);
+    SmtpMailTransport transport =
+        new SmtpMailTransport(null, null, ImapConnector.DEFAULT_TIMEOUT_MS);
 
     assertThat(transport.ioTimeoutMs(true)).isEqualTo(SmtpMailTransport.ATTACHMENT_IO_TIMEOUT_MS);
     assertThat(transport.ioTimeoutMs(false)).isEqualTo(10_000);

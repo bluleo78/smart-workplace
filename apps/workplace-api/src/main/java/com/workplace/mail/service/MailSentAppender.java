@@ -1,17 +1,12 @@
 package com.workplace.mail.service;
 
 import com.workplace.mail.dto.EmailAccountResponse;
-import com.workplace.mail.dto.MailSecurity;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
-import jakarta.mail.MessagingException;
-import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.MimeMessage;
-import java.util.Properties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,17 +23,8 @@ public class MailSentAppender {
 
   private final MailAccountCredentials credentials;
 
-  /**
-   * 연결·읽기 타임아웃(ms) — 행 방지. 설정 {@code workplace.mail.io-timeout-ms}, 기본 10초(운영). test 프로필은 2분으로 올려
-   * 테스트 JVM 이 잠시 멈춰도 메일 테스트가 시간 제한으로 깨지지 않게 한다(WP-1641).
-   */
-  @Value(ImapConnector.IO_TIMEOUT_PROPERTY)
-  private final int ioTimeoutMs;
-
-  /** 적용 중인 연결·읽기 타임아웃(ms) — 설정 주입 검증용. */
-  int ioTimeoutMs() {
-    return ioTimeoutMs;
-  }
+  /** IMAP 연결 — 동기화와 같은 보안·타임아웃·내부망 차단(WP-3495) 정책을 쓴다. */
+  private final ImapConnector imapConnector;
 
   /**
    * 발송본을 Sent 폴더에 추가. 비밀번호는 내부에서 직접 조회·복호화한다. 어떤 실패도 던지지 않는다(로그만).
@@ -53,7 +39,7 @@ public class MailSentAppender {
       // 자격증명 조회(RLS 읽기 트랜잭션)는 MailAccountCredentials 가 맡고, 여기서는 I/O 만 한다(WP-574).
       String password = credentials.password(userId, account.id());
 
-      store = connect(account, password);
+      store = imapConnector.connect(account, password);
       // 동기화가 찾아 둔 보낸편지함 이름을 먼저 — 보낼 때마다 전체 폴더 목록(LIST)을 받지 않게(WP-950).
       Folder sent =
           ImapSentFolderLocator.find(store, credentials.serverSentFolderName(account.id()));
@@ -69,23 +55,6 @@ public class MailSentAppender {
     } finally {
       closeQuietly(store);
     }
-  }
-
-  private Store connect(EmailAccountResponse account, String password) throws MessagingException {
-    MailSecurity security = account.imapSecurity();
-    String protocol = security == MailSecurity.SSL_TLS ? "imaps" : "imap";
-    Properties props = new Properties();
-    props.put("mail.store.protocol", protocol);
-    props.put("mail." + protocol + ".connectiontimeout", String.valueOf(ioTimeoutMs));
-    props.put("mail." + protocol + ".timeout", String.valueOf(ioTimeoutMs));
-    if (security == MailSecurity.STARTTLS) {
-      props.put("mail.imap.starttls.enable", "true");
-      props.put("mail.imap.starttls.required", "true");
-    }
-    Session session = Session.getInstance(props);
-    Store store = session.getStore(protocol);
-    store.connect(account.imapHost(), account.imapPort(), account.imapUsername(), password);
-    return store;
   }
 
   private void closeQuietly(Store store) {
