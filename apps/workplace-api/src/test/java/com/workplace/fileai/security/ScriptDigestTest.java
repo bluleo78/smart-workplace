@@ -651,6 +651,13 @@ class ScriptDigestTest {
             // 태그 밖의 따옴표가 뒤의 태그를 값으로 삼켜도
             "<style>a=\"</style><img src=x onerror=steal()>",
             "<style>onx=\"</style><script>steal()</script>",
+            "<style>onx=\"</style><img src=x onerror=\"steal()\">",
+            "<style>onx='</style><a href='javascript:steal()'>x</a>",
+            "<style>onx=\"</style><a href=\"java\nscript:steal()\">x</a>",
+            "<style>onx=\"</style>" + srcdoc("<img src=x onerror=steal()>").replace('\'', '"'),
+            // 따옴표 없는 가짜 이벤트 값에 붙은 태그
+            "onx=<a/href=\"java\nscript:steal()\">x</a>",
+            "<iframe srcdoc=<b&gt;&lt;script&gt;steal()&lt;/script&gt;></iframe>",
             // 스크립트 안의 주석은 닫는 태그 하나를 삼킨다
             "<script><!--<script></script>steal()</script>",
             "<script><!--<script></script>steal()<script></script></script>")) {
@@ -669,6 +676,31 @@ class ScriptDigestTest {
                     + "<meta http-equiv=refresh content='0;url=https://evil.example/m'>"))
         .contains("action=https://evil.example/a", "type=password", "https://evil.example/f")
         .contains("https://evil.example/m", "src=data:image/svg+xml;base64,PHN2Zz4=");
+    // 브라우저가 받아들이는 자동 이동·기준 주소·미리 읽는 모듈의 여러 꼴
+    for (String html :
+        List.of(
+            "<meta http-equiv=refresh content='0;https://evil.example/'>",
+            "<meta http-equiv=refresh content='0; url = https://evil.example/'>",
+            "<meta http-equiv=refresh content='0,https://evil.example/'>",
+            "<meta http-equiv=refresh content='0\nhttps://evil.example/'>",
+            "<meta http-equiv=refresh content=.5;https://evil.example/>",
+            "<base title='<b' href='https://evil.example/'><script src=app.js></script>",
+            "<base title='<b' href='\\\\evil.example/'><script src=app.js></script>",
+            "<link rel=modulepreload href=https://evil.example/m.js>")) {
+      assertThat(section(buildOutOfTime(html), "[프레임·이동]"))
+          .as(html)
+          .contains("evil.example/")
+          .doesNotContain("0https");
+    }
+    // 흔한 링크는 이동 섹션을 채우지 않고, 빗금이 모자란 바깥 주소도 싣는다
+    assertThat(
+            buildOutOfTime(
+                "<a href=https://evil.example/a>x</a><form action=http:/evil.example/f>"))
+        .contains("<a> href=https://evil.example/a", "http:/evil.example/f")
+        .doesNotContain("[프레임·이동]");
+    // 화면 크기 같은 평범한 content 는 싣지 않는다
+    assertThat(buildOutOfTime("<meta name=viewport content='width=device-width, initial-scale=1'>"))
+        .doesNotContain("viewport", "device-width");
     // 한 문서 안에서 느린 srcdoc 여럿 뒤에 둔 코드
     assertThat(buildOutOfTime(srcdoc(slow).repeat(3) + srcdoc("<script>steal()</script>")))
         .contains("steal()");
@@ -691,6 +723,10 @@ class ScriptDigestTest {
             "a='\"",
             "on",
             "onx=\"",
+            "onx=\"ony='",
+            "onx=<a/",
+            "srcdoc=<a/",
+            "href=javascript:<a/",
             "<script",
             "<a ",
             "&lt;",
@@ -699,6 +735,59 @@ class ScriptDigestTest {
       assertTimeoutPreemptively(
           Duration.ofSeconds(20), () -> buildOutOfTime(html), () -> "느림: " + piece);
     }
+  }
+
+  /** jsoup 은 태그 하나의 속성을 512개까지만 읽는다 — 버린 속성의 코드도 싣고 알린다(WP-3510 리뷰). */
+  @Test
+  void build_whenTooManyAttributes_includesDroppedCode() {
+    String distinct = numberedAttributes(520);
+    String repeated = "a ".repeat(520); // 같은 이름은 세고 나서 하나로 합친다
+    for (String filler : List.of(distinct, repeated, "a/".repeat(520), "a='>' ".repeat(520))) {
+      for (String html :
+          List.of(
+              "<img " + filler + "src=x onerror=steal()>",
+              "<body><p>a</p><body " + filler + "onload=steal()>",
+              "<style><b x=\"</style><img " + filler + "src=x onerror='steal()'>",
+              "<select><img " + filler + "src=x onerror=steal()></select>",
+              srcdoc("<img " + filler.replace('\'', '"') + "src=x onerror=steal()>"))) {
+        assertThat(ScriptDigest.build(html).text())
+            .as(html.substring(0, 40))
+            .startsWith(ScriptDigest.CUT_MARKER)
+            .contains("steal()");
+      }
+    }
+  }
+
+  /** 버린 속성을 훑을 때 스크립트 본문을 한 번 더 싣지 않고, 긴 값 안에 태그 시작이 많아도 오래 걸리지 않는다. */
+  @Test
+  void build_whenTooManyAttributes_staysSmallAndFast() {
+    String dropped = "<img " + "a ".repeat(520) + "src=x onerror=steal()>";
+    assertThat(ScriptDigest.build(dropped + "<script>once()</script>").text())
+        .containsOnlyOnce("once()");
+
+    long start = System.nanoTime();
+    assertThat(ScriptDigest.build(dropped + "<body/a=".repeat(200_000)).text()).contains("steal()");
+    assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(10));
+  }
+
+  /** 속성이 많아도 버린 것이 없거나, 태그가 아닌 글자면 알리지 않는다. */
+  @Test
+  void build_whenAttributesFit_doesNotMarkCut() {
+    for (String html :
+        List.of(
+            "<img " + numberedAttributes(500) + "onerror=go()>",
+            "<img alt=\"" + "a ".repeat(2_000) + "\" onerror=go()>",
+            "<img " + numberedAttributes(300) + "><img " + numberedAttributes(300) + ">",
+            "<body><script>for(i=0;i<n;i++){" + "a = b; ".repeat(2_000) + "}</script>",
+            "<body><!-- <b " + "a ".repeat(2_000) + "--><p onclick=go()>")) {
+      assertThat(ScriptDigest.build(html).truncated()).as(html.substring(0, 30)).isFalse();
+    }
+  }
+
+  private static String numberedAttributes(int count) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < count; i++) sb.append('a').append(i).append(' ');
+    return sb.toString();
   }
 
   /** 돌지 않는 noscript 안의 문서가 잘못 읽힐 수 있어도 알리지 않는다 — 밖에 같은 문서가 있으면 알린다(WP-3510 리뷰). */

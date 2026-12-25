@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -99,6 +100,9 @@ public final class ScriptDigest {
 
   private static final Pattern FRAMESET_TAG = maskedTag("frameset");
 
+  /** 두 번째부터는 요소로 남지 않고 속성만 앞의 요소에 합쳐지는 태그({@link Collector#dropsAttributes}). */
+  private static final Pattern MERGED_TAG = maskedTag("html|body");
+
   /**
    * {@code <select>} 대신 쓸 이름 — 최신 브라우저가 select 를 닫는 규칙과 jsoup 이 이 태그들을 닫는 규칙이 같다(안에 열린 태그를 모두 닫고,
    * 안의 닫는 태그가 바깥을 닫지 못한다).
@@ -119,6 +123,10 @@ public final class ScriptDigest {
   /** 요청을 받는 길에서 쓰는 시간({@link #buildForRequest}) — 노트 상한인 5MB 정상 문서가 넉넉히 끝난다. */
   private static final Duration REQUEST_BUDGET = Duration.ofSeconds(5);
 
+  /** 바깥 주소의 앞부분 — 브라우저는 {@code \} 를 {@code /} 로 읽고, {@code http:/주소} 처럼 빗금이 모자라도 연다. */
+  private static final Pattern OUTSIDE_URL =
+      Pattern.compile("https?:|[/\\\\]{2}", Pattern.CASE_INSENSITIVE);
+
   /** 스크립트 태그의 시작 자리({@link Collector#scanLightly}). */
   private static final Pattern SCRIPT_EDGE = maskedTag("script");
 
@@ -134,6 +142,16 @@ public final class ScriptDigest {
               + "}+)"
               + "|(?<![^\\s\"'<>/=])([^\\s\"'<>/=]++)\\s*+=\\s*+(\"[^\"]*+\"?|'[^']*+'?|[^\\s<>]*+)",
           Pattern.CASE_INSENSITIVE);
+
+  /**
+   * 자동 이동으로 읽히는 {@code <meta content>} — 「숫자, 구분 글자, 주소」. {@code url=} 은 없어도 된다(Chromium 148 확인).
+   */
+  private static final Pattern REFRESH_CONTENT =
+      Pattern.compile("[\\x00-\\x20]*+[\\d.]++[\\x00-\\x20;,]++[^\\x00-\\x20;,]");
+
+  /** 자동 이동의 기다릴 시간과 주소를 가르는 공백. */
+  private static final Pattern REFRESH_GAP =
+      Pattern.compile("\\A([\\x00-\\x20]*+[\\d.]++)[\\x00-\\x20]++");
 
   /** 여는 태그와 닫는 태그의 이름까지만 잡는다. {@code <selectedcontent>} 처럼 이름이 더 긴 태그는 건드리지 않는다. */
   private static Pattern maskedTag(String name) {
@@ -294,6 +312,9 @@ public final class ScriptDigest {
     /** 실행될 수 있는 코드의 일부를 싣지 못했는지 — 잘린 문서(data:·srcdoc·자동 이동)나 다르게 읽힐 수 있는 태그. */
     private boolean executableCut;
 
+    /** 마지막으로 읽은 문서({@link #parse})에서 jsoup 이 속성을 버렸는지. */
+    private boolean attributesDropped;
+
     /** {@code <noscript>} 안을 읽는 중인지 — 돌지 않는 내용이라 빠진 코드가 있어도 알리지 않는다. */
     private boolean inert;
 
@@ -358,7 +379,7 @@ public final class ScriptDigest {
 
     /** {@code <noscript>} 를 가린 HTML 을 select 의 옛 규칙과 최신 규칙으로 읽어 담는다. */
     private void read(String masked, int depth) {
-      collect(parse(masked), depth);
+      collectParsed(parse(masked), masked, depth);
       if (!SELECT_TAG.matcher(masked).find()) return;
 
       String alias = freeSelectAlias(masked);
@@ -371,7 +392,7 @@ public final class ScriptDigest {
         modern = parse(mask(SELECT_TAG, masked));
         markCut();
       }
-      collect(modern, depth);
+      collectParsed(modern, masked, depth);
     }
 
     /**
@@ -379,12 +400,17 @@ public final class ScriptDigest {
      * 안의 것도 실릴 수 있지만 이미 「일부를 싣지 못함」으로 알린 문서다.
      */
     private void scanLightly(String html, int depth) {
-      String at = depth == 0 ? "" : SRCDOC_MARK;
-      addScriptPieces(html, at);
+      addScriptPieces(html, place(depth));
+      scanAttributes(html, depth);
+    }
 
+    /** {@link #scanLightly} 가운데 속성만 — 스크립트 본문은 싣지 않는다. */
+    private void scanAttributes(String html, int depth) {
+      String at = place(depth);
       Matcher m = TAG_OR_ATTRIBUTE.matcher(html);
       String tag = "";
       int from = 0;
+      int listedTo = 0; // 여기까지는 바깥 값에 이미 통째로 실었다
       while (m.find(from)) {
         from = m.end();
         if (m.group(1) != null) {
@@ -397,22 +423,21 @@ public final class ScriptDigest {
         if (quoted) {
           boolean closed = raw.length() > 1 && raw.charAt(raw.length() - 1) == raw.charAt(0);
           raw = raw.substring(1, raw.length() - (closed ? 1 : 0));
-        } else if (isEvent(key) || isCodeAddress(raw)) {
-          // 코드는 < 를 넘어 값이 끝나는 데까지 싣는다
-          while (from < html.length()
-              && html.charAt(from) != '>'
-              && !HtmlEventAttrScanner.isSpace(html.charAt(from))) from++;
-          raw = html.substring(m.start(3), from);
+        } else if (m.start() >= listedTo
+            && (isEvent(key) || key.equals("srcdoc") || isCodeAddress(raw))) {
+          // 코드는 < 를 넘어 값이 끝나는 데까지 싣는다 — 다음 자리는 옮기지 않아 값 안의 태그도 본다
+          listedTo = from;
+          while (listedTo < html.length()
+              && html.charAt(listedTo) != '>'
+              && !HtmlEventAttrScanner.isSpace(html.charAt(listedTo))) listedTo++;
+          raw = html.substring(m.start(3), listedTo);
         }
         String value = Parser.unescapeEntities(raw, true);
         String label = at + "<" + tag + "> " + key + "=";
-        if (isEvent(key)) {
-          events.add(label + oneLineCode(value));
-          continue;
-        }
-        if (key.equals("srcdoc")) scanSrcdoc(value, depth + 1);
-        else addLightly(tag.toLowerCase(Locale.ROOT), key, label, asBrowserUrl(value));
-        // 싣지 않은 값 안도 본다 — 태그 밖의 따옴표가 뒤의 코드를 값으로 삼켰을 수 있다.
+        if (isEvent(key)) events.add(label + oneLineCode(value));
+        else if (key.equals("srcdoc")) scanSrcdoc(value, depth + 1);
+        else addLightly(tag.toLowerCase(Locale.ROOT), key, label, value);
+        // 실은 값이라도 안을 다시 본다 — 태그 밖의 따옴표가 뒤의 코드를 값으로 삼켰을 수 있다.
         if (quoted) from = m.start(3) + 1;
       }
     }
@@ -421,7 +446,8 @@ public final class ScriptDigest {
      * 속성 하나를 하는 일에 맞는 섹션에 싣는다. 값 안까지 훑느라 태그 이름을 잘못 알 수 있어 되도록 속성 이름만 보고 싣는다 — 프레임에 넣은 그림 문서가 빠지지
      * 않게.
      */
-    private void addLightly(String tag, String key, String label, String url) {
+    private void addLightly(String tag, String key, String label, String value) {
+      String url = asBrowserUrl(value);
       addActiveAddress(key.equals("src") || key.equals("data"), key, label, url);
       switch (key) {
         case "action", "formaction" -> addIfOutside(url, label, extSend);
@@ -430,12 +456,16 @@ public final class ScriptDigest {
           if (url.equalsIgnoreCase("password")) formInputs.add(label + url);
         }
         case "content" -> {
-          if (url.toLowerCase(Locale.ROOT).contains("url=")) {
-            metaRefresh.add(label + keepExecutable(url));
+          if (REFRESH_CONTENT.matcher(value).lookingAt()) {
+            metaRefresh.add(label + keepExecutable(refreshContent(value)));
           }
         }
         case "href" -> {
-          if (tag.equals("base")) bases.add(label + trimDataUri(url));
+          // base 가 아닌 것도 바깥이면 싣는다 — 기준 주소와 미리 읽는 모듈이 다른 태그의 주소로 보일 수 있다.
+          // 흔한 a 링크만 제 섹션으로 보내 이동 섹션을 채우지 않게 한다.
+          if (tag.equals("base") || isOutside(url)) {
+            (tag.equals("a") || tag.equals("area") ? links : bases).add(label + trimDataUri(url));
+          }
         }
         default -> {}
       }
@@ -496,16 +526,52 @@ public final class ScriptDigest {
       return doc;
     }
 
+    /**
+     * jsoup 이 속성이 너무 많은 태그의 뒷부분을 버렸는지({@link HtmlAttrCounter}) — 진짜 태그로 읽힌 자리에서만 센다. 글자 안의 가짜 태그까지
+     * 세면 정상 문서에도 알리게 된다. {@code <html>}·{@code <body>} 는 두 번째부터 요소로 남지 않고 속성만 합쳐져 원문에서 찾는다.
+     */
+    private boolean dropsAttributes(Document doc, String html) {
+      BitSet starts = new BitSet();
+      for (Element el : doc.getAllElements()) {
+        checkTime();
+        int start = el.sourceRange().startPos();
+        if (start >= 0 && el.attributesSize() > 0) starts.set(start);
+      }
+      Matcher merged = MERGED_TAG.matcher(html);
+      while (merged.find()) starts.set(merged.start());
+      return HtmlAttrCounter.reachesLimit(html, starts::get);
+    }
+
+    /**
+     * 방금 읽은 문서를 담는다. 버려진 속성이 있으면 알리고 원문({@code masked})의 속성도 가볍게 훑어 싣는다 — 스크립트 본문은 읽은 문서에 그대로 있어 두
+     * 번 싣지 않는다.
+     */
+    private void collectParsed(Document doc, String masked, int depth) {
+      if (attributesDropped) {
+        markCut();
+        scanAttributes(unmask(masked), depth);
+      }
+      collect(doc, depth);
+    }
+
+    /** 신호 앞에 붙이는 자리 표시 — srcdoc 안이면 표시한다. */
+    private static String place(int depth) {
+      return depth == 0 ? "" : SRCDOC_MARK;
+    }
+
     /** 한 번에 열어 둘 요소 수와 끝낼 시각을 정해 읽는다. */
     private Document parse(String html, int maxDepth, long deadline) {
       Parser parser = Parser.htmlParser().setMaxDepth(maxDepth);
-      // 닫는 태그가 있었는지는 math 만 본다(mayMisread) — 큰 문서의 모든 요소에 위치를 남기지 않는다
-      parser.setTrackPosition(MATH_TAG.matcher(html).find());
+      boolean manyAttributes = HtmlAttrCounter.mayReachLimit(html);
+      // 위치는 닫는 태그가 있었는지(math 만, mayMisread)와 속성을 버린 태그를 볼 때만 쓴다 — 큰 문서의 모든 요소에 남기지 않는다
+      parser.setTrackPosition(manyAttributes || MATH_TAG.matcher(html).find());
       parser
           .tagSet()
           .valueOf("noscript" + maskSuffix, Parser.NamespaceHtml)
           .set(Tag.Data); // 안쪽을 글자로 읽는다
-      return parser.parseInput(new DeadlineReader(html, deadline), "");
+      Document doc = parser.parseInput(new DeadlineReader(html, deadline), "");
+      attributesDropped = manyAttributes && dropsAttributes(doc, html);
+      return doc;
     }
 
     /**
@@ -620,6 +686,7 @@ public final class ScriptDigest {
                 String name = edit.apply(el.tagName());
                 if (!name.equals(el.tagName())) rename(doc, el, name);
                 for (Attribute a : el.attributes()) {
+                  checkTime();
                   String value = edit.apply(a.getValue());
                   if (!value.equals(a.getValue())) a.setValue(value);
                 }
@@ -641,7 +708,7 @@ public final class ScriptDigest {
 
     /** 읽은 문서를 한 번 훑으며 태그·속성별로 섹션 후보를 나눠 담는다(문서 순서). */
     private void collect(Document doc, int depth) {
-      String at = depth == 0 ? "" : SRCDOC_MARK;
+      String at = place(depth);
       for (Element el : doc.getAllElements()) {
         checkTime();
         String tag = el.normalName();
@@ -704,7 +771,7 @@ public final class ScriptDigest {
           case "meta" -> {
             if (el.hasAttr("http-equiv")
                 && "refresh".equalsIgnoreCase(el.attr("http-equiv").trim())) {
-              String content = asBrowserUrl(el.attr("content"));
+              String content = refreshContent(el.attr("content"));
               if (content.toLowerCase(Locale.ROOT).contains("data:")) markEmbeddedDocument();
               metaRefresh.add(at + "<meta refresh> " + keepExecutable(content));
             }
@@ -726,7 +793,7 @@ public final class ScriptDigest {
       if (html.isBlank()) return;
       inert = true;
       try {
-        collect(parse(html), depth);
+        collectParsed(parse(html), html, depth);
       } catch (RuntimeException e) {
         scanLightly(html, depth);
       } finally {
@@ -903,6 +970,11 @@ public final class ScriptDigest {
     return oneLine(joined.substring(start));
   }
 
+  /** 자동 이동 값을 정리한다 — 시간과 주소를 줄바꿈으로만 갈라도 {@code 0https://…} 로 붙지 않게 한다. */
+  private static String refreshContent(String raw) {
+    return asBrowserUrl(REFRESH_GAP.matcher(raw).replaceFirst("$1 "));
+  }
+
   /**
    * 이벤트 속성의 코드를 한 줄로 — 줄바꿈을 공백이 아니라 보이는 ⏎ 로 바꾼다. 공백으로 접으면 {@code //} 주석 다음 줄의 도는 코드가 주석처럼 읽힌다.
    * 자바스크립트 코드라 {@code data:} 로 시작해도 자르지 않는다({@code data:} 는 이름표로 읽히고 뒤가 돈다).
@@ -944,8 +1016,7 @@ public final class ScriptDigest {
 
   /** 문서 밖 주소인지 — http(s)·프로토콜 상대(//)만 본다. 상대 경로는 같은 문서 묶음, data: 는 문서 안 자원이라 뺀다. */
   private static boolean isOutside(String url) {
-    String u = url.toLowerCase(Locale.ROOT);
-    return u.startsWith("http://") || u.startsWith("https://") || u.startsWith("//");
+    return OUTSIDE_URL.matcher(url).lookingAt();
   }
 
   /** 자원의 {@code data:} URI 는 앞 {@value #DATA_URI_KEEP}자 + … 만 남긴다 — 내장 이미지·스크립트가 요지를 채우지 않게. */
