@@ -124,6 +124,7 @@ interface EventDialogProps {
   defaultAttendees?: SelectedMember[]
   /**
    * 저장 — 폼에서 고른 태그가 처음과 달라졌을 때만 body.tagIds 가 실린다(아니면 빠져 서버가 태그를 건드리지 않는다).
+   * 기존 일정은 고르기 시작한 태그(body.baseTagIds)도 함께 실려 서버가 그 차이만 반영한다(WP-3527).
    * 태그는 일정 저장과 한 요청이라 반복 범위(「이후 모든 일정」의 새 시리즈 등)를 서버가 맞춘다(WP-801).
    * 새 일정에서 저장 전 노트를 골랐으면 extras.pendingNote 로 넘겨 만든 뒤 호출 쪽이 잇는다(WP-1701) — 안 골랐으면 두 번째 인자가 없다.
    * 저장 전 「회의록 만들기」로 정해 두었으면 extras.pendingCreate(틀은 저장 순간의 폼 값)로 넘겨 만든 뒤 호출 쪽이 노트를 만들어 잇는다(WP-1702).
@@ -218,7 +219,8 @@ export function EventDialog({
 
   // 폼에서 바꾼 태그 — 손대기 전엔 null 이고 화면은 상세 응답의 태그를 그대로 보인다(열 때마다 null 로).
   // 상세가 늦게 오거나 다시 조회돼도 effect 로 옮겨 담지 않아, 사용자가 바꾼 선택을 덮지 않는다.
-  const [touchedTags, setTouchedTags] = useState<CalendarTagRef[] | null>(null)
+  // base 는 처음 바꿀 때 딛고 있던 태그 id — 저장은 이것과의 차이만 알려, 그사이 다른 곳에서 붙인 태그를 떼지 않는다(WP-3527).
+  const [touchedTags, setTouchedTags] = useState<{ base: number[]; tags: CalendarTagRef[] } | null>(null)
 
   // 새 일정에서 저장 전 고른 회의록 노트 — 저장 성공 뒤 호출 쪽이 잇는다(열 때마다 비움). 기존 일정은 그 자리에서 바로 잇는다(WP-1701)
   const [pendingNote, setPendingNote] = useState<WikiSearchResult | null>(null)
@@ -544,9 +546,9 @@ export function EventDialog({
   }
 
   // 태그 — 폼 상태다(체크해도 바로 저장하지 않고 「수정」·「저장」 때 보낸다). 새 일정도 고를 수 있다(만든 뒤 그 id 로 붙인다).
-  // 기존 일정은 상세 응답(마스터 태그·tagsEditable)이 출발점 — 상세 전엔 저장 버튼이 막혀 있어 비교 기준이 늘 상세다.
+  // 기존 일정은 상세 응답(마스터 태그·tagsEditable)이 출발점이다. 저장의 비교 기준은 처음 바꿀 때의 태그다(WP-3527).
   const initialTags = isEdit ? (detailEvent?.tags ?? []) : []
-  const formTags = touchedTags ?? initialTags
+  const formTags = touchedTags?.tags ?? initialTags
   // 새 일정은 고른 캘린더가 태그를 받을 수 있어야 한다(공유·위임 Outlook 은 서버가 409 로 거절, WP-2172).
   // formTags 는 지우지 않는다 — 내 캘린더로 되돌리면 고른 태그가 다시 실린다. 목록 로드 전·모르는 캘린더는 true.
   const selectedCalendarTagsWritable = calendars.find((c) => c.id === watchedCalendarId)?.tagsWritable ?? true
@@ -674,16 +676,21 @@ export function EventDialog({
     )
     // 태그는 바뀌었을 때만 싣는다(빈 목록 = 모두 떼기도 바뀐 것) — 안 바뀐 저장이 Outlook 범주를 다시 쓰지 않게.
     // 붙일 수 없는 일정(공유받은 읽기 전용 M365 달력)은 싣지 않는다 — 칩이 읽기 전용이라 바뀔 일도 없다
-    const tagIds = tagsEditable
-      ? changedTagIds(
-          initialTags.map((t) => t.id),
-          formTags.map((t) => t.id),
-        )
-      : null
+    // 비교 기준은 지금 상세가 아니라 고르기 시작한 태그다 — 상세가 그사이 다시 조회돼도 사용자가 바꾼 것만 남는다(WP-3527).
+    let tagBody: Pick<CalendarEventRequest, 'tagIds' | 'baseTagIds'> = {}
+    if (tagsEditable && touchedTags) {
+      const { base, tags } = touchedTags
+      const tagIds = changedTagIds(
+        base,
+        tags.map((t) => t.id),
+      )
+      // 기준 태그는 기존 일정에만 싣는다 — 새 일정은 서버가 보지 않는다.
+      if (tagIds) tagBody = isEdit ? { tagIds, baseTagIds: base } : { tagIds }
+    }
     // 표시 형식도 바꾼 때만 싣는다(WP-2928) — 안 바꾼 저장이 Outlook 표시 형식을 옛 값으로 되쓰지 않게.
     // 앞 저장이 반영됐으면 그 값과 견준다 — 처음 값과 견주면 앞 저장이 바꾼 것을 되돌린 선택이 빠진다(WP-3493 리뷰 후속).
     const showAsBody = keepShowAsOnlyIfChanged(body, stored ? eventShowAsFormValue(stored) : null)
-    const finalBody = tagIds ? { ...showAsBody, tagIds } : showAsBody
+    const finalBody = { ...showAsBody, ...tagBody }
     // 새 일정에서 고른 노트는 호출 쪽이 만든 일정 id 로 잇는다 — 고르지 않았으면 인자를 늘리지 않는다(pendingNote 는 새 일정에서만 생긴다)
     // 만들기로 정해 둔 회의록은 저장 순간의 폼 값(시간·장소·참석자)으로 틀을 다시 만든다 — 창을 연 뒤 시간을 고칠 수 있다(WP-1702).
     // 제목도 사람이 고치지 않았으면 저장 순간의 일정 제목·날짜로 다시 만든다.
@@ -1209,7 +1216,7 @@ export function EventDialog({
               {showTags && (
                 <EventTagsField
                   value={formTags}
-                  onChange={setTouchedTags}
+                  onChange={(tags, from) => setTouchedTags((prev) => ({ base: prev?.base ?? from, tags }))}
                   editable={tagsRowEditable}
                   hint={tagHint}
                 />

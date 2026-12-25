@@ -94,7 +94,7 @@ class CalendarFreeBusyTest extends IntegrationTestBase {
             owner,
             new CalendarEventRequest(
                 title, null, s, e, false, location, null, null, rrule, attendees, null, null,
-                showAs))
+                showAs, null))
         .id();
   }
 

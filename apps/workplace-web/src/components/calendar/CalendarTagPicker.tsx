@@ -26,7 +26,7 @@ interface TagPickerPopoverProps {
   /** 새 태그를 만들었다 — 선택에 더한다(목록 재조회 전이라 이름·색까지 넘긴다) */
   onCreated: (tag: CalendarTagRef) => void
   /** 팝오버가 열릴 때 — 바깥이 체크 상태의 출발점을 맞춘다 */
-  onOpen: () => void
+  onOpen?: () => void
   /** 팝오버를 여는 트리거(버튼 하나) */
   children: ReactNode
 }
@@ -69,7 +69,7 @@ function TagPickerPopover({ checkedIds, onToggle, onCreated, onOpen, children }:
     // 만드는 중에 닫으면 새 태그가 선택에 들기 전에 끝나 일정에 안 붙는다 — 생성이 끝날 때까지 열어 둔다.
     if (!next && (createTag.isPending || creatingRef.current)) return
     if (next) {
-      onOpen()
+      onOpen?.()
       setSearch('')
     }
     setOpen(next)
@@ -156,7 +156,7 @@ export function CalendarTagPicker({ eventId, current, children }: CalendarTagPic
   const [selected, setSelected] = useState<number[]>([])
   // 새 태그 생성이 끝난 뒤 최신 선택 집합을 읽기 위한 ref(콜백이 오래된 state 를 잡지 않게)
   const selectedRef = useRef<number[]>([])
-  // 저장 줄 세우기 — PUT 은 집합 전체 교체라, 체크마다 동시에 보내면 늦게 끝난 옛 요청이 서버를 낡은 집합으로 덮을 수 있다.
+  // 저장 줄 세우기 — 서버는 base 와의 차이만 반영하므로(WP-3527), 체크마다 동시에 보내 순서가 뒤바뀌면 마지막 선택이 남지 않을 수 있다.
   // 그래서 한 번에 하나만 보내고, 보내는 동안 바뀐 선택은 「마지막 것」만 기억했다가 끝나면 이어서 보낸다.
   const savingRef = useRef(false)
   // 보내는 중에 쌓인 다음 저장 대상(마지막 선택만) — 없으면 null
@@ -177,7 +177,7 @@ export function CalendarTagPicker({ eventId, current, children }: CalendarTagPic
         pendingRef.current = null
         if (sameTagIds(next, confirmedRef.current)) continue
         try {
-          await setEventTags.mutateAsync({ eventId, tagIds: next })
+          await setEventTags.mutateAsync({ eventId, tagIds: next, baseTagIds: confirmedRef.current })
           confirmedRef.current = next
         } catch {
           pendingRef.current = null
@@ -223,8 +223,11 @@ export function CalendarTagPicker({ eventId, current, children }: CalendarTagPic
 interface CalendarTagFormPickerProps {
   /** 폼이 들고 있는 지금 선택 */
   value: CalendarTagRef[]
-  /** 새 선택(칩에 그릴 이름·색 포함 — 막 만든 태그는 목록 재조회 전이라 id 만으로는 칩을 그릴 수 없다) */
-  onChange: (next: CalendarTagRef[]) => void
+  /**
+   * 새 선택(칩에 그릴 이름·색 포함 — 막 만든 태그는 목록 재조회 전이라 id 만으로는 칩을 그릴 수 없다).
+   * from 은 이 바꿈이 딛고 있던 선택 id — 저장 때 「고르기 시작한 태그」가 된다(WP-3527).
+   */
+  onChange: (next: CalendarTagRef[], from: number[]) => void
   /** 팝오버를 여는 트리거(버튼 하나) */
   children: ReactNode
 }
@@ -232,8 +235,12 @@ interface CalendarTagFormPickerProps {
 /** 폼 상태 피커 — 체크는 onChange 로 폼 값만 바꾸고 저장하지 않는다(편집·새 일정 폼, 저장은 일정 저장 요청에 함께). */
 export function CalendarTagFormPicker({ value, onChange, children }: CalendarTagFormPickerProps) {
   const tags = useCalendarTags()
-  // 연이은 체크·만들기 완료 콜백이 낡은 value 를 읽지 않게 최신 선택을 ref 로 든다 — 체크마다 바로 갱신하고, 열 때 value 로 맞춘다.
+  // 연이은 체크·만들기 완료 콜백이 낡은 value 를 읽지 않게 최신 선택을 ref 로 든다 — 체크마다 바로 갱신하고, value 가 바뀌면 다시 맞춘다.
   const selectedRef = useRef<number[]>([])
+  // 팝오버를 연 채 재조회로 태그가 붙어 오면 체크 표시(value)가 바뀐다 — ref 가 열 때 값에 머물면 그 태그를 푼 것이 저장에 실리지 않는다(WP-3527).
+  useEffect(() => {
+    selectedRef.current = value.map((t) => t.id)
+  }, [value])
   // 만들기가 끝난 콜백(만들기를 누른 때의 렌더에서 잡힌 함수)이 칩 이름·색을 찾을 최신 value·목록
   const latest = useRef({ value, list: tags.data ?? [] })
   useEffect(() => {
@@ -242,8 +249,9 @@ export function CalendarTagFormPicker({ value, onChange, children }: CalendarTag
 
   /** 새 선택 id 를 폼에 넘긴다 — 칩에 그릴 이름·색은 목록·지금 값·막 만든 태그에서 찾는다. */
   function commit(next: number[], created: CalendarTagRef[] = []) {
+    const from = selectedRef.current
     selectedRef.current = next
-    onChange(tagRefsForIds(next, latest.current.list, latest.current.value, created))
+    onChange(tagRefsForIds(next, latest.current.list, latest.current.value, created), from)
   }
 
   return (
@@ -251,9 +259,6 @@ export function CalendarTagFormPicker({ value, onChange, children }: CalendarTag
       checkedIds={value.map((t) => t.id)}
       onToggle={(id) => commit(toggleTagId(selectedRef.current, id))}
       onCreated={(tag) => commit([...selectedRef.current, tag.id], [tag])}
-      onOpen={() => {
-        selectedRef.current = value.map((t) => t.id)
-      }}
     >
       {children}
     </TagPickerPopover>

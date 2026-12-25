@@ -64,14 +64,14 @@ describe('EventTagsField', () => {
     expect(screen.queryByTestId('calendar-form-tags')).not.toBeInTheDocument()
   })
 
-  it('폼 상태라 체크하면 저장하지 않고 이름·색이 담긴 새 선택을 onChange 로만 넘긴다', () => {
+  it('폼 상태라 체크하면 저장하지 않고 이름·색이 담긴 새 선택을 onChange 로만 넘긴다(둘째 인자는 바꾸기 전 선택)', () => {
     const onChange = vi.fn()
     renderWithProviders(<EventTagsField value={[ops]} onChange={onChange} editable hint={null} />)
     fireEvent.click(screen.getByTestId('calendar-form-tag-add'))
     fireEvent.click(screen.getByRole('checkbox', { name: '사내 공유' }))
-    expect(onChange).toHaveBeenLastCalledWith([ops, shared])
+    expect(onChange).toHaveBeenLastCalledWith([ops, shared], [1])
     fireEvent.click(screen.getByRole('checkbox', { name: '운영' }))
-    expect(onChange).toHaveBeenLastCalledWith([shared])
+    expect(onChange).toHaveBeenLastCalledWith([shared], [1, 2])
     expect(mutateAsync).not.toHaveBeenCalled()
   })
 })

@@ -658,4 +658,24 @@ class CalendarTagOutlookWriteTest extends ExternalClientMockedTestBase {
     verify(graphCalendarClient).patchCategories("tok", "e1", List.of("남는 태그", "지울 태그"));
     assertThat(tagNames(eventId)).containsExactly("남는 태그");
   }
+
+  /** 낡은 폼(WP-3527) — 처음 본 태그와의 차이만 반영한다. 폼이 못 본 태그는 남고, 뺀 태그만 빠진다. */
+  @Test
+  void staleForm_appliesOnlyChangeFromBase() {
+    sync("gbase", true, single("b1", "회의", 18, List.of("A", "B")));
+    long eventId = localId("b1");
+    long a = tagIdNamed("A");
+    long c = tag("C");
+
+    tagService.setEventTags(ownerId, eventId, List.of(c), List.of());
+
+    verify(graphCalendarClient).patchCategories("tok", "b1", List.of("A", "B", "C"));
+    assertThat(tagNames(eventId)).containsExactly("A", "B", "C");
+
+    live("b1", "singleInstance", null, List.of("A", "B", "C"));
+    tagService.setEventTags(ownerId, eventId, List.of(), List.of(a));
+
+    verify(graphCalendarClient).patchCategories("tok", "b1", List.of("B", "C"));
+    assertThat(tagNames(eventId)).containsExactly("B", "C");
+  }
 }

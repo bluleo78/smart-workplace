@@ -66,9 +66,9 @@ test('앱 일정: 피커에서 체크하면 바로 PUT 으로 저장되고, 없�
   const picker = page.getByTestId('calendar-tag-picker')
   await expect(picker.getByTestId('calendar-tag-option-1').getByRole('checkbox')).toBeChecked()
 
-  // 「운영」 체크 → 현재 선택 전체를 PUT (교체 방식)
+  // 「운영」 체크 → 현재 선택을, 바꾸기 전 선택(baseTagIds)과 함께 PUT (서버는 차이만 반영, WP-3527)
   await picker.getByTestId('calendar-tag-option-2').click()
-  expect((await put.waitForRequest()).payload).toEqual({ tagIds: [1, 2] })
+  expect((await put.waitForRequest()).payload).toEqual({ tagIds: [1, 2], baseTagIds: [1] })
 
   // 대소문자만 다른 기존 이름은 「만들기」를 내지 않는다
   await page.getByTestId('calendar-tag-search').fill(' 운영 ')
@@ -81,5 +81,5 @@ test('앱 일정: 피커에서 체크하면 바로 PUT 으로 저장되고, 없�
   const created = (await post.waitForRequest()).payload as { name: string; color: string }
   expect(created.name).toBe('고객사')
   expect(created.color).toMatch(/^(blue|green|red|amber|violet|pink|teal|gray)$/)
-  await expect.poll(() => put.lastRequest()?.payload).toEqual({ tagIds: [1, 2, 9] })
+  await expect.poll(() => put.lastRequest()?.payload).toEqual({ tagIds: [1, 2, 9], baseTagIds: [1, 2] })
 })

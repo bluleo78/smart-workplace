@@ -1,5 +1,5 @@
 // 캘린더 태그 쿼리·뮤테이션 훅 (WP-714·715).
-// 태그 이름·색·삭제·일정 태그 교체는 일정 칩에도 보이므로 일정 캐시(범위 목록·상세)와 태그 목록을 무효화하고,
+// 태그 이름·색·삭제·일정 태그 바꾸기는 일정 칩에도 보이므로 일정 캐시(범위 목록·상세)와 태그 목록을 무효화하고,
 // 구독 주소만 바뀌는 건 태그 쪽만 무효화한다. 캘린더 목록(/calendars)은 태그와 무관해 건드리지 않는다.
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -71,13 +71,14 @@ export function useDeleteCalendarTag() {
 }
 
 /**
- * 일정의 태그를 id 집합으로 교체 — 성공 시 상세·목록·태그(일정 수) 모두 무효화.
+ * 일정의 태그를 바꾼다 — 고르기 시작한 집합(baseTagIds)과 새 집합(tagIds)의 차이만 서버에 반영된다(WP-3527). 성공 시 상세·목록·태그(일정 수) 모두 무효화.
  * 상세는 두 키(calendarKeys.event = ['calendar','events',id], 편집 창의 ['calendar','event',id])라 invalidateTaggedEvents 가 둘 다 갱신한다.
  */
 export function useSetEventTags() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { eventId: number; tagIds: number[] }) => calendarTagsApi.setEventTags(v.eventId, v.tagIds),
+    mutationFn: (v: { eventId: number; tagIds: number[]; baseTagIds: number[] }) =>
+      calendarTagsApi.setEventTags(v.eventId, v.tagIds, v.baseTagIds),
     onSuccess: () => invalidateTaggedEvents(qc),
     onError: (e) => handleApiError(e, '태그를 저장하지 못했습니다'),
   })

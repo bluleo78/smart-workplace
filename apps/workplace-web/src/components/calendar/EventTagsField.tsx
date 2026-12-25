@@ -11,7 +11,8 @@ import type { CalendarTagRef } from '@/types/calendar'
 interface EventTagsFieldProps {
   /** 폼이 들고 있는 지금 선택 */
   value: CalendarTagRef[]
-  onChange: (next: CalendarTagRef[]) => void
+  /** 새 선택과, 그 바꿈이 딛고 있던 선택 id(from, WP-3527) */
+  onChange: (next: CalendarTagRef[], from: number[]) => void
   /** 붙이고 뗄 수 있는지 — 새 일정은 고른 캘린더가 태그를 받을 때만 true(공유·위임 Outlook 은 false, WP-2172), 기존 일정은 상세 응답의 tagsEditable */
   editable: boolean
   /** 칩 줄 아래 안내 — 기존 일정은 eventTagHint(Outlook 범주 반영·Outlook 에서 바꾸기), 새 일정은 newEventTagHint(공유·위임 Outlook 이라 태그 불가, WP-2172) 결과 */

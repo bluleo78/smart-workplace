@@ -573,4 +573,168 @@ class CalendarTagServiceTest extends IntegrationTestBase {
         .isInstanceOf(ExternalEventTagNotSupportedException.class);
     assertThat(events.get(me, eventId).title()).isEqualTo("M365 회의");
   }
+
+  // ── 낡은 폼의 태그 저장(WP-3527) — 처음 본 태그(baseTagIds)와의 차이만 반영한다 ─────────────
+
+  private static final String DAILY = "FREQ=DAILY;COUNT=6";
+
+  /** 화면이 보내는 저장 요청 — 고른 태그(tagIds)와 폼을 열 때 본 태그(baseTagIds)를 함께 싣는다. */
+  private static CalendarEventRequest formReq(
+      OffsetDateTime start, String rrule, List<Long> tagIds, List<Long> baseTagIds) {
+    return new CalendarEventRequest(
+        "데일리",
+        null,
+        start,
+        start.plusHours(1),
+        false,
+        null,
+        null,
+        null,
+        rrule,
+        null,
+        null,
+        tagIds,
+        null,
+        baseTagIds);
+  }
+
+  /** occ 회차 하나만 태그 없이 고쳐 둔다(오버라이드 일정). */
+  private CalendarEventResponse overrideOf(long me, long master, OffsetDateTime occ) {
+    return events.update(me, master, formReq(occ, null, null, null), EditScope.THIS, occ);
+  }
+
+  /** 고친 회차를 낡은 폼(태그를 하나도 못 본 상태)으로 저장한다. */
+  private void saveOverride(long me, CalendarEventResponse override, long tagId) {
+    events.update(
+        me,
+        override.id(),
+        formReq(override.startsAt(), null, List.of(tagId), List.of()),
+        EditScope.THIS,
+        null);
+  }
+
+  @Test
+  void staleForm_overrideThenOtherOccurrence_keepsBoth() {
+    long me = seedUser("me");
+    long master = newEvent(me, "데일리", DAILY, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    CalendarEventResponse override = overrideOf(me, master, T0.plusDays(1));
+
+    saveOverride(me, override, a);
+    OffsetDateTime occ3 = T0.plusDays(2);
+    events.update(me, master, formReq(occ3, null, List.of(b), List.of()), EditScope.THIS, occ3);
+
+    assertThat(names(events.get(me, master))).containsExactly("A", "B");
+  }
+
+  @Test
+  void staleForm_otherOccurrenceThenOverride_keepsBoth() {
+    long me = seedUser("me");
+    long master = newEvent(me, "데일리", DAILY, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    CalendarEventResponse override = overrideOf(me, master, T0.plusDays(1));
+
+    OffsetDateTime occ3 = T0.plusDays(2);
+    events.update(me, master, formReq(occ3, null, List.of(b), List.of()), EditScope.THIS, occ3);
+    saveOverride(me, override, a);
+
+    assertThat(names(events.get(me, master))).containsExactly("A", "B");
+  }
+
+  @Test
+  void staleForm_allThenOverride_keepsBoth() {
+    long me = seedUser("me");
+    long master = newEvent(me, "데일리", DAILY, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    CalendarEventResponse override = overrideOf(me, master, T0.plusDays(1));
+
+    OffsetDateTime occ3 = T0.plusDays(2);
+    events.update(
+        me, master, formReq(occ3.plusHours(1), DAILY, List.of(a), List.of()), EditScope.ALL, occ3);
+    saveOverride(me, events.get(me, override.id()), b);
+
+    assertThat(names(events.get(me, master))).containsExactly("A", "B");
+  }
+
+  @Test
+  void staleForm_overrideThenShiftedAll_keepsBoth() {
+    long me = seedUser("me");
+    long master = newEvent(me, "데일리", DAILY, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    CalendarEventResponse override = overrideOf(me, master, T0.plusDays(1));
+
+    saveOverride(me, override, a);
+    OffsetDateTime occ3 = T0.plusDays(2);
+    events.update(
+        me, master, formReq(occ3.plusHours(1), DAILY, List.of(b), List.of()), EditScope.ALL, occ3);
+
+    assertThat(names(events.get(me, master))).containsExactly("A", "B");
+  }
+
+  @Test
+  void staleForm_overrideThenFollowing_keepsBoth() {
+    long me = seedUser("me");
+    long master = newEvent(me, "데일리", DAILY, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    CalendarEventResponse override = overrideOf(me, master, T0.plusDays(1));
+
+    saveOverride(me, override, a);
+    OffsetDateTime occ4 = T0.plusDays(3);
+    CalendarEventResponse split =
+        events.update(
+            me,
+            master,
+            formReq(occ4, DAILY, List.of(b), List.of()),
+            EditScope.THIS_AND_FOLLOWING,
+            occ4);
+
+    assertThat(split.id()).isNotEqualTo(master);
+    assertThat(names(split)).containsExactly("A", "B");
+    assertThat(names(events.get(me, master))).containsExactly("A");
+  }
+
+  /** 뺀 태그만 빠진다 — 폼이 못 본 태그(C)는 남는다. */
+  @Test
+  void staleForm_removalKeepsUnseenTag() {
+    long me = seedUser("me");
+    long eventId = newEvent(me, "회의", null, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    long c = tag(me, "C");
+    tags.setEventTags(me, eventId, List.of(a, b, c));
+
+    tags.setEventTags(me, eventId, List.of(a), List.of(a, b));
+
+    assertThat(names(events.get(me, eventId))).containsExactly("A", "C");
+  }
+
+  /** baseTagIds 를 보내지 않는 호출자는 지금처럼 전체를 바꾼다. */
+  @Test
+  void withoutBase_replacesAll() {
+    long me = seedUser("me");
+    long eventId = newEvent(me, "회의", null, List.of());
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    tags.setEventTags(me, eventId, List.of(a, b));
+
+    tags.setEventTags(me, eventId, List.of(a));
+
+    assertThat(names(events.get(me, eventId))).containsExactly("A");
+  }
+
+  /** 새 일정에는 붙은 태그가 없어 baseTagIds 를 보지 않는다 — 겹쳐 와도 고른 태그가 빠지지 않는다. */
+  @Test
+  void create_ignoresBaseTagIds() {
+    long me = seedUser("me");
+    long a = tag(me, "A");
+
+    CalendarEventResponse created = events.create(me, formReq(T0, null, List.of(a), List.of(a)));
+
+    assertThat(names(created)).containsExactly("A");
+  }
 }

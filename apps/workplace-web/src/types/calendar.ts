@@ -179,6 +179,8 @@ export interface CalendarEventRequest {
   // 이 일정에 붙일 내 태그 id(WP-801) — 일정 저장과 한 요청으로 보낸다. 생략하면 서버가 태그를 건드리지 않는다(폼은 바꿨을 때만 싣는다).
   // 반복 일정은 범위와 상관없이 그 시리즈 마스터에 붙는다(「이후 모든 일정」이면 새로 나뉜 시리즈).
   tagIds?: number[]
+  // 고르기 시작한 태그 id(WP-3527) — 수정에서 tagIds 와 함께 싣는다. 서버는 이 둘의 차이만 반영하고, 빠지면 tagIds 로 전체를 바꾼다.
+  baseTagIds?: number[]
   // 표시 형식(WP-2928) — 생략하면 서버가 기존 값을 유지한다(생성이면 busy).
   showAs?: ShowAs
 }

@@ -99,8 +99,8 @@ describe('일정 상세 태그 줄', () => {
     expect(chipNames()).toEqual(['사내 공유'])
     await user.click(screen.getByTestId('event-detail-tag-add'))
     await user.click(within(await screen.findByTestId('calendar-tag-picker')).getByTestId('calendar-tag-option-2'))
-    // 상세 보기 피커는 체크 즉시 현재 선택 전체를 PUT(교체 방식)
-    await waitFor(() => expect(put.bodies).toEqual([{ tagIds: [1, 2] }]))
+    // 상세 보기 피커는 체크 즉시 현재 선택을, 바꾸기 전 선택(baseTagIds)과 함께 PUT 한다(서버는 차이만 반영, WP-3527)
+    await waitFor(() => expect(put.bodies).toEqual([{ tagIds: [1, 2], baseTagIds: [1] }]))
   })
 
   test('반복 회의 회차(outlookTagScope=SERIES)는 시리즈 전체 범주에 붙는다고 알린다 (WP-716)', async () => {
@@ -146,7 +146,8 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
 
     await user.click(screen.getByTestId('calendar-form-submit'))
     await waitFor(() => expect(patch.bodies).toHaveLength(1))
-    expect(patch.bodies[0]).toMatchObject({ title: '내 회의', tagIds: [1, 2] })
+    // baseTagIds 는 고르기 시작한 태그 — 서버는 tagIds 와의 차이(2 더하기)만 반영한다(WP-3527)
+    expect(patch.bodies[0]).toMatchObject({ title: '내 회의', tagIds: [1, 2], baseTagIds: [1] })
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     expect(put.bodies).toEqual([])
   })
@@ -175,8 +176,25 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     await user.click(screen.getByTestId('calendar-form-submit'))
     await waitFor(() => expect(patch.bodies).toHaveLength(1))
     expect(patch.bodies[0]).not.toHaveProperty('tagIds')
+    expect(patch.bodies[0]).not.toHaveProperty('baseTagIds')
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     expect(put.bodies).toEqual([])
+  })
+
+  test('태그를 골랐다가 되돌려 저장하면 tagIds·baseTagIds 둘 다 싣지 않는다(WP-3527)', async () => {
+    const ev = myEvent({ id: 62 })
+    const patch = capture('patch', '/calendar/events/62', () => HttpResponse.json(ev))
+    const { user } = renderCalendarPage(
+      '/calendar?eventId=62',
+      [patch.handler, ...calendarHandlers({ calendars: CALENDARS, events: [ev], tags: TAGS })],
+    )
+    await screen.findByTestId('calendar-form-tags')
+    await pickTags(user, 'calendar-form-tag-add', [2])
+    await pickTags(user, 'calendar-form-tag-add', [2])
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(patch.bodies).toHaveLength(1))
+    expect(patch.bodies[0]).not.toHaveProperty('tagIds')
+    expect(patch.bodies[0]).not.toHaveProperty('baseTagIds')
   })
 
   test('새 일정 폼에도 태그 줄이 있고, 고른 태그는 일정 POST 에 tagIds 로 함께 실린다', async () => {
@@ -198,6 +216,8 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     await user.click(screen.getByTestId('calendar-form-submit'))
     await waitFor(() => expect(post.bodies).toHaveLength(1))
     expect(post.bodies[0]).toMatchObject({ title: '고객 미팅', tagIds: [2] })
+    // 새 일정에는 기준 태그가 없다
+    expect(post.bodies[0]).not.toHaveProperty('baseTagIds')
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     expect(put.bodies).toEqual([])
   })
@@ -295,7 +315,7 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     await waitFor(() => expect(patch.bodies).toHaveLength(1))
     expect(patch.urls[0].searchParams.get('scope')).toBe('THIS_AND_FOLLOWING')
     expect(patch.urls[0].searchParams.get('occurrenceDate')).toBe(occ)
-    expect(patch.bodies[0]).toMatchObject({ tagIds: [1, 2] })
+    expect(patch.bodies[0]).toMatchObject({ tagIds: [1, 2], baseTagIds: [1] })
     await waitFor(() => expect(screen.queryByTestId('calendar-recurrence-scope-dialog')).not.toBeInTheDocument())
   })
 })
@@ -561,7 +581,7 @@ describe('수정 창 — Outlook 제약(WP-2176)', () => {
     await pickCalendar(user, '공유 Outlook · Outlook')
     await user.click(screen.getByTestId('calendar-form-submit'))
     await waitFor(() => expect(patch.bodies).toHaveLength(1))
-    expect(patch.bodies[0]).toMatchObject({ calendarId: 12, tagIds: [] })
+    expect(patch.bodies[0]).toMatchObject({ calendarId: 12, tagIds: [], baseTagIds: [1] })
   })
 
   test('Works 일정의 반복을 매주로 바꿔 저장하면 반복 규칙이 실린다(회귀)', async () => {
