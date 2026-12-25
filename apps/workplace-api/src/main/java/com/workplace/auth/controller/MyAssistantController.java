@@ -5,6 +5,7 @@ import com.workplace.auth.dto.RegisterAssistantCredentialRequest;
 import com.workplace.auth.dto.UpdateAssistantNameRequest;
 import com.workplace.auth.dto.UpdateAssistantSettingsRequest;
 import com.workplace.auth.service.PersonalAssistantService;
+import com.workplace.global.security.RequireWebSession;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -18,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 로그인한 본인의 개인 비서 self-service 엔드포인트. 권한 체크 없음(누구나 자기 비서만 관리) — callerId 는 인증 principal(Long) 에서
- * 가져온다.
+ * 로그인한 본인의 개인 비서 self-service 엔드포인트. 권한 체크 없음(누구나 자기 비서만 관리, 자격 등록만 웹 로그인 전용) — callerId 는 인증
+ * principal(Long) 에서 가져온다.
  */
 @RestController
 @RequestMapping("/api/v1/users/me/assistant")
@@ -38,7 +39,11 @@ public class MyAssistantController {
   /**
    * 자격증명 등록/교체 — 최초 등록 시 개인 AGENT 자동 생성. provider 생략 시 anthropic(하위호환). anthropic 은 token, opencode
    * 는 providerConfig(+model 필수)를 사용하며 형태 검증은 서비스 계층에서 수행한다.
+   *
+   * <p>WP-3587: 살아 있는 웹 로그인에서만 — 관리자용 AI 자격 등록과 같은 기준이다. 토큰을 회수해도 그것으로 바꾼 자격은 남으므로 끊긴 로그인은 401, 개인
+   * API 토큰·AI 키는 403.
    */
+  @RequireWebSession
   @PutMapping("/credential")
   public ResponseEntity<Void> registerCredential(
       @AuthenticationPrincipal Long callerId,

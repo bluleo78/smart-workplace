@@ -128,9 +128,6 @@ public class ConfirmActionDispatcher {
           // 경계는 서비스가 강제.
           Map.entry("contacts.delete_user_group", "contact:read"));
 
-  /** 웹 로그인 세션에서만 승인할 수 있는 작업(WP-845) — 권한을 새로 주는 작업. */
-  private static final Set<String> WEB_SESSION_ONLY_ACTIONS = Set.of("user.set_roles");
-
   /**
    * 확인 카드 승인 실행 — 준비(prepare) 후 실행(execute).
    *
@@ -138,13 +135,23 @@ public class ConfirmActionDispatcher {
    * 술어를 쓴다는 보장은 도메인 서비스가 validate* 와 실행 메서드에서 한 벌의 check 를 공유하는 데서 나온다.
    */
   public Object confirm(long callerId, String actionType, JsonNode params) {
-    // WP-845·WP-3543: 역할 부여는 REST(PUT /users/{id}/roles)처럼 살아 있는 웹 로그인 세션에서만 실행한다 — PAT 나 끊긴 로그인으로
-    // 확인 카드를 승인해 우회하지 못하게.
-    // 사전검증(validate)은 AI 가 카드를 만들 때 부르므로 막지 않는다.
-    if (WEB_SESSION_ONLY_ACTIONS.contains(actionType)) {
+    // WP-845·WP-3543·WP-3587: 역할 부여·구성원 활성화는 REST(PUT /users/{id}/roles·active)처럼 살아 있는 웹 로그인 세션에서만
+    // 실행한다 — PAT 나 끊긴 로그인으로 확인 카드를 승인해 우회하지 못하게. 사전검증(validate)은 AI 가 카드를 만들 때 부르므로 막지 않는다.
+    if (needsWebSession(actionType, params)) {
       webSessionGuard.require(SecurityContextHolder.getContext().getAuthentication());
     }
     return prepare(callerId, actionType, params).execute().get();
+  }
+
+  /**
+   * 웹 로그인 세션에서만 승인할 수 있는 작업인가 — 권한을 새로 주거나(WP-845) 닫아 둔 접근을 다시 여는(WP-3587) 작업. {@code
+   * user.set_active} 는 활성화일 때만이고 정지는 아니다. active 가 없거나 뜻을 알 수 없으면 false — 뒤의 매핑이 400 으로 거절해 아무것도
+   * 바뀌지 않는다.
+   */
+  private static boolean needsWebSession(String actionType, JsonNode params) {
+    return "user.set_roles".equals(actionType)
+        || ("user.set_active".equals(actionType)
+            && Boolean.TRUE.equals(readBoolean(params, "active")));
   }
 
   /**
@@ -523,15 +530,26 @@ public class ConfirmActionDispatcher {
     if (params == null || !params.hasNonNull(field)) {
       throw new IllegalArgumentException("필수 파라미터 누락: " + field);
     }
+    Boolean value = readBoolean(params, field);
+    if (value == null) {
+      throw new IllegalArgumentException(field + " 는 true 또는 false 여야 합니다: " + params.get(field));
+    }
+    return value;
+  }
+
+  /**
+   * boolean 필드의 뜻 — 불리언은 그 값, 문자열 "true"·"false" 는 그 뜻, 없거나 그 밖이면 null. 웹 로그인 검사와 매핑이 같은 해석을 쓰게 한곳에
+   * 둔다(WP-3587).
+   */
+  private static Boolean readBoolean(JsonNode params, String field) {
+    if (params == null || !params.hasNonNull(field)) return null;
     JsonNode node = params.get(field);
-    if (node.isBoolean()) {
-      return node.booleanValue();
+    if (node.isBoolean()) return node.booleanValue();
+    if (node.isString()) {
+      String text = node.asString("");
+      if ("true".equals(text) || "false".equals(text)) return Boolean.parseBoolean(text);
     }
-    if (node.isString()
-        && ("true".equals(node.asString("")) || "false".equals(node.asString("")))) {
-      return Boolean.parseBoolean(node.asString(""));
-    }
-    throw new IllegalArgumentException(field + " 는 true 또는 false 여야 합니다: " + node);
+    return null;
   }
 
   /**

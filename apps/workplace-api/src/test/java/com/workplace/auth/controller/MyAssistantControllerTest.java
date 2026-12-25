@@ -13,6 +13,7 @@ import com.workplace.auth.dto.ProviderConfig;
 import com.workplace.auth.dto.RegisterAssistantCredentialRequest;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.WebSessionAuth;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -22,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -52,7 +52,7 @@ class MyAssistantControllerTest extends IntegrationTestBase {
   }
 
   private Authentication authWith(Long userId) {
-    return new UsernamePasswordAuthenticationToken(userId, "n/a", java.util.List.of());
+    return WebSessionAuth.of(userId, java.util.List.of());
   }
 
   @Test

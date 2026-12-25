@@ -89,6 +89,8 @@ class RequireWebSessionTest extends IntegrationTestBase {
           "POST /api/v1/users/me/assistant/genia-logins",
           "GET /api/v1/users/me/assistant/genia-logins/{id}",
           "DELETE /api/v1/users/me/assistant/genia-logins/{id}",
+          // 개인 비서의 AI 자격 등록·교체(WP-3587)
+          "PUT /api/v1/users/me/assistant/credential",
           // 외부 앱 연결 승인
           "GET /api/v1/oauth/authorize/validate",
           "POST /api/v1/oauth/authorize",
@@ -284,6 +286,32 @@ class RequireWebSessionTest extends IntegrationTestBase {
                 .getStatusCode())
         .isEqualTo(HttpStatus.CREATED);
     assertThat(roleNamesOf(targetId)).containsExactly("ADMIN");
+  }
+
+  /**
+   * WP-3587: 구성원 활성화는 표시 대신 가드를 직접 불러 위의 반복에 들지 않는다 — ADMIN 역할의 AI 키도 API·확인 카드 모두 403 이고 정지가 풀리지
+   * 않는지 따로 본다.
+   */
+  @Test
+  void agentKey_cannotActivateMember() {
+    agentId = TestFixtures.createAgentNoToken(dsl);
+    joinWithRole(agentId, "ADMIN");
+    TestFixtures.suspendMember(dsl, targetId, DEFAULT_TENANT_ID);
+    String key = agentKeyBearer(agentId);
+    String card =
+        "{\"actionType\":\"user.set_active\",\"params\":{\"userId\":"
+            + targetId
+            + ",\"active\":true}}";
+
+    for (ResponseEntity<String> res :
+        List.of(
+            send(key, HttpMethod.PUT, "/api/v1/users/" + targetId + "/active", "{\"active\":true}"),
+            send(key, HttpMethod.POST, "/api/v1/actions/confirm", card))) {
+      assertThat(res.getStatusCode()).as(res.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+      assertThat(res.getBody()).contains(DENIED);
+    }
+    assertThat(TestFixtures.membershipStatus(dsl, targetId, DEFAULT_TENANT_ID))
+        .isEqualTo("SUSPENDED");
   }
 
   private Long createUser(String username, String role) {
