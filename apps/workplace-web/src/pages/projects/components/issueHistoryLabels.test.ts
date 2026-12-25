@@ -291,4 +291,9 @@ describe('historyEventPhrase (WP-2690)', () => {
   it('작업 기록 정리는 시간 기록(작업 기록 추가·수정·삭제)과 구분되게 AI 작업이라고 밝힌다', () => {
     expect(historyEventPhrase('AGENT_WORK_CANCELED')).toBe('AI 작업 기록 정리');
   });
+
+  // WP-3531: 홈 활동 피드에만 오는 이슈 생성(이력 enum 에 없는 종류).
+  it('이슈 생성(CREATED)은 「생성」이다', () => {
+    expect(historyEventPhrase('CREATED')).toBe('생성');
+  });
 });

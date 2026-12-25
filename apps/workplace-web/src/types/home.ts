@@ -246,6 +246,7 @@ export type ActorKind = 'HUMAN' | 'AGENT' | 'SYSTEM';
 
 /** GET /api/v1/me/activity 항목. */
 export interface ActivityEntry {
+  /** 이력 id. 음수면 이슈 생성 행(-issueId, eventType CREATED — WP-3531). */
   id: number;
   issueId: number;
   projectKey: string;

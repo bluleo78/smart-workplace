@@ -111,5 +111,6 @@ describe('다이얼로그 취소·닫기 모양(WP-3312)', () => {
     expect(sourceFiles.length).toBeGreaterThan(500)
     expect(sourceFiles).toEqual(expect.arrayContaining([...RENDERED_IN_DIALOG]))
     expect(sourceFiles.flatMap((rel) => cancelOffenders(readFileSync(join(srcDir, rel), 'utf8'), rel))).toEqual([])
-  })
+    // 소스 천여 개를 읽고 파싱한다 — 다른 테스트와 함께 돌아 느린 기계에서는 기본 5초를 넘긴다(6.7초까지 쟀다, WP-3531).
+  }, 60_000)
 })
