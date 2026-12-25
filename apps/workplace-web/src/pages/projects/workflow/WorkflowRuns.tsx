@@ -3,7 +3,7 @@
 // 좁은 폭(@3xl/runs 미만)은 한 칸씩 — 실행을 고르기 전에는 목록만, 고르면 목록을 숨기고 상세(그래프 위, 이동 기록 아래)만 보인다.
 import { useQueryClient } from '@tanstack/react-query'
 import { History, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type UIEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { EmptyState } from '@/components/layout/EmptyState'
@@ -82,6 +82,20 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
       ? '글자 탭을 「전체」로 바꾸거나 노드 거르기를 풀어 보세요.'
       : '글자 탭을 「전체」로 바꾸세요.'
 
+  // 좁은 폭은 목록과 상세가 이 상자의 스크롤을 함께 쓴다 — 목록을 내린 채 실행을 열면 상세가 중간부터 보이므로 실행을 열면 처음으로 돌리고,
+  // 목록으로 돌아오면 보던 자리를 되살린다(WP-3546 리뷰 후속). 내려간 화면이 비치지 않게 그리기 전(layout effect)에 한다.
+  // 넓은 폭은 칸마다 따로 스크롤해 이 상자는 늘 0 이라 달라지지 않는다.
+  const gridRef = useRef<HTMLDivElement>(null)
+  const listScrollTop = useRef(0)
+  useLayoutEffect(() => {
+    if (gridRef.current) gridRef.current.scrollTop = runId === null ? listScrollTop.current : 0
+  }, [runId])
+
+  /** 목록이 보이는 동안 스크롤 자리를 적어 둔다 — 줄 누르기·브라우저 앞으로 가기 어느 길로 상세에 들어가도 돌아올 자리가 남는다. */
+  function rememberListScroll(e: UIEvent<HTMLDivElement>) {
+    if (runId === null) listScrollTop.current = e.currentTarget.scrollTop
+  }
+
   /** 주소 검색값 하나를 바꾼다(push — 뒤로 가기가 이전 선택으로 돌아가게). */
   function setParam(name: string, value: string | null) {
     setParams((prev) => {
@@ -108,7 +122,7 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
       />
       {/* 넓은 폭은 세 칸이 남은 높이를 채우고 칸마다 따로 스크롤한다. 좁은 폭은 한 칸씩 위아래로 쌓여 이 상자가 스크롤한다.
           auto-rows-max — 쌓인 행을 내용 높이로 둔다. 기본값(auto)이면 min-h-0 인 칸의 행이 내용보다 줄어 다음 칸이 겹치고, 높이가 남으면 행이 늘어나 칸 사이가 벌어진다(WP-3546). */}
-      <div data-testid="runs-grid" className="grid min-h-0 min-w-0 flex-1 auto-rows-max gap-4 overflow-y-auto @3xl/runs:grid-cols-[300px_minmax(0,1fr)_260px] @3xl/runs:grid-rows-[minmax(0,1fr)] @3xl/runs:gap-0 @3xl/runs:overflow-hidden">
+      <div ref={gridRef} onScroll={rememberListScroll} data-testid="runs-grid" className="grid min-h-0 min-w-0 flex-1 auto-rows-max gap-4 overflow-y-auto @3xl/runs:grid-cols-[300px_minmax(0,1fr)_260px] @3xl/runs:grid-rows-[minmax(0,1fr)] @3xl/runs:gap-0 @3xl/runs:overflow-hidden">
         <div data-testid="runs-list-pane" className={cn('min-h-0 min-w-0 space-y-2 @3xl/runs:overflow-y-auto @3xl/runs:pr-4', runId !== null && 'hidden @3xl/runs:block')}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {([['ACTIVE', activeCount === null ? '진행 중' : `진행 중 ${activeCount}`],
