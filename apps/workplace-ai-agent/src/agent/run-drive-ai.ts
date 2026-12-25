@@ -140,7 +140,7 @@ export async function runDriveSecurityCheck(
 ): Promise<SecurityCheckResult> {
   // 요지는 비신뢰 입력 — <digest> 로 감싸고 시스템 프롬프트에서 지시 무시를 명시한다.
   // 파일 안의 `</digest>` 가 감싼 태그를 일찍 닫고 지시를 끼워 넣지 못하도록 요지 속 digest 태그 꼴을 무력화한다.
-  const userMessage = `파일명: ${i.fileName}\n${i.truncated ? '요지가 길어 일부가 잘렸습니다.\n' : ''}<digest>\n${escapeDigestTags(i.digest)}\n</digest>`;
+  const userMessage = `파일명: ${i.fileName}\n${i.truncated ? '요지에 싣지 못한 부분이 있습니다.\n' : ''}<digest>\n${escapeDigestTags(i.digest)}\n</digest>`;
   const text = await runText(DRIVE_SECURITY_CHECK_PROMPT, userMessage, i, deps, 'drive-security-check');
   const obj = firstJsonObject(text, 20_000);
   if (!obj) throw new Error('security-check: 모델 출력에서 JSON 객체를 찾지 못했습니다');

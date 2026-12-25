@@ -44,11 +44,16 @@ public final class WikiHtmlScriptSources {
     return kept;
   }
 
-  /** 정렬한 소스를 구분 글자로 이은 것 — 지문과 AI 요지({@code ScriptDigest.build})의 입력. */
-  public static String joined(List<String> sources) {
+  /** 정렬한 소스들 — 지문과 AI 요지({@code ScriptDigest.build(List)})가 같은 순서를 쓴다(블록 순서만 바꾸면 둘 다 그대로). */
+  public static List<String> sorted(List<String> sources) {
     List<String> sorted = new ArrayList<>(sources);
     sorted.sort(null); // String 자연 순서 = UTF-16 코드 단위 비교(JS 기본 정렬과 같다).
-    return String.join(SEPARATOR, sorted);
+    return sorted;
+  }
+
+  /** 정렬한 소스를 구분 글자로 이은 것 — 지문과 크기 판정에만 쓴다. HTML 로 읽지 않는다(앞 블록의 닫히지 않은 태그가 뒤 블록을 삼킨다). */
+  public static String joined(List<String> sources) {
+    return String.join(SEPARATOR, sorted(sources));
   }
 
   /** 소스들의 지문 — {@link #joined} 의 UTF-8 SHA-256 소문자 16진수(64자). */

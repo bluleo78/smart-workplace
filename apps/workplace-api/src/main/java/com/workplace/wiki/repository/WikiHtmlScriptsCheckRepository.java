@@ -68,6 +68,9 @@ public class WikiHtmlScriptsCheckRepository {
             .set(WIKI_HTML_SCRIPTS_CHECK.BLOCK_COUNT, blockCount)
             .set(WIKI_HTML_SCRIPTS_CHECK.DIGEST, digest)
             .set(WIKI_HTML_SCRIPTS_CHECK.TRUNCATED, truncated)
+            .set(
+                WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION,
+                FileSecurityCheckRepository.CRITERIA_VERSION)
             .set(WIKI_HTML_SCRIPTS_CHECK.STATUS, status)
             .set(WIKI_HTML_SCRIPTS_CHECK.ERROR, error)
             .onConflict(WIKI_HTML_SCRIPTS_CHECK.PAGE_ID, WIKI_HTML_SCRIPTS_CHECK.SOURCE_HASH)
@@ -80,9 +83,15 @@ public class WikiHtmlScriptsCheckRepository {
    * 다시 점검 요청: FAILED(크기 초과 제외)·SKIPPED 이거나 지난 판정 기준으로 낸 DONE 이면 시도 횟수·오류를 비워 PENDING 으로 돌린다. 그 밖의
    * 상태는 건드리지 않는다(파일 점검 {@code resetToPending} 과 같다). 크기 초과는 지문이 곧 내용이라 다시 해도 같고, 요지가 비어 있어 AI 에 보낼
    * 것이 없다.
+   *
+   * <p>지문이 같아도 요지는 판마다 달라 새로 만든 요지를 같은 UPDATE 로 바꾼다 — 옛 요지로 다시 점검하면 새 판에서 싣는 신호를 AI 가 보지
+   * 못한다(WP-3510).
    */
-  public void resetToPending(long pageId, String hash) {
+  public void resetToPending(long pageId, String hash, String digest, boolean truncated) {
     dsl.update(WIKI_HTML_SCRIPTS_CHECK)
+        .set(WIKI_HTML_SCRIPTS_CHECK.DIGEST, digest)
+        .set(WIKI_HTML_SCRIPTS_CHECK.TRUNCATED, truncated)
+        .set(WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION, FileSecurityCheckRepository.CRITERIA_VERSION)
         .set(WIKI_HTML_SCRIPTS_CHECK.STATUS, "PENDING")
         .set(WIKI_HTML_SCRIPTS_CHECK.ATTEMPTS, 0)
         .setNull(WIKI_HTML_SCRIPTS_CHECK.ERROR)
@@ -105,18 +114,34 @@ public class WikiHtmlScriptsCheckRepository {
         .execute();
   }
 
-  /** 지난 판정 기준으로 낸 DONE 결과인지 — {@link FileSecurityCheckRepository#isOutdated} 의 SQL 판. */
+  /**
+   * 아직 점검하지 않은 PENDING 행의 요지가 지난 판이면 지금 판 요지로 바꾼다 — 배포 전에 만든 행이 옛 요지로 점검되지 않게. 상태·시도
+   * 횟수·순서(updated_at)는 그대로라 공개 보기에서 불러도 점검을 더 일으키지 않는다.
+   */
+  public void refreshPendingDigest(long pageId, String hash, String digest, boolean truncated) {
+    dsl.update(WIKI_HTML_SCRIPTS_CHECK)
+        .set(WIKI_HTML_SCRIPTS_CHECK.DIGEST, digest)
+        .set(WIKI_HTML_SCRIPTS_CHECK.TRUNCATED, truncated)
+        .set(WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION, FileSecurityCheckRepository.CRITERIA_VERSION)
+        .where(key(pageId, hash))
+        .and(WIKI_HTML_SCRIPTS_CHECK.STATUS.eq("PENDING"))
+        .and(outdated())
+        .execute();
+  }
+
+  /** 지난 판정 기준으로 낸 DONE 결과인지. */
   private static Condition outdatedDone() {
+    return WIKI_HTML_SCRIPTS_CHECK.STATUS.eq("DONE").and(outdated());
+  }
+
+  /** 지난 판의 행인지 — {@link FileSecurityCheckRepository#isOutdated} 의 SQL 판. */
+  private static Condition outdated() {
     return WIKI_HTML_SCRIPTS_CHECK
-        .STATUS
-        .eq("DONE")
-        .and(
-            WIKI_HTML_SCRIPTS_CHECK
-                .CRITERIA_VERSION
-                .isNull()
-                .or(
-                    WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION.lt(
-                        FileSecurityCheckRepository.CRITERIA_VERSION)));
+        .CRITERIA_VERSION
+        .isNull()
+        .or(
+            WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION.lt(
+                FileSecurityCheckRepository.CRITERIA_VERSION));
   }
 
   /**
@@ -137,9 +162,19 @@ public class WikiHtmlScriptsCheckRepository {
         == 1;
   }
 
-  /** 점검 성공: CHECKING→DONE + 위험도·한 줄 요약·근거(JSON)·모델·판정 기준 판·점검 시각. */
+  /**
+   * 점검 성공: CHECKING→DONE + 위험도·한 줄 요약·근거(JSON)·모델·판정 기준 판·점검 시각.
+   *
+   * @param criteriaVersion 점검에 쓴 요지의 판(선점 때 읽은 값) — 옛 요지로 낸 결과는 지난 기준으로 남아 다시 점검할 수 있다
+   */
   public void markDone(
-      long pageId, String hash, String risk, String headline, String evidenceJson, String model) {
+      long pageId,
+      String hash,
+      String risk,
+      String headline,
+      String evidenceJson,
+      String model,
+      Short criteriaVersion) {
     OffsetDateTime now = OffsetDateTime.now();
     dsl.update(WIKI_HTML_SCRIPTS_CHECK)
         .set(WIKI_HTML_SCRIPTS_CHECK.STATUS, "DONE")
@@ -149,7 +184,7 @@ public class WikiHtmlScriptsCheckRepository {
             WIKI_HTML_SCRIPTS_CHECK.EVIDENCE,
             evidenceJson == null ? null : JSONB.valueOf(evidenceJson))
         .set(WIKI_HTML_SCRIPTS_CHECK.MODEL, model)
-        .set(WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION, FileSecurityCheckRepository.CRITERIA_VERSION)
+        .set(WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION, criteriaVersion)
         .set(WIKI_HTML_SCRIPTS_CHECK.CHECKED_AT, now)
         .setNull(WIKI_HTML_SCRIPTS_CHECK.ERROR)
         .setNull(WIKI_HTML_SCRIPTS_CHECK.LEASED_UNTIL)

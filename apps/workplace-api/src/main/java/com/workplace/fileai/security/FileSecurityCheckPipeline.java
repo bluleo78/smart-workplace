@@ -11,6 +11,7 @@ import com.workplace.file.service.FileUploadService;
 import com.workplace.file.storage.FileStore;
 import com.workplace.fileai.exception.FileAiException;
 import com.workplace.fileai.outbound.AiAgentDriveClient;
+import com.workplace.fileai.outbound.AiAgentDriveClient.Evidence;
 import com.workplace.fileai.outbound.AiAgentDriveClient.SecurityCheckReq;
 import com.workplace.fileai.outbound.AiAgentDriveClient.SecurityCheckRes;
 import com.workplace.fileai.security.FileSecurityCheckRepository.FileMeta;
@@ -255,6 +256,7 @@ public class FileSecurityCheckPipeline {
                   MAX_TURNS,
                   Math.min(timeouts.timeoutMs(AiCall.DRIVE_SECURITY_CHECK), MAX_AGENT_TIMEOUT_MS)));
       validate(res);
+      res = raiseLowIfCut(res, digest.text());
       evidenceJson =
           objectMapper.writeValueAsString(res.evidence() == null ? List.of() : res.evidence());
     } catch (RuntimeException ex) {
@@ -290,6 +292,19 @@ public class FileSecurityCheckPipeline {
         }
       }
     }
+  }
+
+  /** 요지에 실행될 수 있는 코드가 다 실리지 않아 LOW 를 믿지 않을 때의 한 줄 요약. */
+  static final String CUT_HEADLINE = "실행될 수 있는 코드 일부를 읽지 못해 안전한지 확인하지 못했어요";
+
+  /**
+   * 실행될 수 있는 코드의 일부가 요지에서 빠졌으면({@link ScriptDigest#isExecutableCut}) LOW 를 CAUTION 으로 올린다(WP-3510)
+   * — AI 가 보지 못한 코드를 안전하다고 저장하지 않게, 프롬프트에만 맡기지 않고 저장 전에 정한다. LOW 의 설명은 안전하다는 말이라 함께 바꾼다. 노트 점검도 쓴다.
+   */
+  public static SecurityCheckRes raiseLowIfCut(SecurityCheckRes res, String digest) {
+    if (!"LOW".equals(res.risk()) || !ScriptDigest.isExecutableCut(digest)) return res;
+    return new SecurityCheckRes(
+        "CAUTION", CUT_HEADLINE, List.of(new Evidence("OTHER", "확인하지 못한 코드가 있음")));
   }
 
   /**

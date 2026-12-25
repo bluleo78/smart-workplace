@@ -179,8 +179,7 @@ class WikiHtmlScriptsCheckTest extends ExternalClientMockedTestBase {
     String hash = res.get("hash").asString();
     assertThat(res.get("view").get("status").asString()).isEqualTo("PENDING");
 
-    String joined = WikiHtmlScriptSources.joined(List.of(SCRIPT_SOURCE));
-    ScriptDigest.Result expected = ScriptDigest.build(joined);
+    ScriptDigest.Result expected = ScriptDigest.build(List.of(SCRIPT_SOURCE));
     WikiHtmlScriptsCheckRecord row = row(rootId, hash);
     assertThat(row.getDigest()).isEqualTo(expected.text());
     assertThat(row.getBlockCount()).isEqualTo(1);
@@ -211,6 +210,95 @@ class WikiHtmlScriptsCheckTest extends ExternalClientMockedTestBase {
     JsonNode again = json(call(post(path(rootId)), ownerId).andExpect(status().isOk()));
     assertThat(again.get("view").get("status").asString()).isEqualTo("PENDING");
     assertThat(row(rootId, hash).getAttempts()).isZero();
+  }
+
+  /** 지난 판(2판)에 낸 결과를 다시 점검하면 옛 요지가 아니라 지금 판 요지가 AI 에 간다(WP-3510). */
+  @Test
+  void outdated_done_recheck_sends_new_digest() throws Exception {
+    stubHigh();
+    String hash = seedRow("DONE", (short) 2);
+
+    call(post(path(rootId)), ownerId).andExpect(status().isOk());
+    WikiHtmlScriptsCheckRecord row = row(rootId, hash);
+    assertThat(row.getStatus()).isEqualTo("PENDING");
+    assertThat(row.getTruncated()).isFalse();
+
+    assertThat(pipeline.check(rootId, hash)).isEqualTo(Outcome.DONE);
+    ArgumentCaptor<SecurityCheckReq> req = ArgumentCaptor.forClass(SecurityCheckReq.class);
+    verify(driveClient).securityCheck(req.capture());
+    assertThat(req.getValue().digest())
+        .isEqualTo(ScriptDigest.build(List.of(SCRIPT_SOURCE)).text());
+    assertThat(row(rootId, hash).getCriteriaVersion())
+        .isEqualTo(FileSecurityCheckRepository.CRITERIA_VERSION);
+  }
+
+  /** 배포 전에 만든 PENDING 행을 스케줄러가 옛 요지로 점검하면 결과도 지난 기준으로 남는다 — 새 판으로 적으면 다시 점검할 수 없다. */
+  @Test
+  void stale_pending_checked_directly_stays_outdated() throws Exception {
+    stubHigh();
+    String hash = seedRow("PENDING", null);
+
+    assertThat(pipeline.check(rootId, hash)).isEqualTo(Outcome.DONE);
+
+    assertThat(row(rootId, hash).getCriteriaVersion()).isNull();
+    JsonNode view = json(call(get(path(rootId)), ownerId)).get("view");
+    assertThat(view.get("outdated").asBoolean()).isTrue();
+  }
+
+  /** 지난 판 PENDING 행은 요청·공개 보기 모두 요지만 새로 쓴다. 공개 보기는 지난 판의 DONE 을 건드리지 않는다. */
+  @Test
+  void stale_pending_digest_is_refreshed() throws Exception {
+    String expected = ScriptDigest.build(List.of(SCRIPT_SOURCE)).text();
+    String hash = seedRow("PENDING", null);
+    call(post(path(rootId)), ownerId).andExpect(status().isOk());
+    assertThat(row(rootId, hash).getDigest()).isEqualTo(expected);
+    assertThat(row(rootId, hash).getCriteriaVersion())
+        .isEqualTo(FileSecurityCheckRepository.CRITERIA_VERSION);
+
+    String token = share(rootId, "PUBLIC");
+    dsl.deleteFrom(WIKI_HTML_SCRIPTS_CHECK)
+        .where(WIKI_HTML_SCRIPTS_CHECK.PAGE_ID.eq(rootId))
+        .execute();
+    seedRow("PENDING", (short) 2);
+    anon(publicPath(token, rootId)).andExpect(status().isOk());
+    assertThat(row(rootId, hash).getDigest()).isEqualTo(expected);
+
+    dsl.deleteFrom(WIKI_HTML_SCRIPTS_CHECK)
+        .where(WIKI_HTML_SCRIPTS_CHECK.PAGE_ID.eq(rootId))
+        .execute();
+    seedRow("DONE", (short) 2);
+    anon(publicPath(token, rootId)).andExpect(status().isOk());
+    assertThat(row(rootId, hash).getStatus()).isEqualTo("DONE");
+    assertThat(row(rootId, hash).getDigest()).isEqualTo("옛 요지");
+  }
+
+  /** 닫히지 않은 태그로 끝난 블록이 있어도 다른 블록의 스크립트가 요지에 실린다(WP-3510). */
+  @Test
+  void unclosed_block_does_not_hide_other_block() throws Exception {
+    // 정렬하면 「<b」 가 「<script」 보다 앞이라, 이어 붙여 읽던 때는 뒤 블록이 textarea 글자가 됐다.
+    String first = "<b onclick=\"a()\">x</b><textarea>";
+    setBody(
+        rootId,
+        "```html-embed\n" + first + "\n```\n\n```html-embed\n<script>steal()</script>\n```\n");
+    JsonNode res = json(call(post(path(rootId)), ownerId).andExpect(status().isOk()));
+    assertThat(res.get("blockCount").asInt()).isEqualTo(2);
+    assertThat(row(rootId, res.get("hash").asString()).getDigest())
+        .contains("[스크립트]\n- steal()")
+        .contains("<b> onclick=a()");
+  }
+
+  /** 실행되는 문서가 잘린 요지로 AI 가 LOW 를 내면 CAUTION 으로 저장한다(파일 점검과 같다). */
+  @Test
+  void low_with_cut_digest_is_stored_as_caution() throws Exception {
+    when(driveClient.securityCheck(any()))
+        .thenReturn(new SecurityCheckRes("LOW", "안전해요", List.of()));
+    setBody(
+        rootId, "```html-embed\n<a href=\"data:text/html," + "x".repeat(9_000) + "\">y</a>\n```\n");
+    JsonNode res = json(call(post(path(rootId)), ownerId).andExpect(status().isOk()));
+    String hash = res.get("hash").asString();
+
+    assertThat(pipeline.check(rootId, hash)).isEqualTo(Outcome.DONE);
+    assertThat(row(rootId, hash).getRisk()).isEqualTo("CAUTION");
   }
 
   /** 크기 초과로 만든 FAILED(too-large)는 다시 요청해도 되돌리지 않는다 — reason TOO_LARGE. */
@@ -397,6 +485,21 @@ class WikiHtmlScriptsCheckTest extends ExternalClientMockedTestBase {
         .set(WIKI_PAGE_SHARE.CREATED_BY, ownerId)
         .execute();
     return token;
+  }
+
+  /** 옛 요지를 든 지난 판 행을 넣고 지문을 돌려준다(배포 전에 만든 행 흉내). */
+  private String seedRow(String status, Short criteriaVersion) {
+    String hash = WikiHtmlScriptSources.hash(List.of(SCRIPT_SOURCE));
+    dsl.insertInto(WIKI_HTML_SCRIPTS_CHECK)
+        .set(WIKI_HTML_SCRIPTS_CHECK.PAGE_ID, rootId)
+        .set(WIKI_HTML_SCRIPTS_CHECK.SOURCE_HASH, hash)
+        .set(WIKI_HTML_SCRIPTS_CHECK.BLOCK_COUNT, 1)
+        .set(WIKI_HTML_SCRIPTS_CHECK.DIGEST, "옛 요지")
+        .set(WIKI_HTML_SCRIPTS_CHECK.TRUNCATED, true)
+        .set(WIKI_HTML_SCRIPTS_CHECK.STATUS, status)
+        .set(WIKI_HTML_SCRIPTS_CHECK.CRITERIA_VERSION, criteriaVersion)
+        .execute();
+    return hash;
   }
 
   private void setStatus(long pageId, String hash, String status, String error) {

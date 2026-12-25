@@ -151,6 +151,39 @@ class FileSecurityCheckPipelineTest extends ExternalClientMockedTestBase {
     assertThat(view.reason()).isNull();
   }
 
+  /** 실행되는 문서의 가운데가 요지에서 빠졌으면 AI 가 LOW 라 해도 CAUTION 으로 저장한다(WP-3510). */
+  @Test
+  void check_whenExecutableCut_raisesLowToCaution() {
+    when(driveClient.securityCheck(any()))
+        .thenReturn(new SecurityCheckRes("LOW", "안전해요", List.of()));
+    String pad = "x".repeat(4_000);
+    String html =
+        "<a href=\"data:text/html," + pad + "<script>steal()</script>" + pad + "\">열기</a>";
+    long fileId = seedFile("cut.html", "text/html", html.getBytes(StandardCharsets.UTF_8));
+    pending(fileId);
+
+    assertThat(asTenant(() -> pipeline.check(fileId))).isEqualTo(Outcome.DONE);
+
+    ArgumentCaptor<SecurityCheckReq> req = ArgumentCaptor.forClass(SecurityCheckReq.class);
+    verify(driveClient).securityCheck(req.capture());
+    assertThat(req.getValue().digest())
+        .startsWith(ScriptDigest.CUT_MARKER)
+        .doesNotContain("steal()");
+    assertThat(req.getValue().truncated()).isTrue();
+    assertThat(row(fileId).getRisk()).isEqualTo("CAUTION");
+    assertThat(row(fileId).getHeadline()).isEqualTo(FileSecurityCheckPipeline.CUT_HEADLINE);
+  }
+
+  /** 빠진 것이 없는 LOW 와, 빠졌어도 AI 가 이미 HIGH 로 본 결과는 그대로 둔다. */
+  @Test
+  void raiseLowIfCut_changesOnlyLowWithCutDigest() {
+    var low = new SecurityCheckRes("LOW", "안전해요", List.of());
+    var high = new SecurityCheckRes("HIGH", "위험해요", List.of());
+    assertThat(FileSecurityCheckPipeline.raiseLowIfCut(low, "[스크립트]\na()")).isSameAs(low);
+    assertThat(FileSecurityCheckPipeline.raiseLowIfCut(high, ScriptDigest.CUT_MARKER))
+        .isSameAs(high);
+  }
+
   /** 스크립트가 없으면 AI 를 부르지 않고 SKIPPED. */
   @Test
   void check_whenNoScripts_skipsWithoutCallingAgent() {

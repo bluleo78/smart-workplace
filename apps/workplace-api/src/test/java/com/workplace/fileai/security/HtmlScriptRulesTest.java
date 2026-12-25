@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,6 +31,36 @@ class HtmlScriptRulesTest {
           .as("%s — %s", c.get("note").asString(), html)
           .isEqualTo(expected);
     }
+  }
+
+  /** 태그가 끝나기 전에 문서가 끊겨도 예외 없이 거짓이다(WP-3510) — 끝의 {@code <} 뒤를 읽으려다 넘치지 않게. */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "<", "<svg/onload", "<a x=\"", "<img src=x onerror "})
+  void hasScripts_truncatedInput_isFalse(String html) {
+    assertThat(HtmlScriptRules.hasScripts(html)).isFalse();
+  }
+
+  /** 신뢰할 수 없는 수 MB 입력에서도 선형 시간이다(WP-3510) — 제곱이 되면 1초를 훌쩍 넘는다. */
+  @Test
+  void hasScripts_largeInput_isLinear() {
+    Map<String, String> inputs = new LinkedHashMap<>();
+    inputs.put("닫히지 않는 태그", "<a ".repeat(1_000_000));
+    inputs.put("닫히지 않는 따옴표", "<a x=\"".repeat(500_000));
+    inputs.put("엇갈린 따옴표", "<a x='<a x=\"".repeat(300_000));
+    inputs.put("= 뒤 긴 공백", "=" + " ".repeat(3_000_000));
+    inputs.put("http-equiv 뒤 긴 공백", "http-equiv" + " ".repeat(3_000_000));
+    inputs.put("긴 속성 이름", "<a " + "on".repeat(1_500_000));
+    inputs.put("animate 문서의 긴 ; 목록", "<animate " + "; ".repeat(1_500_000));
+    inputs.put("평범한 큰 문서", "<p class=\"a\">회의 😀 기록 &amp; 정리</p>\n".repeat(100_000));
+
+    inputs.forEach(
+        (name, html) -> {
+          long start = System.nanoTime();
+          boolean result = HtmlScriptRules.hasScripts(html);
+          Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+          assertThat(result).as(name).isFalse();
+          assertThat(elapsed).as(name).isLessThan(Duration.ofSeconds(1));
+        });
   }
 
   /** mime 이 HTML 이거나, 비었거나 범용이면서 확장자가 .html/.htm 일 때만 HTML 로 본다. */
