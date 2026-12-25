@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { SettingsSection, SettingsToggleRow } from '@/components/layout/SettingsSection';
@@ -38,12 +38,16 @@ export function StatusSummarySettings({ project, canManage, children }: StatusSu
   // 방금 고른 값(낙관적 표시) — 재조회가 끝날 때까지 옛 값으로 깜빡이지 않게 먼저 보이고, 실패하면 비워 서버 값으로 되돌린다.
   const [pending, setPending] = useState<StatusSummaryInterval | null>(null);
   const serverValue = project.statusSummaryInterval ?? DEFAULT_INTERVAL;
+  // 저장 중의 두 번째 고르기를 막는다(WP-3552) — 선택 상자는 disabled 대신 locked 로 잠가 초점을 지킨다.
+  // ref 인 이유: 같은 틱의 두 번째 고르기는 다시 그리기 전이라 update.isPending 이 아직 false 다.
+  const savingRef = useRef(false);
 
   // 재조회 결과가 고른 값을 따라잡으면 낙관 값을 놓는다(렌더 중 상태 조정 — effect 안 setState 를 피한다).
   if (pending !== null && pending === serverValue) setPending(null);
 
   const onChange = async (next: StatusSummaryInterval) => {
-    if (next === (pending ?? serverValue)) return;
+    if (savingRef.current || next === (pending ?? serverValue)) return;
+    savingRef.current = true;
     setPending(next);
     try {
       await update.mutateAsync({ statusSummaryInterval: next });
@@ -52,6 +56,8 @@ export function StatusSummarySettings({ project, canManage, children }: StatusSu
     } catch (e) {
       setPending(null);
       handleApiError(e, '저장에 실패했습니다');
+    } finally {
+      savingRef.current = false;
     }
   };
 
@@ -69,7 +75,8 @@ export function StatusSummarySettings({ project, canManage, children }: StatusSu
           <Select
             value={pending ?? serverValue}
             onValueChange={(v) => void onChange(v as StatusSummaryInterval)}
-            disabled={!canManage || update.isPending}
+            disabled={!canManage}
+            locked={update.isPending}
           >
             <SelectTrigger id="settings-status-summary-interval" className="w-32" data-testid="settings-status-summary-interval">
               <SelectValue />
