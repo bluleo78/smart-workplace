@@ -36,9 +36,8 @@ import {
   type MailDraftSaveRequest,
   type MailDraftSummary,
   type MailDraftUpdated,
-  type MailScheduledSummary,
 } from '../../types/mailDraft';
-import { invalidateMailDrafts, mailDraftKeys } from './mailDraftKeys';
+import { dropScheduledRow, invalidateMailDrafts, mailDraftKeys } from './mailDraftKeys';
 import { mailMessageQuery, type OpenSentDraft, scheduleSentRefresh, SEND_UNDO_MS, toastSendUndo } from './useMailMessages';
 
 // 키·무효화는 순수 파일(mailDraftKeys)에 두고 여기서 다시 내보낸다 — 발송 훅이 이 파일의 무거운 의존 없이 쓰게.
@@ -173,20 +172,17 @@ export function useScheduledMailDrafts(accountId: number | undefined, enabled = 
 }
 
 /**
- * 바로 보낸 예약 행을 캐시에서 곧바로 뺀다(WP-1787 코드 리뷰) — 서버에선 스케줄러가 집을 때까지 몇 초 QUEUED 로 남아, 다시 받으면 목록에
- * 그대로 보이고 그 행을 열거나 「예약 취소」하면 방금 보낸 메일을 되돌리게 된다. 개수 배지도 하나 줄이고, 가장 이른 예약 시각은 남은 목록의 첫 행으로 맞춘다.
+ * 버린 임시저장 행을 임시보관함 캐시에서 빼고 개수를 하나 줄인다(WP-3491) — 이어지는 다시 받기가 실패해도 없는 행이 남지 않게.
  */
-function removeScheduledRow(qc: QueryClient, accountId: number, draftId: number) {
-  const rows = qc.setQueryData<MailScheduledSummary[]>(mailDraftKeys.scheduled(accountId), (old) => old?.filter((r) => r.id !== draftId));
-  qc.setQueryData<MailDraftCount>(mailDraftKeys.count(accountId), (old) =>
-    old
-      ? {
-          ...old,
-          scheduled: Math.max(0, old.scheduled - 1),
-          ...(rows ? { nextSendAt: rows[0]?.sendAt ?? null } : {}),
-        }
-      : old,
-  );
+async function dropDraftRow(qc: QueryClient, accountId: number, draftId: number) {
+  await Promise.all([
+    qc.cancelQueries({ queryKey: mailDraftKeys.list(accountId) }),
+    qc.cancelQueries({ queryKey: mailDraftKeys.count(accountId) }),
+  ]);
+  const key = mailDraftKeys.list(accountId);
+  if (!qc.getQueryData<MailDraftSummary[]>(key)?.some((r) => r.id === draftId)) return;
+  qc.setQueryData<MailDraftSummary[]>(key, (old) => old?.filter((r) => r.id !== draftId));
+  qc.setQueryData<MailDraftCount>(mailDraftKeys.count(accountId), (old) => (old ? { ...old, count: Math.max(0, old.count - 1) } : old));
 }
 
 /** 예약 행을 건드리려다 늦었다 — 이미 보내는 중(409)이거나 나가서 사라졌다(404). 둘 다 「이미 보냄」으로 알린다. */
@@ -202,12 +198,8 @@ export function useSendScheduledNow(accountId: number | undefined) {
     mutationFn: (draftId: number) => sendScheduledMailNow(draftId),
     onSuccess: async (_res, draftId) => {
       if (accountId == null) return;
-      // 진행 중인 예약 목록·개수 요청이 끝나며 뺀 행을 되살리지 않게 먼저 멈춘다. 지금 다시 받지도 않는다(아직 QUEUED 라 되살아난다).
-      await Promise.all([
-        qc.cancelQueries({ queryKey: mailDraftKeys.scheduled(accountId) }),
-        qc.cancelQueries({ queryKey: mailDraftKeys.count(accountId) }),
-      ]);
-      removeScheduledRow(qc, accountId, draftId);
+      // 지금 다시 받지는 않는다(아직 QUEUED 라 되살아난다).
+      await dropScheduledRow(qc, accountId, draftId);
       // 바로 보내면 대기열이 곧 보낸다 — 나간 뒤(일정 시간 뒤) 보낸편지함·임시보관·예약을 다시 받는다.
       scheduleSentRefresh(qc, accountId, { immediate: false });
     },
@@ -227,8 +219,12 @@ export function useCancelScheduledMail(accountId: number | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (draftId: number) => cancelMailSend(draftId),
-    onSuccess: () => {
-      if (accountId != null) void invalidateMailDrafts(qc, accountId);
+    onSuccess: async (_res, draftId) => {
+      if (accountId == null) return;
+      // 행을 먼저 뺀다 — 다시 받기가 실패하면 남은 행을 누를 때 보내지 않은 메일을 「이미 보냄」으로 알린다(WP-3491).
+      await dropScheduledRow(qc, accountId, draftId);
+      // 기다리지 않는다 — 호출부가 이어서 쓰기 창을 열거나 토스트를 띄운다.
+      void invalidateMailDrafts(qc, accountId);
     },
     onError: (e) => {
       toastScheduledTooLate(e, '예약을 취소하지 못했습니다');
@@ -404,9 +400,13 @@ export function useDeleteMailDraft(accountId: number | undefined) {
       await deleteMailDraft(row.id);
       return { detail, preview: row.preview };
     },
-    onSuccess: ({ detail, preview }) => {
+    onSuccess: async ({ detail, preview }) => {
       closeDraft(detail.id);
-      if (accountId != null) void invalidateMailDrafts(qc, accountId);
+      if (accountId != null) {
+        // 행을 먼저 뺀다 — 다시 받기가 실패해도 지운 임시저장이 남지 않게(WP-3491).
+        await dropDraftRow(qc, accountId, detail.id);
+        void invalidateMailDrafts(qc, accountId);
+      }
       qc.removeQueries({ queryKey: mailDraftKeys.detail(detail.id) });
       toastDraftDiscarded(() => void restoreMailDraft(qc, savePayloadFromDetail(detail, preview)));
     },

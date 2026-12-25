@@ -21,7 +21,7 @@ import { formatScheduleLabel } from '../../lib/mailSchedule';
 import type { MailDraftDetail } from '../../types/mailDraft';
 import type { CalendarInvite, DraftCoachingRequest, EmailAttachmentMeta, EmailMessageDetail, EmailMessageSummary, InviteResponseRequest, MailFolder, MailListCursor, MailOlderResult, MailSendRequest, PromoteToIssuePayload } from '../../types/mailMessage';
 import { calendarKeys } from './calendarKeys';
-import { invalidateMailDrafts } from './mailDraftKeys';
+import { dropScheduledRow, invalidateMailDrafts, mailDraftKeys } from './mailDraftKeys';
 import { isFlaggedListKey, mailMessageKeys } from './mailMessageKeys';
 
 export { mailMessageKeys };
@@ -923,6 +923,10 @@ export async function undoMailSend(qc: QueryClient, accountId: number, draftId: 
     if (isConflictError(e) || isNotFoundError(e)) toast('이미 보냄');
     else handleApiError(e, '되돌리지 못했습니다');
     return false;
+  }
+  // 예약 취소였으면 행을 먼저 뺀다 — 다시 받기가 실패해도 없는 행이 남지 않게(WP-3517). 바로 보낸 메일의 되돌리기는 예약 목록에 없어 개수를 건드리지 않는다.
+  if (qc.getQueryData<{ id: number }[]>(mailDraftKeys.scheduled(accountId))?.some((r) => r.id === draftId)) {
+    await dropScheduledRow(qc, accountId, draftId);
   }
   void invalidateMailDrafts(qc, accountId);
   await openDraft(draftId, detail);
