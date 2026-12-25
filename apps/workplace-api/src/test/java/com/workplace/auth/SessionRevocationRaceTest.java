@@ -26,6 +26,7 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.user.dto.UserResponse;
+import com.workplace.user.exception.CurrentPasswordMismatchException;
 import com.workplace.user.repository.UserRepository;
 import com.workplace.user.service.UserService;
 import java.sql.Connection;
@@ -53,11 +54,16 @@ import org.springframework.transaction.PlatformTransactionManager;
  * 하므로 테스트 트랜잭션을 두지 않고, 만든 행은 끝에 지운다.
  *
  * <p>WP-3509 — 「모두 폐기」와 겹친 새 세션 열기(로그인·SSO·세션 없는 워크스페이스 선택)도 함께 본다.
+ *
+ * <p>WP-3520 — 같은 옛 비밀번호로 겹친 비밀번호 변경·최초 설정은 먼저 끝난 것만 성공한다.
  */
 class SessionRevocationRaceTest extends IntegrationTestBase {
 
   private static final String PASSWORD = "Password123";
   private static final String NEW_PASSWORD = "Password456";
+
+  /** 겹친 두 변경 가운데 거절되는 쪽이 보낸 새 비밀번호. */
+  private static final String OTHER_PASSWORD = "Password789";
 
   @Autowired private AuthService authService;
   @Autowired private UserService userService;
@@ -357,6 +363,86 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
 
     assertThat(second).isInstanceOf(String.class);
     assertThat(liveTokens()).isEqualTo(2);
+  }
+
+  /** 같은 옛 비밀번호의 겹친 변경은 먼저 끝난 것만 성공하고, 거절된 쪽은 성공한 쪽의 세션을 끊지 않는다(WP-3520). */
+  @Test
+  void passwordChangeInFlight_thenPasswordChangeWithSameOldPassword_isRejected() throws Exception {
+    AtomicReference<String> reissued = new AtomicReference<>();
+
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> reissued.set(changePassword()),
+            () ->
+                userService.changePassword(
+                    user.id(), PASSWORD, OTHER_PASSWORD, AuthDetails.PASSWORD));
+
+    assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
+    assertStoredPasswordIsFirst();
+    assertOnlyReissuedSurvives(reissued.get());
+    assertNoLoginAttempts();
+    assertThat(callInTenant(1L, () -> auditCount("PASSWORD_CHANGED"))).isEqualTo(1);
+    assertThat(callInTenant(1L, () -> auditCount("PASSWORD_CHANGE_FAILED"))).isEqualTo(1);
+  }
+
+  /** 겹쳐서 거절된 변경은 그전의 로그인 실패 횟수를 올리지도 지우지도 않는다(WP-3520). */
+  @Test
+  void rejectedConcurrentPasswordChange_keepsLoginAttempts() throws Exception {
+    baseDsl
+        .insertInto(LOGIN_ATTEMPTS)
+        .set(LOGIN_ATTEMPTS.USERNAME, user.username())
+        .set(LOGIN_ATTEMPTS.ATTEMPTS, 2)
+        .set(LOGIN_ATTEMPTS.EXPIRES_AT, LocalDateTime.now().plusMinutes(15))
+        .execute();
+    String oldHash = userRepository.findPasswordById(user.id()).orElseThrow();
+
+    // 다른 쪽의 변경은 UPDATE 만 흉내 낸다 — changePassword 로 부르면 성공한 쪽이 실패 횟수를 지워 거절된 쪽의 몫을 가릴 수 없다.
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () ->
+                assertThat(
+                        userRepository.updatePassword(
+                            user.id(), oldHash, passwordEncoder.encode(OTHER_PASSWORD)))
+                    .isTrue(),
+            this::changePassword);
+
+    assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
+    assertThat(
+            baseDsl
+                .select(LOGIN_ATTEMPTS.ATTEMPTS)
+                .from(LOGIN_ATTEMPTS)
+                .where(LOGIN_ATTEMPTS.USERNAME.eq(user.username()))
+                .fetchOne(LOGIN_ATTEMPTS.ATTEMPTS))
+        .isEqualTo(2);
+  }
+
+  /** 비밀번호가 없는(SSO 전용) 계정의 겹친 최초 설정도 먼저 끝난 것만 남는다(WP-3520). */
+  @Test
+  void initialPasswordSetInFlight_thenInitialSet_isRejected() throws Exception {
+    baseDsl.update(USER).setNull(USER.PASSWORD).where(USER.ID.eq(user.id())).execute();
+
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> userService.changePassword(user.id(), null, NEW_PASSWORD, AuthDetails.SSO),
+            () -> userService.changePassword(user.id(), null, OTHER_PASSWORD, AuthDetails.SSO));
+
+    assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
+    assertStoredPasswordIsFirst();
+    assertThat(callInTenant(1L, () -> auditCount("PASSWORD_SET"))).isEqualTo(1);
+    assertThat(callInTenant(1L, () -> auditCount("PASSWORD_CHANGE_FAILED"))).isEqualTo(1);
+  }
+
+  /** 저장된 비밀번호가 먼저 끝난 쪽의 것인지 확인한다. */
+  private void assertStoredPasswordIsFirst() {
+    String stored = userRepository.findPasswordById(user.id()).orElseThrow();
+    assertThat(passwordEncoder.matches(NEW_PASSWORD, stored)).isTrue();
+    assertThat(passwordEncoder.matches(OTHER_PASSWORD, stored)).isFalse();
   }
 
   /** {@link #loginWhileRevocationWaits} 의 두 요청 결과(값 또는 예외). */

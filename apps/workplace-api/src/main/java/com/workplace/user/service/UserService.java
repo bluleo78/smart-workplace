@@ -764,7 +764,10 @@ public class UserService {
       if (!AuthDetails.SSO.equals(authMethod)) {
         throw new IllegalArgumentException("SSO 로 로그인한 상태에서만 비밀번호를 설정할 수 있습니다");
       }
-      userRepository.updatePassword(userId, passwordEncoder.encode(newPassword));
+      // WP-3520: 겹친 최초 설정은 먼저 끝난 것만 남긴다.
+      if (!userRepository.updatePassword(userId, null, passwordEncoder.encode(newPassword))) {
+        throw rejectPasswordChange(userId, resolveUsername(userId), "다른 변경이 먼저 완료됨");
+      }
       auditLogService.log(
           userId,
           resolveUsername(userId),
@@ -791,26 +794,37 @@ public class UserService {
       // 카운터와 실패 감사는 불일치 예외에 롤백하지 않는 이 트랜잭션에 함께 남긴다 — 별도 트랜잭션(REQUIRES_NEW)으로 두 번째 커넥션을 빌리면
       // 동시 요청이 풀을 교착시킨다(WP-752).
       loginAttemptService.loginFailed(username);
-      auditLogService.log(
-          userId,
-          username,
-          "PASSWORD_CHANGE_FAILED",
-          "user",
-          String.valueOf(userId),
-          "비밀번호 변경 실패 — 현재 비밀번호 불일치",
-          null,
-          null,
-          "FAILURE",
-          null,
-          null);
-      throw new CurrentPasswordMismatchException();
+      throw rejectPasswordChange(userId, username, "현재 비밀번호 불일치");
+    }
+    // WP-3520: 확인한 해시가 그대로일 때만 바꾼다 — 그사이 다른 변경이 끝났으면 입력한 값은 더 이상 현재 비밀번호가 아니다. 틀리게 입력한 것은 아니라
+    // 실패 횟수는 건드리지 않고, 횟수 지우기는 바뀐 것이 확정된 뒤에 한다.
+    if (!userRepository.updatePassword(
+        userId, storedPassword.get(), passwordEncoder.encode(newPassword))) {
+      throw rejectPasswordChange(userId, username, "다른 변경이 먼저 완료됨");
     }
     loginAttemptService.loginSucceeded(username);
-    userRepository.updatePassword(userId, passwordEncoder.encode(newPassword));
     // WP-567: 본인 비밀번호 변경 기록(행위자=대상=본인).
     auditUserAction(userId, username, "PASSWORD_CHANGED", userId, "비밀번호 변경", null);
     // WP-566: 다른 기기·브라우저 세션을 끊는다(바꾼 브라우저 세션은 돌려준 새 refresh 토큰으로 이어진다).
     return authService.revokeSessionsAfterPasswordChange(userId, TenantContext.get(), authMethod);
+  }
+
+  /** 현재 비밀번호 불일치로 거절한다 — 실패 감사(틀린 입력과 겹친 변경은 reason 으로 구분)를 남기고, 던질 예외를 돌려준다. */
+  private CurrentPasswordMismatchException rejectPasswordChange(
+      Long userId, String username, String reason) {
+    auditLogService.log(
+        userId,
+        username,
+        "PASSWORD_CHANGE_FAILED",
+        "user",
+        String.valueOf(userId),
+        "비밀번호 변경 실패 — " + reason,
+        null,
+        null,
+        "FAILURE",
+        null,
+        null);
+    return new CurrentPasswordMismatchException();
   }
 
   /**
