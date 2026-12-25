@@ -11,7 +11,7 @@ import { agentWorker as agent, createAgentWork, createAiTaskCounts, minutesAgo }
 import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '../../factories/aiAgent.factory'
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { GROUPED_ROWS } from '../../fixtures/ai-tasks-groups'
-import { expectHeaderBottomAt56, expectStartAligned } from '../../fixtures/layout'
+import { expectHeaderBottomAt56, expectInside, expectStartAligned } from '../../fixtures/layout'
 import { nextFrame } from '../../fixtures/wait'
 import type { IssueResponse } from '../../../src/types/issue'
 import type { UserSummary } from '../../../src/types/user'
@@ -211,7 +211,7 @@ test('「에픽 없음」 묶음 행의 부모 칩 제목이 폭 0 으로 숨지
 })
 
 // WP-917: 좁은 폭 접기 — 표 래퍼(@container) 폭에 따라 에이전트 유형(60.25rem 미만) → 진행률(53.25rem 미만) 순으로 숨기고
-// 제목 칸 15rem 을 지킨다. 1024 미만은 모바일 목록이라 표 단언은 1024px 이상에서만 한다.
+// 제목 칸 15rem(가장 좁은 3단계는 14.5rem)을 지킨다. 1024 미만은 모바일 목록이라 표 단언은 1024px 이상에서만 한다.
 const PROGRESS_ROW = createIssue({
   id: 440, number: 440, title: '대시보드 위젯 드래그 정렬', status: 'IN_PROGRESS', assignees: [agent],
   agentWork: [createAgentWork({ worker: agent, state: 'WORKING', note: '드래그 핸들 구현 중', progress: 64 })],
@@ -280,14 +280,15 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1280px', { tag: '@layout' }, 
 test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, () => {
   test.use({ viewport: { width: 1024, height: 800 } })
 
-  // 1024 기본 배치(레일 접힘·목록 224px)의 표 폭은 712px — 3단계(최근 보고 5.5rem)까지 접어 제목 15rem 을 지킨다.
+  // 1024 기본 배치(레일 접힘·목록 224px)의 표 폭은 712px — 3단계(최근 보고 4.5rem)까지 접어 제목 14.5rem(232px)을 지킨다.
+  // 240 → 232: 「AI 오프라인」이 잘리지 않게 0.75rem 을 「마지막 보고」 칸에 넘겼다(WP-3544).
   // 같은 ROWS + PROGRESS_ROW 화면이라 제목 칸 폭·에이전트 유형 숨김·진행률 합침을 한 번 띄워 함께 본다.
-  test('1024에서 제목 칸이 240px 이상이고 에이전트 유형은 숨어 담당자 툴팁에 있으며 진행률은 AI 진행 배지에 합쳐진다', async ({ authenticatedPage: page }) => {
+  test('1024에서 제목 칸이 232px 이상이고 에이전트 유형은 숨어 담당자 툴팁에 있으며 진행률은 AI 진행 배지에 합쳐진다', async ({ authenticatedPage: page }) => {
     await setup(page, [...ROWS, PROGRESS_ROW])
     await page.goto('/me/ai-tasks')
     await expect(page.getByTestId('ai-row-412')).toBeVisible()
     const box = (await page.getByTestId('ai-row-412').locator('td').nth(3).boundingBox())!
-    expect(box.width).toBeGreaterThanOrEqual(240)
+    expect(box.width).toBeGreaterThanOrEqual(232)
     // 줄어든 최근 보고는 한 줄 말줄임 + 전체는 title.
     const note = page.getByTestId('ai-row-412-note')
     await expect(note).toHaveCSS('text-overflow', 'ellipsis')
@@ -346,6 +347,34 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
     const m = await link.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, to: getComputedStyle(el).textOverflow }))
     if (m.sw > m.cw) expect(m.to).toBe('ellipsis')
   })
+})
+
+// WP-3544: 「마지막 보고」 칸(아이콘 + 「AI 오프라인」 + 32px ⋯)이 좁으면 경고 글이 「AI 오프라…」로 잘려 까닭을 읽을 수 없다.
+// 일반 행과 에픽 머리 줄은 같은 칸을 쓰므로 둘 다 잰다.
+// 1024(3단계)·1150(진행률 숨김)·1230(에이전트 유형 숨김)·1280·1440·1920(가장 넓은 단계) — 접기 단계마다 하나 이상 잰다.
+const OFFLINE_ROW = createIssue({
+  id: 450, number: 450, title: '담당 AI 연결이 끊긴 작업', status: 'IN_PROGRESS', assignees: [agent],
+  agentWork: [createAgentWork({ worker: agent, state: 'WORKING', workerOffline: true })],
+})
+// 에픽 자신의 AI 작업이 있는 머리(412)만 오프라인으로 바꾼 묶음 데이터.
+const OFFLINE_EPIC_ROWS = GROUPED_ROWS.map((r) =>
+  r.id === 412 ? { ...r, agentWork: r.agentWork!.map((a) => ({ ...a, workerOffline: true })) } : r)
+
+test('마지막 보고 칸의 「AI 오프라인」이 데스크톱 모든 폭에서 잘리지 않는다(WP-3544)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setup(page, [OFFLINE_ROW, ...OFFLINE_EPIC_ROWS])
+  await page.goto('/me/ai-tasks')
+  // [칸 안 testid 접두, 칸을 가진 tr] — 에픽 머리 줄은 tr 이 ai-epic-412, 칸 안 testid 는 ai-row-412 다.
+  const rows = [['ai-row-450', 'ai-row-450'], ['ai-row-412', 'ai-epic-412']]
+  for (const width of [1024, 1150, 1230, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const [tid, tr] of rows) {
+      const text = page.getByTestId(`${tid}-last`).getByText('AI 오프라인', { exact: true })
+      await expect(text).toBeVisible()
+      await expect.poll(() => text.evaluate((el) => el.scrollWidth - el.clientWidth), { message: `${tid} @${width}` }).toBeLessThanOrEqual(0)
+      // ⋯ 단추는 칸 안에 남는다.
+      await expectInside(page.getByTestId(`${tid}-more`), page.getByTestId(tr).locator('td').last(), 0.5)
+    }
+  }
 })
 
 test('헤더 셀은 text-xs·font-normal', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

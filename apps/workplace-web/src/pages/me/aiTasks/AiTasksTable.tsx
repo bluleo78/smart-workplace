@@ -81,11 +81,13 @@ const RECURRENCE_HIDE_NARROW_CLASS = 'hidden @min-[49.75rem]/ai:inline-flex'
 
 /*
  * 좁은 폭 접기(WP-917) — 표 래퍼(@container/ai) 폭으로 판정한다(사이드바 펼침·접힘에 따라 같은 화면 폭에서도 표 폭이 달라서).
- * 제목 외 고정 칸 합은 45.25rem(WP-2834: 마지막 보고 칸을 「무소식 아이콘 + 23시간 전 + ⋯」 한 줄 몫 6.5rem 으로 넓힌 2rem 은 담당자 3rem·최근 보고 1rem 감소로 상쇄 — 임계값 불변) — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
+ * 제목 외 고정 칸 합은 45.25rem(WP-2834: 마지막 보고 칸을 「무소식 아이콘 + 23시간 전 + ⋯」 한 줄 몫 6.5rem 으로 넓힌 2rem 은 담당자 3rem·최근 보고 1rem 감소로 상쇄 — 임계값 불변.
+ * WP-3544: 「AI 오프라인 + ⋯」(113~114px)가 잘리지 않게 마지막 보고 칸을 7.25rem 으로 넓힌 0.75rem 은 최근 보고가 낸다 — 합·임계값 불변) — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
  * 53.25rem 미만에서 진행률(5rem)을 숨겨 AI 진행 배지에 합친다. th·td(에픽 머리 줄의 빈 칸 포함)가 같은 클래스를 써야 칸이 밀리지 않는다.
- * 최근 보고를 넓히는 기준(10rem → 15rem)도 화면 폭이 아니라 표 폭 65.25rem(= 60.25 + 5)이다 — 앱 레일을 펼친 1440 화면에서도 제목 15rem 이 남게.
+ * 최근 보고를 넓히는 기준(9.25rem → 14.25rem)도 화면 폭이 아니라 표 폭 65.25rem(= 60.25 + 5)이다 — 앱 레일을 펼친 1440 화면에서도 제목 15rem 이 남게.
  * 3단계 — 진행률을 합친 단계의 고정 칸은 34.75rem(AI 진행이 합친 배지 몫 7.25rem 으로 넓어짐)이라 49.75rem(= 34.75 + 15) 미만에서는
- * 최근 보고를 10rem → 4.5rem 으로 줄인다(한 줄 말줄임 + title 툴팁). 그때 고정 칸 29.25rem — 1024 기본 배치(표 712px = 44.5rem)에서 제목 15.25rem.
+ * 최근 보고를 9.25rem → 4.5rem 으로 줄인다(한 줄 말줄임 + title 툴팁). 4.5rem 은 표식 하나만 들어가는 폭이라 더 줄이지 않아,
+ * 그때 고정 칸은 30rem(WP-3544 의 0.75rem 은 제목이 낸다) — 1024 기본 배치(표 712px = 44.5rem)에서 제목 14.5rem.
  */
 const TOOL_COL_CLASS = 'hidden @min-[60.25rem]/ai:table-cell'
 const PROGRESS_COL_CLASS = 'hidden @min-[53.25rem]/ai:table-cell'
@@ -370,11 +372,11 @@ export function AiTasksTable({
     <div className="@container/ai overflow-x-auto" data-testid="ai-tasks-table">
       {/* table-fixed — 제목·최근 보고 두 칸이 남는 폭을 나눠 갖고 말줄임한다(긴 글이 표를 밀어내지 않게). */}
       {/* min-w — 두 칸을 접고도 표가 좁으면(앱 레일을 펼친 1024 등) 제목이 8rem 아래로 줄어 옆 칸을 덮지 않게 가로 스크롤로 넘긴다(WP-917).
-          40.25rem = 3단계까지 접은 고정 칸 29.25rem + 가장 깊은 행(가족 하위, depth 2 — WP-1800) 제목 최소 몫 11rem
+          41rem = 3단계까지 접은 고정 칸 30rem + 가장 깊은 행(가족 하위, depth 2 — WP-1800) 제목 최소 몫 11rem
           (들여쓰기 pl-10 2.5 + 유형 아이콘 1 + gap 0.5 + 링크 min-w 6 + pr-4 1) — 이보다 좁으면 링크가 잘리지 않고 말줄임(…)으로 줄어든다. */}
       <table
         ref={setTableEl}
-        className="w-full min-w-[40.25rem] table-fixed text-sm"
+        className="w-full min-w-[41rem] table-fixed text-sm"
         onFocusCapture={onFocusCapture}
         onBlurCapture={onBlurCapture}
         aria-rowcount={windowed ? (hasMore ? -1 : entries.length + 1) : undefined}
@@ -389,12 +391,13 @@ export function AiTasksTable({
             {/* 진행률을 배지에 합치는 좁은 폭에서는 「검토 필요 100%」가 다음 칸을 덮지 않게 92px → 7.25rem 으로 넓힌다. */}
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
             {/* 묶음 들여쓰기·부모 칩이 들어오는 제목 칸에 폭을 더 준다 — 최근 보고는 고정 폭(말줄임 + title 툴팁).
-                표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 15rem. */}
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] pl-1 @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
+                표 49.75rem 미만 4.5rem(3단계) · 기본 9.25rem · 65.25rem 이상은 14.25rem(WP-3544: 0.75rem 을 「마지막 보고」 칸에 넘김). */}
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] pl-1 @min-[49.75rem]/ai:w-[9.25rem] @min-[65.25rem]/ai:w-[14.25rem]')}>최근 보고</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-20', PROGRESS_COL_CLASS)}>진행률</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-12')}>담당자</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-28', TOOL_COL_CLASS)}>에이전트 유형</th>
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[6.5rem]')}>{done ? '종료' : '마지막 보고'}</th>
+            {/* 7.25rem — 「⚠ AI 오프라인」 + 간격 + 32px ⋯ 가 잘리지 않는 폭(WP-3544). */}
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem]')}>{done ? '종료' : '마지막 보고'}</th>
           </tr>
         </thead>
         {/* 프로젝트마다 tbody 하나(WP-426) — 창 렌더링으로 건너뛴 구간은 같은 높이의 빈 줄로 둔다. */}
