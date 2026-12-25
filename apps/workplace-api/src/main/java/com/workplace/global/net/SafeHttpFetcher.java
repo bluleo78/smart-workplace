@@ -2,13 +2,10 @@ package com.workplace.global.net;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.IDN;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Set;
@@ -17,8 +14,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -41,9 +36,7 @@ import org.apache.hc.core5.util.Timeout;
  * 추적하지 않고 최대 3회 수동으로 따라가며 매 홉 같은 검사를 다시 한다. 연결·읽기 타임아웃 3초, 리다이렉트를 포함한 전체 5초, 본문은 호출자가 정한 상한을 넘으면
  * 중단한다.
  *
- * <p>DNS 재바인딩 방지: 검사 시점과 연결 시점에 이름을 따로 풀면 그 사이 공격자 DNS 가 내부 IP 를 돌려줄 수 있다. JDK HttpClient 는 이름 해석을
- * 갈아끼울 수 없고 IP 로 직접 붙으면 TLS SNI·인증서 호스트 검증이 깨진다. 그래서 Apache HttpClient5 의 {@link DnsResolver} 를
- * 검사형으로 바꿔, 연결 계층이 쓰는 바로 그 해석 결과를 검사하고 통과한 주소로만 소켓을 연다(호스트 이름은 그대로라 TLS 는 정상 검증). 시스템 프록시 설정({@code
+ * <p>DNS 재바인딩 방지: 이름 해석·IP 대역 검사는 연결 계층에 끼운 {@link GuardedDnsResolver} 가 한다. 시스템 프록시 설정({@code
  * useSystemProperties})은 쓰지 않는다 — 프록시가 끼면 이름 해석이 프록시로 넘어가 검사를 우회한다.
  */
 public class SafeHttpFetcher {
@@ -58,12 +51,6 @@ public class SafeHttpFetcher {
   static final int MAX_REDIRECTS = 3;
 
   static final String USER_AGENT = "GeniaWorksLinkPreview/1.0 (+link preview bot)";
-
-  /** 호스트 이름 → 주소 목록. 테스트가 실제 DNS 없이 결과를 정하도록 분리한다. */
-  @FunctionalInterface
-  public interface HostResolver {
-    InetAddress[] resolve(String host) throws UnknownHostException;
-  }
 
   /**
    * 가져오기 실패(차단·타임아웃·상한 초과·형식 불일치 등). 호출자는 미리보기 없음/404 로 다룬다. transientFailure 는 다시 시도하면 될 수도 있는
@@ -91,13 +78,6 @@ public class SafeHttpFetcher {
   /** 접속 대상(정규화한 호스트·포트, 포트 생략은 -1). */
   record Target(String scheme, String host, int port) {}
 
-  /** 검사형 리졸버가 내부 주소를 만나면 던진다. HttpClient 가 연결 실패로 그대로 올려 보내도록 UnknownHostException 을 잇는다. */
-  static class BlockedAddressException extends UnknownHostException {
-    BlockedAddressException(String host) {
-      super("내부 주소로 풀리는 호스트라 접속하지 않습니다: " + host);
-    }
-  }
-
   /**
    * 가져온 응답.
    *
@@ -107,9 +87,8 @@ public class SafeHttpFetcher {
    */
   public record Fetched(URI finalUri, String mimeType, String charset, byte[] body) {}
 
-  private final HostResolver resolver;
-  // 내부 주소·임의 포트 검사를 건너뛰는 호스트. 운영은 비어 있다 — 로컬 HTTP 서버로 리다이렉트·상한을 시험하는 테스트 전용.
-  private final Set<String> trustedHosts;
+  // 연결 시점에 이름을 풀며 내부 주소를 거르는 해석기. 신뢰 호스트 판정(포트 검사 생략)도 여기에 묻는다.
+  private final GuardedDnsResolver dns;
   private final CloseableHttpClient client;
   // 전체 5초 상한을 강제하려고 진행 중인 요청을 취소하는 타이머(HttpClient5 에는 전체 타임아웃이 없다).
   private final ScheduledExecutorService canceller;
@@ -124,30 +103,14 @@ public class SafeHttpFetcher {
    *
    * @param trustedHosts 내부 주소·포트 검사를 건너뛸 호스트(소문자 비교)
    */
-  public SafeHttpFetcher(HostResolver resolver, Collection<String> trustedHosts) {
-    this.resolver = resolver;
-    this.trustedHosts =
-        trustedHosts.stream()
-            .map(h -> h.toLowerCase(Locale.ROOT))
-            .collect(Collectors.toUnmodifiableSet());
-    DnsResolver guarded =
-        new DnsResolver() {
-          @Override
-          public InetAddress[] resolve(String host) throws UnknownHostException {
-            return vettedAddresses(host);
-          }
-
-          @Override
-          public String resolveCanonicalHostname(String host) throws UnknownHostException {
-            // 정규 이름 조회는 쓰지 않는다 — 검사한 이름 그대로 돌려준다.
-            return host;
-          }
-        };
+  public SafeHttpFetcher(
+      GuardedDnsResolver.HostResolver resolver, Collection<String> trustedHosts) {
+    this.dns = new GuardedDnsResolver(resolver, trustedHosts);
     this.client =
         HttpClients.custom()
             .setConnectionManager(
                 PoolingHttpClientConnectionManagerBuilder.create()
-                    .setDnsResolver(guarded)
+                    .setDnsResolver(dns)
                     .setDefaultConnectionConfig(
                         ConnectionConfig.custom()
                             .setConnectTimeout(HOP_TIMEOUT)
@@ -235,7 +198,7 @@ public class SafeHttpFetcher {
         if (entity.getContentLength() > maxBytes) throw new FetchException("본문 상한 초과");
         byte[] body = readCapped(entity, maxBytes);
         return new Fetched(current, ct[0], ct[1], body);
-      } catch (BlockedAddressException e) {
+      } catch (GuardedDnsResolver.BlockedAddressException e) {
         throw new FetchException("내부 주소 차단");
       } catch (IOException e) {
         // 연결 실패·타임아웃·취소(전체 시간 초과)·풀 대기 초과 — 모두 일시 실패.
@@ -283,42 +246,16 @@ public class SafeHttpFetcher {
       }
       if (!rawHost.matches("[A-Za-z0-9._-]+")) throw new FetchException("올바르지 않은 호스트");
     }
-    String host = normalizeHost(rawHost);
+    String host = GuardedDnsResolver.normalizeHost(rawHost);
     if (host == null || host.isEmpty()) throw new FetchException("호스트 없음");
     // 생략된 포트는 scheme 기본값으로 채운다 — 연결 대상을 직접 정하므로 HttpClient 의 기본 포트 해석에 기대지 않는다.
     int effectivePort = port != -1 ? port : (scheme.equals("https") ? 443 : 80);
-    if (trustedHosts.contains(host)) return new Target(scheme, host, effectivePort);
+    if (dns.isTrusted(host)) return new Target(scheme, host, effectivePort);
     if (effectivePort != 80 && effectivePort != 443) throw new FetchException("허용하지 않는 포트");
     if (host.equals("localhost") || host.endsWith(".localhost")) {
       throw new FetchException("내부 주소 차단");
     }
     return new Target(scheme, host, effectivePort);
-  }
-
-  /** 호스트를 모든 IP 로 풀고 하나라도 내부 대역이면 거절. 통과한 주소 배열을 그대로 연결에 쓴다. */
-  InetAddress[] vettedAddresses(String rawHost) throws UnknownHostException {
-    String host = normalizeHost(rawHost);
-    if (host == null || host.isEmpty()) throw new UnknownHostException("빈 호스트");
-    // localhost 이름은 checkUri 가 먼저 거르고, 그래도 여기 오면 루프백으로 풀려 아래 대역 검사에 걸린다.
-    InetAddress[] addresses = resolver.resolve(host);
-    if (addresses == null || addresses.length == 0) throw new UnknownHostException(host);
-    if (Arrays.stream(addresses).anyMatch(InternalAddresses::isUnsafeTarget)
-        && !trustedHosts.contains(host)) {
-      throw new BlockedAddressException(host);
-    }
-    return addresses;
-  }
-
-  /** 대괄호(IPv6)·끝 점 제거, 소문자, 국제화 도메인은 ASCII(punycode)로. */
-  static String normalizeHost(String host) {
-    if (host == null) return null;
-    String h = host.replaceAll("^\\[|\\]$", "").toLowerCase(Locale.ROOT);
-    while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
-    try {
-      return h.contains(":") ? h : IDN.toASCII(h);
-    } catch (IllegalArgumentException e) {
-      return h;
-    }
   }
 
   private static boolean isRedirect(int status) {

@@ -124,7 +124,11 @@ public class PushSender {
         authByOrigin.computeIfAbsent(origin(uri), o -> signer.authorization(sub.endpoint())));
     PushGateway.Result result = gateway.deliver(sub.endpoint(), body, headers);
     int status = result.status();
-    if (status >= 200 && status < 300) {
+    if (status == PushGateway.BLOCKED) {
+      // 검증 뒤 접속 사이에 DNS 가 내부 주소로 바뀌었다 — 발송 전 검사의 BLOCKED 와 같게 폐기한다. 재바인딩 공격일 수 있어 흔적은 남긴다
+      log.warn("[push] 접속 순간 내부 주소로 풀려 구독 {} 폐기 host={}", sub.id(), uri.getHost());
+      subscriptions.deleteById(sub.id());
+    } else if (status >= 200 && status < 300) {
       subscriptions.markSuccess(sub.id());
     } else if (status == 404 || status == 410) {
       subscriptions.deleteById(sub.id()); // 만료·해지된 구독 — 정상 정리 흐름이라 로그 없음

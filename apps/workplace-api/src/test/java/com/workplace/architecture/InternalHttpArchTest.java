@@ -41,8 +41,9 @@ import org.springframework.web.client.RestTemplate;
  * 이고(WP-1608·WP-1609), 내부 클라이언트는 그것을 직접 쓰지 않고 그 위에 HTTP/1.1 팩토리를 얹는 {@link InternalHttp} 로 만든다.
  *
  * <p>범위 밖(사유): 외부 HTTPS 클라이언트 — {@code WebPushGateway}(notify.push), {@code
- * M365OidcClient}(auth.sso), {@code GraphApiConfig}(mail.config). h2c 는 평문에서만 쓰이고 HTTPS 는 ALPN 으로
- * HTTP/2 를 협상하므로 고정 대상이 아니다. 이들은 {@code ..outbound..} 패키지 밖이라 규칙에 걸리지 않는다.
+ * M365OidcClient}(auth.sso), {@code GraphApiConfig}(mail.config). h2c 는 평문에서만 쓰이므로 고정 대상이 아니다 —
+ * WebPushGateway 는 접속 주소 검사를 위해 Apache HttpClient5(HTTP/1.1)를 쓰고, 나머지는 HTTPS 의 ALPN 으로 HTTP/2 를
+ * 협상한다. 이들은 {@code ..outbound..} 패키지 밖이라 규칙에 걸리지 않는다.
  */
 @AnalyzeClasses(packages = "com.workplace", importOptions = ImportOption.DoNotIncludeTests.class)
 public class InternalHttpArchTest {

@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 푸시 endpoint 검증. 서버가 이 URL 로 직접 HTTP 요청을 보내므로(SSRF 경로) https + 공인 주소만 허용한다. 푸시 서비스 호스트는 브라우저마다 달라
- * 허용 목록 대신 내부 대역 차단 방식을 쓴다. 등록 시와 발송 직전에 모두 호출한다(DNS 재바인딩 완화).
+ * 허용 목록 대신 내부 대역 차단 방식을 쓴다. 등록 시와 발송 직전에 모두 호출한다. 이 검사 뒤에 DNS 가 바뀌는 재바인딩은 {@link WebPushGateway} 가
+ * 접속 순간의 이름 풀이 결과를 다시 검사해 막는다.
  */
 @Component
 public class EndpointValidator {
