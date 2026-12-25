@@ -630,7 +630,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   })
   // 끊겨 멈췄거나 실패한 뒤(다시 받는 중에도)에는 앞 폴더의 경로를 이 폴더 것처럼 두지 않는다.
   const pathInterrupted = useInterruptedWithoutData(pathQuery, folderId)
-  const crumbs = pathInterrupted || failedWithoutData(pathQuery) ? EMPTY_CRUMBS : (pathQuery.data ?? EMPTY_CRUMBS)
+  const loadedPath = pathInterrupted || failedWithoutData(pathQuery) ? EMPTY_CRUMBS : (pathQuery.data ?? EMPTY_CRUMBS)
+  // 상위 폴더로 옮긴 직후에는 받아 둔 경로에 지금 폴더가 있다 — 거기까지 잘라 새 경로를 기다리지 않고 보인다(WP-3589).
+  const crumbs = useMemo(() => {
+    const end = loadedPath.findIndex((c) => c.id === folderId) + 1
+    return end > 0 ? loadedPath.slice(0, end) : loadedPath
+  }, [loadedPath, folderId])
 
   // WP-63: 사용자 액션 후 목록 갱신 — 이 공간의 폴더 목록 캐시를 무효화한다.
   // 활성 쿼리의 재조회가 끝나야 resolve 하므로 호출측의 await 이후엔 기존처럼 최신 목록이 반영돼 있다.
@@ -1451,6 +1456,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           { key: 'root', label: rootLabel, title: rootLabel, onSelect: goRoot, testId: 'drive-root' },
           ...crumbs.map((c) => ({ key: `f-${c.id}`, label: c.name, title: c.name, onSelect: () => openFolder(c.id), testId: `drive-crumb-${c.id}` })),
         ]
+  // 폴더 안인데 경로 끝이 지금 폴더가 아니면(옮긴 직후·조회 실패) 마지막 단계도 상위 단계다 — 지금 위치로 보이지 않는다(WP-3536·WP-3589).
+  const pathMissing = browsing && folderId != null && crumbs.at(-1)?.id !== folderId
   // 폴더 단계(공간·상위 폴더)는 끌어 놓을 곳이라 드롭 버튼으로, 현재 폴더는 드래그 중 흐려지는 글자로 그린다(WP-364). 모드 단계는 기본 모양.
   const renderPathItem: BreadcrumbRenderItem = (item, { current, className }) => {
     if (item.key === 'mode') return null
@@ -1465,19 +1472,16 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }
     // 휴지통의 공간 단계는 모드를 나가는 동작이라 놓을 곳이 아니다 — 기본 버튼으로 둔다.
     if (!browsing) return null
-    // 폴더 안인데 경로를 아직 못 받았거나 조회가 실패하면 시작점만 남아 마지막 항목이 된다 — 맨 위에 있는 것처럼 보이지 않게
-    // 상위 단계 모양으로 그린다(WP-3536).
-    const pathMissing = current && folderId != null
     return (
       <DriveCrumbDropButton
         folderId={id}
         name={String(item.title ?? '')}
         onClick={item.onSelect}
-        aria-current={current && !pathMissing ? 'page' : undefined}
+        aria-current={current ? 'page' : undefined}
         data-testid={item.testId}
         title={item.title}
         // 현재 자리의 모양은 글자 한 줄 높이라, 단추로 그릴 때는 줄 높이를 채워 누를 자리를 지킨다.
-        className={cn(className, 'self-stretch', pathMissing && 'font-normal text-muted-foreground')}
+        className={cn(className, 'self-stretch')}
       >
         {item.label}
       </DriveCrumbDropButton>
@@ -1677,7 +1681,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         className={headerPath ? '@container/drive-header' : undefined}
         // 데스크톱 풀페이지는 경로를 제목 자리에(§B-1 「위치」, WP-979). 모바일·채널 서랍은 아래 경로 줄을 쓴다.
         leadingGrow={headerPath}
-        leading={headerPath ? <Breadcrumb items={pathItems} renderItem={renderPathItem} aria-label="폴더 경로" data-testid="drive-breadcrumb" /> : undefined}
+        leading={headerPath ? <Breadcrumb items={pathItems} currentMissing={pathMissing} renderItem={renderPathItem} aria-label="폴더 경로" data-testid="drive-breadcrumb" /> : undefined}
         // WP-1234 모바일 ⬆︎ — 폴더 링크. actions 는 모바일에서 ⋯ 메뉴가 되므로 🔗 는 데스크톱일 때만 actions 에 둔다.
         mobileShare={folderShareTarget && <ShareSheetButton target={folderShareTarget} />}
         actions={
@@ -1730,6 +1734,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             aria-label="폴더 경로"
             data-testid="drive-breadcrumb"
             items={pathItems}
+            currentMissing={pathMissing}
             renderItem={renderPathItem}
           />
         </div>

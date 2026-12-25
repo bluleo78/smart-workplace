@@ -79,6 +79,8 @@ test('공간 처음을 거쳐 다른 폴더로 가면 경로를 받는 동안 �
   await user.click(await screen.findByRole('button', { name: '사진' }))
   await screen.findByTestId('drive-empty-folder')
   expect(screen.queryByTestId('drive-crumb-10')).toBeNull()
+  // 새 경로를 받기 전에는 공간 단계를 지금 위치로 보이지 않는다(WP-3589).
+  expect(screen.getByTestId('drive-root')).not.toHaveAttribute('aria-current')
   path.release()
   expect(await screen.findByTestId('drive-crumb-7')).toHaveTextContent('사진')
 })
