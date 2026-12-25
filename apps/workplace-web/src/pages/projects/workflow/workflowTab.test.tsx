@@ -1355,20 +1355,78 @@ it('header_tabsAreOneLevel', async () => {
   expect(screen.queryByRole('tab', { name: '편집' })).not.toBeInTheDocument()
 })
 
-it('tab_pickWorkflow_focusLandsOnNewSelectEvenWhileDetailLoads', async () => {
-  // 고른 정의의 상세가 늦게 와도(임시 머리의 선택 상자가 먼저 그려져도) 초점은 새 SelectedWorkflow 의 선택 상자에 남는다
-  renderWorkflow({ multiple: true, search: '?workflow=42' })
-  server.use(http.get('/api/v1/workflows/43', async () => {
-    await delay(150)
-    return HttpResponse.json({ ...workflowDetail, id: 43, name: '두번째', activeVersionNo: null })
-  }), http.get('/api/v1/workflows/43/versions', () => HttpResponse.json([])), http.get('/api/v1/workflows/43/versions/2', () => HttpResponse.json({ versionNo: 2, sourceYaml: 'name: x', model: { nodes: [] } })))
-  await waitFor(() => expect(screen.getByRole('tab', { name: '그래프' })).toBeVisible())
-  const first = screen.getByRole('combobox', { name: '워크플로우 선택' })
-  first.focus()
-  await userEvent.selectOptions(first, '43')
-  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('43'))
-  await waitFor(() => expect(screen.getByRole('tab', { name: '그래프' })).toBeVisible())
-  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
+/** 정의 43·44 의 상세 응답을 붙잡는다 — release 를 부를 때까지 임시 머리(「불러오는 중」)에 머문다(WP-3568 리뷰 후속). */
+function holdOtherDetails() {
+  const hold = gate()
+  server.use(
+    ...[43, 44].flatMap((id) => [
+      http.get('/api/v1/workflows/' + id, async () => {
+        await hold.promise
+        return HttpResponse.json({ ...workflowDetail, id, name: '정의 ' + id, activeVersion: null })
+      }),
+      http.get('/api/v1/workflows/' + id + '/versions', () => HttpResponse.json([])),
+    ]),
+  )
+  return hold
+}
+const threeSummaries = [42, 43, 44].map((id) => ({ id, name: '정의 ' + id, enabled: false, activeVersionNo: id === 42 ? 2 : null, draftChanged: false }))
+
+const picker = () => screen.getByRole('combobox', { name: '워크플로우 선택' })
+
+/** 42 를 띄운 뒤 선택 상자에서 43 을 골라 임시 머리(「불러오는 중」)에서 멈춘다. */
+async function pickWhileDetailHeld() {
+  renderWorkflow({ multiple: true })
+  const hold = holdOtherDetails()
+  await screen.findByRole('tab', { name: 'YAML' })
+  act(() => picker().focus())
+  await userEvent.selectOptions(picker(), '43')
+  await screen.findByText('워크플로우를 불러오는 중…')
+  return hold
+}
+
+it('pickWorkflow_whileDetailLoads_keepsFocusOnPicker', async () => {
+  const hold = await pickWhileDetailHeld()
+  // 불러오는 동안에도 초점이 본문으로 빠지지 않는다 — Tab 이 화면 처음부터 시작하지 않게
+  expect(picker()).toHaveFocus()
+  hold.release()
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(picker()).toHaveValue('43')
+  expect(picker()).toHaveFocus()
+})
+
+it('detailLoaded_whileFocusOnCreate_keepsFocusOnCreate', async () => {
+  const hold = await pickWhileDetailHeld()
+  // 불러오는 사이 Tab 으로 옆의 「＋」에 가 있으면, 머리가 갈려도 새 「＋」에 남는다
+  await userEvent.tab()
+  expect(screen.getByRole('button', { name: '워크플로우 만들기' })).toHaveFocus()
+  hold.release()
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(screen.getByRole('button', { name: '워크플로우 만들기' })).toHaveFocus()
+})
+
+// 상세를 기다리는 사이 초점을 다른 곳으로 옮겼으면, 다 불러와도 선택 상자가 빼앗지 않는다
+it.each([
+  { how: '한 번 고른 뒤', ids: ['43'], removed: false },
+  { how: '불러오는 중에 또 고른 뒤', ids: ['43', '44'], removed: false },
+  { how: '보던 워크플로우를 다른 사람이 지워 다음 것으로 넘어간 뒤', ids: [], removed: true },
+])('detailLoaded_afterUserMovedFocus_doesNotStealFocus — $how', async ({ ids, removed }) => {
+  const { setSummaries, refreshSummaries } = renderWorkflow({
+    handlers: removed ? [] : [http.get('/api/v1/projects/7/workflows', () => HttpResponse.json(threeSummaries))],
+  })
+  const hold = holdOtherDetails()
+  await screen.findByRole('tab', { name: 'YAML' })
+  act(() => picker().focus())
+  for (const id of ids) await userEvent.selectOptions(picker(), id)
+  if (removed) {
+    setSummaries(threeSummaries.slice(1))
+    await act(refreshSummaries)
+  }
+  await screen.findByText('워크플로우를 불러오는 중…')
+  const elsewhere = screen.getByRole('link', { name: '워크플로우' })
+  act(() => elsewhere.focus())
+  hold.release()
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(elsewhere).toHaveFocus()
 })
 
 it('problemsBadge_hiddenAtZero_showsCounts', async () => {
@@ -2503,15 +2561,15 @@ it('narrowCrossing_bodyFocus_doesNotMoveFocus', async () => {
   expect(document.body).toHaveFocus()
 })
 
-// WP-2178 리뷰 — 바뀌는 머리 줄 안의 단추에 포커스가 있었으면 그 단추가 다른 트리로 바뀌어 떨어진 포커스를 선택된 보기 탭으로 옮긴다.
-it('narrowCrossing_focusInHeader_movesFocusToActiveTab', async () => {
+// WP-3568 — 「＋」에 있던 초점은 새 머리의 「＋」가 이어받는다(다른 단추는 아래처럼 보기 탭으로 간다).
+it('narrowCrossing_focusOnCreate_staysOnCreate', async () => {
   const resizeTo = stubResizableWidth(1200)
   renderWorkflow()
   await workflowYamlBox()
   act(() => { screen.getByRole('button', { name: '워크플로우 만들기' }).focus() })
   resizeTo(900)
   await screen.findByTestId('workflow-header-main')
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
+  expect(screen.getByRole('button', { name: '워크플로우 만들기' })).toHaveFocus()
 })
 
 // WP-3326 — 「⋯」에 있던 초점도 머리가 다시 그려지며 떨어지므로 선택된 보기 탭으로 옮긴다.

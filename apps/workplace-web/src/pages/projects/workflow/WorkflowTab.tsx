@@ -90,6 +90,11 @@ function WorkflowHeader({ children }: { children: ReactNode }) {
   return <div data-workflow-chrome="" className="flex flex-wrap items-center gap-2 border-b px-4 py-2">{children}</div>
 }
 
+/** 선택 상자와 같은 머리 줄에 있는 「＋」(워크플로우 만들기) — 관리 권한이 없으면 없다. */
+function headerCreateButton(picker: HTMLElement | null): HTMLElement | null {
+  return picker?.closest('[data-workflow-chrome]')?.querySelector<HTMLElement>('[data-workflow-create]') ?? null
+}
+
 /** 초안 충돌이 아닌 409 코드 — 켜기·게시의 시작 조건 겹침, 본 활성 버전과 다른 게시(WP-3071). 서버 안내를 그대로 보인다. */
 const NON_DRAFT_CONFLICT_CODES = new Set(['WORKFLOW_START_CONDITION_OVERLAP', 'WORKFLOW_PUBLISH_CONFLICT'])
 
@@ -126,10 +131,11 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   const selectedId = Number(workspaceParams.get('workflow')) || undefined
   /** 정의를 바꾼다 — 이전 정의의 실행(run)과 하위 보기(view)는 지운다 — 만들기·바꾸기 모두 편집기로 연다. */
   // 고르면 머리(선택 상자 포함)가 새 정의로 다시 그려지므로, 키보드 사용자의 초점이 사라지지 않게 새 선택 상자에 초점을 되돌린다.
-  const refocusPicker = useRef(false)
+  // 'create' 는 「＋」에 있던 초점 — 새로 그려진 머리의 「＋」로 넘긴다.
+  const headerRefocus = useRef<'picker' | 'create' | null>(null)
   const selectWorkflow = useCallback((workflowId: number) => {
     // 고르기·지우기(WP-2593)·만들기(WP-3568) 모두 새 선택 상자로 초점을 되돌린다
-    refocusPicker.current = true
+    headerRefocus.current = 'picker'
     setWorkspaceParams((prev) => {
       const params = new URLSearchParams(prev)
       params.set('workflow', String(workflowId))
@@ -139,7 +145,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     }, { replace: true })
   }, [setWorkspaceParams])
   // WP-2593 — 마지막 워크플로우를 지우면 확인 창·서랍·머리 줄이 함께 내려가 초점이 body 로 떨어진다.
-  // 그때 새로 그려지는 빈 상태의 「워크플로우 만들기」 단추가 콜백 ref 로 이 플래그를 보고 초점을 받는다(refocusPicker 와 같은 방식).
+  // 그때 새로 그려지는 빈 상태의 「워크플로우 만들기」 단추가 콜백 ref 로 이 플래그를 보고 초점을 받는다(headerRefocus 와 같은 방식).
   const refocusCreate = useRef(false)
   const createButtonRef = useCallback((element: HTMLButtonElement | null) => {
     if (element && refocusCreate.current) { refocusCreate.current = false; element.focus() }
@@ -155,28 +161,34 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   const selected = summaries.find((item) => item.id === selectedId) ?? summaries[0]
   const id = selected?.id
   const detail = useWorkflow(id)
-  // 상세를 기다리는 동안의 임시 머리(상세 없음)의 선택 상자는 초점을 받지 않는다 — 새 SelectedWorkflow 의 선택 상자가 그려질 때 받는다.
-  const inSelected = Boolean(workflows.data && detail.data)
-  // 상세 불러오기가 실패하면 초점 복귀 요청을 거둔다 — 선택 상자가 마운트되지 않는 동안 플래그가 남아, 나중에 다시 불러와 그려질 때 초점을 가로채지 않게 한다.
-  // 고를 워크플로우가 없어진 때(id 없음)도 거둔다 — 이어받을 선택 상자가 없는데 남은 요청이 훗날의 선택 상자로 초점을 끌지 않게.
-  useEffect(() => { if (detail.isError || id === undefined) refocusPicker.current = false }, [detail.isError, id])
-  // 실패하면 오류 머리의 선택 상자가 그 자리에서 초점을 받는다(WP-2593) — 고르거나 지운 직후 상세가 실패해도 초점이 body 로 떨어지지 않게.
-  // 콜백 ref 는 커밋 중에 위 effect 보다 먼저 불리므로 플래그를 거두기 전에 초점을 옮긴다.
-  const pickerCanFocus = inSelected || detail.isError
   const pickerElement = useRef<HTMLSelectElement | null>(null)
+  /** 초점 복귀 요청을 한 번 쓰고 거둔다 — 사용자가 그사이 다른 곳으로 초점을 옮겼으면 빼앗지 않는다. */
+  const takeRefocusRequest = useCallback(() => {
+    const target = headerRefocus.current
+    headerRefocus.current = null
+    if (!target || !focusLostOrDetached()) return
+    const picker = pickerElement.current
+    const next = target === 'create' ? headerCreateButton(picker) ?? picker : picker
+    next?.focus()
+  }, [])
+  // 새로 그려진 선택 상자가 초점을 이어받는다 — 상세를 불러오는 동안의 임시 머리도 받아, 그사이 Tab 이 화면 처음부터 시작하지 않게 한다(WP-3568).
+  // 임시 머리가 실제 머리로 갈릴 때는 정리 함수가 요청을 다시 세워 넘기고, 상세가 실패하면 임시 머리가 그대로 남아 초점을 지킨다(WP-2593).
   const pickerRef = useCallback((element: HTMLSelectElement | null) => {
     if (!element) return
     pickerElement.current = element
-    // 같은 요소에 다시 붙었고 초점도 그대로면(실패한 상세를 다시 불러올 때) 넘길 것이 없다 — 남은 요청이 나중에 초점을 끌어오지 않게 거둔다
-    if (document.activeElement === element) refocusPicker.current = false
-    if (pickerCanFocus && refocusPicker.current) { refocusPicker.current = false; element.focus() }
+    takeRefocusRequest()
     return () => {
-      // 초점을 가진 채 사라지면(폭을 잰 뒤 머리 배치 교체 등) 같은 커밋에 그려지는 다음 선택 상자가 이어받는다(WP-3568).
-      // 정리 함수는 DOM 에서 지워지기 전에 불려 activeElement 가 아직 이 요소다.
-      if (document.activeElement === element) refocusPicker.current = true
+      // 초점을 가진 채 사라지면(폭을 잰 뒤 머리 배치 교체·상세 도착 등) 같은 커밋에 그려지는 새 머리의 같은 자리가 이어받는다(WP-3568).
+      // 정리 함수는 DOM 에서 지워지기 전에 불려 activeElement 가 아직 그 요소다. 옆의 「＋」는 툴팁이 ref 를 그릴 때마다 다시 붙여 여기서 함께 본다.
+      const focused = document.activeElement
+      if (focused === element) headerRefocus.current = 'picker'
+      else if (focused && focused === headerCreateButton(element)) headerRefocus.current = 'create'
       pickerElement.current = null
     }
-  }, [pickerCanFocus])
+  }, [takeRefocusRequest])
+  // 임시 머리에서 또 고르면 선택 상자가 그대로 남아 위 ref 가 다시 불리지 않는다 — 고른 정의가 바뀔 때마다 여기서 요청을 쓴다.
+  // 고를 워크플로우가 없어진 때(id 없음)도 거둔다 — 남은 요청이 훗날의 선택 상자로 초점을 끌지 않게.
+  useEffect(takeRefocusRequest, [id, takeRefocusRequest])
   // 만들기 성공으로 닫히는 창인지 — 창이 떠 있는 동안 선택 상자에 준 초점은 창이 되가져가므로, 다 닫힌 뒤 다시 옮긴다(WP-3568).
   const closingAfterCreate = useRef(false)
   const focusPickerAfterCreate = (event: Event) => {
@@ -184,9 +196,8 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     if (!closingAfterCreate.current) return
     closingAfterCreate.current = false
     event.preventDefault()
-    // 그사이 사용자가 다른 곳으로 초점을 옮겼으면 빼앗지 않는다
-    if (!focusLostOrDetached()) return
-    pickerElement.current?.focus()
+    headerRefocus.current = 'picker'
+    takeRefocusRequest()
   }
 
   // 고른 워크플로우만 화면에 마운트하되 입력과 충돌 상태는 각 정의 id 로 보관한다.
@@ -485,7 +496,7 @@ function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canMan
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="outline" size="icon-sm" className={narrow ? 'size-10' : undefined} aria-label="워크플로우 만들기" disabled={isLoggingOut} onClick={onCreate}>
+              <Button data-workflow-create="" variant="outline" size="icon-sm" className={narrow ? 'size-10' : undefined} aria-label="워크플로우 만들기" disabled={isLoggingOut} onClick={onCreate}>
                 <Plus aria-hidden />
               </Button>
             </TooltipTrigger>
@@ -955,7 +966,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const measuredNarrow = useNarrowWidth(root, HEADER_NARROW_WIDTH)
   const narrow = measuredNarrow === true
   // 그 폭을 넘나들면 머리 줄·바닥 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
-  // 선택 상자에 있던 포커스는 예외 — 새 머리의 선택 상자가 먼저 이어받아(pickerRef, WP-3568) body 로 떨어지지 않는다.
+  // 선택 상자·「＋」에 있던 포커스는 예외 — 새 머리의 같은 자리가 먼저 이어받아(pickerRef, WP-3568) body 로 떨어지지 않는다.
   // 「그 안에 있었는지」는 직전 포커스 위치로 판단한다: 바뀌는 줄([data-workflow-chrome])에 포커스가 들어가면 참, 다른 곳에 들어가거나
   // 포인터로 누르면 거짓(누른 곳이 그 줄의 단추면 뒤이은 focusin 이 다시 참으로 세운다). 아무것도 안 눌렀거나 캔버스 빈 곳을 눌러
   // 원래 body 에 있던 포커스는 창 폭만 바꿔도 탭이 가져가지 않는다. 줄이 사라질 때는 focusin 이 오지 않아 직전 값(참)이 남는다.
