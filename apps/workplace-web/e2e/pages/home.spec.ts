@@ -1387,3 +1387,86 @@ test('알림 위젯 — 가운데 행 「읽음」을 키보드로 누르면 포
   await expect(page.getByRole('link', { name: /알림 열기: .*둘째 알림/ })).toHaveCount(0)
   await expect(page.getByRole('link', { name: /알림 열기: .*셋째 알림/ })).toBeFocused()
 })
+
+// ── 알림 창 초점 복귀 (WP-3550) ──────────────────────────────────────────────
+// 실제 브라우저의 키보드 열기·Esc 닫기 뒤 초점 위치를 본다. 다른 여는 곳·닫는 방식은 src/pages/home/dashboardView.test.tsx 가 지킨다.
+/** 멘션 1건이 있는 홈을 열고 「멘션」 칸과 알림 창 로케이터를 돌려준다. */
+async function gotoHomeWithMention(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/notifications', mentionNotifications())
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await page.goto('/')
+
+  const cell = page.getByTestId('dashboard-counts').getByRole('button', { name: '멘션 1건' })
+  await expect(cell).toBeVisible()
+  return { cell, panel: page.getByTestId('inbox-panel') }
+}
+
+test('합성 — 「멘션」 칸을 키보드로 눌러 연 알림 창을 Esc 로 닫으면 초점이 그 칸으로 돌아오고 종 툴팁이 뜨지 않는다 (WP-3550)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const { cell, panel } = await gotoHomeWithMention(page)
+  await cell.focus()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByTestId('inbox-item')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+
+  await expect(cell).toBeFocused()
+  await expect(page.getByRole('tooltip', { name: '알림' })).toHaveCount(0)
+})
+
+// 아래 셋은 퇴장 애니메이션 동안(창이 아직 마운트된 때) 이어지는 입력을 본다 — jsdom 에는 애니메이션이 없어 E2E 로만 판정된다.
+test('합성 — 종으로 연 알림 창을 둔 채 「멘션」 칸을 눌러 다시 연 뒤 Esc 를 누르면 초점이 종으로 끌려가지 않고 그 칸에 남는다 (WP-3550)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const { cell, panel } = await gotoHomeWithMention(page)
+  const box = (await cell.boundingBox())!
+  await page.getByTestId('inbox-trigger').click()
+  await expect(panel.getByTestId('inbox-item')).toHaveCount(1)
+  // 누르는 순간 창이 닫히기 시작하고 곧바로 다시 열린다 — 좌표를 미리 재 두고 지연 없이 누른다.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(panel).toHaveAttribute('data-state', 'open')
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+
+  await expect(cell).toBeFocused()
+})
+
+test('합성 — 알림 창을 Esc 로 닫자마자 다른 입력 칸을 누르면 초점을 「멘션」 칸으로 빼앗지 않는다 (WP-3550)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const { cell, panel } = await gotoHomeWithMention(page)
+  // 홈에는 화면을 바꾸지 않고 초점만 받는 요소가 마땅치 않아 입력 칸을 하나 얹는다.
+  await page.evaluate(() => {
+    const input = document.createElement('input')
+    input.setAttribute('aria-label', '다른 입력 칸')
+    input.style.cssText = 'position:fixed;top:0;left:600px;width:120px;height:24px;z-index:100'
+    document.body.append(input)
+  })
+  await cell.focus()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByTestId('inbox-item')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  // 닫힘을 기다리지 않고 바로 누른다.
+  await page.mouse.click(660, 12)
+  await expect(panel).toBeHidden()
+
+  await expect(page.getByRole('textbox', { name: '다른 입력 칸' })).toBeFocused()
+})
+
+test('합성 — 「멘션」 칸으로 연 알림 창에서 Esc 를 연달아 눌러도 초점이 그 칸으로 돌아온다 (WP-3550)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const { cell, panel } = await gotoHomeWithMention(page)
+  await cell.focus()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByTestId('inbox-item')).toHaveCount(1)
+  // 둘째 Esc 는 퇴장 애니메이션 중(창이 아직 마운트된 때)에 온다.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+
+  await expect(cell).toBeFocused()
+})
