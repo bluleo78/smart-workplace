@@ -338,7 +338,11 @@ function IssueWorkflowCardBody({ issueId, projectKey, projectId, issueNumber, ca
           {(editable || hold.retained) && recoverActions}
           {/* 요청 중에는 재조회로 상태가 바뀌어도 단추·창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
           {editable && isManager && (canCancelRunningStatus(status) || recoverPending) && (
-            <CancelRunAction issueId={issueId} projectKey={projectKey} run={run} pending={recoverPending} />
+            <>
+              <CancelRunAction issueId={issueId} projectKey={projectKey} run={run} pending={recoverPending} />
+              {/* 「실행 취소」와 「자세히 ›」는 색·크기가 같아 붙어 있으면 한 링크처럼 읽힌다 — 단추가 있을 때만 사이에 구분점을 둔다. 장식이라 낭독기에는 숨긴다(WP-3545). */}
+              <span aria-hidden data-testid="workflow-head-separator" className="text-xs text-muted-foreground">·</span>
+            </>
           )}
           {/* 실행 상세 링크 — 정의 id 를 아직 못 받았으면 주소에 `workflow=null` 을 남기지 않는다(리뷰 후속 ③ null 가드).
               run id 만으로 실행 상세는 열리므로 링크 자체는 그대로 둔다(워크플로우 탭은 정의가 없을 때 첫 정의를 고른다). */}

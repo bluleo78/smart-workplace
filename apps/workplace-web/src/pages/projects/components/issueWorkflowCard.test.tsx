@@ -1288,12 +1288,14 @@ describe('AI 작업 단계 카드 — 실행 취소 단추', () => {
     open(running)
     await screen.findByText('구현 질문 답변')
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-head-separator')).not.toBeInTheDocument()
   })
 
   test('suspended_noTextButton', async () => {
     open({ ...runningView, status: 'SUSPENDED' }, { isManager: true })
     await screen.findByText('구현 질문 답변')
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-head-separator')).not.toBeInTheDocument()
   })
 
   test('suspended_otherRecoverPending_noTextButton', async () => {
@@ -1308,10 +1310,33 @@ describe('AI 작업 단계 카드 — 실행 취소 단추', () => {
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
   })
 
+  test('manager_running_separatorBetweenCancelAndDetailLink_hiddenFromAT', async () => {
+    // WP-3545: 「실행 취소」 글자 단추와 「자세히 ›」 링크가 한 덩어리로 읽히지 않게 사이에 구분점을 둔다.
+    open(running, { isManager: true })
+    const cancel = await screen.findByRole('button', { name: '실행 취소' })
+    const link = await screen.findByRole('link', { name: '자세히 ›' })
+    const sep = screen.getByTestId('workflow-head-separator')
+    expect(sep).toHaveTextContent('·')
+    // 낭독기에는 읽히지 않는 장식이다.
+    expect(sep).toHaveAttribute('aria-hidden', 'true')
+    // 순서: 실행 취소 → 구분점 → 자세히 ›
+    expect(cancel.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(sep.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('completed_noButtonNoSeparator', async () => {
+    // WP-3545: 끝난 실행에는 「자세히 ›」만 남는다 — 구분점이 홀로 남지 않는다.
+    open({ ...runningView, status: 'COMPLETED' }, { isManager: true })
+    await screen.findByRole('link', { name: '자세히 ›' })
+    expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-head-separator')).not.toBeInTheDocument()
+  })
+
   test('closedIssue_noButton', async () => {
     open(running, { isManager: true, closed: true })
     await screen.findByText('구현 질문 답변')
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-head-separator')).not.toBeInTheDocument()
   })
 })
 
