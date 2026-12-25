@@ -714,6 +714,28 @@ describe('채널 파일 드로워 (#76)', () => {
     await waitFor(() => expect(location()).toBe(`/drive/spaces/${SPACE_ID}`))
   })
 
+  // WP-3557: 누른 단추가 사라지면 Radix 가 초점을 드로워 상자로 가져간다 — 상자에 멈추지 않고 파일 목록 영역으로 가야 한다.
+  test('드로워에서 키보드로 「선택 해제」를 누르면 초점이 파일 목록 영역에 있다', async () => {
+    const { user, drawer } = await openDrawer()
+    await user.click(await within(drawer).findByTestId(`select-folder-${FOLDER_ID}`))
+    within(drawer).getByTestId('bulk-clear').focus()
+    await user.keyboard('{Enter}')
+    expect(within(drawer).queryByTestId('bulk-toolbar')).not.toBeInTheDocument()
+    await waitFor(() => expect(within(drawer).getByTestId('drive-dropzone')).toHaveFocus())
+  })
+
+  test('드로워에서 선택을 풀고 바로 다른 단추로 옮긴 초점은 빼앗지 않는다', async () => {
+    const { user, drawer } = await openDrawer()
+    await user.click(await within(drawer).findByTestId(`select-folder-${FOLDER_ID}`))
+    const openFull = within(drawer).getByTestId('drive-drawer-open-full')
+    // user.click 은 끝나기 전에 판정 타이머까지 돌리므로, 판정보다 먼저 초점을 옮기려고 fireEvent 로 누른다.
+    fireEvent.click(within(drawer).getByTestId('bulk-clear'))
+    openFull.focus()
+    // 초점 판정은 최대 400ms 까지 미뤄진다 — 그 동안 옮겨지지 않는지 본다.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)))
+    expect(openFull).toHaveFocus()
+  })
+
   // WP-1534: 드로워(모달 시트)가 열려 있으면 셸의 떠 있는 패널은 덮개 아래에 깔려 눌리지 않는다 — 패널을 드로워 안에 하나만 그린다.
   // 드로워를 닫으면 같은 배치가 떠 있는 패널로 이어진다.
   test('드로워에서 올리면 업로드 패널이 드로워 안에 하나만 보이고, 닫으면 셸 패널로 이어진다', async () => {
