@@ -794,12 +794,24 @@ public class WikiShareRepository {
         .fetchOptional(TENANT.NAME);
   }
 
-  /** 링크를 열었다 — 조회 수 +1 과 마지막 열람 시각. 사람별 중복 제거는 없다(열기 요청마다 센다). */
+  /**
+   * 링크를 열었다 — 조회 수 +1 과 마지막 열람 시각. 사람별 중복 제거는 없다(열기 요청마다 센다).
+   *
+   * <p>공유 행이 잠겨 있으면 기다리지 않고 세지 않는다(WP-3525) — 공유 편집자의 저장·올리기가 이 행을 커밋까지 쥐고 있어({@link
+   * #lockActiveByTokenForShare}), 기다리면 큰 파일을 올리는 동안 링크를 여는 사람이 화면을 받지 못한다. 그래서 수는 어림값이다. 같은 순간에 연
+   * 다른 사람과 부딪혀도 빠지므로 트랜잭션의 마지막에 부른다.
+   */
   public void recordView(long shareId) {
     dsl.update(WIKI_PAGE_SHARE)
         .set(WIKI_PAGE_SHARE.VIEW_COUNT, WIKI_PAGE_SHARE.VIEW_COUNT.plus(1))
         .set(WIKI_PAGE_SHARE.LAST_ACCESSED_AT, DSL.currentOffsetDateTime())
-        .where(WIKI_PAGE_SHARE.ID.eq(shareId))
+        .where(
+            WIKI_PAGE_SHARE.ID.in(
+                dsl.select(WIKI_PAGE_SHARE.ID)
+                    .from(WIKI_PAGE_SHARE)
+                    .where(WIKI_PAGE_SHARE.ID.eq(shareId))
+                    .forNoKeyUpdate()
+                    .skipLocked()))
         .execute();
   }
 

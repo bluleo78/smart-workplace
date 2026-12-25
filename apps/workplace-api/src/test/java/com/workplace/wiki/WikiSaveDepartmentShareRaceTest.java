@@ -1,7 +1,6 @@
 package com.workplace.wiki;
 
 import static com.workplace.jooq.Tables.AUDIT_LOG;
-import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
@@ -25,6 +24,7 @@ import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
+import com.workplace.wiki.dto.WikiShareResolvedResponse;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiShareForbiddenException;
@@ -33,6 +33,7 @@ import com.workplace.wiki.repository.WikiShareRepository;
 import com.workplace.wiki.repository.WikiShareRepository.PolicyLock;
 import com.workplace.wiki.service.WikiAttachmentService;
 import com.workplace.wiki.service.WikiPageService;
+import com.workplace.wiki.service.WikiShareLinkService;
 import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceMemberGroupService;
 import com.workplace.wiki.service.WikiSpaceService;
@@ -64,6 +65,7 @@ class WikiSaveDepartmentShareRaceTest extends IntegrationTestBase {
   @Autowired WikiSpaceMemberGroupService groupService;
   @Autowired WikiPageService pageService;
   @Autowired WikiShareService shareService;
+  @Autowired WikiShareLinkService linkService;
   @Autowired WikiShareRepository shares;
   @Autowired WikiAttachmentService attachmentService;
   @Autowired FileStore fileStore;
@@ -113,14 +115,7 @@ class WikiSaveDepartmentShareRaceTest extends IntegrationTestBase {
               .where(USER_GROUP_MEMBER.GROUP_ID.in(departments))
               .execute();
           baseDsl.deleteFrom(USER_GROUP).where(USER_GROUP.ID.in(departments)).execute();
-          // 거절되지 않고 올라간 첨부가 있으면 바이너리까지 지운다.
-          baseDsl
-              .select(FILE.STORAGE_PATH)
-              .from(FILE)
-              .where(FILE.UPLOADED_BY.in(users))
-              .fetch(FILE.STORAGE_PATH)
-              .forEach(path -> fileStore.deleteWithDerived(path, null));
-          baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(users)).execute();
+          TestFixtures.deleteUploadedFiles(baseDsl, fileStore, users);
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(users)).execute();
         });
     baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.in(users)).execute();
@@ -361,6 +356,36 @@ class WikiSaveDepartmentShareRaceTest extends IntegrationTestBase {
 
     assertThat(result).isInstanceOf(WikiPageDetail.class);
     assertThat(title(childId)).isEqualTo("새 제목");
+  }
+
+  /** 저장은 공유 행을 커밋까지 쥔다 — 큰 파일을 올리는 동안 링크를 여는 사람이 화면을 못 받으면 안 된다. */
+  @Test
+  void 공유_편집자가_저장하는_동안에도_같은_링크가_바로_열리고_열람_수만_건너뛴다() throws Exception {
+    String token = workspaceShare("EDIT");
+    long visitor = user();
+
+    Object result =
+        RowLockWaits.whileHolding(
+            txManager, 1L, () -> rename(guest, token), () -> linkService.resolve(visitor, token));
+
+    assertThat(result).isInstanceOf(WikiShareResolvedResponse.class);
+    assertThat(viewCount()).isZero();
+
+    // 저장이 끝난 뒤에 연 것은 다시 센다.
+    callInTenant(1L, () -> linkService.resolve(visitor, token));
+    assertThat(viewCount()).isEqualTo(1);
+  }
+
+  private long viewCount() {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .select(WIKI_PAGE_SHARE.VIEW_COUNT)
+                .from(WIKI_PAGE_SHARE)
+                .where(WIKI_PAGE_SHARE.PAGE_ID.eq(pageId))
+                .fetchSingle(WIKI_PAGE_SHARE.VIEW_COUNT)
+                .longValue());
   }
 
   /** 편집 권한을 거두는 변경 — 조직도에서 부서를 빼거나 공유를 해제한다. */

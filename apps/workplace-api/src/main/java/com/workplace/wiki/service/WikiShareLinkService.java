@@ -20,7 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 노트 공유 링크 열기(WP-579) — {@code GET /api/v1/wiki/shares/{token}}. 로그인 사용자가 링크를 열 때 그 링크로 볼 수 있는 페이지
- * 묶음과 「멤버인가」를 돌려주고, 열 때마다 조회 수·마지막 열람 시각을 올린다(사람별 중복 제거 없음 — 열기 요청마다 센다). 열람은 감사 로그에 남기지 않는다.
+ * 묶음과 「멤버인가」를 돌려주고, 열 때마다 조회 수·마지막 열람 시각을 올린다(사람별 중복 제거 없음 — 열기 요청마다 세되 공유 행이 잠겨 있으면 건너뛴다). 열람은 감사
+ * 로그에 남기지 않는다.
  *
  * <p>판정 순서
  *
@@ -79,19 +80,21 @@ public class WikiShareLinkService {
       }
     }
 
-    shares.recordView(share.id());
     List<Long> covered =
         share.includeChildren() ? shares.coveredSubtree(share.pageId()) : List.of(share.pageId());
     String sharerName =
         users.findNamesByIds(List.of(share.createdBy())).getOrDefault(share.createdBy(), "");
-    return new WikiShareResolvedResponse(
-        share.pageId(),
-        share.spaceId(),
-        share.permission(),
-        share.includeChildren(),
-        new WikiSharePerson(share.createdBy(), sharerName),
-        member,
-        shares.listSharedPages(covered, share.pageId()));
+    WikiShareResolvedResponse res =
+        new WikiShareResolvedResponse(
+            share.pageId(),
+            share.spaceId(),
+            share.permission(),
+            share.includeChildren(),
+            new WikiSharePerson(share.createdBy(), sharerName),
+            member,
+            shares.listSharedPages(covered, share.pageId()));
+    shares.recordView(share.id());
+    return res;
   }
 
   /**

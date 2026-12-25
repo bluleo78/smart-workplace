@@ -149,8 +149,8 @@ public class WikiAttachmentService {
     guardNewAttachments(pageId, detail.body(), 1, file.getSize());
     // WP-3458: 파일을 쓰기 전에 노트 행을 쥐고 다시 판정한다 — 겹친 이동으로 권한을 잃은 사람이 옮겨진 노트에 올리지 못하게. 디스크에 쓴 파일은
     // 롤백해도 지워지지 않아 거절은 쓰기 전에 끝나야 한다. 용량 잠금 뒤에 부른다(잠금 순서는 WikiShareAccess#lockForRole).
-    // 권한을 주는 것을 모두 쥔 채 파일을 쓰므로 조직도·멤버·부서 역할·공유 변경과 스페이스 이름 바꾸기·삭제는 쓰기가 끝날 때까지 기다린다.
-    // 크기 상한(25MB)이 있어 길지 않다. 조직도 변경이 먼저면 이쪽이 용량 잠금을 쥔 채 기다려, 다른 올리기(드라이브·이슈·채팅)도 함께 기다린다.
+    // 권한을 주는 것을 모두 쥔 채 파일을 쓰므로 조직도·멤버·부서 역할·공유 변경, 올리는 사람의 정지와 스페이스 이름 바꾸기·삭제는 쓰기가 끝날 때까지 기다린다.
+    // 크기 상한(25MB)이 있어 길지 않다. 조직도 변경이나 그 정지가 먼저면 이쪽이 용량 잠금을 쥔 채 기다려, 다른 올리기(드라이브·이슈·채팅)도 함께 기다린다.
     long spaceId = shareAccess.lockForEdit(pageId, callerId, shareToken);
 
     String detectedMime = kind.mime();
