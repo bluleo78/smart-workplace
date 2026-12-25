@@ -744,16 +744,16 @@ test('트리 행에 초점을 두고 Enter 를 누르면 그 페이지가 열린
   await waitFor(() => expect(location()).toBe('/wiki/spaces/1/pages/2'))
 })
 
-// Space 뒤 드래그가 실제로 시작됐다가(행 opacity-50) Esc 로 취소된 뒤, 수식키 Enter 가 열기를 일으키지 않는다.
+// Space 뒤 드래그가 실제로 시작됐다가(행 z-10) Esc 로 취소된 뒤, 수식키 Enter 가 열기를 일으키지 않는다.
 test.each([['Control'], ['Meta'], ['Shift'], ['Alt']])('트리 행에서 Space 로 집었다 Esc 로 취소한 뒤 %s+Enter 는 페이지를 열지 않는다(WP-1779)', async (mod) => {
   const { user, location } = open({ tree: ENTER_TREE })
   const row = await screen.findByTestId('wiki-tree-row-2')
   act(() => row.focus())
-  // Space 는 키보드 드래그 집기 — 집힌 행은 반투명(isDragging).
+  // Space 는 키보드 드래그 집기 — 집힌 행은 위로 올라오고 본문이 반투명(isDragging).
   await user.keyboard('{ }')
-  await waitFor(() => expect(row).toHaveClass('opacity-50'))
+  await waitFor(() => expect(row).toHaveClass('z-10'))
   await user.keyboard('{Escape}')
-  await waitFor(() => expect(row).not.toHaveClass('opacity-50'))
+  await waitFor(() => expect(row).not.toHaveClass('z-10'))
   await user.keyboard(`{${mod}>}{Enter}{/${mod}}`)
   // 열기가 일어났다면 반영될 시간을 한 틱 이상 준다.
   await act(async () => {
