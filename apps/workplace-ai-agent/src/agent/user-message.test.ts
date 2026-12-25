@@ -453,6 +453,17 @@ describe('buildUserMessage', () => {
     expect(m.includes('위 목록에 없는')).toBe(listed);
   });
 
+  // WP-3621: 질문에 넣지 않은 쓰기가 있으면, 남은 허락으로 그 쓰기를 하지 말라고 알린다.
+  it.each([
+    ['뺀 쓰기 있음', '- 외 4건은 한 번에 다 묻지 못해 이 질문에 넣지 않았습니다.', 'send_mail', true],
+    ['뺀 쓰기 없음', '진행할까요?', 'send_mail', false],
+    ['허락 없음 표지', '- 외 4건은 한 번에 다 묻지 못해 이 질문에 넣지 않았습니다.', 'no_permit', false],
+  ])('WP-3621: 「지금 실행」 이어 처리의 뺀 쓰기 안내(%s)', (_name, question, tool, told) => {
+    const m = followUpOf({ question, answer: '1번은 빼고 진행', permittedActions: [{ tool }] }, { test: true });
+    expect(m.includes('질문에 넣지 않은 것이 있습니다')).toBe(told);
+    expect(m.includes('허락이 남았더라도 그 대신 하지 않습니다')).toBe(told);
+  });
+
   // WP-3613: 멈추는 도구를 부르는 것은 실행이 아니다 — 본문이 먼저 확인받으라고 한 쓰기의 「하지 말고 다시 물으세요」와 어긋나지 않게 적는다.
   it('WP-3613: 「지금 실행」 이어 처리는 본문이 확인받으라고 한 쓰기도 멈춤 도구를 부르라고 한다', () => {
     const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: [{ tool: 'no_permit' }] }, { test: true });

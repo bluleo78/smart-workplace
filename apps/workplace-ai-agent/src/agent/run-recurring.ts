@@ -16,7 +16,7 @@ import axios from 'axios';
 import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, LEFT_OUT_NOTICE, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
 import { clip, oneLine } from './text-format.js';
 import { withSharedMemory } from './shared-memory-block.js';
@@ -56,9 +56,11 @@ export function recurringLimits(): { timeoutMs: number; maxTurns: number } {
 
 // 보고 글 길이 상한 — API 가 챗 글 한도(4000자)로 다시 자르므로 여기서는 전송량만 묶는다.
 const REPORT_MAX_CHARS = 8000;
-// WP-3621: 중간에 끝난 실행이 코드로 만드는 질문 글의 상한 — API 챗 글 한도 4000자에서 앞에 붙는 「**[지금 실행]** 」 여유 100자를 뺐다.
+// WP-3621: 멈춘 쓰기를 허락받는 질문 글의 상한 — API 챗 글 한도 4000자에서 앞에 붙는 「**[지금 실행]** 」 여유 100자를 뺐다.
 // 넘으면 API 가 뒤를 잘라, 누른 사람이 보지 못한 쓰기까지 답 한 번에 허락된다.
 const QUESTION_MAX_CHARS = 3900;
+// WP-3621: 모델이 쓴 질문을 쓰기 목록과 함께 보일 때 모델 글에 적어도 남기는 길이 — 목록이 짧으면 남는 자리를 모두 쓴다.
+const MODEL_QUESTION_MIN_CHARS = 1200;
 
 // 결과 보고를 다시 보내기 전 기다림(WP-1118) — 처음 보낸 뒤 실패하면 이 간격으로 다시 보낸다(합 약 4분, 최대 7번). API 재시작·롤링
 // 배포(수십 초)를 넘기고, 결과 대기 시간 초과(API 기본 40분 — 반복 상한 30분 + 이 재시도)보다는 짧다. 같은 runId 를 다시 보내도 API 가 한 번만 반영한다(멱등).
@@ -98,6 +100,9 @@ export interface PausedAction {
   args?: Record<string, unknown>;
 }
 
+/** 질문에 보일 쓰기·뺀 수·앞에 붙는 글(삭제 범위)의 길이로 글을 만든다(WP-3621). */
+type QuestionBuilder = (shown: PausedAction[], left: number, used: number) => string;
+
 export async function runRecurring(
   p: IssueRecurringRunPayload,
   deps: RunRecurringDeps,
@@ -125,7 +130,7 @@ export async function runRecurring(
   // WP-3621: message 가 함수면 「보일 쓰기·뺀 수」로 글을 만든다 — 전체 글이 한도에 들 때까지 뒤 쓰기부터 빼고, 글에 보인 것만 허락 목록으로 보낸다.
   const report = async (
     ok: boolean,
-    message: string | ((shown: PausedAction[], left: number) => string),
+    message: string | QuestionBuilder,
     question = false,
     pausedActions: PausedAction[] = [],
   ) => {
@@ -135,9 +140,10 @@ export async function runRecurring(
     const mayShowTitles = ownerId === agentId || p.runByOwner === true;
     const scopeLines = await deleteScopeLines(capped, async (eventId) => (mayShowTitles ? scoped.toolClient(ownerId).getEvent(eventId) : undefined));
     // WP-3596: 답하면 허락되는 쓰기에 일정 지우기가 있으면 그 범위를 앞에 적는다.
-    const compose = (n: number) =>
-      deleteScopeNote(scopeLines.slice(0, n)) +
-      (typeof message === 'function' ? message(capped.slice(0, n), pausedActions.length - n) : message);
+    const compose = (n: number) => {
+      const scope = deleteScopeNote(scopeLines.slice(0, n));
+      return scope + (typeof message === 'function' ? message(capped.slice(0, n), pausedActions.length - n, scope.length) : message);
+    };
     let count = capped.length;
     let textToSend = compose(count);
     while (typeof message === 'function' && count > 0 && textToSend.length > QUESTION_MAX_CHARS) textToSend = compose(--count);
@@ -352,7 +358,8 @@ export async function runRecurring(
   if (paused.length > 0) {
     logTrace('question', snap);
     const question = asking ? (splitQuestion(asking) ?? asking) : '';
-    await report(true, question || note() + pausedFallback(paused), true, paused);
+    const head = note();
+    await report(true, question ? modelQuestion(question) : (shown, left) => head + pausedQuestion(shown, left), true, paused);
     return;
   }
   if (!text) {
@@ -493,10 +500,26 @@ export function looksLikeUnmarkedQuestion(text: string): boolean {
   return hasConfirmEnding(sentence) && !isRhetorical(sentence);
 }
 
-// WP-1313: 멈춘 쓰기는 있는데 모델 답이 비었을 때 대신 남기는 질문 — 무엇을 멈췄는지만 알린다.
-function pausedFallback(paused: PausedAction[]): string {
-  const names = [...new Set(paused.map((a) => a.tool))].join(', ');
-  return `지금 실행이라 되돌릴 수 없는 쓰기(${names})를 하기 전에 멈췄습니다. 진행해도 될까요?`;
+// WP-1313·WP-3621: 코드가 만드는 질문 — 멈춘 쓰기 목록·뺀 수·진행 물음. 모델 답이 비었으면 이것만 남긴다. left 는 글 길이나 20건 상한 때문에 뺀 쓰기 수.
+// 뺀 쓰기를 「처리하지 않는다」고 단정하지 않는다 — 지우기 말고는 도구 이름과 건수만 견주어 코드가 막아 주지 못한다. 다시 실행하라고도 하지
+// 않는다 — 같은 앞쪽 쓰기부터 다시 물어, 이미 보낸 메일을 또 보내게 된다.
+function pausedQuestion(shown: PausedAction[], left: number): string {
+  const leftOut = left > 0 ? `\n- 외 ${left}건은 한 번에 다 묻지 못해 ${LEFT_OUT_NOTICE}. 필요하면 따로 처리해 주세요.` : '';
+  return (
+    `지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n${actionLines(shown)}${leftOut}\n\n` +
+    `진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
+  );
+}
+
+// WP-3621: 모델이 쓴 질문 — 한도나 20건을 넘을 때만 코드가 만든 목록을 앞에 두고, 모델 글은 남는 자리만큼 줄여 뒤에 붙인다. 모델 글을 앞에 두면
+// 잘린 마크다운(닫히지 않은 코드 블록 등)이 목록을 삼킬 수 있다. 모델 글에는 뺀 쓰기도 적혀 있을 수 있어 참고용이라고 밝힌다.
+function modelQuestion(question: string): QuestionBuilder {
+  return (shown, left, used) => {
+    if (left === 0 && used + question.length <= QUESTION_MAX_CHARS) return question;
+    const head = `${pausedQuestion(shown, left)}\n\nAI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)\n\n`;
+    // clip 이 붙이는 「…」 한 글자를 뺀다.
+    return head + clip(question, Math.max(MODEL_QUESTION_MIN_CHARS, QUESTION_MAX_CHARS - used - head.length - 1));
+  };
 }
 
 // WP-3596: 멈춘 일정 지우기의 범위 — 모델이 쓴 질문에 범위가 빠져도 누른 사람이 얼마나 지워지는지 알고 답하게 멈춘 쓰기 기록에서 적는다.
@@ -572,13 +595,9 @@ async function shownEventTitle(eventId: unknown, getEvent: (eventId: number) => 
 const PAUSED_ARGS_SHOWN_CHARS = 200;
 
 // WP-1313: 멈춘 쓰기가 있는 테스트 실행이 중간에 끝났을 때 남기는 질문 — 끝난 사유와 멈춘 쓰기(사람 말 이름·도구 이름·인자 요약)를 적고
-// 진행해도 될지 묻는다. 답하면 이어 처리가 이 쓰기만 허락받아 실행한다. left 는 글 길이나 20건 상한 때문에 뺀 쓰기 수(WP-3621).
+// 진행해도 될지 묻는다. 답하면 이어 처리가 이 쓰기만 허락받아 실행한다.
 export function endedEarlyQuestion(why: string, shown: PausedAction[], left: number): string {
-  const dropped = left > 0 ? `\n- 외 ${left}건은 한 번에 다 묻지 못해 이 질문에서 뺐습니다. 답하셔도 처리하지 않습니다.` : '';
-  return (
-    `실행이 중간에 끝났습니다(${why}). 그 전에 지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
-    `${actionLines(shown)}${dropped}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
-  );
+  return `실행이 중간에 끝났습니다(${why}). 그 전에 ${pausedQuestion(shown, left)}`;
 }
 
 // 확인하지 못한 쓰기 안내에 적는 줄 수·인자 길이 — 뒤에 붙는 질문이 잘리지 않게 짧게.
@@ -615,9 +634,55 @@ function unconfirmedNote(asked: PausedAction[], done: PausedAction[]): string {
 function actionLines(actions: PausedAction[], maxArgs = PAUSED_ARGS_SHOWN_CHARS): string {
   const lines = actions.slice(0, PAUSED_ACTIONS_MAX).map((a) => {
     const label = TEST_GATED_LABELS[a.tool];
-    const args = a.args && Object.keys(a.args).length ? JSON.stringify(a.args) : '';
-    const shown = args.length > maxArgs ? `${args.slice(0, maxArgs)}…` : args;
+    const shown = a.args && Object.keys(a.args).length ? shownArgs(a.args, maxArgs) : '';
     return `- ${label ? `${label} (\`${a.tool}\`)` : `\`${a.tool}\``}${shown ? ` ${shown}` : ''}`;
   });
   return lines.join('\n');
+}
+
+// WP-3621: 인자 요약에서 긴 글을 줄여 보는 길이 — 메일 본문 등을 먼저 끝까지 줄이고, 그래도 넘칠 때만 목록(받는 사람 등)에 적는 개수를 줄인다.
+const ARGS_TEXT_STEPS = [120, 60, 30, 10];
+const ARGS_LIST_STEPS = [Infinity, 10, 5, 3, 2, 1, 0];
+// 이보다 짧은 글(일시 등)은 줄이지 않는다 — 「2026-12-2…」처럼 잘리면 뜻을 잃는다.
+const ARGS_SHORT_CHARS = 30;
+// 긴 글이어도 이 길이까지만 줄이는 값 — 제목과 반복 규칙(얼마나 자주·언제까지인지가 뒤에 온다).
+const ARGS_MIN_CHARS: Readonly<Record<string, number>> = { subject: 30, title: 30, recurrenceRule: 80 };
+
+// 요약에 적는 순서 — 끝에서 잘려도 받는 사람·참석자(목록)와 제목이 먼저 남고, 긴 글이 먼저 잘리게 한다.
+function argRank([key, v]: [string, unknown]): number {
+  if (Array.isArray(v)) return 0;
+  if (key === 'subject' || key === 'title') return 1;
+  return typeof v === 'string' && v.length > ARGS_SHORT_CHARS && !(key in ARGS_MIN_CHARS) ? 3 : 2;
+}
+
+// WP-3621: 인자 요약 — 앞에서부터 자르면 본문이 앞에 올 때 받는 사람이 안 보인다. 가려진 받는 사람에게도 「진행」 한 번에 나가므로 받는 사람을
+// 가장 나중에 줄이고, 줄이면 몇 개가 더 있는지 적는다. 긴 글을 다 줄여도 max 를 넘으면 그 두 배까지 쓴다 — 받는 사람·일정 번호·일시를 가리는 것보다
+// 줄이 길어져 한 질문에 담는 쓰기가 줄어드는 편이 안전하다.
+function shownArgs(args: Record<string, unknown>, max: number): string {
+  const json = JSON.stringify(args);
+  if (json.length <= max) return json;
+  const entries = Object.entries(args).sort((a, b) => argRank(a) - argRank(b));
+  const fit = (list: [string, unknown][], chars: number, items: number) =>
+    JSON.stringify(Object.fromEntries(list.map(([k, v]) => [k, fitValue(v, Math.max(chars, ARGS_MIN_CHARS[k] ?? 0), items)])));
+  for (const chars of ARGS_TEXT_STEPS) {
+    const shown = fit(entries, chars, Infinity);
+    if (shown.length <= max) return shown;
+  }
+  // 목록·제목·짧은 값(번호·일시)이 모두 들 때까지 목록을 줄이고, 긴 글은 남는 자리만큼 적는다.
+  const limit = max * 2;
+  const shortest = Math.min(...ARGS_TEXT_STEPS);
+  const head = entries.filter((e) => argRank(e) < 3);
+  const items = ARGS_LIST_STEPS.find((n) => fit(head, shortest, n).length <= limit) ?? 0;
+  return clip(fit(entries, shortest, items), limit);
+}
+
+// 값 안의 글과 목록을 줄인다 — 수·참거짓은 그대로. 목록의 글(메일 주소·아이디)은 자르지 않는다: 도메인이 가려지면 누구인지 알 수 없다.
+function fitValue(v: unknown, chars: number, items: number): unknown {
+  if (typeof v === 'string') return v.length <= ARGS_SHORT_CHARS ? v : clip(v, chars);
+  if (Array.isArray(v)) {
+    const shown = v.slice(0, items).map((x) => (typeof x === 'string' ? x : fitValue(x, chars, items)));
+    return v.length > items ? [...shown, `외 ${v.length - items}개`] : shown;
+  }
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fitValue(x, chars, items)]));
+  return v;
 }
