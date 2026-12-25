@@ -1603,6 +1603,67 @@ describe('삭제 완료 안내 (WP-2868)', () => {
   })
 })
 
+// 「선택 해제」는 누른 단추가 막대와 함께 사라져 초점이 body 로 떨어진다 — 삭제(WP-2868)처럼 목록 영역으로 되돌린다.
+describe('선택 해제 뒤 초점 (WP-3557)', () => {
+  test('키보드로 「선택 해제」를 누르면 막대가 사라지고 초점이 목록 영역에 있다', async () => {
+    const { user } = await openDrive({
+      folders: [createFolder({ id: 10, name: '문서' })],
+      files: [createFile({ id: 20, name: 'memo.txt' })],
+    })
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByTestId('select-folder-10'))
+    await user.click(screen.getByTestId('select-file-20'))
+    expect(within(screen.getByTestId('bulk-toolbar')).getByText('선택 2개')).toBeInTheDocument()
+
+    screen.getByTestId('bulk-clear').focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('select-folder-10')).not.toBeChecked()
+    expect(screen.getByTestId('select-file-20')).not.toBeChecked()
+    await waitFor(() => expect(screen.getByTestId('drive-dropzone')).toHaveFocus())
+  })
+
+  test('이름으로 거른 채 풀어도 초점이 목록 영역에 있고 거르기는 그대로다', async () => {
+    const { user } = await openDrive({
+      folders: [],
+      files: [createFile({ id: 20, name: 'memo.txt' }), createFile({ id: 21, name: 'other.txt' })],
+    })
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByRole('checkbox', { name: 'memo.txt 선택' }))
+    await user.click(screen.getByTestId('drive-filter-input'))
+    await user.paste('memo')
+    expect(screen.queryByText('other.txt')).not.toBeInTheDocument()
+
+    screen.getByTestId('bulk-clear').focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('drive-filter-input')).toHaveValue('memo')
+    expect(screen.getByText('memo.txt')).toBeInTheDocument()
+    expect(screen.queryByText('other.txt')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('drive-dropzone')).toHaveFocus())
+  })
+
+  test('전체 선택 체크 상자로 풀면 초점은 그 체크 상자에 남는다', async () => {
+    const { user } = await openDrive({
+      folders: [],
+      files: [createFile({ id: 20, name: 'memo.txt' })],
+    })
+    await screen.findByText('memo.txt')
+    const selectAll = screen.getByRole('checkbox', { name: '전체 선택' })
+    selectAll.focus()
+    await user.keyboard(' ')
+    expect(screen.getByTestId('bulk-toolbar')).toBeInTheDocument()
+    await user.keyboard(' ')
+    expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument()
+
+    // 초점 복구 판정이 다 끝날 때(최대 약 400ms)까지 기다린 뒤에도 옮겨지지 않았는지 본다.
+    await flush(500)
+    expect(screen.getByRole('checkbox', { name: '전체 선택' })).toHaveFocus()
+  })
+})
+
 describe('이동 창', () => {
   // WP-2519: 끌어 옮긴 직후 뜬 「되돌리기」 토스트가 남은 채 창으로 같은 항목을 다시 옮기면, 그 되돌리기가 최신 이동을
   // 옛 출발 폴더로 말없이 되돌린다 — 창 이동이 성공하면 끌어 옮기기 토스트를 닫는다(복사는 원본이 그대로라 닫지 않는다).

@@ -247,6 +247,18 @@ test('길게 누르면 선택 모드 — 탭은 선택 토글, 하단 바로 일
   expect(screen.getByTestId('drive-row-more-file-70')).toBeInTheDocument()
 })
 
+test('아래 막대의 「선택 해제」를 누르면 초점이 목록 영역에 있다 (WP-3557)', async () => {
+  const { user } = await open()
+  longPress(screen.getByTestId('drive-row-file-70'))
+  await screen.findByTestId('bulk-toolbar')
+
+  screen.getByTestId('bulk-clear').focus()
+  await user.keyboard('{Enter}')
+
+  await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('drive-dropzone')).toHaveFocus())
+})
+
 // WP-2873: 머리 줄은 체크박스만 눌리지 않는다 — 옆 「전체선택」 글자를 눌러도 전체가 토글되고,
 // 체크박스를 직접 눌러도 한 번만 바뀐다(label 이 두 번 전달하지 않음).
 test('선택 모드 머리 — 「전체선택」 글자를 눌러도 전체가 토글되고 직접 눌러도 한 번만 바뀐다', async () => {
