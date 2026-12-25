@@ -4,7 +4,7 @@
 // 남은 E2E: 홈 배선(@wiring)·다른 화면을 오가는 캐시 갱신(@flow)·그리드 폭·KPI 한 줄(@layout)·터치 태블릿 오터치(@input).
 // 앱 셸 없이 대시보드(Dashboard)만 renderScreen 으로 띄운다 — 알림 인박스는 AppRail 이 그리므로 열림 여부는 InboxContext 로 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { http, type HttpHandler, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import type { PriorityItemsResponse } from '@/api/priorityItems'
@@ -121,15 +121,15 @@ function InboxProbe() {
   return <span data-testid="inbox-probe" data-open={String(open)} />
 }
 
-/** 대시보드를 띄운다. */
-function renderHome(initial: DashboardLayout, data: Data = {}) {
+/** 대시보드를 띄운다. overrides 는 기본 응답보다 먼저 걸리는 핸들러(늦은 응답·실패). */
+function renderHome(initial: DashboardLayout, data: Data = {}, overrides: HttpHandler[] = []) {
   const h = home(initial, data)
   const view = renderScreen(
     <InboxProvider>
       <Dashboard />
       <InboxProbe />
     </InboxProvider>,
-    { handlers: h.handlers },
+    { handlers: [...overrides, ...h.handlers] },
   )
   return { ...view, state: h.state }
 }
@@ -736,7 +736,8 @@ test('합성 — 메일 분류가 꺼져 있으면 회신 필요 CTA 가 뜨고,
   // 새로고침 대신 새 화면으로 다시 띄운다 — dismiss 는 localStorage 로 남아야 한다.
   first.unmount()
   renderHome(layout(['synthesis']))
-  await screen.findByTestId('dashboard-attention')
+  // 메일 요약이 온 뒤에 본다 — 오기 전에는 닫지 않았어도 안내가 없다.
+  await screen.findByRole('link', { name: /^안 읽음 2/ })
   expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
 })
 
@@ -753,33 +754,40 @@ test('합성 — 메일 안내를 키보드로 닫으면 초점이 「먼저 볼
   // 이미 닫은 상태로 다시 열면 초점을 건드리지 않는다.
   first.unmount()
   renderHome(layout(['synthesis']))
-  await screen.findByTestId('dashboard-attention')
+  await screen.findByRole('link', { name: /^안 읽음 2/ })
   expect(document.body).toHaveFocus()
 })
 
-test('합성 — 메일 분류가 켜져 있으면 홈을 열어 안내가 저절로 사라져도 초점을 옮기지 않는다 (WP-3549)', async () => {
+test.each([
+  { active: true, name: '분류가 켜져 있으면 응답 뒤에도 안내가 없다' },
+  { active: false, name: '분류가 꺼져 있으면 응답 뒤에 안내가 뜬다' },
+])('합성 — 메일 요약을 받기 전에는 안내가 없고, $name (WP-3549)', async ({ active }) => {
   localStorage.removeItem('home.mailCta.dismissed')
   const mailGate = gate()
-  // 메일 요약 응답을 게이트로 늦춘다 — 도착 전에는 classifyOn 이 false 라 안내가 먼저 보인다.
-  // renderScreen 이 핸들러를 server.use 로 올리므로, 같은 목록 맨 앞에 넣어 기본 응답보다 먼저 걸리게 한다.
+  // 메일 요약 응답을 게이트로 늦춘다 — 도착 전에는 분류를 켰는지 알 수 없다.
   const gatedMail = http.get(`${API}/me/mail-summary`, async () => {
     await mailGate.promise
-    return HttpResponse.json({ ...baseMail, needsReplyCount: 1, classificationActive: true })
+    return HttpResponse.json({ ...baseMail, needsReplyCount: 1, classificationActive: active })
   })
-  const h = home(layout(['synthesis']))
-  renderScreen(
-    <InboxProvider>
-      <Dashboard />
-      <InboxProbe />
-    </InboxProvider>,
-    { handlers: [gatedMail, ...h.handlers] },
-  )
-  expect(await screen.findByTestId('dashboard-mail-cta')).toBeInTheDocument()
-  mailGate.release()
-  await screen.findByRole('link', { name: /^회신 필요/ })
+  renderHome(layout(['synthesis']), {}, [gatedMail])
+  await screen.findByTestId('dashboard-attention')
   expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
-  // 사용자가 닫은 게 아니므로 초점은 body 에 그대로 둔다.
-  expect(document.body).toHaveFocus()
+  mailGate.release()
+  if (active) {
+    await screen.findByRole('link', { name: /^회신 필요/ })
+    expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
+  } else {
+    expect(await screen.findByTestId('dashboard-mail-cta')).toBeInTheDocument()
+  }
+})
+
+test('합성 — 메일 요약을 처음부터 받지 못하면 안내를 그리지 않는다 (WP-3549)', async () => {
+  localStorage.removeItem('home.mailCta.dismissed')
+  const failedMail = http.get(`${API}/me/mail-summary`, () => new HttpResponse(null, { status: 500 }))
+  renderHome(layout(['synthesis']), {}, [failedMail])
+  // 실패 안내가 보인 뒤에 봐야 「아직 받는 중」과 가려진다.
+  expect(await within(await screen.findByTestId('dashboard-attention')).findByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+  expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
 })
 
 // ── AI 우선순위 위젯 ──────────────────────────────────────────────────────

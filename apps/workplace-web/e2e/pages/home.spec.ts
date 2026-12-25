@@ -326,7 +326,7 @@ test('합성 — 메일 안내를 키보드로 닫으면 「먼저 볼 일」 �
 
   const cta = page.getByTestId('dashboard-mail-cta')
   await expect(cta).toBeVisible()
-  // 안내는 목록보다 먼저 그려진다 — 목록이 온 뒤 눌러야 마지막 Tab 이 갈 곳이 있다.
+  // 안내와 목록은 따로 도착한다 — 목록까지 온 뒤 눌러야 마지막 Tab 이 갈 곳이 있다.
   await expect(page.getByTestId('dashboard-attention-focus')).toBeVisible()
   await cta.getByRole('link', { name: '켜기' }).focus()
   await page.keyboard.press('Tab')
@@ -367,21 +367,26 @@ test('합성 — 낮은 창에서 메일 안내를 키보드로 닫아도 초점
   await expect(heading).toBeInViewport({ ratio: 1 })
 })
 
-test('합성 — 메일 안내를 마우스로 닫으면 「먼저 볼 일」 제목에 초점은 가도 키보드 초점 링은 보이지 않는다 (WP-3549)', { tag: '@input' }, async ({
+test('합성 — 낮은 창에서 메일 안내를 마우스로 닫으면 「먼저 볼 일」 제목에 초점은 가도 화면이 굴러가지 않고 키보드 초점 링은 보이지 않는다 (WP-3549)', { tag: ['@input', '@layout'] }, async ({
   authenticatedPage: page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
+  // 제목이 이미 보이는 큰 창이면 굴려도 차이가 없다 — 제목이 화면 위로 벗어난 낮은 창에서 본다.
+  await page.setViewportSize({ width: 1280, height: 480 })
   await mockWidgets(page)
-  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await mockApi(page, 'GET', '/api/v1/notifications', mentionNotifications())
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis', 'my_tasks', 'notifications', 'recent_chats']))
   await page.goto('/')
 
+  const heading = page.getByRole('heading', { name: /^먼저 볼 일/ })
   const cta = page.getByTestId('dashboard-mail-cta')
-  await expect(cta).toBeVisible()
+  await expect(page.getByTestId('dashboard-attention-focus')).toBeVisible()
+  await cta.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await expect(heading).not.toBeInViewport()
   await cta.getByRole('button', { name: '닫기' }).click()
   await expect(cta).toHaveCount(0)
 
-  const heading = page.getByRole('heading', { name: /^먼저 볼 일/ })
   await expect(heading).toBeFocused()
+  await expect(heading).not.toBeInViewport()
   // 마우스로 누른 뒤의 초점은 :focus-visible 이 아니어야 한다 — 링이 그려지지 않는다.
   expect(await heading.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
 })
