@@ -4,6 +4,7 @@ import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.OutgoingMail;
 import com.workplace.mail.dto.OutgoingMail.AttachmentPart;
 import com.workplace.mail.dto.OutgoingMail.InlineImagePart;
+import com.workplace.mail.util.MailAddresses;
 import com.workplace.mail.util.MailerHeaders;
 import jakarta.activation.DataHandler;
 import jakarta.mail.Message;
@@ -69,9 +70,9 @@ public class MailMimeBuilder {
         };
     msg.setHeader("Message-ID", "<" + mail.messageId() + ">");
     msg.setFrom(fromAddress(account));
-    msg.setRecipients(Message.RecipientType.TO, parse(mail.to()));
+    msg.setRecipients(Message.RecipientType.TO, MailAddresses.toHeaderAddresses(mail.to()));
     if (mail.cc() != null && !mail.cc().isEmpty()) {
-      msg.setRecipients(Message.RecipientType.CC, parse(mail.cc()));
+      msg.setRecipients(Message.RecipientType.CC, MailAddresses.toHeaderAddresses(mail.cc()));
     }
     // Bcc 는 헤더 미설정 — 봉투(envelope)로만 전달(SMTP). Graph 는 MIME 의 To/Cc 만 사용.
     // WP-2029: 기밀 머리말은 MailComposeService.buildMail 이 OutgoingMail.subject 에 이미 붙였다 — 여기서는 그대로 쓴다
@@ -144,7 +145,7 @@ public class MailMimeBuilder {
         };
     msg.setHeader("Message-ID", "<" + mail.messageId() + ">");
     msg.setFrom(fromAddress(account));
-    msg.setRecipients(Message.RecipientType.TO, parse(mail.to()));
+    msg.setRecipients(Message.RecipientType.TO, MailAddresses.toHeaderAddresses(mail.to()));
     msg.setSubject(mail.subject() == null ? "" : mail.subject(), "UTF-8");
     msg.setSentDate(Date.from(mail.sentAt()));
     if (mail.inReplyTo() != null) {
@@ -238,14 +239,5 @@ public class MailMimeBuilder {
     } catch (UnsupportedEncodingException e) {
       throw new MessagingException("발신 주소 구성 실패", e);
     }
-  }
-
-  /** 주소 문자열 목록 → InternetAddress 배열. */
-  private InternetAddress[] parse(List<String> addrs) throws MessagingException {
-    InternetAddress[] out = new InternetAddress[addrs.size()];
-    for (int i = 0; i < addrs.size(); i++) {
-      out[i] = new InternetAddress(addrs.get(i));
-    }
-    return out;
   }
 }

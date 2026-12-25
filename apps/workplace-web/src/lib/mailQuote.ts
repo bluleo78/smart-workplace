@@ -7,7 +7,7 @@
 
 import { formatDateMonthDay, formatMailQuoteDate } from '@/lib/formatters';
 import { collectQuoteInlineImages, type QuoteInlineImage } from '@/lib/mailInlineImages';
-import { recipientFullLabel } from '@/lib/mailRecipients';
+import { decodeAddressHeader, recipientFullLabel } from '@/lib/mailRecipients';
 import { escapeHtml } from '@/lib/utils';
 import type { EmailMessageDetail } from '@/types/mailMessage';
 
@@ -161,7 +161,7 @@ function oneLine(value: string | null | undefined): string {
 function headerFrom(detail: EmailMessageDetail): string {
   const name = oneLine(detail.fromName);
   const address = oneLine(detail.fromAddress);
-  // 주소가 없는 원문(이름만)은 `이름 <>` 가 되지 않게 이름만 쓴다. 나머지는 받는 사람 목록 표기와 같은 recipientFullLabel.
+  // 주소가 없는 원문(이름만)은 `이름 <>` 가 되지 않게 이름만 쓴다. 한 사람뿐이라 따옴표 없는 recipientFullLabel 로 쓴다.
   if (!address) return name;
   return recipientFullLabel({ name: name || null, address });
 }
@@ -170,15 +170,15 @@ function headerFrom(detail: EmailMessageDetail): string {
  * 원문 머리 줄들 — [항목 이름, 값] 을 순서 고정(보낸 사람 → 보낸 날짜 → 받는 사람 → 참조 → 제목)으로 돌려준다.
  * 이 순서가 서버 새 글 추출(NewContentExtractor, HEADER_LOOKAHEAD = 4)이 머리를 알아보는 규칙과 맞는다.
  * 값이 빈 보낸 날짜·받는 사람·참조 줄은 뺀다 — 「참조: 」처럼 빈 값만 있는 줄을 발송하지 않게.
- * 받는 사람·참조는 쉼표로 이은 한 줄 그대로 둔다(자르지 않는다 — 서버 추출이 줄 단위로 머리를 본다). 값 안 공백은 oneLine 으로 모은다.
+ * 받는 사람·참조는 몇 명이든 쉼표로 이은 한 줄로 둔다(자르지 않는다 — 서버 추출이 줄 단위로 머리를 본다). 인코딩된 이름은 풀고(WP-3580), 값 안 공백은 oneLine 으로 모은다.
  */
 function headerLines(detail: EmailMessageDetail): Array<[string, string]> {
   const lines: Array<[string, string]> = [['보낸 사람', headerFrom(detail)]];
   const sentAt = formatMailQuoteDate(detail.sentAt);
   if (sentAt) lines.push(['보낸 날짜', sentAt]);
-  const to = oneLine(detail.toAddresses);
+  const to = oneLine(decodeAddressHeader(detail.toAddresses ?? ''));
   if (to) lines.push(['받는 사람', to]);
-  const cc = oneLine(detail.ccAddresses);
+  const cc = oneLine(decodeAddressHeader(detail.ccAddresses ?? ''));
   if (cc) lines.push(['참조', cc]);
   lines.push(['제목', oneLine(detail.subject)]);
   return lines;

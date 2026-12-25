@@ -115,7 +115,7 @@ describe('replyAllCc', () => {
     ])
   })
 
-  // 서버는 이름을 다시 인코딩하지 않는다 — 풀어서 넘기면 한글이 그대로 나가고, 콜론·괄호가 든 이름은 발송이 거절된다(WP-3537).
+  // 작성창에는 저장된 표기를 그대로 넘긴다(WP-3537) — 서버는 ASCII 뿐인 이름을 손대지 않아 인코딩된 이름이 두 번 인코딩되지 않고 나간다(WP-3580).
   it('인코딩된 이름은 풀지 않고 원문 그대로 넘기고, 작성창에서 다시 나눠도 같다', () => {
     const to = '=?UTF-8?B?7ZmN6ri464+Z?= <hong@example.com>, =?UTF-8?B?7ZmN6g==?=\r\n =?UTF-8?B?uLjrj5k=?= <hong2@example.com>'
     const cc = '=?utf-8?Q?Team=3A_A?= <team@example.com>, =?utf-8?Q?Kim_=28Sales?= <kim@example.com>'
