@@ -157,7 +157,10 @@ public class HomeProposalService {
     Object result = dispatcher.confirm(callerId, row.actionType(), readJson(row.paramsJson()));
     HomeMessageResponse msg =
         sessionService.appendActionResult(
-            callerId, row.sessionId(), ROLE_DONE, "승인 완료: " + row.summary() + resultRef(result));
+            callerId,
+            row.sessionId(),
+            ROLE_DONE,
+            "승인 완료: " + afterFirstLine(row.summary(), resultRef(result)));
     return outcome(row, HomeActionProposalRepository.DONE, null, msg);
   }
 
@@ -167,8 +170,21 @@ public class HomeProposalService {
     transition(row, HomeActionProposalRepository.FAILED, reason);
     HomeMessageResponse msg =
         sessionService.appendActionResult(
-            callerId, row.sessionId(), ROLE_FAILED, "승인 실패: " + row.summary() + " — 사유: " + reason);
+            callerId,
+            row.sessionId(),
+            ROLE_FAILED,
+            // 사유에는 받은 값이 그대로 들어 줄바꿈이 섞일 수 있다 — 요약의 확인 줄처럼 보이지 않게 한 줄로 둔다.
+            "승인 실패: " + afterFirstLine(row.summary(), " — 사유: " + reason.replaceAll("\\s+", " ")));
     return outcome(row, HomeActionProposalRepository.FAILED, reason, msg);
+  }
+
+  /**
+   * 요약의 첫 줄(무엇을 하는지) 바로 뒤에 식별자·사유를 붙인다(WP-3618). 맨 끝에 붙이면 겹친 일정 줄이 있을 때 새 일정의 id 가 겹친 일정의 것처럼 읽히고,
+   * 같은 글이 AI 의 대화 이력에도 들어가 다음 요청에서 다른 일정을 고를 수 있다.
+   */
+  private static String afterFirstLine(String summary, String suffix) {
+    int end = summary.indexOf('\n');
+    return end < 0 ? summary + suffix : summary.substring(0, end) + suffix + summary.substring(end);
   }
 
   private Row requireOwned(long callerId, long proposalId) {

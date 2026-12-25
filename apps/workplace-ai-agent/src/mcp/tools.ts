@@ -1010,11 +1010,15 @@ export function buildTools(
   // #351: propose 공통 — 사이드카에 제안을 NDJSON(줄당 1제안)으로 append.
   // 한 서브에이전트가 동종 비가역 작업을 여러 건 제안하면 run-ai-compose 가 줄 단위로 읽어
   // pending_action 배열로 발행한다. (이전 #333 M4 단일-제안 하드가드는 #351 로 제거.)
+  // WP-3618: 카드가 줄을 살려 그리므로 줄 나눔은 여기서만 만든다. AI 가 쓴 요약(cardSummary)과 서버가 확인해 덧붙이는 줄(lines)을
+  // 따로 받아 각각 한 줄로 만든 뒤 잇는다 — 요약이나 밖에서 온 제목·이름 속 줄바꿈이 「참석자: …」 같은 가짜 줄을 만들지 못하게.
   async function writeProposal(
     actionType: string,
-    summary: string,
+    cardSummary: string,
     params: Record<string, unknown>,
+    lines: string[] = [],
   ): Promise<string> {
+    const summary = [cardSummary, ...lines].map(oneLine).join('\n');
     // #842: 카드 등록 전 사전검증 — 4xx 면 카드를 만들지 않는다.
     await precheckAction(actionType, params);
     // #462 슬라이스4: 브리지가 있으면 호스트 콜백으로 제안 전달(인-프로세스 — 파일 IPC 불필요).
@@ -1061,7 +1065,7 @@ export function buildTools(
       // params 는 zod 추론 타입이라 index signature 가 없어 새 키(conflicts) 할당이 타입 에러가 된다.
       // 충돌을 담을 수 있도록 Record 로 복사해 제안 params 를 구성한다.
       // 확인 카드는 summary 만 보여주므로, 누구를 초대하는지 모델 문구에 맡기지 않고 확정된 이름을 덧붙인다(#852).
-      let finalSummary = resolved.ids ? `${summary}\n참석자: ${resolved.names.join(', ')}` : summary;
+      const lines = resolved.ids ? [`참석자: ${resolved.names.join(', ')}`] : [];
       const proposalParams: Record<string, unknown> = { ...params, attendeeUserIds: resolved.ids };
       try {
         const overlapping = await listConflicts(params.startsAt as string, params.endsAt as string, conflictAttendees(resolved));
@@ -1071,16 +1075,14 @@ export function buildTools(
           // summary 에 충돌 경고 한 줄을 덧붙인다 — 사용자 확인 카드에 노출되는 것은 summary 이므로
           // 카드에서 충돌을 알 수 있게 하려면 (ack 가 아니라) summary 에 넣어야 한다.
           // 같은 제목(예: 같은 참석자 바쁨 여러 구간)은 한 번만 적고 건수는 그대로 둔다.
-          // 제목 속 줄바꿈은 공백으로 — 카드가 줄을 살려 그리므로, 밖에서 온 제목이 「참석자:」 같은 가짜 줄을 만들지 못하게 한다(WP-3618).
-          const titles = [...new Set(overlapping.map((e) => oneLine(e.title)))].join(', ');
-          // finalSummary(참석자 줄 포함)에 이어 붙인다 — summary 에서 다시 만들면 참석자 줄이 사라진다(WP-3618).
-          finalSummary = `${finalSummary}\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
+          const titles = [...new Set(overlapping.map((e) => e.title))].join(', ');
+          lines.push(`[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`);
         }
       } catch {
         // fail-open: 충돌 조회 실패는 무시하고 충돌 정보 없이 제안을 진행한다.
       }
 
-      return await writeProposal('calendar.create_event', finalSummary, proposalParams);
+      return await writeProposal('calendar.create_event', summary, proposalParams, lines);
     },
   };
 
@@ -1275,10 +1277,9 @@ export function buildTools(
       const resolved = await resolveAttendees(attendees, agentId);
       if ('error' in resolved) return resolved.error;
       if (!resolved.ids) return NO_ATTENDEE_TO_ADD;
-      return await writeProposal('calendar.add_attendees', `${summary}\n초대: ${resolved.names.join(', ')}`, {
-        id: eventId,
-        userIds: resolved.ids,
-      });
+      return await writeProposal('calendar.add_attendees', summary, { id: eventId, userIds: resolved.ids }, [
+        `초대: ${resolved.names.join(', ')}`,
+      ]);
     },
   };
 
@@ -1293,10 +1294,9 @@ export function buildTools(
       // 없는 이름·주최자 본인(서버가 조용히 무시)은 카드를 만들지 않는다 — update_event 의 removeAttendees 와 같은 공유 판정(WP-348).
       const r = await resolveAttendeeToRemove(sc, username, agentId);
       if ('error' in r) return r.error;
-      return await writeProposal('calendar.remove_attendee', `${summary}\n제거: ${r.member.name}(${username})`, {
-        id: eventId,
-        userId: r.member.userId,
-      });
+      return await writeProposal('calendar.remove_attendee', summary, { id: eventId, userId: r.member.userId }, [
+        `제거: ${r.member.name}(${username})`,
+      ]);
     },
   };
 
@@ -1330,8 +1330,9 @@ export function buildTools(
       if (error) return error;
       return await writeProposal(
         'project.remove_member',
-        `${summary}\n(${member!.name}(${username}) 이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)`,
+        summary,
         { key: projectKey, userId: member!.userId },
+        [`(${member!.name}(${username}) 이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)`],
       );
     },
   };
@@ -1365,8 +1366,9 @@ export function buildTools(
       }
       return await writeProposal(
         'messaging.leave_channel',
-        `${summary}\n(비공개 채널 '${channel.name ?? channelId}' — 나가면 다시 초대받아야 돌아올 수 있습니다)`,
+        summary,
         { id: channelId },
+        [`(비공개 채널 '${channel.name ?? channelId}' — 나가면 다시 초대받아야 돌아올 수 있습니다)`],
       );
     },
   };
@@ -1397,8 +1399,9 @@ export function buildTools(
             : `하위 이슈 ${children}건도 함께 삭제됩니다. `;
       return await writeProposal(
         'issue.delete',
-        `${summary}\n(${issueKey} "${detail.summary?.title ?? ''}" — ${note}복원할 수 없습니다)`,
+        summary,
         { key: projectKey, number },
+        [`(${issueKey} "${detail.summary?.title ?? ''}" — ${note}복원할 수 없습니다)`],
       );
     },
   };
@@ -1440,9 +1443,7 @@ export function buildTools(
         }
       }
       const note = descendants > 0 ? `하위 페이지 ${descendants}개 포함, ` : '';
-      return await writeProposal('wiki.delete_page', `${summary}\n("${page.title ?? ''}" — ${note}영구 삭제)`, {
-        id: pageId,
-      });
+      return await writeProposal('wiki.delete_page', summary, { id: pageId }, [`("${page.title ?? ''}" — ${note}영구 삭제)`]);
     },
   };
 
