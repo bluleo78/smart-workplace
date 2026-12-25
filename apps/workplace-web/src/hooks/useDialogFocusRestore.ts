@@ -135,6 +135,20 @@ function resolveConnectedTarget(target: HTMLElement | null, container: HTMLEleme
   return current;
 }
 
+/**
+ * 지금 초점이 el 에서 연 메뉴·창 안에 있는지(WP-3566) — 창에서 이어 연 창도 연 요소를 거슬러 올라가 본다.
+ * 연 요소는 onOpenAutoFocus 가 불린 창만 기억한다 — 기억이 없는 창 안이면 거짓이다.
+ */
+export function focusOpenedFrom(el: HTMLElement): boolean {
+  let current = currentRestoreTarget();
+  for (let hop = 0; current && hop <= MAX_OPENER_HOPS; hop++) {
+    if (el.contains(current)) return true;
+    const dialog = current.closest<HTMLElement>(ANY_DIALOG);
+    current = (dialog && dialogOpeners.get(dialog)) ?? null;
+  }
+  return false;
+}
+
 /** 지금 열려 있는 대화상자(대화상자·확인창). 닫히는 중(퇴장 애니메이션, data-state=closed)인 것은 뺀다. */
 const OPEN_DIALOGS = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 

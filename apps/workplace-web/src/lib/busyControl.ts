@@ -22,6 +22,9 @@ export const BUSY_GHOST_ICON_CLASS =
 /** 바탕 없이 테두리만 있는 단추(글자색 foreground) — 글자·테두리만 옅게 하고 호버 바탕도 멈춘다(WP-3561). */
 export const BUSY_BORDERED_CLASS = 'border-border/50 text-foreground/50 hover:bg-transparent'
 
+/** destructive(빨간 채움) 단추 — AlertDialogAction 은 Slot 이 클래스를 이어 붙이기만 해 cn() 으로 이기지 못하므로 ! 로 덮는다(WP-3566). */
+export const BUSY_DESTRUCTIVE_CLASS = 'bg-destructive/50! hover:bg-destructive/50!'
+
 /** 빨간 link 단추 — 바탕·테두리 없이 글자만. */
 export const BUSY_DESTRUCTIVE_LINK_CLASS = 'text-destructive/50 hover:text-destructive/50'
 
@@ -58,10 +61,20 @@ export function preventHeldEnter(e: KeyboardEvent<HTMLElement>): void {
  * @param unavailable 지금은 누를 수 없음(바뀐 것이 없는 「저장」 등) — 저장을 마친 순간 이 상태가 되는 단추는 disabled 로 끄면 초점을 잃는다(WP-3590).
  */
 export function busyPrimaryProps(busy: boolean, unavailable = false) {
+  return busyProps(busy, BUSY_PRIMARY_CLASS, unavailable)
+}
+
+/** 처리하는 동안의 빨간 채움 단추 속성 — busyPrimaryProps 와 같다(WP-3566). */
+export function busyDestructiveProps(busy: boolean) {
+  return busyProps(busy, BUSY_DESTRUCTIVE_CLASS)
+}
+
+/** 채움 단추 공용 — 알림 속성과 반복 Enter 막기는 같고 옅은 색만 단추 종류마다 다르다. */
+function busyProps(busy: boolean, busyClass: string, unavailable = false) {
   return {
     'aria-disabled': busy || unavailable || undefined,
     'aria-busy': busy || undefined,
-    className: busy || unavailable ? cn(busy ? 'cursor-progress' : 'cursor-not-allowed', BUSY_PRIMARY_CLASS) : undefined,
+    className: busy || unavailable ? cn(busy ? 'cursor-progress' : 'cursor-not-allowed', busyClass) : undefined,
     onKeyDown: preventHeldEnter,
   }
 }
