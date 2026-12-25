@@ -9,8 +9,12 @@ export const HEADER_DOCK_ATTR = 'data-ai-header-dock'
 /** HEADER_DOCK_ATTR 를 찾는 선택자 — 문자열을 곳곳에 따로 적지 않는다. */
 export const HEADER_DOCK_SELECTOR = `[${HEADER_DOCK_ATTR}]`
 
-/** 페이지를 덮은 화면(첨부 미리 보기)의 제목 칸 표식(WP-3483) — 덮였는지와, 페이지 헤더가 없는 화면의 제목 자리를 이것으로 안다. */
-export const COVER_TITLE_SELECTOR = '[data-ai-cover-title]'
+/** 페이지를 덮은 화면(첨부 미리 보기)의 제목 칸 표식(WP-3483) — 덮였는지와, 페이지 헤더가 없거나 가려진(modal, WP-3490) 화면의 제목 자리를 이것으로 안다. */
+export const COVER_TITLE_ATTR = 'data-ai-cover-title'
+/** COVER_TITLE_ATTR 를 찾는 선택자 — 문자열을 곳곳에 따로 적지 않는다. */
+export const COVER_TITLE_SELECTOR = `[${COVER_TITLE_ATTR}]`
+/** COVER_TITLE_ATTR 속성의 값(WP-3490) — 옆 패널이 닫힌 채 화면 전체를 덮은 미리 보기. 빈 값("")은 패널을 연 배치다. */
+export const COVER_TITLE_MODAL = 'modal'
 
 export interface HeaderDensityState {
   folded: boolean

@@ -2,7 +2,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { HEADER_DOCK_ATTR } from './headerDensity'
+import { COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
 import { HeaderDensityProvider, useHeaderDensity, useHeaderDensityHeader } from './HeaderDensityContext'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
@@ -432,24 +432,36 @@ describe('HeaderDensityProvider', () => {
   // WP-3483: 미리 보기 때문에 좁아진 단계가 닫은 뒤의 이력 구간(동그라미 268px·헤더 200px)에 걸려 남지 않게 열기 전 단계로 되돌린다.
   describe('미리 보기가 덮었다 걷힐 때(WP-3483)', () => {
     let chipLeft = 0
+    /** 페이지 제목([data-ai-left-group])의 왼쪽 — 미리 보기 제목(0)과 다른 기준을 쓰는지 가를 때만 바꾼다. */
+    let pageLeft = 0
     let cover: HTMLElement | null = null
     // 단계마다 250ms 를 기다린다 — 부하에 흔들리지 않게 가짜 시계로 넘긴다.
-    beforeEach(() => { vi.useFakeTimers(); mockChipLeft() })
+    beforeEach(() => { pageLeft = 0; vi.useFakeTimers(); mockChipLeft() })
     afterEach(() => { cover?.remove(); cover = null; vi.useRealTimers() })
 
-    /** 요소 폭은 모두 32px, 틀의 왼쪽은 chipLeft — 제목 자리 = chipLeft - 16. */
+    /** 요소 폭은 모두 32px, 틀의 왼쪽은 chipLeft, 페이지 제목의 왼쪽은 pageLeft — 제목 자리 = chipLeft - 제목 왼쪽 - 16. */
     function mockChipLeft() {
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-        const left = this.hasAttribute('data-ai-chip') ? chipLeft : 0
+        const left = this.hasAttribute('data-ai-chip') ? chipLeft : this.hasAttribute('data-ai-left-group') ? pageLeft : 0
         return { left, right: left + 32, width: 32 } as DOMRect
       })
     }
     /** 뷰어처럼 제목 칸과 단추 묶음을 품은 상자를 body 에 붙인다. */
-    function openCover(nextChipLeft: number) {
-      cover = document.createElement('div')
-      cover.innerHTML = '<div data-ai-cover-title></div><div data-ai-cover-actions></div>'
+    function coverBox(title: string) {
+      const box = document.createElement('div')
+      box.innerHTML = `<div data-ai-cover-title="${title}"></div><div data-ai-cover-actions></div>`
+      return box
+    }
+    function openCover(nextChipLeft: number, title = '') {
+      cover = coverBox(title)
       document.body.append(cover)
       chipLeft = nextChipLeft
+    }
+    /** 뷰어가 덮은 채 다시 마운트되는 것처럼 상자를 새 상자로 바꿔 끼운다. */
+    function replaceCover(title: string) {
+      const next = coverBox(title)
+      cover!.replaceWith(next)
+      cover = next
     }
     function closeCover(nextChipLeft: number) {
       cover!.remove()
@@ -516,6 +528,57 @@ describe('HeaderDensityProvider', () => {
       chipLeft = 196
       await settled()
       expect(stage()).toBe('false/false/false')
+    })
+
+    it('패널이 닫힌 미리 보기(modal)는 자리가 좁아도 헤더에 넣지 않는다', async () => {
+      chipLeft = 500
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(120, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+      closeCover(500)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
+
+    it('이미 헤더에 들어가 있던 묶음은 modal 미리 보기 위로 나오고, 닫으면 다시 들어간다', async () => {
+      chipLeft = 120
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      openCover(120, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+      closeCover(120)
+      await settled()
+      expect(stage()).toBe('true/true/true')
+    })
+
+    it('modal 미리 보기는 페이지 제목이 아니라 미리 보기 제목으로 잰다', async () => {
+      // 페이지 제목은 200, 미리 보기 제목은 0 에서 시작 — 틀 왼쪽 300 이면 페이지 기준 84(좁음), 미리 보기 기준 284(넉넉).
+      chipLeft = 500
+      pageLeft = 200
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(300, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
+
+    it('미리 보기를 연 채 modal 표식이 빈 값으로 바뀌면(패널 열림) 다시 헤더에 넣는다', async () => {
+      chipLeft = 500
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(120, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+      replaceCover('')
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      replaceCover(COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
     })
 
     it('페이지 헤더가 없으면 미리 보기 제목 자리로 동그라미까지 줄이고, 닫으면 펼친다', async () => {

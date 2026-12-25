@@ -120,8 +120,6 @@ export function AttachmentViewer({
   const mobile = useIsMobile()
   // 모바일 AI 시트 위로 올린 뷰어인지 — 레이어(z-[80])와 index.css 표식이 같은 조건을 쓴다.
   const lifted = mobile && aboveAiSheet
-  // AI 옆 패널이 열린 데스크톱 — 상단 가운데 AI·검색·「?」 묶음이 뷰어 머리 줄 위에 뜨므로 서로 비켜야 한다(WP-3483).
-  const underTopCenter = !aiAware.modal && !mobile
   // 제스처는 폭이 아니라 coarse 포인터 기준 — iPad 가로(≥1024px)는 데스크톱 배치 + 터치 제스처(스펙 §3.2·시안 iPad).
   const coarse = useIsCoarsePointer()
   // 무대(본문 감싸기) — 제스처 리스너·끌기 transform 대상. 콜백 ref 로 state 에 담아 훅이 붙을 시점을 안다.
@@ -602,9 +600,11 @@ export function AttachmentViewer({
               <FileTypeIcon mimeType={item.mimeType} className="h-5 w-5" />
             </div>
             {/* 크기·순번·쪽 메타를 다이얼로그 설명으로 쓴다. */}
-            <ViewerHeaderTitle item={item} meta={meta} clamp={underTopCenter} />
+            {/* AI 옆 패널이 열렸든 닫혔든 상단 가운데 AI·검색·「?」 묶음이 머리 줄 위에 뜬다(WP-3483·WP-3490) — 제목과 단추 줄이 늘 표식을 달아 서로 비켜선다.
+                앱 셸 밖(공유 링크)에는 묶음이 없어 표식을 읽는 곳이 없으므로 아무 영향이 없다. */}
+            <ViewerHeaderTitle item={item} meta={meta} modal={aiAware.modal} />
             {/* 상단 가운데 묶음이 이 단추 앞에서 멈추게 하는 표식(WP-3483, useAiActionsWidth). */}
-            <div className="flex shrink-0 items-center gap-1" data-ai-cover-actions={underTopCenter ? '' : undefined}>
+            <div className="flex shrink-0 items-center gap-1" data-ai-cover-actions="">
               {/* 본문이 머리줄에 내놓는 컨트롤 자리(WP-1282) — 지금은 HTML 스크립트 컨트롤(점검 칩·실행 스위치)이 포털로 들어온다. 비면 자리를 차지하지 않는다. */}
               <div ref={setToolbarSlot} className="flex items-center gap-1 empty:hidden" data-testid="viewer-toolbar-slot" />
               {/* Office 웹 편집(WP-3355) — 편집 주소가 있는 항목(Microsoft 365 의 docx·xlsx·pptx)만. */}
