@@ -347,6 +347,18 @@ class WikiHtmlLockTest extends IntegrationTestBase {
     assertThat(resumed.get("draft").get("pageChangedSince").asBoolean()).isFalse();
   }
 
+  /** 그사이 편집을 시작한 사람이 소유자 자신(다른 창)이면 내 편집 중이라고만 알린다 — 내 잠금에는 다시 누를 「잠금 풀기」가 없다(WP-3506). */
+  @Test
+  void force_release_blocked_by_own_other_window() throws Exception {
+    release(aId, acquireToken(aId)).andExpect(status().isNoContent());
+    String own = acquireToken(ownerId);
+
+    JsonNode refused = json(forceRelease(ownerId, aId).andExpect(status().isConflict()));
+    assertThat(refused.get("errors").get("code").asString()).isEqualTo("HTML_LOCKED");
+    assertThat(refused.get("message").asString()).isEqualTo("내가 다른 창에서 편집 중이라 잠금을 풀지 않았습니다");
+    assertThat(json(heartbeat(ownerId, own, HTML_A, version())).get("mine").asBoolean()).isTrue();
+  }
+
   /**
    * 「잠금 풀기」는 확인 창에 보인 사람의 편집만 끝낸다(WP-3506) — 창을 열어 둔 사이 다른 사람이 편집을 시작했으면 409 로 알리고 그 편집을 남긴다. 지금 쥔
    * 사람을 지정해 다시 풀면 풀린다(임시 저장본은 남는다).

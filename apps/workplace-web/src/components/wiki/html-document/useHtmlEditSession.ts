@@ -165,9 +165,9 @@ export function useHtmlEditSession(
     if (cur && !cur.lost) setEditing({ ...cur, lost: 'lock' })
   }, [setEditing])
 
-  // 잠금 캐시가 아직 이 세션 것이면 「풀림」으로 바꾼다(내가 풀었다) — 그사이 남·다른 창이 가져갔으면 그 상태를 그대로 둔다.
-  const clearOwnLock = useCallback(
-    (s: LockSession) =>
+  // 잠금 캐시가 아직 그 잠금(이 세션, 또는 「잠금 풀기」로 확인한 남의 편집)이면 「풀림」으로 바꾼다 — 그사이 누가 새로 가져갔으면 그 상태를 그대로 둔다.
+  const clearLock = useCallback(
+    (s: Pick<WikiHtmlLockStatus, 'holderId' | 'acquiredAt'>) =>
       qc.setQueryData<WikiHtmlLockStatus>(wikiKeys.htmlLock(pageId), (old) =>
         isSameHtmlLock(old, s) ? UNLOCKED_HTML_LOCK : old,
       ),
@@ -255,10 +255,10 @@ export function useHtmlEditSession(
       void (flushPending(s, cur) ?? Promise.resolve())
         .catch(() => undefined)
         .then(() => wikiApi.releaseHtmlLock(pageId, { keepDraft: true, token: s.token }))
-        .then(() => clearOwnLock(s))
+        .then(() => clearLock(s))
         .catch(() => undefined)
     },
-    [pageId, flushPending, clearOwnLock],
+    [pageId, flushPending, clearLock],
   )
 
   // 끝낼지 정한다(endKeepingDraft 가 화면에 남은 입력을 받은 뒤 부른다) — 편집을 끝내고 내용은 임시 저장본으로 남긴다(잠금만 푼다). 입력이 없을 때·잠금을 잃었을 때·묻는 창을 답 없이 닫을 때.
@@ -419,7 +419,7 @@ export function useHtmlEditSession(
     if (!s) return
     void wikiApi
       .releaseHtmlLock(pageId, { token: s.token })
-      .then(() => clearOwnLock(s))
+      .then(() => clearLock(s))
       .catch((e) => {
         // 권한을 잃은 뒤의 풀기 거절(403·404)은 이미 알린 일이다 — 다시 알리지도, 잠금 상태를 다시 받지도 않는다. 연결 끊김·5xx 는 알린다.
         if (accessLost && isNotFoundOrForbiddenError(e)) return
@@ -446,13 +446,19 @@ export function useHtmlEditSession(
     const s = sessionRef.current
     sessionRef.current = null
     setEditing(null)
-    if (s) clearOwnLock(s)
+    if (s) clearLock(s)
   }
 
   // 「잠금 풀기」(스페이스 소유자) — 확인 창에 보인 사람(holderId)의 잠금만 푼다(WP-3506). 끝나면 지금 상태를 다시 받는다 — 응답이 오는 사이
-  // 남이(또는 같은 사람이 다시) 편집을 시작했을 수 있어 「풀림」으로 단정하지 않는다. 받는 중이던 조회는 버려져 풀기 전 상태가 늦게 덮지도 않는다.
+  // 남이(또는 같은 사람이 다시) 편집을 시작했을 수 있어, 캐시가 보낼 때의 그 잠금일 때만 「풀림」으로 바꾼다. 받는 중이던 조회는 버려져 풀기 전 상태가 늦게 덮지도 않는다.
   const forceRelease = useMutation({
     mutationFn: (holderId: number) => wikiApi.releaseHtmlLock(pageId, { force: true, holderId }),
+    // 보낼 때의 잠금 — 창을 열어 둔 사이 같은 사람이 다시 시작했으면 서버는 그 편집을 푼다(창을 연 때의 잠금과 시각이 다르다).
+    onMutate: () => qc.getQueryData<WikiHtmlLockStatus>(wikiKeys.htmlLock(pageId)),
+    // 아래 다시 받기가 늦거나 실패해도 풀린 편집의 띠가 남아 「편집」을 막지 않게 한다.
+    onSuccess: (_, holderId, sent) => {
+      if (sent?.holderId === holderId) clearLock(sent)
+    },
     onError: (e) => handleApiError(e, '잠금을 풀지 못했습니다'),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(pageId) })

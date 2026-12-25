@@ -5,7 +5,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse, type RequestHandler } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { expect, test, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
@@ -520,6 +520,36 @@ test('풀기 전에 읽힌 잠금 조회가 응답보다 늦게 와도 풀림을
   expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument()
   expect(screen.getByTestId('wiki-html-mode-edit')).toBeEnabled()
 })
+
+for (const [name, answer, atConfirm] of [
+  ['실패해도', () => new HttpResponse(null, { status: 500 }), KIM_HELD],
+  ['오지 않아도', () => delay('infinite'), KIM_HELD],
+  ['실패해도(창을 열어 둔 사이 같은 사람이 다시 시작한 편집)', () => new HttpResponse(null, { status: 500 }), KIM_AGAIN],
+] as const) {
+  test(`푼 뒤의 상태 조회가 ${name} 풀린 편집의 띠가 사라지고 「편집」을 누를 수 있다`, async () => {
+    let released = false
+    let getsAfter = 0
+    const { user, queryClient } = open({
+      handlers: [
+        http.get(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async () => {
+          if (!released) return HttpResponse.json(KIM_HELD)
+          getsAfter++
+          return answer()
+        }),
+        http.delete(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => {
+          released = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await openForceDialog(user)
+    lockedBySse(queryClient, atConfirm)
+    await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+    await waitFor(() => expect(getsAfter).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument())
+    expect(screen.getByTestId('wiki-html-mode-edit')).toBeEnabled()
+  })
+}
 
 test('쥔 사람의 id 를 모르면 「잠금 풀기」를 보이지 않는다 — id 없이 보내면 누구의 잠금이든 풀린다', async () => {
   open({ lock: () => ({ ...KIM_HELD, holderId: null }) })
