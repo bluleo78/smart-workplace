@@ -2,7 +2,7 @@
 // 인박스 — AppRail 하단 종 아이콘 + 안읽음 배지 + Popover 평면 목록.
 // 행 클릭 → 이슈 상세 이동 + 읽음 처리. 헤더 "모두 읽음". 무한스크롤(#610)로 20건 상한 해소.
 import { Bell } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { CountBadge } from '@/components/CountBadge'
 import { useInboxPanel } from '@/components/layout/InboxContext'
@@ -11,8 +11,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useUnreadCount } from '@/hooks/queries/useUnreadCount'
 import { unreadLabel } from '@/hooks/useAppUnreadCounts'
-import { useDialogFocusRestore } from '@/hooks/useDialogFocusRestore'
+import { focusNearest } from '@/hooks/useDialogFocusRestore'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
+import { isToastUi } from '@/lib/browserExtensionUi'
 import { cn } from '@/lib/utils'
 
 import { RAIL_FOCUS_RING } from './appRailModules'
@@ -26,28 +27,40 @@ function InboxPopoverBody({ open, onNavigate }: { open: boolean; onNavigate: () 
   return <InboxList enabled={open} onNavigate={onNavigate} view={view} onViewChange={setView} />
 }
 
-/**
- * 창이 사라질 때 초점이 이미 다른 곳에 있으면 그대로 둔다(WP-3550).
- * 퇴장 애니메이션 동안 사용자가 다른 입력 칸이나 여는 단추를 눌렀을 수 있다 — 옛 연 단추나 종으로 빼앗지 않는다.
- */
-function keepFocusMovedElsewhere(event: Event) {
-  if (!focusLostOrDetached()) event.preventDefault()
-}
-
 export function InboxPanel({ expanded = false }: { expanded?: boolean }) {
   // 오픈 상태는 컨텍스트 공유 — 합성 레이어 '멘션' 셀 등 외부에서도 패널을 열 수 있다.
-  const { open, setOpen } = useInboxPanel()
+  const { open, setOpen, openerRef } = useInboxPanel()
   const { data: unread = 0 } = useUnreadCount()
   // 종이 아닌 단추(홈 「멘션」 칸·알림 위젯 머리말)로 연 창을 Esc 로 닫으면 연 단추로 초점을 돌려준다(WP-3550).
   // Esc 만인 이유 — 행을 눌러 이동하거나 바깥을 눌러 닫는 것은 사용자가 다른 곳을 고른 것이라 끌어오지 않는다.
-  // 돌려주지 않을 때(연 단추가 사라진 경우 포함)는 Radix 기본 동작이 돈다.
-  const closedByEscapeRef = useRef(false)
+  // inToast 는 Esc 를 누른 순간 초점이 토스트에 있었는지 — 닫히는 사이 사용자가 토스트로 옮긴 초점과 가린다.
+  const escapeRef = useRef<{ inToast: boolean } | null>(null)
+  const bellRef = useRef<HTMLButtonElement>(null)
   // 열림 초점 이벤트가 아니라 open 으로 초기화한다 — 퇴장 애니메이션 중 다시 열면 콘텐츠가 남아 있어 그 이벤트가 오지 않는다.
   useEffect(() => {
-    if (open) closedByEscapeRef.current = false
+    if (open) escapeRef.current = null
   }, [open])
-  const wasClosedByEscape = useCallback(() => closedByEscapeRef.current, [])
-  const focusRestore = useDialogFocusRestore(undefined, keepFocusMovedElsewhere, wasClosedByEscape)
+
+  /** 창이 사라질 때 초점을 둘 곳을 정한다. preventDefault 하지 않으면 Radix 기본 동작(종으로)이 돈다. */
+  function restoreFocus(event: Event) {
+    const escape = escapeRef.current
+    // 여기서 비우지 않는다 — 닫히자마자 다시 열면 앞 창의 이 처리가 늦게 돌아, 방금 적은 단추를 지운다.
+    const opener = openerRef.current
+    // 토스트(「보관했습니다」)에 있는 초점은 토스트와 함께 사라지므로, Esc 로 닫았으면 잃은 것으로 본다.
+    const inToast = escape?.inToast && isToastUi(document.activeElement)
+    if (!focusLostOrDetached() && !inToast) {
+      // 퇴장 애니메이션 동안 사용자가 다른 입력 칸이나 여는 단추를 눌렀다 — 빼앗지 않는다.
+      event.preventDefault()
+      return
+    }
+    if (!escape) return
+    // 종도 직접 가리킨다 — 창이 떠 있는 동안 종을 누르면 Radix 는 바깥을 누른 것으로 보고 종으로 돌려주지 않는다.
+    const target = opener?.isConnected ? opener : bellRef.current
+    if (!target) return
+    event.preventDefault()
+    // Esc 로 닫았으니 키보드 사용자다.
+    focusNearest(target, true, false)
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -55,6 +68,7 @@ export function InboxPanel({ expanded = false }: { expanded?: boolean }) {
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
             <button
+              ref={bellRef}
               type="button"
               // 스크린리더가 미읽음 수를 듣도록 접근 이름에 수를 담는다(WP-2607). 0 이면 unreadLabel 이 「알림」 그대로 돌려준다.
               aria-label={unreadLabel('알림', undefined, unread)}
@@ -99,11 +113,10 @@ export function InboxPanel({ expanded = false }: { expanded?: boolean }) {
         className="w-80 p-0"
         data-testid="inbox-panel"
         aria-label="알림"
-        onOpenAutoFocus={focusRestore.onOpenAutoFocus}
-        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
+        onCloseAutoFocus={restoreFocus}
         onEscapeKeyDown={() => {
           // 바깥을 눌러 이미 닫히는 중에 온 Esc 는 「Esc 로 닫힘」이 아니다.
-          if (open) closedByEscapeRef.current = true
+          if (open) escapeRef.current = { inToast: isToastUi(document.activeElement) }
         }}
       >
         {/* 목록부는 모바일 /notifications 와 공유(InboxList) — open 일 때만 조회. */}

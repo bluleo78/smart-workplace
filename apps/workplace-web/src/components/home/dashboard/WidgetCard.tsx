@@ -67,7 +67,7 @@ export function WidgetCard({ entry, body }: { entry: ResolvedEntry; body: ReactN
           {headerInner}
         </Link>
       ) : entry.cfg.type === 'notifications' ? (
-        <button type="button" onClick={() => openInbox()} className={headerClassName}>
+        <button type="button" onClick={(e) => openInbox(e.currentTarget)} className={headerClassName}>
           {headerInner}
         </button>
       ) : (
