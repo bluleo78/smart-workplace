@@ -12,8 +12,16 @@ import java.util.Map;
  * <p>도구 이름이 {@code no_permit} 인 항목은 허락 없음 표지다(WP-3613). 막힌 실행이 멈춘 쓰기 없이 물을 때 실리며, 아무것도 허락하지 않고 이어
  * 처리를 계속 막는다.
  *
+ * <p>정기 회차나 맡긴 사람의 직접 실행처럼 쓰기를 멈추지 않는 뒤 실행을 보낼 때도, API 가 앞선 「지금 실행」 질문의 목록을 이 표지({@link
+ * #NO_PERMIT})로 바꾼다(WP-3622).
+ *
  * @param tool 도구 이름(예: send_mail)
  * @param args 모델이 넘긴 인자 — 이어 처리 지시문이 같은 쓰기를 다시 하도록 보여 주고, ai-agent 가 지우기의 허락을 대조할 때 쓴다. 목록이 너무 크면
  *     API 가 긴 인자부터 빼고 보관한다
  */
-public record RecurringPausedAction(String tool, Map<String, Object> args) {}
+public record RecurringPausedAction(String tool, Map<String, Object> args) {
+
+  /** 아무것도 허락하지 않는 표지(WP-3613·WP-3622) — 도구 이름은 ai-agent 와의 약속이라 바꾸지 않는다. */
+  public static final RecurringPausedAction NO_PERMIT =
+      new RecurringPausedAction("no_permit", null);
+}

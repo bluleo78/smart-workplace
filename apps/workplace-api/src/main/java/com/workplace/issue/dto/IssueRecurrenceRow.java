@@ -28,7 +28,8 @@ import java.time.LocalTime;
  * @param testRunRequestedBy 「지금 실행」을 누른 사람 — 테스트 실행이 남긴 질문에 답할 사람이다
  * @param pendingQuestionAnswerer 답을 기다리는 질문에 답할 사람(WP-1313). 값이 있으면 테스트 실행(또는 그 이어 처리)이 남긴 질문이고,
  *     없으면 정기 회차의 질문이라 반복을 저장한 사람(createdBy)이 답한다
- * @param pendingQuestionActions 테스트 실행이 멈춘 되돌릴 수 없는 쓰기 목록(JSON 배열) — 답을 받은 이어 처리가 이 쓰기만 실행한다
+ * @param pendingQuestionActions 테스트 실행이 멈춘 되돌릴 수 없는 쓰기 목록(JSON 배열) — 답을 받은 이어 처리가 이 쓰기만 실행한다. 쓰기를
+ *     멈추지 않는 뒤 실행을 보내며 허락을 거두면 허락 없음 표지만 든다(WP-3622)
  * @param followUpTestBy 지금 도는 이어 처리가 테스트 질문의 답으로 보낸 것이면 답한 사람, 아니면 null
  * @param queuedAt 회차 시각이 됐는데 같은 AI 의 앞 회차가 끝나기를 기다리기 시작한 시각(WP-1407). 줄에 서지 않았으면 null
  * @param skipHolidays 공휴일·회사 휴무일 건너뛰기를 켰는지(WP-3036) — 켜면 건너뛸 날의 회차를 실행하지 않고 이슈 챗에 건너뜀 글만 남긴다

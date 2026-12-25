@@ -487,6 +487,22 @@ public class IssueRecurrenceRepository {
   }
 
   /**
+   * 테스트 질문의 멈춘 쓰기 허락만 바꾼다(WP-3622) — 질문 글·답할 사람은 그대로라 계속 답할 수 있다. 질문이 없거나 정기 회차가 남긴 질문(답할 사람
+   * null)이면 아무것도 바꾸지 않는다.
+   *
+   * @param actions 새로 둘 목록(JSON 배열)
+   */
+  public void revokeQuestionPermits(long issueId, String actions) {
+    dsl.update(ISSUE_RECURRENCE)
+        .set(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS, actions)
+        .set(ISSUE_RECURRENCE.UPDATED_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .and(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID.isNotNull())
+        .and(ISSUE_RECURRENCE.PENDING_QUESTION_ANSWERER.isNotNull())
+        .execute();
+  }
+
+  /**
    * 답을 기다리는 질문을 비운다 — 기한(7일)이 지난 질문을 답으로 보지 않을 때, 질문 없이 끝난 뒤 회차가 앞선 질문을 낡게 만들 때, 질문 없이 성공한 「지금 실행」이
    * 앞선 테스트 질문을 낡게 만들 때(WP-3620).
    */

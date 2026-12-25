@@ -541,9 +541,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
   @Test
   void 다시_누른_지금_실행이_실패하면_앞선_질문은_남아_답할_수_있다() throws Exception {
     long question = askByRunNow();
-    runNow(owner).andExpect(status().isAccepted());
-    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), false, "메일 계정 연결이 끊겼습니다", false, null)
-        .andExpect(status().isNoContent());
+    failRunNow();
 
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).contains("send_mail");
@@ -605,6 +603,113 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS))
         .contains("delete_event")
         .doesNotContain("send_mail");
+  }
+
+  // ───────────────────────────── 뒤 실행이 나가면 허락을 거둔다(WP-3622) ─────────────────────────────
+
+  @Test
+  void 정기_회차가_질문_없이_성공하면_앞선_지금_실행_질문은_남고_쓰기_허락은_사라진다() throws Exception {
+    long question = askByRunNow();
+    report(dispatchScheduledRun(), true, "보고 메일을 보냈습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ANSWERER)).isEqualTo(owner);
+    assertAnswerHasNoPermit("확인했습니다");
+  }
+
+  @Test
+  void 정기_회차가_실패해도_쓰기_허락은_사라진다() throws Exception {
+    long question = askByRunNow();
+    report(dispatchScheduledRun(), false, "모델 서버가 끊겼습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertAnswerHasNoPermit("보내 줘");
+  }
+
+  @Test
+  void 정기_회차_결과가_오지_않아도_쓰기_허락은_사라진다() throws Exception {
+    long question = askByRunNow();
+    dispatchScheduledRun();
+    // 결과 대기 시간(40분)이 지난 것으로 만든다 — 이미 메일을 보냈을 수도 있다.
+    dsl.update(ISSUE_RECURRENCE)
+        .set(
+            ISSUE_RECURRENCE.LAST_RUN_AT,
+            Instant.now().minus(41, ChronoUnit.MINUTES).atOffset(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+    recurrenceService.runDue(Instant.now());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_RUN_ID)).isNull();
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertAnswerHasNoPermit("보내 줘");
+  }
+
+  @Test
+  void 맡긴_사람의_직접_실행이_실패로_끝나도_앞선_질문의_쓰기_허락은_사라진다() throws Exception {
+    long question = askByRunNow();
+    saveSchedule("FREQ=MANUAL");
+    failRunNow();
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertAnswerHasNoPermit("보내 줘");
+  }
+
+  @Test
+  void 멈춘_쓰기_없이_물은_직접_실행_질문도_뒤_실행이_나가면_허락_없음_표지가_생긴다() throws Exception {
+    saveSchedule("FREQ=MANUAL");
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "메일을 보낼까요?", true, null)
+        .andExpect(status().isNoContent());
+    failRunNow();
+
+    assertAnswerHasNoPermit("보내 줘");
+  }
+
+  @Test
+  void 직접_실행이_도는_중에_매일로_바꿔도_실패_뒤_쓰기_허락은_없다() throws Exception {
+    askByRunNow();
+    saveSchedule("FREQ=MANUAL");
+    runNow(owner).andExpect(status().isAccepted());
+    saveSchedule("FREQ=DAILY");
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), false, "메일 계정 연결이 끊겼습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertAnswerHasNoPermit("보내 줘");
+  }
+
+  @Test
+  void 다른_구성원이_누른_직접_실행이_실패하면_앞선_질문의_허락은_남는다() throws Exception {
+    askByRunNow();
+    saveSchedule("FREQ=MANUAL");
+    // 이 개인 작업은 주인만 누를 수 있어, 맡긴 사람을 다른 사람으로 바꿔 owner 를 「맡긴 사람이 아닌 구성원」으로 만든다.
+    long other = withMembership(TestFixtures.createHuman(dsl));
+    dsl.update(ISSUE_RECURRENCE)
+        .set(ISSUE_RECURRENCE.CREATED_BY, other)
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+    failRunNow();
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).contains("send_mail");
+  }
+
+  @Test
+  void 건너뛴_회차는_앞선_질문의_허락을_거두지_않는다() throws Exception {
+    askByRunNow();
+    var skipping = new HashMap<String, Object>();
+    skipping.put("rrule", "FREQ=DAILY");
+    skipping.put("time", "09:00");
+    skipping.put("skipHolidays", true);
+    call(put(path()).content(om.writeValueAsString(skipping)), owner).andExpect(status().isOk());
+    // 2027-02-08(월)은 마이그레이션 기본 표의 설날이다.
+    setNextRunAt(Instant.parse("2027-02-08T00:00:00Z"));
+
+    assertThat(recurrenceService.runDue(Instant.parse("2027-02-08T00:01:00Z"))).isZero();
+
+    assertThat(row().get(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant())
+        .isAfter(Instant.parse("2027-02-08T00:00:00Z"));
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).contains("send_mail");
   }
 
   // ───────────────────────────── 대기 시간 초과·삭제 ─────────────────────────────
@@ -675,6 +780,38 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
             List.of(Map.of("tool", "send_mail")))
         .andExpect(status().isNoContent());
     return row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID);
+  }
+
+  /** 회차 시각이 된 것으로 만들어 정기 회차를 보내고 그 실행 id 를 돌려준다. */
+  private String dispatchScheduledRun() {
+    setNextRunAt(Instant.now().minusSeconds(60));
+    assertThat(recurrenceService.runDue(Instant.now())).isEqualTo(1);
+    return row().get(ISSUE_RECURRENCE.PENDING_RUN_ID);
+  }
+
+  private void saveSchedule(String rrule) throws Exception {
+    call(put(path()).content(req(rrule, "08:00")), owner).andExpect(status().isOk());
+  }
+
+  /** 「지금 실행」을 누르고 그 실행을 실패로 끝낸다. */
+  private void failRunNow() throws Exception {
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), false, "메일 계정 연결이 끊겼습니다", false, null)
+        .andExpect(status().isNoContent());
+  }
+
+  /**
+   * 남은 질문에 답하면 이어 처리는 나가되 허락 없음 표지만 싣는다(WP-3622) — null·빈 목록이면 ai-agent 가 직접 실행 + 맡긴 사람을 「막지 않음」으로
+   * 본다.
+   */
+  private void assertAnswerHasNoPermit(String answer) throws Exception {
+    chat(owner, answer);
+    assertThat(followUpEvents()).hasSize(1);
+    var f = followUpEvents().get(0);
+    assertThat(f.test()).isTrue();
+    assertThat(f.followUp().permittedActions())
+        .extracting(a -> a.tool())
+        .containsExactly("no_permit");
   }
 
   private ResultActions runNow(long as) throws Exception {
