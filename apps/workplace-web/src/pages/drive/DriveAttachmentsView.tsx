@@ -10,6 +10,7 @@ import { DriveThumbnail } from '@/components/drive/DriveThumbnail'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { SearchInput } from '@/components/ui/search-input'
@@ -29,6 +30,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { mimeToCategory } from '@/lib/fileCategory'
 import { formatFileSize } from '@/lib/formatters'
 import { LABEL_COLORS } from '@/lib/labelColors'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -171,10 +173,13 @@ export function DriveAttachmentsView() {
         {!isMobile && search}
       </div>
 
-      {/* 본문 — 로딩/빈상태/목록. 그룹 띠(배경·구분선)가 끝까지 닿도록 본문 여백을 비우고 행이 pageGutterClass 를 갖는다.
+      {/* 본문 — 실패/로딩/빈상태/목록. 그룹 띠(배경·구분선)가 끝까지 닿도록 본문 여백을 비우고 행이 pageGutterClass 를 갖는다.
           스크롤 요소는 무한 스크롤 sentinel 의 root(scrollRef). */}
       <Page.Body scrollRef={setScrollEl} inset={false}>
-        {isLoading ? (
+        {/* 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881, lib/queryFailure). */}
+        {failedWithoutData(query) ? (
+          <LoadErrorState title="첨부를 불러오지 못했습니다" queries={[query]} testId="drive-attachments-error" />
+        ) : isLoading ? (
           <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
             불러오는 중…
           </div>
