@@ -270,6 +270,64 @@ for (const width of [1280, 1024]) {
   }
 }
 
+// 패널을 가장 넓게(600px) 끈 1024px 창은 본문이 221px 라 메뉴(224px)도 「업로드」도 그대로는 들어가지 않는다(WP-3429 리뷰 후속).
+// 500px(본문 281px)은 「업로드」를 옮겨 폴더 이름 자리를 남기는 폭, 400px(344px)은 「업로드」가 아이콘으로 머리 줄에 남는 폭이다.
+for (const { panelWidth, uploadInMenu } of [
+  { panelWidth: 600, uploadInMenu: true },
+  { panelWidth: 500, uploadInMenu: true },
+  { panelWidth: 400, uploadInMenu: false },
+]) {
+  test(`1024px 창에서 AI 옆 패널을 ${panelWidth}px 로 넓혀도 ⋯ 메뉴와 「업로드」가 잘리지 않는다(WP-3429)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+    const folder = sharePointFolder({
+      folder: sharePointItem({ id: 'ROOT', name: 'Documents', folder: true, childCount: 0, size: null, mimeType: null, webUrl: HEADER_SOURCES[0].webUrl }),
+    })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', getJson(folder))
+    await page.goto('/drive/m365/drives/b!t1')
+    const upload = page.getByTestId('drive-m365-upload')
+    await expect(upload).toBeVisible()
+    await openAiPanel(page)
+    const panel = page.getByTestId('ai-side-panel')
+    const [handle, before] = await Promise.all([boxOf(page.getByTestId('ai-resize-handle')), boxOf(panel)])
+    const x = handle.x + handle.width / 2
+    await page.mouse.move(x, 400)
+    await page.mouse.down()
+    await page.mouse.move(x - (panelWidth - before.width), 400, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.abs((await boxOf(panel)).width - panelWidth)).toBeLessThanOrEqual(2)
+
+    const header = page.getByTestId('page-header')
+    const more = header.getByTestId('mobile-header-more')
+    const menu = header.getByTestId('mobile-header-more-menu')
+    await expect(more).toBeVisible()
+    await expect(menu.getByTestId('drive-m365-upload')).toHaveCount(uploadInMenu ? 1 : 0)
+    if (!uploadInMenu) {
+      await expect(async () => expectInside(upload, header, 0.5)).toPass()
+      await upload.click({ trial: true })
+    }
+    await expect(async () => expectInside(more, header, 0.5)).toPass()
+    // 가장 넓힌 600px 에서는 이름 자리까지는 나오지 않는다 — 지금 라이브러리는 사이드바가 알린다.
+    if (panelWidth < 600) await expect.poll(async () => (await page.getByTestId('drive-m365-crumb-root').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40)
+
+    await more.click()
+    const [head, box] = await Promise.all([boxOf(header), boxOf(menu)])
+    expect(box.x, '메뉴 왼쪽').toBeGreaterThanOrEqual(head.x)
+    expect(box.x + box.width, '메뉴 오른쪽').toBeLessThanOrEqual(head.x + head.width)
+    for (const name of ['새 폴더', 'SharePoint에서 열기', ...(uploadInMenu ? ['업로드'] : [])]) {
+      const item = menu.getByRole('menuitem', { name })
+      await expect(item).toBeInViewport({ ratio: 1 })
+      await item.click({ trial: true })
+    }
+    if (uploadInMenu) {
+      // 단추가 ⋯ 안으로 옮겨 가도 파일 고르기가 열린다(입력은 머리 줄에 그대로 있다).
+      const chooser = page.waitForEvent('filechooser')
+      await menu.getByRole('menuitem', { name: '업로드' }).click()
+      await chooser
+    }
+  })
+}
+
 test('원본 주소가 없는 폴더도 AI 옆 패널을 연 1024px 에서 「새 폴더」가 ⋯ 안에 접힌다(WP-3429)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1024, height: 800 })
   await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))

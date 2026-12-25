@@ -57,6 +57,9 @@ const inlineClass = cn(
   '[&_:is(button,a)[aria-disabled=true]:not(.text-destructive)]:text-primary/50',
 )
 
+/** 메뉴를 머리 줄 안으로 밀어 넣을 때 양 끝에 남기는 틈(px). */
+const EDGE_GAP = 8
+
 export function MobileHeaderMore({
   children,
   label = '더보기',
@@ -107,6 +110,32 @@ export function MobileHeaderMore({
     mo.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'disabled', 'href'] })
     return () => mo.disconnect()
   }, [])
+
+  // 열린 메뉴를 머리 줄 폭 안에 둔다(WP-3429) — 데스크톱에서 옆 패널을 넓히면 본문이 메뉴(224px)만큼 좁아져 왼쪽이 본문 경계에서 잘렸다.
+  // 평소에는 ⋯ 의 오른쪽 끝에 맞추고(right-0), 왼쪽으로 넘칠 때만 그만큼 오른쪽으로 민다. 머리 줄보다 넓으면 폭도 줄인다.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const root = ref.current
+    const header = root?.closest('header')
+    if (!open || inline || !panel || !header) return
+    const fit = () => {
+      // 앞서 준 값을 걷고 제자리에서 다시 잰다 — 열린 채 폭이 바뀌어도 쌓이지 않게.
+      panel.style.right = ''
+      panel.style.maxWidth = ''
+      const bounds = header.getBoundingClientRect()
+      const room = bounds.width - EDGE_GAP * 2
+      if (room <= 0) return
+      if (panel.offsetWidth > room) panel.style.maxWidth = `${room}px`
+      const overflow = bounds.left + EDGE_GAP - panel.getBoundingClientRect().left
+      if (overflow > 0) panel.style.right = `${-overflow}px`
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(header)
+    // 머리 줄 폭이 그대로여도 옆 단추가 생기거나 없어지면 ⋯ 가 움직인다 — ⋯ 를 담은 묶음의 폭도 본다.
+    if (root?.parentElement) ro.observe(root.parentElement)
+    return () => ro.disconnect()
+  }, [open, inline])
 
   // 키보드로 열었으면 첫 항목으로 포커스 — 패널이 display:flex 로 바뀐 뒤(이펙트 시점)라 포커스가 먹는다.
   useEffect(() => {
