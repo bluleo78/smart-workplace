@@ -22,4 +22,13 @@ public interface LoginSessionPort {
    * @throws RuntimeException 끝난 세션이면 auth 의 {@code InvalidTokenException}(401)
    */
   void lockAndRequireAlive(UUID sessionId);
+
+  /**
+   * 끝난 세션이면 던진다. 잠그지 않으므로 트랜잭션 밖(요청 인터셉터)에서도 부를 수 있다(WP-3543). 확인 뒤에 끊기는 것까지 막아야 하면 {@link
+   * #lockAndRequireAlive} 를 쓴다.
+   *
+   * @param sessionId access 토큰의 세션 id({@code sid})
+   * @throws RuntimeException 끝난 세션이면 auth 의 {@code InvalidTokenException}(401)
+   */
+  void requireAlive(UUID sessionId);
 }

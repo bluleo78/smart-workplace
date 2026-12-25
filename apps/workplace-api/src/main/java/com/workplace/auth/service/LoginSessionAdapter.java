@@ -31,7 +31,20 @@ public class LoginSessionAdapter implements LoginSessionPort {
   @Transactional(propagation = Propagation.MANDATORY)
   public void lockAndRequireAlive(UUID sessionId) {
     if (!lockAndCheckAlive(sessionId)) {
-      throw new InvalidTokenException("종료된 로그인 세션입니다. 다시 로그인해 주세요.");
+      throw ended();
     }
+  }
+
+  /** 잠금 없이 생존만 본다(WP-3543) — 트랜잭션을 요구하지 않고, 호출자 트랜잭션이 있으면 그 안에서 읽는다. */
+  @Override
+  public void requireAlive(UUID sessionId) {
+    if (!refreshTokenRepository.existsLiveTokenInFamily(sessionId)) {
+      throw ended();
+    }
+  }
+
+  /** 끝난 세션 거절(401) — 잠그는 확인과 안 잠그는 확인이 같은 예외·문구를 쓴다. */
+  private static InvalidTokenException ended() {
+    return new InvalidTokenException("종료된 로그인 세션입니다. 다시 로그인해 주세요.");
   }
 }
