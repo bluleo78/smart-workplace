@@ -32,6 +32,9 @@ const detail = {
   calendarInvite: null,
 };
 
+// 평문 원문 인용 pre 의 여는 태그 — 발송 메일에도 실리므로 줄바꿈 스타일을 인라인으로 단정한다.
+const TEXT_PRE = '<pre style="white-space:pre-wrap; word-break:break-word; font-family:inherit">';
+
 describe('unwrapMailHtml', () => {
   it('완전 문서를 body 내부 fragment 로 언랩한다', () => {
     const out = unwrapMailHtml(
@@ -212,8 +215,20 @@ describe('buildQuote — 답장', () => {
 
   it('bodyHtml 이 없으면 bodyText 를 escape 해 pre 로 감싸 머리 아래 둔다', () => {
     const q = buildQuote({ ...detail, bodyText: 'a < b & c' }, 'reply');
-    expect(q.html).toContain('<pre>a &lt; b &amp; c</pre>');
-    expect(q.html.indexOf('<b>제목:</b>')).toBeLessThan(q.html.indexOf('<pre>'));
+    expect(q.html).toContain(`${TEXT_PRE}a &lt; b &amp; c</pre>`);
+    expect(q.html.indexOf('<b>제목:</b>')).toBeLessThan(q.html.indexOf(TEXT_PRE));
+  });
+
+  // 긴 문단은 폭에 맞춰 접히되, 원문의 줄바꿈·들여쓰기는 pre 로 유지해야 한다 (WP-3519)
+  it.each(['reply', 'forward'] as const)('평문 원문은 %s 에서 줄바꿈 스타일을 인라인으로 싣고 줄·들여쓰기를 그대로 둔다', (mode) => {
+    const q = buildQuote({ ...detail, bodyText: '첫 줄\n  둘째 줄' }, mode);
+    expect(q.html).toContain(`${TEXT_PRE}첫 줄\n  둘째 줄</pre>`);
+    expect(q.text.endsWith('첫 줄\n  둘째 줄')).toBe(true);
+  });
+
+  it('bodyHtml 안의 pre 는 원문 서식이라 건드리지 않는다', () => {
+    const q = buildQuote({ ...detail, bodyHtml: '<pre>code</pre>' }, 'reply');
+    expect(q.html).toContain('<pre>code</pre>');
   });
 
   it('원문 본문이 아예 없으면 머리만 붙는다', () => {
