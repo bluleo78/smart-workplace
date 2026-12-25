@@ -83,4 +83,15 @@ test.describe('메일 옮기기 메뉴 — 데스크톱(WP-962)', () => {
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/messageId=11/)
   })
+
+  // WP-3560 별표 보기에서 별을 끄면 행과 별이 함께 사라진다 — 초점은 다음 행이 받는다.
+  test('별표 보기에서 키보드로 별 끄기 → 초점이 다음 행으로 이어진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await openThree(page)
+    await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [10, 11].map((id) => summary({ id, seen: true, flagged: true })))
+    await mockApi(page, 'PUT', '/api/v1/mail/messages/10/flag', {})
+    await page.goto('/mail/1?flagged=true')
+    await page.getByTestId('mail-row-star-10').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('mail-row-open-11')).toBeFocused()
+  })
 })

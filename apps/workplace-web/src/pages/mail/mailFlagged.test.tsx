@@ -509,3 +509,49 @@ test('WP-3560 별표 보기의 하나뿐인 메일 삭제 → 초점은 빈 상�
   await user.keyboard('{Enter}')
   await waitFor(() => expect(screen.getByTestId('mail-flagged-empty')).toHaveFocus())
 })
+
+test('WP-3560 별표 보기에서 행의 별을 끄면 초점은 다음 행, 마지막 행이면 앞 행, 하나뿐이면 빈 상태 안내', async () => {
+  const { handlers } = flaggedServer([...ROWS, summary({ id: 12, seen: true, flagged: true, subject: '셋째 별표' })])
+  renderMail('/mail/1?flagged=true', { handlers })
+  const user = userEvent.setup()
+  const unstar = async (id: number) => {
+    const star = await screen.findByTestId(`mail-row-star-${id}`)
+    act(() => star.focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId(`mail-row-${id}`)).not.toBeInTheDocument())
+  }
+  await unstar(10)
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  await unstar(12)
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  await unstar(11)
+  await waitFor(() => expect(screen.getByTestId('mail-flagged-empty')).toHaveFocus())
+})
+
+test('WP-3560 별 끄기가 곧바로 실패해 행이 돌아와도 초점은 목록 행에 남는다', async () => {
+  flagFailNow.on = true
+  const { handlers } = flaggedServer(ROWS)
+  renderMail('/mail/1?flagged=true', { handlers })
+  const user = userEvent.setup()
+  const star = await screen.findByTestId('mail-row-star-10')
+  act(() => star.focus())
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText(/별표를 바꾸지 못했습니다/)).toBeInTheDocument()
+  expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
+  await wait(100)
+  expect(document.activeElement?.getAttribute('data-testid')).toMatch(/^mail-row-(open|star)-/)
+})
+
+test('WP-3560 다른 메일을 연 채 별을 꺼도 초점은 다음 행이고 상세는 그대로', async () => {
+  const { handlers } = flaggedServer(ROWS)
+  renderMail('/mail/1?flagged=true&messageId=11', {
+    handlers: [...handlers, http.get('/api/v1/mail/messages/11', () => HttpResponse.json(detail({ id: 11, seen: true, flagged: true })))],
+  })
+  const user = userEvent.setup()
+  await screen.findByTestId('mail-detail')
+  const star = await screen.findByTestId('mail-row-star-10')
+  act(() => star.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  expect(screen.getByTestId('mail-detail')).toBeInTheDocument()
+})

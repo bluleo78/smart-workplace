@@ -1479,6 +1479,9 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // WP-962 보관·옮기기·삭제 대기 중인 메일은 숨긴다 — 유지 스냅샷·열린 행이 되살리지 않게 합친 뒤에 거른다.
   // (WP-1742 별표 보기의 보관·옮기기는 숨김 집합에 넣지 않는다 — startMove.)
   const movingIds = useMailMoveHidden()
+  // WP-3560 완전히 지운 메일도 목록을 다시 받기 전에 숨긴다 — 남아 있으면 이어받은 초점이 재조회 때 행과 함께 사라진다.
+  // 캐시에서 빼지 않는 까닭: 꽉 찬 페이지가 줄면 다음 페이지가 없는 것으로 판정된다(nextMailCursor).
+  const [erasedIds, setErasedIds] = useState<ReadonlySet<number>>(() => new Set())
   // WP-1742 별표 보기의 보관·옮기기 대기 중(숨기지 않는) 행의 목적지 메일함 값 — 읽을 때 얹는다(아래 messages·rowMove).
   // 서버 목록·유지 스냅샷·열린 행 스냅샷을 각각 고치지 않고 합친 행에 덮어써 세 곳 모두에 닿게 하고, 실행 취소·실패면 대기열이 값을 떼어
   // 원래 메일함으로 돌아간다. 캐시를 고치면 대기 중 재조회가 옛 메일함 값으로 덮는다(lib/mailMoveQueue).
@@ -1487,9 +1490,9 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   const messages = useMemo(() => {
     const merged = mergeKeptRows(fetchedMessages, withOpenRow(keptRows, openRow))
     const patched = movePatches.size === 0 ? merged : merged?.map((m) => withMovePatch(m, movePatches))
-    if (movingIds.size === 0 && !flaggedView) return patched
-    return patched?.filter((m) => !movingIds.has(m.id) && (!flaggedView || m.flagged))
-  }, [fetchedMessages, keptRows, openRow, movingIds, flaggedView, movePatches])
+    if (movingIds.size === 0 && erasedIds.size === 0 && !flaggedView) return patched
+    return patched?.filter((m) => !movingIds.has(m.id) && !erasedIds.has(m.id) && (!flaggedView || m.flagged))
+  }, [fetchedMessages, keptRows, openRow, movingIds, erasedIds, flaggedView, movePatches])
   // 유지 집합의 한 행을 넣거나 바꾼다(키가 바뀐 뒤 늦게 와도 새 보기에 새지 않게 현재 키로 쓴다).
   // WP-2982 같은 대화의 옛 사본은 뺀다(withKeptRow) — 대화마다 지금 사본 하나만 남아 서버가 대화를 빼도 한 줄로 되살아난다.
   const putKept = (id: number, row: EmailMessageSummary) =>
@@ -1654,7 +1657,8 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
   // WP-3019 상세가 닫힌 뒤 초점을 받을 행(null 이면 목록 영역 → 빈 상태). 상세가 실제로 닫힌 렌더 뒤에 한 번 쓰고 비운다.
   // WP-3560 openId 는 예약 때 읽기 창에 열려 있어도 되는 메일 — 행 작업은 다른 메일을 연 채로도 초점을 옮긴다(상세 닫기 예약은 null).
-  const [closeFocus, setCloseFocus] = useState<{ rowId: number | null; closedId: number; key: string; openId: number | null } | null>(null)
+  // leaving 이면 closedId 행이 목록에서 빠진 뒤에 옮긴다 — 별 끄기의 낙관 갱신은 다음 프레임보다 늦을 수 있다.
+  const [closeFocus, setCloseFocus] = useState<{ rowId: number | null; closedId: number; key: string; openId: number | null; leaving?: boolean } | null>(null)
   // 직전 렌더의 열린 메일 — 닫혔다가(null) 다시 열리는 순간을 렌더 중에 알아챈다.
   const [prevSelectedId, setPrevSelectedId] = useState(selectedId)
   /**
@@ -1675,6 +1679,13 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   }
   const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false) => {
     setCloseFocus({ rowId: pickCloseFocusRow(order, closedId, removed, bundleStays), closedId, key: closeFocusKey, openId: null })
+  }
+  /**
+   * WP-3560 목록 행의 단추·메뉴로 한 작업이 초점 받을 행을 예약한다 — 읽기 창에 다른 메일이 열려 있어도(openId) 옮긴다.
+   * fromRow 는 작업한 행, leaving 은 그 행이 빠지기를 기다릴지. 실제 이동은 아래 effect 가 하고, 그 사이 사용자가 옮긴 초점은 건드리지 않는다.
+   */
+  const focusAfterRowAction = (rowId: number | null, fromRow: number, leaving = false) => {
+    setCloseFocus({ rowId, closedId: fromRow, key: closeFocusKey, openId: selectedId, leaving })
   }
   // 상세 닫기 공통 — 실제로 닫혔을 때만 받을 행을 예약한다(뒤로·Esc·명시적 닫기 모두).
   const closeDetail = (id: number | null, removed = false) => {
@@ -1704,6 +1715,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     // 서버 메일함은 끊긴 동안 초점을 이어 줄 단추 없이 빈 상태만 있으므로 목록을 받을 때까지 기다린다.
     // WP-3560 열린 메일이 남아 있으면 기다린다 — 행 작업 예약의 openId 만 예외다.
     if (!closeFocus || (selectedId != null && selectedId !== closeFocus.openId) || (!listFailed && !(listInterrupted && !folderView) && (listLoading || listPending))) return
+    if (closeFocus.leaving && visibleOrder.includes(closeFocus.closedId)) return
     // 목록이 그려진 뒤(다음 프레임)의 DOM 에서 찾는다. 열기 단추는 outline-none 이라 마우스 사용자에게 링이 생기지 않는다.
     const frame = requestAnimationFrame(() => {
       setCloseFocus(null)
@@ -1718,7 +1730,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
       else focusListOrEmpty()
     })
     return () => cancelAnimationFrame(frame)
-  }, [closeFocus, selectedId, listLoading, listPending, listFailed, listInterrupted, folderView])
+  }, [closeFocus, selectedId, listLoading, listPending, listFailed, listInterrupted, folderView, visibleOrder])
   /**
    * 상세의 "안읽음으로 표시" — 안읽음 처리 후 상세를 닫고 목록으로 돌아간다(스펙 §C 상세 동작).
    * 목록 행·작업 시트의 전환은 열린 메일이어도 상세를 그대로 둔다(조회가 읽음 처리하지 않으므로 닫을 필요가 없다, WP-214).
@@ -1764,10 +1776,12 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
    * 별표 보기에서 별을 끄면 행이 목록에서 빠지므로(messages 거르기) 「별표를 해제했습니다 · 실행 취소」 토스트를 띄운다.
    * 실행 취소는 별을 다시 켠다(PUT flagged:true) — 옮기기처럼 요청을 미루지 않는 까닭은 별표가 메일 서버 플래그와 바로 맞아야 하고,
    * 다시 켜는 것으로 완전히 되돌릴 수 있어서다. 다시 켜면 낙관 갱신·별표 목록 재조회로 행이 돌아온다.
+   * WP-3560 fromListRow 는 목록 행의 별을 눌렀는지 — 별표 보기에서 끄면 행과 별이 함께 사라져 초점이 body 로 떨어지므로 이웃 행을 예약한다.
    */
-  const toggleFlagFromView = (id: number, flagged: boolean) => {
+  const toggleFlagFromView = (id: number, flagged: boolean, fromListRow = false) => {
     const done = applyFlag(id, flagged)
     if (!flaggedView || flagged) return
+    if (fromListRow) focusAfterRowAction(pickCloseFocusRowId(visibleOrder, id, true), id, true)
     const toastId = toast.success('별표를 해제했습니다', {
       testId: 'mail-unflag-toast',
       duration: UNDO_DELETE_DELAY_MS,
@@ -1778,7 +1792,10 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     // 곧바로 내리면 아직 없는 토스트에 걸려 사라지고 토스트가 duration 동안 남는다. 추가 타이머가 이미 예약돼 있으니
     // 내리기를 setTimeout 한 번 뒤로 미뤄 추가 뒤에 처리되게 한다(WP-2884).
     void done.then((ok) => {
-      if (!ok) setTimeout(() => toast.dismiss(toastId))
+      if (ok) return
+      setTimeout(() => toast.dismiss(toastId))
+      // WP-3560 행이 빠지기를 기다리던 초점 예약이 남았으면, 돌아온 그 행이 받게 바꾼다 — 남겨 두면 나중에 엉뚱한 때 초점을 옮긴다.
+      setCloseFocus((f) => (f?.leaving && f.closedId === id ? { ...f, rowId: id, leaving: false } : f))
     })
   }
   // WP-187 모두 읽음 — 버튼 → 건수 조회(+asOf) → 확인 다이얼로그 → 실행.
@@ -2398,14 +2415,28 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // 지금 열린 메일과 그 닫기 — 완전 삭제 응답은 누른 때의 렌더 값을 쥔 콜백으로 오므로, 그 사이 다른 메일을 열었으면 엉뚱한 상세를 닫지 않게
   // 응답 시점의 값을 읽는다(ref 는 이펙트·콜백에서만 — React Compiler 린트).
   // order 는 닫힘 뒤 초점 예약(WP-3019)이 응답 시점의 목록 순서로 받을 행을 고르게 한다.
-  // focusAfterDetailClose 는 렌더마다 새로 만들어지므로(최신 보기 키를 쥔다) 매 렌더 갱신하는 useLatest 로 쥔다.
-  const liveDetailRef = useLatest({ selectedId, close: mailParam.close, order: visibleOrder, focusAfterDetailClose })
+  // focusAfterDetailClose·focusAfterRowAction 은 렌더마다 새로 만들어지므로(최신 보기 키를 쥔다) 매 렌더 갱신하는 useLatest 로 쥔다.
+  const liveDetailRef = useLatest({ selectedId, close: mailParam.close, order: visibleOrder, focusAfterDetailClose, focusAfterRowAction })
+  // WP-3560 「삭제」를 누른 때의 목록 순서 — 메일 변경 알림의 재조회가 응답보다 먼저 행을 빼면 응답 시점 순서로는 이웃을 못 찾는다.
+  const permanentDeleteOrder = useRef<readonly number[]>([])
+  // WP-3560 목록 행 메뉴로 연 「완전히 삭제」의 초점 — fromRow 는 그 행, rowId 는 확인 창이 닫힐 때 받을 행(취소·실패면 그 행, 지워지면 이웃 행).
+  // 메뉴가 닫히며 초점을 잃은 뒤 창이 열려 창의 기본 복원은 돌려줄 곳을 모른다. 상세 단추로 열었으면 null(기본 복원에 맡긴다).
+  const rowDeleteFocus = useRef<{ fromRow: number; rowId: number | null } | null>(null)
   // 지워지면 옮기기처럼 열린 상세를 닫고(지금도 그 메일이 열려 있을 때만) 유지 스냅샷에서도 빼 행이 되살아나지 않게 한다.
   const permanentDelete = usePermanentDeleteMail(accountIdNum, {
     onDeleted: (id) => {
       const live = liveDetailRef.current
       // WP-3019 실제로 닫혔을 때만, 응답 시점의 보기 키로 예약한다(누른 때 키면 그 사이 검색 변경에 버려진다).
-      if (live.selectedId === id && live.close()) live.focusAfterDetailClose(live.order, id, true)
+      const order = live.order.includes(id) ? live.order : permanentDeleteOrder.current
+      const detailClosed = live.selectedId === id && live.close()
+      if (detailClosed) live.focusAfterDetailClose(order, id, true)
+      if (rowDeleteFocus.current?.fromRow === id) {
+        const rowId = pickCloseFocusRowId(order, id, true)
+        rowDeleteFocus.current = { fromRow: id, rowId }
+        // 처리 중에 확인 창을 이미 닫았으면 창의 닫힘이 다시 오지 않으므로 여기서도 예약한다.
+        if (!detailClosed) live.focusAfterRowAction(rowId, id)
+      }
+      setErasedIds((s) => new Set(s).add(id))
       dropKept([id])
     },
   })
@@ -2413,6 +2444,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     const target = permanentDeleteTarget
     if (!target || accountIdNum == null || permanentDeleteBusy.current) return
     permanentDeleteBusy.current = true
+    permanentDeleteOrder.current = visibleOrder
     permanentDelete.mutate(target.id, {
       // 결과(성공·실패 토스트)가 나올 때까지 확인 창을 열어 두고 끝나면 닫는다.
       onSettled: () => {
@@ -2438,7 +2470,10 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
             ? {
                 state: permanentDeleteButton,
                 pending: permanentDelete.isPending,
-                onRequest: (subject) => setPermanentDeleteTarget({ id, subject }),
+                onRequest: (subject) => {
+                  rowDeleteFocus.current = fromRow == null ? null : { fromRow, rowId: fromRow }
+                  setPermanentDeleteTarget({ id, subject })
+                },
               }
             : undefined,
         }
@@ -3164,7 +3199,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                           showToggle={!touchShell}
                           // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
                           onToggleRead={() => toggleRow(m)}
-                          onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
+                          onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged, true)}
                           moveActions={touchShell ? null : moveActionsFor(m.id, m.id)}
                           menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
                           selectable={selectable}
@@ -3252,6 +3287,12 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
           subject={permanentDeleteTarget?.subject ?? null}
           pending={permanentDelete.isPending}
           onConfirm={confirmPermanentDelete}
+          onCloseAutoFocus={(e) => {
+            const row = rowDeleteFocus.current
+            if (!row) return
+            e.preventDefault()
+            focusAfterRowAction(row.rowId, row.fromRow)
+          }}
         />
         {/* WP-1341 모바일 「분류 바꾸기」 시트 — 길게 누르기 시트·상세 ⋯ 메뉴에서 연다. 닫을 때 대상을 지우므로 고른 순간의 대상을 잡아 둔다. */}
         <MailCategorySheet

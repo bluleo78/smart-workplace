@@ -137,12 +137,15 @@ export function MailPermanentDeleteDialog({
   subject,
   pending,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   subject: string | null
   pending: boolean
   onConfirm: () => void
+  /** 닫힐 때 초점을 호출부가 정한다(WP-3560) — preventDefault 하지 않으면 기본 복원. */
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   return (
     <DeleteConfirmDialog
@@ -156,6 +159,7 @@ export function MailPermanentDeleteDialog({
       actionLabel="삭제"
       pending={pending}
       onConfirm={onConfirm}
+      onCloseAutoFocus={onCloseAutoFocus}
       contentTestId="mail-permanent-delete-confirm"
       confirmTestId="mail-permanent-delete-confirm-ok"
     />

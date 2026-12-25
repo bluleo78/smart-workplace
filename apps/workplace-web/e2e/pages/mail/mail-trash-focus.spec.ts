@@ -103,4 +103,32 @@ test.describe('메일 휴지통 완전 삭제 초점(WP-1856)', () => {
     await expect(page.getByTestId('mail-permanent-delete')).not.toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
   })
+
+  // WP-3560 행 우클릭 메뉴로 열면 돌려줄 더보기 단추가 없다 — 취소하면 그 행, 지우면 다음 행이 받는다.
+  test('행 우클릭 메뉴에서 연 확인 창 — 취소하면 그 행, 삭제하면 다음 행이 초점을 받는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await stubTrash(page)
+    await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [
+      summary({ id: 10, seen: true, subject: '지운 메일' }),
+      summary({ id: 11, seen: true, subject: '다음 메일' }),
+    ])
+    const done: MailMoveResponse = { results: [{ messageId: 10, ok: true, error: null }] }
+    await mockApi(page, 'POST', '/api/v1/mail/accounts/1/messages/permanent-delete', done)
+    await page.goto('/mail/1?box=9')
+    const open = async () => {
+      await page.getByTestId('mail-row-10').click({ button: 'right' })
+      await page.getByTestId('mail-row-menu-permanent-delete').click()
+      await expect(page.getByTestId('mail-permanent-delete-confirm-ok')).toBeVisible()
+    }
+    await open()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('mail-permanent-delete-confirm')).toHaveCount(0)
+    await expect(page.getByTestId('mail-row-open-10')).toBeFocused()
+
+    await open()
+    await page.getByTestId('mail-permanent-delete-confirm-ok').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('mail-permanent-delete-confirm')).toHaveCount(0)
+    await expect(page.getByTestId('mail-row-10')).toHaveCount(0)
+    await expect(page.getByTestId('mail-row-open-11')).toBeFocused()
+  })
 })
