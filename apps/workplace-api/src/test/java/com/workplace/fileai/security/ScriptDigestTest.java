@@ -1065,6 +1065,198 @@ class ScriptDigestTest {
     }
   }
 
+  /** svg script 의 문자 참조는 브라우저가 풀어서 돌린다 — 푼 코드를 싣는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenSvgScriptHasCharacterReference_listsDecodedCode() {
+    for (String body :
+        List.of(
+            "&#115;teal()",
+            "&#x73;teal()",
+            "&#115teal()",
+            "steal&lpar;)",
+            "<![CDATA[a='&#1;';]]>&#115;teal()",
+            // CDATA 를 닫지 않으면 본문 끝까지 글자가 아니다
+            "&#115;teal()//<b>",
+            "&#115;teal()<!--a-->")) {
+      var r = ScriptDigest.build("<svg><script>" + body + "</script></svg>");
+      assertThat(section(r.text(), "[스크립트]")).as(body).contains("steal()");
+      assertThat(r.truncated()).as(body).isFalse();
+    }
+    var split = ScriptDigest.build("<svg><script/>&#115;teal()</script></svg>");
+    assertThat(split.truncated()).isFalse();
+  }
+
+  /** CDATA 안과 HTML script 의 문자 참조는 브라우저도 풀지 않는다 — 적힌 그대로 한 번만 싣는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenReferenceIsPlainText_keepsSource() {
+    for (String html :
+        List.of(
+            "<svg><script><![CDATA[ a='&lt;b&gt;' ]]></script></svg>",
+            "<script> a='&lt;b&gt;' </script>",
+            "<svg><desc><script> a='&lt;b&gt;' </script></desc></svg>")) {
+      var r = ScriptDigest.build(html);
+      assertThat(section(r.text(), "[스크립트]")).as(html).containsOnlyOnce("a='&lt;b&gt;'");
+      assertThat(r.truncated()).as(html).isFalse();
+    }
+    // 풀어도 달라지지 않는 정상 코드
+    var plain = ScriptDigest.build("<svg><script>if (a && b & c) run()</script></svg>");
+    assertThat(section(plain.text(), "[스크립트]")).containsOnlyOnce("if (a && b & c) run()");
+    assertThat(plain.truncated()).isFalse();
+  }
+
+  /** svg script 본문에서 시작한 태그라도 본문 밖까지 이어지면 버린 속성을 알린다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenTagStartsInSvgScriptButEndsOutside_marksCut() {
+    String filler = numberedAttributes(520);
+    for (String html :
+        List.of(
+            "<svg><script>a<b </script " + filler + "onclick=steal()>x</svg>",
+            "<svg><script>a<b x='</script>' " + filler + "onclick=steal()>x</svg>",
+            "<svg><script>a<b " + filler + "x='</script><p title=' onclick=steal()>x</svg>",
+            // 겹친 body
+            "<body><p>a<svg><script>a<body </script " + filler + "onload=steal()>x</svg>",
+            "<body><p>a<svg><script>a<body "
+                + filler
+                + "x='</script><p title=' onload=steal()>x")) {
+      var r = ScriptDigest.build(html);
+      assertThat(section(r.text(), "[이벤트 속성]")).as(html).contains("=steal()");
+      assertThat(ScriptDigest.isExecutableCut(r.text())).as(html).isTrue();
+    }
+  }
+
+  /** 본문의 {@code <!--<script>} 뒤에서는 첫 {@code </script>} 가 안쪽만 닫는다 — 이어지는 코드까지 싣는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenScriptHasNestedScript_includesCodeAfter() {
+    String nested = "<script><!--<script></script>steal()</script>";
+    for (String html :
+        List.of(
+            nested,
+            "a" + nested,
+            "<body>" + nested,
+            "<p>a</p><SCRIPT><!--<Script a></SCRIPT >steal()</script>",
+            "a<script x='</script >'><!--<script></script>steal()</script>",
+            "a<script><!-- a -- b <script/></script/>steal()</script>",
+            "a<script><!--<script></script><script></script>steal()</script>",
+            "a<script>x()</script><p>b" + nested,
+            "a" + nested + "<p>b" + nested.replace("steal", "x"),
+            "a<table><tr><td>" + nested + "</table>",
+            "a<select></select>" + nested,
+            "<svg><desc>" + nested + "</desc></svg>",
+            // 다시 읽어야 드러나는 것 — 앞 script 를 바로잡아야 뒤의 것이 태그로 읽힌다
+            "a<script><!--<script></script><!--</script>" + nested + "-->")) {
+      var r = ScriptDigest.build(html);
+      assertThat(section(r.text(), "[스크립트]")).as(html).contains("steal()");
+      assertThat(r.text()).as(html).doesNotContain("\uE000").doesNotContain("[이벤트 속성]");
+      assertThat(r.truncated()).as(html).isFalse();
+    }
+    // 원문 그대로 싣는다
+    assertThat(ScriptDigest.build("a" + nested).text())
+        .isEqualTo("[스크립트]\n- <!--<script></script>steal()");
+    assertThat(ScriptDigest.build(srcdoc(nested)).text()).contains("(srcdoc) <!--<script>");
+  }
+
+  /** 안쪽 script 가 열리지 않는 꼴은 첫 {@code </script>} 에서 끝난다 — 뒤의 태그를 삼키지 않는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenScriptIsNotNested_endsAtFirstCloseTag() {
+    for (String body :
+        List.of(
+            "a('<script>')",
+            "<!-- a() -->b('<script>')",
+            "<!-->b('<script>')",
+            "<!--->b('<script>')",
+            "<!-- a('<scripts>')",
+            "<!-- a('<script')",
+            "<!--<script>-->",
+            "<!--<script></scripts></script>")) {
+      for (String before : List.of("", "a")) {
+        var r = ScriptDigest.build(before + "<script>" + body + "</script><p onclick=go()>");
+        assertThat(section(r.text(), "[이벤트 속성]")).as(before + body).contains("<p> onclick=go()");
+        assertThat(r.truncated()).as(before + body).isFalse();
+      }
+    }
+  }
+
+  /** 안쪽 script 를 품은 script 뒤의 태그는 제 섹션에 싣는다 — script 의 글자로 삼키지 않는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenNestedScriptEnds_readsRestAsMarkup() {
+    String nested = "<script><!--<script></script>x()</script>";
+    for (String before : List.of("", "a")) {
+      var r =
+          ScriptDigest.build(
+              before + nested + "<p onclick=steal()>t</p><iframe src=//e.com></iframe>");
+      assertThat(section(r.text(), "[이벤트 속성]")).as(before).contains("<p> onclick=steal()");
+      assertThat(section(r.text(), "[프레임·이동]")).as(before).contains("//e.com");
+      assertThat(section(r.text(), "[스크립트]")).as(before).endsWith("</script>x()");
+      assertThat(r.truncated()).as(before).isFalse();
+    }
+  }
+
+  /** 앞 script 를 바로잡으면 뒤를 읽는 법이 달라지거나 요소의 순서가 원문과 달라도 코드가 빠지지 않는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenNestedScriptChangesRest_keepsCode() {
+    // 표 안에 잘못 적은 뒤의 script 가 표 앞으로 옮겨진다
+    var moved =
+        ScriptDigest.build(
+            "a<table><tr><td><script><!--<script></script>;steal()</script></td></tr>"
+                + "<b><script>x()</script></b></table>");
+    assertThat(section(moved.text(), "[스크립트]")).contains(";steal()").contains("- x()");
+    assertThat(moved.truncated()).isFalse();
+    // 처음에는 title 값 안의 script 가 진짜로 읽힌다
+    var attribute =
+        ScriptDigest.build(
+            "a<script><!--<script></script><textarea></script>"
+                + "<a title=\"</textarea><script><!--<script>\"></a><script>x()</script>"
+                + "<a title=\"</script><!--\"></a><img src=q onerror=steal()>");
+    assertThat(section(attribute.text(), "[이벤트 속성]")).contains("<img> onerror=steal()");
+    assertThat(attribute.truncated()).isFalse();
+  }
+
+  /** 닫는 태그를 닮은 글자는 script 를 끝내지 않는다 — 원문 그대로 싣는다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenScriptHasLookalikeEndTag_keepsSource() {
+    String code = "a='<\uE000script><!--';steal()";
+    for (String html :
+        List.of(
+            "a<script>" + code + "</script>",
+            srcdoc("<script>" + code + "</script>"),
+            "a<script><!--<script></script>" + code + "</script>")) {
+      var r = ScriptDigest.build(html);
+      assertThat(section(r.text(), "[스크립트]")).as(html).contains(code);
+      assertThat(r.truncated()).as(html).isFalse();
+    }
+  }
+
+  /**
+   * 안쪽 script 를 품은 script 가 이어져도 저마다 제자리에서 끝난다(WP-3584 리뷰 후속) — 하나라도 일찍 끝나면 textarea 가 나머지를 삼킨다.
+   */
+  @Test
+  void build_whenNestedScriptsChain_readsAll() {
+    String link = "<script><!--<script></script><textarea></script>";
+    String last = "<script>steal()</script>";
+    var r = ScriptDigest.build("a" + link.repeat(8) + last);
+    assertThat(section(r.text(), "[스크립트]")).contains("- steal()");
+    assertThat(r.truncated()).isFalse();
+  }
+
+  /** 안쪽 script 가 아주 많아도 길이에 비례한다(WP-3584 리뷰 후속). */
+  @Test
+  void build_whenManyNestedScripts_finishesFast() {
+    String nested = "<script><!--<script></script>steal()</script>";
+    for (String html :
+        List.of(
+            "a" + nested.repeat(40_000),
+            "a" + "<script><!--<script></script>".repeat(60_000) + "steal()",
+            "a<script><!--" + "<script></script>".repeat(100_000) + "steal()</script>",
+            "<svg><script>"
+                + "a<body ".repeat(200_000)
+                + numberedAttributes(520)
+                + "steal()</script>",
+            "<svg><script>" + "&#97;".repeat(300_000) + "steal()</script>")) {
+      var r = assertTimeoutPreemptively(Duration.ofSeconds(15), () -> ScriptDigest.build(html));
+      assertThat(r.text()).as(html.substring(0, 20)).contains("steal()");
+    }
+  }
+
   /** svg 밖의 script 와 svg 안에서도 HTML 인 script 는 브라우저도 글자로 읽는다 — 본문의 태그를 싣지 않는다(WP-3584 리뷰). */
   @Test
   void build_whenHtmlScriptBodyHasMarkup_readsOnce() {
@@ -1366,6 +1558,47 @@ class ScriptDigestTest {
       assertCut(cut);
       assertThat(cut.text()).doesNotContainPattern("(?i)(select|noscript)-");
     }
+  }
+
+  /** 널 문자가 요지에 실리면 PostgreSQL 이 저장을 거절해 점검이 남지 않는다 — 브라우저처럼 U+FFFD 로 바꾼다(WP-3584 리뷰). */
+  @Test
+  void build_whenNullCharacter_replacesIt() {
+    for (String html :
+        List.of(
+            "<svg><script>/*&#0;*/steal()</script></svg>",
+            "<svg><script>/*&#x0;*/steal()</script></svg>",
+            "<svg><script>/*&#00*/steal()</script></svg>",
+            "<svg><script>/*\0*/steal()</script></svg>",
+            "<svg><script>/*&#0;*/<![CDATA[/*\0*/steal()]]></script></svg>",
+            // 본문의 태그 때문에 다시 읽는 꼴
+            "<svg><script>/*&#0;*/steal();a<b </script></svg>",
+            "<svg><script>/*&#0;*/<b onclick=steal()></script></svg>",
+            "<script>/*\0*/steal()</script>",
+            "<b onclick=\"/*&#0;\0*/steal()\">",
+            "<a href=\"javascript:/*&#0;*/steal()\">x</a>",
+            "<form action=\"https://e.example/&#0;?steal()\"></form>",
+            "<iframe srcdoc=\"<svg><script>/*&amp;#0;*/steal()</script></svg>\"></iframe>")) {
+      var r = ScriptDigest.build(html);
+      assertThat(r.text()).as(html).contains("steal()").doesNotContain("\0");
+      assertThat(r.truncated()).as(html).isFalse();
+    }
+  }
+
+  /** 짝 없는 대리 문자도 U+FFFD 로 바꾸고, 짝이 맞는 이모지는 그대로 둔다. */
+  @Test
+  void build_whenLoneSurrogate_replacesIt() {
+    for (String html :
+        List.of(
+            "<svg><script>/*&#xD800;😀*/steal()</script></svg>",
+            "<b onclick=\"/*&#xDC00;😀*/steal()\">"))
+      assertThat(ScriptDigest.build(html).text()).as(html).contains("/*\uFFFD😀*/steal()");
+  }
+
+  /** 다시 읽은 svg script 의 앞부분에 널 문자 참조가 있어도 같은 코드를 두 번 싣지 않는다. */
+  @Test
+  void build_whenNullReferenceBeforeMarkup_listsOnce() {
+    var r = ScriptDigest.build("<svg><script>head(/*&#0;*/);if(a<b)c()</script></svg>");
+    assertThat(r.text()).containsOnlyOnce("head(").contains("if(a<b)c()");
   }
 
   /** 전체 상한에서 자른 뒷부분이 줄 중간에서 시작해도 줄 맨 앞의 섹션 머리로 보이지 않는다 — 문서가 길이를 맞춰 가짜 머리를 만들 수 있다. */

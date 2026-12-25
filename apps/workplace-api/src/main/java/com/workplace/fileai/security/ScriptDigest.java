@@ -94,6 +94,10 @@ public final class ScriptDigest {
   private static final Pattern FRAMED_SVG =
       Pattern.compile("data:[\\x00-\\x20]*image/svg\\+xml", Pattern.CASE_INSENSITIVE);
 
+  /** 속성 없이 닫는 태그. */
+  private static final Pattern PLAIN_SCRIPT_END =
+      Pattern.compile("</script[\\t\\n\\f\\r ]*+>", Pattern.CASE_INSENSITIVE);
+
   private static final String CDATA_START = "<![CDATA[";
 
   private static final String CDATA_END = "]]>";
@@ -111,6 +115,12 @@ public final class ScriptDigest {
   private static final Pattern FRAMESET_TAG = maskedTag("frameset");
 
   private static final Pattern SVG_TAG = maskedTag("svg");
+
+  /**
+   * 요지에 그대로 둘 수 없는 글자 — 널 문자가 하나라도 있으면 PostgreSQL 이 요지를 받지 않아 점검이 남지 않는다. 짝 없는 대리 문자({@code
+   * &#xD800;}, 이모지 중간에서 자른 값)는 올바른 글자가 아니라 AI 에 보낼 때 깨진다.
+   */
+  private static final Pattern UNSTORABLE = Pattern.compile("[\\x00\\p{Cs}]");
 
   /** 브라우저가 글자가 아니라 태그·주석으로 읽기 시작하는 {@code <}({@link Collector#textBeforeMarkup}). */
   private static final Pattern MARKUP_START = Pattern.compile("<[a-zA-Z/!?]");
@@ -300,7 +310,8 @@ public final class ScriptDigest {
       private long used;
 
       @Override
-      public boolean add(String line) {
+      public boolean add(String raw) {
+        String line = UNSTORABLE.matcher(raw).replaceAll("\uFFFD");
         if (contains(line)) return false;
         if (used + line.length() > sectionChars) {
           markCut();
@@ -651,7 +662,7 @@ public final class ScriptDigest {
      * 첫 읽기가 svg 의 script 에서 글자로 읽은 것 — 다시 읽을 때 같은 것을 되풀이해 싣거나 알리지 않게 한다.
      *
      * @param heads script 본문에서 첫 태그 앞까지의 글자. 다시 읽은 script 에는 이것만 남는다
-     * @param listed 이미 통째로 실은 script 본문의 자리(자리를 남긴 문서에서만)
+     * @param listed 이미 통째로 실은 script 본문과 그 닫는 태그의 자리(자리를 남긴 문서에서만)
      */
     private record Buried(Set<String> heads, BitSet listed) {}
 
@@ -689,7 +700,7 @@ public final class ScriptDigest {
                 rawSvgScript);
       }
       // 속성을 되돌리면 요소의 자리가 지워지므로 먼저 본다
-      Buried buried = rawSvgScript && traits.svgScript() ? findBuried(doc) : null;
+      Buried buried = rawSvgScript && traits.svgScript() ? findBuried(doc, source) : null;
       if (first != null && !first.heads().isEmpty()) dropListedScripts(doc, first.heads());
       if (traits.manyAttributes() || traits.alteredName())
         restoreAttributes(doc, source, depth, undo, first == null ? new BitSet() : first.listed());
@@ -709,9 +720,12 @@ public final class ScriptDigest {
      *       </script>} 까지를 옆 글자로 둔다. 닫는 태그만 묻혀도 그 뒤를 다르게 읽는다.
      * </ul>
      *
+     * <p>훑는 김에 글자로 읽은 본문의 문자 참조를 푼다.
+     *
+     * @param html jsoup 이 읽은 원문
      * @return 없으면 null
      */
-    private Buried findBuried(Document doc) {
+    private Buried findBuried(Document doc, String html) {
       Buried buried = new Buried(new HashSet<>(), new BitSet());
       boolean[] found = {false};
       doc.forEachNode(
@@ -719,18 +733,51 @@ public final class ScriptDigest {
             checkTime();
             if (!(node instanceof LeafNode)) return;
             if (isSvgScript(node.parent())) {
-              // 문자 참조를 풀지 않은 원문이다
               String head = textBeforeMarkup(scriptText(node));
+              // 브라우저는 문자 참조를 풀어서 돌린다(&#115;teal()) — 다시 읽은 것은 jsoup 이 푼다
+              if (node instanceof DataNode data)
+                data.setWholeData(unescapeOutsideCdata(data.getWholeData()));
               if (head == null) return;
               found[0] = true;
               buried.heads().add(head);
               Range range = node.sourceRange();
-              if (range.isTracked()) buried.listed().set(range.startPos(), range.endPos());
+              if (range.isTracked())
+                buried.listed().set(range.startPos(), endWithPlainTag(range, html));
             } else if (node instanceof TextNode text && followsSelfClosedSvgScript(text)) {
               found[0] |= text.getWholeText().indexOf('<') >= 0;
             }
           });
       return found[0] ? buried : null;
+    }
+
+    /** svg script 본문의 끝 — 닫는 태그에 속성이 없으면 그것까지. 본문의 {@code i<n} 은 닫는 태그의 {@code >} 까지를 태그로 읽는다. */
+    private static int endWithPlainTag(Range body, String html) {
+      Matcher close = PLAIN_SCRIPT_END.matcher(html).region(body.endPos(), html.length());
+      return close.lookingAt() ? close.end() : body.endPos();
+    }
+
+    /** 닫힌 CDATA 밖의 문자 참조만 푼다. */
+    private String unescapeOutsideCdata(String body) {
+      if (body.indexOf('&') < 0) return body;
+      StringBuilder sb = new StringBuilder(body.length());
+      int from = 0;
+      while (from < body.length()) {
+        checkTime();
+        int start = body.indexOf(CDATA_START, from);
+        int end = start < 0 ? -1 : body.indexOf(CDATA_END, start);
+        if (end < 0) break;
+        end += CDATA_END.length();
+        sb.append(unescapeText(body.substring(from, start))).append(body, start, end);
+        from = end;
+      }
+      return sb.append(unescapeText(body.substring(from))).toString();
+    }
+
+    /** 글자의 문자 참조를 브라우저처럼 푼다 — {@code &#0;} 은 U+FFFD 다(다시 읽은 script 의 글자와 견주므로 여기서 바꾼다). */
+    private static String unescapeText(String text) {
+      return text.indexOf('&') < 0
+          ? text
+          : Parser.unescapeEntities(text, false).replace('\0', '\uFFFD');
     }
 
     private static boolean isSvgScript(Node node) {
@@ -757,17 +804,18 @@ public final class ScriptDigest {
     }
 
     /**
-     * svg script 의 본문에서 브라우저도 글자로 읽는 앞부분 — 닫힌 CDATA 는 글자라 속만 남기고 지나간다.
+     * svg script 의 본문에서 브라우저도 글자로 읽는 앞부분(문자 참조를 푼 것) — 닫힌 CDATA 는 글자라 속만 남기고 지나간다.
      *
      * @return 본문이 모두 글자면 null(다시 읽을 까닭이 없다)
      */
-    private static String textBeforeMarkup(String body) {
+    private String textBeforeMarkup(String body) {
       StringBuilder head = new StringBuilder();
       Matcher markup = MARKUP_START.matcher(body);
       int from = 0;
       while (markup.find(from)) {
+        checkTime();
         int at = markup.start();
-        head.append(body, from, at);
+        head.append(unescapeText(body.substring(from, at)));
         int end = body.startsWith(CDATA_START, at) ? body.indexOf(CDATA_END, at) : -1;
         if (end < 0) return head.toString();
         head.append(body, at + CDATA_START.length(), end);
@@ -800,7 +848,8 @@ public final class ScriptDigest {
      * 적힌 것이 그것이라, 그 태그들의 속성만 훑어 싣는다. 요소의 자리를 믿을 수 없으면 빠뜨리지 않도록 문서 전체를 훑는다.
      *
      * @param html jsoup 이 읽은 그대로의 글자 — 요소의 자리가 여기의 것이다
-     * @param listed 이미 스크립트 본문으로 통째로 실은 자리 — 여기서 시작한 태그는 속성이 많아도(긴 정상 스크립트의 {@code i<n;…}) 알리지 않는다
+     * @param listed 이미 스크립트 본문으로 통째로 실은 자리 — 태그 전체가 여기에 들면 속성이 많아도(긴 정상 스크립트의 {@code i<n;…}) 알리지
+     *     않는다
      */
     private void restoreAttributes(
         Document doc, String html, int depth, UnaryOperator<String> undo, BitSet listed) {
@@ -830,7 +879,7 @@ public final class ScriptDigest {
             }
             boolean dropped = HtmlAttrCounter.reachesLimit(html, start, end);
             boolean altered = HtmlAttrCounter.altersName(html, start, end);
-            if (dropped && !listed.get(start)) markCut();
+            if (dropped && listed.get(start, end).cardinality() < end - start) markCut();
             if (dropped || altered) unsure[0] |= !restoreAttributes(el, html, start, end, undo);
             rootAltered[0] |= altered && (el.nameIs("html") || el.nameIs("body"));
           });
@@ -840,14 +889,21 @@ public final class ScriptDigest {
       while (tag.find()) if (!taken.get(tag.start())) merged.set(tag.start());
       IntPredicate starts = unsure[0] ? i -> true : merged::get;
       boolean cut = unsure[0] || HtmlAttrCounter.reachesLimit(html, starts);
-      // 요소와 같이, 이미 통째로 실은 스크립트 본문에서 시작한 태그로는 알리지 않는다
-      if (unsure[0]
-          || cut
-              && (listed.isEmpty()
-                  || HtmlAttrCounter.reachesLimit(html, i -> starts.test(i) && !listed.get(i))))
-        markCut();
+      if (unsure[0] || cut && reachesLimitOutside(listed, html, starts)) markCut();
       if (cut || rootAltered[0] || HtmlAttrCounter.mayAlterName(html, starts))
         scanAttributes(html, depth, undo, starts);
+    }
+
+    /** 이미 통째로 실은 스크립트 본문에 전체가 든 태그는 빼고 센다 — 본문에서 시작해 밖까지 이어진 태그가 있으면 그 본문의 것도 모두 센다. */
+    private static boolean reachesLimitOutside(BitSet listed, String html, IntPredicate starts) {
+      if (listed.isEmpty()) return true; // 이미 셌다
+      BitSet whole = new BitSet();
+      for (int from = listed.nextSetBit(0); from >= 0; ) {
+        int to = listed.nextClearBit(from);
+        if (!HtmlAttrCounter.staysOpen(html, from, to, starts)) whole.set(from, to);
+        from = listed.nextSetBit(to);
+      }
+      return HtmlAttrCounter.reachesLimit(html, i -> starts.test(i) && !whole.get(i));
     }
 
     /**
@@ -933,11 +989,21 @@ public final class ScriptDigest {
       // 모든 요소에 남기지 않는다
       parser.setTrackPosition(traits.needsPosition() || MATH_TAG.matcher(html).find());
       if (!rawSvgScript) parser.tagSet().valueOf("script", Parser.NamespaceSvg).clear(Tag.Data);
+      // 끄면 jsoup 이 브라우저의 script 규칙으로 읽는다 — 켜 두면 body 의 <script><!--<script></script> 를 거기서 끝내 뒤의
+      // 코드를 글자로 만든다
+      parser.tagSet().valueOf("script", Parser.NamespaceHtml).clear(Tag.Data);
       parser
           .tagSet()
           .valueOf("noscript" + maskSuffix, Parser.NamespaceHtml)
           .set(Tag.Data); // 안쪽을 글자로 읽는다
-      return parser.parseInput(BoundedHtml.reader(html, deadline), "");
+      return parser.parseInput(BoundedHtml.reader(lowerScriptTags(html), deadline), "");
+    }
+
+    /** jsoup(1.23.2)은 script 의 {@code <!--} 뒤에서 소문자로 적은 script 태그만 알아본다 — 길이가 같아 요소의 자리는 그대로다. */
+    private static String lowerScriptTags(String html) {
+      return html.contains("<!--")
+          ? SCRIPT_EDGE.matcher(html).replaceAll(m -> m.group().toLowerCase(Locale.ROOT))
+          : html;
     }
 
     /**
