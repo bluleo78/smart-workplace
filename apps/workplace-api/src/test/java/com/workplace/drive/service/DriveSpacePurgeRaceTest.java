@@ -32,6 +32,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -67,7 +69,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
  */
 class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
 
-  /** 연쇄 삭제를 가운데에서 멈출 표 — {@link #whilePurgingRows} 에 넘긴다. */
+  /** 연쇄 삭제를 가운데에서 멈출 표 — {@link #whileStoppedAtMiddle} 에 넘긴다. */
   private static final String FOLDERS = "drive_folder";
 
   private static final String FILES = "drive_file";
@@ -631,8 +633,8 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
   }
 
   /**
-   * {@link #seedExpiredLink} 의 여러 행판. 발급이 앞의 만료 행을 지우지 않게 모두 발급한 뒤 만료시킨다. 저장 위치는 driveFileIds 순서,
-   * 만료 시각은 그 반대(뒤 파일일수록 오래됨)다.
+   * {@link #seedExpiredLink} 의 여러 행판. 발급이 앞의 만료 행을 지우지 않게 모두 발급한 뒤 만료시킨다. 돌려주는 id 는 driveFileIds
+   * 순서, 만료 시각은 그 반대(뒤 파일일수록 오래됨)다. 지우는 순서가 필요한 테스트의 저장 위치는 {@link #whileStoppedAtMiddle} 이 맞춘다.
    */
   private List<Long> seedExpiredLinks(long... driveFileIds) throws IOException {
     for (long driveFileId : driveFileIds) {
@@ -691,21 +693,24 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
   }
 
   /**
-   * {@link #whilePurging(Callable)} 과 같되 영구 삭제가 폴더·파일 행을 <b>일부만 지운 채</b> 멈춘다 — rows 의 순서로 지우게 맞춘 뒤
-   * 가운데 행을 밖에서 잠근다. write 를 보내기 전에 첫 행은 이미 지워졌고 마지막 행은 아직 안 잠겼는지 확인한다.
+   * {@link #whilePurging(Callable)} 과 같되 영구 삭제가 폴더·파일 행을 <b>일부만 지운 채</b> 멈춘다. write 는 영구 삭제와 함께 잠금을
+   * 기다려야 한다({@link #whileStoppedAtMiddle}).
    *
    * @param table {@link #FOLDERS} 또는 {@link #FILES}
    * @param rows 지워질 순서의 id 셋(첫 행, 밖에서 잠글 행, 마지막 행)
    */
   private Object whilePurgingRows(String table, List<Long> rows, Callable<Object> write)
       throws Exception {
-    placeInOrder(table, rows);
     return whileStoppedAtMiddle(table, rows, write, false);
   }
 
-  /** 영구 삭제가 rows(지워질 순서의 id 셋)의 첫 행만 지우고 가운데 행에서 멈춘 것을 확인한 뒤 write 를 보낸다. */
+  /**
+   * 영구 삭제가 rows(지워질 순서의 id 셋)의 첫 행만 지우고 가운데 행에서 멈춘 것을 확인한 뒤 write 를 보낸다. 먼저 rows 의 순서로 지우게 저장 위치를
+   * 맞춘다 — 표 배타 잠금이 필요해 잠금용 커넥션과 영구 삭제가 행을 잠그기 전에 해야 한다.
+   */
   private Object whileStoppedAtMiddle(
       String table, List<Long> rows, Callable<Object> write, boolean withoutWait) throws Exception {
+    placeInOrder(table, rows);
     return whilePurging(
         blocker -> assertThat(lockRows(blocker, table, List.of(rows.get(1)))).hasSize(1),
         () -> {
@@ -805,25 +810,35 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
   }
 
   /**
-   * 행의 저장 위치를 ids 순서로 맞춘다 — 연쇄 삭제는 저장 위치 순서로 지운다. 색인에 든 이름을 바꿔 새 자리에 다시 쓰게 하고, 빈자리를 재사용해 어긋났으면 다시
-   * 한다.
+   * 행의 저장 위치를 ids 순서로 맞춘다 — 연쇄 삭제는 저장 위치 순서로 지운다. 배열 속 위치로 만든 임시 색인으로 CLUSTER 해 표를 그 순서로 다시 쓴다(목록
+   * 밖의 행은 뒤로 간다). 행을 되풀이해 고쳐 쓰는 방법은 안 된다 — 그 페이지에 자리가 있으면 새 버전을 같은 페이지에 다시 써서 뒤 페이지로 넘어가지 않는다.
+   * CLUSTER 는 배타 잠금이 필요해 처음부터 잡는다 — 색인 생성의 약한 잠금을 쥔 채 올리면 그 사이 낀 세션과 교착할 수 있다. 남은 세션이 표를 쥐고 있으면 멈추지
+   * 않고 lock_timeout 으로 실패한다.
    */
   private static void placeInOrder(String table, List<Long> ids) throws Exception {
-    try (Connection c = RowLockWaits.ownerConnection();
-        PreparedStatement rewrite =
-            c.prepareStatement("update " + table + " set name = name || '_' where id = ?");
-        PreparedStatement placed =
-            c.prepareStatement("select id from " + table + " where id = any(?) order by ctid")) {
-      placed.setArray(1, c.createArrayOf("bigint", ids.toArray()));
-      for (int i = 0; i < 50; i++) {
-        for (long id : ids) {
-          rewrite.setLong(1, id);
-          rewrite.executeUpdate();
-        }
-        if (ids(placed).equals(ids)) return;
+    // DDL 은 bind 값을 받지 않아 id(long)를 글자로 넣는다.
+    String array = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+    try (Connection c = RowLockWaits.ownerConnection()) {
+      c.setAutoCommit(false);
+      try (Statement s = c.createStatement()) {
+        s.execute("set local lock_timeout = '10s'");
+        s.execute("lock table " + table + " in access exclusive mode");
+        s.execute(
+            "create index tmp_purge_race_order on "
+                + table
+                + " (array_position(array["
+                + array
+                + "]::bigint[], id))");
+        s.execute("cluster " + table + " using tmp_purge_race_order");
+        s.execute("drop index tmp_purge_race_order");
+      }
+      c.commit();
+      try (PreparedStatement placed =
+          c.prepareStatement("select id from " + table + " where id = any(?) order by ctid")) {
+        placed.setArray(1, c.createArrayOf("bigint", ids.toArray()));
+        assertThat(ids(placed)).as("행의 저장 위치").isEqualTo(ids);
       }
     }
-    throw new AssertionError("행의 저장 위치를 맞추지 못했다: " + ids);
   }
 
   /** 조회 결과의 첫 열(id)을 모은다. */
