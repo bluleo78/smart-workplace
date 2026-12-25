@@ -110,17 +110,18 @@ final class OAuthTestSupport {
 
   /** 실제 승인 API(웹 세션 ALLOW)로 code 를 받는다 — 연결 생성·code 저장이 커밋된다. */
   String obtainCode(long userId, String clientId, long tenantId) throws Exception {
-    String redirectUrl = decide(userId, clientId, tenantId, "ALLOW");
+    return codeOf(decide(userId, clientId, tenantId, "ALLOW"));
+  }
+
+  /** 앱으로 돌아갈 redirectUrl 에 실린 code. */
+  static String codeOf(String redirectUrl) {
     String code =
         UriComponentsBuilder.fromUriString(redirectUrl).build().getQueryParams().getFirst("code");
     return URLDecoder.decode(code, StandardCharsets.UTF_8);
   }
 
-  /**
-   * 실제 승인 API(웹 세션)에 {@code decision}(ALLOW·DENY)을 보내고 앱으로 돌아갈 redirectUrl 을 돌려준다 — 200 과
-   * redirectUrl 이 있는지 확인한다.
-   */
-  String decide(long userId, String clientId, long tenantId, String decision) throws Exception {
+  /** 승인 API 의 요청 본문 — 앱의 인가 요청 값과 고른 워크스페이스·결정(ALLOW·DENY). */
+  static Map<String, Object> decisionBody(String clientId, long tenantId, String decision) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("responseType", "code");
     body.put("clientId", clientId);
@@ -131,6 +132,15 @@ final class OAuthTestSupport {
     body.put("resource", RESOURCE);
     body.put("tenantId", tenantId);
     body.put("decision", decision);
+    return body;
+  }
+
+  /**
+   * 실제 승인 API(웹 세션)에 {@code decision}(ALLOW·DENY)을 보내고 앱으로 돌아갈 redirectUrl 을 돌려준다 — 200 과
+   * redirectUrl 이 있는지 확인한다.
+   */
+  String decide(long userId, String clientId, long tenantId, String decision) throws Exception {
+    Map<String, Object> body = decisionBody(clientId, tenantId, decision);
     String res =
         mvc.perform(
                 post("/api/v1/oauth/authorize")

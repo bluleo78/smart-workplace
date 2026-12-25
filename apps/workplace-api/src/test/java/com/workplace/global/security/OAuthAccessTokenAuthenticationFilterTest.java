@@ -137,7 +137,7 @@ class OAuthAccessTokenAuthenticationFilterTest extends IntegrationTestBase {
   private UserApiTokenIssueResponse issuePat() {
     TenantContext.set(DEFAULT_TENANT_ID);
     try {
-      return patService.issue(humanUserId, new IssueUserTokenRequest("test", null));
+      return patService.issue(humanUserId, null, new IssueUserTokenRequest("test", null));
     } finally {
       TenantContext.clear();
     }

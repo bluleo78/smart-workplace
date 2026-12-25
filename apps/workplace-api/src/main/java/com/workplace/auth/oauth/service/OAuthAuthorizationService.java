@@ -17,6 +17,7 @@ import com.workplace.auth.oauth.repository.OAuthConnectionRepository.Created;
 import com.workplace.auth.oauth.service.OAuthClientService.ResolvedClient;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.service.AuthService;
+import com.workplace.global.share.LoginSessionPort;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.CapabilityTokens;
 import com.workplace.user.dto.UserKind;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -80,6 +82,7 @@ public class OAuthAuthorizationService {
   private final OAuthAudit audit;
   private final TransactionTemplate tx;
   private final ApplicationEventPublisher publisher;
+  private final LoginSessionPort loginSessions;
 
   public OAuthAuthorizationService(
       OAuthClientService clientService,
@@ -90,7 +93,8 @@ public class OAuthAuthorizationService {
       UserRepository users,
       OAuthAudit audit,
       PlatformTransactionManager txManager,
-      ApplicationEventPublisher publisher) {
+      ApplicationEventPublisher publisher,
+      LoginSessionPort loginSessions) {
     this.clientService = clientService;
     this.connections = connections;
     this.codes = codes;
@@ -101,6 +105,7 @@ public class OAuthAuthorizationService {
     // 기본 전파(REQUIRED) — 요청 트랜잭션이 있으면 합류한다.
     this.tx = new TransactionTemplate(txManager);
     this.publisher = publisher;
+    this.loginSessions = loginSessions;
   }
 
   /**
@@ -140,13 +145,21 @@ public class OAuthAuthorizationService {
    * ALLOW 면 code 를 붙여 돌려보낼 주소를 만든다.
    *
    * @param authMethod 웹 세션의 인증 수단({@code AuthDetails.methodOf}) — SSO 세션이면 SSO 를 켠 워크스페이스에만 연결한다
+   * @param sessionId 요청 access 토큰의 로그인 세션({@code AuthDetails.sessionIdOf}) — 끊긴 세션이면 ALLOW 를
+   *     거절한다(WP-3521). null 이면 확인하지 않는다
    * @param tenantId 연결할 워크스페이스(ALLOW 때 필수)
    * @param decision {@code ALLOW}·{@code DENY}
    * @throws AccessDeniedException AGENT 사용자
    * @throws OAuthAuthorizeException 검증 실패·결정 값 오류·워크스페이스를 쓸 수 없음(400)
+   * @throws com.workplace.auth.exception.InvalidTokenException 끊긴 로그인 세션의 승인(401, WP-3521)
    */
   public AuthorizeRedirectResponse decide(
-      long userId, String authMethod, AuthorizeParams params, Long tenantId, String decision) {
+      long userId,
+      String authMethod,
+      UUID sessionId,
+      AuthorizeParams params,
+      Long tenantId,
+      String decision) {
     UserResponse user = requireHuman(userId);
     AuthorizeParams p = normalize(params);
     ResolvedClient client = check(p);
@@ -167,7 +180,13 @@ public class OAuthAuthorizationService {
     }
 
     String code = CapabilityTokens.generateUrlSafe(CODE_BYTES);
-    tx.executeWithoutResult(s -> issueCode(user, tenantId, client, p, code));
+    tx.executeWithoutResult(
+        s -> {
+          // WP-3521: 비밀번호 변경·로그아웃으로 끊긴 로그인은 승인하지 못한다. 세션 잠금을 커밋까지 쥐므로, 겹친 비밀번호 변경은 이 승인이 끝난 뒤에
+          // 돌아 여기서 만든 연결까지 끊는다(로그아웃은 연결을 끊지 않는다). 연결 행보다 먼저 잡는다(잠금 순서: 세션 → 연결).
+          if (sessionId != null) loginSessions.lockAndRequireAlive(sessionId);
+          issueCode(user, tenantId, client, p, code);
+        });
 
     Map<String, String> query = new LinkedHashMap<>();
     query.put("code", code);

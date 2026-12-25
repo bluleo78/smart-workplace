@@ -70,7 +70,9 @@ class AssistantLimitWaitHttpTest extends IntegrationTestBase {
     try {
       bearer =
           "Bearer "
-              + tokenService.issue(human, new IssueUserTokenRequest("t", null)).plaintextToken();
+              + tokenService
+                  .issue(human, null, new IssueUserTokenRequest("t", null))
+                  .plaintextToken();
       waitService.mark(credential, agent, Instant.now().plus(Duration.ofHours(2)));
     } finally {
       TenantContext.clear();

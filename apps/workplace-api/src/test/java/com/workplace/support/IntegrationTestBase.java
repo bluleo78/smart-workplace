@@ -296,6 +296,19 @@ public abstract class IntegrationTestBase {
   }
 
   /**
+   * 워크스페이스 없는 행(운영자 열람용 감사 행 등)을 보거나 지운다 — 테스트 DB 는 커넥션마다 GUC 를 워크스페이스 1 로 고정해
+   * 두어(connection-init-sql), 트랜잭션 안에서 GUC 를 비워야 그 행이 보인다(RLS: tenant_id IS NOT DISTINCT FROM GUC).
+   */
+  protected <T> T inGlobal(Supplier<T> body) {
+    return new TransactionTemplate(txManager)
+        .execute(
+            status -> {
+              baseDsl.execute("select set_config('app.tenant_id', '', true)");
+              return body.get();
+            });
+  }
+
+  /**
    * 정리 트랜잭션을 데드락 시 재시도한다(#741).
    *
    * <p>배경: Testcontainers 전환 후 테스트가 프로세스 병렬로 돌면서, 서로 다른 테스트의 정리 트랜잭션이 {@code "user"} 행을 엇갈린 순서로 삭제해

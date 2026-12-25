@@ -211,7 +211,9 @@ class RequireWebSessionTest extends IntegrationTestBase {
     TenantContext.set(DEFAULT_TENANT_ID);
     try {
       return "Bearer "
-          + tokenService.issue(userId, new IssueUserTokenRequest("ws-test", null)).plaintextToken();
+          + tokenService
+              .issue(userId, null, new IssueUserTokenRequest("ws-test", null))
+              .plaintextToken();
     } finally {
       TenantContext.clear();
     }

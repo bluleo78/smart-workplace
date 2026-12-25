@@ -103,7 +103,7 @@ class BearerSchemeCaseInsensitiveTest extends IntegrationTestBase {
     TenantContext.set(DEFAULT_TENANT_ID);
     try {
       return userTokenService
-          .issue(humanId, new IssueUserTokenRequest("bearer-case", null))
+          .issue(humanId, null, new IssueUserTokenRequest("bearer-case", null))
           .plaintextToken();
     } finally {
       TenantContext.clear();

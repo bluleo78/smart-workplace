@@ -150,6 +150,7 @@ public class OAuthAuthorizeController {
             authorizationService.decide(
                 callerId,
                 AuthDetails.methodOf(authentication),
+                AuthDetails.sessionIdOf(authentication),
                 req.params(repeated),
                 req.tenantId(),
                 req.decision()));

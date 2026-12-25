@@ -44,7 +44,7 @@ public class MyApiTokenController {
     if (AuthDetails.methodOf(authentication) == null) {
       throw new AccessDeniedException("API 토큰은 웹 로그인 세션에서만 만들 수 있습니다");
     }
-    return service.issue(callerId, req);
+    return service.issue(callerId, AuthDetails.sessionIdOf(authentication), req);
   }
 
   /** 본인 PAT 회수 — 타인/미존재/이미 회수된 토큰은 404. */
