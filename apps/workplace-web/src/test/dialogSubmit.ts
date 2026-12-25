@@ -42,10 +42,10 @@ export function createGate() {
   return { opened: promise, release: () => act(() => release()) }
 }
 
-/** 누르고 있는 Enter 의 반복 입력은 단추의 클릭이 되지 않는다 — 저장이 실패해 풀리는 순간 다시 저장되지 않게(WP-3427). */
-function expectHeldEnterIgnored(button: HTMLElement) {
-  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
-  expect(pressEnter(button)).toBe(true)
+/** 누르고 있는 Enter 의 반복 입력은 단추의 클릭·입력칸의 제출이 되지 않는다 — 저장이 실패해 풀리는 순간 다시 저장되지 않게(WP-3427). */
+export function expectHeldEnterIgnored(el: HTMLElement) {
+  expect(fireEvent.keyDown(el, { key: 'Enter', repeat: true })).toBe(false)
+  expect(pressEnter(el)).toBe(true)
 }
 
 /** 저장 중 단추 — disabled 로 꺼지지 않아 초점이 남고, 바쁨만 알린다(09-form-patterns 「저장 중 제출 단추」). */

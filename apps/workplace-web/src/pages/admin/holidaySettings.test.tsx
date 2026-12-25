@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
+import { expectBusyButton, expectHeldEnterIgnored, expectReadyButton } from '@/test/dialogSubmit'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 
@@ -271,6 +271,66 @@ test('추가를 기다리는 동안 다시 누르면 요청을 또 보내지 않
   expect(posts).toHaveLength(1)
 })
 
+test('다시 그려지기 전에 두 번 제출해도 요청은 한 번이고, 끝나면 다시 추가할 수 있다', async () => {
+  const { user, posts } = await openStateful({ postStatus: 409 })
+  await fillNew(user)
+  const form = screen.getByLabelText('이름').closest('form')!
+  // 같은 틱의 두 제출 — fireEvent 는 매번 다시 그려 경합이 생기지 않는다.
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await screen.findByRole('alert')
+  expect(posts).toHaveLength(1)
+  // 실패로 끝나도 막기가 풀린다
+  await user.click(addButton())
+  await waitFor(() => expect(posts).toHaveLength(2))
+})
+
+test('다시 시도한 직후 입력이 바뀌어도 추가가 막힌 채로 남지 않는다', async () => {
+  const { user, posts } = await openStateful({ postStatus: 409 })
+  await fillNew(user)
+  await user.click(addButton())
+  await screen.findByRole('alert')
+  // 요청 중 모습이 그려지기 전에 입력이 바뀐다 — 이때 앞 실패를 지우면(reset) 끝났다는 알림을 받지 못한다.
+  act(() => {
+    screen.getByLabelText('이름').closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    fireEvent.change(screen.getByLabelText('이름'), { target: { value: '새 휴무 2' } })
+  })
+  await waitFor(() => expect(posts).toHaveLength(2))
+  await screen.findByRole('alert')
+  await user.click(addButton())
+  await waitFor(() => expect(posts).toHaveLength(3))
+})
+
+test.each(['날짜', '이름'])('%s 칸에서 누르고 있는 Enter 의 반복은 제출하지 않는다', async (label) => {
+  await openStateful()
+  expectHeldEnterIgnored(screen.getByLabelText(label))
+})
+
+test('추가를 기다리는 동안 빈 곳을 눌러 폼을 떠났으면 날짜 칸으로 끌어오지 않는다', async () => {
+  const { user, posts, release } = await openStateful({ hold: true })
+  await fillNew(user)
+  await pressEnter(user, screen.getByLabelText('이름'))
+  await waitFor(() => expect(posts).toHaveLength(1))
+  act(() => screen.getByLabelText('이름').blur())
+  release()
+  await waitFor(() => expect(screen.getByLabelText('이름')).toHaveValue(''))
+  expect(document.body).toHaveFocus()
+})
+
+// Safari 는 마우스로 누른 단추 대신 초점을 받는 조상(앱에서는 main)에 초점을 준다 — 누를 때부터 거기였으면 떠난 것이 아니다.
+test('누를 때 포커스가 폼 밖 조상에 있었으면 추가 뒤 날짜 칸으로 간다', async () => {
+  const { user } = await openStateful()
+  await fillNew(user)
+  const ancestor = screen.getByTestId('page-body')
+  ancestor.tabIndex = -1
+  act(() => ancestor.focus())
+  fireEvent.click(addButton())
+  await waitFor(() => expect(screen.getByLabelText('이름')).toHaveValue(''))
+  expect(screen.getByLabelText('날짜')).toHaveFocus()
+})
+
 test('추가를 기다리는 동안 입력 칸을 잠근다 — 끝나면 비워져 그동안 친 글이 사라지므로', async () => {
   const { user, posts, release } = await openStateful({ hold: true })
   await fillNew(user)
@@ -324,6 +384,8 @@ test('삭제를 기다리는 동안 다른 행을 지우지 않는다', async ()
   // 처리 중 표시는 지우는 행에만 단다
   expectBusyButton(deleteButton('창립기념일'))
   expect(deleteButton('워크숍')).not.toHaveAttribute('aria-busy')
+  // 평소 색(기본 글자색)을 그대로 옅게 한다 — 흐린 글자색으로 바꾸지 않는다
+  expect(deleteButton('워크숍')).toHaveClass('text-foreground/50', 'dark:hover:bg-transparent')
   await user.click(deleteButton('워크숍'))
   release()
   await waitFor(() => expect(screen.queryByRole('button', { name: '창립기념일 삭제' })).not.toBeInTheDocument())
@@ -339,8 +401,5 @@ test('삭제가 실패하면 포커스가 누른 단추에 남는다', async () 
 
 test('삭제 단추에서 Enter 를 누르고 있어도 한 건만 지운다', async () => {
   await openStateful()
-  const button = deleteButton('임시 휴무')
-  // 반복 keydown 의 기본 동작(클릭 발생)을 막으면 fireEvent 가 false 를 돌려준다.
-  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
-  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+  expectHeldEnterIgnored(deleteButton('임시 휴무'))
 })
