@@ -19,12 +19,10 @@ import { RENDER_PROBE_ENABLED } from '@/lib/renderProbe'
 import { revealInScrollY } from '@/lib/revealInScrollY'
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
+import { treeIndentPx } from '@/lib/wikiTree'
 
 import { WikiHtmlBadge } from './html-document/WikiHtmlBadge'
 import type { TreeShareMark } from './wikiShare'
-
-// 들여쓰기 1단계 폭(px) — 사이드바와 동일 값.
-const INDENT = 16
 
 /** 행 props — 껍데기와 본문이 같이 쓴다. */
 type WikiTreeRowProps = {
@@ -177,7 +175,7 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
   const { toggle: toggleStar } = useToggleWikiStar()
   const starLabel = starred ? '즐겨찾기 빼기' : '즐겨찾기'
   return (
-    <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: depth * INDENT }}>
+    <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: treeIndentPx(depth) }}>
       {/* 본문이 다시 그려질 때만 알린다(memo 로 건너뛰면 알리지 않는다) — 다시 그리기 범위 테스트가 센다, 테스트 빌드에만 있다(WP-2882). */}
       {RENDER_PROBE_ENABLED && <RenderProbe id={`wiki-tree-row-body-${id}`} />}
       {hasChildren ? (
@@ -207,13 +205,17 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
         aria-current={selected ? 'page' : undefined}
         className={cn(
           // 행 최소 높이를 32px 이상(min-h-8 py-1.5)으로 맞춰 세로 클릭 타깃을 확보한다(WP-3096).
-          'flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded px-2 py-1.5 text-left text-sm hover:bg-accent',
+          // overflow-hidden: 제목 최소 폭 때문에 넘친 표시가 옆 ⋯ 단추를 덮지 않고 단추 안에서 잘리게 한다(WP-3534).
+          'flex min-h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden rounded px-2 py-1.5 text-left text-sm hover:bg-accent',
           selected && SELECTED_ROW_CLASS,
         )}
       >
         {htmlDocument && <FileCode className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
         {/* WP-1440 — 깊은 단계에서 잘린 제목을 마우스로 확인. 버튼 이름과 같은 문자열이라 접근 이름은 바뀌지 않는다. */}
-        <span className="truncate" title={label}>
+        {/* WP-3534 — 뒤에 붙는 표시(HTML·AI·공유)가 자리를 다 가져가 제목이 사라지지 않게, 최소 40px(더 짧은 제목은 글자 폭)을 지킨다. */}
+        {/* 기준 폭 w-10 에서 글자 폭(max-w-max)까지만 늘린다 — min-w-10 은 짧은 제목의 칸까지 늘려 표시와 벌어진다. */}
+        {/* overflow-clip 이라야 자동 최소 폭이 min(글자 폭, 40px)이 된다 — hidden(truncate)이면 0 이 되어 제목이 다시 사라진다. */}
+        <span className="w-10 max-w-max grow overflow-clip text-ellipsis whitespace-nowrap" title={label}>
           {label}
         </span>
         {htmlDocument && <WikiHtmlBadge testId={`wiki-tree-html-badge-${id}`} />}

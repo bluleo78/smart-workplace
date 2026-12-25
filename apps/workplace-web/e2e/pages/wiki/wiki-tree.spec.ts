@@ -336,3 +336,83 @@ test.describe('페이지 삭제 뒤 포커스 — 빠른 응답(WP-3156)', { tag
     await expect(page.getByRole('button', { name: '새 페이지', exact: true })).toBeFocused()
   })
 })
+
+// WP-3534: 단계가 깊어지면 들여쓰기가 제목 자리를 다 먹어 제목 폭이 0 이 되던 버그 — 폭은 jsdom 이 못 재므로 E2E(@layout).
+test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => {
+  /** 14단계로 겹친 페이지 + 그 아래 15단계 HTML 문서(HTML·AI 표시가 함께 붙는 가장 좁은 행). */
+  const deepTree: WikiPageSummary[] = Array.from({ length: 15 }, (_, i) => ({
+    id: i + 1,
+    parentId: i === 0 ? null : i,
+    title: i === 14 ? '15단계 HTML 대시보드' : `${i + 1}단계 회의 기록`,
+    position: 0,
+    ...(i === 14 ? { kind: 'HTML' as const, aiLastUsedAt: '2026-06-01T00:00:00Z' } : { aiLastUsedAt: null }),
+  }))
+
+  /** 모든 행의 제목 칸이 40px(제목이 더 짧으면 제 폭) 이상인지 본다. */
+  async function expectTitlesVisible(page: Page) {
+    await routeCommon(page)
+    await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) => r.fulfill({ json: deepTree }))
+    await page.route('**/api/v1/wiki/pages/*', (r) => r.fulfill({ json: detail(1, '1단계 회의 기록', null) }))
+    await page.goto(`/wiki/spaces/${SPACE_ID}`)
+    await expect(page.getByTestId('wiki-tree-row-15')).toBeAttached()
+    // 제목 단추가 넘친 내용을 자르므로(overflow-hidden) 칸 폭이 아니라 단추 안에서 실제로 보이는 폭을 잰다.
+    const titles = await page.locator('[data-testid^="wiki-tree-open-"]').evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const title = button.querySelector('span[title]')!
+        const box = title.getBoundingClientRect()
+        return { visible: Math.min(box.right, button.getBoundingClientRect().right) - box.left, full: title.scrollWidth }
+      }),
+    )
+    expect(titles).toHaveLength(deepTree.length)
+    titles.forEach(({ visible, full }, i) => {
+      expect(visible, `${i + 1}단계 제목 폭`).toBeGreaterThanOrEqual(Math.min(40, full))
+    })
+  }
+
+  test('표시가 붙어도 짧은 제목은 글자 폭만 차지하고, 긴 제목은 말줄임표로 잘린다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await routeCommon(page)
+    const aiLastUsedAt = '2026-06-01T00:00:00Z'
+    const tree: WikiPageSummary[] = [
+      { id: 1, parentId: null, title: '기획', position: 0, aiLastUsedAt },
+      { id: 2, parentId: null, title: '아주 긴 제품 문서 제목이 사이드바 폭을 넘어가는 경우', position: 1, aiLastUsedAt },
+    ]
+    await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) => r.fulfill({ json: tree }))
+    await page.goto(`/wiki/spaces/${SPACE_ID}`)
+    await expect(page.getByTestId('wiki-tree-ai-badge-1')).toBeVisible()
+
+    /** 제목 칸 폭과 글자 폭 — scrollWidth 는 칸 폭보다 작아지지 않아 Range 로 글자를 잰다. */
+    const widths = (id: number) =>
+      page
+        .getByTestId(`wiki-tree-open-${id}`)
+        .locator('span[title]')
+        .first()
+        .evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return {
+            box: el.getBoundingClientRect().width,
+            text: range.getBoundingClientRect().width,
+            ellipsis: getComputedStyle(el).textOverflow,
+          }
+        })
+    const short = await widths(1)
+    expect(short.box, '짧은 제목 칸 폭').toBeLessThanOrEqual(short.text + 1)
+    const long = await widths(2)
+    expect(long.text, '긴 제목은 칸보다 넓다').toBeGreaterThan(long.box + 1)
+    expect(long.ellipsis).toBe('ellipsis')
+  })
+
+  test('마우스(1440×900) — 깊은 단계의 제목이 보인다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expectTitlesVisible(page)
+  })
+
+  test.describe('터치(1180×820)', () => {
+    test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
+
+    test('터치 태블릿 — 44px ⋯ 단추가 있어도 깊은 단계의 제목이 보인다', async ({ authenticatedPage: page }) => {
+      await expectTitlesVisible(page)
+    })
+  })
+})

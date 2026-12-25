@@ -9,8 +9,22 @@ import {
   parseDateTitle,
   SHOW_MORE_STEP,
   topLevelPages,
+  treeIndentPx,
   visibleChildLimit,
 } from './wikiTree'
+
+// WP-3534: 깊은 단계에서 들여쓰기가 제목 자리를 다 먹지 않게 depth 4(64px)에서 멈춘다.
+describe('treeIndentPx', () => {
+  test.each([
+    [0, 0],
+    [1, 16],
+    [4, 64],
+    [5, 64],
+    [20, 64],
+  ])('depth %i 는 %ipx', (depth, px) => {
+    expect(treeIndentPx(depth)).toBe(px)
+  })
+})
 
 describe('topLevelPages', () => {
   test('부모 없는 페이지와 부모가 목록에 없는 고아를 position 순으로 돌려준다', () => {

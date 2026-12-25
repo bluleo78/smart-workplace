@@ -1,6 +1,19 @@
 // 노트 페이지 트리의 순수 helper — 사이드바(WikiSidebar.flattenTree)와 프로젝트 노트 탭(첫 페이지 이동)이 같은 루트·정렬 규칙을 쓰게 한다.
 import type { WikiPageSummary } from '@/types/wiki'
 
+/** 노트 트리 들여쓰기 1단계 폭(px) — 행 표시와 끌어 옮기기의 단계 계산(getProjection)이 같이 쓴다. */
+export const TREE_INDENT = 16
+/**
+ * 화면 들여쓰기를 늘리는 마지막 depth(WP-3534). 더 깊은 단계까지 밀면 좁은 사이드바에서 제목 폭이 0 이 되므로
+ * 여기(64px)서 멈춘다. 실제 단계는 행의 aria-level(depth + 1)이 그대로 알린다.
+ */
+const TREE_MAX_INDENT_DEPTH = 4
+
+/** 트리 행의 왼쪽 들여쓰기(px) — 페이지 행·날짜 묶음 행·「더 보기」 행이 같은 상한으로 줄을 맞춘다(WP-3534). */
+export function treeIndentPx(depth: number): number {
+  return Math.min(depth, TREE_MAX_INDENT_DEPTH) * TREE_INDENT
+}
+
 /**
  * 부모별 자식 목록(형제는 position 순). 키 null 이 최상위다.
  * parentId 가 목록에 없는(고아) 페이지는 최상위로 취급한다 — 사이드바가 보여 주는 루트와 같다.
