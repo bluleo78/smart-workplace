@@ -2,14 +2,16 @@
 // 비우기, 가져오지 못한 이미지 알림, 저장 실패 문구, 서명 이미지의 인증 요청 그리기를 본다.
 // 붙여넣은 서명 「원본 그대로」 모드(WP-1726) — 모드 전환·미리 보기·payload pasted·클래스 서식 인라인·편집기로 바꾸기·다시 붙여넣기.
 // 실제 브라우저 붙여넣기와 화면 배선은 e2e/pages/mail/mail-signature.spec.ts(@input·@wiring)가 본다.
+import { onlineManager } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
 import { describe, expect, test, vi } from 'vitest'
 
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { record } from '@/test/kits/mail/testkit-b4'
-import { gate } from '@/test/loadErrorRetry'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailSignature, UpdateMailSignatureRequest } from '@/types/mailSignature'
 
@@ -75,6 +77,73 @@ describe('서명 카드', () => {
     expect(screen.queryByTestId('mail-signature-editor')).not.toBeInTheDocument()
     fail = false
     await view.user.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByText('홍길동')).toBeInTheDocument()
+  })
+
+  test('서명을 고치는 중 재조회가 실패해도 편집기와 내용이 남는다', async () => {
+    let gets = 0
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, () =>
+          ++gets === 1
+            ? HttpResponse.json(createMailSignature({ html: '<p>홍길동</p>' }))
+            : HttpResponse.json({ message: 'server error' }, { status: 500 }),
+        ),
+      ],
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
+    await view.user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('홍길동')).not.toBeInTheDocument())
+    const edited = editor()
+
+    await act(() => view.queryClient.refetchQueries({ queryKey: ['mail', 'signature'] }))
+    expect(gets).toBe(2)
+    await waitFor(() => expect(view.queryClient.getQueryState(['mail', 'signature'])?.status).toBe('error'))
+    // 조회 상태가 화면에 반영될 틈 — 다시 그려진 뒤에도 같은 편집기다(새로 마운트되면 고친 것이 사라진다).
+    await act(() => delay(20))
+    expect(screen.queryByText('서명을 불러오지 못했습니다')).not.toBeInTheDocument()
+    expect(editor()).toBe(edited)
+    expect(within(edited).queryByText('홍길동')).not.toBeInTheDocument()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+  })
+
+  test('다시 부르는 동안에도 「다시 시도」가 남는다', async () => {
+    let gets = 0
+    const held = gate()
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, async () => {
+          if (++gets === 1) return HttpResponse.json({ message: 'server error' }, { status: 500 })
+          await held.promise
+          return HttpResponse.json(createMailSignature({ html: '<p>홍길동</p>' }))
+        }),
+      ],
+    })
+    await clickRetryAndExpectErrorKept(view.user, 'mail-signature-error', () => gets)
+    expect(screen.queryByTestId('mail-signature-loading')).not.toBeInTheDocument()
+    held.release()
+    expect(await screen.findByText('홍길동')).toBeInTheDocument()
+  })
+
+  test('오프라인에서 「다시 시도」를 누르면 끊김을 알리고 다시 연결되면 이어 받는다', async () => {
+    let fail = true
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, () =>
+          fail ? HttpResponse.json({ message: 'server error' }, { status: 500 }) : HttpResponse.json(createMailSignature({ html: '<p>홍길동</p>' })),
+        ),
+      ],
+    })
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    fail = false
+    act(() => onlineManager.setOnline(false))
+    try {
+      await view.user.click(retry)
+      expect(await screen.findByText(LIST_PAUSED_LABEL)).toBeInTheDocument()
+      expect(retry).toHaveAttribute('aria-disabled', 'true')
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
     expect(await screen.findByText('홍길동')).toBeInTheDocument()
   })
 

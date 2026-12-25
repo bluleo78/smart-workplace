@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { SettingsSection, SettingsToggleGroup, SettingsToggleRow } from '@/components/layout/SettingsSection';
+import { LoadErrorState } from '@/components/LoadErrorState';
 import {
   MailSignatureEditor,
   type MailSignatureEditorHandle,
@@ -17,30 +18,37 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { useMailSignature, useUpdateMailSignature } from '@/hooks/queries/useMailSignature';
+import { useListUnavailable } from '@/hooks/useListUnavailable';
 import { BUSY_OUTLINE_CLASS, busyPrimaryProps } from '@/lib/busyControl';
 import { plainTextToMailHtml } from '@/lib/mailQuote';
 import { toPastedSignatureHtml } from '@/lib/mailSignaturePaste';
 import type { MailSignature } from '@/types/mailSignature';
 
-/** 「서명」 카드 — 서명을 불러오는 동안은 편집기 자리 스켈레톤, 실패하면 다시 시도. */
+/**
+ * 「서명」 카드 — 서명을 불러오는 동안은 편집기 자리 스켈레톤, 첫 조회가 실패하면 다시 시도.
+ * 서명이 있으면 재조회가 실패해도 폼을 유지한다(고치던 내용을 잃지 않게). 다시 부르는 동안에도 실패 안내를 남겨
+ * 누른 「다시 시도」의 초점이 사라지지 않고, 성공하면 LoadErrorState 가 초점을 옮긴다(WP-3612).
+ * 받은 적 없이 연결이 끊겨 멈춰도 같은 안내로 끊김을 알린다.
+ */
 export function MailSignatureCard() {
   const signature = useMailSignature();
+  const { errorProps } = useListUnavailable(signature, 'mail-signature', '서명을 불러오지 못했습니다');
 
   return (
     // 도움말 문맥(WP-1506) — 매뉴얼 14장 「메일 서명을 만든다」 절과 짝. 값은 글자 그대로 둔다(manual:check 가 소스에서 본다).
     <div data-help="mail-signature">
       <SettingsSection title="서명" data-testid="mail-signature-card">
-        {signature.isPending ? (
-          <Skeleton className="h-48 w-full max-w-3xl" data-testid="mail-signature-loading" />
-        ) : signature.isError ? (
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-destructive">서명을 불러오지 못했습니다</p>
-            <Button variant="outline" size="sm" onClick={() => void signature.refetch()}>
-              다시 시도
-            </Button>
-          </div>
-        ) : (
+        {signature.data ? (
           <SignatureForm saved={signature.data} />
+        ) : errorProps ? (
+          <LoadErrorState
+            variant="inline"
+            {...errorProps}
+            testId="mail-signature-error"
+            className="items-start px-0 py-0 text-left"
+          />
+        ) : (
+          <Skeleton className="h-48 w-full max-w-3xl" data-testid="mail-signature-loading" />
         )}
       </SettingsSection>
     </div>
@@ -73,7 +81,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   const seedIsServer = useRef(!saved.pasted);
   // 미리 보기 모드: 그리는 HTML.
   const [pastedHtml, setPastedHtml] = useState(saved.pasted ? saved.html : '');
-  // 붙여넣기로 편집기↔미리 보기가 바뀌면 붙여 넣던 칸이 사라져 초점을 잃는다 — 새로 열린 쪽이 초점을 받게 한다(WP-3562).
+  // 붙여넣기·「편집기로 바꾸기」로 편집기↔미리 보기가 바뀌면 초점이 있던 칸이 사라져 초점을 잃는다 — 새로 열린 쪽이 초점을 받게 한다(WP-3562·WP-3612).
   // 처음 열 때와 「비우기」·저장 응답으로 바뀔 때는 받지 않는다(누른 단추에 초점이 남는다).
   const [focusOnOpen, setFocusOnOpen] = useState(false);
   const [autoNew, setAutoNew] = useState(saved.autoNew);
@@ -203,7 +211,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
           html={pastedHtml}
           autoFocus={focusOnOpen}
           onRepaste={onRepaste}
-          onSwitchToEditor={() => showEditor(pastedHtml)}
+          onSwitchToEditor={() => showEditor(pastedHtml, { focus: true })}
         />
       ) : (
         <MailSignatureEditor
