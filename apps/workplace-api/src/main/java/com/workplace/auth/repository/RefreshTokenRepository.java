@@ -17,6 +17,8 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record1;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @RequiredArgsConstructor
@@ -26,6 +28,9 @@ public class RefreshTokenRepository {
 
   /** 로그인 세션(family) advisory lock 의 classId(WP-3461). */
   private static final int SESSION_LOCK_CLASS = 3461;
+
+  /** 사용자별 세션 목록 advisory lock 의 classId(WP-3509). */
+  private static final int USER_SESSIONS_LOCK_CLASS = 3509;
 
   private final DSLContext dsl;
 
@@ -112,10 +117,32 @@ public class RefreshTokenRepository {
    * 이 세션(family)을 트랜잭션 끝까지 잠근다(WP-3461). 푸시 등록·삭제·로그아웃·갱신·워크스페이스 선택, 운영자 갱신(WP-3484)·비밀번호 변경의 「모두
    * 폐기」가 잡아 차례로 돈다 — 등록이 끝난 세션을 산 것으로 보거나, 갱신이 넣은 새 행이 폐기를 빠져나가지 않게. 행을 고치기 전에 잡는다. 행 잠금은 동시에 생긴 새
    * 행을 막지 못해 쓰지 않는다.
+   *
+   * <p>잠금 순서는 늘 사용자({@link #openFamily}·{@link #revokeAllByUserId}) → family(UUID 오름차순)다. family 를
+   * 쥔 채 사용자 잠금을 새로 잡지 않는다(WP-3509).
    */
   public void lockFamily(UUID familyId) {
     dsl.execute(
         "SELECT pg_advisory_xact_lock(?, hashtext(?))", SESSION_LOCK_CLASS, familyId.toString());
+  }
+
+  /**
+   * 이 사용자의 세션 목록을 트랜잭션 끝까지 잠근다(WP-3509). 새 family 를 여는 쪽과 「모두 폐기」가 잡아 차례로 돈다. 잠금 순서는 늘 사용자 →
+   * family(UUID 오름차순)다 — family 를 쥔 채 이 잠금을 새로 잡으면 교착될 수 있다.
+   */
+  private void lockUserSessions(Long userId) {
+    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", USER_SESSIONS_LOCK_CLASS, userId.intValue());
+  }
+
+  /**
+   * 새 로그인 세션을 연다(WP-3509) — 사용자 잠금을 잡고 새 family id 를 돌려준다. 진행 중인 「모두 폐기」가 있으면 끝난 뒤에 열려, 폐기 대상 목록에
+   * 없는 세션이 도중에 끼어들지 못한다. 잠금이 커밋까지 가야 하므로 새 토큰 행을 저장하는 트랜잭션 안에서 불러야 한다(밖에서 부르면 문장이 끝나며 풀리므로
+   * MANDATORY 로 막는다).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public UUID openFamily(Long userId) {
+    lockUserSessions(userId);
+    return UUID.randomUUID();
   }
 
   /**
@@ -173,8 +200,13 @@ public class RefreshTokenRepository {
    *
    * <p>잠금과 폐기는 반드시 따로 된 문장이어야 한다 — READ COMMITTED 에서 문장은 시작할 때의 스냅샷만 보므로, 잠금을 기다린 뒤에 시작하는 새 문장이라야
    * 상대가 커밋한 새 행이 보인다.
+   *
+   * <p>먼저 사용자 잠금을 잡는다(WP-3509). 그 동안 새 family 는 열리지 않고 갱신은 있던 family 에만 행을 더하므로, 목록은 한 번만 읽어도 된다.
+   * 잠금이 커밋까지 가야 하므로 MANDATORY 다.
    */
+  @Transactional(propagation = Propagation.MANDATORY)
   public void revokeAllByUserId(Long userId) {
+    lockUserSessions(userId);
     new TreeSet<>(findUnrevokedFamilyIds(userId)).forEach(this::lockFamily);
     dsl.update(REFRESH_TOKEN)
         .set(REFRESH_TOKEN.REVOKED, true)
