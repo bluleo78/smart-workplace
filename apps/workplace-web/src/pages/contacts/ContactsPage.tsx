@@ -380,7 +380,7 @@ const contactListScope = (groupId: number | null, type: ContactTypeFilter, searc
   JSON.stringify([groupId, type, search.trim(), organizations, title])
 
 /**
- * 빈 안내의 단추를 눌러 갈 목록의 첫 행으로 초점을 옮기는 예약(WP-3567) — 누른 단추가 사라지므로 돌려준 함수를 부르면,
+ * 누르면 사라지는 단추(빈 안내의 단추, 필터 줄의 「필터 지우기」)를 눌러 갈 목록의 첫 행으로 초점을 옮기는 예약(WP-3567) — 누른 단추가 사라지므로 돌려준 함수를 부르면,
  * 그 뒤 처음 바뀐 목록이 왔을 때 초점을 잃은 채면 첫 행 이름 단추(0건이면 빈 안내의 단추, 소속을 모두 접어 두었으면 첫 소속 제목)로 옮긴다.
  * useListFocusRescue 보다 먼저 부른다 — 예약이 먼저 초점을 잡아야 0건 복구가 검색 칸으로 끌고 가지 않는다.
  */
@@ -503,26 +503,8 @@ export function ContactsPage() {
       { replace: true },
     )
 
-  // 「필터 지우기」를 누르면 그 단추가 사라져 초점이 body 로 떨어진다 — 검색 칸으로 돌려준다(WP-3320).
+  // 목록이 0건이 되며 초점 있던 행이 사라졌을 때 돌아갈 검색 칸(WP-3567).
   const searchInputRef = useRef<HTMLInputElement>(null)
-
-  // 필터 지우기(WP-3320) — 검색어·소속·직책을 모두 풀고(보기는 유지) 열린 상세도 닫는다. 필터 줄과 빈 결과가 같이 쓴다.
-  // 남은 검색 debounce 도 접는다 — 접지 않으면 예약된 q 쓰기가 지운 검색어를 되살린다.
-  const clearFilters = (): void => {
-    searchInputRef.current?.focus()
-    setSearchCancel((n) => n + 1)
-    setParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev)
-        sp.delete('q')
-        sp.delete('organization')
-        sp.delete('title')
-        sp.delete('contact')
-        return sp
-      },
-      { replace: true },
-    )
-  }
 
   // 소속 칩 변경 — 반복 파라미터로 쓴다(쉼표가 든 소속이 쪼개지지 않게). 바뀐 목록에 없는 상세가 남지 않게 함께 닫는다.
   const changeOrganizations = (next: FilterValue): void =>
@@ -567,12 +549,13 @@ export function ContactsPage() {
   // 인원 수는 서버의 소속 전체 수라 검색어·직책으로 좁힌 목록에는 붙이지 않는다.
   const showGroupCount = search.trim() === '' && title === ''
   // WP-3567: 초점 있던 행이 빠지면(즐겨찾기 해제 등) 같은 자리 행의 이름 단추로, 통합 목록이 0건이면 검색 칸으로 잇는다.
-  // 빈 안내의 단추는 검색 칸으로 끌고 가지 않고 누를 때 갈 곳을 정한다(clearSearch·showAllContacts).
+  // 빈 안내의 단추는 검색 칸으로 끌고 가지 않고 누를 때 갈 곳을 정한다(moveFocusBeforeClear·showAllContacts).
   const listEmpty = groupId == null && data != null && items.length === 0
   // 터치 기기는 검색 칸에 초점을 주면 화면 키보드가 빈 안내를 가려, 빈 안내의 단추로 보낸다.
   const coarse = useIsCoarsePointer()
-  const emptyListFallback = useCallback(() => {
-    if (!listEmpty) return null
+  // 실패 안내의 「다시 시도」를 눌러 0건이 온 것이면 옮기지 않는다 — 안내(LoadErrorState)가 스스로 빈 안내의 단추로 옮긴다.
+  const emptyListFallback = useCallback((lost: HTMLElement) => {
+    if (!listEmpty || lost.matches('[data-load-error-retry]')) return null
     return coarse ? emptyActionButton() : searchInputRef.current
   }, [listEmpty, coarse])
   const setRescueList = useListFocusRescue(data, emptyListFallback, '[data-contact-row]', contactRowName, true, listScope)
@@ -666,16 +649,41 @@ export function ContactsPage() {
   const shownQuery = search.trim()
   const hasFilter = organizations.length > 0 || title !== ''
   const searching = shownQuery !== '' || hasFilter
-  // 검색어 지우기 — URL 의 q 만 writeQuery 로 지운다(통합 목록이라 열린 상세도 같은 항목에서 닫힌다, WP-1869).
-  // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
-  // 빈 결과의 그 단추는 누르면 사라지므로 검색 칸으로 먼저 옮기고 남은 검색 debounce 도 접는다(WP-3567).
+  // 「검색어 지우기」·「필터 지우기」는 누르면 사라지는 단추라, 초점이 body 로 떨어지지 않게 검색 칸으로 먼저 옮긴다(WP-3320·WP-3567).
   // 터치 기기는 화면 키보드가 돌아온 목록을 가려, 검색 칸 대신 목록이 온 뒤 첫 행으로 간다.
   // ref 대신 test id 로 찾는다 — 빈 안내에 객체로 넘기는 처리기가 ref 를 읽으면 react-hooks/refs 가 렌더 중 읽기로 본다.
+  const moveFocusBeforeClear = (): void => {
+    const searchBox = document.querySelector<HTMLElement>('[data-testid="contact-search"]')
+    if (coarse) {
+      // 치던 중이면 단추를 눌러도 초점이 검색 칸에 남는 브라우저가 있다 — 떼어야 키보드가 내려가고 예약도 버려지지 않는다.
+      searchBox?.blur()
+      reserveFirstRow()
+    } else searchBox?.focus()
+  }
+  // 검색어 지우기 — URL 의 q 만 writeQuery 로 지운다(통합 목록이라 열린 상세도 같은 항목에서 닫힌다, WP-1869).
+  // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
+  // 남은 검색 debounce 도 접는다.
   const clearSearch = (): void => {
-    if (coarse) reserveFirstRow()
-    else document.querySelector<HTMLElement>('[data-testid="contact-search"]')?.focus()
+    moveFocusBeforeClear()
     setSearchCancel((n) => n + 1)
     writeQuery('')
+  }
+  // 필터 지우기(WP-3320) — 검색어·소속·직책을 모두 풀고(보기는 유지) 열린 상세도 닫는다. 필터 줄과 빈 결과가 같이 쓴다.
+  // 남은 검색 debounce 도 접는다 — 접지 않으면 예약된 q 쓰기가 지운 검색어를 되살린다.
+  const clearFilters = (): void => {
+    moveFocusBeforeClear()
+    setSearchCancel((n) => n + 1)
+    setParams(
+      (prev) => {
+        const sp = new URLSearchParams(prev)
+        sp.delete('q')
+        sp.delete('organization')
+        sp.delete('title')
+        sp.delete('contact')
+        return sp
+      },
+      { replace: true },
+    )
   }
 
   // 복구 버튼 — 걸린 조건에 해당하는 것만 둔다. 둘 다면 검색어 지우기가 앞, 필터 지우기가 옆(WP-1869).

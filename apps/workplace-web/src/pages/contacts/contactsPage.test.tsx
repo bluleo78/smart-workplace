@@ -544,6 +544,61 @@ test('전체 목록이 실패했다 다시 시도로 0건이 오면 검색 칸�
   expect(screen.getByTestId('contact-search')).not.toHaveFocus()
 })
 
+// 처음부터 실패한 목록 — 예약(「전체 연락처 보기」) 없이 「다시 시도」만 눌렀을 때 초점은 실패 안내(LoadErrorState)가 옮긴다.
+test('목록이 실패했다 다시 시도로 0건이 오면 검색 칸이 아니라 빈 안내의 단추로 간다(WP-3567)', async () => {
+  let calls = 0
+  const { user } = renderContacts('/contacts', {
+    handlers: [
+      emptyTree(),
+      http.get('/api/v1/contacts', () =>
+        ++calls === 1 ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(makePage([])),
+      ),
+    ],
+  })
+  const retry = within(await screen.findByTestId('contact-list-error')).getByRole('button', { name: /다시 시도/ })
+  // 검색 칸을 거쳐 가도 끝자리는 같을 수 있다 — 한 번도 거치지 않는지 본다.
+  const searchFocused = vi.fn()
+  screen.getByTestId('contact-search').addEventListener('focus', searchFocused)
+  act(() => retry.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('contact-empty-create')).toHaveFocus())
+  expect(searchFocused).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['빈 안내', 'contact-empty-reset-filters', 'Gone'],
+  ['필터 줄', 'contact-filter-clear', 'Corp'],
+])('터치 기기에서 %s의 「필터 지우기」를 누르면 검색 칸 대신 첫 행으로 간다(WP-3567)', async (_, button, organization) => {
+  touch.coarse = true
+  const { user, location } = renderContacts(`/contacts?type=EXTERNAL&organization=${organization}`, {
+    handlers: [emptyTree(), facetsHandler(), listHandler([], () => [external({ organization: 'Corp' })])],
+  })
+  await user.click(await screen.findByTestId(button))
+  await waitFor(() => expect(location()).not.toContain('organization='))
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+})
+
+test('터치 기기에서 단추를 눌러도 초점이 검색 칸에 남아 있으면 떼고 첫 행으로 간다(WP-3567)', async () => {
+  touch.coarse = true
+  renderContacts('/contacts?type=EXTERNAL&organization=Gone', {
+    handlers: [emptyTree(), facetsHandler(), listHandler([], () => [external()])],
+  })
+  const clear = await screen.findByTestId('contact-empty-reset-filters')
+  act(() => screen.getByTestId('contact-search').focus())
+  // user.click 은 초점을 단추로 옮긴다 — 초점을 옮기지 않는 브라우저처럼 click 만 낸다.
+  fireEvent.click(clear)
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+})
+
+test('마우스를 쓰는 기기에서 「필터 지우기」를 누르면 초점이 검색 칸으로 간다(WP-3567)', async () => {
+  const { user } = renderContacts('/contacts?type=EXTERNAL&organization=Gone', {
+    handlers: [emptyTree(), facetsHandler(), listHandler([], () => [external()])],
+  })
+  await user.click(await screen.findByTestId('contact-empty-reset-filters'))
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+})
+
 test.each([
   ['보기', '/contacts?type=FAVORITE', (p: URLSearchParams) => p.get('favorite') === 'true'],
   ['검색어', '/contacts?q=a', (p: URLSearchParams) => p.get('search') === 'a'],

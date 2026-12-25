@@ -87,7 +87,7 @@ export function focusRow(row: HTMLElement) {
  * 포커스가 body 면:
  * - 그 행이 남아 있으면(채팅 메시지 → 「(삭제됨)」) 그 행으로,
  * - 행이 빠졌으면(코멘트 삭제) 같은 자리에 온 행(뒤 행이 당겨 온다, 마지막이었으면 바로 앞 행)으로,
- * - 남은 행이 없으면 fallback(예: 작성 입력칸)으로 옮긴다.
+ * - 남은 행이 없으면 fallback(예: 작성 입력칸)으로 옮긴다. fallback 도 잃은 컨트롤을 받는다 — 스스로 갈 곳을 정하는 컨트롤이면 null 을 돌려줘 맡긴다(WP-3567).
  * rowTarget 은 효과 의존성이라 안정된 참조(모듈 수준 함수 또는 useCallback)로 넘긴다 — 렌더마다 새로 만들면 효과가 매번 다시 돈다.
  * rowTarget 을 주면 행 대신 그 안의 요소(예: 이름 링크)로 옮긴다 — 행 자체는 탭 순서에 없고 키보드 진입점이 행 안 링크인 목록용(WP-2577).
  * 두 번째 인자는 잃은 컨트롤이다 — 화면이 통째로 다시 만들어져 같은 컨트롤이 새로 생겼으면 그것을 고를 수 있다(WP-3423).
@@ -100,7 +100,7 @@ export function focusRow(row: HTMLElement) {
  */
 export function useListFocusRescue(
   items: unknown,
-  fallback?: () => HTMLElement | null,
+  fallback?: (lost: HTMLElement) => HTMLElement | null,
   rowSelector: string = DEFAULT_ROW_SELECTOR,
   rowTarget?: (row: HTMLElement, lost: HTMLElement) => HTMLElement | null,
   forgetOnLeave = false,
@@ -186,7 +186,7 @@ export function useListFocusRescue(
     const rows = rowsOf(list, rowSelector);
     const row = prev.index >= 0 ? rows[Math.min(landingIndex(prev, rows), rows.length - 1)] : undefined;
     if (row) focusIn(row);
-    else fallback?.()?.focus({ preventScroll: true });
+    else fallback?.(prev.el)?.focus({ preventScroll: true });
   }, [list, items, fallback, rowSelector, rowTarget]);
 
   return setList;
