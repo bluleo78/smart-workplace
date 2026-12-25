@@ -16,6 +16,7 @@ import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { shareErrorStatus, shareViewerItem, shareViewerSource } from '@/components/drive/shareViewer'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -23,10 +24,10 @@ import { AttachmentViewer } from '@/components/viewer/AttachmentViewer'
 import type { ViewerItem } from '@/components/viewer/types'
 import { driveKeys } from '@/hooks/queries/driveKeys'
 import { useHideSharedWithMe, useSharedWithMe } from '@/hooks/queries/useSharedWithMe'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { canOpenShared, resolveSharedTarget, SHARED_CLOSED_MESSAGE, sharedMetaLine, sharedOpenedLabel } from '@/lib/driveSharedWithMe'
 import { HIT_AREA_COARSE } from '@/lib/hitArea'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { SharedWithMeItem } from '@/types/drive'
 
@@ -113,10 +114,13 @@ export function DriveSharedWithMeView() {
     ]
   }
 
+  // 첫 조회 실패·연결 끊김 안내 — 끊겨 멈춘 목록을 「비어 있음」·「불러오는 중…」으로 보이지 않는다(WP-3513).
+  const { paused, errorProps } = useListUnavailable(query, 'shared-with-me', '공유받은 항목을 불러오지 못했습니다')
+
   let body
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
-  if (failedWithoutData(query)) {
-    body = <LoadErrorState title="공유받은 항목을 불러오지 못했습니다" queries={[query]} testId="drive-shared-error" />
+  if (errorProps) {
+    body = <LoadErrorState {...errorProps} testId="drive-shared-error" />
   } else if (query.isPending) {
     body = <SharedLoading />
   } else if (items.length === 0) {
@@ -150,6 +154,8 @@ export function DriveSharedWithMeView() {
 
   return (
     <Page data-testid="drive-shared-view">
+      {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3513). */}
+      <ListPausedStatus paused={paused} />
       <Page.Header title="공유받은 항목" meta={<span className="hidden text-xs text-muted-foreground sm:inline">사내 공유 링크로 연 파일과 폴더</span>} />
       <Page.Body inset={false}>{body}</Page.Body>
       {viewerItem && (

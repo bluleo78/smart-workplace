@@ -1,7 +1,5 @@
 // 메일 화면의 끊김을 읽기 도구에 알리는 status(WP-3473) — 본문의 목록과 사이드바의 계정 목록을 한 노드가 한 번만 읽는다.
-import { LiveStatus } from '@/components/ui/live-status'
-import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
-import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { pausedWithoutData } from '@/lib/queryFailure'
 
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
@@ -12,7 +10,5 @@ import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
  */
 export function MailPausedStatus({ paused = false }: { paused?: boolean }) {
   const accountsPaused = pausedWithoutData(useMailAccounts())
-  // 문구를 담은 채 붙은 live region 은 읽지 않는 리더가 많다 — 끊긴 채 처음 열어도 읽히게 붙은 뒤에 채운다.
-  const mounted = useMountAfterPaint(true)
-  return <LiveStatus>{mounted && (paused || accountsPaused) ? LIST_PAUSED_LABEL : ''}</LiveStatus>
+  return <ListPausedStatus paused={paused || accountsPaused} />
 }

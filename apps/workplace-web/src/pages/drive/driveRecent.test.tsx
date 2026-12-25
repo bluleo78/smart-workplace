@@ -2,14 +2,18 @@
 // 날짜 묶음·마지막 활동 문구·경로 줄, 빈 상태, 다음 쪽(cursor), 행 별표 단추(WP-1698 별표 API), ⋯ 「파일 위치 열기」 이동, 사이드바 입구 순서를 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { driveKeys } from '@/hooks/queries/driveKeys'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { fileSideHandlers } from '@/test/kits/drive/testkit-b6'
 import { controlIntersection } from '@/test/kits/layout'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
+import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveRecentFile, DriveRecentPage, DriveSpace, DriveStarTarget } from '@/types/drive'
 
@@ -88,6 +92,60 @@ describe('최근 화면', () => {
       handlers: [http.get('/api/v1/drive/recent', () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
     })
     expect(await screen.findByTestId('drive-recent-error')).toBeInTheDocument()
+  })
+
+  // WP-3513: 받은 적 없는 목록은 「없는 파일」의 근거가 아니다 — 오류만 알리고, 다시 시도가 성공하면 그 파일을 연다.
+  test('첫 조회가 실패한 ?preview 주소는 「찾을 수 없음」 없이 오류만 알리고, 다시 시도가 성공하면 보기 창이 열린다', async () => {
+    let calls = 0
+    const { user, location } = renderScreen(
+      <AIAssistantProvider hotkeysEnabled={false}>
+        <DriveRecentView />
+      </AIAssistantProvider>,
+      {
+        path: '/drive/recent?preview=1',
+        handlers: [
+          http.get('/api/v1/drive/recent', () =>
+            ++calls === 1 ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json({ items: [recent(1)], nextCursor: null }),
+          ),
+          http.get('/api/v1/drive/files/1/content', () => new HttpResponse('본문', { headers: { 'Content-Type': 'text/plain' } })),
+          ...fileSideHandlers(1),
+        ],
+      },
+    )
+    const error = await screen.findByTestId('drive-recent-error')
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+    expect(location()).toBe('/drive/recent?preview=1')
+
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    expect(await screen.findByTestId('attachment-viewer')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  // WP-3513: 다음 쪽 조회만 실패한 것은 끝까지 받은 것이 아니다 — 받은 목록을 두고 「삭제됨」 창을 띄우지 않는다.
+  test('다음 쪽 조회가 실패하면 받은 목록이 남고, 아직 못 받은 파일의 주소를 「찾을 수 없음」이라 하지 않는다', async () => {
+    const io = controlIntersection()
+    renderScreen(<DriveRecentView />, {
+      path: '/drive/recent?preview=999',
+      handlers: [
+        http.get('/api/v1/drive/recent', ({ request }) =>
+          new URL(request.url).searchParams.has('cursor')
+            ? new HttpResponse(null, { status: 500 })
+            : HttpResponse.json({ items: [recent(1)], nextCursor: 'c1' }),
+        ),
+      ],
+    })
+    await screen.findByTestId('drive-recent-row-1')
+    await io.setUntil(() => expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument())
+    expect(screen.getByTestId('drive-recent-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  test('끝까지 받은 목록에 없는 ?preview 는 「찾을 수 없음」을 알린다', async () => {
+    renderScreen(<DriveRecentView />, {
+      path: '/drive/recent?preview=999',
+      handlers: [recentHandler({ items: [recent(1)], nextCursor: null })],
+    })
+    expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
   })
 
   test('nextCursor 가 있으면 센티널이 보일 때 cursor 로 다음 쪽을 받는다', async () => {
@@ -330,5 +388,91 @@ describe('최근 화면 — 실패 뒤 다시 시도하는 동안 안내와 초�
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()
     await act(async () => { release() })
     expect(await screen.findByTestId('drive-recent-empty')).toBeInTheDocument()
+  })
+})
+
+describe('연결이 끊긴 채 열기(WP-3513)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  // 받기 전에 끊기면 「불러오는 중…」·빈 안내가 아니라 끊김 안내를 보이고, 다시 연결돼 받는 동안에도 안내를 남긴다.
+  test('끊김을 안내하고, 다시 연결되면 안내를 남긴 채 받아 와 목록을 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    let calls = 0
+    renderScreen(<DriveRecentView />, {
+      path: '/drive/recent',
+      handlers: [
+        http.get('/api/v1/drive/recent', async () => {
+          calls++
+          await hold.promise
+          return HttpResponse.json({ items: [recent(1)], nextCursor: null })
+        }),
+      ],
+    })
+
+    const error = await screen.findByTestId('drive-recent-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(error).toHaveTextContent('다시 연결되면 저절로 불러옵니다.')
+    expect(screen.queryByText('최근 파일이 없습니다')).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(calls).toBe(0)
+
+    goOnline()
+    await waitFor(() => expect(calls).toBe(1))
+    expect(screen.getByTestId('drive-recent-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByTestId('drive-recent-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-recent-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  // 다시 연결돼 받은 응답이 실패면 끊김 안내가 실패 안내로 바뀐다 — 「끊겼다」고 계속 말하지 않는다.
+  test('다시 연결된 뒤 응답이 500 이면 안내 제목이 「최근 파일을 불러오지 못했습니다」로 바뀐다', async () => {
+    goOffline()
+    renderScreen(<DriveRecentView />, {
+      path: '/drive/recent',
+      handlers: [http.get('/api/v1/drive/recent', () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
+    })
+    const error = await screen.findByTestId('drive-recent-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+
+    goOnline()
+    await waitFor(() => expect(screen.getByTestId('drive-recent-error')).toHaveTextContent('최근 파일을 불러오지 못했습니다'))
+    expect(screen.getByTestId('drive-recent-error')).not.toHaveTextContent(LIST_PAUSED_LABEL)
+  })
+
+  // 받아 둔 목록은 끊겨도 보여 준다 — 다시 열 때 다시 받기가 멈춰도 안내로 덮지 않는다.
+  test('받아 둔 목록이 있으면 끊긴 채 다시 열어도 목록이 보이고 끊김 안내는 없다', async () => {
+    /** 같은 QueryClient 를 둔 채 화면만 닫았다 연다. */
+    function Reopenable() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen((o) => !o)}>
+            화면 여닫기
+          </button>
+          {open && <DriveRecentView />}
+        </>
+      )
+    }
+    const { user } = renderScreen(<Reopenable />, {
+      path: '/drive/recent',
+      handlers: [recentHandler({ items: [recent(1)], nextCursor: null })],
+    })
+    await screen.findByTestId('drive-recent-row-1', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('button', { name: '화면 여닫기' }))
+    expect(screen.queryByTestId('drive-recent-row-1')).toBeNull()
+
+    goOffline()
+    // 받은 지 오래돼 다시 열면 다시 받으려 하게 한다(staleTime 30초).
+    vi.setSystemTime(Date.now() + 60_000)
+    await user.click(screen.getByRole('button', { name: '화면 여닫기' }))
+    expect(screen.getByTestId('drive-recent-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-recent-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
   })
 })

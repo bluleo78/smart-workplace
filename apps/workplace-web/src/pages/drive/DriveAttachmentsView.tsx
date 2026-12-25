@@ -10,6 +10,7 @@ import { DriveThumbnail } from '@/components/drive/DriveThumbnail'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
@@ -27,10 +28,10 @@ import { ViewerNotFound } from '@/components/viewer/ViewerNotFound'
 import { useDriveAttachments } from '@/hooks/queries/useDriveAttachments'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { mimeToCategory } from '@/lib/fileCategory'
 import { formatFileSize } from '@/lib/formatters'
 import { LABEL_COLORS } from '@/lib/labelColors'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -115,11 +116,14 @@ export function DriveAttachmentsView() {
     list: (previewKey != null ? groupByKey.get(previewKey)?.items : undefined) ?? NO_ATTACHMENTS,
     toItem: virtualAttachmentItem,
     currentKey: previewKey,
-    // 조회 실패도 판정 완료로 본다 — 실패 시 뷰어도 안내도 없이 낡은 ?preview 만 남지 않게.
-    ready: (query.isSuccess && !query.hasNextPage) || query.isError,
+    // 데이터를 끝까지 받은 뒤에만 판정한다 — 첫 조회·다음 쪽 실패는 「없는 첨부」의 근거가 아니다. ?preview 를 남겨
+    // 다시 시도·재연결로 받으면 연다. 받은 뒤의 재조회 실패는 전처럼 받은 데이터로 판정한다(WP-3513).
+    ready: query.data !== undefined && !query.hasNextPage,
     openKey: previewParam.open,
   })
   const isLoading = query.isLoading
+  // 첫 조회 실패·연결 끊김 안내 — 끊겨 멈춘 목록을 「비어 있음」·「불러오는 중…」으로 보이지 않는다(WP-3513).
+  const { paused, errorProps } = useListUnavailable(query, `${source}|${q}`, '첨부를 불러오지 못했습니다')
   // 모바일은 헤더 바 없이(Page.Header mobile="hidden") 필터 줄 맨 앞에 검색을 두던 기존 모양 그대로.
   const isMobile = useIsMobile()
   // 검색은 데스크톱에서도 헤더가 아닌 필터 줄에 둔다 — AI 옆 패널이 열리면 칩이 콘텐츠 오른쪽 끝(헤더 우측 액션 자리)으로
@@ -137,6 +141,8 @@ export function DriveAttachmentsView() {
 
   return (
     <Page data-testid="drive-attachments-view">
+      {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3513). */}
+      <ListPausedStatus paused={paused} />
       <Page.Header title="첨부 모아보기" mobile="hidden" />
       {/* 세는 기준 안내(WP-1391) — 여기 목록은 「내가 볼 수 있는 곳의 첨부 + 내 메일 첨부」라 사이드바 저장 공간(테넌트 전체 사용량)과
           숫자가 맞지 않는다. 둘을 비교해 헷갈리지 않도록 머리 바로 아래 한 줄로 알린다(WP-1392 에서 노트·메일 출처 반영). */}
@@ -177,8 +183,8 @@ export function DriveAttachmentsView() {
           스크롤 요소는 무한 스크롤 sentinel 의 root(scrollRef). */}
       <Page.Body scrollRef={setScrollEl} inset={false}>
         {/* 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881, lib/queryFailure). */}
-        {failedWithoutData(query) ? (
-          <LoadErrorState title="첨부를 불러오지 못했습니다" queries={[query]} testId="drive-attachments-error" />
+        {errorProps ? (
+          <LoadErrorState {...errorProps} testId="drive-attachments-error" />
         ) : isLoading ? (
           <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
             불러오는 중…

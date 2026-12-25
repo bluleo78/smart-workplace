@@ -26,6 +26,7 @@ import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAi
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import { type ResourceErrorAction, ResourceErrorState } from '@/components/layout/ResourceErrorState'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { ResultStatus } from '@/components/ResultStatus'
@@ -51,6 +52,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
@@ -286,6 +288,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 데이터가 있는 재조회 실패라도 404·403 이면 listFailed 가 참이라 함께 찾을 수 없음으로 본다(WP-2576). 5xx 는 목록 유지 — listGone 도 거짓.
   const listGoneKind = useFailureKindWithoutData(itemsQuery, `${validSid ?? ''}:${folderId ?? ''}`, isNotFoundOrForbiddenError)
   const listGone = listFailed && listGoneKind === true
+  // WP-3513: 받은 적 없는 목록이 끊겨 멈추면 실패(listFailed)가 아니어도 빈 폴더·앞 폴더 목록이 아니라 안내를 보인다.
+  // listGone·미리보기 안내 판정은 실패만 본다 — 끊김은 「찾을 수 없음」의 근거가 아니다.
+  const { paused: listPaused, errorProps: listErrorProps } = useListUnavailable(
+    itemsQuery, `${validSid ?? ''}:${folderId ?? ''}`, '폴더 목록을 불러오지 못했습니다',
+  )
+  const listUnavailable = listFailed || listErrorProps != null
   // 찾을 수 없음 안내의 길 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로. 채널 서랍(embedded)의 공간 처음은
   // /drive 로 가면 채널 화면을 떠나므로 단추를 두지 않는다(WP-2569).
   const goneAction: ResourceErrorAction =
@@ -294,7 +302,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       : embedded
         ? {}
         : { actionLabel: '드라이브로', onAction: () => navigate('/drive') }
-  const items = listFailed ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
+  const items = listUnavailable ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
   // 선택 판정·빈 폴더 판정은 placeholder(이전 폴더) 가 아니라 실제 현재 폴더 데이터만 기준으로 한다.
   const actualItems = itemsQuery.isPlaceholderData ? EMPTY_ITEMS : items
   const fileInput = useRef<HTMLInputElement>(null)
@@ -513,8 +521,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     recheck: () => Promise.all([itemsQuery.refetch(), spaceGone ? spaceQuery.refetch() : null]),
   })
   const locating = moved.status === 'pending' || moved.status === 'redirecting'
-  // same 인데 목록 조회가 실패 상태다(404·403 은 「찾을 수 없음」이 맞으므로 뺀다).
-  const sameButListError = moved.status === 'same' && !listGone && showsLoadError(itemsQuery)
+  // 옮겨지지 않았거나(same) 위치를 묻지 않았는데(idle) 목록 조회가 실패 상태다(404·403 은 「찾을 수 없음」이 맞으므로 뺀다).
+  // 위치를 묻지 않는 화면(채널 파일 탭·휴지통, idle)에서도 목록 조회 실패는 「없는 파일」의 근거가 아니다(WP-3513).
+  const previewListError =
+    (moved.status === 'same' || moved.status === 'idle') && !listGone && showsLoadError(itemsQuery)
   // WP-3317: 미리보기 대상을 못 찾았는데 「없음」으로 단정할 수 없을 때의 다시 시도 안내.
   // 위치 확인 실패(폴더까지 안 보이면 목록 자리가 맡는다) 또는 캐시된 목록이 남은 채 재조회 실패(데이터가 없으면 목록 자리가 맡는다).
   const previewNotice = !previewMissing
@@ -527,7 +537,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           query: moved.query,
           testId: 'drive-location-error',
         }
-      : sameButListError && !listFailed
+      : previewListError && !listFailed
         ? {
             heading: '폴더 목록',
             description: '폴더 목록 조회에 실패했습니다.',
@@ -661,8 +671,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     // 거르기 중이면 화면 목록이 폴더 전체와 달라 거르기 글자를 싣는다(builder 가 이때 개수 fact 를 뺀다).
     q: filterTerm,
     // 재조회가 404·403 으로 실패하면(listFailed) 캐시 데이터가 남아 있어도 화면은 찾을 수 없음이라 옛 개수를 AI 에 싣지 않는다(WP-2576).
+    // 끊겨 받지 못한 폴더(listUnavailable)도 개수를 싣지 않는다(WP-3513).
     counts:
-      itemsQuery.data && !itemsQuery.isPlaceholderData && !listFailed
+      itemsQuery.data && !itemsQuery.isPlaceholderData && !listUnavailable
         ? { folders: itemsQuery.data.folders.length, files: itemsQuery.data.files.length }
         : null,
   })
@@ -1629,6 +1640,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   return (
     // 페이지 틀 — 헤더는 Page.Header, 본문(브레드크럼·드롭존 스크롤)은 화면이 소유하는 자체 레이아웃(padded=false).
     <Page data-testid="drive-page">
+      {/* WP-3513: 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리. 휴지통 화면·찾을 수 없는 폴더에서는 폴더 목록 안내가 없어 읽지 않는다. */}
+      <ListPausedStatus paused={browsing && !listGone && listPaused} />
       {/* 보이는 제목 대신 브레드크럼이라, 스크린리더 제목 이동용 화면 이름을 숨은 h1 로 둔다(WP-816). */}
       {/* WP-364: 끌어 옮기기 — 헤더 경로·경로 줄과 목록이 같은 DndContext 안이어야 행을 경로로 끌어 놓을 수 있다(WP-979 — 헤더까지 감싼다).
           데스크톱(마우스)·쓰기 가능한 공간에서만. 모바일·터치 태블릿은 ⋯/시트의 「이동」을 쓴다(스크롤 제스처와 충돌). */}
@@ -1760,8 +1773,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             />
           }
           end={
-            // WP-2567: 목록 조회가 실패하면 「0개 중 0개」로 빈 폴더처럼 보이지 않게 건수를 숨긴다.
-            filterTerm && !listFailed ? (
+            // WP-2567·WP-3513: 목록을 불러오지 못했으면(실패·끊김) 「0개 중 0개」로 빈 폴더처럼 보이지 않게 건수를 숨긴다.
+            filterTerm && !listUnavailable ? (
               <span role="status" className="text-sm text-muted-foreground" data-testid="drive-filter-count">
                 {items.folders.length + items.files.length}개 중 {shownItems.folders.length + shownItems.files.length}개
               </span>
@@ -1884,7 +1897,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         ) : (
           <>
             {/* #82/#588: 벌크 툴바 + 전체선택 — 전체선택은 거르기로 보이는 항목만 고른다(WP-1356, 숨은 항목이 일괄 작업에 섞이지 않게).
-                목록 조회 실패면 항목이 비어(EMPTY_ITEMS) 둘 다 스스로 그리지 않는다. */}
+                목록을 불러오지 못했으면(실패·끊김) 항목이 비어(EMPTY_ITEMS) 둘 다 스스로 그리지 않는다. */}
             {renderBulkToolbar()}
             {renderSelectAll(
               viewItems.folders.map((f) => f.id),
@@ -1914,9 +1927,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                   />
                 </div>
               ) : (
-                listFailed && (
-                  <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
-                )
+                // WP-3513: 첫 조회 실패와 연결 끊김이 같은 안내다.
+                listErrorProps && <LoadErrorState {...listErrorProps} testId="drive-items-error" />
               )}
               <DriveRowList
                 items={rowItems}
@@ -1952,8 +1964,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                   </li>
                 )}
                 {/* WP-63: 첫 조회 중(isLoading)엔 빈 폴더 문구를 숨긴다 — 폴더 이동 직후 거짓 "빈 폴더" 깜빡임 방지.
-                    WP-2567: 조회가 실패했으면(listFailed) 빈 폴더가 아니라 목록 앞 오류 안내를 보인다. */}
-                {!uploadingHere && !listFailed && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
+                    WP-2567·WP-3513: 조회가 실패했거나 끊겨 받지 못했으면(listUnavailable) 빈 폴더가 아니라 목록 앞 안내를 보인다. */}
+                {!uploadingHere && !listUnavailable && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
                   // 빈 폴더 empty state — DS §2.5: 아이콘+제목+설명+CTA 4요소. 이 폴더에 올리는 동안엔 곧 파일이 생길 폴더라 그리지 않는다(WP-1531).
                   <li
                     className="flex flex-col items-center gap-2 px-4 py-12 text-center"
@@ -2034,7 +2046,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           />
         )}
         {/* 삭제·이동된 파일 딥링크 — 조용히 URL 을 고치지 않고 안내 후 닫기로 되돌린다(WP-208). */}
-        {previewMissing && !locating && moved.status !== 'error' && !sameButListError && (
+        {previewMissing && !locating && moved.status !== 'error' && !previewListError && (
           <ViewerNotFound onClose={previewParam.close} />
         )}
         {previewNotice && (

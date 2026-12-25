@@ -1,10 +1,8 @@
 // 임시보관함·예약됨·할 일 제안 목록과 메일 상세가 「불러오지 못함」인지와 그 안내(LoadErrorState)의 props(WP-3473·WP-3491).
 import type { UseQueryResult } from '@tanstack/react-query'
 
-import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
-import { failedWithoutData, pausedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 
-import { MAIL_PAUSED_DESCRIPTION } from './mailEmptyCopy'
 import { useMailLoadErrorProps } from './mailLoadError'
 
 /**
@@ -19,13 +17,9 @@ export function useMailListUnavailable(
   failedTitle: string,
   refetchFailedTitle?: string,
 ) {
-  const interrupted = useInterruptedWithoutData(query, key)
   const failedProps = useMailLoadErrorProps(query, key)
-  const paused = pausedWithoutData(query)
-  if (!interrupted && !failedWithoutData(query)) {
-    const bannerProps = refetchFailedTitle && query.isError ? { queries: [query], title: refetchFailedTitle, ...failedProps } : null
-    return { paused, errorProps: null, bannerProps }
-  }
-  const copy = interrupted ? { title: LIST_PAUSED_LABEL, description: MAIL_PAUSED_DESCRIPTION } : { title: failedTitle, ...failedProps }
-  return { paused, errorProps: { queries: [query], paused, muted: interrupted, ...copy }, bannerProps: null }
+  const { paused, errorProps } = useListUnavailable(query, key, failedTitle, failedProps)
+  const bannerProps =
+    !errorProps && refetchFailedTitle && query.isError ? { queries: [query], title: refetchFailedTitle, ...failedProps } : null
+  return { paused, errorProps, bannerProps }
 }

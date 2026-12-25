@@ -16,6 +16,7 @@ import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
 import { driveKeys } from '@/hooks/queries/driveKeys'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
 import { formatFileSize } from '@/lib/formatters'
 import { DrivePage } from '@/pages/drive/DrivePage'
@@ -24,6 +25,7 @@ import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
@@ -2878,6 +2880,115 @@ describe('목록 조회 실패 (WP-2567)', () => {
     await waitFor(() => expect(failedCalls).toBeGreaterThan(0))
     expect(screen.getByText('남는폴더')).toBeInTheDocument()
     expect(screen.queryByTestId('drive-items-error')).toBeNull()
+  })
+})
+
+describe('연결이 끊긴 채 폴더 보기 (WP-3513)', () => {
+  const itemsUrl = `${API}/spaces/${SPACE_ID}/items`
+  /** 루트에는 「문서」 폴더, 그 안에는 파일 하나 */
+  const folderHandlers = [
+    http.get(itemsUrl, ({ request }) =>
+      new URL(request.url).searchParams.get('parentId')
+        ? HttpResponse.json({ folders: [], files: [createFile({ id: 21, name: '안쪽.txt' })] })
+        : HttpResponse.json({ folders: [createFolder({ id: 10, name: '문서' })], files: [] }),
+    ),
+    http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+  ]
+
+  const { goOffline, goOnline } = controlOnline()
+
+  /** 루트 목록을 받은 뒤 끊고, 받은 적 없는 「문서」 폴더로 들어가 안내가 뜰 때까지 기다린다. */
+  async function enterFolderOffline() {
+    const page = await openDrive({ folders: [], files: [] }, { handlers: folderHandlers })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    goOffline()
+    await page.user.click(screen.getByRole('button', { name: '문서' }))
+    const error = await screen.findByTestId('drive-items-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    return { ...page, error }
+  }
+
+  test('끊긴 채 처음 열면 빈 폴더 대신 끊김을 안내하고, 다시 연결되면 목록이 보인다', async () => {
+    goOffline()
+    await openDrive({ folders: [createFolder({ id: 10, name: '문서' })], files: [] })
+    const error = await screen.findByTestId('drive-items-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(error).toHaveTextContent('다시 연결되면 저절로 불러옵니다.')
+    expect(screen.queryByTestId('drive-empty-folder')).toBeNull()
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+    goOnline()
+    expect(await screen.findByText('문서')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  test('받은 적 없는 하위 폴더로 들어가면 앞 폴더 행 대신 끊김을 안내하고, 받아 둔 앞 폴더는 그대로 보인다', async () => {
+    const { error } = await enterFolderOffline()
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByTestId('drive-row-folder-10')).toBeNull()
+
+    // 끊긴 채 앞 폴더로 돌아가면 받아 둔 행이 보이고 안내는 없다.
+    act(() => window.history.back())
+    expect(await screen.findByTestId('drive-row-folder-10')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+
+    act(() => window.history.forward())
+    expect(await screen.findByTestId('drive-items-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    goOnline()
+    expect(await screen.findByText('안쪽.txt')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+
+    act(() => window.history.back())
+    expect(await screen.findByTestId('drive-row-folder-10')).toBeInTheDocument()
+  })
+
+  test('거르기 글자가 있어도 끊긴 동안에는 앞 폴더 기준의 건수·거르기 빈 안내를 보이지 않는다', async () => {
+    const { user } = await enterFolderOffline()
+    await user.click(screen.getByTestId('drive-filter-input'))
+    await user.paste('없는이름')
+    expect(screen.queryByTestId('drive-filter-count')).toBeNull()
+    expect(screen.queryByTestId('drive-filter-empty')).toBeNull()
+    expect(screen.getByTestId('drive-items-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+  })
+
+  test('끊긴 폴더에서 받아 둔 휴지통으로 가면 보이지 않는 폴더 목록의 끊김을 읽지 않는다', async () => {
+    const { queryClient } = await enterFolderOffline()
+    queryClient.setQueryData(driveKeys.trash(SPACE_ID), { items: [] })
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    act(() => {
+      const url = new URL(window.location.href)
+      url.searchParams.set('view', 'trash')
+      window.history.pushState(null, '', url)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(await screen.findByTestId('trash-view')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  test('찾을 수 없는 폴더는 끊긴 채 다시 받아도 「찾을 수 없음」이 남고 끊김 안내가 없다', async () => {
+    const { user, queryClient } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, ({ request }) =>
+          new URL(request.url).searchParams.get('parentId')
+            ? HttpResponse.json({ message: 'x' }, { status: 404 })
+            : HttpResponse.json({ folders: [createFolder({ id: 10, name: '문서' })], files: [] }),
+        ),
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json({ message: 'x' }, { status: 404 })),
+      ],
+    })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('button', { name: '문서' }))
+    await screen.findByTestId('drive-folder-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    goOffline()
+    // 멈춘 재조회의 약속은 끝나지 않으므로 기다리지 않는다.
+    void queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    await waitFor(() =>
+      expect(queryClient.getQueryCache().findAll({ queryKey: ['drive', 'items'] }).some((q) => q.state.fetchStatus === 'paused')).toBe(true),
+    )
+    expect(screen.getByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
   })
 })
 

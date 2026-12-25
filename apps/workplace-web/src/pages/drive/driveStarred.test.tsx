@@ -7,8 +7,10 @@ import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveFile, DriveFolder, DriveStarredItem, DriveStarTarget } from '@/types/drive'
@@ -117,6 +119,32 @@ describe('「별표」 목록', () => {
       handlers: [http.get(`${API}/starred`, () => new HttpResponse(null, { status: 500 }))],
     })
     expect(await screen.findByTestId('drive-starred-error')).toHaveTextContent('별표한 항목을 불러오지 못했습니다')
+  })
+
+  // WP-3513: 받은 적 없는 목록은 「없는 파일」의 근거가 아니다 — 오류만 알리고, 다시 시도가 성공하면 그 파일을 연다.
+  test('첫 조회가 실패한 ?preview 주소는 「찾을 수 없음」 없이 오류만 알리고, 다시 시도가 성공하면 보기 창이 열린다', async () => {
+    const { handlers } = starredServer([fileItem])
+    let failed = false
+    const { user, location } = renderScreen(<DriveStarredView />, {
+      path: '/drive/starred?preview=70',
+      handlers: [
+        http.get(`${API}/starred`, () => {
+          if (failed) return undefined
+          failed = true
+          return new HttpResponse(null, { status: 500 })
+        }),
+        http.get(`${API}/files/70/content`, () => new HttpResponse('본문', { headers: { 'Content-Type': 'text/plain' } })),
+        ...fileSideHandlers(70),
+        ...handlers,
+      ],
+    })
+    const error = await screen.findByTestId('drive-starred-error')
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+    expect(location()).toBe('/drive/starred?preview=70')
+
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('사업계획.txt')
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
   })
 
   test('다음 커서가 있으면 그 커서로 이어 받아 아래에 붙인다', async () => {
@@ -556,5 +584,45 @@ describe('긴 공간 이름·메타 줄 툴팁', () => {
     const narrow = row.querySelector('p[class*="sm:hidden"]') as HTMLElement
     expect(narrow.textContent).toContain(longSpace)
     expect(narrow).toHaveAttribute('title', narrow.textContent)
+  })
+})
+
+describe('연결이 끊긴 채 열기(WP-3513)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  // 받기 전에 끊기면 「불러오는 중…」·빈 안내가 아니라 끊김 안내를 보이고, 다시 연결돼 받는 동안에도 안내를 남긴다.
+  test('끊김을 안내하고, 다시 연결되면 안내를 남긴 채 받아 와 목록을 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    let calls = 0
+    renderScreen(<DriveStarredView />, {
+      path: '/drive/starred',
+      handlers: [
+        http.get('/api/v1/drive/starred', async () => {
+          calls++
+          await hold.promise
+          return HttpResponse.json({ items: [fileItem], nextCursor: null })
+        }),
+      ],
+    })
+
+    const error = await screen.findByTestId('drive-starred-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(error).toHaveTextContent('다시 연결되면 저절로 불러옵니다.')
+    expect(screen.queryByText('별표한 항목이 없습니다')).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(calls).toBe(0)
+
+    goOnline()
+    await waitFor(() => expect(calls).toBe(1))
+    expect(screen.getByTestId('drive-starred-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByTestId('drive-starred-row-file-70')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-starred-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
   })
 })
