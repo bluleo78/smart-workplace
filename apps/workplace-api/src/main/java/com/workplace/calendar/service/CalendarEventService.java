@@ -1636,24 +1636,10 @@ public class CalendarEventService {
    * 가 정상 반환하므로(이미 없음=삭제 목표 상태) 502 로 둔갑하지 않고 로컬 삭제를 진행한다.
    */
   public void delete(long callerId, long id, EditScope scope, OffsetDateTime occurrenceDate) {
-    // ① resolve — 사전검증(validateDeletable: owner(404)·RO(409)·회차 식별자) + 외부 참조(externalId/account)
-    // 로드. delete 는 이동이 없어 currentCalendarId 불필요(null). 검증은 RLS 읽기라 tx 안에서 수행(#492).
+    // ① resolve — 삭제 술어(checkDeletable: owner(404)·RO(409)·회차 식별자) + 외부 참조(externalId/account) 로드.
+    // 검증은 RLS 읽기라 tx 안에서 수행(#492).
     ExternalWriteCtx ctx =
-        txTemplate.execute(
-            s -> {
-              validateDeletable(callerId, id, scope, occurrenceDate);
-              var ref =
-                  repo.findExternalRef(id)
-                      .orElseThrow(() -> new CalendarEventNotFoundException(id));
-              if (ref.externalAccountId() == null || ref.eventExternalId() == null) {
-                return ExternalWriteCtx.local(null);
-              }
-              EmailAccountResponse acc =
-                  emailAccountRepo.findByIdAndUser(callerId, ref.externalAccountId()).orElse(null);
-              return acc == null
-                  ? ExternalWriteCtx.local(null)
-                  : ExternalWriteCtx.synced(acc, ref.eventExternalId(), null, null);
-            });
+        txTemplate.execute(s -> checkDeletable(callerId, id, scope, occurrenceDate));
 
     if (ctx.external()) {
       // ② 외부 삭제 → Graph HTTP(tx 밖). 가드: 호출자 ambient tx(AI·채팅 confirm) 안이면 REQUIRED txTemplate 이 그
@@ -1723,7 +1709,7 @@ public class CalendarEventService {
   /**
    * delete 의 로컬 경로 — 기존 delete 본문(반복 scope 분기 포함). txTemplate 안에서만 호출.
    *
-   * <p>requireOwner/requireWritableEvent 는 resolve 단계의 validateDeletable 에서 이미 통과했으므로 재검증하지 않는다. 회차
+   * <p>requireOwner/requireWritableEvent 는 resolve 단계의 checkDeletable 에서 이미 통과했으므로 재검증하지 않는다. 회차
    * 식별자만은 원본 행을 잠근 뒤 다시 본다(WP-761 — 동시에 시리즈가 나뉘면 지울 회차가 이미 없다). 단일 일정이거나 scope=ALL 이면 마스터
    * 삭제(예외·리마인더 cascade). 오버라이드 별도 일정은 cascade 되지 않으므로 직접 제거. THIS=회차 취소, THIS_AND_FOLLOWING=시리즈
    * 잘라내기.
@@ -2160,11 +2146,17 @@ public class CalendarEventService {
    * @throws IllegalArgumentException 잘못된 RRULE 또는 허용되지 않은 색
    * @throws com.workplace.calendar.exception.CalendarNotFoundException 미존재/비소유 캘린더
    * @throws ReadOnlyCalendarException 읽기전용(외부 동기화) 캘린더
+   * @throws ExternalCalendarWriteInTransactionException 지정한 캘린더가 Outlook 쓰기 캘린더(WP-3603)
    */
   @Transactional(readOnly = true)
   public void validateCreatable(long callerId, CalendarEventRequest req) {
     // 외부에서 부르는 사전검증은 확인 카드 전용이다 — 카드 승인은 호출자 트랜잭션 안이라 외부 기본 캘린더를 쓰지 않으므로 같게 맞춘다(WP-2169).
     validateCreatable(callerId, req, false);
+    // 캘린더를 Outlook 으로 지정하면 승인 시 Graph 를 부를 수 없어 늘 실패한다(WP-3603). 생략하면 위 해석이 Works 캘린더를 고른다.
+    if (req.calendarId() != null
+        && resolveConversionTarget(callerId, req.calendarId()).isPresent()) {
+      throw new ExternalCalendarWriteInTransactionException();
+    }
   }
 
   /**
@@ -2288,6 +2280,7 @@ public class CalendarEventService {
    * @throws CalendarNotFoundException 이동 대상 캘린더 미존재·비소유
    * @throws RecurringNotSupportedOnExternalCalendarException 외부 동기화 일정의 반복 전환
    * @throws ExternalEventMoveNotSupportedException 외부 동기화 일정의 다른 캘린더 이동
+   * @throws ExternalCalendarWriteInTransactionException 외부 동기화 일정(확인 카드 경로 미지원, WP-3603)
    */
   @Transactional(readOnly = true)
   public void validateUpdatable(
@@ -2297,8 +2290,11 @@ public class CalendarEventService {
       EditScope scope,
       OffsetDateTime occurrenceDate) {
     // 사전검증은 확인 카드 경로(바깥 tx 안 실행)만 부른다 — 실행과 같게 고아 일정 편집은 전환 없이 로컬로 판정한다(WP-2155). 후속 #548 이
-    // confirm 실행을 바깥 tx 밖으로 빼면 여기도 false 로 바꿔야 실행과 판정이 맞는다.
-    checkUpdatable(callerId, id, req, scope, occurrenceDate, null, true);
+    // confirm 실행을 바깥 tx 밖으로 빼면 여기도 false 로 바꾸고, 카드용 validate*(참석자 추가·제거 포함)의 외부 일정 거절도 함께 지워야 실행과
+    // 판정이 맞는다.
+    ExternalWriteCtx ctx = checkUpdatable(callerId, id, req, scope, occurrenceDate, null, true);
+    // 외부 일정 수정은 승인 시 Graph 를 부를 수 없어 늘 실패한다 — 카드를 만들기 전에 거른다(WP-3603).
+    if (ctx.external()) throw new ExternalCalendarWriteInTransactionException();
   }
 
   /**
@@ -2528,16 +2524,29 @@ public class CalendarEventService {
   }
 
   /**
-   * 일정 삭제 사전검증(#842) — delete 실행 경로와 동일한 술어(owner·읽기전용·회차 식별자)를 쓰기 없이 수행한다.
+   * 일정 삭제 사전검증(#842) — delete 실행 경로와 동일한 술어(checkDeletable)를 쓰기 없이 수행하고, 확인 카드로는 지울 수 없는 외부 동기화 일정을
+   * 거절한다(WP-3603).
    *
    * @throws CalendarEventNotFoundException 미존재 또는 비-owner(존재 은닉)
    * @throws ReadOnlyCalendarException 읽기전용 캘린더 소속 일정
    * @throws CalendarEventConflictException 고른 삭제 범위가 지금 일정의 반복 여부와 어긋남({@link
    *     #requireSameRecurrence})
    * @throws IllegalArgumentException THIS_AND_FOLLOWING 인데 occurrenceDate 누락, 반복 일정에 없는 회차
+   * @throws ExternalCalendarWriteInTransactionException 외부 동기화 일정(확인 카드 경로 미지원, WP-3603)
    */
   @Transactional(readOnly = true)
   public void validateDeletable(
+      long callerId, long id, EditScope scope, OffsetDateTime occurrenceDate) {
+    if (checkDeletable(callerId, id, scope, occurrenceDate).external()) {
+      throw new ExternalCalendarWriteInTransactionException();
+    }
+  }
+
+  /**
+   * 일정 삭제 술어 단일 정의(WP-3603) — validateDeletable(사전검증)과 delete(실행)가 공유한다. 쓰기 없이 판정하고 실행에 필요한 외부 쓰기
+   * 컨텍스트를 돌려준다. 외부 일정 거절은 사전검증만 한다 — 화면에서의 삭제(트랜잭션 밖)는 Graph 로 지울 수 있어야 한다. 반드시 트랜잭션 안에서 호출.
+   */
+  private ExternalWriteCtx checkDeletable(
       long callerId, long id, EditScope scope, OffsetDateTime occurrenceDate) {
     requireOwner(callerId, id);
     requireOrganizer(callerId, id);
@@ -2545,6 +2554,7 @@ public class CalendarEventService {
     CalendarEventResponse target =
         repo.findById(callerId, id).orElseThrow(() -> new CalendarEventNotFoundException(id));
     requireDeletableScope(target, scope, occurrenceDate);
+    return resolveExternalCtx(callerId, target);
   }
 
   /**
@@ -2595,7 +2605,7 @@ public class CalendarEventService {
    * 원본 행을 잠그고 다시 읽어 회차 식별자를 재검증한 뒤 돌려준다 — 로컬 수정의 쓰기 tx 첫 단계(WP-761). 삭제는 {@link #lockAndReread} 뒤에
    * 반복 어긋남부터 보고 같은 재검증을 한다(WP-3558).
    *
-   * <p>사전검증(checkUpdatable/validateDeletable)은 잠금 없이 별도 tx 에서 돌아, 같은 회차를 동시에 나누거나 지우는 요청이 모두 통과했다.
+   * <p>사전검증(checkUpdatable/checkDeletable)은 잠금 없이 별도 tx 에서 돌아, 같은 회차를 동시에 나누거나 지우는 요청이 모두 통과했다.
    * 잠금으로 차례를 세우면 늦은 쪽은 앞선 쪽이 잘라 둔 RRULE 을 읽고, 차례로 보냈을 때처럼 「반복 일정에 없는 회차」 400 을 받는다.
    */
   private LockedTarget lockAndRecheckOccurrence(

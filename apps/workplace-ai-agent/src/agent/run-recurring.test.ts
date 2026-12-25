@@ -446,8 +446,8 @@ describe('runRecurring — 테스트 실행', () => {
     await runRecurring(testRun, { client: c }, { test: true });
     expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
       '삭제할 일정의 범위\n' +
-        '- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
-        '- 일정 #8 · 2026-06-15(월) 08:00 KST 회차 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
+        '- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다)\n' +
+        '- 일정 #8 · 2026-06-15(월) 08:00 KST 회차 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)\n' +
         '- 일정 #9 · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
         '주간 회의를 지울까요?',
     );
@@ -1049,7 +1049,7 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
       ];
       await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
       expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
-        '삭제할 일정의 범위\n- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n\n어느 쪽을 진행할까요?',
+        '삭제할 일정의 범위\n- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다)\n\n어느 쪽을 진행할까요?',
       );
     });
 

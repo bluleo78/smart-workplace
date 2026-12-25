@@ -936,6 +936,51 @@ describe('프로필 구성', () => {
       expect(seen).toEqual(['delete_event']);
     });
 
+    // WP-3603: 허락해도 늘 실패하는 삭제(Outlook 일정)는 묻기 전에 서버 사전검증으로 거른다.
+    const deleteArgs = { eventId: 7, scope: 'THIS', occurrenceDate: '2026-06-15T09:00:00+09:00' };
+    const validated = { id: 7, scope: 'THIS', occurrenceDate: '2026-06-15T09:00:00+09:00' };
+
+    it('WP-3603: 일정 지우기는 멈추기 전에 사전검증한다', async () => {
+      const c = client();
+      const b = bridge();
+      const out = JSON.parse((await find(build(c, b), 'delete_event').handler(deleteArgs)) as string);
+      expect(out).toMatchObject({ paused: true });
+      expect(c.validateAction).toHaveBeenCalledWith(AGENT_ID, 'calendar.delete_event', validated);
+      expect(vi.mocked(c.validateAction).mock.invocationCallOrder[0]).toBeLessThan(b.onProposal.mock.invocationCallOrder[0]);
+    });
+
+    it('WP-3603: 사전검증이 409 면 서버 문구로 실패하고 묻지도 실행하지도 않는다', async () => {
+      const c = client();
+      const message = 'Outlook 캘린더의 일정은 여기서 대신 만들거나 바꾸거나 지울 수 없습니다. 캘린더 화면에서 직접 해 주세요.';
+      vi.mocked(c.validateAction).mockRejectedValue(apiError(409, message));
+      const b = bridge();
+      await expect(find(build(c, b), 'delete_event').handler(deleteArgs)).rejects.toThrow(message);
+      expect(b.onProposal).not.toHaveBeenCalled();
+      expect(c.executeAction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['500', apiError(500, 'API 오류 500')],
+      ['응답 없음', new Error('Network Error')],
+    ])('WP-3603: 사전검증이 %s 이면 막지 않고 멈춰 묻는다', async (_label, error) => {
+      const c = client();
+      vi.mocked(c.validateAction).mockRejectedValue(error);
+      const b = bridge();
+      const out = JSON.parse((await find(build(c, b), 'delete_event').handler(deleteArgs)) as string);
+      expect(out).toMatchObject({ paused: true });
+      expect(b.onProposal).toHaveBeenCalledTimes(1);
+    });
+
+    it('WP-3603: 허락된 일정 지우기는 사전검증 없이 한 번 실행한다', async () => {
+      const c = client();
+      const b = bridge();
+      await find(build(c, b, ['delete_event']), 'delete_event').handler(deleteArgs);
+      expect(c.validateAction).not.toHaveBeenCalled();
+      expect(c.executeAction).toHaveBeenCalledTimes(1);
+      expect(c.executeAction).toHaveBeenCalledWith(AGENT_ID, 'calendar.delete_event', validated);
+      expect(b.onProposal).not.toHaveBeenCalled();
+    });
+
     it('호스트 브리지가 없어도 실행하지 않는다(fail-closed)', async () => {
       const c = client();
       const out = JSON.parse((await find(build(c), 'delete_user_group').handler({ groupId: 4 })) as string);
@@ -2034,8 +2079,8 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
 
   // WP-3596: 카드에는 요약만 보인다 — 여러 회차를 지우는 범위는 모델 문구에 맡기지 않고 요약에 적는다.
   it.each([
-    ['ALL', '6/15 주간 회의 삭제 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)'],
-    ['THIS_AND_FOLLOWING', '6/15 주간 회의 삭제 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)'],
+    ['ALL', '6/15 주간 회의 삭제 (반복 일정이면 시리즈 전체가 삭제됩니다)'],
+    ['THIS_AND_FOLLOWING', '6/15 주간 회의 삭제 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)'],
     ['THIS', '6/15 주간 회의 삭제'],
   ])('WP-3596: propose_delete_event scope=%s 의 카드 요약', async (scope, expected) => {
     await withSidecar(async (sidecar) => {
@@ -2055,6 +2100,19 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       await expect(t.handler({ eventId: 55, summary: '6/15 주간 회의 삭제', ...scopeArgs })).rejects.toThrow(/scope/);
       expect(c.validateAction).not.toHaveBeenCalled();
       expect(existsSync(sidecar) ? readLines(sidecar) : []).toHaveLength(0);
+    });
+  });
+
+  // WP-3603: Outlook 일정은 승인해도 실패하므로 서버 사전검증(409) 문구를 그대로 돌리고 카드를 만들지 않는다.
+  it('WP-3603: Outlook 일정 삭제 제안은 서버 문구로 실패하고 카드를 만들지 않는다', async () => {
+    const c = client();
+    const message = 'Outlook 캘린더의 일정은 여기서 대신 만들거나 바꾸거나 지울 수 없습니다. 캘린더 화면에서 직접 해 주세요.';
+    vi.mocked(c.validateAction).mockRejectedValue(apiError(409, message));
+    await withSidecar(async (sidecar) => {
+      await expect(
+        find(buildTools(c, 7, 'assistant'), 'propose_delete_event').handler({ eventId: 55, scope: 'THIS', summary: 's' }),
+      ).rejects.toThrow(message);
+      expect(existsSync(sidecar)).toBe(false);
     });
   });
 
