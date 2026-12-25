@@ -10,12 +10,25 @@
 //  - 데스크톱(lg+)에서는 다이얼로그를 페이지 영역 중앙으로 옮기고 폭을 클램프해 패널을 가리지 않게 한다.
 // closed/fullscreen 에서는 기존 modal 동작(접근성) 그대로다 — 단 모바일 AI 시트는 side 와 같이 취급(모바일의 유일한 AI 표면).
 // 호출부 props/className 으로 적용한다. aria-modal 은 Dialog 래퍼가 modal 값으로 단다(side 모드면 없음).
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+//
+// avoidHelp(WP-3507): 도움말 패널 옆으로 비켜서는 창. Radix 는 modal 이 바뀌면 Content 를 교체해 스크롤·재생·iframe 이 사라지므로,
+// 공존(coexist)하는 열림 동안은 늘 non-modal 로 두고 modal 이 하던 일(페이지 막기·aria-modal·포커스 이동으로 닫히지 않기)을 훅이 채운다.
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useOptionalAssistant } from '@/components/ai/AIAssistantContext';
-import { inertPageArea, isAiPanelInteraction, isInAiPanelDom } from '@/components/ai/aiPanelSurface';
+import {
+  inertPageArea,
+  isAiPanelInteraction,
+  isInAiPanelDom,
+  isInHelpSurface,
+  isKeptDockInteraction,
+  originalEventOf,
+} from '@/components/ai/aiPanelSurface';
+import { useOptionalHelpPanel } from '@/components/help/HelpPanelContext';
 import { DialogPortal } from '@/components/ui/dialog';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { focusLost } from '@/hooks/useRestoreFocusOnExit';
+import { isImeComposing } from '@/lib/imeKey';
 import { cn } from '@/lib/utils';
 
 // side 모드 데스크톱 배치 — 페이지 영역(뷰포트 - 오른쪽 도킹 칸 폭) 중앙 + 폭 클램프.
@@ -53,6 +66,8 @@ interface Options {
    * 닫힘 자동 포커스는 막혔어도 늘 부른다 — 호출부의 포커스 복원 훅이 이번 열림의 상태를 비워야 하므로(스스로 defaultPrevented 를 본다).
    */
   handlers?: Partial<ContentHandlers>;
+  /** 도움말 패널이 열리면 그 옆으로 비켜서고, 도움말·「?」 조작으로 닫히지 않는다(WP-3507). */
+  avoidHelp?: boolean;
 }
 
 /** DialogContent 에 펼칠 이벤트 핸들러 묶음. */
@@ -64,10 +79,12 @@ interface ContentHandlers {
 }
 
 interface Result {
-  /** `<Dialog modal>` 에 넘길 값 — side 모드면 false. */
+  /** `<Dialog modal>` 에 넘길 값 — side 모드이거나 도움말과 공존하면 false. */
   modal: boolean;
-  /** `<DialogContent>` 에 펼칠 핸들러. */
-  contentProps: ContentHandlers;
+  /** 옆에 아무 패널도 없어 화면 전체를 덮는가 — 공존 창은 modal 이 false 라 덮음 표시는 이 값을 본다. */
+  covers: boolean;
+  /** `<DialogContent>` 에 펼칠 핸들러(공존하며 덮을 때는 aria-modal 도). */
+  contentProps: ContentHandlers & { 'aria-modal'?: true };
   /** `<DialogContent className>` 에 cn() 으로 덧붙일 배치 클래스(side 가 아니면 빈 문자열). */
   contentClassName: string;
   /** `<Dialog>` 자식으로 DialogContent 앞에 렌더할 페이지 영역 dim(side 가 아니면 null). */
@@ -77,8 +94,16 @@ interface Result {
 /** AI Provider 가 없을 때의 패널 닫기 — 고정 참조라 콜백 의존성이 렌더마다 바뀌지 않는다. */
 const noopClose = () => {};
 
+/** 열려 있는 모달 대화상자 — 그 막이 도움말을 덮으므로 그 안에서 연 창은 비켜서지 않는다. self(이 창의 Content)는 뺀다. */
+function hasModalHost(self: HTMLElement | null): boolean {
+  const hosts = document.querySelectorAll(
+    '[role="dialog"][aria-modal="true"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])',
+  );
+  return Array.from(hosts).some((host) => host !== self);
+}
+
 /** AI 사이드 패널과 공존하는 다이얼로그 props 를 만든다. */
-export function useAiPanelAwareDialog({ open, size = 'default', handlers }: Options): Result {
+export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidHelp = false }: Options): Result {
   // 앱 셸 밖 공개 화면(공유 링크 미리보기, WP-1227)엔 AI Provider 가 없다 — AI 패널이 닫힌 것으로 보고 기존 modal 동작을 쓴다.
   const assistant = useOptionalAssistant();
   const mode = assistant?.mode ?? 'closed';
@@ -86,7 +111,27 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers }: Opti
   // 모바일(<lg)은 side 패널이 없고 AI 가 곧 시트(다이얼로그 위 z-[60] AI 표면, WP-191)이므로,
   // 데스크톱 side 와 같은 "다이얼로그 위 AI 질문" 흐름을 시트에 적용한다. 데스크톱 fullscreen 은 기존대로 modal.
   const isMobile = useIsMobile();
-  const modal = !(mode === 'side' || (isMobile && mode === 'fullscreen'));
+  const legacyModal = !(mode === 'side' || (isMobile && mode === 'fullscreen'));
+  // 켜지 않은 창은 도움말 값을 구독하지 않는다 — 도움말 폭을 끄는 동안 창마다 다시 그리지 않게.
+  const help = useOptionalHelpPanel(avoidHelp);
+  // 이 창의 Content — onOpenAutoFocus 에서 기억한다. state 는 렌더 중 모달 창 판정(자신 빼기)용,
+  // ref 는 포커스를 돌려줄 곳: Content 가 교체돼도 예약해 둔 프레임이 그때의 새 Content 를 읽게 한다.
+  const [content, setContent] = useState<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLElement | null>(null);
+
+  // 도움말과 공존 — 열릴 때 정하고, 한 번 참이면 닫힐 때까지 참이다(회전으로 모바일 폭이 되어도 Content 가 다시 붙지 않게).
+  // 닫히는 순간에는 값을 두고(퇴장 중 modal 이 바뀌면 포커스 복원이 막힌다) 다시 열릴 때 새로 정한다.
+  const canCoexist = avoidHelp && help !== null && !isMobile;
+  const [session, setSession] = useState(() => ({ open, coexist: open && canCoexist && !hasModalHost(null) }));
+  if (session.open !== open) {
+    setSession({ open, coexist: open ? canCoexist && !hasModalHost(content) : session.coexist });
+  } else if (open && !session.coexist && canCoexist && (help.open || mode === 'side') && !hasModalHost(content)) {
+    // 모바일에서 열어 데스크톱 폭이 된 창 등 — 옆 패널이 열리는 때부터 비켜선다.
+    setSession({ open, coexist: true });
+  }
+  const coexist = session.coexist;
+  const modal = legacyModal && !coexist;
+  const covers = legacyModal && !(coexist && help?.open);
 
   // side 모드에서 열린 동안 페이지 영역(AppRail·main)을 inert — 포커스 트랩 대신 Tab 이 흐린 페이지로 새지 않고
   // 보조기기에서도 페이지가 숨겨진다(AI 패널·다이얼로그 포털은 제외). 닫힘·모드 전환·언마운트 시 cleanup 으로 해제.
@@ -94,8 +139,37 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers }: Opti
   // WP-1468: 셸이 바뀌어도 다이얼로그가 남으므로 isMobile 이 바뀌면 새 셸 DOM 에 inert 를 다시 건다(MailComposeDock 과 같은 처리).
   useEffect(() => {
     if (!open || modal) return;
-    return inertPageArea();
-  }, [open, modal, isMobile]);
+    return inertPageArea({ keepDock: coexist && !isMobile });
+  }, [open, modal, isMobile, coexist]);
+
+  // 옆 패널을 닫거나 「?」가 헤더로 옮겨져 포커스가 body 로 떨어지면 창으로 돌린다 — 패널 열림·AI 모드가 실제로 바뀐 때만.
+  // 도움말이 막 닫힌 때는 「?」에 있어도 가져온다: HelpPanel 이 안에 있던 포커스를 「?」로 돌려주는데(프레임보다 먼저),
+  // 그대로 두면 창의 ←/→ 키가 듣지 않는다. 도움말을 열 때·AI 모드만 바뀔 때는 「?」의 포커스를 뺏지 않는다.
+  const helpOpen = help?.open ?? false;
+  const prevPanels = useRef({ helpOpen, mode });
+  useEffect(() => {
+    const prev = prevPanels.current;
+    prevPanels.current = { helpOpen, mode };
+    if (!open || !coexist || (prev.helpOpen === helpOpen && prev.mode === mode)) return;
+    const helpClosed = prev.helpOpen && !helpOpen;
+    const frame = requestAnimationFrame(() => {
+      const target = contentRef.current;
+      const onHelpTrigger = document.activeElement?.closest('[data-help-trigger]') != null;
+      if ((focusLost() || (helpClosed && onHelpTrigger)) && target?.isConnected) target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, coexist, helpOpen, mode]);
+
+  // 포커스를 쥔 창 안 요소가 사라져도(파일을 넘김, 요약 칸을 닫음) 창으로 돌린다 — modal 일 때 Radix 포커스 가둠이 하던 일이다.
+  // 돌리지 않으면 포커스가 body 에 남아 다음 ←/→·확대 키가 듣지 않는다.
+  useEffect(() => {
+    if (!open || !coexist || !content) return;
+    const observer = new MutationObserver((mutations) => {
+      if (focusLost() && mutations.some((m) => m.removedNodes.length > 0)) content.focus({ preventScroll: true });
+    });
+    observer.observe(content, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [open, coexist, content]);
 
   // 최신 modal 값 — Radix 가 언마운트 시 늦게(setTimeout) 부르는 포커스 콜백에서 "지금" 값을 보기 위함.
   // 커밋 직후(layout effect) 갱신하므로 그 setTimeout 콜백 시점엔 항상 최신이다.
@@ -111,26 +185,43 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers }: Opti
 
   // AI 표면을 누르거나 포커스가 그리로 가도 다이얼로그는 닫지 않는다(pointerdown·focusin 모두 이 콜백을 거친다).
   // 그 외 페이지 영역(dim 포함) 상호작용은 기본 동작 — 닫힘.
-  const onInteractOutside = useCallback((e: Event) => {
-    if (isAiPanelInteraction(e)) e.preventDefault();
-  }, []);
+  // 도움말 옆 창이 있는 동안 도킹 칸·「?」 조작은 어떤 창도 닫지 않고, 공존 창은 포커스 이동만으로는 닫히지 않는다(modal 때와 같게).
+  const onInteractOutside = useCallback(
+    (e: Event) => {
+      const original = originalEventOf(e);
+      if (isAiPanelInteraction(e) || isKeptDockInteraction(e) || (coexist && original?.type === 'focusin')) e.preventDefault();
+    },
+    [coexist],
+  );
 
   // Esc: AI 표면에서 누르면 다이얼로그가 아니라 패널만 닫는다.
   // Radix 의 Esc 리스너(document)가 AIAssistantProvider 단축키의 window 리스너보다 먼저 돌고, 여기서 preventDefault 하면
   // 전역 리스너는 defaultPrevented 라 패널을 닫지 않으므로 패널 닫기를 직접 호출한다(둘이 동시에 닫히지 않음).
   const onEscapeKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (!isInAiPanelDom(e.target)) return;
+      if (isInAiPanelDom(e.target)) {
+        e.preventDefault();
+        close();
+        return;
+      }
+      // 도움말에서 누른 Esc 는 창을 두고, 검색어가 있으면 지우고 없으면 도움말을 닫는다. 한글 조합 중에는 아무것도 하지 않는다.
+      if (!coexist || !help || !isInHelpSurface(e.target)) return;
       e.preventDefault();
-      close();
+      if (isImeComposing(e)) return;
+      if (help.searchActive) help.clearSearch();
+      else help.setOpen(false);
     },
-    [close],
+    [close, coexist, help],
   );
 
   // 열림 자동 포커스: 세션 첫 마운트에서만 복원 대상을 캡처한다.
   // 세션 중 재마운트(모드 전환)가 non-modal 로 바뀐 것이라면 포커스를 다이얼로그로 끌어오지 않는다
   // — ⌘K 로 패널을 연 사용자가 바로 패널 입력창에 타이핑할 수 있게(패널 autoFocus 유지).
   const onOpenAutoFocus = useCallback((e: Event) => {
+    if (e.currentTarget instanceof HTMLElement) {
+      contentRef.current = e.currentTarget;
+      setContent(e.currentTarget);
+    }
     if (!sessionActive.current) {
       sessionActive.current = true;
       const active = document.activeElement;
@@ -195,7 +286,10 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers }: Opti
 
   return {
     modal,
+    covers,
     contentProps: {
+      // 키를 아예 빼야 한다 — undefined 를 펼치면 Dialog 래퍼가 단 aria-modal 이 지워진다.
+      ...(coexist && covers ? { 'aria-modal': true as const } : {}),
       onInteractOutside: composedInteractOutside,
       onEscapeKeyDown: composedEscapeKeyDown,
       onOpenAutoFocus: composedOpenAutoFocus,

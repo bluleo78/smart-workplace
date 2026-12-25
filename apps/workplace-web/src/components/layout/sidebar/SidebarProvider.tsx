@@ -129,13 +129,15 @@ export function SidebarProvider({
     // 전체 화면 AI 에 가린 동안에는 듣지 않는다 — 보이지 않는 채 접힘이 저장된다.
     if (!enabled || covered) return
     const onKeyDown = (e: KeyboardEvent) => {
-      // 다른 곳에서 이미 처리한 키, 또는 모달이 열린 동안(뒤 메뉴가 접혀 저장되는 것)은 건너뛴다.
-      if (e.defaultPrevented || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')) return
+      if (e.defaultPrevented) return
       // AltGr 로 \ 를 치는 배열(독일·프랑스 Windows 등)은 ctrlKey+altKey 로 와 문자 입력이다 — altKey 면 건너뛴다(lib/platform.ts isAiToggleKey 와 같은 방침).
       if (e.altKey) return
       // e.code 는 e.key 가 글자가 아닐 때만 대체로 본다(키 배열이 달라 key 가 \ 가 아닌 경우).
       const isBackslash = e.key === '\\' || (e.code === 'Backslash' && !/^\p{L}$/u.test(e.key))
       if (!isBackslash || !(e.ctrlKey || e.metaKey)) return
+      // 메뉴가 가려진 동안(뒤 메뉴가 접혀 저장되는 것)은 건너뛴다 — 모달, 그리고 옆 패널과 나란히 있을 때는
+      // aria-modal 이 없는 첨부 미리 보기(WP-3507). 문서 전체를 찾으므로 키를 가린 뒤에 본다.
+      if (document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [data-viewer-root]')) return
       e.preventDefault()
       // 누르고 있는 자동 반복은 무시한다 — 메뉴가 깜빡이지 않게.
       if (e.repeat) return

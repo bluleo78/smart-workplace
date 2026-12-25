@@ -211,6 +211,7 @@ export function RightDock({ aiAvailable }: { aiAvailable: boolean }) {
     <div
       ref={stackRef}
       // 페이지 영역 inert(엔티티 다이얼로그) 때 이 칸은 통째로 막지 않고 안의 도움말만 막는다 — 뒤늦게 그려지는 AI 패널을 막지 않게(aiPanelSurface).
+      // 도움말 옆으로 비켜서는 창(첨부 미리 보기, WP-3507)이 떠 있으면 도움말도 막지 않는다.
       data-ai-dock
       data-testid={stacked ? 'right-dock-stacked' : undefined}
       style={stacked ? { width: sidePanelWidth } : undefined}

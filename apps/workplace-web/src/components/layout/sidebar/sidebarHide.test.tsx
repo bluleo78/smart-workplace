@@ -492,6 +492,19 @@ describe('단축키 Ctrl+\\', () => {
     pressBackslash({ ctrlKey: true }, opener())
     expect(screen.getByTestId('sidebar-collapse')).toHaveFocus()
   })
+
+  // WP-3507: 도움말·AI 옆 패널과 나란히 있는 미리 보기는 aria-modal 이 없지만 메뉴를 가린다.
+  it('첨부 미리 보기가 메뉴를 가린 동안에는 듣지 않는다', () => {
+    renderApp()
+    const viewer = document.createElement('div')
+    viewer.setAttribute('data-viewer-root', '')
+    document.body.append(viewer)
+    pressBackslash({ ctrlKey: true })
+    expect(mode()).toBe('pinned')
+    viewer.remove()
+    pressBackslash({ ctrlKey: true })
+    expect(mode()).toBe('hidden')
+  })
 })
 
 // 전체 화면 AI 는 메뉴까지 덮는다 — 보이지 않는 메뉴가 접힌 채 저장되지 않게 한다. 옆 패널은 메뉴를 가리지 않는다.

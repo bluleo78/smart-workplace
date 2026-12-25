@@ -4,7 +4,7 @@
 // 칸을 통째로 inert 하면 다이얼로그가 열린 뒤 그 안에 그려진 AI 패널 입력까지 막힌다.
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { inertPageArea } from './aiPanelSurface'
+import { inertPageArea, isKeptDockInteraction } from './aiPanelSurface'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -46,5 +46,88 @@ describe('inertPageArea', () => {
     expect((document.getElementById('frame') as HTMLElement).inert).not.toBe(true)
     release()
     for (const id of ['rail', 'main']) expect((document.getElementById(id) as HTMLElement).inert).toBe(false)
+  })
+})
+
+// keepDock(WP-3507) — 도움말 옆으로 비켜서는 창은 도킹 칸을 막지 않는다.
+describe('inertPageArea keepDock', () => {
+  const el = (id: string) => document.getElementById(id) as HTMLElement
+  const mount = (main = '') => {
+    document.body.innerHTML = `
+      <div data-ai-page-root>
+        <main id="main">${main}</main>
+        <div id="dock" data-ai-dock><aside id="help" data-help-panel></aside><div id="split"></div></div>
+      </div>`
+  }
+
+  it('keepDock 이면 도킹 칸(도움말·손잡이)은 두고 본문만 inert 한다', () => {
+    mount()
+    const release = inertPageArea({ keepDock: true })
+    expect(el('main').inert).toBe(true)
+    for (const id of ['dock', 'help', 'split']) expect(el(id).inert).not.toBe(true)
+    release()
+    expect(el('main').inert).toBe(false)
+  })
+
+  it('keepDock 이면 전체 화면 AI 를 품은 본문도 통째로 inert 한다', () => {
+    mount('<div id="ai" data-ai-panel></div><div id="page"></div>')
+    const release = inertPageArea({ keepDock: true })
+    expect(el('main').inert).toBe(true)
+    release()
+    expect(el('main').inert).toBe(false)
+  })
+
+  it('보통 잠금이 먼저 막은 도움말은 keepDock 동안 풀리고 keepDock 해제 뒤 다시 막힌다', () => {
+    mount()
+    const releaseOuter = inertPageArea()
+    expect(el('help').inert).toBe(true)
+    const releaseKeep = inertPageArea({ keepDock: true })
+    expect(el('help').inert).toBe(false)
+    releaseKeep()
+    expect(el('help').inert).toBe(true)
+    // 두 번 불려도 다른 잠금을 건드리지 않는다.
+    releaseKeep()
+    expect(el('help').inert).toBe(true)
+    releaseOuter()
+    expect(el('help').inert).toBe(false)
+    expect(el('main').inert).toBe(false)
+  })
+
+  it('keepDock 이 살아 있는 동안 건 보통 잠금은 도움말을 막지 않고 keepDock 해제 뒤에 막는다', () => {
+    mount()
+    const releaseKeep = inertPageArea({ keepDock: true })
+    const releaseLater = inertPageArea()
+    expect(el('help').inert).not.toBe(true)
+    releaseKeep()
+    expect(el('help').inert).toBe(true)
+    releaseLater()
+    expect(el('help').inert).toBe(false)
+  })
+
+  it.each(['보통→keepDock', 'keepDock→보통'])('해제 순서 %s — 모두 끝나면 도움말은 inert 가 아니다', (order) => {
+    mount()
+    const releaseNormal = inertPageArea()
+    const releaseKeep = inertPageArea({ keepDock: true })
+    const releases = order === '보통→keepDock' ? [releaseNormal, releaseKeep] : [releaseKeep, releaseNormal]
+    releases.forEach((release) => release())
+    expect(el('help').inert).toBe(false)
+  })
+
+  it('isKeptDockInteraction 은 keepDock 잠금이 있을 때만 도킹 칸·「?」를 참으로 본다', () => {
+    mount('<button id="page"></button><button id="trigger" data-help-trigger></button>')
+    const hit = (id: string) => {
+      let result = false
+      el(id).addEventListener('x', (e) => (result = isKeptDockInteraction(e)), { once: true })
+      el(id).dispatchEvent(new Event('x'))
+      return result
+    }
+    const releaseNormal = inertPageArea()
+    expect(hit('help')).toBe(false)
+    const releaseKeep = inertPageArea({ keepDock: true })
+    for (const id of ['help', 'split', 'trigger']) expect(hit(id)).toBe(true)
+    expect(hit('page')).toBe(false)
+    releaseKeep()
+    expect(hit('help')).toBe(false)
+    releaseNormal()
   })
 })

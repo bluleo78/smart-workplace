@@ -10,7 +10,7 @@ import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { stubHomeChatAttachments } from '../../fixtures/chat-viewer-mock'
 import { stubDriveFiles } from '../../fixtures/drive-mock'
-import { mockHelpBundle } from '../../fixtures/help-bundle-mock'
+import { mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
 import { expectOnTop } from '../../fixtures/mobile.fixture'
 import { solidPng } from '../../fixtures/png'
 import { stableBox } from '../../fixtures/wait'
@@ -323,30 +323,45 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     expect(Math.abs((await helpX()) - before.x)).toBeLessThanOrEqual(1)
   })
 
-  // 화면 전체를 덮은 미리 보기는 도움말 패널까지 덮는다 — 가려진 패널 폭만큼 묶음을 왼쪽으로 밀면 파일 이름이 사라진다.
+  // 도움말 패널이 열려 있으면 미리 보기는 그 옆에 선다(WP-3507) — 좁아진 머리 줄에서도 파일 이름이 남고 묶음과 겹치지 않아야 한다.
   for (const width of [1440, 1024]) {
     test(`${width}px 에서 도움말 패널을 연 채 열어도 파일 이름이 남고 겹치지 않는다`, async ({ authenticatedPage: page }) => {
       const name = `${'아주긴이름'.repeat(20)}.html`
       await gotoPresentation(page, { width, name })
-      await page.getByTestId('help-toggle').click()
-      await expect(page.getByTestId('help-panel')).toBeVisible()
+      await openHelpPanel(page)
       await settleTopCenter(page)
       const stageBefore = await stage(page)
       await openPresentationPreview(page, name)
-      await expectClear(page)
-      await expectTitleBeforeChip(page)
-      const icon = await stableBox(page.locator('[data-testid="attachment-viewer"] header > div').first())
-      expect((await stableBox(page.locator('[data-ai-chip]'))).x).toBeGreaterThan(icon.x + icon.width)
+      const viewer = await stableBox(page.getByTestId('attachment-viewer'))
+      const help = await stableBox(page.getByTestId('help-panel'))
+      expect(Math.abs(viewer.x + viewer.width - help.x)).toBeLessThanOrEqual(1)
+      // 두 폭 모두 묶음이 페이지 헤더 안으로 들어간다 — 머리 줄 위에 뜬 단추가 하나도 없어야 파일 이름·단추를 덮지 않는다.
+      await expectDocked(page)
+      await expect(page.locator('[data-ai-chip] button')).toHaveCount(0)
+      await expectDownloadClear(page)
+      // 파일 이름 자리 — 실측 1440px 약 480px, 1024px 약 65px.
+      expect((await stableBox(page.getByTestId('viewer-title'))).width).toBeGreaterThan(width === 1440 ? 400 : 50)
       await closePreview(page)
       expect(await stage(page)).toEqual(stageBefore)
     })
   }
 
+  // 머리 줄 단추가 적은 이미지는 도움말 옆에서도 묶음이 위에 뜰 수 있다 — 뜬 채로 파일 이름·단추를 덮지 않는지 본다(WP-3507).
+  test('1440px 에서 도움말 패널을 연 채 이미지를 열면 뜬 묶음이 긴 파일 이름과 단추를 덮지 않는다', async ({ authenticatedPage: page }) => {
+    await gotoBoardPost(page, { name: `${'아주긴이름'.repeat(40)}.png` })
+    await openHelpPanel(page)
+    await settleTopCenter(page)
+    await openBoardPreview(page)
+    const viewer = await stableBox(page.getByTestId('attachment-viewer'))
+    expect(Math.abs(viewer.x + viewer.width - (await stableBox(page.getByTestId('help-panel'))).x)).toBeLessThanOrEqual(1)
+    await expectClear(page)
+    await expectTitleBeforeChip(page)
+  })
+
   // WP-3518: 닫을 때 묶음은 전환 없이 제자리로 간다 — 전환 끝 알림이 없어도 페이지 제목 폭을 다시 재야 한다.
   test('도움말 패널을 연 채 열었다 닫아도 긴 페이지 제목이 묶음 앞에서 끝난다', async ({ authenticatedPage: page }) => {
     await gotoPresentation(page, { spaceName: '아주긴공간이름'.repeat(40) })
-    await page.getByTestId('help-toggle').click()
-    await expect(page.getByTestId('help-panel')).toBeVisible()
+    await openHelpPanel(page)
     // 전환을 되살린다 — 전환이 한 프레임에 끝나면 끝 알림이 늘 와서 놓친 재측정이 드러나지 않는다.
     await restoreAnimations(page)
     await settleTopCenter(page)
@@ -355,15 +370,17 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
       const title = await stableBox(page.locator('[data-ai-left-group]'))
       return (await stableBox(page.locator('[data-ai-chip]'))).x - (title.x + title.width)
     }
-    const before = await gap()
     // 제목이 폭 제한에 걸려 있어야 판정이 뜻이 있다(간격 16).
-    expect(Math.abs(before - 16)).toBeLessThanOrEqual(1)
-    const chipX = (await stableBox(page.locator('[data-ai-chip]'))).x
+    expect(Math.abs((await gap()) - 16)).toBeLessThanOrEqual(1)
     await openPresentationPreview(page)
-    // 묶음이 실제로 움직여야 「돌아왔다」가 뜻이 있다.
-    expect((await stableBox(page.locator('[data-ai-chip]'))).x - chipX).toBeGreaterThan(50)
+    const chipX = (await stableBox(page.locator('[data-ai-chip]'))).x
+    // 미리 보기를 연 채 도움말을 닫아 묶음이 실제로 움직이게 한다 — 움직여야 「다시 쟀다」가 뜻이 있다(WP-3507: 열고 닫기만으로는 안 움직일 수 있다).
+    await page.getByTestId('help-close').click()
+    await expect(page.getByTestId('help-panel')).toBeHidden()
+    await settleTopCenter(page)
+    expect(Math.abs((await stableBox(page.locator('[data-ai-chip]'))).x - chipX)).toBeGreaterThan(50)
     await closePreview(page)
-    expect(Math.abs((await gap()) - before)).toBeLessThanOrEqual(1)
+    expect(Math.abs((await gap()) - 16)).toBeLessThanOrEqual(1)
   })
 
   // 패널을 열고 닫으면 대화상자가 non-modal ↔ modal 로 다시 붙는다 — 밀도 판정이 그때 제목 표식의 값을 다시 읽어야 한다.

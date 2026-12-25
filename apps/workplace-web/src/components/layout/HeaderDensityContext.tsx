@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from '
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { ACTIONS_GAP, chipExpandDisplacement, COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, HEADER_TITLE_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState, readChipRightStop, titleLeadDeficit } from './headerDensity'
+import { ACTIONS_GAP, chipExpandDisplacement, COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, HEADER_TITLE_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState, observeCoverValue, readChipRightStop, titleLeadDeficit } from './headerDensity'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
@@ -53,7 +53,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer)
       timer = setTimeout(() => { settling = false; measure() }, 250)
     }
-    /** 미리 보기가 덮고 걷히는 순간을 잡는다. 요소가 아니라 있고 없음을 본다 — 뷰어는 덮은 채 다시 마운트될 수 있다. */
+    /** 미리 보기가 덮고 걷히는 순간을 잡는다. 요소가 아니라 있고 없음을 본다 — 뷰어는 덮은 채 다시 마운트될 수 있다(Provider 밖·휴대폰 등). */
     const trackCover = (covered: boolean) => {
       if (covered && !beforeCover) {
         // body 관찰자 알림은 액션 자리가 넓어지기(ResizeObserver) 전에 와 current 가 아직 열기 전 단계다.
@@ -194,6 +194,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     measure()
     const bodyObserver = new MutationObserver(scheduleMeasure)
     bodyObserver.observe(document.body, { childList: true })
+    const coverObserver = observeCoverValue(scheduleMeasure)
     // 제목 칸이 이미 최대 폭이면 글자만 길어져도 크기 알림이 없다 — 글자 변화도 듣는다(WP-3539).
     const headerObserver = new MutationObserver((records) => { if (records.some(affectsDensity)) scheduleMeasure() })
     if (header) headerObserver.observe(header, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
@@ -206,6 +207,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       clearTimeout(trailing)
       ro.disconnect()
       bodyObserver.disconnect()
+      coverObserver.disconnect()
       shellObserver.disconnect()
       headerObserver.disconnect()
       window.removeEventListener('resize', measureNowAndSettled)

@@ -169,10 +169,10 @@ test.describe('메일 첨부 뷰어', () => {
     // 토스트가 뷰어(z-50) 위에 실제로 보여야 한다 — toBeVisible 은 가림을 보지 않으므로 화면 안·최상단까지 확인한다.
     const toast = page.locator('[data-sonner-toast]', { hasText: '파일을 내려받지 못했습니다' })
     await expect(toast).toBeInViewport()
-    // 픽스처의 에러 알림 통과 규칙만 걷어내고, 모달의 body pointer-events:none 과 앱 CSS 는 그대로 둔 채 맨 위 요소를 읽는다 —
-    // 모달 중 보이는 알림 몸통이 클릭을 받는 앱 규칙(WP-2084)이 깨지면 여기서 잡힌다(판정용 보정 없음).
+    // 데스크톱 미리 보기는 non-modal 이라(WP-3507) body 가 pointer-events:none 이 아니고, 단추 없는 알림 몸통은 일반 화면처럼 클릭을 통과시킨다.
+    // 여기서 보는 것은 쌓임 순서뿐이므로 히트 테스트에 잡히도록 알림에만 auto 를 준다(모달 중 알림 몸통 규칙 WP-2084 는 아래 폴더 창 테스트가 지킨다).
     await dropToastPassthrough(page)
-    await expect(page.locator('body')).toHaveCSS('pointer-events', 'none')
+    await toast.evaluate((el) => ((el as HTMLElement).style.pointerEvents = 'auto'))
     await expect
       .poll(async () => {
         const r = (await toast.boundingBox())!

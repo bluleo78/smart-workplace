@@ -2,16 +2,19 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { COVER_TITLE_ATTR, COVER_TITLE_MODAL } from './headerDensity'
+import { COVER_TITLE_ATTR, COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
+import { TopCenterSlot } from './TopCenterSlot'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
 /** 페이지 헤더 — 테스트가 렌더 전에 갈아 끼운다(null 이면 헤더 없는 화면). */
 let pageHeader: HTMLElement | null = null
 /** 칩 동그라미 단계 — 바꾸고 다시 그리면 동기 경로가 돈다. */
 let circle = false
+/** 헤더 넣기 단계 — TopCenterSlot 테스트가 켠다. */
+let docked = false
 vi.mock('./HeaderDensityContext', () => ({
   useActiveDensityHeader: () => pageHeader,
-  useHeaderDensity: () => ({ folded: false, circle, docked: false }),
+  useHeaderDensity: () => ({ folded: false, circle, docked }),
 }))
 
 /** 틀과 훅을 거는 작은 테스트 컴포넌트. */
@@ -142,11 +145,94 @@ describe('useAiActionsWidth 미리 보기 머리 줄(WP-3483)', () => {
     expect(await width()).toBe('84px')
   })
 
+  it('노드는 그대로고 표식 값만 바뀌어도 액션 자리를 다시 잰다(WP-3507)', async () => {
+    pageHeader = mountPageHeader(500)
+    mounted.push(pageHeader)
+    // 실제 RO 처럼 새로 observe 한 요소에만 첫 알림을 준다 — 손으로 모두 깨우면 콜백의 attach 가 표식 관찰 없이도 값을 고친다.
+    vi.stubGlobal('ResizeObserver', class {
+      cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) { this.cb = cb }
+      observe() { queueMicrotask(() => this.cb([], this as unknown as ResizeObserver)) }
+      unobserve() {}
+      disconnect() {}
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = Number(this.dataset.left ?? 0)
+      return { left, right: 1000, width: this.dataset.left ? 40 : 0 } as DOMRect
+    })
+    const viewer = document.createElement('div')
+    viewer.innerHTML = `<div ${COVER_TITLE_ATTR}="${COVER_TITLE_MODAL}"></div><div data-ai-cover-actions></div>`
+    Object.defineProperty(viewer.lastElementChild, 'offsetWidth', { value: 284 })
+    document.body.append(viewer)
+    mounted.push(viewer)
+    const chip = render(<Harness />).getByTestId('chip')
+    /** 표식 관찰(마이크로태스크)과 뒤따르는 첫 알림을 흘려보내고 값을 읽는다. */
+    const width = async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+      return chip.style.getPropertyValue('--ai-actions-width')
+    }
+    expect(await width()).toBe('284px')
+    // 도움말이 열려 옆으로 비켜선 배치 — 페이지 자리(484)가 다시 든다.
+    viewer.firstElementChild!.setAttribute(COVER_TITLE_ATTR, '')
+    expect(await width()).toBe('484px')
+    viewer.firstElementChild!.setAttribute(COVER_TITLE_ATTR, COVER_TITLE_MODAL)
+    expect(await width()).toBe('284px')
+  })
+
   it('밀도가 바뀐 커밋의 동기 경로도 크기 알림 없이 미리 보기 자리를 쓴다', () => {
     const { chip, cover, toCircle } = setup()
     cover()
     expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('')
     toCircle()
     expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('284px')
+  })
+})
+
+describe('TopCenterSlot 헤더 넣기 때의 포커스(WP-3507)', () => {
+  const mounted: HTMLElement[] = []
+  afterEach(() => {
+    mounted.splice(0).forEach((el) => el.remove())
+    pageHeader = null
+    docked = false
+    vi.unstubAllGlobals()
+  })
+
+  /** 헤더 자리와 미리 보기 루트를 깔고 「?」 역할 단추에 포커스를 둔다. toDocked 는 헤더 넣기 단계로 바꿔 다시 그린다. */
+  function setup() {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    pageHeader = document.createElement('header')
+    pageHeader.innerHTML = `<div ${HEADER_DOCK_ATTR}></div>`
+    const viewer = document.createElement('div')
+    viewer.setAttribute('data-viewer-root', '')
+    viewer.tabIndex = -1
+    document.body.append(pageHeader, viewer)
+    mounted.push(pageHeader, viewer)
+    const ui = () => <TopCenterSlot trailing={<button type="button">도움말</button>}><span>AI</span></TopCenterSlot>
+    const view = render(ui())
+    const button = view.getByRole('button', { name: '도움말' })
+    button.focus()
+    const toDocked = () => {
+      docked = true
+      view.rerender(ui())
+    }
+    return { button, viewer, toDocked }
+  }
+
+  it('옮긴 단추가 포커스를 받으면 그대로 둔다', () => {
+    const { button, toDocked } = setup()
+    toDocked()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('옮긴 단추가 포커스를 못 받으면(헤더 inert) 미리 보기가 받는다', () => {
+    const { button, viewer, toDocked } = setup()
+    // jsdom 은 inert 를 적용하지 않아 focus() 를 무력화해 흉내 낸다.
+    button.focus = () => {}
+    toDocked()
+    expect(document.activeElement).toBe(viewer)
   })
 })

@@ -317,14 +317,16 @@ export function HelpPanel({ className, onAskAi }: HelpPanelProps) {
   })
 
   return (
+    // tabIndex=-1 — 머리 같은 포커스 없는 곳을 눌러도 포커스가 패널에 남아 Esc 가 도움말을 닫는다(body 로 떨어지면 옆의 창이 닫힌다, WP-3507).
     <div
       ref={rootRef}
+      tabIndex={-1}
       data-help-panel
       data-testid="help-panel-body"
       data-help-source={shown?.source}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      className={cn('flex h-full min-h-0 w-full flex-col bg-card', className)}
+      className={cn('flex h-full min-h-0 w-full flex-col bg-card outline-none', className)}
     >
       <PanelHeader
         data-testid="help-panel-header"
