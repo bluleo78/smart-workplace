@@ -125,6 +125,18 @@ public class WikiHtmlLockRepository {
         > 0;
   }
 
+  /**
+   * 그 사람이 쥔 잠금만 푼다(확인한 사람의 강제 풀기, WP-3506) — 읽고 지우면 그 사이 쥔 사람이 바뀔 수 있어 조건부 DELETE 한 문장이다. 지운 줄이 있으면
+   * true.
+   */
+  public boolean releaseHeldBy(long pageId, long userId) {
+    return dsl.deleteFrom(WIKI_HTML_EDIT_LOCK)
+            .where(WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(pageId))
+            .and(WIKI_HTML_EDIT_LOCK.USER_ID.eq(userId))
+            .execute()
+        > 0;
+  }
+
   /** 누구의 잠금이든 푼다(강제 풀기). 지운 줄이 있으면 true. */
   public boolean releaseAny(long pageId) {
     return dsl.deleteFrom(WIKI_HTML_EDIT_LOCK)

@@ -279,8 +279,9 @@ public class WikiPageController {
 
   /**
    * 편집 끝내기(WP-1308). 기본은 「취소」 — 그 세션(token)의 잠금을 풀고 임시 저장본도 지운다. keepDraft=true 면 내용을 남긴 채 편집만 끝낸다.
-   * 세션이 맞지 않으면 아무것도 바꾸지 않는다. force=true 는 「잠금 풀기」 — 스페이스 소유자가 누구의 잠금이든 푼다(token 불요, 편집하던 사람의 임시
-   * 저장본은 남는다, 소유자가 아니면 403).
+   * 세션이 맞지 않으면 아무것도 바꾸지 않는다. force=true 는 「잠금 풀기」 — 스페이스 소유자가 남의 잠금을 푼다(token 불요, 편집하던 사람의 임시 저장본은
+   * 남는다, 소유자가 아니면 403). holderId 를 함께 보내면 그 사람의 잠금만 풀고 다른 사람이 쥐고 있으면 409(errors.code=HTML_LOCKED),
+   * 없으면 누구의 잠금이든 푼다(WP-3506).
    */
   @DeleteMapping("/{id}/html-lock")
   public ResponseEntity<Void> releaseHtmlLock(
@@ -288,9 +289,10 @@ public class WikiPageController {
       @PathVariable("id") long pageId,
       @RequestParam(value = "force", defaultValue = "false") boolean force,
       @RequestParam(value = "keepDraft", defaultValue = "false") boolean keepDraft,
-      @RequestParam(value = "token", required = false) UUID token) {
+      @RequestParam(value = "token", required = false) UUID token,
+      @RequestParam(value = "holderId", required = false) Long holderId) {
     if (force) {
-      htmlLockService.forceRelease(callerId, pageId);
+      htmlLockService.forceRelease(callerId, pageId, holderId);
     } else {
       htmlLockService.release(callerId, pageId, token, !keepDraft);
     }

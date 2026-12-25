@@ -17,19 +17,20 @@ import {
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
+import { useLastPresent } from '@/hooks/useLastPresent'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
-import { isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
+import { extractApiErrorCode, isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
-import { useSaveHtml, useSaveTitle, useSetPageEditLock } from '../../../hooks/queries/useWikiMutations'
+import { HTML_LOCKED_CODE, useSaveHtml, useSaveTitle, useSetPageEditLock } from '../../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../../hooks/queries/useWikiSpaces'
 import { useWikiTree } from '../../../hooks/queries/useWikiTree'
 import { isEditRole } from '../../../lib/collab/collabStatus'
 import { EDIT_LOCKED_REASON, isEditLocked } from '../../../lib/wiki/editLock'
-import type { WikiPageDetail, WikiPageSummary } from '../../../types/wiki'
+import type { WikiHtmlLockStatus, WikiPageDetail, WikiPageSummary } from '../../../types/wiki'
 import { breadcrumbOrSelf, buildBreadcrumb } from '../wikiBreadcrumb'
 import { WikiEditLockBadge } from '../WikiEditLockBadge'
 import { WikiEditLockBanner } from '../WikiEditLockBanner'
@@ -41,7 +42,7 @@ import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
 import { useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
 import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
-import { holderLabel, htmlLockBannerText, lockLossCause } from './wikiHtmlLock'
+import { holderLabel, htmlLockBannerText, isSameHtmlLock, lockLossCause } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
 import { WikiHtmlVisualEditor, type WikiHtmlVisualEditorHandle } from './WikiHtmlVisualEditor'
 
@@ -177,7 +178,10 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     setConflicted(false)
   }
   // 「잠금 풀기」(스페이스 소유자) 확인 창 — 편집하던 사람의 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남는다.
-  const [forceOpen, setForceOpen] = useState(false)
+  // 창을 연 때의 잠금을 붙들어 그 사람을 보이고 그 사람만 푼다(WP-3506) — 열어 둔 사이 쥔 사람이 바뀌어도 확인한 적 없는 편집을 끝내지 않게.
+  const [forceTarget, setForceTarget] = useState<WikiHtmlLockStatus | null>(null)
+  // 닫히는 동안에도 연 때의 이름을 보인다(그리기에만 쓴다).
+  const shownForceTarget = useLastPresent(forceTarget)
   const [shareOpen, setShareOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const uploadRef = useRef<HTMLInputElement>(null)
@@ -285,8 +289,9 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     saveHtml.mutate({ pageId: page.id, html: next, version: page.version })
   }
   // 「잠금 풀기」(스페이스 소유자) — 남의 편집 중 띠와 잠금 상실 띠가 같이 쓴다(둘은 함께 뜨지 않는다).
-  const forceUnlockButton = lock?.canForceRelease && (
-    <Button type="button" size="sm" variant="outline" onClick={() => setForceOpen(true)} data-testid="wiki-html-force-unlock">
+  // 쥔 사람의 id 가 있을 때만 — id 없이 보내면 서버가 누구의 잠금이든 푼다(WP-3506).
+  const forceUnlockButton = lock?.canForceRelease && lock.holderId != null && (
+    <Button type="button" size="sm" variant="outline" onClick={() => setForceTarget(lock)} data-testid="wiki-html-force-unlock">
       <Unlock aria-hidden="true" />
       잠금 풀기
     </Button>
@@ -623,12 +628,12 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         </AlertDialogContent>
       </AlertDialog>
       {/* 「잠금 풀기」 확인(스페이스 소유자) */}
-      <AlertDialog open={forceOpen} onOpenChange={setForceOpen}>
+      <AlertDialog open={forceTarget != null} onOpenChange={(open) => !open && setForceTarget(null)}>
         <AlertDialogContent data-testid="wiki-html-force-unlock-dialog">
           <AlertDialogHeader>
             <AlertDialogTitle>잠금을 풀까요?</AlertDialogTitle>
             <AlertDialogDescription>
-              {`${holderLabel(lock)} 님의 편집이 끝나고 다른 사람이 편집할 수 있게 됩니다. 고치던 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남습니다.`}
+              {`${holderLabel(shownForceTarget)} 님의 편집이 끝나고 다른 사람이 편집할 수 있게 됩니다. 고치던 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남습니다.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -637,7 +642,16 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
               disabled={session.forceRelease.isPending}
               onClick={(e) => {
                 e.preventDefault()
-                session.forceRelease.mutate(undefined, { onSuccess: () => setForceOpen(false) })
+                if (forceTarget?.holderId == null) return
+                // 응답을 기다리는 사이 닫고 새 편집으로 창을 다시 열었으면 그 창은 두고, 이 요청의 창만 닫는다.
+                const close = () => setForceTarget((cur) => (cur && isSameHtmlLock(cur, forceTarget) ? null : cur))
+                // 풀었거나 그사이 다른 사람이 쥐었으면 닫는다(다시 풀려면 새 이름으로 확인). 연결 오류 등은 열어 두어 다시 누를 수 있게 한다.
+                session.forceRelease.mutate(forceTarget.holderId, {
+                  onSuccess: close,
+                  onError: (error) => {
+                    if (extractApiErrorCode(error) === HTML_LOCKED_CODE) close()
+                  },
+                })
               }}
               data-testid="wiki-html-force-unlock-confirm"
             >

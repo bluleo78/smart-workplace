@@ -39,7 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       마지막 입력 시각으로 읽을 때 판정한다({@link WikiHtmlLockClock}). 잠금을 다시 쥐는 것은 「편집」뿐이다(늦은·남은 신호는 거절만 된다).
  *   <li>편집 중 신호({@link #heartbeat})가 고치던 소스를 그 사람의 임시 저장본으로 남긴다. 저장·취소 없이 끝난 편집(10분·강제 풀기·다른 창)의
  *       내용은 임시 저장본으로 남아, 다음 「편집」 때 이어 고칠지 묻는다.
- *   <li>스페이스 소유자는 남의 잠금을 강제로 풀 수 있다(임시 저장본은 남긴다).
+ *   <li>스페이스 소유자는 남의 잠금을 강제로 풀 수 있다(임시 저장본은 남긴다). 확인 창에 보인 사람(holderId)을 함께 보내면 그 사람의 잠금만 풀고, 그사이
+ *       다른 사람이 편집을 시작했으면 409 다(WP-3506).
  * </ul>
  *
  * <p>권한은 스페이스 멤버 역할로만 판정한다 — 공유 링크 화면은 보기만 한다(WP-1307 결정)는 원본 저장 경로와 같다. 「편집」과 편집 중 신호는 노트 행을 쥔 뒤
@@ -150,18 +151,36 @@ public class WikiHtmlLockService {
   }
 
   /**
-   * 「잠금 풀기」 — 스페이스 소유자가 누구의 잠금이든 강제로 푼다(편집하던 사람의 임시 저장본은 남긴다 — 다음 「편집」 때 이어 고칠 수 있게). 소유자가 아니면 403.
+   * 「잠금 풀기」 — 스페이스 소유자가 남의 잠금을 강제로 푼다(편집하던 사람의 임시 저장본은 남긴다 — 다음 「편집」 때 이어 고칠 수 있게). 소유자가 아니면 403.
    * 겹친 이동의 커밋을 기다려 옮겨진 스페이스의 소유자만 풀 수 있다(WP-3468).
+   *
+   * <p>holderId(확인 창에 보인 사람)가 있으면 그 사람의 잠금만 푼다(WP-3506) — 확인한 것은 「그 사람의 편집」이라, 그사이 다시 시작한 편집도 푼다.
+   * 다른 사람이 살아 있는 잠금을 쥐고 있으면 409({@link WikiHtmlLockedException}), 아무도 없으면(저장·취소·만료) 그대로 끝낸다. null
+   * 이면 누구의 잠금이든 푼다 — 배포 중 열려 있던 옛 화면의 호출.
    */
   @Transactional
-  public void forceRelease(long callerId, long pageId) {
+  public void forceRelease(long callerId, long pageId, Long holderId) {
     // 소유자가 아닌 사람은 행 잠금을 기다리지 않고 바로 거절한다.
     requireHtml(callerId, pageId, "OWNER");
     pages.lockSpaceId(pageId).orElseThrow(() -> new WikiPageNotFoundException(pageId));
     // 기다리는 사이 다른 스페이스로 옮겨졌을 수 있어, 행을 쥔 지금 스페이스의 소유자인지 다시 확인한다(WP-3468).
     requireHtml(callerId, pageId, "OWNER");
-    if (locks.releaseAny(pageId)) {
+    boolean released =
+        holderId == null ? locks.releaseAny(pageId) : locks.releaseHeldBy(pageId, holderId);
+    if (released) {
       publishChanged(pageId, callerId, WikiHtmlLockStatus.unlocked());
+    } else if (holderId != null) {
+      // WP-3506: 확인한 사람의 잠금이 없었다 — 그사이 다른 사람이 편집을 시작했으면 그 편집은 남기고 알린다.
+      live(locks.find(pageId), now())
+          .ifPresent(
+              l -> {
+                throw new WikiHtmlLockedException(
+                    l.userId(),
+                    l.userName(),
+                    "그사이 "
+                        + l.userName()
+                        + " 님이 편집을 시작해 잠금을 풀지 않았습니다 — 이 편집을 끝내려면 「잠금 풀기」를 다시 눌러 주세요");
+              });
     }
   }
 

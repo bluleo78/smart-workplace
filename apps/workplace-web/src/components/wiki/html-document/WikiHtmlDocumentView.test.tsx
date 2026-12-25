@@ -9,6 +9,7 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { expect, test, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
+import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { expectToggleLook } from '@/test/kits/projects/listBoard'
 import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
@@ -366,9 +367,176 @@ test('스페이스 소유자는 「잠금 풀기」 → 확인으로 남의 잠�
   expect(await screen.findByTestId('wiki-html-force-unlock-dialog')).toHaveTextContent('김민지 님의 편집이 끝나고')
   locked = false
   await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
-  await waitFor(() => expect(lockCalls).toEqual([{ method: 'DELETE', query: '?force=true&keepDraft=false' }]))
+  await waitFor(() => expect(lockCalls).toEqual([{ method: 'DELETE', query: '?force=true&keepDraft=false&holderId=2' }]))
   await waitFor(() => expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument())
   expect(screen.getByTestId('wiki-html-mode-edit')).toBeEnabled()
+})
+
+// ── 「잠금 풀기」 확인 창은 연 때의 사람만 푼다(WP-3506) ──────────────────
+
+/** 확인 창을 여는 시점의 잠금(김민지)과, 창을 열어 둔 사이 새로 잡은 잠금들. */
+const KIM_HELD = wikiHtmlLock({ locked: true, holderId: 2, holderName: '김민지' })
+const LEE_HELD = wikiHtmlLock({ locked: true, holderId: 3, holderName: '이민수', acquiredAt: '2026-11-02T09:06:00Z' })
+const KIM_AGAIN = wikiHtmlLock({ locked: true, holderId: 2, holderName: '김민지', acquiredAt: '2026-11-02T09:07:00Z' })
+
+/** 누가 편집을 시작했다는 알림(SSE)을 받는다. */
+function lockedBySse(queryClient: QueryClient, { locked, holderId, holderName, acquiredAt, expiresAt }: WikiHtmlLockStatus) {
+  act(() => handleWikiEvent(queryClient, 'wiki.page.lock', { spaceId: 1, pageId: PAGE_ID, locked, holderId, holderName, acquiredAt, expiresAt }))
+}
+
+/** 「잠금 풀기」를 눌러 확인 창을 연다. */
+async function openForceDialog(user: ScreenUser) {
+  await user.click(await screen.findByTestId('wiki-html-force-unlock'))
+  return screen.findByTestId('wiki-html-force-unlock-dialog')
+}
+
+/** 풀기 요청의 응답을 붙들어 둔다 — 요청 쿼리를 queries 에 쌓고, release 하면 204. */
+function heldRelease() {
+  const gate = createGate()
+  const queries: string[] = []
+  const handler = http.delete(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async ({ request }) => {
+    queries.push(new URL(request.url).search)
+    await gate.opened
+    return new HttpResponse(null, { status: 204 })
+  })
+  return { handler, queries, release: gate.release }
+}
+
+test('「잠금 풀기」 창은 풀린 뒤 닫히는 동안에도 연 때의 이름을 보인다', async () => {
+  keepClosingDialogContent()
+  let locked = true
+  const { user } = open({ lock: () => (locked ? KIM_HELD : wikiHtmlLock()) })
+  const dialog = await openForceDialog(user)
+  locked = false
+  await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument())
+  await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'))
+  expectClosingWith(dialog, ['김민지 님의 편집이 끝나고'])
+  expect(dialog).not.toHaveTextContent('다른 사람 님')
+})
+
+test('창을 열어 둔 사이 쥔 사람이 바뀌면 이름은 그대로이고, 확인해도 바뀐 사람의 잠금을 풀지 않는다', async () => {
+  let current = KIM_HELD
+  const queries: string[] = []
+  const message = '그사이 이민수 님이 편집을 시작해 잠금을 풀지 않았습니다 — 이 편집을 끝내려면 「잠금 풀기」를 다시 눌러 주세요'
+  const { user, queryClient } = open({
+    lock: () => current,
+    handlers: [
+      http.delete(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, ({ request }) => {
+        const url = new URL(request.url)
+        queries.push(url.search)
+        if (url.searchParams.get('holderId') === '3') return new HttpResponse(null, { status: 204 })
+        return HttpResponse.json({ status: 409, message, errors: { code: 'HTML_LOCKED', holderName: '이민수' } }, { status: 409 })
+      }),
+    ],
+  })
+  const dialog = await openForceDialog(user)
+  current = LEE_HELD
+  lockedBySse(queryClient, LEE_HELD)
+  await waitFor(() => expect(screen.getByTestId('wiki-html-lock-banner')).toHaveTextContent('이민수 님이 편집 중입니다'))
+  expect(dialog).toHaveTextContent('김민지 님의 편집이 끝나고')
+
+  await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-force-unlock-dialog')).not.toBeInTheDocument())
+  expect(queries).toEqual(['?force=true&keepDraft=false&holderId=2'])
+  expect(screen.getByTestId('wiki-html-lock-banner')).toHaveTextContent('이민수 님이 편집 중입니다')
+
+  // 새로 확인해야 풀린다 — 창은 지금 쥔 사람을 보이고 그 사람을 푼다.
+  expect(await openForceDialog(user)).toHaveTextContent('이민수 님의 편집이 끝나고')
+  current = wikiHtmlLock()
+  await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+  await waitFor(() => expect(queries.at(-1)).toBe('?force=true&keepDraft=false&holderId=3'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument())
+})
+
+for (const [name, next] of [
+  ['풀기 응답이 늦어도 그사이 시작한 다른 사람의 편집을 풀림으로 덮지 않는다', LEE_HELD],
+  ['풀기 응답 전에 같은 사람이 편집을 다시 시작하면 그 잠금을 풀림으로 덮지 않는다', KIM_AGAIN],
+] as const) {
+  test(name, async () => {
+    let current = KIM_HELD
+    const { handler, queries, release } = heldRelease()
+    const { user, queryClient } = open({ lock: () => current, handlers: [handler] })
+    await openForceDialog(user)
+    await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+    await waitFor(() => expect(queries).toHaveLength(1))
+    current = next
+    unlockBySse(queryClient)
+    lockedBySse(queryClient, next)
+    await release()
+    await waitFor(() => expect(screen.queryByTestId('wiki-html-force-unlock-dialog')).not.toBeInTheDocument())
+    expect(screen.getByTestId('wiki-html-lock-banner')).toHaveTextContent(`${next.holderName} 님이 편집 중입니다`)
+    expect(screen.getByTestId('wiki-html-mode-edit')).toBeDisabled()
+  })
+}
+
+for (const [name, next] of [
+  ['다른 사람의 편집', LEE_HELD],
+  ['같은 사람이 다시 시작한 편집', KIM_AGAIN],
+] as const) {
+  test(`풀기 응답을 기다리다 닫고 ${name}으로 창을 다시 열면, 앞 요청의 응답이 그 창을 닫지 않는다`, async () => {
+    let current = KIM_HELD
+    const { handler, queries, release } = heldRelease()
+    const { user, queryClient } = open({ lock: () => current, handlers: [handler] })
+    await openForceDialog(user)
+    await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+    await waitFor(() => expect(queries).toHaveLength(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('wiki-html-force-unlock-dialog')).not.toBeInTheDocument())
+    current = next
+    lockedBySse(queryClient, next)
+    await openForceDialog(user)
+    expect(screen.getByTestId('wiki-html-force-unlock-confirm')).toBeDisabled()
+    await release()
+    // 응답을 처리해 확인 단추가 다시 켜진 뒤에도 창이 남는다 — 닫히면 새 편집까지 끝난 것으로 보인다.
+    await waitFor(() => expect(screen.getByTestId('wiki-html-force-unlock-confirm')).toBeEnabled())
+    expect(screen.getByTestId('wiki-html-force-unlock-dialog')).toHaveTextContent(`${next.holderName} 님의 편집이 끝나고`)
+  })
+}
+
+test('풀기 전에 읽힌 잠금 조회가 응답보다 늦게 와도 풀림을 옛 잠금으로 덮지 않는다', async () => {
+  const gate = createGate()
+  let gets = 0
+  const { user, queryClient } = open({
+    handlers: [
+      // 두 번째 조회는 풀기 전에 읽혔지만 늦게 온다. 풀기 뒤의 조회(세 번째)만 풀림을 받는다.
+      http.get(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async () => {
+        const nth = ++gets
+        if (nth === 2) await gate.opened
+        return HttpResponse.json(nth <= 2 ? KIM_HELD : wikiHtmlLock())
+      }),
+    ],
+  })
+  await openForceDialog(user)
+  const refetch = queryClient.refetchQueries({ queryKey: wikiKeys.htmlLock(PAGE_ID) })
+  await waitFor(() => expect(gets).toBe(2))
+  await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument())
+  await gate.release()
+  await refetch
+  // 늦은 응답이 캐시에 들어갔다면 다시 그려질 만큼 기다린다.
+  await settle()
+  expect(screen.queryByTestId('wiki-html-lock-banner')).not.toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-mode-edit')).toBeEnabled()
+})
+
+test('쥔 사람의 id 를 모르면 「잠금 풀기」를 보이지 않는다 — id 없이 보내면 누구의 잠금이든 풀린다', async () => {
+  open({ lock: () => ({ ...KIM_HELD, holderId: null }) })
+  await screen.findByTestId('wiki-html-lock-banner')
+  expect(screen.queryByTestId('wiki-html-force-unlock')).not.toBeInTheDocument()
+})
+
+test('풀기가 연결 오류로 실패하면 창이 열린 채 남는다', async () => {
+  const { user } = open({
+    lock: () => KIM_HELD,
+    handlers: [http.delete(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => new HttpResponse(null, { status: 500 }))],
+  })
+  await openForceDialog(user)
+  await user.click(screen.getByTestId('wiki-html-force-unlock-confirm'))
+  expect(await screen.findByText(/잠금을 풀지 못했습니다/)).toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-force-unlock-dialog')).toHaveTextContent('김민지 님의 편집이 끝나고')
+  await waitFor(() => expect(screen.getByTestId('wiki-html-force-unlock-confirm')).toBeEnabled())
 })
 
 test('편집 → 취소하면 잠금을 풀고 고친 내용을 버린다(임시 저장본도 지운다) — 보기로 돌아와 원본 그대로를 그린다', async () => {
@@ -995,27 +1163,12 @@ test('저장되지 않은 띠에서 「소스 복사」·「저장」을 할 수
   expect(saved).toEqual([shown])
 })
 
-/** 다른 사람(김민지)이 쥔 잠금 — 아래 알림(lockByOtherBySse)과 같은 잠금이다. */
+/** 다른 사람(김민지)이 쥔 잠금 — 편집 시작 알림(lockedBySse)에도 이것을 쓴다. */
 const KIM_LOCK = wikiHtmlLock({ locked: true, holderId: 2, holderName: '김민지', acquiredAt: '2026-11-02T09:05:00Z' })
-
-/** 다른 사람(김민지)이 편집을 시작했다는 알림(SSE)을 받는다. */
-function lockByOtherBySse(queryClient: QueryClient) {
-  act(() =>
-    handleWikiEvent(queryClient, 'wiki.page.lock', {
-      spaceId: 1,
-      pageId: PAGE_ID,
-      locked: true,
-      holderId: 2,
-      holderName: '김민지',
-      acquiredAt: '2026-11-02T09:05:00Z',
-      expiresAt: '2026-11-02T09:15:00Z',
-    }),
-  )
-}
 
 test('저장되지 않은 띠가 뜬 뒤 남이 편집을 시작하면 문구가 바뀌고 내용은 남는다', async () => {
   const { queryClient } = await loseLockWithInput(() => rejected(403))
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT))
   expect(sourceValue()).toContain('<p>내 수정</p>')
   // 편집이 열려 있는데 「보기만 할 수 있습니다」를 함께 띄우지 않는다.
@@ -1024,7 +1177,7 @@ test('저장되지 않은 띠가 뜬 뒤 남이 편집을 시작하면 문구가
 
 test('저장되지 않은 띠에서 「취소」하면 편집이 닫히고, 남이 쥐고 있으면 남의 편집 중 띠가 다시 보인다', async () => {
   const { user, queryClient } = await loseLockWithInput(() => rejected(403))
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT))
   await user.click(screen.getByTestId('wiki-html-source-cancel'))
   expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
@@ -1060,7 +1213,7 @@ test('남의 잠금(409 HTML_LOCKED)에 막힌 「저장」은 기준 version �
 test('저장되지 않은 띠에서 스페이스 소유자는 쥔 사람을 보고 「잠금 풀기」를 할 수 있다 — 풀면 저장할 수 있다고 바뀌고 입력은 남는다', async () => {
   const { user, queryClient, lockCalls } = await loseLockWithInput(() => rejected(403))
   expect(screen.queryByTestId('wiki-html-force-unlock')).not.toBeInTheDocument()
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   const banner = screen.getByTestId('wiki-html-lock-lost')
   await waitFor(() => expect(banner).toHaveTextContent(LOCK_TAKEN_TEXT))
   await user.click(within(banner).getByTestId('wiki-html-force-unlock'))
@@ -1069,12 +1222,12 @@ test('저장되지 않은 띠에서 스페이스 소유자는 쥔 사람을 보�
   await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_RELEASED_TEXT))
   expect(screen.queryByTestId('wiki-html-force-unlock')).not.toBeInTheDocument()
   expect(sourceValue()).toContain('<p>내 수정</p>')
-  expect(lockCalls.at(-1)).toEqual({ method: 'DELETE', query: '?force=true&keepDraft=false' })
+  expect(lockCalls.at(-1)).toEqual({ method: 'DELETE', query: '?force=true&keepDraft=false&holderId=2' })
 })
 
 test('저장되지 않은 띠에서 소유자가 아니면 쥔 사람만 보이고 「잠금 풀기」는 없다', async () => {
   const { queryClient } = await loseLockWithInput(() => rejected(403), undefined, 'EDITOR')
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   await waitFor(() => expect(screen.getByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_TAKEN_TEXT))
   expect(screen.queryByTestId('wiki-html-force-unlock')).not.toBeInTheDocument()
 })
@@ -1175,7 +1328,7 @@ test('마지막 신호의 늦은 「풀림」 응답이 그 뒤에 온 남의 �
   unlockBySse(queryClient)
   await waitFor(() => expect(beats).toBe(1))
   taken = true
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   answer()
   const banner = await screen.findByTestId('wiki-html-lock-lost')
   expect(banner).toHaveTextContent(LOCK_TAKEN_TEXT)
@@ -1221,7 +1374,7 @@ test('잠금 상태를 다시 받는 사이 온 남의 잠금 알림을, 먼저 
   unlockBySse(queryClient)
   await screen.findByTestId('wiki-html-lock-lost')
   await waitFor(() => expect(gets).toBe(2))
-  lockByOtherBySse(queryClient)
+  lockedBySse(queryClient, KIM_LOCK)
   answer()
   await waitFor(() => expect(answered).toBe(2))
   // 늦은 응답이 처리될 시간을 둔 뒤에도 알림의 잠금이 남는다.

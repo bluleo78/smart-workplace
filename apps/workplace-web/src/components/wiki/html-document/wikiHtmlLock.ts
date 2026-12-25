@@ -48,3 +48,8 @@ export function sameInstant(a: string | null | undefined, b: string | null | und
   if (a == null || b == null) return false
   return Date.parse(a) === Date.parse(b)
 }
+
+/** 잠금 상태가 그 편집 세션의 잠금인지 — 쥔 사람과 시작 시각이 같다(같은 사람이 다시 시작하면 시각이 바뀐다). */
+export function isSameHtmlLock(lock: WikiHtmlLockStatus | undefined, s: Pick<WikiHtmlLockStatus, 'holderId' | 'acquiredAt'>): boolean {
+  return lock?.locked === true && lock.holderId === s.holderId && sameInstant(lock.acquiredAt, s.acquiredAt)
+}
