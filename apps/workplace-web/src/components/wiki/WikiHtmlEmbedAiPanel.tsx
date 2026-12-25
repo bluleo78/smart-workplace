@@ -46,6 +46,11 @@ export interface WikiHtmlEmbedAiPanelProps {
   ai: WikiHtmlEmbedAi
   /** 지금 블록 소스(노드 글자) — 보낼 때 읽고, 요청 뒤 바뀌었는지 견준다(「지금」 미리보기는 요청 때 소스로 고정). */
   source: string
+  /**
+   * 「지금」 미리보기의 스크립트 허용을 판정할 소스(WP-3504) — 노트에 알린 소스가 보내는 소스(source)와 다른 화면(HTML 문서의 보이는 화면 편집)만 준다.
+   * 없으면 「지금」에 그리는 요청 때 소스로 판정한다.
+   */
+  scriptSource?: string
   /** 고른 요소(WP-1301 고르기) — 있으면 그 부분만 고치라고 함께 보낸다. */
   picked: readonly PickedElement[]
   /** 고른 요소 칩 줄 — 블록 화면의 칩을 그대로 이 칸 안에 넣는다(칩 화면을 둘 두지 않게). */
@@ -73,6 +78,7 @@ export interface WikiHtmlEmbedAiPanelProps {
 export function WikiHtmlEmbedAiPanel({
   ai,
   source,
+  scriptSource,
   picked,
   picks,
   prompt,
@@ -285,6 +291,7 @@ export function WikiHtmlEmbedAiPanel({
       {run.phase === 'done' && (
         <AiFixResult
           base={run.base}
+          scriptSource={scriptSource}
           stale={source !== run.base}
           subject={subject}
           result={run.result}
@@ -305,6 +312,7 @@ export function WikiHtmlEmbedAiPanel({
  */
 function AiFixResult({
   base,
+  scriptSource = base,
   stale,
   result,
   applying,
@@ -315,6 +323,7 @@ function AiFixResult({
   subject,
 }: {
   base: string
+  scriptSource?: string
   stale: boolean
   subject: string
   result: string
@@ -337,8 +346,8 @@ function AiFixResult({
         </p>
       )}
       <div ref={pinGrid} className="wiki-html-embed__ai-compare">
-        <ComparePreview label="지금" html={base} testId="wiki-html-embed-ai-before" />
-        <ComparePreview label="바뀐 뒤" html={result} testId="wiki-html-embed-ai-after" />
+        <ComparePreview label="지금" html={base} scriptSource={scriptSource} testId="wiki-html-embed-ai-before" />
+        <ComparePreview label="바뀐 뒤" html={result} proposalOf={scriptSource} testId="wiki-html-embed-ai-after" />
       </div>
       <div ref={pinFlex} className="wiki-html-embed__ai-row">
         <button
@@ -396,7 +405,21 @@ function AiFixResult({
 }
 
 /** 비교 미리보기 하나 — 블록과 같은 격리 iframe·높이 보고. 높이는 칸 상한(CSS max-height) 안에서 스크롤. */
-function ComparePreview({ label, html, testId }: { label: string; html: string; testId: string }) {
+function ComparePreview({
+  label,
+  html,
+  scriptSource = html,
+  testId,
+  proposalOf,
+}: {
+  label: string
+  html: string
+  /** 스크립트 허용을 판정할 소스 — 기본은 그리는 소스. */
+  scriptSource?: string
+  testId: string
+  /** 그리는 것이 제안이면 그 바탕 소스(NoteScriptFrame 의 proposalOf). */
+  proposalOf?: string
+}) {
   const { doc, height, frameRef } = useEmbedFrame(html)
   return (
     <figure ref={pinBlock} className="wiki-html-embed__ai-preview" data-testid={testId}>
@@ -408,8 +431,10 @@ function ComparePreview({ label, html, testId }: { label: string; html: string; 
         <NoteScriptFrame
           ref={frameRef}
           register={false}
+          // 「바뀐 뒤」는 아직 노트에 없는 소스라 「지금」을 판정하는 소스가 허용됐고 스위치가 켜졌을 때 돌린다(WP-3504).
+          proposalOf={proposalOf}
           html={doc}
-          scriptSource={html}
+          scriptSource={scriptSource}
           title={`HTML 블록 ${label}`}
           // 블록 본체와 같은 흰 종이 바탕(WP-1661) — 배경은 이 클래스가 정한다(블록 CSS 는 배경을 두지 않는다).
           className={cn('wiki-html-embed__frame', HTML_DOCUMENT_CANVAS_CLASS)}

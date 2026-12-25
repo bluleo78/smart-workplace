@@ -2,7 +2,7 @@
 // 페이지를 감싸는 Provider 가 스크립트가 든 블록들의 소스를 모아 「노트 지문」 하나를 만들고, 서버가 저장된 노트로 낸 점검(위험도 하나)이
 // 같은 지문일 때만 그 결과를 쓴다. 본문 위 줄(WikiHtmlScriptBar)의 스위치 하나로 노트의 블록을 모두 켜고 끈다 — 드라이브·첨부 미리보기
 // (HtmlPreview)와 같은 묶음을 쓴다. 블록에는 id 가 없어(htmlEmbedNode — 마크다운 펜스로 저장) 블록 소스로 지문을 만든다. 블록 하나라도
-// 바뀌면 지문이 달라져 다시 멈춘다.
+// 바뀌면 지문이 달라져 다시 멈춘다. 바뀐 소스는 노트가 알아차리기를 기다리지 않고 허용한 소스 목록에 없는 것으로 렌더 때 바로 멈춘다(WP-3504).
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Code } from 'lucide-react'
@@ -39,8 +39,13 @@ export interface WikiHtmlScriptsCheck {
 }
 
 interface PageScripts {
-  /** 지금 노트 지문이 실행 허용됐나 — 블록은 이 값 하나로 스크립트를 켠다. */
+  /** 지금 노트 지문이 실행 허용됐나 — 노트 스위치의 상태. 소스 하나를 돌릴지는 allows 로 판정한다. */
   running: boolean
+  /**
+   * 이 소스의 스크립트를 돌려도 되나(WP-3504) — 스크립트가 없거나, 노트가 실행 중이고 허용할 때의 소스 목록에 있을 때. running 은 알리기(report)가
+   * 닿은 뒤에야 바뀌어 새 소스의 첫 렌더가 지난 허용을 물려받으므로, 렌더 때 소스를 직접 견준다.
+   */
+  allows: (source: string) => boolean
   /** 실행을 허용한 소스 묶음(이어 붙인 것) — 없으면 null. 소스 하나가 허용됐는지 알릴 때를 기다리지 않고 바로 볼 때 쓴다(useNoteAllowsSource). */
   allowed: string | null
   report: (id: string, source: string | null, anchor?: RefObject<Element | null>) => void
@@ -134,7 +139,8 @@ export function useHtmlScriptsCheck(scope: WikiHtmlBlockScope, localHash: string
 export function WikiHtmlBlockScopeProvider({ scope, children }: { scope: WikiHtmlBlockScope; children: ReactNode }) {
   const [sources, setSources] = useState<Record<string, Reported>>({})
   // 허용은 지문이 아니라 이어 붙인 소스로 기억한다 — 비보안 출처(http)라 지문을 못 내도 앱 안 스위치는 돈다.
-  const [allowedSources, setAllowedSources] = useState<string | null>(null)
+  // joined 는 노트 전체가 그대로인지, sources 는 소스 하나가 허용한 것인지(WP-3504) 볼 때 쓴다.
+  const [allowed, setAllowed] = useState<{ joined: string; sources: ReadonlySet<string> } | null>(null)
   const report = useCallback((id: string, source: string | null, anchor?: RefObject<Element | null>) => {
     setSources((prev) => {
       if (source == null) {
@@ -163,11 +169,21 @@ export function WikiHtmlBlockScopeProvider({ scope, children }: { scope: WikiHtm
   const joined = useMemo(() => joinHtmlScriptSources(Object.values(sources).map((r) => r.source)), [sources])
   const hash = useSourceHash(joined)
   const count = Object.keys(sources).length
-  const running = count > 0 && allowedSources === joined
-  const value = useMemo(() => ({ running, allowed: allowedSources, report }), [running, allowedSources, report])
+  const running = count > 0 && allowed?.joined === joined
+  const allows = useCallback((source: string) => (running && !!allowed?.sources.has(source)) || !htmlHasScripts(source), [running, allowed])
+  const value = useMemo(
+    () => ({ running, allows, allowed: allowed?.joined ?? null, report }),
+    [running, allows, allowed, report],
+  )
   const bar = useMemo(
-    () => ({ scope, count, hash, running, onAllow: (on: boolean) => setAllowedSources(on ? joined : null) }),
-    [scope, count, hash, running, joined],
+    () => ({
+      scope,
+      count,
+      hash,
+      running,
+      onAllow: (on: boolean) => setAllowed(on ? { joined, sources: new Set(Object.values(sources).map((r) => r.source)) } : null),
+    }),
+    [scope, count, hash, running, joined, sources],
   )
   return (
     <PageScriptsContext.Provider value={value}>
@@ -278,49 +294,61 @@ export function useHtmlBlockPageScripts(
   id: string,
   source: string | null,
   anchor?: RefObject<Element | null>,
-): { running: boolean } | null {
+): Pick<PageScripts, 'running' | 'allows'> | null {
   const ctx = useContext(PageScriptsContext)
   const reportFn = ctx?.report
   useEffect(() => {
     reportFn?.(id, source, anchor)
   }, [reportFn, id, source, anchor])
   useEffect(() => () => reportFn?.(id, null), [reportFn, id])
-  return ctx ? { running: ctx.running } : null
+  return ctx ? { running: ctx.running, allows: ctx.allows } : null
 }
 
 /**
- * HTML 소스 하나(블록·HTML 문서)의 스크립트 실행 여부 — 스크립트가 들면 소스를 노트에 알리고, 노트가 실행 허용일 때만 running.
- * 스크립트가 없으면 늘 running(막을 것이 없다). 범위(Provider)가 없는 화면은 지금처럼 돈다.
+ * HTML 소스 하나(블록·HTML 문서)의 스크립트 실행 여부 — 스크립트가 들면 소스를 노트에 알리고, 노트가 실행 중이고 허용한 소스일 때만 running.
+ * allows 는 다른 소스를 같은 규칙으로 바로 판정한다(WP-3504). 스크립트가 없으면 늘 running(막을 것이 없다). 범위(Provider)가 없는 화면은 지금처럼 돈다.
  * anchor 는 소스가 그려진 요소 — 문서에서 떨어지면 노트가 그 소스를 지운다(언마운트되지 않고 남은 NodeView 대비).
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useHtmlSourceScripts(source: string, anchor?: RefObject<Element | null>): { running: boolean } {
+export function useHtmlSourceScripts(
+  source: string,
+  anchor?: RefObject<Element | null>,
+): { running: boolean; allows: (source: string) => boolean } {
   const id = useId()
   const hasScripts = useMemo(() => htmlHasScripts(source), [source])
   const page = useHtmlBlockPageScripts(id, hasScripts ? source : null, anchor)
-  return { running: !hasScripts || !page || page.running }
+  // running 을 먼저 본다 — 스위치가 꺼진 동안 그릴 때마다 allows 가 큰 소스에서 스크립트를 다시 찾지 않게.
+  return { running: !hasScripts || !page || (page.running && page.allows(source)), allows: page?.allows ?? allowAll }
 }
+
+/** 범위(Provider)가 없는 화면의 판정 — 막을 노트 스위치가 없다. */
+const allowAll = () => true
 
 /**
  * 노트 스위치를 따르는 격리 iframe — HTML 문서 페이지·크게 보기·AI 비교처럼 블록 NodeView 밖에서 노트 HTML 을 그릴 때 쓴다.
- * 스크립트가 든 소스는 노트에 알려 지문에 넣고, 노트가 실행 허용일 때만 스크립트를 돌린다. register=false 면 알리지 않고 실행 여부만 따른다
- * (같은 블록의 다른 미리보기 — 크게 보기·AI 비교 — 가 지문을 바꾸지 않게).
+ * 스크립트가 든 소스는 노트에 알려 지문에 넣고, 노트가 실행 중이고 허용한 소스일 때만 스크립트를 돌린다(WP-3504). register=false 면 알리지 않고
+ * 판정만 따른다(같은 블록의 다른 미리보기 — 크게 보기·AI 비교 — 가 지문을 바꾸지 않게).
+ * proposalOf 는 「이 소스는 그 바탕 소스를 고친 제안」이라는 뜻이다(아직 노트에 없는 AI 「바뀐 뒤」 미리보기) — 제안 자체는 허용 목록에 있을 수 없으므로
+ * 노트가 실행 중이고 바탕이 허용한 소스일 때 돌린다. 바탕을 보지 않으면 동료가 방금 바꾼 스크립트가 AI 결과에 실려 돌고, running 을 빼면
+ * 스크립트 없는 바탕은 늘 허용이라 AI 가 새로 넣은 스크립트가 스위치 없이 돈다.
  */
 export function NoteScriptFrame({
   html,
   scriptSource = html,
   register = true,
+  proposalOf,
   ...props
 }: {
   html: string
   /** 스크립트 판정·지문에 쓸 소스 — html 이 높이 보고 스크립트를 덧붙인 문서일 때 원래 소스를 넘긴다. */
   scriptSource?: string
   register?: boolean
+  proposalOf?: string
 } & Omit<ComponentProps<typeof SandboxedHtmlFrame>, 'html' | 'allowScripts'>) {
   const id = useId()
   const hasScripts = useMemo(() => htmlHasScripts(scriptSource), [scriptSource])
   const page = useHtmlBlockPageScripts(id, register && hasScripts ? scriptSource : null)
-  const running = !hasScripts || (page?.running ?? true)
+  const running = !hasScripts || !page || (page.running && page.allows(proposalOf ?? scriptSource))
   return <SandboxedHtmlFrame {...props} html={html} allowScripts={running} />
 }
 

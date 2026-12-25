@@ -14,7 +14,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import type { WikiPublicShare } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
-import { caretAtEnd, caretBeforeChar } from '../../fixtures/collab'
+import { applyCollabMarkdown, caretAtEnd, caretBeforeChar, collabNsOf } from '../../fixtures/collab'
 import { trackRequests } from '../../fixtures/requests'
 import { resizeAndAwaitReload } from '../../fixtures/wait'
 import {
@@ -622,5 +622,49 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     const fixed = source.replace('3분기 회고', '3분기 회고 최종')
     await expect.poll(() => savedMarkdown(page, pageId)).toContain(['```html-embed', fixed, '```'].join('\n'))
     await expect(iframe).not.toHaveAttribute('sandbox', /(^|\s)allow-scripts(\s|$)/)
+  })
+
+  // WP-3504: 허용은 그때 본 소스에 대한 것이다. srcdoc 스크립트가 실제로 한 번이라도 돌았는지는 브라우저만 안다(@platform) —
+  // 스크립트가 부모에 보내는 이름을 모아 본다.
+  test('스크립트를 켜 둔 블록의 소스가 바뀌면 새 스크립트는 다시 켜기 전까지 한 번도 돌지 않는다(WP-3504)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
+    const pageId = 77
+    const source = (name: string) => `<h1>제목</h1><script>parent.postMessage({ wpRan: '${name}' }, '*')</script>`
+    const body = (name: string) => ['앞 문단', '', '```html-embed', source(name), '```'].join('\n')
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '허용한 소스만 실행', body: body('A'), role: 'EDITOR' })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    // 문서를 이어 쓰므로 모으는 배열은 테스트마다 새로 둔다.
+    await page.evaluate(() => {
+      const ran: string[] = []
+      ;(window as unknown as { wpRan: string[] }).wpRan = ran
+      window.addEventListener('message', (e) => {
+        if (typeof e.data?.wpRan === 'string') ran.push(e.data.wpRan)
+      })
+    })
+    const ran = () => page.evaluate(() => (window as unknown as { wpRan: string[] }).wpRan)
+
+    await turnOnNoteScripts(page)
+    await expect.poll(ran).toContain('A')
+
+    // 동료가 스크립트를 바꾼다 — 새 소스가 화면에 들어오고 스위치 줄이 꺼진다.
+    await applyCollabMarkdown(collabNsOf(page), pageId, { body: body('B'), ai: false })
+    await expect(page.getByTestId('wiki-html-embed-frame')).toHaveAttribute('srcdoc', /wpRan: 'B'/)
+    await expect(page.getByTestId('wiki-html-script-bar')).toHaveAttribute('data-on', 'false')
+    expect(await ran()).not.toContain('B')
+
+    // 다시 켜면 돈다 — 듣기가 살아 있다는 확인이기도 하다.
+    await turnOnNoteScripts(page)
+    await expect.poll(ran).toContain('B')
+
+    // B 는 다시 켠 뒤의 한 번뿐이어야 한다 — 켜기 전에 돈 것이 있으면 늦게 와도 2번이 된다. 새 iframe 이 끝표를 보낸 뒤에 센다
+    // (같은 창의 메시지는 보낸 순서로 오므로, 끝표가 왔으면 그 문서의 스크립트가 보낸 것은 모두 왔다).
+    await page
+      .frameLocator('[data-testid="wiki-html-embed-frame"]')
+      .locator('h1')
+      .evaluate(async () => {
+        if (document.readyState !== 'complete') await new Promise((done) => window.addEventListener('load', done, { once: true }))
+        parent.postMessage({ wpRan: '끝' }, '*')
+      })
+    await expect.poll(ran).toContain('끝')
+    expect((await ran()).filter((name) => name === 'B')).toHaveLength(1)
   })
 })

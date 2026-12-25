@@ -16,7 +16,7 @@ import { doneView, htmlScriptsCheckHandlers, htmlScriptsHash } from '@/test/kits
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
-import { useHtmlSourceScripts, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
+import { NoteScriptFrame, useHtmlSourceScripts, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
 import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAiContext'
 import { HTML_EMBED_DEFAULT_HEIGHT, HTML_EMBED_HEIGHT_SCRIPT, HTML_EMBED_MAX_HEIGHT } from './wikiHtmlEmbedFrame'
 import { HIGHLIGHT_MAX_CHARS } from './wikiHtmlEmbedHighlight'
@@ -78,6 +78,29 @@ function embedSources(ed: Editor): string[] {
 }
 
 const frame = () => screen.getByTestId('wiki-html-embed-frame') as HTMLIFrameElement
+
+/** /ai 시작 요청을 모으고 correlationId 를 돌려준다. 취소(DELETE)도 모은다. */
+function mockAi() {
+  const starts: Array<Record<string, unknown>> = []
+  const cancels: string[] = []
+  server.use(
+    http.post('/api/v1/wiki/pages/:id/ai', async ({ request, params }) => {
+      starts.push({ pageId: params.id, ...((await request.json()) as Record<string, unknown>) })
+      return HttpResponse.json({ correlationId: `corr-${starts.length}` })
+    }),
+    http.delete('/api/v1/wiki/pages/:id/ai/:cid', ({ params }) => {
+      cancels.push(String(params.cid))
+      return new HttpResponse(null, { status: 200 })
+    }),
+  )
+  return { starts, cancels }
+}
+
+const stream = (cid: string, ...chunks: string[]) =>
+  act(() => {
+    for (const text of chunks) emitAiStreamEvent('wiki.ai.delta', { correlationId: cid, text })
+    emitAiStreamEvent('wiki.ai.done', { correlationId: cid })
+  })
 
 describe('HTML 블록 NodeView', () => {
   it('스크립트만 허용하고 same-origin 은 주지 않는 격리 iframe 에 소스 + 높이 스크립트를 넣는다', async () => {
@@ -639,23 +662,25 @@ describe('HTML 블록 요소 고르기', () => {
   })
 })
 
+// 글자 고치기 iframe 의 토큰·요소 번호를 읽고, 그 iframe 이 보낸 것처럼 메시지를 보낸다.
+const editTokenOf = (iframe: HTMLIFrameElement) => /<script data-wp-html-edit[^>]*>[\s\S]*?var TOKEN="([^"]+)"/.exec(iframe.getAttribute('srcdoc') ?? '')?.[1]
+const indexOf = (iframe: HTMLIFrameElement, selector: string) => {
+  const tpl = document.createElement('template')
+  tpl.innerHTML = iframe.getAttribute('srcdoc') ?? ''
+  return tpl.content.querySelector(selector)!.getAttribute('data-wp-src')!
+}
+const sendEdit = (iframe: HTMLIFrameElement, data: Record<string, unknown>) =>
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { type: 'wp-html-edit', token: editTokenOf(iframe), ...data }, source: iframe.contentWindow }),
+    )
+  })
+
 // WP-1309 — 「글자 고치기」. iframe 안 클릭·서식·붙여넣기는 E2E(@input)가 보고, 여기서는 부모 쪽 배선을 본다:
 // 켜면 번호를 단 소스 + 글자 고치기 스크립트로 iframe 을 다시 띄우고, 받은 고친 것을 소스에 한 거래로 되돌리며, 동료가 소스를 바꿨으면 덮지 않고 끝낸다.
 describe('HTML 블록 글자 고치기', () => {
   const TEXT_SOURCE = '<h1 class="t">3분기 회고</h1>\n<div id="chart"></div>\n<script>document.getElementById("chart").textContent = "차트"</script>'
   const TEXT_BODY = ['앞 문단', '', '```html-embed', TEXT_SOURCE, '```'].join('\n')
-  const editTokenOf = (iframe: HTMLIFrameElement) => /<script data-wp-html-edit[^>]*>[\s\S]*?var TOKEN="([^"]+)"/.exec(iframe.getAttribute('srcdoc') ?? '')?.[1]
-  const indexOf = (iframe: HTMLIFrameElement, selector: string) => {
-    const tpl = document.createElement('template')
-    tpl.innerHTML = iframe.getAttribute('srcdoc') ?? ''
-    return tpl.content.querySelector(selector)!.getAttribute('data-wp-src')!
-  }
-  const sendEdit = (iframe: HTMLIFrameElement, data: Record<string, unknown>) =>
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', { data: { type: 'wp-html-edit', token: editTokenOf(iframe), ...data }, source: iframe.contentWindow }),
-      )
-    })
   /** 글자 고치기를 켜고 새로 뜬 iframe(글자 고치기 스크립트를 실은)을 돌려준다. */
   const startTextEdit = async () => {
     fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
@@ -874,14 +899,17 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
   const SECOND = '<button onclick="go()">이동</button>'
   const TWO = ['```html-embed', SOURCE, '```', '', '```html-embed', SECOND, '```', '', '```html-embed', '<p>스크립트 없음</p>', '```'].join('\n')
 
-  async function mountNote(check: Parameters<typeof htmlScriptsCheckHandlers>[0], markdown = TWO) {
+  /** ai 를 주면 노트 편집 화면처럼 AI 컨텍스트까지 감싼다. */
+  async function mountNote(check: Parameters<typeof htmlScriptsCheckHandlers>[0], markdown = TWO, ai?: WikiHtmlEmbedAi) {
     const mock = htmlScriptsCheckHandlers(check)
     server.use(...mock.handlers)
     let ed: Editor | null = null
     renderWithProviders(
       <WikiHtmlBlockScopeProvider scope={{ pageId: 7 }}>
         <WikiHtmlScriptBar />
-        <Body markdown={markdown} editable onEditor={(e) => (ed = e)} />
+        <WikiHtmlEmbedAiProvider value={ai ?? null}>
+          <Body markdown={markdown} editable onEditor={(e) => (ed = e)} />
+        </WikiHtmlEmbedAiProvider>
       </WikiHtmlBlockScopeProvider>,
     )
     await waitFor(() => expect(ed).not.toBeNull())
@@ -993,6 +1021,244 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
     }
   })
 
+  /**
+   * 새로 붙는 iframe 을 모두 기록한다(WP-3504) — 허용하지 않은 소스가 잠깐 실행 허용으로 떴다 바뀌어도 잡기 위해서다.
+   * iframe 은 문서·허용이 바뀌면 새로 만들어지므로(key) 붙은 것만 모으면 그려진 상태를 모두 본다.
+   */
+  function watchFrames() {
+    const seen: { srcdoc: string; sandbox: string }[] = []
+    const record = (records: MutationRecord[]) => {
+      for (const node of records.flatMap((r) => Array.from(r.addedNodes))) {
+        if (!(node instanceof Element)) continue
+        const added = node instanceof HTMLIFrameElement ? [node] : Array.from(node.querySelectorAll('iframe'))
+        for (const f of added) seen.push({ srcdoc: f.getAttribute('srcdoc') ?? '', sandbox: f.getAttribute('sandbox') ?? '' })
+      }
+    }
+    const observer = new MutationObserver(record)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return {
+      /** 바뀐 소스로 그려진 iframe 들. */
+      changed: () => {
+        record(observer.takeRecords())
+        return seen.filter((f) => f.srcdoc.includes('changed()'))
+      },
+      stop: () => observer.disconnect(),
+    }
+  }
+  const CHANGED = '<script>changed()</script>'
+  /** 첫 블록 소스 앞에 새 스크립트를 넣고 미리보기가 따라올 때까지 흘린다. */
+  async function changeFirstBlock(ed: Editor) {
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText(CHANGED, embedTextPos(ed)))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REMOTE_PREVIEW_DEBOUNCE_MS + 50)
+    })
+  }
+  const turnOn = async (bar: HTMLElement) => {
+    fireEvent.click(within(bar).getByRole('switch', { name: '스크립트 실행' }))
+    await waitFor(() => expect(bar).toHaveAttribute('data-on', 'true'))
+  }
+
+  it('켠 뒤 블록 스크립트가 바뀌면 새 스크립트는 한 번도 실행 허용으로 그려지지 않는다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const frames = watchFrames()
+    try {
+      const { ed, bar } = await mountNote({})
+      await turnOn(bar)
+      await changeFirstBlock(ed)
+      await waitFor(() => expect(bar).toHaveAttribute('data-on', 'false'))
+      expect(frames.changed().length).toBeGreaterThan(0)
+      for (const f of frames.changed()) expect(f.sandbox).not.toContain('allow-scripts')
+      const [a, b, plain] = sandboxes()
+      expect(a).not.toContain('allow-scripts')
+      expect(b).not.toContain('allow-scripts')
+      expect(plain).toContain('allow-scripts')
+    } finally {
+      frames.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('바뀐 소스를 되돌리면 허용한 그대로라 다시 실행된다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { ed, bar } = await mountNote({})
+      await turnOn(bar)
+      await changeFirstBlock(ed)
+      await waitFor(() => expect(bar).toHaveAttribute('data-on', 'false'))
+      act(() => {
+        const from = embedTextPos(ed)
+        ed.view.dispatch(ed.state.tr.delete(from, from + CHANGED.length))
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REMOTE_PREVIEW_DEBOUNCE_MS + 50)
+      })
+      await waitFor(() => expect(bar).toHaveAttribute('data-on', 'true'))
+      await waitFor(() => sandboxes().forEach((sb) => expect(sb).toContain('allow-scripts')))
+      expect(sandboxes()).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('크게 보기를 연 채 소스가 바뀌어도 새 스크립트는 실행 허용으로 그려지지 않는다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const frames = watchFrames()
+    try {
+      const { ed, bar } = await mountNote({}, BODY)
+      await turnOn(bar)
+      act(() => {
+        ed.commands.setNodeSelection(embedTextPos(ed) - 1)
+      })
+      fireEvent.click(await screen.findByRole('button', { name: '크게 보기' }))
+      const big = () => screen.getByTestId('wiki-html-embed-expand-frame')
+      await waitFor(() => expect(big().getAttribute('sandbox')).toContain('allow-scripts'))
+      await changeFirstBlock(ed)
+      await waitFor(() => expect(big().getAttribute('srcdoc')).toContain('changed()'))
+      expect(big().getAttribute('sandbox')).not.toContain('allow-scripts')
+      for (const f of frames.changed()) expect(f.sandbox).not.toContain('allow-scripts')
+    } finally {
+      frames.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  // WP-3504: 「글자 고치기」는 늦춘 미리보기가 아니라 최신 소스를 띄운다 — 실행 여부도 그 최신 소스로 정해야 한다.
+  /** 블록을 통째로 `next` 소스로 바꾼다(동료 편집) — 시간은 흘리지 않아 미리보기는 아직 옛 소스다. */
+  const replaceBlockSource = (ed: Editor, next: string) => {
+    act(() => {
+      const from = embedTextPos(ed)
+      ed.view.dispatch(ed.state.tr.insertText(next, from, from + SOURCE.length))
+    })
+  }
+  const blockFrame = () => screen.getByTestId('wiki-html-embed-frame')
+  const startBlockTextEdit = () => fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
+
+  it('미리보기가 따라오기 전에 「글자 고치기」를 켜도 바뀐 스크립트는 우리 스크립트만으로 띄운다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { ed, bar } = await mountNote({}, BODY)
+      await turnOn(bar)
+      replaceBlockSource(ed, `<h1>제목</h1>${CHANGED}`)
+      startBlockTextEdit()
+      await waitFor(() => expect(blockFrame().getAttribute('srcdoc')).toContain('제목'))
+      expect(blockFrame().getAttribute('srcdoc')).toContain("script-src 'nonce-")
+      expect(blockFrame().getAttribute('srcdoc')).not.toContain(CHANGED)
+      expect(screen.getByTestId('wiki-html-block-badge')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('허용한 소스 그대로면 「글자 고치기」에서도 지금처럼 문서 스크립트를 실행한다(WP-3504)', async () => {
+    const { bar } = await mountNote({}, BODY)
+    await turnOn(bar)
+    startBlockTextEdit()
+    await waitFor(() => expect(blockFrame().getAttribute('srcdoc')).toContain('data-wp-'))
+    expect(blockFrame().getAttribute('srcdoc')).not.toContain("script-src 'nonce-")
+    expect(blockFrame().getAttribute('sandbox')).toContain('allow-scripts')
+    expect(screen.queryByTestId('wiki-html-block-badge')).not.toBeInTheDocument()
+  })
+
+  // WP-3504: AI 「바뀐 뒤」는 아직 노트에 없는 소스다 — 허용 목록 대신 바탕 소스(proposalOf)가 허용된 것인지와 스위치로 판정한다.
+  /** 켠 노트에서 AI 에 고치기를 요청하고 결과(result)를 흘려 「바뀐 뒤」 iframe 까지 띄운다. */
+  async function requestAiFix(result: string) {
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-toggle'))
+    fireEvent.change(screen.getByTestId('wiki-html-embed-ai-input'), { target: { value: '고쳐 줘' } })
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-send'))
+    await waitFor(() => {
+      stream('corr-1', result)
+      expect(screen.getByTestId('wiki-html-embed-ai-result')).toBeInTheDocument()
+    })
+    return screen.getByTestId('wiki-html-embed-ai-after-frame')
+  }
+  const aiContext = (): WikiHtmlEmbedAi => ({ pageId: 7, commit: async (insert) => (insert(), true), onResult: () => {} })
+
+  it('동료가 방금 바꾼 소스를 AI 로 고치면 「바뀐 뒤」는 한 번도 실행 허용으로 그려지지 않는다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const frames = watchFrames()
+    try {
+      const { starts } = mockAi()
+      const { ed, bar } = await mountNote({}, BODY, aiContext())
+      await turnOn(bar)
+      replaceBlockSource(ed, `<h1>제목</h1>${CHANGED}`)
+      const after = await requestAiFix(`<h1>AI</h1>${CHANGED}`)
+      // 요청은 늦추지 않은 소스로 나간다. 스위치는 미리보기가 따라오기 전이라 아직 켜져 있다 — 이 사이가 위험한 때다.
+      expect(starts[0]).toMatchObject({ selection: `<h1>제목</h1>${CHANGED}` })
+      expect(bar).toHaveAttribute('data-on', 'true')
+      expect(after.getAttribute('srcdoc')).toContain('<h1>AI</h1>')
+      expect(after.getAttribute('sandbox')).not.toContain('allow-scripts')
+      for (const f of frames.changed()) expect(f.sandbox).not.toContain('allow-scripts')
+    } finally {
+      frames.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('허용한 소스 그대로 AI 로 고치면 「바뀐 뒤」는 실행 허용이다(WP-3504)', async () => {
+    mockAi()
+    const { bar } = await mountNote({}, BODY, aiContext())
+    await turnOn(bar)
+    const after = await requestAiFix(`<h1>AI</h1>${CHANGED}`)
+    expect(after.getAttribute('sandbox')).toContain('allow-scripts')
+  })
+
+  it('목록에 없는 소스는 스위치를 켠 노트에서도 멈추고, 제안(proposalOf)은 스위치를 켠 노트의 허용한 바탕일 때만 돈다(WP-3504)', async () => {
+    server.use(...htmlScriptsCheckHandlers().handlers)
+    renderWithProviders(
+      <WikiHtmlBlockScopeProvider scope={{ pageId: 7 }}>
+        <WikiHtmlScriptBar />
+        <NoteScriptFrame html={SOURCE} title="허용" data-testid="listed" />
+        <NoteScriptFrame register={false} html={SECOND} title="목록 밖" data-testid="unlisted" />
+        <NoteScriptFrame register={false} proposalOf={SOURCE} html={SECOND} title="허용한 바탕의 제안" data-testid="of-listed" />
+        <NoteScriptFrame register={false} proposalOf="<p>스크립트 없음</p>" html={SECOND} title="스크립트 없는 바탕의 제안" data-testid="of-plain" />
+        <NoteScriptFrame register={false} proposalOf="<script>other()</script>" html={SECOND} title="목록 밖 바탕의 제안" data-testid="of-unlisted" />
+      </WikiHtmlBlockScopeProvider>,
+    )
+    const sandbox = (id: string) => screen.getByTestId(id).getAttribute('sandbox')
+    const bar = await screen.findByTestId('wiki-html-script-bar')
+    // 스위치가 꺼져 있으면 바탕에 스크립트가 없어도 제안의 스크립트는 멈춘다.
+    expect(sandbox('of-plain')).not.toContain('allow-scripts')
+    await turnOn(bar)
+    expect(sandbox('listed')).toContain('allow-scripts')
+    expect(sandbox('unlisted')).not.toContain('allow-scripts')
+    expect(sandbox('of-listed')).toContain('allow-scripts')
+    expect(sandbox('of-plain')).toContain('allow-scripts')
+    expect(sandbox('of-unlisted')).not.toContain('allow-scripts')
+  })
+
+  it('「글자 고치기」를 끝낸 직후 「크게 보기」는 고친 소스로 열려 멈추지 않는다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { ed, bar } = await mountNote({}, BODY.replace(SOURCE, `<h1>제목</h1>${CHANGED}`))
+      await turnOn(bar)
+      startBlockTextEdit()
+      const iframe = (await waitFor(() => {
+        expect(blockFrame().getAttribute('srcdoc')).toContain('data-wp-src="')
+        return blockFrame()
+      })) as HTMLIFrameElement
+      // 번호는 켤 때 한 번 읽는다 — 끝낸 뒤에는 iframe 이 번호 없는 문서로 바뀐다.
+      const ref = indexOf(iframe, 'h1')
+      const send = () => sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${ref}`, html: '고친 제목' }] })
+      send()
+      // 완료 — flush 답까지 보낸다. 시간은 흘리지 않아 늦춘 미리보기는 아직 옛 소스다.
+      fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
+      send()
+      await waitFor(() => expect(screen.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false'))
+      await turnOn(bar)
+      act(() => {
+        ed.commands.setNodeSelection(embedTextPos(ed) - 1)
+      })
+      fireEvent.click(await screen.findByRole('button', { name: '크게 보기' }))
+      const big = await screen.findByTestId('wiki-html-embed-expand-frame')
+      expect(big.getAttribute('srcdoc')).toContain('고친 제목')
+      expect(big.getAttribute('sandbox')).toContain('allow-scripts')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('서버 지문이 화면 노트와 같을 때만 결과를 보이고(다르면 점검 전), ↻ 는 같은 경로로 다시 점검을 요청한다', async () => {
     const hash = await htmlScriptsHash([SOURCE, SECOND])
     const same = await mountNote({ hash, blockCount: 2, view: doneView('LOW') })
@@ -1082,30 +1348,8 @@ describe('HTML 블록 AI로 고치기', () => {
     return { ed: ed!, ai }
   }
 
-  /** /ai 시작 요청을 모으고 correlationId 를 돌려준다. 취소(DELETE)도 모은다. */
-  function mockAi() {
-    const starts: Array<Record<string, unknown>> = []
-    const cancels: string[] = []
-    server.use(
-      http.post('/api/v1/wiki/pages/:id/ai', async ({ request, params }) => {
-        starts.push({ pageId: params.id, ...((await request.json()) as Record<string, unknown>) })
-        return HttpResponse.json({ correlationId: `corr-${starts.length}` })
-      }),
-      http.delete('/api/v1/wiki/pages/:id/ai/:cid', ({ params }) => {
-        cancels.push(String(params.cid))
-        return new HttpResponse(null, { status: 200 })
-      }),
-    )
-    return { starts, cancels }
-  }
-
   const input = () => screen.getByTestId('wiki-html-embed-ai-input') as HTMLTextAreaElement
   const openPanel = () => fireEvent.click(screen.getByTestId('wiki-html-embed-ai-toggle'))
-  const stream = (cid: string, ...chunks: string[]) =>
-    act(() => {
-      for (const text of chunks) emitAiStreamEvent('wiki.ai.delta', { correlationId: cid, text })
-      emitAiStreamEvent('wiki.ai.done', { correlationId: cid })
-    })
 
   it('AI 컨텍스트가 있는 편집 화면에서만 막대 맨 앞(이름표 다음)에 보이고, 보기 전용이면 없다', async () => {
     const { ed } = await mountAi()

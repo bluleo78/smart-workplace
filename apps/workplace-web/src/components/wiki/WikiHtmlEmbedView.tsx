@@ -127,7 +127,7 @@ type EmbedDialog = 'reupload' | 'expand'
  *   iframe 문서는 그대로다(늦춘 미리보기를 따라가지 않는다). 입력이 쉴 때마다 고친 것을 base 에 되돌려 소스를 한 거래로 바꾼다(동료에게 바로 간다).
  *   바꾸기 전 소스가 마지막으로 내가 쓴 것과 다르면(동료가 고쳤다) 덮지 않고 글자 고치기를 끝낸다(알림). 소스 편집·AI 칸을 열면 먼저 끝낸다.
  *   노트 스크립트가 멈춘 채(WP-1290) 켜면 「우리 스크립트만」 iframe 으로 띄운다 — 글자 고치기·고르기 스크립트만 돌고 문서 스크립트는 CSP 로 막는다.
- *   스크립트 실행 여부는 켤 때 굳힌다(설계 docs/design/wiki-html-visual-edit.md 「WP-1290 와의 관계」).
+ *   스크립트 실행 여부는 켤 때의 소스가 허용된 것인지로 정하고 끝날 때까지 간다(설계 docs/design/wiki-html-visual-edit.md 「WP-1290 와의 관계」).
  *   켠 채 창 폭이 바뀌어 iframe 이 새 창으로 다시 뜨면 지금 소스를 새 기준으로 다시 띄운다 — 동료가 고쳤으면 띄우지 않고 끝낸다(WP-3488).
  */
 export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: ReactNodeViewProps) {
@@ -152,7 +152,9 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후엔 고친 소스(afterTextEdit)를 알린다. 늦춘 미리보기를 알리면 그것이 따라올 때
   // 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
   const wrapperRef = useRef<HTMLDivElement>(null)
-  const script = useBlockScript(afterTextEdit ?? previewSource, wrapperRef)
+  // 「크게 보기」도 같은 소스를 띄운다 — 옛 미리보기를 주면 고친 직후 허용 목록에 없는 소스로 멈춰 보인다(WP-3504).
+  const shownSource = afterTextEdit ?? previewSource
+  const script = useBlockScript(shownSource, wrapperRef)
   // 이 iframe 에서 문서 스크립트가 도나 — 글자 고치기 중이면 켤 때 굳힌 값, 아니면 노트 스위치(WP-1290).
   const pageScriptsOn = textEditOn ? textEdit.pageScripts : script.running
   // 우리 스크립트(고르기·글자 고치기)가 도나 — 글자 고치기 중이면 노트 스크립트가 멈춰 있어도 「우리 스크립트만」으로 띄워 돈다.
@@ -220,7 +222,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   )
   // 문서·높이 보고·고르기 — iframe 이 붙으면 그 창을 높이 보고와 고르기(·글자 고치기)에 등록하고, 떨어지면(문서가 바뀌어 새 iframe·블록 사라짐) 해제한다.
   // 고르기 스크립트는 편집할 수 있는 화면에만 넣는다 — 보기 전용 화면(판 미리보기·공개 공유)은 고를 일이 없다.
-  const frameSource = prepared ? prepared.html : (afterTextEdit ?? previewSource)
+  const frameSource = prepared ? prepared.html : shownSource
   const { ownScript, height, frameRef, frameEl } = useEmbedFrame(frameSource, {
     extraScript: editable ? editScript : '',
     onAttach,
@@ -299,7 +301,9 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     if (current == null) return
     writtenRef.current = current
     textEditor.reset()
-    setTextEdit({ base: current, pageScripts: script.running, generation: 0 })
+    // 띄울 것은 늦춘 미리보기가 아니라 지금 소스라, 허용 여부도 지금 소스로 본다(WP-3504). 미리보기의 판정(script.running)을 쓰면
+    // 동료가 방금 바꾼 스크립트가 아직 「허용됨」으로 보이는 사이에 켠 값이 굳어, 새 스크립트가 글자 고치기를 끝낼 때까지 돈다.
+    setTextEdit({ base: current, pageScripts: script.allows(current), generation: 0 })
   }
   /** 「완료」 — iframe 에 남은 입력까지 받아 넣고 끈다(받으면 onChange → commitTextEdits 가 먼저 돈다). */
   const finishTextEdit = async () => {
@@ -534,7 +538,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
       {editable && dialog === 'reupload' && <WikiHtmlEmbedReuploadDialog {...dialogProps('reupload')} onReplace={replaceSource} />}
       {editable && dialog === 'expand' && (
         // 늦춘 소스 — 큰 창이 떠 있는 동안 동료·내 타자마다 iframe 을 새로 만들지 않게(블록 미리보기와 같은 박자).
-        <WikiHtmlEmbedExpandDialog {...dialogProps('expand')} source={previewSource} />
+        <WikiHtmlEmbedExpandDialog {...dialogProps('expand')} source={shownSource} />
       )}
       {aiPanelOpen && ai && (
         <WikiHtmlEmbedAiPanel
