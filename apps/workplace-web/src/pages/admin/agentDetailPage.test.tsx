@@ -193,6 +193,9 @@ describe('실행 방식별 섹션 구성', () => {
   test('EXTERNAL — 상태에 마지막 접속, 실행에 접속 키(발급 폼)·「연결 방법」 단추, 저장소 섹션이 있고 AI 계정·작업 설정은 없다', async () => {
     await renderDetail({ agent: createAgent(300, { runtime: 'EXTERNAL', runMode: 'EXTERNAL', username: 'ext' }) })
     expect(await screen.findByTestId('external-connect-card')).toBeInTheDocument()
+    // 좁은 창에서 말줄임된 이름은 호버로 전체를 본다(WP-3548).
+    const heading = screen.getByRole('heading', { level: 1 })
+    expect(within(heading).getByText('AI 300')).toHaveAttribute('title', 'AI 300')
     expect(presentSections()).toEqual([...SECTION])
     expect(screen.getByTestId('agent-last-access')).toHaveTextContent('아직 접속 안 함')
     expect(screen.getByTestId('agent-detail-page')).toHaveTextContent('외부')
