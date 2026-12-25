@@ -529,6 +529,8 @@ describe('맞은 첨부 줄', () => {
     expect(marks(content)).toEqual(['휴가'])
     expect(within(content).getByText('첨부에서 찾음')).toHaveClass('sr-only')
     expect(within(content).getByTitle('취업규칙_2026.pdf')).toBeInTheDocument()
+    // 좁은 칸에서 잘려도 마우스를 올리면 발췌 전체가 보인다.
+    expect(within(content).getByTitle('…제32조(연차 휴가) 회사는…')).toBeInTheDocument()
 
     expect(cell(name)).toHaveTextContent('휴가신청서_양식.docx')
     expect(cell(name).textContent).not.toContain('docx:')

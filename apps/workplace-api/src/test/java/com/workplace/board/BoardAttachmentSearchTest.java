@@ -4,6 +4,8 @@ import static com.workplace.board.BoardFixtures.admin;
 import static com.workplace.board.BoardFixtures.board;
 import static com.workplace.board.BoardFixtures.human;
 import static com.workplace.board.BoardFixtures.member;
+import static com.workplace.jooq.Tables.BOARD;
+import static com.workplace.jooq.Tables.BOARD_POST;
 import static com.workplace.jooq.Tables.FILE_EXTRACTION;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,6 +18,7 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.support.IntegrationTestBase;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -310,6 +313,12 @@ class BoardAttachmentSearchTest extends IntegrationTestBase {
       assertThat(inBoard(q)).as(q).isEmpty();
     }
     assertThat(inBoard("둘째")).hasSize(1);
+    // 같은 줄에 다른 글자가 있으면 표식이 아니다.
+    markDone(file, "첫 장\n\n[페이지 2]\n\n[페이지 13] 참고");
+    for (String q : List.of("페이지", "[페이지 13]", "3]")) {
+      assertThat(inBoard(q)).as(q).hasSize(1);
+    }
+    assertThat(inBoard("2")).isEmpty();
   }
 
   @Test
@@ -365,6 +374,49 @@ class BoardAttachmentSearchTest extends IntegrationTestBase {
     }
     // 본문이 없는 요청은 지금처럼 검증이 거절한다.
     json(me, body(post(boardUrl()), request("글", null, List.of())), 400);
+  }
+
+  @Test
+  void 본문의_주소는_분해형_그대로_두고_글자만_맞춘다() throws Exception {
+    // 「휴가」는 분해형으로 넣어 합쳐져야 하고, 「@」는 분해형 그대로 남아야 하는 자리다.
+    String expected =
+        String.join(
+            "\n",
+            "휴가 [휴가](https://a.example/@(@).pdf)휴가 ![휴가](</files/@ 1.png>)",
+            "[휴가]( /files/@ \"휴가\")휴가 (https://a.example/@)휴가 www.a.example/@ 휴가",
+            // 주소가 링크 글자인 링크 바로 뒤의 말, 링크가 아닌 괄호 안의 말도 검색돼야 한다.
+            "[https://a.example](https://a.example/@)휴가 [필독](휴가 안내)");
+    String nfd = Normalizer.normalize("휴가", Normalizer.Form.NFD);
+
+    long postId = write("글", expected.replace("휴가", nfd).replace("@", nfd));
+
+    assertThat(stored(postId)).isEqualTo(expected.replace("@", nfd));
+  }
+
+  @Test
+  void 예전에_분해형으로_저장된_글은_필독만_바꾸면_수정됨이_붙지_않는다() throws Exception {
+    baseDsl.update(BOARD).set(BOARD.MUST_READ_ENABLED, true).where(BOARD.ID.eq(boardId)).execute();
+    long postId = write("글", "본문");
+    String nfd = Normalizer.normalize("휴가 안내", Normalizer.Form.NFD);
+    baseDsl.update(BOARD_POST).set(BOARD_POST.BODY, nfd).where(BOARD_POST.ID.eq(postId)).execute();
+    JsonNode before = json(me, get("/api/v1/board-posts/" + postId), 200);
+    assertThat(before.get("body").asString()).isEqualTo(nfd);
+
+    Map<String, Object> request = request("글", nfd, List.of());
+    request.put("version", before.get("version").asLong());
+    request.put("notice", Map.of("mustReadUntil", LocalDate.now().plusDays(7).toString()));
+    JsonNode after = json(me, body(put("/api/v1/board-posts/" + postId), request), 200);
+    assertThat(after.get("edited").asBoolean()).isFalse();
+    assertThat(only(inBoard("휴가 안내")).get("id").asLong()).isEqualTo(postId);
+
+    // 글자를 정말 고치면 붙는다.
+    request.put("body", nfd + "!");
+    request.put("version", after.get("version").asLong());
+    assertThat(
+            json(me, body(put("/api/v1/board-posts/" + postId), request), 200)
+                .get("edited")
+                .asBoolean())
+        .isTrue();
   }
 
   /* ───────── 실행 계획 ───────── */
@@ -448,6 +500,14 @@ class BoardAttachmentSearchTest extends IntegrationTestBase {
     request.put("body", body);
     request.put("attachmentFileIds", files);
     return request;
+  }
+
+  private String stored(long postId) {
+    return baseDsl
+        .select(BOARD_POST.BODY)
+        .from(BOARD_POST)
+        .where(BOARD_POST.ID.eq(postId))
+        .fetchSingle(BOARD_POST.BODY);
   }
 
   private void markDone(long fileId, String text) {

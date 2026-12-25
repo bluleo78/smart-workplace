@@ -6,12 +6,10 @@ interface Props {
   label?: string
   text: string
   q: string
-  /** 잘린 글을 마저 보여 줄 툴팁. */
-  textTitle?: string
 }
 
-/** 부모가 flex 줄이어야 한다. 긴 라벨(첨부 파일 이름 등)이 글을 밀어내지 않게 라벨만 40% 에서 줄이고 「: 」는 남긴다. 강조는 글에만 건다. */
-export function LabeledSnippet({ label, text, q, textTitle }: Props) {
+/** 부모가 flex 줄이어야 한다. 긴 라벨(첨부 파일 이름 등)이 글을 밀어내지 않게 라벨만 40% 에서 줄이고 「: 」는 남긴다. 강조는 글에만 건다. 잘린 라벨과 글은 툴팁(title)으로 마저 보인다. */
+export function LabeledSnippet({ label, text, q }: Props) {
   return (
     <>
       {label && (
@@ -22,7 +20,7 @@ export function LabeledSnippet({ label, text, q, textTitle }: Props) {
           <span className="shrink-0 whitespace-pre">: </span>
         </>
       )}
-      <span className="min-w-0 truncate" title={textTitle}>
+      <span className="min-w-0 truncate" title={text}>
         <Highlighted text={text} q={q} />
       </span>
     </>
