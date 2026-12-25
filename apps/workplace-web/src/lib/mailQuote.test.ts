@@ -505,3 +505,66 @@ describe('plainTextToMailHtml (WP-576)', () => {
     expect(q.html).toContain(MAIL_HEADER_CELL_STYLE)
   })
 })
+
+// WP-3580 — 받는 사람·참조에 저장된 원문(IMAP)은 이름이 인코딩돼 있을 수 있다. 인용 머리에는 푼 이름을 보인다.
+describe('buildQuote — 받는 사람·참조 이름 풀기 (WP-3580)', () => {
+  const modes = ['reply', 'forward'] as const;
+  const encoded = '=?UTF-8?B?7ZmN6ri464+Z?=';
+  const headerOf = (patch: { toAddresses?: string; ccAddresses?: string }, mode: (typeof modes)[number] = 'reply') =>
+    buildQuote({ ...detail, ...patch, bodyText: '본문' }, mode);
+  const lineOf = (text: string, label: string) => text.split('\n').find((l) => l.startsWith(`${label}: `));
+
+  it.each(modes)('%s: 인코딩된 이름을 풀어 text·html 에 보인다(접혀 저장된 것 포함)', (mode) => {
+    const q = headerOf(
+      {
+        toAddresses: `${encoded} <hong@example.com>, b@example.com`,
+        ccAddresses: `${encoded}\r\n <hong@example.com>`,
+      },
+      mode,
+    );
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: 홍길동 <hong@example.com>, b@example.com');
+    expect(lineOf(q.text, '참조')).toBe('참조: 홍길동 <hong@example.com>');
+    expect(q.html).toContain('홍길동 &lt;hong@example.com&gt;');
+    expect(q.html).not.toContain('=?');
+  });
+
+  it('따옴표 안 쉼표가 든 이름은 감싼 채 한 사람으로 둔다', () => {
+    const q = headerOf({ toAddresses: '"김, 철수" <kim@example.com>, b@example.com' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: "김, 철수" <kim@example.com>, b@example.com');
+  });
+
+  it('풀어야 쉼표가 드러나는 이름도 따옴표로 감싼다', () => {
+    // base64("김, 철수")
+    const q = headerOf({ toAddresses: '=?UTF-8?B?6rmALCDssqDsiJg=?= <kim@example.com>, b@example.com' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: "김, 철수" <kim@example.com>, b@example.com');
+  });
+
+  it('풀었더니 줄바꿈이 든 이름도 머리는 한 줄이다', () => {
+    // base64("홍\n길동")
+    const q = headerOf({ toAddresses: '=?UTF-8?B?7ZmNCuq4uOuPmQ==?= <hong@example.com>' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: 홍 길동 <hong@example.com>');
+    expect(q.html).toContain('<b>받는 사람:</b> 홍 길동 &lt;hong@example.com&gt;<br>');
+  });
+
+  it('주소 없는 그룹 표기만 있으면 원문 그대로 둔다', () => {
+    const q = headerOf({ toAddresses: 'undisclosed-recipients:;' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: undisclosed-recipients:;');
+  });
+
+  it('인코딩된 이름 말고는 원문 표기를 바꾸지 않는다(이스케이프된 따옴표·그룹)', () => {
+    const raw = '"Kim \\"A, B\\" Lee" <kim@example.com>, Team: a@example.com, b@example.com;';
+    expect(lineOf(headerOf({ toAddresses: raw }).text, '받는 사람')).toBe(`받는 사람: ${raw}`);
+    const group = headerOf({ toAddresses: `Team: ${encoded} <hong@example.com>;` });
+    expect(lineOf(group.text, '받는 사람')).toBe('받는 사람: Team: 홍길동 <hong@example.com>;');
+  });
+
+  it('따옴표 안의 인코딩된 이름은 따옴표를 겹치지 않고 푼다', () => {
+    const q = headerOf({ toAddresses: '"=?UTF-8?B?6rmALCDssqDsiJg=?= (영업)" <kim@example.com>' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: "김, 철수 (영업)" <kim@example.com>');
+  });
+
+  it('모르는 문자셋 이름은 원문 그대로 둔다', () => {
+    const q = headerOf({ toAddresses: '=?x-unknown?B?YWJj?= <a@example.com>' });
+    expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: =?x-unknown?B?YWJj?= <a@example.com>');
+  });
+});

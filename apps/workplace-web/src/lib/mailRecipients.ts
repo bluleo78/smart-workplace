@@ -110,8 +110,8 @@ export function parseAddressList(raw: string | null | undefined): MailRecipient[
 }
 
 /**
- * 화면에 보이는 이름 — 인코딩된 이름을 푼다(풀어서 비면 null). 저장·발송 표기(recipientAddressLabel)에는 쓰지 않는다: 서버가 이름을 다시 인코딩하지 않아
- * 한글이 그대로 나가고, 푼 이름에 콜론·괄호가 있으면 주소 검사에서 발송이 거절된다(WP-3537).
+ * 보이는 이름 — 인코딩된 이름을 푼다(풀어서 비면 null). 화면이 쓴다(인용 머리는 decodeAddressHeader). 작성창·발송의 받는 주소는 풀지 않고
+ * 저장된 표기를 그대로 넘긴다(WP-3537) — 서버는 ASCII 뿐인 이름을 손대지 않아 인코딩된 이름이 그대로 나가고 받는 쪽에서 풀린다.
  */
 export function recipientDisplayName(r: MailRecipient): string | null {
   return (r.name && decodeEncodedName(r.name).trim()) || null
@@ -122,7 +122,7 @@ export function recipientShortName(r: MailRecipient): string {
   return recipientDisplayName(r) ?? r.address.split('@')[0]
 }
 
-/** `이름 <주소>` 또는 주소만. 답장 인용 머리(발송)도 쓰므로 이름을 풀지 않는다 — 화면에는 recipientDisplayFull. */
+/** `이름 <주소>` 또는 주소만 — 받은 이름을 그대로 쓴다(풀지 않는다). 저장된 원문을 화면에 보일 때는 recipientDisplayFull. */
 export function recipientFullLabel(r: MailRecipient): string {
   return r.name ? `${r.name} <${r.address}>` : r.address
 }
@@ -138,9 +138,27 @@ export function recipientDisplayFull(r: MailRecipient): string {
  * 이름 안의 따옴표·역슬래시는 뺀다(나누기가 이스케이프를 모른다).
  */
 export function recipientAddressLabel(r: MailRecipient): string {
-  if (!r.name) return r.address
-  const name = /[,;<>"():\\@[\]]/.test(r.name) ? `"${r.name.replace(/["\\]/g, '')}"` : r.name
-  return `${name} <${r.address}>`
+  return r.name ? `${quoteName(r.name)} <${r.address}>` : r.address
+}
+
+/** 주소 문법 글자가 든 이름만 따옴표로 감싼다. */
+function quoteName(name: string): string {
+  return /[,;<>"():\\@[\]]/.test(name) ? `"${name.replace(/["\\]/g, '')}"` : name
+}
+
+/**
+ * 저장된 받는 사람·참조 원문에서 인코딩된 이름만 제자리에서 푼다 — 답장·전달 인용 머리용(WP-3580). 사람 단위로 나눠 다시 잇지 않는 까닭:
+ * 그룹 표기·이스케이프된 따옴표처럼 parseAddressList 가 다 살리지 못하는 원문도 그대로 남아야 한다.
+ * 푼 이름에 쉼표 등이 있으면 따옴표로 감싸 한 사람으로 읽히게 한다(이미 따옴표 안이면 감싸지 않는다).
+ */
+export function decodeAddressHeader(raw: string): string {
+  return raw.replace(ENCODED_RUN, (run: string, ...rest: unknown[]) => {
+    const name = decodeEncodedName(run)
+    if (name === run) return run
+    const before = raw.slice(0, rest.at(-2) as number).replace(/\\./g, '')
+    const inQuotes = before.split('"').length % 2 === 0
+    return inQuotes ? name.replace(/["\\]/g, '') : quoteName(name)
+  })
 }
 
 /**

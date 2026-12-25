@@ -13,16 +13,20 @@ import com.workplace.mail.dto.ParsedBody;
 import com.workplace.mail.service.MailMessageParser;
 import com.workplace.mail.service.MailMimeBuilder;
 import jakarta.mail.BodyPart;
+import jakarta.mail.Message;
 import jakarta.mail.Part;
 import jakarta.mail.Session;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.Test;
 
 /** MailMimeBuilder 순수 단위 — Message-ID/스레딩 헤더 보존 + 직렬화 바이트에 헤더 포함. */
@@ -292,6 +296,157 @@ class MailMimeBuilderTest {
     versioned.setAppVersion("0.9.46");
     assertThat(versioned.buildCalendarReply(account(), reply(), ics).getHeader("X-Mailer")[0])
         .isEqualTo("Gen:iA Works 0.9.46");
+  }
+
+  // ---- WP-3580: 받는 사람·참조의 한글 이름 인코딩 ----
+
+  /** To·Cc 만 바꾼 reply() 사본. */
+  private OutgoingMail withRecipients(List<String> to, List<String> cc) {
+    OutgoingMail r = reply();
+    return new OutgoingMail(
+        r.messageId(),
+        r.threadId(),
+        r.fromAddress(),
+        r.fromName(),
+        to,
+        cc,
+        r.bcc(),
+        r.subject(),
+        r.bodyText(),
+        r.bodyHtml(),
+        r.inReplyTo(),
+        r.references(),
+        r.snippet(),
+        r.sentAt(),
+        r.inlineImages(),
+        r.attachments());
+  }
+
+  /** 직렬화한 바이트의 머리(첫 빈 줄 앞)가 모두 ASCII 인지 확인한다. */
+  private static void assertAsciiHeaders(MimeMessage msg) throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    msg.writeTo(out);
+    String bytes = out.toString(StandardCharsets.ISO_8859_1);
+    String head = bytes.substring(0, bytes.indexOf("\r\n\r\n"));
+    assertThat(head.chars().allMatch(c -> c < 0x80)).isTrue();
+  }
+
+  /** 받는 쪽이 읽는 그대로 — 해당 수신 칸의 (이름, 주소) 목록. */
+  private static List<Tuple> recipients(MimeMessage msg, Message.RecipientType type)
+      throws Exception {
+    return Arrays.stream(roundTrip(msg).getRecipients(type))
+        .map(InternetAddress.class::cast)
+        .map(a -> Tuple.tuple(a.getPersonal(), a.getAddress()))
+        .toList();
+  }
+
+  /** 한글 이름은 To·Cc 모두 UTF-8 인코딩 — 따옴표 안 쉼표 이름도 한 사람이다. */
+  @Test
+  void build_koreanRecipientNames_areEncodedAndReadBack() throws Exception {
+    MimeMessage msg =
+        builder.build(
+            account(),
+            withRecipients(
+                List.of("홍길동 <hong@example.com>"), List.of("\"김, 철수\" <kim@example.com>")));
+
+    assertAsciiHeaders(msg);
+    assertThat(msg.getHeader("To", null)).contains("=?UTF-8?");
+    assertThat(msg.getHeader("Cc", null)).contains("=?UTF-8?");
+    assertThat(recipients(msg, Message.RecipientType.TO))
+        .containsExactly(Tuple.tuple("홍길동", "hong@example.com"));
+    assertThat(recipients(msg, Message.RecipientType.CC))
+        .containsExactly(Tuple.tuple("김, 철수", "kim@example.com"));
+  }
+
+  /** 이미 인코딩된 이름은 다시 인코딩하지 않는다 — Q 방식·다른 문자셋은 풀었다 다시 인코딩하면 글자가 달라져 드러난다. */
+  @Test
+  void build_alreadyEncodedName_isKeptAsIs() throws Exception {
+    for (String to :
+        List.of(
+            "=?UTF-8?B?7ZmN6ri464+Z?= <hong@example.com>",
+            "=?UTF-8?Q?=ED=99=8D?= <hong@example.com>",
+            "=?EUC-KR?B?yKux5rW/?= <hong@example.com>")) {
+      MimeMessage msg = builder.build(account(), withRecipients(List.of(to), List.of()));
+
+      assertThat(msg.getHeader("To", null)).isEqualTo(to);
+    }
+  }
+
+  /** 인코딩된 조각에 날 한글이 섞여도 한 번만 인코딩되어 온전한 이름이 된다. */
+  @Test
+  void build_mixedEncodedAndRawName_isEncodedOnce() throws Exception {
+    MimeMessage msg =
+        builder.build(
+            account(),
+            withRecipients(List.of("=?UTF-8?B?7ZmN6ri464+Z?= 부장 <hong@example.com>"), List.of()));
+
+    assertAsciiHeaders(msg);
+    assertThat(recipients(msg, Message.RecipientType.TO))
+        .containsExactly(Tuple.tuple("홍길동 부장", "hong@example.com"));
+  }
+
+  /** 이름 안의 줄바꿈은 공백이 되고, 새 헤더 줄을 만들지 못한다. */
+  @Test
+  void build_lineBreakInKoreanName_becomesSpace() throws Exception {
+    MimeMessage msg =
+        builder.build(
+            account(),
+            withRecipients(
+                List.of("\"홍\r\n Bcc: evil@example.com\" <hong@example.com>"), List.of()));
+
+    assertAsciiHeaders(msg);
+    assertThat(roundTrip(msg).getHeader("Bcc")).isNull();
+    assertThat(recipients(msg, Message.RecipientType.TO))
+        .containsExactly(Tuple.tuple("홍 Bcc: evil@example.com", "hong@example.com"));
+  }
+
+  /** ASCII 밖 글자가 주소에만 있으면 인코딩된 이름은 그대로다 — 풀린 채 나가지 않는다. */
+  @Test
+  void build_nonAsciiOnlyInAddress_keepsEncodedName() throws Exception {
+    MimeMessage msg =
+        builder.build(
+            account(), withRecipients(List.of("=?UTF-8?B?SG9uZw==?= <한@example.com>"), List.of()));
+
+    assertThat(msg.getHeader("To", null)).startsWith("=?UTF-8?B?SG9uZw==?= <");
+  }
+
+  /** 아주 긴 한글 이름은 여러 조각으로 접혀도 다시 읽으면 같은 이름이다. */
+  @Test
+  void build_veryLongKoreanName_survivesFolding() throws Exception {
+    String name = "가".repeat(60);
+
+    MimeMessage msg =
+        builder.build(account(), withRecipients(List.of(name + " <hong@example.com>"), List.of()));
+
+    assertAsciiHeaders(msg);
+    assertThat(recipients(msg, Message.RecipientType.TO))
+        .containsExactly(Tuple.tuple(name, "hong@example.com"));
+  }
+
+  /** ASCII 뿐인 수신인의 헤더는 그대로다. */
+  @Test
+  void build_asciiRecipients_headerUnchanged() throws Exception {
+    MimeMessage msg =
+        builder.build(
+            account(),
+            withRecipients(List.of("Hong <hong@example.com>", "plain@example.com"), List.of()));
+
+    assertThat(msg.getHeader("To", null)).isEqualTo("Hong <hong@example.com>, plain@example.com");
+  }
+
+  /** 초대 응답 메일의 To 한글 이름도 인코딩된다. */
+  @Test
+  void buildCalendarReply_koreanRecipientName_isEncoded() throws Exception {
+    String ics = "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n";
+
+    MimeMessage msg =
+        builder.buildCalendarReply(
+            account(), withRecipients(List.of("홍길동 <hong@example.com>"), List.of()), ics);
+
+    assertAsciiHeaders(msg);
+    assertThat(msg.getHeader("To", null)).contains("=?UTF-8?");
+    assertThat(recipients(msg, Message.RecipientType.TO))
+        .containsExactly(Tuple.tuple("홍길동", "hong@example.com"));
   }
 
   /**

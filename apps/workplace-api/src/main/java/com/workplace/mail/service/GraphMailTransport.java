@@ -8,10 +8,9 @@ import com.workplace.mail.dto.OutgoingMail.InlineImagePart;
 import com.workplace.mail.exception.MailSendException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphApiClient.DraftRef;
-import jakarta.mail.Address;
+import com.workplace.mail.util.MailAddresses;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
-import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -256,11 +255,7 @@ public class GraphMailTransport implements MailTransport {
   private static MimeMessage withBcc(MimeMessage message, OutgoingMail mail)
       throws MessagingException {
     if (mail.bcc() != null && !mail.bcc().isEmpty()) {
-      Address[] bcc = new InternetAddress[mail.bcc().size()];
-      for (int i = 0; i < mail.bcc().size(); i++) {
-        bcc[i] = new InternetAddress(mail.bcc().get(i));
-      }
-      message.setRecipients(Message.RecipientType.BCC, bcc);
+      message.setRecipients(Message.RecipientType.BCC, MailAddresses.toHeaderAddresses(mail.bcc()));
       message.saveChanges();
     }
     return message;

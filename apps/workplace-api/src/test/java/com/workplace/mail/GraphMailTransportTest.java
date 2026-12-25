@@ -30,6 +30,7 @@ import com.workplace.mail.service.MailMimeBuilder;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -96,9 +97,34 @@ class GraphMailTransportTest extends ExternalClientMockedTestBase {
     assertThat(decoded).contains("In-Reply-To:").contains("parent@example.com");
   }
 
+  /** WP-3580: Graph 전송기가 넣는 Bcc 도 한글 이름을 UTF-8 인코딩한다(MIME 전체가 ASCII). */
+  @Test
+  void transmit_koreanBccName_isEncoded() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = MailTestSupport.seedGraphAccount(dsl, encryption, user);
+    when(graphTokenService.getAccessToken(user, accountId)).thenReturn("FAKE_TOKEN");
+    EmailAccountResponse account = accountRepo.findByIdAndUser(user, accountId).orElseThrow();
+    OutgoingMail mail = mailWith(account, List.of("숨은이 <hidden@example.com>"), List.of());
+
+    transport.transmit(user, account, mimeBuilder.build(account, mail), mail);
+
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(graphApiClient).sendMail(eq("FAKE_TOKEN"), body.capture());
+    // ISO-8859-1 로 읽어 바이트를 그대로 본다
+    String decoded =
+        new String(Base64.getDecoder().decode(body.getValue()), StandardCharsets.ISO_8859_1);
+    assertThat(decoded.chars().allMatch(c -> c < 0x80)).isTrue();
+    assertThat(decoded).containsPattern("Bcc: =\\?UTF-8\\?");
+  }
+
   // ---- WP-574: 큰 메일(첨부) — 초안 → 첨부/업로드 세션 → send ----
 
   private OutgoingMail mailWith(EmailAccountResponse account, List<AttachmentPart> attachments) {
+    return mailWith(account, List.of("hidden@example.com"), attachments);
+  }
+
+  private OutgoingMail mailWith(
+      EmailAccountResponse account, List<String> bcc, List<AttachmentPart> attachments) {
     return new OutgoingMail(
         "big@iacloud.kr",
         "t@iacloud.kr",
@@ -106,7 +132,7 @@ class GraphMailTransportTest extends ExternalClientMockedTestBase {
         account.displayName(),
         List.of("peer@example.com"),
         List.of(),
-        List.of("hidden@example.com"),
+        bcc,
         "RE: 큰 첨부",
         "b",
         "<p>b</p>",
