@@ -203,6 +203,24 @@ class BoardPostImportApiTest extends IntegrationTestBase {
         .isEqualTo(1);
   }
 
+  /** 제목이 붙은 꼴도 그림이 되고(제목은 빠진다 — 웹 편집기가 제목 붙은 그림을 읽지 못한다), 그림에 건 파일 링크는 글을 만들지 않고 거절한다. */
+  @Test
+  void titled_placeholder_is_replaced_and_nested_file_link_is_400() throws Exception {
+    long user = human(baseDsl);
+    long boardId = companyBoard();
+    long image = png(user, "a.png");
+    long other = png(user, "b.png");
+
+    assertRejected(
+        user,
+        boardId,
+        "[![x](file:" + image + ")](file:" + other + ")",
+        "본문의 file:" + other + " 은 넣을 수 없습니다 — 다른 파일 표기를 감싼 링크입니다. 바깥 링크를 빼고 따로 적어 주세요");
+    JsonNode created = create(user, boardId, request("![x](file:" + image + " \"조직도\")"), 201);
+
+    assertThat(created.get("body").asString()).isEqualTo("![x](" + url(boardId, image) + ")");
+  }
+
   @Test
   void placeholder_in_code_stays() throws Exception {
     long user = human(baseDsl);

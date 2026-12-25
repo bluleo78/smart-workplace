@@ -186,7 +186,7 @@ public class IssueBodyImageService {
               long id = Long.parseLong(p.rawId());
               String url = images.get(id);
               // 링크 꼴로 적은 이미지도 본문 이미지로 넣는다 — issue-images 주소는 인증 헤더가 있어야 열려 링크로는 쓸 수 없다.
-              return url != null ? "![" + p.alt() + "](" + url + ")" : others.get(id);
+              return url != null ? p.asImage(url) : others.get(id);
             });
 
     // 주소가 자리표시보다 길어 요청 검증(BODY_MAX)을 지난 본문이 상한을 넘을 수 있다 — 저장 전에 다시 본다.

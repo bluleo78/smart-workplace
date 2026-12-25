@@ -1,6 +1,7 @@
 package com.workplace.file.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.workplace.file.api.StagedFilePlaceholders.Placeholder;
@@ -65,6 +66,73 @@ class StagedFilePlaceholdersTest {
     assertThat(StagedFilePlaceholders.find("이름](file:1)")).isEmpty();
     assertThat(StagedFilePlaceholders.find("[이\n름](file:1)")).isEmpty();
     assertThat(StagedFilePlaceholders.find("[가] 나](file:1)")).isEmpty();
+  }
+
+  /** 자리표시를 안에 든 파일 링크는 둘 다 살릴 수 없다 — 바깥 것을 말없이 남기면 깨진 링크로 게시된다. */
+  @Test
+  void rejects_file_link_around_placeholder() {
+    assertThatThrownBy(() -> StagedFilePlaceholders.find("[![a](file:1)](file:2)"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("file:2");
+    // 바깥이 파일이 아니면 안쪽 그림만 바꾼다.
+    assertThat(StagedFilePlaceholders.find("[![a](file:1)](https://x.y)"))
+        .extracting(Placeholder::start, Placeholder::rawId)
+        .containsExactly(tuple(1, "1"));
+    // 나란한 자리표시는 겹친 것이 아니다.
+    assertThat(StagedFilePlaceholders.find("![a](file:1)[b](file:2)")).hasSize(2);
+  }
+
+  /** 마크다운이 받는 다른 꼴 — 제목, 꺾쇠, 안쪽 공백. */
+  @Test
+  void finds_target_with_title_or_angle_brackets() {
+    for (String target :
+        List.of(
+            "file:12 \"제목 (1)\"",
+            "file:12 '제목'",
+            "file:12 (제목)",
+            "file:12 \"큰 \\\"따옴표\\\"\"",
+            "file:12 (그림 \\(1\\))",
+            "<file:12>",
+            " file:12 ")) {
+      String body = "![x](" + target + ")";
+      // 제목까지 자리표시에 들어가 바꿀 때 함께 빠진다.
+      assertThat(StagedFilePlaceholders.find(body))
+          .as(target)
+          .containsExactly(new Placeholder(0, body.length(), "x", "12"));
+    }
+    assertThat(StagedFilePlaceholders.find("![x](file:12 제목)")).isEmpty();
+    assertThat(StagedFilePlaceholders.find("![x](<file:12)")).isEmpty();
+  }
+
+  /** 설명의 인라인 코드 안 대괄호는 글자라 짝으로 세지 않는다. */
+  @Test
+  void ignores_brackets_in_code_of_description() {
+    assertThat(StagedFilePlaceholders.find("![배열 `a[` 설명](file:5)"))
+        .extracting(Placeholder::start, Placeholder::alt)
+        .containsExactly(tuple(0, "배열 `a[` 설명"));
+    assertThat(StagedFilePlaceholders.find("![배열 `a]` 설명](file:5)"))
+        .extracting(Placeholder::start)
+        .containsExactly(0);
+  }
+
+  /** 백슬래시로 막은 백틱은 글자라 인라인 코드를 열지 않는다. */
+  @Test
+  void escaped_backtick_does_not_open_inline_code() {
+    assertThat(StagedFilePlaceholders.find("\\`![x](file:1)\\`"))
+        .extracting(Placeholder::rawId)
+        .containsExactly("1");
+    // 막힌 백슬래시 뒤의 백틱은 코드를 연다.
+    assertThat(StagedFilePlaceholders.find("\\\\`![x](file:1)`")).isEmpty();
+  }
+
+  /** 백틱 세 개를 같은 줄에서 닫으면 펜스가 아니라 인라인 코드다. */
+  @Test
+  void backticks_closed_on_the_same_line_do_not_open_a_fence() {
+    assertThat(StagedFilePlaceholders.find("```![x](file:1)``` 뒤\n![y](file:2)"))
+        .extracting(Placeholder::rawId)
+        .containsExactly("2");
+    // 물결은 뒤에 물결이 와도 펜스다.
+    assertThat(StagedFilePlaceholders.find("~~~ a~b\n![x](file:1)\n~~~")).isEmpty();
   }
 
   @Test

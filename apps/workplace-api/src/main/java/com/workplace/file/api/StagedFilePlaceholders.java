@@ -1,6 +1,8 @@
 package com.workplace.file.api;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -10,7 +12,8 @@ import java.util.regex.Pattern;
 
 /**
  * 본문의 스테이징 파일 자리표시 파서(WP-1634) — {@code ![설명](file:123)}·{@code [이름](file:123)} 처럼 마크다운 이미지·링크 대상이
- * 정확히 {@code file:<숫자>} 인 곳을 찾는다. 이슈와 게시판이 함께 쓴다(WP-3447) — 게시판은 issue 패키지를 쓸 수 없어 file.api 에 둔다.
+ * {@code file:<숫자>} 인 곳을 찾는다(제목·꺾쇠 꼴도 받는다). 이슈와 게시판이 함께 쓴다(WP-3447) — 게시판은 issue 패키지를 쓸 수 없어
+ * file.api 에 둔다.
  *
  * <p>왜 따로 두나: MCP(외부 AI)는 바이트를 본문에 넣을 수 없어 upload_file 로 올린 fileId 를 자리표시로 적고, 저장 때 서버가 그 자리를 실제
  * 주소로 바꾼다(바꾸는 규칙은 쓰는 도메인이 정한다). 코드 블록·인라인 코드 안의 자리표시는 예시로 쓴 글이라 건드리지 않는다.
@@ -23,17 +26,22 @@ public final class StagedFilePlaceholders {
 
   private StagedFilePlaceholders() {}
 
-  /** 빠른 거르기 표식 — 자리표시가 없는 본문(웹 편집기 저장 등 대부분)은 정규식·코드 판정 없이 돌려보낸다. */
-  private static final String MARKER = "](file:";
+  /** 빠른 거르기 표식 — 자리표시가 없는 본문(웹 편집기 저장 등 대부분)은 훑지 않고 돌려보낸다. */
+  private static final String MARKER = "file:";
 
   /**
-   * 자리표시의 뒷부분. group(1)=fileId. \d{1,19} 는 Long 자릿수 — 그보다 길면 자리표시로 보지 않는다(본문 그대로). 설명을 여는 대괄호는
-   * {@link #openBracket} 이 뒤로 거슬러 찾는다 — 짝을 세는 일이라 정규식으로 하지 않는다.
+   * 자리표시의 닫는 대괄호부터 끝까지. 번호는 group(1)(꺾쇠 꼴 {@code <file:12>}) 또는 group(2), 뒤에 제목이 올 수 있다. \d{1,19} 는
+   * Long 자릿수 — 그보다 길면 자리표시로 보지 않는다(본문 그대로). 제목 길이는 되풀이해 읽는 양을 묶으려고 막아 둔다.
    */
-  private static final Pattern TARGET = Pattern.compile("\\]\\(file:(\\d{1,19})\\)");
+  private static final Pattern TARGET =
+      Pattern.compile(
+          "\\]\\([ \\t]*(?:<file:(\\d{1,19})>|file:(\\d{1,19}))"
+              + "(?:[ \\t]+(?:\"(?:[^\"\\\\\\n]|\\\\.){0,500}\""
+              + "|'(?:[^'\\\\\\n]|\\\\.){0,500}'"
+              + "|\\((?:[^()\\\\\\n]|\\\\.){0,500}\\)))?[ \\t]*\\)");
 
-  /** 펜스 코드 블록 여닫는 줄 — 앞 공백 3칸까지 + 같은 문자 3개 이상. */
-  private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})");
+  /** 펜스 코드 블록 여닫는 줄 — 앞 공백 3칸까지 + 같은 문자 3개 이상. 백틱은 같은 줄 뒤쪽에 백틱이 또 있으면 펜스가 아니라 인라인 코드다. */
+  private static final Pattern FENCE = Pattern.compile("^ {0,3}(`{3,}(?=[^`]*$)|~{3,})");
 
   /**
    * 찾은 자리표시 한 곳.
@@ -43,42 +51,53 @@ public final class StagedFilePlaceholders {
    * @param alt 대괄호 안 설명
    * @param rawId 숫자 문자열 — Long 범위를 넘을 수 있어 해석은 호출자가 한다
    */
-  public record Placeholder(int start, int end, String alt, String rawId) {}
+  public record Placeholder(int start, int end, String alt, String rawId) {
 
-  /** 본문에서 코드 밖의 자리표시를 앞에서부터 찾는다. 없으면 빈 목록. */
+    /** 이 자리에 넣을 그림. 제목은 뺀다 — 웹 편집기는 주소 뒤에 제목이 붙은 그림을 읽지 못해 글자로 보여 준다. */
+    public String asImage(String url) {
+      return "![" + alt + "](" + url + ")";
+    }
+  }
+
+  /**
+   * 본문에서 코드 밖의 자리표시를 앞에서부터 찾는다. 없으면 빈 목록.
+   *
+   * <p>같은 줄의 대괄호 짝을 세어 설명의 시작을 정한다. 코드 안의 대괄호와 백슬래시로 막은 대괄호는 글자로 보아 세지 않는다.
+   *
+   * @throws IllegalArgumentException 자리표시를 안에 든 파일 링크({@code [![a](file:1)](file:2)}) — 둘 다 살릴 수
+   *     없고, 바깥 것을 말없이 남기면 깨진 링크로 저장된다
+   */
   public static List<Placeholder> find(String body) {
     if (body == null || !body.contains(MARKER)) return List.of();
     boolean[] code = codeMask(body);
     List<Placeholder> out = new ArrayList<>();
+    Deque<Integer> opens = new ArrayDeque<>(); // 이 줄에서 아직 닫히지 않은 여는 대괄호
     Matcher m = TARGET.matcher(body);
-    int from = 0; // 앞 후보가 끝난 곳 — 여기까지만 거슬러 올라가 같은 글자를 되풀이해 읽지 않는다.
-    while (m.find()) {
-      int close = m.start();
-      int open = escaped(body, close) ? -1 : openBracket(body, close, from);
-      from = m.end();
-      if (open < 0) continue;
-      boolean image = open > 0 && body.charAt(open - 1) == '!' && !escaped(body, open - 1);
-      int start = image ? open - 1 : open;
-      if (code[start]) continue;
-      out.add(new Placeholder(start, m.end(), body.substring(open + 1, close), m.group(1)));
+    for (int i = 0; i < body.length(); i++) {
+      char c = body.charAt(i);
+      if (c == '\n') opens.clear();
+      if (code[i]) continue;
+      if (c == '\\' && i + 1 < body.length() && body.charAt(i + 1) != '\n') {
+        i++; // 막힌 글자는 건너뛴다.
+      } else if (c == '[') {
+        opens.push(i);
+      } else if (c == ']' && !opens.isEmpty()) {
+        int open = opens.pop();
+        if (!m.region(i, body.length()).lookingAt()) continue;
+        String rawId = m.group(1) != null ? m.group(1) : m.group(2);
+        if (!out.isEmpty() && out.getLast().start() >= open) throw nested(rawId);
+        boolean image = open > 0 && body.charAt(open - 1) == '!' && !escaped(body, open - 1);
+        out.add(
+            new Placeholder(image ? open - 1 : open, m.end(), body.substring(open + 1, i), rawId));
+        i = m.end() - 1;
+      }
     }
     return out;
   }
 
-  /**
-   * close 의 닫는 대괄호와 짝인 여는 대괄호 위치, 없으면 -1. 설명 안의 짝 맞는 대괄호({@code [공지] 안내.png})는 설명으로 보고, 백슬래시로 막은
-   * 대괄호는 글자로 본다. 같은 줄에서 from 까지만 찾는다.
-   */
-  private static int openBracket(String body, int close, int from) {
-    int depth = 0;
-    for (int i = close - 1; i >= from; i--) {
-      char c = body.charAt(i);
-      if (c == '\n') return -1;
-      if ((c != '[' && c != ']') || escaped(body, i)) continue;
-      if (c == ']') depth++;
-      else if (depth-- == 0) return i;
-    }
-    return -1;
+  private static IllegalArgumentException nested(String rawId) {
+    return new IllegalArgumentException(
+        "본문의 file:" + rawId + " 은 넣을 수 없습니다 — 다른 파일 표기를 감싼 링크입니다. 바깥 링크를 빼고 따로 적어 주세요");
   }
 
   /** at 의 글자가 백슬래시로 막혔는지 — 바로 앞 백슬래시가 홀수 개. */
@@ -156,7 +175,7 @@ public final class StagedFilePlaceholders {
     int i = 0;
     while (i < line.length()) {
       if (line.charAt(i) != '`') {
-        i++;
+        i += line.charAt(i) == '\\' ? 2 : 1; // 백슬래시로 막은 백틱은 코드를 열지 않는다.
         continue;
       }
       int runEnd = runEnd(line, i);
