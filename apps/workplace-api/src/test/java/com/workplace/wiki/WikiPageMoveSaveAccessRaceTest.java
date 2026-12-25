@@ -33,6 +33,7 @@ import com.workplace.wiki.dto.WikiHtmlLockStatus;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiHtmlLockedException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
@@ -886,6 +887,27 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
     assertThat(result).isInstanceOf(WikiPageNotFoundException.class);
   }
 
+  @Test
+  void 기다리는_사이_다른_사람이_편집을_시작하면_강제_풀기는_그_잠금을_남긴다() throws Exception {
+    // WP-3506: 확인 창에는 editor 가 보였는데, 노트 행 잠금을 기다리는 사이 다른 사람의 편집으로 바뀐다.
+    htmlPage();
+    editSession();
+
+    Object result =
+        race(
+            () -> {
+              htmlLockService.forceRelease(owner, pageId, null);
+              htmlLockService.acquire(owner, pageId);
+            },
+            () -> {
+              htmlLockService.forceRelease(owner, pageId, editor);
+              return "풀림";
+            });
+
+    assertThat(result).isInstanceOf(WikiHtmlLockedException.class);
+    assertThat(htmlLockCount()).isEqualTo(1);
+  }
+
   /** 쓰기에 필요한 노트 상태를 만들고(seeded 갱신) editor 가 보낼 요청을 돌려준다. */
   private Callable<Object> prepare(Write write) {
     return switch (write) {
@@ -1077,7 +1099,7 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
 
   /** 겹친 강제 풀기 — 끝났음을 값으로 알린다. */
   private Object forceReleaseAs(long callerId) {
-    htmlLockService.forceRelease(callerId, pageId);
+    htmlLockService.forceRelease(callerId, pageId, null);
     return "풀림";
   }
 

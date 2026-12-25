@@ -304,6 +304,48 @@ class WikiHtmlLockTest extends IntegrationTestBase {
     assertThat(resumed.get("draft").get("pageChangedSince").asBoolean()).isFalse();
   }
 
+  /**
+   * 「잠금 풀기」는 확인 창에 보인 사람의 편집만 끝낸다(WP-3506) — 창을 열어 둔 사이 다른 사람이 편집을 시작했으면 409 로 알리고 그 편집을 남긴다. 지금 쥔
+   * 사람을 지정해 다시 풀면 풀린다(임시 저장본은 남는다).
+   */
+  @Test
+  void force_release_of_confirmed_holder_only() throws Exception {
+    String a = acquireToken(aId);
+    release(aId, a).andExpect(status().isNoContent());
+    String b = acquireToken(bId);
+    heartbeat(bId, b, HTML_B, version()).andExpect(status().isOk());
+
+    JsonNode refused = json(forceRelease(ownerId, aId).andExpect(status().isConflict()));
+    assertThat(refused.get("errors").get("code").asString()).isEqualTo("HTML_LOCKED");
+    assertThat(refused.get("errors").get("holderName").asString()).isEqualTo(nameOf(bId));
+    assertThat(refused.get("message").asString())
+        .isEqualTo(
+            "그사이 " + nameOf(bId) + " 님이 편집을 시작해 잠금을 풀지 않았습니다 — 이 편집을 끝내려면 「잠금 풀기」를 다시 눌러 주세요");
+    assertThat(json(heartbeat(bId, b, HTML_B, version())).get("mine").asBoolean()).isTrue();
+
+    forceRelease(ownerId, bId).andExpect(status().isNoContent());
+    assertThat(lockOf(aId).get("locked").asBoolean()).isFalse();
+    assertThat(json(acquire(bId)).get("draft").get("html").asString()).isEqualTo(HTML_B);
+  }
+
+  /** 아무도 쥐고 있지 않거나 10분 무입력으로 만료된 잠금이면 확인한 사람이 누구였든 할 일이 없다 — 204(WP-3506). */
+  @Test
+  void force_release_when_nobody_holds_is_noop() throws Exception {
+    forceRelease(ownerId, aId).andExpect(status().isNoContent());
+
+    acquireToken(bId);
+    shiftClock(Duration.ofMinutes(11));
+    forceRelease(ownerId, aId).andExpect(status().isNoContent());
+  }
+
+  /** 쥔 사람을 지정해도 「잠금 풀기」는 스페이스 소유자만 할 수 있다(WP-3506). */
+  @Test
+  void force_release_with_holder_still_requires_owner() throws Exception {
+    acquireToken(aId);
+    forceRelease(bId, aId).andExpect(status().isForbidden());
+    assertThat(lockOf(aId).get("mine").asBoolean()).isTrue();
+  }
+
   /** MCP·AI 경로(ai=true)도 누가 편집 중이면 거절하고, 잠금이 없으면 저장한다. */
   @Test
   void ai_save_follows_lock() throws Exception {
@@ -433,6 +475,14 @@ class WikiHtmlLockTest extends IntegrationTestBase {
 
   private ResultActions forceRelease(long userId) throws Exception {
     return call(delete("/api/v1/wiki/pages/{id}/html-lock?force=true", pageId), userId);
+  }
+
+  /** 확인 창에 보인 사람(holderId)의 편집만 끝내는 「잠금 풀기」. */
+  private ResultActions forceRelease(long userId, Long holderId) throws Exception {
+    return call(
+        delete("/api/v1/wiki/pages/{id}/html-lock?force=true", pageId)
+            .param("holderId", String.valueOf(holderId)),
+        userId);
   }
 
   private ResultActions saveHtml(long userId, String html, int version) throws Exception {

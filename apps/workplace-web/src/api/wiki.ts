@@ -98,14 +98,15 @@ export const wikiApi = {
     client.put<WikiPageDetail>(`/wiki/pages/${pageId}/html`, req),
   // 「HTML 문서」 편집 잠금(WP-1308) — 상태 · 「편집」(새 편집 세션 token 으로 잠금 얻기, 남이 편집 중이면 409 HTML_LOCKED)
   // · 편집 중 신호(그 세션이면 고치던 소스를 임시 저장본으로, html 을 빼면 시각만 미룬다 — 아니면 mine=false)
-  // · 끝내기(그 세션 token 의 잠금만, 기본은 취소 — 임시 저장본도 지운다, keepDraft 면 남긴다) · 「잠금 풀기」(force, 스페이스 소유자 — token 불요).
+  // · 끝내기(그 세션 token 의 잠금만, 기본은 취소 — 임시 저장본도 지운다, keepDraft 면 남긴다) · 「잠금 풀기」(force, 스페이스 소유자 — token 불요,
+  //   holderId 의 잠금만 풀고 다른 사람이 쥐고 있으면 409 HTML_LOCKED. 빼면 누구의 잠금이든 풀리니 늘 싣는다, WP-3506).
   getHtmlLock: (pageId: number) => client.get<WikiHtmlLockStatus>(`/wiki/pages/${pageId}/html-lock`),
   acquireHtmlLock: (pageId: number) => client.post<WikiHtmlLockAcquired>(`/wiki/pages/${pageId}/html-lock`),
   heartbeatHtmlLock: (pageId: number, req: { token: string; html?: string; baseVersion?: number }) =>
     client.put<WikiHtmlLockStatus>(`/wiki/pages/${pageId}/html-lock`, req),
-  releaseHtmlLock: (pageId: number, opts: { force?: boolean; keepDraft?: boolean; token?: string } = {}) =>
+  releaseHtmlLock: (pageId: number, opts: { force?: boolean; keepDraft?: boolean; token?: string; holderId?: number } = {}) =>
     client.delete<void>(`/wiki/pages/${pageId}/html-lock`, {
-      params: { force: opts.force ?? false, keepDraft: opts.keepDraft ?? false, token: opts.token },
+      params: { force: opts.force ?? false, keepDraft: opts.keepDraft ?? false, token: opts.token, holderId: opts.holderId },
     }),
 
   // base=false: 새 웹은 본문을 동기화 서버로 저장하므로 AI 병합 기준본을 남길 필요가 없다(WP-289 — 기본값은 구버전 웹·MCP 용 기록).
