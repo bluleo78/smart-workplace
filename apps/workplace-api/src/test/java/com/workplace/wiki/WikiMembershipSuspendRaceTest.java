@@ -32,6 +32,7 @@ import com.workplace.wiki.dto.StoreCollabDocRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.dto.WikiPageShareResponse;
+import com.workplace.wiki.dto.WikiSpaceResponse;
 import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.service.ProjectNoteSpaceService;
@@ -374,6 +375,71 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
   }
 
   @Test
+  void 정지가_롤백되면_겹친_이름_바꾸기가_된다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    String after = "바뀐이름-" + UUID.randomUUID();
+
+    Object result =
+        RowLockWaits.raceRollingBack(
+            txManager,
+            1L,
+            () -> suspend(owner2),
+            () -> spaceService.renameTeamSpace(spaceId, owner2, after));
+
+    assertThat(result).isInstanceOf(WikiSpaceResponse.class);
+    assertThat(spaceName()).isEqualTo(after);
+    assertThat(statusOf(owner2)).isEqualTo("ACTIVE");
+  }
+
+  /** 이름 바꾸기가 먼저면 정지가 그 커밋을 기다린다 — 새 이름이 남는다(WP-3571). */
+  @Test
+  void 이름_바꾸기가_먼저면_정지가_기다렸다가_끝난다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    String after = "바뀐이름-" + UUID.randomUUID();
+
+    Object result =
+        race(
+            () -> spaceService.renameTeamSpace(spaceId, owner2, after),
+            () -> {
+              suspend(owner2);
+              return "정지됨";
+            });
+
+    assertThat(result).isEqualTo("정지됨");
+    assertThat(spaceName()).isEqualTo(after);
+    assertThat(statusOf(owner2)).isEqualTo("SUSPENDED");
+  }
+
+  /**
+   * 정지된 소유자의 이름 바꾸기는 거절된다. 정지는 커밋 직전에 뒤의 행들을 잠그므로 이름 바꾸기가 공간 행이나 트리 락을 쥔 채 소속 행을 기다리면
+   * 교착한다(WP-3571).
+   */
+  @Test
+  void 정지를_기다리는_이름_바꾸기는_공간_행도_트리_락도_쥐지_않는다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    String before = spaceName();
+    AtomicBoolean free = new AtomicBoolean();
+
+    Object result =
+        raceAgainstSuspend(
+            owner2,
+            () -> spaceService.renameTeamSpace(spaceId, owner2, "바뀐이름-" + UUID.randomUUID()),
+            () ->
+                free.set(
+                    RowLockWaits.canLock(
+                            "select 1 from wiki_space where id = ? for update nowait", spaceId)
+                        && RowLockWaits.canAdvisoryLock(758, spaceId)));
+
+    assertThat(free).isTrue();
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(spaceName()).isEqualTo(before);
+    assertThat(statusOf(owner2)).isEqualTo("SUSPENDED");
+  }
+
+  @Test
   void 정지가_롤백되면_겹친_공유가_저장된다() throws Exception {
     Object result =
         RowLockWaits.raceRollingBack(txManager, 1L, () -> suspend(editor), () -> shareAs(editor));
@@ -545,6 +611,10 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
     return callInTenant(
         1L,
         () -> baseDsl.fetchCount(WIKI_HTML_EDIT_LOCK, WIKI_HTML_EDIT_LOCK.PAGE_ID.eq(htmlPageId)));
+  }
+
+  private String spaceName() {
+    return callInTenant(1L, () -> spaceService.getSpace(owner, spaceId).name());
   }
 
   private String statusOf(long userId) {

@@ -256,7 +256,7 @@ class WikiDepartmentRoleRaceTest extends IntegrationTestBase {
           return null;
         });
 
-    // 이름 바꾸기(공간 행 → 부서 행)를 흉내 내 공간 행을 쥔다.
+    // 공간 삭제(공간 행 → CASCADE 로 부서 행)를 흉내 내 공간 행을 쥔다.
     Object result =
         raceLeavingFree(
             () -> spaceRepository.lockForDelete(noteSpaceId),
