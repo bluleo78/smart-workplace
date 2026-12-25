@@ -1,8 +1,9 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { SCROLL_REGION_RING_INSET, scrollRegionProps } from '../../lib/scrollRegion'
 import { cn } from '../../lib/utils'
+import { anchoredTop, keepsClampedPlace, topAnchor } from './pdfAnchor'
 import { capRenderScale } from './pdfScale'
 
 /** 페이지 크기를 알기 전 자리표시 비율(US Letter). */
@@ -74,13 +75,71 @@ export function PdfPages({
     if (opened) return () => void opened.task.destroy()
   }, [opened])
 
+  // 지금 화면에 반영된 배치의 기준 폭·스크롤러 clientWidth 와, 아직 적용하지 않은 보던 자리(WP-3507).
+  // scrollLeft 는 콜백 시점엔 브라우저가 새 폭에 맞춰 이미 잘라냈을 수 있어, 스크롤할 때마다 따로 적어 둔다.
+  const applied = useRef({ width: 0, clientWidth: 0, scrollLeft: 0 })
+  const pending = useRef<{ top: ReturnType<typeof topAnchor>; left: number | null } | null>(null)
+  // 되돌리기가 스크롤 끝에 걸리면 원하던 자리를 실제로 닿은 scrollTop 과 함께 둔다 — 사용자가 움직이지 않았으면
+  // 다음 폭 변화 때 걸린 자리를 다시 재지 않고 이 자리를 쓴다(좁혔다 넓혀도 보던 곳으로 돌아온다).
+  const held = useRef<{ top: ReturnType<typeof topAnchor>; scrollTop: number } | null>(null)
   // 폭 맞춤 기준 폭 — 컨테이너 크기 변화(AI 패널 열림·창 크기)에 반응.
   useEffect(() => {
     if (!scroller) return
-    const ro = new ResizeObserver(([e]) => setWidth(Math.max(0, Math.min(e.contentRect.width - 32, 1000))))
+    const ro = new ResizeObserver(([e]) => {
+      const next = Math.max(0, Math.min(e.contentRect.width - 32, 1000))
+      if (next === applied.current.width) {
+        // 페이지는 다시 배치되지 않는다(1000px 상한, 또는 반영 전에 원래 폭으로 복귀) — 남은 자리는 버린다.
+        pending.current = null
+        applied.current.clientWidth = scroller.clientWidth
+        applied.current.scrollLeft = scroller.scrollLeft
+      } else if (applied.current.width > 0 && !pending.current) {
+        // 페이지가 아직 옛 배치일 때 잰다. 반영 전에 콜백이 또 오면 처음 잰 자리를 지킨다.
+        // 가로 넘침은 옛 페이지 폭 − 옛 clientWidth 다 — 지금의 clientWidth·scrollWidth 는 이미 새 폭을 따른다.
+        const overflow = (scroller.querySelector('[data-page]')?.getBoundingClientRect().width ?? 0) - applied.current.clientWidth
+        const kept =
+          held.current && keepsClampedPlace(scroller.scrollTop, maxScrollTop(scroller), held.current.scrollTop)
+            ? held.current.top
+            : null
+        pending.current = {
+          top:
+            kept ??
+            (scroller.scrollTop > 0
+              ? topAnchor(scroller.getBoundingClientRect().top, pageBoxes(scroller))
+              : null),
+          left: overflow > 0 ? Math.min(1, applied.current.scrollLeft / overflow) : null,
+        }
+      }
+      setWidth(next)
+    })
     ro.observe(scroller)
     return () => ro.disconnect()
   }, [scroller])
+  // 새 폭으로 배치한 직후(그리기 전) 보던 자리를 되돌린다. 배율(zoom) 기준점은 호출부가 따로 맞춘다.
+  useLayoutEffect(() => {
+    if (!scroller) return
+    const anchor = pending.current
+    pending.current = null
+    applied.current = { width, clientWidth: scroller.clientWidth, scrollLeft: scroller.scrollLeft }
+    if (!anchor) return
+    const page = anchor.top && scroller.querySelectorAll('[data-page]')[anchor.top.index]?.getBoundingClientRect()
+    const overflow = scroller.scrollWidth - scroller.clientWidth
+    // state 에 든 요소라 속성 대입 대신 scrollTo 를 쓴다(React Compiler lint). 비운 축은 그대로 둔다.
+    const wanted =
+      anchor.top && page
+        ? anchoredTop(scroller.scrollTop, scroller.getBoundingClientRect().top, page, anchor.top.ratio)
+        : undefined
+    scroller.scrollTo({
+      top: wanted,
+      left: anchor.left != null && overflow > 0 ? anchor.left * overflow : undefined,
+    })
+    applied.current.scrollLeft = scroller.scrollLeft
+    held.current =
+      wanted != null && wanted - scroller.scrollTop > 1 ? { top: anchor.top, scrollTop: scroller.scrollTop } : null
+  }, [width, scroller])
+  // 문서·스크롤러·배율이 바뀌면 걸려 있던 자리는 더 이상 같은 곳을 가리키지 않는다.
+  useLayoutEffect(() => {
+    held.current = null
+  }, [doc, scroller, zoom])
 
   // 현재 페이지 보고 — 페이지별 노출 비율을 모아 가장 많이 보이는 쪽을 알린다(변경분만 오는 entries 로는 비교 불가).
   // 문서가 바뀔 때만 1쪽·전체 쪽수를 알린다.
@@ -128,6 +187,16 @@ export function PdfPages({
       {...scrollRegionProps('미리보기 스크롤 영역')}
       className={cn('flex h-full min-h-0 flex-col gap-4 overflow-auto py-4', SCROLL_REGION_RING_INSET)}
       data-testid="pdf-document"
+      onScroll={(e) => {
+        // 폭이 바뀌며 잘려 난 스크롤(clientWidth 가 반영된 배치와 다름)은 적지 않는다.
+        const el = e.currentTarget
+        if (el.clientWidth === applied.current.clientWidth) applied.current.scrollLeft = el.scrollLeft
+        // 걸린 자리에서 벗어나는 스크롤은 사용자의 것 — 버린다(올렸다가 다시 끝에 와도 되살리지 않는다).
+        const kept = held.current
+        if (!kept) return
+        if (!keepsClampedPlace(el.scrollTop, maxScrollTop(el), kept.scrollTop)) held.current = null
+        else if (el.scrollTop >= maxScrollTop(el) - 1) kept.scrollTop = el.scrollTop
+      }}
     >
       {doc &&
         width > 0 &&
@@ -136,6 +205,16 @@ export function PdfPages({
         ))}
     </div>
   )
+}
+
+/** 세로로 더 갈 수 없는 scrollTop. */
+function maxScrollTop(el: HTMLElement) {
+  return el.scrollHeight - el.clientHeight
+}
+
+/** 스크롤러 안 페이지들의 화면상 위치 — 쪽 순서대로. */
+function pageBoxes(scroller: HTMLElement) {
+  return Array.from(scroller.querySelectorAll('[data-page]'), (n) => n.getBoundingClientRect())
 }
 
 /**

@@ -74,6 +74,7 @@ const edgeBtnClass =
  * 통합 첨부 뷰어(WP-276) — 다크 라이트박스. 묶음(items) 안에서 ‹ ›·←/→ 로 넘기고 이미지·PDF 는 확대한다(WP-277).
  * Radix Dialog 위에 그려 포커스 트랩·Esc·포커스 복귀를 그대로 쓰고,
  * useAiPanelAwareDialog 로 앱 AI 사이드 패널과 공존한다(WP-54) — side 모드면 패널 폭만큼 비켜선다.
+ * 도움말 패널이 열려도 닫히거나 가리지 않고 옆으로 비켜선다(avoidHelp, WP-3507).
  * 열림·현재 항목은 호출부가 useHistoryParam 으로 들고 있다(뒤로가기 = 닫기).
  */
 export function AttachmentViewer({
@@ -115,7 +116,7 @@ export function AttachmentViewer({
    */
   star?: (item: ViewerItem) => ViewerStar | null
 }) {
-  const aiAware = useAiPanelAwareDialog({ open: true, size: 'lightbox' })
+  const aiAware = useAiPanelAwareDialog({ open: true, size: 'lightbox', avoidHelp: true })
   // 배치는 폭(모바일 셸 기준과 동일), 제스처는 coarse 포인터로 따로 판정한다(스펙 §3.2 — Task 5).
   const mobile = useIsMobile()
   // 모바일 AI 시트 위로 올린 뷰어인지 — 레이어(z-[80])와 index.css 표식이 같은 조건을 쓴다.
@@ -220,8 +221,9 @@ export function AttachmentViewer({
   }, [])
   // 확대·PDF 현재 페이지·원본 blob — 항목 key 와 함께 들어(useItemState) 다른 항목으로 넘어가면 자동으로 초기화(무시)된다.
   const [zoom, setZoom] = useItemState(itemKey, 1)
-  // HTML 스크립트 허용(WP-1321) — 본문(ViewerBody)은 AI 사이드 패널을 열면 대화상자가 non-modal 로 바뀌며 다시 붙으므로
-  // 허용 상태를 여기(대화상자 밖)서 항목별로 든다. 다른 항목으로 넘기면 지워져(useItemState 처럼 무시가 아니라) 돌아와도 다시 차단된다.
+  // HTML 스크립트 허용(WP-1321) — 도움말 Provider 밖·휴대폰·모달 창 안에서는 AI 패널을 열면 대화상자가 non-modal 로 바뀌며
+  // 본문(ViewerBody)이 다시 붙으므로(그 밖의 데스크톱은 WP-3507 로 다시 붙지 않는다) 허용 상태를 여기(대화상자 밖)서 항목별로 든다.
+  // 다른 항목으로 넘기면 지워져(useItemState 처럼 무시가 아니라) 돌아와도 다시 차단된다.
   const [scriptsAllowedHtml, setScriptsAllowedHtml] = useResetOnChange<string | null>(itemKey, null)
   // 확대 단계 — 키보드(+/-/0)와 하단 확대 툴바가 같은 규칙을 쓴다(소수 오차는 둘째 자리에서 자른다).
   const zoomIn = () => setZoom(Math.min(ZOOM_MAX, roundZoom(zoom + ZOOM_STEP)))
@@ -600,9 +602,9 @@ export function AttachmentViewer({
               <FileTypeIcon mimeType={item.mimeType} className="h-5 w-5" />
             </div>
             {/* 크기·순번·쪽 메타를 다이얼로그 설명으로 쓴다. */}
-            {/* AI 옆 패널이 열렸든 닫혔든 상단 가운데 AI·검색·「?」 묶음이 머리 줄 위에 뜬다(WP-3483·WP-3490) — 제목과 단추 줄이 늘 표식을 달아 서로 비켜선다.
+            {/* AI 옆 패널·도움말이 열렸든 닫혔든 상단 가운데 AI·검색·「?」 묶음이 머리 줄 위에 뜬다(WP-3483·WP-3490) — 제목과 단추 줄이 늘 표식을 달아 서로 비켜선다.
                 앱 셸 밖(공유 링크)에는 묶음이 없어 표식을 읽는 곳이 없으므로 아무 영향이 없다. */}
-            <ViewerHeaderTitle item={item} meta={meta} modal={aiAware.modal} />
+            <ViewerHeaderTitle item={item} meta={meta} modal={aiAware.covers} />
             {/* 상단 가운데 묶음이 이 단추 앞에서 멈추게 하는 표식(WP-3483, useAiActionsWidth). */}
             <div className="flex shrink-0 items-center gap-1" data-ai-cover-actions="">
               {/* 본문이 머리줄에 내놓는 컨트롤 자리(WP-1282) — 지금은 HTML 스크립트 컨트롤(점검 칩·실행 스위치)이 포털로 들어온다. 비면 자리를 차지하지 않는다. */}

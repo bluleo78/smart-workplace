@@ -2,7 +2,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
+import { COVER_TITLE_ATTR, COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
 import { HeaderDensityProvider, useHeaderDensity, useHeaderDensityHeader } from './HeaderDensityContext'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
@@ -678,6 +678,22 @@ describe('HeaderDensityProvider', () => {
       await settled()
       expect(stage()).toBe('true/true/true')
       replaceCover(COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+    })
+
+    it('노드는 그대로고 표식 값만 바뀌어도 밀도를 다시 잰다(WP-3507)', async () => {
+      chipLeft = 500
+      render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
+      await settled()
+      openCover(120, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('true/true/false')
+      const title = cover!.querySelector(`[${COVER_TITLE_ATTR}]`)!
+      title.setAttribute(COVER_TITLE_ATTR, '')
+      await settled()
+      expect(stage()).toBe('true/true/true')
+      title.setAttribute(COVER_TITLE_ATTR, COVER_TITLE_MODAL)
       await settled()
       expect(stage()).toBe('true/true/false')
     })

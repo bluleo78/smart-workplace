@@ -29,7 +29,8 @@ const TOP_CENTER_POSITION =
   // 모바일은 AppRail 보정이 불필요하므로 left-1/2 유지.
   // WP-1261: pointer-events-auto — 패널이 닫힌 채 modal 다이얼로그(첨부 미리 보기 등)가 열리면 Radix 가 body 에
   // pointer-events:none 을 거는데, 칩도 그 차단을 물려받아 눌리지 않았다(그때는 body 직속 포털, 지금은 셸 안이지만 body 상속은 같다). 칩만 다시 받게 한다
-  // (data-ai-panel 이라 다이얼로그는 닫히지 않고, side 로 바뀌면 다이얼로그가 non-modal 로 다시 마운트돼 패널 옆으로 비켜선다).
+  // (data-ai-panel 이라 다이얼로그는 닫히지 않고, side 로 바뀌면 다이얼로그가 non-modal 로 패널 옆으로 비켜선다 — 첨부 미리 보기처럼
+  // avoidHelp 인 창은 다시 마운트 없이, 나머지는 다시 마운트되며).
   'fixed left-1/2 top-3 z-[70] -translate-x-1/2 transition-[left] duration-200 ease-in-out panel-resizing:transition-none lg:left-[min(calc(50%+28px),calc(100%-var(--right-dock-width)-150px),calc(100%-var(--right-dock-width)-var(--ai-actions-width,0px)-var(--ai-chip-offset,182px)))]';
 
 /**
@@ -92,7 +93,13 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
     // 헤더 자리에서는 같은 줄에 칩 → 검색 → 「?」 순서로 선다.
     chipTarget.append(chipBox);
     trailingTarget.append(trailingBox);
-    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    if (focused && document.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+      // 옮긴 자리의 헤더가 inert(도움말 옆으로 비켜선 첨부 미리 보기, WP-3507)면 focus() 가 먹지 않는다 — body 에 두지 않고 미리 보기로 돌린다.
+      if (document.activeElement !== focused) {
+        document.querySelector<HTMLElement>('[data-viewer-root]')?.focus({ preventScroll: true });
+      }
+    }
   }, [dock, chipBox, trailingBox]);
 
   // 내려갈 때 상자를 걷는다 — 헤더 자리에 빈 상자가 남지 않게. (StrictMode 재실행이면 위 효과가 다시 붙인다.)

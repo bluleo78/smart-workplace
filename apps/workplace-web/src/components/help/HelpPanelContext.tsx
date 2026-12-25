@@ -56,6 +56,8 @@ export interface HelpPanelValue {
 }
 
 const HelpPanelContext = createContext<HelpPanelValue | null>(null)
+/** 도움말 값을 쓰지 않는 호출부가 대신 읽는 빈 컨텍스트 — 구독하지 않아 도움말이 바뀌어도 다시 그리지 않는다. */
+const NoHelpPanelContext = createContext<HelpPanelValue | null>(null)
 
 /** 패널을 여는 쪽만 쓰는 안정된 함수 둘 — 열림·폭·이동이 바뀌어도 값이 그대로라 이것만 읽는 화면은 다시 그려지지 않는다. */
 export interface HelpPanelActions {
@@ -187,8 +189,8 @@ export function HelpPanelProvider({ children }: { children: ReactNode }) {
  * 앱에서는 늘 Provider 안이지만, 화면 컴포넌트만 띄우는 테스트·도구에서는 밖일 수 있어 던지지 않고 null(닫힘으로 본다)을 돌린다.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useOptionalHelpPanel(): HelpPanelValue | null {
-  return useContext(HelpPanelContext)
+export function useOptionalHelpPanel(enabled = true): HelpPanelValue | null {
+  return useContext(enabled ? HelpPanelContext : NoHelpPanelContext)
 }
 
 /**

@@ -19,6 +19,16 @@ export const COVER_TITLE_MODAL = 'modal'
 export const isModalCover = (coverTitle: Element | null) => coverTitle?.getAttribute(COVER_TITLE_ATTR) === COVER_TITLE_MODAL
 
 /**
+ * 덮음 표식의 값 변화를 듣는다 — 도움말 옆으로 비켜서는 미리 보기는 노드를 그대로 두고 값만 바꾼다(WP-3507).
+ * 같은 대상을 다시 observe 하면 옵션이 바뀌어 childList 를 잃으므로, body 의 childList 를 보는 관찰자와 따로 둔다.
+ */
+export function observeCoverValue(onChange: () => void): MutationObserver {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: [COVER_TITLE_ATTR] })
+  return observer
+}
+
+/**
  * 페이지 헤더의 보이는 제목(h1) 표식(WP-3539) — 밀도 측정이 그룹 왼쪽 끝 ~ 제목 사이의 앞 요소(캘린더 「오늘 ‹ ›」 등) 폭을 안다.
  * leading(뒤로 가기·경로)이 없는 헤더의 제목에만 단다.
  */

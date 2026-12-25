@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { COVER_TITLE_SELECTOR, isModalCover, readActionsRoom } from './headerDensity'
+import { COVER_TITLE_SELECTOR, isModalCover, observeCoverValue, readActionsRoom } from './headerDensity'
 import { useActiveDensityHeader, useHeaderDensity } from './HeaderDensityContext'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
@@ -148,7 +148,7 @@ export function useAiActionsWidth() {
       const nextActions = header?.querySelector<HTMLElement>(ACTIONS_SELECTOR) ?? null
       const nextChip = document.querySelector<HTMLElement>(CHIP_SELECTOR)
       // 미리 보기는 body 포털이라 아래 body 관찰이 붙고 떨어지는 것을 알린다.
-      // 옆 패널을 열고 닫을 때도 대화상자가 다시 붙어 같은 관찰이 알린다 — 그때 표식 값(modal)도 새로 읽는다(WP-3490).
+      // 옆 패널을 열고 닫으면 표식 값(modal)이 바뀐다(WP-3490) — 대화상자가 다시 붙으면 body 관찰이, 노드가 남으면 표식 관찰이 알린다(WP-3507).
       const nextCover = findCover()
       // 화면 전체를 덮은 미리 보기가 닫히면 자리를 전환 없이 되돌린다 — 넓은 페이지 단추 위를 묶음이 미끄러져 지나가면 그 사이 누른 것을 묶음이 가로챈다.
       if (cover.modal && !nextCover.actions && nextChip) applied.delete(nextChip)
@@ -171,6 +171,7 @@ export function useAiActionsWidth() {
     attach()
     const bodyObserver = new MutationObserver(attach)
     bodyObserver.observe(document.body, { childList: true })
+    const coverObserver = observeCoverValue(attach)
     const headerObserver = new MutationObserver(attach)
     if (header) headerObserver.observe(header, { childList: true, subtree: true })
     // 창 크기 변화도 잴 때마다 attach 로 지금 틀을 다시 찾는다(WP-2934). 셸 교체보다 먼저 올 수 있어 셸을 옮기는 것은 위 RO 경로다.
@@ -182,6 +183,7 @@ export function useAiActionsWidth() {
     return () => {
       ro.disconnect()
       bodyObserver.disconnect()
+      coverObserver.disconnect()
       shellObserver.disconnect()
       headerObserver.disconnect()
       window.removeEventListener('resize', onResize)
