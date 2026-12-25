@@ -76,9 +76,37 @@ describe('applySavedEvent', () => {
     applySavedEvent(qc, updated, sent(S2))
 
     const want = { title: '새 제목', location: '회의실', startsAt: S2, updatedAt: V1 }
-    expect(list(qc)[0]).toMatchObject(want)
+    // 시작이 뒤로 가 목록에서도 뒤로 간다.
+    expect(list(qc)[0]).toEqual(other)
+    expect(list(qc)[1]).toMatchObject(want)
     expect(qc.getQueryData(DETAIL)).toMatchObject(want)
-    expect(list(qc)[1]).toBe(other)
+  })
+
+  it('단일 일정을 반복으로 바꾸면 목록은 서버의 첫 회차 모양이 되고 상세는 마스터로 남는다', () => {
+    const qc = seed([ev(1)])
+    qc.setQueryData(DETAIL, ev(1))
+
+    applySavedEvent(qc, savedMaster(), sent(S1))
+
+    // 서버의 회차 날짜는 0초를 생략한다.
+    expect(list(qc)[0]).toMatchObject({ recurrenceRule: RULE, masterEventId: 1, occurrenceDate: '2026-11-21T01:00Z', startsAt: S1 })
+    expect(qc.getQueryData(DETAIL)).toMatchObject({ recurrenceRule: RULE, masterEventId: null, occurrenceDate: null })
+  })
+
+  it('시작을 옮긴 저장은 목록을 시작 순으로 다시 세우고, 같은 시각끼리는 차례를 둔다', () => {
+    const qc = seed([ev(1), ev(2), ev(3), ev(4, { startsAt: S2 })])
+
+    applySavedEvent(qc, ev(1, { startsAt: '2026-11-21T05:00:00Z', updatedAt: V1 }), sent('2026-11-21T05:00:00Z'))
+
+    expect(list(qc).map((e) => e.id)).toEqual([2, 3, 1, 4])
+  })
+
+  it('반복으로 바뀐 일정은 같은 시각의 단일 일정 뒤에 선다', () => {
+    const qc = seed([ev(1), ev(2)])
+
+    applySavedEvent(qc, savedMaster(), sent(S1))
+
+    expect(list(qc).map((e) => e.id)).toEqual([2, 1])
   })
 
   it('전체 저장은 다른 회차의 시작·회차 날짜·노트를 두고 내용과 길이만 바꾼다', () => {

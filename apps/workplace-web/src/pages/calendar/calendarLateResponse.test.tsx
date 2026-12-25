@@ -360,6 +360,7 @@ describe('저장 중에 다시 연 같은 일정의 두 번째 저장(WP-3493 �
   test.each([
     { label: '이 일정만', scope: 'this', response: { id: 77, masterEventId: MASTER_ID }, expected: SAVED },
     { label: '전체 일정', scope: 'all', response: {}, expected: SAVED },
+    { label: '전체 일정(규칙의 표기만 바뀜)', scope: 'all', response: { recurrenceRule: 'FREQ=WEEKLY;INTERVAL=1' }, expected: SAVED },
     { label: '전체 일정(반복 규칙이 바뀜)', scope: 'all', response: { recurrenceRule: 'FREQ=DAILY' }, expected: SEEN },
     { label: '이후 모든 일정', scope: 'following', response: { id: 78 }, expected: SEEN },
   ])('반복 회차 — $label 저장 뒤 다시 연 같은 회차의 저장', async ({ scope, response, expected }) => {
@@ -846,6 +847,38 @@ describe('저장 뒤 목록 재조회 전에 다시 연 일정(WP-3511)', () => 
     expect(instant(server.sent[1].body.startsAt)).toBe(instant(OCC_DATES[1]))
     expect(instant(server.sent[1].occurrenceDate)).toBe(instant(OCC_DATES[1]))
     expect(server.conflicts()).toBe(0)
+    await server.release()
+  })
+
+  test('단일을 반복으로 바꾼 뒤 바로 다시 열어 지우면 범위를 묻고 그 회차만 지운다', async () => {
+    const server = serverWithoutRefetch(STAMPED, () => ({ recurrenceRule: 'FREQ=DAILY' }))
+    const deleted: URL[] = []
+    const del = http.delete('/api/v1/calendar/events/1', ({ request }) => {
+      deleted.push(new URL(request.url))
+      return noContent()
+    })
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: [...server.handlers, del] })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '매일 회의')
+    await save(user)
+    await openEvent(user, 'calendar-event-1-2026-06-10T01:00Z')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    await waitFor(() => expect(deleted).toHaveLength(1))
+    expect(deleted[0].searchParams.get('scope')).toBe('THIS')
+    expect(instant(deleted[0].searchParams.get('occurrenceDate'))).toBe(instant(A.startsAt))
+    await server.release()
+  })
+
+  test('단일을 반복으로 바꾼 뒤 바로 끌어 옮기면 범위를 묻는다', async () => {
+    const server = serverWithoutRefetch(STAMPED, () => ({ recurrenceRule: 'FREQ=DAILY' }))
+    const { user } = await renderCalendar({ events: STAMPED }, { handlers: server.handlers })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '매일 회의')
+    await save(user)
+    drag(await screen.findByTestId('calendar-event-1-2026-06-10T01:00Z'), screen.getByTestId('calendar-cell-2026-06-18'))
+    expect(await screen.findByTestId('calendar-recurrence-scope-this')).toBeInTheDocument()
+    expect(server.sent).toHaveLength(1)
     await server.release()
   })
 

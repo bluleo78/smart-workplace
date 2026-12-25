@@ -92,6 +92,29 @@ function mergeSaved(e: CalendarEvent, updated: CalendarEvent, sent: UpdateEventV
 }
 
 /**
+ * 반복으로 바뀐 단일 일정을 목록이 주는 첫 회차 모양으로 만든다 — 회차 날짜가 없으면 삭제·끌기가 범위를 묻지 않고 시리즈 전체를 바꾼다.
+ * 목록에는 마스터가 없고 회차만 온다. 회차 날짜는 서버 표기(0초는 생략한 UTC)에 맞춘다 — 재조회 뒤에도 같은 회차로 이어지게.
+ */
+function asListed(e: CalendarEvent): CalendarEvent {
+  if (!e.recurrenceRule || e.occurrenceDate != null) return e
+  const occurrenceDate = new Date(e.startsAt).toISOString().replace(/(:00)?\.000Z$/, 'Z')
+  return { ...e, masterEventId: e.id, occurrenceDate }
+}
+
+/** 목록의 항목마다 저장 결과를 합치고 서버의 차례로 다시 세운다 — 시작 순, 같은 시각이면 반복 회차가 뒤다. */
+function mergeList(data: unknown[], updated: CalendarEvent, sent: UpdateEventVars): unknown[] {
+  const next = data.map((e) => {
+    if (!e || typeof e !== 'object' || !('id' in e)) return e
+    const merged = mergeSaved(e as CalendarEvent, updated, sent)
+    return merged === e ? e : asListed(merged)
+  })
+  if (next.every((e, i) => e === data[i])) return data
+  const order = (a: CalendarEvent, b: CalendarEvent) =>
+    time(a.startsAt) - time(b.startsAt) || Number(a.occurrenceDate != null) - Number(b.occurrenceDate != null)
+  return (next as CalendarEvent[]).sort(order)
+}
+
+/**
  * 수정 응답의 저장된 내용과 새 updatedAt 을 캐시된 일정(범위 목록·상세)에 합친다.
  * 버전은 그 버전의 내용과 함께만 올린다 — 버전만 올리면 재조회 전에 다시 연 창이 옛 내용으로 저장해 앞 저장을 되돌린다(WP-3511).
  * 가상 회차도 id 가 마스터 id 와 같아서 마스터를 고친 응답(scope 없음·ALL)은 회차까지 닿는다.
@@ -101,10 +124,7 @@ export function applySavedEvent(qc: QueryClient, updated: CalendarEvent | undefi
   if (!updated?.id || !updated.updatedAt) return
   // 바뀐 항목이 없으면 원래 data 를 그대로 돌려준다 — 새 참조를 만들면 구독 중인 화면이 쓸데없이 다시 그려진다.
   const patchData = (data: unknown) => {
-    if (Array.isArray(data)) {
-      const next = data.map((e) => (e && typeof e === 'object' && 'id' in e ? mergeSaved(e as CalendarEvent, updated, sent) : e))
-      return next.some((e, i) => e !== data[i]) ? next : data
-    }
+    if (Array.isArray(data)) return mergeList(data, updated, sent)
     if (data && typeof data === 'object' && 'id' in data && 'updatedAt' in data)
       return mergeSaved(data as CalendarEvent, updated, sent)
     return data
