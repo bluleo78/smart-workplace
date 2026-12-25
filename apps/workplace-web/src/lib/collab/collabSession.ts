@@ -743,6 +743,15 @@ export function releaseCollabSession(session: CollabSession): void {
   onStateChanged(entry)
 }
 
+/**
+ * 서버가 읽기 전용이라 버린 내 입력이 있는지(WP-3588) — 읽기 전용인 동안 보낸 입력은 확인이 오지 않아 미전송으로 남는다.
+ * 종단 상태(권한 없음·삭제 등)는 본문 위 안내가 따로 알리므로 세지 않는다.
+ */
+export function hasRejectedCollabInput(session: CollabSession): boolean {
+  const { unsynced, serverReadOnly, terminal } = session.getState()
+  return unsynced && serverReadOnly === true && terminal === null
+}
+
 /** 못 보낸 입력이 남은 세션이 있는지(놓인 세션 포함). */
 export function hasUnsentCollabChanges(): boolean {
   for (const entry of entries.values()) if (isPending(entry)) return true

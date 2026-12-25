@@ -129,6 +129,7 @@ import { runTestResets } from '@/lib/testResets'
 import { AWAY_TOAST_MS, BACKGROUND_DISCONNECT_MS, shouldShowAwayToast } from './collabResume'
 import {
   type CollabSession,
+  hasRejectedCollabInput,
   hasUnsentCollabChanges,
   openCollabSession,
   releaseCollabSession,
@@ -337,6 +338,20 @@ describe('collab session cache', () => {
     role('EDITOR')
     role('OWNER')
     expect(fake(a).forceSyncCalls).toBe(1)
+  })
+
+  it('읽기 전용인 동안 남은 미전송만 버려진 입력으로 본다 — 편집 가능·종단은 아니다(WP-3588)', () => {
+    const a = acquireCollabSession(12)
+    goLive(a)
+    setUnsynced(a, 1)
+    expect(hasRejectedCollabInput(a)).toBe(false)
+    fake(a).emit('stateless', { payload: '{"type":"collab:role","role":"VIEWER"}' })
+    expect(hasRejectedCollabInput(a)).toBe(true)
+    setUnsynced(a, 0)
+    expect(hasRejectedCollabInput(a)).toBe(false)
+    setUnsynced(a, 1)
+    fake(a).emit('disconnect', { event: { code: 4403, reason: 'forbidden' } })
+    expect(hasRejectedCollabInput(a)).toBe(false)
   })
 
   // 4403 — 삭제됐거나 권한이 없다. 재연결을 멈추고 종단 상태로 두며 캐시에서 재사용하지 않는다.

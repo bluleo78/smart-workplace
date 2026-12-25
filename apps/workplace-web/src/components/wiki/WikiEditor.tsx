@@ -46,6 +46,7 @@ import { extractApiError, handleApiError } from '../../lib/api-error'
 import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { requestAiApply } from '../../lib/collab/aiApplyHandshake'
 import { acceptResume, type ResumeGate, shouldShowAwayToast } from '../../lib/collab/collabResume'
+import { hasRejectedCollabInput } from '../../lib/collab/collabSession'
 import { isAccessLost, isEditRole, isTerminalStatus } from '../../lib/collab/collabStatus'
 import { type AwarenessStates, jumpAnchor, type PresencePerson } from '../../lib/collab/presence'
 import { presenceAwarenessOf } from '../../lib/collab/presenceAwareness'
@@ -95,6 +96,7 @@ import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAi
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
 import { importHtmlIntoEditor, readHtmlFile } from './wikiHtmlImportInsert'
 import { WikiImageToolbar } from './WikiImageToolbar'
+import { WikiInputRejectedProvider } from './WikiInputRejectedContext'
 import { WikiLinkActionSheet } from './WikiLinkActionSheet'
 import { focusLinkBubble, WikiLinkBubble } from './WikiLinkBubble'
 import { wikiLinkHrefToOpen } from './wikiLinkClick'
@@ -325,6 +327,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // 권한을 잃으면 이 화면이 못 보낸 글의 마지막 자리다 — 「권한 없음」으로 닫힌 세션은 collabSession 이 탭 닫기 경고에서 빼므로, 여기서
   // 탭 닫기와 새 버전 자동 새로고침(PwaUpdatePrompt)을 막는다(WP-3477). 닫힌 세션은 다시 멤버가 돼도 이어지지 않아 그 상태도 따로 본다.
   useUnsavedChangesWarning(unsynced && (screenAccessLost || syncStatus === 'forbidden'))
+  // HTML 블록이 글자 고치기를 끝낼 때 마지막 글자가 서버에 버려졌는지 묻는다(WP-3588).
+  const isInputRejected = useCallback(() => hasRejectedCollabInput(session), [session])
   const ready = body === 'ready'
   const readOnlyByPermission = readOnly && !lockOnlyReadOnly
   // 본문 편집 가능 — 권한(readOnly)과 첫 동기화(ready) 둘 다. 제목은 REST 라 readOnly 만 본다.
@@ -1467,6 +1471,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
               {ready ? (
                 <WikiMentionLabelsProvider pageId={page.id}>
                   <WikiHtmlEmbedAiProvider value={htmlEmbedAi}>
+                  <WikiInputRejectedProvider isRejected={isInputRejected}>
                   {/* 노트 HTML 블록 스크립트 차단·점검(WP-1290) — 블록들이 소스를 알리고, 본문 위 줄 하나로 노트 전체를 켜고 끈다. */}
                   <WikiHtmlBlockScopeProvider scope={blockScope}>
                     <WikiHtmlScriptBar />
@@ -1478,6 +1483,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
                       />
                     </div>
                   </WikiHtmlBlockScopeProvider>
+                  </WikiInputRejectedProvider>
                   </WikiHtmlEmbedAiProvider>
                 </WikiMentionLabelsProvider>
               ) : body === 'unreachable' ? (
