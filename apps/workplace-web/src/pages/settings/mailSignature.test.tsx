@@ -5,13 +5,16 @@
 import { onlineManager } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { describe, expect, test, vi } from 'vitest'
 
+import { SIGNATURE_REFRESH_WAIT_MS } from '@/hooks/queries/useMailSignature'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { record } from '@/test/kits/mail/testkit-b4'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailSignature, UpdateMailSignatureRequest } from '@/types/mailSignature'
 
@@ -857,5 +860,322 @@ describe('연 뒤 새로 받은 서명(WP-3612 리뷰 후속)', () => {
     await shows('새 서명')
     await waitFor(() => expect(editor()).toHaveFocus())
     expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('최신 서명을 받기 전의 저장(WP-3619)', () => {
+  const { goOffline } = controlOnline()
+
+  /**
+   * 낡은 서명으로 연 카드 — 첫 GET 은 옛 서명, 그 뒤 GET 은 다른 기기에서 바꾼 새 서명(「새 메일」 끔)이다.
+   * 첫 PUT 은 500, 그 뒤는 받은 값을 저장한다. hold 를 주면 두 번째부터의 GET 은 그것이 풀린 뒤에 답한다.
+   */
+  async function openStale({ hold }: { hold?: Promise<void> } = {}) {
+    let gets = 0
+    const put = record<UpdateMailSignatureRequest>('put', `${API}/mail/signature`, ({ body }): Response =>
+      put.calls.length === 1
+        ? HttpResponse.json({ message: 'server error' }, { status: 500 })
+        : HttpResponse.json(createMailSignature({ ...body })),
+    )
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, async () => {
+          if (++gets === 1) return HttpResponse.json(createMailSignature({ html: '<p>옛 서명</p>', autoNew: true, autoReply: false }))
+          await hold
+          return HttpResponse.json(createMailSignature({ html: '<p>새 서명</p>', autoNew: false, autoReply: false }))
+        }),
+        put.handler,
+      ],
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('옛 서명')
+    return { ...view, puts: put.calls, gets: () => gets }
+  }
+
+  test('저장이 실패하면 최신 서명을 다시 받아 손대지 않은 칸에 채운다', async () => {
+    const { user, puts, gets } = await openStale()
+    await user.click(screen.getByRole('switch', { name: '답장·전달' }))
+    await user.click(saveButton())
+    await waitFor(() => expect(gets()).toBe(2))
+    expect(await within(editor()).findByText('새 서명')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
+    await waitFor(() => expect(saveButton()).not.toHaveAttribute('aria-disabled'))
+
+    await user.click(saveButton())
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1].body).toEqual({ html: '<p>새 서명</p>', autoNew: false, autoReply: true, pasted: false })
+  })
+
+  test('직접 고친 서명은 저장이 실패해도 덮이지 않는다', async () => {
+    const { user, gets } = await openStale()
+    await user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('옛 서명')).not.toBeInTheDocument())
+    await user.click(saveButton())
+    await waitFor(() => expect(gets()).toBe(2))
+    // 손대지 않은 「새 메일」이 꺼지면 다시 받은 값이 화면에 반영된 것이다.
+    await waitFor(() => expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked())
+    expect(within(editor()).queryByText('새 서명')).not.toBeInTheDocument()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+  })
+
+  const NEW: Partial<MailSignature> = { html: '<p>새 서명</p>', autoNew: false, autoReply: false }
+  const FAILED = '최신 서명을 확인하지 못해 저장하지 않았습니다'
+  const RETRY_LATER = '잠시 뒤 다시 저장하세요'
+  const sent = { html: '<p>새 서명</p>', autoNew: false, autoReply: true, pasted: false }
+  const key = ['mail', 'signature']
+
+  /**
+   * 옛 서명으로 연 카드에서 재조회를 시작해 붙잡아 둔다 — held.release() 하면 next 로 답한다(status 가 있으면 그 오류).
+   * 세 번째부터의 GET 은 바로 새 서명이다. PUT 은 받은 값을 저장한다.
+   */
+  async function openRefetching({ next = NEW, status, start = true }: { next?: Partial<MailSignature>; status?: number; start?: boolean } = {}) {
+    let gets = 0
+    const held = gate()
+    const put = record<UpdateMailSignatureRequest>('put', `${API}/mail/signature`, ({ body }) =>
+      HttpResponse.json(createMailSignature({ ...body })),
+    )
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, async () => {
+          const nth = ++gets
+          if (nth === 1) return HttpResponse.json(createMailSignature({ html: '<p>옛 서명</p>', autoNew: true, autoReply: false }))
+          if (nth === 2) {
+            await held.promise
+            if (status) return HttpResponse.json({ message: 'server error' }, { status })
+            return HttpResponse.json(createMailSignature(next))
+          }
+          return HttpResponse.json(createMailSignature(NEW))
+        }),
+        put.handler,
+      ],
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('옛 서명')
+    const refetch = async () => {
+      act(() => void view.queryClient.refetchQueries({ queryKey: key }))
+      await waitFor(() => expect(gets).toBe(2))
+    }
+    if (start) await refetch()
+    return { ...view, held, puts: put.calls, gets: () => gets }
+  }
+
+  /** 설정 화면을 떠났다 돌아올 수 있는 카드. */
+  function Leavable() {
+    const [open, setOpen] = useState(true)
+    return (
+      <>
+        <button onClick={() => setOpen((v) => !v)}>화면 바꾸기</button>
+        {open && <MailSignatureCard />}
+      </>
+    )
+  }
+
+  /** 떠났다가 돌아온다 — 새로 마운트된 편집기에 text 가 보일 때까지 기다린다. */
+  async function leaveAndReturn(user: Awaited<ReturnType<typeof openRefetching>>['user'], text: string) {
+    const leave = screen.getByRole('button', { name: '화면 바꾸기' })
+    await user.click(leave)
+    await user.click(leave)
+    await within(await screen.findByTestId('mail-signature-editor')).findByText(text)
+  }
+
+  /** 「답장·전달」을 켜고 저장을 누른다 — 누른 단추를 돌려준다(저장 중에는 이름이 바뀐다). */
+  async function toggleAndSave(user: Awaited<ReturnType<typeof openRefetching>>['user']) {
+    await user.click(screen.getByRole('switch', { name: '답장·전달' }))
+    const button = saveButton()
+    await user.click(button)
+    return button
+  }
+
+  test('재조회가 끝나기 전에 스위치만 바꿔 저장해도 새 서명이 간다', async () => {
+    const { user, held, puts, gets } = await openRefetching()
+    const button = await toggleAndSave(user)
+    expect(button).toHaveTextContent('저장 중…')
+    await act(() => delay(20))
+    expect(puts).toHaveLength(0)
+    held.release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual(sent)
+    expect(await within(editor()).findByText('새 서명')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
+    expect(gets()).toBe(2)
+  })
+
+  test('붙여넣은 서명으로 바뀌었으면 그대로 저장하고 미리 보기로 바뀐다', async () => {
+    const html = '<table><tbody><tr><td>새 서명</td></tr></tbody></table>'
+    const { user, held, puts } = await openRefetching({ next: { ...NEW, html, pasted: true } })
+    await toggleAndSave(user)
+    held.release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual({ ...sent, html, pasted: true })
+    expect(await screen.findByText(PREVIEW_LABEL)).toBeInTheDocument()
+  })
+
+  test('재조회가 실패하면 저장하지 않고 알리고 다시 누를 수 있다', async () => {
+    const { user, held, puts } = await openRefetching({ status: 500 })
+    const button = await toggleAndSave(user)
+    held.release()
+    expect(await screen.findByText(FAILED)).toBeInTheDocument()
+    expect(screen.getByText(RETRY_LATER)).toBeInTheDocument()
+    expect(puts).toHaveLength(0)
+    await waitFor(() => expectReadyButton(button))
+  })
+
+  test('재조회가 실패한 뒤 저장하면 다시 받아 저장한다', async () => {
+    const { user, held, puts, queryClient } = await openRefetching({ status: 500 })
+    held.release()
+    await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'))
+    await toggleAndSave(user)
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual(sent)
+  })
+
+  test('기다리는 동안 고친 서명은 덮지 않는다', async () => {
+    const { user, held, puts } = await openRefetching()
+    await toggleAndSave(user)
+    await user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('옛 서명')).not.toBeInTheDocument())
+    held.release()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+    expect(puts.map((c) => c.body)).toEqual([sent])
+    expect(within(editor()).queryByText('새 서명')).not.toBeInTheDocument()
+    await waitFor(() => expectReadyButton(saveButton()))
+  })
+
+  test('기다리는 동안 화면을 떠나도 저장한다', async () => {
+    const { user, held, puts, unmount } = await openRefetching()
+    await toggleAndSave(user)
+    unmount()
+    held.release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual(sent)
+  })
+
+  test('기다리는 저장을 두고 돌아와 고친 서명을 저장하면 앞 저장이 그것을 덮지 않는다', async () => {
+    let current = createMailSignature({ html: '<p>옛 서명</p>', autoNew: true, autoReply: false })
+    let gets = 0
+    const held = gate()
+    const put = record<UpdateMailSignatureRequest>('put', `${API}/mail/signature`, ({ body }): Response => {
+      current = createMailSignature({ ...body })
+      return HttpResponse.json(current)
+    })
+    const { user, queryClient } = renderScreen(<Leavable />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, async () => {
+          const nth = ++gets
+          // 두 번째(재조회)는 실패시켜, 저장이 조회를 스스로 시작하게 한다. 세 번째가 그 조회다.
+          if (nth === 2) return HttpResponse.json({ message: 'server error' }, { status: 500 })
+          if (nth === 3) await held.promise
+          return HttpResponse.json(current)
+        }),
+        put.handler,
+      ],
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('옛 서명')
+    await act(() => queryClient.refetchQueries({ queryKey: key }))
+    await toggleAndSave(user)
+    await waitFor(() => expect(gets).toBe(3))
+    await leaveAndReturn(user, '옛 서명')
+    await user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('옛 서명')).not.toBeInTheDocument())
+    await user.click(saveButton())
+    await act(() => delay(20))
+    held.release()
+    await waitFor(() => expect(put.calls).toHaveLength(2))
+    // 마지막으로 저장된 것은 방금 고친(비운) 서명이다.
+    expect(put.calls.map((c) => c.body.html)).toEqual(['<p>옛 서명</p>', ''])
+  })
+
+  test('앞 저장을 기다린 저장은 앞에서 저장한 서명을 덮지 않는다', async () => {
+    const held = gate()
+    const put = record<UpdateMailSignatureRequest>('put', `${API}/mail/signature`, async ({ body }): Promise<Response> => {
+      if (put.calls.length === 1) await held.promise
+      return HttpResponse.json(createMailSignature({ ...body }))
+    })
+    const { user } = renderScreen(<Leavable />, {
+      handlers: [http.get(`${API}/mail/signature`, () => HttpResponse.json(createMailSignature({ html: '<p>옛 서명</p>' }))), put.handler],
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('옛 서명')
+    await user.click(clearButton())
+    await user.click(saveButton())
+    await waitFor(() => expect(put.calls).toHaveLength(1))
+    // 돌아온 폼은 앞 저장을 몰라 옛 서명을 보인다 — 스위치만 바꿔 저장한다.
+    await leaveAndReturn(user, '옛 서명')
+    await toggleAndSave(user)
+    held.release()
+    await waitFor(() => expect(put.calls).toHaveLength(2))
+    expect(put.calls[1].body).toMatchObject({ html: '', autoReply: true })
+  })
+
+  test('평범한 저장 중에 고쳤다가 되돌리면 저장할 것이 없다', async () => {
+    const held = gate()
+    const { user, puts } = openCard({
+      saved: createMailSignature({ html: '<p>옛 서명</p>' }),
+      reply: async (body) => { await held.promise; return HttpResponse.json(createMailSignature({ ...body })) },
+    })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('옛 서명')
+    await toggleAndSave(user)
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await user.click(clearButton())
+    held.release()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+    await waitFor(() => expectReadyButton(saveButton()))
+    await user.click(editor())
+    await user.keyboard('{Control>}z{/Control}')
+    await within(editor()).findByText('옛 서명')
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
+  })
+
+  test('연결이 끊겨 있으면 기다리지 않고 알린다', async () => {
+    const { user, held, puts, queryClient } = await openRefetching({ start: false })
+    goOffline()
+    act(() => void queryClient.refetchQueries({ queryKey: key }))
+    expect(queryClient.getQueryState(key)?.fetchStatus).toBe('paused')
+    await toggleAndSave(user)
+    expect(await screen.findByText(FAILED)).toBeInTheDocument()
+    expect(puts).toHaveLength(0)
+    held.release()
+  })
+
+  test('재조회가 10초를 넘기면 멈추지 않고 알리고, 늦게 온 값은 채운다', async () => {
+    const { held, puts } = await openRefetching()
+    fireEvent.click(screen.getByRole('switch', { name: '답장·전달' }))
+    const button = saveButton()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fireEvent.click(button)
+      await act(() => vi.advanceTimersByTimeAsync(SIGNATURE_REFRESH_WAIT_MS))
+      expect(await screen.findByText(FAILED)).toBeInTheDocument()
+      expect(puts).toHaveLength(0)
+      await waitFor(() => expectReadyButton(button))
+      held.release()
+      expect(await within(editor()).findByText('새 서명')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('직접 고친 서명은 재조회를 기다리지 않고 저장한다', async () => {
+    const { user, held, puts } = await openRefetching()
+    await user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('옛 서명')).not.toBeInTheDocument())
+    await user.click(saveButton())
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body.html).toBe('')
+    held.release()
+  })
+
+  test('저장이 실패한 직후 다시 눌러도 새 서명이 간다', async () => {
+    const held = gate()
+    const { user, puts, gets } = await openStale({ hold: held.promise })
+    const button = await toggleAndSave(user)
+    await waitFor(() => expect(gets()).toBe(2))
+    await waitFor(() => expectReadyButton(button))
+    await user.click(button)
+    expect(button).toHaveTextContent('저장 중…')
+    await act(() => delay(20))
+    expect(puts).toHaveLength(1)
+    held.release()
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1].body.html).toBe('<p>새 서명</p>')
   })
 })
