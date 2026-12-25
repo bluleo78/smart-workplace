@@ -174,12 +174,14 @@ public class WikiHtmlLockService {
       live(locks.find(pageId), now())
           .ifPresent(
               l -> {
-                throw new WikiHtmlLockedException(
-                    l.userId(),
-                    l.userName(),
-                    "그사이 "
-                        + l.userName()
-                        + " 님이 편집을 시작해 잠금을 풀지 않았습니다 — 이 편집을 끝내려면 「잠금 풀기」를 다시 눌러 주세요");
+                // 내 다른 창이면 다시 누르라고 하지 않는다 — 내 잠금에는 「잠금 풀기」가 없다.
+                String message =
+                    l.userId() == callerId
+                        ? "내가 다른 창에서 편집 중이라 잠금을 풀지 않았습니다"
+                        : "그사이 "
+                            + l.userName()
+                            + " 님이 편집을 시작해 잠금을 풀지 않았습니다 — 이 편집을 끝내려면 「잠금 풀기」를 다시 눌러 주세요";
+                throw new WikiHtmlLockedException(l.userId(), l.userName(), message);
               });
     }
   }
