@@ -188,16 +188,23 @@ function AgentDetailView({
       // 모바일은 Page.Header 가 meta 를 그리지 않아, AI 표식(에이전트 배지)을 이름 옆 제목에 둔다(WP-2823).
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate">{agent.name}</span>
+          <span className="truncate" title={agent.name}>
+            {agent.name}
+          </span>
           <AgentBadge size="xs" />
         </span>
       }
       meta={
-        <span className="flex items-center gap-2 text-sm text-muted-foreground">
-          {/* 작업 공간 방식의 이름은 「실행 · 방식」 제목이 보이니 여기선 빼고(WP-2823), 그 밖(기본·외부)은 이 배지가 유일한 표기다. */}
-          <span>{usernameHandle(agent.username)}</span>
-          {agent.runMode !== 'WORKSPACE' && modeTitle && <Badge variant="secondary">{modeTitle}</Badge>}
+        // 좁은 창에서는 이름보다 먼저 줄어든다(WP-3548) — shrink 를 제목보다 훨씬 크게 두고, 들어가지 않는 항목은 통째로 다음 줄로 밀려
+        // h-6 한 줄 밖에서 가려진다(반쯤 잘린 조각이 없다). 폭 0 의 before 가 첫 줄을 차지해 배지 하나도 안 들어가면 배지까지 밀린다.
+        // row-reverse 라 DOM 앞 항목이 마지막까지 남는다: 아이디 → 실행 방식 → 「사용 중지」 순으로 숨고, 보이는 순서는 아이디·방식·사용 중지다.
+        <span
+          className="flex h-6 shrink-[99999] flex-row-reverse flex-wrap content-start items-center justify-end gap-x-2 overflow-hidden text-sm text-muted-foreground before:h-6 before:w-0 before:content-['']"
+        >
           {!agent.isActive && <Badge variant="outline">사용 중지</Badge>}
+          {/* 작업 공간 방식의 이름은 「실행 · 방식」 제목이 보이니 여기선 빼고(WP-2823), 그 밖(기본·외부)은 이 배지가 유일한 표기다. */}
+          {agent.runMode !== 'WORKSPACE' && modeTitle && <Badge variant="secondary">{modeTitle}</Badge>}
+          <span className="whitespace-nowrap">{usernameHandle(agent.username)}</span>
         </span>
       }
       // 화면에서 뺀 설명(계정 조건·자원·키 교체·연결 방법)은 매뉴얼 도움말 절에 있다 — AI 화면 참고는 그 대표 절 요약으로(WP-1507, AgentDetailFrame).
