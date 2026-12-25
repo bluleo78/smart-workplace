@@ -73,6 +73,7 @@ class LinkPreviewServiceTest extends IntegrationTestBase {
   private final AtomicInteger goneHits = new AtomicInteger();
   private final AtomicInteger imageHits = new AtomicInteger();
   private final AtomicInteger fakeHits = new AtomicInteger();
+  private final AtomicInteger heavyHits = new AtomicInteger();
 
   @BeforeEach
   void setUp() throws IOException {
@@ -156,6 +157,13 @@ class LinkPreviewServiceTest extends IntegrationTestBase {
         ex -> {
           fakeHits.incrementAndGet();
           send(ex, "image/png", "<html><script>x</script></html>".getBytes());
+        });
+    // 읽기 한도를 넘는 페이지(WP-3595).
+    server.createContext(
+        "/heavy",
+        ex -> {
+          heavyHits.incrementAndGet();
+          send(ex, "text/html", OpenGraphParserTest.heavyPage());
         });
     server.start();
     base = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -309,6 +317,23 @@ class LinkPreviewServiceTest extends IntegrationTestBase {
     assertThat(service.metaFor(base + "/notitle").title()).isNull();
     assertThat(service.metaFor(base + "/notitle").title()).isNull();
     assertThat(goneHits.get()).isEqualTo(1);
+  }
+
+  /** 한도를 넘는 링크는 미리보기 없이 확정 결과로 캐시하고, 같은 메시지의 정상 링크는 그대로 만든다(WP-3595). */
+  @Test
+  void tooHeavyPage_noPreview_othersKept_andNotFetchedAgain() {
+    long owner = seedUser();
+    ChannelResponse ch = channelService.create(owner, "lp-" + UUID.randomUUID(), "PUBLIC");
+    long msgId =
+        messageService
+            .create(owner, ch.id(), new CreateMessageRequest(base + "/heavy " + base + "/og"))
+            .id();
+    refresh(msgId);
+
+    assertThat(listed(owner, ch.id(), msgId).linkPreviews())
+        .containsExactly(new LinkPreviewResponse(1, base + "/og", "제목 A", "설명 A", "사이트", true));
+    assertThat(service.metaFor(base + "/heavy").title()).isNull();
+    assertThat(heavyHits.get()).isEqualTo(1);
   }
 
   @Test
