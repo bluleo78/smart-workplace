@@ -1052,7 +1052,7 @@ describe('AI 위임 작업 행 ⋯ 메뉴(WP-2834)', () => {
     expect(await screen.findByTestId('ai-row-910-cancel-9')).toHaveTextContent('작업 기록 정리…')
     await user.keyboard('{Escape}')
     const noEpic = screen.getByTestId('ai-no-epic-WP')
-    expect(within(noEpic).queryByRole('button', { name: '더 보기' })).not.toBeInTheDocument()
+    expect(within(noEpic).queryByRole('button', { name: /더 보기$/ })).not.toBeInTheDocument()
   })
 })
 

@@ -149,13 +149,27 @@ describe('AgentWorkRowMenu', () => {
   test('⋯ 를 누르면 링크 복사·키 복사·채팅·이슈로 보내기… 가 보인다', async () => {
     const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />)
     const more = screen.getByTestId('row-more')
-    expect(more).toHaveAccessibleName('더 보기')
+    // WP-3572: 이름에 이슈 키가 들어가고, 툴팁은 그대로다.
+    expect(more).toHaveAccessibleName('WP-5 더 보기')
+    expect(more).toHaveAttribute('title', '더 보기')
     expect(more).toHaveAttribute('aria-haspopup', 'menu')
     await user.click(more)
     const menu = await screen.findByTestId('row-menu')
     expect(within(menu).getByText('링크 복사')).toBeInTheDocument()
     expect(within(menu).getByText('키 복사')).toBeInTheDocument()
     expect(within(menu).getByText(/채팅·이슈로 보내기/)).toBeInTheDocument()
+  })
+
+  test('행이 둘이면 ⋯ 이름이 각자의 이슈 키로 구분된다(WP-3572)', () => {
+    renderScreen(
+      <>
+        <AgentWorkRowMenu issue={issueWith()} testId="first" />
+        <AgentWorkRowMenu issue={createIssue({ projectKey: 'QAW', number: 1 })} testId="second" />
+      </>,
+    )
+    // getByRole 은 같은 이름이 둘 이상이면 실패하므로, 이름마다 단추가 하나뿐임도 함께 본다.
+    expect(screen.getByRole('button', { name: 'WP-5 더 보기' })).toBe(screen.getByTestId('first-more'))
+    expect(screen.getByRole('button', { name: 'QAW-1 더 보기' })).toBe(screen.getByTestId('second-more'))
   })
 
   test('viewerCanCancel 항목이 있으면 「작업 기록 정리…」가 보이고, 없으면 안 보인다', async () => {
