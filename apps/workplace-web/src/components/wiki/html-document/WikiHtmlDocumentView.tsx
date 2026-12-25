@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { FormError } from '@/components/ui/form-field'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
@@ -43,6 +44,7 @@ import { useWikiRoutes } from '../WikiRoutesContext'
 import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
 import { useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
+import { useHtmlTitleEdit } from './useHtmlTitleEdit'
 import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
 import { holderLabel, htmlLockBannerText, isSameHtmlLock, lockLossCause } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
@@ -126,7 +128,7 @@ export interface WikiHtmlDocumentShare {
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
  * - 공유: 노트와 같은 공유 창(스페이스 편집자만). 버전 기록: 판 목록 + 원본 미리보기 + 되돌리기(편집자만).
- * - 제목: 편집자는 제목 칸에서 고친다(제목만 저장 — 노트와 같은 REST).
+ * - 제목: 편집자는 제목 칸에서 고친다(제목만 저장 — 노트와 같은 REST). 저장하지 못하면 친 제목을 칸에 남기고 제목 아래에 알린다(WP-3575).
  */
 export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageDetail; spaceId: number; share?: WikiHtmlDocumentShare }) {
   const navigate = useNavigate()
@@ -270,17 +272,14 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     showVisual(next)
   }
 
-  // 제목 — 고치는 중엔 내 입력, 아니면 서버 제목.
-  const [titleDraft, setTitleDraft] = useState<string | null>(null)
-  const title = titleDraft ?? page.title
+  // 제목 — 저장이 성공할 때까지 내 입력을 쥐고, 실패하면 까닭을 제목 아래에 알린다(WP-3575).
   const saveTitle = useSaveTitle(spaceId, share?.token)
+  const titleEdit = useHtmlTitleEdit({
+    serverTitle: page.title,
+    readOnly: editLocked,
+    save: (next) => saveTitle.mutateAsync({ pageId: page.id, title: next }),
+  })
   const titleEnter = useSingleLineEnter()
-  const commitTitle = () => {
-    if (titleDraft == null) return
-    const next = titleDraft.trim()
-    setTitleDraft(null)
-    if (next !== page.title) saveTitle.mutate({ pageId: page.id, title: next })
-  }
 
   const pagePath = (id: number) => (share ? `/wiki/share/${share.token}/pages/${id}` : routes.pagePath(spaceId, id))
   const crumbs = useMemo(
@@ -548,20 +547,40 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         {/* 제목 줄 — 편집자는 바로 고친다(Enter·포커스 아웃에 저장). */}
         <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
           {canEdit ? (
-            // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도 보인다.
-            <input
-              value={title}
-              readOnly={editLocked}
-              onChange={(e) => setTitleDraft(e.target.value.replace(/[\r\n]+/g, ' '))}
-              onBlur={commitTitle}
-              onCompositionEnd={titleEnter.onCompositionEnd}
-              onKeyDown={(e) => titleEnter.handleEnter(e, () => e.currentTarget.blur())}
-              placeholder="제목 없음"
-              aria-label="페이지 제목"
-              maxLength={255}
-              data-testid="wiki-html-title"
-              className="min-w-0 flex-1 rounded-sm border-0 bg-transparent p-0 text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground"
-            />
+            // 칸과 저장 실패 안내를 위아래로 둔다(WP-3575) — 안내가 없으면 제목 줄의 높이는 칸 하나 그대로다.
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              {/* 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도 보인다. */}
+              <input
+                value={titleEdit.title}
+                readOnly={editLocked}
+                onChange={(e) => titleEdit.change(e.target.value)}
+                onBlur={titleEdit.commit}
+                onCompositionEnd={titleEnter.onCompositionEnd}
+                onKeyDown={(e) =>
+                  titleEnter.handleEnter(e, () => {
+                    // 실패한 제목은 Enter 로만 다시 보낸다 — 칸을 벗어나는 것만으로는 보내지 않는다(WP-3575).
+                    titleEdit.submit()
+                    e.currentTarget.blur()
+                  })
+                }
+                placeholder="제목 없음"
+                aria-label="페이지 제목"
+                aria-invalid={titleEdit.error ? true : undefined}
+                aria-describedby={titleEdit.error ? 'wiki-html-title-error' : undefined}
+                maxLength={255}
+                data-testid="wiki-html-title"
+                className="w-full min-w-0 rounded-sm border-0 bg-transparent p-0 text-lg font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background placeholder:text-muted-foreground"
+              />
+              <FormError id="wiki-html-title-error" data-testid="wiki-html-title-error">
+                {titleEdit.error && (
+                  <>
+                    <span className="block">{`이 제목은 저장되지 않았습니다 — ${titleEdit.error}`}</span>
+                    {/* 잠겨 읽기 전용이면 다시 저장할 수 없으니 그 안내는 두지 않는다. */}
+                    {!editLocked && <span className="block">제목 칸에서 Enter 를 누르면 다시 저장합니다</span>}
+                  </>
+                )}
+              </FormError>
+            </div>
           ) : (
             <p className="min-w-0 flex-1 truncate text-lg font-semibold" data-testid="wiki-html-title">
               {page.title || '제목 없음'}

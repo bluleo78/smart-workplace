@@ -213,6 +213,109 @@ test('편집 중 HTML 문서의 제목 입력란은 「페이지 제목」이라
   expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveValue('분기 대시보드')
 })
 
+/** 제목 저장(PUT)을 차례로 답한다(WP-3575) — answer 는 몇 번째 요청인지 받는다. 보낸 본문은 bodies 에 쌓인다. */
+function recordTitleSaves(answer: (n: number, title: string) => Response) {
+  const bodies: { title: string }[] = []
+  const handler = http.put(`/api/v1/wiki/pages/${PAGE_ID}`, async ({ request }) => {
+    const body = (await request.json()) as { title: string }
+    bodies.push(body)
+    return answer(bodies.length - 1, body.title)
+  })
+  return { bodies, handler }
+}
+
+/** 제목 칸의 글을 바꾸고 Enter 로 저장한다. */
+async function saveNewTitle(user: ScreenUser) {
+  const input = await screen.findByRole('textbox', { name: '페이지 제목' })
+  await user.clear(input)
+  await user.paste('새 대시보드')
+  await user.keyboard('{Enter}')
+  return input
+}
+
+/** 제목 저장 실패 안내(WP-3575)의 첫 줄. */
+const TITLE_NOT_SAVED = '이 제목은 저장되지 않았습니다'
+
+test('제목 저장이 실패하면 알리고 친 제목을 칸에 남기며, Enter 로 다시 저장한다(WP-3575)', async () => {
+  const { bodies, handler } = recordTitleSaves((n, title) =>
+    n === 0
+      ? HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })
+      : HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3, title })),
+  )
+  const { user } = open({ handlers: [handler] })
+  const input = await saveNewTitle(user)
+  const notice = await screen.findByTestId('wiki-html-title-error')
+  expect(notice).toHaveTextContent(`${TITLE_NOT_SAVED} — 서버 오류`)
+  expect(notice).toHaveTextContent('제목 칸에서 Enter 를 누르면 다시 저장합니다')
+  // 토스트와 안내 두 곳에 까닭이 보인다.
+  await waitFor(() => expect(screen.getAllByText(/서버 오류/)).toHaveLength(2))
+  expect(input).toHaveValue('새 대시보드')
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(input).toHaveAccessibleDescription(new RegExp(TITLE_NOT_SAVED))
+
+  // 칸을 드나들기만 하면 다시 보내지 않는다.
+  await user.click(input)
+  await user.tab()
+  expect(bodies).toHaveLength(1)
+  await user.type(input, '{Enter}')
+  await waitFor(() => expect(bodies.map((b) => b.title)).toEqual(['새 대시보드', '새 대시보드']))
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-title-error')).not.toBeInTheDocument())
+  expect(input).toHaveValue('새 대시보드')
+  expect(input).not.toHaveAttribute('aria-invalid')
+  expect(input).not.toHaveAttribute('aria-describedby')
+})
+
+test('수정 잠금으로 거절돼 읽기 전용이 되면 실패 안내와 친 제목은 남기고 Enter 안내는 거둔다(WP-3575)', async () => {
+  let lockedNow = false
+  const { handler } = recordTitleSaves(() => {
+    lockedNow = true
+    return HttpResponse.json({ status: 409, message: '잠긴 페이지', errors: { code: 'PAGE_EDIT_LOCKED' } }, { status: 409 })
+  })
+  const { user, queryClient } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(lockedNow ? EDIT_LOCKED : {}) }),
+    handlers: [handler],
+  })
+  const input = await saveNewTitle(user)
+  await screen.findByTestId('wiki-html-title-error')
+  // 실제 앱에서는 잠금 이벤트가 상세를 다시 받게 한다.
+  await act(() => queryClient.invalidateQueries())
+  await waitFor(() => expect(input).toHaveAttribute('readonly'))
+  const notice = screen.getByTestId('wiki-html-title-error')
+  expect(notice).toHaveTextContent(`${TITLE_NOT_SAVED} — 잠긴 페이지`)
+  expect(notice).not.toHaveTextContent('Enter')
+  expect(input).toHaveValue('새 대시보드')
+})
+
+test('네트워크가 끊겨 실패해도 친 제목이 남는다(WP-3575)', async () => {
+  const { handler } = recordTitleSaves(() => HttpResponse.error())
+  const { user } = open({ handlers: [handler] })
+  const input = await saveNewTitle(user)
+  expect(await screen.findByTestId('wiki-html-title-error')).toHaveTextContent(`${TITLE_NOT_SAVED} — 네트워크 연결을 확인한 뒤 다시 시도하세요`)
+  expect(input).toHaveValue('새 대시보드')
+})
+
+test('제목 저장이 성공하면 안내 없이 새 제목이 보인다(WP-3575)', async () => {
+  let current = '분기 대시보드'
+  const { bodies, handler } = recordTitleSaves((_, title) => {
+    current = title
+    return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3, title }))
+  })
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, title: current }),
+    handlers: [
+      handler,
+      http.get('/api/v1/wiki/spaces/1/pages', () =>
+        HttpResponse.json([wikiPageSummary({ id: PAGE_ID, title: current, kind: 'HTML' })]),
+      ),
+    ],
+  })
+  const input = await saveNewTitle(user)
+  await waitFor(() => expect(screen.getByTestId('wiki-breadcrumb-current')).toHaveTextContent('새 대시보드'))
+  expect(input).toHaveValue('새 대시보드')
+  expect(bodies).toHaveLength(1)
+  expect(screen.queryByTestId('wiki-html-title-error')).not.toBeInTheDocument()
+})
+
 test('편집 → 고쳐 저장하면 잠금을 얻고, 고치기 시작한 version 으로 {html, version} 을 PUT 하고 보기로 돌아와 새 원본을 그린다', async () => {
   const saves: unknown[] = []
   let current = wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })
