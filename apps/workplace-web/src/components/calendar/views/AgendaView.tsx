@@ -113,10 +113,12 @@ export function AgendaView({
               </span>
               {/* 이슈 마감 표식 — 일정과 구분 */}
               <span className="text-sm text-muted-foreground w-16 shrink-0">마감</span>
-              {/* 제목 + 깃발 아이콘 */}
-              <span className="flex items-center gap-1 text-sm font-medium">
+              {/* 깃발 아이콘 + 제목 — 띄어쓰기 없는 긴 제목도 칸 안에서 줄바꿈한다(WP-3540). flex 안의 맨 글은 최소 폭이 줄지 않아 span 으로 감싼다. */}
+              <span className="flex min-w-0 flex-1 items-center gap-1 text-sm font-medium">
                 <Flag className="size-3 shrink-0 text-primary" aria-hidden="true" />
-                {row.marker.projectKey}-{row.marker.number} {row.marker.title}
+                <span className="min-w-0 break-words">
+                  {row.marker.projectKey}-{row.marker.number} {row.marker.title}
+                </span>
               </span>
             </button>
           ),

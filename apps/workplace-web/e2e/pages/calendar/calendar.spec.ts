@@ -1,6 +1,6 @@
 // 캘린더 E2E — 브라우저가 필요한 판정만 남겼다(WP-966).
 // - @wiring: /calendar 진입 → 일정 API → 월 보기 칩 + 보기 전환(화면당 1건)
-// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154)·맞닿은 일정 2px 틈(WP-2927), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
+// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662)·이슈 마감 줄 긴 제목 줄바꿈(WP-3540), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154)·맞닿은 일정 2px 틈(WP-2927), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
 // - @input: 주 보기 시간 구간 끌어 만들기(끌기·한 칸 누르기·저장을 한 로드에서)
 // 헤더 접근성 이름·요일·오늘 강조·일정 색·반복 회차 표시, 만들기·수정·삭제·반복 범위 선택 payload, 일정 폼 입력·검증은
 // src/pages/calendar/calendarPage.test.tsx·calendarEventDialog.test.tsx(renderScreen)가 지킨다.
@@ -9,7 +9,9 @@ import type { Page } from '@playwright/test'
 
 import type { CalendarEvent } from '../../../src/types/calendar'
 import { attendee, calendarEvent } from '../../factories/calendar.factory'
+import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { boxOf, expectInside } from '../../fixtures/layout'
 import { measureBox, resizeAndSettle } from '../../fixtures/wait'
 
 /**
@@ -134,6 +136,47 @@ test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤
     })
     .toBe(true)
   await expect(lastRow).toBeInViewport()
+})
+
+// WP-3540 목록 보기의 이슈 마감 줄은 제목 칸이 줄바꿈되지 않으면 긴 제목(띄어쓰기 없는 URL)에 밀려 목록 전체에 가로 스크롤이 생긴다.
+// 마감은 /me/issues(dueFrom·dueTo) 응답으로 받으므로 그 응답을 긴 제목·짧은 제목 두 건으로 덮는다(auth.fixture 기본 스텁보다 나중에 등록해 우선).
+// 칸 넘침·높이는 jsdom 이 잴 수 없어 @layout. 1024·1366 두 폭을 잰다.
+test('데스크톱 목록 보기 — 띄어쓰기 없는 긴 제목의 이슈 마감 줄도 칸 안에서 줄바꿈된다 (WP-3540)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubCalendarEvents(page, [calendarEvent({ id: 1, title: '짧은 일정', startsAt: '2026-06-10T01:00:00Z', endsAt: '2026-06-10T02:00:00Z' })])
+  const dues = [
+    createIssue({ id: 1, projectKey: 'WP', number: 1, title: 'https://example.com/' + 'a'.repeat(200), dueDate: '2026-06-11' }),
+    createIssue({ id: 2, projectKey: 'WP', number: 2, title: '로그인 버그', dueDate: '2026-06-11' }),
+  ]
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/issues' && url.searchParams.has('dueFrom'),
+    (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(dues)) }),
+  )
+
+  for (const width of [1024, 1366]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/calendar')
+    await page.getByTestId('calendar-view-agenda-btn').click()
+    const agenda = page.getByTestId('calendar-view-agenda')
+    const longRow = page.getByTestId('calendar-issue-due-1')
+    const shortRow = page.getByTestId('calendar-issue-due-2')
+    const eventRow = page.getByTestId('calendar-event-1')
+    // 세 줄이 모두 보인 뒤에 잰다(마감·일정 조회가 끝나야 행 높이가 정해진다)
+    await expect(longRow).toBeVisible()
+    await expect(shortRow).toBeVisible()
+    await expect(eventRow).toBeVisible()
+
+    // 가로 스크롤이 생기지 않는다 — 긴 제목이 목록 칸 밖으로 넘치면 scrollWidth 가 clientWidth 를 넘는다
+    expect(await agenda.evaluate((el) => el.scrollWidth - el.clientWidth), `${width}px 목록 가로 넘침`).toBeLessThanOrEqual(0)
+    // 행 버튼은 넘쳐도 목록 폭 그대로라 제목 글이 든 칸을 잰다
+    await expectInside(longRow.getByText('https://example.com/'), agenda)
+    // 줄바꿈됐다 — 긴 제목 줄이 짧은 제목 줄보다 높다
+    expect((await boxOf(longRow)).height).toBeGreaterThan((await boxOf(shortRow)).height)
+    // 짧은 제목 줄은 한 줄 그대로 — 일정 줄과 높이가 같다
+    expect(Math.abs((await boxOf(shortRow)).height - (await boxOf(eventRow)).height)).toBeLessThanOrEqual(1)
+    // 깃발은 찌그러지지 않는다(12px)
+    expect((await boxOf(longRow.locator('svg'))).width).toBeCloseTo(12, 0)
+  }
 })
 
 // WP-801 편집 폼은 상세(주최자 여부·참석자)가 오기 전엔 참석자 줄을 판정할 수 없다 — 숨겼다가 뒤늦게 끼워 넣으면 아래 칸이 밀렸다.
