@@ -48,25 +48,29 @@ const DETAIL_10: Partial<EmailMessageDetail> = {
 /**
  * 메일 화면 — 10(안 읽음, 업무)·11(읽음). 옮기기·읽음·분류 요청을 기록하고 목록은 옮겨진 메일을 뺀다.
  * 토스트 대기(5초)는 가상 시계로 넘긴다. detailReply 로 메일 10 상세 응답을 바꾼다.
+ * only10 이면 목록에 메일 10 만 있다. holdDelete 를 주면 완전 삭제 응답을 그때까지 붙잡는다(goneEarly 면 응답 전에 목록에서 먼저 뺀다).
  * trashUnsupported 면 휴지통이 완전히 삭제를 지원하지 않는 서버(UIDPLUS 없음)로 기록돼 있다.
  */
-function renderList(path = '/mail/1', opts: { detailReply?: () => Response; trashUnsupported?: boolean } = {}) {
+function renderList(path = '/mail/1', opts: { detailReply?: () => Response; trashUnsupported?: boolean; only10?: boolean; holdDelete?: Promise<void>; goneEarly?: boolean } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
   const moved = new Set<number>()
   const moves = record<MailMoveRequest>('post', '/api/v1/mail/accounts/1/messages/move', ({ body }) => {
     body.messageIds.forEach((id) => moved.add(id))
     return HttpResponse.json({ results: body.messageIds.map((id) => ({ messageId: id, ok: true, error: null })) } satisfies MailMoveResponse)
   })
-  const deletes = record<{ messageIds: number[] }>('post', '/api/v1/mail/accounts/1/messages/permanent-delete', ({ body }) =>
-    HttpResponse.json({ results: body.messageIds.map((id) => ({ messageId: id, ok: true, error: null })) } satisfies MailMoveResponse),
-  )
+  const deletes = record<{ messageIds: number[] }>('post', '/api/v1/mail/accounts/1/messages/permanent-delete', async ({ body }) => {
+    if (opts.goneEarly) body.messageIds.forEach((id) => moved.add(id))
+    await opts.holdDelete
+    body.messageIds.forEach((id) => moved.add(id))
+    return HttpResponse.json({ results: body.messageIds.map((id) => ({ messageId: id, ok: true, error: null })) } satisfies MailMoveResponse)
+  })
   const reads = record('post', '/api/v1/mail/messages/10/read')
   const unreads = record('post', '/api/v1/mail/messages/11/unread')
   const categories = record<{ category: string | null }>('put', '/api/v1/mail/messages/10/category', ({ body }) =>
     HttpResponse.json({ aiCategory: body.category ?? '업무', categoryByMe: body.category != null, learnable: false }),
   )
   const details = record('get', '/api/v1/mail/messages/10', () => opts.detailReply?.() ?? HttpResponse.json(detail(DETAIL_10)))
-  const rows = [summary({ id: 10, seen: false, subject: '분기 보고서', aiCategory: '업무' }), summary({ id: 11, seen: true, subject: '회의록' })]
+  const rows = [summary({ id: 10, seen: false, subject: '분기 보고서', aiCategory: '업무' }), summary({ id: 11, seen: true, subject: '회의록' })].filter((m) => !opts.only10 || m.id === 10)
   const view = renderMail(path, {
     handlers: [
       moves.handler,
@@ -315,4 +319,64 @@ test('WP-3560 우클릭 메뉴로 보관 → 초점은 다음 행(메뉴가 닫�
   await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
   await act(() => new Promise((r) => setTimeout(r, 100)))
   expect(screen.getByTestId('mail-row-open-11')).toHaveFocus()
+})
+
+/** 휴지통 행 10 의 우클릭 메뉴에서 「완전히 삭제」를 골라 확인 창을 연다. */
+async function requestRowDelete(user: ReturnType<typeof renderList>['user']) {
+  await openMenu(10)
+  await user.click(screen.getByTestId('mail-row-menu-permanent-delete'))
+  return within(await screen.findByTestId('mail-permanent-delete-confirm')).findByTestId('mail-permanent-delete-confirm-ok')
+}
+
+test('WP-3560 우클릭 메뉴로 완전히 삭제 → 확인 창이 닫힌 뒤 초점은 다음 행', async () => {
+  const { user } = renderList('/mail/1?box=9')
+  await user.click(await requestRowDelete(user))
+  await waitFor(() => expect(screen.queryByTestId('mail-row-10')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('mail-permanent-delete-confirm')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  await act(() => new Promise((r) => setTimeout(r, 100)))
+  expect(screen.getByTestId('mail-row-open-11')).toHaveFocus()
+})
+
+test('WP-3560 하나뿐인 메일을 우클릭 메뉴로 완전히 삭제 → 초점은 빈 상태 안내', async () => {
+  const { user } = renderList('/mail/1?box=9', { only10: true })
+  await user.click(await requestRowDelete(user))
+  await waitFor(() => expect(screen.getByTestId('mail-box-empty')).toHaveFocus())
+})
+
+test('WP-3560 처리 중 확인 창을 닫아 초점이 그 행에 있어도, 지워지면 다음 행으로 간다', async () => {
+  let release: () => void = () => {}
+  const { user } = renderList('/mail/1?box=9', { holdDelete: new Promise((r) => (release = r)) })
+  const row = await screen.findByTestId('mail-row-open-10')
+  act(() => row.focus())
+  const ok = await requestRowDelete(user)
+  await user.click(ok)
+  await waitFor(() => expect(ok).toBeDisabled())
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('mail-permanent-delete-confirm')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-10')).toHaveFocus())
+  release()
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+})
+
+test('WP-3560 우클릭 메뉴로 연 완전히 삭제 확인 창을 취소하면 초점은 그 행', async () => {
+  const { user, deletes } = renderList('/mail/1?box=9')
+  await requestRowDelete(user)
+  await user.click(screen.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByTestId('mail-permanent-delete-confirm')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-10')).toHaveFocus())
+  expect(deletes.calls).toHaveLength(0)
+})
+
+test('WP-3560 응답보다 먼저 목록이 다시 와 행이 빠져도 초점은 다음 행', async () => {
+  let release: () => void = () => {}
+  const { user, queryClient } = renderList('/mail/1?box=9', { holdDelete: new Promise((r) => (release = r)), goneEarly: true })
+  const ok = await requestRowDelete(user)
+  await user.click(ok)
+  await waitFor(() => expect(ok).toBeDisabled())
+  // 서버의 메일 변경 알림이 하는 것과 같은 재조회.
+  await act(() => queryClient.invalidateQueries({ queryKey: ['mail-messages', 1] }))
+  await waitFor(() => expect(screen.queryByTestId('mail-row-10')).not.toBeInTheDocument())
+  release()
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
 })
