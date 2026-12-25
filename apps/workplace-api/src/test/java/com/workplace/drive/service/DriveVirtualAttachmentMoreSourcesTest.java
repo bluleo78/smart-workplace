@@ -2,6 +2,7 @@
 package com.workplace.drive.service;
 
 import static com.workplace.jooq.Tables.*;
+import static com.workplace.support.TestFixtures.activeMemberOfCurrentTenant;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -734,7 +735,8 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
    */
   @Test
   void importedWikiAttachment_survivesDemoteDeleteAndReclaim() {
-    long caller = seedUser("wd");
+    // 노트 첨부 삭제는 이 워크스페이스의 활성 구성원만 할 수 있다(WP-3525)
+    long caller = activeMemberOfCurrentTenant(dsl, seedUser("wd"));
     long driveSpace = seedDriveSpace(caller);
     long wikiSpace = seedWikiSpace(caller, "가져간 노트");
     addWikiMember(wikiSpace, caller, "OWNER");
