@@ -12,6 +12,8 @@ import java.time.OffsetDateTime;
  * @param acquiredAt 편집을 시작한 시각
  * @param expiresAt 지금처럼 입력이 없으면 자동으로 풀리는 시각(마지막 입력 + 10분)
  * @param canForceRelease 요청자가 남의 잠금을 강제로 풀 수 있는지(스페이스 소유자) — 「잠금 풀기」 단추
+ * @param draftSavedAt 요청자의 임시 저장본을 마지막으로 남긴 시각(없으면 null). 편집 중 신호 응답에만 채운다(mine 과 상관없이) — 상태 조회·얻기는
+ *     늘 null. 화면이 남겨 둔 내용이 지워지거나 바뀐 것을 알아본다(WP-3501)
  */
 public record WikiHtmlLockStatus(
     boolean locked,
@@ -20,10 +22,17 @@ public record WikiHtmlLockStatus(
     String holderName,
     OffsetDateTime acquiredAt,
     OffsetDateTime expiresAt,
-    boolean canForceRelease) {
+    boolean canForceRelease,
+    OffsetDateTime draftSavedAt) {
 
   /** 잠금 없음. */
   public static WikiHtmlLockStatus unlocked() {
-    return new WikiHtmlLockStatus(false, false, null, null, null, null, false);
+    return new WikiHtmlLockStatus(false, false, null, null, null, null, false, null);
+  }
+
+  /** 임시 저장본 시각만 채운 같은 상태 — 편집 중 신호 응답(WP-3501). */
+  public WikiHtmlLockStatus withDraftSavedAt(OffsetDateTime savedAt) {
+    return new WikiHtmlLockStatus(
+        locked, mine, holderId, holderName, acquiredAt, expiresAt, canForceRelease, savedAt);
   }
 }

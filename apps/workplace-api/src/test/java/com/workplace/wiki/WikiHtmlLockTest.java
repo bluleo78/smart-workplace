@@ -471,6 +471,97 @@ class WikiHtmlLockTest extends IntegrationTestBase {
         .andExpect(status().isPayloadTooLarge());
   }
 
+  /** 잠금을 잃은 뒤의 「저장」도 그 편집이 남긴 임시 저장본을 지운다 — 다음 「편집」이 저장한 것보다 오래된 내용을 이어 고칠지 묻지 않게(WP-3501). */
+  @Test
+  void save_after_losing_lock_drops_own_draft() throws Exception {
+    String a = loseLockWithDraft();
+    saveHtml(aId, a, HTML_B, version()).andExpect(status().isOk());
+    assertThat(json(acquire(aId)).get("draft").isNull()).isTrue();
+  }
+
+  /** 바뀐 것 없는 「저장」도 같다(WP-3501). */
+  @Test
+  void unchanged_save_after_losing_lock_drops_own_draft() throws Exception {
+    String a = loseLockWithDraft();
+    saveHtml(aId, a, HTML_V1, version()).andExpect(status().isOk());
+    assertThat(json(acquire(aId)).get("draft").isNull()).isTrue();
+  }
+
+  /** 잠금을 잃은 뒤의 「취소」도 그 편집의 임시 저장본을 지운다(WP-3501). */
+  @Test
+  void cancel_after_losing_lock_drops_own_draft() throws Exception {
+    String a = loseLockWithDraft();
+    release(aId, a).andExpect(status().isNoContent());
+    assertThat(json(acquire(aId)).get("draft").isNull()).isTrue();
+  }
+
+  /** 내용을 남긴 채 끝내기는 잠금을 잃은 뒤에도 임시 저장본을 남긴다(WP-3501). */
+  @Test
+  void end_keeping_after_losing_lock_keeps_draft() throws Exception {
+    String a = loseLockWithDraft();
+    call(
+            delete("/api/v1/wiki/pages/{id}/html-lock", pageId)
+                .param("token", a)
+                .param("keepDraft", "true"),
+            aId)
+        .andExpect(status().isNoContent());
+    assertThat(json(acquire(aId)).get("draft").get("html").asString()).isEqualTo(HTML_A);
+  }
+
+  /** 잠금을 잃은 먼저 연 창의 취소·저장은 다른 창이 남긴 임시 저장본을 지우지 않는다(WP-3501). */
+  @Test
+  void lost_window_does_not_drop_other_window_draft() throws Exception {
+    String first = acquireToken(aId);
+    heartbeat(aId, first, HTML_A, version()).andExpect(status().isOk());
+    String second = acquireToken(aId);
+    heartbeat(aId, second, HTML_B, version()).andExpect(status().isOk());
+
+    release(aId, first).andExpect(status().isNoContent());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+    assertThat(lockOf(aId).get("locked").asBoolean()).isTrue();
+
+    forceRelease(ownerId).andExpect(status().isNoContent());
+    saveHtml(aId, first, HTML_A, version()).andExpect(status().isOk());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+  }
+
+  /**
+   * 편집 중 신호의 응답은 요청자의 임시 저장본을 마지막으로 남긴 시각(draftSavedAt)을 싣는다 — mine 이 아니어도 싣고, 저장본이 없으면 null 이다. 상태
+   * 조회·얻기의 lock 은 늘 null(WP-3501).
+   */
+  @Test
+  void heartbeat_reports_current_draft_time() throws Exception {
+    String first = acquireToken(aId);
+    int v = version();
+    JsonNode none = json(heartbeat(aId, first, null, v));
+    assertThat(none.has("draftSavedAt")).isTrue();
+    assertThat(none.get("draftSavedAt").isNull()).isTrue();
+
+    JsonNode saved = json(heartbeat(aId, first, HTML_A, v));
+    assertThat(saved.get("draftSavedAt").isNull()).isFalse();
+    String t1 = saved.get("draftSavedAt").asString();
+    assertThat(json(heartbeat(aId, first, null, v)).get("draftSavedAt").asString()).isEqualTo(t1);
+    assertThat(lockOf(aId).get("draftSavedAt").isNull()).isTrue();
+
+    shiftClock(Duration.ofMinutes(1));
+    JsonNode acquired = json(acquire(aId).andExpect(status().isOk()));
+    String second = acquired.get("token").asString();
+    assertThat(acquired.get("lock").get("draftSavedAt").isNull()).isTrue();
+    assertThat(acquired.get("draft").get("updatedAt").asString()).isEqualTo(t1);
+    JsonNode stale = json(heartbeat(aId, first, null, v));
+    assertThat(stale.get("mine").asBoolean()).isFalse();
+    assertThat(stale.get("draftSavedAt").asString()).isEqualTo(t1);
+
+    heartbeat(aId, second, HTML_B, v).andExpect(status().isOk());
+    assertThat(json(heartbeat(aId, first, null, v)).get("draftSavedAt").asString())
+        .isNotEqualTo(t1);
+
+    release(aId, second).andExpect(status().isNoContent());
+    JsonNode gone = json(heartbeat(aId, first, null, v));
+    assertThat(gone.has("draftSavedAt")).isTrue();
+    assertThat(gone.get("draftSavedAt").isNull()).isTrue();
+  }
+
   // ── 도우미 ─────────────────────────────────────────────────────────────
 
   private String nameOf(long userId) {
@@ -480,6 +571,14 @@ class WikiHtmlLockTest extends IntegrationTestBase {
   /** 세션을 바꾸지 않고(「편집」 없이) 임시 저장본의 소스를 본다. */
   private String draftHtml(long userId) {
     return lockRepository.findDraft(pageId, userId).orElseThrow().html();
+  }
+
+  /** A 가 편집해 HTML_A 를 임시 저장본으로 남긴 뒤 소유자가 잠금을 푼 상태 — 잃은 편집 세션의 표지를 돌려준다. */
+  private String loseLockWithDraft() throws Exception {
+    String a = acquireToken(aId);
+    heartbeat(aId, a, HTML_A, version()).andExpect(status().isOk());
+    forceRelease(ownerId).andExpect(status().isNoContent());
+    return a;
   }
 
   private void shiftClock(Duration d) {

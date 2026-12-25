@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>표지 없이 원본을 바꾸는 쓰기(MCP·AI·되돌리기·편집을 거치지 않은 다시 올리기)는 살아 있는 잠금이 하나라도 있으면 409 다 — 편집하는 사람 이름으로 도는
  *       AI 저장도 그 사람의 편집을 끝내거나 임시 저장본을 지우지 않는다. 판정은 원본을 쓰는 한 곳({@link WikiHtmlPageService})의 UPDATE
  *       가 한다.
+ *   <li>저장·취소는 그 편집의 임시 저장본을 지운다. 잠금을 이미 잃었으면 그 세션이 남긴 저장본만 지운다(WP-3501).
  *   <li>잠금은 저장·취소로 풀린다. 입력이 {@link #IDLE_TIMEOUT} 동안 없으면(창 닫힘·연결 끊김 포함) 저절로 풀린 것으로 본다 — 지우는 작업 없이
  *       마지막 입력 시각으로 읽을 때 판정한다({@link WikiHtmlLockClock}). 잠금을 다시 쥐는 것은 「편집」뿐이다(늦은·남은 신호는 거절만 된다).
  *   <li>편집 중 신호({@link #heartbeat})가 고치던 소스를 그 사람의 임시 저장본으로 남긴다. 저장·취소 없이 끝난 편집(10분·강제 풀기·다른 창)의
@@ -117,6 +118,9 @@ public class WikiHtmlLockService {
    * 잠금을 다시 쥐지 않고(「편집」만 쥔다) 임시 저장본도 건드리지 않는다(저장·취소 직전에 떠난 늦은 신호가 지운 저장본을 되살리거나, 다른 창의 저장본을 덮지 않게).
    * 화면은 이 응답을 보고 편집이 끝났음을 알린다.
    *
+   * <p>응답에는 늘 요청자의 임시 저장본을 마지막으로 남긴 시각(draftSavedAt, 없으면 null)을 싣는다(WP-3501) — 잠금을 잃은 화면이 남겨 둔 내용이
+   * 지워지거나 바뀌었는지 알아본다.
+   *
    * <p>같은 세션의 늦게 닿은 옛 소스(seq 가 더 크지 않음)는 임시 저장본에 쓰지 않는다(WP-3482). 그래도 세션은 살아 있으니 잠금은 잇고 mine=true
    * 다.
    */
@@ -135,15 +139,18 @@ public class WikiHtmlLockService {
       int base = req.baseVersion() != null ? req.baseVersion() : access.page().version();
       locks.upsertDraft(pageId, callerId, req.html(), base, req.token(), req.seq(), now);
     }
-    return live(locks.find(pageId), now)
-        .map(l -> statusOf(l, mine && l.token().equals(req.token()), access.role()))
-        .orElse(WikiHtmlLockStatus.unlocked());
+    WikiHtmlLockStatus status =
+        live(locks.find(pageId), now)
+            .map(l -> statusOf(l, mine && l.token().equals(req.token()), access.role()))
+            .orElse(WikiHtmlLockStatus.unlocked());
+    // WP-3501: 이번 신호가 저장본을 쓴 뒤의 시각을 싣는다.
+    return status.withDraftSavedAt(locks.findDraftSavedAt(pageId, callerId).orElse(null));
   }
 
   /**
    * 그 세션(token)의 잠금을 푼다. discardDraft=true 면 「취소」 — 고치던 임시 저장본도 지운다. false 면 내용을 남긴 채 편집만 끝낸다(입력 없이
-   * 오래 둔 화면·화면 떠남). 세션이 맞지 않으면(이미 다른 창·남이 가져감) 잠금도 임시 저장본도 그대로다. VIEWER 이상(역할을 잃은 사람도 자기 잠금은 풀 수
-   * 있게).
+   * 오래 둔 화면·화면 떠남). 세션이 맞지 않으면(이미 다른 창·남이 가져감) 잠금은 그대로이고, 「취소」는 그 세션이 남긴 임시 저장본만 지운다(WP-3501).
+   * VIEWER 이상(역할을 잃은 사람도 자기 잠금은 풀 수 있게).
    */
   @Transactional
   public void release(long callerId, long pageId, UUID token, boolean discardDraft) {
@@ -206,25 +213,33 @@ public class WikiHtmlLockService {
   }
 
   /**
-   * 원본을 쓴 뒤(트랜잭션 안) — 편집 「저장」(token 있음)이면 그 세션을 끝낸다: 잠금을 풀고 저장한 사람의 임시 저장본을 지운다(저장이 편집을 끝낸다). token
-   * 이 없는 쓰기(MCP·AI·되돌리기·다시 올리기)는 잠금·임시 저장본을 건드리지 않는다.
+   * 원본을 쓴 뒤(트랜잭션 안) — 편집 「저장」(token 있음)이면 그 세션을 끝낸다: 잠금을 풀고 저장한 사람의 임시 저장본을 지운다(저장이 편집을 끝낸다). 잠금을
+   * 이미 잃었으면 그 세션이 남긴 저장본만 지운다(WP-3501). token 이 없는 쓰기(MCP·AI·되돌리기·다시 올리기)는 잠금·임시 저장본을 건드리지 않는다.
    */
   void afterWrite(long pageId, long callerId, UUID token) {
     endSession(pageId, callerId, token, true);
   }
 
   /**
-   * 편집 세션을 끝낸다(저장·취소·편집 끝내기 공통) — 그 세션(token)의 잠금 줄을 지우고, 지웠을 때만 dropDraft 에 따라 임시 저장본을 지우고 화면에
-   * 알린다. 세션이 맞지 않으면(다른 창·남이 가져감) 아무것도 하지 않는다 — 다른 창이 쓰는 같은 사람의 임시 저장본을 지우지 않게.
+   * 편집 세션을 끝낸다(저장·취소·편집 끝내기 공통) — 그 세션(token)의 잠금 줄을 지우고, 지웠을 때만 화면에 알린다. dropDraft 면 임시 저장본도 지운다:
+   * 잠금을 쥐고 있었으면 그 사람의 저장본(편집을 시작할 때 이어 고칠지 이미 답한 것), 쥐고 있지 않았으면(만료 뒤 넘어감·강제 풀기·다른 창) 이 세션이 남긴 저장본만
+   * — 다른 창이 남긴 같은 사람의 저장본을 지우지 않게(WP-3501).
    */
   private void endSession(long pageId, long callerId, UUID token, boolean dropDraft) {
-    if (token == null || !locks.release(pageId, token)) {
+    if (token == null) {
       return;
     }
+    boolean released = locks.release(pageId, token);
     if (dropDraft) {
-      locks.deleteDraft(pageId, callerId);
+      if (released) {
+        locks.deleteDraft(pageId, callerId);
+      } else {
+        locks.deleteDraftOf(pageId, callerId, token);
+      }
     }
-    publishChanged(pageId, callerId, WikiHtmlLockStatus.unlocked());
+    if (released) {
+      publishChanged(pageId, callerId, WikiHtmlLockStatus.unlocked());
+    }
   }
 
   /**
@@ -261,7 +276,8 @@ public class WikiHtmlLockService {
         l.userName(),
         l.acquiredAt(),
         l.lastActiveAt().plus(IDLE_TIMEOUT),
-        !mine && WikiPermissions.atLeast(role, "OWNER"));
+        !mine && WikiPermissions.atLeast(role, "OWNER"),
+        null);
   }
 
   /** 판정 결과 — 페이지 정보와 요청자의 스페이스 역할. */

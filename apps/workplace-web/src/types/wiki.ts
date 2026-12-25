@@ -457,6 +457,11 @@ export interface WikiHtmlLockStatus {
   acquiredAt: string | null
   expiresAt: string | null
   canForceRelease: boolean
+  /**
+   * 요청자의 임시 저장본을 마지막으로 남긴 시각(없으면 null, mine 과 무관, WP-3501). 편집 중 신호의 응답에서만 뜻이 있다 —
+   * 상태 조회·얻기 응답은 늘 null 이고, 필드가 없으면 옛 서버다.
+   */
+  draftSavedAt?: string | null
 }
 
 /** 내 임시 저장본(WP-1308) — 저장·취소 없이 끝난 편집의 소스. pageChangedSince: 그사이 다른 사람이 저장했는지. */

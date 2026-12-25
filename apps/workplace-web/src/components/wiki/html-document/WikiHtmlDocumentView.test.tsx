@@ -1219,13 +1219,16 @@ test('마지막 입력까지 남긴 뒤 다른 창이 넘겨받으면 편집을 
 })
 
 test('이어 고치기로 열고 고치지 않은 채 잠금이 풀리면 지금처럼 끝낸다', async () => {
+  // 이어 고치기 직후 신호(WP-3501)는 내 잠금으로 답하고, 그 뒤에 잠금이 풀린다.
+  const { beats, handler } = recordBeats((n) => HttpResponse.json(n === 0 ? MY_LOCK : wikiHtmlLock()))
   const { user, queryClient } = open({
     draft: MY_DRAFT,
-    handlers: [releasedBeat()],
+    handlers: [handler],
   })
   await user.click(await screen.findByTestId('wiki-html-mode-edit'))
   await user.click(await screen.findByTestId('wiki-html-resume-continue'))
   await toSource(user)
+  await waitFor(() => expect(beats).toHaveLength(1))
   unlockBySse(queryClient)
   expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
   expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
@@ -2868,4 +2871,120 @@ test('문서가 뜨기 전에 잠금이 풀리면 평소처럼 편집을 끝낸�
     expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
     expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
     expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  }))
+
+// ── 서버에 남은 저장본과 견주기(WP-3501) ───────────────────────────────────
+
+/** 신호로 남긴 임시 저장본의 시각 T1, 다른 창이 덮은 뒤의 시각 T2. */
+const DRAFT_T1 = '2026-11-02T09:01:00Z'
+const DRAFT_T2 = '2026-11-02T09:03:00Z'
+
+/** 신호 응답 — draftSavedAt 을 주지 않으면 필드 자체가 없는 옛 서버의 응답이다. */
+const beatReply = (lock: WikiHtmlLockStatus, draftSavedAt?: string | null) =>
+  HttpResponse.json(draftSavedAt === undefined ? lock : { ...lock, draftSavedAt })
+
+/** 닫지 않음 — 「저장되지 않았다」 띠가 뜨고 소스가 남으며 이어 고칠 수 있다고 알리지 않는다. */
+async function expectKeptOpen(text: string) {
+  expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+  expect(sourceValue()).toContain(text)
+  expect(screen.queryByText(/이어서 고칠 수 있어요/)).not.toBeInTheDocument()
+}
+
+/** 닫음 — 이어 고칠 수 있다고 알리고 편집 화면이 사라진다. */
+async function expectClosedWithDraft() {
+  expect(await screen.findByText(/이어서 고칠 수 있어요/)).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+}
+
+test.each<[string, string | null | undefined, string | null | undefined, boolean]>([
+  ['저장본이 지워졌으면(null) 닫지 않는다', DRAFT_T1, null, false],
+  ['다른 창이 저장본을 덮었으면(다른 시각) 닫지 않는다', DRAFT_T1, DRAFT_T2, false],
+  ['표기만 다른 같은 시각이면 닫는다', DRAFT_T1, '2026-11-02T09:01:00+00:00', true],
+  ['마지막 응답에 필드가 없으면(옛 서버) 닫는다', DRAFT_T1, undefined, true],
+  ['응답에 필드가 아예 없으면(옛 서버) 닫는다', undefined, undefined, true],
+])('남긴 뒤 무입력으로 끝낼 때 mine=false — %s(WP-3501)', (_, keptAt, lastAt, closes) =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? beatReply(MY_LOCK, keptAt) : beatReply(wikiHtmlLock(), lastAt)))
+    const { user } = open({ handlers: [handler] })
+    await editSource(user, '<p>남긴 내용</p>')
+    await nextBeat(beats, 1)
+    await advance(HTML_EDIT_IDLE_MS)
+    if (closes) await expectClosedWithDraft()
+    else await expectKeptOpen('<p>남긴 내용</p>')
+    // 마지막 신호는 소스 없는 확인 신호다.
+    expect(beats).toHaveLength(2)
+    expect(beats[1].html).toBeUndefined()
+  }))
+
+test('남긴 뒤 다른 창이 편집을 시작했고(SSE) 저장본도 덮었으면 닫지 않는다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats((n) =>
+      n === 0 ? beatReply(MY_LOCK, DRAFT_T1) : beatReply(wikiHtmlLock(), DRAFT_T2),
+    )
+    const { user, queryClient } = open({ handlers: [handler] })
+    await editSource(user, '<p>남긴 내용</p>')
+    await nextBeat(beats, 1)
+    lockedBySse(queryClient, wikiHtmlLock({ locked: true, holderId: 1, holderName: '나', acquiredAt: '2026-11-02T09:05:00Z' }))
+    await advance(HTML_EDIT_END_WAIT_MS + 100)
+    await expectKeptOpen('<p>남긴 내용</p>')
+    expect(beats).toHaveLength(2)
+    expect(beats[1].html).toBeUndefined()
+  }))
+
+/** 임시 저장본을 「이어 고치기」로 연다. */
+async function continueDraft(user: ScreenUser) {
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await user.click(await screen.findByTestId('wiki-html-resume-continue'))
+}
+
+test('이어 고치기만 한 뒤 잠금이 풀렸고 저장본이 그대로면 닫는다(WP-3501)', async () => {
+  const { beats, handler } = recordBeats(() => beatReply(wikiHtmlLock(), MY_DRAFT.updatedAt))
+  const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+  await continueDraft(user)
+  await expectClosedWithDraft()
+  expect(beats).toHaveLength(1)
+})
+
+test('이어 고치기만 한 뒤 잠금이 풀렸고 저장본이 지워졌으면 닫지 않는다(WP-3501)', async () => {
+  const { handler } = recordBeats(() => beatReply(wikiHtmlLock(), null))
+  const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+  await continueDraft(user)
+  expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+  await toSource(user)
+  await expectKeptOpen(MY_DRAFT.html)
+})
+
+test('「이어 고치기」를 누르면 간격을 기다리지 않고 저장본을 지금 version 기준으로 보낸다(WP-3501)', async () => {
+  const { beats, handler } = recordBeats()
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 5 }),
+    draft: MY_DRAFT,
+    handlers: [handler],
+  })
+  await continueDraft(user)
+  await waitFor(() => expect(beats).toEqual([{ token: TOKEN, html: MY_DRAFT.html, baseVersion: 5, seq: 1 }]))
+})
+
+test('「새로 시작」이면 바로 보내는 신호가 없다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats()
+    const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+    await user.click(await screen.findByTestId('wiki-html-resume-fresh'))
+    await toSource(user)
+    await advance(HTML_EDIT_HEARTBEAT_MS)
+    await advance(1000)
+    expect(beats).toEqual([])
+  }))
+
+test('이어 고치기 직후 신호가 연결 오류면 다음 간격에 같은 소스를 다시 보낸다(WP-3501)', () =>
+  withFakeTimers(async () => {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? HttpResponse.error() : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ draft: MY_DRAFT, handlers: [handler] })
+    await continueDraft(user)
+    await waitFor(() => expect(beats).toHaveLength(1))
+    await advance(1000)
+    await nextBeat(beats, 2)
+    expect(beats[1]).toEqual({ token: TOKEN, html: MY_DRAFT.html, baseVersion: 3, seq: 2 })
   }))
