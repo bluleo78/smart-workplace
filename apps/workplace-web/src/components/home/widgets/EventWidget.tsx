@@ -5,8 +5,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useCalendarEvent } from '@/hooks/queries/useCalendarEvent';
 import { isNotFoundOrForbiddenError } from '@/lib/api-error';
 import { formatDateMonthDay, formatLocalClockRange24, formatLocalClockTime24, isNextMidnightEnd } from '@/lib/formatters';
-import { showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure';
+import { useFailureKindWithoutData } from '@/lib/queryFailure';
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -36,6 +37,7 @@ export default function EventWidget({ params }: { params?: Record<string, unknow
   // WP-2791: 다시 열었을 때 일정이 삭제됐거나 볼 권한이 없어 404·403 이면 다시 시도로 풀리지 않으므로 안내만 보인다(DriveWidget WP-2576 방식).
   // 다시 부르는 동안 안내가 바뀌지 않게 훅으로 판정을 잇는다 — 훅이라 early return 앞에 둔다.
   const gone = useFailureKindWithoutData(query, eventId, isNotFoundOrForbiddenError) === true;
+  const loadError = useWidgetLoadError(eventId === undefined ? [] : [query], eventId);
 
   // eventId 누락 — 정적 파라미터 오류: 재시도 버튼 없이 안내 메시지만 표시.
   if (eventId === undefined) {
@@ -68,10 +70,10 @@ export default function EventWidget({ params }: { params?: Record<string, unknow
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
   // 로딩이 끝났는데 데이터가 없는 경우(!data)도 같은 실패 안내로 둔다 — 그 판정은 로딩 뒤에 해야 스켈레톤을 가리지 않는다.
-  if (showsLoadError(query) || (!isLoading && !data)) {
+  if (loadError || (!isLoading && !data)) {
     return (
       <WidgetFrame title="일정 상세">
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="event-error" />
+        <WidgetError {...(loadError ?? { onRetry: () => refetch(), retrying: query.isFetching })} testId="event-error" />
       </WidgetFrame>
     );
   }

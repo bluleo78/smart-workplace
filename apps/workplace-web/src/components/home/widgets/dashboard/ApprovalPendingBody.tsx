@@ -12,9 +12,9 @@ import { useApprovalBoxCount, useApprovalBoxTop } from '@/hooks/queries/useAppro
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { boxPath, documentPath } from '@/lib/approval/boxes'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { ApprovalDocumentSummary } from '@/types/approval'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
 import { WidgetHeaderCount } from './WidgetHeaderCount'
@@ -45,7 +45,9 @@ export default function ApprovalPendingBody({
   previewData?: ApprovalDocumentSummary[]
 }) {
   const query = useApprovalBoxTop('PENDING', count, { enabled: !previewData })
-  const { data, isLoading, refetch } = query
+  const { data, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
   // 반려 의견을 쓰는 중인 행 — 그사이 목록이 갱신돼 이 문서가 빠져도(다른 곳에서 처리·앞에 새 문서) 쓰던 글이 사라지지 않게 제자리에 둔다.
   // 여러 행에서 함께 쓸 수 있어 목록으로 둔다 — 한 행을 처리해도 다른 행의 글은 지켜진다.
   const [writing, setWriting] = useState<Placed[]>([])
@@ -70,10 +72,9 @@ export default function ApprovalPendingBody({
     [setRescueList],
   )
 
-  // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 둬야 다시 시도의 초점이 남는다.
-  // 의견을 쓰는 중이면 재조회가 실패하거나 건수 설정이 바뀌어 새로 불러와도 그 행을 그대로 둔다.
-  if (!previewData && writing.length === 0 && showsLoadError(query))
-    return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-approval-error" />
+  // 실패·끊김 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 둬야 다시 시도의 초점이 남는다.
+  // 의견을 쓰는 중이면 재조회가 실패·끊기거나 건수 설정이 바뀌어 새로 불러와도 그 행을 그대로 둔다.
+  if (writing.length === 0 && loadError) return <WidgetError {...loadError} testId="dash-approval-error" />
   if (!previewData && writing.length === 0 && isLoading)
     return (
       <div aria-busy="true" aria-label="불러오는 중">

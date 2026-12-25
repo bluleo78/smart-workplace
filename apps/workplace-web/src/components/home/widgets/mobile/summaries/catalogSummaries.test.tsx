@@ -1,7 +1,7 @@
 // 모바일 타일 요약 — 「이슈 목록」의 저장한 뷰 모드(WP-2319)가 데스크톱 본문과 같은 데이터·문구를 쓰는지, 모든 요약이 끊김을 알리는지(WP-3565) 본다.
 import { useQueryClient } from '@tanstack/react-query'
-import { screen } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { act, screen, waitFor } from '@testing-library/react'
+import { http, HttpResponse, type JsonBodyType } from 'msw'
 import { type ReactNode, useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
@@ -12,6 +12,7 @@ import { controlOnline } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { AccessibleSavedView } from '@/types/savedView'
 
+import { createMeDaySummary } from '../../../../../../e2e/factories/meOverview.factory'
 import type { MobileSummaryData, MobileSummaryProps } from '../types'
 import { ActivitySummary, CalendarSummary, ChannelsSummary, ContactsSummary, DriveSummary, IssueListSummary, MailListSummary, ProjectsSummary, WikiSummary } from './catalogSummaries'
 import { ApprovalPendingSummary, CalendarTodaySummary, MustReadPostsSummary, MyTasksSummary, NotificationsSummary, RecentChatsSummary, SynthesisSummary, UnreadMailSummary } from './systemSummaries'
@@ -123,6 +124,51 @@ describe('연결이 끊긴 채 열기(WP-3565)', () => {
     )
     expect(await screen.findByTestId('s')).toHaveTextContent('ready|김철수 · 견적 요청')
     unmount()
+  })
+
+  /** 단추로 요약 한 줄을 여닫는다 — 먼저 열어 캐시를 채운다. */
+  function Toggle({ Summary }: { Summary: (props: MobileSummaryProps) => ReactNode }) {
+    const [open, setOpen] = useState(true)
+    return (
+      <>
+        <button type="button" onClick={() => setOpen((v) => !v)}>요약 여닫기</button>
+        {open && <Summary render={render} />}
+      </>
+    )
+  }
+
+  const get = (path: string, body: JsonBodyType) => http.get(`${API}${path}`, () => HttpResponse.json(body))
+
+  // 기준일 조회만 멈추면 나머지가 캐시에 있어도 확정되지 않는다 — 끊김을 보지 않으면 뼈대가 끝나지 않는다(WP-3604).
+  test.each<[string, (props: MobileSummaryProps) => ReactNode, RegExp]>([
+    ['내 작업', MyTasksSummary, /뷰 결과 이슈/],
+    ['요약', SynthesisSummary, /마감/],
+  ])('%s — 기준일만 끊겼으면 뼈대에 머물지 않고 끊김을 알리며, 다시 연결되면 내용을 보인다', async (_name, Summary, content) => {
+    const { user, queryClient } = renderScreen(<Toggle Summary={Summary} />, {
+      handlers: [
+        get('/me/overview/today', createMeDaySummary()),
+        get('/me/issues', page),
+        get('/me/watched-issues', { items: [], nextCursor: null, hasMore: false }),
+        get('/notifications', []),
+        get('/me/mail-summary', { unreadCount: 0, needsReplyCount: 0, classificationActive: false, recent: [] }),
+        get('/calendar/events', []),
+        get('/calendars', []),
+        get('/me/messaging-summary', { unreadConversationCount: 0, needsReplyCount: 0, aiAttentionCount: 0, attentionCount: 0, recent: [] }),
+      ],
+    })
+    await waitFor(() => expect(screen.getByTestId('s')).toHaveTextContent(content))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    const toggle = screen.getByRole('button', { name: '요약 여닫기' })
+    await user.click(toggle)
+    goOffline()
+    act(() => queryClient.removeQueries({ queryKey: ['home-today-anchor'] }))
+    await user.click(toggle)
+
+    await waitFor(() => expect(screen.getByTestId('s')).toHaveTextContent(`ready|${LIST_PAUSED_LABEL}`))
+
+    goOnline()
+    await waitFor(() => expect(screen.getByTestId('s')).toHaveTextContent(content))
+    expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
   })
 
   test('다시 연결되면 내용을 보인다', async () => {

@@ -7,9 +7,9 @@ import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEven
 import { calendarEventPath } from '@/lib/appUrl';
 import { eventsInRange, resolveCalendarRange } from '@/lib/calendarRange';
 import { formatLocalClockTime24 } from '@/lib/formatters';
-import { showsLoadError } from '@/lib/queryFailure'
 import type { CalendarEvent } from '@/types/calendar';
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -33,13 +33,15 @@ export default function CalendarWidget({
 
   // 홈 대시보드에서는 캘린더 화면에서 끈 캘린더의 일정을 뺀다(WP-2199) — 같은 홈의 오늘 일정 본문·요약과 건수가 어긋나지 않게.
   const query = useVisibleCalendarEvents(from, to, { enabled: !previewData, applyLayers: followCalendarLayers });
-  const { data: queryData, isLoading, refetch } = query;
+  const { data: queryData, isLoading } = query;
+  // 실패·끊김 안내 — 범위(params)가 바뀌면 앞 범위의 끊김을 잇지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query], params);
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query)) {
+  if (loadError) {
     return (
       <WidgetFrame title="일정">
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="calendar-error" />
+        <WidgetError {...loadError} testId="calendar-error" />
       </WidgetFrame>
     );
   }

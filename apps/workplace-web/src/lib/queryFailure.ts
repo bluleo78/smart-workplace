@@ -39,6 +39,19 @@ export function useInterruptedWithoutData(
   return useHeldWhilePending(pausedWithoutData(q), lacksData(q) && !q.isError, key)
 }
 
+/** 조회 묶음 판정에 쓰는 상태 — 홑 조회 상태에 「받는 중」 표시(isLoading)를 더한다. */
+type GroupQuery = Omit<QueryFailureState, 'errorUpdateCount'> & { fetchStatus: FetchStatus; isError: boolean; isLoading: boolean }
+
+/**
+ * {@link useInterruptedWithoutData} 의 조회 여러 개 묶음판(WP-3604) — 하나라도 데이터 없이 멈춘 적이 있고 아직 받는 중인 것이 남았다.
+ * 꺼져 있는(idle) 조회는 기다리지 않는다 — 앞 조회가 실패해 뒤 조회가 영영 안 켜지면 실패 안내로 넘어가야 한다.
+ * isLoading 을 따로 보는 까닭: useVisibleCalendarEvents 는 일정을 받고도 캘린더 목록을 기다리는 동안 isLoading 만 참이다.
+ */
+export function useAnyInterruptedWithoutData(queries: GroupQuery[], key: unknown): boolean {
+  const pending = queries.some((q) => q.isLoading || (lacksData(q) && !q.isError && q.fetchStatus !== 'idle'))
+  return useHeldWhilePending(queries.some(pausedWithoutData), pending, key)
+}
+
 /** 목록 대신 「불러오지 못함」 안내를 그릴지 — 첫 조회 실패이거나 끊김(다시 받는 동안 포함). 안내의 문구까지 필요하면 useListUnavailable 을 쓴다(WP-3565). */
 export function useUnavailableWithoutData(
   q: QueryFailureState & { fetchStatus: FetchStatus; isError: boolean },

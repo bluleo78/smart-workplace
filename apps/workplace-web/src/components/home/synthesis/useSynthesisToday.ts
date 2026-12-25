@@ -7,6 +7,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 
 import { fetchMeToday } from '@/api/meOverview'
 import { meOverviewKeys, useMeTodayQuery } from '@/hooks/queries/useMeOverview'
+import type { ListQueryWithLoading } from '@/hooks/useListUnavailable'
 import { useLocalDateKey } from '@/hooks/useLocalDateKey'
 
 /** 서버 오늘을 기다리는 상한(ms) — 넘기거나 실패하면 그 로컬 날짜 동안 기준일을 로컬로 고정한다(조회 자체는 끝까지 계속된다). */
@@ -24,6 +25,8 @@ type TodayAnchor = 'server' | 'local'
  * serverKey — 기준일로 확정된 서버 오늘(WP-2574). 기준이 local(지연·실패)·응답 전·자리 데이터·조회 안 함이면 null — 기준일 한 줄의 표시 조건.
  * localKey — 서버 오늘 조회 키에 쓴 이 기기 날짜. 기준일 줄은 이 값과 비교하고 오늘 일정 범위도 이 값으로 잡는다 — 렌더마다 new Date() 로
  * 다시 재면 자정 직후 조회 키가 아직 안 바뀐(최대 60초) 사이에 앞 날짜 서버 값과 새 기기 날짜를 비교하게 된다.
+ * waiting — 기준일이 확정되지 않아 화면이 기다리는 조회(WP-3604). 끊김 판정에 묶어 넣는다. 확정된 뒤(자정 넘김의 자리 데이터 포함)에는 비어 목록을 가리지 않는다.
+ * 기준일을 쓰는 곳은 ready 와 waiting 을 늘 함께 본다 — 끊기면 ready 는 참이 되지 않아, ready 만 보면 뼈대에 갇힌다(WP-3604).
  *
  * 기준 출처(server/local)는 로컬 날짜마다 한 번만 정해 쿼리 캐시에 둔다 — 같은 키를 쓰는 요약·내 작업 위젯이 같은 결론을 내고,
  * 실패·지연으로 local 이 된 날은 늦게 온 서버 응답으로 수·분류가 그 자리에서 바뀌지 않는다. 서버 오늘 조회(useMeToday)는 이와 별개로
@@ -34,6 +37,7 @@ export function useSynthesisToday(enabled = true): {
   ready: boolean
   serverKey: string | null
   localKey: string
+  waiting: ListQueryWithLoading[]
 } {
   const localDate = useLocalDateKey()
   const queryClient = useQueryClient()
@@ -61,5 +65,5 @@ export function useSynthesisToday(enabled = true): {
   const serverKey = enabled && anchor.data === 'server' && serverToday ? serverToday : null
   // 서버 값이 없을 때의 기준일도 조회 키의 기기 날짜다 — 렌더 시각으로 재면 자정 직후 날짜 확인 전에 마감·일정이 다른 날로 세진다(WP-2574 리뷰 후속).
   const todayKey = serverKey ?? localDate
-  return { todayKey, ready, serverKey, localKey: localDate }
+  return { todayKey, ready, serverKey, localKey: localDate, waiting: ready ? [] : [anchor] }
 }

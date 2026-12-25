@@ -8,9 +8,9 @@ import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { channelBareName } from '@/lib/channelHashName'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { ConversationSummaryItem } from '@/types/dashboard'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
 
@@ -92,11 +92,12 @@ export default function ConversationsBody({
   // WP-1899: 행 설명 id 접두 — 훅 규칙상 early return 전에 둔다.
   const base = useId()
   const query = useMessagingSummary({ enabled: !previewData })
-  const { data, isLoading, refetch } = query
+  const { data, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query))
-    return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-chat-error" />
+  if (loadError) return <WidgetError {...loadError} testId="dash-chat-error" />
   // 로딩 중: 스켈레톤으로 레이아웃 유지.
   if (!previewData && isLoading)
     return (

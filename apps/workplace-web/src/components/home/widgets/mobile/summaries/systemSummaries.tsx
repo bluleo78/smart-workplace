@@ -55,9 +55,9 @@ export function MyTasksSummary({ render }: MobileSummaryProps) {
   const watched = useWatchedIssues()
   // 서버 담당 열린 이슈 총수(WP-2930) — 본문과 같은 쿼리 키라 요청이 늘지 않는다. 로딩·오류 판정에는 넣지 않는다(요약 실패여도 목록 기반 수로 보인다).
   const today = useMeToday()
-  // 요약·내 작업 본문과 같은 서버 기준 「오늘」(WP-2564) — 확정 전에는 로딩.
-  const { todayKey, ready } = useSynthesisToday()
-  return summarize(render, [assigned, watched, { isLoading: !ready, isError: false }], () => {
+  // 요약·내 작업 본문과 같은 서버 기준 「오늘」(WP-2564) — 확정 전에는 로딩, 기준일 조회가 끊겨 멈췄으면 끊김(WP-3604).
+  const { todayKey, ready, waiting: anchorWaiting } = useSynthesisToday()
+  return summarize(render, [assigned, watched, ...anchorWaiting, { isLoading: !ready, isError: false }], () => {
     const now = dateFromKey(todayKey)
     const result = buildMyTaskRows(assigned.data?.items ?? [], watched.data?.items ?? [], 1, now)
     const top = result.rows[0]

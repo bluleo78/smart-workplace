@@ -13,6 +13,7 @@ import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useInboxActions } from '@/components/layout/InboxContext'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,10 +23,11 @@ import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { isKeyboardClick } from '@/hooks/useRestoreFocusOnExit'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
-import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
+import { failedWithoutData, pausedWithoutData, showsLoadError, useAnyInterruptedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 import type { MailSummary, MessagingSummary } from '@/types/dashboard'
@@ -47,7 +49,7 @@ export interface SynthesisPreviewData {
   priorityItems: PriorityItem[]
 }
 
-// 카운트 셀 — 로딩 시 셀만 스켈레톤(격리), 에러 시 '–'.
+// 카운트 셀 — 로딩 시 셀만 스켈레톤(격리), 에러·끊김 시 '–'.
 // to 가 있으면 모듈 딥링크(Link), onClick 이 있으면 액션 버튼(예: '멘션' → 알림 패널 열기).
 // ai=true 이면 AI 분류 활성 신호(AiIcon 배지 + text-ai-accent 강조).
 // testId: data-testid 속성 전달(E2E 셀 단위 검증용).
@@ -58,6 +60,7 @@ function CountCell({
   onClick,
   loading,
   error,
+  paused,
   ai,
   testId,
 }: {
@@ -67,20 +70,30 @@ function CountCell({
   onClick?: () => void
   loading: boolean
   error: boolean
+  /** 받은 적 없이 끊겨 멈췄다 — 0 으로 말하지 않는다(WP-3604). 로딩·실패보다 먼저 본다. */
+  paused: boolean
   ai?: boolean
   testId?: string
 }) {
-  const ariaLabel = error ? `${label} 불러오기 실패` : `${label} ${count}건`
+  const unknown = paused || error
+  // 화면과 같은 순서(끊김 → 로딩 → 실패 → 건수)로 이름을 정한다 — 받는 중인 0 을 「0건」으로 읽지 않는다.
+  const ariaLabel = paused
+    ? `${label} ${LIST_PAUSED_LABEL}`
+    : loading
+      ? `${label} 불러오는 중`
+      : error
+        ? `${label} 불러오기 실패`
+        : `${label} ${count}건`
   const className = `flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-card px-2 py-2 text-center hover:bg-muted/50 ${HOME_FOCUS_RING}`
   const inner = (
     <>
-      {loading ? (
+      {loading && !paused ? (
         <Skeleton className="h-6 w-8" />
       ) : (
         <span className="flex items-center gap-0.5 text-xl font-semibold text-ai-accent">
-          {error ? '–' : count}
+          {unknown ? '–' : count}
           {/* AI 분류 활성 시 AiIcon 아이콘으로 AI 신호 표시 — 이모지 대신 lucide 아이콘(ai-accent 토큰). */}
-          {ai && !error && <AiIcon className="inline h-3 w-3 text-ai-accent" />}
+          {ai && !unknown && <AiIcon className="inline h-3 w-3 text-ai-accent" />}
         </span>
       )}
       {/* 라벨은 모바일 3열에서 한 줄 고정(꺾이면 셀 높이가 들쭉날쭉해진다, WP-142). 데스크톱 CSS 는 그대로(lg:whitespace-normal). */}
@@ -115,6 +128,9 @@ const SOURCE_ICON = {
 // 한 곳에서 나와야 자리 수가 어긋나지 않는다.
 const ATTENTION_MAX_ROWS = 5
 
+// 일부 소스만 끊긴 때의 문구(WP-3604) — 보이는 배너와 읽기 도구 낭독(ListPausedStatus)이 같은 말을 쓴다.
+const PARTIAL_PAUSED_LABEL = '연결이 끊겨 일부 항목을 불러오지 못했습니다'
+
 /** ① 합성 레이어 — 카운트 스트립 + 먼저 볼 일 리스트. 소스별 에러/로딩 격리. */
 export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreviewData } = {}) {
   // '멘션' 셀 클릭 시 AppRail 의 알림 인박스 패널을 연다(전용 멘션 페이지 없음).
@@ -135,7 +151,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     setCtaDismissed(true)
   }
   // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 미리보기·로딩·실패면 로컬 날짜.
-  const { todayKey, ready: todayReady, serverKey, localKey } = useSynthesisToday(!previewData)
+  const { todayKey, ready: todayReady, serverKey, localKey, waiting } = useSynthesisToday(!previewData)
   // 오늘 일정 범위는 기준일 줄과 같은 기기 날짜(서버 오늘 조회 키의 날짜)로 잡는다(WP-2574 리뷰 후속).
   const { from, to } = todayRange(localKey)
   // 서버(한국 시간) 오늘과 기기 오늘이 다를 때만 값이 있는 기준일 문구.
@@ -226,6 +242,13 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const attentionLoading =
     attentionSources.some((q) => q.isLoading) || (priority.isLoading && !showsLoadError(priority))
 
+  // 연결 끊김(WP-3604) — 받은 적 없이 멈춘 조회는 실패도 로딩도 아니라 따로 본다. 다시 연결돼 받는 동안에도 안내를 잇는다.
+  // 0건일 때는 AI 우선순위·기준일까지 본다(빈 목록을 확정할 수 없다). 행이 있으면 행을 만드는 소스만 본다(우선순위는 정렬 점수일 뿐).
+  const emptyGroup = previewData ? [] : [...attentionSources, priority, ...waiting]
+  const emptyInterrupted = useAnyInterruptedWithoutData(emptyGroup, undefined)
+  const partialInterrupted = useAnyInterruptedWithoutData(previewData ? [] : attentionSources, undefined)
+  const partialPaused = partialInterrupted && top.length > 0 && attentionSources.some(pausedWithoutData)
+
   // WP-2076 — 행을 만드는 소스 중 아직 응답이 없는 게 하나라도 있고, 실패 소스가 없으며(실패 안내를 스켈레톤이 가리지 않게),
   // 아직 행을 못 만들었으면 = 아무것도 확인 못 한 상태 → 실제와 같은 자리 수의 스켈레톤으로 자리를 채운다.
   // dueLoading(카운트 셀 로딩 플래그)은 스켈레톤 조건에 따로 넣지 않는다 — 이 조건이 기준일 미확정을 바깥 !todayReady 로,
@@ -244,25 +267,28 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // ai=true 이면 CountCell 이 AiIcon 배지를 표시(AI 분류 활성 신호).
   // testId: E2E 셀 단위 testid(선택적).
   const noQuery = { isLoading: false, isError: false }
+  // 칸별 끊김 — 오늘 마감은 기준일 조회가 멈춰도 마감 조회를 시작하지 못하므로 함께 본다(WP-3604).
+  const isPaused = (...queries: Parameters<typeof pausedWithoutData>[0][]) => !previewData && queries.some(pausedWithoutData)
   const cells: {
     label: string
     count: number
     to?: string
     onClick?: () => void
     q: { isLoading: boolean; isError: boolean }
+    paused: boolean
     ai?: boolean
     testId?: string
   }[] = [
-    { label: '오늘 마감', count: counts.dueToday, to: `/me/tasks/assigned?dueFrom=${todayKey}&dueTo=${todayKey}`, q: previewData ? noQuery : { isLoading: dueLoading, isError: dues.isError } },
+    { label: '오늘 마감', count: counts.dueToday, to: `/me/tasks/assigned?dueFrom=${todayKey}&dueTo=${todayKey}`, q: previewData ? noQuery : { isLoading: dueLoading, isError: dues.isError }, paused: isPaused(dues, ...waiting) },
     // 멘션: 전용 페이지가 없어 라우팅 대신 알림 인박스 패널을 연다(#273).
-    { label: '멘션', count: counts.mention, onClick: () => openInbox(), q: previewData ? noQuery : notifs },
+    { label: '멘션', count: counts.mention, onClick: () => openInbox(), q: previewData ? noQuery : notifs, paused: isPaused(notifs) },
     // 메일 KPI 스왑: 분류 활성 시 "회신 필요 N"(AiIcon), 비활성 시 "안 읽음 N".
     classifyOn
-      ? { label: '회신 필요', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail, ai: true }
-      : { label: '안 읽음', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail },
-    { label: '오늘 일정', count: counts.event, to: '/calendar', q: previewData ? noQuery : events },
+      ? { label: '회신 필요', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail, paused: isPaused(mail), ai: true }
+      : { label: '안 읽음', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail, paused: isPaused(mail) },
+    { label: '오늘 일정', count: counts.event, to: '/calendar', q: previewData ? noQuery : events, paused: isPaused(events) },
     // 메시징 KPI — 회신 대기 + AI 발굴 합산. AI 신호 배지 표시. 딥링크: /chat.
-    { label: '확인 필요', count: counts.chat, to: '/chat', q: previewData ? noQuery : messaging, ai: true, testId: 'kpi-messaging' },
+    { label: '확인 필요', count: counts.chat, to: '/chat', q: previewData ? noQuery : messaging, paused: isPaused(messaging), ai: true, testId: 'kpi-messaging' },
   ]
 
   return (
@@ -282,6 +308,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
               onClick={c.onClick}
               loading={c.q.isLoading}
               error={c.q.isError}
+              paused={c.paused}
               ai={c.ai}
               testId={c.testId}
             />
@@ -314,7 +341,18 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
           {/* WP-2076 리뷰 후속: 최소 높이는 로딩 스켈레톤·데이터 분기 안에만 둔다 — 빈 상태·오류 분기와
               미리 보기는 자연 높이를 그대로 둬 빈 자리가 남지 않게 한다(attentionMinHeight). */}
           <div data-testid="dashboard-attention-body">
-            {showAttentionSkeleton ? (
+            {top.length === 0 && emptyInterrupted ? (
+              // 끊김은 뼈대보다 먼저 — 멈춘 조회는 끝나지 않고, 다시 받는 동안에도 안내와 단추 초점이 남아야 한다(WP-3604).
+              <LoadErrorState
+                variant="inline"
+                title={LIST_PAUSED_LABEL}
+                queries={emptyGroup}
+                paused={emptyGroup.some(pausedWithoutData)}
+                muted
+                className="rounded-md border border-border"
+                testId="dashboard-attention-error"
+              />
+            ) : showAttentionSkeleton ? (
               // 아직 행을 만들 수 없을 때 — 실제 포커스 자리 1 + 행 자리 4 구조·높이 그대로 미리 그린다(도착 전후 시프트 없음).
               // aria-busy/aria-label: 스크린리더에 "불러오는 중"임을 알린다. role="status" — role 없는 div 의 aria-label 은
               // AT 가 무시할 수 있어 라이브 리전임을 role 로 밝힌다(WP-2076 리뷰).
@@ -349,11 +387,14 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
             ) : (
               <div className={cn('space-y-2', attentionMinHeight)}>
                 {/* 일부 소스가 실패했는데 다른 소스 행은 있을 때 — 목록이 전부인 것처럼 보이지 않게 한 줄 알린다(WP-865). */}
-                {failedSources.length > 0 && (
+                {/* 끊김(WP-3604)은 실패와 같은 자리에서 흐리게 — 다시 시도는 행 소스 전부를 부른다. */}
+                {(partialInterrupted || failedSources.length > 0) && (
                   <LoadErrorState
                     variant="banner"
-                    title="일부 항목을 불러오지 못했습니다"
-                    queries={failedSources}
+                    title={partialInterrupted ? PARTIAL_PAUSED_LABEL : '일부 항목을 불러오지 못했습니다'}
+                    queries={partialInterrupted ? attentionSources : failedSources}
+                    paused={partialPaused}
+                    muted={partialInterrupted}
                     className="rounded-md border"
                     testId="dashboard-attention-partial-error"
                   />
@@ -427,6 +468,8 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
               </div>
             )}
           </div>
+          {/* 끊김 배너는 alert 로 읽지 않아 이 status 가 읽는다 — 본문이 바뀌어도 남는 자리에 둔다(WP-3604). */}
+          <ListPausedStatus paused={partialPaused} label={PARTIAL_PAUSED_LABEL} />
         </div>
         {/* AI 메일 분류 CTA — 메일 요약을 받아 분류가 꺼진 것을 확인했고 dismiss 안 했을 때만 표시. localStorage 로 dismiss 영속.
             받기 전·첫 요청 실패에는 켰는지 모르므로 그리지 않는다 — 이미 켠 사람에게 떴다 사라지면 안에 있던 초점도 사라진다(WP-3549 리뷰 후속). */}

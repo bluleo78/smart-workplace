@@ -8,10 +8,10 @@ import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEven
 import { useLocalDateKey } from '@/hooks/useLocalDateKey'
 import { calendarEventPath } from '@/lib/appUrl'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
-import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent } from '@/types/calendar'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { eventTime, type TimeKind, todayAgenda } from './bodyRules'
 import { WidgetEmptyState } from './WidgetEmptyState'
@@ -39,10 +39,11 @@ export default function CalendarTodayBody({
   const { from, to } = todayRange(localKey)
   // WP-2199: 캘린더 화면의 표시 설정(끈 캘린더·초대받은 일정)을 따른 일정만 센다.
   const query = useVisibleCalendarEvents(from, to, { enabled: !previewData })
-  const { data: queryData, isLoading, refetch } = query
+  const { data: queryData, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query))
-    return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-calendar-error" />
+  if (loadError) return <WidgetError {...loadError} testId="dash-calendar-error" />
   // I3(a11y): 로딩 영역에 aria-busy + 라벨.
   if (!previewData && isLoading)
     return (

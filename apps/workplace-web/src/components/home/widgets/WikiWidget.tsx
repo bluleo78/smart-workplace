@@ -5,9 +5,9 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
 import { useWikiTree } from '@/hooks/queries/useWikiTree'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { WikiSpace } from '@/types/wiki'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -35,12 +35,18 @@ export default function WikiWidget({
 
   const isSpaceMode = spaceId === null
 
+  // 지금 모드의 조회 하나만 실패·끊김을 본다(공간 모드의 미리보기는 조회가 없다).
+  const loadError = useWidgetLoadError(
+    isSpaceMode ? (previewData ? [] : [spaces]) : [tree],
+    params,
+  )
+
   if (isSpaceMode) {
     // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-    if (!previewData && showsLoadError(spaces)) {
+    if (loadError) {
       return (
         <WidgetFrame title="노트">
-          <WidgetError onRetry={() => spaces.refetch()} retrying={spaces.isFetching} testId="wiki-error" />
+          <WidgetError {...loadError} testId="wiki-error" />
         </WidgetFrame>
       )
     }
@@ -90,10 +96,10 @@ export default function WikiWidget({
   }
 
   // spaceId 지정 모드 — 페이지 트리 표시.
-  if (showsLoadError(tree)) {
+  if (loadError) {
     return (
       <WidgetFrame title="노트 페이지">
-        <WidgetError onRetry={() => tree.refetch()} retrying={tree.isFetching} testId="wiki-error" />
+        <WidgetError {...loadError} testId="wiki-error" />
       </WidgetFrame>
     )
   }

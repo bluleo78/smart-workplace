@@ -11,8 +11,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { boardKeys } from '@/hooks/queries/boardKeys'
 import { useBoardDraft } from '@/hooks/queries/useBoardDrafts'
 import { boardDraftPath } from '@/lib/boardPaths'
-import { failedWithoutData, useNotFoundWithoutData } from '@/lib/queryFailure'
+import { useNotFoundWithoutData } from '@/lib/queryFailure'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -49,12 +50,13 @@ function DraftCard({ draftId }: { draftId: number }) {
 
   // 게시·버려 사라진 초안(404) — 받아 둔 내용이 있어도, 다시 부르는 중에도 이 안내다.
   const gone = useNotFoundWithoutData(draft, draftId)
+  const loadError = useWidgetLoadError([draft], draftId)
   if (gone) return <Notice title="이미 게시했거나 버린 초안입니다" />
   // 받아 둔 내용이 있으면 일시 실패로 카드나 열린 확인 창을 없애지 않는다.
-  if (failedWithoutData(draft)) {
+  if (loadError && !draft.data) {
     return (
       <WidgetFrame title={TITLE}>
-        <WidgetError onRetry={() => draft.refetch()} retrying={draft.isFetching} testId="board_post_draft-error" />
+        <WidgetError {...loadError} testId="board_post_draft-error" />
       </WidgetFrame>
     )
   }

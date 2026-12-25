@@ -11,9 +11,9 @@ import { useMustReadPosts } from '@/hooks/queries/useBoardMustRead'
 import { boardPostPath } from '@/lib/boardPaths'
 import { formatDateOnly } from '@/lib/formatters'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { BoardPostRow } from '@/types/board'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
 import { WidgetHeaderCount } from './WidgetHeaderCount'
@@ -36,10 +36,11 @@ export default function MustReadPostsBody({
   // 행 설명 id 접두 — 훅 규칙상 early return 전에 둔다.
   const base = useId()
   const query = useMustReadPosts(0, { enabled: !previewData })
-  const { data, isLoading, refetch } = query
+  const { data, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query))
-    return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-must-read-error" />
+  if (loadError) return <WidgetError {...loadError} testId="dash-must-read-error" />
   if (!previewData && isLoading)
     return (
       <div aria-busy="true" aria-label="불러오는 중">
