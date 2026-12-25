@@ -161,6 +161,9 @@ export function WikiHtmlVisualEditor({
             ai={ai}
             subject="문서"
             source={current}
+            // 「지금」은 편집 화면과 같은 판정을 쓴다(WP-3504) — 고친 글자는 정리기를 거쳐 스크립트를 더하지 못하는데, 고친 초안으로 견주면
+            // 허용한 소스와 달라 「지금」만 멈춘다.
+            scriptSource={scriptSource}
             picked={picker.items}
             picks={picks}
             prompt={aiPrompt}

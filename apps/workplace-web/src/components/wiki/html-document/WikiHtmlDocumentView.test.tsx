@@ -1938,6 +1938,36 @@ test('요소를 골라 「AI로 고치기」로 보낸 결과를 「적용」하
   await waitFor(() => expect(saves.map((x) => x.html)).toEqual([fixed]))
 })
 
+test('스크립트를 켠 문서에서 글자를 고친 뒤 「AI로 고치기」 결과의 「지금」 미리보기도 스크립트를 돌린다(WP-3504)', async () => {
+  let asked = 0
+  const { user } = open({
+    handlers: [
+      http.post(`/api/v1/wiki/pages/${PAGE_ID}/ai`, () => {
+        asked += 1
+        return HttpResponse.json({ correlationId: 'corr-now' })
+      }),
+    ],
+  })
+  await screen.findByTestId('wiki-html-frame')
+  await user.click(within(await screen.findByTestId('wiki-html-script-bar')).getByRole('switch', { name: '스크립트 실행' }))
+  await user.click(screen.getByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  // 고친 초안은 허용할 때의 소스와 글자가 다르다 — 그래도 편집 화면과 같은 판정이어야 한다.
+  editHeading('고친 제목')
+  await user.click(screen.getByTestId('wiki-html-visual-ai'))
+  await user.click(screen.getByTestId('wiki-html-embed-ai-input'))
+  await user.paste('색을 바꿔 줘')
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(asked).toBe(1))
+  act(() => {
+    emitAiStreamEvent('wiki.ai.delta', { correlationId: 'corr-now', text: '<h1>바뀐 제목</h1>' })
+    emitAiStreamEvent('wiki.ai.done', { correlationId: 'corr-now' })
+  })
+  const now = await screen.findByTestId('wiki-html-embed-ai-before-frame')
+  expect(now.getAttribute('srcdoc')).toContain('고친 제목')
+  expect(now.getAttribute('sandbox')?.split(/\s+/)).toContain('allow-scripts')
+})
+
 // ── 수정 잠금(WP-3210) ─────────────────────────────────────────────────
 
 const EDIT_LOCKED = { editLockedBy: 7, editLockedAt: '2026-12-20T03:00:00Z', editLockedByName: '김잠금' }
