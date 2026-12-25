@@ -16,6 +16,8 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.Record1;
+import org.jooq.SelectConditionStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -81,17 +83,32 @@ public class WikiSpaceMemberRepository {
 
   /**
    * 역할을 잠가 읽는다(FOR SHARE, WP-579) — 진행 중인 강등·제거(이 행의 UPDATE·DELETE)가 있으면 그 커밋을 기다려 바뀐 값을 보고, 읽은 뒤엔
-   * 이 트랜잭션이 끝날 때까지 강등·제거를 막는다. 공유 변경이 「강등된 사람 이름으로」 만들어지지 않게 하는 데 쓴다. <b>직접 멤버 행만</b> 잠그고 읽는다 — 부서
-   * 행(WP-1052)은 {@code WikiSpaceMemberGroupRepository#lockForShare} 가 이보다 먼저 잠근다({@code
-   * WikiPermissions#requireRoleLocked}, WP-3489).
+   * 이 트랜잭션이 끝날 때까지 강등·제거를 막는다. 공유 변경이 「강등된 사람 이름으로」 만들어지지 않게 하고, 노트 저장이 옛 역할로 통과하지 않게(WP-3498) 하는 데
+   * 쓴다. <b>직접 멤버 행만</b> 잠그고 읽는다 — 부서 행(WP-1052)은 {@code
+   * WikiSpaceMemberGroupRepository#lockForShare} 가 이보다 먼저 잠근다({@code
+   * WikiPermissions#lockMembership}, WP-3489).
    */
   public Optional<String> findRoleForShare(long spaceId, long userId) {
+    return roleRow(spaceId, userId).forShare().fetchOptional(WIKI_SPACE_MEMBER.ROLE);
+  }
+
+  /**
+   * {@link #findRoleForShare} 의 잠금을 기다리지 않고 시도한다(SKIP LOCKED, WP-3498) — 노트 행을 쥔 채 부르는 쪽이 쓴다.
+   *
+   * @return 직접 멤버 행을 잠갔거나 행이 없으면 true
+   */
+  public boolean tryLockForShare(long spaceId, long userId) {
+    boolean locked = roleRow(spaceId, userId).forShare().skipLocked().fetchOptional().isPresent();
+    // 못 읽었으면 행이 없는 것인지 남이 쥔 것인지 잠금 없이 다시 본다.
+    return locked || findDirectRole(spaceId, userId).isEmpty();
+  }
+
+  /** 직접 멤버 행 하나의 역할 — 기다리는 잠금과 시도만 하는 잠금이 같은 행을 보게 한다. */
+  private SelectConditionStep<Record1<String>> roleRow(long spaceId, long userId) {
     return dsl.select(WIKI_SPACE_MEMBER.ROLE)
         .from(WIKI_SPACE_MEMBER)
         .where(WIKI_SPACE_MEMBER.SPACE_ID.eq(spaceId))
-        .and(WIKI_SPACE_MEMBER.USER_ID.eq(userId))
-        .forShare()
-        .fetchOptional(WIKI_SPACE_MEMBER.ROLE);
+        .and(WIKI_SPACE_MEMBER.USER_ID.eq(userId));
   }
 
   /**

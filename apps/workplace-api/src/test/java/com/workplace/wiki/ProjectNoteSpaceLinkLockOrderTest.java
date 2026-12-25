@@ -15,7 +15,10 @@ import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
+import com.workplace.wiki.dto.SavePageRequest;
+import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiProjectSpaceResponse;
+import com.workplace.wiki.repository.WikiSpaceRepository;
 import com.workplace.wiki.service.ProjectNoteSpaceService;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiSpaceService;
@@ -40,6 +43,7 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired ProjectNoteSpaceService noteSpaces;
   @Autowired WikiSpaceService spaceService;
+  @Autowired WikiSpaceRepository spaceRepository;
   @Autowired WikiPageService pageService;
 
   private long owner;
@@ -76,20 +80,56 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
     TenantContext.clear();
   }
 
+  /** 프로젝트를 만들 때 자동 공간에 생긴 「리포트」 노트 id. */
+  private long autoReportId() {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .select(WIKI_PAGE.ID)
+                .from(WIKI_PAGE)
+                .join(WIKI_SPACE)
+                .on(WIKI_SPACE.ID.eq(WIKI_PAGE.SPACE_ID))
+                .where(WIKI_SPACE.LINKED_PROJECT_ID.eq(projectId))
+                .and(WIKI_PAGE.TITLE.eq("리포트"))
+                .fetchSingle(WIKI_PAGE.ID));
+  }
+
+  /** 소유자의 연결 요청을 별도 스레드에서 보낸다. */
+  private Future<WikiProjectSpaceResponse> submitLink(ExecutorService pool) {
+    return pool.submit(
+        () -> {
+          TenantContext.set(1L);
+          try {
+            return noteSpaces.link(owner, key, targetId);
+          } finally {
+            TenantContext.clear();
+          }
+        });
+  }
+
+  @Test
+  void 연결과_겹친_자동_공간_노트_저장은_교착하지_않고_저장된다() throws Exception {
+    long reportId = autoReportId();
+
+    // 저장은 자동 공간을 보고 시작하지만, 기다린 뒤에는 옮겨진 대상 공간의 권한으로 저장한다.
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> noteSpaces.link(owner, key, targetId),
+            () ->
+                pageService.save(owner, reportId, new SavePageRequest("새 리포트", null, null, false)));
+
+    assertThat(result).isInstanceOf(WikiPageDetail.class);
+    WikiPageDetail after = (WikiPageDetail) result;
+    assertThat(after.title()).isEqualTo("새 리포트");
+    assertThat(after.spaceId()).isEqualTo(targetId);
+  }
+
   @Test
   void 연결과_겹친_자동_공간_노트_삭제는_교착하지_않는다() throws Exception {
-    long reportId =
-        callInTenant(
-            1L,
-            () ->
-                baseDsl
-                    .select(WIKI_PAGE.ID)
-                    .from(WIKI_PAGE)
-                    .join(WIKI_SPACE)
-                    .on(WIKI_SPACE.ID.eq(WIKI_PAGE.SPACE_ID))
-                    .where(WIKI_SPACE.LINKED_PROJECT_ID.eq(projectId))
-                    .and(WIKI_PAGE.TITLE.eq("리포트"))
-                    .fetchSingle(WIKI_PAGE.ID));
+    long reportId = autoReportId();
 
     // 연결이 「리포트」를 대상 공간으로 옮기고 빈 자동 공간을 지운 채 커밋 전일 때 그 노트를 지운다.
     Object result =
@@ -113,16 +153,7 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
     ExecutorService pool = Executors.newSingleThreadExecutor();
     // 대상 공간의 노트를 공유하는 중인 요청 — 트리 락을 먼저 쥔다.
     try (Connection sharing = RowLockWaits.holdingWikiSpaceTree(targetId)) {
-      Future<WikiProjectSpaceResponse> linking =
-          pool.submit(
-              () -> {
-                TenantContext.set(1L);
-                try {
-                  return noteSpaces.link(owner, key, targetId);
-                } finally {
-                  TenantContext.clear();
-                }
-              });
+      Future<WikiProjectSpaceResponse> linking = submitLink(pool);
       RowLockWaits.awaitLockWaiter(linking);
 
       // 공유의 다음 잠금 — 연결이 공간 행을 쥐고 있으면 NOWAIT 이 바로 실패한다.
@@ -132,6 +163,32 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
         assertThat(ps.executeQuery().next()).isTrue();
       }
       sharing.commit();
+
+      assertThat(linking.get(20, TimeUnit.SECONDS).id()).isEqualTo(targetId);
+    } finally {
+      pool.shutdownNow();
+      pool.awaitTermination(30, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void 연결은_자동_공간_행을_기다리는_동안_노트_행을_쥐지_않는다() throws Exception {
+    long reportId = autoReportId();
+    long autoId =
+        callInTenant(1L, () -> spaceRepository.findIdByLinkedProject(projectId).orElseThrow());
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    // 자동 공간의 노트를 저장하는 중인 요청 — 공간 행(KEY SHARE)을 먼저 쥔다.
+    try (Connection saving =
+        RowLockWaits.holdingRow("select id from wiki_space where id = ? for key share", autoId)) {
+      Future<WikiProjectSpaceResponse> linking = submitLink(pool);
+      RowLockWaits.awaitLockWaiter(linking);
+
+      // 저장의 다음 잠금 — 연결이 노트 행을 쥐고 있으면 서로 기다린다.
+      assertThat(
+              RowLockWaits.canLock(
+                  "select 1 from wiki_page where id = ? for update nowait", reportId))
+          .isTrue();
+      saving.commit();
 
       assertThat(linking.get(20, TimeUnit.SECONDS).id()).isEqualTo(targetId);
     } finally {

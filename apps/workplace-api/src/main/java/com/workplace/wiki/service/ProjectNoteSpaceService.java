@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -228,7 +229,11 @@ public class ProjectNoteSpaceService {
     // 행을 쥔 채 트리 락을 기다리면 서로 기다린다.
     pages.lockSpaceTrees(targetSpaceId, autoSpaceId.orElse(targetSpaceId));
     // 대상 공간 행을 잠근 뒤 검사한다 — 사람의 멤버 편집(가드가 FOR SHARE)과 다른 프로젝트의 동시 연결이 이 연결 뒤로 선다.
-    spaces.lockForLink(targetSpaceId);
+    // 자동 공간 행도 노트를 옮기기 전에 함께(id 순) 잠근다 — 노트 저장이 공간 행 → 노트 행 순이라, 노트를 옮긴 뒤 자동 공간 행을 잠그면 서로 기다린다.
+    Stream.concat(Stream.of(targetSpaceId), autoSpaceId.stream())
+        .distinct()
+        .sorted()
+        .forEach(spaces::lockForLink);
     String type =
         spaces
             .findType(targetSpaceId)

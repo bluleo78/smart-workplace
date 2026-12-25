@@ -95,6 +95,33 @@ public final class RowLockWaits {
     }
   }
 
+  /**
+   * 그 행을 쥔 풀 밖의 연결을 연다 — 커밋·롤백하거나 닫으면 놓는다. 호출자가 닫는다. 맞는 행이 없으면 실패한다.
+   *
+   * @param lockSql {@code ... for update} 처럼 잠그는 select
+   * @param ids lockSql 의 bind 값(순서대로)
+   */
+  public static Connection holdingRow(String lockSql, long... ids) {
+    try {
+      Connection c = ownerConnection();
+      c.setAutoCommit(false);
+      try (PreparedStatement ps = c.prepareStatement(lockSql)) {
+        for (int i = 0; i < ids.length; i++) {
+          ps.setLong(i + 1, ids[i]);
+        }
+        try (ResultSet rs = ps.executeQuery()) {
+          if (!rs.next()) throw new AssertionError("쥘 행이 없다: " + lockSql);
+        }
+      } catch (Throwable t) {
+        c.close();
+        throw t;
+      }
+      return c;
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   /** 그 세션이 지금 다른 세션의 잠금을 기다리는가 — {@link #race} 의 secondWaiting 조건으로 쓴다(pid 0 은 아직 시작 전이라 false). */
   public static boolean isBlocked(int pid) {
     try (Connection c = ownerConnection();

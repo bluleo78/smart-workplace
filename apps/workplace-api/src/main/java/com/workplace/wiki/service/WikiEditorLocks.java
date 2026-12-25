@@ -9,10 +9,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * 노트를 바꾸는 경로(만들기·옮기기·삭제·공유)가 함께 쓰는 「편집 권한을 잠가 판정」 순서(WP-3489). 잠금 순서는 스페이스 트리 락(id 순) → 공간 행 KEY
- * SHARE(id 순) → 스페이스 id 순으로 [부서 행 FOR SHARE → 호출자 직접 멤버 행 FOR SHARE]({@link
- * WikiPermissions#requireRoleLocked}) 이고, 공유 행·노트 행은 부르는 쪽이 그 뒤에 잠근다. 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션
- * 안에서 부른다.
+ * 노트를 바꾸는 경로가 함께 쓰는 「권한 행을 잠그는」 순서(WP-3489·WP-3498). 잠금 순서는 스페이스 트리 락(id 순) → 공간 행 KEY SHARE(id 순)
+ * → 스페이스 id 순으로 [부서 행 FOR SHARE → 호출자 직접 멤버 행 FOR SHARE]({@link WikiPermissions#lockMembership})
+ * 이고, 공유 행·노트 행은 부르는 쪽이 그 뒤에 잠근다. 저장({@link WikiShareAccess#lockForEdit})은 저장끼리 줄 서지 않게 트리 락 없이 행
+ * 잠금만 쓴다. 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션 안에서 부른다.
  */
 @Component
 @RequiredArgsConstructor
@@ -64,6 +64,21 @@ class WikiEditorLocks {
     }
     lockRows(callerId, current);
     return current;
+  }
+
+  /** 한 스페이스의 공간 행과 호출자 멤버 행을 잠근다(WP-3498). 판정하지 않는다 — 부르는 쪽이 잠근 뒤에 한다. */
+  void lockMembership(long callerId, long spaceId) {
+    spaces.lockForKeyShare(spaceId);
+    perms.lockMembership(spaceId, callerId);
+  }
+
+  /**
+   * {@link #lockMembership} 을 기다리지 않고 시도한다 — 노트 행을 쥔 채 기다리면 스페이스 삭제와 교착한다.
+   *
+   * @return 모두 잠갔으면 true
+   */
+  boolean tryLockMembership(long callerId, long spaceId) {
+    return spaces.tryLockForKeyShare(spaceId) && perms.tryLockMembership(spaceId, callerId);
   }
 
   /** 트리 락 다음의 행 잠금 — 공간 행을 모두 잠근 뒤(id 순, 중복 없이) 스페이스마다 멤버 행을 잠가 판정한다. */
