@@ -216,7 +216,7 @@ test('일정 창 퇴장 애니메이션보다 재조회가 먼저 와도 반복�
 
 // WP-3559 리뷰 후속 — 단일 일정의 날짜를 옮겨 저장하면 칩이 다른 칸에 새로 그려져 초점이 body 로 떨어졌다.
 // PATCH 는 요청 본문을 합쳐 새 버전으로 답하고, 그 뒤 목록은 release 를 부를 때까지 붙들었다 준다. start·end 는 폼에 넣을 값(현지 시각, 종일이면 날짜).
-async function openAndMove(page: Page, { start, end, view = 'month', opened = calendarEvent() }: { start: string; end: string; view?: string; opened?: CalendarEvent }) {
+async function openAndMove(page: Page, { start, end, view = 'month', opened = calendarEvent(), others = [] }: { start: string; end: string; view?: string; opened?: CalendarEvent; others?: CalendarEvent[] }) {
   await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
   let saved: CalendarEvent | null = null
   const held = gate()
@@ -235,8 +235,8 @@ async function openAndMove(page: Page, { start, end, view = 'month', opened = ca
       await held.p
       // 서버는 요청한 기간에 걸치는 일정만 준다 — 화면 밖 달로 옮긴 일정은 목록에 없다.
       const to = new URL(route.request().url()).searchParams.get('to')
-      // 제목을 다르게 줘 재조회가 화면에 그려진 때를 테스트가 알 수 있게 한다.
-      return route.fulfill({ json: to && new Date(saved.startsAt) >= new Date(to) ? [] : [{ ...saved, title: '재조회한 회의' }] })
+      // 제목을 다르게 줘 재조회가 화면에 그려진 때를 테스트가 알 수 있게 한다. 옮긴 일정이 화면 밖이면 others(재조회에만 있는 일정)로 안다.
+      return route.fulfill({ json: to && new Date(saved.startsAt) >= new Date(to) ? others : [{ ...saved, title: '재조회한 회의' }, ...others] })
     },
   )
   await page.goto('/calendar')
@@ -278,10 +278,58 @@ test('주 보기에서 보이지 않는 시각으로 옮겨 저장하면 초점�
   await expect(moved).toBeInViewport()
 })
 
-// 주 보기의 여러 날 종일 막대는 날짜 칸 밖(겹층)에 그려져 연 칸이 없다 — 하루로 줄이면 막대 대신 날짜 칸에 칩이 새로 생긴다.
+// 주 보기의 여러 날 종일 막대를 하루로 줄이면 막대 대신 날짜 칸에 칩이 새로 생긴다. 막대의 연 칸은 첫날(6/9, WP-3611)이라, 다른 날로 줄여 연 칸 밖의 새 칩을 찾는지 본다.
 test('주 보기의 여러 날 종일 막대를 하루로 줄여 저장하면 초점이 새 칩에 있다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   const opened = calendarEvent({ allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
-  await openAndMove(page, { view: 'week', opened, start: '2026-06-09', end: '2026-06-09' })
+  await openAndMove(page, { view: 'week', opened, start: '2026-06-10', end: '2026-06-10' })
   await expect(page.getByTestId('calendar-allday-bars')).toHaveCount(0)
   await expect(page.getByTestId('calendar-event-1')).toBeFocused()
+})
+
+// WP-3611 — 여러 날 종일 막대는 날짜 칸 밖 겹층이라 삭제하거나 보이는 주 밖으로 옮기면 초점이 body 로 떨어졌다.
+// 막대가 덮던 첫 보이는 날(6/9~6/11 일정이면 6/9)의 종일 칸이 초점을 받아야 한다.
+const multiDayEvent = () => calendarEvent({ allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
+const FIRST_DAY_CELL = '[data-move-kind="day"][data-move-day="2026-06-09"]'
+
+test('주 보기의 여러 날 종일 막대를 보이는 주 밖으로 옮겨 저장하면 초점이 막대가 있던 날짜 칸에 있고, 늦은 재조회 뒤에도 남는다 (WP-3611)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndMove(page, { view: 'week', opened: multiDayEvent(), start: '2026-06-23', end: '2026-06-25', others: [calendarEvent({ id: 2 })] })
+  const cell = page.locator(FIRST_DAY_CELL)
+  await expect(page.getByTestId('calendar-event-1')).toHaveCount(0)
+  await expect(cell).toBeFocused()
+
+  release()
+  await expect(page.getByTestId('calendar-event-2')).toBeVisible()
+  await expect(cell).toBeFocused()
+})
+
+test('주 보기의 여러 날 종일 막대를 같은 주 안에서 옮겨 저장하면 초점이 막대에 남는다 (WP-3611)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndMove(page, { view: 'week', opened: multiDayEvent(), start: '2026-06-10', end: '2026-06-12' })
+  const bar = page.getByTestId('calendar-event-1')
+  await expect(bar).toBeFocused()
+
+  release()
+  await expect(bar).toContainText('재조회한 회의')
+  await expect(bar).toBeFocused()
+})
+
+test('주 보기의 여러 날 종일 막대를 삭제하면 초점이 막대가 있던 날짜 칸에 있고, 재조회 뒤에도 남는다 (WP-3611)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubEvents(page, [multiDayEvent()])
+  await page.goto('/calendar')
+  await page.getByTestId('calendar-view-week-btn').click()
+  await expect(page.getByTestId('calendar-view-week')).toBeVisible()
+
+  const bar = page.getByTestId('calendar-event-1')
+  await bar.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+
+  await page.getByTestId('calendar-form-delete').click()
+  const refetched = page.waitForResponse((res) => res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/v1/calendar/events')
+  await page.getByTestId('calendar-confirm-delete-confirm').click()
+  await refetched
+
+  await expect(bar).toHaveCount(0)
+  await expect(page.getByTestId('calendar-event-dialog')).toBeHidden()
+  await expect(page.locator(FIRST_DAY_CELL)).toBeFocused()
 })

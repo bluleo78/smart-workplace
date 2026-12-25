@@ -306,6 +306,8 @@ export function TimeGrid({
                     {...eventKeyAttr(e)}
                     data-continues-before={bar.continuesBefore ? 'true' : undefined}
                     data-continues-after={bar.continuesAfter ? 'true' : undefined}
+                    // 덮는 첫 보이는 날 — 막대는 날짜 칸 밖 겹층이라, 삭제·이동 뒤 초점을 받을 종일 칸을 페이지가 이 값으로 찾는다(WP-3611).
+                    data-opener-day={format(days[bar.start], 'yyyy-MM-dd')}
                     title={e.title}
                     style={{ gridColumn: `${bar.start + 1} / span ${bar.span}`, gridRow: bar.lane + 1 }}
                     onPointerDown={(ev) => {
