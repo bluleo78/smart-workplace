@@ -4,6 +4,7 @@ import {
   parseAddressList,
   parseRecipientInput,
   recipientAddressLabel,
+  recipientDisplayName,
   recipientShortName,
   replyAllCc,
   summarizeRecipients,
@@ -24,6 +25,52 @@ describe('parseAddressList', () => {
   it('빈 값·빈 토큰은 버린다', () => {
     expect(parseAddressList(null)).toEqual([])
     expect(parseAddressList(' , a@b.c ,')).toEqual([{ name: null, address: 'a@b.c' }])
+  })
+
+  it('줄이 접힌 헤더도 한 사람으로 읽고, 인코딩된 이름은 원문 그대로 둔다', () => {
+    expect(parseAddressList('"Global Logistics Partnership and\r\n Integration Team" <team@example.com>')).toEqual([
+      { name: 'Global Logistics Partnership and Integration Team', address: 'team@example.com' },
+    ])
+    expect(parseAddressList('=?utf-8?Q?Kim=2C_Lee?= <kim@example.com>, a@example.com')).toEqual([
+      { name: '=?utf-8?Q?Kim=2C_Lee?=', address: 'kim@example.com' },
+      { name: null, address: 'a@example.com' },
+    ])
+  })
+})
+
+// IMAP 메일의 받는사람은 헤더 원문(RFC 2047 인코딩)으로 저장된다 — 화면에 보일 때만 푼다(WP-3537).
+describe('recipientDisplayName', () => {
+  const shown = (name: string | null) => recipientDisplayName({ name, address: 'a@example.com' })
+
+  it('인코딩된 이름(B·Q)을 문자셋에 맞춰 푼다', () => {
+    expect(shown('=?UTF-8?B?7ZmN6ri464+Z?=')).toBe('홍길동')
+    expect(shown('=?utf-8?Q?Kim=2C_Lee?=')).toBe('Kim, Lee')
+    expect(shown('홍길동')).toBe('홍길동')
+    expect(shown(null)).toBeNull()
+  })
+
+  it('풀고 나니 빈 이름이면 이름이 없는 것으로 본다 — 주소가 대신 보이게', () => {
+    expect(shown('=?UTF-8?B??=')).toBeNull()
+    expect(shown('=?utf-8?Q?_?=')).toBeNull()
+  })
+
+  it.each(['EUC-KR', 'cp949', 'MS949', 'x-windows-949', 'ks_c_5601-1987'])('한글 문자셋 %s 를 푼다', (charset) => {
+    expect(shown('=?' + charset + '?B?yKux5rW/?=')).toBe('홍길동')
+  })
+
+  it('여러 조각으로 나뉜 이름은 이어 붙이고, 글자 중간에서 잘린 조각도 푼다', () => {
+    // 「홍길동」 9바이트를 4 + 5 바이트로 나눈 조각
+    expect(shown('=?UTF-8?B?7ZmN6g==?= =?UTF-8?B?uLjrj5k=?=')).toBe('홍길동')
+    // 공백 없이 붙여 쓰는 발신기도 있다
+    expect(shown('=?UTF-8?B?7ZmN6g==?==?UTF-8?B?uLjrj5k=?=')).toBe('홍길동')
+  })
+
+  it('모르는 문자셋·깨진 인코딩·끝이 잘린 바이트는 원문 그대로 둔다', () => {
+    for (const raw of ['=?x-unknown?B?7ZmN?=', '=?UTF-8?B?%%%?=', '=?UTF-8?B?7ZmN6g==?=']) expect(shown(raw)).toBe(raw)
+  })
+
+  it('요약의 이름에도 쓴다', () => {
+    expect(recipientShortName({ name: '=?UTF-8?B?7ZmN6ri464+Z?=', address: 'hong@example.com' })).toBe('홍길동')
   })
 })
 
@@ -54,6 +101,20 @@ describe('replyAllCc', () => {
       '"김, 철수" <kim@example.com>',
       '홍길동 <hong@example.com>',
     ])
+  })
+
+  // 서버는 이름을 다시 인코딩하지 않는다 — 풀어서 넘기면 한글이 그대로 나가고, 콜론·괄호가 든 이름은 발송이 거절된다(WP-3537).
+  it('인코딩된 이름은 풀지 않고 원문 그대로 넘기고, 작성창에서 다시 나눠도 같다', () => {
+    const to = '=?UTF-8?B?7ZmN6ri464+Z?= <hong@example.com>, =?UTF-8?B?7ZmN6g==?=\r\n =?UTF-8?B?uLjrj5k=?= <hong2@example.com>'
+    const cc = '=?utf-8?Q?Team=3A_A?= <team@example.com>, =?utf-8?Q?Kim_=28Sales?= <kim@example.com>'
+    const out = replyAllCc(to, cc)
+    expect(out).toEqual([
+      '=?UTF-8?B?7ZmN6ri464+Z?= <hong@example.com>',
+      '=?UTF-8?B?7ZmN6g==?= =?UTF-8?B?uLjrj5k=?= <hong2@example.com>',
+      '=?utf-8?Q?Team=3A_A?= <team@example.com>',
+      '=?utf-8?Q?Kim_=28Sales?= <kim@example.com>',
+    ])
+    expect(parseRecipientInput(out.join(', '))).toEqual(out)
   })
 
   it('받는사람·참조가 없으면 빈 목록', () => {

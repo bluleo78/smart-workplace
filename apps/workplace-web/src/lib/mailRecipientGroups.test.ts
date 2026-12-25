@@ -70,7 +70,7 @@ describe('인원 수와 풀기', () => {
 })
 
 describe('안내 문구', () => {
-  const chip = { label: 'a', text: 'a', key: 'a', ok: true }
+  const chip = { label: 'a', text: 'a', full: 'a', key: 'a', ok: true }
   it('넣은 수·뺀 수·주소 없는 사람', () => {
     const ten = Array.from({ length: 10 }, () => chip)
     expect(groupExpansionToast('개발팀', { chips: ten, skipped: 1, noAddress: ['정AI'] })).toBe(
