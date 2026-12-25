@@ -1437,6 +1437,34 @@ test('workflowGraph_narrow844_closeSheetLeavesNoNodeUnderTools', { tag: '@layout
   }, { timeout: 5000, message: '시트를 닫은 뒤 노드가 도구 패널 밑에 깔리면 안 된다' }).toBe(true)
 })
 
+/** 노드 이름을 키보드로 고친다 — Enter 를 길게 눌러도 편집이 바로 닫히거나 다시 열리지 않고, 저장 뒤 포커스가 「이름 고치기」에 남는다. 다른 탭을 눌러 저장하면 그 탭에 남는다(WP-3569). */
+test('workflowGraph_renameByKeyboard_keepsFocus', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, THREE_NODE_CHAIN)
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').filter({ hasText: 'last' }).click()
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  const pencil = drawer.getByRole('button', { name: '이름 고치기' })
+  const input = drawer.getByRole('textbox', { name: '노드 이름' })
+  await pencil.focus()
+  // 같은 키의 down 을 잇달아 부르면 두 번째부터 자동 반복(event.repeat)으로 간다
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(input).toBeFocused()
+  await input.fill('last 수정')
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(drawer.getByRole('heading', { level: 3, name: 'last 수정' })).toBeVisible()
+  await expect(input).toBeHidden()
+  await expect(pencil).toBeFocused()
+  // 다른 탭을 눌러 저장하면 누른 탭에 포커스가 남는다 — ✎ 로 빼앗지 않는다
+  await page.keyboard.press('Enter')
+  await input.fill('last 다시')
+  const flowTab = drawer.getByRole('tab', { name: '흐름' })
+  await flowTab.click()
+  await expect(drawer.getByRole('heading', { level: 3, name: 'last 다시' })).toBeVisible()
+  await expect(flowTab).toBeFocused()
+})
+
 /** 세 노드가 이어진 사슬(first → second → last) — 배율·시야 유지 시험이 함께 쓴다 */
 const THREE_NODE_CHAIN = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task'
 

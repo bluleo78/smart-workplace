@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
+import { fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -170,6 +171,65 @@ it('rename_enterWhileComposing_doesNotCommit', async () => {
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
   expect(onYaml).not.toHaveBeenCalled()
   expect(screen.getByLabelText('노드 이름')).toBeInTheDocument()
+})
+
+// WP-3569 — Enter 로 끝내면 입력 칸이 사라져도 포커스가 「이름 고치기」에 남는다(이름을 바꾸지 않았거나 비웠어도 같다)
+it.each([['바꿈', '구현'], ['그대로', '개발'], ['비움', '   ']])('rename_enter_returnsFocusToPencil_%s', async (_label, value) => {
+  renderWithProviders(<Harness nodeKey="build" />)
+  fireEvent.change(await startRename(), { target: { value } })
+  await userEvent.keyboard('{Enter}')
+  expect(screen.queryByLabelText('노드 이름')).toBeNull()
+  expect(screen.getByRole('button', { name: '이름 고치기' })).toHaveFocus()
+})
+
+// macOS Chrome 은 한글 조합 확정 뒤 조합 아닌 Enter 를 한 번 더 보낸다 — 그 Enter 로 저장하면 다음 Enter 가 포커스를 받은 단추를 눌러 편집을 다시 연다
+it('rename_imeTrailingEnter_doesNotCommit_nextEnterCommits', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness nodeKey="build" onYaml={onYaml} />)
+  const input = await startRename()
+  fireEvent.change(input, { target: { value: '구현' } })
+  fireImeTrailingEnter(input, '현')
+  expect(onYaml).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('노드 이름')).toHaveFocus()
+  fireEnterAfterImeWindow(input)
+  expect(doc(onYaml.mock.lastCall![0]).nodes.build.name).toBe('구현')
+  expect(screen.getByRole('button', { name: '이름 고치기' })).toHaveFocus()
+})
+
+// Enter 를 길게 눌러 저장하면 포커스를 받은 단추에 자동 반복 Enter 가 이어진다 — 그 반복이 편집을 다시 열지 않는다(새로 누른 Enter 는 연다)
+it('pencil_ignoresRepeatedEnter', () => {
+  renderWithProviders(<Harness nodeKey="build" />)
+  const pencil = screen.getByRole('button', { name: '이름 고치기' })
+  // fireEvent 는 기본 동작이 막히면 false 를 준다
+  expect(fireEvent.keyDown(pencil, { key: 'Enter', repeat: true })).toBe(false)
+  expect(fireEvent.keyDown(pencil, { key: 'Enter' })).toBe(true)
+})
+
+// 좁은 폭(아래 시트) — Radix 포커스 가둠이 시트 자신으로 가져가지 않고 단추에 남는다
+it('rename_enter_narrowSheet_returnsFocusToPencil', async () => {
+  renderWithProviders(<Harness nodeKey="build" narrow />)
+  fireEvent.change(await startRename(), { target: { value: '구현' } })
+  await userEvent.keyboard('{Enter}')
+  expect(screen.getByRole('button', { name: '이름 고치기' })).toHaveFocus()
+})
+
+// Esc 취소는 서랍(DrawerShell)이 포커스를 맡는다 — 단추로 옮기지 않는다
+it('rename_escape_keepsFocusOnDrawer', async () => {
+  renderWithProviders(<Harness nodeKey="build" />)
+  await startRename()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.getByRole('complementary', { name: '노드 설정' })).toHaveFocus()
+})
+
+// 칸 밖을 눌러 저장하면 누른 곳에 포커스가 남는다 — 앞서 Enter 로 저장한 표시가 남아 빼앗지 않는다
+it('rename_blurByClick_keepsFocusOnClicked', async () => {
+  renderWithProviders(<Harness nodeKey="build" />)
+  fireEvent.change(await startRename(), { target: { value: '구현' } })
+  await userEvent.keyboard('{Enter}')
+  fireEvent.change(await startRename(), { target: { value: '검증' } })
+  await userEvent.click(screen.getByRole('tab', { name: '설정' }))
+  expect(screen.getByRole('heading', { level: 3, name: '검증' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '설정' })).toHaveFocus()
 })
 
 // WP-2750 — 긴 이름은 말줄임으로 잘리지만 호버하면 전체가 보이도록 제목 h3 에 화면 글자와 같은 title 을 준다
