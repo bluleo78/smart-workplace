@@ -275,6 +275,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const title = titleDraft ?? page.title
   const saveTitle = useSaveTitle(spaceId, share?.token)
   const titleEnter = useSingleLineEnter()
+  // 수정 잠금 띠의 「잠금 해제」를 키보드로 누른 뒤 초점이 돌아올 자리(WP-3554).
+  const titleFieldRef = useRef<HTMLInputElement>(null)
   const commitTitle = () => {
     if (titleDraft == null) return
     const next = titleDraft.trim()
@@ -550,6 +552,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           {canEdit ? (
             // 포커스 표시(WP-3155, SC 2.4.7) — 마우스로 눌러도 보인다.
             <input
+              ref={titleFieldRef}
               value={title}
               readOnly={editLocked}
               onChange={(e) => setTitleDraft(e.target.value.replace(/[\r\n]+/g, ' '))}
@@ -568,7 +571,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             </p>
           )}
         </div>
-        <WikiEditLockBanner page={page} canToggle={canEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
+        <WikiEditLockBanner page={page} canToggle={canEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} focusAfterUnlock={titleFieldRef} />
         <WikiHtmlScriptBar className="mx-4 mt-2 mb-2" />
         {mode === 'edit' && draft && screen.kind === 'visual' ? (
           // 보이는 화면 편집(WP-1309) — 기준 원본이 바뀌면 key 로 새로 띄운다.

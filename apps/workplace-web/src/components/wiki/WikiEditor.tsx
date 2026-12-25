@@ -1415,7 +1415,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
                 <FormError id="wiki-title-save-error" data-testid="wiki-title-save-error">{`이 제목은 저장되지 않았습니다 — ${titleSync.saveError}`}</FormError>
               )}
               {/* 수정 잠금 띠(WP-3210) — 제목 아래·본문 위. 잠기지 않았으면 아무것도 그리지 않는다. */}
-              <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} />
+              <WikiEditLockBanner page={page} canToggle={roleCanEdit} onUnlock={() => setEditLock.mutate(false)} pending={setEditLock.isPending} focusAfterUnlock={titleFieldRef} />
               {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
               {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
               {/* 회의 녹음 칸(WP-3232) — 요약 카드 바로 아래. 녹음도 올리는 중도 없으면 아무것도 그리지 않는다. 수정 잠금과 무관하게 보인다. */}
