@@ -49,6 +49,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatestLayout } from '@/hooks/useLatest'
 import { useWikiLastSpaceKey } from '@/hooks/useWikiLastVisitedKey'
 import { isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { BUSY_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
@@ -1001,12 +1002,17 @@ export function WikiSidebar({
               <button
                 type="button"
                 ref={newPageButtonRef}
-                onClick={() => createPage(null)}
+                // WP-3556 생성 요청 중에도 끄지 않는다 — disabled 가 되면 키보드 초점이 본문으로 떨어진다. 알리기만 하고 누르기는 무시한다.
+                // 같은 틱 중복 클릭은 훅 가드가 막고, 이어지는 클릭(HTML 문서를 만드는 중 포함)은 여기서 막는다(WP-2893).
+                aria-disabled={createPending || undefined}
+                aria-busy={createPending || undefined}
+                onClick={() => {
+                  if (!createPending) void createPage(null)
+                }}
+                onKeyDown={preventHeldEnter}
                 // WP-2845: 히트 영역 32px(머리 줄 높이는 그대로 — PAGES_HEAD_ICON_BUTTON, WP-2842 선례).
-                className={PAGES_HEAD_ICON_BUTTON}
+                className={cn(PAGES_HEAD_ICON_BUTTON, createPending && `cursor-progress ${BUSY_ICON_CLASS}`)}
                 aria-label="새 페이지"
-                // 생성 요청 중에는 비활성 — 같은 틱 중복 클릭은 훅 가드가 막고, 이어지는 클릭은 여기서 막는다(「빈 문서」 항목과 같은 표시, WP-2893).
-                disabled={createPending}
               >
                 <Plus className="size-4" aria-hidden="true" />
               </button>
