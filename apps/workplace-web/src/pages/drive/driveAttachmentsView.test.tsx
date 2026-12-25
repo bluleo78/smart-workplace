@@ -13,6 +13,7 @@ import { describe, expect, test } from 'vitest'
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { DriveAttachmentsView } from '@/pages/drive/DriveAttachmentsView'
 import { IssueAttachmentStrip } from '@/pages/projects/components/IssueAttachmentStrip'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { VirtualAttachment, VirtualAttachmentSource } from '@/types/drive'
@@ -265,6 +266,29 @@ describe('목록', () => {
     })
     await screen.findByTestId('drive-attachments-more', {}, { timeout: PAGE_LOAD_TIMEOUT })
     expect(screen.getByTestId('drive-attachments-view')).not.toHaveTextContent('첨부가 없습니다')
+  })
+
+  // WP-3494: 첫 조회 실패를 빈 화면으로 보이면 첨부가 사라진 것으로 오해하고 다시 부를 길도 없다.
+  test('첫 조회가 실패하면 빈 화면 대신 오류와 「다시 시도」를 보이고, 다시 불러 성공하면 목록을 보인다', async () => {
+    let calls = 0
+    // 두 번째 요청은 붙잡아 두어 다시 부르는 동안의 화면을 본다.
+    const { promise, release } = gate()
+    const { user } = renderView({
+      handlers: [
+        http.get('/api/v1/drive/attachments', async () => {
+          if (++calls === 1) return new HttpResponse(null, { status: 500 })
+          await promise
+          return HttpResponse.json({ items: GROUPED, nextCursor: null })
+        }),
+      ],
+    })
+    expect(await screen.findByTestId('drive-attachments-error', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('첨부를 불러오지 못했습니다')
+    expect(screen.getByTestId('drive-attachments-view')).not.toHaveTextContent('첨부가 없습니다')
+
+    await clickRetryAndExpectErrorKept(user, 'drive-attachments-error', () => calls)
+    release()
+    expect(await screen.findByTestId('drive-attachment-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-attachments-error')).not.toBeInTheDocument()
   })
 
   // 「드라이브에 저장」 → 폴더 창(개인 공간) → 확정하면 import-attachment 에 그 첨부 fileId 를 보낸다.
