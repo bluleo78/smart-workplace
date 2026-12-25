@@ -79,7 +79,7 @@ test('1024px — 이름·변경 문구는 한 줄이고 긴 제목만 줄임표�
   }).toPass()
 })
 
-test('1440px — 한 행이 한 줄로 보인다 (WP-3530)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('1440px — 이름·문구는 같은 줄이고 제목 자리가 좁은 행만 제목이 다음 줄 전체를 쓴다 (WP-3530)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 800 })
   await openActivity(page, ITEMS)
   const rows = page.getByTestId('activity-items').getByRole('listitem')
@@ -91,11 +91,14 @@ test('1440px — 한 행이 한 줄로 보인다 (WP-3530)', { tag: '@layout' },
       const link = await measureBox(row.getByRole('link'), '제목')
       expect(Math.abs(centerY(actor) - centerY(phrase))).toBeLessThanOrEqual(4)
       const sameLine = Math.abs(centerY(phrase) - centerY(link)) <= 4
+      // 문구 뒤에 남는 폭(간격 8px 제외)에 제목(글자 폭, 최대 128px)이 들어가면 한 줄, 아니면 제목이 다음 줄 전체를 쓴다.
+      const needed = Math.min(128, await row.getByRole('link').evaluate((el) => el.scrollWidth))
+      const rowBox = await measureBox(row, '행')
+      const remaining = rowBox.x + rowBox.width - (phrase.x + phrase.width) - 8
+      expect(sameLine, `${index + 1}번째 행(남는 폭 ${Math.round(remaining)}px)`).toBe(remaining >= needed)
+      if (!sameLine) expect(link.width).toBeGreaterThanOrEqual(rowBox.width - 1)
       // 첫 행(사람·짧은 문구)은 한 줄이어야 한다.
       if (index === 0) expect(sameLine).toBe(true)
-      else if (!sameLine) {
-        expect(link.width).toBeGreaterThanOrEqual((await measureBox(row, '행')).width - 1)
-      }
     }
   }).toPass()
 })
@@ -140,5 +143,20 @@ test('1024px — 아주 긴 이름은 잘리고 위젯을 넘지 않으며 호�
     expect(Math.abs(centerY(badge) - centerY(name))).toBeLessThanOrEqual(4)
     // 긴 이름이 있어도 제목 링크는 최소 120px 를 유지한다.
     expect((await measureBox(link, '제목')).width).toBeGreaterThanOrEqual(120)
+  }).toPass()
+})
+
+test('1440px — 짧은 제목 오른쪽 빈 곳은 링크가 아니다 (WP-3530)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await openActivity(page, [entry(1, { actorName: '김지은', issueTitle: '로그인 오류' })])
+  const row = page.getByTestId('activity-items').getByRole('listitem').first()
+  await expect(async () => {
+    const rowBox = await measureBox(row, '행')
+    const link = await measureBox(row.getByRole('link'), '제목')
+    // 링크는 글자 폭까지만 — 행 오른쪽 끝까지 늘어나지 않는다.
+    expect(rowBox.x + rowBox.width - (link.x + link.width)).toBeGreaterThan(20)
+    expect(link.width).toBeLessThan(128)
   }).toPass()
 })

@@ -54,16 +54,19 @@ export default function ActivityWidget({
               <span className="whitespace-nowrap text-xs text-muted-foreground" data-testid="activity-phrase">
                 {historyEventPhrase(a.eventType)}
               </span>
-              {/* 줄바꿈 판정에는 제목 폭을 최대 128px 로만 셈한다 — 짧은 제목은 남는 자리에 들어가면 내리지 않는다. */}
+              {/* 줄바꿈 판정에는 제목 폭을 최대 128px 로만 셈한다(감싼 요소의 상한) — 짧은 제목은 남는 자리에 들어가면 내리지 않는다. */}
               <span className="min-w-0 grow">
-                <Link
-                  to={`/projects/${a.projectKey}/issues/${a.issueNumber}`}
-                  className="block min-w-full max-w-32 truncate hover:text-ai-accent"
-                  // 잘린 이슈 제목을 호버로 읽게 한다(WP-2754).
-                  title={a.issueTitle}
-                >
-                  {a.issueTitle}
-                </Link>
+                <span className="block min-w-full max-w-32">
+                  {/* 링크는 글자 폭까지만 — 제목 오른쪽 빈 곳은 눌리지 않는다. 긴 제목은 행 끝에서 줄임표로 자른다. */}
+                  <Link
+                    to={`/projects/${a.projectKey}/issues/${a.issueNumber}`}
+                    className="inline-block max-w-full truncate align-bottom hover:text-ai-accent"
+                    // 잘린 이슈 제목을 호버로 읽게 한다(WP-2754).
+                    title={a.issueTitle}
+                  >
+                    {a.issueTitle}
+                  </Link>
+                </span>
               </span>
             </li>
           ))}
