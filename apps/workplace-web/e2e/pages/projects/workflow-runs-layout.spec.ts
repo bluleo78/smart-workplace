@@ -78,6 +78,13 @@ function runDetailBody(runId: number) {
   }
 }
 
+/** 실행 목록 한 줄 — 리뷰에서 한 시간째 진행 중인 실행. */
+const runListItem = (runId: number) => ({
+  runId, issueId: runId * 10, issueNumber: runId * 10, issueKey: 'WP-' + runId * 10, title: '로그인 개선 ' + runId, status: 'RUNNING', currentNode: 'review',
+  currentNodeName: '리뷰', assignees: [runUser], enteredAt: new Date(Date.now() - 3600_000).toISOString(),
+  startedAt: '2026-11-20T00:00:00Z', versionNo: 2,
+})
+
 /** 실행 보기가 부르는 프로젝트·정의·목록·건수·버전 목록·실행 상세·실행 버전(v2 원문)을 스텁한다. */
 async function mockRunsView(page: Page) {
   await page.route('**/api/v1/projects/WP', (route) => route.fulfill({
@@ -93,13 +100,8 @@ async function mockRunsView(page: Page) {
     },
   }))
   await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({ json: { problems: [] } }))
-  const item = (runId: number) => ({
-    runId, issueId: runId * 10, issueNumber: runId * 10, issueKey: 'WP-' + runId * 10, title: '로그인 개선 ' + runId, status: 'RUNNING', currentNode: 'review',
-    currentNodeName: '리뷰', assignees: [runUser], enteredAt: new Date(Date.now() - 3600_000).toISOString(),
-    startedAt: '2026-11-20T00:00:00Z', versionNo: 2,
-  })
   await page.route('**/api/v1/workflows/42/runs?*', (route) => route.fulfill({
-    json: { items: [item(1), item(2)], nextCursor: null },
+    json: { items: [runListItem(1), runListItem(2)], nextCursor: null },
   }))
   await page.route('**/api/v1/workflows/42/run-counts', (route) => route.fulfill({
     json: { counts: { review: 2 }, byStatus: { RUNNING: 2, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } },
@@ -239,27 +241,31 @@ test('workflowRuns_narrow_listThenDetail_backButtonAndHistoryBack', { tag: '@lay
   await expect(detail).toHaveCount(0)
 })
 
-/** 이동 기록이 긴 실행 — 개발·리뷰를 여러 번 오가 기록이 10줄 넘게 쌓인 상세(WP-3546). mockRunsView 뒤에 부르면 나중 라우트가 이긴다. */
+/** 띄어쓰기 없는 긴 질문 — 브라우저는 주소를 「/」·「-」 뒤에서는 끊으므로, 끊을 곳 없는 토큰이 가장 넓은 칸(1024px 창)도 넘게 한다(WP-3546 리뷰 후속). */
+const LONG_URL_QUESTION = 'https://example.com/share?token=' + 'a1B2c3D4'.repeat(25)
+
+/** 이동 기록이 긴 실행 — 개발·리뷰를 여러 번 오가 기록이 10줄 넘게 쌓이고, 한 줄은 긴 주소를 물은 질문인 상세(WP-3546). mockRunsView 뒤에 부르면 나중 라우트가 이긴다. */
 async function mockLongMoves(page: Page) {
   const at = (hour: number) => new Date(Date.UTC(2026, 10, 20, hour)).toISOString()
-  // 개발·리뷰를 번갈아 10번 떠난 방문 — id 2~11, 한 시간씩 뒤로 간다
+  // 개발·리뷰를 번갈아 10번 떠난 방문 — id 2~11, 한 시간씩 뒤로 간다. 두 번째 개발은 질문으로 떠나 다음 방문이 질문 단계다
   const loops = Array.from({ length: 10 }, (_, i) => {
-    const dev = i % 2 === 0
-    return runVisit(i + 2, dev ? 'dev' : 'review', dev ? '개발' : '리뷰', {
-      visitNo: Math.floor(i / 2) + 1, outcome: dev ? 'done' : 'rework', actor: runUser, enteredAt: at(i + 1), leftAt: at(i + 2),
-    })
+    const base = { visitNo: Math.floor(i / 2) + 1, actor: runUser, enteredAt: at(i + 1), leftAt: at(i + 2) }
+    if (i === 2) return runVisit(i + 2, 'dev', '개발', { ...base, outcome: 'ask' })
+    if (i === 3) return runVisit(i + 2, 'dev_ask', null, { ...base, visitNo: 1, outcome: 'answered' })
+    return i % 2 === 0 ? runVisit(i + 2, 'dev', '개발', { ...base, outcome: 'done' }) : runVisit(i + 2, 'review', '리뷰', { ...base, outcome: 'rework' })
   })
-  const body = runDetailBody(1)
-  await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({
-    json: {
+  await page.route('**/api/v1/workflow-runs/*', (route) => {
+    const body = runDetailBody(Number(new URL(route.request().url()).pathname.split('/').pop()))
+    return route.fulfill({ json: {
       ...body,
+      run: { ...body.run, context: { _qa: [{ answerNode: 'dev_ask', question: LONG_URL_QUESTION, answer: '네' }] } },
       nodeRuns: [
         body.nodeRuns[0],
         ...loops,
         runVisit(12, 'review', '리뷰', { visitNo: 6, status: 'ACTIVE', assignees: [runUser], enteredAt: at(11), leftAt: null }),
       ],
-    },
-  }))
+    } })
+  })
 }
 
 // 좁은 폭은 칸이 위아래로 쌓인다 — 칸이 내용보다 줄면 이동 기록이 그래프 위에 겹치고, 남는 높이를 행에 나눠 주면 사이가 벌어진다(WP-3546).
@@ -281,7 +287,10 @@ for (const { width, height, kind } of [
     const grid = page.getByTestId('runs-grid')
     await expect(page.getByTestId('workflow-canvas')).toBeVisible()
     // 긴 기록 목이 실제로 먹혔는지 — 시작 방문은 첫 이동 줄에 합쳐져 방문 12건이 11줄이다
-    if (kind === 'long') await expect(moves.locator('li')).toHaveCount(11)
+    if (kind === 'long') {
+      await expect(moves.locator('li')).toHaveCount(11)
+      await expect(moves.getByText(LONG_URL_QUESTION)).toBeVisible()
+    }
 
     // 이동 기록은 그래프 바로 아래(grid gap-4 = 16px) — 음수면 겹침, 크면 벌어짐
     await expect(async () => {
@@ -302,3 +311,60 @@ for (const { width, height, kind } of [
     await expectNoHorizontalOverflow(page, width)
   })
 }
+
+// 넓은 폭은 이동 기록 칸이 스스로 스크롤하는 상자라, 긴 주소가 끊기지 않으면 칸 안이 가로로 밀린다(WP-3546 리뷰 후속).
+test('workflowRuns_wide_longUrlQuestion_wrapsInMovesPane', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await mockLongMoves(page)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/projects/WP/workflow?view=runs&run=1')
+  const moves = page.getByTestId('run-moves')
+  await expect(moves.getByText(LONG_URL_QUESTION)).toBeVisible()
+  expect(await moves.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+})
+
+// 좁은 폭은 목록과 상세가 같은 상자의 스크롤을 쓴다 — 받아 둔 실행은 곧바로 내용이 차서, 되돌리지 않으면 목록을 내린 만큼 상세가 중간부터 열린다(WP-3546 리뷰 후속).
+test('workflowRuns_narrow_openFromScrolledList_startsAtTop', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await mockLongMoves(page)
+  await page.route('**/api/v1/workflows/42/runs?*', (route) => route.fulfill({
+    json: {
+      items: Array.from({ length: 30 }, (_, i) => runListItem(i + 1)),
+      nextCursor: null,
+    },
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow?view=runs')
+  const grid = page.getByTestId('runs-grid')
+  const lastRow = page.getByTestId('runs-list-pane').getByRole('button', { name: /로그인 개선 30/ })
+  const back = page.getByRole('button', { name: '‹ 실행 목록' })
+  const scrollTop = () => grid.evaluate((el) => el.scrollTop)
+
+  // 목록을 끝까지 내린 채 한 번 열어 상세를 받아 두고, 상세도 끝까지 내린 뒤 돌아온다 — 목록은 보던 자리 그대로다
+  await expect(lastRow).toBeVisible()
+  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  const listTop = await scrollTop()
+  expect(listTop).toBeGreaterThan(100)
+  await lastRow.click()
+  await expect(page.getByTestId('run-moves').locator('li')).toHaveCount(11)
+  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await page.goBack()
+  await expect(lastRow).toBeInViewport()
+  expect(await scrollTop()).toBe(listTop)
+
+  // 받아 둔 실행을 다시 열어도 상세는 머리부터 보인다
+  await lastRow.click()
+  await expect(page.getByTestId('run-moves').locator('li')).toHaveCount(11)
+  expect(await scrollTop()).toBe(0)
+  await expect(back).toBeInViewport()
+
+  // 줄을 누르지 않고 브라우저 앞으로 가기로 들어가도, 돌아오면 그때 보던 자리다
+  await page.goBack()
+  await expect(lastRow).toBeVisible()
+  await grid.evaluate((el) => { el.scrollTop = 150 })
+  await page.goForward()
+  await expect(back).toBeInViewport()
+  await page.goBack()
+  await expect(lastRow).toBeVisible()
+  expect(await scrollTop()).toBe(150)
+})

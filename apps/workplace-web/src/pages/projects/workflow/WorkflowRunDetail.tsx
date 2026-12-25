@@ -319,8 +319,9 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           )}
         </div>
       </section>
-      {/* 오른쪽 칸 — 이동 기록. 상세와 형제라 넓은 폭에서 따로 스크롤하고, 좁은 폭에서는 캔버스 아래로 쌓인다. */}
-      <section aria-label="이동 기록" data-testid="run-moves" className="min-h-0 min-w-0 space-y-2 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:pl-4">
+      {/* 오른쪽 칸 — 이동 기록. 상세와 형제라 넓은 폭에서 따로 스크롤하고, 좁은 폭에서는 캔버스 아래로 쌓인다.
+          wrap-anywhere — 질문에 든 긴 주소처럼 띄어쓰기 없는 글자가 칸을 넘어 가로로 밀지 않게(WP-3546 리뷰 후속). */}
+      <section aria-label="이동 기록" data-testid="run-moves" className="min-h-0 min-w-0 space-y-2 wrap-anywhere @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:pl-4">
         <h3 className="text-sm font-medium">이동 기록</h3>
         <ul className="space-y-2.5 text-sm">
           {logItems.map((item) => {
