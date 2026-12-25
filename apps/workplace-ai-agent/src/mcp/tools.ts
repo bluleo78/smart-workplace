@@ -50,6 +50,12 @@ import { buildSharedMemoryTool } from './shared-memory-tool.js';
 export type { McpTool };
 
 /**
+ * WP-3603: 「지금 실행」 게이트(gateRecurringTestTools)가 감싸는 도구. beforePause 는 되돌릴 수 없는 쓰기를 멈추고 사람에게 묻기 전에 부른다 —
+ * 던지면 묻지 않고 도구 오류로 돌린다(허락해도 늘 실패하는 질문을 만들지 않으려고). 모델에 보내는 도구 정의에는 싣지 않는다.
+ */
+type GateableTool = McpTool & { beforePause?: (args: unknown) => Promise<void> };
+
+/**
  * WP-348: AI Chat 에 싣지 않는 공유 도구 → 같은 작업을 하는 확인 카드. 외부 MCP 는 직접 실행 도구를, AI Chat 은 확인 카드를 쓴다
  * (경로마다 도구 하나 — WP-347). 둘은 참석자 해석·시간대 보정·충돌 계산을 공유 헬퍼로 같이 쓴다. sharedTool() 이 이 이름을 거부하고,
  * WP-2444: update_review_notes 도 같다 — 외부 AI(work-loop)가 자기 검토 대기 보고 문구를 일괄 정리하는 도구이고, 서버 AI 는 진행 기록을 남기지 않는다.
@@ -269,12 +275,12 @@ const proposeDeleteEventInput = z.object({
 });
 
 /** WP-3596: 확인 카드는 요약만 보여 준다 — 한 회차보다 넓게 지우는 범위를 요약 뒤에 적어 승인 전에 알게 한다. 한 회차·단일 일정(THIS)은 덧붙이지 않는다.
- * 따로 고친 회차는 서버가 scope 와 상관없이 그 일정 하나만 지우므로 둘 다 「반복 일정이면」으로 적는다. 외부(M365) 일정도 하나만 지우는데,
- * 여기서는 어느 쪽 일정인지 모르므로 Outlook 일정의 결과를 함께 적는다. 「지금 실행」이 멈춘 일정 지우기의 질문(run-recurring)도 이 문구를 쓴다. */
+ * 따로 고친 회차는 서버가 scope 와 상관없이 그 일정 하나만 지우므로 둘 다 「반복 일정이면」으로 적는다. 「지금 실행」이 멈춘 일정 지우기의 질문(run-recurring)도 이 문구를 쓴다.
+ * WP-3603: Outlook 과 동기화되는 일정은 서버 사전검증에서 걸러져 카드·질문이 만들어지지 않으므로 그 결과는 적지 않는다. */
 export const DELETE_SCOPE_NOTICE = {
   THIS: '',
-  THIS_AND_FOLLOWING: ' (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)',
-  ALL: ' (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)',
+  THIS_AND_FOLLOWING: ' (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)',
+  ALL: ' (반복 일정이면 시리즈 전체가 삭제됩니다)',
 } as const;
 
 // #333 M2: 일정 생성 제안 입력 — CalendarEventRequest 와 1:1(서버 매핑 단순화) + summary(카드 본문).
@@ -981,6 +987,21 @@ export function buildTools(
     return buildShowTools();
   }
 
+  // #842·WP-3603: 서버 사전검증(dry-run) — 승인 시점과 같은 권한·매핑·도메인 검증을 미리 돌린다. 확인 카드 등록 전과
+  // 「지금 실행」이 일정 지우기를 멈추고 묻기 전에 함께 쓴다.
+  async function precheckAction(actionType: string, params: Record<string, unknown>): Promise<void> {
+    try {
+      await client.validateAction(agentId, actionType, params);
+    } catch (err) {
+      // 4xx = 파라미터·권한 문제 → 그대로 전파한다. 도구 에러로 변환되며 message 에 서버 사유가 담겨 있어
+      // LLM 이 스스로 교정할 수 있다(자체 문구로 바꾸면 사유가 사라진다 — #840 교훈).
+      // 응답 없음(네트워크·타임아웃)·5xx 는 LLM 이 고칠 수 없는 일시 장애라 카드 생성·질문을 막지 않는다(fail-open,
+      // 승인 시점에 서버가 다시 검증한다). 충돌 조회(listEvents)의 fail-open 과 같은 원칙.
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status !== undefined && status >= 400 && status < 500) throw err;
+    }
+  }
+
   // #351: propose 공통 — 사이드카에 제안을 NDJSON(줄당 1제안)으로 append.
   // 한 서브에이전트가 동종 비가역 작업을 여러 건 제안하면 run-ai-compose 가 줄 단위로 읽어
   // pending_action 배열로 발행한다. (이전 #333 M4 단일-제안 하드가드는 #351 로 제거.)
@@ -989,17 +1010,8 @@ export function buildTools(
     summary: string,
     params: Record<string, unknown>,
   ): Promise<string> {
-    // #842: 카드 등록 전 서버 사전검증(dry-run) — 승인 시점과 같은 권한·매핑·도메인 검증을 미리 돌린다.
-    try {
-      await client.validateAction(agentId, actionType, params);
-    } catch (err) {
-      // 4xx = 파라미터·권한 문제 → 그대로 전파한다. 도구 에러로 변환되며 message 에 서버 사유가 담겨 있어
-      // LLM 이 스스로 교정할 수 있다(자체 문구로 바꾸면 사유가 사라진다 — #840 교훈).
-      // 응답 없음(네트워크·타임아웃)·5xx 는 LLM 이 고칠 수 없는 일시 장애라 카드 생성을 막지 않는다(fail-open,
-      // 승인 시점에 서버가 다시 검증한다). 충돌 조회(listEvents)의 fail-open 과 같은 원칙.
-      const status = (err as { response?: { status?: number } }).response?.status;
-      if (status !== undefined && status >= 400 && status < 500) throw err;
-    }
+    // #842: 카드 등록 전 사전검증 — 4xx 면 카드를 만들지 않는다.
+    await precheckAction(actionType, params);
     // #462 슬라이스4: 브리지가 있으면 호스트 콜백으로 제안 전달(인-프로세스 — 파일 IPC 불필요).
     if (hostBridge) {
       hostBridge.onProposal({ actionType, summary, params });
@@ -1247,7 +1259,7 @@ export function buildTools(
     name: 'propose_add_attendees',
     description:
       '내가 만든 일정에 참석자 추가를 제안합니다. 직접 추가하지 않고 확인 카드용 제안만 만듭니다. attendees 는 초대할 구성원 username 목록입니다' +
-      '(search_members 결과, 추측 금지). 외부 이메일은 초대할 수 없고, M365 등 외부 캘린더에서 동기화된 일정은 그 캘린더에서 바꿔야 합니다. ' +
+      '(search_members 결과, 추측 금지). 외부 이메일은 초대할 수 없고, Outlook 과 동기화되는 일정은 캘린더 화면에서 직접 바꿔야 합니다. ' +
       'eventId 는 list_events/get_event 결과의 id 입니다. 승인 시 초대 알림이 갑니다.',
     inputSchema: proposeAddAttendeesInput,
     async handler(args) {
@@ -1267,7 +1279,7 @@ export function buildTools(
     name: 'propose_remove_attendee',
     description:
       '내가 만든 일정에서 참석자 한 명의 제거를 제안합니다. 직접 제거하지 않고 확인 카드용 제안만 만듭니다. username 은 get_event 의 참석자 중 한 명이어야 하며 ' +
-      '주최자 본인은 뺄 수 없습니다. 외부 캘린더에서 동기화된 일정은 그 캘린더에서 바꿔야 합니다.',
+      '주최자 본인은 뺄 수 없습니다. Outlook 과 동기화되는 일정은 캘린더 화면에서 직접 바꿔야 합니다.',
     inputSchema: proposeRemoveAttendeeInput,
     async handler(args) {
       const { eventId, username, summary } = proposeRemoveAttendeeInput.parse(args);
@@ -1613,13 +1625,18 @@ export function buildTools(
 
   // WP-1311: 반복 회차 전용 — 확인 카드로만 하던 작업을 카드 없이 바로 실행하는 도구. 입력은 대응 확인 카드와 같고(summary 만 없다),
   // 실행기에 넘기는 params 매핑(eventId·externalId·groupId → id)도 카드 도구와 같다. 서버 거절(4xx)은 사유 그대로 도구 오류가 되어 모델이 고친다.
-  function buildRecurringDirectActionTools(): McpTool[] {
+  function buildRecurringDirectActionTools(): GateableTool[] {
     const run = async (name: string, params: Record<string, unknown>) =>
       JSON.stringify({ ok: true, result: await client.executeAction(agentId, RECURRING_RUN_DIRECT_ACTIONS[name], params) });
     const sendMailInput = proposeSendMailInput.omit({ summary: true });
     const deleteEventInput = proposeDeleteEventInput.omit({ summary: true });
     const deleteContactInput = proposeDeleteContactInput.omit({ summary: true });
     const deleteUserGroupInput = proposeDeleteUserGroupInput.omit({ summary: true });
+    // 바로 실행과 사전검증이 같은 params 를 쓰게 eventId → id 매핑을 한곳에 둔다.
+    const deleteEventParams = (args: unknown) => {
+      const { eventId, ...rest } = deleteEventInput.parse(args);
+      return { id: eventId, ...rest };
+    };
     return [
       {
         name: 'send_mail',
@@ -1633,10 +1650,9 @@ export function buildTools(
         description:
           `일정을 바로 지웁니다(되돌릴 수 없음). 반복 일정은 scope 로 범위를 정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). ${DELETE_OCCURRENCE_RULE}`,
         inputSchema: deleteEventInput,
-        handler: async (args) => {
-          const { eventId, ...rest } = deleteEventInput.parse(args);
-          return run('delete_event', { id: eventId, ...rest });
-        },
+        handler: async (args) => run('delete_event', deleteEventParams(args)),
+        // WP-3603: Outlook 일정 삭제는 허락해도 늘 실패하므로 「지금 실행」이 묻기 전에 거른다.
+        beforePause: (args) => precheckAction(RECURRING_RUN_DIRECT_ACTIONS.delete_event, deleteEventParams(args)),
       },
       {
         name: 'delete_external_contact',
@@ -1718,9 +1734,10 @@ export function buildTools(
  * 되돌릴 수 없는 쓰기로 번지지 않게. 브리지가 없으면(호스트가 기록을 받을 수 없음) 실행하지 않고 멈추기만 한다(fail-closed).
  *
  * WP-3596: 멈추기 전에 입력을 검사한다 — 삭제 범위가 빠진 호출이 질문이 되면, 사람은 범위를 모른 채 허락하고 다음 실행이 범위를 마음대로 채운다.
+ * WP-3603: 도구에 beforePause 가 있으면 입력 검사 뒤에 부른다 — 서버가 거절할 쓰기는 묻지 않고 도구 오류로 돌린다. 허락된 호출은 거치지 않는다.
  */
 export function gateRecurringTestTools(
-  tools: McpTool[],
+  tools: GateableTool[],
   permits: readonly string[],
   hostBridge: HostBridge | undefined,
 ): McpTool[] {
@@ -1748,6 +1765,7 @@ export function gateRecurringTestTools(
         }
         // 틀린 입력은 정기 회차의 핸들러처럼 던져 모델이 고쳐 다시 부르게 한다. 기록에는 모델이 낸 인자를 그대로 남긴다.
         t.inputSchema.parse(args);
+        await t.beforePause?.(args);
         const params = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
         // opencode 는 HTTP 브리지라 기록이 호스트에 닿을 때까지 기다린다 — 실행이 끝난 뒤 닿으면 멈춘 쓰기가 보고에서 빠진다.
         await hostBridge?.onProposal({ actionType: t.name, summary: '', params });
