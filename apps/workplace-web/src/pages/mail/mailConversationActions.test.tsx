@@ -15,7 +15,7 @@ import type { MailMoveRequest, MailMoveResponse, MailServerFolder } from '@/type
 import type { EmailMessageSummary, MailConversationInfo } from '@/types/mailMessage'
 import type { MailListView } from '@/types/mailSettings'
 
-import { conversationSummary, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
+import { conversationSummary, detail, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
 import { createMailSettings } from '../../../e2e/factories/mailSettings.factory'
 
 afterEach(() => {
@@ -57,7 +57,7 @@ const ROWS = (group: EmailMessageSummary = rep()) => [
  * 대화로 묶기 메일 화면 — 옮기기·읽음·안 읽음·별표 요청을 기록하고, 목록은 서버처럼 옮겨진 메일을 빼고
  * 읽음·안 읽음 요청을 메일의 seen·대화의 안 읽음(대화 메일 중 안 읽은 것이 있는가)에 반영한다. 토스트 대기(5초)는 가상 시계로 넘긴다.
  */
-function renderConv(opts: { rows?: EmailMessageSummary[]; listView?: MailListView; path?: string; failUnread?: boolean } = {}) {
+function renderConv(opts: { rows?: EmailMessageSummary[]; listView?: MailListView; path?: string; failUnread?: boolean; thread?: EmailMessageSummary[] } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
   const rows = opts.rows ?? ROWS()
   const moved = new Set<number>()
@@ -102,6 +102,9 @@ function renderConv(opts: { rows?: EmailMessageSummary[]; listView?: MailListVie
       unreads.handler,
       flags.handler,
       lists.handler,
+      // 펼친 대화·연 메일 — 펼치거나 열 때만 부른다.
+      http.get('/api/v1/mail/messages/:id/conversation', () => HttpResponse.json(opts.thread ?? [])),
+      http.get('/api/v1/mail/messages/:id', ({ params }) => HttpResponse.json({ ...detail({ id: Number(params.id) }), seen: true })),
       http.get('/api/v1/mail/settings', () => HttpResponse.json(createMailSettings({ listView: opts.listView ?? 'CONVERSATION' }))),
       http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({ classificationActive: false }))),
       http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json(FOLDERS)),
@@ -372,4 +375,29 @@ test('안 읽은 메일만 — 묶음 읽음 전환이 실패하면 낙관적으
   expect(await screen.findByText('3통의 읽음 상태를 바꾸지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
   expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
+})
+
+test('WP-3560 묶음 행 보관 → 초점은 다음 행', async () => {
+  const { user } = renderConv()
+  await groupRow()
+  const button = screen.getByTestId('mail-row-archive-3')
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+})
+
+test('WP-3560 대표가 아닌 펼친 메일을 연 채 묶음 행 보관 → 상세가 닫히고 초점은 다음 행', async () => {
+  const thread = [3, 2, 1].map((id) => summary({ id, seen: true, subject: '견적 요청' }))
+  const { user, location } = renderConv({ thread })
+  await groupRow()
+  await user.click(screen.getByTestId('mail-conv-toggle-3'))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  await user.click(await within(children).findByTestId('mail-row-open-2'))
+  await screen.findByTestId('mail-detail')
+  const button = screen.getByTestId('mail-row-archive-3')
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  expect(location()).not.toContain('messageId=')
 })

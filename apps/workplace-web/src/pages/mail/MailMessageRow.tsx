@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom'
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { type RowLinkMenuAnchor, rowLinkMenuAnchorFromContextMenu } from '@/components/share/rowLinkMenuAnchor'
+import { preventHeldEnter } from '@/lib/busyControl'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { formatReceivedAt } from '@/lib/mailListTime'
 import { type MailMoveActions, toggleReadLabel } from '@/lib/mailMoveActions'
@@ -330,6 +331,8 @@ export function MessageRow({
             // WP-1325: 외부 메일은 이름 뒤에 「외부」를 붙여 화면 읽기 프로그램에도 태그와 같은 정보를 준다.
             aria-label={`${fromLabel}${m.externalSender ? ' (외부)' : ''} ${displaySubject}${m.confidential ? ' (기밀)' : ''}`}
             aria-current={open && !repCopy ? 'true' : undefined}
+            // WP-3560 앞 행의 「보관」 등에서 누르고 있던 Enter 의 자동 반복이, 초점을 이어받은 이 단추를 눌러 메일을 열지 않게 한다.
+            onKeyDown={preventHeldEnter}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
           >
             {/* WP-2742: 말줄임(truncate)으로 잘린 긴 이름의 뒷부분을 마우스를 올려 읽게 칸 글과 같은 title 을 붙인다. */}
