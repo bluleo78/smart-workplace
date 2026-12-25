@@ -12,6 +12,9 @@ import org.springframework.stereotype.Component;
 /**
  * 채널 권한 판정 일원화. 채널 역할(OWNER/ADMIN/MEMBER) + 시스템 ADMIN 오버라이드.
  *
+ * <p>시스템 ADMIN 오버라이드는 DM 에는 통하지 않는다(WP-3526) — 참여자만의 대화라 비참여 ADMIN 은 다른 비멤버처럼 404, 참여 중인 ADMIN 은 다른
+ * 참여자처럼 403 이다.
+ *
  * <p>비공개 채널 비멤버는 존재 은닉을 위해 404(ChannelNotFoundException)로 처리한다.
  */
 @Component
@@ -23,7 +26,7 @@ public class ChannelPermissions {
   private final PermissionChecker permissionChecker;
 
   /** 시스템 ADMIN 여부. */
-  public boolean isSystemAdmin(long userId) {
+  private boolean isSystemAdmin(long userId) {
     return permissionChecker.userHasRole(userId, "ADMIN");
   }
 
@@ -57,17 +60,25 @@ public class ChannelPermissions {
     return memberRepo.isMember(channelId, userId) || channelRepo.isPublicChannel(channelId);
   }
 
-  /** 관리 권한(OWNER/ADMIN 또는 시스템 ADMIN) 보장. */
+  /**
+   * 이 채널에서 시스템 ADMIN 우회가 통하는지 — 시스템 ADMIN 이고 DM 이 아닐 때만(WP-3526, 남의 대화를 지우거나 바꾸지 못하게). ADMIN 여부를 먼저
+   * 물어 일반 사용자 경로에 쿼리를 더하지 않는다.
+   */
+  private boolean hasAdminOverride(long channelId, long userId) {
+    return isSystemAdmin(userId) && !"DM".equals(channelRepo.findKind(channelId));
+  }
+
+  /** 관리 권한(OWNER/ADMIN, DM 이 아니면 시스템 ADMIN 도) 보장. */
   public void requireManage(long channelId, long userId, String action) {
-    if (isSystemAdmin(userId)) return;
+    if (hasAdminOverride(channelId, userId)) return;
     String role = memberRepo.findRole(channelId, userId).orElse(null);
     if ("OWNER".equals(role) || "ADMIN".equals(role)) return;
     throw denied(channelId, userId, role, action);
   }
 
-  /** 소유자 권한(OWNER 또는 시스템 ADMIN) 보장. */
+  /** 소유자 권한(OWNER, DM 이 아니면 시스템 ADMIN 도) 보장. */
   public void requireOwner(long channelId, long userId, String action) {
-    if (isSystemAdmin(userId)) return;
+    if (hasAdminOverride(channelId, userId)) return;
     String role = memberRepo.findRole(channelId, userId).orElse(null);
     if ("OWNER".equals(role)) return;
     throw denied(channelId, userId, role, action);
@@ -93,22 +104,23 @@ public class ChannelPermissions {
   }
 
   /**
-   * 비공개 채널(DM 포함)의 비멤버면 없는 채널과 같은 404 를 던진다. 던지지 않으면 호출자는 멤버이거나 공개 채널 비멤버이거나 시스템 ADMIN 이다. 나가기가 비공개
-   * 채널 비멤버에게 멱등 204 를 돌려 채널 id 존재가 드러나던 것을 막는다(WP-1402). 시스템 ADMIN 은 {@link #requireManage} 등 다른
-   * 경로에서도 비공개 채널을 볼 수 있으므로 숨기지 않는다 — 가려질 때만 ADMIN 여부를 물어 평소 경로에 쿼리를 더하지 않는다.
+   * 비공개 채널(DM 포함)의 비멤버면 없는 채널과 같은 404 를 던진다. 던지지 않으면 호출자는 멤버이거나 공개 채널 비멤버이거나 (DM 이 아닌 채널의) 시스템
+   * ADMIN 이다. 나가기가 비공개 채널 비멤버에게 멱등 204 를 돌려 채널 id 존재가 드러나던 것을 막는다(WP-1402). 시스템 ADMIN 은 {@link
+   * #requireManage} 등 다른 경로에서도 비공개 채널을 볼 수 있으므로 숨기지 않는다(DM 은 예외 — {@link #hasAdminOverride},
+   * WP-3526). 가려질 때만 ADMIN 여부를 물어 평소 경로에 쿼리를 더하지 않는다.
    */
   public void hideIfInvisibleNonMember(long channelId, long userId, String role) {
-    if (isHiddenFrom(channelId, role) && !isSystemAdmin(userId)) {
+    if (isHiddenFrom(channelId, role) && !hasAdminOverride(channelId, userId)) {
       throw new ChannelNotFoundException(channelId);
     }
   }
 
   /**
-   * 시스템 ADMIN 보장. 거절은 다른 권한 검사와 같은 {@link #denied} 규칙을 따른다(WP-1419) — 비공개 채널 비멤버에게는 없는 채널과 같은 404,
-   * 그 밖은 403. 그래서 채널 id 를 받는다.
+   * 시스템 ADMIN 보장(DM 은 ADMIN 이어도 거절, WP-3526). 거절은 다른 권한 검사와 같은 {@link #denied} 규칙을 따른다(WP-1419) —
+   * 비공개 채널 비멤버에게는 없는 채널과 같은 404, 그 밖은 403. 그래서 채널 id 를 받는다.
    */
   public void requireSystemAdmin(long channelId, long userId, String action) {
-    if (isSystemAdmin(userId)) return;
+    if (hasAdminOverride(channelId, userId)) return;
     throw denied(channelId, userId, memberRepo.findRole(channelId, userId).orElse(null), action);
   }
 

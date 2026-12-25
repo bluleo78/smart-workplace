@@ -59,8 +59,9 @@ public class ChannelMemberService {
   }
 
   /**
-   * 멤버 추가 — OWNER/ADMIN 또는 시스템 ADMIN. 직접 멤버(MEMBER)로 넣는다(idempotent). 부서로 이미 들어와 있으면 행을 새로 만들지 않고
-   * 직접 멤버로 고정한다 — 역할·읽은 위치 그대로(WP-1058). 개인 제외(내보냈거나 나간 기록)가 있으면 지운다 — 다시 초대한 사람은 부서 판정에서도 다시 들어온다.
+   * 멤버 추가 — OWNER/ADMIN 또는 시스템 ADMIN(DM 제외, WP-3526). 직접 멤버(MEMBER)로 넣는다(idempotent). 부서로 이미 들어와
+   * 있으면 행을 새로 만들지 않고 직접 멤버로 고정한다 — 역할·읽은 위치 그대로(WP-1058). 개인 제외(내보냈거나 나간 기록)가 있으면 지운다 — 다시 초대한 사람은
+   * 부서 판정에서도 다시 들어온다.
    */
   @Transactional
   public void add(long callerId, long channelId, long targetUserId) {
@@ -142,7 +143,7 @@ public class ChannelMemberService {
         channelId, callerId, memberRepo.findRole(channelId, callerId).orElse(null));
     // 나갈 수 있는지(멤버인가·OWNER 인가)를 잠근 뒤에 판정한다 — 그사이 부서로 들어온 사람의 나가기가 「이미 비멤버」로 끝나지 않게(WP-1186).
     lockExisting(channelId);
-    // 이미 비멤버 — 공개 채널 비멤버(와 시스템 ADMIN)에게만 멱등. 비공개·DM 비멤버는 위에서 404(WP-1402).
+    // 이미 비멤버 — 공개 채널 비멤버(와 DM 이 아닌 채널의 시스템 ADMIN)에게만 멱등. 비공개·DM 비멤버는 위에서 404(WP-1402).
     if (!checkLeave(callerId, channelId)) return;
     memberRepo.remove(channelId, callerId);
     excludeIfCovered(channelId, callerId);
@@ -156,8 +157,8 @@ public class ChannelMemberService {
 
   /**
    * 나가기 사전검증(#860) — 확인 카드 dry-run 이 {@link #leave} 와 같은 {@link #checkLeave} 를 쓴다. 실행은 공개 채널 비멤버(와
-   * 시스템 ADMIN)여도 성공(idempotent)이지만 그런 카드는 아무 효과가 없으므로 사전검증에서만 사유와 함께 거절한다. 비공개·DM 채널 비멤버는 없는 채널과 같은
-   * 404 다(WP-1402).
+   * DM 이 아닌 채널의 시스템 ADMIN)여도 성공(idempotent)이지만 그런 카드는 아무 효과가 없으므로 사전검증에서만 사유와 함께 거절한다. 비공개·DM 채널
+   * 비멤버는 없는 채널과 같은 404 다(WP-1402).
    */
   @Transactional(readOnly = true)
   public void validateLeavable(long callerId, long channelId) {
@@ -259,8 +260,9 @@ public class ChannelMemberService {
   }
 
   // DM(kind=DM) 채널은 생성 시 고정된 참여자 구성 — 이후 멤버 추가/제거/역할변경을 서비스 레이어에서 하드 차단한다.
-  // 시스템 ADMIN 오버라이드(ChannelPermissions.requireManage)도 예외 없이 막는다 — 무음 멤버 추가로 추가 이전
-  // 전체 대화 이력이 새 참여자에게 노출되는 사고를 방지(#704). 그룹 DM 확장이 필요해지면 별도의 명시적·감사되는
+  // 비참여 시스템 ADMIN 은 앞선 권한 검사(ChannelPermissions)에서 이미 404 이고(WP-3526), 참여자는 보통 MEMBER 라 같은 검사에서
+  // 403 으로 걸린다. 그래서 이 검사는 DM 멤버가 관리 역할을 갖게 된 경우에만 쓰이는 방어용이지만 남긴다 — 무음 멤버 추가로 추가 이전 전체 대화 이력이 새
+  // 참여자에게 노출되는 사고를 방지(#704). 그룹 DM 확장이 필요해지면 별도의 명시적·감사되는
   // 엔드포인트/플로우로 분리해야 한다(DmService.createOrGet 은 생성 시점에만 memberRepo.add 를 직접 호출하며 이
   // 가드 대상이 아니다).
   private void requireNotDm(long callerId, long channelId, String action) {

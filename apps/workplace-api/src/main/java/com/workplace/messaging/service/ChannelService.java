@@ -122,7 +122,10 @@ public class ChannelService {
     changeNotifier.membershipChanged(channelId, callerId, Set.of());
   }
 
-  /** 이름 변경 — OWNER/ADMIN 또는 시스템 ADMIN. 바꾸는 사람이 볼 수 있는 활성 채널 이름과는 겹칠 수 없다(#688·WP-590). */
+  /**
+   * 이름 변경 — OWNER/ADMIN 또는 시스템 ADMIN(DM 제외, WP-3526). 바꾸는 사람이 볼 수 있는 활성 채널 이름과는 겹칠 수
+   * 없다(#688·WP-590).
+   */
   @Transactional
   public ChannelResponse rename(long callerId, long channelId, String rawName) {
     String name = normalizeName(rawName);
@@ -145,7 +148,7 @@ public class ChannelService {
     return renamed;
   }
 
-  /** 아카이브 — OWNER 또는 시스템 ADMIN. */
+  /** 아카이브 — OWNER 또는 시스템 ADMIN(DM 제외, WP-3526). */
   @Transactional
   public void archive(long callerId, long channelId) {
     ensureExists(channelId);
@@ -155,14 +158,14 @@ public class ChannelService {
     notifyChannelUpdated(channelId, callerId);
   }
 
-  /** 아카이브 해제 — OWNER 또는 시스템 ADMIN. 이름은 그대로 둔다. */
+  /** 아카이브 해제 — OWNER 또는 시스템 ADMIN(DM 제외, WP-3526). 이름은 그대로 둔다. */
   @Transactional
   public void unarchive(long callerId, long channelId) {
     unarchive(callerId, channelId, null);
   }
 
   /**
-   * 아카이브 해제 — OWNER 또는 시스템 ADMIN. {@code rawName} 이 있으면 그 이름으로 바꾸며 해제한다(WP-1084).
+   * 아카이브 해제 — OWNER 또는 시스템 ADMIN(DM 제외, WP-3526). {@code rawName} 이 있으면 그 이름으로 바꾸며 해제한다(WP-1084).
    *
    * <p>보관한 채널의 이름은 새 채널이 다시 쓸 수 있고(#688), 보관 중에는 이름을 바꿀 수 없다(WP-508). 그래서 같은 이름의 채널이 새로 생기면 원래 채널은
    * 해제도 이름 바꾸기도 못 하는 막다른 길이었다. 이름이 겹치면 사유 코드로 알려 웹이 새 이름을 받게 하고, 받은 이름으로 바꾸기와 해제를 한 번에 한다(보관 중 읽기
@@ -199,7 +202,7 @@ public class ChannelService {
     notifyChannelUpdated(channelId, callerId);
   }
 
-  /** 하드 삭제 — 시스템 ADMIN 만. */
+  /** 하드 삭제 — 시스템 ADMIN 만. DM 은 ADMIN 도 지울 수 없다(WP-3526). */
   @Transactional
   public void hardDelete(long callerId, long channelId) {
     ensureExists(channelId);

@@ -85,7 +85,7 @@ public class ChannelController {
     return ResponseEntity.noContent().build();
   }
 
-  /** 하드 삭제(시스템 ADMIN). */
+  /** 하드 삭제(시스템 ADMIN, DM 제외 — WP-3526). */
   @DeleteMapping("/channels/{id}")
   public ResponseEntity<Void> delete(
       @AuthenticationPrincipal Long callerId, @PathVariable("id") long channelId) {

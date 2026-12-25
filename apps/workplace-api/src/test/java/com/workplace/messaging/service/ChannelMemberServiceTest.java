@@ -329,11 +329,11 @@ class ChannelMemberServiceTest extends IntegrationTestBase {
   }
 
   /**
-   * DM(kind=DM) 채널은 생성 시 고정된 참여자 구성 — 이후 add/remove/updateRole 이 모두 차단되어야 한다. 시스템 ADMIN 오버라이드조차 예외
-   * 없이 막혀야 함을 검증한다(#704: 무음 멤버 추가로 추가 이전 대화 이력이 노출되는 사고 방지).
+   * DM(kind=DM) 채널은 생성 시 고정된 참여자 구성 — 이후 add/remove/updateRole 이 모두 차단되어야 한다(#704: 무음 멤버 추가로 추가 이전
+   * 대화 이력이 노출되는 사고 방지). 비참여 시스템 ADMIN 에게는 없는 방과 같은 404 다(WP-3526).
    */
   @Test
-  void add_onDmChannel_forbidden_evenForSystemAdmin() {
+  void add_onDmChannel_hiddenFromNonParticipantSystemAdmin() {
     long a = seedUser();
     long b = seedUser();
     long thirdParty = seedUser();
@@ -341,32 +341,49 @@ class ChannelMemberServiceTest extends IntegrationTestBase {
     long dmChannelId = dmService.createOrGet(a, List.of(b)).dm().id();
 
     assertThatThrownBy(() -> memberService.add(sysAdmin, dmChannelId, thirdParty))
-        .isInstanceOf(ChannelForbiddenException.class);
+        .isInstanceOf(ChannelNotFoundException.class);
     assertThat(memberRepo.isMember(dmChannelId, thirdParty)).isFalse();
     // 기존 2인 참여자 구성도 그대로 유지되어야 한다.
     assertThat(memberRepo.listMembers(dmChannelId)).hasSize(2);
   }
 
   @Test
-  void remove_onDmChannel_forbidden_evenForSystemAdmin() {
+  void remove_onDmChannel_hiddenFromNonParticipantSystemAdmin() {
     long a = seedUser();
     long b = seedUser();
     long sysAdmin = seedAdminUser();
     long dmChannelId = dmService.createOrGet(a, List.of(b)).dm().id();
 
     assertThatThrownBy(() -> memberService.remove(sysAdmin, dmChannelId, b))
-        .isInstanceOf(ChannelForbiddenException.class);
+        .isInstanceOf(ChannelNotFoundException.class);
     assertThat(memberRepo.isMember(dmChannelId, b)).isTrue();
   }
 
   @Test
-  void updateRole_onDmChannel_forbidden_evenForSystemAdmin() {
+  void updateRole_onDmChannel_hiddenFromNonParticipantSystemAdmin() {
     long a = seedUser();
     long b = seedUser();
     long sysAdmin = seedAdminUser();
     long dmChannelId = dmService.createOrGet(a, List.of(b)).dm().id();
 
     assertThatThrownBy(() -> memberService.updateRole(sysAdmin, dmChannelId, b, "OWNER"))
+        .isInstanceOf(ChannelNotFoundException.class);
+  }
+
+  /** DM 참여자 본인도 멤버 구성은 바꿀 수 없다 — 존재를 아는 사람이라 403. */
+  @Test
+  void dmParticipants_cannotManageMembers() {
+    long a = seedUser();
+    long b = seedUser();
+    long thirdParty = seedUser();
+    long dmChannelId = dmService.createOrGet(a, List.of(b)).dm().id();
+
+    assertThatThrownBy(() -> memberService.add(a, dmChannelId, thirdParty))
         .isInstanceOf(ChannelForbiddenException.class);
+    assertThatThrownBy(() -> memberService.remove(a, dmChannelId, b))
+        .isInstanceOf(ChannelForbiddenException.class);
+    assertThatThrownBy(() -> memberService.updateRole(a, dmChannelId, b, "OWNER"))
+        .isInstanceOf(ChannelForbiddenException.class);
+    assertThat(memberRepo.listMembers(dmChannelId)).hasSize(2);
   }
 }
