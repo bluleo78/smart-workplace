@@ -1772,3 +1772,16 @@ describe('페이지 삭제 뒤 포커스(WP-3156)', () => {
     await waitFor(() => expect(document.activeElement).toBe(more))
   })
 })
+
+// WP-3534: 깊은 단계에서도 제목 자리가 남게 들여쓰기는 depth 4(64px)에서 멈춘다 — 단계는 aria-level 이 그대로 알린다.
+test('5단계부터는 들여쓰기가 64px 에서 멈추고 aria-level 은 실제 단계다', async () => {
+  const chain = Array.from({ length: 6 }, (_, i) =>
+    wikiPageSummary({ id: i + 1, parentId: i === 0 ? null : i, title: `${i + 1}단계`, position: 0 }),
+  )
+  open({ tree: () => chain })
+  // 행 본문 = 행 루트의 첫 자식 div(들여쓰기를 주는 곳).
+  const body = async (id: number) => (await screen.findByTestId(`wiki-tree-row-${id}`)).querySelector<HTMLElement>(':scope > div')!
+  expect((await body(5)).style.paddingLeft).toBe('64px')
+  expect((await body(6)).style.paddingLeft).toBe('64px')
+  expect(screen.getByTestId('wiki-tree-row-6')).toHaveAttribute('aria-level', '6')
+})

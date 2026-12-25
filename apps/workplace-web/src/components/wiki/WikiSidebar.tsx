@@ -57,7 +57,7 @@ import { pickFocusAfterDelete } from '@/lib/wikiDeleteFocus'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
-import { childrenByParent, groupDateChildren, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, visibleChildLimit } from '@/lib/wikiTree'
+import { childrenByParent, groupDateChildren, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, TREE_INDENT, visibleChildLimit } from '@/lib/wikiTree'
 
 import { useDeletePage, useDeleteSpace, useMovePage } from '../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
@@ -88,9 +88,6 @@ import { WikiSpaceMemberDialog } from './WikiSpaceMemberDialog'
 import { canEditWikiSpace, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
 import { WikiSpaceUnavailableState } from './WikiSpaceUnavailableState'
 import { WikiTreeRow } from './WikiTreeRow'
-
-// 들여쓰기 1단계 폭(px). 투영(projection) 시 가로 오프셋을 이 값으로 나눠 depth 변화를 계산한다.
-const INDENT = 16
 
 // 다른 스페이스로 옮길 때 새 부모의 맨 아래를 뜻하는 position — 서버가 범위를 넘으면 맨 끝으로 맞춘다.
 const MOVE_TO_END = 1_000_000
@@ -553,7 +550,7 @@ export function WikiSidebar({
   // 드래그 중 active 행에 적용할 투영(depth/parentId). 정지 시 null.
   const projected = useMemo(() => {
     if (activeId != null && overId != null) {
-      return getProjection(dndItems, activeId, overId, offsetLeft, INDENT)
+      return getProjection(dndItems, activeId, overId, offsetLeft, TREE_INDENT)
     }
     return null
   }, [dndItems, activeId, overId, offsetLeft])
@@ -565,7 +562,7 @@ export function WikiSidebar({
       announcements: wikiDndAnnouncements(
         (id) => titleOf(Number(id)),
         (activeId, overId) => {
-          const projection = getProjection(dndItems, Number(activeId), Number(overId), offsetLeft, INDENT)
+          const projection = getProjection(dndItems, Number(activeId), Number(overId), offsetLeft, TREE_INDENT)
           if (!projection) return null
           // 날짜 묶음 부모 안에서 같은 부모로 놓으면 드롭 처리(handleDragEnd)가 요청을 보내지 않는다 — 안내도 제자리라고 읽는다(WP-2527).
           const current = dndItems.find((i) => i.id === Number(activeId))
@@ -726,7 +723,7 @@ export function WikiSidebar({
     const oId = Number(over.id)
     // 종료 시점은 event.delta 로 오프셋을 직접 계산(상태 stale 회피).
     // #760 배열은 투영·index 계산 모두 dndItems(후손 제외) 로 통일한다.
-    const projection = getProjection(dndItems, aId, oId, delta.x, INDENT)
+    const projection = getProjection(dndItems, aId, oId, delta.x, TREE_INDENT)
     if (!projection) return
     const { parentId } = projection
 

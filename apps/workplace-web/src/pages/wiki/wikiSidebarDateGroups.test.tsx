@@ -199,3 +199,26 @@ test('묶음 행·더 보기 행도 목록 항목이고 화면 단계대로 aria
   expect(level(screen.getByTestId('wiki-tree-row-1012'))).toBe('4')
   expect(level(screen.getByTestId('wiki-tree-show-more-m:1:2026-12'))).toBe('4')
 })
+
+// WP-3534: 들여쓰기는 depth 4(64px)에서 멈추지만 aria-level 은 실제 단계를 알린다 — 묶음·더 보기 행도 페이지 행과 같은 줄에 선다.
+test('깊은 자리의 묶음 행·더 보기 행도 들여쓰기는 64px 에서 멈추고 aria-level 은 실제 단계다', async () => {
+  // 「일기」(id 1) 위에 부모 4개를 겹쳐 「일기」를 depth 4 에 둔다 — 연 묶음 5 · 월 묶음 6 · 더 보기 7.
+  const pages = () => [
+    ...Array.from({ length: 4 }, (_, i) =>
+      wikiPageSummary({ id: 501 + i, parentId: i === 0 ? null : 500 + i, title: `상위 ${i + 1}`, position: 0 }),
+    ),
+    ...bigTree().map((p) => (p.id === 1 ? { ...p, parentId: 504 } : p)),
+  ]
+  open(pages)
+  const year = await screen.findByTestId('wiki-tree-group-y:1:2026')
+  const rows = [
+    { el: year, level: '6' },
+    { el: screen.getByTestId('wiki-tree-group-m:1:2026-12'), level: '7' },
+    { el: await screen.findByTestId('wiki-tree-show-more-m:1:2026-12'), level: '8' },
+  ]
+  for (const { el, level } of rows) {
+    const item = el.closest<HTMLElement>('[role=listitem]')!
+    expect(item).toHaveAttribute('aria-level', level)
+    expect(item.style.paddingLeft).toBe('64px')
+  }
+})
