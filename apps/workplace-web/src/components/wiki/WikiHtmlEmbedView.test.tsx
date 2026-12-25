@@ -9,6 +9,7 @@ import { type RefObject, useEffect } from 'react'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS } from '@/hooks/useHtmlTextEdit'
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { IN_PROGRESS_POLLS } from '@/lib/driveSummary'
 import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
@@ -21,7 +22,7 @@ import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAi
 import { HTML_EMBED_DEFAULT_HEIGHT, HTML_EMBED_HEIGHT_SCRIPT, HTML_EMBED_MAX_HEIGHT } from './wikiHtmlEmbedFrame'
 import { HIGHLIGHT_MAX_CHARS } from './wikiHtmlEmbedHighlight'
 import { insertHtmlEmbed } from './wikiHtmlEmbedNode'
-import { PREVIEW_DEBOUNCE_MS, REMOTE_PREVIEW_DEBOUNCE_MS, TEXT_EDIT_CONFLICT_MESSAGE } from './WikiHtmlEmbedView'
+import { PREVIEW_DEBOUNCE_MS, REMOTE_PREVIEW_DEBOUNCE_MS, TEXT_EDIT_CONFLICT_MESSAGE, TEXT_EDIT_RELOADED_MESSAGE, TEXT_EDIT_UNANSWERED_MESSAGE } from './WikiHtmlEmbedView'
 import { HTML_IMPORT_MAX_BYTES } from './wikiHtmlImportInsert'
 import { wikiRenderExtensions } from './wikiRenderExtensions'
 import { WikiRevisionPreview } from './WikiRevisionPreview'
@@ -29,7 +30,7 @@ import { WikiRevisionPreview } from './WikiRevisionPreview'
 // 크기 초과 안내(toast.error)·글자 고치기 충돌 알림(toast.info)을 확인하려고 sonner 의 toast 만 바꾼다.
 vi.mock('sonner', async (importOriginal) => ({
   ...(await importOriginal<typeof import('sonner')>()),
-  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
 }))
 
 const SOURCE = '<canvas id="c"></canvas>\n\n<script>document.title = "</scr" + "ipt>"</script>'
@@ -675,6 +676,12 @@ const sendEdit = (iframe: HTMLIFrameElement, data: Record<string, unknown>) =>
       new MessageEvent('message', { data: { type: 'wp-html-edit', token: editTokenOf(iframe), ...data }, source: iframe.contentWindow }),
     )
   })
+/** 지금 iframe 이 받은 마지막 flush 의 번호 — 「완료」의 답(flushed)에 싣는다. */
+const lastFlushId = (postSpy: { mock: { calls: unknown[][] } }) =>
+  postSpy.mock.calls
+    .map(([data]) => data as { cmd?: string; id?: number })
+    .filter((d) => d.cmd === 'flush')
+    .at(-1)!.id!
 
 // WP-1309 — 「글자 고치기」. iframe 안 클릭·서식·붙여넣기는 E2E(@input)가 보고, 여기서는 부모 쪽 배선을 본다:
 // 켜면 번호를 단 소스 + 글자 고치기 스크립트로 iframe 을 다시 띄우고, 받은 고친 것을 소스에 한 거래로 되돌리며, 동료가 소스를 바꿨으면 덮지 않고 끝낸다.
@@ -724,7 +731,11 @@ describe('HTML 블록 글자 고치기', () => {
     const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
     fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
     expect(postSpy).toHaveBeenCalledWith({ type: 'wp-html-edit', token: editTokenOf(iframe), cmd: 'flush', id: expect.any(Number) }, '*')
-    sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${indexOf(iframe, 'h1')}`, html: '3분기 회고 <b>(최종)</b>' }] })
+    sendEdit(iframe, {
+      event: 'edits',
+      items: [{ ref: `s:${indexOf(iframe, 'h1')}`, html: '3분기 회고 <b>(최종)</b>' }],
+      flushed: lastFlushId(postSpy),
+    })
     await waitFor(() => expect(screen.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false'))
     await waitFor(() => expect(frame().getAttribute('srcdoc')).toContain('3분기 회고 <b>(최종)</b></h1>'))
     // 번호 속성이 없다(고르기 스크립트가 걷을 표지 이름 목록 글자는 늘 있다).
@@ -830,6 +841,7 @@ describe('HTML 블록 글자 고치기', () => {
     await startTextEdit()
     editHeading('받은 고침')
     vi.mocked(toast.info).mockClear()
+    vi.mocked(toast.warning).mockClear()
     fireEvent.click(textEditButton()) // flush 답은 보내지 않는다
     resize()
     // 다시 띄우며 기다리던 flush 를 바로 풀어 준다 — 시간 초과(500ms)를 기다리지 않는다.
@@ -837,6 +849,188 @@ describe('HTML 블록 글자 고치기', () => {
     expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
     expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
     expect(toast.info).not.toHaveBeenCalled() // 충돌이 아니라 정상 완료
+    // 옛 창의 답은 오지 않으니 끝내되 확인해 달라고 알린다(WP-3588).
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(TEXT_EDIT_RELOADED_MESSAGE, expect.anything())
+  })
+
+  /** 블록을 띄우고 내릴 수 있게 render 결과와 편집기를 함께 돌려준다. */
+  const mountUnmountable = async (markdown = TEXT_BODY) => {
+    let ed: Editor | null = null
+    const view = render(<Body markdown={markdown} editable onEditor={(e) => (ed = e)} />)
+    await waitFor(() => expect(ed).not.toBeNull())
+    return { ed: ed!, unmount: view.unmount }
+  }
+  /** 「완료」를 눌렀지만 문서가 답하지 않아 알림이 뜰 때까지 기다린다. */
+  const waitForUnanswered = () =>
+    waitFor(() => expect(toast.warning).toHaveBeenCalledWith(TEXT_EDIT_UNANSWERED_MESSAGE, expect.anything()), { timeout: 3000 })
+
+  it('친 직후 노트를 떠나도 방금 친 글자까지 소스에 들어간다(WP-3588)', async () => {
+    const { ed, unmount } = await mountUnmountable()
+    await startTextEdit()
+    editHeading('회고 가')
+    // 이어 친 글자 — 부모 훅이 아직 모으는 중이라 소스에는 없다.
+    editHeading('회고 가나다')
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가')])
+    unmount()
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+  })
+
+  it('같은 소스의 블록이 앞에 있어도 떠날 때 고친 블록만 바뀐다(WP-3588)', async () => {
+    const block = ['```html-embed', TEXT_SOURCE, '```'].join('\n')
+    const { ed, unmount } = await mountUnmountable([block, '', block].join('\n'))
+    const second = () => screen.getAllByTestId('wiki-html-embed-frame')[1] as HTMLIFrameElement
+    await waitFor(() => expect(screen.getAllByTestId('wiki-html-embed-text-edit')).toHaveLength(2))
+    fireEvent.click(screen.getAllByTestId('wiki-html-embed-text-edit')[1])
+    await waitFor(() => expect(editTokenOf(second())).toBeTruthy())
+    for (const title of ['회고 가', '회고 가나다']) {
+      sendEdit(second(), { event: 'edits', items: [{ ref: 's:' + indexOf(second(), 'h1'), html: title }] })
+    }
+    unmount()
+    expect(embedSources(ed)).toEqual([TEXT_SOURCE, headingReplaced('회고 가나다')])
+  })
+
+  it('친 직후 편집할 수 없게 돼도 방금 친 글자까지 소스에 들어간다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 가')
+    editHeading('회고 가나다')
+    act(() => ed.setEditable(false))
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+    act(() => ed.setEditable(true))
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(frame().getAttribute('srcdoc')).toContain('회고 가나다</h1>')
+  })
+
+  it('모으는 중에 동료가 고친 뒤 떠나면 덮지 않고 알린다(WP-3588)', async () => {
+    const { ed, unmount } = await mountUnmountable()
+    await startTextEdit()
+    editHeading('내 가')
+    editHeading('내 가나다')
+    vi.mocked(toast.info).mockClear()
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + headingReplaced('내 가').length))
+    })
+    unmount()
+    expect(embedSources(ed)).toEqual([headingReplaced('내 가') + '<p>동료</p>'])
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(TEXT_EDIT_CONFLICT_MESSAGE)
+  })
+
+  it('모으는 중에 블록이 지워지면 아무것도 쓰지 않는다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 가')
+    editHeading('회고 가나다')
+    vi.mocked(toast.info).mockClear()
+    act(() => {
+      const at = embedTextPos(ed) - 1
+      ed.view.dispatch(ed.state.tr.delete(at, at + ed.state.doc.nodeAt(at)!.nodeSize))
+    })
+    expect(embedSources(ed)).toEqual([])
+    expect(ed.getText()).not.toContain('회고 가나다')
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('문서가 답하지 않으면 끝내지 않고 알리고, 답하면 다시 눌러 끝낸다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const iframe = await startTextEdit()
+    editHeading('회고 가')
+    vi.mocked(toast.warning).mockClear()
+    vi.mocked(toast.dismiss).mockClear()
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    fireEvent.click(textEditButton())
+    await waitForUnanswered()
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(TEXT_EDIT_UNANSWERED_MESSAGE, {
+      id: expect.any(String),
+      duration: 10_000,
+      action: { label: '그대로 마치기', onClick: expect.any(Function) },
+    })
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(textEditButton())
+    sendEdit(frame(), {
+      event: 'edits',
+      items: [{ ref: 's:' + indexOf(frame(), 'h1'), html: '회고 가나다' }],
+      flushed: lastFlushId(postSpy),
+    })
+    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'))
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+    expect(toast.dismiss).toHaveBeenCalledWith(vi.mocked(toast.warning).mock.calls[0][1]!.id)
+  })
+
+  it('답하지 않을 때 알림의 「그대로 마치기」로 끝낼 수 있다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('받은 고침')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton())
+    await waitForUnanswered()
+    const { action } = vi.mocked(toast.warning).mock.calls[0][1] as unknown as { action: { onClick: () => void } }
+    act(() => action.onClick())
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
+  })
+
+  it('「AI로 고치기」도 문서가 답하지 않으면 칸을 열지 않는다(WP-3588)', async () => {
+    render(
+      <WikiHtmlEmbedAiProvider value={{ pageId: 7, commit: async () => true }}>
+        <Body markdown={TEXT_BODY} editable />
+      </WikiHtmlEmbedAiProvider>,
+    )
+    await screen.findByTestId('wiki-html-embed-text-edit')
+    await startTextEdit()
+    editHeading('회고 가')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-toggle'))
+    await waitForUnanswered()
+    expect(screen.queryByTestId('wiki-html-embed-ai')).not.toBeInTheDocument()
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('문서가 스스로 다른 화면으로 바뀌었으면 답이 없어도 끝난다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    sendEdit(frame(), { event: 'ready' })
+    editHeading('받은 고침')
+    fireEvent.load(frame())
+    sendEdit(frame(), { event: 'leave' })
+    fireEvent.load(frame())
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton())
+    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'), { timeout: 3000 })
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
+  })
+
+  it('답을 기다리는 사이 동료 편집으로 끝나거나 화면을 떠나면 경고하지 않는다(WP-3588)', async () => {
+    const { ed, unmount } = await mountUnmountable()
+    await startTextEdit()
+    editHeading('내 가')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton()) // flush 답은 보내지 않는다
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + headingReplaced('내 가').length))
+    })
+    // 다음 입력이 동료 편집을 알아채 끝낸다.
+    editHeading('내 가나')
+    resize()
+    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'))
+    await startTextEdit()
+    editHeading('받은 고침')
+    fireEvent.click(textEditButton())
+    unmount()
+    await act(async () => new Promise((resolve) => setTimeout(resolve, HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS + 100)))
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('답을 기다리는 사이 편집이 꺼지면 경고하지 않는다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('받은 고침')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton()) // flush 답은 보내지 않는다
+    act(() => ed.setEditable(false))
+    await act(async () => {})
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
   })
 
   it('폭이 바뀐 뒤에도 높이 보고와 고른 요소를 이어 받는다(WP-3488)', async () => {
@@ -1392,11 +1586,12 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
       })) as HTMLIFrameElement
       // 번호는 켤 때 한 번 읽는다 — 끝낸 뒤에는 iframe 이 번호 없는 문서로 바뀐다.
       const ref = indexOf(iframe, 'h1')
-      const send = () => sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${ref}`, html: '고친 제목' }] })
-      send()
+      const edits = { event: 'edits', items: [{ ref: `s:${ref}`, html: '고친 제목' }] }
+      sendEdit(iframe, edits)
       // 완료 — flush 답까지 보낸다. 시간은 흘리지 않아 늦춘 미리보기는 아직 옛 소스다.
+      const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
       fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
-      send()
+      sendEdit(iframe, { ...edits, flushed: lastFlushId(postSpy) })
       await waitFor(() => expect(screen.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false'))
       await turnOn(bar)
       act(() => {

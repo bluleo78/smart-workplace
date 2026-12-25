@@ -68,6 +68,10 @@ vi.mock('@hocuspocus/provider', () => {
     isSynced = false
     disconnectCalls = 0
     connectCalls = 0
+    forceSyncCalls = 0
+    forceSync() {
+      this.forceSyncCalls += 1
+    }
     private listeners = new Map<string, Set<(...args: unknown[]) => void>>()
     constructor(config: { name: string; token: () => Promise<string>; document: { clientID: number } }) {
       this.configuration = { ...config, websocketProvider: new FakeSocket() }
@@ -144,6 +148,7 @@ type Fake = {
   isSynced: boolean
   disconnectCalls: number
   connectCalls: number
+  forceSyncCalls: number
   emit: (event: string, ...args: unknown[]) => void
   configuration: {
     token: () => Promise<string>
@@ -319,6 +324,19 @@ describe('collab session cache', () => {
     expect(a.getState().serverReadOnly).toBe(true)
     fake(a).emit('stateless', { payload: '{"type":"collab:role","role":"EDITOR"}' })
     expect(a.getState().serverReadOnly).toBe(false)
+  })
+
+  // 읽기 전용인 동안 버려진 입력 뒤로는 서버가 이어진 입력을 반영하지 못한다 — 편집 역할이 돌아올 때만 다시 맞춘다(WP-3588).
+  it('resyncs once when the edit role comes back', () => {
+    const a = acquireCollabSession(10)
+    goLive(a)
+    const role = (r: string) => fake(a).emit('stateless', { payload: JSON.stringify({ type: 'collab:role', role: r }) })
+    role('EDITOR')
+    role('VIEWER')
+    expect(fake(a).forceSyncCalls).toBe(0)
+    role('EDITOR')
+    role('OWNER')
+    expect(fake(a).forceSyncCalls).toBe(1)
   })
 
   // 4403 — 삭제됐거나 권한이 없다. 재연결을 멈추고 종단 상태로 두며 캐시에서 재사용하지 않는다.

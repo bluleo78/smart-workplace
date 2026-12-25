@@ -5,7 +5,7 @@
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps, useEditorState } from '@tiptap/react'
 import { Code2, Crosshair, MoreHorizontal, Type, X } from 'lucide-react'
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 
@@ -15,6 +15,7 @@ import { useDebounceValue } from '@/hooks/useDebounceValue'
 import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
 import { useHtmlFrameReload } from '@/hooks/useHtmlFrameReload'
 import type { HtmlPicker } from '@/hooks/useHtmlPicker'
+import { useLatest } from '@/hooks/useLatest'
 import { pickedLabel } from '@/lib/htmlPicker'
 import type { HtmlTextEdit } from '@/lib/htmlTextEditSource'
 import { isMacLike } from '@/lib/platform'
@@ -45,17 +46,22 @@ export const REMOTE_PREVIEW_DEBOUNCE_MS = 2000
 /**
  * 편집 가능 여부를 따라간다 — 편집기 setEditable 은 거래 없이 'update' 이벤트만 내므로 그때 다시 읽는다.
  * view.editable 을 본다: 첫 그리기 때 editor.isEditable 은 view 가 정해지기 전이라 거짓일 수 있다(wikiStyleNode 와 같은 이유).
+ * 편집할 수 없게 되면 상태를 바꾸기 전에 onLost 를 부른다 — 편집 중인 화면이 아직 그대로일 때 마무리한다(WP-3588).
  */
-function useViewEditable({ editor, view }: Pick<ReactNodeViewProps, 'editor' | 'view'>): boolean {
+function useViewEditable({ editor, view }: Pick<ReactNodeViewProps, 'editor' | 'view'>, onLost: () => void): boolean {
   const [editable, setEditable] = useState(() => view.editable)
+  const onLostRef = useLatest(onLost)
   useEffect(() => {
-    const sync = () => setEditable(view.editable)
+    const sync = () => {
+      if (!view.editable) onLostRef.current()
+      setEditable(view.editable)
+    }
     sync()
     editor.on('update', sync)
     return () => {
       editor.off('update', sync)
     }
-  }, [editor, view])
+  }, [editor, view, onLostRef])
   return editable
 }
 
@@ -96,6 +102,12 @@ const KEY_HINT = htmlEmbedKeyHint(isMacLike())
 /** 글자 고치기 중 동료가 블록 소스를 바꿨을 때 알림 — 그 전에 고친 글자는 이미 들어갔고, 막 친 글자만 들어가지 못했다. */
 export const TEXT_EDIT_CONFLICT_MESSAGE = '다른 사람이 이 블록을 고쳐 글자 고치기를 마쳤습니다 — 그 전에 고친 글자는 반영되어 있어요'
 
+/** 「완료」를 눌렀는데 블록 문서가 답하지 않을 때 알림 — 글자 고치기를 끝내지 않는다(WP-3588). */
+export const TEXT_EDIT_UNANSWERED_MESSAGE = '문서가 응답하지 않아 마지막으로 고친 글자를 받지 못했습니다. 잠시 뒤 다시 눌러 주세요'
+
+/** 답을 기다리는 사이 블록 문서가 다시 열려 끝낼 때 알림 — 옛 창의 답은 오지 않는다(WP-3588). */
+export const TEXT_EDIT_RELOADED_MESSAGE = '문서가 다시 열려 마지막으로 고친 글자가 빠졌을 수 있습니다. 내용을 확인해 주세요'
+
 /** 블록 대화상자 종류 — 「다시 올리기」·「크게 보기」. */
 type EmbedDialog = 'reupload' | 'expand'
 
@@ -129,10 +141,13 @@ type EmbedDialog = 'reupload' | 'expand'
  *   노트 스크립트가 멈춘 채(WP-1290) 켜면 「우리 스크립트만」 iframe 으로 띄운다 — 글자 고치기·고르기 스크립트만 돌고 문서 스크립트는 CSP 로 막는다.
  *   스크립트 실행 여부는 켤 때의 소스가 허용된 것인지로 정하고 끝날 때까지 간다(설계 docs/design/wiki-html-visual-edit.md 「WP-1290 와의 관계」).
  *   켠 채 창 폭이 바뀌어 iframe 이 새 창으로 다시 뜨면 지금 소스를 새 기준으로 다시 띄운다 — 동료가 고쳤으면 띄우지 않고 끝낸다(WP-3488).
+ *   화면을 떠나거나 편집 권한이 없어지면 모으던 입력을 바로 소스에 넣고, 끝낼 때 블록 문서가 답하지 않으면 끝내지 않고 알린다(WP-3588).
  */
 export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: ReactNodeViewProps) {
   const source = node.textContent
-  const editable = useViewEditable({ editor, view })
+  // 편집할 수 없게 될 때 할 일 — 아래 글자 고치기 배선이 있어야 정해져 layout effect 에서 채운다.
+  const lostRef = useRef<() => void>(() => {})
+  const editable = useViewEditable({ editor, view }, () => lostRef.current())
   const sourceOpen = hasHtmlEmbedOpenMark(decorations)
   const showSource = editable && sourceOpen
   const nodeSelected = useNodeSelected(editor, getPos)
@@ -148,11 +163,6 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   // 글자 고치기를 끈 직후 보일 소스 — 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 고친 소스를 바로 보인다(고치기 전 모습이 잠깐 돌아오지 않게).
   const [afterTextEdit, setAfterTextEdit] = useState<string | null>(null)
   if (afterTextEdit != null && previewSource === source) setAfterTextEdit(null)
-  // 편집할 수 없게 되면 글자 고치기를 끝낸다(WP-3488) — 켠 채 두면 권한이 돌아왔을 때 켤 때의 옛 기준(base)으로 다시 떠, 이어 고친 것이 앞 고침을 덮는다.
-  if (!editable && textEdit != null) {
-    setTextEdit(null)
-    setAfterTextEdit(source)
-  }
   // 블록 화면 요소 — 노트가 문서에서 떨어진(언마운트되지 않고 남은) 블록을 세지 않게 넘긴다(WP-1290).
   // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후엔 고친 소스(afterTextEdit)를 알린다. 늦춘 미리보기를 알리면 그것이 따라올 때
   // 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
@@ -181,19 +191,60 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     },
     onChange: (edits) => commitTextEdits(edits),
   })
+  /**
+   * 지금 블록 앞 위치 — 동료 편집으로 옮겨졌을 수 있어 늘 다시 묻는다. 편집기가 내려갈 때는 노드뷰가 먼저 치워져 getPos() 가 비므로,
+   * 이 노드 객체를 문서에서 찾는다(WP-3588). 블록이 지워졌으면 null.
+   */
+  const blockPos = (): number | null => {
+    const pos = getPos()
+    if (typeof pos === 'number') return pos
+    if (view.isDestroyed) return null
+    let found: number | null = null
+    view.state.doc.descendants((n, at) => {
+      if (n === node) found = at
+      return found == null
+    })
+    return found
+  }
   /** 지금 문서의 블록 소스 — 렌더 때 받은 node 는 동료 편집 뒤 낡았을 수 있어 늘 다시 읽는다. 블록이 사라졌으면 null. */
   const liveSource = (): string | null => {
-    const pos = getPos()
-    if (typeof pos !== 'number' || view.isDestroyed) return null
+    const pos = blockPos()
+    if (pos == null || view.isDestroyed) return null
     return view.state.doc.nodeAt(pos)?.textContent ?? null
   }
+  // 「응답 없음」 알림 번호 — 블록마다 따로라 끝난 블록의 알림만 내린다.
+  const unansweredToastId = useId()
   /** 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. */
   const endTextEdit = () => {
     setAfterTextEdit(liveSource())
     setTextEdit(null)
     textEditor.reset()
     writtenRef.current = null
+    toast.dismiss(unansweredToastId)
   }
+  /** 받은 글자까지 소스에 넣고 끝낸다 — 편집 권한이 없어질 때·「그대로 마치기」. 이미 끝났으면 아무것도 하지 않는다. */
+  const endWithReceived = () => {
+    if (writtenRef.current == null) return
+    textEditor.emitPending()
+    // 넣다가 동료 편집을 알아채 이미 끝냈을 수 있다.
+    if (writtenRef.current != null) endTextEdit()
+  }
+  // 편집할 수 없게 되면 글자 고치기를 끝낸다(WP-3488) — 켠 채 두면 권한이 돌아왔을 때 켤 때의 옛 기준(base)으로 다시 떠, 이어 고친 것이 앞 고침을 덮는다.
+  useLayoutEffect(() => {
+    lostRef.current = endWithReceived
+  })
+  // 화면을 떠날 때 모으던 입력을 소스에 넣는다(WP-3588, HTML 문서 편집 WP-3505 와 같다). 이때 편집기 view 는 아직 살아 있다.
+  const { emitPending } = textEditor
+  // 이 블록 화면이 사라졌는지 — 떠난 뒤 늦게 풀린 기다림·남은 알림 단추가 아무것도 하지 않게.
+  const goneRef = useRef(false)
+  useLayoutEffect(() => {
+    goneRef.current = false
+    return () => {
+      emitPending()
+      goneRef.current = true
+      if (writtenRef.current != null) toast.dismiss(unansweredToastId)
+    }
+  }, [emitPending, unansweredToastId])
   /**
    * 지금 소스가 마지막으로 내가 쓴 그대로면 돌려준다. 동료가 고쳤으면 덮지 않게 글자 고치기를 끝내고 알린 뒤 null, 블록이 사라졌어도 null.
    */
@@ -275,12 +326,12 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     return () => window.removeEventListener('blur', onBlur)
   }, [editable, sourceOpen, getPos, view, frameEl])
 
-  /** 지금 블록 앞 위치로 fn 을 부른다 — 동료 편집으로 옮겨졌을 수 있어 늘 다시 묻고, 블록이 사라졌으면 아무것도 하지 않는다(undefined). */
+  /** 지금 블록 앞 위치(blockPos)로 fn 을 부른다 — 블록이 사라졌으면 아무것도 하지 않는다(undefined). */
   const withPos =
     <A extends unknown[], R>(fn: (pos: number, ...args: A) => R) =>
     (...args: A): R | undefined => {
-      const pos = getPos()
-      return typeof pos === 'number' ? fn(pos, ...args) : undefined
+      const pos = blockPos()
+      return pos == null ? undefined : fn(pos, ...args)
     }
 
   /** 소스 칸 열기·닫기(「소스 편집」·「완료」) — 이 편집기 플러그인 상태를 바꾼다. 열 때는 커서를 소스 끝에 두고 포커스를 준다. */
@@ -307,7 +358,10 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     const current = ownSource()
     if (current == null) return
     const next = prepared.apply(edits)
-    if (next !== current && replaceSource(next)) writtenRef.current = next
+    if (next === current) return
+    // 넣는 거래가 편집 꺼짐을 알려 안에서 끝낼 수 있어(endTextEdit 가 비운다) 넣기 전에 적는다.
+    writtenRef.current = next
+    if (!replaceSource(next) && writtenRef.current === next) writtenRef.current = current
   }
   /** 「글자 고치기」 켜기 — 지금 소스로 편집 화면을 띄운다. 고르기는 그대로 쓸 수 있다(켜는 동안 멈춤). */
   const startTextEdit = () => {
@@ -319,11 +373,38 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     // 동료가 방금 바꾼 스크립트가 아직 「허용됨」으로 보이는 사이에 켠 값이 굳어, 새 스크립트가 글자 고치기를 끝낼 때까지 돈다.
     setTextEdit({ base: current, pageScripts: script.allows(current), generation: 0 })
   }
-  /** 「완료」 — iframe 에 남은 입력까지 받아 넣고 끈다(받으면 onChange → commitTextEdits 가 먼저 돈다). */
-  const finishTextEdit = async () => {
-    if (!textEdit) return
-    await textEditor.flush()
-    endTextEdit()
+  /**
+   * 「완료」 — iframe 에 남은 입력까지 받아 넣고 끈다(받으면 onChange → commitTextEdits 가 먼저 돈다). 글자 고치기가 끝나 있으면 true.
+   * 문서가 답하지 않으면 마지막 글자를 말없이 버리지 않게 끝내지 않고 알린다(false, WP-3588).
+   */
+  const finishTextEdit = async (): Promise<boolean> => {
+    if (writtenRef.current == null) return true
+    const asked = frameEl.current
+    const { complete } = await textEditor.flush()
+    // 기다리는 사이 끝났다(동료 편집·편집 권한·화면 떠남).
+    if (goneRef.current || writtenRef.current == null) return true
+    if (complete) {
+      endTextEdit()
+      return true
+    }
+    // 문서가 다시 열렸으면 옛 창의 답은 오지 않는다 — 다시 눌러도 받을 것이 없어 끝내고 알린다.
+    if (frameEl.current !== asked) {
+      endTextEdit()
+      toast.warning(TEXT_EDIT_RELOADED_MESSAGE, { id: `${unansweredToastId}-reloaded` })
+      return true
+    }
+    toast.warning(TEXT_EDIT_UNANSWERED_MESSAGE, {
+      id: unansweredToastId,
+      // 멈춘 문서에서 빠져나갈 단추가 있어 기본(4초)보다 오래 둔다 — 키보드·스크린리더로 닿을 시간.
+      duration: 10_000,
+      action: {
+        label: '그대로 마치기',
+        onClick: () => {
+          if (!goneRef.current) lostRef.current()
+        },
+      },
+    })
+    return false
   }
 
   /** 「AI로 고치기」 칸 닫기 — 한 단계 바깥(블록 통째 선택)으로 돌아간다(설계 §1). 쓴 지시는 남는다. */
@@ -406,7 +487,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
               onMouseDown={keepFocus}
               onClick={() => {
                 if (aiOpen) closeAi()
-                else if (textEditOn) void finishTextEdit().then(() => setAiOpen(true))
+                else if (textEditOn) void finishTextEdit().then((done) => done && view.editable && setAiOpen(true))
                 else setAiOpen(true)
               }}
             >
@@ -531,6 +612,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
             html={frameSource}
             ownScript={ownScript}
             title="HTML 블록"
+            // 문서가 스스로 다른 화면으로 바뀐 것을 훅에 알린다 — 답할 스크립트가 없어도 「완료」가 막히지 않게(WP-3588).
+            onLoad={(e) => textEditor.frameLoaded(e.currentTarget.contentWindow)}
             // 흰 종이 바탕(WP-1661) — 배경은 이 클래스 하나가 정한다(블록 CSS 는 배경을 두지 않는다).
             className={cn('wiki-html-embed__frame', HTML_DOCUMENT_CANVAS_CLASS)}
             data-testid="wiki-html-embed-frame"

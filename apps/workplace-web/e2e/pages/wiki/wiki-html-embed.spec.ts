@@ -561,6 +561,38 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     await turnOnNoteScripts(page)
     await expect(frame.locator('#rt')).toHaveText('그림')
   })
+  // WP-3588 — 떠날 때 편집기·노드뷰가 정리되는 순서와, 그때 넣은 글자가 동기화 서버까지 가는지는 브라우저에서만 안다(@platform).
+  test('「글자 고치기」로 친 직후 다른 노트로 옮겼다 돌아와도 마지막 글자가 있다(WP-3588)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
+    const pageId = 77
+    const nextPageId = 78
+    const source = '<h1 id="t">3분기 회고</h1>'
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '치고 바로 떠나기', body: ['앞 문단', '', '```html-embed', source, '```'].join('\n'), role: 'EDITOR' })
+    await mockWikiPageEditor(page, { spaceId: 1, pageId: nextPageId, title: '다음 노트', body: '다음 본문', role: 'EDITOR' })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const block = page.getByTestId('wiki-html-embed')
+    const title = page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#t')
+    await block.getByTestId('wiki-html-embed-text-edit').click()
+    await title.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' 처음')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 처음</h1>')
+    // 이어 친 마지막 글자가 화면에 닿은 바로 그때(모으는 300ms 안) 앱 안에서 다음 노트로 옮긴다 — 문서를 새로 고치지 않게 popstate 로.
+    // 밖에서 시각을 맞추면 글자가 닿기 전이나 이미 저장된 뒤에 떠날 수 있어, 그 메시지를 받은 자리에서 옮긴다(앱의 듣기가 먼저 돈다).
+    await page.evaluate((path) => {
+      const leave = (e: MessageEvent) => {
+        if (!JSON.stringify(e.data ?? null).includes('처음 마지막')) return
+        window.removeEventListener('message', leave)
+        window.history.pushState({}, '', path)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }
+      window.addEventListener('message', leave)
+    }, `/wiki/spaces/1/pages/${nextPageId}`)
+    await page.keyboard.type(' 마지막')
+    await expect(page.locator('.ProseMirror')).toHaveText('다음 본문')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 처음 마지막</h1>')
+    await page.goBack()
+    await expect(title).toHaveText('3분기 회고 처음 마지막')
+  })
   // WP-3488: 폭이 lg(1024px) 경계를 넘으면 셸이 바뀌어 블록 iframe 이 새 창으로 다시 로드된다 — 옮긴 iframe 이 다시 로드되는 것은 브라우저만 안다(@platform).
   test('「글자 고치기」 중 창 폭을 줄였다 늘려도 고친 글자가 화면에 남고, 같은 곳을 이어 고친 것까지 저장된다(WP-3488)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
     const pageId = 75
