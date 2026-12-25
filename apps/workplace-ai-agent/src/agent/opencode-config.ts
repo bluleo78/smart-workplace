@@ -11,6 +11,7 @@ import type { RunnerInput } from './agent-runner.js';
 import type { OpencodeModelLimit, OpencodeModelSettings, OpencodeVision } from './opencode-vision.js';
 import { loadSubagents, type SubagentDefinition } from './subagent-loader.js';
 import type { EffortLevel } from './thinking.js';
+import { slimPermits } from '../mcp/recurring-permits.js';
 
 // opencode 모델 표기 'providerId/modelId' 를 첫 '/' 기준으로 분해. 이 프로젝트의 opencode 모델
 // 저장 규약(Task 1-3 DB 설계)은 항상 이 형식이므로, 없으면 설정 오류로 간주해 명확히 throw 한다.
@@ -69,7 +70,8 @@ function buildMcpEnvironment(i: RunnerInput, runId: string, vision: OpencodeVisi
   // WP-259: 요청자 테넌트 — 없으면 stdio MCP 의 api 호출이 X-On-Behalf-Of-Tenant 없이 나가 다중 멤버십 사용자는 fail-closed 된다.
   if (mcp.onBehalfOfTenantId != null) env.MCP_ON_BEHALF_OF_TENANT = String(mcp.onBehalfOfTenantId);
   // WP-1313: 테스트 이어 처리의 허락된 쓰기(JSON 배열). env 는 스폰 시 고정되지만 recurring-test 는 hostBridge 를 넘겨 웜 풀에서 빠진다.
-  if (mcp.recurringPermits?.length) env.MCP_RECURRING_PERMITS = JSON.stringify(mcp.recurringPermits);
+  // WP-3602: opencode 는 설정 글의 {env:…}·{file:…} 를 치환해, 메일 본문 같은 인자가 실리면 설정 읽기가 깨질 수 있다 — 대조에 쓰는 것만 싣는다.
+  if (mcp.recurringPermits?.length) env.MCP_RECURRING_PERMITS = JSON.stringify(slimPermits(mcp.recurringPermits));
   // WP-1816: 도구 신원이 AI 자신인 반복 실행만 add_issue_chat 을 싣는다 — 미설정이면 닫힘(사람 대행으로 본다).
   if (mcp.recurringSelfIdentity) env.MCP_RECURRING_SELF = '1';
   // hostBridge(propose/submit/unassign 콜백)가 필요하면 브리지 좌표를 심는다. 실제 등록(registerBridge)은 러너가 수행 — 이 함수는 순수 config 조립만 담당.

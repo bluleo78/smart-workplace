@@ -4,6 +4,7 @@ import { actorHandle, isSystemActor, isWorkflowNodeWake } from '../types/issue-e
 import type { IssueAssignedPayload, IssueEventEnvelope, IssueRecurringRunPayload, WorkflowWakeMark } from '../types/issue-events.js';
 import { KOREAN_ONLY_RULE, RECURRING_DECISION_HEADING, RECURRING_QUESTION_MARKER } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
+import { checksTarget } from '../mcp/recurring-permits.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
 import { clip, formatKstShort, kstParts, oneLine } from './text-format.js';
 
@@ -288,6 +289,10 @@ function testFollowUpRule(f: NonNullable<IssueRecurringRunPayload['followUp']>):
     (lines.length
       ? `확인을 받으려고 멈췄던 쓰기는 아래와 같습니다 — 답이 허락하면 이 쓰기만 실행할 수 있습니다(답이 바꾸라고 한 부분은 바꿔서, 하지 말라고 하면 하지 않습니다).\n${lines.join('\n')}\n`
       : `확인받은 되돌릴 수 없는 쓰기는 없습니다.\n`) +
+    // WP-3602: 지우기는 도구가 대상(일정은 범위까지)을 대조한다 — 모델이 벗어난 삭제를 피해 가지 말고 그대로 불러 다시 묻게 한다.
+    (permitted.some((a) => checksTarget(a.tool))
+      ? `- 지우기는 위에 적힌 대상(일정은 범위까지) 안에서만 실행됩니다. 답이 다른 대상이나 더 넓은 범위를 지우라고 했으면 그대로 부르세요 — 도구가 멈추고 다시 묻게 됩니다.\n`
+      : '') +
     `- 그 밖의 되돌릴 수 없는 쓰기(${TEST_GATED_DESC})는 도구가 또 멈춥니다 — 필요하면 하지 말고 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 다시 물으세요.\n` +
     testWritesRule(false)
   );

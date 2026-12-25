@@ -53,8 +53,10 @@ const payload: IssueRecurringRunPayload = {
 function client(
   credential: unknown | Error = { provider: 'anthropic', token: 'tk', model: null },
   instructions: string | null = null,
+  // WP-3602: 일정 제목 조회(toolClient().getEvent) — 기본은 읽을 수 없음(번호만 적는다).
+  getEvent: ReturnType<typeof vi.fn> = vi.fn().mockRejectedValue(new Error('404')),
 ) {
-  const member = () => ({ getMember: vi.fn().mockResolvedValue({ userId: 201, instructions }) });
+  const member = () => ({ getMember: vi.fn().mockResolvedValue({ userId: 201, instructions }), getEvent });
   const scoped = {
     reportRecurringRun: vi.fn().mockResolvedValue(undefined),
     toolClient: vi.fn(member),
@@ -283,7 +285,7 @@ describe('runRecurring', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', 'ok')]);
     const c = client();
-    c.scoped.toolClient.mockReturnValue({ getMember: vi.fn().mockRejectedValue(new Error('500')) });
+    c.scoped.toolClient.mockReturnValue({ getMember: vi.fn().mockRejectedValue(new Error('500')), getEvent: vi.fn() });
     await runRecurring(payload, { client: c });
     expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_RUN_SYSTEM_PROMPT);
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-1790000000', ok: true, message: 'ok' });
@@ -453,6 +455,126 @@ describe('runRecurring — 테스트 실행', () => {
     );
   });
 
+  // WP-3602: 번호만으로는 무엇을 지우는지 알 수 없다 — 도구와 같은 신원으로 제목을 읽어 함께 적는다.
+  const ownerRun = { ...testRun, runByOwner: true };
+  const eventsTitled = (titles: Record<number, unknown>) => vi.fn(async (id: number) => ({ id, title: titles[id] }));
+  const clientWithEvents = (getEvent: ReturnType<typeof vi.fn>) => client(undefined, null, getEvent);
+
+  it('WP-3602: 삭제 범위 목록에 일정 제목을 함께 적는다', async () => {
+    runWithPaused('[확인 필요] 지울까요?', [
+      { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
+      { tool: 'delete_event', args: { eventId: 8, scope: 'THIS', occurrenceDate: '2026-06-14T23:00:00Z' } },
+    ]);
+    const getEvent = eventsTitled({ 7: '주간 회의', 8: '주간 회의' });
+    const c = clientWithEvents(getEvent);
+    await runRecurring(ownerRun, { client: c }, { test: true });
+
+    expect(c.scoped.toolClient).toHaveBeenCalledWith(7);
+    expect(getEvent.mock.calls).toEqual([[7], [8]]);
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
+      '삭제할 일정의 범위\n' +
+        '- 「주간 회의」(일정 #7) (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
+        '- 「주간 회의」(일정 #8) · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
+        '지울까요?',
+    );
+  });
+
+  it.each([
+    ['조회가 실패하면', vi.fn().mockRejectedValue(new Error('404'))],
+    ['제목이 비었으면', eventsTitled({ 7: ' \n 「」 ' })],
+    ['제목이 문자열이 아니면', eventsTitled({ 7: 12 })],
+    ['응답이 없으면', vi.fn().mockResolvedValue(undefined)],
+  ])('WP-3602: %s 번호만 적고 보고는 그대로 나간다', async (_name, getEvent) => {
+    runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
+    const c = clientWithEvents(getEvent);
+    await runRecurring(ownerRun, { client: c }, { test: true });
+    expect(getEvent).toHaveBeenCalledWith(7);
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
+      '삭제할 일정의 범위\n- 일정 #7 (이 일정 하나만 삭제됩니다)\n\n지울까요?',
+    );
+  });
+
+  // 제목은 바깥 사람(초대를 보낸 쪽)도 쓴다 — 질문 글을 깨거나 누구를 부르지 않게 한다.
+  it.each([
+    ['마크다운·멘션·줄바꿈을 막는다', '[긴급]\n**확인** @kim 「끝」', '\\[긴급\\] \\*\\*확인\\*\\* ＠kim 끝'],
+    ['나머지 기호도 막는다', 'a\\b `c` _d_ <e>', 'a\\\\b \\`c\\` \\_d\\_ \\<e\\>'],
+    ['물결표를 막는다(취소선)', '워크숍 3~4일차, 5~6 조', '워크숍 3\\~4일차, 5\\~6 조'],
+    ['주소를 링크로 만들지 않는다', 'https://x.io WWW.x.io www.y', 'https：//x.io WWW．x.io www．y'],
+    ['문자 참조로 적은 주소도 링크로 만들지 않는다', 'https&#58;//evil.example/login www&#46;evil.example', 'https\\&#58;//evil.example/login www\\&#46;evil.example'],
+    ['방향 제어·보이지 않는 문자를 뺀다', '회의\u202e\u2066 h\u200bttps:\u200b//x.io\u0007\tw\u200dww.y', '회의 https：//x.io\twww．y'],
+    ['합쳐진 이모지는 그대로 둔다', '👨\u200d👩\u200d👧 가족 모임 👩🏽\u200d💻', '👨\u200d👩\u200d👧 가족 모임 👩🏽\u200d💻'],
+    ['60자를 넘으면 줄인다', '가'.repeat(61), `${'가'.repeat(60)}…`],
+    ['줄인 뒤에 막는다', '*'.repeat(61), `${'\\*'.repeat(60)}…`],
+  ])('WP-3602: 일정 제목의 %s', async (_name, title, shown) => {
+    runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
+    const c = clientWithEvents(eventsTitled({ 7: title }));
+    await runRecurring(ownerRun, { client: c }, { test: true });
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toContain(`- 「${shown}」(일정 #7) (`);
+  });
+
+  // 조회가 끝나지 않아도 결과 보고는 나가야 한다 — 상한(5초)을 넘기면 번호만 적는다. 늦게 온 거절도 처리되지 않은 채 남지 않는다.
+  it('WP-3602: 제목 조회가 끝나지 않으면 5초 뒤 번호만 적고 보고한다', async () => {
+    vi.useFakeTimers();
+    try {
+      runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
+      let rejectLate: (e: Error) => void = () => {};
+      const getEvent = vi.fn(() => new Promise((_resolve, reject) => (rejectLate = reject)));
+      const c = clientWithEvents(getEvent);
+      const run = runRecurring(ownerRun, { client: c }, { test: true });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(getEvent).toHaveBeenCalled();
+      expect(c.scoped.reportRecurringRun).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(c.scoped.reportRecurringRun.mock.calls[0]?.[2].message).toBe(
+        '삭제할 일정의 범위\n- 일정 #7 (이 일정 하나만 삭제됩니다)\n\n지울까요?',
+      );
+      await run;
+      rejectLate(new Error('socket hang up'));
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('WP-3602: 제목을 읽었으면 상한 타이머를 남기지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
+      await runRecurring(ownerRun, { client: clientWithEvents(eventsTitled({ 7: '주간 회의' })) }, { test: true });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('WP-3602: 일정 지우기가 없으면 일정을 읽지 않는다', async () => {
+    runWithPaused('[확인 필요] 보낼까요?', [{ tool: 'send_mail', args: { subject: 's' } }]);
+    const getEvent = vi.fn();
+    await runRecurring(ownerRun, { client: clientWithEvents(getEvent) }, { test: true });
+    expect(getEvent).not.toHaveBeenCalled();
+  });
+
+  // 대행받는 사람의 개인 일정 제목이 다른 구성원의 실행으로 이슈 챗에 저절로 실리지 않게 한다. AI 자신의 신원이면 대행이 아니다.
+  it.each([
+    ['다른 구성원이 누르면 번호만', { runByOwner: false }, false],
+    ['누른 사람을 모르면 번호만', {}, false],
+    ['AI 자신의 신원이면 제목도', { runByOwner: false, ownerUserId: testRun.actingAgentId }, true],
+  ])('WP-3602: %s 적는다', async (_name, over, titled) => {
+    runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
+    const getEvent = eventsTitled({ 7: '병원 진료' });
+    const c = clientWithEvents(getEvent);
+    await runRecurring({ ...testRun, ...over }, { client: c }, { test: true });
+    expect(getEvent).toHaveBeenCalledTimes(titled ? 1 : 0);
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toContain(titled ? '- 「병원 진료」(일정 #7) (' : '- 일정 #7 (');
+  });
+
+  it('WP-3602: 빈 회차는 적지 않는다', async () => {
+    runWithPaused('[확인 필요] 지울까요?', [{ tool: 'delete_event', args: { eventId: 7, scope: 'ALL', occurrenceDate: '' } }]);
+    const c = clientWithEvents(eventsTitled({}));
+    await runRecurring(ownerRun, { client: c }, { test: true });
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toContain('- 일정 #7 (반복 일정이면');
+  });
+
   // 멈춘 쓰기가 있는데 실행이 비정상으로 끝나면(최대 턴·시간 초과·오류) 실패로 버리지 않고 질문으로 — 답하면 그 쓰기만 이어 처리한다.
   it('멈춘 뒤 최대 턴 등으로 비정상 종료하면 실패가 아니라 멈춘 쓰기와 함께 질문으로 보고한다', async () => {
     const mail = { subject: '주간 보고' };
@@ -511,7 +633,7 @@ describe('runRecurring — 테스트 실행', () => {
     await runRecurring(followUp, { client: c }, { test: true });
     expect(vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0]).toMatchObject({
       profile: 'recurring-test',
-      recurringPermits: ['send_mail'],
+      recurringPermits: [{ tool: 'send_mail', args: { subject: '주간 보고' } }],
     });
     const msg = vi.mocked(runSdkCollect).mock.calls[0][0].userMessage;
     expect(msg).toContain('[이벤트: issue.recurring_test_run · 이어 처리]');
@@ -584,7 +706,10 @@ describe('runRecurring — 테스트 실행', () => {
     };
     await runRecurring(followUp, { client: c }, { test: true });
     const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
-    expect(mcp).toMatchObject({ profile: 'recurring-test', recurringPermits: ['send_mail'] });
+    expect(mcp).toMatchObject({
+      profile: 'recurring-test',
+      recurringPermits: [{ tool: 'send_mail', args: { subject: '주간 보고' } }],
+    });
     expect(mcp.hostBridge).toBeDefined();
     expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
   });
@@ -1053,6 +1178,31 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
       );
     });
 
+    // WP-3602: 인자 없는 일정 지우기 허락은 어떤 호출도 들어가지 않지만 계속 넘긴다 — 빼면 목록이 비어 막힘 없이 돌 수 있다.
+    // 새 일정 지우기가 멈췄으면 그것이 목록에 남으므로 넘기지 않는다.
+    it.each([
+      ['부르지 않았으면 넘긴다', false],
+      ['불렀다가 멈췄으면 멈춘 것으로 바뀐다', true],
+    ])('WP-3602: 인자 없는 delete_event 허락은 %s', async (_name, called) => {
+      const call = { eventId: 9, scope: 'THIS' };
+      vi.mocked(runSdkCollect).mockImplementation(async () => {
+        const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+        if (called) bridge?.onProposal({ actionType: 'delete_event', summary: '', params: call });
+        return [
+          ...(called
+            ? [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: call }] } })]
+            : []),
+          resultLine('success', '[확인 필요]\n더 할까요?'),
+        ];
+      });
+      const c = client();
+      const permittedActions = [{ tool: 'delete_event', args: null }];
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
+      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([
+        called ? { tool: 'delete_event', args: call } : { tool: 'delete_event' },
+      ]);
+    });
+
     it('표지 없이 다시 물어도 같다', async () => {
       vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '답을 이해하지 못했습니다.\n\n진행해도 될까요?')]);
       const c = client();
@@ -1086,6 +1236,70 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
         question: true,
         pausedActions: [{ tool: 'add_channel_member', args: { channelId: 1 } }, { tool: 'create_event', args: { title: '회의' } }],
       });
+    });
+
+    // WP-3602: 남은 허락도 도구 래퍼와 같은 규칙으로 센다 — 멈춘 일정 지우기는 허락을 쓴 것이 아니다.
+    it.each([
+      ['새 삭제가 멈췄으면 앞 삭제의 허락은 넘기지 않는다', 'ALL', true],
+      ['허락 그대로 지웠으면 넘기지 않는다', 'THIS', false],
+    ])('WP-3602: %s', async (_name, scope, stopped) => {
+      const allowed = { tool: 'delete_event', args: { eventId: 9, scope: 'THIS' } };
+      const call = { eventId: 9, scope };
+      vi.mocked(runSdkCollect).mockImplementation(async () => {
+        const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0];
+        expect(mcp?.recurringPermits).toEqual([allowed]);
+        if (stopped) mcp?.hostBridge?.onProposal({ actionType: 'delete_event', summary: '', params: call });
+        return [
+          JSON.stringify({
+            type: 'assistant',
+            message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: call }] },
+          }),
+          JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result' }] } }),
+          resultLine('success', '[확인 필요]\n더 할까요?'),
+        ];
+      });
+      const c = client();
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [allowed] } }, { client: c }, { test: true });
+      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual(
+        stopped ? [{ tool: 'delete_event', args: call }] : undefined,
+      );
+    });
+
+    // WP-3602: 「그거 말고 다른 것」이라는 답 — 거절된 삭제가 다음 질문의 「진행」에 함께 허락되지 않는다. 다른 도구의 허락은 그대로 넘긴다.
+    it.each([
+      ['질문으로 끝나면', 'success'],
+      ['중간에 끝나면', 'error_max_turns'],
+    ])('WP-3602: 거절된 삭제는 다음 허락 목록에 없다(%s)', async (_name, subtype) => {
+      const D1 = { eventId: 9, scope: 'THIS', occurrenceDate: '2026-06-15T00:00:00Z' };
+      const D2 = { ...D1, occurrenceDate: '2026-06-22T00:00:00Z' };
+      const mail = { tool: 'send_mail', args: { subject: '주간 보고' } };
+      vi.mocked(runSdkCollect).mockImplementation(async () => {
+        const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+        bridge?.onProposal({ actionType: 'delete_event', summary: '', params: D2 });
+        return [
+          JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: D2 }] } }),
+          resultLine(subtype, '[확인 필요]\n6월 22일 회차를 지울까요?'),
+        ];
+      });
+      const c = client();
+      const permittedActions = [{ tool: 'delete_event', args: D1 }, mail];
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
+      const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+      expect(report.question).toBe(true);
+      expect(report.pausedActions).toEqual([{ tool: 'delete_event', args: D2 }, mail]);
+      expect(report.message).not.toContain('2026-06-15');
+    });
+
+    // WP-3602: 같은 도구의 허락이 둘이면 보낸 것을 빼고 남긴다 — 앞의 것을 빼면 보낸 메일이 다시 허락된다.
+    it('WP-3602: 허락받은 메일 둘 중 하나만 보냈으면 보내지 않은 메일의 허락을 넘긴다', async () => {
+      const [first, second] = ['가', '나'].map((subject) => ({ tool: 'send_mail', args: { subject } }));
+      vi.mocked(runSdkCollect).mockResolvedValue([
+        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: second.args }] } }),
+        resultLine('success', '[확인 필요]\n나머지도 보낼까요?'),
+      ]);
+      const c = client();
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [first, second] } }, { client: c }, { test: true });
+      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([first]);
     });
 
     it('질문이 아니면(처리 끝) 넘기지 않는다', async () => {

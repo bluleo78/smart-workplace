@@ -39,6 +39,7 @@ import {
 } from '@smart-workplace/mcp-tools-shared';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { RECURRING_QUESTION_MARKER } from '../agent/system-prompt.js';
+import { hasOccurrence, isReadableOccurrence, takePermit, type RecurringPermit } from './recurring-permits.js';
 import { findThreadAttachmentMeta } from '../agent/attachment-source.js';
 import { fileKind } from '../agent/attachment-presenter.js';
 import { buildReadChatAttachmentTool } from './home-attachment-tool.js';
@@ -593,9 +594,10 @@ export function buildTools(
   // read_chat_attachment·read_chat_thread_attachment) 모두 pages(PDF 쪽 이미지)를 스키마·설명에서 빼고 스캔 PDF 안내만 바꾼다.
   // 이미지 첨부는 imageInput 과 상관없이 이미지로 돌려준다(이미지를 볼 수 없는 opencode 모델이면 stdio 도구 등록이 결과 이미지를 안내 문구로 바꾼다, WP-241).
   imageInput = true,
-  // WP-1313: recurring-test 프로필에서 실행을 허락한 되돌릴 수 없는 쓰기(도구 이름, 같은 이름이 여러 번이면 그만큼) — 테스트 질문에 사람이 답해
+  // WP-1313: recurring-test 프로필에서 실행을 허락한 되돌릴 수 없는 쓰기(도구 이름·인자, 같은 것이 여러 번이면 그만큼) — 테스트 질문에 사람이 답해
   // 보낸 이어 처리가 그 질문이 멈춘 쓰기만 하게 한다. 이 실행 안에서 하나당 한 번만 쓰이고, 그 밖의 되돌릴 수 없는 쓰기는 멈춘다.
-  recurringPermits: readonly string[] = [],
+  // WP-3602: 일정 지우기는 인자의 일정·범위까지 대조한다(recurring-permits.ts).
+  recurringPermits: readonly RecurringPermit[] = [],
   // WP-1816: recurring·recurring-test 의 도구 신원이 AI 자신인지(onBehalfOfId === 실행 AI id). false(기본)면 주인(사람) 대행이라
   // add_issue_chat 을 싣지 않는다 — 그 글이 사람 글(ChatMessageService humanReply)이 되어 반복의 대기 질문 소비·예약 AI 깨움을 일으킬 수 있다.
   recurringSelfIdentity = false,
@@ -1635,6 +1637,9 @@ export function buildTools(
         inputSchema: deleteEventInput,
         handler: async (args) => {
           const { eventId, ...rest } = deleteEventInput.parse(args);
+          // WP-3602: 시간대 없는 회차는 +09:00 — 허락 대조(recurring-permits)와 같게 읽는다. 없거나 빈 글이면 싣지 않는다(서버가 400).
+          if (hasOccurrence(rest.occurrenceDate)) rest.occurrenceDate = normalizeTimezone(rest.occurrenceDate!);
+          else delete rest.occurrenceDate;
           return run('delete_event', { id: eventId, ...rest });
         },
       },
@@ -1714,35 +1719,43 @@ export function buildTools(
  * 브리지의 onProposal 로 멈춘 쓰기(도구 이름·인자)를 알린 뒤 「멈춤」 안내를 돌려준다 — run-recurring 이 모아 질문과 함께 API 에 보고하고, 사람이 답하면
  * 이어 처리가 그 쓰기를 permits 로 받는다. 멈춘 쓰기 기록은 모델이 쓴 글이 아니라 이 코드가 남기므로, 모델이 허락을 지어낼 수 없다.
  *
- * permits 에 있는 도구는 하나당 한 번만 실제로 실행한다(같은 이름이 두 번 있으면 두 번) — 사람이 확인한 쓰기만 하고, 같은 쓰기를 되풀이하거나 다른
- * 되돌릴 수 없는 쓰기로 번지지 않게. 브리지가 없으면(호스트가 기록을 받을 수 없음) 실행하지 않고 멈추기만 한다(fail-closed).
+ * permits 의 허락은 하나당 한 번만 실제로 실행한다(같은 도구가 두 번 있으면 두 번) — 사람이 확인한 쓰기만 하고, 같은 쓰기를 되풀이하거나 다른
+ * 되돌릴 수 없는 쓰기로 번지지 않게. WP-3602: 일정 지우기(delete_event)는 허락한 일정·범위에 들어가는 호출만 실행하고(recurring-permits.ts),
+ * 연락처·사용자 그룹 지우기는 허락한 대상만 실행한다. 벗어나면 허락을 남긴 채 멈춘다. 그 밖의 도구는 이름만 본다. 회차 없는 THIS_AND_FOLLOWING 은 질문에 어느 회차부터인지 적을 수 없어 허락과
+ * 상관없이 입력 오류로 돌린다. 읽을 수 없는 회차도 같다 — 기록되면 허락해도 어떤 호출도 들어가지 않아 같은 질문이 되풀이된다. 브리지가 없으면(호스트가 기록을 받을 수 없음) 실행하지 않고 멈추기만 한다(fail-closed).
  *
  * WP-3596: 멈추기 전에 입력을 검사한다 — 삭제 범위가 빠진 호출이 질문이 되면, 사람은 범위를 모른 채 허락하고 다음 실행이 범위를 마음대로 채운다.
  */
 export function gateRecurringTestTools(
   tools: McpTool[],
-  permits: readonly string[],
+  permits: readonly RecurringPermit[],
   hostBridge: HostBridge | undefined,
 ): McpTool[] {
-  // 남은 허락 수 — 이 실행(도구 목록 한 벌) 안에서만 줄어든다.
-  const remaining = new Map<string, number>();
-  for (const name of permits) {
-    if (RECURRING_TEST_GATED_TOOLS.has(name)) remaining.set(name, (remaining.get(name) ?? 0) + 1);
-  }
+  // 남은 허락(복사본) — 이 실행(도구 목록 한 벌) 안에서만 줄어든다.
+  const remaining = permits.filter((p) => RECURRING_TEST_GATED_TOOLS.has(p.tool));
   return tools.map((t) => {
     if (!RECURRING_TEST_GATED_TOOLS.has(t.name)) return t;
     return {
       ...t,
       description: `${t.description} (「지금 실행」에서는 사람이 확인한 쓰기만 실행되고, 그 밖에는 실행하지 않고 멈춥니다.)`,
       handler: async (args: unknown) => {
-        const left = remaining.get(t.name) ?? 0;
-        if (left > 0) {
-          remaining.set(t.name, left - 1);
+        const call = args as { scope?: unknown; occurrenceDate?: unknown } | null | undefined;
+        if (t.name === 'delete_event') {
+          if (!hasOccurrence(call?.occurrenceDate)) {
+            if (call?.scope === 'THIS_AND_FOLLOWING') {
+              throw new Error('THIS_AND_FOLLOWING 에는 occurrenceDate(대상 회차 시작시각)가 필요합니다. 단일 일정이면 scope 를 THIS 로 하세요.');
+            }
+          } else if (!isReadableOccurrence(call?.occurrenceDate)) {
+            throw new Error('occurrenceDate 를 읽을 수 없습니다. 대상 회차 시작시각을 ISO-8601(예: 2026-06-15T09:00:00+09:00)로 적으세요.');
+          }
+        }
+        const permit = takePermit(remaining, t.name, args);
+        if (permit) {
           try {
             return await t.handler(args);
           } catch (e) {
             // 실행되지 못한 호출(인자 검증·API 오류)은 허락을 쓰지 않은 것으로 돌려 둔다 — 고친 인자로 다시 부르면 실행되게.
-            remaining.set(t.name, (remaining.get(t.name) ?? 0) + 1);
+            remaining.push(permit);
             throw e;
           }
         }

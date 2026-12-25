@@ -2,6 +2,7 @@
 // envelope-only 검증(events.ts) 통과 후 type 별 payload 형태를 재검증한다.
 import { z } from 'zod';
 import { sharedMemoriesRawField, sharedMoreCountRawField } from '../agent/shared-memory-block.js';
+import { recurringPermitSchema } from '../mcp/recurring-permits.js';
 
 const userSummary = z.object({
   id: z.number(),
@@ -137,9 +138,7 @@ export const issueRecurringRunPayload = z.object({
       answer: z.string(),
       // WP-1313: 테스트 질문(「지금 실행」이 되돌릴 수 없는 쓰기를 멈추고 남긴 질문)의 답이면 그 질문이 멈춘 쓰기 — 이어 처리는 이 도구만
       // (하나당 한 번) 실제로 실행할 수 있고, 다른 되돌릴 수 없는 쓰기는 또 멈춘다. 정기 회차 질문은 없다.
-      permittedActions: z
-        .array(z.object({ tool: z.string().min(1), args: z.record(z.string(), z.unknown()).nullish() }))
-        .nullish(),
+      permittedActions: z.array(recurringPermitSchema).nullish(),
     })
     .nullish(),
 });

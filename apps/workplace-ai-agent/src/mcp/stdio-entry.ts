@@ -8,12 +8,14 @@
 // 컨텍스트는 env 로 수신한다(ACTING_AGENT_ID/ACTING_USER_ID 와 동일 패턴, sdk-runner.ts 참고).
 // hostBridge 가 필요한 프로필(예: messaging L3 위임)은 MCP_BRIDGE_URL/MCP_BRIDGE_RUN_ID 로
 // HTTP 콜백 브리지를 구성한다 — POST {MCP_BRIDGE_URL}/{runId} { kind, data }.
+import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { inputSchemaKeepingUnknownArgs, replaceImagesWithNotice, toMcpContent, unknownArgsMessage } from '@smart-workplace/mcp-tools-shared';
 
 import { createWorkplaceApiClient, type WorkplaceApiClient } from '../clients/workplace-api.js';
 import { buildTools, type HostBridge, type McpProfile, type McpTool } from './tools.js';
+import { recurringPermitSchema, type RecurringPermit } from './recurring-permits.js';
 
 /** 허용 MCP 프로필 전체 — 테스트도 같은 목록을 쓰도록 export 한다(부팅은 isMain 일 때만이라 import 부작용 없음). */
 export const MCP_PROFILES: readonly McpProfile[] = ['issue', 'issue-workflow', 'chat', 'home', 'messaging', 'assistant', 'recurring', 'recurring-test'];
@@ -37,8 +39,8 @@ export interface StdioEntryConfig {
   vision: boolean;
   // WP-250: 페이지 보기(read_file pages)를 열지(MCP_IMAGE_TOOLS=1). 러너가 이미지를 볼 수 있다고 확인한 모델에만 심는다.
   imageInput: boolean;
-  // WP-1313: recurring-test 프로필에서 실행을 허락한 되돌릴 수 없는 쓰기(MCP_RECURRING_PERMITS, JSON 문자열 배열). 없으면 빈 목록.
-  recurringPermits: string[];
+  // WP-1313: recurring-test 프로필에서 실행을 허락한 되돌릴 수 없는 쓰기(MCP_RECURRING_PERMITS, JSON {tool, args} 배열, WP-3602). 없으면 빈 목록.
+  recurringPermits: RecurringPermit[];
   // WP-1816: 반복 실행의 도구 신원이 AI 자신인지(MCP_RECURRING_SELF=1). 미지정은 닫힘 — add_issue_chat 을 싣지 않는다.
   recurringSelfIdentity: boolean;
 }
@@ -113,7 +115,7 @@ export function parseConfigFromEnv(env: NodeJS.ProcessEnv): StdioEntryConfig {
   const onBehalfOfTenantId = optionalPositiveIntEnv(env, 'MCP_ON_BEHALF_OF_TENANT');
 
   // WP-1313: 허락된 쓰기 — 형식이 틀리면 부팅을 거절한다(허락을 짐작해 넓히지 않는다).
-  let recurringPermits: string[] = [];
+  let recurringPermits: RecurringPermit[] = [];
   if (env.MCP_RECURRING_PERMITS) {
     let parsed: unknown;
     try {
@@ -121,10 +123,9 @@ export function parseConfigFromEnv(env: NodeJS.ProcessEnv): StdioEntryConfig {
     } catch {
       throw new Error('MCP_RECURRING_PERMITS 이 올바른 JSON 이 아닙니다.');
     }
-    if (!Array.isArray(parsed) || !parsed.every((x) => typeof x === 'string')) {
-      throw new Error('MCP_RECURRING_PERMITS 는 문자열 배열이어야 합니다.');
-    }
-    recurringPermits = parsed;
+    const permits = z.array(recurringPermitSchema).safeParse(parsed);
+    if (!permits.success) throw new Error('MCP_RECURRING_PERMITS 는 {tool, args} 배열이어야 합니다.');
+    recurringPermits = permits.data;
   }
 
   return {

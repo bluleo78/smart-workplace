@@ -11,11 +11,12 @@
 // 같은 AI 의 회차는 API 가 줄 세워 하나씩 보내므로 여기서는 기다리지 않고 받은 대로 바로 돌린다. 실행 기록(모델 호출·도구 호출·마지막 단계)을
 // 러너 이벤트 스트림에서 모아(run-trace) 끝날 때 로그 한 줄로 남기고, 실패 글에 원인·걸린 시간·줄 대기·요약을 붙인다.
 import axios from 'axios';
-import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
+import { normalizeTimezone, stripMcpPrefix } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
+import { clip, oneLine } from './text-format.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
 import { runnerFor, type ProviderCredential } from './agent-runner.js';
@@ -27,6 +28,7 @@ import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { DELETE_SCOPE_NOTICE, type HostBridge } from '../mcp/tools.js';
+import { checksTarget, hasOccurrence, takePermit, type RecurringPermit } from '../mcp/recurring-permits.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -117,11 +119,15 @@ export async function runRecurring(
   const random = deps.random ?? Math.random;
   const report = async (ok: boolean, message: string, question = false, pausedActions: PausedAction[] = []) => {
     const kept = pausedActions.slice(0, PAUSED_ACTIONS_MAX);
+    // WP-3602: 제목 조회는 다시 보내기 고리 밖에서 한 번. 도구와 같은 신원(ownerId)으로 읽는다 — 그 신원이 볼 수 없는 일정의 제목은 새지 않는다.
+    // 사람을 대행하는 실행을 다른 구성원이 눌렀으면(모르는 경우 포함) 읽지 않는다 — 대행받는 사람의 개인 일정 제목이 이슈 챗에 저절로 실린다.
+    const mayShowTitles = ownerId === agentId || p.runByOwner === true;
+    const scopeNote = await deleteScopeNote(kept, async (eventId) => (mayShowTitles ? scoped.toolClient(ownerId).getEvent(eventId) : undefined));
     const body = {
       runId: p.runId,
       ok,
       // WP-3596: 답하면 허락되는 쓰기(넘겨받은 허락 포함)에 일정 지우기가 있으면 그 범위를 앞에 적는다.
-      message: (deleteScopeNote(kept) + message).slice(0, REPORT_MAX_CHARS),
+      message: (scopeNote + message).slice(0, REPORT_MAX_CHARS),
       ...(question ? { question } : {}),
       ...(kept.length ? { pausedActions: kept } : {}),
     };
@@ -183,7 +189,8 @@ export async function runRecurring(
       }
     : undefined;
   // 테스트 질문의 이어 처리면 그 질문이 멈춘 쓰기만 실행을 허락한다(하나당 한 번 — 도구 래퍼가 센다).
-  const recurringPermits = gated ? (p.followUp?.permittedActions ?? []).map((a) => a.tool) : undefined;
+  // WP-3602: 인자까지 넘긴다 — 일정 지우기는 래퍼가 일정·범위를 대조한다.
+  const recurringPermits = gated ? (p.followUp?.permittedActions ?? []) : undefined;
 
   // WP-1407: 실행 기록 — 러너 호출 직전부터 잰다. 줄 대기는 정기 회차만(API 가 보낸 시각 - 회차 시각), 이어 처리·테스트 실행은 회차 시각이 없다.
   const trace = new RunTraceRecorder();
@@ -277,7 +284,7 @@ export async function runRecurring(
       trace.on(ev, Date.now());
     });
     await handle.done;
-    if (gated && p.followUp) carried = unusedPermits(p.followUp.permittedActions ?? [], events);
+    if (gated && p.followUp) carried = unusedPermits(p.followUp.permittedActions ?? [], events, paused);
     if (!resultOk(events)) {
       await reportFailure('not_ok', 'AI 실행이 정상적으로 끝나지 않았습니다', carried);
       return;
@@ -363,27 +370,22 @@ function questionChunk(chunks: string[]): string | undefined {
   return undefined;
 }
 
-// WP-1408: 이어 처리가 넘겨받은 허락 가운데 이번 실행에서 쓰지 않은 것. 허락 도구를 부른 횟수만큼 앞에서부터 쓴 것으로 본다 — 부른 호출이 오류였어도
+// WP-1408: 이어 처리가 넘겨받은 허락 가운데 이번 실행에서 쓰지 않은 것. 도구 호출마다 그 호출이 들어가는 허락을 하나 쓴 것으로 본다 — 부른 호출이 오류였어도
 // 쓴 것으로 쳐서(이벤트로는 성공 여부를 알 수 없다) 같은 되돌릴 수 없는 쓰기가 두 번 실행되지 않는 쪽을 고른다. 도구 이름 앞의 MCP 서버 접두사는
 // 러너마다 다르다(Claude mcp__workplace__, opencode workplace_).
-function unusedPermits(
-  permitted: ReadonlyArray<{ tool: string; args?: Record<string, unknown> | null }>,
-  events: RunnerEvent[],
-): PausedAction[] {
-  const used = new Map<string, number>();
+// WP-3602: 도구 래퍼와 같은 규칙(takePermit)으로 센다 — 허락을 벗어나 멈춘 호출(더 넓은 범위·다른 일정)은 허락을 쓴 것이 아니다.
+// 인자 없는 허락(일정 지우기에는 어떤 호출도 들어가지 않는다)도 계속 넘긴다 — 빼면 목록이 비어, 직접 실행으로 바뀐 일정의 이어 처리가
+// 막힘 없이 돌 수 있다(isGatedRecurringRun).
+// 다만 이번에 같은 지우기 도구가 새로 멈췄으면 그 도구의 앞 허락은 넘기지 않는다 — 「그거 말고 다른 것」이라는 답으로 거절된 삭제가 다음 질문의
+// 「진행」에 함께 허락되지 않게. 여전히 필요한 삭제면 다시 묻게 된다. 멈춘 것이 있어 목록은 비지 않는다.
+function unusedPermits(permitted: readonly RecurringPermit[], events: RunnerEvent[], paused: readonly PausedAction[]): PausedAction[] {
+  const rest = [...permitted];
   for (const e of events) {
     if (e.type !== 'tool_use') continue;
-    const name = e.name.replace(/^(?:mcp__workplace__|workplace_)/, '');
-    used.set(name, (used.get(name) ?? 0) + 1);
+    takePermit(rest, stripMcpPrefix(e.name), e.input);
   }
-  return permitted
-    .filter((a) => {
-      const n = used.get(a.tool) ?? 0;
-      if (n === 0) return true;
-      used.set(a.tool, n - 1);
-      return false;
-    })
-    .map((a) => ({ tool: a.tool, ...(a.args ? { args: a.args } : {}) }));
+  const replaced = new Set(paused.map((a) => a.tool).filter(checksTarget));
+  return rest.filter((a) => !replaced.has(a.tool)).map((a) => ({ tool: a.tool, ...(a.args ? { args: a.args } : {}) }));
 }
 
 // WP-1407: 실행 기록 로그의 결말 — 성공(ok)·질문(question)·시간 초과·최대 턴·비정상 종료(not_ok)·오류·답 없음(no_text).
@@ -494,17 +496,64 @@ function pausedFallback(paused: PausedAction[]): string {
 
 // WP-3596: 멈춘 일정 지우기의 범위 — 모델이 쓴 질문에 범위가 빠져도 누른 사람이 얼마나 지워지는지 알고 답하게 멈춘 쓰기 기록에서 적는다.
 // 긴 질문은 API 가 뒤를 자르므로 앞에 붙인다. 멈춘 일정 지우기가 없으면 빈 글.
-function deleteScopeNote(paused: PausedAction[]): string {
-  const lines = paused
-    .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없이 온 옛 기록은 범위를 지어내지 않는다
-    .map(({ args }) => {
-      const at = args?.occurrenceDate;
-      // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
-      const occurrence = typeof at === 'string' ? ` · ${formatKst(normalizeTimezone(at))} 회차` : '';
-      const notice = DELETE_SCOPE_NOTICE[args?.scope as keyof typeof DELETE_SCOPE_NOTICE] || ' (이 일정 하나만 삭제됩니다)';
-      return `- 일정 #${args?.eventId}${occurrence}${notice}`;
-    });
+// WP-3602: 번호만으로는 무엇을 지우는지 알 수 없어 일정 제목을 함께 적는다. 여러 건은 함께 읽는다.
+async function deleteScopeNote(paused: PausedAction[], getEvent: (eventId: number) => Promise<unknown>): Promise<string> {
+  const lines = await Promise.all(
+    paused
+      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없이 온 옛 기록은 범위를 지어내지 않는다
+      .map(async ({ args }) => {
+        const at = args?.occurrenceDate;
+        // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
+        const occurrence = typeof at === 'string' && hasOccurrence(at) ? ` · ${formatKst(normalizeTimezone(at))} 회차` : '';
+        const notice = DELETE_SCOPE_NOTICE[args?.scope as keyof typeof DELETE_SCOPE_NOTICE] || ' (이 일정 하나만 삭제됩니다)';
+        const title = await shownEventTitle(args?.eventId, getEvent);
+        const name = title ? `「${title}」(일정 #${args?.eventId})` : `일정 #${args?.eventId}`;
+        return `- ${name}${occurrence}${notice}`;
+      }),
+  );
   return lines.length ? `삭제할 일정의 범위\n${lines.join('\n')}\n\n` : '';
+}
+
+// 질문에 적는 일정 제목 길이 상한.
+const EVENT_TITLE_SHOWN_CHARS = 60;
+// 제목에서 빼는 글자 — 낫표, 방향 제어·보이지 않는 문자(이모지 사이의 U+200D 는 빼지 않는다), 공백이 아닌 제어 문자.
+const HIDDEN_IN_TITLE =
+  /[「」]|(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d\p{Extended_Pictographic})\p{Cf}|(?!\s)\p{Cc}/gu;
+// WP-3602: 제목 조회를 기다리는 상한 — 조회에는 요청 시간 상한이 없어, 응답이 없으면 결과 보고가 나가지 못한다.
+const EVENT_TITLE_TIMEOUT_MS = 5_000;
+
+// 상한 안에 끝나지 않으면 undefined. 타이머는 어느 쪽이 이기든 치우고, 늦게 온 거절은 race 가 받아 처리되지 않은 거절로 남지 않는다.
+async function withinTitleTimeout(lookup: Promise<unknown>): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), EVENT_TITLE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([lookup, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// WP-3602: 질문에 적을 일정 제목 — 읽지 못하면(5초 안에 답이 없는 것 포함) 빈 글(번호만 적고 보고는 그대로 나간다). 제목은 바깥 사람(초대를 보낸 쪽)도 쓸 수 있어
+// 한 줄·60자로 줄이고(낫표는 감싸는 표시와 겹쳐 뺀다), 마크다운 기호는 역슬래시로, `@` 는 전각으로 바꿔 서식·멘션이 되지 않게 한다.
+// `&` 도 막는다 — 문자 참조(`https&#58;//`)로 적은 주소가 링크가 된다. 방향 제어 문자(U+202E 등)와 보이지 않는 제어 문자는 먼저 뺀다 — 뒤에
+// 적는 삭제 범위가 뒤집혀 보이거나, 주소 사이에 끼어 아래 치환을 비켜 간다. 이모지를 잇는 U+200D(가족 이모지 등)는 둔다.
+// 주소는 역슬래시를 푼 글에서도 링크가 되므로(remark-gfm) `://` 의 쌍점과 `www.` 의 점도 전각으로 바꾼다.
+// 줄이기를 먼저 해야 역슬래시가 중간에 잘리지 않는다.
+async function shownEventTitle(eventId: unknown, getEvent: (eventId: number) => Promise<unknown>): Promise<string> {
+  if (typeof eventId !== 'number') return '';
+  try {
+    const title = ((await withinTitleTimeout(getEvent(eventId))) as { title?: unknown } | undefined)?.title;
+    if (typeof title !== 'string') return '';
+    return clip(oneLine(title.replace(HIDDEN_IN_TITLE, '')), EVENT_TITLE_SHOWN_CHARS)
+      .replace(/[\\`*_~[\]<>&]/g, '\\$&')
+      .replace(/@/g, '＠')
+      .replace(/:\/\//g, '：//')
+      .replace(/(www)\./gi, '$1．');
+  } catch {
+    return '';
+  }
 }
 
 // 멈춘 쓰기 인자를 질문 글에 보일 때의 길이 상한 — 무엇을 하려 했는지 알아볼 만큼만.
