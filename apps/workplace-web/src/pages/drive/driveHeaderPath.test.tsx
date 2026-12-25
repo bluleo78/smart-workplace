@@ -5,8 +5,11 @@ import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import type { DriveSpace } from '@/types/drive'
+
+import { createFolder } from '../../../e2e/factories/drive.factory'
 
 const space: DriveSpace = {
   id: 1,
@@ -55,4 +58,27 @@ test('휴지통 — 「공간 › 휴지통」으로 보이고 공간을 누르�
   await user.click(within(path).getByTestId('drive-root'))
   expect(location()).toBe('/drive/spaces/1')
   expect(screen.queryByTestId('drive-breadcrumb-mode')).toBeNull()
+})
+
+// WP-3513: 앞 경로를 두는 것은 폴더에서 폴더로 바로 옮길 때뿐이다 — 공간 처음을 거치면 그 전 폴더의 경로가 남지 않는다.
+test('공간 처음을 거쳐 다른 폴더로 가면 경로를 받는 동안 그 전 폴더의 경로를 보이지 않는다', async () => {
+  const path = gate()
+  const { user } = renderPage('/drive/spaces/1?folderId=10', {
+    handlers: [
+      http.get('/api/v1/drive/folders/7/path', async () => {
+        await path.promise
+        return HttpResponse.json([{ id: 7, name: '사진' }])
+      }),
+      http.get('/api/v1/drive/spaces/:id/items', ({ request }) =>
+        HttpResponse.json({ folders: new URL(request.url).searchParams.get('parentId') ? [] : [createFolder({ id: 7, name: '사진' })], files: [] })),
+      ...handlers,
+    ],
+  })
+  await screen.findByTestId('drive-crumb-10', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('drive-root'))
+  await user.click(await screen.findByRole('button', { name: '사진' }))
+  await screen.findByTestId('drive-empty-folder')
+  expect(screen.queryByTestId('drive-crumb-10')).toBeNull()
+  path.release()
+  expect(await screen.findByTestId('drive-crumb-7')).toHaveTextContent('사진')
 })

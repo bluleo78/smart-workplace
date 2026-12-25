@@ -13,7 +13,7 @@ export const driveKeys = {
   itemsAll: (spaceId: number | undefined) => ['drive', 'items', spaceId] as const,
   /** 특정 폴더 목록 — 루트는 null. */
   items: (spaceId: number | undefined, folderId?: number | null) => ['drive', 'items', spaceId, folderId ?? null] as const,
-  /** 이동·복사 창이 따로 받는 원래 폴더의 조상 경로(WP-3315). */
+  /** 폴더의 조상 경로 — 드라이브 화면의 경로 줄과 이동·복사 창(WP-3315)이 함께 쓴다. */
   folderPath: (folderId: number | null) => ['drive', 'folder-path', folderId] as const,
   /** 옛 주소의 지금 위치 조회(WP-3317) — 지금 주소(from)를 넣어 다른 주소에서 받은 답을 다시 쓰지 않는다. */
   location: (kind: 'file' | 'folder', id: number | null, from: string) => ['drive', 'location', kind, id, from] as const,

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { driveApi } from '../../api/drive'
-import { driveKeys } from '../../hooks/queries/driveKeys'
+import { folderPathQueryOptions } from '../../hooks/queries/folderPathQuery'
 import type { DriveFolderPathSegment } from '../../types/drive'
 
 /** 이동·복사 창을 연 시점의 위치 — trail 은 그때 이미 알고 있던 조상 경로(모르면 빈 배열). */
@@ -14,14 +13,7 @@ export type PickerOrigin = { folderId: number | null; trail: DriveFolderPathSegm
 export function usePickerPath(origin: PickerOrigin | null) {
   // 따로 받아야 하는 폴더 — 루트이거나 경로를 이미 알면 null.
   const missing = origin != null && origin.folderId != null && origin.trail.length === 0 ? origin.folderId : null
-  const query = useQuery({
-    queryKey: driveKeys.folderPath(missing),
-    queryFn: () => driveApi.getFolderPath(missing as number).then((r) => r.data),
-    enabled: missing != null,
-    // 창이 닫히면 버린다 — 다음에 열 때 옛 폴더 이름을 쓰지 않게.
-    gcTime: 0,
-    retry: false,
-  })
+  const query = useQuery(folderPathQueryOptions(missing))
   if (missing == null) return { initialTrail: origin?.trail, pathStatus: undefined }
   // 경로 끝이 그 폴더가 아니면(빈 응답 등) 받지 못한 것으로 본다.
   if (query.data?.at(-1)?.id === missing) return { initialTrail: query.data, pathStatus: undefined }
