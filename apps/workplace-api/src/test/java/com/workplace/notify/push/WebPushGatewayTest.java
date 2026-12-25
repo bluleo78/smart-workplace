@@ -10,11 +10,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
 import com.sun.net.httpserver.HttpServer;
+import com.workplace.global.net.DripServers;
 import com.workplace.global.net.GuardedDnsResolver;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.BindException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -28,10 +27,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -291,7 +294,7 @@ class WebPushGatewayTest {
   void deliver_drippingResponse_endsWithinTotalTimeout() throws Exception {
     try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
       byte[] head = "HTTP/1.1 201 Created\r\nX-Drip: ".getBytes(StandardCharsets.US_ASCII);
-      startDripServer(listener, head, 'a', new AtomicInteger());
+      DripServers.start(listener, head, 'a', new AtomicInteger());
       WebPushGateway real = realTrustingLoopback(1);
       String ep = "http://127.0.0.1:" + listener.getLocalPort() + "/secret-token";
 
@@ -302,29 +305,6 @@ class WebPushGatewayTest {
       assertThat(r.status()).isEqualTo(-1);
       assertThat(r.reason()).doesNotContain("secret-token");
     }
-  }
-
-  /** 연결 하나를 받아 prefix 를 보낸 뒤 filler 를 200ms 마다 1바이트씩 흘리는 서버를 띄운다. 받은 연결 수를 accepted 에 센다. */
-  private static void startDripServer(
-      ServerSocket listener, byte[] prefix, int filler, AtomicInteger accepted) {
-    Thread server =
-        new Thread(
-            () -> {
-              try (Socket s = listener.accept()) {
-                accepted.incrementAndGet();
-                OutputStream out = s.getOutputStream();
-                out.write(prefix);
-                while (true) {
-                  out.write(filler);
-                  out.flush();
-                  Thread.sleep(200);
-                }
-              } catch (IOException | InterruptedException e) {
-                // 클라이언트가 끊거나 테스트가 서버 소켓을 닫았다 — 정상 종료.
-              }
-            });
-    server.setDaemon(true);
-    server.start();
   }
 
   /** 앞 요청의 상한 시각이 지나도 타이머가 풀에 남은 연결을 끊지 않는다 — 다음 발송이 그 연결을 그대로 쓴다. */
@@ -375,16 +355,13 @@ class WebPushGatewayTest {
     }
   }
 
-  /** 16KB 짜리 TLS 핸드셰이크 레코드의 헤더 — 뒤에 내용을 흘리면 클라이언트가 레코드가 다 올 때까지 기다린다. */
-  private static final byte[] TLS_RECORD_HEAD = {0x16, 0x03, 0x03, 0x40, 0x00};
-
   /** TLS 핸드셰이크 바이트를 조금씩 흘리는 주소가 여럿이어도 전체 상한 안에 끝난다 — 핸드셰이크 제한 시간은 읽기마다 새로 잰다. */
   @Test
   void deliver_drippingTlsHandshake_multipleAddresses_endsWithinTotalTimeout() throws Exception {
     try (ServerSocket first = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-        ServerSocket second = listenOrSkip("127.0.0.2", first.getLocalPort())) {
+        ServerSocket second = DripServers.listenOrSkip("127.0.0.2", first.getLocalPort())) {
       for (ServerSocket listener : List.of(first, second)) {
-        startDripServer(listener, TLS_RECORD_HEAD, 0, new AtomicInteger());
+        DripServers.start(listener, DripServers.TLS_RECORD_HEAD, 0, new AtomicInteger());
       }
       InetAddress[] resolved = addresses("127.0.0.1", "127.0.0.2");
       WebPushGateway real = real(1, new GuardedDnsResolver(h -> resolved, Set.of("push.test")));
@@ -399,21 +376,12 @@ class WebPushGatewayTest {
     }
   }
 
-  /** 지정한 루프백 주소에서 듣는다. 그 주소가 없는 환경(macOS 는 127.0.0.1 만 있다)에서는 테스트를 건너뛴다. */
-  private static ServerSocket listenOrSkip(String ip, int port) throws IOException {
-    try {
-      return new ServerSocket(port, 1, InetAddress.getByName(ip));
-    } catch (BindException e) {
-      return Assumptions.abort(ip + " 에 바인드할 수 없는 환경: " + e.getMessage());
-    }
-  }
-
   /** 이름 풀이가 상한보다 오래 걸리면 취소 타이머는 소켓이 생기기 전에 이미 지나갔다 — 풀이가 끝난 뒤 접속하지 않고 끝내야 한다. */
   @Test
   void deliver_slowResolution_endsWithoutConnecting() throws Exception {
     try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
       AtomicInteger accepted = new AtomicInteger();
-      startDripServer(listener, TLS_RECORD_HEAD, 0, accepted);
+      DripServers.start(listener, DripServers.TLS_RECORD_HEAD, 0, accepted);
       WebPushGateway real =
           real(1, new GuardedDnsResolver(slowLoopback(1500), Set.of("push.test")));
       String ep = "https://push.test:" + listener.getLocalPort() + "/secret-token";
@@ -449,6 +417,48 @@ class WebPushGatewayTest {
       }
       return new InetAddress[] {InetAddress.getLoopbackAddress()};
     };
+  }
+
+  /**
+   * 한 푸시 서비스로 동시에 여럿 보내도 연결을 기다리다 실패하지 않는다. 서버는 모두 도착할 때까지 답하지 않으므로, 풀이 기본값(호스트당 5)이면 여섯 번째부터 접속하지
+   * 못해 시간 초과가 된다.
+   */
+  @Test
+  void deliver_manyConcurrentToOneHost_allConnect() throws Exception {
+    int senders = 12;
+    CountDownLatch arrived = new CountDownLatch(senders);
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), senders);
+    ExecutorService threads = Executors.newCachedThreadPool();
+    server.setExecutor(threads);
+    server.createContext(
+        "/sub",
+        ex -> {
+          ex.getRequestBody().readAllBytes();
+          arrived.countDown();
+          try {
+            arrived.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          ex.sendResponseHeaders(201, -1);
+          ex.close();
+        });
+    server.start();
+    try {
+      WebPushGateway real = realTrustingLoopback(3);
+      String ep = "http://127.0.0.1:" + server.getAddress().getPort() + "/sub";
+      List<Future<PushGateway.Result>> results = new ArrayList<>();
+      for (int i = 0; i < senders; i++) {
+        results.add(threads.submit(() -> real.deliver(ep, new byte[] {1}, Map.of())));
+      }
+
+      for (Future<PushGateway.Result> r : results) {
+        assertThat(r.get(10, TimeUnit.SECONDS)).isEqualTo(PushGateway.Result.of(201));
+      }
+    } finally {
+      server.stop(0);
+      threads.shutdownNow();
+    }
   }
 
   /** 상대가 유휴 연결을 닫은 직후의 발송 — 풀에 남은 죽은 연결을 다시 쓰지 않는다(자동 재시도를 꺼 두어 그대로 실패가 된다). */

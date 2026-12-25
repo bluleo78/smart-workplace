@@ -2,6 +2,7 @@ package com.workplace.global.net;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -11,8 +12,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -232,5 +235,65 @@ class SafeHttpFetcherTest {
         .isInstanceOfSatisfying(FetchException.class, e -> assertThat(e.isTransient()).isTrue());
     assertThat(System.currentTimeMillis() - start)
         .isLessThan(SafeHttpFetcher.TOTAL_TIMEOUT_MS + 2000);
+  }
+
+  /**
+   * 이름이 여러 주소로 풀리고 각 주소가 TLS 핸드셰이크를 조금씩 흘리면, 다음 주소의 접속에는 이미 쓴 취소가 닿지 않아 5초 상한이 깨졌다 — 첫 주소로만 접속해 상한
+   * 안에 끝난다.
+   */
+  @Test
+  void multipleAddresses_drippingHandshake_endsWithinTotalTimeout() throws Exception {
+    try (ServerSocket first = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        ServerSocket second = DripServers.listenOrSkip("127.0.0.2", first.getLocalPort())) {
+      AtomicInteger secondAccepted = new AtomicInteger();
+      DripServers.start(first, DripServers.TLS_RECORD_HEAD, 0, new AtomicInteger());
+      DripServers.start(second, DripServers.TLS_RECORD_HEAD, 0, secondAccepted);
+      InetAddress[] both = {InetAddress.getByName("127.0.0.1"), InetAddress.getByName("127.0.0.2")};
+      assertTransientWithin(
+          2000, h -> both, "multi.test", "https://multi.test:" + first.getLocalPort() + "/");
+      assertThat(secondAccepted).hasValue(0);
+    }
+  }
+
+  /** 이름 풀이가 5초 상한을 넘기면 취소 타이머는 이미 지나갔다 — 풀이가 끝난 뒤 접속하지 않고 일시 실패로 끝낸다. */
+  @Test
+  void slowResolution_endsWithoutConnecting() throws Exception {
+    try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      AtomicInteger accepted = new AtomicInteger();
+      DripServers.start(listener, DripServers.TLS_RECORD_HEAD, 0, accepted);
+      assertTransientWithin(
+          3000,
+          h -> {
+            sleep(SafeHttpFetcher.TOTAL_TIMEOUT_MS + 500);
+            return new InetAddress[] {InetAddress.getByName("127.0.0.1")};
+          },
+          "slow.test",
+          "https://slow.test:" + listener.getLocalPort() + "/");
+      assertThat(accepted).hasValue(0);
+    }
+  }
+
+  /** 정한 이름 풀이로 url 을 가져오면 전체 상한 + slackMs 안에 일시 실패로 끝난다. */
+  private void assertTransientWithin(
+      long slackMs, GuardedDnsResolver.HostResolver resolver, String trustedHost, String url) {
+    SafeHttpFetcher f = new SafeHttpFetcher(resolver, Set.of(trustedHost));
+    try {
+      assertTimeoutPreemptively(
+          Duration.ofMillis(SafeHttpFetcher.TOTAL_TIMEOUT_MS + slackMs),
+          () ->
+              assertThatThrownBy(() -> html(f, url))
+                  .isInstanceOfSatisfying(
+                      FetchException.class, e -> assertThat(e.isTransient()).isTrue()));
+    } finally {
+      f.close();
+    }
+  }
+
+  private static void sleep(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 }

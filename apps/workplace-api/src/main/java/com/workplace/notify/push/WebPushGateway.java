@@ -1,14 +1,13 @@
 package com.workplace.notify.push;
 
+import com.workplace.global.net.DeadlineDnsResolver;
 import com.workplace.global.net.GuardedDnsResolver;
 import com.workplace.global.outbound.OutboundJson;
 import com.workplace.global.util.Texts;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
@@ -54,14 +53,15 @@ public class WebPushGateway implements PushGateway {
   private static final TimeValue CONNECTION_TTL = TimeValue.ofSeconds(30);
 
   /**
-   * 취소를 마감보다 이만큼 늦게 건다. 이름 풀이가 마감 직전에 끝나 접속을 시작하면, 소켓이 연결에 묶이기 전에 취소가 먼저 지나가 끊을 것이 없어질 수 있다 — 마감
-   * 뒤에는 접속을 시작하지 않으므로, 늦춘 취소는 늘 묶인 소켓을 만난다.
+   * 동시에 열 수 있는 연결 수(호스트당·전체). 정하지 않으면 호스트당 5개라, 구독이 몰린 푸시 서비스가 느릴 때 여섯 번째 발송부터 연결을 기다리다 접속도 못 하고
+   * 실패로 세어져 정상 구독이 지워진다. 발송하는 스레드는 pushExecutor(4)·메일 자동 동기화, 그리고 사람이 누른 메일 동기화의 요청 스레드다 — 마지막은 수가
+   * 묶여 있지 않아 넉넉히 둔다.
    */
-  private static final long CANCEL_GRACE_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+  private static final int MAX_CONNECTIONS = 64;
 
   private final RestClient client;
-  // 지금 이 스레드가 보내는 요청의 마감 시각(System.nanoTime 기준). 취소 타이머와 이름 풀이 뒤의 마감 검사가 함께 쓴다.
-  private final ThreadLocal<Long> requestDeadline = new ThreadLocal<>();
+  // 요청의 마감 시각을 들고, 접속 직전 이름 풀이를 검사하는 해석기.
+  private final DeadlineDnsResolver dns;
   private final long timeoutNanos;
   // 직접 만든 HTTP 클라이언트와 타이머의 정리 작업(테스트용 생성자는 정리할 것이 없다).
   private final Runnable shutdown;
@@ -74,15 +74,15 @@ public class WebPushGateway implements PushGateway {
 
   /** 테스트용 — 이름 풀이를 정해 운영과 같은 HTTP 클라이언트를 만든다. */
   WebPushGateway(PushProperties props, GuardedDnsResolver resolver) {
-    CloseableHttpClient http =
-        buildHttpClient(Timeout.of(props.timeout()), firstAddressOnly(resolver, requestDeadline));
+    this.dns = new DeadlineDnsResolver(resolver);
+    CloseableHttpClient http = buildHttpClient(Timeout.of(props.timeout()), dns);
     ScheduledExecutorService canceller =
         Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("web-push-cancel").factory());
     this.timeoutNanos = props.timeout().toNanos();
     this.client =
         OutboundJson.restClientBuilder()
-            .requestFactory(new DeadlineRequestFactory(http, canceller, requestDeadline))
+            .requestFactory(new DeadlineRequestFactory(http, canceller, dns))
             .build();
     this.shutdown =
         () -> {
@@ -94,7 +94,9 @@ public class WebPushGateway implements PushGateway {
   /** 테스트용 — MockRestServiceServer 에 바인딩된 RestClient 주입. */
   WebPushGateway(RestClient client) {
     this.client = client;
-    this.timeoutNanos = 0; // 팩토리·해석기가 없어 마감 시각을 읽는 곳이 없다.
+    // 요청 팩토리를 바꿔 끼워 마감 시각을 읽는 곳이 없다 — 해석기는 deliver 가 부를 수 있게만 둔다.
+    this.dns = new DeadlineDnsResolver(new GuardedDnsResolver());
+    this.timeoutNanos = 0;
     this.shutdown = () -> {};
   }
 
@@ -110,6 +112,8 @@ public class WebPushGateway implements PushGateway {
         .setConnectionManager(
             PoolingHttpClientConnectionManagerBuilder.create()
                 .setDnsResolver(resolver)
+                .setMaxConnPerRoute(MAX_CONNECTIONS)
+                .setMaxConnTotal(MAX_CONNECTIONS)
                 .setDefaultConnectionConfig(
                     ConnectionConfig.custom()
                         .setConnectTimeout(timeout)
@@ -133,55 +137,19 @@ public class WebPushGateway implements PushGateway {
   }
 
   /**
-   * 검사는 원래 해석기가 모든 주소에 하고, 접속에는 첫 주소만 넘긴다. 주소를 여럿 넘기면 HttpClient 가 차례로 접속하는데, 요청 취소는 한 번뿐이라 다음 주소의
-   * 접속에 닿지 않고 핸드셰이크 제한 시간은 읽기마다 새로 재므로 전체 상한이 깨진다.
-   *
-   * <p>같은 까닭으로, 이름 풀이가 마감을 넘기면 접속하지 않는다 — 취소는 소켓이 생기기 전에 이미 지나가 버렸다. classic 클라이언트는 {@code execute}
-   * 를 부른 스레드에서 접속하며 이름을 풀므로({@code PoolingHttpClientConnectionManager.connect} → {@code
-   * DefaultHttpClientConnectionOperator.connect}) deliver 가 넣은 ThreadLocal 마감 시각이 여기서 보인다. 차단 판정은
-   * 원래 해석기가 먼저 던지므로 늦게 풀린 내부 주소도 차단이다.
-   */
-  private static DnsResolver firstAddressOnly(
-      GuardedDnsResolver resolver, ThreadLocal<Long> requestDeadline) {
-    return new DnsResolver() {
-      @Override
-      public InetAddress[] resolve(String host) throws UnknownHostException {
-        InetAddress first = resolver.resolve(host)[0];
-        Long deadline = requestDeadline.get();
-        if (deadline != null && System.nanoTime() - deadline >= 0) {
-          throw new ResolveTimeoutException();
-        }
-        return new InetAddress[] {first};
-      }
-
-      @Override
-      public String resolveCanonicalHostname(String host) throws UnknownHostException {
-        return resolver.resolveCanonicalHostname(host);
-      }
-    };
-  }
-
-  /** 이름 풀이가 마감을 넘겼다. DnsResolver 는 UnknownHostException 만 던질 수 있어 이를 잇는다(결과는 일반 실패 -1). */
-  private static final class ResolveTimeoutException extends UnknownHostException {
-    ResolveTimeoutException() {
-      super("이름 풀이가 시간 상한을 넘었습니다");
-    }
-  }
-
-  /**
    * 요청마다 전체 시간 상한을 거는 요청 팩토리. Apache 의 시간 제한은 읽기마다 새로 재므로, 응답을 조금씩 흘리는 서버는 걸리지 않는다 — deliver 가 정한
    * 마감 시각이 되면 취소해 연결을 끊는다. 이미 끝난 요청의 취소는 풀에 돌아간 연결에 영향이 없다.
    */
   private static final class DeadlineRequestFactory extends HttpComponentsClientHttpRequestFactory {
 
     private final ScheduledExecutorService canceller;
-    private final ThreadLocal<Long> requestDeadline;
+    private final DeadlineDnsResolver dns;
 
     DeadlineRequestFactory(
-        HttpClient http, ScheduledExecutorService canceller, ThreadLocal<Long> requestDeadline) {
+        HttpClient http, ScheduledExecutorService canceller, DeadlineDnsResolver dns) {
       super(http);
       this.canceller = canceller;
-      this.requestDeadline = requestDeadline;
+      this.dns = dns;
     }
 
     @Override
@@ -189,8 +157,7 @@ public class WebPushGateway implements PushGateway {
       ClassicHttpRequest request = super.createHttpUriRequest(method, uri);
       Cancellable cancellable = (Cancellable) request;
       // 요청은 deliver 안에서만 만들어지므로 마감 시각이 항상 있다.
-      long remaining = requestDeadline.get() - System.nanoTime() + CANCEL_GRACE_NANOS;
-      canceller.schedule(cancellable::cancel, remaining, TimeUnit.NANOSECONDS);
+      canceller.schedule(cancellable::cancel, dns.cancelDelayNanos(), TimeUnit.NANOSECONDS);
       return request;
     }
   }
@@ -205,7 +172,7 @@ public class WebPushGateway implements PushGateway {
     } catch (RuntimeException e) {
       return new Result(-1, "endpoint 파싱 실패");
     }
-    requestDeadline.set(System.nanoTime() + timeoutNanos);
+    dns.begin(timeoutNanos);
     try {
       return client
           .post()
@@ -227,7 +194,7 @@ public class WebPushGateway implements PushGateway {
       int status = cause instanceof GuardedDnsResolver.BlockedAddressException ? BLOCKED : -1;
       return new Result(status, (cause.getClass().getSimpleName() + " " + detail).strip());
     } finally {
-      requestDeadline.remove();
+      dns.end();
     }
   }
 
