@@ -633,3 +633,46 @@ test('help-bundle CLI: .git 없이 푼 저장소가 다른 저장소 안에 있�
   const r = run('dist/help');
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
+
+test('help-bundle CLI: 비어 있지 않은데 이전 묶음이 아닌 자리는 exit 2 로 지우지 않는다', async (t) => {
+  const { outer, repo, run } = await fakeRepo(t);
+  // 체크아웃 여러 개를 품은 상위 폴더 — 위쪽에는 .git 이 없어 저장소 판정으로는 걸리지 않는다.
+  const worktrees = path.join(outer, 'worktrees');
+  await otherCheckout(path.join(worktrees, 'a'), { worktree: true });
+  await otherCheckout(path.join(worktrees, 'group', 'b'));
+  // 내 dist/ 안에 받아 둔 저장소 — dist/ 아래라 자리 자체는 허용된다.
+  await otherCheckout(path.join(repo, 'dist', 'clone'));
+  const file = path.join(outer, 'notes.txt');
+  await writeFile(file, 'keep');
+
+  for (const out of [worktrees, '../worktrees', path.join(worktrees, 'group'), 'dist', file]) {
+    const r = run(out);
+    assert.equal(r.status, 2, `${out}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /이전 도움말 묶음이 아닌 내용이 있습니다/, out);
+    for (const dir of [path.join(worktrees, 'a'), path.join(worktrees, 'group', 'b'), path.join(repo, 'dist', 'clone')]) {
+      assert.ok(existsSync(path.join(dir, 'docs', 'manual', '01-a.md')), `${out} → ${dir}`);
+    }
+    assert.ok(existsSync(file), out);
+  }
+});
+
+test('help-bundle CLI: 빈 폴더와 이전 묶음은 비우고 다시 만든다', async (t) => {
+  const { outer, run } = await fakeRepo(t);
+  const out = path.join(outer, 'help');
+  await mkdir(out);
+  const first = run(out);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  await mkdir(path.join(out, 'manual'), { recursive: true });
+  await writeFile(path.join(out, 'manual', 'old.json'), '{}'); // 지난 묶음에만 있던 장
+  const second = run(out);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.ok(existsSync(path.join(out, 'manual-index.json')));
+  assert.ok(!existsSync(path.join(out, 'manual', 'old.json')));
+
+  // 표지가 있어도 묶음이 만들지 않는 것이 섞이면 지우지 않는다 — 묶음을 만든 폴더에 나중에 저장소를 받아 둔 경우.
+  await otherCheckout(path.join(out, 'clone'));
+  const mixed = run(out);
+  assert.equal(mixed.status, 2, mixed.stdout + mixed.stderr);
+  assert.match(mixed.stderr, /이전 도움말 묶음이 아닌 내용이 있습니다/);
+  assert.ok(existsSync(path.join(out, 'clone', 'docs', 'manual', '01-a.md')));
+});
