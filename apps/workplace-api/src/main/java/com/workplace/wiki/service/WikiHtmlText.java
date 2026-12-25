@@ -1,5 +1,6 @@
 package com.workplace.wiki.service;
 
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
@@ -73,12 +74,33 @@ public final class WikiHtmlText {
   /** 줄 안 공백(줄바꿈 없는 공백·NBSP 포함) — 줄마다 하나로 접는다. 저장마다 수만 줄을 돌므로 한 번만 컴파일한다. */
   private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0]+");
 
-  /** 글자로 읽을 수 없는 내용을 품은 요소. */
-  private static final String UNREADABLE_SELECTOR =
-      "canvas, svg, script, iframe, object, video, embed";
+  /**
+   * 글자로 읽을 수 없는 삽입물 — canvas·object·embed·video, 그리고 글자(text)가 든 인라인 svg(라벨 달린 차트; 글자 없는 아이콘 svg 는
+   * 제외).
+   */
+  private static final String UNREADABLE_SELECTOR = "canvas, object, embed, video, svg:has(text)";
+
+  /** 외부 삽입 내용(iframe) — 스크립트 차트와 구분해 별도 표시를 단다. */
+  private static final String EMBED_SELECTOR = "iframe";
+
+  /**
+   * 스크립트가 채우는 빈 컨테이너(차트 라이브러리가 그리는 자리) — id 또는 class 를 가진 빈 div·section·main·svg·figure. 실행 script
+   * 가 함께 있을 때만 읽지 못함으로 본다(스크립트만 있는 문서는 놓쳐도 받아들인다).
+   */
+  private static final String SCRIPT_TARGET_SELECTOR =
+      "div[id]:empty, div[class]:empty, section[id]:empty, section[class]:empty, main[id]:empty,"
+          + " main[class]:empty, svg[id]:empty, svg[class]:empty, figure[id]:empty,"
+          + " figure[class]:empty";
+
+  /** 실행되지 않는 데이터·템플릿 script 의 type 후보(소문자) — 이것이 아니면 실행 script 로 본다. */
+  private static final Set<String> DATA_SCRIPT_TYPES =
+      Set.of("importmap", "text/template", "text/plain", "text/html", "text/x-template");
 
   /** 읽지 못하는 내용이 있음을 알리는 표시 줄. */
   private static final String UNREADABLE_MARK = "[스크립트로 그리는 내용 — 읽지 못함]";
+
+  /** iframe 등 외부 삽입 내용을 읽지 못함을 알리는 표시 줄. */
+  private static final String EMBED_MARK = "[외부 삽입 내용 — 읽지 못함]";
 
   /** 공백 접기에서 살아남도록 목록 들여쓰기에 임시로 쓰는 문자(접은 뒤 공백으로 바꾼다). */
   private static final char INDENT = '\u0001';
@@ -117,10 +139,48 @@ public final class WikiHtmlText {
     NodeTraversor.traverse(new Collector(out, structured), doc.body());
     // 글자로 못 읽는 요소(그림·스크립트·외부 삽입물)가 하나라도 있으면 한 번만 표시한다.
     // body 만 보면 head 의 스크립트가 빈 div 에 그리는 문서를 놓치므로 문서 전체(head 포함)에서 찾는다.
-    if (structured && !doc.select(UNREADABLE_SELECTOR).isEmpty()) {
-      out.append('\n').append(UNREADABLE_MARK);
+    if (structured) {
+      if (hasUnreadable(doc)) {
+        appendMark(out, UNREADABLE_MARK);
+      }
+      if (doc.select(EMBED_SELECTOR).first() != null) {
+        appendMark(out, EMBED_MARK);
+      }
     }
     return normalize(out.toString());
+  }
+
+  /**
+   * 그림을 그리는데 글자로 못 읽는 자리가 있는지 — canvas 등·라벨 달린 svg 가 있거나, 실행 script 가 채울 빈 컨테이너(id 또는 class)가 있을 때.
+   * 데이터 script·글자 없는 svg 아이콘에는 표시하지 않는다(AI 가 없는 차트를 지어내지 않게 하되 멀쩡한 글에 거짓 경고를 달지 않으려는 것).
+   */
+  private static boolean hasUnreadable(Document doc) {
+    return doc.select(UNREADABLE_SELECTOR).first() != null
+        || (hasExecutableScript(doc) && doc.select(SCRIPT_TARGET_SELECTOR).first() != null);
+  }
+
+  /** 표시 줄을 본문 끝에 붙인다. */
+  private static void appendMark(StringBuilder out, String mark) {
+    out.append('\n').append(mark);
+  }
+
+  /** 데이터·템플릿 script type 인지 — json 이 든 type 이거나 {@link #DATA_SCRIPT_TYPES} 에 든 것. */
+  private static boolean isDataScriptType(String type) {
+    return type.contains("json") || DATA_SCRIPT_TYPES.contains(type);
+  }
+
+  /**
+   * 실행 script 가 있는지 — type 이 json·importmap·템플릿 같은 데이터 형식이 아니면 실행으로 본다(빈 type·text/babel·module 등
+   * 포함).
+   */
+  private static boolean hasExecutableScript(Document doc) {
+    for (Element script : doc.select("script")) {
+      String type = script.attr("type").strip().toLowerCase(Locale.ROOT);
+      if (!isDataScriptType(type)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** 줄 안 공백은 하나로, 줄 앞뒤 공백·빈 줄은 접는다. 목록 들여쓰기 표지(INDENT)는 공백으로 바꿔 남긴다. */
@@ -166,13 +226,17 @@ public final class WikiHtmlText {
             appendStructuredPrefix(el, tag);
           }
         } else if (structured && skipping == 0 && "img".equals(tag)) {
-          String alt = el.attr("alt").strip();
+          // 줄바꿈·연속 공백은 한 칸으로 접는다(이미지 표시가 두 줄로 깨지지 않게).
+          String alt = SPACES.matcher(el.attr("alt")).replaceAll(" ").strip();
           String label = alt.isEmpty() ? "[이미지]" : "[이미지: " + alt + "]";
           if (pendingPrefix != null && pendingItem) {
             // 항목 안 이미지 — 항목 표지를 먼저 붙여 이미지가 항목 줄에 남게 하고, 뒤 글자와는 공백으로 잇는다("- [이미지: 로고] 회사").
             out.append(pendingPrefix).append(label).append(' ');
             pendingPrefix = null;
             pendingItem = false;
+          } else if (liDepth > 0 && !currentLineBlank()) {
+            // 이미 항목 표지를 쓴 항목 줄 안 — 같은 줄에 잇는다(뒤 글자가 표지 없는 최상위 줄이 되지 않게).
+            out.append(' ').append(label).append(' ');
           } else {
             out.append('\n').append(label).append('\n');
           }
@@ -189,6 +253,18 @@ public final class WikiHtmlText {
         }
         out.append(raw);
       }
+    }
+
+    /** 지금 쓰는 줄(마지막 줄바꿈 뒤)이 비었는지. */
+    private boolean currentLineBlank() {
+      int nl = out.lastIndexOf("\n");
+      for (int i = nl + 1; i < out.length(); i++) {
+        char c = out.charAt(i);
+        if (!Character.isWhitespace(c) && c != INDENT) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /** 제목 요소(h1~h6)인지. */

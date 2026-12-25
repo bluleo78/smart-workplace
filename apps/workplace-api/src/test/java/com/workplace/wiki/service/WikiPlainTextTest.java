@@ -705,4 +705,28 @@ class WikiPlainTextTest {
     assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
         .isEqualTo("- 항목\n[HTML 블록 시작]\n표\n[HTML 블록 끝]");
   }
+
+  /** WP-2632 후속 — 목록 표지 위에서 연 HTML 블록은 요약 입력에서도 항목 표지를 잃지 않고, 검색 평문도 깨지지 않는다. */
+  @Test
+  void embedOnListMarkerKeepsItem() {
+    String md = "- 앞\n- ```html-embed\n  <b>소스</b>\n  ```\n- 뒤";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+        .isEqualTo("- 앞\n- [HTML 블록 시작]\n  소스\n  [HTML 블록 끝]\n- 뒤");
+    assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("앞 소스 뒤");
+    String numbered = "1. 앞\n2. ```html-embed\n   <b>소스</b>\n   ```\n3. 뒤";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(numbered))
+        .contains("- [HTML 블록 시작]")
+        .contains("소스");
+  }
+
+  /** WP-2632 후속 — 겹친 표지(탭 뒤 펜스는 공유 스캐너가 HTML 블록으로 보지 않는다) 뒤 펜스도 항목으로 남는다(번호는 세 자리까지). */
+  @Test
+  void embedOnStackedMarkerKeepsItem() {
+    String stacked = "- 1. ```html-embed\n     <b>소스</b>\n     ```\n- 뒤";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(stacked))
+        .contains("- [HTML 블록 시작]")
+        .contains("소스")
+        .doesNotContain("html-embed")
+        .endsWith("- 뒤");
+  }
 }
