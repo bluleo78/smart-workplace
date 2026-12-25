@@ -1255,6 +1255,11 @@ function syncCollab(pageId: number, scope: 'read-write' | 'readonly' = 'read-wri
   })
   return provider
 }
+/** 잠금 해제 뒤 서버가 편집 역할을 되돌려 알리는 통지(collab:role) — 이걸 받아야 본문이 다시 편집 가능해진다. */
+function restoreEditorRole(pageId: number) {
+  const provider = openCollabSession(pageId).provider as unknown as { emit: (e: string, a: unknown) => void }
+  act(() => provider.emit('stateless', { payload: '{"type":"collab:role","role":"EDITOR"}' }))
+}
 const proseMirror = () => document.querySelector('.ProseMirror') as HTMLElement
 const syncChip = () => screen.getByTestId('wiki-sync-status')
 
@@ -1326,17 +1331,65 @@ describe('수정 잠금된 노트', () => {
     await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
     expect(puts).toEqual([{ locked: false }])
     // 해제 뒤 서버가 편집 역할을 되돌려 알리면(collab:role) 본문도 다시 편집할 수 있다.
-    act(() =>
-      (openCollabSession(1).provider as unknown as { emit: (e: string, a: unknown) => void }).emit('stateless', {
-        payload: '{"type":"collab:role","role":"EDITOR"}',
-      }),
-    )
+    restoreEditorRole(1)
     await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'true'))
     expect(screen.getByRole('textbox', { name: '페이지 본문' })).toBe(proseMirror())
     expect(proseMirror()).toHaveAttribute('aria-multiline', 'true')
     expect(proseMirror()).not.toHaveAttribute('aria-readonly')
     expect(screen.getByRole('textbox', { name: '페이지 제목' })).not.toHaveAttribute('readonly')
     expect(screen.queryByTestId('wiki-page-edit-lock-badge')).not.toBeInTheDocument()
+  })
+
+  test('띠의 「잠금 해제」를 키보드로 누르면 초점이 「페이지 제목」으로 간다(WP-3554)', async () => {
+    syncCollab(1, 'readonly')
+    let locked = true
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      tree: () => HEADER_TREE,
+      detail: (id) => (locked ? lockedDetail() : headerDetail())(id),
+      handlers: [
+        http.put('/api/v1/wiki/pages/1/edit-lock', () => {
+          locked = false
+          return HttpResponse.json(headerDetail()(1))
+        }),
+      ],
+    })
+    const banner = await screen.findByTestId('wiki-edit-lock-banner')
+    within(banner).getByRole('button', { name: '잠금 해제' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
+    const title = screen.getByRole('textbox', { name: '페이지 제목' })
+    await waitFor(() => expect(title).toHaveFocus())
+    // Enter 를 누르고 있어 반복 입력이 제목으로 와도 본문으로 넘어가지 않는다 — 본문이 편집 가능해야 넘어갈 수 있으므로 역할을 되돌린 뒤 본다.
+    restoreEditorRole(1)
+    await waitFor(() => expect(proseMirror()).toHaveAttribute('contenteditable', 'true'))
+    fireEvent.keyDown(title, { key: 'Enter', repeat: true })
+    expect(title).toHaveFocus()
+  })
+
+  test('해제가 실패해 띠가 돌아와도 초점은 제목에 남는다(WP-3554)', async () => {
+    syncCollab(1, 'readonly')
+    const hold = gate()
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      tree: () => HEADER_TREE,
+      detail: lockedDetail(),
+      handlers: [
+        http.put('/api/v1/wiki/pages/1/edit-lock', async () => {
+          await hold.promise
+          return HttpResponse.json({ status: 500, message: '실패' }, { status: 500 })
+        }),
+      ],
+    })
+    const banner = await screen.findByTestId('wiki-edit-lock-banner')
+    within(banner).getByRole('button', { name: '잠금 해제' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
+    const title = screen.getByRole('textbox', { name: '페이지 제목' })
+    await waitFor(() => expect(title).toHaveFocus())
+    hold.release()
+    expect(await screen.findByTestId('wiki-edit-lock-banner')).toBeInTheDocument()
+    expect(title).toHaveFocus()
   })
 
   test('VIEWER 는 잠금 띠를 보지만 해제 단추와 스위치는 없다', async () => {

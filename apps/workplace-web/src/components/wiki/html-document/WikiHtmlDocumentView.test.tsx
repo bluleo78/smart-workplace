@@ -2419,6 +2419,25 @@ test('HtmlDocumentView 잠금 스위치는 PUT edit-lock 을 부르고 띠의 �
   expect(puts).toEqual([{ locked: true }, { locked: false }])
 })
 
+test('띠의 「잠금 해제」를 키보드로 누르면 초점이 제목 칸으로 간다(WP-3554)', async () => {
+  let lockedNow = true
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(lockedNow ? EDIT_LOCKED : {}) }),
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/edit-lock`, () => {
+        lockedNow = false
+        return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3 }))
+      }),
+    ],
+  })
+  const banner = await screen.findByTestId('wiki-edit-lock-banner')
+  // 편집 권한(스페이스 역할)이 도착해야 단추가 생긴다.
+  ;(await within(banner).findByRole('button', { name: '잠금 해제' })).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('wiki-html-title')).toHaveFocus())
+})
+
 test('보기 전용(VIEWER)은 잠금 스위치가 없다', async () => {
   open({ role: 'VIEWER', detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }) })
   await screen.findByTestId('wiki-edit-lock-banner')
