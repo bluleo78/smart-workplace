@@ -1093,12 +1093,19 @@ public class UserRepository {
         .execute();
   }
 
-  public void updatePassword(Long id, String encodedPassword) {
-    dsl.update(USER)
-        .set(USER.PASSWORD, encodedPassword)
-        .set(USER.UPDATED_AT, LocalDateTime.now())
-        .where(USER.ID.eq(id))
-        .execute();
+  /**
+   * 저장된 해시가 확인한 값(expectedHash, 최초 설정이면 null) 그대로일 때만 비밀번호를 바꾼다(WP-3520). 겹친 변경은 앞의 커밋을 기다린 뒤 이 조건을
+   * 새 행으로 다시 보므로(READ COMMITTED) 0행이 된다.
+   *
+   * @return 바꿨으면 true, 그사이 해시가 달라졌으면 false
+   */
+  public boolean updatePassword(Long id, String expectedHash, String encodedPassword) {
+    return dsl.update(USER)
+            .set(USER.PASSWORD, encodedPassword)
+            .set(USER.UPDATED_AT, LocalDateTime.now())
+            .where(USER.ID.eq(id).and(USER.PASSWORD.isNotDistinctFrom(expectedHash)))
+            .execute()
+        > 0;
   }
 
   /** id 로 사용자 삭제 (CASCADE). Phase 5a AGENT 삭제용 — 일반 HUMAN 에는 사용 금지. */
