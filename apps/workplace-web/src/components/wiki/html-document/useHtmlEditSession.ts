@@ -380,6 +380,8 @@ export function useHtmlEditSession(
     },
     onSuccess: ({ acquired, fresh }) => {
       sessionRef.current = { token: acquired.token, holderId: acquired.lock.holderId, acquiredAt: acquired.lock.acquiredAt }
+      // 앞 편집의 응답 없는 신호를 새 편집이 이어받지 않게 한다 — 떠날 때 잠금을 늦게 풀거나, 그 실패로 새 편집이 신호를 보낸다(WP-3482).
+      inFlight.current = null
       qc.setQueryData(wikiKeys.page(pageId), fresh)
       // 앞 편집이 끝나며 다시 받던 잠금 상태가 늦게 와 새 잠금을 덮지 않게 멈춘다.
       void qc.cancelQueries({ queryKey: wikiKeys.htmlLock(pageId) })
@@ -502,7 +504,8 @@ export function useHtmlEditSession(
         })
         .catch(() => {
           // 신호가 실패하면(연결 끊김·5xx) 다음 간격에 다시 보낸다. 권한을 잃었으면(sendHeartbeat 가 표시) 위에서 돌아가 보내지 않는다.
-          unsent.current = true
+          // 이미 끝난 편집의 늦은 실패면 그대로 둔다 — 그사이 시작한 새 편집이 고치지 않은 원본을 보내지 않게(WP-3482).
+          if (sessionRef.current === s) unsent.current = true
         })
     }, HTML_EDIT_HEARTBEAT_MS)
     return () => clearInterval(timer)

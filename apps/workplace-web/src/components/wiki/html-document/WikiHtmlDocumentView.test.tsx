@@ -2362,6 +2362,51 @@ test('끊긴 임시 저장 뒤 앞 내용으로 되돌린 채 잠금이 풀리�
   }
 })
 
+test('임시 저장이 응답하지 않는 사이 「취소」하고 다시 「편집」하면, 앞 요청이 늦게 실패해도 고치지 않은 새 편집은 신호를 보내지 않는다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const first = deferred()
+  try {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? first.promise.then(() => HttpResponse.error()) : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ handlers: [handler] })
+    await editSource(user, '<p>앞 편집</p>')
+    await nextBeat(beats, 1)
+    await user.click(screen.getByTestId('wiki-html-source-cancel'))
+    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+    await toSource(user)
+    first.resolve()
+    await advance(1000)
+    // 새 편집은 고친 것이 없어 보낼 것이 없다 — 보내면 원본이 임시 저장본으로 남고 잠금도 연장된다.
+    await nextBeat(beats, 1)
+    // 새 편집에서 고치면 평소대로 보낸다.
+    setSource('<p>새 편집</p>')
+    await nextBeat(beats, 2)
+    expect(beats[1].html).toBe('<p>새 편집</p>')
+  } finally {
+    first.resolve()
+    vi.useRealTimers()
+  }
+})
+
+test('임시 저장이 응답하지 않는 사이 「취소」하고 다시 「편집」한 채 화면을 떠나면, 앞 요청을 기다리지 않고 새 잠금을 푼다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const first = deferred()
+  try {
+    const { beats, handler } = recordBeats(() => heldBeat(first))
+    const { user, lockCalls, unmount } = open({ handlers: [handler] })
+    await editSource(user, '<p>앞 편집</p>')
+    await nextBeat(beats, 1)
+    await user.click(screen.getByTestId('wiki-html-source-cancel'))
+    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+    await toSource(user)
+    unmount()
+    await waitFor(() => expect(lockCalls.map((c) => c.method)).toEqual(['POST', 'DELETE', 'POST', 'DELETE']))
+    expect(beats).toHaveLength(1)
+  } finally {
+    first.resolve()
+    vi.useRealTimers()
+  }
+})
+
 test('앞 임시 저장이 응답하지 않은 채 화면을 떠나면 마지막 내용을 바로 보내고, 그 응답 뒤 잠금을 푼다(WP-3482)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   const first = deferred()
