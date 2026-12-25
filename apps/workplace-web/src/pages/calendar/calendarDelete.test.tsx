@@ -4,13 +4,15 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectClosingWith, expectReadyButton, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { calendarHandlers, capture, pinNow, renderCalendarPage } from '@/test/kits/calendar/testkit-b8'
 
 import { calendar } from '../../../e2e/factories/calendar.factory'
 
 beforeEach(pinNow)
 afterEach(() => vi.useRealTimers())
+
+type User = ReturnType<typeof renderCalendarPage>['user']
 
 const CALENDARS = [
   calendar({ id: 1, name: '내 캘린더', isDefault: true }),
@@ -196,5 +198,41 @@ describe('캘린더를 지운 뒤 초점(WP-3566)', () => {
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.queryByTestId('calendar-list-item-5')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId(next)).toHaveFocus())
+  })
+
+  test.each([
+    { how: '취소 단추', close: (user: User, confirm: HTMLElement) => user.click(within(confirm).getByRole('button', { name: '취소' })) },
+    { how: 'Esc', close: (user: User) => user.keyboard('{Escape}') },
+  ])('$how 로 취소하면 그 캘린더의 ⋯ 로 초점이 돌아온다', async ({ close }) => {
+    const { user, confirm } = await openWith(CALENDARS)
+    await close(user, confirm)
+    await waitFor(() => expect(screen.queryByTestId('calendar-delete-confirm')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('calendar-menu-5')).toHaveFocus())
+  })
+
+  test('지우는 동안 「삭제」 단추는 꺼지지 않고 다시 눌러도 요청은 1번이다 — 실패하면 초점이 그 단추에 남는다', async () => {
+    const gate = createGate()
+    let sent = 0
+    const slow = http.delete('/api/v1/calendars/5', async () => {
+      sent += 1
+      await gate.opened
+      return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+    })
+    const { user } = renderCalendarPage('/calendar', [slow, ...calendarHandlers({ calendars: CALENDARS })])
+    const submit = within(await openDeleteConfirm(user)).getByTestId('calendar-delete-confirm-submit')
+    submit.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'))
+    expectBusyButton(submit)
+    fireEvent.click(submit)
+    await settle()
+    expect(sent).toBe(1)
+    await gate.release()
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy'))
+    expectReadyButton(submit)
+    expect(submit).toHaveFocus()
+    // 실패한 뒤에는 다시 보낼 수 있다
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(sent).toBe(2))
   })
 })
