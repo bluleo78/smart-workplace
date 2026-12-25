@@ -12,6 +12,8 @@ import { expect, test } from 'vitest'
 import { dashboardKeys } from '@/hooks/queries/dashboardKeys'
 import { card, cardById, catalog, headerLink, issues, layout, notification, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { settleAbsence } from '@/test/nextFrames'
+import type { ScreenUser } from '@/test/renderScreen'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 
@@ -192,6 +194,111 @@ test('합성 — 멘션 셀을 누르면 인박스 패널이 열려 멘션 알�
   const panel = await screen.findByTestId('inbox-panel')
   expect((await within(panel).findAllByTestId('inbox-item'))[0]).toHaveTextContent('코멘트 달린 이슈')
   expect(location()).toBe('/')
+})
+
+/** 알림 창을 연 단추에 초점을 두고 Enter 로 눌러 창과 행이 뜰 때까지 기다린다(WP-3550). */
+async function openInboxByKeyboard(user: ScreenUser, opener: HTMLElement) {
+  opener.focus()
+  await user.keyboard('{Enter}')
+  const panel = await screen.findByTestId('inbox-panel')
+  await within(panel).findAllByTestId('inbox-item')
+  return panel
+}
+
+/** 알림 창이 닫혀 사라질 때까지 기다린다(WP-3550). */
+const inboxClosed = () => waitFor(() => expect(screen.queryByTestId('inbox-panel')).not.toBeInTheDocument())
+
+/** Esc 를 누르고 알림 창이 닫힐 때까지 기다린다(WP-3550). */
+async function closeByEscape(user: ScreenUser) {
+  await user.keyboard('{Escape}')
+  await inboxClosed()
+}
+
+/** 합성 레이어의 「멘션 1건」 셀(WP-3550). */
+const mentionCell = async () => within(await screen.findByTestId('dashboard-counts')).findByRole('button', { name: '멘션 1건' })
+
+// WP-3550 — 종이 아닌 단추로 연 알림 창을 Esc 로 닫으면 종이 아니라 연 단추로 초점이 돌아간다.
+test('알림 창 — 멘션 셀에서 키보드로 열고 Esc 로 닫으면 초점이 그 셀로 돌아온다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['synthesis']), { handlers: [commented] })
+  const cell = await mentionCell()
+  await openInboxByKeyboard(user, cell)
+  await closeByEscape(user)
+  await waitFor(() => expect(cell).toHaveFocus())
+})
+
+test('알림 창 — 알림 위젯 머리말에서 열고 Esc 로 닫으면 그 단추로 돌아온다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['notifications']))
+  const header = within(card('notifications')).getByRole('button', { name: '알림' })
+  await openInboxByKeyboard(user, header)
+  await closeByEscape(user)
+  await waitFor(() => expect(header).toHaveFocus())
+})
+
+test('알림 창 — 멘션 셀로 열고 닫은 뒤 종으로 열고 Esc 로 닫으면 종으로 돌아온다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['synthesis']), { handlers: [commented] })
+  await openInboxByKeyboard(user, await mentionCell())
+  await closeByEscape(user)
+  const bell = screen.getByTestId('inbox-trigger')
+  await openInboxByKeyboard(user, bell)
+  await closeByEscape(user)
+  await waitFor(() => expect(bell).toHaveFocus())
+})
+
+// 행을 눌러 이동하는 것은 사용자가 다른 곳을 고른 것 — 연 단추로 끌어오지 않고 Radix 기본(종)을 둔다.
+test('알림 창 — 멘션 셀로 연 뒤 행을 눌러 이동하면 초점을 셀로 끌어오지 않는다 (WP-3550)', async () => {
+  const { user, location } = await renderDashboard(layout(['synthesis']), {
+    handlers: [commented, http.post('/api/v1/notifications/:id/read', () => new HttpResponse(null, { status: 204 }))],
+  })
+  const panel = await openInboxByKeyboard(user, await mentionCell())
+  await user.click(within(panel).getAllByTestId('inbox-item')[0])
+  await inboxClosed()
+  expect(location()).not.toBe('/')
+  await waitFor(() => expect(screen.getByTestId('inbox-trigger')).toHaveFocus())
+})
+
+test('알림 창 — Esc 로 닫았다 다시 열고 바깥을 눌러 닫으면 초점을 셀로 끌어오지 않는다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['synthesis']), { handlers: [commented] })
+  const cell = await mentionCell()
+  await openInboxByKeyboard(user, cell)
+  await closeByEscape(user)
+  await openInboxByKeyboard(user, cell)
+  await user.click(document.body)
+  await inboxClosed()
+  // 닫힘 초점 처리는 한 틱 뒤에 돈다 — 늦은 복귀가 있었다면 끝난 뒤에 본다.
+  await settleAbsence()
+  expect(cell).not.toHaveFocus()
+})
+
+/** 「n건 더 보기」가 생기는 알림 6건 — 「모두 읽음」 뒤 재조회는 읽음으로 돌려줘 그 단추가 사라진다(WP-3550). */
+function overflowNotifications() {
+  let allRead = false
+  const list = Array.from({ length: 6 }, (_, i) =>
+    notification({ id: 50 + i, type: 'COMMENTED', issueId: 100 + i, issueNumber: 100 + i, issueTitle: `이슈 ${100 + i}` }),
+  )
+  return [
+    http.get('/api/v1/notifications', () => HttpResponse.json(list.map((n) => ({ ...n, read: allRead })))),
+    http.post('/api/v1/notifications/read-all', () => {
+      allRead = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+  ]
+}
+
+test('알림 창 — 「n건 더 보기」로 열고 Esc 로 닫으면 그 단추로 돌아온다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['notifications']), { handlers: overflowNotifications() })
+  const overflow = await screen.findByTestId('dash-notif-overflow')
+  await openInboxByKeyboard(user, overflow)
+  await closeByEscape(user)
+  await waitFor(() => expect(overflow).toHaveFocus())
+})
+
+test('알림 창 — 열린 동안 연 단추가 사라지면 Esc 뒤 종으로 간다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['notifications']), { handlers: overflowNotifications() })
+  const panel = await openInboxByKeyboard(user, await screen.findByTestId('dash-notif-overflow'))
+  await user.click(within(panel).getByRole('button', { name: '모두 읽음' }))
+  await waitFor(() => expect(screen.queryByTestId('dash-notif-overflow')).not.toBeInTheDocument())
+  await closeByEscape(user)
+  await waitFor(() => expect(screen.getByTestId('inbox-trigger')).toHaveFocus())
 })
 
 // #293 — 주의 항목이 있을 때만 헤더 아이콘이 경고색, 없으면 중립색.
