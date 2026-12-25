@@ -13,6 +13,7 @@ import { describe, expect, test } from 'vitest'
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { DrivePage } from '@/pages/drive/DrivePage'
+import { goBack, settleHistory } from '@/test/history'
 import { API, renderChat } from '@/test/kits/chat/testkit-b5'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
@@ -742,10 +743,64 @@ describe('채널 파일 드로워 (#76)', () => {
     await user.click(within(floating).getByTestId('drive-upload-panel-cancel'))
   })
 
-  test('드로워는 Esc 로 닫힌다', async () => {
-    const { user } = await openDrawer()
+  /** 「파일」 단추에 초점을 두고 키보드로 드로워를 연다 — 닫힘 초점 복원을 보려면 연 요소가 초점을 갖고 있어야 한다. */
+  async function openByKeyboard(user: ReturnType<typeof openChannel>['user']) {
+    const button = await screen.findByTestId('channel-files-button')
+    button.focus()
+    await user.keyboard('{Enter}')
+    const drawer = await screen.findByTestId('drive-space-drawer')
+    await within(drawer).findByTestId('drive-page')
+    return drawer
+  }
+
+  const expectDrawerClosed = () => waitFor(() => expect(screen.queryByTestId('drive-space-drawer')).toBeNull())
+
+  // WP-3563: 드로워는 SheetTrigger 없이 상태로 열려 Radix 기본 복원이 비어 있다 — 닫으면 연 단추로 돌려줘야 한다.
+  test.each<[string, (user: ReturnType<typeof openChannel>['user'], drawer: HTMLElement) => Promise<void>]>([
+    ['Esc', (user) => user.keyboard('{Escape}')],
+    ['브라우저 뒤로 가기', () => goBack()],
+    ['「닫기」 단추', async (user, drawer) => {
+      within(drawer).getByRole('button', { name: '닫기' }).focus()
+      await user.keyboard('{Enter}')
+    }],
+  ])('서랍을 %s 로 닫으면 초점이 「파일」 단추로 돌아온다 (WP-3563)', async (_how, close) => {
+    const { user } = openChannel(channel, { handlers: driveHandlers })
+    const drawer = await openByKeyboard(user)
+    await close(user, drawer)
+    await expectDrawerClosed()
+    const button = screen.getByTestId('channel-files-button')
+    expect(button).toHaveFocus()
+    // 다음 Tab 은 문서 처음(「본문 바로가기」)이 아니라 단추 뒤로 이어진다.
+    await user.tab()
+    expect(button.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('서랍 안 폴더에 들어갔다 닫거나 다시 열었다 닫아도 「파일」 단추로 돌아온다 (WP-3563)', async () => {
+    const { user, location } = openChannel(channel, { handlers: driveHandlers })
+    const drawer = await openByKeyboard(user)
+    await user.click(await within(drawer).findByRole('button', { name: '테스트폴더' }))
+    await waitFor(() => expect(location()).toContain('filesFolder='))
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByTestId('drive-space-drawer')).not.toBeInTheDocument())
+    await expectDrawerClosed()
+    expect(screen.getByTestId('channel-files-button')).toHaveFocus()
+
+    // 두 번째 열림에서도 복원 대상을 새로 잡는다.
+    await settleHistory()
+    await openByKeyboard(user)
+    await user.keyboard('{Escape}')
+    await expectDrawerClosed()
+    expect(screen.getByTestId('channel-files-button')).toHaveFocus()
+  })
+
+  // 연 요소가 없는 진입(주소로 바로 열림)은 돌려줄 곳이 없다 — 오류 없이 닫히고 채널에 남는다.
+  test('주소로 바로 열린 서랍도 Esc 로 닫히고 채널에 남는다 (WP-3563)', async () => {
+    const { user, location } = renderChat(`/chat/channels/${CHANNEL_ID}?files=1`, { channels: [channel], handlers: driveHandlers })
+    const drawer = await screen.findByTestId('drive-space-drawer')
+    await within(drawer).findByTestId('drive-page')
+    await user.keyboard('{Escape}')
+    await expectDrawerClosed()
+    await waitFor(() => expect(location()).not.toContain('files='))
+    expect(location().split('?')[0]).toBe(`/chat/channels/${CHANNEL_ID}`)
   })
 
   // WP-207: 드로워 안 폴더 이동은 상위 주소에 folderId 를 남기지 않는다(별도 키).

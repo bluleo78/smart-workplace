@@ -11,6 +11,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { DialogOpenerProbe, noOtherDialogCovers, useDialogFocusRestore } from '@/hooks/useDialogFocusRestore'
 
 import { DrivePage } from '../../pages/drive/DrivePage'
 
@@ -34,13 +35,19 @@ export function DriveSpaceDrawer({
   onClose: () => void
 }) {
   const navigate = useNavigate()
+  // WP-3563: SheetTrigger 없이 open 상태로 열어 Radix 기본 닫힘 복원(triggerRef)이 비어 있다 — 연 단추를 직접 잡아 두고 돌려준다.
+  const focusRestore = useDialogFocusRestore(undefined, undefined, noOtherDialogCovers)
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!o) onClose() }}>
       <SheetContent
         side="right"
         className="flex w-full flex-col gap-0 p-0 sm:max-w-[32rem]"
         data-testid="drive-space-drawer"
+        onOpenAutoFocus={focusRestore.onOpenAutoFocus}
+        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
       >
+        {/* 서랍 안으로 초점이 옮겨 가기 전에 연 요소를 잡는다(ui/DialogContent 와 같다). */}
+        <DialogOpenerProbe onMount={focusRestore.captureOpener} />
         <SheetHeader className="shrink-0 flex-row items-center justify-between space-y-0 border-b px-4 py-3">
           {/* 스크린 리더용 드로워 설명 — Radix Dialog description 부재 경고 해소 (#361 패턴) */}
           <SheetDescription className="sr-only">파일 목록</SheetDescription>
