@@ -88,7 +88,7 @@ import type { ShareTarget } from '@/lib/shareTarget'
 import { cn, objectParticle } from '@/lib/utils'
 
 import { driveApi, type ShareTargetRef } from '../../api/drive'
-import { DriveCrumbCurrent, DriveCrumbDropButton, DriveDndProvider } from '../../components/drive/DriveDnd'
+import { DriveCrumbDropButton, DriveDndProvider } from '../../components/drive/DriveDnd'
 import { DriveFolderNameDialog, type DriveFolderNameDialogHandle } from '../../components/drive/DriveFolderNameDialog'
 import { FolderPickerModal } from '../../components/drive/FolderPickerModal'
 import { ShareLinkModal } from '../../components/drive/ShareLinkModal'
@@ -678,14 +678,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // WP-1234 지금 보는 폴더 — 데스크톱 🔗·모바일 ⬆︎·⇧⌘, 가 폴더 링크를 쓴다. 채널 서랍(embedded)은 채널 화면이 주인이라,
   // 휴지통은 폴더가 아니라 두지 않는다. 미리보기가 열리면 뷰어가 파일을 overlay 층으로 등록해 폴더(page)보다 이긴다.
-  const folderTitle = crumbs.at(-1)?.name ?? space?.name
+  // 공간 이름은 공간 처음에서만, 폴더 이름은 경로 끝이 지금 폴더일 때만 쓴다 — 옮긴 직후·조회 실패에 새 폴더 링크에 앞 폴더·공간 이름이 붙지 않게(WP-3589).
+  // 이름을 몰라도 링크는 맞으므로 공유는 막지 않고 「폴더」로 부른다.
+  const lastCrumb = crumbs.at(-1)
+  const currentCrumb = lastCrumb?.id === folderId ? lastCrumb : undefined
+  const folderTitle = folderId == null ? space?.name : (currentCrumb?.name ?? '폴더')
   const folderShareTarget = useMemo<ShareTarget | null>(
     () =>
       // WP-2569 지워졌거나 볼 수 없는 폴더는 링크 복사·공유 대상에서 뺀다 — 죽은 폴더 주소를 내놓지 않는다.
-      !embedded && validSid != null && folderTitle != null && !trashOpen && !listGone
+      !embedded && validSid != null && folderTitle != null && !trashOpen && !listGone && !spaceUnavailable
         ? { kind: 'folder', url: appUrl(driveFolderPath(validSid, folderId ?? null)), title: folderTitle }
         : null,
-    [embedded, validSid, folderTitle, trashOpen, folderId, listGone],
+    [embedded, validSid, folderTitle, trashOpen, folderId, listGone, spaceUnavailable],
   )
   useRegisterShareTarget(folderShareTarget)
   // 체크한 줄이 하나면 ⇧⌘, 가 그 파일·폴더 링크를 복사한다(WP-1236) — 지금 폴더(page)보다 이기는 selection 층. 휴지통·채널 서랍은 두지 않는다.
@@ -1457,31 +1461,27 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           ...crumbs.map((c) => ({ key: `f-${c.id}`, label: c.name, title: c.name, onSelect: () => openFolder(c.id), testId: `drive-crumb-${c.id}` })),
         ]
   // 폴더 안인데 경로 끝이 지금 폴더가 아니면(옮긴 직후·조회 실패) 마지막 단계도 상위 단계다 — 지금 위치로 보이지 않는다(WP-3536·WP-3589).
-  const pathMissing = browsing && folderId != null && crumbs.at(-1)?.id !== folderId
-  // 폴더 단계(공간·상위 폴더)는 끌어 놓을 곳이라 드롭 버튼으로, 현재 폴더는 드래그 중 흐려지는 글자로 그린다(WP-364). 모드 단계는 기본 모양.
+  const pathMissing = browsing && folderId != null && currentCrumb == null
+  // 폴더 단계는 끌어 놓을 곳이라 드롭 버튼으로 그린다(WP-364). 모드 단계는 기본 모양.
+  // 현재 폴더도 같은 버튼이다 — 상위 폴더를 키보드로 눌러 지금 위치가 될 때 요소가 바뀌면 초점을 잃는다(WP-3589). 끌 때는 「놓을 수 없음」으로 흐려진다.
   const renderPathItem: BreadcrumbRenderItem = (item, { current, className }) => {
     if (item.key === 'mode') return null
     const id = item.key === 'root' ? null : Number(String(item.key).slice(2))
-    // 루트에 있을 때의 공간 단계는 예전처럼 드롭 버튼으로 둔다 — 루트에서 끌면 「놓을 수 없음」으로 흐려진다.
-    if (current && id != null) {
-      return (
-        <DriveCrumbCurrent aria-current="page" title={item.title} data-testid={item.testId} className={className}>
-          {item.label}
-        </DriveCrumbCurrent>
-      )
-    }
     // 휴지통의 공간 단계는 모드를 나가는 동작이라 놓을 곳이 아니다 — 기본 버튼으로 둔다.
     if (!browsing) return null
     return (
       <DriveCrumbDropButton
         folderId={id}
         name={String(item.title ?? '')}
-        onClick={item.onSelect}
+        // 지금 위치를 다시 눌러 같은 주소가 이력에 쌓이지 않게 한다.
+        // 휴지통을 받지 못한 동안(주소는 휴지통)에는 공간 단계가 휴지통을 나가는 단추라 남긴다.
+        onClick={current && !trashOpen ? undefined : item.onSelect}
         aria-current={current ? 'page' : undefined}
         data-testid={item.testId}
         title={item.title}
         // 현재 자리의 모양은 글자 한 줄 높이라, 단추로 그릴 때는 줄 높이를 채워 누를 자리를 지킨다.
-        className={cn(className, 'self-stretch')}
+        // 줄 끝에서 말줄임되는 현재 자리는 드롭 버튼의 오른쪽 여유(4px)가 줄 밖으로 나가지 않게 뺀다.
+        className={cn(className, 'self-stretch', current && 'mr-0 pr-0')}
       >
         {item.label}
       </DriveCrumbDropButton>

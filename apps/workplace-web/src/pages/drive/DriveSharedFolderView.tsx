@@ -197,14 +197,17 @@ function SharedFolderBody({ token, info }: { token: string; info: ShareFolderInf
   const crumbs: BreadcrumbItem[] = [
     { key: 'shared', label: '공유받은 항목', to: '/drive/shared', testId: 'drive-shared-crumb-root' },
     ...path.map((p, i) => ({
-      key: `f-${p.id}`,
+      // 공유 폴더는 목록을 받기 전후로 id 가 달라져(-1 → 실제) 고정 열쇠를 쓴다 — 다시 만들어지면 누른 단추의 초점을 잃는다.
+      key: i === 0 ? 'share' : `f-${p.id}`,
       label: p.name,
       title: p.name,
       onSelect: () => goTo(i === 0 ? null : p.id),
       testId: `drive-shared-crumb-${p.id}`,
     })),
   ]
-  const crumbProps = { items: crumbs, 'aria-label': '폴더 경로', 'data-testid': 'drive-shared-breadcrumb' } as const
+  // 하위 폴더인데 경로 끝이 그 폴더가 아니면(받는 중·조회 실패) 공유 폴더도 상위 단계다 — 지금 위치로 보이지 않는다(WP-3589).
+  const currentMissing = folder != null && path.at(-1)?.id !== folder
+  const crumbProps = { items: crumbs, currentMissing, 'aria-label': '폴더 경로', 'data-testid': 'drive-shared-breadcrumb' } as const
 
   // 공유 폴더 자체가 없어졌을 때(휴지통 등) 목록으로 돌아가는 단추 — 목록이 그 행을 아직 「열 수 있음」으로 들고 있으므로
   // 무효화해 다시 받게 한 뒤 이동한다(이 화면이 목록 쿼리를 구독 중이라 곧바로 다시 받는다).

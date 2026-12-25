@@ -196,8 +196,8 @@ function useFolderDroppable(id: string, target: DriveDropData) {
 // data-drop-state 속성값 — 드래그가 없으면 생략.
 const dropStateAttr = (state: DriveDropState | 'over') => (state === 'idle' ? undefined : state)
 
-// 경로(breadcrumb)의 루트·상위 폴더 버튼 — 클릭은 그 폴더로 이동, 드래그 중에는 드롭 대상(folderId=null 이면 루트).
-// 루트가 곧 현재 폴더면(루트에서 끌 때) 놓을 수 없어 흐림으로 보인다.
+// 경로(breadcrumb)의 폴더 버튼 — 클릭은 그 폴더로 이동, 드래그 중에는 드롭 대상(folderId=null 이면 루트).
+// 현재 폴더면 놓을 수 없어 흐림으로 보인다.
 export function DriveCrumbDropButton({
   folderId,
   name,
@@ -216,12 +216,6 @@ export function DriveCrumbDropButton({
       className={cn('-mx-1 rounded-sm px-1', className, dropClass)}
     />
   )
-}
-
-// 경로의 현재 폴더(마지막 세그먼트) — 드롭 대상이 아니고, 드래그 중에는 놓을 수 없음을 흐림으로 알린다.
-export function DriveCrumbCurrent({ className, ...props }: ComponentProps<'span'>) {
-  const dragging = useContext(DriveDndCtx).active != null
-  return <span {...props} className={cn(className, dragging && DROP_TARGET_CLASS.dimmed)} />
 }
 
 // 행 드래그 소스 공통 — 활성화 노드=행 자신. 지정하지 않으면 KeyboardSensor 가 행 안 버튼의 Space 까지 받아

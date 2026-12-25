@@ -168,6 +168,46 @@ describe('드라이브 안 공유 폴더 화면', () => {
     await waitFor(() => expect(location()).toBe('/drive/shared'))
   })
 
+  // WP-3589 리뷰 후속: 하위 폴더 안인데 공유 폴더를 지금 위치로 알리지 않는다.
+  test('하위 폴더를 받는 동안에는 공유 폴더를 지금 위치로 보이지 않고, 받으면 그 폴더가 지금 위치다', async () => {
+    const hold = gate()
+    const { user, location } = renderFolderView({
+      extra: [
+        http.get(`${PUBLIC}/children`, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('folder') !== '6') return HttpResponse.json(rootListing)
+          await hold.promise
+          return HttpResponse.json(janListing)
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '1월 폴더 열기' }))
+    await waitFor(() => expect(location()).toBe('/drive/shared/21?folder=6'))
+    const crumbs = screen.getByTestId('drive-shared-breadcrumb')
+    expect(crumbs.querySelector('[aria-current]')).toBeNull()
+    expect(within(crumbs).getByRole('button', { name: '분기 보고' })).not.toHaveClass('font-semibold')
+
+    await act(async () => { hold.release() })
+    expect(await screen.findByTestId('drive-shared-crumb-6')).toHaveAttribute('aria-current', 'page')
+  })
+
+  test('하위 폴더를 불러오지 못하면 공유 폴더는 눌러 돌아갈 상위 단계이고, 돌아가면 지금 위치다', async () => {
+    const { user, location } = renderFolderView({
+      path: '/drive/shared/21?folder=6',
+      children: (folder) => (folder === '6' ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(rootListing)),
+    })
+    await screen.findByTestId('share-folder-list-error')
+    const crumbs = screen.getByTestId('drive-shared-breadcrumb')
+    expect(crumbs.querySelector('[aria-current]')).toBeNull()
+
+    within(crumbs).getByRole('button', { name: '분기 보고' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(location()).toBe('/drive/shared/21'))
+    const share = await screen.findByTestId('drive-shared-crumb-5')
+    expect(share).toHaveAttribute('aria-current', 'page')
+    // 목록을 받기 전후로 같은 단추라 키보드 초점이 남는다.
+    expect(share).toHaveFocus()
+  })
+
   test('올리기·새 폴더·이름 변경·삭제·이동 단추가 없고 파일 행엔 미리보기·다운로드만 있다', async () => {
     renderFolderView()
     const row = await screen.findByTestId('share-file-row-31')
